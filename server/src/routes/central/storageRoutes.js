@@ -5,6 +5,8 @@
  *   **글자 그대로** 옮겼다. 등록은 central.js 가 원래 자리에서 `registerStorageRoutes(centralRouter)` 로 부른다 — 라우트 순서 · 미들웨어 · 응답이 같다
  *   (회귀 `test/centralSplit2954.test.js` 가 등록 순서 · 개수 · 순환 없음을 고정한다 — 분할 때 라우트 본문은 원문 비교로 0 차이). 공용 판정(requireCentral · 503 응답 등)은 central.js 의 것을 그대로 쓴다.
  */
+import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { codeOf503 } from '../../util/persistent503.js';
 import { capTrim } from '../../util/capStr.js';
@@ -274,6 +276,11 @@ export function registerStorageRoutes(centralRouter, deps) {
         const { defaultOnboardDeps } = await import('../../bmusage/onboard/onboardRun.js');
         const r = HOLD.settleHold(agent, { appliedSig: String(req.query.applied || '').slice(0, 64), rejected: num(req.query.rej) }, await defaultOnboardDeps());
         const say = HOLD.settleText(r); if (say) console.log(`[bm-onboard] ${agent.slice(0, 64)} 반영 확인 — ${say}`);
+        if (say) {   // 74회차 R74W-5 — 저절로 한 일도 남긴다(전 · 후 값은 손으로 되살릴 때와 같은 칸 · 서버마다)
+          const each = r.each || []; const head = each.slice(0, 20); const more = each.length > head.length ? ` · 이름은 앞 ${head.length}대만(모두 ${each.length}대)` : '';
+          logAudit({ user: `edge:${agent.slice(0, 64)}`, action: 'bm-usage.onboard.held-settle', target: head.map((x) => x.name).join(', ').slice(0, 400) || agent.slice(0, 64), detail: `${say}${more}`.slice(0, 400), ip: req.ip || '',
+            ...(head.length ? auditChangeFields({ held: head.map((x) => x.name) }, { held: [], registered: Object.fromEntries(head.map((x) => [x.name, { os: x.os > 0, idrac: x.idrac > 0 }])) }) : {}) });
+        }
       } catch (e) { console.warn(`[bm-onboard] 중앙 항목 보관 정리 실패(다음 인출에 다시): ${String(e?.code || e?.message || e).slice(0, 120)}`); }
     }
     if (settingsUnreadable(res, ED.edgeDeployLoadError, '서버 등록 배포(bm-onboard-edge.json)')) return;   // 엣지는 지난 등록을 그대로 둔다

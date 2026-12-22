@@ -1,0 +1,116 @@
+/**
+ * pwrotate/nowAt.js — 회차의 대상이 **지금 어디에 등록되어 있는가** 를 답하는 자리 하나(랙 74회차 R74M-1).
+ *
+ * 왜: 대상의 접속처(주소 · 포트 · 장비 번호)는 회차를 만들 때 굳힌다(`op_targets.ref`). 사전 점검 · 단계 실행은 그 뒤 며칠에 걸쳐 돈다 — 그 사이 장비를 바꾸거나 주소를 고치거나 등록을 지운
+ *   서버의 **옛 접속처**로 비밀번호가 나갔다. 72 · 73회차는 다음 회차와 재검증만 막았다(보내는 길마다 따로 판정한 탓). 이제 보내는 길은 전부 `runner.runChunk` 하나이고, 거기서 묶음마다 여기에 묻는다.
+ *  · 대상 목록(`targets.loadTargets`)을 다시 만들지 않는다 — 묶음마다 부르므로 번호로 찾기만 한다. 무엇을 접속처로 보는지는 `endpoint.js` 하나다.
+ *  · 답: `{ ep }` 지금 등록된 접속처 · `{ why: 'gone' }` 지금 등록되어 있지 않다(그 주소를 지금 누가 쓰는지 모른다) · `{ why: 'unread' }` 그 vCenter 를 읽지 못해 모른다 · null 견줄 것이 없다.
+ *    등록부 · 보관을 못 읽으면 던진다(503) — **못 읽은 것은 없는 것이 아니다**.
+ *  · VM 은 vCenter 를 거친다(주소로 보내지 않는다) — 목록에 잠깐 없어도 견줄 것이 없을 뿐이다. 다시 지은 vCenter 의 같은 번호 다른 VM 은 고유 번호(instanceUuid)가 가린다.
+ *  · 엣지로 옮기는 중이라 보관한 항목(`moveHold.js`)은 아직 포탈의 서버다.
+ *  · ESXi 의 관리 주소는 못 읽을 때가 있다(그때 목록은 이름을 주소 자리에 쓴다) — 이름 ↔ 주소로 오락가락하는 것은 바뀐 것이 아니다.
+ *  · iDRAC 의 장비 번호는 등록부가 아니라 장비가 스스로 답한 태그가 먼저다(`idrac/deviceTag.js`).
+ */
+import { jparse } from './db.js';
+import { endpointOf, endpointChange } from './endpoint.js';
+import { execOf } from './targets.js';
+import { idracTagNow } from '../idrac/deviceTag.js';
+import { createYielder } from '../util/timeSlice.js';
+
+const s = (v) => String(v ?? '').trim();
+const unreadable = (what) => Object.assign(new Error(`${what} 읽지 못해 비밀번호를 보내지 않았습니다 — 잠시 뒤 다시 하세요`), { status: 503, expose: true, code: 'registry-unreadable' });
+export const kindOfKey = (key) => String(key ?? '').split(':', 1)[0];
+
+/** 지금의 등록을 묻는 창구 — 한 번 읽은 것은 `again()` 을 부를 때까지 **그때의** 답이다. @returns {Promise<{at:(t:object)=>({ep:object}|{why:string}|null), exec:(t:object)=>string, again:()=>void}>} */
+export async function nowIndex(db) {
+  const { isMockMode } = await import('../mock/demo/flags.js');
+  const mock = isMockMode();   // 데모의 대상은 등록부에 없는 것이 많다(화면용으로 꾸민 것 · 접속하지 않는다) — 없다고 막지 않는다
+  const [B, I, H, { store }, { targetsNow }, { loadVcenterConfig }] = await Promise.all([import('../bmstor/registry.js'), import('../idrac/registry.js'), import('../bmusage/onboard/moveHold.js'),
+    import('../store.js'), import('../vmclone/opDispatch.js'), import('../config.js')]);
+  const made = new Map();
+  const once = (k, make) => { if (!made.has(k)) made.set(k, make()); return made.get(k); };
+  const byId = (list) => { const m = new Map(); for (const x of list || []) if (x && x.id != null && !m.has(String(x.id))) m.set(String(x.id), x); return m; };
+  const held = (side) => once(`held:${side}`, () => { const list = H.heldEntries(side); if (H.holdLoadError()) throw unreadable('엣지로 옮기는 중인 서버의 보관 파일을'); return byId(list); });
+  const reg = { bm: () => once('bm', () => { const list = B.listBmServersShared(); if (B.registryLoadError()) throw unreadable('OS 계정 등록부(bm-storage.json)를'); return byId(list); }),
+    idrac: () => once('idrac', () => { const list = I.loadRegistryShared(); if (I.registryLoadError()) throw unreadable('iDRAC 등록부(idrac.json)를'); return byId(list); }),
+    x: () => once('x', () => byId(db.all('SELECT id, host, port, agent FROM extra_targets'))),
+    vm: () => once('vm', () => byId(store.get()?.vms)), esxi: () => once('esxi', () => byId(store.get()?.hosts)) };
+  const where = () => once('where', targetsNow);
+  const unread = (vc) => {   // 그 vCenter 의 호스트 목록을 지금 모르는가
+    const v = where().vcenters.find((x) => String(x.id) === vc);
+    if (!v) return !!loadVcenterConfig().readError;   // 등록에서 뺀 vCenter 는 모르는 것이 아니다
+    const st = (store.get()?.vcenters || []).find((x) => x && String(x.id) === vc);
+    return !st || st.stale === true || st.status !== 'connected';
+  };
+  const find = (t) => {
+    const kind = kindOfKey(t.key); const id = s(t.key).slice(kind.length + 1); if (!reg[kind]) return { kind, id, e: null };
+    const e = reg[kind]().get(id); if (e || (kind !== 'bm' && kind !== 'idrac')) return { kind, id, e: e || null };
+    return { kind, id, e: held(kind === 'bm' ? 'os' : 'idrac').get(id) || null, held: true };
+  };
+  return {
+    again: () => made.clear(),
+    at(t) {
+      const { kind, e, held: h } = find(t); if (!reg[kind]) return null;
+      const ref = jparse(t.ref, {});
+      if (!e) return kind === 'vm' || mock ? null : kind === 'esxi' && unread(s(ref.vcenterId)) ? { why: 'unread' } : { why: 'gone' };
+      if (kind === 'vm') return { ep: endpointOf(t.key, t.channel, { host: ref.host, uuid: e.instanceUuid }) };
+      if (kind === 'esxi') return { ep: endpointOf(t.key, t.channel, { host: !s(e.mgmtIp) || s(e.name) === s(ref.host) ? ref.host : e.mgmtIp, uuid: e.serviceTag }) };
+      return { ep: endpointOf(t.key, t.channel, { host: e.host, port: e.port, uuid: kind === 'idrac' ? (h ? H.heldTagOf(e) : idracTagNow(e)) : '' }) };
+    },
+    /** 지금 그 서버를 맡은 자리('local' | 'edge:<이름>' · '' = 정할 수 없거나 모른다). */
+    exec(t) {
+      const { kind, e } = find(t); if (!e) return '';
+      if (kind === 'bm') return 'local';
+      if (kind === 'x') return s(e.agent) ? `edge:${s(e.agent)}` : 'local';
+      const vc = s(e.vcenterId); if (kind === 'idrac' && !vc) return 'local';
+      const x = execOf(where().targets.get(vc)); return x === 'none' || x === 'conflict' ? '' : x;
+    },
+  };
+}
+
+/** 시험용 — 꾸민 대상 목록(`{rows, unreadVc?}` — `targets.loadTargets` 와 같은 꼴)으로 같은 창구를 만든다. */
+export function indexOfRows(list) {
+  const here = new Map(list.rows.map((r) => [r.key, r]));
+  return {
+    again: () => {},
+    at(t) { const r = here.get(t.key); return r ? { ep: endpointOf(t.key, r.channel ?? t.channel, { host: r.ip, port: r.port, uuid: r.uuid }) } : kindOfKey(t.key) === 'vm' ? null : { why: list.unreadVc?.has(s(jparse(t.ref, {}).vcenterId)) ? 'unread' : 'gone' }; },
+    exec(t) { const x = String(here.get(t.key)?.exec || ''); return x === 'local' || x.startsWith('edge:') ? x : ''; },
+  };
+}
+
+/** 이 대상이 지금 등록된 곳과 무엇이 다른가 — '' 그대로(또는 견줄 것이 없다) | 'addr' | 'device' | 'gone' | 'unread'. */
+export const whyNot = (idx, t) => { const at = idx.at(t); return !at ? '' : at.why || endpointChange(endpointOf(t.key, t.channel, jparse(t.ref, {})), at.ep) || ''; };
+
+/* ── 장비 번호를 모른 채 적힌 기록 채우기(74회차 R74S-1) ─────────────────────
+ * v3.121 까지의 기록 · 태그 없이 등록한 iDRAC 에서 만든 기록에는 장비 번호가 없다. 한쪽을 모르면 주소만 견주므로(그 기록으로 일하던 것이 멈추지 않게), 채워 두지 않으면 **그 뒤 장비를 바꿔도 알아보지 못한다**.
+ * 그래서 번호를 알게 되는 대로 한 번 적어 둔다 — 같은 주소일 때만, 비어 있을 때만. 채우는 순간의 판정은 전과 같고(주소가 같으면 보냈다) 그 뒤의 교체만 새로 알아본다. */
+const NO_ID = `(key LIKE 'vm:%' OR key LIKE 'esxi:%' OR key LIKE 'idrac:%')`;
+/** 원장의 '현재 값을 확인한 접속처' 에(이 대상의 것만) 지금 장비 번호를 채운다. */
+export function learnLedger(db, key, ep, rows = db.all('SELECT account, cur_ep FROM ledger WHERE key = ? AND cur IS NOT NULL', key)) {
+  if (!ep?.u) return;
+  for (const r of rows) {
+    const at = jparse(r.cur_ep, null); if (!at || at.u || endpointChange(at, ep) !== '') continue;
+    db.run('UPDATE ledger SET cur_ep = ? WHERE key = ? AND account = ? AND cur_ep = ?', JSON.stringify({ ...at, u: ep.u }), key, r.account, r.cur_ep);
+  }
+}
+/** 주기 정리 — 원장 전체와 열린 회차의 대상에서 비어 있는 장비 번호를 채운다(값 · 상태는 건드리지 않는다). 등록부를 못 읽은 종류는 다음에. busy = 돌고 있는 회차인가. */
+export async function learnDevices(db, idx, { busy = () => false } = {}) {
+  const pause = createYielder(); const at = (t) => { try { return idx.at(t)?.ep || null; } catch { return null; } };
+  const by = new Map();
+  for (const r of db.all(`SELECT key, account, cur_ep FROM ledger WHERE cur IS NOT NULL AND ${NO_ID} AND cur_ep LIKE '%"u":""%'`)) { if (!by.has(r.key)) by.set(r.key, []); by.get(r.key).push(r); }
+  for (const [key, rows] of by) { const ep = jparse(rows[0].cur_ep, {}); learnLedger(db, key, at({ key, channel: ep.c, ref: JSON.stringify({ host: ep.h, port: ep.p }) }), rows); await pause(); }
+  for (const o of db.all("SELECT id FROM ops WHERE status NOT IN ('running','done','cancelled')")) {
+    for (let last = ''; !busy(o.id);) {
+      const rows = db.all(`SELECT key, channel, ref FROM op_targets WHERE op_id = ? AND key > ? AND ${NO_ID} AND (ref LIKE '%"uuid":""%' OR ref NOT LIKE '%"uuid":%') ORDER BY key LIMIT 500`, o.id, last); if (!rows.length) break;
+      for (const t of rows) learnTarget(db, o.id, t, at(t));
+      last = rows.at(-1).key; await pause();
+    }
+  }
+}
+/** 회차의 대상 기록에 지금 장비 번호를 채운다(비어 있고 같은 주소일 때만). 채운 기록은 t.ref 에도. save = false 면 기억만(닫힌 회차의 기록은 고치지 않는다). */
+export function learnTarget(db, opId, t, ep, { save = true } = {}) {
+  const ref = jparse(t.ref, null); if (!ep?.u || !ref || s(ref.uuid) || endpointChange(endpointOf(t.key, t.channel, ref), ep) !== '') return;
+  const next = JSON.stringify({ ...ref, uuid: ep.u });
+  if (save) db.run('UPDATE op_targets SET ref = ? WHERE op_id = ? AND key = ? AND ref = ?', next, opId, t.key, t.ref);
+  t.ref = next;
+}

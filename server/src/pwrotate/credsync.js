@@ -26,7 +26,9 @@ import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { hostKey, endpointOf, sameEndpoint, endpointChange } from './endpoint.js';
+import { idracTagNow } from '../idrac/deviceTag.js';
 import { SHARED_TEXT, bmSharedReason, ownEntryCode } from './ownEntry.js';
+import { nowIndex } from './nowAt.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -191,13 +193,28 @@ function pick(list, row, prefix, match) {
  * 이 항목이 지금 가리키는 곳이 회차가 **실제로 접속한 곳**(대상 기록의 주소 · 포트)과 다른가(71회차 R71S-1 — 재현: 회차가 도는 사이 주소만 바꾼 항목에 앞 장비의 새 비밀번호가
  *   저장되고 다음 수집이 새 주소로 보냈다). 무엇이 '다른 곳' 인지는 각 등록부가 저장 비밀번호를 버리는 규칙과 같다 — iDRAC 은 스킴 · 주소 · 포트(idrac/hostForm.js) ·
  *   서버 등록부는 주소 · SSH 포트(WinRM 대상의 포트는 등록부 값이 아니라 설정값이라 견주지 않는다). 접속한 주소를 모르면 다른 곳으로 본다(저장하지 않는 쪽).
- *   iDRAC 은 서비스 태그도 본다(73회차 R73S-1 — 재현: 회차 도중 다른 법인이 같은 주소 · 같은 id 로 등록한 장비의 저장 비밀번호를 덮었다).
+ *   iDRAC 은 서비스 태그(tag — 장비가 스스로 답한 것 · idracTag)도 본다(73회차 R73S-1 — 재현: 회차 도중 다른 법인이 같은 주소 · 같은 id 로 등록한 장비의 저장 비밀번호를 덮었다).
  *   ⚠ 동기 — 이 판정과 저장 사이에 양보(await)를 넣지 않는다(그 사이 주소가 바뀌면 판정이 옛것이 된다).
  */
-function endpointMoved(prefix, row, sv) {
+function endpointMoved(prefix, row, sv, tag = '') {
   const key = `${prefix}:`;
-  return !sameEndpoint(endpointOf(key, row.channel, row), endpointOf(key, row.channel, { host: sv.host, port: sv.port, uuid: sv.serviceTag }));   // 판정은 endpoint.js 하나(원장이 값을 보낼 때와 같은 규칙)
+  return !sameEndpoint(endpointOf(key, row.channel, row), endpointOf(key, row.channel, { host: sv.host, port: sv.port, uuid: tag }));   // 판정은 endpoint.js 하나(원장이 값을 보낼 때와 같은 규칙)
 }
+/**
+ * 같은 장비를 가리키는 **다른 등록들**(74회차 R74M-4 — 재현: 파일로 등록한 서버를 대역 스캔이 한 번 더 등록하면 id 가 달라 두 줄이 된다. 회차는 앞 등록 하나로 비밀번호를 바꾸고 뒤 등록은
+ *   '같은 주소' 라 빼는데(`targets.js` duplicate-address), 뒤 등록에는 옛 비밀번호가 남아 수집이 그것으로 계속 로그인했다). 무엇이 같은 장비인지는 빼는 규칙과 같다: 통로 · 실행 위치 · 접속처.
+ * 답은 부르는 쪽이 양보 없이 바로 쓴다(이 함수가 등록부를 마지막에 다시 읽는다). list 는 읽기 전용 공유본(등록부 전체를 복사하지 않는다) — 항목을 고치지 않는다.
+ */
+async function sameBoxEntries(prefix, row, first, list) {
+  const win = row.channel === 'winrm'; const winOf = (x) => lc(x.os) === 'windows';
+  const same = () => list().filter((x) => x && x.id !== first.id && x.type !== 'ome' && (prefix !== 'bm' || winOf(x) === win) && !endpointMoved(prefix, row, x, prefix === 'idrac' ? idracTagNow(x) : ''));
+  if (!same().length) return [];
+  const idx = await nowIndex(null);
+  const at = (x) => idx.exec({ key: `${prefix}:${x.id}` }); const here = at(first);
+  return here ? same().filter((x) => at(x) === here) : [];
+}
+/** 등록부에서 지금 읽은 iDRAC 항목(보관 포함)이 어느 장비인가 — 보관한 것은 보관할 때 적어 둔 태그(74회차 R74S-3). */
+const idracTag = (H, sv) => (H?.heldEntries('idrac').includes(sv) ? H.heldTagOf(sv) : idracTagNow(sv));
 let vmSnap = { vms: null, uuid: new Map() };   // 스냅샷이 바뀌면 다시 만든다(대상 수만큼 목록을 돌지 않게)
 /** 그 번호(moref)가 지금 **다른 VM** 을 가리키는가(vCenter 를 다시 지음 — instanceUuid 가 양쪽에 있고 다를 때만). 그 VM 의 전용 계정으로 앞 VM 의 비밀번호를 적지 않는다(73회차 S 의 추정 — 재현해 고침). */
 async function otherVmNow(vmId, uuid) {
@@ -220,6 +237,8 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
   const byHost = match === 'host';
   const fail = (where, e, code = 'write-failed') => failed.push({ where, reason: String(e?.reason || e?.message || e || '').slice(0, 120), code });
   const skip = (where, code) => skipped.push({ where, reason: SHARED_TEXT[code] || CREDSYNC_REASONS[code] || code, code });
+  // 같은 장비의 둘째 등록(sameBoxEntries)에 저장하지 못한 것 — '저장하지 못한 서버' 칸(unsaved.js)은 이 대상의 항목만 다시 보므로 거기 두면 곧바로 풀린 것이 된다. 메모로 남긴다
+  const sameBoxFail = (where, x) => skipped.push({ where, reason: `같은 장비의 다른 등록 ‘${String(x.name || x.host || x.id).replaceAll(' · ', ' ').slice(0, 60)}’ 에는 저장하지 못했습니다(그 등록의 비밀번호를 직접 고치세요)`, code: 'same-box-write-failed' });
   const key = String(row?.key || '');
   if (key.startsWith('vm:')) {
     const vmId = key.slice(3); const isWin = row.family === 'windows';
@@ -252,9 +271,9 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
     }
   } else if (key.startsWith('bm:') || (byHost && key.startsWith('x:'))) {
     try {
-      const { listBmServersRaw, saveBmServer, inheritActive, registryWriteRefusal } = await import('../bmstor/registry.js');
-      const refusal = registryWriteRefusal();   // 등록부를 못 읽은 상태 — '저장한 곳 없음' 이 아니라 실패로 남긴다
-      if (refusal) { fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      const { listBmServersRaw, listBmServersShared, saveBmServer, inheritActive, registryLoadError } = await import('../bmstor/registry.js');
+      if (registryLoadError()) {   // 등록부를 못 읽은 상태(손상 포함 — 74회차 R74S-2: 쓰기 거절만 보면 손상된 빈 목록이 통과했다) — '저장한 곳 없음' 이 아니라 실패로 남긴다
+        fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
       const found = pick(listBmServersRaw(), row, 'bm', match);
       const H = found.sv ? null : HM;
@@ -267,19 +286,21 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
       //   (공통 계정) 승인 · 주소만 표지가 지워진다. 건너뛰고 사유를 남긴다(공통 계정은 회차를 닫을 때 syncSharedForOp 이 '전부 검증됨' 일 때만 갱신한다).
       if (!code) { const r = held ? H.editHeld('os', (x) => (x.id === held.id ? { ...x, password: newValue } : x)) : saveBmServer({ ...sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push(held ? 'bmstor-hold' : 'bmstor'); }
       else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('bmstor', code);   // 중앙: 등록부에 없거나 다른 계정이면 '저장한 곳 없음'(예전 그대로 — 메모를 남기지 않는다)
+      if (!byHost && sv) for (const x of await sameBoxEntries('bm', row, sv, listBmServersShared)) if (!ownEntryCode(x, account, { inheritActive, defaultUser: 'root' })) { const r = saveBmServer({ ...x, password: newValue }); if (r?.ok === false) sameBoxFail('bmstor', x); }
     } catch (e) { fail('bmstor', e); }
   } else if (key.startsWith('idrac:')) {
     try {
-      const { loadRegistry, updateServer, registryWriteRefusal, withPassword } = await import('../idrac/registry.js');
+      const { loadRegistry, loadRegistryShared, updateServer, registryLoadError, withPassword } = await import('../idrac/registry.js');
       const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
-      if (registryWriteRefusal()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      if (registryLoadError()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const found = pick(byHost ? loadRegistry().filter((x) => x && x.type !== 'ome') : loadRegistry(), row, 'idrac', match);
       const H = found.sv ? null : HM;
       if (H?.holdLoadError()) { fail('idrac', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const held = H ? heldOf(H, 'idrac', key) : null; const sv = found.sv || held;
-      const code = found.code || ownEntryCode(sv, account, { shared: false }) || (!byHost && sv && endpointMoved('idrac', row, sv) ? 'endpoint-moved' : '');
-      if (!code) { const r = held ? H.editHeld('idrac', (x) => (x.id === held.id ? withPassword(x, newValue) : x)) : updateServer(sv.id, { password: newValue }); if (r?.ok === false) fail('idrac', r); else updated.push(held ? 'idrac-hold' : 'idrac'); }
+      const code = found.code || ownEntryCode(sv, account, { shared: false }) || (!byHost && sv && endpointMoved('idrac', row, sv, idracTag(H, sv)) ? 'endpoint-moved' : '');
+      if (!code) { const r = held ? H.editHeld('idrac', (x) => (x.id === held.id ? withPassword(x, newValue) : x)) : updateServer(sv.id, { password: newValue }, { sameDevice: true }); if (r?.ok === false) fail('idrac', r); else updated.push(held ? 'idrac-hold' : 'idrac'); }
       else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('idrac', code);
+      if (!byHost && sv) for (const x of await sameBoxEntries('idrac', row, sv, loadRegistryShared)) if (!ownEntryCode(x, account, { shared: false })) { const r = updateServer(x.id, { password: newValue }, { sameDevice: true }); if (r?.ok === false) sameBoxFail('idrac', x); }
     } catch (e) { fail('idrac', e); }
   }
   return { updated, failed, skipped };
@@ -422,7 +443,7 @@ async function sharedPass(out, { db, L, kind, campaign, single, ownOp = null, by
       if (endpointChange(ep, now) === 'addr' && !(ep.u && now.u && ep.u !== now.u)) movedFrom.set(`${prefix}-moved:${id}`, key);
       return `${prefix}-moved:${id}`;
     };
-    const userKey = (prefix, s, acct) => at(prefix, s.id, acct, { host: s.host, port: s.port, uuid: s.serviceTag });
+    const userKey = (prefix, s, acct) => at(prefix, s.id, acct, { host: s.host, port: s.port, uuid: prefix === 'idrac' ? idracTag(H, s) : '' });
     const vmKey = (v, acct) => at('vm', v.id, acct, { uuid: v.instanceUuid });
     const memo = new Map();
     const pause = createYielder();

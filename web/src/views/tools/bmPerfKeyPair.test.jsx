@@ -143,7 +143,7 @@ describe('⑤-2 저장 단계 — key-conflict 사유를 화면이 이름으로 
   it('서버 사유 표에 있고 · 대상 아닌 서버 각주 · 등록 누락 점검이 같은 사유를 글로', () => {
     expect(NO_PATH_REASON['key-conflict']).toMatch(/수집하지 않습니다/);
     expect(skippedNotes({ 'key-conflict': 2 }, NO_PATH_REASON)[0]).toMatch(/^\*\*키 충돌 2대\*\*/);
-    expect(MISS_REASON_TEXT['key-conflict']).toMatch(/서비스태그/);
+    expect(MISS_REASON_TEXT['key-conflict']).toMatch(/그 서버의 service_tag 를 적어 올리면/);
   });
 });
 

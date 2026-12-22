@@ -21,7 +21,9 @@ import { fetchPower, fetchInventory } from './redfish.js';
 import { testOme } from './ome.js';
 import { expandIpList } from './iprange.js';
 import { bumpFleetRev } from '../insights/fleetRev.js';
-import { removeInventory } from './invCache.js';
+import { removeInventory, markInventoryStale } from './invCache.js';
+import { idracTagNow } from './deviceTag.js';
+import { deviceTagOf } from '../bmusage/commonTag.js';
 import { removeSensorDetail } from './sensorDetailCache.js';
 import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
@@ -38,6 +40,21 @@ function dropDerivedCaches(ids) {
     try { removeSensorDetail(id); } catch { /* best effort */ }
     try { clearSensorSeries(id); } catch { /* best effort */ }
   }
+}
+
+/**
+ * 등록이 바뀌어 저장해 둔 인벤토리가 **앞 장비의 것일 수 있을 때** 버리거나 다시 읽게 한다(74회차 R74S-3 — '지금 어느 장비인가' 는 인벤토리의 태그가 먼저다 · deviceTag.js).
+ *  · 접속처가 바뀜 · 인벤토리와 다른 태그로 다시 등록함(스캔은 방금 장비에게 물은 것이라 등록값이 그대로여도) → 버린다. 다음 수집이 새로 읽는다.
+ *  · 비밀번호만 바뀜 → 장비를 바꾸고 새 비밀번호를 넣은 것일 수 있다: 다음 수집에서 바로 다시 읽는다(30분을 기다리지 않는다). 포탈이 스스로 바꾼 비밀번호(sameDevice)는 아니다.
+ *  · 버린 뒤에도 다시 읽기 표지를 세운다 — 앞 접속처를 읽던 중이던 수집이 늦게 끝나 앞 장비의 것을 도로 넣어도 다음 주기가 새로 읽는다.
+ */
+function staleInventory(prev, next, { scanned = false, sameDevice = false } = {}) {
+  if (!prev || !next || next.type === 'ome') return;
+  const tag = deviceTagOf(next.serviceTag); const read = idracTagNow({ id: next.id });
+  const other = !!tag && !!read && tag !== read && (scanned || tag !== deviceTagOf(prev.serviceTag));
+  const moved = accessMoved({ host: savedCarryKey(prev.host) }, { host: next.host }, ['host']);
+  if (moved || other) removeInventory(next.id);
+  if (moved || other || (!sameDevice && prev.password !== next.password)) markInventoryStale(next.id);
 }
 
 const FILE = path.join(config.configDir, 'idrac.json');
@@ -305,15 +322,17 @@ export function addServer(body) {
   return { ok: true, server: redact(entry) };
 }
 
-export function updateServer(id, body) {
+/** @param {{sameDevice?:boolean}} [o] sameDevice = 포탈이 그 장비의 비밀번호를 스스로 바꾼 뒤의 저장(credsync) — 인벤토리를 다시 읽을 까닭이 없다 */
+export function updateServer(id, body, { sameDevice = false } = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): '없는 서버' 보다 먼저
   const list = loadRegistry();
   const idx = list.findIndex((s) => s.id === id);
   if (idx === -1) return { ok: false, reason: `없는 서버: ${id}` };
-  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx]);
+  const prev = list[idx]; const [entry, err, droppedSecrets] = normalize({ ...body, id }, prev);
   if (err) return { ok: false, reason: err };
   list[idx] = entry;
   saveRegistry(list);
+  staleInventory(prev, entry, { sameDevice });
   return { ok: true, server: redact(entry), droppedSecrets };
 }
 
@@ -393,7 +412,7 @@ export function removeServer(id) {
  * Import a list of servers. `mode` 'merge' (default) upserts by id; 'replace'
  * swaps the whole registry. Returns { ok, mode, added, updated, skipped[], total }.
  */
-export function importServers(incoming, mode = 'merge', { replaceScope = null } = {}) {
+export function importServers(incoming, mode = 'merge', { replaceScope = null, scanned = false } = {}) {
   if (!Array.isArray(incoming)) return { ok: false, reason: 'servers 배열을 찾을 수 없습니다.' };
   // 93회차 F2: 등록부 읽기 오류면 먼저 409 결과로 — 예전에는 saveRegistry 의 마지막 방어선(assertWritable)이 던져
   //   가져오기 · 일괄 등록 · 스캔 등록 · 온보딩이 사유 없는 'bad request'(전역 오류 처리기)나 예외를 받았다(addServer 와 같은 순서).
@@ -451,6 +470,7 @@ export function importServers(incoming, mode = 'merge', { replaceScope = null } 
   const keptIds = new Set(result.map((s) => s.id));
   const droppedIds = existing.filter((s) => !keptIds.has(s.id)).map((s) => s.id);
   if (droppedIds.length) dropDerivedCaches(droppedIds);
+  { const was = new Map(existing.map((s) => [s.id, s])); for (const entry of valid) staleInventory(was.get(entry.id), entry, { scanned }); }
   // v2.770(점검 R5-E4-01): 스캔 교체(replaceScope)로 지운 등록 id(= 스캔 등록은 접속 주소)를 싣는다 — 일반 무응답 1회로도 교체가 지우므로
   //   무엇을 지웠는지 결과·감사 로그가 말해야 한다(registerScanned). 상한 200 + 절단 표지.
   const REMOVED_IDS_MAX = 200;
@@ -546,7 +566,7 @@ export function registerScanned(found, username, password, mode = 'merge', vcent
   }));
   // v2.742(감사 DEV-01): 스캔 등록의 replace-datacenter 는 **언제나** 범위를 준다 — 엔트리 id·대역을 모르는 호출(구버전 중앙의 잡 등)이면
   //   범위가 비어 아무것도 지우지 않는다(= 병합). 법인 전체 교체로 떨어지지 않게 한다.
-  const r = importServers(servers, mode, mode === 'replace-datacenter' ? { replaceScope: makeScanReplaceScope({ scanRangeId: rid, ranges: scanRanges }) } : {});
+  const r = importServers(servers, mode, { scanned: true, ...(mode === 'replace-datacenter' ? { replaceScope: makeScanReplaceScope({ scanRangeId: rid, ranges: scanRanges }) } : {}) });
   // v2.770(점검 R5-E4-01): 교체가 지운 등록(자격증명·인벤토리·센서 이력 포함)을 감사 로그·콘솔에 남긴다 — 일반 무응답 1회로도 지워지므로
   //   (폐기 서버 정리가 replace 의 목적이라 강등하지 않는다) 사람이 나중에 '무엇이 왜 사라졌는지' 를 찾을 수 있어야 한다.
   if (r.ok && (r.removed || 0) > 0) {

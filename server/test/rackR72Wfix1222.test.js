@@ -57,18 +57,19 @@ const post = (p, body) => new Promise((ok) => { const res = { status() { return 
 
 /* ── 실제 회차(대상 → 사전 점검 → 새 값 → 실행 → 검증 → 저장 계정 갱신) — 가짜는 iDRAC HTTP 응답 하나 ── */
 const devices = new Map();   // 주소 → 장비 비밀번호
+let onPatch = null;   // 실행 도중(첫 장비가 새 값을 받는 순간) 한 번 부를 일 — 실행 전에 바뀐 서버에는 이제 보내지 않는다(74회차)
 const J = (status, body) => ({ status, headers: { get: () => '' }, json: async () => body });
 X._setChannelsForTest(() => ({ idrac: CI.createIdracChannel({ _fetch: async (url, o) => {
   const u = new URL(url); if (!devices.has(u.hostname)) throw new Error('connect ECONNREFUSED');
   const [, pw] = Buffer.from(o.headers.Authorization.slice(6), 'base64').toString().split(':'); if (pw !== devices.get(u.hostname)) return J(401, {});
-  if (o.method === 'PATCH') { devices.set(u.hostname, JSON.parse(o.body).Password); return J(200, {}); }
+  if (o.method === 'PATCH') { const f = onPatch; onPatch = null; f?.(); devices.set(u.hostname, JSON.parse(o.body).Password); return J(200, {}); }
   if (/Accounts$/.test(u.pathname)) return J(200, { Members: [{ '@odata.id': `${u.pathname}/2` }] });
   if (/Accounts\/2$/.test(u.pathname)) return J(200, { '@odata.id': u.pathname, Id: '2', UserName: 'root', RoleId: 'Administrator', Enabled: true });
   return J(200, { AccountService: { '@odata.id': '/redfish/v1/AccountService' }, Accounts: { '@odata.id': '/redfish/v1/AccountService/Accounts' }, Members: [] });
 } }) }));
-async function realOp(name, ids, between) {
+async function realOp(name, ids, during) {
   const op = await O.createOp({ campaign: name, kind: 'idrac', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root' }, pilotCount: ids.length, scope: { keys: ids.map((i) => `idrac:${i}`) } }, { by: 'alice' });
-  let r = await R.startPrecheck(op.id); await r.done; await R.makePlan(op.id, {}, { by: 'alice' }); between();
+  let r = await R.startPrecheck(op.id); await r.done; await R.makePlan(op.id, {}, { by: 'alice' }); onPatch = during;
   r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done;
   const db = await pwDb(); const out = Object.fromEntries(db.all('SELECT key, state, detail FROM op_targets WHERE op_id = ?', op.id).map((t) => [t.key.slice(6), t]));
   await R.closeOp(op.id, {}); return out;
@@ -111,7 +112,7 @@ test('R72W-4 회차의 메모 — 저장하지 못한 서버를 회차가 센다
   St.saveSettings({ ...St.loadSettings(), reverifyHours: 24 });
   const op = await O.createOp({ campaign: '메모', kind: 'idrac', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root' }, pilotCount: 3, scope: { keys: ['idrac:m1', 'idrac:m2', 'idrac:m3'] } }, { by: 'alice' });
   let r = await R.startPrecheck(op.id); await r.done; const db = await pwDb(); const note = () => db.get('SELECT note FROM ops WHERE id = ?', op.id).note || ''; assert.equal(note().includes('저장하지 못한'), false); await R.makePlan(op.id, {}, { by: 'alice' });
-  IDR.updateServer('m1', { host: 'https://10.84.9.9' }); r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done; const of = (k) => { const t = db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', op.id, `idrac:${k}`); return { state: t.state, detail: O.publicTarget(t).detail }; };   // 화면이 받는 메모(저장하지 못한 것은 unsaved 칸에서 만든다)
+  onPatch = () => IDR.updateServer('m1', { host: 'https://10.84.9.9' }); r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done; const of = (k) => { const t = db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', op.id, `idrac:${k}`); return { state: t.state, detail: O.publicTarget(t).detail }; };   // 화면이 받는 메모(저장하지 못한 것은 unsaved 칸에서 만든다)
   assert.match(note(), /새 비밀번호를 포탈에 저장하지 못한 서버 1대\(‘사유’ 칸\)/); assert.deepEqual([of('m1').state, of('m2').detail], ['changed', '저장 계정 갱신(iDRAC 계정)']); assert.equal(/\(idrac\)|\(bmstor\)/.test(of('m1').detail), false);
   // 재검증: 통과를 앞에 적고 저장 메모는 남긴다 · 다시 하면 앞 재검증의 말만 바뀐다 · 회차 메모의 대수도 다시 센다
   IDR.updateServer('m1', { host: 'https://10.84.1.1' }); const re = async () => { const v = await R.startVerify(op.id, { re: true }); await v.done; }; await re(); await re();

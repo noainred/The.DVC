@@ -45,7 +45,7 @@ test('서버 등록부를 못 읽었으면 “없는 서버” 가 아니다 —
   const file = path.join(tmp, 'bm-storage.json'); fs.mkdirSync(file);   // 읽기 오류(EISDIR)
   const host = '10.41.0.9'; fleet.set(host, { root: 'OLD-1' });
   const row = { key: 'bm:b9', kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: 'b9', hostName: 'b9', ip: host, port: 22, corp: 'vcC', corpName: 'x', vcenterId: 'vcC', exec: 'local', account: 'root', ad: 'none' };
-  const op = await run('rderr', ['bm:b9'], { _targets: { rows: [row] } }); assert.equal((await targets(op)).get('bm:b9')?.state, 'changed', JSON.stringify((await targets(op)).get('bm:b9'))); await close(op); sent.length = 0;
+  R._setTargetsForTest(async () => ({ rows: [row] })); const op = await run('rderr', ['bm:b9'], { _targets: { rows: [row] } }); R._setTargetsForTest(null); /* 회차가 도는 동안은 읽혔다 */ assert.equal((await targets(op)).get('bm:b9')?.state, 'changed', JSON.stringify((await targets(op)).get('bm:b9'))); await close(op); sent.length = 0;
   const r = await reverify(op); assert.match(String(r.err), /등록부\(bm-storage\.json\)를 읽지 못해/, JSON.stringify(r)); assert.deepEqual(got(host), []); assert.doesNotMatch((await targets(op)).get('bm:b9').detail, /재검증 안 함/);
   await due(op, 1000); await tick(op); assert.equal(await doneAt(op), null, '못 읽은 것을 재검증한 것으로 적었다');
   fs.rmdirSync(file); fs.writeFileSync(file, JSON.stringify({ servers: [{ id: 'b9', name: 'b9', host, port: 22, username: 'root', password: 'OLD-1', os: 'linux', vcenterId: 'vcC', mounts: ['/'] }] }));

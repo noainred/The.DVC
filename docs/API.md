@@ -152,12 +152,12 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
 | POST | `/bareos-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:202](../server/src/routes/central/opsRoutes.js#L202) |
 | GET | `/bareos-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:192](../server/src/routes/central/opsRoutes.js#L192) |
-| GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:307](../server/src/routes/central/storageRoutes.js#L307) |
-| GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:290](../server/src/routes/central/storageRoutes.js#L290) |
-| GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:262](../server/src/routes/central/storageRoutes.js#L262) |
+| GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:314](../server/src/routes/central/storageRoutes.js#L314) |
+| GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:297](../server/src/routes/central/storageRoutes.js#L297) |
+| GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:264](../server/src/routes/central/storageRoutes.js#L264) |
 | GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:420](../server/src/routes/central/opsRoutes.js#L420) |
 | POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:425](../server/src/routes/central/opsRoutes.js#L425) |
-| GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
+| GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:239](../server/src/routes/central/storageRoutes.js#L239) |
 | POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:765](../server/src/routes/central.js#L765) |
 | GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:371](../server/src/routes/central/opsRoutes.js#L371) |
 | POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:376](../server/src/routes/central/opsRoutes.js#L376) |
@@ -168,10 +168,10 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/cvp-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:164](../server/src/routes/central/cvpIsiduRoutes.js#L164) |
 | POST | `/cvp-flow` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:108](../server/src/routes/central/cvpIsiduRoutes.js#L108) |
 | POST | `/cvp-l3` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:134](../server/src/routes/central/cvpIsiduRoutes.js#L134) |
-| POST | `/disk-bad` | `requireCentral` | [server/src/routes/central/storageRoutes.js:165](../server/src/routes/central/storageRoutes.js#L165) |
-| GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:151](../server/src/routes/central/storageRoutes.js#L151) |
-| GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:189](../server/src/routes/central/storageRoutes.js#L189) |
-| POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:196](../server/src/routes/central/storageRoutes.js#L196) |
+| POST | `/disk-bad` | `requireCentral` | [server/src/routes/central/storageRoutes.js:167](../server/src/routes/central/storageRoutes.js#L167) |
+| GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:153](../server/src/routes/central/storageRoutes.js#L153) |
+| GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:191](../server/src/routes/central/storageRoutes.js#L191) |
+| POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:198](../server/src/routes/central/storageRoutes.js#L198) |
 | POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1717](../server/src/routes/central.js#L1717) |
 | POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:671](../server/src/routes/central.js#L671) |
 | GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1953](../server/src/routes/central.js#L1953) |
@@ -195,8 +195,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/onefs-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:221](../server/src/routes/central/opsRoutes.js#L221) |
 | POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1678](../server/src/routes/central.js#L1678) |
 | GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1667](../server/src/routes/central.js#L1667) |
-| POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
-| GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
+| POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:123](../server/src/routes/central/storageRoutes.js#L123) |
+| GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:228](../server/src/routes/central/storageRoutes.js#L228) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
 | POST | `/pdu-data` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:70](../server/src/routes/central/pduSanRoutes.js#L70) |
 | GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:281](../server/src/routes/central/opsRoutes.js#L281) |
@@ -214,8 +214,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/sanswitch-flow-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:212](../server/src/routes/central/pduSanRoutes.js#L212) |
 | POST | `/sanswitch-perf` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:141](../server/src/routes/central/pduSanRoutes.js#L141) |
 | POST | `/sanswitch-test-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:200](../server/src/routes/central/pduSanRoutes.js#L200) |
-| GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:91](../server/src/routes/central/storageRoutes.js#L91) |
-| POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:323](../server/src/routes/central/storageRoutes.js#L323) |
+| GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:93](../server/src/routes/central/storageRoutes.js#L93) |
+| POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:330](../server/src/routes/central/storageRoutes.js#L330) |
 | POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:652](../server/src/routes/central/opsRoutes.js#L652) |
 | GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:633](../server/src/routes/central/opsRoutes.js#L633) |
 | GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:808](../server/src/routes/central.js#L808) |
@@ -1249,13 +1249,13 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/bm-usage/maintenance/preview` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmMaint.js:377](../server/src/routes/api/bmMaint.js#L377) |
 | POST | `/tools/bm-usage/onboard/analyze` | 역할 `admin` · 권한 `tools`, `data.csv` · `noDemo` | [server/src/routes/api/bmOnboard.js:235](../server/src/routes/api/bmOnboard.js#L235) |
 | POST | `/tools/bm-usage/onboard/apply` | 역할 `admin` · 권한 `tools`, `data.csv` · `noDemo` | [server/src/routes/api/bmOnboard.js:251](../server/src/routes/api/bmOnboard.js#L251) |
-| GET | `/tools/bm-usage/onboard/codes` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:409](../server/src/routes/api/bmOnboard.js#L409) |
-| DELETE | `/tools/bm-usage/onboard/edge-rows` | 역할 `admin` · 권한 `tools` · `noDemo` | [server/src/routes/api/bmOnboard.js:317](../server/src/routes/api/bmOnboard.js#L317) |
+| GET | `/tools/bm-usage/onboard/codes` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:411](../server/src/routes/api/bmOnboard.js#L411) |
+| DELETE | `/tools/bm-usage/onboard/edge-rows` | 역할 `admin` · 권한 `tools` · `noDemo` | [server/src/routes/api/bmOnboard.js:319](../server/src/routes/api/bmOnboard.js#L319) |
 | GET | `/tools/bm-usage/onboard/edge-rows` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:280](../server/src/routes/api/bmOnboard.js#L280) |
-| POST | `/tools/bm-usage/onboard/held/restore` | 역할 `admin` · 권한 `tools` · `noDemo` | [server/src/routes/api/bmOnboard.js:332](../server/src/routes/api/bmOnboard.js#L332) |
-| GET | `/tools/bm-usage/onboard/missing` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:350](../server/src/routes/api/bmOnboard.js#L350) |
+| POST | `/tools/bm-usage/onboard/held/restore` | 역할 `admin` · 권한 `tools` · `noDemo` | [server/src/routes/api/bmOnboard.js:334](../server/src/routes/api/bmOnboard.js#L334) |
+| GET | `/tools/bm-usage/onboard/missing` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:352](../server/src/routes/api/bmOnboard.js#L352) |
 | GET | `/tools/bm-usage/onboard/template.csv` | 역할 `admin` · 권한 `tools`, `data.csv` | [server/src/routes/api/bmOnboard.js:223](../server/src/routes/api/bmOnboard.js#L223) |
-| POST | `/tools/bm-usage/onboard/test` | 역할 `admin` · 권한 `tools` · `noDemo` · `textFields` | [server/src/routes/api/bmOnboard.js:394](../server/src/routes/api/bmOnboard.js#L394) |
+| POST | `/tools/bm-usage/onboard/test` | 역할 `admin` · 권한 `tools` · `noDemo` · `textFields` | [server/src/routes/api/bmOnboard.js:396](../server/src/routes/api/bmOnboard.js#L396) |
 | GET | `/tools/bm-usage/perf-rules` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:311](../server/src/routes/api/bmPerfOps.js#L311) |
 | PUT | `/tools/bm-usage/perf-rules` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` | [server/src/routes/api/bmPerfOps.js:312](../server/src/routes/api/bmPerfOps.js#L312) |
 | POST | `/tools/bm-usage/perf-rules/dry-run` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/bmPerfOps.js:313](../server/src/routes/api/bmPerfOps.js#L313) |

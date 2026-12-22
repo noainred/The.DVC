@@ -12,6 +12,8 @@
  *  4. 가려낼 수 없으면(같은 법인에 같은 이름이 둘 · 짝이 다른 서버) 고르지 않는다.
  *  5. 서비스 태그는 **장비를 가리키는 값일 때만** 근거다 — 화이트박스 기본값(‘To Be Filled By O.E.M.’ · 0000000 — bmusage/commonTag.js)은 여러 서버에 같아 없는 것으로 본다(73회차: 그런 서버가 하나만
  *     등록되어 있으면 다른 화이트박스의 행이 그 서버를 자기 것으로 덮어썼다).
+ *  6. **배포 행 · 보관은 이름으로 구분하므로, 이 행의 서버와 이름만 같은 다른 서버의 것일 수 있다**(74회차 R74L-1 · `apart`) — 이 행이 가리키는 중앙 등록이 따로 있고 그것과 태그(모르면 주소)가 다르면 두 서버다.
+ *     예전에는 법인이 같다는 것만으로 이 행의 것으로 봐, 엣지에 있던 앞 서버가 배포 목록과 보관에서 말없이 사라졌다(재현 — 따로 바꾼 비밀번호까지). 따로 등록된 것이 없으면 그 이름을 이어받은 새 장비다(규칙 1).
  * 볼 수 없는 등록(범위 계정)은 없는 것과 같은 꼴로 다루고 `hidden` 만 세운다(적용이 막는다).
  */
 import { deviceTagOf } from '../commonTag.js';
@@ -141,7 +143,23 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
   /** 그 등록을 고치는 다른 행의 번호(없으면 0). */
   const takenBy = (part, e, line) => { const c = claims[part].get(e); return c && c.line !== line ? c.line : 0; };
 
-  return { of, claim, claimName, takenBy, near,
+  /**
+   * 이름이 같은 배포 행 · 보관 x 와 이 행이 가리키는 중앙 등록(who = of(…) 의 답)이 **따로 있는 두 서버**인가(규칙 6). x = { corp, serviceTag, idracHost, osHost }
+   *  한쪽이라도 태그(양쪽 다 알 때)나 주소가 맞으면 같은 서버다. 맞는 것이 없으면 — 법인이 다르거나, 태그가 다르거나, 같은 종류의 등록을 둘 다 가질 때(주소가 다른 iDRAC 둘) 두 서버다.
+   *  같은 법인에서 종류가 다르면(중앙에 OS · 엣지에 iDRAC) 한 서버의 두 쪽이다.
+   */
+  const apart = (x, { exIdr, exOs }, tag) => {
+    const xt = tagOf(x); let two = false;
+    for (const [e, at, k, mine] of [[exIdr, t(x.idracHost), idracKeyOf, 'idrac'], [exOs, t(x.osHost), hostKeyOf, 'os']]) {
+      if (!e) continue;
+      const et = (mine === 'idrac' && tagOf(e)) || deviceTagOf(tag);   // OS 등록에는 태그가 없다 — 이 행이 적은 것
+      if (xt && et ? xt === et : at && k(at) === k(e.host)) return false;
+      if ((xt && et) || at || !near(corpOf(e), t(x.corp))) two = true;
+    }
+    return two;
+  };
+
+  return { of, claim, claimName, takenBy, near, apart,
     idracAt: (k) => hostI.get(k) || [], osAt: (k) => hostO.get(k) || [], named: (n) => [...(nameI.get(lc(n)) || []), ...(nameO.get(lc(n)) || [])] };
 }
 

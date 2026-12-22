@@ -87,7 +87,7 @@ async function localChannels(signal) {
 
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
- * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, _channels?:object}} [o]
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, still?:(key:string)=>boolean, _channels?:object}} [o] still = 이 대상에 접속하기 직전에 묻는다(지금도 그 서버인가). 아니면 접속하지 않고 결과도 없다(null) — 까닭은 묻는 쪽이 안다
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
 export async function runBatch(batch, o = {}) {
@@ -100,6 +100,7 @@ export async function runBatch(batch, o = {}) {
       const ch = chs[t.channel];
       if (!ch) return { key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
       const sent = []; const attempts = [];
+      if (o.still && !o.still(t.key)) return null;
       try {
         return await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;

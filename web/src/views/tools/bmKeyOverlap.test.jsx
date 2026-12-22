@@ -90,7 +90,7 @@ describe('3차 재확인 H2 — OS 등록을 법인 불일치로 잃은 서버�
   it('대상이 아닌 서버(사유별) · 누락 점검 사유 · 행 표지 · 각주', () => {
     expect(skippedNotes({ 'os-foreign': 1, 'os-ambiguous': 2 }, NO_PATH_REASON)).toEqual([
       expect.stringMatching(/^\*\*OS 등록 다른 법인 1대\*\* — OS 계정 등록이 다른 법인으로/), expect.stringMatching(/^\*\*OS 등록 모호 2대\*\* — OS 계정 등록을 하나로/)]);
-    expect(MISS_REASON_TEXT['os-foreign']).toMatch(/다른 법인/); expect(MISS_REASON_TEXT['os-ambiguous']).toMatch(/법인을 지정/);
+    expect(MISS_REASON_TEXT['os-foreign']).toMatch(/다른 법인/); expect(MISS_REASON_TEXT['os-ambiguous']).toMatch(/그 서버의 corp\(법인\)/);
     expect(missingMark(['os-foreign', 'os-ambiguous'])).toBe('OS 등록 다른 법인 · OS 등록 모호');
     expect(missingFootnotes([{ missing: ['os-foreign'] }, { missing: ['os-ambiguous'] }]).join(' ')).toMatch(/OS 등록 다른 법인.*OS 등록 모호|OS 등록 모호.*OS 등록 다른 법인/);
     for (const v of [NO_PATH_REASON['os-foreign'], NO_PATH_REASON['os-ambiguous'], MISS_REASON_TEXT['os-foreign'], MISS_REASON_TEXT['os-ambiguous']]) expect(v.includes('`')).toBe(false);

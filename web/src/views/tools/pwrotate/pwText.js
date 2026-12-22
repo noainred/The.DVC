@@ -35,7 +35,7 @@ export const HIST_EVENT = {
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
   'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 이력에 봉인돼 있으나 화면에서 열람하지 못함)',
   'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
-  'cur-moved': '다른 주소에서 확인한 현재 값을 이력으로 내림(값은 봉인돼 있으나 화면에서 열람하지 못함)',
+  'cur-moved': '다른 주소 · 장비에서 확인한 현재 값을 이력으로 내림(값은 봉인돼 있으나 화면에서 열람하지 못함)',
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
@@ -109,6 +109,17 @@ export function waveName(wave, lastWave, waves = []) {
   if (wave === 0) return '시험 변경';
   const pct = waves[wave - 1];
   return wave >= lastWave ? '전체 단계' : `${wave}단계${pct != null ? `(누적 ${pct}%)` : ''}`;
+}
+
+/**
+ * 지금 단계 — 단계는 법인마다 따로 나아가므로 법인들의 '마지막으로 넣은 단계' 범위로 보인다(마지막에 시작한 단계 번호 하나로 보이면 법인을 골라 시작할 때 거꾸로 간다).
+ *   74회차: 단계에 넣은 서버가 모두 빠졌으면(접속 주소 · 장비가 바뀜 · 허용 시간 밖 · 다시 대기로) 서버의 셈은 -1 이다 — 이미 시작한 회차를 '시작 전' 이라고 하지 않는다(목록은 '시험 변경' 이라고 한다).
+ */
+export function stageText(op) {
+  const st = op.stages; const name = (w) => waveName(w, op.lastWave, op.settings.waves);
+  if (!st || st.max == null) return name(op.wave);
+  if (st.max < 0 && op.wave >= 0) return `${name(op.wave)}(넣은 서버가 모두 빠짐)`;
+  return st.mixed && st.min !== st.max ? `${name(st.min)} ~ ${name(st.max)}(법인마다 다름)` : name(st.max);
 }
 
 /** 회차 진행 줄 — [{k,label,done,on}] */

@@ -212,7 +212,7 @@ describe('키 충돌 — 오류 없이 틀린 값을 만드는 종류다(v2.550.
     expect(s).toContain('키 1건');
     expect(s).toContain('DUP1(bm-a · bm-b)');
     expect(s).toContain('다른 서버 것으로 보이고');
-    expect(s).toContain('서비스태그를 채우면');
+    expect(s).toContain('service_tag(서비스 태그)를 적어 올리면');
   });
   it('수집하지 않는다는 사실 · 이미 쌓인 값은 지우지 않았다는 사실을 말한다(사용자가 사라진 서버를 찾지 않게)', () => {
     const s = keyConflictNote([{ key: 'A', names: ['x'] }, { key: 'A', names: ['y'] }]);

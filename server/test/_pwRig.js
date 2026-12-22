@@ -51,13 +51,16 @@ export async function pwRig(prefix, { edge = '' } = {}) {
   const note = async (id) => (await DB.pwDb()).get('SELECT note FROM ops WHERE id = ?', id).note || '';
   const mk = (campaign, keys, { _targets = null, ...o } = {}) => O.createOp({ campaign, kind: String(keys[0]).startsWith('idrac:') ? 'idrac' : 'os', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root', linuxLogin: ['root'] }, pilotCount: 9, scope: { keys }, ...o }, { by: 'alice', _targets });
   const wait = async (x) => { const r = await x; if (r?.done) await r.done; return r; };
-  /** 회차 하나를 닫기 전까지(사전 점검 → 새 값 → 실행 · 검증). between = 새 값을 만든 뒤 실행 전에. 넣을 서버가 없으면 사전 점검까지. */
-  async function run(campaign, keys, { between = null, value = null, ...o } = {}) {
+  /** 회차 하나를 닫기 전까지(사전 점검 → 새 값 → 실행 · 검증). between = 새 값을 만든 뒤 실행 전에 · during = 실행 도중(첫 장비가 새 값을 받기 직전) 한 번. 넣을 서버가 없으면 사전 점검까지. */
+  async function run(campaign, keys, { between = null, during = null, value = null, ...o } = {}) {
     const op = await mk(campaign, keys, value ? { method: 'single', singleScope: 'all', ...o } : o);
     if ([...(await targets(op.id)).values()].every((t) => t.state === 'skipped')) return op.id;
     await wait(R.startPrecheck(op.id)); const p = await R.makePlan(op.id, value ? { single: { values: { '*': value } } } : {}, { by: 'alice' }).catch((e) => ({ err: e.message }));
     if (p.ok === false) throw new Error(`새 값을 만들지 못했습니다: ${JSON.stringify(p).slice(0, 300)}`);
-    if (between) await between(op.id); if (p.ok && p.servers) await wait(R.startWave(op.id, { by: 'alice', ackAttention: true }));
+    if (between) await between(op.id); const old = hook.change; let once = during;
+    if (during) hook.change = async (...x) => { const f = once; once = null; if (f) await f(op.id); return old ? old(...x) : true; };
+    try { if (p.ok && p.servers) await wait(R.startWave(op.id, { by: 'alice', ackAttention: true })); } finally { if (during) hook.change = old; }
+    if (during && once) throw new Error('실행 도중에 부를 자리가 오지 않았습니다');
     return op.id;
   }
   const close = async (id) => { await R.closeOp(id, {}); return C.syncSharedForOp(id, { by: 'alice' }); };
@@ -71,7 +74,7 @@ export async function pwRig(prefix, { edge = '' } = {}) {
   const acct = (name, kind, username, password) => { const r = KS.saveAccount({ name, kind, username, password }, { by: 't' }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.account.id; };
 
   /* ── 온보딩(CSV 올리기 · 적용) ── */
-  const HDR = 'name,corp,idrac_host,idrac_cred,service_tag,os_host,os_port,os_cred,collect_via';
+  const HDR = 'name,corp,idrac_host,idrac_cred,service_tag,os_host,os_port,os_cred,collect_via,enabled';
   const look = async (lines, o = {}) => { const ctx = RUN.buildOnboardCtx({ D, corps: VCS.map((v) => ({ id: v.id, name: v.name })), isEdge: false, myCorps: [], edgeOf: (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : null), rttOf: () => null, canView: () => true, canWrite: () => true, fullScope: true, ownerTier: true, ...o }).ctx; return RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${[].concat(lines).join('\r\n')}\r\n`), { ctx }); };
   const up = async (lines, o = {}) => { const a = await look(lines, o); return { rows: a.rows, ap: RUN.applyOnboard(a.rows, { D, by: 't' }) }; };
   /** 엣지로 옮기는 중으로 만들기 — 온보딩 적용이 하는 두 걸음 그대로(보관에 더하고 등록부에서 뺀다). */

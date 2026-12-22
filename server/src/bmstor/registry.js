@@ -70,6 +70,8 @@ const redact = ({ password, ...rest }) => ({ ...rest, hasPassword: Boolean(passw
 export function listBmServers() { return load().servers.map(redact); }
 /** 폴러 전용 원본(비밀 포함, 클론) — API 응답에 절대 그대로 내보내지 말 것. */
 export function listBmServersRaw() { return structuredClone(load().servers); }
+/** 읽기 전용 공유본(비밀 포함) — **고치지 않는** 호출부만(번호로 찾아 견주기). 대상마다 · 묶음마다 부르는 자리에서 등록부 전체를 복사하지 않게(74회차 R74L-4). */
+export function listBmServersShared() { return load().servers; }
 
 export function getBmSettings() {
   const s = load().settings || {};
@@ -291,10 +293,10 @@ export function restoreServersRaw(entries = [], { tagOf = () => '' } = {}) {
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'OS 계정 등록부(bm-storage.json)를 읽지 못해 되살리지 않았습니다.' };
   const before = data.servers;
   const p = planRestore(before, entries, { addrOf: (s) => `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}`, isStub: (s) => s.addrOnly === true, tagOf });
-  let inheritAsleep = 0;
-  for (const s of p.add) { if (inheritActive(s)) inheritAsleep += 1; settleInherit(s, false); }
+  const asleep = []; const from = new Map(p.renamed.map(([was, now]) => [now, was]));   // 계층 지정으로 접속하던 것(다시 승인해야 한다) — 들어온 항목의 id 로
+  for (const s of p.add) { if (inheritActive(s)) asleep.push(from.get(s.id) ?? s.id); settleInherit(s, false); }
   if (p.add.length) { data.servers = before.concat(p.add); try { persist(); } catch (e) { data.servers = before; throw e; } }
-  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, twins: p.twins, inheritAsleep };
+  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, twins: p.twins, inheritAsleep: asleep.length, asleep };
 }
 
 /** 7b: 키 · 공통 계정 참조 수(사용처) — 원본에서 센다. */

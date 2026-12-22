@@ -143,7 +143,8 @@ test('R66W-3 ⑤ 배선 — 저장값 쪽 키는 savedCarryKey 하나(등록 저
   assert.match(reg, /import \{ canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON \} from '\.\/hostForm\.js';/);
   assert.match(reg, /accessMoved\(\{ \.\.\.existing, host: savedCarryKey\(existing\.host\) \}, \{ host, username \}/);
   assert.match(reg, /if \(saved && savedHostMoves\(saved\.host\)\) return \{ ok: false, reason: LEGACY_HOST_REASON \};\s*if \(saved && accessMoved\(\{ \.\.\.saved, host: savedCarryKey\(saved\.host\) \}/);
-  assert.equal((reg.match(/accessMoved\(/g) || []).length, 2, '등록부의 승계 판정은 두 곳뿐');
+  assert.match(reg, /accessMoved\(\{ host: savedCarryKey\(prev\.host\) \}, \{ host: next\.host \}/);   // 74회차 — 접속처가 바뀌면 저장해 둔 인벤토리를 버린다(staleInventory)
+  assert.equal((reg.match(/accessMoved\(/g) || []).length, 3, '승계 판정 두 곳 + 인벤토리 버리기 한 곳뿐');
   assert.doesNotMatch(reg, /accessMoved\((?:existing|saved),/, '저장값 원문으로 비교하지 않는다');
   const an = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/importAnalyze.js', import.meta.url), 'utf8'));
   assert.match(an, /\{ addr: hostKeyOf\(savedCarryKey\(exIdr\.host\)\), cred: lc\(idrCopyName\(exIdr\.id\)\) \}/);

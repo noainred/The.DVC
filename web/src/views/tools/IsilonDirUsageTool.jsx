@@ -293,7 +293,7 @@ export default function IsilonDirUsageTool() {
         </div>
       ) : null}
       {data.settingsLoadError ? <div className="isd-banner red">설정 파일을 읽지 못했습니다 — 저장하면 기존 대상이 사라질 수 있어 저장을 막았습니다. {unreadFixText(data.settingsLoadError, { corrupt: '설정 › 서비스 점검에서 기본값으로 확정하거나 손상 보존본을 복구하세요.' })} ({String(data.settingsLoadError?.reason || '사유 미상')})</div> : null}
-      {data.storageRegistryError ? <div className="isd-banner red">스토리지 등록부를 읽지 못해 장비 주소·담당 노드를 알 수 없습니다 — 설정 › 스토리지를 확인하세요.</div> : null}
+      {data.storageRegistryError ? <div className="isd-banner red">스토리지 등록부를 읽지 못해 장비 주소·담당 노드를 알 수 없습니다 — 특수 기능 › 스토리지 모니터링을 확인하세요.</div> : null}
       {runMsg ? (
         <div className={`isd-banner ${runMsg.tone}`} role="status">
           <div>{runMsg.text}</div>

@@ -55,7 +55,7 @@ export const ROW_CODE = Object.freeze({
   'idrac-cred-missing': 'iDRAC 공통 계정을 찾을 수 없습니다(값은 표시하지 않습니다).',
   // 69회차 R69W-1: 중앙에 저장된 비밀번호는 엣지로 보내지 않는다 — 계정 칸이 빈 이동 행은 엣지가 거부하므로(새 항목) 중앙이 적용 전에 같은 까닭으로 거절한다.
   'edge-move-cred': '중앙 서버를 엣지로 옮기려면 계정 칸에 공통 계정 이름이 필요합니다 — 중앙에 저장된 비밀번호는 엣지로 보내지 않아, 비우면 엣지가 이 행을 거부합니다. 그대로 중앙에서 수집하려면 collect_via 를 central 로 적으세요.',
-  'idrac-cred-required': '새 iDRAC 등록에는 idrac_cred(iDRAC 공통 계정 이름)가 필요합니다 — 개별 계정은 iDRAC 화면에서 등록하세요.',
+  'idrac-cred-required': '새 iDRAC 등록에는 idrac_cred(iDRAC 공통 계정 이름)가 필요합니다 — 이 서버만 쓰는 계정이면 ‘법인 공통 계정’ 에 그 계정을 따로 만들어 그 이름을 적으세요.',
   'bind-owner-only': '공통 계정 · SSH 키를 새 주소에 묶는(또는 바꾸는) 행은 설정 소유자(전체 범위) + 본인 OTP 로만 적용합니다 — 개별 계정(개별:계정명)으로 올리거나 소유자에게 맡기세요.',
   'class-full-scope': 'class(통합 서버 인벤토리 분류)는 전 법인 설정이라 전체 범위 계정만 바꿀 수 있습니다.',
   'purpose-forbidden': '이 service_tag 가 가리키는 서버의 법인에 쓰기 권한이 없어 용도 · 역할을 바꿀 수 없습니다(조회 전용).',
@@ -77,7 +77,7 @@ export const ROW_CODE = Object.freeze({
   // 70회차 R70W-6: 엣지 포탈은 코드의 문구만 보인다 — 같은 서버인데 '서로 다른 서버' 라고 말하지 않게 따로 둔다
   'existing-not-deployed': '이 엣지에 이미 있는 등록입니다(중앙 배포가 만들지 않은 항목이라 바꾸지 않습니다) — 엣지에서 그 등록의 법인을 이 엣지의 수집 법인으로 맞추거나 지우면 배포가 받습니다.',
   // 72회차 R72L-1: 배포 목록은 이름으로 서버를 구분한다 — 다른 법인의 같은 이름을 올리면 앞 법인의 서버가 배포에서 빠졌다(그 엣지가 등록을 지웠다)
-  'edge-name-taken': '엣지로 배포하는 서버는 이름으로 구분합니다 — 다른 법인의 서버가 이 이름을 이미 쓰고 있습니다. name 을 다르게 적으세요(같은 서버를 옮기는 것이면 service_tag 를 적거나, 앞 배포에서 먼저 빼세요).',
+  'edge-name-taken': '엣지로 배포하는 서버는 이름으로 구분합니다 — 다른 서버가 이 이름을 이미 쓰고 있습니다. name 을 다르게 적으세요(같은 서버를 옮기는 것이면 service_tag 를 적거나, 앞 배포에서 먼저 빼세요).',
   // 72회차 R72L-7: 예전에는 분석이 말하지 않아 적용이 배포 목록을 쓴 뒤에 멈췄다
   'os-full': 'OS 계정 등록부의 등록 상한을 넘는 행입니다(중앙 · 이 노드가 직접 수집하는 서버 기준).',
   'os-invalid': 'OS 주소 · 포트 · 계정 · 마운트 중 저장할 수 없는 값이 있습니다.',
@@ -128,17 +128,17 @@ export const WARN = Object.freeze({
   'name-other-corp': '같은 이름의 서버가 다른 법인에도 등록되어 있습니다 — 다른 서버로 보고 그 등록은 바꾸지 않습니다. 같은 서버를 이 법인으로 옮기는 것이면 service_tag 나 지금 주소를 함께 적거나, 앞 등록을 지우세요:',
   'os-port-other': 'os_port 가 비어 22 로 등록합니다 — 같은 OS 주소가 다른 포트로 이미 등록되어 있습니다. 같은 서버면 그 포트를 적으세요:',
   // 71회차 R71W-3: 중앙은 이 서버의 비밀번호가 공통 계정과 다르다는 것을 안다 — 엣지로 옮기면 그 값은 가지 않고, 엣지가 반영하면 지워진다
-  'edge-cred-own': '중앙에 저장된 이 서버의 iDRAC 비밀번호는 공통 계정과 다릅니다(이 서버만 따로 바꾼 값). 엣지는 자기 저장소의 같은 이름 계정 비밀번호로 등록하므로 장비와 맞지 않을 수 있습니다 — 옮기기 전에 이 서버의 비밀번호를 확인해 두고, 엣지에서 수집이 인증 실패면 엣지의 iDRAC 서버 설정에서 고치세요.',
+  'edge-cred-own': '중앙에 저장된 이 서버의 iDRAC 비밀번호는 공통 계정과 다릅니다(이 서버만 따로 바꾼 값). 엣지는 자기 저장소의 같은 이름 계정 비밀번호로 등록하므로 장비와 맞지 않을 수 있습니다 — 옮기기 전에 이 서버의 비밀번호를 확인해 두고, 엣지에서 수집이 인증 실패면 그 엣지 포탈의 ‘법인 공통 계정’ 에 이 서버의 계정을 따로 만들고 CSV 의 idrac_cred 로 고르세요.',
   'edge-names': '공통 계정 · 키 이름은 엣지가 자기 저장소에서 찾습니다(중앙은 이름 꼴만 확인 — 키는 법인 밖으로 나가지 않음).',
   'idrac-cred-kept': 'idrac_cred 가 비어 기존 iDRAC 계정을 그대로 둡니다.',
   'idrac-cred-own': '저장된 iDRAC 비밀번호가 공통 계정의 지금 값과 다릅니다 — 이 서버만 따로 바꾼 값(비밀번호 일괄 변경 · 직접 수정)으로 보고 그대로 둡니다. 공통 계정 값으로 되돌리려면 이 서버의 iDRAC 비밀번호를 직접 고치거나, 공통 계정에 같은 비밀번호를 다시 저장한 뒤 적용하세요(그 계정을 쓰는 서버 전부에 다시 복사됩니다).',
   // 72회차 R72L-5: 접속처가 바뀌면 따로 바꾼 값은 잇지 않는다(규칙) — 예전에는 말없이 공통 계정의 비밀번호로 바꿨다
-  'idrac-cred-own-moved': '이 서버만 따로 바꾼 iDRAC 비밀번호는 새 주소로 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — 공통 계정의 비밀번호를 저장합니다. 장비의 비밀번호가 그것과 다르면 적용 뒤 이 서버의 iDRAC 비밀번호를 다시 넣으세요.',
+  'idrac-cred-own-moved': '이 서버만 따로 바꾼 iDRAC 비밀번호는 새 주소로 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — 공통 계정의 비밀번호를 저장합니다. 장비의 비밀번호가 그것과 다르면 ‘법인 공통 계정’ 에 이 서버의 계정을 따로 만들어 그 이름을 idrac_cred 에 적으세요.',
   'idrac-cred-owner': '저장된 iDRAC 계정 · 비밀번호를 그대로 둡니다 — 공통 계정의 비밀번호를 다시 복사하는 것은 설정 소유자만 할 수 있습니다.',
   // 68회차 R68W-2: 주소가 바뀌면(등록부와 같은 판정 — 스킴 · 포트 · 이름) 저장 비밀번호를 잇지 않는다 — '그대로 둡니다' 대신 이 경고(적용 결과에도 버린 수가 실린다).
-  'idrac-cred-dropped': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — idrac_cred 로 공통 계정을 고르거나, 적용 뒤 iDRAC 서버 설정에서 비밀번호를 다시 넣어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
+  'idrac-cred-dropped': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — idrac_cred 에 공통 계정 이름을 적어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
   // 70회차 R70W-7: 공통 계정을 골랐지만 소유자가 아니라 복사하지 않은 행이 접속처까지 옮긴 때 — '그대로 둡니다' 와 '잇지 않습니다' 가 함께 붙었다
-  'idrac-cred-dropped-owner': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — 공통 계정의 비밀번호를 다시 복사하는 것은 설정 소유자만 할 수 있습니다. 소유자가 이 행을 올리거나, 적용 뒤 iDRAC 서버 설정에서 비밀번호를 다시 넣어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
+  'idrac-cred-dropped-owner': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — 공통 계정의 비밀번호를 다시 복사하는 것은 설정 소유자만 할 수 있습니다. 소유자가 이 행을 올려 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
   'os-cred-kept': 'os_cred 가 비어 기존 OS 계정을 그대로 둡니다.',
   // 69회차 R69W-2: 68회차 R68W-2 의 OS 쪽 — 접속처(주소 · 포트 · 계정)가 바뀌면 등록부가 저장 비밀번호 · 키 · 공통 계정 참조를 버리는데 분석은 '그대로 둡니다' 라고 했다.
   'os-cred-dropped': 'OS 접속처(주소 · 포트 · 계정)가 바뀌어 저장된 비밀번호 · SSH 키 · 공통 계정 지정을 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — os_cred 로 공통 계정을, 또는 os_key 로 키를 골라 주세요(그 전까지 OS 수집이 멈춥니다).',
@@ -210,7 +210,10 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
   const vcOfCell = (v) => (['미귀속', 'unassigned', '-'].includes(lc(v)) ? '' : resolveCorp(v));   // null = 모르는 법인
   const rowNames = new Set(rows.map((r) => `${lc(r.cells?.name)}|${vcOfCell(r.cells?.corp) ?? '?'}`));
   const inFile = (n, vc) => rowNames.has(`${lc(n)}|${vc}`);
-  const elsewhere = ctx.isEdge ? [] : [...(Array.isArray(ctx.edgeRows) ? ctx.edgeRows : []), ...(Array.isArray(ctx.edgeHeld) ? ctx.edgeHeld : []).filter((h) => !edgeRowByName.has(lc(h.name)))].filter((x) => t(x.idracHost)).map((x) => ({ name: x.name, vcenterId: t(x.corp), serviceTag: t(x.serviceTag), host: x.idracHost }));
+  // 보관(중앙 → 엣지로 옮기는 중): 배포 행이 있으면 옮겨 가는 법인의 서버고, 배포에서 뺐으면(이동 취소) **원래 법인으로 되돌아갈** 서버다 —
+  //   74회차 R74M-2: 예전에는 늘 옮겨 가는 법인으로 봐, 되돌아갈 서버와 이름만 같은 새 서버를 그 엣지에 올리면 앞 서버의 보관이 '엣지가 받았다' 로 지워졌다
+  const heldAll = (Array.isArray(ctx.edgeHeld) ? ctx.edgeHeld : []).map((h) => (edgeRowByName.has(lc(h.name)) || h.home === undefined ? h : { ...h, corp: h.home }));
+  const elsewhere = ctx.isEdge ? [] : [...(Array.isArray(ctx.edgeRows) ? ctx.edgeRows : []), ...heldAll.filter((h) => !edgeRowByName.has(lc(h.name)))].filter((x) => t(x.idracHost)).map((x) => ({ name: x.name, vcenterId: t(x.corp), serviceTag: t(x.serviceTag), host: x.idracHost }));
   const ID = makeRowIdentity({ idr, osr, elsewhere, isEdge: ctx.isEdge === true, idracKeyOf, hostKeyOf, inFile, hiddenEntry: (e) => hiddenEx(t(e.vcenterId)), canUse: typeof ctx.canUpdateExisting === 'function' ? ctx.canUpdateExisting : null });
   const sameCorp = ID.near;
   // 69회차 R69M-1: 이름이 다른 배포 행 · 옮기는 중인 중앙 항목(보관)과 태그 · 주소가 겹치는지 — 등록부 두 곳처럼 본다(예전에는 이름만 봐서 이름을 바꿔 다시 올리면 같은 서버를 두 행이 가졌다)
@@ -218,7 +221,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
   //   70회차 R70L-7: 배포에서 뺐지만 엣지가 아직 반영하지 않은 행(제거 대기)도 — 그 엣지는 아직 그 서버를 연다
   const pendRows = (Array.isArray(ctx.edgePending) ? ctx.edgePending : []).map((r) => ({ ...r, pending: true }));
   //   72회차 R72L-6: 배포 행이 그 쪽을 담으면 배포 행이 지금 사실이다 — 보관에 남은 옛 주소 · 태그와는 견주지 않는다(같은 파일을 두 번 올리면, 그 옛 주소를 이어받은 다른 서버가 거부됐다)
-  const heldAll = Array.isArray(ctx.edgeHeld) ? ctx.edgeHeld : []; const heldByName = new Map(heldAll.map((h) => [lc(h.name), h]));
+  const heldByName = new Map(heldAll.map((h) => [lc(h.name), h]));
   const heldNow = heldAll.map((h) => { const d = edgeRowByName.get(lc(h.name)); return d ? { ...h, serviceTag: t(d.serviceTag) ? '' : h.serviceTag, idracHost: t(d.idracHost) ? '' : h.idracHost, osHost: t(d.osHost) ? '' : h.osHost } : h; });
   for (const r of [...heldNow, ...(Array.isArray(ctx.edgeRows) ? ctx.edgeRows : []), ...pendRows]) {
     const add = (m, k) => { if (k) pushTo(m, k, r); };
@@ -240,20 +243,22 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       : !inFile(x.name, t(x.corp)) && ((typed.ik !== '' && t(x.idracHost) !== '' && idracKeyOf(x.idracHost) === typed.ik) || (typed.oh !== '' && t(x.osHost) !== '' && hostKeyOf(x.osHost) === typed.oh)));
     // 69회차 R69M-1: 이미 배포한 서버의 행 — 빈칸은 지금 배포 행의 값 그대로(중앙 등록 갱신과 같은 뜻). 보이지 않는 행(범위 밖)은 잇지 않는다.
     const kept = ctx.isEdge ? null : edgeRowByName.get(lc(name)) || null;
-    const carry = kept && same(kept) && !hiddenEx(t(kept.corp)) ? kept : null;
+    const twoOf = [kept, heldByName.get(lc(name))].some(Boolean) ? ID.of({ name, vc, tag: t(cells.service_tag), ik: typed.ik, oh: typed.oh, port: t(cells.os_port) ? Number(cells.os_port) : null }) : null;   // 적은 칸만으로 본 이 행의 중앙 등록
+    const apart = (x) => !!twoOf && ID.apart(x, twoOf, t(cells.service_tag));
+    const carry = kept && same(kept) && !apart(kept) && !hiddenEx(t(kept.corp)) ? kept : null;
     const c = carry ? cellsKeepingEdgeRow(cells, carry) : cells;
     const q = { name, vc, tag: t(cells.service_tag), ik: t(c.idrac_host) ? idracKeyOf(c.idrac_host) : '', oh: t(c.os_host) ? hostKeyOf(c.os_host) : '', port: t(c.os_port) ? Number(c.os_port) : null };
     const who = ID.of(q);
     ID.claim(row.line, who, q);
-    looks.set(row, { ...q, c, carry, same, who });
+    looks.set(row, { ...q, c, carry, same, apart, who });
   }
   const waits = new Map();   // 행 → 먼저 반영해야 하는 행
   const out = [];
   const summary = { total: rows.length, new: 0, update: 0, unchanged: 0, reject: 0, warn: 0, edge: 0, central: 0, needOwner: 0 };
-  const pendingByName = new Map((Array.isArray(ctx.edgePending) ? ctx.edgePending : []).map((r) => [lc(r.name), r]));
+  const pendingByName = new Map(); for (const r of Array.isArray(ctx.edgePending) ? ctx.edgePending : []) pushTo(pendingByName, lc(r.name), r);   // 같은 이름이 두 엣지에서 기다릴 수 있다(74회차 R74M-3 — 하나만 봐서, 앞 엣지가 아직 여는 서버를 중앙에도 등록했다)
   // 70회차 R70M-2: iDRAC 항목의 id 는 처음 등록한 태그(없으면 이름)라, 태그 · 이름이 바뀐 항목은 남의 태그를 id 로 갖는다. id 만 같은 것은 같은 서버가 아니다 —
   //   예전에는 그 태그의 서버를 다시 올리면 남의 항목을 덮어썼다(한 대가 '갱신' 으로 사라졌다). 쓰인 id 는 피해 새로 짓는다.
-  const idTaken = new Set([...idr.map((e) => t(e.id)), ...(Array.isArray(ctx.edgeHeld) ? ctx.edgeHeld : []).map((h) => t(h.idracId)).filter(Boolean)]);   // 옮기는 중인 항목의 id 도 쓰는 id 다 — 새 등록이 가져가면 이동을 취소할 때 앞 서버를 되살리지 못한다(R72M-3)
+  const idTaken = new Set([...idr.map((e) => t(e.id)), ...heldAll.map((h) => t(h.idracId)).filter(Boolean)]);   // 옮기는 중인 항목의 id 도 쓰는 id 다 — 새 등록이 가져가면 이동을 취소할 때 앞 서버를 되살리지 못한다(R72M-3)
   const freeIdrId = (base) => { let id = base; for (let n = 2; idTaken.has(id); n += 1) id = `${base.slice(0, 120)}-${n}`; idTaken.add(id); return id; };
   const nameOfAcc = typeof ctx.accountNameById === 'function' ? ctx.accountNameById : () => '';
   const nameOfKey = typeof ctx.keyNameById === 'function' ? ctx.keyNameById : () => '';
@@ -374,7 +379,8 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       if (other.length) warn('addr-other-corp', [...new Set(other.map((e) => t(e.name)))].slice(0, 5).join(' · '));
     }
     // 72회차 R72L-1: 이 법인에서 처음 쓰는 이름인데 다른 법인에 같은 이름이 있으면 말한다(예전에는 그 서버를 이 서버로 바꿨다)
-    const foreign = !ctx.isEdge && edgeRowByName.get(lc(name)) && !look.same(edgeRowByName.get(lc(name))) ? edgeRowByName.get(lc(name)) : null;
+    const other = (x) => !!x && (!look.same(x) || (where === 'edge' && look.apart(x)));   // 이름만 같은 다른 서버의 배포 행 · 보관인가(중앙 행은 법인까지만 본다 — 같은 법인의 배포 행은 아래 edge-to-central 이 막는다)
+    const foreign = !ctx.isEdge && other(edgeRowByName.get(lc(name))) ? edgeRowByName.get(lc(name)) : null;
     if (!ctx.isEdge && !carry && ![exIdr, exOs].some((e) => e && lc(e.name) === lc(name))) {
       const there = [...ID.named(name).map((e) => t(e.vcenterId)), ...(foreign ? [t(foreign.corp)] : [])].filter((v) => v && v !== vc && !hiddenEx(v));
       if (there.length) warn('name-other-corp', [...new Set(there)].slice(0, 5).map((v) => corps.find((x) => x.id === v)?.name || v).join(' · '));
@@ -382,7 +388,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     // 반증 F17 · 감사 L-2: 엣지 배포 행도 범위 대조(행의 법인) · F14: 배포에서 뺐지만 엣지가 아직 반영하지 않은 행(제거 대기)도 같은 이름이면 겹친다.
     //   72회차 R72L-1: 이름은 같은데 다른 법인의 다른 서버면(foreign) 이 행의 배포 행이 아니다 — 배포 목록 · 보관은 이름으로 구분하므로 엣지로는 둘 다 담을 수 없다
     const exEdge0 = foreign ? null : edgeRowByName.get(lc(name)) || null;
-    const heldOther = where === 'edge' && heldByName.get(lc(name)) && !look.same(heldByName.get(lc(name))) ? heldByName.get(lc(name)) : null;
+    const heldOther = where === 'edge' && other(heldByName.get(lc(name))) ? heldByName.get(lc(name)) : null;
     if (where === 'edge' && (foreign || heldOther)) {
       if (hiddenEx(t((foreign || heldOther).corp))) hidden = true;
       else { reject('edge-name-taken', `(${corps.find((x) => x.id === t((foreign || heldOther).corp))?.name || t((foreign || heldOther).corp)}${foreign ? '' : ' — 엣지로 옮기는 중이거나 이동을 취소하는 중'})`); done(); continue; }
@@ -400,11 +406,14 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     // 69회차 R69M-1: 주소가 빈 쪽에 적은 값은 쓰지 않는다 — 예전에는 말없이 버렸다
     const typed = row.cells || {};
     const unused = [
-      ...(t(typed.idrac_host) ? [] : ['idrac_cred', ...(where !== 'edge' && exIdr && tag && lc(exIdr.serviceTag) !== lc(tag) ? ['service_tag'] : [])]),
+      ...(t(typed.idrac_host) ? [] : ['idrac_cred', ...((where !== 'edge' ? exIdr && tag && lc(exIdr.serviceTag) !== lc(tag) : carry && t(typed.service_tag) && lc(tag) !== lc(typed.service_tag)) ? ['service_tag'] : [])]),
       ...(t(typed.os_host) ? [] : ['os_port', 'os_cred', 'os_key', 'mounts', ...(where !== 'edge' || !osHost ? ['note'] : [])]),   // 메모는 OS 등록의 칸이다 — 배포 행에 OS 가 없으면 엣지도 쓰지 않는다
     ].filter((k) => t(typed[k]));
     if (unused.length) warn('cells-unused', unused.join(' · '));
-    const pend0 = pendingByName.get(lc(name)) && look.same(pendingByName.get(lc(name))) ? pendingByName.get(lc(name)) : null;
+    // 74회차 R74M-3: 배포에서 뺐고(이동 취소) 아직 되살아나지 않은 보관도 — 그 서버를 새로 등록하면 보관한 등록(서버별로 바꾼 비밀번호)이 '이미 등록됨' 으로 버려진다. 태그가 다르면 이름만 같은 다른 서버다(R73L-2).
+    const heldBack = where !== 'edge' && !exIdr && !exOs && !edgeRowByName.has(lc(name)) ? heldByName.get(lc(name)) : null;
+    const pend0 = (pendingByName.get(lc(name)) || []).find((x) => look.same(x))
+      || (heldBack && look.same(heldBack) && !(deviceTagOf(tag) && deviceTagOf(heldBack.serviceTag) && deviceTagOf(tag) !== deviceTagOf(heldBack.serviceTag)) ? heldBack : null);
     const pend = pend0 && hiddenEx(t(pend0.corp)) ? ((hidden = true), null) : pend0;
     for (const ex of [exIdr, exOs, exEdge && { vcenterId: exEdge.corp }]) {
       if (!ex) continue;
@@ -742,10 +751,12 @@ export function edgeRowFromPlan(p = {}, agent = '') {
  *   배포에서 지우고 꺼 둔 서버를 켰다(엣지가 거부 0건으로 반영하면 보관한 중앙 OS 등록의 비밀번호도 지웠다).
  *  · 주소가 빈 쪽(iDRAC · OS)은 그 쪽 칸 전부가 그대로다(중앙 갱신과 같다 — 그 쪽 등록을 건드리지 않는다).
  *  · 주소가 같고 계정 칸이 비면 계정 이름도 그대로 · 주소가 바뀌었는데 비면 잇지 않는다(다른 접속처에 앞 계정을 보내지 않는다 — 분석이 계정을 요구한다).
+ *  · 서비스 태그는 iDRAC 쪽의 값이다 — iDRAC 주소가 비면 태그도 그대로(중앙과 같다 · 74회차 R74L-1: 앞 서버의 iDRAC 주소에 뒤 서버의 태그가 붙은 행을 배포했다). 앞 행에 태그나 iDRAC 이 없으면 적은 태그를 쓴다.
  *  · 분류 · 용도 · 역할은 여기서 채우지 않는다(적은 값만 권한 · 대상 판정을 받는다 — 배포 행을 만들 때 잇는다).
  */
 export function cellsKeepingEdgeRow(cells = {}, e = {}) {
   const c = { ...cells }; const cred = t(e.osCred) || (t(e.osUser) ? `개별:${t(e.osUser)}` : '');
+  if (!t(c.service_tag) || (!t(c.idrac_host) && t(e.idracHost) && deviceTagOf(e.serviceTag))) c.service_tag = t(e.serviceTag);
   if (!t(c.idrac_host)) { c.idrac_host = t(e.idracHost); c.idrac_cred = c.idrac_host ? t(e.idracCred) : ''; }
   else if (!t(c.idrac_cred) && t(e.idracHost) && idracKeyOf(c.idrac_host) === idracKeyOf(e.idracHost)) c.idrac_cred = t(e.idracCred);
   if (!t(c.os_host)) {
@@ -756,7 +767,6 @@ export function cellsKeepingEdgeRow(cells = {}, e = {}) {
     if (same && !t(c.os_cred) && Number(c.os_port) === port) { c.os_cred = cred; if (!t(c.os_key)) c.os_key = t(e.osKey); }
     if (!t(c.mounts)) c.mounts = (e.mounts || []).join(';');
   }
-  if (!t(c.service_tag)) c.service_tag = t(e.serviceTag);
   if (!t(c.enabled) && e.enabled === false) c.enabled = 'false';
   if (!t(c.note)) c.note = t(e.note);
   return c;

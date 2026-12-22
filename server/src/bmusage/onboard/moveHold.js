@@ -15,7 +15,7 @@
  *   `heldEntries`(읽기) · `editHeld`(고치기). 지금 보는 자리: refs.js(사용처 수 · 키 회전 · 키 폴더 충돌 · 공통 계정 저장 · iDRAC 사본 표지) · pwrotate/credsync.js(검증된 새 비밀번호 · 회차 닫기).
  *
  *  파일 `CONFIG_DIR/bm-onboard-hold.json`(0600 · 원자적 쓰기 · secretVault 봉인 — `SECRET_FILES` 등재 · 손상 보존 + 쓰기 거절):
- *   { items: [{ name, corp, agent, at, by, os: OS 등록부 항목|null, idrac: iDRAC 등록부 항목|null }] }. 비밀은 응답 · 로그 · 엣지로 나가지 않는다(`holdSummary` 가 유일한 출구).
+ *   { items: [{ name, corp, agent, at, by, os: OS 등록부 항목|null, idrac: iDRAC 등록부 항목|null, tag: 보관할 때 그 iDRAC 이 답한 서비스 태그 }] }. 비밀은 응답 · 로그 · 엣지로 나가지 않는다(`holdSummary` 가 유일한 출구).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +26,8 @@ import { makeJsonFileReader } from '../../util/jsonFileLoad.js';
 import { parseJsonObject } from '../../util/jsonObject.js';
 import { openSecretsDeep, sealSecretsDeep } from '../../security/secretVault.js';
 import { carryCopies } from './keyStore.js';
+import { deviceTagOf } from '../commonTag.js';
+import { idracTagNow } from '../../idrac/deviceTag.js';
 
 export const HOLD_FILE_NAME = 'bm-onboard-hold.json';
 const FILE = path.join(config.configDir, 'bm-onboard-hold.json');   // = HOLD_FILE_NAME(문서 생성기가 글자 그대로 찾는다)
@@ -43,7 +45,7 @@ function parseHold(text) {
     if (!v || typeof v !== 'object' || Array.isArray(v) || !lc(v.name)) continue;
     const os = entryOf(v.os); const idrac = entryOf(v.idrac);
     if (!os && !idrac) continue;
-    items.push({ name: String(v.name).slice(0, 128), corp: String(v.corp || '').slice(0, 128), agent: lc(v.agent).slice(0, 64), at: Number(v.at) > 0 ? Number(v.at) : 0, by: String(v.by || '').slice(0, 64), os, idrac });
+    items.push({ name: String(v.name).slice(0, 128), corp: String(v.corp || '').slice(0, 128), agent: lc(v.agent).slice(0, 64), at: Number(v.at) > 0 ? Number(v.at) : 0, by: String(v.by || '').slice(0, 64), os, idrac, tag: String(v.tag || '').slice(0, 64) });
   }
   return { items };
 }
@@ -66,7 +68,7 @@ function load() {
   return cache;
 }
 export function holdLoadError() { load(); return loadErr.get(); }
-export function _resetMoveHoldForTest() { cache = null; loadErr.clear(); _reader.reset(); _readPending = false; }
+export function _resetMoveHoldForTest() { cache = null; loadErr.clear(); _reader.reset(); _readPending = false; recent = []; }
 
 function save(items) {
   if (load() && loadErr.get()) throw new Error(`${HOLD_FILE_NAME} 을 읽지 못해 쓰지 않았습니다`);
@@ -78,6 +80,8 @@ function save(items) {
 
 /** 서버 안에서만 — 보관한 항목 **원본**(비밀 · 주소 포함 · 고치지 말 것). 응답 · 로그 · 엣지로 내보내지 않는다(그쪽은 holdSummary). side = 'os' | 'idrac'. 못 읽었는지는 holdLoadError. */
 export function heldEntries(side) { return load().items.map((x) => x[side]).filter(Boolean); }
+/** 보관한 iDRAC 항목(`heldEntries('idrac')` 의 것)이 어느 장비인가 — 보관할 때 장비가 스스로 답해 둔 태그(74회차 — 등록에서 빼면 인벤토리도 지워진다). 없으면 등록할 때의 태그. */
+export function heldTagOf(entry) { return deviceTagOf(load().items.find((x) => x.idrac === entry)?.tag) || deviceTagOf(entry?.serviceTag); }
 /**
  * 보관 항목의 한쪽을 고친다 — `fn(항목)` 이 **새 객체**를 돌려주면 바꾸고, 같은 객체면 그대로. 바뀐 것이 있을 때만 한 번 쓴다. 파일을 못 읽었으면 쓰지 않는다.
  * @returns {{ok:true, changed:number}|{ok:false, code:string, reason:string}}
@@ -92,10 +96,12 @@ export function editHeld(side, fn) {
 }
 export const HOLD_UNREADABLE = `엣지로 옮기는 중인 중앙 항목 보관(${HOLD_FILE_NAME})을 읽지 못했습니다.`;
 
+/** 되살아날 곳(원래 등록의 법인) — 조회 · 쓰기 권한은 이 법인 전부로 본다('' = 귀속 없음). */
+const corpsOf = (x) => [...new Set([x.os, x.idrac].filter(Boolean).map((e) => t(e.vcenterId)))];
 /** 화면 · 감사용 — 비밀 · 주소 없음. */
 export function holdSummary() {
   return load().items.map((x) => {
-    const corps = [...new Set([x.os, x.idrac].filter(Boolean).map((e) => t(e.vcenterId)))];   // 되살아날 곳(원래 등록의 법인) — 조회 · 쓰기 권한은 이 법인 전부로 본다('' = 귀속 없음)
+    const corps = corpsOf(x);
     return { name: x.name, corp: corps[0] || '', corps, agent: x.agent, at: x.at || null, os: !!x.os, idrac: !!x.idrac };
   });
 }
@@ -104,9 +110,9 @@ export function heldOsRefs() {
   return load().items.filter((x) => x.os).map(({ os }) => ({ vcenterId: t(os.vcenterId), name: t(os.name), credRef: t(os.credRef), keyRef: t(os.keyRef), osAuth: t(os.osAuth), os: t(os.os) }));
 }
 
-/** 분석용 — 이름 · 법인 · 태그 · 주소(배포 행과 같은 칸 이름). 계정 · 비밀 없음 — 응답으로 내보내지 말 것(주소는 holdSummary 에 없다). */
+/** 분석용 — 이름 · 법인(corp = 옮겨 가는 법인 · home = 되살아날 원래 등록의 법인) · 태그 · 주소(배포 행과 같은 칸 이름). 계정 · 비밀 없음 — 응답으로 내보내지 말 것(주소는 holdSummary 에 없다). */
 export function heldAddrs() {
-  return load().items.map((x) => ({ name: x.name, corp: x.corp, agent: x.agent, serviceTag: x.idrac?.serviceTag || '', idracId: x.idrac ? String(x.idrac.id) : '', idracHost: x.idrac?.host || '', osHost: x.os?.host || '', osPort: Number(x.os?.port) || 22 }));
+  return load().items.map((x) => ({ name: x.name, corp: x.corp, home: t((x.idrac || x.os).vcenterId), agent: x.agent, serviceTag: x.idrac?.serviceTag || '', idracId: x.idrac ? String(x.idrac.id) : '', idracHost: x.idrac?.host || '', osHost: x.os?.host || '', osPort: Number(x.os?.port) || 22 }));
 }
 
 /** 보관 항목이 가리키는 SSH 키 · OS 공통 계정 수 · iDRAC 항목 id — 키 · 계정 삭제 판정(refs.js refUsage)이 함께 센다(지우면 되살린 항목의 참조가 끊긴다). */
@@ -134,7 +140,7 @@ export function addHold(incoming = [], { by = '', now = Date.now() } = {}) {
     const os = entryOf(it.os); const idrac = entryOf(it.idrac);
     if (!lc(it.name) || (!os && !idrac)) continue;
     const old = next.get(lc(it.name));
-    next.set(lc(it.name), { name: String(it.name), corp: String(it.corp || ''), agent: lc(it.agent), at: now, by: String(by || '').slice(0, 64), os: structuredClone(os) || old?.os || null, idrac: structuredClone(idrac) || old?.idrac || null });
+    next.set(lc(it.name), { name: String(it.name), corp: String(it.corp || ''), agent: lc(it.agent), at: now, by: String(by || '').slice(0, 64), os: structuredClone(os) || old?.os || null, idrac: structuredClone(idrac) || old?.idrac || null, tag: idrac ? idracTagNow(idrac) : old?.tag || '' });
     added += 1;
   }
   if (next.size > MAX_HOLD) return { ok: false, code: 'too-many', reason: `옮기는 중인 중앙 항목 보관은 ${MAX_HOLD.toLocaleString()}대까지입니다.` };
@@ -146,6 +152,7 @@ export function addHold(incoming = [], { by = '', now = Date.now() } = {}) {
 function giveBack(items, { BM, IDR }) {
   const os = items.map((x) => x.os).filter(Boolean); const idrac = items.map((x) => x.idrac).filter(Boolean);
   const out = { os: 0, idrac: 0, skipped: 0, inheritAsleep: 0, servers: 0 }; const put = new Set(); const twin = new Set();
+  const each = new Map(items.map((x) => [lc(x.name), { name: x.name, corps: corpsOf(x), os: 0, idrac: 0, skipped: 0, inheritAsleep: 0, twins: 0 }]));   // 서버마다의 결과 — 화면 · 감사가 어느 서버인지 말한다(74회차 R74W-5)
   // OS 등록에는 태그가 없다 — 보관한 짝(iDRAC)의 태그 · 등록부는 같은 법인 같은 이름의 iDRAC 하나의 태그로 다른 서버인지 가린다(되살리기 **전** 등록부 기준)
   const mates = new Map(); for (const e of os.length ? IDR.loadRegistry() : []) { const k = `${lc(e.vcenterId)}\n${lc(e.name)}`; mates.set(k, [...(mates.get(k) || []), t(e.serviceTag)]); }
   const heldTag = new Map(items.filter((x) => x.os).map((x) => [x.os, t(x.idrac?.serviceTag)]));
@@ -156,14 +163,28 @@ function giveBack(items, { BM, IDR }) {
     if (!r.ok) return { ok: false, code: r.code, reason: r.reason, ...out };
     if (r.renamed?.length && k === 'idrac') { const now = new Map(IDR.loadRegistry().map((e) => [String(e.id), e])); carryCopies(r.renamed, { entryOf: (id) => now.get(id) || null }); }   // 공통 계정의 사본 기록(항목 id)을 새 id 로 — 실패해도 되살리기는 되돌리지 않는다
     const not = new Set(r.skipped.map(String));
-    for (const x of items) if (x[k] && !not.has(String(x[k].id))) put.add(lc(x.name));
-    const near = new Set((r.twins || []).map(String)); for (const x of items) if (x[k] && near.has(String(x[k].id))) twin.add(lc(x.name));
+    const near = new Set((r.twins || []).map(String)); const asleep = new Set((r.asleep || []).map(String));
+    for (const x of items) {
+      if (!x[k]) continue;
+      const id = String(x[k].id); const e = each.get(lc(x.name));
+      if (not.has(id)) e.skipped += 1; else { put.add(lc(x.name)); e[k] = 1; }
+      if (near.has(id)) { twin.add(lc(x.name)); e.twins = 1; }
+      if (asleep.has(id)) e.inheritAsleep = 1;
+    }
     out[k] = r.restored.length; out.skipped += r.skipped.length; out.inheritAsleep += r.inheritAsleep || 0;
   }
   const gone = new Set(items.map((x) => lc(x.name)));
   save(cache.items.filter((x) => !gone.has(lc(x.name))));
-  return { ok: true, ...out, servers: put.size, ...(twin.size ? { twins: twin.size } : {}) };
+  return { ok: true, ...out, servers: put.size, ...(twin.size ? { twins: twin.size } : {}), each: [...each.values()] };
 }
+
+/* 저절로 정리된 서버의 결과(74회차 R74W-5 — 재현: 배포에서 빼 저절로 되살아난 서버의 '이미 등록되어 있어 넣지 않음 · 이름 겹침' 이 콘솔에만 있어, 73회차가 화면에 말한다고 한 것이 손으로 되살릴 때만이었다).
+ * 화면의 엣지 배포 목록이 최근 것을 보인다. 메모리만(재시작하면 비운다) — 남는 기록은 감사 로그다. 비밀 · 주소 없음. */
+export const MAX_RECENT = 50;
+let recent = [];
+const noteRecent = (agent, each) => { recent = [...each.map((x) => ({ ...x, agent, at: Date.now() })), ...recent].slice(0, MAX_RECENT); };
+/** 최근 저절로 되살린(또는 이미 등록되어 넣지 않은) 서버들 — 새것부터. corps 는 조회 범위 판정용(응답에 싣지 않는다). */
+export function recentRestored() { return recent.map((x) => ({ ...x })); }
 
 /**
  * 엣지 인출(검증된 이름)이 알린 적용 결과로 보관을 정리한다 — `settlePending` **뒤에** 부른다(그 엣지의 제거 대기가 이 보고로 풀린다).
@@ -178,7 +199,9 @@ export function settleHold(agent, { appliedSig = '', rejected = null } = {}, { E
   const a = lc(agent);
   const done = !!a && rejected === 0 && String(appliedSig || '') === ED.sigOf(ED.edgeRowsFor(a));   // 이 엣지가 지금 판을 남김없이 받았다
   const holder = new Map(ED.allEdgeRows().map((r) => [lc(r.name), r]));
-  const waiting = new Set(ED.allPendingRemovals().map((r) => lc(r.name)));
+  // 이름이 같은 제거 대기가 다른 서버의 것이면(태그가 다르다) 기다리지 않는다 — 74회차 R74M-3: 답하지 않는 다른 엣지의 같은 이름 때문에 되살아나지 못했다
+  const pend = new Map(); for (const r of ED.allPendingRemovals()) pend.set(lc(r.name), [...(pend.get(lc(r.name)) || []), deviceTagOf(r.serviceTag)]);
+  const waits = (x) => { const tag = deviceTagOf(x.idrac?.serviceTag); return (pend.get(lc(x.name)) || []).some((p) => !p || !tag || p === tag); };
   const keep = []; const back = []; let dropped = 0; let cut = false;
   for (const x of cache.items) {
     const r = holder.get(lc(x.name));
@@ -186,19 +209,21 @@ export function settleHold(agent, { appliedSig = '', rejected = null } = {}, { E
     const left = r ? { ...x, os: t(r.osHost) ? null : x.os, idrac: t(r.idracHost) ? null : x.idrac } : x;   // 행이 담은 쪽은 엣지가 받았다
     if (left.os !== x.os || left.idrac !== x.idrac) cut = true;
     if (!left.os && !left.idrac) dropped += 1;
-    else if (waiting.has(lc(x.name))) keep.push(left);
+    else if (waits(x)) keep.push(left);
     else back.push(left);
   }
   if (cut) save([...keep, ...back]);
   if (!back.length) return { ok: true, dropped, restored: 0 };
   const r = giveBack(back, { BM, IDR });
-  return r.ok ? { ok: true, dropped, restored: r.servers, skipped: r.skipped, ...(r.twins ? { twins: r.twins } : {}) } : { ok: false, dropped, restored: 0, code: r.code };
+  if (!r.ok) return { ok: false, dropped, restored: 0, code: r.code };
+  noteRecent(a, r.each);
+  return { ok: true, dropped, restored: r.servers, skipped: r.skipped, ...(r.twins ? { twins: r.twins } : {}), ...(r.inheritAsleep ? { inheritAsleep: r.inheritAsleep } : {}), each: r.each.map((x) => ({ name: x.name, os: x.os, idrac: x.idrac })) };
 }
 
-/** 정리 결과 한 줄(콘솔) — 한 일이 없으면 ''. 넣지 않은 것만 있어도 말한다(보관이 지워졌다). */
+/** 정리 결과 한 줄(콘솔 · 감사) — 한 일이 없으면 ''. 넣지 않은 것만 있어도 말한다(보관이 지워졌다). */
 export function settleText(r = {}) {
   if (!r.dropped && !r.restored && !r.skipped) return '';
-  return `옮긴 중앙 항목 ${r.dropped || 0}대 지움 · 이동 취소 ${r.restored || 0}대 되살림${r.skipped ? ` · 이미 중앙에 등록되어 넣지 않은 등록 ${r.skipped}건` : ''}${r.twins ? ` · 같은 법인에 이름이 같은 다른 서버가 있음 ${r.twins}대(한쪽 이름을 바꾸세요)` : ''}`;
+  return `옮긴 중앙 항목 ${r.dropped || 0}대 지움 · 이동 취소 ${r.restored || 0}대 되살림${r.skipped ? ` · 이미 중앙에 등록되어 넣지 않은 등록 ${r.skipped}건` : ''}${r.twins ? ` · 같은 법인에 이름이 같은 다른 서버가 있음 ${r.twins}대(한쪽 이름을 바꾸세요)` : ''}${r.inheritAsleep ? ` · 계층 지정 키 · 계정을 다시 승인해야 접속하는 서버 ${r.inheritAsleep}대` : ''}`;
 }
 
 /** 관리자가 한 대를 되살린다(엣지가 답하지 않을 때). 배포 행이 남아 있으면 거절 — 먼저 빼야 두 곳이 같은 서버를 열지 않는다. */
@@ -210,7 +235,7 @@ export function restoreHeld(name, { ED, BM, IDR }) {
   if (!it) return { ok: false, code: 'not-found', status: 404, reason: '보관 중인 항목을 찾을 수 없습니다.' };
   if (ED.allEdgeRows().some((r) => lc(r.name) === lc(name))) return { ok: false, code: 'edge-row-exists', status: 409, reason: '엣지 배포 목록에 이 서버가 있습니다 — 먼저 배포에서 빼 주세요.' };
   try {
-    const r = giveBack([it], { BM, IDR });
+    const { each: _e, ...r } = giveBack([it], { BM, IDR });
     return r.ok ? r : { ...r, status: 503 };
   } catch (e) {
     return { ok: false, code: e?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 'SECRETS_POLICY_UNAVAILABLE' : 'write-failed', status: e?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 503 : 500, reason: `되살리지 못했습니다(${String(e?.code || e?.message || e).slice(0, 120)}) — 보관은 그대로입니다.` };

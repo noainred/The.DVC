@@ -36,5 +36,5 @@ describe('R72S-2 대상 목록의 상태', () => {
     expect(rowStatus(base).k).toBe('changed'); expect(rowStatus({ ledger: { phase: 'verified', moved: true } })).toEqual({ k: 'none', label: '주소 바뀜 · 다시 확인', tone: 'amber' });
     expect(rowStatus({ ledger: { phase: 'check', moved: true } })).toEqual(rowStatus({ ledger: { phase: 'check' } }));
   });
-  it('밀려난 앞 주소의 값 — 이력에 이름이 있다', () => { expect(HIST_EVENT['cur-moved']).toMatch(/^다른 주소에서 확인한 현재 값을 이력으로 내림/); expect(histLabel('cur-moved')).toBe(HIST_EVENT['cur-moved']); });
+  it('밀려난 앞 주소의 값 — 이력에 이름이 있다', () => { expect(HIST_EVENT['cur-moved']).toMatch(/^다른 주소 · 장비에서 확인한 현재 값을 이력으로 내림/); expect(histLabel('cur-moved')).toBe(HIST_EVENT['cur-moved']); });
 });

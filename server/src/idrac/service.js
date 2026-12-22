@@ -9,6 +9,7 @@ import { loadRegistry, loadRegistryShared, matchKeys } from './registry.js';
 import { getDb } from './db.js';
 import { allOmeDevices, dbKey, clearOmeExcept } from './omeCache.js';
 import { getInventory } from './invCache.js';
+import { createNameClaims } from './sameBox.js';   // 이름이 같은 두 서버를 같은 장비로 볼 것인가
 import { remotePowerByHost, remotePowerEntries, remoteHostConflicts, clearStaleRemote } from '../collector/state.js';
 import { loadCollectors } from '../collector/registry.js';
 import { loadPowerSettings } from './powerSettings.js';
@@ -170,23 +171,21 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const db = await getDb();
   const latest = db.latestAll(); // Map<serverId,{watts,ts}>
   const out = [];
-  const identKeys = (serviceTag, hostNames) => {
-    const keys = [];
-    const st = norm(serviceTag); if (st) keys.push(`st:${st}`);
-    for (const h of (hostNames || [])) { const n = norm(h); if (n) keys.push(`h:${n}`); }
-    return keys;
-  };
   // serverId 또는 물리 식별자(서비스태그/호스트)가 이미 집계됐으면 false — 같은 물리 서버가 여러 소스(iDRAC/OME/원격)로
   // 중복 집계되어 서버 수·전력 합이 부풀려지는 것을 방지.
   const dedupTracker = () => {
     const seen = new Set();        // serverId 중복 방지
-    const seenIdent = new Set();   // 물리 식별자 중복 방지
-    return (serverId, serviceTag, hostNames) => {
-      if (seen.has(serverId)) return false;
-      const keys = identKeys(serviceTag, hostNames);
-      if (keys.some((k) => seenIdent.has(k))) return false; // 다른 소스로 이미 집계된 동일 서버
-      seen.add(serverId);
-      keys.forEach((k) => seenIdent.add(k));
+    const seenTag = new Set();     // 물리 식별자 중복 방지 — 서비스 태그
+    const names = createNameClaims();   // 이름(호스트명 · 주소) — 태그가 다른 두 서버는 이름이 같아도 다른 장비다(sameBox.js)
+    return (entry, serviceTag, hostNames) => {
+      if (seen.has(entry.serverId)) return false;
+      const st = norm(serviceTag);
+      const hosts = [...new Set((hostNames || []).map(norm).filter(Boolean))];
+      const who = { ...entry, serviceTag };
+      if ((st && seenTag.has(st)) || hosts.some((h) => names.taken(h, who))) return false; // 다른 소스로 이미 집계된 동일 서버
+      seen.add(entry.serverId);
+      if (st) seenTag.add(st);
+      hosts.forEach((h) => names.add(h, who));
       return true;
     };
   };
@@ -198,11 +197,11 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0, remoteFresh: new Map() });
   // entry를 추가하되, 이미 집계된 서버면 건너뛴다(mainTrack).
   const tryAdd = (entry, serviceTag, hostNames) => {
-    if (mainTrack(entry.serverId, serviceTag, hostNames)) out.push(entry);
+    if (mainTrack(entry, serviceTag, hostNames)) out.push(entry);
   };
   // 물리 후보 — physicalOut 이 있으면 물리끼리만의 dedup 으로 먼저 센 뒤(반환 목록과 무관) 원래대로 tryAdd 한다.
   const tryAddPhysical = (entry, serviceTag, hostNames) => {
-    if (physTrack && physTrack(entry.serverId, serviceTag, hostNames) && phys[entry.source] != null) phys[entry.source]++;
+    if (physTrack && physTrack(entry, serviceTag, hostNames) && phys[entry.source] != null) phys[entry.source]++;
     tryAdd(entry, serviceTag, hostNames);
   };
 

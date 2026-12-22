@@ -39,7 +39,7 @@ import { remotePowerEntries, getCollectorStatus } from '../collector/state.js';
 import { allRemoteServers } from '../collector/remoteInventory.js';
 import { loadCollectors, registryLoadError as collectorsLoadError, normalizeCollectorUrl } from '../collector/registry.js';
 import { summarizeRegistryError, REGISTRY_ERROR_LABEL } from '../util/registryCore.js';
-import { deviceTagOf as deviceTag } from '../bmusage/commonTag.js';
+import { createNameClaims } from '../idrac/sameBox.js';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
@@ -324,7 +324,7 @@ export function classifyFleet({ hosts = [], vcenters = [], servers = [], tags = 
 /**
  * 전력 미보고 등록 서버까지 포함해 물리 서버 universe를 구성.
  * allMeasuredPower(전력 보고분) + 레지스트리/OME에 등록됐지만 현재 전력 샘플이 없는 서버(watts=null).
- * extras끼리도 dedup(seenTag/seenHost를 갱신). OME 서버는 소속 OME 연결의 법인(vcenterId)을 상속(자동 추론).
+ * extras끼리도 dedup(서비스 태그 · 이름 — 이름은 idrac/sameBox.js 의 규칙). OME 서버는 소속 OME 연결의 법인(vcenterId)을 상속(자동 추론).
  */
 async function buildServerUniverse(hosts, vcSkip = {}) {
   const measured = await allMeasuredPower({ hosts, ...vcSkip }); // v2.733(C2-02): 읽지 못한 vCenter·끊긴 호스트의 vCenter 추정 전력은 넣지 않는다
@@ -345,9 +345,9 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
   const universeDupes = [];
   const seenIds = new Set(measured.map((s) => String(s.serverId ?? '')));
   const ownerByKey = new Map();
-  const untagged = new Set();   // iDRAC 등록이 아니거나(ESXi 호스트 · OME) 태그를 모르는 서버가 쓰는 키 — 그 키로는 '다른 장비' 라고 말할 수 없다
-  const own = (srv, tag, keys) => { for (const k of keys) { if (!k) continue; if (!ownerByKey.has(k)) ownerByKey.set(k, srv); if (!tag || srv.source !== 'idrac') untagged.add(k); } };
-  for (const m of measured) own(m, deviceTag(m.serviceTag), [norm(m.serviceTag), ...(m.hostNames || []).map(norm)]);
+  const names = createNameClaims();   // 이름이 같아도 서비스 태그가 다르면 다른 장비다(73회차 R73L-3 은 표시 이름만 · 74회차 R74L-2 부터 호스트명도 — 판정은 idrac/sameBox.js 하나)
+  const own = (srv, keys) => { for (const k of keys) { if (!k) continue; if (!ownerByKey.has(k)) ownerByKey.set(k, srv); names.add(k, srv); } };
+  for (const m of measured) own(m, [norm(m.serviceTag), ...(m.hostNames || []).map(norm)]);
   const noteUniverse = (s, why, k, serviceTag = s.serviceTag) => {
     if (seenIds.has(String(s.id))) return;
     const o = ownerByKey.get(k) || null;
@@ -356,27 +356,20 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
   };
   for (const s of registry) {
     if (s.type === 'ome') continue;
-    const regTag = norm(s.serviceTag);
-    // 73회차 R73L-3: 표시 이름은 법인 안에서만 뜻이 있다 — 그 이름을 쓰는 서버 전부와 **서비스 태그가 다르면**(양쪽 다 알 때만) 이름이 같다고 같은 장비로 보지 않는다
-    //   (재현: 다른 법인의 같은 이름 서버 하나가 통합 인벤토리 · 사용률 대상에서 빠졌다). 호스트명(hostNames) · 태그의 겹침은 예전 그대로다.
-    const nameKey = norm(s.name); const hosts = new Set((s.hostNames || []).map(norm));
-    const nameOnly = nameKey && !hosts.has(nameKey) && !seenIds.has(String(s.id)) && deviceTag(s.serviceTag) && nameKey !== regTag && !untagged.has(nameKey);
-    const keys = matchKeys(s).filter((k) => !(nameOnly && k === nameKey && !seenTag.has(regTag)));
-    if ((regTag && seenTag.has(regTag)) || keys.some((k) => seenHost.has(k))) { // 1차 빠른 skip
-      noteUniverse(s, regTag && seenTag.has(regTag) ? 'tag' : 'host', regTag && seenTag.has(regTag) ? regTag : keys.find((k) => seenHost.has(k)));
-      continue;
-    }
+    if (seenIds.has(String(s.id))) continue;   // 전력 보고분에 이미 있는 그 등록
     const inv = getInventory(s.id);
-    const serviceTag = (inv?.system?.serviceTag || s.serviceTag || '').trim();
+    const serviceTag = (inv?.system?.serviceTag || s.serviceTag || '').trim();   // 장비가 알린 값이 먼저(allMeasuredPower 의 serverIdentity 와 같다)
     const tag = norm(serviceTag);
     if (tag && seenTag.has(tag)) { noteUniverse(s, 'tag', tag, serviceTag); continue; }
+    const hit = matchKeys(s).find((k) => names.taken(k, { source: 'idrac', serviceTag, vcenterId: s.vcenterId }));
+    if (hit) { noteUniverse(s, 'host', hit, serviceTag); continue; }
     const hostNames = [...new Set([...(s.hostNames || []).map(norm), tag].filter(Boolean))];
     extras.push({
       serverId: s.id, serverName: s.name, serviceTag, model: (inv?.system?.model || '').trim(),
       host: norm(s.host), hostNames, vcenterId: s.vcenterId || '', watts: null, source: 'idrac',
     });
     seenIds.add(String(s.id));
-    own(extras[extras.length - 1], deviceTag(tag), [tag, ...matchKeys(s)]);
+    own(extras[extras.length - 1], [tag, ...matchKeys(s)]);
     if (tag) seenTag.add(tag);
     matchKeys(s).forEach((k) => seenHost.add(k));
   }
@@ -621,15 +614,17 @@ export async function getFleetInventory(snap) {
     try {
       // 로컬/원격으로 이미 잡힌 물리 서버는 제외하고 병합(서비스태그/호스트명 사전 dedup → 이중계산 방지).
       const seenTag = new Set(servers.map((s) => norm(s.serviceTag)).filter(Boolean));
-      const seenHost = new Set(servers.flatMap((s) => (s.hostNames || []).map(norm)).filter(Boolean));
+      const names = createNameClaims();   // 서비스태그가 있어도 호스트명 충돌을 함께 검사(서비스태그 없는 로컬 행과의 이중계산 방지) — 태그가 다른 다른 법인의 같은 이름은 다른 장비(sameBox.js)
+      const keysOf = (s) => [...new Set((s.hostNames || []).map(norm).filter(Boolean))];
+      for (const s of servers) for (const k of keysOf(s)) names.add(k, s);
+      const seenUntagged = new Set();   // 같은 엣지가 '태그가 없었을 때의 id' 를 같게 보낸 둘은 예전처럼 하나로 — 서비스 인벤토리의 옛 고정이 두 서버에 걸리지 않는다는 전제(svcInventoryReview6 '남긴 것 ①')
       for (const e of getEdgeFleetServers()) {
-        const t = norm(e.serviceTag);
-        const hostHit = (e.hostNames || []).some((h) => seenHost.has(norm(h)));
-        // 대칭 dedup: 서비스태그가 있어도 호스트명 충돌을 함께 검사(서비스태그 없는 로컬 행과의 이중계산 방지).
-        if ((t && (seenTag.has(t) || seenHost.has(t))) || hostHit) continue;
+        const t = norm(e.serviceTag); const keys = keysOf(e);
+        if ((t && seenTag.has(t)) || keys.some((k) => names.taken(k, e)) || (e.untaggedServerId && seenUntagged.has(e.untaggedServerId))) continue;
         servers.push(e);
-        if (t) { seenTag.add(t); seenHost.add(t); }
-        for (const h of (e.hostNames || [])) { const k = norm(h); if (k) seenHost.add(k); }
+        if (e.untaggedServerId) seenUntagged.add(e.untaggedServerId);
+        if (t) seenTag.add(t);
+        for (const k of keys) names.add(k, e);
       }
     } catch { /* 엣지 데이터 없음 무시 */ }
   }

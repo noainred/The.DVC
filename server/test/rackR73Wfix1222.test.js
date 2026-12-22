@@ -22,7 +22,7 @@ const cur = async (key, a = 'root') => (await L.currentValue(key, a)).value;
 test('R73W-2 회차 도중 주소가 바뀌어도 저장할 까닭이 없는 서버(다른 계정 · 공통 계정)는 세지 않는다 — 저장했어야 할 서버만', async () => {
   const cred = acct('co', 'os', 'root', 'OLD-1'); const a = addB('w2a', '10.51.0.1'); const b = addB('w2b', '10.51.0.2', { username: 'mon' }); const c = addB('w2c', '10.51.0.3', { password: '', credRef: cred });
   const mv = (key, host) => { const e = osOf(key); const r = BM.saveBmServer({ ...e, host, password: e.password || '', bindApproved: true }); assert.equal(r.ok, true, JSON.stringify(r)); };
-  const op = await run('w2', [a, b, c], { between: () => { mv(a, '10.51.0.91'); mv(b, '10.51.0.92'); mv(c, '10.51.0.93'); } });
+  const op = await run('w2', [a, b, c], { during: () => { mv(a, '10.51.0.91'); mv(b, '10.51.0.92'); mv(c, '10.51.0.93'); } });
   assert.deepEqual([...(await targets(op)).values()].map((t) => t.state), ['changed', 'changed', 'changed']); assert.equal(await count(op), 1, await note(op));
   assert.match((await one(op, a)).detail, /저장 계정 갱신 안 함\(OS 계정\(서버 등록\)/); assert.doesNotMatch((await one(op, c)).detail, /주소/); await close(op);
 });
@@ -30,13 +30,13 @@ test('R73W-2 회차 도중 주소가 바뀌어도 저장할 까닭이 없는 서
 test('R73W-3 저장하지 못한 서버의 남은 계정을 다시 변경해도 앞 계정의 대수와 까닭이 남는다', async () => {
   const h = '10.51.1.1'; const a = addB('w3', h, { username: 'admin' }); fleet.get(h).admin = 'OLD-1'; const mv = (host) => assert.equal(BM.saveBmServer({ ...osOf(a), host, password: 'OLD-1', bindApproved: true }).ok, true);
   G.hook.change = (host, who) => !(host === h && who === 'root');   // 로그인 계정(root)은 마지막에 바꾼다 — admin 만 바뀌고 root 는 장비가 거절
-  const op = await run('w3', [a], { accounts: { linuxLogin: ['root'], extra: ['admin'] }, between: () => mv('10.51.1.9') }); const t1 = await one(op, a); assert.deepEqual([t1.state, await count(op)], ['failed', 1], JSON.stringify(t1)); assert.notEqual(fleet.get(h).admin, 'OLD-1'); assert.equal(fleet.get(h).root, 'OLD-1');
+  const op = await run('w3', [a], { accounts: { linuxLogin: ['root'], extra: ['admin'] }, during: () => mv('10.51.1.9') }); const t1 = await one(op, a); assert.deepEqual([t1.state, await count(op)], ['failed', 1], JSON.stringify(t1)); assert.notEqual(fleet.get(h).admin, 'OLD-1'); assert.equal(fleet.get(h).root, 'OLD-1');
   mv(h); G.hook.change = null; await R.retryTargets(op, [a]); await wait(R.startWave(op, { by: 'alice', ackAttention: true })); const t2 = await one(op, a); assert.equal(t2.state, 'changed', JSON.stringify(t2)); assert.notEqual(fleet.get(h).root, 'OLD-1');
   assert.equal(await count(op), 1, await note(op)); assert.match(t2.detail, /저장 계정 갱신 안 함\(OS 계정\(서버 등록\)/); await close(op); assert.equal(await count(op), 1); assert.equal(osOf(a).password, 'OLD-1');
 });
 
 test('R73W-4 사람이 등록부를 원장의 값으로 고치면 닫을 때 대수에서 빠진다 — 다른 값으로 고친 것은 남는다', async () => {
-  const a = addI('w4a', '10.51.2.1'); const b = addI('w4b', '10.51.2.2'); const op = await run('w4', [a, b], { between: () => { move('w4a', '10.51.2.8'); move('w4b', '10.51.2.9'); } }); assert.equal(await count(op), 2);
+  const a = addI('w4a', '10.51.2.1'); const b = addI('w4b', '10.51.2.2'); const op = await run('w4', [a, b], { during: () => { move('w4a', '10.51.2.8'); move('w4b', '10.51.2.9'); } }); assert.equal(await count(op), 2);
   IDR.updateServer('w4a', { host: 'https://10.51.2.1', password: await cur(a) }); IDR.updateServer('w4b', { password: 'HAND-9' }); await close(op);
   assert.equal(await count(op), 1, await note(op)); assert.doesNotMatch((await one(op, a)).detail, /갱신 안 함|갱신 실패/); assert.match((await one(op, b)).detail, /갱신 안 함/);
   IDR.removeServer('w4b'); await reverify(op); assert.equal(await count(op), 0, '항목을 지웠으면 저장할 곳이 없다'); assert.doesNotMatch(await note(op), /저장하지 못한/);
@@ -127,7 +127,7 @@ test('R73W-2 저장 판정 — 저장할 까닭이 없는 서버(다른 계정 �
 
 test('R73W-4 저장하지 못한 서버의 등록을 지우거나 공통 계정으로 바꾸면 닫을 때 대수에서 빠진다', async () => {
   const cred = acct('co-w4', 'os', 'root', 'OLD-1'); const k = ['10.51.5.1', '10.51.5.2', '10.51.5.3'].map((h, n) => addB(`w4x${n}`, h)); const mv = (key, o) => assert.equal(BM.saveBmServer({ ...osOf(key), bindApproved: true, ...o }).ok, true);
-  const op = await run('w4x', k, { between: () => k.forEach((x, n) => mv(x, { host: `10.51.5.9${n}`, password: 'OLD-1' })) }); assert.equal(await count(op), 3);
+  const op = await run('w4x', k, { during: () => k.forEach((x, n) => mv(x, { host: `10.51.5.9${n}`, password: 'OLD-1' })) }); assert.equal(await count(op), 3);
   assert.equal(BM.removeBmServer(k[0].slice(3)).ok, true); mv(k[1], { credRef: cred, password: '' }); await close(op); assert.equal(await count(op), 1, await note(op)); assert.match((await one(op, k[2])).detail, /저장 계정 갱신 안 함/); assert.doesNotMatch((await one(op, k[0])).detail, /저장 계정/);
 });
 

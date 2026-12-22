@@ -10,6 +10,7 @@
 import { jparse } from './db.js';
 import { SHARED_TEXT, ownEntryCode } from './ownEntry.js';
 import * as L from './ledger.js';
+import { createYielder } from '../util/timeSlice.js';
 
 /** 저장 계정이 있는 곳의 이름(메모는 화면에 그대로 나온다 — 72회차 R72W-4). */
 export const WHERE_TEXT = Object.freeze({ idrac: 'iDRAC 계정', bmstor: 'OS 계정(서버 등록)', 'gpu-guest': 'GPU 게스트 계정' });
@@ -28,24 +29,34 @@ export function putUnsaved(text, account, s) {
 /** 화면에 보이는 조각들(순수) — 같은 글은 한 번. */
 export const unsavedNotes = (text) => [...new Set(listOf(text).flatMap(([, list]) => list.map(([w, code]) => (code ? `저장 계정 갱신 안 함(${whereText(w)} — ${SHARED_TEXT[code] || code})` : `저장 계정 갱신 실패(${whereText(w)})`))))];
 
-/** 그 항목이 아직 저장하지 못한 채인가 — 등록부의 지금 값으로. 읽지 못하면 그대로 둔다(true). */
-async function stillUnsaved(key, account, where) {
-  if (where !== 'bmstor' && where !== 'idrac') return true;
-  const H = await import('../bmusage/onboard/moveHold.js'); if (H.holdLoadError()) return true;
-  const B = where === 'bmstor' ? await import('../bmstor/registry.js') : null; const I = B ? null : await import('../idrac/registry.js');
-  const list = B ? B.listBmServersRaw() : I.loadRegistryShared(); if ((B || I).registryWriteRefusal()) return true;
-  const e = [...list, ...H.heldEntries(B ? 'os' : 'idrac')].find((x) => `${B ? 'bm' : 'idrac'}:${x.id}` === key);
-  const code = ownEntryCode(e || null, account, B ? { inheritActive: B.inheritActive, defaultUser: 'root' } : { shared: false });
+/** 등록부의 지금 값을 묻는 창구 — 저장처마다 한 번만 읽어 번호로 찾는다(74회차 R74L-4: 저장하지 못한 서버마다 등록부 전체를 복사해 500대에 0.3초를 막았다). */
+async function storedIndex() {
+  const [B, I, H] = await Promise.all([import('../bmstor/registry.js'), import('../idrac/registry.js'), import('../bmusage/onboard/moveHold.js')]);
+  const read = (side, reg, list) => { if (reg.registryLoadError() || H.holdLoadError()) return null; const m = new Map(); for (const e of [...list(), ...H.heldEntries(side)]) if (!m.has(String(e.id))) m.set(String(e.id), e); return m; };
+  const made = new Map(); const once = (k, make) => { if (!made.has(k)) made.set(k, make()); return made.get(k); };
+  return {
+    bmstor: { prefix: 'bm', own: { inheritActive: B.inheritActive, defaultUser: 'root' }, map: () => once('bm', () => read('os', B, B.listBmServersShared)) },
+    idrac: { prefix: 'idrac', own: { shared: false }, map: () => once('idrac', () => read('idrac', I, I.loadRegistryShared)) },
+  };
+}
+/** 그 항목이 아직 저장하지 못한 채인가 — 등록부의 지금 값으로. 읽지 못하면(손상 포함 — 74회차 R74S-2) 그대로 둔다(true). */
+async function stillUnsaved(index, key, account, where) {
+  const side = Object.hasOwn(index, where) ? index[where] : null; const map = side?.map(); if (!map) return true;
+  const e = String(key).startsWith(`${side.prefix}:`) ? map.get(String(key).slice(side.prefix.length + 1)) : null;
+  const code = ownEntryCode(e || null, account, side.own);
   if (code && code !== 'no-password') return false;
   const v = await L.currentValue(key, account);
   return !(v.ok && v.value !== '' && v.value === e.password);
 }
-/** 이 회차의 칸을 등록부의 지금 값으로 다시 본다(풀린 것을 뺀다). 대상 수만큼 돌지 않는다 — 저장하지 못한 행만. */
+/** 이 회차의 칸을 등록부의 지금 값으로 다시 본다(풀린 것을 뺀다). 저장하지 못한 행만 · 시간 기준으로 양보한다(양보한 사이 바뀐 등록부는 다음에 다시 본다). */
 export async function recheckUnsaved(db, opId) {
-  for (const r of db.all('SELECT key, unsaved FROM op_targets WHERE op_id = ? AND unsaved IS NOT NULL', opId)) {
+  const rows = db.all('SELECT key, unsaved FROM op_targets WHERE op_id = ? AND unsaved IS NOT NULL', opId); if (!rows.length) return;
+  const index = await storedIndex(); const pause = createYielder();
+  for (const r of rows) {
     const next = [];
-    for (const [a, list] of listOf(r.unsaved)) { const left = []; for (const x of list) if (await stillUnsaved(r.key, a, x[0])) left.push(x); if (left.length) next.push([a, left]); }
+    for (const [a, list] of listOf(r.unsaved)) { const left = []; for (const x of list) if (await stillUnsaved(index, r.key, a, x[0])) left.push(x); if (left.length) next.push([a, left]); }
     const text = textOf(next); if (text !== r.unsaved) db.run('UPDATE op_targets SET unsaved = ? WHERE op_id = ? AND key = ? AND unsaved = ?', text, opId, r.key, r.unsaved);
+    await pause();
   }
 }
 /** 회차 메모의 대수(없으면 ''). 풀린 것을 먼저 뺀다. */

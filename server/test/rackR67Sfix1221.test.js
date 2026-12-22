@@ -191,7 +191,8 @@ test('R67S ⑤ 배선 — 등록부가 새 사유 · 단계 함수를 그대로 
   const mat = stripComments(fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8'));
   assert.match(mat, /for \(const st of idracHostStages\(host\)\) \{\s*const more = hostFormsOne\(st\);/);
   // 최악 입력 비용은 길이에 비례(외부 입력 정규식 — 콜론 · 빗금 · 무시 글자 반복)
-  const cost = (s) => { const t0 = process.hrtime.bigint(); for (let i = 0; i < 20; i++) { C(s); HF.idracHostStages(s); } return Number(process.hrtime.bigint() - t0); };
+  const once = (s) => { const t0 = process.hrtime.bigint(); for (let i = 0; i < 20; i++) { C(s); HF.idracHostStages(s); } return Number(process.hrtime.bigint() - t0); };
+  const cost = (s) => Math.min(...Array.from({ length: 5 }, () => once(s)));   // 74회차: 한 번만 재면 그 사이 다른 프로세스에 밀린 시간이 그대로 들어갔다(전량 병렬 실행에서 87배)
   for (const unit of [':', 'a:', '\u200C', 'a\u200C', '/x', '0.']) {
     const a = cost(unit.repeat(250).slice(0, 1000)); const b = cost(unit.repeat(500).slice(0, 2000));
     assert.ok(b < a * 6 + 5e6, `${JSON.stringify(unit)} 2배 길이 비용 ${(b / a).toFixed(1)}배`);

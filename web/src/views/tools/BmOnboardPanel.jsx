@@ -17,7 +17,7 @@ import { downloadBlob } from './bmCapture.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, restoreHeldFlow, busyNames, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText, applyFailText, accountSavedText,
+  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, autoRestoredLines, restoreHeldFlow, busyNames, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText, applyFailText, accountSavedText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -363,6 +363,13 @@ export function HeldList({ held = [], agents = [], onRestore, busy = NONE }) {
   );
 }
 
+/** 이동을 취소해 엣지가 반영한 뒤 저절로 되살린 서버들(74회차 R74W-5). */
+export function AutoRestored({ list }) {
+  const lines = autoRestoredLines(list);
+  if (!lines.length) return null;
+  return <div className="bmo-note"><b>저절로 되살린 중앙 등록(최근)</b>{lines.map((x, i) => <div key={i}>{x}</div>)}</div>;
+}
+
 function EdgeRowsSection({ rev }) {
   const [st, load] = useLoad('/tools/bm-usage/onboard/edge-rows');
   useEffect(() => { if (rev) load(); }, [rev]);   // eslint-disable-line react-hooks/exhaustive-deps -- 적용 뒤 신호에만 다시 읽는다
@@ -408,6 +415,7 @@ function EdgeRowsSection({ rev }) {
       })}
       {st.resp?.heldUnreadable && <p className="bmo-note" style={{ color: toneVar('bad') }}>옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을 읽지 못했습니다 — 몇 대인지 모릅니다(권한 · 디스크 확인).</p>}
       <HeldList held={held} agents={agents} onRestore={restore} busy={busy} />
+      <AutoRestored list={st.resp?.restored} />
       {msg && <p className="bmo-note" role="status">{msg}</p>}
     </section>
   );

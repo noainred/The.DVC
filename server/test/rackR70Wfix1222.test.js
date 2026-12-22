@@ -41,7 +41,7 @@ const put = (rows, o) => { const r = look(rows, o); const ap = RUN.applyOnboard(
 const warns = (r) => r.warnings.map((w) => w.code);
 const osv = (n) => BM.listBmServersRaw().find((x) => x.name === n); const idr = (n) => IDR.loadRegistry().find((x) => x.name === n);
 const held = (n) => HOLD.holdSummary().find((x) => x.name === n); const dep = (n) => ED.allEdgeRows().find((x) => x.name === n);
-const settle = (agent, rejected = 0, sig = ED.sigOf(ED.edgeRowsFor(agent)), deps = D) => { ED.settlePending(agent, sig); return HOLD.settleHold(agent, { appliedSig: sig, rejected }, deps); };
+const settle = (agent, rejected = 0, sig = ED.sigOf(ED.edgeRowsFor(agent)), deps = D) => { ED.settlePending(agent, sig); const { each, ...r } = HOLD.settleHold(agent, { appliedSig: sig, rejected }, deps); if (each) assert.equal(each.filter((x) => x.os || x.idrac).length, r.restored, '서버마다의 결과(74회차 R74W-5)와 센 수가 같다'); return r; };
 const drop = (n) => assert.equal(ED.applyEdgeChanges({ removes: [{ agent: dep(n).agent, name: n }] }, { by: 'adm' }).ok, true);
 const drop0 = (n) => assert.equal(BM.removeBmServer(osv(n).id)?.ok !== false, true);
 const EF = path.join(tmp, 'bm-onboard-edge.json'); const HF = path.join(tmp, HOLD.HOLD_FILE_NAME);
@@ -150,8 +150,8 @@ test('R70W-7 소유자가 아닌 관리자가 공통 계정을 적고 iDRAC 주�
   put([{ name: 'w7', service_tag: 'TW7', idrac_host: '10.7.1.7' }]);
   const [keep] = look([{ name: 'w7', service_tag: 'TW7', idrac_host: '10.7.1.7' }], { owner: false }); assert.deepEqual(warns(keep).filter((c) => c.startsWith('idrac-cred')), ['idrac-cred-owner']);
   const [mv] = look([{ name: 'w7', service_tag: 'TW7', idrac_host: '10.7.1.7:8443' }], { owner: false }); assert.deepEqual(warns(mv).filter((c) => c.startsWith('idrac-cred')), ['idrac-cred-dropped']);
-  const text = mv.warnings.find((w) => w.code === 'idrac-cred-dropped').text; assert.match(text, /잇지 않습니다/); assert.match(text, /설정 소유자만/); assert.doesNotMatch(text, /공통 계정을 고르거나/);
-  const [blank] = look([{ name: 'w7', service_tag: 'TW7', idrac_host: '10.7.1.7:8443', idrac_cred: '' }]); assert.match(blank.warnings.find((w) => w.code === 'idrac-cred-dropped').text, /공통 계정을 고르거나/);
+  const text = mv.warnings.find((w) => w.code === 'idrac-cred-dropped').text; assert.match(text, /잇지 않습니다/); assert.match(text, /설정 소유자만/); assert.doesNotMatch(text, /공통 계정 이름을 적어 주세요/);
+  const [blank] = look([{ name: 'w7', service_tag: 'TW7', idrac_host: '10.7.1.7:8443', idrac_cred: '' }]); assert.match(blank.warnings.find((w) => w.code === 'idrac-cred-dropped').text, /공통 계정 이름을 적어 주세요/);
 });
 
 test('R70W-8 os_port 빈칸 — iDRAC 으로 이어진 서버의 이름을 바꿔도 지금 포트 · 이어지는 근거가 없으면 22 로 두고 말한다(중앙 등록 · 엣지 배포 행 모두)', () => {

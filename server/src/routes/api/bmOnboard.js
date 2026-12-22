@@ -311,7 +311,9 @@ export function registerBmOnboard(api, deps = {}) {
     const waits = new Map(); for (const p of ED.allPendingRemovals()) { const k = p.name.toLowerCase(); waits.set(k, [...new Set([...(waits.get(k) || []), p.agent])]); }
     const held = HOLD.holdSummary().filter((x) => heldInScope(x, (c) => inUserScope(req.user, snap, c), !scoped))
       .map(({ corps: _c, ...x }) => { const k = x.name.toLowerCase(); return { ...x, onRow: rowAgent.has(k), agent: rowAgent.get(k) || (waits.get(k) || []).join(' · ') || x.agent }; });
-    res.json({ ok: true, agents, minEdgeVersion, held, ...(HOLD.holdLoadError() ? { heldUnreadable: true } : {}) });
+    // 74회차 R74W-5: 저절로 되살린(또는 이미 등록되어 넣지 않은) 서버의 결과 — 손으로 되살릴 때와 같은 칸. 범위는 보관과 같다
+    const restored = HOLD.recentRestored().filter((x) => heldInScope(x, (c) => inUserScope(req.user, snap, c), !scoped)).map(({ corps: _c, ...x }) => x);
+    res.json({ ok: true, agents, minEdgeVersion, held, restored, ...(HOLD.holdLoadError() ? { heldUnreadable: true } : {}) });
   });
 
   api.delete('/tools/bm-usage/onboard/edge-rows', adminOnly, toolsPerm, noDemo, (req, res) => {

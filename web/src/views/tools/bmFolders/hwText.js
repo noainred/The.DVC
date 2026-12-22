@@ -151,7 +151,7 @@ export function ipv4Noncanon(addr) {
   return typed !== x.hostname;
 }
 /** 비정규 IPv4 관리 주소의 안내(링크를 만들지 않는 까닭 — 랙 · 서버 목록이 같은 문구). */
-export const IPV4_NONCANON_NOTE = '이 관리 주소는 IPv4 를 정규 표기와 다르게 적었습니다(선행 0 · 16진 · 짧은 표기) — 브라우저 · ssh 는 다른 주소로 읽어 링크를 만들지 않습니다. iDRAC 서버 설정에서 ‘https://10.0.0.5’ 처럼 고쳐 주세요.';
+export const IPV4_NONCANON_NOTE = '이 관리 주소는 IPv4 를 정규 표기와 다르게 적었습니다(선행 0 · 16진 · 짧은 표기) — 브라우저 · ssh 는 다른 주소로 읽어 링크를 만들지 않습니다. 특수 기능 › 베어메탈 사용률 › 설정 › CSV · Excel 로 서버 등록에서 그 서버의 idrac_host 를 ‘10.0.0.5’ 처럼 고쳐 올리세요.';
 /**
  * 접속 주소 — 웹은 등록 주소 그대로(포트 포함 · https), SSH 는 포트를 뗀 호스트(22). 계정이 형식이 아니면 root.
  *   68회차 R68W-1: 비정규 IPv4(`ipv4Noncanon`)는 null — 링크가 다른 장비로 붙는다.

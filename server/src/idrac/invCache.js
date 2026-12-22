@@ -96,6 +96,8 @@ let _markSeq = 0;
 /** 읽기 시작 때의 표지 순번(setInventory 에 넘긴다). */
 export const staleMarkOf = (serverId) => _markSeq;
 export function setInventory(serverId, inv, { mark = Infinity } = {}) {
+  // 이번 읽기가 서비스 태그를 못 읽었으면 마지막으로 읽은 것을 남긴다(74회차 — deviceTag.js. 부분 응답 한 번에 '어느 장비인가' 를 잊지 않게)
+  if (inv && typeof inv === 'object' && !inv.system?.serviceTag) { const was = cache.get(serverId); const tag = was?.system?.serviceTag || was?.lastTag; if (tag) inv.lastTag = tag; }
   cache.set(serverId, inv);
   const k = String(serverId);
   if ((_forceStale.get(k) ?? -1) <= mark) _forceStale.delete(k);

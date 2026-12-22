@@ -38,7 +38,7 @@ test('R73S-1 장비를 바꾼 뒤 같은 작전 — 새 장비를 건너뛰지 �
 
 test('R73S-1 회차 도중 그 주소에 다른 법인의 장비가 등록되면 그 서버의 저장 비밀번호를 덮지 않는다', async () => {
   const ip = '10.31.0.2'; fleet.set(ip, { root: 'OLD-1' }); const key = scan(ip, 'TAGKR01', 'vcC');
-  const op = await run('mid', [key], { between: () => { assert.equal(IDR.removeServer(ip).ok, true); scan(ip, 'TAGPL99', 'vcD', 'PL-OWN-9'); } });
+  const op = await run('mid', [key], { during: () => { assert.equal(IDR.removeServer(ip).ok, true); scan(ip, 'TAGPL99', 'vcD', 'PL-OWN-9'); } });
   assert.equal(idracOf(key).password, 'PL-OWN-9'); assert.equal(idracOf(key).vcenterId, 'vcD');
   const t = (await targets(op)).get(key); assert.equal(t.state, 'changed'); assert.match(t.detail, /저장 계정 갱신 안 함\(iDRAC 계정/); await close(op);
 });
@@ -69,7 +69,7 @@ test('R73S-3 재검증 — 지운 등록의 주소로 보내지 않는다 · 엣
 
 test('R73S-3 재검증 — 같은 주소의 장비만 바뀌었으면 까닭도 장비라고 말한다', async () => {
   const ip = '10.31.0.8'; fleet.set(ip, { root: 'OLD-1' }); const key = scan(ip, 'TAGDEV1', 'vcC'); const op = await run('dev', [key]); await close(op); scan(ip, 'TAGDEV2', 'vcC', 'X-2'); sent.length = 0;
-  assert.ok((await reverify(op)).err); assert.deepEqual(got(ip), []); assert.match((await targets(op)).get(key).detail, /재검증 안 함 — 이 회차 뒤에 다른 장비로 바뀐 서버입니다/);
+  assert.ok((await reverify(op)).err); assert.deepEqual(got(ip), []); assert.match((await targets(op)).get(key).detail, /재검증 안 함 — 회차를 만든 뒤 다른 장비로 바뀐 서버입니다/);
 });
 
 test('R73S-4 볼 수 없는 법인의 같은 이름 · 주소 — 자기 서버의 이름을 바꿀 수 있고, 자기 서버를 남의 것이라고 하지 않는다', async () => {

@@ -259,7 +259,7 @@ export default function IsiduSettings({ onClose, onSaved, edges = [], mainKey = 
                     {(choices.devices || []).map((d) => <option key={d.id} value={d.id}>{deviceLabel(d, dcName)}</option>)}
                     {f.deviceId && !dev ? <option value={f.deviceId}>{f.deviceId} (등록부에 없음)</option> : null}
                   </Select>
-                  {!choices.devices?.length ? <span className="hint">스토리지 등록부에 아이실론이 없습니다 — 설정 › 스토리지에서 등록하거나 직접 입력하세요.</span> : null}
+                  {!choices.devices?.length ? <span className="hint">스토리지 등록부에 아이실론이 없습니다 — 특수 기능 › 스토리지 모니터링에서 등록하거나 직접 입력하세요.</span> : null}
                 </label>
               </div>
 

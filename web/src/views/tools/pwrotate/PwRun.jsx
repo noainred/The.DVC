@@ -5,19 +5,11 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, uncomparedText, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, stageText, uncomparedText, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
-
-/** 지금 단계 — 단계는 법인마다 따로 나아가므로 법인들의 '마지막으로 넣은 단계' 범위로 보인다(마지막에 시작한 단계 번호 하나로 보이면 법인을 골라 시작할 때 거꾸로 간다). */
-function stageText(op) {
-  const st = op.stages;
-  if (!st || st.max == null) return waveName(op.wave, op.lastWave, op.settings.waves);
-  const name = (w) => waveName(w, op.lastWave, op.settings.waves);
-  return st.mixed && st.min !== st.max ? `${name(st.min)} ~ ${name(st.max)}(법인마다 다름)` : name(st.max);
-}
 
 /**
  * 회차 닫기 · 취소 확인 창(v3.118 — 사용자 결정 '6번 ①' · 시안 ⑪ `docs/design/admin-password-rotation/Confirm.dc.html`): 무엇이 일어나는지를 서버에서 읽어 보인 뒤 한 번 더 눌러야 실행한다.

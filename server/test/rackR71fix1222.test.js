@@ -63,18 +63,19 @@ const post = (p, body) => new Promise((ok) => { const res = { status() { return 
 
 /* ── 실제 회차(대상 → 사전 점검 → 새 값 → 실행 → 검증 → 저장 계정 갱신) — 가짜는 iDRAC HTTP 응답 하나 ── */
 const devices = new Map();   // 주소 → 장비 비밀번호
+let onPatch = null;   // 실행 도중(첫 장비가 새 값을 받는 순간) 한 번 부를 일 — 실행 전에 바뀐 서버에는 이제 보내지 않는다(74회차)
 const J = (status, body) => ({ status, headers: { get: () => '' }, json: async () => body });
 X._setChannelsForTest(() => ({ idrac: CI.createIdracChannel({ _fetch: async (url, o) => {
   const u = new URL(url); if (!devices.has(u.hostname)) throw new Error('connect ECONNREFUSED');
   const [, pw] = Buffer.from(o.headers.Authorization.slice(6), 'base64').toString().split(':'); if (pw !== devices.get(u.hostname)) return J(401, {});
-  if (o.method === 'PATCH') { devices.set(u.hostname, JSON.parse(o.body).Password); return J(200, {}); }
+  if (o.method === 'PATCH') { const f = onPatch; onPatch = null; f?.(); devices.set(u.hostname, JSON.parse(o.body).Password); return J(200, {}); }
   if (/Accounts$/.test(u.pathname)) return J(200, { Members: [{ '@odata.id': `${u.pathname}/2` }] });
   if (/Accounts\/2$/.test(u.pathname)) return J(200, { '@odata.id': u.pathname, Id: '2', UserName: 'root', RoleId: 'Administrator', Enabled: true });
   return J(200, { AccountService: { '@odata.id': '/redfish/v1/AccountService' }, Accounts: { '@odata.id': '/redfish/v1/AccountService/Accounts' }, Members: [] });
 } }) }));
-async function realOp(name, ids, between) {
+async function realOp(name, ids, during) {
   const op = await O.createOp({ campaign: name, kind: 'idrac', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root' }, pilotCount: ids.length, scope: { keys: ids.map((i) => `idrac:${i}`) } }, { by: 'alice' });
-  let r = await R.startPrecheck(op.id); await r.done; await R.makePlan(op.id, {}, { by: 'alice' }); between();
+  let r = await R.startPrecheck(op.id); await r.done; await R.makePlan(op.id, {}, { by: 'alice' }); onPatch = during;
   r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done;
   const db = await pwDb(); const out = Object.fromEntries(db.all('SELECT * FROM op_targets WHERE op_id = ?', op.id).map((t) => [t.key.slice(6), { ...t, detail: O.publicTarget(t).detail }]));
   await R.closeOp(op.id, {}); return out;

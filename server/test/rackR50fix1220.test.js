@@ -118,7 +118,8 @@ test('R50L-1: 판정은 선형 — 300자(집계 상한) 최악 꼴도 30자의 
   const time = (s, reps) => { const t0 = performance.now(); for (let r = 0; r < reps; r += 1) A.altIpLike(s); return performance.now() - t0; };
   for (const w of worst) {
     time(w, 50); time(w.slice(0, 30), 500);   // 데우기
-    const big = time(w, 400); const small = time(w.slice(0, 30), 4000);   // 같은 글자 수
+    const best = (x, r) => Math.min(time(x, r), time(x, r), time(x, r));   // 74회차: 한 번만 재면 다른 프로세스에 밀린 시간이 그대로 들어간다
+    const big = best(w, 400); const small = best(w.slice(0, 30), 4000);   // 같은 글자 수
     assert.ok(big < Math.max(small * 4, 40), `${JSON.stringify(w.slice(0, 12))}…: 300자 ${big.toFixed(1)}ms · 30자×10 ${small.toFixed(1)}ms`);
   }
 });

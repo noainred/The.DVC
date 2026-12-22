@@ -74,7 +74,7 @@ export function twinIndex(rows) {
   return out;
 }
 
-const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
+export const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
 
 /** 호스트 이름 꼴(마디마다 글자 · 숫자 · - · _) — 표시 이름('DB 서버 1호(db01)')이나 빈 값은 아니다. 길이를 먼저 자른다. */
 const HOSTNAME_RE = /^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,10}$/;
@@ -271,7 +271,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const ok = !!s(d.host) && !!at && !plain && exec !== 'none' && exec !== 'conflict';
       const key = `idrac:${d.id}`;
       const dup = ok ? claim('idrac', exec, at.addr, at.port, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소(+포트)가 두 번 있어도 한 번만 바꾼다
-      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, uuid: s(d.serviceTag, 64), account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, uuid: s(d.deviceTag ?? d.serviceTag, 64), account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
   // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
@@ -326,13 +326,15 @@ export async function loadTargets(kind = 'os') {
   if (kind === 'os') {
     const B = await import('../bmstor/registry.js');
     bm = B.listBmServersRaw().map(({ password: _p, ...r }) => r);
+    if (B.registryLoadError()) throw Object.assign(new Error('OS 계정 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });   // 74회차 R74S-4: 물리 서버가 말없이 빠진 목록으로 회차를 만들었다
     extra = db.all('SELECT id, corp, kind, name, host, port, agent FROM extra_targets');
     // 데모(mock) 표시용 — '같은 서버' 짝 한 쌍이 보이게 켜진 Linux VM 하나와 같은 주소의 등록 서버 줄을 더한다(v3.118 · 메모리만 · 실제 설치에서는 타지 않는다)
     if (isMockMode()) { const M = await import('../mock/demo/pwrotate.js'); extra = extra.concat(M.demoTwinExtras(snap.vms || [], execMap)); }
   } else if (kind === 'idrac') {
     const R = await import('../idrac/registry.js');
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
-    idrac = R.loadRegistry().map(({ password: _p, ...r }) => r);
+    const { idracTagNow } = await import('../idrac/deviceTag.js');
+    idrac = R.loadRegistry().map(({ password: _p, ...r }) => ({ ...r, deviceTag: idracTagNow(r) }));   // 장비가 스스로 답한 태그(74회차 R74S-3 — 등록부의 태그는 비었거나 앞 장비의 것일 수 있다)
   }
   // 다른 접근 경로(v3.95) — OS · ESXi 회차는 iDRAC 등록부를 읽어 '등록된 iDRAC 이 있는가' 를 본다. 못 읽어도 대상 목록은 만든다(그 칸만 '확인 못 함').
   let idracAlt = null;

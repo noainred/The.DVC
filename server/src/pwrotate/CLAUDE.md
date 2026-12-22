@@ -1,7 +1,7 @@
 # 서버 관리자 비밀번호 일괄 변경(`pwrotate/`, v3.92) 불변조건 — 되돌리지 말 것
 
-침해 대응용: 서버 수천 대의 관리자 계정 비밀번호를 법인별 · 단계별로 바꾸고, 바꾼 값을 원장에 남겨 다음 회차에 쓴다.
-설계 · 시안은 `docs/design/admin-password-rotation/README.md`(§4-1 설계 점검 · §4-2 저장 암호화 점검). 회귀 `test/pwrotate3920.test.js`.
+침해 대응용: 서버 수천 대의 관리자 비밀번호를 법인별 · 단계별로 바꾸고 원장에 남겨 다음 회차에 쓴다.
+설계 · 시안은 `docs/design/admin-password-rotation/README.md`(§4-1 설계 점검 · §4-2 저장 암호화 점검). 회귀 `pwrotate3920`.
 
 ## 비밀 값
 
@@ -11,7 +11,7 @@
   판정은 **`ledger.vaultOk` 하나** — 회차 만들기 · 새 값 만들기(`planValues` 안) · 단계 시작 · **변경 묶음마다**(도는 중에 저장 방식 · 키가 바뀌면 보내기 전에 멈춘다) · 상태 조회.
   이전 값 봉인 실패는 본 반영을 막지 않는다(`sealOldSoft` — 서버는 이미 바뀌었다). 키를 되돌릴 수 없는 설치의 탈출은 pwrotate.db 를 보관하고 새로 시작(문구가 안내 — 화면 기능은 없다).
   원장을 만들 때의 키와 지금 키가 같은지는 `ledger.keyCheck`(meta.keyCheck)가 본다 — 다르면 새 값을 기록하지 않는다(A2 · `secResidual1127G2Evidence` DIRECT_SEAL 의 db 항목).
-  봉인에 실패하면 던진다(평문으로 내려가지 않는다). 읽기는 `openStrict` — 못 읽은 값을 빈 문자열로 바꾸지 않는다.
+  봉인에 실패하면 던진다(평문 금지). 읽기는 `openStrict` — 못 읽은 값을 빈 문자열로 바꾸지 않는다.
   `pwrotate.db` 는 `SECRET_FILES` 에 넣지 않는다(JSON 봉인 대상이 아니다 — 칸 단위로 이미 봉인).
 - **값을 싣는 응답은 셋뿐**(아래 v3.94 요약): `/ledger/reveal`(한 대 · 한 칸 · 본인 OTP · no-store · 감사 · 이력) 과 `/ledger/offsite`(사람이 넣은 문구로 봉인한 사본).
   목록 · 상태 · CSV · 감사 로그 · 오류 문구 · 콘솔에는 값도 지문도 없다. '전체 보기' · 평문 내보내기를 만들지 말 것.
@@ -51,7 +51,7 @@
   엣지마다 한 번에 한 묶음 · 인출 대기 시한 ≥ 비밀 보류 시한. 회신은 인증된 agent 에 묶이고(`routes/central.js`), 결과는 `sanitize.js` 로 정제한다
   (요청한 key 만 · 아는 상태만 · 모르는 필드 폐기 · 모르는 상태는 점검이면 '닿지 못함', 변경이면 '결과 모름').
 - 엣지 회신의 `ok:false` 는 성공 회신이 아니다(D3): 승인 전 `notStarted` 만 대기로 되돌리고, 승인 뒤(`afterGo`) · 그 밖은 '결과 모름' + **고정 문구**
-  (엣지가 보낸 사유 문구는 회차 메모에 싣지 않는다).
+  (엣지의 사유 문구는 싣지 않는다).
 - 엣지 워커(`agent/pwrotateWorker.js`)는 받은 비밀을 메모리에만 두고 파일 · 로그에 쓰지 않는다. 시한이 지난 묶음은 시작하지 않는다. 오류 원문을 회신에 싣지 않는다.
 
 ## 그 밖
@@ -63,9 +63,8 @@
 - 파일 유무는 `fileMissing` · 곧바로 읽어 ENOENT 만 없음(A3). 라우트 오류 래퍼는 `pwSafe`(미들웨어가 아니다 — `scripts/api-doc.mjs` GUARD_NOTE · A4).
 - 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 2만 대 기준: 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
 
-## v3.93 · v3.94 — 요약(근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93 · v3.94')
+## v3.93 · v3.94 — 요약(근거는 README '규칙 기록 v3.93 · v3.94')
 
-회귀 `pwrotate{Winrm,Hunt}3930` · `pwrotateLeft3940{a~e}`.
 - **WinRM 통로(`chWinrm.js`)**: 물리 Windows · HTTPS + NTLMv2 · 포트는 설정 `winrmPort` · 값은 표준 입력(Send)으로만 · 인증서 미승인은 `hostkey` · 로그인 계정이 아닌 계정의 확인은 열린 로그인 안에서(`validateNeedsLogin` — 그 계정으로 직접 로그인하지 않는다).
 - **단계는 법인마다 유도**(`ops.stageTally` · `corpStage`) · 시험은 회차에 한 번 · 남은 서버 전부는 전체 단계(2인 승인) · 시험 대수 상한(`pilotCap`). `ops.wave` 로 다음 단계를 계산하지 말 것(화면은 `opView.stages`).
 - **검증은 보낸 계정만 · 보낸 값으로만**(`verifyInput`) · 보낸 계정이 없는 '변경 보냄' 은 원장으로 판정 · 잠긴 Linux 계정은 바꾸지 않고(`rootChangeSh`) 예정 값을 버리며 메모를 남긴다.
@@ -76,14 +75,14 @@
 - **이력 정리(`prune.js`)**: 진행 중 회차의 이력 · 시도 기록과 계정별 가장 최근 값 행은 지우지 않는다 · `ledger` 표는 지우지 않는다 · 6시간 스로틀(기동 첫 틱 금지).
 - **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
 - **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
-- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로 — SSH 면 **포트까지** 대조) · **회차가 접속한 곳 = 항목의 지금 접속처일 때만**(`endpointMoved`) · 등록부에 없으면 **이동 보관 항목**(`moveHold.heldEntries`)에 · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부(보관 포함) 같은 새 값으로 검증됐을 때만**(`syncSharedForOp`).
+- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로 — SSH 면 **포트까지** 대조) · **회차가 접속한 곳 = 항목의 지금 접속처일 때만**(`endpointMoved`) · 등록부에 없으면 **이동 보관 항목**(`moveHold.heldEntries`)에 · 같은 장비의 다른 등록에도(`sameBoxEntries`) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부(보관 포함) 같은 새 값으로 검증됐을 때만**(`syncSharedForOp`).
 - **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(지우는 길은 새 값 검증 하나 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증되지 않는다).
-- 줄 선 묶음은 인출 직전에 다시 판정(`guard`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`.
-- **v3.95**(`pwrotateLeft3950` · README): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
-- **v3.116**(`pwrotateHunt3116a~e` · README): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
-- **v3.118**(`pwrotateTwinMemo3118` · README): **짝(같은 서버의 다른 통로) 값을 읽거나 서버에 넣지 않는다** — 서버 단위 잠금 + 메모(`op_targets.hint` · 거부된 그 계정을 짝이 검증했을 때만 · 인증 0회)뿐 · 검증 경유를 시도 상한으로 막지 않는다 · 경유가 막힌 계정은 통로에 보내지 않는다.
-- **접속처(`endpoint.js` · README '랙 72 · 73회차')**: 주소 + 장비(iDRAC · ESXi 는 서비스 태그 · VM 은 고유 번호). 현재 값에는 그 값을 **확인한 접속처**(`cur_ep`)를 적는다 — 보낼 값은 `currentValueAt` 으로만(다르거나 모르면 보내지 않는다) · '끝난 계정'(`verifiedAt`) · 거부된 조합 · 같은 값 거절 · 짝 메모 · 공통 값 판정도 그 접속처의 것만(거부 **수**는 가리지 않는다).
-- **저장하지 못한 서버 수**는 대상 행의 `unsaved` 칸(`unsaved.js`)에서만 센다 — 메모 글자로 세지 않는다.
+- **v3.95**(README): 공통 값 갱신 3곳 · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
+- **v3.116**(README): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
+- **v3.118**(README): **짝(같은 서버의 다른 통로) 값을 읽거나 서버에 넣지 않는다** — 서버 단위 잠금 + 메모(`op_targets.hint` · 거부된 그 계정을 짝이 검증했을 때만 · 인증 0회)뿐 · 검증 경유를 시도 상한으로 막지 않는다 · 경유가 막힌 계정은 통로에 보내지 않는다.
+- **보내는 관문은 `runner.runChunk` 하나**(랙 74회차): 묶음마다 `nowAt.js` 에 지금 등록된 접속처를 묻고 다르면 · 없으면 인증 없이 뺀다(`stillThere` · 접속 직전 `still` · 엣지는 인출 직전 `guard`). 보내는 길을 새로 만들지 말 것 · 못 읽음은 503.
+- **접속처(`endpoint.js` · README '랙 72 ~ 74회차')**: 주소 + 장비(iDRAC 은 **장비가 답한** 서비스 태그 `idracTagNow` · ESXi 도 태그 · VM 은 고유 번호). 현재 값에는 그 값을 **확인한 접속처**(`cur_ep`)를 적는다 — 보낼 값은 `currentValueAt` 으로만(다르거나 모르면 보내지 않는다) · '끝난 계정'(`verifiedAt`) · 거부된 조합 · 같은 값 거절 · 짝 메모 · 공통 값 판정도 그 접속처의 것만(거부 **수**는 가리지 않는다).
+- **저장하지 못한 서버 수**는 `op_targets.unsaved`(`unsaved.js`)에서만 센다 — 메모 글자로 세지 않는다.
 - **알고 남긴 것** · 실장비 미확인: 설계 README — 다음 점검의 첫 후보.

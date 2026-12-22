@@ -145,7 +145,7 @@ test('키 충돌을 감지해 개수·목록으로 밝히고 — 다음 점검 �
   assert.deepEqual(sk.map((x) => x.name).sort(), ['bm-a', 'bm-b'], '제외 목록에 사유와 함께 남는다(조용히 사라지지 않는다)');
   assert.equal(r.counts.byReason['key-conflict'], 2);
   assert.ok(sk.every((x) => !('idrac' in x) && !('password' in x)), '제외 행에 자격증명이 없다');
-  assert.ok(NO_PATH_REASON['key-conflict'].includes('서비스태그'), '조치를 말한다');
+  assert.match(NO_PATH_REASON['key-conflict'], /service_tag\(서비스 태그\)/, '조치를 말한다(채울 칸 — 74회차 R74W-1)');
 });
 
 // ── B7 ───────────────────────────────────────────────────────────────────────

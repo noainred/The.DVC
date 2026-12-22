@@ -24,13 +24,13 @@ export const MISS_REASON_TEXT = Object.freeze({
   'no-idrac-cred': 'iDRAC 계정 없음',
   'no-os-cred': 'OS 계정 없음',
   'both-off': 'iDRAC · OS 수집이 모두 꺼짐',
-  'os-ambiguous': 'OS 등록을 하나로 못 정함(같은 이름 · 주소 등록이 여럿이거나 법인 미지정) — 등록에 법인을 지정하면 풀립니다',   // 2차 재확인 G3
-  'os-foreign': 'OS 등록이 다른 법인으로 지정돼 있어 쓰지 않음',
+  'os-ambiguous': 'OS 등록을 하나로 못 정함(같은 이름 · 주소 등록이 여럿이거나 법인 미지정) — CSV 로 그 서버의 corp(법인)를 적어 올리면 풀립니다',   // 2차 재확인 G3
+  'os-foreign': 'OS 등록이 다른 법인으로 지정돼 있어 쓰지 않음 — 법인이 잘못 적혔으면 CSV 로 맞는 corp 를 적어 올립니다',
   // 1회차 점검 D3 · D4
-  'idrac-disabled': 'iDRAC 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 설정 › iDRAC 서버 등록에서 켜면 풀립니다',
+  'idrac-disabled': 'iDRAC 등록이 ‘사용 안 함’ 이라 쓰지 않음 — CSV 로 그 서버의 enabled=true 를 적어 올리면 풀립니다',
   'os-disabled': 'OS 계정 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 특수 기능 › 베어메탈 스토리지에서 켜면 풀립니다',
   'os-edge': 'OS 계정 등록이 엣지 지정이라 이 노드에서는 접속하지 않음 — 그 엣지 포탈에 OS 등록이 있어야 수집',
-  'key-conflict': '식별 키가 이 노드의 다른 서버와 겹쳐 수집하지 않음(값이 섞이지 않게) — 서비스태그를 채우면 풀립니다',   // 다음 점검 ①
+  'key-conflict': '식별 키가 이 노드의 다른 서버와 겹쳐 수집하지 않음(값이 섞이지 않게) — CSV 로 그 서버의 service_tag 를 적어 올리면 풀립니다',   // 다음 점검 ①
   'edge-name-clash': '엣지 이름이 다른 수집 서버의 id · 이름과 겹쳐 그 엣지 보관분을 이름으로 가릴 수 없음 — 모름(수집 서버 이름을 서로 다르게 바꾸면 풀립니다)',   // 재확인 R1
   'remote-collector-unknown': '원격 수집 서버(엣지)가 맡은 서버인데 그 수집 서버의 이름을 등록부에서 확인하지 못함(등록부 못 읽음 · 등록부에 없음 · 이름이 빈 등록) — 어느 엣지인지 몰라 모름으로 둡니다',   // v2.961 · 반증 의심 2
 });
@@ -74,6 +74,16 @@ export function restoredText(name, r = {}) {
   const extra = [r?.skipped ? `이미 중앙에 등록된 ${numOr(r.skipped)}건은 넣지 않았습니다` : '', r?.inheritAsleep ? `계층 지정 키 · 계정으로 접속하던 ${numOr(r.inheritAsleep)}대는 서버 접속 화면에서 다시 승인해야 접속합니다` : '',
     r?.twins ? '같은 법인에 이름이 같은 다른 서버가 이미 있습니다 — 한쪽의 이름을 바꾸세요' : ''].filter(Boolean);   // 73회차 R73L-2: 예전에는 앞 서버를 버리고 ‘이미 등록되어 있습니다’ 라고 했다
   return `되살렸습니다 — ${name}${extra.length ? `(${extra.join(' · ')})` : ''}`;
+}
+
+/**
+ * 이동을 취소해 **저절로** 되살린 서버들의 결과(74회차 R74W-5 — 예전에는 손으로 되살릴 때만 말했다: 이미 등록되어 넣지 않은 것 · 이름이 겹친 것이 화면 어디에도 없었다).
+ * 문장은 손으로 되살릴 때와 같은 함수(`restoredText`). 새것부터 max 줄까지.
+ */
+export function autoRestoredLines(list = [], now = Date.now(), max = 5) {
+  const l = Array.isArray(list) ? list : [];
+  const lines = l.slice(0, max).map((x) => `${agoText(x.at, now)}${x.agent ? ` · ${x.agent}` : ''} — ${restoredText(x.name, x)}`);
+  return l.length > max ? [...lines, `그 밖에 ${numOr(l.length - max)}대(모두 감사 로그에 있습니다)`] : lines;
 }
 
 /** 요청 실패의 까닭 한 줄 — 서버가 준 사유가 먼저. */
@@ -209,7 +219,7 @@ export function applyResultText(r = {}, fileName = '') {
     n(a.idracSkipped) ? `iDRAC 등록부가 받지 않은 행 ${n(a.idracSkipped)}` : '',
   ].filter(Boolean).map((x) => ` · ${x}`).join('');
   const dropped = n(a.idracCredDropped)
-    ? ` 주의: iDRAC 주소가 바뀐 ${n(a.idracCredDropped)}대는 저장된 iDRAC 비밀번호를 잇지 않았습니다 — iDRAC 서버 설정에서 비밀번호를 다시 넣어야 수집합니다.`
+    ? ` 주의: iDRAC 주소가 바뀐 ${n(a.idracCredDropped)}대는 저장된 iDRAC 비밀번호를 잇지 않았습니다 — 그 서버의 행에 idrac_cred(공통 계정 이름)를 적어 다시 올려야 수집합니다.`
     : '';
   // 69회차 R69W-2: OS 접속처가 바뀌어 저장된 비밀번호 · 키 · 공통 계정 지정을 버린 항목 수(iDRAC 쪽과 같은 뜻)
   const osDropped = n(a.osCredDropped)

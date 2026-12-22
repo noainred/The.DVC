@@ -21,8 +21,10 @@ after(() => { DB._closePwDbForTest(); try { fs.rmSync(tmp, { recursive: true, fo
 
 /* ── 가짜 서버 — **주소**마다 하나(대상 번호가 아니라). 주소가 바뀌면 다른 서버다 ── */
 const OLD = 'Old#Pass1-admin'; const hosts = new Map();
+let onCheck = null;   // 확인 로그인 도중 한 번 부를 일
 const chan = () => ({
   async open(t, account, password) {
+    const f = onCheck; onCheck = null; f?.();
     const sv = hosts.get(t.host); if (!sv) return { login: 'unreachable' };
     if (sv[account] !== password) return { login: 'reject' };
     return { login: 'ok', session: { persistent: true, family: 'linux',
@@ -130,7 +132,9 @@ test('닫힌 회차의 뒤늦은 검증 — 저장하지 못한 서버의 수만
   const back = () => db.run("UPDATE op_targets SET state = 'sent', detail = NULL, accounts = ? WHERE op_id = ? AND key = ?", JSON.stringify([{ account: 'admin', state: 'sent' }]), op.id, key);
   const note = () => { const o = db.get('SELECT status, note FROM ops WHERE id = ?', op.id); return [o.status, o.note]; };
   const move = (host) => assert.equal(BM.saveBmServer({ ...BM.listBmServersRaw().find((s) => s.id === id), host, password: 'typed-again' }).ok, true);
-  move('10.71.6.99'); back(); let v = await R.startVerify(op.id); await v.done;
+  // 확인하기 전에 이미 바뀌었으면 옛 주소로 확인하지 않는다(74회차 — 모르는 채 둔다) · 확인하는 도중에 바뀌면 확인한 결과는 적고 저장만 하지 않는다
+  move('10.71.6.99'); back(); let v = await R.startVerify(op.id); await v.done; assert.equal(row(op, key).state, 'sent'); assert.match(row(op, key).detail, /^검증 안 함 — 회차를 만든 뒤 서버의 접속 주소가/);
+  move('10.71.6.1'); back(); onCheck = () => move('10.71.6.99'); v = await R.startVerify(op.id); await v.done; assert.equal(onCheck, null);
   assert.equal(row(op, key).state, 'changed'); assert.deepEqual(note(), ['done', '사람이 적은 메모 · 새 비밀번호를 포탈에 저장하지 못한 서버 1대(‘사유’ 칸)']);
   // 주소를 되돌리고 다시 확인하면 저장되고, 그 말만 사라진다
   const c2 = (await L.currentValue(key, 'admin')).value; await L.planValues(op.id, op.campaign, [{ key, account: 'admin', value: `${c2}y`, name: 'cl1' }], { by: 'alice' }); await L.markSent(op.id, key, 'admin'); hosts.get('10.71.6.1').admin = `${c2}y`;
