@@ -108,7 +108,7 @@ test('저장소를 못 읽으면 — 붙지 않는다 · 옛 칸으로 넘어가
 test('저장소를 못 읽는 상태는 같은 프로세스에서 풀린다(파일이 없어지면 곧바로 · 손상은 1분마다 다시)', () => {
   wipe();
   fs.writeFileSync(DB, 'garbage'.repeat(1000)); let t = 1_700_000_000_000;
-  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); const items = [{ id: 'x', password: 'X#1' }];
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험', addrOf: (x) => x.addr || 'h' }); const items = [{ id: 'x', password: 'X#1' }];
   assert.equal(K.ensure(items, { now: t }).mode, 'unreadable'); assert.deepEqual(K.take(items[0]), { issue: 'vault-unreadable' });
   fs.rmSync(DB); assert.equal(K.ensure(items, { now: t + 1000 }).mode, 'unreadable', '1분 안에는 다시 열지 않는다');
   t += 61_000; assert.equal(K.ensure(items, { now: t }).mode, 'on'); assert.deepEqual(K.take(items[0]), { value: 'X#1' });
@@ -133,9 +133,9 @@ test('저장 실패 — 등록부 파일을 못 쓰면 저장소도 되돌린다
 
 test('처음 만들지 못하면(디스크 · 폴더) — 접속은 이어지고 · 저장은 되고 · 나중에 옮긴다(접속을 멈추지 않는다)', () => {
   wipe(); fs.mkdirSync(DB); let t = 1_700_000_000_000;   // 폴더가 그 이름을 차지 → size>0 이라 ‘있는데 못 읽음’ — 아래에서 따로 본다
-  const K0 = OWN.createOwnVault({ prefix: 't:', what: '시험' }); assert.equal(K0.ensure([{ id: 'x', password: 'X#1' }], { now: t }).mode, 'unreadable'); fs.rmSync(DB, { recursive: true });
+  const K0 = OWN.createOwnVault({ prefix: 't:', what: '시험', addrOf: (x) => x.addr || 'h' }); assert.equal(K0.ensure([{ id: 'x', password: 'X#1' }], { now: t }).mode, 'unreadable'); fs.rmSync(DB, { recursive: true });
   KDB._resetVaultDbForTest(); const keepDb = config.dbDir; config.dbDir = path.join(tmp, 'no-such-folder');
-  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); const items = [{ id: 'x', password: 'X#1' }];
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험', addrOf: (x) => x.addr || 'h' }); const items = [{ id: 'x', password: 'X#1' }];
   try {
     assert.equal(K.ensure(items, { now: t }).mode, 'on'); assert.deepEqual(K.take(items[0]), { value: 'X#1' }); assert.ok(K.status(items).pending);
     items[0].password = 'X#2'; let wrote = 0; K.commit(items, { write: () => { wrote += 1; }, keep: () => () => {} }, { now: t }); assert.equal(wrote, 1); assert.deepEqual(K.take(items[0]), { value: 'X#2' });
@@ -163,13 +163,13 @@ test('등록부 쪽만 못 풀고 저장소에는 있으면 저장소 값을 쓰
 
 test('봉인한 프로세스(salt)가 상한을 넘으면 한 번에 다시 봉인한다 — 값 · 바꾼 때는 그대로', async () => {
   wipe(); const items = Array.from({ length: OWN.SALT_CAP + 2 }, (_, i) => ({ id: `s${i}`, password: `S#${i}` }));
-  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); K.ensure(items);
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험', addrOf: (x) => x.addr || 'h' }); K.ensure(items);
   const salts = () => new Set(KDB.openVaultDb().db.all('SELECT sealed FROM own_cred').map((r) => r.sealed.split('$')[4]));
   assert.equal(salts().size, 1);
   const o = KDB.openVaultDb(); let i = 0;
   for (const s of items) { const V = await import(`../src/security/secretVault.js?salt=${i}`); o.db.run('UPDATE own_cred SET sealed = ? WHERE target = ?', V.sealSecret(s.password, { mode: 'encrypted', level: 2 }), `t:s${i}`); i += 1; }
   assert.ok(salts().size > OWN.SALT_CAP);
-  const K2 = OWN.createOwnVault({ prefix: 't:', what: '시험' }); K2.ensure(items); assert.equal(salts().size, 1); for (const s of items) assert.deepEqual(K2.take(s), { value: s.password });
+  const K2 = OWN.createOwnVault({ prefix: 't:', what: '시험', addrOf: (x) => x.addr || 'h' }); K2.ensure(items); assert.equal(salts().size, 1); for (const s of items) assert.deepEqual(K2.take(s), { value: s.password });
   assert.equal(KDB.openVaultDb().db.get('SELECT COUNT(*) AS n FROM hist').n, items.length, '다시 봉인은 이력에 적지 않는다');
 });
 
@@ -192,7 +192,7 @@ test('정책을 못 읽으면(잠금) 있던 저장소는 읽고 새로 만들�
   KDB._resetVaultDbForTest(); lock();
   assert.deepEqual(run(), { on: true, pw: 'Own#A1', issue: '', threw: 'SECRETS_POLICY_UNAVAILABLE' });
   for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true });
-  const r = run(); assert.equal(r.on, false); assert.equal(r.pw, 'Own#A1'); assert.equal(fs.existsSync(DB), false);
+  const r = run(); assert.equal(r.on, true, '저장 방식을 못 읽은 것은 평문이 아니다 — 비밀번호가 든 내보내기를 열지 않는다'); assert.equal(r.pw, 'Own#A1'); assert.equal(fs.existsSync(DB), false);
   for (const f of fs.readdirSync(tmp)) if (f.startsWith('secrets-policy.json.corrupt')) fs.rmSync(path.join(tmp, f));
   setPolicy('encrypted');
 });

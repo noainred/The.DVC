@@ -227,7 +227,7 @@ export const SNAP_CODE_TEXT = Object.freeze({
   'not-linux': { tone: 'idle', short: '리눅스 아님', text: '리눅스 셸 출력이 아닙니다(Windows 이거나 명령이 제한된 계정) — 스냅샷은 리눅스만 지원합니다.' },
   edge: { tone: 'bad', short: '엣지 불통', text: '엣지에 닿지 못했습니다 — 엣지가 꺼졌거나 이 기능 이전 판일 수 있습니다.' },
   // 다음 작업 ⑥ ④(2026-11-19): 실행 전 거절(SSH 0회) — 표지(actions.run why)와 같은 판정(서버 snapshot/run.js snapshotOsPathIssue).
-  'auth-unresolved': { tone: 'warn', short: '계정 참조 미해석', text: '이 서버 OS 계정의 키 · 공통 계정 참조를 해석하지 못해 접속하지 않았습니다(주기 수집과 같은 판정) — 아래 사유를 보세요.' },
+  'auth-unresolved': { tone: 'warn', short: '계정 참조 미해석', text: '이 서버 OS 계정의 키 · 공통 계정 참조를 해석하지 못했거나 비밀번호(키볼트)를 읽지 못해 접속하지 않았습니다(주기 수집과 같은 판정) — 아래 사유를 보세요.' },
   'demo-target': { tone: 'idle', short: '데모 대상', text: '데모 대상입니다 — 화면의 OS 값은 데모 합성이라 실제 SSH 경로가 없어 스냅샷을 실행하지 않습니다.' },
 });
 /**

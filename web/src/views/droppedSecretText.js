@@ -69,3 +69,17 @@ export function relaySecretsWillDropText(r) {
   if (!list.length) return '';
   return `저장하면 접속처(주소 · 경로)가 바뀌어 저장된 SSH 비밀번호·키가 폐기되는 곳 ${list.length}개: ${list.join(', ')} — 저장 뒤 다시 입력하세요`;
 }
+
+/**
+ * 키볼트 단계 1(점검): 베어메탈 서버 수정 창 — **저장하기 전에** 알린다. 주소 · 포트 · 계정이 바뀌는데 새 비밀번호가 없으면 저장된 비밀번호가 폐기된다(서버 util/secretCarry accessMoved 와 같은 칸).
+ *   설정 소유자가 아닌 관리자는 새 비밀번호를 넣을 수 없으므로(locked) 저장하면 수집이 멈춘다 — 예전에는 저장한 뒤에야 알았다.
+ * @param {{hasPassword?:boolean, host?:string, port?:number, username?:string}|undefined} saved @param {{host?:string, port?:any, username?:string, password?:string, auth?:string}} form
+ */
+export function pwWillDropNote(saved, form, { locked = false } = {}) {
+  if (!saved?.hasPassword || form?.password) return '';
+  const id = (x) => [String(x.host || '').trim().toLowerCase(), Number(x.port) || 22, String(x.username || '').trim().toLowerCase() || 'root'].join('|');
+  if (id(saved) === id(form || {})) return '';
+  return locked
+    ? '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호는 설정 소유자만 넣을 수 있어, 저장하면 소유자가 넣을 때까지 이 서버를 수집하지 않습니다.'
+    : '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호를 함께 넣으세요.';
+}

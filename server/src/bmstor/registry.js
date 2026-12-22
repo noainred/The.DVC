@@ -59,7 +59,7 @@ const WHAT = 'OS 계정 등록부(bm-storage.json)';
  *   · 저장 방식이 평문인 포탈은 키볼트를 쓰지 않는다(예전 그대로 — D10). 값을 못 읽은 서버는 `vaultIssue`(비밀 아닌 코드)를 달고 나가 접속하지 않는다(onboard/refs.js).
  */
 let lostSealed = new Map();   // 암호를 풀지 못한 서버(객체) → 원래 암호문
-const KV = createOwnVault({ prefix: 'bm:', what: '베어메탈 서버 계정' });
+const KV = createOwnVault({ prefix: 'bm:', what: '베어메탈 서버 계정', addrOf: (s) => addrKey(s.host, s.port, s.username) });
 function load() {
   const data = loadFile();
   if (loadErr.readPending()) return data;   // 등록부를 못 읽는 동안에는 맞추지 않는다(빈 목록으로 저장소를 지우지 않게)
@@ -136,8 +136,8 @@ export function bmVaultStatus() {
   const shadowed = st.mode === 'on' ? data.servers.filter((s) => (s.password || s.password === null) && (String(s.credRef || '').trim() || (String(s.keyRef || '').trim() && s.osAuth !== 'password'))).length : 0;
   return { ...st, shadowed, lost: (st.lost || []).map((id) => { const s = byId.get(id); return { id, name: String(s?.name || ''), host: String(s?.host || '') }; }), registryUnreadable: !!loadErr.get() };
 }
-/** 키볼트가 켜져 있는가(저장 방식 ‘암호화’) — 비밀번호가 든 내보내기를 닫는 판정 하나. */
-export function bmVaultOn() { load(); return KV.modeNow() !== 'off'; }
+/** 키볼트가 켜져 있는가(저장 방식 ‘암호화’) — 비밀번호가 든 내보내기를 닫는 판정 하나. 저장 방식을 **못 읽었을 때도 켜진 것으로** 본다(평문이라고 확인됐을 때만 꺼짐). */
+export function bmVaultOn() { load(); return KV.modeNow() !== 'off' || !KV.plainConfirmed(); }
 /** 지금 서버 비밀번호를 새로 저장할 수 없는 이유({status, code, reason} · 없으면 null) — 라우트가 OTP 를 쓰기 전에 묻는다. */
 export function bmVaultWriteRefusal() { load(); return KV.writeRefusal(); }
 

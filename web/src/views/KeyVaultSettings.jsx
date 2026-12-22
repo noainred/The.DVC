@@ -12,7 +12,7 @@ import BoldText from '../components/boldText.jsx';
 import { toneVar } from './tools/toneVar.js';
 import { dateTime } from './sshAccessText.js';
 import { Chip, errText } from './sshAccessParts.jsx';
-import { vaultHeadline, vaultKpis, firstMoveText, kindRow } from './keyVaultText.js';
+import { vaultHeadline, vaultKpis, vaultScopeText, lostTodo, firstMoveText, kindRow } from './keyVaultText.js';
 import './sshAccess.css';
 
 export default function KeyVaultSettings() {
@@ -35,7 +35,7 @@ export default function KeyVaultSettings() {
     <div className="ssa">
       <div className="ssa-head">
         <div className="ssa-title">
-          <p className="ssa-note"><BoldText text={'서버 · 장비의 접속 계정을 한 곳에 암호화해 두고, 각 기능이 여기서 계정을 받아 접속하게 합니다. **구분 하나씩 옮기는 중**이며 지금은 베어메탈 서버의 비밀번호가 옮겨져 있습니다. 비밀번호는 이 화면에 보이지 않습니다.'} /></p>
+          <p className="ssa-note"><BoldText text={`서버 · 장비의 접속 계정을 한 곳에 암호화해 두고, 각 기능이 여기서 계정을 받아 접속하게 합니다. ${vaultScopeText(v)} 비밀번호는 이 화면에 보이지 않습니다.`} /></p>
         </div>
         <div className="ssa-acts"><button className="btn btn-sm" type="button" onClick={load} disabled={st.loading}>{st.loading ? '읽는 중…' : '다시 읽기'}</button></div>
       </div>
@@ -66,7 +66,7 @@ export default function KeyVaultSettings() {
             ))}
           </tbody>
         </STable>
-        <p className="ssa-note">‘—’ 는 아직 옮기지 않은 구분입니다. 그 구분의 계정은 지금까지처럼 각 기능의 화면에서 정합니다. 서버의 공통 계정 · SSH 키는 <a href="#/settings/ssh-access">서버 접속</a>에서 정합니다.</p>
+        <p className="ssa-note">‘—’ 는 아직 옮기지 않았거나 세지 못한 구분입니다. 옮기지 않은 구분의 계정은 지금까지처럼 각 기능의 화면에서 정합니다. 서버의 공통 계정 · SSH 키는 <a href="#/settings/ssh-access">서버 접속</a>에서 정합니다.</p>
       </div>
 
       {bm.lost?.length > 0 && bm.mode === 'on' && (
@@ -75,7 +75,7 @@ export default function KeyVaultSettings() {
           <STable minWidth={480}>
             <thead><tr><th>서버</th><th>주소</th><th>할 일</th></tr></thead>
             <tbody>{bm.lost.map((s) => (
-              <tr key={s.id}><td><b>{s.name || s.id}</b></td><td><code>{s.host || '—'}</code></td><td><a href="#/tools/bm-storage">베어메탈 스토리지</a>에서 비밀번호를 다시 넣으세요</td></tr>
+              <tr key={s.id}><td><b>{s.name || s.id}</b></td><td><code>{s.host || '—'}</code></td><td>{lostTodo(v) || <><a href="#/tools/bm-storage">베어메탈 스토리지</a>에서 비밀번호를 다시 넣으세요</>}</td></tr>
             ))}</tbody>
           </STable>
           {bm.lostTotal > bm.lost.length && <p className="ssa-note">앞의 {bm.lost.length}대만 보입니다 — 모두 {bm.lostTotal}대입니다.</p>}

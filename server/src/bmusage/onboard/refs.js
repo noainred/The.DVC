@@ -456,6 +456,8 @@ export function withResolvedAuth(list = [], { feature = '', winrm = false } = {}
     if (!t(s.keyRef) && !t(s.credRef) && s.vaultIssue) { const v = vaultIssueOf(s); return { ...s, password: '', authError: v.error, authErrorCode: v.code }; }
     if (!t(s.keyRef) && !t(s.credRef) && (hasOwnCred(s) || !inheritActive(s))) return s;
     const a = resolveOsAuth(s, { feature, winrm });
+    // 키볼트: 키 · 공통 계정으로 붙는 서버 — 쓰지 않는 비밀번호를 못 읽은 표지는 떼고 낸다(남기면 폴러가 ‘못 읽은 서버’ 로 보고 정지 판정 · 기록을 건너뛰었다)
+    if (s.vaultIssue && !String(a.code || '').startsWith('vault-')) { s = { ...s }; delete s.vaultIssue; }
     // v3.24: 공통 계정 출처(계정 id · 이름 · 비밀번호 판)를 싣는다 — 수집 결과를 본 곳이 계정 사용 기록 · 계정 단위 정지에 쓴다(sshaccess/outcome.js). 비밀은 아니다.
     const accOut = { ...(a.accountId ? { credAccountId: a.accountId, credAccountName: a.accountName || '', credSource: a.source || '', ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) } : (a.source ? { credSource: a.source } : {})),
       ...(a.via ? { via: a.via, viaPort: a.viaPort || null } : {}) };   // v3.25(3단계): 접속 방식(비밀 아님)

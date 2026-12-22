@@ -15,7 +15,7 @@ import { fmtAgo } from '../../util/fmt.js';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { authStopSummary, authStopSummaryUnreadOnly, authStopShort, isUnreadStop } from './storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
-import { droppedSecretNote } from '../droppedSecretText.js';
+import { droppedSecretNote, pwWillDropNote } from '../droppedSecretText.js';
 import { missingChoice } from '../idrac/scanRangeFormText.js'; // v2.630 WEB2630-03: 목록에 없는 저장값을 그대로 보인다
 import BmStorHistoryPanel from './BmStorHistoryPanel.jsx'; // v2.635: 디스크 사용량 12시간 이력 차트(v2.688: 세 보기)
 import {
@@ -458,6 +458,7 @@ export default function BmStorageTool() {
               <textarea className="input" style={{ width: '100%', minHeight: 80, fontFamily: 'ui-monospace, monospace', fontSize: 12.5, marginTop: 4 }}
                 value={form.mounts} onChange={(e) => setForm({ ...form, mounts: e.target.value })} placeholder={'/\n/data'} />
             </label>
+            {keyvault && pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked }) && <div style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked })}</div>}
             {msg && <div style={{ color: 'var(--red)', fontSize: 12.5, marginTop: 6 }}>⚠ {msg}</div>}
             <div className="flex gap" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
               <button className="tab" style={{ padding: '8px 16px' }} disabled={busy} onClick={() => setForm(null)}>취소</button>

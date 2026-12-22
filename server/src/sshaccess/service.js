@@ -264,7 +264,7 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
   if (once.length > 1024) return { ok: false, code: 'bad-password', reason: '비밀번호가 너무 깁니다.' };
   let auth;
   if (once) {
-    const r0 = REFS.resolveOsAuth({ ...s, keyRef: '', osAuth: 'password' }, { feature: 'conn-test' });
+    const r0 = REFS.resolveOsAuth({ ...s, keyRef: '', osAuth: 'password', password: once, vaultIssue: '' }, { feature: 'conn-test' });   // 저장된 비밀번호는 쓰지 않는다 — 못 읽어도(키볼트) 이 서버에 정한 계정 이름으로
     auth = { username: r0.ok ? r0.username : (t(s.username) || 'root'), password: once, authKind: 'password-once' };
   } else {
     const r0 = REFS.resolveOsAuth(s, { feature: 'conn-test' });
@@ -553,7 +553,7 @@ async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = fal
     a = { ok: true, username: candidate.username, password: candidate.password, authKind: 'password' };
   } else {
     // v3.25 3단계 반증 F4: WinRM 으로 확인하면 비밀번호로 해석한다(키 + 비밀번호 계정에서 키를 고르면 WinRM 확인이 늘 실패했다)
-    a = REFS.resolveOsAuth({ ...s, keyRef: '', credRef: accountId, osAuth: auth === 'password' || via === 'winrm' ? 'password' : '', inherit: undefined, password: '' }, { feature: 'conn-test', ignoreAccountStop });
+    a = REFS.resolveOsAuth({ ...s, keyRef: '', credRef: accountId, osAuth: auth === 'password' || via === 'winrm' ? 'password' : '', inherit: undefined, password: '', vaultIssue: '' }, { feature: 'conn-test', ignoreAccountStop });
     if (!a.ok) return { ok: false, kind: a.code, reason: a.error };
     if (a.authKind === 'none') return { ok: false, kind: 'no-secret', reason: '이 공통 계정에는 키 · 비밀번호가 없습니다.' };
   }

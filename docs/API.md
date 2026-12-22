@@ -1196,7 +1196,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bm-folders/trend` | 권한 `tools` | [server/src/routes/api/bmFolders.js:1065](../server/src/routes/api/bmFolders.js#L1065) |
 | GET | `/tools/bm-storage` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:152](../server/src/routes/api/bmstor.js#L152) |
 | GET | `/tools/bm-storage/auth-choices` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/bmstor.js:611](../server/src/routes/api/bmstor.js#L611) |
-| POST | `/tools/bm-storage/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:730](../server/src/routes/api/bmstor.js#L730) |
+| POST | `/tools/bm-storage/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:742](../server/src/routes/api/bmstor.js#L742) |
 | GET | `/tools/bm-storage/compare` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:178](../server/src/routes/api/bmstor.js#L178) |
 | GET | `/tools/bm-storage/compare-set` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:411](../server/src/routes/api/bmstor.js#L411) |
 | GET | `/tools/bm-storage/export.csv` | 역할 `admin` · `csvPerm` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:649](../server/src/routes/api/bmstor.js#L649) |

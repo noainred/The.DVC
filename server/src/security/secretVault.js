@@ -1137,6 +1137,16 @@ export function migrateSecretFiles(newPolicy) {
       // v2.480(3차 감사 코어2 S2): 이 파일에서 복호 실패가 있었으면 재기록하지 않는다 — 실패값 '' 를 디스크에 쓰면 암호문이
       // 영구 소거된다(키 env 누락 상태에서 '평문 전환' 1회면 전 레지스트리 비밀 유실). 키를 복구한 뒤 다시 전환하면 된다.
       // 보안 잔여 11-27 M3(반증 N-5): users.json 의 복호 실패는 OTP 시드다 — 키를 정말 잃었으면(SECRETS_KEY_LOST) 그 계정을 다시 등록하거나 해제해야 이 보고가 사라진다.
+      if (_decryptFailures > failBefore && pol.mode === 'encrypted' && !_keyMissing && !Object.hasOwn(RECORD_SEALED_FILES, name)) {
+        // 키볼트 단계 1 점검: 암호화로 바꿀 때는 못 푼 암호문을 **그대로 둔 채** 나머지 평문만 봉인한다(봉인은 이미 봉인된 값을 건드리지 않는다) — 예전에는 못 푼 값 하나가
+        //   그 파일 전체를 평문으로 남겼고, 등록부가 못 푼 암호문을 지키게 된 뒤로는(bmstor/registry.js lostSealed) 다시 시도해도 풀리지 않았다(재현).
+        const n = _decryptFailures - failBefore; const orig = JSON.parse(raw);
+        const kept = JSON.stringify(sealSecretsDeep(orig, pol, extra), null, 2);
+        const changed = kept !== JSON.stringify(orig, null, 2);
+        if (changed) atomicWriteFileSync(fp, kept, { mode: 0o600 });
+        out.errors.push({ file: name, error: `복호 실패 ${n}건 — 그 암호문은 그대로 두고 ${changed ? '나머지만 암호화했습니다' : '바꾸지 않았습니다'}(키 확인 후 재시도 · 키를 잃었으면 그 비밀번호를 다시 넣으세요)` });
+        continue;
+      }
       if (_decryptFailures > failBefore) { out.errors.push({ file: name, error: `복호 실패 ${_decryptFailures - failBefore}건 — 암호문 보존을 위해 이 파일은 재기록하지 않음(키 확인 후 재시도)${name === 'users.json' ? ' · OTP 키라면 키를 되돌리거나, 키를 잃었으면 그 계정의 OTP 를 다시 등록 · 해제하세요(콘솔 도구 vmware-portal-otp)' : ''}` }); continue; }
       let count = 0;
       walk(data, (k, v) => {                               // ② 대상 필드 수 집계(보고용)

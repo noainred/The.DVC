@@ -120,6 +120,10 @@ test('③ CSV — 비밀번호 포함 내보내기는 409 · 미리보기는 OTP
   const ok = await call('own', 'POST', '/tools/bm-storage/import', { csv, overwrite: true, otp: await otp() });
   assert.equal(ok.s, 200, ok.txt.slice(0, 200)); assert.equal(ok.j.added, 1); assert.equal(ok.txt.includes('Csv#B1'), false);
   assert.equal(BM.listBmServersRaw().find((s) => s.host === '10.77.0.2').password, 'Csv#B1');
+  // 저장될 비밀번호 행이 없으면(덮어쓰기를 허용하지 않은 기존 행 · 오류 행) OTP 를 묻지도 쓰지도 않는다 — 비밀번호도 들어가지 않는다
+  const none = await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nbm-b,10.77.0.2,22,root,Csv#B9,/\nbad,10.77.0.9,99999,root,Csv#X,/\n' });
+  assert.equal(none.s, 200, none.txt.slice(0, 200)); assert.deepEqual([none.j.added, none.j.overwritten, none.j.skipped.length, none.j.failed.length], [0, 0, 1, 1]); assert.equal(BM.listBmServersRaw().find((s) => s.host === '10.77.0.2').password, 'Csv#B1');
+  assert.equal((await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nbm-b,10.77.0.2,22,root,Csv#B9,/\n', overwrite: true })).s, 403, '덮어쓰면 같은 게이트');
 });
 
 test('④ 상태 화면 — 설정 소유자 등급만 · 캐시 금지 · 값 없음 · 수가 맞다', async (t) => {
@@ -152,6 +156,7 @@ test('⑥ 저장소를 읽지 못하면 — 비밀번호 저장 503 · 비밀이
   const raw = BM.listBmServersRaw().find((s) => s.id === ID);
   assert.equal(raw.password, '', '옛 칸으로 넘어가지 않는다'); assert.equal(raw.vaultIssue, 'vault-unreadable');
   const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.bm.mode, 'unreadable'); assert.match(st.j.rebuildGuide, /keyvault\.db/); assert.equal(st.txt.includes('Rot#1'), false);
+  const lin = st.j.kinds.find((x) => x.key === 'bm-linux').counts; const { targets, osUnknown: _os, ...parts } = lin; assert.equal(Object.values(parts).reduce((x, y) => x + y, 0), targets, `칸은 겹치지 않는다(합 = 대상): ${JSON.stringify(lin)}`); assert.equal(lin.own, 0); assert.equal(lin.unread, 2);
   const code = await otp('own2');
   const save = await call('own2', 'POST', '/tools/bm-storage/servers', { ...base, id: ID, password: 'Gate#3', otp: code });
   assert.equal(save.s, 503, save.txt.slice(0, 200)); assert.equal(save.j.code, 'keyvault-unreadable'); assert.equal(save.txt.includes('Gate#3'), false);

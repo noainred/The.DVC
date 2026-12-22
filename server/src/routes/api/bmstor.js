@@ -2,7 +2,7 @@
 // 서버/그룹/전체 합산(총·사용·가용)을 보여준다. 전부 adminOnly(SSH 자격증명·호스트 구성).
 import { requireRole } from '../../auth/auth.js';
 import { logAudit } from '../../audit.js';
-import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal } from '../../bmstor/registry.js';
+import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, MAX_BM_SERVERS } from '../../bmstor/registry.js';
 import { registryMark } from '../settingsUnreadMark.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록은 '등록 없음' 이 아니다
 import { KeyvaultError } from '../../keyvault/own.js';
 import { getBmLatest, bmCollectNow, bmPollerStatus } from '../../bmstor/poller.js';
@@ -695,7 +695,20 @@ export function registerBmStorage(api) {
     // 키볼트(D4): 비밀번호 칸이 채워진 행이 있으면 화면에서 하나씩 넣는 것과 같은 등급 — 설정 소유자 + 본인 OTP(마지막 · 미리보기에는 묻지 않고 needsOwnerOtp 로 알린다)
     const pwRows = bmVaultOn() ? rows.filter((r) => r._hasPassword).length : 0;
     if (req.body?.dryRun) return res.json({ ok: true, dryRun: true, report, summary, total: rows.length, ...(pwRows ? { passwordRows: pwRows, needsOwnerOtp: true } : {}) });
-    if (pwRows) {
+    // 실제로 저장될 비밀번호 행이 있을 때만 1회용 OTP 를 쓴다(오류 행 · 덮어쓰기를 허용하지 않은 기존 행 · 상한을 넘는 추가만 있으면 묻지 않는다)
+    const allowOverwrite = req.body?.overwrite === true;
+    const verdictByLine = new Map(report.map((r) => [r.line, r])); // O(rows²) find → O(rows) (v2.342 성능)
+    const pwWrites = pwRows ? (() => {
+      let room = MAX_BM_SERVERS - all.length; let n = 0;
+      for (const row of rows) {
+        if (verdictByLine.get(row._line)?.action === 'error') continue;
+        const has = !!existingId(row.host, row.port, row.username);
+        if (has ? !allowOverwrite : room-- <= 0) continue;
+        if (row._hasPassword) n += 1;
+      }
+      return n;
+    })() : 0;
+    if (pwWrites) {
       const { runGate } = await import('./bmOnboard.js');
       const { reauth } = await import('./reauth.js');
       const g1 = await runGate(requireSettingsOwner, req);
@@ -705,9 +718,7 @@ export function registerBmStorage(api) {
       if (!g2.ok) return res.status(g2.status).json(g2.body);
     }
 
-    const allowOverwrite = req.body?.overwrite === true;
     let added = 0, overwritten = 0; const failed = []; const skipped = [];
-    const verdictByLine = new Map(report.map((r) => [r.line, r])); // O(rows²) find → O(rows) (v2.342 성능)
     for (const row of rows) {
       const verdict = verdictByLine.get(row._line);
       if (verdict?.action === 'error') { failed.push({ line: verdict.line, host: row.host, reason: verdict.reason }); continue; }
@@ -716,6 +727,7 @@ export function registerBmStorage(api) {
       const input = { id, name: row.name, host: row.host, port: row.port, username: row.username,
         groups: row.groups, agent: row.agent, dispatch: row.dispatch, mounts: row.mounts, enabled: row.enabled };
       if (row.datacenter) input.datacenterId = resolveDatacenter(row.datacenter) || '';   // v2.915: 빈 칸은 기존 유지(미전달)
+      if (row._hasPassword && pwRows && !pwWrites) { failed.push({ line: row._line, host: row.host, reason: '서버는 최대 1,000대까지 등록할 수 있습니다.' }); continue; }   // 게이트를 지나지 않은 비밀번호는 어떤 길로도 저장하지 않는다
       if (row._hasPassword) input.password = row.password; // 비우면 기존 유지(saveBmServer 규칙)
       let r;
       try { r = saveBmServer(input); } catch (e) { const f = vaultFailure(e); if (!f) throw e; r = f.body; }

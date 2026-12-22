@@ -9,6 +9,8 @@
  *   · 'absent'     — 파일이 없다(또는 0바이트 — 만들다 만 것). 아직 옮긴 적이 없다.
  *   · 'unreadable' — 파일은 있는데 열지 못한다(잠금 · 손상 · 입출력 오류 · SQLite 없음). **없는 것으로 보지 않는다** — 붙지 않는다(설계 §4 ‘바꾸지 않는 규칙’).
  *   · 잠금 · 디스크 오류는 래치하지 않고 잠시 뒤 다시 연다. 그 밖(손상)도 1분에 한 번 다시 본다(사람이 파일을 되돌리면 재시작 없이 풀린다).
+ * 열어 둔 손잡이는 **그 이름의 파일이 연 때의 그 파일일 때만** 쓴다 — 사람이 손상된 파일을 옮겨도 열린 손잡이는 옮겨진 파일을 계속 읽고 쓴다(재현: 안내대로 옮겨도
+ *   재시작 전까지 풀리지 않았다). 파일이 바뀌면 다시 열고 번호(`gen`)를 올린다 — 쓰는 쪽(own.js)이 그 번호로 ‘전부 다시 써야 하는가’ 를 안다.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +18,7 @@ import { createRequire } from 'node:module';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
+import { fileMissing } from '../util/fileMissing.js';
 
 export const FILE = () => path.join(config.dbDir || config.configDir, 'keyvault.db');
 /** 변경 이력(값 없음) 상한 — 넘으면 오래된 것부터 지운다. */
@@ -29,7 +32,8 @@ const SCHEMA = `
     src TEXT NOT NULL,
     moved_at INTEGER,
     changed_at INTEGER,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    addr TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS hist (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, target TEXT NOT NULL, event TEXT NOT NULL
@@ -40,12 +44,23 @@ const SCHEMA = `
 const RETRY_MS = 60_000;
 const lockRetry = createLockRetry();
 let _db = null; let _failAt = 0; let _fail = null;
+let _ident = ''; let _gen = 0;   // 연 파일의 신원(장치 · inode) · 연 횟수
 let _sqlite;
 function sqliteMod() {
   if (_sqlite !== undefined) return _sqlite;
   try { _sqlite = createRequire(import.meta.url)('node:sqlite'); } catch { _sqlite = null; }
   return _sqlite;
 }
+
+const identOf = (st) => `${st.dev}:${st.ino}`;
+/** 열어 둔 파일이 아직 그 이름에 있는가 — 확인하지 못하면(권한 · 입출력) 그대로 본다(열린 손잡이는 살아 있다). */
+function sameFile() { try { return identOf(fs.statSync(FILE())) === _ident; } catch (e) { return e?.code !== 'ENOENT'; } }
+/** 지금 열려 있는 저장소의 번호(닫혔거나 파일이 바뀌었으면 0) — 쓰는 쪽이 ‘내가 맞춰 둔 그 파일인가’ 를 묻는다. 여는 일은 하지 않는다. */
+export const vaultGen = () => (_db && sameFile() ? _gen : 0);
+/** 손잡이를 놓는다 — 손상을 봤을 때(own.js) · 파일이 바뀌었을 때. 다음에 부르면 다시 연다. */
+export function dropVaultDb() { try { _db?.conn.close(); } catch { /* 이미 닫힘 */ } _db = null; _ident = ''; }
+/** SQLite 가 ‘파일이 깨졌다’ 고 말한 오류인가(SQLITE_CORRUPT 11 · SQLITE_NOTADB 26 — 확장 코드는 아래 8비트). */
+export const isCorruptError = (e) => typeof e?.errcode === 'number' && [11, 26].includes(e.errcode & 0xff);
 
 /** 파일이 있는가 — 'absent' 는 ENOENT(또는 0바이트)일 때만. 확인하지 못한 것은 'present'(닫힌 쪽 — 134회차 규칙). */
 export function dbFileState() {
@@ -74,10 +89,10 @@ function wrap(conn) {
 
 /**
  * DB 핸들. `create:false` 면 없는 파일을 만들지 않는다.
- * @returns {{ok:true, db:object} | {ok:false, state:'absent'|'unreadable', code:string, reason:string}}  reason 은 화면에 실어도 되는 고정 문구(원문 없음)
+ * @returns {{ok:true, db:object, gen:number} | {ok:false, state:'absent'|'unreadable', code:string, reason:string}}  reason 은 화면에 실어도 되는 고정 문구(원문 없음)
  */
 export function openVaultDb({ create = false, now = Date.now() } = {}) {
-  if (_db) return { ok: true, db: _db };
+  if (_db) { if (sameFile()) return { ok: true, db: _db, gen: _gen }; dropVaultDb(); }
   const st = dbFileState();
   if (st === 'absent' && !create) return { ok: false, state: 'absent', code: 'absent', reason: '키볼트 저장소가 아직 없습니다.' };
   const state = st === 'absent' ? 'absent' : 'unreadable';
@@ -88,25 +103,29 @@ export function openVaultDb({ create = false, now = Date.now() } = {}) {
   if (!mod?.DatabaseSync) return done('no-sqlite', '이 Node 에 SQLite 모듈이 없어 키볼트 저장소를 쓸 수 없습니다.');
   let conn = null;
   try {
+    // 본체가 없는데 남은 -wal 은 옮겨진 옛 파일의 것이다 — 새 파일이 그 내용을 되살리지 않게 먼저 치운다
+    if (st === 'absent' && fileMissing(FILE())) dropSidecars();
     conn = openSqlite(new mod.DatabaseSync(FILE()));   // 0600(본체 · -wal · -shm) + busy_timeout + WAL
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort — openSqlite 가 이미 했다 */ }
     conn.exec(SCHEMA);
-    _db = wrap(conn);
+    _ident = identOf(fs.statSync(FILE()));
+    _db = wrap(conn); _gen += 1;
     lockRetry.ok(); _fail = null; _failAt = 0;
-    return { ok: true, db: _db };
+    return { ok: true, db: _db, gen: _gen };
   } catch (e) {
     try { conn?.close(); } catch { /* 이미 닫힘 */ }
-    _db = null;
+    _db = null; _ident = '';
     if (lockRetry.onFail(e, now)) return { ok: false, state, code: 'locked', reason: '키볼트 저장소(keyvault.db)가 잠겨 있습니다 — 잠시 뒤 다시 엽니다.' };
     // 만들다 실패했으면(디스크 가득 등) 반쪽 파일을 치운다 — 남기면 다음 기동이 ‘있는데 못 읽음’ 으로 보고 접속을 멈춘다. 우리가 이번에 만든 것만.
-    if (st === 'absent') for (const f of [FILE(), `${FILE()}-wal`, `${FILE()}-shm`]) { try { fs.unlinkSync(f); } catch { /* 없음 */ } }
+    if (st === 'absent') { try { fs.unlinkSync(FILE()); } catch { /* 없음 */ } dropSidecars(); }
     console.warn(`[keyvault] 저장소를 열지 못했습니다(${String(e?.code || e?.errcode || 'error').slice(0, 32)}) — ${state === 'absent' ? '아직 만들지 못함(지금 저장소를 그대로 씁니다)' : '있는 파일을 읽지 못함(이 저장소의 계정으로는 접속하지 않습니다)'}`);
     return done('open-failed', st === 'absent' ? '키볼트 저장소를 만들지 못했습니다(디스크 여유 · 폴더 권한을 확인하세요).' : '키볼트 저장소(keyvault.db)를 읽지 못했습니다(손상 · 권한 · 디스크 오류).');
   }
 }
 
-/** 닫고 처음 상태로 — 시험 · 저장소 교체. */
+function dropSidecars() { for (const f of [`${FILE()}-wal`, `${FILE()}-shm`]) { try { fs.unlinkSync(f); } catch { /* 없음 */ } } }
+
+/** 닫고 처음 상태로 — 시험. */
 export function _resetVaultDbForTest() {
-  try { _db?.conn.close(); } catch { /* */ }
-  _db = null; _fail = null; _failAt = 0; lockRetry.ok();
+  dropVaultDb(); _fail = null; _failAt = 0; lockRetry.ok();
 }

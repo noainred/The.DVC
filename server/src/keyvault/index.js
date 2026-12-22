@@ -22,7 +22,8 @@ function countBm() {
     const c = out[bmKindOf(s)]; c.targets += 1;
     if (s.os !== 'linux' && s.os !== 'windows') c.osUnknown += 1;
     const ea = effectiveAccountOf(s);
-    if (ea.source === 'own') { c.own += 1; if (s.vaultIssue && !String(s.keyRef || '').trim() && !String(s.credRef || '').trim()) c.unread += 1; }
+    // 칸은 서로 겹치지 않는다(합 = 대상). 서버에 직접 지정한 키 · 공통 계정은 비밀번호보다 먼저 쓰이므로 ‘공통 계정 · 키’ 다.
+    if (ea.source === 'own') c[String(s.keyRef || '').trim() || String(s.credRef || '').trim() ? 'shared' : s.vaultIssue ? 'unread' : 'own'] += 1;
     else if (ea.source === 'os' || ea.source === 'corp') c.shared += 1;
     else if (ea.unreadable) c.unread += 1;
     else if (String(s.agent || '').trim()) c.edge += 1;      // 엣지가 수집하는 서버 — 계정은 그 엣지 포탈이 정한다(D7)
