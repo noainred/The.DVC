@@ -98,7 +98,7 @@ api.get('/tools/focus-mon/bench/:id/runs', adminOnly, fullScopeOnly, async (req,
   if (registryUnreadable(res)) return;
   const t = targetOf(req); if (!t) return res.status(404).json({ ok: false, reason: '없는 대상입니다.' });
   const rows = await B.runsOf(t);
-  if (!rows) return res.status(503).json({ ok: false, reason: 'dbUnavailable', detail: '기록 DB 를 읽지 못했습니다.' });
+  if (!rows) return res.status(503).json({ ok: false, code: 'focusmon-db-unreadable', reason: 'focusmonDbUnreadable', detail: '기록 DB 를 읽지 못했습니다.' });
   const peer = B.peersFrom(await B.latestFor(visibleTargets(req))); const ep = B.epOf(t);
   res.json(demoAccountView(req.user, { ok: true, id: t.id, runs: rows.map((r) => ({ ...runView(r, r.ep === ep ? peer : null), sameHost: r.ep === ep })) }, ['by']));
 });
@@ -109,7 +109,7 @@ api.get('/tools/focus-mon/bench/:id/export.csv', adminOnly, fullScopeOnly, requi
   if (registryUnreadable(res)) return;
   const t = targetOf(req); if (!t) return res.status(404).json({ ok: false, reason: '없는 대상입니다.' });
   const rows = await B.runsOf(t);
-  if (!rows) return res.status(503).json({ ok: false, reason: 'dbUnavailable', detail: '기록 DB 를 읽지 못했습니다.' });
+  if (!rows) return res.status(503).json({ ok: false, code: 'focusmon-db-unreadable', reason: 'focusmonDbUnreadable', detail: '기록 DB 를 읽지 못했습니다.' });
   const ep = B.epOf(t); const peer = B.peersFrom(await B.latestFor(visibleTargets(req))); const out = [csvLine(CSV_HEAD)];
   for (const r of rows) for (const d of runView(r, r.ep === ep ? peer : null).disks) {
     out.push(csvLine([t.name, r.ep === ep ? t.host : '', new Date(r.at).toISOString(), r.profile, r.outcome, `${r.tool} ${r.summary?.toolVer || ''}`.trim(), d.dev, d.model, d.skip ? '' : d.conf, d.size ?? '', d.skip || '', cell(d.seq, 1e6), cell(d.q1), cell(d.lat, 1e6, 3), cell(d.p99, 1e6, 3), cell(d.q32), cell(d.wseq, 1e6), cell(d.wr1), d.peer?.pct ?? '', d.peer?.n || '']));

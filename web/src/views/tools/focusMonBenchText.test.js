@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { unreadableDetail } from '../../api.js';
 import * as T from './focusMonBenchText.js';
 import { spanBands } from './focusMonHistoryText.js';
 
@@ -58,4 +60,9 @@ describe('결과 설명 · 띠', () => {
   });
   it('백틱이 없다', () => { expect(JSON.stringify([T.caseRows(L), T.OUTCOME_TEXT, T.READY_BAD])).not.toMatch(/`/); });
   it('측정 구간 띠 — 자르고 · 도는 중이면 끝까지 · 밖이면 없음', () => { expect(spanBands([{ from: 50, to: 150 }, { from: 180, to: null }, { from: 1, to: 20 }], 100, 200)).toEqual([{ x0: 0, x1: 0.5 }, { x0: 0.8, x1: 1 }]); expect(spanBands(null, 100, 200)).toEqual([]); });
+  it('기록 DB 를 못 읽은 503 은 영문 코드가 아니라 한국어 안내로 보인다(api.js unreadableDetail 규칙)', () => {
+    const src = readFileSync(new URL('../../../../server/src/routes/api/focusMonBench.js', import.meta.url), 'utf8');
+    const got = [...src.matchAll(/status\(503\)\.json\(\{ ok: false, code: '[^']+', reason: '([^']+)', detail: '([^']+)'/g)];
+    expect(got.length).toBe(2); for (const m of got) expect(unreadableDetail({ reason: m[1], detail: m[2] })).toBe(m[2]);
+  });
 });

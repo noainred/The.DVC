@@ -35,7 +35,7 @@ const W = await import('../../web/src/views/tools/focusMonBenchText.js');
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const FX = (n) => fs.readFileSync(path.join(HERE, 'fixtures/diskbench', n), 'utf8').split('\n');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fmbench3119-'));
-after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await wait(40); } return false; };
 const box = makeBox(TMP);

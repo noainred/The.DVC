@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 process.env.DATA_SOURCE = 'mock';
 const K = await import('../src/focusmon/bench/bundle.js');
@@ -25,7 +25,7 @@ const W = await import('../../web/src/views/tools/focusMonBenchText.js');
 const { makeBox } = await import('./_diskBenchBox.js');
 
 const TMP = fs.mkdtempSync(path.join(process.getuid() === 0 ? '/tmp' : os.tmpdir(), 'fmbsafe3121-'));   // root 로 돌면 준비 확인을 nobody 로 돌린다 — 그 계정이 지나갈 수 있는 자리
- after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+ after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const box = makeBox(TMP);
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (fn, ms = 10_000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await wait(40); } return false; };
@@ -131,7 +131,7 @@ test('마 잃은 줄 알았던 측정의 늦은 결과를 저장하다 죽어도
   eb(mine, { results: res }, t0 + 13 * M); assert.ok(await until(() => eb(mine, { results: res }, t0 + 13 * M + 1).ack.length === 1)); assert.equal((await B.runsOf(t)).length, 1);
 });
 test('마 DB 에 쓰지 못한 회차는 화면이 말한다(다시 확인한 뒤에도)', async () => {
-  fresh(); const t = target({ id: 'fm-bbbb0002', host: '10.9.6.2' }); const mine = new Map([[t.id, t]]); const t0 = Date.now(); await db.available(); const c = new DatabaseSync(db.dbPath()); c.exec("CREATE TRIGGER t_no BEFORE INSERT ON fm_bench BEGIN SELECT RAISE(ABORT, 'full'); END");
+  fresh(); const t = target({ id: 'fm-bbbb0002', host: '10.9.6.2' }); const mine = new Map([[t.id, t]]); const t0 = Date.now(); await db.available(); const c = openRawDb(db.dbPath()); c.exec("CREATE TRIGGER t_no BEFORE INSERT ON fm_bench BEGIN SELECT RAISE(ABORT, 'full'); END");
   const row = () => { const x = B.readinessOf(t.id); return W.rowStatus({ ready: { at: x.at, state: x.state, reason: x.reason, info: x.info }, lastTry: x.lastTry, lastError: x.lastError, final: null }, B.LIMITS); };
   try { const r = B.requestBench(t, { mode: 'read', now: t0 }); eb(mine, {}, t0); eb(mine, { results: [{ runId: r.runId, result: DONE() }] }, t0 + M); assert.ok(await until(() => !B.jobOf(t.id))); } finally { c.exec('DROP TRIGGER t_no'); c.close(); }
   assert.equal(B.readinessOf(t.id).lastError.kind, 'db'); assert.equal(row().label, W.OUTCOME_TEXT.db); const k = B.requestBench(t, { mode: 'check', now: t0 + 40 * M }); eb(mine, {}, t0 + 40 * M); eb(mine, { results: [{ runId: k.runId, result: { ...DONE({ mode: 'check', ran: false, out: [] }) } }] }, t0 + 41 * M); assert.ok(await until(() => !B.jobOf(t.id))); assert.equal(B.readinessOf(t.id).lastError, null); assert.equal(row().label, W.OUTCOME_TEXT.db);
