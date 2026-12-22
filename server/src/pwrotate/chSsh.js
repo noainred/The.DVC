@@ -34,9 +34,6 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
         trySudo: (pw) => trySudo(sh, pw),
         trySu: (a, pw) => trySu(sh, a, pw),
         trySuDropped: (a, pw) => trySuDropped(sh, a, pw),
-        // **거부를 분명히 말하는 확인**(v3.118 2차 — 엔진의 짝 값 변경 전 확인은 이 칸이 있는 세션에서만 한다): 비밀번호를 명시해 su — 'ok' | 'reject' | 그 밖(판정 불가).
-        //   root 세션이면 권한을 내려서 su 한다(root 의 su 는 비밀번호를 묻지 않는다). 거부를 '모름' 으로 돌려주는 수단(validate)을 여기에 넣지 말 것.
-        confirmStrict: (a, pw, { root = false } = {}) => (root ? trySuDropped(sh, a, pw) : trySu(sh, a, pw)),
         verifyHash: (p) => verifyHash(sh, p),   // 로그인할 수 없는 계정(nologin 셸)의 값 확인 — shadow 해시 대조(v3.94)
         change: (p) => changeLinux(sh, p),
         rekey() { /* 접속이 이미 열려 있다 */ },

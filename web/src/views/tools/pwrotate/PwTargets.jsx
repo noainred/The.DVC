@@ -112,7 +112,7 @@ export default function PwTargets({ status, onNew }) {
         </STable>
         {facets.shown.length > SHOW_LIMIT ? <Note>{facets.shown.length.toLocaleString()}대 가운데 앞 {SHOW_LIMIT}대만 보입니다 — 법인 · 종류 · 검색으로 좁히세요.</Note> : null}
         {!facets.shown.length ? <Note>조건에 맞는 서버가 없습니다.</Note> : null}
-        {kind === 'os' ? <Note>‘같은 서버’ 는 두 줄 모두 대상으로 둡니다. 실행할 때 먼저 닿은 통로가 바꾸고, 나중 통로는 그 값이 맞는지만 확인합니다.</Note> : null}
+        {kind === 'os' ? <Note>‘같은 서버’ 는 두 줄 모두 대상으로 둡니다. 두 통로를 동시에 바꾸지 않습니다 — 먼저 닿은 통로가 바꾸고, 나중 통로는 자기 기존 값 후보로만 들어가 봅니다(다른 통로의 값은 넘겨 쓰지 않습니다).</Note> : null}
         <Note>VM 은 vCenter 의 게스트 작업(VMware Tools)으로, 물리 Linux 는 SSH 로, ESXi 는 vCenter 를 거쳐, iDRAC 은 Redfish 로 바꿉니다. 물리 Windows 는 WinRM(HTTPS · NTLM — 포트는 설정 탭)으로 바꿉니다. 서버의 WinRM 인증서를 먼저 승인해야 하고, HTTPS 리스너가 없거나 NTLM 을 막은 서버는 접속되지 않습니다.</Note>
       </div>
 

@@ -62,14 +62,16 @@ test('Q1 보일 회차 — 고른(고정된) 회차가 먼저 · 없을 때만 �
   assert.equal(TX.pickOp('a', after), 'a');
   assert.equal(TX.pickOp('a', [{ id: 'a', status: 'cancelled' }, { id: 'b', status: 'paused' }]), 'a');
   assert.equal(TX.pickOp('', [{ id: 'x', status: 'done' }, { id: 'y', status: 'cancelled' }]), 'x', '열린 회차가 없으면 목록의 첫 회차');
-  assert.equal(TX.pickOp('', []), ''); assert.equal(TX.pickOp('', null), ''); assert.equal(TX.pickOp('gone', []), 'gone');
+  assert.equal(TX.pickOp('', []), ''); assert.equal(TX.pickOp('', null), '');
+  // 4차 I1: 목록에 없는 선택은 기본 선택으로 떨어진다(없는 회차를 계속 조회하지 않는다) — 회귀는 pwrotateTwinMemo3118
+  assert.equal(TX.pickOp('gone', []), ''); assert.equal(TX.pickOp('gone', after), 'b');
 });
 
 test('Q1 화면 배선 — 확인 창을 여는 순간 그 회차를 고정하고, 결과 문구는 부모가 회차 id 별로 갖는다', () => {
   const run = web('PwRun.jsx');
   const parent = run.slice(run.indexOf('export default function PwRun('), run.indexOf('function TargetMemo('));
   const panel = run.slice(run.indexOf('function OpPanel('));
-  assert.match(parent, /const cur = pickOp\(sel, ops\);/);
+  assert.match(parent, /const cur = pickOp\(sel, ops, fresh \|\| openOp\);/);
   // v3.118 3차 F2: 선택 · 결과 문구의 주인은 도구(PwRotateTool) — 부모가 주지 않을 때만 이 안의 상태(회귀는 pwrotateFix3118s3)
   assert.match(parent, /const \[notes, setNotes\] = setNotesIn \? \[notesIn \|\| \{\}, setNotesIn\] : ownNotes;/);
   assert.match(parent, /const pin = \(id\) => setSel\(id\);/);
@@ -244,10 +246,11 @@ test('Q8 데모 — 대상 목록을 읽기 전에도(재시작 직후) 짝 대�
     const d = await ch.ssh.open(twinT, 'root', 'x');
     assert.ok(['ok', 'reject', 'unreachable'].includes(d.login));
   } finally { DM._setDemoTargetsLoaderForTest(null); DM._resetDemoPwRotateForTest(); }
-  // 이 파일은 대상 모듈을 정적으로 읽지 않는다(동적 한 곳 · 운영 경로에서 불리지 않는다 — exec.js 가 mock 일 때만 이 모듈을 읽는다)
+  // 이 파일은 대상 모듈을 읽지 않는다(정적 · 동적 둘 다 0 — 읽으면 targets ↔ 이 파일 순환: arch2579). 읽는 함수는 exec.js 가 mock 일 때 넘겨 준다
   const m = fs.readFileSync(path.join(SRC, 'mock', 'demo', 'pwrotate.js'), 'utf8');
   assert.equal(/^import [^\n]*pwrotate\/targets\.js/m.test(m), false);
-  assert.equal((stripComments(m).match(/import\('\.\.\/\.\.\/pwrotate\/targets\.js'\)/g) || []).length, 1);
+  assert.equal(/pwrotate\/targets\.js/.test(stripComments(m)), false);
+  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'exec.js'), 'utf8')), /createDemoChannels\(\{ loadTargets: async \(kind\) => \(await import\('\.\/targets\.js'\)\)\.loadTargets\(kind\) \}\)/);
 });
 
 /* ══ Q9 (R9) · Q10 — 화면 소스 ══ */
@@ -293,76 +296,6 @@ test('Q 화면 금지 — 백틱 문구 · 별표 강조 · uppercase · 날 sel
 });
 
 /* ══ 그룹 P 뒤의 배선 — 데모 확인 수단 · 낡음 표지 · 닫을 때 남는 낡음 수 · 다시 판정 문구 ══ */
-
-test('배선 1 데모 — Linux 가짜 세션에 confirmStrict(거부를 분명히 말하는 확인)가 실제 통로와 같은 모양으로 있다', async () => {
-  DM._resetDemoPwRotateForTest();
-  const ch = DM.createDemoChannels();
-  // 데모 성질이 평범한(닿음 · root 로그인 · 승격 가능) Linux 대상 하나를 찾는다
-  let s = null; let t = null;
-  for (let i = 0; i < 400 && !s; i++) { t = { key: `vm:w1-${i}`, family: 'linux' }; const r = await ch.guest.open(t, 'root', 'Old#Pass1'); if (r.login === 'ok' && (await r.session.trySu('root', 'x')) === 'ok') s = r.session; }
-  assert.ok(s, '평범한 데모 대상');
-  assert.equal(typeof s.confirmStrict, 'function');
-  await s.change({ account: 'root', newValue: 'New#Value9' });
-  s = (await ch.guest.open(t, 'root', 'New#Value9')).session;   // 바뀐 뒤의 새 세션(가짜 세션은 열 때의 값을 본다 — 엔진의 짝 확인도 다른 통로가 바꾼 뒤에 연 세션에서 한다)
-  for (const root of [false, true]) {
-    assert.equal(await s.confirmStrict('root', 'New#Value9', { root }), 'ok');
-    assert.equal(await s.confirmStrict('root', 'Wrong#1', { root }), 'reject', '틀린 값은 모름이 아니라 거부');
-  }
-  assert.equal(await s.confirmStrict('root', 'New#Value9'), 'ok', '옵션 없이도');
-  // 실제 통로와 같은 서명(소스 대조) · Windows · ESXi 세션에는 없다(실제 통로처럼 — 엔진이 확인을 보내지 않는다)
-  for (const f of ['chSsh.js', 'chGuest.js']) assert.match(src('pwrotate', f), /confirmStrict: \(a, pw, \{ root = false \} = \{\}\) => \(root \? trySuDropped\(sh, a, pw\) : trySu\(sh, a, pw\)\)/);
-  let w = null; for (let i = 0; i < 400 && !w; i++) { const r = await ch.winrm.open({ key: `x:w1win-${i}`, family: 'windows' }, 'Administrator', 'Old#Pass1'); if (r.login === 'ok') w = r.session; }
-  assert.ok(w); assert.equal(w.confirmStrict, undefined);
-  let e = null; for (let i = 0; i < 400 && !e; i++) { const r = await ch.esxi.open({ key: `esxi:w1-${i}`, family: 'linux' }, 'root', 'Old#Pass1'); if (r.login === 'ok') e = r.session; }
-  assert.ok(e); assert.equal(e.confirmStrict, undefined);
-  DM._resetDemoPwRotateForTest();
-});
-
-test("배선 2 짝 메모 — 계정 표지 stale(짝 통로가 다시 바꿔 이 원장 값이 낡음)도 주황 '확인' · 표지 집합은 러너와 같다", () => {
-  const tw = { key: 'x:1', name: 'a' };
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: '', twin: 'stale' }], tw), { done: false, check: true });
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: '', twin: 'stale' }], null), { done: false, check: true }, '짝 정보가 없어도 표지가 있으면');
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: '' }], tw), { done: false, check: false });
-  assert.deepEqual(O.twinMemoOf([], null, 'twin-unknown'), { done: false, check: true });
-  const run = src('pwrotate', 'runner.js');
-  assert.match(run, /export const TWIN_STALE_MARK = 'stale';/);
-  assert.match(run, /const TWIN_MARKS = Object\.freeze\(\['miss', 'unknown', TWIN_STALE_MARK\]\);/);
-  assert.deepEqual([...O.TWIN_CHECK_MARKS], ['miss', 'unknown', 'stale']);
-  // 사유 코드는 실행기가 실제로 내는 것만(엔진 · 러너 · 분류표 어디에도 없는 코드를 두지 않는다)
-  for (const c of O.TWIN_CHECK_REASONS) assert.ok(src('pwrotate', 'classify.js').includes(`'${c}'`), c);
-  assert.equal(O.TWIN_CHECK_REASONS.includes('twin-miss'), false);
-});
-
-test('배선 3 닫기 — 낡음 표지가 남은 서버 수: 미리보기와 닫기 결과가 같은 정의 · 창의 줄 수는 그대로 · 0 이 아닐 때만 한 문장', async () => {
-  const r = await mkOp('w3-작전', rowsOf(['w3:a', 'w3:b', 'w3:c']));
-  const db = await D.pwDb();
-  db.run("UPDATE op_targets SET state = 'changed' WHERE op_id = ? AND key IN ('w3:a','w3:b')", r.id);
-  assert.equal((await O.closePreview(r.id)).staleLeft, 0);
-  const cols = db.all("SELECT name, \"notnull\" AS nn, dflt_value AS d FROM pragma_table_info('ledger_stale')");
-  const row = Object.fromEntries(cols.map((c) => [c.name, c.name === 'key' ? 'w3:a' : c.name === 'account' ? 'root' : /at|ts/.test(c.name) ? 1000 : 'x']));
-  db.run(`INSERT INTO ledger_stale (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`, ...Object.values(row));
-  db.run(`INSERT INTO ledger_stale (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`, ...Object.values({ ...row, key: 'w3:c' }));   // '변경됨' 이 아닌 서버의 표지는 세지 않는다
-  // v3.118 3차 F4(의도 변경): **이 회차가 바꾼 계정**(이 회차의 '검증됨' 이력이 있는 계정)의 표지만 센다 — 이력이 없으면 0(이 회차가 손대지 않은 계정의 표지다)
-  assert.equal((await O.closePreview(r.id)).staleLeft, 0, '이 회차가 바꾸지 않은 계정의 표지는 세지 않는다');
-  for (const k of ['w3:a', 'w3:c']) db.run("INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,'verified','')", 1000, k, 'root', r.id);
-  db.run("INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,'verified','')", 1000, 'w3:b', 'admin', r.id);   // 표지 없는 계정
-  const pv = await O.closePreview(r.id);
-  assert.equal(pv.staleLeft, 1);
-  // 러너의 닫기와 같은 문장(그 파일은 이 그룹이 고치지 않는다 — 소스 대조) · 집계 함수 하나
-  assert.ok(src('pwrotate', 'runner.js').includes(O.CLOSE_STALE_SQL), 'closeOp 의 staleLeft 와 같은 SQL');
-  assert.equal((O.CLOSE_STALE_SQL.match(/\b(COUNT|SUM|MIN|MAX|AVG)\s*\(/gi) || []).length, 1);
-  // 닫기 라우트 응답 · 감사에 그 수가 실린다
-  const res = await call('post /pwrotate/ops/:id/close', { params: { id: r.id }, body: {} });
-  assert.equal(res.code, 200); assert.equal(res.body.staleLeft, 1);
-  assert.match(auditLines().at(-1).detail, /낡음 표지가 남은 서버 1대/);
-  // 화면: 다섯 줄 · 네 줄은 그대로(줄을 늘리지 않는다) · 0 이 아닐 때만 안내 상자 한 문장 · 닫기 결과 문구에도
-  const runJsx = web('PwRun.jsx');
-  const fn = runJsx.slice(runJsx.indexOf('function CloseConfirm('), runJsx.indexOf('function ResolveConfirm('));
-  assert.equal((fn.match(/\{ k: '/g) || []).length, 9, '닫기 5줄 + 취소 4줄');
-  assert.equal(/k: 'stale'/.test(fn), false);
-  assert.match(fn, /\{!cancel && pv && Number\(pv\.staleLeft\) > 0 \? <NoteBox tone="amber">/);
-  assert.match(runJsx, /\$\{Number\(x\.staleLeft\) > 0 \? ` 변경된 서버 가운데 \$\{x\.staleLeft\}대는 원장의 현재 값에 거부 표지\(원장 탭의 ‘재검증 거부’\)가 남아 있습니다 — 재검증으로 확인하세요\.` : ''\}/);
-});
 
 test('배선 4 다시 판정 — 거절 · 건너뜀 사유는 서버 문구 그대로(웹에 코드별 문구를 두 벌로 두지 않는다) · 안내는 사실대로', async () => {
   const CS = await import('../src/pwrotate/credsync.js');

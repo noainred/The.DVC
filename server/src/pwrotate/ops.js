@@ -257,36 +257,21 @@ export function twinView(t) {
 }
 
 /**
- * 짝(다른 통로) 메모의 **배지 재료**(v3.118 시안 ⑫ — 표시만 · 값 없음). 화면이 메모 문구를 파싱하지 않게 구조화된 칸으로 준다: `{ done:boolean, check:boolean } | null`.
- *  · done  = 이 대상의 계정 가운데 '다른 통로에서 이미 변경됨'(계정 결과 state changed · reason `twin-changed`)이 있다 → 파란 배지 '이미 변경됨'
- *  · check = 짝 값이 맞지 않아 이 통로에서 바꿨거나(`twin: 'miss'`) 짝 값을 확인하지 못해 바꾸지 않았거나(`twin: 'unknown'`) 짝 통로가 다시 바꿔 이 원장 값이 낡았다(`twin: 'stale'`) → 주황 배지 '확인'.
- *    계정 결과의 `twin` 칸 · 계정 결과나 대상의 사유 코드(`TWIN_CHECK_REASONS`)로 읽는다 — 실행기가 그 칸을 대상 행(op_targets.reason · accounts)에 남길 때만 켜진다(없으면 거짓 — 메모 문구로 넘겨짚지 않는다).
- * 짝이 없는 대상(ref.twin 없음)이고 어느 표지도 없으면 null.
+ * '다른 통로에서 이미 변경됨' 메모의 **배지 재료**(v3.118 4차 — 표시만 · 값 없음): `{ hint: true } | null`. 뜻은 하나다 — 이 대상의 불일치에 실행기가 그 메모를 붙였다
+ * (대상 행의 `hint` 칸 — 실행기 `runner.twinHints` 가 쓴다). 화면은 이 칸으로만 배지를 단다(메모 문구를 파싱하지 않는다).
  */
-// 계정 결과의 `twin` 표지 — 러너의 `TWIN_MARKS` 와 같은 집합(시험이 소스와 대조): miss · unknown · stale(짝 통로가 이 값을 거부당해 다시 바꿔서 **이 원장 값이 낡았다** — v3.118 2차).
-export const TWIN_CHECK_MARKS = Object.freeze(['miss', 'unknown', 'stale']);
-// 사유 코드 — 실행기가 실제로 내는 것만(v3.118 2차: 'twin-miss' 는 어디서도 내지 않는 코드라 뺐다 — '맞지 않아 바꿈' 은 사유가 아니라 계정 결과의 표지 `twin: 'miss'` 로 온다).
-export const TWIN_CHECK_REASONS = Object.freeze(['twin-unknown']);
-export function twinMemoOf(accounts, twin = null, reason = '') {
-  let done = false; let check = TWIN_CHECK_REASONS.includes(reason);   // 대상의 사유가 '짝 값을 확인하지 못해 바꾸지 않음' 이면 계정 결과가 없어도 '확인'
-  for (const a of Array.isArray(accounts) ? accounts : []) {
-    if (!a || typeof a !== 'object') continue;
-    if (a.state === 'changed' && a.reason === 'twin-changed') done = true;
-    if (TWIN_CHECK_MARKS.includes(a.twin) || TWIN_CHECK_REASONS.includes(a.reason)) check = true;
-  }
-  return done || check || twin ? { done, check } : null;
-}
+export const TWIN_HINT_MARK = 'twin';
+export const twinMemoOf = (hint) => (hint === TWIN_HINT_MARK ? { hint: true } : null);
 
 export function publicTarget(t) {
   const ref = jparse(t.ref, {});
-  const acctList = jparse(t.accounts, []);
   return {
     key: t.key, seq: t.seq, corp: t.corp, corpName: ref.corpName || t.corp, exec: t.exec, kind: t.kind, type: t.kind, channel: t.channel, name: t.name || '', ip: t.ip || '',
     ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
-    prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: acctList,
+    prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
     folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
     twin: twinView(ref.twin),   // 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 없으면 null)
-    twinMemo: twinMemoOf(acctList, twinView(ref.twin), effReason(t)),   // 메모의 배지 재료(시안 ⑫ — 문구를 파싱하지 않는다)
+    twinMemo: twinMemoOf(t.hint),   // '다른 통로에서 변경됨' 배지 재료(메모만 — 문구를 파싱하지 않는다)
     startedAt: t.started_at ?? null, sentAt: t.sent_at ?? null, doneAt: t.done_at ?? null, ms: t.ms ?? null,
   };
 }
@@ -343,7 +328,6 @@ export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
  *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
  *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
  */
-export const CLOSE_STALE_SQL = "SELECT COUNT(*) AS n FROM op_targets t WHERE t.op_id = ? AND t.state = 'changed' AND EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = t.key AND EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = t.op_id AND h.key = st.key AND h.account = st.account AND h.event = 'verified'))";
 export async function closePreview(id) {
   const op = await opRow(id);
   const db = await pwDb();
@@ -360,23 +344,8 @@ export async function closePreview(id) {
     attentionLeft: inStates(CLOSE_LEFT_STATES),
     unknownLeft: inStates(CLOSE_UNKNOWN_STATES),
     checkLeft: inStates(CLOSE_CHECK_STATES),
-    // '변경됨' 인데 원장 값에 낡음 표지가 있는 서버 수 — `runner.closeOp` 의 staleLeft 와 **같은 문장**(시험이 소스와 대조). 닫아도 표지는 남는다 — 사람이 재검증으로 가린다(v3.118 2차)
-    staleLeft: one(CLOSE_STALE_SQL, op.id),
     candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
-}
-
-/**
- * '새 값이 지금 값과 같아 거절' 화면의 요약 줄에 쓰는 수(v3.118 3차 D1 — 시안 ⑫ `Twin.dc.html`: '비교하지 못한 서버 N대(원장에 현재 값이 없음 — 처음 바꾸는 서버)').
- *   새 값을 만들 차례인 서버(대기 · 사전 점검 통과 · 이 회차의 예정 값이 아직 없음 — `runner.makePlan` 이 고르는 것과 같은 조건) 가운데 **원장에 현재 값이 한 칸도 없는** 서버 수.
- *   거절은 아무것도 기록하지 않으므로 거절 직후에 세어도 판정 때와 같은 집합이다. 값 · 지문 · 이름 없이 수만 · 대상 수만큼 조회하지 않는다(한 문장 · 집계 함수 하나).
- */
-export async function planCompareTally(id) {
-  const db = await pwDb();
-  const n = db.get(`SELECT COUNT(*) AS n FROM op_targets ot WHERE ot.op_id = ? AND ot.state = 'pending' AND ot.pre_state = 'pending'
-      AND NOT EXISTS (SELECT 1 FROM ledger p WHERE p.key = ot.key AND p.plan_op = ot.op_id)
-      AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.key = ot.key AND l.cur IS NOT NULL)`, String(id)).n;
-  return { noCurrentServers: n };
 }
 
 /** 목록용 — 회차 cfg 의 단계 수(못 읽으면 null: 화면은 이름을 지어내지 않는다). */

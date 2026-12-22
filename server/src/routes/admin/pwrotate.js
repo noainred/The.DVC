@@ -94,11 +94,11 @@ export function settingsAuditDetail(head, changedKeysText, before, next, mark = 
  * '새 값 만들기' 거절 응답을 화면 꼴로(순수 — v3.118 3차 D1 · 시안 ⑫ `Twin.dc.html` '④ 새 값 만들기 — 지금 값과 같으면 거절').
  *   **지금 값과 같아 거절**(실패한 칸이 전부 `sameText` 사유 하나)이면 `sameValue` 를 붙인다 — 화면이 표(서버 · 계정 · 이유)와 요약 줄을 그리는 표지이자 수:
  *     values = 같은 값인 (서버, 계정) 수 · servers = 같은 값인 서버 수(러너가 `sameServers` 를 주면 그 수, 아니면 목록이 잘리지 않았을 때만 목록에서 센다 — 잘렸으면 null: 지어내지 않는다) ·
- *     noCurrentServers = 원장에 현재 값이 없어 견줄 것이 없던 서버 수(`ops.planCompareTally` — 못 읽었으면 null).
+ *     noCurrentServers = 바꿀 계정의 현재 값이 원장에 없어 견줄 것이 없던 서버 수(러너가 판정과 같은 읽기에서 센 `noCurrentServers` — 없으면 null).
  *   값 · 지문은 싣지 않는다(수와 서버 · 계정 · 사유 문구뿐). 그 밖의 기준 미달 거절은 예전 꼴 그대로.
  */
 export const PLAN_SAME_REASON = '새 값이 지금 값과 같은 서버가 있습니다 — 이 회차의 새 값을 기록하지 않았습니다';
-export function planFailView(r, sameText, tally = null) {
+export function planFailView(r, sameText) {
   if (!r || r.ok !== false) return r;
   const fails = Array.isArray(r.failures) ? r.failures : [];
   const errors = Array.isArray(r.errors) ? r.errors : [];
@@ -107,7 +107,7 @@ export function planFailView(r, sameText, tally = null) {
   const int = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
   const values = int(r.failureCount) ?? fails.length;
   const servers = int(r.sameServers) ?? (values <= fails.length ? new Set(fails.map((f) => String(f.key))).size : null);
-  return { ...r, sameValue: { values, servers, noCurrentServers: int(tally?.noCurrentServers) }, reason: PLAN_SAME_REASON };
+  return { ...r, sameValue: { values, servers, noCurrentServers: int(r.noCurrentServers) }, reason: PLAN_SAME_REASON };
 }
 
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
@@ -424,15 +424,8 @@ export function registerPwRotate(adminRouter) {
     const R = await import('../../pwrotate/runner.js');
     const f = PRE_OTP['post /pwrotate/ops/:id/plan'](req);
     const r = await R.makePlan(idOf(req), { secret: f.secret, seed: f.seed, single: f.single }, { by: who(req) });
-    // 거절이면 화면 꼴로(D1 — 지금 값과 같아 거절이면 요약 줄의 수를 붙인다. 수를 못 읽어도 거절 응답은 그대로 나간다 — null 은 화면이 '—' 로)
-    let out = r;
-    if (!r.ok) {
-      const [P, O] = await Promise.all([import('../../pwrotate/policy.js'), import('../../pwrotate/ops.js')]);
-      const sameKind = planFailView(r, P.ISSUE_TEXT['same-as-current']).sameValue;
-      let tally = null;
-      if (sameKind) { try { tally = await O.planCompareTally(idOf(req)); } catch { tally = null; } }
-      out = planFailView(r, P.ISSUE_TEXT['same-as-current'], tally);
-    }
+    // 거절이면 화면 꼴로(D1 — 지금 값과 같아 거절이면 요약 줄의 수를 붙인다. 수는 러너가 판정과 같은 읽기에서 센 것이다 — 여기서 따로 세지 않는다)
+    const out = r.ok ? r : planFailView(r, (await import('../../pwrotate/policy.js')).ISSUE_TEXT['same-as-current']);
     audit(req, r.ok ? '비밀번호 변경 새 값 만들기(원장 선기록)' : out.sameValue ? '비밀번호 변경 새 값 만들기 거절(지금 값과 같음)' : '비밀번호 변경 새 값 만들기 실패(기준 미달)', idOf(req),
       r.ok ? `서버 ${r.servers}대 · 값 ${r.values}개 · 길이 ${r.lengths.min}~${r.lengths.max}` : out.sameValue ? `지금 값과 같음 ${out.sameValue.values}건 · 아무것도 기록하지 않음` : `기준 미달 ${r.failureCount || 0}건`);
     res.status(r.ok ? 200 : 400).json(out);
@@ -501,7 +494,7 @@ export function registerPwRotate(adminRouter) {
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${Number(r.staleLeft) > 0 ? ` · 낡음 표지가 남은 서버 ${r.staleLeft}대` : ''}${shared?.note ? ` · ${shared.note}` : ''}`);
+    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 

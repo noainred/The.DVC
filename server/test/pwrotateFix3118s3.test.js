@@ -61,7 +61,7 @@ test('F2 고른 회차 · 결과 문구의 주인은 도구(PwRotateTool) — �
   const parent = run.slice(run.indexOf('export default function PwRun('), run.indexOf('function TargetMemo('));
   assert.match(parent, /const \[sel, setSel\] = setSelIn \? \[selIn \|\| '', setSelIn\] : own;/);
   assert.match(parent, /const \[notes, setNotes\] = setNotesIn \? \[notesIn \|\| \{\}, setNotesIn\] : ownNotes;/);
-  assert.match(parent, /useEffect\(\(\) => \{ if \(openOp\) \{ setSel\(openOp\); onOpened\?\.\(\); \} \}, \[openOp\]\);/);
+  assert.match(parent, /useEffect\(\(\) => \{ if \(openOp\) \{ setFresh\(openOp\); setSel\(openOp\); onOpened\?\.\(\); \} \}, \[openOp\]\);/);
   // 진행 탭이 선택 · 문구를 자기 state 하나로만 갖던 꼴로 돌아가지 않는다
   assert.equal(/const \[sel, setSel\] = useState\(/.test(parent), false);
   assert.equal(/const \[notes, setNotes\] = useState\(/.test(parent), false);
@@ -86,8 +86,6 @@ test('F3 닫힌 회차 상자에 재검증 단추 — 열린 회차의 단추와
   assert.equal((run.match(/setConfirm\(null\); act\.setMsg\(null\); \}/g) || []).length, 2);
   // post() 는 본문에 OTP 를 싣는다(같은 규칙)
   assert.match(run, /const body = \(extra = \{\}\) => \(\{ otp, \.\.\.extra \}\);/);
-  // 닫은 뒤 문구가 가리키는 동작이 실제로 있다
-  assert.match(run, /재검증으로 확인하세요/);
 });
 
 test('F3 서버 — 재검증 라우트는 본인 OTP 이고, 러너는 닫힌 회차의 재검증을 받는다(닫힌 상태는 그대로 둔다)', () => {
@@ -99,7 +97,11 @@ test('F3 서버 — 재검증 라우트는 본인 OTP 이고, 러너는 닫힌 �
   assert.equal(/ensureIdle\(/.test(sv), false, '닫힌 회차를 거절하는 ensureIdle 을 쓰지 않는다');
   assert.match(sv, /const closed = op\.status === 'done' \|\| op\.status === 'cancelled';/);
   assert.match(sv, /if \(!closed\) await setOp\(op\.id, \{ status: 'running' \}\);/);
-  assert.match(sv, /if \(closed\) await setOp\(op\.id, \{ status: op\.status \}\)/);
+  // 4차 L2: 닫힌 회차의 상태는 **쓰지 않는다**(예전에는 대기/멈춤으로 썼다가 되돌렸다) — background 가 closed 표지를 받아 회차 행을 건드리지 않는다
+  assert.equal(/if \(closed\) await setOp\(/.test(sv), false);
+  assert.match(sv, /\{ status: op\.status, note: op\.note \|\| '', closed \}\);/);
+  const bg = runner.slice(runner.indexOf('function background('), runner.indexOf('async function ensureIdle('));
+  assert.match(bg, /if \(!prev\?\.closed\) \{/);
 });
 
 /* ══ F5 — 다시 판정 단추 ══ */
@@ -223,22 +225,22 @@ const sameFail = (n, extra = {}) => ({ ok: false, errors: [], failures: Array.fr
 test('D1 planFailView — 지금 값과 같아 거절이면 sameValue(수 · 표지)를 붙인다 · 값 · 지문은 없다 · 그 밖의 거절은 예전 꼴', () => {
   assert.ok(SAME && SAME.length > 10);
   // 서버 3대 × 계정 2 = 6칸
-  const v = RT.planFailView(sameFail(6), SAME, { noCurrentServers: 12 });
+  const v = RT.planFailView({ ...sameFail(6), noCurrentServers: 12 }, SAME);
   assert.deepEqual(v.sameValue, { values: 6, servers: 3, noCurrentServers: 12 });
   assert.equal(v.reason, RT.PLAN_SAME_REASON); assert.equal(v.ok, false); assert.equal(v.failures.length, 6);
-  assert.deepEqual(Object.keys(v).sort(), ['errors', 'failureCount', 'failures', 'ok', 'reason', 'sameValue', 'uncompared']);
+  assert.deepEqual(Object.keys(v).sort(), ['errors', 'failureCount', 'failures', 'noCurrentServers', 'ok', 'reason', 'sameValue', 'uncompared']);
   // 수를 못 읽었으면 null(0 이 아니다)
-  assert.equal(RT.planFailView(sameFail(2), SAME, null).sameValue.noCurrentServers, null);
-  assert.equal(RT.planFailView(sameFail(2), SAME, { noCurrentServers: '' }).sameValue.noCurrentServers, null);
-  assert.equal(RT.planFailView(sameFail(2), SAME, { noCurrentServers: -1 }).sameValue.noCurrentServers, null);
-  assert.equal(RT.planFailView(sameFail(2), SAME, { noCurrentServers: 0 }).sameValue.noCurrentServers, 0);
+  assert.equal(RT.planFailView(sameFail(2), SAME).sameValue.noCurrentServers, null);
+  assert.equal(RT.planFailView({ ...sameFail(2), noCurrentServers: '' }, SAME).sameValue.noCurrentServers, null);
+  assert.equal(RT.planFailView({ ...sameFail(2), noCurrentServers: -1 }, SAME).sameValue.noCurrentServers, null);
+  assert.equal(RT.planFailView({ ...sameFail(2), noCurrentServers: 0 }, SAME).sameValue.noCurrentServers, 0);
   // 목록이 잘렸으면(200칸 상한) 서버 수를 목록에서 지어내지 않는다 — 러너가 주면 그 수
   const cut = sameFail(200, { failureCount: 950 });
-  assert.deepEqual(RT.planFailView(cut, SAME, { noCurrentServers: 1 }).sameValue, { values: 950, servers: null, noCurrentServers: 1 });
-  assert.equal(RT.planFailView({ ...cut, sameServers: 475 }, SAME, null).sameValue.servers, 475);
+  assert.deepEqual(RT.planFailView({ ...cut, noCurrentServers: 1 }, SAME).sameValue, { values: 950, servers: null, noCurrentServers: 1 });
+  assert.equal(RT.planFailView({ ...cut, sameServers: 475 }, SAME).sameValue.servers, 475);
   // 기준 미달(정책 실패) · 오류 문구가 있는 거절 · 사유가 섞인 거절은 sameValue 없이 예전 꼴
   const weak = { ok: false, errors: [], failures: [{ key: 'bm:a', name: 'a', account: 'root', corp: 'vc1', issues: [P.ISSUE_TEXT['too-short'] || '짧음'] }], failureCount: 1 };
-  const w = RT.planFailView(weak, SAME, { noCurrentServers: 3 });
+  const w = RT.planFailView({ ...weak, noCurrentServers: 3 }, SAME);
   assert.equal(Object.hasOwn(w, 'sameValue'), false);
   assert.equal(w.reason, '새 값이 기준에 못 미치는 서버가 1대 있어 하나도 기록하지 않았습니다');
   const err = RT.planFailView({ ok: false, errors: ['회차 비밀 문구가 없습니다'], failures: [], failureCount: 0 }, SAME);
@@ -251,43 +253,34 @@ test('D1 planFailView — 지금 값과 같아 거절이면 sameValue(수 · 표
   assert.equal(RT.planFailView(ok, SAME), ok);
 });
 
-test('D1 planCompareTally — 새 값을 만들 차례인 서버 가운데 원장에 현재 값이 없는 서버 수(한 문장 · 집계 하나 · 값 없음)', async () => {
-  const keys = ['bm:d1a', 'bm:d1b', 'bm:d1c', 'bm:d1d', 'bm:d1e'];
-  const op = await mkOp('S3 D1 수', rowsOf(keys));
+test('D1 현재 값이 없는 서버 수 — 판정(sameAsCurrent)과 같은 읽기에서 센다: 이 회차가 바꿀 계정 기준(4차 L1 — 따로 세는 문장을 두지 않는다)', async () => {
+  const L = await import('../src/pwrotate/ledger.js');
+  const op = await mkOp('S3 D1 수', rowsOf(['bm:d1a', 'bm:d1b', 'bm:d1c', 'bm:d1d']));
   const db = await D.pwDb();
   const now = Date.now();
-  // 사전 점검 통과: a b c d · e 는 점검 전
-  db.run("UPDATE op_targets SET pre_state = 'pending', pre_at = ? WHERE op_id = ? AND key != 'bm:d1e'", now, op.id);
-  const led = (key, account, { cur = null, plan = null, planOp = null, phase = 'verified' } = {}) => db.run('INSERT INTO ledger (key, account, cur, plan, plan_op, phase, updated_at) VALUES (?,?,?,?,?,?,?)', key, account, cur, plan, planOp, phase, now);
-  led('bm:d1a', 'root', { cur: 'sealed-x' });                                   // 현재 값 있음 → 세지 않는다
-  led('bm:d1b', 'root', { cur: null, phase: 'none' });                          // 행은 있지만 현재 값 없음 → 센다
-  led('bm:d1c', 'root', { plan: 'sealed-p', planOp: op.id, phase: 'planned' }); // 이 회차의 예정 값이 이미 있음 → 이번에 만들 서버가 아니다
-  // d: 원장 행 자체가 없음 → 센다 · e: 사전 점검 전 → 만들 차례가 아니다
-  assert.deepEqual(await O.planCompareTally(op.id), { noCurrentServers: 2 });
-  // 한 계정이라도 현재 값이 있으면 '현재 값이 없는 서버' 가 아니다
-  led('bm:d1b', 'admin', { cur: 'sealed-y' });
-  assert.deepEqual(await O.planCompareTally(op.id), { noCurrentServers: 1 });
-  // 대기가 아닌 서버는 빠진다
-  db.run("UPDATE op_targets SET state = 'excluded' WHERE op_id = ? AND key = 'bm:d1d'", op.id);
-  assert.deepEqual(await O.planCompareTally(op.id), { noCurrentServers: 0 });
-  assert.deepEqual(await O.planCompareTally('없는-회차'), { noCurrentServers: 0 });
-  // 소스: 한 문장 · 집계 함수 하나 · 러너가 고르는 조건과 같은 낱말
-  const ops = src('pwrotate', 'ops.js');
-  const fn = ops.slice(ops.indexOf('export async function planCompareTally('), ops.indexOf('function lastWaveOf('));
-  assert.equal((fn.match(/db\.(get|all|run)\(/g) || []).length, 1);
-  assert.equal((fn.match(/COUNT\(|SUM\(|MIN\(|MAX\(/g) || []).length, 1);
-  assert.match(fn, /ot\.state = 'pending' AND ot\.pre_state = 'pending'/);
+  const led = (key, account, { cur = null, phase = 'verified' } = {}) => db.run('INSERT INTO ledger (key, account, cur, plan, plan_op, phase, updated_at) VALUES (?,?,?,?,?,?,?)', key, account, cur, null, null, phase, now);
+  led('bm:d1a', 'root', { cur: 'sealed-x' });            // 바꿀 계정의 현재 값 있음(열지 못하는 값이어도 '있다') → 세지 않는다
+  led('bm:d1b', 'root', { cur: null, phase: 'none' });   // 행은 있지만 현재 값 없음 → 센다
+  led('bm:d1c', 'admin', { cur: 'sealed-y' });           // **다른 계정**의 값만 있다 → 바꿀 계정(root) 기준으로는 견줄 것이 없다 → 센다(4차 L1 재현: 예전 집계는 세지 않았다)
+  // d: 원장 행 자체가 없음 → 센다
+  const items = ['bm:d1a', 'bm:d1b', 'bm:d1c', 'bm:d1d'].map((key) => ({ key, account: 'root', value: 'New#Value-2026-zz' }));
+  const cmp = await L.sameAsCurrent(op.id, items);
+  assert.equal(cmp.noCurrentServers, 3);
+  // 한 서버의 여러 계정 가운데 하나라도 현재 값이 있으면 '현재 값이 없는 서버' 가 아니다
+  const two = await L.sameAsCurrent(op.id, [...items, { key: 'bm:d1c', account: 'admin', value: 'New#Value-2026-zz' }]);
+  assert.equal(two.noCurrentServers, 2);
+  assert.equal((await L.sameAsCurrent(op.id, [])).noCurrentServers, 0);
+  // 소스: 따로 세는 함수가 없다 · 러너가 거절 응답에 그 수를 싣는다
+  const ops = stripComments(src('pwrotate', 'ops.js'));
+  assert.equal(/planCompareTally/.test(ops), false);
   const runner = src('pwrotate', 'runner.js');
-  assert.match(runner, /FROM op_targets WHERE op_id = \? AND state = 'pending' AND pre_state = 'pending' ORDER BY seq/, '러너의 새 값 대상 조건(바뀌면 planCompareTally 도 함께)');
-  assert.match(runner, /SELECT DISTINCT key FROM ledger WHERE plan_op = \?/);
+  assert.match(runner, /noCurrentServers: cmp\.noCurrentServers/);
 });
-
-test('D1 라우트 — 거절 응답은 planFailView 로 · 요약 수를 못 읽어도 거절 응답은 나간다 · 감사에 값이 없다', () => {
+test('D1 라우트 — 거절 응답은 planFailView 로 · 요약 수는 러너가 준 것 · 감사에 값이 없다', () => {
   const r = src('routes', 'admin', 'pwrotate.js');
   const h = r.slice(r.indexOf("adminRouter.post('/pwrotate/ops/:id/plan'"), r.indexOf("adminRouter.get('/pwrotate/ops/:id/wave-preview'"));
-  assert.match(h, /const sameKind = planFailView\(r, P\.ISSUE_TEXT\['same-as-current'\]\)\.sameValue;/);
-  assert.match(h, /if \(sameKind\) \{ try \{ tally = await O\.planCompareTally\(idOf\(req\)\); \} catch \{ tally = null; \} \}/);
-  assert.match(h, /out = planFailView\(r, P\.ISSUE_TEXT\['same-as-current'\], tally\);/);
+  assert.match(h, /const out = r\.ok \? r : planFailView\(r, \(await import\('\.\.\/\.\.\/pwrotate\/policy\.js'\)\)\.ISSUE_TEXT\['same-as-current'\]\);/);
+  assert.equal(/planCompareTally|tally/.test(h), false, '4차 L1: 라우트가 수를 따로 세지 않는다(러너의 판정과 같은 읽기)');
   assert.match(h, /res\.status\(r\.ok \? 200 : 400\)\.json\(out\);/);
   assert.match(h, /'비밀번호 변경 새 값 만들기 거절\(지금 값과 같음\)'/);
   assert.match(h, /`지금 값과 같음 \$\{out\.sameValue\.values\}건 · 아무것도 기록하지 않음`/);

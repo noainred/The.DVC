@@ -78,9 +78,7 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     const sec = secret.targets && typeof secret.targets === 'object' ? secret.targets : {};
     const targets = (Array.isArray(args.targets) ? args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10).map((t) => {
       const sv = sec[t.key] && typeof sec[t.key] === 'object' ? sec[t.key] : {};
-      return { ...t, tries: Array.isArray(sv.tries) ? sv.tries : [], rootTries: Array.isArray(sv.rootTries) ? sv.rootTries : [], plan: sv.plan && typeof sv.plan === 'object' ? sv.plan : {}, verify: Array.isArray(sv.verify) ? sv.verify : [], via: sv.via && typeof sv.via === 'object' ? sv.via : null,
-        // v3.118(항목 1): 같은 서버의 다른 통로가 이 작전에서 이미 검증한 값 — 엔진이 먼저 확인하고, 맞으면 다시 바꾸지 않는다(묶음 비밀로만 온다 · 저장 · 로그 없음)
-        twin: sv.twin && typeof sv.twin === 'object' && !Array.isArray(sv.twin) ? sv.twin : null };
+      return { ...t, tries: Array.isArray(sv.tries) ? sv.tries : [], rootTries: Array.isArray(sv.rootTries) ? sv.rootTries : [], plan: sv.plan && typeof sv.plan === 'object' ? sv.plan : {}, verify: Array.isArray(sv.verify) ? sv.verify : [], via: sv.via && typeof sv.via === 'object' ? sv.via : null };
     });
     const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
     const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });

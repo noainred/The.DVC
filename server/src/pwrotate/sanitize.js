@@ -47,7 +47,7 @@ export function sanitizeResults(mode, results, keys) {
   if (!Array.isArray(results)) return out;
   for (const r of results.slice(0, 64)) {
     if (!r || typeof r !== 'object' || typeof r.key !== 'string' || !want.has(r.key) || out.has(r.key)) continue;
-    const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject' || a.result === 'unsure')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
+    const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
@@ -63,10 +63,6 @@ export function sanitizeResults(mode, results, keys) {
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
-      // v3.118 — 짝(다른 통로)의 값이 **거부된** 계정(이름만 · 값 없음). 메모 문구에만 쓴다(짝 원장의 낡음 표지는 러너가 자기 원장으로 판단한다 — 이 칸에 기대지 않는다)
-      twinMiss: Array.isArray(r.twinMiss) ? r.twinMiss.filter(isAcct).slice(0, 8) : [],
-      // 짝 값을 확인하지 **못한**(맞는지 거부인지 가리지 못한) 계정 — 그 계정부터 바꾸지 않고 멈췄다(이름만 · 값 없음). twinMiss(거부가 분명해 다시 바꿈)와 다른 칸이다
-      twinUnsure: Array.isArray(r.twinUnsure) ? r.twinUnsure.filter(isAcct).slice(0, 8) : [],
     });
   }
   return out;

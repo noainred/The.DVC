@@ -43,7 +43,6 @@ const chan = () => ({
       async trySu(a, pw) { (sv._su ||= []).push(`${t.key}|${a}|${sv[a] === pw ? 'ok' : 'reject'}`); return sv[a] === pw ? 'ok' : 'reject'; },
       async trySuDropped(a, pw) { return sv[a] === pw ? 'ok' : 'reject'; },
       // 실제 SSH · Linux 게스트 통로와 같이: 거부를 분명히 말하는 확인(비밀번호를 명시한 su) — 짝 값의 변경 전 확인은 이 칸이 있을 때만 나간다(v3.118 2차)
-      async confirmStrict(a, pw, o) { return o?.root ? this.trySuDropped(a, pw) : this.trySu(a, pw); },
       async change(p) { (sv._changeLog ||= []).push(`${t.key}|${p.account}`); sv[p.account] = p.newValue; return { ok: true }; },
       rekey() {}, async close() {} } };
   },
@@ -52,14 +51,7 @@ const chan = () => ({
 });
 const fakeCh = () => ({ ssh: chan(), guest: chan() });
 const mkServer = (o = {}) => ({ root: OLD_ROOT, admin: OLD, _sudo: true, ...o });
-const vmRow = (id, ip, o = {}) => ({ key: `vm:vc1:${id}`, kind: 'vm-linux', family: 'linux', channel: 'guest', noChannel: '', name: `${id}-vm`, hostName: `${id}-vm`, ip, port: 0, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', moref: 'vm-1', ...o });
 const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${id}-bm`, hostName: `${id}-bm`, ip, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', ...o });
-/** 같은 서버의 두 통로(VM + 등록부) — 두 key 가 같은 서버 객체를 가리킨다. */
-function pair(id, ip, { sv = {} } = {}) {
-  const a = vmRow(id, ip); const b = bmRow(id, ip);
-  const s1 = mkServer(sv); servers.set(a.key, s1); servers.set(b.key, s1);
-  return { a, b, sv: s1 };
-}
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
 async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
@@ -71,11 +63,6 @@ const led = (key, account) => db.get('SELECT cur, prev, plan, plan_op, phase, ca
 const phases = (key) => Object.fromEntries(db.all('SELECT account, phase FROM ledger WHERE key = ? ORDER BY account', key).map((r) => [r.account, r.phase]));
 const curOf = async (key, account) => { const c = await Lg.currentValue(key, account); return c.ok ? c.value : null; };
 const staleOf = (key) => db.all('SELECT account FROM ledger_stale WHERE key = ? ORDER BY account', key).map((r) => r.account);
-const rejectsOf = (key) => db.all("SELECT account FROM attempts WHERE key = ? AND result = 'reject' ORDER BY ts, rowid", key).map((r) => r.account);
-/** 회차를 만들 때 굳히는 `ref.twin` 을 흉내 낸다(짝이 다른 회차에 있을 때 — 이미 실려 있으면 덮어쓴다). */
-function linkRef(opId, key, twin) { const ref = JSON.parse(row(opId, key).ref); db.run('UPDATE op_targets SET ref = ? WHERE op_id = ? AND key = ?', JSON.stringify({ ...ref, twin }), opId, key); }
-/** 한 회차 안의 두 통로를 짝으로 굳힌다(회차를 만들 때 `ref.twin` 을 싣는 배선은 ops.createOp — 이 시험은 그 배선과 무관하게 러너의 동작만 본다). */
-function linkPair(opId, a, b) { linkRef(opId, a.key, { key: b.key, name: b.name }); linkRef(opId, b.key, { key: a.key, name: a.name }); }
 const DEF = St.loadSettings();
 const BASE = { twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 10, concurrency: 4, perAccountTries: DEF.perAccountTries, perTargetTries: DEF.perTargetTries };
 async function until(fn, what = '조건') { for (let i = 0; i < 2000; i += 1) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 2)); } assert.fail(`${what} 을 기다리다 끝났습니다`); }
@@ -130,188 +117,13 @@ test('X1 단위 — 거부 표지(a) · 사전 점검이 다른 값으로 로그
   assert.equal(JSON.stringify(cmp).includes(V), false, '값 · 지문을 돌려주지 않는다'); assert.equal(JSON.stringify(cmp).includes(fpV), false);
   // 값이 다르면 어느 쪽에도 잡히지 않는다(표지 · 조합으로 뺀 것만 견주지 못한 수)
   const cmp2 = await Lg.sameAsCurrent(op.id, rows.map((r) => ({ key: r.key, account: 'root', value: 'Totally#Different-9' })));
-  assert.deepEqual(cmp2, { same: [], uncompared: 3 });
+  assert.deepEqual(cmp2, { same: [], uncompared: 3, noCurrentServers: 0 });
   await R.closeOp(op.id, { cancel: true });
 });
 
 /* ══ X2 — 짝 값 확인이 판정 불가면 다시 바꾸지 않는다 ══════════════════════ */
 
-/** 엔진 단위용 통로 — 계정 값 표 하나 · su 판정을 주입한다. */
-function unitCh(vals, su) {
-  const log = [];
-  return { log, ch: {
-    async open(t, a, pw) {
-      if (vals[a] !== pw) return { login: 'reject' };
-      return { login: 'ok', session: { persistent: true,
-        async probe(accts) { return { uid: 1000, escalation: 'sudo-nopasswd', accounts: Object.fromEntries(accts.map((x) => [x, vals[x] != null ? 'local' : 'missing'])), uses: {} }; },
-        async trySudo() { return 'ok'; },
-        async trySu(a2, pw2) { log.push(`su:${a2}`); return su(a2, pw2); },
-        async confirmStrict(a2, pw2) { return this.trySu(a2, pw2); },   // 거부를 분명히 말하는 확인(실제 SSH 통로와 같이 — su)
-        async change(p) { log.push(`change:${p.account}`); vals[p.account] = p.newValue; return { ok: true }; },
-        rekey() {}, async close() {} } };
-    },
-    async validate() { return 'unknown'; },
-  } };
-}
-const unitTarget = (o = {}) => ({ key: 'u:1', family: 'linux', tries: [{ account: 'admin', fp: 'fpAdminOld0001', value: 'A0' }], want: { root: true, login: true, extra: [] }, plan: { root: 'NR', admin: 'NA' }, opts: {}, ...o });
-
-test('X2 엔진 — 짝 값 확인이 판정 불가(오류 값 · 던짐)면 그 계정부터 보내지 않는다: 미변경 · twin-unknown · twinUnsure · onSent 없음', async () => {
-  for (const su of [async () => 'error', async () => { throw new Error('ECONNRESET 끊김'); }, async () => 'unknown']) {
-    const vals = { admin: 'A0', root: 'R0' };
-    const { ch, log } = unitCh(vals, su);
-    const sent = [];
-    const r = await runTarget(ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change', { onSent: (a) => { sent.push(a); } });
-    assert.equal(r.state, 'failed'); assert.equal(r.reason, 'twin-unknown');
-    assert.deepEqual(r.twinUnsure, ['root']); assert.equal(r.twinMiss, undefined, '거부가 아니다 — 맞지 않음 칸에 넣지 않는다');
-    assert.equal(r.accounts, undefined, '손댄 계정이 없다(러너가 미변경으로 읽는다)');
-    assert.deepEqual(log.filter((x) => x.startsWith('change:')), [], '수정 전: root · admin 을 다시 바꿨다');
-    assert.deepEqual(sent, []); assert.deepEqual(vals, { admin: 'A0', root: 'R0' });
-    assert.equal(r.attempts.some((a) => a.result === 'reject'), false, '판정 불가는 거부로 적지 않는다');
-  }
-  assert.ok(Object.hasOwn(C.REASONS, 'twin-unknown'));
-});
-
-test('X2 엔진 — 거부가 분명하면 예전대로 다시 바꾼다(twinMiss) · 앞 계정이 바뀐 뒤의 판정 불가는 일부만 바뀜(partial-left)', async () => {
-  // 대조: 거부
-  let vals = { admin: 'A0', root: 'R0' };
-  let u = unitCh(vals, async (a, pw) => (vals[a] === pw ? 'ok' : 'reject'));
-  let r = await runTarget(u.ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change');
-  assert.equal(r.state, 'changed'); assert.deepEqual(r.twinMiss, ['root']); assert.equal(r.twinUnsure, undefined);
-  assert.deepEqual(u.log.filter((x) => x.startsWith('change:')), ['change:root', 'change:admin']);
-  assert.deepEqual(r.attempts.filter((a) => a.result === 'reject'), [{ account: 'su:root', fp: 'fpTwinRoot0001', result: 'reject' }]);
-  // 앞 계정(root)은 바뀌고 확인됐고, 다음 계정(svc)의 짝 값 확인이 판정 불가
-  vals = { admin: 'A0', root: 'R0', svc: 'S0' };
-  u = unitCh(vals, async (a, pw) => (a === 'svc' ? 'error' : (vals[a] === pw ? 'ok' : 'reject')));
-  r = await runTarget(u.ch, unitTarget({ want: { root: true, login: true, extra: ['svc'] }, plan: { root: 'NR', admin: 'NA', svc: 'NS' }, twin: { values: { svc: 'TWS' }, fps: { svc: 'fpTwinSvc00001' }, login: [], check: ['svc'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change');
-  assert.equal(r.state, 'failed'); assert.equal(r.reason, 'partial-left'); assert.deepEqual(r.twinUnsure, ['svc']);
-  assert.deepEqual(r.accounts.map((a) => `${a.account}:${a.state}`), ['root:changed', 'svc:pending', 'admin:pending']);
-  assert.deepEqual(u.log.filter((x) => x.startsWith('change:')), ['change:root']); assert.equal(vals.svc, 'S0');
-});
-
-test('X2 계정 목록 — 짝 확인 표지(miss · unknown)만 남기고, 그 계정의 새 결과가 오면 표지도 그 결과의 것으로 바뀐다(모르는 값은 버린다)', () => {
-  const one = R.mergeAccounts(JSON.stringify(['root', 'svc', 'admin']), { accounts: [{ account: 'root', state: 'changed', reason: '', twin: 'miss' }, { account: 'svc', state: 'pending', reason: '', twin: 'unknown' }, { account: 'admin', state: 'pending', reason: '', twin: 'SECRET' }] });
-  assert.deepEqual(one, [{ account: 'root', state: 'changed', reason: '', twin: 'miss' }, { account: 'svc', state: 'pending', reason: '', twin: 'unknown' }, { account: 'admin', state: 'pending', reason: '' }]);
-  // 다시 돌려 svc 가 풀렸다 — 'unknown' 이 남지 않는다. 결과가 없는 root 의 표지는 그대로
-  const two = R.mergeAccounts(JSON.stringify(one), { accounts: [{ account: 'svc', state: 'changed', reason: 'twin-changed' }] });
-  assert.deepEqual(two, [{ account: 'root', state: 'changed', reason: '', twin: 'miss' }, { account: 'svc', state: 'changed', reason: 'twin-changed' }, { account: 'admin', state: 'pending', reason: '' }]);
-  // 엣지 회신의 계정 결과에 twin 칸이 와도 정제가 버린다(러너만 단다)
-  const clean = sanitizeResults('change', [{ key: 'k', state: 'changed', accounts: [{ account: 'root', state: 'changed', twin: 'miss' }] }], ['k']);
-  assert.equal(Object.hasOwn(clean.get('k').accounts[0], 'twin'), false);
-});
-
-test('X2 정제 — twinUnsure 는 계정 이름만 통과한다(값 · 모르는 꼴은 버린다) · 없으면 빈 목록', () => {
-  const out = sanitizeResults('change', [{ key: 'k1', state: 'failed', reason: 'twin-unknown', twinUnsure: ['root', ['x'], 'bad name!', { a: 1 }, 'svc'] }, { key: 'k2', state: 'changed', reason: '' }], ['k1', 'k2']);
-  assert.deepEqual(out.get('k1').twinUnsure, ['root', 'svc']); assert.equal(out.get('k1').reason, 'twin-unknown');
-  assert.deepEqual(out.get('k2').twinUnsure, []);
-});
-
-test('X2 종단 — 짝 값 확인이 한 번 오류로 끝나면 뒤 통로는 바꾸지 않고 멈춘다(메모) · 앞 통로의 원장은 서버 값 그대로 · 다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꾼다(v3.118 2차 — 영구 정지 없음)', async () => {
-  reset(); setSettings(BASE);
-  const { a, b, sv } = pair('fb1', '10.7.2.1');
-  let once = true;
-  const base = chan();
-  const wrapped = { ...base, async open(t, acct, pw, o) { const r = await base.open(t, acct, pw, o); if (r.session && t.key === b.key) { const real = r.session.trySu; r.session.trySu = async (x, y) => { if (once && x === 'root') { once = false; return 'error'; } return real(x, y); }; } return r; } };
-  X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  const op = await mk('X2 작전', [a, b]); linkPair(op.id, a, b); await ready(op);
-  await startW(op.id);
-  const tb = row(op.id, b.key);
-  assert.equal(row(op.id, a.key).state, 'changed');
-  assert.equal(tb.state, 'failed'); assert.equal(tb.reason, 'twin-unknown');
-  assert.match(tb.detail, /다른 통로\(.+\)의 값을 확인하지 못해 바꾸지 않음\(root\)/);
-  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), [], '수정 전: 뒤 통로가 root · admin 을 다시 바꿨다');
-  assert.equal(await curOf(a.key, 'root'), sv.root, '앞 통로의 원장 = 서버 값(수정 전: 틀린 값으로 남았다)'); assert.equal(await curOf(a.key, 'admin'), sv.admin);
-  assert.deepEqual(phases(b.key), { admin: 'planned', root: 'planned' }, '예정 값은 그대로 · 보냄 표시 없음');
-  assert.deepEqual(staleOf(a.key), []);
-  assert.match(tb.detail, /다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꿉니다/);
-  assert.deepEqual(db.all("SELECT account, result FROM attempts WHERE key = ? AND result = 'unsure'", b.key).map((r) => `${r.account}:${r.result}`), ['su:root:unsure'], '판정 불가는 시도 기록에 unsure 로(거부 수에 들지 않는다)');
-  assert.deepEqual(rejectsOf(b.key), ['admin'], 'v3.118 3차: 사전 점검에서 맞았던 옛 후보를 먼저 넣는다(거부 1회) — 판정 불가는 거부가 아니다');
-  // 사람이 다시 대기로 → v3.118 2차(의도 변경): 한 번 판정 불가였던 (계정, 지문)은 **다시 확인하지 않고** 예전대로 이 통로에서 바꾼다.
-  //   (직전 판은 '다시 확인' 이었다 — 확인 수단이 계속 판정 불가면 그 서버는 영원히 바뀌지 않았다.) 로그인 계정은 짝 값으로 들어갔으므로 그대로 '이미 변경됨'.
-  assert.equal((await R.retryTargets(op.id, [b.key])).reset, 1);
-  sv._su = [];
-  await startW(op.id);
-  const t2 = row(op.id, b.key);
-  assert.equal(t2.state, 'changed');
-  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), [`${b.key}|root`], 'root 만 이 통로에서 다시 바꿨다(admin 은 짝 값으로 로그인 — 이미 변경됨)');
-  assert.deepEqual((sv._su || []).filter((x) => x.includes('|root|') && x.endsWith('reject')), [], '짝 root 값을 su 로 다시 넣어 보지 않았다');
-  assert.deepEqual(JSON.parse(t2.accounts).map((x) => `${x.account}:${x.state}:${x.reason || '-'}:${x.twin || '-'}`).sort(), ['admin:changed:twin-changed:-', 'root:changed:-:miss']);
-  assert.match(t2.detail, /값을 확인하지 않고 이 통로에서 바꿈\(root\)/);
-  assert.equal(await curOf(b.key, 'root'), sv.root, '뒤 통로의 원장 = 서버 값');
-  assert.deepEqual(staleOf(a.key), ['root'], '앞 통로의 root 원장은 이제 서버 값이 아니다 — 낡음 표지');
-  await R.closeOp(op.id);
-});
-
-test('X2 종단 — 앞 계정은 이미 변경됨으로 닫히고 다음 계정의 짝 값 확인이 판정 불가면: 일부만 바뀜 · 그 계정에 표지(unknown) · 남은 계정은 손대지 않는다', async () => {
-  reset(); setSettings(BASE);
-  const { a, b, sv } = pair('fb3', '10.7.2.3', { sv: { svc: 'Old#Svc1-svc' } });
-  const base = chan();
-  const wrapped = { ...base, async open(t, acct, pw, o) { const r = await base.open(t, acct, pw, o); if (r.session && t.key === b.key) { const real = r.session.trySu; r.session.trySu = async (x, y) => (x === 'svc' ? 'error' : real(x, y)); } return r; } };
-  X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  const op = await mk('X2 일부', [a, b], { accounts: { linuxLogin: ['admin'], extra: ['svc'] } }); linkPair(op.id, a, b); await ready(op);
-  await startW(op.id);
-  assert.equal(row(op.id, a.key).state, 'changed');
-  const tb = row(op.id, b.key);
-  assert.equal(tb.state, 'failed'); assert.equal(tb.reason, 'partial-left');
-  assert.deepEqual(JSON.parse(tb.accounts).map((x) => `${x.account}:${x.state}:${x.reason || '-'}:${x.twin || '-'}`).sort(), ['admin:pending:-:-', 'root:changed:twin-changed:-', 'svc:pending:-:unknown']);
-  assert.match(tb.detail, /이미 변경됨\(root\)/); assert.match(tb.detail, /값을 확인하지 못해 바꾸지 않음\(svc\)/);
-  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), []);
-  assert.deepEqual(phases(b.key), { admin: 'planned', root: 'verified', svc: 'planned' });
-  assert.deepEqual(O.publicTarget({ ...tb, key: b.key }).twinMemo, { done: true, check: true });
-  await R.closeOp(op.id);
-});
-
-test('X2 종단 — 짝 값이 진짜 거부돼 이 통로가 다시 바꾸면 짝 통로 원장의 그 계정에 낡음 표지(twin-reject)가 남는다 · 다른 계정은 그대로', async () => {
-  reset(); setSettings(BASE);
-  const { a, b, sv } = pair('fb2', '10.7.2.2');
-  const base = chan(); let moved = false;
-  // 앞 통로(a)가 끝난 뒤 · 뒤 통로(b)가 변경하러 들어오는 순간에 누군가 root 값을 바꿨다(짝의 원장 값은 더는 서버 값이 아니다)
-  const wrapped = { ...base, async open(t, acct, pw, o) { if (t.key === b.key && t.plan && Object.keys(t.plan).length && !moved) { moved = true; sv.root = 'Ext#Changed-By-Someone1'; } return base.open(t, acct, pw, o); } };
-  X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  const op = await mk('X2 낡음 작전', [a, b]); linkPair(op.id, a, b); await ready(op);
-  await startW(op.id);
-  const tb = row(op.id, b.key);
-  assert.equal(tb.state, 'changed'); assert.match(tb.detail, /값이 맞지 않아 이 통로에서 바꿈\(root\)/);
-  assert.ok((sv._changeLog || []).includes(`${b.key}|root`));
-  // 화면의 배지 재료: 계정 결과에 표지(값 없음) — 메모 문구를 파싱하지 않는다
-  assert.deepEqual(JSON.parse(tb.accounts).map((x) => `${x.account}:${x.state}:${x.twin || '-'}`).sort(), ['admin:changed:-', 'root:changed:miss']);
-  assert.equal(O.publicTarget({ ...tb, key: b.key }).twinMemo?.check, true);
-  assert.equal(await curOf(b.key, 'root'), sv.root, '뒤 통로의 원장 = 서버 값');
-  assert.notEqual(await curOf(a.key, 'root'), sv.root, '앞 통로의 원장 값은 이제 서버 값이 아니다');
-  assert.deepEqual(staleOf(a.key), ['root'], '수정 전: 표지 없이 끝난 계정으로 남았다');
-  assert.equal(led(a.key, 'root').phase, 'verified', '값은 그대로 둔다(사람이 가린다)');
-  const h = db.all("SELECT op_id, value IS NOT NULL AS hv FROM ledger_hist WHERE key = ? AND account = 'root' AND event = 'twin-reject'", a.key);
-  assert.deepEqual(h.map((x) => [x.op_id, x.hv]), [[null, 0]], '이력 한 줄 · 회차 번호 없음(같은 회차의 마지막 이력 판정에 끼어들지 않는다) · 값 없음');
-  assert.equal(db.get('SELECT op_id FROM ledger_stale WHERE key = ? AND account = ?', a.key, 'root').op_id, op.id, '어느 회차가 남겼는지는 표지 행에');
-  // 표지가 있는 값은 짝 값으로 다시 실리지 않고, 끝난 계정으로도 세지 않는다
-  assert.deepEqual((await Lg.twinValues('X2 낡음 작전', a.key)).map((x) => x.account), ['admin']);
-  assert.deepEqual(await Lg.campaignVerifiedAccounts('X2 낡음 작전', a.key), ['admin']);
-  assert.ok(Lg.STALE_EVENTS.includes('twin-reject'));
-  await R.closeOp(op.id);
-});
-
 /* ══ X3 — adoptTwin 실패 ═════════════════════════════════════════════════ */
-
-test('X3 — 짝 값은 맞았는데 원장에 적지 못하면(짝 원장이 그 사이 달라짐) 그 계정 · 대상은 확인 필요(internal) · 닫을 때 남은 확인 필요에 잡힌다', async () => {
-  reset(); setSettings(BASE);
-  const { a, b, sv } = pair('fc1', '10.7.3.1');
-  const base = chan(); let done = false;
-  const wrapped = { ...base, async open(t, acct, pw, o) { const r = await base.open(t, acct, pw, o); if (r.session && t.key === b.key && t.plan && Object.keys(t.plan).length && !done) { done = true; await Lg.markStale('x', a.key, 'root'); await Lg.markStale('x', a.key, 'admin'); } return r; } };
-  X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  const op = await mk('X3 작전', [a, b]); linkPair(op.id, a, b); await ready(op);
-  await startW(op.id);
-  const tb = row(op.id, b.key);
-  assert.equal(tb.state, 'check', '수정 전: changed(변경 · 검증됨)로 닫혔다'); assert.equal(tb.reason, 'internal');
-  assert.match(tb.detail, /원장 반영 실패/);
-  const accts = JSON.parse(tb.accounts);
-  assert.deepEqual(accts.map((x) => `${x.account}:${x.state}:${x.reason}`).sort(), ['admin:check:internal', 'root:check:internal']);
-  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), [], '이 통로는 아무것도 보내지 않았다');
-  assert.deepEqual(phases(b.key), { admin: 'planned', root: 'planned' }, '보내지 않은 예정 값 — 보냄 · 확인 필요 단계로 올리지 않는다');
-  assert.equal(led(b.key, 'root').cur, null, '짝 값을 원장에 적지 않았다');
-  assert.ok(C.ATTENTION.includes(tb.state));
-  const c = await R.closeOp(op.id);
-  assert.equal(c.attentionLeft, 1, '수정 전: 0 — 끝난 서버로 보였다');
-  assert.equal(led(b.key, 'root').plan, null, '닫을 때 쓰지 않은 예정 값은 거둔다');
-});
 
 /* ══ X5 — '보냄' 표시는 실행이 시작되는 순간에 · X4 — 승인 뒤의 '시작 안 함' ══ */
 
@@ -553,103 +365,6 @@ test('X4 종단 — 승인 전(taken)의 시작 안 함 회신은 예전 그대�
 });
 
 /* ══ X7 — 검증 경유 값(사전 점검이 짝 값으로 로그인한 서버) ════════════════ */
-
-test('X7 — 로그인 계정이 짝 값으로 들어간 서버가 결과 모름으로 끝나도 검증은 그 계정(짝 값)을 거쳐 확인한다(수정 전: 경유 값을 못 찾아 root 를 직접 확인하러 갔다)', async () => {
-  reset(); setSettings(BASE);
-  const CAMP = 'X7 작전';
-  const { a, b, sv } = pair('fg1', '10.7.7.1', { sv: { _noRootLogin: true } });
-  // 앞 회차: VM 통로로 admin 만 바꾼다
-  const op1 = await mk(CAMP, [a], { accounts: { linuxLogin: ['admin'], root: false } }); await ready(op1); await startW(op1.id);
-  assert.equal(row(op1.id, a.key).state, 'changed'); assert.notEqual(sv.admin, OLD); assert.equal(sv.root, OLD_ROOT);
-  await R.closeOp(op1.id);
-  // 뒤 회차: 등록부 통로로 root 까지. 변경 명령은 서버에 닿지만 결과를 못 받고, 바로 뒤의 확인도 판정이 안 난다 → root 는 '검증 대기'
-  const base = chan(); let broke = false;
-  const wrapped = { ...base, async open(t, acct, pw, o) {
-    const r = await base.open(t, acct, pw, o);
-    if (r.session && t.key === b.key && t.plan && Object.keys(t.plan).length && !broke) {
-      const realChange = r.session.change; const realSu = r.session.trySu;
-      r.session.change = async (p) => { await realChange(p); broke = true; throw new Error('응답을 받지 못함'); };
-      r.session.trySu = async (x, y) => (broke ? 'error' : realSu(x, y));
-    }
-    return r;
-  } };
-  X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  // v3.118 3차: 사전 점검의 짝 값은 옛 후보 뒤 · 남은 자리가 있을 때만 — 후보를 하나로 두어(계정당 상한 2) 자리를 남긴다
-  const op2 = await mk(CAMP, [b], { candidates: [OLD_ROOT] });
-  linkRef(op2.id, b.key, { key: a.key, name: a.name });
-  await ready(op2);
-  const twinFp = (await Lg.twinValues(CAMP, a.key)).find((x) => x.account === 'admin').fp;
-  assert.equal(JSON.parse(row(op2.id, b.key).combo).fp, twinFp, '사전 점검이 짝 값으로 로그인했다(후보에도 이 대상의 원장에도 없는 값)');
-  await startW(op2.id);
-  assert.equal(row(op2.id, b.key).state, 'verify-pending'); assert.deepEqual(phases(b.key), { admin: 'planned', root: 'check' });
-  assert.notEqual(sv.root, OLD_ROOT, '서버의 root 는 실제로 바뀌었다');
-  // 검증 — 통로는 정상으로 돌아왔다
-  X._setChannelsForTest(fakeCh); sv._logins = []; sv._validate = []; sv._su = [];
-  const v = await R.startVerify(op2.id); await v.done;
-  assert.deepEqual(sv._validate, [], '수정 전: root 를 직접 로그인으로 확인하러 갔다(직접 로그인이 막힌 서버는 영영 검증 대기)');
-  assert.deepEqual(sv._logins, [`${b.key}|admin|ok`], '로그인 계정으로 한 번 — 짝이 검증한 값으로');
-  assert.deepEqual(sv._su, [`${b.key}|root|ok`]);
-  assert.equal(await curOf(b.key, 'root'), sv.root);
-  const t = row(op2.id, b.key);
-  assert.equal(t.state, 'failed'); assert.equal(t.reason, 'partial-left', 'root 는 확인됐고 보내지 않은 admin 만 남았다');
-  assert.deepEqual(rejectsOf(b.key), ['admin'], '사전 점검의 옛 후보 1회뿐 — 변경 · 검증은 거부를 더하지 않는다');
-  await R.closeOp(op2.id);
-});
-
-/** root 변경이 서버에는 닿지만 결과를 못 받고 · 바로 뒤의 확인도 판정이 안 나게 하는 통로(대상 key 하나에만). */
-function brokenRootChange(key) {
-  const base = chan(); let broke = false;
-  return { ...base, async open(t, acct, pw, o) {
-    const r = await base.open(t, acct, pw, o);
-    if (r.session && t.key === key && t.plan && Object.keys(t.plan).length && !broke) {
-      const realChange = r.session.change; const realSu = r.session.trySu;
-      r.session.change = async (p) => { await realChange(p); broke = true; throw new Error('응답을 받지 못함'); };
-      r.session.trySu = async (x, y) => (broke ? 'error' : realSu(x, y));
-    }
-    return r;
-  } };
-}
-
-test('X7 — 사전 점검 뒤에 짝이 로그인 계정을 바꾼 서버: 검증은 낡은 사전 점검 조합이 아니라 짝이 검증한 값으로 경유한다(거부를 만들지 않는다)', async () => {
-  reset(); setSettings(BASE);
-  const CAMP = 'X7 뒤바뀜';
-  const { a, b, sv } = pair('fg2', '10.7.7.2', { sv: { _noRootLogin: true } });
-  const op1 = await mk(CAMP, [a], { accounts: { linuxLogin: ['admin'], root: false } });
-  const op2 = await mk(CAMP, [b]);
-  linkRef(op2.id, b.key, { key: a.key, name: a.name });
-  await ready(op1); await ready(op2);   // 둘 다 옛 값으로 사전 점검을 마쳤다
-  const oldFp = JSON.parse(row(op2.id, b.key).combo).fp;
-  await startW(op1.id);                 // 그 뒤 VM 통로가 admin 을 바꿨다
-  X._setChannelsForTest(() => ({ ssh: brokenRootChange(b.key), guest: chan() }));
-  await startW(op2.id);
-  assert.equal(row(op2.id, b.key).state, 'verify-pending'); assert.equal(JSON.parse(row(op2.id, b.key).combo).fp, oldFp, '사전 점검의 조합은 옛 값 그대로다');
-  X._setChannelsForTest(fakeCh); sv._logins = []; sv._su = [];
-  const v = await R.startVerify(op2.id); await v.done;
-  assert.deepEqual(sv._logins, [`${b.key}|admin|ok`], '수정 전: 옛 값으로 들어가려다 거부 — root 는 검증 대기로 남았다');
-  assert.equal(await curOf(b.key, 'root'), sv.root); assert.equal(row(op2.id, b.key).reason, 'partial-left');
-  await R.closeOp(op1.id); await R.closeOp(op2.id);
-});
-
-test('X7 — 잘못 이어진 짝(주소만 같은 다른 서버): 짝 값은 경유 값으로 쓰지 않는다(이 서버에서 통한 값 — 사전 점검의 조합으로)', async () => {
-  reset(); setSettings(BASE);
-  const CAMP = 'X7 다른 서버';
-  const a = vmRow('fg3', '10.7.7.3'); const b = bmRow('fg3', '10.7.7.3');
-  servers.set(a.key, mkServer()); const svB = mkServer(); servers.set(b.key, svB);   // 서로 다른 서버
-  const op1 = await mk(CAMP, [a], { accounts: { linuxLogin: ['admin'], root: false } });
-  const op2 = await mk(CAMP, [b]);
-  linkRef(op2.id, b.key, { key: a.key, name: a.name });
-  await ready(op1); await ready(op2);
-  await startW(op1.id);
-  X._setChannelsForTest(() => ({ ssh: brokenRootChange(b.key), guest: chan() }));
-  await startW(op2.id);
-  assert.deepEqual(rejectsOf(b.key), [], 'v3.118 3차(의도 변경): 옛 후보로 들어가면 짝 값을 넣지 않는다 — 거부 없음(직전 판: 짝 값을 먼저 넣어 거부 1회)');
-  assert.equal(row(op2.id, b.key).state, 'verify-pending');
-  X._setChannelsForTest(fakeCh); svB._logins = [];
-  const v = await R.startVerify(op2.id); await v.done;
-  assert.deepEqual(svB._logins, [`${b.key}|admin|ok`], '거부된 짝 값을 다시 넣지 않는다');
-  assert.deepEqual(rejectsOf(b.key), []); assert.equal(await curOf(b.key, 'root'), svB.root);
-  await R.closeOp(op1.id); await R.closeOp(op2.id);
-});
 
 /* ══ X6 — 공통 계정의 작전 단위 다시 판정 ═════════════════════════════════ */
 

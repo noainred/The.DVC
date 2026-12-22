@@ -60,8 +60,6 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
           <div><button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>다시 읽기</button></div>
         </>
       ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : <KvList data-pw-close-preview="" rows={rows} />}
-      {/* 거부(낡음) 표지가 남은 서버(v3.118 2차) — 시안 ⑪ 의 다섯 줄은 늘리지 않고, 0 이 아닐 때만 안내 상자 한 문장 */}
-      {!cancel && pv && Number(pv.staleLeft) > 0 ? <NoteBox tone="amber"><span data-pw-stale-left="">‘변경 · 검증됨’ 가운데 {n(pv.staleLeft)}대는 원장의 현재 값에 거부 표지(원장 탭의 ‘재검증 거부’)가 있습니다 — 닫아도 표지는 남으니 재검증으로 확인하세요.</span></NoteBox> : null}
       {cancel ? null : <NoteBox>저장 계정 갱신은 <b style={{ color: 'var(--text)' }}>같은 작전의 회차 전체</b>에서 그 계정이 모두 검증됐을 때만 합니다.</NoteBox>}
       <NoteBox>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</NoteBox>
     </ConfirmModal>
@@ -162,8 +160,10 @@ export default function PwRun({ status, go, openOp, onOpened, sel: selIn, setSel
   const pin = (id) => setSel(id);           // 확인 창을 여는 순간 그 회차를 선택으로 고정한다(기본 선택이 목록 갱신으로 넘어가지 않게)
   // 응답이 왔을 때는 **선택을 바꾸지 않는다**(3차 F1 — 요청이 도는 사이 다른 회차를 고른 사람이 응답과 함께 끌려갔다). 문구는 회차 id 별 보관이라 그 회차로 돌아가면 보인다.
   const setNote = (id, note) => setNotes((p) => ({ ...p, [id]: note }));
-  useEffect(() => { if (openOp) { setSel(openOp); onOpened?.(); } }, [openOp]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const cur = pickOp(sel, ops);
+  // 방금 만든 회차(openOp)는 목록(주기 조회)에 아직 없을 수 있다 — 그 id 만 '목록에 없어도 고른 것' 으로 둔다. 그 밖에 목록에 없는 선택(사라진 회차)은 기본 선택으로 떨어진다(4차 I1 — 없는 회차를 계속 조회하지 않게)
+  const [fresh, setFresh] = useState('');
+  useEffect(() => { if (openOp) { setFresh(openOp); setSel(openOp); onOpened?.(); } }, [openOp]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = pickOp(sel, ops, fresh || openOp);
 
   if (!ops.length && !cur) {
     return (
@@ -207,15 +207,15 @@ export default function PwRun({ status, go, openOp, onOpened, sel: selIn, setSel
 }
 
 /**
- * 사유 칸 아래의 메모(시안 ⑫ — 사용자 결정 '사유 칸 아래 + 배지'). 배지는 **서버가 준 칸**(`twinMemo` — 계정 결과에서 만든 표지)으로만 단다 — 메모 문구를 파싱하지 않는다:
- *   done = 다른 통로에서 이미 바뀌어 다시 바꾸지 않음 → 파란 배지 ‘이미 변경됨’ · check = 짝 값이 맞지 않아 이 통로에서 바꿨거나 확인하지 못해 바꾸지 않음 → 주황 배지 ‘확인’(글도 주황).
+ * 사유 칸 아래의 메모(시안 ⑫ — 사용자 결정 '사유 칸 아래 + 배지' · 4차 '짝 값 빼고 메모만'). 배지는 **서버가 준 칸**(`twinMemo.hint`)으로만 단다 — 메모 문구를 파싱하지 않는다:
+ *   hint = 이 통로의 불일치에 서버가 '같은 서버로 보이는 다른 통로에서 이미 변경됨' 메모를 붙였다 → 파란 배지 ‘다른 통로에서 변경됨’. 상태 · 사유는 불일치 그대로다(서버가 바꾸지 않는다).
  */
 function TargetMemo({ row }) {
-  const m = row.twinMemo && typeof row.twinMemo === 'object' ? row.twinMemo : null;
-  if (!row.detail && !m?.done && !m?.check) return null;
+  const hint = row.twinMemo?.hint === true;
+  if (!row.detail && !hint) return null;
   return (
-    <div className={m?.check ? undefined : 'muted'} data-pw-detail="" style={{ fontSize: 12, marginTop: 3, color: m?.check ? 'var(--amber)' : undefined }}>
-      {m?.done ? <><Badge tone="blue">이미 변경됨</Badge>{' '}</> : null}{m?.check ? <><Badge tone="amber">확인</Badge>{' '}</> : null}{row.detail}
+    <div className="muted" data-pw-detail="" style={{ fontSize: 12, marginTop: 3 }}>
+      {hint ? <><Badge tone="blue"><span data-pw-twin-hint="">다른 통로에서 변경됨</span></Badge>{' '}</> : null}{row.detail}
     </div>
   );
 }
@@ -306,7 +306,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${Number(x.staleLeft) > 0 ? ` 변경된 서버 가운데 ${x.staleLeft}대는 원장의 현재 값에 거부 표지(원장 탭의 ‘재검증 거부’)가 남아 있습니다 — 재검증으로 확인하세요.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }

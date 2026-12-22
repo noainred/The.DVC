@@ -314,9 +314,7 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
     const sec = secrets && typeof secrets === 'object' ? secrets[t.key] : null;
     for (const a of Array.isArray(r.accounts) ? r.accounts : []) {
       if (!a || a.state !== 'changed' || typeof a.account !== 'string') continue;   // 검증된 계정만 — 결과 모름 · 검증 대기는 건드리지 않는다
-      // v3.118(항목 1): '다른 통로에서 이미 변경됨' 으로 닫힌 계정의 서버 값은 **짝 값**이다 — 자기 예정 값(plan)은 서버에 넣은 적이 없다(그것을 등록부에 적으면 수집이 틀린 값으로 로그인한다)
-      const twinV = mode === 'change' && a.reason === 'twin-changed';
-      const v = twinV ? sec?.twin?.values?.[a.account] : mode === 'change' ? sec?.plan?.[a.account] : (Array.isArray(sec?.verify) ? sec.verify.find((x) => x && x.account === a.account)?.value : null);
+      const v = mode === 'change' ? sec?.plan?.[a.account] : (Array.isArray(sec?.verify) ? sec.verify.find((x) => x && x.account === a.account)?.value : null);
       if (!(typeof v === 'string' && v !== '')) { out.skipped += 1; why('no-value'); continue; }
       let s;
       try { s = await _sync({ key: t.key, vcenterId: t.vcenterId, family: t.family, host: t.host, channel: t.channel, port: t.port }, a.account, v, { match: 'host' }); }
@@ -540,7 +538,7 @@ export const REJUDGE_CODES = Object.freeze({
 /**
  * 공통 계정의 **작전 단위 다시 판정**(v3.118 점검 한계12 — 사람이 고른다 · 라우트가 본인 OTP · 감사를 건다).
  * 회차를 닫을 때의 갱신(`syncSharedForOp`)은 '닫는 회차가 직접 검증한 서버가 하나는 있는' 공통 값만 본다 — 그 회차를 닫은 **뒤에** 같은 작전의 다른 서버가 뒤늦게 검증되면
- * (닫힌 회차의 뒤늦은 검증 · 짝 값 반영) 그 공통 값은 다시 볼 기회가 없었다. 이 함수는 그 조건 없이 작전 전체로 다시 본다. 갱신 조건 자체는 같다(`sharedPass`).
+ * (닫힌 회차의 뒤늦은 검증) 그 공통 값은 다시 볼 기회가 없었다. 이 함수는 그 조건 없이 작전 전체로 다시 본다. 갱신 조건 자체는 같다(`sharedPass`).
  *  · **그 작전의 회차가 전부 닫힘 · 취소 상태일 때만** — 열린 회차가 있으면 `op-open`, 닫힌 회차의 검증 · 닫기 뒤 갱신이 돌고 있으면 `running`(거절 — 아무것도 쓰지 않는다).
  *  · 저장 계정 자동 갱신을 꺼 둔 회차뿐인 종류(OS · iDRAC)는 보지 않는다. 단일 비밀번호 방식은 그 종류의 (갱신을 켠) 회차가 **전부** 단일일 때만으로 본다
  *    (하나라도 다른 방식이면 예전처럼 '낡음' 으로만 센다 — 값이 전부 같아도 쓰지 않는다 · 안전 방향).

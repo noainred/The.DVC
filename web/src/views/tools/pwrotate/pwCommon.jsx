@@ -143,7 +143,7 @@ export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행
 }
 
 /** 같은 서버의 다른 통로 대상(v3.118 — 서버가 `twin: { key, name }` 을 줄 때만. 없으면 아무것도 그리지 않는다). 진행 탭의 서버 이름 아래 한 줄. */
-export const TWIN_HELP = '같은 서버가 다른 통로(VM 게스트 작업 · 서버 등록부의 SSH/WinRM)로도 대상에 있습니다 — 둘 다 변경을 시도하고, 한쪽에서 이미 바뀐 계정은 다시 바꾸지 않고 메모를 남깁니다.';
+export const TWIN_HELP = '같은 서버가 다른 통로(VM 게스트 작업 · 서버 등록부의 SSH/WinRM)로도 대상에 있습니다 — 두 통로를 동시에 바꾸지 않습니다. 한쪽에서 먼저 바뀌어 다른 쪽의 기존 값 후보가 맞지 않으면, 그 통로의 불일치에 ‘다른 통로에서 이미 변경됨’ 메모를 남깁니다(값은 넘겨 쓰지 않습니다).';
 export function TwinNote({ twin }) {
   if (!twin || typeof twin !== 'object' || !twin.key) return null;
   return <div className="muted" data-pw-twin="" title={TWIN_HELP} style={{ fontSize: 11, overflowWrap: 'anywhere' }}>같은 서버: {twin.name || twin.key}</div>;

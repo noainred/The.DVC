@@ -35,18 +35,20 @@ export const HIST_EVENT = {
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
   'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 이력에 봉인돼 있으나 화면에서 열람하지 못함)',
   'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
-  'twin-reject': '같은 서버의 다른 통로가 이 값을 거부당해 다시 바꿈(거부 표지를 남김 — 재검증하세요)',   // v3.118
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
 /**
  * 진행 탭이 보일 회차(순수) — **사람이 고른(또는 고정된) 회차가 먼저**이고, 없을 때만 기본 선택(닫히지 않은 첫 회차 → 없으면 목록의 첫 회차).
  *   기본 선택은 목록이 갱신되면 움직인다(보던 회차를 닫으면 다음 열린 회차로) — 그래서 닫기 · 취소 · 다시 판정 확인 창을 여는 순간 그 회차를 `sel` 로 고정한다
- *   (v3.118 2차 R1: 기본 선택 상태에서 닫으면 화면이 다른 회차로 넘어가 결과 문구가 사라졌다). 목록에서 사라진 `sel` 도 그대로 돌려준다(상자가 '없는 회차' 를 말한다 — 말없이 다른 회차를 보이지 않는다).
+ *   (v3.118 2차 R1: 기본 선택 상태에서 닫으면 화면이 다른 회차로 넘어가 결과 문구가 사라졌다).
+ *   **목록에 없는 `sel` 은 기본 선택으로 떨어뜨린다**(4차 I1 — 예전에는 그대로 돌려줘, 사라진 회차의 조회(404)가 주기마다 이어졌다). 닫은 회차는 목록에 남으므로 R1 은 그대로다.
+ *   예외는 하나 — 방금 만든 회차(`fresh`): 목록은 주기 조회라 아직 없을 수 있다. 그 id 와 같을 때만 목록에 없어도 돌려준다.
  */
-export function pickOp(sel, ops) {
+export function pickOp(sel, ops, fresh = '') {
   const list = Array.isArray(ops) ? ops : [];
-  return sel || list.find((o) => o && o.status !== 'done' && o.status !== 'cancelled')?.id || list[0]?.id || '';
+  if (sel && (sel === fresh || list.some((o) => o && o.id === sel))) return sel;
+  return list.find((o) => o && o.status !== 'done' && o.status !== 'cancelled')?.id || list[0]?.id || '';
 }
 
 /* ── 허용 시간 창 · 법인별 시간대(v3.118 — 설정 탭의 표시용. 저장 판정은 서버 `pwrotate/settings.js` 가 한다) ── */

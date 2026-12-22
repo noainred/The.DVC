@@ -263,7 +263,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (!id) return res.status(400).json({ ok: false, go: false, reason: 'id 가 필요합니다(글자).' });
     const { startEdgeJob } = await import('../../pwrotate/edgeOps.js');
     const r = startEdgeJob(id, req.centralAuth.agent);
-    if (!r.ok) return res.status(r.status || 409).json({ ok: false, go: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 409).json({ ok: false, go: false, reason: r.reason, ...codeOf503(r) });
     res.json({ ok: true, go: true, ttlMs: r.ttlMs });
   });
   // Body: { id, result }

@@ -73,8 +73,6 @@ export const REASONS = Object.freeze({
   'account-locked': '잠긴 계정 — 바꾸지 않음(바꾸면 잠금이 풀린다)',
   'nologin-hash': '로그인할 수 없는 계정(nologin 셸) — 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인',
   'nologin-changed': '로그인할 수 없는 계정(nologin 셸) — 값은 확인하지 못함 · 변경 명령 성공과 shadow 해시가 바뀐 것으로 판정',
-  'twin-changed': '다른 통로에서 이미 변경됨 — 이 통로에서는 다시 바꾸지 않고 그 값을 확인해 원장에 적음',   // v3.118 — 같은 서버의 두 통로(짝 이름은 대상 메모에)
-  'twin-unknown': '다른 통로의 값을 확인하지 못해 바꾸지 않음 — 다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꿉니다',   // v3.118 점검 결함4 · 2차(영구 정지 없음 — 한 번 판정 불가였던 값은 다음 실행에서 확인하지 않는다)
   'edge-after-go': '법인 엣지가 시작 승인 뒤 시작하지 않았다고 알림 — 다음 변경 전에 검증하세요',   // v3.118 점검 한계11 — 승인이 나간 뒤라 '보내지 않음' 으로 단정하지 않는다
   // v3.118 3차 T3 — 검증의 경유(로그인) 값이 이 서버에서 거부된 적이 있어 인증을 보내지 않고 기다린다(고정 문구 · 주기 · 상한 숫자를 박지 않는다 · 자동으로 다시 넣지 않는다)
   'via-rejected': '로그인 계정의 값이 이 서버에서 거부되어 검증을 보내지 않고 기다림 — 그 계정의 값을 확인하세요 · 시도 창이 지난 뒤 검증을 누르면 한 번 다시 시도합니다',
@@ -177,20 +175,12 @@ export function summarize(rows = []) {
 export const waveDone = (rows = []) => rows.every((r) => TERMINAL.has(r.state));
 
 /**
- * 차단기가 **실패로도 성공으로도 세지 않는** 결과(v3.118 3차 T5 — 재현: su 가 오류를 내는 환경에서 짝 값 확인이 판정 불가로 멈춘 서버가 연속 실패로 세어져 회차가 섰다).
- * '짝 값을 확인하지 못해 바꾸지 않음' 은 이 서버에 아무것도 보내지 않은 미변경이고 변경이 실패한 것이 아니다 — 연속 실패 계수를 늘리지도 끊지도 않는다(전체 대수에는 들어간다).
- * `runner.breakerInput` · `breakerVerdictAgg` 가 같은 판정을 쓴다(SQL 은 이 상수의 두 값을 인자로 받는다).
- */
-export const BREAKER_NEUTRAL = Object.freeze({ state: 'failed', reason: 'twin-unknown' });
-export const breakerNeutral = (r) => r?.state === BREAKER_NEUTRAL.state && r.reason === BREAKER_NEUTRAL.reason;
-
-/**
  * 차단기(§안정성 11) — 연속 실패 · 같은 원인 누적 · 실패율. 닿지 못함은 실패로 세지 않는다(따로 본다).
  * @param {Array<{state:string, reason?:string}>} recent 처리 순서대로(오래된 것 → 최신)
  */
 export function breakerVerdict(recent = [], { consecutive = 3, sameReason = 5, minSample = 10, failPct = 30 } = {}) {
   const bad = (r) => r.state === 'check' || r.state === 'reverted' || r.state === 'failed' || r.state === 'mismatch';
-  const counted = recent.filter((r) => r.state !== 'unreachable' && r.state !== 'excluded' && r.state !== 'skipped' && !breakerNeutral(r));
+  const counted = recent.filter((r) => r.state !== 'unreachable' && r.state !== 'excluded' && r.state !== 'skipped');
   let run = 0;
   for (let i = counted.length - 1; i >= 0 && bad(counted[i]); i--) run += 1;
   if (run >= consecutive) return { trip: true, why: 'consecutive', n: run };

@@ -248,33 +248,28 @@ test('Y10 형식 검사는 ops.js 한 벌 — 라우트는 그것을 부르기�
 
 /* ══ Y3 — 메모 배지 재료 ══ */
 
-test('Y3 짝 메모 표지 — 계정 결과 · 사유 코드로만 읽는다(메모 문구를 보지 않는다)', () => {
-  const tw = { key: 'k', name: 'n' };
-  assert.equal(O.twinMemoOf([], null), null, '짝이 없고 표지도 없으면 null');
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: '' }], tw), { done: false, check: false });
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: 'twin-changed' }], tw), { done: true, check: false });
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'failed', reason: 'twin-changed' }], tw), { done: false, check: false }, '바뀌지 않은 계정은 이미 변경됨이 아니다');
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'changed', reason: '', twin: 'miss' }], tw), { done: false, check: true });
-  assert.deepEqual(O.twinMemoOf([{ account: 'root', state: 'pending', reason: 'twin-unknown' }], tw), { done: false, check: true });
-  assert.deepEqual(O.twinMemoOf([], tw, 'twin-unknown'), { done: false, check: true }, '대상 사유로도');
-  assert.deepEqual(O.twinMemoOf(null, tw, 'login-reject'), { done: false, check: false });
-  assert.deepEqual(O.twinMemoOf([null, 'x', { state: 'changed', reason: 'twin-changed' }], null), { done: true, check: false });
+test('Y3 짝 메모 표지 — 대상 행의 표지 칸(hint) 하나로만 읽는다(메모 문구 · 사유 코드 · 계정 결과를 보지 않는다)', () => {
+  assert.equal(O.TWIN_HINT_MARK, 'twin');
+  assert.deepEqual(O.twinMemoOf('twin'), { hint: true });
+  for (const v of [null, undefined, '', 'TWIN', 'twin ', 1, true, {}, []]) assert.equal(O.twinMemoOf(v), null, JSON.stringify(v));
 });
-
 test('Y3 진행 탭 대상 줄 — twinMemo 가 실린다 · 화면은 그 칸으로 배지를 단다', async () => {
   const rows = rowsOf(['y3:a', 'y3:b']);
   rows[0].twin = { key: 'y3:b', name: 'srv-1' }; rows[1].twin = { key: 'y3:a', name: 'srv-0' };
   const r = await mkOp('y3-작전', rows);
   const db = await D.pwDb();
-  db.run("UPDATE op_targets SET state = 'changed', accounts = ?, detail = ? WHERE op_id = ? AND key = ?", JSON.stringify([{ account: 'root', state: 'changed', reason: 'twin-changed' }]), '다른 통로(srv-1)에서 이미 변경됨(root)', r.id, 'y3:a');
-  db.run("UPDATE op_targets SET state = 'failed', reason = 'twin-unknown' WHERE op_id = ? AND key = ?", r.id, 'y3:b');
+  db.run("UPDATE op_targets SET state = 'mismatch', reason = 'login-reject', hint = 'twin', detail = ? WHERE op_id = ? AND key = ?", '같은 서버로 보이는 다른 통로(srv-1)에서 이미 변경됨 — 이 통로의 불일치는 그 때문일 수 있습니다', r.id, 'y3:a');
+  // 메모 문구만 있고 표지 칸이 없으면 배지를 달지 않는다(문구를 파싱하지 않는다)
+  db.run("UPDATE op_targets SET state = 'mismatch', reason = 'login-reject', detail = ? WHERE op_id = ? AND key = ?", '같은 서버로 보이는 다른 통로(srv-0)에서 이미 변경됨 — 이 통로의 불일치는 그 때문일 수 있습니다', r.id, 'y3:b');
   const list = await O.listOpTargets(r.id);
-  assert.deepEqual(list.find((x) => x.key === 'y3:a').twinMemo, { done: true, check: false });
-  assert.deepEqual(list.find((x) => x.key === 'y3:b').twinMemo, { done: false, check: true });
+  assert.deepEqual(list.find((x) => x.key === 'y3:a').twinMemo, { hint: true });
+  assert.equal(list.find((x) => x.key === 'y3:b').twinMemo, null);
+  assert.equal(Object.hasOwn(list[0], 'hint'), false, '표지 칸 원문은 싣지 않는다');
   const run = web('PwRun.jsx');
   const memo = run.slice(run.indexOf('function TargetMemo('), run.indexOf('function OpPanel('));
-  assert.match(memo, /row\.twinMemo/); assert.match(memo, /<Badge tone="blue">이미 변경됨<\/Badge>/); assert.match(memo, /<Badge tone="amber">확인<\/Badge>/);
-  assert.equal(/detail\.(includes|match|test|indexOf|startsWith)|\.test\(row\.detail|이미 변경됨\(/.test(memo), false, '메모 문구를 파싱하지 않는다');
+  assert.match(memo, /row\.twinMemo\?\.hint === true/); assert.match(memo, /<Badge tone="blue"><span data-pw-twin-hint="">다른 통로에서 변경됨<\/span><\/Badge>/);
+  assert.equal(/tone="amber"|이미 변경됨</.test(memo), false, '옛 배지(이미 변경됨 · 주황 확인)는 없다');
+  assert.equal(/detail\.(includes|match|test|indexOf|startsWith)|\.test\(row\.detail/.test(memo), false, '메모 문구를 파싱하지 않는다');
   assert.match(run, /<TargetMemo row=\{r\} \/>/);
 });
 
@@ -287,7 +282,7 @@ test("Y2 대상 탭 — '같은 서버' 는 별도 열(정렬 가능 · 없으�
   assert.match(t, /data-sort=\{r\.twin\?\.key \? \(r\.twin\.name \|\| r\.twin\.key\) : ''\}/, "짝이 없으면 정렬 값 '' — 항상 뒤");
   assert.match(t, /<Badge tone="blue" title=\{TWIN_HELP\}>같은 서버<\/Badge> \{r\.twin\.name \|\| r\.twin\.key\}/);
   assert.equal(/<TwinNote/.test(t), false);
-  assert.match(t, /두 줄 모두 대상으로 둡니다\. 실행할 때 먼저 닿은 통로가 바꾸고, 나중 통로는 그 값이 맞는지만 확인합니다\./);
+  assert.match(t, /두 줄 모두 대상으로 둡니다\. 두 통로를 동시에 바꾸지 않습니다 — 먼저 닿은 통로가 바꾸고, 나중 통로는 자기 기존 값 후보로만 들어가 봅니다\(다른 통로의 값은 넘겨 쓰지 않습니다\)\./);
   assert.match(web('PwRun.jsx'), /<TwinNote twin=\{r\.twin\} \/>/, '진행 탭은 이름 아래 줄을 유지');
 });
 

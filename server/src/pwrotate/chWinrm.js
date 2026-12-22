@@ -41,7 +41,6 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
         return parseWinProbe(r.stdout);
       },
       trySudo: async () => 'unknown', trySu: async () => 'unknown', trySuDropped: async () => 'unknown',
-      // `confirmStrict`(거부를 분명히 말하는 확인 — chSsh 참고)는 두지 않는다: 이 통로의 `validate` 는 거부를 '모름' 으로 돌려준다(v3.118 2차 — 짝 값 확인에 쓰면 영구 정지였다).
       async change(p) {
         const mode = p.winMode === 'reset' || typeof p.oldValue !== 'string' || !p.oldValue ? 'reset' : 'change';
         let c;
