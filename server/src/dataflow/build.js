@@ -55,7 +55,7 @@ export const CATS = Object.freeze([
   // v3.106: 엣지 작업 기록 중앙 수집(D11 · D12)도 사용자 칸이다 — 누가 무엇을 했는지.
   { id: 'users', label: '사용자·세션', test: /^central:\/(curuser(-config)?|users-config|audit-report)$/ },
   // v2.793: VM 백업 법인 위임(엣지가 담당 vCenter 의 잡 정의·작업을 당기고 상태를 올린다)도 운영 작업 칸이다.
-  { id: 'ops', label: '운영 작업', test: /^central:\/(capture-(jobs|result)|rma-(poll|result|credential)|log-quer(ies|y-result)|edge-log-(jobs|result)|result|vm-clone-(sync|report)|veeam-run-(ops|result)|bareos-(config|ops|op-result)|onefs-(ops|op-result)|pwrotate-(ops|result))$|^collector:\/edge-log$/ },
+  { id: 'ops', label: '운영 작업', test: /^central:\/(capture-(jobs|result)|rma-(poll|result|credential)|log-quer(ies|y-result)|edge-log-(jobs|result)|result|vm-clone-(sync|report)|veeam-run-(ops|result)|bareos-(config|ops|op-result)|onefs-(ops|op-result)|pwrotate-(ops|start|result))$|^collector:\/edge-log$/ },
   { id: 'reg', label: '등록·설정', test: /^central:\/(register-collector|agent-config|health-probe)$|^collector:\/(token-check|upgrade|set-password|central-token)$/ },
 ]);
 
