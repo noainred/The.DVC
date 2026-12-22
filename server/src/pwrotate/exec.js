@@ -50,7 +50,7 @@ export function _setChannelsForTest(fn) { _testChannels = fn; }
 async function localChannels(signal) {
   if (_testChannels) return _testChannels();
   const { isMockMode } = await import('../mock/demo/flags.js');
-  if (isMockMode()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels(); }
+  if (isMockMode()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels({ loadTargets: async (kind) => (await import('./targets.js')).loadTargets(kind) }); }
   const clients = new Map();   // vcenterId → Promise<{c, dlHostsOf}>
   const clientFor = async (vcenterId, targetSignal = null) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');

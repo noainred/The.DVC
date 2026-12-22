@@ -199,7 +199,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
 
 /**
  * 검증만 한다(재개 · 변경 뒤 재검증) — 새 값으로 한 번씩 로그인해 본다. 바꾸지 않는다.
- * @param {object} t { key, verify:[{account, value, direct:boolean}] }
+ * @param {object} t { key, verify:[{account, value, direct:boolean}], via?:{account, value}|null, viaRejected?:boolean }
  */
 export async function verifyTarget(ch, t, hooks = {}) {
   const t0 = Date.now();
@@ -207,6 +207,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const accounts = [];
   const gone = () => signal?.aborted === true;
   const openIsAuth = ch?.openIsAuth !== false;
+  const viaBlocked = t.viaRejected === true;   // 경유 값이 이 서버에서 이미 거부됐다(부르는 쪽 판정) — 경유가 필요한 계정에는 인증을 보내지 않는다
   let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다
   let viaProbe;     // 경유 세션의 점검 결과(셸 종류 · 승격) — nologin 계정을 만났을 때 한 번만 읽는다
   const viaSession = async () => {
@@ -232,8 +233,14 @@ export async function verifyTarget(ch, t, hooks = {}) {
     for (const v of t.verify || []) {
       if (gone()) break;                                 // 시한 — 남은 계정은 넣지 않는다(아래에서 '검증 대기')
       let login;
+      // 경유 값이 이미 거부된 서버 — 경유해야 확인되는 계정은 그대로 '검증 대기' 다(같은 거부를 되풀이하지 않고, 경유 없이 그 계정으로 직접 로그인해 보지도 않는다)
+      if (!v.direct && viaBlocked) { accounts.push({ account: v.account, login: 'error', state: verifyState('error') }); continue; }
       try {
-        if (!v.direct && t.via && ch.validateNeedsLogin === true) {
+        if (v.direct && openIsAuth && t.via && t.via.account === v.account && t.via.value === v.value) {
+          // 경유(로그인) 계정이 곧 검증 대상이고 값도 같다 — 경유 열기 한 번의 결과가 그 계정의 판정이다(v3.118 2차 S4: 따로 열어 같은 값의 인증이 두 번 나갔다).
+          //   열린 접속은 뒤 계정의 확인에 그대로 쓴다(끝에서 닫는다).
+          login = (await viaSession()).login;
+        } else if (!v.direct && t.via && ch.validateNeedsLogin === true) {
           // 로그인 계정이 아닌 계정을 그 계정으로 직접 로그인해 확인하면, 원격 로그인 권한이 없는 로컬 계정은 영원히 '검증 대기' 다(WinRM) —
           //   로그인 계정으로 먼저 열고 그 안에서 확인한다(통로의 validate 가 열린 로그인을 쓴다). 경유 계정이 안 열리면 직접 로그인으로 내려가지 않는다.
           const s = await viaSession();
@@ -262,5 +269,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   } finally { try { await via?.session?.close?.(); } catch { /* 이미 닫힘 */ } }
   const states = accounts.map((a) => a.state);
   const state = states.includes('check') ? 'check' : states.includes('verify-pending') || accounts.length < (t.verify || []).length ? 'verify-pending' : 'changed';
-  return { key: t.key, state, accounts, ms: Date.now() - t0 };
+  // 경유 열기의 인증 결과(맞음 · 거부만 — 값 없음): 부르는 쪽이 시도 기록에 남긴다(v3.118 2차 S4 — 예전에는 경유의 거부가 어디에도 남지 않아 같은 거부를 되풀이했다)
+  const viaOut = t.via && via && (via.login === 'ok' || via.login === 'reject') ? { via: { account: t.via.account, login: via.login } } : {};
+  return { key: t.key, state, accounts, ...viaOut, ms: Date.now() - t0 };
 }

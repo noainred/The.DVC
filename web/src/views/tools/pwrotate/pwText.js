@@ -22,6 +22,8 @@ export const altTone = (alt) => (alt === 'none' ? 'amber' : alt === 'vc-console'
 export const ALT_HELP = '비밀번호를 바꾸다 잠겼을 때 들어갈 다른 길입니다 — VM 은 vCenter 콘솔, 물리 서버 · ESXi 는 포탈에 등록된 iDRAC 입니다. ‘찾지 못함’ 은 포탈 등록부에 이름이 맞는 iDRAC 이 없다는 뜻이고(장비에 iDRAC 이 없다는 뜻이 아닙니다), iDRAC 은 등록 여부만 봅니다(가상 콘솔이 실제로 열리는지는 확인하지 않습니다). 표시일 뿐 변경을 막지 않습니다.';
 /** 서버 사유 표(status.labels.reason)에 아직 없는 사유 — 서버 `pwrotate/views.js VIEW_REASONS` 와 같은 표(시험이 대조). 모르는 코드는 그대로 보인다(지어내지 않는다). */
 export const REASON_EXTRA = { 'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다' };
+/** '지금 값과 같아 거절' 표의 이유 칸(시안 ⑫ 그대로 — 서버의 긴 사유 문구 대신 표에는 이 한 줄. 판정은 서버가 준 `sameValue` 표지). */
+export const PLAN_SAME_ROW = '지금 값(원장의 현재 값)과 같음';
 export const reasonLabel = (labels, code) => (code ? ((labels && labels[code]) || REASON_EXTRA[code] || code) : '');
 
 /** 원장 이력의 사건 이름(서버 `ledger.js` 가 ledger_hist.event 에 쓰는 값 전부 — 시험이 소스와 대조한다). 표에 없는 사건은 영문 코드 대신 '기타 기록'. */
@@ -35,6 +37,52 @@ export const HIST_EVENT = {
   'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
+
+/**
+ * 진행 탭이 보일 회차(순수) — **사람이 고른(또는 고정된) 회차가 먼저**이고, 없을 때만 기본 선택(닫히지 않은 첫 회차 → 없으면 목록의 첫 회차).
+ *   기본 선택은 목록이 갱신되면 움직인다(보던 회차를 닫으면 다음 열린 회차로) — 그래서 닫기 · 취소 · 다시 판정 확인 창을 여는 순간 그 회차를 `sel` 로 고정한다
+ *   (v3.118 2차 R1: 기본 선택 상태에서 닫으면 화면이 다른 회차로 넘어가 결과 문구가 사라졌다).
+ *   **목록에 없는 `sel` 은 기본 선택으로 떨어뜨린다**(4차 I1 — 예전에는 그대로 돌려줘, 사라진 회차의 조회(404)가 주기마다 이어졌다). 닫은 회차는 목록에 남으므로 R1 은 그대로다.
+ *   예외는 하나 — 방금 만든 회차(`fresh`): 목록은 주기 조회라 아직 없을 수 있다. 그 id 와 같을 때만 목록에 없어도 돌려준다.
+ */
+export function pickOp(sel, ops, fresh = '') {
+  const list = Array.isArray(ops) ? ops : [];
+  if (sel && (sel === fresh || list.some((o) => o && o.id === sel))) return sel;
+  return list.find((o) => o && o.status !== 'done' && o.status !== 'cancelled')?.id || list[0]?.id || '';
+}
+
+/* ── 허용 시간 창 · 법인별 시간대(v3.118 — 설정 탭의 표시용. 저장 판정은 서버 `pwrotate/settings.js` 가 한다) ── */
+
+/** 시간대 이름을 이 브라우저가 아는가 — 서버 `validTz` 와 같은 규칙(이름 꼴 + Intl · 시험이 같은 입력으로 대조). 저장을 막는 데 쓰지 않는다(브라우저와 서버의 시간대 자료가 다를 수 있다 — 표시만). */
+export function tzKnown(tz) {
+  if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz)) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+}
+/** 그 시간대의 지금 시각 'HH:MM'(24시간). 모르는 시간대면 빈 글자(지어내지 않는다). */
+export function tzClock(tz, at = Date.now()) {
+  if (!tzKnown(tz)) return '';
+  try { const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at)); return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(hm) ? hm : ''; } catch { return ''; }
+}
+/**
+ * 'HH:MM' 이 허용 창 안인가 — 서버 `inWindow` 와 같은 규칙(시작 ≤ 끝이면 [시작, 끝) · 아니면 자정을 넘는다 · 시험이 대조).
+ * @returns {boolean|null} 시각 · 창을 읽지 못하면 null(안이라고도 밖이라고도 하지 않는다)
+ */
+export function clockInWindow(win, hm) {
+  const ok = (t) => typeof t === 'string' && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
+  if (!ok(hm) || !ok(win?.start) || !ok(win?.end)) return null;
+  return win.start <= win.end ? (hm >= win.start && hm < win.end) : (hm >= win.start || hm < win.end);
+}
+/** 법인별 시간대 표의 줄 — 지도(법인 id → 시간대) + 법인 목록(이름). 등록부에 없는 법인의 줄도 보인다(지울 수 있게 · known:false). 이름 순. */
+export function tzRows(map, vcenters = []) {
+  const name = new Map((vcenters || []).map((v) => [String(v.id), v.name || String(v.id)]));
+  return Object.entries(map && typeof map === 'object' && !Array.isArray(map) ? map : {})
+    .map(([corp, tz]) => ({ corp, tz: typeof tz === 'string' ? tz : '', name: name.get(corp) || corp, known: name.has(corp) }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}
+/** 브라우저가 아는 시간대 이름 목록(자동완성용 — 없으면 빈 목록: 직접 입력은 그대로 된다). */
+export function tzNames() {
+  try { return typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []; } catch { return []; }
+}
 
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 

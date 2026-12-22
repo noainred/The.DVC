@@ -9,6 +9,15 @@
  *  · 시한은 중앙이 준 남은 시간(ttlMs)을 받은 시각에 더한다(엣지 시계와 무관). 지났으면 시작하지 않는다.
  *  · **묶음을 다시 실행하지 않는다**(이중 변경 금지). 회신만 한 번 더 시도한다. 회신이 끝내 실패하면 중앙은 '변경 보냄 · 결과 모름' 으로 남기고 검증이 확정한다.
  *  · 한 번에 한 묶음만(계정 잠금 · 부하). 인출 재진입 가드.
+ *  · **시작 확인(v3.118)**: 인출에 `?startAck=1` 을 붙여 '시작 확인을 안다' 고 밝힌다. 중앙이 묶음에 `needStart: true` 를 실었으면
+ *    `POST /api/central/pwrotate-start` 로 시작을 알리고 **승인 응답(`go: true`)을 받은 뒤에만 실행한다**.
+ *    시작 요청은 **한 번만** 보낸다(재시도 없음 — 승인은 묶음마다 한 번뿐이고, 첫 응답이 유실된 뒤의 재시도는 거절된다). 실패 · 시한 초과 · 거절 · 읽지 못한 응답이면
+ *    실행하지 않고 받은 비밀을 버린다. 거절(403 · 409)이 아니면 '시작하지 않았다'(`notStarted`)를 한 번 회신해 중앙이 회신 시한을 기다리지 않게 한다
+ *    (승인 응답이 유실됐다면 중앙은 '시작함' 으로 안다 — 그때 이 회신을 받은 중앙은 변경 묶음이면 대기로 되돌리지 않고 '결과 모름' 으로 남겨 검증이 확정하게 한다
+ *     (v3.118 점검 한계11 — 승인이 나간 뒤의 일은 이 엣지의 말뿐이다). 이 회신도 유실되면 중앙은 회신 시한 뒤 '결과 모름' 으로 남긴다. 서버에는 아무것도 보내지 않았다).
+ *    `needStart` 가 없는 묶음(옛 중앙)은 예전 그대로 곧바로 실행한다 — 시작 라우트가 없는 중앙에 시작 요청을 보내지 않는다.
+ *    실행 시한은 승인 응답의 `ttlMs` 를 승인받은 시각에 더한다(중앙의 회신 시한이 승인한 때부터 흐른다).
+ *    산수(pwrotate/edgeOps.js START_MS · 시험이 고정): FETCH_TIMEOUT_MS + START_TIMEOUT_MS < START_MS.
  *  · **자기 등록부의 저장 계정 갱신**(v3.94): 검증된(changed) 계정에 한해, 이 묶음에서 이미 받은 새 값으로 이 엣지 등록부의 같은 주소 항목을 갱신한다
  *    (pwrotate/credsync.js syncEdgeStored — 중앙과 같은 판정 함수 · 그 등록부의 기존 저장 함수로만). 중앙이 `args.credSync === true` 로 알린 묶음만 한다.
  *    중앙에는 수 · 사유 코드만 올린다(값 · 서버 이름 없음). 갱신이 던져도 실행 결과 회신은 그대로 간다.
@@ -25,6 +34,10 @@ import { readJsonCapped } from '../util/readCapped.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
 
 const gzipAsync = promisify(gzip);
+/** 인출 · 시작 요청의 시한 — 합이 중앙의 시작 확인 시한(edgeOps START_MS)보다 짧아야 한다(시험이 고정). */
+export const FETCH_TIMEOUT_MS = 15_000;
+export const START_TIMEOUT_MS = 10_000;
+const START_ACK_QUERY = '?startAck=1';
 const POLL_MS = clampIntervalMs(Number(process.env.AGENT_PWROTATE_POLL_MS) || 10_000, 10_000, 2_000);
 let timer = null;
 let busy = false;
@@ -88,6 +101,24 @@ export async function encodeResultBody(id, result) {
   catch { return { body: json, headers: headers(), bytes: json.length }; }
 }
 
+/**
+ * 시작 요청 — **한 번만**(재시도 없음). 승인(`go: true`)을 읽었을 때만 `{ go: true }`. 던지지 않는다.
+ * @returns {Promise<{go:true, at:number, ttlMs:number|null}|{go:false, refused:boolean, error:string}>}
+ */
+async function requestStart(id) {
+  let r;
+  try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-start`, config.agent.name), { method: 'POST', headers: headers(), body: JSON.stringify({ id }), timeoutMs: START_TIMEOUT_MS, retries: 0 }); }
+  catch (e) { return { go: false, refused: false, error: `시작 요청 실패 — ${String(e?.message || e).slice(0, 160)}` }; }
+  const at = Date.now();
+  if (!r.ok) return { go: false, refused: r.status === 403 || r.status === 409, error: r.status === 409 ? '중앙이 시작을 거절했습니다(이미 닫힌 묶음)' : `시작 요청 HTTP ${r.status}` };
+  let body;
+  try { body = await readJsonCapped(r, 4_096, '시작 응답'); }
+  catch { return { go: false, refused: false, error: '시작 응답 형식 오류' }; }
+  if (body?.go !== true) return { go: false, refused: false, error: '중앙이 시작을 승인하지 않았습니다' };
+  const ttl = Number(body.ttlMs);
+  return { go: true, at, ttlMs: Number.isFinite(ttl) && ttl > 0 ? ttl : null };
+}
+
 async function postResult(id, result) {
   const { body, headers: hdrs, bytes } = await encodeResultBody(id, result);
   for (let i = 0; i < 2; i++) {
@@ -108,7 +139,7 @@ export async function runPwRotateWorkerOnce() {
   busy = true;
   try {
     let r;
-    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-ops`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 0 }); }   // 재시도 없음(v3.93 점검 ④-3): 인출은 읽으면 지워진다 — 첫 응답이 유실된 뒤의 재시도는 빈 목록을 받고, 그 묶음은 실행되지 않은 채 '결과 모름' 이 됐다
+    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-ops` + START_ACK_QUERY, config.agent.name), { headers: headers(), timeoutMs: FETCH_TIMEOUT_MS, retries: 0 }); }   // 재시도 없음(v3.93 점검 ④-3): 인출은 읽으면 지워진다 — 첫 응답이 유실된 뒤의 재시도는 빈 목록을 받고, 그 묶음은 실행되지 않은 채 '결과 모름' 이 됐다
     catch (e) { const msg = `인출 실패 — ${String(e?.message || e).slice(0, 200)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); return null; }
     const receivedAt = Date.now();
     if (!r.ok) {
@@ -128,7 +159,22 @@ export async function runPwRotateWorkerOnce() {
     let res; let postErr;
     noteEdgeJobStart(job.id, job.kind, n);
     try {
-      res = await runPwRotateJob(job, { receivedAt });
+      let startedAt = receivedAt;
+      if (job.needStart === true) {
+        // 시작 확인: 승인 응답을 받은 뒤에만 실행한다. 못 받았으면 실행하지 않고 비밀을 버린다(다음 인출에서 새로 받는다).
+        const st = await requestStart(job.id);
+        if (!st.go) {
+          job.secretArgs = null;
+          const msg = `${job.kind} ${n}건을 실행하지 않았습니다 — ${st.error}`;
+          if (_logChange('시작', msg)) console.warn(`[pwrotate-edge] ${msg}`);
+          if (!st.refused) await postResult(job.id, { ok: false, notStarted: true, reason: '중앙의 시작 승인을 받지 못해 실행하지 않았습니다' });   // 중앙이 회신 시한을 기다리지 않게(유실돼도 안전 방향)
+          _last = { at: Date.now(), ok: false, ops: 1, kind: job.kind, notStarted: true, error: msg };
+          noteError(msg);
+          return _last;
+        }
+        if (st.ttlMs != null) { job.ttlMs = st.ttlMs; startedAt = st.at; }
+      }
+      res = await runPwRotateJob(job, { receivedAt: startedAt });
       job.secretArgs = null;
       console.log(`[pwrotate-edge] ${job.kind} ${n}건 → ${res.ok ? '완료' : `실패 — ${String(res.reason || '').slice(0, 120)}`}`);
       postErr = await postResult(job.id, res);
