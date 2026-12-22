@@ -55,3 +55,17 @@ export function sitesByCorp(sites) {
 export function dirtyEntries(dirty, data) {
   return Object.entries(dirty || {}).filter(([k, v]) => (data?.siteAssign?.[k] || '') !== v || (!v && data?.stale?.[k] != null));
 }
+
+/**
+ * 발견 D5: 등록 폼 — 장비 저장이 끝난 뒤 고른 데이터센터를 저장한다. siteId null(손대지 않음)이면 부르지 않는다.
+ * @param {(url:string, body:object)=>Promise<object>} put putJson
+ * @returns {Promise<string>} 사용자가 볼 문구('' = 부르지 않음 · 잘 됨) — 실패 · 건너뜀만 말한다
+ */
+export async function saveDeviceSiteAfter(put, kind, id, siteId) {
+  if (siteId == null || !id) return '';
+  const r = await put('/admin/datacenters/device-site-assign', { entries: [{ kind, id: String(id), siteId: String(siteId) }] })
+    .catch((e) => ({ ok: false, reason: e?.message || '저장 실패' }));
+  // 잘 됐으면(바뀜 · 같은 값) 말하지 않는다 — 문구가 나오면 사용자가 봐야 할 것(실패 · 건너뜀)이다. 장비 저장은 이미 끝났다.
+  if (r && r.ok && !(r.unknownDevice || r.unknownSite || r.noCorp || r.corpMismatch || r.malformed)) return '';
+  return `장비는 저장했습니다. 데이터센터 연결은 — ${deviceSiteSaveText(r)}`;
+}

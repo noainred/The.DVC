@@ -581,7 +581,7 @@ adminRouter.get('/datacenters/device-sites', adminOnly, deviceSiteGate, siteDeta
     const eff = effectiveDeviceSiteOf(d.key, d.corp, raw, r.siteCorp);
     if (eff) siteAssign[d.key] = eff; else stale[d.key] = raw[d.key];
   }
-  res.set('Cache-Control', 'no-store').json({ ok: true, kinds: DEVICE_SITE_KINDS, sites: r.sites, devices: ctx.devices, unreadable: ctx.unreadable, siteAssign, stale });
+  res.set('Cache-Control', 'no-store').json({ ok: true, isEdge: !!config.agent?.centralUrl, kinds: DEVICE_SITE_KINDS, sites: r.sites, devices: ctx.devices, unreadable: ctx.unreadable, siteAssign, stale });
 });
 adminRouter.put('/datacenters/device-site-assign', adminOnly, deviceSiteGate, siteDetailOnly, async (req, res) => {
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
