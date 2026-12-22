@@ -132,6 +132,8 @@ export function twinHintable(res) {
   if (res?.state === 'excluded' && res.reason === 'no-escalation') return att.some((a) => a?.result === 'reject' && a.account === 'su:root');
   return false;
 }
+/** 이 결과에서 후보가 거부된 계정 이름(승격 후보 `su:root` 는 root). */
+const rejectedAccounts = (res) => [...new Set((Array.isArray(res?.attempts) ? res.attempts : []).filter((a) => a?.result === 'reject' && typeof a.account === 'string').map((a) => (a.account === 'su:root' ? 'root' : a.account)))];
 const twinOfRow = (t) => { const tw = jparse(t.ref, {})?.twin; return tw && typeof tw === 'object' && typeof tw.key === 'string' && tw.key && tw.key !== t.key ? { key: tw.key, name: typeof tw.name === 'string' ? tw.name : '' } : null; };
 /**
  * 묶음 하나의 결과 가운데 메모를 붙일 대상(key → 메모 문구). 짝이 같은 작전에서 검증한 계정이 있는지는 **묶음 전체를 한 번에** 묻는다.
@@ -143,10 +145,11 @@ async function twinHints(op, pairs) {
   try {
     if (op.kind !== 'os') return out;
     const cand = [];
-    for (const { t, res } of pairs) { if (!twinHintable(res)) continue; const tw = twinOfRow(t); if (tw) cand.push({ key: t.key, tw }); }
+    for (const { t, res } of pairs) { if (!twinHintable(res)) continue; const tw = twinOfRow(t); if (tw) cand.push({ key: t.key, tw, accs: rejectedAccounts(res) }); }
     if (!cand.length) return out;
+    // 5차 2번(재현: 짝이 root 만 바꿨는데 다른 계정 svc 의 거부에도 메모가 붙어, 전 서버의 svc 값이 틀린 회차에서 차단기가 서지 않았다) — **거부된 그 계정**을 짝이 검증했을 때만 붙인다
     const done = await L.campaignVerifiedKeys(op.campaign, cand.map((c) => c.tw.key));
-    for (const c of cand) if (done.has(c.tw.key)) out.set(c.key, twinHintMemo(c.tw.name || c.tw.key));
+    for (const c of cand) { const v = done.get(c.tw.key); if (v && c.accs.some((a) => v.has(a))) out.set(c.key, twinHintMemo(c.tw.name || c.tw.key)); }
   } catch { /* 메모는 덤이다 */ }
   return out;
 }
@@ -385,8 +388,8 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
   //  · 순서: 이 회차가 그 계정을 보냈으면 예정 값. 아니면 원장의 현재 값 — 단 그 값이 **거부된 적이 있거나 낡음 표지**가 있으면 뒤로 미루고,
   //    **이 서버에서 그 계정으로 실제로 통한 값**(시도 기록의 가장 최근 맞은 지문 `lastOk` → 사전 점검의 조합 지문)을 먼저 쓴다. 지문의 값은 이 회차의 후보에서만 찾는다
   //    (다른 대상의 원장 값은 읽지 않는다 — 4차: 짝 값 경유를 없앴다). 원장 값이 없을 때도 같은 순서다.
-  //  · **시도 예산 안에서만**(4차 8번 — 예전에는 이 후보들이 계정당 · 서버당 상한을 보지 않았다): 그 계정의 창 안 거부 수가 계정당 상한에, 또는 서버의 창 안 거부 수가 서버당 상한에
-  //    닿았으면 경유를 넣지 않는다(아래 '막힌 것뿐' 과 같은 처리 — 인증 없이 기다린다). 이 회차가 보낸 값(예정 값)의 확인은 예전 그대로 상한과 무관하다(보낸 값은 확인해야 한다).
+  //  · 시도 상한(계정당 · 서버당)은 여기서 보지 않는다(5차 1번 — 재현: 서버 전체 거부 수로 경유를 막았더니, 사전 점검에서 다른 계정 · su 후보가 거부된 서버는 **거부된 적 없는 로그인 값**으로도
+  //    검증하지 못해 시도 창 내내 '검증 대기' 에 갇혔다. 이전 릴리스는 그 서버를 확정했다). 경유는 추측이 아니다 — 넣는 값은 원장 값 · 이 서버에서 통한 값뿐이고, 거부된 (계정, 지문)은 아래에서 막는다.
   //  · 막힌 조합은 넣지 않는다: 사람이 누른 검증은 **시도 창 안에서** 거부된 (계정, 지문), 주기 재검증(자동)은 **한 번이라도** 거부된 (계정, 지문) — 자동으로는 다시 넣지 않는다.
   //    고를 값이 막힌 것뿐이면 경유 없이 간다(`viaRejected` — 경유가 필요한 계정은 인증 없이 '검증 대기'. 대상 행에 사유 `via-rejected` 와 고정 메모를 남긴다 · `applyVerify`).
   //    시도 창이 지난 뒤 사람이 검증을 누르면 그 값을 한 번 다시 넣는다(영영 갇히지 않는다 — 거부되면 다시 기록되고 다음 창까지 막힌다).
@@ -395,11 +398,8 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
     st = await L.attemptState(t.key, { windowMs: op.cfg.settings.tryWindowMin * 60_000 });
     const order = [];   // 넣어 볼 순서대로 { value, fp }
     const add = async (value) => { if (!value) return; const fp = await L.fingerprint(value); if (!order.some((x) => x.fp === fp)) order.push({ value, fp }); };
-    let capped = false;
     if (!re && live.has(login)) await add(await valueOf(login));
     else {
-      const set = op.cfg.settings;
-      capped = (st.rejectsByAccount.get(login) || 0) >= set.perAccountTries || st.rejectsTotal >= set.perTargetTries;
       const c = await cur(login);
       const cfp = c ? await L.fingerprint(c) : '';
       const demoted = !!c && (st.rejected.has(`${login}\n${cfp}`) || await L.isStale(t.key, login));
@@ -415,7 +415,7 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
       }
     }
     const blocked = (fp) => (auto ? st.rejected : st.rejectedRecent).has(`${login}\n${fp}`);
-    const pick = capped ? null : order.find((x) => !blocked(x.fp));
+    const pick = order.find((x) => !blocked(x.fp));
     if (pick) { viaValue = pick.value; viaFp = pick.fp; } else if (order.length) viaRejected = true;
   }
   return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, ...(viaRejected ? { viaRejected: true } : {}), _fps: fps, _viaFp: viaFp, _rejected: st?.rejected || null };
@@ -451,7 +451,16 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   }
   // 넣을 조합이 없는 서버(후보 소진 · 시도 상한)는 접속하지 않고 그 자리에서 판정한다
   const direct = inputs.filter((x) => mode !== 'verify' && !x.input.tries?.length);
-  const send = inputs.filter((x) => !direct.includes(x) && (mode !== 'verify' || x.input.verify.length));
+  // 5차 3번(재현: 옛 판본 엣지는 `viaRejected` 를 몰라, 경유 없이 받은 계정을 그 계정으로 **직접 로그인**해 봤다) — 경유가 막힌 서버의 '경유해야 확인되는 계정' 은
+  //   통로에 아예 보내지 않고(중앙 · 엣지 같은 길) 여기서 '검증 대기' 로 판정한다. 직접 확인되는 계정만 `wire` 로 나간다. 엔진의 `viaBlocked` 는 이중 방어로 남는다.
+  const held = new Map();
+  if (mode === 'verify') for (const x of inputs) {
+    if (x.input.viaRejected !== true) continue;
+    const h = x.input.verify.filter((v) => !v.direct);
+    if (h.length) { held.set(x.t.key, h.map((v) => ({ account: v.account, login: 'error', state: 'verify-pending' }))); x.wire = x.input.verify.filter((v) => v.direct); }
+  }
+  const wireOf = (x) => (x.wire ? { ...x.input, verify: x.wire } : x.input);
+  const send = inputs.filter((x) => !direct.includes(x) && (mode !== 'verify' || (x.wire || x.input.verify).length));
   const results = [];
   for (const x of direct) results.push(await runTarget({}, x.input, mode));
   // 검증할 '보낸 계정' 이 없는 서버(부분 변경 서버를 다시 돌리다 남은 계정을 보내기 전에 죽은 경우 등 — 반증 v3.93): 접속하지 않고 원장으로 판정한다.
@@ -462,7 +471,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   let edgeUnknown = false; let ok = true; let afterGo = false;
   if (send.length) {
     if (exec === 'local') {
-      const r = await runBatch({ mode, targets: send.map((x) => x.input) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
+      const r = await runBatch({ mode, targets: send.map(wireOf) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
       pushAll(results, r);
     } else {
       const agent = exec.slice(5);
@@ -476,7 +485,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
         });
       };
       const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done, ...(input.viaRejected ? { viaRejected: true } : {}) }));
-      const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
+      const secret = { targets: Object.fromEntries(send.map(wireOf).map((input) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
       const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, {
         concurrency: set.concurrency, tag: op.id,
@@ -517,6 +526,11 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   const hints = mode === 'verify' ? new Map() : await twinHints(op, inputs.map((x) => ({ t: x.t, res: clean.get(x.t.key) })).filter((p) => p.res));
   for (const x of inputs) {
     let res = clean.get(x.t.key);
+    const hold = held.get(x.t.key);
+    if (hold) {
+      if (res) res = { ...res, accounts: [...(Array.isArray(res.accounts) ? res.accounts : []), ...hold], state: res.state === 'changed' ? 'verify-pending' : res.state };
+      else if (!send.includes(x)) res = { key: x.t.key, state: 'verify-pending', accounts: hold, ms: null };
+    }
     if (!res) {
       if (!send.includes(x) || !ok) continue;                         // 보내지 않았다
       if (mode !== 'change') continue;                                // 점검 · 검증은 결과가 없으면 그대로 둔다(지어내지 않는다)

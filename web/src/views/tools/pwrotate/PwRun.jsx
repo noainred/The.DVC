@@ -45,7 +45,7 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
     { k: 'survey', label: '사전 점검 결과', hint: '로그인 정보 종합에서 계속 볼 수 있습니다', value: '남김' },
   ] : [
     { k: 'changed', label: '변경 · 검증됨', hint: '원장에 현재 값으로 남습니다', value: n(pv.changed), tone: 'green' },
-    { k: 'drop', label: '거두는 예정 값', hint: '아직 바꾸지 않은 서버의 새 값 — 지우면 다시 볼 수 없습니다', value: n(pv.dropValues), tone: 'amber' },
+    { k: 'drop', label: '거두는 예정 값', hint: '아직 바꾸지 않은 서버의 새 값 — 원장 이력의 버린 예정 값으로만 남습니다', value: n(pv.dropValues), tone: 'amber' },
     { k: 'unknown', label: '결과 모름으로 남는 서버', hint: '닫은 뒤에도 사람이 확인해야 합니다', value: n(pv.unknownLeft), tone: 'red' },
     { k: 'check', label: '확인 필요로 남는 서버', hint: '변경했으나 검증 실패', value: n(pv.checkLeft), tone: 'red' },
     { k: 'cands', label: '지우는 기존 후보', hint: '이 회차에 넣은 후보 값', value: each(pv.candidates) },
@@ -213,9 +213,11 @@ export default function PwRun({ status, go, openOp, onOpened, sel: selIn, setSel
 function TargetMemo({ row }) {
   const hint = row.twinMemo?.hint === true;
   if (!row.detail && !hint) return null;
+  // 서버 메모의 재검증 시각은 UTC 글자다 — 화면의 다른 시각(`fmtTs` · 브라우저 현지 시각)과 같은 꼴로 보인다(5차 화면 3번: 한국에서 '끝난 시각' 열과 9시간 어긋나 보였다)
+  const detail = String(row.detail || '').replace(/재검증 통과 (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z/, (m, iso) => { const ts = Date.parse(`${iso}:00Z`); return Number.isFinite(ts) ? `재검증 통과 ${fmtTs(ts)}` : m; });
   return (
     <div className="muted" data-pw-detail="" style={{ fontSize: 12, marginTop: 3 }}>
-      {hint ? <><Badge tone="blue"><span data-pw-twin-hint="">다른 통로에서 변경됨</span></Badge>{' '}</> : null}{row.detail}
+      {hint ? <><Badge tone="blue"><span data-pw-twin-hint="">다른 통로에서 변경됨</span></Badge>{' '}</> : null}{detail}
     </div>
   );
 }
@@ -281,7 +283,8 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const idle = !running && !closed;
   const body = (extra = {}) => ({ otp, ...extra });
   const after = () => { setOtp(''); setTick((n) => n + 1); };
-  const post = (name, path, extra, okText) => act.run(name, () => postJson(`/admin/pwrotate/ops/${id}/${path}`, body(extra)), okText).then((r) => { after(); return r; });
+  const post = (name, path, extra, okText) => { setPlanFail(null); return runPost(name, path, extra, okText); };   // 다른 동작을 시작하면 지난 '같은 값 거절' 상자를 거둔다(5차 화면 4번 — 도는 동안 숨었다 다시 나타났다)
+  const runPost = (name, path, extra, okText) => act.run(name, () => postJson(`/admin/pwrotate/ops/${id}/${path}`, body(extra)), okText).then((r) => { after(); return r; });
   const pending = op.approval && !op.approval.approvedAt;
   const singleKeys = op.cfg.method !== 'single' ? [] : op.cfg.singleScope === 'all' ? [['*', '전부']]
     : op.cfg.singleScope === 'corp' ? op.corps.map((c) => [c.corp, c.corpName])
@@ -306,7 +309,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
@@ -371,7 +374,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
             <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
             {stopBtn}
           </div>
-          <ActMsg msg={act.msg} />
+          {confirm ? null : <ActMsg msg={act.msg} />}
 
           {idle && !pending && planFail?.sameValue ? <PlanSameBox fail={planFail} /> : null}
           {idle && !pending ? (

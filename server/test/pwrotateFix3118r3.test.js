@@ -2,9 +2,8 @@ import './_isolateConfig.js';
 /**
  * pwrotateFix3118r3.test.js — v3.118 3차 점검 수정(서버 실행 쪽) 회귀.
  *
- * 사용자 승인 원칙: **짝 값은 사전 점검에서 맞은 후보 '뒤에', 시도 예산이 남을 때만 붙인다. 맞는(사전 점검이 확인한) 후보는 절대 덜지 않는다.
- * 불변식 — 짝이 있을 때의 결과와 거부 수는 짝이 없을 때보다 나쁘지 않다.**
- *  ① 불변식 표(예산 · 창 안 기존 거부 · sudo/su · 실행 위치) ② T1~T7 · F4 회귀 ③ 올바른 짝은 예산이 남으면 여전히 '이미 변경됨'.
+ * 남은 것: T7(재검증의 인증 거부도 시도 기록에) · T3(검증의 경유 값 — 거부된 값은 다시 넣지 않고 사유를 남긴다).
+ * (P1 불변식 표 · T1 · T2 · T4 · T5 · T6 · F4 는 짝 값을 서버에 넣던 기능의 시험이었다 — 2026-12-22 그 기능을 없애며 지웠다. 남은 메모 동작은 pwrotateTwinMemo3118.test.js)
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음.
  */
 import { test } from 'node:test';
@@ -54,8 +53,6 @@ const { stripComments } = await import('./_stripComments.js');
 const SRC = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src');
 const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
 
-/* ══ P1 — 짝 값은 '후보 맨 앞' 과 '거부를 분명히 말하는 확인' 두 곳에서만 ════════ */
-
 /* ── 인증 시도를 전부 세는 통로(hunt4) ── */
 const auth = (sv, t, kind, a, ok) => { (sv._auth ||= []).push(`${t.key}|${kind}|${a}|${ok ? 'ok' : 'reject'}`); };
 const chan4 = () => ({
@@ -81,16 +78,6 @@ const attAll = (key) => db.all('SELECT account, result, fp FROM attempts WHERE k
 
 /* ── 이 파일의 도우미 ── */
 const recRejects = (key) => db.all("SELECT account FROM attempts WHERE key = ? AND result = 'reject' AND COALESCE(op_id, '') != 'seed' ORDER BY ts, id", key).map((r) => r.account);
-
-/* ══ ③ 올바른 짝은 예산이 남으면 여전히 '이미 변경됨' ═════════════════════════ */
-
-/* ══ ② T1 · T2 — 짝 값 자리를 만들려고 후보를 덜지 않는다 ═══════════════════════ */
-
-/* ══ T4 — 변경 전 확인도 서버당 상한 안에서만 ═══════════════════════════════ */
-
-/* ══ T5 — 짝 값 확인 판정 불가(failed · twin-unknown)는 차단기의 실패도 성공도 아니다 ══ */
-
-/* ══ T6 — 확인 결과를 먼저 기록한 뒤 시한을 본다 ═════════════════════════════ */
 
 /* ══ T7 — 재검증의 인증 거부도 시도 기록에 ════════════════════════════════ */
 
@@ -208,7 +195,3 @@ test('T3(c) — 창이 지난 뒤에도 값이 여전히 틀리면: 한 번 더 
   assert.match(stripComments(read('routes/admin/pwrotate.js')), /R\.startVerify\(idOf\(req\), \{ re: f\.re, keys: f\.keys \}\)/, '사람이 누르는 라우트는 자동 표지를 넘기지 않는다');
   await R.closeOp(op.id);
 });
-
-/* ══ F4 — 닫기의 '낡음 표지 남은 서버' 는 이 회차가 바꾼 계정의 표지만 ═════════════ */
-
-/* ══ 알고 남긴 것(상한 안의 1회) — 숨기지 않고 고정한다 ══════════════════════ */

@@ -51,7 +51,7 @@
 - 실행 위치는 `vmclone/dispatch.execTargets`(local | edge:<agent>). 엣지 큐(`edgeOps.js`)는 메모리 전용 · **비밀은 인출 응답 한 번에만** 싣고 곧바로 지운다 ·
   엣지마다 한 번에 한 묶음 · 인출 대기 시한 ≥ 비밀 보류 시한. 회신은 인증된 agent 에 묶이고(`routes/central.js`), 결과는 `sanitize.js` 로 정제한다
   (요청한 key 만 · 아는 상태만 · 모르는 필드 폐기 · 모르는 상태는 점검이면 '닿지 못함', 변경이면 '결과 모름').
-- 엣지 회신의 `ok:false` 는 성공 회신이 아니다(D3): `notStarted` 는 '가져가지 않음' 과 같이 대기로 되돌리고, 그 밖은 '결과 모름'(sent · edge-unknown) + **고정 문구**
+- 엣지 회신의 `ok:false` 는 성공 회신이 아니다(D3): 승인 전 `notStarted` 만 대기로 되돌리고, 승인 뒤(`afterGo`) · 그 밖은 '결과 모름' + **고정 문구**
   (엣지가 보낸 사유 문구는 회차 메모에 싣지 않는다).
 - 엣지 워커(`agent/pwrotateWorker.js`)는 받은 비밀을 메모리에만 두고 파일 · 로그에 쓰지 않는다. 시한이 지난 묶음은 시작하지 않는다. 오류 원문을 회신에 싣지 않는다.
 
@@ -63,8 +63,8 @@
 - 서버 등록부의 Windows 서버(`os:'windows'`)는 `bm-windows` · 법인은 그 서버의 `vcenterId`(A7). SSH 는 `singlePasswordAttempt: true`(A8 — k-i 로 같은 값을 한 번 더 보내면 시도 예산이 틀어진다).
 - 파일 유무는 `fileMissing` · 곧바로 읽어 ENOENT 만 없음(A3). 라우트 오류 래퍼는 `pwSafe`(미들웨어가 아니다 — `scripts/api-doc.mjs` GUARD_NOTE · A4).
 - 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 2만 대 기준: 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
-- 정직한 한계: 물리 Windows(WinRM 통로 — v3.93)의 표준 입력 · 스크립트는 **실제 Windows 로 확인하지 못했다**(가짜 WinRM 서버뿐) · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 실기 없이 가짜 통로 테스트만 했다(v3.92 시점) ·
-  SSH 대상은 호스트 키를 한 번 승인해야 한다(`peerTrust`) · 키 파일이 같은 호스트에 있어 at-rest 보호이며 호스트 완전 장악은 못 막는다(포탈 밖 사본을 둘 것).
+- 정직한 한계: WinRM · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 **실기로 확인하지 못했다**(가짜 통로 시험뿐) ·
+  SSH 대상은 호스트 키를 한 번 승인해야 한다(`peerTrust`) · 키 파일이 같은 호스트에 있어 호스트 장악은 못 막는다(포탈 밖 사본).
 
 ## v3.93 · v3.94 — 요약(풀이 · 근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93' · '규칙 기록 v3.94')
 
@@ -81,9 +81,10 @@
 - **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
 - **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
 - **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(지우는 길은 새 값 검증 하나 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증되지 않는다).
-- 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
+- 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 묶음은 인출 직전에 다시 판정(`guard`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
-- 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).
+- 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`.
 - **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
 - **v3.116**(`pwrotateHunt3116a~e` · README '규칙 기록 v3.116'): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
-- **알고 남긴 것 · 병합 뒤 남긴 것 · v3.93 미확정**은 `docs/design/admin-password-rotation/README.md` '알고 남긴 것' 절로 옮겼다(크기 상한) — 다음 점검의 첫 후보다.
+- **v3.118**(`pwrotateTwinMemo3118` · README '규칙 기록 v3.118'): **짝(같은 서버의 다른 통로) 값을 읽거나 서버에 넣지 않는다** — 서버 단위 잠금 + 메모(`op_targets.hint` · 거부된 그 계정을 짝이 검증했을 때만 · 인증 0회)뿐 · 검증 경유를 시도 상한으로 막지 않는다 · 경유가 막힌 계정은 통로에 보내지 않는다.
+- **알고 남긴 것**은 설계 README '알고 남긴 것' 절 — 다음 점검의 첫 후보다.

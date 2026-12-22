@@ -7,7 +7,8 @@ import './_isolateConfig.js';
  *  ① 엔진 동등성: 짝이 있을 때 통로가 본 인증 호출 열이 짝이 없을 때와 **글자 그대로** 같다 · 묶음 비밀에 짝 값이 없다(sudo · su · 직접 root × 예산 × 실행 위치)
  *  ② 소스 스윕: 지운 식별자가 되살아나지 않는다
  *  ③ 메모가 붙는 조건 · 붙지 않는 조건 · 거둠 · 차단기 중립 · 옛 엣지 · 원장 미갱신
- *  ④ 4차 낮음(L1 · L2 · I2 · L3 · I1 · 8번) 회귀
+ *  ④ 4차 낮음(L1 · L2 · I2 · L3 · I1) 회귀
+ *  ⑤ 5차 3건: 검증의 경유는 시도 상한으로 막지 않는다 · 메모는 거부된 그 계정을 짝이 검증했을 때만 · 경유가 막힌 계정은 통로에 보내지 않는다
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음.
  */
 import { test } from 'node:test';
@@ -82,7 +83,7 @@ const memoOf = (name) => `같은 서버로 보이는 다른 통로(${name})에�
 
 const AG = 'ag-memo';
 /** 엣지 흉내 — `old` 면 시작 확인을 모르는 옛 판본(인출 = 시작). 받은 묶음 비밀을 적어 둔다. */
-function pump(old, seen = []) {
+function pump(old, seen = [], { fail = [] } = {}) {
   let busy = false;
   const iv = setInterval(async () => {
     if (busy) return; busy = true;
@@ -91,8 +92,9 @@ function pump(old, seen = []) {
         if (job.needStart && !E.startEdgeJob(job.id, AG).go) continue;
         const sec = job.secretArgs?.targets || {};
         for (const k of Object.keys(sec)) seen.push({ kind: job.kind, key: k, secret: JSON.parse(JSON.stringify(sec[k])), pub: JSON.stringify(job.args.targets.find((t) => t.key === k) || null) });
-        const results = await X.runBatch({ mode: job.kind, targets: job.args.targets.map((t) => ({ ...t, ...sec[t.key] })) }, { concurrency: job.concurrency });
-        E.completeEdgeJob(job.id, AG, { ok: true, results });
+        // 옛 판본 엔진은 공개 칸 `viaRejected` 를 모른다(5차 3번) — 옛 엣지 흉내는 그 칸을 버리고 돌린다
+        const results = await X.runBatch({ mode: job.kind, targets: job.args.targets.map((t) => ({ ...t, ...sec[t.key], ...(old ? { viaRejected: undefined } : {}) })) }, { concurrency: job.concurrency });
+        E.completeEdgeJob(job.id, AG, fail.includes(job.kind) ? { ok: false } : { ok: true, results });   // fail = 그 종류의 묶음은 서버에 닿았는데 엣지가 실행 오류로 회신(결과 모름)
       }
     } finally { busy = false; }
   }, 2);
@@ -208,10 +210,10 @@ test('② 소스 스윕 — 짝 값을 서버에 넣던 코드의 식별자가 �
   assert.equal(/currentValue|plannedValue|openStrict|fingerprint/.test(hints), false, '값 · 지문을 읽지 않는다');
   const ledger = stripComments(raw('pwrotate', 'ledger.js'));
   const cvk = ledger.slice(ledger.indexOf('export async function campaignVerifiedKeys('), ledger.indexOf('export async function sameAsCurrent('));
-  assert.match(cvk, /SELECT DISTINCT key FROM ledger WHERE campaign = \? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND \$\{NOT_STALE\(\)\} AND key IN \(/);
+  assert.match(cvk, /SELECT key, account FROM ledger WHERE campaign = \? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND \$\{NOT_STALE\(\)\} AND key IN \(/);
   assert.equal(/SELECT[^`]*\bcur\b(?! IS NOT NULL)[^`]*FROM/.test(cvk), false, '값 칸을 읽어 오지 않는다');
   // 묶음 비밀 · 엔진 입력은 예전 다섯 칸 그대로
-  assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(\(\{ input \}\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
+  assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
   // 메모 문구 · 표지 — 고정 문구(값 없음 · 백틱 · 강조 없음) · 표지는 한 벌(ops)
   assert.equal(R.twinHintMemo('srv-1'), memoOf('srv-1')); assert.equal(/`|\*\*|[0-9]/.test(R.twinHintMemo('')), false);
   assert.equal(R.twinHintMemo('가'.repeat(200)).length < 160, true, '이름은 자른다');
@@ -329,11 +331,11 @@ test('③ 짝의 원장 값에 거부 표지가 붙었으면(그 값이 서버 �
   reset(); await setSettings(BASE);
   const a = vmRow('s1', '10.64.0.1'); const b = bmRow('s1', '10.64.0.1'); const svA = mkServer(); const svB = mkServer(); servers.set(a.key, svA); servers.set(b.key, svB);
   const opA = await mk('memo-stale', [a], {}, false); await ready(opA); await startW(opA.id); await R.closeOp(opA.id);
-  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', [a.key, b.key, 'nope']))], [a.key]);
-  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-다른', [a.key]))], []);
-  assert.deepEqual([...(await Lg.campaignVerifiedKeys('', [a.key]))], []); assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', null))], []);
+  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', [a.key, b.key, 'nope'])).keys()], [a.key]);
+  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-다른', [a.key])).keys()], []);
+  assert.deepEqual([...(await Lg.campaignVerifiedKeys('', [a.key])).keys()], []); assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', null)).keys()], []);
   for (const acct of ['admin', 'root']) await Lg.markStale(opA.id, a.key, acct);
-  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', [a.key]))], [], '검증된 값이 전부 거부 표지');
+  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo-stale', [a.key])).keys()], [], '검증된 값이 전부 거부 표지');
   const opB = await mk('memo-stale', [{ ...b, twin: { key: a.key, name: a.name } }], {}, false); await ready(opB);
   svB.admin = 'Someone#Else-admin';
   await quiet(() => startW(opB.id));
@@ -445,7 +447,7 @@ test('③ 종단 차단기 — 메모가 붙는 뒤 통로 6대가 회차를 세
   }
 });
 
-/* ══ ④ 4차 점검 낮음 — L1 · L2 · I2 · L3 · I1 · 8번 ═══════════════════════ */
+/* ══ ④ 4차 점검 낮음 — L1 · L2 · I2 · L3 · I1 (8번은 5차 1번이 뒤집었다) ═══════════════════════ */
 
 test('L1 — 지금 값과 같아 거절할 때의 "현재 값이 없는 서버" 수는 러너가 판정과 같은 읽기에서 센다(바꿀 계정 기준) · 라우트는 그 수를 그대로 싣는다', async () => {
   reset(); await setSettings(BASE);
@@ -540,7 +542,7 @@ test('L3 — 경유 값이 거부되어 기다리는 서버: 문구는 사유 �
   await R.closeOp(op.id);
 });
 
-test('8번 — 검증의 경유 후보도 시도 예산 안에서만: 그 계정의 창 안 거부가 계정당 상한(또는 서버당 상한)에 닿았으면 넣지 않는다 · 이 회차가 보낸 값의 확인은 예전 그대로', async () => {
+test('5차 1번 — 검증의 경유는 시도 상한으로 막지 않는다: 다른 계정 · 승격 후보의 거부가 상한에 닿아도 거부된 적 없는 로그인 값으로 확정한다(이전 릴리스와 같다)', async () => {
   for (const cap of ['account', 'target', 'none']) {
     reset(); await setSettings({ ...BASE, perAccountTries: 2, perTargetTries: 4 });
     const b = bmRow(`c8${cap}`, '10.72.0.1'); const sv = mkServer(); servers.set(b.key, sv);
@@ -556,10 +558,311 @@ test('8번 — 검증의 경유 후보도 시도 예산 안에서만: 그 계정
     const v = await R.startVerify(op.id); await v.done;
     const auth = sv._auth.filter((x) => x.key === b.key).map((x) => `${x.kind}|${x.account}|${x.ok ? 'ok' : 'reject'}`);
     const t = row(op.id, b.key);
-    if (cap === 'none') { assert.deepEqual(auth, ['login|admin|ok', 'su|root|ok'], '대조: 상한 안이면 경유로 확인한다'); assert.notEqual(t.reason, 'via-rejected'); }
-    else { assert.deepEqual(auth, [], `${cap}: 상한에 닿았으면 인증을 보내지 않는다`); assert.deepEqual([t.state, t.reason], ['verify-pending', 'via-rejected']); }
+    assert.deepEqual(auth, ['login|admin|ok', 'su|root|ok'], `${cap}: 경유로 확인한다(상한에 닿은 거부는 다른 지문 · 다른 계정이다)`); assert.notEqual(t.reason, 'via-rejected'); assert.notEqual(t.state, 'verify-pending');
     await R.closeOp(op.id);
   }
+});
+
+/* ══ ⑤ 5차 점검 3건 — 경유는 시도 상한으로 막지 않는다 · 메모는 거부된 그 계정을 짝이 검증했을 때만 · 경유가 막힌 계정은 통로에 보내지 않는다 ══ */
+
+/**
+ * 5차 재현용 통로. `_noRootLogin` = sshd PermitRootLogin no(값이 맞아도 root 직접 로그인은 거부) ·
+ * `_flakyAfter` = 그 계정의 변경이 서버에 닿은 직후부터 `_flaky` 를 끌 때까지 판정이 나지 않는다(열기 = 닿지 못함 · su = error · validate = unknown).
+ */
+const chan5 = () => { const base = chan(); const wrap = { ...base,
+  async open(t, account, password, o) {
+    const sv = servers.get(t.key);
+    if (sv?._flaky) return { login: 'unreachable' };
+    if (sv?._noRootLogin && account === 'root') { note(sv, t, 'login', account, password, false); return { login: 'reject' }; }
+    const r = await base.open(t, account, password, o);
+    if (r.session) {
+      const rc = r.session.change; const rs = r.session.trySu; const rd = r.session.trySuDropped;
+      r.session.change = async (p) => { const out = await rc(p); if (sv._flakyAfter === p.account) { sv._flakyAfter = ''; sv._flaky = true; } return out; };
+      r.session.trySu = async (a, pw) => (sv._flaky ? 'error' : rs(a, pw)); r.session.trySuDropped = async (a, pw) => (sv._flaky ? 'error' : rd(a, pw));
+    }
+    return r;
+  },
+  async validate(t, a, pw, o) { const sv = servers.get(t.key); if (sv?._flaky) return 'unknown'; return base.validate(t, a, pw, o); } };
+  return { ssh: wrap, guest: wrap }; };
+const authOf = (sv, key) => (sv._auth || []).filter((x) => x.key === key).map((x) => `${x.kind}|${x.account}|${x.ok ? 'ok' : 'reject'}`);
+const acctStates = (opId, key) => Object.fromEntries(JSON.parse(row(opId, key).accounts || '[]').map((a) => [a.account, a.state]));
+const ENGINES = ['local', 'edge-new', 'edge-old'];
+const execOf = (engine) => (engine === 'local' ? {} : { exec: `edge:${AG}` });
+const windowPassed = (key) => db.run('UPDATE attempts SET ts = ts - ? WHERE key = ?', St.loadSettings().tryWindowMin * 60_000 + 60_000, key);
+
+test('5차 1번(재현) — 기본 설정 그대로: 사전 점검에서 root 직접 로그인 2회 + su root 1회가 거부되어 서버당 상한에 닿은 서버도, 거부된 적 없는 admin 값으로 들어가 검증한다(로컬 · 엣지)', async () => {
+  assert.deepEqual([DEF.perAccountTries, DEF.perTargetTries], [2, 3], '이 시험은 기본 상한(계정당 2 · 서버당 3)에서 재현된 것이다');
+  for (const engine of ENGINES) {
+    reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
+    const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen);
+    try {
+      const b = bmRow(`cap5${engine}`, '10.73.0.1', execOf(engine)); const sv = mkServer({ _sudo: false, _noRootLogin: true }); servers.set(b.key, sv);
+      const op = await mk(`5차 cap ${engine}`, [b], { accounts: { linuxLogin: ['root', 'admin'] } }, false); await ready(op);
+      assert.deepEqual(authOf(sv, b.key), ['login|root|reject', 'login|root|reject', 'login|admin|ok', 'su|root|reject', 'su|root|ok'], engine);
+      const st = await Lg.attemptState(b.key, { windowMs: St.loadSettings().tryWindowMin * 60_000 });
+      assert.ok(st.rejectsTotal >= St.loadSettings().perTargetTries, `전제: 창 안 거부 수(${st.rejectsTotal})가 서버당 상한에 닿았다`);
+      assert.equal(st.rejectsByAccount.get('admin') || 0, 0, '전제: admin 값은 거부된 적이 없다');
+      sv._flakyAfter = 'root';   // root 변경 직후 판정이 나지 않는다 → 검증 대기
+      await quiet(() => startW(op.id));
+      sv._flaky = false;
+      assert.equal(row(op.id, b.key).state, 'verify-pending', engine); assert.notEqual(sv.root, OLD_ROOT, '변경은 서버에 닿았다');
+      sv._auth = [];
+      const v = await R.startVerify(op.id); await v.done;
+      const t = row(op.id, b.key);
+      assert.deepEqual(authOf(sv, b.key), ['login|admin|ok', 'su|root|ok'], `${engine}: 경유로 들어가 root 를 확인한다`);
+      assert.notEqual(t.reason, 'via-rejected'); assert.notEqual(t.state, 'verify-pending'); assert.equal(acctStates(op.id, b.key).root, 'changed');
+      assert.equal(await curOf(b.key, 'root'), sv.root, '원장의 현재 값 = 서버 값');
+      if (engine !== 'local') { const j = seen.filter((x) => x.kind === 'verify'); assert.equal(j.length, 1); assert.equal(j[0].secret.via?.account, 'admin'); assert.equal(JSON.parse(j[0].pub).viaRejected, undefined); }
+      await R.closeOp(op.id);
+    } finally { stop(); }
+  }
+});
+
+/**
+ * 5차 2번 판 — 서버 n 대의 두 통로. 등록부 통로 회차(B)는 `bLogin` 계정으로 들어가 그 계정만 바꾼다. VM 통로 회차(A — 같은 작전)는 `aAccounts` 를 바꾸고 닫힌다.
+ * 그 뒤 `drift` 계정의 값이 전 서버에서 바뀌고(짝과 무관한 원인일 수도 있다) B 가 변경을 돈다.
+ */
+const SVC = 'Old#Svc1-svc';
+async function memoWorld(tag, { link, aAccounts, aCands, bLogin = 'svc', bCands = [SVC], drift = 'svc', n = 8, sudo = true }) {
+  reset(); await setSettings({ ...BASE, batchSize: 1, concurrency: 1 });
+  const vms = []; const bms = []; const svs = [];
+  for (let i = 0; i < n; i += 1) { const id = `m5${tag}${i}`; const ip = `10.74.${tag.charCodeAt(0)}.${i + 1}`; const a = vmRow(id, ip); const b = bmRow(id, ip); const sv = mkServer({ svc: SVC, _sudo: sudo }); servers.set(a.key, sv); servers.set(b.key, sv); vms.push(a); bms.push(b); svs.push(sv); }
+  const tw = link ? T.twinIndex([...vms, ...bms]) : new Map();
+  const twin = (rows) => rows.map((r) => ({ ...r, twin: tw.get(r.key) || null }));
+  const camp = `memo5-${tag}`;
+  const opB = await mk(camp, twin(bms), { candidates: bCands, accounts: { linuxLogin: [bLogin], root: false }, pilotCount: 20 }); await quiet(() => R.startPrecheck(opB.id));
+  const opA = await mk(camp, twin(vms), { candidates: aCands, accounts: aAccounts, pilotCount: 20 }); await ready(opA); await startW(opA.id); await R.closeOp(opA.id);
+  for (const a of vms) assert.equal(row(opA.id, a.key).state, 'changed', `${tag}: 앞 통로는 변경 · 검증됐다`);
+  const verified = [...((await Lg.campaignVerifiedKeys(camp, [vms[0].key])).get(vms[0].key) || [])].sort();
+  const p = await R.makePlan(opB.id, {}, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || ''));
+  for (const sv of svs) { if (drift && sv[drift] === (drift === 'svc' ? SVC : drift === 'root' ? OLD_ROOT : OLD)) sv[drift] = `Ext#Changed-${drift}`; sv._auth = []; }
+  await quiet(() => startW(opB.id));
+  const o = await O.opRow(opB.id); const rows = bms.map((b) => row(opB.id, b.key));
+  const out = { status: o.status, note: o.note || '', verified, states: rows.map((r) => r.state), hints: rows.map((r) => r.hint || ''), details: rows.map((r) => r.detail || ''), rejects: svs.reduce((m, sv) => m + (sv._auth || []).filter((x) => !x.ok).length, 0), pubs: await Promise.all(bms.map((b) => pub(opB.id, b.key))), names: vms.map((a) => a.name) };
+  await R.closeOp(opB.id);
+  return out;
+}
+
+test('5차 2번(재현) — 짝이 root · admin 만 바꿨는데 svc 가 거부된 8대: 메모가 붙지 않고 차단기가 짝이 없을 때와 똑같이 선다', async () => {
+  const withTwinRun = await memoWorld('a', { link: true, aAccounts: { linuxLogin: ['admin'] }, aCands: [OLD, OLD_ROOT] });
+  const without = await memoWorld('b', { link: false, aAccounts: { linuxLogin: ['admin'] }, aCands: [OLD, OLD_ROOT] });
+  assert.deepEqual(withTwinRun.verified, ['admin', 'root'], '전제: 짝이 검증한 계정은 root · admin 뿐(svc 없음)');
+  assert.deepEqual(withTwinRun.hints, Array(8).fill(''), '메모 표지 없음'); assert.equal(withTwinRun.details.some((d) => d.includes('다른 통로')), false);
+  assert.equal(withTwinRun.pubs.every((x) => x.twinMemo === null), true, '화면 칸에도 없다');
+  assert.equal(withTwinRun.status, 'paused', withTwinRun.note); assert.match(withTwinRun.note, /차단기/);
+  assert.deepEqual([withTwinRun.status, withTwinRun.note, withTwinRun.states, withTwinRun.rejects], [without.status, without.note, without.states, without.rejects], '짝이 없을 때와 회차 상태 · 대상 상태 · 서버에 간 거부 수가 같다');
+  assert.equal(withTwinRun.states.filter((s) => s === 'mismatch').length < 8, true, '차단기가 서서 8대 전부에 틀린 값을 넣지 않았다');
+});
+
+test('5차 2번(대조) — 같은 판에서 짝이 svc 도 바꿔 검증했으면 메모가 붙고(8대 전부 · 차단기 중립) · 짝이 없으면 붙지 않는다', async () => {
+  const on = await memoWorld('c', { link: true, aAccounts: { linuxLogin: ['admin'], extra: ['svc'] }, aCands: [OLD, OLD_ROOT], drift: '' });
+  assert.equal(on.verified.includes('svc'), true, `전제: 짝이 svc 를 검증했다(${on.verified})`);
+  assert.deepEqual(on.states, Array(8).fill('mismatch')); assert.deepEqual(on.hints, Array(8).fill(O.TWIN_HINT_MARK));
+  for (let i = 0; i < 8; i += 1) assert.equal(on.details[i].startsWith(memoOf(on.names[i])), true, on.details[i]);
+  assert.equal(on.status, 'idle', on.note);
+  const off = await memoWorld('d', { link: false, aAccounts: { linuxLogin: ['admin'], extra: ['svc'] }, aCands: [OLD, OLD_ROOT], drift: '' });
+  assert.deepEqual(off.hints.filter(Boolean), []); assert.equal(off.status, 'paused');
+});
+
+test('5차 2번 — 계정 대조: root 직접 로그인 거부인데 짝은 admin 만 검증 → 안 붙는다 · 짝이 root 를 검증 → 붙는다(su:root 거부는 root 로 본다 · admin 만 검증이면 안 붙는다)', async () => {
+  // ⓐ 뒤 통로는 root 로 직접 들어간다 · 짝은 admin 만 바꿨다(root: false) · root 값은 다른 원인으로 바뀌었다
+  const onlyAdmin = await memoWorld('e', { link: true, n: 2, aAccounts: { linuxLogin: ['admin'], root: false }, aCands: [OLD], bLogin: 'root', bCands: [OLD_ROOT], drift: 'root' });
+  assert.deepEqual(onlyAdmin.verified, ['admin']); assert.deepEqual(onlyAdmin.states, ['mismatch', 'mismatch']); assert.deepEqual(onlyAdmin.hints, ['', '']);
+  // ⓑ 대조: 짝이 root 를 바꿨다 → 뒤 통로의 root 거부에 붙는다
+  const withRoot = await memoWorld('f', { link: true, n: 2, aAccounts: { linuxLogin: ['admin'] }, aCands: [OLD, OLD_ROOT], bLogin: 'root', bCands: [OLD_ROOT], drift: '' });
+  assert.deepEqual(withRoot.verified, ['admin', 'root']); assert.deepEqual(withRoot.states, ['mismatch', 'mismatch']); assert.deepEqual(withRoot.hints, [O.TWIN_HINT_MARK, O.TWIN_HINT_MARK]);
+  // ⓒ 승격 후보(su:root) 거부: 짝이 root 만 검증 → 붙는다 · 같은 결과라도 짝이 검증한 것이 admin 뿐이면 안 붙는다(원장의 root 줄을 지워 같은 결과로 대조)
+  for (const twinHas of ['root', 'admin']) {
+    reset(); await setSettings(BASE);
+    const a = vmRow(`su5${twinHas}`, '10.75.0.1'); const b = bmRow(`su5${twinHas}`, '10.75.0.1'); const sv = mkServer({ _sudo: false }); servers.set(a.key, sv); servers.set(b.key, sv);
+    const camp = `memo5-su-${twinHas}`;
+    const opA = await mk(camp, [a], { accounts: { linuxLogin: ['root'] }, candidates: [OLD_ROOT] }, false); await ready(opA); await startW(opA.id); await R.closeOp(opA.id);
+    assert.deepEqual([...(await Lg.campaignVerifiedKeys(camp, [a.key])).get(a.key)], ['root']);
+    if (twinHas === 'admin') db.run("UPDATE ledger SET account = 'admin' WHERE key = ? AND account = 'root'", a.key);   // 짝이 검증한 계정이 admin 뿐인 원장
+    const opB = await mk(camp, [b], {}, false); linkRef(opB.id, b.key, { key: a.key, name: a.name });
+    await quiet(() => R.startPrecheck(opB.id));
+    const t = row(opB.id, b.key);
+    assert.deepEqual([t.pre_state, t.pre_reason], ['excluded', 'no-escalation']);
+    assert.deepEqual(attOf(b.key).filter((x) => x.endsWith(':reject')).map((x) => x.split(':reject')[0]).filter((x, i, l) => l.indexOf(x) === i), ['su:root'], '거부된 것은 승격 후보뿐');
+    assert.equal(t.hint, twinHas === 'root' ? O.TWIN_HINT_MARK : null, twinHas);
+    await R.closeOp(opB.id, { cancel: true });
+  }
+});
+
+test('5차 2번 — 거부된 계정이 여럿이면 그 가운데 하나라도 짝이 검증했을 때 붙는다 · 짝이 검증한 계정은 대상마다 따로 본다(한 묶음의 다른 짝과 섞지 않는다)', async () => {
+  // ⓐ 뒤 통로: root 직접 로그인 거부(sshd 가 막는다) + admin 후보 거부(짝이 바꿨다). 짝은 admin 만 검증했다 → 붙는다
+  reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
+  const a = vmRow('mx5', '10.75.1.1'); const b = bmRow('mx5', '10.75.1.1'); const sv = mkServer({ _noRootLogin: true }); servers.set(a.key, sv); servers.set(b.key, sv);
+  const opA = await mk('memo5-mx', [a], { accounts: { linuxLogin: ['admin'], root: false }, candidates: [OLD] }, false); await ready(opA); await startW(opA.id); await R.closeOp(opA.id);
+  assert.deepEqual([...(await Lg.campaignVerifiedKeys('memo5-mx', [a.key])).get(a.key)], ['admin']);
+  const opB = await mk('memo5-mx', [b], { accounts: { linuxLogin: ['root', 'admin'] } }, false); linkRef(opB.id, b.key, { key: a.key, name: a.name });
+  await quiet(() => R.startPrecheck(opB.id));
+  const t = row(opB.id, b.key);
+  assert.equal(t.pre_state, 'mismatch');
+  assert.deepEqual([...new Set(attOf(b.key).filter((x) => x.endsWith(':reject')).map((x) => x.split(':')[0]))].sort(), ['admin', 'root'], '전제: 두 계정이 거부됐다');
+  assert.equal(t.hint, O.TWIN_HINT_MARK);
+  await R.closeOp(opB.id, { cancel: true });
+  // ⓑ 한 묶음의 두 대상: 첫째의 짝은 admin 만 · 둘째의 짝은 root 도 검증했다. 둘 다 root 가 거부됐다 → 둘째에만 붙는다
+  reset(); await setSettings(BASE);
+  const rows = [1, 2].map((i) => ({ a: vmRow(`sp5${i}`, `10.75.2.${i}`), b: bmRow(`sp5${i}`, `10.75.2.${i}`), sv: mkServer() }));
+  for (const r of rows) { servers.set(r.a.key, r.sv); servers.set(r.b.key, r.sv); }
+  const opB2 = await mk('memo5-sp', rows.map((r) => r.b), { accounts: { linuxLogin: ['root'] }, candidates: [OLD_ROOT] }, false);
+  for (const r of rows) linkRef(opB2.id, r.b.key, { key: r.a.key, name: r.a.name });
+  await quiet(() => R.startPrecheck(opB2.id));
+  const opA1 = await mk('memo5-sp', [rows[0].a], { accounts: { linuxLogin: ['admin'], root: false }, candidates: [OLD] }, false); await ready(opA1); await startW(opA1.id); await R.closeOp(opA1.id);
+  const opA2 = await mk('memo5-sp', [rows[1].a], {}, false); await ready(opA2); await startW(opA2.id); await R.closeOp(opA2.id);
+  const p = await R.makePlan(opB2.id, {}, { by: 'alice' }); assert.equal(p.ok, true);
+  rows[0].sv.root = 'Ext#Changed-root';
+  await quiet(() => startW(opB2.id));
+  assert.deepEqual(rows.map((r) => [row(opB2.id, r.b.key).state, row(opB2.id, r.b.key).hint]), [['mismatch', null], ['mismatch', O.TWIN_HINT_MARK]]);
+  await R.closeOp(opB2.id);
+});
+
+/**
+ * 5차 3번 판 — 서버 하나(su 서버: admin 으로 들어가 root 로 승격). 변경 뒤 판정이 나지 않아 검증이 남는다.
+ *  `both:false` = root 만 보낸 채 검증 대기(검증할 계정이 경유해야 확인되는 것뿐) ·
+ *  `both:true` = root · admin 둘 다 '보냄' 인데 결과를 모른다(엣지 = 변경은 닿았는데 실행 오류로 회신 · 로컬 = 엔진은 한 계정에서 멈추므로 원장의 admin 을 '보냄' 으로 돌려 같은 상태를 만든다).
+ * 돌려주는 `verify()` 는 검증 한 번이 서버에 보낸 인증 열이다.
+ */
+async function heldWorld(tag, engine, { both }) {
+  reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
+  const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen, { fail: both ? ['change'] : [] });
+  const b = bmRow(`h5${tag}${engine}`, '10.76.0.1', execOf(engine)); const sv = mkServer({ _sudo: false }); servers.set(b.key, sv);
+  const op = await mk(`5차 held ${tag} ${engine}`, [b], {}, false); await ready(op);
+  if (!both || engine === 'local') sv._flakyAfter = 'root';
+  await quiet(() => startW(op.id));
+  sv._flaky = false;
+  if (both && engine === 'local') {
+    const p = await Lg.plannedValue(op.id, b.key, 'admin'); assert.equal(p.ok, true);
+    await Lg.markSent(op.id, b.key, 'admin'); sv.admin = p.value;
+  }
+  assert.equal(['sent', 'verify-pending'].includes(row(op.id, b.key).state), true, `${tag} ${engine}: 전제(${row(op.id, b.key).state})`);
+  const live = db.all("SELECT account FROM ledger WHERE key = ? AND plan IS NOT NULL AND phase IN ('sent','check') ORDER BY account", b.key).map((r) => r.account);
+  assert.deepEqual(live, both ? ['admin', 'root'] : ['root'], `${tag} ${engine}: 전제 — 확정 전 계정`);
+  const verify = async (o = {}) => { sv._auth = []; seen.length = 0; const v = await R.startVerify(op.id, o); await v.done; return authOf(sv, b.key); };
+  return { b, sv, op, seen, stop, verify, jobs: () => seen.filter((x) => x.kind === 'verify') };
+}
+
+test('5차 3번 — 경유해야 확인되는 계정뿐인데 경유가 막힌 서버: 묶음에서 빠진다(엣지 큐에 묶음이 없다 · 인증 0 — 옛 판본 엣지도) · 막힌 사정이 풀리면 덮기 전 사유를 되돌리고 확정한다', async () => {
+  for (const engine of ENGINES) {
+    const w = await heldWorld('all', engine, { both: false });
+    try {
+      const { b, sv, op } = w;
+      const newRoot = sv.root; assert.notEqual(newRoot, OLD_ROOT);
+      sv.admin = 'Someone#Else-0001';   // 로그인 값이 잠깐 달라졌다
+      assert.deepEqual(await w.verify(), ['login|admin|reject'], engine);
+      const reason1 = row(op.id, b.key).reason;
+      // 창 안: 경유가 막혔다 — root 는 통로에 가지 않는다
+      const peek0 = E._peekForTest().length;
+      assert.deepEqual(await w.verify(), [], `${engine}: 인증 0`);
+      assert.deepEqual(w.jobs(), [], `${engine}: 엣지가 받은 검증 묶음이 없다`); assert.equal(E._peekForTest().length, peek0, '큐에 새 묶음이 없다');
+      let t = row(op.id, b.key);
+      assert.deepEqual([t.state, t.reason, t.reason_prev], ['verify-pending', 'via-rejected', reason1]);
+      assert.equal(acctStates(op.id, b.key).root, 'verify-pending');
+      assert.equal(ledOf(b.key).some((x) => x.startsWith('root:verified')), false, '확정하지 않았다'); assert.notEqual(await curOf(b.key, 'root'), newRoot);
+      assert.deepEqual(await w.verify(), [], '거듭 눌러도 인증 0'); assert.equal(row(op.id, b.key).reason_prev, reason1);
+      // 사정이 풀렸다(값이 돌아오고 시도 창이 지났다) → 경유로 들어가 확정 · 사유 복원
+      sv.admin = OLD; windowPassed(b.key);
+      assert.deepEqual(await w.verify(), ['login|admin|ok', 'su|root|ok'], engine);
+      t = row(op.id, b.key);
+      assert.equal(t.reason_prev, null); assert.notEqual(t.reason, 'via-rejected'); assert.notEqual(t.state, 'verify-pending');
+      assert.equal(acctStates(op.id, b.key).root, 'changed'); assert.equal(await curOf(b.key, 'root'), newRoot);
+      if (engine !== 'local') { assert.equal(w.jobs().length, 1); assert.deepEqual(w.jobs()[0].secret.verify.map((v) => v.account), ['root']); }
+      await R.closeOp(op.id);
+    } finally { w.stop(); }
+  }
+});
+
+test('5차 3번 — 직접 확인되는 계정 + 경유해야 하는 계정이 섞인 서버: 직접 계정만 나간다(묶음 비밀 · 인증 열) · 직접 계정이 통과해도 서버를 변경됨으로 확정하지 않는다 · 풀리면 사유 복원(로컬 · 새 엣지 · 옛 엣지)', async () => {
+  for (const engine of ENGINES) {
+    const w = await heldWorld('mix', engine, { both: true });
+    try {
+      const { b, sv, op } = w;
+      const newAdmin = sv.admin; const newRoot = sv.root; assert.notEqual(newAdmin, OLD); assert.notEqual(newRoot, OLD_ROOT);
+      const reason0 = row(op.id, b.key).reason; const state0 = row(op.id, b.key).state;
+      // 로그인 계정의 보낸 값이 이 서버에서 창 안에 거부된 기록이 있다(기록을 직접 심는다 — 검증에서 보낸 값이 거부되면 대상이 '확인 필요' 로 가므로 흐름만으로는 이 칸에 오지 않는다. 흐름만으로 오는 칸은 아래 재검증 시험)
+      db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", Date.now(), b.key, 'admin', await Lg.fingerprint(newAdmin));
+      const first = await w.verify();
+      assert.deepEqual(first, ['login|admin|ok'], `${engine}: 직접 확인되는 admin 만 — root 에는 어떤 인증도 가지 않는다`);
+      if (engine !== 'local') {
+        const j = w.jobs(); assert.equal(j.length, 1);
+        assert.deepEqual(j[0].secret.verify.map((v) => [v.account, v.direct]), [['admin', true]], '묶음 비밀에 막힌 계정(root)이 실리지 않는다');
+        assert.equal(JSON.stringify(j[0].secret).includes(newRoot), false, '그 값도 없다'); assert.equal(j[0].secret.via, null);
+      }
+      let t = row(op.id, b.key);
+      assert.deepEqual([t.state, t.reason, t.reason_prev], [state0, 'via-rejected', reason0], `${engine}: 변경됨으로 확정하지 않는다(상태는 그대로 · 사유는 경유 막힘)`); assert.notEqual(t.state, 'changed');
+      assert.deepEqual(acctStates(op.id, b.key), { root: 'verify-pending', admin: 'changed' });
+      assert.equal(ledOf(b.key).some((x) => x.startsWith('admin:verified')), true); assert.equal(ledOf(b.key).some((x) => x.startsWith('root:verified')), false, 'root 는 확정되지 않았다');
+      const pv = await O.closePreview(op.id); assert.equal(pv.changed, 0, '닫기 미리보기에서도 변경됨이 아니다');
+      // 풀렸다(admin 이 방금 그 값으로 통했다 — 거부 기록이 풀린다): 다음 검증은 경유로 root 를 확인하고 사유를 되돌린다
+      assert.deepEqual(await w.verify(), ['login|admin|ok', 'su|root|ok'], engine);
+      t = row(op.id, b.key);
+      assert.deepEqual([t.state, t.reason, t.reason_prev], ['changed', '', null], engine);
+      assert.equal(await curOf(b.key, 'root'), newRoot);
+      await R.closeOp(op.id);
+    } finally { w.stop(); }
+  }
+});
+
+test('5차 3번 — 재검증의 섞인 서버(흐름 그대로: 다음 작전의 사전 점검이 원장의 현재 값을 넣어 거부된 뒤, 옛 회차의 주기 재검증): 직접 확인되는 admin 만 나간다 · root 는 통로에 가지 않는다 · admin 이 통과해도 재검증 통과로 적지 않는다', async () => {
+  for (const engine of ENGINES) for (const restored of [false, true]) {
+    reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
+    const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen);
+    try {
+      const tag = `${engine}${restored ? 'r' : 'x'}`;
+      const b = bmRow(`re5${tag}`, '10.77.0.1', execOf(engine)); const sv = mkServer({ _sudo: false }); servers.set(b.key, sv);
+      const op = await mk(`5차 re ${tag}`, [b], {}, false); await ready(op); await startW(op.id); await R.closeOp(op.id);
+      assert.equal(row(op.id, b.key).state, 'changed');
+      const newAdmin = sv.admin; const newRoot = sv.root; const detail0 = row(op.id, b.key).detail || '';
+      sv.admin = 'Ext#Changed-admin';
+      const op2 = await mk(`5차 re 다음 ${tag}`, [b], { candidates: [newAdmin, newRoot] }, false); await quiet(() => R.startPrecheck(op2.id));
+      assert.equal(row(op2.id, b.key).pre_state, 'mismatch');
+      assert.equal((await Lg.attemptState(b.key)).rejected.has(`admin\n${await Lg.fingerprint(newAdmin)}`), true, '전제: 원장의 현재 값이 이 서버에서 거부된 기록이 있다');
+      if (restored) sv.admin = newAdmin;
+      const reverify = async () => { sv._auth = []; seen.length = 0; const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done; return authOf(sv, b.key); };
+      const auth = await reverify();
+      assert.deepEqual(auth, [`login|admin|${restored ? 'ok' : 'reject'}`], `${tag}: root 에는 어떤 인증도 가지 않는다`);
+      if (engine !== 'local') { const j = seen.filter((x) => x.kind === 'verify'); assert.equal(j.length, 1); assert.deepEqual(j[0].secret.verify.map((v) => v.account), ['admin']); assert.equal(JSON.stringify(j[0].secret).includes(newRoot), false); }
+      const t = row(op.id, b.key);
+      if (!restored) assert.deepEqual([t.state, t.reason], ['check', 'verify-reject']);
+      else {
+        assert.equal(t.state, 'changed'); assert.equal(t.detail || '', detail0, 'root 를 확인하지 못했다 — 재검증 통과로 적지 않는다');
+        // admin 이 통했다(그 거부 기록이 풀린다) → 다음 주기에는 경유로 root 까지 확인한다
+        assert.deepEqual(await reverify(), ['login|admin|ok', 'su|root|ok'], tag);
+        assert.match(row(op.id, b.key).detail || '', /^재검증 통과/);
+      }
+      await R.closeOp(op2.id, { cancel: true });
+    } finally { stop(); }
+  }
+});
+
+test('5차 3번 — 경계: 검증 묶음의 회신이 없으면 보류 판정도 적지 않는다(지어내지 않는다) · 경유가 막혀도 보류할 계정이 없는 서버(직접 계정뿐)는 예전 그대로 재검증 통과를 적는다', async () => {
+  // ⓐ 섞인 서버 · 엣지가 검증 묶음에 실행 오류로 회신 — 대상 행은 그대로다
+  const w = await heldWorld('lost', 'edge-new', { both: true });
+  try {
+    const { b, sv, op } = w;
+    db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", Date.now(), b.key, 'admin', await Lg.fingerprint(sv.admin));
+    w.stop();
+    const before = row(op.id, b.key);
+    const stop2 = pump(false, w.seen, { fail: ['verify'] });
+    try { assert.deepEqual(await w.verify(), ['login|admin|ok'], '묶음은 나갔다(직접 계정만)'); } finally { stop2(); }
+    const after = row(op.id, b.key);
+    assert.deepEqual([after.state, after.reason, after.reason_prev, after.accounts], [before.state, before.reason, before.reason_prev, before.accounts]);
+    await R.closeOp(op.id);
+  } finally { w.stop(); }
+  // ⓑ 로그인 계정만 바꾼 서버(root 는 안 바꿈): 원장 값이 거부된 기록이 있어 경유가 막혀도, 재검증할 계정은 직접 확인되는 admin 하나다 — 통과하면 통과로 적는다
+  reset(); await setSettings(BASE);
+  const b = bmRow('re5solo', '10.77.1.1'); const sv = mkServer(); servers.set(b.key, sv);
+  const op = await mk('5차 re solo', [b], { accounts: { linuxLogin: ['admin'], root: false }, candidates: [OLD] }, false); await ready(op); await startW(op.id); await R.closeOp(op.id);
+  assert.equal(row(op.id, b.key).state, 'changed');
+  const newAdmin = sv.admin; sv.admin = 'Ext#Changed-admin';
+  const op2 = await mk('5차 re solo 다음', [b], { accounts: { linuxLogin: ['admin'], root: false }, candidates: [newAdmin] }, false); await quiet(() => R.startPrecheck(op2.id));
+  assert.equal((await Lg.attemptState(b.key)).rejected.has(`admin\n${await Lg.fingerprint(newAdmin)}`), true);
+  sv.admin = newAdmin; sv._auth = [];
+  const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done;
+  assert.deepEqual(authOf(sv, b.key), ['login|admin|ok']);
+  assert.match(row(op.id, b.key).detail || '', /^재검증 통과/);
+  await R.closeOp(op2.id, { cancel: true });
 });
 
 test('I1 — 진행 탭이 보일 회차: 목록에 없는 선택은 기본 선택으로 떨어진다(사라진 회차를 주기마다 조회하지 않는다) · 방금 만든 회차만 예외 · 닫은 회차는 그대로', () => {

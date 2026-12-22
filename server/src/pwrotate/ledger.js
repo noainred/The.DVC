@@ -260,19 +260,19 @@ export async function currentValue(key, account) {
 /** 한 문장에 묶는 대상 번호 수(SQLite 변수 상한 안 — 묶음은 보통 이보다 작다). */
 const KEYS_PER_STMT = 400;
 /**
- * 주어진 대상 번호 가운데 **이 작전에서 변경되어 검증된 계정이 하나라도 있는** 것(값 · 계정 이름 없음 — 번호만).
+ * 주어진 대상 번호 가운데 **이 작전에서 변경되어 검증된 계정**(번호 → 계정 이름 집합 — 값 없음. 5차 2번: 번호만 돌려줘 다른 계정의 거부에도 메모가 붙었다).
  * 쓰임은 하나: 뒤 통로의 불일치에 '다른 통로에서 이미 변경됨' **메모**를 붙일지의 판정(`runner.twinHints`). 그 값을 읽지도 · 서버에 넣지도 않는다.
  * '끝난 계정' 을 묻는 다른 질의와 같은 기준이다(검증됨 · 예정 값 없음 · 현재 값 있음 · 거부 표지 없음). 대상 수만큼 조회하지 않는다 — 번호를 묶어 한 문장씩.
- * @param {string} campaign @param {string[]} keys @returns {Promise<Set<string>>}
+ * @param {string} campaign @param {string[]} keys @returns {Promise<Map<string, Set<string>>>}
  */
 export async function campaignVerifiedKeys(campaign, keys) {
-  const out = new Set();
+  const out = new Map();   // key → Set(계정)
   const list = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === 'string' && k))];
   if (!campaign || !list.length) return out;
   const db = await pwDb();
   for (let i = 0; i < list.length; i += KEYS_PER_STMT) {
     const part = list.slice(i, i + KEYS_PER_STMT);
-    for (const r of db.all(`SELECT DISTINCT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()} AND key IN (${part.map(() => '?').join(',')})`, String(campaign), ...part)) out.add(r.key);
+    for (const r of db.all(`SELECT key, account FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()} AND key IN (${part.map(() => '?').join(',')})`, String(campaign), ...part)) { if (!out.has(r.key)) out.set(r.key, new Set()); out.get(r.key).add(r.account); }
   }
   return out;
 }

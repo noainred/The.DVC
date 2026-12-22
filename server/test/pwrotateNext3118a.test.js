@@ -194,7 +194,7 @@ test('소스 — 짝 판정은 targets.js 하나 · 러너의 서버 잠금은 �
   assert.match(runner, /finally \{ lock\.release\(\); \}/);
   assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later\); continue; \}/);
   // 2026-12-22 결정: 짝 값을 서버에 넣지 않는다 — 묶음 비밀은 예전 다섯 칸 그대로 · 엔진 · 원장에 짝 값 코드가 없다
-  assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(\(\{ input \}\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
+  assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
   assert.equal(/twin/i.test(engine), false, '엔진에는 짝이라는 낱말이 없다');
   assert.equal(/adoptTwin|twinValues/.test(ledger), false);
 });
