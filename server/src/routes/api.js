@@ -23,6 +23,7 @@ import { registerChecksLogs } from './api/checksLogs.js';
 import { registerToolsAnalytics } from './api/toolsAnalytics.js';
 import { registerToolsCapacity } from './api/toolsCapacity.js';
 import { registerToolsInfo } from './api/toolsInfo.js';
+import { registerGuestOsNature } from './api/guestOsNature.js';   // v3.80 실제 OS · VM 성격 수동 지정
 import { registerToolsGuestDisk } from './api/toolsGuestDisk.js';
 import { registerToolsGuestPart } from './api/toolsGuestPart.js';   // v2.749 게스트 파티션 사용률 경보
 import { registerVmSeries } from './api/vmSeries.js'; // v2.510: 실시간(20초) 스파이크 수집 — vCenter별 독립 DB
@@ -38,6 +39,7 @@ import { registerBareosViews } from './api/bareosViews.js'; // v2.828 Bareos 조
 import { registerBareosGroups } from './api/bareosGroups.js';
 import { registerBareosInstall } from './api/bareosInstall.js'; // v2.844 Bareos 완전 설치(설정 탭 — 엣지 노드에 오프라인 번들로)
 import { registerBareosManage } from './api/bareosManage.js'; // v2.845 법인별 Bareos 설정 · 중앙 계정 통합(설정 탭)
+import { gatedBareosApi } from './api/bareosGate.js'; // 보안 잔여 11-27 화면 반증 5회차 — Bareos 설정 못 읽음 관문(기본 거절)
 import { registerBareosLive } from './api/bareosLive.js'; // v2.833 Bareos 진행 현황판(관리 도구 bareos-backup 의 '진행 현황' 탭 — 화면이 열린 동안만 Director 상태 조회) // v2.830 Bareos 백업 그룹(관리 도구 bareos-backup 의 '백업 그룹' 탭 — 포탈이 스케줄 실행)
 import { registerStorageMon } from './api/storageMon.js'; // 스토리지 모니터링(Isilon 등, v2.302)
 import { registerSanSwitch } from './api/sanSwitch.js';   // SAN 스위치 모니터링(Brocade FOS, v2.410)
@@ -53,6 +55,7 @@ import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자
 import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
 import { registerCvpFlow } from './api/cvpFlow.js';       // v3.62 ⑪ CVP 트래픽 흐름(sFlow · IPFIX 상위 N · 수신 점검 · 설정 문구)
 import { registerCvpPath } from './api/cvpPath.js';       // v3.62 ⑭ CVP 경로 추적(위치 찾기 + 토폴로지 + 경로 표)
+import { registerNetPath } from './api/netPath.js';       // v3.88 통신 경로 점검(서버 → 통신 상대 → 경로 홉 드롭 · 법인 현황)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
 import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
@@ -77,9 +80,12 @@ import { registerSvcInventory } from './api/svcInventory.js'; // 서비스 인�
 import { registerBmFolders } from './api/bmFolders.js'; // 물리서버 폴더(베어메탈을 법인 › 폴더로 등록 · 찾아 일괄 등록, v2.984)
 import { registerLinkCheck } from './api/linkCheck.js'; // 통신 점검(중앙↔엣지·vCenter·엣지↔엣지, v2.552)
 import { registerXferSpeed } from './api/xferSpeed.js'; // 법인 간 전송 속도(중앙↔엣지 10MB 왕복, v2.735)
+import { registerIsilonOnefs } from './api/isilonOnefs.js'; // 아이실론 OneFS 내장 메뉴(OneFS 웹 화면과 같은 메뉴 · 조회 · 변경, v3.89.0)
 import { registerFocusMon } from './api/focusMon.js'; // 집중 모니터링(v2.976) — 리눅스 서버 최대 20대 실시간 · DB 30일
 import { registerIsilonDirUsage } from './api/isilonDirUsage.js'; // 아이실론 디렉터리 사용량(사용자 폴더 du Top N·추이, v2.736)
 import { registerStorageUsage } from './api/storageUsage.js'; // 스토리지 사용량 보고서(일간·주간·월간 표·비교·예약 메일, v2.789)
+import { registerAssetMail } from './api/assetMail.js'; // 인프라 자산 주간 메일(법인별 압축 파일 · 엑셀 13개)
+import { registerOfflineExport } from './api/offlineExport.js'; // v3.86 오프라인 포함 전체 내보내기(인벤토리 보관본 · vCenter 별 시점)
 import { registerPortalCheck } from './api/portalCheck.js'; // 포탈 점검 › 토큰 점검(v2.560)
 import { registerCommMap } from './api/commMap.js'; // 통신 지도(중앙↔엣지 통신 시각화, v2.584)
 import { registerDataFlow } from './api/dataFlow.js'; // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
@@ -173,6 +179,7 @@ registerChecksLogs(api);
 registerToolsAnalytics(api);
 registerToolsCapacity(api);
 registerToolsInfo(api);
+registerGuestOsNature(api);
 registerToolsGuestDisk(api);
 registerToolsGuestPart(api);
 registerVmSeries(api);
@@ -182,13 +189,15 @@ registerInventory(api);
 registerVmClone(api);
 registerVeeamBadges(api);
 registerBackupStatus(api); // v2.779 백업 서머리·세부내용(도구 키 backup-summary·backup-detail)
-registerBareosBackup(api);
-registerBareosPolicy(api);   // ⚠ bareosViews 앞 — /tools/bareos-summary/policy 가 /tools/bareos-summary 보다 먼저(경로가 겹치지는 않지만 순서를 고정)
-registerBareosViews(api);
-registerBareosGroups(api);
-registerBareosInstall(api);
-registerBareosManage(api);
-registerBareosLive(api);
+// 보안 잔여 11-27 화면 반증 5회차: Bareos 라우트는 모두 관문 감싸개로 등록한다 — 설정 파일을 못 읽으면 허용 목록 밖 라우트는 503(기본 거절 · api/bareosGate.js)
+const bareosApi = gatedBareosApi(api);
+registerBareosBackup(bareosApi);
+registerBareosPolicy(bareosApi);   // ⚠ bareosViews 앞 — /tools/bareos-summary/policy 가 /tools/bareos-summary 보다 먼저(경로가 겹치지는 않지만 순서를 고정)
+registerBareosViews(bareosApi);
+registerBareosGroups(bareosApi);
+registerBareosInstall(bareosApi);
+registerBareosManage(bareosApi);
+registerBareosLive(bareosApi);
 registerStorageMon(api);
 registerPsInspect(api); // v2.965
 registerPeriodicReport(api); // v3.32
@@ -207,6 +216,7 @@ registerCvpBulk(api);
 registerCvpCfg(api);
 registerCvpFlow(api);
 registerCvpPath(api);
+registerNetPath(api);
 registerPartFaults(api);
 registerDiskBad(api);
 registerEdgeLog(api);
@@ -233,7 +243,10 @@ registerLinkCheck(api);
 registerXferSpeed(api);
 registerFocusMon(api);
 registerIsilonDirUsage(api);
+registerIsilonOnefs(api);
 registerStorageUsage(api);
+registerAssetMail(api);
+registerOfflineExport(api);
 registerPortalCheck(api);
 registerCommMap(api);
 registerDataFlow(api);

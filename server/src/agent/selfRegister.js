@@ -30,6 +30,7 @@ let running = false; // 재진입 방지
 
 export async function registerOnce() {
   if (!config.agent.centralUrl || !config.collector.token) return null;
+  if (config.localCollector) return null;   // 로컬 수집 프로세스(같은 서버 · 루프백)는 중앙 '수집 서버' 목록에 올리지 않는다(R3-B)
   if (running) return null;
   running = true;
   try {
@@ -67,6 +68,7 @@ export async function registerOnce() {
 }
 
 export function startSelfRegister() {
+  if (config.localCollector) return;   // 로컬 수집 프로세스(R3-B)는 자기등록 타이머 자체를 켜지 않는다(registerOnce 도 막는다 — 두 겹)
   if (!config.agent.centralUrl || !config.collector.token) return; // 등록할 것이 없음
   const arm = (ms) => { timer = setTimeout(tick, ms); timer.unref?.(); };
   const tick = async () => {

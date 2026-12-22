@@ -101,7 +101,7 @@ const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE });   // �
  *   (6만 대 실측: 이 함수 81~156ms · 흡수 한 덩어리 196~349ms → 복제 없는 읽기로 121~200ms). 판정에 필요한 것은 캐시 · 오류 상태 갱신뿐이다.
  */
 export function registryLoadError() {
-  readRegistryShared();
+  _loadFrozen();
   loadErr.checkCorruptOnly(FILE); // 오류가 이미 있거나 파일이 있으면 아무것도 하지 않는다
   return loadErr.get();
 }
@@ -119,11 +119,20 @@ export function isIdracPollTarget(s) {
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseServers = (text) => { const parsed = JSON.parse(text); return openSecretsDeep(Array.isArray(parsed?.servers) ? parsed.servers : []); }; // 캐시는 평문 보관(v2.296) — 소비 코드 무변경
 const WHAT = 'iDRAC 등록부(idrac.json)';
+/** 캐시는 깊게 얼린다(v3.80) — 읽기 전용 공유본(loadRegistryShared)을 받은 쪽이 고치면 조용히 캐시를 더럽히지 않고 그 자리에서 던진다. */
+function deepFreeze(v) {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+  return v;
+}
 /**
- * 66회차: 캐시 · 오류 상태를 갱신하고 **공유 배열**(캐시 그 자체)을 돌려준다 — 모듈 안 전용. 밖으로 내보내는 길은 loadRegistry(복제)뿐이다.
- *   ⚠ 돌려받은 값을 고치거나 모듈 밖으로 넘기지 말 것(캐시가 바뀐다). 판정만 하는 registryLoadError · registryWriteRefusal 이 쓴다.
+ * 읽기 전용 공유본(v3.80 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작 · 전력 합계가 부를 때마다 등록부 전체를 structuredClone 했다 —
+ *   데모 등록부 한 번 약 20~35ms · 한 주기에 여러 번). **고치지 않는 호출부만** 쓴다(깊게 얼린 캐시 그대로 — 고치면 TypeError). 고칠 호출부는 loadRegistry(복사본).
+ *   못 읽음 · 파일 없음 판정은 loadRegistry 와 같다(같은 코어). 판정만 하는 registryLoadError · registryWriteRefusal 도 이 공유본으로 본다(66회차 — 복제하지 않는다).
  */
-function readRegistryShared() {
+export function loadRegistryShared() { return _loadFrozen(); }
+/** 등록 목록의 **복사본**(호출부가 자유롭게 고친 뒤 저장해도 캐시와 섞이지 않는다 — copy-on-read). structuredClone 은 얼림을 옮기지 않는다. */
+export function loadRegistry() { return structuredClone(_loadFrozen()); }
+function _loadFrozen() {
   // ⚠ 파일이 없을 때의 corruptOnlyReason 판정(설정 폴더 목록)은 여기서 하지 않는다 — loadRegistry 는 요청·폴러마다 불리고,
   //   iDRAC 등록이 없는 엣지는 파일이 없는 것이 정상이다. 판정은 registryLoadError() 가 한다(export 라우트가 부른다).
   let st = null;
@@ -136,19 +145,16 @@ function readRegistryShared() {
   // 결정(78 남긴 것 ①): 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니다 — 원본을 그대로 두고 · 캐시하지 않고(30초마다 다시 읽음) · 저장을 거절한다(saveRegistry).
   const r = loadErr.read(FILE, parseServers);
   if (r.kind === 'ok') {
-    _regCache = st ? { mtimeMs: st.mtimeMs, size: st.size, servers: r.value } : null;
+    const servers = deepFreeze(r.value);
+    _regCache = st ? { mtimeMs: st.mtimeMs, size: st.size, servers } : null;
     loadErr.clear(); // v2.743(EDGE-01): 파일을 정상으로 읽었다(보존본을 되돌린 경우 포함)
-    return r.value;
+    return servers;
   }
   _regCache = null;
   return [];
 }
-/** 등록 목록의 **복사본**(호출부가 자유롭게 고친 뒤 저장해도 캐시와 섞이지 않는다 — copy-on-read). */
-export function loadRegistry() {
-  return structuredClone(readRegistryShared());
-}
 /** 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(409) 또는 null — 로드를 먼저 한다(66회차: 복제 없이). 손상(보존본)은 예전처럼 관리자 저장을 막지 않는다. */
-export function registryWriteRefusal() { readRegistryShared(); return loadErr.writeRefusal(WHAT); }
+export function registryWriteRefusal() { _loadFrozen(); return loadErr.writeRefusal(WHAT); }
 
 function saveRegistry(list) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 보존본도 없이 덮지 않는다(던진다)
@@ -157,7 +163,7 @@ function saveRegistry(list) {
   // 방금 쓴 내용으로 캐시 즉시 동기화(다음 읽기의 재파싱 회피). 실패 시 캐시 무효화가 안전.
   try {
     const st = fs.statSync(FILE);
-    _regCache = { mtimeMs: st.mtimeMs, size: st.size, servers: structuredClone(list) };
+    _regCache = { mtimeMs: st.mtimeMs, size: st.size, servers: deepFreeze(structuredClone(list)) };
   } catch { _regCache = null; }
   // 레지스트리(서버 vcenterId·멤버십) 변경은 통합 인벤토리/전력 집계에 영향 → 플릿 캐시 무효화.
   bumpFleetRev();
@@ -165,7 +171,7 @@ function saveRegistry(list) {
 
 /** Strip the password before returning an entry to the client. */
 export function redact(s) {
-  const { password, ...rest } = s;
+  const { password, credCopy: _copy, ...rest } = s; void _copy;   // 사본 표지(credCopy)는 서버 안에서만 쓴다
   return { ...rest, hasPassword: Boolean(password) };
 }
 
@@ -189,6 +195,12 @@ export function matchKeys(entry) {
 // iDRAC 주소 꼴은 `./hostForm.js canonIdracHost` 하나(65 · 66회차 — 규칙 · 까닭은 그 파일 머리말). 등록부 밖(온보딩 분석 — 순수 모듈)도 같은 함수를 쓰게 떼어 냈다(66회차 R66W-2).
 export { canonIdracHost, canonIdracForm, idracHostStages, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON, EMPTY_PART_REASON, EMPTY_NAME_REASON, NONCANON_IP_REASON, NAME_LONG_REASON, MARK_RUN_REASON, HOST_LONG_REASON, HOST_JUDGE_MAX } from './hostForm.js';
 
+/**
+ * 2026-12-22 랙 R71M-1 — 저장된 계정명 · 비밀번호가 **온보딩 공통 iDRAC 계정을 복사한 그대로**라는 표지(`credCopy` = 그 계정 id · keyStore.js). 온보딩 적용만 이 심볼로 적고(JSON 본문으로는 못 적는다),
+ *   비밀번호 · 계정명이 다른 길로 바뀌면(비밀번호 일괄 변경 · 손 수정 · 가져오기 · 주소 이동으로 버림) 이 저장 함수가 지운다. 그래서 공통 계정과 값이 다를 때
+ *   표지가 있으면 '계정이 바뀌었다 — 다시 복사', 없으면 '이 서버만 따로 바뀌었다 — 그대로' 다(순서 · 시각에 기대지 않는다).
+ */
+export const CRED_COPY = Symbol('credCopy');
 /** Validate + normalize an incoming server payload. Returns [entry, error]. */
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
 export const HOST_MAX_LEN = 2048;
@@ -266,6 +278,8 @@ function normalize(body, existing = null) {
   // 66회차 R66W-3: 저장값 쪽도 같은 꼴로(`savedCarryKey` — 겉모양만 다른 옛 저장값은 지금 꼴 · 옛 판이 겹쳐 저장해 접속처가 바뀌는 값은 원문이라 늘 '이동').
   const droppedSecrets = existing && accessMoved({ ...existing, host: savedCarryKey(existing.host) }, { host, username }, ['host', 'username'])
     ? dropCarriedSecrets(entry, body, ['password']) : [];
+  const copyOf = body[CRED_COPY] || (e.credCopy && entry.password === e.password && entry.username === e.username ? e.credCopy : '');
+  if (copyOf) entry.credCopy = String(copyOf).slice(0, 64);
   return [entry, null, droppedSecrets];
 }
 
@@ -326,6 +340,23 @@ export function restoreServersRaw(entries = []) {
   const p = planRestore(list, entries, { addrOf: (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase() });
   if (p.add.length) saveRegistry([...list, ...p.add]);
   return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same };
+}
+
+/**
+ * 사본 표지를 고친다(값은 그대로) — `set`(id 목록)에는 그 공통 계정의 표지를, `clear`(id 목록)에서는 지운다. 바뀐 것이 있을 때만 한 번 쓴다.
+ *   공통 계정을 바꾸기 직전(`onboard/refs.js`)과 비밀번호 일괄 변경이 공통 계정을 새 값으로 바꾼 뒤(`pwrotate/credsync.js`)에 부른다.
+ */
+export function markCredCopies({ accountId = '', set = [], clear = [] } = {}) {
+  const refused = registryWriteRefusal(); if (refused) return refused;
+  const on = new Set(accountId ? set.map(String) : []); const off = new Set(clear.map(String));
+  let changed = 0;
+  const next = _loadFrozen().map((s) => {
+    const { credCopy = '', ...rest } = s; const want = on.has(String(s.id)) ? String(accountId) : (off.has(String(s.id)) ? '' : credCopy);
+    if (want === credCopy) return s;
+    changed += 1; return want ? { ...rest, credCopy: want } : rest;
+  });
+  if (changed) saveRegistry(next);
+  return { ok: true, changed };
 }
 
 export function removeServer(id) {

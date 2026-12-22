@@ -3,17 +3,17 @@
 // 범위: 법인(vCenter) 조회 범위만(bareosAccess read — 범위 밖 법인은 목록에 없다). 데모 계정은 데모 Director 일 때만 상태 조회를 깨운다.
 // 응답에 Director 주소·콘솔 이름·오류 원문 없음(오류는 코드만 — 화면이 문구로 바꾼다).
 import { requireRole } from '../../auth/auth.js';
-import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
+import { isDemoGuest, isAdminDetailUser, demoAccountView } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, writeScopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
-import { bareosAccess } from './bareosBackup.js';
-import { effectiveSettings, isDemoActive } from '../../bareos/service.js';
+import { bareosAccess, bareosJobShownTo, bareosSettingsFor, bareosRecordShown, demoMaskedFields } from './bareosBackup.js';
+import { isDemoActive } from '../../bareos/service.js';
 import { directorById, directorConn, settingsRev } from '../../bareos/settings.js';
 import { jobDigests, registryLoadError, registryRev } from '../../bareos/registry.js';
 import { listGroups, groupsRev } from '../../bareos/groups.js';
 import { touchLive, liveSnapshot, runningRunOf, liveRev, LIVE_MS, LIVE_IDLE_MS } from '../../bareos/liveStatus.js';
 import { pollerStatus } from '../../bareos/poller.js';
-import { directorInfo } from './bareosViews.js';   // 52회차 F2: 결과를 믿을 수 있나 — 판정 코어 하나(vmView.directorState)
+import { directorInfo, setUnreadBit } from './bareosViews.js';   // 52회차 F2: 결과를 믿을 수 있나 — 판정 코어 하나(vmView.directorState)
 import { cancelInfo, CANCEL_WAIT_MS } from '../../bareos/cancelState.js';
 import { cancelPlan, groupCanceling, cancellingKey } from '../../bareos/groupRunner.js';
 import { nextSlot } from '../../bareos/groupSchedule.js';
@@ -232,22 +232,27 @@ export function registerBareosLive(api) {
     // 진단 원문(FD·Director 상태 앞 4KB)은 전체 범위 관리자만 — VM 이름·파일 경로가 보일 수 있다(데모 계정은 isAdminDetailUser 가 거른다)
     const diag = !scopedVcenterIds(req.user, snap) && isAdminDetailUser(req.user);
     return memoJson(req, res, 'bareos-live', async () => {
-      const settings = effectiveSettings();
+      // 보안 잔여 11-27 G7(화면 관찰): 데모 계정은 데모 Director 의 법인만(뺀 수) · 그룹도 보이는 Director 의 것만 — 사람 Director 의 이름 · 상태 · 그룹 이름을 싣지 않는다
+      const view = bareosSettingsFor(req.user);
+      const { settings } = view;
       const now = Date.now();
       const sites = settings.sites.filter((s) => bareosAccess(req.user, s.vcenterId, { write: false }) === 0);
       const allow = new Set(sites.map((s) => s.vcenterId));
-      const digests = jobDigests().filter((j) => allow.has(j.vcenterId));
+      // 보안 잔여 11-27 L7(반증 2회차 S-1): 데모 계정은 데모 대상만 — 실행 행의 Client · Pool · Storage · Director 상태 문구가 사람이 등록한 Director 의 것이다(목록과 같은 판정 bareosJobShownTo · 캐시 열쇠 g)
+      const digests = jobDigests().filter((j) => allow.has(j.vcenterId) && bareosJobShownTo(req.user, j));
       const vms = new Map((snap?.vms || []).filter((v) => allow.has(v.vcenterId)).map((v) => [v.id, v]));
       const groupOf = new Map();
-      const groups = listGroups().filter((g) => allow.has(g.vcenterId));
+      const groups = listGroups().filter((g) => allow.has(g.vcenterId)).filter(bareosRecordShown(view));
       for (const g of groups) for (const id of g.vmIds) groupOf.set(id, g.name);
       const vcName = new Map((snap?.vcenters || []).map((v) => [v.id, v.name || v.id]));
-      const corps = sites.map((s) => corpView(s, settings, digests, { now, vms, groupOf, vcName: vcName.get(s.vcenterId), diag, groups, writable: bareosAccess(req.user, s.vcenterId) === 0 }));
+      // 보안 잔여 11-27 L7(반증 1회차 S-2): 실행 행 · 취소 · 그룹 회차 중단의 by(요청한 포탈 계정)는 데모 계정에 싣지 않는다(캐시 열쇠 g)
+      const corps = demoAccountView(req.user, sites.map((s) => corpView(s, settings, digests, { now, vms, groupOf, vcName: vcName.get(s.vcenterId), diag, groups, writable: bareosAccess(req.user, s.vcenterId) === 0 })), ['by']);
       const act = corps.filter((c) => c.running > 0);
       const knownRate = act.filter((c) => c.rateNow !== null);
       const sum = (k) => corps.reduce((a, c) => a + (c.resultsKnown === false ? 0 : (c.today[k] || 0)), 0);   // 52회차 F2: 결과를 모르는 법인은 더하지 않고 따로 센다
       return {
         ok: true, now, liveMs: LIVE_MS, idleMs: LIVE_IDLE_MS, demo: isDemoActive(), registryLoadError: !!registryLoadError(), registryReadError: !!registryLoadError()?.readError,
+        ...demoMaskedFields({ corps: view.demoView ? view.full.sites.filter((s) => bareosAccess(req.user, s.vcenterId, { write: false }) === 0).length - sites.length : 0 }),   // G7: 뺀 법인(사람 Director 매핑) 수 — 데모 판본 · 범위 안만
         relayLimits: relayLimits(),   // v2.858 실행 중 상세가 로그를 읽을 때 엣지 대행 Director 의 화면 시한(숫자를 화면에 박지 않는다)
         cancelWaitMs: CANCEL_WAIT_MS,  // v2.867 '멈추지 않음' 기준(화면 문구 — 숫자를 박지 않는다)
         totals: {
@@ -259,6 +264,6 @@ export function registerBareosLive(api) {
         },
         corps,
       };
-    }, { ttlMs: 5_000, extraKey: `${scopeKey(req.user, snap)}|w${writeKey(req.user, snap)}|d${isDemoActive() ? 1 : 0}|x${diag ? 1 : 0}|${liveGen()}` });   // x = 진단 원문 공개 여부(키에 없으면 캐시로 샌다) · w = 쓰기 범위(법인별 writable) · 세대(liveGen)
+    }, { ttlMs: 5_000, extraKey: `${scopeKey(req.user, snap)}|w${writeKey(req.user, snap)}|d${isDemoActive() ? 1 : 0}|x${diag ? 1 : 0}|g${isDemoGuest(req.user) ? 1 : 0}|u${setUnreadBit()}|${liveGen()}` });   // x = 진단 원문 공개 여부(키에 없으면 캐시로 샌다) · w = 쓰기 범위(법인별 writable) · 세대(liveGen)
   });
 }

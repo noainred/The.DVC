@@ -197,3 +197,67 @@ describe('v2.817 EM 연결 현황 — 모든 EM · 실패 EM 행 · 포탈에 �
     expect(src).toMatch(/data-em-links/);
   });
 });
+
+describe('보안 잔여 11-27 G7 후속(반증 N-2) — EM 실패 문구가 겹치지 않는다', () => {
+  it('비관리자 판본 사유(서버 EM_SECTION_FAIL_TEXT)를 붙여도 읽지 못했습니다가 한 번 · 마침표 하나', async () => {
+    const V = await import('../../../../server/src/veeam/em/view.js');
+    const count = (s, w) => s.split(w).length - 1;
+    for (const what of ['작업 목록을 읽지 못했습니다', 'VM 별 결과를 읽지 못했습니다']) {
+      const t = T.failWithReason(what, V.EM_SECTION_FAIL_TEXT);
+      expect(count(t, '읽지 못했습니다')).toBe(1);
+      expect(t.endsWith('.') && !t.endsWith('..')).toBe(true);
+    }
+    const line = T.statusLine({ ok: false, error: V.EM_SECTION_FAIL_TEXT }).text;
+    expect(line).toBe(`마지막 수집 실패 — ${V.EM_SECTION_FAIL_TEXT}`);
+    expect(count(line, '읽지 못했습니다')).toBe(0);
+  });
+  it('관리자 원문이 마침표로 끝나도 두 개가 되지 않는다 · 사유가 없으면 문장만', () => {
+    expect(T.failWithReason('작업 목록을 읽지 못했습니다', '연결이 거부되었습니다.')).toBe('작업 목록을 읽지 못했습니다 — 연결이 거부되었습니다.');
+    expect(T.failWithReason('작업 목록을 읽지 못했습니다', '  시한 초과 .. ')).toBe('작업 목록을 읽지 못했습니다 — 시한 초과.');
+    expect(T.failWithReason('작업 목록을 읽지 못했습니다', '')).toBe('작업 목록을 읽지 못했습니다.');
+    expect(T.failWithReason('작업 목록을 읽지 못했습니다', null)).toBe('작업 목록을 읽지 못했습니다.');
+    expect(T.reasonText('...')).toBe('');
+    const NOW0 = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    expect(T.statusLine({ ok: false, error: '확인해야 합니다.', lastOkTs: NOW0 }, NOW0).text).not.toMatch(/\. ·/);
+    expect(T.statusLine({ ok: false, error: '' }).text).toBe('마지막 수집 실패 — 사유 모름');
+  });
+  it('화면 후속 반증 2회차 N-a — 사유가 ? · ! · … 로 끝나면 마침표를 덧붙이지 않는다 · 사유가 마침표뿐이면 대시를 매달지 않는다', () => {
+    const W = '세션 정보를 읽지 못했습니다';
+    expect(T.failWithReason(W, '응답이 없습니까?')).toBe(`${W} — 응답이 없습니까?`);
+    expect(T.failWithReason(W, '거부됨!  ')).toBe(`${W} — 거부됨!`);
+    expect(T.failWithReason(W, '시한 초과…')).toBe(`${W} — 시한 초과…`);
+    expect(T.failWithReason(W, '전각？')).toBe(`${W} — 전각？`);
+    expect(T.failWithReason(W, '끝。')).toBe(`${W} — 끝.`);
+    for (const r of ['.', ' . ', '。', '..']) expect(T.failWithReason(W, r)).toBe(`${W}.`);
+    for (const r of ['응답 없음?', '거부!', '초과…', '연결 거부.', '시한 초과']) expect(T.failWithReason(W, r)).not.toMatch(/[?!….]\.$/);
+  });
+  it('화면 반증 3회차 N3-5 — 끝의 ASCII 말줄임(점 셋 이상)은 말줄임표 하나로(뜻을 살린다) · 점 둘 이하 · 점뿐은 예전 그대로 · 긴 원문도 선형', () => {
+    const W = '세션 정보를 읽지 못했습니다';
+    expect(T.reasonText('시한 초과...')).toBe('시한 초과…');
+    expect(T.reasonText('  시한 초과 .... ')).toBe('시한 초과…');
+    expect(T.reasonText('초과….....')).toBe('초과…');
+    expect(T.failWithReason(W, '시한 초과...')).toBe(`${W} — 시한 초과…`);
+    expect(T.reasonText('시한 초과..')).toBe('시한 초과');
+    expect(T.reasonText('끝。...')).toBe('끝');
+    // 화면 반증 4회차 N4-5: 띄어 쓴 점도 말줄임(점만 센다 — 셋 이상) · 둘이면 예전 그대로
+    expect(T.reasonText('시한 초과. . .')).toBe('시한 초과…');
+    expect(T.reasonText('시한 초과 . . . .')).toBe('시한 초과…');
+    expect(T.reasonText('시한 초과. .')).toBe('시한 초과');
+    expect(T.failWithReason(W, 'x? . . .')).toBe(`${W} — x?…`);
+    for (const r of ['...', ' .... ', '.']) expect(T.reasonText(r)).toBe('');
+    const big = `${'가 '.repeat(200_000)}${'.'.repeat(200_000)}`;
+    const t0 = performance.now();
+    expect(T.reasonText(big).endsWith('가…')).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+  it('화면 — 작업 목록 · VM 별 결과 · 세션 정보 실패 줄은 failWithReason 을 쓴다(문장 뒤에 사유를 손으로 붙이지 않는다)', () => {
+    const tool = fs.readFileSync(new URL('./BackupEmTool.jsx', import.meta.url), 'utf8');
+    expect(tool).toMatch(/failWithReason\('작업 목록을 읽지 못했습니다', /);
+    expect(tool).not.toMatch(/작업 목록을 읽지 못했습니다\{/);
+    const d = fs.readFileSync(new URL('./EmSessionDetail.jsx', import.meta.url), 'utf8');
+    expect(d).toMatch(/failWithReason\('VM 별 결과를 읽지 못했습니다', /);
+    expect(d).not.toMatch(/VM 별 결과를 읽지 못했습니다\{/);
+    expect(d).toMatch(/failWithReason\('세션 정보를 읽지 못했습니다', /);   // N-a ②: 마침표 · 대시 판정이 같은 함수
+    expect(d).not.toMatch(/세션 정보를 읽지 못했습니다 — \{/);
+  });
+});

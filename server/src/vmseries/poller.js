@@ -41,6 +41,7 @@ import { demoVmSeriesRows } from '../mock/demo/users.js'; // v2.708 데모(mock 
 import { VM_COUNTERS, HOST_COUNTERS } from './counters.js';
 import { packMoments } from './spikes.js';
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.VMSERIES_CONCURRENCY) || 4));
 // v2.589: 빈 값·'abc' 가 Number() 로 0·NaN 이 되어 디스크 가드가 꺼졌다 — 못 읽으면 기본 5GB(명시적 0 만 '끔').
@@ -173,7 +174,7 @@ async function runDemoVmSeries(snap, settings, trigger, started) {
   const vcIds = (snap.vcenters || []).map((v) => v.id).sort();
   let spikeRows = 0; let moments = 0; let vms = 0; const errors = [];
   for (const vcId of vcIds) {
-    await new Promise((res) => setImmediate(res));   // vCenter 마다 양보(첫 실행은 7일 백필)
+    await yieldTurn();   // vCenter 마다 양보(첫 실행은 7일 백필)
     try {
       const cursors = await loadCursors(vcId);
       const last = cursors.size ? Math.max(...cursors.values()) : 0;
@@ -273,7 +274,7 @@ export function startVmSeriesPoller() {
     if (running) return;                         // 재진입 가드
     if (!demoOn(loadVmSeriesSettings().enabled)) return; // opt-in — 꺼져 있으면 틱만 돈다(데모는 켜진 것처럼 — v2.708)
     try { await runVmSeriesNow('auto'); } catch (e) { console.warn(`[vmseries] 폴러 틱 오류: ${e.message}`); }
-  }, { firstDelayMs: FIRST_DELAY_MS, name: 'vmseries', subscribe: onVmSeriesSettingsChange });
+  }, { firstDelayMs: FIRST_DELAY_MS, name: 'vmseries', subscribe: onVmSeriesSettingsChange, load: 'defer' });
   if (demoOn(loadVmSeriesSettings().enabled)) console.log(`[vmseries] started — 주기 ${loadVmSeriesSettings().intervalMin}분 · 동시 ${CONCURRENCY} · 첫 실행 ${Math.round(FIRST_DELAY_MS / 1000)}초 후${vmSeriesPushEnabled() ? ' · 중앙 push 켜짐' : ''}`);
 }
 

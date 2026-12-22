@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-rebut83-'));
 process.env.CONFIG_DIR = DIR;
@@ -42,8 +43,7 @@ function fakeBin(files) {
 
 /* ═════════════ 81 F1 반증 ═════════════ */
 async function seedLegacy() {
-  const { DatabaseSync } = await import('node:sqlite');
-  const c = new DatabaseSync(F('bm-usage.db'));
+  const c = openRawDb(F('bm-usage.db'));
   c.exec(`CREATE TABLE usage_history (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key, ts));
     CREATE INDEX idx_bmusage_ts ON usage_history(ts);
@@ -52,7 +52,7 @@ async function seedLegacy() {
       disk_busy_max REAL, disk_used_max REAL, net_max REAL, net_bps_max REAL, hba_max REAL, hba_bps_max REAL, io_max REAL,
       samples INTEGER NOT NULL DEFAULT 0, last_ts INTEGER, PRIMARY KEY (agent, key, day));`);
   const ins = c.prepare('INSERT INTO usage_history (agent,key,ts,name,vcenter_id,src,cpu_pct,mem_pct) VALUES (?,?,?,?,?,?,?,?)');
-  c.exec('BEGIN');
+  c.exec('BEGIN IMMEDIATE');
   const t0 = NOW - 6 * HOUR;
   for (let i = 0; i < 72; i++) ins.run('', 'A', t0 + i * 300_000, 'bm-A', 'vc1', 'os', 10 + (i % 12), 50);
   const d = c.prepare('INSERT INTO usage_daily (agent,key,day,name,vcenter_id,cpu_sum,cpu_n,cpu_max,mem_sum,mem_n,mem_max,samples,last_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');

@@ -148,7 +148,7 @@ function AccountsSection({ manage, vcenters, keysRev }) {
       const body = { ...f, ...(f.id ? {} : { id: undefined }), password: f.password || undefined };
       const r = await postJson('/tools/bm-usage/accounts', body);
       if (r?.ok === false) { setMsg({ text: `저장하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      setMsg({ text: `저장했습니다 — ${r.account.name}${r.droppedSecrets?.length ? ` (법인 · 계정명이 바뀌어 ${r.droppedSecrets.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}${r.copiesStale ? ` · iDRAC ${r.copiesStale}대에 옛 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 새 비밀번호가 들어갑니다(설정 소유자)` : ''}`, tone: r.droppedSecrets?.length || r.copiesStale ? 'warn' : 'ok' });
+      setMsg({ text: `저장했습니다 — ${r.account.name}${r.droppedSecrets?.length ? ` (법인 · 계정명이 바뀌어 ${r.droppedSecrets.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}${r.copiesStale ? ` · iDRAC ${r.copiesStale}대에 이 계정과 다른 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 이 비밀번호가 들어갑니다(설정 소유자)` : ''}${r.copiesOwn ? ` · iDRAC ${r.copiesOwn}대는 이 계정과 따로 바꾼 비밀번호라 그대로 둡니다` : ''}`, tone: r.droppedSecrets?.length || r.copiesStale ? 'warn' : 'ok' });
       setF(blank); load();
     } catch (e) { setMsg({ text: `저장하지 못했습니다 — ${errText(e)}`, tone: 'bad' }); setF((x) => ({ ...x, otp: '' })); }
     finally { setBusy(false); }

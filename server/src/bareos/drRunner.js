@@ -27,7 +27,7 @@ import { listJobsOf, getJob, addRestore, inBatch, restoreOpen, restoreHeld, rest
 import { unreadableNote } from '../util/registryCore.js';
 import { jobDirectorId, directorById, directorConn, directorCred } from './settings.js';
 import { bulkRestorePlan, reservedRestoreNames, inventoryAtOf, BULK_RESTORE_MAX } from './restore.js';
-import { onDirector, effectiveSettings, isEdgeNode, isDemoActive, bareosAuthGuard } from './service.js';
+import { onDirector, effectiveSettings, isEdgeNode, isDemoActive, bareosAuthGuard, settingsUnreadableError } from './service.js';
 import { lateRestores } from './lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번 — 원장만 · 복구 순서 항목은 '결과 모름' 그대로)
 import { SESSION_DEAD } from './ops.js';
 import { drItemIssue, drGateBlock } from './drPlan.js';
@@ -37,6 +37,7 @@ import { RESTORES_DEADLINE_MS } from './edgeOps.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, restoreNameKey } from './jobLocks.js';
 import { registryHosts } from './vcHost.js';
 import { logAudit } from '../audit.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const DR_TICK_MS = 30_000;
 export const DR_WAVES_MAX = 10;
@@ -273,7 +274,7 @@ function recoverSending(run, now) {
 async function step(run, now) {
   if (run.state !== 'running') return;   // 반증 F2: 틱이 다른 회차를 기다리는 동안 멈춘 회차는 걷지 않는다
   // 회차마다 동기 구간을 따로 — 여러 법인이 함께 돌 때 한 덩어리로 이어 붙지 않게(버그 점검 B3-01)
-  await new Promise((r) => setImmediate(r));
+  await yieldTurn();
   if (run.state !== 'running') return;
   const wave = run.waves[run.cur];
   if (!wave) { Object.assign(run, { state: 'done', updatedAt: now }); save(); return; }
@@ -321,6 +322,8 @@ async function step(run, now) {
     run.updatedAt = now; save(); return;
   }
   if (run.waitSince) { delete run.waitSince; run.reason = ''; }
+  // 화면 반증 5회차 N5-2: 설정을 못 읽으면 아래 점검이 'Director 가 설정에 없습니다 — 매핑하세요'(✕)로 멈췄다 — 모름이다. 보내지 않고 그 사유로 멈춘다(계속은 고친 뒤).
+  { const ue = settingsUnreadableError(); if (ue) { Object.assign(run, { state: 'paused', reason: clip(ue.message, 300), updatedAt: now }); save(); return; } }
   const vcJobs = listJobsOf(run.vcenterId);   // 판정 · 이름 예약은 vCenter 로 나뉜다(B3-01)
   // 점검 ✕ 는 보내지 않고 멈춘다(시험 1대 규칙은 시작 때 — 회차는 여러 대라 count 1 로 본다)
   const block = drGateBlock({ items: [{ vcenterId: run.vcenterId }], jobs: vcJobs, settings, snapshot, pollDirs: _pollDirs() || {}, regHosts: registryHosts(), lastOkOf: () => null, directorOf: (id) => directorById(id, settings), now });

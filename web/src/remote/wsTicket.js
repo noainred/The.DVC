@@ -20,9 +20,12 @@ export function wsTicketOf(r) {
   return typeof t === 'string' && /^[0-9a-f]{32,128}$/.test(t) ? t : '';
 }
 
-/** SSH 용 티켓을 받는다. post = api.js postJson. 못 받으면 사유를 담아 던진다(화면은 wsTicketFailText 로 보인다). */
-export async function requestWsTicket(post) {
-  const r = await post('/remote/ws-ticket', {}, { timeoutMs: WS_TICKET_TIMEOUT_MS });
+/**
+ * SSH 용 티켓을 받는다. post = api.js postJson. 못 받으면 사유를 담아 던진다(화면은 wsTicketFailText 로 보인다).
+ * v3.111(작업 기록 A9): 접속할 매핑 id 를 본문에 싣는다 — 서버가 티켓 발급 작업 기록에 대상(매핑 · 대상 호스트)을 남긴다(티켓은 매핑에 묶이지 않는다).
+ */
+export async function requestWsTicket(post, mappingId = '') {
+  const r = await post('/remote/ws-ticket', mappingId ? { mappingId: String(mappingId) } : {}, { timeoutMs: WS_TICKET_TIMEOUT_MS });
   const wst = wsTicketOf(r);
   if (!wst) throw new Error(r && typeof r.reason === 'string' && r.reason ? r.reason : '서버가 티켓을 주지 않았습니다');
   return wst;

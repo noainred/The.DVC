@@ -14,6 +14,7 @@ import { makeLoadError } from '../util/registryCore.js'; // 118회차: 읽기 �
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { VCenterClient, vcAuthGuard } from './restClient.js';
 import { describeError } from '../util/errors.js';
+import { tlsApprovalOffer } from '../security/tlsTrust.js'; // v3.112: 인증서 거부면 '지문을 등록하시겠습니까?' 제안
 import { geocode } from './geocode.js';
 import { normRequestTimeoutMs } from './soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분] (0 = 기본값)
 import { config, noteVcenterConfigText, lastVcenterConfigText } from '../config.js';
@@ -24,6 +25,7 @@ import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.
 const FILE = path.join(config.configDir, 'vcenters.json');
 
 import { REGIONS } from '../util/regions.js'; // v2.575 IMP-10 — 단일 소스
+import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';
 
 /*
  * 118회차(재현 — 97회차 스윕이 '다른 점검 범위' 로 남긴 등록부 · 116회차 F1 의 형제): 예전에는 읽기와 JSON.parse 를 catch 하나로 받아 **읽기 오류**
@@ -71,8 +73,18 @@ export function registryLoadError() { loadRegistry(); loadErr.checkCorruptOnly(F
 /** 읽기 오류 중의 쓰기 거절(`{ok:false, code:'registry-unreadable', readError:true, reason}`) 또는 null — 로드를 먼저 한다(첫 호출이 쓰기여도 상태가 서게). */
 export function registryWriteRefusal() { loadRegistry(); return loadErr.writeRefusal(WHAT); }
 
+/** v3.111: v3.110 '전환 중' 표지(corpSwitch)를 뗀 사본(없으면 그대로). */
+function withoutOldSwitchMark(v) {
+  if (!v || typeof v !== 'object' || !Object.hasOwn(v, 'corpSwitch')) return v;
+  const out = { ...v };
+  delete out.corpSwitch;
+  return out;
+}
+
 function saveRegistry(list) {
   loadErr.assertWritable(WHAT); // 118회차: 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 덮지 않는다(던진다)
+  // v3.111: v3.110 '전환 중' 표지(corpSwitch)는 효력이 없다 — 남은 것은 쓸 때 뗀다(어느 쓰기 경로든 한 곳에서).
+  list = list.map(withoutOldSwitchMark);
   const text = JSON.stringify(sealSecretsDeep({ vcenters: list }), null, 2); // 암호화 모드면 password 봉인(깊은 복제 — 메모리 불변)
   atomicWriteFileSync(FILE, text, { mode: 0o600 });
   noteVcenterConfigText(FILE, text);   // 쓰기 성공 뒤에 — 바로 뒤의 읽기 오류가 저장 전 목록(지운 vCenter · 옛 비밀번호)을 되살리지 않게
@@ -90,7 +102,7 @@ export function listRegistry() {
 }
 
 /** Validate and normalize an incoming vCenter payload. Returns [entry, error]. */
-function normalize(body, existing = null) {
+function normalize(body, existing = null, { knownId = false } = {}) {
   const e = existing ? { ...existing } : {};
   const id = String(body.id ?? e.id ?? '').trim();
   const name = String(body.name ?? e.name ?? '').trim();
@@ -101,9 +113,17 @@ function normalize(body, existing = null) {
   // (it is URL-encoded on the client), so only reject empty/oversized/control chars.
   if (!id) return [null, 'id는 필수입니다.'];
   if (id.length > 128 || [...id].some((c) => c.charCodeAt(0) < 32)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
+  // 반증 17회차 S1: 짝 없는 서로게이트(SQLite 가 U+FFFD 로 바꿔 다른 id 와 같아진다) · 원장 해시 키 머리말 — 정기 보고 백업 원장이 id 를 그대로 쌓을 수 있게(util/ledgerId.js)
+  //   반증 18회차 O1: **이미 저장된 id 는 그대로 받는다**(3.86 등록부가 받은 id — 고치기 · 가져오기(덮어쓰기 · 전체 교체)가 막히거나 지우지 않게). 원장은 그런 id 를 해시 키로 쌓는다.
+  //   (19회차 O-1 정정: 짝 없는 서로게이트 id 는 고치기 · 지우기 주소(`/vcenters/:id`)가 해석되지 않아(웹 URIError · Express 400 — 3.86 도 같다) 가져오기로만 닿는다 — 고치기 효과는 예약 머리말 id 만.)
+  const kept = knownId || (existing && existing.id === id);
+  if (!kept && (!wellFormed(id) || id.startsWith(LEDGER_KEY_PREFIX))) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   if (!name) return [null, 'name(표시 이름)은 필수입니다.'];
   if (!/^https?:\/\//.test(host)) return [null, 'host는 https://... 형식이어야 합니다.'];
-  if (!username) return [null, 'username은 필수입니다.'];
+  const corp = e.managedBy === 'corp';   // v3.108 법인 관리 항목 — 계정 · 비밀번호는 법인에만 있다(결정 D3 · V2)
+  // v3.108 반증 4: 엣지 수집(site) 항목은 중앙이 로그인하지 않는다 — 계정은 중앙 직접 수집(direct)일 때만 필수(되돌린 항목의 점검중 · 지역 수정이 막혔다).
+  const willSite = (body.collectMode ?? e.collectMode) === 'site';
+  if (!username && !corp && !willSite) return [null, 'username은 필수입니다(중앙 직접 수집).'];
 
   const loc = body.location || e.location || {};
   const region = REGIONS.includes(loc.region) ? loc.region : (loc.region || 'Unknown');
@@ -138,7 +158,10 @@ function normalize(body, existing = null) {
     password: body.password ? String(body.password) : e.password || '',
     location: { city, country, region, lat, lon },
     enabled, pollIntervalSec, timeoutMs, collectMode, maintenance,
+    // v3.108: 법인 관리 표지는 본문으로 바꾸지 않는다 — 전환 · 되돌림(setCorpManaged)만 붙이고 뗀다.
+    ...(corp ? { managedBy: 'corp', corpAgent: String(e.corpAgent || ''), corpSince: Number(e.corpSince) || 0, ...(Number(e.corpSwitchedAt) > 0 ? { corpSwitchedAt: Number(e.corpSwitchedAt) } : {}) } : {}),
   };
+  // v3.111(설계 정렬): v3.110 의 '전환 중' 표지(corpSwitch)는 없앴다 — 디스크에 남은 것은 읽지 않고 다음 저장(saveRegistry)에서 뗀다.
 
   // ⚠ 보안 불변조건(v2.503, 감사 S1 #6) — **접속처가 바뀌면 저장 비밀을 승계하지 않는다.**
   // 판정은 `util/secretCarry.js` 하나로 한다(각자 구현하면 다음 스토어에서 또 빠진다 — v2.500 H1/H2/H4).
@@ -168,7 +191,25 @@ export function updateVcenter(id, body) {
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }   // 118회차
   const idx = list.findIndex((v) => v.id === id);
   if (idx === -1) return { ok: false, reason: `없는 vCenter: ${id}` };
-  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx]);
+  const prev = list[idx];
+  if (prev.managedBy === 'corp') {
+    // v3.108(반증 1): 법인 관리 항목은 normalize 를 거치지 않는다 — 지오코딩 · trim · 시한 보정이 '중앙이 바꿨다' 로 잡혀 점검중 · 지역 저장까지 막혔다.
+    //   본문에 실린 잠긴 칸이 저장값과 **다를 때만** 거절하고, 저장은 저장값에서 지역 · 점검중만 바꾼 사본이다.
+    const locked = corpLockedChanges(prev, body);
+    if (locked.length) return { ok: false, code: 'corp-locked', reason: `법인 관리 항목은 중앙에서 ${locked.join(' · ')}을(를) 바꿀 수 없습니다 — 법인 포탈(엣지)에서 고치면 다음 요약에 따라옵니다. 중앙에서 고칠 수 있는 것은 지역 · 점검중입니다.`, locked };
+    const next = { ...prev, location: { ...(prev.location || {}) } };
+    const region = body.location && typeof body.location === 'object' ? body.location.region : undefined;
+    if (region !== undefined) {
+      const r = String(region ?? '').trim().slice(0, 64);
+      if (!r || [...r].some((c) => c.charCodeAt(0) < 32)) return { ok: false, reason: '지역 값이 올바르지 않습니다.' };
+      next.location.region = r;
+    }
+    if (body.maintenance !== undefined) next.maintenance = body.maintenance === true || body.maintenance === 'true';
+    list[idx] = next;
+    saveRegistry(list);
+    return { ok: true, vcenter: redact(next), droppedSecrets: [] };
+  }
+  const [entry, err, droppedSecrets] = normalize({ ...body, id }, prev);
   if (err) return { ok: false, reason: err };
   list[idx] = entry;
   saveRegistry(list);
@@ -178,10 +219,66 @@ export function updateVcenter(id, body) {
 export function removeVcenter(id) {
   const list = loadRegistry();
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }   // 118회차
+  // v3.111(설계 정렬 V19): 법인 관리 항목은 중앙에서 지우지 않는다 — 법인이 지우면 '법인에서 삭제됨' 이 되고 그때 확인하고 지운다(central/vcCorp.js removeCorpDeleted).
+  const hit = list.find((v) => v.id === id);
+  if (hit && isCorpManaged(hit)) return { ok: false, code: 'corp-managed', reason: CORP_DELETE_REASON };
   const next = list.filter((v) => v.id !== id);
   if (next.length === list.length) return { ok: false, reason: `없는 vCenter: ${id}` };
   saveRegistry(next);
   return { ok: true };
+}
+
+/*
+ * v3.108(vCenter 법인 전환 2단계 — 시안 docs/design/corp-federation-vcenter '전환 절차 가' · 결정 V2 · V3 · V4):
+ *   '법인 관리'(managedBy:'corp') 항목 — 접속 정보(주소 · 계정 · 비밀번호)와 이름 · 위치 · 켜짐 · 수집 주기는 법인(엣지)이 주인이고 중앙에는 비밀이 없다.
+ *   중앙이 고치는 것은 귀속(지역 — 범위 판정 입력)과 점검중(V4 — 중앙 표시분)뿐이다. 수집 방식은 'site' 로 고정.
+ */
+/** 본문에 실린 칸이 저장값과 다른가(느슨한 비교 — 빈 값 · 0 · null 은 같고, 글자는 앞뒤 공백을 무시한다 · 화면이 보내는 '' 와 저장값 0 이 같게). */
+const looseEq = (a, b) => {
+  const n = (v) => (v === undefined || v === null || v === '' || v === 0 || v === '0' ? '' : typeof v === 'string' ? v.trim() : String(v));
+  return n(a) === n(b);
+};
+const CORP_LOCKED = [
+  ['host', '주소'], ['username', '계정'], ['name', '이름'], ['enabled', '수집 사용'], ['collectMode', '수집 방식'],
+  ['pollIntervalSec', '수집 주기'], ['timeoutMs', '수집 시한'],
+];
+const CORP_LOCKED_LOC = [['city', '도시'], ['country', '국가'], ['lat', '위도'], ['lon', '경도']];
+function corpLockedChanges(prev, body) {
+  const out = [];
+  const b = body && typeof body === 'object' ? body : {};
+  for (const [k, label] of CORP_LOCKED) {
+    if (!(k in b)) continue;
+    const pv = k === 'enabled' ? prev.enabled !== false : prev[k];
+    const bv = k === 'enabled' ? b.enabled !== false : b[k];
+    if (!looseEq(pv, bv)) out.push(label);
+  }
+  const bl = b.location && typeof b.location === 'object' ? b.location : {};
+  for (const [k, label] of CORP_LOCKED_LOC) if (k in bl && !looseEq(prev.location?.[k], bl[k])) out.push(label);
+  if (b.password) out.push('비밀번호');
+  return out;
+}
+
+/** v3.111(V19): 법인 관리 항목 중앙 삭제 거절 사유(라우트 · 화면이 같은 글). */
+export const CORP_DELETE_REASON = '법인 관리 항목은 중앙에서 지울 수 없습니다 — 법인 포탈(엣지)에서 지우면 \'법인에서 삭제됨\' 으로 표시되고, 그때 확인하고 지웁니다. 중앙이 직접 관리하려면 먼저 \'중앙 관리로 되돌림\' 을 하세요.';
+
+/** 법인 관리 항목인가(목록 · 대조 · 로컬 수집기 배정이 같은 판정을 쓴다). */
+export function isCorpManaged(v) { return !!v && v.managedBy === 'corp'; }
+
+/**
+ * 법인 관리 표지를 붙이거나 뗀다(전환 · 되돌림 · 엣지 요약 반영 — 호출부는 central/vcCorp.js 하나).
+ *   fn(list) 는 바꿀 항목을 고쳐 쓰고 바뀐 id 배열을 돌려준다. 하나도 없으면 쓰지 않는다. 읽기 오류 중에는 거절(원본을 덮지 않는다).
+ * @param {(list:object[]) => {changed:string[], result?:any}} fn
+ * @returns {{ok:true, changed:string[], result?:any} | {ok:false, code:string, reason:string}}
+ */
+export function mutateCorpEntries(fn) {
+  const list = loadRegistry();
+  { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }
+  { const le = loadErr.get(); if (le && !le.readError) return { ok: false, code: 'registry-corrupt', reason: 'vCenter 등록부가 손상돼 보존본으로 옮겨졌습니다 — 빈 등록부 위에 자동으로 쓰지 않습니다.' }; }
+  const work = list.map((v) => ({ ...v, location: { ...(v.location || {}) } }));
+  const r = fn(work) || {};
+  const changed = Array.isArray(r.changed) ? r.changed : [];
+  if (changed.length) saveRegistry(work);
+  return { ok: true, changed, ...(r.result !== undefined ? { result: r.result } : {}) };
 }
 
 /**
@@ -197,9 +294,14 @@ export function importVcenters(incoming, mode = 'merge') {
   const result = mode === 'replace' ? [] : [...existing];
   let added = 0, updated = 0;
   const skipped = [];
+  // v3.108: 법인 관리 항목은 가져오기로 바꾸지 않는다(전체 교체여도 남긴다) — 가져오는 파일에는 비밀번호가 있을 수 있고, 주인은 법인이다.
+  const corpIds = new Set(existing.filter(isCorpManaged).map((v) => v.id));
+  if (mode === 'replace') for (const v of existing) if (corpIds.has(v.id)) result.push(v);
   for (const raw of incoming) {
+    if (corpIds.has(String(raw?.id ?? '').trim())) { skipped.push({ id: String(raw.id), reason: '법인 관리 항목 — 가져오기로 바꾸지 않습니다(법인 포탈에서 고칩니다).' }); continue; }
     const base = mode === 'replace' ? null : existing.find((v) => v.id === raw?.id);
-    const [entry, err] = normalize(raw || {}, base);
+    const rawId = String(raw?.id ?? '').trim();
+    const [entry, err] = normalize(raw || {}, base, { knownId: !!rawId && existing.some((v) => v.id === rawId) });   // 반증 18회차 O1 — 전체 교체도 지금 등록부에 있는 id 는 받는다
     if (err) { skipped.push({ id: raw?.id || '(id 없음)', reason: err }); continue; }
     const idx = result.findIndex((v) => v.id === entry.id);
     if (idx >= 0) { result[idx] = entry; updated++; } else { result.push(entry); added++; }
@@ -253,7 +355,13 @@ export async function testConnection(body, { pinSavedHost = false } = {}) {
     return { ok: true, ms: Date.now() - started, ...(authStopCleared ? { authStopCleared: true } : {}) };
   } catch (err) {
     const d = describeError(err);
-    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started };
+    // v3.112: 장비 인증서 거부면 대상·지문을 구조로 싣는다 — 화면이 문구를 파싱하지 않고 '등록하시겠습니까?' 를 묻는다
+    //   (등록은 승인 API 가 따로 한다. 이 테스트는 아무것도 승인하지 않는다).
+    const tlsPeer = tlsApprovalOffer(err);
+    // 반증 7: 사이트 위임 vCenter 는 주기 수집을 법인 포탈(엣지)이 한다(store.js — 중앙은 폴링하지 않음). 이 포탈에 등록한 지문은
+    //   이 포탈의 접속에만 쓰인다(승인 저장소는 노드마다 따로) — 화면이 '엣지에서도 등록해야 수집된다' 를 함께 말하게 표지만 싣는다.
+    if (tlsPeer && entry.collectMode === 'site') tlsPeer.siteCollect = true;
+    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started, ...(tlsPeer ? { tlsPeer } : {}) };
   }
 }
 

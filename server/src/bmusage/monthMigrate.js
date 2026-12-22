@@ -23,6 +23,7 @@ import { mainDbForMigration, readMeta, writeMeta, MIGRATE_KEY } from './db.js';
 import * as month from './monthStore.js';
 import { createYielder } from '../util/timeSlice.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: 메인 파일은 WAL 체크포인트 워커 대상 — 지우기 조각마다 쓰기 차례
 import { loadBmUsageSettings, effectiveRawDays, STORE_DEFAULTS } from './settings.js';
 import { dayKey } from '../util/dayKey.js';
 
@@ -173,7 +174,7 @@ async function runInner({ chunkRows = MIGRATE_CHUNK_ROWS, sliceMs = 15, stopAfte
       st.deleted = st.deleted || { raw: 0, daily: 0 };
       for (const [table, maxRid, k] of [['usage_history', st.rawMaxRowid, 'raw'], ['usage_daily', st.dailyMaxRowid, 'daily']]) {
         for (;;) {
-          const r = await chunkedDelete(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE rowid <= ? LIMIT ?)`), [maxRid || 0], { chunk: chunkRows, label: `bmusage.migrate.${table}` });
+          const r = await chunkedDelete(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE rowid <= ? LIMIT ?)`), [maxRid || 0], { chunk: chunkRows, label: `bmusage.migrate.${table}`, turn: () => walWriteTurn(db) });
           st.deleted[k] += r.deleted; save();
           if (r.done || !r.deleted) break;
         }

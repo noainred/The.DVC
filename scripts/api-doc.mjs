@@ -349,6 +349,9 @@ const GROUP_NOTE = {
  *   그 사실을 밝히도록 생성 시 목록으로 남긴다(조용히 넘어가지 않는다).
  */
 const GUARD_NOTE = {
+  SECFEED_READ_GATES: '보안 자료 꾸러미 조회 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 범위 전체 + 관리자 판본**(`adminOnly` · `fullScopeOnlyWith` · `isAdminDetailUser`). 상태에 사내 미러 주소 · 관리자 계정명 · 신뢰 키 ID 가 실려 데모 계정도 막는다(점검 A4-01 · `auth/demoGuest.js` READ_DENY 와 두 겹).',
+  SECFEED_WRITE_GATES: '보안 자료 꾸러미 바꾸기 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 ∧ 쓰기 전체 + 관리자 판본** — 지금 확인 · 파일로 가져오기 · 앞 판으로 · 보류 풀기 · 설정 저장. 서명 검증을 약하게 하는 길은 없다(신뢰 키는 저장소 파일 하나).',
+  importPrecheck: '보안 자료 꾸러미 가져오기 본문 사전 검사(v3.79 — `routes/admin/secfeed.js`): 게이트 **뒤에서만** 본문을 읽는다 — Content-Length 없음 **411** · 상한(8MiB + 1KiB) 초과 **413**(읽지 않음) · application/octet-stream 이 아니면 **415**. 본문은 보낸 바이트 그대로(inflate:false — 서명 대조).',
   powerBodyOk: '물리서버 원격 전원 · LED 켜기 스위치 저장 본문 검사(v3.52 — `routes/admin/bmAssets.js`): enabled · allowForce 가 참/거짓이 아니면 **400** — 본인 OTP 를 쓰기 **전에** 거절한다(틀린 본문으로 OTP 를 헛쓰지 않게 · 디버깅 1회차 보안 #2).',
   syncBodyOk: '이벤트 구독 걸기 · 지우기 본문 검사 + 진행 중 · 꺼짐 판정(v3.52 — `routes/admin/bmAssets.js` · `idrac/eventSub.js syncPrecheck`): 본인 OTP 를 쓰기 **전에** 400 · 409 로 거절한다(디버깅 1회차 보안 #2).',
   widenGate: '**넓히는 저장이면 소유자 등급 + 본인 OTP**(v3.62 ⑪ — `routes/api/cvpFlow.js`): 흐름 설정 저장이 수신 켜기 · 켜진 채 포트를 새로 열거나 바꾸기 · 받을 주소 바꾸기(`widensFlow` — UDP 포트를 중앙과 위임 엣지가 함께 연다)면 `requireSettingsOwner` → `ownOtpGate`, 끄기 · 보관 · 상한 · 비율 같은 좁히는 저장은 그대로 통과(관리자 쓰기).',
@@ -377,6 +380,11 @@ const GUARD_NOTE = {
   writers: '**admin·operator**(v2.722 — 게시판 글·댓글 쓰기. 수정·삭제는 핸들러가 작성자 본인 또는 관리자로 다시 판정).',
   alertFullScope: '**전체 범위 계정만**(v2.838 Backup › Summary 백업 안 된 VM 일일 메일 저장 · 지금 보내기 — `fullScopeOnlyWith` 의 산물 · 전 법인 자료를 메일로 보낸다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다.',
   auditFullScope: '**전체 범위 계정만**(v2.932 점검 C1-04 — 감사 로그 `/admin/audit` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 — 본문에 `requiredOwner` 를 싣지 않는다(소유 계정 등록 안내가 틀린 조치가 되지 않게).',
+  siteGate: '**조회 · 쓰기 모두 전체 범위**(v3.103 결정 D4 — `routes/admin/collectorsDc.js` · `fullReadWriteScopeOnlyWith`): vCenter → 데이터센터(랙 사이트) 연결은 법인 할당과 같은 게이트 — 전 법인 판정을 바꾸는 쓰기이고 조회도 전 법인 목록이다.',
+  siteDetailOnly: '**관리자 판본만**(v3.103 결정 D4 — `isAdminDetailUser`): 데이터센터(랙 사이트) 이름은 랙 화면에서 가림을 거치는 글이라 데모 계정에는 원문을 주지 않는다(403).',
+  deviceSiteGate: '**조회 · 쓰기 모두 전체 범위**(결정 D4 2단계 — `fullReadWriteScopeOnlyWith`): 장비(스토리지 · SAN · PDU) → 데이터센터 연결은 전 법인 장비 목록이다.',
+  edgeMoveGate: '**조회 · 쓰기 모두 전체 범위**(결정 D7 — `fullReadWriteScopeOnlyWith`): 담당 엣지 이관은 전 법인 장비(스토리지 · SAN · PDU · Veeam · CVP)를 한 목록으로 다룬다.',
+  edgeMoveDetailOnly: '**관리자 판본만**(결정 D7 — `isAdminDetailUser`): 실장비 이름 · 주소 목록이라 데모 계정에는 주지 않는다(403).',
   fullReadWriteScopeOnlyWith: '**조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다.',
   fullRwOnly: '**조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403.',
   loginHistoryFullScope: '**전체 범위 계정만**(v2.932 점검 C1-04 — 로그인 기록 `/admin/login-history` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 · `requiredOwner` 없음.',
@@ -412,6 +420,7 @@ const GUARD_NOTE = {
   ownerIfAutoCentralToken: '요청이 `autoCentralToken` 옵션을 쓸 때만 **설정 소유자**를 요구한다(평문 CENTRAL_TOKEN 을 원격 호스트에 기록하는 경로라 백업과 같은 등급).',
   'express.json': '본문 파서(대용량 JSON 한도). ⚠ 게이트가 아니다 — 이 자리에 있는 이유는 **인증보다 먼저 파싱하지 않기 위해** 라우트 단위로 붙였기 때문이다(`util/bigJsonGate.js` 규약).',
   'express.raw': '원시 바디 버퍼(업그레이드 번들 등). ⚠ 게이트가 아니다 — 인증을 이 앞에 두어 미인증 요청이 대용량 바디를 적재하지 못하게 한다.',
+  pwSafe: '핸들러 래퍼(v3.92 — `routes/admin/pwrotate.js`): 핸들러가 던진 오류를 응답으로 바꾼다(내부 오류의 원문은 싣지 않는다). **미들웨어가 아니라 핸들러를 감싼 것**이다 — 권한 판정은 앞의 `adminOnly` · `fleetOnly` · `requireSettingsOwner`(+ `requireOwnOtp`)가 한다.',
   guarded: '공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다.',
   authMiddleware: '세션 토큰 검증(`resolveTokenUser`). 대부분의 `/api/*` 는 마운트에서 이미 걸리고, 여기 보이는 것은 **라우터가 따로 건** 경우다(`/api/auth` 안의 admin 라우트 등).',
   auditMiddleware: '상태변경 감사 로그 기록.',

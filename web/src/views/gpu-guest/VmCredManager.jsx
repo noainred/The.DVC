@@ -168,7 +168,8 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
         for (const x of res.results || []) {
           const nm = nameOf(x.vmId);
           for (const e of x.trace || []) newLines.push({ t: e.t, line: `${fmtT(e.t)} [${nm}] ${e.msg}` });
-          const verdict = x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
+          // 14회차: 계정 판정(포탈 전체 장부)으로 건너뛴 VM 은 실패가 아니다 — 로그온하지 않았다는 사실과 사유를 그대로
+          const verdict = x.acctSkipped === true ? `⏭ 건너뜀(로그온하지 않음) — ${x.error || ''}` : x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
           newLines.push({ t: x.trace?.[x.trace.length - 1]?.t || Date.now(), line: `${fmtT(Date.now())} [${nm}] = ${verdict}` });
         }
         appendLog(newLines);
@@ -447,6 +448,8 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
 function TestResult({ t }) {
   if (!t) return <span className="muted" style={{ fontSize: 12 }}>—</span>;
   if (t.pending) return <span className="muted" style={{ fontSize: 12 }}>테스트 중…</span>;
+  // 14회차: 계정 판정으로 건너뜀(로그온하지 않음 — 실패가 아니다)
+  if (t.acctSkipped === true) return <span className="badge gray" title={t.error || ''} style={{ fontSize: 11, whiteSpace: 'normal' }}>건너뜀: {t.error || '계정 판정'}</span>;
   if (t.error && !t.login) return <span className="badge red" title={t.error} style={{ fontSize: 11 }}>실패: {t.error}</span>;
   return (
     <span className="flex gap" style={{ alignItems: 'center', gap: 4, fontSize: 11 }}>

@@ -2,7 +2,7 @@
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { currentVersion } from '../../config.js';
-import { listNotes, notesSince, parseSinceVersion } from '../../release-notes.js';
+import { listNotes, listNotesWithStatus, notesSince, parseSinceVersion } from '../../release-notes.js';
 import { nlSearch, NL_ENTITY_PERM, NL_QUERY_MAX } from '../../llm/nlSearch.js';
 import { userHasPermission } from '../../auth/permissions.js';
 
@@ -35,7 +35,9 @@ api.post('/search/nl', async (req, res) => {
 
 // Release notes (built-in changelog + admin-recorded), newest first.
 api.get('/release-notes', (_req, res) => {
-  res.json({ current: currentVersion(), notes: listNotes() });
+  // 반증 11e N4: 노트 파일을 못 읽었으면 표지(unread — 오류 코드만, 경로 · 원문 없음) — 화면이 '빠졌다' 를 알린다
+  const { notes, unread } = listNotesWithStatus();
+  res.json({ current: currentVersion(), notes, ...(unread ? { unread } : {}) });
 });
 
 // v2.999(설계 docs/design/upgrade-reload): 이 창의 판(from)보다 새 판들의 노트만 — 업그레이드 뒤 열어 둔 창의 '새로고침 하세요' 상자가 부른다.

@@ -48,6 +48,7 @@ export const MIGRATABLE = [
   //   README 4단계로 원본을 지우면 실제로 소실된다. 아래 dbFilesInCode() 회귀 테스트가 재발을 막는다.
   { file: 'sanswitch-perf.db', label: 'SAN 스위치 포트 처리량 이력(v2.410)' },
   { file: 'rma-history.db', label: '원격 명령(RMA) 실행 이력(v2.416)' },
+  { file: 'pwrotate.db', label: '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v3.92)' },
   { file: 'rma-tests.db', label: '원격 명령(RMA) 점검 결과(v2.418)' },
   { file: 'dirusage.db', label: '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)' },
   { file: 'pdu.db', label: 'PDU 전력·온습도 이력(v2.424)' },
@@ -70,7 +71,8 @@ export const MIGRATABLE = [
   { file: 'svc-status.db', label: '포탈 서비스 상태 모니터링 측정 이력(등록부 주소:포트 TCP 연결 — 원시 8일 + 30분 칸 + 최신값 · 상태 변화, v3.54)' },
   { file: 'xfer-speed.db', label: '법인 간 전송 속도 측정 이력(중앙↔엣지 10MB 왕복 — 원시 + 일 요약, v2.735)' },
   { file: 'usage.db', label: '기능 사용 현황 — 사용자 × 화면 × 날 열람 수 · 머문 시간 일 집계(v2.913)' },
-  { file: 'periodic.db', label: '정기 점검 보고 보관함 — 일일 · 주간 · 월간 · 분기 회차 · 전달 기록(v3.32)' },
+  { file: 'periodic.db', label: '정기 점검 보고 보관함 — 일일 · 주간 · 월간 · 분기 회차 · 전달 기록(v3.32) · 백업 적재 원장(v3.59)' },
+  { file: 'periodic-demo.db', label: '정기 점검 보고 백업 적재 — 데모 원장(데모 모드의 데모 자료 관측만 · 데모 정리가 비운다, v3.87)' },
   { file: 'focusmon.db', label: '서버 집중 모니터링 기록(서버별 1분 묶음 · 프로세스 상위 30 — 30일, v2.976)' },
   { file: 'isidu.db', label: '아이실론 디렉터리 사용량 이력(사용자 폴더 크기 — 조사마다 전체, v2.736)' },
   { file: 'disk-bad.db', label: '디스크 배드 섹터 이력(iDRAC Lifecycle 로그 · 시리얼 이력, v3.8.0)' },

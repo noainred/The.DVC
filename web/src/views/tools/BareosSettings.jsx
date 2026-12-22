@@ -20,6 +20,7 @@ import {
   fillResultText, directorPlanFiles, directorConflicts, freeConsoleName, consoleTaken, conflictText, ownFromPaths, catalogErrorText,
   directorAgentAdvice, directorAgentAdviceText, defaultsPatch, mergeDefaultsOnReload,
   bindAllowed, BIND_ONE_TEXT, BIND_PEER_TEXT, SHARED_DIRECTOR_TEXT,   // 52회차 D1 · 104회차 같은 Director 의 다른 등록
+  directorsEmptyText, addDirectorLock, sendWithCorruptConfirm,   // 화면 반증 7회차 S7-1 — 손상 설정 위 저장은 확인 뒤 확정으로만
 } from './bareosText.js';
 import { copyText as copyToClipboard } from '../../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 
@@ -155,7 +156,7 @@ export default function SettingsTab({ onSaved, writable = true, hashBase = SETTI
       // U-5: 고친 칸만 보낸다(다른 화면이 그사이 바꾼 칸을 옛 값으로 되돌리지 않게)
       const patch = defaultsPatch(defsBase.current || {}, { ...defs, pollIntervalSec: Number(defs.pollIntervalSec) || undefined });
       if (!Object.keys(patch).length) { setMsg({ ok: true, text: '바뀐 공통 기본값이 없습니다.' }); return; }
-      const r = await putJson(`${BASE}/settings`, { rev: s.rev, defaults: patch });
+      const r = await sendWithCorruptConfirm((resetCorrupt) => putJson(`${BASE}/settings`, { rev: s.rev, defaults: patch, ...(resetCorrupt ? { resetCorrupt: true } : {}) }), '공통 기본값을 저장', (t) => window.confirm(t));
       requireChanged(r);
       setMsg({ ok: true, text: '공통 기본값을 저장했습니다.' });
       await load(false); onSaved();
@@ -184,14 +185,14 @@ export default function SettingsTab({ onSaved, writable = true, hashBase = SETTI
             <b>법인별 Director</b>
             <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>법인마다 Bareos 서버(Director · SD · FD 한 대)를 등록하고 그 법인의 vCenter 를 묶습니다. 초기 설치만 된 서버는 편집 화면의 자동 설정 5단계로 포탈이 설정합니다.</div>
           </div>
-          <button type="button" className="login-btn" style={{ flex: 'none', padding: '8px 16px' }} disabled={!!err || !writable} title={!writable ? SETTINGS_READ_ONLY : err ? '설정을 다시 읽지 못해 잠갔습니다' : undefined} onClick={() => setAdding((x) => !x)}>{adding ? '닫기' : '+ Director 추가'}</button>
+          <button type="button" className="login-btn" style={{ flex: 'none', padding: '8px 16px' }} disabled={!!err || !writable || !!addDirectorLock(s.loadError)} title={!writable ? SETTINGS_READ_ONLY : err ? '설정을 다시 읽지 못해 잠갔습니다' : addDirectorLock(s.loadError) || undefined} onClick={() => setAdding((x) => !x)}>{adding ? '닫기' : '+ Director 추가'}</button>
         </div>
         {adding && <AddDirectorForm agents={s.agents || []} withToken={s.agentsWithToken} onDone={async (r) => { setAdding(false); setMsg({ ok: true, text: `‘${r.director.name}’ Director 를 추가했습니다 — 편집에서 vCenter 를 묶고 자동 설정을 진행하세요.` }); await load(true); setSel(r.director.id); onSaved(); }} />}
         <div className="table-wrap" style={{ marginTop: 10, maxHeight: '46vh' }}>
           <STable minWidth={1060}>
             <thead><tr><th>법인</th><th>Director 주소 · 콘솔</th><th>담당</th><th>비밀번호</th><th>법인 vCenter</th><th className="right">백업 대상</th><th data-nosort>동작</th></tr></thead>
             <tbody>
-              {s.directors.length === 0 && <tr><td colSpan={7} className="center muted" style={{ padding: 18 }}>등록한 Director 가 없습니다 — ‘+ Director 추가’ 로 법인 Bareos 서버를 등록하세요.</td></tr>}
+              {s.directors.length === 0 && <tr><td colSpan={7} className="center muted" data-directors-empty={s.loadError ? (s.loadError.readError ? 'read' : 'corrupt') : 'none'} style={{ padding: 18, whiteSpace: 'normal' }}>{directorsEmptyText(s.loadError)}</td></tr>}
               {s.directors.map((d) => {
                 const vcs = s.sites.filter((x) => x.directorId === d.id).map((x) => vcName(x.vcenterId));
                 return (
@@ -363,7 +364,7 @@ function AddDirectorForm({ agents, withToken, onDone }) {
   const submit = async () => {
     setBusy(true); setM(null);
     try {
-      const r = await postJson(`${BASE}/settings/directors`, { ...f, port: Number(f.port) || 9101 });
+      const r = await sendWithCorruptConfirm((resetCorrupt) => postJson(`${BASE}/settings/directors`, { ...f, port: Number(f.port) || 9101, ...(resetCorrupt ? { resetCorrupt: true } : {}) }), '이 Director 를 추가', (t) => window.confirm(t));
       requireChanged(r);
       await onDone(r);
     } catch (e) { setM({ ok: false, text: `추가 실패: ${e.message}` }); } finally { setBusy(false); }

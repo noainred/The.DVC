@@ -231,6 +231,16 @@ export function setInventory(vcenterId, slice, agent, generatedAt, { verified = 
 }
 
 export function getInventory(vcenterId) { return cache[vcenterId] || null; }
+/**
+ * v3.109(법인 전환 3단계 반증 1): 사이트 위임 항목의 인벤토리 — 법인 관리 항목(managedBy 'corp')은 담당 엣지(corpAgent)가 올린 자료만 싣는다
+ *   (다른 엣지가 먼저 차지한 인벤토리를 그 법인 · 지역으로 귀속하지 않게). store.js 스냅샷 병합이 부른다.
+ * @returns {{ inv: object|null, corpMismatch: boolean }}
+ */
+export function siteInventoryForVc(vc, get = getInventory) {
+  const inv0 = vc ? get(vc.id) : null;
+  const corpMismatch = !!vc && vc.managedBy === 'corp' && !!vc.corpAgent && !!inv0 && String(inv0.agent || '').toLowerCase() !== String(vc.corpAgent).toLowerCase();
+  return { inv: corpMismatch ? null : inv0, corpMismatch };
+}
 
 /**
  * v2.599(EDGE2599-03): 관리자 명시 소유 엣지 해제/지정. 인벤토리 소유권은 TOFU(첫 push 한 엣지)이고 만료되지 않아,
@@ -281,9 +291,28 @@ export function pruneMockInventory() {
   return removed;
 }
 
-/** 레지스트리에서 제거된 vCenter의 캐시 정리. */
-export function pruneInventory(validIds) {
+/** v3.110: 한 vCenter 의 위임 인벤토리(소유 포함)를 지운다 — 전환 절차 나를 취소할 때. 있었으면 true. */
+export function dropInventory(vcenterId) {
+  const id = String(vcenterId ?? '');
+  if (!cache[id]) return false;
+  delete cache[id];
+  persistSoon();
+  return true;
+}
+
+/**
+ * 레지스트리에서 제거된 vCenter의 캐시 정리.
+ * v3.110(반증 1 · 5) · v3.111: `directOwner` 를 주면 중앙 직접 수집(direct) vCenter 의 인벤토리도 지운다 — 주인이 그 vCenter 의 전환 준비 엣지일 때만 남긴다.
+ *   directOwner: Map(id → 준비 엣지 소문자 또는 '') — direct 항목만 담는다(central/vcPrep.js directPrepOwners). 준비가 풀린 모든 경로(주소 · 방식 변경 · 엣지 요약에서 빠짐 · 충돌)를 여기서 한 번에 정리한다.
+ */
+export function pruneInventory(validIds, { directOwner = null } = {}) {
   let changed = false;
-  for (const id of Object.keys(cache)) if (!validIds.has(id)) { delete cache[id]; changed = true; }
+  for (const id of Object.keys(cache)) {
+    if (!validIds.has(id)) { delete cache[id]; changed = true; continue; }
+    if (directOwner && directOwner.has(id)) {
+      const keep = directOwner.get(id);
+      if (!keep || String(cache[id]?.agent || '').toLowerCase() !== keep) { delete cache[id]; changed = true; }
+    }
+  }
   if (changed) persistSoon();
 }

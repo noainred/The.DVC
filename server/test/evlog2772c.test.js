@@ -50,14 +50,17 @@ const LAG = 94 * H;                                    // 실서버 OC2Sandbox 3
 const REG = [{ id: 'oc1' }, { id: 'oc2s' }, { id: 'vc-s', collectMode: 'site', remoteAgent: 'edge-pl' }];
 // okAt 주입: oc1 은 지금까지 온전 · oc2s 는 94시간 전까지만(따라잡는 중)
 const okAtStale = (id) => (id === 'oc1' ? BASE : id === 'oc2s' ? BASE - LAG : null);
-const okAtFresh = (id) => (id === 'oc1' || id === 'oc2s' ? BASE : null);
+// 따라잡기가 끝난 okAt 은 '실제 지금'(정시 경계 BASE 가 아니다) — analyzeLogsForIssuesMemo 는 지연을 실제 시각(Date.now)으로 잰다.
+//   BASE 로 두면 이 파일이 정시 경계를 넘어 돌 때(main CI 50365682972 — 19:00:33Z 에 끝남) oc2s 가 다시 1시간 넘게 뒤처진 것으로 보여
+//   기억 키가 m1 과 같아지고 m1 의 '뒤처짐' 을 그대로 돌려준다(시험의 결함 — 제품은 맞다).
+const okAtFresh = (id) => (id === 'oc1' || id === 'oc2s' ? Date.now() : null);
 const LAG_DEPS = { registry: REG, okAtOf: okAtStale, tolMs: H };
 
 const db = await getLogsDb();
 const rows = [];
 let k = 0;
 const ev = (vcenterId, ts, o = {}) => rows.push({ vcenterId, key: `k${++k}`, ts, severity: 'info', type: 'UserLoginSessionEvent', user: 'x', entity: 'h1', message: 'm', ...o });
-// oc1 은 정시 경계 + 59분까지 이벤트가 있다(라우트는 실제 시각으로 판정 — 정시 경계를 넘은 실행에서도 '지금' 으로 보이게).
+// oc1 은 정시 경계 + 30분까지 이벤트가 있다(30분 간격이라 반복 끝 +59분 안의 마지막은 +30분 — 2026-12-19 반증 정정 · 라우트는 실제 시각으로 판정 — 정시 경계를 넘은 실행에서도 '지금' 으로 보이게).
 for (let t = BASE - 7 * DAY; t <= BASE + 59 * 60_000; t += 30 * 60_000) { ev('oc1', t); if (t <= BASE - LAG) ev('oc2s', t); }
 const snap = (vc, vm, ts) => ev(vc, ts, { type: 'VmSnapshotCreatedEvent', user: 'CORP\\svc-veeam', entity: vm, message: `Created snapshot VeeamTmp on ${vm}` });
 for (let d = 1; d <= 7; d++) { snap('oc1', 'daily-a', BASE - d * DAY); if (BASE - d * DAY <= BASE - LAG) snap('oc2s', 'daily-b', BASE - d * DAY); }
@@ -195,6 +198,24 @@ test('Z4-2 로그 이슈 분석 — 고른 vCenter 가 뒤처졌으면 unknown c
   const m2 = await analyzeLogsForIssuesMemo({ vcenterId: 'oc2s', days: 1 }, { db, notCollected: new Map(), lag: { ...LAG_DEPS, okAtOf: okAtFresh } });
   assert.deepEqual(m2.lagging, [], '지연이 풀렸는데 1분 동안 기억한 \'뒤처짐\' 을 계속 말하면 안 된다');
   assert.notEqual(m2.patterns[0].code, 'collect-lag');
+});
+
+test('Z4-2 기억 — 이 파일이 정시 경계를 넘어 돌아도(실제 시각 = BASE + 1시간 넘어) 풀린 지연은 다시 계산한다', async () => {
+  // 회귀: okAtFresh 를 BASE 로 두던 판은 main CI(50365682972)에서 정시 경계를 넘은 실행 하나로 실패했다. 시계를 BASE + 1시간 0.5초로 옮겨 그 실행을 결정적으로 만든다
+  //   (옛 판 3/3 실패 · 지금 판 3/3 통과). 이 시험 안에서만 옮기고 반드시 되돌린다.
+  const realNow = Date.now;
+  const d = (BASE + H + 500) - realNow();
+  Date.now = () => realNow() + d;
+  try {
+    _resetLogIssuesMemo();
+    const m1 = await analyzeLogsForIssuesMemo({ vcenterId: 'oc2s', days: 1 }, { db, notCollected: new Map(), lag: { ...LAG_DEPS } });
+    assert.deepEqual(m1.lagging.map((x) => x.vcenterId), ['oc2s']);
+    const m2 = await analyzeLogsForIssuesMemo({ vcenterId: 'oc2s', days: 1 }, { db, notCollected: new Map(), lag: { ...LAG_DEPS, okAtOf: okAtFresh } });
+    assert.deepEqual(m2.lagging, [], '따라잡기가 끝난 okAt 은 실제 지금이다 — 정시 경계를 넘어도 \'뒤처짐\' 을 기억에서 돌려주면 안 된다');
+  } finally {
+    Date.now = realNow;
+    _resetLogIssuesMemo();
+  }
 });
 
 test('Z4-3 구성 변경 이력 — 스캔 상한에 닿으면 실제로 훑은 시각 범위를 싣는다', async () => {

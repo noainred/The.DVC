@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -86,9 +87,8 @@ test('DB2604-01: 장기 범위 버킷은 1시간 배수로 올리고 롤업을 �
 });
 
 test('DB2604-01: 구버전 DB(롤업 없음)는 열 때 rowid 경계로 시드하고, 시드 중 적재분을 두 번 세지 않는다', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(TMP, 'old-ping.db');
-  { const d = new DatabaseSync(file);
+  { const d = openRawDb(file);
     d.exec('CREATE TABLE samples (target TEXT NOT NULL, ts INTEGER NOT NULL, rtt REAL, ok INTEGER NOT NULL)');
     const ins = d.prepare('INSERT INTO samples VALUES (?,?,?,?)');
     for (let j = 0; j < 500; j++) ins.run('old', T0 - j * 60_000, j % 5 ? 7 : null, j % 9 ? 1 : 0);
@@ -115,7 +115,7 @@ test('DB2604-01: 구버전 DB(롤업 없음)는 열 때 rowid 경계로 시드�
 test('DB2604-01: 개요는 대상 사이에 양보하고 같은 요청을 공유하며 source 를 밝힌다', async () => {
   const svc = stripComments(fs.readFileSync(path.join(SRC, 'ping/service.js'), 'utf8'));
   assert.match(svc, /snapMemo\('ping-overview'/);
-  assert.match(svc, /setImmediate/);
+  assert.match(svc, /await yieldTurn\(\)/);   // v3.80: 직접 setImmediate 양보는 공용 차례 줄(util/timeSlice.js yieldTurn)로 옮겼다 — 대상 사이에 양보하는 것은 같다
   const { overviewGrouped } = await import('../src/ping/service.js');
   const o = await overviewGrouped('edge', 'datacenterId', { rangeMs: 365 * 86_400_000, points: 300 });
   assert.equal(o.bucketMs, 30 * HOUR);
@@ -246,8 +246,11 @@ test('TIM2604-02: vmclone 은 스냅샷 삭제(병합)가 끝날 때까지 실�
     hold.jobId = job.id;
     const r = await import(${JSON.stringify(u('vmclone/runner.js'))});
     r.enqueueRun(job.id, 'manual');
-    for (let i = 0; i < 200 && !st.getJob(job.id).lastRun; i++) await new Promise((x) => setTimeout(x, 10));
-    await new Promise((x) => setTimeout(x, 50));
+    // 결과(lastRun)는 done() 이 스냅샷 병합 **앞에서** 적는다 — 그 뒤 jobsDurable() · 병합이 이어진다. 예전 판은 lastRun 을 본 뒤 50ms 만 기다려
+    //   바쁜 CI 에서 병합(removeSnapshot)이 아직 불리지 않은 채 판정했다(hold.status null — PR CI 50328257489 · 재실행 통과). 판정에 쓰는 것이
+    //   다 모일 때까지(병합이 불렸고 · 실행 표시가 내려감) 기다린다 — 결함 판본(끝없이 다시 돎)은 10초 상한에서 판정한다.
+    const settled = () => st.getJob(job.id).lastRun && hold.status && !r.runnerStatus().running;
+    for (let i = 0; i < 1000 && !settled(); i++) await new Promise((x) => setTimeout(x, 10));
     console.log(JSON.stringify({ status: hold.status, dup: hold.dup, after: r.runnerStatus(), lastOk: st.getJob(job.id).lastRun?.ok }));
     process.exit(0);   // 결함 판본은 중복 대기열로 잡이 끝없이 다시 돈다 — 기다리지 않고 판정한다
   `;

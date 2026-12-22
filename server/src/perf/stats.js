@@ -141,7 +141,7 @@ export function stallWindows(windows, thresholdMs) {
 }
 
 /** 시계열 다운샘플 — 화면 차트용(최대 points 개). 균등 간격으로 고른다(평균 왜곡 방지: 최댓값 보존). */
-export function downsampleMax(windows, points = 240) {
+export function downsampleMax(windows, points = 240, key = 'maxMs') {
   const arr = windows || [];
   const n = Math.max(2, Number(points) || 240);
   if (arr.length <= n) return [...arr];
@@ -150,7 +150,12 @@ export function downsampleMax(windows, points = 240) {
   for (let i = 0; i < n; i++) {
     const a = Math.floor(i * step); const b = Math.min(arr.length, Math.floor((i + 1) * step));
     let best = arr[a];
-    for (let j = a + 1; j < b; j++) if (Number(arr[j]?.maxMs) > Number(best?.maxMs)) best = arr[j];
+    // null(못 읽은 값)은 0 이 아니다 — Number(null)===0 함정을 피해 숫자일 때만 비교하고, 숫자가 있는 창을 null 창보다 앞세운다.
+    const val = (x) => (typeof x?.[key] === 'number' && Number.isFinite(x[key]) ? x[key] : null);
+    for (let j = a + 1; j < b; j++) {
+      const vj = val(arr[j]); const vb = val(best);
+      if (vj != null && (vb == null || vj > vb)) best = arr[j];
+    }
     if (best) out.push(best);
   }
   return out;

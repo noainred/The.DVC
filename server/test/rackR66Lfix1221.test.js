@@ -2,7 +2,7 @@
 //   흡수 한 번의 동기 덩어리가 iDRAC 등록부를 두 번 통째 복제했다 — `fleetAndMaterialServers()` 가 한 번(쓰는 사본), 바로 뒤 `fleetSourceGaps(fm)` →
 //   `idrac/registry.js registryLoadError()` → `loadRegistry()` 가 또 한 번(버리는 사본). 6만 대 실측: registryLoadError 81~156ms · 흡수 한 덩어리 196~349ms
 //   (복제 없는 읽기 실험 121~200ms). 판정만 하는 함수(registryLoadError · registryWriteRefusal)는 캐시 · 오류 상태만 갱신하면 된다.
-//   고침: 내부 `readRegistryShared()`(캐시 · 오류 갱신 + 공유 배열) — loadRegistry 만 그 결과를 복제해 내보낸다.
+//   고침: 복제 없는 읽기 하나(캐시 · 오류 갱신 + 공유 배열) — main v3.80 의 얼린 공유본 `_loadFrozen()` 과 병합(70회차 뒤) · 밖으로는 loadRegistry(복사본)와 loadRegistryShared(깊게 얼린 읽기 전용) 둘.
 //   시험은 '등록부 배열을 복제한 횟수' 를 센다(시간 비율보다 결정적) — 그리고 복제를 뺀 뒤에도 판정 · 복사본 의미가 그대로인지 본다.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,13 +76,21 @@ test('R66L-1 ③ 판정 함수가 먼저 불려도 파일 변화를 본다 — �
   for (const f of fs.readdirSync(tmp)) if (f.startsWith('idrac.json.corrupt')) fs.rmSync(path.join(tmp, f), { force: true });
 });
 
-test('R66L-1 ④ 배선 — 판정 두 함수는 내부 읽기만 · 공유 배열을 내보내는 함수는 없다', () => {
+test('R66L-1 ④ 배선 — 판정 두 함수는 복제 없는 읽기만 · 밖으로 나가는 공유본은 깊게 얼어 있다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
-  assert.match(src, /export function registryLoadError\(\) \{\s*readRegistryShared\(\);/);
-  assert.match(src, /export function registryWriteRefusal\(\) \{ readRegistryShared\(\); return /);
-  assert.match(src, /export function loadRegistry\(\) \{\s*return structuredClone\(readRegistryShared\(\)\);\s*\}/);
-  assert.doesNotMatch(src, /export function readRegistryShared/);
-  assert.doesNotMatch(src, /export \{[^}]*readRegistryShared/);
+  assert.match(src, /export function registryLoadError\(\) \{\s*_loadFrozen\(\);/);
+  assert.match(src, /export function registryWriteRefusal\(\) \{ _loadFrozen\(\); return /);
+  assert.match(src, /export function loadRegistry\(\) \{\s*return structuredClone\(_loadFrozen\(\)\);\s*\}/);
+  assert.doesNotMatch(src, /export (?:function|\{[^}]*)\s*_loadFrozen/);
+  // 읽은 뒤에도 · 저장한 뒤에도 공유본은 얼어 있고(고치면 던진다) 복사본은 자유롭게 고칠 수 있다
+  for (const step of ['읽기', '저장']) {
+    if (step === '저장') registry.importServers([{ id: 'frz-1', name: 'frz-1', host: '10.9.9.9', username: 'root', password: 'pw' }], 'merge');
+    const shared = registry.loadRegistryShared();
+    assert.ok(shared.length && Object.isFrozen(shared) && shared.every((x) => Object.isFrozen(x)), `${step} 뒤 공유본이 얼어 있다`);
+    assert.throws(() => { shared[0].password = 'x'; }, TypeError);
+    const mine = registry.loadRegistry(); mine[0].note = '고침'; mine.push({ id: 'zz' });
+    assert.equal(registry.loadRegistryShared().length, shared.length); assert.notEqual(registry.loadRegistryShared()[0].note, '고침');
+  }
   // 공유 배열은 그 함수 안에서만 돌려준다(캐시 맞음 · 새로 읽음 두 곳) — 다른 곳에서 _regCache.servers 를 그대로 돌려주지 않는다
   assert.equal((src.match(/return _regCache\.servers;/g) || []).length, 1);
 });

@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr43l-'));
@@ -114,7 +115,7 @@ test('⑪ 아직 앞 자리에서 지웠다 다시 넣어 쓰면 파일에서 �
 
 test('⑫ 이미 있던 행은 늦게 든 값이 아니다(INSERT OR IGNORE 가 무시한 행 — 실제로 들어간 행만 알린다)', async () => {
   // 사본에 있는 값을 대기에 둔 채 다른 연결이 같은 행을 파일에 먼저 넣는다(그 뒤 쓰기는 무시된다) — 그 행은 커서가 지나며 파일에서 읽힌다
-  const other = new DatabaseSync(process.env.RACK_DB);
+  const other = openRawDb(process.env.RACK_DB);
   other.exec('BEGIN IMMEDIATE');
   const ow = console.warn; console.warn = () => {};
   try {

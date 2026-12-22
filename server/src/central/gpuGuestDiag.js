@@ -36,7 +36,15 @@ function cleanResult(r) {
     error: str(r.error, 500), util: numOrNull(r.util), utilNA: r.utilNA === true,
     mem: numOrNull(r.mem), gpus: numOrNull(r.gpus),
     ...(isObj(r.authStopped) ? { authStopped: stopView(r.authStopped) } : {}),
+    // 13회차(사용자 결정 1 — GPU 게스트 수집도 포탈 전체 계정 장부): 계정 판정으로 건너뛴 VM(실패가 아니다 — 시도하지 않음)
+    ...(r.acctSkipped === true ? { acctSkipped: true } : {}),
   };
+}
+
+export const MAX_ACCT_CUT = 16;   // 한 폴에서 그 vCenter 가 낸 계정 끊김(계정마다 하나 — 넉넉히)
+function acctCutView(a) {
+  if (!Array.isArray(a)) return null;
+  return a.slice(0, MAX_ACCT_CUT).filter(isObj).map((x) => ({ vcenterId: str(x.vcenterId, 128), kind: str(x.kind, 40) }));
 }
 
 const COUNT_KEYS = ['gpuHosts', 'vmsOnHost', 'gpuVms', 'onTools', 'candidates'];
@@ -51,6 +59,11 @@ function cleanVc(v) {
     ...(isObj(v.authStopped) ? { authStopped: stopView(v.authStopped) } : {}),
     ...(v.authStoppedVms !== undefined ? { authStoppedVms: numOrNull(v.authStoppedVms) } : {}),
     ...(v.collected !== undefined ? { collected: numOrNull(v.collected) } : {}),
+    // 13회차(사용자 결정 1): 계정 판정 칸 — 건너뛴 VM 수 · 정지 기록을 못 읽은 VM 수 · 그 vCenter 만 멈춤 · 계정 끊김(엣지 export 새 필드 — 정제 화이트리스트에도)
+    ...(v.acctSkippedVms !== undefined ? { acctSkippedVms: numOrNull(v.acctSkippedVms) } : {}),
+    ...(v.acctUnread !== undefined ? { acctUnread: numOrNull(v.acctUnread) } : {}),
+    ...(v.vcAcctStopped === true ? { vcAcctStopped: true } : {}),
+    ...(Array.isArray(v.acctCut) ? { acctCut: acctCutView(v.acctCut) } : {}),
     // 조용히 자르지 않는다 — 몇 건을 뺐는지 화면이 말할 수 있게.
     ...(raw.length > results.length ? { resultsOmitted: raw.length - results.length } : {}),
   };

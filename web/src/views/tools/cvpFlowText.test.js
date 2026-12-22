@@ -41,6 +41,9 @@ describe('CVP 흐름 분석 · 경로 추적 문구(v3.62)', () => {
     expect(endText({ ip: '10.1.1.1', name: 'web-01', kind: 'vm' })).toBe('web-01 (VM)');
     expect(endSub({ ip: '10.1.1.1', name: 'web-01' })).toBe('10.1.1.1');
     expect(endText({ ip: '(주소 가림)', name: null })).toBe('(주소 가림)');
+    // v3.88: 이름이 곧 주소인 끝(IP 로 등록한 ESXi 등)은 서버가 이름 칸을 가려 보낸다 — 종류는 남고 밑줄 주소는 없다
+    expect(endText({ ip: null, name: '(주소 가림)', kind: 'host' })).toBe('(주소 가림) (호스트)');
+    expect(endSub({ ip: null, name: '(주소 가림)', kind: 'host' })).toBe('');
     expect(endText(null)).toBe('—');
   });
 

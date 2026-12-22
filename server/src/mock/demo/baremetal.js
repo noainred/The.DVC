@@ -16,6 +16,7 @@ import { judgeHealth } from '../../bmusage/health.js'; // v2.929(5단계): 데�
 import { summarizeFocus } from '../../bmusage/focus/summary.js'; // v2.929: 데모 지난 세션 요약 — 실제 요약 함수(순수 모듈)
 // 베어메탈 사양·시드·서비스태그 보정은 idrac.js 가 소유한다(이 모듈 → idrac.js 단방향 — 순환 금지). 호환을 위해 재수출한다.
 import { demoServerProfile, demoLoadAt, BM_PREFIX, demoBareMetalSpecs, bareMetalSpecOf, primeBareMetalSpecs, ensureBareMetalSeed, repairMockServiceTags, _resetBareMetalSeedForTest } from './idrac.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 export { BM_PREFIX, demoBareMetalSpecs, bareMetalSpecOf, primeBareMetalSpecs, ensureBareMetalSeed, repairMockServiceTags };
 
 const MIN = 60_000;
@@ -347,7 +348,7 @@ export async function backfillBmUsage(targets = [], { now = Date.now() } = {}) {
     for (let i = 0; i < rows.length; i += 2_000) {
       const r = await db.insertUsage(rows.slice(i, i + 2_000), agent);
       inserted += r?.inserted || 0;
-      await new Promise((res) => setImmediate(res));
+      await yieldTurn();
     }
     // 8a단계: 마운트 일 롤업 데모(용량 소진 예측 화면 — 증가 · 평탄 · 주기 정리 · 등록 직후 꼴). 같은 쓰기 경로(monthStore.writeMountRows).
     let mounts = 0;

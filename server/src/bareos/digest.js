@@ -20,7 +20,7 @@ import { load as loadMailCfg } from '../mail/settings.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { store } from '../store.js';
 import { listJobs, registryLoadError } from './registry.js';
-import { loadSettings, jobDirectorId } from './settings.js';
+import { loadSettings, jobDirectorId, settingsLoadError } from './settings.js';
 import { isEdgeNode } from './service.js';
 import { cachedCause } from './notify.js';
 import { issueHint } from './issueHints.js';
@@ -44,7 +44,7 @@ const isEdge = () => isEdgeNode();   // v2.874 B4-11 판정은 service.js 하나
 export const FIRST_POLL_WAIT_MS = 15 * 60_000;
 const _bootAt = Date.now();
 
-let _cfg = null; const _loadErr = makeLoadError();
+let _cfg = null; const _loadErr = makeLoadError({ label: 'Bareos 일일 요약 메일 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _state = null; let _busy = false; let _timer = null; let _poller = null;
 
 export function normDigest(body = {}) {
@@ -229,6 +229,8 @@ function dirStatusNow() {
 }
 async function computeAndSend({ by = 'system', now = Date.now() } = {}) {
   if (registryLoadError()) return { ok: false, reason: '백업 대상 원장을 읽지 못했습니다 — 요약을 만들지 않았습니다.' };
+  // 화면 반증 6회차(판독): 설정 파일을 못 읽으면 법인 이름 · Director 를 모른다 — 빈 설정으로 'Director id 법인 · 모두 모름(조회 실패 또는 조회 전)' 메일을 만들지 않고 원장 못 읽음과 같게 실패로 남긴다
+  if (settingsLoadError()) return { ok: false, reason: 'Bareos 설정 파일을 읽지 못했습니다 — 요약을 만들지 않았습니다.' };
   const d = digestData(listJobs(), loadSettings(), dirStatusNow(), now, { causeOf: cachedCause });
   if (!d.rows.length) return { ok: true, reason: '백업 대상이 없어 보내지 않았습니다.', skipped: true };
   const m = renderDigest(d, now);

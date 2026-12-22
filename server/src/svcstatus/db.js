@@ -19,6 +19,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { judgeSample, median, SAMPLE, BASELINE_MIN_SAMPLES, BASELINE_DAYS, slowAtOf } from './judge.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'svc-status.db');
 /** 원시 표본 보관(일) — 24시간 상세 + 평소(최근 `BASELINE_DAYS` 일 중앙값)를 덮는다. 화면은 API 값으로 말한다. */
@@ -269,7 +270,7 @@ export async function setNotified(pairs, at = Date.now()) {
  * 대상당 한 문장이 원시 약 1만 행 범위 읽기 + JS 정렬(실측 대상당 최장 19.7ms — 조사 6 §5.3 ①). 응답 경로가 아니라 주기 틱에서만 부른다.
  * @param {{now?:number, yieldFn?:Function, force?:boolean}} o
  */
-export async function refreshBaselines({ now = Date.now(), yieldFn = () => new Promise((r) => setImmediate(r)), force = false } = {}) {
+export async function refreshBaselines({ now = Date.now(), yieldFn = () => yieldTurn(), force = false } = {}) {
   const db = await getDb();
   if (!db) return { ok: false, updated: 0 };
   // 평소를 아직 모르는 단위(표본 부족)는 표본이 늘었으면 다음 틱(10분)에 다시 본다 — 예전에는 1시간 도장을 찍어 새 단위 · 주소 변경 · 측정 지점 변경 뒤

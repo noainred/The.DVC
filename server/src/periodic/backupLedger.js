@@ -22,6 +22,8 @@
  */
 import { statusOf, RECONCILE_RECENT_DAYS, RECENT_RUNS_VIEW } from '../bareos/names.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { ledgerId, legacyLedgerKey } from '../util/ledgerId.js';
+import { namespaceShadows, inVcNamespace } from '../util/vcNamespace.js';   // 반증 19회차 E1' — VM id 네임스페이스(최장 프리픽스)
 
 export const PRODUCTS = Object.freeze(['veeam', 'bareos', 'clone']);
 export const PRODUCT_LABEL = Object.freeze({ veeam: 'Veeam', bareos: 'Bareos', clone: 'VM 백업(복제)' });
@@ -38,8 +40,12 @@ export const SEAL_LAG_MS = 3 * 3_600_000;
 export const REFILL_DAYS = 4;
 /** 관측 원본 · 관측 범위 보관 일수(확정 뒤 재확정 · 주간 줄무늬 · 연속 실패 계산에만 쓴다). */
 export const RAW_KEEP_DAYS = 40;
-/** 확정 결과 보관 일수(설정) — 분기 보고서가 앞 분기와 견줄 수 있게 최소 190일(이번 분기 92일 + 앞 분기 92일 + 여유 — 92일이면 앞 분기가 늘 정리돼 있었다 · 반증 3회차 N2). */
-export const LEDGER_KEEP = Object.freeze({ def: 400, min: 190, max: 1825 });
+/**
+ * 확정 결과 보관 일수(설정) — 어느 회차든 앞 기간과 견줄 수 있게 최소 280일. 회차를 만드는 **아무 시각**(수동 · 미리보기는 아무 날 · 예약은 1~31일)에서
+ *   '오늘 − 앞 기간 첫날' 의 최댓값이 275일이다(분기 끝날의 수동 분기 회차 — 이번 분기 진행분 + 회차 분기 + 앞 분기 · 2026~2034 periodOf 산수 · 시험 ⑧).
+ *   190일(반증 3회차 N2)은 1일 예약만 셈해 예약일 8일 이후 · 수동 회차가 앞 분기를 잃었다(반증 4회차 N2).
+ */
+export const LEDGER_KEEP = Object.freeze({ def: 400, min: 280, max: 1825 });
 const HISTORY_PRODUCTS = new Set(['bareos', 'clone']);
 const CLOCK_SKEW_MS = 5 * 60_000;
 /** 실패 목록 상한(문서 크기) — 법인마다 최소 몇 줄은 남긴다(범위 계정 · 법인판이 자기 법인 실패를 '없음' 으로 받지 않게 — 판정 축 반증 F3). */
@@ -53,6 +59,19 @@ const TEXT_MAX = 300;
 const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
 const str = (v, n = 128) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const textOrNull = (v) => { const s = str(v, TEXT_MAX); return s || null; };
+/**
+ * 원장 id(법인 · VM) — `util/ledgerId.js` 하나(반증 16 · 17회차 · 사용자 결정 '원장 id = 원래 id'): 그대로 쌓을 수 있는 id 는 그대로 ·
+ *   그렇지 않은 id(손으로 고친 파일의 NUL · 3.86 등록부가 받은 짝 없는 서로게이트 · 512자 넘음 · 예약 머리말)는 겹칠 수 없는 해시 키. 관측 · 지금 사실 · 3절이 같은 함수 —
+ *   원래 id 에 한 번만 쓴다(원장 꼴 값에 다시 쓰지 말 것 — 멱등이 아니다).
+ */
+export { ledgerId };
+export const ledgerVcId = ledgerId;
+export const ledgerVmId = ledgerId;
+/**
+ * 옛 판(릴리스 3.86) 원장 키가 새 원장 키와 다르면 그 옛 키(같으면 null) — 업그레이드 뒤 옛 키로 이미 센 실행을 다시 넣지 않고 옛 키 · 새 키가 섞이는 날을
+ *   확인 불가로 확정하는 데 쓴다(반증 18회차 F1 · 사용자 결정 '다시 넣기 막기 + 그날 확인 불가' — backupStore.recordCapture). 원래 id 와 그 원장 id 를 받는다.
+ */
+const oldKeyOf = (raw, key) => { const o = legacyLedgerKey(raw); return o && o !== key ? o : null; };
 
 /** Veeam task 결과 글자 → 'ok' · 'warn' · 'fail' · null(끝난 결과가 아님 — None · Running 등). Summary R24 와 같은 갈래. */
 export function veeamStateOf(lr) {
@@ -104,52 +123,94 @@ export function bareosJobView(j, msgOf = () => '') {
   const ends = recent.map((r) => Number(r?.endedAt)).filter((t) => Number.isFinite(t) && t > 0);
   const ep = Number(j?.runsEpoch);
   return { vmId: j?.vmId, vmName: j?.vmName, enabled: j?.enabled !== false, missing: !!j?.missingInDirector, lastOkAt: j?.lastOkAt ?? null, createdAt: j?.createdAt ?? null, runs,
-    full: recent.length >= RECENT_RUNS_VIEW, oldestAt: ends.length ? Math.min(...ends) : null, epoch: Number.isFinite(ep) && ep > 0 ? ep : null };
+    full: recent.length >= RECENT_RUNS_VIEW, oldestAt: ends.length ? Math.min(...ends) : null, epoch: Number.isFinite(ep) && ep > 0 ? ep : null,
+    ...(j?.demo === true ? { demo: true } : {}) };   // 데모 잡(데모 Director 원장 — 출처 표지 · 반증 5회차)
+}
+
+/**
+ * 인벤토리 VM → vCenter 별 묶음(순수 — 공급자 routes/api/veeam.js backupObserveData 가 쓴다). **그 vCenter 네임스페이스의 VM 만**
+ *   (반증 18회차 E1 한 겹 더 — 원장 VM 키 · VM 사실에는 법인이 없어 다른 법인 id 로 온 VM 이 그 법인 VM 과 섞였다. 수집기는 늘 `${vc.id}:<moref>` 로 만들고
+ *   중앙 정제(routes/central.js sanitizeInventoryList ownIds)가 먼저 뺀다 — 정제 전에 저장된 위임 캐시 · 다른 경로를 여기서 한 번 더 막는다).
+ *   반증 19회차 E1': 머리말만 보면 'corp' 와 'corp:dr' 이 함께 등록된 곳에서 'corp:dr:vm-7' 이 'corp' VM 으로 묶였다 — 최장 프리픽스(`util/vcNamespace.js`)로 가른다.
+ * @param {object[]} vms 스냅샷 VM
+ * @param {Iterable<string>} [knownVcIds] 알려진 vCenter id(스냅샷 vCenter 목록 — 끈 것 포함). VM 의 vcenterId 는 늘 더한다.
+ */
+export function ownVmsByVc(vms, knownVcIds = []) {
+  const list = Array.isArray(vms) ? vms : [];
+  const known = new Set([...(knownVcIds || [])].map((x) => String(x ?? '')).filter(Boolean));
+  for (const vm of list) if (vm?.vcenterId != null && vm.vcenterId !== '') known.add(String(vm.vcenterId));
+  const shadowsOf = new Map();
+  const by = new Map();
+  for (const vm of list) {
+    const vc = vm?.vcenterId;
+    if (vc == null || vc === '' || typeof vm.id !== 'string') continue;
+    let sh = shadowsOf.get(vc);
+    if (!sh) { sh = namespaceShadows(String(vc), known); shadowsOf.set(vc, sh); }
+    if (!inVcNamespace(vm.id, String(vc), sh)) continue;
+    const a = by.get(vc);
+    if (a) a.push(vm); else by.set(vc, [vm]);
+  }
+  return by;
 }
 
 /**
  * 공급자 자료 → 관측(obs) · 관측 범위(seen). 순수.
  * @param {{vcs?:Array, clones?:Array, now?:number}} a
- *   vcs[]: { id, veeam?: { state, at, vms:[{id,name,lr,lrt,lrs,msg,msgPub}] },
- *            bareos?: { mapped, resultsKnown, partial, at, jobs:[{vmId,vmName,enabled,missing,full,oldestAt,epoch,runs:[{jobid,status,startedAt,endedAt,msg}]}] } }
- *   clones[]: { vc, key, name, at(데이터 시각 — 0 이면 모름), target:boolean, full, oldestAt, runs:[{at,ok,kind,skipped,detail,ms}] }
+ *   vcs[]: { id, veeam?: { state, at, demo?, vms:[{id,name,lr,lrt,lrs,msg,msgPub}] },
+ *            bareos?: { mapped, resultsKnown, partial, at, demo?, jobs:[{vmId,vmName,enabled,missing,full,oldestAt,epoch,demo?,runs:[{jobid,status,startedAt,endedAt,msg}]}] } }
+ *   clones[]: { vc, key, name, at(데이터 시각 — 0 이면 모름), target:boolean, full, oldestAt, demo?, runs:[{at,ok,kind,skipped,detail,ms}] }
  * @returns {{obs:object[], seen:object[]}}
- *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId }
- *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null }
+ *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId, demo, old? }
+ *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null, demo, olds?:string[] }
+ *     old · olds = 옛 판(3.86) 원장 키가 새 키와 다른 VM 의 옛 키(반증 18회차 F1 — 그런 VM 이 없으면 칸이 없다 · backupStore 가 업그레이드 뒤 옛 줄을 알아본다).
  *     src = 그 법인 결과의 출처(복제 — 'local' · 'edge:<담당 엣지>'). 출처가 바뀐 틈은 잃은 틈이다(옛 출처가 끝낸 실행을 새 출처 기록은 모른다 — 반증 F5).
+ *   **demo = 이 관측이 데모(목) 자료에서 왔는가**(반증 5회차 · 사용자 결정 '출처 표지 + 데모 파일 분리' — 원장 파일을 가른다). 자료를 만든 곳이 정한 표지를 그대로 옮긴다:
+ *     Veeam 은 블록 표지(공급자 — 데모 Veeam 결과 · 목 인벤토리 · 목으로 채운 vCenter) · Bareos 관측은 잡 표지 · Bareos 범위는 블록 표지(데모 Director)이고 대상은 같은 출처의 잡만 ·
+ *     복제는 잡 표지(법인 · 출처마다 범위 하나). 모드로 정하지 않는다(데모 모드의 실제 복제 기록은 실제 — F2).
  */
 export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
   const obs = []; const seen = [];
   const okTime = (t) => isFin(t) && t > 0 && t <= now + CLOCK_SKEW_MS;
   for (const vc of Array.isArray(vcs) ? vcs : []) {
-    const id = str(vc?.id);
+    const id = ledgerVcId(vc?.id);   // 원장 법인 id = 원래 id — 지금 사실(backupFacts)과 같은 함수 하나(반증 16회차)
     if (!id) continue;
     const v = vc.veeam;
     if (v && v.state !== 'unlinked') {
+      const demo = v.demo === true;
       const fresh = v.state === 'ok' && okTime(v.at);
-      const targets = [];
+      const targets = []; const olds = new Set();
       for (const m of Array.isArray(v.vms) ? v.vms : []) {
-        const vm = str(m?.id);
+        const vm = ledgerVmId(m?.id);
         if (!vm) continue;
         targets.push(vm);
+        const old = oldKeyOf(m.id, vm);
+        if (old) olds.add(old);
         const st = veeamStateOf(m.lr);
         if (!st || !okTime(m.lrt)) continue;
         obs.push({ product: 'veeam', vc: id, vm, name: str(m.name), endedAt: m.lrt, startedAt: isFin(m.lrs) && m.lrs <= m.lrt ? m.lrs : null, state: st,
-          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null });
+          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null, demo, ...(old ? { old } : {}) });
       }
-      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null });
+      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null, demo, ...(olds.size ? { olds: [...olds] } : {}) });
     }
     const b = vc.bareos;
     if (b && b.mapped === true) {
       // 잘린 조회(partial)는 신선하지 않다 — 그때의 원장으로 그날을 다 봤다고 말하지 않는다(엣지 · 판정 축 반증)
       const fresh = b.resultsKnown === true && b.partial !== true && okTime(b.at);
-      const targets = [];
+      // 범위(신선함 · 데이터 시각)는 Director 정보 — 그 출처(데모 Director 면 데모)의 범위 하나만 쓰고, 대상 · 완결 근거는 같은 출처의 잡만 센다.
+      //   다른 출처 잡(데모 Director 를 쓰는 동안 남아 있는 실제 원장 잡)의 실행은 관측으로만 싣는다 — 그 출처 범위를 지어내지 않는다.
+      const bDemo = b.demo === true;
+      const targets = []; const olds = new Set();
       let horizon = -Infinity;
       for (const j of Array.isArray(b.jobs) ? b.jobs : []) {
-        const vm = str(j?.vmId);
+        const vm = ledgerVmId(j?.vmId);
         if (!vm) continue;
-        if (j.enabled !== false && j.missing !== true) targets.push(vm);
-        horizon = Math.max(horizon, jobHorizon(j));
+        const old = oldKeyOf(j.vmId, vm);
+        if (old) olds.add(old);
+        const jDemo = j.demo === true;
+        if (jDemo === bDemo) {
+          if (j.enabled !== false && j.missing !== true) targets.push(vm);
+          horizon = Math.max(horizon, jobHorizon(j));
+        }
         const seenJob = new Set();
         for (const r of Array.isArray(j.runs) ? j.runs : []) {
           const st = bareosStateOf(r?.status);
@@ -159,36 +220,42 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
           if (rid) seenJob.add(rid);
           const msg = st === 'ok' ? null : textOrNull(r.msg);
           obs.push({ product: 'bareos', vc: id, vm, name: str(j.vmName), endedAt: r.endedAt, startedAt: isFin(r.startedAt) && r.startedAt <= r.endedAt ? r.startedAt : null,
-            state: st, reason: msg, reasonPub: msg, runId: rid });
+            state: st, reason: msg, reasonPub: msg, runId: rid, demo: jDemo, ...(old ? { old } : {}) });
         }
       }
-      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS });
+      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS, demo: bDemo,
+        ...(olds.size ? { olds: [...olds] } : {}) });
     }
   }
-  // 복제 — 법인마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 법인 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
+  // 복제 — 법인 · 출처(데모 잡 · 실제 잡)마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 묶음 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
   const cloneBy = new Map();
   for (const c of Array.isArray(clones) ? clones : []) {
-    const vc = str(c?.vc); const key = str(c?.key);
+    const vc = ledgerVcId(c?.vc); const key = ledgerVmId(c?.key);
     if (!vc || !key) continue;
-    const g = cloneBy.get(vc) || { at: Infinity, targets: [], horizon: -Infinity, src: null };
+    const demo = c.demo === true;
+    const gk = `${demo ? 1 : 0}|${vc}`;
+    const g = cloneBy.get(gk) || { vc, demo, at: Infinity, targets: [], horizon: -Infinity, src: null, olds: new Set() };
     if (c.target === true) g.targets.push(key);
+    const old = oldKeyOf(c.key, key);
+    if (old) g.olds.add(old);
     const cs = typeof c.src === 'string' && c.src ? c.src : null;
     g.src = g.src == null ? cs : (g.src === cs ? g.src : 'mixed');
     g.at = Math.min(g.at, okTime(c.at) ? c.at : -Infinity);
     g.horizon = Math.max(g.horizon, jobHorizon({ full: c.full === true, oldestAt: c.oldestAt, epoch: null }));
-    cloneBy.set(vc, g);
+    cloneBy.set(gk, g);
     const seenAt = new Set();
     for (const h of Array.isArray(c.runs) ? c.runs : []) {
       const st = cloneStateOf(h);
       if (!st || !okTime(h.at) || seenAt.has(h.at)) continue;
       seenAt.add(h.at);
       obs.push({ product: 'clone', vc, vm: key, name: str(c.name), endedAt: h.at, startedAt: isFin(h.ms) && h.ms >= 0 && h.ms <= h.at ? h.at - h.ms : null, state: st,
-        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null });
+        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null, demo, ...(old ? { old } : {}) });
     }
   }
-  for (const [vc, g] of cloneBy) {
+  for (const g of cloneBy.values()) {
     const fresh = isFin(g.at) && g.at > 0;
-    seen.push({ product: 'clone', vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src });
+    seen.push({ product: 'clone', vc: g.vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src, demo: g.demo,
+      ...(g.olds.size ? { olds: [...g.olds] } : {}) });
   }
   return { obs, seen };
 }
@@ -318,6 +385,7 @@ function capFair(list, total, perCorp) {
  * @param {Array} [a.now] 지금 실패 상태 [{ vc, product, vm, name }]
  * @param {boolean} [a.nowOk] 지금 결과 공급자를 읽었는가(false 면 '지금 실패' 는 모름)
  * @param {Iterable<string>} [a.nowUnknown] 지금 결과를 다 읽지 못한 `${vc}|${product}`(그 법인의 '지금 실패' 는 모름 — 부분 합으로 세지 않는다 · M6 · F4 · 실은 백업만)
+ * @param {Iterable<string>|null} [a.nowSeen] 지금 관측한 법인(공급자 자료의 vCenter) — 주면 그 밖의 법인은 Veeam · Bareos 지금 결과를 읽지 않은 것으로 센다(반증 13회차 · 실은 백업에 Veeam · Bareos 가 있을 때만)
  * @param {string[]} [a.products] 실을 백업(빈 목록은 빈 것 — 전부로 바꾸지 않는다)
  * @param {(day:number)=>string} [a.dayLabel]
  * @param {number|null} [a.firstDay] 적재를 시작한 날
@@ -406,9 +474,19 @@ export function buildBackupSection(a) {
   for (const x of nowList) corpOf(String(x.vc)).fn += 1;
   // 지금 결과를 못 읽은 (법인, 백업) — 이 절에 실은 백업의 것만(실지 않은 백업의 '모름' 이 다른 백업의 지금 실패를 빼지 않게 — 반증 F7)
   for (const k of a.nowUnknown || []) {
-    const [vc, product] = String(k).split('|');
+    // 반증 13회차 F2: 키는 `${vc}|${product}` — vCenter id 에 '|' 가 있을 수 있어(등록부는 제어 문자만 막는다) 마지막 '|' 로 가른다
+    const ks = String(k); const cut = ks.lastIndexOf('|');
+    const vc = cut < 0 ? ks : ks.slice(0, cut); const product = cut < 0 ? '' : ks.slice(cut + 1);
     if (product && !pset.has(product)) continue;
-    const c = corps.get(vc); if (c) c.fnu = true;
+    // 반증 12회차: 이번 기간 원장 줄이 없는 법인(기간 중 새로 등록 · 적재를 켠 첫 기간)의 '모름' 도 버리지 않는다 — 지금 실패는 corpOf 로 세면서 모름만 버리면
+    //   그 법인을 못 읽었다는 사실이 어디에도 안 나오고 빈 합 0 을 '아는 0' 으로 썼다. 법인 줄(확정 결과 없음)이 3절 표에 생긴다(사용자 결정 — 부분 수정).
+    corpOf(vc).fnu = true;
+  }
+  // 반증 13회차 근거 2: 지금 관측에 없는 법인(비활성 · 지운 vCenter — 원장 줄은 기간 안에 있다)은 Veeam · Bareos 지금 결과를 읽지 않았다 — '아는 0' 으로 합에 넣지 않는다
+  //   (사용자 결정 구조 '모르는 법인은 빼고 아는 법인의 합' 을 그대로 — 복제만 실은 절은 공급자를 보지 않으므로 해당 없음)
+  if (nowOk && a.nowSeen != null && products.some((p) => p !== 'clone')) {
+    const seen = new Set([...a.nowSeen].map(String));
+    for (const c of corps.values()) if (!seen.has(c.vc)) c.fnu = true;
   }
   const sealedMask = maskUnion([...corps.values()].map((c) => maskOf(c.d.map((x) => x[4] + x[5] > 0))), days.length);
   return {
@@ -421,7 +499,7 @@ export function buildBackupSection(a) {
       rv: c.rv, fv: c.fv, fn: c.fn, fnu: c.fnu, pn: c.pn })),
     fails: capFair(failList, FAIL_ROWS_MAX, FAIL_ROWS_PER_CORP), failsTotal: failList.length,
     repeat, repeatTotal: repeatAll.length,
-    now: nowList.slice(0, FAIL_ROWS_MAX).map((x) => ({ vc: String(x.vc), product: x.product, vm: str(x.vm), name: str(x.name) })),
+    now: nowList.slice(0, FAIL_ROWS_MAX).map((x) => ({ vc: String(x.vc), product: x.product, vm: String(x.vm), name: str(x.name) })),
   };
 }
 
@@ -439,13 +517,20 @@ export function backupSummary(sec) {
   const days = (sec.days || []).map((d) => ({ day: d.day, label: d.label, e: 0, ok: 0, w: 0, f: 0, u: 0, k: 0 }));
   const prevLen = Number(sec.prevDays) || 0;
   let corpsWithUnknown = 0; let failNow = 0; let nowPartial = 0; let repeatVms = 0; let pending = 0;
-  const cmp = { cur: pz(), prev: pz(), pairs: 0, of: 0 };
+  const curLen = (sec.days || []).length;
+  // why = 견주지 못한 쌍의 원인별 수(한 쌍이 여럿일 수 있다 — 반증 5회차 F6: 'none' 의 원인 글이 실제 원인과 다르게 '확인 불가인 날' 로만 말했다).
+  //   curGap 이번 기간에 확정 줄이 없는 날(적재 전 · 등록에서 빠짐 · 아직 확정할 때가 안 됨 — 확정 대기는 줄 없음이 아니라 확인 불가(ud)로 센다 · 반증 6회차 R6-5) · prevGap 앞 기간에 그 쌍의 확정 줄이 없는 날 · unk 어느 기간이든 확인 불가로 확정한 날
+  const cmp = { cur: pz(), prev: pz(), pairs: 0, of: 0, why: { curGap: 0, prevGap: 0, unk: 0 } };
   for (const c of sec.corps) {
     for (const p of products) {
       const has = (c.p?.[p]?.kd || 0) + (c.p?.[p]?.ud || 0) + (c.pp?.[p]?.kd || 0) + (c.pp?.[p]?.ud || 0) > 0;
       if (!has) continue;
       cmp.of += 1;
-      if (c.pc?.[p] === 1) { cmp.pairs += 1; addInto(cmp.cur, c.p[p]); addInto(cmp.prev, c.pp[p]); }
+      if (c.pc?.[p] === 1) { cmp.pairs += 1; addInto(cmp.cur, c.p[p]); addInto(cmp.prev, c.pp[p]); continue; }
+      const cu = c.p?.[p] || {}; const pv = c.pp?.[p] || {};
+      if ((cu.kd || 0) + (cu.ud || 0) < curLen) cmp.why.curGap += 1;
+      if ((pv.kd || 0) + (pv.ud || 0) < prevLen) cmp.why.prevGap += 1;
+      if ((cu.ud || 0) + (pv.ud || 0) > 0) cmp.why.unk += 1;
     }
     let unk = false;
     for (const p of products) { addInto(byP[p], c.p?.[p]); addInto(total, c.p?.[p]); if ((c.p?.[p]?.ud || 0) > 0) unk = true; }
@@ -462,7 +547,9 @@ export function backupSummary(sec) {
     prev: { ...prev, rate: rateOf(prev), known: prev.kd > 0, sealed: prevSealed, days: prevLen, full: prevLen > 0 && prevSealed === prevLen },
     cmp: { ...cmp, cur: { ...cmp.cur, rate: rateOf(cmp.cur) }, prev: { ...cmp.prev, rate: rateOf(cmp.prev) } },
     days, unknownCorpDays: total.ud, corpsWithUnknown, pending,
-    failNow: sec.nowOk === false ? null : failNow, nowPartial: sec.nowOk === false ? null : nowPartial,
+    // 반증 11회차: 모든 법인이 '지금 결과 모름' 으로 빠졌으면 아는 값이 없다 — 빈 합 0 이 아니라 모름(null · '못 읽은 값은 0 이 아니다').
+    //   뺀 법인 수(nowPartial)는 그대로 두어 글이 '법인 N곳은 지금 결과를 다 읽지 못함' 을 말한다(반증 12회차 — '모두 못 읽음' 은 일부를 읽은 법인에 틀린 말). 범위 판본도 이 함수로 다시 세므로 같다.
+    failNow: sec.nowOk === false || (sec.corps.length > 0 && nowPartial === sec.corps.length) ? null : failNow, nowPartial: sec.nowOk === false ? null : nowPartial,
     repeatVms, fails: sec.failsTotal ?? (sec.fails || []).length,
     coverage: { sealed: sealedDays, days: days.length, firstDay: sec.firstDay ?? null, full: days.length > 0 && sealedDays === days.length },
   };
@@ -479,6 +566,33 @@ export function prevMode(s) {
 }
 /** 합계 그대로 견줄 수 있는가(모든 쌍). 웹 periodicReportText.js 와 같은 판정. */
 export const prevComparable = (s) => prevMode(s) === 'all';
+/**
+ * 'none'(견줄 쌍이 없음)의 원인 — 메일 · 채널 · HTML · 화면이 같은 말을 한다(반증 4회차 N4: HTML 만 원인을 가르지 않았다). 웹 periodicReportText.js prevNoneCause 와 같은 글(시험 대조).
+ *   앞 기간에 적재된 날이 없음 · 일부만 적재됨(적재 전 · 보관 기간 밖) · 날은 다 있는데 두 기간 모든 날을 안 쌍이 없음 — 이때는 **실제로 있는 원인만**
+ *   (요약 cmp.why 의 수 — 이번 기간에 확정 줄이 없는 날 · 앞 기간에 그 법인 · 백업의 확정 줄이 없는 날 · 확인 불가 날). 반증 5회차 F6: 예전엔 원인을 모른 채 늘 '확인 불가인 날' 이라 했다.
+ *   why 가 없는 요약(옛 문서)은 원인을 붙이지 않는다(지어내지 않는다).
+ */
+export function prevNoneCause(s) {
+  const sealed = Number(s?.prev?.sealed) || 0; const days = Number(s?.prev?.days) || 0;
+  if (!sealed) return '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
+  if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
+  const w = s?.cmp?.why;
+  const why = [];
+  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.prevGap) > 0) why.push('앞 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.unk) > 0) why.push('확인 불가 · 확정 대기인 날이 있음');
+  return `두 기간 모든 날을 안 법인 · 백업이 없음${why.length ? `(${why.join(' · ')})` : ''}`;
+}
+/**
+ * 대상 · 실행 없음의 하한 — 대상 목록을 모르는 날(tu)이 있으면 '적어도'(대상은 그날 끝난 수를 더한 하한 · 실행 없음은 그날을 뺀 수).
+ *   알았음 줄이 없거나 모든 알았음 줄이 대상을 모르면 null(모름 — 0 을 지어내지 않는다). HTML(render kt) · XLSX · 웹(bkAtLeast)이 같은 판정(반증 4회차 N3).
+ * @returns {{v:number, atLeast:boolean}|null}
+ */
+export function lowerBound(c, v) {
+  const kd = Number(c?.kd) || 0; const tu = Number(c?.tu) || 0;
+  if (!(kd > 0) || tu >= kd) return null;
+  return { v: Number(v) || 0, atLeast: tu > 0 };
+}
 
 /** 법인 하나의 3절 한 줄(표) — 합계 · 성공률 · 실패한 날 수 · 확인 불가 줄 수 · 앞 기간(그 법인의 알았음 줄 kd 와 함께 — 모르면 화면이 '—'). */
 export function backupCorpRow(c, products, nowOk = true) {

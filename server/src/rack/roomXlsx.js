@@ -11,6 +11,7 @@ import ExcelJS from 'exceljs';
 import { todayStamp } from '../util/dayKey.js';
 import { runXlsxWorker } from '../util/xlsxWorkerRun.js';
 import { cutUnits } from '../util/cutUnits.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 /**
  * 엑셀 시트 이름 — 금지 글자(\\ / ? * [ ] :) · 앞뒤 작은따옴표 · 예약어 'History' 를 피하고 31자로 자른다(반증 F2 — 그런 전산실 이름이면 내보내기가 500 이었다).
@@ -67,7 +68,6 @@ export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
   }
   return out;
 }
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 // 19회차 반증 W19-1(재현): 실서비스 화면은 데모(mock) 자료에 '데모' 배지를 다는데 엑셀은 같은 장비를 실제 장비처럼 적었다(포탈 밖으로 나가는 산출물) —
 //   응답과 같은 표시(`applyDemoMarks` 의 demo)를 칸에 적는다. mock 이면 표시가 없다(원장 전부가 데모 — 화면과 같다).

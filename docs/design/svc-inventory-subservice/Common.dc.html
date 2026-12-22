@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>공통 — 설정 · 전역 축 · 정리할 것 · CSV 에서 바뀌는 곳</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t td,.t tbody th{border-top:1px solid #1f2a40;vertical-align:top}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.h2{margin:0;font-size:15px;font-weight:700}
+.cap{font-size:12px;color:#8b9bb4;line-height:1.6}
+.chg{padding:1px 8px;border-radius:999px;background:rgba(244,114,182,.16);color:#f9a8d4;font-size:11px;white-space:nowrap}
+.same{padding:1px 8px;border-radius:999px;background:rgba(139,155,180,.18);color:#c8d6e8;font-size:11px;white-space:nowrap}
+.opt{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;font-size:13px;border-radius:6px}
+.opt.off{color:#5d6b84}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.sb{padding:3px 9px;background:transparent;color:#c8d6e8;border:1px solid #243049;border-radius:6px;font-size:12px;white-space:nowrap}
+.ab{display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px 10px;font-size:12px;line-height:1.6;color:#c8d6e8}
+.ab>b:nth-child(4n+1){color:#7fb2ff}
+.ab>b:nth-child(4n+3){color:#fdba74}
+</style>
+</helmet>
+<div style="min-height: 1430px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">본 화면 밖에서 바뀌는 곳</h1>
+<span class="cap">화면 조각만 그렸습니다 · <span class="chg">바뀜</span> = 하위 서비스 때문에 달라지는 곳 · <span class="same">바뀌지 않음</span> = 지금 그대로</span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(560px, 100%), 1fr)); gap: 14px; align-items: start">
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">설정 › 소속 규칙</h2><span class="chg">바뀜 — ‘대상 서비스’ 칸의 이름 표기</span></div>
+<div style="overflow-x: auto; border: 1px solid #1f2a40; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 560px; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px">
+<th scope="col" style="width: 19%; padding: 8px 12px; font-weight: 600">종류 ↕</th>
+<th scope="col" style="width: 24%; padding: 8px 12px; font-weight: 600">값 ↕</th>
+<th scope="col" style="width: 25%; padding: 8px 12px; font-weight: 600">대상 서비스 ↕</th>
+<th scope="col" style="width: 32%; padding: 8px 12px; font-weight: 600">동작</th>
+</tr></thead>
+<tbody>
+<tr><td style="padding: 8px 12px">vCenter 폴더</td><td class="mono" style="padding: 8px 12px">/Production/App</td><th scope="row" style="padding: 8px 12px; text-align: left"><span style="font-weight: 400; color: #8b9bb4">ERP › </span>ERP 앱 <span class="an">1</span></th><td style="padding: 8px 12px"><div style="display: flex; flex-wrap: wrap; gap: 6px"><button type="button" class="sb">대상 바꾸기</button><button type="button" class="sb">지우기</button></div></td></tr>
+<tr><td style="padding: 8px 12px">태그 별칭</td><td class="mono" style="padding: 8px 12px">App</td><th scope="row" style="padding: 8px 12px; text-align: left">ERP</th><td style="padding: 8px 12px"><div style="display: flex; flex-wrap: wrap; gap: 6px"><button type="button" class="sb">대상 바꾸기</button><button type="button" class="sb">지우기</button></div></td></tr>
+<tr><td style="padding: 8px 12px">이름(포함)</td><td class="mono" style="padding: 8px 12px">-hanadb</td><th scope="row" style="padding: 8px 12px; text-align: left"><span style="font-weight: 400; color: #8b9bb4">ERP › </span>ERP DB</th><td style="padding: 8px 12px"><div style="display: flex; flex-wrap: wrap; gap: 6px"><button type="button" class="sb">대상 바꾸기</button><button type="button" class="sb">지우기</button></div></td></tr>
+<tr><td style="padding: 8px 12px">이름(포함)</td><td class="mono" style="padding: 8px 12px">-db</td><th scope="row" style="padding: 8px 12px; text-align: left">데이터 플랫폼</th><td style="padding: 8px 12px"><div style="display: flex; flex-wrap: wrap; gap: 6px"><button type="button" class="sb">대상 바꾸기</button><button type="button" class="sb">지우기</button></div></td></tr>
+</tbody>
+</table>
+</div>
+<div class="ab">
+<b>A안</b><span>하위 서비스는 흐린 글씨로 상위 이름을 앞에 붙입니다. 상위(ERP)도 대상이 될 수 있어 둘째 줄처럼 그대로 남습니다. 규칙 표의 열 · 단추 · 판정 순서 칩은 지금 그대로입니다.</span>
+<b>B안</b><span>표기는 같고, 묶음은 대상이 될 수 없으므로 둘째 줄의 대상은 ‘ERP › ERP 공통’ 이 됩니다.</span>
+</div>
+<div class="anbox" style="padding: 8px 12px; font-size: 12px; line-height: 1.6; display: flex; gap: 8px"><span class="an">1</span><span>규칙을 설명하는 문구(‘판정 순서 — 앞이 이깁니다 · 서비스는 자동으로 만들지 않습니다’)와 판정 순서는 두 안 모두 손대지 않습니다. 상위와 하위에 규칙이 함께 걸리는 구성원은 지금 규칙(순서가 앞선 종류 · 더 긴 폴더 경로)대로 한 서비스로 가고, 이름 규칙끼리 겹치면 지금처럼 ‘정리할 것 › 규칙이 겹침’ 에 올라옵니다.</span></div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">서비스를 고르는 상자 전부</h2><span class="chg">바뀜 — 줄의 이름 표기</span></div>
+<div class="cap">정리할 것(미지정 · 매핑 안 된 값의 ‘서비스 고르기’ · ‘기존 서비스에 연결…’) · 설정 소속 규칙(추가 · 대상 바꾸기) · ‘한 대씩 고정’ 창의 ‘대상 서비스’ — 지금은 모두 ‘폴더\이름’ 으로 적습니다.</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div class="cap" style="color: #7fb2ff">A안 — 상위도 고를 수 있음</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px">
+<div class="opt" style="color: #8b9bb4">서비스 고르기</div>
+<div class="opt">업무\ERP</div>
+<div class="opt">업무\ERP › ERP 앱</div>
+<div class="opt">업무\ERP › ERP DB</div>
+<div class="opt">업무\ERP › ERP DB › ERP DB 대기</div>
+<div class="opt">업무\데이터 플랫폼</div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div class="cap" style="color: #fdba74">B안 — 묶음은 고를 수 없음</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px">
+<div class="opt" style="color: #8b9bb4">서비스 고르기</div>
+<div class="opt off">업무\ERP<span>묶음</span></div>
+<div class="opt">업무\ERP › ERP 공통</div>
+<div class="opt">업무\ERP › ERP 앱</div>
+<div class="opt">업무\ERP › ERP DB</div>
+<div class="opt">업무\데이터 플랫폼</div>
+</div>
+</div>
+</div>
+<div class="cap">줄 순서는 지금처럼 이름순이되 하위는 제 상위 바로 아래에 둡니다. 정리할 것의 묶음 종류 · 순서 · 단추 · 문구는 두 안 모두 그대로입니다.</div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">서비스별(전 법인) — 매트릭스</h2><span class="same">표 모양은 바뀌지 않음</span><span class="chg">바뀜 — 칸에 드는 구성원</span></div>
+<div style="overflow-x: auto; border: 1px solid #1f2a40; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 480px; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px">
+<th scope="col" style="width: 30%; padding: 8px 12px; font-weight: 600">전역 서비스 ↕</th>
+<th scope="col" style="width: 12%; padding: 8px 12px; font-weight: 600">등급 ↕</th>
+<th scope="col" style="width: 14%; padding: 8px 12px; font-weight: 600; text-align: right">법인 ↕</th>
+<th scope="col" style="width: 14%; padding: 8px 12px; font-weight: 600; text-align: right">합계 ↕</th>
+<th scope="col" style="width: 30%; padding: 8px 12px; font-weight: 600; text-align: right">ap-south <span style="font-weight: 400">(아시아를 펼친 법인 칸)</span></th>
+</tr></thead>
+<tbody>
+<tr><th scope="row" style="padding: 8px 12px; text-align: left">ERP</th><td style="padding: 8px 12px"><span style="padding: 1px 7px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">1</span></td><td style="padding: 8px 12px; text-align: right">20</td><td style="padding: 8px 12px; text-align: right"><b>995</b></td><td style="padding: 8px 12px; text-align: right">37 <span class="an">2</span></td></tr>
+<tr><th scope="row" style="padding: 8px 12px; text-align: left">데이터 플랫폼</th><td style="padding: 8px 12px"><span style="padding: 1px 7px; border-radius: 999px; background: rgba(245,158,11,.18); color: #fcd34d; font-size: 12px">2</span></td><td style="padding: 8px 12px; text-align: right">20</td><td style="padding: 8px 12px; text-align: right"><b>736</b></td><td style="padding: 8px 12px; text-align: right">29</td></tr>
+</tbody>
+</table>
+</div>
+<div class="ab">
+<b>A안</b><span>칸 = 그 법인에서 이 전역에 연결된 서비스의 구성원을 <b style="color: #e6edf6">한 번씩만</b> 센 값. 하위는 따로 정하지 않으면 가까운 상위의 전역을 따르므로 ERP 를 하위로 쪼개도 칸은 37 그대로입니다. 하위 ‘ERP DB’ 만 전역 ‘데이터 플랫폼’ 으로 바꿔 연결하면 그 줄기 3대가 옮겨 가 ERP 34 · 데이터 플랫폼 32 가 됩니다.</span>
+<b>B안</b><span>전역 연결은 묶음에서만 정하므로 칸 = 묶음의 합(37). 하위만 다른 전역으로 보낼 수 없습니다.</span>
+</div>
+<div class="anbox" style="padding: 8px 12px; font-size: 12px; line-height: 1.6; display: flex; gap: 8px"><span class="an">2</span><span>행을 눌러 나오는 ‘법인별 투입 자원’ 의 법인 줄도 같은 값입니다. 머리 줄 · 칸 값 고르기 · 지역 펼치기 · 범례 문구 · ‘—’ 와 ‘?’ 의 뜻은 그대로이고, 설정 › 전역 서비스의 ‘연결된 법인’ 수도 법인 수라 달라지지 않습니다.</span></div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">CSV(머리 ‘CSV’ · 판 ‘구성원 CSV’)</h2><span class="chg">바뀜 — 열 하나 추가</span></div>
+<div class="cap">지금도 구성원 한 대가 한 줄입니다. ‘서비스’ 바로 뒤에 ‘상위 서비스’ 열이 하나 늘어납니다(없으면 빈칸).</div>
+<div style="overflow-x: auto; border: 1px solid #1f2a40; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 520px; font-size: 12px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left">
+<th scope="col" style="width: 16%; padding: 7px 10px; font-weight: 600">법인</th>
+<th scope="col" style="width: 10%; padding: 7px 10px; font-weight: 600">폴더</th>
+<th scope="col" style="width: 16%; padding: 7px 10px; font-weight: 600">서비스</th>
+<th scope="col" style="width: 18%; padding: 7px 10px; font-weight: 600; color: #f9a8d4">상위 서비스</th>
+<th scope="col" style="width: 14%; padding: 7px 10px; font-weight: 600">전역 서비스</th>
+<th scope="col" style="width: 8%; padding: 7px 10px; font-weight: 600">등급</th>
+<th scope="col" style="width: 18%; padding: 7px 10px; font-weight: 600">이름 … (뒤 열은 그대로)</th>
+</tr></thead>
+<tbody>
+<tr><td style="padding: 7px 10px">vcenter-ap-south-01</td><td style="padding: 7px 10px">업무</td><td style="padding: 7px 10px">ERP</td><td style="padding: 7px 10px"></td><td style="padding: 7px 10px">ERP</td><td style="padding: 7px 10px">1</td><td class="mono" style="padding: 7px 10px">app-ap-0003</td></tr>
+<tr><td style="padding: 7px 10px">vcenter-ap-south-01</td><td style="padding: 7px 10px">업무</td><td style="padding: 7px 10px">ERP 앱</td><td style="padding: 7px 10px; color: #f9a8d4">ERP</td><td style="padding: 7px 10px">ERP</td><td style="padding: 7px 10px">1</td><td class="mono" style="padding: 7px 10px">app-ap-0008</td></tr>
+<tr><td style="padding: 7px 10px">vcenter-ap-south-01</td><td style="padding: 7px 10px">업무</td><td style="padding: 7px 10px">ERP DB 대기</td><td style="padding: 7px 10px; color: #f9a8d4">ERP › ERP DB</td><td style="padding: 7px 10px">ERP</td><td style="padding: 7px 10px">1</td><td class="mono" style="padding: 7px 10px">db-ap-0002</td></tr>
+</tbody>
+</table>
+</div>
+<div class="cap">‘전역 서비스’ 열은 실제로 적용되는 전역(상위를 따른 값 포함)을 적습니다. 판의 ‘구성원 CSV’ 는 상위 서비스에서 누르면 하위 구성원까지 담습니다. 구성원 이름은 예시입니다. B안은 3단계가 없으므로 셋째 줄 같은 값이 나오지 않습니다.</div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">설정 › 전역 서비스</h2><span class="same">표는 바뀌지 않음</span><span class="chg">바뀜 — 아래 목록에 드는 것</span></div>
+<div style="border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline"><b style="font-size: 13px">전역 연결이 없는 법인 서비스</b><span class="cap">법인 하나에만 있는 서비스 — 이름이 같아도 사람이 연결합니다</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px"><span>ap-south-01 · <b>사내 메신저</b></span><span class="cap">하위 2개 포함</span><span class="an">3</span><span style="flex: 1"></span><button type="button" class="sb">전역 서비스 고르기 ▾</button></div>
+</div>
+<div class="anbox" style="padding: 8px 12px; font-size: 12px; line-height: 1.6; display: flex; gap: 8px"><span class="an">3</span><span>이 목록에는 <b>맨 위 서비스만</b> 나옵니다. 하위는 상위를 따르므로 따로 줄을 만들지 않고 ‘하위 N개 포함’ 만 덧붙입니다(서비스 이름 ‘사내 메신저’ 는 예시). 전역 서비스 표(이름 · 등급 · 전역 담당 · 연결된 법인 · 수정 · 삭제…)는 그대로입니다. A안에서 하위만 따로 연결하는 일은 그 하위의 판 › 속성에서 합니다.</span></div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">설정 › 폴더 · 태그 카테고리 · 유지 관리</h2><span class="same">바뀌지 않음</span></div>
+<div style="border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px"><span><b>업무</b> <span style="color: #8b9bb4">· 서비스 2</span></span><span style="flex: 1"></span><button type="button" class="sb">이름 바꾸기</button><button type="button" class="sb">걷어 내기…</button></div>
+<div class="cap">폴더 줄의 ‘서비스 N’ 은 그 폴더의 <b style="color: #c8d6e8">맨 위 서비스 수</b>입니다(하위는 세지 않음 — 예시에서 업무 = ERP · 데이터 플랫폼 2). 폴더를 걷어 내거나 이름을 바꾸면 하위는 상위를 따라 함께 움직입니다. 걷어 내기의 개수 확인도 같은 수를 씁니다. 태그 카테고리 · 유지 관리 절은 손대지 않습니다.</div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2">찾기 · 주소 · 권한</h2><span class="chg">바뀜 — 찾기 결과의 이름 표기</span><span class="same">주소 · 권한은 바뀌지 않음</span></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px">
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px">
+<div class="cap">트리 찾기 칸에 ‘db’ 를 넣었을 때(지금처럼 평평하게)</div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px"><span>ap-south-01</span><span style="color: #8b9bb4">239</span></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 24px; color: #c8d6e8"><span><span style="color: #8b9bb4">ERP › </span>ERP DB · 업무</span><span style="color: #8b9bb4">3</span></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 24px; color: #c8d6e8"><span><span style="color: #8b9bb4">ERP › ERP DB › </span>ERP DB 대기 · 업무</span><span style="color: #8b9bb4">1</span></div>
+</div>
+<div class="cap" style="display: flex; flex-direction: column; gap: 6px">
+<span><b style="color: #c8d6e8">찾기</b> — 축 줄의 ‘서비스 · 폴더 · 담당자 찾기’ 와 트리 찾기 칸은 하위 서비스 이름도 찾고, 결과에는 상위 이름을 앞에 붙입니다.</span>
+<span><b style="color: #c8d6e8">주소</b> — 서비스 판은 지금처럼 #/tools/svc-inventory/svc/‹id›. 하위도 서비스라 같은 꼴입니다.</span>
+<span><b style="color: #c8d6e8">권한</b> — 만들기 · 옮기기 · 지우기는 지금 서비스 연산과 같은 조건(운영자 이상 + 도구 권한 + 그 법인 쓰기 범위)이고 감사 로그에 남습니다.</span>
+</div>
+</div>
+</section>
+
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1430}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

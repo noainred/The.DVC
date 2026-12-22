@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr42-'));
@@ -122,8 +123,7 @@ test('⑥ 태그 종류 — 읽는 사이 지운 대기 태그는 같은 글자�
 });
 
 test('⑦ 태그 종류 — 끝까지 대기인 태그는 같은 글자의 주소가 파일에 있어도 한 번(쓰기가 막힌 동안)', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
-  const other = new DatabaseSync(process.env.RACK_DB);
+  const other = openRawDb(process.env.RACK_DB);
   other.exec('BEGIN IMMEDIATE');   // 다른 연결이 쓰기 잠금 — 대기 값 쓰기(잠금을 기다리지 않음)가 실패해 끝까지 대기로 남는다
   const ow = console.warn; console.warn = () => {};
   let rows;

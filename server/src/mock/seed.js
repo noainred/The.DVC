@@ -82,7 +82,8 @@ export async function mockIdracPollTick(snapshot, { wattsOf = null } = {}) {
   const db = await getDb();
   const ts = Date.now();
   const samples = reg.map((s) => ({ serverId: s.id, watts: (wattsOf instanceof Map ? wattsOf.get(String(s.id)) : null) ?? jitter(baseWatts(s.name, s.model)), ts }));
-  try { db.insertMany(samples); } catch { /* */ }
+  // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync) 먼저.
+  try { if (db.insertManyAsync) await db.insertManyAsync(samples); else db.insertMany(samples); } catch { /* */ }
   return { measured: samples.length };
 }
 

@@ -22,6 +22,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { config } from '../config.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { walWriteTurn, walReleaseState } from '../util/walCheckpointer.js';   // v3.82: 체크포인트는 워커 · 파일 삭제는 워커 연결 해제 답 뒤
 import { openSqlite } from '../util/sqliteOpen.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 
@@ -203,7 +204,7 @@ async function openFile(vcenterId, file, mod) {
   const p = path.join(DIR, `${file}.db`);
   // v2.599 DB2599-02: busy_timeout 먼저(첫 생성 중 다른 연결의 잠금을 기다린다) · 실패하면 핸들을 닫는다(fd 누수 방지 —
   //   파일별 핸들이라 다음 호출이 다시 연다. 래치 없음).
-  const db = openSqlite(new mod.DatabaseSync(p));
+  const db = openSqlite(new mod.DatabaseSync(p), { walWorker: true });   // v3.82: 체크포인트 · WAL 다시 시작은 워커(디스크 경합 실험 io2 — 이 파일 fsync 최대 284ms) · 지우기는 dropVmperfDb(walReleased 뒤)
   // v2.618(메모리 점검): vCenter 마다 파일·핸들이 하나라 페이지 캐시(기본 약 2MB/연결)가 33곳이면 ~66MB 까지 네이티브 메모리를
   //   차지한다(추정 — 핸들 수 × SQLite 기본값). 이 DB 는 시계열 append + 기간 조회라 큰 캐시 이득이 적어 512KB 로 묶는다.
   try { db.exec('PRAGMA cache_size=-512'); } catch { /* 캐시 크기 설정 실패는 동작에 영향 없음 */ }
@@ -227,17 +228,23 @@ export async function insertVmperf(vcenterId, rows, ts) {
   const x = await getVmperfDb(vcenterId);
   if (!x) return 0;
   const h = Math.floor(ts / HOUR) * HOUR;
-  x.db.exec('BEGIN');
+  // v3.82: 쓰기 차례를 기다리는 동안 LRU 가 이 핸들을 닫지 않게(busy) — 차례는 BEGIN … COMMIT 한 동기 구간이 끝나면 놓는다.
+  x.busy = (x.busy || 0) + 1;
+  let turnDone = null;
   try {
-    for (const r of rows) {
-      x.st.ins.run(r.metric, r.k, r.v, ts);
-      x.st.insHour.run(r.metric, r.k, h, r.v, r.v, r.v);
+    turnDone = await walWriteTurn(x.db);
+    x.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of rows) {
+        x.st.ins.run(r.metric, r.k, r.v, ts);
+        x.st.insHour.run(r.metric, r.k, h, r.v, r.v, r.v);
+      }
+      x.db.exec('COMMIT');
+    } catch (e) {
+      try { x.db.exec('ROLLBACK'); } catch { /* */ }
+      throw e;
     }
-    x.db.exec('COMMIT');
-  } catch (e) {
-    try { x.db.exec('ROLLBACK'); } catch { /* */ }
-    throw e;
-  }
+  } finally { turnDone?.(); x.busy -= 1; }
   return rows.length;
 }
 
@@ -288,9 +295,9 @@ export async function pruneVmperf(vcenterId, retentionDays) {
   try {
   // v2.583: 청크 + 이벤트 루프 양보(v2.453 규약). 한 방 DELETE 는 보존일을 줄인 첫 주기에 수백만 행을 동기로 지워
   //   포탈을 멈춘다(공용 metrics/db.js 는 이미 이 형태였다 — vCenter별 파일만 빠져 있었다).
-  try { n = (await chunkedDelete(x.st.prune, [before], { label: `vmperf.${vcenterId}` })).deleted; } catch (e) { console.warn(`[vmperf] ${vcenterId} prune 실패: ${e?.message || e}`); }
+  try { n = (await chunkedDelete(x.st.prune, [before], { label: `vmperf.${vcenterId}`, turn: () => walWriteTurn(x.db) })).deleted; } catch (e) { console.warn(`[vmperf] ${vcenterId} prune 실패: ${e?.message || e}`); }
   // 경계의 부분 시간대는 남겨 롤업이 원본보다 먼저 비지 않게(공용 DB prune 과 같은 규약).
-  try { await chunkedDelete(x.st.pruneHourly, [before - HOUR], { label: `vmperf.${vcenterId}.hourly` }); } catch (e) { console.warn(`[vmperf] ${vcenterId} 롤업 prune 실패: ${e?.message || e}`); }
+  try { await chunkedDelete(x.st.pruneHourly, [before - HOUR], { label: `vmperf.${vcenterId}.hourly`, turn: () => walWriteTurn(x.db) }); } catch (e) { console.warn(`[vmperf] ${vcenterId} 롤업 prune 실패: ${e?.message || e}`); }
   } finally { x.busy -= 1; }
   return n;
 }
@@ -309,15 +316,61 @@ export function closeVmperfDb(vcenterId) {
  * vCenter 의 DB 파일 삭제 — 수집 대상에서 제외했을 때 **용량을 즉시 회수**한다
  * (공용 DB 라면 DELETE 로 행만 지워지고 파일은 줄지 않는다. 이게 분리의 실질 이점).
  * WAL/SHM 사이드카까지 함께 지운다.
+ * v3.82: 체크포인트 워커가 그 파일 연결을 닫았다는 답을 받은 뒤에만 지운다(util/walCheckpointer.js 머리말 ⚠ — 워커 연결이 마지막으로 닫힐 때
+ *   `-wal` 을 경로로 지운다: 그 사이 같은 이름으로 다시 만든 DB 의 WAL 을 지울 수 있다). 기다리는 사이 다시 열렸으면 지우지 않는다(null · 경고).
+ *   v3.82 반증 S2: 미룸은 **null** — '지울 파일이 없었다(0)' 와 다르다. 호출부는 미룬 것을 응답 · 감사 기록에 따로 밝힌다(예전에는 경고 로그만 남아
+ *   설정 화면이 '저장되었습니다' 만 보였다).
+ *   v3.82 반증 R3: 미룬 **까닭**을 `why.cause` 에 남긴다 — 'reopened'(그 사이 다시 열림 — 수집 · 조회) · 'timeout'(워커가 시한 안에 답하지 않음).
+ *   예전에는 둘 다 '다시 열려' 라고 안내했다(시한이면 거짓). 반환값은 그대로 null(호출부의 null/0 구별 계약 유지).
+ * @param {string} vcenterId '' = 전체 합계
+ * @param {{releaseTimeoutMs?:number, why?:{cause?:string}}} [o] 워커 답을 기다리는 시한(기본 30초 — 설정 저장 같은 요청 경로는 짧게 준다: 반증 N3) ·
+ *   why: 미룬 까닭을 받을 객체(선택)
+ * @returns {Promise<number|null>} 지운 파일 수(0 = 지울 파일 없음) · null = 미룸(다음 저장 · 삭제 때 다시)
  */
-export function dropVmperfDb(vcenterId) {
+export async function dropVmperfDb(vcenterId, { releaseTimeoutMs = 30_000, why = null } = {}) {
+  const file = dbFileName(vcenterId);
   closeVmperfDb(vcenterId);
-  const base = path.join(DIR, `${dbFileName(vcenterId)}.db`);
+  const base = path.join(DIR, `${file}.db`);
+  const state = await walReleaseState(base, { timeoutMs: releaseTimeoutMs });
+  // 워커 답이 왔어도 그 뒤 이 모듈이 다시 열었으면(open · opening) 다시 열림이다
+  const cause = (open.has(file) || opening.has(file)) ? 'reopened' : (state === 'released' ? null : state);
+  if (cause) {
+    if (why) why.cause = cause;
+    console.warn(`[vmperf] ${file}.db 를 지우지 않았습니다 — ${cause === 'timeout' ? '체크포인트 워커가 시한 안에 연결을 닫았다고 답하지 않았습니다' : '그 사이 다시 열렸습니다'}(다음 설정 저장 · 삭제 때 다시)`);
+    return null;
+  }
   let removed = 0;
   for (const p of [base, `${base}-wal`, `${base}-shm`]) {
     try { if (fs.existsSync(p)) { fs.rmSync(p); removed++; } } catch { /* 사용 중 등 — 무시하고 보고만 */ }
   }
   return removed;
+}
+
+/**
+ * v3.82 반증 S2 · N1 — 전체 합계 파일의 **미룬 삭제 표지**(vmperf 폴더의 `.total-drop-pending` — `.db` 가 아니라 사용량 목록에 끼지 않는다).
+ *   전체 합계를 끈 저장이 그 파일을 지우려다 미루면(null) 표지를 남기고, 다음 저장은 **표지가 있을 때만** 다시 지운다.
+ *   '꺼져 있고 파일이 있으면 지운다' 로 하면 env(VMPERF_TRACK_TOTAL=false)로 꺼 둔 설치에 남은 옛 이력을 관계없는 저장이 지웠다(반증 e9 A) ·
+ *   끈 뒤 추이를 열어 생긴 빈 파일 때문에 저장마다 삭제 문구가 떴다(e9 B · C). 다시 켜면 표지를 지운다(지울 이유가 사라짐).
+ */
+const TOTAL_PENDING = () => path.join(DIR, '.total-drop-pending');
+// 있으면 true · 없으면(ENOENT) false · 확인하지 못하면(권한 등) false + 경고 — 지우기는 되돌릴 수 없으니 판단하지 못하면 지우지 않는다
+//   (existsSync 는 그 둘을 가리지 않는다 — util/fileMissing.js 머리말).
+export function totalDropPending() {
+  try { fs.statSync(TOTAL_PENDING()); return true; } catch (e) {
+    if (e?.code !== 'ENOENT') console.warn(`[vmperf] 전체 합계 미룬 삭제 표지를 확인하지 못해 미룬 삭제를 하지 않습니다: ${e?.code || e?.message || e}`);
+    return false;
+  }
+}
+// 성공 여부는 돌려주지 않는다 — 표지를 남겼는지는 **다음 저장이 보는 같은 함수**(totalDropPending)로 확인할 것(반증 5차 K1: 디스크가 가득 차면
+//   writeFileSync 가 빈 파일을 만든 뒤(open O_CREAT) write 에서 실패한다 — 쓰기 실패로 '표지 없음' 이라 판정했더니 다음 저장은 그 빈 표지를 보고 지웠다).
+export function setTotalDropPending(on) {
+  try {
+    if (on) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(TOTAL_PENDING(), `${new Date().toISOString()}\n`); }
+    else fs.rmSync(TOTAL_PENDING(), { force: true });
+  } catch (e) {
+    const left = on && totalDropPending();   // 디스크 가득이면 빈 파일은 남는다(K1) — 그러면 다음 저장이 다시 지운다(경고가 사실과 어긋나지 않게 — 반증 6차)
+    console.warn(`[vmperf] 전체 합계 미룬 삭제 표지를 ${on ? (left ? '제대로 쓰지' : '남기지') : '지우지'} 못했습니다${left ? '(빈 표지 파일은 남아 다음 저장이 다시 지웁니다)' : ''}: ${e?.message || e}`);
+  }
 }
 
 /** 디스크 사용 현황(설정 화면 표시용) — [{ vcenterId, file, bytes }]. */

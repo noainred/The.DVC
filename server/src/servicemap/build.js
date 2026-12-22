@@ -117,9 +117,24 @@ function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(
   const scoped = members.filter((m) => inScope(m.corp));
   // 8차 보강 D7: 범위 안 '확인 안 됨' 구성원의 원인별 수 — 오류 원문(sourceErrors)을 받지 않는 계정도 화면 띠로 이유를 안다
   const uncheckedBy = {};
+  // 시안 충실 v3.117: KPI '영향 호스트' — 법인마다 VM 이 놓인 호스트를 **중복 없이** 센다(서비스별 hosts 를 더하면 여러 서비스를 떠받치는 호스트를 여러 번 센다).
+  //   미지정 구성원도 넣는다(KPI 구성원 수와 같은 기준). 호스트 키는 법인을 품어 법인 사이에서 겹치지 않는다 — 전 법인 합 = 법인별 합.
+  //   폴더를 고르면 그 폴더(하위 포함) 서비스 구성원의 호스트를 같은 방식으로 센다(folderHosts — 서비스 hosts 를 더하면 겹친다 · 시안에 없는 경우를 채운 것).
+  const corpHosts = new Map();
+  const folderHosts = new Map();       // corp → Map(폴더 경로 → Set(호스트 키))
   for (const m of scoped) {
     if ((++tick & CHECK_EVERY) === 0) yield;   // 8차 보강 C5: 시간 기준 양보 지점(비동기 판에서만 실제로 양보)
     const r = resolved.get(m.key);
+    if (m.kind === 'vm' && m.host && m.corp) {
+      const hk = hostKeyOf(m.corp, m.host);
+      let hs = corpHosts.get(m.corp); if (!hs) corpHosts.set(m.corp, (hs = new Set())); hs.add(hk);
+      const path = r.serviceId ? idx.get(m.corp)?.svcById.get(r.serviceId)?.path || '' : '';
+      if (path) {
+        let fm = folderHosts.get(m.corp); if (!fm) folderHosts.set(m.corp, (fm = new Map()));
+        const parts = path.split('\\');
+        for (let i = 1; i <= parts.length; i++) { const p = parts.slice(0, i).join('\\'); let fs = fm.get(p); if (!fs) fm.set(p, (fs = new Set())); fs.add(hk); }
+      }
+    }
     if (r.unchecked) { const by = r.uncheckedBy || 'other'; uncheckedBy[by] = (uncheckedBy[by] || 0) + 1; }
     const k = r.serviceId || null;
     const bucket = k ? svcStat : unStat;
@@ -141,6 +156,9 @@ function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(
       folderRules: c.folderRules, aliases: c.aliases, nameRules: sortNameRules(c.nameRules || []).map((r, i) => ({ ...r, order: i + 1 })),
       bmFolderRules: c.bmFolderRules || [],
       unassigned: unStat.has(vc) ? finishStat(unStat.get(vc), hostByKey) : null,
+      // v3.117 5축 1-1: 보류 법인(첫 수집 전 · 꺼짐)은 호스트를 센 적이 없다 — 0 이 아니라 모름(null). 화면은 '—' · 전체 합에는 '?' 표지
+      hosts: corpHold.has(vc) ? null : (corpHosts.get(vc)?.size || 0),
+      folderHosts: corpHold.has(vc) ? null : Object.fromEntries([...(folderHosts.get(vc) || new Map())].map(([p, hs]) => [p, hs.size])),
       stale: unreadCorps.has(vc),
       // 8차 보강 D2: 첫 수집 전 · 꺼진 법인(corp-pending · corp-disabled) — 그 법인 구성원은 합계에 없다(부분 합을 표지 없이 내지 않게)
       held: corpHold.get(vc) || null,

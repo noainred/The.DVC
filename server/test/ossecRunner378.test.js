@@ -152,6 +152,7 @@ test('②③⑤ 수동 회차 — 계정 · Tools · 인증 거부 · 실제 출
   assert.ok(gpuAuthGuard.peekAuthStop({ id: 'vm|vcA|vcA:vm-3', username: 'Administrator', password: 'pw-win' }), '거부는 GPU 폴러와 같은 VM 정지 기록에');
   const last = (await CLI.ossecCall('query', { view: 'runs', scope: null })).runs[0];
   assert.equal(last.done, 5); assert.equal(last.skipped.delegated, 1);
+  assert.equal(last.cut, false, '끝까지 돈 회차는 끊긴 회차가 아니다(끝 기록에 halted 없음 — 10회차 C2)');
 
   // 수동은 정지를 무시하고 한 번 다시 시도 — 이번엔 통과
   authFailFor = new Set(); calls.length = 0;
@@ -181,7 +182,8 @@ test('④ 회로 차단기 — 같은 계정 거부 3회 뒤 남은 대상은 �
   await (await RUN.startRun({ trigger: 'manual' })).done;
   assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '워밍업 중 하나씩 — 3회에서 끊는다');
   const rows = (await q('targets', { q: 'kr-bulk', limit: 500 })).rows;
-  assert.equal(rows.filter((r) => /이어져/.test(r.reason)).length, 5);
+  // 5회차 R4-L8: vCenter 하나 · 어디서도 안 통함 → 그 vCenter 의 '근거 없음' 정지 — 남은 대상의 사유는 사실대로(계정이 틀렸다고 단정하지 않음)
+  assert.equal(rows.filter((r) => /통한 VM 이 없어/.test(r.reason)).length, 5);
 });
 
 test('⑧ vCenter 끼리 병렬 — 느린 vCenter 하나가 다른 vCenter 를 기다리게 하지 않는다(루트 \'병렬 + per-vCenter\' · 5축 3-1)', async () => {
@@ -227,7 +229,7 @@ test('⑨ 점검 범위 알림 — 온전한 vCenter 만 · 등록부를 못 읽
   assert.ok(t.every((r) => r.vcenterId !== 'vcA' || !SNAP.vms.some((v) => `vm|vcA|${String(v.instanceUuid).toLowerCase()}` === r.targetId)), '인벤토리에 있는 vcA 대상은 범위 밖이 아니다');
 });
 
-test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 하나의 거부는 3번까지(반증 3 — 예전에는 vCenter 마다 3번 · 6곳이면 18번)', async () => {
+test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 하나의 거부는 4번까지(반증 3 — 예전에는 vCenter 마다 3번 · 6곳이면 18번 · 4회차 R3-B: 어디서도 통하지 않으면 서로 다른 vCenter 에서 합 3 + 1)', async () => {
   const ids = ['vcL1', 'vcL2', 'vcL3', 'vcL4', 'vcL5', 'vcL6'];
   const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
   const vms = ids.flatMap((id, k) => [0, 1, 2].map((j) => ({ ...vm(80 + k * 3 + j), id: `${id}:vm-${80 + k * 3 + j}`, vcenterId: id, name: `lock-${id}-${j}`, host: 'esx9' })));
@@ -238,17 +240,18 @@ test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 �
   }));
   const r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
   await r.done;
-  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '계정 하나에 회차 하나의 로그온 거부는 3번');
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 4, '계정 하나에 회차 하나의 로그온 거부는 4번(3 + 다른 vCenter 1 — acctGate)');
   const rows = (await q('targets', { q: 'lock-', limit: 500 })).rows;
   assert.equal(rows.length, vms.length, '시도하지 않은 대상도 사유와 함께 남는다');
-  assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 3);
+  assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 4);
   // 다음 회차(수동이어도)는 30분 동안 그 계정으로 시도하지 않는다 — 회차를 잇달아 눌러도 30분 안 거부는 3번(반증 2차 — 예전에는 회차마다 3번)
   calls.length = 0;
   await (await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
   assert.equal(calls.filter((c) => c.kind === 'run').length, 0, '식힘 중');
   calls.length = 0;
   await (await RUN.startRun({ trigger: 'manual', now: () => Date.now() + 31 * 60_000, targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
-  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '30분 뒤에는 다시 3번까지');
+  // 12회차(포탈 전체 장부): 예전 기대 '30분 뒤에는 다시 4번까지' → 1. 어디서도 안 통한 끊김(굳은 끊김)이 통함 없이 이어져, 식힘 뒤 수동은 한 번 시도하고 거부면 바로 다시 끊는다
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 1, '30분 뒤 수동은 한 번 시도 — 거부면 다시 끊김(굳은 끊김이 이어짐)');
   authFailFor = new Set();
 });
 
@@ -298,6 +301,7 @@ test('⑩ 운영 길 회차 도중 길이 바뀌면 — 게스트 스크립트�
   const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
   const mine = runs.find((x) => x.id === r.runId);
   assert.ok(mine?.finished && /데이터 원천이 바뀌어/.test(mine.note), '끝 기록은 시작한 서비스에');
+  assert.equal(mine.cut, true, '멈춘 회차는 끝 기록에 halted — 서비스가 끊긴 회차로 적는다(10회차 C2 · 주기면 그 슬롯을 한 번 더)');
   assert.doesNotMatch(mine.note, /뜻밖의 오류/);
 });
 
@@ -312,7 +316,9 @@ test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', 
 
 test('⑦ 주기 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN) — 540 을 박지 않는다', async () => {
   const src = fs.readFileSync(new URL('../src/ossec/runner.js', import.meta.url), 'utf8');
-  assert.match(src, /scheduleDue\(cfg, \{[^}]*tzOffsetMin: DAY_OFFSET_MIN \}\)/);
+  // 10회차 C2: 주기 판정 인자를 한 객체(sched — recentScheduled 를 함께)로 scheduleDue · nextScheduledAt 에 넘긴다(시험이 계약 꼴의 가짜로 바꾸게 deps 경유) — 시각은 그대로 DAY_OFFSET_MIN
+  assert.match(src, /const sched = \{[^}]*tzOffsetMin: DAY_OFFSET_MIN[^}]*\};\n\s*if \(!deps\.scheduleDue\(cfg, sched\)\)/);
+  assert.match(src, /deps\.nextScheduledAt\(cfg, sched\)/);
   const CFGM = await import('../src/ossec/config.js');
   const cfg = CFGM.normalizeConfig({ enabled: true, schedule: { weekday: 2, hour: 2 } });
   const tueUtc2 = Date.UTC(2026, 11, 8, 2, 5);   // 화요일 02:05 UTC

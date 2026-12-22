@@ -13,8 +13,8 @@ import { resilientFetch } from '../util/resilientFetch.js';
 import { applyPulledDevices, getDeviceWithSecret, registryLoadError } from '../storage/registry.js';
 import { pullRecoveryNote } from '../util/registryCore.js'; // v2.744(감사 EDGE-03)
 import { dropSnapshot } from '../storage/store.js';
-import { collectDeviceNow } from '../storage/poller.js';
-import { flushSnapshotsNow } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다
+import { collectDeviceNow, collectKeyOf, inFlightKeyOf, inFlightMaxMsFor } from '../storage/poller.js';
+import { flushSnapshotsQueued } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다 · v3.80 3차: 대기열 원자 쓰기
 import { pushStorageNow } from '../storage/push.js';
 import { runtimeIntervals, applyCentralIntervals, startAdaptiveTimer } from '../storage/intervals.js';
 import { markFirstConfigPullSettled } from '../storage/firstPullGate.js';
@@ -49,13 +49,25 @@ let _collectCurrent = null;
 let _collectRun = null;
 let _collectDone = null;   // 진행 중 작업의 프라미스(테스트·진단이 끝을 기다릴 때)
 
+/** v3.114: 진행 중인 수집이 지금 등록부와 다른 접속 정보로 시작했는가(모르면 false — 예전처럼 그 결과로 대신). */
+function staleInFlight(id) {
+  const k = inFlightKeyOf(id);
+  if (k == null) return false;
+  let dev = null;
+  try { dev = getDeviceWithSecret(id); } catch { dev = null; }
+  return !!dev && k !== collectKeyOf(dev);
+}
+
 /** 대기열에 더하고 작업이 없으면 띄운다. @returns {{queued:number, already:number, dropped:number}} */
 function enqueueCollect(ids) {
   let queued = 0; let already = 0; let dropped = 0;
   for (const raw of ids) {
     const id = typeof raw === 'string' ? raw : (raw == null ? '' : String(raw));
     if (!id) continue;
-    if (id === _collectCurrent || _collectQueue.includes(id)) { already++; continue; }
+    if (_collectQueue.includes(id)) { already++; continue; }   // 아직 시작 전 — 시작할 때 등록부의 지금 값을 읽는다
+    // v3.114(반증 1 — 재현): 지금 수집 중인 장비라도 **옛 접속 정보**(옛 비밀번호 등)로 시작한 것이면 끝난 뒤 한 번 더 돈다 —
+    //   '그 결과로 대신' 하면 옛 비밀번호의 인증 실패가 새 비밀번호의 결과로 보이고 중앙 요청도 그 결과로 완료된다(사용자 신고 증상의 재발).
+    if (id === _collectCurrent && !staleInFlight(id)) { already++; continue; }
     if (_collectQueue.length >= COLLECT_QUEUE_MAX) { dropped++; continue; }
     _collectQueue.push(id); queued++;
   }
@@ -80,14 +92,18 @@ async function runCollectJob() {
         try {
           // v2.591 L1: false = 이미 수집 중(주기 수집) — 그 결과가 곧 push 되므로 새 세션을 열지 않는다.
           // v2.733(C4-03): 장비마다 스냅샷 파일을 쓰지 않는다 — 묶음 끝에 한 번(아래).
-          if (await collectDeviceNow(String(id), { flush: false })) collected++;
+          // v3.114(반증 1): 주기 수집이 **옛 접속 정보로** 같은 장비를 잡고 있으면 끝나기를 기다렸다 새 정보로 한 번 더(상한 = 그 장비가 붙잡을 수 있는 시간).
+          //   같은 정보면 예전처럼 false(그 결과로 대신 — 세션을 두 개 열지 않는다).
+          let waitStaleMs = 0;
+          try { const d = getDeviceWithSecret(String(id)); waitStaleMs = d ? inFlightMaxMsFor(d) : 0; } catch { waitStaleMs = 0; }
+          if (await collectDeviceNow(String(id), { flush: false, waitStaleMs })) collected++;
           else { busy++; console.log(`[storage-config] ${id} 는 이미 수집 중 — 그 결과로 대신합니다`); }
           if (!getDeviceWithSecret(id)) { try { dropSnapshot(id); } catch { /* */ } }
         } catch (e) { failed++; console.warn(`[storage-config] 재수집 실패(${id}): ${e.message}`); } // 실패 스냅샷도 push 로 전달됨
         finally { _collectCurrent = null; }
       }
-      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — flushSnapshotsNow 는 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다).
-      try { flushSnapshotsNow(); } catch { /* store 가 남긴다 */ }
+      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다). v3.80 3차: 대기열 원자 쓰기.
+      try { flushSnapshotsQueued(); } catch { /* store 가 남긴다 */ }
       if (batch) {
         // v2.612 EDGE2612-02: 반환값을 본다 — pushStorageNow 는 실패를 {ok:false} 로 돌려주고(던지지 않는다) 상태 전용 push 실패는
         //   statusSent:false 다. withheld(보류)는 실패가 아니다. 결과를 push 주기(≤5분)까지 기다리지 않게 바로 보낸다.
@@ -113,18 +129,22 @@ async function runCollectJob() {
 let running = false;
 
 export async function pullStorageConfigNow(...args) {
-  if (running) return { ok: false, reason: '이전 pull 진행 중(겹침 방지)' };
+  // v3.114: busy 표지 — 메인의 '바로 수집'(storage/edgeOps.js)이 '겹침' 과 '실패' 를 가려, 진행 중인 pull 이 끝난 뒤 한 번 더 받는다.
+  if (running) return { ok: false, busy: true, reason: '이전 pull 진행 중(겹침 방지)' };
   running = true;
   // v3.41.1(점검 2회차): 첫 시도가 끝났음을 폴러에 알린다(성공·실패 무관) — 엣지의 첫 수집이 중앙 값(PowerScale SSH 명령 대기)을 받은 뒤에 돌게.
   //   가드를 푸는 줄(`finally { running = false; }`)의 모양은 그대로 둔다 — 소스 스윕(엣지 폴러 재진입 가드)이 그 모양을 고정한다.
   try { return await _pullStorageConfigNow(...args).finally(markFirstConfigPullSettled); } finally { running = false; }
 }
 
-async function _pullStorageConfigNow() {
+/** 주기 pull 의 중앙 요청 예산(시도마다 시한 · 재시도) — 메인의 '바로 수집'(storage/edgeOps.js)은 더 짧은 예산을 넘긴다(중앙이 기다리는 시한 안에 답하게 — v3.114 반증 B). */
+export const PULL_FETCH = Object.freeze({ timeoutMs: 20_000, retries: 2 });
+
+async function _pullStorageConfigNow({ timeoutMs = PULL_FETCH.timeoutMs, retries = PULL_FETCH.retries } = {}) {
   if (!config.agent.centralUrl || !config.agent.centralToken) return { ok: false, reason: 'pull 비활성화(CENTRAL_URL/TOKEN 미설정)' };
   try {
     const url = `${config.agent.centralUrl}/api/central/storage-config?agent=${encodeURIComponent(config.agent.name || '')}&intervalsHold=1`;
-    const res = await resilientFetch(url, { method: 'GET', headers: { 'X-Central-Token': config.agent.centralToken }, timeoutMs: 20_000, retries: 2 });
+    const res = await resilientFetch(url, { method: 'GET', headers: { 'X-Central-Token': config.agent.centralToken }, timeoutMs, retries });
     // v2.613 DEPS2613-06·EDGE2613-06: 404 본문을 읽어 '중앙이 central 을 끔' / '거절' / '엔드포인트 없음(구버전·주소 오류)' 을 가르고
     //   상태·콘솔에 남긴다(curUser·sanSwitch 등 형제 5벌과 같은 규칙 — 예전에는 `<- 404` 만 남아 조치를 고를 수 없었다).
     if (res.status === 404) {
@@ -182,6 +202,7 @@ async function _pullStorageConfigNow() {
       ...(enq?.already ? { collectAlready: enq.already } : {}), ...(enq?.dropped ? { collectDropped: enq.dropped } : {}),
       intervals: runtimeIntervals(), intervalsApplied: !!intervalsApplied.applied, ...(intervalsUnreadable ? { intervalsUnreadable } : {}) };
     return { ok: true, applied, unchanged: !applied, count: devices.length, collectRequested: wants.length, collectQueued,
+      collectAlready: enq ? enq.already : 0,   // v3.114: 같은 정보로 이미 수집 중이라 그 결과로 대신하는 요청 수(메인의 바로 수집 문구가 쓴다)
       intervals: runtimeIntervals(), intervalsApplied: !!intervalsApplied.applied };
   } catch (e) {
     _last = { at: Date.now(), error: e.message };

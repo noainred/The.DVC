@@ -1,0 +1,27 @@
+/**
+ * pwrotate/tick.js — 변경 뒤 재검증(안정성 9번) 시각 확인. 중앙에서만 · 10분마다 · 이 기능을 한 번도 쓰지 않은 설치본(DB 파일 없음)에서는 아무것도 하지 않는다.
+ * 틱 한 번은 회차 목록 한 문장(재검증 시각이 된 회차 — 오래된 것부터 상한까지)만 읽는다 — 재검증 시각이 된 회차가 있을 때만 접속이 나간다(한 번에 한 회차).
+ */
+import { fileMissing } from '../util/fileMissing.js';
+import { config } from '../config.js';
+import { pwDbFile } from './db.js';
+
+const TICK_MS = 10 * 60_000;
+let timer = null;
+let running = false;
+
+export async function pwRotateTickOnce() {
+  if (running) return;
+  if (fileMissing(pwDbFile())) return;   // 원장 DB 가 없으면(이 기능을 쓴 적 없음) 아무것도 하지 않는다 — DB 를 만들지 않는다
+  running = true;
+  try { const { tick } = await import('./runner.js'); await tick(); }
+  catch (e) { console.warn(`[pwrotate] 재검증 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
+  finally { running = false; }
+}
+
+export function startPwRotateTick() {
+  if (config.agent?.centralUrl) return;   // 법인 엣지는 회차를 갖지 않는다
+  if (timer) return;
+  timer = setInterval(() => { pwRotateTickOnce().catch(() => {}); }, TICK_MS);
+  timer.unref?.();
+}

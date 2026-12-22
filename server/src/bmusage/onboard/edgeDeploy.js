@@ -25,7 +25,7 @@ export const MAX_EDGES = 128;
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '베어메탈 엣지 배포 목록', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 export function edgeDeployLoadError() { load(); return loadErr.get(); }
 
 /** 제거 대기 한 줄 — 70회차 R70L-7: 태그 · 주소도 적는다(이름만 대조해, 이름을 바꾸면 엣지가 아직 여는 서버를 중앙에 또 등록할 수 있었다). 계정 · 비밀 없음. */

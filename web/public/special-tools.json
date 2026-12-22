@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-04T05:37:49.414Z",
-  "count": 133,
+  "generatedAt": "2026-12-18T15:04:58.447Z",
+  "count": 139,
   "tools": [
     {
       "k": "service-hub",
@@ -116,6 +116,22 @@
     },
     {
       "k": "storage-usage",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "asset-mail",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "offline-export",
       "adminOnly": true,
       "perm": null,
       "external": null,
@@ -315,6 +331,14 @@
       "comingSoon": false
     },
     {
+      "k": "net-path",
+      "adminOnly": false,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
       "k": "relaytopo",
       "adminOnly": true,
       "perm": null,
@@ -332,6 +356,14 @@
     },
     {
       "k": "credentials",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "pwrotate",
       "adminOnly": true,
       "perm": null,
       "external": null,
@@ -875,6 +907,14 @@
       "comingSoon": false
     },
     {
+      "k": "physical-servers",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
       "k": "serveranalysis",
       "adminOnly": true,
       "perm": null,
@@ -988,6 +1028,14 @@
     },
     {
       "k": "dir-usage",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "isilon-onefs",
       "adminOnly": true,
       "perm": null,
       "external": null,

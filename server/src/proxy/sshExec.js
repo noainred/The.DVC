@@ -215,7 +215,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
-      if (password && prompts.length) notePwSent();
+      // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
+      if ((password || singlePasswordAttempt) && prompts.length) notePwSent();
       finish(prompts.map(() => password || ''));
     });
     const auth = { host, port, username, readyTimeout, keepaliveInterval: 15000 };
@@ -230,13 +231,24 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       // v3.25(서버 접속 반증 F1 — 재현): ssh2 의 기본 처리기는 서버가 허용한 방식을 보지 않고 password 가 거부되면 **같은 비밀번호로 keyboard-interactive 를
       //   한 번 더** 보낸다 — 로그인 한 번에 틀린 비밀번호가 두 번 닿아 계정 잠금 횟수가 두 배가 된다(SSSD/AD 처럼 k-i 를 켠 서버).
       //   `singlePasswordAttempt` 면 password 한 번만 — 서버가 password 방식을 **아예 받지 않을 때만**(그 시도는 비밀번호 확인까지 가지 않는다) k-i 로 간다.
-      //   계정 단위 정지를 쓰는 경로(서버 접속 코어 · 한 대 확인 · 연결 시험 · 베어메탈 사용률 · 스토리지 수집)가 켠다. 다른 장비 수집기는 예전 그대로.
+      //   계정 단위 정지를 쓰는 경로(서버 접속 코어 · 한 대 확인 · 연결 시험 · 베어메탈 사용률 · 스토리지 수집 · 14회차부터 GPU 게스트 수집 SSH)가 켠다. 다른 장비 수집기는 예전 그대로.
+      // 14회차 R14-M1(반증 — 재현): 예전에는 첫 시도로 password 를 바로 보내 서버가 비밀번호 방식을 아예 받지 않아도(PasswordAuthentication no ·
+      //   publickey 만) onPasswordSent 가 불렸다 — 호출부가 '틀린 비밀번호' 와 '비밀번호 로그인을 받지 않음' 을 가를 수 없었고, GPU 게스트 수집이 그 SSH 실패를
+      //   포탈 전체 계정 장부의 거부로 셌다(맞는 계정이 포탈 전체에서 끊김). 이제 OpenSSH 클라이언트처럼 먼저 'none' 으로 서버가 받는 방식을 묻고
+      //   (RFC 4252 5.2 — 비밀번호를 싣지 않는다 · OpenSSH 는 none 실패를 MaxAuthTries 에 세지 않는다), 그 목록에 있는 방식으로만 비밀번호를 **한 번** 보낸다:
+      //   password 가 있으면 password · 없고 keyboard-interactive 가 있으면 k-i · 둘 다 없으면 보내지 않고 끝낸다(오류는 같은 client-authentication).
+      //   그래서 한 번만 모드의 onPasswordSent = '서버가 받는 방식으로 비밀번호를 실제로 보냄'(빈 비밀번호 포함 — 서버가 확인한다)이다.
+      //   대가: 로그인마다 왕복 한 번(none) — v3.25 전의 ssh2 기본 처리기(none → password → k-i)와 같은 왕복 수다.
       if (singlePasswordAttempt) {
-        let tried = 0;
+        let step = 0;
         auth.authHandler = (left) => {
-          tried += 1;
-          if (tried === 1) { if (password) notePwSent(); return 'password'; }
-          if (tried === 2 && Array.isArray(left) && !left.includes('password') && left.includes('keyboard-interactive')) return 'keyboard-interactive';
+          step += 1;
+          if (step === 1) return 'none';
+          if (step === 2 && Array.isArray(left)) {
+            say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
+            if (left.includes('password')) { notePwSent(); return 'password'; }
+            if (left.includes('keyboard-interactive')) return 'keyboard-interactive';   // 프롬프트에 답할 때 notePwSent(위 처리기)
+          }
           return false;
         };
       }
@@ -295,6 +307,9 @@ function exec(conn, command, rawTimeoutMs = SSH_EXEC_TIMEOUT_MS, opts = {}) {
       stream.on('error', (e) => finish(reject, e));          // 채널/연결 오류로도 반드시 결말 짓는다
       stream.stderr.on('error', () => { /* stderr 스트림 오류는 비치명 — 무시 */ });
       stream.on('close', (code) => { if (!done) { stdout += dec.out.end(); stderr += dec.err.end(); } finish(resolve, { command, code, stdout, stderr }); });
+      // v3.92: 표준 입력(선택) — 비밀을 명령줄 · 원격 파일에 두지 않고 넘긴다(pwrotate 의 chpasswd). 주지 않으면 예전과 같다.
+      //   ⚠ 값은 반환 객체 · 로그 어디에도 싣지 않는다(command 에 넣지 말 것).
+      if (typeof opts.stdin === 'string') { try { stream.end(opts.stdin); } catch { /* 채널이 이미 닫힘 — close 가 결말을 낸다 */ } }
     });
   });
 }

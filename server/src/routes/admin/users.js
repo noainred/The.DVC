@@ -5,6 +5,7 @@ import { PERMISSION_CATALOG, ROLES, ADMIN_TOGGLE_KEYS, loadMatrix, saveMatrix, r
 // v2.506: 도구 거부목록의 '서버 집행 가능 여부' 를 권한 화면에 함께 내려준다(무음 실패 제거).
 import { enforcedToolKeys, TOOL_ENFORCEMENT_NOTES } from '../../auth/toolAccess.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';   // v3.111 작업 기록 설계 정렬 A1 · A2 — 전 · 후 값(비밀은 '바뀜' 만)
 import { adminOnly } from './shared.js';
 import { store } from '../../store.js';
 import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
@@ -97,6 +98,12 @@ function overridesForActor(users, actor, snap) {
   return { users: out, scoped: true, omitted, byHidden };
 }
 
+// v3.111 A1 · A2: 계정 레코드의 전 · 후 값(listUsers 판본 — 해시 · OTP 씨앗은 처음부터 싣지 않는다).
+const userRecOf = (name) => { try { return listUsers().find((u) => u.username === String(name || '')) || null; } catch { return null; } };
+const USER_CHANGE_OMIT = ['otpUnreadable'];
+// 매트릭스의 역할 행만(사용자별 재정의 users 는 /user-tools 가 따로 기록 — 여기서 싣으면 줄마다 전 사용자 목록이 실린다)
+const matrixRoleRows = (m) => ({ operator: m?.operator || [], viewer: m?.viewer || [], toolsDenied: m?.toolsDenied || {}, adminDenied: m?.adminDenied || [] });
+const PASSWORD_CHANGED = auditChangeFields({}, { password: true });   // { after: '{"password":"(바뀜)"}' }
 export function registerUsers(adminRouter) {
 
 // --- User management (admin) ---
@@ -117,7 +124,8 @@ adminRouter.post('/users', adminOnly, (req, res) => {
     return res.status(403).json({ ok: false, error: 'forbidden', requiredOwner: true, reason: SCOPE_DENY_REASON });
   }
   const r = createUser(req.body || {}, { actor: req.user?.username, actorUser: req.user });
-  logAudit({ user: req.user?.username, action: r.ok ? '사용자 생성' : '사용자 생성 거부', target: String((req.body || {}).username || ''), detail: r.ok ? `role=${(req.body || {}).role || 'viewer'}` : (r.reason || ''), ip: req.ip || '' });
+  const created = r.ok ? userRecOf((req.body || {}).username) : null;
+  logAudit({ user: req.user?.username, action: r.ok ? '사용자 생성' : '사용자 생성 거부', target: String((req.body || {}).username || ''), detail: r.ok ? `role=${(req.body || {}).role || 'viewer'}` : (r.reason || ''), ip: req.ip || '', ...(created ? auditChangeFields(null, created, { omit: USER_CHANGE_OMIT }) : {}) });
   res.status(r.ok ? 200 : 400).json(r);
 });
 
@@ -127,16 +135,19 @@ adminRouter.patch('/users/:username', adminOnly, (req, res) => {
     logAudit({ user: req.user?.username, action: '사용자 수정 거부', target: req.params.username, detail: '범위 밖 scope', ip: req.ip || '' });
     return res.status(403).json({ ok: false, error: 'forbidden', requiredOwner: true, reason: SCOPE_DENY_REASON });
   }
+  const prevRec = userRecOf(req.params.username);
   const r = updateUser(req.params.username, req.body || {}, { actor: req.user?.username, actorUser: req.user });
-  logAudit({ user: req.user?.username, action: r.ok ? '사용자 수정' : '사용자 수정 거부', target: req.params.username, detail: r.ok ? `role=${(req.body || {}).role ?? '-'}·name=${(req.body || {}).name ?? '-'}` : (r.reason || ''), ip: req.ip || '' });
+  const nextRec = r.ok ? userRecOf(req.params.username) : null;
+  logAudit({ user: req.user?.username, action: r.ok ? '사용자 수정' : '사용자 수정 거부', target: req.params.username, detail: r.ok ? `role=${(req.body || {}).role ?? '-'}·name=${(req.body || {}).name ?? '-'}` : (r.reason || ''), ip: req.ip || '', ...(r.ok && prevRec && nextRec ? auditChangeFields(prevRec, nextRec, { omit: USER_CHANGE_OMIT }) : {}) });
   res.status(r.ok ? 200 : 400).json(r);
 });
 
 adminRouter.delete('/users/:username', adminOnly, (req, res) => {
   if (denyTargetOutOfScope(req, res)) return;   // v2.607 AUTHZ2607-01
   if (req.params.username === req.user.username) return res.status(400).json({ ok: false, reason: '자기 자신은 삭제할 수 없습니다.' });
+  const prevRec = userRecOf(req.params.username);
   const r = deleteUser(req.params.username, { actor: req.user?.username, actorUser: req.user });
-  logAudit({ user: req.user?.username, action: r.ok ? '사용자 삭제' : '사용자 삭제 거부', target: req.params.username, detail: r.ok ? '' : (r.reason || ''), ip: req.ip || '' });
+  logAudit({ user: req.user?.username, action: r.ok ? '사용자 삭제' : '사용자 삭제 거부', target: req.params.username, detail: r.ok ? '' : (r.reason || ''), ip: req.ip || '', ...(r.ok && prevRec ? auditChangeFields(prevRec, null, { omit: USER_CHANGE_OMIT }) : {}) });
   res.status(r.ok ? 200 : 400).json(r);
 });
 
@@ -190,6 +201,7 @@ adminRouter.put('/user-tools/:username', adminOnly, (req, res) => {
     return res.status(400).json({ ok: false, reason: 'admin 계정에는 기능 제한을 걸 수 없습니다(관리자 잠김 방지). 역할을 먼저 바꾸세요.' });
   }
   const b = req.body || {};
+  const prevEntry = userToolOverrides()[name] || null;
   const r = setUserTools(name, { mode: b.mode, tools: b.tools, by: req.user?.username || '' });
   const eff = r.ok ? effectiveToolAccess({ username: name, role: target.role }) : null;
   logAudit({
@@ -200,6 +212,7 @@ adminRouter.put('/user-tools/:username', adminOnly, (req, res) => {
       ? `mode=${r.entry ? r.entry.mode : 'off'}·도구=${r.entry ? r.entry.tools.length : 0}`
       : (r.reason || ''),
     ip: req.ip || '',
+    ...(r.ok ? auditChangeFields({ entry: prevEntry }, { entry: r.entry || null }, { omit: [] }) : {}),
   });
   if (!r.ok) return res.status(r.status || 400).json(r);
   // v2.741 AUTHZ-01: 성공 응답의 전체 목록도 GET /permissions 와 같은 경계(범위 밖 계정 항목·설정자 미노출).
@@ -222,8 +235,9 @@ adminRouter.put('/permissions', adminOnly, (req, res) => {
     adminDenied = next.adminDenied;
   }
   { const refused = permissionsWriteRefusal(); if (refused) return res.status(refused.status).json(refused.body); }   // 20회차 F5
+  const prevMatrix = matrixRoleRows(loadMatrix());
   const matrix = saveMatrix({ operator: next.operator, viewer: next.viewer, toolsDenied: next.toolsDenied, adminDenied });
-  logAudit({ user: req.user?.username, action: '기능 권한 매트릭스 변경', target: 'permissions', detail: `operator=${matrix.operator.length}·viewer=${matrix.viewer.length}·거부(op/vw)=${matrix.toolsDenied.operator.length}/${matrix.toolsDenied.viewer.length}·admin끔=${(matrix.adminDenied || []).join(',') || '없음'}`, ip: req.ip || '' });
+  logAudit({ user: req.user?.username, action: '기능 권한 매트릭스 변경', target: 'permissions', detail: `operator=${matrix.operator.length}·viewer=${matrix.viewer.length}·거부(op/vw)=${matrix.toolsDenied.operator.length}/${matrix.toolsDenied.viewer.length}·admin끔=${(matrix.adminDenied || []).join(',') || '없음'}`, ip: req.ip || '', ...auditChangeFields(prevMatrix, matrixRoleRows(matrix)) });
   res.json({ ok: true, matrix: { admin: rolePermissions('admin'), ...matrix } });
 });
 adminRouter.post('/permissions/reset', adminOnly, (req, res) => {
@@ -233,8 +247,9 @@ adminRouter.post('/permissions/reset', adminOnly, (req, res) => {
     return res.status(403).json({ ok: false, error: 'forbidden', code: 'super-admin-only', reason: 'super_admin 이 끈 admin 권한(CSV)이 있어 초기화는 super_admin 만 할 수 있습니다.' });
   }
   { const refused = permissionsWriteRefusal({ reset: true }); if (refused) return res.status(refused.status).json(refused.body); }   // 20회차 F5(손상이면 초기화는 허용 · 읽기 오류는 거절)
+  const prevMatrix = matrixRoleRows(loadMatrix());
   const matrix = resetMatrix();
-  logAudit({ user: req.user?.username, action: '기능 권한 매트릭스 초기화', target: 'permissions', ip: req.ip || '' });
+  logAudit({ user: req.user?.username, action: '기능 권한 매트릭스 초기화', target: 'permissions', ip: req.ip || '', ...auditChangeFields(prevMatrix, matrixRoleRows(matrix)) });
   res.json({ ok: true, matrix: { admin: rolePermissions('admin'), ...matrix } });
 });
 
@@ -265,7 +280,7 @@ adminRouter.post('/users/:username/password', adminOnly, (req, res) => {
   if (denySelfWithoutOtp(req, res, '비밀번호 설정', 'password')) return;   // 20회차 F1
   const r = setLocalPassword(req.params.username, (req.body || {}).password, { actor: req.user?.username, actorUser: req.user });
   if (r.ok) clearSelfRebind(req.params.username, otpCtx(req, 'password'));
-  if (r.ok) logAudit({ user: req.user?.username, action: '사용자 비밀번호 설정', target: req.params.username, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: '사용자 비밀번호 설정', target: req.params.username, ip: req.ip || '', ...PASSWORD_CHANGED });
   else logAudit({ user: req.user?.username, action: '사용자 비밀번호 설정 거부', target: req.params.username, detail: r.reason || '', ip: req.ip || '' });
   res.status(r.ok ? 200 : 400).json(r);
 });
@@ -273,9 +288,10 @@ adminRouter.post('/users/:username/password', adminOnly, (req, res) => {
 adminRouter.delete('/users/:username/password', adminOnly, (req, res) => {
   if (denyTargetOutOfScope(req, res)) return;   // v2.607 AUTHZ2607-01
   if (denySelfWithoutOtp(req, res, '로그인 차단', 'clear')) return;   // 20회차 F1
+  const prevRec = userRecOf(req.params.username);
   const r = clearLoginCredentials(req.params.username, { actor: req.user?.username, actorUser: req.user });
   if (r.ok) clearSelfRebind(req.params.username, otpCtx(req, 'clear'));
-  if (r.ok) logAudit({ user: req.user?.username, action: '사용자 로그인 차단(자격증명 제거)', target: req.params.username, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: '사용자 로그인 차단(자격증명 제거)', target: req.params.username, ip: req.ip || '', ...(prevRec ? auditChangeFields(prevRec, userRecOf(req.params.username), { omit: USER_CHANGE_OMIT }) : {}) });
   else logAudit({ user: req.user?.username, action: '사용자 로그인 차단 거부', target: req.params.username, detail: r.reason || '', ip: req.ip || '' });
   res.status(r.ok ? 200 : 400).json(r);
 });
@@ -297,9 +313,11 @@ adminRouter.post('/users/:username/totp/confirm', adminOnly, (req, res) => {
   if (isSelfTarget(req, req.params.username) && !selfRebindVerified(req.params.username, otpCtx(req, 'rebind'))) {   // 20회차 F1
     return res.status(403).json({ ok: false, needCurrentOtp: true, reason: '본인 계정의 OTP 재등록입니다 — 시작할 때 지금 OTP 코드를 확인한 뒤 10분 안에 확정하세요.' });
   }
+  const prevRec = userRecOf(req.params.username);
   const r = confirmTotpEnroll(req.params.username, (req.body || {}).code, { actor: req.user?.username, actorUser: req.user });
   if (r.ok && isSelfTarget(req, req.params.username)) clearSelfRebind(req.params.username, otpCtx(req, 'rebind'));
-  if (r.ok) logAudit({ user: req.user?.username, action: 'OTP 대리 등록 확정', target: req.params.username, ip: req.ip || '' });
+  // OTP 씨앗은 비밀 — 값 없이 '바뀜' 만(재등록이면 totpEnabled 는 그대로라도 씨앗이 바뀐다)
+  if (r.ok) logAudit({ user: req.user?.username, action: 'OTP 대리 등록 확정', target: req.params.username, ip: req.ip || '', ...auditChangeFields({ totpEnabled: !!prevRec?.totpEnabled }, { totpEnabled: true, totpSecret: true }) });
   res.status(r.ok ? 200 : 400).json(r);
 });
 adminRouter.post('/users/:username/totp/disable', adminOnly, (req, res) => {
@@ -309,9 +327,10 @@ adminRouter.post('/users/:username/totp/disable', adminOnly, (req, res) => {
   // 클라이언트가 `{"force":true}` 를 실어 수퍼관리자 OTP 해제 가드를 무력화할 수 있었다
   // (재감사에서 실행 재현: 해제 → 임시 비번 로그인 → 자력 OTP 등록 → 계정 탈취).
   // 허용 필드만 골라 넘기고, force 는 서버 내부에서만 설정한다.
+  const prevRec = userRecOf(req.params.username);
   const r = disableTotp(req.params.username, { password: (req.body || {}).password, actor: req.user?.username, actorUser: req.user });
   if (r.ok) clearSelfRebind(req.params.username, otpCtx(req, 'disable'));   // 22회차 D-10: 한 번 확인 = 한 번 변경
-  if (r.ok) logAudit({ user: req.user?.username, action: 'OTP 해제(관리자)', target: req.params.username, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'OTP 해제(관리자)', target: req.params.username, ip: req.ip || '', ...(prevRec ? auditChangeFields(prevRec, userRecOf(req.params.username), { omit: USER_CHANGE_OMIT }) : {}) });
   else logAudit({ user: req.user?.username, action: 'OTP 해제 거부', target: req.params.username, detail: r.reason || '', ip: req.ip || '' });
   res.status(r.ok ? 200 : 400).json(r);
 });

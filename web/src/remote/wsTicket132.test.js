@@ -30,6 +30,10 @@ describe('wsTicket — 순수 판정', () => {
     const post = vi.fn(async () => ({ ok: true, wst: ID }));
     await expect(requestWsTicket(post)).resolves.toBe(ID);
     expect(post).toHaveBeenCalledWith('/remote/ws-ticket', {}, { timeoutMs: WS_TICKET_TIMEOUT_MS });
+    // v3.111(작업 기록 A9): 매핑 id 를 주면 본문에 싣는다(서버가 티켓 발급 기록에 대상을 남긴다) — 토큰 · 비밀은 싣지 않는다.
+    const post2 = vi.fn(async () => ({ ok: true, wst: ID }));
+    await expect(requestWsTicket(post2, 'm-1')).resolves.toBe(ID);
+    expect(post2).toHaveBeenCalledWith('/remote/ws-ticket', { mappingId: 'm-1' }, { timeoutMs: WS_TICKET_TIMEOUT_MS });
     expect(WS_TICKET_TIMEOUT_MS).toBeLessThan(30_000); // 서버 티켓 수명(30초)보다 짧게 — 받은 티켓이 이미 만료이지 않게
     await expect(requestWsTicket(async () => ({ ok: false, reason: '원격 접속 권한이 없습니다' }))).rejects.toThrow('원격 접속 권한이 없습니다');
     await expect(requestWsTicket(async () => ({}))).rejects.toThrow(/티켓/);
@@ -65,7 +69,7 @@ describe('화면 배선(RemoteConsole.jsx — 주석 제거 후)', () => {
 
   it('SSH: 접속마다 티켓을 받은 뒤에 WS 를 열고, 기다리는 사이 새 시도 · 창 닫힘이면 열지 않는다', () => {
     const iTerm = ssh.indexOf('new Terminal(');
-    const iTicket = ssh.indexOf('wst = await requestWsTicket(postJson)');
+    const iTicket = ssh.indexOf('wst = await requestWsTicket(postJson, mapping.id)');
     const iGuard = ssh.indexOf('if (attempt !== attemptRef.current || !elRef.current) return;', iTicket);
     const iWs = ssh.indexOf('new WebSocket(sshWsUrl(location, wst))');
     expect(iTerm).toBeGreaterThan(-1);
@@ -81,7 +85,7 @@ describe('화면 배선(RemoteConsole.jsx — 주석 제거 후)', () => {
   });
 
   it('SSH: 티켓을 못 받으면 접속하지 않고 사유를 오류 막대에 보인다(토큰을 싣는 폴백 없음)', () => {
-    const i = ssh.indexOf('wst = await requestWsTicket(postJson)');
+    const i = ssh.indexOf('wst = await requestWsTicket(postJson, mapping.id)');
     const seg = ssh.slice(i, ssh.indexOf('new WebSocket(', i));
     expect(seg).toMatch(/catch \(e\) \{[\s\S]*const why = wsTicketFailText\(e\);[\s\S]*setPhase\('error'\); setStatus\(why\); stopTimer\(\);\s*return;/);
     expect(seg).toMatch(/if \(attempt !== attemptRef\.current\) return;/); // 옛 시도의 실패가 새 시도의 화면을 바꾸지 않는다

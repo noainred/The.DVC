@@ -183,6 +183,12 @@ export function serversForThisNode({ servers = load().servers, agentName = confi
 }
 /** 특정 엣지 몫(중앙의 config 서빙용 — 비밀번호 포함: 엣지가 Veeam 에 로그인해야 한다). */
 export function serversForAgent(agentName) { return coreForAgent(load().servers, agentName); }
+/**
+ * 데모(mock) Veeam 서버인가 — 판정 코어 하나(보안 잔여 11-27 L7 반증 2회차 nit). 폴러(collectOne — 데모 서버는 수집하지 않는다)와
+ *   백업 실행 데모 판본(routes/api/backupRun.js — 데모 계정에는 데모 서버만)이 같은 함수를 쓴다(예전 둘이 대소문자 규칙이 달랐다 — 'MOCK-…' 는
+ *   폴러가 실제 서버로 수집하면서 데모 판본에는 데모로 실렸다). 대소문자를 구분한다(폴러의 예전 규칙).
+ */
+export const isDemoVeeamServerId = (id) => String(id ?? '').startsWith('mock-');
 /** 이 vCenter 에 연결된 서버(비밀 없음). */
 export function serversForVcenter(vcenterId) {
   return load().servers.filter((d) => d.enabled !== false && Array.isArray(d.vcenterIds) && d.vcenterIds.includes(vcenterId)).map(redact);
@@ -218,6 +224,34 @@ export function applyPulledServers(list) {
       { host: d.host, port: String(d.port), username: d.username }, ['host', 'port', 'username']);
   }).map((d) => d.id);
   return { count: clean.length, rejected: (Array.isArray(list) ? list.length : 0) - clean.length, removed: [...before].filter((id) => !now.has(id)), moved };
+}
+
+/**
+ * 결정 D7(2026-12-19 사용자 '법인별 엣지 수는 유동적' · '엣지 이관 화면 하나'): 담당 엣지(agent)만 일괄로 바꾼다 — 엣지가 늘거나 줄 때 장비를 옮긴다.
+ *   접속처(host · 계정 · 포트)는 그대로라 저장 비밀은 승계한다(저장 함수의 'agent 변경은 승계' 와 같은 규칙 — util/secretCarry.js 는 접속처 변경에만).
+ *   쓰기는 한 번 · 쓰기 성공 뒤에만 메모리를 바꾼다. 중앙 전용(엣지 사본은 다음 pull 이 덮는다 — 라우트가 엣지 노드에서 막는다).
+ * @param {string[]} ids 옮길 id(글자만 · 없는 id 는 missing)
+ * @param {string} agent 새 담당('' = 중앙 직접)
+ * @returns {{ changed:Array<{id:string,name:string,from:string}>, same:string[], missing:string[] }}
+ */
+export function setAgentMany(ids, agent) {
+  assertWritable();
+  const db = load();
+  const to = String(agent ?? '').trim().slice(0, 64);
+  const want = new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x));
+  const changed = []; const same = []; const seen = new Set();
+  let next = db.servers.slice();
+  for (let i = 0; i < next.length; i++) {
+    const d = next[i];
+    if (!want.has(d.id) || seen.has(d.id)) continue;
+    seen.add(d.id);
+    const from = String(d.agent ?? '').trim();
+    if (from.toLowerCase() === to.toLowerCase()) { same.push(d.id); continue; }   // 대소문자만 다르면 같은 엣지(util/agentKey.js 규칙) — 이관으로 세지 않는다
+    changed.push({ id: d.id, name: String(d.name ?? ''), from });
+    next[i] = { ...d, agent: to };
+  }
+  if (changed.length) commit(db, next);
+  return { changed, same, missing: [...want].filter((x) => !seen.has(x)) };
 }
 
 export function _resetForTest() { _db = null; loadErr.clear(); }

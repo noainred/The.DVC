@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>설정 › 수집 작업자 — 켜짐 · 정상</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></div>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+    <div style="min-width: 0; flex: 1 1 520px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 800">수집 작업자</h1>
+      <div class="muted" style="margin-top: 4px">vCenter · VM 수집을 별도 프로세스가 맡습니다. 이 포탈 프로세스는 결과를 받아 합치고 보여 주는 일만 합니다.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="tag ok">켜짐 · 작업자 4개 정상</span>
+      <button class="btn">작업자 수 · 자동(4)</button>
+      <button class="btn">다시 배정</button>
+      <button class="btn">끄기</button>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">포탈 프로세스 · 메인 스레드</div><div class="v" style="color: #86efac">6%</div><div class="muted" style="font-size: 11.5px">수집 분리 전 같은 시각대 평균 81%</div><div class="bar"><div style="width: 6%; height: 100%; background: #22c55e"></div></div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">작업자 CPU 합</div><div class="v">212%</div><div class="muted" style="font-size: 11.5px">16코어 중 약 2.1코어 · 한 코어 = 100%</div><div class="bar"><div style="width: 13%; height: 100%; background: #3b82f6"></div></div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">수집 대상</div><div class="v">vCenter 30 · VM 8,214</div><div class="muted" style="font-size: 11.5px">호스트 742 · 작업자가 맡은 것 30 / 30</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">가장 오래된 수집</div><div class="v">41초 전</div><div class="muted" style="font-size: 11.5px">수집 주기 30초 · 늦은 vCenter 0</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">작업자 메모리 합</div><div class="v">2.9 GB</div><div class="muted" style="font-size: 11.5px">서버 64 GB 중 · 포탈 1.4 GB</div></div>
+  </div>
+
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">작업자</div>
+      <div class="muted" style="font-size: 12px">포탈이 띄우고 감시합니다. 죽으면 다시 띄우고, 그동안 그 작업자의 vCenter 는 ‘오래됨’ 으로 보입니다.</div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 980px">
+      <thead><tr>
+        <th scope="col" style="width: 13%">작업자</th><th scope="col" style="width: 11%">상태</th><th scope="col" style="width: 13%">CPU</th><th scope="col" style="width: 10%">메모리</th><th scope="col" style="width: 11%">담당 vCenter</th><th scope="col" style="width: 9%">VM</th><th scope="col" style="width: 11%">마지막 수집</th><th scope="col" style="width: 11%">한 주기 소요</th><th scope="col" style="width: 11%">다시 띄운 횟수</th>
+      </tr></thead>
+      <tbody>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">vc-1</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">58%</span><div class="bar"><div style="width: 58%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">742 MB</td><td class="mono">8</td><td class="mono">2,061</td><td>12초 전</td><td class="mono">9.4초</td><td class="mono">0</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">vc-2</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">54%</span><div class="bar"><div style="width: 54%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">731 MB</td><td class="mono">7</td><td class="mono">2,048</td><td>8초 전</td><td class="mono">8.8초</td><td class="mono">0</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">vc-3</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">49%</span><div class="bar"><div style="width: 49%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">718 MB</td><td class="mono">8</td><td class="mono">2,055</td><td>21초 전</td><td class="mono">11.2초</td><td class="mono">1 · 어제 03:12</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6" class="mono">vc-4</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">51%</span><div class="bar"><div style="width: 51%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">725 MB</td><td class="mono">7</td><td class="mono">2,050</td><td>3초 전</td><td class="mono">10.1초</td><td class="mono">0</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">vCenter 배정</div>
+      <div class="muted" style="font-size: 12px">VM 수가 고르게 나뉘도록 자동으로 배정합니다. 한 줄을 눌러 작업자를 고정할 수 있습니다.</div>
+      <div style="margin-left: auto; display: flex; gap: 8px"><span class="tag blue">자동 28</span><span class="tag warn">수동 고정 2</span></div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 980px">
+      <thead><tr>
+        <th scope="col" style="width: 20%">vCenter</th><th scope="col" style="width: 14%">법인</th><th scope="col" style="width: 9%">VM</th><th scope="col" style="width: 9%">호스트</th><th scope="col" style="width: 14%">담당 작업자</th><th scope="col" style="width: 16%">마지막으로 받은 때</th><th scope="col" style="width: 18%">상태</th>
+      </tr></thead>
+      <tbody>
+        <tr><td class="mono">vcenter-kr-seoul-01</td><td>한국 본사</td><td class="mono">1,204</td><td class="mono">96</td><td><span class="mono">vc-1</span> <span class="tag warn">고정</span></td><td>12초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td class="mono">vcenter-pl-wroclaw-01</td><td>폴란드</td><td class="mono">612</td><td class="mono">58</td><td class="mono">vc-2</td><td>8초 전</td><td><span class="tag ok">정상</span> <span class="muted">왕복 820ms</span></td></tr>
+        <tr><td class="mono">vcenter-us-east-01</td><td>미국 동부</td><td class="mono">540</td><td class="mono">44</td><td class="mono">vc-3</td><td>21초 전</td><td><span class="tag ok">정상</span> <span class="muted">왕복 905ms</span></td></tr>
+        <tr><td class="mono">vcenter-cn-nanjing-01</td><td>중국 난징</td><td class="mono">498</td><td class="mono">40</td><td class="mono">vc-4</td><td>3초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td class="mono">vcenter-vn-haiphong-01</td><td>베트남</td><td class="mono">377</td><td class="mono">31</td><td class="mono">vc-2</td><td>9초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td class="mono">vcenter-id-karawang-01</td><td>인도네시아</td><td class="mono">301</td><td class="mono">26</td><td><span class="mono">vc-3</span> <span class="tag warn">고정</span></td><td>22초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td class="mono">vcenter-kr-ochang-01</td><td>한국 오창</td><td class="mono">288</td><td class="mono">24</td><td class="mono">vc-1</td><td>13초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td class="mono">vcenter-edge-az-01</td><td>미국 애리조나</td><td class="mono">195</td><td class="mono">20</td><td class="muted">법인 엣지(위임)</td><td>44초 전</td><td><span class="tag blue">엣지가 수집</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="muted" style="font-size: 12px; margin-top: 8px">30개 중 8개 표시 · 법인 엣지가 수집하는 vCenter 는 그대로 두고 표에만 함께 보입니다.</div>
+  </div>
+
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 수치는 전부 가짜입니다(‘분리 전 81%’ 포함 — 실제 효과는 구현 뒤 측정값으로 채웁니다).</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1010}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

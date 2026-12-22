@@ -43,6 +43,7 @@ import { buildInventoryAsync, buildCoreAsync, hostKeyOf } from '../../servicemap
 import { createYielder } from '../../util/timeSlice.js';   // 8차 보강 C5: 판정 · 집계는 15ms 조각으로 양보
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
+import { storeUnreadReason, storeResetRefusal } from '../../util/storeUnreadReason.js';   // 화면 반증 11d S11d-4: 읽기 오류 · 섞임 사유 하나
 import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, storeSaveError, unsafeCorpId, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath, pinFor, pinEntries, withPin, withoutPin, setPinRec } from '../../servicemap/store.js';
 import { mergeLatestRows, rowsByAgentKeyOf, makeCapOf, clampEdgeTs } from './corpUsage.js';
 // v2.987 물리서버 폴더 규칙 — 배치 판정은 물리서버 폴더의 것 하나를 부른다(도메인 모듈 — routes 를 import 하지 않는다)
@@ -826,7 +827,9 @@ export function registerSvcInventory(api) {
       if (!f.ok) return res.status(429).json({ ok: false, error: 'tooSoon', reason: `입력은 ${f.agoSec}초 전에 이미 다시 읽었습니다(다른 사용자일 수 있습니다) — 새로고침하면 그 입력이 보입니다. ${f.waitSec}초 뒤에 다시 읽을 수 있습니다.`, waitSec: f.waitSec, agoSec: f.agoSec });
     }
     const err = storeLoadError();
-    if (err) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: `서비스 인벤토리 저장소를 읽지 못했습니다 — ${err.map || err.pins}. 빈 트리로 시작하지 않습니다(백업 복원 또는 전체 범위 관리자의 초기화).`, corrupt: err, canReset: fleetAdmin(req.user, snap) });
+    // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)면 초기화를 권하지 않는다 — 초기화가 읽히는 원본을 .corrupt 로 치웠다. 저장소가 30초마다 다시 읽는다.
+    //   11d S11d-4: 하나는 읽기 오류 · 하나는 손상(mixed)이면 '원본은 그대로' 만 말하지 않는다 — 사유는 util/storeUnreadReason.js 하나(물리서버 폴더와 같은 판정).
+    if (err) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: storeUnreadReason(err, '서비스 인벤토리 저장소') || `서비스 인벤토리 저장소를 읽지 못했습니다 — ${err.map || err.pins}. 빈 트리로 시작하지 않습니다(백업 복원 또는 전체 범위 관리자의 초기화).`, corrupt: err, canReset: !err.readError && fleetAdmin(req.user, snap), ...(err.readError ? { readError: true } : {}), ...(err.mixed ? { mixed: true } : {}) });
     // 8차 F3: 물리서버 폴더 경로 목록은 그 도구(bm-folders) 접근이 있는 계정에만 — 물리서버 폴더 쪽이 svcLinks 를 svc-inventory 접근으로 거르는 것과 짝. 캐시 열쇠에도 넣는다
     const bmfOk = userToolAllowed(req.user, 'bm-folders');
     const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|f${bmfOk ? 1 : 0}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}|s${storeSaveError() ? 1 : 0}`;   // s: 디스크 저장 실패 표지(8차 보강 A7 — 세대가 그대로여도 띠가 바뀐다)
@@ -1021,6 +1024,10 @@ export function registerSvcInventory(api) {
       const snap = store.get();
       const { g, inv, members, allowed, admin } = await inventoryFor(req, snap);
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
+      // 시안 충실 v3.117(판 '구성원 CSV'): ?service=<id> 면 그 서비스 구성원만 — inv.services 는 이미 범위 안 법인만이라 범위 밖 · 없는 서비스는 404(구성원 API 와 같은 응답).
+      //   열 · 가림 · 내보내기 잠금은 전체 CSV 와 같은 경로를 탄다(따로 만들지 않는다).
+      const onlySvc = t(req.query.service);
+      if (onlySvc && !svcById.has(onlySvc)) return res.status(404).json({ ok: false, reason: '서비스를 찾지 못했습니다.' });
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
       const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
@@ -1030,7 +1037,9 @@ export function registerSvcInventory(api) {
       for (const m of members) {   // 가린 판본은 보이는 순서(v2.990)
         if (allowed && !allowed.has(m.corp)) continue;
         if (!m.corp && allowed) continue;
-        const r = inv.resolved.get(m.key); const s = r.serviceId ? svcById.get(r.serviceId) : null;
+        const r = inv.resolved.get(m.key);
+        if (onlySvc && r.serviceId !== onlySvc) continue;
+        const s = r.serviceId ? svcById.get(r.serviceId) : null;
         const gl = s?.globalId ? globalById.get(s.globalId) : null;
         // 드리프트 칸 — 고정한 구성원만 뜻이 있다. 자동 판정을 모르면(태그 못 읽음) '없음' 과 구별해 적는다(3차 반증 9)
         const drift = r.src !== 'pin' ? '' : r.drift ? `고정과 다름(자동: ${svcById.get(r.auto?.serviceId)?.name || r.auto?.serviceId || '—'})`
@@ -1044,7 +1053,9 @@ export function registerSvcInventory(api) {
           m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (Object.hasOwn(BACKUP, m.backup) ? BACKUP[m.backup] : '모름')), m.host || '', m.kind === 'vm' ? m.ip : '']));
       }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`);
+      // 파일 이름에는 서비스 id 의 안전한 글자만(이름은 한글 · 따옴표가 들어갈 수 있어 싣지 않는다)
+      const svcTag = onlySvc ? `-${onlySvc.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'svc'}` : '';
+      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory${svcTag}-${todayStamp()}.csv"`);
       res.send(lines.join('\r\n'));
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
     finally { lock.release(); }
@@ -1109,6 +1120,7 @@ export function registerSvcInventory(api) {
         }
         if (op === 'store.reset') {
           if (!storeLoadError()) return res.status(409).json({ ok: false, reason: '저장소가 정상입니다 — 초기화할 것이 없습니다.' });
+          { const le = storeLoadError(); if (le.readError) return res.status(409).json({ ok: false, error: 'readError', ...(le.mixed ? { mixed: true } : {}), reason: storeResetRefusal(le) }); }   // 화면 반증 11c S11c-2 · 11d S11d-4(섞임)
           const r = resetCorrupt(); audit('service-map', `손상본 보존: ${r.moved.join(', ') || '(없음)'}${r.notMoved ? ` · 옮기지 못해 초기화하지 않음: ${r.notMoved.join(', ')}` : ''}${!r.ok && !r.notMoved ? ' · 빈 저장소를 디스크에 쓰지 못함(자동 재시도)' : ''}`);
           // 반증 N3: 문구는 실제로 한 일(moved · notMoved)대로 — 옮기지 못한 손상본은 그대로 두고 초기화하지 않는다
           if (r.notMoved) return res.status(500).json({ ok: false, error: 'preserveFailed', reason: `손상본(${r.notMoved.join(', ')})을 옮기지 못해 그 파일은 초기화하지 않았습니다 — 파일 권한 · 디스크를 확인한 뒤 다시 하십시오.`, rev: storeRev(), result: r });

@@ -20,11 +20,11 @@ const hex = (n, w) => n.toString(16).padStart(w, '0');
 function seedOf(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; }
 
 /** v3.17.0: 설치 위치(dir — '' 기본 경로)에 맞춘 준비 줄 — 데모에서 설치 디렉터리를 바꿔 설치해도 실데이터와 같은 해석을 탄다. */
-function readyLines(name, dir = '') {
+function readyLines(name, dir = '', installed = null) {
   const st = STATE[name] || 'clean'; const hw = hwOf(name);
   const P = pathsFor(dir) || pathsFor('');
   const pSha = st === 'version' ? 'a'.repeat(64) : programSha(); const wSha = wrapperSha(P.dir);
-  const inst = st !== 'nopy';
+  const inst = installed === false ? false : st !== 'nopy';   // v3.83.0: 제거 뒤 확인(데모) — 설치되지 않은 줄
   return [
     '##DR 1', st === 'nopy' ? '##DR py -' : '##DR py 3.6.8',
     inst ? `##DR file ${P.program} ${pSha} 0:0:644` : `##DR file ${P.program} - -`,
@@ -90,9 +90,9 @@ function runLines(name) {
 }
 
 /** @returns {{ready:string[], out:string[], outBytes:number, truncated:boolean, code:number|null, stderr:string}} */
-export function demoAuditOutput(id, mode, dir = '') {
+export function demoAuditOutput(id, mode, dir = '', { installed = null } = {}) {
   const name = nameOf(id);
-  const ready = readyLines(name, dir);
+  const ready = readyLines(name, dir, installed);
   const st = STATE[name] || 'clean';
   const canRun = mode === 'run' && !['nosudo', 'nopy', 'version'].includes(st);
   const out = canRun ? runLines(name) : [];

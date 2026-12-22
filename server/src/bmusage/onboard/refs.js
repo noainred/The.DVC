@@ -13,7 +13,7 @@ import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
 import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
-import { loadRegistry as loadIdracRegistry, registryLoadError as idracLoadError } from '../../idrac/registry.js';
+import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
@@ -178,6 +178,33 @@ export function legacyAccountWriteIssue(before, input = {}) {
   if (refs === null) return { ok: false, code: 'usage-unknown', status: 503, reason: '서버 접속 상태 파일을 읽지 못해 이 계정이 계층 지정에 쓰이는지 모릅니다 — 비밀번호를 바꾸지 않았습니다.' };
   if (refs.length) return { ok: false, code: 'use-server-access', status: 409, reason: '이 공통 계정은 계층 지정(법인 › OS 종류)에 쓰이고 있습니다 — 새 비밀번호는 설정 › 보안 › 서버 접속 › 공통 계정에서 저장하세요(그 계정을 쓰는 서버 한 대로 먼저 확인합니다).' };
   return null;
+}
+
+/**
+ * iDRAC 공통 계정 저장의 앞 · 뒤(2026-12-22 R71M-1). 사본은 iDRAC 등록부에 있다 — 계정을 바꾸기 **전에** 지금 값과 같은 사본(= 이어진 것 · 표지가 없던 때의 것도)에 표지를 적어야
+ *   바꾼 뒤 다음 온보딩 적용이 그것만 다시 복사하고, 그 서버만 따로 바꾼 것(일괄 변경 · 손 수정)은 그대로 둔다. **같은 비밀번호를 다시 넣은 저장**은 '사본 전부를 다시 복사' 라는 뜻이라 전부에 적는다.
+ *  · `idracAccountIssue` — 등록부를 못 읽으면 저장하지 않는다(본인 OTP 앞) · `markBeforeIdracSave` — 표지(못 적으면 저장하지 않는다) · `idracCopyCounts` — 저장 뒤 화면이 말할 대수.
+ */
+const idracPw = (input) => (typeof input.password === 'string' && input.password !== '' && input.password !== '********' ? input.password : null);
+const touchesCopies = (before, input) => !!before && before.kind === 'idrac' && (before.copies || []).length > 0
+  && (idracPw(input) !== null || (input.username !== undefined && t(input.username) !== before.username));
+export function idracAccountIssue(before, input = {}) {
+  return touchesCopies(before, input) && idracLoadError()
+    ? { ok: false, code: 'registry-unreadable', status: 503, reason: 'iDRAC 등록부를 읽지 못해 이 계정을 복사해 둔 서버를 모릅니다 — 저장하지 않았습니다.' } : null;
+}
+export function markBeforeIdracSave(before, input = {}) {
+  if (!touchesCopies(before, input)) return { ok: true, changed: 0 };
+  const all = idracPw(input) === before.password && (input.username === undefined || t(input.username) === before.username);
+  const mine = new Set(before.copies);
+  const set = idracShared().filter((x) => mine.has(String(x.id)) && (all || KS.idracCopyStateOf(before, x, true) === 'fresh')).map((x) => String(x.id));
+  try { return markCredCopies({ accountId: before.id, set }); }
+  catch (e) { return { ok: false, code: 'write-failed', status: 500, reason: `iDRAC 등록부에 사본 표지를 적지 못해 계정을 저장하지 않았습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` }; }
+}
+export function idracCopyCounts(accountId) {
+  const a = KS.accountById(accountId); if (!a || a.kind !== 'idrac') return {};
+  const mine = new Set(a.copies || []); const n = { stale: 0, own: 0 };
+  for (const x of idracShared()) if (mine.has(String(x.id))) { const st = KS.idracCopyStateOf(a, x, true); if (st !== 'fresh') n[st] += 1; }
+  return { ...(n.stale ? { copiesStale: n.stale } : {}), ...(n.own ? { copiesOwn: n.own } : {}) };
 }
 
 export function accountUseIssue(before, after = {}) {

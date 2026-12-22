@@ -110,6 +110,29 @@ export async function probeTarget(t, { timeoutMs, slots = null, resolve = resolv
   }
 }
 
+/**
+ * v3.82 — 연속 측정 엔진의 창 쓰기(startPingMonitor 가 쓴다 · 시험이 직접 부른다).
+ *   · 주기 창: insertManyAsync — 쓰기 차례를 기다린다(ping/db.js). 기다리는 창은 pend 에 둔다.
+ *   · 종료 창(final — stopPingMonitor 뒤 process.exit): 동기 insertMany. 차례를 기다리던 앞 창도 **먼저** 동기로 쓴다 —
+ *     기다리던 쪽은 차례를 얻은 뒤 skip 으로 보고 다시 쓰지 않는다(창이 사라지거나 두 번 들어가지 않게).
+ *   · DB 가 아직 열리지 않았으면 예전처럼 열기를 기다려 쓴다 · 비동기판이 없는 DB(메모리 대체)는 동기판.
+ * @param {() => object|null} getDb  열린 DB(없으면 null)
+ * @param {() => Promise<object>} open
+ */
+export function createPingWriter(getDb, open) {
+  const pend = new Set();
+  return (rows, o = {}) => {
+    const db = getDb();
+    if (!db) return open().then((d) => d.insertMany(rows));
+    if (o.final || !db.insertManyAsync) {
+      for (const p of [...pend]) { pend.delete(p); try { db.insertMany(p); } catch (e) { console.warn(`[ping] 종료 전 대기 창 적재 실패: ${e?.message || e}`); } }
+      return db.insertMany(rows);
+    }
+    pend.add(rows);
+    return db.insertManyAsync(rows, { skip: () => !pend.delete(rows) }).finally(() => pend.delete(rows));
+  };
+}
+
 /** live 측정 대상 — mock 데모 잔존 대상(id 'mock-')은 실제로 재지 않는다(가짜 주소 프로브 잡음 방지). */
 const liveTargets = () => enabledTargets().filter((t) => !String(t.id).startsWith('mock-'));
 
@@ -197,7 +220,7 @@ export function createPingEngine({
     }
     windowStart = end;
     if (rows.length) {
-      try { const p = write(rows); if (p && typeof p.catch === 'function') p.catch(onError); } catch (e) { onError(e); }
+      try { const p = write(rows, { final: reason === 'stop' }); if (p && typeof p.catch === 'function') p.catch(onError); } catch (e) { onError(e); }
     }
     flushes += 1;
     lastFlush = { at: end, rows: rows.length, up: rows.filter((r) => r.ok).length, reason };
@@ -292,7 +315,7 @@ export async function pollOnce() {
       }
     };
     await Promise.all(Array.from({ length: Math.min(config.ping.concurrency, targets.length) }, worker));
-    if (results.length) db.insertMany(results);
+    if (results.length) { if (db.insertManyAsync) await db.insertManyAsync(results); else db.insertMany(results); }   // v3.82: 쓰기 차례를 기다린다(db.js)
     return { measured: results.length, up: results.filter((r) => r.ok).length };
   } finally {
     running = false;
@@ -347,11 +370,13 @@ export function startPingMonitor() {
     console.log(`[ping] 데모 모니터 시작 (요약 주기=${s.summaryIntervalMs}ms — 합성 값)`);
     return;
   }
-  // DB 가 열린 뒤에는 동기로 쓴다 — 종료 경로(stopPingMonitor)가 process.exit 전에 마지막 창을 실제로 쓰게.
+  // DB 가 열린 뒤 종료 경로(stopPingMonitor — final)는 동기로 쓴다 — process.exit 전에 마지막 창을 실제로 쓰게.
+  // v3.82: 주기 창은 쓰기 차례를 기다려 쓴다(insertManyAsync — WAL 체크포인트 워커가 다시 시작하는 동안 주 스레드가 기다리지 않게).
+  //   차례를 기다리는 창은 pend 에 두고, 종료 경로가 그 창도 동기로 먼저 쓴다(기다리던 쪽은 skip 으로 다시 쓰지 않는다 — 창이 사라지거나 두 번 들어가지 않게).
   let dbNow = null;
   getPingDb().then((d) => { dbNow = d; }).catch(() => {});
   engine = createPingEngine({
-    write: (rows) => (dbNow ? dbNow.insertMany(rows) : getPingDb().then((db) => db.insertMany(rows))),
+    write: createPingWriter(() => dbNow, getPingDb),
     prune: () => (config.ping.retentionDays > 0 ? getPingDb().then((db) => db.prune(Date.now() - config.ping.retentionDays * 86_400_000)) : null),
     subscribe: onPingSettingsChange,
   });

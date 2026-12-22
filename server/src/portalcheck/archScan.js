@@ -60,6 +60,13 @@ export const IMPORT_CYCLE_MAX = 4;
  * 런타임판). 핸들러 안 판정을 새로 만들면 사유와 함께 여기 적을 것.
  */
 export const ROUTE_GATE_ALLOW = Object.freeze({
+  // routes/api/offlineExport.js — v3.86 오프라인 포함 전체 내보내기: 읽기성 POST(내려받기 — 저장 · 상태 변경 없음). 범위 판정은 핸들러 안(vCenter 마다 scopedVcenterIds 밖 404 ·
+  //   등록 해제 vCenter 는 전체 범위만 · 세대 존재 404) · data.csv · 관리자 판본 isAdminDetailUser · 동시 1건 · 감사 한 줄
+  'POST /api/tools/offline-export/zip': '읽기성 POST(내려받기) — vCenter 마다 scopedVcenterIds 밖 404 · 등록 해제는 전체 범위만 · data.csv · isAdminDetailUser(관리자 판본) · v3.86',
+  // routes/api/guestOsNature.js — v3.80 VM 성격 수동 지정: 범위 판정은 핸들러 안(resolveTargets — VM 마다 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 무변경)
+  'PUT /api/tools/guest-os/nature': 'resolveTargets — VM 마다 inUserScope(밖 404) → inUserWriteScope(밖 403) · 하나라도 걸리면 아무것도 바꾸지 않음 · requireRole(admin) · v3.80',
+  'POST /api/tools/guest-os/nature/preview': '읽기성 POST — 바꾸지 않음 · resolveTargets(조회 밖 404) · 사용자 범위 안 VM 만 계산 · requireRole(admin) · v3.80 5축 M2',
+  'POST /api/tools/guest-os/nature/review': 'resolveTargets(같은 판정) — 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 무변경 · requireRole(admin) · v3.80',
   // routes/api/rack.js — 랙 실장도 편집: 법인 범위 판정은 핸들러 안(gate — 대상 id 로 법인을 찾아 조회 밖 404 → 관리자 ∧ 법인 할당 vCenter 전부 쓰기 범위 아니면 403) · 랙 종류는 isFullReadWriteScope
   'POST /api/tools/rack/op': 'runOp — gate(조회 밖 404 → 쓰기 밖 403, 법인 = 할당 vCenter 전부) · type.* 는 isFullReadWriteScope 관리자만 · requireRole(admin) + isAdminDetailUser',
   // routes/api/bmUsage.js — v2.922 베어메탈 NIC ↔ CVP 포트 수동 매핑: 범위 판정은 핸들러 안(조회 밖 404 · 쓰기 범위 밖 403 · 다른 법인 CVP 403)
@@ -208,6 +215,8 @@ export const BIG_JSON_SMALL = Object.freeze({
   'central:/register-collector': '자기등록 — 이름·버전·주소 몇 필드',
   'central:/result': '위임 iDRAC 스캔 잡 결과 — 잡 단위(대역 하나) · 서버 항목 수백 개여도 1MB 아래(v2.287)',
   'central:/capacity-report': '리소스 적정성 요약 — vCenter 단위 집계값(원시 행 없음)',
+  'central:/audit-report': '엣지 작업 기록 — 한 번에 200줄 × 400KB 상한(agent/auditPush.js AUDIT_PUSH_MAX_BYTES · v3.106)',
+  'central:/vc-registry-report': '엣지 vCenter 등록 요약 — 500건 상한 × 약 400B ≈ 200KB(v3.107 · 비밀 없음)',
   'central:/svcmon-config-ack': '배정 sig 확인응답 한 줄',
   'central:/idrac-scan-progress': '진행률 숫자 몇 개',
   'central:/sanswitch-test-result': '연결 테스트 1대 결과',
@@ -220,6 +229,7 @@ export const BIG_JSON_SMALL = Object.freeze({
   'collector:/idrac-scan': '스캔 요청 — 대역 문자열·스캔 계정(라우트 파서 1MB 상한)',
   'collector:/bmstor-collect': '수집 요청 — 서버 목록·SSH 자격증명·마운트(라우트 파서 1MB 상한 · v2.741 정정: 대상 id 만 싣는 것이 아니다)',
   'collector:/isidu-run': '아이실론 du 원격 실행 요청 — 본문 없음(라우트 파서 4KB 상한)',
+  'collector:/storage-run': '스토리지 바로 수집 요청 — 본문 없음(라우트 파서 4KB 상한 · v3.114)',
   'collector:/isidu-test': '아이실론 du 연결 시험 — 대상 하나(비밀 없음 · 라우트 파서 16KB 상한)',
   'collector:/upgrade': '본문 파서가 express.raw(번들 바이너리) — JSON 한도와 무관',
   'collector:/xfer-test': '전송 속도 측정 — 본문을 파서 없이 스트림으로 세고 버린다(octet-stream · XFER_TEST_MAX_BYTES 상한) — JSON 한도와 무관',
@@ -228,6 +238,8 @@ export const BIG_JSON_SMALL = Object.freeze({
 /** util/ 이 바깥을 향해도 되는 예외 — arch2579.test.js 의 UTIL_ALLOW 와 같은 값·같은 사유. */
 export const UTIL_ALLOW = Object.freeze({
   'perf/monitor.js': '루프 지연·스톨 계측은 횡단 관심사(instrumentation) — util 이 기록만 남긴다',
+  'perf/cpuUsage.js': 'CPU 창 표본(프로세스 · 스레드별)도 같은 횡단 계측(2026-12-16 설계 cpu-stability R1) — util/loopLag 가 30초 창에 함께 남긴다',
+  'perf/cpuProfile.js': 'CPU 프로파일 자동 채취 판정도 같은 횡단 계측(2026-12-16 R1) — util/loopLag 가 창마다 넘기기만 한다',
   'vcenter/soapParse.js': '순수 SOAP 파서인데 vcenter/ 아래에 산다 — 워커 풀이 그것을 돌린다(옮기는 것은 별건)',
 });
 

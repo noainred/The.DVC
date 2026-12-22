@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -97,8 +98,7 @@ test('SRV2620-01 — Top-N 이 전체 목록이면(그 외 0개) 지문 없이�
 
 test('SRV2620-01 — DB 는 name_set 을 저장·로드하고(옛 DB 는 열을 추가), 목록 응답에는 싣지 않는다', async () => {
   // 옛 스키마 DB 를 먼저 만든다(name_set 열 없음)
-  const { DatabaseSync } = await import('node:sqlite');
-  const old = new DatabaseSync(process.env.DIRUSAGE_DB_PATH);
+  const old = openRawDb(process.env.DIRUSAGE_DB_PATH);
   old.exec(`CREATE TABLE scans (id INTEGER PRIMARY KEY AUTOINCREMENT, target_id TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '',
     root TEXT NOT NULL, ts INTEGER NOT NULL, total_bytes INTEGER, sum_bytes INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0,
     others_bytes INTEGER NOT NULL DEFAULT 0, others_count INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,

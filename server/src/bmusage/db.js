@@ -36,9 +36,11 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'bm-usage.db');
 import { DAY_OFFSET_MIN, dayKey } from "../util/dayKey.js";
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { walWriteTurn, withWalTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다
 import { PERF_COL_NAMES, PEAK_SQL_COLS, PEAK_META_COLS } from './perfCols.js';
 import * as month from './monthStore.js'; // v2.922: 5분 원시·롤업·장치별 이력은 시간 단위 파일(이 파일은 최신값·장치 목록·마이그레이션 상태)
 import { SNAPSHOT_RESULT_MAX } from './snapshot/command.js'; // v2.923 진단 스냅샷 보관 상한(반증 R4 — 단일 원천)
+import { nextLoopTurn } from '../util/timeSlice.js'; // v3.80: 적재 조각 사이 루프 한 바퀴
 const lockRetry = createLockRetry();
 export { DAY_OFFSET_MIN, dayKey };
 
@@ -83,7 +85,7 @@ async function openDb() {
   try {
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
     const { DatabaseSync } = await import('node:sqlite');
-    conn = openSqlite(new DatabaseSync(FILE()));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커(디스크 경합 실험 io2 — 이 파일 fsync 최대 401ms)
     // ⚠ 새 DB 모듈은 **열자마자 0600**(v2.535 규약 — 워커까지 포함).
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(`CREATE TABLE IF NOT EXISTS usage_history (
@@ -178,7 +180,7 @@ async function openDb() {
       if (!has) {
         const any = conn.prepare('SELECT 1 FROM usage_history LIMIT 1').get();
         if (any) {
-          conn.exec('BEGIN');
+          conn.exec('BEGIN IMMEDIATE');   // v3.82: 여는 때 차례 없이 — IMMEDIATE(util/walCheckpointer.js 머리 ⚠ 늦춘 BEGIN 의 snapshot busy)
           conn.prepare(`INSERT OR REPLACE INTO usage_latest
             (agent,key,ts,name,vcenter_id,src,cpu_pct,mem_pct,disk_busy_pct,disk_used_pct,net_pct,net_bps,hba_pct,hba_bps,io_pct)
             SELECT h.agent,h.key,h.ts,h.name,h.vcenter_id,h.src,h.cpu_pct,h.mem_pct,h.disk_busy_pct,h.disk_used_pct,
@@ -448,7 +450,7 @@ export async function insertUsage(rows = [], agent = '', { devices = [], mounts 
   const acc = { wOk: true, inserted: 0, duplicates: 0, devInserted: 0, wErr: [], devErr: [], mntErr: [], latestErr: null };
   const chunks = chunkByServer(valid, devices, mounts, chunkRows);
   for (let ci = 0; ci < chunks.length; ci++) {
-    if (ci) await new Promise((r) => { setImmediate(r); });   // 조각 COMMIT 뒤 양보(v2.932 E1-03)
+    if (ci) await nextLoopTurn();   // 조각 COMMIT 뒤 양보(v2.932 E1-03) — v3.80: setImmediate 한 번은 check 단계에서 곧바로 이어질 수 있어 루프 한 바퀴로
     const c = chunks[ci];
     // ① 5분 원시 → 1시간 → 1일(시간 단위 파일). INSERT OR IGNORE + 새로 들어간 행만 롤업(이중 계수 금지 — monthStore).
     const w = await month.writeServerRows(c.rows, agent).catch((e) => ({ ok: false, inserted: 0, duplicates: 0, errors: [String(e?.message || e).slice(0, 200)] }));
@@ -456,7 +458,8 @@ export async function insertUsage(rows = [], agent = '', { devices = [], mounts 
     acc.inserted += w.inserted || 0; acc.duplicates += w.duplicates || 0;
     for (const x of (w.errors || [])) acc.wErr.push(x);
     const insertedSet = new Set((w.insertedRows || []).map((r) => r));
-    db.exec('BEGIN');
+    const turnDone = await walWriteTurn(db);   // v3.82: 쓰기 차례(BEGIN … COMMIT 은 아래 한 동기 구간 — 놓는 것도 그 안에서)
+    try { db.exec('BEGIN IMMEDIATE'); } catch (e) { turnDone(); throw e; }   // 차례를 쥔 채 던지지 않는다(워커가 그 파일을 영영 못 옮긴다)
     try {
       for (const r of c.rows) {
         // 원시가 이미 있던 행(같은 ts 재전송)은 최신값도 건드리지 않는다(예전과 같은 동작 — 원시 IGNORE 면 롤업·최신값 모두 그대로).
@@ -472,18 +475,18 @@ export async function insertUsage(rows = [], agent = '', { devices = [], mounts 
       // 예전에는 여기서 곧바로 돌아가 장치·마운트를 건너뛰었다 — 조각에서도 이 조각의 장치·마운트는 건너뛰고, 다른 조각은 계속한다(일시 잠금 하나로 나머지 서버를 잃지 않게).
       if (!acc.latestErr) acc.latestErr = String(e?.message || e).slice(0, 200);
       continue;
-    }
+    } finally { turnDone(); }   // COMMIT · ROLLBACK 과 같은 동기 구간(continue 앞에도 돈다)
     // ② 장치별(5분 → 1시간) · 마운트(일 롤업) · 장치 목록(메인 — 처음 본 순서가 색 순서).
     if (c.devices.length) {
       const dev = await month.writeDeviceRows(c.devices, agent).catch((e) => ({ ok: false, errors: [String(e?.message || e).slice(0, 200)] }));
       acc.devInserted += dev?.inserted ?? 0;
       for (const x of (dev?.errors || [])) acc.devErr.push(x);
-      upsertDeviceList(db, agent, c.devices);
+      await withWalTurn(db, () => upsertDeviceList(db, agent, c.devices));
     }
     if (c.mounts.length) {
       const mnt = await month.writeMountRows(c.mounts, agent).catch((e) => ({ ok: false, errors: [String(e?.message || e).slice(0, 200)] }));
       for (const x of (mnt?.errors || [])) acc.mntErr.push(x);
-      upsertDeviceList(db, agent, c.mounts.map((m) => ({ ...m, kind: 'mount', dev: m.mount })));
+      await withWalTurn(db, () => upsertDeviceList(db, agent, c.mounts.map((m) => ({ ...m, kind: 'mount', dev: m.mount }))));
     }
   }
   if (acc.inserted) { _counts = null; month.invalidateMonthCounts(); }
@@ -509,7 +512,7 @@ function upsertDeviceList(db, agent, list) {
     const ins = db.prepare(`INSERT INTO usage_devices (agent,key,kind,dev,ord,first_ts,last_ts,info) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(agent,key,kind,dev) DO UPDATE SET last_ts=MAX(IFNULL(last_ts,0),excluded.last_ts), info=COALESCE(excluded.info, info)`);
     const groups = new Map();   // key\0kind → { seen:Set<dev>, next:number }
-    db.exec('BEGIN');
+    db.exec('BEGIN IMMEDIATE');
     try {
       for (const d of list) {
         const key = String(d.key || '').trim(); const kind = String(d.kind || ''); const dv = String(d.dev || '').slice(0, 256);
@@ -562,8 +565,8 @@ export async function pruneUsage({ rawDays = 90, dailyDays = 365 * 5, every = 12
       const rule = readRule(readMeta(db, MIGRATE_KEY));
       // 81회차 F1: 멈추는 조건은 읽기 규칙과 같다(예전 표가 원본인 동안) — 삭제 단계 실패는 대조가 끝났으므로 파일 보존을 멈추지 않는다.
       const migHold = rule.legacyRaw;
-      const a = migHold ? { deleted: 0, done: true } : await chunkedDelete(db.prepare('DELETE FROM usage_history WHERE rowid IN (SELECT rowid FROM usage_history WHERE ts < ? LIMIT ?)'), [rawCut], { label: 'bmusage.usage_history' });
-      const b = migHold ? { deleted: 0, done: true } : await chunkedDelete(db.prepare('DELETE FROM usage_daily WHERE rowid IN (SELECT rowid FROM usage_daily WHERE day < ? LIMIT ?)'), [dayCut], { label: 'bmusage.usage_daily' });
+      const a = migHold ? { deleted: 0, done: true } : await chunkedDelete(db.prepare('DELETE FROM usage_history WHERE rowid IN (SELECT rowid FROM usage_history WHERE ts < ? LIMIT ?)'), [rawCut], { label: 'bmusage.usage_history', turn: () => walWriteTurn(db) });
+      const b = migHold ? { deleted: 0, done: true } : await chunkedDelete(db.prepare('DELETE FROM usage_daily WHERE rowid IN (SELECT rowid FROM usage_daily WHERE day < ? LIMIT ?)'), [dayCut], { label: 'bmusage.usage_daily', turn: () => walWriteTurn(db) });
       if (a.deleted || b.deleted) _counts = null;
       const out = { ok: true, rawDeleted: a.deleted, dailyDeleted: b.deleted, done: a.done && b.done, ...(migHold ? { heldForMigration: rule.phase } : {}) };
       if (keep) {
@@ -788,9 +791,9 @@ export async function snapshotInsert(rec) {
   let json = null;
   try { json = rec.result == null ? null : JSON.stringify(rec.result); } catch { json = null; }
   if (json && json.length > SNAPSHOT_RESULT_MAX) json = JSON.stringify({ truncated: true, bytes: json.length });
-  db.prepare(`INSERT OR REPLACE INTO bm_snapshots (id,agent,key,vcenter_id,at,by_user,reason,ok,code,ms,result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+  await withWalTurn(db, () => db.prepare(`INSERT OR REPLACE INTO bm_snapshots (id,agent,key,vcenter_id,at,by_user,reason,ok,code,ms,result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
     .run(String(rec.id), String(rec.agent || ''), String(rec.key), String(rec.vcenterId || ''), Math.round(Number(rec.at)), String(rec.by || '').slice(0, 64),
-      String(rec.reason || '').slice(0, 300), rec.ok ? 1 : 0, String(rec.code || '').slice(0, 32), rec.ms == null ? null : Math.round(Number(rec.ms)), json);
+      String(rec.reason || '').slice(0, 300), rec.ok ? 1 : 0, String(rec.code || '').slice(0, 32), rec.ms == null ? null : Math.round(Number(rec.ms)), json));
   return { ok: true };
 }
 /** 목록 — `since`(보관 기간 시작)보다 오래된 행은 정리 전이어도 내보내지 않는다(반증 R3 — 실행이 없으면 정리도 없던 시절의 7일 넘은 행). */
@@ -819,7 +822,7 @@ export async function snapshotCountSince({ vcenterId = '', since = 0 } = {}) {
 export async function snapshotPrune({ before }) {
   const db = await getDb();
   if (!db) return 0;
-  return Number(db.prepare('DELETE FROM bm_snapshots WHERE at < ?').run(Math.round(Number(before))).changes || 0);
+  return Number((await withWalTurn(db, () => db.prepare('DELETE FROM bm_snapshots WHERE at < ?').run(Math.round(Number(before))))).changes || 0);
 }
 
-export function _resetForTest() { _legacyCols = null; _perfCols = null; _migrateError = null; _latestLiteSql = null; lockRetry.ok(); try { _db?.close?.(); } catch { /* */ } _db = null; _tried = false; _opening = null; _tick = 0; _counts = null; month._resetMonthStoreForTest(); }
+export function _resetForTest() { _legacyCols = null; _perfCols = null; _migrateError = null; _latestLiteSql = null; lockRetry.ok(); try { _db?.close?.(); } catch { /* */ } _walReleaseAllSyncForTest(); _db = null; _tried = false; _opening = null; _tick = 0; _counts = null; month._resetMonthStoreForTest(); }

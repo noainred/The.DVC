@@ -228,7 +228,10 @@ test('④ 소스 산수 — 첫 수집 시각(15초)은 그대로 · 엣지만 �
   const wait = Number(/export const EDGE_FIRST_PULL_WAIT_MS = ([\d_]+);/.exec(poll)?.[1]?.replace(/_/g, ''));
   const pollFirst = Number(/startAdaptiveTimer\(pollMs, tick, \{ firstDelayMs: ([\d_]+)/.exec(poll)?.[1]?.replace(/_/g, ''));
   const pullFirst = Number(/startAdaptiveTimer\(configPullMs, \(\) => pullStorageConfigNow\(\), \{ firstDelayMs: ([\d_]+)/.exec(pull)?.[1]?.replace(/_/g, ''));
-  const pullTimeout = Number(/storage-config\?agent=[\s\S]{0,400}?timeoutMs: ([\d_]+)/.exec(pull)?.[1]?.replace(/_/g, ''));
+  // v3.114: 주기 pull 의 시한은 PULL_FETCH 상수(바로 수집 요청은 따로 짧은 시한을 넘긴다) — 기본값이 그 상수인지도 본다.
+  const pullTimeout = Number(/export const PULL_FETCH = Object\.freeze\(\{ timeoutMs: ([\d_]+)/.exec(pull)?.[1]?.replace(/_/g, ''));
+  assert.match(pull, /async function _pullStorageConfigNow\(\{ timeoutMs = PULL_FETCH\.timeoutMs, retries = PULL_FETCH\.retries \} = \{\}\)/, '주기 pull 의 기본 시한 = PULL_FETCH');
+  assert.match(pull, /storage-config\?agent=[\s\S]{0,400}?timeoutMs, retries \}/, 'fetch 가 그 시한을 쓴다');
   assert.ok([wait, pollFirst, pullFirst, pullTimeout].every(Number.isFinite), `${wait} ${pollFirst} ${pullFirst} ${pullTimeout}`);
   assert.equal(pollFirst, 15_000, '첫 수집 시각을 통째로 미루면 첫 push(45초)·첫 노드 부하 표본(40초)과 순서가 뒤집힌다(2회차 N1·N2)');
   assert.ok(pollFirst + wait >= pullFirst + pullTimeout, `15초 + 상한 ${wait} 이 첫 pull 한 번(${pullFirst} + ${pullTimeout})을 덮어야 한다`);
@@ -262,7 +265,7 @@ test('⑤ SSH_EXEC_TIMEOUT_MS 가 3분보다 길면 로컬 값으로 쓴다(올�
     assert.equal(iv.runtimeIntervals().isiCmdTimeoutMs, 60_000, '중앙 지정이 우선');
     assert.equal(from(), 'central');
     // 다른 항목은 옛 env 의 영향을 받지 않는다
-    assert.equal(iv.envIntervals().pollMs, 3_600_000);
+    assert.equal(iv.envIntervals().pollMs, 10 * 60_000, '수집 주기 기본값(v3.90.0 — 10분)');
   } finally {
     delete process.env.STORAGE_ISI_CMD_TIMEOUT_MS;
     if (keep === undefined) delete process.env.SSH_EXEC_TIMEOUT_MS; else process.env.SSH_EXEC_TIMEOUT_MS = keep;

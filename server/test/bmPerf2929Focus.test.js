@@ -355,7 +355,13 @@ test('F4 법인 상한 경쟁 — 세션이 끝나는 동안(끝 구독자 대�
   rules2.focus.corpMax = 2;
   const e = await F.startFocusLocal({ target: tgt('FE'), reason: '상한을 올린 뒤', by: 'op' });
   assert.equal(e.status, 'queued', '새 요청은 대기열 뒤');
-  assert.equal((await O.focusGet(d.id)).status, 'running', '대기열 앞이 먼저(올린 상한으로)');
+  assert.equal(F.focusActiveCount(), 2, '대기열 앞(D)이 올린 상한으로 시작했다(메모리 상태 — 판정의 기준)');
+  assert.equal(F.focusQueuedCount(), 1, '새 요청(E)만 대기');
+  // DB 기록(focusUpdate)은 v3.82 부터 쓰기 차례(WAL 체크포인트 워커 — opsDb.js) 뒤라 몇 틱 늦게 닿는다 — 닿을 때까지 기다려 본다
+  let dSt = null;
+  for (let i = 0; i < 100 && dSt !== 'running'; i++) { dSt = (await O.focusGet(d.id))?.status; if (dSt !== 'running') await new Promise((r) => setTimeout(r, 10)); }
+  assert.equal(dSt, 'running', '대기열 앞이 먼저(올린 상한으로)');
+  assert.equal((await O.focusGet(e.id)).status, 'queued', '새 요청은 DB 에서도 대기');
   F._resetFocusForTest();
 });
 

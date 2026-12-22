@@ -139,6 +139,11 @@ function hostMovesOf(raw, form) {
   return urlOriginOf(raw) !== urlOriginOf(form);
 }
 /**
+ * 2026-12-22 R71M-2: 새 주소가 저장된 항목과 **다른 접속처**인가(스킴 · 이름 · 포트 — 수집이 실제로 붙는 곳). 표기만 다른 값(':443' · 대소문자)은 거짓.
+ *   온보딩 주소 키(`hostKeyOf`)는 포트 · 스킴을 떼어 같은 서버를 찾는 용도라, 공통 비밀번호를 새 접속처에 저장하는 행이 '묶음 아님' 이었다.
+ */
+export function idracEndpointMoves(saved, next) { return hostMovesOf(String(saved ?? '').trim().slice(0, 2048), canonIdracCore(String(next ?? '').trim().slice(0, 2048)).host); }
+/**
  * 비밀 승계 · 결속 비교에 쓰는 **저장값 쪽 키**(새 값 쪽은 canonIdracHost(새 값).host): 접속처가 그대로면 지금 꼴(겉모양 차이는 이동이 아니다),
  *   바뀌면 원문 그대로(지금 꼴의 새 값과 늘 달라 '이동' — 65회차 원칙: 옛 판이 깨진 꼴로 저장한 항목의 접속처는 관리자가 다시 저장할 때만 바뀌고 저장 비밀은 따라가지 않는다).
  *   등록 저장(`registry.js normalize`) · 연결 시험(`testServer`) · 온보딩 결속(`importAnalyze.js bindNameDecision`)이 이 함수 하나를 쓴다.

@@ -94,7 +94,7 @@ test('제외 시 파일 삭제로 용량을 회수한다', { skip: !sqliteOk ? '
   const usageBefore = db.vmperfDiskUsage().find((u) => u.vcenterId === 'vc-drop');
   assert.ok(usageBefore && usageBefore.bytes > 0, `사용량 측정 ${usageBefore?.bytes}B`);
 
-  const removed = db.dropVmperfDb('vc-drop');
+  const removed = await db.dropVmperfDb('vc-drop');   // v3.82: 워커 연결 해제 답 뒤에 지운다(비동기)
   assert.ok(removed >= 1, `파일 ${removed}개 삭제`);
   assert.equal(fs.existsSync(p), false, '파일이 실제로 사라짐(용량 회수)');
   assert.equal(db.vmperfDiskUsage().some((u) => u.vcenterId === 'vc-drop'), false);
@@ -106,4 +106,29 @@ test('LRU 로 동시 오픈 핸들이 상한을 넘지 않는다', { skip: !sqli
   // 상한 3(env) 을 넘겨 열었어도, 닫힌 DB 를 다시 조회하면 재오픈되어 값이 그대로 읽혀야 한다.
   const pts = await db.vmperfHistory('l1', 'vm_cpu_alloc_mhz', ts - HOUR, HOUR, 10);
   assert.equal(pts.at(-1)?.avg, 100, 'LRU 로 닫혔던 DB 재오픈 후 데이터 보존');
+});
+
+// v3.82 반증 T1: insertVmperf 가 쓰기 차례(WAL 워커)를 기다리는 동안 다른 vCenter 를 열어 상한(3)을 넘겨도 LRU 가 그 핸들을 닫지 않는다(busy).
+//   busy 보호를 지우면 기다리던 적재가 닫힌 DB 에서 실패했다(반증 실험 e4 · 변이 M15 — 이 시험이 없을 때 147개 시험이 모두 통과).
+test('v3.82 T1 — 차례를 기다리는 적재의 핸들은 LRU 가 닫지 않는다', { skip: !sqliteOk ? 'node:sqlite 미지원' : false }, async () => {
+  const W = await import('../src/util/walCheckpointer.js');
+  await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 0 });   // 워커가 시험 중 스스로 차례를 쥐지 않게
+  try {
+    const ts = Date.now();
+    await db.insertVmperf('t1-wait', rowsFor('t1-wait', 1, 1), ts);
+    const e = db._openForTest().get(db.dbFileName('t1-wait'));
+    const lock = W._walGateForTest(e.db);
+    assert.ok(lock, 'vmperf 연결이 WAL 워커에 등록돼야 시험이 뜻이 있다');
+    Atomics.store(lock, 0, 2);   // 워커가 차례를 쥔 것처럼
+    const p = db.insertVmperf('t1-wait', rowsFor('t1-wait', 2, 2), ts + 1).then((n) => ({ n }), (err) => ({ err: err.message }));
+    await new Promise((r) => setTimeout(r, 30));
+    for (const vc of ['t1-o1', 't1-o2', 't1-o3', 't1-o4']) await db.insertVmperf(vc, rowsFor(vc, 1, 1), ts);   // 상한 3 을 넘긴다 → LRU
+    assert.equal(db._openForTest().get(db.dbFileName('t1-wait')), e, '기다리는 핸들은 열린 채 남아야 한다');
+    Atomics.store(lock, 0, 0); Atomics.notify(lock, 0);
+    const r = await p;
+    assert.deepEqual(r, { n: 2 }, `기다리던 적재가 성공해야 한다: ${JSON.stringify(r)}`);
+    assert.equal(e.busy, 0, '끝나면 busy 를 돌려놓는다');
+    const pts = await db.vmperfHistory('t1-wait', 'vm_cpu_alloc_mhz', ts - HOUR, HOUR, 10);
+    assert.ok(pts.length >= 1, '적재한 값이 읽혀야 한다');
+  } finally { await W._resetWalCheckpointerForTest(); }
 });

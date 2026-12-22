@@ -41,9 +41,9 @@ test('R69M-5 ① 비밀번호를 바꾼 뒤 같은 CSV — 새 비밀번호가 �
   assert.equal(KS.saveAccount({ id: ci1, password: 'SHARED-1b' }, { by: 't' }).copiesStale, 1);
   r = await up(L('s1', 1, 'ci1')); assert.deepEqual([r.action, r.plan.binds, r.changes], ['update', true, ['idrac_cred']]); assert.equal(it('s1').password, 'SHARED-1b');
   r = await up(L('s1', 1, 'ci1')); assert.deepEqual([r.action, r.plan.binds, r.changes], ['unchanged', false, []]);
-  // 손으로 고친 비밀번호도 계정을 적으면 계정의 것으로
+  // 2026-12-22 R71M-1 이 바꾼 규칙: 복사한 뒤 그 서버만 손으로 고친 비밀번호는 계정을 적어도 그대로(예전에는 계정의 것으로 덮었다 — 비밀번호 일괄 변경이 만든 값까지)
   assert.equal(IDR.importServers([{ id: it('s1').id, name: 's1', host: 'https://10.90.1.1', username: 'root', password: 'by-hand', vcenterId: 'vcC' }], 'merge').ok, true);
-  r = await up(L('s1', 1, 'ci1')); assert.equal(r.action, 'update'); assert.equal(it('s1').password, 'SHARED-1b');
+  r = await up(L('s1', 1, 'ci1')); assert.equal(r.action, 'unchanged'); assert.ok(codes(r).includes('idrac-cred-own')); assert.equal(it('s1').password, 'by-hand');
   // 계정을 비우면 저장값 그대로
   assert.equal(IDR.importServers([{ id: it('s1').id, name: 's1', host: 'https://10.90.1.1', username: 'root', password: 'by-hand', vcenterId: 'vcC' }], 'merge').ok, true);
   r = await up(L('s1', 1, '')); assert.equal(r.action, 'unchanged'); assert.equal(it('s1').password, 'by-hand');
@@ -90,7 +90,9 @@ test('R69M-6 소유자 등급이 아닌 관리자 — 항목의 주소를 손으
   // 다른 계정 이름 · 새 주소는 예전처럼 소유자만
   r = await up('s3,KR,https://10.66.6.6,ci2,T-s3b,,,,,central', { owner: false }); assert.equal(r.code, 'bind-owner-only');
   r = await up('s3,KR,https://10.66.6.7,ci1,T-s3b,,,,,central', { owner: false }); assert.equal(r.code, 'bind-owner-only');
-  // 소유자가 올리면 묶음(본인 OTP) — 주소가 손으로 바뀐 것을 확인하고 승인한다
+  // 소유자가 올리면 묶음(본인 OTP) — 주소가 손으로 바뀐 것을 확인하고 승인한다(저장 비밀번호가 없는 항목 — 손으로 넣은 값이 있으면 그대로 두므로 복사가 없다 · R71M-1)
+  assert.equal(IDR.importServers([{ id: it('s3').id, name: 's3', host: 'https://10.66.6.8', username: 'zzz', vcenterId: 'vcC' }], 'merge').ok, true);
+  assert.equal(IDR.importServers([{ id: it('s3').id, name: 's3', host: 'https://10.66.6.6', username: 'zzz', vcenterId: 'vcC' }], 'merge').ok, true); assert.ok(!it('s3').password);
   const a = await RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${evil.replace('T-s3', 'T-s3b')}\r\n`, 'utf8'), { ctx: ctxOf(true) });
   assert.deepEqual([a.rows[0].action, a.rows[0].plan.binds], ['update', true]); assert.ok(codes(a.rows[0]).includes('needs-owner'));
 });

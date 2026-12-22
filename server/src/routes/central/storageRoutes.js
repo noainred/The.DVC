@@ -384,7 +384,7 @@ export function registerStorageRoutes(centralRouter, deps) {
     // v2.599(CEN-2599-03·04·05): 모듈이 원소를 정리하고(객체 아님·식별자 아님·크기 초과를 빼고 표시 필드의 객체 값은 null)
     //   뺀 개수를 info 에 싣는다 — 응답이 그 사실을 말한다(조용한 제외 금지).
     const info = {};
-    const saved = saveEdgeStorage(agent, devices, info);
+    const saved = saveEdgeStorage(agent, devices, info, { pollMs: req.body?.pollMs });   // v3.90.0: 엣지 실효 수집 주기(정제는 saveEdgeStorage)
     if (info.refused) return res.status(429).json({ ok: false, refused: true, reason: '중앙이 보관하는 엣지 수 상한에 닿았습니다(최근 보고한 엣지는 밀어내지 않습니다).' });
     res.json({ ok: true, saved, ...(sampleAck ? { nodeLoadSamples: sampleAck } : {}), ...(inspectAck ? { inspectRuns: inspectAck } : {}), ...(edgeDropSummary(withNotOwned(info, notOwned))) });
   });

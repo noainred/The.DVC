@@ -34,7 +34,7 @@ import { loadMetricsSettings } from '../../metrics/settings.js';
 import { metricsSamplerStatus, samplerWithheldOf, unreadVcenterReasons } from '../../metrics/sampler.js'; // v2.628(LEFT2628-01): 최근 샘플의 적재 제외·부분 합을 추이 응답에 싣는다 · v2.731(A2-03): 읽히지 않는 vCenter 판정(샘플러와 한 벌)
 import { DEFAULT_MAX_AGE_MS } from '../../idrac/roomTemp.js';
 import { TEMP_SERIES_DETAIL } from '../../idrac/serverTempSeries.js'; // v2.556: 스파크 메트릭 선택(흡기 계열은 상세 적재일 때만 있다)
-import { vmperfHistory, vmperfMeta, vmperfDiskUsage, dropVmperfDb, dbFileName, VMPERF_METRICS, VMPERF_DISK_METRICS, VMPERF_VMDISK_METRICS } from '../../metrics/vmperfDb.js';
+import { vmperfHistory, vmperfMeta, vmperfDiskUsage, dropVmperfDb, totalDropPending, setTotalDropPending, dbFileName, VMPERF_METRICS, VMPERF_DISK_METRICS, VMPERF_VMDISK_METRICS } from '../../metrics/vmperfDb.js';
 import { loadVmperfSettings, saveVmperfSettings, vmperfSettingsRefusal, VMPERF_LIMITS } from '../../metrics/vmperfSettings.js';
 import { memoJson, hash, eachLimited, scopeSlice, scopeKey } from './shared.js';
 import { forecastItems } from '../../tools/capacityForecastItems.js';
@@ -49,6 +49,7 @@ import { normGroupQuery, filterVmsByGroup, inventoryGroups, hasGroup } from './g
 import { clusterIndex } from '../../clustercfg/analyze.js'; // v2.744(감사 VC-02): 클러스터 묶음 키 한 벌(ref 우선)
 import { ownsClusterKey } from '../../gpu/clusterKeyScope.js'; // v2.769(점검 R4-D5-4): 클러스터 키 소유 vCenter = 최장 프리픽스
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { yieldTurn } from '../../util/timeSlice.js';
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
 
@@ -668,7 +669,7 @@ api.get('/tools/waste/export', csvPerm, requirePerm('tools'), async (req, res) =
       reports.set(v.id, { file, verdict: r.report.verdict });
       // 양보 간격 3건 — v2.498 계측 실측(mock 전체 범위)에서 10건 간격은 루프를 한 번에 ~830ms
       // 막았다(리포트 1건이 SVG 3개 × 360점). 간격을 줄여 한 덩어리를 수십 ms 로 쪼갠다.
-      if ((++n % 3) === 0) await new Promise((resolve) => setImmediate(resolve));
+      if ((++n % 3) === 0) await yieldTurn();
     }
     const nqTotal = notQueried.skip + notQueried.authStopped;
     const nqNote = nqTotal ? ` · 조회하지 않음 ${nqTotal}건(${[notQueried.skip ? `직접 수집 대상 아님 ${notQueried.skip}` : '', notQueried.authStopped ? `인증 정지 ${notQueried.authStopped}` : ''].filter(Boolean).join(' · ')})` : '';
@@ -735,7 +736,7 @@ async function rightsizeReportsFor(snap, targets, days) {
       // 데모(mock)는 8계열 × 360표본을 VM 마다 **합성**하므로 이 루프가 순수 동기 CPU 다 —
       // v2.498 계측에서 100 VM 전량 내보내기가 이벤트 루프를 한 번에 ~800ms 막는 것을 관측했다.
       // 5건마다 양보해 덩어리를 수십 ms 로 쪼갠다(운영 경로는 vCenter 왕복 사이에 자연히 양보된다).
-      if ((++localN % 5) === 0) await new Promise((r) => setImmediate(r));
+      if ((++localN % 5) === 0) await yieldTurn();
       continue;
     }
     if (!byVc.has(vm.vcenterId)) byVc.set(vm.vcenterId, []);
@@ -773,7 +774,7 @@ async function rightsizeReportsFor(snap, targets, days) {
         const rep = analyze(vm, fetched); remember(vm, rep); out.set(vm.id, { report: rep });
         // 판정(analyzeRightsize)은 8계열 × 수백 표본을 순회하는 동기 계산이다 — 한 vCenter 에
         // VM 이 많으면 이 루프가 연속 동기 구간이 되므로 8건마다 양보한다(값은 이미 받아 뒀다).
-        if ((++n % 8) === 0) await new Promise((r) => setImmediate(r));
+        if ((++n % 8) === 0) await yieldTurn();
       }
     } catch (e) {
       for (const vm of list) out.set(vm.id, { error: `vCenter 성능 조회 실패: ${e.message}` });
@@ -1111,7 +1112,7 @@ api.get('/tools/waste/settings', requirePerm('tools'), (req, res) => {
   });
 });
 
-api.put('/tools/waste/settings', requireRole('admin'), (req, res) => {
+api.put('/tools/waste/settings', requireRole('admin'), async (req, res) => {
   // 92회차 F2: 설정 파일 읽기 오류 중에는 저장하지 않는다(기본값 위에 쓰면 보존일 · 대상 목록을 덮는다 — 원본은 디스크에 그대로).
   const unreadable = vmperfSettingsRefusal();
   if (unreadable) return res.status(409).json(unreadable);
@@ -1152,7 +1153,11 @@ api.put('/tools/waste/settings', requireRole('admin'), (req, res) => {
   const allowedFiles = allowed ? new Set([...allowed].map((id) => dbFileName(id))) : null;
   // 대상에서 제외된 vCenter 의 DB 는 파일째 삭제해 **용량을 즉시 회수**한다(분리 아키텍처의 이점).
   // 전체 대상(빈 배열)에서 특정 목록으로 좁힌 경우에도 빠진 vCenter 를 정리한다.
-  let dropped = [];
+  const dropped = [];
+  const dropDeferred = [];   // v3.82 반증 S2: 지우려 했지만 미룬 것(dropVmperfDb null — 그 사이 다시 열림 · 워커 답 시한) — 응답 · 감사 기록에 밝힌다
+  const dropDeferredTimeout = [];   // 그중 까닭이 워커 답 시한인 것(반증 R3 — 나머지는 그 사이 다시 열림)
+  const dropRetryLost = [];  // 미뤘지만 다시 지울 표지를 남기지 못한 것(반증 4차 E1 — 전체 합계뿐: 다음 저장은 표지가 없으면 다시 지우지 않는다)
+  const toDrop = [];         // [id, 표시 이름] — 아래에서 한꺼번에(병렬) 지운다
   if (next.vcenterIds.length) {
     // ⚠ vmperfDiskUsage() 의 vcenterId 는 **sanitize 된 파일명에서 역산한 값**이다
     //   (dbFileName 이 [^A-Za-z0-9._-] 를 '_' 로 치환). 원본 id 와 직접 비교하면 콜론 등
@@ -1162,22 +1167,49 @@ api.put('/tools/waste/settings', requireRole('admin'), (req, res) => {
     for (const u of vmperfDiskUsage()) {
       if (u.vcenterId === '') continue;              // 전체 합계는 trackTotal 로 따로 관리
       if (allowedFiles && !allowedFiles.has(dbFileName(u.vcenterId))) continue;   // 범위 밖 DB 는 건드리지 않는다
-      if (!keep.has(dbFileName(u.vcenterId))) { dropVmperfDb(u.vcenterId); dropped.push(u.vcenterId); }
+      if (!keep.has(dbFileName(u.vcenterId))) toDrop.push([u.vcenterId, u.vcenterId]);   // 미루면 다음 저장 때 이 줄이 다시 고른다
     }
   }
-  if (!allowed && !next.trackTotal && before.trackTotal) { dropVmperfDb(''); dropped.push('(전체 합계)'); }
+  // 전체 합계: 끈 순간에 지운다 — 그때 미뤘으면 표지(totalDropPending)가 있는 동안만 다음 저장이 다시 지운다(v3.82 반증 S2 · N1: '꺼져 있고 파일이 있으면'
+  //   으로 하면 env 로 꺼 둔 설치의 옛 이력 · 끈 뒤 조회가 만든 빈 파일을 관계없는 저장이 지웠다). 다시 켜면 표지를 지운다.
+  if (!allowed && next.trackTotal && totalDropPending()) setTotalDropPending(false);
+  if (!allowed && !next.trackTotal && (before.trackTotal || totalDropPending())) toDrop.push(['', '(전체 합계)']);
+  // v3.82 반증 N3: 파일마다 워커 답(walReleased)을 차례로 기다리면 워커가 답하지 못할 때 파일 수 × 30초가 걸렸다 — 병렬로 · 시한 10초(넘으면 미룸).
+  const results = await Promise.all(toDrop.map(async ([id, label]) => {
+    const why = {};
+    const n = await dropVmperfDb(id, { releaseTimeoutMs: 10_000, why });
+    return [id, label, n, why.cause];
+  }));
+  // v3.82 반증 R2: 위 await(최대 10초) 사이 다른 저장이 설정을 바꿨을 수 있다 — 미룸 안내 · 표지는 **지금** 설정으로 판정한다(F1 꼴: 기다리기 전의 next 로
+  //   세우면 그 사이 다시 켠 전체 합계에 표지를 세우고 '다음 저장 때 다시 지웁니다' 라고 거짓 안내했다 — 다음 저장은 켜진 것을 보고 지우지 않는다).
+  //   설정 파일을 지금 못 읽으면 방금 저장한 next 로(기본값으로 판정하면 '전부 대상' 이 되어 미룬 vCenter 를 안내에서 뺀다).
+  const cur = vmperfSettingsRefusal() ? next : loadVmperfSettings();
+  const curKeep = cur.vcenterIds.length ? new Set(cur.vcenterIds.map((id) => dbFileName(id))) : null;   // null = 전부 대상(다음 저장이 지우지 않는다)
+  const stillDrop = (id) => (id === '' ? !cur.trackTotal : !!curKeep && !curKeep.has(dbFileName(id)));   // 다음 저장이 다시 지우는가
+  for (const [id, label, n, cause] of results) {
+    const deferred = n === null && stillDrop(id);   // 다음 저장이 다시 지울 미룸
+    // 전체 합계는 표지가 있어야 다음 저장이 다시 지운다 — 표지를 못 남겼으면 '다음 저장 때 다시' 는 거짓이라 따로 밝힌다(반증 4차 E1).
+    //   판정은 쓰기 성공 여부가 아니라 **다음 저장이 보는 실제 상태**로(반증 5차 K1 — 디스크 가득이면 빈 표지 파일이 남아 다음 저장이 실제로 지운다).
+    if (id === '') {
+      setTotalDropPending(deferred);
+      if (deferred && !totalDropPending()) { dropRetryLost.push(label); continue; }
+    }
+    if (deferred) { dropDeferred.push(label); if (cause === 'timeout') dropDeferredTimeout.push(label); }
+    else if (n) dropped.push(label);
+  }
   logAudit({
     user: req.user?.username, action: 'VM 성능 트래킹 설정 변경',
     target: next.enabled ? `보존 ${next.retentionDays}일 · 대상 ${next.vcenterIds.length || '전체'}` : '비활성',
-    detail: dropped.length ? `DB 삭제: ${dropped.join(', ')}` : '', ip: req.ip || '',
+    detail: [dropped.length ? `DB 삭제: ${dropped.join(', ')}` : '', dropDeferred.length ? `삭제 미룸(다음 저장 때 다시): ${dropDeferred.map((x) => `${x}(${dropDeferredTimeout.includes(x) ? '워커 답 시한' : '그 사이 다시 열림'})`).join(', ')}` : '',
+      dropRetryLost.length ? `삭제 미룸(다시 지울 표지를 남기지 못함 — 다음 저장이 지우지 않음): ${dropRetryLost.join(', ')}` : ''].filter(Boolean).join(' · '), ip: req.ip || '',
   });
   // PUT 응답도 GET 과 같은 필터 — 범위 밖 id 를 응답으로 되돌려 주지 않는다.
   const safeNext = read ? { ...next, vcenterIds: (next.vcenterIds || []).filter((id) => read.has(id)) } : next;   // 응답 가림은 조회 범위
-  res.json({ ok: true, settings: safeNext, staleIds: vmperfStaleIds(safeNext.vcenterIds, snap), dropped, ...(ignoredOutOfScope.length ? { ignoredOutOfScope: ignoredOutOfScope.length } : {}), ...(unapplied ? { unapplied, unappliedReason } : {}), ...ignoredGlobalFields(kg.ignoredGlobal) });
+  res.json({ ok: true, settings: safeNext, staleIds: vmperfStaleIds(safeNext.vcenterIds, snap), dropped, ...(dropDeferred.length ? { dropDeferred } : {}), ...(dropDeferredTimeout.length ? { dropDeferredTimeout } : {}), ...(dropRetryLost.length ? { dropRetryLost } : {}), ...(ignoredOutOfScope.length ? { ignoredOutOfScope: ignoredOutOfScope.length } : {}), ...(unapplied ? { unapplied, unappliedReason } : {}), ...ignoredGlobalFields(kg.ignoredGlobal) });
 });
 
 /** 특정 vCenter(또는 전체 합계)의 수집 데이터 삭제 — 용량 회수용. 관리자 전용. */
-api.delete('/tools/waste/settings/data', requireRole('admin'), (req, res) => {
+api.delete('/tools/waste/settings/data', requireRole('admin'), async (req, res) => {
   // ?vcenterId 를 아예 안 보내면 ''(전체 합계 DB)가 되어 무경고로 지워진다 → 명시 요구.
   // 전체 합계를 지우려면 ?vcenterId= (빈 값 명시) 또는 ?all=1 을 보내야 한다.
   if (req.query.vcenterId === undefined && req.query.all !== '1') {
@@ -1191,7 +1223,17 @@ api.delete('/tools/waste/settings/data', requireRole('admin'), (req, res) => {
   if (allowedDel && (vcId === '' || !allowedDel.has(vcId))) {
     return res.status(403).json({ ok: false, requiredOwner: true, reason: '쓰기 범위 밖 vCenter 또는 전체 합계 데이터는 조회 · 쓰기 전체 범위 계정만 지울 수 있습니다.' });
   }
-  const removed = dropVmperfDb(vcId);
+  const why = {};
+  const removed = await dropVmperfDb(vcId, { releaseTimeoutMs: 10_000, why });
+  if (vcId === '' && removed !== null) setTotalDropPending(false);   // 손으로 지웠으면 미룬 표지도 끝
+  // v3.82 반증 S2: 미룸(null)은 성공이 아니다 — 409 로 밝힌다(예전 0 은 '지울 파일 없음' 과 같아 보였다). 반증 R3: 까닭(다시 열림 · 워커 답 시한)을 나눠 말한다.
+  if (removed === null) {
+    const timeout = why.cause === 'timeout';
+    logAudit({ user: req.user?.username, action: 'VM 성능 트래킹 데이터 삭제', target: vcId || '(전체 합계)', detail: `미룸 — ${timeout ? '워커 답 시한' : '그 사이 다시 열림'}(지우지 않음)`, ip: req.ip || '' });
+    return res.status(409).json({ ok: false, deferred: true, cause: timeout ? 'timeout' : 'reopened', vcenterId: vcId,
+      reason: timeout ? '데이터 파일의 연결이 닫혔는지 시한 안에 확인하지 못해 지우지 않았습니다(디스크가 바쁠 때 날 수 있습니다). 잠시 뒤 다시 지우세요.'
+        : '확인하는 사이 그 데이터 파일이 다시 열려 지우지 않았습니다(수집 · 조회 중). 잠시 뒤 다시 지우세요.' });
+  }
   logAudit({ user: req.user?.username, action: 'VM 성능 트래킹 데이터 삭제', target: vcId || '(전체 합계)', detail: `파일 ${removed}개`, ip: req.ip || '' });
   res.json({ ok: true, vcenterId: vcId, filesRemoved: removed });
 });

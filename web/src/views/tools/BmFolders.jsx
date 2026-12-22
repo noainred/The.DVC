@@ -24,6 +24,7 @@ import MapView from './bmFolders/MapView.jsx';
 import EdgeView from './bmFolders/EdgeView.jsx'; // v2.996: 엣지 포탈 화면
 import { canMove, moveTargets, movedPath, followSel, moveNote } from './bmFolders/folderMove.js'; // v2.997: 폴더 옮기기
 import { useNarrowScreen } from '../../components/useNarrowScreen.js';
+import { storeUnreadNote } from '../loadErrorText.js';   // 화면 반증 11c: 읽기 오류면 손상 · 초기화 안내를 하지 않는다
 import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx';
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
 import { whyBands, whyShort, WHY_DOT } from './bmFolders/whyText.js'; // v2.994: 값 없음 사유
@@ -128,13 +129,14 @@ export default function BmFolders() {
 
   if (err && !d) {
     const corrupt = err?.status === 503;
+    const un = storeUnreadNote(err?.body, { corrupt: '물리서버 폴더 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 따로 보관)할 수 있습니다.' });
     return (
       <div className="card" style={{ padding: 16 }}>
         <ErrorBox error={err} />
         {corrupt ? (
           <div className="muted" style={{ marginTop: 8, fontSize: 13 }}>
-            물리서버 폴더 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 따로 보관)할 수 있습니다.
-            {err?.body?.canReset === true ? (
+            {un.text}
+            {un.reset ? (
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="logout-btn" onClick={async () => {
                   if (!window.confirm('손상된 저장소를 옆으로 옮기고 빈 저장소로 시작합니다. 폴더 · 등록이 모두 비게 됩니다. 계속할까요?')) return;
@@ -142,7 +144,7 @@ export default function BmFolders() {
                   if (r?.ok) load(); else setNote({ ok: false, text: r?.reason || '초기화하지 못했습니다.' });
                 }}>저장소 초기화</button>
               </div>
-            ) : <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div>}
+            ) : un.adminOnly ? <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div> : null}
             {note ? <div style={{ marginTop: 6, color: 'var(--red)' }}>{note.text}</div> : null}
           </div>
         ) : null}
@@ -408,13 +410,13 @@ export default function BmFolders() {
   );
 }
 
-function TreeNode({ on, depth, name, title, count, un, onClick, toggle, opened, children, dnd = null, drop = '' }) {
+function TreeNode({ on, depth, name, title, count, un, folder = false, onClick, toggle, opened, children, dnd = null, drop = '' }) {
   // v2.997: dnd = 끌기 · 놓기 이벤트(쓰기 가능한 법인 트리만) · drop = 'ok'(놓을 수 있는 곳 위) · 'no'(못 놓는 곳 위)
   return (
     <div className={`svcinv-tn${on ? ' on' : ''}${drop ? ` bmf-drop-${drop}` : ''}`} style={{ paddingLeft: 8 + depth * 14 }} role="button" tabIndex={0} aria-current={on ? 'true' : undefined} title={title || name}
       onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }} {...(dnd || {})}>
       {toggle ? <span className="bmf-tw" role="button" tabIndex={-1} aria-label={opened ? '접기' : '펼치기'} onClick={(e) => { e.stopPropagation(); toggle(); }}>{opened ? '▾' : '▸'}</span> : <span className="bmf-tw" />}
-      {un ? <span className="bmf-fo un" aria-hidden="true" /> : depth >= 2 ? <span className="bmf-fo" aria-hidden="true" /> : null}
+      {un ? <span className="bmf-fo un" aria-hidden="true" /> : depth >= 2 || folder ? <span className="bmf-fo" aria-hidden="true" /> : null}
       <span className="nm" style={un ? { color: '#fbbf24' } : undefined}>{name}</span>
       {children}
       <span className="cnt">{count}</span>
@@ -473,7 +475,7 @@ function NameTree({ list, sel, setSel, q }) {
   const shown = ql ? list.filter((f) => f.path.toLowerCase().includes(ql)) : list;
   if (!shown.length) return <div className="muted" style={{ padding: '8px 12px', fontSize: 12 }}>폴더가 없습니다.</div>;
   return shown.map((f) => (
-    <TreeNode key={f.path} on={sel.type === 'name' && sel.path === f.path} depth={f.depth} name={f.name} count={f.total} onClick={() => setSel({ type: 'name', path: f.path })}>
+    <TreeNode key={f.path} on={sel.type === 'name' && sel.path === f.path} depth={f.depth} name={f.name} count={f.total} folder onClick={() => setSel({ type: 'name', path: f.path })}>
       <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{f.corps}곳</span>
     </TreeNode>
   ));
@@ -547,7 +549,7 @@ function FolderForms({ form, setForm, fv, setFv, sel, op, busy, corps, corpName,
           폴더 ‘{pathText(sel.path)}’ 와(과) 하위 폴더를 지웁니다. 손 등록한 서버 <b>{folderN}</b>대는 지워지지 않고 <b>(미분류)</b>로 돌아갑니다
           {extra ? ` · 목록에 없는 등록(보류 · 없어짐 · 옛 키) ${extra}개는 함께 지워집니다` : ''}
           {ruleN ? ` · 자동 규칙으로 들어온 ${ruleN}대는 그 규칙(이 법인 규칙)과 함께 빠집니다 — 전 법인 규칙이 이 경로를 가리키면 폴더가 다시 생길 수 있습니다` : ''}.
-          {svcRuleN ? ` 서비스 인벤토리의 물리서버 폴더 규칙 ${svcRuleN}개가 이 경로를 가리킵니다 — 그 규칙은 지우지 않으니 서비스 인벤토리 › 소속 규칙에서 정리하십시오.` : ''}
+          {svcRuleN ? ` 서비스 인벤토리의 물리서버 폴더 규칙 ${svcRuleN}개가 이 경로를 가리킵니다 — 그 규칙은 지우지 않으니 서비스 인벤토리 › 설정 › 소속 규칙에서 정리하십시오.` : ''}
         </span>
         <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy} onClick={async () => {
           const r = await op({ op: 'folder.remove', corp: sel.corp, path: sel.path, expect: regs }, (x) => removeNote(pathText(sel.path), x));

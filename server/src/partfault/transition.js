@@ -27,6 +27,7 @@
  */
 
 import { PART_STATE, HOLD_REASON, KEY_KIND, isBad } from './types.js';
+import { drainGenerator, drainGeneratorSliced } from '../util/timeSlice.js';
 
 /**
  * v2.744(감사 EDGE-01): 보류 사유 '수집 서버가 그 장비군 등록부를 읽지 못함'. 등록부가 손상되면 그 장비군 장비가 보고에서
@@ -49,7 +50,15 @@ const dkey = (p) => `${t(p.agent)}|${t(p.deviceId)}`;
  * @param {number} [p.now]
  * @returns {{opened:Array, updated:Array, closed:Array, held:Array, stats:object}}
  */
-export function transition({ open = [], observed = [], scan = {}, now = Date.now() } = {}) {
+export function transition(args = {}) { return drainGenerator(transitionSteps(args)); }
+
+/**
+ * v3.80(2026-12-04 멈춤 프로파일 — 데모 전이 한 번 216ms): transition 과 같은 판정(같은 코어 `transitionSteps`)을 항목 사이에서 sliceMs 마다 양보하며 돈다.
+ *   운영 경로(poller.js runOnce)는 이것을 쓴다. 입력 배열 · 맵은 처음에 받아 둔 것만 본다 — 양보 중에 호출부가 바꾸지 않는다(poller 는 지역 값만 넘긴다).
+ */
+export async function transitionAsync(args = {}, { sliceMs = 15 } = {}) { return drainGeneratorSliced(transitionSteps(args), sliceMs); }
+
+function* transitionSteps({ open = [], observed = [], scan = {}, now = Date.now() } = {}) {
   const deviceOk = scan.deviceOk || {};
   const kindFailed = scan.kindFailed || {};
   // 이번 주기에 보고가 있었던 agent 집합(중앙 로컬은 ''). 없으면(구 호출부) 미관측 = 장비 실패로 접는다.
@@ -85,7 +94,9 @@ export function transition({ open = [], observed = [], scan = {}, now = Date.now
   const RANK = { fault: 3, warn: 2, unknown: 1 };
   const byKey = new Map();
   let duplicateObserved = 0;
+  let n = 0;   // v3.80: 256개마다 양보 지점(yield) — 항목 하나는 짧아 매번 시계를 보지 않는다
   for (const p of observed) {
+    if ((++n & 255) === 0) yield;
     if (!p?.partKey) continue;
     const k = okey(p);
     const prev = byKey.get(k);
@@ -119,6 +130,7 @@ export function transition({ open = [], observed = [], scan = {}, now = Date.now
   };
 
   for (const p of byKey.values()) {
+    if ((++n & 255) === 0) yield;
     const k = okey(p);
     seen.add(k);
     const prev = openBy.get(k);
@@ -191,6 +203,7 @@ export function transition({ open = [], observed = [], scan = {}, now = Date.now
    */
   const kindStat = new Map();   // kindSlot -> { n, labels:Set, dup }
   for (const p of byKey.values()) {
+    if ((++n & 255) === 0) yield;
     const ks = kindSlotOf(p);
     const st = kindStat.get(ks) || { n: 0, labels: new Set(), dup: false };
     st.n += 1;
@@ -203,6 +216,7 @@ export function transition({ open = [], observed = [], scan = {}, now = Date.now
   }
   const unseenByLabel = new Map();
   for (const [k, o] of openBy) {
+    if ((++n & 255) === 0) yield;
     if (seen.has(k) || migrated.has(k) || !t(o.label)) continue;
     const ls = labelSlotOf(o);
     unseenByLabel.set(ls, (unseenByLabel.get(ls) || 0) + 1);
@@ -222,6 +236,7 @@ export function transition({ open = [], observed = [], scan = {}, now = Date.now
 
   // ④ 관측 목록에 없던 열린 장애 — 닫지 않는다. 사유를 나눠 적는다(조치가 다르다).
   for (const [k, o] of openBy) {
+    if ((++n & 255) === 0) yield;
     if (seen.has(k) || migrated.has(k)) continue;
     const dk = dkey(o);
     const dOk = deviceOk[dk];

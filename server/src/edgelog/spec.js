@@ -43,8 +43,11 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.inventory', label: '인벤토리', group: 'push', mod: '../agent/inventoryPush.js', fn: 'inventoryPushStatus' },
   { key: 'push.selfRegister', label: '자기등록', group: 'push', mod: '../agent/selfRegister.js', fn: 'selfRegisterStatus' },
   { key: 'push.capacity', label: '리소스 적정성', group: 'push', mod: '../agent/capacityPush.js', fn: 'capacityPushStatus' },
+  { key: 'push.audit', label: '작업 기록(중앙 보내기)', group: 'push', mod: '../agent/auditPush.js', fn: 'auditPushStatus' },
+  { key: 'push.vcregistry', label: 'vCenter 등록 요약(중앙 보내기)', group: 'push', mod: '../agent/vcRegistryPush.js', fn: 'vcRegistryPushStatus' },
   { key: 'push.fleet', label: '베어메탈 함대', group: 'push', mod: '../agent/fleetPush.js', fn: 'fleetPushStatus' },
   { key: 'push.guestDisk', label: '게스트 디스크', group: 'push', mod: '../agent/guestDiskPush.js', fn: 'guestDiskPushStatus' },
+  { key: 'push.invLive', label: '인벤토리 보관 실시간 칸(v3.86)', group: 'push', mod: '../agent/invLivePush.js', fn: 'invLivePushStatus' },
   { key: 'push.vmseries', label: '실시간 스파이크', group: 'push', mod: '../agent/vmSeriesPush.js', fn: 'vmSeriesPushStatus' },
   { key: 'push.curUser', label: '현재 사용자', group: 'push', mod: '../agent/curUserPush.js', fn: 'curUserPushStatus' },
   { key: 'push.osScan', label: '실제 OS 게스트 조회', group: 'push', mod: '../agent/osScanPush.js', fn: 'osScanPushStatus' }, // v3.73 — 0건이어도 상태를 올린다(바뀐 것이 있거나 한 시간마다)
@@ -82,6 +85,7 @@ export const STATUS_SPEC = Object.freeze([
   // v2.741(LEFT-02): 스토리지·PDU·SAN 설정 pull 상태에는 '지금 수집' 작업(collectJob 진행 · collectRun 마지막 결과)이 함께 실린다 —
   //   pull 이 수집을 기다리지 않게 된 뒤로 수집 결과는 이 두 필드만 말한다(별도 행을 두지 않는다 — 같은 모듈의 같은 상태).
   { key: 'pull.storage', label: '스토리지 설정', group: 'pull', mod: '../agent/storageConfigPull.js', fn: 'storageConfigPullStatus' },
+  { key: 'pull.storageRemote', label: '스토리지 바로 수집 요청(메인 → 이 엣지)', group: 'pull', mod: '../storage/edgeOps.js', fn: 'storageEdgeOpsStatus' }, // v3.114 — 메인이 바로 수집을 시킨 마지막 기록
   { key: 'pull.sanswitch', label: 'SAN 스위치 설정', group: 'pull', mod: '../agent/sanSwitchConfigPull.js', fn: 'sanSwitchConfigPullStatus' },
   { key: 'pull.cvp', label: 'CVP 설정', group: 'pull', mod: '../agent/cvpConfigPull.js', fn: 'cvpConfigPullStatus' },
   { key: 'pull.isidu', label: '아이실론 디렉터리 사용량 대상', group: 'pull', mod: '../agent/isiduConfigPull.js', fn: 'isiduConfigPullStatus' }, // v2.736
@@ -134,6 +138,8 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.guestDisk', label: '게스트 디스크 수집', group: 'collect', mod: '../guestdisk/poller.js', fn: 'guestDiskPollerStatus' },
   { key: 'collect.bmstor', label: '베어메탈 스토리지', group: 'collect', mod: '../bmstor/poller.js', fn: 'bmPollerStatus' },
   { key: 'collect.bmstorHistory', label: '베어메탈 스토리지 12시간 이력', group: 'collect', mod: '../bmstor/historySampler.js', fn: 'bmHistoryStatus' },
+  // v3.98.0: 수집 작업자(vCenter 수집을 맡는 프로세스 — 설정 › 수집 작업자). 꺼져 있으면 '비활성'. 멈춘 작업자 · 포탈에 둔 vCenter 가 있으면 주의(warnText) — 중앙의 엣지 상태에도 실린다.
+  { key: 'collect.workers', label: '수집 작업자(vCenter)', group: 'collect', mod: '../collectWorker/vcenterDispatch.js', fn: 'collectWorkersHealthStatus' },
   { key: 'collect.metrics', label: '성능 샘플러', group: 'collect', mod: '../metrics/sampler.js', fn: 'metricsSamplerStatus' },
   { key: 'collect.ipamScan', label: 'IPAM 스캔', group: 'collect', mod: '../ipam/scanPoller.js', fn: 'scanStatus' },
   { key: 'collect.osScan', label: '게스트 OS 스캔', group: 'collect', mod: '../inventory/osScanner.js', fn: 'osScanStatus' },
@@ -150,6 +156,8 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.focusMon', label: '서버 집중 모니터링 수집 · 동기화', group: 'push', mod: '../agent/focusMonWorker.js', fn: 'focusMonWorkerStatus' }, // v2.976
   { key: 'push.veeamRun', label: 'Veeam 백업 실행 대행', group: 'push', mod: '../agent/veeamRunWorker.js', fn: 'veeamRunWorkerStatus' }, // v2.818
   { key: 'push.bareosOp', label: 'Bareos 법인 Director 대행', group: 'push', mod: '../agent/bareosOpWorker.js', fn: 'bareosOpWorkerStatus' }, // v2.824
+  { key: 'push.onefsOp', label: '아이실론 OneFS 메뉴 대행', group: 'push', mod: '../agent/onefsOpWorker.js', fn: 'onefsOpWorkerStatus' }, // v3.89.0
+  { key: 'push.pwrotate', label: '관리자 비밀번호 변경(법인 실행)', group: 'push', mod: '../agent/pwrotateWorker.js', fn: 'pwrotateWorkerStatus' }, // v3.92
   { key: 'collect.bareos', label: 'Bareos 백업 상태 조회', group: 'collect', mod: '../bareos/poller.js', fn: 'pollerStatus' }, // v2.820 — Director 미설정이면 접속하지 않고 configured:false
   { key: 'push.capture', label: '트래픽 캡처 위임', group: 'push', mod: '../agent/captureWorker.js', fn: 'captureWorkerStatus' },
   { key: 'push.bmstor', label: '베어메탈 스토리지 위임', group: 'push', mod: '../agent/bmstorWorker.js', fn: 'bmstorWorkerStatus' },

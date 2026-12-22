@@ -47,6 +47,7 @@ import { strictIpv4Num, numToIp } from '../util/ipv4.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { pushAll } from '../util/pushAll.js';
 import { logAudit } from '../audit.js';
+import { inCollectWorker, WORKER_READONLY_CODE } from '../util/workerMode.js';
 import { nowMs, READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';   // 119회차: 읽기 오류 뒤 재읽기 간격(공용 시계 — 테스트가 주입한다) · 128회차: 간격 판정은 공용
 
 export const PEER_KINDS = Object.freeze(['ssh', 'tls']);
@@ -310,6 +311,10 @@ function failUnreadable(detail = '') {
 }
 
 function load() {
+  // 수집 작업자는 이 저장소를 열지 않는다(읽기도) — 승인 · 회수 목록은 포탈의 메모리가 기준이고, 작업자가 파일을 따로 읽어 판정하면 방금 회수한
+  //   지문을 계속 받아들이고 · 본 것(관찰 · 승인 대기)이 화면에 나타나지 않고 · 낡은 사본으로 파일을 덮어쓴다. 작업자의 TLS 판정은 포탈에 묻는다
+  //   (security/tlsTrust.js '수집 작업자'). 여기까지 왔다면 그 경로를 타지 않는 새 호출부다 — 닫힌 쪽으로 던진다(SSH 호스트키도 같다).
+  if (inCollectWorker()) throw Object.assign(new Error('수집 작업자는 장비 신뢰 저장소를 읽지 않습니다 — 판정은 포탈에 묻습니다'), { code: WORKER_READONLY_CODE });
   // 119회차: 읽기 오류 중이면 간격마다 다시 읽는다. 128회차: 시계가 뒤로 갔으면 기다리지 않는다(예전에는 그 차만큼 enforce + 빈 목록으로 닫힌 채 — 다시 읽어도 못 읽으면 failUnreadable 이 닫힌 채 둔다).
   const retry = !!(_st && _loadError?.readError && !inRetryWindow(nowMs(), _retryAt, READ_RETRY_MS));
   if (_st && !retry) return _st;

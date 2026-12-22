@@ -65,8 +65,11 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
     accountNameById: (id) => accs.find((a) => a.id === id)?.name || '',
     keyNameById: (id) => (id ? D.KS.keyById(id)?.name || '' : ''),
     idracCopyName: (id) => copyName.get(String(id)) || '',
-    /** 저장된 iDRAC 항목의 계정명 · 비밀번호가 그 공통 계정의 지금 값과 같은가 — 값은 내보내지 않는다. 소유자 등급 행에만 묻는다(importAnalyze). */
-    idracCopyFresh: (id, accId) => { const x = idrSavedById.get(String(id)); const acc = accs.find((a) => a.id === accId); return !!x && !!acc && String(x.password || '') === String(acc.password || '') && String(x.username || '') === String(acc.username || ''); },
+    /** 저장된 iDRAC 항목의 사본 상태('fresh' · 'stale' · 'own' — keyStore.idracCopyStateOf). 값은 내보내지 않는다. 소유자 등급 행에만 묻는다(importAnalyze). */
+    idracCopyState: (id, accId) => {
+      const x = idrSavedById.get(String(id)); const acc = accs.find((a) => a.id === accId);
+      return x && acc ? D.KS.idracCopyStateOf(acc, x, copyName.get(String(id)) === acc.name) : 'stale';
+    },
     edgePending: isEdge ? [] : (typeof D.ED.allPendingRemovals === 'function' ? D.ED.allPendingRemovals() : []),
     // 반증 F12: 등록부 세대(파일 mtime · 크기) — 분석과 적용 사이에 다른 쓰기가 끼면 서명이 달라져 409.
     regGen: regGenOf(['bm-storage.json', 'idrac.json', 'ssh-keys.json', 'bm-onboard-edge.json', 'fleet-tags.json']),
@@ -201,7 +204,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       if (acc) copies.set(acc.id, [...(copies.get(acc.id) || []), id]);
       idrIncoming.push({
         id, name: p.name, host: p.idrac.host, ...(p.tag ? { serviceTag: p.tag } : {}), vcenterId: p.vc,   // 69회차 R69M-1: 빈 service_tag 는 저장값 그대로(예전에는 지웠다 — 랙 실장도 연결은 서비스 태그로만 잇는다)
-        ...(acc ? { username: acc.username, password: acc.password } : {}),
+        ...(acc ? { username: acc.username, password: acc.password, [D.IDR.CRED_COPY]: acc.id } : {}),
         ...(p.enabled === null ? {} : { enabled: p.enabled }),
       });
     }

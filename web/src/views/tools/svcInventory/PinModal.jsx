@@ -31,6 +31,14 @@ export default function PinModal({ corp: corp0, corps, servicesOf, writableOf, d
     return () => clearTimeout(h);
   }, [kind, corp, q, onlyUn]);
   useEffect(() => { setChecked(new Set()); }, [kind, corp]);
+  // 열면 찾기 칸으로 포커스를 옮기고, 닫으면 연 버튼으로 돌려준다(반증 3회차 3 — 드로어에서 열었을 때 포커스가 뒤의 드로어에 남아
+  //   Tab 으로 이 창에 닿지 못했다. 닫힌 뒤 body 로 빠지지 않고 드로어의 '⊕ 한 대씩 고정' 으로 돌아가야 드로어의 Tab 가둠이 이어진다).
+  const qRef = useRef(null);
+  useEffect(() => {
+    const back = typeof document !== 'undefined' ? document.activeElement : null;
+    try { qRef.current?.focus({ preventScroll: true }); } catch { /* 시험 환경 */ }
+    return () => { try { if (back?.isConnected) back.focus({ preventScroll: true }); } catch { /* 사라진 요소 */ } };
+  }, []);
   const list = items?.items || [];
   const svcs = corp ? servicesOf(corp) : [];
   const toggle = (k, on) => setChecked((s) => { const n = new Set(s); if (on) n.add(k); else n.delete(k); return n; });
@@ -47,7 +55,7 @@ export default function PinModal({ corp: corp0, corps, servicesOf, writableOf, d
           {corps.filter((c) => writableOf(c.vcenterId)).map((c) => <option key={c.vcenterId} value={c.vcenterId}>{c.name}</option>)}
         </Select>
         <label className="muted" style={{ fontSize: 12, display: 'inline-flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={onlyUn} onChange={(e) => setOnlyUn(e.target.checked)} /> 미소속만</label>
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={scoped ? '이름·폴더·IP' : '이름·서비스태그·폴더·IP'} title={scoped ? '범위가 지정된 계정은 서비스태그로 찾지 않습니다(서비스태그를 가립니다)' : undefined} style={{ maxWidth: 220 }} />
+        <input ref={qRef} className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={scoped ? '이름·폴더·IP' : '이름·서비스태그·폴더·IP'} title={scoped ? '범위가 지정된 계정은 서비스태그로 찾지 않습니다(서비스태그를 가립니다)' : undefined} style={{ maxWidth: 220 }} />
         <span className="muted" style={{ fontSize: 12 }}>{items ? `${list.length}대 후보${items.omitted ? ` (상한으로 ${items.omitted}대 생략)` : ''}` : ''}</span>
       </div>
       {!corp ? <div className="muted" style={{ padding: 12 }}>고정할 법인을 먼저 고르십시오(쓰기 범위가 있는 법인만 보입니다). 법인 귀속이 없는 서버는 통합 서버 인벤토리에서 법인을 먼저 정합니다.</div>
@@ -78,7 +86,7 @@ export default function PinModal({ corp: corp0, corps, servicesOf, writableOf, d
         </Select>
         <button type="button" className="login-btn" style={btn} disabled={busy || !checked.size || !target || !corp}
           onClick={async () => { const r = await op({ op: 'pins.set', corp, keys: [...checked], serviceId: target }, `${checked.size}대를 ‘${svcs.find((s) => s.id === target)?.name}’ 에 고정했습니다(${corpName(corp)}).`); if (r) onClose(); }}>고정</button>
-        <span className="muted" style={{ fontSize: 12 }}>고정은 자동 규칙보다 우선하고, 자동 판정과 다르면 검토 탭의 드리프트로 오릅니다 · 감사 로그</span>
+        <span className="muted" style={{ fontSize: 12 }}>고정은 자동 규칙보다 우선하고, 자동 판정과 다르면 ‘정리할 것’ 의 드리프트로 오릅니다 · 감사 로그</span>
       </div>
     </Modal>
   );

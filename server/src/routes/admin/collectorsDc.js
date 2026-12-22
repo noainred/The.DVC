@@ -2,11 +2,13 @@
 import { config } from '../../config.js';
 import { morefOf } from '../../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import { requirePerm, setLocalPassword } from '../../auth/auth.js';
+import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
 import { inUserScope, inUserWriteScope, scopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { forceCollectorToken } from '../../agent/deploy.js';
 import { listTargets, getTargetRaw, pickSshTarget } from '../../agent/deployRegistry.js';
-import { logAudit } from '../../audit.js';
+import { logAudit, logAuditMany } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';   // v3.111 A1 · A2 — 전 · 후 값
 import { loadVcenterConfig } from '../../config.js';
 import { getVmHardware, reconfigVm, tryLockVmReconfig, reconfigBusyBody } from '../../provision/reconfig.js';
 import { onDemandErrorFields } from '../../vcenter/dsBrowse.js';   // v2.743(VC-03): 주문형 로그인 문이 막은 409 의 사유 필드
@@ -20,7 +22,9 @@ import { wanTlsStatus } from '../../util/resilientFetch.js';
 import { precheckTarget } from '../../sanswitch/precheck.js';
 import { collectorsToCsv, sampleCsv as collectorsSampleCsv, parseCollectorsCsv, analyzeCollectorsImport } from '../../collector/csv.js';
 import { clearCollectorServers } from '../../collector/remoteInventory.js';
-import { listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError } from '../../datacenter/store.js';
+import { datacenterDemoView, listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError, getVcenterSiteAssign, setVcenterSiteMany, effectiveSiteOf, DEVICE_SITE_KINDS, deviceSiteKey, effectiveDeviceSiteOf, getDeviceSiteAssign, setDeviceSiteMany } from '../../datacenter/store.js';
+import { listAll as listEdgeMoveDevices } from '../../edgemove/index.js';   // 결정 D4 2단계: 장비 목록(비밀 없는 줄) — 담당 엣지 이관과 같은 읽기 하나
+import { listSites as rackListSites } from '../../rack/db.js';   // 결정 D4: 물리 데이터센터 = 랙 실장도 원장의 사이트(rack_site) 하나
 import { allCollectorStatus, clearCollectorHosts, clearCollectorStatus } from '../../collector/state.js';
 import { agentIdentitySummary } from '../../central/agentIdentity.js';
 import { pullNow, EDGE_REASON_TEXT } from '../../collector/puller.js';
@@ -444,20 +448,44 @@ function scopedDatacenterView(req) {
   return { datacenters, assign, omittedOutOfScope: (all.length - datacenters.length) + (Object.keys(allAssign).length - Object.keys(assign).length) };
 }
 
+/**
+ * 보안 잔여 11-27 G7 반증 6회차(재현 — 데모 계정이 사람이 등록한 법인의 메모 원문(메일 · 주소)을 받았다): 이 라우트는 관리자 전용(operator 판본 없음)이라
+ *   데모 판본은 메모(note)를 비운다 — 칸은 남기고(화면 모양 유지) 뺀 수를 밝힌다. 데모 법인(mock/demo/pdu.js)의 메모도 비운다 — 데모 법인 id 에는 mock- 접두가 없어
+ *   법인 단위로 가를 판정이 없다(메모는 데모 안내 문구뿐).
+ * G7 반증 7회차(S-3 — 재현): ① **허용 목록**(id · name · region · note) — 예전 판(`{ ...d, note: '' }`)은 등록부 파일에 손으로 넣은 다른 칸도 실었다.
+ *   ② 지역(region)은 관리자가 적는 글자(64자)라 메모와 같은 성격이다 — 데모 계정에는 **인벤토리의 vCenter 지역 값과 같은 것만**(operator 도 /vcenters 의 사이트 지역으로 받는 값 —
+ *   데모 법인은 vCenter 지역을 그대로 쓴다) 싣고, 다른 글자는 비워 뺀 수(regions)를 밝힌다. 순서 라우트(datacenter-order)도 같은 판정.
+ *   재반증 7회차 nit(N-A — 한계): operator 와 같은 것은 지역 '값' 뿐이다 — '이 법인 ↔ 이 지역' 연결(할당 vCenter 가 없는 사람 법인의 지역)은 operator 판본에 없다.
+ *   새는 것은 작은 어휘(사이트 지역 몇 개) 중 하나라 수용한다. 범위 계정은 범위 안 사이트의 지역만 근거로 쓴다(시험 DemoLeaks6 T-2).
+ */
+function knownSiteRegions(req) {
+  const known = new Set();
+  try {
+    const snap = store.get();
+    const allowed = scopedVcenterIds(req.user, snap);   // /vcenters 와 같은 범위 — 범위 밖 사이트의 지역은 근거가 아니다
+    for (const s of snap?.rollups?.sites || []) if (!allowed || allowed.has(s?.id)) for (const r of [s?.location?.region, s?.region]) if (typeof r === 'string' && r) known.add(r);
+  } catch { /* 빈 집합 — 지역을 모두 비운다(안전한 쪽) */ }
+  return known;
+}
+const demoDatacenterView = (req, list) => datacenterDemoView(list, knownSiteRegions(req));
+
 adminRouter.get('/datacenters', adminOnly, (req, res) => {
   const scoped = scopedDatacenterView(req);
+  const demo = isDemoGuest(req.user);
   // 범위 계정의 GET 이 전역 등록부(파일)를 바꾸지 않게 한다 — 백필은 전체 범위 계정 GET 에서만(AX3-05).
-  if (scoped) return res.json({ ...scoped, scoped: true });
+  if (scoped) return res.json({ ...scoped, ...(demo ? demoDatacenterView(req, scoped.datacenters) : {}), scoped: true });
   // 백필: 등록된 수집 서버의 데이터센터를 DataCenter 목록에 없으면 자동 생성(이미 등록된 OC1 같은
   // 수집기도 재등록 없이 '스캔 대역 추가' 등에서 바로 보이게 한다). idempotent.
-  try { for (const c of loadCollectors()) ensureCollectorDatacenter(c); } catch { /* best effort */ }
+  //   G7 반증 6회차 nit E: 데모 계정의 조회는 전역 등록부를 쓰지 않는다(범위 계정과 같은 까닭 — 조회가 쓰기를 일으키지 않게). 백필은 사람 관리자 조회 · 수집 서버 등록 때 돈다.
+  if (!demo) { try { for (const c of loadCollectors()) ensureCollectorDatacenter(c); } catch { /* best effort */ } }
   // 결정(56~75 남긴 것) 73 ①: 등록부를 못 읽었으면 표지(사유 요약) — 그동안 법인 추가 · 할당 · 순서 저장은 409(백필도 건너뜀).
   const le = datacentersLoadError();
-  res.json({ datacenters: listDatacenters(), assign: getDatacenterAssign(), ...(le ? { loadError: le } : {}) });
+  const list = listDatacenters();
+  res.json({ ...(demo ? demoDatacenterView(req, list) : { datacenters: list }), assign: getDatacenterAssign(), ...(le ? { loadError: le } : {}) });
 });
 adminRouter.post('/datacenters', adminOnly, fleetOnly, textFields('id', 'name', 'region', 'note'), (req, res) => {   // 165회차: 옆 칸 region · note 도 같은 norm()(String) 을 지난다 — 500 이었다
   const r = addDatacenter(req.body || {});
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 등록', target: r.datacenter?.id || '', detail: r.datacenter?.name || '', ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 등록', target: r.datacenter?.id || '', detail: r.datacenter?.name || '', ip: req.ip || '', ...(r.datacenter ? auditChangeFields(null, r.datacenter) : {}) });
   res.status(r.ok ? 201 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①: 파일을 못 읽은 동안은 409
 });
 // '/datacenters/assign'을 '/:id'보다 먼저 둬야 라우트 충돌이 없다.
@@ -466,32 +494,143 @@ adminRouter.post('/datacenters', adminOnly, fleetOnly, textFields('id', 'name', 
 adminRouter.put('/datacenters/assign', adminOnly, fullReadWriteScopeOnlyWith('vCenter 의 법인 할당은 전 법인 판정을 바꾸므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 바꿀 수 있습니다.'), (req, res) => {
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
   if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
+  const prevAssign = { ...getDatacenterAssign() };
   const r = setVcenterDatacenterMany(entries);
   // v2.632 AX3-08: 모양이 전부 틀렸으면 400 — 원소는 [vcenterId, datacenterId] 또는 {vcenterId, datacenterId}.
   if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 [vcenterId, datacenterId] 또는 {vcenterId, datacenterId} 형식이어야 합니다.', malformed: r.malformed });
-  if (r.ok) logAudit({ user: req.user?.username, action: 'vCenter→DataCenter 할당', target: `${r.changed}건`, ip: req.ip || '' });
+  if (r.ok && r.changed) {
+    // v3.111 A1 · A2: vCenter 마다 한 줄 · 전 → 후 값(묶음 번호가 한 요청의 줄을 잇는다).
+    const nextAssign = getDatacenterAssign();
+    const vcs = [...new Set([...Object.keys(prevAssign), ...Object.keys(nextAssign)])].filter((vc) => (prevAssign[vc] || '') !== (nextAssign[vc] || ''));
+    logAuditMany(vcs.map((vc) => ({ user: req.user?.username, action: 'vCenter→DataCenter 할당', target: vc, detail: `${prevAssign[vc] || '(없음)'} → ${nextAssign[vc] || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ datacenter: prevAssign[vc] || '' }, { datacenter: nextAssign[vc] || '' }) })));
+  }
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①
 });
+// 결정 D4(2026-12-19 — 법인 · 데이터센터 단계 분리): vCenter → 물리 데이터센터. 데이터센터 목록은 새로 만들지 않고 랙 실장도 원장의 사이트(rack_site)를 쓴다
+//   (같은 데이터센터를 두 곳에 적으면 이름 · 개수가 어긋난다). 법인 할당과 같은 게이트 — 전 법인 판정을 바꾸는 쓰기 · 조회도 전 법인 목록이다.
+//   원장을 못 열면 503(빈 목록을 내려 '데이터센터 없음' 으로 읽히지 않게 · 그동안 저장도 막는다).
+const deviceSiteGate = fullReadWriteScopeOnlyWith('장비의 데이터센터 연결은 전 법인 장비를 다루므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 다룰 수 있습니다.');
+// 반증(D4 2단계) 8: 연결 저장값(datacenters.json)을 못 읽었으면 '미지정' 으로 보이지 않게 503(못 읽음 ≠ 없음 — vCenter 연결 조회도 같다).
+const dcUnreadable = (res) => res.status(503).json({ ok: false, error: 'settings-unreadable', code: 'settingsUnreadable', reason: 'DataCenter(법인) 설정(datacenters.json)을 읽지 못해 데이터센터 연결을 보여 줄 수 없습니다.' });
+const siteGate = fullReadWriteScopeOnlyWith('vCenter 의 데이터센터 연결은 전 법인 판정을 바꾸므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 다룰 수 있습니다.');
+async function rackSiteCorp() {
+  const sites = await rackListSites();
+  return { sites, siteCorp: new Map(sites.map((x) => [x.id, x.corpId])) };
+}
+// 감사 글에 사이트를 '이름[id]' 로 적는다(id 만이면 기록을 읽는 사람이 어느 데이터센터인지 모른다). 지워진 사이트는 id 만.
+const siteLabeler = (sites) => { const m = new Map((sites || []).map((x) => [x.id, x.name])); return (id) => (!id ? '' : m.get(id) ? `${m.get(id)}[${id}]` : id); };
+// 반증 1: 사이트 이름은 랙 화면에서 가림(projectSite)을 거치는 글이다 — 관리자 판본이 아닌 계정(데모)에는 원문을 주지 않는다(판정 isAdminDetailUser 하나).
+const siteDetailOnly = (req, res, next) => (isAdminDetailUser(req.user) ? next() : res.status(403).json({ ok: false, error: 'forbidden', reason: '데이터센터 연결은 관리자 판본에서만 볼 수 있습니다.' }));
+adminRouter.get('/datacenters/sites', adminOnly, siteGate, siteDetailOnly, async (_req, res) => {
+  if (datacentersLoadError()) return dcUnreadable(res);
+  let r;
+  try { r = await rackSiteCorp(); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 데이터센터 목록을 읽지 못했습니다.' }); }
+  const assign = getDatacenterAssign();
+  const raw = getVcenterSiteAssign();
+  const siteAssign = Object.create(null);   // 반증 3: '__proto__' 키도 빠지지 않게
+  const stale = Object.create(null);
+  for (const vc of Object.keys(raw)) {
+    const eff = effectiveSiteOf(vc, assign, raw, r.siteCorp);
+    if (eff) siteAssign[vc] = eff; else stale[vc] = raw[vc];   // 지워진 사이트 · 법인이 다른 사이트 — 화면이 '연결이 풀림' 으로 밝힌다
+  }
+  res.set('Cache-Control', 'no-store').json({ ok: true, sites: r.sites, siteAssign, stale });
+});
+adminRouter.put('/datacenters/site-assign', adminOnly, siteGate, siteDetailOnly, async (req, res) => {
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
+  if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
+  let siteCorp; let label;
+  try { const rs = await rackSiteCorp(); siteCorp = rs.siteCorp; label = siteLabeler(rs.sites); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 저장하지 않았습니다.' }); }
+  const prevSite = { ...getVcenterSiteAssign() };
+  const r = setVcenterSiteMany(entries, siteCorp);
+  if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 {vcenterId, siteId} 형식이어야 합니다.', malformed: r.malformed });
+  // 반증 4: 실제로 바꾼 쌍만 적고 건너뛴 수를 함께 적는다(요청 원소를 '연결' 로 적지 않는다).
+  // v3.111 A1 · A2 · 결정 D6: vCenter 마다 한 줄 · 전 → 후 값(예전 한 줄 요약은 20건에서 잘려 나머지 연결이 기록에 없었다).
+  //   장비 연결(아래)과 같은 꼴 — 건너뛴 원소는 따로 한 줄. 줄들은 한 묶음 번호로 이어진다.
+  if (r.ok && (r.changed || ['malformed', 'unknownSite', 'noCorp', 'corpMismatch'].some((k) => r[k]))) {
+    const lines = (r.applied || []).map(([vc, site]) => ({ user: req.user?.username, action: 'vCenter→데이터센터 연결', target: vc, detail: `${label(prevSite[vc]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ site: label(prevSite[vc]) || '' }, { site: label(site) || '' }) }));
+    const skipped = ['malformed', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
+    if (skipped) lines.push({ user: req.user?.username, action: 'vCenter→데이터센터 연결 건너뜀', target: `${entries.length}건 요청`, detail: skipped, ip: req.ip || '' });
+    if (lines.length) logAuditMany(lines);
+  }
+  res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);
+});
+// 결정 D4 2단계(2026-12-19): 장비(스토리지 · SAN 스위치 · PDU) → 물리 데이터센터. 장비의 법인은 등록부의 datacenterId · 사이트의 법인과 같아야 한다.
+//   게이트 · 503 · 감사는 vCenter 연결과 같다. 등록부를 못 읽은 종류는 unreadable 로 따로 밝히고, 그때는 옛 연결 정리(complete)를 하지 않는다.
+function deviceSiteContext() {
+  const all = listEdgeMoveDevices();
+  // 반증(D4 2단계) 7: 지운 법인의 장비는 '법인 없음' 으로 본다(vCenter 는 법인을 지우면 연결도 지운다 — 장비 법인은 등록부에 남아 있어 여기서 맞춘다).
+  const corpOf = new Map(listDatacenters().map((d) => [String(d.id).toLowerCase(), String(d.id)]));
+  const devices = all.devices.filter((d) => DEVICE_SITE_KINDS.includes(d.kind))
+    .map((d) => ({ kind: d.kind, id: d.id, name: d.name, host: d.host, type: d.type, corp: corpOf.has(String(d.datacenterId || '').toLowerCase()) ? d.datacenterId : '', ...(d.datacenterId && !corpOf.has(String(d.datacenterId).toLowerCase()) ? { corpMissing: d.datacenterId } : {}), key: deviceSiteKey(d.kind, d.id) }))
+    .filter((d) => d.key);
+  const unreadable = all.unreadable.filter((u) => DEVICE_SITE_KINDS.includes(u.kind));
+  return { devices, unreadable, deviceCorp: new Map(devices.map((d) => [d.key, d.corp])) };
+}
+adminRouter.get('/datacenters/device-sites', adminOnly, deviceSiteGate, siteDetailOnly, async (_req, res) => {
+  if (datacentersLoadError()) return dcUnreadable(res);
+  let r;
+  try { r = await rackSiteCorp(); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 데이터센터 목록을 읽지 못했습니다.' }); }
+  const ctx = deviceSiteContext();
+  const raw = getDeviceSiteAssign();
+  const siteAssign = Object.create(null); const stale = Object.create(null);
+  for (const d of ctx.devices) {
+    if (!Object.prototype.hasOwnProperty.call(raw, d.key)) continue;
+    const eff = effectiveDeviceSiteOf(d.key, d.corp, raw, r.siteCorp);
+    if (eff) siteAssign[d.key] = eff; else stale[d.key] = raw[d.key];
+  }
+  res.set('Cache-Control', 'no-store').json({ ok: true, kinds: DEVICE_SITE_KINDS, sites: r.sites, devices: ctx.devices, unreadable: ctx.unreadable, siteAssign, stale });
+});
+adminRouter.put('/datacenters/device-site-assign', adminOnly, deviceSiteGate, siteDetailOnly, async (req, res) => {
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
+  if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
+  let siteCorp; let label;
+  try { const rs = await rackSiteCorp(); siteCorp = rs.siteCorp; label = siteLabeler(rs.sites); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 저장하지 않았습니다.' }); }
+  const ctx = deviceSiteContext();
+  const before = getDeviceSiteAssign();
+  const r = setDeviceSiteMany(entries, { deviceCorp: ctx.deviceCorp, siteCorp, complete: ctx.unreadable.length === 0 });
+  if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 {kind, id, siteId} 형식이어야 합니다.', malformed: r.malformed });
+  if (r.ok && (r.changed || r.pruned)) {
+    const nameOf = new Map(ctx.devices.map((d) => [d.key, d.name]));
+    // 장비마다 한 줄 · 전후 값(저장값 기준 — 결정 D11 '변경 이력 전후 값').
+    const lines = (r.applied || []).map(([key, site]) => ({ user: req.user?.username, action: '장비→데이터센터 연결', target: `${nameOf.get(key) || key} [${key}]`, detail: `${label(before[key]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ site: label(before[key]) || '' }, { site: label(site) || '' }) }));
+    for (const [key, old] of r.prunedKeys || []) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 정리(장비 없음)', target: key, detail: `${label(old)} → (해제)`, ip: req.ip || '', ...auditChangeFields({ site: label(old) || '' }, { site: '' }) });
+    const skipped = ['malformed', 'unknownDevice', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
+    if (skipped) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 건너뜀', target: `${entries.length}건 요청`, detail: skipped, ip: req.ip || '' });
+    if (lines.length) logAuditMany(lines);
+  }
+  const { prunedKeys: _pk, ...body } = r;   // 정리한 키 목록은 감사에만(응답은 개수 pruned)
+  res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(body);
+});
 adminRouter.put('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
+  const dcRec = (id) => listDatacenters().find((d) => String(d.id) === String(id)) || null;
+  const prevDc = dcRec(req.params.id);
   const r = updateDatacenter(req.params.id, req.body || {});
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 수정', target: req.params.id, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 수정', target: req.params.id, ip: req.ip || '', ...(prevDc ? auditChangeFields(prevDc, dcRec(req.params.id) || r.datacenter || null) : {}) });
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①
 });
 adminRouter.delete('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
+  const prevDc = listDatacenters().find((d) => String(d.id) === String(req.params.id)) || null;
   const r = removeDatacenter(req.params.id);
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 삭제', target: req.params.id, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 삭제', target: req.params.id, ip: req.ip || '', ...(prevDc ? auditChangeFields(prevDc, null) : {}) });
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 404).json(r);   // 73 ①
 });
 // DataCenter 표시 순서(vCenter 순서와 동일한 개념) — 모든 'DataCenter 선택' 목록에 적용.
 adminRouter.get('/datacenter-order', adminOnly, (req, res) => {
+  // G7 반증 7회차 S-3: 데모 계정은 지역도 /datacenters 데모 판본과 같은 판정(인벤토리 vCenter 지역 값과 같은 것만)
+  const demoView = isDemoGuest(req.user) ? (list) => { const v = demoDatacenterView(req, list); return { datacenters: v.datacenters.map(({ id, name, region }) => ({ id, name, region })), ...(v.demoMasked?.regions ? { demoOnly: true, demoMasked: { regions: v.demoMasked.regions } } : {}) }; } : null;
   const pick = (d) => ({ id: d.id, name: d.name, region: d.region || '' });
+  const view = (list) => (demoView ? demoView(list) : { datacenters: list.map(pick) });
   const scoped = scopedDatacenterView(req); // v2.632 AX3-05: 범위 계정은 범위 안 DataCenter 만
   if (scoped) {
     const ids = new Set(scoped.datacenters.map((d) => String(d.id)));
     const all = listDatacenters();
-    return res.json({ order: (getDatacenterOrder() || []).filter((id) => ids.has(String(id))), datacenters: scoped.datacenters.map(pick), scoped: true, omittedOutOfScope: all.length - scoped.datacenters.length });
+    return res.json({ order: (getDatacenterOrder() || []).filter((id) => ids.has(String(id))), ...view(scoped.datacenters), scoped: true, omittedOutOfScope: all.length - scoped.datacenters.length });
   }
-  res.json({ order: getDatacenterOrder(), datacenters: listDatacenters().map(pick) });
+  res.json({ order: getDatacenterOrder(), ...view(listDatacenters()) });
 });
 adminRouter.put('/datacenter-order', adminOnly, fleetOnly, (req, res) => {
   // v2.620(WEB2620-01): 빈 순서는 명시적 초기화({clear:true})일 때만 — 화면이 조회에 실패한 상태에서

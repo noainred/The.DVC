@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stripComments } from './_stripComments.js';
 
 const CAT = await import('../src/ossec/catalog.js');
 const SCR = await import('../src/ossec/script.js');
@@ -43,7 +44,7 @@ test('① 항목 번호 — catalog · script · judge 가 같다, 1차는 높�
   }
   assert.deepEqual(Object.keys(JDG.JUDGES).sort(), CAT.CHECKS.map((c) => c.id).sort(), '판정 함수 ↔ 목록');
   for (const c of CAT.CHECKS) {
-    assert.match(c.id, CAT.CHECK_ID_RE);
+    assert.match(c.id, /^[LW]-[A-Z]{2,3}-\d{2}$/, '항목 번호 형식(예전 catalog.CHECK_ID_RE — 시험만 쓰던 것이라 여기로 옮김 · 반증 10회차 S10-11)');
     assert.equal(c.severity, 'high', `${c.id} — 1차는 높음 항목만(결정 6 · 35)`);
     assert.ok(Object.hasOwn(CAT.AREAS, c.area), `${c.id} 영역`);
     for (const k of ['title', 'expected', 'why', 'fix', 'readHow']) {
@@ -176,7 +177,15 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   assert.match(w, /finally \{ if \(\$wd\) \{ try \{ \$wd\.Kill\(\) \} catch \{\} \}/);
   // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
-  assert.match(go, /args: `-c "umask 077; set -C; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/, '0600 · 이미 있는 파일을 열지 않는다(반증 5ⓐ)');
+  // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더(mkdir · 0700) 안에 — 못 만들면 OUT_BLOCKED_EXIT(옛 set -C 줄은 FIFO 를 막지 못했다 · 실제 sh 시험은 ossecDbg2R)
+  // 후속 F-A: 출력 폴더는 MakeDirectoryInGuest 로 이름이 보이기 전에 만들고 실행 줄은 확인만(made) · 안 되면 실행 줄 mkdir 로 내려간다(실제 sh 시험은 ossecDbg2R)
+  // 3회차 R3-2 · R3-3: 확인하는 꼴(own) 하나 — 만든 길은 확인만, 내려간 길은 '우리 것이면 쓰고 · 아니면 배타적 mkdir'
+  assert.match(go, /const own = `\[ -d \$\{dir\} \] && \[ ! -L \$\{dir\} \] && \[ -O \$\{dir\} \] && chmod 700 \$\{dir\} && rm -rf -- \$\{o\.out\} \$\{o\.err\}`;/, '만든 폴더는 확인 · 0700 으로 닫기');
+  assert.match(go, /\? `\$\{own\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`/);
+  assert.match(go, /: `\{ \$\{own\}; \} \|\| mkdir -m 700 \$\{dir\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`;/, '내려가는 길은 확인 또는 배타적 mkdir(반증 5ⓐ · 점검 R2 · 2회차 R2-H1 · 3회차 R3-2)');
+  assert.match(go, /return `umask 077; \$\{prep\}; \{ \$\{cmd\}; \} 1>\$\{o\.out\} 2>\$\{o\.err\}`;/, '0600');
+  assert.match(go, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `sh \$\{scriptPath\}`, made \}\)\}"`/);
+  assert.doesNotMatch(stripComments(go), /set -C/, '옛 noclobber 줄이 남지 않는다');
 });
 
 test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄 · 둘째 머리 · 길이 상한 · 제어 문자', () => {
@@ -216,10 +225,10 @@ test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄
   assert.equal(PAR.runAsAdmin({ os: 'windows', admin: '0' }), false);
 });
 
-/** 항목 하나를 판정 — 칸 값으로. */
+/** 항목 하나를 판정 — 칸 값으로. 끝까지 받은 출력(END 를 봄 — parse.js 의 end)으로 본다(끊긴 출력은 ⑤-3 · ossecDbg10S). */
 const J = (id, fields, ctx = {}) => {
   const o = id.startsWith('W-') ? 'windows' : 'linux';
-  const p = { ok: true, items: { [id]: { fields, error: null, na: false } } };
+  const p = { ok: true, end: true, items: { [id]: { fields, error: null, na: false } } };
   return JDG.judgeTarget(p, { os: o, now: NOW, ...ctx }).find((x) => x.id === id);
 };
 const R = (id, fields, ctx) => J(id, fields, ctx).result;
@@ -229,12 +238,15 @@ test('⑤ 판정 — 항목마다 통과 · 실패 · 못 읽음 경계', () => 
   assert.equal(R('L-AC-01', { count: '2', names: 'a b' }), 'fail');
   assert.equal(R('L-AC-01', { count: '' }), 'unread', '빈 값은 0 이 아니다');
   assert.equal(R('L-AC-01', { count: '0x0' }), 'unread', '10진만');
-  assert.equal(R('L-AC-03', { module: 'none' }), 'fail');
+  // 스크립트는 잠금 모듈이 없어도 pam_deny · conf_deny 줄을 낸다(script.js) — 그 모양 그대로. 칸이 모자라면 못 읽음(반증 10회차 R-D1 — 아래 두 줄)
+  assert.equal(R('L-AC-03', { module: 'none', pam_deny: '', conf_deny: '' }), 'fail');
+  assert.equal(R('L-AC-03', { module: 'none' }), 'unread', '판정에 쓰는 칸(pam_deny)이 없으면 끝까지 읽지 못한 것');
+  assert.equal(R('L-AC-03', { module: 'pam_faillock', pam_deny: '' }), 'unread', 'pam_deny 가 비었는데 conf_deny 줄이 없으면 기본값 3회로 치지 않는다');
   assert.equal(R('L-AC-03', { module: 'pam_faillock', pam_deny: '', conf_deny: '' }), 'pass', 'faillock 기본 3회');
   assert.equal(R('L-AC-03', { module: 'pam_faillock', pam_deny: '', conf_deny: '10' }), 'fail');
   assert.equal(R('L-AC-03', { module: 'pam_faillock', pam_deny: '5', conf_deny: '10' }), 'pass', 'PAM 줄이 설정 파일보다 앞선다');
   assert.equal(R('L-AC-03', { module: 'pam_faillock', pam_deny: '0' }), 'fail', 'deny=0 은 잠그지 않음');
-  assert.equal(R('L-AC-03', { module: 'pam_tally2', pam_deny: '' }), 'fail', 'pam_tally 는 기본값이 잠그지 않음');
+  assert.equal(R('L-AC-03', { module: 'pam_tally2', pam_deny: '', conf_deny: '' }), 'fail', 'pam_tally 는 기본값이 잠그지 않음');
   assert.equal(R('L-AC-03', { module: '' }), 'unread');
   assert.equal(R('L-AC-04', { names: 'root' }), 'pass');
   assert.equal(R('L-AC-04', { names: 'root toor' }), 'fail');
@@ -318,7 +330,8 @@ test('⑤-2 출력에 없음 · 오류 코드 · 해당 없음 · 예외(만료)
   assert.equal(items.find((i) => i.id === 'L-AC-04').reason, '출력에 없음');
   const ex = new Map([['L-SSH-01', { until: NOW + 1, reason: 'x' }], ['L-AC-04', { until: NOW + 86_400_000, reason: '이전 계획' }], ['L-FS-02', { until: NOW - 1, reason: '만료' }]]);
   const p2 = { ok: true, items: { 'L-AC-04': { fields: { names: 'root toor' }, error: null, na: false }, 'L-FS-02': { fields: { stat: 'root shadow 644' }, error: null, na: false }, 'L-SSH-01': { fields: {}, error: null, na: true } } };
-  const i2 = JDG.judgeTarget(p2, { os: 'linux', now: NOW, exceptions: ex });
+  // 예외는 조회 때 얹는다(보안 서비스 — applyExceptions 하나). judgeTarget 의 ctx.exceptions 가지는 호출처가 없어 지웠다(반증 10회차 S10-11)
+  const i2 = JDG.applyExceptions(JDG.judgeTarget(p2, { os: 'linux', now: NOW }), ex, NOW);
   const ac04 = i2.find((i) => i.id === 'L-AC-04');
   assert.equal(ac04.result, 'exception');
   assert.equal(ac04.underlying, 'fail', '예외여도 원래 결과를 남긴다');
@@ -326,7 +339,7 @@ test('⑤-2 출력에 없음 · 오류 코드 · 해당 없음 · 예외(만료)
   assert.equal(i2.find((i) => i.id === 'L-SSH-01').result, 'na', '해당 없음에는 예외를 씌우지 않는다');
 });
 
-test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이면 판정 부족, 판정 0 이면 없음', () => {
+test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만(판정 0 포함)이면 판정 부족, 해당 없음뿐이면 없음', () => {
   const mk = (arr) => arr.map((r, i) => ({ id: CAT.checksFor('linux')[i % 9].id, result: r }));
   const a = JDG.summarize(mk(['pass', 'pass', 'pass', 'fail', 'na', 'unread', 'pass', 'pass', 'fail']));
   assert.equal(a.applicable, 8); assert.equal(a.judged, 7);
@@ -335,7 +348,10 @@ test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이�
   assert.equal(b.score, null, '판정 3 ÷ 해당 6 = 0.5 < 2/3');
   assert.equal(b.scoreState, 'insufficient');
   const c = JDG.summarize(mk(['unread', 'unread', 'na']));
-  assert.equal(c.score, null); assert.equal(c.scoreState, 'none', '못 읽음만 있으면 0 점이 아니라 점수 없음');
+  // dbg1 f1-8: 해당 항목이 있는데 판정 0건이면 '판정 부족'(예전 'none' 은 현황 어느 칸에도 세어지지 않았다) · 전부 해당 없음이면 'none'
+  assert.equal(c.score, null); assert.equal(c.scoreState, 'insufficient', '못 읽음만 있으면 0 점이 아니라 판정 부족');
+  const c2 = JDG.summarize(mk(['na', 'na']));
+  assert.equal(c2.score, null); assert.equal(c2.scoreState, 'none', '전부 해당 없음 — 판정할 것이 없음');
   const d = JDG.summarize(mk(['pass', 'exception', 'pass', 'pass']));
   assert.equal(d.applicable, 3, '예외는 분모에서 뺀다'); assert.equal(d.score, 100);
   // 2/3 정확히는 점수를 낸다
@@ -345,7 +361,8 @@ test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이�
 
 test('⑤-4 수명 표 — 모르는 판은 null · 클라이언트 판 제외 · 프로토타입 키 · 날짜 끝', () => {
   assert.deepEqual(LIFE.linuxEol('rhel', '8.6'), { name: 'RHEL 8', eol: '2029-05-31' });
-  assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04.3'), { name: 'Ubuntu 22.04', eol: '2027-06-30' });
+  // 22.04 는 2026-12-12 제조사 문서(ubuntu.com/about/release-cycle 'May 2027') 대조로 2027-06-30 → 2027-05-31 로 고쳤다(사용자 결정 — 예전 날은 늦은 쪽이라 거짓 통과 쪽 오류)
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04.3'), { name: 'Ubuntu 22.04', eol: '2027-05-31' });
   assert.equal(LIFE.linuxEol('ubuntu', '23.10'), null);
   assert.equal(LIFE.linuxEol('constructor', '1'), null);
   assert.equal(LIFE.linuxEol('rhel', '8;rm'), null);
@@ -354,7 +371,9 @@ test('⑤-4 수명 표 — 모르는 판은 null · 클라이언트 판 제외 �
   assert.equal(LIFE.windowsEol('toString', '3'), null);
   assert.equal(LIFE.eolEndMs('2026-08-31'), Date.UTC(2026, 8, 1));
   assert.equal(LIFE.eolEndMs('nope'), null);
-  assert.equal(LIFE.LIFECYCLE_SOURCE.verified, 'memory', '기억 기준임을 밝힌다');
+  // 2026-12-12 대조(사용자 결정) 뒤로는 '일부 줄만 대조' 임을 밝힌다(예전 'memory' — 전부 기억 기준이던 판)
+  assert.equal(LIFE.LIFECYCLE_SOURCE.verified, 'partial', '일부 줄만 제조사 문서와 대조했음을 밝힌다');
+  assert.match(LIFE.LIFECYCLE_SOURCE.label, /대조 2026-12-12 — 일부 줄은 대조 못 함/);
 });
 
 const BUILTIN_PATH = path.join(HERE, '..', 'src', 'ossec', 'builtin-patterns.json');

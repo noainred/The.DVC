@@ -6,6 +6,7 @@
 // 매 주기 수십 MB 다(28 vCenter · RTT 800ms 회선). 구성은 거의 바뀌지 않으므로 **오래된 것부터 주기당 상한만큼**
 // 다시 읽는다 — 정상 상태 비용은 (VM 수 ÷ 갱신 주기 ÷ 폴 주기) ≈ 5,850 / 60 ≈ 100 VM/주기.
 
+import { mergeWorkerRows, workerRowOf } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 const _byVc = new Map(); // vcId -> Map(ref -> { cfg, dev })
 const _status = new Map(); // vcId -> { cfgAt, devAt, cfgError, devError, cfgFetched, devFetched, backoffUntil }
 
@@ -78,6 +79,11 @@ export function prune(vcId, liveRefs) {
 
 export function setStatus(vcId, patch) { _status.set(vcId, { ...(_status.get(vcId) || {}), ...patch }); }
 export function statusOf(vcId) { return _status.get(vcId) || null; }
+/**
+ * 화면용 — 이 포탈이 직접 수집한 상태가 없으면 수집 작업자가 보낸 줄을 준다(수집 작업자 1단계 점검 P-M1: 실제 OS 수집 점검 화면이 statusOf 를 직접 읽어
+ * 작업자가 수집하는 vCenter 는 '수집 기록 없음' 으로 보였다). 수집 로직(vmcfg/collect.js)은 statusOf 를 쓴다 — 작업자 줄을 자기 상태로 오해하지 않게.
+ */
+export function statusViewOf(vcId) { return _status.get(vcId) || workerRowOf('vmcfg', vcId) || null; }
 
 /** 상태 요약(서비스 점검·엣지 로그 표용) — vCenter 별 캐시 크기·마지막 갱신·오류. 자격증명 없음. */
 export function vmCfgStatus() {
@@ -87,6 +93,7 @@ export function vmCfgStatus() {
     for (const e of m.values()) { if (e.cfg) cfg += 1; if (e.dev) dev += 1; if (e.os) os += 1; }
     vcenters.push({ vcenterId: vcId, vms: m.size, cfg, dev, os, ...(_status.get(vcId) || {}) });
   }
+  mergeWorkerRows('vmcfg', vcenters);
   return { vcenters: vcenters.slice(0, 64), omitted: Math.max(0, vcenters.length - 64) };
 }
 

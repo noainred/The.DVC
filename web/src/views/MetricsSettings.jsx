@@ -3,6 +3,7 @@ import { scopeSaveSuffix } from './scopeSaveText.js';
 import { scopeSavedText } from './scopeSaveMsg.js'; // v2.733(C5-03): 범위 계정의 전역 값 미적용(ignoredGlobal)을 말한다
 import { samplerWithheldNote } from './samplerWithheldText.js'; // v2.628(LEFT2628-01)
 import { rollupBackfillNote } from './rollupBackfillText.js'; // v2.675 옛 원본 → 시간당 롤업 이전 상태
+import { vmperfDropSuffix } from './vmperfDropText.js'; // v3.82(반증 S2) 지운 · 미룬 데이터 파일 안내
 import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, putJson } from '../api.js';
 import { fmtAgo, fmtBytes } from '../util/fmt.js';
@@ -244,8 +245,7 @@ export function VmPerfTrackingSettings() {
       const r = requireChanged(await putJson('/tools/waste/settings', {
         enabled, retentionDays: blankOr(days), vcenterIds: ids, trackTotal,   // v2.596: 빈 칸은 미지정(0=무제한으로 둔갑 금지)
       }));
-      const dropped = (r.dropped || []).length;
-      setMsg(`저장되었습니다.${dropped ? ` 제외된 ${dropped}개 vCenter 의 데이터를 삭제해 용량을 회수했습니다.` : ''}${staleKeptSuffix(r)}${scopeSaveSuffix(r)}`);
+      setMsg(`저장되었습니다.${vmperfDropSuffix(r)}${staleKeptSuffix(r)}${scopeSaveSuffix(r)}`);   // v3.82(반증 S2): 미룬 삭제(dropDeferred)도 밝힌다
       await load();
     } catch (e) { setMsg(`오류: ${e.message}`); }
     finally { setBusy(false); }
@@ -341,9 +341,10 @@ export function VmPerfTrackingSettings() {
         </div>
       )}
 
-      <div className="flex gap" style={{ alignItems: 'center' }}>
-        <button className="login-btn" style={{ padding: '8px 18px' }} disabled={busy} onClick={save}>{busy ? '저장 중…' : '저장'}</button>
-        {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
+      {/* v3.82: 저장 문구(미룬 삭제 · 까닭 안내)가 길면 버튼이 눌려 '저/장' 으로 세로로 꺾였다(Chromium 1440 · 400 재현) — 버튼은 줄지 않고 문구는 줄바꿈 */}
+      <div className="flex gap" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy} onClick={save}>{busy ? '저장 중…' : '저장'}</button>
+        {msg && <span className="muted" style={{ fontSize: 13, flex: '1 1 260px', minWidth: 0 }}>{msg}</span>}
       </div>
     </div>
   );

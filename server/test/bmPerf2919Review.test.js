@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const CFG = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmperf2919r-'));
 const PREV = process.env.CONFIG_DIR;
@@ -229,7 +230,7 @@ test('D6 ALTER 실패를 삼키지 않는다 — 실패 목록·콘솔 오류 ·
   db._resetForTest();
   assert.equal(await db.available(), true);
   const file = path.join(CFG, 'bm-usage.db');
-  const side = new DatabaseSync(file);
+  const side = openRawDb(file);   // 모듈(bm-usage · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   side.exec('ALTER TABLE usage_history DROP COLUMN disk_aqu');
   side.close();
   const have = { usage_history: new Set(['agent', ...PERF_COL_NAMES.filter((c) => c !== 'disk_aqu')]), usage_daily: null, usage_latest: null };

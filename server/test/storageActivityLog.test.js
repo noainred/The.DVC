@@ -49,9 +49,10 @@ test('필드 정규화 — 숫자 아님은 null, ok 는 불리언, 오류 문�
   assert.equal(e.error.length, 300, '오류 문구 300 절단');
 });
 
-test('영속 — 파일에 기록되고 재로드 시 유지(재생성 캐시)', () => {
+test('영속 — 파일에 기록되고 재로드 시 유지(재생성 캐시)', async () => {
   _resetForTest();
   recordActivity({ deviceId: 'persist', ok: true, at: 42 });
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   const file = path.join(TMP, 'storage-activity.json');
   assert.ok(fs.existsSync(file), '영속 파일 생성');
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));

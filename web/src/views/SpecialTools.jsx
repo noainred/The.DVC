@@ -44,12 +44,15 @@ const BareosDetailTool = React.lazy(() => import('./tools/BareosDetailTool.jsx')
 const StorageMonTool = React.lazy(() => import('./tools/StorageMonTool.jsx'));
 const StorageGrowthTool = React.lazy(() => import('./tools/StorageGrowthTool.jsx'));
 const StorageUsageTool = React.lazy(() => import('./tools/StorageUsageTool.jsx')); // v2.789 스토리지 사용량 보고서
+const AssetMailTool = React.lazy(() => import('./tools/AssetMailTool.jsx')); // 인프라 자산 주간 메일(법인별 압축 파일)
+const OfflineExportTool = React.lazy(() => import('./tools/OfflineExportTool.jsx')); // 오프라인 포함 전체 내보내기(인벤토리 보관본 · v3.86)
 const PartFaults = React.lazy(() => import('./tools/PartFaults.jsx'));   // 파트 장애(v2.547)
 const DiskBadTool = React.lazy(() => import('./tools/DiskBadTool.jsx'));   // 디스크 배드 섹터 분석(v3.8.0)
 const EdgeLog = React.lazy(() => import('./tools/EdgeLog.jsx'));         // 엣지 로그·진행상태(v2.549)
 const BmUsage = React.lazy(() => import('./tools/BmUsage.jsx'));         // 베어메탈 사용률(v2.550)
 const FocusMonTool = React.lazy(() => import('./tools/FocusMonTool.jsx')); // 집중 모니터링 — 리눅스 서버 실시간 성능 · iostat 비교(v2.976)
 const CorpUsage = React.lazy(() => import('./tools/CorpUsage.jsx'));
+const PhysicalServers = React.lazy(() => import('./tools/PhysicalServers.jsx')); // v3.100 물리서버 관리
 const SvcInventory = React.lazy(() => import('./tools/SvcInventory.jsx')); // v2.887 서비스 인벤토리
 const BmFolders = React.lazy(() => import('./tools/BmFolders.jsx')); // v2.984 물리서버 폴더
 const PowerTotal = React.lazy(() => import('./tools/PowerTotal.jsx')); // v2.664 전체 소비 전력
@@ -60,6 +63,7 @@ const PortalCheck = React.lazy(() => import('./tools/PortalCheck.jsx')); // 포�
 const EdgeTokenSync = React.lazy(() => import('./EdgeTokenSync.jsx'));   // 엣지 토큰 맞추기(v2.827 — 설정 하위 탭에서 독립 도구로)
 const CommMap = React.lazy(() => import('./tools/CommMap.jsx'));
 const XferSpeedTool = React.lazy(() => import('./tools/XferSpeedTool.jsx'));   // 법인 간 전송 속도(v2.735)         // 통신 지도(중앙↔엣지 라디얼, v2.584)
+const IsilonOnefsTool = React.lazy(() => import('./tools/IsilonOnefsTool.jsx'));   // 아이실론 OneFS 내장 메뉴(v3.89.0)
 const SvcStatusTool = React.lazy(() => import('./tools/SvcStatusTool.jsx'));   // 포탈 서비스 상태 모니터링(등록부 대상 TCP 포트 감시)
 const IsilonDirUsageTool = React.lazy(() => import('./tools/IsilonDirUsageTool.jsx'));   // 아이실론 디렉터리 사용량(v2.736)
 const DataFlow = React.lazy(() => import('./tools/DataFlow.jsx'));       // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
@@ -74,6 +78,7 @@ const SanStorageTool = React.lazy(() => import('./tools/SanStorageTool.jsx'));  
 const PsInspectTool = React.lazy(() => import('./tools/PsInspectTool.jsx'));     // v2.965 PowerScale 장비 점검(독립 도구)
 const PeriodicReport = React.lazy(() => import('./tools/PeriodicReport.jsx'));   // v3.32 정기 점검 보고(일일 · 주간 · 월간 · 분기)
 const CvpTool = React.lazy(() => import('./tools/CvpTool.jsx'));         // Arista CloudVision(v2.608)
+const NetPathTool = React.lazy(() => import('./tools/NetPathTool.jsx')); // 통신 경로 점검(v3.88)
 const VmHygieneTool = React.lazy(() => import('./tools/VmHygieneTool.jsx')); // VM 구성 점검(v2.698)
 const HostHygieneTool = React.lazy(() => import('./tools/HostHygieneTool.jsx')); // ESXi 호스트 구성 점검(v2.699)
 const ClusterCheckTool = React.lazy(() => import('./tools/ClusterCheckTool.jsx')); // 클러스터 HA·DRS 점검(v2.701)
@@ -93,6 +98,7 @@ const StoragePathsTool = React.lazy(() => import('./tools/StoragePathsTool.jsx')
 const VmDnsTool = React.lazy(() => import('./tools/VmDnsTool.jsx'));     // VM DNS 설정 확인(v2.696)
 const PduTool = React.lazy(() => import('./tools/PduTool.jsx'));
 const RemoteCommand = React.lazy(() => import('./tools/RemoteCommand.jsx'));
+const PwRotateTool = React.lazy(() => import('./tools/PwRotateTool.jsx'));   // v3.92 서버 관리자 비밀번호 일괄 변경
 const CredentialManager = React.lazy(() => import('./tools/CredentialManager.jsx'));
 const RelayCheckTool = React.lazy(() => import('./tools/RelayCheckTool.jsx'));
 const RelayTopoTool = React.lazy(() => import('./tools/RelayTopoTool.jsx'));
@@ -551,6 +557,8 @@ function renderToolCard(t, sectionId, { countOf, externalUrls, openTool, cfg, ca
   );
 }
 
+// 자기 머리(경로 · 제목)를 그리는 도구 — 셸의 '← 특수 기능 · 제목' 줄을 그리지 않는다(시안이 그 머리를 정한 화면만).
+const OWN_HEADER_TOOLS = Object.freeze(['svc-inventory']);
 function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
   // v2.679: 제목도 관리자가 바꾼 표시 이름을 쓴다(키·링크는 그대로).
   const meta = applyOverrides(TOOLS.filter((t) => t.k === tool), cfg)[0] || TOOLS.find((t) => t.k === tool);
@@ -581,6 +589,8 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
     <>
       {/* v2.909 가상화 서버 허브: VM 도구 6개는 '서버 › 가상화 서버' 의 탭이기도 하다 — 같은 탭 줄을 위에 둔다(도구 키·주소는 그대로). */}
       {HUB_TOOL_KEYS.includes(tool) && <div style={{ marginBottom: 10 }}><VmHubTabs active={tool} /></div>}
+      {/* v3.117: 서비스 인벤토리는 시안(docs/design/svc-inventory-simplify A_Corp)대로 자기 머리(경로 '특수 기능 › 서비스 인벤토리' · 제목)를 그린다 — 셸 머리를 겹쳐 그리지 않는다 */}
+      {OWN_HEADER_TOOLS.includes(tool) ? null : (
       <div className="flex wrap" style={{ marginBottom: 12, alignItems: 'center', gap: 12 }}>
         <button className="tab" onClick={onBack}>← 특수 기능</button>
         <div className="section-title" style={{ margin: 0 }}>{meta.icon} {displayLabel(cfg, meta)}</div>
@@ -616,6 +626,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
           </label>
         )}
       </div>
+      )}
       {/* v2.593(감사 UI-2593-01): '준비 중' 도구(diskadd·backup·massdeploy)를 주소로 열면 본문이 비어 있었다 — 무엇도
           말하지 않는 빈 화면은 '고장' 으로 읽힌다. 카드 목록과 같은 사실(아직 없다)을 말한다. */}
       {TOOLS.find((t) => t.k === tool)?.comingSoon && (
@@ -638,13 +649,15 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'storage-mon' && <StorageMonTool />}
       {tool === 'storage-growth' && <StorageGrowthTool />}
       {tool === 'storage-usage' && <StorageUsageTool isAdmin={isAdmin} />}
+      {tool === 'asset-mail' && <AssetMailTool />}
+      {tool === 'offline-export' && <OfflineExportTool />}
       {tool === 'part-faults' && <PartFaults />}
       {tool === 'disk-bad' && <DiskBadTool />}
       {tool === 'edge-log' && <EdgeLog />}
       {tool === 'bm-usage' && <BmUsage />}
       {tool === 'focus-mon' && <FocusMonTool />}
       {tool === 'corp-usage' && <CorpUsage scope={scope} />}
-      {tool === 'svc-inventory' && <SvcInventory />}
+      {tool === 'svc-inventory' && <SvcInventory onBack={onBack} title={displayLabel(cfg, meta)} />}
       {tool === 'bm-folders' && <BmFolders />}
       {tool === 'power-total' && <PowerTotal />}
       {tool === 'rack' && <RackTool />}
@@ -654,6 +667,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'edge-tokens' && <EdgeTokenSync />}
       {tool === 'comm-map' && <CommMap />}
       {tool === 'xfer-speed' && <XferSpeedTool />}
+      {tool === 'isilon-onefs' && <IsilonOnefsTool />}
       {tool === 'svc-status' && <SvcStatusTool />}
       {tool === 'isilon-dirusage' && <IsilonDirUsageTool />}
       {tool === 'data-flow' && <DataFlow />}
@@ -668,9 +682,11 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'ps-inspect' && <PsInspectTool />}
       {tool === 'periodic-report' && <PeriodicReport />}
       {tool === 'cvp' && <CvpTool />}
+      {tool === 'net-path' && <NetPathTool />}
       {tool === 'pdu' && <PduTool />}
       {tool === 'rma' && <RemoteCommand />}
       {tool === 'credentials' && <CredentialManager />}
+      {tool === 'pwrotate' && <PwRotateTool />}
       {tool === 'relaycheck' && <RelayCheckTool />}
       {tool === 'relaytopo' && <RelayTopoTool />}
       {tool === 'serial-lookup' && <SerialLookup />}
@@ -728,6 +744,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {/* v2.857: 법인은 화면 안의 법인 칩으로 고른다(scope 콤보를 두지 않는다 — 두 선택이 겹치면 어느 것이 범위인지 헷갈린다). */}
       {tool === 'gpu-alloc' && <GpuAllocTree scope="" />}
       {tool === 'serveranalysis' && <ServerAnalysis />}
+      {tool === 'physical-servers' && <PhysicalServers />}
       {tool === 'orphanvmdk' && <OrphanVmdk scope={scope} />}
       {tool === 'curuser' && <CurrentUsers scope={scope} />}
       {tool === 'fleet' && <FleetInventory isAdmin={isAdmin} />}

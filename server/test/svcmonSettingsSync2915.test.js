@@ -168,7 +168,7 @@ test('planApply/executePlan — 추가(중지 기본·출처·점검) · 주소 
   assert.equal(plan.skip.length, 1, '카탈로그에 없는 키는 건너뜀으로 보고');
   let out = SYNC.executePlan(plan, { user: 't', now: Date.parse('2026-11-06T08:00:00Z') });
   assert.equal(out.added, 1);
-  assert.match(out.batch, /^settings:\d{8}-\d{6}$/);
+  assert.match(out.batch, /^settings:\d{8}-\d{6}-[0-9a-f]{6}$/, '1회차 S10: 같은 초에 두 번 적용해도 묶음이 겹치지 않게 무작위 꼬리'); 
   const tg = STORE.listTargets().find((x) => x.origin?.key === vc.id);
   assert.equal(tg.enabled, false, '기본은 중지 등록(잘못된 주소로 실트래픽이 나가지 않게)');
   assert.equal(tg.batch, out.batch);

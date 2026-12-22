@@ -91,6 +91,8 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
   const seq = useRef(0);
   const rpSeq = useRef(0);   // v2.988(반증 R10): 닫은 뒤 늦게 온 미리보기 응답이 창을 다시 열지 않게
   const firstLoad = useRef(true);
+  // 1회차 W7(재현): 저장 6초 뒤 다시 읽기가 그사이 바꾼(아직 저장 안 한) 체크를 서버 값으로 되돌렸다 — 손댄 뒤에는 덮지 않는다.
+  const autoDirty = useRef(false);
 
   const load = useCallback(async () => {
     const my = ++seq.current;
@@ -99,7 +101,7 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
       const d = await fetchJson('/svcmon/settings-sync/catalog');
       if (my !== seq.current) return;   // 늦게 온 이전 응답은 버린다
       setData(d);
-      setAutoKinds(new Set(d.options?.autoKinds || []));
+      if (!autoDirty.current) setAutoKinds(new Set(d.options?.autoKinds || []));
       setPicked((p) => new Set([...p].filter((k) => d.rows.some((r) => r.key === k && SELECTABLE.has(r.state)))));
       if (firstLoad.current) {
         firstLoad.current = false;
@@ -129,6 +131,8 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
   if (err && !data) return <ErrorBox error={err} />;
   if (!data) return null;
 
+  // 1회차 W9(재현): 다시 읽기가 실패하면(err && data) 화면은 옛 카탈로그다 — 조회 실패 상태로 등록 · 저장 버튼을 열지 않는다(루트 CLAUDE.md 프런트 규약).
+  const stale = !!err;
   const c = data.counts || {};
   const daily = data.drift?.daily || [];
   const ring = data.drift?.ring || [];
@@ -192,8 +196,14 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
   const saveAuto = async () => {
     setBusy(true); setAutoMsg('');
     try {
-      const r = requireChanged(await putJson('/svcmon/settings-sync/options', { autoKinds: [...(autoKinds || [])] }), '자동 등록 설정을 저장하지 못했습니다.');
-      setAutoKinds(new Set(r.options?.autoKinds || []));
+      const sent = [...(autoKinds || [])];
+      const r = requireChanged(await putJson('/svcmon/settings-sync/options', { autoKinds: sent }), '자동 등록 설정을 저장하지 못했습니다.');
+      // 응답을 기다리는 사이 다시 바꾼 체크가 없을 때만 서버 값으로 맞춘다(있으면 그 체크는 아직 저장 전이다).
+      setAutoKinds((cur) => {
+        const same = cur && cur.size === sent.length && sent.every((k) => cur.has(k));
+        if (same) { autoDirty.current = false; return new Set(r.options?.autoKinds || []); }
+        return cur;
+      });
       setAutoMsg(autoSavedText(r, detectEvery));
       // v3.18.14(결함 D3): 서버가 저장 직후 감지를 한 번 돌린다(2초 묶음) — 끝날 즈음 목록을 다시 읽어 등록된 것이 보이게 한다.
       if (r.detectQueued) setTimeout(() => { load(); }, 6000);
@@ -212,7 +222,7 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
         <span className="tv-spacer">
           {!compact && <span className="tv-var"><span>refresh</span><b>{`5m · ${timeOf(data.drift?.last?.at) || '감지 전'}`}</b></span>}
           <button type="button" className="btn" disabled={busy || loading} onClick={load}>{loading ? '읽는 중…' : '카탈로그 다시 읽기'}</button>
-          <button type="button" className="btn primary" disabled={!canEdit || !picked.size || busy}
+          <button type="button" className="btn primary" disabled={!canEdit || !picked.size || busy || stale}
             title={canEdit ? '' : '등록은 operator 이상'} onClick={() => { setModal(true); setPreview(null); setResult(null); setMsg(''); }}>
             {`선택 ${picked.size}건 등록…`}
           </button>
@@ -224,7 +234,7 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
         <div className="tv-bulkbar" style={{ marginTop: 0 }}>
           <b>{`법인 폴더로 옮길 수 있는 연동 대상 ${repathKeys.length}건`}{(c.repath || 0) > repathKeys.length ? ` (전체 ${c.repath}건 — 목록에 보이는 행만)` : ''}</b>
           <span className="sub">설정 연동이 놓은 자리에 그대로 있고 지금은 법인을 알 수 있는 대상입니다 — 사람이 옮긴 대상 · 경로 기준 엣지 배정 대상은 건드리지 않습니다.</span>
-          <span className="btns"><button type="button" className="btn" disabled={busy || !!rp?.busy} onClick={openRepath}>법인 폴더로 정리…</button></span>
+          <span className="btns"><button type="button" className="btn" disabled={busy || stale || !!rp?.busy} onClick={openRepath}>법인 폴더로 정리…</button></span>
         </div>
       )}
 
@@ -323,7 +333,9 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
             <span className="muted" style={{ fontSize: 11.5, fontFamily: 'var(--mono)' }}>{`${shown.length} rows · 선택 ${picked.size}`}{data.truncated ? ` · 전체 ${data.total} 중 앞 ${rows.length}` : ''}</span>
             {canEdit && (
               <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} disabled={!selectableShown.length} onClick={pickAll}>
-                {allPicked ? '보이는 행 선택 해제' : `보이는 등록 가능 행 선택(${Math.min(selectableShown.length, maxApply)})`}
+                {/* 1회차 W8(재현): 표는 앞 ROW_LIMIT 행만 그린다 — 넘으면 '보이는' 이 아니라 '필터에 맞는' 행을 고른다고 밝힌다(미리보기 단계에서 다시 확인). */}
+                {allPicked ? (shown.length > ROW_LIMIT ? '필터에 맞는 행 선택 해제' : '보이는 행 선택 해제')
+                  : (shown.length > ROW_LIMIT ? `필터에 맞는 등록 가능 행 선택(${Math.min(selectableShown.length, maxApply)} — 표에는 앞 ${ROW_LIMIT}행만 보입니다)` : `보이는 등록 가능 행 선택(${Math.min(selectableShown.length, maxApply)})`)}
               </button>
             )}
           </div>
@@ -396,11 +408,11 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
             </div>
             <div className="tv-kindgrid">
               {Object.entries(kinds).filter(([, v]) => !v.excluded).map(([k, v]) => (
-                <label key={k}><input type="checkbox" checked={!!autoKinds?.has(k)} onChange={() => setAutoKinds((s) => { const n = new Set(s || []); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />{v.label}</label>
+                <label key={k}><input type="checkbox" checked={!!autoKinds?.has(k)} onChange={() => { autoDirty.current = true; setAutoKinds((s) => { const n = new Set(s || []); if (n.has(k)) n.delete(k); else n.add(k); return n; }); }} />{v.label}</label>
               ))}
             </div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button type="button" className="btn" disabled={busy} onClick={saveAuto}>자동 등록 저장</button>
+              <button type="button" className="btn" disabled={busy || stale} title={stale ? '카탈로그를 다시 읽지 못했습니다 — 다시 읽은 뒤 저장하세요' : ''} onClick={saveAuto}>자동 등록 저장</button>
               {autoMsg && <span className="muted" role="status" style={{ fontSize: 12, minWidth: 0 }}>{autoMsg}</span>}
             </div>
           </div>
@@ -428,8 +440,8 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
             <label><input type="checkbox" checked={opts.withChecks} onChange={(e) => { setOpts((o) => ({ ...o, withChecks: e.target.checked })); setPreview(null); }} />종류별 기본 점검 넣기(끄면 대상만 등록)</label>
             <label><input type="checkbox" checked={opts.syncAssign} onChange={(e) => { setOpts((o) => ({ ...o, syncAssign: e.target.checked })); setPreview(null); }} />담당 엣지에 배정 동기화(엣지별 배정이거나 배정이 없는 엣지만 — 경로 기준 배정은 바꾸지 않습니다)</label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn" disabled={busy || !picked.size} onClick={doPreview}>{busy && !preview ? '확인 중…' : '미리보기'}</button>
-              <button type="button" className="btn primary" disabled={busy || !preview || (preview.errors || []).length > 0 || (preview.over || []).length > 0} onClick={doApply}>
+              <button type="button" className="btn" disabled={busy || stale || !picked.size} onClick={doPreview}>{busy && !preview ? '확인 중…' : '미리보기'}</button>
+              <button type="button" className="btn primary" disabled={busy || stale || !preview || (preview.errors || []).length > 0 || (preview.over || []).length > 0} onClick={doApply}>
                 {preview ? `적용 (추가 ${preview.add.length} · 변경 ${preview.change.length} · 사라짐 ${preview.gone.length})` : '적용(미리보기 먼저)'}
               </button>
             </div>
@@ -445,7 +457,7 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
                         <td>{a.checks.map((x, i) => <span key={i} className="tv-chk">{x.type}{x.port ? `:${x.port}` : ''}</span>)}</td><td>{a.agent || '중앙'}</td></tr>
                     ))}
                     {preview.change.map((x) => (
-                      <tr key={x.key}><td><span className="tv-pill chg">변경</span></td><td>{x.name}</td><td className="mono">—</td><td className="mono">{x.defChanged ? `${x.host}:${x.port}` : `${x.prevHost}${x.prevPort ? `:${x.prevPort}` : ''} → ${x.host}:${x.port}`}</td><td className="muted">{x.defChanged ? '점검 id 승계 · 점검 정의 갱신(경로 · 표지)' : '점검 id 승계 · url·포트 갱신'}</td><td>—</td></tr>
+                      <tr key={x.key}><td><span className="tv-pill chg">변경</span></td><td>{x.name}</td><td className="mono">—</td><td className="mono">{x.defChanged ? `${x.host}:${x.port}` : `${x.prevHost}${x.prevPort ? `:${x.prevPort}` : ''} → ${x.host}:${x.port}`}</td><td className="muted">{x.defChanged ? '점검 id 승계 · 점검 정의 갱신(경로 · 표지)' : '점검 id 승계 · url·포트 갱신'}{x.removeTests?.length ? ` · 지울 점검 ${x.removeTests.join(', ')}` : ''}{x.keptTests?.length ? ` · 손봐서 남길 점검 ${x.keptTests.join(', ')}` : ''}</td><td>—</td></tr>
                     ))}
                     {preview.gone.map((x) => (
                       <tr key={x.key}><td><span className="tv-pill gone">사라짐</span></td><td>{x.name}</td><td className="mono">—</td><td className="mono">—</td><td className="muted">{x.action === 'delete' ? '대상 삭제' : x.action === 'keep' ? '표지만' : '중지 + 표지'}</td><td>—</td></tr>
@@ -464,6 +476,12 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
                   {`추가 ${result.result?.added ?? 0}(점검 ${result.result?.newTests ?? 0}) · 주소 반영 ${(result.result?.changed || []).length} · 사라짐 처리 ${(result.result?.gone || []).length}`}
                   {result.result?.committed === false ? ` · 추가 취소(오류 ${(result.result?.addErrors || []).length}건 — 하나라도 틀리면 0건 등록)` : ''}
                   {(result.result?.errors || []).length ? ` · 실패 ${(result.result.errors).length}: ${result.result.errors.slice(0, 3).map((e) => `${e.name} ${e.reason}`).join(' / ')}` : ''}
+                  {(() => {   // 반증 N13: 지운 옛 점검 · 사람이 손봐서 남긴 점검(남긴 것은 새 정의와 맞지 않아 실패할 수 있다 — 직접 확인)
+                    const ch = result.result?.changed || [];
+                    const rm = ch.reduce((n, c) => n + (c.testsRemoved || 0), 0);
+                    const kept = ch.flatMap((c) => (c.testsKept || []).map((nm) => `${c.name}: ${nm}`));
+                    return `${rm ? ` · 옛 점검 삭제 ${rm}` : ''}${kept.length ? ` · 손봐서 남긴 옛 점검 ${kept.length}(직접 확인 — ${kept.slice(0, 3).join(' / ')}${kept.length > 3 ? ' …' : ''})` : ''}`;
+                  })()}
                 </div>
                 {(result.assign || []).map((a) => (
                   <div key={a.agent} className="tv-note">{`엣지 ${a.agent}: ${a.ok ? `배정 동기화 ${a.targets}대상` : a.reason}`}</div>

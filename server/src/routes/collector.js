@@ -3,9 +3,9 @@
  * guarded by a shared token (COLLECTOR_TOKEN) so datacenter agents can be pulled
  * by the central portal without user accounts. Disabled when no token is set.
  */
-
 import { Router } from 'express';
 import express from 'express';
+import { sealScanVerify, rejectSealedInput } from '../security/sealedInput.js'; // 보안 잔여 11-27 G2 후속 S-3: 이 라우터는 전역 파서 앞이라 비밀을 쓰는 곳에 직접
 import os from 'node:os';
 import { config, currentVersion } from '../config.js';
 import { buildExport } from '../collector/agent.js';
@@ -26,6 +26,7 @@ import { checkpointConfigDbs } from '../upgrade/dbCheckpoint.js';
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
 import { getCollectorDenyStats, _resetCollectorDenyStats, logCollectorDeny } from '../collector/denyLog.js'; // v2.579
 import { edgeIsiduNudge, edgeIsiduTest } from '../isidu/edgeOps.js'; // v2.736 — 정적 import(엣지 로그 표가 부팅 모듈만 읽는다)
+import { edgeStorageNudge } from '../storage/edgeOps.js'; // v3.114 — 스토리지 '바로 수집'(같은 이유로 정적 import)
 import { wakeFocusMon } from '../agent/focusMonWorker.js'; // v2.976 집중 모니터링 — 중앙이 수집 시작 때 한 번 깨운다
 
 export const collectorRouter = Router();
@@ -588,9 +589,9 @@ collectorRouter.post('/central-token', tokenFirst('central-token'), express.json
 // COLLECTOR_TOKEN으로 직접 스캔을 시키고 결과를 동기로 받는다(엣지 CENTRAL_URL 미설정에도 동작).
 // 엣지가 현지에서 Redfish 스캔 → (noRegister 아니면) 현지 등록 → 요약 반환.
 // v2.741(EDGE-02): 한도는 **1mb** 다 — 예전 선언(256kb)은 적용된 적이 없고 실제로는 전역 1mb 였다. ips 는 사람이 붙여넣은 IP
-//   목록(관리 화면 /idrac/scan)일 수 있어 256kb 로 줄이면 지금 동작하는 요청이 413 이 된다(줄이지 않았다).
-collectorRouter.post('/idrac-scan', tokenFirst('idrac-scan'), express.json({ limit: '1mb' }), async (req, res) => {
-  const b = req.body || {};
+//   목록(관리 화면 /idrac/scan)일 수 있어 256kb 로 줄이면 지금 동작하는 요청이 413 이 된다(줄이지 않았다). G2 후속 S-3: 받은 iDRAC · iLO 계정을 현지 등록부(idrac.json)에 쓴다 — 봉인 모양 비밀번호는 400(전역 미들웨어는 이 라우터 뒤라 여기서 직접).
+collectorRouter.post('/idrac-scan', tokenFirst('idrac-scan'), express.json({ limit: '1mb', verify: sealScanVerify }), async (req, res) => {
+  if (rejectSealedInput(req, res)) return; const b = req.body || {};
   const ips = b.ips; const username = String(b.username || '').trim(); const password = b.password;
   // v2.610: HPE iLO 계정(선택) — 아는 두 필드만 받는다. iLO 계정만 있는 대역(Dell 계정 없음)도 허용한다.
   const ilo = (b.ilo && typeof b.ilo === 'object' && String(b.ilo.username || '').trim() && typeof b.ilo.password === 'string' && b.ilo.password)
@@ -627,6 +628,13 @@ collectorRouter.post('/isidu-run', tokenFirst('isidu-run'), express.json({ limit
 collectorRouter.post('/isidu-test', tokenFirst('isidu-test'), express.json({ limit: '16kb' }), async (req, res) => {
   const r = await edgeIsiduTest(req.body || {});
   res.status(r.status).json(r.body);
+});
+
+// v3.114 스토리지 '바로 수집'(사용자 신고 2026-12-21 — 엣지 장비의 비밀번호 수정 · 수집 버튼이 다음 설정 pull(기본 5분)까지 반응하지 않았다).
+//   storage-run: 중앙 설정(장비 목록 — 새 비밀번호 포함 · '지금 수집' 요청)을 **지금** 다시 받는다. 요청된 장비는 그 pull 이 곧바로 수집 · push 한다.
+//   본문은 읽지 않는다(대상 id 를 믿지 않는다 — 무엇을 수집할지는 중앙 큐가 정한다). 응답은 pull 의 결과(실패면 사유)다.
+collectorRouter.post('/storage-run', tokenFirst('storage-run'), express.json({ limit: '4kb' }), async (_req, res) => {
+  res.json(await edgeStorageNudge());
 });
 
 let bmstorPushRunning = false; // v2.612 EDGE2612-01: /bmstor-collect 단일 비행
@@ -691,6 +699,8 @@ collectorRouter.post('/upgrade',
       { allowSame: force, manifestText: decodeManifestHeader(req.get(MANIFEST_HEADER)), where: 'push-collector' });
     // v2.736.2: 업그레이드 화면 '최근 적용 결과' 에 남긴다(파일에도 — 재시작 뒤 이 엣지가 업그레이드됐는지 보이게).
     upgradeManager.lastResult = { at: Date.now(), source: 'collector-push', ...result };
+    // v3.111 A3: 중앙이 밀어 넣은 설치도 이 엣지의 작업 기록에 남긴다(설계 '법인 포탈 작업 기록(전수)' — 사용자 계정 없는 기계 경로라 미들웨어가 없다).
+    logAudit({ user: 'central-portal', action: result.ok ? '중앙 PUSH 업그레이드 설치' : '중앙 PUSH 업그레이드 설치 실패', target: String(result.version || result.to || ''), detail: `${force ? '강제 · ' : ''}${String(req.query.restart) === 'true' ? '재시작 요청' : '재시작 없음'}${result.ok ? '' : ` · ${String(result.reason || result.error || '').slice(0, 200)}`}`, ip: req.ip || '', ...(result.ok ? {} : { result: 'fail' }) });
     res.json(result);
     if (result.ok && String(req.query.restart) === 'true') setTimeout(() => restartProcess(), 250);
   });

@@ -30,12 +30,13 @@ import { sanitizeClusterCfgList } from '../clustercfg/parse.js';   // v2.701
 import { sanitizeTagInv } from '../tags/parse.js';   // v2.703
 import { trimTrailingSlashes, COLLECTOR_URL_MAX } from '../util/trimSlashes.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): registryUnreadable 503 사유는 요약(원문 없음)
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { safeLoadText } from '../util/atomicWrite.js'; // v2.744(회귀 검토 리드): 설정 파일 손상 사유도 요약(원문 = 파일 조각)
 import { Router } from 'express';
 import fs from 'node:fs';   // v2.793: VM 백업 위임 — 등록부 파일 존재 확인(읽지 못함 ≠ 비어 있음)
 import path from 'node:path';
 import { getDataSource as getDataSourceForVmClone } from '../runtime-settings.js';
-import { config, loadVcenterConfig, currentVersion, clampIntervalMs } from '../config.js';
+import { config, loadVcenterConfig, currentVersion, clampIntervalMs, vcenterConfigGeneration } from '../config.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
@@ -81,6 +82,7 @@ import { receiveOsScanFromEdge } from '../central/osScanEdge.js';   // 〃 — �
 import { recordCurUserActivity } from '../curuser/activityLog.js';
 import { load as loadGuestDiskSettings } from '../guestdisk/settings.js';
 import { sanitizeGuestDiskVms, splitVmsByOwner } from '../guestdisk/analyze.js';
+import { namespaceShadows, inVcNamespace } from '../util/vcNamespace.js';   // 반증 19회차 E1' — 인벤토리 원소 id 네임스페이스(최장 프리픽스 코어 하나)
 import { brokerFetch as credentialBrokerFetch } from '../security/credentialStore.js';
 import { logAudit } from '../audit.js';
 import { takeBmstorJobs, ackBmstorJob, bmstorAgentOfReq, lateBmstorResult, bmstorJobKnown } from '../bmstor/jobs.js';
@@ -94,7 +96,8 @@ import { buildLinks, publicLink, EDGE_KINDS } from '../linkcheck/links.js';
 //   나간다(비밀이 섞일 여지를 구조적으로 없앤다).
 import { listCollectors as listCollectorsForLinks, registryLoadError as collectorsRegistryLoadError } from '../collector/registry.js';
 import { allCollectorStatus as allCollectorStatusForKnown } from '../collector/state.js'; // v2.604 CEN2604-04: pull 성공한 자기등록 항목만 '아는 엣지'
-import { listRegistry as listVcentersForLinks } from '../vcenter/registry.js';
+import { listRegistry as listVcentersForLinks, registryLoadError as vcRegistryLoadErrorFn } from '../vcenter/registry.js';
+import { directPrepOwners } from '../central/vcPrep.js';   // v3.111 전환 절차 나 2단계 — 준비 엣지(대조 하나)
 import { loadLinkCheckSettings, linkCheckEnabled, linkCheckSettingsLoadError } from '../linkcheck/settings.js';
 
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
@@ -269,14 +272,13 @@ export function getCentralAuthStats() {
  * '자기 agent 데이터만' 접근하도록 강제한다(엣지 1대 침해로 전 사이트 자격증명이 새는 것 차단).
  */
 /**
- * v2.538: export 한다 — index.js 의 BIG_JSON 게이트가 **본문을 파싱하기 전에** 이 함수로 토큰을 본다.
- * 토큰 파일 캐시 조회 + 상수시간 비교. sharedStats 갱신은 아래 use() 가 한다. ⚠ 정정(v3.76.0 재반증 5차 — 예전 주석은 '순수(부작용 없음)'):
- *   개별 토큰이 맞으면 resolveAgentByToken 이 사용 시각(lastUsedAt)을 60초 스로틀로 **파일에 적는다** — 이름 바인딩 검사 전이라 403 으로 끝날 요청도 적힌다.
- *   '실제로 받아들인 요청' 이 필요한 판정은 lastUsedAt 을 보지 말 것(데모 정리의 '인증한 시드 이름' 은 아래 미들웨어가 바인딩 통과 뒤 noteAgentClaim 으로 적는다).
+ * v2.538: export 한다 — index.js 의 BIG_JSON 게이트가 **본문을 파싱하기 전에** 이 함수로 토큰을 본다. 보안 잔여 11-27 L4(정정 — 예전 '순수(부작용 없음)' 는 틀렸다: 게이트 · 아래 use() · index.js 오류 처리기가 각자 사용 시각을 디스크에 썼다):
+ * 기본은 사용 시각을 기록하지 않는다(게이트 · 오류 처리기는 인자 하나). 기록(lastUsedAt · 60초 스로틀)은 `{ record: true }`(엄격히 true)를 주는 아래 centralRouter.use 한 곳뿐 · sharedStats 갱신도 use() 가 한다. 캐시가 무효일 때의 동기 파일 읽기(손상이면 보존 rename)는 남는다 — resolveAgentByToken 머리말.
+ *   ⚠ v3.76.0(재반증 5차): lastUsedAt 은 '실제로 받아들인 요청' 의 판정에 쓰지 말 것 — 데모 정리의 '인증한 시드 이름' 은 아래 미들웨어가 바인딩 통과 뒤 noteAgentClaim 으로 적는다.
  */
-export function resolveCentralAuth(req) {
+export function resolveCentralAuth(req, opts) {
   const t = req.get('X-Central-Token') || (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const bound = resolveAgentByToken(t);
+  const bound = resolveAgentByToken(t, { record: opts?.record === true });
   if (bound) return { ok: true, mode: 'agent', agent: bound };
   if (config.central.token && tokenMatches(t, config.central.token)) {
     if (REQUIRE_AGENT_TOKEN) return { ok: false, reason: '공유 CENTRAL_TOKEN은 비활성입니다(CENTRAL_REQUIRE_AGENT_TOKEN=true) — 이 엣지의 개별 토큰을 사용하세요.' };
@@ -349,7 +351,7 @@ function registerBindingDenied(req, name) {
 
 // 인증 1회 해석 + agent 바인딩 강제(모든 라우트 공통). 라우트별 authed(req)는 이 결과를 읽는다.
 centralRouter.use((req, res, next) => {
-  const auth = resolveCentralAuth(req);
+  const auth = resolveCentralAuth(req, { record: true });   // 보안 잔여 11-27 L4: 개별 토큰 사용 시각(lastUsedAt)을 기록하는 **유일한** 곳 — 인증 성공 직후 · 이름 바인딩 대조 전(뜻 보존 · secResidual1127Csp T4)
   req.centralAuth = auth;
   if (!auth.ok) return next(); // 각 라우트가 404/403을 구분해 응답(하위호환 유지)
   // v2.977(전체 점검 — 심층 방어): agent 는 **글자 하나만**. `?agent[]=edge-b` · 본문 agent:['edge-b'] 는 strAgent 가 '' 로 읽어 아래 대조를 건너뛰고,
@@ -432,8 +434,14 @@ function agentTokensUnreadable(res) {
  */
 function agentOwnsVcenter(agent, vcenterId) {
   if (!agent || !vcenterId) return true;
+  // 반증 v3.111-V5: 법인 관리 항목은 담당 엣지(corpAgent)가 주인이다(TOFU · 먼저 올린 엣지가 아니라).
+  const ca = corpAgentOf(vcenterId);
+  if (ca) return ca === String(agent).trim().toLowerCase();
   const owner = listInventory().find((e) => String(e.vcenterId) === String(vcenterId))?.agent || '';
-  return !owner || owner.toLowerCase() === String(agent).toLowerCase();
+  if (!owner) return true;
+  // v3.110(반증 1 · 5): 중앙 직접 수집(direct) vCenter 의 남은 소유(전환 취소 · 표지 떨어짐 · 되돌림 뒤 — 다음 수집 주기의 정리 전)는 귀속 근거가 아니다.
+  if (vcCollectModes()?.get(String(vcenterId)) === 'direct') return false;
+  return owner.toLowerCase() === String(agent).toLowerCase();
 }
 
 /**
@@ -447,16 +455,26 @@ function agentOwnsVcenter(agent, vcenterId) {
  * ⚠ 공유 토큰에도 적용한다 — 소유권(누가)이 아니라 **대상의 구조적 성질**(엣지가 수집하지 않는 vCenter)이라 토큰 종류와 무관하다.
  * @returns {string|null} 거부 사유 또는 null(허용)
  */
-let _vcModes = { at: 0, map: null, unreadable: null };
+let _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null };
 function vcCollectModes() {
   const now = Date.now();
-  if (_vcModes.map && now - _vcModes.at < 5_000) return _vcModes.map;
+  // v3.110(반증 3): 등록부 원문이 바뀌었으면(저장 · 다시 읽기) 5초를 기다리지 않는다 — 수집 방식 · 주소를 바꾼 직후 옛 판정으로 엣지 인벤토리를 받지 않게.
+  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000) && _vcModes.gen === vcenterConfigGeneration()) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
   let map = null;
   let unreadable = null;
+  let prep = null;
+  let corp = null;
   try {
     map = new Map();
+    corp = new Map();
     const cfg = loadVcenterConfig();
     for (const v of cfg.vcenters || []) if (v && v.id != null) map.set(String(v.id), (v.collectMode || 'direct') === 'site' ? 'site' : 'direct');
+    // 반증 v3.111-V5: 법인 관리 항목 → 담당 엣지(소문자). 인벤토리 · 쓰기 소유는 이것으로 판정한다(TOFU 아님).
+    for (const v of cfg.vcenters || []) if (v && v.id != null && v.managedBy === 'corp' && String(v.corpAgent || '').trim()) corp.set(String(v.id), String(v.corpAgent).trim().toLowerCase());
+    // v3.111 전환 절차 나 2단계: 중앙 직접 수집 항목의 준비 엣지(대조 '양쪽 등록 — 전환 준비' · 같은 주소 · 신선한 개별 토큰 엣지 하나) — 그 엣지의 인벤토리만 받아 둔다(수량 대조용 · 화면에 싣지 않음).
+    //   엣지 요약이 바뀐 것은 이 5초 캐시가 다음에 다시 만들 때 반영된다(그 사이 받은 자료는 화면에 쓰이지 않고 수집 주기 정리가 지운다).
+    prep = new Map();
+    try { for (const [id, a] of directPrepOwners(cfg.vcenters || [], now)) if (a) prep.set(id, a); } catch { prep = new Map(); }
     // 96회차(95회차 추정 ③ 반증): loadVcenterConfig 는 파일이 있는데 못 읽으면(읽기 오류 · 손상 · 복호 실패) 던지지 않고 빈 목록을 준다 — 위 map 은 null 이
     //   아니라 **빈 Map** 이라 '판정하지 않음' 이 아니라 모든 id 가 등록 밖(거부)이 된다. 수신 거부 자체는 안전측이지만 사유가 '등록되지 않은 vCenter' 로
     //   틀리게 남는다 — 그 사실을 따로 기록한다(gpu-guest-data 는 503 registryUnreadable 로 답한다). 반환 모양은 그대로(다른 수신은 예전처럼 거부).
@@ -469,8 +487,8 @@ function vcCollectModes() {
         ? { at: now, readError: true, reason: `${sysCode}: vcenters.json 을 읽지 못했습니다` }
         : { at: now, reason: 'vcenters.json 을 해석하지 못했습니다(형식 · 복호 — 중앙 콘솔의 [config] 줄)' };
     }
-  } catch { map = null; }
-  _vcModes = { at: now, map, unreadable };
+  } catch { map = null; corp = null; }
+  _vcModes = { at: now, gen: vcenterConfigGeneration(), map, unreadable, prep, corp };
   return map;
 }
 /** 96회차: vCenter 등록부(vcenters.json)를 못 읽는 중이면 { at, reason }, 아니면 null(5초 캐시 — vcCollectModes 와 같은 읽기). */
@@ -484,7 +502,13 @@ function edgeVcWriteDenied(vcenterId, { requireSite = false } = {}) {
   if (!mode && requireSite) return `vcenterId '${id.slice(0, 128)}' 는 중앙 vCenter 등록부에 사이트 위임(site)으로 등록돼 있지 않습니다 — 설정 › vCenter 에서 수집 방식을 '사이트 위임' 으로 등록하세요.`;
   return null;
 }
-export function _resetVcModesForTest() { _vcModes = { at: 0, map: null, unreadable: null }; }
+/** 반증 v3.111-V5: 법인 관리 항목의 담당 엣지(소문자 · 아니면 ''). */
+function corpAgentOf(vcenterId) { vcCollectModes(); return _vcModes.corp?.get(String(vcenterId ?? '')) || ''; }
+/** v3.111: 이 중앙 직접 수집 vCenter 의 전환 준비 엣지가 이 엣지인가(5초 캐시 — vcCollectModes 와 같은 읽기). */
+function prepFor(vcenterId, agent) { vcCollectModes(); const a = _vcModes.prep?.get(String(vcenterId ?? '')); return !!a && !!agent && a === String(agent).trim().toLowerCase(); }
+/** v3.110 시험용 — 소유 판정 두 갈래(설정 배포 대상 · 쓰기 소유). */
+export function _ownershipForTest() { return { edgeVcenterSet, agentOwnsVcenter }; }
+export function _resetVcModesForTest() { _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null }; }
 
 // 위임 잡(iDRAC 스캔·캡처) reqId 소유권 판정. reqId 는 예측가능(idscan_<time>_<seq>·cap_<time>_<seq>)
 // 하므로, 개별 토큰 agent 가 남의 reqId 로 진행/결과를 위조 주입하지 못하게 막는다. 공유 CENTRAL_TOKEN
@@ -654,6 +678,86 @@ centralRouter.post('/focus-mon/sync', requireCentral(), (req, res) => {
     res.json(out);
   } catch (e) {
     res.status(500).json({ ok: false, reason: `처리 실패: ${String(e?.message || e).slice(0, 200)}` });
+  }
+});
+
+// 결정 D11 · D12(2026-12-19): 엣지 작업 기록 중앙 수집 — 엣지가 자기 audit.ndjson 줄을 원문으로 올린다(agent/auditPush.js).
+//   개별 토큰 전용(어느 엣지의 기록인지 = 인증된 agent). 정제 · 중복 버림 · 달별 추가 저장은 central/edgeAudit.js 하나.
+//   상한에 닿으면 507 — 엣지는 커서를 옮기지 않는다(줄을 잃지 않는다).
+centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
+  if (req.centralAuth.mode !== 'agent') {
+    return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 작업 기록인지 신뢰할 수 없습니다).' });
+  }
+  const lines = req.body && typeof req.body === 'object' && Array.isArray(req.body.lines) ? req.body.lines : null;
+  if (!lines) return res.status(400).json({ ok: false, reason: 'lines(문자열 배열)가 필요합니다.' });
+  try {
+    const { ingestEdgeAudit } = await import('../central/edgeAudit.js');
+    const b = req.body;
+    // v3.111: backfill(옛 판 엣지의 보관분 한 번 보내기 — A13) · st(엣지 보내기 상태 — A19, 중앙이 정제한다). 빈 lines 는 상태만 올리는 묶음이다.
+    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true, backfill: b.backfill === true, st: b.st });
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'full' ? 507 : 400).json(r);
+    res.json(r);
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
+  }
+});
+
+// v3.107(vCenter 법인 전환 1단계 — docs/design/corp-federation-vcenter): 엣지 vCenter 등록 요약(비밀 없음).
+//   v3.111(설계 정렬): ① 중앙 등록부를 못 읽으면 503(registryUnreadable) — 요약도 받지 않고 항목을 만들거나 바꾸지 않는다(V17 · 엣지는 다음 주기에 다시 보낸다).
+//   ② 공유 토큰 요약은 403 대신 따로 받아 두고 '승인 대기 — 개별 토큰 필요' 로만 보인다(V4) — 반영 · 자동 등록 · 중앙 상태 회신은 개별 토큰만.
+//   ③ v3.110 의 '전환 중' 자동 마침은 없앴다(전환은 중앙 관리자가 '법인 관리로 전환' 으로 한다).
+centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => {
+  const isAgent = req.centralAuth.mode === 'agent';
+  const name = isAgent ? req.centralAuth.agent : requestedAgent(req);
+  if (!isAgent && !name) return res.status(400).json({ ok: false, code: 'need-agent', reason: '공유 토큰은 엣지 이름(agent)을 함께 보내야 합니다 — 개별 토큰을 발급하면 이름이 인증됩니다.' });
+  {
+    let le = null; try { le = vcRegistryLoadErrorFn(); } catch { le = { readError: true }; }
+    if (le) return persistent503(res).json({ ok: false, code: 'registryUnreadable', registryUnreadable: true, reason: '중앙 vCenter 등록부(vcenters.json)를 읽지 못해 등록 요약을 받지 않았습니다 — 다음 주기에 다시 보내 주세요.' });
+  }
+  try {
+    const { ingestEdgeVcRegistry } = await import('../central/edgeVcRegistry.js');
+    const r = ingestEdgeVcRegistry(name, req.body, Date.now(), { shared: !isAgent });
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
+    if (!isAgent) return res.json({ ...r, needAgentToken: true });
+    // 반증 v3.111-V8: 요약이 바뀌면 준비 엣지 판정이 바뀐다 — 5초 캐시를 비워 다음 수신이 새 판정을 쓰게 한다.
+    if (r.changed) _vcModes = { ..._vcModes, at: 0, map: null };
+    // v3.108(법인 전환 2단계): 요약이 바뀌었으면 그 엣지가 담당하는 '법인 관리' 항목의 이름 · 주소 · 위치 · 켜짐을 따라 고친다(V3).
+    //   반영 실패는 요약 수신을 실패로 만들지 않는다(엣지가 다시 보낼 이유가 없다 — 다음 변경 때 다시 반영) · 콘솔에 남긴다.
+    let corpSync = null;
+    // 반증 2: 바뀐 때만 반영하면 한 번 실패(등록부 읽기 오류)한 값이 다음 변경까지 남았다 — 수신마다 대조하고 다를 때만 쓴다(같으면 읽기만).
+    if (!r.stale) {
+      try {
+        const { syncCorpFromEdge } = await import('../central/vcCorp.js');
+        const s2 = syncCorpFromEdge(name);
+        corpSync = s2.ok ? { changed: s2.changed.length } : { failed: s2.code || 'error' };
+        if (s2.ok && s2.changed.length) {
+          // 참고(반증): 엣지가 정한 값이 중앙 등록부(핑 감시 · 지도 등이 읽는 주소)에 들어간다 — 무엇이 바뀌었는지 작업 기록에 남기고 다시 읽힌다.
+          for (const d of s2.details || []) logAudit({ user: `edge:${name}`, action: '법인 관리 vCenter 엣지 요약 반영', target: d.id, detail: d.text, ip: req.ip || '' });
+          try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
+        }
+        if (!s2.ok) console.warn(`[vc-corp] ${name} 요약 반영 실패: ${String(s2.reason || s2.code).slice(0, 160)}`);
+      } catch (e) { corpSync = { failed: 'error' }; console.warn(`[vc-corp] 요약 반영 오류: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    // v3.109(3단계 · V1): 그 엣지에 법인 · 지역 기본값이 둘 다 있으면(v3.111 V5) 새 vCenter 를 법인 관리 항목으로 바로 만든다(비밀 없음). 실패는 수신을 실패로 만들지 않는다.
+    let corpAuto = null; let centralView;
+    if (!r.stale) {
+      try {
+        const { autoAddFromEdge, centralViewForAgent } = await import('../central/vcCorp.js');
+        const a = autoAddFromEdge(name);
+        corpAuto = a.ok ? { added: a.added.length, ...(a.blocked ? { blocked: a.blocked } : {}) } : { failed: a.code || 'error' };
+        if (a.ok && a.added.length) {
+          for (const x of a.added) logAudit({ user: `edge:${name}`, action: 'vCenter 법인 관리 자동 등록', target: x.id, detail: `엣지 기본값으로 등록 · ${capStr(x.name, 80)} · ${capStr(x.host, 120)}${a.dcFailed.some((d) => d.id === x.id) ? ' · 법인 배정 실패' : ''}`, ip: req.ip || '' });
+          try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
+        }
+        if (!a.ok) console.warn(`[vc-corp] ${name} 자동 등록 실패: ${String(a.reason || a.code).slice(0, 160)}`);
+        centralView = centralViewForAgent(name);
+      } catch (e) { corpAuto = { failed: 'error' }; console.warn(`[vc-corp] 자동 등록 오류: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    res.json({ ...r, ...(corpSync ? { corpSync } : {}), ...(corpAuto ? { corpAuto } : {}), ...(centralView ? { centralView } : {}) });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
   }
 });
 
@@ -921,7 +1025,14 @@ export function sanitizeVmGpuField(v) {
   return { value: o, coerced };
 }
 
-export function sanitizeInventoryList(list, vcId, max, dropped) {
+/**
+ * @param {{ownIds?:boolean}} [opts] ownIds — 원소 id 가 `<vcId>:` 로 시작해야 한다(호스트 · VM · 데이터스토어 · 네트워크 — 수집기가 늘 `${vc.id}:<moref>` 로 만든다
+ *   restClient · soapClient). 반증 18회차 E1: 예전엔 vcenterId 만 본문 값으로 고정해 vc-a 엣지가 'vc-b:vm-7' 을 보내면 그대로 받았고, VM id 로 묶는 곳
+ *   (정기 보고 3절 원장 · VM 사실)에서 두 법인의 VM 이 섞였다(범위 계정에 다른 법인 VM 의 실패한 날 · 마지막 성공이 보였다). 다른 vCenter 원소로 센다.
+ *   shadows — 이 vCenter id 를 확장하는 더 긴 등록 id(`util/vcNamespace.js namespaceShadows`). 반증 19회차 E1': 머리말만 보면 'corp' 와 'corp:dr' 이 함께 등록된 곳에서
+ *   'corp' 엣지가 'corp:dr:vm-7' 을 보내 통과했다 — 판정은 최장 프리픽스 코어 하나(`inVcNamespace` — 게스트 디스크 수신과 같다).
+ */
+export function sanitizeInventoryList(list, vcId, max, dropped, { ownIds = false, shadows = [] } = {}) {
   const out = [];
   // v2.727(감사 D-04): 상한(max)으로 넘친 원소 수를 센다 — 예전 `slice(0, max)` 는 셋째 원소가 어디에도 남지 않았다(조용한 상한 금지).
   //   넘침이 없으면 키를 만들지 않는다(응답 `dropped` 의 모양은 예전 그대로 — 기존 소비처·테스트 호환).
@@ -931,6 +1042,7 @@ export function sanitizeInventoryList(list, vcId, max, dropped) {
     if (!isPlainObj(x)) { dropped.notObject += 1; continue; }
     if (x.vcenterId != null && String(x.vcenterId) !== vcId) { dropped.otherVcenter += 1; continue; }
     if (x.id != null && typeof x.id !== 'string' && !(typeof x.id === 'number' && Number.isFinite(x.id))) { dropped.badId += 1; continue; }
+    if (ownIds && x.id != null && !inVcNamespace(x.id, vcId, shadows)) { dropped.otherVcenter += 1; continue; }   // 반증 18 · 19회차 E1 · E1' — 다른 vCenter 의 id(최장 프리픽스)
     const o = { ...x, vcenterId: vcId };
     for (const k of INV_TEXT_KEYS) {
       const v = o[k];
@@ -1010,7 +1122,15 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   // (엣지 A 가 남의 vCenter 스냅샷을 위조·블랭킹하는 것을 차단. 공유 토큰은 agent 가 없어 검사 생략 —
   //  완전 봉인은 CENTRAL_REQUIRE_AGENT_TOKEN=true.)
   let handover = null;
-  if (req.centralAuth.mode === 'agent') {
+  // 반증 v3.111-V5: 법인 관리 항목은 담당 엣지(corpAgent)만 보낸다 — 먼저 올린 다른 엣지가 주인이 되어 담당 엣지를 영구히 막던 결함(TOFU).
+  //   담당 엣지면 옛 주인(이관 전 엣지 등)과 상관없이 받는다(엣지 이관 V10 — 다음 push 의 주인이 담당 엣지가 된다).
+  const corpOwner = req.centralAuth.mode === 'agent' ? corpAgentOf(b.vcenterId) : '';
+  if (corpOwner && corpOwner !== agent.toLowerCase()) {
+    const reason = `vcenterId '${String(b.vcenterId).slice(0, 128)}' 는 법인 관리 항목이고 담당 엣지는 '${corpOwner}' 입니다 — 다른 엣지는 보낼 수 없습니다(담당을 바꾸려면 설정 › 엣지 이관).`;
+    res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason, vcenterId: String(b.vcenterId).slice(0, 128) };
+    return res.status(403).json({ ok: false, reason, owner: corpOwner });
+  }
+  if (req.centralAuth.mode === 'agent' && !corpOwner) {
     const cur = getInventory(String(b.vcenterId));
     const owner = cur?.agent || '';
     if (owner && owner.toLowerCase() !== agent.toLowerCase()) {
@@ -1053,7 +1173,8 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   //   예전에는 엣지가 중앙 직접 수집 vCenter id 로 인벤토리를 저장하고 소유자로 기록돼, curuser-config·vmseries-config 가
   //   그 vCenter 의 설정을 엣지로 내려보냈다. ⚠ mock 판정 **뒤**에 둔다 — 목 폴백 거부의 종류(MOCK)가 바뀌지 않게(v2.570).
   //   등록부에 없는 id 는 여기서 막지 않는다(형제 판정·기존 흐름과 같은 기준 — 위임 인벤토리 캐시가 등록부에 없는 id 를 매 주기 지운다).
-  const invDeny = edgeVcWriteDenied(b.vcenterId);
+  // v3.111 전환 절차 나 2단계: 중앙 직접 수집 vCenter 라도 그 준비 엣지의 인벤토리는 받아 둔다(수량 대조 — 스냅샷은 전환할 때까지 중앙 수집분을 쓴다 · store.js 는 site 항목만 엣지 자료를 싣는다). 개별 토큰만.
+  const invDeny = req.centralAuth.mode === 'agent' && prepFor(b.vcenterId, agent) ? null : edgeVcWriteDenied(b.vcenterId);
   if (invDeny) {
     res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason: invDeny, vcenterId: String(b.vcenterId).slice(0, 128) };
     return res.status(403).json({ ok: false, reason: invDeny });
@@ -1111,12 +1232,15 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   if (top.droppedCount) { dropped.vcTopUnknown = top.droppedCount; dropped.vcTopKeys = top.droppedKeys; }
   if (top.coerced) dropped.coerced += top.coerced;
   if (top.droppedCount) console.warn(`[central] inventory: agent=${agent} vc=${vcId} vcenter 객체의 모르는 필드 ${top.droppedCount}개를 버렸습니다(${top.droppedKeys.join(', ')}) — 엣지가 중앙보다 새 버전이면 중앙을 올리세요`);
+  // 반증 19회차 E1': 이 vCenter id 를 확장하는 더 긴 등록 id('corp' → 'corp:dr') — 그 머리말의 원소는 그쪽 vCenter 것이다(최장 프리픽스 · 등록부는 5초 캐시).
+  //   등록부를 못 읽으면(빈 목록) 머리말만 본다 — 정기 보고 공급자(backupLedger.ownVmsByVc)가 스냅샷 vCenter 목록으로 한 번 더 막는다.
+  const own = { ownIds: true, shadows: namespaceShadows(vcId, vcCollectModes()?.keys() || []) };
   const slice = {
     vcenter: { ...top.value, id: vcId },
-    hosts: sanitizeInventoryList(b.hosts, vcId, 50_000, dropped),
-    vms: sanitizeInventoryList(b.vms, vcId, 500_000, dropped),
-    datastores: sanitizeInventoryList(b.datastores, vcId, 50_000, dropped),
-    networks: sanitizeInventoryList(b.networks, vcId, 50_000, dropped),
+    hosts: sanitizeInventoryList(b.hosts, vcId, 50_000, dropped, own),
+    vms: sanitizeInventoryList(b.vms, vcId, 500_000, dropped, own),
+    datastores: sanitizeInventoryList(b.datastores, vcId, 50_000, dropped, own),
+    networks: sanitizeInventoryList(b.networks, vcId, 50_000, dropped, own),
     alarms: sanitizeInventoryList(b.alarms, vcId, 50_000, dropped),
   };
   const droppedN = dropped.notObject + dropped.otherVcenter + dropped.badId + (dropped.overCount || 0); // v2.727(D-04): 상한 넘침도 '뺀 것' 이다
@@ -1183,6 +1307,122 @@ centralRouter.post('/guest-disk', requireCentral(), async (req, res) => {
   const gdSkipped = (Number(commit.skippedVms) || 0) + (Number(commit.skippedParts) || 0) + gdOwn.foreign;
   res.json({ ok: true, vcenterId: b.vcenterId, vms: vms.length, vmSeriesRows: commit.vmSeriesRows, partSeriesRows: commit.partSeriesRows,
     ...(gdSkipped ? { dropped: { vms: Number(commit.skippedVms) || 0, parts: Number(commit.skippedParts) || 0, ...(gdOwn.foreign ? { notOwned: gdOwn.foreign } : {}) } } : {}) });
+});
+
+// 인벤토리 보관 실시간 칸 수신(v3.86 · 오프라인 포함 전체 내보내기 결정 D2) — 엣지가 자기 vCenter 의 NIC MAC · UUID · 생성일 · 디스크 파일을
+// 하루 한 번 떠서 올린다(중앙은 site vCenter 에 로그인하지 않는다). /guest-disk 와 같은 신뢰 경계(개별 토큰 → agent 강제 · site vCenter 만 ·
+// TOFU 소유권 · mock 차단). 받은 칸은 화이트리스트로 정제(invarchive/liveSanitize.js)하고 **중앙 스냅샷에 있는 그 vCenter 의 VM** 만 받는다.
+// 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다). 저장은 보관 수신함(최신 한 벌) — 다음 일 세대가 싣는다.
+// Body: { agent, source, vcenterId, vcenterName, total, items: [[moref, { props, nics, disks, guest }]…], generatedAt }
+// v3.86 인벤토리 보관 실시간 칸 — 엣지가 vCenter 하나를 조각(chunk · chunks · batch)으로 나눠 보낸다(본문 상한 · 5축 P2). 조각은 메모리에 모았다가
+//   다 오면 한 번에 받는다(수신함은 최신 한 벌 — 반쪽을 쓰지 않는다).
+//   묶음 열쇠 = agent · vCenter · batch(반증 3회차 N4 — 열쇠에 batch 가 없어 공유 토큰으로 남의 대기 묶음을 버리게 할 수 있었다) · 30분 넘게 덜 온 묶음은 버린다 ·
+//   동시에 모으는 묶음 64개 · 대략 크기 합 INV_LIVE_PENDING_BYTES 까지(넘으면 가장 오래된 묶음부터 버린다 — 3회차 N5: 바이트 상한이 없었다).
+//   마지막 조각인데 앞 조각이 없으면(중앙 재시작 등) 409 — 엣지가 '보냄' 으로 세지 않고 다음에 처음부터 보낸다(3회차 N3). 조각 없는 옛 엣지 본문은 예전처럼 한 번에.
+const INV_LIVE_PENDING = new Map();   // `${agent}\u0000${vcId}\u0000${batch}` → { chunks, got:Set, details:Map, dropped, at, bytes }
+const INV_LIVE_PENDING_MS = 30 * 60_000;
+const INV_LIVE_PENDING_MAX = 64;
+let INV_LIVE_PENDING_BYTES = 256 * 1_048_576;
+const INV_LIVE_BATCH_RE = /^[A-Za-z0-9_-]{8,64}$/;
+let _invLivePendingBytes = 0;
+// 완성해 받은 묶음 — 응답이 유실돼 엣지가 마지막 조각을 다시 보내면 409 가 아니라 같은 결과를 돌려준다(반증 4회차 4-3 ① — 실패로 세고 한 시간 뒤 전량 재로그인 · 재전송)
+const INV_LIVE_DONE = new Map();      // 묶음 열쇠 → { at, vms }
+const INV_LIVE_DONE_MAX = 256;
+function invLiveDrop(key) { const p = INV_LIVE_PENDING.get(key); if (p) { _invLivePendingBytes -= p.bytes; INV_LIVE_PENDING.delete(key); } }
+function invLivePendingOf(key, chunks, now) {
+  for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) invLiveDrop(k);
+  let p = INV_LIVE_PENDING.get(key);
+  if (p && p.chunks !== chunks) { invLiveDrop(key); p = null; }
+  if (!p) {
+    while (INV_LIVE_PENDING.size >= INV_LIVE_PENDING_MAX) invLiveDrop(INV_LIVE_PENDING.keys().next().value);
+    p = { chunks, got: new Set(), details: new Map(), dropped: { notVm: 0, bad: 0, over: 0 }, at: now, bytes: 0 };
+    INV_LIVE_PENDING.set(key, p);
+  }
+  return p;
+}
+export function _invLivePendingForTest(cap, { clear = false } = {}) {
+  if (cap !== undefined) INV_LIVE_PENDING_BYTES = cap ?? 256 * 1_048_576;
+  if (clear) { INV_LIVE_PENDING.clear(); INV_LIVE_DONE.clear(); _invLivePendingBytes = 0; }   // 중앙 재시작 흉내(메모리 대기 묶음이 사라진다)
+  return { map: INV_LIVE_PENDING, bytes: _invLivePendingBytes };
+}
+centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
+  const b = req.body || {};
+  if (!b.vcenterId || typeof b.vcenterId !== 'string') return res.status(400).json({ ok: false, reason: 'vcenterId(글자)가 필요합니다.' });
+  const agent = req.centralAuth.agent || String(b.agent && strAgent(b.agent) || '');
+  const deny = edgeVcWriteDenied(b.vcenterId, { requireSite: true });
+  if (deny) { res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason: deny, vcenterId: String(b.vcenterId).slice(0, 128) }; return res.status(403).json({ ok: false, reason: deny }); }
+  if (req.centralAuth.mode === 'agent' && !agentOwnsVcenter(agent, String(b.vcenterId))) {
+    const owner = getInventory(String(b.vcenterId))?.agent || '';
+    return res.status(403).json({ ok: false, reason: `vcenterId '${b.vcenterId}'는 '${owner}' 소유입니다(다른 엣지가 덮어쓸 수 없습니다).` });
+  }
+  if (b.source === 'mock' || b.mock === true || isMockVcenter({ id: String(b.vcenterId || ''), name: b.vcenterName })) {
+    return res.status(400).json({ ok: false, reason: `엣지 '${agent}' 가 mock(가짜) 실시간 칸을 보냈습니다 — 저장하지 않습니다.`, mockBlocked: true });
+  }
+  const vcId = String(b.vcenterId);
+  const { store: invStore } = await import('../store.js');
+  const snapNow = invStore.get();
+  const knownRefs = new Set((snapNow?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
+  const { sanitizeLiveItems, LIVE_ITEMS_MAX, liveEntryBytes } = await import('../invarchive/liveSanitize.js');
+  let { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  let pendingKey = null;
+  // 조각 — chunk(0부터) · chunks(1~200) · batch(엣지가 정한 묶음 표지). 모양이 틀리면 400(옛 엣지는 셋 다 보내지 않는다).
+  const chunked = b.chunks !== undefined || b.chunk !== undefined || b.batch !== undefined;
+  if (chunked) {
+    const chunks = Number(b.chunks); const chunk = Number(b.chunk);
+    if (!Number.isInteger(chunks) || chunks < 1 || chunks > 200 || !Number.isInteger(chunk) || chunk < 0 || chunk >= chunks || typeof b.batch !== 'string' || !INV_LIVE_BATCH_RE.test(b.batch)) {
+      return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
+    }
+    const key = `${agent}\u0000${vcId}\u0000${b.batch}`;
+    for (const [k, v] of INV_LIVE_DONE) if (Date.now() - v.at > INV_LIVE_PENDING_MS) INV_LIVE_DONE.delete(k);
+    const done = INV_LIVE_DONE.get(key);
+    if (done) return res.json({ ok: true, vcenterId: vcId, vms: done.vms, duplicate: true });
+    // 마지막 조각인데 이 묶음이 없다(앞 조각이 없다 — 중앙 재시작 · 만료) — 묶음을 만들지 않고 409(만들면 곧 버릴 묶음이 개수 · 크기 상한으로 다른 엣지의
+    //   진행 중 묶음을 밀어냈다 — 반증 4회차 4-2: 3회차 보충에서 이 판정을 지운 것이 회귀였다)
+    if (chunks > 1 && chunk === chunks - 1 && !INV_LIVE_PENDING.has(key)) return res.status(409).json({ ok: false, code: 'incomplete', reason: '앞 조각을 받지 못해 이 묶음을 완성할 수 없습니다(중앙 재시작 등) — 처음부터 다시 보내세요.' });
+    const p = invLivePendingOf(key, chunks, Date.now());
+    if (!p.got.has(chunk)) {
+      p.got.add(chunk);
+      let add = 0;
+      for (const [k, v] of details) {
+        if (p.details.size >= LIVE_ITEMS_MAX && !p.details.has(k)) { p.dropped.over += 1; continue; }
+        const nb = liveEntryBytes(v);
+        if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+          // 크기 상한 — 다른(가장 오래된) 묶음을 버려 자리를 만든다. 이 묶음 하나로도 넘으면 이 묶음을 버리고 413
+          const victim = [...INV_LIVE_PENDING.keys()].find((x) => x !== key);
+          if (victim) { invLiveDrop(victim); }
+          if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+            p.bytes += add; _invLivePendingBytes += add; invLiveDrop(key);
+            return res.status(413).json({ ok: false, code: 'too-large', reason: '모으는 실시간 칸이 중앙 메모리 상한을 넘었습니다 — 받지 않았습니다.' });
+          }
+        }
+        p.details.set(k, v); add += nb;
+      }
+      p.bytes += add; _invLivePendingBytes += add;
+      for (const k of ['notVm', 'bad', 'over']) p.dropped[k] += dropped[k] || 0;
+    }
+    if (p.got.size < chunks) {
+      // 마지막 조각까지 보냈는데 덜 모였다(앞 · 중간 조각이 없다 — 중앙 재시작 · 만료) — 완성할 수 없다. 409 로 알려 엣지가 '보냄' 으로 세지 않게(3회차 N3)
+      if (chunk === chunks - 1) { invLiveDrop(key); return res.status(409).json({ ok: false, code: 'incomplete', reason: `조각 ${p.got.size}/${chunks} 만 받았습니다 — 처음부터 다시 보내세요.` }); }
+      return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
+    }
+    details = p.details; dropped = p.dropped;
+    pendingKey = key;   // 받은 뒤에 지운다 — 보관 수신이 실패(503)하면 묶음을 남겨 엣지의 재시도가 완성할 수 있게(4회차 4-3 ②)
+  }
+  if (!details.size) { if (pendingKey) invLiveDrop(pendingKey); return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped }); }
+  const { acceptEdgeLive } = await import('../invarchive/service.js');
+  // 이름은 중앙 스냅샷의 이름(엣지가 보낸 이름으로 보관 색인의 이름을 정하지 않는다 — 5축 S5)
+  const centralName = (snapNow?.vcenters || []).find((v) => String(v?.id) === vcId)?.name || '';
+  const r = await acceptEdgeLive(vcId, String(centralName).slice(0, 256) || vcId, details, { agent });
+  if (!r.ok) return res.status(r.status || 503).json({ ok: false, code: r.code, reason: r.reason });
+  if (pendingKey) {
+    invLiveDrop(pendingKey);
+    while (INV_LIVE_DONE.size >= INV_LIVE_DONE_MAX) INV_LIVE_DONE.delete(INV_LIVE_DONE.keys().next().value);
+    INV_LIVE_DONE.set(pendingKey, { at: Date.now(), vms: details.size });
+  }
+  noteVcenterOwner(vcId, agent, { peer: req.socket?.remoteAddress || '', hostname: agentHostnameOf(req) });
+  const n = dropped.notVm + dropped.bad + dropped.over;
+  console.log(`[central] inv-live 수신: agent=${agent} vc=${vcId} vms=${details.size}${n ? ` (뺌 ${n})` : ''}`);
+  res.json({ ok: true, vcenterId: vcId, vms: details.size, ...(n ? { dropped } : {}) });
 });
 
 // 사이트 위임 실시간 스파이크 수신(v2.510) — 엣지 vmseries 폴러가 저장한 같은 주기 결과를 push.
@@ -1373,7 +1613,9 @@ export const EDGE_CONFIG_HOLD_MS = EDGE_CONFIG_HOLD_MAX_MS;
  *   엣지 pull 이 '대상 0' 을 200 으로 받아 그 주기 수집을 멈췄다. 등록부를 못 읽으면 캐시 소유만 쓴다.
  */
 function edgeVcenterSet(agentLower) {
-  const mine = new Set(listInventory().filter((e) => String(e.agent || '').toLowerCase() === agentLower).map((e) => String(e.vcenterId)));
+  // v3.110(반증 1 · 5): 중앙 직접 수집(direct) vCenter 의 남은 소유는 빼고 센다 — 전환 취소 · 표지 떨어짐 · 되돌림 뒤 curuser · vmseries 설정이 그 엣지로 나갔다.
+  const modes = vcCollectModes();
+  const mine = new Set(listInventory().filter((e) => String(e.agent || '').toLowerCase() === agentLower && modes?.get(String(e.vcenterId)) !== 'direct').map((e) => String(e.vcenterId)));
   if (!agentLower) return mine;
   try {
     for (const v of loadVcenterConfig().vcenters || []) {
@@ -1501,7 +1743,7 @@ const _contactKnownNames = { at: 0, set: null };
 function edgeNameKnown(name, holder = null) {
   const now = Date.now();
   const c = holder || _knownNames;
-  if (!c.set || now - c.at > 5_000) {
+  if (!c.set || !inRetryWindow(now, c.at + 5_000, 5_000)) {   // 반증 11h 참고 4: 역행해도 곧바로 다시 모은다(등록부 · 토큰 파일 값)
     const set = new Set();
     const add = (v) => { if (typeof v === 'string' && v.trim()) set.add(v.trim().toLowerCase()); };
     try { for (const t of listAgentTokens()) add(t.agent); } catch { /* 소스 미초기화 */ }

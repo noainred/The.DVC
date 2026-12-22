@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, clampIntervalMs } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 10분 표본 저장은 대기열 원자 쓰기(스레드 풀)
 import { registerStateFile } from '../util/stateFiles.js';
 import { dayIndex } from '../util/dayKey.js';
 import { linregSlope } from '../util/linreg.js';
@@ -47,6 +48,8 @@ const PURPOSES = {
   'usage-settings.json': '기능 사용 기록 설정(켜기 · 머문 시간 기준 · 보관 기간 · 제외 계정 · 고지 문구 · 켜고 끈 기록 — 비밀 없음, v2.913)',
   'vcenters.json': 'vCenter 등록 정보(호스트·계정·위치)',
   'vcenter-order.json': 'vCenter 화면 표시 순서',
+  'edge-vc-defaults.json': '엣지별 vCenter 자동 등록 기본값(법인 · 지역 · 자동 켬 — 비밀 없음, 법인 전환 3단계 v3.109)',
+  'edge-vc-registry.json': '엣지(법인 포탈)가 올린 vCenter 등록 요약(중앙 — 비밀 · 계정 · 지역 없음, 법인 등록분 대조용 수집 사본, v3.107)',
   'users.json': '포탈 사용자/권한/TOTP(2FA) 자격',
   'auth.json': 'Active Directory(LDAP) 로그인 연동 설정(서버·도메인·그룹→역할 매핑) — 로컬 계정은 users.json',
   'idrac.json': 'iDRAC/OME 등록(서버·자격증명)',
@@ -102,6 +105,7 @@ const PURPOSES = {
   //    넣으면 여기에도 적어야 한다(한 줄 설명은 dbLocation 의 label 과 같은 뜻으로).
   'sanswitch-perf.db': 'SAN 스위치 포트 처리량 표본(포트별 초당 바이트 — 화면은 bps)·포트 연결 정보(v2.410)',
   'rma-history.db': '원격 명령(RMA) 실행 이력(v2.416)',
+  'pwrotate.db': '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v3.92)',
   'rma-tests.db': '원격 명령(RMA) 점검 결과(v2.418)',
   'dirusage.db': '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)',
   'pdu.db': 'PDU 전력·온습도 이력(v2.424)',
@@ -127,12 +131,14 @@ const PURPOSES = {
   'svc-status.db': '포탈 서비스 상태 모니터링 측정 이력 — 대상(id·주소·포트)별 원시 표본 · 30분 칸 · 최신값과 평소 · 상태 변화(v3.54)',
   'xfer-speed.db': '법인 간 전송 속도 측정 이력 — 엣지·방향별 원시 + 일 요약 + 최신값(v2.735)',
   'usage.db': '기능 사용 현황 — 사용자 × 화면 × 날 열람 수 · 머문 시간 일 집계 + 계정별 마지막 이름 · 역할(v2.913)',
-  'periodic.db': '정기 점검 보고 보관함 — 일일 · 주간 · 월간 · 분기 회차(항목 판정 · 법인 행 · 근거) · 전달 기록(v3.32)',
+  'periodic.db': '정기 점검 보고 보관함 — 일일 · 주간 · 월간 · 분기 회차(항목 판정 · 법인 행 · 근거) · 전달 기록(v3.32) · 백업 적재 원장(VM 단위 백업 결과 관측 · 날 판정, v3.59)',
+  'periodic-demo.db': '정기 점검 보고 백업 적재의 데모 원장 — 데모 모드에서 데모(목) 자료로 쌓은 관측 · 날 판정(실제 원장 periodic.db 와 따로 · 데모 정리가 비운다, v3.87)',
   'focusmon.db': '서버 집중 모니터링 기록 — 서버별 1분 묶음(CPU · 메모리 · 네트워크 · 디스크 iostat) · CPU 상위 30 프로세스 · 수집 기록(30일 보관, v2.976)',
   'focusmon-targets.json': '서버 집중 모니터링 대상 서버 등록부(이름 · IP · 포트 · 계정 · 담당 노드 · 보관 설정 — 비밀번호 · 개인키 없음, v2.976)',
   'focusmon-sessions.json': '서버 집중 모니터링 계속 수집 정의(상태 — 재시작 뒤 이어서 수집할 서버 · 주기, v2.976)',
   'focusmon-keys.json': '서버 집중 모니터링 엣지 공개키 기록(상태 — 엣지가 올린 공개키 · 지문 · 마지막 동기화 시각, v2.976)',
   'focusmon-auth-stops.json': '서버 집중 모니터링 키 로그인 거부 정지 기록(상태 — 거부된 서버는 사람이 다시 연결을 누를 때까지 접속하지 않는다, v2.976)',
+  'audit-push-cursor.json': '엣지 작업 기록 중앙 보내기 커서 — 중앙이 받은 마지막 줄과 앞 두 줄의 해시 · 시각(상태 — 원본은 audit.ndjson, v3.106)',
   'focusmon-audit.json': '서버 집중 모니터링 디스크 점검 작업 · 서버별 준비 상태 · 마지막 연결 오류(상태 — 결과 본문은 focusmon DB, v3.11.0)',
   'focusmon-alert-rules.json': '서버 집중 모니터링 알림 규칙(지표 · 문턱 · 지속 · 대상 · 심각도 — 비밀 없음, v3.16.0)',
   'focusmon-alert-state.json': '서버 집중 모니터링 알림 판정 상태(규칙 × 서버의 발생 · 보류 · 정상 — 재시작 뒤 알림 폭주를 막는 캐시, v3.16.0)',
@@ -189,6 +195,8 @@ const PURPOSES = {
   'partfault-settings.json': '물리 파트 장애 기능 스위치(중앙·엣지별) + 이력 보존일(v2.548 · v2.613)',
   'disk-bad-settings.json': '디스크 배드 섹터 이력 설정 — 6시간 자동 점검(기본 꺼짐) · 새 기록 메일 · 법인별 담당자 메일(v3.8.0)',
   'storage-intervals.json': '스토리지 수집 주기 중앙 배포값(엣지별 지정 키만, v2.409)',
+  'storage-collect-mail.json': '스토리지 수집 실패 메일 설정(켜짐 · 연속 실패 횟수 · 회복 메일 · 관리자 포함 · 추가 받는 사람, v3.90.0)',
+  'storage-collect-mail-state.json': '스토리지 수집 실패 메일 상태(장비별 마지막 결과 · 연속 실패 · 알린 커서 — 1분 틱이 바뀐 때만 쓴다, v3.90.0)',
   'storage-inspect.json': 'PowerScale 장비 점검 설정(주간 요일 · 시각 · 보고서 메일 · 받는 사람 · 판정 기준, v2.965)',
   'storage-inspect-runs.json': 'PowerScale 장비 점검 결과 이력(상태 — 장비마다 최근 12회의 읽은 값 · 오류, v2.965)',
   'storage-inspect-ring.json': 'PowerScale 장비 점검 결과 중앙 미전송분(상태 — 엣지 · 다음 storage push 에 싣는다, v2.965)',
@@ -209,6 +217,8 @@ const PURPOSES = {
   'sanswitch-perf-push.json': '엣지 SAN 포트 사용량 push 커서(마지막으로 보낸 rowid)',
   'cvp-push.json': '엣지 CVP 포트 사용량 push 커서(마지막으로 보낸 rowid, v2.608)',
   'cvp-cfgbak-state.json': 'CVP 설정 백업 실행 기록(오늘 받았는가 · 메일 보낸 날, v3.60)',
+  'secfeed-state.json': '보안 자료 꾸러미 상태(지금 · 앞 판 · 보류한 판 · 마지막 확인 · 자동 적용 멈춤, v3.79)',
+  'secfeed-settings.json': '보안 자료 꾸러미 받기 설정(주기 확인 켬/끔 · 주기 · 받는 주소, v3.79)',
 };
 /** v2.613 PERSIST2613-02: 카탈로그 대조 테스트용 — MIGRATABLE·RUNTIME_STATE_NAMES 가 전부 설명을 갖는지 본다. */
 export { PURPOSES };
@@ -230,6 +240,12 @@ const DETAILS = {
     writer: 'iDRAC 폴러(등록 서버 대상, 기본 30초~분 단위)',
     retention: '기본 90일(IDRAC_RETENTION_DAYS). 10틱마다 prune',
     note: '최신값은 인메모리 캐시(withLatestCache)로 O(1) 조회한다 — getDb() 래퍼를 우회한 직접 쓰기는 캐시를 낡게 만든다.',
+  },
+  'pwrotate.db': {
+    keeps: '서버 관리자 비밀번호 일괄 변경(v3.92) — 회차 · 대상별 진행 상태 · 원장(현재/이전/예정 값은 칸마다 암호문) · 변경 이력 · 로그인 시도 기록 · 로그인 정보 조사 결과 · AD 컴퓨터 목록.',
+    writer: '운영 작업 › 서버 관리자 비밀번호 일괄 변경(사람이 시작한 회차 · 검증 · 재검증)',
+    retention: '원장 성격 — 시간 기반 prune 없음. 회차를 닫으면 그 회차의 기존 비밀번호 후보를 지운다.',
+    note: '⚠ 지우면 바꾼 비밀번호의 기록이 사라진다(서버에 들어갈 값을 잃는다). 값은 설치본 키로 암호화돼 있어 키 파일 없이는 읽을 수 없다 — 포탈 밖 사본(원장 탭)을 따로 둘 것.',
   },
   'ipam.db': {
     keeps: 'IPAM IP 관리대장 — 센터/vCenter별 IP 인벤토리(IP·호스트명·소유·상태·관측 시각). 포탈 스냅샷에서 파생한 원장을 그대로 반영(syncLedger).',
@@ -301,13 +317,25 @@ const DETAILS = {
     keeps: '포탈 로컬 계정(사용자명·역할·권한·데이터 범위·TOTP 시크릿·비밀번호 해시).',
     writer: '사용자 관리 화면(원자적 쓰기 + 손상 보존)',
     retention: '영구(계정 데이터)',
-    note: '⚠ 크라운주얼 — TOTP 시크릿과 해시가 들어 있다. 백업 아카이브에도 포함되므로 소유자 경계로 보호된다.',
+    note: '⚠ 크라운주얼 — TOTP 시크릿(암호화 정책이면 계정마다 봉인 — 보안 잔여 11-27 M3)과 해시가 들어 있다. 백업 아카이브에도 포함되므로 소유자 경계로 보호된다.',
   },
   'vcenters.json': {
     keeps: 'vCenter 등록 정보(id·이름·호스트 URL·계정/암호·위치·수집 모드).',
     writer: '설정 › 인프라 등록 › vCenter 등록·관리(원자적 쓰기 + 손상 보존)',
     retention: '영구(구성 데이터)',
     note: '⚠ 자격증명 포함. 손상 시 .corrupt.<ts> 로 보존 후 빈 값 반환(다음 저장이 원본을 소거하지 않게).',
+  },
+  'edge-vc-registry.json': {
+    keeps: '엣지(법인 포탈)마다 마지막으로 받은 vCenter 등록 요약 — id · 이름 · 주소(스킴+호스트) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표), 판 번호(gen) · 받은 시각 · 못 읽음 상태. 비밀번호 · 계정 · 지역은 없다.',
+    writer: '중앙 수신 라우트 POST /api/central/vc-registry-report(엣지 5분 주기 · 원자적 쓰기 0600) · 기록 지우기는 설정 › vCenter 등록·관리 › 법인 등록분 대조',
+    retention: '엣지당 마지막 한 판(덮어쓰기) — 엣지 1,000 · 엣지당 vCenter 500 상한',
+    note: '수집 사본이라 백업 · 복원 대상이 아니다(엣지가 다음 주기에 다시 보낸다). 못 읽으면 덮어쓰지 않고 대조 조회가 503(edgeVcRegistryUnreadable). v3.108 부터 법인 관리 항목 반영 · v3.109 부터 자동 등록 · 법인에서 삭제됨 판정의 근거.',
+  },
+  'edge-vc-defaults.json': {
+    keeps: '엣지(법인 포탈)마다 중앙 관리자가 정한 vCenter 자동 등록 기본값 — 법인(DataCenter id) · 지역 · 자동 켬 · 정한 사람 · 시각. 비밀 없음.',
+    writer: '설정 › vCenter 등록·관리 › 법인 등록분 대조 › 엣지 표의 기본값(원자적 쓰기 0600)',
+    retention: '영구(설정) — 엣지 1,000 상한',
+    note: '자동이 켜진 엣지가 새 vCenter 를 등록하면 중앙이 법인 관리 항목으로 바로 만든다. 못 읽으면 덮어쓰지 않는다. 백업 · 복원 대상(설정).',
   },
   'audit.ndjson': {
     keeps: '감사 로그 — 누가·언제·무엇을 변경했는지(추가형 append-only).',
@@ -453,9 +481,8 @@ function loadHistory(now = Date.now()) {
 
 function saveHistory() {
   const pack = (map) => Object.fromEntries([...map].map(([p, arr]) => [p, arr.map((x) => [x.at, x.bytes])]));
-  try { atomicWriteFileSync(historyFile(), JSON.stringify({ v: 1, recent: pack(HISTORY), daily: pack(DAILY) })); } catch (e) {
-    console.warn(`[portal-db] 크기 표본을 저장하지 못했습니다: ${e.message}`);
-  }
+  // v3.80 3차: 대기열 원자 쓰기(스레드 풀 — 주 스레드가 fsync 를 기다리지 않는다) · 읽기는 메모리(HISTORY · DAILY)가 진실 · 실패는 대기열이 10분에 한 번 경고하고 다음 표본 · 종료 flush 가 다시 쓴다
+  writeFileQueued(historyFile(), JSON.stringify({ v: 1, recent: pack(HISTORY), daily: pack(DAILY) }), { tag: 'portal-db-size' });
 }
 
 /** 현재 크기를 1회 샘플링해 적재(최근 표본 + 그날의 일 표본 갱신) 후 파일에 남긴다. */
@@ -553,7 +580,7 @@ function trendFor(absPath, sizeBytes = 0) {
 }
 
 /** 테스트 전용 — 메모리 표본을 비우고 다시 읽게 한다. */
-export function _resetDbSizeHistoryForTest() { HISTORY.clear(); DAILY.clear(); _loaded = false; }
+export function _resetDbSizeHistoryForTest() { flushQueuedSync(historyFile()); HISTORY.clear(); DAILY.clear(); _loaded = false; }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다
 
 /**
  * DB 가 실제로 쌓이는 파일시스템의 여유 공간 — 예측이 디스크를 넘는지 판단하는 기준.

@@ -117,8 +117,13 @@ test('INJPKG-03 ③ 이미 있는 폴더는 포탈 설치본이거나 비어 있
   assert.equal(isI(path.join(base, 'inst')), 0);
   assert.notEqual(isI(path.join(base, 'other')), 0, '설치본이 아니면 rm -rf 하지 않는다');
   const unCode = un.replace(/^\s*#.*$/gm, '');
-  assert.ok(unCode.indexOf('rm -rf "$PREFIX"') > 0);
-  assert.ok(unCode.indexOf('if vp_prefix_is_install "$PREFIX"; then') < unCode.indexOf('rm -rf "$PREFIX"'), 'rm -rf 는 설치본 확인 뒤');
+  // dbg10 I L2 · L4: 설치본 확인은 맨 앞(아무것도 바꾸기 전) · 지우기는 위 폴더로 들어가 자리를 고정한 뒤 그 자리에서 다시 확인하고 상대 경로로(경로 rm -rf 없음)
+  assert.doesNotMatch(unCode, /rm -rf "\$PREFIX"/, '설치 폴더를 경로로 지우지 않는다');
+  const first = unCode.indexOf('if vp_prefix_is_install "$PREFIX"; then');
+  assert.ok(first > 0 && first < unCode.indexOf('systemctl disable --now "$SERVICE_NAME"'), '설치본 확인은 서비스 중지보다 먼저');
+  const again = unCode.indexOf('vp_prefix_is_install . || exit 11');
+  assert.ok(again > unCode.indexOf('vp_enter_child "${PREFIX##*/}" || exit 10'), '자리를 고정한 뒤 다시 확인');
+  assert.ok(again < unCode.indexOf('find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'), 'rm -rf 는 그 자리 확인 뒤');
 });
 
 /* ── INJPKG-05 ─────────────────────────────────────────────────────────────────────────────────────────── */

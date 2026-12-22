@@ -12,6 +12,7 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -104,9 +105,8 @@ test('SECWEB-03 — svcmon 결과 CSV 는 공용 가드(탭·CR 포함)를 쓴�
 
 /* ── DB-3·DB-4 ── */
 test('DB-3 — link_daily ms_n 을 새로 만든 경우에만 구 행의 합을 비운다 · DB-4 prune 은 t0 인덱스를 탄다', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(CFG, 'mig.db');
-  const db = new DatabaseSync(file);
+  const db = openRawDb(file);
   db.exec('CREATE TABLE spikes (t0 INTEGER, t1 INTEGER); CREATE INDEX idx_spikes_t0 ON spikes(t0);');
   const plan = db.prepare('EXPLAIN QUERY PLAN DELETE FROM spikes WHERE t0 < ? AND t1 < ?').all(1, 1).map((r) => r.detail).join(' ');
   assert.match(plan, /idx_spikes_t0/);

@@ -230,18 +230,20 @@ test('I1 — 작업 로그는 간격 묶음 쓰기: 서로 다른 틱의 기록 
   const { createActivityLog, ACTIVITY_WRITE_GAP_MS } = await import('../src/util/activityLog.js');
   const { runExitFlush } = await import('../src/util/exitFlush.js');
   const log = createActivityLog({ fileName: 'loop5-activity.json', numFields: ['cpuPct'] });
-  const orig = fs.renameSync; let writes = 0;
-  fs.renameSync = function patched(a, b) { if (b === log.FILE) writes += 1; return orig.apply(this, arguments); };
+  // v3.80 3차: 쓰기는 대기열 원자 쓰기(rename 은 스레드 풀) — '쓰기를 시작한 횟수'로 센다 · 파일은 줄이 빈 뒤 본다
+  const base = log._writeCountForTest(); const counter = { get n() { return log._writeCountForTest() - base; } };
+  const idle = async () => (await import('../src/util/queuedWrite.js')).queuedIdle();
   try {
     for (let i = 0; i < 200; i += 1) { log.recordActivity({ deviceId: `S${i}`, ok: true, at: 1_800_000_000_000 + i, cpuPct: i }); await new Promise((r) => setImmediate(r)); }
-    assert.equal(writes, 1, `첫 기록만 곧바로(앞 경계) — 나머지는 간격 끝(실제 ${writes}회 · 재현 r5: 예전 200회)`);
+    assert.equal(counter.n, 1, `첫 기록만 곧바로(앞 경계) — 나머지는 간격 끝(실제 ${counter.n}회 · 재현 r5: 예전 200회)`);
     assert.equal(log.listActivity(1)[0].deviceId, 'S199', '조회는 즉시(대기분을 먼저 쓴다)');
-    assert.equal(writes, 2, '조회가 대기분을 썼다');
+    assert.equal(counter.n, 2, '조회가 대기분을 썼다');
     log.recordActivity({ deviceId: 'late', ok: false, error: 'x' });
     runExitFlush('test');
     assert.equal(JSON.parse(fs.readFileSync(log.FILE, 'utf8')).at(-1).deviceId, 'late', '종료 flush 가 대기분을 쓴다');
     log.recordActivity({ deviceId: 'tail', ok: true });
     await sleep(ACTIVITY_WRITE_GAP_MS + 200);
+    assert.equal(await idle(), true);
     assert.equal(JSON.parse(fs.readFileSync(log.FILE, 'utf8')).at(-1).deviceId, 'tail', '간격 끝에 쓴다(타이머)');
     assert.equal((fs.statSync(log.FILE).mode & 0o777), 0o600);
     // 5회차 재확인 R3: 간격은 단조 시계 — 벽시계가 1시간 뒤로 가도 뒤 경계는 간격 끝(예전: 1시간 뒤에야 써서 그 사이 강제 종료면 유실)
@@ -252,7 +254,8 @@ test('I1 — 작업 로그는 간격 묶음 쓰기: 서로 다른 틱의 기록 
       Date.now = () => realNow() - 3_600_000;
       log.recordActivity({ deviceId: 'back', ok: true });
       await sleep(ACTIVITY_WRITE_GAP_MS + 300);
+      assert.equal(await idle(), true);
       assert.equal(JSON.parse(fs.readFileSync(log.FILE, 'utf8')).at(-1).deviceId, 'back', '시계가 뒤로 가도 간격 끝에 쓴다');
     } finally { Date.now = realNow; }
-  } finally { fs.renameSync = orig; }
+  } finally { /* 세는 쪽은 모듈 계수 — 되돌릴 훅 없음 */ }
 });

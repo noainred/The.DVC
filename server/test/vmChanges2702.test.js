@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -73,7 +74,7 @@ test('④ 부분 인덱스 리터럴 — 이름은 [A-Za-z]+ 이고 조회가 �
   for (const t of TRACKED_TYPES) assert.match(t, /^[A-Za-z]+$/);
   const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(TMP, 'vcenter-logs.db');
-  const old = new DatabaseSync(file);   // v2.701 까지의 스키마(detail 없음)
+  const old = openRawDb(file);   // v2.701 까지의 스키마(detail 없음)
   old.exec('CREATE TABLE events (vcenterId TEXT NOT NULL, k TEXT, ts INTEGER NOT NULL, severity TEXT, type TEXT, user TEXT, entity TEXT, message TEXT)');
   old.prepare('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)').run('vc1', 'old1', NOW - DAY, 'info', 'VmMigratedEvent', 'u', 'web01', 'old');
   old.close();

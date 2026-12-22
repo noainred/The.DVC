@@ -1,0 +1,217 @@
+[
+ {
+  "want": true,
+  "note": "반증 13회차 I L13-6 표본 1(대조 — 12회차 스윕도 잡음)",
+  "text": "mount --rbind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 2(대조)",
+  "text": "mount --bind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 3 — 끝 /",
+  "text": "mount --bind /dev/ \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 4 — -o bind",
+  "text": "mount -o bind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 5 — -o rbind",
+  "text": "mount -o rbind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 6 — -B",
+  "text": "mount -B /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 7 — -R",
+  "text": "mount -R /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 8 — secResidual1127G2Sudo G4 의 옛 줄",
+  "text": "mkdir -p \"$W/olddev\"; mount --bind /dev \"$W/olddev\"; mount -t tmpfs none /dev"
+ },
+ {
+  "want": true,
+  "note": "표본 9 — ${RT}",
+  "text": "mount --bind /dev \"${RT}/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 10 — 다른 변수 이름",
+  "text": "mount --bind /dev \"$ROOT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 11 — 변수에 담은 /dev",
+  "text": "D=/dev; mount --rbind \"$D\" \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "표본 12 — 옵션이 사이에 낌",
+  "text": "mount --rbind  --make-rslave /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — //dev",
+  "text": "mount --bind //dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — -o 목록 가운데 bind",
+  "text": "mount -o ro,bind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — --options=",
+  "text": "mount --options=bind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — -obind 붙여 씀",
+  "text": "mount -obind /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — 짧은 옵션 묶음",
+  "text": "mount -nB /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — --move",
+  "text": "mount --move /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — devtmpfs 새로 달기(컨테이너에서는 호스트 장치와 같은 파일 시스템)",
+  "text": "mount -t devtmpfs devtmpfs \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — / 재귀(그 아래 /dev 를 품음)",
+  "text": "mount --rbind / \"$RT\""
+ },
+ {
+  "want": true,
+  "note": "더함 — 줄 이음",
+  "text": "mount --bind \\\n  /dev \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — for 목록에 dev",
+  "text": "for l in bin dev; do mount --bind \"/$l\" \"$RT/$l\"; done"
+ },
+ {
+  "want": true,
+  "note": "더함 — local 대입 · 끝 /",
+  "text": "local d=\"/dev/\"; mount --bind \"$d\" \"$RT/dev\""
+ },
+ {
+  "want": true,
+  "note": "더함 — JS 템플릿 변수",
+  "text": "const D = '/dev'; const s = `mount --bind \"${D}\" \"$RT/dev\"`;"
+ },
+ {
+  "want": true,
+  "note": "더함 — JS spawn 배열",
+  "text": "spawnSync('mount', ['--rbind', '/dev', rt]);"
+ },
+ {
+  "want": true,
+  "note": "더함 — JS spawn 배열 + 변수",
+  "text": "const D2 = '/dev'; spawnSync('mount', ['-B', D2, rt]);"
+ },
+ {
+  "want": true,
+  "note": "더함 — 파이썬 목록",
+  "text": "subprocess.run(['mount', '-o', 'bind', '/dev', rt])"
+ },
+ {
+  "want": false,
+  "note": "공용 헬퍼 nsDevMountLines — 장치 하나씩",
+  "text": "for n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"${src}/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done"
+ },
+ {
+  "want": false,
+  "note": "공용 헬퍼 nsDevCoverLines — 무대에서 /dev/<이름> 으로",
+  "text": "for n in null zero random urandom tty; do : > \"/dev/$n\"; mount --bind \"$RT/dev/$n\" \"/dev/$n\"; mount -o remount,bind,ro \"/dev/$n\"; done"
+ },
+ {
+  "want": false,
+  "note": "이름공간 안에서 /dev 를 tmpfs 로 가림(묶기 아님)",
+  "text": "mount -t tmpfs none /dev"
+ },
+ {
+  "want": false,
+  "note": "G2h 가림",
+  "text": "mount -t tmpfs none ${hide}"
+ },
+ {
+  "want": false,
+  "note": "하네스 /usr 읽기 전용",
+  "text": "mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\""
+ },
+ {
+  "want": false,
+  "note": "하네스 lib 폴더 목록(dev 없음)",
+  "text": "for l in bin lib lib64 lib32 libx32 sbin; do mount --bind \"/$l\" \"$RT/$l\"; done"
+ },
+ {
+  "want": false,
+  "note": "전파 끊기",
+  "text": "mount --make-rprivate / 2>/dev/null || true"
+ },
+ {
+  "want": false,
+  "note": "umount",
+  "text": "umount /dev"
+ },
+ {
+  "want": false,
+  "note": "unshare --mount",
+  "text": "unshare --mount --propagation private bash -c true"
+ },
+ {
+  "want": false,
+  "note": "/proc",
+  "text": "mount --bind /proc \"$RT/proc\" 2>/dev/null || true"
+ },
+ {
+  "want": false,
+  "note": "셸 주석",
+  "text": "# mount --rbind /dev \"$RT/dev\""
+ },
+ {
+  "want": false,
+  "note": "JS 주석",
+  "text": " * mount --bind /dev x"
+ },
+ {
+  "want": false,
+  "note": "장치 하나",
+  "text": "mount --bind /dev/null \"$RT/dev/null\""
+ },
+ {
+  "want": false,
+  "note": "/ 비재귀(아래 마운트를 품지 않음)",
+  "text": "mount --bind / \"$RT\""
+ },
+ {
+  "want": false,
+  "note": "다시 달기",
+  "text": "mount -o remount,bind,ro \"$RT/dev/$n\""
+ },
+ {
+  "want": false,
+  "note": "mount 낱말만",
+  "text": "echo mount --version"
+ }
+]

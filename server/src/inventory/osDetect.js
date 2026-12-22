@@ -18,7 +18,8 @@ const LINUX_SCRIPT = [
 // cmd.exe /c 로 실행되는 .bat. PowerShell로 OS 캡션/버전 출력, 실패 시 ver.
 const WIN_SCRIPT = [
   '@echo off',
-  'powershell -NoProfile -ExecutionPolicy Bypass -Command "$o=Get-CimInstance Win32_OperatingSystem; Write-Output (\'CAPTION=\'+$o.Caption); Write-Output (\'VERSION=\'+$o.Version); Write-Output (\'BUILD=\'+$o.BuildNumber)" 2>nul',
+  // 11회차(반증 10회차 남긴 것 K6): powershell 은 절대 경로로 — cmd 는 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다(작업 폴더를 주지 않는 게스트 작업 · OS 보안 script.js 와 같은 꼴)
+  '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "$o=Get-CimInstance Win32_OperatingSystem; Write-Output (\'CAPTION=\'+$o.Caption); Write-Output (\'VERSION=\'+$o.Version); Write-Output (\'BUILD=\'+$o.BuildNumber)" 2>nul',
   'if errorlevel 1 ver',
 ].join('\r\n');
 
@@ -64,7 +65,8 @@ export async function detectGuestOs(c, vmMoref, creds, { isWindows = false, dlHo
   const r = await runGuestScript(c, vmMoref, creds, isWindows ? WIN_SCRIPT : LINUX_SCRIPT, { isWindows, dlHosts, timeoutMs });
   const out = (r.stdout || '').trim();
   const parsed = isWindows ? parseWindows(out) : parseLinux(out);
-  if (!parsed || !parsed.os) throw new Error(`OS 정보 파싱 실패${r.stderr ? `: ${r.stderr.slice(0, 80)}` : '(빈 출력)'}`);
+  // 11회차 K1: 스크립트가 돌고 결과를 받은 뒤의 실패 — 게스트가 계정을 받아들였다(호출처가 '계정은 통함' 으로 넘긴다 — guestops guestLogonAccepted)
+  if (!parsed || !parsed.os) throw Object.assign(new Error(`OS 정보 파싱 실패${r.stderr ? `: ${r.stderr.slice(0, 80)}` : '(빈 출력)'}`), { logonAccepted: true });
   return parsed;
 }
 

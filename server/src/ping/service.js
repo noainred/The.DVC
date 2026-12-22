@@ -16,6 +16,7 @@ import { snapMemo } from '../util/snapCache.js';
 import { listTargets, getTarget } from './store.js';
 import { config } from '../config.js';
 import { loadPingSettings as pingSettingsNow } from './settings.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const WARN = 1.2;
 const CRIT = 1.5;
@@ -126,7 +127,7 @@ export async function statusAll(sources = null) {
   for (const t of targets) {
     // v2.605(감사 DB2605-01): 대상 사이 양보 — 대상마다 동기 SQL 이라 한 턴에 몰리면 루프를 막는다(overviewGroupedNow 와 같게).
     // await baselineOf 는 마이크로태스크라 양보가 아니다.
-    if (!first) await new Promise((r) => setImmediate(r));
+    if (!first) await yieldTurn();
     first = false;
     const latest = db.latest(t.id);
     const { baseline, auto } = await baselineOf(db, t);
@@ -197,7 +198,7 @@ async function overviewGroupedNow(source, groupKey, { rangeMs = 86_400_000, poin
   let first = true;
   for (const t of targets) {
     // 대상 사이에 양보한다 — 대상 하나의 조회는 짧아도 28개를 한 턴에 몰면 그만큼 루프가 멈춘다.
-    if (!first) await new Promise((r) => setImmediate(r));
+    if (!first) await yieldTurn();
     first = false;
     const { baseline } = await baselineOf(db, t);
     const { rows: raw, source: src } = readHistory(db, t.id, since, plan, points);

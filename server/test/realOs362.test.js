@@ -412,7 +412,7 @@ test('I 분류 결과 — 어플라이언스는 상태 경고에서 따로 · �
     vmOf('f', 'vc1', L('Kylin Linux Advanced Server', 'V10', 'Kylin Linux Advanced Server V10 (Lance)')),
   ];
   const p = buildOsProbe(vms, [{ id: 'vc1' }], [], { now: at('2026-12-01') });
-  assert.equal(p.schema, PROBE_SCHEMA); assert.equal(PROBE_SCHEMA, 17);
+  assert.equal(p.schema, PROBE_SCHEMA); assert.equal(PROBE_SCHEMA, 18);   // v3.80 natureManual
   const c = p.classify;
   assert.equal(c.asOf, LIFECYCLE_AS_OF);
   assert.equal(c.summary.vms, 6);

@@ -48,7 +48,7 @@ test('C5-02 — 복원은 예약만 하고, 재시작 전 캐시 모듈의 저�
   assert.equal(r.pendingRestart, true);
   assert.ok(r.staged.includes('central-agent-tokens.json'), JSON.stringify(r.staged));
   // 재시작 전: 파일은 아직 복원 전(바로 덮지 않는다) · edge-a 의 pull(touch 저장)이 일어나도 예약은 그대로 남는다
-  assert.equal(TOK.resolveAgentByToken(a.token), 'edge-a');
+  assert.equal(TOK.resolveAgentByToken(a.token, { record: true }), 'edge-a');   // 보안 잔여 11-27 L4: touch 저장 경로는 record:true(centralRouter 인증 미들웨어와 같은 호출)
   assert.deepEqual(tokenAgents(), ['edge-a']);
   assert.ok(fs.existsSync(path.join(BACKUPS, SR.STAGED_NAME)), '예약 파일이 있어야 한다');
   assert.equal(SR.stagedRestoreStatus({ configDir: DIR }).pending?.source, m.name);
@@ -108,7 +108,10 @@ test('C5-02 — index.js: logbuffer 다음 두 번째 import 가 예약 적용 �
   // v3.9.0(SSH 공용 접속 반증 D5): 적용 시점 SSH 키 저장소 다시 합치기 — keyBundle.js 도 무의존 leaf 여야 한다(아래에서 고정).
   // 114회차: 판정 코어 둘(rma/signing.js · bareos/groupRetention.js)을 더 싣는다 — 둘 다 config 를 싣지 않는 leaf 임은 restoreSweep114 가 고정한다.
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')), ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);   // v3.76 agentClaims(토큰 파일 '인증한 이름' 합침 — 무의존 leaf · 아래 고정) · v3.60 restoreRule → core · v3.62 flow/restoreRule → sources → util/ipv4(무의존 leaf — restoreSweep114 가 고정)
-  assert.deepEqual(importsOf('util/atomicWrite.js').filter((s) => !s.startsWith('node:')), []);
+  // 2026-12-16(수집 작업자 쓰기 금지): atomicWrite 가 작업자 표지 모듈 하나를 싣는다 — 그 모듈은 **아무것도 import 하지 않는** leaf 다(node 내장도 없다 — 아래에서 고정).
+  //   예약 복원 적용(기동의 둘째 import)이 config · 도메인을 끌어오지 않는다는 불변조건은 그대로다.
+  assert.deepEqual(importsOf('util/atomicWrite.js').filter((s) => !s.startsWith('node:')), ['./workerMode.js']);
+  assert.deepEqual(importsOf('util/workerMode.js'), []);
   assert.deepEqual(importsOf('bmusage/onboard/keyBundle.js').filter((s) => !s.startsWith('node:')), []);
   assert.deepEqual(importsOf('central/agentClaims.js'), []);
   assert.deepEqual(importsOf('logbuffer.js'), ['./util/capStr.js']);

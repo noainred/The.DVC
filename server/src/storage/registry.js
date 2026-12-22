@@ -75,7 +75,15 @@ function persist(devices = load().devices) {
 
 /** 목록 — 비밀번호는 절대 반환하지 않는다(hasPassword 불리언만). UI/집계 공용. */
 export function listDevices() {
-  return load().devices.map(({ password, ...d }) => ({ ...d, hasPassword: !!password }));
+  return load().devices.map((d) => publicDevice(d));
+}
+/**
+ * 화면 · 응답용 사본 — 비밀번호를 빼고 있는지만 싣는다. v3.89.0: 아이실론 변경용 계정(opAccount — 사용자 결정 '조회용 · 변경용 분리')도
+ * 이름만 싣고 비밀번호는 빼낸다(hasOpPassword). 이 함수를 거치지 않고 장비 객체를 응답에 싣지 말 것.
+ */
+export function publicDevice(d) {
+  const { password, opAccount, ...rest } = d || {};
+  return { ...rest, hasPassword: !!password, ...(opAccount ? { opUsername: String(opAccount.username || ''), hasOpPassword: !!opAccount.password } : {}) };
 }
 export function getDeviceWithSecret(id) { return load().devices.find((d) => d.id === id) || null; } // 수집기 전용
 /**
@@ -106,6 +114,9 @@ export function deviceInputIssue(input = {}) {
   // **값 전문이 포함**되어 스냅샷/UI/중앙 push 로 유출된다. 저장 시점에 값 미포함 오류로 거부
   // (SSH 등 헤더 미사용 경로도 제어문자 비밀번호는 실사용 사례가 없어 전 타입 일괄 적용).
   if (/[\x00-\x1f\x7f]/.test(String(input.password ?? ''))) return '비밀번호에 제어문자(개행·탭 등)가 포함되어 있습니다 — 붙여넣기 내용을 확인하세요.'; // eslint-disable-line no-control-regex
+  // v3.89.0 아이실론 변경용 계정(OneFS 내장 메뉴의 변경 작업 전용) — 같은 제어문자 규칙 · 이름 길이
+  if (/[\x00-\x1f\x7f]/.test(String(input.opPassword ?? ''))) return '변경용 계정 비밀번호에 제어문자(개행·탭 등)가 포함되어 있습니다.'; // eslint-disable-line no-control-regex
+  if (input.opUsername !== undefined && (typeof input.opUsername !== 'string' || input.opUsername.length > 128 || /[\x00-\x1f\x7f:]/.test(input.opUsername))) return '변경용 계정 이름 형식이 맞지 않습니다(128자 · 제어문자 · 콜론 금지).'; // eslint-disable-line no-control-regex
   return null;
 }
 
@@ -156,7 +167,10 @@ export function saveDevice(input = {}) {
   const moved = storageAccessMoved(existing, { ...input, type, host, username });   // 23회차 S-1: 저장 · 단건 · 대량 연결 테스트가 같은 판정
   const password = String(input.password ?? '');
   let droppedSecrets = [];
-  if (password) dev.password = password;
+  // v3.111 3차 반증 3: 감사 기록의 '(바뀜)' 은 **실제로 새 비밀을 저장한 키만** — 라우트가 요청 본문으로 추정하면 비아이실론의 opPassword ·
+  //   opUsername 생략(이전 계정 유지) 같은 경우에 저장 동작과 어긋났다. 판정은 저장하는 이 자리 하나다(라우트는 이 목록을 기록에 쓰고 응답에서 뺀다).
+  const changedSecrets = [];
+  if (password) { dev.password = password; changedSecrets.push('password'); }
   else if (moved) droppedSecrets = dropCarriedSecrets(dev, input, ['password']);
   // 수집 방식(v2.405): 타입별 허용 목록은 types.js COLLECT_METHODS 단일 소스다. 예전에는
   // 여기에 'isilon 이면 ssh/api, 아니면 api' 를 하드코딩해 두어 등록 폼(프론트)과 규칙이 두 곳에
@@ -171,6 +185,26 @@ export function saveDevice(input = {}) {
   const sampleCapable = sampleCapableOf(type, collectMethod);
   if (sampleCapable) dev.nodeLoadEnabled = Object.hasOwn(input, 'nodeLoadEnabled') ? input.nodeLoadEnabled !== false : (existing ? existing.nodeLoadEnabled !== false : true);
   else delete dev.nodeLoadEnabled;
+  // v3.89.0 변경용 계정(아이실론만 — OneFS 내장 메뉴의 변경 작업이 이 계정만 쓴다 · 조회는 위 등록 계정):
+  //  · opUsername 을 보내지 않으면 그대로 둔다(CSV 가져오기 · 옛 화면) · 빈 글자면 지운다.
+  //  · 비밀번호는 빈 값 = 기존 유지. 단 주소(host)나 변경용 계정 이름이 바뀌면 새 비밀번호를 주지 않는 한 버린다(secretCarry 규칙 — 옛 비밀을 새 대상 · 새 계정으로 보내지 않는다).
+  //    반증 L2: 조회 계정 이름 · SSH 포트 변경(moved)은 변경용 계정과 무관하다 — 주소 · 변경용 계정 이름만 본다.
+  //  · 저장 모양은 { username, password } — secretVault 가 중첩 객체의 'password' 를 봉인한다(SECRET_FIELDS 정확 일치).
+  if (type !== 'isilon') delete dev.opAccount;
+  else {
+    const prevOp = existing?.opAccount || null;
+    const opUser = input.opUsername === undefined ? (prevOp?.username || '') : String(input.opUsername).trim();
+    const opPass = String(input.opPassword ?? '');
+    if (!opUser) { if (prevOp?.password) droppedSecrets.push('opPassword'); delete dev.opAccount; }
+    else {
+      const hostMoved = !!existing && accessMoved({ host: existing.host }, { host }, ['host']);
+      const opMoved = !!prevOp && (hostMoved || String(prevOp.username || '') !== opUser);
+      const pw = opPass || (opMoved ? '' : String(prevOp?.password || ''));
+      if (!opPass && opMoved && prevOp?.password) droppedSecrets.push('opPassword');
+      if (opPass) changedSecrets.push('opPassword');
+      dev.opAccount = { username: opUser, ...(pw ? { password: pw } : {}) };
+    }
+  }
   if (!existing) {
     if (db.devices.length >= MAX_DEVICES) throw new Error(`장비는 최대 ${MAX_DEVICES}개까지 등록할 수 있습니다.`);
     // v2.522: 중복이면 **어느 장비와 충돌하는지** 함께 던진다(사용자 신고 '표에는 없는데
@@ -183,8 +217,7 @@ export function saveDevice(input = {}) {
   const next = existing ? db.devices.map((d) => (d === existing ? dev : d)) : [...db.devices, dev];
   persist(next);
   db.devices = next;
-  const { password: _p, ...safe } = dev;
-  return { ...safe, hasPassword: !!dev.password, ...(droppedSecrets.length ? { droppedSecrets } : {}) };
+  return { ...publicDevice(dev), ...(droppedSecrets.length ? { droppedSecrets } : {}), changedSecrets };
 }
 
 export function deleteDevice(id) {
@@ -276,6 +309,34 @@ function pushDemoDevices(db, list) {
     });
   }
   return skipped;
+}
+
+/**
+ * 결정 D7(2026-12-19 사용자 '법인별 엣지 수는 유동적' · '엣지 이관 화면 하나'): 담당 엣지(agent)만 일괄로 바꾼다 — 엣지가 늘거나 줄 때 장비를 옮긴다.
+ *   접속처(host · 계정 · 포트)는 그대로라 저장 비밀은 승계한다(저장 함수의 'agent 변경은 승계' 와 같은 규칙 — util/secretCarry.js 는 접속처 변경에만).
+ *   쓰기는 한 번 · 쓰기 성공 뒤에만 메모리를 바꾼다. 중앙 전용(엣지 사본은 다음 pull 이 덮는다 — 라우트가 엣지 노드에서 막는다).
+ * @param {string[]} ids 옮길 id(글자만 · 없는 id 는 missing)
+ * @param {string} agent 새 담당('' = 중앙 직접)
+ * @returns {{ changed:Array<{id:string,name:string,from:string}>, same:string[], missing:string[] }}
+ */
+export function setAgentMany(ids, agent) {
+  assertWritable();
+  const db = load();
+  const to = String(agent ?? '').trim().slice(0, 64);
+  const want = new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x));
+  const changed = []; const same = []; const seen = new Set();
+  let next = db.devices.slice();
+  for (let i = 0; i < next.length; i++) {
+    const d = next[i];
+    if (!want.has(d.id) || seen.has(d.id)) continue;
+    seen.add(d.id);
+    const from = String(d.agent ?? '').trim();
+    if (from.toLowerCase() === to.toLowerCase()) { same.push(d.id); continue; }   // 대소문자만 다르면 같은 엣지(util/agentKey.js 규칙) — 이관으로 세지 않는다
+    changed.push({ id: d.id, name: String(d.name ?? ''), from });
+    next[i] = { ...d, agent: to };
+  }
+  if (changed.length) { persist(next); db.devices = next; }
+  return { changed, same, missing: [...want].filter((x) => !seen.has(x)) };
 }
 
 export function _resetForTest() { _db = null; loadErr.clear(); }

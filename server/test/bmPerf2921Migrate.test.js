@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921mig-'));
 process.env.CONFIG_DIR = DIR;
@@ -21,8 +22,7 @@ const NOW = Math.floor(Date.now() / HOUR) * HOUR;
 const KEYS = ['A', 'B', 'C'];
 /** 예전(v2.918 모양) 메인 파일을 손으로 만든다 — 원시 3대 × 6시간(5분) + 원시 40일 전 1시간 + 일 롤업 3일. */
 async function seedLegacy() {
-  const { DatabaseSync } = await import('node:sqlite');
-  const c = new DatabaseSync(path.join(DIR, 'bm-usage.db'));
+  const c = openRawDb(path.join(DIR, 'bm-usage.db'));
   c.exec(`CREATE TABLE usage_history (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key, ts));
     CREATE INDEX idx_bmusage_ts ON usage_history(ts);
@@ -33,7 +33,7 @@ async function seedLegacy() {
     CREATE TABLE usage_latest (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key));`);
   const ins = c.prepare('INSERT INTO usage_history (agent,key,ts,name,vcenter_id,src,cpu_pct,mem_pct) VALUES (?,?,?,?,?,?,?,?)');
-  c.exec('BEGIN');
+  c.exec('BEGIN IMMEDIATE');
   let n = 0;
   const t0 = NOW - 6 * HOUR;
   for (let i = 0; i < 72; i++) for (const k of KEYS) { ins.run('', k, t0 + i * 300_000, `bm-${k}`, 'vc1', 'os', 10 + (i % 12), 50); n++; }

@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { makeJsonFileLoader } from '../util/jsonFileLoad.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
-import { readJsonFile } from '../util/jsonFileRead.js';
+import { readJsonFile, inRetryWindow } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { localClock } from '../util/dayKey.js';
@@ -245,7 +245,7 @@ let _stateRetryAt = 0; let _stateErrUntil = 0;
 export const ESC_STATE_NOTE_MS = 24 * 3600_000;
 export function loadEscalationState(now = Date.now()) {
   if (_state) return _state;
-  if (_stateReadError && now < _stateRetryAt) return { v: 1, items: {}, enabledAt: null };
+  if (_stateReadError && inRetryWindow(now, _stateRetryAt, ESC_STATE_RETRY_MS)) return { v: 1, items: {}, enabledAt: null };
   const items = {}; let enabledAt = null;
   // 읽기는 공용 판정(util/jsonFileRead.js) — 없음 · 읽기 오류 · 손상(보존은 공용이 한다)을 가른다(97회차 스윕)
   const r = readJsonFile(STATE_FILE(), { parse: (text) => { const d = JSON.parse(text); if (!isObj(d) || !isObj(d.items)) throw new Error('진행 기록 꼴이 아닙니다'); return d; } });

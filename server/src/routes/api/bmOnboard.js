@@ -13,9 +13,11 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { requireSettingsOwner, settingsOwnerGradeDenial } from '../admin/shared.js';
 import { reauth } from './reauth.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';
 import { store } from '../../store.js';
 import { inUserScope, inUserWriteScope, isFullReadWriteScope, scopedVcenterIds } from '../../auth/scope.js';
 import { isDemoGuest } from '../../auth/demoGuest.js';
+import { isDemoId as isDemoBmId } from '../../mock/demo/storage.js';   // 보안 잔여 11-27 L7: 베어메탈 스토리지 데모 판정(bmstor 라우트 · 폴러와 같은 함수)
 import { config } from '../../config.js';
 import * as RUN from '../../bmusage/onboard/onboardRun.js';
 import * as ED from '../../bmusage/onboard/edgeDeploy.js';
@@ -148,14 +150,16 @@ export function registerBmOnboard(api, deps = {}) {
     const dry = KS.saveAccount(accountInputOf(input), { dryRun: true });
     if (!dry.ok) return dry;
     const before = input.id ? KS.accountById(t(input.id, 32)) : null;
-    return REFS.legacyAccountWriteIssue(before, input) || REFS.accountUseIssue(before, dry.next);   // v3.24 반증 F7: 계층 지정 계정의 새 비밀번호는 새 화면에서
+    return REFS.legacyAccountWriteIssue(before, input) || REFS.accountUseIssue(before, dry.next) || REFS.idracAccountIssue(before, input);   // v3.24 반증 F7: 계층 지정 계정의 새 비밀번호는 새 화면에서
   };
   const accountFirst = (req, res, next) => { const { otp, ...input } = bodyOf(req); void otp; const w = accountWriteIssue(input); if (w) return send(res, w); return next(); };
   api.post('/tools/bm-usage/accounts', adminOnly, toolsPerm, requireSettingsOwner, textFields('id', 'name'), accountFirst, reauth, (req, res) => {
     const b = bodyOf(req);
     const { otp, ...input } = b; void otp;
     const w = accountWriteIssue(input);
-    const r = w || KS.saveAccount(accountInputOf(input), { by: who(req) });
+    const mark = w ? null : REFS.markBeforeIdracSave(input.id ? KS.accountById(t(input.id, 32)) : null, input);   // R71M-1: 이어진 사본에 표지(계정을 바꾸기 전에)
+    let r = w || (mark.ok ? KS.saveAccount(accountInputOf(input), { by: who(req) }) : mark);
+    if (r.ok && r.account.kind === 'idrac' && input.id) { const { copiesStale: _all, ...rest } = r; void _all; r = { ...rest, ...REFS.idracCopyCounts(r.account.id) }; }
     logAudit({ user: who(req), action: input.id ? 'bm-usage.account.update' : 'bm-usage.account.add', target: t(input.name, 64), ip: req.ip || '',
       detail: JSON.stringify(r.ok ? { kind: r.account.kind, corp: r.account.corp, keyRef: r.account.keyRef, secretChanged: typeof input.password === 'string' && input.password !== '' && input.password !== '********', dropped: r.droppedSecrets || [] } : { ok: false, code: r.code }).slice(0, 300) });
     send(res, r);
@@ -337,7 +341,8 @@ export function registerBmOnboard(api, deps = {}) {
     if (!heldInScope(it, (c) => inUserWriteScope(req.user, snap, c), isFullReadWriteScope(req.user, snap))) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
     const D = await D0();
     const r = await RUN.serialOnboard(async () => HOLD.restoreHeld(it.name, D));
-    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped, inheritAsleep: r.inheritAsleep }).slice(0, 200) });
+    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped, inheritAsleep: r.inheritAsleep }).slice(0, 200),
+      ...(r.ok ? auditChangeFields({ held: true, osRegistered: false, idracRegistered: false }, { held: false, osRegistered: r.os > 0, idracRegistered: r.idrac > 0 }) : {}) });
     send(res, r);
   });
 
@@ -369,6 +374,9 @@ export function registerBmOnboard(api, deps = {}) {
       const vcName = (vc) => ((snap?.vcenters || []).find((v) => v.id === vc)?.name) || vc;
       let osRegistry = null;
       try { osRegistry = (await import('../../bmstor/registry.js')).listBmServers(); } catch { osRegistry = null; }
+      // 보안 잔여 11-27 L7: 이 라우트는 adminOnly(operator 판본 없음) — mock 모드 데모 계정(요청 문맥 role admin)에는 OS 등록부(베어메탈 스토리지 · 서버 정보 —
+      //   데모 계정에 READ_DENY 이거나 데모 서버만 싣는 등록부)의 데모(mock-) 서버만 대조한다(사람이 등록한 서버 이름이 '같은 서버' 제안에 실려 나갔다).
+      if (osRegistry && isDemoGuest(req.user)) osRegistry = osRegistry.filter((x) => { try { return isDemoBmId(x?.id); } catch { return false; } });
       const m = missingCheck({ targets: tg.targets, skipped: tg.skipped || [], entryByKey, edgeEntry, vcName, osRegistry });
       const visible = m.rows.filter((r) => (r.vcenterId ? (!allowed || allowed.has(r.vcenterId)) : !allowed));
       const full = (await import('../../auth/addressMask.js')).isAdminReq(req);

@@ -96,7 +96,7 @@ const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String
 const lc = (v) => t(v).toLowerCase();
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'SSH 키 저장소', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 // 7b 반증 F5 · 감사 L-5: 봉인을 못 푼 값(비밀키 교체 · SECRETS_KEY 불일치)은 openSecretsDeep 이 '' 로 준다 — 그 상태로 commit 하면
 //   봉인본이 '' 로 덮인다. 이 파일은 백업 · 엣지 push 에 개인키를 싣지 않으므로 봉인본이 **유일한 사본**이다 → 복호 실패가 하나라도 있으면 쓰기를 거절한다.
 let undecryptable = 0;
@@ -139,6 +139,15 @@ function normAccount(a) {
     copies: a.kind === 'idrac' && Array.isArray(a.copies) ? [...new Set(a.copies.map((x) => t(x, 128)).filter(Boolean))].slice(0, 5000) : [],
     ...accountExtras(a),
   };
+}
+/**
+ * 저장된 iDRAC 항목의 사본 상태(2026-12-22 R71M-1) — 'fresh'(계정의 지금 계정명 · 비밀번호와 같다) · 'stale'(다시 복사한다 — 이 계정의 사본이 아니거나 · 저장 비밀번호가 없거나 · 복사한 그대로인데 계정이 바뀌었다) ·
+ *   'own'(복사한 뒤 **그 서버만** 따로 바뀌었다 — 비밀번호 일괄 변경 · 손 수정). 표지(`credCopy` — idrac/registry.js)가 없던 때의 사본이 다르면 모르는 것이라 'own' 으로 본다(옛 값으로 덮지 않는 쪽).
+ *   온보딩 분석(onboardRun)과 계정 저장(refs)이 같은 판정을 쓴다. 값은 내보내지 않는다.
+ */
+export function idracCopyStateOf(acc, entry, isCopy) {
+  if (String(entry.password || '') === String(acc.password || '') && String(entry.username || '') === String(acc.username || '')) return 'fresh';
+  return !entry.password || !isCopy || entry.credCopy === acc.id ? 'stale' : 'own';
 }
 /** v3.24 칸(os 계정만) — 모르는 값은 버린다(예전 계정은 빈 값 = Linux · 허용 기능 null = 전부). */
 function accountExtras(a) {

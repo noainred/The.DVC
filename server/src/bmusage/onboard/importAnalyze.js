@@ -20,7 +20,7 @@ import { NAME_RE } from './keyStore.js';
 import { addrKey, bindDecision, bindOfWrite, entryTokens } from './bindRule.js';
 import { keyWriteIssue, featureLabels, accountCorpOk } from './placement.js';
 import { accessMoved } from '../../util/secretCarry.js';
-import { canonIdracForm, savedCarryKey } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
+import { canonIdracForm, savedCarryKey, idracEndpointMoves } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
 
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
@@ -115,6 +115,7 @@ export const WARN = Object.freeze({
   'os-port-other': 'os_port 가 비어 22 로 등록합니다 — 같은 OS 주소가 다른 포트로 이미 등록되어 있습니다. 같은 서버면 그 포트를 적으세요:',
   'edge-names': '공통 계정 · 키 이름은 엣지가 자기 저장소에서 찾습니다(중앙은 이름 꼴만 확인 — 키는 법인 밖으로 나가지 않음).',
   'idrac-cred-kept': 'idrac_cred 가 비어 기존 iDRAC 계정을 그대로 둡니다.',
+  'idrac-cred-own': '저장된 iDRAC 비밀번호가 공통 계정의 지금 값과 다릅니다 — 이 서버만 따로 바꾼 값(비밀번호 일괄 변경 · 직접 수정)으로 보고 그대로 둡니다. 공통 계정 값으로 되돌리려면 이 서버의 iDRAC 비밀번호를 직접 고치거나, 공통 계정에 같은 비밀번호를 다시 저장한 뒤 적용하세요(그 계정을 쓰는 서버 전부에 다시 복사됩니다).',
   'idrac-cred-owner': '저장된 iDRAC 계정 · 비밀번호를 그대로 둡니다 — 공통 계정의 비밀번호를 다시 복사하는 것은 설정 소유자만 할 수 있습니다.',
   // 68회차 R68W-2: 주소가 바뀌면(등록부와 같은 판정 — 스킴 · 포트 · 이름) 저장 비밀번호를 잇지 않는다 — '그대로 둡니다' 대신 이 경고(적용 결과에도 버린 수가 실린다).
   'idrac-cred-dropped': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — idrac_cred 로 공통 계정을 고르거나, 적용 뒤 iDRAC 서버 설정에서 비밀번호를 다시 넣어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
@@ -406,6 +407,8 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     // 70회차 R70S-3: 사람이 적지 않고 배포 행에서 이은 계정 · 키 **이름**은 결과(화면 · CSV)에 싣지 않는다 — 범위 계정에는 그 이름을 가린다(v2.954 A-4). 누구에게나 같은 글로.
     const shown = (cell, name_) => (t(typed[cell]) ? name_ : KEPT_NAME);
     const idracCred = t(c.idrac_cred);
+    /** 이 행의 주소 · 계정명으로 저장하면 지금 비밀번호를 버리는가 — 등록 저장과 같은 판정(`idracInputIssue` 의 dropsSecret). */
+    const idracDrops = (username) => typeof ctx.idracIssue === 'function' && ctx.idracIssue({ id: exIdr.id, name, host: idracHost, username, serviceTag: tag, vcenterId: vc }, exIdr).dropsSecret === true;
     if (idracHost) {
       if (idracCred && !INDIVIDUAL.has(lc(idracCred))) {
         if (remote) { if (!nameOk(idracCred)) { reject('idrac-cred-missing'); done(); continue; } res.cred = shown('idrac_cred', idracCred); }
@@ -418,7 +421,12 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
           if (!credOk(idracAcc)) { reject('cred-other-corp'); done(); continue; }
           res.cred = idracAcc.name;
           // 69회차 R69M-5: 사본이 지금 계정과 다르면(계정 비밀번호를 바꿨다 · 다른 계정으로 바꿨다 · 손으로 고쳤다) 복사가 일어난다 — 예전에는 계정명만 견줘 '변화 없음' 이라 새 비밀번호가 들어가지 않았다
-          if (exIdr && typeof ctx.idracCopyFresh === 'function' && !ctx.idracCopyFresh(exIdr.id, idracAcc.id)) { idracStale = true; binds = true; }
+          //   2026-12-22 R71M-1(main 병합 — 비밀번호 일괄 변경이 항목의 저장 비밀번호를 고친다): 복사한 뒤 **그 항목만** 바뀐 것('own')은 그대로 둔다 — 예전에는 같은 CSV 를 다시 올리거나
+          //   엣지가 다음 판을 받을 때마다 공통 계정의 옛 비밀번호로 되돌아가 수집이 인증 실패로 멈췄다. 접속처가 바뀌어 저장 비밀번호를 잇지 못하는 행은 공통 계정 것을 복사한다(저장과 같은 판정).
+          const st = exIdr && typeof ctx.idracCopyState === 'function' ? ctx.idracCopyState(exIdr.id, idracAcc.id) : 'fresh';
+          if (st === 'own' && !idracDrops(exIdr.username)) { warn('idrac-cred-own'); idracAcc = null; }
+          else if (st !== 'fresh') { idracStale = true; binds = true; }
+          else if (exIdr && idracEndpointMoves(exIdr.host, idracHost)) binds = true;   // R71M-2: 포트 · 스킴만 바뀐 주소도 새 접속처다 — 공통 비밀번호를 거기 저장하는 행은 묶음(본인 OTP)
         }
       } else if (remote && exIdr) { reject('edge-move-cred', '(idrac_cred)'); done(); continue; }   // 69회차 R69W-1
       else if (!exIdr) { reject('idrac-cred-required'); done(); continue; }

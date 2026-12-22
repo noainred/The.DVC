@@ -8,16 +8,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { atomicWriteFileSync, preserveCorrupt } from './util/atomicWrite.js';
+import { atomicWriteFileSync } from './util/atomicWrite.js';
+import { readJsonFile } from './util/jsonFileRead.js';
 import { todayStamp } from './util/dayKey.js';
 
 const BUILTIN = path.join(path.dirname(fileURLToPath(import.meta.url)), 'release-notes.json');
 const USER_FILE = path.join(config.configDir, 'release-notes.json');
 
-function readJson(file) {
-  try { if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'))?.notes || []; } catch (e) { if (file === USER_FILE) preserveCorrupt(file, e.message); } // v2.479(감사 B-18): 사용자 노트 손상 시 보존
-  return [];
+/*
+ * 화면 반증 11d R2(재현 — 데이터 유실): 예전 readJson 은 catch 하나로 **읽기 오류**(EACCES · EIO — 파일은 온전)도 손상으로 보고 사용자 노트 원본을
+ *   `.corrupt.*` 로 옮겼다 — 다음 관리자 저장이 빈 목록 위에 한 건만 든 파일을 써서 그동안의 노트가 보존본에만 남았다(권한을 고쳐도 돌아오지 않는다).
+ *   `fs.existsSync` 로 있고 없음을 가른 것도 stat 실패를 '없음' 으로 읽었다(134회차). 이제 공용 읽기 판정(util/jsonFileRead.js readJsonFile) 하나:
+ *   손상만 보존본으로 옮기고(v2.479 B-18 그대로 — 사용자 파일만) · 읽기 오류는 원본을 두고 `readError` 를 싣는다 — 저장 · 삭제는 거절(409), 목록은 그 판을 캐시하지 않는다.
+ */
+const errCode = (e) => String((e && typeof e === 'object' ? e.code : '') || 'read-error').slice(0, 32);
+/** @returns {{ notes: any[], readError?: string }} */
+function readNotes(file, { preserve }) {
+  const r = readJsonFile(file, { parse: (t) => JSON.parse(t), preserve });
+  if (r.kind === 'ok') { const n = r.value?.notes; return { notes: Array.isArray(n) ? n : [] }; }
+  if (r.kind === 'read-error') return { notes: [], readError: errCode(r.error) };
+  return { notes: [] };   // missing · corrupt(사용자 파일은 보존본으로 옮겼다 — 다음 저장이 새 파일을 만든다)
 }
+let _userWarned = '';
+function userNotes() {
+  const r = readNotes(USER_FILE, { preserve: true });
+  if (r.readError && _userWarned !== r.readError) console.warn(`[release-notes] 사용자 노트 파일(release-notes.json)을 읽지 못했습니다(${r.readError}) — 손상이 아니라 원본은 그대로 두고, 그동안 목록에서 빼고 저장 · 삭제를 거절합니다`);
+  _userWarned = r.readError || '';
+  return r;
+}
+const userReadRefusal = (code) => ({ ok: false, status: 409, error: 'readError',
+  reason: `사용자 노트 파일(release-notes.json)을 읽지 못해(${code}) 저장하지 않았습니다 — 손상이 아니라 원본은 그대로입니다. 파일 권한 · 소유자 · 디스크를 확인한 뒤 다시 하십시오(지금 저장하면 그동안의 노트가 사라집니다).` });
 
 // Compare semver-ish "a.b.c" descending.
 function cmpVersionDesc(a, b) {
@@ -32,26 +52,49 @@ function cmpVersionDesc(a, b) {
  * 직전 결과를 돌려준다(파일이 바뀌면 — 업그레이드·관리자 노트 저장 — 다음 호출에서 다시 읽는다).
  */
 let _notesCache = null; // { key, list }
-const statKey = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; } };
-export function listNotes() {
+let _builtin = null;    // { key, notes } — 내장본(1.9MB 파싱)은 따로 둔다: 사용자 파일이 읽기 오류인 동안 목록을 캐시하지 않아도 내장본을 다시 파싱하지 않게
+// 반증 11f N3(재현): 열쇠가 mtime · 크기뿐이라 캐시가 적중한 뒤 권한만 바뀐 읽기 오류(chmod — mtime · 크기 그대로)에 목록은 unread 없이 옛 판을,
+//   저장은 409 를 냈다. 권한 · 소유자 변경은 ctime 을 바꾸므로 열쇠에 넣는다(같은 stat 의 EIO 는 못 본다 — 목록 내용은 틀리지 않는다).
+const statKey = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`; } catch { return '-'; } };
+export function listNotes() { return listNotesWithStatus().notes; }
+/**
+ * 목록 + 못 읽은 파일 표지(반증 11e N4 — 읽기 오류 동안 사용자 노트가 빠진 목록이 '기록 없음' 과 구별되지 않았다).
+ * @returns {{ notes: any[], unread: null | { user?: string, builtin?: string } }} unread 의 값은 오류 코드(EACCES 등)
+ */
+export function listNotesWithStatus() {
   const key = `${statKey(BUILTIN)}|${statKey(USER_FILE)}`;
-  if (_notesCache && _notesCache.key === key) return _notesCache.list.slice();
-  const list = buildNotes();
-  _notesCache = { key, list };
-  return list.slice();
+  if (_notesCache && _notesCache.key === key) return { notes: _notesCache.list.slice(), unread: null };
+  const { list, unread } = buildNotes();
+  // 11d R2: 읽기 오류 판은 캐시하지 않는다 — 권한을 고친 회복은 파일 stat 이 그대로라 열쇠가 같다(11c 의 stat 토큰 함정과 같은 뜻)
+  if (!unread) _notesCache = { key, list };
+  return { notes: list.slice(), unread };
+}
+/** 시험 전용 — 내장본 캐시를 비운다(다음 목록이 디스크를 본다). */
+export function _resetBuiltinNotesForTest() { _builtin = null; _notesCache = null; }
+function builtinNotes() {
+  const key = statKey(BUILTIN);
+  if (_builtin && _builtin.key === key) return _builtin;
+  const r = readNotes(BUILTIN, { preserve: false });   // 내장본은 빌드가 싣는 파일 — 옮기지 않는다(예전과 같다)
+  const out = { key, notes: r.notes, readError: r.readError };
+  if (!r.readError) _builtin = out;
+  return out;
 }
 function buildNotes() {
   const byVersion = new Map();
-  for (const n of readJson(BUILTIN)) byVersion.set(n.version, { ...n, source: 'builtin' });
-  for (const n of readJson(USER_FILE)) byVersion.set(n.version, { ...n, source: 'user' });
-  return [...byVersion.values()].sort((a, b) => cmpVersionDesc(a.version, b.version));
+  const b = builtinNotes(); const u = userNotes();
+  for (const n of b.notes) byVersion.set(n.version, { ...n, source: 'builtin' });
+  for (const n of u.notes) byVersion.set(n.version, { ...n, source: 'user' });
+  const unread = b.readError || u.readError ? { ...(u.readError ? { user: u.readError } : {}), ...(b.readError ? { builtin: b.readError } : {}) } : null;
+  return { list: [...byVersion.values()].sort((a, b2) => cmpVersionDesc(a.version, b2.version)), unread };
 }
 
 /** Add or update a user-recorded note (admin). */
 export function saveNote({ version, date, title, notes } = {}) {
   version = String(version || '').trim();
   if (!/^\d+\.\d+\.\d+/.test(version)) return { ok: false, reason: '버전 형식이 올바르지 않습니다. (예: 1.17.1)' };
-  const list = readJson(USER_FILE).filter((n) => n.version !== version);
+  const cur = userNotes();
+  if (cur.readError) return userReadRefusal(cur.readError);   // 11d R2: 읽지 못한 원본 위에 한 건만 든 파일을 쓰지 않는다
+  const list = cur.notes.filter((n) => n.version !== version);
   list.push({
     version,
     date: date || todayStamp(),
@@ -66,7 +109,9 @@ export function saveNote({ version, date, title, notes } = {}) {
 
 /** Delete a user-recorded note (built-in notes can't be deleted). */
 export function deleteNote(version) {
-  const list = readJson(USER_FILE);
+  const cur = userNotes();
+  if (cur.readError) return userReadRefusal(cur.readError);   // 11d R2
+  const list = cur.notes;
   const next = list.filter((n) => n.version !== version);
   if (next.length === list.length) return { ok: false, reason: '사용자 기록 노트가 아니거나 없습니다.' };
   atomicWriteFileSync(USER_FILE, JSON.stringify({ notes: next }, null, 2), { mode: 0o600 });

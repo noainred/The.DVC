@@ -105,9 +105,14 @@ test('I3: auditMiddleware — 읽기성 POST 는 건너뛰고, 2xx 변경은 기
     const targets = mine.map((e) => e.target);
     assert.ok(mine.some((e) => e.action === 'IP 메모/태그 저장'), `죽은 규칙이 살아나야 한다: ${JSON.stringify(mine)}`);
     assert.ok(targets.includes('/api/svcmon/reorder/targets'), 'svcmon 변경 기록');
-    for (const skipped of ['/api/tool-usage', '/api/vms/usage', '/api/svcmon/targets/hostmap/parse', '/api/denied']) {
+    for (const skipped of ['/api/tool-usage', '/api/vms/usage', '/api/svcmon/targets/hostmap/parse']) {
       assert.ok(!targets.includes(skipped), `${skipped} 는 기록하지 않는다`);
     }
+    // v3.101 작업 기록 전수: 거부(403)된 변경 요청도 '(거부)' 줄로 남긴다(예전에는 2xx 만 — 이 단언이 '남기지 않는다' 였다).
+    const denied = mine.find((e) => e.target === '/api/denied');
+    assert.ok(denied, '거부된 변경 요청도 기록해야 한다');
+    assert.equal(denied.result, 'denied');
+    assert.equal(denied.status, '403');
     assert.equal(auditMod.auditSkipped('POST', '/api/tool-usage'), true);
     assert.equal(auditMod.auditSkipped('POST', '/api/tool-usage/x'), false, '접두 매칭 금지');
     assert.equal(auditMod.auditSkipped('PUT', '/api/tool-usage'), false, '메서드까지 맞아야 건너뛴다');

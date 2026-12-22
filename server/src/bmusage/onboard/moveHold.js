@@ -31,7 +31,7 @@ const lc = (v) => t(v).toLowerCase();
 const entryOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) && x.id !== undefined && x.host ? x : null);
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '온보딩 이동 보관(엣지 확인 대기)', file: FILE });   // 결정 D1(main 병합): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 function parseHold(text) {
   const j = openSecretsDeep(parseJsonObject(text));
   const items = [];

@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 11d: 재시도 간격 판정은 공용 하나(시계가 뒤로 가도 그 차만큼 늘지 않게 — 125회차 F2)
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { placementIssue, overflowOnResize, serialKeyOf, seenText, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
@@ -492,6 +493,12 @@ export async function listTree(corpIds = null) {
   };
 }
 
+/** 결정 D4: 데이터센터(사이트) 목록만 — vCenter ↔ 데이터센터 연결 화면용(전산실 · 랙 · 배치 수를 세지 않는다 · 반증 5). */
+export async function listSites() {
+  const db = await need();
+  return db.prepare('SELECT id, corp_id, name FROM rack_site ORDER BY sort, name').all().map((r) => ({ id: String(r.id), corpId: String(r.corp_id), name: String(r.name || '') }));
+}
+
 export async function listTypes() {
   const db = await need();
   return db.prepare('SELECT * FROM rack_type ORDER BY height_u, name').all().map(typeRow);
@@ -602,6 +609,7 @@ let _mat = null;                               // { h:Set, t:Set, over:{h:Set,t:
 let _matGen = 0;
 let _matLoading = null;
 let _matLoadFailAt = 0;
+const MAT_RETRY_MS = 5000;   // 가림 재료 기록을 못 읽은 뒤 다시 읽기까지(반증 11e S1 — 공용 inRetryWindow: 시계가 뒤로 가면 곧바로 다시 읽는다)
 const _matPend = { h: new Map(), t: new Map() };   // 값 → 처음 본 시각(아직 파일에 쓰지 못한 것)
 let _matFlushTimer = null;
 let _matFlushFails = 0;
@@ -637,7 +645,7 @@ const ownStr = (s) => JSON.parse(JSON.stringify(s));
 async function maskLoad() {
   if (_mat) return _mat;
   if (_matLoading) return _matLoading;
-  if (Date.now() - _matLoadFailAt < 5000) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
+  if (_matLoadFailAt && inRetryWindow(Date.now(), _matLoadFailAt + MAT_RETRY_MS, MAT_RETRY_MS)) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
   _matLoading = (async () => {
     const db = await need();
     const m = { h: new Set(), t: new Set(), over: { h: new Set(), t: new Set() } };
@@ -1133,16 +1141,20 @@ export async function placedSerialIndex(corpId, { partners = true } = {}) {
   return out;
 }
 
+let _pickScanned = 0;   // smallestN 이 실제로 훑은 항목 수의 합(시험 전용 — 아래 _pickScannedForTest)
 /** 가장 작은 n 개(코드 단위 글자 순 — `[...items].sort().slice(0, n)` 과 같다) — 전부 정렬하지 않는다(12회차 P12-1). n 이 무한이면 전부 정렬. */
 export function smallestN(items, n) {
-  if (!(n < Infinity)) return [...items].sort();
-  const top = [];
+  // 실제로 훑은 수를 센다(반복자 · 생성기도 — size · length 로 세면 0 이 된다 · L13-2 반증 F2). 한 번에 더한다(고리 안 전역 쓰기 없음).
+  if (!(n < Infinity)) { const all = [...items]; _pickScanned += all.length; return all.sort(); }
+  const top = []; let seen = 0;
   for (const x of items) {
+    seen += 1;
     if (top.length >= n) { if (!(x < top[n - 1])) continue; top.pop(); }
     let i = top.length;
     while (i > 0 && x < top[i - 1]) i -= 1;
     top.splice(i, 0, x);
   }
+  _pickScanned += seen;
   return top;
 }
 /**
@@ -1166,6 +1178,8 @@ export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
 let _unionRuns = 0;
 /** 시험 전용 — 지금까지 시작한 합집합 셈 수(무리 조합마다 한 번인지 — 16회차 K16-5). */
 export const _unionRunsForTest = () => _unionRuns;
+/** 시험 전용 — `smallestN` 이 지금까지 훑은 항목 수의 합(무리마다 한 번 고르는지 — L13-2 를 시간 비율이 아니라 결정적인 성장비로 본다 · 2026-12-08). */
+export const _pickScannedForTest = () => _pickScanned;
 function sharedGroups(byKey) {
   const member = new Map();   // 장비 id → 그 장비가 든 무리들
   let no = 0;
@@ -1822,6 +1836,7 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 const SEEN_META = 'seenKeys'; const SEEN_VER = 6;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 밖 글자를 공백으로 보는 눈(51회차 R51S-2) · 5 = 허용 목록 블록 통째 · NFC · 결합 문자 지움(52회차) · 6 = NFC 앞 결합 문자 연속 30자 상한(53회차 R53L-1) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
+let _seenWait = 0;        // 그 간격의 길이(inRetryWindow — 간격을 건 시각 = _seenRetryAt - _seenWait)
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
 const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
 /**
@@ -1833,22 +1848,22 @@ const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
  *   쓰기가 없는 법인에서 시도가 영영 돌지 않았다(판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문) — 캐시도 꺼내기 **앞**에 이것을 부른다(`retrySeenBackfill`).
  */
 function retrySeenWith(db) {
-  if (_seenReady || Date.now() < _seenRetryAt) return;
+  if (_seenReady || inRetryWindow(Date.now(), _seenRetryAt, _seenWait)) return;
   try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; bumpLedger(null); } catch (e) {
     const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
-    _seenRetryAt = Date.now() + wait;
+    _seenRetryAt = Date.now() + wait; _seenWait = wait;
     console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
   }
 }
 /** 시리얼 기록 다시 채우기(때가 되었을 때만 — 위 `retrySeenWith`). 법인 시리얼 색인 캐시가 꺼내기 앞에 부른다(14회차 R14L-1). */
 export async function retrySeenBackfill() {
-  if (_seenReady || Date.now() < _seenRetryAt) return;
+  if (_seenReady || inRetryWindow(Date.now(), _seenRetryAt, _seenWait)) return;
   retrySeenWith(await need());
 }
 /** 시리얼 기록이 이 핸들에서 채워졌는가(진단 · 시험). */
 export const seenReady = () => _seenReady;
 /** 시험용 — 시리얼 기록을 '아직 채우지 못함' 으로 붙잡는다(on=false 면 놓아 다음 읽기가 다시 채운다 · 33회차 R33S-1 의 못 읽음 갈래). */
-export function _holdSeenForTest(on = true) { if (on) { _seenReady = false; _seenRetryAt = Number.MAX_SAFE_INTEGER; } else _seenRetryAt = 0; }
+export function _holdSeenForTest(on = true) { if (on) { _seenReady = false; _seenRetryAt = Number.MAX_SAFE_INTEGER; _seenWait = Number.MAX_SAFE_INTEGER; } else { _seenRetryAt = 0; _seenWait = 0; } }   // 간격 길이도 함께(inRetryWindow — 길이 0 이면 '시계 역행' 으로 보고 곧바로 다시 채운다)
 function seeSerials(db, corpId, keys) {
   if (!corpId || !keys || !keys.size) return;
   const ins = db.prepare('INSERT OR IGNORE INTO rack_serial_seen (corp_id, key) VALUES (?, ?)');
@@ -1890,7 +1905,7 @@ function keysUsable(db, inTx) {
   if (_keysReady) return true;
   // 2회차 점검 성능 5: 실패가 이어지는 동안(다른 연결의 잠금 · 고장 난 색인 표) 요청마다 다시 시도하면 조회 1회가 잠금 대기 3초를 통째로 물고 경고가 줄줄이 찍혔다 —
   //   한 번 실패하면 KEYS_RETRY_MS 동안은 훑기로만 답한다(경고도 그때 한 번).
-  if (Date.now() < _keysRetryAt) return false;
+  if (inRetryWindow(Date.now(), _keysRetryAt, KEYS_RETRY_MS)) return false;
   try {
     if (inTx) {
       db.exec('SAVEPOINT rack_keys');

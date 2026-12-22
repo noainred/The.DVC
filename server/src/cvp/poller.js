@@ -117,9 +117,9 @@ export function applyDeltas(cvpId, dev, intervalMs, prevMap = _prevCounters, sla
   for (const p of dev.ports) {
     const k = `${cvpId}|${dev.key}|${p.name}`;
     const c = dev.counters instanceof Map ? dev.counters.get(p.name) : null;
-    if (!c || at == null) { Object.assign(p, { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null }); continue; }
+    if (!c || at == null) { Object.assign(p, { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null, spanMs: null }); continue; }
     const d = portDelta(prevMap.get(k) || null, { at, c }, p.speedBps, intervalMs, slackMs);
-    Object.assign(p, { inBps: d.inBps, outBps: d.outBps, inUtil: d.inUtil, outUtil: d.outUtil, inErr: d.inErr, outErr: d.outErr, inDrop: d.inDrop, outDrop: d.outDrop });
+    Object.assign(p, { inBps: d.inBps, outBps: d.outBps, inUtil: d.inUtil, outUtil: d.outUtil, inErr: d.inErr, outErr: d.outErr, inDrop: d.inDrop, outDrop: d.outDrop, spanMs: d.spanMs });
     prevMap.set(k, { at, c });
   }
 }
@@ -136,7 +136,15 @@ export async function endpointMacsFor(srv, settings, { now = Date.now(), snap = 
   // v2.935 반증 H-1: 법인 할당표(datacenters.json)는 중앙에만 있다 — 엣지에서는 모든 vCenter 가 '' 로 읽혀 묻는 MAC 이 0개였다.
   //   엣지는 자기 법인 vCenter 만 수집하므로(법인 · vCenter 1:1) 엣지에서는 법인 필터를 건너뛴다.
   const dc = config.agent?.centralUrl ? '' : String(srv?.datacenterId || '');
-  const inCorp = (vcId) => !dc || String(datacenterOfVcenter(vcId) || '') === dc;
+  // v3.80(2026-12-04 멈춤 프로파일 기동 74.5초 — 데모 VM 5,850 · 호스트 658): 법인 판정을 항목마다 datacenterOfVcenter 로 하면 부를 때마다 datacenters.json 을
+  //   statSync 했다(주기마다 약 6,500번 · 21ms). vCenter 별로 한 번만 묻는다(같은 함수 · 같은 판정 — 이 호출 안에서는 await 전에 다 쓴다).
+  const corpOf = new Map();
+  const inCorp = (vcId) => {
+    if (!dc) return true;
+    const k = String(vcId ?? '');
+    if (!corpOf.has(k)) corpOf.set(k, String(datacenterOfVcenter(vcId) || '') === dc);
+    return corpOf.get(k);
+  };
   const allVms = Array.isArray(s.vms) ? s.vms : [];
   const moved = noteVmHosts(allVms.map((v) => ({ id: v.id, host: `${v.vcenterId}|${v.host}` })), { now });
   const ok = (m) => (m && m.length === 12 ? m : null);

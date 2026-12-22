@@ -155,6 +155,10 @@ test('R70S-4 ① 되살린 OS 항목의 계층 승인은 잠든다 — 승인하
   assert.equal((await call('full', 'DELETE', '/tools/bm-usage/onboard/edge-rows?agent=edge-a&name=h1')).s, 200);
   const r = await call('full', 'POST', '/tools/bm-usage/onboard/held/restore', { name: 'h1' });
   assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.inheritAsleep, 1, '다시 승인할 서버 수를 알린다');
+  // main v3.111 작업 기록 규칙(병합) — 전 · 후 값을 싣는다(비밀 · 주소 없이)
+  const line = (await import('../src/audit.js')).listAudit({ limit: 50 }).items.find((x) => x.action === 'bm-usage.onboard.held-restore' && x.target === 'h1');
+  assert.deepEqual([line?.before, line?.after].map((x) => JSON.parse(x)), [{ held: true, osRegistered: false, idracRegistered: false }, { held: false, osRegistered: true, idracRegistered: true }]);
+  assert.doesNotMatch(JSON.stringify(line), /OS-h1|10\.80\./);
   const back = osv('h1'); assert.equal(back.id, id); assert.equal(BM.inheritActive(back), false); assert.equal(back.inherit.by, before.inherit.by, '누가 승인했는지는 남는다');
   assert.deepEqual({ ...back, inherit: 0 }, { ...before, inherit: 0 });
   // 승인이 없던 서버는 세지 않는다

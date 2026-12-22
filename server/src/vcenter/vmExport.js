@@ -244,7 +244,8 @@ const nameCmp = (a, b) => String(a.name).localeCompare(String(b.name));
 export async function buildVmExportTable(vcenterId, sel) {
   const now = sel.now ?? Date.now();
   const maybeYield = sel.maybeYield || (async () => {});
-  const snap = store.get();
+  // sel.snap: 호출부가 이미 쥔 스냅샷(인프라 자산 메일 — 한 회차의 파일들이 같은 시점을 보게). 없으면 지금 스냅샷(화면 · 내보내기 라우트는 그대로).
+  const snap = sel.snap || store.get();
   const vc = (snap.vcenters || []).find((v) => v.id === vcenterId) || { id: vcenterId };
   const vcName = vc.name || vcenterId;
   const invNc = inventoryNotCurrent(vc, snap);
@@ -263,13 +264,25 @@ export async function buildVmExportTable(vcenterId, sel) {
   let live;
   if (!sel.live) live = { state: 'off' };
   else if (!need.has('live')) live = { state: 'unused' };
-  else if (sel.preview) live = { state: 'preview', ...liveStateOf(liveAvailability(vcenterId, snap)) };
+  else if (sel.liveArchive !== undefined) {
+    // v3.86 오프라인 포함 전체 내보내기: 보관본 — 실시간 조회 대신 보관된 조회분(invarchive 일 세대). 없으면 칸은 '수집 안 됨'(지금 조회하지 않는다 —
+    //   보관본 시점의 VM 에 지금 값을 섞지 않는다). at = 그 조회를 한 시각.
+    const A = sel.liveArchive;
+    if (A && A.details instanceof Map) {
+      L = { enriched: true, details: A.details };
+      const got = list.filter((vm) => A.details.has(vm.id.slice(vcenterId.length + 1))).length;
+      live = { state: 'archived', at: A.at ?? null, vms: got, rows: list.length, ...(A.src === 'edge' ? { src: 'edge' } : {}) };
+    } else live = { state: 'archived-none', why: typeof A?.why === 'string' ? A.why.slice(0, 32) : '' };
+  } else if (sel.preview) live = { state: 'preview', ...liveStateOf(liveAvailability(vcenterId, snap)) };
   else {
     L = await buildVmExport(vcenterId);
     const got = L.enriched ? list.filter((vm) => L.details.has(vm.id.slice(vcenterId.length + 1))).length : 0;
     live = L.enriched ? { state: 'ok', vms: got, rows: list.length } : { state: L.enrichBlocked ? 'blocked' : 'failed', reason: L.enrichError, ...(L.enrichBlocked || {}) };
   }
-  const partsDb = need.has('parts') ? await partsFromDb(vcenterId) : null;
+  // v3.86 보관본(sel.liveArchive): 게스트 디스크 수집 DB 는 지금 값이라 폴백하지 않는다(보관된 조회분에 없으면 '수집 안 됨' — 반증 M6).
+  //   지금 값 + 엣지가 올린 조회분(src 'edge' — 엣지 위임 vCenter 의 '지금 값')은 지금 내보내기라 폴백한다.
+  const pastLive = sel.liveArchive !== undefined && sel.liveArchive?.src !== 'edge';
+  const partsDb = need.has('parts') && !pastLive ? await partsFromDb(vcenterId) : null;
   const tagInv0 = need.has('tags') ? (vc.tagInv || null) : null;
   const tagState = tagStateOf(tagInv0);
   const tagInv = tagInv0 && ['ok', 'stale'].includes(tagState) ? tagInv0 : null;
@@ -305,9 +318,10 @@ export async function buildVmExportTable(vcenterId, sel) {
     ...(sel.summary === true ? { summary: vmExportSummary(list, { views: views || null, ynDays, now }) } : {}),
     meta: {
       vcenterId, vcenterName: vcName, total: all.length, matched, rows: list.length, live, at: now, offsetMin: DAY_OFFSET_MIN,
-      tags: need.has('tags') ? tagState : null, parts: need.has('parts') ? (partsDb ? 'ok' : 'unreadable') : null,
+      tags: need.has('tags') ? tagState : null, parts: need.has('parts') ? (pastLive ? 'archived' : partsDb ? 'ok' : 'unreadable') : null,
       veeam: views === undefined ? null : views ? (views.linked ? 'ok' : 'unlinked') : 'unreadable', ynDays,
       ...(invNc ? { invNotCurrent: invNc } : {}),   // 130회차: 수집이 멈춘 vCenter — 엑셀 ‘기준’ 줄 · 읽는 법 시트가 말한다
+      ...(sel.asOf && typeof sel.asOf === 'object' ? { asOf: { at: sel.asOf.at ?? null, label: String(sel.asOf.label || '보관본').slice(0, 40) } } : {}),   // v3.86 보관본 시점
     },
   };
 }

@@ -2,6 +2,7 @@
 // 캐시는 인메모리다(재시작 뒤 첫 주기에 다시 읽는다). 실패는 격리한다(인벤토리 수집은 성공) — 실패하면 직전 값을 유지하고
 // 오류를 싣는다(조용히 비우지 않는다). 태그는 REST 세션을 따로 연다 — 그 로그인 거부는 '태그 오류' 로만 남기고
 // 주기 정지(authGuard)로 올리지 않는다(같은 계정의 SOAP 로그인이 방금 성공했다 — 401 이면 vAPI 권한·SSO 문제다).
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { VCenterClient } from '../vcenter/restClient.js';
 import { poolSettled } from '../util/pool.js';
@@ -20,6 +21,7 @@ export function tagVmsOf(vmRefs) {
 export function tagInvStatus() {
   const out = [];
   for (const [vcId, t] of _byVc) out.push({ vcenterId: vcId, at: t.at, tagsAt: t.tagsAt, customAt: t.customAt, tagsError: t.tagsError, customError: t.customError, tags: t.tags ? t.tags.length : null, retryAt: t.retryAt ?? null, tagsKeptPrev: !!t.tagsKeptPrev });
+  mergeWorkerRows('tags', out);
   return { vcenters: out.slice(0, 64), omitted: Math.max(0, out.length - 64) };
 }
 /** v2.720(감사 S1-01): 그 vCenter 의 캐시를 통째로 버린다 — 삭제됐거나 접속처가 바뀌었다(hostcfg/cache.js syncVcConfigCaches). */

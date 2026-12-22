@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
 import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { generateSnapshot } from './mock/generator.js';
+import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
@@ -12,17 +12,19 @@ import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSetting
 import { applyFleetAssign } from './insights/fleetAssign.js';
 import { getDb as getPowerDb } from './idrac/db.js';
 import { loadRegistry as loadIdracRegistry } from './idrac/registry.js';
+import { directPrepOwners } from './central/vcPrep.js';   // v3.111 전환 절차 나 2단계 — 준비 엣지(대조 하나)
 import { buildHostIndex, resolveServerVcenter } from './idrac/attribution.js';
 import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
 import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js';
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
-import { createYielder } from './util/timeSlice.js';
+import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
-import { getInventory, pruneInventory } from './central/inventory.js';
+import { getInventory, pruneInventory, siteInventoryForVc } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
+import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace, isWorkerFault } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
 
 /**
  * 사이트 위임 vCenter가 이 시간 이상 push가 없으면 'stale'로 표시(데이터는 계속 서빙).
@@ -188,7 +190,8 @@ async function persistVcenterPower(snap, skip = {}) {
     }
     if (!samples.length) return;
     const db = await getPowerDb();
-    if (db.insertMany) db.insertMany(samples);
+    // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
+    if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples);
     // 보존기간 prune은 매 폴이 아니라 가끔(약 10주기)만 — DELETE 스캔 비용 절감.
     if (config.idrac.retentionDays > 0 && (++_vcPersistTicks % 10 === 0)) {
       // v2.453: db.prune 은 청크 삭제라 **비동기**다 — await 를 빼면 부동 프로미스가 되어
@@ -335,7 +338,16 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
-        this.snapshot = withRollups(applyAlarmMutes(await overlayIdracPower(generateSnapshot())));
+        // 목 데이터 모드에서는 vCenter 를 수집하지 않는다 — 떠 있던 수집 작업자를 내린다(점검 S-I6: 이 분기가 작업자 맞추기보다 앞이라 운영 중에 목으로 바꾸면 작업자가 남았다).
+        await stopVcenterWorkers('목 데이터 모드 — vCenter 를 수집하지 않습니다').catch(() => {});
+        // v3.80(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
+        //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
+        // v3.80: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
+        const gen = await generateSnapshotAsync();
+        await nextLoopTurn();
+        const withPower = await overlayIdracPower(gen);
+        await nextLoopTurn();
+        this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
         return;
@@ -388,7 +400,11 @@ class Store {
       // 느린 1곳이 이미 끝난 27곳의 신규 데이터 게시까지 막고 재진입 가드로 폴 주기가 늘어졌다.
       // vCenter 하나를 max(건별타임아웃×3, 90초)로 감싸 초과 시 실패로 떨어뜨린다(#2 lastGood 이월로
       // 인벤토리는 유지). '느린 1개가 전체 폴링을 막지 않게' 라는 CLAUDE.md 불변조건을 합산 경로에 적용.
-      const withDeadline = (vc) => collectWithDeadline(vc, vcDeadlineMs(vc));
+      // 수집 작업자(설계 docs/design/multi-process 1단계 — 기본 꺼짐): 켜져 있으면 vCenter 하나를 수집하는 함수만 '작업자에게 맡기기' 로 바뀐다.
+      //   주기 판정 · 시한 · 인증 멈춤 · 마지막 정상값 유지 · 아래 합치기는 그대로 이 프로세스가 한다. 꺼졌으면 작업자가 끝난 것을 기다린 뒤 직접 수집한다(겹치지 않게).
+      await syncVcenterWorkers(vcenters, { weightOf: (id) => { const c = this.vcCache.get(id); return (c?.ok ? c.data : c?.lastGood)?.vms?.length || 1; } })
+        .catch((e) => console.warn(`[collect] 수집 작업자 맞추기 실패 — 이번 주기는 직전 배정 그대로 수집합니다: ${String(e?.message || e).slice(0, 200)}`));
+      const withDeadline = (vc) => collectWithDeadline(vc, vcDeadlineMs(vc), collectVcenter);
       const results = await collectPool(due, COLLECT_CONCURRENCY, (vc) => withDeadline(vc));
       results.forEach((r, i) => {
         const vc = due[i];
@@ -399,9 +415,24 @@ class Store {
           carryVmGpu(r.value, prevC?.ok ? prevC.data : prevC?.lastGood);
           this.vcCache.set(vc.id, { ok: true, data: r.value, at: Date.now() });
           vcAuthGuard.clearAuthStop(vc.id); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
+        } else if (isWorkerFaultWithinGrace(r.reason)) {
+          // 수집 작업자 장애(다시 뜨는 중 · 일 도중 끝남)로 이 주기를 수집하지 못했다 — **vCenter 의 장애가 아니다**(점검 P-D1). '연결 실패' 로 적으면 연결 불가 집계와
+          //   'vCenter 수집 실패(위험)' 알림에 들어가 틀린 말이 된다. 직전 값을 두되 **'오래됨' 으로 표시한다**(workerFaultAt — 아래 병합이 stale · staleBy 를 싣는다):
+          //   표지 없이 두면 지난 값이 '지금 값' 으로 서빙되고 샘플러가 지금 시각으로 다시 적재했다(재점검 동등성 N3 — '오래됨은 정상에 넣지 않는다' 규약과 반대).
+          //   다음 시도를 그 vCenter 의 주기만큼 미루지 않는다(vcLast 를 되돌린다 — 작업자는 몇 초 안에 다시 뜬다 · 고지연 vCenter 의 긴 주기 × 2 까지 낡지 않게).
+          //   유예(collectWorker WORKER_FAULT_GRACE_MS)를 넘기면 이 분기로 오지 않고 아래 실패 처리로 간다(연결 불가 · 알림 — 그때의 문구는 작업자 장애임을 말한다).
+          console.warn(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애로 이번 주기를 수집하지 못했습니다(직전 값을 '오래됨' 으로 유지합니다 — vCenter 연결 실패가 아닙니다): ${String(r.reason?.message || r.reason).slice(0, 200)}`);
+          const prevF = this.vcCache.get(vc.id);
+          if (prevF?.ok && !prevF.workerFaultAt) this.vcCache.set(vc.id, { ...prevF, workerFaultAt: Date.now() });
+          this.vcLast.delete(vc.id);
         } else {
-          const d = describeError(r.reason);
-          console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
+          const d0 = describeError(r.reason);
+          // 작업자 쪽 장애(다시 뜨는 중 · 일 도중 끝남 · 포탈이 인증서 물음에 답하지 못함)면 code 를 WORKER_* 로 — 알림 제목 · 화면이 'vCenter 에 닿지 못했다' 로 읽지 않게.
+          const byWorker = isWorkerFault(r.reason);
+          const d = byWorker && !String(d0.code || '').startsWith('WORKER_') ? { ...d0, code: 'WORKER_VERDICT_UNANSWERED' } : d0;
+          // 유예를 넘긴 수집 작업자 장애 — vCenter 에 닿지 못한 것이 아니므로 '연결 실패' 라 적지 않는다(로그 분석이 그 줄을 'vCenter 연결 테스트로 재현' 으로 안내한다 — 재점검 N4).
+          if (byWorker) console.error(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애가 이어져 수집하지 못하고 있습니다: ${d.message} — 설정 › 수집 작업자에서 작업자 상태를 확인하세요`);
+          else console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
           // v2.590(감사 F1): 자격증명 거부면 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).
           // 조용히 멈추지 않는다 — 아래 병합 단계가 `authStopped` 를 vCenter 항목에 실어 화면이 말한다.
           if (isVcAuthError(r.reason)) {
@@ -423,7 +454,9 @@ class Store {
       const ids = new Set(vcenters.map((v) => v.id));
       for (const id of [...this.vcCache.keys()]) if (!ids.has(id)) this.vcCache.delete(id);
       for (const id of [...this.vcLast.keys()]) if (!ids.has(id)) this.vcLast.delete(id); // 마지막 수집시각 맵도 동기화
-      pruneInventory(ids); // 위임 인벤토리 캐시도 동기화
+      // v3.111: 중앙 직접 수집 vCenter 의 엣지 인벤토리는 전환 준비 엣지(대조 '양쪽 등록 — 전환 준비')의 것만 남긴다 — 화면에는 싣지 않는다(아래 site 분기만 엣지 자료).
+      { const directOwner = directPrepOwners(vcenters, Date.now());
+        pruneInventory(ids, { directOwner }); } // 위임 인벤토리 캐시도 동기화
       // (구성 캐시 6종 정리는 수집 전에 한다 — 위 v2.721 S1-01·R1-04)
 
       // Rebuild the merged snapshot from cache every tick (cheap), so non-due
@@ -466,7 +499,8 @@ class Store {
         }
         // 사이트 위임 vCenter: 현장 서버가 push한 인벤토리를 병합(중앙 폴링 없음).
         if (vc.collectMode === 'site') {
-          const inv = getInventory(vc.id);
+          // v3.109(반증 1): 법인 관리 항목은 담당 엣지(corpAgent)가 올린 자료만 싣는다(central/inventory.js siteInventoryForVc).
+          const { inv, corpMismatch } = siteInventoryForVc(vc);
           const siteVc = inv?.data?.vcenter;
           if (siteVc && typeof siteVc === 'object' && !Array.isArray(siteVc)) {
             const s = inv.data;
@@ -500,7 +534,7 @@ class Store {
             for (const x of own(s.networks)) merged.networks.push(x);
             for (const x of own(s.alarms)) merged.alarms.push(x);
           } else {
-            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: '사이트 에이전트 수집 대기' });
+            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: corpMismatch ? '담당 엣지가 아닌 엣지의 자료라 싣지 않음(엣지 이관 확인)' : '사이트 에이전트 수집 대기' });
           }
           continue;
         }
@@ -512,7 +546,9 @@ class Store {
           const s = c.data;
           // 89회차 F1: 정상 분기 · lastGood 분기도 등록부 region 이 이긴다(v2.611 AUTHZ2611-05 — 점검중 · 위임 분기만 고쳤다). 캐시의 location 은
           //   수집 시각의 등록부 값이라, 관리자가 region 을 바꾸면 다음 수집까지(실패 중 lastGood 이면 보존 창 6시간까지) 지역 범위 판정이 옛 region 을 봤다.
-          merged.vcenters.push(withRegistryVcenter(s.vcenter, vc));
+          // 수집 작업자 장애로 새 값을 받지 못하는 중(유예 안) — 연결 상태는 그대로 두고 '오래됨' 을 싣는다(staleBy 로 엣지 보고 끊김과 가른다 — alerts.js 는 이 줄에
+          //   '엣지 보고 끊김' 알림을 내지 않는다). 공용 판정(metrics/unreadVcenters.js)이 '지금 값 아님' 으로 읽어 샘플러 · 집계가 이 vCenter 를 따로 센다.
+          merged.vcenters.push(c.workerFaultAt ? { ...withRegistryVcenter(s.vcenter, vc), stale: true, staleSince: c.at, staleBy: 'collect-worker' } : withRegistryVcenter(s.vcenter, vc));
           pushAll(merged.hosts, s.hosts);
           pushAll(merged.vms, s.vms);
           pushAll(merged.datastores, s.datastores);

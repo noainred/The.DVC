@@ -52,7 +52,9 @@ test('D1 — 엣지 포탈 HTTP 점검은 무인증 공개 경로(인증을 켠 
   } finally { server.close(); }
   // 운영 index.js 에서도 '/api/auth' 가 인증 라우터('/api', authMiddleware)보다 먼저 붙는다
   const idx = SRC('index.js');
-  assert.ok(idx.indexOf("app.use('/api/auth', authRouter)") > 0 && idx.indexOf("app.use('/api/auth', authRouter)") < idx.indexOf("app.use('/api', authMiddleware"));
+  // v3.111 A3: '/api/auth' 앞의 작업 기록 미들웨어(auditRouteOwnedMiddleware)는 인증이 아니다 — 끼어도 무인증 공개 경로 그대로.
+  const iAuth = idx.search(/app\.use\('\/api\/auth', (?:auditRouteOwnedMiddleware, )?authRouter\)/);
+  assert.ok(iAuth > 0 && iAuth < idx.indexOf("app.use('/api', authMiddleware"));
 });
 
 test('D1 — 이미 등록된 옛 정의 대상은 \'변경\' · 적용하면 경로 · 표지 · 기대 코드만 고치고 점검 id · 사용 여부 · 주기는 그대로', () => {

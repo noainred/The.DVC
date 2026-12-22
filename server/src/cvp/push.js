@@ -52,6 +52,7 @@ const warnL2 = (sig) => l2Log('l2', sig);   // v2.924(B-②): 같은 L2 경고�
  * 한 시간에 한 번은 전량을 다시 보낸다(중앙 재시작·유실 대비).
  */
 import { EDGE_FULL_REFRESH_MS as FULL_REFRESH_MS } from './faults.js'; // v2.681: 중앙 부품 신선도 경계와 한 벌
+import { yieldTurn } from '../util/timeSlice.js';
 const _sent = new Map(); // `${cvpId}|${key}` → { h, at }
 /**
  * v2.924(SAN·CVP 설계 B-②): LLDP·MAC 테이블은 장비 레코드와 따로 보낸다(행이 많다 — 장비 레코드 해시에 섞으면 매 주기 전량이 간다).
@@ -217,7 +218,7 @@ async function pushInner() {
       try {
         const metas = await db.l2MetaFor(db.LOCAL_AGENT, srv.id);
         for (const m of metas || []) {
-          await new Promise((r) => setImmediate(r));   // 반증 L-1: 장비마다 양보(행을 읽고 JSON 을 만드는 동안 타이머를 막지 않게)
+          await yieldTurn();   // 반증 L-1: 장비마다 양보(행을 읽고 JSON 을 만드는 동안 타이머를 막지 않게)
           const k = `${srv.id}|${m.key}`; const h = `${m.fdbHash}|${m.lldpHash}`;
           if (!l2Due(_l2Sent.get(k), m.fdbHash || m.lldpHash ? h : '', nowMs, { unsupportedAt: _l2Unsupported })) continue;
           const rec = await db.l2RecordFor(db.LOCAL_AGENT, srv.id, m.key);

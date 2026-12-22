@@ -7,8 +7,12 @@
  *   SQL 로 집계하지 않는다(그리는 쪽이 한 세션을 통째로 읽는다). 지표를 더할 때 마이그레이션이 필요 없다. 길이 상한(VALS_MAX · SNAP_MAX)을 둔다.
  * ⚠ 보존 정리는 청크(`rowid IN (SELECT rowid … LIMIT)`) · 시각 단독 인덱스(created · minute_ts · ts) — 한 방 DELETE 금지(audit2603c 스윕).
  * ⚠ 변경 이벤트에 **내용을 넣지 않는다** — before/after 는 짧은 값(커널 릴리스 · CRC 앞 8자 · 개수 · 프로파일 이름 · 화이트리스트 sysctl 값)뿐(changes.js).
+ * ⚠ v3.82: 메인 파일은 WAL 체크포인트 워커 대상(db.js openDb walWorker) — 이 모듈의 쓰기도 **전부 쓰기 차례 안에서**(withWalTurn · 정리 조각의 turn).
+ *   차례 밖 쓰기는 워커의 WAL 다시 시작(헤더 fsync)과 겹치면 busy_timeout 안에서 주 스레드를 세운다(test/walRelease3820 ⑩ 이 스윕한다).
  */
 import { mainDb } from './db.js';
+import { walWriteTurn, withWalTurn } from '../util/walCheckpointer.js';
+import { chunkedDelete } from '../util/chunkedPrune.js';
 
 export const VALS_MAX = 16 * 1024;
 export const SNAP_MAX = 16 * 1024;
@@ -29,10 +33,11 @@ export async function focusStoreAvailable() { return !!(await mainDb()); }
 export async function focusInsert(s) {
   const db = await mainDb();
   if (!db) return { ok: false, reason: 'db-unavailable' };
-  db.prepare(`INSERT INTO focus_session (id,agent,key,vcenter_id,trigger_kind,rule,by_user,reason,created,start,end,interval_s,count,done,miss_os,miss_idrac,status,summary_json)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,?,?)`).run(String(s.id), s64(s.agent, 128), s64(s.key, 256), s64(s.vcenterId, 128), s64(s.trigger, 16), s64(s.rule, 32),
+  const ins = db.prepare(`INSERT INTO focus_session (id,agent,key,vcenter_id,trigger_kind,rule,by_user,reason,created,start,end,interval_s,count,done,miss_os,miss_idrac,status,summary_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,?,?)`);
+  await withWalTurn(db, () => ins.run(String(s.id), s64(s.agent, 128), s64(s.key, 256), s64(s.vcenterId, 128), s64(s.trigger, 16), s64(s.rule, 32),
     s64(s.by, 64), s64(s.reason, 300), Math.round(Number(s.created)), s.start == null ? null : Math.round(Number(s.start)), null, Math.round(Number(s.intervalS)), Math.round(Number(s.count)),
-    s64(s.status, 16), json(s.summary || null, SUMMARY_MAX));
+    s64(s.status, 16), json(s.summary || null, SUMMARY_MAX)));
   return { ok: true };
 }
 /** 머리 갱신(아는 칸만). */
@@ -49,7 +54,8 @@ export async function focusUpdate(id, patch = {}) {
   if (patch.status !== undefined) set('status', s64(patch.status, 16));
   if (patch.summary !== undefined) set('summary_json', json(patch.summary, SUMMARY_MAX));
   if (!cols.length) return { ok: true };
-  db.prepare(`UPDATE focus_session SET ${cols.join(',')} WHERE id=?`).run(...vals, String(id));
+  const upd = db.prepare(`UPDATE focus_session SET ${cols.join(',')} WHERE id=?`);
+  await withWalTurn(db, () => upd.run(...vals, String(id)));
   return { ok: true };
 }
 export async function focusGet(id) {
@@ -79,7 +85,8 @@ export async function focusRecent({ agent = '', since = 0, limit = 300 } = {}) {
 export async function focusCloseOrphans({ agent = '', now = Date.now() } = {}) {
   const db = await mainDb();
   if (!db) return 0;
-  return Number(db.prepare("UPDATE focus_session SET status='interrupted', end=COALESCE(end, ?) WHERE agent=? AND status IN ('running','queued')").run(Math.round(now), String(agent)).changes || 0);
+  const upd = db.prepare("UPDATE focus_session SET status='interrupted', end=COALESCE(end, ?) WHERE agent=? AND status IN ('running','queued')");
+  return Number((await withWalTurn(db, () => upd.run(Math.round(now), String(agent)))).changes || 0);
 }
 /** 법인(vCenter)별 24시간 자동 집중 수(하루 상한) — 진행 중 포함. */
 export async function focusCountSince({ vcenterId = '', since = 0, trigger = null } = {}) {
@@ -92,9 +99,9 @@ export async function focusCountSince({ vcenterId = '', since = 0, trigger = nul
 export async function focusSampleInsert(sample) {
   const db = await mainDb();
   if (!db) return { ok: false };
-  db.prepare(`INSERT OR REPLACE INTO focus_sample (session_id,idx,minute_ts,os_ok,idrac_ok,verdict,miss_os,miss_idrac,vals_json,snap_json) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-    .run(String(sample.sessionId), Math.round(Number(sample.idx)), Math.round(Number(sample.minuteTs)), sample.osOk ? 1 : 0, sample.idracOk ? 1 : sample.idracOk === false ? 0 : null,
-      s64(sample.verdict, 16) || null, s64(sample.missOs, 32) || null, s64(sample.missIdrac, 32) || null, json(sample.vals || {}, VALS_MAX), json(sample.snap || null, SNAP_MAX));
+  const ins = db.prepare(`INSERT OR REPLACE INTO focus_sample (session_id,idx,minute_ts,os_ok,idrac_ok,verdict,miss_os,miss_idrac,vals_json,snap_json) VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  await withWalTurn(db, () => ins.run(String(sample.sessionId), Math.round(Number(sample.idx)), Math.round(Number(sample.minuteTs)), sample.osOk ? 1 : 0, sample.idracOk ? 1 : sample.idracOk === false ? 0 : null,
+    s64(sample.verdict, 16) || null, s64(sample.missOs, 32) || null, s64(sample.missIdrac, 32) || null, json(sample.vals || {}, VALS_MAX), json(sample.snap || null, SNAP_MAX)));
   return { ok: true };
 }
 export async function focusSamples(sessionId) {
@@ -114,27 +121,21 @@ export async function focusSamplesInRange({ key, agent = '', from, to, limit = 2
     .all(String(key), String(agent), Math.round(Number(from)), Math.round(Number(to)), Math.max(1, Math.min(20_000, Number(limit) || 2_000)))
     .map((r) => ({ sessionId: r.session_id, idx: Number(r.idx), minuteTs: Number(r.minute_ts), osOk: r.os_ok === 1, verdict: r.verdict || null, vals: parse(r.vals_json) || {}, snap: parse(r.snap_json) }));
 }
-/** 청크 삭제 한 번 — 표 · 시각 열 · 기준(상수 이름만 — 외부 입력 없음). */
-function chunkDelete(db, table, col, before, maxChunks = 50) {
-  let total = 0;
-  for (let i = 0; i < maxChunks; i++) {
-    const n = Number(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col} < ? LIMIT ?)`).run(Math.round(Number(before)), PRUNE_CHUNK).changes || 0);
-    total += n;
-    if (n < PRUNE_CHUNK) break;
-  }
-  return total;
+/**
+ * 청크 삭제 한 번 — 표 · 시각 열 · 기준(상수 이름만 — 외부 입력 없음). 상한(호출당 PRUNE_CHUNK × maxChunks 행)은 예전과 같다.
+ *   v3.82: 공용 chunkedDelete(청크 사이 양보 · 청크마다 쓰기 차례) — 예전 동기 for 루프는 10만 행을 한 번에 지웠다(logs/store.js v2.954 와 같은 이유).
+ */
+async function chunkDelete(db, table, col, before, maxChunks = 50, where = '') {
+  const stmt = db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col} < ?${where} LIMIT ?)`);
+  const r = await chunkedDelete(stmt, [Math.round(Number(before))], { chunk: PRUNE_CHUNK, maxRows: PRUNE_CHUNK * maxChunks, label: `bmusage.ops.${table}`, turn: () => walWriteTurn(db) });
+  return r.deleted;
 }
 /** 집중 보관 정리 — 보관 기간 밖 세션과 그 표본(표본은 시각 기준으로 따로 — 고아가 남지 않게). 진행 중 · 대기는 지우지 않는다. */
 export async function focusPrune({ before }) {
   const db = await mainDb();
   if (!db) return { sessions: 0, samples: 0 };
-  const samples = chunkDelete(db, 'focus_sample', 'minute_ts', before);
-  let sessions = 0;
-  for (let i = 0; i < 50; i++) {
-    const n = Number(db.prepare("DELETE FROM focus_session WHERE rowid IN (SELECT rowid FROM focus_session WHERE created < ? AND status NOT IN ('running','queued') LIMIT ?)").run(Math.round(Number(before)), PRUNE_CHUNK).changes || 0);
-    sessions += n;
-    if (n < PRUNE_CHUNK) break;
-  }
+  const samples = await chunkDelete(db, 'focus_sample', 'minute_ts', before);
+  const sessions = await chunkDelete(db, 'focus_session', 'created', before, 50, " AND status NOT IN ('running','queued')");
   return { sessions, samples };
 }
 
@@ -160,17 +161,20 @@ export async function changeWriteBatch({ agent = '', items = [], latest = true }
   const putL = db.prepare('INSERT OR REPLACE INTO change_latest (agent,key,at,facts_json) VALUES (?,?,?,?)');
   const putE = db.prepare('INSERT INTO change_event (agent,key,ts,kind,item,before_v,after_v) VALUES (?,?,?,?,?,?,?)');
   let events = 0;
-  db.exec('BEGIN');
+  const turnDone = await walWriteTurn(db);   // v3.82: 쓰기 차례(BEGIN … COMMIT 은 아래 한 동기 구간 — 놓는 것도 그 안에서)
   try {
-    for (const it of items) {
-      if (latest) putL.run(String(agent), s64(it.key, 256), Math.round(Number(it.at)), json(it.facts || null, 64 * 1024));
-      for (const e of it.events || []) {
-        putE.run(String(agent), s64(it.key, 256), Math.round(Number(e.ts ?? it.at)), s64(e.kind, 24), s64(e.item, 96), e.before == null ? null : s64(e.before, 120), e.after == null ? null : s64(e.after, 120));
-        events += 1;
+    db.exec('BEGIN IMMEDIATE');   // 예전과 같이 BEGIN 실패는 던진다(남의 열린 트랜잭션을 ROLLBACK 하지 않게) — 차례만 finally 에서 놓고
+    try {
+      for (const it of items) {
+        if (latest) putL.run(String(agent), s64(it.key, 256), Math.round(Number(it.at)), json(it.facts || null, 64 * 1024));
+        for (const e of it.events || []) {
+          putE.run(String(agent), s64(it.key, 256), Math.round(Number(e.ts ?? it.at)), s64(e.kind, 24), s64(e.item, 96), e.before == null ? null : s64(e.before, 120), e.after == null ? null : s64(e.after, 120));
+          events += 1;
+        }
       }
-    }
-    db.exec('COMMIT');
-  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } return { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } return { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
+  } finally { turnDone(); }
   return { ok: true, events };
 }
 export async function changeEventsRange({ key, agent = '', from, to, limit = 500 } = {}) {
@@ -185,20 +189,23 @@ export async function changeEventsRange({ key, agent = '', from, to, limit = 500
 export async function changePrune({ before }) {
   const db = await mainDb();
   if (!db) return 0;
-  return chunkDelete(db, 'change_event', 'ts', before);
+  return await chunkDelete(db, 'change_event', 'ts', before);
 }
 /** 대상에서 사라진 서버의 최신 사실(서버당 1행)을 지운다 — 등록부에서 빠진 서버가 영원히 남지 않게(인메모리 맵 규약의 DB 판). */
 export async function changeLatestKeep({ agent = '', keys = [] } = {}) {
   const db = await mainDb();
   if (!db) return 0;
   const keep = new Set(keys.map(String));
-  const all = db.prepare('SELECT key FROM change_latest WHERE agent=?').all(String(agent)).map((r) => r.key);
-  const gone = all.filter((k) => !keep.has(k));
-  if (!gone.length) return 0;
   const del = db.prepare('DELETE FROM change_latest WHERE agent=? AND key=?');
-  db.exec('BEGIN');
-  try { for (const k of gone) del.run(String(agent), k); db.exec('COMMIT'); } catch { try { db.exec('ROLLBACK'); } catch { /* */ } return 0; }
-  return gone.length;
+  const turnDone = await walWriteTurn(db);   // v3.82: 읽기 → BEGIN … COMMIT 을 한 차례 · 한 동기 구간으로
+  try {
+    const all = db.prepare('SELECT key FROM change_latest WHERE agent=?').all(String(agent)).map((r) => r.key);
+    const gone = all.filter((k) => !keep.has(k));
+    if (!gone.length) return 0;
+    db.exec('BEGIN IMMEDIATE');
+    try { for (const k of gone) del.run(String(agent), k); db.exec('COMMIT'); } catch { try { db.exec('ROLLBACK'); } catch { /* */ } return 0; }
+    return gone.length;
+  } finally { turnDone(); }
 }
 
 /* ── 6단계 수집 건강 — 주기 기록(주기당 한 행 · 서버 이름 없음) ─────────────────── */
@@ -206,8 +213,8 @@ export async function cycleInsert({ agent = '', ts, ms, budgetMs, servers, ok, c
   const db = await mainDb();
   if (!db) return { ok: false, reason: 'db-unavailable' };
   const i = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
-  db.prepare('INSERT OR REPLACE INTO collect_cycle (agent,ts,ms,budget_ms,servers,ok,conc_max,conc_cap,ssh_p50,ssh_p95) VALUES (?,?,?,?,?,?,?,?,?,?)')
-    .run(s64(agent, 128), i(ts), i(ms), i(budgetMs), i(servers), i(ok), i(concMax), i(concCap), i(sshP50), i(sshP95));
+  const ins = db.prepare('INSERT OR REPLACE INTO collect_cycle (agent,ts,ms,budget_ms,servers,ok,conc_max,conc_cap,ssh_p50,ssh_p95) VALUES (?,?,?,?,?,?,?,?,?,?)');
+  await withWalTurn(db, () => ins.run(s64(agent, 128), i(ts), i(ms), i(budgetMs), i(servers), i(ok), i(concMax), i(concCap), i(sshP50), i(sshP95)));
   return { ok: true };
 }
 export async function cycleRange({ agent = '', from, to, limit = 5_000 } = {}) {
@@ -219,5 +226,5 @@ export async function cycleRange({ agent = '', from, to, limit = 5_000 } = {}) {
 export async function cyclePrune({ before }) {
   const db = await mainDb();
   if (!db) return 0;
-  return chunkDelete(db, 'collect_cycle', 'ts', before);
+  return await chunkDelete(db, 'collect_cycle', 'ts', before);
 }

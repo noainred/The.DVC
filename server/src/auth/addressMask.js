@@ -28,6 +28,13 @@ export const isAdminReq = (req) => isAdminDetailUser(req?.user);
 const HIDDEN = '(주소 가림)';
 
 /**
+ * 글자 **전체**가 주소인가(v3.88 — 통신 경로 점검 · 흐름 설명이 함께 쓰는 판정 하나). IP 로 등록한 ESXi · 주소로 이름 붙인 VM · 장비는
+ *   이름이 곧 주소라 비관리자 판본에서 이름 칸으로도 가린다. 이름 안에 든 주소 조각('web-10.0.0.5')은 가리지 않는다(원천 화면들과 같다).
+ *   64자 상한 = 비정상 긴 글자를 isIP 에 넘기지 않는다(IPv6 최장 표기 45자 + 영역 표기 여유).
+ */
+export const isWholeAddress = (v) => typeof v === 'string' && v.length <= 64 && isIP(v.trim()) !== 0;
+
+/**
  * 주소 하나의 표기 변형 — URL 로 저장하는 등록부(Horizon·iDRAC: 'https://cs01.corp:443/')의 오류
  * 문구는 스킴 없는 호스트명만 싣는다('getaddrinfo ENOTFOUND cs01.corp'). 원문과 호스트 부분을 함께 준다.
  */

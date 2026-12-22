@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>시험 변경</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.vq{display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,rgba(59,130,246,.06),rgba(59,130,246,0));border:1px solid #243049;border-radius:12px;padding:10px 12px;min-width:0}
+.vq .r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.ql{color:#8b9bb4;font-size:12px;white-space:nowrap;min-width:74px}
+.q{display:inline-flex;align-items:center;gap:6px;font:inherit;background:rgba(148,163,184,.08);border:1px solid #243049;color:#e6edf6;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap}
+.q.on{background:rgba(59,130,246,.28);border-color:#3b82f6}.q.dn{opacity:.6}
+.q i{width:8px;height:8px;border-radius:50%;flex:none}.q b{font-weight:400;font-size:11px;color:#8b9bb4}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 회차 준비</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">시험 변경</h1>
+<div class="d">전체를 바꾸기 전에 지정한 대수만 실제로 바꿔 봅니다. 시험이 통과 기준을 채우기 전에는 다음 단계가 열리지 않습니다. 시험으로 바뀐 서버도 원장에 똑같이 기록됩니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="b">시험 결과 내려받기(비밀번호 제외)</button><button class="b">실패 1대 다시 시험</button><button class="b bp" disabled style="opacity: .5">다음 단계 열기 — 통과 기준 미달</button></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<div class="p" style="flex: 1 1 150px; border-color: #166534; padding: 12px"><div style="display: flex; justify-content: space-between; gap: 6px; align-items: center"><span style="font-weight: 700">1. 사전 점검</span><span class="c ok">끝남</span></div><div class="d" style="font-size: 12px; margin-top: 4px">1,954대 · 바꾸지 않음 · 로그인 · 정책 · 잠금만 읽음</div></div><div class="p" style="flex: 1 1 150px; border-color: #3b82f6; padding: 12px"><div style="display: flex; justify-content: space-between; gap: 6px; align-items: center"><span style="font-weight: 700">2. 시험 변경</span><span class="c in">지금</span></div><div class="d" style="font-size: 12px; margin-top: 4px">20대 · 지금 여기</div></div><div class="p" style="flex: 1 1 150px; border-color: #243049; padding: 12px"><div style="display: flex; justify-content: space-between; gap: 6px; align-items: center"><span style="font-weight: 700">3. 5%</span><span class="c of">잠김</span></div><div class="d" style="font-size: 12px; margin-top: 4px">98대 · 승인 필요</div></div><div class="p" style="flex: 1 1 150px; border-color: #243049; padding: 12px"><div style="display: flex; justify-content: space-between; gap: 6px; align-items: center"><span style="font-weight: 700">4. 25%</span><span class="c of">잠김</span></div><div class="d" style="font-size: 12px; margin-top: 4px">489대 · 승인 필요</div></div><div class="p" style="flex: 1 1 150px; border-color: #243049; padding: 12px"><div style="display: flex; justify-content: space-between; gap: 6px; align-items: center"><span style="font-weight: 700">5. 전체</span><span class="c of">잠김</span></div><div class="d" style="font-size: 12px; margin-top: 4px">1,954대 · 2인 승인(설정 켬)</div></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div class="p" style="flex: 0 1 340px; display: flex; flex-direction: column; gap: 12px">
+<h2 class="h2" style="margin: 0">시험 설정</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-weight: 700">시험할 대수</span><input aria-label="시험할 대수" value="20" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 70px"><span class="d">대 · 대상 1,954대 중</span></div>
+<div class="d" style="font-size: 12px">원하는 만큼 넣습니다. 대상보다 많이 넣을 수 없고, 0 이면 시험을 건너뛰는 것이라 따로 확인을 받습니다.</div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700">고르는 방법</div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" checked style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">골고루 자동</span> <span class="d" style="font-size: 12px">— 법인 · 서버 종류 · 변경 통로 · 로그인 방식(root 직접 / admin→root / 입력 계정)의 조합마다 적어도 1대. 조합 수가 대수보다 많으면 못 넣은 조합을 알려 줍니다</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">내가 고른 서버</span> <span class="d" style="font-size: 12px">— 대상 선택(⑤) 목록에서 직접 고름</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">무작위</span> <span class="d" style="font-size: 12px">— 대상에서 고르게 뽑음</span></span></label>
+<div style="border: 1px dashed #78350f; border-radius: 8px; padding: 8px 10px; font-size: 12px"><span style="color: #fbbf24; font-weight: 700">빠진 조합 4</span> <span class="d">— 대상의 조합은 21개인데 20대로 17개를 채웠습니다. 조합 전부를 넣으려면 21대가 필요합니다. <a href="#n">21대로 바꾸기</a></span></div>
+</div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700">통과 기준</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span>재로그인 검증 실패</span><input aria-label="허용하는 검증 실패 수" value="0" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 50px"><span class="d">대까지 허용</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span>변경 뒤 지켜보는 시간</span><input aria-label="지켜보는 시간" value="30" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 50px"><span class="d">분 — 이 동안 다음 단계 잠김</span></div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">지켜보는 동안 서버가 계속 응답하는지 · 포탈 수집이 끊기지 않는지 확인</span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">검증에 실패하면 이전 값으로 되돌리기 시도</span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">시험이 끝나면 사람이 결과를 보고 승인해야 다음 단계가 열림</span></label>
+</div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700">시험에 쓰는 값</div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" checked style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">실제로 쓸 새 비밀번호</span> <span class="d" style="font-size: 12px">— 통과한 서버는 그대로 끝. 전체 단계에서 다시 바꾸지 않습니다</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">임시 값으로 바꿨다가 이전 값으로 복귀</span> <span class="d" style="font-size: 12px">— 서버에 흔적을 남기지 않는 왕복 시험. 비밀번호 이력 · 최소 사용 기간 정책이 걸린 서버는 복귀가 막힐 수 있어 사전 점검에서 그런 서버를 빼고 고릅니다</span></span></label>
+</div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700">승인 <span class="d" style="font-weight: 400; font-size: 12px">— 회차 설정</span></div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">전체 단계는 2인 승인</span> <span class="d" style="font-size: 12px">— 실행자와 다른 관리자의 OTP 가 있어야 열림</span></span></label>
+<div class="d" style="font-size: 12px">끄면 실행자 본인 OTP 만으로 전체 단계가 열립니다. 이 설정을 바꿀 때도 OTP 를 받고 감사 로그에 남기며, 이미 시작한 회차에는 시작할 때의 값이 그대로 적용됩니다.</div>
+</div>
+<button class="b bp">시험 20대 시작(OTP)</button>
+</div>
+
+<div style="flex: 3 1 700px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px">
+<div class="p"><div class="d" style="font-size: 12px">시험 대상</div><div style="font-size: 22px; font-weight: 800">20</div><div class="d" style="font-size: 12px">법인 3곳 · 조합 17개</div></div><div class="p" style="border-color: #166534"><div class="d" style="font-size: 12px">통과</div><div style="font-size: 22px; font-weight: 800; color: #4ade80">17</div><div class="d" style="font-size: 12px">변경 · 검증 · 관찰 끝</div></div><div class="p" style="border-color: #78350f"><div class="d" style="font-size: 12px">확인할 것 있음</div><div style="font-size: 22px; font-weight: 800; color: #fbbf24">1</div><div class="d" style="font-size: 12px">통과했으나 영향 발견</div></div><div class="p" style="border-color: #7f1d1d"><div class="d" style="font-size: 12px">실패 — 되돌림</div><div style="font-size: 22px; font-weight: 800; color: #fca5a5">1</div><div class="d" style="font-size: 12px">이전 값으로 복귀 확인</div></div><div class="p"><div class="d" style="font-size: 12px">건너뜀</div><div style="font-size: 22px; font-weight: 800">1</div><div class="d" style="font-size: 12px">바꾸지 않음</div></div><div class="p"><div class="d" style="font-size: 12px">관찰 남은 시간</div><div style="font-size: 22px; font-weight: 800">12분</div><div class="d" style="font-size: 12px">30분 중</div></div>
+</div>
+<div style="border: 1px solid #7f1d1d; background: #1f1215; border-radius: 10px; padding: 10px 12px"><span style="color: #fca5a5; font-weight: 700">통과 기준 미달 — 다음 단계 잠김</span> <span class="d">검증 실패 1대(허용 0). krsel-bm-044 은 변경 명령은 성공으로 돌아왔지만 새 값으로 root 가 되지 않았습니다(인증 거부). admin 접속이 열려 있어 이전 값으로 되돌렸고 그것도 확인했습니다. 원인을 찾은 뒤 그 1대를 다시 시험합니다. 같은 구성(물리 Linux · admin→root)은 대상에 96대 있습니다.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><h2 class="h2" style="margin: 0">시험 결과</h2><span class="c in">20</span><span class="c of">실패 1</span><span class="c of">확인할 것 1</span><span class="c of">건너뜀 1</span><span class="d" style="margin-left: auto">20대 중 7대 표시 · 표 머리를 누르면 정렬</span></div>
+<div style="overflow-x: auto"><table class="t" style="min-width: 820px">
+<thead><tr><th scope="col" style="width: 15%">서버</th><th scope="col" style="width: 9%">법인</th><th scope="col" style="width: 18%">종류 · 계정</th><th scope="col" style="width: 12%">통로</th><th scope="col" style="width: 7%">맞은 값</th><th scope="col" style="width: 7%">변경</th><th scope="col" style="width: 7%">재로그인</th><th scope="col" style="width: 11%">변경 뒤 상태</th><th scope="col" style="width: 7%">걸린 시간</th><th scope="col" style="width: 7%">판정</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="white-space: nowrap">krsel-web-014<br><span class="d m">192.0.2.14</span></th><td>Seoul</td><td>VM Linux · root</td><td>게스트 작업</td><td>후보 1</td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인</span></td><td><span class="c ok">정상</span></td><td>41초</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">krsel-app-002<br><span class="d m">192.0.2.52</span></th><td>Seoul</td><td>VM Linux · admin→root</td><td>게스트 작업</td><td>후보 2</td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인</span></td><td><span class="c ok">정상</span></td><td>58초</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">krsel-bm-031<br><span class="d m">192.0.2.231</span></th><td>Seoul</td><td>물리 Linux · admin→root</td><td>SSH</td><td>후보 1</td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인</span></td><td><span class="c ok">정상</span></td><td>37초</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">plwaw-db-003<br><span class="d m">198.51.100.3</span></th><td>Warsaw</td><td>VM Linux · localadmin→root</td><td>게스트 작업(엣지)</td><td>후보 3</td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인</span></td><td><span class="c ok">정상</span></td><td>2분 12초</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">krsel-bm-044<br><span class="d m">192.0.2.177</span></th><td>Seoul</td><td>물리 Linux · admin→root</td><td>SSH</td><td>후보 1</td><td><span class="c ok">변경됨</span></td><td><span class="c ba">거부</span></td><td><span class="c wa">되돌림</span></td><td>1분 05초</td><td><span class="c ba">실패</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">usnyc-etl-004<br><span class="d m">203.0.113.4</span></th><td>Ashburn</td><td>VM Linux · svcadm</td><td>SSH(엣지)</td><td>후보 2</td><td><span class="c of">건너뜀</span></td><td>—</td><td>승격 불가</td><td>9초</td><td><span class="c wa">건너뜀</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">plwaw-app-031<br><span class="d m">198.51.100.131</span></th><td>Warsaw</td><td>VM Linux · aaa→root</td><td>SSH(엣지)</td><td>후보 1</td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인</span></td><td><span class="c in">저장 값 갱신됨</span></td><td>49초</td><td><span class="c wa">확인</span></td></tr>
+</tbody></table></div>
+<div class="d" style="font-size: 12px">‘변경 뒤 상태’ 는 지켜보는 시간 동안 본 것입니다 — 서버 응답 · 포탈 수집 계정이 그 서버에 계속 들어가는지. plwaw-app-031 은 포탈 수집이 같은 계정을 쓰고 있어, 검증된 뒤 포탈에 저장된 값도 자동으로 갱신했습니다 — 다음 수집이 성공하는지 지켜보는 중입니다.</div>
+<div class="p" style="background: #111726"><span style="font-weight: 700">시험에서 잰 값으로 본 전체 예상</span> <span class="d">— 서버 한 대 평균 58초(가장 느린 법인 Warsaw 2분 12초) · 법인당 동시 4대로 돌리면 1,954대에 약 3시간 10분. 시험 20대로 낸 추정이라 실제와 다를 수 있습니다.</span></div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 class="h2" style="margin: 0">안정성을 높이는 장치 — 11개 전부 채택</h2>
+<div class="d">2026-12-16 결정: 새로 넣는 11개(1~11)를 모두 구현 범위에 넣습니다. 12번은 처음부터 설계에 있던 것입니다.</div>
+<div style="overflow-x: auto"><table class="t" style="min-width: 1000px">
+<thead><tr><th scope="col" style="width: 4%">#</th><th scope="col" style="width: 15%">장치</th><th scope="col" style="width: 24%">막는 사고</th><th scope="col" style="width: 35%">동작</th><th scope="col" style="width: 14%">상태</th><th scope="col" style="width: 8%">결정</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="white-space: nowrap">1</th><td style="font-weight: 600">사전 점검(바꾸지 않음)</td><td>후보가 안 맞는 서버 · 닿지 않는 서버 · 새 값이 그 서버 정책에 걸리는 경우를 변경 전에 안다</td><td>대상 전체에 로그인만 해 보고 계정 상태 · 비밀번호 정책(최소 길이 · 이력 · 최소 사용 기간) · 잠금 여부를 읽는다. ⑦ 점검과 한 번에 돈다.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">2</th><td style="font-weight: 600">시험 변경 → 단계 확대</td><td>규칙 · 통로 · 스크립트의 결함이 8,000대에 한꺼번에 퍼지는 일</td><td>지정한 대수만 먼저 바꾸고, 통과하면 5% → 25% → 전체로 넓힌다. 단계마다 사람이 승인한다.</td><td><span class="c in">새로 넣음(이 화면)</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">3</th><td style="font-weight: 600">검증 실패 때 되돌리기</td><td>새 값이 들어갔는지 모르는 채 접속이 끊기는 일(잠김)</td><td><b>되돌릴 수 있는 경우에만</b> — SSH 처럼 접속이 유지되는 통로이거나, 로그인 계정과 바꾼 계정이 다를 때(admin 으로 들어가 root 를 바꿈). 게스트 작업으로 로그인 계정 자신을 바꾼 경우는 되돌릴 길이 없어 ‘확인 필요’ 로 남긴다. ‘인증 거부’ 가 분명할 때만 되돌리고, 닿지 못함 · 잠금은 되돌리지 않고 검증을 미룬다.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">4</th><td style="font-weight: 600">실행 전 원장 봉인 사본</td><td>원장이 깨지거나 포탈 호스트를 잃어 새 비밀번호를 모르게 되는 일</td><td>회차 시작 전에 원장을 암호화 파일로 떠서 포탈 밖(관리자가 지정한 곳)에 둔다. 회차가 끝나면 한 번 더.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">5</th><td style="font-weight: 600">다른 접근 경로 확인</td><td>그 계정이 유일한 진입로인 서버를 잠그는 일</td><td>VM 은 vCenter 콘솔, 물리는 iDRAC 콘솔이 살아 있는지 먼저 본다. 경로가 없는 서버는 뒤 단계로 미루고 따로 센다.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">6</th><td style="font-weight: 600">그 계정을 쓰는 곳 미리 찾기</td><td>비밀번호를 바꾼 뒤 포탈 수집 · 백업 · 예약 작업이 멈추거나, 옛 값으로 계속 시도해 계정이 잠기는 일</td><td>포탈에 저장된 수집 계정 가운데 같은 서버 · 같은 계정을 찾아 표시한다. 서버 안의 서비스 · 예약 작업은 읽을 수 있는 만큼만 보여 준다(전부 찾는다고 보장하지 못한다).</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">7</th><td style="font-weight: 600">2인 승인</td><td>한 사람의 실수 · 탈취된 관리자 세션 하나로 전체가 바뀌는 일</td><td><b>설정에서 켜고 끈다(기본 켬).</b> 켜면 전체 단계는 실행자와 다른 관리자가 본인 OTP 로 승인해야 열린다. 끄면 실행자 본인 OTP 만으로 열린다. 시험 단계는 항상 1인.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span> <span class="c in">설정</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">8</th><td style="font-weight: 600">법인 현지 시간 창</td><td>업무 시간에 서비스 계정이 바뀌어 장애가 나는 일</td><td>법인마다 허용 시간대를 정하고 그 밖에서는 그 법인을 대기시킨다. 긴급 회차는 끌 수 있다.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">9</th><td style="font-weight: 600">변경 뒤 재검증</td><td>LAPS · 구성 관리 도구 · 이미지 복원이 값을 다시 덮어쓴 것을 모르는 일</td><td>변경 뒤 정한 시간(예: 하루) 뒤에 원장 값으로 한 번 더 로그인해 본다. 안 맞으면 ‘확인 필요’.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">10</th><td style="font-weight: 600">중단 뒤 이어 하기</td><td>포탈 재시작 · 엣지 끊김 뒤에 같은 서버를 두 번 바꾸거나 빠뜨리는 일</td><td>서버별 단계(기록됨 · 변경 보냄 · 검증됨)를 작업 표에 남겨 끊긴 자리부터 잇는다. ‘변경 보냄’ 에서 끊긴 서버는 자동으로 다시 보내지 않고 검증부터 한다.</td><td><span class="c in">새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">11</th><td style="font-weight: 600">연속 실패 차단기</td><td>원인 하나(잘못된 규칙 · 끊긴 엣지)로 실패가 계속 쌓이는 일</td><td>법인별 실패율에 더해 ‘연속 실패 N대’ · ‘같은 원인 N대’ 에서도 그 법인을 멈춘다.</td><td><span class="c wa">법인별 실패율은 이미 설계에 있음 · 연속 · 원인별은 새로 넣음</span></td><td><span class="c ok">채택</span></td></tr>
+<tr><th scope="row" style="white-space: nowrap">12</th><td style="font-weight: 600">시도 상한 · 자동 재시도 없음 · 원장 먼저 기록</td><td>계정 잠금 · 새 값을 잃어버리는 일</td><td>서버당 로그인 시도 상한, 실패는 사람이 누를 때만 다시, 새 값은 보내기 전에 원장에 적는다.</td><td><span class="c ok">이미 설계에 있음</span></td><td><span class="c ok">유지</span></td></tr>
+</tbody></table></div>
+<div class="d" style="font-size: 12px">3번(되돌리기)은 통로에 따라 아예 못 하는 경우가 있습니다(위 표). 비밀번호 이력 · 최소 사용 기간 정책이 되돌리기를 막는지는 확인하지 못했습니다 — 실기 확인 항목입니다. 6번은 서버 안의 모든 사용처를 찾아낸다고 보장하지 못합니다.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2310}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

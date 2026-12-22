@@ -4,7 +4,7 @@
  *  - `idsByFolder`  : 폴더 경로 → 그 아래(하위 포함) 대상 id — 트리 선택 모드가 폴더 체크를 대상 id 로 펼친다(대상 × 깊이 — 폴더마다 전 대상을 훑지 않는다).
  *  - `selectionInfo`: 고른 대상의 수 · 점검 수 · 지금 중지 수(일괄 막대 문구).
  *  - `corpPlan`     : 설정 연동 카탈로그 행 → 법인별 추천 등록 묶음(법인 = 서버 corpKey · 법인을 모르면 '법인 미상' 으로 따로).
- *  - `pickedPlan`   : 고른 법인 · 뺀 종류 → 등록할 키(미등록)와 켤 대상 id(등록됐지만 중지).
+ *  - `pickedPlan`   : 고른 법인 · 뺀 종류 → 등록할 키(미등록)와 켤 대상 id(등록됐지만 중지) · 켜기 전에 정의를 고칠 키(변경 · 중지).
  * 상태 판정은 서버 값 그대로 쓴다(카탈로그 state · targetEnabled) — 여기서 다시 판정하지 않는다.
  */
 
@@ -74,12 +74,17 @@ export function corpPlan(rows = []) {
     if (!groups.has(k)) groups.set(k, blank(k, r));
     const g = groups.get(k);
     if (!g.agent && r.corpAgent) g.agent = r.corpAgent;
-    const kk = g.kindMap.get(r.kind) || { kind: r.kind, label: r.kindLabel || r.kind, n: 0, newN: 0, offN: 0, checks: '', keys: [], offIds: [] };
+    const kk = g.kindMap.get(r.kind) || { kind: r.kind, label: r.kindLabel || r.kind, n: 0, newN: 0, offN: 0, checks: '', keys: [], offIds: [], fixKeys: [] };
     g.kindMap.set(r.kind, kk);
     kk.n += 1; g.total += 1;
     if (!kk.checks && Array.isArray(r.checks) && r.checks.length) kk.checks = r.checks.map((c) => c.name).join(' · ');
     if (r.state === 'new') { kk.newN += 1; g.newN += 1; kk.keys.push(r.key); }
-    else if (r.targetEnabled === false && r.targetId) { kk.offN += 1; g.offN += 1; kk.offIds.push(r.targetId); }
+    else if (r.targetEnabled === false && r.targetId) {
+      kk.offN += 1; g.offN += 1; kk.offIds.push(r.targetId);
+      // 설정 연동 1회차 W3(재현): '변경'(주소 · 점검 정의 · 담당 엣지가 설정과 다름)이면서 중지인 대상은 **먼저 적용(정의 갱신)** 한 뒤 켜거나 시험한다 —
+      //   예전에는 옛 정의 · 옛 주소 그대로 켰다(v3.18.13 자동 등록의 옛 /api/health 엣지 포탈 대상이 정확히 이 경로).
+      if (r.state === 'changed') kk.fixKeys.push(r.key);
+    }
   }
   const out = [];
   for (const g of groups.values()) {
@@ -95,21 +100,22 @@ function blank(key, r) {
 
 /**
  * 고른 법인 · 뺀 종류('<법인 key>|<종류>') → 등록할 키 · 켤 대상 id.
- * @returns {{keys:string[], offIds:string[], corps:number, newN:number, offN:number}}
+ * @returns {{keys:string[], offIds:string[], fixKeys:string[], corps:number, newN:number, offN:number}}
+ *   fixKeys = 켜기 · 시험 전에 설정 연동 적용으로 정의를 고칠 키(offIds 에 이미 든 대상 — 건수에 다시 넣지 않는다).
  */
 export function pickedPlan(groups = [], pickedCorps = new Set(), excluded = new Set()) {
-  const keys = []; const offIds = []; let corps = 0;
+  const keys = []; const offIds = []; const fixKeys = []; let corps = 0;
   for (const g of groups) {
     if (!pickedCorps.has(g.key)) continue;
     let any = false;
     for (const k of g.kinds) {
       if (excluded.has(`${g.key}|${k.kind}`)) continue;
-      keys.push(...k.keys); offIds.push(...k.offIds);
+      keys.push(...k.keys); offIds.push(...k.offIds); fixKeys.push(...(k.fixKeys || []));
       if (k.keys.length || k.offIds.length) any = true;
     }
     if (any) corps += 1;
   }
-  return { keys, offIds, corps, newN: keys.length, offN: offIds.length };
+  return { keys, offIds, fixKeys, corps, newN: keys.length, offN: offIds.length };
 }
 
 /** 시험 작업 요약 문구(창 머리). */

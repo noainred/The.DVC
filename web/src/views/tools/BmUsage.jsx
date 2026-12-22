@@ -38,7 +38,7 @@ import {
   // v2.554 — iDRAC 라이선스 인식 · Enterprise 대체 수집 · 귀속 원인 · 엣지 보관분
   licenseMark, licenseNote, enterpriseConsentNote, enterpriseStatusNote, entDetailNotes, usageDetailNote,
   unassignedNote, edgePullState, edgePullNote, edgeNoteRows, blurNumber, BLANK_KEPT_TEXT, esxiCollectNote,
-  edgeDelegatedByAgent, edgeDelegatedChip, edgeDelegatedGuide, remoteUnknownNote, alertCycleText, edgeTruncatedText } from './bmUsageText.js';   // v2.961 엣지 수집 — 엣지별 · 수집 서버 모름 갈래
+  edgeDelegatedByAgent, edgeDelegatedChip, edgeDelegatedGuide, remoteUnknownNote, alertCycleText, edgeTruncatedText, edgeSanitizedText, EDGE_SANITIZED_TITLE } from './bmUsageText.js';   // v2.961 엣지 수집 — 엣지별 · 수집 서버 모름 갈래
 import Select from '../../components/Select.jsx';
 import { gateOk, gateTitle, settingsReadOnlyText, CORP_READ_ONLY_TITLE, corpsSavePatch } from './bmWriteText.js'; // 점검 반복 2회차 E1 · E2 — 서버 쓰기 표지(actions) · 재확인 2: 법인 칸은 쓰기 법인 키만 보낸다
 // v2.920(리눅스 성능 2단계 화면): USE 매트릭스 보드 · 서버 성능 상세 — 문구·표시 규약은 bmPerfText.js, 판정은 서버 useJudge.js.
@@ -845,6 +845,8 @@ export function BmUsage() {
                             <span style={{ color: toneVar(es.tone) }}>{es.label}</span>
                             {/* v2.927: 중앙 켜기 지시 상태는 보관분 상태와 **함께**(대체하지 않는다 — 반증 F8). */}
                             {ev.instr && <div style={{ fontSize: 11, color: toneVar(ev.instr.tone) }}>중앙 켜기 · {ev.instr.label}</div>}
+                            {/* 2026-12-17(11-20 의심 ①d): 중앙 정제가 버린 수 — 짧게 · 풀이는 title(대상 수 칸에 두면 숫자 칸이 넓어졌다 — Chromium 1440 실측) */}
+                            {r.snapAt && edgeSanitizedText(r) && <div style={{ fontSize: 11, color: toneVar('warn'), maxWidth: 240 }} title={EDGE_SANITIZED_TITLE}>{edgeSanitizedText(r)}</div>}
                           </td>
                           <td className="right" data-sort={(r.targets || []).length}>{r.snapAt ? (r.targets || []).length : '—'}
                             {/* 점검 반복 5회차 D1: 엣지 상한으로 잘렸으면 밝힌다(예전: 400대에서 잘려도 말하지 않았다) */}

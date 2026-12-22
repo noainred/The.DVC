@@ -14,7 +14,7 @@
  * 장비에 접속하지 않는다. 값은 이름 해시(demoHash)로 결정적이고 시간에 따라 조금 흔들린다.
  */
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
-
+import { drainGenerator, drainGeneratorSliced, yieldTurn } from '../../util/timeSlice.js';
 export const SAN_DEMO_PREFIX = 'mock-san-';
 export const isSanDemoId = (id) => String(id || '').startsWith(SAN_DEMO_PREFIX);
 
@@ -126,8 +126,17 @@ export function planSanHeads(snapshot = {}) {
  * @returns {Array<object>} 스위치 layout 배열(장비 id 순)
  */
 export function planSanDemo(snapshot = {}) {
+  return drainGenerator(planSanDemoGen(snapshot));
+}
+
+/**
+ * 배치 코어(생성기 — v3.80 2026-12-04 멈춤 프로파일 기동 50.7초 155~225ms 확정: 시연 규모 배치가 한 덩어리 약 45ms 였고 그 사이 할당이 GC 를
+ * 잇달아 불러 합이 200ms 를 넘었다). 팹 하나마다 `yield` — 동기 판(planSanDemo)과 양보판(sanDemoLayoutsAsync)이 같은 코어라 결과가 갈리지 않는다.
+ * 입력(vCenter · 호스트 목록)은 처음에 받아 둔다(양보 중 스냅샷이 바뀌어도 한 배치는 한 시점).
+ */
+function* planSanDemoGen(snapshot = {}) {
   const vcs = (snapshot.vcenters || []).filter((v) => v && v.id);
-  const hostsAll = snapshot.hosts || [];
+  const hostsAll = [...(snapshot.hosts || [])];
   const layouts = [];
   for (const vc of vcs) {
     const vcId = String(vc.id);
@@ -249,6 +258,7 @@ export function planSanDemo(snapshot = {}) {
       const cfgName = `cfg_${short.toLowerCase()}_fab${fab.toLowerCase()}`;
       const fabric = { vcId, fabric: fab, cfgName, zones, aliases, stale, switches: sws.map((s) => ({ name: s.name, domain: s.domain, wwn: s.wwn, host: s.host, core: s.core })) };
       for (const sw of sws) { delete sw._next; sw.fabricInfo = fabric; layouts.push(sw); }
+      yield;
     }
   }
   return layouts;
@@ -511,14 +521,39 @@ export function sanDemoBackfillTimes(now = Date.now()) {
 
 let _layouts = null;   // Map(id → layout)
 let _planSig = '';
+let _planning = null;  // { sig, promise } — 진행 중인 양보판(같은 스냅샷이면 합류)
+let _planGen = 0;      // 반증 R3-2: 캐시를 채울 권리의 세대 — 나중에 시작한 배치(동기 판 포함)가 이기고, 늦게 끝난 옛 배치는 캐시를 덮지 않는다
+const planSigOf = (snapshot) => `${(snapshot?.vcenters || []).map((v) => v?.id).join(',')}|${(snapshot?.hosts || []).length}`;
 
 /** 메인 스냅샷에서 배치를 만들고 캐시한다(vCenter·호스트 수가 바뀌면 다시 만든다). */
 export function sanDemoLayouts(snapshot) {
-  const sig = `${(snapshot?.vcenters || []).map((v) => v?.id).join(',')}|${(snapshot?.hosts || []).length}`;
+  const sig = planSigOf(snapshot);
   if (_layouts && sig === _planSig) return _layouts;
   _layouts = new Map(planSanDemo(snapshot || {}).map((l) => [l.id, l]));
   _planSig = sig;
+  _planGen += 1;   // 진행 중인 옛 비동기 배치가 이 캐시를 덮지 않게
   return _layouts;
+}
+
+/**
+ * 같은 캐시를 **양보하며** 채운다(v3.80) — 폴러 · 시드가 동기 판(sanDemoLayouts · sanDemoLayoutFor)을 부르기 전에 먼저 기다린다.
+ * 캐시가 맞으면 곧바로 돌려준다. 진행 중인 같은 스냅샷 배치에는 합류한다. 그 사이 동기 판이 같은 스냅샷으로 먼저 채웠으면 그것을 쓴다(객체가 갈리지 않게).
+ */
+export async function sanDemoLayoutsAsync(snapshot, { sliceMs = 15 } = {}) {
+  const sig = planSigOf(snapshot);
+  if (_layouts && sig === _planSig) return _layouts;
+  if (_planning && _planning.sig === sig) return _planning.promise;
+  const gen = ++_planGen;
+  const promise = (async () => {
+    const list = await drainGeneratorSliced(planSanDemoGen(snapshot || {}), sliceMs);
+    if (_layouts && _planSig === sig) return _layouts;
+    if (gen !== _planGen) return new Map(list.map((l) => [l.id, l]));   // 그 사이 다른 배치가 시작했다 — 자기 결과만 돌려준다(캐시는 그대로)
+    _layouts = new Map(list.map((l) => [l.id, l]));
+    _planSig = sig;
+    return _layouts;
+  })();
+  _planning = { sig, promise };
+  try { return await promise; } finally { if (_planning?.promise === promise) _planning = null; }
 }
 
 /**
@@ -535,7 +570,7 @@ export function sanDemoLayoutFor(device, snapshot) {
 }
 
 /** 데모 상태(테스트용 초기화). */
-export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
+export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _planning = null; _planGen += 1; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
 
 /* ───────────────────────── 스냅샷 조립 ───────────────────────── */
 
@@ -588,9 +623,9 @@ export function ensureSanDemo(deps = {}) {
   if (_seed) return _seed;
   _seed = (async () => {
     const { snapshot, registry, putSnapshot, recordActivity, buildSnapshot, importSamples, recordRun, checkDevice, checkPorts, dcOf = (id) => id,
-      retentionDays = 90, yieldFn = () => new Promise((r) => setImmediate(r)), now = Date.now() } = deps;
+      retentionDays = 90, yieldFn = () => yieldTurn(), now = Date.now() } = deps;
     if (!(snapshot?.vcenters || []).length) return { waiting: true };
-    const layouts = [...sanDemoLayouts(snapshot).values()];
+    const layouts = [...(await sanDemoLayoutsAsync(snapshot)).values()];   // v3.80: 양보하며 채운다 — 아래 동기 조회는 같은 캐시를 맞힌다
     let devices = sanDemoDevices(layouts, { dcOf, now });
     let n = 0;
     if (registry.listDevices().length) {

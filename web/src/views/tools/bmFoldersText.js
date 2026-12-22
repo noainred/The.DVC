@@ -34,7 +34,15 @@ export const underPath = (p, base) => p === base || String(p || '').startsWith(`
 export function trimPath(v) {
   let s = String(v ?? '').slice(0, 700).trim();
   while (s.endsWith('\\')) s = s.slice(0, -1).trimEnd();
-  return s;
+  // 칸마다 앞뒤 공백도 걷는다 — 서버(servicemap cleanFolderPath)가 그렇게 저장하므로 'DB \\ Oracle' 을 새 폴더로 잘못 미리 보이지 않게(빈 칸은 그대로 — 서버가 밝힌다)
+  return s.split('\\').map((x) => x.trim()).join('\\');
+}
+/** 폴더 경로의 조상(자기 제외) — 'A\\B\\C' → ['A', 'A\\B'] (서버 bmfolders/store.js ancestorsOf 와 같은 셈). */
+export function ancestorsOf(p) {
+  const segs = String(p || '').split('\\');
+  const out = [];
+  for (let i = 1; i < segs.length; i += 1) out.push(segs.slice(0, i).join('\\'));
+  return out;
 }
 export const csvNameOf = (d = new Date()) => `bm-folders-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.csv`;
 
@@ -162,14 +170,16 @@ export function previewAssign(picked = [], path = '', corps = [], servers = [], 
     if (r.place === 'manual' && r.path === path) { skipped.same += 1; continue; }
     if (r.place === 'manual' && !moveExisting) { skipped.inOther += 1; continue; }
     if (!byCorp.has(r.corp)) {
-      const exists = !!c && (c.folders || []).some((f) => f.path === path);
+      const have = new Set((c?.folders || []).map((f) => f.path));
       const before = servers.filter((s) => s.corp === r.corp && s.place && s.path === path).length;
-      byCorp.set(r.corp, { corp: r.corp, before, add: 0, newFolder: !exists });
+      // 새로 생기는 폴더 수 — 서버가 조상 폴더도 함께 만든다('A\\B' 에 A 가 없으면 둘)
+      const created = have.has(path) ? 0 : [path, ...ancestorsOf(path)].filter((x) => !have.has(x)).length;
+      byCorp.set(r.corp, { corp: r.corp, before, add: 0, newFolder: !have.has(path), created });
     }
     byCorp.get(r.corp).add += 1;
   }
   const list = [...byCorp.values()].sort((a, b) => b.add - a.add);
-  return { list, total: list.reduce((s, x) => s + x.add, 0), newFolders: list.filter((x) => x.newFolder).length, skipped };
+  return { list, total: list.reduce((s, x) => s + x.add, 0), newFolders: list.reduce((s, x) => s + x.created, 0), skipped };
 }
 
 /** 쓰기 결과 → 알림 문구. 바뀐 것이 0건이면 경고로(성공처럼 보이지 않게). */
@@ -182,17 +192,38 @@ export function resultNote(okText, result) {
 }
 
 /**
+ * 일괄 등록 결과 알림 — **응답 값으로**(미리보기 수가 아니라 서버가 실제로 넣은 수 · 만든 폴더 수 · 건너뛴 사유).
+ * 미리본 뒤 그 사이 다른 사람이 등록했거나 쓰기 범위가 바뀌면 둘이 다르다 — 예전에는 미리본 수를 '등록했습니다' 로 띄웠다.
+ */
+export function assignNote(path, result = {}) {
+  const added = Number(result?.added) || 0;
+  const nf = Number(result?.newFolders) || 0;
+  return resultNote(`${added}대를 각 법인의 ‘${pathText(path)}’ 에 등록했습니다${nf ? ` · 새 폴더 ${nf}개` : ''}.`, { ...result, added });
+}
+
+/**
+ * '이 조건을 자동 규칙으로 저장' 을 막는 이유(없으면 '') — 자동 규칙은 **이름에 포함 → 폴더** 하나라 찾기 조건을 다 담지 못한다.
+ * 제외 글자를 조용히 버리면 찾을 때 뺀 서버(예: -bak)를 규칙이 나중에 그 폴더로 넣는다. 이름을 찾는 곳에서 뺐으면 규칙은 다른 서버를 잡는다.
+ */
+export function ruleSaveIssue(tokens = {}, fields = {}) {
+  if (!(tokens.include || []).length) return '찾을 글자가 없습니다.';
+  if ((tokens.exclude || []).length) return `제외 글자(${tokens.exclude.map((x) => `-${x}`).join(' · ')})는 자동 규칙에 담을 수 없습니다 — 규칙은 이름에 포함된 글자만 봅니다.`;
+  if (!fields.name) return '자동 규칙은 이름으로만 맞춥니다 — 찾는 곳에 이름을 켜십시오.';
+  return '';
+}
+
+/**
  * 이름 바꾸기 · 지우기 결과 알림 — **응답 값으로**(미리 센 값이 아니라 서버가 실제로 한 것 — 2차 반증 2).
  * 빈 폴더를 바꾸거나 지운 것을 '바뀐 서버가 없습니다' 경고로 보이지 않게 resultNote 의 0건 판정을 타지 않는다.
  */
 export function renameNote(r = {}) {
   const n = Number(r?.svcRules) || 0;
-  if (r?.svcRulesNotMoved) return { ok: false, warn: true, text: `폴더 이름은 바꿨지만 서비스 인벤토리의 물리서버 폴더 규칙을 옮기지 못했습니다(${String(r.svcRulesNotMoved).slice(0, 120)}) — 서비스 인벤토리 › 소속 규칙에서 경로를 고치십시오.` };
+  if (r?.svcRulesNotMoved) return { ok: false, warn: true, text: `폴더 이름은 바꿨지만 서비스 인벤토리의 물리서버 폴더 규칙을 옮기지 못했습니다(${String(r.svcRulesNotMoved).slice(0, 120)}) — 서비스 인벤토리 › 설정 › 소속 규칙에서 경로를 고치십시오.` };
   return { ok: true, text: `폴더 이름을 바꿨습니다${n ? ` — 서비스 인벤토리의 물리서버 폴더 규칙 ${n}개도 새 경로로 옮겼습니다` : ''}.` };
 }
 export function removeNote(label, r = {}) {
   const k = Number(r?.removed) || 0; const s = Number(r?.svcRules) || 0;
-  return { ok: true, text: `폴더 ‘${label}’ 을(를) 지웠습니다${k ? ` — ${k}대가 (미분류)로 돌아갔습니다` : ''}.${s ? ` 서비스 인벤토리의 물리서버 폴더 규칙 ${s}개가 아직 이 경로를 가리킵니다 — 서비스 인벤토리 › 소속 규칙에서 정리하십시오.` : ''}` };
+  return { ok: true, text: `폴더 ‘${label}’ 을(를) 지웠습니다${k ? ` — ${k}대가 (미분류)로 돌아갔습니다` : ''}.${s ? ` 서비스 인벤토리의 물리서버 폴더 규칙 ${s}개가 아직 이 경로를 가리킵니다 — 서비스 인벤토리 › 설정 › 소속 규칙에서 정리하십시오.` : ''}` };
 }
 
 /** 폴더 이름별(전 법인) 묶음 — 같은 경로의 폴더를 법인을 넘어 합친다(읽기 전용 보기). */

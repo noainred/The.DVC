@@ -228,7 +228,11 @@ test('R4 POST /admin/agent-deploy: 실패한 배포도 감사 기록에 남는�
   assert.equal((src.match(/(?<!function )auditAgentDeploy\(req, res, /g) || []).length, 2, '단건 배포 · 저장 대상 배포 두 곳(정의 제외)');
   assert.match(src, /auditAgentDeploy\(req, res, target, portalPort, r\);\s+res\.status\(r\.ok \? 200 : 400\)/, '단건 배포');
   assert.match(src, /auditAgentDeploy\(req, res, t, t\.portalPort, r\)/, '저장 대상 배포');
-  assert.match(src, /res\.locals\.auditDetail = `대상 \$\{results\.length\} · 성공/, '전체 배포는 자동 감사 줄에 대상 수 · 실패 주소');
+  // 반증 3회차(보안 잔여 11-27 G4 후속 nit 8): 전체 배포 감사 문구는 순수 함수 deployAllAuditDetail 로 옮겼다(판 정보를 더함) — 라우트가 그 함수를 쓰는지 +
+  //   함수가 예전과 같은 앞부분(대상 수 · 성공 · 실패 주소)을 만드는지를 본다(실제 호출은 secResidual1127InstallerPick 의 전체 배포 시험).
+  assert.match(src, /res\.locals\.auditDetail = deployAllAuditDetail\(results, allowOlderInstaller\)/, '전체 배포는 자동 감사 줄에 대상 수 · 실패 주소');
+  const { deployAllAuditDetail } = await import('../src/routes/admin/deployLlm.js');
+  assert.equal(deployAllAuditDetail([{ host: 'h1', ok: false }, { host: 'h2', ok: true }], false), '대상 2 · 성공 1 · 실패 1(h1)');
   const auditFile = path.join(TMP, 'audit.ndjson');
   const count = () => (fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8').split('\n').filter(Boolean).length : 0);
   const before0 = count();

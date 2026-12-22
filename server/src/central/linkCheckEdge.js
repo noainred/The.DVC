@@ -191,6 +191,7 @@ export async function putEdgeLinkReport(agent, body = {}) {
   }
 
   const saved = await insertResults(toSave, { byNode: ag });
+  const savedN = saved.ok === false ? Math.max(0, Math.trunc(Number(saved.committed)) || 0) : toSave.length;
   const failed = toSave.filter((x) => !x.verdict.ok).length;
   _reports.set(ag, {
     at, version: capTrim(body?.version, 40),
@@ -203,12 +204,21 @@ export async function putEdgeLinkReport(agent, body = {}) {
     links: toSave.length + skipped, ok: toSave.length - failed, failed, skipped,
     rejected, omitted, notAssigned,
     dbOk: saved.ok !== false, dbError: saved.error || '',
+    ...(saved.ok === false && savedN > 0 ? { dbSaved: savedN } : {}),   // v3.80 반증 3차 확정 1: 일부만 들어갔다
   });
   // v2.681(감사 R2F-03): DB 를 못 썼으면 '저장됨' 이라 답하지 않는다 — 예전에는 insertResults 가 {ok:false} 를 돌려줘도
   //   ok:true · stored:N 이라 엣지 상태가 매 주기 '저장 N건' 이었다(v2.611 'DB 불가는 200 이 아니라 503' 규약의 형제 누락).
   //   보고 상태(_reports — dbOk:false)는 위에서 그대로 남긴다(화면이 원인을 말한다). 라우트가 이 표지로 503 을 낸다.
+  //   v3.80(반증 3차 확정 1 — 재현): 적재는 조각 트랜잭션이라 중간에 실패하면 앞 조각은 들어가 있다. stored 는 **실제로 들어간 결과 수**이고
+  //   partial 이면 사유가 '일부만 저장' 을 말한다(예전에는 stored:0 · '쓸 수 없습니다' — 들어간 행이 있는데 엣지 · 화면이 '저장 안 됨' 이라 했다).
+  //   상태 코드는 503 그대로다 — 이번 보고가 온전히 저장되지 않았다는 것은 같다.
   if (saved.ok === false) {
-    return { ok: false, dbUnavailable: true, stored: 0, reason: '중앙 통신 점검 DB 를 쓸 수 없습니다', ...(saved.error ? { dbError: capTrim(String(saved.error), 200) } : {}) };
+    const partial = savedN > 0;
+    return {
+      ok: false, dbUnavailable: true, stored: savedN, ...(partial ? { partial: true, total: toSave.length } : {}),
+      reason: partial ? `중앙 통신 점검 DB 에 보고의 일부(${savedN}/${toSave.length}건)만 저장했습니다 — 나머지는 저장되지 않았습니다` : '중앙 통신 점검 DB 를 쓸 수 없습니다',
+      ...(saved.error ? { dbError: capTrim(String(saved.error), 200) } : {}),
+    };
   }
   return {
     ok: true, stored: toSave.length, events: saved.events || 0,

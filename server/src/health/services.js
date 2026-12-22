@@ -35,6 +35,7 @@ import { isStopped } from '../security/emergencyStop.js';   // v3.74.1 반증 5�
  *     드러나며 `test/audit2613g.test.js` 가 spec ⊆ MODS 를 고정한다(조용히 빠지지 않는다).
  */
 import * as m_store from '../store.js';
+import * as m_collectWorkers from '../collectWorker/vcenterDispatch.js';   // v3.98.0 수집 작업자(collect.workers)
 import * as m_storagePoller from '../storage/poller.js';
 import * as m_nodeLoadPoller from '../storage/nodeLoadPoller.js'; // v2.932 아이실론 노드 부하 표본
 import * as m_inspectRunner from '../storage/inspect/runner.js'; // v2.965 PowerScale 장비 점검 실행기
@@ -51,6 +52,7 @@ import * as m_hzPoller from '../horizon/sessionPoller.js';
 import * as m_vmSeriesPoller from '../vmseries/poller.js';
 import * as m_vmtrackPoller from '../vmtrack/poller.js';
 import * as m_snapHistPoller from '../snaphist/poller.js'; // v3.26.0 VM 별 스냅샷 이력
+import * as m_invArchive from '../invarchive/service.js'; // v3.86 인벤토리 보관(오프라인 포함 전체 내보내기 — 중앙만)
 import * as m_vmHygieneNotifier from '../vmhygiene/notifier.js'; // v2.698: VM 스냅샷 정책 알림
 import * as m_vmDnsPoller from '../vmdns/poller.js'; // v2.696: VM DNS 변경 이력
 import * as m_guestDiskPoller from '../guestdisk/poller.js';
@@ -67,6 +69,7 @@ import * as m_linkCheckPoller from '../linkcheck/poller.js';
 import * as m_xferSpeedPoller from '../xferspeed/poller.js';
 import * as m_svcStatusPoller from '../svcstatus/poller.js';   // v3.54 포탈 서비스 상태 모니터링(중앙 전용)
 import * as m_osRecorder from '../inventory/osRecorder.js';   // v3.69 실제 OS 기록(중앙 전용 — Tools 보고 최신값 · 변경 이력)
+import * as m_secfeed from '../secfeed/service.js';   // v3.79 보안 자료 꾸러미 받기(중앙 전용 — secfeedStatus 짧은 상태)
 import * as m_isiduPoller from '../isidu/poller.js';   // v2.736 아이실론 디렉터리 사용량
 import * as m_focusMonService from '../focusmon/service.js'; // v2.976 집중 모니터링(사람이 시작한 SSH 수집 — 1초 틱)
 import * as m_pingMonitor from '../ping/monitor.js';   // v2.964 Ping 연속 측정
@@ -87,10 +90,11 @@ import * as m_certMonitor from '../security/certMonitor.js';
 import * as m_relayCheckPoller from '../relaycheck/poller.js';
 import * as m_partFaultPoller from '../partfault/poller.js';
 import { stallWatchStatus } from '../perf/stallWatch.js';
+import { loadGovernorStatus } from '../util/loadGovernor.js';   // 2026-12-16 과부하 보호(설계 cpu-stability R2)
 import { scanJournalStatus } from '../util/scanJournal.js';   // v2.737: 재시작으로 중단된 스캔 기록·재개
 import { bigJsonStats } from '../util/bigJsonGate.js';
 import { listSettingsLoadErrors, recheckSettingsFiles } from '../util/settingsLoadError.js';
-import { listRegistryLoadErrors, registryStatusCount } from '../util/registryCore.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 장비 등록부 파일 행(표시 전용)
+import { listRegistryLoadErrors, registryStatusCount, withDirListingMemo } from '../util/registryCore.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 장비 등록부 파일 행(표시 전용)
 import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { bulletinHealth } from '../bulletin/store.js'; // 2026-10-09 검토 I-05
 import { runtimeServiceRow } from '../util/runtimeCheck.js'; // 2026-10-09 검토 I-06
@@ -101,6 +105,7 @@ import { secretsKeyMissing } from '../security/secretVault.js'; // 135회차 결
 /** spec `mod` 경로 → 모듈. 표에 새 모듈이 생기면 여기에 한 줄 더한다(테스트가 빠진 것을 잡는다). */
 const MODS = Object.freeze({
   '../store.js': m_store,
+  '../collectWorker/vcenterDispatch.js': m_collectWorkers,
   '../storage/poller.js': m_storagePoller,
   '../storage/nodeLoadPoller.js': m_nodeLoadPoller,
   '../storage/inspect/runner.js': m_inspectRunner,
@@ -133,6 +138,7 @@ const MODS = Object.freeze({
   '../xferspeed/poller.js': m_xferSpeedPoller,
   '../svcstatus/poller.js': m_svcStatusPoller,
   '../inventory/osRecorder.js': m_osRecorder,
+  '../secfeed/service.js': m_secfeed,
   '../isidu/poller.js': m_isiduPoller,
   '../focusmon/service.js': m_focusMonService,
   '../ping/monitor.js': m_pingMonitor,
@@ -152,6 +158,7 @@ const MODS = Object.freeze({
   '../security/certMonitor.js': m_certMonitor,
   '../relaycheck/poller.js': m_relayCheckPoller,
   '../partfault/poller.js': m_partFaultPoller,
+  '../invarchive/service.js': m_invArchive,
 });
 
 /**
@@ -170,6 +177,10 @@ export const CENTRAL_ONLY_SPEC = Object.freeze([
   { key: 'collect.svcStatus', label: '포탈 서비스 상태 측정', group: 'collect', mod: '../svcstatus/poller.js', fn: 'svcStatusPollerStatus', centralOnly: true },
   // v3.69: 실제 OS 기록 — 중앙 스냅샷(엣지가 올린 vm.gos 포함)의 Tools 보고를 os-inventory.db 에 남긴다(엣지는 기동하지 않는다).
   { key: 'collect.osRecord', label: '실제 OS 기록(Tools 보고)', group: 'collect', mod: '../inventory/osRecorder.js', fn: 'osRecorderStatus', centralOnly: true },
+  // v3.79: 보안 자료 꾸러미 — 중앙만 릴리스에서 받는다(엣지는 받지 않는다). 신뢰 키가 없거나 주기 확인을 껐으면 꺼짐 · 오래됨 · 멈춤 · 실패는 warnText.
+  { key: 'collect.secfeed', label: '보안 자료 꾸러미 받기', group: 'collect', mod: '../secfeed/service.js', fn: 'secfeedStatus', centralOnly: true },
+  // v3.86: 인벤토리 보관(오프라인 포함 전체 내보내기) — 중앙만 보관한다(엣지는 실시간 칸만 push.invLive). 상한 넘음 · 색인 못 읽음 · 마지막 오류는 warnText, 긴급중단은 의도한 정지.
+  { key: 'collect.invArchive', label: '인벤토리 보관(오프라인 포함 전체 내보내기)', group: 'collect', mod: '../invarchive/service.js', fn: 'invArchiveStatus', centralOnly: true },
 ]);
 
 /** 고정 항목이 이미 다루는 spec 키 — 같은 폴러를 두 줄로 그리지 않는다(고정 항목 쪽에 `specKey` 를 단다). */
@@ -193,15 +204,16 @@ const finite = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v 
  */
 export function registryFilesRow(errs = [], total = 0, now = Date.now()) {
   const list = Array.isArray(errs) ? errs : [];
-  if (!list.length) return { status: 'ok', detail: `장비 등록부 파일 읽기 정상(${total}개 확인)`, at: now };
+  if (!list.length) return { status: 'ok', detail: `등록부 · 도구 설정 파일 읽기 정상(${total}개 확인)`, at: now };
   const names = list.slice(0, 6).map((e) => `${e.label}(${e.file}${e.reason ? ` · ${e.reason}` : ''})`).join(', ');   // 사유는 요약(관리자가 아니면 분류 문구만)
   const secs = Math.round(READ_RETRY_MS / 1000);
   const ats = list.map((e) => e.at).filter((v) => typeof v === 'number' && Number.isFinite(v));
   return {
     status: 'warn',
-    detail: `읽지 못한 장비 등록부 ${list.length}개(${names}${list.length > 6 ? ` 외 ${list.length - 6}개` : ''}) — 그 도구의 수집 · 엣지 배포가 멈추거나 저장이 거절됩니다. `
+    detail: `읽지 못한 등록부 · 도구 설정 파일 ${list.length}개(${names}${list.length > 6 ? ` 외 ${list.length - 6}개` : ''}) — 그 도구의 수집 · 알림 · 엣지 배포가 멈추거나 저장이 거절될 수 있습니다. `
       + `읽기 오류는 원본을 그대로 두고 그 등록부를 쓸 때 ${secs}초 간격으로 다시 읽습니다(파일 권한 · 소유자 · 디스크 확인 — 읽히면 재시작 없이 풀립니다). `
-      + '손상은 원본을 보존본(.corrupt.*)으로 옮겼습니다 — 보존본을 되돌리거나 그 등록 화면에서 장비를 다시 등록해 저장하세요(빈 등록부를 저장하면 보존본에만 남은 장비 · 자격증명은 따라오지 않습니다). 이 행은 표시 전용입니다.',
+      + '형식 · 값 오류는 파일은 읽혔지만 내용이 기대한 모양이 아닌 것입니다(대개 원본을 보존본으로 옮겼습니다). '
+      + '손상은 원본을 보존본(.corrupt.*)으로 옮겼습니다 — 보존본을 되돌리거나 그 도구 화면에서 다시 등록 · 저장하세요(빈 값을 저장하면 보존본에만 남은 장비 · 자격증명 · 설정은 따라오지 않습니다). 이 행은 표시 전용입니다.',
     at: ats.length ? Math.min(...ats) : now,
     files: list,
   };
@@ -247,7 +259,8 @@ export function pollerEnabled(st) {
  *  · 실행 기록이 없는데 기동 후 그 경계를 넘겼으면 warn(v2.590 W1 — '한 번도 안 돌았다' 를 정상으로 칠하지 않는다)
  */
 export function pollerCheck(st, { now = Date.now(), uptimeMs = process.uptime() * 1000 } = {}) {
-  if (!pollerEnabled(st)) return { status: 'off', detail: '비활성(설정에서 꺼짐)', at: now };
+  // 꺼진 까닭을 상태가 말하면(offText — 설정은 켜졌는데 다른 까닭으로 돌지 않음: 수집 작업자의 환경 변수 · 코어 부족) 그대로 보인다('설정에서 꺼짐' 이라 단정하지 않는다)
+  if (!pollerEnabled(st)) return { status: 'off', detail: typeof st?.offText === 'string' && st.offText ? `비활성 — ${st.offText.slice(0, 200)}` : '비활성(설정에서 꺼짐)', at: now };
   // 164회차(결정 6): 마지막 시도가 긴급중단으로 멈췄으면(상태 · lastRun · lastResult 의 emergencyStop) 장애(주의)도 정상(활성)도 아니다 — 의도한 정지라고 말한다.
   if (st && [st, st.lastRun, st.lastResult].some((x) => x && typeof x === 'object' && x.emergencyStop === true)) {
     return { status: 'off', detail: '긴급중단으로 멈춤 — 의도한 정지입니다(2인 승인으로 해제하면 다음 주기 · 다음 수집 뒤 다시 돕니다)', at: pollerLastAt(st) ?? now };
@@ -470,13 +483,25 @@ export function getServiceCheck(opts = {}) {
 
   // v2.617: 메인 이벤트 루프 멈춤 감시(perf/stallWatch.js). 이 행은 루프가 **풀린 뒤에** 읽히므로 '지금 멈춤' 이 아니라
   //   '최근에 멈춘 적이 있다' 를 말한다. 멈춘 동안의 기록(스택 포함)은 journal 의 [stallwatch] 줄에 있다.
+  // 2026-12-16(설계 docs/design/cpu-stability R2): 과부하 보호 — 지금 상태와 미룬 폴러(이력 · 추이 적재류만 opt-in).
+  checks.push(wrap('load-governor', '과부하 보호', () => {
+    const g = loadGovernorStatus();
+    if (!g.enabled) return { status: 'off', detail: '꺼짐(LOAD_GOVERNOR=0) — 과부하여도 폴러를 미루지 않습니다', at: Date.now() };
+    if (!g.started) return { status: 'off', detail: '시작 전', at: Date.now() };
+    const deferred = g.pollers.filter((p) => p.deferred > 0);
+    const tail = deferred.length ? ` · 미룬 폴러 ${deferred.length}개(${deferred.slice(0, 3).map((p) => `${p.name} ${p.deferred}회`).join(', ')}${deferred.length > 3 ? ' …' : ''})` : ' · 미룬 폴러 없음';
+    const st = g.state === 'overload' ? 'warn' : 'ok';
+    const label = g.state === 'overload' ? '과부하' : g.state === 'busy' ? '바쁨' : '정상';
+    return { status: st, detail: `${label} — 메인 스레드 이용률 최근 5초 평균 ${g.avgPct ?? '—'}%(과부하 기준 ${g.overloadPct}%) · 과부하 ${g.overloadEpisodes}회${tail}`, at: g.since };
+  }));
   checks.push(wrap('stallwatch', '이벤트 루프 멈춤 감시', () => {
     const w = stallWatchStatus();
     if (!w.enabled) return { status: 'off', detail: w.error ? `꺼짐 — ${w.error}` : '꺼짐(STALL_WATCH=0)', at: Date.now() };
     const l = w.last;
     const recent = l && Date.now() - l.at < 24 * 60 * MIN;
     const heap = w.heapWarns ? ` · 힙 한계 근접 경고 ${w.heapWarns}회` : '';
-    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}`, at: Date.now() };
+    const rs = w.restartMs ? ` · 멈춤 ${Math.round(w.restartMs / MIN)}분이면 자동 재시작` : '';
+    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}${rs}`, at: Date.now() };
     const dur = l.durMs == null ? '지속 시간 미상' : `${Math.round(l.durMs / 1000)}초`;
     // v2.617(SEC-2): 스택 프레임에는 설치 절대 경로·소스 줄이 들어 있다 — 관리자에게만 싣는다(operator 는 tools 를 기본 보유).
     const where = Array.isArray(l.frames) && l.frames.length
@@ -512,20 +537,23 @@ export function getServiceCheck(opts = {}) {
 
   // v2.632(감사 AX1-2632-02): 엣지에 배포되는 중앙 설정 파일을 못 읽으면 설정 pull 이 503 으로 답한다(엣지는 직전 설정 유지).
   //   예전에는 그 사실이 화면·로그 어디에도 없어 '엣지가 조용히 멈췄다' 로만 보였다. 파일 이름과 사유를 싣는다(값은 싣지 않는다).
-  checks.push(wrap('settings-files', '중앙 설정 파일', () => {
-    // 결정(반증 G2 · G3 남긴 것): 조회 때 다시 판정하는 로더들의 재판정을 한 번(30초 간격 · 오류가 선 것만) — 보존본을 되돌린 줄이 그 모듈이 불릴 때까지 남지 않게.
-    recheckSettingsFiles();
-    const errs = listSettingsLoadErrors();
-    if (!errs.length) return { status: 'ok', detail: '엣지 배포 설정 파일 읽기 정상', at: Date.now() };
-    const names = errs.slice(0, 6).map((e) => (e.label ? `${e.label}(${e.file})` : e.file)).join(', ');
-    return { status: 'warn',
-      detail: `읽지 못한 설정 파일 ${errs.length}개(${names}${errs.length > 6 ? ` 외 ${errs.length - 6}개` : ''}) — 해당 설정 pull 은 503 으로 답하고 엣지는 직전 설정을 유지합니다. 손상 보존본을 복구하거나, 그 설정 화면에서 다시 저장하거나, 관리자가 이 행의 [기본값으로 확정] 으로 지금 기본값을 저장하세요(그 기본값이 전 엣지에 배포됩니다).`,
-      at: Math.min(...errs.map((e) => e.at || Date.now())), files: errs };
-  }));
+  // 결정 D1(2026-12-17): 아래 두 행(settings-files · registry-files)은 파일 없는 항목마다 설정 폴더의 손상 보존본을 찾는다 — 한 호출 안에서 폴더 목록을 한 번만 읽는다(withDirListingMemo).
+  withDirListingMemo(() => {
+    checks.push(wrap('settings-files', '중앙 설정 파일', () => {
+      // 결정(반증 G2 · G3 남긴 것): 조회 때 다시 판정하는 로더들의 재판정을 한 번(30초 간격 · 오류가 선 것만) — 보존본을 되돌린 줄이 그 모듈이 불릴 때까지 남지 않게.
+      recheckSettingsFiles();
+      const errs = listSettingsLoadErrors();
+      if (!errs.length) return { status: 'ok', detail: '엣지 배포 설정 파일 읽기 정상', at: Date.now() };
+      const names = errs.slice(0, 6).map((e) => (e.label ? `${e.label}(${e.file})` : e.file)).join(', ');
+      return { status: 'warn',
+        detail: `읽지 못한 설정 파일 ${errs.length}개(${names}${errs.length > 6 ? ` 외 ${errs.length - 6}개` : ''}) — 해당 설정 pull 은 503 으로 답하고 엣지는 직전 설정을 유지합니다. 손상 보존본을 복구하거나, 그 설정 화면에서 다시 저장하거나, 관리자가 이 행의 [기본값으로 확정] 으로 지금 기본값을 저장하세요(그 기본값이 전 엣지에 배포됩니다).`,
+        at: Math.min(...errs.map((e) => e.at || Date.now())), files: errs };
+    }));
 
-  // 결정(76~105 남긴 것 · 2026-11-20) A1(권장안): 장비 등록부(PDU · 스토리지 · SAN · CVP · iDRAC · vCenter · NSX · Veeam · Bareos 원장 · 수집 서버 · 엣지 개별 토큰 · 원격 접속 설정 등)의
-  //   읽기 오류 · 손상 · 보존본만 남음 — 예전에는 그 도구 화면의 배너뿐이었다. 'settings-files' 와 다른 행이다(표시 전용 — 위 registryFilesRow 머리말).
-  checks.push(wrap('registry-files', '장비 등록부 파일', () => registryFilesRow(listRegistryLoadErrors({ admin: !!opts.isAdmin }), registryStatusCount())));
+    // 결정(76~105 남긴 것 · 2026-11-20) A1(권장안): 장비 등록부(PDU · 스토리지 · SAN · CVP · iDRAC · vCenter · NSX · Veeam · Bareos 원장 · 수집 서버 · 엣지 개별 토큰 · 원격 접속 설정 등)의
+    //   읽기 오류 · 손상 · 보존본만 남음 — 예전에는 그 도구 화면의 배너뿐이었다. 'settings-files' 와 다른 행이다(표시 전용 — 위 registryFilesRow 머리말).
+    checks.push(wrap('registry-files', '등록부 · 설정 파일', () => registryFilesRow(listRegistryLoadErrors({ admin: !!opts.isAdmin }), registryStatusCount())));
+  });
 
   // 127회차(124회차 결정 D-A · 남긴 것): 인증 정지 기록 파일(<도구>-auth-stops.json)을 못 읽는 도구 — 예전에는 콘솔 한 줄뿐이었다(unreadable() 소비처 0곳).
   //   그동안은 자격 지문마다 한 대상으로 먼저 확인하며 수집한다(util/authGuard.js 머리말). 가드마다 한 줄이 아니라 한 행 — 파일 이름은 기본 이름만.

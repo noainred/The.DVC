@@ -24,3 +24,22 @@
   `expect` 가 지금 값과 다르면 conflict(그사이 사람이 바꾼 값을 덮지 않는다) · 개행 · NUL 은 `envPairsIssue` 로 거부(배포 때 portal.env 에 들어간다).
   ⚠ 저장 라우트의 수집 서버 자동 등록(`autoRegister.js collectorIdFor`)은 수집 데이터센터 칸이 비면 **이름으로 id 를 만든다** — 이름을 바꾼 뒤 '대상 수정' 으로 저장하면
   새 이름의 수집 서버가 하나 더 생긴다(옛 항목은 남음 · 미해결). 이 경로를 고칠 때 같은 토큰 · 주소의 기존 항목을 갱신하도록 할 것.
+
+# 엣지 배포의 설치 패키지 선택 · 낮은 판 거절(`deploy.js resolveInstaller` · `installerVersionCheck`) — 보안 잔여 11-27 G4 후속
+
+- **자동 선택 순서**(반증 3회차): 중앙과 같은 판 > 중앙보다 높은 판 중 가장 낮은 것 > 낮은 판 중 가장 높은 것 > 판을 못 읽는 이름(같은 등급이면 파일 시각).
+  판 판독은 manifest 를 찾는 `upgrade/signature.js artifactVersionOf` 와 같은 규칙. mtime 최신으로 되돌리지 말 것 — 몇 달 전 옛 판(보안 하한 미만 Node)이 골라졌다.
+  '가장 높은 판' 으로 되돌리지 말 것 — 엣지가 중앙을 앞지르고 edgeSync 는 'ahead' 를 내리지 않는다.
+- **판 · 이름 · 시각은 실파일에서**(`realInstaller` — 지정 경로 · 자동 선택 공용): 실경로가 허용 폴더 안 · 실파일 이름도 규칙 · 일반 파일. 링크 이름으로 판을 읽으면
+  '이름만 높은 판' 링크가 낮은 판 거절을 비켜 간다(재현). 돌려주는 경로도 실경로다.
+- 찾는 폴더는 `download/` · **`getPackageDir()`(패키지 받기가 쓰는 웹 지정 경로)** · `config.packages.dir` — 웹 경로를 빼면 받은 설치 패키지를 배포가 못 찾는다.
+- **중앙보다 낮은 판은 SSH 전에 거절**(`code: 'installer-older'`), 요청의 `allowOlderInstaller === true` 일 때만 통과(결과 `olderInstallerAllowed` · 감사 문구).
+  단건 · 저장된 대상 · 전체 배포 · 대량 배포(행마다) 모두 이 함수를 지난다. 판단 불가(이름 · 중앙 판을 못 읽음)는 거절하지 않는다. 회귀 `test/secResidual1127InstallerPick.test.js`
+  (라우트는 등록부에서 꺼낸 처리 함수를 실제로 부른다 — 글자 검사는 '늘 허용' 변이를 못 잡았다).
+  지정 경로가 낮은 판이면 `installerExplicit: true` + '경로를 비우거나 바꾸라' 사유(받기 처방은 그 경로에 듣지 않는다 · 빈 문자열 · null 은 지정이 아니다). 단건 · 저장된 대상 거절은 **400** —
+  웹은 `installerVersionText.js deployFailResult`(HttpError.body)로 본문을 살려야 허용 칸이 열린다. 허용으로 지나간 대량 배포 행은 행마다 감사 한 줄.
+- 반증 4회차: `realInstaller` 의 일반 파일 확인(설치 패키지 이름의 디렉터리) · 허용 폴더 접두 비교의 `+ path.sep`(형제 폴더 `…-evil`)은 시험이 변이로 고정한다 — 빼지 말 것.
+  전체 배포 감사 문구(`deployLlm.js deployAllAuditDetail`)는 감사 칸 상한 안에 맞춘다(실패 주소부터 줄이고 '외 N' — 뒤를 잘리게 두면 낮은 판으로 진행한 대상이 사라진다).
+  설치 패키지 조건 문구 `INSTALLER_RULE_TEXT` 는 웹 `installerVersionText.js` 에 같은 글자가 한 벌 더 있다(시험이 대조) — 지정 경로를 못 쓰면 `INSTALLER_PATH_REFUSED_TEXT`('경로를 지정하세요' 가 아니다).
+  문구는 판정보다 좁으면 안 된다(운영 반증 6회차 nit 2 — 시험이 `INSTALLER_RE` 의 OS 표지 · 기본 `PACKAGE_DIR` · 링크 이름 조건을 대조): 이름 규칙 el9 · cent9 · 링크는 **링크 이름과 실파일 모두** · 자동 선택은 폴더 맨 위만.
+  `resolveInstaller` 는 글자가 아닌 참값 지정 경로를 거절(null)한다 — 예전에는 `path.basename` TypeError(같은 회차 범위 밖 관찰).

@@ -1,6 +1,7 @@
 // 클러스터 HA·DRS 구성 갱신(v2.701 — A6). 인벤토리 수집 한 주기 안에서 오래된 클러스터부터 상한만큼.
 // 캐시는 인메모리이고 클러스터 전용이다(다른 캐시의 prune 이 지우지 않게). 실패는 격리한다(인벤토리 수집은 성공).
 // configurationEx 는 VM 별 재정의(dasVmConfig·drsVmConfig)를 함께 실어 큰 클러스터에서 응답이 커진다 — 5개씩 나눠 읽는다.
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { CLUSTER_CFG_PATHS, parseClusterCfgProps } from './parse.js';
 import { createRetryTracker, isRequestTimeout } from '../dscfg/collect.js'; // v2.721(감사 S1-03) — 대상별 재시도 백오프(한 벌)
@@ -18,6 +19,7 @@ export function getClusterCfg(vcId, ref) { return _byVc.get(vcId)?.get(ref) || n
 export function clusterCfgStatus() {
   const out = [];
   for (const [vcId, m] of _byVc) out.push({ vcenterId: vcId, clusters: m.size, ...(_status.get(vcId) || {}), ..._retry.summary(vcId) });
+  mergeWorkerRows('clustercfg', out);
   return { vcenters: out.slice(0, 64), omitted: Math.max(0, out.length - 64) };
 }
 /** v2.720(감사 S1-01): 그 vCenter 의 캐시를 통째로 버린다 — 삭제됐거나 접속처가 바뀌었다(hostcfg/cache.js syncVcConfigCaches). */

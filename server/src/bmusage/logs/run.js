@@ -11,6 +11,7 @@
  */
 import { config } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
+import { createYielder } from '../../util/timeSlice.js';
 import { logCommand, OUTPUT_MAX, LINE_CAP_DEFAULT, LOG_INNER_MARGIN_MS } from './command.js';
 import { parseLogOutput } from './parse.js';
 import { classifyItems, HOUR, BURST_DEFAULTS } from './classify.js';
@@ -24,6 +25,7 @@ export const LOG_EXEC_TIMEOUT_MS = 30_000;
 
 let _last = null;
 let _alertIn = new Map();
+let _alertGen = 0;   // 반증 R3 L-1: 알림 입력을 실을 권리 — 마지막에 시작한 주기만(상한으로 버려진 옛 주기가 늦게 끝나도 덮거나 지우지 않는다)
 export function logCycleStatus() { return _last; }
 /** 알림 규칙(perfAlerts 'logs') 입력 — 이번 주기에 로그를 읽은 서버만. */
 export function logAlertInputs() { return _alertIn; }
@@ -53,11 +55,11 @@ export function logExtraFor(target, ctx) {
 }
 
 /** 한 서버의 출력 → 쓰기 항목(순수에 가깝다 — 분류만 비동기). */
-export async function buildLogWrite({ key, stdout, prev = null, now = Date.now(), cfg = LOG_DEFAULTS }) {
+export async function buildLogWrite({ key, stdout, prev = null, now = Date.now(), cfg = LOG_DEFAULTS, yielder = null }) {
   const prevPos = prev && !prev.corrupt ? prev.state?.pos || {} : {};
   const carry = prev && !prev.corrupt ? prev.state?.carry || null : null;
   const parsed = parseLogOutput(stdout, { prev: prevPos, now });
-  const cls = await classifyItems(parsed.items, { now, burst: { count: cfg.burstCount, windowMin: cfg.burstWindowMin }, carry, authSrc: parsed.authSrc });
+  const cls = await classifyItems(parsed.items, { now, burst: { count: cfg.burstCount, windowMin: cfg.burstWindowMin }, carry, authSrc: parsed.authSrc, yielder });
   const hourNow = Math.floor(now / HOUR) * HOUR;
   const hours = [...cls.hours.values()];
   const readNow = new Set(Object.entries(parsed.sources).filter(([, x]) => x?.status === 'ok').map(([k]) => k));
@@ -87,12 +89,18 @@ export async function buildLogWrite({ key, stdout, prev = null, now = Date.now()
 export async function finishLogCycle(results = [], ctx = null, { now = Date.now(), demoStdout = null } = {}) {
   const t0 = Date.now();
   _alertIn = new Map();
+  const gen = ++_alertGen;
+  const alertIn = new Map();   // 지역 — 끝에 한 번 싣는다(양보 사이에 반쯤 채운 것이 보이지 않게)
   if (!ctx?.on) { _last = { at: now, on: false }; return _last; }
   if (!ctx.cursors) { _last = { at: now, on: true, error: ctx.error || 'db-unavailable', written: 0 }; return _last; }
   const items = []; const counts = { servers: 0, read: 0, skipped: 0, failed: 0, notLinux: 0, cut: 0 };
+  // v3.80(2026-12-04 멈춤 프로파일 기동 95초 187ms 확정): 서버마다 분류기가 양보기를 새로 만들어 서버 하나가 15ms 를 넘지 않으면 한 번도 양보하지 않았다 —
+  //   550대의 (데모 합성 ·) 파싱 · 분류가 await 사슬 하나(마이크로태스크)로 이어져 한 덩어리였다. 이제 주기 전체가 양보기 하나를 나눠 쓴다(서버 사이 · 분류 안).
+  const maybeYield = createYielder(15);
   for (const r of results) {
     const key = r?.target?.key;
     if (!key) continue;
+    await maybeYield();
     const demo = typeof demoStdout === 'function' ? demoStdout(r.target, now) : null;
     const ex = demo != null ? { stdout: demo } : r?.os?.extra?.logs;
     if (!ex) { if (r?.os?.ok && r.os.osKind === 'windows') counts.notLinux += 1; continue; }
@@ -100,10 +108,10 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
     if (ex.skipped) { counts.skipped += 1; continue; }
     if (typeof ex.stdout !== 'string') { counts.failed += 1; continue; }
     try {
-      const b = await buildLogWrite({ key, stdout: ex.stdout, prev: ctx.cursors.get(key) || null, now, cfg: ctx.cfg });
+      const b = await buildLogWrite({ key, stdout: ex.stdout, prev: ctx.cursors.get(key) || null, now, cfg: ctx.cfg, yielder: maybeYield });
       if (!b.write.status.ended) counts.cut += 1;
       items.push(b.write);
-      if (b.alert.read) { _alertIn.set(key, b.alert); counts.read += 1; }
+      if (b.alert.read) { alertIn.set(key, b.alert); counts.read += 1; }
     } catch { counts.failed += 1; }
   }
   let w = { ok: true, written: 0, conflicts: 0, overflow: 0 };
@@ -113,7 +121,8 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
     // 못 쓴 서버도 알림 입력을 버린다(다음 주기에 같은 줄을 다시 읽어 그때 센다 — 두 번 알리지 않게).
     //   v2.954(점검 C-1): 쓰기가 묶음 트랜잭션이라 ok:false 여도 앞 묶음은 커밋됐다 — 그 서버(writtenKeys)의 줄은 다시 읽지 않으므로 알림 입력을 남긴다.
     const wrote = new Set(Array.isArray(w.writtenKeys) ? w.writtenKeys : []);
-    for (const k of [..._alertIn.keys()]) if (!wrote.has(k)) _alertIn.delete(k);
+    for (const k of [...alertIn.keys()]) if (!wrote.has(k)) alertIn.delete(k);
+    if (gen === _alertGen) _alertIn = alertIn;
   }
   try { await refreshLogSummary({ agent: ctx.agent, now }); } catch { /* 요약 실패는 다음 주기에 */ }
   _last = { at: now, on: true, ms: Date.now() - t0, ...counts, written: w.written ?? 0, conflicts: w.conflicts ?? 0, overflow: w.overflow ?? 0, ...(w.ok ? {} : { error: w.reason || 'write-failed' }) };

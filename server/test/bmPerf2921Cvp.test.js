@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921cvp-'));
 process.env.CONFIG_DIR = DIR;
@@ -15,7 +16,7 @@ test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 test('드롭 열: v2.920 모양의 port 표에 ALTER 로 더한다(기존 행 보존 · 새 열 null · 멱등)', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const D = await import('../src/cvp/db.js');
-  const c = new DatabaseSync(path.join(DIR, 'old-cvp.db'));
+  const c = openRawDb(path.join(DIR, 'old-cvp.db'));
   c.exec(`CREATE TABLE port_latest (agent TEXT, cvp_id TEXT, device_key TEXT, port TEXT, ts INTEGER, in_err INTEGER, out_err INTEGER);
     CREATE TABLE port_sample (agent TEXT, cvp_id TEXT, device_key TEXT, port TEXT, ts INTEGER, in_err INTEGER, out_err INTEGER);
     CREATE TABLE port_daily (agent TEXT, cvp_id TEXT, device_key TEXT, port TEXT, day INTEGER, in_err_sum INTEGER);`);

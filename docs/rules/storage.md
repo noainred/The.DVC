@@ -44,6 +44,7 @@
 - (v2.971) 베어메탈 I/O 구간 평균은 디스크별 카운터로 · 바쁨 평균 = 가장 바쁜 디스크 · 피크 ≥ 구간 평균 · 묶음 피크 부분 합 금지 · 위임 결과 BIG_JSON + gzip
 - v2.926 — 아이실론 노드 부하 시계열(네트워크·디스크·CPU). 규칙은 `storage/nodeLoad.js`(순수), 적재·조회는 `db.js`, 수집 키는 `collectors/isilonNodeLoad.js`
 - (v2.965) PowerScale 장비 점검(독립 도구 ps-inspect) — 주간 20항목 · 사실 저장 · 읽을 때 판정 · 엣지 로컬 실행 · 주간 보고서 · Top 10 노드 편중
+- (v3.90.0) 스토리지 연결 끊김 표시 — 생존 확인은 포탈 서비스 상태(svcstatus) 재사용 · 판정 linkViewOf 하나 · 수집 기본 10분 · 수집 실패 메일
 
 ## 본문
 38. **v2.965 — PowerScale 장비 점검(독립 도구 `ps-inspect` · 메뉴 '스토리지 › PowerScale 장비 점검' · 사용자 범위 '1차 + 2차')**(설계 `docs/design/powerscale-inspection/README.md` · 코드 `server/src/storage/inspect/*` · 회귀 `server/test/psInspect2965.test.js` · `web/src/views/tools/psInspect/psInspectText.test.jsx`):
@@ -855,10 +856,10 @@
   - **엣지 새 export 필드**(`counters.disks`) = 중앙 화이트리스트 `bmstor/diskMap.js sanitizeDiskMap`(엣지 회신 · `io_last.disks_json` 되살리기가 같은 함수 — 이름 32자 이하 · `WHOLE_DISK_RE` · 값 6개 · 0 이상 · 상한 `DISK_MAP_MAX` 1024 넘으면 맵째 버림).
     위임 결과(`/api/central/bmstor-result`)는 잡 하나에 그 엣지 서버 **전부**가 실린다 — `archScan.BIG_JSON_SMALL` 의 '서버 1대 단위' 는 틀린 기록이라 지우고 **BIG_JSON 등록** · 엣지는 gzip. 현황 응답(`agg.aggregate`)에는 counters 를 싣지 않는다.
   - **반증 1인 지적 반영(확정 8건)**: ① 합계 기준(구버전 엣지)은 **디스크 수(`io_last.n_disks`)가 바뀐 구간을 모름**(튄 평균이 피크로 30일 남던 것) ② **낡은 디스크 맵** — 구판으로 내렸다 올리면 구판이 ts · 합계만 바꾼다 → 맵을 쓴 수집 `disks_ts` 가 `ts` 와 같을 때만
-    ③ 구버전 엣지 서버의 바쁨은 사유 `busy-avg-unknown`(‘표본 없음’ 이 아니다) · 묶음 바쁨 피크는 평균 없는 구성원의 2초 표본도(최댓값이라 일부여도 하한) ④ **시간 열(rd/wr/io_ticks)은 커널이 unsigned int 로 찍어 2^32 ms 에서 돈다** —
+    ③ 구버전 엣지 서버의 바쁨은 사유 `busy-avg-unknown`(‘표본 없음’ 이 아니다) · 묶음 바쁨 피크는 평균 없는 구성원의 2초 표본도(최댓값이라 일부여도 하한) ④ **시간 열(rd/wr/io_ticks)은 커널이 unsigned int 로 찍어 2^32 ms 에서 돈다**(근거 확인 2026-12-17 — `block/genhd.c diskstats_show`: v3.10 `%u`+`jiffies_to_msecs` · master `(unsigned int)div_u64` · idrac-server.md '11-20 남은 의심 정리' ④) —
     섹터가 늘었는데 ticks 만 줄면 넘침으로 보정(`diskstats.tickDelta` · rw_ticks 는 두 열 합이라 두 번까지) · 보정 값이 경과보다 크면 그 디스크는 바쁨에서만 뺀다(2초 표본도 같은 규칙 · 바쁨을 잰 디스크가 없으면 null)
     ⑤ **연속 재부팅** — uptime 차가 수집 시각 차보다 max(120초, 25%) 넘게 작으면 모름 ⑥ 합이 모두 0 이면 피크도 0(`p || null` 금지) ⑦ 원시 순위 피크도 행마다 max(2초 표본, 구간 평균)
-    ⑧ `san:all` 피크 합은 평균 합 아래로 내려가지 않게. 그 밖: 구판 중앙(1MB 한도)이 413 이면 엣지가 **디스크별 맵만 빼고 한 번 더** 보낸다(`bmstorWorker.dropDiskMaps`) · 디스크 맵 값은 안전 정수 이하만.
+    ⑧ `san:all` 피크 합은 평균 합 아래로 내려가지 않게(2026-12-17 `ioSeries.sanAllPeakRaw` + 전용 시험 `bmPending1217` ③). 그 밖: 구판 중앙(1MB 한도)이 413 이면 엣지가 **디스크별 맵만 빼고 한 번 더** 보낸다(`bmstorWorker.dropDiskMaps`) · 디스크 맵 값은 안전 정수 이하만.
     테스트 가 객체 리터럴 `__proto__:` 로 정제를 검사하던 것은 **공허한 검사**였다(자기 키가 아니라 프로토타입) — JSON.parse 입력으로 바꿨다. 변이 20/20.
 - ⚠⚠ **v2.926(릴리스 2.931.0) — 아이실론 노드 부하 시계열(네트워크 In/Out · 디스크 쓰기/읽기 · CPU). 규칙은 `storage/nodeLoad.js`(순수), 적재·조회는 `db.js`(`saveNodeLoadPoint`·`nodeLoadQuery`), 수집 키는 `collectors/isilonNodeLoad.js`, 화면은 `views/tools/storageNodeLoad/`**
   (사용자 요청 "노드별 io network 부하를 저장하고 차트로" · "기간별 시간별로 이전 기록" · "Disk io 추가" · 성능 추천 ①CPU ④잡 엔진 ⑤지난주 비교 — Claude Design 시안 v2 컨펌,
@@ -964,3 +965,60 @@
   SSH 수집까지 멈추는 것을 막는다 · level 은 그대로 옮긴다). 변이 5건(줄이기 제거 · level 누락 · REST 인증 거절 재던짐 · 인증 멈춤에 시한 · 지문 무시)을 `unityMetricsSsh3460` 이 잡는다.
   ⑤ 진단(`sampleDiag`)에 via(rest|ssh) · restSkip(auth|other) · restError — 화면 사유 카드 · 장비 화면이 보인다(비-admin 은 restError 가림). 이유 판정의 'ssh' 사유는 없어졌다(옛 엣지는 no-samples).
   ⚠ uemcli 지표 명령의 옵션 · 출력 모양은 **실장비 미확인**(레코드 · 표 두 모양을 받는다 · 못 읽으면 표본 없음 + 원문 앞부분이 probe.errors). SSH 표본은 5분마다 장비 로그인 1~2회.
+- **v3.90.0 — 스토리지 연결 끊김 표시 · 수집 기본 10분 · 수집 실패 메일**(사용자 신고 2026-12-15 "‘스토리지 현황’ 메뉴에서는 아이실론이 1일전에 끊겨도 ‘정상’" ·
+  요청 "수집은 10분마다 · 살아있는지 여부는 1분마다 · 설정에서 지정 · 연결 끊기면 관리자에게 메일" · 시안 `docs/design/storage-stale/` · 전체 검증). 회귀 `server/test/storageLink3900.test.js` ·
+  web `views/tools/storageLinkText.test.js` · `views/storageLinkMailText.test.js`.
+  ① **생존 확인은 새로 만들지 않았다 — 포탈 서비스 상태 모니터링(svcstatus)이 이미 한다**(등록된 주소:포트 TCP · 기본 60초 · 연속 3회 끊김 · 엣지 몫은 엣지가 잰다 · 메일 종류 `svc-status`).
+  시안(2차)은 새 폴러 · 엣지 보고 경로를 그렸지만 구현 직전 이 모듈을 찾아 재사용으로 바꿨다(판정 코어 하나 — svcstatus/CLAUDE.md). 주기 · 횟수 · 끊김 메일은 **그 설정이 진실**이고
+  설정 › 스토리지 수집 주기는 그 값을 읽어 보이며 그 화면으로 보낸다(두 곳에서 고치게 두지 않는다).
+  ② 서버: `svcstatus/service.js storageLinkStates()` 가 스토리지 대상 행(`set:storage-api|<id>` · `set:storage-ssh|<id>` — 첫 `|` 뒤 전부가 장비 id)을 장비 id 로 꿴다 —
+  **칸(25시간)을 읽지 않는다**(`currentRows({ buckets:false })` — 30초 폴링 응답 경로) · 10초 메모 · 진행 중 계산 공유 · 던지지 않는다(null). `/tools/storage` 가 장비마다 `link`
+  (state · reason · since · lastTs · failStreak · by · byEdge · failKind — **주소 · 포트 없음**) · 응답 `linkRules`(주기 · 횟수 · 켜짐)를 싣는다. 엣지 노드에서는 싣지 않는다(svcstatus 는 중앙 전용).
+  ③ 웹 판정은 `views/tools/storageLinkText.js linkViewOf` **하나**(표 · 안내 · KPI · 법인 칩 · 관제 콘솔 `consoleData.storageRows(…, resp)`): `cut` = 서비스 상태 끊김(장비) ·
+  엣지가 재는 장비의 '못 잼'(엣지 사유 — `EDGE_QUIET_REASONS`) **이면서** 수집 낡음(엣지) · 연결 판정이 없는데 수집 낡음(새 값 없음) / `stalled` = 포트는 응답하는데 수집 낡음(끊김이라 부르지 않는다) /
+  `up` / `none`. 낡음은 `storageFaultText.isStaleSnap`(경계 = 서버 주기 × 3 + push — 지어내지 않는다 · 주기를 모르면 판정하지 않는다). **'못 잼' 만으로는 끊김이 아니다**(옛 엣지 · DB 못 읽음일 수 있다).
+  끊김 · 수집 멈춤의 용량은 '그때 값' 이라 **합계에서 뺀다**(Overview `storageCapacityTotals` 의 stale 과 같은 판단 · 뺀 대수를 KPI 가 밝힌다).
+  ④ 수집 실패 메일(`storage/collectMail.js` · 종류 `storage-collect` · 중앙 전용 1분 틱): 포트는 열렸는데 로그인 · API 가 실패하는 장비 — 연속 `after`(기본 2)회 · 인증 정지 즉시 · 회복 한 통 ·
+  **처음 본 장비는 기준점만**(기준점이 실패면 한 번 회복된 뒤부터 센다) · 새 결과만 센다(식별 = `edgeCollectedAt` → `collectedAt`) · 서비스 상태 끊김인 장비는 보내지 않는다(같은 사건 두 통 금지) ·
+  정책상 못 보냄은 커서 이동 · 발송 실패는 커서 유지 + 10분 뒤 · 글의 장비 주소는 '(장비 주소)'(대소문자 무시 · 길이 먼저 자름) · 상태 파일은 바뀐 때만 쓰고 `RUNTIME_STATE_NAMES` + `registerStateFile`.
+  설정 `storage-collect-mail.json`(공용 로더 — 읽기 오류 중 저장 409 · 빈 칸 유지 · 받는 사람 형식 · 상한 400) · 라우트 `/tools/storage/collect-mail` 관리자 ∧ 전체 범위 · 감사 로그.
+  ⑤ 수집 기본 주기 1시간 → **10분**(`intervals.js` — v2.531 의 1시간은 Unity SSH 수집기 부담 때문이었다 · 부담이 큰 법인은 엣지별 값으로 늘린다). 이미 값을 정해 둔 곳(중앙 · env)은 그대로.
+  ⑥ **5축 점검 · 반증에서 고친 것**(회귀가 각각 고정): 엣지 실효 주기는 엣지가 push 본문 `pollMs` 로 알려 주고(`central/storageEdge.js cleanEdgePollMs` 정제 · `edgeStoragePollMsOf`),
+  알려 주지 않는 옛 엣지는 **옛 기본 1시간**(`storageMon.js LEGACY_EDGE_POLL_MS`) — 중앙 기본 10분으로 재면 1시간 주기 엣지가 매시간 약 25분 '수집 멈춤' 이었다 ·
+  수집 실패 중(`snap.ok` false — 인증 정지 등)인 장비는 낡아도 '수집 멈춤' 이 아니다(상태 열 '실패' 가 맞는 안내) · 끊김 판정 **뒤에** 수집이 성공했으면 끊김이 아니다(재는 포트 ≠ 수집 포트 — 엣지 env 포트) ·
+  `EDGE_QUIET_REASONS` 는 `edge-silent` 하나(edge-missing · waiting · old-version 은 엣지가 끊긴 것이 아니다 — 서버 사유 표와 시험이 대조) · 상태 열 정렬에 `_lv` ·
+  화면에 상태 · 정책 코드 원문 대신 낱말 · 수집 실패 메일은 svcstatus 끊김 메일이 **실제로 나가는 설정일 때만** 뺀다(측정 · 스토리지 · 끊김 알림 · 메일 종류) ·
+  연결이 끊긴 동안의 실패는 세지 않는다(복구 직후 사후 '실패' + '회복' 두 통) · 정책상 못 보낸 실패는 커서 `skipped`(회복 메일 없음) · 재시도한 회복 메일에 실패 시작 시각 ·
+  글의 주소는 공용 `addressMask.makeScrubber` + 글자 속 IPv4(호스트명 등록 장비의 해석된 IP · IPv6 리터럴은 가리지 않는다) · 데모 계정 `READ_DENY` 에 `/api/tools/storage/collect-mail`.
+  **남긴 것**: 엣지가 통째로 끊긴 경우의 메일은 svcstatus '못 잼' 메일(기본 30분 뒤 — `alerts.unknownMin`)이고, 엣지 포탈 자체의 TCP 끊김은 svcstatus `collector` 대상이 3분 안에 알린다 ·
+  기준점이 실패인 장비(업그레이드 전부터 실패)는 수집 실패 메일을 받지 않는다(화면 '실패' 는 그대로) · 관제 콘솔 표의 상태 열은 1440px 에서 가로 스크롤 뒤에 있다(예전과 같다).
+- **v3.114.0 — 엣지 위임 스토리지 '바로 수집'(메인 → 엣지 storage-run)**(사용자 신고 2026-12-21 "스토리지 현황에서 아이실론 노드의 패스워드가 변경되었을 때 수정 메뉴로 고쳐도 업데이트가 안 된다" ·
+  "수집 버튼을 눌러도 반응이 없어 · 엣지에 연결된 스토리지들" · 요청 "다음 수집주기까지 기다리지 않고 바로 수집하는 기능" · 선택 '전체 검증' · '자격증명 바뀔 때만 자동'). 회귀 `server/test/storageRun3114.test.js`
+  (한 프로세스가 실제 centralRouter · collectorRouter · api 라우터를 맡아 저장 → 엣지 pull → 수집 작업까지 · 변이 16건 — 1차에 3건(대기열 `waitStaleMs` 전달 · 기다린 뒤 등록부 다시 읽기 · `notTaken`)이 살아남아 ⑫~⑭를 더해 모두 잡힘) · web `views/tools/storageCollectText.test.js`.
+  ① **원인(코드)**: 엣지 위임 장비는 새 비밀번호도 '지금 수집' 요청도 엣지의 **다음 설정 pull**(기본 5분 · `configPullMs`)로만 닿았고, 수집 버튼의 202(`requested:true` — 큐 등록뿐)를
+  화면이 `r.ok` 만 보고 '수집 완료 — 갱신됨' 으로 그렸다(거짓 성공 — 표는 옛 인증 실패 스냅샷 그대로). 수집 주기 자체는 main 기본 10분(v3.90.0 · 옛 엣지 1시간).
+  ② **경로**: 아이실론 du 의 `isidu-run` 과 같은 길 — `central/storageRemote.js nudgeStorageEdge` 가 수집 서버 등록부 URL + 토큰으로 `POST {엣지}/api/collector/storage-run`
+  (`edgePull.pullFromEdge` · **재시도 0** · 401 = 구버전 `missing401` · 시한 `STORAGE_EDGE_NUDGE_TIMEOUT_MS` 기본 45초) → 엣지 `storage/edgeOps.js edgeStorageNudge` 가
+  `pullStorageConfigNow()` 를 **지금** 돌린다(새 비밀번호 적용 + 큐 요청 인출 → 단일비행 수집 작업 → push). **본문의 장비 id 를 믿지 않는다**(무엇을 수집할지는 중앙 큐 claim→ack) ·
+  라우트는 `tokenFirst` + 4KB 파서 · 겹친 pull 은 가드가 `{busy:true}` 를 돌려주고 nudge 가 400ms 간격 최대 15초 기다렸다 한 번 더 받는다(요청이 큐에 들어가기 전에 시작한 pull 일 수 있다 · 끝내 busy 면 kind `edge-busy` — 실패가 아니다) ·
+  pull 실패(중앙 거절 · 등록부 쓰기 실패 등)는 **사유째** 중앙으로 돌아간다(kind `edge-pull` — 예전에는 엣지 콘솔에만 남았다). 엣지 로그 표 `pull.storageRemote` · archScan · dataflow 등재.
+  ③ **쓰는 곳**: 수집 버튼(엣지 장비 — 요청 등록 + 바로 전달 + 큐 상태 `requestState` 로 문구: taken = 수집 중 · null = 결과 도착 · pending = 엣지가 안 가져감(TAKE_MAX 초과면 차례 문제,
+  아니면 AGENT_NAME 대조 안내)) · 전체 새로고침(요청을 남긴 엣지마다 한 번 · 동시 4 · 대소문자 무시) · **장비 수정 저장**(`autoCollectReasons` — 비밀번호를 실제로 새로 저장했거나
+  (`changedSecrets`) 접속처(`storageAccessMoved`)가 바뀐 **수정**만 · 활성 · 비밀번호 보유일 때만 · 저장 1회당 1회 — 새 등록 · 이름 · 법인만 바꾼 저장은 수집하지 않는다. 중앙 장비는
+  `collectDeviceNow` 를 기다리지 않고 시작). 화면은 서버 문장(`reason` · `edgeText` · `autoCollect.text`)을 그대로 보인다(`storageCollectText.js` — 판정을 웹에 한 벌 더 두지 않는다).
+  ④ 실패 문구 사전 `NUDGE_FAIL_TEXT` 는 `EDGE_PULL_KINDS` + `edge-pull` + `demo-edge` 와 1:1(시험 대조) · 주기 숫자는 `configPullOf`(중앙 지정 / 사양 기본 — 출처를 밝힌다 · 모르면 숫자 없음).
+  **남긴 것**: 엣지를 v3.114.0 으로 올리기 전에는 바로 전달이 'old-version' 으로 실패하고 예전처럼 다음 설정 pull 때 수집된다 · 엣지가 portal.env 로 잡은 pull 주기는 중앙이 모른다(문구는 '기본 N분') ·
+  수집 결과(성공 · 인증 실패)는 기다리지 않는다 — push 로 오면 표(30초 갱신)가 보여 준다 · 새 등록은 자동 수집하지 않는다(사용자 선택 범위) ·
+  저장 응답은 전달을 최대 12초(`NUDGE_REPLY_WAIT_MS`)만 기다린다 — 넘으면 '알리는 중' 으로 답하고 전달은 뒤에서 계속된다(결과는 화면이 다음 조회로 본다).
+  **반증 1인에서 고친 것**(같은 판 · 시험 ⑨~⑪): ① **낡은 진행 중 수집**(중간 — 재현): 엣지가 옛 비밀번호로 그 장비를 수집하는 도중 새 비밀번호가 오면 '이미 수집 중 — 그 결과로 대신' 이
+  옛 비밀번호의 인증 실패를 새 결과처럼 남겼다. 진행 중 항목마다 **접속 키**(`poller.collectKeyOf` — 자격 지문 · 주소 · 포트 · 방식 · 타입, 평문 없음 · 비밀을 연 레코드로)를 두고,
+  키가 다르면 엣지 대기열이 다시 넣고(`enqueueCollect` · `staleInFlight`) `collectDeviceNow(id, { waitStaleMs })` 가 옛 수집이 끝나기를(상한 = 장비 시한 + 영역 시한) 기다렸다
+  새 정보로 한 번 더 돈다(세션은 늘 하나). 같은 키면 예전처럼 false. 중앙 장비도 같은 길. ⚠ 그 키는 **항목 객체에 싣지 않는다**(`_flightMeta` WeakMap) — 처음 판은 항목에 실어
+  `/tools/storage` 의 `poller.inFlight` 로 자격 지문 · 주소가 새었다(`audit2604b` 가 잡음 · 시험 ⑪이 응답 키를 `id·name·at` 로 고정).
+  ② 전체 새로고침이 요청을 가져가지 않은 엣지까지 '수집 중' 이라 했다 → `notTaken`(전달 직후 그 엣지 몫 pending 수) + 단건과 같은 판정 `notTakenWhy` ·
+  ③ 구분자 두 번(' ·  · ') → 서버 문구는 구분자 없이, 화면이 붙인다 · ④ 저장 화면의 '버린 비밀' 안내가 자동 수집 문구를 가렸다 → 함께 보인다 ·
+  A busy 를 'edge-pull' 로 → 'edge-busy' · B 시한 산수(엣지 대기 15초 + pull 15초(재시도 0) + 여유 5초 ≤ 중앙 45초 — 시험 고정) · C 응답 상한 12초(`nudgeWithin`) ·
+  전체 새로고침은 전달을 수집보다 먼저 시작 · D 실패 문구의 pull 주기를 엣지마다 · E 저장 감사를 전달 전에(시험이 소스 순서 고정).
+  **Chromium 확인에서 드러나 함께 고친 것**(같은 판 · 시험 ⑮ · web storageCollectText): 중앙 장비 '수집' 버튼이 장비가 응답하지 않아도(EHOSTUNREACH · 인증 실패)
+  '수집 완료 — 갱신됨' 이었다(v3.113 이전부터 — 수집이 **끝났다** 를 **성공했다** 로 말했다). 이제 이번 실행이 남긴 스냅샷(`collectedAt ≥ 시작`)에 오류가 있으면
+  200 `{ok, collected, failed:true, reason:'수집했지만 장비 응답이 실패했습니다 — 사유'}`(관리자 전용 라우트 · `capStr` 300) · 화면은 `r.failed` 면 사유 그대로.

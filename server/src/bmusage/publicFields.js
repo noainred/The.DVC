@@ -11,15 +11,17 @@
  *   · 행 열은 `usage_latest`(bmusage/db.js 의 CREATE TABLE + PERF_TABLE_COLS)에서 JSON 열을 뺀 것과 **같아야** 한다(시험이 PRAGMA 로 대조).
  * 꼴(값):
  *   'str' 글자(숫자 · 불리언은 글자로 · 객체는 '') · 'strOrNull'(null = 그 경로가 없다 · '' = 가렸다 — maskTargetAddress) · 'num'(문자열 수치 → 수 · 못 읽으면 null) ·
- *   'bool'(true 만 참) · 'boolOrNull' · 'strList' · 'pathList'('idrac' · 'os' 만) · 객체(같은 꼴 표 — 한 단계씩).
+ *   'bool'(true 만 참) · 'boolOrNull' · 'strList' · 'pathList'('idrac' · 'os' 만) · 객체(같은 꼴 표 — 한 단계씩) ·
+ *   'at'(대상 안의 엣지 시각 — 수신 시각으로 자르고 원본은 그 객체의 atRaw · 2026-12-17 11-20 의심 정리).
+ *   수치('num' · 'at' · 행 'ts')는 **십진 표기만**(central/bmUsageEdgePull.js decNumOrNull — '0x10' 은 null).
  */
 import { PERF_COL_NAMES, PEAK_SQL_COLS, PEAK_META_COLS } from './perfCols.js';
 
-const LICENSE_SPEC = Object.freeze({ tier: 'str', label: 'str', matched: 'str', source: 'str', names: 'strList', count: 'num', expired: 'num', evaluation: 'bool', at: 'num' });
+const LICENSE_SPEC = Object.freeze({ tier: 'str', label: 'str', matched: 'str', source: 'str', names: 'strList', count: 'num', expired: 'num', evaluation: 'bool', at: 'at' });
 /** bmusage/hbaBasis.js recordHbaBasis 가 남기는 모양(summarizeHbaBasis 개수 + 출처 · 대표값 · 시각 · OS 쪽 사실). */
 const HBA_BASIS_SPEC = Object.freeze({
   ports: 'num', dataRate: 'num', nominal: 'num', noSpeed: 'num', clamped: 'num', blanked: 'num', nominalOver: 'num', unread: 'num',
-  src: 'str', rep: 'str', at: 'num', clampMaxPct: 'num', overBlank: 'bool',
+  src: 'str', rep: 'str', at: 'at', clampMaxPct: 'num', overBlank: 'bool',
   osFallback: Object.freeze({ ports: 'num', nominalOver: 'num', noSpeed: 'num', unread: 'num' }),
 });
 

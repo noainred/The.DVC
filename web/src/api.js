@@ -194,12 +194,20 @@ export function permissionInfoFor(message) {
 /** 이 메시지의 원본 HTTP 정보(상태·경로) — 상태코드가 필요한 화면용. 없으면 null. */
 export function httpInfoFor(message) { return memoHit(message); }
 
+/**
+ * '파일을 못 읽음' 503(reason = 영문 코드 …Unreadable · detail = 한국어 조치)이면 그 detail, 아니면 ''. httpFail 과 화면 결과 변환
+ * (installerVersionText.js deployFailResult)이 함께 쓰는 판정 하나(보안 잔여 11-27 반증 5회차 nit N3 — 정규식 사본이 갈라지지 않게).
+ */
+export function unreadableDetail(data) {
+  return data && typeof data === 'object' && typeof data.reason === 'string' && /^[a-z][A-Za-z]{2,40}Unreadable$/.test(data.reason)
+    && typeof data.detail === 'string' && data.detail.trim() ? data.detail : '';
+}
+
 /** !res.ok 공통 처리 — 사유를 살리고 상태·경로를 사이드 채널에 보존한다. */
 function httpFail(path, res, data) {
   // 전체 점검 30회차 A(재현): '파일을 못 읽음' 503 은 reason 에 영문 코드(registryUnreadable · settingsUnreadable 등 — 엣지 계약)를, detail 에 한국어 조치를 싣는다.
   //   예전에는 코드가 그대로 메시지가 되어(그리고 아래 serviceDownKind 가 '업그레이드 중' 으로 바꿔) 사람이 할 일이 보이지 않았다 — detail 을 메시지로.
-  const unreadable = typeof data?.reason === 'string' && /^[a-z][A-Za-z]{2,40}Unreadable$/.test(data.reason) && typeof data?.detail === 'string' && data.detail.trim();
-  const msg = (unreadable ? data.detail : '') || data?.reason || data?.error || `${path} -> ${res.status}`;
+  const msg = unreadableDetail(data) || data?.reason || data?.error || `${path} -> ${res.status}`;
   const err = new HttpError(msg, { status: res.status, path, body: data });
   noteHttpError(msg, err);
   return err;

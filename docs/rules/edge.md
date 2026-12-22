@@ -37,7 +37,20 @@
 - (다음 점검 ②③ 추가) 봉투 powerCapVer/powerCaps(서버별 PowerCap) · 엣지 전력 알림 발송 기록(랙 키) — 정제 화이트리스트 · 랙 법인은 중앙이 · 버전 안내는 old-version 만
 - (v2.976) 집중 모니터링 엣지 대행 — 중앙이 깨우고(wake) 엣지가 2초마다 동기화 · 개별 토큰만 · 맡은 대상만 받음 · validUntil 30초 보류 시한
 - (다음 작업 2026-11-19 ⑤) 베어메탈 사용률 봉투 정제 — 대상 · 행은 아는 필드 표(엣지 export 와 같은 표 · export ⟺ 표 시험) · 행 시각은 수신 시각으로(원본 atRaw) · 수신 상한 초과는 kind too-large(공용 사다리)
+- (보안 잔여 11-27 추가) 옛 방식 엣지(UPGRADE_EDGES · upgrade.json edges)의 평문 HTTP — S-09 판정 재사용 · 동기화 · 적용 직후 push · 싱크 세 곳 · 뺀 엣지가 있으면 결과에 reason(L2 — 엣지 자동 업그레이드 절 안)
+- (보안 잔여 11-27 추가) 본문 파싱 전 판정 · 오류 처리기는 기록하지 않는다 — lastUsedAt 은 centralRouter 인증 미들웨어 한 곳(L4)
 - (v3.73.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
+- (v3.104.0 결정 D7) 담당 엣지 이관 — 다섯 등록부 setAgentMany(담당만 · 비밀 승계) · 새 담당은 중앙이 아는 엣지만 · Veeam 개별 토큰 · CVP 판 · 장비별 감사 줄 · CVP 옛 담당 장애 정리
+- (v3.107.0 vCenter 법인 전환 1단계) 엣지 vCenter 등록 요약 — 비밀 · 계정 · 지역 없음 · 판 번호(gen) · 못 읽음은 목록 없이 · 중앙 대조(낡은 엣지는 충돌에서 뺌 · 못 받은 목록은 0 아님) · 저장 실패 되돌림
+- (v3.111 vCenter 전환 설계 정렬) 설계서대로 — 전환 절차 나는 '양쪽 등록 — 전환 준비'(준비 엣지 인벤토리를 받아 두기만) → 관리자 '법인 관리로 전환'(미리 보기 수치 나란히 · 한 번의 쓰기 · 한 주기 '전환 중') · 공유 토큰은 받아 두고 '승인 대기 — 개별 토큰 필요' · 자동 = 법인 · 지역 둘 다 · 승인도 둘 다 · 법인 관리 항목 중앙 삭제 409 · 계정 · 비밀번호 숨김 · 엣지 이관에 vCenter · 등록부 못 읽음 503
+  - (v3.111 반증 1~3차 — 회귀 `test/edgeVcAlign3111.test.js`) 준비 엣지는 **그 vCenter 의 법인 = 그 엣지에 관리자가 정한 법인**일 때만(엣지 기본값 · 수집 서버 등록부의 사용자 매칭 datacenterId 만 —
+    이름 맞춤 · 엣지 자기등록 datacenter 값 · 검증 안 된 자기등록 · 표시 이름 중복은 근거가 아니다 — `central/vcPrep.js corpMaps`) · 근거 없는 엣지 회신은 '중앙 확인 대기'(주소 · 지역 · 법인을 싣지 않음) ·
+    법인 관리 항목의 인벤토리는 담당 엣지만(TOFU 없음) · 전환 실행은 미리 본 담당 엣지에 묶임(expect — 없으면 400) · 엣지 이관은 받을 엣지가 그 id · 주소를 올리고 있을 때만(notListed) ·
+    공유 토큰 요약 상한(이름 20 · 항목 50 · 7일) · 같은 내용은 5분에 한 번만 다시 씀 · 로컬 수집 프로세스 상태를 못 읽으면 '모름'(전환 막음).
+    남긴 것: 작업 기록 법인별 묶음(`central/edgeAuditCorp.js`)은 표시용이라 이름 맞춤 근거를 그대로 쓴다 · 공유 토큰 /inventory 경로(예전부터)는 이번 범위 밖.
+- (v3.110.0 vCenter 법인 전환 4단계) ~~전환 절차 나 — 중앙 직접 수집을 유지한 채 '전환 중' · 그 엣지 인벤토리만 받음 · 한 주기 + 수량 대조(한쪽만 0 · 목록 없음 · 오래된 값은 불통) · 마침에 비밀번호 삭제 · 표지 시한 24시간~~(v3.111 에서 설계대로 바꿈 — 시작 · 취소 · 자동 마침 · 24시간 시한 없음) · direct 항목의 엣지 소유는 귀속 · 배포에 안 씀(유지)
+- (v3.109.0 vCenter 법인 전환 3단계) 승인 대기 · 자동 등록(엣지 기본값) · 거절 목록 · 법인에서 삭제됨은 확실한 목록에서만(잘림 제외) · 인벤토리 주인 · 같은 주소 다른 id 는 승인 안 함 · 스냅샷은 담당 엣지 자료만
+- (v3.108.0 vCenter 법인 전환 2단계) 법인 관리 표지 — 중앙 비밀 없음 · 지역 · 점검중만 중앙 · 저장값에서만 바꿈(normalize 금지) · 전환은 '일치' + 신선한 엣지 하나 + 자료 주인 같음 · 요약 반영은 수신마다 대조(다를 때만 씀)
 
 ## 본문
 
@@ -705,6 +718,18 @@
     D. 같은 엣지가 같은 대상 버전으로 **백오프 상한(6시간)에 닿을 만큼 연속 실패**(10분 주기면 7번째)하면 `alerts.js notify` 로 한 번 알리고(key `edgesync:<id>|<버전>`), 그 뒤
        성공하면 `:close` 로 해소를 한 번 알린다(`edgeSyncAlert` 순수 — 백틱·별표 없음). ~~알린 사실은 메모리뿐~~ → ✅ **v2.938 해결**: 연속 실패 수·알린 사실을 upgrade-status.json `edgeSyncState` 로 재시작을 넘긴다(`persistState`·`restoreState` · 백오프도 이어진다 — 회귀 `edgeSyncPersist2938`).
        알림 발송이 던져도 동기화는 계속된다.
+  · **보안 잔여 11-27 L2 — 옛 방식 엣지의 평문 HTTP**(판정 `upgrade/legacyEdgePolicy.js legacyEdgeTransportIssue` — S-09 와 같은 `evaluateCollectorUrl` 을 `existing:null` · source internal 로 ·
+    규칙 원문 `server/CLAUDE.md` S-09 줄 · 회귀 `server/test/secResidual1127EdgeRelay.test.js` L2-1~L2-12 · 웹 `upgradeEdgeSyncText`):
+    이 목록의 엣지에는 엣지 관리자 토큰(Bearer)과 번들이 실린다. 원격 `http://` 는 https · 루프백 · `COLLECTOR_HTTP_ALLOW` 가 아니면 `legacyDropped` 에 code `insecure-http` · 한국어 사유로 **말하고** 뺀다
+    (저장값 승계 · 관리자 예외 없음 · 해석 못 하는 URL · http(s) 가 아닌 스킴은 `invalid-url` 로 거부 — fail-closed). 동기화(`legacyEdgesOf`) · 적용 직후 push(`manager.pushToEdges` — 감사가 놓친 판정 0개 형제 경로) ·
+    싱크(`pushBundleToEdge` — 실제로 보낼 조립 URL 을 번들 파일 읽기 전에) 세 곳이 같은 판정을 탄다.
+    ⚠ 동기화 화면의 '뺀 옛 방식 엣지' 는 **기능이 꺼져 있어도 계산한다**(수동 적용도 push 한다). 뺀 엣지가 있으면 `idle` · `no-edges` · `pushed` 결과에 `reason` 을 싣고, 웹은 reason 이 있는 이 결과를 경고로 읽는다
+    (이 결과들은 예전에 reason 이 없었고 그것이 신호다 — 새 결과 코드를 만들지 않아 서버 ↔ 웹 1:1 시험을 유지했다). 평문 집합이 바뀔 때만 콘솔 1줄 · 같은 origin 중복은 `duplicates` 로 따로(manager 가 콘솔에) ·
+    형식 오류 항목의 계정 부분은 가린다(길이 먼저 · 반복 상한 정규식).
+    남긴 것: 기존 원격 http 옛 방식 엣지를 승계 없이 즉시 중단(fail-closed — S-09 의 '저장값 동일 → 경고' 와 일부러 다르다 · 관리자 토큰이 실리므로 · 사용자 확인 대상) · 그 중단에 알림(sendAlert)이 없다 ·
+    `POST /api/upgrade/edge-sync` 응답 `ok` 는 여전히 idle · no-edges 면 true(화면은 run.reason 으로 경고 — API 소비자는 어긋남) · `remoteBase` + `UPGRADE_TOKEN` 의 평문 HTTP 경로 ·
+    `UPGRADE_TLS_INSECURE=true` 면 https 엣지에도 인증서 검증 없이 토큰 · 자가 점검 wan-transport 가 옛 방식 엣지를 세지 않음 · `legacyDropped.slice(0,10)` 의 총수가 화면에 없음 ·
+    `upgrade/settings.js` 요약의 `edges` URL 에 계정부가 그대로(관리자 전용 · 기존) · `*.localhost` 이름이 루프백으로 판정됨(S-09 에서 물려받음 — 추정). 이 버전으로 올라가는 그 한 번은 옛 프로세스가 push 하므로 평문 엣지도 받는다(추정).
 - **등록 폼의 '담당 엣지'·'DataCenter' 는 자유 입력이 아니라 기존 목록에서 고른다 — 서버도 같은 규칙을 집행한다**
   (`cvp/formChoices.js pickAgent`·`pickDatacenter` + 웹 `cvpText.choiceOptions`, v2.609 — 사용자 요청 "엣지 이름과 데이터 센터를
   콤보박스로 … 오타/대소문자 방지"):
@@ -1021,7 +1046,117 @@
      바뀌는 것은 예전 bad-body 였던 이 경우의 kind · 사유뿐이다. 이 사다리를 쓰는 화면 문구 맵 다섯(edgeLogText FETCH_KIND_TEXT · EmptyInvModal · focusMonText WAKE_TEXT · isiduText EDGE_CALL_TEXT · tokenCheckText)에 too-large 를 넣었다
      (그 밖 호출부 — bmTop · bmCapacity · bmLogs · bmCompare · bmPerfOps · 스냅샷 대행 — 는 kind · reason 을 그대로 넘긴다 · kind 로 분기하는 서버 코드는 edgeLogPull 의 접두 규칙 · routes/api/{edgeLog,bmFolders,bmCompare,bmTop}.js · central/isiduRemote.js 이고(재확인 정정 — 처음엔 '접두 규칙뿐' 이라 적었다), 어느 곳도 too-large 를 따로 고르지 않아 bad-body 와 같은 갈래로 간다. 웹의 kind 원문 표시 두 곳(bmUsageText 마지막 시도 문구 · BmCollectHealth 마지막 시도 칸)은 공용 낱말 표 `EDGE_PULL_FAIL_LABEL` 로 바꿨다).
   ④ 엣지 스냅샷 응답 정제의 code 표는 `bmusage/snapshot/command.js SNAPSHOT_CODES` 하나(예전 사본에 auth-unresolved 가 없어 엣지의 ‘참조 미해석’ 이 ssh-error 로 바뀌었다).
+  ⑤ (2026-12-17 11-20 의심 정리) 대상 안 시각 license.at · hbaBasis.at 도 수신 시각으로(원본 그 객체 atRaw) · 봉투 수치는 십진 표기만(`util/decNumOrNull.js` — 하위 정제기 포함) · 버린 수를 엣지 표에 · 정비 창 배포 응답 `serverNow` 로 엣지가 중앙 사건 시각을 자기 시계로 옮김. 상세 `docs/rules/idrac-server.md` '11-20 남은 의심 정리'.
+
+- **본문 파싱 전 판정(`bigJsonGate` 판정기) · 오류 처리기는 기록하지 않는다 — 엣지 토큰 `lastUsedAt` 은 centralRouter 인증 미들웨어 한 곳**(보안 잔여 11-27 L4 · 2026-11-08 감사 B-3 ·
+  회귀 `server/test/secResidual1127Csp.test.js` T1~T6):
+  - `central/agentTokens.js resolveAgentByToken` · `routes/central.js resolveCentralAuth` 는 **기본으로 사용 시각을 쓰지 않는다**(캐시 무효 시 동기 읽기 · 손상 보존 rename 은 남는다 — '순수' 라 적지 말 것).
+    기록은 `record === true`(엄격 — 'yes' · 1 은 기록 안 함)를 주는 centralRouter 인증 미들웨어 한 곳뿐이고, 자리는 **인증 성공 직후 · 이름 바인딩 대조 전**이다(lastUsedAt 의 뜻 보존 — 바인딩 403 요청도 '사용' 으로 센다 · T4 고정).
+  - 예전에는 게이트(index.js) · 오류 처리기 · centralRouter 세 곳이 같은 판정을 하며 각자 동기 원자적 쓰기를 했다('부작용 없는 조회' 주석이 틀렸다). 의도한 변화: 게이트 503 · 본문 400/413 으로
+    라우터에 닿지 못한 요청은 더는 lastUsedAt 을 찍지 않는다(토큰 적용 확인은 health-probe — 라우터 경로라 영향 없음). 직접 호출하는 시험은 `{ record: true }` 를 넘긴다.
+  - 남긴 것: 세션 판정기(resolveTokenUser → sessionState.lastActivity)의 '처음 본 활동 시각' 기록은 그대로(auth/ 범위 밖 — 주석만 정확히) · 기록 위치를 바인딩 대조 뒤로 옮기는 개선은 뜻 변경이라 하지 않았다 ·
+    `central/tokenApplyJob.js:128` 주석의 '(resolveAgentByToken)' 는 찍는 곳이 이제 centralRouter 인증 미들웨어다 — 다음에 그 파일을 만질 때 고칠 것.
+
 - **(v3.73.0) 실제 OS 게스트 조회 — 엣지 로컬 실행**(상세 `docs/rules/vcenter.md` '(v3.73.0 추가) 실제 설치 OS 5단계'): 중앙 `GET /api/central/os-scan-config`(범위가 다른 엣지의 vCenter 면 꺼짐 · 못 읽으면 503) →
   엣지 `agent/osScanConfigPull.js` → 엣지 osScanner(자기 vCenter) → `agent/osScanPush.js`(gzip · 청크 · 세대가 바뀌었거나 1시간마다 · 0건도 상태 청크) → 중앙 `POST /api/central/os-scan`(BIG_JSON · `central/osScanEdge.js`).
   새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
   이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs373edge`(실제 centralRouter · 가짜 중앙).
+
+- **(v3.104.0 결정 D7 — 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나') 담당 엣지 이관**(`server/src/edgemove/index.js` · `routes/admin/edgeMove.js` · 화면 `#/settings/edge-move`):
+  - 스토리지 · SAN 스위치 · PDU · Veeam · CVP 등록부에 `setAgentMany(ids, agent)` 를 두었다 — **담당(agent)만** 바꾸고 접속처가 같으니 비밀은 승계 · 쓰기 한 번 · 쓰기 성공 뒤 메모리 ·
+    대소문자만 다르면 같은 엣지(same) · CVP 는 '주소 + 담당' 중복을 옮긴 뒤에도 지킨다(같은 묶음 안의 두 대도 — `next` 와 견준다). 판정(누가 수집하나)은 각 등록부 `devicesForThisNode` 그대로.
+  - 새 담당은 '' 또는 **중앙이 아는 엣지**(knownAgentNames)만 — `cvp/formChoices.js pickAgent` 재사용. '등록부에만 남은 이름'(걷어낸 엣지일 수 있다)으로는 옮기지 않는다(반증 M2).
+  - 받을 수 없는 엣지로는 그 종류를 옮기지 않는다(반증 M1): Veeam = 개별 토큰 엣지만(`/veeam-config` 가 공유 토큰 403 · 토큰 목록을 못 읽으면 모름 → 막음) · CVP = 판을 아는데 `MIN_CVP_EDGE_VERSION` 미만이면 거절(모르는 판은 옮기고 결과에 주의).
+  - 감사는 **장비마다 한 줄**(`logAuditMany` · target `<종류> <이름> [<id>]` · detail `<전> → <후>`) — 20대 요약은 되돌릴 근거가 못 됐다(반증 L4). 건너뜀 · 실패도 줄을 남긴다.
+  - CVP 를 옮기면 옛 담당의 열린 장애(`cvp_fault_state`)를 지운다(`cvp/db.js deleteFaultsExceptAgent` — 걷어낸 엣지는 다시 push 하지 않아 장애가 영구히 남았다 · 반증 M3).
+  - 중앙 전용(엣지 노드 POST 409 `edge-node`) · 게이트 관리자 ∧ 조회 · 쓰기 전체 범위 ∧ 관리자 판본(데모 403) · 등록부를 못 읽으면 그 종류만 unreadable/거절. 회귀 `server/test/edgeMove3104.test.js`(변이 21건 중 20 — 남은 1건은 rowOf 의 비밀 칸 추가로, 상위 목록 함수가 이미 비밀을 빼 동등 변이).
+  - 남긴 것(타협): agent 를 가진 다른 등록부(~~`veeam/em/registry.js`~~ — v3.111 정정: Veeam EM 등록부에는 agent 칸이 없다(사용자 결정 '중앙 직접') · `bmstor/registry.js` · `focusmon/registry.js`)와 iDRAC 스캔 배정(엣지별 IP 대역 — 장비 단위가 아니다)은 옮기지 않는다 ·
+    옛 담당 앞으로 쌓인 '지금 수집' 대기열(storage · pdu · sanswitch `collectRequests`) · 옛 엣지의 스토리지 스냅샷(`central-agent-storage.json` — 새 담당의 보고가 오면 최신 시각이 이긴다) · CVP 옛 담당의 장비 · 포트 행(화면은 현재 담당으로 거른다)은 그대로 ·
+    `knownAgentNames` 가 수집 서버의 id 와 표시 이름을 둘 다 넣어 같은 엣지가 두 줄로 보일 수 있다(기존 등록 폼과 같은 문제 — 반증 L1).
+- **(v3.106.0 결정 D11 · D12 — 제안서 4판 '법인 포탈 작업 기록(전수) … 중앙으로 모음') 엣지 작업 기록 중앙 수집**(엣지 `agent/auditPush.js` · 중앙 `central/edgeAudit.js` ·
+  `POST /api/central/audit-report` · 조회 `GET /api/admin/audit/edges(/:key)` · 화면 감사 로그 아래 '엣지(법인 포탈) 작업 기록' · 회귀 `server/test/edgeAudit3106.test.js` 변이 21/21):
+  - 엣지는 audit.ndjson 원문 줄을 보내고 **중앙이 받았다고 답한 뒤에만** 커서(마지막 줄 + 앞 두 줄 sha1 창)를 옮긴다. 507 · 403 · 5xx 면 그대로 · 잘려 받으면(truncated) 받은 만큼만.
+    커서 줄이 보관 파일로 밀려났으면 커서 달 이후 → 보관 전부에서 찾고, 못 찾으면 '커서 잃음' 경고 후 되찾기(recover)로 겹쳐 보낸다(시각으로 거르지 않는다 — 반증 M2).
+  - 중앙: 개별 토큰 전용 · 아는 칸만 · **달 파일 = 수신 달**(엣지 시각으로 정하면 1970 · 음수 연도 줄이 옛 달로 가 곧바로 정리되고 달마다 상한을 새로 받았다 — 반증 H1 · H2) ·
+    모든 줄에 recvAt · 같은 묶음은 묶음 id 로 버림 · **줄 해시 중복 버림은 되찾기 묶음에만**(같은 밀리초 · 같은 내용 두 작업은 바이트까지 같은 줄 — 반증 M1) ·
+    한 달 파일 상한(EDGE_AUDIT_MONTH_MAX_BYTES) 507 + 색인 full 표지 + 콘솔 · 정리는 전 엣지 최근 달 기준 시계 의심.
+  - 남긴 것(타협): 엣지 쪽 보내기 대기(보관 파일 포함 3년)는 별도 용량 상한이 없다(D9 '기간+용량' 의 용량 축은 엣지 audit.js 줄 수 상한 + 보관 3년이 대신한다) ·
+    중앙 재시작 직후 응답을 잃은 묶음은 중복으로 남을 수 있다(묶음 id 기억이 메모리) · 세 줄이 통째로 같은 묶음이 되풀이되면 커서가 모호하다 · 엣지 기록 내려받기(D11 민감 조회 기록 대상)는 아직 없다.
+  - (v3.111 작업 기록 설계 정렬 — 상세 `docs/rules/security-api.md` v3.111) 엣지 줄의 이음(prev) 대조 · 끊김(brk) · 새로 시작(rst) · 커서 잃음(lost) 엣지별 경고 · 첫 전송에 보관 기간 안 보관 파일 ·
+    예전 판 커서 엣지의 보관분 한 번 보내기(backfill — firstAt 응답 기준 · bf 표지) · 묶음마다 보내기 상태(st)와 빈 묶음 · 법인별 묶어 보기(`central/edgeAuditCorp.js`) · 새 칸(전 · 후 값 · 사유 · 묶음 · 합친 기록)의 중앙 정제 화이트리스트.
+    회귀 `server/test/edgeAuditChain3111.test.js`.
+- **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
+  (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
+  - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).
+    **비밀번호 · 계정 · 지역은 싣지 않는다**(결정 D3 · V3 — 지역은 범위 판정 입력이라 중앙 등록부 값). 등록부를 못 읽으면(read-error · 손상) 목록 없이 `unreadable` 만 — 마지막 목록을 지금 등록으로 올리지 않는다.
+  - 판 번호 gen = max(지금, 직전+1). 중앙은 직전보다 작은 gen 을 15분 안이면 버리고(늦게 도착한 옛 판), 그 뒤면 받는다(엣지 재설치로 gen 이 작아진 경우).
+  - 중앙 정제: 개별 토큰만(~~공유 토큰 403~~ → v3.111 V4: 받아 두고 '승인 대기 — 개별 토큰 필요') · 이름 = 인증된 엣지(**64자 초과는 거절** — 자르면 앞 64자가 같은 두 엣지가 한 기록을 덮는다) · 아는 칸만 · 엣지당 500 · 엣지 1,000 상한 ·
+    엣지 시각은 수신 시각으로 자름 · 보관 파일을 못 읽으면 덮어쓰지 않고 503 · **저장 실패면 메모리도 되돌린다**(500 을 받았는데 조회에는 새 값이 보이던 반증 7).
+  - 대조: 상태 일곱(일치 · 주소 다름 · 양쪽 등록 · 법인에만 · 중앙에만 · 충돌 · 중앙 관리). **낡은 엣지(20분)의 같은 id 는 충돌로 세지 않고** 'stale-dup' 표지만(걷어낸 엣지가 영원히 충돌을 남기던 반증 1 —
+    기록 지우기 DELETE 로 뺀다, 작업 기록 남김) · 목록을 한 번도 못 받은 엣지의 vCenter 수는 **null('—')**(0 이 아니다 — 반증 2) · 담당 엣지가 못 읽음 · 낡음이면 '중앙에만' 행에 'owner-unreadable'(빠졌다고 단정하지 않는다).
+  - 조회 · 지우기는 관리자 판본(`isAdminDetailUser`) + 전체 범위만 · 중앙 등록부를 못 읽으면 503 registryUnreadable · 엣지 포탈에서 열면 응답 isEdge 로 화면이 안내만 보인다.
+  - 남긴 것(타협): 바뀐 것이 없어도 5분마다 전체 요약을 보낸다(diff 없음 — 크기가 작아 단순함을 택함) · 걷어낸 엣지 기록은 자동으로 지우지 않는다(사람이 지움) ·
+    2단계(중앙 '법인 관리' 항목 자동 생성 · 비밀번호 삭제) 이후는 아직이다 — 이 단계는 동작 변화 없음.
+- **(v3.111 vCenter 전환 설계 정렬 — 사용자 '설계서에서 벗어나는 구현은 하면 안 돼, 설계와 다르게 구현된 점이 있다면 모두 고쳐야 돼' · 시안 `docs/design/corp-federation-vcenter` 대조 V1~V20)**
+  (`central/vcPrep.js` directPrepOwners · `central/vcCorp.js` convertToCorp(가 · 나 한 함수) · listCorpVcentersForMove · setCorpAgentMany · `central/edgeVcRegistry.js` compare · 공유 기록 ·
+  `routes/central.js` vc-registry-report · /inventory(prepFor) · `routes/admin/vcenters.js` 목록 열 · DELETE 409 · `edgemove/index.js` vcenter 종류 · 회귀 `edgeVcAlign3111`):
+  - **전환 절차 나(V1)** = 설계 순서: ① 같은 id 를 엣지에 등록 → 대조 '양쪽 등록 — 전환 준비'(화면 자료는 중앙 수집분 그대로) ② 준비 엣지(prepAgent — 같은 주소 · 신선한 개별 토큰 엣지 하나 · 못 읽음 아님 ·
+    로컬 수집 프로세스 아님 · 충돌 아님)의 /inventory 를 **받아 두기만**(store 는 collectMode 'site' 만 엣지 자료를 싣는다) — 판정은 대조 하나에서 나오고 수신 · 수집 주기 정리(pruneInventory directOwner) · 화면이 함께 쓴다.
+    보관 파일을 못 읽거나 판정이 던지면 아무도 준비 엣지가 아니다. 5초 캐시 조건 문자열 · vcenterConfigGeneration 무효화는 그대로.
+    ③ 관리자 '법인 관리로 전환'(일치 행과 같은 버튼 · 같은 /convert) — 미리 보기에 항목별 **중앙 · 엣지 VM · 호스트 수를 나란히** · 지워질 비밀번호 수 · 차이가 크거나 한쪽을 모르면 막음(수치와 함께 제외) ·
+    실행은 같은 판정을 다시 하고 **한 번의 쓰기**(mutateCorpEntries — 수집 방식 · 주소가 그대로인지 확인 → site · 계정 · 비밀번호 지움 · 법인 관리 · corpSwitchedAt) · 감사는 항목마다 한 줄(관리자 이름 · 전 → 후 값 · 비밀은 '지움' 여부만).
+    `corpSwitchedAt` 뒤 한 주기(SWITCH_MIN_MS 5분) 동안 대조 상태 '전환 중'. ④ 되돌림(revertToCentral)은 유지(corpSwitchedAt 도 뗀다).
+  - 옛 흐름 제거: start/cancel/finish/expireDirectSwitches · 24시간 시한 · `/switch{,/check,/cancel}`(404) · 요약 수신 시 자동 마침 · 웹 버튼. 디스크에 남은 `corpSwitch` 는 **무해**(인벤토리 근거 · 상태에 안 씀)하고 다음 저장(saveRegistry)에서 뗀다.
+  - **V4** 공유 토큰 요약: 403 대신 받아 두고(이름은 `?agent=`/헤더 · 없으면 400 · 공유 기록은 개별 기록과 따로 · 이름 100개 상한) 응답 `needAgentToken` · 그 id 만 있으면 상태 'need-token'(승인 대기 — 개별 토큰 필요 · 승인 불가) ·
+    같은 id 에 개별 토큰 기록이 있으면 'shared-token' 표지만. 공유 기록은 준비 엣지 · 충돌 · 자동 등록 · centralView 의 근거가 아니다. 엣지는 콘솔 경고 + 화면 안내.
+  - **V5 · V6** 자동 등록 = 그 엣지에 법인 · 지역이 **둘 다** 정해져 있을 때만('자동' 칸 없음 — 옛 파일의 auto 는 읽지 않는다) · 기본값 저장 · 승인 모두 법인 · 지역 필수(need-placement · need-datacenter).
+  - **V8** 엣지 요약에 pollIntervalSec(0..86400) · timeoutMs(0..600000) 정수 — 중앙은 정제(아니면 null)하고 **보기만**(대조 엣지 칸 · vCenter 수정 창 '법인 쪽 수집 설정'). **V9** 새 법인 관리 항목 maintenance:false.
+  - **V10** 엣지 이관 화면 종류 'vCenter(법인 관리)' — corpAgent 만 바꾸고(인벤토리 소유도 넘김) 비밀은 옮기지 않는다 · 개별 토큰 엣지만 · 중앙('')으로는 거절(되돌림을 쓴다) · 작업 기록은 이관 공통 줄.
+  - **V11** 충돌 문구 '충돌 — 다른 엣지와 같은 id' · 법인 관리 행은 corpAgent 가 주인이고 다른 엣지가 같은 id 를 올리면 'conflict' 표지만(옛 corp-agent-diff 없앰). **V12** 표지 'owner-unreadable'(법인 등록분 못 읽음) ·
+    'owner-stale'(등록 요약 낡음 + lastRecvAt — 화면이 마지막 수신 시각을 붙인다) 둘로 나눔. **V14** 엣지에만 = '승인 대기' · 중앙 직접 + 다른 주소 = 'host-diff'(주소 다름 · 양쪽 주소를 사유에 · 전환 대상 아님).
+  - **V13** vCenter 목록 열: 법인 · 지역 · 관리 주체 · 담당 엣지 · 등록 상태(대조와 같은 게이트 — 전체 범위 ∧ 관리자 판본 ∧ 중앙일 때만 regInfo · 아니면 '—'). **V16** 엣지 포탈 목록 맨 위 한 줄(이 등록은 중앙에 올라갑니다 ·
+    마지막 올린 시각 · 중앙이 받은 판 gen) + 중앙 배정(법인 · 지역) 읽기 전용 열 · centralView 에 datacenter.
+  - **V17** 중앙 등록부를 못 읽으면 vc-registry-report 503(registryUnreadable · Retry-After) — 요약도 받지 않는다. **V19** 법인 관리 항목은 중앙에서 지울 수 없다(registry removeVcenter 'corp-managed' → 라우트 409 · 버튼 숨김 —
+    옛 '지우면 거절 목록에 넣기' 는 없앰). **V20** 법인 관리 항목은 목록 응답에서 username · hasPassword 를 빼고 수정 창에서 계정 · 비밀번호 칸을 숨긴다(서버 corp-locked 는 그대로 거절).
+  - 바꾸지 않은 것(사용자에게 물을 항목): V7 거절(dismiss) 기능 · V18 판 번호 15분 창.
+  - 설계에 없지만 유지한 안전장치: 전환을 막는 조건(낡음 · 못 읽음 · 자료 주인 · 로컬 수집기 · 같은 주소 다른 id · 등록부 손상) · 법인 관리 항목은 corpAgent 자료만 · site 항목은 계정 없이 저장 ·
+    direct 항목의 엣지 소유는 귀속 · 배포에 안 씀 · 가져오기 · 로컬 수집기 배정 제외 · 요약 기록 지우기 API · 상한들 · 한쪽만 0 이면 불통 · 허용폭 · 실행 전 다시 확인 · removeVcenter 모듈 단계 거절 · 대조의 주소 재정규화(순수 함수 입력 방어).
+  - 시험 정리: `edgeVcSwitch3110` 은 지웠다(옛 흐름) — 이어 쓰는 근거(vcenterConfigGeneration)는 `edgeVcAlign3111` · `revRecoverySweep11b` 표 · `staleSnapshotSweep126` 분류표(routes/central.js 는 스냅샷을 더 읽지 않음) · `settingsUnreadSweep112` 목록 줄 정규식 갱신.
+- **(v3.110.0 vCenter 법인 전환 4단계 — 전환 절차 나(중앙 직접 수집 → 법인) · 결정 V6 · V7 · 사용자 '4단계까지 진행해')** — ⚠ **v3.111 정정**: 아래 시작 · 전환 중 표지 · 24시간 시한 · 자동 마침 · 취소 · 지금 확인은
+  설계서(관리자 '법인 관리로 전환' 한 번)와 달라 없앴다(위 v3.111 항목). 취소선 아닌 줄(direct 소유 귀속 · 배포 제외 · 한쪽만 0 불통 · 세대 무효화 · vcenter.stale)은 유지.
+  (`central/vcCorp.js` startDirectSwitch · cancelDirectSwitch · finishDirectSwitches · `vcenter/registry.js` corpSwitchAgent · CORP_SWITCH_MAX_MS ·
+  `POST /api/admin/vcenter-edge-registry/switch{,/check,/cancel}` · 회귀 `edgeVcSwitch3110`):
+  - ~~대조 '양쪽 등록'(중앙 direct + 엣지 같은 id) 중 같은 주소 · 신선한 엣지 하나 · 자료 주인 같음 · 못 읽음 아님 · 로컬 수집 프로세스 아님만 시작(switchable). 시작은 중앙 수집 정상만 보고 `corpSwitch {agent, since, central}` 를 붙인다 — 중앙 수집은 끊지 않는다.~~
+  - ~~전환 중에는 **그 엣지의 /inventory 만** 받는다(다른 엣지 · 공유 토큰은 그대로 403). 표지는 요청 본문으로 만들 수 없고 주소 · 수집 방식을 바꾸면 버린다(normalize).~~ (v3.111: 표지 없이 대조의 준비 엣지가 받는다)
+  - ~~마침(요약 수신 · 관리자 '지금 확인'): 한 주기(5분) 뒤 · 대조 '전환 중' · 주소 같음 · 그 엣지 신선 목록 하나 · 시작 뒤 올린 신선한 인벤토리 · VM · 호스트 수 허용 안(abs 2/1 · 5%) →
+    site · 계정 · 비밀번호 지움(V2) · 법인 관리. 사유는 바뀔 때만 lastCheck 에 쓴다.~~ (v3.111: 관리자 '법인 관리로 전환' 이 같은 수량 대조 · 허용폭으로 한 번에 바꾼다)
+  - 반증 6건(모두 시험): ① · ⑤ 표지가 떨어지거나(주소 변경 · 가져오기 · 되돌림 · 취소) direct 인 동안 남은 **엣지 인벤토리 소유를 귀속 · 설정 배포에 쓰지 않는다**(agentOwnsVcenter · edgeVcenterSet 이 direct 를 뺀다) ·
+    수집 주기 정리(store → `pruneInventory(ids, {directOwner})`)가 유효 전환의 담당 엣지 것 말고 지운다. ② 엣지 목록이 없으면 모름(null) · **한쪽만 0 이면 불통**(작은 vCenter 에서 빈 push 가 허용폭으로 통과했다).
+    ③ 등록부 원문 세대(`config.js vcenterConfigGeneration`)가 바뀌면 vcCollectModes 5초 캐시를 버린다(취소 직후 push 가 소유를 되살렸다). ~~④ 표지 시한 **24시간**(미래 시각도 무효) — 지나면 받지 않고 · 아무 엣지 요약 수신이 떼고 인벤토리를 지운다(작업 기록) ·
+    표지가 있으면 다른 상태보다 먼저 '전환 중'(취소 버튼이 늘 보인다 — 플래그 switch-expired · switch-edge-missing · multi-edge).~~(v3.111 에서 없앰) ⑥ 엣지 조각의 `vcenter.stale` 도 정상 아님.
+  - 남긴 것(타협): 변이 '마칠 때 대조 상태 확인 제거' · 'pruneInventory 의 !keep' 은 다른 조건과 같은 뜻이라 살아남는다(중복 방어) · 시한이 지난 표지는 엣지 요약 수신이 있어야 등록부에서 떼인다(그 전에도 효력은 없다) ·
+    전환 중 다른 엣지의 남은 소유 기록은 수집 주기 정리까지 남는다(귀속 · 배포에는 안 쓰임) · direct vCenter 의 소유 없음(TOFU 통과)은 예전 그대로.
+- **(v3.109.0 vCenter 법인 전환 3단계 — 새 vCenter 자동 표시 · 결정 V1 · V3 · V5 · 사용자 '4단계까지 진행해')**
+  (`central/edgeVcDefaults.js` edge-vc-defaults.json(설정 — 백업 대상) · `central/vcCorp.js` approveEdgeVc · autoAddFromEdge · removeCorpDeleted · dismissEdgeVc ·
+  `POST /api/admin/vcenter-edge-registry/{approve,dismiss,remove-deleted}` · `PUT|DELETE …/defaults/:agent` · 회귀 `edgeVcAuto3109`):
+  - '법인에만 있음' = 승인 대기. 승인 · 자동 등록은 **비밀번호 없는 법인 관리 항목**(collectMode site · managedBy corp · corpAgent = 올린 엣지)을 만든다. 지역은 반드시(범위 판정 입력 — 표준 지역 + 등록부에 쓰인 지역만), ~~법인 배정은 선택~~ → v3.111 V6: 법인도 반드시.
+  - 승인할 수 없는 행(approveBlock): 근거가 낡음 · 엣지가 못 읽는 중 · 중앙의 로컬 수집 프로세스 · 등록부가 받지 않는 id · 주소 없음 ·
+    **인벤토리 주인이 다른 엣지**(반증 1 — 남의 자료를 이 엣지의 법인 · 지역으로 귀속) · **같은 주소가 다른 id 로 중앙에 있음**(반증 2 — 같은 vCenter 를 두 번 셈).
+  - 스냅샷도 법인 관리 항목에는 담당 엣지(corpAgent)가 올린 인벤토리만 싣는다(`central/inventory.js siteInventoryForVc` — 아니면 '담당 엣지가 아닌 엣지의 자료' 대기 표시).
+  - 자동 등록: ~~그 엣지 기본값이 자동 ∧~~(v3.111 V5: '자동' 칸 없음 — 법인 · 지역 둘 다 정해져 있으면 자동) 지역이 지금도 유효 ∧ 법인이 있으면(없어지면 멈추고 승인 대기 · 응답 corpAuto.blocked). 요약 수신(vc-registry-report)마다 · 실패는 수신을 실패로 만들지 않는다 · 작업 기록 user `edge:<이름>`.
+  - **거절 목록**(반증 3 — 지운 항목이 5분 안에 되살아났다): 관리자 거절 · ~~법인 관리 항목을 중앙에서 지우면(DELETE /vcenters/:id) 그 엣지의 거절 목록에 넣고~~(v3.111 V19: 중앙 삭제는 409 — '법인에서 삭제됨' 확인하고 지우기만) 자동 등록은 만들지 않는다. 직접 승인은 거절을 푼다.
+  - '법인에서 삭제됨'(corp-deleted): 담당 엣지의 **확실한 목록**(신선 ∧ 읽음 ∧ 목록 받음 ∧ **상한 초과로 잘리지 않음** — 반증 4)에 없을 때만. 표시만 하고, 관리자가 확인하고 지우면 법인 배정도 지운다.
+  - 엣지 응답 centralView(그 엣지가 올린 id 의 중앙 상태 · 지역) — 엣지는 정제(아는 칸 · 500건)해 `_last` 에 두고 엣지 화면이 보인다(옛 중앙이면 null = 모름).
+  - 남긴 것(타협): 손으로 넣은 대문자 법인 id 는 배정이 실패할 수 있다(추정 — 기존 setVcenterDatacenter 와 같은 한계) · centralView 의 '충돌' 상태가 다른 엣지에도 같은 id 가 있음을 알린다(정보 노출 미미 — 추정) ·
+    '법인에서 삭제됨' 확인 뒤 엣지가 다시 올리면(자동) 기본값으로 새로 만든다(관리자가 바꾼 지역 · 배정은 기본값으로) · 엣지 화면(엣지 쪽 보기)은 Chromium 으로 '아직 보내지 않았습니다' 상태만 봤다(중앙 상태가 실린 모양은 시험으로만).
+- **(v3.108.0 vCenter 법인 전환 2단계 — 전환 절차 가 · 결정 V2 · V3 · V4 · 사용자 '4단계까지 진행해')**
+  (`vcenter/registry.js` managedBy:'corp' · `central/vcCorp.js` · `POST /api/admin/vcenter-edge-registry/{convert,revert}` · 회귀 `edgeVcCorp3108`):
+  - 전환 대상: 대조 '일치'(엣지 수집 · 같은 주소) ∧ 근거가 신선한 엣지 하나 ∧ 자료 주인(인벤토리 첫 push 엣지)과 같음 ∧ 그 엣지가 못 읽는 중이 아님 ∧ **중앙의 로컬 수집 프로세스가 아님**(그것은 중앙 자신의 수집 — 중앙 비밀을 복사해 쓴다).
+    미리 보기(dryRun)가 지워질 비밀번호 수와 **다른 저장소에 남는 같은 vCenter 계정**(에이전트 배포 › GPU 게스트 자동 구성 — 그 기능의 설정이라 지우지 않는다)을 보인다.
+  - 전환하면 중앙 계정 · 비밀번호를 지우고(V2) 이름 · 위치 · 켜짐은 엣지 값(V3), 지역(범위 판정 입력)은 중앙 값, 주소는 같은 곳이면 중앙 값(경로 /sdk 보존).
+  - 법인 관리 항목 수정은 **normalize 를 거치지 않는다**(반증 1 — 지오코딩 · trim · 시한 보정이 '중앙이 바꿨다' 로 잡혀 점검중 버튼까지 막혔다). 본문의 잠긴 칸이 저장값과 다를 때만 corp-locked 400,
+    저장은 저장값에서 지역 · 점검중만 바꾼 사본. 가져오기(merge · replace)는 법인 관리 항목을 건드리지 않는다(replace 도 남긴다). 로컬 수집기 배정은 409.
+  - 요약 반영(syncCorpFromEdge)은 **수신마다 대조하고 다를 때만 쓴다**(반증 2 — 바뀐 때만 돌면 한 번 실패한 반영이 다음 변경까지 남았다). 담당(corpAgent) 엣지 것만 · 못 읽음 보고는 반영하지 않음 ·
+    요약에서 빠져도 지우지 않음(3단계) · 바뀐 칸은 작업 기록(user `edge:<이름>`) + store.refresh.
+  - site 항목은 계정이 없어도 저장된다(중앙 직접 수집으로 바꿀 때만 필수 — 반증 4). 연결 점검은 법인 관리 항목에 hasPassword 를 싣지 않는다(반증 3 '비밀번호 없음' 차단 오탐) · 담당 엣지 = corpAgent.
+  - 남긴 것(타협): 손상(corrupt) 표지는 v2.612 규약대로 저장으로만 풀린다 — 손으로 고친 뒤에도 포탈 저장 · 재시작 전까지 전환 · 반영이 거절된다 · 설정 백업 · 로컬 수집기 폴더 사본의 옛 비밀번호는 다루지 않았다(추정 — 확인 안 함).

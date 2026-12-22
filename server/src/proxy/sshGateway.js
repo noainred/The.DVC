@@ -37,7 +37,7 @@ export const SSH_WS_MAX_PAYLOAD = 256 * 1024;
 import { Client as SSHClient } from 'ssh2';
 import { resolveTokenUser, sessionInfoOf, touchSessionActivity, authDisabledRole } from '../auth/auth.js';
 import { userHasPermission } from '../auth/permissions.js';
-import { getMapping, touchMapping, resolveProxy, mappingProxyOf, MAPPING_PROXY_GONE_TEXT } from './registry.js';
+import { getMapping, touchMapping, resolveProxy, mappingProxyOf, MAPPING_PROXY_GONE_TEXT, MAPPING_TEARDOWN_PENDING, MAPPING_TEARDOWN_TEXT } from './registry.js';
 import { scopedVcenterIds } from '../auth/scope.js';
 import { store } from '../store.js';
 import { mappingTargetScopeIssue } from './targetHostScope.js'; // v2.579: 도메인은 routes 를 import 하지 않는다(ARCH-05)
@@ -46,6 +46,7 @@ import { makeSshHostVerifier, sshHostKeyError } from './sshExec.js';
 import { onSessionRevoked, revocationMatches } from '../auth/sessionRevocation.js';
 import { consumeWsTicket, WS_TICKET_PARAM } from './wsTicket.js';   // 132회차: WS 주소에 세션 토큰 대신 1회용 티켓
 import { numOrNull } from '../util/numOrNull.js';
+import { auditRemote, upgradeIp } from './remoteAudit.js';   // v3.111 A9: 원격 콘솔 연결 기록(대상 · 결과)
 // v2.606 TIM2606-04: sshExec.js 와 **같은 env 를 같은 함수로** 해석한다 — 예전 'Number(env) || 60000' 은 2^31 초과를
 //   통과시켜 ssh2 readyTimeout 이 setTimeout 1ms 가 되고 모든 웹 터미널이 배너 직후 'handshake 시한 초과' 로 끊겼다.
 export const SSH_GATEWAY_READY_TIMEOUT_MS = reqTimeoutMs(process.env.SSH_READY_TIMEOUT_MS, 60_000);
@@ -151,9 +152,13 @@ export function attachSshGateway(server) {
     }
     {
       const deny = remoteUserIssue(user); // OTP 등록 전·데모·remote.access — 열린 뒤 재검증과 같은 함수(S-04)
-      if (deny) { socket.write(`HTTP/1.1 ${deny.status} ${HTTP_REASON[deny.status]}\r\n\r\n`); return socket.destroy(); }
+      if (deny) {
+        auditRemote({ kind: 'ssh', phase: 'upgrade', user, result: 'denied', status: deny.status, reason: String(deny.code || deny.text || '').slice(0, 120), ip: upgradeIp(req) });
+        socket.write(`HTTP/1.1 ${deny.status} ${HTTP_REASON[deny.status]}\r\n\r\n`); return socket.destroy();
+      }
     }
-    wss.handleUpgrade(req, socket, head, (ws) => { _wsToken.set(ws, token); handleConnection(ws, user); });
+    const ip = upgradeIp(req);
+    wss.handleUpgrade(req, socket, head, (ws) => { _wsToken.set(ws, token); handleConnection(ws, user, { ip }); });
   });
 }
 
@@ -165,6 +170,8 @@ export function attachSshGateway(server) {
  */
 export function mappingAccessIssue(user, m) {
   if (!user || !m) return '매핑을 찾을 수 없습니다.';
+  // 보안 잔여 11-27 M1: 삭제 · 만료했지만 포트를 닫지 못한(철거 보류) 매핑은 지운 것과 같다 — 접속도, 열린 세션의 재검사도 닫는다(접속이 사용 시각을 되살리지 않게)
+  if (m.status === MAPPING_TEARDOWN_PENDING) return MAPPING_TEARDOWN_TEXT;
   // v2.770(점검 R5-E5-1): 대상 문자열만이 아니라 (vcenterId, targetHost) 쌍 + 매핑이 실제로 나가는 중계가 그 vCenter 의 중계인지 본다 —
   //   예전에는 IP 만 다시 봐서 vcenterId 를 비워 기본 프록시(범위 밖 법인 망)로 만든 매핑도 통과했다. 판정은 targetHostScope.js 하나.
   const proxyIdOf = (vc) => resolveProxy(vc).id;
@@ -544,27 +551,31 @@ function handleConnection(ws, user, opts = {}) {
         user = session.currentUser() || user;
       }
       const m = getMapping(msg.mappingId);
-      if (!m || m.protocol !== 'ssh') { send({ type: 'status', text: 'SSH 매핑을 찾을 수 없습니다.' }); return closeAll(4404, 'mapping not found'); }
+      const ra = (result, status, reason) => auditRemote({ kind: 'ssh', phase: 'auth', user, mapping: m || null, mappingId: typeof msg.mappingId === 'string' ? msg.mappingId : '', result, status, reason, account: typeof msg.username === 'string' ? msg.username : '', ip: opts.ip });
+      if (!m || m.protocol !== 'ssh') { ra('fail', 404, 'SSH 매핑 없음'); send({ type: 'status', text: 'SSH 매핑을 찾을 수 없습니다.' }); return closeAll(4404, 'mapping not found'); }
       // v2.322: 소유·scope 재검사(범위 밖/타인 매핑을 mappingId 추측으로 여는 것 차단).
       const issue = mappingAccessIssue(user, m);
       // v2.731(A5-02·A1-03): 닫힘 사유는 원인을 가르는 코드다 — 'forbidden' 하나로는 웹이 권한·매핑·호스트키를 구분하지 못했다.
-      if (issue) { send({ type: 'status', text: issue }); return closeAll(4403, 'mapping-denied'); }
+      if (issue) { ra('denied', 403, String(issue).slice(0, 120)); send({ type: 'status', text: issue }); return closeAll(4403, 'mapping-denied'); }
       // 76회차 F3: 매핑의 중계가 지워졌으면 접속하지 않는다 — 기본 프록시 + 같은 공개 포트는 다른 매핑의 대상이다(비밀번호를 보내기 전에 닫는다).
       const viaProxy = mappingProxyOf(m);
-      if (!viaProxy) { send({ type: 'status', text: MAPPING_PROXY_GONE_TEXT }); return closeAll(4404, 'mapping-proxy-gone'); }
+      if (!viaProxy) { ra('fail', 409, '중계 서버 없음'); send({ type: 'status', text: MAPPING_PROXY_GONE_TEXT }); return closeAll(4404, 'mapping-proxy-gone'); }
       // v2.740(감사 F-10): 빈 비밀번호(또는 문자열 아님)는 대상에 접속하지 않는다 — ssh2 는 문자열이면 '' 도 password 인증을 시도해
       //   대상 계정의 로그인 실패(잠금 카운터)에 쌓인다. 웹은 v2.732 canConnect 로 막지만 구버전 탭·직접 WS 클라이언트는 서버만 막을 수 있다.
       //   SSH 클라이언트를 만들기 전·세션을 세기 전에 닫는다. 닫힘 사유는 웹 remote/sshSend.js remoteCloseReasonText 표와 1:1.
       if (typeof msg.password !== 'string' || msg.password === '') {
+        ra('fail', 400, '빈 비밀번호');
         send({ type: 'status', text: '비밀번호가 비어 있어 대상 서버에 접속하지 않았습니다. 비밀번호를 입력한 뒤 다시 접속하세요.' });
         return closeAll(4400, 'empty-password');
       }
       if (!counted && activeSessions >= MAX_SESSIONS) {
+        ra('denied', 429, '동시 원격 세션 한도');
         send({ type: 'status', text: `동시 원격 세션 한도(${MAX_SESSIONS})를 초과했습니다. 사용하지 않는 세션을 닫고 잠시 후 다시 시도하세요.` });
         return closeAll(4429, 'too many sessions');
       }
       const ukey = lc(user?.username || 'anonymous');
       if (MAX_SESSIONS_PER_USER > 0 && (_perUser.get(ukey) || 0) >= MAX_SESSIONS_PER_USER) {
+        ra('denied', 429, '계정당 동시 원격 세션 한도');
         send({ type: 'status', text: `이 계정의 동시 원격 세션 한도(${MAX_SESSIONS_PER_USER})를 초과했습니다. 사용하지 않는 세션을 닫고 다시 시도하세요.` });
         return closeAll(4429, 'too many sessions for user');
       }
@@ -599,6 +610,7 @@ function handleConnection(ws, user, opts = {}) {
       ssh.on('handshake', (n) => vsend('hs', `핸드셰이크 완료 · 암호화 ${(n && (n.kex || n.serverHostKey)) || 'OK'}`));
       ssh.on('ready', () => {
         if (closed) { try { ssh.end(); } catch { /* */ } return; }
+        ra('ok');
         send({ type: 'status', text: '인증 성공. 셸을 엽니다…' });
         // Fetch the remote hostname so the tab can be labelled by the actual server.
         try {
@@ -607,7 +619,7 @@ function handleConnection(ws, user, opts = {}) {
             collectHostnameLabel(hs, (h) => send({ type: 'hostname', name: h }));
           });
         } catch { /* optional */ }
-        ssh.shell({ term: 'xterm-256color', cols: msg.cols || 80, rows: msg.rows || 24 }, (err, s) => {
+        ssh.shell({ term: 'xterm-256color', cols: termDim(msg.cols) ?? 80, rows: termDim(msg.rows) ?? 24 }, (err, s) => {   // 보안 잔여 11-27 L6
           if (err) { send({ type: 'status', text: `셸 오류: ${err.message}` }); return closeAll(1011, 'shell error'); }
           if (closed) { try { s.end(); } catch { /* */ } return; }
           stream = s;
@@ -625,6 +637,7 @@ function handleConnection(ws, user, opts = {}) {
       });
       ssh.on('error', (err) => {
         if (hk && !hk.ok) {
+          ra('denied', 403, `호스트 키 거부(${hostKeyCloseReason(hk)})`);
           // 호스트키 거부 — 인증 실패가 아니다(비밀번호는 보내지 않았다). 조치는 관리자 지문 승인이다.
           send({ type: 'status', text: sshHostKeyError(hk).message.replace(/\s*\[SSH_HOSTKEY_UNTRUSTED\]$/, '') });
           return closeAll(4403, hostKeyCloseReason(hk));
@@ -632,6 +645,7 @@ function handleConnection(ws, user, opts = {}) {
         const hint = /All configured authentication methods failed|authentication/i.test(err.message)
           ? ' — 아이디/비밀번호를 확인하세요. (계정이 맞다면 대상 서버가 비밀번호 로그인을 막아둔 경우일 수 있습니다)'
           : '';
+        ra('fail', 502, `연결 실패: ${String(err?.message || err).slice(0, 160)}`);
         send({ type: 'status', text: `연결 실패: ${err.message}${hint}` });
         closeAll(1011, 'connect failed');
       });
@@ -648,6 +662,7 @@ function handleConnection(ws, user, opts = {}) {
           if (r.ok && r.reason !== 'approved') vsend('hk', `서버 키 ${r.algo} ${r.fp} — 아직 승인되지 않은 키입니다(관찰 모드라 연결합니다). 관리자가 설정에서 지문을 확인·승인하세요.`);
         }),
       }); } catch (e) {
+        ra('fail', 400, `연결 설정 오류: ${String(e?.message || e).slice(0, 160)}`);
         send({ type: 'status', text: `연결 실패: ${String(e?.message || e).slice(0, 200)} — 아이디를 확인하세요.` });
         return closeAll(1011, 'connect failed');
       }
@@ -657,7 +672,10 @@ function handleConnection(ws, user, opts = {}) {
       session.touch(); // 키 입력 = 사용자 활동(서버측 유휴 — 그룹 F). 1분 1회로 묶는다.
       stream.write(msg.data);
     } else if (msg.type === 'resize' && stream) {
-      try { stream.setWindow(msg.rows, msg.cols, 0, 0); } catch { /* ignore */ }
+      // 보안 잔여 11-27 L6: 틀린 프레임은 무시한다(지금 창 유지 — 80x24 로 되돌리지 않는다)
+      const c = termDim(msg.cols); const r = termDim(msg.rows);
+      if (c == null || r == null) return;
+      try { stream.setWindow(r, c, 0, 0); } catch { /* ignore */ }
     }
   });
 
@@ -686,6 +704,13 @@ function handleConnection(ws, user, opts = {}) {
 
 /** 테스트 전용 — 실제 연결 처리기(가짜 ws·가짜 ssh2 로 백프레셔·폐기를 재현한다). */
 export const _handleConnectionForTest = handleConnection;
+
+/**
+ * 보안 잔여 11-27 L6: 터미널 창 크기(cols · rows) — 정수 1 이상만, TERM_DIM_MAX 로 자른다. 그 밖(음수 · 0 · 소수 · 글자 · 객체)은 null.
+ *   예전에는 'msg.cols || 80' 이라 -1 이 0xFFFFFFFF 로 · 1e9 · 1.5 가 그대로 대상 sshd 의 pty 요청 · 창 변경에 실렸다. 브라우저(xterm)는 정수를 보낸다.
+ */
+export const TERM_DIM_MAX = 1000;
+export function termDim(v) { return Number.isInteger(v) && v >= 1 ? Math.min(TERM_DIM_MAX, v) : null; }
 
 /** 현재 동시 SSH 세션 수(상태/진단용). */
 export function activeSshSessionCount() { return activeSessions; }

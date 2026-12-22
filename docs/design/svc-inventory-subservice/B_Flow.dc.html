@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>B안 — 만들기 · 옮기기 · 지우기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.h2{margin:0;font-size:16px;font-weight:700}
+.cap{font-size:12px;color:#8b9bb4;line-height:1.6}
+.in{box-sizing:border-box;padding:7px 10px;background:#111726;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;min-width:0}
+.lock{color:#8b9bb4;background:#0f1626;border-style:dashed}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 10px;font-size:13px;align-items:center}
+.kv>span:nth-child(odd){color:#8b9bb4}
+.opt{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;font-size:13px;border-radius:6px}
+.opt.off{color:#5d6b84}
+.msg{padding:8px 12px;border-radius:8px;font-size:12px;line-height:1.6}
+.rad{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.6}
+</style>
+</helmet>
+<div style="min-height: 1250px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">B안 3 · 화면 조각만 그렸습니다(머리 · 축 줄 · KPI · 트리 · 표는 B안 1과 같음)</div>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">만들기</h2><span class="cap">들어가는 곳 두 군데(판의 ‘＋ 하위 서비스’ · 축 줄의 ‘＋ 서비스’) → 같은 입력 줄. 트리에는 단추가 없습니다.</span></div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: #0f1626; border: 1px solid #3b82f6; border-radius: 10px">
+<span style="font-size: 12px; color: #8b9bb4">새 서비스 · vcenter-ap-south-01</span>
+<select class="in lock" aria-label="폴더" disabled style="flex: 0 1 160px"><option>업무(상위를 따름)</option></select>
+<select class="in" aria-label="상위 서비스" style="flex: 0 1 150px; border-color: #f472b6"><option>상위: ERP</option></select>
+<span class="an">1</span>
+<input class="in" aria-label="서비스명" value="ERP 앱" style="flex: 0 1 130px">
+<select class="in" aria-label="등급" style="flex: 0 1 172px"><option>(상위를 따름 — 등급 1)</option></select>
+<input class="in" aria-label="담당자" placeholder="(상위를 따름 — 경영지원 IT)" style="flex: 0 1 200px">
+<span class="an">2</span>
+<button type="button" style="padding: 7px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">만들기</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">취소</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; align-items: start">
+<div role="dialog" aria-label="묶음 서비스로 바꾸기" style="background: #1a2236; border: 1px solid #f5b544; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 8px; align-items: center"><b style="font-size: 15px">‘ERP’ 가 묶음 서비스로 바뀝니다</b><span class="an">3</span></div>
+<div style="font-size: 13px; line-height: 1.7; color: #c8d6e8">하위 서비스가 생기면 ‘ERP’ 는 구성원 · 규칙 · 고정을 직접 가질 수 없습니다. 지금 ‘ERP’ 에 붙어 있는 것을 하위 서비스 하나로 옮겨야 합니다.</div>
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.8">
+<div style="color: #8b9bb4; font-size: 12px">옮길 것(‘ERP’ 가 지금 가진 것)</div>
+<div>구성원 37대 · 폴더 규칙 1 · 이름 규칙 2 · 고정 0</div>
+<div>태그 값 ‘ERP’ 로 들어오는 10대 <span style="color: #8b9bb4">— 서비스 이름이 같아서 들어옴 → 옮길 하위에 태그 별칭 ‘ERP’ 를 만듭니다</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label class="rad"><input type="radio" name="to" checked style="margin-top: 5px"><span>새 하위 서비스를 하나 더 만들어 전부 옮깁니다 — 이름 <input class="in" aria-label="새 하위 서비스 이름" value="ERP 공통" style="width: 150px; padding: 4px 8px"></span></label>
+<label class="rad"><input type="radio" name="to" style="margin-top: 5px"><span>지금 만드는 ‘ERP 앱’ 으로 전부 옮깁니다</span></label>
+</div>
+<div class="cap">옮긴 뒤 규칙을 하위마다 나누는 일은 설정 › 소속 규칙의 ‘대상 바꾸기’ 로 합니다(지금 있는 기능).</div>
+<div style="display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap"><button type="button" style="padding: 6px 14px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">취소</button><button type="button" style="padding: 6px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">옮기고 만들기</button></div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div class="cap">‘상위 서비스’ 고르기 상자 — 맨 위 서비스만(2단계까지)</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px; max-width: 340px">
+<div class="opt">(없음 — 맨 위 서비스)</div>
+<div class="opt" style="background: rgba(59,130,246,.16)">ERP<span style="color: #8b9bb4">업무</span></div>
+<div class="opt">데이터 플랫폼<span style="color: #8b9bb4">업무</span></div>
+<div class="opt" style="color: #8b9bb4">… 이 법인의 맨 위 서비스 전부(하위 서비스는 목록에 없음)</div>
+</div>
+</div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>새 칸 ‘상위 서비스’</b> — A안과 같은 자리. 기본 ‘(없음)’ 이면 지금과 똑같이 동작합니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>등급 · 담당자를 비우면 상위를 따릅니다</b> — 상위의 값을 바꾸면 비워 둔 하위도 함께 바뀝니다. 값을 넣으면 그 하위만 따로.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>첫 하위를 만들 때만 뜨는 확인 창</b> — 상위가 구성원 · 규칙 · 고정을 하나라도 갖고 있을 때. 새 연산 service.split 이 ‘하위 만들기 + 규칙 · 고정 · 별칭의 대상 바꾸기’ 를 한 번에 합니다. 그 사이 규칙 수가 바뀌면 409.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span><b>판정 코어를 고쳐야 하는 곳</b> — 지금은 스캔 라벨 · 태그 값이 서비스 이름과 같으면 별칭보다 먼저 그 서비스로 들어갑니다. 묶음은 구성원을 가질 수 없으므로 ‘묶음의 이름은 건너뛴다’ 는 규칙이 새로 필요합니다.</span></div>
+</div>
+</div>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 14px; align-items: start">
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">옮기기</h2><span class="cap">서비스 판 › 속성 › 편집 — ‘상위 서비스’ 줄</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<div style="flex: 1 1 300px; max-width: 420px; min-width: 0; box-sizing: border-box; background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 8px; align-items: center"><b style="font-size: 16px; flex: 1 1 auto; min-width: 0">ERP DB</b><span style="padding: 1px 8px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">등급 1</span></div>
+<div class="kv">
+<span>이름</span><input class="in" aria-label="서비스 이름" value="ERP DB">
+<span>등급</span><select class="in" aria-label="등급"><option>(상위를 따름 — 등급 1)</option></select>
+<span>담당자</span><input class="in" aria-label="담당자" value="데이터팀">
+<span>메모</span><input class="in" aria-label="메모" placeholder="예: 2026-12 DB 서버 교체 예정">
+<span>폴더</span><select class="in lock" aria-label="폴더" disabled><option>업무(상위를 따름)</option></select>
+<span style="display: flex; gap: 6px; align-items: center">상위 서비스 <span class="an">5</span></span><select class="in" aria-label="상위 서비스" style="border-color: #f472b6"><option>ERP</option></select>
+<span>전역 서비스</span><select class="in lock" aria-label="전역 서비스" disabled><option>ERP(상위를 따름)</option></select>
+</div>
+<div style="display: flex; gap: 8px"><button type="button" style="padding: 6px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">저장</button><button type="button" style="padding: 6px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">취소</button></div>
+</div>
+<div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<div class="cap">‘상위 서비스’ 고르기 상자(ERP DB 를 옮길 때)</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px">
+<div class="opt">(없음 — 맨 위 서비스로)</div>
+<div class="opt" style="background: rgba(59,130,246,.16)">ERP<span style="color: #8b9bb4">지금</span></div>
+<div class="opt">데이터 플랫폼<span style="color: #f5b544">묶음으로 바뀜</span></div>
+</div>
+<div class="msg" style="background: rgba(245,158,11,.12); color: #fcd34d; margin-top: 6px">‘데이터 플랫폼’ 은 구성원 29대 · 규칙 2개를 갖고 있습니다 — 옮기기 전에 위의 ‘묶음 서비스로 바뀝니다’ 확인을 거칩니다.</div>
+</div>
+</div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">5</span><span><b>새 줄 ‘상위 서비스’</b> — 고를 수 있는 것은 맨 위 서비스뿐입니다. 하위가 있는 묶음을 다른 서비스 아래로 넣는 것은 2단계를 넘으므로 목록 자체가 잠깁니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">6</span><span>옮겨 갈 곳이 구성원을 가진 보통 서비스이면 그 서비스가 묶음이 되어야 하므로 확인 창을 한 번 더 거칩니다. 마지막 하위가 빠져나간 묶음은 구성원 0의 보통 서비스로 돌아갑니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">7</span><span>‘전역 서비스’ 는 하위에서 잠깁니다 — 전역 연결은 묶음에서만 정합니다.</span></div>
+</div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">지우기</h2><span class="cap">하위가 있는 묶음은 지울 수 없습니다 — 하위를 먼저 옮기거나 지웁니다</span></div>
+<div style="background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 420px">
+<div class="cap">묶음 ‘ERP’ 의 속성 › 편집 맨 아래 <span class="an">8</span></div>
+<div><button type="button" disabled style="padding: 6px 12px; background: transparent; color: #5d6b84; border: 1px dashed #243049; border-radius: 7px; font-size: 13px; cursor: not-allowed">서비스 삭제…</button></div>
+<div style="font-size: 12px; color: #f5b544; line-height: 1.6">하위 서비스 3개가 있어 지울 수 없습니다 — 먼저 옮기거나 지우십시오.</div>
+</div>
+<div class="msg" style="background: rgba(239,68,68,.12); color: #fca5a5">이 서비스 아래 하위 서비스 3개가 있습니다 — 먼저 옮기거나 지우십시오 <span style="color: #8b9bb4">— 화면을 거치지 않은 요청에 대한 서버의 답(409 · 폴더 지우기와 같은 말투)</span></div>
+<div style="background: #1a2236; border: 1px solid #243049; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 560px">
+<div class="cap">하위 서비스 ‘ERP DB’ 를 지울 때 — 브라우저 확인 창(지금 문구 그대로)</div>
+<div style="font-size: 13px; line-height: 1.7">서비스 ‘ERP DB’ 을 지웁니다. 이 서비스를 가리키는 폴더 규칙·별칭·이름 규칙·고정도 함께 지워지고, 구성원 3대는 미지정(또는 다른 규칙)으로 돌아갑니다. 계속할까요?</div>
+</div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">8</span><span><b>묶음의 ‘서비스 삭제…’ 는 잠기고 이유를 적습니다.</b> 하위 3개를 하나씩 옮기거나 지운 뒤에야 지울 수 있습니다 — A안보다 단계가 많습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">9</span><span>하위를 지우는 확인 문구는 지금과 한 글자도 같습니다. 마지막 하위를 지우면 상위는 구성원 0의 보통 서비스로 남고, 처음에 하위로 옮겼던 규칙은 돌아오지 않습니다(그 하위와 함께 지워짐).</span></div>
+</div>
+</section>
+
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1250}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -21,6 +21,7 @@ import * as db from './db.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { demoSvcResult, DEMO_SILENT_EDGE } from '../mock/demo/svcstatus.js';
 import { svcStatusMailTick, svcStatusMailInfo } from './notify.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const PRUNE_EVERY = 30;               // 주기 30번에 한 번(60초 주기 = 30분)
 const BASELINE_TICK_MS = 10 * 60_000; // 평소 재계산 틱(대상마다 1시간 간격 · 처음 표본이 모이면 곧바로)
@@ -28,7 +29,7 @@ const ITEM_SLACK_MS = 5_000;
 const BACKFILL_CHUNK = 1_500;          // 데모 백필 한 트랜잭션의 행 수(실측 — 아래 시험 svcStatus354 ⑧ 가 루프 멈춤 상한을 본다)
 let _timer = null; let _baseTimer = null; let _mailTimer = null;
 let _running = 0;                     // 진행 중인 주기 번호(0 = 없음)
-let _seq = 0; let _startedAt = 0;
+let _seq = 0; let _startedMono = 0;   // 반증 11h N1: 재진입 가드의 경과는 단조 시계(performance.now) — 벽시계는 역행 · 앞으로 튐 · 역행 뒤 바로잡힘에 가드를 잘못 붙잡거나 놓았다
 let _tick = 0;
 let _last = null; let _stuckReleases = 0;
 let _baseBusy = false; let _lastBase = null;
@@ -56,12 +57,13 @@ export async function pollSvcStatusOnce({ trigger = 'timer', onlyId = '', now = 
   if (isEdgeNode()) return { ok: false, skipped: 'edge-node' };
   const settings = loadSvcStatusSettings();
   if (_running) {
-    if (Date.now() - _startedAt <= cycleMaxMs(settings.intervalMs)) return { ok: false, skipped: 'already-running' };
+    // 반증 11g N-c → 11h N1: 벽시계 당김(11g)은 '역행 뒤 바로잡힘' 에 멀쩡히 도는 회차의 가드를 놓았다(재현) — 프로세스 안 경과라 단조 시계로 잰다
+    if (performance.now() - _startedMono <= cycleMaxMs(settings.intervalMs)) return { ok: false, skipped: 'already-running' };
     _stuckReleases += 1;
     console.warn(`[svc-status] 앞 주기가 상한(${Math.round(cycleMaxMs(settings.intervalMs) / 1000)}초)을 넘겨 가드를 놓습니다.`);
   }
   if (settings.enabled === false && trigger !== 'manual') { _last = { at: Date.now(), ms: 0, trigger, disabled: true }; return { ok: true, disabled: true }; }
-  const my = ++_seq; _running = my; _startedAt = Date.now();
+  const my = ++_seq; _running = my; _startedMono = performance.now();
   const t0 = Date.now();
   try {
     const plan = await getPlan({ force: true, ...(planDeps ? { deps: planDeps } : {}) });   // planDeps — 시험 주입(등록부 대신 카탈로그 결과)
@@ -153,7 +155,7 @@ async function demoBackfill(plan, settings) {
   let total = 0;
   // ⚠ 트랜잭션 하나는 동기다 — 묶음을 작게(BACKFILL_CHUNK 행) 나누고 묶음 사이에 양보한다(하루치 2만 행을 한 번에 쓰면 루프가 수백 ms 멈춘다).
   let rows = [];
-  const flush = async () => { if (!rows.length) return; const rec = await db.recordResults(rows, { settings }); total += rec.stored || 0; rows = []; await new Promise((res) => setImmediate(res)); };
+  const flush = async () => { if (!rows.length) return; const rec = await db.recordResults(rows, { settings }); total += rec.stored || 0; rows = []; await yieldTurn(); };
   for (let ts = from; ts < now - STEP; ts += STEP) {
     for (const r of targets) { const res = demoSvcResult(r, { ts, now, downId }); rows.push({ id: r.id, host: r.host, port: r.port, kind: r.kind, ts, ok: res.ok, ms: res.ms, fk: res.fk, by: r.plan === 'edge' ? r.by : 'central' }); }
     if (rows.length >= BACKFILL_CHUNK) await flush();

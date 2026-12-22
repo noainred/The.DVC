@@ -34,6 +34,9 @@ describe('요약', () => {
   it('항목별 요약 · 배너 · 모르는 상태는 판정 불가', () => {
     expect(checkSummary(data, 'vapi-tags')).toBe('확인됨 1 / 대상 2 · 실패 1');
     expect(checkSummary(data, 'bareos-dir')).toBe('확인됨 0 / 대상 1 · 해당 없음 1');
+    // 화면 반증 4회차 N4-2: 판정 불가는 대상에 들되 따로 밝힌다
+    expect(checkSummary({ byCheck: { 'bareos-dir': { confirmed: 0, failed: 0, pending: 0, unknown: 20, na: 0 } } }, 'bareos-dir')).toBe('확인됨 0 / 대상 20 · 판정 불가 20');
+    expect(checkSummary({ byCheck: { x: { confirmed: 1, failed: 1, pending: 1, unknown: 2, na: 3 } } }, 'x')).toBe('확인됨 1 / 대상 5 · 실패 1 · 판정 불가 2 · 해당 없음 3');
     expect(bannerText(data)).toMatch(/법인 \*\*2곳\*\*/); expect(bannerText({ corps: 0 })).toMatch(/없습니다/); expect(bannerText(null)).toMatch(/불러오는/);
     expect(stateOf({ state: 'zzz' })).toBe(STATE_TEXT.unknown);
     expect(rowRank({ cells: { a: { state: 'confirmed' }, b: { state: 'failed' } } }, ['a', 'b'])).toBe(0);

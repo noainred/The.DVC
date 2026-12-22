@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -138,8 +139,7 @@ test('DB2605-04: guestdisk prune 은 청크로 양보하고, 옛 한 방 DELETE 
   // 옛 판본(v2.604 까지)의 두 문장을 사본에 그대로 돌려 기대값을 만든다
   const copy = path.join(TMP, 'gd-copy.db');
   db.exec(`VACUUM INTO '${copy}'`);
-  const { DatabaseSync } = await import('node:sqlite');
-  const old = new DatabaseSync(copy);
+  const old = openRawDb(copy);
   const cut = Date.now() - 7 * DAY;
   old.prepare(`DELETE FROM vm_series WHERE ts<? AND NOT (
       vm_id IN (SELECT vm_id FROM vm_latest)

@@ -10,7 +10,7 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { listManagedUsers } from '../auth/auth.js';
 import { numOrNull } from '../util/numOrNull.js';
-import { makeJsonFileReader, readJsonFile } from '../util/jsonFileRead.js'; // 88회차 F1: 읽기 오류 ≠ 손상(결정 78 ① 과 같은 판정 — parse 기본값 parseJsonObject)
+import { makeJsonFileReader, readJsonFile, inRetryWindow } from '../util/jsonFileRead.js'; // 88회차 F1: 읽기 오류 ≠ 손상(결정 78 ① 과 같은 판정 — parse 기본값 parseJsonObject)
 
 const FILE = path.join(config.configDir, 'security-session.json');
 /*
@@ -165,10 +165,13 @@ export function bareosSetupOtpRequired() {
 
 // 로그인 정책·단일세션 캐시 — resolveTokenUser(매 /api 요청)가 읽는 핫패스라 파일 read 를 매
 // 요청 하지 않도록 3초 캐시한다. 저장(saveSessionSecurity)·외부 편집은 최대 3초 안에 반영된다.
+// 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다(재현: 기동 때 EACCES 의 엄격 값이 9시간 역행 뒤 1시간이 지나도 그대로). 아래 다섯 캐시 모두.
+const HOT_MS = 3000;
+const hot = (now, at) => inRetryWindow(now, at + HOT_MS, HOT_MS);
 let _polAt = 0, _polCache = null;
 export function effectiveLoginPolicy() {
   const now = Date.now();
-  if (_polAt && now - _polAt < 3000) return _polCache;
+  if (_polAt && hot(now, _polAt)) return _polCache;
   _polCache = loadConfiguredSecurity().loginPolicy;
   _polAt = now;
   return _polCache;
@@ -178,7 +181,7 @@ export function effectiveLoginPolicy() {
 let _ssAt = 0, _ssCache = false;
 export function singleSessionEnabled() {
   const now = Date.now();
-  if (_ssAt && now - _ssAt < 3000) return _ssCache;
+  if (_ssAt && hot(now, _ssAt)) return _ssCache;
   _ssCache = !!loadConfiguredSecurity().singleSession;
   _ssAt = now;
   return _ssCache;
@@ -189,7 +192,7 @@ export function singleSessionEnabled() {
 let _spAt = 0, _spCache = null;
 export function sessionPolicySettings() {
   const now = Date.now();
-  if (_spAt && now - _spAt < 3000 && _spCache) return _spCache;
+  if (_spAt && hot(now, _spAt) && _spCache) return _spCache;
   const c = loadConfiguredSecurity();
   _spCache = {
     idleLogoutEnabled: !!c.idleLogoutEnabled,
@@ -206,7 +209,7 @@ export function sessionPolicySettings() {
 let _dsAt = 0, _dsCache = null;
 export function demoSessionMode() {
   const now = Date.now();
-  if (_dsAt && now - _dsAt < 3000) return _dsCache;
+  if (_dsAt && hot(now, _dsAt)) return _dsCache;
   _dsCache = loadConfiguredSecurity().demoSession;
   _dsAt = now;
   return _dsCache;
@@ -248,7 +251,7 @@ const POLICY_ALIASES = {
 let _upolAt = 0, _upolCache = new Map(), _upolWarned = '';
 export function fileUserLoginPolicies() {
   const now = Date.now();
-  if (_upolAt && now - _upolAt < 3000) return _upolCache;
+  if (_upolAt && hot(now, _upolAt)) return _upolCache;
   const map = new Map();
   const bad = [];
   const addEntry = (src, rawUser, rawPol) => {

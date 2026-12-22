@@ -9,6 +9,7 @@
 
 import { mockServiceTag } from './serviceTag.js';
 import { normalizeGos, parseVmGosProps } from '../inventory/guestDetail.js';   // 7회차: 데모 vm.gos 도 수집기와 같은 코어를 지난다
+import { drainGenerator, drainGeneratorSliced } from '../util/timeSlice.js';   // v3.80: 합성을 vCenter 사이에서 양보(generateSnapshotAsync)
 
 /**
  * mock 데이터 식별(v2.443, 사용자 신고 '신규 배포 엣지가 live 인데 east us 목업이 올라옴').
@@ -43,6 +44,18 @@ const EXAMPLE_SITES = [
 export function mockSiteBareMetal(vcId) {
   const s = SITES.find((x) => x.id === String(vcId || ''));
   return s && Number.isFinite(s.bm) ? s.bm : null;
+}
+
+/**
+ * 목 데이터 · 예제 템플릿 사이트의 vCenter **id** 인가(이름 없이 · 규모 사본 '-c2'~'-c8' 포함 — 지금 MOCK_SCALE 과 무관).
+ *   정기 보고 옛 백업 적재 가르기(periodic/backupService.js — 사용자 결정 '목 사이트 id + 등록부에 없음')가 쓴다. 적재 줄에는 이름이 없어 isMockVcenter 를 쓸 수 없다.
+ *   ⚠ id 만으로는 실제 vCenter 를 예제 id 로 등록했을 수 있다 — 부르는 쪽이 등록부에 그 id 가 없음을 함께 본다.
+ */
+export function isMockSiteId(id) {
+  const s = String(id ?? '').trim();
+  if (!s) return false;
+  const base = s.replace(/-c[2-8]$/, '');
+  return BASE_SITES.some((x) => x.id === base) || EXAMPLE_SITES.some((x) => x.id === s);
 }
 
 /** 이 vCenter(또는 {id,name})가 목 데이터/예제 템플릿인가 — id·이름 동시 일치. */
@@ -117,6 +130,8 @@ export const BM_ONLY_SITES = Object.freeze([
  * 보고하면서 *"측정은 목 데이터 기준이다"* 를 한계로 적어야 했던 것이 그 때문이다.
  * `MOCK_SCALE=3` 이면 33 vCenter · 558 호스트 · 약 6,700 VM 으로 **운영 규모를 넘어서** 측정된다.
  * v3.26.0: 기본 데모 자체가 시연 규모(20 vCenter · 650 호스트 · 약 6,000 VM)가 됐다 — 기본 1 이 이미 운영 규모다.
+ * ⚠ 2026-12-16 운영 규모 갱신(VM 약 8,000 · 물리 서버 약 2,000 · 동시 사용자 약 20명): 기본(약 6,000 VM)과 `MOCK_SCALE=2`(약 12,000 VM)로 위아래를 잰다.
+ *   ESXi 호스트만 배수로 늘고 베어메탈 · 장비 데모 수는 늘지 않는다 — 물리 2,000대 규모 장비 폴러 부하는 목으로 재지 못한다.
  *
  * ⚠ 기본값은 **1** 이다 — 데모·CI 의 기존 수치(테스트가 고정하는 vCenter 20개)를 바꾸지 않는다.
  * ⚠ 사본 id·name 은 **접미사로만** 구분한다(`-c2`). `mockVcenterList()`·`isMockVcenter()` 가
@@ -670,7 +685,16 @@ const baseline = buildBaseline();
 let tick = 0;
 
 /** Produce a fresh, slightly-drifting snapshot of the whole global estate. */
-export function generateSnapshot() {
+export function generateSnapshot() { return drainGenerator(snapshotSteps()); }
+
+/**
+ * v3.80(2026-12-04 멈춤 프로파일 — 데모 갱신 기동 31.3초): 합성 한 번이 VM 5,991대 · 호스트 650대로 100~190ms 동기였다.
+ *   같은 코어(snapshotSteps)를 vCenter 사이에서 sliceMs 마다 양보하며 돈다 — 데모 주 폴러(store.js)가 쓴다. 결과는 generateSnapshot 과 같은 모양이다
+ *   (tick 이 한 번 오르는 것도 같다 — 동시에 두 번 돌리지 않는다: store 의 재진입 가드).
+ */
+export async function generateSnapshotAsync({ sliceMs = 15 } = {}) { return drainGeneratorSliced(snapshotSteps(), sliceMs); }
+
+function* snapshotSteps() {
   tick++;
   const wave = Math.sin(tick / 5);
   const vcenters = [];
@@ -681,6 +705,7 @@ export function generateSnapshot() {
   const alarms = [];
 
   for (const env of baseline) {
+    yield;   // v3.80: vCenter 사이 양보 지점
     const { site } = env;
     // Occasionally a whole vCenter is unreachable.
     const vcReachable = !(site.id === 'vc-me-uae' && Math.floor(tick / 20) % 7 === 3);

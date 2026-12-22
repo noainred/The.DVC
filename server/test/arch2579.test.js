@@ -54,6 +54,8 @@ test('① 라우트 파일은 index.js 만 import 한다 — 도메인·util 이
 // util/ 이 바깥을 향해도 되는 예외 — 이유와 함께 명시한다(암묵 허용 금지).
 const UTIL_ALLOW = new Map([
   ['perf/monitor.js', '루프 지연·스톨 계측은 횡단 관심사(instrumentation) — util 이 기록만 남긴다'],
+  ['perf/cpuUsage.js', 'CPU 창 표본(프로세스 · 스레드별)도 같은 횡단 계측(2026-12-16 설계 cpu-stability R1) — util/loopLag 가 30초 창에 함께 남긴다'],
+  ['perf/cpuProfile.js', 'CPU 프로파일 자동 채취 판정도 같은 횡단 계측(2026-12-16 R1) — util/loopLag 가 창마다 넘기기만 한다'],
   ['vcenter/soapParse.js', '순수 SOAP 파서인데 vcenter/ 아래에 산다 — 워커 풀이 그것을 돌린다(옮기는 것은 별건)'],
 ]);
 test('② util/ 은 util/·config.js·node 내장(+명시 allowlist)만 import 한다', () => {

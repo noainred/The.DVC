@@ -13,6 +13,7 @@ import { samplingUnreadReasons } from '../metrics/sampler.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { WATCH_EVERY_MS, GAP_MS, powerStateOf, planObservation, planBackfill, backfillGaps } from './spans.js';
 import { powerDb, openSpansOf, watchOf, commitObservation, backfillSourceOf, commitBackfill, prunePower, lastWatchTs, repairFuture, markHold } from './db.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const TICK_MS = 60_000;
 const PRUNE_EVERY = 144;   // 관측 144회(약 하루)마다
@@ -41,7 +42,7 @@ export function powerWatchStatus() {
   return { running, intervalMs: WATCH_EVERY_MS, gapMs: GAP_MS, lastRun, lastResult };
 }
 
-const tickYield = () => new Promise((r) => { setImmediate(r); });
+const tickYield = () => yieldTurn();
 
 /** 관측 1회(자동 · 시험 공용). snap 을 넘기면 그것을 쓴다(시험). */
 export async function runPowerWatchOnce({ now = Date.now(), snap = null, trigger = 'tick', uptimeMs = process.uptime() * 1000, mono = () => performance.now() } = {}) {

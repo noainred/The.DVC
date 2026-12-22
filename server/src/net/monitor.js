@@ -126,6 +126,8 @@ const redact = (m) => ({ useSudo: m.useSudo !== false,
   id: m.id, name: m.name, enabled: m.enabled, mode: m.mode, intervalMin: m.intervalMin,
   iface: m.iface, seconds: m.seconds, maxPackets: m.maxPackets,
   hostA: m.hostA?.host || '', hostB: m.mode === 'dual' ? (m.hostB?.host || '') : (m.peer || ''),
+  // 설정 연동 1회차 C2: 캡처 호스트 SSH 포트(비밀 아님) — 설정 카탈로그(linkcheck/settingsLinks.js)가 점검 포트로 쓴다.
+  portA: Number(m.hostA?.port) || 22, portB: m.mode === 'dual' ? (Number(m.hostB?.port) || 22) : null,
   lastRun: m.lastRun || null, lastWorst: m.lastWorst || null, lastDetail: m.lastDetail || '',
   authStopped: authStopsOf(m), // v2.591(감사 F5): 인증 실패로 주기 실행을 멈춘 쪽(A/B) — 조용히 멈추지 않는다
 });

@@ -209,6 +209,62 @@ export function registerOpsRoutes(centralRouter, deps) {
     res.json(r);
   });
 
+  /**
+   * 아이실론 OneFS 내장 메뉴 엣지 대행(v3.89.0 — onefs/edgeOps.js · 선례 bareos-ops). **개별 토큰 전용**:
+   *  · GET  /onefs-ops        — 자기 몫 작업 인출(장비 계정 · 비밀번호 없음 · 변경의 비밀 칸만 1회용 secretArgs — 인출 즉시 중앙 메모리에서 지운다).
+   *  · POST /onefs-op-result  — 회신(그 작업의 대상 엣지만 · 결과는 sanitizeResult). 키는 req.centralAuth.agent 만.
+   */
+  const onefsAgentTokenOnly = (res) => {
+    res.locals.ingestReject = { kind: REJECT_KIND.AUTH, reason: '개별 토큰 필요 — 공유 토큰으로는 OneFS 대행을 받지 않습니다(토큰 자체는 맞습니다)' };
+    return res.status(403).json({ ok: false, reason: '아이실론 OneFS 대행은 엣지별(개별) 토큰으로만 받습니다 — 공유 CENTRAL_TOKEN 으로는 엣지를 가릴 수 없습니다. 중앙 설정 › 엣지·원격 › 수집 서버(원격)에서 이 엣지의 개별 토큰을 발급하세요.', agentTokenRequired: true });
+  };
+  centralRouter.get('/onefs-ops', requireCentral(), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return onefsAgentTokenOnly(res);
+    const { takeOnefsOps, TAKE_MAX } = await import('../../onefs/edgeOps.js');
+    const max = /^[0-9]{1,2}$/.test(String(req.query.max ?? '')) ? Number(req.query.max) : TAKE_MAX;
+    res.set('Cache-Control', 'no-store');
+    const proto = /^[0-9]{1,2}$/.test(String(req.query.proto ?? '')) ? Number(req.query.proto) : 0;   // v3.114.0 반증 14 — 변경은 지문 대조 엣지에만
+    res.json({ ok: true, ops: takeOnefsOps(req.centralAuth.agent, max, { proto }) });
+  });
+  // Body: { id, result }
+  centralRouter.post('/onefs-op-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return onefsAgentTokenOnly(res);
+    const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
+    if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
+    const { completeOnefsOp } = await import('../../onefs/edgeOps.js');
+    const r = completeOnefsOp(id, req.centralAuth.agent, req.body?.result);
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
+    res.json(r);
+  });
+
+  /**
+   * 관리자 비밀번호 일괄 변경 — 법인 엣지 위임(v3.92 · pwrotate/edgeOps.js · 틀은 위 bareos-ops 와 같다). **개별 토큰 전용**:
+   *  · GET  /pwrotate-ops    — 자기 몫 묶음 인출(한 번에 하나). 기존 후보 값 · 새 값은 **이 응답 한 번에만** 싣고 중앙 메모리에서 지운다(no-store).
+   *  · POST /pwrotate-result — 회신(그 묶음의 대상 엣지만). 내용은 부른 쪽(pwrotate/runner.js)이 sanitize.js 로 정제한다 — 값이 들어올 자리가 없다.
+   * 키는 req.centralAuth.agent 만(요청의 agent 값으로 고르지 않는다).
+   */
+  const pwrotateAgentTokenOnly = (res) => {
+    res.locals.ingestReject = { kind: REJECT_KIND.AUTH, reason: '개별 토큰 필요 — 공유 토큰으로는 비밀번호 변경 묶음을 주지 않습니다(토큰 자체는 맞습니다)' };
+    return res.status(403).json({ ok: false, reason: '관리자 비밀번호 변경의 법인 실행은 엣지별(개별) 토큰으로만 받습니다 — 공유 CENTRAL_TOKEN 으로는 엣지를 가릴 수 없습니다. 중앙 설정 › 엣지·원격 › 수집 서버(원격)에서 이 엣지의 개별 토큰을 발급해 엣지 CENTRAL_TOKEN 에 넣으세요.', agentTokenRequired: true });
+  };
+  centralRouter.get('/pwrotate-ops', requireCentral(), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+    const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent) });
+  });
+  // Body: { id, result }
+  centralRouter.post('/pwrotate-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+    const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
+    if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
+    const { completeEdgeJob } = await import('../../pwrotate/edgeOps.js');
+    const result = req.body?.result && typeof req.body.result === 'object' && !Array.isArray(req.body.result) ? req.body.result : null;
+    const r = completeEdgeJob(id, req.centralAuth.agent, result);
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
+    res.json(r);
+  });
+
   centralRouter.get('/ping-jobs', requireCentral(), (req, res) => {
     let vcs = String(req.query.vcenters || '').split(',').map((s) => s.trim()).filter(Boolean);
     // 개별 토큰은 자기가 소유한 vCenter 의 대기 ping 작업만 인출(남의 사이트 대상 IP 목록 가로채기 차단).

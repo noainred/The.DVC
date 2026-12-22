@@ -241,6 +241,8 @@ test('B FinOps 단가 · 스토리지 사용량 메일 · Bareos 번들 받는 �
 const lock = (name = 'saveLocked') => new RegExp(`disabled=\\{[^}]*\\b${name}\\b`);
 const TABLE = {
   // ── A(106회차가 남긴 것) · B(107회차 30개 모듈 중 설정 화면이 있는 것)
+  // v3.90.0 스토리지 수집 실패 메일 설정 — 설정 › 스토리지 수집 주기 안의 구역(StorageLinkMail.jsx)이 표지를 보고 저장을 잠근다.
+  'storage/collectMail.js': { cls: 'form', route: ['routes/api/storageMon.js', /const le = cm\.collectMailSettingsLoadError\(\);[\s\S]{0,1800}loadError: \{ reason: String\(le\.reason \|\| ''\)\.slice\(0, 300\), readError: le\.readError === true \}/], screen: ['views/StorageLinkMail.jsx', lock('locked')], lose: '받는 사람 · 횟수(전체 값)' },
   'storage/intervals.js': { cls: 'form', route: ['routes/api/storageMon.js', /const le = storageIntervalsLoadError\(\);[\s\S]{0,400}loadError: \{ reason: String\(le\.reason \|\| ''\)\.slice\(0, 300\), readError: le\.readError === true \}/], screen: ['views/StorageIntervals.jsx', lock()], lose: '엣지별 주기 전부(전체 교체)' },
   'rma/settings.js': { cls: 'form', route: ['routes/api/rma.js', /\.\.\.unreadMark\(rmaSettingsWriteRefusal\(\), 'settingsLoadError'\)/], screen: ['views/tools/RemoteCommand.jsx', /disabled=\{!!lockWhy\} onClick=\{saveAccess\}/], lose: '법인의 접속 허용 IP(빈 저장 = 제한 없음) · 분배 · 원격 관리' },
   'hostaccess/settings.js': { cls: 'form', route: ['routes/admin/hostAccess.js', /\.\.\.unreadMark\(hostAccessWriteRefusal\(\)\)/], screen: ['views/HostAccessSettings.jsx', /disabled=\{busy !== '' \|\| saveLocked\} onClick=\{\(\) => run\('draft'\)\}/], lose: '방화벽 초안(허용 목록 · 추가 규칙) — 적용하면 기본값이 방화벽에' },
@@ -288,6 +290,8 @@ const TABLE = {
   'idrac/powerSettings.js': { cls: 'left', why: '128회차 대조 — 이 설정을 쓰는 화면이 없다(web/src 에 power-settings 호출 0곳 — API 만 있다). 화면이 생기면 form 으로 옮긴다' },
   'idrac/scanPoller.js': { cls: 'left', why: '128회차 대조 — 스캔 주기 값 하나를 사용자가 명시로 넣는 저장(PUT /idrac/scan-ranges/interval { hours })이라 숨은 칸이 없다(runtime-settings 와 같은 분류). 못 읽은 동안 주기 표시만 env 기본값 — 화면의 주기 칸이 무엇으로 채워지는지는 열어 보지 않았다' },
   'util/registryCore.js': { cls: 'left', why: '공용 판정 유틸(autoWriteRefusal · manualRemoteWriteRefusal 을 내보낸다) — 설정 파일도 화면도 없다' },
+  'collectWorker/settings.js': { cls: 'form', route: ['routes/admin/collectWorkers.js', /\.\.\.unreadMark\(collectWorkerSettingsWriteRefusal\(\)\)/], screen: ['views/CollectWorkers.jsx', /const lock = writeLock\(getCurrentUser\(\), \{ unreadLocked: saveLockedByUnread\(unread\) \}\);/], lose: '덮지 않는다(켜짐 · 작업자 수 · 고정을 칸 단위로 저장) — 못 읽은 동안은 꺼진 것으로 보고 포탈이 직접 수집하며, 그 상태로 저장하면 켜 둔 설정 · 고정 목록이 사라지므로 쓰기 전부를 잠근다(서버 409)' },
+  'secfeed/settings.js': { cls: 'left', why: 'v3.79 보안 자료 꾸러미 받기 설정 — 화면이 아직 없다(API 만 · Fable 시안 뒤에 붙인다). 저장은 보낸 칸만 고치는 patch(auto · intervalHours · baseUrl — 숨은 칸을 기본값으로 덮지 않는다) + rev 409 + 읽기 오류 503(settingsUnreadable). 못 읽음 · 손상 동안은 주기 확인을 끈 것으로 보고 GET /api/admin/secfeed 의 settings.note 가 사유를 싣는다. 화면을 붙일 때 form 으로 옮긴다' },
   // ── 123회차(반증): 'out' 가운데 위험한 다섯을 화면까지 대조해 옮겼다(확정 2 → form · 기각 3 → left).
   'upgrade/settings.js': { cls: 'form', route: ['routes/upgrade.js', /\.\.\.unreadMark\(upgradeSettingsWriteRefusal\(\)\)/], screen: ['views/Upgrade.jsx', /disabled=\{busy \|\| saveLocked\} onClick=\{saveSettings\}/], lose: '원격 소스 주소 · 자동 적용 · 감시 폴더(env 기본값 폼의 저장) + 주소가 바뀌어 저장된 토큰 폐기 — 매니저도 기동 때 읽기 오류면 다시 읽힌 뒤까지 env 기본값으로 돌았다(123회차 U1)' },
   'auth/permissions.js': { cls: 'form', route: ['routes/admin/users.js', /const r = permissionsWriteRefusal\(\); return r \? \{ loadError: \{ code: r\.body\.code, reason: r\.body\.reason \} \} : \{\};/], screen: ['views/UserAdmin.jsx', /disabled=\{!permDirty \|\| permLocked\} onClick=\{savePerms\}/], lose: '역할별 권한 행 · 도구 거부 목록(재시작 뒤 열려 있던 화면의 최소 권한 행 저장 — 123회차 P1 · 표지는 20회차 것이라 readError 가 없다: 화면이 손상도 잠근다)' },
@@ -298,7 +302,7 @@ const TABLE = {
   'usage/settings.js': { cls: 'form', route: ['routes/admin/usage.js', /loadError: usageSettingsLoadError\(\),/], screen: ['views/FeatureUsage.jsx', /disabled=\{!dirty \|\| saving \|\| saveLocked\} onClick=\{save\}/], lose: '보관 일수(줄면 그만큼의 기록이 지워진다) · 제외 계정 · 고지 문구 · 유휴 한도 — 수집 설정 폼은 전 칸을 함께 보낸다(표지는 v2.913 부터 있었고 화면이 저장을 잠그지 않았다)' },
   'pdu/thresholds.js': { cls: 'form', route: ['routes/api/pdu.js', /const thUnread = unreadMark\(pduThresholdsWriteRefusal\(\)\)\.loadError;[\s\S]{0,2500}\.\.\.\(thUnread \? \{ thresholdsLoadError: thUnread \} : \{\}\)/], screen: ['views/tools/PduTool.jsx', /const lockWhy = staleSeedLock\(openedKind, thLe, \{ what: 'PDU 임계치' \}\);[\s\S]{0,4000}disabled=\{busy \|\| !!lockWhy\} onClick=\{save\}/], lose: 'PDU 임계치 전 키 · 감시 사용 여부(임계치 창은 늘 전 키를 보낸다 — 덮인 키가 전부 엣지 배포 대상(_assigned)이 됐다). 수집 주기 창(pdu/intervals)은 바꾼 칸만 보내 덮지 않는다(재현 — 기각 · 표 밖)' },
   // 118회차가 읽기 단계를 가른 vCenter 등록부 · 표시 순서(조회 표지 + VCenterAdmin 배너 · 쓰기 버튼 잠금 — 메인이 등재).
-  'vcenter/registry.js': { cls: 'form', route: ['routes/admin/vcenters.js', /vcenters: all\.map\(withStop\), \.\.\.registryMark\(\) \}/], screen: ['views/VCenterAdmin.jsx', /const locked = saveLockedByUnread\(unread\);/], lose: '전 vCenter 접속 계정(읽기 오류 한 번에 원본이 옮겨지고 다음 등록이 한 건짜리 파일을 썼다 — 118회차 F1)' },
+  'vcenter/registry.js': { cls: 'form', route: ['routes/admin/vcenters.js', /vcenters: all\.map\(withStop\)(?:\.map\(annotate\.row\), \.\.\.annotate\.extra)?, \.\.\.registryMark\(\) \}/], screen: ['views/VCenterAdmin.jsx', /const locked = saveLockedByUnread\(unread\);/], lose: '전 vCenter 접속 계정(읽기 오류 한 번에 원본이 옮겨지고 다음 등록이 한 건짜리 파일을 썼다 — 118회차 F1)' },
   'vcenter/order.js': { cls: 'form', route: ['routes/admin/vcenters.js', /unreadMark\(orderWriteRefusal\(\) \|\| registryWriteRefusal\(\)\)/], screen: ['views/VCenterAdmin.jsx', /setLoadErr\(r\?\.loadError\?\.readError === true \?/], lose: 'vCenter 표시 순서(118회차 F4)' },
 };
 
@@ -400,7 +404,7 @@ test('C 삭제 호출부 12곳: 409(등록부 읽기 오류 · 사용 중) · 40
     ['views/tools/SanSwitchTool.jsx', /requireChanged\(await delJson\(`\/tools\/sanswitch\/devices\/\$\{r\.id\}`\)\); await load\(\); setMsg\('삭제되었습니다\.'\);/,
       'routes/api/sanSwitch.js', /api\.delete\('\/tools\/sanswitch\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/PduTool.jsx', /requireChanged\(await delJson\(`\/tools\/pdu\/devices\/\$\{encodeURIComponent\(d\.id\)\}`\)\); await load\(\);/,
-      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,260}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
+      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,420}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
     ['views/tools/StorageMonTool.jsx', /requireChanged\(await delJson\(`\/tools\/storage\/devices\/\$\{encodeURIComponent\(r\.id\)\}`\)\); await load\(\);/,
       'routes/api/storageMon.js', /api\.delete\('\/tools\/storage\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/BmStorageTool.jsx', /requireChanged\(await delJson\(`\/tools\/bm-storage\/servers\/\$\{encodeURIComponent\(s\.id\)\}`\)\); refresh\(\);/,

@@ -71,6 +71,9 @@ export const RESTORE_EXCLUDE = new Map([
   // 114회차(재현): 실행 중 스캔 기록 — 백업은 스캔이 도는 중에도 만들어진다(정기 · 변경 감시 · 복원 전). 그 판본을 되살리면 이미 끝난 스캔이
   //   '재시작으로 중단됨' 이 되어 기동 2분 뒤 다시 돌고(iDRAC 대역 · IP 스캔 · 아이실론 du — 시작 48시간 안), 이번 재시작이 실제로 끊은 스캔의 기록은 사라졌다.
   ['scan-journal.json', '실행 중 스캔 기록 — 되돌리면 이미 끝난 스캔을 재시작으로 끊긴 것으로 보고 다시 돌린다'],
+  // v3.92 서버 관리자 비밀번호 일괄 변경 설정 — 2인 승인 · 시도 예산 · 단계 비율은 본인 OTP 로만 바꾼다. 복원은 OTP 를 묻지 않으므로 백업 시점 판본(2인 승인 끔 · 느슨한 예산)을
+  //   되살리지 않는다(지금 파일 그대로 · 없으면 엄격한 기본값).
+  ['pwrotate-settings.json', '비밀번호 일괄 변경 설정 — 2인 승인 · 시도 예산은 본인 OTP 로만 바꾼다. 되돌리면 OTP 없이 2인 승인이 꺼지거나 예산이 느슨해질 수 있다'],
 ]);
 /**
  * 114회차(복원 대상 전수 — 재현): **지금 파일이 있으면 복원하지 않는** 실행 기록 — 폴러 · 예약 틱이 스스로 쓰는 '이미 한 일' 의 원장(보낸 회차 · 알린 사건 ·
@@ -93,6 +96,7 @@ const KEEP_CURSOR = '읽은 위치 · 기준선 — 되돌리면 이미 처리�
 const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지문 세대가 바뀌어 비밀 줄 비교가 한 번 끊긴다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.60)';
 const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
+const KEEP_HOLD = '보안 자료 꾸러미의 보류 목록 · 지금 판 — 되돌리면 앞 판으로 되돌려 보류한 판을 다음 확인이 다시 적용한다(지금 파일이 없을 때만 백업에서 — v3.79 점검 A3-01)';
 export const RESTORE_KEEP_CURRENT = new Map([
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
@@ -100,21 +104,27 @@ export const RESTORE_KEEP_CURRENT = new Map([
     'isidu-digest-state.json', 'isidu-mail-state.json', 'issue-filter-mail-state.json', 'issue-notify-state.json', 'san-storage-notify-state.json',
     'san-storage-report-state.json', 'storage-usage-mail-state.json', 'veeam-license-alert-state.json', 'vm-backup-mail-state.json', 'vm-hygiene-state.json',
     'partfault-escalation-state.json',   // v3.51 부품 장애 알림 단계 올리기 — 보낸 단계 · 확인 기록
+    'asset-mail-state.json',   // v3.85 인프라 자산 주간 메일 — 처리한 회차 · 발송 기록 · 지난 발송 비교 표식(되돌리면 같은 회차를 다시 보낸다)
+    'storage-collect-mail-state.json',   // v3.90.0 스토리지 수집 실패 메일 — 장비별 연속 실패 · 알린 커서(되돌리면 이미 보낸 실패 · 회복을 다시 보낸다)
   ].map((n) => [n, KEEP_LEDGER]),
   // 예약 실행 회차 · 실행 기록(작업 원장)
   ...['bareos-rehearsal-state.json', 'storage-inspect-state.json', 'xfer-speed-schedule-state.json', 'ipscan-agent-state.json', 'periodic-report-state.json',
     'bareos-install-jobs.json', 'provision-runs.json', 'veeam-backup-runs.json', 'storage-inspect-runs.json', 'ipam-scan-runs.json', 'focusmon-audit.json',
     'upgrade-status.json', 'upgrade-kept-bundles.json', 'upgrade-signature-log.json', 'edge-token-apply-log.json',
     'cvp-cfgbak-state.json',   // v3.60 CVP 설정 백업 — 오늘 받았는가 · 메일 보낸 날
+    'asset-mail-run-state.json',     // v3.85 인프라 자산 주간 메일 — 진행 표지 · 미룬 회차(되돌리면 끝난 회차를 '중단' 으로 · 보낸 회차를 다시 보낸다)
   ].map((n) => [n, KEEP_RUN]),
   ['cvp-cfgbak-key.json', KEEP_KEY],
   // 수집 커서 · 증분 기준선
-  ...['diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
+  ...['audit-push-cursor.json',   // v3.106 엣지 작업 기록 보내기 커서 — 옛 판으로 되돌리면 중앙에 이미 보낸 줄을 다시 보낸다
+    'diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
   ].map((n) => [n, KEEP_CURSOR]),
   // v3.74.1 수집 서버가 전력을 보내는가(서비스 점검 '전력 수집' 행이 재시작 뒤 첫 pull 전에 읽는다 — 옛 판본이면 끊긴 '보내던' 엣지를 출처에서 뺀다)
   ['collector-power-state.json', KEEP_OBSERVED],
   // v3.52 물리서버 원격 전원 · LED 켜기(⑦ ⑥) · 이벤트 구독(⑬)
   ...['bm-power.json', 'bm-events.json'].map((n) => [n, KEEP_SWITCH]),
+  // v3.79 보안 자료 꾸러미 — 보류(held)는 '되돌린 판을 다시 적용하지 않는다' 의 근거다(설계 §9 S-02)
+  ['secfeed-state.json', KEEP_HOLD],
 ]);
 /** v3.52 지금 파일이 없어도 백업에서 되살리지 않는 것(KEEP_SWITCH — 재해 복구의 ‘없으면 백업 그대로’ 예외 · 시험이 고정). */
 export const RESTORE_NEVER_FROM_BACKUP = new Set([...RESTORE_KEEP_CURRENT].filter(([, why]) => why === KEEP_SWITCH).map(([n]) => n));

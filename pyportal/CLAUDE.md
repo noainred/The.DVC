@@ -20,10 +20,19 @@
 - **로그인 실패 잠금은 출발지(IP)별**: 전역 카운터 하나만 두면 아무나 몇 번 틀리는 것으로
   **정상 관리자까지 설정 화면에서 밀어낼 수 있다**(가용성 공격). 전역 상한은 임계값 10배로
   분산 시도 방어에만 쓴다(`SessionStore.GLOBAL_FACTOR`).
-- **소켓 타임아웃·동시 연결 상한 유지**: 핸들러 `timeout = 20`(slowloris·유휴 keep-alive 정리),
-  `HubServer` 의 연결 세마포어 64(스레드 폭주 차단). 유휴 종료는 오류 로그로 찍지 않는다.
+- **수신 단계 시한·연결 자리**(보안 잔여 11-27 L12 · `tests/test_sec_residual_1127.py`): 핸들러 `timeout = 20` 은 유휴(recv · send 1회)만 —
+  `hub/inbound.py` 가 단계마다 남은 시간을 건다. 헤더 `HUB_HEADER_TIMEOUT` 10초(새 연결은 입장부터 · keep-alive 는 첫 바이트부터 · 다 받으면 닫는다) ·
+  본문 = 헤더 시한 + **받은** 바이트/`HUB_BODY_MIN_RATE`, 상한 `HUB_BODY_TIMEOUT_MAX`(선언 길이로 늘리지 말 것) · 응답 쓰기(`PhaseWriter`) = 같은 식에 **상대가 받았다고 확인한** 바이트
+  (리눅스 `TIOCOUTQ` — 버퍼에 넣은 바이트로 세면 읽지 않는 상대가 수 MB/최저 속도만큼 쥔다). `InboundDeadline` 을 TimeoutError/OSError 하위로 만들지 말 것(stdlib 가 삼킨다) ·
+  `_dispatch` 의 최종 except 앞에서 그대로 올린다. EOF 로 끝난 헤더 · 짧은 본문 · 느슨한 Content-Length(OWS 는 SP · HTAB 만)는 라우팅 안 함(400/408 + 닫기 + 짧은 린저) ·
+  로그인 세션 없는 `HUB_PREAUTH_MAX_BODY`(64KiB) 초과 본문은 **읽기 전에** 401 + 닫기. 자리 64 는 **스레드 생성 전** `process_request` 에서 잡고(새 자리는 입장부터 헤더 단계),
+  가득 차면 accept 루프에서 유한 대기하며 하나씩 되찾는다. 점수 = **연결 단위** 헤더 · 본문 · 쓰기 누계(반감기 4×`reclaim_after`) + 지금 단계 진행분(`ConnPhase.slow_score`),
+  점수 ≥ `reclaim_after`(헤더 시한/2) 큰 순(쉬는 중 포함) · 없으면 마감 직전에만 대체(점수 1/4↑ > 오래 쉰 유휴 · 공격 중엔 대기 `reclaim_after` 뒤).
+  '지금 단계 시작' 만 보지 말 것(R2-1 단계 갈아타기) · 덮어쓴 단계도 누계에(`enter` — R3-1 Expect 100) · 처리 중 · 린저 · 로그인 본문 · 쓰기(계정당 2개)는 제외 ·
+  **요청을 마친 연결이 스스로 자리를 넘기게 하지 말 것**(fix1 M1) · 즉시 거절 금지 · 반환은 `shutdown_request` 하나(닫기 전 · 멱등). 유휴 · 리셋은 무로그.
+  남는 것: 빠른 실제 요청을 `reclaim_after` 보다 자주 보내는 연결(64칸 ≈ 11 req/s↑ 추정) · 로그인 내부자 · 여러 출발지 — 앞단 프록시.
 - **요청 본문은 라우팅 전에 일괄 drain**: 본문을 쓰지 않는 핸들러(리셋·백업 생성) 뒤의 요청이
-  `501 Unsupported method ('{}PUT')` 로 깨진다(keep-alive desync).
+  `501 Unsupported method ('{}PUT')` 로 깨진다(keep-alive desync). 본문을 남긴 채 거절하면 반드시 연결을 닫는다.
 - **SSRF 가드·스킴 화이트리스트·리다이렉트 미추적**: `hub/ssrf.py` 는 **해석된 주소**를 검사해
   10진수·IPv4-mapped 우회를 자동 차단하고, RFC1918 은 사내 대상이라 허용한다. 저장 URL 은
   `http`/`https` 만 — `javascript:` 를 허용하면 카드 클릭이 스크립트 실행 경로가 된다.
@@ -127,7 +136,7 @@
   **요청 본문 · 서버 파일 JSON 은 `_reject_lone_surrogates` 를 지난다**(저장소는 메모리를 먼저 바꾸고 파일에 쓴다 — UTF-8 로 못 쓰는 글자가 들어오면 저장은 실패하고 메모리에만 남아 공개 목록이 깨진다) ·
   **마지막 admin 보호는 사본에 적용해 검사한 뒤 원본에**(`UserStore.update` — 거절한 강등 · 중지가 메모리에 남으면 재기동 전까지 admin 0명) ·
   **이력 DB 는 부가 자료**: 손상(`DatabaseError`)은 `.corrupt.<ts>` 로 옮기고 새로 시작 · 열기 실패(`OperationalError`)는 옮기지 않는다 · 적재 실패가 알림 판정 · 점검 응답을 막지 않는다(`app._run_health_check`).
-  ⚠ 위 '소켓 타임아웃' 항목의 `timeout = 20` 은 **유휴 연결만** 정리한다 — 헤더를 조금씩 흘리는 연결(고전 slowloris)은 막지 못한다(재현). 124회차: **출발지(IP)당 동시 연결 상한**(`HubServer` · `HUB_MAX_CONN_PER_CLIENT` 기본 48 · 0 = 끔)으로 한 출발지가 64칸을 다 쥐지 못한다 — 여러 출발지로 나눈 공격은 앞단 프록시의 일.
+  124회차: **출발지(IP)당 동시 연결 상한**(`HubServer` · `HUB_MAX_CONN_PER_CLIENT` 기본 48 · 0 = 끔)으로 한 출발지가 64칸을 다 쥐지 못한다 — 여러 출발지로 나눈 공격은 앞단 프록시의 일.
 - 124회차(`tests/test_rebut124.py` — 117 반증): **걸려 있는 출발지 잠금은 성공으로 풀리지 않는다**(잠금 검사가 PBKDF2 앞이라 오답과 함께 보낸 자기 계정 로그인이 잠금 뒤에 끝나면 잠금을 지웠다 — `note_success` 는 실패 수만 뺀다) ·
   **전역 실패 창도 그 계정의 실패만 뺀다**(`_global_fails` = (시각, 계정 이름) — 통째로 비우면 유효 계정 하나의 주기적 로그인으로 전역 잠금이 걸리지 않는다).
 - 131회차(`tests/test_rebut131.py` — 124 반증): **인증(PBKDF2)을 부르는 경로는 `_begin_auth_attempt` → `finally: end_attempt`**(`SessionStore.begin_attempt` — 잠금 검사와 함께 진행 중인 시도를 예약한다.
