@@ -549,7 +549,7 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
   assert.equal(r.ran, true); assert.deepEqual(r.accounts, { updated: 1, stale: 1, failed: 0 }); assert.deepEqual(r.errors, []);
   assert.equal(saved.length, 1); assert.deepEqual(saved[0].input, { id: 'a_000000000001', password: NEW }); assert.equal(saved[0].verifyServerId, 's1'); assert.equal(saved[0].by, 'alice');
   assert.equal(JSON.stringify(r).includes(NEW), false, '결과에 값이 없다'); assert.equal(/Root|a_0000/.test(JSON.stringify(r)), false, '계정 이름 · 번호도 없다');
-  assert.match(C.sharedSyncNote(r), /공통 계정 — 갱신 1 · 낡음 1/);
+  assert.match(C.sharedSyncNote(r), /공통 계정 — 갱신 1 · 건너뜀 1/);
   // ② 값이 갈리면(같은 계정의 서버가 다른 새 값) 건드리지 않는다
   await verifyInLedger(op, '공통 단일', 'bm:s4', 'root', 'Other#Value-22222');
   saved.length = 0;
@@ -608,7 +608,7 @@ test('B12 iDRAC 스캔 대역 계정 — 그 대역이 등록한 장비가 전�
   let r = await C.syncSharedForOp(op.id, { _deps: deps });
   assert.deepEqual(r.scanRanges, { updated: 1, stale: 1, failed: 0 });
   assert.deepEqual(saved, [{ id: 'r1', datacenterId: 'dc1', password: NEW }], '대역 · 엣지 · 계정 이름은 보내지 않는다(바뀌면 저장소가 비밀번호를 버린다)');
-  assert.match(C.sharedSyncNote(r), /iDRAC 스캔 대역 계정 — 갱신 1 · 낡음 1/); assert.equal(JSON.stringify(r).includes(NEW), false);
+  assert.match(C.sharedSyncNote(r), /iDRAC 스캔 대역 계정 — 갱신 1 · 건너뜀 1/); assert.equal(JSON.stringify(r).includes(NEW), false);
   // 저장소가 비밀번호를 버렸다고 답하면 갱신으로 세지 않는다
   saved.length = 0;
   r = await C.syncSharedForOp(op.id, { _deps: { ...deps, scanRanges: { ...deps.scanRanges, saveScanRanges: () => ({ ok: true, droppedSecrets: ['password'] }) } } });

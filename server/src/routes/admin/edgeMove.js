@@ -4,7 +4,7 @@
 //   중앙 전용 — 엣지 노드의 등록부는 중앙 사본이라(다음 pull 이 덮는다) 옮기기를 409 로 막는다.
 import { config } from '../../config.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
-import { logAudit, logAuditMany } from '../../audit.js';
+import { logAudit, logAuditMany, listAuditByActionPrefix } from '../../audit.js';
 import { deleteFaultsExceptAgent } from '../../cvp/db.js';
 import { adminOnly, fullReadWriteScopeOnlyWith } from './shared.js';
 import { listAll, edgeSummary, pickTarget, groupItems, moveDevices, MAX_ITEMS } from '../../edgemove/index.js';
@@ -19,6 +19,16 @@ export function registerEdgeMove(adminRouter) {
     const all = listAll();
     const sum = edgeSummary(all.devices);
     res.json({ ok: true, isEdge: isEdgeNode(), maxItems: MAX_ITEMS, kinds: all.kinds, unreadable: all.unreadable, devices: all.devices, edges: sum.edges, central: sum.central });
+  });
+
+  // 결정 D7 모양('엣지 이관 화면 하나 — 일괄 이관 + 작업 기록', 12-19 · 12-22 '권고대로'): 이 화면에서 바로 지난 이관을 본다.
+  //   원본은 작업 기록 하나(장비마다 한 줄 · 실패 · 건너뜀 포함) — 따로 저장하지 않는다. 보관 파일까지 최신 먼저 · 상한 200(그 이상은 설정 › 작업 기록 기간 조회).
+  adminRouter.get('/edge-move/history', adminOnly, edgeMoveGate, edgeMoveDetailOnly, async (req, res) => {
+    try {
+      const limit = Math.max(1, Math.min(200, Math.floor(Number(req.query.limit)) || 100));
+      const items = await listAuditByActionPrefix(['담당 엣지 이관'], { limit });
+      res.json({ ok: true, limit, items, ...(items.partial ? { partial: true } : {}) });
+    } catch (e) { console.warn(`[edge-move] 이관 기록 읽기 실패: ${String(e?.code || e?.name || 'error')}`); res.status(500).json({ ok: false, reason: '이관 기록을 읽지 못했습니다.' }); }   // 원문(경로 · 파일 조각)은 싣지 않는다
   });
 
   adminRouter.post('/edge-move', adminOnly, edgeMoveGate, edgeMoveDetailOnly, async (req, res) => {

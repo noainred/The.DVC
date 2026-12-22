@@ -14,7 +14,7 @@ process.env.CONFIG_DIR = DIR;
 const listener = net.createServer((s) => { s.destroy(); });   // 접속 즉시 끊는 가짜 iDRAC — 수집은 빨리 실패한다
 await new Promise((r) => listener.listen(0, '127.0.0.1', r));
 const PORT = listener.address().port;
-test.after(() => { listener.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { listener.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const IV = 300_000;
 

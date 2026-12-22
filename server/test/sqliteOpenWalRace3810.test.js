@@ -15,7 +15,7 @@ import { openRawDb } from './_rawDb.js';
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const { applyStdPragmas, isSqliteLockError } = await import('../src/util/sqliteOpen.js');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'walrace-'));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 function rollbackFile(name) {
   const { DatabaseSync } = globalThis.__sqlite;

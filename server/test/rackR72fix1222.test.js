@@ -27,7 +27,7 @@ const EDGE = await import(`${S}/pwrotate/edgeOps.js`); const HOLD = await import
 const { REASONS } = await import(`${S}/pwrotate/classify.js`); const DB = await import(`${S}/pwrotate/db.js`); const { pwDb } = DB;
 const { store } = await import(`${S}/store.js`); store.snapshot = { ...store.get(), vcenters: VCS.map((v) => ({ id: v.id, name: v.name })) };
 St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 24 });
-after(() => { DB._closePwDbForTest(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { DB._closePwDbForTest(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /* ── 가짜 iDRAC — 주소마다 비밀번호 하나. 무엇이 어디로 갔는지(asked) 적는다 ── */
 const devices = new Map(); const asked = [];

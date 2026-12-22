@@ -231,6 +231,8 @@ export const CHANGE_WATCH_EXCLUDE = new Set(['board.json', 'notices.json', 'back
   'svcmon-trial.json',
   // v2.984 물리서버 폴더 등록(서버를 폴더에 넣고 옮길 때마다 바뀐다 — service-map-pins.json 과 같은 이유. 폴더 구조 bm-folders.json 은 설정이라 감시 대상). 번들에는 들어간다.
   'bm-folders-assign.json',
+  // 서비스 트리(폴더 이름 · 자리 · 뺌 · 넣은 장비 — 화면에서 한 번 누를 때마다 바뀐다 · 위와 같은 이유). 번들에는 들어간다.
+  'svc-tree.json',
   // v2.996 엣지의 중앙 물리서버 폴더 사본(10분마다 받는 읽기 전용 사본 — 설정 변경 아님). 번들에는 들어간다.
   'bm-folders-central.json']); // v2.889 첨부 목록(올릴 때마다 바뀐다 — 본체는 백업에 넣지 않는다)
 // 서비스 인벤토리 고정(한 대씩 고정·검토·유령 정리 때마다 바뀐다 — 5차 검토 R1: 고정 한 번이 '설정 변경' 백업 939KB 를 만들었다. 서비스·규칙(service-map.json)은 설정이라 감시 대상 그대로)

@@ -22,7 +22,7 @@ const O = await import(`${S}/pwrotate/ops.js`); const R = await import(`${S}/pwr
 const CI = await import(`${S}/pwrotate/chIdrac.js`); const St = await import(`${S}/pwrotate/settings.js`); const Lg = await import(`${S}/pwrotate/ledger.js`);
 const C = await import(`${S}/pwrotate/credsync.js`); const { pwDb } = await import(`${S}/pwrotate/db.js`);
 St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const HOLD_FILE = path.join(tmp, HOLD.HOLD_FILE_NAME);
 const it = (id) => IDR.loadRegistry().find((x) => x.id === id);
@@ -115,7 +115,7 @@ test('R72W-4 회차의 메모 — 저장하지 못한 서버를 회차가 센다
   assert.match(note(), /새 비밀번호를 포탈에 저장하지 못한 서버 1대\(‘사유’ 칸\)/); assert.deepEqual([of('m1').state, of('m2').detail], ['changed', '저장 계정 갱신(iDRAC 계정)']); assert.equal(/\(idrac\)|\(bmstor\)/.test(of('m1').detail), false);
   // 재검증: 통과를 앞에 적고 저장 메모는 남긴다 · 다시 하면 앞 재검증의 말만 바뀐다 · 회차 메모의 대수도 다시 센다
   IDR.updateServer('m1', { host: 'https://10.84.1.1' }); const re = async () => { const v = await R.startVerify(op.id, { re: true }); await v.done; }; await re(); await re();
-  assert.match(of('m1').detail, /^재검증 통과\(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\) · 저장 계정 갱신 안 함\(iDRAC 계정 — /); assert.equal(of('m1').detail.split('재검증').length, 2); assert.equal(note().split('저장하지 못한 서버').length, 2);
+  assert.match(of('m1').detail, /^재검증 통과 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z · 저장 계정 갱신 안 함\(iDRAC 계정 — /); assert.equal(of('m1').detail.split('재검증').length, 2); assert.equal(note().split('저장하지 못한 서버').length, 2);
   // 나머지 서버를 다시 점검해도 대수는 남는다 · 공통 계정으로 접속하는 서버는 세지 않는다(닫을 때 갱신한다) · 풀리면 말도 지운다
   const mark = (k, detail) => db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', detail, op.id, `idrac:${k}`); const keep = of('m1').detail;
   db.run("UPDATE op_targets SET state = 'pending' WHERE op_id = ? AND key = 'idrac:m3'", op.id); await (await R.startPrecheck(op.id, { all: true })).done; assert.match(note(), /저장하지 못한 서버 1대/, '점검 뒤');

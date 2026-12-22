@@ -15,7 +15,7 @@ import path from 'node:path';
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr72l-'));
 process.env.CONFIG_DIR = tmp; process.env.DATA_SOURCE = 'live'; process.env.AUTH_ENABLED = 'false'; delete process.env.CENTRAL_URL;
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const VAULT = await import(`${S}/security/secretVault.js`); VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 });
 const ROW = await import(`${S}/bmusage/onboard/rowIdentity.js`);
 const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`); const EA = await import(`${S}/bmusage/onboard/edgeApply.js`); const ED = await import(`${S}/bmusage/onboard/edgeDeploy.js`);

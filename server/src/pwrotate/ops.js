@@ -22,6 +22,17 @@ import { loadSettings, LIMITS } from './settings.js';
 import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
+/**
+ * 포탈에 **공통 계정 저장처가 있는** 회차 종류(v3.118 2차 R4) — 닫을 때의 갱신 · 작전 단위 다시 판정(`credsync`)이 보는 종류와 같다(ESXi 는 저장하는 곳이 없다 · 시험이 credsync 소스와 대조한다).
+ *   화면은 `opView().sharedStore` 로만 '공통 계정 다시 판정…' 을 연다(종류 이름을 화면에 박지 않는다).
+ */
+export const SHARED_STORE_KINDS = Object.freeze(['os', 'idrac']);
+/**
+ * 그 가운데 **작전 단위 다시 판정(`credsync.rejudgeShared`)으로 실제 갱신될 수 있는** 종류(v3.118 3차 F5) — 다시 판정은 '닫는 회차' 가 없어 로그인 확인 없이 쓰는 저장처를
+ *   전부 건너뛴다(`credsync` 의 `blindOk` — iDRAC 스캔 대역 · iDRAC 공통 계정 · 게스트 공용 값). 로그인 확인을 거쳐 쓰는 저장처(OS 공통 계정 — `saveAccountChecked`)가 있는 종류만 여기 든다.
+ *   iDRAC 회차에 '다시 판정…' 단추를 보이면 눌러도 늘 '건너뜀' 이다 — 화면은 `opView().sharedRejudge` 로만 단추를 연다(시험이 credsync 소스의 판정과 대조한다).
+ */
+export const REJUDGE_KINDS = Object.freeze(['os']);
 export const MAX_CANDS = 5;
 export const MAX_TARGETS = 20_000;
 export const APPROVAL_TTL_MS = 30 * 60_000;
@@ -74,25 +85,49 @@ function normalizeScope(input, kind) {
  * 회차 만들기. 대상 목록을 지금의 인벤토리로 굳히고(이후 인벤토리가 바뀌어도 이 회차의 대상은 그대로), 후보 값을 봉인해 둔다.
  * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra}, candidates:[string], pilotCount }
  */
-export async function createOp(input = {}, { by = '', _targets = null } = {}) {
+/**
+ * 회차 만들기 본문의 **형식 검사**(순수 — 대상 목록 · 설정 · 금고 · DB 를 읽지 않는다. v3.118). 틀리면 400 을 던지고, 맞으면 정리한 값을 돌려준다.
+ *   판정은 이 함수 **하나**다: 라우트가 OTP 확인 앞에서 부르고(`PRE_OTP` — 형식이 틀린 요청에 1회용 OTP 를 쓰지 않게), `createOp` 도 첫 줄에서 같은 함수를 부른다
+ *   (예전에는 같은 검사가 라우트와 createOp 에 두 벌 있었다 — 시험이 같은 입력으로 대조했지만 한쪽만 고치면 어긋났다). 값(후보)은 문구에 싣지 않는다.
+ * @returns {{kind:string, campaign:string, method:string, rule:object|null, accounts:object, candidates:string[]}} accounts = 본문의 계정 묶음(정리 전) · candidates = 빈 칸을 뺀 후보
+ */
+export function createOpFormat(input = {}) {
+  const b = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   // 글자 칸에 배열 · 객체가 오면 글자로 바꿔 받지 않는다(v3.116 점검 D12 — `String(['a'])` 는 'a' 다)
   for (const [k, label] of [['campaign', '작전 이름'], ['title', '제목'], ['kind', '회차 종류'], ['method', '새 비밀번호 방식'], ['singleScope', '단일 비밀번호 범위']]) {
-    if (input[k] != null && typeof input[k] !== 'string') throw opError(400, `${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+    if (b[k] != null && typeof b[k] !== 'string') throw opError(400, `${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
   }
-  const kind = OP_KINDS.includes(input.kind) ? input.kind : null;
+  const kind = OP_KINDS.includes(b.kind) ? b.kind : null;
   if (!kind) throw opError(400, '회차 종류(os · esxi · idrac)를 고르지 않았습니다');
-  const campaign = s(input.campaign, 80);
+  const campaign = s(b.campaign, 80);
   if (!/^[^\s][^\r\n\t]{1,79}$/.test(campaign)) throw opError(400, '작전 이름은 2~80자여야 합니다');
-  const method = METHODS.includes(input.method) ? input.method : null;
+  const method = METHODS.includes(b.method) ? b.method : null;
   if (!method) throw opError(400, '새 비밀번호 방식을 고르지 않았습니다');
   let rule = null;
-  if (method === 'compose') { const n = normalizeRule(input.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
+  if (method === 'compose') { const n = normalizeRule(b.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
+  const a = b.accounts && typeof b.accounts === 'object' ? b.accounts : {};
+  // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
+  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
+  // 후보는 말없이 빼지 않는다(v3.116 점검 D12 — 256자 넘는 후보 · 줄바꿈이 든 후보가 조용히 빠져, 사람은 넣었다고 아는 값이 시도되지 않았다). 빈 칸만 건너뛴다. 문구에 값은 싣지 않는다.
+  if (b.candidates != null && !Array.isArray(b.candidates)) throw opError(400, '기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
+  if (Array.isArray(b.candidates) && b.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
+  const candidates = [];
+  for (const [i, c] of (b.candidates || []).entries()) {
+    if (c === '' || c == null) continue;
+    if (typeof c !== 'string') throw opError(400, `기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+    if (c.length > 256) throw opError(400, `기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    if (/[\r\n\0]/.test(c)) throw opError(400, `기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    candidates.push(c);
+  }
+  return { kind, campaign, method, rule, accounts: a, candidates };
+}
+
+export async function createOp(input = {}, { by = '', _targets = null } = {}) {
+  // 형식(글자 칸 · 종류 · 작전 이름 · 방식 · 규칙 · 디렉터리 계정 꼴 · 후보)은 `createOpFormat` 하나 — 라우트의 OTP 앞 검사와 같은 함수다
+  const { kind, campaign, method, rule, accounts: a, candidates: rawCands } = createOpFormat(input);
   const singleScope = method === 'single' ? (SINGLE_SCOPES.includes(input.singleScope) ? input.singleScope : 'corp') : null;
 
   const settings = loadSettings();
-  const a = input.accounts && typeof input.accounts === 'object' ? input.accounts : {};
-  // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
-  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
   const list = (v, re, d) => { const r = Array.isArray(v) ? [...new Set(v.map((x) => s(x, 40)).filter((x) => re.test(x)))].slice(0, LIMITS.accounts) : []; return r.length ? r : [...d]; };
   const accounts = {
     linuxLogin: list(a.linuxLogin, ACCOUNT_RE, settings.linuxLogin), winLogin: list(a.winLogin, WIN_ACCOUNT_RE, settings.winLogin),
@@ -100,17 +135,6 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     extra: Array.isArray(a.extra) ? [...new Set(a.extra.map((x) => s(x, 40)).filter((x) => ACCOUNT_RE.test(x) || WIN_ACCOUNT_RE.test(x)))].slice(0, LIMITS.accounts) : [],
     device: ACCOUNT_RE.test(s(a.device, 40)) ? s(a.device, 40) : 'root',
   };
-  // 후보는 말없이 빼지 않는다(v3.116 점검 D12 — 256자 넘는 후보 · 줄바꿈이 든 후보가 조용히 빠져, 사람은 넣었다고 아는 값이 시도되지 않았다). 빈 칸만 건너뛴다. 문구에 값은 싣지 않는다.
-  if (input.candidates != null && !Array.isArray(input.candidates)) throw opError(400, '기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
-  if (Array.isArray(input.candidates) && input.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
-  const rawCands = [];
-  for (const [i, c] of (input.candidates || []).entries()) {
-    if (c === '' || c == null) continue;
-    if (typeof c !== 'string') throw opError(400, `기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
-    if (c.length > 256) throw opError(400, `기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
-    if (/[\r\n\0]/.test(c)) throw opError(400, `기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
-    rawCands.push(c);
-  }
   const scope = normalizeScope(input.scope, kind);
   let pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
 
@@ -144,7 +168,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
       else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
       else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family, endpointOfRow(r))) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
-      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', uuid: r.uuid || '' };
+      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', uuid: r.uuid || '', twin: twinView(r.twin) };   // twin — 같은 서버의 다른 통로(v3.118 · 칸은 항상 있다: 짝이 없으면 null — 실행기가 '칸 없음 = 옛 회차' 와 구별한다)
       db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason, detail);
     }
@@ -231,6 +255,22 @@ export async function opRow(id) {
 export const effState = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state);
 const effReason = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? (t.pre_reason || '') : (t.reason || ''));
 
+/**
+ * 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 값 없음): `{ key, name } | null`. 대상 목록(`views.targetsWithStatus`) · 회차 대상(`publicTarget`)이 `twin` 을 화면에 싣기 전에
+ * 이 꼴로만 추린다(모르는 칸을 그대로 넘기지 않는다). 칸이 없거나 꼴이 다르면 null — 화면은 아무것도 보이지 않는다.
+ */
+export function twinView(t) {
+  if (!t || typeof t !== 'object' || typeof t.key !== 'string' || !t.key) return null;
+  return { key: t.key.slice(0, 300), name: typeof t.name === 'string' ? t.name.slice(0, 200) : '' };
+}
+
+/**
+ * '다른 통로에서 이미 변경됨' 메모의 **배지 재료**(v3.118 4차 — 표시만 · 값 없음): `{ hint: true } | null`. 뜻은 하나다 — 이 대상의 불일치에 실행기가 그 메모를 붙였다
+ * (대상 행의 `hint` 칸 — 실행기 `runner.twinHints` 가 쓴다). 화면은 이 칸으로만 배지를 단다(메모 문구를 파싱하지 않는다).
+ */
+export const TWIN_HINT_MARK = 'twin';
+export const twinMemoOf = (hint) => (hint === TWIN_HINT_MARK ? { hint: true } : null);
+
 export function publicTarget(t) {
   const ref = jparse(t.ref, {});
   return {
@@ -238,6 +278,8 @@ export function publicTarget(t) {
     ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
     prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
     folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
+    twin: twinView(ref.twin),   // 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 없으면 null)
+    twinMemo: twinMemoOf(t.hint),   // '다른 통로에서 변경됨' 배지 재료(메모만 — 문구를 파싱하지 않는다)
     startedAt: t.started_at ?? null, sentAt: t.sent_at ?? null, doneAt: t.done_at ?? null, ms: t.ms ?? null,
   };
 }
@@ -262,7 +304,7 @@ export async function opView(id) {
   const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
   return {
-    id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
+    id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
     cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
@@ -275,6 +317,42 @@ export async function opView(id) {
     stages: stage.stages,
     corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows), stage: stage.byCorp.get(c.corp) || null })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
     approval: op.approvals ? { wave: op.approvals.wave, requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null } : null,
+  };
+}
+
+/** 닫기 · 취소 뒤에 '결과 모름 · 확인 필요' 로 남는 대상 상태(`runner.closeOp` 의 attentionLeft 와 같은 집합 — 시험이 소스와 대조한다). */
+export const CLOSE_LEFT_STATES = Object.freeze(['sent', 'check', 'verify-pending', 'reverted']);
+/**
+ * 확인 창이 그 집합을 **두 줄로 나눠** 보인다(시안 ⑪ — 사용자 결정 '5줄'). 둘의 합집합 = CLOSE_LEFT_STATES(시험이 고정 — 한쪽에만 넣으면 수가 어긋난다).
+ *  · 결과 모름 = 변경을 보냈으나 결과를 받지 못함(sent) · 변경했으나 검증을 끝내지 못함(verify-pending) — 새 값이 들어갔는지 모른다
+ *  · 확인 필요 = 변경했으나 새 값으로 인증이 거부됨(check) · 그래서 되돌림(reverted) — 검증 실패
+ */
+export const CLOSE_UNKNOWN_STATES = Object.freeze(['sent', 'verify-pending']);
+export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
+/**
+ * 회차를 닫거나 취소하면 무엇이 일어나는지(v3.118 — 확인 창이 보이는 수 · 값 없음 · 아무것도 바꾸지 않는다).
+ *  · total = 이 회차의 대상 수 · changed = '변경 · 검증됨' 서버 수(원장에 현재 값으로 남는다) · sentChanges = 변경을 보낸 적이 있는 서버 수(취소 창 — 시작 전 회차면 0)
+ *  · dropValues / dropServers = 거둘 예정 값 수 · 그 서버 수(`runner.closeOp` 이 거두는 것과 같은 조건 — 이 회차가 만든 값 가운데 아직 '변경 예정' 인 것)
+ *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
+ *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
+ */
+export async function closePreview(id) {
+  const op = await opRow(id);
+  const db = await pwDb();
+  const closed = op.status === 'done' || op.status === 'cancelled';
+  const one = (sql, ...a) => db.get(sql, ...a).n;
+  const inStates = (list) => one(`SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN (${list.map(() => '?').join(',')})`, op.id, ...list);
+  return {
+    id: op.id, status: op.status, closed, started: op.wave >= 0,
+    total: one('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ?', op.id),
+    changed: inStates(['changed']),
+    sentChanges: one('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND sent_at IS NOT NULL', op.id),
+    dropValues: closed ? 0 : one("SELECT COUNT(*) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    dropServers: closed ? 0 : one("SELECT COUNT(DISTINCT key) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    attentionLeft: inStates(CLOSE_LEFT_STATES),
+    unknownLeft: inStates(CLOSE_UNKNOWN_STATES),
+    checkLeft: inStates(CLOSE_CHECK_STATES),
+    candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
 }
 

@@ -30,7 +30,7 @@ process.env.BMSTOR_IO_SAMPLE_SEC = '0';   // df 만(I/O 표본 exec 없음 — �
 process.env.BMSTOR_SSH_TIMEOUT_MS = '3000';
 process.env.BMUSAGE_SSH_TIMEOUT_MS = '3000';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const VAULT = await import(`${SRC}/security/secretVault.js`);
 VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 });

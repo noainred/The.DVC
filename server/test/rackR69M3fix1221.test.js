@@ -20,7 +20,7 @@ const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`);
 const EA = await import(`${S}/bmusage/onboard/edgeApply.js`);
 const BM = await import(`${S}/bmstor/registry.js`);
 const IDR = await import(`${S}/idrac/registry.js`);
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const D = await RUN.defaultOnboardDeps();
 assert.equal(D.KS.saveAccount({ name: 'edge-idrac', kind: 'idrac', username: 'root', password: 'E-IDR-PW' }, { by: 't' }).ok, true);
 const STATE = path.join(tmp, EA.APPLIED_FILE_NAME);

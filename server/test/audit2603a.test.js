@@ -67,7 +67,7 @@ before(async () => {
   AGENT_TOKEN_G = issueAgentToken('edgeG').token;
   AGENT_TOKEN_S = issueAgentToken('edgeS').token;
 });
-after(() => { srv?.close(); fs.rmSync(CFG, { recursive: true, force: true }); }); // v3.18.8: 임시 설정 폴더도 지운다
+after(() => { srv?.close(); try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }); // v3.18.8: 임시 설정 폴더도 지운다
 
 const post = (p, body, { token = TOKEN, headers = {} } = {}) => fetch(`${base}${p}`, {
   method: 'POST',

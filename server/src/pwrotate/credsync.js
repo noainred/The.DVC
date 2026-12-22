@@ -9,6 +9,8 @@
  *  · **공통 계정**(여러 서버가 함께 쓰는 저장 값 — 법인 공통 credRef · 계층 지정 · iDRAC 스캔 대역 계정)은 서버 한 대의 검증으로 바꾸지 않는다. 회차를 닫을 때
  *    `syncSharedForOp` 이 본다(v3.94 — 사용자 결정 '권장안'): 회차가 **단일 비밀번호** 방식이고, 그 계정을 쓰는 서버가 **전부** 이 회차에서 검증됐고(같은 계정 이름),
  *    그 새 값이 전부 같을 때만 갱신한다. 하나라도 다르거나 검증되지 않았으면 건드리지 않고 '낡게 된 공통 계정' 으로 센다(값 · 지문은 싣지 않는다).
+ *    v3.118(사용자 결정 '작전 단위로'): '검증됐다' 는 **같은 작전 이름(campaign)의 회차 전체**로 본다 — 같은 작전을 법인별 회차로 나눠도 마지막 회차를 닫을 때 갱신된다.
+ *    닫는 회차가 그 계정을 쓰는 서버를 **하나라도 직접 검증했을 때만** 본다(아래 `syncSharedForOp` 의 주석).
  *    OS 공통 계정의 쓰기는 서버 접속 화면과 **같은 길**(sshaccess `saveAccountChecked` — 그 계정을 쓰는 서버 한 대로 먼저 로그인 · 판 · 정지 풀기)로만 한다 —
  *    서버 쪽 승인 · 표지(inherit · credRef · addrOnly)는 건드리지 않는다. 스캔 대역은 `saveScanRanges`(대역 · 엣지 · 계정이 그대로라 실행 이력이 남는다).
  *  · **법인 엣지의 등록부**(v3.94): 위임 실행(edge:<agent>) 대상이 검증되면 엣지 워커가 `syncEdgeStored` 로 **자기 등록부의 같은 주소 항목**을 갱신한다 — 판정은 중앙과
@@ -16,8 +18,9 @@
  *  · 정직한 한계: 포탈 **밖**에서 그 계정을 쓰는 곳(백업 · 모니터링 · 스크립트)은 찾지 못한다.
  */
 import { CREDSYNC_REASONS } from './sanitize.js';
-import { noteRunStart, noteRunEnd } from './inflight.js';
+import { noteRunStart, noteRunEnd, runningPwrotateWork } from './inflight.js';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
@@ -347,9 +350,9 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
 /* ── 공통 계정 · iDRAC 스캔 대역(회차 단위 — v3.94) ─────────────────────── */
 
 /**
- * 공통 값 하나를 갱신해도 되는가(순수) — 그 값을 쓰는 서버가 **전부** 이 회차에서 검증됐고 새 값이 전부 같을 때만.
- * @param {string[]} userKeys 그 공통 값을 쓰는 서버의 대상 key 전부 · @param {(key:string)=>string|null} fpOf 이 회차가 그 서버 · 그 계정에 검증한 새 값의 지문(검증되지 않았으면 null)
- * @returns {'none'|'update'|'stale'} none = 이 회차가 그 서버들을 건드리지 않았다 · stale = 일부만 바뀌었거나 값이 갈린다(건드리지 않는다 — 저장 값이 낡았다)
+ * 공통 값 하나를 갱신해도 되는가(순수) — 그 값을 쓰는 서버가 **전부** 이 작전(v3.118 — 같은 작전 이름의 회차 전체)에서 검증됐고 새 값이 전부 같을 때만.
+ * @param {string[]} userKeys 그 공통 값을 쓰는 서버의 대상 key 전부 · @param {(key:string)=>string|null} fpOf 이 작전이 그 서버 · 그 계정에 검증한 새 값의 지문(검증되지 않았으면 null)
+ * @returns {'none'|'update'|'stale'} none = 이 작전이 그 서버들을 건드리지 않았다 · stale = 일부만 바뀌었거나 값이 갈린다(건드리지 않는다 — 저장 값이 낡았다)
  */
 export function sharedVerdict(userKeys, fpOf, { single = false } = {}) {
   const fps = userKeys.map((k) => fpOf(k));
@@ -379,19 +382,63 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
       if (mine.edge + anon.edge) out.errors.push('edge-copy-failed');
       if (mine.local + anon.local) out.errors.push('guest-copy-failed');
     }
-    const single = op.cfg?.method === 'single';
-    const db = await pwDb();
-    // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)
-    const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름>
-    for (const r of db.all("SELECT DISTINCT h.key AS key, h.account AS account FROM ledger_hist h JOIN ledger l ON l.key = h.key AND l.account = h.account WHERE h.op_id = ? AND h.event = 'verified' AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)", op.id)) {
+    await sharedPass(out, { db: await pwDb(), L, kind: op.kind, campaign: String(op.campaign ?? ''), single: op.cfg?.method === 'single', ownOp: op.id, by, _deps });
+  } catch (e) {
+    out.errors.push(String(e?.code || 'internal').slice(0, 40));
+  } finally { if (noted) noteRunEnd(noted); }
+  return out;
+}
+
+/**
+ * 공통 값 판정 · 갱신의 본체 — 회차를 닫을 때(`syncSharedForOp` · `ownOp` = 닫는 회차)와 작전 단위 다시 판정(`rejudgeShared` · `ownOp` = null)이 **같은 코드**를 돈다.
+ * 다른 점은 하나: `ownOp` 가 있으면 그 회차가 직접 검증한 서버가 하나는 있는 공통 값만 보고, 없으면(사람이 고른 다시 판정) 이 작전이 검증한 서버가 하나라도 있는 공통 값을 본다.
+ * 갱신 조건(쓰는 서버 **전부**가 이 작전에서 검증됐고 원장의 현재 값이 한 값 · 단일 비밀번호 방식)은 같다. 던질 수 있다(부르는 쪽이 요약의 errors 로 받는다).
+ */
+async function sharedPass(out, { db, L, kind, campaign, single, ownOp = null, by = '', _deps = null, canWrite = null }) {
+  // 다시 판정(ownOp 없음 — v3.118 2차 S5)의 두 가지 좁힘:
+  //  · **로그인 확인 없이 쓰는 저장처**(게스트 공용 · 게스트 조사 작업 · iDRAC 스캔 대역 · iDRAC 공통 계정)에는 쓰지 않는다 — 회차를 닫을 때의 갱신은 방금 끝난 검증이 근거지만,
+  //    다시 판정은 언제든(몇 주 뒤에도) 불리고 그 저장처들은 새 값으로 들어가 보지 않고 쓴다. 원장 값이 그 사이 서버 값이 아니게 됐어도 걸러 줄 것이 없다. 건너뜀으로 세고
+  //    `unchecked-store` 를 남긴다(사람이 그 저장처를 직접 고친다). OS 공통 계정은 쓰기 전에 서버 한 대로 새 값 로그인을 보는 길(saveAccountChecked)이라 그대로 쓴다.
+  //  · 쓰기 직전에 `canWrite()` 를 다시 본다(판정이 양보하는 사이 그 작전의 회차가 열리거나 돌기 시작했으면 쓰지 않는다 — `running`).
+  const blindOk = !!ownOp;
+  const { jparse } = await import('./db.js');
+  const skipBlind = (k) => { out[k].stale += 1; out.errors.push('unchecked-store'); };   // 건마다 남긴다(합계의 reasons 가 그 수다)
+  const writable = () => { if (!canWrite || canWrite()) return true; if (!out.errors.includes('running')) out.errors.push('running'); return false; };
+  {
+    const op = { id: ownOp, kind, campaign };
+    // v3.118(사용자 결정 '작전 단위로' — 재현: 같은 작전을 법인별 회차 둘로 나누면 어느 회차도 '전부' 를 채우지 못해 공통 값이 영영 낡은 채였다):
+    //   **같은 작전 이름(campaign)의 어느 회차에서든** 검증됐고 지금도 원장의 현재 값인 (서버, 계정). 원장 행의 campaign 은 그 현재 값을 검증한 회차의 작전 이름이다
+    //   (`commitVerified` 가 적고, 포탈이 검증하지 않은 값이 현재 값 자리에 오면 `markCheck` 가 비운다) — 닫힌 회차 · 이력이 정리된 회차의 것도 원장에 남아 있다.
+    //   예정 값이 걸려 있거나(다른 회차가 바꾸는 중 · 결과 모름) 거부 표지가 있는 계정은 들어오지 않는다. 대상 수만큼 SQL 을 돌리지 않는다(한 문장 · mine = 이 회차가 직접 검증했다).
+    //   · 종류(OS · iDRAC)는 아래 분기가 보는 대상 key 의 접두(bm: · vm: · idrac:)로 갈린다 — 같은 작전 이름의 OS 회차와 iDRAC 회차는 서로의 서버를 세지 않는다.
+    //   · **닫는 회차가 그 공통 값을 쓰는 서버를 하나도 직접 검증하지 않았으면 보지 않는다**(`own` — 'none'): 이 회차와 무관한 공통 값을 닫을 때마다 다시 쓰지 않고
+    //     (실패한 저장의 자동 재시도가 되지 않게), 같은 이름을 다시 쓴 옛 작전의 서버만으로는 갱신이 일어나지 않는다.
+    //   · 같은 이름의 **옛 작전**은 원장에서 구별되지 않는다(작전은 이름뿐이다 — 다음 회차가 끝난 서버를 건너뛰는 `campaignDoneKeys` 와 같은 기준). 섞여도 갱신은
+    //     '쓰는 서버 전부의 **원장 현재 값**(거부 표지 없음)이 한 값' 일 때뿐이라, 옛 값이 다르면 낡음으로 남는다(틀린 값을 쓰지 않는다 — 안전 방향).
+    const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름> — 이 작전 전체
+    const eps = new Map();        // `${key}\n${계정 소문자}` → 그 값을 확인한 접속처(모르면 null)
+    const own = new Set();        // `${key}\n${계정 소문자}` — 그중 이 회차가 직접 검증한 것
+    const ownKeys = new Set();
+    const DONE_SQL = "FROM ledger l WHERE l.campaign = ? AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)";
+    // 작전 단위 다시 판정(ownOp 없음)은 '직접 검증한 회차' 조건이 없다 — 전부 mine. 어느 쪽이든 한 문장이다.
+    const doneRows = db.all(`SELECT l.key AS key, l.account AS account, l.cur_ep AS cur_ep, ${ownOp ? "EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = ? AND h.key = l.key AND h.account = l.account AND h.event = 'verified')" : '1'} AS mine ${DONE_SQL}`,
+      ...(ownOp ? [op.id] : []), String(op.campaign ?? ''));
+    for (const r of doneRows) {
       if (!verified.has(r.key)) verified.set(r.key, new Map());
-      verified.get(r.key).set(lc(r.account), r.account);
+      verified.get(r.key).set(lc(r.account), r.account); eps.set(`${r.key}\n${lc(r.account)}`, jparse(r.cur_ep, null));
+      if (r.mine) { own.add(`${r.key}\n${lc(r.account)}`); ownKeys.add(r.key); }
     }
-    if (!verified.size) return out;
-    // 71회차: 이 회차가 그 서버에 **실제로 접속한 곳**(대상 기록)과 항목의 지금 주소가 다르면 그 항목은 검증된 것이 아니다(R71S-1) · 엣지로 옮기는 중인 보관 항목도 쓰는 서버다(R71S-2)
+    if (!own.size) return;
+    // 71 · 72회차: 원장의 값을 **확인한 접속처**(`ledger.cur_ep`)와 항목의 지금 주소가 다르면 그 항목은 검증된 것이 아니다(R71S-1 — 같은 작전의 다른 회차가 검증한 서버도 같은 규칙) ·
+    //   엣지로 옮기는 중인 보관 항목도 쓰는 서버다(R71S-2). 접속처를 모르는 값도 검증된 것으로 치지 않는다(저장하지 않는 쪽).
     const H = (_deps || {}).hold || await import('../bmusage/onboard/moveHold.js');
-    const refOf = (key) => { const t = db.get('SELECT channel, ref FROM op_targets WHERE op_id = ? AND key = ?', op.id, key); let ref = {}; try { ref = JSON.parse(t?.ref || '{}') || {}; } catch { /* 못 읽으면 접속한 곳을 모른다 */ } return { key, channel: t?.channel, host: ref.host, port: ref.port }; };
-    const userKey = (prefix, s) => { const key = `${prefix}:${s.id}`; return verified.has(key) && endpointMoved(prefix, refOf(key), s) ? `${prefix}-moved:${s.id}` : key; };
+    const at = (prefix, id, acct, here) => {
+      const key = `${prefix}:${id}`;
+      const ep = verified.get(key)?.has(lc(acct)) ? eps.get(`${key}\n${lc(acct)}`) : undefined;
+      return ep === undefined || sameEndpoint(ep, endpointOf(key, ep?.c, here)) ? key : `${prefix}-moved:${id}`;
+    };
+    const userKey = (prefix, s, acct) => at(prefix, s.id, acct, { host: s.host, port: s.port });
+    const vmKey = (v, acct) => at('vm', v.id, acct, { uuid: v.instanceUuid });
     const memo = new Map();
     const pause = createYielder();
     const valueOf = async (key, acct) => {   // 값은 이 함수 안에서만 — 밖으로는 지문과(갱신할 때) 값 하나만 나간다
@@ -403,8 +450,9 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     };
     const judge = async (keys, acct) => {
       // v3.95: 쓰는 대상이 수천(VM)일 수 있다 — 전부 검증된 것이 아니면 값을 다 풀지 않는다(하나라도 읽히면 낡음 · 판정은 sharedVerdict 와 같다)
-      const mine = keys.filter((k) => verified.get(k)?.has(lc(acct)));
-      if (!mine.length) return { verdict: 'none', value: null };
+      const a = lc(acct);
+      if (!keys.some((k) => own.has(`${k}\n${a}`))) return { verdict: 'none', value: null };   // v3.118: 이 회차가 직접 검증한 서버가 하나는 있어야 본다
+      const mine = keys.filter((k) => verified.get(k)?.has(a));
       if (!single || mine.length < keys.length) {
         for (const k of mine) if (await valueOf(k, acct)) return { verdict: 'stale', value: null };
         return { verdict: 'none', value: null };
@@ -431,13 +479,14 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
         for (const [accId, list] of users) {
           const acc = KS.accountById(accId);
           if (!acc || acc.kind !== 'os' || !acc.password || acc.logon === 'ad') continue;   // 비밀번호가 없는(키) 계정 · 디렉터리 계정은 대상이 아니다
-          const { verdict, value } = await judge(list.map((s) => userKey('bm', s)), acc.username);
+          const { verdict, value } = await judge(list.map((s) => userKey('bm', s, acc.username)), acc.username);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.accounts.stale += 1; continue; }
           // 쓰기는 서버 접속 화면과 같은 길 — 그 계정을 쓰는 서버 한 대(계정과 OS 가 같은 서버)로 새 값 로그인을 먼저 본다(실패하면 저장하지 않는다)
           // v3.116: 판정이 양보하는 사이 그 계정이 바뀌었으면(이름 · 값 · 종류) 쓰지 않는다 — 새 값이 바뀐 계정에 적히지 않게(게스트 공용 계정의 S-2 와 같은 규칙)
           const now = KS.accountById(accId);
           if (!now || now.kind !== acc.kind || now.username !== acc.username || now.password !== acc.password || now.logon !== acc.logon) { out.accounts.stale += 1; continue; }
+          if (!writable()) { out.accounts.stale += 1; continue; }
           const fam = KS.accountFamily(acc);
           const probe = list.find((s) => !(s.os === 'linux' || s.os === 'windows') || s.os === fam);
           let r;
@@ -446,7 +495,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }
       }
-      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, op.id, verified) });
+      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, { opId: ownOp, campaign: op.campaign }, ownKeys), blindOk, skipBlind, writable, vmKey });
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
@@ -460,10 +509,12 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           const mine = devices.filter((s) => inScope(s) && !R.isHpeEntry(s));   // 그 대역이 등록한 Dell 장비 전부(HPE 는 iLO 계정이 따로다)
           if (!mine.length) continue;
           // 장비에 저장된 계정 이름이 대역 계정과 다르면 그 장비는 이 값으로 검증된 것이 아니다(검증 안 됨으로 본다)
-          const keys = mine.map((s) => (lc(s.username) === lc(e.username) ? userKey('idrac', s) : `idrac-other:${s.id}`));
+          const keys = mine.map((s) => (lc(s.username) === lc(e.username) ? userKey('idrac', s, e.username) : `idrac-other:${s.id}`));
           const { verdict, value } = await judge(keys, e.username);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.scanRanges.stale += 1; continue; }
+          if (!blindOk) { skipBlind('scanRanges'); continue; }
+          if (!writable()) { out.scanRanges.stale += 1; continue; }
           const now = SR.getScanRangeRaw(row.id);   // v3.116: 쓰기 직전에 다시 읽어 계정 이름 · 값이 그대로일 때만
           if (!now || now.username !== e.username || now.password !== e.password) { out.scanRanges.stale += 1; continue; }
           let r;
@@ -480,10 +531,12 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
             if (!acc || acc.kind !== 'idrac' || !acc.username || !acc.password) continue;
             const mine = [...new Set((acc.copies || []).map(String))].map((id) => byId.get(id)).filter((s) => s && !R.isHpeEntry(s));
             if (!mine.length) continue;
-            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? userKey('idrac', s) : `idrac-other:${s.id}`));
+            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? userKey('idrac', s, acc.username) : `idrac-other:${s.id}`));
             const { verdict, value } = await judge(keys, acc.username);
             if (verdict === 'none') continue;
             if (verdict === 'stale') { out.idracAccounts.stale += 1; continue; }
+            if (!blindOk) { skipBlind('idracAccounts'); continue; }
+            if (!writable()) { out.idracAccounts.stale += 1; continue; }
             const now = KS.listAccountsRaw().find((x) => x && x.id === acc.id);   // v3.116: 쓰기 직전에 다시 읽어 계정 이름 · 값이 그대로일 때만
             if (!now || now.kind !== 'idrac' || now.username !== acc.username || now.password !== acc.password) { out.idracAccounts.stale += 1; continue; }
             let r;
@@ -498,10 +551,100 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
         }
       }
     }
+  }
+}
+
+/** 다시 판정이 도는 작전(이름) — 같은 작전을 두 번 겹쳐 돌리지 않는다(메모리). */
+const _rejudging = new Set();
+/** 다시 판정을 거절하는 사유 코드(고정 문구 — 값 · 계정 이름 없음). */
+export const REJUDGE_CODES = Object.freeze({
+  'bad-campaign': '작전 이름이 없습니다',
+  'not-found': '그 이름의 작전(회차)이 없습니다',
+  'op-open': '이 작전에 닫히지 않은 회차가 있습니다 — 회차를 전부 닫거나 취소한 뒤에 다시 판정하세요',
+  running: '이 작전의 회차가 돌고 있습니다(검증 · 재검증 · 닫기 뒤 갱신) — 끝난 뒤에 다시 판정하세요',
+  busy: '이 작전의 다시 판정이 이미 돌고 있습니다',
+  disabled: '이 작전에서 공통 계정을 저장하는 종류(OS · iDRAC)의 회차는 전부 저장 계정 자동 갱신을 꺼 두었습니다',
+  'no-store': '이 작전의 종류는 포탈에 저장하는 공통 계정이 없습니다 — 다시 판정할 것이 없습니다',
+  internal: '내부 오류',
+});
+
+/**
+ * 공통 계정의 **작전 단위 다시 판정**(v3.118 점검 한계12 — 사람이 고른다 · 라우트가 본인 OTP · 감사를 건다).
+ * 회차를 닫을 때의 갱신(`syncSharedForOp`)은 '닫는 회차가 직접 검증한 서버가 하나는 있는' 공통 값만 본다 — 그 회차를 닫은 **뒤에** 같은 작전의 다른 서버가 뒤늦게 검증되면
+ * (닫힌 회차의 뒤늦은 검증) 그 공통 값은 다시 볼 기회가 없었다. 이 함수는 그 조건 없이 작전 전체로 다시 본다. 갱신 조건 자체는 같다(`sharedPass`).
+ *  · **그 작전의 회차가 전부 닫힘 · 취소 상태일 때만** — 열린 회차가 있으면 `op-open`, 닫힌 회차의 검증 · 닫기 뒤 갱신이 돌고 있으면 `running`(거절 — 아무것도 쓰지 않는다).
+ *  · 저장 계정 자동 갱신을 꺼 둔 회차뿐인 종류(OS · iDRAC)는 보지 않는다. 단일 비밀번호 방식은 그 종류의 (갱신을 켠) 회차가 **전부** 단일일 때만으로 본다
+ *    (하나라도 다른 방식이면 예전처럼 '낡음' 으로만 센다 — 값이 전부 같아도 쓰지 않는다 · 안전 방향).
+ *  · **쓰는 곳은 OS 공통 계정뿐이다**(v3.118 2차 S5): 쓰기 전에 서버 한 대로 새 값 로그인을 보는 길이라 원장이 낡았어도 틀린 값이 저장되지 않는다. 로그인 확인 없이 쓰는
+ *    저장처(게스트 공용 · 조사 작업 · iDRAC 스캔 대역 · iDRAC 공통 계정)는 갱신 조건이 맞아도 **쓰지 않고** 건너뜀 + `unchecked-store` 로 센다(회차를 닫을 때만 갱신된다).
+ *    쓰기 직전에는 그 작전의 회차가 다시 열리거나 돌지 않는지 다시 본다(`running` — 그 뒤 것은 쓰지 않는다).
+ *  · 공통 값을 저장하는 종류(OS · iDRAC)의 회차가 없는 작전(ESXi 뿐)은 `no-store`, 있는데 전부 갱신을 꺼 두었으면 `disabled`.
+ *  · 합계의 `skipped` 는 쓰기 실패를 뺀 수다(실패는 `failed` 로만 센다).
+ *  · 반환은 `syncSharedForOp` 의 요약(ran · accounts · scanRanges · guestShared · guestScans · idracAccounts · errors)에 `ok` · `code` · 합계(`updated` · `skipped` = 낡음 ·
+ *    `failed` · `reasons` = 오류 코드별 수) · `note`(`sharedSyncNote` 한 줄)를 더한 것이다. **값 · 지문 · 계정 이름은 없다**(수와 코드만). 던지지 않는다.
+ * @param {string} campaign 작전 이름(회차의 campaign 과 글자 그대로 같아야 한다)
+ * @returns {Promise<{ok:boolean, code?:string, updated:number, skipped:number, failed:number, reasons:Record<string, number>, note:string, ran:boolean,
+ *   accounts:{updated:number, stale:number, failed:number}, scanRanges:object, guestShared:object, guestScans:object, idracAccounts:object, errors:string[]}>}
+ */
+export async function rejudgeShared(campaign, { by = '', _deps = null } = {}) {
+  const tally = () => ({ updated: 0, stale: 0, failed: 0 });
+  const out = { ran: false, accounts: tally(), scanRanges: tally(), guestShared: tally(), guestScans: tally(), idracAccounts: tally(), errors: [] };
+  const done = (ok, code) => {
+    let updated = 0; let skipped = 0; let failed = 0; const reasons = {};
+    // 저장처별 칸의 stale 은 '낡은 채로 남은 수'(쓰기에 실패한 것도 낡은 채다 — 실패할 때 둘 다 오른다). 합계의 건너뜀은 **실패를 뺀 수**다(v3.118 2차 R6 — 같은 건을 두 이름으로 세지 않는다).
+    for (const k of ['accounts', 'scanRanges', 'guestShared', 'guestScans', 'idracAccounts']) { updated += out[k].updated; skipped += Math.max(0, out[k].stale - out[k].failed); failed += out[k].failed; }
+    for (const e of out.errors) reasons[e] = (reasons[e] || 0) + 1;
+    const note = ok ? sharedSyncNote(out) : (REJUDGE_CODES[code] || REJUDGE_CODES.internal);
+    return { ok, ...(code ? { code } : {}), updated, skipped, failed, reasons, note, ...out };
+  };
+  const name = typeof campaign === 'string' ? campaign : '';
+  if (!name) return done(false, 'bad-campaign');
+  if (_rejudging.has(name)) return done(false, 'busy');
+  _rejudging.add(name);
+  let noted = '';
+  try {
+    const [L, { pwDb }] = await Promise.all([import('./ledger.js'), import('./db.js')]);
+    const db = await pwDb();
+    const ops = db.all('SELECT id, status, kind, cfg FROM ops WHERE campaign = ?', name);
+    if (!ops.length) return done(false, 'not-found');
+    if (ops.some((o) => o.status !== 'done' && o.status !== 'cancelled')) return done(false, 'op-open');
+    // 닫힌 회차도 검증 · 재검증 · 닫기 뒤 갱신은 돈다(상태는 '닫음' 그대로) — 도는 중이면 원장이 움직인다. 업그레이드 대기 목록(inflight)이 그 사실을 안다.
+    const live = new Set(runningPwrotateWork().map((w) => w.key));
+    if (ops.some((o) => live.has(`pwrotate:run:${o.id}`) || live.has(`pwrotate:run:shared:${o.id}`))) return done(false, 'running');
+    const byKind = new Map(); let storeKind = false;
+    for (const o of ops) {
+      if (o.kind !== 'os' && o.kind !== 'idrac') continue;                                   // 공통 값이 있는 종류만(ESXi 는 저장하는 곳이 없다)
+      storeKind = true;
+      let cfg = null; try { cfg = JSON.parse(o.cfg); } catch { cfg = null; }
+      if (!cfg || typeof cfg !== 'object' || cfg.settings?.credSync === false) continue;   // 갱신을 꺼 둔 회차 · 설정을 못 읽은 회차는 근거로 삼지 않는다
+      const k = byKind.get(o.kind) || { single: true, ids: [] };
+      if (cfg.method !== 'single') k.single = false;
+      k.ids.push(o.id); byKind.set(o.kind, k);
+    }
+    // 저장처가 있는 종류의 회차가 하나도 없는 작전(ESXi 뿐)은 '꺼 둠' 이 아니다 — 사실대로 말한다(v3.118 2차 R4)
+    if (!byKind.size) return done(false, storeKind ? 'disabled' : 'no-store');
+    out.ran = true;
+    noted = `shared:campaign:${crypto.createHash('sha256').update(name).digest('hex').slice(0, 24)}`; noteRunStart(noted, 'shared');   // 쓰는 동안 업그레이드 재시작이 끼어들지 않게(이름 원문은 싣지 않는다)
+    flushGuestCopiesFinal();
+    if (byKind.has('os')) {
+      let edge = 0; let local = 0;
+      for (const id of [...byKind.get('os').ids, '']) { const c = takeCopyFailed(id); edge += c.edge; local += c.local; }
+      if (edge) out.errors.push('edge-copy-failed');
+      if (local) out.errors.push('guest-copy-failed');
+    }
+    // 쓰기 직전 재확인(v3.118 2차 S5): 판정은 양보한다 — 그 사이 이 작전의 회차가 다시 돌거나(닫힌 회차의 검증 · 닫기 뒤 갱신) 새 회차가 열렸으면 쓰지 않는다
+    const ids = ops.map((o) => o.id);
+    const canWrite = () => {
+      const w = new Set(runningPwrotateWork().map((x) => x.key));
+      if (ids.some((id) => w.has(`pwrotate:run:${id}`) || w.has(`pwrotate:run:shared:${id}`))) return false;
+      return !db.get("SELECT 1 AS x FROM ops WHERE campaign = ? AND status NOT IN ('done','cancelled') LIMIT 1", name);
+    };
+    for (const [kind, k] of byKind) await sharedPass(out, { db, L, kind, campaign: name, single: k.single, ownOp: null, by, _deps, canWrite });
+    return done(true);
   } catch (e) {
     out.errors.push(String(e?.code || 'internal').slice(0, 40));
-  } finally { if (noted) noteRunEnd(noted); }
-  return out;
+    return done(false, 'internal');
+  } finally { if (noted) noteRunEnd(noted); _rejudging.delete(name); }
 }
 
 /**
@@ -524,7 +667,7 @@ const guestIsWindows = (v) => /windows/i.test(String(v?.guestOS || '').slice(0, 
  *  · 갱신한 뒤, 공용과 이름 · 값이 같아진 VM 전용 항목은 지운다(뒤에 공용 값을 고치면 그 VM 에도 닿게 — 비밀번호 없는 계정 표지가 있는 항목은 그대로).
  *  · 엣지 위임 vCenter 의 실제 값은 엣지에 있고 원본은 중앙의 배포 사본이다 — 사본을 고치면 엣지가 끌어간다(엣지 로컬만 고치면 다음 배포가 되돌린다).
  */
-async function syncGuestShared({ D, out, judge, touched }) {
+async function syncGuestShared({ D, out, judge, touched, vmKey, blindOk = true, skipBlind = () => {}, writable = () => true }) {
   let byVc = null; let vcBad = null;
   const vmsOf = async (vcId) => {
     if (!byVc) {
@@ -569,9 +712,11 @@ async function syncGuestShared({ D, out, judge, touched }) {
           // Windows 공용 계정이 없으면 Windows VM 은 공용 계정을 쓰지 않는다(acctGate guestCredsOf) — Linux 공용의 쓰는 대상은 언제나 Windows 가 아닌 VM 이다
           const users = all.filter((v) => guestIsWindows(v) === slot.win).filter((v) => { const per = (vc.vms || {})[v.id]; return !per?.username || lc(per.username) === lc(name); });
           if (!countable(vcId, users, all)) continue;
-          const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), name);
+          const { verdict, value } = await judge(users.map((v) => vmKey(v, name)), name);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.guestShared.stale += 1; continue; }
+          if (!blindOk) { skipBlind('guestShared'); continue; }
+          if (!writable()) { out.guestShared.stale += 1; continue; }
           // 반증 2회차 S-2: 판정이 양보하는 사이 그 칸이 바뀌었으면(계정 이름 · 값) 쓰지 않는다 — 패치는 이름을 보내지 않아 새 값이 바뀐 계정에 적힌다
           let cur = null; try { cur = (st.reload ? st.reload() : st.s)?.vcenters?.[vcId] || null; } catch { cur = null; }
           if (!cur || cur[slot.user] !== vc[slot.user] || cur[slot.pw] !== vc[slot.pw]) { out.guestShared.stale += 1; continue; }
@@ -596,9 +741,11 @@ async function syncGuestShared({ D, out, judge, touched }) {
         if (j.os === 'linux') users = users.filter((v) => !guestIsWindows(v));
         else if (j.os === 'windows') users = users.filter((v) => guestIsWindows(v));
         if (!countable(j.vcenterId, users, all)) continue;
-        const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), j.guestUser);
+        const { verdict, value } = await judge(users.map((v) => vmKey(v, j.guestUser)), j.guestUser);
         if (verdict === 'none') continue;
         if (verdict === 'stale') { out.guestScans.stale += 1; continue; }
+        if (!blindOk) { skipBlind('guestScans'); continue; }
+        if (!writable()) { out.guestScans.stale += 1; continue; }
         // v3.116: 쓰기 직전에 다시 읽어 그 작업이 그대로일 때만(계정 이름 · vCenter · OS — 저장된 값을 읽는 함수는 그 모듈에 없어 값은 대조하지 못한다. 이름은 쓰는 함수도 한 번 더 본다)
         const now = GS.guestScanCredJobs().find((x) => x && x.id === j.id);
         if (!now || now.guestUser !== j.guestUser || now.vcenterId !== j.vcenterId || now.os !== j.os) { out.guestScans.stale += 1; continue; }
@@ -612,9 +759,13 @@ async function syncGuestShared({ D, out, judge, touched }) {
 }
 
 /** 이 회차가 VM 을 검증한 vCenter — 대상 행의 vcenterId 로 센다(반증 2회차 N2-b: vCenter id 에 콜론이 있을 수 있어 키 접두로 가르면 'vc' 와 'vc:x' 가 섞인다). 한 문장. */
-async function touchedVcenters(db, opId, verified) {
+async function touchedVcenters(db, { opId = null, campaign = '' }, ownKeys) {
   const set = new Set();
-  for (const r of db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)) if (r.corp && verified.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
+  // 작전 단위 다시 판정(opId 없음)은 그 작전의 회차 전체의 VM 행을 한 문장으로 읽는다
+  const rows = opId
+    ? db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)
+    : db.all("SELECT t.key AS key, t.corp AS corp FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.campaign = ? AND t.key LIKE 'vm:%'", String(campaign ?? ''));
+  for (const r of rows) if (r.corp && ownKeys.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
   return (vcId) => set.has(String(vcId));
 }
 
@@ -623,17 +774,21 @@ const OTHER_ERR_TEXT = '등록부 · 인벤토리를 읽지 못해 일부를 확
 export function sharedSyncNote(r) {
   if (!r?.ran) return '';
   const a = r.accounts; const s = r.scanRanges; const parts = [];
-  if (a.updated || a.stale || a.failed) parts.push(`공통 계정 — 갱신 ${a.updated} · 낡음 ${a.stale}${a.failed ? ` · 실패 ${a.failed}` : ''}`);
-  if (s.updated || s.stale || s.failed) parts.push(`iDRAC 스캔 대역 계정 — 갱신 ${s.updated} · 낡음 ${s.stale}${s.failed ? ` · 실패 ${s.failed}` : ''}`);
+  // 낱말은 화면과 같이 '갱신 · 건너뜀 · 실패'(v3.118 2차 R6). 건너뜀 = 낡은 채로 둔 수에서 **쓰기 실패를 뺀 수**(실패는 실패로만 센다 — 같은 건을 두 이름으로 보이지 않는다).
+  const line = (label, x) => `${label} — 갱신 ${x.updated} · 건너뜀 ${Math.max(0, x.stale - x.failed)}${x.failed ? ` · 실패 ${x.failed}` : ''}`;
+  if (a.updated || a.stale || a.failed) parts.push(line('공통 계정', a));
+  if (s.updated || s.stale || s.failed) parts.push(line('iDRAC 스캔 대역 계정', s));
   for (const [k, label] of [['guestShared', '게스트 공용 계정'], ['guestScans', '게스트 조사 작업 계정'], ['idracAccounts', 'iDRAC 공통 계정']]) {
     const x = r[k];
-    if (x && (x.updated || x.stale || x.failed)) parts.push(`${label} — 갱신 ${x.updated} · 낡음 ${x.stale}${x.failed ? ` · 실패 ${x.failed}` : ''}`);
+    if (x && (x.updated || x.stale || x.failed)) parts.push(line(label, x));
   }
   // v3.116(B5): 오류 종류마다 따로 적는다 — 예전에는 종류가 둘 이상이면 전부 '등록부 · 인벤토리를 읽지 못해 …' 한 줄이 되어 쓰기 실패가 가려졌다
   const kinds = new Set(r.errors);
   if (kinds.delete('inventory-unavailable')) parts.push('vCenter 인벤토리가 없거나 오래돼 게스트 계정 일부를 확인하지 못함');
   if (kinds.delete('edge-copy-failed')) parts.push('엣지 배포 사본의 게스트 계정 항목 일부를 쓰지 못함');
   if (kinds.delete('guest-copy-failed')) parts.push('게스트 설정의 VM 전용 항목 일부를 쓰지 못함');
+  if (kinds.delete('unchecked-store')) parts.push('로그인 확인 없이 쓰는 저장처(게스트 공용 · 조사 작업 · iDRAC 스캔 대역 · iDRAC 공통 계정)는 다시 판정에서 갱신하지 않음 — 회차를 닫을 때만 갱신합니다(직접 고치세요)');
+  if (kinds.delete('running')) parts.push('이 작전의 회차가 다시 열리거나 돌기 시작해 일부를 쓰지 않음');
   if (kinds.size) parts.push(OTHER_ERR_TEXT);
   return parts.join(' · ');
 }

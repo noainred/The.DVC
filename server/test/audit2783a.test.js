@@ -14,7 +14,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';   // 가짜 vCenter(127.0.0.1) 접속용 — 이 테스트 전용
 
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const env = (inner) => '<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>' + inner + '</soapenv:Body></soapenv:Envelope>';
 const SC = env('<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval>'

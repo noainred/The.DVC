@@ -37,7 +37,7 @@ const metaRows = async (ids) => {
   return ids.flatMap((id) => q.all(id));
 };
 
-test.after(() => { setDataSource('mock'); fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(() => { setDataSource('mock'); try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① 같은 조건 두 번째 호출은 기억 적중 — 결과는 같은 범위의 직접 계산과 같다', async () => {
   const groupOf = new Map([[IDS[0], 'corp-a'], [IDS[1], 'corp-a'], [IDS[2], 'corp-b']]);

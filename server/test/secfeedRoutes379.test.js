@@ -51,7 +51,7 @@ const app = express(); app.use(express.json());
 app.use((req, _r, next) => { req.user = USERS[req.headers['x-u']] || null; next(); });
 app.use('/api/admin', auditMiddleware, adminRouter);   // 운영 마운트와 같은 순서(index.js — 자동 감사 줄 · res.locals.auditDetail)
 const hs = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-after(() => { hs.close(); fs.rmSync(PKG, { recursive: true, force: true }); _setSecfeedTrustForTest(null); });
+after(() => { hs.close(); try { fs.rmSync(PKG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } _setSecfeedTrustForTest(null); });
 const URL0 = () => `http://127.0.0.1:${hs.address().port}/api/admin`;
 const call = async (u, method, p, body, headers = {}) => {
   const isBuf = Buffer.isBuffer(body);

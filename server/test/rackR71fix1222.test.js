@@ -28,7 +28,7 @@ const O = await import(`${S}/pwrotate/ops.js`); const R = await import(`${S}/pwr
 const CI = await import(`${S}/pwrotate/chIdrac.js`); const St = await import(`${S}/pwrotate/settings.js`); const Lg = await import(`${S}/pwrotate/ledger.js`);
 const C = await import(`${S}/pwrotate/credsync.js`); const { pwDb } = await import(`${S}/pwrotate/db.js`);
 St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const HOLD_FILE = path.join(tmp, HOLD.HOLD_FILE_NAME);
 const it = (id) => IDR.loadRegistry().find((x) => x.id === id);

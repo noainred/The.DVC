@@ -18,7 +18,7 @@ VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 });
 const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`);
 const EA = await import(`${S}/bmusage/onboard/edgeApply.js`);
 const IDR = await import(`${S}/idrac/registry.js`);
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const D = await RUN.defaultOnboardDeps();
 const KS = D.KS;
 const acc = (name, password, o = {}) => { const r = KS.saveAccount({ name, kind: 'idrac', username: 'root', password, ...o }, { by: 't' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account.id; };

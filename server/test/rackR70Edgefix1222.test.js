@@ -22,7 +22,7 @@ const USERS = { full: { username: 'full', role: 'admin', scope: null }, eadm: { 
 const app = express(); app.use(express.json()); const api = express.Router(); registerBmOnboard(api, { edgeOfFactory: async () => () => null });
 app.use((req, _r, next) => { req.user = USERS[req.headers['x-u']] || null; next(); }); app.use('/api', api);
 const srv = http.createServer(app); const port = await new Promise((r) => { srv.listen(0, '127.0.0.1', () => r(srv.address().port)); });
-after(() => { srv.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const received = async (u) => { const j = await (await fetch(`http://127.0.0.1:${port}/api/tools/bm-usage/onboard/edge-rows`, { headers: { 'x-u': u } })).json(); assert.equal(j.edge, true); return j.received; };
 
 test('엣지 화면 응답 — 인출 실패를 말하고(앞 판의 수 · 시각은 그대로) · 다시 되면 지운다 · 거부한 행과 남은 등록은 조회 범위만', async () => {

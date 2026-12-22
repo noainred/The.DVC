@@ -25,7 +25,7 @@ process.env.DATA_DIR = DIR;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
@@ -362,7 +362,7 @@ test('D5 ② 실제 collectOsUsage — 주 명령 exec 시한 → timeout(예전
   if (!fs.existsSync('/bin/dash')) return t.skip('dash 없음');
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bmloop1-bin-'));
   fs.writeFileSync(path.join(bin, 'uname'), '#!/bin/sh\nexec sleep 100\n', { mode: 0o755 });   // ##HOST 의 uname(시한 없음)이 멈춘다 → 주 명령이 exec 시한
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const r = runChild({ L1_FAKEBIN: bin, BMUSAGE_CMD_TIMEOUT_MS: '6000' });   // 시험만 exec 시한을 6초로(운영 34초 · 한 시도 최소 5초 — MIN_SLICE_MS)
   assert.equal(r.ok, false, JSON.stringify(r)); assert.equal(r.execError, 'timeout', JSON.stringify(r)); assert.equal(r.miss, 'timeout', `사유(${r.error})`);
   assert.ok(!/LC_ALL|##STAT/.test(r.error), '명령 전문을 싣지 않는다');
@@ -374,7 +374,7 @@ test('D5 ③ 재확인 N2 — 첫 시도가 표지 없는 출력(Linux 아님의
   if (!fs.existsSync('/bin/dash')) return t.skip('dash 없음');
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bmloop1-bin2-'));
   fs.writeFileSync(path.join(bin, 'powershell'), '#!/bin/sh\nexec sleep 100\n', { mode: 0o755 });   // 대체 시도만 멈춘다
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const r = runChild({ L1_FAKEBIN: bin, L1_NOMARK_MAIN: '1', BMUSAGE_CMD_TIMEOUT_MS: '6000' });
   assert.equal(r.ok, false); assert.equal(r.execError, null, JSON.stringify(r)); assert.equal(r.miss, 'not-linux', `사유(${r.error})`);
   assert.ok(!/OS 종류 문제가 아닙니다/.test(r.error), '문구가 원인을 뒤집지 않는다');

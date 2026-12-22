@@ -18,7 +18,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-audit82-'));
 process.env.CONFIG_DIR = DIR;
 process.env.BMUSAGE_ALERT_MAX = '1';   // F1 — 주기 상한 1건(모듈 로드 때 읽는다)
 process.env.DATA_SOURCE = 'live';     // 데모(mock)면 알림을 판정하지 않는다
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const F = (n) => path.join(DIR, n);
 const corruptCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(`${name}.corrupt.`));

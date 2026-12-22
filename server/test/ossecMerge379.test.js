@@ -20,7 +20,7 @@ import { openOssecDb, HISTORY_KEEP_DAYS } from '../src/ossec/service/db.js';
 import { createHandlers, PRUNE_MIN_UPTIME_MS } from '../src/ossec/service/handlers.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ossecmerge379-'));
-after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 // 기준 시각 — 정시 경계에서 떨어진 고정 시각(docs/rules/common.md)
 const T0 = Date.UTC(2026, 11, 4, 12, 30);
 const DAY = 86_400_000;

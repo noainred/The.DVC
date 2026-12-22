@@ -6,24 +6,26 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HIST_EVENT, histLabel, rowStatus } from './pwrotate/pwText.js';
-import { reasonCell } from './pwrotate/pwCommon.jsx';
-import { textOf } from '../../components/sortableText.js';
+import { HIST_EVENT, fmtTs, histLabel, rowStatus } from './pwrotate/pwText.js';
+import { TargetMemo } from './pwrotate/PwRun.jsx';
 
 const html = (n) => renderToStaticMarkup(<td>{n}</td>);
 const run = fs.readFileSync(path.join(import.meta.dirname, 'pwrotate/PwRun.jsx'), 'utf8');
 
 describe('R72M-1 회차 표의 사유 칸', () => {
-  const L = { 'no-candidate': '넣을 후보가 없음' };
-  it('사유와 메모를 함께 보인다 · 하나만 있으면 그것만 · 둘 다 없으면 —', () => {
-    expect(html(reasonCell(L, { reason: 'no-candidate', detail: '메모 하나' }))).toMatch(/넣을 후보가 없음.*class="muted".*메모 하나/);
-    expect(html(reasonCell(L, { reason: 'no-candidate', detail: '' }))).toBe('<td>넣을 후보가 없음</td>'); expect(html(reasonCell(L, { reason: 'no-candidate' }))).toBe('<td>넣을 후보가 없음</td>');
-    expect(html(reasonCell(L, { reason: '', detail: '저장 계정 갱신(iDRAC 계정)' }))).toBe('<td><div class="muted" style="font-size:11.5px">저장 계정 갱신(iDRAC 계정)</div></td>'); expect(html(reasonCell(L, {}))).toBe('<td>—</td>');
+  // main v3.118 의 확정 시안 ⑫(사유 칸 아래 메모 + 배지)가 같은 메모를 보인다 — 병합(2026-12-22) 뒤로는 그 조각 하나만 쓴다
+  it('서버가 적은 메모를 사유 아래에 보인다 · 없으면 자리를 만들지 않는다', () => {
+    expect(html(<TargetMemo row={{ reason: 'no-candidate', detail: '메모 하나' }} />)).toMatch(/data-pw-detail="".*메모 하나/);
+    expect(html(<TargetMemo row={{ reason: '', detail: '저장 계정 갱신(iDRAC 계정)' }} />)).toMatch(/저장 계정 갱신\(iDRAC 계정\)/);
+    expect(html(<TargetMemo row={{ reason: 'no-candidate', detail: '' }} />)).toBe('<td></td>'); expect(html(<TargetMemo row={{}} />)).toBe('<td></td>');
   });
-  it('표 정렬이 글자를 읽는다 · 표와 검색이 이 칸을 쓴다', () => {
-    expect(textOf(<td>{reasonCell(L, { reason: 'no-candidate', detail: '메모' })}</td>)).toBe('넣을 후보가 없음 메모');
-    expect(run).toMatch(/whiteSpace: 'normal'[^>]*>\{reasonCell\(/);   // 메모는 길다 — 줄을 바꾸지 않으면 옆 칸 글자와 겹친다(Chromium 에서 봄)
-    expect(run.match(/\{reasonCell\(labels\.reason, r\)\}/g)).toHaveLength(1); expect(run).toMatch(/reasonLabel\(labels\.reason, r\.reason\), r\.detail, r\.loginAccount\]/);
+  it('재검증 메모의 시각은 화면의 다른 시각과 같은 꼴이다 — 저장 계정 메모와 함께 있어도', () => {
+    const out = html(<TargetMemo row={{ detail: '재검증 통과 2026-12-22T01:02Z · 저장 계정 갱신 안 함(iDRAC 계정 — 까닭)' }} />);
+    expect(out).toContain(`재검증 통과 ${fmtTs(Date.parse('2026-12-22T01:02:00Z'))} · 저장 계정 갱신 안 함`); expect(out).not.toContain('T01:02Z');
+  });
+  it('표와 검색이 이 칸을 쓴다', () => {
+    expect(run).toMatch(/whiteSpace: 'normal'[^>]*>\{r\.reason \? reasonLabel\(labels\.reason, r\.reason\) : [^\n]*<TargetMemo row=\{r\} \/><\/td>/);   // 메모는 길다 — 줄을 바꾸지 않으면 옆 칸 글자와 겹친다(Chromium 에서 봄)
+    expect(run.match(/<TargetMemo /g)).toHaveLength(1); expect(run).toMatch(/hay: \(r\) => \[[^\n]*r\.detail/);
   });
   it('재검증에서 뺀 서버 수를 말한다', () => { expect(run).toMatch(/x\.moved \? ` 주소가 바뀐 \$\{x\.moved\}대는 하지 않습니다\(사유 칸\)\.`/); });
 });

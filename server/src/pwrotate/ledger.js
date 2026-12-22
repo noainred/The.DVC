@@ -134,6 +134,20 @@ export async function markSent(opId, key, account) {
   return r.changes > 0;
 }
 
+/**
+ * '보냄' 표시의 **동기** 판본(v3.118 점검 한계13) — 엣지 묶음의 시작 승인(`edgeOps` 의 `beforeStart`)이 승인을 내주기 **직전에 같은 틱에서** 부른다.
+ * 이 표시가 '남는다' 는 것은 **프로세스 재시작 기준**이다(전원 장애 · OS 중단은 제외 — pwrotate.db 는 WAL + synchronous=NORMAL 이라 마지막 커밋이 디스크에 닿기 전일 수 있다).
+ * 부르는 쪽이 이미 연 db 를 넘기고 한 트랜잭션으로 묶는다. 표시하지 못한 계정(예정 값이 없다 · 다른 회차의 것)이 하나라도 있으면 **던진다** — 트랜잭션이 통째로 되돌려지고
+ * 부르는 쪽은 승인을 주지 않는다('나갔는데 안 나갔다고 믿는' 길을 만들지 않는다 — 표시가 먼저 · 승인이 나중).
+ */
+export function markSentSync(db, opId, key, account) {
+  const ts = now();
+  const r = db.run("UPDATE ledger SET phase = 'sent', updated_at = ? WHERE key = ? AND account = ? AND plan_op = ? AND plan IS NOT NULL", ts, key, account, opId);
+  if (!r.changes) throw Object.assign(new Error('보냄 표시를 남기지 못했습니다(예정 값이 없습니다)'), { code: 'PW_MARK_SENT' });
+  db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', ts, key, account, opId, 'sent', '');
+  return true;
+}
+
 /** 보내지 않은 것이 확실할 때(엣지가 가져가지 않음 · 변경 명령이 거절됨) — '보냄' 표시를 거두고 예정 값은 그대로 둔다(다음 시도에 같은 값을 쓴다). */
 export async function unmarkSent(opId, key, account) {
   const db = await pwDb();
@@ -220,6 +234,8 @@ export async function markStale(opId, key, account) {
     return true;
   });
 }
+/** 그 계정의 원장 값에 낡음(거부) 표지가 있는가. */
+export async function isStale(key, account) { const db = await pwDb(); return !!db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account); }
 export async function clearStale(key, account) { const db = await pwDb(); return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0; }
 /** 질의 조각 — '재검증 거부 표지가 없는' 원장 행(별칭 a). 끝난 서버 · 끝난 계정을 묻는 곳은 전부 이것을 붙인다. */
 export const NOT_STALE = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account)`;
@@ -261,6 +277,76 @@ export async function currentValueAt(key, account, ep) {
   if (!row?.cur) return { ok: false, reason: 'empty' };
   if (!sameEndpoint(jparse(row.cur_ep, null), ep)) return { ok: false, reason: 'endpoint-moved', was: String(jparse(row.cur_ep, null)?.h || '') };
   return openStrict(row.cur);
+}
+
+/* ── 같은 서버의 다른 통로(짝 — v3.118 · 메모만) ───────────────────────── */
+
+/** 한 문장에 묶는 대상 번호 수(SQLite 변수 상한 안 — 묶음은 보통 이보다 작다). */
+const KEYS_PER_STMT = 400;
+/**
+ * 주어진 대상 번호 가운데 **이 작전에서 변경되어 검증된 계정**(번호 → 계정 이름 집합 — 값 없음. 5차 2번: 번호만 돌려줘 다른 계정의 거부에도 메모가 붙었다).
+ * 쓰임은 하나: 뒤 통로의 불일치에 '다른 통로에서 이미 변경됨' **메모**를 붙일지의 판정(`runner.twinHints`). 그 값을 읽지도 · 서버에 넣지도 않는다.
+ * '끝난 계정' 을 묻는 다른 질의와 같은 기준이다(검증됨 · 예정 값 없음 · 현재 값 있음 · 거부 표지 없음). 대상 수만큼 조회하지 않는다 — 번호를 묶어 한 문장씩.
+ * `here` = 그 값을 확인한 주소가 이 서버인가(번호 · 확인한 주소 → 예/아니오). 짝은 **같은 주소** 라는 판정이라, 그 값을 다른 주소에서 확인한 등록부 항목(회차 사이에 주소가 바뀐 항목)은 이 서버를 바꾼 것이 아니다 —
+ *   그 항목에는 메모를 붙이지 않는다(차단기에서도 빠지므로 틀리면 실패를 가린다). VM 은 주소가 바뀌어도 같은 VM 이라 견주지 않는다.
+ * @param {string} campaign @param {string[]} keys @param {(key:string, host:string)=>boolean} [here] @returns {Promise<Map<string, Set<string>>>}
+ */
+export async function campaignVerifiedKeys(campaign, keys, here = null) {
+  const out = new Map();   // key → Set(계정)
+  const list = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === 'string' && k))];
+  if (!campaign || !list.length) return out;
+  const db = await pwDb();
+  for (let i = 0; i < list.length; i += KEYS_PER_STMT) {
+    const part = list.slice(i, i + KEYS_PER_STMT);
+    for (const r of db.all(`SELECT key, account, cur_ep FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()} AND key IN (${part.map(() => '?').join(',')})`, String(campaign), ...part)) { if (here && !r.key.startsWith('vm:') && !here(r.key, String(jparse(r.cur_ep, null)?.h || ''))) continue; if (!out.has(r.key)) out.set(r.key, new Set()); out.get(r.key).add(r.account); }
+  }
+  return out;
+}
+
+/**
+ * 새로 만든 값이 그 (서버, 계정)의 **원장 현재 값과 같은가**(v3.118 — 사용자 결정 '거절': 같은 값이 다시 만들어지면 '변경됨' 으로 기록되지만 실제로는 바뀌지 않는다).
+ * 대상 수만큼 조회하지 않는다 — 이 회차의 대기 대상에 걸린 현재 값을 한 문장으로 읽고, 풀어서 견주는 동안 `pause` 로 양보한다. 값은 메모리에서만 견준다(지문 · 값을 돌려주지 않는다).
+ * 현재 값을 못 여는 칸(다른 키로 봉인됨 등)은 견주지 못한 수로 센다 — 같다고도 다르다고도 하지 않는다.
+ * `noCurrentServers` = 넘겨받은 (서버, 계정) 가운데 **원장에 현재 값이 한 칸도 없는** 서버 수(4차 L1 — 이 회차가 **바꿀 계정** 기준이다. 원장에 다른 계정의 값만 있는 서버는
+ *   견줄 것이 없던 서버다. 예전에는 ops 쪽에서 따로 센 질의가 계정을 가리지 않아 그런 서버를 '견준 서버' 로 셌다). 판정과 같은 한 번의 읽기에서 센다(두 벌 조건 없음).
+ * @param {Array<{key:string, account:string, value:string}>} items @param {{pause?:()=>Promise<void>|void}} [o]
+ * @returns {Promise<{same:Array<{key:string, account:string}>, uncompared:number, noCurrentServers:number}>}
+ */
+export async function sameAsCurrent(opId, items, { pause = null } = {}) {
+  const db = await pwDb();
+  const want = new Map();
+  for (const it of items) want.set(`${it.key}\n${it.account}`, it);
+  const same = []; let uncompared = 0; const hasCur = new Set();   // hasCur = 바꿀 계정의 현재 값이 원장에 있는 서버
+  // v3.118 점검 결함1(재현): 원장의 현재 값이 **서버 값이 아님을 아는** 칸은 견주지 않는다 — 같다고 거절하면 그 서버를 원장 값으로 되돌릴 길이 막힌다(서버는 다른 값인데 '같은 값' 이라며 거절).
+  //   (a) 거부 표지(ledger_stale — 재검증 · 시도에서 그 값이 거부됨)가 있는 계정 — `NOT_STALE` 과 같은 기준
+  //   (b) 이 회차의 사전 점검이 **다른 값으로** 그 계정에 들어간 경우(사전 점검이 남긴 조합 combo 의 지문 ≠ 현재 값의 지문 — 로그인 계정 a/fp · su 로 확인한 root 의 rfp)
+  //   (c) 그 값을 확인한 접속처가 이 회차가 접속할 곳과 다르거나 모르는 경우(endpoint.js — 앞 장비의 값이다)
+  //   셋 다 '견주지 못한 수' 로 센다(같다고도 다르다고도 하지 않는다). 대상 수만큼 조회하지 않는다 — 표지 · 조합을 같은 한 문장에서 읽는다.
+  const rows = db.all(`SELECT l.key AS key, l.account AS account, l.cur AS cur, ot.combo AS combo,
+      l.cur_ep AS cur_ep, ot.channel AS channel, ot.ref AS ref,
+      EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account) AS stale
+    FROM ledger l JOIN op_targets ot ON ot.key = l.key WHERE ot.op_id = ? AND ot.state = 'pending' AND l.cur IS NOT NULL`, opId);
+  for (const r of rows) {
+    const it = want.get(`${r.key}\n${r.account}`);
+    if (!it) continue;
+    hasCur.add(r.key);
+    if (r.stale || !sameEndpoint(jparse(r.cur_ep, null), endpointOf(r.key, r.channel, jparse(r.ref, {})))) { uncompared += 1; continue; }
+    const o = openStrict(r.cur);
+    if (!o.ok) uncompared += 1;
+    else {
+      let seenFp = '';
+      if (typeof r.combo === 'string' && r.combo) {
+        let c = null; try { c = JSON.parse(r.combo); } catch { c = null; }
+        if (c && typeof c === 'object') seenFp = c.a === r.account && typeof c.fp === 'string' && c.fp ? c.fp : (r.account === 'root' && typeof c.rfp === 'string' && c.rfp ? c.rfp : '');
+      }
+      if (seenFp && (await fingerprint(o.value)) !== seenFp) uncompared += 1;
+      else if (o.value === it.value) same.push({ key: r.key, account: r.account });
+    }
+    if (pause) await pause();
+  }
+  let noCurrentServers = 0;
+  for (const k of new Set(items.map((it) => it.key))) if (!hasCur.has(k)) noCurrentServers += 1;
+  return { same, uncompared, noCurrentServers };
 }
 
 const pubRow = (r) => ({
@@ -378,18 +464,20 @@ export async function recordAttempts(opId, rows) {
  *  · 거부된 조합은 **그 접속처의 것만**이다(ep — 72회차 R72S-2: 장비가 바뀐 서버에서 앞 장비의 거부 때문에 맞는 후보를 넣어 보지 않았다). 어디서 거부됐는지 모르는 기록은 이 서버의 것으로 친다.
  *  · 창 안의 거부 **수**는 접속처를 가리지 않는다 — 주소 표기만 바꿔 같은 장비에 상한을 넘겨 넣지 않게.
  * @param {{windowMs?:number, at?:number, ep?:object|null}} [o]
- * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>}>}
+ * `lastOk` = 계정별로 **가장 최근에 맞은** 값의 지문(이 서버에서 그 계정으로 실제로 통한 값의 근거 — 다른 접속처에서 맞은 것은 뺀다 · 검증의 경유 값을 고를 때 쓴다 · `runner.verifyInput`).
+ * `rejectedRecent` = `rejected` 가운데 **마지막 거부가 시도 창 안**인 것(v3.118 3차 T3 — 사람이 누른 검증의 경유 값은 창이 지나면 한 번 다시 넣을 수 있다 · `runner.verifyInput`).
+ * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, rejectedRecent:Set<string>, lastOk:Map<string,string>}>}
  */
 export async function attemptState(key, { windowMs = 3_600_000, at = now(), ep = null } = {}) {
   const db = await pwDb();
   const rows = db.all('SELECT a.ts AS ts, a.account AS account, a.fp AS fp, a.result AS result, t.channel AS channel, t.ref AS ref FROM attempts a LEFT JOIN op_targets t ON t.op_id = a.op_id AND t.key = a.key WHERE a.key = ? ORDER BY a.ts', key);
-  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set();
+  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const rejectedRecent = new Set(); const lastOk = new Map();
   for (const r of rows) {
     const elsewhere = ep && r.ref != null && endpointDiffers(endpointOf(key, r.channel, jparse(r.ref, {})), ep) === true;
     if (elsewhere) { if (r.result === 'reject' && r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; } continue; }
-    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
+    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); rejectedRecent.delete(`${r.account}\n${r.fp}`); if (r.fp) lastOk.set(r.account, r.fp); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
     rejected.add(`${r.account}\n${r.fp}`);
-    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; }
+    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; rejectedRecent.add(`${r.account}\n${r.fp}`); }
   }
-  return { rejectsByAccount, rejectsTotal, rejected };
+  return { rejectsByAccount, rejectsTotal, rejected, rejectedRecent, lastOk };
 }

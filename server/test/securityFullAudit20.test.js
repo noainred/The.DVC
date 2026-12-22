@@ -24,7 +24,7 @@ const tmp = tmpDir('secfa20-');
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, '../src');
 const sub = (setup, code) => {

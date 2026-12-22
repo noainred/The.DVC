@@ -263,13 +263,15 @@ export function parseTokens(v) {
  * @param {object} o  { include[], exclude[], fields:{name,tag,model,addr}, kinds:{bm,esxi}, corp, allowed, unassignedOnly, hideTag, showAddr, nameFn }
  *   addr(관리 주소)는 showAddr(관리자 판본)일 때만 찾는다 — 비관리자가 주소를 맞혀 보는 길이 되지 않게.
  *   nameFn = 화면에 보이는 이름(가린 이름) — 주어지면 그 이름으로만 맞춘다(가린 주소 · 태그로 맞혀 보는 길을 막는다).
+ *   서비스 인벤토리 '물리 서버 넣기'(routes/api/svcTree.js)가 쓰는 것: corps = 법인 묶음의 vCenter 집합(corp 하나 대신) · fields.sip + sipOf(m) = 서비스 IP(OS 접속 주소 — addr 와 같은 showAddr 규칙) ·
+ *   hits = Set 이면 맞은 말을 담는다('못 찾은 말' 안내 — 볼 수 없는 칸은 이미 빠져 있어 그 값으로는 '찾음' 이 되지 않는다).
  * @returns {{ rows:{m,place,on}[], total:number, facets:object }}
  */
 export function searchMembers(members, placeOf, o = {}) {
   const inc = parseTokens(o.include); const exc = parseTokens(o.exclude);
-  const fields = { name: o.fields?.name !== false, tag: !o.hideTag && o.fields?.tag === true, model: o.fields?.model === true, addr: o.showAddr === true && o.fields?.addr === true };
+  const fields = { name: o.fields?.name !== false, tag: !o.hideTag && o.fields?.tag === true, model: o.fields?.model === true, addr: o.showAddr === true && o.fields?.addr === true, sip: o.showAddr === true && o.fields?.sip === true && typeof o.sipOf === 'function' };
   const kinds = { bm: o.kinds?.bm !== false, esxi: o.kinds?.esxi === true };
-  const facets = { corp: {}, src: {}, state: { unassigned: 0, foldered: 0 }, model: {}, on: { name: 0, tag: 0, model: 0, addr: 0 } };
+  const facets = { corp: {}, src: {}, state: { unassigned: 0, foldered: 0 }, model: {}, on: { name: 0, tag: 0, model: 0, addr: 0, ...(fields.sip ? { sip: 0 } : {}) } };
   const rows = [];
   if (!inc.length) return { rows, total: 0, facets };
   const bump = (o2, k) => { o2[k] = (o2[k] || 0) + 1; };
@@ -277,17 +279,20 @@ export function searchMembers(members, placeOf, o = {}) {
     if (!m?.corp) continue;   // 법인이 없는 서버는 폴더에 넣을 수 없다
     if (o.allowed && !o.allowed.has(m.corp)) continue;
     if (o.corp && m.corp !== o.corp) continue;
+    if (o.corps && !o.corps.has(m.corp)) continue;
     if (m.kind === 'bm' ? !kinds.bm : !kinds.esxi) continue;
     const place = placeOf.get(m.key) || { path: '', src: null };
     if (o.unassignedOnly && place.src) continue;
     const name = lc(o.nameFn ? o.nameFn(m) : m.name).slice(0, 256); const tag = fields.tag ? lc(m.serviceTag) : ''; const model = fields.model ? lc(m.model).slice(0, 128) : '';
-    const addr = fields.addr ? lc(m.mgmtHost).slice(0, 300) : '';
+    const addr = fields.addr ? lc(m.mgmtHost).slice(0, 300) : ''; const sip = fields.sip ? lc(o.sipOf(m)).slice(0, 300) : '';
     let on = '';
     for (const v of inc) {
-      if (fields.name && name.includes(v)) { on = 'name'; break; }
-      if (fields.tag && tag && tag.includes(v)) { on = 'tag'; break; }
-      if (fields.model && model.includes(v)) { on = 'model'; break; }
-      if (fields.addr && addr && addr.includes(v)) { on = 'addr'; break; }
+      const hit = fields.name && name.includes(v) ? 'name' : fields.tag && tag && tag.includes(v) ? 'tag' : fields.model && model.includes(v) ? 'model'
+        : fields.addr && addr && addr.includes(v) ? 'addr' : fields.sip && sip && sip.includes(v) ? 'sip' : '';
+      if (!hit) continue;
+      if (!on) on = hit;
+      if (!o.hits) break;
+      o.hits.add(v);
     }
     if (!on) continue;
     if (exc.some((v) => name.includes(v) || (fields.model && model.includes(v)) || (fields.tag && tag && tag.includes(v)))) continue;

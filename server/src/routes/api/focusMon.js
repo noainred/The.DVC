@@ -145,10 +145,12 @@ function aclPayload(req) {
   if (owner && !usersReadError()) { try { aclCandidates = listUsers().filter((u) => !u.demo && isAdminTier(u.role)).map((u) => u.username).sort((a, b) => a.localeCompare(b)).slice(0, 200); } catch { aclCandidates = []; } }
   return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX, aclBlocked: aclBlockedIds(req, visibleTargets(req)) };   // 반증 acl2-4: 보이는 대상(데모 포함) 그대로
 }
-/** 쿼리 targets(쉼표) → 보이는 대상 id(최대 40 · 중복 제거). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
-function pickIds(req, max = 40) {
+/** 한 번에 받는 대상 수의 천장 — 등록부 상한 + 데모 대상(수집 상한이 아니다). */
+const PICK_MAX = registry.MAX_TARGETS + 20;
+/** 쿼리 targets(쉼표) → 보이는 대상 id(중복 제거 · 등록부 상한까지 — 수집 대수에 상한이 없으니 화면도 40대에서 자르지 않는다 v3.118.0). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
+function pickIds(req, max = PICK_MAX) {
   const vis = visibleById(req);
-  const raw = String(req.query.targets || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+  const raw = String(req.query.targets || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, PICK_MAX);
   const ids = []; let missing = 0;
   for (const x of raw) { if (vis.has(x)) { if (!ids.includes(x)) ids.push(x); } else missing += 1; }
   return { ids: ids.slice(0, max), missing, vis };
@@ -198,8 +200,7 @@ api.get('/tools/focus-mon', adminOnly, fullScopeOnly, async (req, res) => {
   const dbOk = await db.available();
   res.json({
     ok: true, now, mock: isMockMode(), admin: isAdminDetailUser(req.user),
-    limits: { maxPerSession: store.MAX_PER_SESSION, maxSessions: store.MAX_SESSIONS, maxTotal: store.MAX_TOTAL_TARGETS, maxRecord: store.MAX_RECORD_TARGETS,
-      intervals: INTERVALS, defaultInterval: DEFAULT_INTERVAL, windows: Q.WINDOWS, longWindows: Q.LONG_WINDOWS, watchMin: store.WATCH_MIN, watchMaxMin: store.WATCH_MAX_MIN,
+    limits: { intervals: INTERVALS, defaultInterval: DEFAULT_INTERVAL, windows: Q.WINDOWS, longWindows: Q.LONG_WINDOWS, watchMin: store.WATCH_MIN, watchMaxMin: store.WATCH_MAX_MIN,
       eventTextMax: EVENT_TEXT_MAX, eventScopes: EVENT_SCOPES, eventScopeMax: EVENT_SCOPE_MAX,
       viewerTtlMs: store.VIEWER_TTL_MS, idleInterval: store.IDLE_INTERVAL, maxTargets: registry.MAX_TARGETS },
     settings, settingRanges: registry.SETTING_RANGES, edgeMin, diagMin,
@@ -504,7 +505,7 @@ api.post('/tools/focus-mon/sessions', adminOnly, fullRwOnly, demoBlockWrite, tex
   if (registryUnreadable(res)) return;   // 29회차 F7
   const b = req.body || {};
   const vis = visibleById(req);
-  const ids = (Array.isArray(b.targets) ? b.targets : []).map(String).slice(0, 200);
+  const ids = (Array.isArray(b.targets) ? b.targets : []).map(String).slice(0, PICK_MAX);
   const unknown = ids.filter((id) => !vis.has(id));
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
@@ -526,7 +527,7 @@ api.post('/tools/focus-mon/sessions', adminOnly, fullRwOnly, demoBlockWrite, tex
 api.post('/tools/focus-mon/sessions/:id/targets', adminOnly, fullRwOnly, demoBlockWrite, (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const vis = visibleById(req);
-  const ids = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).slice(0, 200);
+  const ids = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).slice(0, PICK_MAX);
   const unknown = ids.filter((id) => !vis.has(id));
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
@@ -583,7 +584,7 @@ api.get('/tools/focus-mon/data', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const view = String(req.query.view || 'overview');
   const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: view !== 'iostat' });
-  const { ids, missing } = pickIds(req, view === 'server' ? 1 : 40);
+  const { ids, missing } = pickIds(req, view === 'server' ? 1 : PICK_MAX);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다(없는 대상이거나 고르지 않았습니다).' });
   if (!w.past) store.touchView(ids);
   const base = { ok: true, view, win: w.win, from: w.from, to: w.to, past: w.past, missing, now: Date.now(), longWin: w.long };
@@ -615,7 +616,7 @@ api.get('/tools/focus-mon/data', adminOnly, fullScopeOnly, async (req, res) => {
 api.get('/tools/focus-mon/changes', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: true });
-  const { ids, missing, vis } = pickIds(req, 40);
+  const { ids, missing, vis } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다(없는 대상이거나 고르지 않았습니다).' });
   const r = await biggestChanges(ids.map((id) => ({ id, name: vis.get(id)?.name || id })), w);
   // 반증 F7: 앞 구간(4배)이 보관 기간 밖이면 견줄 수 없다 — 빈 결과를 '변한 것 없음' 으로 읽지 않게 밝힌다
@@ -676,7 +677,7 @@ api.get('/tools/focus-mon/load', adminOnly, fullScopeOnly, async (req, res) => {
   let dbOk = true;
   if (w.past) {
     const fm = Math.floor(w.from / 60_000); const tm = Math.floor(w.to / 60_000);
-    const [lr, nr] = await Promise.all([db.readLoads(fm, tm), db.readNodeLoads(fm, tm)]);
+    const [lr, nr] = await Promise.all([db.readLoads(fm, tm, Math.max(5000, (tm - fm + 1) * PICK_MAX)), db.readNodeLoads(fm, tm)]);
     if (lr == null || nr == null) dbOk = false;
     const byT = new Map(); for (const r of lr || []) { const a = byT.get(r.target) || []; a.push(r.v); byT.set(r.target, a); }
     for (const [id, list] of byT) loads.set(id, averageLoads(list));
@@ -737,7 +738,7 @@ api.get('/tools/focus-mon/load', adminOnly, fullScopeOnly, async (req, res) => {
 api.get('/tools/focus-mon/procs', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end });
-  const { ids, missing } = pickIds(req, 40);
+  const { ids, missing } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   if (!w.past) store.touchView(ids);
   const admin = isAdminDetailUser(req.user);
@@ -838,7 +839,7 @@ api.post('/tools/focus-mon/alerts/preview', adminOnly, fullScopeOnly, textFields
 api.get('/tools/focus-mon/apps', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end });
-  const { ids, missing } = pickIds(req, 40);
+  const { ids, missing } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   if (!w.past) store.touchView(ids);
   const admin = isAdminDetailUser(req.user);
@@ -871,7 +872,7 @@ api.get('/tools/focus-mon/proc', adminOnly, fullScopeOnly, async (req, res) => {
 /** 기록이 있는 시간 — 그 날(포탈 기준 날짜) 또는 최근 24시간. */
 api.get('/tools/focus-mon/coverage', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
-  const { ids } = pickIds(req, 40);
+  const { ids } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   const now = Date.now();
   const to = Number(req.query.to) > 0 ? Math.min(now, Number(req.query.to)) : now;
@@ -886,7 +887,7 @@ api.get('/tools/focus-mon/export.csv', adminOnly, fullScopeOnly, csvPerm, async 
   if (!lock.ok) return res.status(lock.status).json(lock.body);
   try {
     const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: req.query.kind !== 'iostat' });
-    const { ids, vis } = pickIds(req, 40);
+    const { ids, vis } = pickIds(req);
     if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
     const name = (id) => vis.get(id)?.name || id;
     const lines = [];

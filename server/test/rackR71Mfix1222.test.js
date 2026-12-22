@@ -22,7 +22,7 @@ const IDR = await import(`${S}/idrac/registry.js`);
 const REFS = await import(`${S}/bmusage/onboard/refs.js`);
 const HOLD = await import(`${S}/bmusage/onboard/moveHold.js`);
 const CRED = await import(`${S}/pwrotate/credsync.js`);
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const D = await RUN.defaultOnboardDeps();
 const KS = D.KS;
 const acc = (name, password, o = {}) => { const r = KS.saveAccount({ name, kind: 'idrac', username: 'root', password, ...o }, { by: 't' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account.id; };

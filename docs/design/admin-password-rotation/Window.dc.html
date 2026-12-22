@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>허용 시간 창 · 법인별 시간대</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}.bd{background:#7f1d1d;border-color:#b91c1c;color:#fff}.bx{opacity:.45}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.i{font:inherit;color:#e6edf6;background:#0f1626;border:1px solid #243049;border-radius:8px;padding:7px 10px;min-height:36px;box-sizing:border-box;min-width:0}
+.n{border:1px solid #243049;background:#111726;border-radius:10px;padding:10px 12px;color:#aab8cf}
+.na{border-color:#78350f;background:#2a1e08;color:#fde68a}
+.dl{background:#141b2d;border:1px solid #33415e;border-radius:14px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:12px;min-width:0}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:baseline}
+.st{display:flex;flex-direction:column;gap:4px;flex:1 1 150px;min-width:0;border:1px solid #243049;border-radius:10px;padding:10px 12px;background:#111726}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 설정</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">⑩ 허용 시간 창 — 법인별 현지 시각</h1>
+<div class="d">창(시작 · 끝)은 하나이고, 법인마다 자기 현지 시각으로 창 안 · 밖을 따집니다. 따로 정하지 않은 법인은 기본 시간대로 계산합니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><span class="c in">v3.118 추가분</span></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div class="p" style="flex: 999 1 720px; display: flex; flex-direction: column; gap: 12px">
+<div class="h2" style="margin: 0">허용 시간 창</div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span><b>정한 시간에만 변경을 보낸다</b><br><span class="d">창 밖에서는 새 묶음을 보내지 않고 기다립니다(사전 점검 · 검증은 창과 무관).</span></span></label>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+<label class="d" style="display: flex; flex-direction: column; gap: 4px; flex: 0 1 110px; min-width: 0; font-size: 12px">시작<input class="i m" value="22:00"></label><label class="d" style="display: flex; flex-direction: column; gap: 4px; flex: 0 1 110px; min-width: 0; font-size: 12px">끝<input class="i m" value="06:00"></label><label class="d" style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; min-width: 0; font-size: 12px">기본 시간대<input class="i m" value="Asia/Seoul"></label>
+</div>
+<div><span class="d">기본 시간대의 지금 시각</span> <span class="m">10:31</span> <span class="c of">창 밖</span></div>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-weight: 700">법인별 시간대 (5곳)</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 26%">법인 ↕</th><th scope="col" style="width: 26%">시간대(IANA 이름)</th><th scope="col" style="width: 14%">지금 현지 시각</th><th scope="col" style="width: 24%">지금 창</th><th scope="col" style="width: 10%">삭제</th></tr></thead>
+<tbody>
+<tr><th scope="row">Warsaw 법인<div class="d m" style="font-weight: 400">vc-plwaw-01</div></th><td><input class="i m" aria-label="Warsaw 법인 시간대" value="Europe/Warsaw" style="width: 190px; max-width: 100%"></td><td class="m">02:31</td><td><span class="c ok">창 안</span> <span class="d">변경을 보냄</span></td><td><button class="b" style="min-height: 30px; padding: 4px 10px">삭제</button></td></tr><tr><th scope="row">Frankfurt 법인<div class="d m" style="font-weight: 400">vc-dewob-01</div></th><td><input class="i m" aria-label="Frankfurt 법인 시간대" value="Europe/Berlin" style="width: 190px; max-width: 100%"></td><td class="m">02:31</td><td><span class="c ok">창 안</span> <span class="d">변경을 보냄</span></td><td><button class="b" style="min-height: 30px; padding: 4px 10px">삭제</button></td></tr><tr><th scope="row">Ashburn 법인<div class="d m" style="font-weight: 400">vc-usnyc-01</div></th><td><input class="i m" aria-label="Ashburn 법인 시간대" value="America/New_York" style="width: 190px; max-width: 100%"></td><td class="m">20:31</td><td><span class="c of">창 밖</span> <span class="d">기다림</span></td><td><button class="b" style="min-height: 30px; padding: 4px 10px">삭제</button></td></tr><tr><th scope="row">Monterrey 법인<div class="d m" style="font-weight: 400">vc-mxmex-01</div></th><td><input class="i m" aria-label="Monterrey 법인 시간대" value="America/Monterrey" style="width: 190px; max-width: 100%"></td><td class="m">19:31</td><td><span class="c of">창 밖</span> <span class="d">기다림</span></td><td><button class="b" style="min-height: 30px; padding: 4px 10px">삭제</button></td></tr><tr><th scope="row">Chennai 법인<div class="d m" style="font-weight: 400">vc-inmaa-01</div></th><td><input class="i m" aria-label="Chennai 법인 시간대" value="Asia/Kolkatta" style="width: 190px; max-width: 100%; border-color: #b91c1c"></td><td class="m">—</td><td><span class="c ba">모르는 시간대 이름</span></td><td><button class="b" style="min-height: 30px; padding: 4px 10px">삭제</button></td></tr>
+</tbody>
+</table>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+<label class="d" style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; min-width: 0; font-size: 12px">법인<button class="i" style="text-align: left">법인 선택 ▾</button></label><label class="d" style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; min-width: 0; font-size: 12px">시간대(IANA 이름)<input class="i m" placeholder="Europe/Warsaw"></label><button class="b">추가</button>
+</div>
+<div class="n">추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 서버가 모르는 시간대 이름이면 저장을 거절하고, 이 확인은 OTP 를 쓰기 전에 합니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center"><span class="d">본인 OTP</span><input class="i m" aria-label="OTP" placeholder="6자리" style="width: 110px"><button class="b bp">설정 저장</button></div>
+</div>
+
+<div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div class="p">
+<div class="h2">이렇게 동작합니다</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div><span class="c ok">창 안</span> 그 법인 서버로 가는 변경 묶음을 보냅니다.</div>
+<div><span class="c of">창 밖</span> 새 묶음을 보내지 않고 기다립니다. 이미 보낸 묶음은 끝까지 받습니다.</div>
+<div class="d">한 회차에 법인이 여럿이면 창 안인 법인만 먼저 진행합니다. 엣지에 맡긴 묶음은 엣지가 시작하기 직전에 창을 한 번 더 봅니다.</div>
+</div>
+</div>
+<div class="p na" style="border-color: #78350f; background: #2a1e08">
+<div style="font-weight: 700; color: #fde68a">보호를 약하게 하는 변경</div>
+<div style="color: #fde68a; margin-top: 4px">창을 쓰는 중에 시간대(기본 · 법인별)를 추가 · 수정 · 삭제하면, 전에는 막히던 시각에 변경이 나갈 수 있습니다. 창을 끄거나 넓히는 것과 같은 절차(설정 변경 승인)를 그대로 따릅니다.</div>
+</div>
+<div class="p">
+<div class="h2">정한 것</div>
+<div class="d">· 법인은 대상 · AD 연결 탭과 같은 법인 목록에서 고릅니다.<br>· ‘지금 현지 시각’ 과 ‘지금 창’ 은 화면에서 계산한 참고 값입니다. 실제 판정은 서버가 합니다.<br>· 창 시작 · 끝을 법인마다 다르게 두는 기능은 넣지 않았습니다(시간대만 법인별).</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

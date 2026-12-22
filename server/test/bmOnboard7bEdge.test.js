@@ -49,7 +49,7 @@ before(async () => {
   fs.writeFileSync(path.join(EDIR, 'bmusage-settings.json'), JSON.stringify({ enabled: true, corps: { vcE: true }, osSsh: true }));
   fs.writeFileSync(path.join(EDIR, 'vcenters.json'), JSON.stringify({ vcenters: [{ id: 'vcE', name: 'KR-EDGE', host: 'e.invalid' }] }));
 });
-after(() => { try { srv?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); fs.rmSync(EDIR, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(EDIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** 엣지 자식 — 한 번 인출하고 결과 · 자기 등록부를 출력. */
 function edgeOnce(token, { setup = '' } = {}) {

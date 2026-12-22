@@ -54,13 +54,15 @@ function assertSiteIsOriginalMinusTagInv(s, where) {
   const vc = (snap.vcenters || []).find((v) => v?.id === s.id);
   assert.ok(vc, `${where} ${s.id}: 원본 vCenter 가 있다`);
   const { metrics: _m, ...siteRest } = J(s);
-  const { tagInv: _t, ...vcRest } = J(vc);
-  assert.deepEqual(siteRest, vcRest, `${where} ${s.id}: tagInv 말고는 원본과 같은 칸 · 같은 값이어야 한다`);
+  const { tagInv: _t, vmFolders: _f, ...vcRest } = J(vc);   // vmFolders = 서비스 인벤토리의 폴더 목록(같은 까닭으로 상시 폴링 응답에 싣지 않는다)
+  assert.equal(Object.hasOwn(s, 'vmFolders'), false, `${where} ${s.id}: vmFolders 가 실렸다`);
+  assert.deepEqual(siteRest, vcRest, `${where} ${s.id}: tagInv · vmFolders 말고는 원본과 같은 칸 · 같은 값이어야 한다`);
 }
 
 test('전제: 목 스냅샷이 태그 인벤토리를 싣는다(아니면 아래 시험이 빈 검사가 된다)', () => {
   assert.ok((snap.vcenters || []).length >= 2, '목 vCenter 가 있다');
   assert.ok(tagged().length >= 2, '원본 snap.vcenters[].tagInv 가 있다');
+  assert.ok((snap.vcenters || []).filter((v) => v?.vmFolders?.list?.length).length >= 2, '원본 snap.vcenters[].vmFolders 가 있다');
 });
 
 test('① /vcenters · /overview(전체 범위) — 응답 vCenter 에 tagInv 키가 없고 원본 스냅샷에는 그대로 있다', async () => {

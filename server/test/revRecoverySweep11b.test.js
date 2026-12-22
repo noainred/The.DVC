@@ -67,6 +67,7 @@ const TABLE = {
   // 11c S11c-2: 첫 적재의 읽기 오류가 손상처럼 굳었다(다시 읽는 조건 = mtime 변경뿐) → 30초마다 다시 읽고 회복하면 세대 꼬리(r<n>) · 세대 함수가 적재를 먼저 한다
   'servicemap/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
   'bmfolders/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
+  'svctree/store.js': { how: 'bump', evidence: ['svcTreeCore.test.js', 'storeRev'] },   // 회복하면 세대 꼬리(r<n>) · 세대 함수가 적재를 먼저 한다
   // 11c N11c-1: storeRevision 이 적재하지 않아 폴러 색인이 회복을 다른 경로의 적재까지 보지 못했다 → 적재를 먼저 한다
   'svcmon/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRevision'] },
   // 11c: 엣지 push 의 '바뀐 것' 세대 — 다시 읽어 합쳐도 세대 그대로였다(한 시간 전체 전송까지 회복분을 보내지 않음) → 합치면 올리고 · 세대 함수가 미룬 읽기를 먼저 한다

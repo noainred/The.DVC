@@ -25,7 +25,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.CENTRAL_TOKEN = 'test-central-token-2961';   // 중앙 역할 — 엣지 fleet 보고를 합친다
 delete process.env.CENTRAL_URL;
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // 기준 시각 — 실제 시각에서 정시 경계로 떨어뜨린다(docs/rules/common.md). 원격 전력 신선도(2시간) 안 · 경계에서 먼 값.
 const HOUR = 3_600_000;

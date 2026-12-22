@@ -14,7 +14,7 @@ import path from 'node:path';
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fa46-'));
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'false';
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const NOW = Date.UTC(2026, 9, 5, 3, 30); // KST 12:30 — 정시 경계에서 떨어진 고정 시각
 const DAY = 86_400_000;

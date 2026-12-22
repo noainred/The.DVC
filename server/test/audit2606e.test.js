@@ -11,7 +11,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const admin = { username: 'admin', role: 'admin', scope: null };
 async function serve(register) {

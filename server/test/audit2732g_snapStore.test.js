@@ -59,7 +59,7 @@ test.before(() => {
     ids.push(d.id);
   }
 });
-test.after(() => { fs.renameSync = realRename; fs.promises.rename = realRenameP; fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(() => { fs.renameSync = realRename; fs.promises.rename = realRenameP; try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① 실제 폴러 한 주기(8대) — 파일 쓰기는 1회이고 내용은 맵과 같다', async () => {
   writes = 0;

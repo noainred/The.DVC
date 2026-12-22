@@ -8,13 +8,13 @@
  * 규칙:
  *  - 여기 표에 없는 키는 버리고 개수를 센다(조용히 버리지 않는다 — 호출부가 dropped 로 콘솔에 남긴다).
  *  - 표의 값도 형식이 다르면 버린다(글자는 길이 상한, 불리언은 true 만, 수는 유한값만, 짧은 글자 배열은 개수·길이 상한).
- *  - 이미 따로 정제하는 키(location·clusterCfg·tagInv·licenses·solutions·…Error)는 **그대로 통과**시킨다 — 그 정제는 호출부 앞쪽이 한다(이중 정제 금지).
+ *  - 이미 따로 정제하는 키(location·clusterCfg·tagInv·licenses·solutions·…Error·vmFolders)는 **그대로 통과**시킨다 — 그 정제는 호출부 앞쪽이 한다(이중 정제 금지).
  *  - 새 vcenter 필드를 수집기(vcenter/soapClient.js·restClient.js·store.js merge)에 더하면 이 표에도 더할 것 — 안 더하면 위임 법인에서만 그 값이 사라진다.
  *    `server/test/vcenterTop2938.test.js` 가 수집기 소스의 키를 이 표와 대조한다.
  */
 
 /** 호출부가 앞에서 따로 정제한 키 — 여기서는 값을 건드리지 않는다. */
-export const PRE_SANITIZED = Object.freeze(['location', 'clusterCfg', 'tagInv', 'licenses', 'solutions', 'licensesError', 'solutionsError']);
+export const PRE_SANITIZED = Object.freeze(['location', 'clusterCfg', 'tagInv', 'licenses', 'solutions', 'licensesError', 'solutionsError', 'vmFolders']);
 
 /** 아는 최상위 키 → 형식. str:N = 글자(N 상한) · bool = true 만 · num = 유한수 · strs:N:M = 글자 배열(N개·각 M자) · obj = 아래 정제기. */
 export const VC_TOP_FIELDS = Object.freeze({

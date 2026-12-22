@@ -22,7 +22,7 @@ const HOLD = await import(`${S}/bmusage/onboard/moveHold.js`);
 const BM = await import(`${S}/bmstor/registry.js`);
 const IDR = await import(`${S}/idrac/registry.js`);
 const FT = await import(`${S}/insights/fleetTags.js`);
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const CORPS = [{ id: 'vcE', name: 'KR-EDGE' }, { id: 'vcF', name: 'US-EDGE' }, { id: 'vcC', name: 'KR-CENTRAL' }];
 const EDGE = { vcE: 'edge-a', vcF: 'edge-f' };

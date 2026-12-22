@@ -45,7 +45,7 @@ app.use((req, _r, next) => { req.user = USERS[req.headers['x-u']] || null; next(
 app.use('/api', api);
 const srv = http.createServer(app);
 const port = await new Promise((r) => { srv.listen(0, '127.0.0.1', () => r(srv.address().port)); });
-after(() => { srv.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const call = async (u, method, p, body) => {
   const r = await fetch(`http://127.0.0.1:${port}/api${p}`, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   return { s: r.status, j: await r.json().catch(() => ({})) };

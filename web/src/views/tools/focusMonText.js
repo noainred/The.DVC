@@ -491,15 +491,6 @@ export function groupSummary(rows = []) {
   const top = vals.reduce((a, x) => (a == null || x.sum.cpu > a.sum.cpu ? x : a), null);
   return { n: rows.length, valued: vals.length, avg, top: top ? { name: top.t?.name ?? top.id, cpu: top.sum.cpu } : null };
 }
-/** 그룹 단위 시작 — 수집 하나의 상한(max)을 넘으면 앞 max 대로 시작하고 나머지를 알린다(시안 ⑫ 컨펌 ② 기본값). */
-export function groupStartPlan(ids = [], max = 20) {
-  const list = [...new Set(ids)];
-  return { start: list.slice(0, max), rest: list.slice(max) };
-}
-export function groupStartText(name, plan, max) {
-  if (!plan.rest.length) return '';
-  return `${groupLabel(name)} ${plan.start.length + plan.rest.length}대 가운데 앞 ${max}대로 시작합니다(수집 하나는 ${max}대까지) — 나머지 ${plan.rest.length}대는 ‘진행 중인 수집에 더하기’ 나 새 수집으로 넣으세요.`;
-}
 /**
  * 자동 묶기 제안(시안 ⑫ 컨펌 ③) — **그룹 없음** 서버만 · 이미 그룹이 있는 서버는 건드리지 않는다. 둘 이상 묶이는 것만 제안한다.
  *  · prefix: 이름의 마지막 '-숫자' 앞(lab-test-01 → lab-test) · node: 담당 노드(중앙 · 엣지 이름) · subnet: IPv4 /24

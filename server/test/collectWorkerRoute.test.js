@@ -77,7 +77,7 @@ after(async () => {
   await new Promise((r) => srv.close(() => r()));
   // 라우트가 뒤에서 걸어 둔 갱신(kick)이 설정 폴더에 쓰는 중일 수 있다 — 한 박자 기다리고 지우기를 다시 시도한다(점검 C10: 50번에 한 번 ENOTEMPTY).
   await new Promise((r) => setTimeout(r, 100));
-  fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 const call = async (method, p, u, body) => {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });

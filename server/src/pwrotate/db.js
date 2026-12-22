@@ -39,7 +39,7 @@ const SCHEMA = `
     name TEXT, ip TEXT, ref TEXT, ad TEXT, wave INTEGER NOT NULL DEFAULT -1, pilot INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL, reason TEXT, detail TEXT, login_account TEXT, escalation TEXT, accounts TEXT, combo TEXT,
     pre_state TEXT, pre_reason TEXT, pre_at INTEGER,
-    started_at INTEGER, sent_at INTEGER, done_at INTEGER, ms INTEGER,
+    started_at INTEGER, sent_at INTEGER, done_at INTEGER, ms INTEGER, hint TEXT, reason_prev TEXT,
     PRIMARY KEY (op_id, key)
   );
   CREATE INDEX IF NOT EXISTS idx_opt_corp ON op_targets (op_id, corp, wave, state);
@@ -109,6 +109,21 @@ async function fillEndpoints(q, conn) {
   }
 }
 
+/**
+ * 나중에 더한 칸(이미 만들어진 DB 에는 `CREATE TABLE IF NOT EXISTS` 가 칸을 더해 주지 않는다) — 없을 때만 더한다. 옛 판은 이 칸들을 모르고도 그대로 돈다(이름 붙인 INSERT · SELECT *).
+ *  · op_targets.hint        — 대상 행의 표지(v3.118: 'twin' = '같은 서버의 다른 통로에서 이미 변경됨' 메모가 붙은 불일치 · 화면 배지와 차단기 중립이 이 칸만 본다)
+ *  · op_targets.reason_prev — 사유를 잠깐 덮을 때(검증의 `via-rejected`) 덮기 전 사유(풀리면 되돌린다)
+ *  · ledger.cur_ep          — 현재 값을 확인한 접속처(랙 72회차 — 옛 행은 `fillEndpoints` 가 채운다)
+ */
+const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['ledger', 'cur_ep', 'TEXT']]);
+function addColumns(conn) {
+  const have = new Map();
+  for (const [table, col, type] of ADDED_COLUMNS) {
+    if (!have.has(table)) have.set(table, new Set(conn.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name)));
+    if (!have.get(table).has(col)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+}
+
 let _db = null;
 let _opening = null;   // 진행 중인 open 공유(arch2580 — 같은 파일에 핸들이 둘 생기지 않게)
 const _lock = createLockRetry(30_000);
@@ -144,7 +159,7 @@ async function openInner() {
       const conn = openSqlite(new DatabaseSync(FILE()));   // 0600 + busy_timeout + WAL
       try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
       conn.exec(SCHEMA);
-      if (!conn.prepare('PRAGMA table_info(ledger)').all().some((c) => c.name === 'cur_ep')) conn.exec('ALTER TABLE ledger ADD COLUMN cur_ep TEXT');   // 옛 DB(기존 행을 다시 쓰지 않는다)
+      addColumns(conn);
       await fillEndpoints((sql) => conn.prepare(sql), conn);
       _db = wrap(conn);
       _lock.ok();

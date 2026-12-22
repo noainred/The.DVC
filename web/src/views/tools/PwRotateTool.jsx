@@ -23,6 +23,10 @@ export default function PwRotateTool() {
   const { data: status, error, loading } = usePolling('/admin/pwrotate/status', {}, 15_000);
   const [preset, setPreset] = useState(null);   // VM 폴더 · 대상 탭에서 '이 범위로 회차 만들기'
   const [openOp, setOpenOp] = useState('');     // 새 회차를 만든 뒤 진행 탭에서 바로 열 회차
+  // 진행 탭의 '고른 회차' 와 닫기 · 취소 · 다시 판정의 결과 문구는 **여기(도구)** 에 둔다(v3.118 3차 F2) — 진행 탭 안에 두면 원장 등 다른 탭을 다녀올 때 PwRun 이 새로 만들어져
+  //   고른 회차가 기본 선택으로 돌아가고 결과 문구가 사라졌다. 도구를 떠나면(다른 도구로) 함께 사라진다.
+  const [runSel, setRunSel] = useState('');
+  const [runNotes, setRunNotes] = useState({});   // { [회차 id]: { ok, text } }
 
   if (loading && !status) return <Loading />;
   if (error && !status) return <ErrorBox message={error} />;
@@ -49,7 +53,7 @@ export default function PwRotateTool() {
           );
         })}
       </div>
-      {tab === 'run' && <PwRun {...common} openOp={openOp} onOpened={() => setOpenOp('')} />}
+      {tab === 'run' && <PwRun {...common} openOp={openOp} onOpened={() => setOpenOp('')} sel={runSel} setSel={setRunSel} notes={runNotes} setNotes={setRunNotes} />}
       {tab === 'new' && <PwNew {...common} preset={preset} onClearPreset={() => setPreset(null)} onCreated={(id) => { setPreset(null); setOpenOp(id); go('run'); }} />}
       {tab === 'folder' && <PwFolder {...common} onNew={startNew} />}
       {tab === 'targets' && <PwTargets {...common} onNew={startNew} />}

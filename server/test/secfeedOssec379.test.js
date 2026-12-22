@@ -24,7 +24,7 @@ import { lifecycleForOssec, lifecycleTableOf, windowsEntryOf, syncOssecLifecycle
 import { sampleDoc, eol } from './_secfeedFixtures.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeed379os-'));
-after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const META = { version: '1.20261204.7', builtAt: '2026-12-04T00:00:00.000Z', label: '보안 자료 꾸러미 1.20261204.7(endoflife.date)' };
 
 test('① 받는 쪽 재검사 — 아는 칸 · 달력 날짜 · 상한 · 원형 키 · 해시', () => {

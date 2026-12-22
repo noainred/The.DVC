@@ -17,7 +17,7 @@ process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 process.env.CENTRAL_TOKEN = 'test-central-token-2961os';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // 기준 시각 — 실제 시각에서 정시 경계로 떨어뜨린다(docs/rules/common.md). 원격 전력 신선도(2시간) 안.
 const HOUR = 3_600_000;

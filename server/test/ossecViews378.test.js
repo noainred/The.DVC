@@ -26,7 +26,7 @@ const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-views-'));
 const db = await openOssecDb(path.join(d, 'ossec.db'));
 let clock = NOW;
 const h = createHandlers({ db, now: () => clock });
-test.after(() => { db.close(); fs.rmSync(d, { recursive: true, force: true }); });
+test.after(() => { db.close(); try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 let runSeq = 0;
 const T = (n, vc = 'vcA') => ({ id: `vm|${vc}|u-${n}`, vcenterId: vc, name: `vm-${vc}-${n}`, os: 'linux', kind: 'vm' });

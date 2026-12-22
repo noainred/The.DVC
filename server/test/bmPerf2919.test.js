@@ -27,7 +27,7 @@ const PREV_CFG = process.env.CONFIG_DIR;
 process.env.CONFIG_DIR = CFG;
 test.after(() => {
   if (PREV_CFG === undefined) delete process.env.CONFIG_DIR; else process.env.CONFIG_DIR = PREV_CFG;
-  fs.rmSync(CFG, { recursive: true, force: true });
+  try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const SRC_DIR = path.join(import.meta.dirname, '../src');

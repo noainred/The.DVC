@@ -1,0 +1,265 @@
+/* 서비스 인벤토리(vCenter 폴더 그대로) — 시안 docs/design/svc-inventory-vcenter-tree 의 값 그대로(2026-12-22 컨펌).
+   이름은 전부 svt- 로 시작한다(전역 표 · 버튼 규칙과 섞이지 않게). 색 · 크기를 바꾸려면 시안을 먼저 바꾸고 컨펌을 받는다. */
+.svt { color: #e6edf6; font-size: 14px; width: 100%; max-width: 1344px; margin: 0 auto; min-width: 0; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+.svt-fix { overflow: hidden; }
+.svt-btn, .svt-seg button, .svt-tw, .svt-nmb, .svt-hb, .svt-crumb button { font-family: inherit; cursor: pointer; }
+.svt-btn:disabled { cursor: not-allowed; opacity: .55; }
+.svt :is(button, a, input, [tabindex="0"]):focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.svt :is(input[type="search"], input[type="text"]):focus-visible { outline-offset: -2px; }
+.svt-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 머리 */
+.svt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-bottom: 12px; flex: none; }
+.svt-crumb { font-size: 12px; color: #8b9bb4; }
+.svt-crumb button, .svt-crumb a { background: none; border: 0; padding: 0; font-size: 12px; color: #8b9bb4; text-decoration: none; }
+.svt-crumb button:hover, .svt-crumb a:hover { color: #c8d6e8; text-decoration: underline; }
+.svt h1 { margin: 3px 0 0; font-size: 22px; font-weight: 700; letter-spacing: -.015em; }
+.svt-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.svt-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; background: transparent; color: #c8d6e8; border: 1px solid #2c3b5a; border-radius: 8px; font-size: 13px; line-height: normal; text-decoration: none; white-space: nowrap; }
+.svt-btn:hover:not(:disabled) { border-color: #4b6191; }
+.svt-btn.set { padding: 8px 14px; background: #1a2236; color: #e6edf6; font-weight: 600; }
+.svt-btn.sm { padding: 6px 11px; font-size: 12.5px; }
+.svt-btn.x { gap: 7px; }
+.svt-btn.x.on { background: rgba(59, 130, 246, .14); color: #e6edf6; border-color: #3b82f6; }
+.svt-btn.pri { background: #2563eb; color: #fff; border: 0; padding: 7px 14px; font-weight: 600; }
+.svt-btn.gh { padding: 7px 12px; }
+.svt-cnt { display: inline-flex; min-width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 999px; background: #2563eb; color: #fff; font-size: 11.5px; font-weight: 700; }
+
+/* 위 요약 */
+.svt-sum { flex: none; padding-bottom: 10px; }
+/* 첫 칸은 내용만큼이되 긴 안내가 붙어도 360px 까지 — 막대가 사라지지 않게 최소 폭을 둔다 */
+.svt-sumg { display: grid; grid-template-columns: fit-content(360px) minmax(160px, 1fr) auto; gap: 36px; align-items: end; }
+.svt-sumg.two { grid-template-columns: fit-content(360px) minmax(160px, 1fr); }
+.svt-suml { font-size: 12.5px; color: #9fb0c9; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.svt-suml .warn { color: #fcd34d; }
+.svt-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
+.svt-big b { font-size: 48px; font-weight: 700; letter-spacing: -.035em; line-height: 1; }
+.svt-big b + span { font-size: 16px; color: #9fb0c9; font-weight: 600; margin-right: 16px; }
+.svt-big em { font-style: normal; font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1; }
+.svt-big em + span { font-size: 14px; color: #9fb0c9; font-weight: 600; }
+.svt-bar { display: flex; gap: 2px; }
+.svt-bar span { min-width: 0; height: 28px; border-radius: 4px; display: flex; align-items: center; padding: 0 9px; box-sizing: border-box; font-size: 12.5px; font-weight: 700; color: #0a0e17; overflow: hidden; white-space: nowrap; }
+.svt-bar span.nt { padding: 0; }
+.svt-leg { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
+.svt-leg > span { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: #c8d6e8; white-space: nowrap; min-width: 0; }
+.svt-leg > span > i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.svt-leg > span > em { font-style: normal; color: #8b9bb4; }
+.svt-sts { display: grid; grid-template-columns: repeat(3, auto); gap: 10px; }
+.svt-st { min-width: 0; padding: 9px 14px; background: #101829; border: 1px solid #1f2b45; border-radius: 12px; }
+.svt-st .l { font-size: 12px; color: #9fb0c9; }
+.svt-st .v { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin-top: 1px; white-space: nowrap; }
+.svt-st .v span { font-size: 14px; color: #9fb0c9; font-weight: 500; letter-spacing: 0; }
+.svt-xsum { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.svt-xsum > div:first-child { font-size: 12.5px; color: #9fb0c9; display: flex; align-items: center; gap: 8px; }
+.svt-xsum > div:first-child span { color: #8b9bb4; }
+
+/* 조작 줄 */
+.svt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 0; border-top: 1px solid #1b2740; flex: none; position: relative; }
+.svt-find { position: relative; flex: 1 1 280px; max-width: 380px; min-width: 0; display: flex; align-items: center; color: #8b9bb4; }
+.svt-find > svg { position: absolute; left: 11px; }
+.svt-find input { width: 100%; box-sizing: border-box; padding: 8px 12px 8px 34px; background: #101829; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px; font-family: inherit; }
+.svt-find input::placeholder { color: #757f92; }
+.svt-seg { display: inline-flex; background: #101829; border: 1px solid #243049; border-radius: 9px; padding: 3px; }
+.svt-seg button { padding: 7px 14px; background: transparent; color: #9fb0c9; border: 0; border-radius: 6px; font-size: 13px; line-height: normal; white-space: nowrap; }
+.svt-seg button[aria-pressed="true"] { background: #2563eb; color: #fff; font-weight: 600; }
+.svt-ck { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: #c8d6e8; cursor: pointer; white-space: nowrap; }
+.svt-ck input { accent-color: #3b82f6; }
+.svt-xwrap { display: inline-flex; }
+.svt-pop { position: absolute; top: calc(100% - 2px); left: max(0px, min(var(--bx, 0px), calc(100% - 640px))); z-index: 12; width: 640px; max-width: 100%; box-sizing: border-box; background: #131c30; border: 1px solid #3b82f6; border-radius: 12px; box-shadow: 0 16px 36px rgba(0, 0, 0, .45); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.svt-pop .h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.svt-pop .h b { font-size: 14px; }
+.svt-pop .g { font-size: 12.5px; color: #9fb0c9; }
+.svt-pop .o { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.svt-pop .o .svt-ck { color: #e6edf6; }
+.svt-pop .f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.svt-pop .f span { font-size: 12.5px; color: #8b9bb4; flex: 1 1 200px; }
+.svt-pop .f .svt-btn { padding: 7px 12px; }
+.svt-pop .f .svt-btn.pri { padding: 7px 14px; }
+
+/* 트리 */
+.svt-hx { overflow: hidden; flex: none; }
+.svt-grp { display: flex; align-items: flex-end; height: 26px; padding: 0 12px 0 6px; gap: 8px; font-size: 12px; color: #9fb0c9; }
+.svt-grp i { flex: 1 1 auto; }
+.svt-grp span { text-align: center; border-bottom: 1px solid #2c3b5a; padding-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.svt-grp span.x { border-bottom-color: #3b82f6; color: #a9c8ff; }
+.svt-th { display: flex; align-items: center; height: 34px; padding: 0 12px 0 6px; gap: 8px; border-bottom: 1px solid #1b2740; box-sizing: border-box; }
+.svt-th > span { display: flex; justify-content: flex-end; align-items: center; min-width: 0; }
+.svt-th > span:first-child { flex: 1 1 auto; justify-content: flex-start; padding-left: 28px; }
+.svt-th > span.sh { justify-content: flex-start; font-size: 12px; font-weight: 600; color: #9fb0c9; white-space: nowrap; }
+.svt-hb { background: none; border: 0; padding: 0; font-size: 12px; font-weight: 600; color: #9fb0c9; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.svt-hb svg { opacity: .75; }
+.svt-hb.on { color: #e6edf6; }
+.svt-hb.on svg { opacity: 1; }
+.svt-hb.on .off { opacity: .25; }
+.svt-box { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.svt-sc { overflow: auto; }
+.svt-sc::-webkit-scrollbar, .svt-pan-b::-webkit-scrollbar { width: 10px; height: 10px; }
+.svt-sc::-webkit-scrollbar-thumb, .svt-pan-b::-webkit-scrollbar-thumb { background: #33466b; border-radius: 999px; border: 2px solid #0a0e17; }
+.svt-sc::-webkit-scrollbar-track, .svt-sc::-webkit-scrollbar-corner, .svt-pan-b::-webkit-scrollbar-track, .svt-pan-b::-webkit-scrollbar-corner { background: transparent; }
+.svt-tree { flex: 1 1 0; min-height: 0; padding: 4px 4px 14px 0; scrollbar-gutter: stable; overscroll-behavior: contain; }
+/* 세로로 넘치지 않는 동안 비워 둔 막대 자리(stable)를 Chromium 은 옆으로 밀 수 있는 폭에서 빼지 않는다 — scrollWidth - clientWidth 보다 10px 덜 밀려 끝이 숫자 칸의 경계와 어긋난다. 막대를 늘 두면 맞는다(길은 투명 · 넘치지 않으면 손잡이가 없어 보이는 것은 같다) */
+@supports selector(::-webkit-scrollbar) { .svt-tree { overflow-y: scroll; scrollbar-gutter: auto; } }
+.svt-fade { position: absolute; left: 0; right: 12px; bottom: 0; height: 26px; background: linear-gradient(rgba(10, 14, 23, 0), #0a0e17); pointer-events: none; z-index: 3; }
+.svt-fade.up { bottom: 10px; }   /* 옆으로 미는 막대를 덮지 않는다 */
+.svt-ln { display: flex; min-width: 0; }
+.svt-ln > i { flex: 0 0 25px; position: relative; }
+.svt-ln > i::before { content: ''; position: absolute; left: 15px; top: 0; bottom: 0; border-left: 1px solid #1b2740; }
+.svt-row { --rbg: #0a0e17; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; height: var(--rh, 34px); padding: 0 12px 0 6px; gap: 8px; font-size: 13.5px; white-space: nowrap; border-radius: 8px; box-sizing: border-box; cursor: pointer; }
+.svt-row:hover { --rbg: #0d1627; background: rgba(59, 130, 246, .07); }
+.svt-row.sel { --rbg: #13233f; background: rgba(59, 130, 246, .18); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .55); }
+.svt-tw { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: #9fb0c9; flex: none; }
+.svt-nmb { position: relative; background: none; border: 0; padding: 0; font-size: 13.5px; font-weight: 500; text-align: left; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; color: #dbe5f2; }
+.svt-nmb .tx { overflow: hidden; text-overflow: ellipsis; }
+.svt-nmb .dc { color: #8b9bb4; font-size: 12px; font-weight: 400; flex: none; }
+.svt-nmb .rt { font-weight: 600; color: #e6edf6; flex: 0 1 auto; }
+.svt-nmb .sq { width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 3px; }
+.svt-row.sel .svt-nmb .tx { color: #fff; font-weight: 600; }
+.svt-hid { display: inline-flex; align-items: center; gap: 5px; flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; color: #8b9bb4; }
+.svt-hid > svg { flex: none; }
+.svt-hid > .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.svt-hidl { display: flex; align-items: center; gap: 5px; height: 20px; margin-top: -5px; padding-left: 49px; font-size: 12px; color: #8b9bb4; white-space: nowrap; }
+/* 옆으로 밀어야 하는 폭(칸이 많거나 폴더가 깊을 때) — 이름 칸은 남는다. 바탕은 그 줄의 색을 불투명하게 섞은 값 */
+.svt-tree.svt-hs, .svt-hx.svt-hs { background: #0a0e17; }   /* 남는 이름 칸의 바탕과 같은 색 — 포탈의 옅은 배경 위에 상자로 떠 보이지 않게 */
+.svt-tree.svt-hs .svt-tw { position: sticky; left: 0; z-index: 2; }
+/* --at = 이 줄의 이름 칸이 시작하는 자리(들여쓰기만큼 안쪽) · 폭 = 숫자 칸 앞(--ne)까지 — 더 밀면 제목 줄의 이름 칸이 끝나는 자리(민 만큼 + --nw)까지. 밀지 않은 화면에서는 이름을 줄이지도, 숫자를 덮지도 않는다(--nw 가 더 넓으면 민 만큼씩 넓어진다).
+   차지하는 자리는 0 까지 되물리고 다음 칸이 --ne 만큼 비켜 숫자 칸은 움직이지 않는다 — 이름 칸 몫을 남겨 두면 깊은 트리의 끝에서 얕은 줄의 이름이 따라오지 못한다(sticky 는 줄 끝을 넘지 않는다).
+   밀었을 때는 오른쪽 끝을 바탕색으로 옅게 가려 숫자가 그 밑으로 들어간다는 것이 보이게 한다 */
+.svt-tree.svt-hs .svt-nmb { --at: calc(var(--np) + 20px + var(--in, 0px)); --bw: calc(max(var(--ne), min(var(--ne) + 2 * var(--sx, 0px), var(--sx, 0px) + var(--nw))) - max(var(--at), var(--sx, 0px) + 20px)); position: sticky; left: 20px; z-index: 1; height: calc(var(--rh, 34px) - 2px); margin-left: -8px; margin-right: calc(0px - var(--at) - var(--bw)); padding-left: 8px; background: var(--rbg); box-shadow: -20px 0 0 var(--rbg), min(var(--sx, 0px), 14px) 0 6px -6px var(--rbg); flex: 0 0 var(--bw); width: var(--bw); box-sizing: border-box; }
+.svt-tree.svt-hs .svt-nmb + * { margin-left: var(--ne); }
+.svt-tree.svt-hs, .svt-hx.svt-hs { --np: 6px; }
+.svt-hx.svt-hs .svt-th > span:first-child + * { margin-left: var(--ne); }
+.svt-tree.svt-hs .svt-hidl { position: sticky; left: 0; z-index: 1; width: max-content; }
+/* 제목 줄의 이름 칸도 줄과 같은 끝(--bw 의 앞 식)까지 — 줄만 넓어지면 가려진 칸의 제목 조각이 빈자리 위에 남는다. 되물리는 법도 줄과 같다 */
+.svt-hx.svt-hs .svt-th > span:first-child { --hw: calc(max(var(--ne), min(var(--ne) + 2 * var(--sx, 0px), var(--sx, 0px) + var(--nw))) - max(var(--np), var(--sx, 0px))); position: sticky; left: 0; z-index: 1; background: #0a0e17; flex: 0 0 var(--hw); margin-right: calc(0px - var(--np) - var(--hw)); box-sizing: border-box; box-shadow: min(var(--sx, 0px), 14px) 0 0 #0a0e17; }   /* 그림자 = 가려진 칸의 정렬 아이콘(칸 밖 14px 에 걸린다)만 남지 않게 */
+.svt-un { font-size: 12px; font-weight: 600; color: #fcd34d; flex: none; }
+.svt-c { text-align: right; font-variant-numeric: tabular-nums; color: #c8d6e8; flex: 0 0 auto; overflow: hidden; text-overflow: clip; }
+.svt-c .u { color: #8b9bb4; font-size: 12px; }
+.svt-c.z { color: #7a8aa6; }
+.svt-c.m { color: #e6edf6; font-weight: 600; }
+.svt-c.s { font-size: 12.5px; }
+.svt-c.bad { color: #fca5a5; font-weight: 600; }
+.svt-sh { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.svt-sh .tr { flex: 1 1 auto; height: 8px; border-radius: 999px; overflow: hidden; display: block; }
+.svt-sh .fl { display: block; height: 8px; border-radius: 999px; min-width: 3px; }
+.svt-sh .pc { flex: 0 0 38px; text-align: right; font-size: 12px; color: #c8d6e8; font-variant-numeric: tabular-nums; }
+.svt-c2 { flex: 0 0 auto; display: flex; flex-direction: column; align-items: stretch; justify-content: center; text-align: right; font-variant-numeric: tabular-nums; color: #c8d6e8; font-size: 12.5px; line-height: 1.2; }
+.svt-hot { color: #e6edf6; font-weight: 600; }
+.svt-um { display: block; height: 4px; border-radius: 999px; margin-top: 3px; overflow: hidden; }
+.svt-um span { display: block; height: 4px; border-radius: 999px; }
+.svt-pt { text-decoration: underline dotted #6f7f9c; text-underline-offset: 3px; }
+.svt-none { padding: 14px 12px; color: #9fb0c9; font-size: 13px; }
+
+/* 경계 · 고른 서비스 */
+.svt-split { display: flex; align-items: center; justify-content: center; height: 16px; flex: none; cursor: row-resize; touch-action: none; }
+.svt-split span { width: 44px; height: 4px; border-radius: 999px; background: #33466b; }
+.svt-split:hover span, .svt-split:focus-visible span { background: #5b77ad; }
+.svt-pan { background: #0e1524; border: 1px solid #22304d; border-radius: 16px 16px 0 0; box-shadow: 0 -16px 32px rgba(0, 0, 0, .42); flex: none; box-sizing: border-box; padding: 14px 20px 0; display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; position: relative; }
+.svt-pan.line { padding-bottom: 14px; }
+.svt-pan-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: none; }
+.svt-pan-h h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.015em; min-width: 0; max-width: calc(100% - 36px); overflow-wrap: anywhere; }
+.svt-pan-h .p { font-size: 12.5px; color: #9fb0c9; flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.svt-pan-b { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.svt-sms { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; flex: none; }
+.svt-sms.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.svt-sms.n5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.svt-sms.n7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.svt-sm { min-width: 0; padding: 8px 14px; background: #131c30; border: 1px solid #1f2b45; border-radius: 10px; box-sizing: border-box; }
+.svt-sm .l { font-size: 12px; color: #9fb0c9; }
+.svt-sm .v { font-size: 19px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 2px 8px; flex-wrap: wrap; margin-top: 1px; line-height: 1.25; }
+.svt-sm .v > span { font-size: 12.5px; color: #9fb0c9; font-weight: 500; letter-spacing: 0; }
+.svt-sm .v > span.no { color: #7a8aa6; }
+.svt-sm .v > i { font-style: normal; letter-spacing: 0; font-size: 12px; font-weight: 400; color: #8b9bb4; min-width: 0; overflow-wrap: anywhere; }
+.svt-sm .v > b { flex: 1 1 36px; min-width: 36px; max-width: 80px; align-self: center; height: 4px; border-radius: 999px; background: rgba(59, 130, 246, .18); overflow: hidden; }
+.svt-sm .v > b > b { display: block; height: 4px; border-radius: 999px; background: #3b82f6; }
+.svt-sm .d { font-size: 12px; color: #8b9bb4; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; }
+.svt-sm.x { background: rgba(59, 130, 246, .07); border-color: #26375a; }
+.svt-xh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; flex: none; }
+.svt-xh b { font-size: 13px; color: #a9c8ff; }
+.svt-xh span { font-size: 12.5px; color: #8b9bb4; flex: 1 1 200px; }
+.svt-dh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; flex: none; margin-top: 2px; }
+.svt-dh h3 { margin: 0; font-size: 14px; font-weight: 700; }
+.svt-dh h3 span { color: #9fb0c9; font-weight: 600; }
+.svt-dh > span { font-size: 12.5px; color: #8b9bb4; }
+.svt-tb { flex: 1 0 0; min-height: 0;  margin-top: -6px; padding-right: 4px; overscroll-behavior: contain; }
+table.svt-t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+table.svt-t thead th { text-align: left; padding: 8px 12px; border-bottom: 1px solid #22304d; white-space: nowrap; font-weight: 600; font-size: 12px; letter-spacing: 0; color: #9fb0c9; background: #0e1524; position: sticky; top: 0; z-index: 1; cursor: default; }
+table.svt-t tbody td { padding: 6px 12px; border-bottom: 1px solid #18233a; white-space: nowrap; color: #dbe5f2; vertical-align: middle; }
+table.svt-t tbody tr:hover { background: rgba(59, 130, 246, .05); }
+table.svt-t tbody tr.hit td { background: rgba(250, 204, 21, .10); }
+table.svt-t thead th.n, table.svt-t tbody td.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.svt-t th.n .svt-hb { justify-content: flex-end; }
+table.svt-t tbody td.no { color: #7a8aa6; }
+table.svt-t .u { color: #8b9bb4; }
+table.svt-t td.x .u { font-size: 12px; }
+table.svt-t.xt thead th, table.svt-t.xt tbody td { padding-left: 8px; padding-right: 8px; }
+table.svt-t.xt thead th { background: #0e1524; }
+table.svt-t.xt thead th.x { background: #121c31; }
+table.svt-t.xt tbody td.x { background: rgba(59, 130, 246, .07); }
+table.svt-t .nm { font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+table.svt-t td.cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.svt-a { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: #7fb2ff; cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.svt-a:hover { color: #b3d1ff; }
+.svt-mb { display: block; height: 4px; border-radius: 999px; background: rgba(59, 130, 246, .16); margin-top: 5px; overflow: hidden; }
+.svt-mb span { display: block; height: 4px; border-radius: 999px; background: #3b82f6; }
+.svt-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; box-sizing: border-box; }
+.svt-dot.no { border: 1px solid #6f7f9c; }
+.svt-kd { display: inline-flex; align-items: center; gap: 6px; color: #c8d6e8; }
+.svt-kd svg { color: #9fb0c9; }
+.svt-bk { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.svt-pin thead th:first-child, .svt-pin tbody td:first-child { position: sticky; left: 0; background: #0e1524 !important; z-index: 1; box-shadow: 1px 0 0 #18233a; }
+.svt-pin thead th:first-child { z-index: 2 !important; }
+.svt-pin tbody tr.hit td:first-child { background: #26281f !important; }
+
+.svt-tb.xt { flex: 1 0 180px; overscroll-behavior: auto; }   /* 추가 자료를 켜면 칸이 표보다 낮을 수 있다 — 표 끝에서 칸이 이어 스크롤된다 */
+.svt-note { font-size: 12px; color: #8b9bb4; flex: none; }
+.svt-bkl { flex: none; margin-top: 16px; padding: 14px 18px; background: #101829; border: 1px solid #1f2b45; border-radius: 12px; display: flex; flex-direction: column; gap: 9px; }
+.svt-bkl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 12.5px; color: #9fb0c9; }
+.svt-bkl > div b { font-size: 13.5px; color: #e6edf6; }
+.svt-bkl > div.g { gap: 8px 18px; align-items: center; color: #8b9bb4; }
+.svt-bkl .g > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; max-width: 100%; }
+.svt-bkl .g .svt-bk { flex: none; }
+.svt-nar .svt-bkl .g > span { white-space: normal; }
+.svt-bkl .g i { font-style: normal; color: #c8d6e8; }
+
+/* 쌓기(낮은 창 · 좁은 화면) */
+.svt-stack .svt-box { flex: none; }
+.svt-stack .svt-tree { flex: none; max-height: var(--th, 372px); }
+.svt-stack .svt-pan { border-radius: 14px; box-shadow: none; padding: 14px 20px 16px; margin-top: 12px; }
+.svt-stack .svt-pan-b { flex: none; overflow: visible; }
+.svt-stack .svt-tb { flex: none; max-height: 372px; min-height: 0; }
+
+/* 좁은 화면(시안 화면 4) */
+.svt-nar { gap: 12px; width: auto; margin: 0 -8px; }   /* 시안의 옆 여백 16px — 포탈 본문의 여백은 24px 이다 */
+.svt-nar h1 { font-size: 20px; }
+.svt-nar .svt-head { padding-bottom: 12px; }
+.svt-nar .svt-sum { padding-bottom: 0; display: flex; flex-direction: column; gap: 10px; }
+.svt-nar .svt-sumg { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.svt-nar .svt-big b { font-size: 44px; }
+.svt-nar .svt-sts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.svt-nar .svt-st { padding: 8px 10px; }
+.svt-nar .svt-st .v { font-size: 17px; }
+.svt-nar .svt-xsum { margin-top: 0; }
+.svt-nar .svt-find { flex: 1 1 100%; max-width: 100%; }
+.svt-nar .svt-seg button { padding: 7px 11px; }
+.svt-nar .svt-th { padding: 0 6px 0 2px; gap: 6px; }
+.svt-nar .svt-th > span:first-child { padding-left: 22px; }
+.svt-nar .svt-box { margin-top: -12px; }   /* 칸 제목 줄과 트리는 한 덩어리다 */
+.svt-nar .svt-tree { padding: 4px 2px 12px 0; overflow-y: auto; scrollbar-gutter: auto; }
+.svt-nar .svt-tree.svt-hs { --np: 0px; }
+.svt-nar .svt-hx.svt-hs { --np: 2px; }
+.svt-nar .svt-ln > i { flex-basis: 15px; }
+.svt-nar .svt-ln > i::before { left: 8px; }
+.svt-nar .svt-row { padding: 0 6px 0 2px; gap: 6px; font-size: 13px; }
+.svt-nar .svt-nmb { font-size: 13px; gap: 6px; }
+.svt-nar .svt-pan { padding: 14px; gap: 12px; margin-top: 0; }
+.svt-nar .svt-pan-b { gap: 12px; }
+.svt-nar .svt-pan-h h2 { font-size: 18px; }
+.svt-nar .svt-pan-h .p { flex: 1 1 200px; }
+.svt-nar .svt-sms, .svt-nar .svt-sms.n3, .svt-nar .svt-sms.n5, .svt-nar .svt-sms.n7 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.svt-nar .svt-tb { max-height: 226px; margin-top: -4px; padding-right: 0; }
+.svt-topn { display: flex; flex-direction: column; gap: 12px; }
+.svt-nar .svt-pop { left: 0; right: 0; width: auto; }
+.svt-nar .svt-pop .f span { flex: 1 1 100%; }
+.svt-nar .svt-pin .nm { max-width: min(320px, 46vw); }
+.svt-nar .svt-bkl { margin-top: 12px; }
+.svt-nar .svt-pan { scroll-margin-top: calc(var(--topbar-h, 56px) + 8px); }

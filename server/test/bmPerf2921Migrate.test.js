@@ -14,7 +14,7 @@ import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921mig-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const DAY = 86_400_000; const HOUR = 3_600_000;
 // 기준 시각: 실제 시각에서 정시로 떨어뜨린다(common.md — Date.now() 직접·고정 epoch 둘 다 깨진다)

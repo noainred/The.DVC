@@ -116,6 +116,7 @@ test('라우트 — 게이트(범위 · 데모) · 목록 · 저장 · 감사 �
   assert.equal((await call(SCOPED, 'PUT', '/datacenters/device-site-assign', { entries: [{ kind: 'storage', id: 'st-1', siteId: kr2 }] })).status, 403);
 
   const g = await call(FULL, 'GET', '/datacenters/device-sites');
+  assert.equal(g.body.isEdge, false, '중앙 포탈 — 등록 폼의 데이터센터 칸은 엣지에서는 고르지 않는다(v3.119 반증 2)');
   assert.equal(g.status, 200);
   assert.equal(g.body.devices.length, 3);
   assert.ok(!JSON.stringify(g.body).includes('"password"'), '비밀 칸 없음');

@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perf2901-'));
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_SOURCE = 'mock';
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const src = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 
 test('P2 번들 sha256 — 같은 Buffer 는 한 번만 · 서명 판정과 push 헤더가 같은 캐시 · 주기 경로는 비동기 읽기', async () => {

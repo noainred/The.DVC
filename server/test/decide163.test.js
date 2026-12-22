@@ -36,7 +36,7 @@ app.use('/api', authMiddleware, requireEnrolled, api);
 app.use((err, _req, res, _next) => res.status(Number(err?.status) || 500).json({ ok: false, error: 'internal error' }));
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const PORT = srv.address().port;
-test.after(() => { srv.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { srv.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 function send(method, url, body) {
   return new Promise((resolve, reject) => {

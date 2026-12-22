@@ -118,4 +118,4 @@ test('db: 데이터센터 → 전산실 → 랙 → 배치 · rev 충돌 409 · 
   assert.equal((await D.listTree(new Set(['jp']))).sites.length, 0, '다른 법인은 보이지 않는다');
 });
 
-test.after(() => { D._closeForTest(); fs.rmSync(dir, { recursive: true, force: true }); });
+test.after(() => { D._closeForTest(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });

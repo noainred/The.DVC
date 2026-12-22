@@ -15,7 +15,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { holdClockAwayFromDayEdge } from './_dayAnchor.js';
 
+holdClockAwayFromDayEdge();   // 법인 현황(⑤)은 라우트의 '오늘 날 행' 을 읽는다 — 날이 바뀐 직후면 방금 심은 표본이 어제 행이다
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'netpath387-'));
 process.env.CONFIG_DIR = tmp;
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
@@ -673,6 +675,7 @@ test('⑤ 게스트 NIC — 첫 스캔뿐이면 비교 없음(compared:false) ·
 test('⑤ 법인 현황 — 업링크 채널은 업링크 · MAC 표 상태(읽음 · 상한 넘음 · 못 읽음) · 같은 법인 서버만 · 행 id · 비관리자 MAC 가림(R5 · A3 · H2 · S3 · U1)', async () => {
   if (!(await cdb.available())) return;
   const T = Date.now();
+  { const { dayIndex } = await import('../src/util/dayKey.js'); assert.equal(dayIndex(T - 120_000), dayIndex(T), '표본(2분 전까지)이 조회하는 날(오늘 날 행) 안에 있다 — 파일 맨 위 holdClockAwayFromDayEdge'); }
   const pt = (name, extra = {}) => ({ name, oper: 'up', admin: 'up', inBps: 1, outBps: 1, inErr: 0, outErr: 0, inDrop: 0, outDrop: 0, ...extra });
   for (const [i, dd] of [[0, 5], [1, 9]]) {
     const ts = T - 120_000 + i * 60_000;

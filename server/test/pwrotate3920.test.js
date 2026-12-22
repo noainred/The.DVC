@@ -372,13 +372,18 @@ test('D3 — 엣지가 "시작하지 않음" · "실행 오류" 로 회신하면
     let r = await R.startPrecheck(op.id); await r.done;
     assert.equal((await O.opView(op.id)).summary.by.pending, 2);
     assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
-    // ① 시작하지 않음 — 서버에 닿지 않았다: 대기로 돌아가고 원장도 '보냄' 이 아니다
+    // ① 시작하지 않음(옛 방식 엣지 — 인출이 곧 시작이라 인출 때 '보냄' 이 이미 기록됐다). v3.118 2차 S3(의도 변경): 예전에는 엣지의 말만 믿고 표시를 거둬 대기로
+    //    되돌렸다(실제로 나간 변경이 다시 나갈 수 있었다). 이제 승인 뒤의 '시작 안 함' 과 똑같이 '변경 보냄 · 결과 모름'(edge-after-go)으로 남기고 검증이 확정한다.
     reply = 'late';
     r = await startW(op.id, { by: 'alice' }); await r.done;
     let tg = await O.listOpTargets(op.id);
-    assert.deepEqual(tg.map((t) => t.state), ['pending', 'pending']);
-    assert.equal((await Lg.listLedger()).filter((l) => l.planOp === op.id).every((l) => l.phase === 'planned'), true);
-    assert.match((await O.opView(op.id)).note, /시작하지 않았습니다/);
+    assert.deepEqual(tg.map((t) => [t.state, t.reason]), [['sent', 'edge-after-go'], ['sent', 'edge-after-go']]);
+    assert.equal((await Lg.listLedger()).filter((l) => l.planOp === op.id).every((l) => l.phase === 'sent'), true, '보냄 표시 · 예정 값은 그대로');
+    assert.match((await O.opView(op.id)).note, /시작하지 않았다고 알렸습니다/);
+    // 사람이 서버에서 확인하고 '미변경' 으로 정리 → 다시 대기로(아래 ② 가 같은 서버로 이어 간다)
+    for (const t of tg) await R.resolveUnchanged(op.id, t.key);
+    assert.equal((await R.retryTargets(op.id, tg.map((t) => t.key))).reset, 2);
+    assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
     // ② 실행 오류 — 바뀌었는지 모른다: '변경 보냄'(사유 edge-unknown) + 고정 문구(엣지가 보낸 문구는 싣지 않는다)
     reply = 'boom';
     r = await startW(op.id, { by: 'alice' }); await r.done;
