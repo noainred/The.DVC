@@ -13,7 +13,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';   // 가짜 vCenter(127.0.0.1) 접속용 — 이 테스트 전용
 
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const T0 = Date.UTC(2026, 9, 7, 3, 30, 0);   // 고정 기준 시각(정시에서 떨어뜨림)
 const H6 = 6 * 3_600_000;
 

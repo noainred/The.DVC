@@ -18,7 +18,7 @@ import { stripComments } from './_stripComments.js';
 const SERVER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(SERVER, 'src');
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2744vlead-'));
-after(() => fs.rmSync(base, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const SECRET = 'VcPassw0rdSecret2744';
 const FRAG = SECRET.slice(0, 10);

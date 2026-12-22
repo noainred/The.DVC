@@ -41,7 +41,7 @@ const PKG = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeed379svc-'));
 const SFDIR = path.join(PKG, 'secfeed');
 STORE._setSecfeedDirForTest(SFDIR);
 _setOssecSyncForTest({ mode: () => ({ mode: 'off', reason: 'off' }), call: async () => { throw new Error('보안 서비스에 닿으면 안 된다'); } });
-after(() => { fs.rmSync(PKG, { recursive: true, force: true }); _setSecfeedTrustForTest(null); });
+after(() => { try { fs.rmSync(PKG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } _setSecfeedTrustForTest(null); });
 const STATE = path.join(config.configDir, 'secfeed-state.json');
 const DAY = 86_400_000;
 // 서비스 판정에 주입하는 고정 시각(순수 판정 주입 — docs/rules/common.md '고정 시각이어도 된다'). 표본의 서명 시각(AT)보다 하루 뒤.

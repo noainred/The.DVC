@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sanutil2954-'));
 process.env.CONFIG_DIR = tmp;
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('B-5 rowTotals — 지금 값이 없는 행(stale · no-sample)의 속도는 분모에서 뺀다', async () => {
   const L = await import('../src/sanswitch/storageList.js');

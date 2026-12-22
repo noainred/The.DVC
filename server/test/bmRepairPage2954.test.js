@@ -11,7 +11,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2954rp-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000;
 
 test('막힌 d1 대기가 앞 쪽을 채워도 뒤 쪽의 1시간 대기를 처리한다 · 막힌 대기는 남는다 · 쪽 상한', async () => {

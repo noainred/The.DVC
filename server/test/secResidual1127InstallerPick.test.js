@@ -427,7 +427,7 @@ test('대량 배포 — 낮은 판으로 진행한 행은 행마다 감사 기�
   bulk._resetForTest();
 });
 
-test.after(() => { fs.rmSync(PKG, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(PKG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // 반증 4회차 nit(3 — 변이 재현): 관련 시험 116건이 아래 세 변이를 모두 통과했다 — 각 변이를 죽이는 입력을 고정한다.
 test('반증 4회차 nit(3) ① — 설치 패키지 이름의 디렉터리는 고르지 않는다(realInstaller 의 일반 파일 확인)', () => {

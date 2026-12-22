@@ -54,7 +54,7 @@ after(async () => {
   for (const s of sups) { try { await s.shutdown(); } catch { /* */ } }
   disp._setVcenterDispatchDepsForTest(null);
   for (const f of fakes) await f.close();
-  fs.rmSync(DIR, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 // 기다림의 상한은 실패를 가르는 데만 쓴다(정상이면 곧 풀린다) — 작업자 기동이 들어간 기다림이 많고, 바쁜 러너에서는 기동만 5초를 넘는다(2026-12-19 굶김 실측).
 const until = async (fn, ms = 60_000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, 25)); } };

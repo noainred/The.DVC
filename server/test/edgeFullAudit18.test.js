@@ -15,7 +15,7 @@ import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'edgefa18-'));
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const GOOD_USERS = JSON.stringify({ 'edge-a': { at: 1, users: [{ username: 'op1', role: 'operator' }] } });
 fs.writeFileSync(path.join(tmp, 'central-agent-users.json'), GOOD_USERS.slice(0, -5));               // 잘림
 fs.writeFileSync(path.join(tmp, 'agent-assignments.json'), '{"assignments":[{"agent":"edge-a","ips":"10.0.0.0/24"');   // 잘림

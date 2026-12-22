@@ -30,7 +30,7 @@ const P = await import('../src/diskbad/probe.js');
 const SC = await import('../src/diskbad/scan.js');
 const CU = await import('../src/diskbad/cursors.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const MGR = '/redfish/v1/Managers/iDRAC.Embedded.1';
 const BASE = `${MGR}/LogServices/Lclog/Entries`;

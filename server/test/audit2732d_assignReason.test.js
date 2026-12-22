@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'asg2732d-'));
 process.env.CONFIG_DIR = CFG;
-after(() => fs.rmSync(CFG, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const asg = await import('../src/central/assignments.js');
 const webText = await import('../../web/src/views/droppedSecretText.js');

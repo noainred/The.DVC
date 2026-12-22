@@ -34,7 +34,7 @@ const LE = await import('../src/central/linkCheckEdge.js');
 const dbm = await import('../src/linkcheck/db.js');
 const { linkIdOf } = await import('../src/linkcheck/links.js');
 
-after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 async function linkCheckMain() {
   const { registerLinkCheck } = await import('../src/routes/api/linkCheck.js');

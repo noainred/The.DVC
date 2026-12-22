@@ -13,7 +13,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';   // 가짜 vCenter(127.0.0.1) 를 등록·접속하기 위한 이 테스트 전용 설정
 
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const T0 = Date.UTC(2026, 8, 23, 3, 30, 0);   // 고정 기준 시각
 
 /* ───────── VC2598-01 스냅샷 크기: 델타 익스텐트·메모리 포함 ───────── */

@@ -17,7 +17,7 @@ process.env.CONFIG_DIR = CFG;
 process.env.DATA_SOURCE = 'mock';   // ③ 데모 겹침은 mock 에서만
 test.after(() => {
   if (PREV_CFG === undefined) delete process.env.CONFIG_DIR; else process.env.CONFIG_DIR = PREV_CFG;
-  fs.rmSync(CFG, { recursive: true, force: true });
+  try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 

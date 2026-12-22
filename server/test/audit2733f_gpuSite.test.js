@@ -41,7 +41,7 @@ async function fakeVc() {
 
 const skippedVc = await fakeVc();   // site·점검중·비활성 vCenter 가 가리키는 서버 — 로그인이 0 이어야 한다
 const directVc = await fakeVc();    // 직접 수집 vCenter — 로그인해야 한다
-after(() => { skippedVc.srv.close(); directVc.srv.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { skippedVc.srv.close(); directVc.srv.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [
   { id: 'vc-site', name: 'site', host: skippedVc.url, username: 'vc-user', password: 'x', collectMode: 'site', remoteAgent: 'edge-a' },

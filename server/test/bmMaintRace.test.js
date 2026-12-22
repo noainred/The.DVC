@@ -18,7 +18,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.SETTINGS_OWNERS = 'own';
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const all7 = [0, 1, 2, 3, 4, 5, 6];
 const HOUR = 3_600_000; const DAY = 86_400_000;
 const ST = await import('../src/bmusage/maint/store.js');

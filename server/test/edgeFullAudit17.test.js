@@ -13,7 +13,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'edgefa17-'));
 process.env.CONFIG_DIR = tmp;
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 // 잘린 JSON — 모듈 로드 시 손상으로 판정된다
 fs.writeFileSync(path.join(tmp, 'central-agent-users.json'), '{"*":{"at":1,"users":[{"username":"admin2","role":"admin"}]},"edge-a":{"at":1,"users":[{"username":"op1"');
 

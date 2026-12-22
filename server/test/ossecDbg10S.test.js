@@ -84,7 +84,7 @@ const hs = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () =>
 test.after(async () => {
   hs.close(); RUN._setRunnerDepsForTest(null); RUN._resetRunnerForTest(); SUP._setSupervisorDepsForTest(null); OSSEC_MODE._setOssecModeForTest(null);
   await svc.close().catch(() => {});
-  for (const d of tmps) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of tmps) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 const call = async (u, method, p, body) => {
   const r = await fetch(`http://127.0.0.1:${hs.address().port}/api${p}`, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });

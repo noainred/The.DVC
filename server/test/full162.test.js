@@ -27,7 +27,7 @@ delete process.env.CENTRAL_URL;
 const closers = [];
 test.after(async () => {
   for (const c of closers) { try { await c(); } catch { /* */ } }
-  fs.rmSync(DIR, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 const u = (p) => JSON.stringify(pathToFileURL(path.join(SRC, p)).href);
 /** 자식 프로세스에서 스크립트를 돌려 `RES <json>` 한 줄을 받는다(env · 모듈 상태 격리). */

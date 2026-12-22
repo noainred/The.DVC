@@ -15,7 +15,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'false';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('G1 · 10회차 K1 — 스냅샷 프로세스 사용자 이름은 비관리자에게 토큰(Top-N 과 같은 토큰) · 이름(name — 실제 파서 칸) 안 주소도 가림 · 관리자는 원문', async () => {
   // ⚠ 정정(10회차 K1): 처음 판은 합성 행(comm 칸)을 넣어 통과했다 — 실제 파서(parseSnapshot)는 name 칸을 만든다. 이제 실제 파서 출력으로.

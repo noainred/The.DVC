@@ -53,7 +53,7 @@ after(() => {
   runner._setScanDeadlineOverrideForTest?.(null);
   target?.close();
   killOwned(); // 이 파일이 띄운 sleep 만 — 로그의 PID 가 다른 프로세스에 재사용됐을 수 있다(test/_fakePing.js · v3.8.1)
-  fs.rmSync(BIN, { recursive: true, force: true });
+  try { fs.rmSync(BIN, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ process.env.COLLECTOR_TOKEN = 'tok-8b-top';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const STEP = 300_000;
 const NOW = Math.floor(Date.now() / STEP) * STEP - STEP;

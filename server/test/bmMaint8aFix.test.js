@@ -19,7 +19,7 @@ const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm8afix
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const MIN = 60_000; const HOUR = 3_600_000; const DAY = 86_400_000;
 const S = await import('../src/bmusage/maint/schedule.js');
 const J = await import('../src/bmusage/maint/judge.js');

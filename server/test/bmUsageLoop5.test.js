@@ -26,7 +26,7 @@ delete process.env.CENTRAL_URL;
 const EDGE = 'l5-edge';
 fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [{ id: 'vcE', name: 'KR-E', host: 'e.invalid', collectMode: 'site', remoteAgent: EDGE }] }));
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const MIN = 60_000; const HOUR = 3_600_000; const DAY = 86_400_000;
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

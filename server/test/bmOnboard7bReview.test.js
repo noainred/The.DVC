@@ -19,7 +19,7 @@ process.env.SETTINGS_OWNERS = 'own';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';      // 가짜 sshd(127.0.0.1)를 등록부가 받게 — 이 시험 전용
 process.env.SSH_HOSTKEY_POLICY = 'observe';    // 업그레이드 설치 기본(감사 H-1 의 성립 조건) — 이 정책에서도 권한 게이트가 막아야 한다
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
