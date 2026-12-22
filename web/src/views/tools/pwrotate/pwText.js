@@ -87,6 +87,13 @@ export function tzNames() {
 
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 
+/**
+ * 서버별 목록을 다시 읽을 때를 아는 글자 — 4초 폴링이 '도는 중' 을 한 번도 못 본 채 끝난 실행(몇 대짜리 시험) · 다시 대기로 · 정리 뒤에도 바뀐다(v3.93 점검 ⑤-3 재현: 표가 '진행 중' 으로 남았다).
+ *   대수만으로는 모자란다 — 점검은 통과해도 '대기', 재검증은 통과해도 '변경됨' 이다: 회차의 고친 시각을 함께 본다(76회차 R76W-2 재현: 위 상자는 ‘점검한 서버 2 / 2대’ 인데 표는 계속 ‘—’).
+ *   도는 동안은 빈 글자로 고정한다(2만 줄 목록을 4초마다 읽지 않는다).
+ */
+export const rowsSig = (op) => (op?.running ? '' : JSON.stringify([op?.updatedAt ?? null, op?.summary?.by || {}]));
+
 const TONE = {
   changed: 'green', pending: 'gray', running: 'blue', excluded: 'gray', skipped: 'gray',
   sent: 'red', check: 'red', reverted: 'red', 'verify-pending': 'amber', mismatch: 'amber', unreachable: 'amber', failed: 'red',

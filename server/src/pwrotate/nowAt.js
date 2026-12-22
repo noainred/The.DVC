@@ -51,22 +51,22 @@ export async function nowIndex(db) {
   const find = (t) => {
     const kind = kindOfKey(t.key); const id = s(t.key).slice(kind.length + 1); if (!reg[kind]) return { kind, id, e: null };
     const e = reg[kind]().get(id); if (e || (kind !== 'bm' && kind !== 'idrac')) return { kind, id, e: e || null };
-    return { kind, id, e: held(kind === 'bm' ? 'os' : 'idrac').get(id) || null, held: true };
+    return { kind, id, e: held(kind === 'bm' ? 'os' : 'idrac').get(id) || null };
   };
   /** 그 항목을 맡은 자리 — 법인이 없는 iDRAC · 물리 서버는 vCenter 등록부를 읽지 않는다. */
   const place = (kind, e) => execAt(kind, e, kind === 'bm' || kind === 'x' || !s(e.vcenterId) ? null : where().targets);
-  const device = (e) => { let x = ''; try { x = place('idrac', e); } catch { /* 맡은 곳을 모르면 이 포탈이 아는 것으로 — 보내기 직전에는 exec 가 먼저 던진다 */ } return tagOf(e, x); };
+  const device = (e) => { let x = ''; try { x = place('idrac', e); } catch { /* 맡은 곳을 모르면 이 포탈이 아는 것으로 — 보내기 직전에는 exec 가 먼저 던진다 */ } return once('heldSet', () => new Set(H.heldEntries('idrac'))).has(e) ? tagOf(e, x, H.heldTagOf) : tagOf(e, x); };   // 엣지로 옮기는 중이라 보관한 항목도 맡을 엣지가 올린 것을 먼저 본다(76회차 R76S-5)
   return {
     again: () => made.clear(),
     /** 등록부(· 보관)의 iDRAC 항목이 지금 어느 장비인가. */
-    device: (e) => (H.heldEntries('idrac').includes(e) ? H.heldTagOf(e) : device(e)),
+    device,
     at(t) {
-      const { kind, e, held: h } = find(t); if (!reg[kind]) return null;
+      const { kind, e } = find(t); if (!reg[kind]) return null;
       const ref = jparse(t.ref, {});
       if (!e) return kind === 'vm' || mock ? null : kind === 'esxi' && unread(s(ref.vcenterId)) ? { why: 'unread' } : { why: 'gone' };
       if (kind === 'vm') return { ep: endpointOf(t.key, t.channel, { host: ref.host, uuid: e.instanceUuid }) };
       if (kind === 'esxi') return { ep: endpointOf(t.key, t.channel, { host: !s(e.mgmtIp) || s(e.name) === s(ref.host) ? ref.host : e.mgmtIp, uuid: e.serviceTag }) };
-      return { ep: endpointOf(t.key, t.channel, { host: e.host, port: e.port, uuid: kind === 'idrac' ? (h ? H.heldTagOf(e) : device(e)) : '' }) };
+      return { ep: endpointOf(t.key, t.channel, { host: e.host, port: e.port, uuid: kind === 'idrac' ? device(e) : '' }) };
     },
     /** 지금 그 서버를 맡은 자리 — 'local' | 'edge:<이름>' | 'none' · 'conflict'(정할 수 없다 — 보내지 않는다) | ''(등록에 없어 물을 것이 없다). VM · 호스트는 vCenter 가 정하므로 목록에 잠깐 없어도 답한다. */
     exec(t) {

@@ -27,7 +27,7 @@ test('ESXi 는 vCenter 를 지금 읽지 못했으면 “없는 서버” 가 �
       go(); await due(op, 1000); await tick(op); assert.deepEqual([await doneAt(op), got('10.41.0.1')], [null, []], '못 읽은 것을 재검증한 것으로 적었다'); assert.doesNotMatch((await targets(op)).get(k).detail, /재검증/);
     }
   } finally { console.warn = warn; }
-  assert.equal(said.filter((x) => x.includes('vcenter-unread')).length, 1, '미루는 동안 10분마다 같은 줄을 남긴다');
+  assert.equal(said.filter((x) => x.includes('reverify-waits')).length, 1, '미루는 동안 10분마다 같은 줄을 남긴다');
   // 사람이 누른 것은 미루지 않고 까닭을 적는다
   assert.match((await reverify(op)).err, /재검증할 서버가 없습니다/); assert.match((await targets(op)).get(k).detail, /재검증 안 함 — 이 호스트의 vCenter 를 지금 읽지 못해/);
   snap('connected', H); await tick(op); assert.ok(await doneAt(op)); assert.equal(got('10.41.0.1').length, 1); assert.match((await targets(op)).get(k).detail, /재검증 통과/); sent.length = 0;

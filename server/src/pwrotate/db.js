@@ -120,9 +120,10 @@ async function fillEndpoints(q, conn) {
  *  · op_targets.reason_prev — 사유를 잠깐 덮을 때(검증의 `via-rejected`) 덮기 전 사유(풀리면 되돌린다)
  *  · op_targets.unsaved     — 새 비밀번호를 포탈에 저장하지 못한 계정 · 저장처 · 까닭(랙 73회차 — 꼴 · 규칙은 `unsaved.js` · 값 없음)
  *  · op_targets.rev_at      — 재검증이 그 서버를 마지막으로 본(또는 보지 않기로 정한) 시각(랙 75회차 — 못 본 서버만 다시 본다 · `runner.settleReverify`)
+ *  · op_targets.rev_n       — 이번 차례에 자동 재검증이 값을 보냈을 수 있는데 답을 못 받은 횟수(랙 76회차 — 상한 `REV_SENT_MAX` · 본 뒤에는 비운다)
  *  · ledger.cur_ep          — 현재 값을 확인한 접속처(랙 72회차 — 옛 행은 `fillEndpoints` 가 채운다)
  */
-const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 'unsaved', 'TEXT'], ['op_targets', 'rev_at', 'INTEGER'], ['ledger', 'cur_ep', 'TEXT']]);
+const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 'unsaved', 'TEXT'], ['op_targets', 'rev_at', 'INTEGER'], ['op_targets', 'rev_n', 'INTEGER'], ['ledger', 'cur_ep', 'TEXT']]);
 function addColumns(conn) {
   const have = new Map();
   for (const [table, col, type] of ADDED_COLUMNS) {

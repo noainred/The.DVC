@@ -90,7 +90,7 @@ test('R75S-3 한 묶음 안에서 맡은 곳이 갈리면 저마다 제 자리�
 });
 
 test('보내지 않은 까닭의 글에는 메모의 칸을 가르는 글자가 없다 — 있으면 다음 결과가 거두지 못하고 조각이 쌓인다', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '../src/pwrotate/runner.js'), 'utf8'); const at = src.indexOf('const SKIP_WHY = Object.freeze({'); const texts = [...src.slice(at, src.indexOf('});', at)).matchAll(/^ {2}(\w+): '([^']+)',$/gm)]; assert.deepEqual(texts.map((m) => m[1]).sort(), ['addr', 'device', 'gone', 'unread', 'where']);
+  const src = fs.readFileSync(path.join(import.meta.dirname, '../src/pwrotate/runner.js'), 'utf8'); const at = src.indexOf('const SKIP_WHY = Object.freeze({'); const texts = [...src.slice(at, src.indexOf('});', at)).matchAll(/^ {2}(\w+): '([^']+)',$/gm)]; assert.deepEqual(texts.map((m) => m[1]).sort(), ['addr', 'device', 'gone', 'moving', 'sealed', 'unread', 'where']);
   for (const [, k, v] of texts) assert.equal(v.includes(' · '), false, k);
 });
 

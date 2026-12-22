@@ -85,7 +85,7 @@ test('두 엣지가 아직 여는 같은 이름 — 어느 쪽 서버의 행이�
 test('보관의 태그 · 최근 목록 — OS 를 나중에 더해도 앞에 적은 태그가 남는다 · 최근 목록에는 상한이 있다', async () => {
   const k = addI('TAGK', '10.59.1.1', { serviceTag: 'REG1' }); INV.setInventory('TAGK', { system: { serviceTag: 'BOX1' }, collectedAt: Date.now() }); const e = IDR.loadRegistry().find((x) => `idrac:${x.id}` === k); const b = G.osOf(G.addB('TAGK', '10.59.2.1'));
   const add = (x) => assert.equal(HOLD.addHold([{ name: 'TAGK', corp: 'vcE', agent: 'edge-a', ...x }], { by: 't' }).ok, true); add({ idrac: e }); add({ os: b }); assert.equal(HOLD.heldTagOf(HOLD.heldEntries('idrac').find((x) => x.id === 'TAGK')), 'box1');
-  const many = Array.from({ length: HOLD.MAX_RECENT + 5 }, (_, i) => ({ name: `rc${i}`, corp: 'vcE', agent: 'edge-a', idrac: { ...e, id: `rc${i}`, name: `rc${i}`, host: `https://10.59.3.${i}`, serviceTag: `RC${i}` } })); assert.equal(HOLD.addHold(many, { by: 't' }).ok, true); settle(); assert.equal(HOLD.recentRestored().length, HOLD.MAX_RECENT);
+  assert.ok(HOLD.MAX_RECENT >= 1000, 'CSV 한 번에 되살리는 만큼은 남긴다 — 밀려난 서버는 화면이 세지도, 확인할 것이라고 말하지도 못한다'); const many = Array.from({ length: HOLD.MAX_RECENT + 5 }, (_, i) => ({ name: `rc${i}`, corp: 'vcE', agent: 'edge-a', idrac: { ...e, id: `rc${i}`, name: `rc${i}`, host: `https://10.${59 + (i >> 8)}.3.${i & 255}`, serviceTag: `RC${i}` } })); assert.equal(HOLD.addHold(many, { by: 't' }).ok, true); settle(); assert.equal(HOLD.recentRestored().length, HOLD.MAX_RECENT);
 });
 
 test('두 서버인가(apart) — 태그가 먼저 · 모르면 주소 · 종류가 다르면 한 서버의 두 쪽', async () => {

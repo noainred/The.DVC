@@ -25,6 +25,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
 import { registerExitFlush } from '../util/exitFlush.js';
+import { idracTagNow } from '../idrac/deviceTag.js';
 import { hostKey, endpointOf, sameEndpoint, endpointChange } from './endpoint.js';
 import { SHARED_TEXT, bmSharedReason, ownEntryCode } from './ownEntry.js';
 import { nowIndex, nowhere } from './nowAt.js';
@@ -203,7 +204,8 @@ function endpointMoved(prefix, row, sv, tag = '') {
  * 같은 장비를 가리키는 **다른 등록들**(74회차 R74M-4 — 재현: 파일로 등록한 서버를 대역 스캔이 한 번 더 등록하면 id 가 달라 두 줄이 된다. 회차는 앞 등록 하나로 비밀번호를 바꾸고 뒤 등록은
  *   '같은 주소' 라 빼는데(`targets.js` duplicate-address), 뒤 등록에는 옛 비밀번호가 남아 수집이 그것으로 계속 로그인했다). 무엇이 같은 장비인지는 빼는 규칙과 같다: 통로 · 실행 위치 · 접속처.
  *   실행 위치의 규칙도 하나다(`targets.execAt` · 75회차 R75S-1 — 등록에서 지운 vCenter 의 iDRAC 을 목록은 이 포탈의 것으로 빼고 여기서는 '모름' 으로 봐, 둘째 등록에 옛 비밀번호가 말없이 남았다).
- *   지금 맡은 곳을 정할 수 없거나 모를 때는 같은 법인의 것 · 장비 번호까지 같은 것만 같은 자리다.
+ *   지금 맡은 곳을 정할 수 없거나 모를 때는 같은 법인의 것 · 장비 번호까지 같은 것만 같은 자리다. 이 장비 번호는 **이 포탈이 읽었거나 등록된 것**만 친다(76회차 R76S-6 — 엣지가 올린 번호로 보면,
+ *   같은 사설 주소를 쓰는 다른 법인의 등록에 새 비밀번호를 덮어쓰게 만들 수 있다).
  * 동기 — 답은 부르는 쪽이 양보 없이 바로 쓴다. list 는 읽기 전용 공유본(등록부 전체를 복사하지 않는다) — 항목을 고치지 않는다.
  */
 function sameBoxEntries(prefix, row, first, list, idx) {
@@ -211,8 +213,8 @@ function sameBoxEntries(prefix, row, first, list, idx) {
   const near = list().filter((x) => x && x.id !== first.id && x.type !== 'ome' && (prefix !== 'bm' || winOf(x) === win) && !endpointMoved(prefix, row, x)); if (!near.length) return [];
   idx.again();
   const at = (x) => { try { const p = idx.exec({ key: `${prefix}:${x.id}` }); return nowhere(p) ? '' : p; } catch { return ''; } };
-  const here = at(first); const corp = (x) => (prefix === 'bm' ? lc(x.agent) : String(x.vcenterId || ''));
-  return near.filter((x) => { const tag = prefix === 'idrac' ? idx.device(x) : ''; return !endpointMoved(prefix, row, x, tag) && (corp(x) === corp(first) || (here && at(x) === here) || (tag && tag === lc(row.uuid))); });
+  const here = at(first); const corp = (x) => (prefix === 'bm' ? lc(x.agent) : String(x.vcenterId || '')); const own = (x) => (prefix === 'idrac' ? idracTagNow(x) : '');
+  return near.filter((x) => { const tag = prefix === 'idrac' ? idx.device(x) : ''; return !endpointMoved(prefix, row, x, tag) && (corp(x) === corp(first) || (here && at(x) === here) || (own(x) && own(x) === own(first))); });
 }
 let vmSnap = { vms: null, uuid: new Map() };   // 스냅샷이 바뀌면 다시 만든다(대상 수만큼 목록을 돌지 않게)
 /** 그 번호(moref)가 지금 **다른 VM** 을 가리키는가(vCenter 를 다시 지음 — instanceUuid 가 양쪽에 있고 다를 때만). 그 VM 의 전용 계정으로 앞 VM 의 비밀번호를 적지 않는다(73회차 S 의 추정 — 재현해 고침). */
@@ -270,11 +272,11 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
     }
   } else if (key.startsWith('bm:') || (byHost && key.startsWith('x:'))) {
     try {
-      const { listBmServersRaw, listBmServersShared, saveBmServer, inheritActive, registryLoadError } = await import('../bmstor/registry.js');
+      const { listBmServersShared, saveBmServer, inheritActive, registryLoadError } = await import('../bmstor/registry.js');
       if (registryLoadError()) {   // 등록부를 못 읽은 상태(손상 포함 — 74회차 R74S-2: 쓰기 거절만 보면 손상된 빈 목록이 통과했다) — '저장한 곳 없음' 이 아니라 실패로 남긴다
         fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js'); const idx = byHost ? null : await nowIndex(null);   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
-      const found = pick(listBmServersRaw(), row, 'bm', match);
+      const found = pick(listBmServersShared(), row, 'bm', match);
       const H = found.sv ? null : HM;
       if (H?.holdLoadError()) { fail('bmstor', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const held = H ? heldOf(H, 'bm', key) : null; const sv = found.sv || held;
@@ -289,10 +291,10 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
     } catch (e) { fail('bmstor', e); }
   } else if (key.startsWith('idrac:')) {
     try {
-      const { loadRegistry, loadRegistryShared, updateServer, registryLoadError, withPassword } = await import('../idrac/registry.js');
+      const { loadRegistryShared, updateServer, registryLoadError, withPassword } = await import('../idrac/registry.js');
       const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js'); const idx = byHost ? null : await nowIndex(null);   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
       if (registryLoadError()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
-      const found = pick(byHost ? loadRegistry().filter((x) => x && x.type !== 'ome') : loadRegistry(), row, 'idrac', match);
+      const found = pick(byHost ? loadRegistryShared().filter((x) => x && x.type !== 'ome') : loadRegistryShared(), row, 'idrac', match);
       const H = found.sv ? null : HM;
       if (H?.holdLoadError()) { fail('idrac', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const held = H ? heldOf(H, 'idrac', key) : null; const sv = found.sv || held;
@@ -320,8 +322,9 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
   if (enabled !== true || (mode !== 'change' && mode !== 'verify')) return null;
   const out = { updated: 0, skipped: 0, failed: 0, reasons: {} };
   const why = (code) => { const c = Object.prototype.hasOwnProperty.call(CREDSYNC_REASONS, code) ? code : 'internal'; out.reasons[c] = (out.reasons[c] || 0) + 1; };
-  const byKey = new Map((Array.isArray(targets) ? targets : []).filter((t) => t && typeof t.key === 'string').map((t) => [t.key, t]));
+  const byKey = new Map((Array.isArray(targets) ? targets : []).filter((t) => t && typeof t.key === 'string').map((t) => [t.key, t])); const pause = createYielder();
   for (const r of Array.isArray(results) ? results : []) {
+    await pause();
     const t = r && typeof r.key === 'string' ? byKey.get(r.key) : null;
     if (!t) continue;
     const sec = secrets && typeof secrets === 'object' ? secrets[t.key] : null;

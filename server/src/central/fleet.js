@@ -339,6 +339,9 @@ export function getEdgeFleetServers() {
   return out;
 }
 
+/** 그 엣지가 밀어 올린 지금 목록(읽기 전용 공유본 — 받을 때마다 통째로 새 배열 · 이름이 확인된 것만 · 없거나 오래됐으면 null). 대상마다 묻는 자리에서 전체를 베끼지 않게(랙 76회차 `pwrotate/deviceNow.js`). */
+export function edgeFleetShared(agent) { const a = String(agent || '').trim(); const c = liveCache(); const e = c[a] || c[Object.keys(c).find((k) => k.toLowerCase() === a.toLowerCase())]; return e && e.verified !== false && Array.isArray(e.baremetal) ? { at: Number(e.at) || 0, list: e.baremetal } : null; }
+
 /** 운영 화면용 요약. */
 export function listEdgeFleet() {
   return Object.entries(liveCache()).map(([agent, e]) => ({

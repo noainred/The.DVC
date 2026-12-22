@@ -57,7 +57,7 @@ test('R75W-3 시한이 지난 서버 · 경유 값이 막혀 넣지 않은 계�
   const c = addI('RC7', '10.81.6.1'); const o = G.addB('rv8', '10.81.6.2', { username: 'admin' }); fleet.set('10.81.6.2', { root: 'OLD-1', admin: 'OLD-1' }); const op = await run('rev-7', [c]); const op2 = await run('rev-8', [o], { accounts: { linuxLogin: ['admin'], root: true } }); for (const x of [op, op2]) await close(x);
   await due(op); await due(op2);
   assert.equal((await row(op2, o)).state, 'changed', JSON.stringify(await row(op2, o))); (await DB.pwDb()).run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", Date.now(), o, 'admin', await G.L.fingerprint(fleet.get('10.81.6.2').admin));
-  hook.login = (h) => (h === '10.81.6.1' ? 'timeout' : null); await tick(op, { later: true }); await tick(op2); hook.login = null; assert.deepEqual([await doneAt(op), await doneAt(op2)], [null, null]); assert.match((await row(op, c)).detail, /^재검증 못 함 — 서버에 닿지 못했습니다/); assert.match((await row(op2, o)).detail, /^재검증 못 함 — 원장의 값이 맞는지/);
+  hook.login = (h) => (h === '10.81.6.1' ? 'timeout' : null); await tick(op, { later: true }); await tick(op2); hook.login = null; assert.deepEqual([await doneAt(op), await doneAt(op2)], [null, null]); assert.match((await row(op, c)).detail, /^재검증 못 함 — 서버가 시한 안에 답하지 않았습니다 — 값이 전달됐을 수 있습니다( · |$)/); assert.match((await row(op2, o)).detail, /^재검증 못 함 — 원장의 값이 맞는지/);
   await tick(op, { later: true }); await tick(op2); assert.deepEqual([!!(await doneAt(op)), !!(await doneAt(op2))], [true, true]); assert.match((await row(op2, o)).detail, /^재검증 통과/);
 });
 

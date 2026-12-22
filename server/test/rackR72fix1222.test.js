@@ -110,7 +110,7 @@ test('R72S-1 재검증 — 회차 뒤 주소가 바뀐 서버의 옛 주소에�
   const a = await round('c1', 'v1', ['OLD-1']); const b = await round('c1', 'v2', ['OLD-1']); const c = await round('c1', 'v3', ['OLD-1']); assert.deepEqual([a.state, b.state, c.state], ['changed', 'changed', 'changed']);
   // v1: 장비를 새 주소로 옮기고 다음 회차까지 — 옛 주소에는 다른 장비가 있다
   devices.set('10.3.0.9', devices.get('10.3.0.1')); moveTo('v1', '10.3.0.9'); assert.equal((await round('c2', 'v1', [devices.get('10.3.0.9')])).state, 'changed'); devices.set('10.3.0.1', 'SOMEONE'); asked.length = 0;
-  await assert.rejects(R.startVerify(a.op, { re: true }), (e) => e.status === 400 && /주소 · 장비가 바뀌었거나 목록에 없거나 맡은 곳을 정할 수 없는 1대는 비밀번호를 보내지 않으려고/.test(e.message)); let t = await target(a.op, 'v1'); assert.deepEqual([t.state, /^재검증 안 함 — 회차를 만든 뒤 서버의 접속 주소가 바뀌었습니다/.test(t.detail)], ['changed', true]); assert.deepEqual(asked, []); assert.equal((await pwDb()).get('SELECT COUNT(*) AS n FROM ledger_stale').n, 0);
+  await assert.rejects(R.startVerify(a.op, { re: true }), (e) => e.status === 400 && /지금 재검증할 수 없는 1대는 비밀번호를 보내지 않으려고/.test(e.message)); let t = await target(a.op, 'v1'); assert.deepEqual([t.state, /^재검증 안 함 — 회차를 만든 뒤 서버의 접속 주소가 바뀌었습니다/.test(t.detail)], ['changed', true]); assert.deepEqual(asked, []); assert.equal((await pwDb()).get('SELECT COUNT(*) AS n FROM ledger_stale').n, 0);
   // v2: 그대로 — 원장의 값으로 한 번 확인한다
   const rb = await R.startVerify(b.op, { re: true }); assert.deepEqual([rb.started, rb.moved], [1, 0]); await rb.done; assert.deepEqual(sentTo('10.3.0.2'), [devices.get('10.3.0.2')]); assert.equal((await target(b.op, 'v2')).state, 'changed');
   // v3: 등록은 그대로인데 원장의 값이 다른 곳에서 확인된 것이면 보내지 않는다(목록에서 사라진 서버는 73회차부터 접속하지 않는다 — rackR73fix1222)

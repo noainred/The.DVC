@@ -93,7 +93,7 @@ test('VM — 번호가 다른 VM 을 가리키게 되면(vCenter 를 다시 지�
 test('R73S-3 재검증 — VM 은 vCenter 를 거치므로 목록에 잠깐 없어도 본다(번호가 다른 VM 이 되었으면 뺀다)', async () => {
   const at = (u) => { store.snapshot = { ...store.snapshot, vms: u === null ? [] : [{ id: 'vcC:vm-8', name: 'g8', vcenterId: 'vcC', moref: 'vm-8', guestOS: 'Ubuntu Linux (64-bit)', ipAddress: '10.40.9.8', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', instanceUuid: u }] }; };
   at('CCCC-1'); fleet.set('10.40.9.8', { root: 'OLD-1' }); const k = 'vm:vcC:vm-8'; const op = await run('vmre', [k]); assert.equal((await targets(op)).get(k)?.state, 'changed', JSON.stringify((await targets(op)).get(k))); await close(op);
-  at(null); assert.deepEqual([(await reverify(op)).started, (await targets(op)).get(k).state], [1, 'changed']); at('DDDD-2'); assert.match((await reverify(op)).err, /장비가 바뀌었거나/); at(null);
+  at(null); assert.deepEqual([(await reverify(op)).started, (await targets(op)).get(k).state], [1, 'changed']); at('DDDD-2'); assert.match((await reverify(op)).err, /지금 재검증할 수 없는 1대/); at(null);
 });
 
 test('옛 저장소 되짚기 — 현재 값을 적은 사건이 여럿이고 접속처가 다르면 모름이다', async () => {

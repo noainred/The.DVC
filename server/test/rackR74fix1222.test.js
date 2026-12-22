@@ -162,10 +162,10 @@ test('R74M-1 목록에 없는 ESXi 호스트 — 등록에서 뺀 vCenter 의 �
   vcs({}); fs.renameSync(F, `${F}.keep`); fs.mkdirSync(F); try { assert.deepEqual(await at('vcGone'), { why: 'unread' }, 'vCenter 등록 파일을 못 읽음'); } finally { fs.rmdirSync(F); fs.renameSync(`${F}.keep`, F); store.snapshot = base; }
 });
 
-test('R74M-1 vCenter 를 읽지 못한 ESXi — 사전 점검은 그대로 한다(그 vCenter 를 거친다) · 재검증은 도는 중에 읽지 못하게 되어도 보내지 않는다', async () => {
+test('R74M-1 vCenter 를 읽지 못한 ESXi — 사전 점검도 보내지 않고 대기로 둔다(제외가 아니다 · 76회차부터) · 재검증은 도는 중에 읽지 못하게 되어도 보내지 않는다', async () => {
   const base = store.snapshot; const H = [1, 2].map((i) => ({ id: `vcC:host-8${i}`, name: `esx8${i}.kr`, vcenterId: 'vcC', mgmtIp: `10.61.7.8${i}`, serviceTag: `ESX8${i}` })); const ks = H.map((h) => `esxi:${h.id}`); for (const h of H) fleet.set(h.mgmtIp, { root: 'OLD-1' });
   const lost = () => { store.snapshot = { ...base, hosts: [], vcenters: base.vcenters.map((v) => (v.id === 'vcC' ? { ...v, status: 'error' } : v)) }; }; store.snapshot = { ...base, hosts: H };
-  const op0 = (await mk('esx-pre', ks, { kind: 'esxi' })).id; lost(); await pre(op0); for (const k of ks) assert.notEqual((await one(op0, k)).state, 'excluded'); await R.closeOp(op0, { cancel: true });
+  const op0 = (await mk('esx-pre', ks, { kind: 'esxi' })).id; lost(); sent.length = 0; await pre(op0); for (const k of ks) assert.equal((await one(op0, k)).state, 'pending'); assert.equal(sent.length, 0); await R.closeOp(op0, { cancel: true });
   store.snapshot = { ...base, hosts: H }; const keep = G.St.loadSettings(); G.St.saveSettings({ ...keep, concurrency: 1 }); try {
     const op = await run('esx-re', ks, { kind: 'esxi' }); await close(op); sent.length = 0; G.hook.login = () => { lost(); return null; }; await reverify(op); G.hook.login = null; assert.equal(new Set(sent.map((x) => x[0])).size, 1, JSON.stringify(sent.map((x) => x[0])));
   } finally { G.hook.login = null; G.St.saveSettings(keep); store.snapshot = base; }

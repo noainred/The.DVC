@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, canRetry, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, stageText, uncomparedText, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, canRetry, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, rowsSig, stageText, uncomparedText, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -223,9 +223,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const [tick, setTick] = useState(0);
   const reqSeq = useRef(0);
   const running = !!op?.running;
-  // 쉬는 동안의 상태 요약 — 4초 폴링이 '도는 중' 을 한 번도 못 본 채 끝난 실행(몇 대짜리 시험) · 다시 대기로 · 정리 뒤에도 목록을 다시 읽게 한다(v3.93 점검 ⑤-3 재현: 표가 '진행 중' 으로 남았다).
-  //   도는 동안은 빈 글자로 고정한다(2만 줄 목록을 4초마다 읽지 않는다).
-  const doneSig = running ? '' : JSON.stringify(op?.summary?.by || {});
+  const doneSig = rowsSig(op);
   // 서버별 목록은 무겁다(최대 2만 줄) — 회차를 열 때 · 실행이 끝났을 때 · 동작 뒤 · 버튼으로만 읽는다. 도는 동안은 요약(위 4초 폴링)만 움직인다.
   useEffect(() => {
     const my = ++reqSeq.current;
@@ -325,7 +323,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
 
   // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
   //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
-  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소 · 장비가 바뀌었거나 목록에 없거나 맡은 곳을 정할 수 없는 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 지금 재검증할 수 없는 ${x.moved}대는 하지 않습니다(까닭은 사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
   const stopBtn = running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null;
 
   return (

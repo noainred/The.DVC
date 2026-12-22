@@ -202,9 +202,10 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
   const { caPem, url, baseDn, bindDn } = jparse(row.cfg, {});
   const cfg = { url, baseDn, bindDn, caPem };
   let exec = _exec;
-  if (!exec) { const { loadTargets } = await import('./targets.js'); const { execMap } = await loadTargets('esxi'); const tg = execMap.get(id); exec = tg?.where === 'edge' ? `edge:${tg.agent}` : 'local'; }
+  if (!exec) { const { loadTargets, execOf } = await import('./targets.js'); exec = execOf((await loadTargets('esxi')).execMap.get(id)); }   // 누가 맡는가의 규칙은 하나다(76회차 R76S-7 — 담당 엣지가 어긋난 법인도 이 포탈이 보냈다)
   let r;
-  if (exec === 'local') r = await (_fetch || fetchComputers)(cfg, pw.value);
+  if (exec === 'none' || exec === 'conflict') r = { ok: false, reason: '이 법인을 맡은 곳(이 포탈이나 법인 엣지)을 정할 수 없어 읽지 않았습니다(비밀번호를 보내지 않았습니다 — 설정 › vCenter 등록·관리에서 담당 엣지를 확인하세요)' };
+  else if (exec === 'local') r = await (_fetch || fetchComputers)(cfg, pw.value);
   else {
     const { enqueueEdgeJob } = await import('./edgeOps.js');
     const e = await enqueueEdgeJob(exec.slice(5), 'ad', { cfg }, { password: pw.value });

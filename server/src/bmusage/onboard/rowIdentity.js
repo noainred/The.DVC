@@ -15,7 +15,8 @@
  *  6. **배포 행 · 보관은 이름으로 구분하므로, 이 행의 서버와 이름만 같은 다른 서버의 것일 수 있다**(74회차 R74L-1 · `apart`) — 이 행이 가리키는 중앙 등록이 따로 있고 그것과 태그(모르면 주소)가 다르면 두 서버다.
  *     예전에는 법인이 같다는 것만으로 이 행의 것으로 봐, 엣지에 있던 앞 서버가 배포 목록과 보관에서 말없이 사라졌다(재현 — 따로 바꾼 비밀번호까지). 따로 등록된 것이 없으면 그 이름을 이어받은 새 장비다(규칙 1).
  *  7. **짝을 이름으로 잇는 것도 규칙 4 를 따른다**(75회차 R75L-4) — 그 OS 등록의 이름을 쓰는 iDRAC 이 같은 법인에 둘이면 누구의 OS 인지 모른다: 주소가 맞지 않으면 이 서버의 것으로 치지 않는다(이름을
- *     바꾸는 행은 새 OS 등록 · 이름이 그대로면 가려내지 못한 것 — 71회차부터 다른 서버의 OS 등록을 말없이 가져갔다).
+ *     바꾸는 행은 새 OS 등록 · 이름이 그대로면 가려내지 못한 것 — 71회차부터 다른 서버의 OS 등록을 말없이 가져갔다). **한 장비의 두 등록은 한 대로 센다**(76회차 R76L-1 — 스캔과 파일로 두 번 등록된
+ *     서버의 맞는 행을 거부했고, 이름을 바꾸면 OS 등록이 둘이 됐다).
  * 볼 수 없는 등록(범위 계정)은 없는 것과 같은 꼴로 다루고 `hidden` 만 세운다(적용이 막는다).
  */
 import { deviceTagOf } from '../commonTag.js';
@@ -26,7 +27,7 @@ const push = (m, k, v) => { if (!k) return; const l = m.get(k); if (l) l.push(v)
 const corpOf = (e) => t(e?.vcenterId);
 const tagOf = (e) => deviceTagOf(e?.serviceTag);
 const portOf = (e) => Number(e?.port) || 22;
-const NONE = Object.freeze({ e: null, many: false });
+const NONE = Object.freeze({ e: null, many: false, tier: [] });
 export const TAG = 3; export const NAME = 2; export const ADDR = 1; export const MOVE = 1.5; export const WEAK = 0.5;   // MOVE = 다른 법인의 같은 이름 · 같은 주소(법인을 옮기는 행)
 const strongest = (list) => list.filter(([e]) => e).sort((a, b) => b[1] - a[1]);   // 안정 정렬 — 같은 세기면 적은 순서
 
@@ -52,7 +53,7 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
     for (const tier of [list.filter((e) => corpOf(e) === vc), list.filter((e) => !corpOf(e)), isEdge || !vc ? list : []]) {
       if (!tier.length) continue;
       const e = tier.find((x) => strong.includes(x)) || (tier.length === 1 ? tier[0] : null);
-      return { e, many: !e };
+      return { e, many: !e, tier };
     }
     return NONE;
   };
@@ -66,12 +67,16 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
     const named = list.filter((e) => names.includes(lc(e.name)) && !unseen(e, vc));
     return named.find((e) => near(corpOf(e), vc)) || (named.length === 1 && movable(named[0], sameBox) ? named[0] : null) || list.findLast((e) => near(corpOf(e), vc)) || null;
   };
+  /** iDRAC 등록 둘이 한 장비인가 — 태그가 같거나, (태그가 어긋나지 않고) 같은 네트워크에서 주소가 같다. */
+  const sameIdrac = (a, b) => (tagOf(a) && tagOf(b) ? tagOf(a) === tagOf(b) : (isEdge || corpOf(a) === corpOf(b)) && !!t(a.host) && idracKeyOf(a.host) === idracKeyOf(b.host));
+  /** 이 등록들이 모두 한 장비의 것인가(첫 항목에서 이어지는 것을 모은다 · 서로 다른 태그가 섞여 있으면 아니다). */
+  const oneBox = (list) => { if (new Set(list.map(tagOf).filter(Boolean)).size > 1) return false; const got = [list[0]]; let rest = list.slice(1); for (let i = 0; i < got.length && rest.length; i += 1) { const left = []; for (const x of rest) (sameIdrac(got[i], x) ? got : left).push(x); rest = left; } return !rest.length; };
   const mateI = (o, strong) => inCorp(nameI.get(lc(o.name)), corpOf(o), strong);
   /** 짝(iDRAC)이 엣지에 있는 OS 등록 — 이 행의 태그(없으면 iDRAC 주소)와 같으면 이 서버라 짝이 아니다(반증: iDRAC 만 엣지로 옮긴 서버의 OS 주소를 적은 다른 서버가 그 등록을 가져갔다). */
   const mateX = (o, tg, ik) => { const e = inCorp(nameX.get(lc(o.name)), corpOf(o)).e; return e && !(tg && tagOf(e) ? tagOf(e) === tg : ik && idracKeyOf(e.host) === ik) ? e : null; };
   const mateO = (i, strong) => inCorp(nameO.get(lc(i.name)), corpOf(i), strong);
   /** 이름만으로는 어느 iDRAC 의 것인지 모르는 OS 등록인가(규칙 7). own = 주소로 확인한 이 서버의 OS 등록. */
-  const loose = (o, own) => !!o && o !== own && mateI(o).many;
+  const loose = (o, own) => { if (!o || o === own) return false; const m = mateI(o); return m.many && !oneBox(m.tier); };
 
   /**
    * 행 하나의 답.

@@ -27,7 +27,7 @@ describe('R72M-1 회차 표의 사유 칸', () => {
     expect(run).toMatch(/whiteSpace: 'normal'[^>]*>\{r\.reason \? reasonLabel\(labels\.reason, r\.reason\) : [^\n]*<TargetMemo row=\{r\} \/><\/td>/);   // 메모는 길다 — 줄을 바꾸지 않으면 옆 칸 글자와 겹친다(Chromium 에서 봄)
     expect(run.match(/<TargetMemo /g)).toHaveLength(1); expect(run).toMatch(/hay: \(r\) => \[[^\n]*r\.detail/);
   });
-  it('재검증에서 뺀 서버 수를 말한다', () => { expect(run).toMatch(/x\.moved \? ` 주소 · 장비가 바뀌었거나 목록에 없거나 맡은 곳을 정할 수 없는 \$\{x\.moved\}대는 하지 않습니다\(사유 칸\)\.`/); });
+  it('재검증에서 뺀 서버 수를 말한다', () => { expect(run).toMatch(/x\.moved \? ` 지금 재검증할 수 없는 \$\{x\.moved\}대는 하지 않습니다\(까닭은 사유 칸\)\.`/); });
 });
 
 describe('R72S-2 대상 목록의 상태', () => {
