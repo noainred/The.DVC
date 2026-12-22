@@ -3,7 +3,7 @@
 `server/src` 가 실제로 읽는 환경변수 **812개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-21)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-22)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -174,7 +174,7 @@
 | `DS_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `DS_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `EDGE_MODE` | `''` | ✅ | config.js |
-| `FOCUSMON_MAX_STREAMS` | `40` |  | focusmon/runner.js |
+| `FOCUSMON_MAX_STREAMS` | `0` |  | focusmon/runner.js |
 | `GPU_ALLOC_DB_PATH` |  |  | config.js |
 | `GUESTDISK_CONCURRENCY` | `4` |  | guestdisk/poller.js |
 | `GUESTDISK_DB_PATH` |  |  | guestdisk/db.js |

@@ -212,17 +212,15 @@ test('⑤ 묶음 코덱 왕복 — null 보존 · 늦게 온 표본 끼워 넣�
 
 /* ═══════════════════════════ ⑥ 수집(세션) ═══════════════════════════ */
 
-test('⑥ 수집 상한 · 잠깐 보기 시한 · 보는 화면 없음 · 계속 수집 이어 받기 · 안 볼 때 10초', () => {
+test('⑥ 잠깐 보기 시한 · 보는 화면 없음 · 계속 수집 이어 받기 · 안 볼 때 10초', () => {
   store._resetForTest();
   const ids = (n, p) => Array.from({ length: n }, (_, i) => `fm-${p}${String(i).padStart(7, '0')}`);
-  assert.equal(store.startSession({ targets: ids(21, 'a') }).code, 'too-many');
   const now = 1_800_000_000_000;
   const a = store.startSession({ targets: ids(20, 'a'), mode: 'watch', interval: 2 }, now);
   assert.equal(a.ok, true);
   const rec = store.startSession({ targets: ids(20, 'b'), mode: 'record', interval: 1 }, now);
   assert.equal(rec.ok, true);
-  assert.equal(store.startSession({ targets: ids(1, 'c') }, now).code, 'too-many-total', '서로 다른 대상 40대');
-  // v2.979 중복 방지: 이미 수집 중인 서버만 고르면 새 수집을 만들지 않는다(예전에는 같은 서버로 두 번째 수집을 만들었다 — 동시 수집 상한은 focusMonSess2979 ②)
+  // v2.979 중복 방지: 이미 수집 중인 서버만 고르면 새 수집을 만들지 않는다(예전에는 같은 서버로 두 번째 수집을 만들었다)
   assert.equal(store.startSession({ targets: ids(1, 'b'), mode: 'record' }, now).code, 'already', '이미 수집 중인 서버만이면 already');
   assert.equal(store.startSession({ targets: ids(1, 'a') }, now).code, 'already');
   // 계속 수집 정의는 파일로 — 재시작(메모리 초기화) 뒤 이어 받는다

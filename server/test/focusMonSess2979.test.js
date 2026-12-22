@@ -3,8 +3,8 @@
  * 사용자 요청(2026-11-12): "모니터링 종료 하는 버튼 만들어줘" · "중복 모니터링 방지 기능 넣어줘" · "기존 모니터링 돌고있는데, 추가하면 잘 안되"
  *  → 선택 '빼고 시작 + 수집에 추가'.
  *  ① 시작: 이미 수집 중인 서버는 빼고 시작 · 모두 겹치면 409 already · 계속 수집은 잠깐 보기의 서버를 넘겨받는다(비면 그 잠깐 보기는 끝)
- *  ② 동시 수집 상한: 넘겨받아 비게 되는 잠깐 보기는 자리를 비운다
- *  ③ 더하기: 같은 규칙 · 수집 하나 상한 · 없는 수집 404
+ *  ② 동시 수집 건수 상한 없음(v3.118.0) · 넘겨받아 비게 되는 잠깐 보기는 끝난다
+ *  ③ 더하기: 같은 규칙 · 대수 상한 없음 · 없는 수집 404
  *  ④ 서버 하나 빼기: 마지막 서버면 수집이 끝난다(why removed)
  *  ⑤ 라우트: 문(조회 · 쓰기 전체 범위 · 데모 차단) · 없는 대상 404 · 응답의 skipped · moved
  *  ⑥ 수집 대상 목록(desiredFor)에 같은 서버가 두 번 나오지 않는다
@@ -81,18 +81,15 @@ test('① 시작 — 이미 수집 중인 서버는 빼고 · 모두 겹치면 a
   assert.equal(f.ok, false); assert.equal(f.code, 'already');
 });
 
-test('② 동시 수집 상한 — 넘겨받아 비게 되는 잠깐 보기는 자리를 비운다', () => {
-  for (let i = 0; i < store.MAX_SESSIONS - 1; i++) assert.equal(store.startSession({ targets: [`fm-s0000${i}x`], mode: 'watch' }).ok, true);
+test('② 동시 수집 건수에 상한이 없다(v3.118.0) — 넘겨받아 비게 되는 잠깐 보기는 끝난다', () => {
+  for (let i = 0; i < 9; i++) assert.equal(store.startSession({ targets: [`fm-s0000${i}x`], mode: 'watch' }).ok, true);
   assert.equal(store.startSession({ targets: ['fm-lastww1'], mode: 'watch' }).ok, true);
-  const full = store.startSession({ targets: ['fm-newnew1'], mode: 'watch' });
-  assert.equal(full.code, 'too-many-sessions');
-  assert.match(full.reason, /진행 중인 수집에 추가/);
   const took = store.startSession({ targets: ['fm-lastww1', 'fm-newnew1'], mode: 'record' });
-  assert.equal(took.ok, true, '넘겨받아 빈 잠깐 보기의 자리에 시작');
-  assert.equal(store.listSessions().length, store.MAX_SESSIONS);
+  assert.equal(took.ok, true, '잠깐 보기의 서버를 넘겨받는다');
+  assert.equal(store.listSessions().length, 10, '9건 + 계속 수집 1건(빈 잠깐 보기는 끝)');
 });
 
-test('③ 더하기 — 같은 수집 · 다른 수집의 서버 · 수집 하나 상한 · 없는 수집', () => {
+test('③ 더하기 — 같은 수집 · 다른 수집의 서버 · 수집 하나에 많은 서버 · 없는 수집', () => {
   const a = store.startSession({ targets: ['fm-aaaaaa2'], mode: 'watch' });
   const b = store.startSession({ targets: ['fm-bbbbbb2'], mode: 'watch' });
   const r = store.addToSession(a.session.id, ['fm-aaaaaa2', 'fm-bbbbbb2', 'fm-cccccc2']);
@@ -100,9 +97,9 @@ test('③ 더하기 — 같은 수집 · 다른 수집의 서버 · 수집 하�
   assert.deepEqual(r.skipped.map((x) => [x.id, !!x.same]), [['fm-aaaaaa2', true], ['fm-bbbbbb2', false]]);
   assert.equal(store.addToSession(a.session.id, ['fm-bbbbbb2']).code, 'already');
   assert.equal(store.addToSession('fs-0000000000', ['fm-dddddd2']).code, 'not-found');
-  const many = Array.from({ length: store.MAX_PER_SESSION }, (_, i) => `fm-m${String(i).padStart(5, '0')}`);
+  const many = Array.from({ length: 300 }, (_, i) => `fm-m${String(i).padStart(5, '0')}`);
   const over = store.addToSession(b.session.id, many);
-  assert.equal(over.code, 'too-many'); assert.match(over.reason, new RegExp(`${store.MAX_PER_SESSION - 1}대를 더`));
+  assert.equal(over.ok, true); assert.equal(over.session.targets.length, 301);
 });
 
 test('④ 서버 하나 빼기 — 마지막 서버면 수집이 끝난다', () => {
