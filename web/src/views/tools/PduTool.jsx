@@ -376,7 +376,7 @@ function DeviceModal({ form, setF, setForm, close, save, runTest, busy, testing,
           <b style={{ fontSize: 14 }}>{form.id ? `PDU 수정 — ${form.name}` : 'PDU 추가'}</b>
           <button className="logout-btn" style={{ padding: '5px 10px', marginLeft: 'auto' }} onClick={close}>닫기</button>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,300px),1fr))', gap: 12 }}>
           <F label="표시명 *"><input className="input" value={form.name} onChange={setF('name')} placeholder="9B01_PDU_01" /></F>
           <F label="host (IP/호스트명) *"><input className="input" value={form.host} onChange={setF('host')} placeholder="10.94.10.11" /></F>
           <F label="SSH 포트"><input className="input" type="number" value={form.sshPort} onChange={setF('sshPort')} /></F>
