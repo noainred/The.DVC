@@ -244,7 +244,7 @@ test('④ 구버전 엣지 호환 · 엣지 정제(형식 밖 · 90일 · 개수
     assert.equal(ST.loadDeployed(now).history.length, n0, 'history 배열이 오지 않으면 직전 것을 유지');
   } finally {
     config.configDir = keep; process.env.CONFIG_DIR = prevDir; ST._resetMaintStoreForTest();
-    fs.rmSync(ODIR, { recursive: true, force: true });
+    try { fs.rmSync(ODIR, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -293,7 +293,7 @@ test('R3(3회차 재확인) — history 상한을 넘으면 최근에 끝난 창
     assert.equal(ST.loadDeployed(now).history.length, 100, '다시 읽어도 그대로(읽을 때 다시 재어 버리지 않는다)');
   } finally {
     config.configDir = keep; ST._resetMaintStoreForTest();
-    fs.rmSync(ODIR, { recursive: true, force: true });
+    try { fs.rmSync(ODIR, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

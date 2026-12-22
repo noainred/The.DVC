@@ -46,7 +46,6 @@ app.use(express.json({ limit: '8mb' }));
 app.use('/api/central', centralRouter);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const BASE = `http://127.0.0.1:${srv.address().port}`;
-test.after(() => srv.close());
 const H = { 'Content-Type': 'application/json', 'X-Central-Token': 'shared-2742c' };
 
 const therm = (reading, at) => [
@@ -175,6 +174,7 @@ fake.post('/api/central/edge-log-result', async (req, res) => { hits.result += 1
 fake.post('/p503', async (req, res) => { hits.p503 += 1; await drain(req); res.status(503).json({ ok: false }); });
 fake.post('/p502', async (req, res) => { hits.p502 += 1; await drain(req); res.status(502).json({ ok: false }); });
 const fsrv = await new Promise((r) => { const s = fake.listen(0, '127.0.0.1', () => r(s)); });
+test.after(() => srv.close());
 const FAKE = `http://127.0.0.1:${fsrv.address().port}`;
 test.after(() => fsrv.close());
 

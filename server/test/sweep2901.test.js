@@ -110,5 +110,5 @@ test('P1 사용자 문서 파일(이슈 · 게시판 · 위키)은 저장소 상
   assert.ok(names.some((n) => n.includes('issues.json')), `issues.json 이 담겼다 — ${names.join(',')}`);
   assert.ok(!names.some((n) => n.includes('other.json')), '다른 파일은 8MB 상한 그대로');
   void skipped;
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

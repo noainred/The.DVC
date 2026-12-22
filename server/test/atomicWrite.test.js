@@ -35,10 +35,10 @@ test('preserveCorrupt: 손상본을 .corrupt.<ts>로 옮기고 원본을 비운�
   assert.ok(bak.includes('.corrupt.'), '.corrupt 접미사');
   assert.equal(fs.existsSync(cfile), false, '원본은 옆으로 치워져 사라짐');
   assert.equal(fs.readFileSync(bak, 'utf8'), '{ this is : truncated', '손상본 내용 보존');
-  fs.rmSync(cdir, { recursive: true, force: true });
+  try { fs.rmSync(cdir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('preserveCorrupt: 파일이 없으면 null(무해)', () => {
   assert.equal(preserveCorrupt(path.join(dir, 'nope.json')), null);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

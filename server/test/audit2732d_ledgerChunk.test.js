@@ -73,7 +73,7 @@ function runChild(env, body, { timeoutMs = 240_000 } = {}) {
   const r = spawnSync(process.execPath, [file], {
     env: { ...process.env, CONFIG_DIR: dir, ...env }, encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, `자식 프로세스 실패: ${(r.stderr || '').slice(-2000)}`);
   const line = r.stdout.split('\n').find((l) => l.startsWith('@@'));
   assert.ok(line, `출력 없음: ${r.stdout.slice(-1000)} ${r.stderr.slice(-1000)}`);
@@ -143,7 +143,7 @@ test('① 워커 조각 프로토콜 — 조각은 잠금 없이 모으고 commi
   } finally {
     await worker.terminate();
     db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

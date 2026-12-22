@@ -56,7 +56,7 @@ test('정상 이전 목록은 이어 붙인다(새 버전 맨 앞 + 기존 항�
     const doc = JSON.parse(fs.readFileSync(r.out, 'utf8'));
     assert.equal(doc.latest, VER);
     assert.deepEqual(doc.versions.map((v) => v.version), [VER, '9.9.8', '9.9.7']);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('이전 파일이 없으면(정말 처음) 새 버전 1개로 시작한다', () => {
@@ -66,7 +66,7 @@ test('이전 파일이 없으면(정말 처음) 새 버전 1개로 시작한다'
     assert.equal(r.status, 0, r.stderr);
     const doc = JSON.parse(fs.readFileSync(r.out, 'utf8'));
     assert.deepEqual(doc.versions.map((v) => v.version), [VER]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 for (const [label, body] of [
@@ -85,7 +85,7 @@ for (const [label, body] of [
       assert.notEqual(r.status, 0, '손상된 이전 목록을 빈 시작으로 삼키면 prune 이 기존 자산을 전부 지운다');
       assert.equal(r.wrote, false, '실패했으면 versions.json 을 쓰지 않아야 한다');
       assert.match(r.stderr, /중단/);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   });
 }
 

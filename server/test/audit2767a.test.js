@@ -277,7 +277,7 @@ test('R2-B3-2: 다른 vCenter 의 동명 VM 두 잡이 서로의 NFS 백업을 �
     assert.equal(out.lastC.ok, true, out.lastC.detail);
     assert.ok(out.files.every((f) => !f.startsWith('web01/') || f.startsWith('web01/20200101-0000/')), `../ 이름 잡이 마운트 루트의 web01 로 들어가면 안 된다: ${out.files.join(' ')}`);
     assert.ok(out.files.some((f) => f.startsWith('x/vcC/')), out.files.join(' '));
-  } finally { fs.rmSync(mp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('R2-B3-3: 실패한 NFS 백업의 불완전 폴더는 지워지고 보존 개수에 끼지 않는다(keep=3: 성공3 → 실패2 → 성공1 ⇒ 온전한 3개)', () => {
@@ -290,7 +290,7 @@ test('R2-B3-3: 실패한 NFS 백업의 불완전 폴더는 지워지고 보존 �
     const ok = stampDirsWith(out.files, /^vcD\//);
     assert.equal(ok.size, 3, `온전한 백업 3개: ${out.files.join(' ')}`);
     assert.equal(all.size, 3, `불완전 폴더가 남으면 안 된다: ${out.files.join(' ')}`);
-  } finally { fs.rmSync(mp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('R2-B3-4: 두 데이터스토어의 동명 디스크가 서로 덮어쓰지 않고, manifest file 이 각 사본을 가리킨다', () => {
@@ -309,7 +309,7 @@ test('R2-B3-4: 두 데이터스토어의 동명 디스크가 서로 덮어쓰지
     assert.equal(new Set(files).size, 3, `대상 파일이 겹치면 안 된다: ${files.join(' ')}`);
     assert.deepEqual(out.contents.sort(), ['vcA|ds-hdd02|web01/web01-flat.vmdk', 'vcA|ds-ssd01|web01/web01-flat.vmdk', 'vcA|ds-ssd01|web01/web01.vmx'].sort());
     assert.equal(out.manifest.vmId, 'vcA:vm-5', '보존 판정이 쓰는 vmId 를 manifest 에 남긴다');
-  } finally { fs.rmSync(mp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── 순수·모듈 단위 ─────────────────────────────────────────────────────── */
@@ -333,7 +333,7 @@ test('R2-B3-2·3: pruneNfsBackups — 같은 폴더에 섞인 남의 백업(mani
     assert.equal(pathSlug('..'), '_');
     assert.equal(pathSlug(''), '_');
     assert.equal(pathSlug('a b/c'), 'a_b_c');
-  } finally { fs.rmSync(mp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('R2-B3-1: createJob 이중 방어 — 라우트가 판정한 vCenter(expectVcenterId)와 원본이 다르면 만들지 않는다', async () => {

@@ -28,7 +28,7 @@ const sub = (code, env = {}, setup = () => {}) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d, FOCUSMON_SSH_KEY: '', ...env }, encoding: 'utf8', timeout: 60_000 });
     const line = r.stdout.trim().split('\n').pop();
     try { return JSON.parse(line); } catch { throw new Error(`${r.stdout}\n${r.stderr}`); }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 };
 
 test('E1 — 상태 사건은 대상 · 종류마다 10분 창에 상한까지 + 줄임 안내 한 줄(번갈아 보내도 대기열이 차지 않는다) · 다른 대상은 따로 · 다음 창 첫 사건에 줄인 수', () => {

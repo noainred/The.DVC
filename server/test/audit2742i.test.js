@@ -47,11 +47,6 @@ process.env.CENTRAL_TOKEN = 'test-central-token';
 process.env.AGENT_NAME = 'edge-test';
 
 const servers = [];
-after(async () => {
-  try { central.closeAllConnections?.(); central.close(); } catch { /* */ }
-  for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* */ } }
-  try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ }
-});
 
 const { getLogsDb, COUNT_CAP } = await import('../src/logs/db.js');
 const db = await getLogsDb();
@@ -116,6 +111,11 @@ test('DB-01 엣지 연합 조회 워커 — 검색어·심각도면 searchAsync(
 
 // ───────────────────────────── DB-02
 const { analyzeLogsForIssues, _resetLogIssuesMemo } = await import('../src/net/logIssues.js');
+after(async () => {
+  try { central.closeAllConnections?.(); central.close(); } catch { /* */ }
+  for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* */ } }
+  try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ }
+});
 {
   const r = [];
   const types = ['HostConnectionLostEvent', 'BadUsernameSessionEvent', 'DatastoreFullEvent', 'TaskEvent'];

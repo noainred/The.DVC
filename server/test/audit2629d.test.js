@@ -33,6 +33,8 @@ process.env.VMPERF_MAX_OPEN_DB = '2';
 const { buildCorpUsage } = await import('../src/corpusage/build.js');
 const { rowsByAgentKeyOf } = await import('../src/routes/api/corpUsage.js');
 const settings = await import('../src/bmusage/settings.js');
+// 시험 사이에 최상위 await 를 두지 않는다(앞 시험이 끝나면 정리 훅이 먼저 돈다 — tmpCleanup3188 ③) — ⑥ 의 건너뛰기 판정을 여기서 미리 한다.
+const NO_SQLITE = await import('node:sqlite').then(() => false).catch(() => 'node:sqlite 미지원');
 
 const NOW = 1_800_000_000_000;
 const FRESH = 30 * 60_000;
@@ -139,7 +141,7 @@ test('⑤ 범위 계정에는 샘플러·폴러 상태의 함대 개수를 싣�
   assert.equal(scopeBmStatus(bst, null), bst);
 });
 
-test('⑥ prune 중인 vmperf 핸들은 LRU 가 닫지 않는다', { skip: await import('node:sqlite').then(() => false).catch(() => 'node:sqlite 미지원') }, async () => {
+test('⑥ prune 중인 vmperf 핸들은 LRU 가 닫지 않는다', { skip: NO_SQLITE }, async () => {
   const db = await import('../src/metrics/vmperfDb.js');
   const open = db._openForTest();
   const a = await db.getVmperfDb('vc-a');

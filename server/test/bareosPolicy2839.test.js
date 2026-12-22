@@ -25,7 +25,6 @@ const FX = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures'
 const fx = (f) => JSON.parse(fs.readFileSync(path.join(FX, `${f}.json`), 'utf8'));
 const H = 3_600_000; const DAY = 24 * H;
 const closers = [];
-after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① 실측 고정값 — status scheduler · show schedules · show jobdefs · show filesets', () => {
   const s = PP.normScheduler(fx('status-scheduler'));
@@ -158,6 +157,7 @@ test('② 판정 — VM 적용 정책 · 수집 병합 · 보낼 차례', () => 
 let _dk = null;
 function await_dayKey() { return _dk; }
 _dk = await import('../src/util/dayKey.js');
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** 가짜 세션 — 명령 → 고정값(또는 오류). */
 function fakeSession(map, { banner = 'OK: bareos-dir Version: 25.1.2~pre73 (26 October 2026)' } = {}) {

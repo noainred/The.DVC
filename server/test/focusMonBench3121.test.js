@@ -35,7 +35,6 @@ const W = await import('../../web/src/views/tools/focusMonBenchText.js');
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const FX = (n) => fs.readFileSync(path.join(HERE, 'fixtures/diskbench', n), 'utf8').split('\n');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fmbench3119-'));
-after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await wait(40); } return false; };
 const box = makeBox(TMP);
@@ -136,7 +135,7 @@ test('③ 자체 프로그램을 실제로 돌린다 — 값의 크기 · 되풀
     const b = fs.readFileSync(f); const uniq = new Set(); for (let i = 0; i < b.length; i += 4096) uniq.add(b.toString('latin1', i, i + 4096)); assert.equal(uniq.size, b.length / 4096, '같은 4 KiB 가 되풀이되지 않는다');
     const r = P.stepValue('self', 'rr1', run('rrand', 1, 0, 32 * 2 ** 20)); assert.equal(r.bytes, r.ios * 4096); near(r.ns, 1e9, 50);
     assert.match(P.selfErr(run('wseq', 1, 0, 2 ** 20)), /열지 못함\(errno 17\)/, '있는 파일에는 쓰지 않는다'); assert.match(spawnSync('python3', ['-I', '-S', py, 'wrand', '/dev/null', '1', '0', '4096'], { encoding: 'utf8' }).stdout, /not-file|open-/);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   assert.equal(P.selfErr('{"error": "io-5"}'), '자체 프로그램: 읽기 · 쓰기 오류(errno 5)');
 });
 test('③ 구성 — 모르는 것을 단독이라 하지 않는다 · RAID 는 디스크 수 · 모델까지 같아야 견준다', () => {
@@ -287,6 +286,7 @@ test('⑤ 옛 엣지 · 지우지 못한 파일은 까닭을 말한다', async (
 const users = { admin: { username: 'a', role: 'admin', scope: null }, operator: { username: 'o', role: 'operator', scope: null }, rscoped: { username: 'r', role: 'admin', scope: { vcenters: ['vc-x'] } }, wscoped: { username: 'w', role: 'admin', scope: { vcenters: [], writeVcenters: ['vc-x'] } }, demo: { username: 'thedvcdemp', role: 'viewer', scope: null } };
 const app = express(); app.use(express.json()); app.use((req, _r, n) => { req.user = users[req.headers['x-test-user'] || 'admin']; n(); }); app.use('/api', api);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 after(() => { svc.stopFocusMon?.(); srv.close(); srv.closeAllConnections?.(); });
 const call = async (m, p, { who = 'admin', body } = {}) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/tools/focus-mon/bench${p}`, { method: m, headers: { 'Content-Type': 'application/json', 'x-test-user': who }, body: body ? JSON.stringify(body) : undefined }); const text = await r.text(); let b = null; try { b = JSON.parse(text); } catch { /* */ } return { status: r.status, body: b, text }; };
 test('⑦ 라우트 — 문 · 쓰기 확인 글자 · 상한 · 원문 · CSV · 중단', async () => {

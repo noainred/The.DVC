@@ -699,7 +699,7 @@ function runLinux({ files: fsx = {}, dirs = [], shell = ['sh'], binDir = null } 
   for (const [rel, body] of Object.entries(fsx)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body.split('@D@').join(d)); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
   const r = spawnSync(shell[0], [...shell.slice(1), f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   lastStderr = String(r.stderr || '');
   return r.stdout;
 }
@@ -760,7 +760,7 @@ test('R6-L2 — include 이름을 셸로 넘기기 전에 글자를 본다: 작�
     const it = judge03(runLinux({ files: { 'pamd/sshd': `auth include ${evil}\n`, 'pamd/system-auth': `${F} deny=5\n` } }));
     assert.equal(fs.existsSync(target), false, '이름 안의 명령이 실행되지 않는다');
     assert.equal(it.result, 'unread', `${it.result} ${it.observed}`);
-  } finally { fs.rmSync(mark, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mark, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ═════════ 8회차 R7-L1 — faillock 사슬 걷기의 남은 변이(Q4 · Q12 · Q6 · Q10) ═════════ */
@@ -797,7 +797,7 @@ test('Q4 — 이름 글자 검사는 앞 · 끝 모두 맞춤: 주입이 앞(끝
         assert.equal(fs.existsSync(M(k)), false, `${label} · ${k}: 이름 안의 명령이 실행됨`);
         assert.equal(it.result, 'unread', `${label} · ${k}: ${it.result} ${it.observed}`);
       }
-    } finally { fs.rmSync(mark, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(mark, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   }
 });
 
@@ -849,7 +849,7 @@ test('Q12(10회차 R 고침) — 사슬 걷기는 system() 에 기대지 않음:
       try {
         const it = judge03(runLinux({ shell, files, binDir: dir }));
         assert.equal(it.result, want, `${label} · system()=${rc}: ${it.result} ${it.observed} · stderr ${lastStderr.slice(0, 160)}`);
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
   }
 });

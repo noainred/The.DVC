@@ -106,7 +106,6 @@ before(async () => {
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api/tools/bareos-backup`;
 });
-after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 async function call(u, method, p, body) {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -412,6 +411,7 @@ test('⑩ 반증 F5 · F9 · F11 — 진행 중 회차는 보관 상한에서 �
 const PLAN = await import('../src/bareos/drPlan.js');
 const RS = await import('../src/bareos/restore.js');
 const WEB = await import('../../web/src/views/tools/bareosDrText.js');
+after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 const stateFile = () => path.join(tmp, 'bareos-dr-runs.json');
 const latestRun = (vc = 'vc-a') => RN.drRunsView().runs.filter((r) => r.vcenterId === vc).sort((a, b) => b.at - a.at)[0];
 

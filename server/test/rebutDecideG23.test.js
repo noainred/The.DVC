@@ -21,10 +21,6 @@ process.env.DATA_DIR = TMP;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 const closers = [];
-after(async () => {
-  for (const c of closers) { try { await c(); } catch { /* */ } }
-  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
-});
 const writeJson = (name, obj) => fs.writeFileSync(path.join(TMP, name), JSON.stringify(obj, null, 2));
 const express = (await import('express')).default;
 const FULL = { username: 'root', role: 'admin', scope: null };
@@ -152,11 +148,15 @@ test('R3 74 ②: 작업 목록 직렬화는 예전과 같은 바이트이고, �
     assert.equal(out.first, 'completed_with_unknown', '재기동 판정은 그대로');
     assert.deepEqual(out.firstVms, ['unknown', 'unknown', 'unknown', 'done']);
     assert.ok(out.tNew * 3 < out.tOld, `끝난 작업은 기억한 직렬화를 쓴다 — 새 ${out.tNew.toFixed(1)}ms · 통째 ${out.tOld.toFixed(1)}ms`);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── 후속 ③ 공용 로더: 손상 상태 캐시 — 보존본을 되돌리면 30초 안에 재시작 없이 풀린다(모듈마다 회복 경로 하나) ─────── */
 const J3 = await import('../src/util/jsonFileLoad.js');
+after(async () => {
+  for (const c of closers) { try { await c(); } catch { /* */ } }
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
+});
 let clock3 = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const tick3 = () => { clock3 += J3.READ_RETRY_MS + 1_000; };
 const F3 = (n) => path.join(TMP, n);
@@ -329,7 +329,7 @@ test('후속 ④: 예약 · 메모 파일 읽기 오류 — 아무도 부르지 
       assert.ok(x.r2 > x.r1, `${f}: 회복을 스스로 알아채 rev 가 올라야 한다(원장 동기화가 10분 전량 확인을 기다리지 않게) — ${JSON.stringify(x)}`);
       assert.equal(x.err, null, `${f}: 오류가 풀렸다`);
     }
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── 후속 ②: VM 사양 변경 — 결과 대기 시간 초과면 잠금을 풀지 않고 그 작업을 확인한다 ─────── */
@@ -468,5 +468,5 @@ test('후속 ⑥: 작업 기록 파일 읽기 오류 — 원본을 덮지 않고
     assert.equal(out.err2, null, '30초 뒤 스스로 다시 읽어 풀렸다');
     assert.deepEqual(out.ids, ['old-1'], '파일의 작업이 돌아왔다');
     assert.deepEqual(fs.readdirSync(dir).filter((x) => x.includes('.corrupt.')), [], '읽기 오류는 보존본으로 옮기지 않는다');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

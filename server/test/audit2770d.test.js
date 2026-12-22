@@ -34,7 +34,6 @@ const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H - 30 * 60_000;
 
 const closers = [];
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const quiet = async (fn) => {
   const w = console.warn; const l = console.log; const e = console.error;
@@ -170,6 +169,7 @@ test('E4-02 parseCsv — 헤더에 없는 열은 키를 만들지 않는다(있�
 /* ═══════════════════════════ E1-1 PDU 임계치 배포 ═══════════════════════════ */
 
 const TH = await import('../src/pdu/thresholds.js');
+after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const thFile = path.join(DIR, 'pdu-thresholds.json');
 
 test('E1-1 중앙은 관리자가 바꾼 키만 보낸다(enabled 제외) — 엣지 현장값·enabled 를 덮지 않는다', () => {

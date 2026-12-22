@@ -692,7 +692,7 @@ test('⑧b 6차 X1 — 옛 DB(표지 이전 판)는 mock 으로 열든 live 로 
       process.stdout.write(JSON.stringify(out));`;
     const { execFileSync } = await import('node:child_process');
     const out = JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code], { encoding: 'utf8' }));
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
     return out;
   };
   for (const mode of ['mock', 'live']) {
@@ -889,7 +889,7 @@ test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 �
     process.stdout.write(JSON.stringify({a,b,n,max:P.LIVE_PASSES,notes}));process.exit(0);`;
   const { execFileSync } = await import('node:child_process');
   const out = JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.ok(out.a && typeof out.a.error === 'string', `스냅샷 이력 못 엶 = 오류 ${JSON.stringify(out.a)}`);
   assert.ok(out.b && typeof out.b.error === 'string', `정기 보고 못 엶 = 오류 ${JSON.stringify(out.b)}`);
   assert.equal(out.n, out.max, `정리는 상한(${out.max})만큼만 돈다 — 못 엶이 상한을 풀지 않는다`);

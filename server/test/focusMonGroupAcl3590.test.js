@@ -16,7 +16,6 @@ import path from 'node:path';
 const TMP_DIRS = [];
 const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
 const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* exit 에서 한 번 더 */ } } };
-after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
 
 const DIR = tmpDir('focusmonacl3590-');
 process.env.CONFIG_DIR = DIR;
@@ -49,7 +48,6 @@ app.use((req, _res, next) => { req.user = users[req.headers['x-test-user'] || 'a
 app.use('/api', api);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${srv.address().port}`;
-after(() => { svc.stopFocusMon(); srv.close(); });
 async function call(method, p, { who = 'a', body } = {}) {
   const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'x-test-user': who }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch { json = null; }
@@ -511,6 +509,8 @@ test('⑤ 반증 3차 acl3-3 — CSV 가 줄마다 문을 불러도 주소 표�
 /* ── 반증 4차(acl4-1) — 화면 잠금(그룹 카드의 이름 바꾸기 · 지우기)과 서버 판정을 같은 입력으로 대조 ─────────────────────────────────── */
 const W = await import('../../web/src/views/tools/focusMonAclText.js');   // 이름 공간으로(옛 판본에 없는 이름이어도 이 파일 전체가 깨지지 않게)
 const { stripComments } = await import('./_stripComments.js');
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+after(() => { svc.stopFocusMon(); srv.close(); });
 
 test('⑥ 반증 4차 acl4-1 — 그룹 카드의 이름 바꾸기 · 지우기 잠금이 서버 renameGroup · deleteGroup 응답과 같다(계정 3 · 그룹 8)', async () => {
   seed3();   // DB(db-31 · 제한 b) · OPS(db-31-ops — db-31 의 별칭) · H(빈 그룹)

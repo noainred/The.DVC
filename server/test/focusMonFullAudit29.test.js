@@ -26,7 +26,7 @@ const sub = (setup, code, env = {}) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d, FOCUSMON_SSH_KEY: '', ...env }, encoding: 'utf8', timeout: 60_000 });
     const line = r.stdout.trim().split('\n').pop();
     try { return JSON.parse(line); } catch { throw new Error(`${r.stdout}\n${r.stderr}`); }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 };
 const none = () => {};
 // 실제 라우트(api.js)를 띄우는 머리 — 관리자 · 전체 범위

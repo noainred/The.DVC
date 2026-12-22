@@ -93,7 +93,6 @@ before(async () => {
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api/tools/bareos-backup`;
 });
-after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 async function call(u, method, p, body) {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -131,6 +130,7 @@ const H = (k, j) => (OFF.get(job(k).bareosJob) ?? 0) + j;
 
 const { restorePlan } = await import('../src/bareos/restore.js');
 const { drItemIssue, drCheckView, drTrialIssue, drGateBlock, DR_TRIAL_MS } = await import('../src/bareos/drPlan.js');
+after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 test('① 새 VM 데이터센터 바꾸기 — 인벤토리 이름만 · 클러스터는 그 데이터센터 안 · 폴더는 백업 때 경로', () => {
   const job = { vcenterId: 'vc-a', vmId: 'vc-a:vm-old', vmName: 'web-01', dc: 'DC-OLD', folder: '/web' };

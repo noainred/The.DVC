@@ -25,7 +25,6 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2767c-'));
 process.env.CONFIG_DIR = TMP;
 process.env.DATA_SOURCE = 'live';
 delete process.env.DB_DIR;
-after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } });
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -233,6 +232,7 @@ const D = await import('../src/veeam/snapDb.js');
 const S = await import('../src/veeam/snapEvents.js');
 const B = await import('../src/veeam/backupCounts.js');
 const { saveLogSettings } = await import('../src/logs/settings.js');
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } });
 
 /** 가짜 vCenter — CreateCollectorForEvents 의 beginTime·userList 를 지킨다(audit2766a 와 같은 방식). */
 function fakeVcenter() {

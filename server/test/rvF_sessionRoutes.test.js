@@ -209,7 +209,7 @@ test('S-05 ④ 활동 기록은 종료 flush 로 파일에 남는다(디바운�
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'session-state.json'), 'utf8'));
     assert.equal(saved.activity['flush-sid-1']?.at, T0 + 5);
     assert.equal(fs.statSync(path.join(dir, 'session-state.json')).mode & 0o777, 0o600);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('S-05 ⑤ 구버전 토큰(sid 없음)의 로그아웃은 토큰 지문으로 폐기한다', async () => {

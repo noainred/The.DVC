@@ -27,7 +27,6 @@ process.env.DATA_SOURCE = 'live';
 process.env.CENTRAL_TOKEN = 'ctok-2751';
 delete process.env.CENTRAL_URL;
 const closers = [];
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 
 const P = await import('../src/veeam/parse.js');
 const R = await import('../src/veeam/registry.js');
@@ -446,6 +445,7 @@ test('배지 라우트: 범위 밖 vCenter 404 · 등록 없음 configured:false
 
 /* ═══════════════ 대량 등록(CSV·자유텍스트) ═══════════════ */
 const B = await import('../src/veeam/bulk.js');
+after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const VCS = [{ id: 'vc-az', name: 'vcenter-az-01' }, { id: 'vc-pl', name: 'vcenter-pl-01' }, { id: 'vc-dup1', name: 'same' }, { id: 'vc-dup2', name: 'same' }];
 
 test('대량: CSV·자유텍스트 파싱 · vCenter 는 id 또는 이름(;) · 동명·모르는 vCenter 는 사유', () => {

@@ -121,7 +121,7 @@ test('H1 실행 줄 — 출력 폴더 이름에 무엇이든 미리 있으면 11
         if (kind === 'emptyDir' || kind === 'dirWithContent') assert.equal(fs.statSync(dir).mode & 0o777, 0o777, '남의 폴더 권한을 바꾸지 않는다');
         if (kind === 'linkToDir') assert.deepEqual(fs.readdirSync(side), [], '링크가 가리키는 폴더 안에 아무것도 만들지 않는다');
         if (kind === 'danglingLink') assert.equal(fs.existsSync(`${dir}-nowhere`), false, '매달린 링크를 따라 만들지 않는다');
-      } finally { for (const p of [dir, side, marker, `${dir}-nowhere`]) fs.rmSync(p, { recursive: true, force: true }); }
+      } finally { for (const p of [dir, side, marker, `${dir}-nowhere`]) try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
   }
 });
@@ -162,7 +162,7 @@ test('F-A 실행 줄(made) — 폴더가 없음 · 파일 · 링크 · FIFO · �
         assert.equal(fs.existsSync(marker), false, `${tag} · ${kind}: 명령이 돌지 않는다`);
         if (kind === 'linkToDir') assert.deepEqual(fs.readdirSync(`${dir}-side`), [], '링크가 가리키는 폴더를 건드리지 않는다');
         if (kind === 'otherOwner') assert.equal(fs.statSync(dir).mode & 0o777, 0o755, '남의 폴더 권한을 바꾸지 않는다');
-      } finally { for (const p of [dir, `${dir}-side`, marker]) fs.rmSync(p, { recursive: true, force: true }); }
+      } finally { for (const p of [dir, `${dir}-side`, marker]) try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
   }
 });
@@ -288,7 +288,7 @@ test('F-A runGuestScript 먼저 만드는 길 — 업로드 → MakeDirectory �
         fs.rmSync(g.map(dir), { force: true }); fs.rmSync(`${g.map(dir)}-side`, { recursive: true, force: true });
       } finally { g.close(); }
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('F-A MakeDirectory 의 세 오류 갈래 — 인증 거부는 계정 거부로 · 이미 있음은 돌리지 않음 · 그 밖은 실행 줄 mkdir 로 내려간다(로그 한 번 · 표시)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
@@ -343,7 +343,7 @@ test('F-A MakeDirectory 의 세 오류 갈래 — 인증 거부는 계정 거부
         assert.equal(r.stdout, 'ran'); assert.deepEqual(g2.log.dirDeletes, []);
       } finally { g2.close(); fs.rmSync(`${root}/ran-marker`, { force: true }); }
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('H1 collectVmGpu — nvidia-smi 수집은 실행 줄 mkdir 그대로(폴더 안 · 선점이면 읽지 않음 · 정상이면 폴더째 지움 · MakeDirectory 를 부르지 않음)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
@@ -375,7 +375,7 @@ test('H1 collectVmGpu — nvidia-smi 수집은 실행 줄 mkdir 그대로(폴더
         fs.rmSync(g.log.planted, { force: true });
       } finally { g.close(); }
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(bin, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ═════════ H1 · F-A — root + 다른 계정(nobody): 실제 선점 경쟁 ═════════ */
@@ -487,7 +487,7 @@ async function raceRounds({ mkdirMode }) {
     att.kill('SIGTERM');
   } finally { await Promise.race([attDone, sleep(5000)]); }
   let st = null; try { st = JSON.parse(fs.readFileSync(statFile, 'utf8')); } catch { st = null; }
-  fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(priv, { recursive: true, force: true }); fs.rmSync(tools, { recursive: true, force: true });
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(priv, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(tools, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   console.log(`[e2e ${mkdirMode}] 결과 ${JSON.stringify(tally)} · 공격자 ${JSON.stringify(st)}`);
   assert.equal(forged, 0, `위조 통과 ${forged}회 — ${JSON.stringify(tally)}`);
   assert.equal(Object.values(tally).reduce((a, b) => a + b, 0), N);
@@ -538,7 +538,7 @@ print(json.dumps(r))
     for (const [k, v] of Object.entries(res)) if (k !== 'control-create-beside') assert.notEqual(v, 'OK', `다른 계정의 ${k} 가 성공했다: ${JSON.stringify(res)}`);
     assert.equal(await exit, 0);
     assert.equal(fs.readFileSync(path.join(dir, 'cmd.out'), 'utf8'), 'REAL\n', '우리 출력 그대로');
-  } finally { ch.kill(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { ch.kill(); try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ═════════ M1 — 대상 0대여도 범위 알림 ═════════ */
@@ -825,7 +825,7 @@ function runLinux({ files = {}, bin = {}, replace = {}, pathOnly = false } = {})
   for (const [rel, body] of Object.entries(files)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d, ...(pathOnly ? { PATH: fb } : {}) }, timeout: 120_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return r.stdout;
 }
 
@@ -868,7 +868,7 @@ test('L4 L-SV-01 — 가짜 ss · netstat 이 -p 를 볼 때 rsyslogd 의 514 �
     fs.writeFileSync(path.join(d, 'ss'), fakeSs([['LISTEN 0 25 0.0.0.0:514 0.0.0.0:*', 'users:(("rsyslogd",pid=1,fd=3))']]), { mode: 0o755 });
     assert.match(spawnSync(path.join(d, 'ss'), ['-ltnp'], { encoding: 'utf8' }).stdout, /rsyslogd/);
     assert.doesNotMatch(spawnSync(path.join(d, 'ss'), ['-ltn'], { encoding: 'utf8' }).stdout, /rsyslogd/);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const rows = [['LISTEN 0 25 0.0.0.0:514 0.0.0.0:*', 'users:(("rsyslogd",pid=812,fd=6))'], ['LISTEN 0 25 [::]:514 [::]:*', 'users:(("rsyslogd",pid=812,fd=7))'], ['LISTEN 0 25 0.0.0.0:23 0.0.0.0:*', 'users:(("xinetd",pid=2,fd=5))']];
   const a = runLinux({ bin: { ss: fakeSs(rows) }, pathOnly: true });
   assert.match(a, /^OSSEC1 V L-SV-01 tool ss$/m, a.slice(0, 600));

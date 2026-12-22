@@ -65,7 +65,7 @@ function runLive(script) {
     env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', AUTH_ENABLED: 'false' },
     encoding: 'utf8', cwd: ROOT, timeout: 180_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, `자식 프로세스 실패: ${r.stderr?.slice(-1500)}`);
   const line = r.stdout.split('\n').find((l) => l.startsWith('@@'));
   assert.ok(line, `출력에 결과가 없습니다: ${r.stdout.slice(-800)}`);

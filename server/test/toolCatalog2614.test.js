@@ -85,7 +85,7 @@ test('② --check: 최신이면 0 · generatedAt 만 다르면 0 · 내용이 �
     assert.equal(runScript([], { TOOLS_CATALOG_OUT: out }).status, 0);
     assert.ok(fs.existsSync(out));
   } finally {
-    fs.rmSync(d, { recursive: true, force: true });
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
   // 원천 검증(순수): 빈 k·중복 k·배열 아님은 던진다 — main 이 종료코드 1 로 만들고 파일을 쓰지 않는다.
   assert.throws(() => gen.buildCatalog([{ k: '' }]), /k 가 비어/);
@@ -145,7 +145,7 @@ test('③ 리더: 없음·손상·모양·크기 → missing + 사유(던지지 
     assert.deepEqual(validateCatalog({ tools: [{ k: ' a ', perm: '', external: ' x ', adminOnly: 'yes' }] }).tools[0],
       { k: 'a', adminOnly: false, perm: null, external: 'x', topTab: false, comingSoon: false });
   } finally {
-    fs.rmSync(d, { recursive: true, force: true });
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
   // dir 인자가 이상해도 던지지 않는다(기본 config.webDist 로 떨어진다).
   for (const dir of [null, 42, '', undefined]) {

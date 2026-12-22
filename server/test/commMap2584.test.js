@@ -190,5 +190,5 @@ test('⑥ 라우트 — admin 200 · 범위 계정 403 · 응답에 토큰 없�
   assert.ok(r.body.edges[0].reasons.includes('puller-off'));
   assert.ok(Array.isArray(r.body.hub.direct.vcenter.items) && r.body.hub.direct.vcenter.items.length > 0, '목 폴백 vCenter 는 직접 자원(registryMissing)');
   assert.equal(r.body.hub.direct.vcenter.items[0].registryMissing, true);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

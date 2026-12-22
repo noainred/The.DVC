@@ -262,6 +262,6 @@ test('DB 왕복: 기록 → 중복 거부 → 조회 → 비교', async () => {
   assert.equal(l.runs[0].collectedAt, 2000, '최신 먼저');
   const c = m.compareRuns(l.runs);
   assert.deepEqual(c.newProblems, ['광량']);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   delete process.env.SANHEALTH_DB_PATH;
 });

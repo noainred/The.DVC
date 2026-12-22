@@ -80,7 +80,6 @@ app.use('/api', api);
 app.use((err, _req, res, _next) => res.status(Number(err?.status) || 500).json({ ok: false, error: 'internal error' }));
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const PORT = srv.address().port;
-test.after(() => { srv.close(); });
 
 function send(user, method, url, body) {
   return new Promise((resolve, reject) => {
@@ -373,6 +372,7 @@ test('N2c 판 — 손으로 고친 파일의 미래 시각 하나가 다른 지�
 
 /* ───────────── 5축 점검 · 반증 E 반영(v3.80 구현 2회차) ───────────── */
 const { scopedOsProbe } = await import('../src/routes/admin/opsSettings.js');
+test.after(() => { srv.close(); });
 const R9 = (v) => D('Rocky Linux', `9.${v}`, `Rocky Linux 9.${v} (Blue Onyx)`);
 
 test('F1(5축 H1 · 반증 A1) VM 목록의 성격 필터 — 일반 VM 만 · 어플라이언스 · 시스템 VM 만 이 실제로 거른다 · 칩 수 = Summary', () => {

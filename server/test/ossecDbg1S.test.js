@@ -45,7 +45,7 @@ async function mk({ startedAt = NOW, wrap = null } = {}) {
   const ingest = (t, o = {}) => { const n = SCR.newNonce(); return ingestRaw(t, linuxOut(n, clock.t, o), n); };
   const q = (view, params, scope = null, detail = true) => h.query({ view, scope: { vcenters: scope }, detail, params });
   const cfg = (req) => { const c = h.config({ op: 'set', actor: 'admin', req: { rev, ...req } }); rev = c.rev; return c; };
-  const close = () => { try { db.close(); } catch { /* */ } fs.rmSync(d, { recursive: true, force: true }); };
+  const close = () => { try { db.close(); } catch { /* */ } try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
   return { d, db, h, clock, T, ingest, ingestRaw, q, cfg, close };
 }
 function linuxOut(nonce, t, { sshRoot = 'no', uid = 0, extra = [] } = {}) {
@@ -83,7 +83,7 @@ test('S1 설치 경로에 심볼릭 링크가 끼어도 보안 서비스가 뜬�
   } finally {
     const gone = new Promise((r) => { if (exitCode != null) r(); else child.once('exit', r); });
     child.kill('SIGTERM'); await gone;
-    fs.rmSync(d, { recursive: true, force: true });
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -260,7 +260,7 @@ test('S9 끝나는 서비스가 새 서비스의 소켓을 지우지 않는다(�
     const token = RPC.readToken(dir);
     const r = await RPC.callService({ socketPath: B.socketPath, token, call: 'health', args: {} });
     assert.equal(typeof r.latestCount, 'number');
-  } finally { await B.close(); fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { await B.close(); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('S10 검사 단계 오류에 붙은 요청 표지(e.nonce)로 답한다', () => {
@@ -404,7 +404,7 @@ test('S24 듣기 시작한 뒤의 서버 오류로 프로세스가 끝나지 않
   try {
     assert.doesNotThrow(() => svc.server.emit('error', Object.assign(new Error('too many'), { code: 'EMFILE' })));
     assert.equal(errs.length, 1); assert.match(errs[0], /EMFILE/);
-  } finally { await svc.close(); fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { await svc.close(); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('S25 칸 더하기 — 다른 프로세스가 먼저 더한 duplicate column 은 삼키고 다른 오류는 던진다', () => {
@@ -443,5 +443,5 @@ test('S9-3 죽은 소켓을 치운 뒤에도 모듈 경로가 실제 경로로 �
     // 이 프로세스에서 처음 푸는 패키지여야 한다(전체 경로가 캐시돼 있으면 함정을 지나친다) — 이 파일은 concat-map 을 불러오지 않는다
     const got = req.resolve('concat-map');
     assert.equal(got, fs.realpathSync.native(got), '링크를 풀지 않은 경로 — 같은 모듈이 둘로 갈린다');
-  } finally { await svc.close(); fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { await svc.close(); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

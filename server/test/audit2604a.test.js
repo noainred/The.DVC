@@ -34,7 +34,6 @@ app.use(express.json({ limit: '4mb' }));
 app.use('/api/central', centralRouter);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${srv.address().port}/api/central`;
-test.after(() => srv.close());
 
 // 닫힌 포트 — urlHint 검증이 즉시 실패(ECONNREFUSED)하게.
 const closedPort = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -244,6 +243,7 @@ test('EDGE2604-02: vCenter 0개로 조기 반환해도 인벤토리·게스트 �
 // ── v2.604 후속(오케스트레이터 지시 ①②④) ─────────────────────────────────────────────
 
 const { stripComments } = await import('./_stripComments.js');
+test.after(() => srv.close());
 const SRC = path.resolve(import.meta.dirname, '../src');
 function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : [])); }
 

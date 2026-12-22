@@ -48,7 +48,6 @@ const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H - 30 * 60_000;
 
 const closers = [];
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const quiet = async (fn) => {
   const w = console.warn; const l = console.log; const e = console.error;
@@ -366,6 +365,7 @@ test('D4-03 조사마다 du -h 한 칸씩 자라는 폴더 — 마지막으로 �
 /* ═══════════════════════════ D4-04 isidu 추이 ═══════════════════════════ */
 
 const R = await import('../src/isidu/report.js');
+after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 
 test('D4-04 추이 365일 — 스캔이 5,000 을 넘어도 최신 점이 들어가고, 기간 전체에 고르게 솎은 사실을 밝힌다', async () => {
   const N1 = 5600;

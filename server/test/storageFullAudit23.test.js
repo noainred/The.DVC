@@ -65,7 +65,7 @@ test('S-3 · 27회차 D-3/D-4/D-5 — 보존 설정 손상: 설정 상한으로�
     assert.equal(out.conf, true); assert.equal(out.err, false, '확정으로 풀림');
     assert.equal(out.after.rawKeepDays, 1825, '27회차 D-3: 확정은 최대 보존을 쓴다(기본값으로 확정하면 직후 정리가 이력을 지웠다)');
     assert.equal(out.after.dailyKeepDays, 3650);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   // 27회차 D-5: 객체가 아닌 JSON 도 손상
   for (const body of ['null', '[]']) {
     const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'stfa23c-'));
@@ -74,7 +74,7 @@ test('S-3 · 27회차 D-3/D-4/D-5 — 보존 설정 손상: 설정 상한으로�
       const code2 = `const g = await import(${JSON.stringify(path.join(SRC, 'storage/growthSettings.js'))}); console.log(JSON.stringify({ err: !!g.growthSettingsLoadError() }));`;
       const r2 = spawnSync(process.execPath, ['--input-type=module', '-e', code2], { env: { ...process.env, CONFIG_DIR: d2, DATA_DIR: d2 }, encoding: 'utf8' });
       assert.equal(JSON.parse(r2.stdout.trim().split('\n').pop()).err, true, body);
-    } finally { fs.rmSync(d2, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   }
   const src = fs.readFileSync(path.join(SRC, 'routes/api/storageMon.js'), 'utf8');
   assert.match(src, /if \(e\?\.code === 'settings-unreadable'\) return res\.status\(409\)/);

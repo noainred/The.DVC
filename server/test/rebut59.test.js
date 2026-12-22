@@ -30,7 +30,7 @@ function runFresh(file, body, code) {
       env: { ...process.env, CONFIG_DIR: dir, DATA_DIR: dir, DB_DIR: dir }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
     });
     return JSON.parse(out.trim().split('\n').pop());
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 const OLD = NOW - 30 * 86_400_000;   // 철거된 옛 엣지의 마지막 수집(먼저 보관)
@@ -79,7 +79,7 @@ function runIsolated(code) {
       env: { ...process.env, CONFIG_DIR: dir, DATA_DIR: dir, DB_DIR: dir, DATA_SOURCE: 'mock' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
     });
     return JSON.parse(out.trim().split('\n').pop());
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 const MIG = `
   const db = await import(${mod('storage/db.js')});

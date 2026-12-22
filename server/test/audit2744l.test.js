@@ -36,10 +36,6 @@ Object.assign(process.env, {
 });
 
 const closers = [];
-test.after(async () => {
-  for (const c of closers.reverse()) { try { await c(); } catch { /* 정리는 best-effort */ } }
-  try { fs.rmSync(CFG, { recursive: true, force: true }); } catch { /* */ }
-});
 
 /* ═══════════════ FB-1 — postNo503Retry 한 벌 ═══════════════ */
 
@@ -190,6 +186,10 @@ async function app() {
   };
 }
 const call = await app();
+test.after(async () => {
+  for (const c of closers.reverse()) { try { await c(); } catch { /* 정리는 best-effort */ } }
+  try { fs.rmSync(CFG, { recursive: true, force: true }); } catch { /* */ }
+});
 
 test('FB-3 ① /auth/me — settingsOwnerTier 는 소유자 등급 라우트의 실제 판정과 같다 · isSettingsOwner(설정 메뉴 노출)는 뜻이 그대로다', async () => {
   for (const [who, owner, tier] of [['sadm', true, false], ['fadm', true, true], ['nadm', false, false]]) {

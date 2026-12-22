@@ -18,7 +18,6 @@ import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpflow362-'));
 process.env.CONFIG_DIR = tmp;
-after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 const A = await import('../src/cvp/flow/agg.js');
 const S = await import('../src/cvp/flow/settings.js');
@@ -230,6 +229,7 @@ test('집계 · 중앙 정제 — 설정 비율(가정)로 보정한 양 · 해�
 
 // ── ③ 수신기(작업 스레드 안 상태 기계 — receiverCore) ──────────────────────
 const RC = await import('../src/cvp/flow/receiverCore.js');
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 test('수신기 — 허용 밖 주소는 해석하지 않고 센다 · 허용되면 집계 · 순번 결손 · 구간 닫기(덮은 시간만큼 부분)', () => {
   const closed = []; let now = Date.UTC(2026, 0, 1, 10, 1, 0);
   const c = RC.createReceiverCore({ onClose: (b) => closed.push(b), clock: () => now });

@@ -41,11 +41,6 @@ fs.readFileSync = (f, ...a) => {
 };
 const raw = (n) => realRead.call(fs, F(n), 'utf8');
 const closers = [];
-after(async () => {
-  fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest();
-  for (const c of closers.reverse()) { try { await c(); } catch { /* */ } }
-  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
-});
 const quiet = async (fn) => { const w = console.warn; const e = console.error; const l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn(); } finally { console.warn = w; console.error = e; console.log = l; } };
 
 const AG = await import('../src/util/authGuard.js');
@@ -348,6 +343,11 @@ const smtpSrv = net.createServer((s) => {
   });
 });
 await new Promise((r) => smtpSrv.listen(0, '127.0.0.1', r));
+after(async () => {
+  fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest();
+  for (const c of closers.reverse()) { try { await c(); } catch { /* */ } }
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
+});
 closers.push(() => new Promise((r) => smtpSrv.close(r)));
 
 test('⑧ 메일 가드 — 못 읽는 동안에도 자동 메일은 한 번 시도한다: 통하면 계속 보내고(119: 전부 건너뜀), 거부되면 그 한 번으로 멈춘다(별도 예외 없음)', () => quiet(async () => {

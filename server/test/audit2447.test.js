@@ -76,7 +76,7 @@ test('S1: resolveInstaller 는 허용 디렉터리 밖·규격 외 파일명을 
   assert.equal(resolveInstaller(fake), null, '파일명이 맞아도 허용 디렉터리 밖이면 거부');
   assert.equal(resolveInstaller('/etc/shadow'), null);
   assert.equal(resolveInstaller(path.join(tmp, 'none.tar.gz')), null);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 // ── T6/B14: snapMemo LRU + undefined 값 처리 ────────────────────────────────

@@ -330,5 +330,5 @@ test('B-05: CLI 계정 도구 — 생성·로그인 방식·OTP 등록·비밀�
   assert.doesNotMatch(raw, /Passw0rd-audit1|NewPassw0rd-2/, '비밀번호가 감사 파일에 있다');
   assert.ok(!raw.includes(secret), 'OTP 키가 감사 파일에 있다');
   assert.ok(!raw.includes('otpauth'), 'otpauth URL 이 감사 파일에 있다');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

@@ -220,7 +220,7 @@ function runChild(env, timeoutMs = 120_000) {
     const line = String(r.stdout || '').split('\n').find((l) => l.startsWith('@@'));
     assert.ok(line, `자식 출력 없음: ${String(r.stderr || '').slice(0, 600)}`);
     return JSON.parse(line.slice(2));
-  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 test('③ 실제 collectOsUsage — 멈추는 명령이 다 시한까지 가도 주 표본은 살아남고 Top-N 은 같은 세션의 별도 exec(반증 r-f1)', { timeout: 150_000 }, async (t) => {

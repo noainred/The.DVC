@@ -22,7 +22,6 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2769a-'));
 process.env.CONFIG_DIR = DIR;
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
-after(() => { try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 
 const { stepSmtp } = await import('../src/linkcheck/protocols.js');
 const LP = await import('../src/linkcheck/poller.js');
@@ -171,6 +170,7 @@ test('R4-D3-3 · 기본 역할은 예전처럼 runNow 가 실행된다(svcmon.te
 
 /* ── D3-4 · D3-5 ── */
 const EDGE = await import('../src/central/svcmonEdge.js');
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const BASE_TS = Math.floor(Date.now() / 3_600_000) * 3_600_000; // 정시 경계로 고정(docs/rules/common.md)
 
 test('R4-D3-4 · 같은 측정 재전송의 지연이 1ms 씩 줄어도 행·메타가 GC 되지 않는다(재현 repro_edge_gc)', () => {

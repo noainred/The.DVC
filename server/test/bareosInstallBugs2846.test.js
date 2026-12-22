@@ -486,7 +486,7 @@ test('D-2 러너(실제 bash) — Director 켜짐 + bconsole 인증 실패면 �
   const c = classifyFailure({ step: 0, ...err });
   assert.equal(c.key, 'running-unknown');
   assert.ok(c.fixes.some((f) => f.action === 'running-unknown-ok'));
-  fs.rmSync(e.base, { recursive: true, force: true });
+  try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('D-2 러너 — bconsole 이 없거나 접속 문구가 없어도 확인 불가(멈춤)', () => {
@@ -496,7 +496,7 @@ test('D-2 러너 — bconsole 이 없거나 접속 문구가 없어도 확인 �
     assert.ok(has(r.state, 0, 'fail'), `${b}: ${r.state}${r.log}`);
     assert.equal(parseErrFile(r.err0).cause, 'running-unknown', String(b));
     assert.ok(untouched(e), String(b));
-    fs.rmSync(e.base, { recursive: true, force: true });
+    try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -506,26 +506,26 @@ test('D-2 러너 — 화면 동의(RUNNING_UNKNOWN_OK=1)가 있으면 그 회차
   assert.ok(has(r.state, 0, 'ok'), r.state + r.log);
   assert.match(r.log, /동의로 진행/);
   assert.ok(!fs.existsSync(path.join(e.FAKE, 'svc', 'bareos-dir.act')) || has(r.state, 3, 'ok'), '초기화가 돌았다');
-  fs.rmSync(e.base, { recursive: true, force: true });
+  try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('D-2 러너 — 접속이 확인된 0개는 진행 · 실행 중 2개는 멈춤 · Director 꺼짐은 진행(실행 중 작업 없음)', () => {
   let e = runnerEnv({ bconsole: 'zero' }); writePlan(e);
   let r = runRunner(e);
   assert.ok(has(r.state, 0, 'ok'), r.state + r.log); assert.match(r.log, /0개\(bconsole 접속 확인\)/);
-  fs.rmSync(e.base, { recursive: true, force: true });
+  try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   e = runnerEnv({ bconsole: 'two' }); writePlan(e);
   r = runRunner(e);
   assert.ok(has(r.state, 0, 'fail'), r.state + r.log);
   const err = parseErrFile(r.err0);
   assert.equal(err.cause, 'running-jobs'); assert.match(err.output, /2개/);
   assert.ok(untouched(e));
-  fs.rmSync(e.base, { recursive: true, force: true });
+  try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   e = runnerEnv({ bconsole: 'authFail', dirActive: false }); writePlan(e);
   r = runRunner(e);
   assert.ok(has(r.state, 0, 'ok'), `Director 꺼짐 — 0단계가 스스로 끈 뒤의 다시 하기도 이 경로: ${r.state}${r.log}`);
   assert.match(r.log, /Director 꺼짐/);
-  fs.rmSync(e.base, { recursive: true, force: true });
+  try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('D-2 사전 점검 @@running(실제 bash) — 러너와 같은 판정 · 확인 불가 조치 문구는 화면 동의와 같은 글자', () => {
@@ -533,7 +533,7 @@ test('D-2 사전 점검 @@running(실제 bash) — 러너와 같은 판정 · �
   const run = (o) => {
     const e = runnerEnv(o);
     const out = spawnSync('bash', ['-c', line], { env: { ...process.env, PATH: `${e.BIN}:${process.env.PATH}`, FAKE: e.FAKE }, encoding: 'utf8' }).stdout;
-    fs.rmSync(e.base, { recursive: true, force: true });
+    try { fs.rmSync(e.base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
     return out.split('\n')[1];
   };
   assert.equal(run({ bconsole: 'authFail' }), 'none');

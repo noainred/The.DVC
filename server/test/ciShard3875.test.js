@@ -94,7 +94,7 @@ test('④ node 의 --test-shard 는 파일을 빠짐 · 겹침 없이 나눈다(
     }
     assert.deepEqual([...seen].sort(), names, `샤드 셋을 합친 파일: ${seen}`);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

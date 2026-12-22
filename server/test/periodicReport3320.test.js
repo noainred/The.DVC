@@ -26,7 +26,6 @@ import { stripComments } from './_stripComments.js';
 const TMP_DIRS = [];
 const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
 const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } } };
-after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
 const TMP = tmpDir('periodic3310-');
 Object.assign(process.env, { CONFIG_DIR: TMP, DATA_SOURCE: 'live', AUTH_ENABLED: 'false' });
 delete process.env.CENTRAL_URL; delete process.env.CENTRAL_TOKEN;
@@ -240,6 +239,7 @@ test('⑪ 글 — 공지에는 판정 · 법인 이름이 없다 · 첨부 이�
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const { api } = await import('../src/routes/api.js');
 const db = await import('../src/periodic/db.js');
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
 async function call(urlPath, { user = { username: 'root', role: 'admin', scope: {} }, method = 'GET', body = null } = {}) {
   const app = express();
   app.use(express.json());

@@ -67,5 +67,5 @@ test('③ IP 메모 저장소 — 파일이 배열이면 손상으로 본다(원
     assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('ipam-annotations.json.corrupt.')).length, 1, '원본 보존');
     // '저장됐다' 고 답하고 배열 그대로 다시 쓰는 일(메모 유실)이 없다.
     assert.equal(fs.existsSync(path.join(dir, 'ipam-annotations.json')), false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

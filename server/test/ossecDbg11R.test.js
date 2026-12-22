@@ -728,7 +728,7 @@ function runLinux({ shadow, fakeAwk = false }) {
     if (shadow === 'dir') fs.mkdirSync(path.join(d, 'shadow')); else fs.writeFileSync(path.join(d, 'shadow'), shadow);
     const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
     return spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 }).stdout;
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 const ac01 = (out) => out.split('\n').filter((l) => / L-AC-01 /.test(l)).map((l) => l.replace(/^OSSEC1 /, '').trim());
 test('S — L-AC-01: awk 가 그림자 파일을 열지 못해 END 만 돌면(gawk) 0 이 아니라 못 읽음(E fail) · 빈 파일 · 폴더도 못 읽음 · 정상 파일은 수 · 이름', { skip: process.platform !== 'linux' }, () => {

@@ -19,7 +19,6 @@ import express from 'express';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr32-'));
-after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 process.env.CONFIG_DIR = tmp;
 process.env.RACK_DB = path.join(tmp, 'rack.db');
 
@@ -192,6 +191,7 @@ RT.registerRack(api);
 rackApp.use('/api', api);
 const rackSrv = rackApp.listen(0, '127.0.0.1');
 await new Promise((r) => { rackSrv.once('listening', r); });
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 rackSrv.keepAliveTimeout = 5000;
 after(async () => { rackSrv.closeAllConnections?.(); await new Promise((r) => { rackSrv.close(r); }); });
 const BASE = `http://127.0.0.1:${rackSrv.address().port}`;

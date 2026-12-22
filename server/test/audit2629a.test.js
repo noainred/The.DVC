@@ -160,4 +160,4 @@ test('⑥ WEB2629-01 VM 평균 사용률: 값 없는 VM 은 분모 제외 · 대
   });
 });
 
-test('cleanup', () => { fs.rmSync(TMP, { recursive: true, force: true }); });
+test('cleanup', () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });

@@ -43,7 +43,6 @@ fs.readFileSync = (f, ...a) => {
 };
 let srv = null;
 const rmTmp = () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } };
-after(() => { fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest(); try { srv?.close(); } catch { /* */ } rmTmp(); process.once('exit', rmTmp); });
 const quiet = async (fn) => { const w = console.warn; const e = console.error; const l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn(); } finally { console.warn = w; console.error = e; console.log = l; } };
 
 // 등록부는 모듈을 올리기 전에 둔다. 표시 순서의 **앞**이 이 포탈이 수집하지 않는 대상이다(엣지 위임 vCenter · 비활성 NSX 매니저).
@@ -219,6 +218,7 @@ test('R3 거부를 분류하지 못하는 수집기(결과 없음)의 산수 —
 
 /* ── R4 ─────────────────────────────────────────────────────────────────── */
 const alerts = await import('../src/alerts.js');
+after(() => { fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest(); try { srv?.close(); } catch { /* */ } rmTmp(); process.once('exit', rmTmp); });
 const hostOf = (vc) => ({ id: `${vc}-h1`, name: 'esx1', vcenterId: vc, cluster: 'cl1', connectionState: 'CONNECTED', cpuCores: 10, cpuTotalMhz: 20000, memTotalMB: 102400 });
 const vmsOf = (vc, n = 10) => Array.from({ length: n }, (_, i) => ({ id: `${vc}-vm${i}`, vcenterId: vc, cluster: 'cl1', powerState: 'POWERED_ON', cpuCount: 8, memMB: 20480 }));
 const A_CFG = { cooldownMin: 60, channels: {}, rules: { ramOvercommitPct: { enabled: true, threshold: 120 }, vcpuPerCore: { enabled: true, threshold: 5 } } };

@@ -17,7 +17,6 @@ process.env.DATA_SOURCE = '';
 process.env.PARTFAULT_DB_PATH = path.join(DIR, 'part-faults.db');
 process.env.SETTINGS_OWNERS = 'adm,sadm';
 delete process.env.CENTRAL_URL;
-test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000; const DAY = 24 * HOUR;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
 let sqlite = null;
@@ -94,6 +93,7 @@ test('incidentsForServer — agent 축 · 서비스 태그 · 등록부 id · sc
 });
 
 const { config } = await import('../src/config.js');
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const rowFor = (key, tuning) => ({ agent: config.agent?.name || '', key, ts: NOW, cpu_pct: 10, disk_used_pct: 80, tuning_json: JSON.stringify(tuning), detail_json: JSON.stringify({ v: 1, nics: [{ dropDelta: 0 }] }) });
 const TUN = { v: 1, at: NOW, os: { id: 'rocky', versionId: '9.4', pageSize: 4096 }, sysctl: { 'vm.swappiness': '60', 'tuned.active_profile': 'throughput-performance' }, accounts: ['gpadmin'], procs: { list: ['postgres'], capped: false }, ports: { list: [5432], capped: false }, units: { list: ['chronyd.service'], failed: 0, capped: false }, sections: { sysctl: 'ok', osrel: 'ok', units: 'ok' } };
 

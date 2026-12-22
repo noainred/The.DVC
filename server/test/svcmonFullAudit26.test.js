@@ -39,7 +39,7 @@ const sub = (setup, code) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' });
     const line = r.stdout.trim().split('\n').pop();
     try { return { out: JSON.parse(line), dir: d, files: fs.readdirSync(d) }; } catch { throw new Error(`${r.stdout}\n${r.stderr}`); }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 };
 
 test('F1 — 로그 보관 설정 손상: 표지 · 설정 상한(3650개)으로만 정리 · 저장 409 · 확정은 최대 보관', () => {

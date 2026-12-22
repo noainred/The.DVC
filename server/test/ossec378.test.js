@@ -120,7 +120,7 @@ test('③ Linux 스크립트를 실제 sh 로 — 머리 · END · 항목마다 
     assert.equal(PAR.parseOutput(r2.stdout, { os: 'linux', nonce: NONCE }).reason, 'busy');
     assert.equal(fs.existsSync(lock), true, '남의 잠금은 지우지 않는다');
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으면 부분 목록을 쓰지 않음 · 잠금을 만들 수 없으면 겹침이 아님 · Windows 시한 · PS 2.0 · 출력 파일 0600', { skip: process.platform !== 'linux' }, () => {
@@ -166,7 +166,7 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
       assert.equal(fs.existsSync('/tmp/.portal-ossec-65534.lock'), false, '/tmp 에 표지를 만들지 않는다');
     }
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   // 1-5 · 1-6: Windows — PS 2.0 에 없는 멤버 열거를 쓰지 않는다 · 걸린 호출이 잠금을 영원히 쥐지 않게 스스로 끝내는 도우미
   const w = SCR.buildWindowsScript({ nonce: NONCE }).ps1;
   assert.doesNotMatch(w, /\.Properties\.Name/);

@@ -30,8 +30,6 @@ const iso = (t) => new Date(t).toISOString();
 
 const { buildIncidents } = await import('../src/insights/incidents.js');
 
-after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
-
 /* ── P-B1 ─────────────────────────────────────────────────────────── */
 test('P-B1 ① 쿨다운 재발송 24건(해소 없음)은 발생 1회 — 나머지는 재발송(notify)으로 타임라인에만', () => {
   // recent 는 최신이 앞(alerts.js pushRecent unshift). 24시간 동안 60분마다 재발송.
@@ -98,6 +96,7 @@ test('P-B1 ⑤ channelsOn 은 teams·email 도 본다(alerts.js 발송 판정과
 
 /* ── P-B2 ─────────────────────────────────────────────────────────── */
 const CVE = await import('../src/insights/cve.js');
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('P-B2 ① 버전·빌드·수명 데이터를 모르면 정상이 아니라 미확인 — summary.unknown 은 정상과 따로', () => {
   const snap = {

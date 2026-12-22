@@ -116,7 +116,7 @@ test('마커 파일명에 버전이 없다 — prune 이 지우면 이 변경이
   assert.ok(!out.includes('versions.json'));
   assert.ok(out.includes('uag-monitor-app-1.2.3-macos-arm64.tar.gz'),
     'prune 이 실제로 동작하는지(오래된 버전을 고르는지) 함께 확인한다 — 아무것도 안 고르면 위 단언이 무의미하다');
-  } finally { rmSync(vdir, { recursive: true, force: true }); }
+  } finally { try { rmSync(vdir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ------------------- ③ Python 매트릭스 단일화 (v2.559) ------------------- */
