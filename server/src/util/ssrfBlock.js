@@ -168,6 +168,17 @@ export function ssrfBlockReason(urlStr) {
 }
 
 /**
+ * 69회차 랙 R69L-1(구조 재설계 — URL 은 판정마다 한 번): URL 을 **이미 읽은** 쪽이 그 이름(`URL.hostname` — 못 읽었으면 null)으로 `ssrfBlockReason` 과 같은 판정을 한다.
+ *   쓰는 곳은 iDRAC 등록 · 연결 시험(`idrac/hostForm.js judgeIdracHost` — 저장 꼴은 늘 'http(s)://' 로 시작하고 '?' · '#' 이 없어 `asFetchedUrl` 대상이 아니다) 뿐이다.
+ *   그 밖의 주소는 예전대로 `ssrfBlockReason(url)` — 스킴 · '://' 없는 글 판정이 여기에는 없다.
+ * @param {string|null|undefined} hostname  @returns {string|null}
+ */
+export function hostnameBlockReason(hostname) {
+  if (hostname === null || hostname === undefined) return 'URL 형식이 올바르지 않습니다.';
+  return ipBlockReason(hostname);   // 괄호 · 대소문자 · 빈 이름은 그쪽이 본다
+}
+
+/**
  * ssrfBlockReason + DNS 해석 결과까지 검사(차단 대역으로 해석되는 이름 차단).
  * 동기 버전을 쓰는 기존 호출부를 바꾸지 않기 위해 별도 async 함수로 추가했다.
  * - 해석 실패(ENOTFOUND/타임아웃)는 차단 사유로 보지 않는다 — 일시적 DNS 장애로 정상 등록·저장을

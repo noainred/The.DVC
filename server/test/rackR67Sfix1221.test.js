@@ -187,7 +187,7 @@ test('R67S ⑤ 배선 — 등록부가 새 사유 · 단계 함수를 그대로 
   const hf = stripComments(fs.readFileSync(new URL('../src/idrac/hostForm.js', import.meta.url), 'utf8'));
   assert.match(hf, /const bone = plain\.normalize\('NFKC'\)\.replace\(BONE_DROP, ''\);/);
   assert.match(hf, /if \(d\[1\]\.replace\(DEFAULT_IGNORABLE, ''\)\.length > WORD_VIS_MAX \|\| !SCHEME_WORD\.test\(d\[1\]\.normalize\('NFKC'\)\.replace\(DEFAULT_IGNORABLE, ''\)\)\) \{ issue = issue \|\| EMPTY_PART_REASON; break; \}/);   // 67회차 R67L-1: 정규화 전 길이 상한(근거 — rackR67Lfix1221 ④)
-  assert.match(hf, /IPV4_NAME\.test\(name\) && typedHostOf\(c\.host\) !== name\) return \{ \.\.\.c, issue: NONCANON_IP_REASON \}/);
+  assert.match(hf, /IPV4_NAME\.test\(name\) && typedHostOf\(c\.host\) !== name\) return \{ \.\.\.c, name, issue: NONCANON_IP_REASON \}/);
   const mat = stripComments(fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8'));
   assert.match(mat, /for \(const st of idracHostStages\(host\)\) \{\s*const more = hostFormsOne\(st\);/);
   // 최악 입력 비용은 길이에 비례(외부 입력 정규식 — 콜론 · 빗금 · 무시 글자 반복)

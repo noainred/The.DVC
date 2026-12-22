@@ -5,26 +5,29 @@
  *    (배포 경로 정규화 — v2.933 규약). 엣지 문맥: isEdge(central 행 거부) · 자기 법인(로컬 설정 corps)만 · 공통 계정 · 키 이름은 **이 엣지의 저장소**에서 찾는다.
  *  · 적용은 중앙과 같은 `applyOnboard`(한 번 쓰기 · 직전 스냅샷 · 정책 잠금이면 쓰지 않음).
  *  · 배포 목록에서 빠진 서버: **이 배포가 새로 만든 항목만** 지운다(엣지 관리자가 손으로 등록해 둔 항목은 건드리지 않는다).
+ *    행은 남았는데 iDRAC · OS 중 한쪽이 빠졌으면 그 쪽만 지운다(69회차 — 예전에는 이름만 봐서, 배포에서 뺐다가 한쪽만 다시 올리면 나머지 쪽이 엣지에 남고 중앙도 되살려 두 곳이 열었다).
  *    상태 파일 `bm-onboard-applied.json`(0600)에 서명 · 만든 항목 id · 결과 수를 둔다. 못 읽으면 지우지 않는다(만들기만).
- *  · 자동 재시도 · 자동 central 전환 없음. 결과(적용 · 거부 · 지운 수)는 다음 인출 때 중앙에 숫자로만 알린다.
+ *  · 자동 central 전환 없음 · 같은 까닭의 자동 재시도 없음 — 거부된 행은 판정 재료(이 엣지의 공통 계정 · 키 · 등록부 · 수집 법인)가 바뀐 뒤에만 다시 본다(69회차 · `retryGenOf`). 결과(적용 · 거부 · 지운 수)는 다음 인출 때 중앙에 숫자로만 알린다.
  *  · v2.954(점검 D-3): 적용 서명(다음 인출의 applied)은 중앙의 ‘제거 대기’(반증 F14 — 같은 서버를 두 노드가 열지 않게)를 푼다. 그래서
  *    ① 빠진 행 제거가 **실패**한 판은 새 서명을 남기지 않는다(직전 서명 유지 · 실패 항목은 created 에 남겨 다음 인출에 다시 지운다).
  *    ② 상태 파일을 못 읽어 제거를 **건너뛴** 판부터는 ‘만든 항목’ 목록을 잃었다(lost) — 서명은 적용 판정(건너뛰기)에만 쓰고 중앙에는 빈 서명을 보고한다.
  *       중앙이 실어 보낸 제거 대기 이름(pending)이 이 엣지 등록부에 하나도 없을 때만 lost 를 푼다(구 중앙은 pending 이 없어 풀지 않는다 — 중앙 화면은 ‘대기’).
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../../util/atomicWrite.js';
 import { readJsonFile } from '../../util/jsonFileLoad.js';
 import { registerStateFile } from '../../util/stateFiles.js';
-import { edgeRowFromPlan } from './importAnalyze.js';
+import { edgeRowFromPlan, ROW_CODE } from './importAnalyze.js';
 import { analyzeOnboardRows } from './importAnalyze.js';
-import { buildOnboardCtx, applyOnboard, defaultOnboardDeps } from './onboardRun.js';
+import { buildOnboardCtx, applyOnboard, defaultOnboardDeps, regGenOf } from './onboardRun.js';
 
 export const APPLIED_FILE_NAME = 'bm-onboard-applied.json';
 registerStateFile(APPLIED_FILE_NAME);
 const FILE = path.join(config.configDir, 'bm-onboard-applied.json');   // = APPLIED_FILE_NAME
+const IDRAC_SKIPPED = 'idrac-skipped';   // 분석은 지났는데 iDRAC 등록부가 받지 않은 행
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
 /**
@@ -54,7 +57,9 @@ export function readAppliedState() {
       if (!_lostExpiredWarned) { _lostExpiredWarned = true; console.warn(`[bm-onboard] 적용 상태를 잃은 보류가 ${Math.round(LOST_HOLD_MS / 86_400_000)}일을 넘어 풉니다 — 엣지 등록부에 중앙 제거 대기 이름이 남아 있으면 두 노드가 같은 서버를 열 수 있습니다(수동 확인)`); }
     }
     // sig = 중앙에 보고할 서명(lost 면 빈 값 — D-3 ②) · appliedSig = 이 엣지가 실제로 적용한 판(같은 판 건너뛰기용)
-    return { ok: true, state: { sig: lost ? '' : appliedSig, appliedSig, lost, ...(lost ? { lostSince } : {}), created, at: Number(j?.at) || 0, result: j?.result || null } };
+    return { ok: true, state: { sig: lost ? '' : appliedSig, appliedSig, lost, ...(lost ? { lostSince } : {}), created, at: Number(j?.at) || 0, result: j?.result || null,
+      rejects: (Array.isArray(j?.rejects) ? j.rejects : []).filter((x) => x && typeof x === 'object' && lc(x.name)).map((x) => ({ name: String(x.name).slice(0, 128), corp: String(x.corp || '').slice(0, 128), code: String(x.code || '').slice(0, 64) })),
+      retryGen: typeof j?.retryGen === 'string' ? j.retryGen : '' } };
   } catch (e) {
     // 손상은 readJsonFile 이 이미 옮겼다. 읽은 값을 다루다 던진 경우(예상 밖)만 여기서 옮긴다 — 아래 lost 기록이 원본을 덮지 않게.
     if (rr.kind !== 'corrupt') preserveCorrupt(FILE, e?.message);
@@ -70,6 +75,25 @@ let _lostExpiredWarned = false;
 function writeAppliedState(st) { atomicWriteFileSync(FILE, JSON.stringify(st, null, 2), { mode: 0o600 }); }
 /** 같은 판에서 lost 만 바꿀 때 — 파일의 나머지 칸을 그대로 둔다. */
 function readRawForRewrite() { return JSON.parse(fs.readFileSync(FILE, 'utf8')); }
+
+/**
+ * 69회차 R69W-1: 거부된 행을 다시 볼 까닭이 생겼는가 — 판정 재료(이 엣지의 공통 계정 · 키 · 등록부 파일 세대 · 수집 법인 · 스냅샷 법인)의 지문.
+ *   예전에는 같은 판이면 늘 건너뛰어, 엣지에 없던 공통 계정을 만들어도 그 행은 배포가 바뀔 때까지 등록되지 않았다 — 이제 중앙은 거부 0건을 기다리며 중앙 항목을 보관하므로
+ *   다시 보지 않으면 보관이 끝나지 않는다. 지문이 그대로면 분석하지 않는다(주기마다 수천 행을 분석하지 않게).
+ */
+function retryGenOf(corps, mine) {
+  return crypto.createHash('sha256').update(JSON.stringify([regGenOf(['bm-storage.json', 'idrac.json', 'ssh-keys.json', 'fleet-tags.json']),
+    (Array.isArray(corps) ? corps : []).map((c) => String(c?.id ?? '')).sort(), [...mine].sort()])).digest('hex').slice(0, 32);
+}
+/** 화면(엣지 포탈)용 — 거부된 행의 이름 · 법인 · 사유(코드의 문구만 — 키 · 계정 이름은 싣지 않는다). 비밀 없음. */
+export function edgeAppliedSummary() {
+  const r = readAppliedState();
+  if (r.readError) return { unread: true, at: null, applied: null, rejected: null, removed: null, rejects: [] };
+  const n = (v) => (Number.isFinite(v) ? v : null);
+  const x = r.state.result || {};
+  return { at: r.state.at || null, applied: n(x.applied), rejected: n(x.rejected), removed: n(x.removed),
+    rejects: (r.state.rejects || []).map((j) => ({ name: j.name, corp: j.corp, reason: j.code === IDRAC_SKIPPED ? 'iDRAC 등록부가 받지 않았습니다(같은 주소의 다른 서버가 있거나 주소 꼴을 받지 않음).' : ROW_CODE[j.code] || '이 엣지가 받지 않았습니다.' })) };
+}
 
 /** 배포 행 → 템플릿 칸(분석 입력). 알 수 없는 칸은 버린다(edgeRowFromPlan 이 이미 정규화). */
 export function cellsOfEdgeRow(row) {
@@ -129,16 +153,21 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   const prev = readAppliedState();
   // 77회차 F3: 상태 파일 읽기 오류 — 이번 판은 적용하지 않는다(적용하면 끝에 빈 created 로 원본을 덮는다). 서명도 남기지 않는다.
   if (prev.readError) return { ok: false, applied: 0, rejected: 0, removed: 0, readError: true, reason: `적용 상태 파일(${APPLIED_FILE_NAME})을 읽지 못해(읽기 오류 — 원본은 그대로 있습니다) 이번 배포를 적용하지 않았습니다 — 파일 권한 · 소유자 · 디스크를 확인하세요(다음 인출에 다시 읽습니다)` };
+  const mine0 = (Array.isArray(myCorps) ? myCorps : []).map((x) => String(x)).filter(Boolean);
+  let retry = null;
   if (prev.ok && prev.state.appliedSig === sig && sig) {
-    if (!prev.state.lost) return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0 };
+    if (!prev.state.lost && (!prev.state.rejects.length || prev.state.retryGen === retryGenOf(corps, mine0))) return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0 };
+    if (!prev.state.lost) retry = new Set(prev.state.rejects.map((x) => lc(x.name)));   // 거부됐던 행만 다시 본다(받은 행을 사람이 엣지에서 고친 것은 되돌리지 않는다)
     // D-3 ②: 같은 판 — 다시 적용하지 않고 잃은 항목 확인만(풀리면 다음 인출부터 서명을 보고한다)
-    const lr = lostRemains(Dx, pending, new Set((Array.isArray(rows) ? rows : []).map((r) => lc(r?.name))));
-    if (!lr.remains) { try { writeAppliedState({ ...readRawForRewrite(), lost: false }); } catch { /* 다음 주기 */ } return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0 }; }
-    return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0, lost: true, reason: lostReason(lr.names) };
+    if (!retry) {
+      const lr = lostRemains(Dx, pending, new Set((Array.isArray(rows) ? rows : []).map((r) => lc(r?.name))));
+      if (!lr.remains) { try { writeAppliedState({ ...readRawForRewrite(), lost: false }); } catch { /* 다음 주기 */ } return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0 }; }
+      return { ok: true, skipped: true, applied: 0, rejected: 0, removed: 0, lost: true, reason: lostReason(lr.names) };
+    }
   }
   const lostBefore = !prev.ok || prev.state.lost === true;
   // 반증 F9 · 감사 L-9: 이 엣지의 수집 법인(베어메탈 성능 설정 corps)이 비면 '모름' — 적용하지 않고 서명도 남기지 않는다(다음 인출에 다시).
-  const mine = (Array.isArray(myCorps) ? myCorps : []).map((x) => String(x)).filter(Boolean);
+  const mine = mine0;
   if (!mine.length) return { ok: false, applied: 0, rejected: 0, removed: 0, noCorps: true, reason: '이 엣지의 수집 법인이 비어 있어(설정 › 베어메탈 성능) 서버 등록 배포를 적용하지 않았습니다' };
   const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r)).slice(0, 5000);
   // r3(R-N1): 행마다 중앙 승인(bindOk — 소유자 등급 + OTP 를 통과한 배포만 true)을 싣는다. 엣지 문맥은 이 값으로만 '소유자' 다 —
@@ -153,33 +182,51 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
     canUpdateExisting: (ex) => createdIds.has(String(ex.id)) || (!!ex.vcenterId && mine.includes(String(ex.vcenterId))) });
   if (unread.length) return { ok: false, applied: 0, rejected: 0, removed: 0, reason: `등록부를 읽지 못해 적용하지 않았습니다(${unread.join(', ')})` };
   const a = analyzeOnboardRows(parsedRows, ctx);
-  const rejects = a.rows.filter((r) => r.action === 'reject').map((r) => ({ name: r.name, code: r.code }));
+  const look = retry ? a.rows.filter((r) => retry.has(lc(r.name))) : a.rows;   // 분석은 전 행으로(행끼리 겹침 판정) · 적용은 볼 행만
+  const rejected0 = look.filter((r) => r.action === 'reject');
+  const rejects = rejected0.map((r) => ({ name: r.name, code: r.code }));
   const osBefore = new Set(Dx.BM.listBmServersRaw().map((s) => String(s.id)));
   const idrBefore = new Set(Dx.IDR.loadRegistry().map((s) => String(s.id)));
-  const res = applyOnboard(a.rows, { D: Dx, by: 'central-deploy', now, isEdge: true });
+  const res = applyOnboard(look, { D: Dx, by: 'central-deploy', now, isEdge: true });
   // 반증 F7: 만든 항목은 **적용 전후 비교**로 남긴다 — 중간(iDRAC 단계) 실패여도 이미 만든 OS 항목이 '손으로 만든 것' 으로 바뀌지 않게.
-  const rowNames = new Set(a.rows.filter((r) => r.plan).map((r) => lc(r.name)));
+  const rowNames = new Set(look.filter((r) => r.plan).map((r) => lc(r.name)));
   for (const s0 of Dx.BM.listBmServersRaw()) if (!osBefore.has(String(s0.id)) && rowNames.has(lc(s0.name))) created[lc(s0.name)] = { ...(created[lc(s0.name)] || {}), os: s0.id };
   for (const s0 of Dx.IDR.loadRegistry()) if (!idrBefore.has(String(s0.id)) && rowNames.has(lc(s0.name))) created[lc(s0.name)] = { ...(created[lc(s0.name)] || {}), idrac: s0.id };
   if (!res.ok) {
-    try { writeAppliedState({ sig: prev.ok ? prev.state.appliedSig : '', ...(lostBefore ? { lost: true, lostSince: prev.state.lostSince || now } : {}), at: now, created, result: prev.state.result || null, rejects: rejects.slice(0, 200), lastError: String(res.reason || '').slice(0, 200) }); } catch { /* 다음 주기 */ }
+    try { writeAppliedState({ sig: prev.ok ? prev.state.appliedSig : '', ...(lostBefore ? { lost: true, lostSince: prev.state.lostSince || now } : {}), at: now, created, result: prev.state.result || null, rejects: prev.state.rejects || [], lastError: String(res.reason || '').slice(0, 200) }); } catch { /* 다음 주기 */ }
     return { ok: false, applied: 0, rejected: rejects.length, removed: 0, reason: res.reason, rejects };
   }
   // 빠진 행 — 이 배포가 만든 것만 지운다(한 번씩 · 등록부마다 한 번 쓰기). 상태 파일을 못 읽었으면 지우지 않는다.
   let removed = 0; let removeFailed = false;
   const now2 = new Set(list.map((r) => lc(r.name)));
   if (prev.ok) {
-    const gone = Object.keys(created).filter((k) => !now2.has(k));
-    const osIds = gone.map((k) => created[k].os).filter(Boolean);
-    const idrIds = gone.map((k) => created[k].idrac).filter(Boolean);
+    // 69회차 R69M-3: 빠진 **쪽**도 — 이 엣지가 그 쪽을 담은 행을 적용한 적이 있을 때만(osRow · idracRow). 표지가 없는 옛 상태 파일의 항목은 예전처럼 행이 빠질 때만 지운다(올린 뒤 말없이 수집이 끊기지 않게)
+    const rowOf = new Map(list.map((r) => [lc(r.name), r]));
+    const inRow = (k, part) => String(rowOf.get(k)?.[`${part}Host`] ?? '').trim() !== '';
+    // 69회차 R69M-4: 이름을 바꿔 다시 올린 행은 앞 이름으로 만든 항목(같은 id)을 **갱신**했다 — 그 id 는 새 이름의 것이다(예전에는 '빠진 이름' 으로 방금 갱신한 항목을 지우고 거부 0건으로 알렸다)
+    for (const [part, reg] of [['os', Dx.BM.listBmServersRaw()], ['idrac', Dx.IDR.loadRegistry()]]) {
+      const nameOf = new Map(reg.map((x) => [String(x.id), lc(x.name)]));
+      for (const k of Object.keys(created)) {
+        const to = created[k][part] ? nameOf.get(String(created[k][part])) : '';
+        if (!to || to === k || !inRow(to, part)) continue;
+        created[to] = { ...(created[to] || {}), [part]: created[k][part] };   // 새 이름에 다른 id 의 항목이 이미 있으면 분석이 겹침으로 거부한다 — 여기 오지 않는다
+        const { [part]: _id, [`${part}Row`]: _row, ...rest } = created[k]; void _id; void _row;
+        created[k] = rest;
+      }
+    }
+    const goneIds = (part) => Object.keys(created).filter((k) => created[k][part] && (!now2.has(k) || (created[k][`${part}Row`] === true && !inRow(k, part)))).map((k) => created[k][part]);
+    const osIds = goneIds('os'); const idrIds = goneIds('idrac');
     let osOk = true; let idrOk = true;
     if (osIds.length) { const r = Dx.BM.applyBmServerBatch([], { removeIds: osIds, now }); osOk = !!r?.ok; if (osOk) removed += (r.removed || []).length; }
     if (idrIds.length) { const r = typeof Dx.IDR.removeServersBatch === 'function' ? Dx.IDR.removeServersBatch(idrIds) : { ok: false }; idrOk = !!r?.ok; if (idrOk) removed += (r.removed || []).length; }
     // v2.954(점검 D-3 ①): 실패한 등록부의 항목은 created 에 남긴다(다음 인출에 다시 지운다 — 예전에는 지우지 못해도 목록에서 뺐다)
-    for (const k of gone) {
+    const cut = [['os', new Set(osOk ? osIds : [])], ['idrac', new Set(idrOk ? idrIds : [])]];
+    for (const k of Object.keys(created)) {
       const c = { ...created[k] };
-      if (osOk) delete c.os;
-      if (idrOk) delete c.idrac;
+      for (const [part, ids] of cut) {
+        if (ids.has(c[part])) { delete c[part]; delete c[`${part}Row`]; }
+        if (c[part] && inRow(k, part)) c[`${part}Row`] = true;
+      }
       if (c.os || c.idrac) created[k] = c; else delete created[k];
     }
     removeFailed = !osOk || !idrOk;
@@ -187,10 +234,16 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   // D-3 ②: 만든 항목 목록을 잃은 판(이번 판 · 앞 판) — 중앙 제거 대기 이름이 이 엣지에 남아 있으면 서명 보고를 막는다
   let lost = lostBefore; let lr = { names: [] };
   if (lost) { lr = lostRemains(Dx, pending, now2); lost = lr.remains; }
-  const result = { applied: (res.applied?.os || 0) + (res.applied?.idrac || 0), rejected: rejects.length, removed, at: now };
+  // 69회차 R69W-1: 분석은 지났는데 등록부가 받지 않은 iDRAC 행도 거부다 — 중앙이 '거부 0건' 을 보고 보관한 중앙 항목을 지운다
+  //   이름을 모르는 앞 판의 거부(옛 상태 파일은 200행까지만 적었다)는 다시 보지 못했으므로 계속 센다 — 0 으로 줄이면 중앙이 보관을 지운다.
+  const was = retry ? prev.state.result || {} : {};
+  const unnamed = retry ? Math.max(0, (Number(was.rejected) || 0) - prev.state.rejects.length) : 0;
+  const rejected = rejects.length + (Number(res.applied?.idracSkipped) || 0) + (Number(res.applied?.blocked) || 0) + unnamed;
+  const result = { applied: (Number(was.applied) || 0) + (res.applied?.os || 0) + (res.applied?.idrac || 0), rejected, removed: (Number(was.removed) || 0) + removed, at: now };
+  const left = [...rejected0.map((r) => ({ name: r.name, corp: r.corp || '', code: r.code })), ...(res.skippedNames || []).map((name) => ({ name, corp: look.find((r) => r.name === name)?.corp || '', code: IDRAC_SKIPPED }))];
   // ① 제거가 실패한 판은 새 서명을 남기지 않는다(직전 판 유지 → 다음 인출에 다시 적용 · 제거 · 중앙 제거 대기도 그대로)
   const keepSig = removeFailed ? (prev.ok ? prev.state.appliedSig : '') : sig;
-  try { writeAppliedState({ sig: keepSig, ...(lost ? { lost: true, lostSince: prev.state.lostSince || now } : {}), at: now, created, result, rejects: rejects.slice(0, 200), ...(removeFailed ? { lastError: '빠진 행 제거 실패' } : {}) }); } catch (e) { return { ok: false, ...result, reason: `적용 상태를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)})`, rejects }; }
+  try { writeAppliedState({ sig: keepSig, ...(lost ? { lost: true, lostSince: prev.state.lostSince || now } : {}), at: now, created, result, rejects: left.slice(0, 5000), retryGen: retryGenOf(corps, mine), ...(removeFailed ? { lastError: '빠진 행 제거 실패' } : {}) }); } catch (e) { return { ok: false, ...result, reason: `적용 상태를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)})`, rejects }; }
   if (removeFailed) return { ok: false, ...result, reason: '배포에서 빠진 항목을 등록부에서 지우지 못했습니다 — 적용 서명을 보고하지 않고 다음 인출에 다시 지웁니다', rejects };
   return { ok: true, ...result, rejects, ...(lost ? { lost: true, reason: lostReason(lr.names) } : {}) };
 }

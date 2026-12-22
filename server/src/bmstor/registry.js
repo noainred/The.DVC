@@ -278,6 +278,25 @@ export function applyBmServerBatch(inputs = [], { now = Date.now(), removeIds = 
   return { ok: true, results, removed };
 }
 
+/**
+ * 69회차 R69W-1: 보관해 둔 항목(중앙 → 엣지 이동 취소)을 **원래 모습 그대로** 되살린다 — 부르는 곳은 `bmusage/onboard/moveHold.js` 하나.
+ *   이 등록부에 있던 (주소 · 키 · 공통 계정) 묶음 그대로라 새 묶음이 아니다(choke point 를 지나지 않는다). 같은 id · 같은 주소(host:port)가 이미 있으면 넣지 않는다.
+ */
+export function restoreServersRaw(entries = []) {
+  const data = load();
+  if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'OS 계정 등록부(bm-storage.json)를 읽지 못해 되살리지 않았습니다.' };
+  const before = data.servers;
+  const addr = (s) => `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}`;
+  const ids = new Set(before.map((s) => String(s.id))); const addrs = new Set(before.map(addr));
+  const add = []; const skipped = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (ids.has(String(e.id)) || addrs.has(addr(e))) { skipped.push(e.id); continue; }
+    ids.add(String(e.id)); addrs.add(addr(e)); add.push(structuredClone(e));
+  }
+  if (add.length) { data.servers = before.concat(add); try { persist(); } catch (e) { data.servers = before; throw e; } }
+  return { ok: true, restored: add.map((s) => s.id), skipped };
+}
+
 /** 7b: 키 · 공통 계정 참조 수(사용처) — 원본에서 센다. */
 export function bmServerRefCounts() {
   const byKey = new Map(); const byAcc = new Map();

@@ -551,6 +551,8 @@
      다른 묶음에 쓰는 CSV 행(`importAnalyze` binds) · `POST /tools/bm-storage/servers` 의 keyRef · credRef(`bmstor.js bmBindCheck` — 존재 · 퇴역 · 종류 확인) · iDRAC 공통 계정 사본 ·
      엣지 배포 행은 **설정 소유자 등급 + 본인 OTP**(`runGate(requireSettingsOwner)` → 서명 대조 → `runGate(reauth)` 마지막). 비소유자 · 범위 관리자는 **계정 · 키를 찾기 전에** `bind-owner-only`
      (다른 법인 계정 · 없는 키를 가르는 오라클 없음) — 개별 계정(개별:계정명)으로만 올린다. 주소 · 묶음이 그대로인 행은 묶음이 아니다(변화 없음).
+     (2026-12-22 랙 69회차 R69M-6) **iDRAC 공통 비밀번호를 복사하는 행은 소유자 등급만** — 사본 기록(`copies`)은 항목 id 뿐이라 주소를 손으로 바꾼 항목도 '묶음 아님' 으로 보여, 비소유자가 공통 비밀번호를 새 주소로 받을 수 있었다.
+     사본이 지금 계정과 다르면 늘 묶음(OTP) · 비소유자 행은 저장값 그대로(`idrac-cred-owner`)이고 같은지도 말하지 않는다(비밀번호 맞히기). 회귀 `rackR69M5fix1221`.
      공통 계정을 쓰면 접속 계정명은 **계정 쪽**(F19) · 퇴역 키는 접속에 쓰지 않는다(`keyMaterial` key-retired). 회귀 `bmOnboard7bReview` ① ⑨ · 변이 N1~N6.
      감사 권고 ②(peerTrust 를 경로별로 강제 — observe 정책에서도 미승인 상대에 저장 비밀을 보내지 않기)는 **이번에 하지 않았다** — 묶는 권한을 소유자 + OTP 로 올려
      권한 상승 경로(범위 · 비소유자 관리자가 비밀의 행선지를 고르는 것)가 닫혔고, 소유자 자신이 observe 정책에서 새 주소에 묶는 것은 의도된 동작이다. 화면이 'observe 면 첫 접속에 지문 승인 없이 보낸다' 를 밝힌다.
@@ -570,6 +572,9 @@
      (중앙 적용이 묶음 행에만 싣고, 묶음 칸 — 주소 · 이름 — 이 그대로인 갱신만 앞 승인을 잇는다). 엣지 쪽 기존 항목을 중앙이 모르므로 '잇는'(os_cred 빈칸 + os_key) 배포 행은
      늘 묶음으로 본다 · 다른 엣지로 옮기는 행은 그 엣지에겐 새 묶음. 회귀 `bmOnboard7bReview` ⑩(h18 — 비소유자 · 범위 관리자 · 가짜 sshd 수신 0) ⑪(h20 — choke point ·
      일괄 · 온보딩 · 엣지) ⑫(스윕) · 변이 R1~R10. 키 회전(`replaceBmServerKeyRefs` — 같은 주소의 키 교체, 소유자 + OTP 라우트)은 choke point 를 지나지 않는다(주소 불변).
+     (2026-12-22 랙 69회차 R69W-1) **엣지로 옮기는 중인 중앙 항목 보관**(`onboard/moveHold.js` · `bm-onboard-hold.json` — 0600 · 봉인 · `SECRET_FILES` · `.gitignore` · 복원 분류 OPEN)은 등록부 항목 원본(비밀 포함)을 둔다 —
+     응답 · 감사 · 로그에는 `holdSummary`(이름 · 법인 · 엣지 · 시각 · 종류)만. 되살리기 `restoreServersRaw`(bm-storage · iDRAC)는 이 등록부에 있던 (주소 · 비밀 · 참조) 묶음 **그대로**라 choke point 를 지나지 않는다 —
+     부르는 곳은 moveHold.js 하나 · 요청이 준 값으로 부르지 말 것. 관리자 라우트 `held/restore` 는 이름만 받는다(조회 밖 404 → 쓰기 밖 403).
      (베어메탈 사용률 점검 4회차 D1) **키 배치 판정도 쓰기 때 같은 하나**: 키 폴더(법인 · 서버) 밖 키를 서버에 묶는 쓰기는 거부한다 — 온보딩 분석(중앙 · 엣지 적용 공통 — 행 `key-folder`) ·
      `bmBindCheck`(409 — 소유자 · OTP 게이트 **전**이라 OTP 를 소모하지 않는다) · 회전(B-4 `placementConflicts`). 판정은 `onboard/placement.js keyPlacementIssue`(refs 가 다시 내보낸다 — 접속 때 resolveOsAuth 와 같은 함수) ·
      효력 키는 적용 본문 그대로의 참조(`bindOfWrite` cred · key → 공통 계정 기본 키 · 비밀번호 고정이면 없음). 허용 기능 제한은 경고만(분석 행 · 회전 결과 — 메인 결정). 거부 문구에 키 폴더 값 · 키 이름을 싣지 않는다.

@@ -46,7 +46,8 @@ export async function pullBmOnboardNow({ fetchImpl = resilientFetch, apply = nul
     const q = new URLSearchParams({ agent: config.agent.name, applied: st.sig || '' });
     // 결정 A3 — 읽기 오류(손상 아님)만 표지. 그때 결과 수는 못 읽은 값이라(0 이 아니다) 싣지 않는다 — 중앙은 null(화면 '—'). 손상은 lost 로 남아 예전처럼 빈 서명('대기')
     if (rs.readError === true) q.set('unread', '1');
-    else { q.set('ok', String(Number(r0.applied) || 0)); q.set('rej', String(Number(r0.rejected) || 0)); q.set('rm', String(Number(r0.removed) || 0)); }
+    // 69회차 R69W-1: 거부 수를 모르면(결과 기록 없음) 싣지 않는다 — 예전에는 0 으로 채웠고, 중앙은 이제 '거부 0' 을 보고 보관한 중앙 항목을 지운다
+    else { q.set('ok', String(Number(r0.applied) || 0)); if (Number.isFinite(r0.rejected)) q.set('rej', String(r0.rejected)); q.set('rm', String(Number(r0.removed) || 0)); }
     const res = await fetchImpl(`${config.agent.centralUrl}/api/central/bm-onboard?${q}`, {
       method: 'GET', timeoutMs: 30_000, retries: 1,
       headers: { ...agentHeaders(config.agent.name), 'X-Central-Token': config.agent.centralToken, 'X-Agent-Version': currentVersion() },

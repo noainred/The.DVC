@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { ssrfBlockReason } from '../collector/registry.js'; // v2.537: 등록 시 SSRF 정적 가드
+import { hostnameBlockReason } from '../util/ssrfBlock.js'; // v2.537: 등록 시 SSRF 정적 가드(= collector/registry.js ssrfBlockReason — 69회차: 판정이 읽은 이름으로)
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { makeLoadError, autoWriteRefusal, manualRemoteWriteRefusal } from '../util/registryCore.js'; // v2.743(감사 EDGE-01): 형제 등록부와 같은 로드 오류 판정(corruptOnlyReason 포함) · v2.744(EDGE-03) 자동 저장 거절
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
@@ -27,7 +27,7 @@ import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
-import { canonIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
+import { canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
@@ -209,7 +209,10 @@ function normalize(body, existing = null) {
   //   이벤트 루프를 막았다(4만 자 0.69초 · 8만 자 2.4초 — O(n²)) · 그 host 는 그대로 등록부에 저장됐다. 루트 규칙 ‘길이를 먼저 자르고 선형으로’.
   if (host.length > HOST_MAX_LEN) return [null, `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자).`];
   // Accept a bare IP/hostname and normalize to https://host — 꼴은 `canonIdracHost` 하나(65회차 R65S-1 — 대소문자 · 역빗금 · 겹친 스킴 · 다른 스킴).
-  { const c = canonIdracHost(host); if (c.issue) return [null, c.issue]; host = c.host; }
+  // 69회차 R69L-1(구조 재설계): 판정이 URL 로 읽은 이름(`judged.name`)을 아래 SSRF 판정이 그대로 쓴다 — 같은 주소를 URL 로 다시 읽지 않는다(판정 하나에 URL 읽기 한 번).
+  const judged = judgeIdracHost(host);
+  if (judged.issue) return [null, judged.issue];
+  host = judged.host;
   // 160회차(155 F2 반증 — 재현): 상한은 **저장되는 꼴**(스킴을 붙인 뒤)에도 건다 — 위 검사만으로는 스킴 없는 2,041~2,048자 host 가 등록은 되고
   //   ‘https://’ 가 붙어 2,049자 넘게 저장돼, 그 뒤의 모든 수정(이름 · 사용 여부 · 병합 가져오기)이 저장값을 다시 읽다 '너무 깁니다' 로 거절됐다(지우기만 가능).
   if (host.length > HOST_MAX_LEN) return [null, `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자 — 스킴 포함).`];
@@ -217,7 +220,7 @@ function normalize(body, existing = null) {
   // 이 등록부는 v2.536 까지 host 를 **검사 없이** 받았다(형식 정규화만). 폴러가 그 host 로 Redfish
   // 자격증명(Basic/Digest)을 보내므로 등록 = 접속이다. bulkAddByIps·registerScanned 도 importServers
   // → normalize 를 지나므로 여기 한 곳이 전 경로를 덮는다(우회 경로를 만들지 말 것).
-  const ssrf = ssrfBlockReason(host);
+  const ssrf = hostnameBlockReason(judged.name);   // 69회차: = ssrfBlockReason(host)(저장 꼴은 늘 'http(s)://' · '?' '#' 없음) — URL 을 다시 읽지 않는다
   if (ssrf) return [null, `host 거부: ${ssrf}`];
 
   // hostNames: ESXi host name(s) this iDRAC maps to. Accept array or
@@ -309,6 +312,24 @@ export function removeServersBatch(ids = []) {
   saveRegistry(list.filter((s) => !drop.has(String(s.id))));
   dropDerivedCaches(removed);
   return { ok: true, removed };
+}
+
+/**
+ * 69회차 R69W-1: 보관해 둔 항목(중앙 → 엣지 이동 취소)을 **원래 모습 그대로** 되살린다 — 부르는 곳은 `bmusage/onboard/moveHold.js` 하나.
+ *   새 접속처 · 새 비밀을 받는 쓰기가 아니다(이 등록부에 있던 항목 그대로). 같은 id · 같은 주소(지금 꼴)가 이미 있으면 넣지 않는다(그 사이 사람이 다시 등록했다).
+ */
+export function restoreServersRaw(entries = []) {
+  const list = loadRegistry();
+  if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'iDRAC 등록부를 읽지 못해 되살리지 않았습니다.' };
+  const addr = (h) => canonIdracForm(String(h ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase();
+  const ids = new Set(list.map((s) => String(s.id))); const hosts = new Set(list.map((s) => addr(s.host)));
+  const restored = []; const skipped = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (ids.has(String(e.id)) || hosts.has(addr(e.host))) { skipped.push(e.id); continue; }
+    ids.add(String(e.id)); hosts.add(addr(e.host)); list.push(structuredClone(e)); restored.push(e.id);
+  }
+  if (restored.length) saveRegistry(list);
+  return { ok: true, restored, skipped };
 }
 
 export function removeServer(id) {
@@ -595,11 +616,13 @@ export async function testServer(body) {
   // normalize host the same way as save
   let host = String(entry.host).trim();
   if (host.length > HOST_MAX_LEN) return { ok: false, reason: `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자).` };   // 155회차: 정규식보다 먼저(등록 normalize 와 같은 상한)
-  { const c = canonIdracHost(host); if (c.issue) return { ok: false, reason: c.issue }; host = c.host; }   // 65회차: 저장(normalize)과 같은 꼴
+  const judged = judgeIdracHost(host);   // 65회차: 저장(normalize)과 같은 꼴 · 69회차: 이름도(아래 SSRF 판정 — URL 을 다시 읽지 않는다)
+  if (judged.issue) return { ok: false, reason: judged.issue };
+  host = judged.host;
   const normalized = { ...entry, host };
   // 전체 점검 33회차 F1(재현): 등록(normalize)과 같은 SSRF 정적 가드 — 예전에는 연결 테스트만 루프백 · 링크로컬 · 우회 표기를 그대로 찔렀다
   //   (IP 리터럴은 dispatcher 의 ssrfLookup 을 타지 않는다). 저장 비밀을 물려받는 테스트는 host 가 저장값이라 등록 때 이미 지났다.
-  { const ssrf = ssrfBlockReason(normalized.host); if (ssrf) return { ok: false, reason: `host 거부: ${ssrf}` }; }
+  { const ssrf = hostnameBlockReason(judged.name); if (ssrf) return { ok: false, reason: `host 거부: ${ssrf}` }; }
   const started = Date.now();
   try {
     if (entry.type === 'ome') {

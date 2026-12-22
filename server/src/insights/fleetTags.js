@@ -162,7 +162,7 @@ export function setFleetPurpose(key, value, { by = '', knownApps = [], knownRole
 
 /**
  * 7b 온보딩 일괄 — 분류 태그 · 용도/역할을 **한 번** 쓴다(1,000행이 1,000번 쓰지 않게). 검증은 setFleetTag · setFleetPurpose 와 같은 규칙.
- * @param {{key:string, tag?:string|null, purpose?:{apps?:string[], role?:string}|null}[]} items  tag/purpose 가 undefined 면 그 칸은 그대로
+ * @param {{key:string, tag?:string|null, purpose?:{apps?:string[], role?:string}|null}[]} items  tag/purpose 가 undefined 면 그 칸은 그대로 · purpose 안의 빈 apps · 빈 role 도 지금 값 그대로(purposePair = 지금 값이 있을 수 있는 쌍 행 — 읽기 순서와 같이 먼저 본다)
  * @returns {{ok:true, tags:number, purposes:number} | {ok:false, reason:string, index?:number}}
  */
 export function setFleetTagsBatch(items = [], { by = '', knownApps = [], knownRoles = [] } = {}) {
@@ -187,7 +187,11 @@ export function setFleetTagsBatch(items = [], { by = '', knownApps = [], knownRo
       if (apps && apps.some((a) => !PURPOSE_ID_RE.test(a) || !knownApps.includes(a))) return { ok: false, reason: '모르는 기능', index: i };
       const role = it.purpose.role ? String(it.purpose.role) : '';
       if (role && !knownRoles.includes(role)) return { ok: false, reason: '모르는 역할', index: i };
-      if (apps || role) { purposes[k] = { ...(apps ? { apps } : {}), ...(role ? { role } : {}), by: String(by || '').slice(0, 64), at: Date.now() }; np += 1; }
+      // 69회차 R69M-1: 역할만 적은 행이 지금 용도를(용도만 적은 행이 지금 역할을) 지웠다 — CSV 의 빈칸은 '그대로' 다
+      const pair = String(it.purposePair || '').trim().toLowerCase();
+      const cur = (pair && Object.hasOwn(purposes, pair) ? purposes[pair] : null) || (Object.hasOwn(purposes, k) ? purposes[k] : null) || {};
+      const apps1 = apps || (cur.apps?.length ? cur.apps : null); const role1 = role || cur.role || '';
+      if (apps || role) { purposes[k] = { ...(apps1 ? { apps: apps1 } : {}), ...(role1 ? { role: role1 } : {}), by: String(by || '').slice(0, 64), at: Date.now() }; np += 1; }
     }
   }
   try { atomicWriteFileSync(FILE, JSON.stringify(fileBody(tags, purposes), null, 2)); }

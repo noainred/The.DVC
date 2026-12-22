@@ -12,11 +12,12 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { toneVar } from './toneVar.js';
+import { agoText } from './relTime.js';
 import { downloadBlob } from './bmCapture.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText,
+  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -148,7 +149,7 @@ function AccountsSection({ manage, vcenters, keysRev }) {
       const body = { ...f, ...(f.id ? {} : { id: undefined }), password: f.password || undefined };
       const r = await postJson('/tools/bm-usage/accounts', body);
       if (r?.ok === false) { setMsg({ text: `저장하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      setMsg({ text: `저장했습니다 — ${r.account.name}${r.droppedSecrets?.length ? ` (법인 · 계정명이 바뀌어 ${r.droppedSecrets.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}${r.copiesStale ? ` · iDRAC ${r.copiesStale}대에 옛 비밀번호 사본이 있습니다 — 같은 CSV 를 다시 적용해야 새 비밀번호가 들어갑니다` : ''}`, tone: r.droppedSecrets?.length || r.copiesStale ? 'warn' : 'ok' });
+      setMsg({ text: `저장했습니다 — ${r.account.name}${r.droppedSecrets?.length ? ` (법인 · 계정명이 바뀌어 ${r.droppedSecrets.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}${r.copiesStale ? ` · iDRAC ${r.copiesStale}대에 옛 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 새 비밀번호가 들어갑니다(설정 소유자)` : ''}`, tone: r.droppedSecrets?.length || r.copiesStale ? 'warn' : 'ok' });
       setF(blank); load();
     } catch (e) { setMsg({ text: `저장하지 못했습니다 — ${errText(e)}`, tone: 'bad' }); setF((x) => ({ ...x, otp: '' })); }
     finally { setBusy(false); }
@@ -248,7 +249,7 @@ function ImportSection({ onApplied }) {
   return (
     <section className="bmob-sec">
       <h4>CSV · Excel 로 서버 등록</h4>
-      <p className="bmo-note"><BoldText text={'한 장의 표가 iDRAC 등록부 · OS 계정 등록부 · 분류 태그로 나뉘어 들어갑니다(새 등록부 없음). **비밀번호 · 키 내용이 든 행은 거부**합니다 — 자격 칸에는 공통 계정 · SSH 키 **이름**만 적습니다. 파일은 서버에 보관하지 않습니다. 적용 전에 판정을 전부 보여 주고, 적용은 같은 파일을 서버가 다시 분석해 판정이 같을 때만 합니다.'} /></p>
+      <p className="bmo-note"><BoldText text={'한 장의 표가 iDRAC 등록부 · OS 계정 등록부 · 분류 태그로 나뉘어 들어갑니다(새 등록부 없음). **비밀번호 · 키 내용이 든 행은 거부**합니다 — 자격 칸에는 공통 계정 · SSH 키 **이름**만 적습니다. 이미 등록된 서버를 다시 올리면 **빈칸은 지금 값 그대로**입니다(비워서 지우지 않습니다). 파일은 서버에 보관하지 않습니다. 적용 전에 판정을 전부 보여 주고, 적용은 같은 파일을 서버가 다시 분석해 판정이 같을 때만 합니다.'} /></p>
       {csvOk ? (
         <div className="bmob-acts">
           <button className="btn" type="button" onClick={() => downloadFile('/tools/bm-usage/onboard/template.csv', 'bm-onboard-template.csv').catch(() => {})}>템플릿 내려받기(CSV)</button>
@@ -296,16 +297,47 @@ function ImportSection({ onApplied }) {
 }
 
 /* ── 엣지 배포 목록(중앙) ─────────────────────────────────────────── */
+/** 엣지 포탈에서만: 중앙이 보낸 서버 등록을 어떻게 받았는가 — 거부한 행과 까닭(69회차 R69W-1). */
+function EdgeReceived({ r }) {
+  const v = edgeReceivedText(r);
+  if (!v) return null;
+  const rejects = r.rejects || [];
+  return (
+    <section className="bmob-sec">
+      <h4>중앙이 보낸 서버 등록</h4>
+      <p className="bmo-note"><span style={{ color: toneVar(v.tone) }}>{v.text}</span>{r.at ? ` · ${agoText(r.at)}` : ''}</p>
+      {rejects.length > 0 && (
+        <div className="bmob-held">
+          <p className="bmo-note">거부한 행은 등록하지 않았습니다. 까닭(공통 계정 · 키 · 수집 법인 등)을 이 포탈에서 고치면 다음 인출 때 그 행만 다시 봅니다.</p>
+          <STable minWidth={480} limit={500} className="bmo-t" style={{ fontSize: 12 }}>
+            <thead><tr><th>name</th><th>법인</th><th>까닭</th></tr></thead>
+            <tbody>{rejects.map((x, i) => (
+              <tr key={`${x.name}#${i}`}><td className="bmo-name" data-sort={x.name}>{x.name}</td><td data-sort={x.corp}>{x.corp || '—'}</td><td data-sort={x.reason} style={{ whiteSpace: 'normal' }}>{x.reason}</td></tr>
+            ))}</tbody>
+          </STable>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EdgeRowsSection({ rev }) {
   const [st, load] = useLoad('/tools/bm-usage/onboard/edge-rows');
   useEffect(() => { if (rev) load(); }, [rev]);   // eslint-disable-line react-hooks/exhaustive-deps -- 적용 뒤 신호에만 다시 읽는다
   const [msg, setMsg] = useState('');
   const agents = st.resp?.agents || [];
-  if (st.resp?.edge) return null;
+  if (st.resp?.edge) return <EdgeReceived r={st.resp.received} />;
   const remove = async (agent, name) => {
-    if (!window.confirm(`${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.`)) return;
+    if (!window.confirm(`${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.${held.some((h) => h.name.toLowerCase() === name.toLowerCase()) ? ' 보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다.' : ''}`)) return;
     try { const r = await delJson(`/tools/bm-usage/onboard/edge-rows?agent=${encodeURIComponent(agent)}&name=${encodeURIComponent(name)}`); setMsg(r?.ok === false ? `빼지 못했습니다 — ${r.reason}` : `뺐습니다 — ${agent} / ${name}`); load(); }
     catch (e) { setMsg(`빼지 못했습니다 — ${errText(e)}`); }
+  };
+  // 69회차 R69W-1: 엣지로 옮기는 중인 중앙 항목(보관) — 엣지가 답하지 않으면 배포에서 뺀 뒤 여기서 되살린다
+  const held = st.resp?.held || [];
+  const restore = async (name) => {
+    if (!window.confirm(`${name} 의 중앙 등록을 되살립니다 — 엣지가 아직 이 서버를 수집하고 있으면 두 곳이 같은 서버를 엽니다.`)) return;
+    try { const r = await postJson('/tools/bm-usage/onboard/held/restore', { name }); setMsg(r?.ok === false ? `되살리지 못했습니다 — ${r.reason}` : `되살렸습니다 — ${name}${r?.skipped ? `(이미 같은 주소로 등록된 ${r.skipped}건은 넣지 않았습니다)` : ''}`); load(); }
+    catch (e) { setMsg(`되살리지 못했습니다 — ${errText(e)}`); }
   };
   if (st.err) return <section className="bmob-sec"><h4>엣지 배포 목록</h4><ErrorBox error={st.err} /></section>;
   return (
@@ -329,6 +361,25 @@ function EdgeRowsSection({ rev }) {
           </details>
         );
       })}
+      {st.resp?.heldUnreadable && <p className="bmo-note" style={{ color: toneVar('bad') }}>옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을 읽지 못했습니다 — 몇 대인지 모릅니다(권한 · 디스크 확인).</p>}
+      {held.length > 0 && (
+        <div className="bmob-held">
+          <p className="bmo-note"><BoldText text={`**중앙 등록 보관 중 ${numOr(held.length)}대** — 엣지로 옮긴 서버의 중앙 등록(저장된 비밀 포함)입니다. 수집 · 목록에는 나오지 않습니다.`} /></p>
+          <STable minWidth={640} className="bmo-t" style={{ fontSize: 12 }}>
+            <thead><tr><th>name</th><th>엣지</th><th>보관한 등록</th><th>보관 시각</th><th>상태</th><th data-nosort>동작</th></tr></thead>
+            <tbody>{held.map((h) => {
+              const v = heldStateText(h, agents);
+              return (
+                <tr key={h.name}><td className="bmo-name" data-sort={h.name}>{h.name}</td><td data-sort={h.agent}>{h.agent || '—'}</td>
+                  <td data-sort={`${h.idrac ? 1 : 0}${h.os ? 1 : 0}`}>{[h.idrac && 'iDRAC', h.os && 'OS'].filter(Boolean).join(' + ') || '—'}</td>
+                  <td data-sort={h.at || ''} style={{ whiteSpace: 'nowrap' }}>{h.at ? agoText(h.at) : '—'}</td>
+                  <td data-sort={v.text} style={{ color: toneVar(v.tone), whiteSpace: 'normal' }}>{v.text}</td>
+                  <td data-nosort>{v.canRestore ? <button type="button" className="btn btn-sm" onClick={() => restore(h.name)}>중앙으로 되살리기</button> : '—'}</td></tr>
+              );
+            })}</tbody>
+          </STable>
+        </div>
+      )}
       {msg && <p className="bmo-note" role="status">{msg}</p>}
     </section>
   );

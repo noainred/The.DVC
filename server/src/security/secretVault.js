@@ -104,6 +104,7 @@ export const SECRET_FILES = [
   // 7b 감사 L-4: 온보딩 적용 직전 스냅샷(원본 바이트 = 봉인 그대로) — 봉인 방식 전환 · 평문 점검이 이 사본도 같이 다루게.
   'onboard-prev/bm-storage.json',
   'onboard-prev/idrac.json',
+  'bm-onboard-hold.json',          // 69회차 R69W-1: 엣지로 옮기는 중인 중앙 등록부 항목(비밀번호 포함) 보관(bmusage/onboard/moveHold.js)
 ];
 
 /**

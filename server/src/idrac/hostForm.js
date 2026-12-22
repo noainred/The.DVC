@@ -52,6 +52,11 @@ import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 
  * 68회차 R68S-2(S 재현 · 67회차 R67S-1 이 만든 것): `idracHostStages` 가 다음 단계가 '<낱말>://' 스킴 떼기인 중간 꼴('https://ssh://x' — URL 이름이 스킴 낱말 'ssh')도 더해
  *   랙 재료가 공개 낱말을 가렸다. 이제 중간 꼴은 **다음 단계가 스킴 흉내 떼기**('idrac//' · 'idrac:/' — 사람이 적은 한 마디 이름일 수 있다)이거나 '://' 앞이 이름 꼴
  *   (점 · 숫자 · 하이픈 — 'idrac-01.example://')일 때만 더한다. '://' 앞 글자뿐 낱말은 스킴으로 본다(65 판과 같다 — rack.md 68회차 '타협한 것').
+ * 69회차 구조 재설계(R69L-1 — L 재현 · 66회차 ④ ⑤ 가 만든 것 · 67 · 68회차가 덜 고친 갈래 · 사용자 결정 '구조 재설계'): 판정 하나가 URL 을 세 번 읽었다
+ *   (④ 이름 · ⑤ 뼈대 이름 · 등록부 SSRF — 이름 한자 · userinfo 전각 확장이면 IDNA · 퍼센트 부호가 읽을 때마다 들어 5천 행 온보딩 적용이 5~6초 멈췄다).
+ *   이제 **URL 은 판정마다 한 번**(`urlNameHead` — 권한부까지)만 읽고 ④ · ⑧ · 등록부 SSRF(`util/ssrfBlock.js hostnameBlockReason`)가 그 이름(`name`)을 쓴다.
+ *   ⑤ 는 URL 을 다시 읽지 않고 **글자로** 대조한다 — 뼈대를 같은 규칙(`canonIdracCore`)으로 읽은 접속처 글(`hostTextOf` — 이름 · 포트)이 원래 접속처 글의 뼈대와 같아야 한다
+ *   (숨은 글자 · 전각 글자가 구조(빗금 · 콜론 · '@')를 만들거나 지우면 두 글이 갈린다 — 같은 구조면 IDNA 가 이름에서 같은 일을 한다 · 판정 근거는 rack.md 69회차).
  */
 const HTTP_SCHEME = /^(https?):[/\\]+/i;                       // URL 이 http · https 에서 읽는 꼴 — 스킴 뒤 빗금 · 역빗금 묶음
 const OTHER_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]{0,31}):[/\\]{2}/;   // 그 밖의 스킴('ssh://' · 'ftp:\\')
@@ -95,6 +100,9 @@ const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 // 67회차 R67S-2: ⑤ 뼈대에서 지우는 글자 — 기본 무시 글자 전부, 단 글자 · 결합 문자 바로 뒤의 ZWNJ · ZWJ 는 남긴다(URL 이 문맥 규칙(비라마 뒤 · 아랍 잇기)으로 이름에 남기는 자리 —
 //   지우면 빗금 · 콜론 · 점이 붙는 것은 앞이 구조 글자일 때뿐이라 구조를 숨기지 못한다 · 'क्<ZWJ>.example' 처럼 마디 끝 비라마 뒤도 URL 이 받는다 — 67회차 메인 변이 S11)
 const BONE_DROP = /(?<![\p{L}\p{M}])[\u200C\u200D]|(?![\u200C\u200D])\p{Default_Ignorable_Code_Point}/gu;
+// 69회차: 뼈대가 지우는 ZWNJ · ZWJ — URL 이 이름을 읽었다면 그 글자를 **이름에 남긴다**(다른 무시 글자는 URL 도 지운다) → 눈과 이름이 다르다. 글자 대조(⑤)가 이것 하나만 따로 본다
+//   (첫 판은 빠뜨려 '비라마 + ZWJ + ZWNJ' 이름을 받았다 — 옛 판과 무작위 60만 개 대조에서 108개가 갈려 찾았다).
+const LOOSE_JOINER = /(?<![\p{L}\p{M}])[\u200C\u200D]/u;
 const urlNameOf = (host) => { try { return new URL(host).hostname; } catch { return null; } };   // 형식 오류(null)는 부르는 쪽(등록 · 연결 시험)이 따로 거절한다
 /**
  * 68회차 R68L-1: URL 이 읽는 이름을 **권한부 끝 글자까지만** 잘라 읽는다 — URL 은 경로의 비 ASCII 글을 퍼센트 부호로 바꾸느라 긴 경로(NFKC 로 18배 늘어난 뼈대 —
@@ -146,7 +154,16 @@ export function savedCarryKey(saved) {
  */
 export function canonIdracForm(raw) { return canonIdracCore(raw); }
 
+/** 등록 · 연결 시험의 판정 — `{ host, issue, nested }`(모양은 65회차부터 그대로). URL 이 읽은 이름까지 받으려면 `judgeIdracHost`(69회차). */
 export function canonIdracHost(raw) {
+  const { name, ...r } = judgeIdracHost(raw);
+  void name;
+  return r;
+}
+/**
+ * 69회차 구조 재설계: 판정 + URL 이 읽은 이름(`name` — 판정이 URL 을 읽기 전에 거절하면 없다 · 못 읽으면 null). 등록부는 이 이름으로 SSRF 를 본다(URL 을 다시 읽지 않는다).
+ */
+export function judgeIdracHost(raw) {
   const c = canonIdracCore(raw);
   if (c.issue) return c;
   if (nameTooLong(c.host)) return { ...c, issue: NAME_LONG_REASON };   // ⑨(67회차 R67L-1) — URL 읽기(IDNA) 전에
@@ -154,18 +171,20 @@ export function canonIdracHost(raw) {
   // ⑩(68회차 R68L-1) — 아래 판정은 글 길이에 비례한다. 저장하는 꼴(c.host — 스킴 없는 값은 'https://' 가 붙는다)도 같은 상한이어야
   //   저장값을 다시 판정할 때(이름 · 사용 여부만 고치는 갱신 · 병합) 같은 사유로 잠기지 않는다(68회차 메인 정정 — 첫 판은 넣은 글만 재서 스킴 없는 293~300자를 받고 301~308자로 저장한 뒤 모든 갱신을 거절했다 · 160회차 R2 와 같은 갈래)
   if (plain.length > HOST_JUDGE_MAX || c.host.length > HOST_JUDGE_MAX) return { ...c, issue: HOST_LONG_REASON };
-  const name = urlNameHead(c.host);   // 68회차 R68L-1: 권한부까지만 읽는다(이름은 같다)
-  if (name === 'http' || name === 'https') return { ...c, issue: SCHEME_LIKE_REASON };   // ④
-  if (WHITE_SPACE.test(plain)) return { ...c, issue: SPACE_REASON };   // ⑥
-  if (ORPHAN_MARK.test(plain)) return { ...c, issue: ORPHAN_MARK_REASON };   // ⑦
-  if (MARK_RUN_LONG.test(plain)) return { ...c, issue: MARK_RUN_REASON };   // ⑦ 다음(68회차 R68L-1) — 아래 NFKC 가 연속 길이의 제곱이 들지 않게
+  // 69회차 구조: URL 읽기는 이 한 번뿐(권한부까지 — 68회차 R68L-1) — ④ · ⑧ · 등록부 SSRF 가 이 이름을 쓴다(null = URL 이 못 읽는 값 — 등록부가 형식 오류로 거절한다)
+  const name = urlNameHead(c.host);
+  if (name === 'http' || name === 'https') return { ...c, name, issue: SCHEME_LIKE_REASON };   // ④
+  if (WHITE_SPACE.test(plain)) return { ...c, name, issue: SPACE_REASON };   // ⑥
+  if (ORPHAN_MARK.test(plain)) return { ...c, name, issue: ORPHAN_MARK_REASON };   // ⑦
+  if (MARK_RUN_LONG.test(plain)) return { ...c, name, issue: MARK_RUN_REASON };   // ⑦ 다음(68회차 R68L-1) — 아래 NFKC 가 연속 길이의 제곱이 들지 않게
   const bone = plain.normalize('NFKC').replace(BONE_DROP, '');
-  if (name !== null && bone !== plain) {   // ⑤ 뼈대가 다를 때만(거의 모든 값은 ASCII — 한 번 비교)
+  if (name !== null && bone !== plain) {   // ⑤ 뼈대가 다를 때만(거의 모든 값은 ASCII — 한 번 비교) · 69회차: URL 을 다시 읽지 않고 접속처 글로 대조
     const k = canonIdracCore(bone);
-    if (k.issue || urlNameHead(k.host) !== name) return { ...c, issue: READ_DIFF_REASON };
+    const h = hostTextOf(c.host).normalize('NFKC');
+    if (k.issue || LOOSE_JOINER.test(h) || hostTextOf(k.host) !== h.replace(BONE_DROP, '')) return { ...c, name, issue: READ_DIFF_REASON };
   }
-  if (name !== null && IPV4_NAME.test(name) && typedHostOf(c.host) !== name) return { ...c, issue: NONCANON_IP_REASON };   // ⑧(67회차 R67S-3)
-  return c;
+  if (name !== null && IPV4_NAME.test(name) && typedHostOf(c.host) !== name) return { ...c, name, issue: NONCANON_IP_REASON };   // ⑧(67회차 R67S-3)
+  return { ...c, name };
 }
 /** 적은 글자의 이름 부분(⑧ 대조용) — 스킴 뒤 첫 '/' 앞에서 userinfo('@' 앞) · 포트(마지막 ':' 뒤) · 끝 점 하나를 뗀다(URL 이 IPv4 로 읽은 값이라 IPv6 괄호는 없다 · 선형). */
 function typedHostOf(host) {
@@ -223,7 +242,9 @@ const nameTooLong = (h) => namePartOf(h).length > NAME_MAX;
 /**
  * 67회차 R67S-1: 떼는 단계마다 나온 꼴(겹친 스킴 · 스킴 흉내를 하나씩 뗄 때마다) — 랙 가림 재료(`rack/material.js hostFormsOf`)가 **모두 더한다**
  *   (글자뿐인 한 마디 이름 + 빈 포트 · 빈 마디는 스킴 흉내와 꼴이 같아 떼므로, 사람이 적은 이름이 중간 단계에 있을 수 있다 — 더하기만 · 빼지 않는다).
- *   마지막 꼴(= `canonIdracHost(raw).host`)은 늘 싣고, 중간 꼴은 URL 이 읽는 이름이 원문 · 마지막 꼴과 다를 때만(같은 이름이면 원문 · 마지막 꼴이 이미 준다 — 재료를 불리지 않는다).
+ *   마지막 꼴(마지막으로 뗀 뒤 끝 빗금만 지운 꼴)은 늘 싣고, 중간 꼴은 URL 이 읽는 이름이 원문 · 마지막 꼴과 다를 때만(같은 이름이면 원문 · 마지막 꼴이 이미 준다 — 재료를 불리지 않는다).
+ *   69 정정(S 관찰 3): 예전 머리말은 마지막 꼴을 '= canonIdracHost(raw).host' 라 했는데 사실이 아니다 — 끝 빗금 앞의 숨은 글자 · 공백(BOM · NBSP · ZWSP)은 여기 남고
+ *     판정 꼴만 `tailTrimmed` 로 지운다. 가림 재료는 눈(cleanTag)이 같은 이름으로 읽어 결과가 같다(회귀 rackR69Sfix1221).
  */
 export function idracHostStages(raw) {
   const stages = [];

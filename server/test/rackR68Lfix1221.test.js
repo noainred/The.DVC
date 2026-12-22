@@ -132,15 +132,17 @@ test('R68L-1 ③ 비용 — 받는 꼴은 길이에 선형(2배 길이 < 3배) �
   assert.ok(lr.best < 3, `결합 문자 연속 130 → 260 자 ${(lr.ta / 1e3).toFixed(1)} → ${(lr.tb / 1e3).toFixed(1)}µs`);
 });
 
-test('R68L-1 ④ 배선 — ⑩ 은 ⑨ 바로 뒤 · URL 읽기 전 · 결합 문자 연속은 NFKC 앞 · ⑤ 의 이름도 권한부까지만', () => {
+test('R68L-1 ④ 배선 — ⑩ 은 ⑨ 바로 뒤 · URL 읽기 전 · 결합 문자 연속은 NFKC 앞 · ⑤ 는 URL 을 다시 읽지 않는다(69회차)', () => {
   const hf = stripComments(fs.readFileSync(new URL('../src/idrac/hostForm.js', import.meta.url), 'utf8'));
-  const body = hf.slice(hf.indexOf('export function canonIdracHost('), hf.indexOf('function typedHostOf('));
+  const body = hf.slice(hf.indexOf('export function judgeIdracHost('), hf.indexOf('function typedHostOf('));
   const at = (s) => { const i = body.indexOf(s); assert.ok(i >= 0, s); return i; };
   assert.ok(at('nameTooLong(c.host)') < at('plain.length > HOST_JUDGE_MAX') && at('plain.length > HOST_JUDGE_MAX') < at('urlNameHead(c.host)'));
   assert.ok(at('MARK_RUN_LONG.test(plain)') < at("normalize('NFKC')"));
   assert.match(body, /if \(plain\.length > HOST_JUDGE_MAX \|\| c\.host\.length > HOST_JUDGE_MAX\) return \{ \.\.\.c, issue: HOST_LONG_REASON \};/, '넣은 글 · 저장 꼴 둘 다 잰다(68회차 메인 정정)');
   assert.match(hf, /const AUTH_END = \/\[\/\\\\\?#\]\/;/);
-  assert.match(body, /if \(k\.issue \|\| urlNameHead\(k\.host\) !== name\) return \{ \.\.\.c, issue: READ_DIFF_REASON \};/);
+  // 69회차 R69L-1: ⑤ 는 뼈대를 URL 로 다시 읽지 않고 접속처 글끼리 대조한다(URL 읽기는 위 한 번 — 횟수 · 옛 판과의 대조는 rackR69Lfix1221)
+  assert.match(body, /if \(k\.issue \|\| LOOSE_JOINER\.test\(h\) \|\| hostTextOf\(k\.host\) !== h\.replace\(BONE_DROP, ''\)\) return \{ \.\.\.c, name, issue: READ_DIFF_REASON \};/);
+  assert.equal((body.match(/urlNameHead\(/g) || []).length, 1, '판정 하나에 URL 읽기 한 번');
   assert.doesNotMatch(body, /urlNameOf\(/, '판정 안에서 URL 을 통째로 읽지 않는다');
   assert.match(hf, /const MARK_RUN_LONG = new RegExp\(`\(\?=\\\\p\{M\}\)\(\?<!\\\\p\{M\}\)\\\\p\{M\}\{\$\{MARK_RUN_MAX \+ 1\}\}`, 'u'\);/);
   assert.match(hf, /function urlNameHead\(h\) \{\s*const sp = authoritySpan\(h\);\s*return urlNameOf\(sp\.special && sp\.end < h\.length \? h\.slice\(0, sp\.end \+ 1\) : h\);\s*\}/);

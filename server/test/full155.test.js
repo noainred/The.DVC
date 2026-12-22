@@ -222,7 +222,7 @@ test('F2 소스 — 요청 값이 닿는 host 정규화 자리에 끝 슬래시 
   const BAD = '.replace(/\\/+$/';
   const idr = src('idrac/registry.js');
   assert.equal(idr.includes(BAD), false, 'idrac/registry.js normalize · testServer');
-  assert.match(idr, /host\.length > HOST_MAX_LEN[\s\S]{0,400}canonIdracHost\(host\)/, '길이 검사가 자르기보다 앞(65회차: 스킴 · 끝 \'/\' 정리는 canonIdracHost 하나)');
+  assert.match(idr, /host\.length > HOST_MAX_LEN[\s\S]{0,600}judgeIdracHost\(host\)/, '길이 검사가 자르기보다 앞(65회차: 스킴 · 끝 \'/\' 정리는 canonIdracHost 하나 · 69회차: 이름까지 주는 judgeIdracHost)');
   assert.equal(src('nsx/client.js').includes(BAD), false, 'nsx/client.js norm(수집 주기마다 저장 host 로 불린다)');
   assert.match(src('nsx/registry.js'), /host\.length > HOST_MAX_LEN[\s\S]{0,200}https\?/, 'nsx normalize: 길이 검사가 형식 검사보다 앞');
 });

@@ -22,7 +22,7 @@ process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 delete process.env.CENTRAL_URL;
 
-let srv; let port; let tokA; let SHARED; let ED; let RUN; let BM; let store;
+let srv; let port; let tokA; let SHARED; let ED; let RUN; let BM; let store; let HOLD;
 const REGISTRY = [{ id: 'vcE', name: 'KR-EDGE', host: 'e.invalid', collectMode: 'site', remoteAgent: 'Edge-A' }, { id: 'vcC', name: 'KR-CENTRAL', host: 'c.invalid' }];
 
 before(async () => {
@@ -39,6 +39,7 @@ before(async () => {
   ED = await import('../src/bmusage/onboard/edgeDeploy.js');
   RUN = await import('../src/bmusage/onboard/onboardRun.js');
   BM = await import('../src/bmstor/registry.js');
+  HOLD = await import('../src/bmusage/onboard/moveHold.js');
   const app = express();
   app.use(express.json());
   app.use('/api/central', centralRouter);
@@ -105,6 +106,7 @@ test('① 왕복 — 중앙 등록(edge) → 엣지 인출(개별 토큰) → �
   assert.equal(ap.ok, true, JSON.stringify(ap));
   const central = BM.listBmServersRaw().map((s) => s.name);
   assert.deepEqual(central.sort(), ['c1'], '중앙은 엣지로 간 서버를 자기 등록부에 두지 않는다(두 곳이 열지 않는다)');
+  assert.deepEqual(HOLD.holdSummary().map((x) => [x.name, x.agent, x.os, x.idrac]), [['mv1', 'edge-a', true, false]], '69회차 R69W-1: 지우지 않고 보관한다');
   const rows = ED.edgeRowsFor('edge-a');
   assert.deepEqual(rows.map((r) => r.name).sort(), ['e1', 'mv1']);
   assert.equal(JSON.stringify(rows).includes('PRIVATE KEY') || JSON.stringify(rows).includes('Edge-Idrac-1'), false);
@@ -128,6 +130,7 @@ test('① 왕복 — 중앙 등록(edge) → 엣지 인출(개별 토큰) → �
   const rec = ED.onboardPullOf('Edge-A');
   assert.equal(rec.appliedSig, ED.sigOf(ED.edgeRowsFor('edge-a')));
   assert.deepEqual(rec.applied, { ok: 3, rejected: 0, removed: 0 });
+  assert.deepEqual(HOLD.holdSummary(), [], '69회차 R69W-1: 거부 0건으로 반영했다고 알린 뒤에 보관한 중앙 항목(mv1)을 지운다');
 });
 
 test('② 배포에서 빼면 엣지는 **자기가 만든 항목만** 지운다 · 엣지 관리자가 손으로 둔 항목은 남는다 · 엣지 쪽 분석이 거부하면 적용하지 않고 수를 알린다', async () => {
@@ -178,4 +181,23 @@ test('④ 본문 모양 — 엣지 워커는 배포 판정 칸 · 서명 꼴이 
   assert.match(M.stage7bMinEdgeVersion(), /^\d+\.\d+\.\d+$/);
   const src = fs.readFileSync(path.join(HERE, '../src/routes/api/bmOnboard.js'), 'utf8');
   assert.equal(/minEdgeVersion\s*=\s*['"]\d/.test(src), false, '최소 버전 숫자를 코드에 박지 않는다');
+});
+
+test('⑤ 69회차 R69W-1 실제 왕복 — 엣지가 거부한 이동은 중앙 항목(비밀번호 포함)이 남아 있고, 배포에서 빼면 엣지가 반영한 뒤 중앙 등록부로 되살아난다(예전에는 양쪽에서 사라졌다)', async () => {
+  assert.equal(BM.saveBmServer({ name: 'mv2', host: '10.60.0.22', username: 'root', password: 'Central-Pw-22', mounts: ['/'], vcenterId: 'vcE' }).ok, true);
+  const before = BM.listBmServersRaw().find((s) => s.name === 'mv2');
+  // 엣지 저장소에 없는 키 이름 — 중앙 분석은 알 수 없다(엣지만 안다)
+  const a = await RUN.analyzeUpload(csv([HDR, 'mv2,KR-EDGE,,,,10.60.0.22,,개별:mon,no-such-key,edge,/,,']), { ctx: await centralCtx(true) });
+  assert.equal(a.rows[0].action, 'update', a.rows[0].reason);
+  assert.equal(RUN.applyOnboard(a.rows, { D: await RUN.defaultOnboardDeps(), by: 'adm' }).ok, true);
+  assert.equal(BM.listBmServersRaw().some((s) => s.name === 'mv2'), false);
+  const e1 = await edgeOnce(tokA);
+  assert.ok(e1.r.rejected >= 1, JSON.stringify(e1.r)); assert.equal(e1.os.some((s) => s.name === 'mv2'), false, '엣지는 등록하지 않았다');
+  await edgeOnce(tokA);   // 결과(거부 수)를 알리는 인출
+  assert.ok(ED.onboardPullOf('Edge-A').applied.rejected >= 1);
+  assert.deepEqual(HOLD.holdSummary().map((x) => x.name), ['mv2'], '거부가 있으면 지우지 않는다');
+  assert.equal(ED.applyEdgeChanges({ removes: [{ agent: 'edge-a', name: 'mv2' }] }, { by: 'adm' }).ok, true);
+  await edgeOnce(tokA); await edgeOnce(tokA);
+  assert.deepEqual(HOLD.holdSummary(), []);
+  assert.deepEqual(BM.listBmServersRaw().find((s) => s.name === 'mv2'), before, '주소 · 비밀번호까지 그대로');
 });

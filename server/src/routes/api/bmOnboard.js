@@ -19,6 +19,7 @@ import { isDemoGuest } from '../../auth/demoGuest.js';
 import { config } from '../../config.js';
 import * as RUN from '../../bmusage/onboard/onboardRun.js';
 import * as ED from '../../bmusage/onboard/edgeDeploy.js';
+import * as HOLD from '../../bmusage/onboard/moveHold.js';   // 69회차 R69W-1: 엣지로 옮기는 중인 중앙 항목 보관
 import { testSavedOs } from '../../bmusage/onboard/connTest.js';   // 연결 시험 본체(접속 자격 해석은 라우트 밖 — 소스 스윕)
 import { ROW_CODE, WARN } from '../../bmusage/onboard/importAnalyze.js';
 import { TEMPLATE_COLUMNS, MAX_UPLOAD_BYTES, MAX_ROWS, parseOnboardFile } from '../../bmusage/onboard/importParse.js';
@@ -214,7 +215,7 @@ export function registerBmOnboard(api, deps = {}) {
   api.get('/tools/bm-usage/onboard/template.csv', adminOnly, toolsPerm, csvPerm, async (_req, res) => {
     const { csvLine, CSV_BOM } = await import('../../util/csv.js');
     const lines = [csvLine([...TEMPLATE_COLUMNS]),
-      csvLine(['# name*: 서버 이름', '# corp*: 법인(vCenter 이름 · id) 또는 미귀속', '# idrac_host: iDRAC 주소', '# idrac_cred: iDRAC 공통 계정 이름', '# service_tag', '# os_host: SSH 주소', '# os_port(22)',
+      csvLine(['# name*: 서버 이름 — 이미 등록된 서버의 빈칸은 지금 값 그대로', '# corp*: 법인(vCenter 이름 · id) 또는 미귀속', '# idrac_host: iDRAC 주소', '# idrac_cred: iDRAC 공통 계정 이름', '# service_tag', '# os_host: SSH 주소', '# os_port(22)',
         '# os_cred: OS 공통 계정 이름 또는 개별:계정명', '# os_key: SSH 키 이름 · password · 비우면 공통 계정 기본 키', '# collect_via: edge · central · auto(기본)', '# class', '# purposes(;)', '# role', '# mounts(;)', '# switch_port: NIC=스위치:포트(;)', '# enabled', '# note — 비밀번호 · 키 내용은 넣지 않습니다(그 행 거부)']),
       csvLine(['bm-kr1-db01', 'KR-SEL', '10.20.3.11', 'kr-idrac-ro', 'ABC1234', '10.20.4.11', '22', 'kr-ops', 'kr-ops-ed25519', 'auto', 'baremetal', 'gpdb', 'db', '/; /data', 'eth0=leaf-01:Ethernet12', 'true', '']),
     ];
@@ -269,7 +270,12 @@ export function registerBmOnboard(api, deps = {}) {
 
   /* 엣지 배포 목록 — 행은 조회 범위 법인만 · 빼기는 쓰기 범위(조회 밖 404 → 쓰기 밖 403). */
   api.get('/tools/bm-usage/onboard/edge-rows', adminOnly, toolsPerm, async (req, res) => {
-    if (config.agent?.centralUrl) return res.json({ ok: true, edge: true, agents: [] });
+    if (config.agent?.centralUrl) {   // 엣지 포탈: 중앙이 보낸 배포를 어떻게 받았는가 — 중앙 화면이 '어느 행인지는 엣지 포탈에서' 라고 말한다(69회차 R69W-1). 행은 조회 범위만
+      const s = (await import('../../bmusage/onboard/edgeApply.js')).edgeAppliedSummary();
+      const snap = store.get(); const scoped = !!scopedVcenterIds(req.user, snap);
+      res.set('Cache-Control', 'no-store');
+      return res.json({ ok: true, edge: true, agents: [], received: { ...s, rejects: s.rejects.filter((r) => (r.corp ? inUserScope(req.user, snap, r.corp) : !scoped)) } });
+    }
     const e = ED.edgeDeployLoadError();
     if (e) return res.status(503).json({ ok: false, code: 'registry-unreadable', registryUnreadable: true, reason: `엣지 배포 목록(${ED.EDGE_FILE_NAME})을 읽지 못했습니다.` });
     const snap = store.get();
@@ -287,7 +293,10 @@ export function registerBmOnboard(api, deps = {}) {
     let minEdgeVersion = '';
     try { minEdgeVersion = (await import('../../central/featureMinEdgeVersion.js')).stage7bMinEdgeVersion(); } catch { minEdgeVersion = ''; }
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, agents, minEdgeVersion });
+    // 69회차 R69W-1: 옮기는 중인 중앙 항목(보관 — 비밀 · 주소 없음). 범위는 행과 같다(법인 조회 범위 · 귀속 없는 것은 전체 범위만).
+    const onRow = new Set(ED.allEdgeRows().map((r) => r.name.toLowerCase()));
+    const held = HOLD.holdSummary().filter((x) => (x.corp ? inUserScope(req.user, snap, x.corp) : !scoped)).map((x) => ({ ...x, onRow: onRow.has(x.name.toLowerCase()) }));
+    res.json({ ok: true, agents, minEdgeVersion, held, ...(HOLD.holdLoadError() ? { heldUnreadable: true } : {}) });
   });
 
   api.delete('/tools/bm-usage/onboard/edge-rows', adminOnly, toolsPerm, noDemo, (req, res) => {
@@ -301,6 +310,22 @@ export function registerBmOnboard(api, deps = {}) {
     if (row.corp ? !inUserWriteScope(req.user, snap, row.corp) : !isFullReadWriteScope(req.user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
     const r = ED.applyEdgeChanges({ removes: [{ agent, name: row.name }] }, { by: who(req) });
     logAudit({ user: who(req), action: 'bm-usage.onboard.edge-remove', target: `${agent}/${row.name}`, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code }).slice(0, 200) });
+    send(res, r);
+  });
+
+  /* 69회차 R69W-1: 보관 중인 중앙 항목을 관리자가 되살린다(배포에서 뺐는데 그 엣지가 답하지 않을 때). 판정은 빼기와 같다(조회 밖 404 → 쓰기 밖 403). */
+  api.post('/tools/bm-usage/onboard/held/restore', adminOnly, toolsPerm, noDemo, async (req, res) => {
+    if (config.agent?.centralUrl) return res.status(404).json({ ok: false, reason: '보관 중인 항목을 찾을 수 없습니다.' });
+    const b = bodyOf(req);
+    if (rejectNonText(res, b, ['name'])) return undefined;
+    const name = t(b.name, 128);
+    const snap = store.get();
+    const it = HOLD.holdSummary().find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!it || (it.corp ? !inUserScope(req.user, snap, it.corp) : !!scopedVcenterIds(req.user, snap))) return res.status(404).json({ ok: false, reason: '보관 중인 항목을 찾을 수 없습니다.' });
+    if (it.corp ? !inUserWriteScope(req.user, snap, it.corp) : !isFullReadWriteScope(req.user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
+    const D = await D0();
+    const r = await RUN.serialOnboard(async () => HOLD.restoreHeld(it.name, D));
+    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped }).slice(0, 200) });
     send(res, r);
   });
 

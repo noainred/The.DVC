@@ -39,7 +39,7 @@ export const secretProvided = (v) => v !== undefined && v !== null && v !== '' &
 
 /**
  * 신원이 바뀐 경우, 요청이 새로 주지 않은 비밀 필드를 target 에서 제거한다(제자리 수정).
- * 반환: 실제로 버린 키 목록(감사로그·응답에 '비밀을 다시 입력해야 한다'고 알리는 데 쓴다).
+ * 반환: 실제로 버린 키 목록(감사로그·응답에 '비밀을 다시 입력해야 한다'고 알리는 데 쓴다) — 빈 값은 지우되 목록에 넣지 않는다(69회차).
  *
  * ⚠ 제거는 `delete`(키 자체를 없앰)다 — `''` 로 덮으면 "빈 값 = 기존 유지" 규칙을 타는 다음
  *   저장에서 되살아날 수 있는 구현이 나온다.
@@ -51,8 +51,12 @@ export function dropCarriedSecrets(target, body = {}, secretKeys = []) {
   for (const k of secretKeys) {
     if (secretProvided(body[k])) continue;
     if (target[k] === undefined) continue;
+    // 69회차(S 관찰 1 — 재현): 빈 값('' · null)은 승계할 비밀이 아니다 — 키는 지우되 '버렸다' 고 말하지 않는다.
+    //   예전에는 비밀번호 없이 저장된 항목(normalize 가 password: '' 로 채운다)이 접속처를 옮기면 ['password'] 를 돌려줘,
+    //   화면이 '저장된 비밀번호를 잇지 않았습니다' 라고 없는 비밀을 말했다(iDRAC 온보딩 분석 · 적용 개수 · 단건 저장 안내).
+    const had = target[k] !== '' && target[k] !== null;
     delete target[k];
-    dropped.push(k);
+    if (had) dropped.push(k);
   }
   return dropped;
 }

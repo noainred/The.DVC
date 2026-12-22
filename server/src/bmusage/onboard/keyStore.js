@@ -276,8 +276,12 @@ export function noteAccountCopies(accountId, ids = [], { now = Date.now() } = {}
   const a = d.accounts.find((x) => x.id === t(accountId, 32));
   if (!a || a.kind !== 'idrac') return { ok: false, code: 'not-found', status: 404, reason: '공통 계정을 찾을 수 없습니다.' };
   const before = a.copies.length;
-  a.copies = [...new Set([...a.copies, ...ids.map((x) => t(x, 128)).filter(Boolean)])].slice(0, 5000);
-  if (a.copies.length === before) return { ok: true, changed: 0 };
+  const got = new Set(ids.map((x) => t(x, 128)).filter(Boolean));
+  a.copies = [...new Set([...a.copies, ...got])].slice(0, 5000);
+  // 69회차 R69M-5: 이제 이 계정의 사본이다 — 앞 계정의 기록에서 뺀다(예전에는 두 계정에 남아 앞 계정의 '쓰는 서버' 수가 줄지 않고 지울 수도 없었다)
+  let moved = 0;
+  for (const o of d.accounts) if (o !== a && Array.isArray(o.copies) && o.copies.some((x) => got.has(x))) { o.copies = o.copies.filter((x) => !got.has(x)); moved += 1; }
+  if (a.copies.length === before && !moved) return { ok: true, changed: 0 };
   a.updatedAt = now;
   const c = commit(d); if (!c.ok) return c;
   return { ok: true, changed: a.copies.length - before };

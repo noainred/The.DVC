@@ -19,6 +19,7 @@ import { cellLooksSecret } from './keyParse.js';
 import { NAME_RE } from './keyStore.js';
 import { addrKey, bindDecision, bindOfWrite, entryTokens } from './bindRule.js';
 import { keyWriteIssue, featureLabels, accountCorpOk } from './placement.js';
+import { accessMoved } from '../../util/secretCarry.js';
 import { canonIdracForm, savedCarryKey } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
 
 const t = (v) => String(v ?? '').trim();
@@ -50,6 +51,8 @@ export const ROW_CODE = Object.freeze({
   'no-edge': '이 법인의 엣지를 찾을 수 없습니다 — central 로 등록하거나 엣지를 먼저 연결하세요.',
   'auto-unknown': 'auto 판정 보류 — 이 법인의 엣지가 지금 접속 중인지 모릅니다(끊겼거나 중앙 재시작 직후). edge 또는 central 을 직접 적으세요.',
   'idrac-cred-missing': 'iDRAC 공통 계정을 찾을 수 없습니다(값은 표시하지 않습니다).',
+  // 69회차 R69W-1: 중앙에 저장된 비밀번호는 엣지로 보내지 않는다 — 계정 칸이 빈 이동 행은 엣지가 거부하므로(새 항목) 중앙이 적용 전에 같은 까닭으로 거절한다.
+  'edge-move-cred': '중앙 서버를 엣지로 옮기려면 계정 칸에 공통 계정 이름이 필요합니다 — 중앙에 저장된 비밀번호는 엣지로 보내지 않아, 비우면 엣지가 이 행을 거부합니다. 그대로 중앙에서 수집하려면 collect_via 를 central 로 적으세요.',
   'idrac-cred-required': '새 iDRAC 등록에는 idrac_cred(iDRAC 공통 계정 이름)가 필요합니다 — 개별 계정은 iDRAC 화면에서 등록하세요.',
   'bind-owner-only': '공통 계정 · SSH 키를 새 주소에 묶는(또는 바꾸는) 행은 설정 소유자(전체 범위) + 본인 OTP 로만 적용합니다 — 개별 계정(개별:계정명)으로 올리거나 소유자에게 맡기세요.',
   'class-full-scope': 'class(통합 서버 인벤토리 분류)는 전 법인 설정이라 전체 범위 계정만 바꿀 수 있습니다.',
@@ -99,11 +102,18 @@ export const WARN = Object.freeze({
   'purpose-unresolved': '이 service_tag 가 지금 수집 대상 서버로 해석되지 않아 용도 · 역할은 적용하지 않습니다(수집 뒤 서버 상세에서).',
   'rtt-stale': '이 법인 RTT 값이 오래됐습니다(핑 값이 30분보다 오래됨) — 지금 RTT 를 모릅니다.',
   'needs-owner': '공통 계정 · SSH 키를 이 주소에 묶습니다 — 적용 때 본인 OTP 를 묻습니다(설정 소유자).',
+  // 69회차 R69W-1: 중앙 항목은 엣지가 받아들인 뒤에만 지운다(moveHold.js)
+  'cells-unused': '주소가 빈 쪽(iDRAC · OS)의 등록은 그대로 둡니다 — 이 칸에 적은 값은 쓰지 않았습니다(바꾸려면 그 쪽 주소도 적으세요):',
+  'edge-enabled-mixed': '이 서버의 iDRAC · OS 등록 중 하나만 켜져 있습니다 — 엣지 배포는 서버마다 한 값이라 둘 다 켠 채로 보냅니다(끄려면 enabled 칸에 false).',
+  'edge-move': '중앙 등록은 빼서 보관합니다 — 엣지가 이 배포를 거부 0건으로 반영하면 지우고, 거부가 있으면 지우지 않습니다(엣지 배포 목록에서 확인 · 배포에서 빼면 중앙 등록으로 되살립니다). 중앙에 저장된 비밀번호는 엣지로 보내지 않습니다.',
   'edge-names': '공통 계정 · 키 이름은 엣지가 자기 저장소에서 찾습니다(중앙은 이름 꼴만 확인 — 키는 법인 밖으로 나가지 않음).',
   'idrac-cred-kept': 'idrac_cred 가 비어 기존 iDRAC 계정을 그대로 둡니다.',
+  'idrac-cred-owner': '저장된 iDRAC 계정 · 비밀번호를 그대로 둡니다 — 공통 계정의 비밀번호를 다시 복사하는 것은 설정 소유자만 할 수 있습니다.',
   // 68회차 R68W-2: 주소가 바뀌면(등록부와 같은 판정 — 스킴 · 포트 · 이름) 저장 비밀번호를 잇지 않는다 — '그대로 둡니다' 대신 이 경고(적용 결과에도 버린 수가 실린다).
   'idrac-cred-dropped': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — idrac_cred 로 공통 계정을 고르거나, 적용 뒤 iDRAC 서버 설정에서 비밀번호를 다시 넣어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
   'os-cred-kept': 'os_cred 가 비어 기존 OS 계정을 그대로 둡니다.',
+  // 69회차 R69W-2: 68회차 R68W-2 의 OS 쪽 — 접속처(주소 · 포트 · 계정)가 바뀌면 등록부가 저장 비밀번호 · 키 · 공통 계정 참조를 버리는데 분석은 '그대로 둡니다' 라고 했다.
+  'os-cred-dropped': 'OS 접속처(주소 · 포트 · 계정)가 바뀌어 저장된 비밀번호 · SSH 키 · 공통 계정 지정을 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — os_cred 로 공통 계정을, 또는 os_key 로 키를 골라 주세요(그 전까지 OS 수집이 멈춥니다).',
   // 4회차 점검 D1(메인 결정 — 기능 제한은 의도일 수 있어 거부가 아니라 경고): 연결 시험은 허용 기능을 보지 않아 통과한다.
   'key-feature': 'SSH 키의 ‘쓸 수 있는 기능’ 에 없는 수집은 이 키로 접속하지 않습니다(연결 시험은 이 제한을 보지 않아 통과합니다) — 의도한 제한이 아니면 설정 › 보안 › 서버 접속(SSH · Windows) › 키 폴더에서 기능을 넓히세요.',
 });
@@ -174,6 +184,12 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     if (t(e.name)) osByName.set(lc(e.name), e);
   }
   const edgeRowByName = new Map((Array.isArray(ctx.edgeRows) ? ctx.edgeRows : []).map((r) => [lc(r.name), r]));
+  // 69회차 R69M-1: 이름이 다른 배포 행 · 옮기는 중인 중앙 항목(보관)과 태그 · 주소가 겹치는지 — 등록부 두 곳처럼 본다(예전에는 이름만 봐서 이름을 바꿔 다시 올리면 같은 서버를 두 행이 가졌다)
+  const edgeBy = { tag: new Map(), idrac: new Map(), os: new Map() };
+  for (const r of [...(Array.isArray(ctx.edgeHeld) ? ctx.edgeHeld : []), ...(Array.isArray(ctx.edgeRows) ? ctx.edgeRows : [])]) {
+    const add = (m, k) => { if (k) m.set(k, [...(m.get(k) || []), r]); };
+    add(edgeBy.tag, lc(r.serviceTag)); add(edgeBy.idrac, t(r.idracHost) ? idracKeyOf(r.idracHost) : ''); add(edgeBy.os, t(r.osHost) ? `${hostKeyOf(r.osHost)}:${Number(r.osPort) || 22}` : '');
+  }
   const seen = { name: new Map(), tag: new Map(), idrac: new Map(), os: new Map() };
   const out = [];
   const summary = { total: rows.length, new: 0, update: 0, unchanged: 0, reject: 0, warn: 0, edge: 0, central: 0, needOwner: 0 };
@@ -187,7 +203,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
   const idrCopyName = typeof ctx.idracCopyName === 'function' ? ctx.idracCopyName : () => '';   // 그 iDRAC 항목에 비밀번호 사본을 둔 공통 계정 이름
 
   for (const row of rows) {
-    const c = row.cells || {};
+    let c = row.cells || {};
     const f = row.flags || {};
     const res = { line: row.line, name: t(c.name).slice(0, 128), corp: '', corpName: '', via: '', agent: '', action: 'reject', code: '', reason: '', warnings: [], changes: [], idrac: 'none', os: 'none', key: '', cred: '' };
     const reject = (code, extra = '') => { res.action = 'reject'; res.code = code; res.reason = `${ROW_CODE[code] || code}${extra ? ` ${extra}` : ''}`; };
@@ -218,12 +234,19 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       if (!canWrite(vc)) { reject('corp-forbidden'); done(); continue; }
       res.corp = vc; res.corpName = (corps.find((x) => x.id === vc)?.name) || vc;
     }
+    if (!t(c.idrac_host) && !t(c.os_host)) { reject('no-path'); done(); continue; }
+    // 69회차 R69M-1: 이미 배포한 서버의 행 — 빈칸은 지금 배포 행의 값 그대로(중앙 등록 갱신과 같은 뜻). 보이지 않는 행(범위 밖)은 잇지 않는다.
+    const kept = ctx.isEdge ? null : edgeRowByName.get(lc(name)) || null;
+    const carry = kept && !hiddenEx(t(kept.corp)) ? kept : null;
+    if (carry) c = cellsKeepingEdgeRow(c, carry);
     const idracHost = t(c.idrac_host); const osHost = t(c.os_host);
-    if (!idracHost && !osHost) { reject('no-path'); done(); continue; }
     // ③ 파일 안 중복(먼저 나온 행이 이긴다 — 뒤 행 거부)
     const tag = t(c.service_tag);
     const dupOf = (map, k, code) => { if (!k) return false; const prev = map.get(k); if (prev) { reject(code, `(${prev}행)`); return true; } map.set(k, row.line); return false; };
-    const osPort = t(c.os_port) ? Number(c.os_port) : 22;
+    // 69회차 R69M-1: 빈 os_port 는 새 서버면 22, 이미 등록된 이름 · 같은 주소면 지금 포트 그대로(예전에는 22 로 바꿔 저장 비밀번호 · 키를 버렸다)
+    const osNamed = osHost && !t(c.os_port) ? osByName.get(lc(name)) : null;
+    const osNow = osNamed && !hiddenEx(t(osNamed.vcenterId)) && hostKeyOf(osNamed.host) === hostKeyOf(osHost) ? osNamed : null;
+    const osPort = t(c.os_port) ? Number(c.os_port) : (Number(osNow?.port) || 22);
     if (dupOf(seen.name, lc(name), 'dup-name') || dupOf(seen.tag, lc(tag), 'dup-tag') || dupOf(seen.idrac, idracHost ? idracKeyOf(idracHost) : '', 'dup-idrac')
       || dupOf(seen.os, osHost ? `${hostKeyOf(osHost)}:${osPort}` : '', 'dup-os')) { done(); continue; }
     // ④ 수집 경로
@@ -266,6 +289,19 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     // 반증 F17 · 감사 L-2: 엣지 배포 행도 범위 대조(행의 법인) · F14: 배포에서 뺐지만 엣지가 아직 반영하지 않은 행(제거 대기)도 같은 이름이면 겹친다.
     const exEdge0 = edgeRowByName.get(lc(name)) || null;
     const exEdge = exEdge0 && hiddenEx(t(exEdge0.corp)) ? ((hidden = true), null) : exEdge0;
+    let edgeClash = false;
+    for (const x of ctx.isEdge ? [] : [...(tag ? edgeBy.tag.get(lc(tag)) || [] : []), ...(idracHost ? edgeBy.idrac.get(idracKeyOf(idracHost)) || [] : []), ...(osHost ? edgeBy.os.get(`${hostKeyOf(osHost)}:${osPort}`) || [] : [])]) {
+      if (lc(x.name) === lc(name) || (t(x.corp) !== vc && !(where === 'edge' && lc(x.agent) === lc(agent)))) continue;   // 사설 주소는 법인끼리 겹친다 — 같은 법인이거나 같은 엣지일 때만 같은 서버로 본다
+      if (hiddenEx(t(x.corp))) hidden = true; else edgeClash = true;
+    }
+    if (edgeClash) { reject('existing-conflict', '(엣지 배포 목록 — 이름을 바꾸려면 앞 이름의 행을 배포에서 먼저 빼고, 엣지가 반영한 뒤 다시 올리세요)'); done(); continue; }
+    // 69회차 R69M-1: 주소가 빈 쪽에 적은 값은 쓰지 않는다 — 예전에는 말없이 버렸다
+    const typed = row.cells || {};
+    const unused = [
+      ...(t(typed.idrac_host) ? [] : ['idrac_cred', ...(where !== 'edge' && exIdr && tag && lc(exIdr.serviceTag) !== lc(tag) ? ['service_tag'] : [])]),
+      ...(t(typed.os_host) ? [] : ['os_port', 'os_cred', 'os_key', 'mounts', ...(where !== 'edge' ? ['note'] : [])]),
+    ].filter((k) => t(typed[k]));
+    if (unused.length) warn('cells-unused', unused.join(' · '));
     const pend0 = pendingByName.get(lc(name)) || null;
     const pend = pend0 && hiddenEx(t(pend0.corp)) ? ((hidden = true), null) : pend0;
     for (const ex of [exIdr, exOs, exEdge && { vcenterId: exEdge.corp }]) {
@@ -297,18 +333,24 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     let binds = bindNameDecision({ remote, agent, exOs, exIdr, exEdge, osHost, osPort, idracHost, osCredRaw, osKeyRaw, idracCredRaw, usesOsAcc, usesKey, usesIdracAcc, nameOfAcc, nameOfKey, idrCopyName });
     if (binds && !ownerOk) { reject('bind-owner-only'); done(); continue; }
     const credOk = (acc) => accountCorpOk(acc.corp, vc);   // 6회차 A2: 공통 계정 저장의 서버 대조와 같은 함수(placement.accountCorpOk)
-    let idracAcc = null; let idracCredName = '';
+    let idracAcc = null; let idracCredName = ''; let idracStale = false;
     const idracCred = t(c.idrac_cred);
     if (idracHost) {
       if (idracCred && !INDIVIDUAL.has(lc(idracCred))) {
         if (remote) { if (!nameOk(idracCred)) { reject('idrac-cred-missing'); done(); continue; } idracCredName = idracCred; res.cred = idracCred; }
+        // 69회차 R69M-6: 묶음이 아닌(= 그 이름의 사본 기록이 있는) 행이라도 소유자 등급이 아니면 복사하지 않는다 — 사본 기록은 항목 id 뿐이라, 항목의 주소를 손으로 바꾼 뒤
+        //   같은 계정 이름으로 올리면 공통 비밀번호가 승인 없이 새 주소로 갔다. 저장값과 다른지도 말하지 않는다(비밀번호를 맞혀 보는 길이 되지 않게).
+        else if (exIdr && !ownerOk) { warn('idrac-cred-owner'); res.cred = idracCred; }
         else {
           idracAcc = typeof ctx.accountByName === 'function' ? ctx.accountByName('idrac', idracCred) : null;
           if (!idracAcc) { reject('idrac-cred-missing'); done(); continue; }
           if (!credOk(idracAcc)) { reject('cred-other-corp'); done(); continue; }
           res.cred = idracAcc.name; idracCredName = idracAcc.name;
+          // 69회차 R69M-5: 사본이 지금 계정과 다르면(계정 비밀번호를 바꿨다 · 다른 계정으로 바꿨다 · 손으로 고쳤다) 복사가 일어난다 — 예전에는 계정명만 견줘 '변화 없음' 이라 새 비밀번호가 들어가지 않았다
+          if (exIdr && typeof ctx.idracCopyFresh === 'function' && !ctx.idracCopyFresh(exIdr.id, idracAcc.id)) { idracStale = true; binds = true; }
         }
-      } else if (!exIdr) { reject('idrac-cred-required'); done(); continue; }
+      } else if (remote && exIdr) { reject('edge-move-cred', '(idrac_cred)'); done(); continue; }   // 69회차 R69W-1
+      else if (!exIdr) { reject('idrac-cred-required'); done(); continue; }
       else if (!idracCred) warn('idrac-cred-kept');
     }
     let osAcc = null; let osUser = ''; let keyRef = ''; let osAuth = ''; let osCredName = ''; let osKeyName = '';
@@ -325,7 +367,8 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
           osCredName = osAcc.name;
         }
         res.cred = res.cred ? `${res.cred} · ${osCredName}` : osCredName;
-      } else if (!exOs) { reject('os-cred-empty'); done(); continue; }
+      } else if (remote && exOs) { reject('edge-move-cred', '(os_cred)'); done(); continue; }   // 69회차 R69W-1(엣지는 키를 골라도 os_cred 를 요구한다 — 새 항목의 계정명)
+      else if (!exOs) { reject('os-cred-empty'); done(); continue; }
       if (lc(osKey) === 'password') {
         osAuth = 'password'; osKeyName = 'password';
         if (osAcc && !osAcc.hasPassword) { reject('password-no-secret'); done(); continue; }
@@ -351,7 +394,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     if (t(c.note).length > 500) { reject('bad-note'); done(); continue; }
     const osBody = osHost ? {
       host: osHost, port: osPort, username: osAcc ? osAcc.username : (osUser || (exOs ? exOs.username : '')),
-      mounts: sm.mounts.length ? sm.mounts : (exOs?.mounts || ['/']),
+      mounts: mountsIn.length && sm.mounts.length ? sm.mounts : (exOs?.mounts?.length ? exOs.mounts : ['/']),   // 69회차 R69M-1: 빈칸은 저장값 그대로(예전에는 '/' 로 바꿨다 — 변경으로 보이지도 않았다)
     } : null;
     if (osBody) {
       if (sm.errors?.length) { res.action = 'reject'; res.code = 'bad-mounts'; res.reason = `mounts: ${String(sm.errors[0]).slice(0, 200)}`; done(); continue; }
@@ -372,6 +415,22 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
      *   폴더 밖은 거부(B-4 '쓰기 전에 거절') · 허용 기능에 없는 수집은 경고 · 키 · 법인 · 이름이 그대로인 갱신은 판정하지 않는다(이 쓰기가 만든 문제가 아니다).
      *   엣지 배포 행(remote)은 중앙이 키를 모른다 — 엣지 적용이 같은 분석으로 자기 키를 본다(엣지 노드는 isEdge · remote 아님).
      */
+    // 69회차 R69W-2: 이 쓰기가 남길 인증을 등록부(applyServerInput)와 같은 판정으로 미리 본다 — 비밀번호는 접속처(accessMoved — host · port · username)가 바뀌면 버리고 · 참조는 bindOfWrite.
+    //   분석은 비밀을 받지 않는다 — '있는가'(hasPassword)만.
+    if (osPlan && !remote && exOs) {
+      const wb = osWriteOf(osPlan, exOs);
+      const moved = accessMoved({ host: exOs.host, port: Number(exOs.port) || 22, username: exOs.username || 'root' }, { host: wb.host, port: wb.port, username: wb.username }, ['host', 'port', 'username']);
+      const b = bindOfWrite(exOs, wb);
+      const pwAfter = exOs.hasPassword === true && !moved;
+      const had = exOs.hasPassword === true || !!exOs.keyRef || !!exOs.credRef;
+      if (had && !pwAfter && !b.key && !b.cred && osPlan.keepCred) {
+        const w = { code: 'os-cred-dropped', text: WARN['os-cred-dropped'] };
+        const at = res.warnings.findIndex((x) => x.code === 'os-cred-kept');
+        if (at >= 0) res.warnings[at] = w; else res.warnings.push(w);
+      }
+      // 같은 접속처의 저장 비밀번호가 그대로 남으면 '인증 수단이 없습니다' 는 사실이 아니다('개별:계정명' 을 다시 적은 갱신)
+      if (pwAfter) res.warnings = res.warnings.filter((x) => x.code !== 'os-no-auth' && x.code !== 'os-password-later');
+    }
     if (osPlan && !remote && typeof ctx.effectiveKeyOf === 'function') {
       const wb = osWriteOf(osPlan, exOs);
       const b = bindOfWrite(exOs, wb);
@@ -431,15 +490,17 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     if (prevVia && res.via && prevVia !== res.via && !(prevVia === 'auto')) warn('via-moved', `(${prevVia} → ${res.via})`);
     if (exOs && osHost && hostKeyOf(exOs.host) !== hostKeyOf(osHost)) warn('address-moved');
     if (where === 'edge') warn('edge-deploy', `(${agent})`);
+    if (where === 'edge' && (exIdr && idracHost || exOs && osHost)) warn('edge-move');   // 69회차 R69W-1: 이 행이 옮기는 중앙 항목(보관 → 확인 뒤 지움)
     const changes = [];
     const differs = (a, b) => t(a) !== t(b);
+    if ((idracHost && exIdr && differs(exIdr.name, name)) || (osHost && exOs && differs(exOs.name, name))) changes.push('name');   // 69회차 R69M-4: 적용은 이름도 바꾼다 — 예전에는 이름만 바꾼 행이 '변화 없음' 이라 적용되지 않았다
     if (idracHost) {
       if (!exIdr) res.idrac = 'new';
       else {
         if (differs(exIdr.host, idrHostNorm)) changes.push('idrac_host');
         if (differs(exIdr.serviceTag, tag) && tag) changes.push('service_tag');
         if (differs(exIdr.vcenterId, vc)) changes.push('corp');
-        if (idracAcc && differs(exIdr.username, idracAcc.username)) changes.push('idrac_cred');
+        if (idracAcc && (idracStale || differs(exIdr.username, idracAcc.username) || differs(idrCopyName(exIdr.id), idracAcc.name))) changes.push('idrac_cred');
         if (en !== null && (exIdr.enabled !== false) !== en) changes.push('enabled');
         res.idrac = 'update';
       }
@@ -449,9 +510,10 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       else {
         if (hostKeyOf(exOs.host) !== hostKeyOf(osHost) || (Number(exOs.port) || 22) !== osPort) changes.push('os_host');
         if (osBody.username && differs(exOs.username, osBody.username)) changes.push('os_cred');
-        if (keyRef && differs(exOs.keyRef, keyRef)) changes.push('os_key');
-        if (osAcc && differs(exOs.credRef, osAcc.id)) changes.push('os_cred');
-        if (osAuth && differs(exOs.osAuth, osAuth)) changes.push('os_key');
+        // 69회차 R69M-5: 인증 칸은 **적용이 쓸 본문**과 견준다 — 예전에는 '있는 값' 만 견줘, 공통 계정 · 키 · 비밀번호 고정을 떼는 행(계정명이 같은 '개별:' · 'os_cred 만')이 '변화 없음' 이었다
+        const wb = osPlan && !remote ? osWriteOf(osPlan, exOs) : {};
+        if (wb.credRef !== undefined && t(exOs.credRef) !== t(wb.credRef)) changes.push('os_cred');
+        if ((wb.keyRef !== undefined && t(exOs.keyRef) !== t(wb.keyRef)) || (wb.osAuth !== undefined && t(exOs.osAuth) !== t(wb.osAuth))) changes.push('os_key');
         if (mountsIn.length && sm.mounts.join(';') !== (exOs.mounts || []).join(';')) changes.push('mounts');
         if (differs(exOs.vcenterId, vc)) changes.push('corp');
         if (res.via && differs(exOs.collectVia, via)) changes.push('collect_via');
@@ -461,10 +523,19 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       }
     }
     if (where === 'edge' && (exIdr || exOs)) changes.push('collect_via');   // 중앙 항목 → 엣지 배포 목록
-    let edgeBindKeep = false;
-    if (where === 'edge' && exEdge) {
-      const next = edgeRowFromPlan({ name, vc, tag, idracHost, osHost, osPort, mounts: osBody ? osBody.mounts : [], enabled: en, note: t(c.note), cls, apps, role,
+    let edgeBindKeep = false; let edgeRow = null;
+    if (where === 'edge') {
+      // 엣지에는 새 항목이다 — 이 행이 옮기는 중앙 항목의 값(태그 · 켬/끔 · 메모)을 빈칸 대신 싣는다(비밀 · 계정은 싣지 않는다). 분류 · 용도 · 역할 빈칸은 지금 배포 행의 값
+      const moving = [idracHost ? exIdr : null, osHost ? exOs : null].filter(Boolean);
+      const off = moving.filter((x) => x.enabled === false).length;
+      const on = moving.length - off + (carry ? 1 : 0);   // 꺼진 배포 행은 cellsKeepingEdgeRow 가 enabled=false 로 채웠다(en !== null)
+      if (en === null && off && on) warn('edge-enabled-mixed');
+      edgeRow = edgeRowFromPlan({ name, vc, tag: tag || (idracHost ? t(exIdr?.serviceTag) : ''), idracHost, osHost, osPort, mounts: osBody ? osBody.mounts : [], enabled: en === null && off && !on ? false : en,
+        note: t(c.note) || (osHost ? t(exOs?.note) : ''), cls: cls || t(carry?.cls), apps: purposeOk && apps.length ? apps : (carry?.apps || []), role: purposeOk && role ? role : t(carry?.role),
         idracCred: idracCredName, osCred: osCredName, osUser, osKey: osKeyName }, agent);
+    }
+    if (where === 'edge' && exEdge) {
+      const next = edgeRow;
       if (edgeRowDiffers(exEdge, next)) changes.push('edge-row');
       if (lc(exEdge.agent) !== lc(agent)) changes.push('collect_via');
       // r3: 묶음 칸(주소 · 이름)이 그대로인 행은 앞 배포의 승인(bindOk)을 잇는다 — 엣지가 그 행을 다시 적용할 때(앞 적용 실패 등) 승인 없이 거부되지 않게.
@@ -478,12 +549,13 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     // 적용 계획(비밀 없음 — 이름 · id 참조만). apply 가 그대로 쓴다.
     res.plan = {
       where, agent, vc, name, tag,
+      edgeRow,
       idrac: idracHost ? { id: exIdr ? exIdr.id : (tag || name), host: idracHost, accountId: idracAcc ? idracAcc.id : '', accountName: idracAcc ? idracAcc.name : '', keepCred: !idracAcc && !!exIdr, existing: !!exIdr } : null,
       os: osPlan,
       enabled: en, note: t(c.note), cls, apps: purposeOk ? apps : [], role: purposeOk ? role : '', via,
       ...(purposeOk && purposeKey ? { purposeKey } : {}), ...(purposeOk && purposeClearPair ? { purposeClearPair } : {}),   // G1: 저장 키(상세 화면과 같은 규칙)
-      edgeNames: { idracCred: idracCredName, osCred: osCredName, osUser, osKey: osKeyName },
-      moveFromEdge: where !== 'edge' && !!exEdge ? lc(exEdge.agent) : '', moveToEdge: where === 'edge' && !!(exIdr || exOs),
+      moveFromEdge: exEdge && (where !== 'edge' || lc(exEdge.agent) !== lc(agent)) ? lc(exEdge.agent) : '',   // 69회차: 다른 엣지로 옮기는 행도(적용이 앞 엣지 배포에서 뺀다)
+      moveToEdge: where === 'edge' && !!(exIdr || exOs),
       hidden, binds, edgeBindKeep,
     };
     if (binds) { summary.needOwner += 1; warn('needs-owner'); }
@@ -506,6 +578,30 @@ export function edgeRowFromPlan(p = {}, agent = '') {
     // r3(R-N1): 중앙이 이 행의 묶음을 승인했는가(설정 소유자 + OTP 를 통과한 적용이 세운다 — 엄격한 true 만). 엣지 적용은 이 값이 true 인 행만 묶는다.
     bindOk: p.bindOk === true,
   };
+}
+/**
+ * 69회차 R69M-1(메인 재현 · 7b단계부터): 이미 배포한 서버를 다시 올린 행의 빈칸 = 지금 배포 행의 값. 예전에는 배포 행을 통째로 바꿔, iDRAC 계정만 고친 CSV 가 OS 등록 · 마운트 · 메모 · 태그를
+ *   배포에서 지우고 꺼 둔 서버를 켰다(엣지가 거부 0건으로 반영하면 보관한 중앙 OS 등록의 비밀번호도 지웠다).
+ *  · 주소가 빈 쪽(iDRAC · OS)은 그 쪽 칸 전부가 그대로다(중앙 갱신과 같다 — 그 쪽 등록을 건드리지 않는다).
+ *  · 주소가 같고 계정 칸이 비면 계정 이름도 그대로 · 주소가 바뀌었는데 비면 잇지 않는다(다른 접속처에 앞 계정을 보내지 않는다 — 분석이 계정을 요구한다).
+ *  · 분류 · 용도 · 역할은 여기서 채우지 않는다(적은 값만 권한 · 대상 판정을 받는다 — 배포 행을 만들 때 잇는다).
+ */
+export function cellsKeepingEdgeRow(cells = {}, e = {}) {
+  const c = { ...cells }; const cred = t(e.osCred) || (t(e.osUser) ? `개별:${t(e.osUser)}` : '');
+  if (!t(c.idrac_host)) { c.idrac_host = t(e.idracHost); c.idrac_cred = c.idrac_host ? t(e.idracCred) : ''; }
+  else if (!t(c.idrac_cred) && t(e.idracHost) && idracKeyOf(c.idrac_host) === idracKeyOf(e.idracHost)) c.idrac_cred = t(e.idracCred);
+  if (!t(c.os_host)) {
+    c.os_host = t(e.osHost); c.os_port = c.os_host ? String(Number(e.osPort) || 22) : ''; c.os_cred = c.os_host ? cred : ''; c.os_key = c.os_host ? t(e.osKey) : ''; c.mounts = c.os_host ? (e.mounts || []).join(';') : '';
+  } else {
+    const same = t(e.osHost) !== '' && hostKeyOf(c.os_host) === hostKeyOf(e.osHost); const port = Number(e.osPort) || 22;
+    if (same && !t(c.os_port)) c.os_port = String(port);
+    if (same && !t(c.os_cred) && Number(c.os_port) === port) { c.os_cred = cred; if (!t(c.os_key)) c.os_key = t(e.osKey); }
+    if (!t(c.mounts)) c.mounts = (e.mounts || []).join(';');
+  }
+  if (!t(c.service_tag)) c.service_tag = t(e.serviceTag);
+  if (!t(c.enabled) && e.enabled === false) c.enabled = 'false';
+  if (!t(c.note)) c.note = t(e.note);
+  return c;
 }
 const EDGE_ROW_KEYS = ['corp', 'serviceTag', 'idracHost', 'idracCred', 'osHost', 'osPort', 'osCred', 'osUser', 'osKey', 'mounts', 'enabled', 'note', 'cls', 'apps', 'role'];
 export function edgeRowDiffers(a = {}, b = {}) { return EDGE_ROW_KEYS.some((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)); }

@@ -102,7 +102,9 @@ test('R68W-2 ⑤ 공통 계정을 고른 행(적용이 계정 비밀번호를 �
   assert.equal(codes(r9).includes('idrac-cred-dropped'), false, '계정을 고른 행');
   const r9b = await one('w9,KR-SEL,https://idrac-w9b.mgmt.example,,W9,central');
   assert.equal(codes(r9b).includes('idrac-cred-dropped'), true, '같은 행에서 계정을 빼면 경고(대조)');
-  const r10 = await one('w10,KR-SEL,https://idrac-w10b.mgmt.example,,W10,edge', true);
+  // 69회차 R69W-1: 계정 칸이 빈 이동 행은 엣지가 거부하므로 이제 중앙이 먼저 거부한다(예전 단언은 '거부되지 않음' 이었다 — 그 행이 서버를 양쪽에서 잃게 했다)
+  assert.equal((await one('w10,KR-SEL,https://idrac-w10b.mgmt.example,,W10,edge', true)).code, 'edge-move-cred');
+  const r10 = await one('w10,KR-SEL,https://idrac-w10b.mgmt.example,kr-idrac-w68,W10,edge', true);
   assert.notEqual(r10.action, 'reject', r10.reason);
   assert.equal(r10.via, 'edge');
   assert.equal(codes(r10).includes('idrac-cred-dropped'), false, '엣지 배포 행');

@@ -61,8 +61,32 @@ export const applicable = (summary) => (Number(summary?.new) || 0) + (Number(sum
 export function edgeSyncText(a = {}, now = Date.now()) {
   if (!a.pulledAt) return { tone: 'muted', text: '모름 — 이 엣지가 중앙 재시작 뒤 아직 받으러 오지 않았습니다' };
   if (a.stateUnread === true) return { tone: 'bad', text: `엣지가 적용 상태 파일을 읽지 못함(권한 · 디스크 확인) — 읽힐 때까지 배포를 적용하지 않습니다 · 마지막 인출 ${agoText(a.pulledAt, now)}` };
+  // 69회차 R69W-1: 거부가 있는데 초록 '반영됨' 만 보이면 어디에도 등록되지 않은 서버가 정상으로 읽힌다(수를 모르면 예전 문구)
+  if (a.inSync === true && Number.isFinite(a.applied?.rejected) && a.applied.rejected > 0) return { tone: 'bad', text: `반영됨 — ${numOr(a.applied.rejected)}행은 엣지가 거부했습니다(엣지 포탈에서 확인)` };
   if (a.inSync === true) return { tone: 'ok', text: '반영됨' };
   return { tone: 'warn', text: '대기 — 엣지가 다음 인출에서 반영합니다' };
+}
+
+/** 엣지 포탈: 중앙이 보낸 서버 등록을 받은 결과 한 줄(69회차 R69W-1 — 중앙 화면이 '엣지 포탈에서 확인' 이라고 말한다). 받은 적이 없으면 null(절을 그리지 않는다). */
+export function edgeReceivedText(r = null) {
+  if (!r) return null;
+  if (r.unread === true) return { tone: 'bad', text: '받은 결과(bm-onboard-applied.json)를 읽지 못했습니다 — 몇 행을 거부했는지 모릅니다(권한 · 디스크 확인).' };
+  if (!r.at) return null;
+  const rej = Number.isFinite(r.rejected) ? r.rejected : null;
+  return { tone: rej === null ? 'warn' : rej > 0 ? 'bad' : 'ok', text: `적용 ${numOr(r.applied)} · 거부 ${numOr(r.rejected)} · 지움 ${numOr(r.removed)}` };
+}
+
+/**
+ * 69회차 R69W-1: 엣지로 옮기는 중인 중앙 항목(보관) 한 대의 상태 — 판정은 서버(settleHold)가 한다. 여기는 지금 무엇을 기다리는지 말할 뿐이다.
+ * @param {object} h  서버 held 항목 { name, agent, onRow, os, idrac }
+ * @param {object[]} agents  같은 응답의 엣지 목록(반영 상태 · 거부 수)
+ */
+export function heldStateText(h = {}, agents = []) {
+  const a = (Array.isArray(agents) ? agents : []).find((x) => String(x?.agent || '').toLowerCase() === String(h.agent || '').toLowerCase());
+  const rej = a?.applied?.rejected;
+  if (h.onRow !== true) return { tone: 'warn', text: '배포에서 뺐습니다 — 엣지가 반영하면 중앙 등록으로 되살립니다', canRestore: true };
+  if (a?.inSync === true && Number.isFinite(rej) && rej > 0) return { tone: 'bad', text: `엣지가 이 배포에서 ${numOr(rej)}행을 거부했습니다(어느 행인지는 엣지 포탈에서 확인) — 거부가 0건이 될 때까지 지우지 않습니다`, canRestore: false };
+  return { tone: 'muted', text: '엣지가 거부 0건으로 반영하면 지웁니다', canRestore: false };
 }
 
 /**
@@ -134,8 +158,14 @@ export function applyResultText(r = {}) {
   const dropped = n(a.idracCredDropped)
     ? ` 주의: iDRAC 주소가 바뀐 ${n(a.idracCredDropped)}대는 저장된 iDRAC 비밀번호를 잇지 않았습니다 — iDRAC 서버 설정에서 비밀번호를 다시 넣어야 수집합니다.`
     : '';
-  const text = `적용했습니다 — OS ${numOr(a.os)} · iDRAC ${numOr(a.idrac)} · 엣지 배포 ${numOr(a.edge)} · 중앙에서 뺌 ${numOr(a.removed)}${n(a.tags) ? ` · 태그 ${n(a.tags)}` : ''}${extra}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).${dropped}`;
-  return { text, tone: n(a.blocked) || n(a.idracSkipped) || n(a.idracCredDropped) ? 'warn' : 'ok' };
+  // 69회차 R69W-2: OS 접속처가 바뀌어 저장된 비밀번호 · 키 · 공통 계정 지정을 버린 항목 수(iDRAC 쪽과 같은 뜻)
+  const osDropped = n(a.osCredDropped)
+    ? ` 주의: OS 접속처(주소 · 포트 · 계정)가 바뀐 ${n(a.osCredDropped)}대는 저장된 비밀번호 · SSH 키 · 공통 계정 지정을 잇지 않았습니다 — 계정을 다시 정해야 OS 수집을 합니다.`
+    : '';
+  // 69회차 R69W-1: 엣지로 옮긴 중앙 항목은 지우지 않고 보관한다(엣지 배포 목록에서 확인)
+  const held = n(a.held) ? ` 엣지로 옮긴 ${n(a.held)}대의 중앙 등록은 보관 중입니다 — 엣지가 거부 0건으로 반영하면 지웁니다(엣지 배포 목록에서 확인).` : '';
+  const text = `적용했습니다 — OS ${numOr(a.os)} · iDRAC ${numOr(a.idrac)} · 엣지 배포 ${numOr(a.edge)} · 중앙에서 뺌 ${numOr(a.removed)}${n(a.tags) ? ` · 태그 ${n(a.tags)}` : ''}${extra}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).${dropped}${osDropped}${held}`;
+  return { text, tone: n(a.blocked) || n(a.idracSkipped) || n(a.idracCredDropped) || n(a.osCredDropped) ? 'warn' : 'ok' };
 }
 
 /** 분석 행의 사유 · 경고 한 칸(서버 문구 그대로). */

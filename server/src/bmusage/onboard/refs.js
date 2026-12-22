@@ -18,6 +18,7 @@ import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
 import { addrKey } from './bindRule.js';
+import { heldRefs, holdLoadError } from './moveHold.js';
 import { parsePrivateKey } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
 import { keyPlacementIssue, lostFeatures, featureLabels, keyShape, keyWriteIssue, accountCorpOk } from './placement.js';
@@ -28,13 +29,21 @@ const t = (v) => String(v ?? '').trim();
 export function refUsage() {
   let regOk = true;
   let counts = { byKey: new Map(), byAcc: new Map() };
-  try { if (registryLoadError()) regOk = false; else counts = bmServerRefCounts(); } catch { regOk = false; }
+  // 69회차 R69W-1: 엣지로 옮기는 중이라 보관한 중앙 항목(moveHold.js)도 쓰는 곳이다 — 빼고 세면 그 키 · 계정을 지울 수 있어, 되살린 항목의 참조가 끊긴다. 보관을 못 읽으면 모름.
+  const held = heldRefs(); const heldOk = !holdLoadError();
+  try {
+    if (registryLoadError() || !heldOk) regOk = false;
+    else {
+      counts = bmServerRefCounts();
+      for (const [into, from] of [[counts.byKey, held.byKey], [counts.byAcc, held.byAcc]]) for (const [k, n] of from) into.set(k, (into.get(k) || 0) + n);
+    }
+  } catch { regOk = false; }
   const accKey = new Map();
   const accs = KS.listAccountsRaw();
   for (const a of accs) if (a.keyRef) accKey.set(a.keyRef, (accKey.get(a.keyRef) || 0) + 1);
   // iDRAC 공통 계정 = 복사 방식 — 사본을 둔 iDRAC 항목(지금도 있는 id)을 센다. iDRAC 등록부를 못 읽으면 모름(null) — 7b 반증 F15.
   let idrIds = null;
-  try { if (!idracLoadError()) idrIds = new Set(loadIdracRegistry().map((x) => String(x.id))); } catch { idrIds = null; }
+  try { if (!idracLoadError() && heldOk) idrIds = new Set([...loadIdracRegistry().map((x) => String(x.id)), ...held.idracIds]); } catch { idrIds = null; }
   const byId = new Map(accs.map((a) => [a.id, a]));
   return {
     known: regOk,
@@ -74,7 +83,7 @@ export function deleteKeyIfUnused(id) {
   const k = KS.keyById(id);
   if (!k) return { ok: false, code: 'not-found', status: 404, reason: '키를 찾을 수 없습니다.' };
   const u = refUsage().key(k.id);
-  if (u.servers == null) return { ok: false, code: 'usage-unknown', status: 503, reason: 'OS 계정 등록부를 읽지 못해 이 키를 쓰는 서버 수를 모릅니다 — 삭제하지 않았습니다.' };
+  if (u.servers == null) return { ok: false, code: 'usage-unknown', status: 503, reason: `${registryLoadError() ? 'OS 계정 등록부를' : '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을'} 읽지 못해 이 키를 쓰는 서버 수를 모릅니다 — 삭제하지 않았습니다.` };
   if (u.servers > 0 || u.accounts > 0) return { ok: false, code: 'in-use', status: 409, reason: `이 키를 쓰는 서버 ${u.servers}대 · 공통 계정 ${u.accounts}개가 있어 지울 수 없습니다 — 회전으로 참조를 옮긴 뒤 지우세요.` };
   return KS._removeKey(k.id);
 }

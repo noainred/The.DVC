@@ -500,7 +500,12 @@ test('⑪ r3 R-N1(h20) — 등록부 choke point: 묶음 쓰기는 bindApproved 
   assert.equal(a.rows[0].plan.binds, false, JSON.stringify(a.rows[0]));
   assert.equal(RUN.applyOnboard(a.rows, { D, by: 'adm' }).ok, true);
   assert.equal(ED.edgeRowsFor('edge-r3').find((x) => x.name === 'eb1').bindOk, false, '떼기 — 승인을 잇지 않는다');
+  // 69회차 R69M-1: 같은 주소의 os_cred 빈칸은 배포 행의 값(개별:mon)을 그대로 적은 것과 같다 — 엣지는 '개별:mon' 을 받으므로 앞 공통 계정을 잇지 않는다(비밀을 묶지 않는다)
   a = await dep('eb1,KR-EDGE,,,,10.92.0.1,22,,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
+  assert.equal(a.rows[0].code, '', JSON.stringify(a.rows[0])); assert.equal(a.rows[0].plan.binds, false); assert.equal(a.rows[0].plan.edgeRow.osUser, 'mon'); assert.equal(a.rows[0].plan.edgeRow.osCred, '');
+  // 배포 행에도 계정이 없으면(옛 배포) 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 잇는 행은 여전히 묶음
+  ED.applyEdgeChanges({ upserts: [{ agent: 'edge-r3', row: { name: 'eb3', corp: 'vcE', osHost: '10.92.0.3', mounts: ['/'] } }] }, { by: 'own' });
+  a = await dep('eb3,KR-EDGE,,,,10.92.0.3,22,,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
   assert.equal(a.rows[0].code, 'bind-owner-only', '배포 행이 공통 계정을 안 써도 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 잇는 행은 묶음');
   a = await dep('eb2,KR-EDGE,,,,10.92.0.2,22,개별:mon,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf }) });
   assert.equal(RUN.applyOnboard(a.rows, { D, by: 'own' }).ok, true);
@@ -508,7 +513,7 @@ test('⑪ r3 R-N1(h20) — 등록부 choke point: 묶음 쓰기는 bindApproved 
   // 저장 · 적재 정규화도 엄격한 true 만(손댄 파일의 문자열 'true' 는 승인이 아니다)
   assert.equal(A.edgeRowFromPlan({ name: 'x', bindOk: 'true' }).bindOk, false); assert.equal(A.edgeRowFromPlan({ name: 'x', bindOk: 1 }).bindOk, false);
   assert.equal(A.edgeRowFromPlan({ name: 'x', bindOk: true }).bindOk, true);
-  ED.applyEdgeChanges({ removes: [{ agent: 'edge-r3', name: 'eb1' }, { agent: 'edge-r3', name: 'eb2' }] }, { by: 'own' });
+  ED.applyEdgeChanges({ removes: [{ agent: 'edge-r3', name: 'eb1' }, { agent: 'edge-r3', name: 'eb2' }, { agent: 'edge-r3', name: 'eb3' }] }, { by: 'own' });
   for (const s of BM.listBmServersRaw()) if (['cp1', 'cp-new', 'cpu'].includes(s.name)) BM.removeBmServer(s.id);
 });
 

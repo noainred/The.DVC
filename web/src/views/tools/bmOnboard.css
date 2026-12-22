@@ -24,7 +24,7 @@ button.bmob-chip { cursor: pointer; min-height: 26px; }
 .bmob-muted { color: var(--text-faint); }
 .bmob-file { position: relative; overflow: hidden; cursor: pointer; }
 .bmob-file input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.bmob-edge { min-width: 0; }
+.bmob-edge, .bmob-held { min-width: 0; }
 .bmob-edge > summary { cursor: pointer; font-size: 12.5px; overflow-wrap: anywhere; }
 table.bmo-t td.bmob-note-cell { min-width: 220px; max-width: 460px; }
 .bmob code { font-size: 11.5px; }

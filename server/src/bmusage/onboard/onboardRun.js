@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../config.js';
-import { analyzeOnboardRows, analysisSig, edgeRowFromPlan, osWriteOf } from './importAnalyze.js';
+import { analyzeOnboardRows, analysisSig, osWriteOf } from './importAnalyze.js';
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { fileMissing } from '../../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { parseOnboardFile } from './importParse.js';
@@ -30,12 +30,12 @@ export function serialOnboard(fn) {
 
 /** 기본 의존(실제 모듈). 테스트는 일부를 바꿔 끼운다. */
 export async function defaultOnboardDeps() {
-  const [BM, IDR, KS, MNT, PROF, CAT, FT, ED, VAULT] = await Promise.all([
+  const [BM, IDR, KS, MNT, PROF, CAT, FT, ED, VAULT, HOLD] = await Promise.all([
     import('../../bmstor/registry.js'), import('../../idrac/registry.js'), import('./keyStore.js'), import('../../bmstor/collect.js'),
     import('../profiles/index.js'), import('../tuning/catalog.js'), import('../../insights/fleetTags.js'), import('./edgeDeploy.js'),
-    import('../../security/secretVault.js'),
+    import('../../security/secretVault.js'), import('./moveHold.js'),
   ]);
-  return { BM, IDR, KS, MNT, PROF, CAT, FT, ED, VAULT };
+  return { BM, IDR, KS, MNT, PROF, CAT, FT, ED, VAULT, HOLD };
 }
 
 /**
@@ -57,24 +57,32 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
   const accs = D.KS.listAccountsRaw();
   const copyName = new Map();
   for (const a of accs) if (a.kind === 'idrac') for (const id of a.copies || []) copyName.set(String(id), a.name);
+  // 69회차 R69S-1: 등록부를 한 번 읽어 화면 · 분석용(비밀 없이)과 입력 판정용(저장 항목 그대로 — 결과는 사유 · 꼴 · 버림 표시뿐)을 같은 사본에서 만든다.
+  const idrRaw = D.IDR.loadRegistry();
+  const idrSavedById = new Map(idrRaw.map((x) => [String(x.id), x]));
   const ctx = {
     corps, canView, canWrite, fullScope, isEdge, myCorps, edgeOf, rttOf, ownerTier, tagTarget, fleetHas, canUpdateExisting,
     accountNameById: (id) => accs.find((a) => a.id === id)?.name || '',
     keyNameById: (id) => (id ? D.KS.keyById(id)?.name || '' : ''),
     idracCopyName: (id) => copyName.get(String(id)) || '',
+    /** 저장된 iDRAC 항목의 계정명 · 비밀번호가 그 공통 계정의 지금 값과 같은가 — 값은 내보내지 않는다. 소유자 등급 행에만 묻는다(importAnalyze). */
+    idracCopyFresh: (id, accId) => { const x = idrSavedById.get(String(id)); const acc = accs.find((a) => a.id === accId); return !!x && !!acc && String(x.password || '') === String(acc.password || '') && String(x.username || '') === String(acc.username || ''); },
     edgePending: isEdge ? [] : (typeof D.ED.allPendingRemovals === 'function' ? D.ED.allPendingRemovals() : []),
     // 반증 F12: 등록부 세대(파일 mtime · 크기) — 분석과 적용 사이에 다른 쓰기가 끼면 서명이 달라져 409.
     regGen: regGenOf(['bm-storage.json', 'idrac.json', 'ssh-keys.json', 'bm-onboard-edge.json', 'fleet-tags.json']),
-    idracRegistry: D.IDR.loadRegistry().map(({ password, ...rest }) => { void password; return rest; }),   // 비밀 없이
+    idracRegistry: idrRaw.map(({ password, ...rest }) => { void password; return rest; }),   // 비밀 없이
     osRegistry: D.BM.listBmServers(),
     edgeRows: isEdge ? [] : D.ED.allEdgeRows(),
+    edgeHeld: isEdge ? [] : D.HOLD.heldAddrs(),   // 옮기는 중인 중앙 항목(보관)의 이름 · 법인 · 태그 · 주소 — 다른 이름으로 같은 서버를 올리는지 본다
     accountByName: (kind, name) => pubAcc(D.KS.accountByName(kind, name)),
     // 4회차 점검 D1: 키 폴더(법인 · 서버) · 허용 기능도 넘긴다(비밀 없음) — 분석이 접속 때와 같은 판정(placement.keyPlacementIssue)을 쓰기 전에 건다.
     keyByName: (name) => keyShape(D.KS.keyByName(name)),
     /** 쓰기 뒤 효력 키(서버 키 → 공통 계정 기본 키 · 비밀번호 고정이면 없음) — 참조 id 토큰(bindRule)으로. */
     effectiveKeyOf: (refs) => effectiveKeyOf(refs, { keyById: D.KS.keyById, accountById: D.KS.accountById }),
     osIssue: D.BM.bmServerInputIssue,
-    idracIssue: D.IDR.idracInputIssue,
+    // 69회차 R69S-1(메인 재현 · 68회차 R68W-2 가 만든 것): 분석이 넘기는 기존 항목은 비밀 없는 사본이라, 저장과 같은 판정이 '버릴 비밀번호가 있는가' 를 보지 못했다
+    //   (예전에는 공용 판정이 빈 값도 '버렸다' 고 해 주소만 옮기면 늘 'idrac-cred-dropped' — 비밀번호 없는 항목에도). 판정에는 같은 id 의 저장 항목을 넘긴다(돌아오는 것에 비밀 없음).
+    idracIssue: (body, ex) => D.IDR.idracInputIssue(body, ex ? (idrSavedById.get(String(ex.id)) || ex) : ex),
     sanitizeMounts: D.MNT.sanitizeMounts,
     knownApps: [...D.PROF.APP_IDS], knownRoles: [...D.CAT.ROLES],
   };
@@ -148,10 +156,12 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   if (D.BM.registryLoadError()) unread.push('bm-storage.json');
   if (D.IDR.registryLoadError()) unread.push('idrac.json');
   if (!isEdge && D.ED.edgeDeployLoadError()) unread.push('bm-onboard-edge.json');
+  if (go.some((r) => r.plan.where === 'edge' && (r.plan.moveToEdge || r.plan.moveFromEdge)) && D.HOLD.holdLoadError()) unread.push('bm-onboard-hold.json');   // 69회차: 보관하지 못하면 옮기지 않는다
   if (unread.length) return { ok: false, code: 'registry-unreadable', status: 503, reason: `등록부를 읽지 못해 적용하지 않았습니다(${unread.join(', ')}).` };
 
   const osRaw = new Map(D.BM.listBmServersRaw().map((s) => [s.id, s]));
-  const idrIdsNow = new Set(D.IDR.loadRegistry().map((x) => String(x.id)));
+  const idrRaw = new Map(D.IDR.loadRegistry().map((x) => [String(x.id), x]));
+  const idrIdsNow = new Set(idrRaw.keys());
   const newIdrId = (want) => {   // 반증 F16 · 감사 M-1: 새 항목 id 가 지금 있는 id 와 겹치면 merge 가 덮어쓴다 → 겹치지 않는 id
     if (want && !idrIdsNow.has(String(want))) { idrIdsNow.add(String(want)); return want; }
     let id; do { id = `onb_${crypto.randomBytes(5).toString('hex')}`; } while (idrIdsNow.has(id));
@@ -159,16 +169,21 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   };
   const copies = new Map();   // 공통 계정 id → 이번에 비밀번호를 복사한 iDRAC 항목 id
   const osInputs = []; const osRemove = [];
-  const idrIncoming = []; const idrRemove = [];
-  const tagItems = []; const edgeUpserts = [];
+  const idrIncoming = []; const idrRemove = []; let skippedNames = [];   // iDRAC 등록부가 받지 않은 행 이름 — 엣지 적용이 거부로 적는다(edgeApply)
+  const tagItems = []; const edgeUpserts = []; const edgeRemoves = []; const holds = [];
   for (const r of go) {
     const p = r.plan;
     if (p.where === 'edge') {
-      edgeUpserts.push({ agent: p.agent, row: edgeRowFromPlan({ name: p.name, vc: p.vc, tag: p.tag, idracHost: p.idrac?.host, osHost: p.os?.host, osPort: p.os?.port,
-        mounts: p.os?.mounts || [], enabled: p.enabled !== false, note: p.note, cls: p.cls, apps: p.apps, role: p.role, ...p.edgeNames,
+      edgeUpserts.push({ agent: p.agent, row: { ...p.edgeRow,   // 분석이 만든 행 그대로(비교에 쓴 것과 같은 값)
         // r3(R-N1): 묶음 행은 라우트가 소유자 등급 + OTP 를 통과시킨 뒤에만 여기 온다(plan.binds) — 그 승인을 행에 싣는다. 묶음 칸이 그대로인 행은 앞 승인을 잇는다.
-        bindOk: p.binds === true || p.edgeBindKeep === true }, p.agent) });
-      if (p.moveToEdge) { if (p.os?.id) osRemove.push(p.os.id); if (p.idrac?.existing && p.idrac.id) idrRemove.push(p.idrac.id); }
+        bindOk: p.binds === true || p.edgeBindKeep === true } });
+      if (p.moveFromEdge) edgeRemoves.push({ agent: p.moveFromEdge, name: p.name });   // 69회차: 엣지 → 다른 엣지 — 예전에는 앞 엣지 배포에 행이 남아 두 엣지가 같은 서버를 열었다
+      if (p.moveToEdge) {
+        const os = p.os?.id ? osRaw.get(p.os.id) || null : null; const idrac = p.idrac?.existing && p.idrac.id ? idrRaw.get(String(p.idrac.id)) || null : null;
+        if (os) osRemove.push(p.os.id);
+        if (idrac) idrRemove.push(p.idrac.id);
+        holds.push({ name: p.name, corp: p.vc, agent: p.agent, os, idrac });
+      } else if (p.moveFromEdge) holds.push({ name: p.name, agent: p.agent });   // 보관 중이면 기다릴 엣지만 바꾼다
       continue;
     }
     if (p.os) {
@@ -188,7 +203,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       const id = p.idrac.existing ? p.idrac.id : newIdrId(p.idrac.id);
       if (acc) copies.set(acc.id, [...(copies.get(acc.id) || []), id]);
       idrIncoming.push({
-        id, name: p.name, host: p.idrac.host, serviceTag: p.tag, vcenterId: p.vc,
+        id, name: p.name, host: p.idrac.host, ...(p.tag ? { serviceTag: p.tag } : {}), vcenterId: p.vc,   // 69회차 R69M-1: 빈 service_tag 는 저장값 그대로(예전에는 지웠다 — 랙 실장도 연결은 서비스 태그로만 잇는다)
         ...(acc ? { username: acc.username, password: acc.password } : {}),
         ...(p.enabled === null ? {} : { enabled: p.enabled }),
       });
@@ -196,7 +211,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
     // 2차 재확인 G1: 분류(class)는 서비스 태그 키 그대로(전 법인 설정 — 전체 범위만) · 용도 · 역할은 분석이 정한 저장 키(purposeKey — 상세 화면과 같은 규칙).
     if (p.tag && p.cls) tagItems.push({ key: p.tag, tag: p.cls });
     if (p.tag && (p.apps.length || p.role)) {
-      tagItems.push({ key: p.purposeKey || p.tag, purpose: { apps: p.apps, role: p.role } });
+      tagItems.push({ key: p.purposeKey || p.tag, purpose: { apps: p.apps, role: p.role }, ...(p.purposeClearPair ? { purposePair: p.purposeClearPair } : {}) });
       if (p.purposeClearPair) tagItems.push({ key: p.purposeClearPair, purposeClear: true });
     }
   }
@@ -206,21 +221,28 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   try {
     // 반증 F6: 중앙 → 엣지 이동은 **엣지 배포 목록을 먼저** 쓴다 — 실패하면 중앙 항목을 하나도 지우지 않는다(어디에도 없는 서버를 만들지 않는다).
     //   둘 사이에 멈추면 '두 곳에 있음'(엣지가 아직 인출 전 — 다음 적용이 정리) 쪽이 안전하다.
+    //   69회차 R69W-1: 그보다 먼저 중앙 항목(비밀번호 포함)을 **보관**한다(moveHold.js) — 엣지가 거부 0건으로 반영했다고 알린 뒤에만 지운다.
     if (edgeUpserts.length) {
-      const r = D.ED.applyEdgeChanges({ upserts: edgeUpserts }, { by, now });
-      if (!r.ok) return fail('edge', r.reason);
+      const h = holds.length ? D.HOLD.addHold(holds, { by, now }) : null;
+      if (h && !h.ok) return fail('hold', h.reason, h.code);
+      const r = D.ED.applyEdgeChanges({ upserts: edgeUpserts, removes: edgeRemoves }, { by, now });
+      if (!r.ok) { h?.undo(); return fail('edge', r.reason); }
       applied.edge = edgeUpserts.length;
+      if (h?.added) applied.held = h.added;
     }
     if (osInputs.length || osRemove.length) {
       const r = D.BM.applyBmServerBatch(osInputs, { now, removeIds: osRemove });
       if (!r.ok) return fail('os', r.reason, r.code || 'os-failed');
       applied.os = r.results.length; applied.removed += (r.removed || []).length;
+      // 69회차 R69W-2: 접속처가 바뀌어 저장 비밀을 버렸고 이 행이 다른 인증을 고르지도 않은 OS 항목 수(iDRAC 쪽 idracCredDropped 와 같은 뜻 — 예전에는 화면이 '적용했습니다' 만 말했다)
+      const osDropped = r.results.filter((x) => (x.droppedSecrets || []).length && !x.server.hasPassword && !x.server.keyRef && !x.server.credRef).length;
+      if (osDropped) applied.osCredDropped = osDropped;
     }
     if (idrIncoming.length) {
       const r = D.IDR.importServers(idrIncoming, 'merge');
       if (!r.ok) return fail('idrac', r.reason);
       applied.idrac = r.added + r.updated;
-      if (r.skipped?.length) applied.idracSkipped = r.skipped.length;
+      if (r.skipped?.length) { applied.idracSkipped = r.skipped.length; const ids = new Set(r.skipped.map((x) => String(x?.id))); skippedNames = idrIncoming.filter((x) => ids.has(String(x.id))).map((x) => x.name); }
       // 68회차 R68W-2: 접속처가 바뀌어 저장 비밀번호를 버린 항목 수 — 예전에는 버려 화면이 '적용했습니다' 만 말했다(폴러는 '비밀번호 미저장' 으로 조용히 뺀다).
       const credDropped = (r.droppedSecrets || []).filter((d) => Array.isArray(d?.keys) && d.keys.includes('password')).length;
       if (credDropped) applied.idracCredDropped = credDropped;
@@ -241,6 +263,6 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
     if (e?.code === 'SECRETS_POLICY_UNAVAILABLE') return fail('seal', e.message, 'SECRETS_POLICY_UNAVAILABLE');
     return fail('write', String(e?.message || e).slice(0, 200));
   }
-  return { ok: true, applied, snapshot };
+  return { ok: true, applied, snapshot, ...(skippedNames.length ? { skippedNames } : {}) };
 }
 
