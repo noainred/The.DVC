@@ -14,7 +14,7 @@ import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep2901-'));
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_SOURCE = 'mock';
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const { store } = await import('../src/store.js');
 const sm = await import('../src/servicemap/store.js');

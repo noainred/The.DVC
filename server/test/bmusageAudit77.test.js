@@ -20,7 +20,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-audit77-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const F = (n) => path.join(DIR, n);
 const corruptCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(`${name}.corrupt.`));

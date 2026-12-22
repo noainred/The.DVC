@@ -23,7 +23,7 @@ const { dayIndex, dayStartMs } = await import('../src/util/dayKey.js');
 const H = 3_600_000; const DAY = 24 * H; const MIN = 60_000;
 const NOW = Math.floor(Date.now() / H) * H;
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // 매일 23:00(포탈 시각) · 일요일은 Full — groupSchedule.nextSlot 과 같은 모양(sched, now) → { at, level }
 const T0 = dayStartMs(dayIndex(NOW));

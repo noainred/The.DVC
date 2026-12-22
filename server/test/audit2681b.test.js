@@ -39,7 +39,7 @@ before(async () => {
   central = http.createServer(app);
   centralPort = await listen(central);
 });
-after(() => { try { central?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { central?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /* ── R2F-01 ── */
 test('R2F-01 — hostnameHeaderValue: ASCII 는 원문, 비-ASCII 는 퍼센트 인코딩, 비거나 너무 길면 싣지 않는다', async () => {

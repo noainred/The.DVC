@@ -15,7 +15,7 @@ const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'data-au
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000; const DAY = 24 * HOUR;
 const { portalParts, portalMs } = await import('../src/util/dayKey.js');
 // 기준 시각 = 정시 경계 − 30분(진행 중 칸이 있는 시각). 2026-11-26 시험 위생 점검(재현): 포탈 달(기본 KST)의 첫 시간(매달 마지막 날 16:00~16:59 UTC)에

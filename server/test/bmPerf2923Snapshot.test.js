@@ -20,7 +20,7 @@ process.env.COLLECTOR_TOKEN = 'tok-2923-test';
 // viewer 에게도 tools 권한을 준다 — 그래야 ‘viewer 403’ 이 tools 권한이 아니라 실행 역할(operator 이상) 때문임을 가린다(변이 검증에서 잡은 빈틈).
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = path.join(import.meta.dirname, '../src');
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;

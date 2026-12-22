@@ -13,7 +13,7 @@ import { stripComments } from './_stripComments.js';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fa52-'));
 process.env.CONFIG_DIR = DIR;
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const rd = (rel) => stripComments(fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8'));
 
 test('52회차 F1: 중앙 직접 상태 변경은 끝날 때까지 업그레이드 대기 목록에 있다', async () => {

@@ -33,7 +33,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.REMOTE_MAX_SESSIONS = '3';            // P1 — SSH 와 같은 env 를 RDP 도 읽는다(모듈 로드 전에)
 process.env.REMOTE_MAX_SESSIONS_PER_USER = '2';
 fs.writeFileSync(path.join(DIR, 'runtime.json'), JSON.stringify({ dataSource: 'live' }));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const F = (n) => path.join(DIR, n);
 const realRead = fs.readFileSync;

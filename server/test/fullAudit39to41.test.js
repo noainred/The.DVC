@@ -14,7 +14,7 @@ process.env.CONFIG_DIR = path.join(TMP, 'cfg');
 process.env.DATA_DIR = path.join(TMP, 'data');
 fs.mkdirSync(process.env.CONFIG_DIR, { recursive: true });
 fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = new URL('../src/', import.meta.url);
 const read = (rel) => fs.readFileSync(new URL(rel, SRC), 'utf8');
 

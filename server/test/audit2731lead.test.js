@@ -19,7 +19,7 @@ process.env.CENTRAL_TOKEN = 'ctok-2731';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 
 const servers = [];
-after(() => { for (const s of servers) s.close(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { for (const s of servers) s.close(); try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
 test('A3-01 후속: 비밀번호가 빈 iDRAC 스캔 할당은 스캔하지 않고 no-password 를 남긴다 · 비밀번호가 있으면 스캔한다', async () => {

@@ -29,7 +29,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
 // 자식 스크립트는 임시 폴더에 있어 패키지를 찾지 못한다 — express 는 서버 쪽에서 풀어 절대 URL 로 넘긴다
 const EXPRESS = pathToFileURL(createRequire(path.join(SRC, 'index.js')).resolve('express')).href;
 const ROOT = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'vmpdrop-'));
-test.after(() => { fs.rmSync(ROOT, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 function runChild(body, env = {}) {
   const dir = fs.mkdtempSync(path.join(ROOT, 'c-'));

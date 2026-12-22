@@ -21,7 +21,7 @@ const WEB = await import('../../web/src/views/tools/backupViewText.js');
 const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H;
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const lok = (o = {}) => ({ at: null, never: true, v: null, b: null, vk: true, bk: true, ...o });
 const row = (o) => ({ id: o.id, name: o.id, folder: 'DC/vm/A', power: o.power ?? 'POWERED_ON', gb: 10, p: o.p, a: o.a ?? { v: false, b: false },

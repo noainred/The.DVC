@@ -28,7 +28,7 @@ fs.writeFileSync(path.join(DIR, 'runtime.json'), JSON.stringify({ dataSource: 'l
 const closers = [];
 test.after(async () => {
   for (const c of closers) { try { await c(); } catch { /* */ } }
-  fs.rmSync(DIR, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 /* ── 가짜 중계 서버(sshd) — 접속 · exec 를 센다(SFTP 없음: 배포는 설정 파일 읽기에서 멈추지만 접속은 일어난다) ── */

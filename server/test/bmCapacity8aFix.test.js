@@ -17,7 +17,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 process.env.AGENT_NAME = 'capnode';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const C = await import('../src/bmusage/capacity.js');
 const DAY = 86_400_000;
 const TODAY = '2026-11-08';

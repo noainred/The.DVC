@@ -282,3 +282,21 @@ test('라우트 — CVP 를 옮기면 옛 담당의 열린 장애를 지우고 �
   assert.deepEqual(left, [''], '새 담당(중앙 직접 = 빈 이름) 행만 남는다');
   d.close();
 });
+
+test('결정 D7(12-22 권고) — 이 화면의 지난 이관: 작업 기록의 이관 줄(옮김 · 건너뜀 · 실패)만 최신 먼저 · 같은 게이트', async () => {
+  seed();
+  fs.rmSync(AUDIT, { force: true });
+  const AU = await import('../src/audit.js');
+  AU._resetAuditChainForTest?.();
+  AU.logAudit({ user: 'root', action: '스토리지 장비 저장', target: 'x' });
+  const mv = await call(FULL, 'POST', '/edge-move', { items: [{ kind: 'storage', id: 'st-1' }, { kind: 'storage', id: 'nope' }], to: 'edge-new' });
+  assert.equal(mv.status, 200, JSON.stringify(mv.body));
+  const h = await call(FULL, 'GET', '/edge-move/history');
+  assert.equal(h.status, 200, JSON.stringify(h.body));
+  assert.ok(h.body.items.length >= 2);
+  assert.ok(h.body.items.every((e) => e.action.startsWith('담당 엣지 이관')), '다른 작업 줄은 싣지 않는다');
+  assert.ok(h.body.items.some((e) => e.action === '담당 엣지 이관' && /st-1/.test(e.target)));
+  assert.ok(h.body.items.some((e) => e.action === '담당 엣지 이관 건너뜀'));
+  for (const u of [SCOPED, OPER, DEMO]) assert.equal((await call(u, 'GET', '/edge-move/history')).status, 403, u.username);
+  assert.equal((await call(FULL, 'GET', '/edge-move/history?limit=1')).body.items.length, 1);
+});

@@ -28,7 +28,7 @@ const N = await import('../src/diskbad/notify.js');
 const S = await import('../src/diskbad/summary.js');
 const ST = await import('../src/diskbad/settings.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // ── 분류 ──────────────────────────────────────────────────────────────────────
 test('codeOf: MessageId 끝 토큰 · 이상한 값은 빈 문자열', () => {

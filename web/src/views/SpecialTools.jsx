@@ -53,7 +53,7 @@ const BmUsage = React.lazy(() => import('./tools/BmUsage.jsx'));         // 베�
 const FocusMonTool = React.lazy(() => import('./tools/FocusMonTool.jsx')); // 집중 모니터링 — 리눅스 서버 실시간 성능 · iostat 비교(v2.976)
 const CorpUsage = React.lazy(() => import('./tools/CorpUsage.jsx'));
 const PhysicalServers = React.lazy(() => import('./tools/PhysicalServers.jsx')); // v3.100 물리서버 관리
-const SvcInventory = React.lazy(() => import('./tools/SvcInventory.jsx')); // v2.887 서비스 인벤토리
+const SvcTree = React.lazy(() => import('./tools/svcTree/SvcTree.jsx')); // 서비스 인벤토리 — vCenter 폴더 그대로(2026-12-22 시안 컨펌). 예전 화면 SvcInventory.jsx 는 접어 두었다(파일은 남긴다)
 const BmFolders = React.lazy(() => import('./tools/BmFolders.jsx')); // v2.984 물리서버 폴더
 const PowerTotal = React.lazy(() => import('./tools/PowerTotal.jsx')); // v2.664 전체 소비 전력
 const RackTool = React.lazy(() => import('./tools/RackTool.jsx')); // 랙 실장도(설계 docs/design/rack-elevation)
@@ -657,7 +657,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'bm-usage' && <BmUsage />}
       {tool === 'focus-mon' && <FocusMonTool />}
       {tool === 'corp-usage' && <CorpUsage scope={scope} />}
-      {tool === 'svc-inventory' && <SvcInventory onBack={onBack} title={displayLabel(cfg, meta)} />}
+      {tool === 'svc-inventory' && <SvcTree onBack={onBack} title={displayLabel(cfg, meta)} />}
       {tool === 'bm-folders' && <BmFolders />}
       {tool === 'power-total' && <PowerTotal />}
       {tool === 'rack' && <RackTool />}

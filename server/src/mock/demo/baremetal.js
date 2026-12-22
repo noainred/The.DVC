@@ -116,6 +116,7 @@ export function demoPerfOverlay(target, t, scenario, base = {}) {
     swap_in_ps: pick(0), swap_out_ps: pick(scenario === 'mem-sat' ? 412 : 0), pgmajfault_ps: pick(r1(scenario === 'mem-sat' ? 180 : w('pf') * 3)),
     psi_mem_full10: psi(r1(scenario === 'mem-sat' ? 7 : 0)), psi_mem_full60: psi(r1(scenario === 'mem-sat' ? 6 : 0)),
     oom_kill_delta: pick(0),
+    disk_bps: pick(Math.round((disks[0].iops || 0) * 48 * 1024 + (disks[1].iops || 0) * 16 * 1024)),
     disk_iops: maxOf(disks, 'iops'), disk_await_ms: maxOf(disks, 'awaitMs'), disk_inflight: maxOf(disks, 'inFlight'), disk_aqu: maxOf(disks, 'aqu'),
     procs_blocked: scenario === 'disk-sat' ? 6 : 0,
     psi_io_full10: psi(r1(scenario === 'disk-sat' ? 12 : w('pi') * 0.5)), psi_io_full60: psi(r1(scenario === 'disk-sat' ? 10 : 0)),

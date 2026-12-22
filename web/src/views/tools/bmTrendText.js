@@ -62,6 +62,7 @@ export const SERVER_METRIC_INFO = Object.freeze({
   swap_out_ps: { label: '스왑 아웃', unit: 'pages/s', peak: false },
   pgmajfault_ps: { label: '메이저 폴트', unit: '/s', peak: false },
   disk_iops: { label: 'IOPS(최대 장치)', unit: '/s', peak: true },
+  disk_bps: { label: '디스크 처리량(읽기 + 쓰기 · 합)', unit: 'B/s', peak: false },
   disk_await_ms: { label: 'await(최대 장치)', unit: 'ms', peak: true },
   disk_aqu: { label: '디스크 대기열(aqu-sz)', unit: '', peak: true },
   disk_inflight: { label: 'in-flight(순간값)', unit: '', peak: false },

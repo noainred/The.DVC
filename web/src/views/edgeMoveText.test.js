@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { acceptNotes, agoText, CENTRAL, resultText, sourceKeyOf } from './edgeMoveText.js';
+import { acceptNotes, agoText, CENTRAL, historyResultText, resultText, sourceKeyOf } from './edgeMoveText.js';
 
 describe('담당 엣지 이관 화면 판정(결정 D7)', () => {
   it('sourceKeyOf — 대소문자 · 공백 무시, 빈 담당은 중앙', () => {
@@ -50,5 +50,15 @@ describe('담당 엣지 이관 화면 판정(결정 D7)', () => {
     const l = resultText({ to: 'e', results: [{ kind: 'cvp', label: 'CVP', changed: 1, same: 0, missing: 0, note: '판 모름' }], cvpFaultCleanup: { removed: 2, failed: 0 } });
     expect(l.join('\n')).toContain('주의: 판 모름');
     expect(l.join('\n')).toContain('2건');
+  });
+});
+
+describe('결정 D7 — 지난 이관 표', () => {
+  it('서버가 남기는 세 action 을 결과 말로 · 모르는 값은 그대로', () => {
+    expect(historyResultText('담당 엣지 이관')).toBe('옮김');
+    expect(historyResultText('담당 엣지 이관 건너뜀')).toBe('건너뜀');
+    expect(historyResultText('담당 엣지 이관 실패')).toBe('실패');
+    expect(historyResultText('')).toBe('—');
+    expect(historyResultText('다른 것')).toBe('다른 것');
   });
 });

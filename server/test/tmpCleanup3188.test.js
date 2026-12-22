@@ -12,6 +12,7 @@
  *     끝나면 루트 after 를 먼저 돌려 뒤 시험이 쓸 폴더를 지운다(audit2590 이 그렇게 깨졌다 — 실측).
  *     판정은 0열에서 시작하는 줄 기준(최상위 문장)이고, 문자열·템플릿 안은 먼저 지운다 — 자식 스크립트 문자열의 0열 await 를
  *     최상위로 오판하지 않게(veeam2762b 실측). 템플릿 안에 템플릿이 겹치면 판정이 어긋날 수 있다(그때는 이 시험이 시끄럽게 깨진다).
+ *  ⑤ 전 파일: 정리 훅(after · t.after) 안의 폴더 지우기는 try 로 감싼다(던지는 정리 0) — 공용 꼴을 쓰지 않는 파일까지(v3.120).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,6 +62,7 @@ bareosInstallRunner2844.test.js bareosLate2938.test.js bareosLinkTarget2879.test
 bareosNotify2822.test.js bareosResetScript2876.test.js bareosRunDetail2858.test.js bareosSetupOtp2842.test.js biz2707.test.js
 bmFolders2984.test.js bmFolders2987.test.js bmFolders2989.test.js bmFolders2993.test.js bmFolders2994.test.js bmFolders2995.test.js
 bmHw330.test.js bmOsSuggest2991.test.js bmPerf2921CvpRecv.test.js bmUsageEdgeOn2927.test.js bmUsageEnterprise2554.test.js
+bmUsageLoop4.test.js
 bugfix2427.test.js bulkDeploy2432.test.js bulletin2722.test.js bulletin2723.test.js capForecast2672.test.js capacityAdvisor.test.js
 centralAgentTokens.test.js centralSplit2954.test.js collectorDenyLog.test.js collectorIdentity2424.test.js
 collectorSetPasswordGuard.test.js collectorSync2434.test.js commonRound19_3179.test.js contentApiAudit67.test.js corpUsage2625.test.js
@@ -198,6 +200,61 @@ test('④ 공용 정리(rmTmpDirs)는 던지지 않고 ENOTEMPTY 를 재시도�
     if (!/try \{/.test(m[1]) || !/maxRetries/.test(m[1])) bad.push(f);
   }
   assert.deepEqual(bad, [], `정리가 던질 수 있다(try · maxRetries 없음): ${bad.join(', ')}`);
+});
+
+/** ⑤ 판정 — after 훅 안에서 catch 있는 try 로 감싸지 않은 폴더 지우기(rmSync(…recursive…))의 줄 번호(1부터). */
+export function bareRmInAfter(src) {
+  const s = blankStrings(stripComments(src)); const out = [];
+  const hook = /(?:^|[^\w.])(?:\w+\.)?after\(/g; let m;
+  while ((m = hook.exec(s))) {
+    const stack = []; const found = [];   // stack: 여는 자리마다 그 블록이 try 인가 · found: [지우는 자리, 감싼 try 블록들]
+    let i = hook.lastIndex; let par = 1;
+    for (; i < s.length && par > 0; i++) {
+      const c = s[i];
+      if (c === '(') par++; else if (c === ')') par--;
+      else if (c === '{') stack.push({ tr: /\btry\s*$/.test(s.slice(Math.max(0, i - 12), i)), ok: false });
+      else if (c === '}') { const b = stack.pop(); if (b?.tr) b.ok = /^\s*catch\b/.test(s.slice(i + 1, i + 40)); }
+      else if (c === 'r' && s.startsWith('rmSync(', i)) {   // 옵션은 이 호출의 닫는 괄호까지만 본다(뒤따르는 mkdirSync(…, { recursive }) 를 이 호출의 것으로 읽지 않게)
+        let d = 0; let j = i + 6; for (; j < s.length; j++) { if (s[j] === '(') d++; else if (s[j] === ')' && --d === 0) break; }
+        if (/recursive/.test(s.slice(i, j))) found.push([i, stack.filter((b) => b.tr)]);
+      }
+    }
+    for (const [at, trys] of found) if (!trys.some((b) => b.ok)) out.push(s.slice(0, at).split('\n').length);
+  }
+  return out;
+}
+
+// 2026-12-22 전량 실측(bmUsageLoop4): 맨 정리 `test.after(() => fs.rmSync(DIR, …))` 가 부하에서 ENOTEMPTY 로 파일 전체를 실패시켰다. 같은 꼴이 236개 파일 · 255곳이었다.
+//   늦게 쓰는 쪽으로 **추정**하는 것: WAL 체크포인트 워커 스레드(util/walCheckpointerWorker.js) — DB 를 연 직후 떠서 '파일 있음' 을 본 뒤 열기까지의 틈에 정리가 파일을 지우면
+//   여는 쪽이 빈 *.db 를 다시 만든다(따로 만든 재현: 그 순간을 겨냥해 1,400번 지워 4번 · 남은 것은 *.db). bmUsageLoop4 에서는 재현하지 못했다(20병렬 160회 · 스레드를 20~140ms 늦춰 241회 모두 통과) —
+//   그 시험 폴더로 가는 주 스레드의 비동기 쓰기가 없다는 것까지만 확인했다.
+//   판정의 사각(2026-12-22 반증 — 지금 server/test 에는 0건): 이름으로 넘긴 훅 · 훅이 부르는 도우미 안 · afterEach · fs.promises.rm · rmSync 별칭 · 옵션을 변수로 준 호출.
+//   남긴 것: 시험 본문 · finally 의 맨 폴더 지우기(약 460곳 — 던지면 그 시험 하나가 실패한다 · 파일 전체는 아니다)는 이 검사 범위 밖이다(다음 점검 후보).
+//   ⚠ 막아 주는 것은 maxRetries 가 아니라 **try 와 종료 때 한 번 더 지우기**다: node 22.23 의 rmSync 는 지우는 동안 새 파일이 생겨 난 ENOTEMPTY 를 재시도로 풀지 못한다
+//   (쓰는 스레드가 60ms 만 쓰고 끝나도 750ms 를 다 기다린 뒤 40번 중 36번 던졌다 · 잡아서 다시 부르면 40번 중 0번).
+test('⑤ 전 파일 — 정리 훅(after)의 폴더 지우기는 던지지 않는다(try · catch 로 감싼다)', () => {
+  const bad = [];
+  for (const f of fs.readdirSync(HERE).filter((x) => x.endsWith('.test.js'))) {
+    const src = fs.readFileSync(path.join(HERE, f), 'utf8');
+    if (!src.includes('rmSync(')) continue;
+    for (const ln of bareRmInAfter(src)) bad.push(`${f}:${ln}`);
+  }
+  assert.deepEqual(bad, [], `정리가 던질 수 있다 — try { fs.rmSync(…) } catch 로 감쌀 것: ${bad.join(', ')}`);
+});
+
+test('⑤ 판정 자체 — 맨 것 · finally 뿐인 것 · 앞 try 가 닫힌 뒤의 것은 잡고, 감싼 것 · 훅 밖 · 한 파일 지우기는 보지 않는다', () => {
+  const n = (s) => bareRmInAfter(s).length; const RM = 'fs.rmSync(D, { recursive: true, force: true })';
+  assert.equal(n(`test.after(() => ${RM});\n`), 1);
+  assert.equal(n(`after(async () => {\n  await c();\n  for (const d of L) ${RM};\n});\n`), 1);
+  assert.equal(n(`test('x', (t) => { t.after(() => ${RM}); });\n`), 1);
+  assert.equal(n(`after(() => { try { s.close(); } catch { /* */ } ${RM}; });\n`), 1);
+  assert.equal(n(`after(() => { try { ${RM}; } finally { x(); } });\n`), 1);
+  assert.equal(n(`after(() => { try { ${RM}; } catch { /* */ } });\n`), 0);
+  assert.equal(n(`after(() => { for (const d of L) { try { ${RM}; } catch { /* */ } } });\n`), 0);
+  assert.equal(n(`test('x', () => { ${RM}; });\nafter(() => { fs.rmSync(f, { force: true }); });\n`), 0);
+  assert.equal(n(`// after(() => ${RM});\nconst s = "after(() => ${RM.replace(/"/g, '')})";\n`), 0);
+  assert.equal(n(`after(() => { fs.rmSync(f); fs.mkdirSync(D, { recursive: true }); });\n`), 0, '뒤따르는 호출의 옵션을 읽지 않는다');
+  assert.equal(n(`after(() => {\n  fs.rmSync(D, {\n    recursive: true,\n  });\n});\n`), 1, '옵션이 다음 줄이어도 잡는다');
 });
 
 test('③ 시험 사이에 최상위 await 가 있으면 정리 훅은 그 await 뒤에서 등록한다', () => {

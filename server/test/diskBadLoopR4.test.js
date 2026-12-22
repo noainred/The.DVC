@@ -26,7 +26,7 @@ const ST = await import('../src/diskbad/settings.js');
 const R = await import('../src/routes/api/diskBad.js');
 const { portalParts, portalMs } = await import('../src/util/dayKey.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { J._resetJobsForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { J._resetJobsForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const MSG = 'A disk media error on Disk 2 in Backplane 1 of Integrated RAID Controller 1 was corrected during recovery.';
 const srv = (id, records, invAt = NOW, serial = 'SN-2') => ({ id, name: id, serviceTag: 'ST-R4', ok: true, reason: '', records,

@@ -35,7 +35,7 @@ prod.use(queryNormalizer());
 prod.use(express.json());
 prod.use('/api/central', centralRouter);
 const srvProd = await new Promise((r) => { const s = prod.listen(0, '127.0.0.1', () => r(s)); });
-after(() => { srv.close(); srvProd.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { srv.close(); srvProd.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const baseProd = `http://127.0.0.1:${srvProd.address().port}/api/central`;
 const base = `http://127.0.0.1:${srv.address().port}/api/central`;
 const call = async (method, p, { body, headers = {} } = {}) => {
