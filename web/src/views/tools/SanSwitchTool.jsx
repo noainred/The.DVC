@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import BoldText from '../../components/boldText.jsx';   // v2.447: 서버 문구의 **강조** 별표 노출 방지(감사 I6)
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
-import { fetchJson, postJson, delJson, canCsv, hasRole } from '../../api.js';
+import { fetchJson, postJson, putJson, delJson, canCsv, hasRole } from '../../api.js';
+import DeviceSiteField from '../DeviceSiteField.jsx';   // 발견 D5
+import { saveDeviceSiteAfter } from '../deviceSiteText.js';
 import { unreadMarkOf, registryEmptyText } from '../settingsUnread.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록을 ‘등록 없음’ 으로 보이지 않는다
 import { RegistryUnreadBanner } from '../SettingsUnreadBanner.jsx';
 import { requireChanged } from '../changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
@@ -80,7 +82,8 @@ export default function SanSwitchTool() {
   // v2.911(A1): 고른 스위치의 포트 상세를 연다. openDetail 은 조기 return 아래에 정의돼 있어 ref 로 늦게 묶는다(TDZ 를 만들지 않게).
   const openDetailRef = useRef(null);
   const [dcSel, setDcSel] = useState(() => new Set());
-  const [form, setForm] = useState(null);          // null = 폼 닫힘
+  const [form, setForm] = useState(null);
+  const [siteSel, setSiteSel] = useState(null);   // 발견 D5: 등록 폼의 데이터센터(null = 건드리지 않음)          // null = 폼 닫힘
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [formNote, setFormNote] = useState(null); // v2.607 WEB2607-03: 저장 비밀번호 폐기 안내(폼 안에 보인다)
@@ -149,9 +152,9 @@ export default function SanSwitchTool() {
   if (error && !data) return <ErrorBox message={error} />;   // 데이터 보유 중 폴링 오류로 화면을 갈아치우지 않음
   if (!data) return <Loading />;
 
-  const openForm = (r) => setForm(r
+  const openForm = (r) => { setSiteSel(null); setForm(r
     ? { ...EMPTY_FORM, ...r, password: '', vfId: r.vfId ?? '' }
-    : { ...EMPTY_FORM, agent: '', datacenterId: data.datacenters?.[0]?.id || '' });
+    : { ...EMPTY_FORM, agent: '', datacenterId: data.datacenters?.[0]?.id || '' }); };
 
   const save = async () => {
     setBusy(true); setMsg(null); setFormNote(null);
@@ -159,7 +162,8 @@ export default function SanSwitchTool() {
       // 128회차: postJson 은 409 를 던지지 않고 본문을 준다 — 등록부 읽기 오류 거절(409)에 창을 닫고 ‘저장되었습니다.’ 라고 했다.
       const r = requireChanged(await postJson('/tools/sanswitch/devices', form));
       const dropNote = droppedSecretNote(r); // v2.607 WEB2607-03: 접속처 변경으로 저장 비밀번호 폐기 — 폼 유지
-      if (dropNote) { setForm((f) => ({ ...f, password: '' })); await load(); setFormNote(dropNote); }
+      const siteNote = await saveDeviceSiteAfter(putJson, 'sanswitch', r.device?.id, siteSel);   // 발견 D5
+      if (dropNote || siteNote) { setForm((f) => ({ ...f, password: '', ...(r.device?.id ? { id: r.device.id } : {}) })); await load(); setFormNote([dropNote, siteNote].filter(Boolean).join(' ')); }
       else { setForm(null); setFormNote(null); await load(); setMsg('저장되었습니다.'); }
     }
     // 릴리스 전 Chromium 검증(119~131회차 묶음): 거절 사유를 창 **밖**(목록 위 한 줄)에만 적어, 창이 열린 동안에는 저장을 눌러도 아무 일도 없는 것처럼 보였다
@@ -430,7 +434,7 @@ export default function SanSwitchTool() {
         ]}
       />
 
-      {form && <DeviceForm {...{ form, setForm, data, save, busy, runTest, test, setTest, stopTestPoll, formNote, setFormNote }} />}
+      {form && <DeviceForm {...{ form, setForm, data, save, busy, runTest, test, setTest, stopTestPoll, formNote, setFormNote, siteSel, setSiteSel }} />}
       {detail && <PortDetail {...{ detail, setDetail, closeDetail, portFilter, setPortFilter, portQ, setPortQ, infoOpen, setInfoOpen, tab, setTab, sort, setSort }} />}
       {dcPerf && <DcStoragePerf dcPerf={dcPerf} onClose={() => setDcPerf(null)} />}
       {/* 전체 점검 모달(v2.519). 법인 칩 선택을 그대로 범위로 쓴다 — 목록에서 고른 것과
@@ -455,7 +459,7 @@ export default function SanSwitchTool() {
 }
 
 /** 등록/수정 폼 — 수집 방식 목록은 서버 카탈로그(types.js)를 그대로 그린다. */
-function DeviceForm({ form, setForm, data, save, busy, runTest, test, setTest, stopTestPoll, formNote, setFormNote }) {
+function DeviceForm({ form, setForm, data, save, busy, runTest, test, setTest, stopTestPoll, formNote, setFormNote, siteSel, setSiteSel }) {
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
   const type = data.types.find((t) => t.type === form.type) || data.types[0];
   // Chromium 검증(1440 · 400): 전역 .input 의 min-width 220px 과 긴 선택지 글자 때문에 ‘수집 방식’ 선택 칸이 옆 칸(계정)을 덮었고, 한 줄 전체인 ‘메모’ 만 글자 옆에 칸이 붙었다.
@@ -491,6 +495,9 @@ function DeviceForm({ form, setForm, data, save, busy, runTest, test, setTest, s
             {(() => { const m = missingChoice((data.datacenters || []).map((d) => d.id), form.datacenterId); return m ? <option value={m.value}>{m.label}</option> : null; })()}
             {(data.datacenters || []).map((d) => <option key={d.id} value={d.id}>{d.name || d.id}</option>)}
           </Select>
+        </label>
+        <label style={FL}>데이터센터
+          <DeviceSiteField kind="sanswitch" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} className="input" style={FI} />
         </label>
         <label style={FL}>수집 주체
           <Select className="input" style={FI} value={form.agent} onChange={set('agent')}

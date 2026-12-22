@@ -20,7 +20,7 @@ const WEB = await import('../../web/src/views/tools/backupViewText.js');
 const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H;
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** Detail 행 모양(필요한 필드만). */
 const row = (o) => ({ id: o.id || 'x', name: o.name || o.id || 'x', folder: 'DC/vm/A', power: o.power ?? 'POWERED_ON', gb: 'gb' in o ? o.gb : 10, p: o.p, a: o.a ?? { v: false, b: false },

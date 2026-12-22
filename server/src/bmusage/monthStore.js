@@ -218,6 +218,40 @@ async function sqliteMod() {
   try { _sqlite = await import('node:sqlite'); } catch { _unavailable = true; }
   return _sqlite;
 }
+/**
+ * 이 가족의 표가 가져야 할 열 — SCHEMA 를 메모리 DB 에 만들어 읽는다(열 목록을 손으로 한 벌 더 두지 않는다). Map<표, [{ name, sql }]>.
+ */
+const _wantCols = new Map();
+function wantCols(mod, family) {
+  let m = _wantCols.get(family); if (m) return m;
+  const mem = new mod.DatabaseSync(':memory:'); m = new Map();
+  try {
+    mem.exec(SCHEMA[family]);
+    for (const { name } of mem.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+      m.set(name, mem.prepare(`PRAGMA table_info(${name})`).all().filter((c) => !c.pk).map((c) => ({ name: c.name, sql: `${c.name} ${c.type}${c.notnull ? ' NOT NULL' : ''}${c.dflt_value != null ? ` DEFAULT ${c.dflt_value}` : ''}` })));
+    }
+  } finally { mem.close(); }
+  _wantCols.set(family, m); return m;
+}
+/**
+ * 예전 판이 만든 기간 파일에 **나중에 늘어난 열**을 더한다(기존 행은 null). `CREATE TABLE IF NOT EXISTS` 는 있는 표를 고치지 않아, 지표가 하나 늘면(disk_bps)
+ *   그 달 · 그 해 파일의 적재가 'no column named …' 로 통째로 멈췄다(2026-12-22 재현 — 최신값은 갱신돼 화면에서는 보이지 않았다). 잠김이면 던져 다음에 다시 연다.
+ */
+function addMissingCols(mod, conn, family, name) {
+  let added = 0; const failed = [];
+  for (const [table, cols] of wantCols(mod, family)) {
+    const have = new Set(conn.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name));
+    for (const c of cols) {
+      if (have.has(c.name)) continue;
+      try { conn.exec(`ALTER TABLE ${table} ADD COLUMN ${c.sql}`); added += 1; } catch (e) {
+        if (isSqliteLockError(e)) throw e;
+        const msg = String(e?.message || e); if (!/duplicate column/i.test(msg)) failed.push(`${table}.${c.name}: ${msg.slice(0, 120)}`);   // 다른 프로세스가 먼저 더했으면 무해
+      }
+    }
+  }
+  if (added) console.log(`[bmusage-month] ${name} 에 새 지표 열 ${added}개를 더했습니다(기존 행은 빈 값).`);
+  if (failed.length) console.error(`[bmusage-month] ${name} 에 새 지표 열 ${failed.length}개를 더하지 못했습니다 — 이 파일의 적재가 실패할 수 있습니다: ${failed.slice(0, 3).join(' · ')}`);
+}
 export async function monthStoreAvailable() { return !!(await sqliteMod()); }
 
 const dropPrep = (name) => { for (const k of _prepCache.keys()) if (k.startsWith(`${name}|`)) _prepCache.delete(k); };
@@ -250,6 +284,7 @@ export async function openPeriodFile(family, key, { create = false } = {}) {
       fs.mkdirSync(dbDir(), { recursive: true });
       conn = openSqlite(new mod.DatabaseSync(file), { walWorker: true });   // busy_timeout 먼저 · 0600(DB2611-01) · v3.82 체크포인트는 워커(지우기는 walReleased 뒤 — pruneMonthFiles)
       conn.exec(SCHEMA[family]);
+      addMissingCols(mod, conn, family, name);
       _open.set(name, { db: conn, family, key, pins: 0, used: Date.now() });
       _failed.delete(name);
       evict();

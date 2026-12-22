@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import {
-  GROUP_NONE, GROUP_RE, groupLabel, groupSections, groupChips, filterByGroup, groupChipOn, groupSummary, groupStartPlan, groupStartText,
+  GROUP_NONE, GROUP_RE, groupLabel, groupSections, groupChips, filterByGroup, groupChipOn, groupSummary,
   groupSuggestions, suggestionText, csvGroupNote, csvHeaderNotes, csvChangeText, editFormOf, editChanges, EDIT_FIELDS,
 } from './focusMonText.js';
 
@@ -50,20 +50,6 @@ describe('그룹 묶음 · 단추 · 거르기', () => {
     expect(groupLabel('')).toBe(GROUP_NONE);
     expect(groupLabel(null)).toBe(GROUP_NONE);
     expect(groupLabel('DB')).toBe('DB');
-  });
-});
-
-describe('그룹 시작 — 수집 상한', () => {
-  it('상한 안이면 전부 · 넘으면 앞 N대와 나머지 · 중복 id 는 하나', () => {
-    expect(groupStartPlan(['a', 'b', 'a'], 20)).toEqual({ start: ['a', 'b'], rest: [] });
-    const ids = Array.from({ length: 23 }, (_, i) => `s${i}`);
-    const p = groupStartPlan(ids, 20);
-    expect(p.start).toHaveLength(20);
-    expect(p.rest).toEqual(['s20', 's21', 's22']);
-    expect(groupStartText('WAS', p, 20)).toMatch(/WAS 23대 가운데 앞 20대로 시작합니다/);
-    expect(groupStartText('WAS', p, 20)).toMatch(/나머지 3대/);
-    expect(groupStartText('', p, 20)).toMatch(new RegExp(`^${GROUP_NONE}`));
-    expect(groupStartText('WAS', { start: ['a'], rest: [] }, 20)).toBe('');
   });
 });
 
@@ -185,6 +171,6 @@ describe('화면 소스', () => {
   it('화면 글에 백틱 · 대문자 변환 없음', () => {
     const css = fs.readFileSync(new URL('./focusMon.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/text-transform:\s*uppercase/);
-    for (const f of [groupStartText('A', { start: ['a'], rest: ['b'] }, 1), csvGroupNote({ groupColumn: true, newGroups: ['x'] }), csvGroupNote({}), suggestionText({ moves: [{ group: 'g', ids: ['a', 'b'], names: ['a', 'b'] }] })]) expect(f).not.toMatch(/`/);
+    for (const f of [csvGroupNote({ groupColumn: true, newGroups: ['x'] }), csvGroupNote({}), suggestionText({ moves: [{ group: 'g', ids: ['a', 'b'], names: ['a', 'b'] }] })]) expect(f).not.toMatch(/`/);
   });
 });

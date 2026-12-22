@@ -23,7 +23,7 @@ delete process.env.CENTRAL_URL;
 const closers = [];
 test.after(async () => {
   for (const c of closers) { try { await c(); } catch { /* */ } }
-  fs.rmSync(DIR, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const require = createRequire(new URL('../package.json', import.meta.url));

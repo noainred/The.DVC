@@ -80,7 +80,7 @@ before(async () => {
   srv = http.createServer(app);
   port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 });
-after(() => { try { srv?.close(); } catch { /* */ } try { poller?._setFleetForTest(null); poller?._setOsCollectorForTest(null); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } try { poller?._setFleetForTest(null); poller?._setOsCollectorForTest(null); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const call = (u, method, p, body) => fetch(`http://127.0.0.1:${port}/api${p}`, {
   method, headers: { authorization: `Bearer ${TOK[u]}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),

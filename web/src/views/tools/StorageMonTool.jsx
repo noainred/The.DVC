@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLatest } from '../../hooks/useLatest.js';
 import { useHashTab } from '../../hooks/useHashTab.js';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
-import { fetchJson, postJson, delJson, downloadFile, canCsv } from '../../api.js';
+import { fetchJson, postJson, putJson, delJson, downloadFile, canCsv } from '../../api.js';
 import { requireChanged } from '../changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { droppedSecretNote } from '../droppedSecretText.js';
+import DeviceSiteField from '../DeviceSiteField.jsx';   // 발견 D5: 등록 때 데이터센터도 고른다
+import { saveDeviceSiteAfter } from '../deviceSiteText.js';
 import { Loading, ErrorBox, Kpi, UsageCell, Modal, SearchBox, usageColor } from '../../components/ui.jsx';
 import { columnsFor, cellValue, sortValue } from './storageColumns.js';
 import { UNIT_OPTIONS, formatBytes, loadUnit, saveUnit, capacityTotals, alertTotals } from './storageUnits.js';
@@ -1639,6 +1641,9 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
   const [test, setTest] = useState(null);
   const [testing, setTesting] = useState(false);
   const edit = (patch) => { setTest(null); setForm({ ...form, ...patch }); };
+  const [siteSel, setSiteSel] = useState(null);   // 발견 D5: null = 데이터센터 연결을 건드리지 않음
+  const savedIdRef = useRef('');   // 방금 저장해 받은 id — 모달을 남길 때 고른 값을 버리지 않는다(반증 1: 저장된 값이 옛 값으로 되돌아가 보였다)
+  useEffect(() => { if (form.id && form.id === savedIdRef.current) return; setSiteSel(null); }, [form.id]);   // 다른 장비를 열면 고른 값을 버린다
   // 현재 타입이 지원하는 수집 방식(서버 카탈로그). 알 수 없는 타입이면 API 단일로 본다.
   const typeEntry = (d.types || []).find((t) => t.type === form.type);
   const methods = (typeEntry?.methods?.length ? typeEntry.methods : [{ value: 'api', label: 'REST API' }]);
@@ -1655,9 +1660,11 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
     try {
       const r = await postJson('/tools/storage/devices', form);
       const dropNote = r.ok === false ? '' : droppedSecretNote(r); // v2.607 WEB2607-03: 접속처 변경으로 저장 비밀번호 폐기 — 모달 유지
+      const siteNote = r.ok === false ? '' : await saveDeviceSiteAfter(putJson, 'storage', r.device?.id, siteSel);
+      if (r.ok !== false && r.device?.id && (dropNote || siteNote)) { savedIdRef.current = r.device.id; setForm((f) => ({ ...f, id: r.device.id })); }   // 모달을 남기면 다음 저장이 새 등록이 되지 않게
       if (r.ok === false) { setErr(r.reason); setConflict(r.conflict || null); }
       // v3.114 반증 4: 비밀 폐기 안내로 모달을 유지할 때도 '저장 뒤 바로 수집' 을 시작했으면 그 사실을 함께 말한다(수집은 이미 돌고 있다).
-      else if (dropNote) setErr([dropNote, savedCollectText(r)].filter(Boolean).join(' '));
+      else if (dropNote || siteNote) setErr([dropNote, siteNote, savedCollectText(r)].filter(Boolean).join(' '));
       else onSaved(r);
     } catch (e) {
       // ⚠ 400 은 api.js 가 HttpError 로 **던진다** — 여기서 conflict 를 읽지 않으면 사유
@@ -1736,6 +1743,9 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
               ? <option value={form.datacenterId}>{form.datacenterId} — 법인 목록에 없는 값</option>
               : null}
           </Select>
+        </label>
+        <label style={{ fontSize: 12 }}>데이터센터<br />
+          <DeviceSiteField kind="storage" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} />
         </label>
         {/* 수집 주체(v2.312 개선): 알려진 엣지 목록을 제안하되 **직접 입력도 허용**(datalist).
             엣지가 아직 중앙에 한 번도 보고하지 않은 부트스트랩(토큰 미발급·최초 구성) 상황에서도

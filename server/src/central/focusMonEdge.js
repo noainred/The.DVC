@@ -14,7 +14,7 @@ import { strOf } from '../util/coercionTrap.js';
 import { pullFromEdge } from './edgePull.js';
 import { featureMinEdgeVersion } from './featureMinEdgeVersion.js';
 import * as store from '../focusmon/store.js';
-import { listTargets, registryLoadError, getSettings } from '../focusmon/registry.js';
+import { listTargets, registryLoadError, getSettings, MAX_TARGETS } from '../focusmon/registry.js';
 import { unreadableNote } from '../util/registryCore.js';
 import { setWakeImpl, setAlertDeps } from '../focusmon/service.js';
 import { procEveryFor } from '../focusmon/tune.js'; // v3.16.0 ⑯ C3 — 엣지 서버의 프로세스 표본 주기도 중앙의 자동 조절을 따른다
@@ -309,7 +309,7 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
     if (store.ingestProcs(x.id, ts, p)) got.procs += 1;
   }
   if (isObj(b.status)) {
-    for (const [id, st] of Object.entries(b.status).slice(0, 200)) {
+    for (const [id, st] of Object.entries(b.status).slice(0, MAX_TARGETS)) {
       if (!mine.has(id)) { got.foreign += 1; continue; }
       if (isObj(st) && skipOld(id, st.ep)) continue; // 예전 서버 수집기의 '연결됨 · OS' · 멈춤을 새 서버의 것처럼 두지 않는다
       const c = cleanStatus(st, now, sentAt);   // 보낸 시각이 없거나 상태 시각보다 앞서면(옛 · 비정상 엣지) 예전처럼 위쪽만 자른다(나이 0 으로 '방금' 을 지어내지 않게)
@@ -329,7 +329,7 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
   }
   // v2.983 수집 부하 — 이 엣지가 맡고 지금 받는 대상만 · 정제(cleanLoad 화이트리스트) · 시각은 수신 시각
   if (isObj(b.load)) {
-    for (const [id, l] of Object.entries(b.load).slice(0, 200)) {
+    for (const [id, l] of Object.entries(b.load).slice(0, MAX_TARGETS)) {
       if (!mine.has(id)) { got.foreign += 1; continue; }
       if (!accepting.has(id)) { got.idle += 1; continue; }
       if (isObj(l) && skipOld(id, l.ep)) continue;

@@ -26,7 +26,7 @@ process.env.CENTRAL_URL = `http://127.0.0.1:${srv.address().port}`;
 process.env.AGENT_NAME = 'edge-a';
 process.env.AGENT_CENTRAL_TOKEN = 'tok-2977';
 const w = await import('../src/agent/veeamRunWorker.js');
-after(() => { srv.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('회신 실패는 다음 빈 틱이 지우지 않는다(lastError 10분)', async () => {
   await w.runVeeamRunWorkerOnce();

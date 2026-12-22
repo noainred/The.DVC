@@ -174,7 +174,7 @@
 | `DS_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `DS_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `EDGE_MODE` | `''` | ✅ | config.js |
-| `FOCUSMON_MAX_STREAMS` | `40` |  | focusmon/runner.js |
+| `FOCUSMON_MAX_STREAMS` | `0` |  | focusmon/runner.js |
 | `GPU_ALLOC_DB_PATH` |  |  | config.js |
 | `GUESTDISK_CONCURRENCY` | `4` |  | guestdisk/poller.js |
 | `GUESTDISK_DB_PATH` |  |  | guestdisk/db.js |

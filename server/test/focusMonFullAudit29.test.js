@@ -105,7 +105,7 @@ test('F4 — 노드 동시 상한을 넘은 대상의 limit 상태를 sink 로 �
   assert.deepEqual(out.limits, ['fm-d0000001:limit'], '수정 전: 0건(화면 · 엣지 본문에 닿지 않음) · 틱마다 다시 쓰지 않는다');
 });
 
-test('F5 — 수집 중인 서버를 지우면 그 수집에서 빼 한도를 돌려준다', () => {
+test('F5 — 수집 중인 서버를 지우면 그 수집에서 뺀다', () => {
   const out = sub(none, `${ROUTE_HEAD}
     const ids = []; for (let i = 0; i < 20; i++) ids.push(registry.addTarget({ name: 'srv-' + i, host: '10.77.0.' + (i + 1), port: 22, username: 'dvcmon', agent: 'edge-x' }, { agents: ['edge-x'] }).target.id);
     const s1 = await call('POST', '/api/tools/focus-mon/sessions', { targets: ids.slice(0, 1), mode: 'record', interval: 2 });

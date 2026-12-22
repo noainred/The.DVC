@@ -345,7 +345,7 @@ export async function syncOnce(now = Date.now()) {
     dropSent(samples, sendS); dropSent(procs, sendP); testResults = testResults.slice(sendT.length);
     sentOk = true;
     validUntil = Date.now() + Math.min(60_000, Math.max(5_000, Number(data.validUntil) - Number(data.now) || 30_000));
-    const targets = Array.isArray(data.targets) ? data.targets.slice(0, 200) : [];
+    const targets = Array.isArray(data.targets) ? data.targets.slice(0, KNOWN_MAX) : [];
     lastTargets = targets.length;
     lastRttMs = Date.now() - t0; fails = 0;
     idleHintMs = Number.isFinite(Number(data.idleMs)) && Number(data.idleMs) > 0 ? Number(data.idleMs) : null;

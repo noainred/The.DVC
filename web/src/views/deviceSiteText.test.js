@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dirtyEntries, deviceSiteRows, deviceSiteSaveText, sitesByCorp, sitesOfCorp } from './deviceSiteText.js';
+import { dirtyEntries, deviceSiteRows, deviceSiteSaveText, saveDeviceSiteAfter, sitesByCorp, sitesOfCorp } from './deviceSiteText.js';
 
 describe('장비 → 데이터센터 연결 판정(결정 D4 2단계)', () => {
   const data = { devices: [
@@ -38,5 +38,27 @@ describe('장비 → 데이터센터 연결 판정(결정 D4 2단계)', () => {
     const m = sitesByCorp([{ id: 's1', corpId: 'KR' }, { id: 's2', corpId: 'kr' }, { id: 's3', corpId: '' }]);
     expect(m.get('kr').map((x) => x.id)).toEqual(['s1', 's2']);
     expect(m.size).toBe(1);
+  });
+});
+
+describe('발견 D5 — 등록 폼의 데이터센터 저장(saveDeviceSiteAfter)', () => {
+  it('고르지 않았으면(null) 부르지 않고, id 가 없으면 부르지 않는다', async () => {
+    let n = 0; const put = async () => { n += 1; return { ok: true }; };
+    expect(await saveDeviceSiteAfter(put, 'storage', 'st-1', null)).toBe('');
+    expect(await saveDeviceSiteAfter(put, 'storage', '', 's1')).toBe('');
+    expect(n).toBe(0);
+  });
+  it('같은 서버 경로로 한 건만 보내고, 잘 되면 말하지 않는다 · 미지정(빈 값)도 보낸다', async () => {
+    const calls = []; const put = async (url, body) => { calls.push([url, body]); return { ok: true, changed: 1 }; };
+    expect(await saveDeviceSiteAfter(put, 'pdu', 'p-1', 'site-a')).toBe('');
+    expect(await saveDeviceSiteAfter(put, 'pdu', 'p-1', '')).toBe('');
+    expect(calls).toEqual([
+      ['/admin/datacenters/device-site-assign', { entries: [{ kind: 'pdu', id: 'p-1', siteId: 'site-a' }] }],
+      ['/admin/datacenters/device-site-assign', { entries: [{ kind: 'pdu', id: 'p-1', siteId: '' }] }],
+    ]);
+  });
+  it('건너뜀 · 실패는 장비 저장은 끝났다는 말과 함께 숨기지 않는다', async () => {
+    expect(await saveDeviceSiteAfter(async () => ({ ok: true, changed: 0, corpMismatch: 1 }), 'sanswitch', 's-1', 'x')).toMatch(/장비는 저장했습니다.*다른 법인의 데이터센터 1/);
+    expect(await saveDeviceSiteAfter(async () => { throw new Error('HTTP 503'); }, 'sanswitch', 's-1', 'x')).toMatch(/저장하지 못했습니다: HTTP 503/);
   });
 });

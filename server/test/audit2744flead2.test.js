@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const LIB = process.env.VP_LIB_UNDER_TEST || path.join(ROOT, 'packaging/offline/release-verify-lib.sh');
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2744flead2-'));
-after(() => fs.rmSync(base, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const bash = (body, args = []) => {
   const t0 = Date.now();

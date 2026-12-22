@@ -34,6 +34,7 @@ import { refreshHostCfg, HOST_CFG_BUDGET_MS } from '../hostcfg/collect.js';   //
 import { get as hostCfgCacheGet } from '../hostcfg/cache.js';
 import { refreshContention, CONTENTION_BUDGET_MS } from '../contention/collect.js';   // v2.706(C2·C3)
 import { get as contentionGet } from '../contention/cache.js';
+import { buildVmFolders } from './vmFolders.js';
 import { refreshStorPath, STORPATH_BUDGET_MS, hasFcHba } from '../storpath/collect.js';   // v2.935(C-①) ESXi 경로 카운터
 import { get as storPathGet } from '../storpath/cache.js';
 import { dsUuidOf } from '../contention/parse.js';
@@ -2115,7 +2116,8 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
       { type: 'Folder', paths: ['name', 'parent'] },
       { type: 'ClusterComputeResource', paths: ['name', 'parent'] },
       // v2.820: parent 추가 — 폴더 안 데이터센터의 전체 경로(Bareos VMware 플러그인의 dc). 데이터센터는 몇 개뿐이라 응답이 거의 늘지 않는다.
-      { type: 'Datacenter', paths: ['name', 'parent'] },
+      // 서비스 인벤토리(vCenter 폴더 그대로): vmFolder — 데이터센터의 'vm' 뿌리 폴더 ref(vmFolders.js 가 VM 폴더 목록을 만든다).
+      { type: 'Datacenter', paths: ['name', 'parent', 'vmFolder'] },
       { type: 'HostSystem', paths: [
         'name', 'parent', 'runtime.connectionState', 'runtime.powerState', 'runtime.inMaintenanceMode',
         // v2.556: cpuModel 추가(사용자 요청 — 호스트 상세에 CPU 모델명). 같은 retrieveProperties
@@ -2423,6 +2425,7 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
         folder: folderPath(p.parent),
         // v2.820: Bareos VMware 플러그인용 정확한 위치(vcenter/vmPlacement.js) — 못 따라가면 null(지어내지 않는다).
         ...vmPlacement(p.parent, folderByRef, dcByRef),
+        folderRef: typeof p.parent === 'string' && p.parent ? p.parent : null,   // 서비스 인벤토리: 폴더 ref — 이름을 바꿔도 같은 폴더(vmFolders.js)
         // 8차 보강(반증 B4): 부모 폴더가 없는 VM(vApp 안)은 '위치 없음' 이 확실하다 — 경로를 따라가지 못한 null 과 가른다(서비스 인벤토리 폴더 규칙 판정)
         //   반증 C2: parent 를 읽지 못한 VM(missingSet — 권한 · 속성 오류)은 '위치 없음' 이 아니라 모름이다 — 표지를 싣지 않는다
         //   증분 경로(missingUnknown — missingSet 을 싣지 않는다)도 확실하지 않으니 싣지 않는다(반증 4회차)
@@ -2589,6 +2592,7 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
         status: 'connected', version: c.sc.version || vc.version || 'unknown',
         build: c.sc.build || '', fullName: c.sc.fullName || '', instanceUuid: c.sc.instanceUuid || '',
         solutions, licenses, clusterCfg, tagInv, invFetch,
+        vmFolders: buildVmFolders(objs),   // 서비스 인벤토리: VM 폴더 목록(빈 폴더 포함 · 못 찾으면 null)
         ...listErrors,   // v2.742(VC-06): 라이선스·확장 조회 실패 사유(성공이면 키가 없다)
         ...(auxSkipped.length ? { auxSkipped } : {}),   // v2.719(S1-01): 데드라인이 모자라 건너뛴 부가 갱신
         ...(vmGpuUnknown ? { vmGpuUnknown: true } : {}),   // v2.771(R6-F3-3): VM GPU 장치 조회 실패 — vm.gpu=null 은 '없음' 이 아니다

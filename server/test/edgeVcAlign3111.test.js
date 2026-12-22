@@ -59,7 +59,7 @@ before(async () => {
     { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
   ] }));
 });
-after(() => { srv?.close(); fs.rmSync(COLLECTOR_DIR, { recursive: true, force: true }); });
+after(() => { srv?.close(); try { fs.rmSync(COLLECTOR_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const VCF = () => path.join(config.configDir, 'vcenters.json');
 const readReg = () => JSON.parse(fs.readFileSync(VCF(), 'utf8')).vcenters;

@@ -311,6 +311,7 @@ function mkVmPerfc(i) {
     at: Date.now() - (i % 10) * 60_000, samples: 15,
     readyPct: am(ready, ready * 1.8), costopPct: am(costop, costop * 2), latencyPct: am(ready + 1.5, ready * 2 + 3),
     readMs: am(disk, disk * 2.2), writeMs: am(disk * 0.7, disk * 1.6), disk: `scsi0:${i % 3}`,
+    diskKBps: am(180 + (i % 41) * 420, 600 + (i % 41) * 900), netKBps: am(90 + (i % 53) * 260, 300 + (i % 53) * 610),   // 서비스 인벤토리 '추가 자료'
   };
 }
 function mkHostPerfc(h, site, dsList) {
@@ -589,6 +590,32 @@ const VM_FOLDERS = [
   'Production/Web', 'Production/DB', 'Production/App', 'Infrastructure/Network',
   'Infrastructure/Storage', 'Test/QA', 'Dev', 'DMZ', 'Discovered virtual machine',
 ];
+/*
+ * 서비스 인벤토리(vCenter 폴더 그대로) 데모 — 위 폴더에 더해: 템플릿만 든 폴더 · 네 단계 폴더 · VM 이 하나도 없는 폴더(물리 서버를 넣을 자리).
+ *   폴더 이름은 가상이다. VM 이 어느 폴더에 드는지는 순번으로 정해진다(새로 고쳐도 같다).
+ */
+const VM_FOLDERS_EMPTY = ['Infrastructure/Backup', 'Production/Batch'];
+export function mockVmFolder(vm, site) {
+  if (vm.idx % 17 === 0) return 'Templates';   // 템플릿(아래 template 과 같은 조건)
+  const base = VM_FOLDERS[(vm.idx * 7 + site.id.length) % VM_FOLDERS.length];
+  if (base !== 'Production/Web') return base;
+  return vm.idx % 5 === 1 ? 'Production/Web/Portal/Front' : vm.idx % 5 === 2 ? 'Production/Web/Portal' : base;
+}
+/** 데모 폴더 목록(vcenter/vmFolders.js 와 같은 모양) + 경로 → ref. */
+const MOCK_FOLDERS = (() => {
+  const refOf = new Map(); const list = [];
+  const add = (path) => {
+    if (refOf.has(path)) return refOf.get(path);
+    const cut = path.lastIndexOf('/');
+    const parent = cut < 0 ? 'group-v1' : add(path.slice(0, cut));
+    const ref = `group-v${list.length + 11}`;
+    refOf.set(path, ref); list.push({ ref, parent, name: path.slice(cut + 1) });
+    return ref;
+  };
+  for (const p of [...VM_FOLDERS, 'Production/Web/Portal/Front', 'Templates', ...VM_FOLDERS_EMPTY]) add(p);
+  return { refOf, list };
+})();
+const mkVmFolders = (site) => ({ roots: [{ ref: 'group-v1', dc: `DC-${site.id}` }], list: MOCK_FOLDERS.list.map((f) => ({ ...f })) });
 const RES_POOLS = ['Resources', 'Prod', 'Dev', 'Batch', 'HighPriority'];
 const DS_TYPES = ['VMFS', 'NFS', 'vSAN'];
 const NET_TYPES = ['STANDARD_PORTGROUP', 'DISTRIBUTED_PORTGROUP'];
@@ -721,6 +748,7 @@ function* snapshotSteps() {
       licenses: mkLicenses(site),
       clusterCfg: mkClusterCfg(env),
       tagInv: mkTagInv(env, site),
+      vmFolders: mkVmFolders(site),
     });
 
     if (!vcReachable) {
@@ -868,11 +896,12 @@ function* snapshotSteps() {
         ipAddress: powered ? mkIp(site, vm.idx) : null,
         ipAddresses: powered ? mkIps(site, vm.idx) : [],
         dns: powered ? mkDns(site, vm.idx, vm.name) : null,   // v2.695: VM 이 쓰는 DNS 서버(IP 대장에는 들어가지 않는다)
-        folder: VM_FOLDERS[(vm.idx * 7 + site.id.length) % VM_FOLDERS.length],
+        folder: mockVmFolder(vm, site),
+        folderRef: MOCK_FOLDERS.refOf.get(mockVmFolder(vm, site)),   // 서비스 인벤토리: 폴더 ref(vcenter/vmFolders.js)
         resourcePool: RES_POOLS[(vm.idx * 3) % RES_POOLS.length],
         // v2.820: Bareos 연동용 정확한 위치(vcenter/vmPlacement.js 와 같은 모양) — 데이터센터는 사이트별 1개, 폴더는 위 folder 의 '/' 경로.
         vcDcPath: `DC-${site.id}`,
-        folderPath: `/${VM_FOLDERS[(vm.idx * 7 + site.id.length) % VM_FOLDERS.length]}`,
+        folderPath: `/${mockVmFolder(vm, site)}`,
         // v2.887: 목 instanceUuid — 사이트·순번으로 결정적(vCenter 안에서 유일).
         instanceUuid: `5001${String(site.id.length).padStart(4, '0')}-${String(vm.idx).padStart(4, '0')}-4000-8000-${site.id.replace(/[^a-z0-9]/gi, '').slice(0, 12).padEnd(12, '0').toLowerCase()}`,
         toolsStatus: powered ? (vm.idx % 19 === 3 ? 'OUTDATED' : 'RUNNING') : 'NOT_RUNNING',

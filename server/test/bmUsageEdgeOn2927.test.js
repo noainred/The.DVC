@@ -113,7 +113,7 @@ before(async () => {
   ], Date.now(), { verified: true });
   config.agent.centralUrl = '';
 });
-after(() => { try { srv?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const asEdge = (name, token) => { config.agent.centralUrl = `http://127.0.0.1:${port}`; config.agent.centralToken = token; config.agent.name = name; };
 const asCentral = () => { config.agent.centralUrl = ''; };

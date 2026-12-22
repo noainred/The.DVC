@@ -15,7 +15,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'la56-'));
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'false';
 process.env.COLLECTOR_TOKEN = 'tok-la56-0123456789abcdef';
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const HOUR = 3_600_000;
 const NOW = Date.UTC(2026, 10, 17, 1, 23); // 정시 경계에서 떨어진 고정 시각

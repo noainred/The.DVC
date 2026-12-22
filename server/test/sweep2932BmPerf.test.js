@@ -17,7 +17,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'sw2932bm-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000; const DAY = 86_400_000;
 // 기준 시각: 실제 시각에서 정시 경계로 떨어뜨린다(고정 epoch · Date.now() 직접 둘 다 금지 — common.md)
 const BASE = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;

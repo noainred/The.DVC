@@ -22,7 +22,7 @@ let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; 
 const W = await import('../src/util/walCheckpointer.js');
 const { openSqlite } = await import('../src/util/sqliteOpen.js');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'walmerge384-'));
-test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(async () => { await W._resetWalCheckpointerForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const SOFT = 256 * 1024;
 const walSize = (f) => { try { return fs.statSync(`${f}-wal`).size; } catch { return 0; } };

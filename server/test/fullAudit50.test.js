@@ -12,7 +12,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fa50-'));
 process.env.CONFIG_DIR = DIR;
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('50회차 R1: 일괄 결과 20건을 버리지 않고 · 동기화당 실을 수가 중앙 받는 수와 같다', async () => {
   const W = await import('../src/agent/focusMonWorker.js');

@@ -28,6 +28,7 @@ import { sanitizeVmPerfc, sanitizeHostPerfc } from '../contention/parse.js'; // 
 import { sanitizeHostSpath } from '../storpath/parse.js'; // v2.935(C-①) ESXi 경로 카운터
 import { sanitizeClusterCfgList } from '../clustercfg/parse.js';   // v2.701
 import { sanitizeTagInv } from '../tags/parse.js';   // v2.703
+import { sanitizeVmFolders, FOLDER_REF_RE } from '../vcenter/vmFolders.js';   // 서비스 인벤토리: VM 폴더 목록
 import { trimTrailingSlashes, COLLECTOR_URL_MAX } from '../util/trimSlashes.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): registryUnreadable 503 사유는 요약(원문 없음)
 import { inRetryWindow } from '../util/jsonFileRead.js';
@@ -859,7 +860,9 @@ const INV_TEXT_KEYS = ['id', 'name', 'host', 'cluster', 'datacenter', 'type', 'v
 // v2.887: instanceUuid(서비스 인벤토리 VM 키)도 글자만 — 엣지가 객체를 보내면 null(읽지 못함).
 // v2.901(점검 E8 — 정정): 예전 주석의 '길이는 아래 문자열 상한이 자른다' 는 사실이 아니었다(이 정제에는 문자열 길이 상한이 없다).
 //   instanceUuid 는 키가 되므로 모양(INSTANCE_UUID_RE — 글자 · 숫자 · '_' · '-' 64자 이내)이 아니면 null(읽지 못함)로 버린다. 빈 값은 그대로(없음).
-const INV_STR_ONLY_KEYS = ['mgmtIp', 'vcDcPath', 'folderPath', 'instanceUuid'];
+const INV_STR_ONLY_KEYS = ['mgmtIp', 'vcDcPath', 'folderPath', 'instanceUuid', 'folderRef'];
+/** VM 위치 글자(데이터센터 · 폴더 길)의 상한 — 폴더 이름 80자 × 64단계보다 짧은 4,096자. 넘으면 자르지 않고 null(다른 폴더로 읽히는 잘린 길을 만들지 않는다). */
+const INV_PATH_MAX = 4_096;
 export const INSTANCE_UUID_RE = /^[\w-]{1,64}$/;
 /**
  * 롤업·화면이 수로 계산하는 인벤토리 필드(v2.605 CEN2605-01) — 호스트·VM·DS·네트워크의 수치 필드 합집합.
@@ -1053,6 +1056,8 @@ export function sanitizeInventoryList(list, vcId, max, dropped, { ownIds = false
       if (v != null && typeof v !== 'string') { o[k] = null; dropped.coerced += 1; }
     }
     if (typeof o.instanceUuid === 'string' && o.instanceUuid !== '' && !INSTANCE_UUID_RE.test(o.instanceUuid)) { o.instanceUuid = null; dropped.coerced += 1; }   // v2.901 E8
+    for (const k of ['vcDcPath', 'folderPath']) if (typeof o[k] === 'string' && o[k].length > INV_PATH_MAX) { o[k] = null; dropped.coerced += 1; }
+    if (typeof o.folderRef === 'string' && !FOLDER_REF_RE.test(o.folderRef)) { o.folderRef = null; dropped.coerced += 1; }   // 서비스 인벤토리: VM 폴더 ref(moref 꼴만)
     // v2.605(CEN2605-01): 수치 필드도 좁힌다 — '32' 같은 글자가 오면 store 롤업의 `+=` 가 문자열 연결이 되어 **전 함대**
     //   KPI(global·byRegion)가 오류 없이 틀린다(cpuCores '3232'). 숫자 글자는 수로, 그 밖(객체·'abc')은 null(읽지 못함).
     for (const k of INV_NUM_KEYS) {
@@ -1198,6 +1203,12 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
     const cc = sanitizeClusterCfgList(vcenter.clusterCfg);
     if (cc.dropped) dropped.coerced += cc.dropped;
     vcenter.clusterCfg = cc.value;
+  }
+  // 서비스 인벤토리(vCenter 폴더 그대로): VM 폴더 목록 — 아는 키만 · ref 모양 · 상한 · 뿌리에서 이어진 것만. 모양이 아니면 null(모름 — VM 경로로 만든다).
+  if (Object.hasOwn(vcenter, 'vmFolders')) {
+    const vf = sanitizeVmFolders(vcenter.vmFolders);
+    if (vf.dropped) dropped.coerced += vf.dropped;
+    vcenter.vmFolders = vf.value;
   }
   // v2.703(A15): 태그·사용자 지정 속성 — 아는 필드만·상한·VM 참조 형식(예약어 거부). 객체가 아니면 null(미수집).
   if (Object.hasOwn(vcenter, 'tagInv')) {

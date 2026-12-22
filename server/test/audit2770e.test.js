@@ -32,8 +32,8 @@ const LE = await import('../src/central/linkCheckEdge.js');
 const { buildIncidents } = await import('../src/insights/incidents.js');
 
 after(() => {
-  fs.rmSync(DIR, { recursive: true, force: true });
-  fs.rmSync(SRCDB, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  try { fs.rmSync(SRCDB, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const SETTINGS = path.join(DIR, 'linkcheck-settings.json');
