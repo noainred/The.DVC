@@ -18,6 +18,7 @@ import { fileMissing } from '../util/fileMissing.js';
 import { recordTick, flushOnExit, recorderStatus } from './recorder.js';
 import { every } from '../util/longTimer.js';
 import { startAuditService } from './audit/service.js';
+import { startBenchService } from './bench/service.js';
 import { tuneTick, procEveryFor, forgetTune } from './tune.js'; // v3.16.0 ⑯ C3 수집 부하 자동 조절
 import { alertCycle, forgetTargetAlerts } from './alerts.js'; // v3.16.0 ⑯ C1 지속 시간 조건 알림
 import { maintStateForTarget } from './maintMatch.js'; // v3.16.0 ⑯ 반증 H2 — 법인(DataCenter) → vCenter 들로 정비 창 판정
@@ -226,6 +227,7 @@ export function startFocusMon() {
   if (timers.length) return;
   try { startRollup({ paused: () => !!recorderStatus().paused }); } catch (e) { console.warn(`[focusmon] 요약 표 시작 실패: ${String(e?.message || e).slice(0, 160)}`); } // v3.13.0 ⑭
   try { startAuditService({ keys: focusKeys, spaceLow: () => { const r = recorderStatus(); return !!(r.paused && r.pauseReason === 'disk-low'); } }); } catch (e) { console.warn(`[focusmon] 디스크 점검 시작 실패: ${String(e?.message || e).slice(0, 160)}`); }
+  try { startBenchService({ keys: focusKeys, spaceLow: () => { const r = recorderStatus(); return !!(r.paused && r.pauseReason === 'disk-low'); } }); } catch (e) { console.warn(`[focusmon] 디스크 속도 측정 시작 실패: ${String(e?.message || e).slice(0, 160)}`); }
   timers = [
     every(() => { try { tick1(); } catch (e) { console.warn(`[focusmon] 틱 실패: ${String(e?.message || e).slice(0, 160)}`); } }, 1_000),
     every(() => { recordTick().catch((e) => console.warn(`[focusmon] 기록 실패: ${String(e?.message || e).slice(0, 160)}`)); }, 10_000),

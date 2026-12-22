@@ -68,6 +68,7 @@ export const EVENT_KIND_TEXT = Object.freeze({
   start: { label: '수집 시작', tone: 'off' },
   stop: { label: '수집 끝', tone: 'off' },
   user: { label: '직접 적음', tone: 'ok' },
+  bench: { label: '디스크 속도 측정', tone: 'off' },
   oom: { label: 'OOM', tone: 'crit' }, // v3.16.0 ⑯ C2
   kerr: { label: '커널 오류', tone: 'warn' },
   alert: { label: '알림', tone: 'warn' }, // v3.16.0 ⑯ C1
@@ -88,6 +89,12 @@ export function eventMarks(events, from, to, { minGap = 0.025 } = {}) {
     out.push({ n: e.n, x, row, kind: e.kind, tone: EVENT_KIND_TEXT[e.kind]?.tone || 'off' });
   }
   return out;
+}
+/** 디스크 속도 측정 구간 → 차트 띠(0~1 · 구간 밖은 자른다 · 도는 중이면 끝 = 지금). */
+export function spanBands(spans, from, to) {
+  const f = n(from); const t = n(to);
+  if (f == null || t == null || !(t > f)) return [];
+  return (Array.isArray(spans) ? spans : []).map((s) => ({ a: n(s?.from), b: n(s?.to) ?? t })).filter((s) => s.a != null && s.b >= f && s.a <= t).map((s) => ({ x0: Math.max(0, (s.a - f) / (t - f)), x1: Math.min(1, (s.b - f) / (t - f)) }));
 }
 /** 사건 목록의 한 줄 글. */
 export function eventLine(e) {

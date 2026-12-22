@@ -56,7 +56,7 @@
 - **묶음 C(v3.83.0 · 표지 3590 · 상세 `focusmon.md`)**: 제거 · 되돌리기는 설치 · 준비와 **같은 문** · 포탈이 놓은 그대로인 것 · 표지(GECOS) 계정만 ·
   제거 대상은 `uninstallTargetOf` 하나 · **그룹 쓰기 권한은 막기만 · 같은 기계 = 등록부 주소 + 노드**(`groupWriteIssue` · `aliasIndex` 문당 1회 ·
   `gate` · 줄이는 쓰기는 소유자 등급만) — VM · 호스트 이름(`machineFor`)은 권한에 쓰지 말 것(디스크 점검 전용).
-- **디스크 점검(v3.11.0)** — 이 폴더의 **유일한 sudo 예외**(사용자 승인: 고정 설치 + sudoers 한 줄) · 상세 `docs/rules/focusmon.md` · 설계 §20 · 회귀 `focusMonAudit3110`. **되돌리면 안 되는 것**:
+- **디스크 점검(v3.11.0)** — **sudo 예외**(고정 설치 + sudoers 한 줄 · 둘째는 `bench/CLAUDE.md`) · 상세 `docs/rules/focusmon.md` · 설계 §20 · 회귀 `focusMonAudit3110`. **되돌리면 안 되는 것**:
   ① 받은 프로그램 `audit/rhel_disk_audit.py` 는 **한 바이트도 고치지 않는다**(sha256 = 판본) — 덧붙일 일은 감싸는 실행 파일 `WRAPPER_TEXT` 에.
   ② 원격 명령은 **검사를 지난 설치 디렉터리의 함수**(`readyCommandFor` 일반 계정 · `sudo -n -l` 허용 여부만 · `runCommandFor` sudoers 와 같은 인자 없는 한 줄) — 기본 경로는 예전 상수와 **바이트까지 같다**(시험 고정).
      root 로 돌 코드는 **자동 설치(v3.17.0) · 접속 준비(v3.18.0) 때 한 번씩만** — 그 기능을 직접 켠 키 · 포탈이 만든 파일(값은 파일 안) · 명령 값은 수집 계정 이름 · 난수 파일 이름뿐. 그 밖에 셸을 sudo 로 열지 않는다.

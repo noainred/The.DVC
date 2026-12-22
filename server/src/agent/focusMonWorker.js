@@ -15,6 +15,7 @@
  *  · v2.983 수집 부하: 본문 `load` = 대상별 최신 30초 창(보낸 뒤 비운다) · `diag.node` = 이 엣지 포탈 프로세스의 CPU · 메모리 · 이벤트 루프 지연 · 받은 양 · 중앙으로 보낸 양.
  *    중앙 응답의 `procEvery`(프로세스 표본 주기 — 중앙 설정)를 수집기에 넘긴다(옛 중앙이면 칸이 없어 기본 5초).
  */
+import { createEdgeBench } from './focusMonBench.js';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, currentVersion } from '../config.js';
@@ -167,6 +168,8 @@ const installRunner = createAuditRunner({
   keys: focusKeys, concurrency: NODE_INSTALL_CONCURRENCY, exec: installExec({ edge: true, edgeVcs, edgeLocal }), kind: 'install',
   onResult: (job, result) => { queueAuditResult(job.runId, result); schedule(0); },
 });
+/** 디스크 속도 측정 — 줄 · 결과 보관 · 동기화 칸을 따로 둔다(focusMonBench.js). */
+const edgeBench = createEdgeBench({ keys: focusKeys, installOpts: { edge: true, edgeVcs, edgeLocal }, targetKnown: (t) => jobTargetKnown(t), wake: () => schedule(0) });
 /** v3.18.0 접속 준비 줄(설치 줄과 따로 — 같은 동시 상한). 준비 뒤 연결 시험은 이 엣지의 집중 모니터링 키로 · 고르면 디스크 점검 설치까지. */
 const uninstallRunner = createAuditRunner({   // v3.83.0 ⑨ — 설치와 같은 계정 · 같은 판정(엣지가 아는 서버에만)
   keys: focusKeys, concurrency: NODE_INSTALL_CONCURRENCY, exec: uninstallExec({ edge: true, edgeVcs, edgeLocal }), kind: 'uninstall',
@@ -318,7 +321,7 @@ export async function syncOnce(now = Date.now()) {
     // v3.17.0 반증 S1: 설치를 돌릴 줄 아는 엣지라고 **매 동기화** 알린다(caps) — 중앙은 이번 본문에 이 표시가 있을 때만 설치 작업을 내려보낸다
     //   (설치 계정 보고가 10분 안에 있었다는 것만으로는 그사이 옛 판으로 내려간 엣지를 가르지 못한다)
     const auditBody = { audit: { active: auditActive, results: sendA.map((r) => ({ runId: r.runId, result: r.result })), caps: [...EDGE_AUDIT_CAPS], ...(cred ? { cred } : {}), ...(credPrep ? { credPrep } : {}) } };
-    const body = JSON.stringify({ v: 1, version: currentVersion(), sentAt: Date.now(), key: keyView, samples: sendS, procs: sendP, status: statuses, tests: sendT, load: sendL, diag: diagBody(), ...auditBody });
+    const body = JSON.stringify({ v: 1, version: currentVersion(), sentAt: Date.now(), key: keyView, samples: sendS, procs: sendP, status: statuses, tests: sendT, load: sendL, diag: diagBody(), ...auditBody, bench: edgeBench.body() });
     let payload = body; let hdrs = { 'Content-Type': 'application/json' };
     try { payload = await gzipAsync(Buffer.from(body)); hdrs = { ...hdrs, 'Content-Encoding': 'gzip' }; } catch { /* 원문 */ }
     txBytes += payload.length;
@@ -409,6 +412,7 @@ export async function syncOnce(now = Date.now()) {
           ...(j.mode === 'uninstall' ? { uninstall: { code: sub.code === 'queue-full' ? 'queue-full' : 'busy', step: 0 } } : {}), ...(j.mode === 'prep' ? { prep: { code: sub.code === 'queue-full' ? 'queue-full' : 'busy', step: 0 } } : {}), ok: false, kind: sub.code === 'queue-full' ? 'queue-full' : 'busy', ready: [], out: [], outBytes: 0, truncated: false, code: null, stderr: '', ms: 0, error: sub.code === 'queue-full' ? '엣지 점검 대기열이 가득 찼습니다.' : '이 엣지에서 같은 서버의 이전 점검 작업이 아직 끝나지 않았습니다.' });
       }
     }
+    edgeBench.apply(data.bench); // 맡은 서버 목록(audit.known)을 받은 뒤 — 설치 작업이 그 목록을 본다
     _last = { at: Date.now(), ok: true, ms: Date.now() - t0, sent: sendS.length, targets: lastTargets, note: lastTargets ? '' : '수집할 대상이 없습니다.' };
     return _last;
   } catch (e) {
@@ -416,10 +420,10 @@ export async function syncOnce(now = Date.now()) {
     if (_log('sync', _last.reason)) console.warn(`[focusmon-edge] 중앙 동기화 실패: ${_last.reason}`);
     return _last;
   } finally {
-    if (!sentOk) { loads = { ...sendL, ...loads }; auditSendFailed(sentAudit, failStatus); } else expireAuditResults();
+    if (!sentOk) { loads = { ...sendL, ...loads }; auditSendFailed(sentAudit, failStatus); edgeBench.failed(failStatus); } else expireAuditResults();
     running = false;
     expireIfStale();
-    const active = lastTargets > 0 || wakeAsked || auditRunner.size() > 0 || installRunner.size() > 0 || prepRunner.size() > 0 || uninstallRunner.size() > 0 || unprepRunner.size() > 0 || auditResults.length > 0;
+    const active = lastTargets > 0 || wakeAsked || edgeBench.size() > 0 || auditRunner.size() > 0 || installRunner.size() > 0 || prepRunner.size() > 0 || uninstallRunner.size() > 0 || unprepRunner.size() > 0 || auditResults.length > 0;
     wakeAsked = false;
     schedule(nextDelayMs({ active, idleHintMs }));
   }

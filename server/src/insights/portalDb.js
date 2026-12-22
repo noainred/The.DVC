@@ -139,6 +139,7 @@ const PURPOSES = {
   'focusmon-keys.json': '서버 집중 모니터링 엣지 공개키 기록(상태 — 엣지가 올린 공개키 · 지문 · 마지막 동기화 시각, v2.976)',
   'focusmon-auth-stops.json': '서버 집중 모니터링 키 로그인 거부 정지 기록(상태 — 거부된 서버는 사람이 다시 연결을 누를 때까지 접속하지 않는다, v2.976)',
   'audit-push-cursor.json': '엣지 작업 기록 중앙 보내기 커서 — 중앙이 받은 마지막 줄과 앞 두 줄의 해시 · 시각(상태 — 원본은 audit.ndjson, v3.106)',
+  'focusmon-bench.json': '서버 집중 모니터링 디스크 속도 측정 작업 · 서버별 준비 상태 · 마지막 시도(상태 — 결과 본문은 focusmon DB, v3.121.0)',
   'focusmon-audit.json': '서버 집중 모니터링 디스크 점검 작업 · 서버별 준비 상태 · 마지막 연결 오류(상태 — 결과 본문은 focusmon DB, v3.11.0)',
   'focusmon-alert-rules.json': '서버 집중 모니터링 알림 규칙(지표 · 문턱 · 지속 · 대상 · 심각도 — 비밀 없음, v3.16.0)',
   'focusmon-alert-state.json': '서버 집중 모니터링 알림 판정 상태(규칙 × 서버의 발생 · 보류 · 정상 — 재시작 뒤 알림 폭주를 막는 캐시, v3.16.0)',

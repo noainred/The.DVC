@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>집중 모니터링 — 디스크 속도 측정</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}.num{font-variant-numeric:tabular-nums}.dim{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0;box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#141b2d;color:#e6edf6;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.btn.pri{background:#2563eb;border-color:#2563eb;color:#fff}.btn.sm{height:28px;padding:0 10px;font-size:12px}.btn.off{opacity:.45;cursor:not-allowed}
+.h3{margin:0;font-size:14.5px;font-weight:600}.cap{font-size:12px;color:#8b9bb4;overflow-wrap:anywhere}
+.badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:11px;font-size:12px;font-weight:600;white-space:nowrap;background:rgba(139,155,180,.16);color:#c3cede}
+.badge.new{background:rgba(125,211,252,.12);color:#7dd3fc}.badge.ok{background:rgba(34,197,94,.14);color:#86efac}.badge.warn{background:rgba(245,158,11,.16);color:#fcd34d}.badge.bad{background:rgba(239,68,68,.16);color:#fca5a5}.badge.live{background:rgba(59,130,246,.18);color:#93c5fd}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid #243049;border-radius:8px;overflow:hidden;background:#0f1626}
+.seg button{height:30px;padding:0 12px;border:0;border-left:1px solid #243049;background:transparent;color:#8b9bb4;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.seg button:first-child{border-left:0}.seg button.on{background:#1e3a8a;color:#fff}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+.k{padding:12px 16px;display:flex;flex-direction:column;gap:2px}.k b{font-size:24px;line-height:1.2}
+.tw,.code{scrollbar-color:#2f3d5c transparent;scrollbar-width:thin}
+.tw{overflow-x:auto}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th,.t td{padding:9px 12px;text-align:left;vertical-align:middle;border-bottom:1px solid #1a2236}
+.t thead th{font-size:12px;font-weight:500;color:#8b9bb4;background:#0f1626;border-top:1px solid #1f2a40;white-space:nowrap}
+.t tbody th{font-weight:400}.t .r{text-align:right}.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.t small{display:block;color:#8b9bb4;font-size:11.5px}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:14px;align-items:start}
+.pc{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.code{font-family:"JetBrains Mono",monospace;font-size:12px;background:#0b111d;border:1px solid #1f2a40;border-radius:8px;padding:10px 12px;line-height:1.6;white-space:pre;overflow-x:auto;color:#c3cede}
+.ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:#c3cede}
+.bar{display:block;height:8px;border-radius:4px;background:#1b2a48;overflow:hidden;min-width:60px}.bar u{display:block;height:8px;border-radius:4px}
+.chk{display:grid;grid-template-columns:64px minmax(0,1fr);column-gap:10px;row-gap:7px;font-size:12.5px;align-items:start}
+</style>
+</helmet>
+<div style="max-width:1440px;margin:0 auto;box-sizing:border-box;padding:24px clamp(12px,2.2vw,32px) 32px;display:flex;flex-direction:column;gap:14px">
+  <div style="display:flex;flex-direction:column;gap:2px">
+    <div class="dim" style="font-size:12px">특수 기능 › 서버 집중 모니터링 › 디스크 속도 측정 — 등록한 서버의 디스크에 잠깐 부하를 걸어 최대 읽기 · 쓰기 속도를 잽니다</div>
+    <div class="dim" style="font-size:12px">가상의 서버 · 값입니다(주소는 문서용 대역). ‘고른 서버 측정’ 을 누르면 실행 확인이 열리고, 아래 결과의 서버 단추를 누르면 표가 바뀝니다.</div>
+  </div>
+
+  <div class="kp">
+    <div class="card k"><span class="cap">측정한 서버</span><b class="num">4 <span class="dim" style="font-size:14px;font-weight:500">/ 8대</span></b><span class="cap">디스크 11개 · 가장 오래된 측정 12-02</span></div>
+    <div class="card k"><span class="cap">같은 모델보다 느린 디스크</span><b class="num" style="color:#fcd34d">1</b><span class="cap">pl-db-01 nvme0n1 · 같은 모델 중앙값의 61%</span></div>
+    <div class="card k"><span class="cap">준비 안 된 서버</span><b class="num">2</b><span class="cap">sudo 규칙 없음 1 · 판본 다름 1</span></div>
+    <div class="card k"><span class="cap">지금 측정 중</span><b class="num" style="color:#93c5fd">1</b><span class="cap">us-db-02 · 노드마다 한 번에 1대</span></div>
+  </div>
+
+  <sc-if value="{{ showRun }}" hint-placeholder-val="{{ false }}">
+  <div class="card pc" style="border-color:#2563eb">
+    <div class="row" style="justify-content:space-between"><div class="row"><h3 class="h3">실행 확인 — kr-db-01 · kr-app-03 (2대)</h3><span class="badge warn">운영 디스크에 부하를 겁니다</span></div><button type="button" class="btn sm" onClick="{{ closeRun }}">닫기</button></div>
+    <div class="row"><span class="dim" style="font-size:12.5px">무엇을 잴까요</span>
+      <div class="seg"><sc-for list="{{ profiles }}" as="p" hint-placeholder-count="3"><button type="button" class="{{ p.cls }}" onClick="{{ p.pick }}">{{ p.label }}</button></sc-for></div>
+      <span class="cap">{{ profileNote }}</span></div>
+    <div class="g2">
+      <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+        <b style="font-size:12.5px">시작 전에 서버에서 확인한 것</b>
+        <div class="chk">
+          <span><span class="badge ok">통과</span></span><span>디스크가 한가합니다 — 지금 바쁨 kr-db-01 6% · kr-app-03 2% (기준 30% 미만)</span>
+          <span><span class="badge ok">통과</span></span><span>설치된 실행 파일 · 프로그램의 판본이 포탈 판본과 같습니다</span>
+          <span><span class="badge ok">통과</span></span><span>잴 디스크: kr-db-01 4개 · kr-app-03 2개 (SAN LUN 1개는 뺐습니다)</span>
+          <sc-if value="{{ isWrite }}" hint-placeholder-val="{{ false }}"><span><span class="badge ok">통과</span></span><span>쓰기 자리: kr-db-01 ‘/data’ 여유 1.4 TB · ‘/nvme’ 여유 890 GB (파일 4 GB 를 쓰고 지웁니다)</span></sc-if>
+          <sc-if value="{{ isWrite }}" hint-placeholder-val="{{ false }}"><span><span class="badge">건너뜀</span></span><span>kr-app-03 은 서버 설정에 쓰기 허용 자리가 없어 읽기만 잽니다</span></sc-if>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+        <b style="font-size:12.5px">측정하는 동안</b>
+        <ul class="ul">
+          <li>예상 시간 <b class="num">{{ estText }}</b> — 한 대씩 차례로 잽니다.</li>
+          <li>그 디스크를 쓰는 서비스의 응답이 느려질 수 있습니다. 낮은 I/O 우선순위로 돌리지만 영향이 없다고 보장하지 못합니다.</li>
+          <li>읽기 측정은 디스크를 읽기 전용으로 엽니다. 데이터를 바꾸지 않습니다.</li>
+          <sc-if value="{{ isWrite }}" hint-placeholder-val="{{ false }}"><li>쓰기 측정은 허용 자리 안의 전용 폴더에 임시 파일만 씁니다. 디스크 장치에는 직접 쓰지 않습니다. SSD 는 쓴 만큼 수명을 씁니다.</li></sc-if>
+          <li>‘중단’ 을 누르거나 시한이 지나면 프로그램을 끝내고 임시 파일을 지웁니다.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end">
+      <sc-if value="{{ isWrite }}" hint-placeholder-val="{{ false }}"><label class="row" style="font-size:12.5px;gap:8px"><span class="dim">확인을 위해 ‘쓰기 측정’ 을 입력하세요</span><input type="text" placeholder="쓰기 측정" style="height:32px;width:140px;box-sizing:border-box;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;padding:0 10px;font:inherit;font-size:12.5px"></label></sc-if>
+      <button type="button" class="btn" onClick="{{ closeRun }}">취소</button><button type="button" class="btn pri" onClick="{{ closeRun }}">측정 시작</button>
+    </div>
+  </div>
+  </sc-if>
+
+  <div class="card" style="padding:12px 0 4px;display:flex;flex-direction:column;gap:10px">
+    <div class="row" style="justify-content:space-between;padding:0 16px">
+      <div class="row"><h3 class="h3">서버별 측정</h3><span class="badge new">새 탭 · 디스크 속도 측정</span></div>
+      <div class="row"><span style="font-weight:600">고른 서버 2대</span><button type="button" class="btn">준비 상태 다시 확인</button><button type="button" class="btn pri" onClick="{{ openRun }}">고른 서버 측정</button></div>
+    </div>
+    <div class="tw">
+      <table class="t" style="min-width:1180px">
+        <thead><tr>
+          <th scope="col" style="width:3%"><br></th><th scope="col" style="width:14%">서버</th><th scope="col" style="width:11%">법인 · 담당 노드</th><th scope="col" style="width:19%">준비 · 상태</th><th scope="col" style="width:9%">측정 도구</th><th scope="col" style="width:11%">마지막 측정</th><th scope="col" class="r" style="width:9%">순차 읽기 최고</th><th scope="col" class="r" style="width:9%">랜덤 읽기 최고</th><th scope="col" class="r" style="width:8%">순차 쓰기 최고</th><th scope="col" class="r" style="width:7%"><br></th>
+        </tr></thead>
+        <tbody>
+          <tr style="background:rgba(59,130,246,.10)"><td><input type="checkbox" checked aria-label="kr-db-01 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">kr-db-01</span><small>192.0.2.11 · 디스크 4</small></th><td>한국 법인<small>중앙</small></td><td><span class="badge ok">측정함</span><small>읽기 · 쓰기 · 4개 모두 잼</small></td><td>fio 3.7</td><td class="num">12-21 02:10<small>3분 52초</small></td><td class="num r">2,950 MB/s</td><td class="num r">410,000 IOPS</td><td class="num r">1,900 MB/s</td><td class="r"><button type="button" class="btn sm">측정</button></td></tr>
+          <tr><td><input type="checkbox" aria-label="kr-db-02 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">kr-db-02</span><small>192.0.2.12 · 디스크 4</small></th><td>한국 법인<small>중앙</small></td><td><span class="badge ok">측정함</span><small>읽기만 · fio 없음</small></td><td>자체 프로그램</td><td class="num">12-21 02:16<small>2분 05초</small></td><td class="num r">2,910 MB/s</td><td class="num r">11,600 IOPS</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm">측정</button></td></tr>
+          <tr style="background:rgba(59,130,246,.10)"><td><input type="checkbox" checked aria-label="kr-app-03 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">kr-app-03</span><small>192.0.2.23 · 디스크 2</small></th><td>한국 법인<small>중앙</small></td><td><span class="badge">측정한 적 없음</span><small>준비됨</small></td><td>fio 3.7</td><td class="dim">—</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm">측정</button></td></tr>
+          <tr><td><input type="checkbox" aria-label="pl-db-01 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">pl-db-01</span><small>192.0.2.71 · 디스크 3</small></th><td>폴란드 법인<small>엣지 pl-edge</small></td><td><span class="badge warn">같은 모델보다 느림 1</span><small>읽기 · 쓰기 · 3개 모두 잼</small></td><td>fio 3.7</td><td class="num">12-19 03:40<small>3분 11초</small></td><td class="num r" style="color:#fcd34d">1,790 MB/s</td><td class="num r">396,000 IOPS</td><td class="num r">1,120 MB/s</td><td class="r"><button type="button" class="btn sm">측정</button></td></tr>
+          <tr><td><input type="checkbox" disabled aria-label="us-db-02 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">us-db-02</span><small>192.0.2.92 · 디스크 4</small></th><td>미국 동부 법인<small>엣지 us-edge</small></td><td><span class="badge live">측정 중 · 3/5 단계</span><small>sdb 랜덤 읽기 · 1분 40초 지남</small></td><td>fio 3.7</td><td class="num">12-02 01:05</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm">중단</button></td></tr>
+          <tr><td><input type="checkbox" aria-label="kr-bk-01 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">kr-bk-01</span><small>192.0.2.31 · 디스크 12</small></th><td>한국 법인<small>중앙</small></td><td><span class="badge warn">시작하지 않음 · 디스크가 바쁨</span><small>12-21 02:20 · 바쁨 64% (기준 30%)</small></td><td>fio 3.7</td><td class="num">12-05 02:00<small>9분 30초</small></td><td class="num r">1,410 MB/s</td><td class="num r">2,300 IOPS</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm">측정</button></td></tr>
+          <tr><td><input type="checkbox" disabled aria-label="us-db-01 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">us-db-01</span><small>192.0.2.91</small></th><td>미국 동부 법인<small>엣지 us-edge</small></td><td><span class="badge bad">준비 안 됨 · sudo 규칙 없음</span><small>아래 ‘대상 서버 준비’ 참고</small></td><td class="dim">—</td><td class="dim">—</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm off">측정</button></td></tr>
+          <tr><td><input type="checkbox" disabled aria-label="de-db-01 고르기"></td><th scope="row"><span class="mono" style="font-weight:600">de-db-01</span><small>192.0.2.51</small></th><td>독일 법인<small>엣지 de-edge</small></td><td><span class="badge bad">준비 안 됨 · 판본 다름</span><small>설치 묶음을 다시 설치해야 합니다</small></td><td class="dim">—</td><td class="num">11-28 02:30</td><td class="num r">1,150 MB/s</td><td class="num r">8,100 IOPS</td><td class="num r dim">—</td><td class="r"><button type="button" class="btn sm off">측정</button></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cap" style="padding:0 16px 10px">‘최고’ 는 그 서버의 디스크 중 가장 빠른 값입니다. 랜덤 읽기는 fio 가 있으면 동시 요청 32개(QD32), 자체 프로그램이면 동시 요청 1개(QD1) 값이라 <b>도구가 다른 서버끼리는 견줄 수 없습니다</b> — ‘측정 도구’ 열을 함께 보세요. 못 잰 값은 ‘—’ 입니다(0 이 아닙니다).</div>
+  </div>
+
+  <div class="card" style="padding:12px 0 4px;display:flex;flex-direction:column;gap:10px">
+    <div class="row" style="justify-content:space-between;padding:0 16px">
+      <div class="row"><h3 class="h3">결과 — {{ selName }}</h3><span class="{{ toolCls }}">{{ toolText }}</span><span class="cap">{{ runMeta }}</span></div>
+      <div class="row"><div class="seg"><sc-for list="{{ tabs }}" as="s" hint-placeholder-count="3"><button type="button" class="{{ s.cls }}" onClick="{{ s.pick }}">{{ s.label }}</button></sc-for></div><button type="button" class="btn sm">지난 회차</button><button type="button" class="btn sm">CSV</button></div>
+    </div>
+    <div class="tw">
+      <table class="t" style="min-width:1240px">
+        <thead><tr>
+          <th scope="col" style="width:17%">디스크</th><th scope="col" style="width:13%">구성</th><th scope="col" class="r" style="width:9%">순차 읽기<small>1 MiB</small></th><th scope="col" class="r" style="width:10%">랜덤 읽기 QD1<small>4 KiB · IOPS</small></th><th scope="col" class="r" style="width:9%">응답 시간<small>평균 · 99%</small></th><th scope="col" class="r" style="width:9%">랜덤 읽기 QD32<small>4 KiB · IOPS</small></th><th scope="col" class="r" style="width:9%">순차 쓰기<small>파일 · 1 MiB</small></th><th scope="col" class="r" style="width:9%">랜덤 쓰기 QD1<small>파일 · 4 KiB</small></th><th scope="col" style="width:15%">같은 모델 대비<small>순차 읽기 중앙값</small></th>
+        </tr></thead>
+        <tbody>
+          <sc-for list="{{ disks }}" as="d" hint-placeholder-count="4">
+          <tr><th scope="row"><span class="mono" style="font-weight:600">{{ d.dev }}</span><small>{{ d.model }}</small></th><td>{{ d.conf }}<small>{{ d.size }}</small></td><td class="num r" style="{{ d.seqStyle }}">{{ d.seq }}</td><td class="num r">{{ d.q1 }}</td><td class="num r">{{ d.lat }}</td><td class="num r" style="{{ d.q32Style }}">{{ d.q32 }}</td><td class="num r" style="{{ d.wStyle }}">{{ d.wseq }}</td><td class="num r" style="{{ d.wStyle }}">{{ d.wrnd }}</td><td><span style="display:flex;align-items:center;gap:8px"><span class="bar" style="flex:1"><u style="{{ d.fill }}"></u></span><span class="num" style="min-width:96px">{{ d.peer }}</span></span></td></tr>
+          </sc-for>
+        </tbody>
+      </table>
+    </div>
+    <div class="cap" style="padding:0 16px 10px">{{ resultNote }}</div>
+  </div>
+
+  <div class="g2">
+    <div class="card pc">
+      <div class="row"><h3 class="h3">재는 방법</h3></div>
+      <ul class="ul">
+        <li><b>읽기</b> — 디스크 장치를 읽기 전용으로 열고 운영체제 캐시를 거치지 않고(O_DIRECT) 읽습니다. 순차 1 MiB · 랜덤 4 KiB.</li>
+        <li><b>쓰기</b> — 서버 설정 파일에 적힌 허용 자리의 전용 폴더에 임시 파일을 쓰고 끝에 디스크 반영(fsync)까지 잽니다. 장치에는 직접 쓰지 않습니다.</li>
+        <li><b>도구</b> — fio 가 있으면 fio, 없으면 포탈이 싣는 자체 프로그램(Python 3 표준 라이브러리). 자체 프로그램은 동시 요청 1개만 잽니다.</li>
+        <li><b>잴 디스크</b> — 운영체제가 보는 통짜 로컬 디스크. RAID 컨트롤러 뒤의 물리 디스크 하나하나는 재지 못하고 가상 디스크로 잽니다. SAN LUN 은 뺍니다(어레이를 함께 쓰는 다른 서버에 영향).</li>
+        <li><b>같은 모델 대비</b> — 디스크 모델 · 구성 · 측정 도구가 같은 디스크가 3개 이상일 때만 중앙값과 견줍니다. 70% 미만이면 ‘느림’ 으로 표시합니다.</li>
+      </ul>
+    </div>
+    <div class="card pc">
+      <div class="row"><h3 class="h3">실행 규칙</h3></div>
+      <ul class="ul">
+        <li>노드마다 한 번에 1대 · 서버당 시한 15분 · 같은 서버는 30분에 한 번 · 한 번에 고를 수 있는 서버 10대.</li>
+        <li>자동(주기) 실행은 없습니다. 사람이 누를 때만 잽니다.</li>
+        <li>시작 전에 디스크가 바쁘면(바쁨 30% 이상) 시작하지 않습니다. 측정 중에는 그 서버의 디스크 지속 알림을 보류합니다.</li>
+        <li>쓰기 측정은 여유 공간이 쓰고 난 뒤에도 20% · 20 GB 넘게 남을 때만 합니다.</li>
+        <li>실행은 관리자 · 전체 쓰기 범위 계정만. 누가 · 언제 · 어느 서버 · 무엇을 쟀는지 감사 로그에 남습니다.</li>
+        <li>서버마다 최근 20회 · 1년 보관.</li>
+      </ul>
+      <span class="cap">숫자는 제안 값입니다. 화면은 서버가 준 값을 읽습니다.</span>
+    </div>
+  </div>
+
+  <div class="card pc">
+    <div class="row"><h3 class="h3">대상 서버 준비</h3><span class="cap">관리자가 root 로 한 번 설치합니다. ‘디스크 점검’ 과 같은 방식이고, 그 자동 설치 기능으로도 넣을 수 있습니다.</span><button type="button" class="btn sm">설치 묶음 내려받기</button></div>
+    <div class="g2">
+      <div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span class="cap">서버에 놓이는 것</span>
+<div class="code">/usr/local/sbin/dvc-disk-bench            감싸는 실행 파일(root · 0755)
+/usr/local/libexec/dvc/dvc_disk_bench.py  자체 프로그램(root · 0644)
+/etc/dvc/disk-bench.conf                  서버 설정(root · 0644)
+/etc/sudoers.d/dvc-disk-bench             아래 세 줄만 허용
+
+dvcmon ALL=(root) NOPASSWD: /usr/local/sbin/dvc-disk-bench quick
+dvcmon ALL=(root) NOPASSWD: /usr/local/sbin/dvc-disk-bench read
+dvcmon ALL=(root) NOPASSWD: /usr/local/sbin/dvc-disk-bench write</div></div>
+      <div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span class="cap">서버 설정 — 쓰기 자리는 이 파일에만 있습니다(포탈이 보내지 않습니다)</span>
+<div class="code"># /etc/dvc/disk-bench.conf
+write_dirs = /data /nvme     # 비우면 쓰기 측정 안 함
+skip_devices = sdc           # 재지 않을 디스크
+write_size_gb = 4            # 임시 파일 크기(상한 16)</div>
+        <span class="cap">포탈이 부르는 명령은 위 세 가지뿐이고 값이 들어갈 자리가 없습니다. 포탈 계정이 뚫려도 정해진 자리 밖에는 쓰지 못하게 하려는 구조입니다.</span></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1750}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'kr-db-01', showRun: false, profile: 'read' }; }
+  renderVals() {
+    const S = this.state;
+    const dim = 'color:#8b9bb4';
+    const bar = (pct, low) => 'width:' + Math.min(100, pct) + '%;background:' + (low ? '#f59e0b' : '#3987e5');
+    const D = {
+      'kr-db-01': { tool: ['badge ok', 'fio 3.7'], meta: '12-21 02:10 · 3분 52초 · 읽기 + 쓰기 · 측정 전 바쁨 6%', note: 'sdc 는 SAN LUN 이라 재지 않았습니다. sdb 는 서버 설정에 쓰기 허용 자리가 없어 쓰기를 재지 않았습니다. sda 의 랜덤 쓰기는 RAID 컨트롤러 캐시가 받은 값이라 디스크 자체의 속도보다 높게 나옵니다.', rows: [
+        ['sda', 'PERC H740P 가상 디스크', 'RAID 10 · HDD', '2.2 TB', '1,180 MB/s', '310', '3.2 · 9.8 ms', '2,450', '940 MB/s', '2,900 IOPS', 98, '98% · 5개 중'],
+        ['sdb', 'PERC H740P 가상 디스크', 'RAID 1 · SSD', '447 GB · OS', '480 MB/s', '7,900', '0.12 · 0.31 ms', '61,000', '—', '—', 101, '101% · 6개 중'],
+        ['nvme0n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '2,950 MB/s', '11,800', '0.08 · 0.14 ms', '410,000', '1,900 MB/s', '38,000 IOPS', 100, '100% · 7개 중'],
+        ['nvme1n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '2,930 MB/s', '11,700', '0.08 · 0.15 ms', '407,000', '1,880 MB/s', '37,600 IOPS', 99, '99% · 7개 중'],
+        ['sdc', '(SAN LUN · FC)', '재지 않음', '4.0 TB', '—', '—', '—', '—', '—', '—', null, '—'] ] },
+      'kr-db-02': { tool: ['badge', '자체 프로그램'], meta: '12-21 02:16 · 2분 05초 · 읽기만 · fio 없음', note: 'fio 가 없어 자체 프로그램으로 쟀습니다 — 동시 요청 32개(QD32) 값은 재지 못합니다. 같은 모델 대비는 자체 프로그램으로 잰 디스크끼리만 견주는데 3개가 안 돼 표시하지 않습니다.', rows: [
+        ['sda', 'PERC H740P 가상 디스크', 'RAID 10 · HDD', '2.2 TB', '1,150 MB/s', '300', '3.3 · 10.4 ms', '—', '—', '—', null, '표본 적음'],
+        ['sdb', 'PERC H740P 가상 디스크', 'RAID 1 · SSD', '447 GB · OS', '470 MB/s', '7,600', '0.13 · 0.33 ms', '—', '—', '—', null, '표본 적음'],
+        ['nvme0n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '2,910 MB/s', '11,600', '0.08 · 0.15 ms', '—', '—', '—', null, '표본 적음'],
+        ['nvme1n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '2,880 MB/s', '11,500', '0.09 · 0.15 ms', '—', '—', '—', null, '표본 적음'] ] },
+      'pl-db-01': { tool: ['badge ok', 'fio 3.7'], meta: '12-19 03:40 · 3분 11초 · 읽기 + 쓰기 · 엣지 pl-edge 가 실행', note: 'nvme0n1 의 순차 읽기가 같은 모델 중앙값(2,930 MB/s)의 61% 입니다. 까닭은 이 측정만으로 알 수 없습니다 — 지난 회차(11-20 · 2,890 MB/s)와 견주어 내려갔으므로 디스크 점검 · iDRAC 기록을 함께 보세요.', rows: [
+        ['sda', 'PERC H740P 가상 디스크', 'RAID 1 · SSD', '447 GB · OS', '475 MB/s', '7,800', '0.12 · 0.32 ms', '60,200', '—', '—', 100, '100% · 6개 중'],
+        ['nvme0n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '1,790 MB/s', '11,200', '0.09 · 0.21 ms', '396,000', '1,120 MB/s', '36,900 IOPS', 61, '61% · 느림'],
+        ['nvme1n1', 'Dell Ent NVMe P5600 MU', '단독 · NVMe', '1.6 TB', '2,920 MB/s', '11,700', '0.08 · 0.15 ms', '405,000', '1,870 MB/s', '37,400 IOPS', 100, '100% · 7개 중'] ] },
+    };
+    const cur = D[S.sel];
+    const disks = cur.rows.map((r) => ({ dev: r[0], model: r[1], conf: r[2], size: r[3], seq: r[4], q1: r[5], lat: r[6], q32: r[7], wseq: r[8], wrnd: r[9],
+      seqStyle: r[10] != null && r[10] < 70 ? 'color:#fcd34d;font-weight:600' : r[4] === '—' ? dim : '', q32Style: r[7] === '—' ? dim : '', wStyle: r[8] === '—' ? dim : '',
+      fill: r[10] == null ? 'width:0' : bar(r[10], r[10] < 70), peer: r[11] }));
+    const tabs = Object.keys(D).map((k) => ({ label: k, cls: k === S.sel ? 'on' : '', pick: () => this.setState({ sel: k }) }));
+    const P = { quick: ['빠르게', '순차 읽기만 · 디스크마다 10초', '약 1분'], read: ['표준(읽기)', '순차 · 랜덤 읽기 · 디스크마다 약 50초', '약 5분'], write: ['쓰기 포함', '표준 + 허용 자리에 파일 쓰기', '약 8분'] };
+    const profiles = Object.keys(P).map((k) => ({ label: P[k][0], cls: k === S.profile ? 'on' : '', pick: () => this.setState({ profile: k }) }));
+    return { disks, tabs, selName: S.sel, toolCls: cur.tool[0], toolText: cur.tool[1], runMeta: cur.meta, resultNote: cur.note,
+      showRun: S.showRun, openRun: () => this.setState({ showRun: true }), closeRun: () => this.setState({ showRun: false }),
+      profiles, profileNote: P[S.profile][1], estText: P[S.profile][2], isWrite: S.profile === 'write' };
+  }
+}
+</script>
+</body>
+</html>

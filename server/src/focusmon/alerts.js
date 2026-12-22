@@ -10,6 +10,7 @@
  *  · 상태는 파일에 남긴다(재시작마다 전 서버가 '새 발생' 이 되어 알림이 폭주하지 않게 — bmusage/notify.js 와 같은 이유).
  *  · 데모(목) 모드에서는 실제 채널로 보내지 않는다(기록만).
  */
+import { HOLD_METRICS, holdsDiskAlert } from './bench/live.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -335,6 +336,8 @@ async function cycleOnce({ store, targets, recordIds, send, maintState, mock, no
     for (const t of ruleTargets(r, targets, recordIds)) {
       const key = `${r.id}|${t.id}`;
       const p0 = prev[key] || null;
+      // 디스크 속도 측정이 그 서버의 디스크를 일부러 끝까지 쓰는 동안(과 그 표본이 판정 구간에 남은 동안)은 디스크 지표만 판정을 건너뛴다 — 앞 상태 그대로 · 시한 있음(bench/live.js)
+      if (HOLD_METRICS.includes(r.metric) && holdsDiskAlert(t.id, r.durMin * 60_000, now, t)) { if (p0) next[key] = p0; continue; }
       const pts = pointsFor(store, r, t.id, now);
       const j = judge(pts, { ...r, op: METRICS[r.metric].op }, p0, now);
       const retry = j.event === 'fire' || j.event === 'resolve' ? (p0?.retryOf === j.event ? (p0.retry || 0) : 0) : 0;
