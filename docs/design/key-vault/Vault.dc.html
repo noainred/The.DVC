@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>키볼트 — 화면</title>
+<title>키볼트 — 화면(법인 × 구분)</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="./kv.css">
 </head>
@@ -15,13 +15,13 @@ body{margin:0;background:#0a0e17}
 a{color:#60a5fa}a:hover{color:#93c5fd}
 </style>
 </helmet>
-<div class="pg" style="min-height: 1880px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
+<div class="pg" style="min-height: 3020px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
 
   <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
     <div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 4px">
       <div class="crumb">설정 › 보안 › 키볼트 <span class="mono" style="margin-left: 8px">#/settings/key-vault</span> <span class="dim">(새 주소 — 제안)</span></div>
       <h1>키볼트</h1>
-      <p class="soft">서버 접속 계정을 한 곳에 둡니다. 각 기능은 여기서 계정을 받아 접속합니다. 이 화면의 이름 · 주소(문서용 대역) · 숫자는 모두 예시입니다.</p>
+      <p class="soft">접속 계정을 법인별 · 구분별로 한 곳에 둡니다. 각 기능은 여기서 계정을 받아 접속합니다. 이 화면의 이름 · 주소(문서용 대역) · 숫자는 모두 예시입니다.</p>
     </div>
     <div style="display: flex; flex-wrap: wrap; gap: 8px">
       <button class="btn" type="button">내보내기(값 제외)</button>
@@ -32,203 +32,427 @@ a{color:#60a5fa}a:hover{color:#93c5fd}
 
   <div style="display: flex; flex-wrap: wrap; gap: 10px">
     <div class="kpi" style="flex: 2 1 260px"><span class="dim">저장 방식</span><b style="font-size: 15px; margin-top: 4px"><span class="chip c-ok">암호화</span> 값을 저장할 수 있습니다</b><span class="dim">평문 방식이면 저장 · 가져오기가 막힙니다</span></div>
-    <div class="kpi"><span class="dim">계정 있는 서버</span><b>1,842 <span class="dim" style="font-size: 13px; font-weight: 400">/ 2,000</span></b></div>
-    <div class="kpi"><span class="dim">계정 없음</span><b>158</b></div>
-    <div class="kpi"><span class="dim">미확인</span><b style="color: #fcd34d">37</b></div>
-    <div class="kpi"><span class="dim">정지</span><b style="color: #fca5a5">3</b></div>
-    <div class="kpi"><span class="dim">값 바꾼 지 90일 넘음</span><b>212</b></div>
+    <div class="kpi"><span class="dim">계정이 걸린 대상</span><b>9,731 <span class="dim" style="font-size: 13px; font-weight: 400">/ 10,214</span></b></div>
+    <div class="kpi"><span class="dim">계정 없음</span><b>483</b></div>
+    <div class="kpi"><span class="dim">미확인</span><b style="color: #fcd34d">61</b></div>
+    <div class="kpi"><span class="dim">정지</span><b style="color: #fca5a5">7</b></div>
+    <div class="kpi"><span class="dim">90일 넘게 안 쓰인 계정</span><b>24</b></div>
   </div>
 
   <div style="display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #243049; padding-bottom: 10px">
-    <span class="tab on">서버별</span>
-    <span class="tab">공통 계정 <span class="dim">14</span></span>
+    <span class="tab on">계정 — 법인 × 구분</span>
     <span class="tab">SSH 키 <span class="dim">6</span></span>
     <span class="tab">사용 기록</span>
     <span class="tab">가져오기 이력</span>
+    <span class="tab">구분 관리 <span class="dim">9</span></span>
   </div>
 
-  <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
-    <div style="flex: 1 1 150px; min-width: 0"><label class="lbl" for="f-corp">법인</label><select class="inp" id="f-corp"><option>전체</option></select></div>
-    <div style="flex: 1 1 130px; min-width: 0"><label class="lbl" for="f-os">OS 종류</label><select class="inp" id="f-os"><option>전체</option></select></div>
-    <div style="flex: 1 1 130px; min-width: 0"><label class="lbl" for="f-st">상태</label><select class="inp" id="f-st"><option>전체</option></select></div>
-    <div style="flex: 3 1 260px; min-width: 0"><label class="lbl" for="f-q">검색</label><input class="inp" id="f-q" type="text" placeholder="서버 이름 · 주소 · 계정 이름"></div>
-    <label style="display: flex; align-items: center; gap: 6px; min-height: 34px" class="soft"><input type="checkbox"> 계정 없는 서버만</label>
+  <div class="sec">
+    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
+      <h2>법인 × 구분 현황 — 계정이 걸린 대상 / 전체 대상</h2>
+      <div class="seg" role="group" aria-label="묶어 보기">
+        <button type="button" class="on">구분별</button>
+        <button type="button">종류별 (VM · 베어메탈 · iDRAC · 네트워크)</button>
+        <button type="button">OS별 (Linux · Windows)</button>
+      </div>
+    </div>
+    <div class="tw">
+      <table class="t" style="min-width: 1320px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 11%">법인</th>
+            <th scope="col" style="width: 12%">베어메탈 Linux</th>
+            <th scope="col" style="width: 12%">베어메탈 Windows</th>
+            <th scope="col" style="width: 12%">VM Linux</th>
+            <th scope="col" style="width: 12%">VM Windows</th>
+            <th scope="col" style="width: 11%">iDRAC</th>
+            <th scope="col" style="width: 11%">네트워크 장비</th>
+            <th scope="col" style="width: 10%">DB 서버 <span class="tag">사용자</span></th>
+            <th scope="col" style="width: 9%">정지 · 미확인</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">한국</th>
+            <td><button type="button" class="cellbtn on"><b>412</b> / 412<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>96</b> / 96<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>1,187</b> / 1,204<span class="bar"><i style="width: 98%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>380</b> / 380<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>502</b> / 508<span class="bar"><i style="width: 99%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>12</b> / 12<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>38</b> / 38<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><span class="chip c-no">정지 1</span> <span class="chip c-part">미확인 4</span></td>
+          </tr>
+          <tr>
+            <th scope="row">폴란드</th>
+            <td><button type="button" class="cellbtn"><b>88</b> / 88<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>14</b> / 14<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>236</b> / 240<span class="bar"><i style="width: 98%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>0</b> / 61<span class="bar"><i class="b" style="width: 3%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>102</b> / 102<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>4</b> / 4<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><span class="dim">—</span></td>
+            <td><span class="chip c-part">미확인 2</span></td>
+          </tr>
+          <tr>
+            <th scope="row">미국 동부</th>
+            <td><button type="button" class="cellbtn"><b>120</b> / 131<span class="bar"><i class="w" style="width: 92%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>40</b> / 40<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>512</b> / 512<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>118</b> / 118<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>171</b> / 171<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>3</b> / 6<span class="bar"><i class="w" style="width: 50%"></i></span></button></td>
+            <td><span class="dim">—</span></td>
+            <td><span class="chip c-no">정지 3</span></td>
+          </tr>
+          <tr>
+            <th scope="row">독일</th>
+            <td><button type="button" class="cellbtn"><b>64</b> / 64<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><span class="dim">대상 없음</span></td>
+            <td><button type="button" class="cellbtn"><b>198</b> / 198<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>44</b> / 44<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>0</b> / 66<span class="bar"><i class="b" style="width: 3%"></i></span></button></td>
+            <td><button type="button" class="cellbtn"><b>2</b> / 2<span class="bar"><i style="width: 100%"></i></span></button></td>
+            <td><span class="dim">—</span></td>
+            <td><span class="dim">—</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="dim">칸을 누르면 그 법인 · 그 구분이 아래에 열립니다. ‘대상 없음’ 은 0 이 아니라 그 법인에 그 종류의 대상이 없다는 뜻입니다. 대상 수를 읽지 못한 칸은 숫자 대신 ‘모름’ 으로 보입니다. 법인이 많아도 표 제목을 눌러 ‘계정 없음이 많은 순’ 으로 정렬합니다.</p>
   </div>
 
-  <div class="tw">
-    <table class="t" style="min-width: 1300px">
-      <thead>
-        <tr>
-          <th scope="col" style="width: 13%">서버</th>
-          <th scope="col" style="width: 8%">법인</th>
-          <th scope="col" style="width: 6%">통로</th>
-          <th scope="col" style="width: 11%">계정</th>
-          <th scope="col" style="width: 11%">인증</th>
-          <th scope="col" style="width: 11%">어디서 옴</th>
-          <th scope="col" style="width: 14%">허용 기능</th>
-          <th scope="col" style="width: 9%">상태</th>
-          <th scope="col" style="width: 7%">마지막 성공</th>
-          <th scope="col" style="width: 5%">값 나이</th>
-          <th scope="col" style="width: 5%">동작</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row">kr-db-014<br><span class="mono dim" style="font-weight: 400">192.0.2.14:22</span></th>
-          <td>한국</td><td>SSH</td><td class="mono">svc_mon</td>
-          <td>비밀번호 <span class="mask">••••••</span></td>
-          <td>서버 전용</td>
-          <td>사용률 · 스토리지 · 서버 정보</td>
-          <td><span class="chip c-ok">확인됨</span></td><td>3분 전</td><td>41일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">kr-db-014<br><span class="mono dim" style="font-weight: 400">192.0.2.14:22</span></th>
-          <td>한국</td><td>SSH</td><td class="mono">root</td>
-          <td>비밀번호 <span class="mask">••••••</span></td>
-          <td>비밀번호 일괄 변경 회차</td>
-          <td>서버 명령 실행</td>
-          <td><span class="chip c-ok">확인됨</span></td><td>12-18</td><td>4일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">pl-app-203<br><span class="mono dim" style="font-weight: 400">198.51.100.203:22</span></th>
-          <td>폴란드</td><td>SSH</td><td class="mono">monitor</td>
-          <td>SSH 키 ‘pl-collect-2026’</td>
-          <td>공통 — 폴란드 › Linux</td>
-          <td>사용률 · 스토리지</td>
-          <td><span class="chip c-ok">확인됨</span></td><td>9분 전</td><td>163일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">us-win-031<br><span class="mono dim" style="font-weight: 400">203.0.113.31:5986</span></th>
-          <td>미국 동부</td><td>WinRM</td><td class="mono">CORP\svc_inv</td>
-          <td>비밀번호 <span class="mask">••••••</span></td>
-          <td>공통 — 미국 동부 › Windows</td>
-          <td>사용률 · 서버 정보</td>
-          <td><span class="chip c-no">정지 — 로그인 거부</span></td><td>11-30</td><td>95일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">de-bm-112<br><span class="mono dim" style="font-weight: 400">198.51.100.112:22</span></th>
-          <td>독일</td><td>SSH</td><td class="mono">svc_mon</td>
-          <td>비밀번호 <span class="mask">••••••</span></td>
-          <td>가져오기(12-20)</td>
-          <td>사용률 · 스토리지</td>
-          <td><span class="chip c-part">미확인</span></td><td>—</td><td>2일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">pl-win-018<br><span class="mono dim" style="font-weight: 400">198.51.100.18:5986</span></th>
-          <td>폴란드</td><td>WinRM</td><td class="mono">Administrator</td>
-          <td>비밀번호 <span class="mask">••••••</span></td>
-          <td>서버 전용 · <span class="chip c-new">엣지 수집</span></td>
-          <td>사용률</td>
-          <td><span class="chip c-ok">확인됨</span></td><td>6분 전</td><td>58일</td>
-          <td><button class="btn" type="button">열기</button></td>
-        </tr>
-        <tr>
-          <th scope="row">kr-gpu-007<br><span class="mono dim" style="font-weight: 400">192.0.2.7:22</span></th>
-          <td>한국</td><td>SSH</td><td>—</td><td>—</td><td>—</td><td>—</td>
-          <td><span class="chip c-mut">계정 없음</span></td><td>—</td><td>—</td>
-          <td><button class="btn" type="button">넣기</button></td>
-        </tr>
-      </tbody>
-    </table>
+  <div style="display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; align-items: start">
+
+    <div class="card" style="display: flex; flex-direction: column; gap: 4px; padding: 10px">
+      <label class="lbl" for="c-q" style="margin: 2px 4px 4px">법인</label>
+      <input class="inp" id="c-q" type="text" placeholder="법인 찾기" style="margin-bottom: 6px">
+      <button type="button" class="corp on"><span>한국</span><span class="chip c-part">17</span></button>
+      <button type="button" class="corp"><span>폴란드</span><span class="chip c-no">65</span></button>
+      <button type="button" class="corp"><span>미국 동부</span><span class="chip c-part">14</span></button>
+      <button type="button" class="corp"><span>독일</span><span class="chip c-no">66</span></button>
+      <button type="button" class="corp"><span class="dim">그 밖 24개 법인</span><span class="dim">펼치기</span></button>
+      <p class="dim" style="margin: 6px 4px 2px; font-size: 11.5px">오른쪽 숫자는 계정이 없는 대상 수입니다.</p>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <button type="button" class="kind">전체</button>
+        <button type="button" class="kind on">베어메탈 Linux <span class="dim">412</span></button>
+        <button type="button" class="kind">베어메탈 Windows <span class="dim">96</span></button>
+        <button type="button" class="kind">VM Linux <span class="dim">1,204</span></button>
+        <button type="button" class="kind">VM Windows <span class="dim">380</span></button>
+        <button type="button" class="kind">iDRAC <span class="dim">508</span></button>
+        <button type="button" class="kind">네트워크 장비 <span class="dim">12</span></button>
+        <button type="button" class="kind">DB 서버 <span class="dim">38</span></button>
+        <button type="button" class="kind" style="border-style: dashed">구분 추가</button>
+      </div>
+
+      <div class="sec">
+        <h2>한국 › 베어메탈 Linux — 이 구분에 걸린 계정</h2>
+        <div class="tw">
+          <table class="t" style="min-width: 980px">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 21%">범위</th>
+                <th scope="col" style="width: 11%">계정</th>
+                <th scope="col" style="width: 18%">인증</th>
+                <th scope="col" style="width: 17%">허용 기능</th>
+                <th scope="col" style="width: 9%">쓰는 대상</th>
+                <th scope="col" style="width: 9%">상태</th>
+                <th scope="col" style="width: 7%">값 나이</th>
+                <th scope="col" style="width: 8%">동작</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">구분 전체 <span class="chip c-mut">기본 계정</span></th>
+                <td class="mono">svc_mon</td>
+                <td>SSH 키 ‘kr-collect-2026’<br><span class="dim">ed25519 · 키 암호 있음</span></td>
+                <td>사용률 · 스토리지 · 서버 정보</td>
+                <td>360대</td>
+                <td><span class="chip c-ok">확인됨</span></td>
+                <td>163일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <th scope="row">DB 서버 <span class="tag">사용자 구분</span></th>
+                <td class="mono">svc_db</td>
+                <td>비밀번호 <span class="mask">••••••</span></td>
+                <td>사용률 · 스토리지</td>
+                <td>38대</td>
+                <td><span class="chip c-ok">확인됨</span></td>
+                <td>41일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <th scope="row">대상 전용 <span class="dim" style="font-weight: 400">(아래 표)</span></th>
+                <td>14개</td>
+                <td>비밀번호 11 · SSH 키 3</td>
+                <td class="dim">계정마다 다름</td>
+                <td>12대</td>
+                <td><span class="chip c-part">미확인 1</span></td>
+                <td class="dim">—</td>
+                <td><button class="btn" type="button">보기</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+          <h2 style="flex: 1 1 240px">대상 412대</h2>
+          <div style="flex: 0 1 150px; min-width: 0"><label class="lbl" for="f-st">상태</label><select class="inp" id="f-st"><option>전체</option></select></div>
+          <div style="flex: 0 1 170px; min-width: 0"><label class="lbl" for="f-src">어느 계정을 쓰나</label><select class="inp" id="f-src"><option>전체</option></select></div>
+          <div style="flex: 1 1 220px; min-width: 0"><label class="lbl" for="f-q">검색</label><input class="inp" id="f-q" type="text" placeholder="대상 이름 · 주소 · 계정 이름"></div>
+        </div>
+        <div class="tw">
+          <table class="t" style="min-width: 1040px">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 4%"><input type="checkbox" aria-label="모두 고르기"></th>
+                <th scope="col" style="width: 16%">대상</th>
+                <th scope="col" style="width: 11%">구분</th>
+                <th scope="col" style="width: 10%">쓰이는 계정</th>
+                <th scope="col" style="width: 12%">인증</th>
+                <th scope="col" style="width: 14%">어느 범위의 계정인가</th>
+                <th scope="col" style="width: 13%">상태</th>
+                <th scope="col" style="width: 8%">마지막 성공</th>
+                <th scope="col" style="width: 5%">값 나이</th>
+                <th scope="col" style="width: 7%">동작</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-app-101 고르기"></td>
+                <th scope="row">kr-app-101<br><span class="mono dim" style="font-weight: 400">192.0.2.101:22</span></th>
+                <td>베어메탈 Linux</td><td class="mono">svc_mon</td><td>SSH 키</td><td>구분 전체(기본 계정)</td>
+                <td><span class="chip c-ok">확인됨</span></td><td>3분 전</td><td>163일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-db-014 고르기"></td>
+                <th scope="row">kr-db-014<br><span class="mono dim" style="font-weight: 400">192.0.2.14:22</span></th>
+                <td>DB 서버</td><td class="mono">svc_db</td><td>비밀번호</td><td>DB 서버(사용자 구분)</td>
+                <td><span class="chip c-ok">확인됨</span></td><td>6분 전</td><td>41일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-db-014 root 고르기"></td>
+                <th scope="row">kr-db-014<br><span class="mono dim" style="font-weight: 400">192.0.2.14:22</span></th>
+                <td>DB 서버</td><td class="mono">root</td><td>비밀번호</td><td>대상 전용 · 비밀번호 일괄 변경 회차<br><span class="dim">서버 명령 실행에만</span></td>
+                <td><span class="chip c-ok">확인됨</span></td><td>12-18</td><td>4일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-gpu-007 고르기"></td>
+                <th scope="row">kr-gpu-007<br><span class="mono dim" style="font-weight: 400">192.0.2.7:22</span></th>
+                <td>베어메탈 Linux</td><td class="mono">svc_gpu</td><td>비밀번호</td><td>대상 전용 · 가져오기(12-20)</td>
+                <td><span class="chip c-part">미확인</span></td><td>—</td><td>2일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-web-021 고르기"></td>
+                <th scope="row">kr-web-021<br><span class="mono dim" style="font-weight: 400">192.0.2.21:22</span></th>
+                <td>베어메탈 Linux</td><td class="mono">svc_mon</td><td>SSH 키</td><td>구분 전체(기본 계정)</td>
+                <td><span class="chip c-no">거부 — 이 대상만</span><br><span class="dim">키가 이 서버에 없음</span></td><td>11-30</td><td>163일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-edge-003 고르기"></td>
+                <th scope="row">kr-edge-003<br><span class="mono dim" style="font-weight: 400">192.0.2.203:22</span></th>
+                <td>베어메탈 Linux</td><td class="mono">monitor</td><td>비밀번호</td><td>대상 전용 · <span class="chip c-new">엣지 수집</span></td>
+                <td><span class="chip c-ok">확인됨</span></td><td>9분 전</td><td>58일</td>
+                <td><button class="btn" type="button">열기</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="kr-new-044 고르기"></td>
+                <th scope="row">kr-new-044<br><span class="mono dim" style="font-weight: 400">192.0.2.44:22</span></th>
+                <td>베어메탈 Linux</td><td class="mono dim">svc_mon</td><td class="dim">SSH 키</td><td>구분 전체(기본 계정)</td>
+                <td><span class="chip c-mut">승인 대기</span><br><span class="dim">새로 등록된 서버</span></td><td>—</td><td>—</td>
+                <td><button class="btn" type="button">승인</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+          <span class="dim">고른 대상 0대</span>
+          <button class="btn" type="button">구분 바꾸기</button>
+          <button class="btn" type="button">접속 시험</button>
+          <button class="btn" type="button">기본 계정 승인</button>
+        </div>
+        <p class="dim">한 대상에 계정이 둘이면 두 줄로 보입니다(기능이 다릅니다). ‘승인 대기’ 는 기본 계정이 있어도 새 서버에는 사람이 승인하기 전까지 쓰지 않는다는 뜻입니다 — 지금 ‘서버 접속’ 의 서버별 승인 규칙 그대로입니다. 값은 어느 칸에도 나오지 않습니다.</p>
+      </div>
+
+      <div class="sec">
+        <h2>같은 법인의 다른 구분은 이렇게 보입니다</h2>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+          <div class="card sec">
+            <h3>한국 › VM Linux</h3>
+            <ul class="ul">
+              <li><i></i><span><b>기본 계정</b> <span class="mono">gpuops</span> · 비밀번호 · 1,150대</span></li>
+              <li><i></i><span><b>묶음</b> vCenter B(서비스) — <span class="mono">svc_guest</span> · 비밀번호 · 28대</span></li>
+              <li><i></i><span><b>VM 전용</b> 9대 <span class="dim">(1대는 빈 비밀번호 계정)</span></span></li>
+              <li><i></i><span><b>계정 없음</b> 17대 — vCenter C 에 계정이 걸려 있지 않음</span></li>
+            </ul>
+            <p class="dim">접속은 VMware Tools 게스트 작업이 먼저이고, 막히는 VM 만 SSH 로 붙습니다(지금 설정 그대로).</p>
+          </div>
+          <div class="card sec">
+            <h3>한국 › iDRAC</h3>
+            <ul class="ul">
+              <li><i></i><span><b>기본 계정</b> <span class="mono">monitor</span> · 비밀번호 · 읽기 전용 역할 · 431대</span></li>
+              <li><i></i><span><b>묶음</b> 스캔 대역 198.51.100.0/25 — <span class="mono">svc_bmc</span> · 65대</span></li>
+              <li><i></i><span><b>장비 전용</b> 6대</span></li>
+              <li><i></i><span><b>계정 없음</b> 6대</span></li>
+            </ul>
+            <p class="dim">입력할 때 제조사 기본값(root 와 널리 알려진 초기 비밀번호)이면 저장 전에 경고합니다(⑤ E13).</p>
+          </div>
+          <div class="card sec">
+            <h3>한국 › 네트워크 장비</h3>
+            <ul class="ul">
+              <li><i></i><span><b>CVP 서버</b> 2대 — API 토큰 · <span class="chip c-part">만료 68일 남음</span></span></li>
+              <li><i></i><span><b>SAN 스위치</b> 10대 — <span class="mono">monuser</span> · 비밀번호 · 기본 계정</span></li>
+              <li><i></i><span><b>장비 전용</b> 없음</span></li>
+            </ul>
+            <p class="dim">이더넷 스위치는 CVP 서버 계정 하나로 봅니다 — 스위치마다 계정을 넣지 않습니다(지금 수집 방식).</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
   </div>
-  <p class="dim">표 제목을 누르면 정렬됩니다(포탈 공용 표). ‘값 나이’ 는 값을 마지막으로 바꾼 뒤 지난 날수입니다. 값은 어느 칸에도 나오지 않습니다 — 점은 길이와 무관한 고정 표시입니다.</p>
 
   <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
 
     <div class="card sec">
-      <h2>서버 한 대를 열었을 때</h2>
-      <p class="dim">kr-db-014 · 한국 · Linux · 192.0.2.14:22 — 계정 2개</p>
-      <div class="note" style="display: flex; flex-direction: column; gap: 8px">
-        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><b class="mono">svc_mon</b><span class="chip c-ok">확인됨</span><span class="dim">서버 전용 · 비밀번호 · 값 나이 41일</span></div>
-        <div class="soft">허용 기능</div>
-        <div style="display: flex; flex-wrap: wrap; gap: 6px 14px" class="soft">
-          <label><input type="checkbox" checked> 베어메탈 사용률</label>
-          <label><input type="checkbox" checked> 베어메탈 스토리지</label>
-          <label><input type="checkbox" checked> 서버 정보</label>
-          <label><input type="checkbox"> 서버 명령 실행</label>
-          <label><input type="checkbox"> 집중 모니터링 접속 준비(root)</label>
-        </div>
-        <div class="soft">최근 사용</div>
-        <table class="t">
-          <thead><tr><th scope="col" style="width: 26%">시각</th><th scope="col" style="width: 34%">기능</th><th scope="col" style="width: 40%">결과</th></tr></thead>
-          <tbody>
-            <tr><td>12-22 17:14</td><td>베어메탈 사용률</td><td>성공</td></tr>
-            <tr><td>12-22 17:09</td><td>베어메탈 스토리지</td><td>성공</td></tr>
-            <tr><td>12-22 11:32</td><td>서버 정보</td><td>성공 · 누른 사람 admin</td></tr>
-          </tbody>
-        </table>
-        <div style="display: flex; flex-wrap: wrap; gap: 8px">
-          <button class="btn" type="button">접속 시험</button>
-          <button class="btn" type="button">값 바꾸기</button>
-          <button class="btn d" type="button">지우기</button>
-        </div>
-      </div>
-      <ul class="ul">
-        <li><i></i><span>한 서버에서 한 기능은 계정 하나만 켤 수 있습니다. 같은 기능을 두 계정에 켜면 저장을 거부합니다(어느 계정으로 붙을지 흔들리지 않게).</span></li>
-        <li><i></i><span>‘접속 시험’ 은 로그인을 한 번만 시도합니다. 거부되면 그 계정이 멈추고, 풀 때까지 자동 수집도 이 계정을 쓰지 않습니다.</span></li>
-        <li><i></i><span>서버의 주소 · 포트 · OS 가 바뀌면 그 서버 전용 계정은 ‘다시 확인 필요’ 로 내려가 쓰이지 않습니다.</span></li>
-      </ul>
-    </div>
-
-    <div class="card sec">
       <h2>계정 추가</h2>
       <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
-        <div style="grid-column: span 2; min-width: 0"><label class="lbl" for="a-target">대상</label><select class="inp" id="a-target"><option>서버 한 대 — kr-gpu-007 (192.0.2.7)</option><option>법인 전체 — 공통 계정</option><option>법인의 OS 종류 — 공통 계정</option></select></div>
-        <div style="min-width: 0"><label class="lbl" for="a-proto">통로</label><select class="inp" id="a-proto"><option>SSH (Linux)</option><option>WinRM (Windows)</option></select></div>
+        <div style="min-width: 0"><label class="lbl" for="a-corp">법인</label><select class="inp" id="a-corp"><option>한국</option></select></div>
+        <div style="min-width: 0"><label class="lbl" for="a-kind">구분</label><select class="inp" id="a-kind"><option>베어메탈 Linux</option><option>베어메탈 Windows</option><option>VM Linux</option><option>VM Windows</option><option>iDRAC</option><option>네트워크 장비</option><option>DB 서버 (사용자)</option></select></div>
+        <div style="grid-column: span 2; min-width: 0">
+          <span class="lbl">범위 — 어디까지 거나</span>
+          <div class="seg" role="group" aria-label="범위">
+            <button type="button" class="on">구분 전체(기본 계정)</button>
+            <button type="button">묶음</button>
+            <button type="button">대상 한 개</button>
+          </div>
+        </div>
+        <div style="grid-column: span 2; min-width: 0">
+          <span class="lbl">인증 방식 <span class="dim">(이 구분이 받는 것만 켜집니다)</span></span>
+          <div class="seg" role="group" aria-label="인증 방식">
+            <button type="button">비밀번호</button>
+            <button type="button" class="on">SSH 키</button>
+            <button type="button" disabled style="color: #5d6f8f; cursor: not-allowed">도메인 계정</button>
+            <button type="button" disabled style="color: #5d6f8f; cursor: not-allowed">API 토큰</button>
+          </div>
+        </div>
         <div style="min-width: 0"><label class="lbl" for="a-user">계정 이름</label><input class="inp" id="a-user" type="text" value="svc_mon"></div>
-        <div style="min-width: 0"><label class="lbl" for="a-auth">인증</label><select class="inp" id="a-auth"><option>비밀번호</option><option>저장된 SSH 키</option></select></div>
-        <div style="min-width: 0"><label class="lbl" for="a-pw">비밀번호</label><input class="inp" id="a-pw" type="password" value="xxxxxxxxxx" autocomplete="off"></div>
+        <div style="min-width: 0">
+          <span class="lbl">키</span>
+          <div class="seg" role="group" aria-label="키 고르기">
+            <button type="button">저장된 키 고르기</button>
+            <button type="button" class="on">새 키 넣기</button>
+          </div>
+        </div>
+        <div style="grid-column: span 2; min-width: 0">
+          <label class="lbl" for="a-key">개인 키 <span class="dim">(붙여 넣기 · 파일 고르기 — OpenSSH · PEM 형식)</span></label>
+          <textarea class="ta" id="a-key" rows="3" readonly>(여기에 개인 키를 붙여 넣습니다)
+(붙여 넣은 내용은 저장 뒤 다시 보이지 않습니다)</textarea>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px">
+            <span class="chip c-ok">읽음</span><span class="soft">ed25519 · 지문 <span class="mono">SHA256:Xq3…f0A</span> · 키 암호 필요</span>
+          </div>
+        </div>
+        <div style="min-width: 0"><label class="lbl" for="a-kname">키 이름</label><input class="inp" id="a-kname" type="text" value="kr-collect-2027"></div>
+        <div style="min-width: 0"><label class="lbl" for="a-pass">키 암호</label><input class="inp" id="a-pass" type="password" value="xxxxxxxxxx" autocomplete="off"></div>
         <div style="grid-column: span 2; min-width: 0">
           <span class="lbl">허용 기능</span>
           <div style="display: flex; flex-wrap: wrap; gap: 6px 14px" class="soft">
             <label><input type="checkbox" checked> 베어메탈 사용률</label>
             <label><input type="checkbox" checked> 베어메탈 스토리지</label>
-            <label><input type="checkbox"> 서버 정보</label>
+            <label><input type="checkbox" checked> 서버 정보</label>
             <label><input type="checkbox"> 서버 명령 실행</label>
           </div>
         </div>
         <div style="grid-column: span 2; min-width: 0"><label class="lbl" for="a-note">메모</label><input class="inp" id="a-note" type="text" placeholder="용도 · 담당"></div>
         <div style="min-width: 0"><label class="lbl" for="a-otp">본인 OTP</label><input class="inp" id="a-otp" type="text" inputmode="numeric" placeholder="6자리"></div>
-        <div style="min-width: 0; display: flex; align-items: flex-end; gap: 8px"><button class="btn p" type="button">저장</button><label class="soft" style="display: flex; align-items: center; gap: 6px; min-height: 32px"><input type="checkbox" checked> 저장 뒤 접속 시험</label></div>
+        <div style="min-width: 0; display: flex; align-items: flex-end; gap: 8px"><button class="btn p" type="button">저장</button><label class="soft" style="display: flex; align-items: center; gap: 6px; min-height: 32px"><input type="checkbox" checked> 한 대 먼저 확인</label></div>
       </div>
-      <div class="note">저장한 값은 이 화면에서 다시 볼 수 없습니다(바꾸기만 됩니다). 저장 · 값 바꾸기 · 지우기는 설정 소유자 등급 + 본인 OTP 이고, 감사 기록에는 누가 · 어느 서버 · 어느 계정 이름까지만 남습니다.</div>
+      <div class="note w"><b>이 저장은 대상 360대에 걸립니다.</b> ‘한 대 먼저 확인’ 을 켜 두면 고른 한 대에 먼저 붙어 보고, 성공했을 때만 나머지에 쓰이기 시작합니다. 거부되면 바꾸기 전 계정이 그대로 남습니다.</div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 12px; min-width: 0">
+      <div class="card sec">
+        <h2>인증 방식을 바꾸면 칸이 바뀝니다</h2>
+        <div class="tw" style="border-radius: 8px">
+          <table class="t">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 20%">방식</th>
+                <th scope="col" style="width: 34%">입력하는 칸</th>
+                <th scope="col" style="width: 46%">저장 전에 화면이 알려 주는 것</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">비밀번호</th><td>계정 이름 · 비밀번호</td><td>앞뒤 공백 · 제조사 기본값과 같은 조합(⑤ E13)</td></tr>
+              <tr><th scope="row">SSH 키</th><td>계정 이름 · 저장된 키 또는 새 키 · 키 암호</td><td>형식을 읽었는지 · 종류와 길이 · 지문 · 키 암호가 맞는지. PuTTY 형식(.ppk)은 읽지 못한다고 말하고 바꾸는 법을 안내</td></tr>
+              <tr><th scope="row">도메인 계정</th><td>계정 이름 · 도메인 · 비밀번호</td><td>‘도메인\계정’ · ‘계정@도메인’ 표기를 하나로 정리 · 여러 대에서 거부되면 계정이 잠길 수 있다는 안내</td></tr>
+              <tr><th scope="row">API 토큰</th><td>토큰 · 만료일</td><td>만료일이 지났으면 저장 거부 · 만료가 가까우면 목록에 표시</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="dim">개인 키를 브라우저로 보내고 싶지 않으면 지금처럼 포탈 서버의 키 폴더에 파일을 넣고 이 화면에서 승인하는 길도 그대로 둡니다.</p>
+      </div>
+
+      <div class="card sec">
+        <h2>대상 하나를 열었을 때</h2>
+        <p class="dim">kr-db-014 · 한국 · DB 서버(베어메탈 Linux) · 192.0.2.14:22</p>
+        <div class="note" style="display: flex; flex-direction: column; gap: 8px">
+          <div class="soft"><b>이 대상에 쓰이는 계정</b></div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="num">1</span><b class="mono">root</b><span class="chip c-ok">확인됨</span><span class="dim">대상 전용 · 비밀번호 · 서버 명령 실행에만</span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="num">3</span><b class="mono">svc_db</b><span class="chip c-ok">확인됨</span><span class="dim">한국 › DB 서버 · 비밀번호 · 사용률 · 스토리지</span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="num">4</span><span class="mono dim">svc_mon</span><span class="chip c-mut">가려짐</span><span class="dim">한국 › 베어메탈 Linux — 더 좁은 3번이 있어 쓰이지 않음</span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <button class="btn" type="button">접속 시험</button>
+            <button class="btn" type="button">전용 계정 넣기</button>
+            <button class="btn" type="button">구분 바꾸기</button>
+          </div>
+        </div>
+        <p class="dim">번호는 ③ ‘구분 · 인증 방식’ 의 고르는 순서입니다. 어느 계정이 왜 쓰이고 왜 안 쓰이는지를 대상마다 보여 줍니다.</p>
+      </div>
     </div>
   </div>
 
   <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
     <div class="card sec">
       <h2>기능 화면에서 달라지는 것</h2>
-      <p class="soft">기능 화면에는 계정 입력 칸을 두지 않습니다. 계정이 없거나 멈춘 서버는 이유와 키볼트로 가는 링크만 보입니다.</p>
+      <p class="soft">기능 화면에는 계정 입력 칸을 두지 않습니다. 계정이 없거나 멈춘 대상은 이유와 키볼트로 가는 링크만 보입니다.</p>
       <div class="note" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
         <span class="chip c-mut">계정 없음</span>
-        <span class="soft" style="flex: 1 1 260px; min-width: 0">kr-gpu-007 — 이 서버에 ‘서버 정보’ 로 쓸 계정이 키볼트에 없습니다.</span>
+        <span class="soft" style="flex: 1 1 260px; min-width: 0">폴란드 › VM Windows — 이 법인의 Windows VM 에 쓸 계정이 키볼트에 없습니다(61대).</span>
         <a href="Vault.dc.html">키볼트에서 넣기</a>
       </div>
       <div class="note" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
         <span class="chip c-no">정지</span>
-        <span class="soft" style="flex: 1 1 260px; min-width: 0">us-win-031 — 계정 CORP\svc_inv 가 로그인 거부로 멈춰 있습니다(11-30 14:02).</span>
+        <span class="soft" style="flex: 1 1 260px; min-width: 0">미국 동부 › 베어메탈 Windows — 계정 CORP\svc_inv 가 로그인 거부로 멈춰 있습니다(11-30 14:02).</span>
         <a href="Vault.dc.html">키볼트에서 보기</a>
       </div>
     </div>
     <div class="card sec">
       <h2>나머지 탭</h2>
       <ul class="ul">
-        <li><i></i><span><b>공통 계정</b> — 법인 · OS 종류에 걸어 두는 계정. 지금 ‘서버 접속’ 설정의 공통 계정 · 계층 지정 · 서버별 승인이 그대로 옮겨 옵니다.</span></li>
-        <li><i></i><span><b>SSH 키</b> — 저장된 키 목록 · 지문 · 쓰는 서버 수 · 허용 기능. 지금 화면 그대로.</span></li>
-        <li><i></i><span><b>사용 기록</b> — 어느 기능이 · 어느 서버에 · 어느 계정으로 · 언제 · 결과. 계정별 · 서버별로 봅니다.</span></li>
-        <li><i></i><span><b>가져오기 이력</b> — 언제 · 누가 · 파일 이름 · 넣은 건수 · 건너뛴 건수(값은 남기지 않음).</span></li>
+        <li><i></i><span><b>SSH 키</b> — 저장된 키 목록 · 종류 · 지문 · 쓰는 계정과 대상 수 · 키 폴더의 승인 대기. 지금 화면 그대로 옮겨 옵니다.</span></li>
+        <li><i></i><span><b>사용 기록</b> — 어느 기능이 · 어느 대상에 · 어느 계정으로 · 언제 · 결과. 법인 · 구분 · 계정 · 대상으로 좁혀 봅니다.</span></li>
+        <li><i></i><span><b>가져오기 이력</b> — 언제 · 누가 · 파일 이름 · 구분별 넣은 건수 · 건너뛴 건수(값은 남기지 않음).</span></li>
+        <li><i></i><span><b>구분 관리</b> — 구분 목록 · 추가 · 인증 방식 켜고 끄기(③ 아트보드).</span></li>
       </ul>
     </div>
   </div>
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1880}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3020}}'>
 class Component extends DCLogic {
 renderVals() {
 return {};

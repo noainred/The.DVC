@@ -24,7 +24,7 @@
 .c-part{color:#fcd34d;background:#2a2210;border-color:#5c4a17}
 .c-no{color:#fca5a5;background:#2c1517;border-color:#6b2a2e}
 .c-mut{color:#c7d2e4;background:#1a2236;border-color:#243049}
-.btn{font:inherit;font-size:12.5px;padding:6px 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;cursor:pointer;min-height:32px}
+.btn{font:inherit;font-size:12.5px;white-space:nowrap;padding:6px 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;cursor:pointer;min-height:32px}
 .btn.p{background:#2563eb;border-color:#2563eb;color:#ffffff;font-weight:600}
 .btn.d{border-color:#6b2a2e;color:#fca5a5}
 .inp{box-sizing:border-box;width:100%;font:inherit;font-size:12.5px;padding:7px 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;min-height:34px}
@@ -44,3 +44,25 @@
 .tab{display:inline-block;padding:6px 12px;border-radius:8px;font-size:12.5px;color:#c7d2e4;white-space:nowrap}
 .tab.on{background:#2563eb;color:#ffffff;font-weight:600}
 .mask{letter-spacing:2px;color:#8b9bb4}
+/* 2판 추가 — 법인 목록 · 구분 탭 · 인증 방식 고르기 · 현황 칸 */
+.corp{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;box-sizing:border-box;font:inherit;font-size:12.5px;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid transparent;background:transparent;color:#c7d2e4;cursor:pointer;min-height:36px}
+.corp.on{background:#12233f;border-color:#274b84;color:#ffffff;font-weight:600}
+.seg{display:inline-flex;flex-wrap:wrap;gap:0;border:1px solid #243049;border-radius:8px;overflow:hidden;background:#0f1626}
+.seg button{font:inherit;font-size:12.5px;padding:6px 12px;border:0;border-right:1px solid #243049;background:transparent;color:#c7d2e4;cursor:pointer;min-height:32px}
+.seg button:last-child{border-right:0}
+.seg button.on{background:#2563eb;color:#ffffff;font-weight:600}
+.cell{display:block;font-size:12px;line-height:1.5}
+.cell b{font-size:13px}
+.bar{display:block;height:4px;border-radius:2px;background:#1f2a40;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:#34d399}
+.bar i.w{background:#fbbf24}
+.bar i.b{background:#f87171}
+.kind{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid #243049;background:#141b2d;color:#c7d2e4;font-size:12.5px;white-space:nowrap;font:inherit;cursor:pointer;min-height:32px}
+.kind.on{background:#2563eb;border-color:#2563eb;color:#ffffff;font-weight:600}
+.kind .dim{font-weight:400}
+.kind.on .dim{color:#dbeafe}
+.tag{display:inline-block;padding:0 6px;border-radius:4px;font-size:11px;font-weight:600;border:1px solid #3a4a6b;color:#aebbd0;line-height:1.6;white-space:nowrap}
+.cellbtn{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:12px;text-align:left;padding:4px 6px;border-radius:6px;border:1px solid transparent;background:transparent;color:#c7d2e4;cursor:pointer;min-height:40px}
+.cellbtn.on{border-color:#3b82f6;background:#12233f}
+.cellbtn b{font-size:13px;color:#e6edf6}
+.ta{box-sizing:border-box;width:100%;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.5;padding:8px 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#8b9bb4;min-height:76px;resize:vertical}

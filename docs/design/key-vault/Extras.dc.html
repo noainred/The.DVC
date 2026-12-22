@@ -15,15 +15,158 @@ body{margin:0;background:#0a0e17}
 a{color:#60a5fa}a:hover{color:#93c5fd}
 </style>
 </helmet>
-<div class="pg" style="min-height: 1390px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
+<div class="pg" style="min-height: 3800px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
 
   <div style="display: flex; flex-direction: column; gap: 4px; max-width: 1120px">
     <div class="crumb">키볼트 · 제안</div>
-    <h1>추가하면 좋은 기능 — 12가지, 권장 순</h1>
-    <p class="soft">‘근거’ 칸은 지금 코드나 운영 규모에서 확인한 것만 적었습니다. 넣을 것을 번호로 골라 주시면 시안과 구현 범위에 반영합니다.</p>
+    <h1>추가하면 좋은 기능 — 25가지</h1>
+    <p class="soft">E1~E12 는 1판에서 드린 것이고, E13~E25 는 이번에 바깥 자료를 찾아보고 더한 것입니다. 넣을 것을 번호로 골라 주시면 시안과 구현 범위에 반영합니다.</p>
   </div>
 
-  <div class="tw">
+  <div class="note w">
+    <b>조사 범위 — 보지 못한 곳이 있습니다.</b> 데이터독 문서는 읽었습니다. <b>레딧 · 스택 오버플로우 · 서버 폴트는 검색 도구의 접근이 그 사이트에서 거부되어 직접 읽지 못했습니다</b>(돌아가는 길을 쓰지 않았습니다). 그 자리는 같은 주제를 다루는 공개 문서(Microsoft · OWASP · Dell · HashiCorp · NIST · Okta · Bitwarden 등)로 채웠습니다. 또 대부분은 검색 요약으로 확인했고, 원문을 직접 읽은 것은 데이터독 세 쪽입니다(그중 비밀 관리 쪽은 앞부분만 원문). 운영자들의 실제 경험담이 필요하시면 링크를 주시거나 접근을 허용해 주세요.
+  </div>
+
+  <div class="sec">
+    <h2>새로 더한 것 — E13~E25</h2>
+    <div class="tw">
+      <table class="t" style="min-width: 1320px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 4%">번호</th>
+            <th scope="col" style="width: 14%">제안</th>
+            <th scope="col" style="width: 25%">무엇을 하나</th>
+            <th scope="col" style="width: 24%">어디서 왔나</th>
+            <th scope="col" style="width: 22%">지금 코드와의 관계 · 비용</th>
+            <th scope="col" style="width: 11%">권장</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>E13</td><th scope="row">제조사 기본 계정 경고</th>
+            <td>저장 · 가져오기 때 계정과 비밀번호가 제조사 기본 조합이면 경고합니다(막지는 않음). 비교는 입력 순간 메모리에서만 합니다.</td>
+            <td>Dell 문서 — iDRAC 기본 계정은 널리 알려져 있어 바꾸기를 권하고, iDRAC 자체에도 기본 비밀번호 경고가 있습니다. 설정을 초기화하면 기본값으로 돌아갑니다.</td>
+            <td>작음. 기본값 목록은 제조사 문서에 있는 소수입니다. 설정이 초기화된 장비를 찾는 데도 쓰입니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span></td>
+          </tr>
+          <tr>
+            <td>E14</td><th scope="row">영향 범위 미리보기</th>
+            <td>계정을 바꾸거나 지우기 전에 ‘이 계정을 쓰는 대상 몇 대 · 어느 기능’ 을 보여 주고 확인을 받습니다.</td>
+            <td>데이터독 API 키 문서 — 쓰이고 있는 키를 폐기하면 서비스에 영향이 갈 수 있으니 먼저 사용 이력을 보라고 합니다. Bitwarden 도 교체가 의존 서비스를 끊을 수 있다고 적습니다.</td>
+            <td>작음. 공통 계정 삭제는 지금도 계층 지정이 가리키면 막습니다(<span class="mono">onboard/refs.js</span>). 그것을 화면에 미리 보이게 넓힙니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span></td>
+          </tr>
+          <tr>
+            <td>E15</td><th scope="row">마지막 사용 · 안 쓰는 계정</th>
+            <td>계정마다 마지막으로 쓰인 시각을 보이고, 정한 날수 넘게 쓰이지 않은 계정을 따로 모읍니다(지울 후보).</td>
+            <td>데이터독 — 키마다 ‘Last used’ 를 보이고, 90일 쓰이지 않은 키는 조사 · 폐기를 권합니다. 빈 값이 ‘한 번도 안 씀’ 은 아니라는 주의도 같이 적습니다.</td>
+            <td>작음. 사용 기록이 생기면 계산뿐입니다. 같은 주의가 필요합니다 — 기록 보존 기간보다 오래된 사용은 모릅니다(‘모름’ 으로 표시).</td>
+            <td><span class="chip c-ok">1차에 같이</span></td>
+          </tr>
+          <tr>
+            <td>E16</td><th scope="row">한 대 먼저, 그다음 나머지</th>
+            <td>여러 대상에 걸리는 계정(구분 전체 · 묶음)을 넣거나 바꿀 때 한 대에 먼저 붙어 보고, 성공했을 때만 나머지에 쓰입니다.</td>
+            <td>Bitwarden · Specops — 서비스 계정 교체가 미뤄지는 이유로 ‘돌던 것이 끊길까 봐’ 를 듭니다.</td>
+            <td>작음~보통. 계층 지정에 ‘한 대 먼저 확인’ 이 이미 있습니다. VM · iDRAC · 네트워크 장비 구분으로 넓힙니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span><br><span class="dim">② · ④ 에 그림</span></td>
+          </tr>
+          <tr>
+            <td>E17</td><th scope="row">담당자가 바뀔 때 바꿀 목록</th>
+            <td>어떤 관리자가 넣었거나 열람한 계정을 모아 보여 주고, 비밀번호 일괄 변경의 대상으로 넘깁니다.</td>
+            <td>데이터독 — 사용자를 비활성화하면 그 사람의 애플리케이션 키는 자동 폐기되지만 API 키는 남으므로 따로 확인하라고 합니다.</td>
+            <td>보통. 누가 넣었는지는 감사 기록에 남습니다. 일괄 변경으로 넘기는 연결이 새로 필요합니다.</td>
+            <td><span class="chip c-mut">2차</span></td>
+          </tr>
+          <tr>
+            <td>E18</td><th scope="row">접속 시험 결과를 원인별로</th>
+            <td>‘계정 · 값이 틀림’ · ‘로그인은 됐지만 원격 권한이 걸러짐’ · ‘호스트 키가 바뀜’ · ‘그 방식이 꺼져 있음’ 을 구분해 말합니다.</td>
+            <td>Microsoft 문서(KB 951016) — Windows 는 원격으로 들어온 로컬 관리자 계정에 걸러진 권한을 줍니다. 비밀번호가 맞아도 ‘거부’ 로 보입니다.</td>
+            <td>보통. SSH 호스트 키 판정과 WinRM 의 ‘NTLM 꺼짐 · Kerberos 만 허용’ 문구는 이미 있습니다. Windows 의 ‘권한 걸러짐’ 을 가려낼 수 있는지는 구현 때 확인합니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span><br><span class="dim">가려낼 수 있는 것만</span></td>
+          </tr>
+          <tr>
+            <td>E19</td><th scope="row">SSH 키 형식 안내</th>
+            <td>넣은 키가 어떤 형식인지, 종류 · 길이 · 지문 · 키 암호가 맞는지 저장 전에 보입니다. 읽지 못하는 형식이면 바꾸는 방법을 안내합니다.</td>
+            <td>접속 라이브러리(ssh2)가 PuTTY 형식 키(.ppk — 새 판본 포함)를 읽지 못한다는 보고가 여럿 있고, 해결은 OpenSSH 형식으로 바꾸는 것입니다.</td>
+            <td>작음. 키를 넣을 때 종류 · 길이 · 지문은 이미 계산합니다. PuTTY 머리글을 알아보는 판정도 있습니다(<span class="mono">onboard/keyParse.js</span>) — 그 형식을 읽어 들이는지는 확인하지 못했습니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span></td>
+          </tr>
+          <tr>
+            <td>E20</td><th scope="row">내보내기의 수식 주입 방지</th>
+            <td>포탈이 내려 주는 파일(양식 · 값 없는 목록 · 건너뛴 행)의 칸이 = + - @ 로 시작해도 Excel 이 수식으로 열지 않게 합니다.</td>
+            <td>OWASP ‘CSV Injection’ · CWE-1236. 계정 이름 · 메모는 사람이 적는 글자라 해당됩니다.</td>
+            <td>작음. 공용 함수가 이미 있습니다(<span class="mono">util/csv.js csvCell</span>). 키볼트 내보내기도 그것만 씁니다.</td>
+            <td><span class="chip c-ok">1차에 같이</span><br><span class="dim">빠지면 결함</span></td>
+          </tr>
+          <tr>
+            <td>E21</td><th scope="row">만료일</th>
+            <td>토큰 · 계정의 만료일을 적어 두고, 가까워지면 목록에 표시합니다. 만료가 지난 값은 저장을 거부합니다.</td>
+            <td>데이터독 — 개인 접근 토큰은 자동 만료되고, 오래 쓰는 토큰은 분기마다 교체를 권합니다.</td>
+            <td>작음. SSH 키에는 교체 예정일 칸이 이미 있습니다. CVP 토큰에 같은 칸을 둡니다. 메일 알림은 2차.</td>
+            <td><span class="chip c-ok">칸 · 표시는 1차</span></td>
+          </tr>
+          <tr>
+            <td>E22</td><th scope="row">SSH 인증서(짧게 쓰는 서명)</th>
+            <td>키를 서버마다 심어 두지 않고, 포탈이 그때그때 짧은 수명의 인증서를 서명해 붙습니다. 서버는 서명 기관의 공개키만 믿습니다.</td>
+            <td>HashiCorp Vault 의 서명 인증서 방식 — 인증서는 유효 시간이 지나면 저절로 못 씁니다.</td>
+            <td>큼. 모든 서버의 sshd 설정을 바꿔야 하고 서명 키가 새 급소가 됩니다.</td>
+            <td><span class="chip c-no">지금은 하지 않기를 권함</span></td>
+          </tr>
+          <tr>
+            <td>E23</td><th scope="row">Windows LAPS 연동</th>
+            <td>Windows 로컬 관리자 비밀번호를 포탈에 저장하지 않고, AD 가 서버마다 다르게 관리하는 값을 붙을 때 읽습니다.</td>
+            <td>Microsoft Learn — Windows LAPS 는 장비마다 다른 로컬 관리자 비밀번호를 만들어 AD 에 두고 주기적으로 바꿉니다.</td>
+            <td>큼. AD 를 조회하는 코드와 읽기 권한이 필요합니다. LAPS 를 쓰고 계신지부터 알아야 합니다.</td>
+            <td><span class="chip c-part">쓰고 계시면 후보</span></td>
+          </tr>
+          <tr>
+            <td>E24</td><th scope="row">열람 뒤 교체 예약</th>
+            <td>긴급 열람(E9)으로 값을 본 계정을 자동으로 ‘교체 필요’ 로 올립니다.</td>
+            <td>Okta · Devolutions 의 반출 · 반납 방식 — 쓰고 돌려주면 값을 바꿉니다.</td>
+            <td>보통. E9 를 켠 경우에만 뜻이 있습니다.</td>
+            <td><span class="chip c-part">D5 에 따라</span></td>
+          </tr>
+          <tr>
+            <td>E25</td><th scope="row">비상 계정 표시</th>
+            <td>계정에 ‘비상용’ 표시를 답니다. 자동 수집은 이 계정을 쓰지 않고, 사람이 쓰면 알림이 갑니다.</td>
+            <td>Microsoft 의 비상 접근 계정 지침 — 평소에는 쓰지 않고, 로그인이 생기면 알리도록 감시합니다.</td>
+            <td>보통. 알림 연결이 필요합니다.</td>
+            <td><span class="chip c-mut">2차</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>조사에서 설계 자체에 반영한 것</h2>
+    <div class="tw">
+      <table class="t" style="min-width: 1180px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 24%">시안의 설계</th>
+            <th scope="col" style="width: 44%">같은 생각을 쓰는 곳</th>
+            <th scope="col" style="width: 32%">시안에서의 위치</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">구분을 사용자가 만든다</th><td>데이터독의 연결 묶음 — 연결마다 식별 태그를 달고, 실행할 때 태그로 맞는 연결을 고릅니다.</td><td>③ 구분 관리 · 사용자 구분</td></tr>
+          <tr><th scope="row">대역 · vCenter 묶음에 계정을 건다</th><td>데이터독 네트워크 장비 모니터링 — 자동 탐색 설정에 대역마다 접속 정보를 따로 적습니다.</td><td>③ ‘묶음 계정’ · 지금 iDRAC 스캔 대역이 이미 이 방식</td></tr>
+          <tr><th scope="row">기능은 값이 아니라 손잡이만 갖는다</th><td>데이터독 Agent — 설정 파일에는 비밀의 이름표만 적고, 값은 실행 중 메모리로만 받아 디스크에 쓰지 않습니다.</td><td>① 원칙 2 · 흐름</td></tr>
+          <tr><th scope="row">저장한 값은 다시 보이지 않는다</th><td>데이터독 애플리케이션 키 — 만들 때 한 번만 보이고 뒤에는 꺼내 볼 수 없습니다.</td><td>⑥ D5</td></tr>
+          <tr><th scope="row">좁은 범위의 계정이 이긴다</th><td>Ansible — 호스트에 적은 값이 그룹에 적은 값을 이깁니다(2차 자료로만 확인).</td><td>③ 고르는 순서</td></tr>
+          <tr><th scope="row">값 나이는 보이되 강제로 바꾸게 하지 않는다</th><td>NIST SP 800-63B — 주기적인 강제 변경을 요구하지 말고 유출 징후가 있을 때 바꾸게 하라고 합니다(사람이 외우는 비밀번호 기준의 권고입니다).</td><td>아래 E5</td></tr>
+          <tr><th scope="row">오래된 값으로 계속 두드리지 않는다</th><td>Varonis · Microsoft 자료 — AD 계정 잠금의 흔한 원인이 옛 비밀번호를 든 서비스의 반복 시도입니다.</td><td>지금 코드의 규칙(거부되면 그 계정 정지 · 자동 재시도 없음)을 모든 구분에</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>1판에서 드린 것 — E1~E12</h2>
+  </div>
+
+<div class="tw">
     <table class="t" style="min-width: 1300px">
       <thead>
         <tr>
@@ -67,7 +210,7 @@ a{color:#60a5fa}a:hover{color:#93c5fd}
         <tr>
           <td>E5</td><th scope="row">값 나이 · 오래된 값 알림</th>
           <td>값을 바꾼 지 며칠인지 열로 보이고, 정한 날수를 넘으면 목록 · 메일로 알립니다.</td>
-          <td>키볼트가 ‘값 바꾼 날’ 을 갖게 되면 계산만 하면 됩니다.</td>
+          <td>키볼트가 ‘값 바꾼 날’ 을 갖게 되면 계산만 하면 됩니다. 알리기만 하고 강제하지 않습니다(위 표의 NIST 권고).</td>
           <td>열 표시는 작음. 메일은 기준 날수 · 받는 사람 설정이 더 필요.</td>
           <td><span class="chip c-ok">열은 1차</span><br><span class="chip c-mut">메일은 2차</span></td>
         </tr>
@@ -88,7 +231,7 @@ a{color:#60a5fa}a:hover{color:#93c5fd}
         <tr>
           <td>E8</td><th scope="row">붙여넣기로 가져오기</th>
           <td>Excel 에서 복사한 칸을 화면 표에 바로 붙여 넣습니다. 따로 저장한 파일이 생기지 않습니다.</td>
-          <td>가져오기의 남는 위험이 ‘PC 에 남는 평문 파일’ 입니다(③ 참고).</td>
+          <td>가져오기의 남는 위험이 ‘PC 에 남는 평문 파일’ 입니다(④ 참고).</td>
           <td>작음~보통. 원본 Excel 이 이미 있으면 효과가 줄어듭니다.</td>
           <td><span class="chip c-mut">2차</span></td>
         </tr>
@@ -97,7 +240,7 @@ a{color:#60a5fa}a:hover{color:#93c5fd}
           <td>저장된 값을 한 건만 화면에 보여 줍니다 — 본인 OTP · 사유 입력 · 감사 기록 · 잠시 뒤 자동 가림.</td>
           <td>콘솔로 직접 들어가야 할 때 필요합니다. 비밀번호 원장은 이미 이렇게 엽니다(<span class="mono">/pwrotate/ledger/reveal</span> — 한 대 · 한 칸).</td>
           <td>큼. 값을 꺼내는 길이 하나 생깁니다. 지금 공통 계정 · 서버 계정은 꺼내는 길이 없습니다.</td>
-          <td><span class="chip c-part">정해 주실 것 D5</span></td>
+          <td><span class="chip c-part">정해 주실 것 D5</span><br><span class="dim">켜면 E24 도 같이</span></td>
         </tr>
         <tr>
           <td>E10</td><th scope="row">법인 엣지 금고</th>
@@ -127,24 +270,60 @@ a{color:#60a5fa}a:hover{color:#93c5fd}
   <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
     <div class="card hi sec">
       <div><span class="chip c-ok">권장 — 1차에 같이</span></div>
-      <h3>E1 · E2 · E3 · E4 · E5(열)</h3>
-      <p class="soft">전부 저장소가 생기면 적은 비용으로 따라오는 것들입니다. E2 는 선택이 아니라, 빠지면 비밀번호 일괄 변경 직후 수집이 끊기는 결함이 됩니다.</p>
+      <h3>E1 · E2 · E3 · E4 · E5(열) · E13 · E14 · E15 · E16 · E18 · E19 · E20 · E21(칸)</h3>
+      <p class="soft">저장소 · 사용 기록이 생기면 적은 비용으로 따라오는 것들입니다. E2 와 E20 은 선택이 아니라 빠지면 결함입니다.</p>
     </div>
     <div class="card sec">
       <div><span class="chip c-mut">2차로 미루기를 권함</span></div>
-      <h3>E5(메일) · E6 · E7 · E8</h3>
-      <p class="soft">쓸모는 분명하지만 1차의 핵심(한 곳에 저장 · 기능이 받아 씀 · 가져오기)이 안정된 뒤에 얹는 편이 안전합니다.</p>
+      <h3>E5(메일) · E6 · E7 · E8 · E17 · E25</h3>
+      <p class="soft">쓸모는 분명하지만 1차의 핵심(법인 × 구분으로 저장 · 기능이 받아 씀 · 가져오기)이 안정된 뒤에 얹는 편이 안전합니다.</p>
     </div>
     <div class="card sec">
       <div><span class="chip c-part">먼저 정하셔야 함</span></div>
-      <h3>E9 · E10</h3>
-      <p class="soft">둘 다 ‘값이 어디까지 나갈 수 있나’ 를 바꾸는 결정입니다. ⑤ 의 D5 · D7 에 권장 기본값과 이유를 적었습니다.</p>
+      <h3>E9(+E24) · E10 · E23</h3>
+      <p class="soft">‘값이 어디까지 나갈 수 있나’ 를 바꾸거나(E9 · E10), 쓰고 계신 환경을 알아야 하는 것(E23)입니다. ⑥ 에 권장 기본값을 적었습니다.</p>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>참고한 곳</h2>
+    <div class="tw">
+      <table class="t" style="min-width: 1180px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 26%">자료</th>
+            <th scope="col" style="width: 46%">주소</th>
+            <th scope="col" style="width: 12%">쓴 곳</th>
+            <th scope="col" style="width: 16%">읽은 방법</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">데이터독 — 연결 · 연결 묶음</th><td class="mono">docs.datadoghq.com/actions/connections/</td><td>구분 · 묶음</td><td>원문</td></tr>
+          <tr><th scope="row">데이터독 — Agent 비밀 관리</th><td class="mono">docs.datadoghq.com/agent/configuration/secrets-management/</td><td>원칙 2</td><td>원문 앞부분 + 요약</td></tr>
+          <tr><th scope="row">데이터독 — API · 애플리케이션 키</th><td class="mono">docs.datadoghq.com/account_management/api-app-keys/</td><td>E14 · E15 · D5</td><td>원문</td></tr>
+          <tr><th scope="row">데이터독 — 자격증명 관리 안내</th><td class="mono">docs.datadoghq.com/getting_started/access_for_enterprises/credential_management/</td><td>E15 · E17 · E21</td><td>검색 요약</td></tr>
+          <tr><th scope="row">데이터독 — 네트워크 장비 SNMP 설정</th><td class="mono">docs.datadoghq.com/network_monitoring/devices/snmp_metrics/</td><td>묶음(대역)</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Dell — iDRAC 기본 계정 안내</th><td class="mono">dell.com/support/kbdoc/en-us/000133536</td><td>E13</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Microsoft — 앞에 오는 0 과 큰 수 유지 · 자동 데이터 변환</th><td class="mono">support.microsoft.com/en-us/excel/keeping-leading-zeros-and-large-numbers</td><td>④ 가져오기</td><td>검색 요약</td></tr>
+          <tr><th scope="row">OWASP — CSV Injection · CWE-1236</th><td class="mono">owasp.org/www-community/attacks/CSV_Injection</td><td>E20</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Microsoft — UAC 원격 제한(KB 951016)</th><td class="mono">support.microsoft.com/help/951016</td><td>E18</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Microsoft — 개인 키 형식 오류 안내</th><td class="mono">learn.microsoft.com/en-us/troubleshoot/power-platform/power-automate/desktop-flows/invalid-private-key-file-error</td><td>E19</td><td>검색 요약</td></tr>
+          <tr><th scope="row">HashiCorp Vault — 서명 SSH 인증서</th><td class="mono">vaultproject.io/docs/secrets/ssh/signed-ssh-certificates</td><td>E22</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Microsoft — Windows LAPS 개요</th><td class="mono">learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview</td><td>E23</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Okta · Devolutions — 반출 · 반납</th><td class="mono">help.okta.com/oie/en-us/content/topics/privileged-access/pam-checkout-checkin.htm</td><td>E24</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Microsoft — 비상 접근 계정 관리</th><td class="mono">learn.microsoft.com/azure/active-directory/roles/security-emergency-access</td><td>E25</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Bitwarden — 비밀번호 교체</th><td class="mono">bitwarden.com/help/password-rotation/</td><td>E14 · E16</td><td>검색 요약</td></tr>
+          <tr><th scope="row">Varonis — AD 계정 잠금</th><td class="mono">varonis.com/blog/active-directory-account-lockout/</td><td>잠금 방지 규칙</td><td>검색 요약</td></tr>
+          <tr><th scope="row">NIST SP 800-63B(4판)</th><td class="mono">pages.nist.gov/800-63-4/sp800-63b/authenticators</td><td>E5</td><td>2차 자료의 인용</td></tr>
+          <tr><th scope="row">레딧 · 스택 오버플로우 · 서버 폴트</th><td class="dim">접근 거부 — 읽지 못함</td><td class="dim">—</td><td><span class="chip c-no">못 봄</span></td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1390}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3800}}'>
 class Component extends DCLogic {
 renderVals() {
 return {};
