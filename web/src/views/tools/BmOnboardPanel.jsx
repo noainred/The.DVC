@@ -17,7 +17,7 @@ import { downloadBlob } from './bmCapture.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, restoreHeldFlow, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText, accountSavedText,
+  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, restoreHeldFlow, busyNames, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText, applyFailText, accountSavedText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -56,7 +56,7 @@ function KeysSection({ manage, onChanged }) {
     finally { setBusy(false); }
   };
   const del = async (k) => {
-    const otp = window.prompt(`키 ‘${k.name}’ 를 지웁니다 — 본인 OTP(없으면 비워 두세요)`, '');
+    const otp = window.prompt(`키를 지웁니다(‘${k.name}’) — 본인 OTP(없으면 비워 두세요)`, '');
     if (otp === null) return;
     try {
       const r = await delJson(`/tools/bm-usage/ssh-keys/${encodeURIComponent(k.id)}?otp=${encodeURIComponent(otp)}`);
@@ -154,7 +154,7 @@ function AccountsSection({ manage, vcenters, keysRev }) {
     finally { setBusy(false); }
   };
   const del = async (a) => {
-    const otp = window.prompt(`공통 계정 ‘${a.name}’ 을 지웁니다 — 본인 OTP(없으면 비워 두세요)`, '');
+    const otp = window.prompt(`공통 계정을 지웁니다(‘${a.name}’) — 본인 OTP(없으면 비워 두세요)`, '');
     if (otp === null) return;
     try {
       const r = await delJson(`/tools/bm-usage/accounts/${encodeURIComponent(a.id)}?otp=${encodeURIComponent(otp)}`);
@@ -253,7 +253,7 @@ function ImportSection({ onApplied }) {
       const done = applyResultText(r, file.name);   // 68회차 R68W-2: 버린 iDRAC 비밀번호 · 받지 않은 행도 말한다
       setAp({ busy: false, msg: done.text, tone: done.tone });
       setAn({ busy: false, resp: null, err: null }); setFile(null); onApplied?.();
-    } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다(${file.name}) — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
+    } catch (e) { setOtp(''); setAp({ busy: false, msg: applyFailText(file.name, e), tone: 'bad' }); }
     finally { applying.current = false; }
   };
   const rows = an.resp?.rows || [];
@@ -340,7 +340,8 @@ export function EdgeReceived({ r }) {
 }
 
 /** 엣지로 옮기는 중인 중앙 등록(보관) 목록 — 배포에서 뺀 서버만 '중앙으로 되살리기' 를 누를 수 있다(판정은 heldStateText). */
-export function HeldList({ held = [], agents = [], onRestore, busy = '' }) {
+const NONE = new Set();
+export function HeldList({ held = [], agents = [], onRestore, busy = NONE }) {
   if (!held.length) return null;
   return (
     <div className="bmob-held">
@@ -354,7 +355,7 @@ export function HeldList({ held = [], agents = [], onRestore, busy = '' }) {
               <td data-sort={`${h.idrac ? 1 : 0}${h.os ? 1 : 0}`}>{[h.idrac && 'iDRAC', h.os && 'OS'].filter(Boolean).join(' + ') || '—'}</td>
               <td data-sort={h.at || ''} style={{ whiteSpace: 'nowrap' }}>{h.at ? agoText(h.at) : '—'}</td>
               <td data-sort={v.text} style={{ color: toneVar(v.tone), whiteSpace: 'normal' }}>{v.text}</td>
-              <td data-nosort>{v.canRestore ? <button type="button" className="btn btn-sm" disabled={busy === h.name} onClick={() => onRestore(h.name)}>중앙으로 되살리기</button> : '—'}</td></tr>
+              <td data-nosort>{v.canRestore ? <button type="button" className="btn btn-sm" disabled={busy.has(h.name)} onClick={() => onRestore(h.name)}>중앙으로 되살리기</button> : '—'}</td></tr>
           );
         })}</tbody>
       </STable>
@@ -366,7 +367,7 @@ function EdgeRowsSection({ rev }) {
   const [st, load] = useLoad('/tools/bm-usage/onboard/edge-rows');
   useEffect(() => { if (rev) load(); }, [rev]);   // eslint-disable-line react-hooks/exhaustive-deps -- 적용 뒤 신호에만 다시 읽는다
   const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState('');   // 되살리는 중인 이름 — 두 번 눌러 '되살리지 못했습니다' 가 마지막 말이 되지 않게
+  const [busy, setBusy] = useState(NONE);   // 되살리는 중인 이름들 — 두 번 눌러 '되살리지 못했습니다' 가 마지막 말이 되지 않게
   const agents = st.resp?.agents || [];
   if (st.resp?.edge) return <EdgeReceived r={st.resp.received} />;
   const remove = async (agent, name) => {
@@ -377,10 +378,11 @@ function EdgeRowsSection({ rev }) {
   // 69회차 R69W-1: 엣지로 옮기는 중인 중앙 항목(보관) — 엣지가 답하지 않으면 배포에서 뺀 뒤 여기서 되살린다
   const held = st.resp?.held || [];
   const restore = async (name) => {
-    setBusy(name);
+    if (!busy.size) setMsg('');
+    setBusy((s) => busyNames(s, name, true));
     const m = await restoreHeldFlow(name, { ask: (q) => window.confirm(q), post: (n) => postJson('/tools/bm-usage/onboard/held/restore', { name: n }) });
-    setBusy('');
-    if (m) { setMsg(m); load(); }
+    setBusy((s) => busyNames(s, name, false));
+    if (m) { setMsg((p) => (p ? `${p} · ${m}` : m)); load(); }   // 두 대를 잇달아 되살리면 앞 결과를 덮지 않는다
   };
   if (st.err) return <section className="bmob-sec"><h4>엣지 배포 목록</h4><ErrorBox error={st.err} /></section>;
   return (

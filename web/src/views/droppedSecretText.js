@@ -18,9 +18,12 @@ const KEY_LABEL = {
   password: '비밀번호', winPassword: 'Windows 비밀번호', secret: '비밀번호', privateKey: '개인 키', passphrase: '키 암호',
   iloPassword: 'iLO 비밀번호',
   token: '토큰', centralToken: '중앙 토큰', collectorToken: '수집 토큰', apiKey: 'API 키', community: 'SNMP 커뮤니티',
+  // 랙 72회차 R72M-2: 서버 등록부 · 공통 계정(keyRef · credRef) · 스토리지(opPassword)가 보내는 칸 — 라벨이 없어 화면에 원문 키가 나왔다. 서버가 보내는 칸 전부는 시험이 소스와 대조한다
+  keyRef: 'SSH 키 지정', credRef: '공통 계정 지정', opPassword: '변경용 비밀번호',
 };
 
-function keyLabel(k) {
+/** 비밀 칸의 화면 이름 — 모르는 칸은 그대로(서버와 대조하는 시험이 빠진 라벨을 잡는다). */
+export function keyLabel(k) {
   return KEY_LABEL[k] || String(k);
 }
 

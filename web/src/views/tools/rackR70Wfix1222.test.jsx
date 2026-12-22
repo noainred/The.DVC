@@ -23,16 +23,16 @@ describe('보관 목록 · 되살리기', () => {
     expect(await restoreHeldFlow('s2', { ask: () => false, post })).toBeNull(); expect(post).not.toHaveBeenCalled();
     let q = ''; expect(await restoreHeldFlow('s2', { ask: (x) => { q = x; return true; }, post })).toBe('되살렸습니다 — s2'); expect(q).toMatch(/s2 의 중앙 등록을 되살립니다.*두 곳이 같은 서버를 엽니다/); expect(post).toHaveBeenCalledWith('s2');
     const yes = { ask: () => true };
-    expect(await restoreHeldFlow('s2', { ...yes, post: async () => ({ ok: false, reason: '디스크' }) })).toBe('되살리지 못했습니다 — 디스크');
-    expect(await restoreHeldFlow('s2', { ...yes, post: async () => ({ ok: false }) })).toBe('되살리지 못했습니다 — 까닭을 받지 못했습니다');
-    expect(await restoreHeldFlow('s2', { ...yes, post: async () => { throw Object.assign(new Error('409'), { body: { reason: '배포에서 먼저 빼 주세요' } }); } })).toBe('되살리지 못했습니다 — 배포에서 먼저 빼 주세요');
+    expect(await restoreHeldFlow('s2', { ...yes, post: async () => ({ ok: false, reason: '디스크' }) })).toBe('되살리지 못했습니다(s2) — 디스크');
+    expect(await restoreHeldFlow('s2', { ...yes, post: async () => ({ ok: false }) })).toBe('되살리지 못했습니다(s2) — 까닭을 받지 못했습니다');
+    expect(await restoreHeldFlow('s2', { ...yes, post: async () => { throw Object.assign(new Error('409'), { body: { reason: '배포에서 먼저 빼 주세요' } }); } })).toBe('되살리지 못했습니다(s2) — 배포에서 먼저 빼 주세요');
   });
   it('하나도 넣지 않았으면 되살렸다고 하지 않는다 · 일부면 수를 말한다', () => {
     expect(restoredText('s1', { ok: true, os: 0, idrac: 0, skipped: 2 })).toMatch(/^넣지 않았습니다 — s1 은\(는\) 이미 중앙에 등록되어 있습니다/);
     expect(restoredText('s1', { ok: true, os: 1, idrac: 0, skipped: 1 })).toBe('되살렸습니다 — s1(이미 중앙에 등록된 1건은 넣지 않았습니다)');
   });
   it('배포에서 뺄 때 — 보관 중인 서버면 그 등록이 어떻게 되는지도 묻는 말에 있다', () => {
-    expect(edgeRemoveAsk('edge-a', 'S1', held)).toMatch(/보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다/); expect(edgeRemoveAsk('edge-a', 's9', held)).not.toMatch(/보관/); expect(edgeRemoveAsk('edge-a', 's9')).toMatch(/s9 을 뺍니다/);
+    expect(edgeRemoveAsk('edge-a', 'S1', held)).toMatch(/보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다/); expect(edgeRemoveAsk('edge-a', 's9', held)).not.toMatch(/보관/); expect(edgeRemoveAsk('edge-a', 's9')).toMatch(/^edge-a 배포 목록에서 서버를 뺍니다\(s9\) — /);
   });
   it('대기가 풀리지 않을 때 볼 곳을 말한다(중앙은 엣지의 실패를 모른다)', () => {
     expect(edgeSyncText({ pulledAt: 1, inSync: false }, 2)).toMatchObject({ tone: 'warn' }); expect(edgeSyncText({ pulledAt: 1, inSync: false }, 2).text).toMatch(/엣지 포탈의 이 화면/);

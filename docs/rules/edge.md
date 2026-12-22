@@ -936,6 +936,8 @@
     이 규칙들은 순서에 걸린다 — 고치면 이동 · 취소 · 다른 엣지 · 일부 칸 · 이름 바꿈을 섞은 순서로 확인할 것. 회귀 `rackR69Mfix1221` · `rackR69M3fix1221` · `rackR70{S,L,W}fix1222` · `rackR70Edgefix1222`.
     **71회차**: OS 주소로 찾은 항목에 iDRAC 짝이 있고 이 행이 다른 iDRAC · 태그를 말하면 다른 서버다 — 거부(R71L-3) · 법인을 옮기는 행은 옮겨 갈 법인의 같은 주소 서버와 겹치면 거부(R71W-2) · 끊긴 적용의 복구는 '새로 만들기로 한' 이름의 id 를 늘 새 항목으로 바꿔 적는다(R71W-8) ·
     보관 항목은 비밀번호 일괄 변경 · 키 회전 · 사본 표지도 함께 고친다(`moveHold.editHeld`) · 이 서버만 따로 바꾼 iDRAC 비밀번호는 엣지로 가지 않는다고 말한다(`edge-cred-own`). 회귀 `rackR71fix1222` · `rackR71Wfix1222`.
+    **72회차 — 이 행이 어느 서버인가는 `onboard/rowIdentity.js` 하나다**: 근거의 세기 태그 › 이름(같은 법인) › 법인을 옮기는 행(이름 · 주소가 함께 같음) › 주소. 이름도 주소처럼 **법인 안에서만** 뜻이 있다(엣지 포탈은 한 망이라 가리지 않는다) ·
+    등록 항목 하나는 가장 센 근거의 한 행만 · 볼 수 있는지는 같은 법인의 항목을 고른 **뒤에** 본다 · 배포 목록과 보관은 이름으로 찾으므로 다른 법인이 쓰는 이름의 배포는 거부(`edge-name-taken`) · 태그 없이 등록한 iDRAC 항목의 id 는 이름이다(보관의 id 도 쓰는 id 로 센다 · 되살리기 `restorePlan.js` 도 법인 안에서만 믿는다). 회귀 `rackR72fix1222` · `rackR72Lfix1222` · `rackR72Wfix1222`.
 
 - ⚠⚠ **리눅스 성능 8a단계 — 정비 창 배포(중앙 → 엣지) · 봉투 `maint` · `capacity` · 용량 상세 대행**
   (`bmusage/maint/deploy.js` · `routes/central.js GET /bm-maint` · `agent/bmMaintPull.js` · `central/bmMaintCapSanitize.js` · `central/bmCapacityPull.js` · `routes/collector.js /bm-usage/capacity` ·

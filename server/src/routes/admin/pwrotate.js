@@ -250,8 +250,8 @@ export function registerPwRotate(adminRouter) {
   adminRouter.post('/pwrotate/ops/:id/verify', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const r = await R.startVerify(idOf(req), { re: req.body?.re === true, keys: strs(req.body?.keys) });
-    audit(req, req.body?.re === true ? '비밀번호 변경 재검증 시작' : '비밀번호 변경 검증 시작(다시 보내지 않음)', idOf(req), `${r.started}대`);
-    res.json({ ok: true, started: r.started });
+    audit(req, req.body?.re === true ? '비밀번호 변경 재검증 시작' : '비밀번호 변경 검증 시작(다시 보내지 않음)', idOf(req), `${r.started}대${r.moved ? ` · 주소가 바뀌어 뺀 서버 ${r.moved}대` : ''}`);
+    res.json({ ok: true, started: r.started, moved: r.moved || 0 });
   }));
   adminRouter.post('/pwrotate/ops/:id/retry', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');

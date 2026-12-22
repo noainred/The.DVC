@@ -106,7 +106,7 @@ export function heldOsRefs() {
 
 /** 분석용 — 이름 · 법인 · 태그 · 주소(배포 행과 같은 칸 이름). 계정 · 비밀 없음 — 응답으로 내보내지 말 것(주소는 holdSummary 에 없다). */
 export function heldAddrs() {
-  return load().items.map((x) => ({ name: x.name, corp: x.corp, agent: x.agent, serviceTag: x.idrac?.serviceTag || '', idracHost: x.idrac?.host || '', osHost: x.os?.host || '', osPort: Number(x.os?.port) || 22 }));
+  return load().items.map((x) => ({ name: x.name, corp: x.corp, agent: x.agent, serviceTag: x.idrac?.serviceTag || '', idracId: x.idrac ? String(x.idrac.id) : '', idracHost: x.idrac?.host || '', osHost: x.os?.host || '', osPort: Number(x.os?.port) || 22 }));
 }
 
 /** 보관 항목이 가리키는 SSH 키 · OS 공통 계정 수 · iDRAC 항목 id — 키 · 계정 삭제 판정(refs.js refUsage)이 함께 센다(지우면 되살린 항목의 참조가 끊긴다). */

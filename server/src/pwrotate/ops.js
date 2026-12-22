@@ -12,7 +12,8 @@
 import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
-import { fingerprint, attemptState, currentValue } from './ledger.js';
+import { fingerprint, attemptState, currentValueAt, verifiedAt } from './ledger.js';
+import { endpointOf, endpointOfRow } from './endpoint.js';
 import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
@@ -142,8 +143,8 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
       else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
       else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
-      else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family)) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
-      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '' };
+      else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family, endpointOfRow(r))) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
+      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', uuid: r.uuid || '' };
       db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason, detail);
     }
@@ -190,23 +191,30 @@ export function campaignDone({ family, accounts: acc = {}, verified = new Set(),
 }
 
 /**
- * 이 작전에서 검증된 계정이 있는 서버 → 판정 함수(family 를 받아 campaignDone). 대상 수만큼 조회하지 않는다 — 두 문장으로 집합을 만든다.
- * @returns {Map<string, (family:string)=>boolean>}
+ * 이 작전에서 검증된 계정이 있는 서버 → 판정 함수(family · 지금 접속처를 받아 campaignDone). 대상 수만큼 조회하지 않는다 — 두 문장으로 집합을 만든다.
+ *  · 지금 접속처가 아닌 곳에서 검증된 계정은 '이 서버의 검증됨' 이 아니다(72회차 R72S-2 — 같은 id 의 장비가 바뀌면 바꿔야 할 서버를 말없이 건너뛰었다).
+ * @returns {Map<string, (family:string, ep:object)=>boolean>}
  */
 function campaignDoneKeys(db, campaign, accounts) {
   const inC = "SELECT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL";
   const stale = new Set(db.all(`SELECT st.key AS key, st.account AS account FROM ledger_stale st WHERE st.key IN (${inC})`, campaign).map((r) => `${r.key}\n${r.account}`));   // 재검증에서 거부된 계정 — 검증됨으로 세지 않는다(v3.94-7)
   const by = new Map();   // key → { verified:Set, others:[], survey }
-  for (const r of db.all(`SELECT key, account, campaign, phase, plan IS NOT NULL AS hp FROM ledger WHERE key IN (${inC})`, campaign)) {
-    if (!by.has(r.key)) by.set(r.key, { verified: new Set(), others: [], survey: null });
+  for (const r of db.all(`SELECT key, account, campaign, phase, cur_ep, plan IS NOT NULL AS hp FROM ledger WHERE key IN (${inC})`, campaign)) {
+    if (!by.has(r.key)) by.set(r.key, { verified: new Map(), others: [], survey: null });
     const e = by.get(r.key);
-    if (r.campaign === campaign && r.phase === 'verified' && !r.hp && !stale.has(`${r.key}\n${r.account}`)) e.verified.add(r.account); else e.others.push(r.account);
+    if (r.campaign === campaign && r.phase === 'verified' && !r.hp && !stale.has(`${r.key}\n${r.account}`)) e.verified.set(r.account, r.cur_ep); else e.others.push(r.account);
   }
   for (const r of db.all(`SELECT key, account, accounts FROM survey WHERE key IN (${inC})`, campaign)) {
     const e = by.get(r.key); if (e) e.survey = { account: r.account || '', skipped: jparse(r.accounts, {})?.skipped || [] };
   }
   const out = new Map();
-  for (const [key, e] of by) out.set(key, (family) => campaignDone({ family, accounts, ...e }));
+  for (const [key, e] of by) {
+    out.set(key, (family, ep) => {
+      const verified = new Set(); const others = [...e.others];
+      for (const [a, at] of e.verified) { if (verifiedAt(at, ep)) verified.add(a); else others.push(a); }
+      return campaignDone({ family, accounts, verified, others, survey: e.survey });
+    });
+  }
   return out;
 }
 
@@ -359,9 +367,14 @@ export async function buildTargetInput(op, t, cands) {
   if (op.kind === 'esxi') return { ...base, tries: [{ account: acc.device, fp: '', value: '' }], want: { extra: [] }, opts: { revert: false } };
   const accounts = op.kind === 'idrac' ? [ref.account || acc.device] : ref.family === 'windows' ? acc.winLogin : acc.linuxLogin;
   const values = [];
-  for (const a of new Set([...accounts, 'root'])) { const cur = await currentValue(t.key, a); if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value }); }   // 원장에 있는 현재 값이 첫 후보
+  const ep = endpointOf(t.key, t.channel, ref); const moved = [];   // moved = 원장에 값이 있지만 **다른 접속처에서 확인한 것**이라 보내지 않는 계정(72회차 R72S-1)
+  for (const a of new Set([...accounts, 'root'])) {   // 원장에 있는 현재 값이 첫 후보
+    const cur = await currentValueAt(t.key, a, ep);
+    if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value });
+    else if (cur.reason === 'endpoint-moved') moved.push({ account: a, was: cur.was });
+  }
   for (const c of cands) values.push({ account: null, fp: c.fp, value: c.value });
-  const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000 });
+  const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000, ep });
   let combo = jparse(t.combo, null);
   // 사전 점검에서 맞은 조합은 **그 뒤 이 회차가 바꾼 계정**에는 낡았다 — 그 계정은 원장의 현재 값(방금 검증한 새 값)으로 바꿔 넣는다.
   //   (v3.93: 일부만 바뀐 서버를 다시 돌리면 su 에 옛 root 값을 넣어 거부 1회 + '승격 불가' 로 제외됐다.) 다른 계정 · 이전 작전의 원장 값은 건드리지 않는다.
@@ -379,6 +392,7 @@ export async function buildTargetInput(op, t, cands) {
     ...base, tries: picked.tries, rootTries: picked.rootTries, budgetHit: picked.budgetHit,
     want: op.kind === 'idrac' ? { extra: [] } : { root: acc.root, login: acc.loginSelf, extra },
     opts: { winMode: set.winMode, revert: set.revert !== false },
+    _moved: moved,
     _fpValue: new Map(values.map((v) => [v.fp, v.value])),   // 결과의 지문 → 이전 값(원장에 남길 때만 쓴다 · 밖으로 내보내지 않는다)
   };
 }

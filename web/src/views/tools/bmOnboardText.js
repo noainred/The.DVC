@@ -4,6 +4,7 @@
  */
 import { toCsv } from '../../util/csv.js';
 import { agoText } from './relTime.js';
+import { droppedSecretKeys, keyLabel } from '../droppedSecretText.js';
 
 export const ACTION_TEXT = Object.freeze({ new: '신규', update: '갱신', unchanged: '변화 없음', reject: '거부' });
 export const ACTION_TONE = Object.freeze({ new: 'ok', update: 'info', unchanged: 'muted', reject: 'bad' });
@@ -80,15 +81,18 @@ export const errText = (e) => e?.body?.reason || e?.message || String(e);
 /** 배포에서 뺄 때 묻는 말 — 보관 중인 중앙 등록이 있으면 그것이 어떻게 되는지도 말한다. */
 export function edgeRemoveAsk(agent, name, held = []) {
   const k = String(name || '').toLowerCase();
-  return `${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.${(held || []).some((h) => String(h?.name || '').toLowerCase() === k) ? ' 보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다.' : ''}`;
+  return `${agent} 배포 목록에서 서버를 뺍니다(${name}) — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.${(held || []).some((h) => String(h?.name || '').toLowerCase() === k) ? ' 보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다.' : ''}`;
 }
 
 /** 보관 되살리기 한 번 — 묻고 · 부르고 · 결과를 한 줄로. 취소했으면 null(부르지 않는다). 실패를 성공으로 말하지 않는다(70회차 R70W-9 — 화면 안에 있어 시험이 없었다). */
 export async function restoreHeldFlow(name, { ask, post }) {
   if (!ask(`${name} 의 중앙 등록을 되살립니다 — 엣지가 아직 이 서버를 수집하고 있으면 두 곳이 같은 서버를 엽니다.`)) return null;
-  try { const r = await post(name); return r?.ok === false ? `되살리지 못했습니다 — ${r.reason || r.code || '까닭을 받지 못했습니다'}` : restoredText(name, r); }
-  catch (e) { return `되살리지 못했습니다 — ${errText(e)}`; }
+  try { const r = await post(name); return r?.ok === false ? `되살리지 못했습니다(${name}) — ${r.reason || r.code || '까닭을 받지 못했습니다'}` : restoredText(name, r); }
+  catch (e) { return `되살리지 못했습니다(${name}) — ${errText(e)}`; }
 }
+
+/** 되살리는 중인 이름들에 하나를 넣거나(on) 뺀 **새 집합**(72회차 R72W-3 — 이름을 하나만 기억해, 두 서버를 잇달아 누르면 먼저 누른 서버의 잠금이 풀렸다). */
+export function busyNames(set, name, on) { const n = new Set(set); if (on) n.add(name); else n.delete(name); return n; }
 
 /** 엣지 포탈: 중앙이 보낸 서버 등록을 받은 결과 한 줄(69회차 R69W-1 — 중앙 화면이 '엣지 포탈에서 확인' 이라고 말한다). 받은 적이 없으면 null(절을 그리지 않는다). */
 export function edgeReceivedText(r = null) {
@@ -169,16 +173,25 @@ export function rotateResultText(r = {}) {
 
 /**
  * 공통 계정 저장 결과 한 줄(71회차 R71W-6 — 화면에서 뗐다. 화면 안에 있어 사본 대수 문구에 시험이 없었다). 대수는 서버가 센다(refs.idracCopyCounts):
- *   `copiesStale` — 이 계정과 다른 비밀번호 사본(다시 적용해야 들어간다 — 주의 색) · `copiesOwn` — 그 서버만 따로 바꾼 비밀번호(그대로 둔다 — 알리기만).
+ *   `copiesStale` — 이 계정과 다른 비밀번호 사본(다시 적용해야 들어간다 — 주의 색) · `copiesOwn` — 그 서버만 따로 바꾼 비밀번호(그대로 둔다 — 알리기만) ·
+ *   `copiesMoving` — 엣지로 옮기는 중(보관)인 옛 사본(지금 다시 적용해도 들어가지 않는다 — 되살린 뒤에 할 일을 말한다 · 72회차 R72W-1).
  */
 export function accountSavedText(r = {}) {
   const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
-  const dropped = Array.isArray(r.droppedSecrets) ? r.droppedSecrets : [];
-  const text = `저장했습니다 — ${r.account?.name || ''}${dropped.length ? ` (법인 · 계정명이 바뀌어 ${dropped.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}`
+  const dropped = droppedSecretKeys(r).map(keyLabel);
+  const text = `저장했습니다 — ${r.account?.name || ''}${dropped.length ? ` (법인 · 계정명이 바뀌어 잇지 않았습니다: ${dropped.join(' · ')} — 다시 입력하세요)` : ''}`
     + `${n(r.copiesStale) ? ` · iDRAC ${n(r.copiesStale)}대에 이 계정과 다른 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 이 비밀번호가 들어갑니다(설정 소유자)` : ''}`
+    + `${n(r.copiesMoving) ? ` · 엣지로 옮기는 중인 iDRAC ${n(r.copiesMoving)}대의 보관 항목은 옛 비밀번호입니다 — 지금 다시 적용해도 바뀌지 않으니, 중앙으로 되살리면 그 뒤에 같은 CSV 를 다시 적용하세요` : ''}`
     + `${n(r.copiesOwn) ? ` · iDRAC ${n(r.copiesOwn)}대는 이 계정과 따로 바꾼 비밀번호라 그대로 둡니다` : ''}`;
-  return { text, tone: dropped.length || n(r.copiesStale) ? 'warn' : 'ok' };
+  return { text, tone: dropped.length || n(r.copiesStale) || n(r.copiesMoving) ? 'warn' : 'ok' };
 }
+
+/** 적용이 멈춘 단계의 화면 이름(서버 onboardRun.js 의 fail 이 보내는 값 — 시험이 소스와 대조한다 · 72회차 R72M-2: 내부 이름이 그대로 나왔다). */
+export const STEP_TEXT = Object.freeze({
+  hold: '중앙 등록 보관', edge: '엣지 배포 목록', os: 'OS 등록', idrac: 'iDRAC 등록', 'idrac-remove': '엣지로 옮긴 iDRAC 등록 빼기', tags: '분류 · 용도', seal: '비밀번호 봉인', write: '파일 쓰기', 'idrac-copies': '공통 iDRAC 계정의 사용처 기록',
+});
+/** 적용이 끊겼을 때의 한 줄 — 어디까지 저장했는지(부분 적용 · 멈춘 단계)를 뺀 말이 되지 않게(72회차 R72W-5: 화면 안에 있어 시험이 없었다). */
+export const applyFailText = (fileName, e) => `적용하지 못했습니다(${fileName}) — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(멈춘 곳: ${STEP_TEXT[e.body.step] || e.body.step || '모름'}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`;
 
 /**
  * 적용 결과 한 줄(68회차 R68W-2 — 화면에서 뗐다). 서버 `onboardRun.applyOnboard` 의 applied 를 그대로 잇는다:

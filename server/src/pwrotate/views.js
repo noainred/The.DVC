@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { SURVEY_LABEL, ESCALATION_LABEL, reasonText } from './classify.js';
 import { loadTargets, KIND_LABEL } from './targets.js';
+import { endpointOfRow, endpointDiffers, sameServer } from './endpoint.js';
 
 const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const opError = (status, reason) => Object.assign(new Error(reason), { status, expose: true });
@@ -68,7 +69,9 @@ export async function targetsWithStatus(kind = 'os') {
   const { rows, vcenters } = await loadTargets(kind);
   const db = await pwDb();
   const led = new Map();
-  for (const l of db.all('SELECT key, account, phase, campaign, changed_at, verified_at FROM ledger')) {
+  const eps = new Map();   // key → 현재 값을 확인한 접속처들(글자) — 계정마다 다를 수 있다
+  for (const l of db.all('SELECT key, account, phase, campaign, changed_at, verified_at, cur_ep FROM ledger')) {
+    if (l.cur_ep) { if (!eps.has(l.key)) eps.set(l.key, new Set()); eps.get(l.key).add(l.cur_ep); }
     const cur = led.get(l.key);
     // 서버 한 대에 계정이 여럿이면 가장 주의가 필요한 단계를 보인다
     const rank = { sent: 5, check: 4, planned: 3, verified: 2, none: 1 };
@@ -82,12 +85,18 @@ export async function targetsWithStatus(kind = 'os') {
     const st = t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state;
     live.set(t.key, { opId: t.op_id, campaign: t.campaign, state: st, reason: (t.state === 'pending' ? t.pre_reason : t.reason) || '' });
   }
+  // 72회차 R72S-2: 값을 확인한 접속처가 지금 주소와 다르면 '변경 · 검증됨' 이 아니다 — 화면이 그렇게 말하지 않게 표시한다(계정 하나라도 · 접속처 자체는 싣지 않는다)
+  const ledOf = (r) => {
+    const l = led.get(r.key); if (!l) return null;
+    const here = endpointOfRow(r);
+    return [...(eps.get(r.key) || [])].some((x) => { const ep = jparse(x, null); return endpointDiffers(ep, here) === true && !sameServer(ep, here); }) ? { ...l, moved: true } : l;
+  };
   return {
     vcenters,
     rows: rows.map((r) => ({
       key: r.key, kind: r.kind, type: r.kind, family: r.family, channel: r.channel, noChannel: r.noChannel, noChannelText: noChannelTextOf(r.noChannel), name: r.name, ip: r.ip, corp: r.corp, corpName: r.corpName, vcenterId: r.vcenterId, datacenterId: r.datacenterId,
       exec: r.exec, ad: r.ad, adDc: r.adDc, laps: r.laps, folderPath: r.folderPath, vmFolder: r.vmFolder, power: r.power, tools: r.tools, source: r.source || '', alt: r.alt || '', marked: marked.get(r.key) || null,
-      ledger: led.get(r.key) || null, op: live.get(r.key) || null,
+      ledger: ledOf(r), op: live.get(r.key) || null,
     })),
   };
 }

@@ -77,7 +77,7 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
     // 반증 F12: 등록부 세대(파일 mtime · 크기) — 분석과 적용 사이에 다른 쓰기가 끼면 서명이 달라져 409.
     regGen: regGenOf(['bm-storage.json', 'idrac.json', 'ssh-keys.json', 'bm-onboard-edge.json', 'fleet-tags.json']),
     idracRegistry: idrRaw.map(({ password, ...rest }) => { void password; return rest; }),   // 비밀 없이
-    osRegistry: D.BM.listBmServers(),
+    osRegistry: D.BM.listBmServers(), osCap: D.BM.MAX_BM_SERVERS,
     edgeRows: isEdge ? [] : D.ED.allEdgeRows(),
     edgeHeld: isEdge ? [] : D.HOLD.heldAddrs(),   // 옮기는 중인 중앙 항목(보관)의 이름 · 법인 · 태그 · 주소 — 다른 이름으로 같은 서버를 올리는지 본다
     accountByName: (kind, name) => pubAcc(D.KS.accountByName(kind, name)),
@@ -218,6 +218,9 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       if (p.purposeClearPair) tagItems.push({ key: p.purposeClearPair, purposeClear: true });
     }
   }
+  // 72회차 R72L-7: 상한은 **쓰기 전에** 본다(분석이 거부하지만 한 번 더) — 배포 목록을 쓴 뒤 OS 등록에서 멈추면 옮기던 서버를 두 곳이 연다
+  const osAfter = osRaw.size - new Set(osRemove).size + osInputs.filter((x) => !x.id).length;
+  if (osAfter > osRaw.size && osAfter > D.BM.MAX_BM_SERVERS) return { ok: false, code: 'os-full', status: 409, reason: `OS 계정 등록부는 ${D.BM.MAX_BM_SERVERS.toLocaleString('en-US')}대까지입니다 — 적용하면 ${osAfter.toLocaleString('en-US')}대가 되어 아무것도 바꾸지 않았습니다.` };
   const snapshot = snap ? snapshotRegistries({ by, now, fileSha }) : null;
   const applied = { os: 0, idrac: 0, tags: 0, edge: 0, removed: 0, blocked };
   let copyFail = null;

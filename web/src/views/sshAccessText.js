@@ -182,6 +182,9 @@ export function serverStatus(s, { tampered = [], stop = false } = {}) {
   return { label: '키', tone: 'ok' };
 }
 
+/** 폴더 충돌 목록의 한 곳 — 엣지로 옮기는 중인 서버는 등록 목록에 없으므로 그렇게 적는다(72회차 R72W-2). */
+export const conflictLabel = (x) => `${x?.kind === 'account' ? '공통 계정' : '서버'} ${x?.name || ''}${x?.moving ? '(엣지로 옮기는 중)' : ''}`;
+
 /** 감사 로그 시각(ISO 문자열 — UTC) → ms. 못 읽으면 0. 화면은 dateTime 으로 이 브라우저 시각에 맞춘다(사건 행과 같은 시간대). */
 export function auditTime(at) {
   const n = Date.parse(String(at || ''));

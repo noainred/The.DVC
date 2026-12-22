@@ -349,7 +349,8 @@ export function setKeyPlacement({ keyId, folderCorp, folderServer, features } = 
     // 충돌 판정은 refs.placementConflicts 하나(키 회전과 같은 함수 — 판정을 두 벌 두지 않는다).
     const conflicts = REFS.placementConflicts({ folderCorp: nextCorp, folderServer: nextServer }, { serversUsing: (s) => effectiveKeyId(s, accById) === k.id, accountsUsing: (a) => a.keyRef === k.id });
     if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: `${bmRegistryLoadError() ? 'OS 계정 등록부를' : '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을'} 읽지 못해 이 키를 쓰는 서버를 모릅니다 — 폴더를 바꾸지 않았습니다.` };
-    if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `이 키를 쓰는 곳 ${conflicts.length}개가 새 폴더 밖이 됩니다 — 그 서버 · 공통 계정의 키를 먼저 바꾸세요(서버별 폴더 키는 공통 계정의 기본 키가 될 수 없습니다).`, conflicts: conflicts.slice(0, 50) };
+    const moving = (conflicts || []).filter((x) => x.moving).length;   // 엣지로 옮기는 중인 서버는 여기서 키를 바꿀 수 없다 — 푸는 길을 따로 말한다(72회차 R72W-2)
+    if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `이 키를 쓰는 곳 ${conflicts.length}개가 새 폴더 밖이 됩니다${moving < conflicts.length ? ' — 그 서버 · 공통 계정의 키를 먼저 바꾸세요(서버별 폴더 키는 공통 계정의 기본 키가 될 수 없습니다)' : ''}.${REFS.movingHint(moving, conflicts.length)}`, conflicts: conflicts.slice(0, 50) };
   }
   // 기능을 바꾸면 그 키를 쓰는 서버 수를 함께 돌려준다(화면이 ‘그 서버들의 그 기능 수집이 멈춘다’ 고 말한다 — 점검 E-M2).
   const affectedServers = features !== undefined && !bmRegistryLoadError() ? listBmServersRaw().filter((s) => effectiveKeyId(s, accById) === k.id).length : null;
@@ -683,12 +684,12 @@ export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = 
   for (const id of list) {
     const s = byId.get(id);
     if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다(그 사이 지워짐).' };
-    if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: `${s.name || s.host} 는 엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 정합니다.` };
+    if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: `엣지가 수집하는 서버입니다(${s.name || s.host}) — 그 엣지 포탈에서 정합니다.` };
     const ea = typeof expectAddrs === 'object' && expectAddrs ? expectAddrs[id] : null;
     if (typeof ea !== 'string' || ea !== regAddrOf(s)) return { ok: false, code: 'moved', status: 409, reason: `${s.name || s.host} 의 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.` };
     const ek = typeof expectKeys === 'object' && expectKeys ? expectKeys[id] : null;
     if (typeof ek !== 'string' || ek !== inheritKeyOf(s)) return { ok: false, code: 'moved', status: 409, reason: `${s.name || s.host} 의 OS 종류 · 법인이 화면과 다릅니다 — 화면을 다시 읽으세요.` };
-    if (!clearOwn && hasOwnCred(s)) return { ok: false, code: 'has-own', status: 409, reason: `${s.name || s.host} 는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 승인하세요.` };
+    if (!clearOwn && hasOwnCred(s)) return { ok: false, code: 'has-own', status: 409, reason: `따로 정한 계정이 있는 서버입니다(${s.name || s.host}) — ‘물려받기로 되돌리기’ 로 승인하세요.` };
     // 승인 뒤 쓸 계정(시뮬레이션 — 승인 칸만 세운 사본으로 같은 판정)
     const sim = { ...s, keyRef: clearOwn ? '' : s.keyRef, credRef: clearOwn ? '' : s.credRef, osAuth: clearOwn ? '' : s.osAuth, password: clearOwn ? '' : s.password, inherit: { key: inheritKeyOf(s) } };
     const ef = REFS.effectiveAccountOf(sim);

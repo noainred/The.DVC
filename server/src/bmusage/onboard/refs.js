@@ -25,6 +25,12 @@ import { keyPlacementIssue, lostFeatures, featureLabels, keyShape, keyWriteIssue
 
 const t = (v) => String(v ?? '').trim();
 
+/**
+ * 거절 문구의 덧말 — 막은 곳 가운데 엣지로 옮기는 중(보관)인 서버가 있으면 푸는 길을 말한다(72회차 R72W-2: 등록 목록에 없는 서버라 '그 서버의 키 · 계정을 먼저 바꾸세요' 를 할 수 없었다).
+ * @param {number} n 그런 서버 수 @param {number} all 막은 곳 전부
+ */
+export const movingHint = (n, all) => (n > 0 ? ` ${n >= all ? '모두' : `이 가운데 ${n}대는`} 엣지로 옮기는 중인 서버입니다(등록 목록에 없음) — 엣지가 반영했거나 중앙으로 되살린 뒤(특수 기능 › 베어메탈 사용률 › 설정 › 엣지 배포 목록) 다시 하세요.` : '');
+
 /** 키 · 계정별 사용처 수. 등록부를 못 읽으면 null(모름). */
 export function refUsage() {
   let regOk = true;
@@ -44,14 +50,14 @@ export function refUsage() {
   // iDRAC 공통 계정 = 복사 방식 — 사본을 둔 iDRAC 항목(지금도 있는 id)을 센다. iDRAC 등록부를 못 읽으면 모름(null) — 7b 반증 F15.
   let idrIds = null;
   try { if (!idracLoadError() && heldOk) idrIds = new Set([...loadIdracRegistry().map((x) => String(x.id)), ...held.idracIds]); } catch { idrIds = null; }
-  const byId = new Map(accs.map((a) => [a.id, a]));
+  const byId = new Map(accs.map((a) => [a.id, a])); const heldIdr = new Set(held.idracIds.map(String));
   return {
     known: regOk,
     key: (id) => ({ servers: regOk ? (counts.byKey.get(id) || 0) : null, accounts: accKey.get(id) || 0 }),
     account: (id) => {
       const a = byId.get(id);
-      if (a && a.kind === 'idrac') return { servers: idrIds ? (a.copies || []).filter((x) => idrIds.has(x)).length : null };
-      return { servers: regOk ? (counts.byAcc.get(id) || 0) : null };
+      if (a && a.kind === 'idrac') return { servers: idrIds ? (a.copies || []).filter((x) => idrIds.has(x)).length : null, moving: (a.copies || []).filter((x) => heldIdr.has(String(x))).length };
+      return { servers: regOk ? (counts.byAcc.get(id) || 0) : null, moving: held.byAcc.get(id) || 0 };
     },
   };
 }
@@ -100,7 +106,7 @@ export function deleteAccountIfUnused(id) {
     if (ar == null) return { ok: false, code: 'usage-unknown', status: 503, reason: '서버 접속 상태 파일을 읽지 못해 이 계정을 가리키는 계층 지정을 모릅니다 — 삭제하지 않았습니다.' };
     if (ar.length) return { ok: false, code: 'in-use', status: 409, reason: `계층 지정 ${ar.length}곳(법인 · OS 종류)이 이 계정을 가리켜 지울 수 없습니다 — 그 지정을 먼저 바꾸세요.` };
   }
-  if (u.servers > 0) return { ok: false, code: 'in-use', status: 409, reason: a.kind === 'idrac' ? `iDRAC ${u.servers}대에 이 계정 비밀번호 사본이 있어 지울 수 없습니다 — 그 항목의 계정을 바꾼 뒤 지우세요.` : `이 계정을 쓰는 서버 ${u.servers}대가 있어 지울 수 없습니다.` };
+  if (u.servers > 0) return { ok: false, code: 'in-use', status: 409, reason: a.kind === 'idrac' ? `iDRAC ${u.servers}대에 이 계정 비밀번호 사본이 있어 지울 수 없습니다${u.moving < u.servers ? ' — 그 항목의 계정을 바꾼 뒤 지우세요' : ''}.${movingHint(u.moving, u.servers)}` : `이 계정을 쓰는 서버 ${u.servers}대가 있어 지울 수 없습니다.${movingHint(u.moving, u.servers)}` };
   return KS._removeAccount(a.id);
 }
 
@@ -120,7 +126,7 @@ export function rotateKey(fromId, toId, { now = Date.now() } = {}) {
   // v3.9.0(점검 B-4): 새 키의 폴더가 옛 키를 쓰는 서버 · 공통 계정을 덮는지 — 아니면 회전 뒤 수집이 key-folder 로 끊긴다. 쓰기 전에 거절한다.
   const conflicts = placementConflicts(to, { serversUsing: (s) => t(s.keyRef) === from.id, accountsUsing: (a) => a.keyRef === from.id });
   if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: `${registryLoadError() ? 'OS 계정 등록부를' : '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을'} 읽지 못해 회전하지 않았습니다.` };
-  if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `새 키의 폴더 밖인 곳 ${conflicts.length}개가 옛 키를 씁니다 — 새 키의 폴더를 맞춘 뒤 회전하세요.`, conflicts: conflicts.slice(0, 50) };
+  if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `새 키의 폴더 밖인 곳 ${conflicts.length}개가 옛 키를 씁니다 — 새 키의 폴더를 맞춘 뒤 회전하세요.${movingHint(conflicts.filter((x) => x.moving).length, conflicts.length)}`, conflicts: conflicts.slice(0, 50) };
   const r1 = replaceBmServerKeyRefs(from.id, to.id);
   if (!r1.ok) return { ...r1, status: 503 };
   // 71회차(R71S-2 와 같은 뿌리): 엣지로 옮기는 중인 서버의 참조도 옮긴다 — 두고 퇴역하면 되살린 서버가 퇴역한 키를 가리켜 접속하지 못했다.
@@ -140,14 +146,14 @@ export function rotateKey(fromId, toId, { now = Date.now() } = {}) {
 
 /**
  * 키 `key`(폴더)가 지금 쓰는 곳을 덮는가 — 덮지 못하는 서버(엣지로 옮기는 중인 것 포함) · 공통 계정 목록. 등록부 · 보관을 못 읽으면 null(모름).
- * 판정은 keyPlacementIssue 하나(기능은 보지 않는다 — 폴더만). 서버별 폴더 키는 공통 계정의 기본 키가 될 수 없다.
+ * 판정은 keyPlacementIssue 하나(기능은 보지 않는다 — 폴더만). 서버별 폴더 키는 공통 계정의 기본 키가 될 수 없다. 옮기는 중인 서버에는 moving 표지(72회차 R72W-2 — 푸는 길이 다르다).
  */
 export function placementConflicts(key, { serversUsing = () => false, accountsUsing = () => false } = {}) {
-  let servers;
-  try { if (registryLoadError() || holdLoadError()) return null; servers = listBmServersRaw().concat(heldEntries('os')); } catch { return null; }
+  let servers; let held;
+  try { if (registryLoadError() || holdLoadError()) return null; held = new Set(heldEntries('os')); servers = [...listBmServersRaw(), ...held]; } catch { return null; }
   const probe = { folderCorp: key.folderCorp || '', folderServer: key.folderServer || '', features: null };
   const out = [];
-  for (const s of servers) if (serversUsing(s) && keyPlacementIssue(probe, s, 'conn-test')) out.push({ kind: 'server', name: s.name || s.host, corp: t(s.vcenterId) });
+  for (const s of servers) if (serversUsing(s) && keyPlacementIssue(probe, s, 'conn-test')) out.push({ kind: 'server', name: s.name || s.host, corp: t(s.vcenterId), ...(held.has(s) ? { moving: true } : {}) });
   for (const a of KS.listAccountsRaw()) {
     if (a.kind !== 'os' || !accountsUsing(a)) continue;
     if (probe.folderServer) out.push({ kind: 'account', name: a.name, corp: a.corp, why: 'server-folder' });
@@ -187,7 +193,7 @@ export function legacyAccountWriteIssue(before, input = {}) {
 /**
  * iDRAC 공통 계정 저장의 앞 · 뒤(2026-12-22 R71M-1). 사본은 iDRAC 등록부에 있다 — 계정을 바꾸기 **전에** 지금 값과 같은 사본(= 이어진 것 · 표지가 없던 때의 것도)에 표지를 적어야
  *   바꾼 뒤 다음 온보딩 적용이 그것만 다시 복사하고, 그 서버만 따로 바꾼 것(일괄 변경 · 손 수정)은 그대로 둔다. **같은 비밀번호를 다시 넣은 저장**은 '사본 전부를 다시 복사' 라는 뜻이라 전부에 적는다.
- *  · `idracAccountIssue` — 등록부를 못 읽으면 저장하지 않는다(본인 OTP 앞) · `markBeforeIdracSave` — 표지(못 적으면 저장하지 않는다) · `idracCopyCounts` — 저장 뒤 화면이 말할 대수.
+ *  · `idracAccountIssue` — 등록부를 못 읽으면 저장하지 않는다(본인 OTP 앞) · `markBeforeIdracSave` — 표지(못 적으면 저장하지 않는다) · `idracCopyCounts` — 저장 뒤 화면이 말할 대수(엣지로 옮기는 중인 것은 따로 — 지금 다시 적용해도 들어가지 않는다 · 72회차 R72W-1).
  */
 const idracPw = (input) => (typeof input.password === 'string' && input.password !== '' && input.password !== '********' ? input.password : null);
 const touchesCopies = (before, input) => !!before && before.kind === 'idrac' && (before.copies || []).length > 0
@@ -217,9 +223,9 @@ export function markBeforeIdracSave(before, input = {}) {
 }
 export function idracCopyCounts(accountId) {
   const a = KS.accountById(accountId); if (!a || a.kind !== 'idrac') return {};
-  const n = { stale: 0, own: 0 };
-  for (const x of copiesOf(a)) { const st = KS.idracCopyStateOf(a, x, true); if (st !== 'fresh') n[st] += 1; }
-  return { ...(n.stale ? { copiesStale: n.stale } : {}), ...(n.own ? { copiesOwn: n.own } : {}) };
+  const n = { stale: 0, own: 0, moving: 0 }; const held = new Set(heldEntries('idrac'));
+  for (const x of copiesOf(a)) { const st = KS.idracCopyStateOf(a, x, true); if (st !== 'fresh') n[st === 'stale' && held.has(x) ? 'moving' : st] += 1; }
+  return { ...(n.stale ? { copiesStale: n.stale } : {}), ...(n.moving ? { copiesMoving: n.moving } : {}), ...(n.own ? { copiesOwn: n.own } : {}) };
 }
 
 export function accountUseIssue(before, after = {}) {
@@ -237,7 +243,7 @@ export function accountUseIssue(before, after = {}) {
   try { if (registryLoadError()) throw new Error('unread'); servers = listBmServersRaw(); }
   catch { return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 이 계정을 쓰는 서버를 모릅니다 — 저장하지 않았습니다.' }; }
   // 70회차 R70S-4: 엣지로 옮기는 중이라 보관한 중앙 항목도 센다(refUsage 와 같다) — 빼면 다른 법인으로 옮긴 계정의 비밀번호가 되살린 서버로 갔다.
-  const held = heldOsRefs();
+  const held = heldOsRefs(); const isHeld = new Set(held);
   if (holdLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을 읽지 못해 이 계정을 쓰는 서버를 모릅니다 — 저장하지 않았습니다.' };
   servers = servers.concat(held);
   const using = servers.filter((s) => t(s.credRef) === before.id);
@@ -245,15 +251,15 @@ export function accountUseIssue(before, after = {}) {
   const keyOf = (acc) => (acc && acc.kind === 'os' && t(acc.keyRef) ? keyShape(KS.keyById(acc.keyRef)) : null);
   const kBefore = keyOf(before); const kAfter = keyOf(after);
   const n = { kind: 0, keyFolder: 0, otherCorp: 0 };
-  let osBad = 0;
+  let osBad = 0; const bad = new Set();   // bad = 이 저장으로 어긋나는 서버(엣지로 옮기는 중인 것이 몇 대인지 말하려고)
   for (const s of using) {
-    if (before.kind === 'os' && after.kind !== 'os') { n.kind += 1; continue; }
+    if (before.kind === 'os' && after.kind !== 'os') { n.kind += 1; bad.add(s); continue; }
     const server = { vcenterId: t(s.vcenterId), name: t(s.name) };
-    if (!accountCorpOk(after.corp, server.vcenterId) && accountCorpOk(before.corp, server.vcenterId)) n.otherCorp += 1;
+    if (!accountCorpOk(after.corp, server.vcenterId) && accountCorpOk(before.corp, server.vcenterId)) { n.otherCorp += 1; bad.add(s); }
     // 점검 1회차 T5: 계정 OS 를 바꾸면 OS 를 정한 서버가 어긋난다(resolveOsAuth 가 account-os 로 막아 한꺼번에 끊긴다) — 지정과 같이 저장 전에 거절.
-    if (before.kind === 'os' && (s.os === 'linux' || s.os === 'windows') && KS.accountFamily(before) === s.os && KS.accountFamily({ ...before, ...after }) !== s.os) osBad += 1;
+    if (before.kind === 'os' && (s.os === 'linux' || s.os === 'windows') && KS.accountFamily(before) === s.os && KS.accountFamily({ ...before, ...after }) !== s.os) { osBad += 1; bad.add(s); }
     if (t(s.keyRef) || s.osAuth === 'password') continue;   // 계정 키를 쓰지 않는 서버
-    if (keyWriteIssue(kAfter, server).folder && !keyWriteIssue(kBefore, server).folder) n.keyFolder += 1;
+    if (keyWriteIssue(kAfter, server).folder && !keyWriteIssue(kBefore, server).folder) { n.keyFolder += 1; bad.add(s); }
   }
   const parts = [];
   if (n.kind) parts.push(`${n.kind}대가 OS 계정이 아니게 되어 접속하지 못합니다`);
@@ -261,8 +267,9 @@ export function accountUseIssue(before, after = {}) {
   if (n.otherCorp) parts.push(`${n.otherCorp}대가 다른 법인의 계정을 쓰게 됩니다`);
   if (osBad) parts.push(`${osBad}대가 계정과 OS 가 달라져 접속하지 못합니다`);
   if (!parts.length) return null;
+  const moving = [...bad].filter((s) => isHeld.has(s)).length;
   const code = n.kind ? 'account-kind' : (n.keyFolder ? 'key-folder' : n.otherCorp ? 'cred-other-corp' : 'account-os');
-  return { ok: false, code, status: 409, reason: `이 계정을 쓰는 서버 중 ${parts.join(' · ')} — 저장하지 않았습니다. 그 서버들의 계정을 먼저 바꾸거나(서버 등록 · SSH 공용 접속) 같은 법인의 새 계정을 만드세요.`, servers: osBad ? { ...n, os: osBad } : n };
+  return { ok: false, code, status: 409, reason: `이 계정을 쓰는 서버 중 ${parts.join(' · ')} — 저장하지 않았습니다.${moving < bad.size ? ' 그 서버들의 계정을 먼저 바꾸거나(서버 등록 · SSH 공용 접속) 같은 법인의 새 계정을 만드세요.' : ''}${movingHint(moving, bad.size)}`, servers: osBad ? { ...n, os: osBad } : n };
 }
 
 /** 접속 자격 해석 오류 문구(화면 · 수집 오류 · 연결 시험 공용). */

@@ -47,8 +47,8 @@ function armQueued(job) {
   const wait = Math.max(0, busy ? hardLeft : Math.min(idleMs(), hardLeft));
   const a = job.agent;
   job.timer = setTimeout(() => finish(job, busy || hardLeft <= idleMs()
-    ? { ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 가 앞 묶음을 끝내지 못해 ${Math.round(HOLD_MAX_MS / 60_000)}분 안에 이 요청을 가져가지 못했습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` }
-    : { ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 가 ${Math.round(idleMs() / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, 비밀번호 변경 워커가 없는 판(엣지 v3.92 미만)이거나, 엣지별 개별 토큰이 없습니다. 서버에는 아무것도 보내지 않았습니다.` }), wait);
+    ? { ok: false, notSent: true, reason: `법인 엣지(‘${a}’)가 앞 묶음을 끝내지 못해 ${Math.round(HOLD_MAX_MS / 60_000)}분 안에 이 요청을 가져가지 못했습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` }
+    : { ok: false, notSent: true, reason: `법인 엣지(‘${a}’)가 ${Math.round(idleMs() / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, 비밀번호 변경 워커가 없는 판(엣지 v3.92 미만)이거나, 엣지별 개별 토큰이 없습니다. 서버에는 아무것도 보내지 않았습니다.` }), wait);
   job.timer.unref?.();
 }
 const rearmQueued = (agent) => { for (const j of mineOf(agent)) armQueued(j); };
@@ -100,8 +100,8 @@ export function takeEdgeJobs(agentName) {
   const ms = resultMs(job.kind, job.n, job.concurrency);
   const mutating = job.kind === 'change';
   job.timer = setTimeout(() => finish(job, mutating
-    ? { ok: false, unknown: true, reason: `법인 엣지 ‘${job.agent}’ 가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다 — 바뀌었는지 알 수 없습니다(다시 보내지 않습니다 · 검증으로 확인하세요)` }
-    : { ok: false, reason: `법인 엣지 ‘${job.agent}’ 가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다` }), ms);
+    ? { ok: false, unknown: true, reason: `법인 엣지(‘${job.agent}’)가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다 — 바뀌었는지 알 수 없습니다(다시 보내지 않습니다 · 검증으로 확인하세요)` }
+    : { ok: false, reason: `법인 엣지(‘${job.agent}’)가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다` }), ms);
   job.timer.unref?.();
   rearmQueued(job.agent);   // 이 엣지는 이제 실행 중 — 줄 선 묶음의 인출 대기 시한을 멈춘다(절대 상한만 남는다)
   const secret = job.secret; job.secret = null;   // 인출 응답 한 번에만

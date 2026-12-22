@@ -273,7 +273,7 @@ test('⑥ F14 · F17 · L-2 — 배포에서 뺀 행은 엣지가 반영하기 �
   assert.equal(RUN.applyOnboard(a.rows, { D, by: 'sa' }).applied.blocked, 1);
   assert.equal(ED.edgeRowsFor('edge-p').find((x) => x.name === 'b-db01').corp, 'vcB', '남의 법인 배포 행이 그대로');
   a = await RUN.analyzeUpload(csv([HDR, 'b-db01,KR-SEL,,,,10.99.0.1,22,개별:a,password,edge,,,,/,,']), { ctx: await ctxOf({ view: ['vcA', 'vcB'], write: ['vcA'], edgeOf }) });
-  assert.equal(a.rows[0].code, 'existing-forbidden');
+  assert.equal(a.rows[0].code, 'edge-name-taken');   // 72회차 R72L-1: 다른 법인의 같은 이름은 다른 서버다 — 쓰기 권한 문제가 아니라 배포 목록이 이름을 둘 담지 못하는 것이다
 });
 
 test('⑦ F13 · L-3 · L-4 · F15 — 복원은 백업 뒤 키를 지우지 않는다 · 중앙 수신 사본 가림 · 스냅샷 비밀 파일 정책 · iDRAC 사본 사용처', async () => {

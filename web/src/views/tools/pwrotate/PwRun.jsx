@@ -6,7 +6,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, reasonLabel, waveName } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, boxStyle, fieldStyle, reasonCell, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
@@ -112,7 +112,7 @@ function OpPanel({ id, status }) {
   const facets = useMemo(() => facetState({
     rows: (rows || []).filter((r) => !stateSel || r.state === stateSel).map((r) => ({ ...r, datacenterId: r.corpName })), dcSel, typeSel, query: q,
     dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
-    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], reasonLabel(labels.reason, r.reason), r.loginAccount],
+    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], reasonLabel(labels.reason, r.reason), r.detail, r.loginAccount],
   }), [rows, stateSel, dcSel, typeSel, q, labels]);
 
   if (error && !op) return <ErrorBox message={error} />;
@@ -254,7 +254,7 @@ function OpPanel({ id, status }) {
                 <Note>검증은 서버에 값을 다시 보내지 않고, 새 값으로 로그인되는지만 봅니다.</Note>
                 <div style={rowStyle}>
                   <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', {}, (x) => `${x.started}대를 검증합니다(다시 보내지 않음).`)}>결과 모르는 서버 검증</button>
-                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.`)}>변경된 서버 재검증</button>
+                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소가 바뀐 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>
                   <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
@@ -316,7 +316,7 @@ function OpPanel({ id, status }) {
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>
                     <td><StateBadge state={r.state} labels={labels.state} /></td>
-                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? reasonLabel(labels.reason, r.reason) : '—'}</td>
+                    <td style={{ overflowWrap: 'anywhere', whiteSpace: 'normal', maxWidth: 260, minWidth: r.reason || r.detail ? 220 : undefined }}>{reasonCell(labels.reason, r)}</td>
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>

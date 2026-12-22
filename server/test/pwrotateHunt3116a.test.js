@@ -393,9 +393,9 @@ test('B8 — 뒤늦은 검증(검증 단계)에서도 저장 계정 갱신 결�
   for (const k of keys) { assert.equal(row(op.id, k).state, 'verify-pending'); assert.doesNotMatch(row(op.id, k).detail || '', /저장 계정 갱신/); }
   const v = await R.startVerify(op.id); await v.done;
   assert.equal(row(op.id, keys[0]).state, 'changed'); assert.equal(row(op.id, keys[1]).state, 'changed');
-  assert.match(row(op.id, keys[0]).detail || '', /저장 계정 갱신\(bmstor\)/, '예전에는 반환값을 버려 메모가 비었다');
+  assert.match(row(op.id, keys[0]).detail || '', /저장 계정 갱신\(OS 계정\(서버 등록\)\)/, '예전에는 반환값을 버려 메모가 비었다');
   assert.match(row(op.id, keys[1]).detail || '', /저장 계정 갱신 안 함\(/, '건너뛴 사유도 남는다');
-  for (const k of keys.slice(2)) assert.match(row(op.id, k).detail || '', /저장 계정 갱신\(bmstor\)/);
+  for (const k of keys.slice(2)) assert.match(row(op.id, k).detail || '', /저장 계정 갱신\(OS 계정\(서버 등록\)\)/);
   await R.closeOp(op.id);
 });
 

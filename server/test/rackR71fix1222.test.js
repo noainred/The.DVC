@@ -84,9 +84,9 @@ test('R71S-1 · R71S-3 실제 회차 — 도는 사이 주소가 바뀐 항목�
   for (const [id, h] of [['r1', '10.90.1.1'], ['r2', '10.90.1.2'], ['r3', '10.90.1.3']]) { addI(id, `https://${h}`); devices.set(h, 'OLD-1'); }
   const out = await realOp('실제 회차', ['r1', 'r2', 'r3'], () => { assert.deepEqual(IDR.updateServer('r1', { host: 'https://10.66.6.6' }).droppedSecrets, ['password']); move({ idrac: 'r2' }); });
   assert.deepEqual(['r1', 'r2', 'r3'].map((i) => out[i].state), ['changed', 'changed', 'changed']);
-  assert.match(out.r1.detail, /저장 계정 갱신 안 함\(idrac — 회차를 만든 뒤 접속 주소가 바뀐 항목/); assert.ok(!it('r1').password); assert.equal(IDR.isIdracPollTarget(it('r1')), false, '새 주소로 아무 비밀번호도 보내지 않는다');
-  assert.match(out.r2.detail, /엣지로 옮기는 중 — 보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로\(idrac\)/); back('r2'); assert.equal(it('r2').password, devices.get('10.90.1.2'));
-  assert.equal(out.r3.detail, '저장 계정 갱신(idrac)'); assert.equal(it('r3').password, devices.get('10.90.1.3')); assert.notEqual(it('r3').password, 'OLD-1');
+  assert.match(out.r1.detail, /저장 계정 갱신 안 함\(iDRAC 계정 — 회차를 만든 뒤 접속 주소가 바뀐 항목/); assert.ok(!it('r1').password); assert.equal(IDR.isIdracPollTarget(it('r1')), false, '새 주소로 아무 비밀번호도 보내지 않는다');
+  assert.match(out.r2.detail, /엣지로 옮기는 중 — 보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로\(iDRAC 계정\)/); back('r2'); assert.equal(it('r2').password, devices.get('10.90.1.2'));
+  assert.equal(out.r3.detail, '저장 계정 갱신(iDRAC 계정)'); assert.equal(it('r3').password, devices.get('10.90.1.3')); assert.notEqual(it('r3').password, 'OLD-1');
 });
 
 test('R71S-1 무엇이 다른 곳인가 — 포트 · 스킴 · 주소(겉모양은 아니다) · 접속한 주소를 모르면 저장하지 않는다 · 판정과 저장 사이에 바뀔 틈이 없다 · 주소와 함께 아무 비밀번호를 넣어도', async () => {
@@ -145,7 +145,7 @@ test('R71S-4 공통 iDRAC 계정을 바꾸는 저장 — 옮기는 중인 사본
   const id = acct('ci4', 'idrac', 'OLD-1'); for (const i of [1, 2, 3]) addI(`q${i}`, `https://10.95.1.${i}`); KS.noteAccountCopies(id, ['q1', 'q2', 'q3']); move({ idrac: 'q2' });
   IDR.updateServer('q3', { password: 'OWN' }); move({ idrac: 'q3' }); const input = { id, password: 'NEW-9' };
   assert.equal(REFS.idracAccountIssue(KS.accountById(id), input), null); assert.deepEqual(REFS.markBeforeIdracSave(KS.accountById(id), input), { ok: true, changed: 2 }); assert.equal(KS.saveAccount(input, { by: 't' }).ok, true);
-  assert.deepEqual(REFS.idracCopyCounts(id), { copiesStale: 2, copiesOwn: 1 }); back('q2'); back('q3'); assert.deepEqual([1, 2, 3].map((i) => it(`q${i}`).credCopy), [id, id, undefined]);
+  assert.deepEqual(REFS.idracCopyCounts(id), { copiesStale: 1, copiesMoving: 1, copiesOwn: 1 }); back('q2'); back('q3'); assert.deepEqual([1, 2, 3].map((i) => it(`q${i}`).credCopy), [id, id, undefined]);
   assert.deepEqual([1, 2, 3].map((i) => KS.idracCopyStateOf(KS.accountById(id), it(`q${i}`), true)), ['stale', 'stale', 'own']);
 });
 
@@ -186,9 +186,9 @@ test('R71L-3 OS 주소만 이어받은 다른 서버 — 거부하고 앞 서버
   let [r] = await look([['a3x', 'TB3', '10.20.1.3', '10.20.2.3']]); assert.deepEqual([r.action, says(r, 'renames').endsWith(': ‘a3’')], ['new', true]); [r] = await look([['A1', 'TA1', '10.20.1.1', '10.20.2.1']]); assert.deepEqual([says(r, 'renames'), says(r, 'pair-left')], ['', '']);
   // 다른 법인의 이름만 같은 iDRAC 은 짝이 아니다
   addI('w5', 'https://10.27.1.5', { vcenterId: 'vcE' }); addB('w5', '10.27.2.5'); [r] = await look([['w5x', 'TW5', '10.27.1.9', '10.27.2.5']]); assert.deepEqual([r.action, says(r, 'renames').endsWith(': ‘w5’')], ['new', true]);
-  // 볼 수 없는 짝(미귀속 iDRAC)이면 적용 단계가 막는다 · 이름을 말하지 않는다
+  // 볼 수 없는 짝(미귀속 iDRAC): 그 서버의 OS 주소를 다른 서버가 쓰는 행이면 적용 단계가 막는다 · 이름만 바꾸는 행은 막지 않는다(72회차 R72S-3 — 71회차에는 겹치지 않는 행까지 막았다) · 이름을 말하지 않는다
   addI('zz', 'https://10.22.1.1', { name: 'a5', vcenterId: '' }); addB('a5', '10.22.2.5'); const sc = { fullScope: false, canView: (c) => c === 'vcC', canWrite: (c) => c === 'vcC' };
-  [r] = await look([['a5x', '', '', '10.22.2.5']], sc); assert.deepEqual([r.plan.hidden, says(r, 'pair-left')], [true, '']); assert.deepEqual(oss('10.20.'), was);
+  [r] = await look([['a5x', '', '', '10.22.2.5']], sc); assert.deepEqual([r.action, r.plan.hidden, says(r, 'pair-left')], ['update', false, '']); [r] = await look([['b5', 'TB5', '10.22.1.5', '10.22.2.5']], sc); assert.deepEqual([r.plan.hidden, says(r, 'pair-left')], [true, '']); assert.deepEqual(oss('10.20.'), was);
 });
 
 test('R71L-4 태그 · iDRAC 주소로 이어진 서버의 이름과 OS 주소를 함께 바꾸면 앞 이름의 OS 항목을 고친다(하나 더 만들지 않는다) · 두 이름의 OS 항목이 이미 있으면 거부 · 엣지는 손으로 둔 항목을 건드리지 않는다', async () => {

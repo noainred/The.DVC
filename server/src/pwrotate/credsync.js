@@ -22,7 +22,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
 import { registerExitFlush } from '../util/exitFlush.js';
-import { idracEndpointMoves } from '../idrac/hostForm.js';
+import { hostKey, endpointOf, sameEndpoint } from './endpoint.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -127,7 +127,7 @@ function localGuestSettings(G) {
   return localMemo.settings;
 }
 
-const SHARED_TEXT = Object.freeze({
+export const SHARED_TEXT = Object.freeze({
   'shared-cred': '공통 계정으로 접속하는 서버 — 공통 계정의 저장 값은 바꾸지 않았습니다',
   'ssh-key': 'SSH 키로 접속하는 서버 — 저장 비밀번호가 없습니다',
   inherit: '계층 지정 계정을 물려받는 서버 — 물려받는 계정의 저장 값은 바꾸지 않았습니다',
@@ -164,14 +164,7 @@ export function ownEntryCode(sv, account, { inheritActive = () => false, default
   return shared ? bmSharedCode(sv, inheritActive) : '';
 }
 
-/** 주소 비교용(순수 · 선형) — 소문자 · 스킴 · 경로 · 포트를 뗀다. IPv6 글자 꼴은 그대로 둔다. */
-export function hostKey(v) {
-  let h = String(v ?? '').trim().toLowerCase().slice(0, 300);
-  if (h.startsWith('https://')) h = h.slice(8); else if (h.startsWith('http://')) h = h.slice(7);
-  const sl = h.indexOf('/'); if (sl >= 0) h = h.slice(0, sl);
-  const c = h.indexOf(':'); if (c >= 0 && c === h.lastIndexOf(':')) h = h.slice(0, c);
-  return h;
-}
+export { hostKey };   // 판정은 endpoint.js 하나(72회차)
 
 /** 이 서버 · 계정을 포탈 어디가 저장해 쓰는가(값 없음). @returns {Promise<Array<{where:string, source:string}>>} */
 export async function storedUses(row, account) {
@@ -233,10 +226,8 @@ function pick(list, row, prefix, match) {
  *   ⚠ 동기 — 이 판정과 저장 사이에 양보(await)를 넣지 않는다(그 사이 주소가 바뀌면 판정이 옛것이 된다).
  */
 function endpointMoved(prefix, row, sv) {
-  const was = String(row.host ?? '').trim(); const now = String(sv.host ?? '').trim().slice(0, 255);   // 대상 기록은 주소를 255자까지 담는다(targets.js)
-  if (!was) return true;
-  if (prefix === 'idrac') return was !== now && idracEndpointMoves(was, now);
-  return hostKey(was) !== hostKey(now) || (row.channel !== 'winrm' && (Number(row.port) || 22) !== (Number(sv.port) || 22));
+  const key = `${prefix}:`;
+  return !sameEndpoint(endpointOf(key, row.channel, row), endpointOf(key, row.channel, { host: sv.host, port: sv.port }));   // 판정은 endpoint.js 하나(원장이 값을 보낼 때와 같은 규칙)
 }
 /** 엣지로 옮기는 중이라 등록부에서 빼 둔 항목(moveHold.js) — 그것도 포탈의 저장 계정이다(R71S-3: 새 값이 적히지 않아 되살리면 옛 비밀번호였다). */
 const heldOf = (H, prefix, key) => H.heldEntries(prefix === 'bm' ? 'os' : 'idrac').find((x) => `${prefix}:${x.id}` === key) || null;

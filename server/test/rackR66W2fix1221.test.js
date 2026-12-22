@@ -106,11 +106,12 @@ test('R66W-2 ⑤ 배선 — 주소 꼴 함수는 하나(순수 모듈) · 분석
   assert.match(an, /import \{ canonIdracForm, savedCarryKey, idracEndpointMoves \} from '\.\.\/\.\.\/idrac\/hostForm\.js';/);   // 67회차 R67L-1: 키는 꼴만(판정 없이)   // R66W-3: 저장값 쪽 키(savedCarryKey)도 같은 모듈
   assert.match(an, /const idracKeyOf = \(h\) => hostKeyOf\(canonIdracForm\(t\(h\)\.slice\(0, 2048\)\)\.host\);/);
   assert.equal((an.match(/hostKeyOf\((?:idracHost|exIdr\.host|exEdge\.idracHost)\)/g) || []).length, 0, 'iDRAC 주소를 hostKeyOf 로 바로 보는 곳은 없다(지금 저장값은 R66W-3 savedCarryKey 를 거친다 · 엣지 배포 행은 70회차부터 칸 글자 그대로)');
-  assert.match(an, /pushTo\(idrByHost, idracKeyOf\(e\.host\), e\)/);
+  const ri = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/rowIdentity.js', import.meta.url), 'utf8'));   // 72회차: 색인은 rowIdentity.js — 키 함수는 분석이 넘긴다(사본 없음)
+  assert.match(ri, /push\(hostI, idracKeyOf\(e\.host\), e\)/); assert.match(an, /makeRowIdentity\(\{ idr, osr, elsewhere, isEdge: ctx\.isEdge === true, idracKeyOf, hostKeyOf,/); assert.doesNotMatch(ri, /const (?:idracKeyOf|hostKeyOf) =/);
   assert.match(an, /dupAddr\(seen\.idrac, idracHost \? idracKeyOf\(idracHost\) : '', 'dup-idrac'\)/);
-  assert.match(an, /idrByHost\.get\(idracKeyOf\(idracHost\)\)/);
+  assert.match(an, /ik: t\(c\.idrac_host\) \? idracKeyOf\(c\.idrac_host\) : ''/);
   assert.match(an, /keys: \['idracHost', 'idracCred'\]/, '엣지 배포 행은 원문끼리(70회차 — edgeNeedsApproval)');
   assert.match(an, /\{ addr: hostKeyOf\(savedCarryKey\(exIdr\.host\)\), cred: lc\(idrCopyName\(exIdr\.id\)\) \}/, '지금 주소는 저장값의 키(R66W-3 — 접속처가 같으면 지금 꼴)');
   assert.match(an, /bindDecision\(ex, \{ addr: idracKeyOf\(idracHost\),/);
-  assert.match(an, /pushTo\(osByHost, `\$\{hostKeyOf\(e\.host\)\}:/, 'OS 등록부 색인은 예전 키(OS 주소는 iDRAC 꼴이 아니다)');
+  assert.match(ri, /push\(hostO, `\$\{hostKeyOf\(e\.host\)\}:/, 'OS 등록부 색인은 예전 키(OS 주소는 iDRAC 꼴이 아니다)');
 });

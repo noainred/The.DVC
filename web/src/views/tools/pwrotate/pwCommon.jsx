@@ -1,6 +1,6 @@
 /** 서버 관리자 비밀번호 일괄 변경 — 탭들이 함께 쓰는 작은 조각(v3.92). */
 import React, { useCallback, useRef, useState } from 'react';
-import { stateTone } from './pwText.js';
+import { reasonLabel, stateTone } from './pwText.js';
 
 export const boxStyle = { border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--panel)', minWidth: 0 };
 export const rowStyle = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', minWidth: 0 };
@@ -11,6 +11,16 @@ export function Badge({ tone = 'gray', children, title }) {
 }
 export function StateBadge({ state, labels = {}, title }) {
   return <Badge tone={stateTone(state)} title={title}>{labels[state] || state || '—'}</Badge>;
+}
+
+/**
+ * 회차 표의 '사유' 칸 — 사유(코드의 이름)와 그 대상의 메모(서버가 적은 문장). 72회차 R72M-1: 메모는 서버가 적기만 하고 화면 어디에도 없었다
+ *   (저장 계정 갱신 실패 · 주소가 바뀌어 비밀번호를 보내지 않은 까닭 · 같은 주소로 먼저 등록된 서버). 컴포넌트가 아니라 함수다 — 표 정렬(sortableText)이 글자를 읽을 수 있게.
+ */
+export function reasonCell(labels, r) {
+  const why = r.reason ? reasonLabel(labels, r.reason) : '';
+  if (!r.detail) return why || '—';
+  return <>{why ? <div>{why}</div> : null}<div className="muted" style={{ fontSize: 11.5 }}>{r.detail}</div></>;
 }
 
 /** OTP 입력 — 상태를 바꾸는 동작과 값 열람마다 본인 OTP 를 다시 받는다(1회용이라 동작마다 새 코드). */

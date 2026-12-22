@@ -33,6 +33,7 @@ export const HIST_EVENT = {
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
   'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 이력에 봉인돼 있으나 화면에서 열람하지 못함)',
   'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
+  'cur-moved': '다른 주소에서 확인한 현재 값을 이력으로 내림(값은 봉인돼 있으나 화면에서 열람하지 못함)',
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
@@ -151,6 +152,7 @@ export function rowStatus(r, stateLabel = {}) {
     return { k: st, label: stateLabel[st] || st, tone: stateTone(st) };
   }
   const ph = r?.ledger?.phase;
+  if (ph === 'verified' && r.ledger.moved) return { k: 'none', label: '주소 바뀜 · 다시 확인', tone: 'amber' };   // 앞 주소에서 확인한 값이다(72회차 R72S-2)
   if (ph === 'verified') return { k: 'changed', label: '변경 · 검증됨', tone: 'green' };
   if (ph === 'sent' || ph === 'check') return { k: 'check', label: LEDGER_PHASE[ph], tone: 'red' };
   if (ph === 'planned') return { k: 'queued', label: '변경 예정', tone: 'blue' };

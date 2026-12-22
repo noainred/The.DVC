@@ -26,8 +26,7 @@
   결과를 모르면(sent · check) plan 을 지우지 않는다 — 그 값이 서버에 살아 있을 수 있다. 사람이 '미변경' 으로 정리할 때만 버린다(`resolveUnchanged`).
 - 프로세스가 죽었다 뜨면 `runner.recover` 가 running → paused, 돌던 대상은 보냈으면 sent · 아니면 pending 으로 돌린다. 자동으로 이어 돌리지 않는다.
 - **사전 점검은 아무것도 바꾸지 않는다**(`linux.probeScript` · `windows.winProbeScript` 에 바꾸는 명령 금지 — 테스트가 스크립트를 실제로 돌린다).
-- **시험 단계는 시험 대수까지**: 서버를 직접 골라도(`keys`) `pickWave` 가 시험 대수에서 자르고 러너가 넘는 요청을 400 으로 거부한다. 키 목록은 시험 단계에서만 듣는다
-  (반증 D1 — 키 목록으로 시험 상한 · 2인 승인을 건너뛰어 전 대상을 한 번에 바꿀 수 있었다).
+- **시험 단계는 시험 대수까지**: 서버를 직접 골라도(`keys`) `pickWave` 가 시험 대수에서 자르고 러너가 넘는 요청을 400 으로 거부한다. 키 목록은 시험 단계에서만 듣는다(반증 D1).
 - **변경 명령의 종료 코드를 못 받으면 '결과 모름'**(`{ok:false, unknown:true}` — Linux · Windows 같다). '바뀌지 않음' 으로 단정하지 않고 새 값 인증으로 확정한다(D2).
 - 다시 돌리는 부분 변경 서버는 이 회차가 이미 검증한 계정(`input.done` — 원장 이력 기준)을 건너뛴다(D5). `recover` 는 '보냄' 이력이 있으면 대기로 되돌리지 않는다(D6).
 - 대상 상태 12종 · 사유는 `classify.js` 하나. 못 읽음 · 결과 모름을 '미변경' 이나 '변경됨' 에 넣지 않는다(따로 센다 · `ATTENTION`).
@@ -63,8 +62,6 @@
 - 서버 등록부의 Windows 서버(`os:'windows'`)는 `bm-windows` · 법인은 그 서버의 `vcenterId`(A7). SSH 는 `singlePasswordAttempt: true`(A8 — k-i 로 같은 값을 한 번 더 보내면 시도 예산이 틀어진다).
 - 파일 유무는 `fileMissing` · 곧바로 읽어 ENOENT 만 없음(A3). 라우트 오류 래퍼는 `pwSafe`(미들웨어가 아니다 — `scripts/api-doc.mjs` GUARD_NOTE · A4).
 - 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 2만 대 기준: 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
-- 정직한 한계: 물리 Windows(WinRM 통로 — v3.93)의 표준 입력 · 스크립트는 **실제 Windows 로 확인하지 못했다**(가짜 WinRM 서버뿐) · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 가짜 통로 테스트만 했다 ·
-  SSH 대상은 호스트 키를 한 번 승인(`peerTrust`) · 키 파일이 같은 호스트에 있어 호스트 완전 장악은 못 막는다(포탈 밖 사본을 둘 것).
 
 ## v3.93 · v3.94 — 요약(근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93 · v3.94')
 
@@ -84,6 +81,8 @@
 - 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).
-- **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
-- **v3.116**(`pwrotateHunt3116a~e` · README '규칙 기록 v3.116'): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
-- **알고 남긴 것 · 병합 뒤 남긴 것 · v3.93 미확정**은 `docs/design/admin-password-rotation/README.md` '알고 남긴 것' 절로 옮겼다(크기 상한) — 다음 점검의 첫 후보다.
+- **접속처(`endpoint.js` · 랙 72회차)**: 열쇠는 등록부 id 지만 현재 값에는 그 값을 **확인한 접속처**(`cur_ep`)를 함께 적는다 — 서버로 보낼 원장 값은 `currentValueAt` 으로만(다르거나 모르면 보내지 않는다) · '끝난 계정' 은 `verifiedAt` · 거부된 조합은 그 접속처의 것만(거부 **수**는 가리지 않는다) ·
+  다른 장비의 앞 값은 prev 가 아니라 이력 `cur-moved` · 재검증도 접속처가 다르면 하지 않는다(README '규칙 기록 랙 72회차').
+- **v3.95**(`pwrotateLeft3950` · README): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
+- **v3.116**(`pwrotateHunt3116a~e` · README): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
+- **알고 남긴 것 · 실장비로 확인하지 못한 것 · v3.93 미확정**은 `docs/design/admin-password-rotation/README.md` '알고 남긴 것' 절로 옮겼다(크기 상한) — 다음 점검의 첫 후보다.

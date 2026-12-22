@@ -25,7 +25,7 @@ describe('R71W-5 적용 중에는 다른 파일을 고르지 않는다', () => {
   it('결과 · 실패가 어느 파일의 것인지 말한다', () => {
     const applied = { os: 0, idrac: 1, edge: 0, removed: 0 };
     expect(applyResultText({ ok: true, applied }, 'a.csv').text).toMatch(/^적용했습니다\(a\.csv\) — OS 0 · iDRAC 1/); expect(applyResultText({ ok: true, applied }).text).toMatch(/^적용했습니다 — OS 0/);
-    expect(src.match(/적용하지 못했습니다\(\$\{file\.name\}\)/g)).toHaveLength(2);
+    expect(src.match(/적용하지 못했습니다\(\$\{file\.name\}\)/g)).toHaveLength(1); expect(src.match(/msg: applyFailText\(file\.name, e\)/g)).toHaveLength(1);
   });
   it('배선 — 잠금은 적용 상태 그대로 · 고르는 창을 미리 열어 두었어도 막는다 · 실패해도 푼다', () => {
     expect(src).toMatch(/<PickBar file=\{file\} busy=\{ap\.busy\} onPick=\{pick\} \/>/); expect(src).toMatch(/if \(!fl \|\| applying\.current\) return;/);
@@ -44,7 +44,7 @@ describe('R71W-6 공통 계정 저장 결과', () => {
     for (const o of [{}, { copiesStale: 0, copiesOwn: 0 }, { copiesStale: null, copiesOwn: undefined }]) expect(accountSavedText({ ...acc, ...o })).toEqual({ tone: 'ok', text: '저장했습니다 — idB' });
   });
   it('잇지 않은 비밀을 말한다 · 화면이 이 함수를 쓴다', () => {
-    expect(accountSavedText({ ...acc, droppedSecrets: ['비밀번호'] })).toEqual({ tone: 'warn', text: '저장했습니다 — idB (법인 · 계정명이 바뀌어 비밀번호 를 잇지 않았습니다 — 다시 입력하세요)' });
+    expect(accountSavedText({ ...acc, droppedSecrets: ['password'] })).toEqual({ tone: 'warn', text: '저장했습니다 — idB (법인 · 계정명이 바뀌어 잇지 않았습니다: 비밀번호 — 다시 입력하세요)' });   // 서버가 보내는 값은 칸 이름이다(72회차 R72M-2 — 예전 시험은 서버가 보내지 않는 글자를 넣었다)
     expect(src).toMatch(/setMsg\(accountSavedText\(r\)\);/); expect(src).not.toMatch(/copiesStale/);
   });
 });
@@ -52,9 +52,9 @@ describe('R71W-6 공통 계정 저장 결과', () => {
 describe('관찰로 고친 것', () => {
   it('되살리는 중인 서버의 단추만 잠근다', () => {
     const held = ['s1', 's2'].map((name) => ({ name, agent: 'edge-a', at: Date.now(), os: true, idrac: false, onRow: false }));
-    expect(find(HeldList({ held, busy: 's2', onRestore: () => {} }), 'button').map((b) => b.props.disabled)).toEqual([false, true]);
+    expect(find(HeldList({ held, busy: new Set(['s2']), onRestore: () => {} }), 'button').map((b) => b.props.disabled)).toEqual([false, true]);
     expect(find(HeldList({ held, onRestore: () => {} }), 'button').map((b) => b.props.disabled)).toEqual([false, false]);
-    expect(src).toMatch(/setBusy\(name\);\s*const m = await restoreHeldFlow\([^\n]*\n\s*setBusy\(''\);/);
+    expect(src).toMatch(/setBusy\(\(s\) => busyNames\(s, name, true\)\);\s*const m = await restoreHeldFlow\([^\n]*\n\s*setBusy\(\(s\) => busyNames\(s, name, false\)\);/);
   });
   it('거부한 행 — 전에 받은 등록은 남아 있다고 말한다', () => {
     expect(renderToStaticMarkup(<EdgeReceived r={{ at: Date.now(), applied: 0, rejected: 1, removed: 0, rejects: [{ name: 's2', corp: 'vcE', reason: 'x' }] }} />)).toMatch(/등록 · 갱신하지 않았습니다\(전에 받은 등록이 있으면 그대로입니다\)/);

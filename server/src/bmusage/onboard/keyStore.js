@@ -434,7 +434,7 @@ export function keyMaterial(id) {
 function nameIssue(name) {
   if (!name) return '이름을 입력하세요.';
   if (!NAME_RE.test(name)) return '이름은 영문 · 숫자 · 한글로 시작하고 영문 · 숫자 · 한글 · . _ - 만 쓸 수 있습니다(최대 64자).';
-  if (RESERVED_NAMES.includes(name.toLowerCase())) return `‘${name}’ 은 CSV 에서 다른 뜻으로 쓰는 낱말이라 이름으로 쓸 수 없습니다.`;
+  if (RESERVED_NAMES.includes(name.toLowerCase())) return `CSV 에서 다른 뜻으로 쓰는 낱말(‘${name}’)은 이름으로 쓸 수 없습니다.`;
   return null;
 }
 const dateMs = (v) => {
@@ -466,7 +466,7 @@ export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
   if (d.keys.length >= MAX_KEYS) return { ok: false, code: 'too-many', reason: `키는 ${MAX_KEYS}개까지입니다 — 쓰지 않는 키를 지우세요.` };
   if (d.keys.some((k) => lc(k.name) === name.toLowerCase())) return { ok: false, code: 'dup-name', reason: `같은 이름의 키가 있습니다(‘${name}’).` };
   const same = d.keys.find((k) => k.fingerprint === p.fingerprint);
-  if (same) return { ok: false, code: 'dup-key', reason: `같은 키가 이미 ‘${same.name}’ 으로 등록돼 있습니다(지문 ${p.fingerprint}).` };
+  if (same) return { ok: false, code: 'dup-key', reason: `같은 키가 이미 등록돼 있습니다(이름 ‘${same.name}’ · 지문 ${p.fingerprint}).` };
   const fo = folderOf(body); if (!fo.ok) return fo;
   const key = {
     id: `k_${crypto.randomBytes(6).toString('hex')}`, name, algo: p.algo, sshType: p.sshType, bits: p.bits,

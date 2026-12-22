@@ -18,7 +18,7 @@ import { toneVar } from './tools/toneVar.js';
 import { unitText } from './unitText.js';
 import {
   LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, INBOX_CODE_TEXT, EVENT_TEXT, USE_CODE_TEXT, UNUSUAL_TEXT,
-  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES,
+  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, conflictLabel, COLLECT_FEATURES,
 } from './sshAccessText.js';
 import './sshAccess.css';
 import { errText, must, Chip, Otp, FeaturePicker, featuresChosen } from './sshAccessParts.jsx';   // v3.24: 서버 접속 계층 화면과 함께 쓰는 조각
@@ -360,7 +360,7 @@ function FoldersTab({ v, corpName, reload, say }) {
     try { const r = must(await fn()); say(typeof okText === 'function' ? okText(r) : okText, r.plaintextLeft ? 'bad' : 'ok'); reload(); return true; }
     catch (e) {
       const cf = e?.body?.conflicts;
-      say(cf?.length ? `${errText(e)} — ${cf.slice(0, 8).map((x) => `${x.kind === 'account' ? '공통 계정' : '서버'} ${x.name}`).join(' · ')}${cf.length > 8 ? ` 외 ${cf.length - 8}` : ''}` : errText(e), 'bad');
+      say(cf?.length ? `${errText(e)} — ${cf.slice(0, 8).map((x) => conflictLabel(x)).join(' · ')}${cf.length > 8 ? ` 외 ${cf.length - 8}` : ''}` : errText(e), 'bad');
       return false;
     } finally { setBusy(false); }
   };
@@ -439,7 +439,7 @@ function FoldersTab({ v, corpName, reload, say }) {
                   <td data-sort={it.fingerprint || ''}>{it.algo ? `${it.algo}${it.bits ? ` ${it.bits}` : ''} · ` : ''}{it.fingerprint ? <code>{shortFp(it.fingerprint)}</code> : <span className="ssa-sub">{it.reason || '—'}</span>}</td>
                   <td data-nosort><div className="ssa-acts">
                     <button className="btn btn-sm" type="button" disabled={busy || !(it.code === 'ready' || it.needPassphrase)} onClick={() => setAppr({ item: it, name: suggestKeyName(it), passphrase: '', features: [], otp: '' })}>승인</button>
-                    <button className="btn btn-sm" type="button" disabled={busy || !it.sha} title={it.sha ? undefined : '내용을 읽지 못한 파일(너무 큼 · 링크 등)은 서버에서 직접 지우세요.'} onClick={async () => { const otp = window.prompt(`${it.file} 파일을 지웁니다 — 본인 OTP(없으면 비워 두세요)`, ''); if (otp === null) return; await run(() => postJson('/settings/ssh-access/inbox/discard', { relPath: it.relPath, sha: it.sha || '', otp }), `${it.file} 를 지웠습니다.`); }}>지우기</button>
+                    <button className="btn btn-sm" type="button" disabled={busy || !it.sha} title={it.sha ? undefined : '내용을 읽지 못한 파일(너무 큼 · 링크 등)은 서버에서 직접 지우세요.'} onClick={async () => { const otp = window.prompt(`${it.file} 파일을 지웁니다 — 본인 OTP(없으면 비워 두세요)`, ''); if (otp === null) return; await run(() => postJson('/settings/ssh-access/inbox/discard', { relPath: it.relPath, sha: it.sha || '', otp }), `파일을 지웠습니다(${it.file}).`); }}>지우기</button>
                   </div></td>
                 </tr>
               ))}</tbody>
@@ -479,7 +479,7 @@ function FoldersTab({ v, corpName, reload, say }) {
               const body = { name: add.name, privateKey: add.privateKey, passphrase: add.passphrase, rotateAt: add.rotateAt || undefined, folderCorp: node.corp, folderServer: node.kind === 'server' ? node.server : '', features: add.features, otp: add.otp };
               // 개인키 · passphrase · OTP 는 보낸 뒤 성공 · 실패와 무관하게 비운다(입력 칸 위생 — 실패하면 다시 붙여 넣는다).
               setAdd((x) => ({ ...x, privateKey: '', passphrase: '', otp: '' }));
-              const ok = await run(() => postJson('/settings/ssh-access/keys', body), `${body.name} 을 등록했습니다.`);
+              const ok = await run(() => postJson('/settings/ssh-access/keys', body), `키를 등록했습니다(${body.name}).`);
               if (ok) setAdd(blankAdd);
             }}>등록</button></div>
             <p className="ssa-note">ed25519 권장 · RSA {v.rsaMinBits || '—'} 비트 미만 · DSA 는 받지 않습니다. 개인키는 암호화해 저장하고 화면 · API · 백업에는 지문 · 공개키만 나갑니다.</p>

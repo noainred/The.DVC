@@ -21,12 +21,15 @@ import { enqueueEdgeJob, cancelQueuedEdgeJobs } from './edgeOps.js';
 import { planPasswords, ISSUE_TEXT } from './policy.js';
 import { ATTENTION, TERMINAL } from './classify.js';
 import { inWindow, tzOfCorp } from './settings.js';
-import { syncStored } from './credsync.js';
+import { syncStored, SHARED_TEXT } from './credsync.js';
 import * as L from './ledger.js';
+import { endpointOf, endpointOfRow, endpointDiffers } from './endpoint.js';
+import { loadTargets } from './targets.js';
 import { pruneTick } from './prune.js';
 import { poolRun } from '../util/pool.js';
 import { pushAll } from '../util/pushAll.js';
 import { createYielder } from '../util/timeSlice.js';
+import { localStamp } from '../util/dayKey.js';
 
 const now = () => Date.now();
 const _runs = new Map();   // opId → { stop, note, mode }
@@ -92,6 +95,14 @@ const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, ch
 
 /* ── 결과 반영 ──────────────────────────────────────────────────────────── */
 
+/** 원장의 값을 보내지 않은 까닭(대상 메모 — 값 없음). 주소는 VM 이면 싣지 않는다(다른 VM 으로 바뀐 것이지 주소가 바뀐 것이 아니다). */
+const MOVED_HEAD = '원장의 비밀번호';
+function movedNote(moved, t) {
+  const who = [...new Set(moved.map((m) => m.account))].slice(0, 5).join(', ');
+  const was = String(t.key).startsWith('vm:') ? '' : [...new Set(moved.map((m) => m.was).filter(Boolean))].slice(0, 2).join(', ');
+  return `${MOVED_HEAD}(${who})는 보내지 않음 — ${was ? `${was} 에서 확인한 값인데 지금 주소가 다릅니다` : '지금 서버에서 확인한 값이 아닙니다'}. 같은 서버면 원장에서 그 값을 열람해 후보로 넣으세요`.slice(0, 300);
+}
+
 async function saveSurvey(db, op, t, sv, state, reason) {
   if (!sv) return;
   const ref = jparse(t.ref, {});
@@ -105,8 +116,10 @@ async function saveSurvey(db, op, t, sv, state, reason) {
     JSON.stringify({ isLocal: sv.isLocal, change: sv.accounts, skipped: sv.skippedAccounts, uses: sv.uses, domain: sv.domain }), reason || '', op.id, null);
 }
 
-async function applyPrecheck(op, t, res) {
+async function applyPrecheck(op, t, res, input = null) {
   const db = await pwDb();
+  const moved = input?._moved || [];
+  if (moved.length && res.reason === 'no-candidate') res = { ...res, reason: 'endpoint-moved' };   // 후보가 없던 까닭 — 원장의 값은 다른 주소에서 확인한 것이라 보내지 않았다
   if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
   const sv = res.survey;
   const combo = sv?.login === 'ok' && sv.account && sv.fp ? { a: sv.account, fp: sv.fp, ...(sv.rootFp ? { rfp: sv.rootFp } : {}) } : (op.kind === 'esxi' && res.state === 'pending' ? { a: op.cfg.accounts.device, fp: '' } : null);
@@ -114,6 +127,9 @@ async function applyPrecheck(op, t, res) {
     db.run('UPDATE op_targets SET pre_state = ?, pre_reason = ?, pre_at = ?, login_account = ?, escalation = ?, accounts = ?, combo = ?, ms = ? WHERE op_id = ? AND key = ?',
       res.state, res.reason || '', now(), sv?.account || (op.kind === 'esxi' ? op.cfg.accounts.device : null), sv?.escalation || null,
       JSON.stringify(sv?.accounts || []), combo ? JSON.stringify(combo) : null, res.ms, op.id, t.key);
+    // 말없이 빼지 않는다 — 어느 계정의 값을 왜 보내지 않았는지(값 없음). 다른 후보로 들어간 서버는 할 일이 없으므로 적지 않는다
+    if (moved.length && res.state !== 'pending') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', movedNote(moved, t), op.id, t.key);
+    else if (String(t.detail || '').startsWith(MOVED_HEAD)) db.run('UPDATE op_targets SET detail = NULL WHERE op_id = ? AND key = ?', op.id, t.key);   // 다시 점검해 해결됐다 — 앞 점검의 메모를 지운다(다른 메모는 그대로)
   });
   await saveSurvey(db, op, t, sv || (res.state !== 'pending' ? { login: res.state === 'mismatch' ? 'reject' : 'unknown', family: null, account: '', escalation: null, cls: 'unknown', isAdmin: null, isDc: null, builtinAdmin: '', isLocal: {}, uses: {}, accounts: [], skippedAccounts: [], domain: null } : null), res.state, res.reason);
 }
@@ -152,14 +168,28 @@ export function reverifyAccounts(text) {
   return (named.some((a) => a.state) ? named.filter((a) => a.state === 'changed') : named).map((a) => a.account);
 }
 
-/** 저장 계정 갱신 결과 → 대상 메모 조각(값 없음). 변경 직후 · 뒤늦은 검증이 같은 문구를 쓴다. */
-function syncNotes(s) {
-  const notes = [];
-  for (const f of s?.failed || []) notes.push(`저장 계정 갱신 실패(${f.where})`);
-  for (const u of s?.updated || []) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : String(u).endsWith('-hold') ? `엣지로 옮기는 중 — 보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로(${u.slice(0, -5)})` : `저장 계정 갱신(${u})`);
-  for (const k of s?.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`);
+/**
+ * 저장 계정 갱신 결과 → 대상 메모 조각(값 없음). 변경 직후 · 뒤늦은 검증이 같은 문구를 쓴다.
+ * @param {{edge?:boolean}} [o] edge = 법인 엣지가 실행한 대상 — 그 엣지는 자기 등록부를 스스로 고치고 그 수를 회차 메모로 알린다(72회차 R72S-4: 엣지가 이미 고쳤는데 '엣지의 저장 값은 그대로' 라고 했다)
+ */
+function syncNotes(s, { edge = false } = {}) {
+  const notes = []; const w = (x) => WHERE_TEXT[x] || x;
+  for (const f of s?.failed || []) notes.push(`저장 계정 갱신 실패(${w(f.where)})`);
+  for (const u of s?.updated || []) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(GPU 게스트 계정)' : String(u).endsWith('-hold') ? `엣지로 옮기는 중 — ${edge ? '보관한 중앙 항목 갱신, 엣지 등록부는 회차 메모의 갱신 수를 보세요' : '보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로'}(${w(u.slice(0, -5))})` : `저장 계정 갱신(${w(u)})`);
+  for (const k of s?.skipped || []) notes.push(`저장 계정 갱신 안 함(${w(k.where)} — ${k.reason})`);
   return notes;
 }
+/** 저장 계정이 있는 곳의 이름(메모는 화면에 그대로 나온다 — 72회차 R72W-4). */
+const WHERE_TEXT = Object.freeze({ idrac: 'iDRAC 계정', bmstor: 'OS 계정(서버 등록)', 'gpu-guest': 'GPU 게스트 계정' });
+/**
+ * 포탈의 저장 비밀번호가 옛것으로 남은 대상의 메모 — 회차 메모가 대수를 센다(전부 '변경됨' 으로만 보여 모르고 닫지 않게).
+ * 공통 계정 · 계층 지정 계정으로 접속하는 서버는 세지 않는다 — 회차를 닫을 때 갱신하거나 '낡음' 으로 알린다. 저장 비밀번호가 없는 서버(SSH 키 · 주소만)도 할 일이 없다.
+ */
+const NOT_SAVED = ['저장 계정 갱신 실패', SHARED_TEXT['endpoint-moved'].slice(0, 24)];
+const NOT_SAVED_HEAD = '새 비밀번호를 포탈에 저장하지 못한 서버';
+const notSavedNote = (db, opId) => { const n = db.get('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND (instr(detail, ?) > 0 OR instr(detail, ?) > 0)', opId, ...NOT_SAVED).n; return n ? `${NOT_SAVED_HEAD} ${n}대(‘사유’ 칸)` : ''; };
+/** 재검증의 결과를 대상 메모 앞에 적는다 — 앞 재검증의 말만 바꾸고 다른 메모(저장 계정 갱신 실패 등)는 남긴다(예전에는 통째로 덮었다). */
+const reverifyNote = (db, opId, key, text) => { const old = String(db.get('SELECT detail FROM op_targets WHERE op_id = ? AND key = ?', opId, key)?.detail || '').split(' · ').filter((x) => x && !x.startsWith('재검증 ')); return [text, ...old].join(' · ').slice(0, 300); };
 
 async function applyChange(op, t, input, res, { edge }) {
   const db = await pwDb();
@@ -182,7 +212,7 @@ async function applyChange(op, t, input, res, { edge }) {
         if (c.prevIssue) notes.push(`${a.account}: ${L.OLD_ISSUE_TEXT[c.prevIssue]}${c.prevIssue === 'seal-failed' && c.hasPrevious ? ' — 원장의 직전 현재 값이 이전 값으로 남았습니다' : ''}`);
         if (op.cfg.settings.credSync !== false) {
           const nv = await L.currentValue(t.key, a.account);
-          if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id })));
+          if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id }), { edge }));
         }
       } else if (a.state === 'check' || a.state === 'verify-pending') {
         const m = await L.markCheck(op.id, t.key, a.account, a.state === 'check' ? { oldValue } : { oldValue, event: 'verify-pending' });
@@ -216,8 +246,8 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
   }
   if (re) {
     // 재검증(9번) — 원장의 현재 값으로 다시 들어가 본다. 거부가 분명하면 '확인 필요'(누군가 · 무언가 값을 덮어썼다). 원장은 건드리지 않는다.
-    if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었을 수 있습니다', op.id, t.key);
-    else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`, op.id, t.key);
+    if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", reverifyNote(db, op.id, t.key, '재검증 거부 — 원장의 값이 맞지 않습니다(변경 뒤 값이 다시 바뀌었을 수 있음)'), op.id, t.key);
+    else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', reverifyNote(db, op.id, t.key, `재검증 통과(${localStamp(now())})`), op.id, t.key);
     // 거부된 계정은 원장에 '재검증 거부' 표지를 남긴다 — 같은 작전의 다음 회차가 이 서버를 끝난 서버로 건너뛰지 않게(반증 v3.94-7). 통과한 계정은 표지를 지운다.
     for (const a of Array.isArray(res.accounts) ? res.accounts : []) {
       if (typeof a?.account !== 'string') continue;
@@ -232,7 +262,7 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
   for (const a of res.accounts) {
     if (a.state === 'changed') {
       const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, {});
-      if (c.ok && op.cfg.settings.credSync !== false) { const nv = await L.currentValue(t.key, a.account); if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id }))); }
+      if (c.ok && op.cfg.settings.credSync !== false) { const nv = await L.currentValue(t.key, a.account); if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id }), { edge: String(t.exec).startsWith('edge:') })); }
     } else if (a.state === 'check') await L.markCheck(op.id, t.key, a.account, {});
   }
   if (notes.length) {
@@ -264,7 +294,9 @@ async function verifyInput(op, t, { re = false } = {}, cands = []) {
   //   직접 확인(direct)으로 두면 검증이 로그인 없이 '변경됨' 을 확정했다(v3.116 점검 C1 — 재현). 그 계정으로 호스트에 직접 로그인하는 길(validate)로만 확인한다.
   const viaManager = op.kind === 'esxi' || t.channel === 'esxi';
   const verify = []; const fps = {};
-  const cur = async (a) => { const c = await L.currentValue(t.key, a); return c.ok ? c.value : null; };
+  // 원장의 현재 값은 그 값을 확인한 접속처로만 보낸다(72회차 R72S-1 — 1회차의 재검증이 2회차가 새 주소에서 바꾼 값을 옛 주소로 보냈다)
+  const ep = endpointOf(t.key, t.channel, ref); const moved = [];
+  const cur = async (a) => { const c = await L.currentValueAt(t.key, a, ep); if (c.reason === 'endpoint-moved') moved.push({ account: a, was: c.was }); return c.ok ? c.value : null; };
   const live = re ? new Set() : new Set((await L.plannedAccounts(op.id, t.key)).filter((r) => r.phase === 'sent' || r.phase === 'check').map((r) => r.account));
   const valueOf = async (a) => { if (re) return cur(a); const p = await L.plannedValue(op.id, t.key, a); return p.ok ? p.value : null; };
   const accounts = re ? reverifyAccounts(t.accounts) : [...live];
@@ -278,8 +310,12 @@ async function verifyInput(op, t, { re = false } = {}, cands = []) {
       if (!viaValue) { const combo = jparse(t.combo, null); if (combo?.a === login && combo.fp) viaValue = cands.find((c) => c.fp === combo.fp)?.value || null; }
     }
   }
+  if (re && moved.length) return { ...base, verify: [], via: null, _fps: {}, _moved: moved };   // 한 계정이라도 다른 곳의 값이면 그 서버는 그 뒤 옮겨 갔다 — 옛 주소에 접속하지 않는다
   return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, _fps: fps };
 }
+
+/** 재검증을 하지 않은 까닭(대상 메모). */
+const REVERIFY_MOVED = '재검증 안 함 — 이 회차 뒤에 서버의 접속 주소가 바뀌었습니다(옛 주소에는 비밀번호를 보내지 않습니다)';
 
 async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   const db = await pwDb();
@@ -294,7 +330,8 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       // 이 회차가 이미 검증까지 끝낸 계정(다시 돌리는 부분 변경 서버) — 엔진이 건너뛴다(D5)
       //   + 같은 작전의 앞 회차가 검증까지 끝낸 계정(v3.94 — 일부만 바뀐 서버가 다음 회차에 다시 들어오면 남은 계정만 바꾼다. makePlan 이 그 계정의 새 값을 만들지 않는다)
       const doneSet = new Set(db.all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account));
-      for (const r of db.all(`SELECT account FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, t.key, op.campaign)) doneSet.add(r.account);
+      const ep = endpointOf(t.key, t.channel, jparse(t.ref, {}));
+      for (const r of db.all(`SELECT account, cur_ep FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, t.key, op.campaign)) if (L.verifiedAt(r.cur_ep, ep)) doneSet.add(r.account);
       input.done = [...doneSet].filter((a) => !(a in input.plan));
     }
     inputs.push({ t, input });
@@ -307,6 +344,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   // 검증할 '보낸 계정' 이 없는 서버(부분 변경 서버를 다시 돌리다 남은 계정을 보내기 전에 죽은 경우 등 — 반증 v3.93): 접속하지 않고 원장으로 판정한다.
   //   예전에는 건너뛰기만 해 '변경 보냄' 으로 사람이 정리할 때까지 남았다. 예정이 없으면 변경됨, 보내지 않은 예정만 남았으면 일부만 바뀜(partial-left).
   if (mode === 'verify' && !opts?.re) for (const x of inputs) if (!x.input.verify.length) await applyVerify(op, x.t, { accounts: [] }, opts, x.input);
+  if (mode === 'verify' && opts?.re) for (const x of inputs) if (x.input._moved?.length) db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', reverifyNote(db, op.id, x.t.key, REVERIFY_MOVED), op.id, x.t.key);
   if (mode === 'change' && send.length) db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'running', started_at = ? WHERE op_id = ? AND key = ?", now(), op.id, x.t.key); });
 
   let edgeUnknown = false; let ok = true;
@@ -353,7 +391,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       res = { key: x.t.key, state: 'sent', reason: edgeUnknown ? 'edge-unknown' : 'internal', attempts: [], ms: null, survey: null, accounts: [], sentAccounts: [] };
     }
     try {
-      if (mode === 'precheck') await applyPrecheck(op, x.t, res);
+      if (mode === 'precheck') await applyPrecheck(op, x.t, res, x.input);
       else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local' });
       else await applyVerify(op, x.t, res, opts, x.input);
     } catch (e) {
@@ -472,14 +510,15 @@ function background(op, mode, fn, prev = null) {
       _runs.delete(op.id); noteRunEnd(op.id);
       const extra = [...new Set(run.edgeNotes)].slice(0, 3).join(' / ');
       const win = run.windowSkipped ? `허용 시간 밖 ${run.windowSkipped}대는 넣지 않았습니다` : '';
-      const own = [note, extra, win].filter(Boolean).join(' · ');
+      let kept = ''; try { kept = notSavedNote(await pwDb(), op.id); } catch { /* 저장소를 못 열면 세지 않는다 */ }   // 점검 뒤에도 센다 — 나머지 서버를 점검하는 사이 앞 단계의 대수가 사라지지 않게
+      const own = [note, extra, win, kept].filter(Boolean).join(' · ');
       const stopped = (run.stop && note) || run.failed;
       // 물려받는 멈춤은 변경 실행(차단기 · 사람 · 오류)이 남긴 것 · 출처를 모르는 것(재시작 뒤)뿐이다. 점검 · 검증이 자기 오류로 멈춘 회차는 다시 돌려 성공하면 풀린다(반증 F2 — 재현: 원인을 고치고 다시 점검해도 '멈춤' 과 옛 오류 메모가 남았다).
       const selfPaused = prev?.status === 'paused' && READ_ONLY_MODES.has(_pausedBy.get(op.id));
       const inherit = !!prev && !selfPaused;                // 메모는 멈춘 적 없는 회차의 것(허용 시간 밖 안내 등)도 남긴다
       const keepPaused = !stopped && inherit && prev.status === 'paused';
       if (stopped) _pausedBy.set(op.id, mode); else if (!keepPaused) _pausedBy.delete(op.id);
-      const text = (inherit ? [...new Set(`${prev.note || ''} · ${own}`.split(' · ').filter(Boolean))].join(' · ') : own).slice(0, 600);
+      const text = (inherit ? [...new Set(`${prev.note || ''} · ${own}`.split(' · ').filter((x) => x && (x === kept || !x.startsWith(NOT_SAVED_HEAD))))].join(' · ') : own).slice(0, 600);
       await setOp(op.id, { status: stopped || keepPaused ? 'paused' : 'idle', note: text }).catch(() => {});
     }
   })();
@@ -559,12 +598,13 @@ async function makePlanInner(opId, secrets, { by }) {
   }
 
   // 같은 작전에서 이미 검증된 계정에는 새 값을 만들지 않는다(v3.94 — 일부만 바뀐 서버는 남은 계정만). 대상 수만큼 조회하지 않는다 — 한 문장으로 집합을.
-  const doneInCampaign = new Set(db.all(`SELECT key, account FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, op.campaign).map((r) => `${r.key}\n${r.account}`));
+  const doneInCampaign = new Map(db.all(`SELECT key, account, cur_ep FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, op.campaign).map((r) => [`${r.key}\n${r.account}`, r.cur_ep]));
   const items = []; const allDone = [];
   for (const t of rows) {
     const ref = jparse(t.ref, {});
     const accts = jparse(t.accounts, []).map((a) => (a && typeof a === 'object' ? a.account : a)).filter((a) => typeof a === 'string' && a);   // 변경을 거친 대상은 [{account, state}] 꼴이다
-    const todo = accts.filter((a) => !doneInCampaign.has(`${t.key}\n${a}`));
+    const ep = endpointOf(t.key, t.channel, ref);
+    const todo = accts.filter((a) => !(doneInCampaign.has(`${t.key}\n${a}`) && L.verifiedAt(doneInCampaign.get(`${t.key}\n${a}`), ep)));   // 다른 접속처에서 끝난 계정은 이 서버의 것이 아니다(R72S-2)
     if (accts.length && !todo.length) { allDone.push(t); continue; }
     for (const a of todo) items.push({ key: `${t.key}\n${a}`, tkey: t.key, account: a, name: ref.hostName || t.name, label: t.name || ref.hostName || '', ip: t.ip, corp: t.corp, kind: t.kind });
   }
@@ -731,20 +771,32 @@ async function startVerifyInner(opId, { re, keys }) {
   const db = await pwDb();
   let rows = db.all(`SELECT * FROM op_targets WHERE op_id = ? AND state IN (${re ? "'changed'" : "'sent','verify-pending'"}) ORDER BY seq`, op.id);
   if (keys) { const k = new Set(keys.map(String)); rows = rows.filter((t) => k.has(t.key)); }
+  const gone = [];   // 재검증에서 뺀 서버(이 회차 뒤에 접속 주소가 바뀌었다)
   if (re) {
     // 재검증은 원장의 현재 값으로 들어가 본다 — 다른 회차가 그 서버를 바꾸는 중(예정 값을 보냈거나 확인 필요)이면 현재 값이 이미 옛 값일 수 있다.
     //   그 서버는 건너뛴다(거부 1회 + 거짓 '확인 필요' 를 만들지 않는다 — v3.93 점검 ①).
     const moving = new Set(db.all("SELECT DISTINCT key FROM ledger WHERE plan IS NOT NULL AND plan_op != ? AND phase IN ('sent','check')", op.id).map((r) => r.key));
     rows = rows.filter((t) => !moving.has(t.key));
+    // 72회차 R72S-1: 재검증은 회차가 끝난 뒤(기본 24시간)에도 돈다 — 그 사이 주소가 바뀐 서버의 **옛 주소**에는 다른 장비가 있을 수 있다(비밀번호가 나가고 거짓 '확인 필요' 가 됐다).
+    //   지금 등록된 접속처가 다르면 접속하지 않고 메모를 남긴다. 실행 위치는 지금 것으로 간다(그 사이 다른 엣지가 맡게 된 서버를 앞 엣지에 시키지 않는다).
+    //   지금 목록에 없는 서버(엣지 등록부로 옮긴 서버 등)는 예전처럼 대상 기록대로 본다. 등록부를 못 읽으면 loadTargets 가 503 을 던진다 — 보내지 않고 다음 주기에 다시 본다.
+    const here = new Map(rows.length ? (await loadTargets(op.kind)).rows.map((r) => [r.key, r]) : []);
+    rows = rows.filter((t) => {
+      const r = here.get(t.key); if (!r) return true;
+      if (endpointDiffers(endpointOf(t.key, t.channel, jparse(t.ref, {})), endpointOfRow(r)) === true) { gone.push(t.key); return false; }
+      if (r.exec === 'local' || String(r.exec).startsWith('edge:')) t.exec = r.exec;
+      return true;
+    });
+    if (gone.length) db.tx(() => { for (const k of gone) db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', reverifyNote(db, op.id, k, REVERIFY_MOVED), op.id, k); });
   }
-  if (!rows.length) throw opError(400, re ? '재검증할 서버가 없습니다' : '검증할 서버가 없습니다');
+  if (!rows.length) throw opError(400, re ? `재검증할 서버가 없습니다${gone.length ? ` — 접속 주소가 바뀐 ${gone.length}대는 옛 주소에 비밀번호를 보내지 않으려고 뺐습니다` : ''}` : '검증할 서버가 없습니다');
   const closed = op.status === 'done' || op.status === 'cancelled';
   if (!closed) await setOp(op.id, { status: 'running' });
   const done = background(op, 'verify', async (run) => {
     await execute(op, 'verify', rows, run, { re });
     if (re) { const cur = await opRow(op.id); await setOp(op.id, { cfg: { ...cur.cfg, reverifiedAt: now() } }); }
   }, { status: op.status, note: op.note || '' }).then(async () => { if (closed) await setOp(op.id, { status: op.status }); });
-  return { started: rows.length, done };
+  return { started: rows.length, moved: gone.length, done };
 }
 
 /** 미변경으로 끝난 서버를 다시 대기로(사람이 고른다 — 자동 재시도는 없다). 불일치였던 서버는 사전 점검부터 다시. */

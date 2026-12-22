@@ -229,6 +229,7 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   for (let pass = 0; ; pass += 1) {
     const createdIds = new Set(Object.values(created).flatMap((x) => [x?.os, x?.idrac]).filter(Boolean).map(String));
     const owner = new Map(Object.entries(created).flatMap(([k, c]) => PARTS.filter((p) => c?.[p]).map((p) => [`${p}|${c[p]}`, k])));
+    const tagById = new Map(regOf('idrac', Dx).map((x) => [String(x.id), lc(x.serviceTag)]));
     const { ctx, unread } = buildOnboardCtx({ D: Dx, corps, isEdge: true, myCorps: mine, canView: () => true, canWrite: () => true, fullScope: true, tagTarget,
       ownerTier: (row) => row?.flags?.bindOk === true,
       // 반증 F8 · 감사 M-3: 기존 항목은 **이 배포가 만든 것** 또는 이 엣지 법인 귀속인 것만 갱신한다(손으로 둔 귀속 없음 · 다른 법인 항목은 이름이 같아도 거부).
@@ -237,6 +238,9 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
       canUpdateExisting: (ex, part, who) => {
         const k = owner.get(`${part}|${ex.id}`); const n = lc(who?.name);
         if (k === undefined) return !!ex.vcenterId && mine.includes(String(ex.vcenterId));
+        //   72회차 R72L-3: 태그가 같으면 이름을 바꾼 그 서버다 — 새 장비가 옛 이름을 이어받아도(그 이름의 행이 배포에 남아 있어도) 옛 장비의 항목(id · 비밀번호)은 옛 장비를 따라간다
+        const own = created[k].idrac ? tagById.get(String(created[k].idrac)) : created[k].tag;
+        if (own && lc(who?.tag) === own) return true;
         return k === n || (!names.has(k) && !created[n] && !(created[k].tag && who.tag && created[k].tag !== lc(who.tag)));
       } });
     if (unread.length) {

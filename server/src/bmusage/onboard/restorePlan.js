@@ -6,6 +6,7 @@
  *  - 같은 서버 = 서비스 태그가 같다 · 같은 법인(한쪽이 미귀속이면 같은 것으로)의 같은 이름 · **같은 법인**의 같은 주소(그 망의 그 주소는 지금 등록부의 서버 것이다).
  *  - 다른 법인(또는 귀속을 모르는 항목)의 같은 주소는 막지 않는다 — 사설 주소는 법인끼리 겹친다. 자격이 없는 껍데기(isStub — '주소만' 표지)도 막지 않는다.
  *  - 등록 id 가 같은데 태그 · 이름이 모두 다르면 다른 서버다(iDRAC id 는 처음 등록한 태그라 남의 태그를 id 로 갖는 항목이 있다 — R70M-2). 겹치지 않는 id 로 넣는다.
+ *  - 태그 없이 등록한 항목의 id 는 **이름**이다 — 이름은 법인 안에서만 뜻이 있다(rowIdentity.js). 다른 법인의 같은 id 는 이름과 주소가 함께 같을 때(법인을 옮긴 서버)만 같은 서버다(R72M-3).
  */
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -19,7 +20,9 @@ export function planRestore(list, entries, { addrOf, isStub = () => false } = {}
   for (const e of Array.isArray(entries) ? entries : []) {
     const vc = lc(e.vcenterId); const tag = lc(e.serviceTag); const name = lc(e.name);
     const twin = by.id.get(String(e.id ?? ''));
-    const other = twin && ((tag && lc(twin.serviceTag) && lc(twin.serviceTag) !== tag && lc(twin.name) !== name) || isStub(twin));
+    const byTag = twin && [tag, lc(twin.serviceTag)].includes(lc(e.id));   // 그 id 가 두 항목 가운데 하나의 태그인가(장비 하나) — 아니면 이름에서 온 id
+    const far = twin && vc && lc(twin.vcenterId) && lc(twin.vcenterId) !== vc && !(lc(twin.name) === name && addrOf(twin) === addrOf(e));
+    const other = twin && ((tag && lc(twin.serviceTag) && lc(twin.serviceTag) !== tag && lc(twin.name) !== name) || isStub(twin) || (far && !byTag));
     if ((twin && !other) || (tag && by.tag.has(tag)) || (by.name.get(name) || []).some((x) => !vc || !lc(x.vcenterId) || lc(x.vcenterId) === vc)
       || (vc && (by.addr.get(addrOf(e)) || []).some((x) => lc(x.vcenterId) === vc))) { same.push(e.id); continue; }
     const s = structuredClone(e);
