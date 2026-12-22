@@ -25,6 +25,7 @@ import { removeInventory } from './invCache.js';
 import { removeSensorDetail } from './sensorDetailCache.js';
 import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
+import { planRestore } from '../bmusage/onboard/restorePlan.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
 import { canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
@@ -316,20 +317,15 @@ export function removeServersBatch(ids = []) {
 
 /**
  * 69회차 R69W-1: 보관해 둔 항목(중앙 → 엣지 이동 취소)을 **원래 모습 그대로** 되살린다 — 부르는 곳은 `bmusage/onboard/moveHold.js` 하나.
- *   새 접속처 · 새 비밀을 받는 쓰기가 아니다(이 등록부에 있던 항목 그대로). 같은 id · 같은 주소(지금 꼴)가 이미 있으면 넣지 않는다(그 사이 사람이 다시 등록했다).
+ *   새 접속처 · 새 비밀을 받는 쓰기가 아니다(이 등록부에 있던 항목 그대로).
+ *   무엇을 넣지 않는지(같은 서버가 이미 있다)는 `bmusage/onboard/restorePlan.js`(OS 등록부와 같은 판정).
  */
 export function restoreServersRaw(entries = []) {
   const list = loadRegistry();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'iDRAC 등록부를 읽지 못해 되살리지 않았습니다.' };
-  const addr = (h) => canonIdracForm(String(h ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase();
-  const ids = new Set(list.map((s) => String(s.id))); const hosts = new Set(list.map((s) => addr(s.host)));
-  const restored = []; const skipped = [];
-  for (const e of Array.isArray(entries) ? entries : []) {
-    if (ids.has(String(e.id)) || hosts.has(addr(e.host))) { skipped.push(e.id); continue; }
-    ids.add(String(e.id)); hosts.add(addr(e.host)); list.push(structuredClone(e)); restored.push(e.id);
-  }
-  if (restored.length) saveRegistry(list);
-  return { ok: true, restored, skipped };
+  const p = planRestore(list, entries, { addrOf: (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase() });
+  if (p.add.length) saveRegistry([...list, ...p.add]);
+  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same };
 }
 
 export function removeServer(id) {

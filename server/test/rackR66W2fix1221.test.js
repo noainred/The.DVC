@@ -50,11 +50,11 @@ test('R66W-2 ① 파일 안 중복 — 등록이 같은 host 로 저장하는 �
 
 test('R66W-2 ② 이미 등록된 host — 꼴만 다른 행은 바른 꼴 행과 같은 판정(기존 항목 대조 · 묶음 판정 — 신규가 아님)', async () => {
   assert.equal(IDR.importServers([{ id: 'W66EEEE', name: 'w66e', host: 'https://idrac-w66e.mgmt.example', username: 'ro', password: 'x', serviceTag: 'W66EEEE', vcenterId: 'vcA' }]).ok, true);
-  // 이름 · 태그가 다른 행 — host 로만 기존 항목과 이어진다(예전 판: 꼴이 다르면 'new' 로 같은 host 둘째 항목)
-  const want = brief((await analyze(['w66x,KR-SEL,https://idrac-w66e.mgmt.example,kr-idrac-ro,W66XXXX,central'])).rows[0]);
+  // 이름이 다르고 태그가 없는 행 — host 로만 기존 항목과 이어진다(태그까지 다르면 다른 서버로 거부 — 70회차 R70M-2)(예전 판: 꼴이 다르면 'new' 로 같은 host 둘째 항목)
+  const want = brief((await analyze(['w66x,KR-SEL,https://idrac-w66e.mgmt.example,kr-idrac-ro,,central'])).rows[0]);
   assert.equal(want.action, 'update', JSON.stringify(want));
   for (const f of FORMS('idrac-w66e.mgmt.example')) {
-    const got = brief((await analyze([`w66x,KR-SEL,${cell(f)},kr-idrac-ro,W66XXXX,central`])).rows[0]);
+    const got = brief((await analyze([`w66x,KR-SEL,${cell(f)},kr-idrac-ro,,central`])).rows[0]);
     assert.deepEqual(got, want, JSON.stringify(f));
   }
   // 같은 이름 · 태그 행(태그로 이어짐)도 꼴만 다르면 같은 판정 — 묶음 판정(주소가 바뀌었는가)이 꼴에 흔들리지 않는다
@@ -82,14 +82,14 @@ test('R66W-2 ③ 묶음 판정(본인 OTP) — 같은 공통 계정 사본이 �
   assert.equal(IDR.loadRegistry().find((e) => e.id === 'W66LLLL')?.host, 'https://HTTPS://idrac-w66legacy.mgmt.example');
   const lg = await needsOwner('w66legacy,KR-SEL,https://idrac-w66legacy.mgmt.example,kr-idrac-ro,W66LLLL,central');
   assert.deepEqual(lg, { action: 'update', owner: true }, '옛 깨진 저장값을 고치면 접속처가 바뀐다 — 본인 OTP(지금 주소는 저장값의 키)');
-  // 태그 · 이름이 다른 행도 안쪽 이름으로 그 항목과 이어진다(새 항목을 하나 더 만들지 않는다)
-  assert.equal((await analyze(['w66other,KR-SEL,https://idrac-w66legacy.mgmt.example,kr-idrac-ro,W66OOOO,central'])).rows[0].action, 'update');
+  // 이름이 다른 행도 안쪽 이름으로 그 항목과 이어진다(새 항목을 하나 더 만들지 않는다)
+  assert.equal((await analyze(['w66other,KR-SEL,https://idrac-w66legacy.mgmt.example,kr-idrac-ro,,central'])).rows[0].action, 'update');
 });
 
-test('R66W-2 ④ 엣지 배포 행 — 묶음은 예전처럼 원문 키끼리(같은 원문이면 묶음 아님 · 꼴만 달라도 묶음 — 엣지가 저장한 꼴은 엣지 판에 달렸다)', async () => {
+test('R66W-2 ④ 엣지 배포 행 — 묶음은 배포 행의 원문끼리(같은 원문이면 묶음 아님 · 꼴만 달라도 묶음 — 엣지가 저장한 꼴은 엣지 판에 달렸다)', async () => {
   const EDGE = { edgeOf: (vc) => (vc === 'vcA' ? { agent: 'edge-w66', online: true } : null) };
   const raw = 'https:\\idrac-w66edge.mgmt.example';
-  assert.equal(ED.applyEdgeChanges({ upserts: [{ agent: 'edge-w66', row: { name: 'w66edge', corp: 'vcA', serviceTag: 'W66GGGG', idracHost: raw, idracCred: 'kr-idrac-ro', enabled: true } }] }, { by: 'adm' }).ok, true);
+  assert.equal(ED.applyEdgeChanges({ upserts: [{ agent: 'edge-w66', row: { name: 'w66edge', corp: 'vcA', serviceTag: 'W66GGGG', idracHost: raw, idracCred: 'kr-idrac-ro', enabled: true, bindOk: true } }] }, { by: 'adm' }).ok, true);   // 70회차: 승인된 행이어야 승인을 잇는다
   const owner = async (host) => { const r = (await analyze([`w66edge,KR-SEL,${cell(host)},kr-idrac-ro,W66GGGG,edge`], EDGE)).rows[0]; assert.equal(r.via, 'edge', JSON.stringify(r)); return (r.warnings || []).map((w) => w.code || w).includes('needs-owner'); };
   assert.equal(await owner(raw), false, '같은 원문 — 묶음 아님(예전과 같다)');
   assert.equal(await owner('https://idrac-w66edge.mgmt.example'), true, '꼴만 다른 원문 — 엄격한 쪽(옛 판 엣지는 원문을 깨진 꼴로 저장했을 수 있다)');
@@ -105,12 +105,12 @@ test('R66W-2 ⑤ 배선 — 주소 꼴 함수는 하나(순수 모듈) · 분석
   const an = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/importAnalyze.js', import.meta.url), 'utf8'));
   assert.match(an, /import \{ canonIdracForm, savedCarryKey \} from '\.\.\/\.\.\/idrac\/hostForm\.js';/);   // 67회차 R67L-1: 키는 꼴만(판정 없이)   // R66W-3: 저장값 쪽 키(savedCarryKey)도 같은 모듈
   assert.match(an, /const idracKeyOf = \(h\) => hostKeyOf\(canonIdracForm\(t\(h\)\.slice\(0, 2048\)\)\.host\);/);
-  assert.equal((an.match(/hostKeyOf\((?:idracHost|exIdr\.host|exEdge\.idracHost)\)/g) || []).length, 2, 'iDRAC 주소를 hostKeyOf 로 바로 보는 곳은 엣지 묶음 판정의 원문 둘뿐(지금 저장값은 R66W-3 savedCarryKey 를 거친다)');
-  assert.match(an, /idrByHost\.set\(idracKeyOf\(e\.host\), e\)/);
-  assert.match(an, /dupOf\(seen\.idrac, idracHost \? idracKeyOf\(idracHost\) : '', 'dup-idrac'\)/);
+  assert.equal((an.match(/hostKeyOf\((?:idracHost|exIdr\.host|exEdge\.idracHost)\)/g) || []).length, 0, 'iDRAC 주소를 hostKeyOf 로 바로 보는 곳은 없다(지금 저장값은 R66W-3 savedCarryKey 를 거친다 · 엣지 배포 행은 70회차부터 칸 글자 그대로)');
+  assert.match(an, /pushTo\(idrByHost, idracKeyOf\(e\.host\), e\)/);
+  assert.match(an, /dupAddr\(seen\.idrac, idracHost \? idracKeyOf\(idracHost\) : '', 'dup-idrac'\)/);
   assert.match(an, /idrByHost\.get\(idracKeyOf\(idracHost\)\)/);
-  assert.match(an, /\{ addr: hostKeyOf\(exEdge\.idracHost\), cred: lc\(exEdge\.idracCred\) \}/, '엣지 배포 행은 원문 키끼리(예전과 같다)');
+  assert.match(an, /keys: \['idracHost', 'idracCred'\]/, '엣지 배포 행은 원문끼리(70회차 — edgeNeedsApproval)');
   assert.match(an, /\{ addr: hostKeyOf\(savedCarryKey\(exIdr\.host\)\), cred: lc\(idrCopyName\(exIdr\.id\)\) \}/, '지금 주소는 저장값의 키(R66W-3 — 접속처가 같으면 지금 꼴)');
-  assert.match(an, /bindDecision\(ex, \{ addr: remote \? hostKeyOf\(idracHost\) : idracKeyOf\(idracHost\),/);
-  assert.match(an, /osByHost\.set\(`\$\{hostKeyOf\(e\.host\)\}:/, 'OS 등록부 색인은 예전 키(OS 주소는 iDRAC 꼴이 아니다)');
+  assert.match(an, /bindDecision\(ex, \{ addr: idracKeyOf\(idracHost\),/);
+  assert.match(an, /pushTo\(osByHost, `\$\{hostKeyOf\(e\.host\)\}:/, 'OS 등록부 색인은 예전 키(OS 주소는 iDRAC 꼴이 아니다)');
 });

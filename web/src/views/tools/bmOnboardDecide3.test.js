@@ -18,7 +18,7 @@ describe('결정 A3 — 엣지 적용 상태 읽기 오류 표지', () => {
   });
   it('칸이 없거나 거짓 · 엄격한 true 가 아니면 예전 그대로(옛 엣지 · 옛 중앙)', () => {
     for (const v of [undefined, false, 'true', 1, null]) {
-      expect(edgeSyncText({ pulledAt: NOW, inSync: false, stateUnread: v }, NOW)).toEqual({ tone: 'warn', text: '대기 — 엣지가 다음 인출에서 반영합니다' });
+      expect(edgeSyncText({ pulledAt: NOW, inSync: false, stateUnread: v }, NOW)).toEqual({ tone: 'warn', text: expect.stringMatching(/^대기 — 엣지가 다음 인출에서 반영합니다/) });
       expect(edgeSyncText({ pulledAt: NOW, inSync: true, stateUnread: v }, NOW).text).toBe('반영됨');
     }
   });

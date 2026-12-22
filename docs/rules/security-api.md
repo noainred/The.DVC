@@ -569,12 +569,12 @@
      `bindApproved === true`(엄격) 일 때만 묶고, 아니면 주소가 바뀐 쓰기는 참조를 버리고 같은 주소면 기존 참조 · osAuth 를 둔다(`bindRefused` · `droppedSecrets`) · 떼기는 된다 ·
      표지는 저장하지 않는다. 표지를 세우는 곳은 셋뿐(소스 스윕 ⑫): bm-storage 라우트(소유자 게이트 → OTP 게이트 **뒤** · 클라이언트가 보낸 값은 버림) ·
      온보딩 적용(`plan.binds` — 라우트가 소유자 + OTP 를 통과시킨 행) · 엣지 적용은 같은 applyOnboard 를 지나되 **엣지 문맥의 소유자 = 행의 중앙 승인 `bindOk === true`**
-     (중앙 적용이 묶음 행에만 싣고, 묶음 칸 — 주소 · 이름 — 이 그대로인 갱신만 앞 승인을 잇는다). 엣지 쪽 기존 항목을 중앙이 모르므로 '잇는'(os_cred 빈칸 + os_key) 배포 행은
+     (70회차부터 `edgeNeedsApproval` 하나 — 비밀을 쓰는 쪽마다 승인된 같은 엣지의 앞 행과 칸이 글자까지 같으면 잇고, 아니면 소유자 + OTP). 엣지 쪽 기존 항목을 중앙이 모르므로 '잇는'(os_cred 빈칸 + os_key) 배포 행은
      늘 묶음으로 본다 · 다른 엣지로 옮기는 행은 그 엣지에겐 새 묶음. 회귀 `bmOnboard7bReview` ⑩(h18 — 비소유자 · 범위 관리자 · 가짜 sshd 수신 0) ⑪(h20 — choke point ·
      일괄 · 온보딩 · 엣지) ⑫(스윕) · 변이 R1~R10. 키 회전(`replaceBmServerKeyRefs` — 같은 주소의 키 교체, 소유자 + OTP 라우트)은 choke point 를 지나지 않는다(주소 불변).
      (2026-12-22 랙 69회차 R69W-1) **엣지로 옮기는 중인 중앙 항목 보관**(`onboard/moveHold.js` · `bm-onboard-hold.json` — 0600 · 봉인 · `SECRET_FILES` · `.gitignore` · 복원 분류 OPEN)은 등록부 항목 원본(비밀 포함)을 둔다 —
-     응답 · 감사 · 로그에는 `holdSummary`(이름 · 법인 · 엣지 · 시각 · 종류)만. 되살리기 `restoreServersRaw`(bm-storage · iDRAC)는 이 등록부에 있던 (주소 · 비밀 · 참조) 묶음 **그대로**라 choke point 를 지나지 않는다 —
-     부르는 곳은 moveHold.js 하나 · 요청이 준 값으로 부르지 말 것. 관리자 라우트 `held/restore` 는 이름만 받는다(조회 밖 404 → 쓰기 밖 403).
+     응답 · 감사 · 로그에는 `holdSummary`(이름 · 법인 · 엣지 · 시각 · 종류)만 · 보고 되살리는 권한은 **원래 등록의 법인 전부**(70회차 — 옮겨 갈 법인이 아니다). 되살리기 `restoreServersRaw`(bm-storage · iDRAC)는 이 등록부에 있던 (주소 · 비밀 · 참조) 묶음 **그대로**라 choke point 를 지나지 않는다 —
+     부르는 곳은 moveHold.js 하나 · 요청이 준 값으로 부르지 말 것 · **계층 지정 승인은 되살리지 않는다**(R70S-4) · 공통 계정 저장의 서버 대조(`accountUseIssue`)는 보관 항목도 센다(못 읽으면 503). 관리자 라우트 `held/restore` 는 이름만 받는다(조회 밖 404 → 쓰기 밖 403).
      (베어메탈 사용률 점검 4회차 D1) **키 배치 판정도 쓰기 때 같은 하나**: 키 폴더(법인 · 서버) 밖 키를 서버에 묶는 쓰기는 거부한다 — 온보딩 분석(중앙 · 엣지 적용 공통 — 행 `key-folder`) ·
      `bmBindCheck`(409 — 소유자 · OTP 게이트 **전**이라 OTP 를 소모하지 않는다) · 회전(B-4 `placementConflicts`). 판정은 `onboard/placement.js keyPlacementIssue`(refs 가 다시 내보낸다 — 접속 때 resolveOsAuth 와 같은 함수) ·
      효력 키는 적용 본문 그대로의 참조(`bindOfWrite` cred · key → 공통 계정 기본 키 · 비밀번호 고정이면 없음). 허용 기능 제한은 경고만(분석 행 · 회전 결과 — 메인 결정). 거부 문구에 키 폴더 값 · 키 이름을 싣지 않는다.

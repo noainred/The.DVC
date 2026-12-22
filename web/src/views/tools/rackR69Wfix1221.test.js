@@ -41,11 +41,11 @@ describe('69회차 R69W-3 — iDRAC 상세 창의 접속 주소', () => {
     expect(bad).toBeGreaterThan(500);
   });
   it('⑤ 배선 — 창의 두 자리가 이 함수만 쓴다(글자를 이어 붙인 https:// 가 남지 않는다)', () => {
-    const s = src('../idrac/IdracDetailModal.jsx');
-    expect(s.match(/= idracHostView\(vh\?\.idracHost\)/g)).toHaveLength(2);
-    expect(s).not.toMatch(/`https:\/\/\$\{/);
-    expect(s.match(/vh\?\.idracHost/g).length).toBe(s.match(/idracHostView\(vh\?\.idracHost\)/g).length);   // 주소를 따로 읽는 자리가 없다
-    expect(s.match(/href=\{web\}/g)).toHaveLength(2);
+    const s = src('../idrac/IdracDetailModal.jsx'); const c = src('../idrac/IdracAddr.jsx');   // 70회차 R70W-9: 그려 보는 시험을 위해 조각으로 나눴다(rackR70Wfix1222)
+    for (const n of ['Badge', 'Cell', 'Note']) expect(s).toMatch(new RegExp(`<IdracAddr${n} host=\\{vh\\?\\.idracHost\\} />`));
+    expect(s.match(/vh\?\.idracHost/g)).toHaveLength(3);   // 주소를 따로 읽는 자리가 없다
+    for (const x of [s, c]) expect(x).not.toMatch(/`https:\/\/\$\{/);
+    expect(c.match(/= idracHostView\(host\)/g)).toHaveLength(3); expect(c.match(/href=\{web\}/g)).toHaveLength(2);
   });
 });
 
@@ -73,7 +73,7 @@ describe('69회차 R69W-1 · R69W-2 — 온보딩 적용 결과 · 보관 목록
   });
   it('④ 배선 — 화면이 보관 목록 · 되살리기 라우트 · 못 읽음 안내를 그린다', () => {
     const s = src('BmOnboardPanel.jsx');
-    expect(s).toMatch(/heldStateText\(h, agents\)/); expect(s).toMatch(/postJson\('\/tools\/bm-usage\/onboard\/held\/restore', \{ name \}\)/); expect(s).toMatch(/st\.resp\?\.heldUnreadable/);
+    expect(s).toMatch(/heldStateText\(h, agents\)/); expect(s).toMatch(/restoreHeldFlow\(name, \{ ask: \(q\) => window\.confirm\(q\), post: \(n\) => postJson\('\/tools\/bm-usage\/onboard\/held\/restore', \{ name: n \}\) \}\)/); expect(s).toMatch(/<HeldList held=\{held\} agents=\{agents\} onRestore=\{restore\} \/>/); expect(s).toMatch(/window\.confirm\(edgeRemoveAsk\(agent, name, held\)\)/); expect(s).toMatch(/st\.resp\?\.heldUnreadable/);
     // 그리드 자식이라 min-width 가 없으면 640px 표가 400px 화면을 298px 넘치게 한다(Chromium 실측)
     expect(s).toMatch(/className="bmob-held"/); expect(src('bmOnboard.css')).toMatch(/\.bmob-held\s*\{\s*min-width:\s*0;/);
   });

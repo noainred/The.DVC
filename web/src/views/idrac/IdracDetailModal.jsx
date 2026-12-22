@@ -23,7 +23,7 @@ import { fmtTrendTick } from '../tools/shared.jsx';   // ESXi 온도 추이와 *
 import { STable } from '../../components/STable.jsx';
 import { unitText } from '../unitText.js';
 import { bmcLabel } from '../tools/serverVendorText.js';
-import { idracHostView } from './idracHostView.js';   // 69회차 R69W-3: 비정규 IPv4 주소에는 링크를 만들지 않는다
+import { IdracAddrBadge, IdracAddrCell, IdracAddrNote } from './IdracAddr.jsx';   // 69회차 R69W-3: 비정규 IPv4 주소에는 링크를 만들지 않는다
 // v2.728: 부품 상태·링크·파트 장애 연결 문구(판정은 서버 — 여기는 색·문구만).
 import { partStatusBadge, linkBadge, portSpeedText, partsHeadline, failedKindsNote, statusMissingNote, partFaultNote, PART_STATE_TEXT } from './hwStatusText.js';
 import BoldText from '../../components/boldText.jsx';
@@ -266,18 +266,7 @@ export function IdracDetailModal({ server, onClose }) {
             <b style={{ fontSize: 15 }}>🖥 {server.name} — {bmcLabel(server)} 상세 / 센서</b>
             {/* iDRAC 접속 IP(v2.301, 사용자 요구) — vcenter-host 응답의 idracHost(등록 레코드 host).
                 클릭 시 iDRAC 웹 UI(https)를 새 탭으로. 레거시 값에 프로토콜이 붙어 있어도 정리해 링크. */}
-            {(() => {
-              const { text: h, web, note } = idracHostView(vh?.idracHost);
-              if (!h) return null;
-              if (!web) return <span className="badge amber" style={{ fontSize: 12, fontFamily: 'ui-monospace, monospace', whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' }} title={note || undefined}>iDRAC 주소: {h}{note ? ' — 링크 없음' : ''}</span>;
-              return (
-                <a className="badge blue" href={web} target="_blank" rel="noreferrer"
-                  style={{ fontSize: 12, fontFamily: 'ui-monospace, monospace', textDecoration: 'none' }}
-                  title="iDRAC 웹 화면을 새 탭으로 엽니다 (자체서명 인증서 경고가 나올 수 있음)">
-                  🔗 iDRAC 접속: {h}
-                </a>
-              );
-            })()}
+            <IdracAddrBadge host={vh?.idracHost} />
           </span>
           <button className="logout-btn" onClick={onClose}>닫기</button>
         </div>
@@ -416,18 +405,12 @@ export function IdracDetailModal({ server, onClose }) {
                 <div><span className="muted">모델</span><div>{[inv.system?.manufacturer, inv.system?.model].filter(Boolean).join(' ') || '—'}</div></div>
                 <div><span className="muted">서비스태그</span><div>{inv.system?.serviceTag || '—'}</div></div>
                 {/* iDRAC 접속 IP(v2.301) — 헤더 배지와 동일 소스(vh.idracHost). 스펙 그리드에도 표기(사용자 요구 화면 위치). */}
-                <div><span className="muted">iDRAC 접속(IP)</span><div>{(() => {
-                  const { text: h, web, note } = idracHostView(vh?.idracHost);
-                  if (!h) return '—';
-                  if (!web) return <span title={note || undefined}><span style={{ fontFamily: 'ui-monospace, monospace', overflowWrap: 'anywhere' }}>{h}</span>{note && <span className="muted"> (링크 없음)</span>}</span>;
-                  return <a href={web} target="_blank" rel="noreferrer" style={{ fontFamily: 'ui-monospace, monospace' }} title="iDRAC 웹 화면 새 탭">{h}</a>;
-                })()}</div></div>
+                <div><span className="muted">iDRAC 접속(IP)</span><div><IdracAddrCell host={vh?.idracHost} /></div></div>
                 <div><span className="muted">CPU</span><div>{inv.cpu?.model || '—'} {inv.cpu?.count ? <span className="muted">×{inv.cpu.count} · {inv.cpu.cores}C/{inv.cpu.threads}T</span> : ''}</div></div>
                 <div><span className="muted">메모리</span><div>{inv.memory?.totalGiB ? `${inv.memory.totalGiB} GiB` : '—'}{inv.memoryDimms?.length ? <span className="muted"> · DIMM {inv.memoryDimms.length}</span> : ''}</div></div>
                 {inv.powerCap?.limitWatts != null && <div><span className="muted">전력 한도</span><div>{inv.powerCap.limitWatts} W</div></div>}
               </div>
-              {/* 까닭은 표 아래 한 줄로 — 칸 안에 넣으면 그 줄 전체가 높아져 다른 칸이 비어 보인다(69회차 화면 확인) */}
-              {idracHostView(vh?.idracHost).note && <div className="muted" style={{ fontSize: 12, whiteSpace: 'normal', margin: '-6px 0 14px' }}>iDRAC 접속(IP): {idracHostView(vh?.idracHost).note}</div>}
+              <IdracAddrNote host={vh?.idracHost} />
 
               {statusMissingNote(invResp) && (
                 <div className="card" style={{ padding: '8px 12px', marginBottom: 12, borderLeft: '3px solid var(--amber)', fontSize: 12.5, whiteSpace: 'normal' }}>{statusMissingNote(invResp)}</div>

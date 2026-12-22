@@ -142,8 +142,9 @@ export function snapshotRegistries({ files = ['bm-storage.json', 'idrac.json', '
 /**
  * 적용 — 분석 행(new · update)만. 반환 { ok, applied:{os,idrac,tags,edge,removed}, snapshot, partial? }.
  * @param {object[]} rows  analyzeUpload(...).rows — 라우트가 서명 대조 뒤 넘긴다
+ * @param {boolean} [o.snap]  직전 등록부 스냅샷을 남길지 — 한 배포를 여러 번에 나눠 쓰는 엣지는 첫 번째에만(70회차 — 되돌릴 상태가 중간 상태로 덮였다)
  */
-export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge = false, fileSha = '' } = {}) {
+export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge = false, fileSha = '', snap = true } = {}) {
   const go0 = rows.filter((r) => (r.action === 'new' || r.action === 'update') && r.plan);
   // 감사 L-1 · 반증 F18: 범위 밖 항목과 겹친 행(분석은 '없는 것' 꼴로 보였다)은 여기서 막는다 — 어느 행인지는 말하지 않고 수만.
   const go = go0.filter((r) => !r.plan.hidden);
@@ -156,7 +157,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   if (D.BM.registryLoadError()) unread.push('bm-storage.json');
   if (D.IDR.registryLoadError()) unread.push('idrac.json');
   if (!isEdge && D.ED.edgeDeployLoadError()) unread.push('bm-onboard-edge.json');
-  if (go.some((r) => r.plan.where === 'edge' && (r.plan.moveToEdge || r.plan.moveFromEdge)) && D.HOLD.holdLoadError()) unread.push('bm-onboard-hold.json');   // 69회차: 보관하지 못하면 옮기지 않는다
+  if (go.some((r) => r.plan.where === 'edge' && r.plan.moveToEdge) && D.HOLD.holdLoadError()) unread.push('bm-onboard-hold.json');   // 69회차: 보관하지 못하면 옮기지 않는다
   if (unread.length) return { ok: false, code: 'registry-unreadable', status: 503, reason: `등록부를 읽지 못해 적용하지 않았습니다(${unread.join(', ')}).` };
 
   const osRaw = new Map(D.BM.listBmServersRaw().map((s) => [s.id, s]));
@@ -174,16 +175,12 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   for (const r of go) {
     const p = r.plan;
     if (p.where === 'edge') {
-      edgeUpserts.push({ agent: p.agent, row: { ...p.edgeRow,   // 분석이 만든 행 그대로(비교에 쓴 것과 같은 값)
-        // r3(R-N1): 묶음 행은 라우트가 소유자 등급 + OTP 를 통과시킨 뒤에만 여기 온다(plan.binds) — 그 승인을 행에 싣는다. 묶음 칸이 그대로인 행은 앞 승인을 잇는다.
-        bindOk: p.binds === true || p.edgeBindKeep === true } });
+      edgeUpserts.push({ agent: p.agent, row: p.edgeRow });   // 분석이 만든 행 그대로(비교에 쓴 것과 같은 값 · 승인 bindOk 포함 — 새 묶음(plan.binds)은 라우트가 소유자 등급 + OTP 를 통과시킨 뒤에만 여기 온다)
       if (p.moveFromEdge) edgeRemoves.push({ agent: p.moveFromEdge, name: p.name });   // 69회차: 엣지 → 다른 엣지 — 예전에는 앞 엣지 배포에 행이 남아 두 엣지가 같은 서버를 열었다
-      if (p.moveToEdge) {
-        const os = p.os?.id ? osRaw.get(p.os.id) || null : null; const idrac = p.idrac?.existing && p.idrac.id ? idrRaw.get(String(p.idrac.id)) || null : null;
-        if (os) osRemove.push(p.os.id);
-        if (idrac) idrRemove.push(p.idrac.id);
-        holds.push({ name: p.name, corp: p.vc, agent: p.agent, os, idrac });
-      } else if (p.moveFromEdge) holds.push({ name: p.name, agent: p.agent });   // 보관 중이면 기다릴 엣지만 바꾼다
+      const os = p.os?.id ? osRaw.get(p.os.id) || null : null; const idrac = p.idrac?.existing && p.idrac.id ? idrRaw.get(String(p.idrac.id)) || null : null;
+      if (os) osRemove.push(p.os.id);
+      if (idrac) idrRemove.push(p.idrac.id);
+      if (os || idrac) holds.push({ name: p.name, corp: p.vc, agent: p.agent, os, idrac });
       continue;
     }
     if (p.os) {
@@ -215,7 +212,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       if (p.purposeClearPair) tagItems.push({ key: p.purposeClearPair, purposeClear: true });
     }
   }
-  const snapshot = snapshotRegistries({ by, now, fileSha });
+  const snapshot = snap ? snapshotRegistries({ by, now, fileSha }) : null;
   const applied = { os: 0, idrac: 0, tags: 0, edge: 0, removed: 0, blocked };
   const fail = (step, reason, code = 'write-failed') => ({ ok: false, code, status: 500, partial: true, step, reason, applied, snapshot });
   try {

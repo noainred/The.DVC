@@ -113,7 +113,7 @@ test('R68W-2 ⑤ 공통 계정을 고른 행(적용이 계정 비밀번호를 �
 test('R68W-2 ④ 배선 — 분석은 등록부 판정(dropsSecret)으로 · 계정 없는 행 · 엣지 아닌 행만 · 적용은 droppedSecrets 를 센다', () => {
   const an = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/importAnalyze.js', import.meta.url), 'utf8'));
   assert.match(an, /if \(r\.dropsSecret === true && !idracAcc && exIdr && where !== 'edge'\) \{/);
-  assert.match(an, /const at = res\.warnings\.findIndex\(\(x\) => x\.code === 'idrac-cred-kept'\);\s*if \(at >= 0\) res\.warnings\[at\] = w; else res\.warnings\.push\(w\);/);
+  assert.match(an, /const at = res\.warnings\.findIndex\(\(x\) => x\.code === 'idrac-cred-kept' \|\| x\.code === 'idrac-cred-owner'\);[^\n]*\n\s*const w = \{ code: 'idrac-cred-dropped', text: WARN\[[^\n]+\] \};\s*if \(at >= 0\) res\.warnings\[at\] = w; else res\.warnings\.push\(w\);/);
   const reg = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
   assert.match(reg, /export function idracInputIssue\(body = \{\}, existing = null\) \{\s*const \[entry, err, dropped\] = normalize\(body, existing\);/);
   const run = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/onboardRun.js', import.meta.url), 'utf8'));

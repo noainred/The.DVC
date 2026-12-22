@@ -106,11 +106,13 @@ describe('R54L-1 웹 눈의 결합 문자 상한(뒤 보기)', () => {
     const n = 16384; const MK = '\u0301';
     const mk = (k) => { let s = ''; while (s.length < n) s += `a${MK.repeat(k)}`; return s.slice(0, n); };
     const base = `a${'\u200b'.repeat(n - 1)}`;
-    const fastest = (fn) => { let best = Infinity; for (let i = 0; i < 5; i += 1) { const t = performance.now(); fn(); best = Math.min(best, performance.now() - t); } return best; };
+    // 70회차: 두 글을 번갈아 재고 가장 빠른 값끼리 견준다 — 따로 다섯 번씩 재면 한쪽 묶음에만 부하가 겹쳐 ×4.03 이 나왔다(서버 전량과 동시 · 부하 없이 ×1.7~2.7 · 결함 식은 ×7 안팎)
+    const once = (fn) => { const t = performance.now(); fn(); return performance.now() - t; };
+    const ratioOf = (x, y) => { let bx = Infinity; let by = Infinity; for (let i = 0; i < 15; i += 1) { bx = Math.min(bx, once(x)); by = Math.min(by, once(y)); } return bx / Math.max(0.05, by); };
     for (const k of [29, 30, 31]) {
       const hard = mk(k);
       V.serialFold(hard); V.serialFold(base);
-      const r = fastest(() => V.serialFold(hard)) / Math.max(0.05, fastest(() => V.serialFold(base)));
+      const r = ratioOf(() => V.serialFold(hard), () => V.serialFold(base));
       expect(r, `연속 ${k}자 ×${r.toFixed(2)}`).toBeLessThan(4);
       expect(V.serialFold(hard)).toBe(S.seenText(hard).toLowerCase());
     }

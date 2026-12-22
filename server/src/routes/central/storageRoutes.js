@@ -267,14 +267,14 @@ export function registerStorageRoutes(centralRouter, deps) {
     if (verified) {
       ED.recordOnboardPull(agent, { appliedSig: String(req.query.applied || ''), version: String(req.get('x-agent-version') || ''), applied: { ok: num(req.query.ok), rejected: num(req.query.rej), removed: num(req.query.rm) },
         stateUnread: req.query.unread === '1' });
-      // 69회차 R69W-1: 옮기는 중인 중앙 항목 보관 — 지금 판을 거부 0건으로 반영했으면 지우고, 배포에서 뺀 서버는 되살린다(아래 settlePending 이 빈 엣지 항목을 지우기 전에)
+      try { ED.settlePending(agent, String(req.query.applied || '').slice(0, 64)); } catch { /* 정리 실패는 다음 인출에 다시 */ }   // 7b 반증 F14
+      // 69회차 R69W-1: 옮기는 중인 중앙 항목 보관 — 지금 판을 거부 0건으로 반영했으면 지우고, 배포에서 뺀 서버는 되살린다. 70회차 R70S-5: 제거 대기를 **먼저** 풀고 부른다(되살리는 조건 = 배포 행에도 제거 대기에도 없음)
       try {
         const HOLD = await import('../../bmusage/onboard/moveHold.js');
         const { defaultOnboardDeps } = await import('../../bmusage/onboard/onboardRun.js');
         const r = HOLD.settleHold(agent, { appliedSig: String(req.query.applied || '').slice(0, 64), rejected: num(req.query.rej) }, await defaultOnboardDeps());
-        if (r.dropped || r.restored) console.log(`[bm-onboard] ${agent.slice(0, 64)} 반영 확인 — 옮긴 중앙 항목 ${r.dropped}대 지움 · 이동 취소 ${r.restored}대 되살림`);
+        const say = HOLD.settleText(r); if (say) console.log(`[bm-onboard] ${agent.slice(0, 64)} 반영 확인 — ${say}`);
       } catch (e) { console.warn(`[bm-onboard] 중앙 항목 보관 정리 실패(다음 인출에 다시): ${String(e?.code || e?.message || e).slice(0, 120)}`); }
-      try { ED.settlePending(agent, String(req.query.applied || '').slice(0, 64)); } catch { /* 정리 실패는 다음 인출에 다시 */ }   // 7b 반증 F14
     }
     if (settingsUnreadable(res, ED.edgeDeployLoadError, '서버 등록 배포(bm-onboard-edge.json)')) return;   // 엣지는 지난 등록을 그대로 둔다
     const out = ED.deployFor(agent, { verified });

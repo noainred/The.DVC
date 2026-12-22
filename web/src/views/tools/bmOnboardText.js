@@ -64,16 +64,42 @@ export function edgeSyncText(a = {}, now = Date.now()) {
   // 69회차 R69W-1: 거부가 있는데 초록 '반영됨' 만 보이면 어디에도 등록되지 않은 서버가 정상으로 읽힌다(수를 모르면 예전 문구)
   if (a.inSync === true && Number.isFinite(a.applied?.rejected) && a.applied.rejected > 0) return { tone: 'bad', text: `반영됨 — ${numOr(a.applied.rejected)}행은 엣지가 거부했습니다(엣지 포탈에서 확인)` };
   if (a.inSync === true) return { tone: 'ok', text: '반영됨' };
-  return { tone: 'warn', text: '대기 — 엣지가 다음 인출에서 반영합니다' };
+  return { tone: 'warn', text: '대기 — 엣지가 다음 인출에서 반영합니다(계속 이 상태면 엣지 포탈의 이 화면에서 까닭을 확인하세요)' };
+}
+
+/** 중앙 등록 되살리기 결과 한 줄 — 넣지 않은 것 · 계층 승인을 다시 받아야 하는 것(70회차 R70S-5)을 함께 말한다. */
+export function restoredText(name, r = {}) {
+  if (r?.skipped && !r?.os && !r?.idrac) return `넣지 않았습니다 — ${name} 은(는) 이미 중앙에 등록되어 있습니다(지금 등록을 그대로 두고 보관만 지웠습니다)`;   // 70회차 R70W-1
+  const extra = [r?.skipped ? `이미 중앙에 등록된 ${numOr(r.skipped)}건은 넣지 않았습니다` : '', r?.inheritAsleep ? `계층 지정 키 · 계정으로 접속하던 ${numOr(r.inheritAsleep)}대는 서버 접속 화면에서 다시 승인해야 접속합니다` : ''].filter(Boolean);
+  return `되살렸습니다 — ${name}${extra.length ? `(${extra.join(' · ')})` : ''}`;
+}
+
+/** 요청 실패의 까닭 한 줄 — 서버가 준 사유가 먼저. */
+export const errText = (e) => e?.body?.reason || e?.message || String(e);
+
+/** 배포에서 뺄 때 묻는 말 — 보관 중인 중앙 등록이 있으면 그것이 어떻게 되는지도 말한다. */
+export function edgeRemoveAsk(agent, name, held = []) {
+  const k = String(name || '').toLowerCase();
+  return `${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.${(held || []).some((h) => String(h?.name || '').toLowerCase() === k) ? ' 보관 중인 중앙 등록은 엣지가 반영한 뒤 되살립니다.' : ''}`;
+}
+
+/** 보관 되살리기 한 번 — 묻고 · 부르고 · 결과를 한 줄로. 취소했으면 null(부르지 않는다). 실패를 성공으로 말하지 않는다(70회차 R70W-9 — 화면 안에 있어 시험이 없었다). */
+export async function restoreHeldFlow(name, { ask, post }) {
+  if (!ask(`${name} 의 중앙 등록을 되살립니다 — 엣지가 아직 이 서버를 수집하고 있으면 두 곳이 같은 서버를 엽니다.`)) return null;
+  try { const r = await post(name); return r?.ok === false ? `되살리지 못했습니다 — ${r.reason || r.code || '까닭을 받지 못했습니다'}` : restoredText(name, r); }
+  catch (e) { return `되살리지 못했습니다 — ${errText(e)}`; }
 }
 
 /** 엣지 포탈: 중앙이 보낸 서버 등록을 받은 결과 한 줄(69회차 R69W-1 — 중앙 화면이 '엣지 포탈에서 확인' 이라고 말한다). 받은 적이 없으면 null(절을 그리지 않는다). */
 export function edgeReceivedText(r = null) {
   if (!r) return null;
   if (r.unread === true) return { tone: 'bad', text: '받은 결과(bm-onboard-applied.json)를 읽지 못했습니다 — 몇 행을 거부했는지 모릅니다(권한 · 디스크 확인).' };
+  const counts = `적용 ${numOr(r.applied)} · 거부 ${numOr(r.rejected)} · 지움 ${numOr(r.removed)}`;
+  // 70회차 R70L-5: 실패한 적용을 앞 판의 수로 덮어 '방금 성공' 처럼 보이지 않게 — 실패는 실패라고 말하고, 수는 끝까지 적용한 판의 것이라고 적는다
+  if (r.error) return { tone: 'bad', at: r.failedAt || null, text: `마지막 적용이 끝나지 않았습니다 — ${r.error}`, prev: r.at ? `끝까지 적용한 마지막 결과: ${counts}` : '' };
   if (!r.at) return null;
   const rej = Number.isFinite(r.rejected) ? r.rejected : null;
-  return { tone: rej === null ? 'warn' : rej > 0 ? 'bad' : 'ok', text: `적용 ${numOr(r.applied)} · 거부 ${numOr(r.rejected)} · 지움 ${numOr(r.removed)}` };
+  return { tone: rej === null ? 'warn' : rej > 0 ? 'bad' : 'ok', text: counts };
 }
 
 /**

@@ -48,7 +48,7 @@ const row = (n) => ED.allEdgeRows().find((x) => x.name === n);
 const held = (n) => HOLD.holdSummary().find((x) => x.name === n);
 const seedIdr = (n, host, vc, more = {}) => assert.equal(IDR.importServers([{ id: `T-${n}`, name: n, host, username: 'root', password: `IDR-PW-${n}`, serviceTag: `T-${n}`, vcenterId: vc, ...more }], 'merge').ok, true);
 const seedOs = (n, host, vc, more = {}) => assert.equal(BM.saveBmServer({ name: n, host, username: 'mon', password: `OS-PW-${n}`, mounts: ['/data', '/db'], vcenterId: vc, note: `메모-${n}`, ...more }).ok, true);
-const settle = async (agent, rejected = 0) => { const D = await RUN.defaultOnboardDeps(); const sig = ED.sigOf(ED.edgeRowsFor(agent)); const r = HOLD.settleHold(agent, { appliedSig: sig, rejected }, D); ED.settlePending(agent, sig); return r; };
+const settle = async (agent, rejected = 0) => { const D = await RUN.defaultOnboardDeps(); const sig = ED.sigOf(ED.edgeRowsFor(agent)); ED.settlePending(agent, sig); return HOLD.settleHold(agent, { appliedSig: sig, rejected }, D); };   // 라우트와 같은 차례(제거 대기를 먼저 푼다)
 
 test('R69M-1 ① 중앙 행 — 빈 service_tag · mounts · 메모 · 켬/끔은 저장값 그대로(예전에는 태그를 지우고 mounts 를 / 로 바꿨다)', async () => {
   seedIdr('c1', 'https://10.71.1.1', 'vcC', { enabled: false }); seedOs('c1', '10.71.2.1', 'vcC', { enabled: false });

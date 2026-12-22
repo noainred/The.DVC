@@ -183,7 +183,7 @@ test('③ F3 · F4 · F10 · F16 · Q3 · F12 — os_key 만 바꾼 갱신 반�
   a = await one(['waw-db-01,KR-SEL,10.66.0.1,,,,,,,central,,,,,,'], { view: ['vcA'], owner: false });
   assert.equal(a.rows[0].plan?.hidden ?? true, true, '범위 밖 id 충돌은 숨은 겹침');
   a = await one(['zz-new,KR-SEL,10.66.0.2,glob-idrac,waw-db-01,,,,,central,,,,,,']);
-  assert.equal(a.rows[0].plan.idrac.existing, true, '전체 범위 — 같은 id 항목을 기존 항목으로 본다(새로 만들며 덮어쓰지 않는다)');
+  assert.deepEqual([a.rows[0].plan.idrac.existing, a.rows[0].plan.idrac.id], [false, 'waw-db-01-2'], '전체 범위 — 태그가 다른 항목의 id 는 피해 새로 짓는다(덮어쓰지 않는다 — 70회차 R70M-2: 예전에는 그 항목을 기존으로 보고 이 서버로 바꿨다)');
   const before = IDR.loadRegistry().find((x) => x.id === 'waw-db-01');
   a = await one(['fresh-bmc,KR-SEL,10.66.0.9,glob-idrac,,,,,,central,,,,,,']);
   a.rows[0].plan.idrac.id = 'waw-db-01';   // 분석과 적용 사이에 같은 id 가 생긴 경우를 흉내
@@ -494,7 +494,7 @@ test('⑪ r3 R-N1(h20) — 등록부 choke point: 묶음 쓰기는 bindApproved 
   a = await dep('eb1,KR-EDGE,,,,10.92.0.66,22,glob-ops,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
   assert.equal(a.rows[0].code, 'bind-owner-only', '비소유자가 배포 행 주소를 바꾸면 거부');
   a = await dep('eb1,KR-EDGE,,,,10.92.0.66,22,,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
-  assert.equal(a.rows[0].code, 'bind-owner-only', '엣지에서 무엇이 이어질지 모르는 행(os_cred 빈칸 + os_key)은 묶음으로 본다');
+  assert.equal(a.rows[0].code, 'os-cred-empty', '주소가 바뀌면 os_cred 빈칸을 잇지 않는다 — 소유자에게도 거부(70회차: 묶음 여부는 배포할 행의 칸으로만 본다)');
   // 묶음 칸이 바뀐 비묶음 갱신(공통 계정 떼기 → 개별 계정)은 앞 승인을 잇지 않는다 · 처음부터 비묶음인 행도 bindOk 없음
   a = await dep('eb1,KR-EDGE,,,,10.92.0.1,22,개별:mon,,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
   assert.equal(a.rows[0].plan.binds, false, JSON.stringify(a.rows[0]));
@@ -503,10 +503,10 @@ test('⑪ r3 R-N1(h20) — 등록부 choke point: 묶음 쓰기는 bindApproved 
   // 69회차 R69M-1: 같은 주소의 os_cred 빈칸은 배포 행의 값(개별:mon)을 그대로 적은 것과 같다 — 엣지는 '개별:mon' 을 받으므로 앞 공통 계정을 잇지 않는다(비밀을 묶지 않는다)
   a = await dep('eb1,KR-EDGE,,,,10.92.0.1,22,,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
   assert.equal(a.rows[0].code, '', JSON.stringify(a.rows[0])); assert.equal(a.rows[0].plan.binds, false); assert.equal(a.rows[0].plan.edgeRow.osUser, 'mon'); assert.equal(a.rows[0].plan.edgeRow.osCred, '');
-  // 배포 행에도 계정이 없으면(옛 배포) 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 잇는 행은 여전히 묶음
+  // 배포 행에도 계정이 없으면(옛 배포) 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 누구에게나 거부(엣지도 os-cred-empty 로 거부한다)
   ED.applyEdgeChanges({ upserts: [{ agent: 'edge-r3', row: { name: 'eb3', corp: 'vcE', osHost: '10.92.0.3', mounts: ['/'] } }] }, { by: 'own' });
   a = await dep('eb3,KR-EDGE,,,,10.92.0.3,22,,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf, owner: false }) });
-  assert.equal(a.rows[0].code, 'bind-owner-only', '배포 행이 공통 계정을 안 써도 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 잇는 행은 묶음');
+  assert.equal(a.rows[0].code, 'os-cred-empty', '배포 행이 공통 계정을 안 써도 엣지 쪽 기존 항목에서 무엇이 이어질지 모른다 — 적으라고 거부한다');
   a = await dep('eb2,KR-EDGE,,,,10.92.0.2,22,개별:mon,password,edge,,,,/,,', { ctx: await ctxOf({ edgeOf }) });
   assert.equal(RUN.applyOnboard(a.rows, { D, by: 'own' }).ok, true);
   assert.equal(ED.edgeRowsFor('edge-r3').find((x) => x.name === 'eb2').bindOk, false, '비묶음 행은 승인 표지가 없다');
@@ -535,7 +535,7 @@ test('⑫ r3 소스 스윕 — bindApproved 는 등록부(읽기) · bm-storage 
   assert.deepEqual(run.match(/bindApproved[^\n,]*/g), ['bindApproved: p.binds === true'], '온보딩 적용은 판정(plan.binds — 라우트가 소유자 + OTP 를 통과시킨 행)만');
   const ea = stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/edgeApply.js'), 'utf8'));
   assert.match(ea, /ownerTier: \(row\) => row\?\.flags\?\.bindOk === true/); assert.doesNotMatch(ea, /ownerTier:\s*true/);
-  assert.deepEqual(has(/bindOk/).sort(), ['bmusage/onboard/edgeApply.js', 'bmusage/onboard/edgeDeploy.js', 'bmusage/onboard/importAnalyze.js', 'bmusage/onboard/onboardRun.js']);
+  assert.deepEqual(has(/bindOk/).sort(), ['bmusage/onboard/edgeApply.js', 'bmusage/onboard/edgeDeploy.js', 'bmusage/onboard/importAnalyze.js']);   // 70회차 R70S-1: 적용(onboardRun)은 분석이 만든 배포 행을 그대로 쓴다 — 승인 표지를 따로 세우지 않는다
   // 판정 코어 하나 — 라우트 · 등록부 · 분석이 bindRule 을 쓰고, 예전 판정 조각(bindOs · osSameAddr · 라우트의 moved 계산)은 남지 않는다
   for (const f of ['bmstor/registry.js', 'routes/api/bmstor.js', 'bmusage/onboard/importAnalyze.js']) assert.match(fs.readFileSync(path.join(SRC, f), 'utf8'), /bindRule\.js/, f);
   assert.doesNotMatch(stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/importAnalyze.js'), 'utf8')), /\bbindOs\b|osSameAddr|idrSameAddr/);

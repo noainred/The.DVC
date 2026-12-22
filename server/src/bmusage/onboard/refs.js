@@ -18,7 +18,7 @@ import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
 import { addrKey } from './bindRule.js';
-import { heldRefs, holdLoadError } from './moveHold.js';
+import { heldOsRefs, heldRefs, holdLoadError } from './moveHold.js';
 import { parsePrivateKey } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
 import { keyPlacementIssue, lostFeatures, featureLabels, keyShape, keyWriteIssue, accountCorpOk } from './placement.js';
@@ -194,6 +194,10 @@ export function accountUseIssue(before, after = {}) {
   let servers;
   try { if (registryLoadError()) throw new Error('unread'); servers = listBmServersRaw(); }
   catch { return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 이 계정을 쓰는 서버를 모릅니다 — 저장하지 않았습니다.' }; }
+  // 70회차 R70S-4: 엣지로 옮기는 중이라 보관한 중앙 항목도 센다(refUsage 와 같다) — 빼면 다른 법인으로 옮긴 계정의 비밀번호가 되살린 서버로 갔다.
+  const held = heldOsRefs();
+  if (holdLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을 읽지 못해 이 계정을 쓰는 서버를 모릅니다 — 저장하지 않았습니다.' };
+  servers = servers.concat(held);
   const using = servers.filter((s) => t(s.credRef) === before.id);
   if (!using.length) return null;
   const keyOf = (acc) => (acc && acc.kind === 'os' && t(acc.keyRef) ? keyShape(KS.keyById(acc.keyRef)) : null);

@@ -43,9 +43,9 @@ test('R69M-3 ① 행은 남고 한쪽이 빠지면 그 쪽만 지운다 — 다�
 test('R69M-3 ② 거부된 행도 빠진 쪽은 지운다(배포가 그 쪽을 담지 않는다) · 지우기가 실패하면 서명을 보고하지 않고 다음에 다시 지운다', async () => {
   await apply([R('c', 3)]); assert.deepEqual(names(), ['c', 'c,hand']);
   const bad = { ...R('c', 3, { os: false }), idracCred: 'no-such' };
-  const before = state().sig;
+  assert.notEqual(state().sig, '');
   let r = await apply([bad], { D: { ...D, BM: { ...D.BM, applyBmServerBatch: (a, o) => (o?.removeIds?.length ? { ok: false } : D.BM.applyBmServerBatch(a, o)) } } });
-  assert.equal(r.ok, false); assert.equal(state().sig, before, '새 서명을 남기지 않는다 — 중앙은 보관을 정리하지 않는다'); assert.equal(state().created.c.osRow, true); assert.deepEqual(names(), ['c', 'c,hand']);
+  assert.equal(r.ok, false); assert.equal(state().sig, '', '서명을 비운다(70회차 R70L-2 — 앞 판 서명을 남기면 배포가 앞 판과 같아질 때 다시 보지 않는다)'); assert.equal(state().created.c.osRow, true); assert.deepEqual(names(), ['c', 'c,hand']);
   r = await apply([bad]); assert.equal(r.rejected, 1); assert.equal(r.removed, 1); assert.deepEqual(names(), ['c', 'hand']); assert.equal('os' in state().created.c || 'osRow' in state().created.c, false);
   await apply([]);
 });
@@ -82,7 +82,7 @@ test('R69M-4 ① 이름을 바꿔 다시 올린 행 — 앞 항목(같은 id)이
   let r = await apply([ren, R('keep', 6)]); assert.deepEqual([r.rejected, r.removed], [0, 0], JSON.stringify(r));
   assert.deepEqual(names(), ['keep,new', 'hand,keep,new']);
   assert.deepEqual([IDR.loadRegistry().find((x) => x.name === 'new').id, BM.listBmServersRaw().find((x) => x.name === 'new').id], id0);
-  assert.deepEqual(Object.keys(state().created).sort(), ['keep', 'new']); assert.deepEqual(state().created.new, { idrac: id0[0], idracRow: true, os: id0[1], osRow: true });
+  assert.deepEqual(Object.keys(state().created).sort(), ['keep', 'new']); assert.deepEqual(state().created.new, { idrac: id0[0], idracRow: true, os: id0[1], osRow: true, tag: 't-old' });
   // 한쪽만 새 이름으로 — 담기지 않은 쪽은 앞 이름과 함께 지운다
   r = await apply([{ ...R('third', 5, { os: false }), serviceTag: 'T-old' }, R('keep', 6)]); assert.deepEqual([r.rejected, r.removed], [0, 1]); assert.deepEqual(names(), ['keep,third', 'hand,keep']);
   r = await apply([R('keep', 6)]); assert.equal(r.removed, 1); assert.deepEqual(names(), ['keep', 'hand,keep']);

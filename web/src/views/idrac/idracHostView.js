@@ -5,11 +5,14 @@
  */
 import { ipv4Noncanon, splitHost, IPV4_NONCANON_NOTE } from '../tools/bmFolders/hwText.js';
 
+const MAX_LEN = 300;
 const DOTTED = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 /** @returns {{ text:string, web:string, note:string }} text 빈 글 = 주소 없음 · web 빈 글 = 링크를 만들지 않는다(note 가 까닭) */
 export function idracHostView(idracHost) {
-  const text = String(idracHost || '').slice(0, 300).replace(/^https?:\/\//i, '').replace(/\/{1,300}$/, '');
+  // 자른 글자로 링크를 만들면 적은 것과 다른 주소다(70회차) — 등록 상한(300자)을 넘는 값은 글자만 보인다
+  if (String(idracHost || '').length > MAX_LEN) return { text: String(idracHost).slice(0, MAX_LEN), web: '', note: '주소가 너무 길어 링크를 만들지 않습니다.' };
+  const text = String(idracHost || '').replace(/^https?:\/\//i, '').replace(/\/{1,300}$/, '');
   if (!text) return { text: '', web: '', note: '' };
   // 이름 부분만(경로 · 사용자 정보를 뗀다) — 브라우저도 이 부분만 주소로 읽는다
   const name = text.split(/[/\\?#]/)[0].split('@').pop();

@@ -5,7 +5,9 @@
  *   공통 계정이 없다 · 자기 법인이 아니다) 서버가 **양쪽에서** 사라지고, 엣지 보고는 수 · 서명뿐이라 중앙 화면은 '반영됨' 이었다.
  *  이제 중앙 항목은 등록부에서 이 파일로 **옮겨 두고**(수집 · 목록에서는 빠진다 = 꺼 둔 상태 — 같은 서버를 두 곳이 열지 않는다):
  *   · 그 엣지가 지금 배포 판(서명)을 **거부 0건**으로 반영했다고 알리면 지운다 · 거부가 있거나 수를 못 읽었으면 그대로 둔다(화면이 말한다).
- *   · 배포 행을 빼면(이동 취소) 엣지가 그 판을 반영한 뒤 중앙 등록부로 **되살린다** — 엣지가 답하지 않으면 관리자가 화면에서 되살린다.
+ *   · 배포 행을 빼면(이동 취소) **어느 엣지의 배포 행에도 제거 대기에도 그 이름이 없을 때** 중앙 등록부로 되살린다 — 엣지가 답하지 않으면 관리자가 화면에서 되살린다.
+ *     (70회차 R70S-5: 예전에는 보관이 '기다릴 엣지' 를 따로 적어, A 이동을 취소하고 B 로 다시 올렸다 빼면 B 가 아직 여는 서버를 A 의 보고가 되살렸다. 되살리는 조건은 배포 목록의 지금 상태에서만 읽는다.)
+ *   · 되살린 OS 항목의 **계층 지정 승인은 잠든다**(R70S-4 — 보관 동안 지정이 바뀌어도 확인 대상이 아니었다). 공통 계정 저장의 법인 · 종류 확인(refs.accountUseIssue)은 보관 항목도 센다.
  *  등록부 안에 '사용 안 함' 으로 남기지 않는 까닭: 등록부와 엣지 서버 목록을 합치는 화면 · 집계가 서른 곳이 넘어, 꺼 둔 항목이 엣지의 산 서버를 가리거나(같은 id) 같은 장비를
  *   두 대로 세었다(랙 실장도는 시리얼 겹침으로 잇지 않는다).
  *
@@ -72,7 +74,14 @@ function save(items) {
 
 /** 화면 · 감사용 — 비밀 · 주소 없음. */
 export function holdSummary() {
-  return load().items.map((x) => ({ name: x.name, corp: x.corp, agent: x.agent, at: x.at || null, os: !!x.os, idrac: !!x.idrac }));
+  return load().items.map((x) => {
+    const corps = [...new Set([x.os, x.idrac].filter(Boolean).map((e) => t(e.vcenterId)))];   // 되살아날 곳(원래 등록의 법인) — 조회 · 쓰기 권한은 이 법인 전부로 본다('' = 귀속 없음)
+    return { name: x.name, corp: corps[0] || '', corps, agent: x.agent, at: x.at || null, os: !!x.os, idrac: !!x.idrac };
+  });
+}
+/** 공통 계정 저장 판정(refs.accountUseIssue)용 — 보관 중인 OS 항목의 참조 칸(비밀 · 주소 없음). */
+export function heldOsRefs() {
+  return load().items.filter((x) => x.os).map(({ os }) => ({ vcenterId: t(os.vcenterId), name: t(os.name), credRef: t(os.credRef), keyRef: t(os.keyRef), osAuth: t(os.osAuth), os: t(os.os) }));
 }
 
 /** 분석용 — 이름 · 법인 · 태그 · 주소(배포 행과 같은 칸 이름). 계정 · 비밀 없음 — 응답으로 내보내지 말 것(주소는 holdSummary 에 없다). */
@@ -93,7 +102,6 @@ export function heldRefs() {
 
 /**
  * 보관에 더한다(중앙 등록부에서 빼기 **전에** 부른다 — 여기서 실패하면 아무것도 지우지 않는다). 같은 이름이 있으면 새로 온 쪽만 바꾼다(다시 적용한 이동).
- *  중앙 항목이 없는 행(엣지 → 다른 엣지)은 이미 보관된 이름이면 기다릴 엣지만 바꾼다 — 배포에서 빼면 그 엣지가 반영한 뒤에 되살린다.
  * @returns {{ok:true, added:number, undo:()=>void}|{ok:false, code:string, reason:string}}
  */
 export function addHold(incoming = [], { by = '', now = Date.now() } = {}) {
@@ -101,60 +109,70 @@ export function addHold(incoming = [], { by = '', now = Date.now() } = {}) {
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: `중앙 항목 보관 파일(${HOLD_FILE_NAME})을 읽지 못해 옮기지 않았습니다.` };
   const prev = cache.items;
   const next = new Map(prev.map((x) => [lc(x.name), x]));
-  let added = 0; let moved = 0;
+  let added = 0;
   for (const it of incoming) {
     const os = entryOf(it.os); const idrac = entryOf(it.idrac);
-    if (!lc(it.name)) continue;
+    if (!lc(it.name) || (!os && !idrac)) continue;
     const old = next.get(lc(it.name));
-    if (!os && !idrac) { if (old && old.agent !== lc(it.agent)) { next.set(lc(it.name), { ...old, agent: lc(it.agent) }); moved += 1; } continue; }
     next.set(lc(it.name), { name: String(it.name), corp: String(it.corp || ''), agent: lc(it.agent), at: now, by: String(by || '').slice(0, 64), os: structuredClone(os) || old?.os || null, idrac: structuredClone(idrac) || old?.idrac || null });
     added += 1;
   }
   if (next.size > MAX_HOLD) return { ok: false, code: 'too-many', reason: `옮기는 중인 중앙 항목 보관은 ${MAX_HOLD.toLocaleString()}대까지입니다.` };
-  if (added || moved) save([...next.values()]);
-  return { ok: true, added, undo: () => { if (added || moved) save(prev); } };
+  if (added) save([...next.values()]);
+  return { ok: true, added, undo: () => { if (added) save(prev); } };
 }
 
-/** 보관 항목을 중앙 등록부로 되살리고 보관에서 뺀다. 그 사이 같은 id · 같은 주소로 다시 등록된 것은 넣지 않는다(지금 등록부가 진실). */
+/** 보관 항목을 중앙 등록부로 되살리고 보관에서 뺀다. 그 사이 같은 서버로 다시 등록된 것은 넣지 않는다(지금 등록부가 진실 — 판정 restorePlan.js). servers = 하나라도 넣은 서버 수. */
 function giveBack(items, { BM, IDR }) {
   const os = items.map((x) => x.os).filter(Boolean); const idrac = items.map((x) => x.idrac).filter(Boolean);
-  const out = { os: 0, idrac: 0, skipped: 0 };
+  const out = { os: 0, idrac: 0, skipped: 0, inheritAsleep: 0, servers: 0 }; const put = new Set();
   for (const [k, list, reg] of [['os', os, BM], ['idrac', idrac, IDR]]) {
     if (!list.length) continue;
     const r = reg.restoreServersRaw(list);
     if (!r.ok) return { ok: false, code: r.code, reason: r.reason, ...out };
-    out[k] = r.restored.length; out.skipped += r.skipped.length;
+    const not = new Set(r.skipped.map(String));
+    for (const x of items) if (x[k] && !not.has(String(x[k].id))) put.add(lc(x.name));
+    out[k] = r.restored.length; out.skipped += r.skipped.length; out.inheritAsleep += r.inheritAsleep || 0;
   }
   const gone = new Set(items.map((x) => lc(x.name)));
   save(cache.items.filter((x) => !gone.has(lc(x.name))));
-  return { ok: true, ...out };
+  return { ok: true, ...out, servers: put.size };
 }
 
 /**
- * 엣지 인출(검증된 이름)이 알린 적용 결과로 보관을 정리한다 — `settlePending` **앞에서** 부른다(그 함수는 빈 엣지 항목을 지운다).
- *  · 서명이 지금 배포 판이 아니면 아무것도 하지 않는다. 행이 남아 있는 서버는 거부가 정확히 0 일 때만 지운다(null = 못 읽음 — 0 이 아니다).
- *  · 배포에서 뺀 서버(어느 엣지 행에도 없다)는 되살린다 — 이 판에는 그 서버가 없으므로 거부 수와 무관하다.
- *  · 다른 엣지로 옮겨 간 서버는 그 엣지의 보고를 기다린다(행의 지금 주인으로 본다).
- *  · 행이 iDRAC · OS 중 한쪽만 담고 있으면 담기지 않은 쪽은 지우지 않고 되살린다 — 엣지는 그 쪽을 등록한 적이 없다(배포에서 뺐다가 한쪽만 다시 올린 경우).
- * @returns {{ok:boolean, dropped:number, restored:number, code?:string}}
+ * 엣지 인출(검증된 이름)이 알린 적용 결과로 보관을 정리한다 — `settlePending` **뒤에** 부른다(그 엣지의 제거 대기가 이 보고로 풀린다).
+ *  · 배포 행이 있는 서버: 그 행의 엣지가 **지금 판(서명)을 거부 0건**으로 알렸을 때만 — 행이 담은 쪽은 지운다 · 담지 않은 쪽은 되살린다(엣지는 그 쪽을 등록한 적이 없거나 이 판에서 지웠다). null = 못 읽음 — 0 이 아니다.
+ *  · 배포 행이 없는 서버: 어느 엣지의 **제거 대기에도** 없으면 되살린다(보고한 엣지 · 거부 수와 무관 — 아직 여는 엣지가 없다). 대기가 남았으면 그 엣지가 반영할 때까지 기다린다.
+ * @returns {{ok:boolean, dropped:number, restored:number, skipped?:number, code?:string}}  restored = 하나라도 되살린 서버 수(70회차 R70W-1 — 예전에는 넣지 않은 것도 셌다) · skipped = 이미 등록되어 넣지 않은 등록 수
  */
 export function settleHold(agent, { appliedSig = '', rejected = null } = {}, { ED, BM, IDR }) {
   const none = { ok: true, dropped: 0, restored: 0 };
   if (!load().items.length && !loadErr.get()) return none;
   if (loadErr.get() || ED.edgeDeployLoadError()) return { ok: false, dropped: 0, restored: 0, code: 'registry-unreadable' };
   const a = lc(agent);
-  if (!a || String(appliedSig || '') !== ED.sigOf(ED.edgeRowsFor(a))) return none;
+  const done = !!a && rejected === 0 && String(appliedSig || '') === ED.sigOf(ED.edgeRowsFor(a));   // 이 엣지가 지금 판을 남김없이 받았다
   const holder = new Map(ED.allEdgeRows().map((r) => [lc(r.name), r]));
-  const left = (x) => { const r = holder.get(lc(x.name)); return { ...x, os: t(r.osHost) ? null : x.os, idrac: t(r.idracHost) ? null : x.idrac }; };   // 이 행이 담지 않은 쪽
-  const mine = rejected === 0 ? cache.items.filter((x) => holder.has(lc(x.name)) && lc(holder.get(lc(x.name)).agent) === a) : [];
-  const part = mine.map(left).filter((x) => x.os || x.idrac); const partNames = new Set(part.map((x) => lc(x.name)));
-  const back = [...cache.items.filter((x) => !holder.has(lc(x.name)) && x.agent === a), ...part];
-  const gone = new Set(mine.filter((x) => !partNames.has(lc(x.name))));
-  if (gone.size) save(cache.items.filter((x) => !gone.has(x)));
-  const dropped = gone.size;
+  const waiting = new Set(ED.allPendingRemovals().map((r) => lc(r.name)));
+  const keep = []; const back = []; let dropped = 0; let cut = false;
+  for (const x of cache.items) {
+    const r = holder.get(lc(x.name));
+    if (r && !(done && lc(r.agent) === a)) { keep.push(x); continue; }
+    const left = r ? { ...x, os: t(r.osHost) ? null : x.os, idrac: t(r.idracHost) ? null : x.idrac } : x;   // 행이 담은 쪽은 엣지가 받았다
+    if (left.os !== x.os || left.idrac !== x.idrac) cut = true;
+    if (!left.os && !left.idrac) dropped += 1;
+    else if (waiting.has(lc(x.name))) keep.push(left);
+    else back.push(left);
+  }
+  if (cut) save([...keep, ...back]);
   if (!back.length) return { ok: true, dropped, restored: 0 };
   const r = giveBack(back, { BM, IDR });
-  return r.ok ? { ok: true, dropped, restored: back.length } : { ok: false, dropped, restored: 0, code: r.code };
+  return r.ok ? { ok: true, dropped, restored: r.servers, skipped: r.skipped } : { ok: false, dropped, restored: 0, code: r.code };
+}
+
+/** 정리 결과 한 줄(콘솔) — 한 일이 없으면 ''. 넣지 않은 것만 있어도 말한다(보관이 지워졌다). */
+export function settleText(r = {}) {
+  if (!r.dropped && !r.restored && !r.skipped) return '';
+  return `옮긴 중앙 항목 ${r.dropped || 0}대 지움 · 이동 취소 ${r.restored || 0}대 되살림${r.skipped ? ` · 이미 중앙에 등록되어 넣지 않은 등록 ${r.skipped}건` : ''}`;
 }
 
 /** 관리자가 한 대를 되살린다(엣지가 답하지 않을 때). 배포 행이 남아 있으면 거절 — 먼저 빼야 두 곳이 같은 서버를 열지 않는다. */

@@ -25,6 +25,7 @@ import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
 import { sanitizeMounts } from './collect.js';
 import { accessMoved } from '../util/secretCarry.js'; // v2.607 LEFT2607-06
 import { normalizeBmGroups, groupsOf } from './agg.js';
+import { planRestore } from '../bmusage/onboard/restorePlan.js';
 import { datacenterInputIssue } from './corp.js'; // v2.915: 법인(선택) — 설계 bm-san-compare §4.4
 import { bindOfWrite, addrKey } from '../bmusage/onboard/bindRule.js'; // 7b r3(R-N1): 비밀을 주소에 묶는 판정 하나(choke point)
 
@@ -280,21 +281,20 @@ export function applyBmServerBatch(inputs = [], { now = Date.now(), removeIds = 
 
 /**
  * 69회차 R69W-1: 보관해 둔 항목(중앙 → 엣지 이동 취소)을 **원래 모습 그대로** 되살린다 — 부르는 곳은 `bmusage/onboard/moveHold.js` 하나.
- *   이 등록부에 있던 (주소 · 키 · 공통 계정) 묶음 그대로라 새 묶음이 아니다(choke point 를 지나지 않는다). 같은 id · 같은 주소(host:port)가 이미 있으면 넣지 않는다.
+ *   이 등록부에 있던 (주소 · 키 · 공통 계정) 묶음 그대로라 새 묶음이 아니다(choke point 를 지나지 않는다).
+ *   무엇을 넣지 않는지(같은 서버가 이미 있다)는 `onboard/restorePlan.js`(iDRAC 등록부와 같은 판정).
+ *   70회차 R70S-4(메인 재현): **계층 지정 승인은 되살리지 않는다**(141회차 규칙 — 승인은 효력을 잃는 쓰기에서 죽는다). 등록부에서 빠진 동안 지정을 바꾸는 저장은 이 서버를 확인 대상으로 세지 않아,
+ *   되살아난 승인이 한 번도 대 보지 않은 계정의 비밀번호를 보냈다. 다시 물려받으려면 소유자 + OTP 승인.
  */
 export function restoreServersRaw(entries = []) {
   const data = load();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'OS 계정 등록부(bm-storage.json)를 읽지 못해 되살리지 않았습니다.' };
   const before = data.servers;
-  const addr = (s) => `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}`;
-  const ids = new Set(before.map((s) => String(s.id))); const addrs = new Set(before.map(addr));
-  const add = []; const skipped = [];
-  for (const e of Array.isArray(entries) ? entries : []) {
-    if (ids.has(String(e.id)) || addrs.has(addr(e))) { skipped.push(e.id); continue; }
-    ids.add(String(e.id)); addrs.add(addr(e)); add.push(structuredClone(e));
-  }
-  if (add.length) { data.servers = before.concat(add); try { persist(); } catch (e) { data.servers = before; throw e; } }
-  return { ok: true, restored: add.map((s) => s.id), skipped };
+  const p = planRestore(before, entries, { addrOf: (s) => `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}`, isStub: (s) => s.addrOnly === true });
+  let inheritAsleep = 0;
+  for (const s of p.add) { if (inheritActive(s)) inheritAsleep += 1; settleInherit(s, false); }
+  if (p.add.length) { data.servers = before.concat(p.add); try { persist(); } catch (e) { data.servers = before; throw e; } }
+  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, inheritAsleep };
 }
 
 /** 7b: 키 · 공통 계정 참조 수(사용처) — 원본에서 센다. */

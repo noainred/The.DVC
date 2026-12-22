@@ -28,6 +28,9 @@ let cache = null;
 const loadErr = makeLoadError();
 export function edgeDeployLoadError() { load(); return loadErr.get(); }
 
+/** 제거 대기 한 줄 — 70회차 R70L-7: 태그 · 주소도 적는다(이름만 대조해, 이름을 바꾸면 엣지가 아직 여는 서버를 중앙에 또 등록할 수 있었다). 계정 · 비밀 없음. */
+const pendingOf = (x, at) => ({ name: String(x.name).slice(0, 128), corp: String(x.corp || '').slice(0, 128), at,
+  ...Object.fromEntries(['serviceTag', 'idracHost', 'osHost'].filter((k) => typeof x[k] === 'string' && x[k]).map((k) => [k, x[k].slice(0, 2048)])), ...(x.osHost ? { osPort: Number(x.osPort) || 22 } : {}) });
 /** 파일 글 → { agents }(형식 검사 포함 — 던지면 손상: jsonFileLoad 가 보존본으로 옮긴다). */
 function parseEdgeFile(text) {
   const j = parseJsonObject(text);
@@ -42,7 +45,7 @@ function parseEdgeFile(text) {
     }, k)).filter((r) => r.name);
     // 반증 F14: 배포에서 뺐지만 엣지가 아직 반영(적용 서명 확인)하지 않은 행 — 그 동안 같은 서버의 central 등록을 막는다.
     const pending = (Array.isArray(v.pending) ? v.pending : []).filter((x) => x && typeof x === 'object' && x.name).slice(0, MAX_EDGE_ROWS)
-      .map((x) => ({ name: String(x.name).slice(0, 128), corp: String(x.corp || '').slice(0, 128), at: Number(x.at) > 0 ? Number(x.at) : 0 }));
+      .map((x) => pendingOf(x, Number(x.at) > 0 ? Number(x.at) : 0));
     agents[k] = { rows, pending, at: Number(v.at) > 0 ? Number(v.at) : 0, by: String(v.by || '').slice(0, 64) };
   }
   return { agents };
@@ -96,7 +99,7 @@ export function applyEdgeChanges({ upserts = [], removes = [] } = {}, { by = '',
     const n = lc(name);
     const gone = next[a].rows.filter((r) => lc(r.name) === n);
     next[a].rows = next[a].rows.filter((r) => lc(r.name) !== n);
-    if (gone.length) { touched.add(a); for (const g of gone) next[a].pending.push({ name: g.name, corp: g.corp, at: now }); }
+    if (gone.length) { touched.add(a); for (const g of gone) next[a].pending.push(pendingOf(g, now)); }
   }
   for (const { agent, row } of upserts) {
     const a = lc(agent); if (!a) continue;

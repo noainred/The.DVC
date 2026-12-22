@@ -75,6 +75,10 @@ export function runGate(mw, req) {
  */
 export async function isOwnerTier(req) { return !settingsOwnerGradeDenial(req); }
 
+const rowInView = (req, snap, scoped) => (r) => (r.corp ? inUserScope(req.user, snap, r.corp) : !scoped);   // 행의 법인이 조회 범위 안인가(귀속 없음은 전체 범위만)
+/** 보관 항목은 원래 등록(OS · iDRAC)의 법인으로 되살아난다 — 그 법인 전부가 범위 안이어야 한다(귀속 없음은 전체 범위만). */
+const heldInScope = (x, inScope, full) => x.corps.every((c) => (c ? inScope(c) : full));
+
 export function registerBmOnboard(api, deps = {}) {
   /* ── SSH 키 저장소 ─────────────────────────────────────────────── */
   api.get('/tools/bm-usage/ssh-keys', adminOnly, toolsPerm, (req, res) => {
@@ -274,7 +278,11 @@ export function registerBmOnboard(api, deps = {}) {
       const s = (await import('../../bmusage/onboard/edgeApply.js')).edgeAppliedSummary();
       const snap = store.get(); const scoped = !!scopedVcenterIds(req.user, snap);
       res.set('Cache-Control', 'no-store');
-      return res.json({ ok: true, edge: true, agents: [], received: { ...s, rejects: s.rejects.filter((r) => (r.corp ? inUserScope(req.user, snap, r.corp) : !scoped)) } });
+      // 70회차 R70L-5: 적용까지 가지 못한 인출(통신 · 수집 법인 없음 · 등록부 못 읽음)도 실패로 보인다 — 상태 파일에는 앞 판의 수만 있다
+      const last = (await import('../../agent/bmOnboardPull.js')).bmOnboardPullStatus().last;
+      const pullErr = !s.error && last && last.ok === false && !last.skipped ? { error: String(last.error || last.note || '인출 실패').slice(0, 200), failedAt: last.at || null } : {};
+      const seen = rowInView(req, snap, scoped);
+      return res.json({ ok: true, edge: true, agents: [], received: { ...s, ...pullErr, rejects: s.rejects.filter(seen), left: s.left.filter(seen) } });
     }
     const e = ED.edgeDeployLoadError();
     if (e) return res.status(503).json({ ok: false, code: 'registry-unreadable', registryUnreadable: true, reason: `엣지 배포 목록(${ED.EDGE_FILE_NAME})을 읽지 못했습니다.` });
@@ -293,9 +301,12 @@ export function registerBmOnboard(api, deps = {}) {
     let minEdgeVersion = '';
     try { minEdgeVersion = (await import('../../central/featureMinEdgeVersion.js')).stage7bMinEdgeVersion(); } catch { minEdgeVersion = ''; }
     res.set('Cache-Control', 'no-store');
-    // 69회차 R69W-1: 옮기는 중인 중앙 항목(보관 — 비밀 · 주소 없음). 범위는 행과 같다(법인 조회 범위 · 귀속 없는 것은 전체 범위만).
-    const onRow = new Set(ED.allEdgeRows().map((r) => r.name.toLowerCase()));
-    const held = HOLD.holdSummary().filter((x) => (x.corp ? inUserScope(req.user, snap, x.corp) : !scoped)).map((x) => ({ ...x, onRow: onRow.has(x.name.toLowerCase()) }));
+    // 69회차 R69W-1: 옮기는 중인 중앙 항목(보관 — 비밀 · 주소 없음). 범위는 되살아날 곳(원래 등록의 법인) 전부의 조회 범위 · 귀속 없는 것은 전체 범위만.
+    //   agent = 지금 기다리는 엣지(배포 행이 있으면 그 엣지 · 뺐으면 제거 대기가 남은 엣지 — 70회차: 처음 옮긴 엣지가 아니다)
+    const rowAgent = new Map(ED.allEdgeRows().map((r) => [r.name.toLowerCase(), r.agent]));
+    const waits = new Map(); for (const p of ED.allPendingRemovals()) { const k = p.name.toLowerCase(); waits.set(k, [...new Set([...(waits.get(k) || []), p.agent])]); }
+    const held = HOLD.holdSummary().filter((x) => heldInScope(x, (c) => inUserScope(req.user, snap, c), !scoped))
+      .map(({ corps: _c, ...x }) => { const k = x.name.toLowerCase(); return { ...x, onRow: rowAgent.has(k), agent: rowAgent.get(k) || (waits.get(k) || []).join(' · ') || x.agent }; });
     res.json({ ok: true, agents, minEdgeVersion, held, ...(HOLD.holdLoadError() ? { heldUnreadable: true } : {}) });
   });
 
@@ -320,12 +331,13 @@ export function registerBmOnboard(api, deps = {}) {
     if (rejectNonText(res, b, ['name'])) return undefined;
     const name = t(b.name, 128);
     const snap = store.get();
+    if (HOLD.holdLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', registryUnreadable: true, reason: `중앙 항목 보관 파일(${HOLD.HOLD_FILE_NAME})을 읽지 못했습니다 — 파일 권한 · 디스크를 확인하세요.` });   // 70회차 R70W-9: '없는 항목'(404)이 아니라 못 읽음이다
     const it = HOLD.holdSummary().find((x) => x.name.toLowerCase() === name.toLowerCase());
-    if (!it || (it.corp ? !inUserScope(req.user, snap, it.corp) : !!scopedVcenterIds(req.user, snap))) return res.status(404).json({ ok: false, reason: '보관 중인 항목을 찾을 수 없습니다.' });
-    if (it.corp ? !inUserWriteScope(req.user, snap, it.corp) : !isFullReadWriteScope(req.user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
+    if (!it || !heldInScope(it, (c) => inUserScope(req.user, snap, c), !scopedVcenterIds(req.user, snap))) return res.status(404).json({ ok: false, reason: '보관 중인 항목을 찾을 수 없습니다.' });
+    if (!heldInScope(it, (c) => inUserWriteScope(req.user, snap, c), isFullReadWriteScope(req.user, snap))) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
     const D = await D0();
     const r = await RUN.serialOnboard(async () => HOLD.restoreHeld(it.name, D));
-    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped }).slice(0, 200) });
+    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped, inheritAsleep: r.inheritAsleep }).slice(0, 200) });
     send(res, r);
   });
 

@@ -124,7 +124,7 @@ test('R69W-1 ② 적용 — 중앙 항목은 등록부에서 빠져 보관된다
   const raw = fs.readFileSync(HOLD_FILE, 'utf8');
   for (const pw of ['IDR-PW-b1', 'OS-PW-b1']) assert.equal(raw.includes(pw), false, '디스크에 평문 없음');
   assert.equal(fs.statSync(HOLD_FILE).mode & 0o777, 0o600);
-  assert.deepEqual({ ...held('b1'), at: 0 }, { name: 'b1', corp: 'vcE', agent: 'edge-a', at: 0, os: true, idrac: true }, '요약 — 비밀 · 주소 없음');
+  assert.deepEqual({ ...held('b1'), at: 0 }, { name: 'b1', corp: 'vcE', corps: ['vcE'], agent: 'edge-a', at: 0, os: true, idrac: true }, '요약 — 비밀 · 주소 없음');
   assert.equal(VAULT.SECRET_FILES ? VAULT.SECRET_FILES.includes('bm-onboard-hold.json') : /'bm-onboard-hold\.json'/.test(fs.readFileSync(new URL('../src/security/secretVault.js', import.meta.url), 'utf8')), true);
   const stays = async (why, o) => { await pull('edge-a', o); assert.ok(held('b1'), why); assert.equal(idr('b1'), undefined, `${why} — 되살리지도 않는다`); };
   await stays('아직 옛 판', { sig: 'f'.repeat(32) });
@@ -170,7 +170,7 @@ test('R69W-1 ④ 그 사이 사람이 중앙에 다시 등록했으면(같은 id
   assert.equal(BM.listBmServersRaw().filter((x) => x.host === m.os.host).length, 1); assert.equal(osv('d1-new').password, 'NEW-OS');
   // 같은 id 로 다른 주소에 다시 등록한 것도 덮거나 겹치지 않는다
   for (const [reg, cur, moved] of [[IDR, idr('d1-new'), 'https://10.70.9.8'], [BM, osv('d1-new'), '10.70.9.9']]) {
-    const r = reg.restoreServersRaw([{ ...m[reg === IDR ? 'idrac' : 'os'], id: cur.id, host: moved }]);
+    const r = reg.restoreServersRaw([{ ...m[reg === IDR ? 'idrac' : 'os'], id: cur.id, host: moved, ...(reg === IDR ? { serviceTag: cur.serviceTag } : {}) }]);
     assert.deepEqual([r.ok, r.restored, r.skipped], [true, [], [cur.id]]);
   }
   assert.equal(IDR.loadRegistry().some((x) => x.host === 'https://10.70.9.8'), false); assert.equal(BM.listBmServersRaw().some((x) => x.host === '10.70.9.9'), false);
@@ -186,13 +186,14 @@ test('R69W-1 ⑤ 엣지 → 다른 엣지 — 앞 엣지 배포에서 빠진다(
     assert.equal(ap.ok, true, JSON.stringify(ap)); assert.equal(ap.applied.held, undefined, '이번에 새로 보관한 것은 없다');
     assert.deepEqual([ED.edgeRowsFor('edge-a').some((r) => r.name === 'e1'), ED.edgeRowsFor('edge-b').some((r) => r.name === 'e1')], [false, true]);
     assert.equal(ED.allPendingRemovals().some((r) => r.name === 'e1'), true, '앞 엣지는 제거 대기');
-    assert.equal(held('e1').agent, 'edge-b');
+    const shown = async () => (await call('full', 'GET', '/tools/bm-usage/onboard/edge-rows')).j.held.find((x) => x.name === 'e1');
+    assert.deepEqual([(await shown()).agent, (await shown()).onRow, 'corps' in (await shown())], ['edge-b', true, false], '화면의 엣지 = 지금 배포 행의 엣지(70회차 — 보관이 따로 적지 않는다)');
     await pull('edge-a', { rej: 0 });
     assert.ok(held('e1'), '앞 엣지의 확인으로는 지우지도 되살리지도 않는다'); assert.equal(idr('e1'), undefined);
     // 새 엣지에서도 뺐다 — 새 엣지가 반영한 뒤에 되살린다
     ED.applyEdgeChanges({ removes: [{ agent: 'edge-b', name: 'e1' }] }, { by: 'adm' });
     await pull('edge-a', { rej: 0 });
-    assert.equal(idr('e1'), undefined, '앞 엣지의 보고로 되살리지 않는다');
+    assert.equal(idr('e1'), undefined, '앞 엣지의 보고로 되살리지 않는다'); assert.deepEqual([(await shown()).agent, (await shown()).onRow], ['edge-b', false], '배포에서 뺐으면 제거 대기가 남은 엣지');
     await pull('edge-b', { rej: 0 });
     assert.equal(idr('e1').password, 'IDR-PW-e1'); assert.equal(held('e1'), undefined);
   } finally { edgeName = 'edge-a'; }
@@ -219,7 +220,7 @@ test('R69W-1 ⑥ 실패 — 보관 파일을 못 읽으면 옮기지 않는다(5
     assert.equal(RUN.applyOnboard(c.a.rows, { D: c.D, by: 'adm' }).ok, true);
     const g = await call('full', 'GET', '/tools/bm-usage/onboard/edge-rows');
     assert.equal(g.s, 200); assert.equal(g.j.heldUnreadable, true, '못 읽음을 0 으로 말하지 않는다');
-    assert.equal((await call('full', 'POST', '/tools/bm-usage/onboard/held/restore', { name: 'x' })).s, 404);
+    assert.equal((await call('full', 'POST', '/tools/bm-usage/onboard/held/restore', { name: 'x' })).s, 503, '없는 항목이 아니라 못 읽음(70회차 R70W-9)');
     const k = REFS.refUsage();
     assert.equal(k.known, false, '보관을 못 읽으면 사용처도 모름');
   } finally {
@@ -311,7 +312,7 @@ test('R69W-1 ⑩ 엣지는 거부한 행을 판정 재료가 바뀐 뒤에만 �
   assert.equal((await edgeRun(rows, sig)).skipped, true);
 });
 
-test('R69W-1 ⑪ 다시 볼 때 — 그대로 거부면 재료 지문만 새로 적고 · 쓰기가 실패하면 목록을 잃지 않으며 · 이름을 모르는 옛 거부는 0 으로 줄이지 않는다', async () => {
+test('R69W-1 ⑪ 다시 볼 때 — 그대로 거부면 재료 지문만 새로 적고 · 쓰기가 실패하면 목록을 잃지 않으며 · 이름을 모르는 옛 거부가 있으면 전 행을 다시 본다(세기만 하지 않는다)', async () => {
   const sig = '2'.repeat(32); const rows = [erow('q3', '10.70.9.3', 'ops-never'), erow('q4', '10.70.9.4', 'ops-soon')];
   assert.equal((await edgeRun(rows, sig)).rejected, 2);
   osAcc('ops-other');   // 무관한 계정 — 다시 보지만 결과는 같다
@@ -323,10 +324,10 @@ test('R69W-1 ⑪ 다시 볼 때 — 그대로 거부면 재료 지문만 새로 
   assert.equal((await edgeRun(rows, sig, { D: bad })).ok, false);
   assert.deepEqual(stateOf().rejects.map((x) => x.name), ['q3', 'q4'], '실패한 다시 보기는 거부 목록을 지우지 않는다'); assert.equal(stateOf().sig, sig); assert.equal(stateOf().result.rejected, 2);
   const r2 = await edgeRun(rows, sig); assert.deepEqual([r2.applied, r2.rejected], [1, 1], '다음 인출이 다시 본다');
-  // 옛 상태 파일: 거부 7 인데 이름은 1건만 · 지문 없음 → 한 번 다시 보고, 모르는 6 은 계속 거부로 센다(중앙이 보관을 지우지 않게)
-  osAcc('ops-never');
+  // 옛 상태 파일: 거부 7 인데 이름은 1건만 · 지문 없음 → 전 행을 다시 봐 수를 정확히 한다(70회차 R70L-4 — 예전에는 모르는 6 을 영원히 세기만 해 그 행은 등록되지 않았다)
+  const q4 = osv('q4'); BM.removeBmServer(q4.id); osAcc('ops-never');
   const st = stateOf(); delete st.retryGen; st.result.rejected = 7; fs.writeFileSync(appliedFile, JSON.stringify(st));
-  const r3 = await edgeRun(rows, sig); assert.ok(osv('q3')); assert.equal(r3.rejected, 6);
+  const r3 = await edgeRun(rows, sig); assert.ok(osv('q3')); assert.ok(osv('q4'), '이름이 적히지 않은 행도 본다'); assert.equal(r3.rejected, 0);
   // 수집 법인이 바뀌어도 다시 본다(그 엣지의 법인이 아니라 거부된 행)
   const s2 = '3'.repeat(32); const other = [erow('q5', '10.70.9.5', 'ops-soon')];
   assert.equal((await edgeRun(other, s2, { myCorps: ['vcC'] })).rejected, 1);
