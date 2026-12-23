@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
+import { Buffer } from 'node:buffer';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
@@ -128,8 +129,8 @@ describe('설치 명령', () => {
     usermod: 'echo "usermod $*" >> "$SB/calls"',
     chage: 'echo "chage $*" >> "$SB/calls"',
     getent: '[ "$1" = passwd ] && [ -e "$SB/users/$2" ] || exit 2\necho "$2:x:1000:1001::$SB/home/$2:/bin/bash"',
-    // 소유(%u)만 가짜 — $SB/rootowned 에 적힌 경로는 0(root), 나머지는 그 계정(1000). 권한 글자(%A · %a)는 진짜 stat
-    stat: 'fmt=$2; p=$3\nreal() { PATH=${PATH#*:} stat "$@"; }\nown=1000; if grep -qxF -- "$p" "$SB/rootowned" 2>/dev/null; then own=0; fi\ncase "$fmt" in %u) echo "$own";; %u%A) echo "$own$(real -c %A "$p")";; *) real -c "$fmt" "$p";; esac',
+    // 소유(%u)만 가짜 — $SB/rootowned 에 적힌 경로는 0(root) · $SB/otherowned 는 제3자(2000) · 나머지는 그 계정(1000). 권한 글자(%A)와 그 밖의 꼴은 진짜 stat
+    stat: 'fmt=$2; p=$3\nreal() { PATH=${PATH#*:} stat "$@"; }\nown=1000; if grep -qxF -- "$p" "$SB/rootowned" 2>/dev/null; then own=0; fi\nif grep -qxF -- "$p" "$SB/otherowned" 2>/dev/null; then own=2000; fi\ncase "$fmt" in %u) echo "$own";; %u%A) echo "$own$(real -c %A "$p")";; *) real -c "$fmt" "$p";; esac',
     chown: 'echo "chown $*" >> "$SB/calls"',
     runuser: 'echo "runuser $1 $2 $3" >> "$SB/calls"\nif [ -e "$SB/fail-runuser" ]; then exit 1; fi\nshift 3\nexec "$@"',
   };
@@ -139,8 +140,8 @@ describe('설치 명령', () => {
     for (const [name, body] of Object.entries(STUBS)) fs.writeFileSync(path.join(sb, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     for (const u of users) fs.writeFileSync(path.join(sb, 'users', u), '');
     for (const u of homes) { fs.mkdirSync(path.join(sb, 'home', u)); fs.chmodSync(path.join(sb, 'home', u), 0o755); }
-    const run = (user, { shell = 'sh', pub = PUB, pre = '' } = {}) => {
-      const r = spawnSync(shell, ['-s'], { input: `${pre ? `${pre}\n` : ''}${installCommand(pub, user)}\n`, encoding: 'utf8', env: { ...process.env, SB: sb, PATH: `${path.join(sb, 'bin')}:${process.env.PATH}` } });
+    const run = (user, { shell = 'sh', pub = PUB, pre = '', edit = (c) => c, env = {} } = {}) => {
+      const r = spawnSync(shell, ['-s'], { input: `${pre ? `${pre}\n` : ''}${edit(installCommand(pub, user))}\n`, encoding: 'utf8', timeout: 30000, env: { ...process.env, ...env, SB: sb, PATH: `${path.join(sb, 'bin')}:${process.env.PATH}` } });
       return { code: r.status, out: `${r.stdout}${r.stderr}`, lines: `${r.stdout}${r.stderr}`.split('\n').filter(Boolean) };
     };
     const calls = () => (fs.existsSync(path.join(sb, 'calls')) ? fs.readFileSync(path.join(sb, 'calls'), 'utf8').split('\n').filter(Boolean) : []);
@@ -148,10 +149,22 @@ describe('설치 명령', () => {
     const keyFile = (u) => path.join(sb, 'home', u, '.ssh', 'authorized_keys');
     const mode = (p) => (fs.statSync(p).mode & 0o777).toString(8);
     const rootOwned = (...ps) => fs.appendFileSync(path.join(sb, 'rootowned'), ps.map((x) => `${x}\n`).join(''));
-    return { sb, run, calls, home, keyFile, mode, rootOwned, done: () => fs.rmSync(sb, { recursive: true, force: true }) };
+    const otherOwned = (...ps) => fs.appendFileSync(path.join(sb, 'otherowned'), ps.map((x) => `${x}\n`).join(''));
+    // 그 계정이 권한을 바꿀 수 없는 디렉터리 · 파일(남의 것)을 가짜 chmod 로 만든다 — 진짜 chmod 처럼 오류 줄을 내고 실패한다
+    const noChmod = () => fs.writeFileSync(path.join(sb, 'bin', 'chmod'), '#!/bin/sh\necho "chmod: changing permissions: Operation not permitted" >&2\nexit 1\n', { mode: 0o755 });
+    return { sb, run, calls, home, keyFile, mode, rootOwned, otherOwned, noChmod, done: () => fs.rmSync(sb, { recursive: true, force: true }) };
   }
   const shells = ['sh', ...(spawnSync('bash', ['-c', 'exit 0']).status === 0 ? ['bash'] : [])];
   const posix = process.platform !== 'win32';
+  const nonRoot = typeof process.getuid === 'function' && process.getuid() !== 0;
+  const [TYPE] = PUB.split(' ');
+  const NOTE = 'NOTE: this key is already in authorized_keys - nothing added';
+  const NOTE_OTHER = 'NOTE: this key is already in authorized_keys with other options or comment - left as is';
+  const NOTE_JOINED = 'NOTE: authorized_keys has this key on a line sshd does not read as this key (joined to another line?) - adding a clean line, check the old one';
+  const notOwned = (p, u) => `FAIL: ${p} is not owned by ${u} - if it is a leftover: runuser -u ${u} -- mv ${p} ${p}.bak and run this again; if root manages it on purpose: add the key line by hand`;
+  const noWrite = (f, u, code) => `FAIL: ${u} could not write ${f} (code ${code}) - read-only or immutable file (lsattr), or the disk is full`;
+  const strict = (p) => `FAIL: key is in place, but sshd (StrictModes) refuses it while ${p} is `;
+  const STRICT_TAIL = ' - it must be owned by ops or root and not writable by group or others';
 
   it.runIf(posix)('실제 실행 — 이미 있는 계정: 그 계정 권한으로 키를 넣는다 · 계정은 건드리지 않는다 · 끝에 OK', () => {
     for (const shell of shells) {
@@ -191,22 +204,43 @@ describe('설치 명령', () => {
       // 예전: 돌릴 때마다 같은 줄이 하나씩 늘었다(반증 1-5)
       const r2 = x.run('ops');
       expect(r2.code, r2.out).toBe(0);
-      expect(r2.lines).toEqual(['NOTE: this key is already in authorized_keys - nothing added', 'OK: key installed for ops']);
+      expect(r2.lines).toEqual([NOTE, 'OK: key installed for ops']);
       expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`ssh-ed25519 AAAAexisting someone@pc\n${LINE}\n`);
     } finally { x.done(); }
   });
 
-  it.runIf(posix)('실제 실행 — 같은 키가 다른 옵션(주소 제한)으로 있으면 제한 없는 줄을 옆에 더 넣지 않는다 · 주석 처리된 줄은 없는 것으로 본다', () => {
-    let x = sandbox({ users: ['ops'] });
-    try {
-      // 접속 자동 준비가 주소 제한으로 넣어 둔 줄 — 손 명령이 제한 없는 줄을 더하면 제한이 무의미해진다(반증 1-5)
-      const prepped = `restrict,from="10.20.30.40" ${PUB}\n`;
-      fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), prepped);
-      const r = x.run('ops');
-      expect(r.code, r.out).toBe(0); expect(r.out).toContain('NOTE: this key is already in authorized_keys');
-      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(prepped);
-    } finally { x.done(); }
-    x = sandbox({ users: ['ops'] });
+  it.runIf(posix)('실제 실행 — 같은 키가 서버가 읽는 자리에 다른 옵션 · 주석으로 있으면 그대로 둔다(제한 없는 줄을 옆에 더 넣지 않는다) · 주석 처리된 줄은 없는 것으로 본다', () => {
+    // 접속 자동 준비가 주소 제한으로 넣어 둔 줄 — 손 명령이 제한 없는 줄을 더하면 제한이 무의미해진다(반증 1-5).
+    // ‘서버가 읽는 자리’ = 줄 맨 앞, 또는 옵션 한 덩이 바로 뒤(따옴표 안의 공백 · \" 는 옵션의 일부 — sshd 와 같은 읽기)
+    for (const prepped of [
+      `restrict,from="10.20.30.40" ${PUB}\n`,
+      `from="10.0.0.1, 10.0.0.2",restrict ${PUB}\n`,
+      `command="echo \\"hi there\\"",no-pty ${PUB}\n`,
+      `${TYPE} ${BLOB} other-comment\n`,
+      `${TYPE} ${BLOB}\n`,
+      `  \trestrict\t${TYPE}\t${BLOB}\tc\n`,
+      `${LINE}\r\n`,
+      `ssh-ed25519 AAAAother someone@pc\n# note\nrestrict,from="10.20.30.40" ${PUB}\nssh-rsa AAAAthird x\n`,
+    ]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), prepped);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, JSON.stringify(prepped)).toEqual([NOTE_OTHER, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(prepped);
+      } finally { x.done(); }
+    }
+    // 블롭이 더 길거나(앞부분만 같다) 종류가 다른 줄은 이 키가 아니다 — 넣는다(같은 글자가 다른 자리에 있어 알림은 나온다)
+    for (const other of [`${TYPE} ${BLOB}XYZ other\n`, `ssh-rsa ${BLOB} other\n`, `${TYPE}x ${BLOB} other\n`]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), other);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, other).toEqual([NOTE_JOINED, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${other}${LINE}\n`);
+      } finally { x.done(); }
+    }
+    const x = sandbox({ users: ['ops'] });
     try {
       const off = `# ${LINE}\n  #${LINE}\n`;
       fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), off);
@@ -214,6 +248,66 @@ describe('설치 명령', () => {
       expect(r.code, r.out).toBe(0); expect(r.out).not.toContain('NOTE:');
       expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${off}${LINE}\n`);
     } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 서버가 읽지 않는 자리의 같은 키(예전 명령이 앞 줄에 붙여 쓴 줄)는 ‘이미 있음’ 이 아니다: 새 줄을 넣고 알린다(반증 3-1 — 예전: NOTE + OK 인데 로그인은 계속 거부)', () => {
+    // 예전 명령(v2.976 ~ v3.123.0)은 줄바꿈 없이 끝나는 키 파일에 그대로 덧붙였다 — 포탈 키가 앞 키의 주석(또는 블롭)에 붙어 sshd 가 키로 읽지 않는다
+    for (const before of [
+      `ssh-ed25519 AAAAexisting someone@pc${LINE}\n`, // 앞 키에 주석이 있었다
+      `ssh-ed25519 AAAAexisting${LINE}\n`, // 주석이 없었다 — 앞 키의 블롭에 붙었다(앞 키도 깨진다 — 그래서 ‘check the old one’)
+      `ssh-ed25519 AAAAexisting someone@pc${PUB}\n`, // restrict 없이 붙은 줄
+      `ssh-rsa AAAAother x y ${PUB}\n`, // 다른 키 줄의 뒤쪽 칸
+      `from="10.0.0.1" ssh-rsa AAAAother x ${PUB}\n`, // 옵션 뒤의 다른 키 · 그 뒤 칸
+    ]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, JSON.stringify(before)).toEqual([NOTE_JOINED, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${before}${LINE}\n`);
+        // 한 번 더 — 이제 온전한 줄이 있다(더 넣지 않는다)
+        const r2 = x.run('ops');
+        expect(r2.code, r2.out).toBe(0); expect(r2.lines).toEqual([NOTE, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${before}${LINE}\n`);
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 키 파일은 바이트로 읽는다(LC_ALL=C · grep -a): UTF-8 이 아닌 글자 · NUL 이 섞여도 판정이 같다(반증 3-4 — 예전: 돌릴 때마다 같은 줄이 늘었다)', () => {
+    const euckr = Buffer.from([0xbf, 0xee, 0xbf, 0xb5, 0x20, 0xc6, 0xc0]); // EUC-KR 두 낱말(가운데 공백)
+    const cases = [
+      // 따옴표 안에 UTF-8 이 아닌 바이트와 공백이 든 옵션 — UTF-8 로케일의 sed 는 그 따옴표 글을 못 지워 ‘없는 키’ 로 보고 제한 없는 줄을 더 넣는다
+      [Buffer.concat([Buffer.from('command="echo '), euckr, Buffer.from(`",no-pty ${PUB}\n`)]), [NOTE_OTHER], false],
+      // 그런 주석 줄 뒤의 온전한 줄
+      [Buffer.concat([Buffer.from('# '), euckr, Buffer.from(`\n${LINE}\n`)]), [NOTE], false],
+      // NUL 이 든 줄 뒤의 온전한 줄 · 붙은 줄(뒤쪽은 줄을 골라 넘기는 grep 이 이진 파일로 보면 못 읽는다)
+      [Buffer.from(`# n\0x\n${LINE}\n`), [NOTE], false],
+      [Buffer.from(`# n\0x\nssh-ed25519 AAAAexisting someone@pc${LINE}\n`), [NOTE_JOINED], true],
+    ];
+    for (const [before, notes, added] of cases) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops', { env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' } });
+        expect(r.code, r.out).toBe(0); expect(r.lines, before.toString('latin1')).toEqual([...notes, 'OK: key installed for ops']);
+        const after = added ? Buffer.concat([before, Buffer.from(`${LINE}\n`)]) : before;
+        expect(fs.readFileSync(x.keyFile('ops')).equals(after)).toBe(true);
+        const r2 = x.run('ops', { env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' } });
+        expect(r2.code, r2.out).toBe(0); expect(fs.readFileSync(x.keyFile('ops')).equals(after), '두 번째에 늘지 않는다').toBe(true);
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 키 줄의 종류 · 블롭에 고른 글자 밖의 것이 있으면 쓰지 않는다(정규식에 넣기 전에 본다 — 명령 글을 손으로 고친 경우)', () => {
+    for (const bad of ['restrict ssh-ed25519 AAAA*[x] c', 'restrict ssh-ed25519', 'restrict', 'restrict ssh-ed25519$ AAAA c', 'restrict ssh-ed25519 AA\\\\AA c', 'restrict ssh-ed25519 AA^A c']) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 AAAAexisting someone@pc\n');
+        const r = x.run('ops', { edit: (c) => { expect(c.includes(`\n${LINE}\n`)).toBe(true); return c.replace(`\n${LINE}\n`, `\n${bad}\n`); } });
+        expect(r.code, bad).not.toBe(0); expect(r.lines, bad).toEqual([noWrite(x.keyFile('ops'), 'ops', 84)]);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe('ssh-ed25519 AAAAexisting someone@pc\n');
+      } finally { x.done(); }
+    }
   });
 
   it.runIf(posix)('실제 실행 — 실패하면 거기서 멈추고 OK 가 나오지 않는다(예전: 끝난 것처럼 보였다)', () => {
@@ -226,7 +320,7 @@ describe('설치 명령', () => {
       const r = x.run('sbpadmin');
       const f = x.keyFile('sbpadmin');
       expect(r.code).not.toBe(0);
-      expect(r.out).toContain(`FAIL: ${f} is not owned by sbpadmin - if it is a leftover: runuser -u sbpadmin -- mv ${f} ${f}.bak and run this again; if root manages it on purpose: add the key line by hand`);
+      expect(r.out).toContain(notOwned(f, 'sbpadmin'));
       expect(r.out).not.toContain('OK:');
       expect(fs.readFileSync(f, 'utf8')).toBe('restrict OLD\n');
       // root 로 고치라고 권하지 않는다(반증 1-1 — chown 안내를 따르면 심링크 너머 남의 파일이 그 계정 소유가 됐다) · root 가 chown 하지도 않는다
@@ -259,7 +353,7 @@ describe('설치 명령', () => {
     } finally { x.done(); }
     // 그 계정 권한으로 쓰지 못함(runuser 실패 · 남의 것도 아님) — 코드를 알리고 OK 없음
     x = sandbox({ users: ['ro'] });
-    try { fs.writeFileSync(path.join(x.sb, 'fail-runuser'), ''); const r = x.run('ro'); expect(r.code).not.toBe(0); expect(r.out).toContain(`FAIL: could not write ${x.keyFile('ro')} as ro (code 1)`); expect(r.out).not.toContain('OK:'); expect(fs.existsSync(x.keyFile('ro'))).toBe(false); } finally { x.done(); }
+    try { fs.writeFileSync(path.join(x.sb, 'fail-runuser'), ''); const r = x.run('ro'); expect(r.code).not.toBe(0); expect(r.lines).toEqual([noWrite(x.keyFile('ro'), 'ro', 1)]); expect(r.out).not.toContain('OK:'); expect(fs.existsSync(x.keyFile('ro'))).toBe(false); } finally { x.done(); }
     // root 가 아니면 아무것도 하지 않는다
     x = sandbox({ users: ['ops'] });
     try { fs.writeFileSync(path.join(x.sb, 'notroot'), ''); const r = x.run('ops'); expect(r.code).not.toBe(0); expect(r.lines).toEqual(['FAIL: run this as root']); expect(x.calls()).toEqual([]); expect(fs.existsSync(path.dirname(x.keyFile('ops')))).toBe(false); } finally { x.done(); }
@@ -280,67 +374,143 @@ describe('설치 명령', () => {
     }
   });
 
-  it.runIf(posix)('실제 실행 — 읽기 먼저: 같은 키가 이미 있으면 아무것도 쓰지 않는다(권한만 되는 만큼 좁힌다) · 넣어야 하는데 손댈 수 없는 .ssh 면 조용히 코드(85)', () => {
-    // 그 계정이 권한을 바꿀 수 없는 디렉터리 · 파일(root 가 관리)을 가짜 chmod 로 만든다 — 진짜 chmod 처럼 오류 줄을 내고 실패한다
-    const noChmod = (x) => fs.writeFileSync(path.join(x.sb, 'bin', 'chmod'), '#!/bin/sh\necho "chmod: changing permissions: Operation not permitted" >&2\nexit 1\n', { mode: 0o755 });
-    const NOTE = 'NOTE: this key is already in authorized_keys - nothing added';
-    // ⓐ root 가 일부러 관리하는 키 파일에 키 줄이 이미 있다(안내대로 손으로 넣은 서버) — 다시 돌려도 FAIL 이 아니다 · 오류 줄도 없다
+  it.runIf(posix)('실제 실행 — 그 계정 것이면 권한부터 맞추고(읽기 전용 · 권한 없는 키 파일도 고쳐 쓴다 — 반증 3-3) · 같은 키가 있으면 쓰지 않고 · 넣어야 하는데 남의 것이면 쓰기 전에 조용히 멈춘다', () => {
+    const dirOf = (x) => path.dirname(x.keyFile('ops'));
+    // ⓐ root 가 일부러 관리하는 키 파일에 키 줄이 이미 있다(안내대로 손으로 넣은 서버) — 다시 돌려도 FAIL 이 아니다 · 오류 줄도 없다 · 아무것도 바꾸지 않는다
     let x = sandbox({ users: ['ops'] });
     try {
-      fs.mkdirSync(path.dirname(x.keyFile('ops')), { mode: 0o755 }); fs.writeFileSync(x.keyFile('ops'), `${LINE}\n`, { mode: 0o644 });
-      x.rootOwned(path.dirname(x.keyFile('ops')), x.keyFile('ops')); noChmod(x);
+      fs.mkdirSync(dirOf(x), { mode: 0o755 }); fs.writeFileSync(x.keyFile('ops'), `${LINE}\n`, { mode: 0o644 });
+      x.rootOwned(dirOf(x), x.keyFile('ops')); x.noChmod();
       const r = x.run('ops');
       expect(r.code, r.out).toBe(0); expect(r.lines).toEqual([NOTE, 'OK: key installed for ops']);
       expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${LINE}\n`);
-      expect(x.mode(x.keyFile('ops'))).toBe('644'); expect(x.mode(path.dirname(x.keyFile('ops')))).toBe('755');
+      expect(x.mode(x.keyFile('ops'))).toBe('644'); expect(x.mode(dirOf(x))).toBe('755');
     } finally { x.done(); }
     // ⓑ 그 계정 것이면 느슨한 권한을 좁힌다(키가 있어도 — 그룹 쓰기 가능한 .ssh · 키 파일은 서버 StrictModes 가 거부한다)
     x = sandbox({ users: ['ops'] });
     try {
-      fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.chmodSync(path.dirname(x.keyFile('ops')), 0o775);
+      fs.mkdirSync(dirOf(x)); fs.chmodSync(dirOf(x), 0o775);
       fs.writeFileSync(x.keyFile('ops'), `${LINE}\n`); fs.chmodSync(x.keyFile('ops'), 0o664);
       const r = x.run('ops');
       expect(r.code, r.out).toBe(0); expect(r.lines).toEqual([NOTE, 'OK: key installed for ops']);
-      expect(x.mode(path.dirname(x.keyFile('ops')))).toBe('700'); expect(x.mode(x.keyFile('ops'))).toBe('600');
+      expect(x.mode(dirOf(x))).toBe('700'); expect(x.mode(x.keyFile('ops'))).toBe('600');
     } finally { x.done(); }
-    // ⓒ 넣어야 하는데 .ssh 가 그 계정 것이 아니다 — 쓰기 전에 멈춘다: 셸 오류 줄(cannot create · chmod: …) 없이 FAIL 한 줄 · 파일을 만들지 않는다
+    // ⓒ 그 계정 것인 읽기 전용(400) 파일에 키가 없다 — 권한을 고쳐서 넣는다(예전 판: code 85 로 멈췄다)
     x = sandbox({ users: ['ops'] });
     try {
-      const d = path.dirname(x.keyFile('ops'));
-      fs.mkdirSync(d); x.rootOwned(d); noChmod(x);
+      fs.mkdirSync(dirOf(x)); fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 OTHERKEY o@o\n'); fs.chmodSync(x.keyFile('ops'), 0o400);
       const r = x.run('ops');
-      expect(r.code).not.toBe(0);
-      expect(r.lines).toEqual([`FAIL: ${d} is not owned by ops - if it is a leftover: runuser -u ops -- mv ${d} ${d}.bak and run this again; if root manages it on purpose: add the key line by hand`]);
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`ssh-ed25519 OTHERKEY o@o\n${LINE}\n`); expect(x.mode(x.keyFile('ops'))).toBe('600');
+    } finally { x.done(); }
+    // ⓓ 그 계정 것인 권한 없는(000) 파일에 키가 있다 — 읽게 고친 뒤에 본다(더 넣지 않는다)
+    x = sandbox({ users: ['ops'] });
+    try {
+      fs.mkdirSync(dirOf(x)); fs.writeFileSync(x.keyFile('ops'), `${LINE}\n`); fs.chmodSync(x.keyFile('ops'), 0o000);
+      const r = x.run('ops');
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual([NOTE, 'OK: key installed for ops']);
+      expect(x.mode(x.keyFile('ops'))).toBe('600'); expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${LINE}\n`);
+    } finally { x.done(); }
+    // ⓔ 넣어야 하는데 .ssh 가 그 계정 것이 아니다 — 쓰기 전에 멈춘다: 셸 오류 줄(cannot create · chmod: …) 없이 FAIL 한 줄 · 파일을 만들지 않는다
+    x = sandbox({ users: ['ops'] });
+    try {
+      fs.mkdirSync(dirOf(x)); x.rootOwned(dirOf(x)); x.noChmod();
+      const r = x.run('ops');
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([notOwned(dirOf(x), 'ops')]);
       expect(fs.existsSync(x.keyFile('ops'))).toBe(false);
     } finally { x.done(); }
-    // ⓓ 그 계정 것인데도 권한을 못 바꾼다(권한을 못 바꾸는 파일 시스템 등) — 남의 것이라고 하지 않고 코드를 알린다
+    // ⓕ 넣어야 하는데 키 파일이 남의 것이다 — 누구나 쓸 수 있는(666) 파일이어도 덧붙이지 않는다(반증 e5: 예전 판은 줄을 붙인 뒤에 FAIL 이라고 했다)
     x = sandbox({ users: ['ops'] });
     try {
-      fs.mkdirSync(path.dirname(x.keyFile('ops'))); noChmod(x);
+      fs.mkdirSync(dirOf(x)); fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 OTHERKEY o@o\n'); fs.chmodSync(x.keyFile('ops'), 0o666);
+      x.rootOwned(x.keyFile('ops')); x.noChmod();
+      for (let i = 0; i < 2; i++) {
+        const r = x.run('ops');
+        expect(r.code).not.toBe(0); expect(r.lines).toEqual([notOwned(x.keyFile('ops'), 'ops')]);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe('ssh-ed25519 OTHERKEY o@o\n');
+      }
+    } finally { x.done(); }
+    // ⓖ 그 계정 것인데도 권한을 못 바꾼다(읽기 전용 파일 시스템 · 변경 금지 속성) — 남의 것이라고 하지 않고 까닭 후보와 코드를 알린다
+    x = sandbox({ users: ['ops'] });
+    try {
+      fs.mkdirSync(dirOf(x)); x.noChmod();
       const r = x.run('ops');
-      expect(r.code).not.toBe(0); expect(r.lines).toEqual([`FAIL: could not write ${x.keyFile('ops')} as ops (code 85)`]);
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([noWrite(x.keyFile('ops'), 'ops', 85)]);
       expect(fs.existsSync(x.keyFile('ops'))).toBe(false);
     } finally { x.done(); }
   });
 
-  // root 로 도는 시험 환경에서는 -w 가 늘 참이라 볼 수 없다(CI 는 root 가 아니다) — 실제 계정으로도 확인했다(docs/rules/focusmon.md)
-  it.runIf(posix && typeof process.getuid === 'function' && process.getuid() !== 0)('실제 실행 — 그 계정이 쓸 수 없는 키 파일이면 조용히 코드(85)로 멈춘다(셸 오류 줄을 쏟지 않는다)', () => {
+  // root 로 도는 시험 환경에서는 -r 이 늘 참이라 볼 수 없다(CI 는 root 가 아니다) — 실제 계정으로도 확인했다(docs/rules/focusmon.md)
+  it.runIf(posix && nonRoot)('실제 실행 — 그 계정이 읽지 못하는 남의 키 파일은 읽으려 들지 않는다(grep · sed 의 ‘Permission denied’ 줄이 섞이지 않는다) · 쓰기 전에 멈춘다', () => {
     const x = sandbox({ users: ['ro'] });
+    const f = x.keyFile('ro');
     try {
-      fs.mkdirSync(path.dirname(x.keyFile('ro'))); fs.writeFileSync(x.keyFile('ro'), 'ssh-ed25519 OTHERKEY o@o\n'); fs.chmodSync(x.keyFile('ro'), 0o400);
+      fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, `${LINE}\n`); fs.chmodSync(f, 0o000);
+      x.rootOwned(f); x.noChmod();
       const r = x.run('ro');
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([notOwned(f, 'ro')]);
+    } finally { fs.chmodSync(f, 0o600); x.done(); }
+    // 그 계정이 쓸 수 없는 홈(555)에는 .ssh 를 만들지 못한다 — mkdir 의 오류 줄 없이 까닭 한 줄(실제 mkdir 실패 — root 로는 볼 수 없다)
+    const y = sandbox({ users: ['ro'] });
+    try {
+      fs.chmodSync(y.home('ro'), 0o555);
+      const r = y.run('ro');
       expect(r.code).not.toBe(0);
-      expect(r.lines).toEqual([`FAIL: could not write ${x.keyFile('ro')} as ro (code 85)`]);
-      expect(fs.readFileSync(x.keyFile('ro'), 'utf8')).toBe('ssh-ed25519 OTHERKEY o@o\n');
-      // 같은 키가 그 읽기 전용 파일에 이미 있으면 쓸 일이 없다 — 85 가 아니라 NOTE + OK(읽기 먼저)
-      fs.chmodSync(x.keyFile('ro'), 0o600); fs.writeFileSync(x.keyFile('ro'), `${LINE}\n`); fs.chmodSync(x.keyFile('ro'), 0o400);
-      const r2 = x.run('ro');
-      expect(r2.code, r2.out).toBe(0); expect(r2.lines).toEqual(['NOTE: this key is already in authorized_keys - nothing added', 'OK: key installed for ro']);
-      // 읽지도 못하는 파일 — 읽으려 들지 않는다(grep 의 ‘Permission denied’ 줄이 섞이지 않는다) · 코드(85) 한 줄
-      fs.chmodSync(x.keyFile('ro'), 0o000);
-      const r3 = x.run('ro');
-      expect(r3.code).not.toBe(0); expect(r3.lines).toEqual([`FAIL: could not write ${x.keyFile('ro')} as ro (code 85)`]);
-    } finally { fs.chmodSync(x.keyFile('ro'), 0o600); x.done(); }
+      expect(r.lines).toEqual([`FAIL: ro could not create ${path.dirname(y.keyFile('ro'))} - check the owner and mode of ${y.home('ro')}`]);
+    } finally { fs.chmodSync(y.home('ro'), 0o755); y.done(); }
+    // 들어갈 수 없는 홈(000) — cd 의 오류 줄 없이 까닭 한 줄
+    const z = sandbox({ users: ['ro'] });
+    try {
+      fs.chmodSync(z.home('ro'), 0o000);
+      const r = z.run('ro');
+      expect(r.code).not.toBe(0);
+      expect(r.lines).toEqual([`FAIL: ro cannot enter ${z.home('ro')} - check the owner and mode of that directory`]);
+    } finally { fs.chmodSync(z.home('ro'), 0o755); z.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — OK 는 홈 · .ssh · 키 파일이 서버(StrictModes)가 받는 소유 · 권한일 때만 나온다(키가 이미 있던 경우도 — 반증 3-2: 예전 판은 NOTE + OK 인데 로그인은 거부) · 아니면 그 경로를 알리고 FAIL', () => {
+    const dirOf = (x) => path.dirname(x.keyFile('ops'));
+    // 홈의 권한 — 그룹 · 다른 사용자가 쓸 수 있으면 키는 들어가지만 OK 가 아니다(예전 판: WARN 뒤에 OK)
+    for (const [m, bad] of [[0o775, true], [0o757, true], [0o777, true], [0o755, false], [0o700, false], [0o750, false]]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.chmodSync(x.home('ops'), m);
+        const r = x.run('ops');
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8'), m.toString(8)).toBe(`${LINE}\n`);
+        if (bad) {
+          expect(r.code, m.toString(8)).not.toBe(0); expect(r.lines.length, r.out).toBe(1);
+          expect(r.lines[0].startsWith(strict(x.home('ops'))), r.out).toBe(true); expect(r.lines[0].endsWith(STRICT_TAIL), r.out).toBe(true);
+        } else { expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']); }
+      } finally { x.done(); }
+    }
+    // 소유 — root 나 그 계정 것이 아니면 서버가 거부한다: 제3자 소유 홈(키는 새로 들어감)
+    let x = sandbox({ users: ['ops'] });
+    try {
+      x.otherOwned(x.home('ops'));
+      const r = x.run('ops');
+      expect(r.code).not.toBe(0); expect(r.lines.length, r.out).toBe(1); expect(r.lines[0].startsWith(strict(x.home('ops')))).toBe(true);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${LINE}\n`);
+    } finally { x.done(); }
+    // 같은 키가 이미 든 키 파일 · .ssh 가 남의 것 — ‘이미 있음’ 만으로 OK 라고 하지 않는다
+    for (const [what, setup, bad] of [
+      ['제3자 소유 644 키 파일', (y) => { fs.chmodSync(y.keyFile('ops'), 0o644); y.otherOwned(y.keyFile('ops')); }, (y) => [y.keyFile('ops')]],
+      ['root 소유 664 키 파일', (y) => { fs.chmodSync(y.keyFile('ops'), 0o664); y.rootOwned(y.keyFile('ops')); }, (y) => [y.keyFile('ops')]],
+      ['root 소유 666 키 파일', (y) => { fs.chmodSync(y.keyFile('ops'), 0o666); y.rootOwned(y.keyFile('ops')); }, (y) => [y.keyFile('ops')]],
+      ['root 소유 775 .ssh', (y) => { fs.chmodSync(dirOf(y), 0o775); y.rootOwned(dirOf(y)); }, (y) => [dirOf(y)]],
+      ['제3자 소유 .ssh + 그룹 쓰기 홈(둘 다 알린다)', (y) => { y.otherOwned(dirOf(y)); fs.chmodSync(y.home('ops'), 0o775); }, (y) => [y.home('ops'), dirOf(y)]],
+    ]) {
+      x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(dirOf(x)); fs.writeFileSync(x.keyFile('ops'), `${LINE}\n`);
+        setup(x); x.noChmod();
+        const r = x.run('ops');
+        const want = bad(x);
+        expect(r.code, what).not.toBe(0); expect(r.out, what).not.toContain('OK:');
+        expect(r.lines.length, `${what}: ${r.out}`).toBe(1 + want.length); expect(r.lines[0], what).toBe(NOTE);
+        want.forEach((p, i) => { expect(r.lines[1 + i].startsWith(strict(p)), `${what}: ${r.out}`).toBe(true); expect(r.lines[1 + i].endsWith(STRICT_TAIL), what).toBe(true); });
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8'), what).toBe(`${LINE}\n`);
+      } finally { x.done(); }
+    }
   });
 
   it.runIf(posix)('실제 실행 — .ssh 나 authorized_keys 가 심링크면 멈춘다(그 너머의 남의 파일에 쓰지도 · 권한을 바꾸지도 않는다 — 반증 1-1)', () => {
@@ -355,12 +525,47 @@ describe('설치 명령', () => {
         const r = x.run('crafty');
         const s = path.dirname(x.keyFile('crafty'));
         expect(r.code, which).not.toBe(0);
-        expect(r.lines, which).toEqual([`FAIL: ${s} or ${s}/authorized_keys is a symlink - add the key by hand`]);
+        expect(r.lines, which).toEqual([`FAIL: ${s} or ${s}/authorized_keys is a symlink or not a plain directory/file - add the key by hand`]);
         expect(fs.readFileSync(x.keyFile('victim'), 'utf8')).toBe('ssh-ed25519 VICTIMKEY v@v\n');
         expect(x.mode(x.keyFile('victim'))).toBe('644'); expect(x.mode(vdir)).toBe('755');
         expect(x.calls()).toEqual(['runuser -u crafty --']);
       } finally { x.done(); }
     }
+  });
+
+  it.runIf(posix)('실제 실행 — .ssh 가 디렉터리가 아니거나 authorized_keys 가 보통 파일이 아니면(디렉터리 · FIFO) 읽지도 쓰지도 않고 멈춘다(FIFO 에서 멈춰 서지 않는다 · 셸 오류 줄 없음)', () => {
+    for (const which of ['ssh-file', 'keys-dir', 'keys-fifo']) {
+      const x = sandbox({ users: ['odd'] });
+      try {
+        const s = path.dirname(x.keyFile('odd'));
+        if (which === 'ssh-file') fs.writeFileSync(s, 'x\n');
+        else { fs.mkdirSync(s); if (which === 'keys-dir') fs.mkdirSync(x.keyFile('odd')); else expect(spawnSync('mkfifo', [x.keyFile('odd')]).status).toBe(0); }
+        const t0 = Date.now();
+        const r = x.run('odd');
+        expect(Date.now() - t0, which).toBeLessThan(20000);
+        expect(r.code, which).not.toBe(0);
+        expect(r.lines, which).toEqual([`FAIL: ${s} or ${s}/authorized_keys is a symlink or not a plain directory/file - add the key by hand`]);
+        if (which === 'ssh-file') expect(fs.readFileSync(s, 'utf8')).toBe('x\n');
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 그 계정이 홈에 들어가지 못하거나 .ssh 를 만들지 못하면 까닭을 한 줄로 알린다(셸 오류 줄 없음)', () => {
+    // 가짜 runuser 가 그 계정의 권한을 흉내 내지 못하므로 안쪽 스크립트의 종료값만 흉내 낸다(81 · 83) — 실제 계정으로는 docs/rules/focusmon.md 의 40 · 41
+    for (const [code, want] of [[81, (x) => `FAIL: ops cannot enter ${x.home('ops')} - check the owner and mode of that directory`], [83, (x) => `FAIL: ops could not create ${path.dirname(x.keyFile('ops'))} - check the owner and mode of ${x.home('ops')}`]]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.writeFileSync(path.join(x.sb, 'bin', 'runuser'), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+        const r = x.run('ops');
+        expect(r.code).not.toBe(0); expect(r.lines).toEqual([want(x)]);
+      } finally { x.done(); }
+    }
+    // 진짜 안쪽 스크립트: 들어갈 수 없는 홈 경로(없는 디렉터리를 홈이라고 넘긴다) → 81 · 셸의 cd 오류 줄이 섞이지 않는다
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const r = x.run('ops', { edit: (c) => c.replace(`' sh "$H" <<'DVC_KEY_LINE'`, `' sh "$H/none" <<'DVC_KEY_LINE'`) });
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([`FAIL: ops cannot enter ${x.home('ops')} - check the owner and mode of that directory`]);
+    } finally { x.done(); }
   });
 
   it.runIf(posix)('실제 실행 — root 소유 홈: 남이 못 쓰는 홈이고 .ssh 가 없을 때만 root 가 만들어 넘긴다(반증 1-3) · 그 밖에는 root 가 손대지 않는다', () => {
@@ -378,8 +583,9 @@ describe('설치 명령', () => {
     try {
       x.rootOwned(x.home('svc')); fs.chmodSync(x.home('svc'), 0o775);
       const r = x.run('svc');
-      expect(r.code, r.out).toBe(0); expect(x.calls()).toEqual(['runuser -u svc --']);
-      expect(r.out).toContain(`WARN: ${x.home('svc')} is writable by group or others`);
+      expect(x.calls()).toEqual(['runuser -u svc --']); expect(fs.readFileSync(x.keyFile('svc'), 'utf8')).toBe(`${LINE}\n`);
+      // 그런 홈은 서버(StrictModes)도 거부한다 — 키는 들어갔지만 OK 가 아니다
+      expect(r.code).not.toBe(0); expect(r.lines.length, r.out).toBe(1); expect(r.lines[0].startsWith(strict(x.home('svc')))).toBe(true);
     } finally { x.done(); }
     // ⓒ root 소유 홈 · .ssh 가 이미 있음(심링크 포함) → root 는 손대지 않는다
     for (const link of [false, true]) {
@@ -396,18 +602,6 @@ describe('설치 명령', () => {
     // ⓓ 그 계정 소유 홈 · .ssh 없음(보통의 경우) → root 가 만들지 않는다(그 계정이 만든다)
     x = sandbox({ users: ['ops'] });
     try { expect(x.run('ops').code).toBe(0); expect(x.calls()).toEqual(['runuser -u ops --']); } finally { x.done(); }
-  });
-
-  it.runIf(posix)('실제 실행 — 홈이 그룹 · 다른 사용자에게 쓰기 가능이면 경고한다(서버 StrictModes 가 키를 거부한다) · 아니면 경고 없음', () => {
-    for (const [m, warn] of [[0o775, true], [0o757, true], [0o777, true], [0o755, false], [0o700, false], [0o750, false]]) {
-      const x = sandbox({ users: ['ops'] });
-      try {
-        fs.chmodSync(x.home('ops'), m);
-        const r = x.run('ops');
-        expect(r.code, r.out).toBe(0); expect(r.lines.at(-1)).toBe('OK: key installed for ops');
-        expect(r.out.includes(`WARN: ${x.home('ops')} is writable by group or others - sshd (StrictModes) may refuse the key`), m.toString(8)).toBe(warn);
-      } finally { x.done(); }
-    }
   });
 
   it.runIf(posix)('실제 실행 — 공개키 주석의 따옴표 · $( ) · 백틱은 명령 글에 들어가지 않는다(‘-’ 로 바뀐 줄이 들어간다)', () => {
@@ -456,7 +650,7 @@ describe('설치 명령', () => {
     expect(c).toMatch(/runuser -u "\$U" -- \/bin\/sh -c '/);
     expect(c).toMatch(/H=\$\(getent passwd "\$U" \| cut -d: -f6\)/);
     // 소유는 숫자 uid 로 견준다(이름 %U 가 아니다 — 반증 1-2) · root 의 chown 은 남이 못 쓰는 root 소유 홈에 새로 만든 .ssh 하나뿐(-h)
-    expect(c).not.toMatch(/stat -c %U/); expect(c).toMatch(/stat -c %u "\$P"/);
+    expect(c).not.toMatch(/stat -c %U/); expect(c).toMatch(/stat -c %u "\$P"/); expect(c).toMatch(/stat -c %u%A "\$P"\)" in 0\[d-\]\?\?\?\?-\?\?-\?\|"\$N"\[d-\]\?\?\?\?-\?\?-\?\)/);
     expect(c.match(/chown/g)).toEqual(['chown']); expect(c).toMatch(/0d\?\?\?\?-\?\?-\?\)\n {2}mkdir -m 700 "\$S" && chown -h "\$N:\$\(id -g "\$U"\)" "\$S"/);
     // 현재 폴더 · 상대 경로를 바꾸는 줄이 없다(줄이 따로 실행돼도 root 의 현재 폴더에 손대지 않는다) · umask 를 바꾸지 않는다
     expect(c).not.toMatch(/chmod [0-7]+ \.(\s|$)/m); expect(c).not.toMatch(/umask/); expect(c).not.toMatch(/\bcd \.ssh\b/);
@@ -466,7 +660,8 @@ describe('설치 명령', () => {
     for (const l of lines.filter((x) => !x.startsWith('#'))) expect(/^[\x20-\x7e]*$/.test(l), l).toBe(true);
     expect(lines.filter((x) => x.startsWith('#')).length).toBe(1);
     for (const note of [INSTALL_NOTE, INSTALL_NO_KEY_NOTE]) expect(note).not.toContain('`');
-    for (const w of [/OK: key installed/, /FAIL: …/, /NOTE: …/, /WARN: … writable by group or others/, /chage/, /is not owned/, /‘':'’ · ‘:’ 두 줄/]) expect(INSTALL_NOTE).toMatch(w);
+    for (const w of [/OK: key installed/, /FAIL: …/, /NOTE: …/, /key is in place/, /chage/, /is not owned/, /‘':'’ · ‘:’ 두 줄/]) expect(INSTALL_NOTE).toMatch(w);
+    expect(INSTALL_NOTE).not.toMatch(/WARN: … writable/);
     expect(INSTALL_NOTE).not.toMatch(/chown/);
     // 화면: 키가 명령에 넣을 수 없는 꼴이면 빈 상자 대신 까닭을 보인다
     const jsx = fs.readFileSync(new URL('./FocusMonBulk.jsx', import.meta.url), 'utf8');

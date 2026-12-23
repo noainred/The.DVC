@@ -376,7 +376,8 @@ function expireRetryWait(now = Date.now()) {
   for (const [id, w] of retryWait) if (now >= w.until || now < w.at) { retryWait.delete(id); n += 1; }
   retryDropped += n;
   // 버릴 때마다 남긴다 — 누적 수를 표지로(같은 건수가 10분 안에 또 나와도 조용히 넘기지 않는다 · 사람이 누른 만큼만 생긴다)
-  if (n && _log('retry-expired', String(retryDropped))) console.warn(`[focusmon-edge] 미뤄 둔 ‘다시 연결’ ${n}건을 시한(${RETRY_DEFER_TTL_MS / 1000}초) 안에 하지 못해 버렸습니다 — 화면에서 다시 누르세요`);
+  //   까닭을 하나로 단정하지 않는다(반증 2회차 C4 — 시계가 뒤로 가서 버린 것도 ‘시한 안에 하지 못해’ 라고 했다)
+  if (n && _log('retry-expired', String(retryDropped))) console.warn(`[focusmon-edge] 미뤄 둔 ‘다시 연결’ ${n}건을 버렸습니다 — 시한(${RETRY_DEFER_TTL_MS / 1000}초)이 지났거나 이 노드의 시계가 뒤로 갔습니다. 필요하면 화면에서 다시 누르세요`);
   return n;
 }
 
@@ -431,6 +432,7 @@ export async function syncOnce(now = Date.now()) {
     // 중앙이 이 기능을 모른다(404) — 그래도 보류 시한은 지킨다. 예전에는 이 이른 return 이 아래 finally 의 정리를 건너뛰어
     // 수집기가 중앙 연락 없이 최대 1시간 대상 SSH 를 붙잡았다(반증 7번).
     expireIfStale();
+    expireRetryWait(now); // 미룸의 시한도 지킨다 — 이 이른 return 은 finally 를 타지 않는다(안 보면 지난 미룸이 최대 1시간 상태 · 본문의 ‘기다리는 수’ 로 남는다)
     schedule(nextDelayMs({ active: false, idleHintMs: null })); return null;
   }
   running = true;
@@ -572,7 +574,7 @@ export function _putLoadForTest(id, l) { loads[id] = l; }
 export function _bufForTest() { return { samples: samples.slice(), procs: procs.slice(), statuses: { ...statuses }, tests: testResults.slice() }; }
 export function _loadsForTest() { return { ...loads }; }
 /** 시험 전용 — 미룸 경로를 시각 · 접속처를 정해 직접 부른다(test/focusMonLogin31221). */
-export const _retryForTest = { applyRetry, runDueRetries, expireRetryWait, startTest };
+export const _retryForTest = { applyRetry, runDueRetries, expireRetryWait, startTest, holdMapOf };
 export function _retryWaitForTest() { return [...retryWait.entries()].map(([id, w]) => ({ id, ...w })); }
 export function _resetForTest() { _log = newLog(); retryWait.clear(); retryDropped = 0; lastNextMs = null; auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
 export const _runnerForTest = runner;

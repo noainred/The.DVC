@@ -11,8 +11,8 @@
 - **인증 거부는 자동 재시도 금지**(`collector.js focusAuthGuard` — `focusmon-auth-stops.json`). 사람이 ‘다시 연결’ 을 눌러야 한 번 시도한다(`RETRY_MIN_MS` 60초에 한 번).
   호스트키는 `withSsh` 의 장비 신뢰(peerTrust) 판정을 그대로 따른다 — 거부되면 자동 승인하지 않고 60초마다 다시 확인만 한다(화면 ‘호스트키 승인 필요’).
   리눅스가 아니면 수집하지 않는다(`unsupported-os`).
-- **로그인 결함 4건(v3.122.1 · `focusMonLogin31221` · `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 미룸 — **중앙이 확인한 접속처로만** `retryHold`) ·
-  만료 안내 `pwExpiredText` · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 설치 명령은 **그 계정 권한으로**(runuser · chown 안내 금지 · 끝 표지 `':'`+`:` · 시험이 실행).
+- **로그인 결함 4건(v3.122.1 · `focusMonLogin31221` · `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 미룸 — **중앙이 확인한 접속처로만** `retryHold` · `retryNeeded` 는 정지를 본다) ·
+  `pwExpiredText` · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 설치 명령은 **그 계정 권한으로**(chown 안내 금지 · 끝 표지 `':'`+`:` · ‘있음’ 은 sshd 가 읽는 자리만 · OK 는 StrictModes 확인 뒤 · 시험이 실행).
 - **대상 주소는 엄격한 IPv4 + 정적 SSRF 가드**(`registry.js` — `strictIpv4Num` 은 number|false|null 이라 `typeof === 'number'` 로 판정). `agent` 는 아는 엣지 이름만.
 - **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한은 env `FOCUSMON_MAX_STREAMS` 를 넣은 노드만 · 루프 수명 6시간 뒤 다시 연다 ·
   SSH 핸드셰이크 시한 `READY_TIMEOUT_MS` · 무출력 감시 `idleLimitMs`. 느린 서버 하나가 다른 서버를 막지 않는다(서버마다 독립 수집기).
@@ -31,16 +31,16 @@
 - ⚠ RHEL 7.8 실서버에서는 아직 수집해 보지 않았다(픽스처는 컨테이너 리눅스 6.18 원문뿐) — 실서버 원문을 받으면 픽스처로 고정(확인 도구 `docs/focusmon-rhel-check.md`).
 - **v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결**(원문 문서) — 늦은 표본은 분마다 한 번 · `safeKey` + 프로토타입 없는 객체 · 등록부 손상이면 동기화도 503 · **인증 정지를 지우지 않는다**.
 - **표의 값 단추 · 구간 평균(v2.979)** — 원문 `docs/rules/focusmon.md`. 요지: 세 단추는 상태 하나(`fm.srv.at`) · 평균은 **시간 가중**(`query.sampleWeights` — 표본 평균으로 되돌리지 말 것).
-- **서버는 수집 하나에만(v2.979) · 등록 수정(v2.980) · 저장된 계속 수집의 겹침 정리(v2.980)** — 원문은 `docs/rules/focusmon.md`(v3.11.0 에 상한 때문에 옮김). 요지: 판정은 `store.planJoin` 하나 ·
+- **서버는 수집 하나에만(v2.979) · 등록 수정(v2.980) · 저장된 계속 수집의 겹침 정리(v2.980)** — 원문은 `focusmon.md`(v3.11.0 에 옮김). 요지: 판정은 `store.planJoin` 하나 ·
   계속 수집이 잠깐 보기의 서버를 넘겨받는다 · 수정은 같은 id · `EDIT_FIELDS` 는 웹과 대조 · 접속처가 바뀌면 틱 **뒤에** 상태를 지우고 **인증 정지는 지우지 않는다** · `loadSessions` 가 겹친 서버를 먼저 시작한 수집에만.
-- **프로세스 세부 정보(v2.981)** — 원문은 `docs/rules/focusmon.md`(v2.982 에 상한 때문에 옮김). 요지: PROC 줄 14칸(옛 6칸도 읽는다) · `##UNIT`(30초 · 경로의 **첫** .service/.scope) ·
+- **프로세스 세부 정보(v2.981)** — 원문은 `focusmon.md`(v2.982 에 옮김). 요지: PROC 줄 14칸(옛 6칸도 읽는다) · `##UNIT`(30초 · 경로의 **첫** .service/.scope) ·
   `##IO`(그 계정 · root 만 · 못 읽으면 null) · io · cgroup 읽기는 `timeout -s KILL` · pid 는 `grep -H` 파일 경로에서 · 부트 줄은 `grep -c nodelayacct` 개수만 ·
   `query.procDetail` 은 pid + 시작 tick · 상위 30 밖 · 못 읽음은 null(0 아님) · 서버 전체 네트워크는 참고 · 라우트 admin + 전체 범위 · 사용자 이름은 관리자 판본만.
-- **서버 그룹(v2.982)** — 원문 `docs/rules/focusmon.md`. 요지: 서버마다 하나 · `GROUP_RE`(웹과 대조) · 대소문자 무시 · 상한 50 · 쓰기는 수집 시작 문 + 503 + 감사 · **CSV 그룹 열이 없으면 그대로**.
-- **수집 부하(v2.983)** — 원문 `docs/rules/focusmon.md`. 요지: 원격은 상수 12개 `SCRIPT_TABLE` · 코어 `load.js` · 못 읽음 null · 엣지 `cleanLoad` · 보는 화면 심박은 잠깐 보기 서버만.
+- **서버 그룹(v2.982)** — 원문 `focusmon.md`. 요지: 서버마다 하나 · `GROUP_RE`(웹과 대조) · 대소문자 무시 · 상한 50 · 쓰기는 수집 시작 문 + 503 + 감사 · **CSV 그룹 열이 없으면 그대로**.
+- **수집 부하(v2.983)** — 원문 `focusmon.md`. 요지: 원격은 상수 12개 `SCRIPT_TABLE` · 코어 `load.js` · 못 읽음 null · 엣지 `cleanLoad` · 보는 화면 심박은 잠깐 보기 서버만.
 - **카드 아래 줄 고르기(v2.992)** — 원문은 `docs/rules/focusmon.md`. 요지: `rates.summaryOf` 의 **이미 저장된 열에서**(새 열 없음 · 못 읽음 null) · 웹 `CARD_LINE_ITEMS`(최대 4 · `fm.ov.line`) ·
   회귀 `focusMonCard2992` · web `focusMonCard`.
-- **더할 지표(v3.12.0 ⑬)** — 원문은 `docs/rules/focusmon.md`(v3.13.0 에 상한 때문에 줄임). 요지: 원격은 상수 · 새 구획은 기본 묶음 · df 는 `-l` + `timeout -s KILL` · 카운터 감소 null ·
+- **더할 지표(v3.12.0 ⑬)** — 원문은 `focusmon.md`(v3.13.0 에 줄임). 요지: 원격은 상수 · 새 구획은 기본 묶음 · df 는 `-l` + `timeout -s KILL` · 카운터 감소 null ·
   파일시스템 · D 는 마지막 값을 표본마다(age) · 묶음 메타 fs 는 `codec.mergeMeta` · 엣지 `cleanSample` 화이트리스트 · 가득 찰 때까지는 계속 수집만(추정). 회귀 `focusMonMetrics3120`.
 - **긴 구간 · 사건 · 가장 변했나(v3.13.0 ⑭)** — 상세 `docs/rules/focusmon.md` · 회귀 `focusMonHistory3130` · web `focusMonHistory`. 요약 코어 `summary.js` 하나(못 읽음은 표본 수에 없음) ·
   `fm_sum60` 은 **끝난 시간만** · 백필 대상별(표지 금지) · 열린 분 제외 · 빈 칸 null · 데모 요약은 본 한 번. 사건: 안정 상태가 바뀐 순간만 · 재부팅은 가동 시간이 **줄었을 때만**(공백 판정 금지) ·

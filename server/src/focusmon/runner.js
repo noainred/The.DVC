@@ -153,11 +153,16 @@ export function createRunner({ keys, sink, connect } = {}) {
     },
     /**
      * 미뤄 둔 ‘다시 연결’ 이 지금도 할 일이 있는가(v3.122.1 반증 F3 — 문을 보지도 쓰지도 않는다).
-     * 수집기가 정상(ok) · 접속 중이면 없다 — 멀쩡한 세션을 끊고 다시 로그인하지 않는다. 수집 중이 아닌 대상은 풀 정지가 있을 때만.
+     *  · 수집기가 멈췄거나 물러나 있으면(거부로 멈춤 · 닿지 않음 · 오류 …) 있다.
+     *  · 수집기가 **정상 · 접속 중이면 풀 정지가 있을 때만** 있다 — 정지가 없으면 멀쩡한 세션을 끊고 다시 로그인하지 않는다. 수집 중이 아닌 대상도 같다(풀 정지가 있을 때만).
+     * 상태만으로 답하지 않는다(반증 2회차 C1 — 실제 sshd 로 재현): 조정(reconcile)이 방금 만든 수집기는 첫 접속을 하기 전까지 ‘접속 중’ 이고, 풀 정지가 남아 있으면
+     * 그 첫 접속은 시도 없이 ‘거부로 멈춤’ 이 된다. 엣지 워커는 한 동기화 안에서 조정 다음에 이것을 묻는다 — 예전 판은 ‘접속 중 = 할 일 없음’ 이라며 미뤄 둔 요청을
+     * 기록 없이 버렸다(정지는 그대로 · 화면은 ‘다시 연결을 누르세요’). 정상인 수집기도 같은 판정이다 — 세션이 이어지는 동안 연결 시험이 거부돼 정지가 생겼으면
+     * (그사이 서버에서 키를 뺀 경우) 사람이 누른 ‘다시 연결’ 은 문에 걸리지 않았을 때와 똑같이 그 정지를 풀고 한 번 다시 붙는다.
      */
     retryNeeded(id, target = null) {
       const x = live.get(String(id));
-      if (x) { const s = x.col.status()?.state; return s !== 'ok' && s !== 'connecting'; }
+      if (x) { const s = x.col.status()?.state; if (s !== 'ok' && s !== 'connecting') return true; }
       if (!target) return false;
       try { return !!focusAuthGuard.peekAuthStop(authDevOf(target, keys.keyInfo()?.fingerprint)); } catch { return true; }
     },
