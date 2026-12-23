@@ -3,7 +3,7 @@ import { fetchJson, sendJson, postJson } from '../../api.js';
 import { ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { recvAgo, stateLabel, edgeCountText } from '../edgeVcRegistryText.js';
-import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, overlapText } from './edgeRangeText.js';
+import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, overlapText, directCountText, oneSideNames } from './edgeRangeText.js';
 
 /**
  * iDRAC 스캔 대역 › 법인 대역 대조(v3.124 — iDRAC 법인 전환 5-1 · 시안 docs/design/corp-federation-idrac). 5-2(v3.125)부터 '전환 대상' · '양쪽 등록' 을 골라 법인 관리로 전환한다.
@@ -52,10 +52,11 @@ export default function EdgeRangeCard({ datacenters = [], onChanged, onData, rel
     return p.then((r) => { if (!r || r.ok !== true) throw new Error(r?.reason || '바꾸지 못했습니다.'); return then(r); }).catch((e) => setConvErr(e)).finally(() => setConvBusy(false)); };
   const skippedText = (l) => (l || []).map((x) => `${x.name || x.id} — ${x.reason}`).join(' / ');
   const runPreview = () => act(postJson('/admin/idrac-edge-ranges/convert', { ids: picked, dryRun: true }), (r) => setPreview(r));
-  const runConvert = () => act(postJson('/admin/idrac-edge-ranges/convert', { ids: preview.plan.map((x) => x.id), expect: Object.fromEntries(preview.plan.map((x) => [x.id, x.agent])) }), (r) => {
+  const runConvert = () => act(postJson('/admin/idrac-edge-ranges/convert', { ids: preview.plan.map((x) => x.id), expect: Object.fromEntries(preview.plan.map((x) => [x.id, x.agent])), seen: Object.fromEntries(preview.plan.filter((x) => x.counts).map((x) => [x.id, x.counts.seen])) }), (r) => {
     setPreview(null); setSel(new Set());
     if (!r.started?.length) throw new Error(`시작한 전환이 없습니다${r.skipped?.length ? ` — ${skippedText(r.skipped)}` : ''}.`);
-    setConvMsg(`${r.started.length}개 대역의 전환을 시작했습니다 — 엣지가 다음에 연락할 때(보통 5분 안) 넘겨줍니다${r.skipped?.length ? ` · 제외: ${skippedText(r.skipped)}` : ''}.`);
+    const d = r.started.filter((x) => x.kind === 'direct').length; const h = r.started.length - d;
+    setConvMsg(`${[d ? `중앙이 직접 스캔하던 대역 ${d}개를 법인 관리로 바꿨습니다 — 중앙 수집과 계정은 없앴고 엣지의 다음 보고까지 ‘전환 중’ 입니다` : '', h ? `${h}개 대역의 전환을 시작했습니다 — 엣지가 다음에 연락할 때(보통 5분 안) 넘겨줍니다` : ''].filter(Boolean).join(' · ')}${r.skipped?.length ? ` · 제외: ${skippedText(r.skipped)}` : ''}.`);
     onChanged?.(); return load();
   });
   const cancel = (id) => act(postJson('/admin/idrac-edge-ranges/cancel', { id }), (r) => { setConvMsg(`${r.canceled.name} 의 전환을 취소했습니다 — 중앙 스캔과 비밀번호는 그대로입니다.`); onChanged?.(); return load(); });
@@ -84,7 +85,7 @@ export default function EdgeRangeCard({ datacenters = [], onChanged, onData, rel
         </div>
       </div>
       <div className="muted" style={{ fontSize: 12, marginTop: 4, minWidth: 0 }}>
-        중앙의 스캔 대역과 엣지(법인 포탈)가 올린 대역 요약을 같은 IP 인지로 나란히 봅니다. 엣지는 계정 · 비밀번호를 올리지 않습니다. 이미 엣지가 스캔하는 대역은 골라서 법인 관리로 전환합니다 — 엣지에 한 번 넘겨주고, 엣지 첫 스캔이 확인된 뒤에만 중앙 비밀번호를 지웁니다.
+        중앙의 스캔 대역과 엣지(법인 포탈)가 올린 대역 요약을 같은 IP 인지로 나란히 봅니다. 엣지는 계정 · 비밀번호를 올리지 않습니다. 이미 엣지가 스캔하는 대역은 골라서 법인 관리로 전환합니다 — 엣지에 한 번 넘겨주고, 엣지 첫 스캔이 확인된 뒤에만 중앙 비밀번호를 지웁니다. 중앙이 직접 스캔하는 대역은 법인 포탈에서 같은 대역을 먼저 등록하고, 엣지 수집이 서비스 태그로 확인된 뒤에만 전환합니다.
       </div>
       {err && <div style={{ marginTop: 8 }}><ErrorBox error={err} /></div>}
       {data && (
@@ -140,7 +141,7 @@ export default function EdgeRangeCard({ datacenters = [], onChanged, onData, rel
           {preview && (
             <div className="card" style={{ marginTop: 8, padding: '10px 12px', borderColor: 'var(--amber)', minWidth: 0 }}>
               <div style={{ fontSize: 13 }}>{convertPreviewText(preview)}</div>
-              {preview.plan.map((x) => <div key={x.id} className="muted" style={{ fontSize: 12, marginTop: 4, overflowWrap: 'anywhere' }}><b>{dcName(x.datacenterId)} · {x.name}</b> — {rangesText(x.ranges, 4, x.rangeCount)} · 받을 엣지 {x.agent}({x.edgeVersion || '판 모름'}) · 계정 {x.accounts}개 · 비밀번호 {x.passwords}개{x.edgeHas === 'own' ? ' · 법인이 같은 대역을 이미 등록해 두어 법인 계정을 그대로 쓰고 비어 있는 계정만 채웁니다' : x.edgeHas === 'copy' ? ' · 전에 넘겨준 사본을 이번 계정으로 바꿉니다' : ''}{x.edgeIntervalMs === 0 ? <span style={{ color: 'var(--amber)' }}> · 엣지 주기 스캔이 꺼져 있어 법인 포탈에서 직접 스캔해야 끝납니다</span> : null}</div>)}
+              {preview.plan.map((x) => <div key={x.id} className="muted" style={{ fontSize: 12, marginTop: 4, overflowWrap: 'anywhere' }}><b>{dcName(x.datacenterId)} · {x.name}</b> — {rangesText(x.ranges, 4, x.rangeCount)} · {x.kind === 'direct' ? <>담당 엣지 {x.agent}({x.edgeVersion || '판 모름'}) · {directCountText(x.counts)}{oneSideNames(x.counts) ? <span style={{ color: 'var(--amber)' }}> · {oneSideNames(x.counts)}</span> : null}</> : <>받을 엣지 {x.agent}({x.edgeVersion || '판 모름'}) · 계정 {x.accounts}개 · 비밀번호 {x.passwords}개</>}{x.edgeHas === 'own' ? ' · 법인이 같은 대역을 이미 등록해 두어 법인 계정을 그대로 쓰고 비어 있는 계정만 채웁니다' : x.edgeHas === 'copy' ? ' · 전에 넘겨준 사본을 이번 계정으로 바꿉니다' : ''}{x.edgeIntervalMs === 0 ? <span style={{ color: 'var(--amber)' }}> · {x.kind === 'direct' ? '엣지 주기 스캔이 꺼져 있어 전환 뒤 새 서버는 법인 포탈에서 스캔해야 보입니다' : '엣지 주기 스캔이 꺼져 있어 법인 포탈에서 직접 스캔해야 끝납니다'}</span> : null}</div>)}
               {preview.skipped?.length > 0 && <div style={{ fontSize: 12, marginTop: 4, color: 'var(--amber)', overflowWrap: 'anywhere' }}>제외: {skippedText(preview.skipped)}</div>}
               <div className="flex gap" style={{ flexWrap: 'wrap', marginTop: 8 }}>
                 <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={convBusy || !preview.plan.length} onClick={runConvert}>{convBusy ? '시작하는 중…' : '전환 실행'}</button>
@@ -161,7 +162,8 @@ export default function EdgeRangeCard({ datacenters = [], onChanged, onData, rel
                       : <><span className="muted">법인 미정</span>{r.edge[0]?.service ? <span className="muted"> · {r.edge[0].service}</span> : null}</>}</td>
                     <td data-sort={RANGE_STATE_ORDER.indexOf(r.state)} style={{ whiteSpace: 'normal', minWidth: 140, maxWidth: 230 }}><span className={`badge ${RANGE_STATE_TONE[r.state]?.color || 'gray'}`} style={{ whiteSpace: 'normal' }} title={RANGE_STATE_TONE[r.state]?.hint}>{stateLabel(data.labels, r.state)}</span>
                       {(() => { const h = handoverText(r.handover, now, r.central?.passwords); return h ? <div style={{ fontSize: 11, marginTop: 3, color: `var(--${h.tone})` }}>{h.text}</div> : null; })()}
-                      {r.state === 'switching' && <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title="중앙 스캔과 비밀번호는 그대로 둡니다" onClick={() => cancel(r.central.id)}>전환 취소</button>}
+                      {r.state === 'switching' && !r.handover && <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>엣지의 다음 보고를 기다립니다</div>}
+                      {r.state === 'switching' && r.handover && <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title="중앙 스캔과 비밀번호는 그대로 둡니다" onClick={() => cancel(r.central.id)}>전환 취소</button>}
                       {overlapText(r) ? <div style={{ fontSize: 11, marginTop: 3, color: 'var(--red)' }}>{overlapText(r)}</div> : null}
                       {r.convertBlock ? <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>{r.convertBlock}</div> : null}
                       {(r.state === 'corp' || r.state === 'corp-deleted') && (confirmRev === r.central.id
@@ -172,7 +174,7 @@ export default function EdgeRangeCard({ datacenters = [], onChanged, onData, rel
                       : <span className="muted">없음</span>}</td>
                     <td data-sort={r.edge[0]?.ips ?? ''} style={{ whiteSpace: 'normal', minWidth: 220, maxWidth: 320, wordBreak: 'break-word' }}>{r.edge.length
                       ? r.edge.map((e) => <div key={`${e.agent}:${e.id}`} style={{ marginBottom: 3 }}><div title={e.ranges.join('\n')}><b>{e.agent}</b> · {rangesText(e.ranges, 4, e.rangeCount)}</div><div className="muted" style={{ fontSize: 12 }}>{e.ips}개 주소{e.overlap != null && e.overlap !== r.central?.ips ? ` · 겹침 ${e.overlap}개` : ''}{e.enabled ? '' : ' · 꺼짐'} · {lastScanText(e.last, now)}</div></div>)
-                      : <span className="muted">{noEdgeText(r)}</span>}</td>
+                      : <span className="muted">{noEdgeText(r)}</span>}{r.counts ? <div style={{ fontSize: 12, marginTop: 3 }} title={oneSideNames(r.counts) || undefined}>{directCountText(r.counts)}</div> : null}</td>
                     <td style={{ whiteSpace: 'normal', minWidth: 150 }}>{r.flags.length ? r.flags.map((f) => <span key={f} className="badge amber" style={{ marginRight: 4, marginBottom: 2, display: 'inline-block', whiteSpace: 'normal' }}>{rangeFlagText(f, r, now)}</span>) : <span className="muted">—</span>}</td>
                   </tr>
                 ))}

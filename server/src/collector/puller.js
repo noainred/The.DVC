@@ -5,6 +5,7 @@
  * popup can show merged history. Failures are isolated per collector.
  */
 
+import { noteLiveKey } from '../idrac/historyLinks.js';
 import { readJsonCapped, EDGE_EXPORT_MAX_BYTES } from '../util/readCapped.js'; // v2.583: 엣지 응답 크기 상한
 import { config } from '../config.js';
 import { loadCollectors, registryLoadError } from './registry.js';
@@ -170,6 +171,7 @@ async function pullOne(c, { retries = 2, signal = null } = {}) {
     if (conflict && hostConflicts.length < 64) hostConflicts.push(host);
     const sample = { watts, ts: sTs, datacenter: data.datacenter || c.datacenter, collectorId: c.id, serverName: h.serverName, serverId: h.serverId, serviceTag: h.serviceTag || '', model: h.model || '', vcenterId: c.vcenterId || '', source: 'remote', dbKey: serverId, ...(conflict ? { hostConflict: true } : {}) };
     setRemoteHost(host, sample);
+    noteLiveKey(serverId, h.serviceTag);   // v3.128: 전환 전 중앙 수집 이력을 서비스 태그로 잇는다
     hosts++;
     // v2.598 DB2598-02: 엣지 export 는 서버별 **최신 표본 1건**을 매 pull(60초)마다 같은 ts 로 다시 준다.
     // 그대로 적재하면 power_hourly 의 sum/cnt 가 pull 횟수만큼 이중 계수되고(엣지 수집 주기와 무관하게

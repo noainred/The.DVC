@@ -8,6 +8,7 @@
  * NDJSON file so the feature still works (with reduced query efficiency).
  */
 
+import { withHistoryLinks } from './historyLinks.js';
 import fs from 'node:fs';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';   // v2.741(LEFT-13): NDJSON 폴백 재기록은 tmp → rename
 import { shouldStore, policyFromEnv } from '../metrics/deadband.js';
@@ -134,6 +135,7 @@ function initSqlite() {
         SELECT (SELECT MIN(server_id) FROM power_hourly WHERE server_id > ks.k) FROM ks WHERE ks.k IS NOT NULL)
       SELECT ks.k AS server_id FROM ks WHERE ks.k IS NOT NULL`);
     const statsHourlyOneStmt = db.prepare('SELECT MAX(maxw) AS peak, MIN(minw) AS minw, SUM(sumw) AS sumw, SUM(cnt) AS cnt, MAX(last_ts) AS last FROM power_hourly WHERE server_id = ? AND hb >= ?');
+    const statsUntilStmt = db.prepare('SELECT MAX(maxw) AS peak, MIN(minw) AS minw, SUM(sumw) AS sumw, SUM(cnt) AS cnt, MAX(last_ts) AS last FROM power_hourly WHERE server_id = ? AND hb >= ? AND hb <= ?');
     const bucketsHourlyStmt = db.prepare('SELECT server_id, hb, sumw, cnt FROM power_hourly WHERE hb >= ?');
     // v2.670: 함대 전력 추이(경영 보기 Overview 스파크라인) — **지정한 시간(hb)들만** 인덱스로 읽어 시간마다 서버별 평균의 합을 낸다.
     //   창 전체를 서버별로 묶으면 90일 × 서버 1천 대 = 216만 행을 훑어 실측 3.7초 동기 정지였다(v2.670 측정). 칸마다 대표 시간
@@ -250,6 +252,8 @@ function initSqlite() {
       // 시간당 롤업에서 계산(24h 윈도우 ≈ 24 시간버킷 스캔). 윈도우는 시간 단위로 정렬됨(대시보드 집계엔 무해).
       hourlyStats: (serverId, startTs, endTs) => hourlyStatsStmt.all(String(serverId), Math.floor(startTs / HOUR_MS), Math.ceil(endTs / HOUR_MS))
         .filter((r) => r.cnt > 0).map((r) => ({ ts: r.hb * HOUR_MS, avg: Math.round(r.sumw / r.cnt), min: Math.round(r.minw), max: Math.round(r.maxw) })),
+      /** 한 서버의 [since, until] 통계 — 시간당 롤업(until 이 든 한 시간까지). 없으면 null(v3.128 — idrac/historyLinks.js). */
+      statsUntil: (serverId, since, until) => { const r = statsUntilStmt.get(String(serverId), Math.floor(since / HOUR_MS), Math.floor(until / HOUR_MS)); return r?.cnt ? { peak: Math.round(r.peak), min: Math.round(r.minw), avg: Math.round(r.sumw / r.cnt), last: Math.min(r.last, until), count: r.cnt } : null; },
       statsSince: (sinceTs) => {
         const hbSince = Math.floor(sinceTs / HOUR_MS);
         const m = new Map();
@@ -367,6 +371,10 @@ function initJsonFallback() {
       for (const r of rows) if (r.s === serverId && r.t >= startTs && r.t < endTs) { const b = Math.floor(r.t / 3_600_000) * 3_600_000; const g = acc.get(b) || { s: 0, n: 0, mn: Infinity, mx: -Infinity }; g.s += r.w; g.n++; g.mn = Math.min(g.mn, r.w); g.mx = Math.max(g.mx, r.w); acc.set(b, g); }
       return [...acc.entries()].sort((a, b) => a[0] - b[0]).map(([ts, g]) => ({ ts, avg: Math.round(g.s / g.n), min: Math.round(g.mn), max: Math.round(g.mx) }));
     },
+    statsUntil: (id, since, until) => {
+      const l = rows.filter((r) => r.s === String(id) && r.t >= since && r.t <= until); if (!l.length) return null;
+      return { peak: l.reduce((a, r) => Math.max(a, r.w), -Infinity), min: l.reduce((a, r) => Math.min(a, r.w), Infinity), avg: Math.round(l.reduce((a, r) => a + r.w, 0) / l.length), last: l.reduce((a, r) => Math.max(a, r.t), 0), count: l.length };
+    },
     statsSince: (sinceTs) => {
       const acc = new Map(); // s -> {peak,min,sum,n,last}
       for (const r of rows) {
@@ -466,11 +474,11 @@ export async function getDb() {
   if (impl) return impl;
   if (!ready) {
     ready = retryOnLock(initSqlite, { tag: 'idrac' }).then((db) => {
-      impl = withLatestCache(db);
+      impl = withHistoryLinks(withLatestCache(db));   // v3.128: 법인 관리로 바꾼 서버의 전환 전 전력을 서비스 태그로 잇는다
       console.log(`[idrac] power DB: SQLite (${DB_PATH})`);
       return impl;
     }).catch((err) => {
-      impl = withLatestCache(initJsonFallback());
+      impl = withHistoryLinks(withLatestCache(initJsonFallback()));
       console.warn(`[idrac] node:sqlite 사용 불가(${err.code || err.message}); NDJSON 폴백 사용. ` +
         `SQLite를 쓰려면 NODE_OPTIONS=--experimental-sqlite 로 실행하세요.`);
       return impl;

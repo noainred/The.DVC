@@ -18,3 +18,10 @@ export function durationText(ms) {
 export function strField(v) {
   return typeof v === 'string' ? v : '';
 }
+
+/** 옛 배정을 대역으로 옮기는 미리 보기 한 줄(서버 central/legacyAssignFold.js planFold 의 행). */
+export function foldRowText(r) {
+  if (r.block) return `옮길 수 없음 — ${r.block}`;
+  if (r.action === 'merge') return `같은 대역(${r.rangeName})이 이미 있어 배정만 지웁니다${r.fill ? ' · 그 대역에 없는 계정을 채웁니다' : ''}`;
+  return `새 대역으로 만듭니다${r.enabled ? '' : ' · 꺼진 채로'}${r.hasPassword ? '' : ' · 비밀번호가 없어 대역에서 다시 입력해야 합니다'}`;
+}

@@ -1096,6 +1096,14 @@
   - 요청의 시한은 `settle` 이 **저장 상태로 굳힌다**(계산으로만 끝내면 실패로 알린 요청이 되살아난다 — 반증 2차). 엣지마다 한 번에 하나 · 엣지는 '시작' 회신이 닿은 뒤에만 스캔 · 재시작 뒤 이어 돌리지 않는다(`noResume`).
   - '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다(`corpMaps().edgeCorpUnread`) — 못 읽은 동안은 승인 대기라고 하지 않고 승인 · 자동 등록도 멈춘다. 엣지가 스스로 등록한 대역(`corpNew`)은 IP → 법인 짐작에 쓰지 않는다.
   - 겹침은 표시만 한다. 같은 엣지 · 꺼진 대역 · 법인이 다르다고 아는 대역은 겹침이 아니다(사설 주소는 법인마다 겹칠 수 있다).
+- **(v3.128.0 iDRAC 법인 전환 5-4) 중앙 직접 대역 전환(절차 나) · 옛 엣지별 배정 닫기**(중앙 `central/idracDirect.js` · `central/legacyAssignFold.js` · `idrac/historyLinks.js` · 회귀 `idracDirect3128`)
+  - 막는 조건은 `edgeIdracRanges.directTarget`(엣지 요약) → `idracDirect.checkRow`(서비스 태그 수 대조) 둘이다. **모름 · 낡음 · 못 읽음은 통과가 아니다**. 스캔 결과는 지금 저장된 대역 · 계정으로 돈 것(`last.cur`)이어야 한다.
+  - 지우는 서버는 **이 대역 번호가 붙고 법인이 같은 등록만**이다(`centralServersOf`). 번호 없는 등록(IP 목록 등록은 늘 이 모양) · 사람이 다른 법인으로 옮긴 서버는 남기고 이름을 보인다 — 주소만 보고 지우지 말 것(반증 1).
+  - 실행에는 미리 본 `counts.seen` 이 있어야 한다. 순서는 이력 연결 → 대역 표지 · 계정 → 서버이고 실패하면 거꾸로 되돌린다.
+  - 등록이 지워진 뒤에는 `removedSince` 로 읽던 폴링도 멈춘다(지운 계정으로 로그인하지 않고 캐시를 되살리지 않는다).
+  - 이력은 행을 옮기지 않고 읽을 때 잇는다. 옛 열쇠는 **전환 시각까지만** — 되돌리면 옛 열쇠에 다시 쌓인다.
+  - 옛 배정(`agent-assignments.json`)은 새로 만들거나 고칠 수 없다(410 `assign-closed`). 남은 것은 옮길 때까지 엣지가 받아 가고, 같은 엣지에 겹치는 배정이 남아 있으면 절차 가 · 나 모두 막는다.
+  - 남긴 것: 하나씩 등록한 서버는 중앙이 계속 수집한다(수를 보고 정하기로 함 — 시안) · 준비 기간에 두 곳이 함께 수집한 구간은 표 평균에 두 번 든다.
 - **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
   (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
   - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).
