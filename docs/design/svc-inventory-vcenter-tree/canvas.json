@@ -245,6 +245,69 @@
       "w": 1440,
       "x": 3120,
       "y": 2080
+    },
+    "SplitStorage.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘스토리지’ 탭을 연 화면",
+      "w": 1440,
+      "x": 4680,
+      "y": 0
+    },
+    "SplitNetwork.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘네트워크’ 탭을 연 화면",
+      "w": 1440,
+      "x": 4680,
+      "y": 1040
+    },
+    "SplitSvcNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — 서비스별 보기",
+      "w": 400,
+      "x": 2520,
+      "y": 0
+    },
+    "SplitSetGear.dc.html": {
+      "expand": "fill",
+      "h": 1121,
+      "page": "split",
+      "title": "설정 — 스토리지 · 네트워크 장비 직접 넣기",
+      "w": 1440,
+      "x": 4680,
+      "y": 2080
+    },
+    "SplitSetGearAdd.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "설정 — ‘스토리지 넣기’ 창",
+      "w": 1440,
+      "x": 6240,
+      "y": 2080
+    },
+    "SplitSetGearNarrow.dc.html": {
+      "expand": "fill",
+      "h": 1878,
+      "page": "split",
+      "title": "설정 400px",
+      "w": 400,
+      "x": 6240,
+      "y": 0
+    },
+    "SplitSetGearAddNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — ‘네트워크 장비 넣기’ 창",
+      "w": 400,
+      "x": 6720,
+      "y": 0
     }
   },
   "createdOnFiles": {
@@ -373,7 +436,14 @@
     "SplitFind.dc.html",
     "SplitSvcAll.dc.html",
     "SplitSvc.dc.html",
-    "SplitUnified.dc.html"
+    "SplitUnified.dc.html",
+    "SplitStorage.dc.html",
+    "SplitNetwork.dc.html",
+    "SplitSvcNarrow.dc.html",
+    "SplitSetGear.dc.html",
+    "SplitSetGearAdd.dc.html",
+    "SplitSetGearNarrow.dc.html",
+    "SplitSetGearAddNarrow.dc.html"
   ],
   "pages": [
     {
@@ -390,7 +460,7 @@
     },
     {
       "id": "split",
-      "name": "좌우로 나눈 화면 — 바뀐 뒤(컨펌 전)"
+      "name": "좌우로 나눈 화면 — 컨펌 완료 · 직접 넣기 7장은 컨펌 전"
     }
   ],
   "title": "서비스 인벤토리 — vCenter 폴더 그대로"
