@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>좁은 화면 400</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+html,body{margin:0;background:#0d0d0d}
+.cf-vp{position:relative;width:100%;min-height:100vh;background:#0d0d0d;overflow:hidden}
+.cf{box-sizing:border-box;display:flex;flex-direction:column;gap:7px;min-height:100vh;padding:10px 12px 0;background:#0d0d0d;color:#e8e6e1;font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,'D2Coding','Noto Sans Mono CJK KR','Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',monospace;letter-spacing:0;word-break:keep-all;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+.cf.fit{position:absolute;left:0;top:0;min-height:0;transform-origin:0 0}
+.cf *{box-sizing:border-box}
+.cf b{font-weight:700;color:#e8e6e1}
+.cf h1,.cf h2{margin:0;font:inherit}
+.cf button{font:inherit;color:inherit}
+.cf-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0}
+.cf-badge{padding:5px 11px;border-radius:3px;background:#e8e6e1;color:#0d0d0d;font-weight:700;font-size:13px;white-space:nowrap}
+.cf-sum{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.sm{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid #33363d;border-radius:3px;white-space:nowrap;color:#b4b4b4}
+.sm b{font-size:14px}
+.sm i{width:9px;height:9px;border-radius:1px;background:#d7dbe3}
+.sm.stale i{background:#e0a43a}.sm.stale.on{border-color:#e0a43a}
+.sm.fail i{background:#e5484d}.sm.fail.on{border-color:#e5484d}
+.sm.skip i{background:none;border:1px solid #8a8f9a;border-radius:50%}
+.sm.none i{background:none;border:1px dashed #8a8f9a}
+.cf-tag{padding:2px 7px;border:1px dashed #6b6b6b;border-radius:3px;color:#b4b4b4;white-space:nowrap}
+.cf-mid{flex:1 1 220px;min-width:0;color:#9a9a9a;text-align:right}
+.cf-mid.warn{color:#e0a43a;font-weight:700}
+.cf-btns{display:flex;flex-wrap:wrap;gap:5px}
+.cf-btn{min-height:28px;min-width:30px;padding:3px 10px;border:1px solid #6b6b6b;border-radius:3px;background:#151515;cursor:pointer;white-space:nowrap}
+.cf-btn:hover{background:#1f1f20}
+.cf-btn:focus-visible,.at-row:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+.cf-btn[disabled]{opacity:.45;cursor:default}
+.cf-banner{padding:6px 10px;border:1px solid #e0a43a;border-left-width:4px;border-radius:3px;background:#1d1708;color:#e8e6e1}
+.cf-main{position:relative;flex:1 1 auto;min-height:480px;display:grid;grid-template-columns:minmax(0,46fr) 66px minmax(0,25fr) minmax(0,27fr)}
+.cf-svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;fill:none}
+.cf-svg-glow{z-index:0;filter:blur(4px);opacity:.9}
+.cf-svg-static{z-index:0}
+.cf-svg-live{z-index:1}
+.cf-dim .cf-svg-glow,.cf-dim .cf-svg-static .sx{opacity:.38}
+.gl-ok{stroke:#ffffff;stroke-width:5;stroke-opacity:.07;mix-blend-mode:screen}
+.sx{transition:opacity .3s}
+.st-none{stroke:#5b6272;stroke-width:1;stroke-dasharray:3 3;stroke-opacity:.85}
+.st-ok{stroke:#d7dbe3;stroke-width:1.15;stroke-opacity:.5;stroke-linecap:round;mix-blend-mode:screen}
+.st-hot{stroke:#ffffff;stroke-width:1.9;stroke-opacity:.95;stroke-linecap:round;mix-blend-mode:screen}
+.st-hot.h0{stroke-dasharray:54 330;stroke-dashoffset:10}
+.st-hot.h1{stroke-dasharray:80 410;stroke-dashoffset:150}
+.st-hot.h2{stroke-dasharray:38 260;stroke-dashoffset:90}
+.st-stale{stroke:#e0a43a;stroke-width:1.7;stroke-opacity:.95}
+.st-fail{stroke:#e5484d;stroke-width:2.6;stroke-opacity:1}
+.tk-none{stroke:#5b6272;stroke-width:1.4}
+.tk-ok{stroke:#d7dbe3;stroke-width:1.5}
+.tk-stale{stroke:#e0a43a;stroke-width:2.2}
+.tk-fail{stroke:#e5484d;stroke-width:2.6}
+.tk-x{stroke:#e5484d;stroke-width:1.8;stroke-linecap:round}
+.lv-grp{stroke-width:1.2;stroke-opacity:.42;stroke-linecap:round}
+.lv-glow{stroke-width:9;stroke-opacity:.22;stroke-linecap:round}
+.lv-spot{stroke-width:3;stroke-linecap:round}
+.lv-lead{stroke:#8a8f9a;stroke-width:1}
+.tk-cur{stroke-width:3.2}
+.cf-fx{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;pointer-events:none;z-index:2}
+.cf-head{position:absolute;left:0;top:0;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#fff;box-shadow:0 0 10px 4px rgba(120,170,255,.9);offset-rotate:0deg;opacity:0}
+.cf-head.runA{animation:cfRunA 1.15s cubic-bezier(.3,.1,.3,1) 1 both}
+.cf-head.runB{animation:cfRunB 1.15s cubic-bezier(.3,.1,.3,1) 1 both}
+.cf-head.rev{animation-direction:reverse}
+@keyframes cfRunA{0%{offset-distance:0%;opacity:0}8%{opacity:1}92%{opacity:1}100%{offset-distance:100%;opacity:0}}
+@keyframes cfRunB{0%{offset-distance:0%;opacity:0}8%{opacity:1}92%{opacity:1}100%{offset-distance:100%;opacity:0}}
+.cf-pill{position:absolute;z-index:3;height:15px;padding:0 5px;border:1px solid #6b6b6b;border-radius:2px;background:#0d0d0d;color:#c9c9c9;font-size:10px;line-height:13px;white-space:nowrap}
+.cf-pill.cur{border-color:transparent;color:#0b1220;font-weight:700}
+.cf-pill.lt{transform:translateX(-100%)}
+.cf-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:8px;min-width:0;min-height:0}
+.cd{position:relative;z-index:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid #2e2e2e;border-radius:4px;background:#101010;transition:opacity .3s}
+.cd.on{border-color:#3b82f6;box-shadow:0 0 0 1px #3b82f6,0 0 18px rgba(59,130,246,.35)}
+.cd.on.stale{border-color:#e0a43a;box-shadow:0 0 0 1px #e0a43a,0 0 18px rgba(224,164,58,.3)}
+.cd.on.fail{border-color:#e5484d;box-shadow:0 0 0 1px #e5484d,0 0 18px rgba(229,72,77,.35)}
+.cd>*{flex:none}
+.cd-head{display:flex;align-items:center;gap:8px;min-width:0;padding:3px 10px;background:#1c1c1d}
+.cd.on .cd-head{background:#3b82f6;color:#0b1220}
+.cd.on.stale .cd-head{background:#e0a43a}
+.cd.on.fail .cd-head{background:#e5484d}
+.cd-name{flex:1 1 auto;min-width:0;font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd-live{padding:0 5px;border:1px solid currentColor;border-radius:2px;font-size:10px;font-weight:700;white-space:nowrap}
+.cd-cnt{color:#9a9a9a;font-size:11px;white-space:nowrap}
+.cd.on .cd-cnt{color:#0b1220}
+.cd-sub{padding:4px 10px 0;color:#9a9a9a;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd-side{display:flex;justify-content:space-between;gap:8px;min-width:0;padding:1px 10px 0;color:#9a9a9a;font-size:10.5px;white-space:nowrap;overflow:hidden}
+.cd-side span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cd-side .cd-pick{flex:none}
+.cd-rows{padding:3px 10px 0;font-size:11px}
+.cd-row{display:grid;grid-template-columns:32px minmax(0,1fr) 40px 62px;gap:6px;align-items:center;height:15px;color:#c9c9c9}
+.cd-row.hl{margin:0 -4px;padding:0 4px;background:#16233c;color:#e8e6e1;outline:1px solid #3b82f6}
+.cd.on.stale .cd-row.hl{background:#2a2009;outline-color:#e0a43a}
+.cd.on.fail .cd-row.hl{background:#2d1213;outline-color:#e5484d}
+.cd-m{color:#9a9a9a}
+.cd-p{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd-e{color:#9a9a9a;text-align:right;white-space:nowrap}
+.cd-s{text-align:right;white-space:nowrap;color:#b4b4b4}
+.cd-s.stale{color:#e0a43a}.cd-s.fail{color:#f0696c}.cd-s.dimx{color:#9a9a9a}
+.cd-now{height:16px;padding:1px 10px 0;color:#e8e6e1;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd-state{margin-top:auto;padding:0 10px 5px;color:#9a9a9a;font-size:10.5px}
+.cd-stbar{display:flex;height:4px;gap:2px;margin-bottom:4px;background:#232323;border-radius:2px;overflow:hidden}
+.sb-ok{background:#d7dbe3}.sb-stale{background:#e0a43a}.sb-fail{background:#e5484d}
+.cd-l1,.cd-l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cf-rail{position:relative;z-index:1;display:flex;flex-direction:column;gap:3px;min-width:0;padding-left:6px}
+.pt{flex:1 1 0;display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:0;padding:0 5px 0 0;white-space:nowrap;border-right:2px solid #3a3d44;color:#9a9a9a;font-size:10.5px;text-align:right;overflow:hidden}
+.pt b{color:#c9c9c9;font-weight:400;font-size:10px}
+.pt.on{border-right-color:#3b82f6;background:linear-gradient(90deg,rgba(59,130,246,0),rgba(59,130,246,.2));color:#e8e6e1}
+.pt.on.stale{border-right-color:#e0a43a;background:linear-gradient(90deg,rgba(224,164,58,0),rgba(224,164,58,.18))}
+.pt.on.fail{border-right-color:#e5484d;background:linear-gradient(90deg,rgba(229,72,77,0),rgba(229,72,77,.2))}
+.cf-mid-col{display:flex;min-width:0;min-height:0}
+.cf-gap{flex:1 1 0;min-width:0}
+.cf-spine{flex:none;width:8px;border-left:1px solid #2a2a2a;border-right:1px solid #2a2a2a;background:#131313}
+.cf-list{position:relative;z-index:1;display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid #2e2e2e;border-radius:4px;background:#101010;overflow:hidden}
+.ls-head{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;background:#1c1c1d;white-space:nowrap}
+.ls-cols,.ls-row{display:grid;grid-template-columns:18px minmax(0,1fr) 58px 60px 52px;gap:6px;align-items:center;padding:0 8px}
+.ls-cols{height:17px;color:#9a9a9a;font-size:10px;border-bottom:1px solid #232323;white-space:nowrap}
+.ls-cols span:nth-child(n+4),.ls-st,.ls-age{text-align:right}
+.ls-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.ls-row{flex:1 1 0;min-height:15px;max-height:22px;border-bottom:1px solid #191919;font-size:11.5px}
+.cf-list.c2 .ls-cols{display:none}
+.cf-main.c2{grid-template-columns:minmax(0,44fr) 66px minmax(0,22fr) minmax(0,34fr)}
+.cf-list.c2 .ls-row{grid-template-columns:18px minmax(0,1fr) 46px;gap:5px;padding:0 6px;font-size:11px}
+.cf-list.c2 .ls-cells i{width:6px}
+.ls-foot{flex:none;padding:2px 8px 3px;border-top:1px solid #232323;color:#9a9a9a;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cf-list.c2 .ls-st,.cf-list.c2 .ls-age{display:none}
+.ls-empty{margin:auto 0;padding:0 12px;color:#c9c9c9;line-height:1.6}
+.ls-row.on{background:#16233c;box-shadow:inset 0 0 0 1px #3b82f6}
+.ls-row.on.stale{background:#2a2009;box-shadow:inset 0 0 0 1px #e0a43a}
+.ls-row.on.fail{background:#2d1213;box-shadow:inset 0 0 0 1px #e5484d}
+.ls-row.on .ls-n{font-weight:700}
+.ls-no{color:#9a9a9a;font-size:10.5px}
+.ls-name{display:flex;align-items:center;gap:5px;min-width:0}
+.ls-n{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ls-tag{flex:none;padding:0 3px;border:1px solid #6b6b6b;border-radius:2px;color:#b4b4b4;font-size:9.5px;line-height:12px;white-space:nowrap}
+.ls-cells{display:flex;gap:2px;align-items:center}
+.ls-cells i{width:8px;height:10px;border-radius:1px;background:#d7dbe3}
+.ls-cells i.stale{background:#e0a43a;height:10px;border-radius:1px 1px 5px 5px}
+.ls-cells i.fail{background:#e5484d;height:12px;border-radius:0;clip-path:polygon(0 0,100% 0,100% 100%,50% 70%,0 100%)}
+.ls-cells i.none{background:none;border:1px dashed #6b7280}
+.ls-cells i.skip{background:none;border:1px solid #6b7280;border-radius:50%;height:8px}
+.ls-cells i.cur{outline:2px solid #3b82f6;outline-offset:1px}
+.ls-st{white-space:nowrap;color:#b4b4b4;font-size:11px}
+.ls-st.stale{color:#e0a43a}.ls-st.fail{color:#f0696c}.ls-st.dimx{color:#9a9a9a}
+.ls-age{white-space:nowrap;color:#9a9a9a;font-size:11px}
+.cf-legend{display:flex;flex-wrap:nowrap;overflow:hidden;gap:3px 14px;color:#9a9a9a;font-size:10.5px}
+.lg-i{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lg-l{width:22px;height:0;border-top:2px solid #d7dbe3}
+.lg-l.stale{border-top-color:#e0a43a}
+.lg-l.fail{border-top:3px solid #e5484d}
+.lg-l.none{border-top:2px dashed #6b7280}
+.lg-l.spot{border-top:3px solid #3b82f6}
+.cf-bottom{flex:none;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,.82fr);gap:8px;height:200px}
+.pn{display:flex;flex-direction:column;min-width:0;min-height:0;padding:8px 12px 8px;border:1px solid #2e2e2e;border-radius:4px;background:#151515;overflow:hidden}
+.pn-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px;color:#9a9a9a;font-size:10.5px;white-space:nowrap}
+.pn-title{color:#e8e6e1;font-size:12.5px;font-weight:700}
+.pn-head span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lg-cols,.lg-row{display:grid;grid-template-columns:48px 100px 62px minmax(0,1fr) 64px 52px;gap:7px;align-items:center;padding:0 6px}
+.lg-cols{height:15px;color:#9a9a9a;font-size:10px;border-bottom:1px solid #262626}
+.lg-row{height:16.5px;font-size:11.5px;color:#c9c9c9;border-left:3px solid transparent}
+.lg-row>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lg-row.on{background:#16233c;border-left-color:#3b82f6;color:#e8e6e1}
+.lg-t{color:#9a9a9a}
+.lg-by,.lg-st,.lg-cols span:nth-child(n+5){text-align:right}
+.lg-st.stale{color:#e0a43a}.lg-st.fail{color:#f0696c}
+.pn-foot{margin-top:auto;padding-top:4px;color:#9a9a9a;font-size:10.5px;line-height:1.4}
+.pn-empty{margin:auto 0;color:#c9c9c9;font-size:12px;line-height:1.6}
+.at-row{display:block;width:100%;margin:0 0 3px;padding:3px 8px;border:1px solid #2e2e2e;border-left:3px solid #6b6b6b;border-radius:2px;background:#101010;text-align:left;cursor:pointer}
+.at-row.stale{border-left-color:#e0a43a}
+.at-row.fail{border-left-color:#e5484d}
+.at-row.on{background:#1d1708;border-color:#e0a43a}
+.at-row.fail.on{background:#2d1213;border-color:#e5484d}
+.at-l1{display:flex;gap:8px;min-width:0;font-size:11.5px;white-space:nowrap}
+.at-l1 .at-what{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.at-lab{font-weight:700}
+.at-lab.stale{color:#e0a43a}.at-lab.fail{color:#f0696c}
+.at-grp{color:#9a9a9a}
+.at-l2{display:block;color:#9a9a9a;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ou-num{font-size:32px;line-height:1.08;font-weight:700;letter-spacing:.5px}
+.ou-cap{margin:2px 0 6px;color:#9a9a9a;font-size:10.5px;line-height:1.4}
+.ou-rows{display:flex;flex-direction:column;gap:4px}
+.ou-row{display:grid;grid-template-columns:104px minmax(0,1fr) 78px;gap:7px;align-items:center;font-size:11px;color:#c9c9c9}
+.ou-row span:last-child{text-align:right}
+.ou-bar{height:8px;background:#232323;border-radius:0 4px 4px 0;overflow:hidden}
+.ou-bar i{display:block;height:100%;min-width:2px;background:#d7dbe3;border-radius:0 4px 4px 0}
+.ou-mins{flex:1 1 auto;min-height:40px;display:flex;align-items:flex-end;gap:2px}
+.ou-mins i{flex:1 1 0;min-width:0;background:#d7dbe3;border-radius:2px 2px 0 0}
+.ou-axis{display:flex;justify-content:space-between;margin-top:3px;color:#9a9a9a;font-size:10.5px}
+.cf-cmd{flex:none;display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;margin:0 -12px;padding:5px 12px;border-top:1px solid #2a2a2a;background:#0a0a0a}
+.cm-prompt{flex:none;color:#9a9a9a;white-space:nowrap}
+.cm-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm-text.tyA{animation:cfTyA .38s steps(24,end) 1 both}
+.cm-text.tyB{animation:cfTyB .38s steps(24,end) 1 both}
+@keyframes cfTyA{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes cfTyB{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.cm-text .stale{color:#e0a43a}.cm-text .fail{color:#f0696c}
+.cm-cur{flex:none;width:7px;height:14px;background:#e8e6e1}
+.cm-right{flex:none;margin-left:auto;padding-left:12px;color:#9a9a9a;font-size:11px;white-space:nowrap}
+.cf-static .cf-head{display:none}
+.cf-static .cm-text{animation:none}
+@media (max-width:899px){
+.cf{padding:8px 8px 0}
+.cf-mid{flex-basis:100%;text-align:left}
+.cf-main{display:flex;flex-direction:column;min-height:0}
+.cf-cards{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none;gap:6px}
+.cd-rows,.cd-side,.cd-sub,.cd-l2,.cd-cnt{display:none}
+.cf-legend{flex-wrap:wrap;overflow:visible}
+.pn-head{flex-wrap:wrap;white-space:normal;gap:2px 10px}
+.pn-head span{overflow:visible}
+.cd-name{white-space:normal}
+.cd-now{display:none}
+.cd.on .cd-now{display:block;height:auto;white-space:normal}
+.cd-state{padding-top:6px}
+.cd-l1{white-space:normal}
+.cf-rail{flex-direction:row;gap:2px;padding:6px 0 0}
+.pt{border-right:0;border-bottom:2px solid #3a3d44;padding:2px 1px 3px;text-align:center;font-size:10px}
+.pt.on,.pt.on.stale,.pt.on.fail{background:none}
+.pt.on{border-bottom-color:#3b82f6}.pt.on.stale{border-bottom-color:#e0a43a}.pt.on.fail{border-bottom-color:#e5484d}
+.cf-mid-col{flex-direction:column}
+.cf-gap{flex:none;height:86px}
+.cf-gap.g2{height:26px}
+.cf-spine{width:auto;height:8px;border:0;border-top:1px solid #2a2a2a;border-bottom:1px solid #2a2a2a}
+.ls-cols{display:none}
+.ls-row{grid-template-columns:20px minmax(0,1fr) 58px 64px;flex:none;min-height:26px;max-height:none}
+.ls-age{display:none}
+.lg-wide{display:none}
+.cf-bottom{grid-template-columns:minmax(0,1fr);height:auto}
+.pn.attn{order:-1}
+.lg-cols,.lg-row{grid-template-columns:44px 92px 54px minmax(0,1fr) 46px;gap:6px}
+.lg-cols span:nth-child(5),.lg-row .lg-by{display:none}
+.at-l1{flex-wrap:wrap;white-space:normal}
+.at-l2{white-space:normal}
+.cf-cmd{flex-wrap:wrap;margin:0 -8px;padding:6px 8px}
+.cm-text{flex:1 1 200px;white-space:normal}
+.cm-right{flex:1 1 100%;min-width:0;margin-left:0;padding-left:0;white-space:normal}
+.cf-btn{min-height:36px;min-width:40px}
+}
+@media (prefers-reduced-motion:reduce){
+.cf-head{display:none}
+.cm-text.tyA,.cm-text.tyB{animation:none}
+.sx,.cd{transition:none}
+}
+</style>
+</helmet>
+<div class="cf-vp" style="{{ vpStyle }}">
+<div class="{{ rootCls }}" style="{{ rootStyle }}" ref="{{ setRoot }}" data-cf-root="1">
+<header class="cf-top">
+<h1 class="cf-badge">수집 흐름 관제</h1>
+<div class="cf-sum" role="group" aria-label="주기 연결 판정 합계">
+<span class="sm"><i></i>정상 <b>{{ nOk }}</b></span>
+<span class="{{ smStaleCls }}"><i></i>낡음 <b>{{ nStale }}</b></span>
+<span class="{{ smFailCls }}"><i></i>✕ 실패 <b>{{ nFail }}</b></span>
+<span class="sm skip" title="누를 때만 가는 연결과 한 번만 관측된 연결 — 정상에도 장애에도 넣지 않습니다"><i></i>판정 안 함 <b>{{ nSkip }}</b></span>
+<span class="sm none"><i></i>기록 없는 엣지 <b>{{ nNoEdge }}</b></span>
+</div>
+<span class="cf-tag">시안 · 예시 값</span>
+<span class="{{ midCls }}" title="기록은 중앙 메모리에만 있어 중앙을 다시 시작하면 비워집니다">{{ sinceText }}</span>
+<div class="cf-btns">
+<button type="button" class="cf-btn" onClick="{{ prev }}" aria-label="이전 연결 비추기" disabled="{{ noStep }}">◀</button>
+<button type="button" class="cf-btn" onClick="{{ togglePause }}" aria-pressed="{{ pausedStr }}" disabled="{{ noAuto }}">{{ pauseLabel }}</button>
+<button type="button" class="cf-btn" onClick="{{ next }}" aria-label="다음 연결 비추기" disabled="{{ noStep }}">▶</button>
+<button type="button" class="cf-btn">닫기 (Esc)</button>
+</div>
+</header>
+<sc-if value="{{ hasBanner }}" hint-placeholder-val="{{ false }}"><div class="cf-banner" role="status">{{ banner }}</div></sc-if>
+<div class="{{ mainCls }}" data-main="1">
+<svg class="cf-svg cf-svg-glow" aria-hidden="true"><path class="gl-ok" data-d="{{ dOk0 }}"></path><path class="gl-ok" data-d="{{ dOk1 }}"></path><path class="gl-ok" data-d="{{ dOk2 }}"></path><path class="gl-ok" data-d="{{ dOk3 }}"></path><path class="gl-ok" data-d="{{ dOk4 }}"></path><path class="gl-ok" data-d="{{ dOk5 }}"></path></svg>
+<svg class="cf-svg cf-svg-static" aria-hidden="true">
+<path class="sx st-none" data-d="{{ dNone }}"></path>
+<path class="sx st-ok" data-d="{{ dOk0 }}"></path>
+<path class="sx st-ok" data-d="{{ dOk1 }}"></path>
+<path class="sx st-ok" data-d="{{ dOk2 }}"></path>
+<path class="sx st-ok" data-d="{{ dOk3 }}"></path>
+<path class="sx st-ok" data-d="{{ dOk4 }}"></path>
+<path class="sx st-ok" data-d="{{ dOk5 }}"></path>
+<path class="sx st-hot h0" data-d="{{ dHot0 }}"></path>
+<path class="sx st-hot h1" data-d="{{ dHot1 }}"></path>
+<path class="sx st-hot h2" data-d="{{ dHot2 }}"></path>
+<path class="st-stale" data-d="{{ dStale }}"></path>
+<path class="st-fail" data-d="{{ dFail }}"></path>
+<path class="tk-none" data-d="{{ tkNone }}"></path>
+<path class="tk-ok" data-d="{{ tkOk }}"></path>
+<path class="tk-stale" data-d="{{ tkStale }}"></path>
+<path class="tk-fail" data-d="{{ tkFail }}"></path>
+<path class="tk-x" data-d="{{ tkX }}"></path>
+</svg>
+<svg class="cf-svg cf-svg-live" aria-hidden="true">
+<path class="lv-grp" stroke="{{ spotColor }}" data-d="{{ dAct }}"></path>
+<path class="lv-glow" stroke="{{ spotColor }}" data-d="{{ dSpot }}"></path>
+<path class="lv-spot" stroke="{{ spotColor }}" data-d="{{ dSpot }}"></path>
+<path class="lv-lead" data-d="{{ dLead }}"></path>
+<path class="tk-cur" stroke="{{ spotColor }}" data-d="{{ tkCur }}"></path>
+</svg>
+<div class="cf-fx" aria-hidden="true"><span class="{{ headACls }}" style="{{ headAStyle }}"></span><span class="{{ headBCls }}" style="{{ headBStyle }}"></span></div>
+<sc-for list="{{ pills }}" as="q" hint-placeholder-count="0"><span class="{{ q.cls }}" style="{{ q.style }}" aria-hidden="true">{{ q.label }}</span></sc-for>
+<section class="cf-cards" data-cards="1" aria-label="데이터 묶음">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="6">
+<article class="{{ c.cls }}" data-card="1" aria-label="{{ c.aria }}">
+<div class="cd-head"><h2 class="cd-name">{{ c.name }}</h2><sc-if value="{{ c.active }}" hint-placeholder-val="{{ false }}"><span class="cd-live">비추는 중</span></sc-if><span class="cd-cnt">경로 {{ c.routes }}</span></div>
+<div class="cd-sub" title="{{ c.sub }}">{{ c.sub }}</div>
+<div class="cd-side"><span>엣지가 거는 <b>{{ c.nEdgeSide }}</b> · 중앙이 거는 <b>{{ c.nCentralSide }}</b></span><span class="cd-pick">{{ c.pick }}</span></div>
+<div class="cd-rows"><sc-for list="{{ c.rows }}" as="r" hint-placeholder-count="4"><div class="{{ r.cls }}"><span class="cd-m">{{ r.method }}</span><span class="cd-p" title="{{ r.path }}">{{ r.path }}</span><span class="cd-e">{{ r.edges }}</span><span class="{{ r.stCls }}">{{ r.st }}</span></div></sc-for></div>
+<div class="cd-now">{{ c.now }}</div>
+<div class="cd-state"><div class="cd-stbar" role="img" aria-label="{{ c.stAria }}"><span class="sb-ok" style="{{ c.wOk }}"></span><span class="sb-stale" style="{{ c.wStale }}"></span><span class="sb-fail" style="{{ c.wFail }}"></span></div><div class="cd-l1">주기 연결 <b>{{ c.judged }}</b> · 정상 <b>{{ c.ok }}</b> · 낡음 <b>{{ c.stale }}</b> · 실패 <b>{{ c.fail }}</b></div><div class="cd-l2">판정 안 함 <b>{{ c.skip }}</b> · 기록 없는 경로 <b>{{ c.none }}</b> / {{ c.routes }}</div></div>
+</article>
+</sc-for>
+</section>
+<div class="cf-rail" data-rail="1" aria-hidden="true">
+<sc-for list="{{ ports }}" as="p" hint-placeholder-count="6"><div class="{{ p.cls }}" data-port="1"><span>{{ p.short }}</span><b>{{ p.routes }}</b></div></sc-for>
+</div>
+<div class="cf-mid-col"><div class="cf-gap"></div><div class="cf-spine" data-spine="1"></div><div class="cf-gap g2"></div></div>
+<section class="{{ listCls }}" data-list="1" aria-label="수집 서버">
+<div class="ls-head"><span>수집 서버(엣지) · 등록 <b>{{ nReg }}</b> · 그 밖 <b>{{ nUnreg }}</b></span></div>
+<div class="ls-cols" aria-hidden="true"><span>번호</span><span>이름</span><span>묶음별 상태</span><span>판정</span><span>↑ 올림</span></div>
+<sc-if value="{{ noRows }}" hint-placeholder-val="{{ false }}"><div class="ls-empty">{{ listEmpty }}</div></sc-if>
+<div class="ls-body" style="{{ lsBodyStyle }}">
+<sc-for list="{{ rows }}" as="e" hint-placeholder-count="29">
+<div class="{{ e.cls }}" data-row="1" aria-label="{{ e.aria }}"><span class="ls-no">{{ e.no }}</span><span class="ls-name"><span class="ls-n" title="{{ e.name }}">{{ e.name }}</span><sc-if value="{{ e.hasTag }}" hint-placeholder-val="{{ false }}"><span class="ls-tag">{{ e.tag }}</span></sc-if></span><span class="ls-cells" aria-hidden="true"><sc-for list="{{ e.cells }}" as="x" hint-placeholder-count="6"><i class="{{ x.cls }}"></i></sc-for></span><span class="{{ e.stCls }}">{{ e.st }}</span><span class="ls-age">{{ e.age }}</span></div>
+</sc-for>
+</div>
+<sc-if value="{{ twoCol }}" hint-placeholder-val="{{ false }}"><div class="ls-foot">두 열 — 판정 글자와 올림 시각은 줄였습니다(칸의 모양 · 색으로 봅니다)</div></sc-if>
+</section>
+</div>
+<div class="cf-legend">
+<span class="lg-i"><span class="lg-l"></span>정상</span><span class="lg-i"><span class="lg-l stale"></span>낡음</span><span class="lg-i"><span class="lg-l fail"></span>✕ 실패 · 거부</span><span class="lg-i"><span class="lg-l none"></span>기록 없음 · 판정 안 함</span><span class="lg-i"><span class="lg-l spot"></span>비추는 연결(재생 — 실시간 아님)</span><span class="lg-i">{{ bundleRule }}</span><span class="lg-i" title="낡음 · 실패는 색 가닥 하나, 기록 없음 · 판정 안 함은 점선 하나로 그립니다.">{{ fanRule }}</span><span class="lg-i">꼬리표 = 비춘 경로의 종류</span>
+</div>
+<div class="cf-bottom">
+<section class="pn" aria-label="{{ logTitle }}">
+<div class="pn-head"><h2 class="pn-title">{{ logTitle }}</h2><span>{{ logNote }}</span></div>
+<sc-if value="{{ hasLog }}" hint-placeholder-val="{{ true }}">
+<div class="lg-cols" aria-hidden="true"><span>경과</span><span>엣지</span><span>종류</span><span>경로</span><span>마지막 크기</span><span>{{ logResCol }}</span></div>
+<sc-for list="{{ log }}" as="l" hint-placeholder-count="7"><div class="{{ l.cls }}"><span class="lg-t">{{ l.age }}</span><span class="lg-e" title="{{ l.edge }}">{{ l.edge }}</span><span class="lg-k">{{ l.kind }}</span><span class="lg-p" title="{{ l.path }}">{{ l.path }}</span><span class="lg-by">{{ l.bytes }}</span><span class="{{ l.stCls }}">{{ l.state }}</span></div></sc-for>
+</sc-if>
+<sc-if value="{{ noLog }}" hint-placeholder-val="{{ false }}"><div class="pn-empty">{{ emptyLog }}</div></sc-if>
+<div class="pn-foot">{{ logFoot }}</div>
+</section>
+<section class="pn attn" aria-label="확인이 필요한 연결">
+<div class="pn-head"><h2 class="pn-title">확인이 필요한 연결</h2><span>{{ attnNote }}</span></div>
+<sc-if value="{{ hasAttn }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ attn }}" as="a" hint-placeholder-count="3"><button type="button" class="{{ a.cls }}" onClick="{{ a.pick }}" aria-pressed="{{ a.pressed }}"><span class="at-l1"><span class="{{ a.labCls }}">{{ a.lab }}</span><span class="at-what">{{ a.what }}</span><span class="at-grp">{{ a.grp }}</span></span><span class="at-l2">{{ a.detail }}</span></button></sc-for>
+</sc-if>
+<sc-if value="{{ noAttn }}" hint-placeholder-val="{{ false }}"><div class="pn-empty">{{ emptyAttn }}</div></sc-if>
+<div class="pn-foot">{{ attnFoot }}</div>
+</section>
+<section class="pn" aria-label="{{ outTitle }}">
+<div class="pn-head"><h2 class="pn-title">{{ outTitle }}</h2><span>{{ outNote }}</span></div>
+<div class="ou-num">{{ total }}</div>
+<div class="ou-cap">{{ outCap }}</div>
+<sc-if value="{{ showKinds }}" hint-placeholder-val="{{ true }}">
+<div class="ou-rows" role="img" aria-label="{{ kindsAria }}"><sc-for list="{{ kinds }}" as="k" hint-placeholder-count="4"><div class="ou-row"><span>{{ k.label }}</span><span class="ou-bar"><i style="{{ k.style }}"></i></span><span>{{ k.n }}</span></div></sc-for></div>
+</sc-if>
+<sc-if value="{{ showMins }}" hint-placeholder-val="{{ false }}">
+<div class="ou-mins" role="img" aria-label="{{ minsAria }}"><sc-for list="{{ mins }}" as="b" hint-placeholder-count="30"><i style="{{ b.style }}"></i></sc-for></div>
+<div class="ou-axis"><span>{{ axisL }}</span><span>{{ axisR }}</span></div>
+</sc-if>
+</section>
+</div>
+<footer class="cf-cmd">
+<span class="cm-prompt">비추는 연결 ›</span>
+<span class="{{ cmdCls }}">{{ cmdText }} <span class="{{ cmdStCls }}">{{ cmdState }}</span></span>
+<span class="cm-cur" aria-hidden="true"></span>
+<span class="cm-right">{{ cmdRight }}</span>
+</footer>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scenario":{"editor":"enum","options":["일반","재시작 3분 뒤","조회 실패","기록 없음"],"default":"일반"},"mode":{"editor":"enum","options":["지금 있는 기록","요청 표본 추가"],"default":"지금 있는 기록"},"motion":{"editor":"boolean","default":true},"step":{"editor":"int","default":6,"min":0,"max":40},"edges":{"editor":"int","default":28,"min":0,"max":60},"$preview":{"width":400,"height":2300}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.state = { step: 0, paused: false, pin: null, geo: null, reduce: false, vp: null };
+    this.setRoot = (el) => { if (el) this.root = el; };
+    this.togglePause = () => this.setState({ paused: !(this.state.paused || this.state.pin), pin: null });
+    this.prev = () => this.setState({ step: this.state.step - 1, paused: true, pin: null });
+    this.next = () => this.setState({ step: this.state.step + 1, paused: true, pin: null });
+  }
+
+  componentDidMount() {
+    this._measure = () => { try { this.fit(); this.measure(); } catch (e) {} };
+    try {
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this._mq = mq;
+      this._onMq = () => this.setState({ reduce: !!mq.matches });
+      if (mq.addEventListener) mq.addEventListener('change', this._onMq);
+      if (mq.matches) this.setState({ reduce: true });
+    } catch (e) {}
+    this.syncPaths();
+    this._measure();
+    try {
+      this._ro = new ResizeObserver(this._measure);
+      if (this.root) this._ro.observe(this.root);
+      window.addEventListener('resize', this._measure);
+    } catch (e) {}
+    this._t1 = setTimeout(this._measure, 400);
+    this._timer = setInterval(() => {
+      try {
+        if (!this.autoOn() || document.hidden) return;
+        this.setState({ step: this.state.step + 1 });
+      } catch (e) {}
+    }, 1600);
+  }
+
+  componentDidUpdate() { this.syncPaths(); if (this._measure) this._measure(); }
+
+  // 경로의 d 는 틀에 빈칸으로 두지 않는다 — 채워지기 전의 '{{ … }}' 를 브라우저가 경로로 읽으려다 콘솔 오류를 낸다.
+  syncPaths() {
+    try {
+      const root = this.root || document.querySelector('[data-cf-root]');
+      if (!root) return;
+      const ps = root.querySelectorAll('path[data-d]');
+      for (let i = 0; i < ps.length; i++) {
+        const v = ps[i].getAttribute('data-d') || '';
+        if (ps[i].getAttribute('d') !== v) ps[i].setAttribute('d', v);
+      }
+    } catch (e) {}
+  }
+
+  componentWillUnmount() {
+    clearInterval(this._timer); clearTimeout(this._t1);
+    try { if (this._ro) this._ro.disconnect(); window.removeEventListener('resize', this._measure); } catch (e) {}
+    try { if (this._mq && this._mq.removeEventListener) this._mq.removeEventListener('change', this._onMq); } catch (e) {}
+  }
+
+  scn() {
+    const s = this.props.scenario || '일반';
+    return s === '재시작 3분 뒤' ? 'warm' : s === '조회 실패' ? 'lost' : s === '기록 없음' ? 'empty' : 'mixed';
+  }
+  motionProp() { return (this.props.motion ?? true) !== false; }
+  nEdges() { const n = Number(this.props.edges ?? 28); return Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 28; }
+  autoOn() { return !this.state.paused && !this.state.pin && !this.state.reduce && this.motionProp() && this.scn() !== 'lost' && this.scn() !== 'empty' && this.nEdges() > 0; }
+
+  fit() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const vp = this.state.vp;
+    if (!vp || vp.w !== w || vp.h !== h) this.setState({ vp: { w: w, h: h } });
+  }
+
+  measure() {
+    const root = this.root || document.querySelector('[data-cf-root]');
+    if (!root) return;
+    const main = root.querySelector('[data-main]');
+    if (!main || !main.offsetWidth || !main.offsetHeight) return;
+    const off = (el) => {
+      let x = 0, y = 0, n = el;
+      while (n && n !== main) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
+      return { x: x, y: y, w: el.offsetWidth, h: el.offsetHeight };
+    };
+    const all = (sel) => Array.prototype.map.call(main.querySelectorAll(sel), off);
+    const one = (sel) => { const el = main.querySelector(sel); return el ? off(el) : null; };
+    const geo = {
+      w: main.offsetWidth, h: main.offsetHeight,
+      rows: all('[data-row]'), ports: all('[data-port]'),
+      spine: one('[data-spine]'), rail: one('[data-rail]'), listBox: one('[data-list]'),
+      narrow: !!(window.matchMedia && window.matchMedia('(max-width: 899px)').matches),
+    };
+    if (!geo.spine || !geo.rail || !geo.listBox || geo.ports.length < 6) return;
+    const key = JSON.stringify(geo);
+    if (key !== this._geoKey) { this._geoKey = key; this._geom = null; this.setState({ geo: geo }); }
+  }
+
+  /* ── 예시 값(가상) — 경로 목록만 실제 선언 경로다. 주기는 기본 설정값에서 가져온 예시(초). ── */
+  sim() {
+    const scn = this.scn(), nReg = this.nEdges();
+    const scenario = scn + '/' + nReg;
+    if (this._sim && this._sim.scenario === scenario) return this._sim;
+    let seed = 20261223;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const G = [
+      { name: 'vCenter 인벤토리', short: 'vCenter', sub: '지도 종류 — 인벤토리(vCenter) 11' },
+      { name: '서버 · GPU · 전력', short: '서버', sub: '지도 종류 — iDRAC·서버 37 · GPU 2 · 전력·PDU 2' },
+      { name: '스토리지', short: '스토리지', sub: '지도 종류 — 스토리지 10' },
+      { name: 'SAN · 네트워크 스위치', short: '스위치', sub: '지도 종류 — SAN·네트워크 스위치 10' },
+      { name: '운영 작업 · Veeam 백업', short: '운영', sub: '지도 종류 — 운영 작업 23 · Veeam 백업 2' },
+      { name: '감시 · 사용자 · 등록', short: '감시', sub: '지도 종류 — 장애·감시 16 · 사용자·세션 4 · 등록·설정 7' },
+    ];
+    const PER = {
+      '/capture-jobs': 4, '/ping-jobs': 4, '/log-queries': 4, '/idrac-scan-jobs': 5, '/veeam-run-ops': 5, '/bareos-ops': 5, '/onefs-ops': 5,
+      '/bmstor-jobs': 10, '/pwrotate-ops': 10, '/edge-log-jobs': 60, '/assignment': 60, '/ip-scan-assignment': 60,
+      '/inventory': 60, '/fleet': 60, '/gpu-guest-data': 60, '/capacity-report': 60, '/audit-report': 60, '/svcmon-report': 60, '/svc-status': 60,
+      '/vm-clone-report': 30, '/focus-mon/sync': 30, '/vm-clone-sync': 30,
+      '/storage-data': 300, '/sanswitch-data': 300, '/pdu-data': 300, '/cvp-data': 300, '/vc-registry-report': 300, '/idrac-range-report': 300, '/link-check': 300,
+      '/isidu-data': 600, '/veeam-data': 600, '/vmseries': 3000, '/agent-config': 1800, '/register-collector': 21600, '/guest-disk': 43200, '/inv-live': 86400,
+      '/gpu-guest-config': 60, '/users-config': 60, '/svc-status-config': 60, '/disk-bad-job': 60, '/link-check-config': 300,
+      '/storage-config': 300, '/pdu-config': 300, '/sanswitch-config': 300, '/cvp-config': 300, '/veeam-config': 300, '/bareos-config': 300, '/svcmon-config': 300, '/isidu-config': 300,
+      '/os-scan-config': 600, '/vmseries-config': 600, '/bmusage-config': 600, '/curuser-config': 600, '/partfault-config': 600, '/bm-folders': 600, '/bm-maint': 600, '/bm-onboard': 600,
+      '/export': 60,
+    };
+    const ONCE = { '/token-check': [5, 9000, 250000], '/edge-log': [2, 1500, 80000], '/bm-usage': [6, 2400, 60000], '/bm-usage/top': [4, 2400, 60000], '/bm-usage/trend': [3, 5000, 90000], '/ping': [2, 4000, 30000], '/idrac-scan-result': [3, 20000, 200000], '/capture-result': [1, 30000, 90000], '/result': [4, 9000, 200000], '/idrac-scan': [3, 20000, 200000] };
+    const RAW = '0|push|P|c|/capacity-report 0|push|P|c|/fleet 0|push|P|c|/guest-disk 0|push|P|c|/inv-live 0|push|P|c|/inventory 0|push|P|c|/os-scan 0|push|P|c|/vc-registry-report 0|push|P|c|/vmseries 0|pull|G|c|/os-scan-config 0|pull|G|c|/vmseries-config 0|cpull|G|o|/export 1|push|P|c|/focus-mon/sync 1|push|P|c|/gpu-guest-data 1|push|P|c|/idrac-range-report 1|push|P|c|/pdu-data 1|reply|P|c|/idrac-range-handover-result 1|reply|P|c|/idrac-range-scan-result 1|reply|P|c|/idrac-scan-progress 1|reply|P|c|/idrac-scan-result 1|reply|P|c|/ip-scan-result 1|pull|G|c|/bm-folders 1|pull|G|c|/bm-maint 1|pull|G|c|/bm-onboard 1|pull|G|c|/bmusage-config 1|pull|G|c|/gpu-guest-config 1|pull|G|c|/pdu-config 1|job|G|c|/assignment 1|job|G|c|/idrac-scan-jobs 1|job|G|c|/ip-scan-assignment 1|cpull|G|o|/bm-hwlog 1|cpull|G|o|/bm-usage 1|cpull|G|o|/bm-usage/baseline 1|cpull|G|o|/bm-usage/capacity 1|cpull|G|o|/bm-usage/changes 1|cpull|G|o|/bm-usage/compare 1|cpull|G|o|/bm-usage/compare-series 1|cpull|G|o|/bm-usage/devices 1|cpull|G|o|/bm-usage/focus 1|cpull|G|o|/bm-usage/logs 1|cpull|G|o|/bm-usage/nics 1|cpull|G|o|/bm-usage/snapshot 1|cpull|G|o|/bm-usage/snapshots 1|cpull|G|o|/bm-usage/top 1|cpull|G|o|/bm-usage/top/band 1|cpull|G|o|/bm-usage/trend 1|cpush|P|o|/bm-power 1|cpush|P|o|/bm-usage/focus 1|cpush|P|o|/bm-usage/focus/stop 1|cpush|P|o|/bm-usage/peer-avg 1|cpush|P|o|/bm-usage/snapshot 1|cpush|P|o|/focus-mon/wake 1|cpush|P|o|/idrac-scan 2|push|P|c|/isidu-data 2|push|P|c|/storage-data 2|reply|P|c|/bmstor-result 2|pull|G|c|/isidu-config 2|pull|G|c|/storage-config 2|job|G|c|/bmstor-jobs 2|cpush|P|o|/bmstor-collect 2|cpush|P|o|/isidu-run 2|cpush|P|o|/isidu-test 2|cpush|P|o|/storage-run 3|push|P|c|/cvp-cfg 3|push|P|c|/cvp-data 3|push|P|c|/cvp-flow 3|push|P|c|/cvp-l3 3|push|P|c|/sanswitch-data 3|push|P|c|/sanswitch-perf 3|reply|P|c|/sanswitch-flow-result 3|reply|P|c|/sanswitch-test-result 3|pull|G|c|/cvp-config 3|pull|G|c|/sanswitch-config 4|push|P|c|/pwrotate-start 4|push|P|c|/veeam-data 4|push|P|c|/vm-clone-report 4|reply|P|c|/bareos-op-result 4|reply|P|c|/capture-result 4|reply|P|c|/edge-log-result 4|reply|P|c|/log-query-result 4|reply|P|c|/onefs-op-result 4|reply|P|c|/pwrotate-result 4|reply|P|c|/result 4|reply|P|c|/rma-result 4|reply|P|c|/veeam-run-result 4|pull|G|c|/bareos-config 4|pull|G|c|/veeam-config 4|pull|G|c|/vm-clone-sync 4|job|G|c|/bareos-ops 4|job|G|c|/capture-jobs 4|job|G|c|/edge-log-jobs 4|job|G|c|/log-queries 4|job|G|c|/onefs-ops 4|job|G|c|/pwrotate-ops 4|job|P|c|/rma-credential 4|job|P|c|/rma-poll 4|job|G|c|/veeam-run-ops 4|cpull|G|o|/edge-log 5|push|P|c|/agent-config 5|push|P|c|/audit-report 5|push|P|c|/curuser 5|push|P|c|/disk-bad 5|push|P|c|/link-check 5|push|P|c|/part-faults 5|push|P|c|/register-collector 5|push|P|c|/svc-status 5|push|P|c|/svcmon-report 5|reply|P|c|/ping-result 5|reply|P|c|/svcmon-config-ack 5|pull|G|c|/curuser-config 5|pull|G|c|/disk-bad-job 5|pull|G|c|/health-probe 5|pull|G|c|/link-check-config 5|pull|G|c|/partfault-config 5|pull|G|c|/svc-status-config 5|pull|G|c|/svcmon-config 5|pull|G|c|/users-config 5|job|G|c|/ping-jobs 5|cpull|G|o|/ping 5|cpull|G|o|/token-check 5|cpull|G|o|/xfer-test 5|cpush|P|o|/central-token 5|cpush|P|o|/set-password 5|cpush|P|o|/upgrade 5|cpush|P|o|/xfer-test';
+    const routes = RAW.split(/\s+/).filter(Boolean).map((s, i) => {
+      const a = s.split('|');
+      const side = a[3] === 'c' ? 'central' : 'collector';
+      const periodic = side === 'central' ? (a[1] === 'push' || a[1] === 'pull' || a[1] === 'job') : a[4] === '/export';
+      return { i: i, g: +a[0], kind: a[1], method: a[2] === 'P' ? 'POST' : 'GET', side: side, path: a[4], periodic: periodic, per: periodic ? (PER[a[4]] || 0) : 0, once: ONCE[a[4]] || null, ok: 0, stale: 0, fail: 0, skip: 0, edges: 0 };
+    });
+    const names = ['Seoul', 'Busan', 'Ulsan', 'Daejeon', 'Gumi', 'Tokyo', 'Shanghai', 'Beijing', 'Shenzhen', 'Chongqing', 'Singapore', 'Hanoi', 'Bangkok', 'Mumbai', 'Chennai', 'Sydney', 'Dubai', 'Frankfurt', 'Dublin', 'London', 'Warsaw', 'Wroclaw', 'Budapest', 'Ashburn', 'Atlanta', 'Dallas', 'San Jose', 'Toronto'];
+    const edges = Array.from({ length: nReg }, (x, i) => { const n = names[i % names.length], k = Math.floor(i / names.length); return { i: i, name: 'Edge-' + n + (k ? '-' + (k + 1) : ''), registered: true, enabled: !(n === 'Budapest' && !k), unverified: n === 'Hanoi' && !k, links: [] }; });
+    if (nReg >= 6 && scn !== 'empty') edges.push({ i: edges.length, name: 'edge-lab-02', registered: false, enabled: true, unverified: true, lab: true, links: [] });
+    const empty = scn === 'empty', warm = scn === 'warm';
+    const sinceSec = warm ? 190 : empty ? 3 * 3600 + 240 : 3 * 86400 + 4 * 3600;
+    const links = [];
+    const add = (e, r, o) => { const l = Object.assign({ id: e.i + ':' + r.i, e: e.i, r: r.i, g: r.g, okAge: null, failAge: null, count: 0, failCount: 0, bytes: 0, per: r.per, reason: '' }, o); links.push(l); e.links.push(l); return l; };
+    const bytesOf = (r) => {
+      if (r.path === '/inventory') return 180000 + rnd() * 720000;
+      if (r.path === '/export') return 500000 + rnd() * 2000000;
+      if (r.path === '/fleet') return 20000 + rnd() * 40000;
+      if (r.kind === 'push') return 900 + rnd() * 38000;
+      if (r.kind === 'job') return rnd() < 0.5 ? 0 : 300 + rnd() * 900;
+      if (r.kind === 'pull') return rnd() < 0.45 ? 0 : 300 + rnd() * 2600;
+      return 400 + rnd() * 30000;
+    };
+    if (!empty) {
+      edges.forEach((e) => {
+        if (!e.enabled) return;
+        routes.forEach((r) => {
+          if (e.lab && r.path !== '/inventory' && r.path !== '/users-config' && r.path !== '/capture-jobs') return;
+          if (r.periodic && r.per) {
+            const cnt = Math.floor(sinceSec / r.per * (0.9 + rnd() * 0.1) + (warm ? rnd() : 0));
+            if (cnt < 1) return;
+            add(e, r, { okAge: Math.min(sinceSec, rnd() * r.per), count: cnt, bytes: bytesOf(r), cls: cnt >= 2 ? 'periodic' : 'once', state: 'ok' });
+          } else if (r.once && !warm && !e.lab) {
+            if ((e.i * 7 + r.i * 3) % 28 < r.once[0]) add(e, r, { okAge: r.once[1] + rnd() * (r.once[2] - r.once[1]), count: 1 + Math.floor(rnd() * 3), bytes: bytesOf(r), cls: 'ondemand', state: 'ok' });
+          }
+        });
+      });
+    }
+    const find = (en, path) => links.find((l) => edges[l.e].name === en && routes[l.r].path === path);
+    if (scn === 'mixed' || scn === 'lost') {
+      const a = find('Edge-Warsaw', '/export'); if (a) Object.assign(a, { state: 'fail', failAge: 40, okAge: 250, failCount: 4, reason: 'HTTP 504' });
+      const b = find('Edge-Chongqing', '/storage-data'); if (b) Object.assign(b, { state: 'stale', okAge: 47 * 60 });
+      const c = find('Edge-Dubai', '/cvp-data'); if (c) Object.assign(c, { state: 'stale', okAge: 26 * 60 });
+    }
+    links.forEach((l) => {
+      const r = routes[l.r];
+      l.judged = l.cls === 'periodic';
+      l.age = l.state === 'fail' ? l.failAge : l.okAge;
+      r.edges++;
+      if (!l.judged) r.skip++; else r[l.state]++;
+    });
+    routes.forEach((r) => { r.state = !r.edges ? 'none' : r.fail ? 'fail' : r.stale ? 'stale' : (r.ok ? 'ok' : 'skip'); });
+    const rank = { none: 0, skip: 1, ok: 2, stale: 3, fail: 4 };
+    edges.forEach((e) => {
+      e.gs = G.map(() => 'none'); e.gok = G.map(() => 0); e.ok = 0; e.stale = 0; e.fail = 0; e.skip = 0; e.pushAge = null;
+      e.links.forEach((l) => {
+        const s = l.judged ? l.state : 'skip';
+        if (rank[s] > rank[e.gs[l.g]]) e.gs[l.g] = s;
+        if (s === 'ok') e.gok[l.g]++;
+        if (l.judged) e[l.state]++; else e.skip++;
+        if (routes[l.r].kind === 'push' && l.state === 'ok' && (e.pushAge == null || l.okAge < e.pushAge)) e.pushAge = l.okAge;
+      });
+    });
+    G.forEach((g, gi) => {
+      const rs = routes.filter((r) => r.g === gi);
+      g.i = gi; g.routes = rs.length;
+      g.nEdgeSide = rs.filter((r) => r.side === 'central').length; g.nCentralSide = rs.length - g.nEdgeSide;
+      g.ok = rs.reduce((a, r) => a + r.ok, 0); g.stale = rs.reduce((a, r) => a + r.stale, 0); g.fail = rs.reduce((a, r) => a + r.fail, 0);
+      g.skip = rs.reduce((a, r) => a + r.skip, 0); g.none = rs.filter((r) => r.state === 'none').length;
+      g.top = rs.slice().sort((a, b) => (rank[b.state] - rank[a.state]) || (b.edges - a.edges) || (a.path < b.path ? -1 : 1));
+    });
+    const bad = links.filter((l) => l.judged && l.state !== 'ok').sort((a, b) => (rank[b.state] - rank[a.state]) || (b.okAge - a.okAge));
+    const data = links.filter((l) => routes[l.r].kind !== 'job').sort((a, b) => a.age - b.age);
+    const jobLinks = links.length - data.length;
+    const recent = data.slice(0, 9);
+    const play = bad.slice(0, 6).concat(recent);
+    const KG = [['자료 올림 · 회신', ['push', 'reply']], ['설정 가져감', ['pull']], ['작업 인출', ['job']], ['중앙 → 엣지', ['cpull', 'cpush']]];
+    const kinds = KG.map((k) => ({ label: k[0], n: links.reduce((a, l) => a + (k[1].indexOf(routes[l.r].kind) >= 0 ? l.count + l.failCount : 0), 0) }));
+    const mins = Array.from({ length: 30 }, () => Math.round(2650 + rnd() * 520));
+    const reqs = Array.from({ length: 9 }, (x, i) => { const l = data[Math.floor(rnd() * Math.min(60, data.length))] || null; return l ? { l: l, age: 9 + i * 2 + Math.floor(rnd() * 2) } : null; }).filter(Boolean);
+    this._sim = { scenario: scenario, scn: scn, G: G, routes: routes, edges: edges, links: links, bad: bad, recent: recent, play: play, nData: data.length, jobLinks: jobLinks, kinds: kinds, mins: mins, reqs: reqs, sinceSec: sinceSec, fetchAge: scn === 'lost' ? 134 : 8 };
+    return this._sim;
+  }
+
+  age(s) {
+    if (s == null) return '—';
+    if (s < 60) return Math.max(1, Math.round(s)) + '초 전';
+    if (s < 3600) return Math.round(s / 60) + '분 전';
+    if (s < 86400) return Math.round(s / 3600) + '시간 전';
+    return Math.round(s / 86400) + '일 전';
+  }
+  span(s) {
+    if (s < 60) return Math.round(s) + '초';
+    if (s < 3600) return Math.round(s / 60) + '분';
+    if (s < 86400) return Math.round(s / 3600) + '시간';
+    return Math.round(s / 86400) + '일';
+  }
+  bytes(b) {
+    if (!b) return '—';
+    if (b < 1024) return Math.round(b) + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1048576).toFixed(1) + ' MB';
+  }
+
+  /* ── 선 · 눈금 좌표 — 측정한 상자에서 만든다(화면 크기가 바뀌면 다시) ── */
+  geom(geo, S) {
+    if (this._geom && this._geom.scenario === S.scenario) return this._geom;
+    const N = S.routes.length, nar = geo.narrow, sp = geo.spine, NG = S.G.length;
+    const H = nar ? geo.w : geo.h;
+    const railEnd = nar ? geo.rail.y + geo.rail.h : geo.rail.x + geo.rail.w;
+    const spA = nar ? sp.y : sp.x, spB = nar ? sp.y + sp.h : sp.x + sp.w;
+    const listStart = nar ? geo.listBox.y : geo.listBox.x;
+    const c0 = nar ? sp.x : sp.y, cl = nar ? sp.w : sp.h, pad = 8, gapU = 3;
+    const pitch = (cl - pad * 2) / (N + (NG - 1) * gapU);
+    const tick = (r) => c0 + pad + (r.i + r.g * gapU + 0.5) * pitch;
+    const band = S.G.map((g) => { const rs = S.routes.filter((r) => r.g === g.i); return { a: tick(rs[0]) - pitch / 2, b: tick(rs[rs.length - 1]) + pitch / 2 }; });
+    const P = (m, c) => nar ? c.toFixed(1) + ' ' + m.toFixed(1) : m.toFixed(1) + ' ' + c.toFixed(1);
+    const hsh = (i, s) => { const x = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return x - Math.floor(x); };
+    const lim = (v) => Math.max(6, Math.min(H - 6, v));
+    const kAmp = nar ? 0.2 : 0.3;
+    const curve = (m0, a0, m1, a1, i) => {
+      const L = m1 - m0;
+      const sign = hsh(i, 1) < 0.5 ? -1 : 1;
+      const amp = sign * H * (0.05 + kAmp * hsh(i, 2));
+      const c1 = P(m0 + L * (0.3 + 0.28 * hsh(i, 3)), lim(a0 + amp));
+      const c2 = P(m1 - L * (0.3 + 0.28 * hsh(i, 4)), lim(a1 + amp * (0.35 + 0.6 * hsh(i, 5))));
+      return { m: 'M' + P(m0, a0), c: 'C' + c1 + ' ' + c2 + ' ' + P(m1, a1), p0: [m0, a0], p1: [m1, a1] };
+    };
+    const portOf = (g) => { const p = geo.ports[g]; return nar ? { a: p.x, b: p.x + p.w } : { a: p.y, b: p.y + p.h }; };
+    const cnt = S.G.map(() => 0);
+    const nE = S.edges.length;
+    // 정상 가닥 수는 자료가 정한다 — 묶음 쪽: 그 경로의 정상 연결 perL 개당 한 가닥 · 목록 쪽: 그 엣지 × 묶음의 정상 연결 perR 개당 한 가닥.
+    // 낡음 · 실패는 색 가닥 하나, 기록 없음 · 판정 안 함은 점선 하나(주 가닥).
+    const perL = Math.max(1, Math.ceil(nE / 8));
+    const perR = Math.max(1, Math.ceil(Math.max.apply(null, S.G.map((g) => g.routes)) / 6));
+    const fanL = [], fanR = [];
+    const left = S.routes.map((r) => {
+      const p = portOf(r.g), n = S.G[r.g].routes, j = cnt[r.g]++;
+      const seg = (p.b - p.a - 6) / n;
+      const a0 = p.a + 3 + (j + 0.5) * seg;
+      const k = Math.ceil(r.ok / perL), fan = [];
+      for (let x = 0; x < k; x++) fan.push(curve(railEnd + 1, a0 + (hsh(r.i * 13 + x, 7) - 0.5) * Math.min(seg * 3, 9), spA - 6, tick(r), 5000 + r.i * 17 + x * 131));
+      fanL.push(fan);
+      return curve(railEnd + 1, a0, spA - 6, tick(r), r.i);
+    });
+    const right = nar ? null : S.edges.map((e) => {
+      const row = geo.rows[e.i];
+      if (!row) return null;
+      return S.G.map((g, gi) => {
+        const bd = band[gi], mid = (bd.a + bd.b) / 2, w = bd.b - bd.a, sprd = Math.min(w, 60);
+        const a0 = mid + ((e.i + 0.5) / nE - 0.5) * sprd;
+        const k = Math.ceil((e.gok[gi] || 0) / perR), fan = [];
+        for (let x = 0; x < k; x++) fan.push(curve(spB + 6, bd.a + 2 + hsh(e.i * 29 + gi * 7 + x, 8) * Math.max(1, w - 4), listStart - 1, row.y + row.h / 2, 9000 + e.i * 53 + gi * 11 + x * 211));
+        fanR.push({ e: e.i, g: gi, fan: fan });
+        return curve(spB + 6, a0, listStart - 1, row.y + row.h / 2, 1000 + e.i * 7 + gi);
+      });
+    });
+    const tk = { none: '', ok: '', stale: '', fail: '' };
+    let tkX = '';
+    S.routes.forEach((r) => {
+      const t = tick(r), s = r.state === 'skip' ? 'none' : r.state;
+      const ex = s === 'fail' ? 7 : s === 'stale' ? 5 : 3;
+      tk[s] += 'M' + P(spA - ex, t) + 'L' + P(spB + ex, t);
+      if (s === 'fail') tkX += 'M' + P(spA - 16, t - 3) + 'L' + P(spA - 10, t + 3) + 'M' + P(spA - 16, t + 3) + 'L' + P(spA - 10, t - 3);
+    });
+    const st = { none: '', stale: '', fail: '' }, ok = ['', '', '', '', '', ''], hot = ['', '', ''];
+    let okAll = '';
+    let nb = 0;
+    const addOk = (q, hotOn) => { const d = q.m + q.c; ok[nb % 6] += d; okAll += d; if (hotOn) hot[nb % 3] += d; nb++; };
+    S.routes.forEach((r) => {
+      const q = left[r.i], s = r.state === 'skip' ? 'none' : r.state;
+      if (s === 'ok') addOk(q, r.i % 2 === 0); else st[s] += q.m + q.c;
+      // 덧가닥은 '그 밖의 엣지' 다 — 경로 하나가 실패 · 낡음이어도 나머지 엣지의 연결은 정상으로 그린다.
+      fanL[r.i].slice(s === 'ok' ? 1 : 0).forEach((f, x) => addOk(f, x % 3 === 0));
+    });
+    if (right) S.edges.forEach((e) => {
+      if (!right[e.i]) return;
+      S.G.forEach((g, gi) => {
+        const q = right[e.i][gi], s0 = e.gs[gi], s = s0 === 'skip' ? 'none' : s0;
+        if (s === 'ok') addOk(q, (e.i + gi) % 2 === 0); else st[s] += q.m + q.c;
+      });
+    });
+    if (right) fanR.forEach((o) => { o.fan.slice(S.edges[o.e].gs[o.g] === 'ok' ? 1 : 0).forEach((f, x) => addOk(f, x % 3 === 0)); });
+    this._geom = { scenario: S.scenario, H: H, nar: nar, left: left, right: right, tick: tick, band: band, spA: spA, spB: spB, P: P, st: st, ok: ok, hot: hot, okAll: okAll, tk: tk, tkX: tkX, perL: perL, perR: perR };
+    return this._geom;
+  }
+
+  renderVals() {
+    const S = this.sim();
+    const st = this.state, geo = st.geo;
+    const ring = (this.props.mode || '지금 있는 기록') === '요청 표본 추가';
+    const lost = S.scn === 'lost', empty = S.scn === 'empty', warm = S.scn === 'warm', noLinks = S.links.length === 0;
+    const ago = (x) => this.age(x == null ? null : x + S.fetchAge);
+    const fmt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const KS = { push: '↑ push', reply: '↑ 회신', pull: '↓ pull', job: '↓ 작업', cpull: '⇠ 중앙 pull', cpush: '⇢ 중앙 push' };
+    const STL = { ok: '정상', stale: '낡음', fail: '✕ 실패' };
+    const COL = { ok: '#3b82f6', stale: '#e0a43a', fail: '#e5484d' };
+
+    const vp = st.vp, narrow = vp ? vp.w < 900 : false;
+    let k = 1, fitOn = false;
+    if (vp && !narrow) { k = Math.max(0.8, Math.min(vp.w / 1440, vp.h / 900, 3)); fitOn = true; }
+    const rootH = fitOn ? Math.max(vp.h / k, 900) : 0;
+
+    const src = ring ? S.bad.slice(0, 6).concat(S.reqs.map((q) => q.l)) : S.play;
+    const playN = src.length;
+    const baseStep = st.step + (this.props.step ?? 6);
+    const idx = playN ? ((baseStep % playN) + playN) % playN : 0;
+    const pinned = st.pin ? S.links.find((l) => l.id === st.pin) : null;
+    const cur = pinned || (playN ? src[idx] : null);
+    const cr = cur ? S.routes[cur.r] : null, ce = cur ? S.edges[cur.e] : null;
+    const cState = cur ? (cur.judged ? cur.state : 'ok') : 'ok';
+    const col = COL[cState];
+    const isBad = !!cur && cState !== 'ok';
+    const motionOn = this.autoOn() && !!geo && !!cur;
+    const up = cr ? (cr.kind === 'push' || cr.kind === 'reply' || cr.kind === 'cpull') : false;
+
+    const v = { dOkAll: '', dNone: '', dOk0: '', dOk1: '', dOk2: '', dOk3: '', dOk4: '', dOk5: '', dHot0: '', dHot1: '', dHot2: '', dStale: '', dFail: '', tkNone: '', tkOk: '', tkStale: '', tkFail: '', tkX: '', dAct: '', dSpot: '', dLead: '', tkCur: '', pills: [], headACls: 'cf-head', headBCls: 'cf-head', headAStyle: { }, headBStyle: { } };
+    let fanRule = '흰 가닥 수 = 정상 연결 수';
+    if (geo) {
+      const g = this.geom(geo, S), P = g.P;
+      fanRule = g.nar ? '흰 가닥 = 정상 연결(' + g.perL + '개마다 하나)' : '흰 가닥 = 정상 연결(묶음 쪽 ' + g.perL + ' · 목록 쪽 ' + g.perR + '개마다 하나)';
+      v.dOkAll = g.okAll; v.dNone = g.st.none; v.dStale = g.st.stale; v.dFail = g.st.fail;
+      v.dOk0 = g.ok[0]; v.dOk1 = g.ok[1]; v.dOk2 = g.ok[2]; v.dOk3 = g.ok[3]; v.dOk4 = g.ok[4]; v.dOk5 = g.ok[5];
+      v.dHot0 = g.hot[0]; v.dHot1 = g.hot[1]; v.dHot2 = g.hot[2];
+      v.tkNone = g.tk.none; v.tkOk = g.tk.ok; v.tkStale = g.tk.stale; v.tkFail = g.tk.fail; v.tkX = g.tkX;
+      if (cur) {
+        const ql = g.left[cr.i], qr = g.right && g.right[ce.i] ? g.right[ce.i][cr.g] : null;
+        const t = g.tick(cr);
+        let spot = ql.m + ql.c;
+        if (qr) spot += 'L' + P(qr.p0[0], qr.p0[1]) + qr.c;
+        v.dSpot = spot;
+        v.tkCur = 'M' + P(g.spA - 8, t) + 'L' + P(g.spB + 8, t);
+        if (!isBad) {
+          let a = '';
+          S.routes.forEach((r) => { if (r.g === cr.g && r.state !== 'none') a += g.left[r.i].m + g.left[r.i].c; });
+          if (g.right) S.edges.forEach((e) => { if (g.right[e.i] && e.gs[cr.g] === 'ok') a += g.right[e.i][cr.g].m + g.right[e.i][cr.g].c; });
+          v.dAct = a;
+        }
+        if (motionOn && !isBad) {
+          const even = ((baseStep % 2) + 2) % 2 === 0;
+          const cls = 'cf-head ' + (even ? 'runA' : 'runB') + (up ? ' rev' : '');
+          const hs = { offsetPath: 'path("' + spot + '")' };
+          if (even) { v.headACls = cls; v.headAStyle = hs; } else { v.headBCls = cls; v.headBStyle = hs; }
+        }
+        /* 꼬리표: 방금 비춘 경로(지금 + 앞의 넷). 중앙으로 오는 종류는 축의 묶음 쪽, 엣지로 가는 종류는 목록 쪽 */
+        const seen = { }, raw = [];
+        for (let b = 0; b < 12 && raw.length < (g.nar ? 1 : 5); b++) {
+          const l = b === 0 ? cur : (playN ? src[(((baseStep - b) % playN) + playN) % playN] : null);
+          if (!l || seen[l.r]) continue;
+          seen[l.r] = 1;
+          const r = S.routes[l.r];
+          raw.push({ r: r, t: g.tick(r), cur: b === 0, lt: r.kind === 'push' || r.kind === 'reply' || r.kind === 'cpull' });
+        }
+        let lead = '';
+        [true, false].forEach((side) => {
+          const xs = raw.filter((q) => q.lt === side).sort((a, b) => a.t - b.t);
+          let last = -999;
+          xs.forEach((q) => {
+            const y = Math.max(q.t, last + (g.nar ? 70 : 18)); last = y;
+            const m = side ? g.spA - 24 : g.spB + 24;
+            const pos = g.nar ? { left: Math.max(2, Math.min(geo.w - 70, y - 30)) + 'px', top: (side ? g.spA - 30 : g.spB + 8) + 'px' } : { left: m + 'px', top: (y - 8) + 'px' };
+            const sty = Object.assign(pos, q.cur ? { background: col } : { });
+            v.pills.push({ cls: 'cf-pill' + (q.cur ? ' cur' : '') + (side && !g.nar ? ' lt' : ''), style: sty, label: KS[q.r.kind] });
+            if (!g.nar) lead += 'M' + P(side ? g.spA - 8 : g.spB + 8, q.t) + 'L' + P(m, y);
+          });
+        });
+        v.dLead = lead;
+      }
+    }
+
+    const cards = S.G.map((g, gi) => {
+      const active = !!cur && cr.g === gi;
+      const judged = g.ok + g.stale + g.fail;
+      let top = g.top.slice(0, 4);
+      if (active && top.indexOf(cr) < 0) top = top.slice(0, 3).concat([cr]);
+      const rows = top.map((r) => {
+        const txt = r.state === 'none' ? '기록 없음' : r.state === 'skip' ? '판정 안 함' : r.fail ? '✕ 실패 ' + r.fail : r.stale ? '낡음 ' + r.stale : '정상';
+        return { method: r.method, path: (r.side === 'collector' ? '→ ' : '') + r.path, edges: r.edges ? r.edges + '곳' : '—', st: txt, stCls: 'cd-s' + (r.fail ? ' fail' : r.stale ? ' stale' : (r.state === 'none' || r.state === 'skip') ? ' dimx' : ''), cls: 'cd-row' + (active && r === cr ? ' hl' : '') };
+      });
+      return {
+        cls: 'cd' + (active ? ' on' + (isBad ? ' ' + cState : '') : (cur ? ' off' : '')), active: active,
+        aria: g.name + ' 묶음 — 주기 연결 ' + judged + '개 중 정상 ' + g.ok + ' · 낡음 ' + g.stale + ' · 실패 ' + g.fail,
+        name: g.name, sub: g.sub, routes: g.routes, nEdgeSide: g.nEdgeSide, nCentralSide: g.nCentralSide,
+        pick: '나쁜 순 ' + rows.length + ' / ' + g.routes,
+        rows: rows,
+        now: active ? (up ? '← ' : '→ ') + ce.name + ' · ' + ago(cur.age) + (cur.judged ? '' : ' · 판정 안 함') : '',
+        judged: fmt(judged), ok: fmt(g.ok), stale: g.stale, fail: g.fail, skip: fmt(g.skip), none: g.none,
+        stAria: '주기 연결 정상 ' + g.ok + ' · 낡음 ' + g.stale + ' · 실패 ' + g.fail,
+        wOk: { flex: (judged ? g.ok : 0) + ' 0 0' }, wStale: { flex: g.stale + ' 0 0', display: g.stale ? 'block' : 'none', minWidth: '5px' }, wFail: { flex: g.fail + ' 0 0', display: g.fail ? 'block' : 'none', minWidth: '5px' },
+      };
+    });
+
+    const twoCol = !narrow && S.edges.length > 30;
+    const ports = S.G.map((g, gi) => ({ cls: 'pt' + (cur && cr.g === gi ? ' on' + (isBad ? ' ' + cState : '') : ''), short: g.short, routes: g.routes }));
+
+    const rows = S.edges.map((e) => {
+      const active = !!cur && ce.i === e.i;
+      const used = e.links.length;
+      const tag = !e.registered ? '미등록' : !e.enabled ? '비활성' : e.unverified ? '미검증' : '';
+      const stTxt = !used ? '기록 없음' : e.fail ? '✕ 실패 ' + e.fail : e.stale ? '낡음 ' + e.stale : e.ok ? '정상' : '판정 안 함';
+      return {
+        cls: 'ls-row' + (active ? ' on' + (isBad ? ' ' + cState : '') : ''),
+        no: String(e.i + 1).padStart(2, '0'), name: e.name, hasTag: !!tag, tag: tag,
+        aria: e.name + (tag ? ' (' + tag + ')' : '') + ' — ' + stTxt + ' · 주기 연결 ' + (e.ok + e.stale + e.fail) + '개 · 판정 안 함 ' + e.skip + '개 · 마지막 올림 ' + ago(e.pushAge),
+        cells: e.gs.map((s, gi) => ({ cls: (s === 'ok' ? 'okc' : s) + (active && cr.g === gi ? ' cur' : '') })),
+        st: stTxt, stCls: 'ls-st' + (e.fail ? ' fail' : e.stale ? ' stale' : (!used || !e.ok) ? ' dimx' : ''),
+        age: ago(e.pushAge),
+      };
+    });
+
+    const logRow = (l, age, on, code) => {
+      const r = S.routes[l.r], e = S.edges[l.e], s = l.judged ? l.state : (l.state === 'fail' ? 'fail' : 'ok');
+      return { cls: 'lg-row' + (on ? ' on' : ''), age: code ? this.age(age) : ago(age), edge: e.name, kind: KS[r.kind], path: r.path,
+        bytes: s === 'fail' ? '—' : this.bytes(l.bytes), state: code || (s === 'ok' ? '성공' : STL[s]), stCls: 'lg-st' + (s === 'ok' ? '' : ' ' + s) };
+    };
+    const log = ring ? S.reqs.slice(0, 7).map((q) => logRow(q.l, q.age, cur === q.l, '200')) : S.recent.slice(0, 7).map((l) => logRow(l, l.age, cur === l));
+
+    const attn = S.bad.slice(0, 3).map((l) => {
+      const r = S.routes[l.r], e = S.edges[l.e];
+      const on = cur === l;
+      const detail = l.state === 'fail'
+        ? '마지막 실패 ' + ago(l.failAge) + ' · 마지막 성공 ' + ago(l.okAge) + ' · 실패 ' + l.failCount + '회 · 사유 ' + l.reason
+        : '마지막 성공 ' + ago(l.okAge) + ' · 평소 약 ' + this.span(l.per) + ' 간격';
+      return { cls: 'at-row ' + l.state + (on ? ' on' : ''), pressed: st.pin === l.id ? 'true' : 'false', pick: () => this.setState({ pin: l.id, paused: true }),
+        lab: STL[l.state], labCls: 'at-lab ' + l.state, what: e.name + ' · ' + KS[r.kind] + ' ' + r.path + (e.unverified ? ' · 이름 미검증' : ''), grp: S.G[r.g].name, detail: detail };
+    });
+
+    const nOk = S.links.filter((l) => l.judged && l.state === 'ok').length;
+    const nStale = S.links.filter((l) => l.judged && l.state === 'stale').length;
+    const nFail = S.links.filter((l) => l.judged && l.state === 'fail').length;
+    const nSkip = S.links.filter((l) => !l.judged).length;
+    const nNoEdge = S.edges.filter((e) => e.registered && e.enabled && !e.links.length).length;
+    const total = S.kinds.reduce((a, x) => a + x.n, 0);
+    const kMax = Math.max.apply(null, S.kinds.map((x) => x.n).concat([1]));
+    const mMax = Math.max.apply(null, S.mins);
+    const sinceTxt = this.span(S.sinceSec) + ' 전';
+    const badN = Math.min(6, S.bad.length), recN = playN - badN;
+    const curIsBadSeg = !pinned && idx < badN;
+    const recLabel = ring ? '요청 표본' : '최근 통신';
+
+    let cmdText = '', cmdState = '', cmdStCls = '';
+    if (cur) {
+      const who = cr.side === 'central' ? '엣지가 요청' : '중앙이 호출';
+      const base = cr.side === 'central' ? '/api/central' : '/api/collector';
+      const size = (cState === 'fail' || !cur.bytes) ? '' : '  ·  마지막 ' + this.bytes(cur.bytes);
+      cmdText = who + '  ·  ' + cr.method + ' ' + base + cr.path + (cr.side === 'central' ? '  ←  ' : '  →  ') + ce.name + size + '  ·  ' + ago(cur.age) + '  · ';
+      cmdState = cur.judged ? STL[cur.state] + (cur.state === 'fail' ? ' ' + cur.reason : '') : '판정 안 함';
+      cmdStCls = cState === 'ok' ? '' : cState;
+    } else {
+      cmdText = '비출 연결이 없습니다';
+      cmdState = '';
+    }
+    const autoNote = st.reduce ? '움직임 줄이기 설정 — 자동으로 넘기지 않습니다 · ◀ ▶ 로 넘깁니다' : lost ? '조회 실패 — 재생을 멈췄습니다 · ◀ ▶ 로 직전 값을 봅니다' : pinned ? '고른 연결에 고정 — 재생을 누르면 다시 넘깁니다' : st.paused ? '재생 멈춤 · 조회는 계속합니다' : '';
+    const cmdRight = !playN ? '' : (pinned ? '' : (idx + 1) + ' / ' + playN + ' · ') + (autoNote || ((curIsBadSeg ? '확인이 필요한 연결' : recLabel) + ' — 확인이 필요한 연결 ' + badN + ' + ' + recLabel + ' ' + recN + ' 을 차례로 비춥니다'));
+
+    return Object.assign(v, {
+      vpStyle: fitOn ? { height: vp.h + 'px', minHeight: '0', overflow: vp.h / k < 899.5 ? 'auto' : 'hidden' } : { },
+      rootStyle: fitOn ? { width: (vp.w / k) + 'px', height: rootH + 'px', transform: 'scale(' + k + ')' } : { },
+      rootCls: 'cf' + (fitOn ? ' fit' : '') + (motionOn ? '' : ' cf-static') + (isBad ? ' cf-dim' : ''),
+      setRoot: this.setRoot, togglePause: this.togglePause, prev: this.prev, next: this.next,
+      pauseLabel: (st.reduce || lost || noLinks) ? '자동 넘김 꺼짐' : (st.paused || pinned || !this.motionProp()) ? '재생' : '재생 멈춤',
+      pausedStr: (st.paused || pinned || !this.motionProp()) ? 'true' : 'false',
+      noAuto: st.reduce || lost || noLinks, noStep: playN === 0,
+      nOk: fmt(nOk), nStale: nStale, nFail: nFail, nSkip: fmt(nSkip), nNoEdge: nNoEdge,
+      smStaleCls: 'sm stale' + (nStale ? ' on' : ''), smFailCls: 'sm fail' + (nFail ? ' on' : ''),
+      midCls: 'cf-mid' + (lost ? ' warn' : ''),
+      sinceText: '조회 ' + this.age(S.fetchAge) + ' · 기록은 중앙 시작(' + sinceTxt + ')부터',
+      hasBanner: lost || empty, banner: lost ? '최근 조회가 실패했습니다 — 아래는 직전 값(' + this.age(S.fetchAge) + ' 조회)입니다. 다시 받아 올 때까지 재생을 멈춥니다.' : '중앙이 시작된 지 ' + this.span(S.sinceSec) + '인데 엣지 통신 기록이 없습니다 — 기다려도 채워지지 않을 수 있습니다. 통신 점검에서 엣지가 중앙에 닿는지 확인하세요.',
+      spotColor: col, cards: cards, ports: ports, rows: rows,
+      listCls: 'cf-list' + (twoCol ? ' c2' : ''), noRows: rows.length === 0,
+      listEmpty: '수집 서버(엣지)가 없습니다 — 등록부에도, 중앙이 받은 기록에도 이름이 없습니다.',
+      fanRule: fanRule, bundleRule: narrow ? '다발 = 선언 경로' : '다발 = 묶음 쪽 선언 경로 · 목록 쪽 엣지 × 묶음',
+      twoCol: twoCol, mainCls: 'cf-main' + (twoCol ? ' c2' : ''),
+      lsBodyStyle: twoCol ? { display: 'grid', gridAutoFlow: 'column', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gridTemplateRows: 'repeat(' + Math.ceil(rows.length / 2) + ', minmax(0, 1fr))', columnGap: '6px' } : { },
+      nReg: S.edges.filter((e) => e.registered).length, nUnreg: S.edges.filter((e) => !e.registered).length,
+      logTitle: recLabel,
+      logNote: ring ? '중앙이 응답을 끝낸 요청 · 작업 인출 제외' : '연결마다 마지막 1건 · 최신순 · 작업 인출 제외',
+      logResCol: ring ? '응답 코드' : '결과',
+      hasLog: log.length > 0, noLog: log.length === 0, log: log,
+      emptyLog: '기록이 없습니다.',
+      logFoot: !log.length ? '' : ring ? '표본은 중앙 메모리의 최근 요청에서 고릅니다 — 끊긴 요청과 큰 본문 게이트의 거부는 들어 있지 않습니다.' : '최신 ' + log.length + ' / ' + fmt(S.nData) + '개 연결 · 작업 인출 연결 ' + fmt(S.jobLinks) + '개는 뺐습니다(대부분 빈 요청).',
+      attnNote: '주기 연결만 판정 · 실패 → 낡음 순 · 누르면 그 연결을 비춥니다',
+      hasAttn: attn.length > 0, noAttn: attn.length === 0, attn: attn,
+      emptyAttn: noLinks ? '기록이 없어 판정할 연결이 없습니다.' : warm ? '실패 · 낡음으로 판정된 주기 연결이 없습니다. 중앙이 시작된 지 ' + this.span(S.sinceSec) + ' — 주기가 긴 경로는 아직 오지 않았거나 한 번만 왔습니다.' : '실패 · 낡음으로 판정된 주기 연결이 없습니다.',
+      attnFoot: noLinks ? '' : (S.bad.length > attn.length ? '외 ' + (S.bad.length - attn.length) + '건 · ' : '') + '판정 안 함 ' + fmt(nSkip) + '개(누를 때만 가는 연결 · 한 번만 관측된 연결)는 정상에도 장애에도 넣지 않았습니다.' + (noLinks || warm ? '' : ' 인증에 실패한 요청 묶음: 마지막 3분 전 — 토큰 점검에서 대조하세요.'),
+      outTitle: ring && !noLinks ? '분당 요청 수' : '중앙이 응답한 요청',
+      outNote: ring && !noLinks ? '중앙이 보관하는 구간' : '기록 시작 뒤 누적',
+      total: fmt(ring && !noLinks ? S.mins[29] : total),
+      outCap: noLinks ? '기록 시작 뒤 중앙이 응답한 엣지 요청이 없습니다.' : ring ? '가장 최근에 끝난 1분 · 작업 인출 포함' : 'POST 는 성공만, GET 과 중앙 → 엣지는 실패도 셉니다 · 인증 실패 묶음 제외',
+      showKinds: !ring || noLinks, showMins: ring && !noLinks,
+      kinds: S.kinds.map((x) => ({ label: x.label, n: fmt(x.n), style: { width: (x.n / kMax * 100).toFixed(1) + '%', display: x.n ? 'block' : 'none' } })),
+      kindsAria: S.kinds.map((x) => x.label + ' ' + fmt(x.n) + '건').join(' · '),
+      mins: S.mins.map((x) => ({ style: { height: (x / mMax * 100).toFixed(1) + '%' } })),
+      minsAria: '분당 요청 수 — 최근 ' + S.mins.length + '분 · 최소 ' + fmt(Math.min.apply(null, S.mins)) + ' · 최대 ' + fmt(mMax),
+      axisL: S.mins.length + '분 전', axisR: '가장 최근에 끝난 1분',
+      cmdCls: 'cm-text' + (motionOn ? (((baseStep % 2) + 2) % 2 === 0 ? ' tyA' : ' tyB') : ''), cmdText: cmdText, cmdState: cmdState, cmdStCls: cmdStCls,
+      cmdRight: cmdRight,
+    });
+  }
+}
+</script>
+</body>
+</html>
