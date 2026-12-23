@@ -385,7 +385,7 @@ test('B8 — 뒤늦은 검증(검증 단계)에서도 저장 계정 갱신 결�
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
   const keys = [`bm:${idOf('10.9.7.1')}`, `bm:${idOf('10.9.7.2')}`];
   // 변경 직후의 새 값 확인(로그인)이 한 번 닿지 않는다 → '변경함 · 검증 대기'
-  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) });
+  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }); rows.forEach((r, i) => { r.ip = `10.9.7.${i + 1}`; });   // 회차가 로그인한 곳 = 등록부의 주소(다르면 덮지 않는다 — pwrotateUnsaved)
   const op = await mk('B8 뒤늦은 검증', rows, { pilotCount: 2 }); await ready(op); await startW(op.id);
   for (const k of keys) { assert.equal(row(op.id, k).state, 'verify-pending'); assert.doesNotMatch(row(op.id, k).detail || '', /저장 계정 갱신/); }
   const v = await R.startVerify(op.id); await v.done;

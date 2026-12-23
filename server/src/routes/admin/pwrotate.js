@@ -494,7 +494,7 @@ export function registerPwRotate(adminRouter) {
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
+    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${r.unsavedLeft ? ` · 바꿨지만 포탈에 저장하지 못한 서버 ${r.unsavedLeft}대` : ''}${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 

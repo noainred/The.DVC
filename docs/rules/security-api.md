@@ -947,6 +947,7 @@
       - 판정 코어는 `secretVault.js sealedInputPath(body)` 하나 — 칸 = `inputSecretKeys()`(SECRET_FIELDS ∪ 모든 FILE_EXTRA_SECRET_FIELDS 칸 ∪ 본문 별칭 `INPUT_ALIAS_FIELDS`:
         `rmaPassword` → rma-agents.json password · `iloPassword` → idrac-scan-ranges.json ilo.password — 반증 2회차 R-1) · 값이 문자열이면 앞 공백을 뗀 `isSealed` · 배열이면 첫 원소 머리(저장 경로의 String() 강제가 같은 글자를 만든다) ·
         어느 깊이든 객체 키 · 순회는 재귀 없이 · 지금 경로 위의 틀만 든다(깊이 2만 · 20만 행 · 4MB 넓은 본문 힙 시험) · 응답은 칸 경로만(값 미기재) · 콘솔 경고는 경로 · 칸별 1분에 한 번.
+      - 가져오기 본문(`csv` 칸 · 경로에 `/import` 가 있는 `text` · `content` 칸)은 글자 한 칸이라 칸 이름으로 보는 판정에 걸리지 않았다(v3.123 재현 — iDRAC CSV 한 줄 → 재시작 뒤 평문 포탈의 비밀 저장이 모두 거절) → 그 글자 안에 'enc$1$' 이 있으면 같은 400(`importTextField`). **라우트가 읽는 그대로** 본다 — 따옴표로 쪼갠 칸 · 배열로 감싼 글 · JSON 탈출이 지나갔다(재현 · 18개 경로). 원문에 봉인 글자가 없으므로 사전 거름(clean)보다 먼저 본다.
       - 배선 `security/sealedInput.js`: 전역 JSON 파서 바로 뒤 · 모든 /api 라우터 앞에 `sealedInputGuard()` 한 번 + 전역 · BIG_JSON 파서의 `verify: sealScanVerify`(원문에 'enc$1$' 도 `\u` 탈출도
         없고 utf-8 이면 순회하지 않는다 — JSON 의 다른 탈출은 이 여섯 글자를 만들지 못한다 · utf-8 이 아닌 문자 집합은 순회 — utf-7 의 '+ACQ-' 가 '$' 를 감춘다.
         정정(반증 2회차 R-5): 처음 'utf-16/32 는 순회' 라 적었으나 utf-32 는 body-parser 1.20 + iconv-lite 0.4 가 몰라 순회 전에 415 로 끝난다.

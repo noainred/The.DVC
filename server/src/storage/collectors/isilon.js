@@ -30,6 +30,7 @@ export function bytesRateToBps(v) {
 import { numOrNull } from '../../util/numOrNull.js';
 import { reqTimeoutMs } from '../../agent/envTimeout.js';
 import { NO_REDIRECT, refuseRedirect } from '../../util/noRedirect.js';
+import { fetchMarked } from '../../util/notSent.js';
 import { isiNodeHwFromRest } from './isilonHw.js';
 import { ISI_NODE_LOAD_REST_KEYS, restNodeLoadFields, nodeLoadProbeOf, ISI_REST_LOAD_SOURCE } from './isilonNodeLoad.js'; // v2.926 노드 디스크·CPU
 import { restPortOf } from '../endpoint.js'; // v3.54: 기종별 REST 포트(env)는 storage/endpoint.js 표 하나 — 설정 카탈로그 · 포탈 서비스 상태가 같은 값을 쓴다
@@ -97,7 +98,7 @@ export async function apiRequest(device, { method = 'GET', path: apiPath, body =
   if (body !== null && body !== undefined) h['Content-Type'] = 'application/json';
   let res;
   try {
-    res = await fetch(url, {
+    res = await fetchMarked(url, {   // 421 로 다시 보내다 난 연결 실패를 ‘보내지 않음’ 으로 읽지 않게(util/notSent.js)
       method, headers: h, body: body !== null && body !== undefined ? JSON.stringify(body) : undefined,
       redirect: NO_REDIRECT, dispatcher: isilonDispatcher,
       signal: outer ? AbortSignal.any([AbortSignal.timeout(limitMs), outer]) : AbortSignal.timeout(limitMs),

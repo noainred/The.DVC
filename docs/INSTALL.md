@@ -190,6 +190,7 @@ npm run otp-enroll -- admin --confirm 482913
 > root 소유 래퍼(`vmware-portal-otp` · `vmware-portal-users`)가 `portal.env` 의 `SECRETS_KEY` 를 root 권한으로 읽어 **환경으로** 넘깁니다(명령줄에 싣지 않음).
 > 이 래퍼는 `install.sh` 가 만들기 때문에 **앱 업그레이드만 받은 설치는 새 패키지의 `install.sh` 를 다시 실행해야** 키를 넘깁니다(특히 `portal.env` 가 root:root 인 설치).
 > 키를 정말 잃었으면(`secrets-key` 삭제 · 키 없이 다른 호스트로 복원) `portal.env` 에 `SECRETS_KEY_LOST=true` 를 넣고 한 번 재시작한 뒤 다시 등록하고, 끝나면 그 줄을 지웁니다.
+> 그 줄을 지우기 **전에** iDRAC 등록 · 스캔 대역 · GPU 게스트 수집(공용 계정)과 그 엣지 배포 화면도 각각 한 번 저장하세요 — 저장하지 않은 파일에는 옛 키의 값이 남아, 그 줄을 지운 뒤 비밀번호 일괄 변경이 '키가 다름' 으로 다시 막힙니다.
 >
 > **긴급 해제**: `portal.env`에 `OTP_ROLE_ENFORCE=false` → 재시작하면 강제 등록이 비활성화됩니다
 > (복구 후 다시 제거하세요). 포탈 기동 시 OTP 등록 admin이 하나도 없으면 **서버 로그에도 이 절차가

@@ -323,6 +323,7 @@ test('P14-1 · T15-1 · T16-1: 지속 503(못 읽음)은 판정 규칙이 알아
   const ALLOW = [
     ['bmusage/onboard/keyStore.js', "obj { ok: false, code: 'SECRETS_POLICY_UNAVAILABLE', status: 503", 'SECRETS_POLICY_UNAVAILABLE — 비밀 저장 정책 잠금(쓰기 거절 · 별도 규약)'],
     ['bmusage/onboard/onboardRun.js', "obj { ok: false, code: 'SECRETS_POLICY_UNAVAILABLE', status: 503", '위와 같다'],
+    ['keyvault/own.js', "obj { status: 503, code: 'SECRETS_POLICY_UNAVAILABLE'", '위와 같다(키볼트 — 저장 거절)'],
     ['routes/api/hardwareGpu.js', "json { ok: false, error: 'unavailable', code: 'metrics-db-unavailable'", '이력 DB 열기 실패(잠시 뒤 다시 — 일시)'],
     ['routes/api/xferSpeed.js', 'json { ok: false, reason: `Ping 기록을 읽지 못했습니다', 'Ping 기록 DB 읽기 예외(잠금 · 바쁨일 수 있다 — 일시)'],
     ['routes/api/xferSpeed.js', 'json { ok: false, reason: `측정 기록을 읽지 못했습니다', '측정 기록 DB 읽기 예외(위와 같다)'],

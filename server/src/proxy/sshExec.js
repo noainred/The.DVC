@@ -165,6 +165,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
+  let partialAuth = false;   // 서버가 ‘보낸 비밀번호는 맞다 · 다른 인증이 더 필요하다’ 고 답했다(RFC 4252 5.1 partial success — 2단계 인증). 한 번만 모드에서만 본다
   const notePwSent = () => { if (pwSentNoted) return; pwSentNoted = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } };
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
@@ -195,6 +196,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent }).then(resolve, reject);
         return;
       }
+      if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
       reject(e);
     });
     // 준비(ready) 전에 연결이 닫히면(서버가 핸드셰이크/인증 중 소켓을 끊는 경우 ssh2 는 'error' 없이 'close' 만 낼 수 있다)
@@ -241,8 +243,9 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   대가: 로그인마다 왕복 한 번(none) — v3.25 전의 ssh2 기본 처리기(none → password → k-i)와 같은 왕복 수다.
       if (singlePasswordAttempt) {
         let step = 0;
-        auth.authHandler = (left) => {
+        auth.authHandler = (left, partial) => {
           step += 1;
+          if (partial === true) partialAuth = true;
           if (step === 1) return 'none';
           if (step === 2 && Array.isArray(left)) {
             say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한

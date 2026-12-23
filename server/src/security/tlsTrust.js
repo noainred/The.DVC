@@ -34,6 +34,7 @@ import { tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
 import { inCollectWorker, workerAsk, workerNote, WORKER_ASK_TIMEOUT_MS } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
 import { envPositive } from '../util/envNumber.js';
+import { markNotSent } from '../util/notSent.js';
 
 export { tlsModeFromEnv, tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 
@@ -518,6 +519,9 @@ function bumpUnjudged(sub, key) {
   sub.counts[key]++;
 }
 
+/** 접속 함수가 돌려주는 오류에는 ‘요청 전’ 표지를 단다 — 요청(자격증명)은 이 콜백이 소켓을 넘긴 뒤에만 나간다(util/notSent.js neverSent 가 읽는다). */
+const beforeRequest = (cb) => (err, socket) => (err ? cb(markNotSent(err)) : cb(null, socket));
+
 export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tlsOpts = {}, label, strictHint, resume = true } = {}) {
   // v3.25(3단계): resume:false — TLS 세션을 이어 쓰지 않는다(매번 전체 핸드셰이크). WinRM NTLM 채널 바인딩은 연결마다 서버 인증서가 필요한데 이어 쓴 세션은 인증서를 주지 않는다(실측).
   const info = tlsModeInfo(envRaw);
@@ -534,7 +538,7 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
     const raw = buildConnector({ ...tlsOpts, rejectUnauthorized: false, ...(resume ? {} : { maxCachedSessions: 0 }), ...(timeout ? { timeout } : {}) });
     return function connect(opts, cb) {
       bumpUnjudged(sub, opts?.protocol === 'https:' ? 'insecure' : 'plain');
-      return raw(opts, cb);
+      return raw(opts, beforeRequest(cb));
     };
   }
 
@@ -547,7 +551,8 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
     sessions.set(key, { session, via: v.via, fingerprint: v.fingerprint, meta: v.meta, at: Date.now(), bundleKey });
   };
 
-  return function connect(opts, callback) {
+  return function connect(opts, cb) {
+    const callback = beforeRequest(cb);
     if (opts?.protocol !== 'https:') { bumpUnjudged(sub, 'plain'); return plain(opts, callback); }
     const hostname = String(opts.hostname || '');
     const port = Number(opts.port) || 443;

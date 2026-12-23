@@ -126,7 +126,7 @@ test('A1 ③ 실제 등록부 — 대상 15곳은 label · file 을 넘기고(�
   };
   for (const [rel, label] of Object.entries(want)) {
     const src = stripComments(fs.readFileSync(path.join(SRCDIR, rel), 'utf8'));
-    assert.ok(src.includes(`makeLoadError({ label: '${label}', file: FILE })`), `${rel}: 서비스 점검 등록(label · file)`);
+    assert.match(src, new RegExp(`makeLoadError\\(\\{ label: '${label}', file: FILE(?:, mustOpen: true)? \\}\\)`), `${rel}: 서비스 점검 등록(label · file)`);   // mustOpen = 못 푼 암호문을 지키는 등록부(keepSealed.test.js 가 대조한다)
   }
   assert.match(stripComments(fs.readFileSync(path.join(SRCDIR, 'proxy/registry.js'), 'utf8')), /registerRegistryStatus\(\{\s*label: '원격 접속 설정', file: FILE,/);
 

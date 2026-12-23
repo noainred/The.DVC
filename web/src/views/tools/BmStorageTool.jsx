@@ -15,7 +15,7 @@ import { fmtAgo } from '../../util/fmt.js';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { authStopSummary, authStopSummaryUnreadOnly, authStopShort, isUnreadStop } from './storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
-import { droppedSecretNote } from '../droppedSecretText.js';
+import { droppedSecretNote, pwWillDropNote } from '../droppedSecretText.js';
 import { missingChoice } from '../idrac/scanRangeFormText.js'; // v2.630 WEB2630-03: 목록에 없는 저장값을 그대로 보인다
 import BmStorHistoryPanel from './BmStorHistoryPanel.jsx'; // v2.635: 디스크 사용량 12시간 이력 차트(v2.688: 세 보기)
 import {
@@ -89,7 +89,8 @@ export default function BmStorageTool() {
 
   if (error && !data) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
-  const { total, groups, servers, config: cfgs, settings, status, agents, datacenters = [] } = data;
+  const { total, groups, servers, config: cfgs, settings, status, agents, datacenters = [], keyvault = false } = data;
+  const pwLocked = keyvault && !owner;   // 키볼트가 켜진 포탈 — 서버 비밀번호는 설정 소유자가 본인 OTP 로만 넣는다(서버가 다시 막는다)
   const subTabs = (
     <div className="bmc-subtabs" role="tablist">
       {VIEWS.map((v) => (
@@ -203,7 +204,7 @@ export default function BmStorageTool() {
       </div>
       {canCsv() && csvModal === 'export' && (
         <CsvExportModal title="베어메탈 스토리지 서버 CSV 내보내기" exportPath="/tools/bm-storage/export.csv"
-          secretsLabel="비밀번호 포함(SSH 계정)"
+          secretsLabel="비밀번호 포함(SSH 계정)" noSecretsNote={keyvault ? '비밀번호는 키볼트에 있고 다시 꺼내지 않습니다 — 비밀번호 칸 없이 내려받습니다.' : ''}
           description={<>등록 서버(이름·호스트·포트·계정·그룹·엣지·방식·마운트·활성)를 CSV 로 내려받습니다. 마운트 여러 개는 한 셀에 세미콜론(;) 구분. 기본은 <b>비밀번호 제외</b>이며, 가져오기에서 비우면 기존 값이 유지됩니다.</>}
           onClose={() => setCsvModal(null)} />
       )}
@@ -401,7 +402,7 @@ export default function BmStorageTool() {
           <EscClose onClose={() => { if (!busy) setForm(null); }} />
           <div className="modal card" style={{ maxWidth: 620 }}>
             <h3 style={{ marginTop: 0 }}>{form.id ? `서버 수정 — ${form.name || form.host}` : '서버 추가'}</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 13 }}>
+            <div className="bmst-form">
               <label>이름<input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="표시 이름(비우면 host)" /></label>
               <label>그룹 <span className="muted" style={{ fontSize: 11 }}>(최대 3개 — 쉼표/세미콜론 구분)</span>
                 <input className="input" value={form.groups} onChange={(e) => setForm({ ...form, groups: e.target.value })}
@@ -409,7 +410,8 @@ export default function BmStorageTool() {
               <label>호스트(IP/FQDN) *<input className="input" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="192.168.10.5" /></label>
               <label>SSH 포트<input className="input" type="number" min={1} max={65535} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} /></label>
               <label>계정<input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
-              <label>비밀번호<input className="input" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={form.id ? '비우면 기존 유지' : ''} autoComplete="new-password" /></label>
+              <label>비밀번호<input className="input" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={pwLocked ? '설정 소유자만 넣을 수 있음' : form.id ? '비우면 기존 유지' : ''} autoComplete="new-password" disabled={pwLocked} />
+                {keyvault && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{pwLocked ? '비밀번호는 키볼트에 저장됩니다 — 설정 소유자가 본인 OTP 로 넣습니다. 비워 두고 저장할 수 있습니다.' : '키볼트에 암호화해 저장합니다(본인 OTP) — 저장한 값은 다시 보이지 않습니다.'}</span>}</label>
               {owner && (
                 <label>인증(SSH 키 · 공통 계정) <span className="muted" style={{ fontSize: 11 }}>(설정 소유자 — 묶음을 바꾸면 본인 OTP)</span>
                   <Select sort={false} className="input" value={form.auth || ''} onChange={(e) => setForm({ ...form, auth: e.target.value })}>
@@ -420,7 +422,7 @@ export default function BmStorageTool() {
                   {authChoicesNote(authOpts) && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{authChoicesNote(authOpts)}</span>}
                 </label>
               )}
-              {owner && (form.auth || '') !== authChoiceOf(cfgOf(form.id)) && (form.auth || '') && (
+              {owner && ((keyvault && form.password) || ((form.auth || '') !== authChoiceOf(cfgOf(form.id)) && (form.auth || ''))) && (
                 <label>본인 OTP<input className="input" inputMode="numeric" maxLength={8} value={form.otp || ''} onChange={(e) => setForm({ ...form, otp: e.target.value })} autoComplete="one-time-code" /></label>
               )}
               {owner && <p className="muted" style={{ fontSize: 11, margin: 0, gridColumn: '1 / -1' }}>{HOSTKEY_OBSERVE_NOTE}</p>}
@@ -456,6 +458,7 @@ export default function BmStorageTool() {
               <textarea className="input" style={{ width: '100%', minHeight: 80, fontFamily: 'ui-monospace, monospace', fontSize: 12.5, marginTop: 4 }}
                 value={form.mounts} onChange={(e) => setForm({ ...form, mounts: e.target.value })} placeholder={'/\n/data'} />
             </label>
+            {keyvault && pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked }) && <div style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked })}</div>}
             {msg && <div style={{ color: 'var(--red)', fontSize: 12.5, marginTop: 6 }}>⚠ {msg}</div>}
             <div className="flex gap" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
               <button className="tab" style={{ padding: '8px 16px' }} disabled={busy} onClick={() => setForm(null)}>취소</button>

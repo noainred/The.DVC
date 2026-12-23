@@ -177,6 +177,7 @@ export function serverStatus(s, { tampered = [], stop = false } = {}) {
   if (s.placementIssue) return { label: ISSUE_TEXT[s.placementIssue] || s.placementIssue, tone: 'bad' };
   if (s.keyStatus === 'retired') return { label: '퇴역 키', tone: 'bad' };
   if (s.keyMode === 'none') return { label: '인증 수단 없음', tone: 'bad' };
+  if (s.keyMode === 'password' && s.vaultIssue) return { label: '비밀번호를 못 읽음', tone: 'bad', title: '키볼트에서 이 서버의 비밀번호를 읽지 못해 접속하지 않습니다 — 설정 › 보안 › 키볼트를 확인하세요.' };
   if (s.keyMode === 'password') return { label: '비밀번호', tone: 'warn' };
   if (Array.isArray(s.keyFeatures) && !COLLECT_FEATURES.some((f) => s.keyFeatures.includes(f))) return { label: '수집 기능 미허용', tone: 'warn', title: '이 키의 ‘쓸 수 있는 기능’ 에 베어메탈 사용률 · 스토리지가 없습니다 — 주기 수집이 이 키로 접속하지 않습니다.' };
   return { label: '키', tone: 'ok' };
@@ -193,4 +194,12 @@ export function suggestKeyName(item) {
   const base = `${String(item?.corp || '').slice(0, 20)}-${String(item?.server || 'common').slice(0, 24)}-${String(item?.file || 'key').slice(0, 16)}`;
   const s = base.replace(/[^A-Za-z0-9가-힣._-]/g, '-').replace(/^[^A-Za-z0-9가-힣]+/, '').replace(/-{2,}/g, '-').slice(0, 64);
   return s || 'imported-key';
+}
+
+/** 저장에 성공한 결과 문구의 색 — 따로 할 일(⚠)을 함께 말하면 초록으로 두지 않는다(퇴역한 키라 접속에 쓰지 않는다는 말이 초록이었다). */
+export const doneTone = (text) => (String(text || '').includes('⚠') ? 'warn' : 'ok');
+/** 이미 있던 키의 개인키를 다시 채운 결과 — 입력한 이름 · 폴더 · 기능은 쓰지 않았다고 말한다(서버가 같은 지문을 알아본 것). */
+export function keyRestoredText(key) {
+  const done = `같은 키가 ‘${key?.name || '이름 없음'}’ 으로 이미 있어, 풀지 못하던 개인키만 다시 채웠습니다 — 이름 · 폴더 · 쓸 수 있는 기능은 전에 정한 그대로입니다.`;
+  return key?.status === 'retired' ? `${done} ⚠ 이 키는 퇴역한 키라 접속에 쓰지 않습니다 — 그 서버에 지금 쓰는 키를 지정하거나 새 키를 만들어 등록하세요.` : done;
 }

@@ -311,7 +311,7 @@ adminRouter.put('/secrets/policy', adminOnly, requireSettingsOwner, (req, res) =
   let after;
   try {
     after = saveSecretsPolicy({ mode: req.body?.mode, level: req.body?.level, algorithm: req.body?.algorithm ?? '' });
-  } catch (e) { return res.status(400).json({ ok: false, reason: e.message }); }
+  } catch (e) { return res.status(e?.status === 503 ? 503 : 400).json({ ok: false, reason: e.message, ...(e?.status === 503 ? { code: e.code } : {}) }); }   // 임시 키(key-ephemeral)는 입력 오류가 아니다
   // 정책 저장 직후 기존 저장분 일괄 전환(평문→암호화/암호화→평문/레벨·알고리즘 변경 재봉인).
   // 자기서술 암호문이라 부분 실패해도 혼재 상태로 정상 동작 — 실패 파일은 응답으로 보고.
   const mig = migrateSecretFiles(after);

@@ -68,7 +68,7 @@ export function registerSshAccess(api) {
     const b = bodyOf(req);
     const r = SVC.addKeyInFolder({ name: b.name, privateKey: typeof b.privateKey === 'string' ? b.privateKey : '', passphrase: typeof b.passphrase === 'string' ? b.passphrase : '',
       rotateAt: b.rotateAt, folderCorp: b.folderCorp, folderServer: b.folderServer, features: featuresOf(b.features) }, { by: who(req) });
-    audit(req, 'ssh-access.key.add', b.name, r.ok ? { fingerprint: r.key.fingerprint, folderCorp: r.key.folderCorp, folderServer: r.key.folderServer, features: r.key.features, ok: true } : { ok: false, code: r.code });
+    audit(req, 'ssh-access.key.add', b.name, r.ok ? { fingerprint: r.key.fingerprint, folderCorp: r.key.folderCorp, folderServer: r.key.folderServer, features: r.key.features, ...(r.restored ? { restored: true, keptName: r.key.name, status: r.key.status } : {}), ok: true } : { ok: false, code: r.code });
     send(res, r);
   });
 
@@ -124,7 +124,7 @@ export function registerSshAccess(api) {
     const b = bodyOf(req);
     const r = await SVC.approveInbox({ relPath: typeof b.relPath === 'string' ? b.relPath.slice(0, 400) : '', fingerprint: t(b.fingerprint, 80), sha: t(b.sha, 80), name: t(b.name, 80), passphrase: typeof b.passphrase === 'string' ? b.passphrase : '',
       features: featuresOf(b.features), by: who(req) });
-    audit(req, 'ssh-access.inbox.approve', t(b.relPath, 128), r.ok ? { fingerprint: r.key.fingerprint, name: r.key.name, plaintextRemoved: r.plaintextRemoved, ok: true } : { ok: false, code: r.code });
+    audit(req, 'ssh-access.inbox.approve', t(b.relPath, 128), r.ok ? { fingerprint: r.key.fingerprint, name: r.key.name, ...(r.restored ? { restored: true, status: r.key.status } : {}), plaintextRemoved: r.plaintextRemoved, ok: true } : { ok: false, code: r.code });
     send(res, r);
   });
   api.post('/settings/ssh-access/inbox/discard', ...ownerWrite, (req, res) => {

@@ -157,7 +157,7 @@ test('I1c 반증 4회차(U-1 · U-6) — 파서 출력 호출자는 acyclic(경�
   // U-1: 유일한 호출자(security/sealedInput.js — req.body = 파서 출력)는 순환을 만들 수 없다 → acyclic 로 부른다(3회차 집합이 미인증 깊은 본문 순회를 약 2배로 늘렸다)
   const mw = stripComments(fs.readFileSync(path.join(SRC, 'security', 'sealedInput.js'), 'utf8'));
   assert.match(mw, /sealedInputPath\(b, \{ acyclic: true \}\)/, '미들웨어는 acyclic 로 부른다');
-  assert.equal((mw.match(/sealedInputPath\(/g) || []).length, 1, '부르는 곳은 하나');
+  assert.deepEqual([(mw.match(/sealedInputPath\(/g) || []).length, (mw.match(/sealedInputPath\(.{1,60}, \{ acyclic: true \}\)/g) || []).length], [2, 2], '부르는 곳은 둘(본문 · 가져오기 본문 안의 JSON) — 둘 다 파서 출력이다');
   const both = (b) => { const a = V.sealedInputPath(b); const c = V.sealedInputPath(b, { acyclic: true }); assert.equal(c, a, '두 판의 판정이 같다'); return a; };
   // U-6 MA(변이 생존 — 시험이 5000겹까지만): 배열 머리를 상한 없이 따라간다 — 1MB 미인증 본문으로 약 52만 겹이 가능하다
   let d = FAKE; for (let i = 0; i < 600_000; i++) d = [d];
@@ -321,6 +321,20 @@ test('I2 사전 거름(body-parser verify) · 미들웨어 — 원문에 enc$1$ 
     assert.equal(runMw(mw, { path: pth, body: { password: FAKE } }).st, 400, `제외 아님: ${pth}`);
   }
   assert.equal(runMw(mw, { path: `/api/auth/login${'/'.repeat(100_000)}x`, body: { password: FAKE } }).st, 400, '긴 경로');
+  // 가져오기 본문은 글자 한 칸이다 — 그 안의 봉인 모양 비밀번호는 칸 이름으로 보는 판정에 걸리지 않았다(재현: iDRAC CSV 한 줄 → 재시작 뒤 평문 포탈의 비밀 저장이 모두 거절). 붙여넣은 글(text)은 가져오기 경로에서만 본다(위키 같은 본문과 이름이 같다)
+  for (const [pth, k] of [['/api/admin/idrac/import', 'csv'], ['/api/tools/pdu/csv/import', 'csv'], ['/api/admin/horizon/servers/import/test', 'text'], ['/API/Tools/Storage/Devices/Import/', 'text']]) { const r = runMw(mw, { path: pth, body: { [k]: `id,host,password\na,10.0.0.1,${FAKE}` } }); assert.deepEqual([r.st, r.body?.code, r.body?.field], [400, 'SEALED_INPUT', k], pth); assert.equal(JSON.stringify(r.body).includes(FAKE), false); }
+  for (const b of [{ path: '/api/wiki/posts', body: { text: `봉인 값은 ${FAKE} 꼴이다` } }, { path: '/api/admin/idrac/import', body: { csv: 'id,host,password\na,10.0.0.1,pw' } }, { path: '/api/tools/relaytopo/import', body: { text: '{"main":{"ssh":{"password":"pw"}},"note":"enc 1"}' } }, { path: '/api/tools/relaytopo/import', body: { text: '{ 깨진 글' } }, { path: '/api/admin/idrac/import', body: { csv: { toString: 1 } } }]) assert.equal(runMw(mw, b).nexted, true, JSON.stringify(b).slice(0, 80));
+  // 라우트가 읽는 그대로 본다(재현 — 다섯 모양이 지나가 등록부에 남았다): 따옴표로 쪼갠 칸 · 제어 문자로 쪼갠 칸(글 형식 해석이 지운다) · 배열로 감싼 글 · JSON 탈출(앞 공백이 길어도). 원문에는 봉인 글자가 없어 사전 거름이 clean 이다
+  const SPLIT = 'id,host,password\na,10.0.0.1,"enc"$1$aes-256-gcm$15$x'; const ESC = `{"main":{"ssh":{"password":"${FAKE.replace('e', '\\u0065')}"}}}`; assert.equal(ESC.includes('enc$1$'), false, '전제');
+  for (const [pth, k, v] of [['/api/admin/idrac/import', 'csv', SPLIT], ['/api/admin/horizon/servers/import', 'text', [`id=h host=10.0.0.1 password=${FAKE}`]], ['/api/tools/storage/devices/import', 'csv', [[SPLIT]]], ['/api/tools/relaytopo/import', 'text', ESC], ['/api/tools/relaytopo/import', 'text', `\uFEFF ${ESC}`], ['/api/tools/relaytopo/import', 'text', `${' '.repeat(65)}\n\uFEFF${ESC}`], ['/api/tools/sanswitch/import', 'text', `name=h host=10.0.0.1 password=en\u0001c$1$aes-256-gcm$15$x`], ['/api/tools/storage/devices/import', 'csv', `id,password\na,enc\u007f$1$aes-256-gcm$15$x`], ['/api/svcmon/targets/import', 'content', SPLIT]]) {
+    const r = runMw(mw, { path: pth, body: { [k]: v }, _vpSealScan: 'clean' }); assert.deepEqual([r.st, r.body?.code, r.body?.field], [400, 'SEALED_INPUT', k], `${pth} ${JSON.stringify(v).slice(0, 60)}`);
+  }
+  // 엣지 대량 배포(붙여넣은 글을 줄마다 풀어 저장하는데 경로에 import 가 없다)와 공통값(글처럼 해석된다 — 따옴표로 쪼갠 값 · 배열) — 재현: 둘 다 저장됐다. 정상 값 · 저장하지 않는 글(로그 붙여넣기 · 봉인 사본 점검)은 지나간다
+  const Q = `"${FAKE.slice(0, 3)}"${FAKE.slice(3)}`;
+  for (const [pth, body, field] of [['/api/admin/agent-deploy/bulk/preview', { text: `host,password\n10.0.0.1,${FAKE}` }, 'text'], ['/api/admin/agent-deploy/bulk/run', { text: `10.0.0.1 root ${Q}` }, 'text'], ['/api/admin/agent-deploy/bulk/run/', { text: '10.0.0.1', defaults: { password: Q } }, 'defaults.password'], ['/api/admin/horizon/servers/import', { text: 'id=h host=10.0.0.1', defaults: { username: 'u', password: `"${FAKE}"` } }, 'defaults.password'], ['/api/tools/storage/devices/import', { text: 'id=h', defaults: { password: [[FAKE]] } }, 'defaults.password']]) {
+    const r = runMw(mw, { path: pth, body, _vpSealScan: 'clean' }); assert.deepEqual([r.st, r.body?.code, r.body?.field], [400, 'SEALED_INPUT', field], `${pth} ${JSON.stringify(body).slice(0, 70)}`);
+  }
+  for (const [pth, body] of [['/api/admin/agent-deploy/bulk/run', { text: '10.0.0.1 root pw', defaults: { password: 'pw', port: 22, x: null } }], ['/api/admin/horizon/servers/import', { text: 'id=h', defaults: 'x' }], ['/api/admin/log-analysis/paste', { text: `로그 ${FAKE}` }], ['/api/admin/pwrotate/ledger/offsite-test', { text: `{"v":"${FAKE}"}` }], ['/api/admin/agent-deploy/bulkhead', { text: FAKE }]]) assert.equal(runMw(mw, { path: pth, body, _vpSealScan: 'clean' }).st, null, `${pth} ${JSON.stringify(body).slice(0, 70)}`);
   // 핸들러 첫 줄에서 부르는 판(제외 목록 없음 — 수집기 /idrac-scan): 거절했으면 true + 400 · 아니면 false + 응답 없음
   assert.equal(typeof G.rejectSealedInput, 'function');
   const inH = (req) => { let st = 0; let body; const res = { status(c) { st = c; return this; }, json(b) { body = b; return this; } }; const r = G.rejectSealedInput({ method: 'POST', ip: '127.0.0.1', get: () => '', ...req }, res); return { r, st, body }; };

@@ -100,7 +100,7 @@ export function parseBmServersCsv(text) {
       mounts: cell(cells, col.mounts).split(/[;\n]/).map((s) => s.trim()).filter(Boolean),
       enabled: bool(cell(cells, col.enabled)),
       password: cell(cells, col.password, { trim: false }),
-      _hasPassword: col.password >= 0 && cell(cells, col.password, { trim: false }) !== '',
+      _hasPassword: col.password >= 0 && !['', '********'].includes(cell(cells, col.password, { trim: false })),   // 가림표는 저장하지 않는다(applyServerInput) — 비밀번호 행으로 세면 OTP 만 쓰고 저장되지 않는다
     });
   });
   return { rows: out };

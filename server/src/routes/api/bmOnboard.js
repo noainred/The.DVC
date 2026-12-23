@@ -88,7 +88,7 @@ export function registerBmOnboard(api, deps = {}) {
     const b = bodyOf(req);
     const r = KS.addKey({ name: b.name, privateKey: typeof b.privateKey === 'string' ? b.privateKey : '', passphrase: typeof b.passphrase === 'string' ? b.passphrase : '', rotateAt: b.rotateAt }, { by: who(req) });
     logAudit({ user: who(req), action: 'bm-usage.ssh-key.add', target: t(b.name, 64), ip: req.ip || '',
-      detail: JSON.stringify(r.ok ? { algo: r.key.algo, bits: r.key.bits, fingerprint: r.key.fingerprint, ok: true } : { ok: false, code: r.code }).slice(0, 300) });
+      detail: JSON.stringify(r.ok ? { algo: r.key.algo, bits: r.key.bits, fingerprint: r.key.fingerprint, ...(r.restored ? { restored: true, keptName: r.key.name, status: r.key.status } : {}), ok: true } : { ok: false, code: r.code }).slice(0, 300) });
     send(res, r);
   });
 

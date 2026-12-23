@@ -22,18 +22,20 @@ export const winrmErrorKinds = Object.freeze({
   // 장비 인증서 미승인 · 채널 바인딩 불가 — 비밀번호를 보내기 전에 멈춘 것. SSH 의 호스트 키와 같은 자리(사람이 먼저 확인해야 한다).
   isHostKey: (e) => e?.kind === 'tls-peer' || e?.kind === 'cbt',
 });
+/** 이 실패 전에 비밀번호(NTLM 응답)가 나갔는가 — 접속기(winrm/client.js)가 단 표지 그대로. */
+const wasSent = (e) => e?.passwordSent === true || e?.afterLogin === true || e?.kind === 'auth-rejected';
 const portOf = (t) => { const p = Number(t.port); return Number.isInteger(p) && p > 0 && p < 65536 ? p : WINRM_PORT; };
 
 export function createWinrmChannel({ _run = winrmRun } = {}) {
   const live = new Map();   // 대상 key → 열려 있는 로그인(다른 계정의 검증에 쓴다)
   const run = (t, creds, o) => _run({ host: t.host, port: portOf(t), username: creds.username, domain: '', password: creds.password, command: 'powershell.exe', maxBytes: 256 * 1024, ...o });
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onSecret } = {}) => {
     if (!WIN_ACCOUNT_RE.test(String(account)) || !t.host || typeof password !== 'string' || !password) return { login: 'error' };
     const credsRef = { creds: { username: String(account), password } };
     // 로그인 확인 — 아무것도 바꾸지 않는 한 줄. 인증 뒤의 실패(원격 셸 꺼짐 · 셸 수 상한)는 거부가 아니지만 이 통로로는 일을 못 한다(error).
-    try { await run(t, credsRef.creds, { args: psEncodedArgs('"PWR hello"'), timeoutMs: LOGIN_MS, signal }); }
-    catch (e) { return { login: classifyLoginError(e, winrmErrorKinds) }; }
+    try { await run(t, credsRef.creds, { args: psEncodedArgs('"PWR hello"'), timeoutMs: LOGIN_MS, signal }); onSecret?.(); }
+    catch (e) { if (wasSent(e)) onSecret?.(); return { login: classifyLoginError(e, winrmErrorKinds) }; }
     const session = {
       persistent: false, family: 'windows',
       async probe(accounts) {
@@ -65,7 +67,7 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
   };
 
   return {
-    kind: 'winrm', errorKinds: winrmErrorKinds, open,
+    kind: 'winrm', errorKinds: winrmErrorKinds, tellsSecret: true, open,
     /**
      * 로그인 계정이 아닌 계정의 확인은 **열린 로그인 안에서** 해야 한다(v3.94) — 검증 단계(engine.verifyTarget)가 이 표지를 보고 경유 계정으로 먼저 연다.
      * 예전에는 검증 단계에 열린 로그인이 없어 그 계정으로 직접 WinRM 로그인을 했고, WinRM 권한이 없는 로컬 계정은 맞는 값이어도 영원히 '검증 대기' 였다.
@@ -75,18 +77,20 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
      * 값 확인. 이 대상에 열린 로그인이 있으면 그 안에서(인증 1회 · 맞음만 단정), 없으면 그 계정으로 직접 로그인해 본다.
      * 직접 로그인의 거부는 '값이 틀림' 일 수도 '그 계정에 WinRM 권한이 없음' 일 수도 있어 모름으로 돌려준다(SSH 통로와 같다).
      */
-    async validate(t, account, password, { signal } = {}) {
+    async validate(t, account, password, { signal, onSecret } = {}) {
       if (!WIN_ACCOUNT_RE.test(String(account)) || !t.host || typeof password !== 'string' || !password) return 'error';
       const via = t.key ? live.get(t.key) : null;
       if (via && via.credsRef.creds.username !== String(account)) {
         try {
           const v = winValidateStdin({ account });
+          onSecret?.();   // 값은 스크립트의 표준 입력으로 간다 — 어디서 끊겼는지 가르지 않는다
           const r = await run(t, via.credsRef.creds, { args: psEncodedArgs(v.script), stdin: v.stdin(password), timeoutMs: RUN_MS, signal });
           return parseWinValidate(r.stdout) === 'ok' ? 'ok' : 'unknown';
         } catch { return 'unknown'; }
       }
-      try { await run(t, { username: String(account), password }, { args: psEncodedArgs('"PWR hello"'), timeoutMs: LOGIN_MS, signal }); return 'ok'; }
+      try { await run(t, { username: String(account), password }, { args: psEncodedArgs('"PWR hello"'), timeoutMs: LOGIN_MS, signal }); onSecret?.(); return 'ok'; }
       catch (e) {
+        if (wasSent(e)) onSecret?.();
         if (e?.afterLogin) return 'ok';   // 비밀번호는 받아들여졌다(그 뒤 셸 단계의 실패)
         const k = classifyLoginError(e, winrmErrorKinds);
         return k === 'reject' ? 'unknown' : k;

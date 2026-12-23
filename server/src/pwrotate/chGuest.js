@@ -11,6 +11,7 @@
  */
 import crypto from 'node:crypto';
 import { isGuestLoginFault, validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs, OUT_BLOCKED_EXIT } from '../gpu/guestops.js';
+import { neverSent } from '../util/notSent.js';
 import { classifyLoginError } from './classify.js';
 import { probeScript, parseProbe, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
 import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, WIN_ACCOUNT_RE } from './windows.js';
@@ -24,6 +25,24 @@ const sleep = (ms, signal) => new Promise((r) => {
 });
 const notStarted = (msg) => Object.assign(new Error(msg), { name: 'AbortError', notStarted: true });
 export const guestErrorKinds = Object.freeze({ isAuth: (e) => isGuestLoginFault(e) || e?.guestAuth === true });
+/**
+ * 게스트 로그온을 시도하지 않고 끝난 것이 분명한 오류 이름. 이 호출이 선언한 오류는 GuestOperationsFault · InvalidState · TaskInProgress 셋과 그 하위다(vSphere API 의 형 정보 — pyVmomi 9.1 로 확인).
+ *   가른 규칙: VM · 호스트의 상태 · 다른 작업 중 · vCenter 권한 · Tools 가 그 기능을 하지 않음 = 시도하지 않음. 이름이 없거나 여기 없는 것(GuestOperationsFault 자체 · 호스트 통신 오류 …)은 보낸 것으로 본다.
+ */
+const NO_LOGON_FAULTS = new Set(['TaskInProgress', 'VAppTaskInProgress', 'InvalidState', 'InvalidPowerState', 'InvalidVmState', 'InvalidHostState', 'InvalidHostConnectionState', 'InvalidDatastoreState', 'NoActiveHostInCluster',
+  'QuestionPending', 'EncryptionKeyRequired', 'GuestOperationsUnavailable', 'GuestComponentsOutOfDate', 'OperationDisabledByGuest', 'OperationNotSupportedByGuest', 'ToolsUnavailable',
+  'NoPermission', 'NotAuthenticated', 'RestrictedVersion', 'ManagedObjectNotFound', 'NotSupported', 'HostNotConnected', 'HostNotReachable']);
+/**
+ * 게스트에 값이 닿기 전에 끝난 것이 분명한 실패 — 위 오류 · vCenter 에 연결하지 못함. vCenter 가 게스트에 로그온을 시도하지 않았다.
+ *   ‘보냈다’ 로 세면 vCenter 점검 한 번에 그 vCenter 의 VM 전체가 주기 재검증에서 빠졌다(재현). 이름이 없으면 문구로 본다(vCenter 가 영어로 답할 때만 — 아니면 보낸 것으로 본다).
+ */
+const beforeGuest = (e) => NO_LOGON_FAULTS.has(e?.fault) || e?.unsupported === true || neverSent(e)
+  || (!e?.fault && /guest operations agent could not be contacted|attempted operation cannot be performed in the current state|session is not authenticated/i.test(String(e?.message || '').slice(0, 600)));
+/** 로그온 확인이 던진 오류 → 로그인 결과. 값이 나갔으면 onSecret 으로 알린다. 나가지 않은 채 까닭을 모르면 ‘닿지 못함’ 이다(값과 무관한 실패다). 시한에 끊긴 확인은 거부가 아니다. */
+function failed(e, asked, { signal, onSecret }) {
+  const sent = asked && !beforeGuest(e); if (sent) onSecret?.();
+  const l = signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds); return !sent && l === 'error' ? 'unreachable' : l;
+}
 const rid = () => crypto.randomBytes(9).toString('hex');
 
 const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs };
@@ -92,17 +111,17 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     };
   }
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onSecret } = {}) => {
     const isWindows = t.family === 'windows';
     if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error' };
     if (signal?.aborted) return { login: 'timeout' };
     const credsRef = { creds: { username: account, password } };
-    let c; let managers = null;
+    let c; let managers = null; let asked = false;   // asked = 게스트 로그온을 물었다(그 앞의 실패 — vCenter 로그인 · 점검중 · 위임 · 관리자 조회 — 에서는 값이 나가지 않는다)
     try {
       ({ c } = await clientFor(t.vcenterId, signal));
       managers = await refsOf(c);
-      await api.validateGuestCreds(c, t.moref, credsRef.creds, managers?.authManager ? { authManager: managers.authManager } : {});
-    } catch (e) { return { login: signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds) }; }
+      await api.validateGuestCreds(c, t.moref, credsRef.creds, { ...(managers?.authManager ? { authManager: managers.authManager } : {}), onAsk: () => { asked = true; } }); onSecret?.();
+    } catch (e) { return { login: failed(e, asked, { signal, onSecret }) }; }
     const state = { flip: null };
     const ctx = { signal, managers };
     const sh = linuxShell(t, credsRef, state, ctx);
@@ -146,16 +165,16 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
   };
 
   return {
-    kind: 'guest', errorKinds: guestErrorKinds, open,
+    kind: 'guest', errorKinds: guestErrorKinds, tellsSecret: true, open,
     /**
      * 인증만 확인(게스트에서 아무것도 실행하지 않는다). **맞음만 단정한다**(v3.116 점검 C3): 이 함수는 로그인 계정이 아닌 계정의 확인에만 쓰인다
      * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어
      * 모름(검증 대기)으로 돌려준다 — SSH · WinRM 통로와 같다. 예전에는 거부를 그대로 돌려 변경이 성공한 서버가 '확인 필요' 로 멈췄다.
      */
-    async validate(t, account, password, { signal } = {}) {
-      if (signal?.aborted) return 'timeout';
-      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }); return 'ok'; }
-      catch (e) { if (signal?.aborted) return 'timeout'; const k = classifyLoginError(e, guestErrorKinds); return k === 'reject' ? 'unknown' : k; }   // 시한에 끊긴 확인은 거부가 아니다
+    async validate(t, account, password, { signal, onSecret } = {}) {
+      if (signal?.aborted) return 'timeout'; let asked = false;
+      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }, { onAsk: () => { asked = true; } }); onSecret?.(); return 'ok'; }
+      catch (e) { const k = failed(e, asked, { signal, onSecret }); return k === 'reject' ? 'unknown' : k; }
     },
   };
 }
