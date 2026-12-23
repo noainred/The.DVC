@@ -1,4 +1,4 @@
-# 서비스 트리(`svctree/` · 라우트 `routes/api/svcTree.js` · 화면 `web/src/views/tools/svcTree/` · 도구 키 `svc-inventory`) 불변조건 — v3.120 · v3.125
+# 서비스 트리(`svctree/` · 라우트 `routes/api/svcTree.js` · 화면 `web/src/views/tools/svcTree/` · 도구 키 `svc-inventory`) 불변조건 — v3.120 · v3.126
 
 > 결정 · 시안 · 구현 기록은 `docs/design/svc-inventory-vcenter-tree/README.md`(컨펌한 시안 — 임의로 바꾸지 않는다). 앞 구성(`servicemap/`)은 접어 두었다(지우지 않음).
 
