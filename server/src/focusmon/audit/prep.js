@@ -44,6 +44,22 @@ export const PREP_FILE_RE = /^\.dvc-fm-prep\.[0-9a-f]{16}\.sh$/;
 export const ACCT_MARK = 'dvc-focusmon';
 /** 넣을 공개키(이 노드의 집중 모니터링 키) — 종류 · 블롭 · 주석 글자만. */
 export const PUBKEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) ([A-Za-z0-9+/]{40,}={0,3})(?: ([A-Za-z0-9@._:+-]{1,100}))?$/;
+/**
+ * 이 노드의 공개키를 위 규칙에 맞는 글자로(v3.122.1) — **주석만** 바꾼다(종류 · 블롭은 그대로).
+ *
+ * 까닭: 운영자의 키를 복사해 쓰는 노드(sshKeyStore 'copied')는 주석이 그 키 파일의 것이다 — 공백 · 따옴표가 흔하다(‘portal key for focus mon’).
+ * 예전에는 그런 키가 위 규칙에 걸려 준비 · 되돌리기가 ‘이 노드의 집중 모니터링 키가 없음(no-key)’ 으로 끝났다(키는 멀쩡하고 수동 설치로는 로그인된다).
+ * 주석은 사람이 보는 표지일 뿐 인증에 쓰이지 않는다 — 규칙 밖 글자를 ‘-’ 로 바꿔 넣는다. 영문 · 숫자가 하나도 안 남으면 주석을 뺀다(keyLineFor 가 기본 표지를 붙인다).
+ * ⚠ 규칙(PUBKEY_RE)을 넓히지 말 것 — 이 줄은 root 로 도는 준비 파일의 KEYLINE='…' 안에 들어간다. 바꾼 뒤에도 keyLineFor 가 같은 규칙으로 다시 검사한다.
+ */
+export function pubKeyForLine(pub) {
+  const s = String(pub || '').trim().slice(0, 16384);
+  const i = s.indexOf(' ');
+  const j = i < 0 ? -1 : s.indexOf(' ', i + 1);
+  if (j < 0) return s;
+  const c = s.slice(j + 1, j + 1 + 400).replace(/[^A-Za-z0-9@._:+-]/g, '-').slice(0, 100);
+  return /[A-Za-z0-9]/.test(c) ? `${s.slice(0, j)} ${c}` : s.slice(0, j);
+}
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const IPV6_RE = /^[0-9a-fA-F:]{2,39}$/;
 /** from= 에 넣을 수 있는 주소인가(정규 IPv4 · IPv6 — 그 밖의 글자는 넣지 않는다). */
@@ -286,7 +302,8 @@ export async function prepOnce(t, { keys, connect = withSsh, expect = {}, credOf
       { testFn: async () => ({ ok: true, kind: 'ok', hello: demoHello(t.id), ms: 12 }), demo: true });
   }
   const info = keys?.keyInfo?.() || null;
-  const kl0 = keyLineFor(info?.publicKey || '');
+  const pubLine = pubKeyForLine(info?.publicKey || ''); // v3.122.1 주석의 공백 · 따옴표는 ‘-’ 로(복사해 온 키) — 아래 두 곳이 같은 값을 쓴다
+  const kl0 = keyLineFor(pubLine);
   if (!info?.usable || !kl0) return res('no-key');
   const cred = credOf(t, { edge: !!expect?.edge, corpVcs: credVcs(), pick: expect?.pick || null, withAuth: true, feature: PREP_FEATURE, local: credLocal() });
   if (!cred || cred.state !== 'ok' || !cred.auth) return res('cred', { cred: cred?.state || 'error', acct: cred?.acct || '', key: cred?.key || '', src: cred?.src || null });
@@ -309,7 +326,7 @@ export async function prepOnce(t, { keys, connect = withSsh, expect = {}, credOf
       if (priv === 'no' || priv === 'tty') return {};
       // 반증 D1: sshd 판정 · 주소 제한은 이 접속의 SSH_CONNECTION 으로 — 모르면 아무것도 올리지 않는다
       if (!pv.conn) { connBad = true; return {}; }
-      const kl = keyLineFor(info.publicKey, { from: wantFrom ? pv.conn.caddr : null });
+      const kl = keyLineFor(pubLine, { from: wantFrom ? pv.conn.caddr : null });
       const text = prepScript(kl, { age, conn: pv.conn });
       step = 3; ph('준비 파일 올림');
       try { await within(api.writeFile(file, text, 0o600), PREP_UPLOAD_MS, '파일 올림'); } catch (e) {

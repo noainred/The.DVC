@@ -23,7 +23,7 @@ import { resilientFetch } from '../util/resilientFetch.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { classifyCentral404 } from './central404.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
-import { createRunner } from '../focusmon/runner.js';
+import { createRunner, RETRY_MIN_MS } from '../focusmon/runner.js';
 import { focusKeys } from '../focusmon/service.js';
 import { EDGE_TEST_CONCURRENCY } from '../focusmon/store.js';
 import { createNodeSampler } from '../focusmon/load.js';
@@ -270,7 +270,7 @@ function trim(buf) {
 }
 
 export function focusMonWorkerStatus() {
-  return { enabled: !!config.agent.centralUrl, running: runner.running().length, buffered: samples.length, dropped, validUntil, idleMs: nextDelayMs({ active: false, idleHintMs }), fails, audits: auditRunner.size(), auditResults: auditResults.length, auditDropped, ...(_last || {}) };
+  return { enabled: !!config.agent.centralUrl, running: runner.running().length, buffered: samples.length, dropped, validUntil, idleMs: nextDelayMs({ active: false, idleHintMs }), fails, audits: auditRunner.size(), auditResults: auditResults.length, auditDropped, retryWait: retryWait.size, retryDropped, ...(_last || {}) };
 }
 
 /** 중앙에 보내는 연결 진단(v2.978) — 비밀 없음(주소 · 토큰 · 키 없음). */
@@ -296,6 +296,91 @@ function expireIfStale() {
   if (Date.now() > validUntil && runner.running().length) { runner.reconcile([]); statuses = {}; loads = {}; }
 }
 const testsInFlight = new Set(); // 진행 중인 연결 시험 — 같은 시험을 겹쳐 띄우지 않는다(반증 5번)
+
+/* ── ‘다시 연결’ 미룸(v3.122.1 — 사용자 보고 2026-12-23 '로그인이 안 돼' · 실제 sshd 로 재현) ───────────────────── */
+/**
+ * 러너의 60초 문(RETRY_MIN_MS)에 걸린 ‘다시 연결’ 을 **버리지 않고** 문이 열릴 때 한 번 한다.
+ *
+ * 예전에는 `runner.retry(...)` 의 반환값을 버렸다 — 60초 안의 두 번째 요청은 정지를 풀지 못한 채 사라졌고, 같이 온 시험은 ‘거부로 멈춤(auth-stopped)’ 만
+ * 돌려줬다. 운영자에게는 '키를 제대로 넣고 다시 연결을 눌렀는데도 거부로 멈춤' 으로 보였다(중앙이 맡은 서버는 429 로 알렸지만 엣지 서버에는 아무 말이 없었다).
+ * 중앙 라우트도 이제 60초 문을 먼저 보지만(routes/api/focusMon.js edgeRetryGate), 그 문은 **보낸 시각**이고 러너의 문은 **실행한 시각**이라 어긋날 수 있다
+ * (깨우기가 닿지 않는 엣지는 쉬는 주기만큼 늦게 받는다 · 중앙이 재시작하면 중앙의 문이 빈다) — 그 틈을 여기서 메운다.
+ *
+ *  · 로그인 시도 수는 그대로다 — 실행은 여전히 러너의 문(대상마다 60초에 한 번)을 지난다. 사람이 누른 요청 하나 = 시도 하나.
+ *  · **성공한 동기화 안에서만** 한다(중앙이 끊긴 채 혼자 로그인하지 않는다) · 기다리는 동안은 2초 주기로 동기화한다(아래 active).
+ *  · 시한 RETRY_DEFER_TTL_MS 가 지나면 버리고 콘솔에 남긴다(보류에 시한 · 무음 실패 금지) · 그사이 접속처가 바뀌었으면 버린다(예전 접속처에 대한 요청).
+ *  · 기다리는 대상의 시험이 ‘거부로 멈춤’ 이면 그 결과를 올리지 않고 묶어 둔다 — 정지를 푼 뒤 한 번 시험해 **그** 결과를 올린다
+ *    (지금 올리면 화면에 ‘다시 연결을 누르세요’ 가 남고, 정지를 푼 뒤에는 아무도 시험하지 않는다).
+ */
+export const RETRY_DEFER_TTL_MS = 2 * 60_000;
+export const RETRY_DEFER_MAX = 200;
+const retryWait = new Map(); // 대상 id → { target, dueAt, until, test }
+let retryDropped = 0;        // 시한 · 상한으로 하지 못하고 버린 수(상태에 싣는다 — 엣지 로그 push.focusMon)
+const deferWaitMs = (ms) => { const w = Number(ms); return Number.isFinite(w) && w > 0 ? Math.min(RETRY_MIN_MS, Math.max(1_000, Math.round(w))) : RETRY_MIN_MS; };
+const sameEp = (a, b) => !!a && !!b && a.host === b.host && Number(a.port) === Number(b.port) && a.username === b.username;
+
+/** 중앙이 보낸 ‘다시 연결’ 하나 — 문에 걸리면 미룬다. @returns {boolean} 지금 했는가 */
+function applyRetry(id, target, now) {
+  let r = null;
+  try { r = runner.retry(id, target); } catch { r = null; }
+  if (r && r.ok === false && r.code === 'too-soon') {
+    const cur = retryWait.get(id);
+    if (!cur && retryWait.size >= RETRY_DEFER_MAX) {
+      retryDropped += 1;
+      if (_log('retry-full', String(retryWait.size))) console.warn(`[focusmon-edge] 미뤄 둔 ‘다시 연결’ 이 ${RETRY_DEFER_MAX}건이라 더 받지 못했습니다 — 60초 뒤 다시 누르세요`);
+      return false;
+    }
+    retryWait.set(id, { target: target || cur?.target || null, dueAt: now + deferWaitMs(r.waitMs), until: now + RETRY_DEFER_TTL_MS, test: cur?.test || null });
+    return false;
+  }
+  // 지금 했다 — 기다리던 것은 끝났다. 묶어 둔 시험이 있으면 정지가 풀린 지금 한다(이번 동기화에 같은 시험이 또 왔으면 아래 반복문이 겹침으로 건너뛴다)
+  const held = retryWait.get(id)?.test || null;
+  retryWait.delete(id);
+  if (r && r.ok === true && held && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, held);
+  return true;
+}
+
+/** 연결 시험 하나를 띄운다(동시 상한 · 겹침 검사는 부르는 쪽). */
+function startTest(id, { host, port, username, tep }) {
+  testsInFlight.add(id);
+  runner.test({ id, host, port, username })
+    .then((result) => {
+      // 미뤄 둔 ‘다시 연결’ 이 있는 대상의 ‘거부로 멈춤’ 은 올리지 않는다 — 정지를 푼 뒤(runDueRetries) 한 번 시험해 그 결과를 올린다
+      const w = retryWait.get(id);
+      if (w && result && result.kind === 'auth-stopped') { w.test = { host, port, username, tep }; return; }
+      testResults.push(tep ? { id, result, ep: tep } : { id, result }); schedule(0);
+    })
+    .catch(() => {})
+    .finally(() => { testsInFlight.delete(id); });
+}
+
+/** 시한이 지난 미룸을 버린다(동기화가 실패해도 — finally). */
+function expireRetryWait(now = Date.now()) {
+  let n = 0;
+  for (const [id, w] of retryWait) if (now >= w.until) { retryWait.delete(id); n += 1; }
+  retryDropped += n;
+  // 버릴 때마다 남긴다 — 누적 수를 표지로(같은 건수가 10분 안에 또 나와도 조용히 넘기지 않는다 · 사람이 누른 만큼만 생긴다)
+  if (n && _log('retry-expired', String(retryDropped))) console.warn(`[focusmon-edge] 미뤄 둔 ‘다시 연결’ ${n}건을 시한(${RETRY_DEFER_TTL_MS / 1000}초) 안에 하지 못해 버렸습니다 — 화면에서 다시 누르세요`);
+  return n;
+}
+
+/**
+ * 문이 열린 미룸을 한다 — **성공한 동기화 안에서 · 이번에 받은 시험보다 먼저**(시험이 먼저 돌면 ‘거부로 멈춤’ 을 받은 뒤에 정지가 풀린다).
+ * @param {Map<string, {host:string, port:number, username:string}>} byId 이번 동기화가 아는 접속처(수집 대상 · retryTargets)
+ */
+function runDueRetries(now, byId) {
+  expireRetryWait(now);
+  for (const [id, w] of retryWait) {
+    const cur = byId?.get(id) || null;
+    if (cur && w.target && !sameEp(cur, w.target)) { retryWait.delete(id); continue; } // 접속처가 바뀌었다 — 예전 접속처에 대한 요청이다
+    if (now < w.dueAt) continue;
+    let r = null;
+    try { r = runner.retry(id, w.target || cur); } catch { r = null; }
+    if (r && r.ok === false && r.code === 'too-soon') { w.dueAt = now + deferWaitMs(r.waitMs); continue; }
+    retryWait.delete(id);
+    if (w.test && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, w.test);
+  }
+}
 
 export async function syncOnce(now = Date.now()) {
   if (!config.agent.centralUrl || !config.agent.centralToken) return null;
@@ -359,17 +444,16 @@ export async function syncOnce(now = Date.now()) {
     for (const t of Array.isArray(data.retryTargets) ? data.retryTargets.slice(0, 50) : []) {
       if (t && typeof t === 'object' && !byId.has(String(t.id))) byId.set(String(t.id), { id: String(t.id), host: String(t.host), port: Number(t.port) || 22, username: String(t.username) });
     }
-    for (const id of Array.isArray(data.retries) ? data.retries.slice(0, 50) : []) runner.retry(String(id), byId.get(String(id)) || null);
+    // v3.122.1: 60초 문에 걸린 요청은 버리지 않고 미룬다(예전에는 반환값을 버렸다) · 문이 열린 미룸은 이번 시험보다 먼저 한다
+    const nowR = Date.now();
+    for (const id of Array.isArray(data.retries) ? data.retries.slice(0, 50) : []) applyRetry(String(id), byId.get(String(id)) || null, nowR);
+    runDueRetries(nowR, byId);
     for (const t of Array.isArray(data.tests) ? data.tests.slice(0, 20) : []) {
       const id = String(t.id);
       if (testsInFlight.has(id)) continue;
       if (testsInFlight.size >= EDGE_TEST_CONCURRENCY) break; // 동시 상한(반증 1) — 중앙은 diag.testsBusy 로 덜 보낸다. 넘친 것은 중앙이 60초 뒤 다시 배달
-      testsInFlight.add(id);
-      const tep = epOf(t.ep, 12); // 시험한 접속처 표지(중앙이 준 값 그대로 돌려준다 — 그 사이 접속처를 고쳤으면 중앙이 버린다)
-      runner.test({ id, host: String(t.host), port: Number(t.port) || 22, username: String(t.username) })
-        .then((result) => { testResults.push(tep ? { id, result, ep: tep } : { id, result }); schedule(0); })
-        .catch(() => {})
-        .finally(() => { testsInFlight.delete(id); });
+      // 시험한 접속처 표지(tep — 중앙이 준 값 그대로 돌려준다 — 그 사이 접속처를 고쳤으면 중앙이 버린다)
+      startTest(id, { host: String(t.host), port: Number(t.port) || 22, username: String(t.username), tep: epOf(t.ep, 12) });
     }
     // v3.11.0 디스크 점검 — 받은 결과는 지우고(ack) 새 작업을 줄에 세운다(같은 작업 · 결과가 아직 남은 작업은 건너뛴다)
     const au = data.audit && typeof data.audit === 'object' ? data.audit : null;
@@ -423,7 +507,8 @@ export async function syncOnce(now = Date.now()) {
     if (!sentOk) { loads = { ...sendL, ...loads }; auditSendFailed(sentAudit, failStatus); edgeBench.failed(failStatus); } else expireAuditResults();
     running = false;
     expireIfStale();
-    const active = lastTargets > 0 || wakeAsked || edgeBench.size() > 0 || auditRunner.size() > 0 || installRunner.size() > 0 || prepRunner.size() > 0 || uninstallRunner.size() > 0 || unprepRunner.size() > 0 || auditResults.length > 0;
+    expireRetryWait(); // v3.122.1 미뤄 둔 ‘다시 연결’ 의 시한(동기화가 실패해도 본다)
+    const active = retryWait.size > 0 || lastTargets > 0 || wakeAsked || edgeBench.size() > 0 || auditRunner.size() > 0 || installRunner.size() > 0 || prepRunner.size() > 0 || uninstallRunner.size() > 0 || unprepRunner.size() > 0 || auditResults.length > 0;
     wakeAsked = false;
     schedule(nextDelayMs({ active, idleHintMs }));
   }
@@ -440,5 +525,8 @@ export function stopFocusMonWorker() { clearTimeout(timer); clearInterval(nodeTi
 export function _putLoadForTest(id, l) { loads[id] = l; }
 export function _bufForTest() { return { samples: samples.slice(), procs: procs.slice(), statuses: { ...statuses }, tests: testResults.slice() }; }
 export function _loadsForTest() { return { ...loads }; }
-export function _resetForTest() { auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
+/** 시험 전용 — 미룸 경로를 시각 · 접속처를 정해 직접 부른다(test/focusMonLogin31221). */
+export const _retryForTest = { applyRetry, runDueRetries, expireRetryWait, startTest };
+export function _retryWaitForTest() { return [...retryWait.entries()].map(([id, w]) => ({ id, ...w })); }
+export function _resetForTest() { retryWait.clear(); retryDropped = 0; auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
 export const _runnerForTest = runner;

@@ -22,6 +22,14 @@ export const maxStreamsOf = (raw) => { const v = Math.floor(Number(raw)); return
 export const MAX_STREAMS = maxStreamsOf(process.env.FOCUSMON_MAX_STREAMS || 0);
 export const START_BURST = 40;
 export const RETRY_MIN_MS = 60_000;
+/**
+ * ‘다시 연결’ 을 문(RETRY_MIN_MS) 안에 또 요청했을 때의 답(v3.122.1) — 러너 · 엣지 대상의 중앙 라우트 문이 같은 글을 쓴다.
+ * waitMs = 문이 열릴 때까지 남은 시간(엣지 워커는 이 값으로 **미뤘다가** 한다 — 예전에는 반환값을 버려 두 번째 요청이 소리 없이 사라졌다).
+ */
+export function retryTooSoon(waitMs) {
+  const w = Math.max(0, Math.min(RETRY_MIN_MS, Math.round(Number(waitMs) || 0)));
+  return { ok: false, code: 'too-soon', waitMs: w, reason: `같은 대상은 ${RETRY_MIN_MS / 1000}초에 한 번만 다시 연결합니다(약 ${Math.max(1, Math.ceil(w / 1000))}초 뒤에 다시 누르세요).` };
+}
 
 const sameEndpoint = (a, b) => a.host === b.host && Number(a.port) === Number(b.port) && a.username === b.username;
 
@@ -131,7 +139,8 @@ export function createRunner({ keys, sink, connect } = {}) {
       const x = live.get(String(id));
       const now = Date.now();
       // 60초 검사가 **먼저** — 예전 라우트는 정지를 먼저 지우고 429 를 돌려줘, '다시 연결 → 시험' 을 번갈아 누르면 로그인 시도가 무제한이었다(반증 6번).
-      if ((lastRetry.get(id) || 0) + RETRY_MIN_MS > now) return { ok: false, code: 'too-soon', reason: '같은 대상은 60초에 한 번만 다시 연결합니다.' };
+      const last = lastRetry.get(id) || 0;
+      if (last + RETRY_MIN_MS > now) return retryTooSoon(last + RETRY_MIN_MS - now);
       lastRetry.set(id, now);
       if (!x) {
         if (target) { focusAuthGuard.clearAuthStop(authIdOf(target), { verified: false }); return { ok: true, running: false }; } // 수집 중이 아니면 정지만 푼다(다음 시험 · 시작이 한 번 시도)

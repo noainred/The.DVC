@@ -154,7 +154,7 @@ export function createCollector(target, { interval, procEvery, keys, onSample, o
       onFrame,
     });
     try {
-      await connect({ host: t.host, port: t.port, username: t.username, privateKey: pem, readyTimeout: READY_TIMEOUT_MS, signal: mine.signal },
+      const done = await connect({ host: t.host, port: t.port, username: t.username, privateKey: pem, readyTimeout: READY_TIMEOUT_MS, signal: mine.signal },
         async (api) => {
           focusAuthGuard.clearAuthStop(dev.id);
           // 무출력 감시 — 반복문은 주기마다 줄을 낸다. 출력 없이 열린 채널 · 중간에 멈춘 원격 명령이 세션을 무기한 붙잡지 않게 끊는다(반증 9번).
@@ -187,7 +187,10 @@ export function createCollector(target, { interval, procEvery, keys, onSample, o
       fails += 1;
       setStatus({ state: 'error', error: idleAbort
         ? `원격 명령이 ${Math.round(idleLimitMs(iv) / 1000)}초 동안 아무것도 내지 않아 세션을 끊었습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.`
-        : `로그인은 됐지만 세션이 곧바로 끝났습니다(표본 ${sessionSamples}개) — 계정 셸이 bash 인지, 키에 command= · ForceCommand 제한이 없는지 확인하세요. ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.` });
+        // v3.122.1: 서버가 '비밀번호 만료' 라고 말하고 닫았으면 그대로 전한다(예전에는 stderr 를 버려 셸 · command= 만 의심하게 했다)
+        : pwExpiredIn(done?.stream?.stderr)
+          ? `${PW_EXPIRED_TEXT} ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.`
+          : `로그인은 됐지만 세션이 곧바로 끝났습니다(표본 ${sessionSamples}개) — 계정 셸이 bash 인지, 키에 command= · ForceCommand 제한이 없는지 확인하세요. ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.` });
       schedule(wait);
     } catch (e) {
       if (stopped) return;
@@ -245,6 +248,24 @@ export function createCollector(target, { interval, procEvery, keys, onSample, o
 }
 
 /**
+ * 서버가 '비밀번호 만료' 라며 세션을 닫았는가(v3.122.1 — 사용자 보고 2026-12-23 '로그인이 안 돼' · 실제 sshd 재현).
+ *
+ * 키 로그인은 받아들여졌는데 계정의 비밀번호가 만료돼 있으면(UsePAM yes · 만료 정책이 있는 서버의 키 전용 계정), sshd 는 명령을 돌리지 않고
+ * stderr 로 아래 두 줄을 보낸 뒤 세션을 닫는다(OpenSSH session.c do_pwchange 의 상수 글 — 9.6 에서 확인 · 7.4 는 같은 글로 추정):
+ *   WARNING: Your password has expired.
+ *   Password change required but no TTY available.
+ * 예전에는 stdout 만 봐서 시험은 ‘셸이 sh 계열인지’, 수집은 ‘계정 셸이 bash 인지 · command=’ 를 의심하게 했다 — 서버가 말한 까닭을 그대로 전한다.
+ * 길이를 먼저 자르고 포함 여부만 본다(정규식 없음 — 원격 출력).
+ */
+export const PW_TEXT_MAX = 4096;
+export function pwExpiredIn(text) {
+  const s = String(text ?? '').slice(0, PW_TEXT_MAX);
+  return s.includes('Password change required but no TTY available') || s.includes('Your password has expired');
+}
+/** 화면에 싣는 글(엣지 → 중앙 정제 상한 240자 안 — 시험이 길이를 고정한다). 값 인용에 백틱을 쓰지 않는다. */
+export const PW_EXPIRED_TEXT = '대상 계정의 비밀번호가 만료돼 서버가 세션을 닫았습니다(키는 받아들여졌습니다) — 대상 서버에서 root 로 그 계정의 만료를 풀어 주세요(예: chage -M 99999 계정 이름).';
+
+/**
  * 연결 시험 1회 — HELLO 만 받고 끊는다(반복문 상수의 앞부분을 쓰지 않고 별도 상수 — 아래). 인증 거부는 같은 가드에 남긴다.
  * @returns {Promise<{ok:boolean, kind:string, hello?:object, error?:string, ms:number}>}
  */
@@ -273,13 +294,14 @@ export async function testTarget(target, { keys, connect = withSsh, timeoutMs = 
   if (stopRec && !isUnreadStop(stopRec)) return { ok: false, kind: 'auth-stopped', error: `키 로그인 거부로 멈춰 있습니다(${stopRec.reason}) — 공개키를 넣은 뒤 ‘다시 연결’ 을 누르세요.`, ms: 0 };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs); timer.unref?.();
-  let hello = null;
+  let hello = null; let errText = '';
   const parser = createFrameParser({ onHello: (h) => { hello = h; } });
   try {
     await connect({ host: target.host, port: target.port, username: target.username, privateKey: pem, readyTimeout: READY_TIMEOUT_MS, signal: ctl.signal },
-      async (api) => { const r = await api.exec(TEST_COMMAND, 20_000); String(r.stdout || '').split('\n').forEach((l) => parser.push(l)); return {}; }, { signal: ctl.signal });
+      async (api) => { const r = await api.exec(TEST_COMMAND, 20_000); errText = String(r.stderr || '').slice(0, PW_TEXT_MAX); String(r.stdout || '').split('\n').forEach((l) => parser.push(l)); return {}; }, { signal: ctl.signal });
     focusAuthGuard.clearAuthStop(dev.id);
-    if (!hello) return { ok: false, kind: 'bad-output', error: '서버 정보를 읽지 못했습니다(셸이 sh 계열인지 확인하세요).', ms: Date.now() - t0 };
+    // v3.122.1: 종류는 그대로 'bad-output'(엣지 → 중앙 계약 · 화면 표의 이름을 늘리지 않는다) — 까닭만 서버가 말한 대로
+    if (!hello) return { ok: false, kind: 'bad-output', error: pwExpiredIn(errText) ? PW_EXPIRED_TEXT : '서버 정보를 읽지 못했습니다(셸이 sh 계열인지 확인하세요).', ms: Date.now() - t0 };
     if (!hello.isLinux) return { ok: false, kind: 'unsupported-os', hello, error: '리눅스가 아닙니다.', ms: Date.now() - t0 };
     return { ok: true, kind: hello.rhelMajor?.startsWith('7.') ? 'ok' : 'os-unverified', hello, ms: Date.now() - t0 };
   } catch (e) {

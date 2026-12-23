@@ -5,9 +5,13 @@
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   DASH, STATE_TEXT, STATE_KEYS, pctText, msText, bpsText, bytesText, iostatText, metricValueText, remainText, etText,
   levelOf, awaitLevel, cardBadge, sessionPill, installCommand, shouldStopPolling, IOSTAT_LABEL, SUMMARY_COLS, TABS,
+  INSTALL_NOTE, retrySentText, TEST_TEXT,
 } from './focusMonText.js';
 import { niceMax, yScale, linePath, areaPath, stackedAreas, spreadLabels, heatColor, HEAT_EMPTY, cellShade, seriesMax, indexAt } from './focusMonChart.js';
 
@@ -88,8 +92,177 @@ describe('설치 명령', () => {
     expect(installCommand('', 'dvcmon')).toBe('');
     const c = installCommand('ssh-ed25519 AAAA test', 'a;rm -rf /');
     expect(c).not.toMatch(/rm -rf/);
-    expect(c).toMatch(/useradd -m dvcmon/);
-    expect(installCommand('ssh-ed25519 AAAA test', 'svc.mon')).toMatch(/~svc\.mon\/\.ssh/);
+    expect(c).toMatch(/^U=dvcmon$/m);
+    expect(c).toMatch(/useradd -m "\$U"/);
+    expect(installCommand('ssh-ed25519 AAAA test', 'svc.mon')).toMatch(/^U=svc\.mon$/m);
+  });
+
+  /*
+   * v3.122.1(사용자 보고 2026-12-23 '로그인이 안 돼'): 예전 시험은 글자 모양만 봤다 — 명령을 한 번도 돌려 보지 않아
+   * '계정 이름과 같은 그룹이 있다' 는 가정(install -g u · chown u:u)이 v2.976 부터 그대로 나갔다. 이제 **실제로 실행**한다:
+   * 계정 · 권한을 바꾸는 명령(id · useradd · usermod · chage · getent · stat · runuser)만 PATH 앞의 가짜로 두고, 나머지(셸 · cat · mkdir · chmod · tail)는 진짜다.
+   * 가짜 runuser 는 계정만 바꾸지 않고 뒤의 명령을 그대로 돌린다 — 파일은 임시 폴더 안의 가짜 홈에 실제로 써진다.
+   */
+  const PUB = 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFakeFakeFakeFakeFake= dvc-focusmon@node';
+  const STUBS = {
+    id: 'for a in "$@"; do last=$a; done\n[ -e "$SB/users/$last" ]',
+    useradd: 'echo "useradd $*" >> "$SB/calls"\nif [ -e "$SB/fail-useradd" ]; then echo "useradd: group exists" >&2; exit 9; fi\nfor a in "$@"; do last=$a; done\n: > "$SB/users/$last"; mkdir -p "$SB/home/$last"',
+    usermod: 'echo "usermod $*" >> "$SB/calls"',
+    chage: 'echo "chage $*" >> "$SB/calls"',
+    getent: '[ "$1" = passwd ] && [ -e "$SB/users/$2" ] || exit 2\necho "$2:x:1000:1000::$SB/home/$2:/bin/bash"',
+    stat: 'for a in "$@"; do last=$a; done\nif grep -qxF -- "$last" "$SB/rootowned" 2>/dev/null; then echo root; else echo "$last" | sed -n "s|^$SB/home/\\([^/]*\\)/.*|\\1|p"; fi',
+    runuser: 'echo "runuser $1 $2 $3" >> "$SB/calls"\nif [ -e "$SB/fail-runuser" ]; then exit 1; fi\nshift 3\nexec "$@"',
+  };
+  function sandbox({ users = [], homes = users } = {}) {
+    const sb = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-install-'));
+    fs.mkdirSync(path.join(sb, 'bin')); fs.mkdirSync(path.join(sb, 'users')); fs.mkdirSync(path.join(sb, 'home'));
+    for (const [name, body] of Object.entries(STUBS)) fs.writeFileSync(path.join(sb, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    for (const u of users) fs.writeFileSync(path.join(sb, 'users', u), '');
+    for (const u of homes) fs.mkdirSync(path.join(sb, 'home', u));
+    const run = (user, { shell = 'sh', pub = PUB } = {}) => {
+      const r = spawnSync(shell, ['-s'], { input: `${installCommand(pub, user)}\n`, encoding: 'utf8', env: { ...process.env, SB: sb, PATH: `${path.join(sb, 'bin')}:${process.env.PATH}` } });
+      return { code: r.status, out: `${r.stdout}${r.stderr}`, lines: `${r.stdout}${r.stderr}`.split('\n').filter(Boolean) };
+    };
+    const calls = () => (fs.existsSync(path.join(sb, 'calls')) ? fs.readFileSync(path.join(sb, 'calls'), 'utf8').split('\n').filter(Boolean) : []);
+    const keyFile = (u) => path.join(sb, 'home', u, '.ssh', 'authorized_keys');
+    const mode = (p) => (fs.statSync(p).mode & 0o777).toString(8);
+    return { sb, run, calls, keyFile, mode, done: () => fs.rmSync(sb, { recursive: true, force: true }) };
+  }
+  const shells = ['sh', ...(spawnSync('bash', ['-c', 'exit 0']).status === 0 ? ['bash'] : [])];
+  const posix = process.platform !== 'win32';
+
+  it.runIf(posix)('실제 실행 — 이미 있는 계정: 그 계정 권한으로 키를 넣는다 · 계정은 건드리지 않는다 · 끝에 OK', () => {
+    for (const shell of shells) {
+      const x = sandbox({ users: ['sbpadmin'] });
+      try {
+        const r = x.run('sbpadmin', { shell });
+        expect(r.code, r.out).toBe(0);
+        expect(r.lines.at(-1)).toBe('OK: key installed for sbpadmin');
+        expect(fs.readFileSync(x.keyFile('sbpadmin'), 'utf8')).toBe(`restrict ${PUB}\n`);
+        expect(x.mode(x.keyFile('sbpadmin'))).toBe('600'); expect(x.mode(path.dirname(x.keyFile('sbpadmin')))).toBe('700');
+        // 있는 계정은 만들지도 · 비밀번호 칸 · 만료도 바꾸지 않는다 · 쓰기는 runuser 로(그 계정 권한)
+        expect(x.calls()).toEqual(['runuser -u sbpadmin --']);
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 없는 계정: 만들고 · 비밀번호 칸은 * · 만료를 푼 뒤 키를 넣는다', () => {
+    const x = sandbox();
+    try {
+      const r = x.run('dvcmon');
+      expect(r.code, r.out).toBe(0);
+      expect(r.lines.at(-1)).toBe('OK: key installed for dvcmon');
+      expect(x.calls()).toEqual(['useradd -m dvcmon', 'usermod -p * dvcmon', 'chage -M 99999 -E -1 -I -1 dvcmon', 'runuser -u dvcmon --']);
+      expect(fs.readFileSync(x.keyFile('dvcmon'), 'utf8')).toBe(`restrict ${PUB}\n`);
+    } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 기존 키 파일이 줄바꿈 없이 끝나도 앞 키와 붙지 않는다 · 두 번 돌려도 깨지지 않는다', () => {
+    const x = sandbox({ users: ['ops'] });
+    try {
+      fs.mkdirSync(path.dirname(x.keyFile('ops')), { mode: 0o755 });
+      fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 AAAAexisting someone@pc'); // 끝에 줄바꿈 없음
+      expect(x.run('ops').code).toBe(0);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`ssh-ed25519 AAAAexisting someone@pc\nrestrict ${PUB}\n`);
+      expect(x.mode(path.dirname(x.keyFile('ops')))).toBe('700');
+      expect(x.run('ops').code).toBe(0);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8').split('\n')).toEqual(['ssh-ed25519 AAAAexisting someone@pc', `restrict ${PUB}`, `restrict ${PUB}`, '']);
+    } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 실패하면 거기서 멈추고 OK 가 나오지 않는다(예전: 끝난 것처럼 보였다)', () => {
+    // 예전 명령이 남긴 root 소유 키 파일 — 고치는 명령을 알려 주고 멈춘다(파일은 그대로)
+    let x = sandbox({ users: ['sbpadmin'] });
+    try {
+      fs.mkdirSync(path.dirname(x.keyFile('sbpadmin')));
+      fs.writeFileSync(x.keyFile('sbpadmin'), 'restrict OLD\n');
+      fs.writeFileSync(path.join(x.sb, 'rootowned'), `${x.keyFile('sbpadmin')}\n`);
+      const r = x.run('sbpadmin');
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain(`FAIL: ${x.keyFile('sbpadmin')} is not owned by sbpadmin (fix: chown -h sbpadmin: ${x.keyFile('sbpadmin')})`);
+      expect(r.out).not.toContain('OK:');
+      expect(fs.readFileSync(x.keyFile('sbpadmin'), 'utf8')).toBe('restrict OLD\n');
+      expect(x.calls()).toEqual([]);
+    } finally { x.done(); }
+    // 홈 디렉터리가 없는 계정
+    x = sandbox({ users: ['nohome'], homes: [] });
+    try { const r = x.run('nohome'); expect(r.code).not.toBe(0); expect(r.out).toContain('FAIL: no home directory for nohome'); expect(r.out).not.toContain('OK:'); expect(x.calls()).toEqual([]); } finally { x.done(); }
+    // useradd 실패(같은 이름의 그룹이 이미 있음 등) — 뒤 단계를 하지 않는다
+    x = sandbox();
+    try {
+      fs.writeFileSync(path.join(x.sb, 'fail-useradd'), '');
+      const r = x.run('dvcmon');
+      expect(r.code).not.toBe(0); expect(r.out).not.toContain('OK:'); expect(x.calls()).toEqual(['useradd -m dvcmon']);
+    } finally { x.done(); }
+    // 그 계정 권한으로 쓰지 못함(runuser 실패) — OK 없음
+    x = sandbox({ users: ['ro'] });
+    try { fs.writeFileSync(path.join(x.sb, 'fail-runuser'), ''); const r = x.run('ro'); expect(r.code).not.toBe(0); expect(r.out).not.toContain('OK:'); expect(fs.existsSync(x.keyFile('ro'))).toBe(false); } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 공개키 주석의 따옴표 · $( ) · 백틱은 글자 그대로 들어간다(실행되지 않는다)', () => {
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const marker = path.join(x.sb, 'pwned');
+      const evil = `ssh-ed25519 AAAAevil it's "$(touch ${marker})" \`touch ${marker}\` \\n`;
+      const r = x.run('ops', { pub: evil });
+      expect(r.code, r.out).toBe(0);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`restrict ${evil}\n`);
+      expect(fs.existsSync(marker)).toBe(false);
+    } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 공개키 글에 줄바꿈 · EOF 가 섞여도 heredoc 이 끊기지 않는다(첫 줄만 쓴다)', () => {
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const marker = path.join(x.sb, 'pwned');
+      for (const evil of [`ssh-ed25519 AAAAevil c\nEOF\ntouch ${marker}\n`, `ssh-ed25519 AAAAevil c\r\nEOF\r\ntouch ${marker}\r\n`]) {
+        const cmd = installCommand(evil, 'ops');
+        expect(cmd.split('\n').filter((l) => l === 'EOF').length).toBe(1);
+        expect(cmd).not.toContain('touch');
+        const r = x.run('ops', { pub: evil });
+        expect(r.code, r.out).toBe(0);
+        expect(fs.existsSync(marker)).toBe(false);
+      }
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe('restrict ssh-ed25519 AAAAevil c\nrestrict ssh-ed25519 AAAAevil c\n');
+      expect(installCommand('\n\n', 'ops')).toBe(''); expect(installCommand('   ', 'ops')).toBe(''); expect(installCommand(null, 'ops')).toBe('');
+    } finally { x.done(); }
+  });
+
+  it('명령 글 — 그룹 이름을 가정하지 않는다 · 실행 줄에 한글 없음 · 안내 글에 백틱 없음', () => {
+    const c = installCommand(PUB, 'sbpadmin');
+    // 예전 결함의 모양이 돌아오지 않게: 계정 이름을 그룹으로 쓰는 install -g · chown 계정:계정 · ~계정 펼침
+    expect(c).not.toMatch(/install -d/); expect(c).not.toMatch(/-g sbpadmin/); expect(c).not.toMatch(/chown [^\n]*sbpadmin:sbpadmin/); expect(c).not.toMatch(/~sbpadmin/);
+    expect(c).toMatch(/runuser -u "\$U" -- \/bin\/sh -c '/);
+    expect(c).toMatch(/H=\$\(getent passwd "\$U" \| cut -d: -f6\)/);
+    // 서브셸 + set -e — exit 가 운영자 셸을 닫지 않는다 · 마지막 줄이 실패를 가리는 || true 가 아니다
+    const lines = c.split('\n');
+    expect(lines[1]).toBe('('); expect(lines[2]).toBe('set -e'); expect(lines.at(-1)).toBe(')'); expect(lines.at(-2)).toBe('echo "OK: key installed for $U"');
+    // 실행되는 줄(주석 밖)에는 ASCII 만 — 터미널 글자셋과 무관하게
+    for (const l of lines.filter((x) => !x.startsWith('#'))) expect(/^[\x20-\x7e]*$/.test(l), l).toBe(true);
+    expect(INSTALL_NOTE).not.toContain('`'); expect(INSTALL_NOTE).toMatch(/OK: key installed/); expect(INSTALL_NOTE).toMatch(/chage/);
+  });
+});
+
+describe('다시 연결 안내(v3.122.1)', () => {
+  const t = { name: 'LESASBPDPNB27', agent: 'edge-nj' };
+  it('엣지 서버 — 시험을 같이 보냈을 때만 시험한다고 말한다(예전: 늘 시험한다고 했다)', () => {
+    const a = retrySentText(t, { ok: true, via: 'edge', test: true });
+    expect(a.ok).toBe(true); expect(a.reason).toMatch(/엣지 edge-nj 에 다시 연결을 보냈습니다 — 정지를 풀고 한 번 시험합니다/); expect(a.reason).toMatch(/키 로그인 칸/);
+    const b = retrySentText(t, { ok: true, via: 'edge', test: false });
+    expect(b.ok).toBe(true); expect(b.reason).not.toMatch(/한 번 시험합니다/); expect(b.reason).toMatch(/연결 시험은 건너뜁니다/); expect(b.reason).toMatch(/‘시험’ 을 누르면/);
+    for (const x of [a, b]) expect(x.reason).not.toContain('`');
+  });
+  it('화면이 이 함수를 쓴다(예전: 화면 안에서 응답의 test 칸을 보지 않고 글을 만들었다)', () => {
+    const src = fs.readFileSync(new URL('./FocusMonTool.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/\/retry`, \{\}\)\.then\(\(r\) => retrySentText\(t, r\)\)/);
+    expect(src).not.toMatch(/정지를 풀고 한 번 시험합니다/);
+  });
+  it('중앙 서버 — 결과 · 수집기 · 정지만 풂(예전 글 그대로)', () => {
+    expect(retrySentText(t, { ok: true, via: 'central', result: { ok: false, kind: 'auth', error: '키 로그인이 거부됐습니다' } })).toEqual({ ok: false, reason: `LESASBPDPNB27: ${TEST_TEXT.auth} — 키 로그인이 거부됐습니다` });
+    expect(retrySentText(t, { ok: true, via: 'central', result: { ok: true, kind: 'ok' } })).toEqual({ ok: true, reason: `LESASBPDPNB27: ${TEST_TEXT.ok}` });
+    expect(retrySentText(t, { ok: true, via: 'central', running: true }).reason).toBe('LESASBPDPNB27 을(를) 다시 연결합니다(수집기가 한 번 시도).');
+    expect(retrySentText(t, { ok: true, via: 'central', running: false, test: false }).reason).toBe('LESASBPDPNB27: 정지를 풀었습니다 — 방금 시험해 10초 뒤에 ‘시험’ 을 누르면 한 번 접속합니다.');
+    expect(retrySentText(null, null).ok).toBe(true);
   });
 });
 

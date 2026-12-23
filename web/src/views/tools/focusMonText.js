@@ -288,26 +288,74 @@ export function sessionPill(s, now) {
   return { live: true, text: '수집 중', sub: `${s.targets.length}대 · 주기 ${s.interval}초 · ${MODE_TEXT[s.mode] || s.mode}`, remain };
 }
 
-/** 공개키를 대상 서버에 넣는 명령(복사용). from= 은 그 노드 주소를 사람이 확인해 넣는다 — 모르면 줄을 빼라고 말한다. */
+/**
+ * 공개키를 대상 서버에 넣는 명령(복사용). from= 은 그 노드 주소를 사람이 확인해 넣는다 — 모르면 줄을 빼라고 말한다.
+ *
+ * v3.122.1 다시 씀(사용자 보고 2026-12-23 '로그인이 안 돼' — 실제 sshd 로 재현):
+ *  · 예전 명령은 **계정 이름과 같은 이름의 그룹**이 있다고 가정했다(`install -o u -g u` · `chown u:u`). 이미 있는 계정의 기본 그룹은 이름이 다른 일이 흔해
+ *    (`install: invalid group`) .ssh 를 못 만들거나 authorized_keys 가 root 소유 600 으로 남았다 — sshd 는 그 계정 권한으로 파일을 읽어 ‘Permission denied’ → 키 로그인 거부.
+ *    마지막 줄이 `|| true` 라 붙여 넣은 사람에게는 끝난 것처럼 보였다.
+ *  · 이제 **그 계정 권한으로**(runuser) 쓴다 — 접속 자동 준비(prep.js)와 같은 방식. 소유 · 그룹을 root 가 맞출 일이 없고, 남의 홈에 root 가 직접 쓰지 않는다(심링크로 다른 파일을 덮거나 chown 하게 하는 길이 없다).
+ *  · 홈은 passwd 에서(getent) · 기존 파일이 줄바꿈 없이 끝나면 먼저 줄을 바꾼다(앞 키와 한 줄로 붙으면 둘 다 못 쓴다).
+ *  · **새로 만든 계정만** 비밀번호 칸을 ‘*’ 로(잠금 표시 ‘!’ 는 UsePAM no 에서 키 로그인도 막는다) · 만료를 푼다 — 만료 정책이 있는 서버에서는 만든 지 그 일수 뒤부터
+ *    서버가 키 로그인 세션을 닫는다(‘Your password has expired’). 이미 있는 계정은 건드리지 않는다.
+ *  · 괄호(서브셸) + set -e — 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다**. exit 는 서브셸만 끝낸다(운영자 셸은 그대로).
+ *  · 실행되는 줄에는 한글을 넣지 않는다(터미널 글자셋과 무관하게) — 출력도 ASCII.
+ * 회귀: focusMonText.test.js 가 이 글을 **실제로 실행**한다(가짜 useradd · runuser 를 PATH 앞에 두고).
+ */
 export function installCommand(pub, user = 'dvcmon') {
-  if (!pub) return '';
+  // 공개키는 **한 줄만** — 줄바꿈 뒤에 ‘EOF’ 가 오면 아래 heredoc 이 끊기고 그 뒤 글이 root 셸에서 실행된다(서버가 한 줄로 주지만 여기서도 막는다).
+  const key = String(pub || '').split('\n')[0].replace(/\r/g, '').trim();
+  if (!key) return '';
   const u = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user) ? user : 'dvcmon';
   return [
     `# 대상 서버에서 root 로 한 번만 (계정 이름은 예시 — 등록한 계정과 같게)`,
-    `id ${u} >/dev/null 2>&1 || useradd -m ${u}`,
-    `install -d -m 700 -o ${u} -g ${u} ~${u}/.ssh`,
-    `cat >> ~${u}/.ssh/authorized_keys <<'EOF'`,
-    `restrict ${pub}`,
+    `(`,
+    `set -e`,
+    `U=${u}`,
+    `if ! id "$U" >/dev/null 2>&1; then`,
+    `  useradd -m "$U"`,
+    `  usermod -p '*' "$U" || echo "WARN: usermod -p failed"`,
+    `  chage -M 99999 -E -1 -I -1 "$U" || echo "WARN: chage failed"`,
+    `fi`,
+    `H=$(getent passwd "$U" | cut -d: -f6)`,
+    `[ -d "$H" ] || { echo "FAIL: no home directory for $U"; exit 1; }`,
+    `for P in "$H/.ssh" "$H/.ssh/authorized_keys"; do`,
+    `  [ ! -e "$P" ] || [ -L "$P" ] || [ "$(stat -c %U "$P")" = "$U" ] || { echo "FAIL: $P is not owned by $U (fix: chown -h $U: $P)"; exit 1; }`,
+    `done`,
+    `runuser -u "$U" -- /bin/sh -c '`,
+    `  umask 077`,
+    `  cd "$1" && mkdir -p .ssh && cd .ssh || exit 1`,
+    `  [ ! -s authorized_keys ] || [ -z "$(tail -c 1 authorized_keys)" ] || echo >> authorized_keys`,
+    `  cat >> authorized_keys && chmod 700 . && chmod 600 authorized_keys`,
+    `' sh "$H" <<'EOF'`,
+    `restrict ${key}`,
     `EOF`,
-    `chown ${u}:${u} ~${u}/.ssh/authorized_keys`,
-    `chmod 600 ~${u}/.ssh/authorized_keys`,
-    `restorecon -R ~${u}/.ssh 2>/dev/null || true`,
+    `restorecon -R "$H/.ssh" 2>/dev/null || true`,
+    `echo "OK: key installed for $U"`,
+    `)`,
   ].join('\n');
 }
 /** 키 로그인 거부일 때 — 가장 흔한 원인(사용자 보고 2026-11-12: ssh-copy-id 로 넣었는데 거부). */
 export const AUTH_HINT = '포탈 전용 키(노드 카드의 공개키)를 넣어야 합니다 — ssh-copy-id 는 셸 계정의 키를 넣어 포탈 연결에는 쓰이지 않습니다. 넣은 뒤 다시 연결을 누르세요.';
 /** 노드 셸에서 포탈 키를 직접 확인하는 법(경로는 설치 기본값 — 설정 폴더가 다르면 그 아래 ssh). */
 export const KEY_FILE_NOTE = '노드 셸(root)에서 같은 공개키를 뽑으려면: ssh-keygen -y -f /etc/vmware-portal/ssh/focusmon_key (설정 폴더가 다르면 그 아래 ssh/focusmon_key) — 지문이 카드와 같은지 확인하세요. 포탈 서비스는 홈 디렉터리의 ~/.ssh 키를 읽지 않습니다.';
+/**
+ * ‘다시 연결’ 을 누른 뒤의 안내(v3.122.1 — 순수 · 시험 고정). r = 라우트 응답(routes/api/focusMon.js retry).
+ * 엣지 서버: 예전 문구는 r.test 를 보지 않고 늘 ‘한 번 시험합니다’ 라고 했다 — 방금 시험해 시험 문턱에 걸린 요청은 **정지만** 푼다
+ * (시험 → ‘거부로 멈춤’ → 곧바로 다시 연결이 가장 흔한 순서라, 화면 말과 달리 결과 칸이 그대로였다). 60초 안의 두 번째 요청은 라우트가 429 로 알린다(run 이 그 까닭을 보인다).
+ */
+export function retrySentText(t, r) {
+  const name = t?.name || '';
+  if (r?.via === 'edge') {
+    return { ok: true, reason: r.test === false
+      ? `${name}: 엣지 ${t?.agent || ''} 에 다시 연결을 보냈습니다 — 정지를 풉니다(수집 중이면 수집기가 한 번 시도). 방금 시험해 연결 시험은 건너뜁니다 — 10초 뒤에 ‘시험’ 을 누르면 한 번 접속합니다.`
+      : `${name}: 엣지 ${t?.agent || ''} 에 다시 연결을 보냈습니다 — 정지를 풀고 한 번 시험합니다(결과는 키 로그인 칸 · 엣지가 받아 간 뒤에 나옵니다).` };
+  }
+  if (r?.result) return { ok: !!r.result.ok, reason: `${name}: ${TEST_TEXT[r.result.kind] || r.result.kind}${r.result.error ? ` — ${r.result.error}` : ''}` };
+  if (r?.running) return { ok: true, reason: `${name} 을(를) 다시 연결합니다(수집기가 한 번 시도).` };
+  return { ok: true, reason: `${name}: 정지를 풀었습니다 — 방금 시험해 10초 뒤에 ‘시험’ 을 누르면 한 번 접속합니다.` };
+}
 /** 다시 연결 버튼을 보일 상태(중앙 정지 · 수집 상태 · 시험 결과 어느 쪽이든 — 엣지 서버는 시험 결과로만 안다). */
 export function needsRetry(t) {
   return !!(t && (t.status?.state === 'auth' || t.authStop || ['auth', 'auth-stopped'].includes(t.test?.result?.kind)));
@@ -643,7 +691,7 @@ export function sumEstimates(rows = [], pick) {
   return out;
 }
 
-export const INSTALL_NOTE = 'restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 줄 앞에 from="노드 IP", 를 덧붙이세요. 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 그 위의 오류 줄을 보세요(‘FAIL: … is not owned’ 는 옆에 적힌 chown 으로 고친 뒤 다시 실행). 키는 그 계정 권한으로 넣습니다(runuser). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 줄 앞에 from="노드 IP", 를 덧붙이세요. 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }

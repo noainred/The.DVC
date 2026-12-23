@@ -1,9 +1,7 @@
 # `server/src/focusmon/` — 집중 모니터링 불변조건
 
-> v2.976 사용자 요청(2026-11-11) "특수기능에 ‘집중 모니터링’ … 최대 20대 · cpu/memory/network/disk 실시간 · 본딩/개별 인터페이스 · 디스크/파티션 read/write/latency/wait ·
-> top 30 프로세스" + "리눅스만 · IP ssh key less · RHEL 7.8 기준" + "iostat 13열" + "1·5·10·30분 구간 띠" + "30일 · DB 에 저장(프로세스 목록도)".
-> 설계 `docs/design/focus-mon/README.md`(시안 컨펌 뒤 구현). 회귀: `server/test/focusMon2976.test.js` · `focusMonApi2976.test.js` · `web/src/views/tools/focusMonText.test.js`.
-> 변이 10/10(목록은 `docs/rules/focusmon.md` '옮긴 원문(v3.54.0)').
+> v2.976 사용자 요청(2026-11-11 — 원문 `docs/rules/focusmon.md` '옮긴 원문(v3.122.1)') · 설계 `docs/design/focus-mon/README.md`(시안 컨펌 뒤 구현).
+> 회귀 `focusMon2976` · `focusMonApi2976` · web `focusMonText.test` · 변이 10/10(목록 `docs/rules/focusmon.md` '옮긴 원문(v3.54.0)').
 
 - **원격 명령은 상수**(`script.js SCRIPTS` — 주기 1·2·5·10초별로 미리 만든 bash 루프 하나). 사용자 · 원격 출력 값을 명령에 넣지 않는다.
   프로세스는 **comm 만**(/proc/<pid>/stat) — cmdline · environ 을 읽지 않는다(인자에 비밀번호가 흔하다 · `docs/rules/security-api.md` 8b 와 같은 규칙).
@@ -13,6 +11,8 @@
 - **인증 거부는 자동 재시도 금지**(`collector.js focusAuthGuard` — `focusmon-auth-stops.json`). 사람이 ‘다시 연결’ 을 눌러야 한 번 시도한다(`RETRY_MIN_MS` 60초에 한 번).
   호스트키는 `withSsh` 의 장비 신뢰(peerTrust) 판정을 그대로 따른다 — 거부되면 자동 승인하지 않고 60초마다 다시 확인만 한다(화면 ‘호스트키 승인 필요’).
   리눅스가 아니면 수집하지 않는다(`unsupported-os`).
+- **로그인 결함 4건(v3.122.1 · 회귀 `focusMonLogin31221` · 상세 `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 `retryWait` 미룸 — 러너의 문을 지나야 실행) ·
+  만료 안내 `pwExpiredIn`(종류 `bad-output` 그대로) · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 웹 설치 명령은 **그 계정 권한으로**(runuser · 시험이 실제로 실행).
 - **대상 주소는 엄격한 IPv4 + 정적 SSRF 가드**(`registry.js` — `strictIpv4Num` 은 number|false|null 이라 `typeof === 'number'` 로 판정). `agent` 는 아는 엣지 이름만.
 - **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한은 env `FOCUSMON_MAX_STREAMS` 를 넣은 노드만 · 루프 수명 6시간 뒤 다시 연다 ·
   SSH 핸드셰이크 시한 `READY_TIMEOUT_MS` · 무출력 감시 `idleLimitMs`. 느린 서버 하나가 다른 서버를 막지 않는다(서버마다 독립 수집기).
@@ -26,9 +26,9 @@
   용량 상한 · 디스크 여유 부족이면 기록만 멈춘다(수집 · 화면은 계속). 종료 때 남은 묶음을 쓴다. 상태 파일 · 등록부는 원자 쓰기 + 손상 보존.
 - **차트 칸은 표본 간격의 1.5배 이상**(`query.js bucketize` — 간격은 60초 이하 간격의 **90번째 백분위** · 60초 넘는 틈은 비운다) · **여러 서버를 한 화면에 놓는 곳은 공통 칸 수**
   (`query.commonPoints` — 가장 성긴 서버 기준 · 응답 `points` = 값 배열 길이). 까닭 원문은 `docs/rules/focusmon.md` '옮긴 원문(v3.55.0)'.
-- 메뉴 이름 **‘서버 집중 모니터링’**(도구 키 `focus-mon` 그대로 · aka 에 옛 이름) · 차트 툴팁 좌표는 `focusMonChart.js` 순수 함수.
+- 메뉴 이름 **‘서버 집중 모니터링’**(도구 키 `focus-mon` 그대로 · aka 에 옛 이름) · 툴팁 좌표는 `focusMonChart.js`(순수).
 - 조회는 **admin + 전체 범위**(전 법인 서버의 주소 · 프로세스) · 쓰기는 전체 쓰기 범위 · 프로세스 사용자 이름은 관리자 판본(`isAdminDetailUser`)만 원문.
-- ⚠ 실제 RHEL 7.8 서버에서는 아직 수집해 보지 않았다(이 환경에 없음 — 컨테이너 리눅스 6.18 원문만 픽스처). 실서버 원문을 받으면 픽스처로 고정할 것(확인 도구 `docs/focusmon-rhel-check.md`).
+- ⚠ RHEL 7.8 실서버에서는 아직 수집해 보지 않았다(픽스처는 컨테이너 리눅스 6.18 원문뿐) — 실서버 원문을 받으면 픽스처로 고정(확인 도구 `docs/focusmon-rhel-check.md`).
 - **v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결**(원문 문서) — 늦은 표본은 분마다 한 번 · `safeKey` + 프로토타입 없는 객체 · 등록부 손상이면 동기화도 503 · **인증 정지를 지우지 않는다**.
 - **표의 값 단추 · 구간 평균(v2.979)** — 원문 `docs/rules/focusmon.md`. 요지: 세 단추는 상태 하나(`fm.srv.at`) · 평균은 **시간 가중**(`query.sampleWeights` — 표본 평균으로 되돌리지 말 것).
 - **서버는 수집 하나에만(v2.979) · 등록 수정(v2.980) · 저장된 계속 수집의 겹침 정리(v2.980)** — 원문은 `docs/rules/focusmon.md`(v3.11.0 에 상한 때문에 옮김). 요지: 판정은 `store.planJoin` 하나 ·
