@@ -1,4 +1,5 @@
 // iDRAC 스캔 대역 › '법인 대역 대조'(v3.124 — iDRAC 법인 전환 5-1 · 시안 docs/design/corp-federation-idrac)의 순수 판정 · 문구(시험 edgeRangeText.test.js).
+import { unitText } from '../unitText.js';
 import { recvAgo } from '../edgeVcRegistryText.js';
 
 /** 대조 상태 → 배지 색 · 설명. 키는 서버 central/edgeIdracRanges.js RANGE_COMPARE_STATES 와 같다(라벨은 서버 값을 쓴다). */
@@ -103,7 +104,7 @@ export function edgePushLine(push, now = Date.now()) {
   const gen = num(l.gen);
   return { tone: l.unreadable || l.needAgentToken || l.dropped || l.truncated ? 'amber' : '',
     text: `${head} · 마지막으로 올린 때 ${recvAgo(l.at, now)} · 중앙이 받은 판 ${gen ? new Date(gen).toLocaleString('ko-KR', { hour12: false }) : '—'}`
-      + `${l.unreadable ? ` · 대역 파일을 읽지 못해(${l.unreadable}) 목록은 올리지 못했습니다` : ` · 대역 ${num(l.accepted) ?? '—'}건`}`
+      + `${l.unreadable ? ` · 대역 파일을 읽지 못해(${l.unreadable}) 목록은 올리지 못했습니다` : ` · 대역 ${unitText(num(l.accepted), '건')}`}`
       + `${l.dropped || l.truncated ? ` · 중앙이 받지 않은 항목 ${(l.dropped || 0) + (l.truncated || 0)}건` : ''}`
       + `${l.needAgentToken ? ' · 공유 토큰이라 중앙에서 승인 대기로만 보입니다(개별 토큰 필요)' : ''}` };
 }
