@@ -12,6 +12,9 @@ import { describeScanRun, scanLastRunSummary, scanFormCredsState } from './scanR
 import { missingChoice, choiceLoadNote } from './scanRangeFormText.js'; // v2.629 WEB2629-02
 import { changeFailText } from '../changeResult.js'; // v2.732 B5-03: 400 본문을 '저장됨' 으로 읽지 않는다
 
+/** v3.125: 법인 관리 대역의 잠금 사유(서버는 409 corp-locked). */
+const CORP_LOCK = '법인 관리 대역입니다 — 대역 · 계정 · 스캔은 법인 포탈(엣지)에서 합니다. 중앙에서 다시 관리하려면 위 법인 대역 대조에서 중앙 관리로 되돌리세요.';
+
 /** 주기 스캔 간격 상한(시간) — 서버 PUT /admin/idrac/scan-ranges/interval 의 0~720 과 같은 값(서버가 집행한다). */
 export const IDRAC_SCAN_INTERVAL_MAX_H = 720;
 
@@ -329,9 +332,12 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
                 <td><b>{dcName(e.datacenterId)}</b>{dcName(e.datacenterId) !== e.datacenterId && <span className="muted" style={{ fontSize: 11 }}> ({e.datacenterId})</span>}</td>
                 <td>{e.service ? <span className="muted">{e.service}</span> : <span className="muted" style={{ opacity: 0.5 }}>—</span>}</td>
                 <td className="muted" title={(e.ranges || []).join('\n')}>{(e.ranges || []).length}개</td>
-                <td className="muted">{e.username || '—'}{(e.username && !e.hasPassword) ? <span style={{ color: 'var(--amber)' }} title="iDRAC 비밀번호 미설정 — Dell 스캔 불가"> ⚠</span> : ''}
+                <td className="muted">{e.managedBy === 'corp' ? <span title="계정과 비밀번호는 법인 포탈(엣지)에만 있습니다">법인 보관</span> : e.username || '—'}{(e.username && !e.hasPassword) ? <span style={{ color: 'var(--amber)' }} title="iDRAC 비밀번호 미설정 — Dell 스캔 불가"> ⚠</span> : ''}
                   {e.iloUsername ? <div style={{ fontSize: 11 }} title="HPE iLO 계정 — 같은 스캔에서 HPE 서버도 찾습니다">iLO {e.iloUsername}{e.iloHasPassword ? '' : <span style={{ color: 'var(--amber)' }} title="iLO 비밀번호 미설정 — HPE 는 판별만 하고 등록하지 않음"> ⚠</span>}</div> : null}</td>
-                <td>{e.agent ? <>
+                <td>{e.managedBy === 'corp' ? <>
+                  <span className="badge green" title="이 대역은 법인 포탈(엣지)이 자기 주기로 스캔합니다 — 중앙은 스캔하지 않습니다">법인 관리</span>{' '}
+                  <span className="badge" style={{ background: 'rgba(167,139,250,.2)', color: '#a78bfa' }}>{e.corpAgent}</span>
+                </> : e.agent ? <>
                   <span className="badge" style={{ background: 'rgba(167,139,250,.2)', color: '#a78bfa' }}>{e.agent}</span>
                   {e.dispatch === 'push'
                     ? <span className="badge" style={{ marginLeft: 4, background: 'rgba(34,197,94,.18)', color: '#4ade80' }} title="중앙이 엣지로 직접 스캔 전송(엣지 폴링 불필요)">PUSH</span>
@@ -340,9 +346,9 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
                 <td>{e.enabled ? <span className="badge green">포함</span> : <span className="badge gray">제외</span>}</td>
                 <td style={{ fontSize: 12, whiteSpace: 'normal', minWidth: 240 }}>{fmtRun(e.lastRun)}</td>
                 <td className="right">
-                  <button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy || st.running} onClick={() => onScan(e)} title="이 서비스 대역만 지금 스캔">스캔</button>
-                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy} onClick={() => onEdit(e)}>수정</button>
-                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12, color: 'var(--red)' }} disabled={busy} onClick={() => onDelete(e)}>삭제</button>
+                  <button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy || st.running || e.managedBy === 'corp'} onClick={() => onScan(e)} title={e.managedBy === 'corp' ? CORP_LOCK : '이 서비스 대역만 지금 스캔'}>스캔</button>
+                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy || e.managedBy === 'corp'} title={e.managedBy === 'corp' ? CORP_LOCK : (e.handover && e.handover.state !== 'failed' ? '전환 중인 대역입니다 — 고쳐서 저장하면 전환이 취소됩니다' : undefined)} onClick={() => onEdit(e)}>수정</button>
+                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12, color: 'var(--red)' }} disabled={busy || e.managedBy === 'corp'} title={e.managedBy === 'corp' ? CORP_LOCK : undefined} onClick={() => onDelete(e)}>삭제</button>
                 </td>
               </tr>
             ))}

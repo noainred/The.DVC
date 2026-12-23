@@ -22,7 +22,7 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 96회차 ⓑ:
 import { scanForIdracs, scanPartialReasons } from './scan.js';
 import { registerScanned, hasHpeInScanReplaceScope } from './registry.js';
 import { pollNow } from './poller.js';
-import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady } from './scanRanges.js';
+import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady, scanRangesLoadError } from './scanRanges.js';
 import { appendIdracScanLog } from './scanLog.js';
 import { enqueueIdracScan, cancelPendingIdracScanJobs } from '../central/idracScanJobs.js';
 import { pushIdracScan, iloEdgeGate, edgeVersionOf, collectorAmbiguityReason } from '../central/idracScanPush.js';
@@ -217,6 +217,7 @@ export async function runIdracScanOnce(opts = {}) {
     const raw = getScanRangeRaw(opts.id);
     // v2.610: 계정은 iDRAC 또는 HPE iLO 중 하나만 있어도 된다(둘 다 없을 때만 거절).
     if (!raw || !(raw.ranges || []).length) return { ok: false, reason: '대상 항목의 대역이 없습니다.' };
+    if (raw.managedBy === 'corp') return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!scanEntryReady(raw)) {
       return { ok: false, reason: '대상 항목에 스캔 계정이 없습니다 — iDRAC 계정·비밀번호 또는 HPE iLO 계정·비밀번호를 스캔 대역 수정에서 입력하세요.' };
     }
@@ -246,8 +247,13 @@ export async function runIdracScanOnce(opts = {}) {
   try {
     for (let i = 0; i < entries.length; i++) {
       if (stopRequested) { errors.push('사용자가 스캔을 중지했습니다.'); break; }
-      const e = entries[i];
+      let e = entries[i]; let handedReq = '';
       const trigger = opts.manual ? 'manual' : 'periodic';
+      // v3.125: 차례가 온 대역은 다시 읽는다 — 주기가 도는 사이 법인 관리로 바뀐 대역에 떠 둔 계정을 다시 내려보내지 않고, 고친(엣지에서는 넘겨받은) 계정 · 대역으로 스캔한다.
+      const raw = e.id ? getScanRangeRaw(e.id) : null;
+      if (e.id && !raw && scanRangesLoadError()?.readError) { errors.push('스캔 대역 파일을 읽지 못해 남은 대역을 스캔하지 않았습니다.'); break; }
+      if (e.id && (!raw || !scanEntryReady(raw) || (!opts.manual && raw.enabled === false))) continue;   // 그 사이 지웠거나 끄거나 계정이 없어졌다(법인 관리 포함)
+      if (raw) { e = scanEntryRuntime(raw.id, raw); handedReq = raw.handed?.req || ''; }
       const entryStart = Date.now();
       progress = { datacenterId: e.datacenterId, done: 0, total: 0, foundSoFar: foundTotal, idx: i, totalDatacenters: entries.length, startedAt: started };
       try {
@@ -271,6 +277,7 @@ export async function runIdracScanOnce(opts = {}) {
         } else if (e.id) {
           recordScanRangeRun(e.id, {
             scanned: r.scanned ?? null, found: r.found ?? null, registered: r.registered ?? null,
+            ...(r.aborted ? { stopped: true } : {}), // v3.124: 사용자가 중지한 스캔 — 끝까지 돌지 않았다(법인 대역 요약이 '성공' 으로 말하지 않게)
             blocked: r.blocked ?? null, // v2.537: 차단 대역이라 찌르지 않은 IP 수(조용한 제외 금지)
             // v2.591(감사 C5·F3): 위임 회신과 같은 필드 — 화면(scanRunText)이 '(무응답 N · 인증실패 N)'·소요를 그린다.
             ...(r.delegated ? {} : {
@@ -283,6 +290,7 @@ export async function runIdracScanOnce(opts = {}) {
               ...(r.modeDowngraded ? { modeDowngraded: true, modeDowngradedReason: r.modeDowngradedReason || '' } : {}),
             }),
             ...(r.iloNote ? { iloNote: r.iloNote } : {}),
+            ...(handedReq && !r.delegated ? { handedReq } : {}),   // v3.125(엣지): 이 넘겨주기를 저장한 뒤의 계정 · 대역으로 돈 스캔
             delegated: !!r.delegated, agent: r.agent || null, error: r.error || r.registerError || null,
             ...(r.delegated ? { reqId: r.reqId || '', dispatch: r.dispatch || e.dispatch || 'poll', dispatchedAt: Date.now(), pending: true } : {}),
           });
@@ -380,11 +388,13 @@ export function startIdracScanNow(opts = {}) {
   if (opts.id) {
     const raw = getScanRangeRaw(opts.id);
     if (!raw || !(raw.ranges || []).length) return { ok: false, reason: '대상 항목의 대역이 없습니다.' };
+    if (raw.managedBy === 'corp') return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!scanEntryReady(raw)) {
       return { ok: false, reason: '대상 항목에 스캔 계정이 없습니다 — iDRAC 계정·비밀번호 또는 HPE iLO 계정·비밀번호를 스캔 대역 수정에서 입력하세요.' };
     }
   } else if (opts.datacenterId) {
-    const list = scanRangesForDatacenter(opts.datacenterId).filter((e) => scanEntryReady(e));
+    const all = scanRangesForDatacenter(opts.datacenterId); const list = all.filter((e) => scanEntryReady(e));
+    if (!list.length && all.some((e) => e.managedBy === 'corp')) return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!list.length) return { ok: false, reason: '대상 법인에 스캔 가능한 대역/계정이 없습니다.' };
   } else if (!enabledScanRanges().length) {
     return { ok: false, reason: '스캔할 대역이 없습니다.' };
@@ -395,6 +405,9 @@ export function startIdracScanNow(opts = {}) {
   );
   return { ok: true, started: true };
 }
+
+/** v3.125: 법인 관리 대역은 중앙에 계정이 없다 — '계정을 입력하세요' 로 안내하지 않는다. */
+const CORP_SCAN_REFUSAL = '법인 관리 대역입니다 — 스캔은 법인 포탈(엣지)이 자기 주기로 하고, 바로 스캔하려면 법인 포탈에서 실행하세요.';
 
 export function idracScanStatus() {
   const enabled = enabledScanRanges();

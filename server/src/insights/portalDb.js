@@ -50,6 +50,7 @@ const PURPOSES = {
   'vcenter-order.json': 'vCenter 화면 표시 순서',
   'edge-vc-defaults.json': '엣지별 vCenter 자동 등록 기본값(법인 · 지역 · 자동 켬 — 비밀 없음, 법인 전환 3단계 v3.109)',
   'edge-vc-registry.json': '엣지(법인 포탈)가 올린 vCenter 등록 요약(중앙 — 비밀 · 계정 · 지역 없음, 법인 등록분 대조용 수집 사본, v3.107)',
+  'edge-idrac-ranges.json': '엣지(법인 포탈)가 올린 iDRAC 스캔 대역 요약(중앙 — 계정 · 비밀번호 없음, 법인 대역 대조용 수집 사본, v3.124)',
   'users.json': '포탈 사용자/권한/TOTP(2FA) 자격',
   'auth.json': 'Active Directory(LDAP) 로그인 연동 설정(서버·도메인·그룹→역할 매핑) — 로컬 계정은 users.json',
   'idrac.json': 'iDRAC/OME 등록(서버·자격증명)',
@@ -338,6 +339,12 @@ const DETAILS = {
     writer: '중앙 수신 라우트 POST /api/central/vc-registry-report(엣지 5분 주기 · 원자적 쓰기 0600) · 기록 지우기는 설정 › vCenter 등록·관리 › 법인 등록분 대조',
     retention: '엣지당 마지막 한 판(덮어쓰기) — 엣지 1,000 · 엣지당 vCenter 500 상한',
     note: '수집 사본이라 백업 · 복원 대상이 아니다(엣지가 다음 주기에 다시 보낸다). 못 읽으면 덮어쓰지 않고 대조 조회가 503(edgeVcRegistryUnreadable). v3.108 부터 법인 관리 항목 반영 · v3.109 부터 자동 등록 · 법인에서 삭제됨 판정의 근거.',
+  },
+  'edge-idrac-ranges.json': {
+    keeps: '엣지(법인 포탈)마다 마지막으로 받은 iDRAC 스캔 대역 요약 — 대역 id · 서비스 · 스캔 대역 · 켜짐 · 등록 방식 · 마지막 스캔 시각과 결과 수, 스캔 주기, 판 번호(gen) · 받은 시각 · 못 읽음 상태. 계정 · 비밀번호는 없다.',
+    writer: '중앙 수신 라우트 POST /api/central/idrac-range-report(엣지 5분 주기 · 원자적 쓰기 0600) · 기록 지우기는 iDRAC 스캔 대역 화면의 법인 대역 대조',
+    retention: '엣지당 마지막 한 판(덮어쓰기) — 엣지 1,000 · 엣지당 대역 항목 500 · 대역 조각 10,000 상한',
+    note: '수집 사본이라 백업 · 복원 대상이 아니다(엣지가 다음 주기에 다시 보낸다). 못 읽으면 덮어쓰지 않고 대조 조회가 503(edgeIdracRangesUnreadable). 스캔 동작에는 쓰이지 않는다.',
   },
   'edge-vc-defaults.json': {
     keeps: '엣지(법인 포탈)마다 중앙 관리자가 정한 vCenter 자동 등록 기본값 — 법인(DataCenter id) · 지역 · 자동 켬 · 정한 사람 · 시각. 비밀 없음.',
