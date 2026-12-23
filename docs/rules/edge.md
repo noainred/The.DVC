@@ -1092,6 +1092,14 @@
   - 0대는 '전환을 시작할 때 중앙이 온전히 0대로 알던 대역(`wasEmpty`)' 만 성공이다. 인증 실패 · 건너뜀이 1대라도 있으면 보류(시안 문장 그대로).
   - 법인 관리 대역: 중앙 수정 · 삭제 · 라벨 409 `corp-locked` · 스캔 제외 · 요약을 따라감(법인 귀속은 중앙 값) · 요약에서 빠져도 지우지 않음(5-3) · 백업 복원은 지금 것을 둔다(`reconcileIdracRangesText`).
   - 남긴 것: 되돌린 뒤 새 비밀번호로 다시 전환하면 엣지 사본의 옛 비밀번호는 첫 스캔 확인 전에 덮인다(사람이 고치지 않은 사본일 때) · 전환 **전** 백업 묶음에는 중앙 비밀번호가 남는다 · 비밀번호 일괄 변경은 엣지의 스캔 대역 계정을 고치지 않는다(위임 대역은 전환 전에도 중앙 등록부에 장비가 없어 대상이 아니었다).
+- **(v3.127.0 iDRAC 법인 전환 5-3) 엣지가 등록한 대역 · 승인 대기 · 겹침 · 삭제됨 · 스캔 요청**(중앙 `central/idracCorp.js autoAddRanges · approveRange · removeDeletedRange` · `central/idracScanRequests.js` · `central/idracRangeOwner.js` · 엣지 `agent/idracScanWorker.js`)
+  - 법인은 엣지에 정해 둔 값(`edgeVcDefaults` — vCenter V1 과 같은 것)이 **정확히 하나**일 때만 자동으로 붙는다. 없거나 둘 이상이면 '승인 대기' 이고, 그 대역에서 찾은 서버는 법인 미지정이다.
+  - 서버의 법인은 **그 서버를 찾은 대역의 법인**이 먼저다(`rangeCorpOf` — `undefined` = 모름 · `''` = 승인 대기). 승인 대기를 IP 대역 짐작으로 다시 채우지 말 것.
+  - '법인에서 삭제됨' 은 엣지가 **전부 · 읽을 수 있는** 목록을 올렸고 거기 없을 때만이다(partial · unreadable 이면 아니다). 중앙 항목은 사람이 확인해야 지워진다.
+  - 스캔 요청은 대역 번호만 싣고 **한 번만** 나간다 — 회신이 없어도 다시 보내지 않는다(인증 실패가 거듭되면 장비 계정이 잠긴다). 개별 토큰 엣지에만 나간다.
+  - 요청의 시한은 `settle` 이 **저장 상태로 굳힌다**(계산으로만 끝내면 실패로 알린 요청이 되살아난다 — 반증 2차). 엣지마다 한 번에 하나 · 엣지는 '시작' 회신이 닿은 뒤에만 스캔 · 재시작 뒤 이어 돌리지 않는다(`noResume`).
+  - '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다(`corpMaps().edgeCorpUnread`) — 못 읽은 동안은 승인 대기라고 하지 않고 승인 · 자동 등록도 멈춘다. 엣지가 스스로 등록한 대역(`corpNew`)은 IP → 법인 짐작에 쓰지 않는다.
+  - 겹침은 표시만 한다. 같은 엣지 · 꺼진 대역 · 법인이 다르다고 아는 대역은 겹침이 아니다(사설 주소는 법인마다 겹칠 수 있다).
 - **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
   (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
   - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).

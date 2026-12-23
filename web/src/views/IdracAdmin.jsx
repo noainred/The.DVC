@@ -54,6 +54,9 @@ export default function IdracAdmin() {
   const [srMsg, setSrMsg] = useState(null); // 스캔 대역 폼 인라인 피드백 { ok, text }
   const [scanJobs, setScanJobs] = useState({ status: null, jobs: [], collectors: [], centralEnabled: false }); // 스캔 현황(주기+위임 잡)
 
+  const [edgeCmp, setEdgeCmp] = useState(null);       // v3.127: 법인 대역 대조(표의 관리 주체 · 데이터센터 · 등록 상태와 승인 대기 행이 같은 응답을 쓴다)
+  const [edgeCmpTick, setEdgeCmpTick] = useState(0);
+
   const load = async () => {
     try { setData(await fetchJson('/admin/idrac')); setError(null); }
     catch (e) { setError(e.message); }
@@ -247,13 +250,13 @@ export default function IdracAdmin() {
       )}
 
       {srLoadErr && <ErrorBox error={srLoadErr} />}
-      <EdgeRangeCard datacenters={datacenters} onChanged={loadScanRanges} />
+      <EdgeRangeCard datacenters={datacenters} onChanged={loadScanRanges} onData={setEdgeCmp} reloadKey={`${edgeCmpTick}|${(scanRanges.ranges || []).map((e) => `${e.id}:${e.updatedAt || ''}:${e.managedBy || ''}`).join(',')}`} />
       <IdracScanRanges
         loadError={srLoadErr} choiceErrors={choiceErr}
         data={scanRanges} datacenters={datacenters} agents={agents} busy={busy}
         form={srForm} setForm={setSrForm} msg={srMsg} setMsg={setSrMsg}
         onNew={srOpenNew} onEdit={srEdit} onSave={srSave} onDelete={srDelete} onScan={srScanNow}
-        onReload={loadScanRanges}
+        onReload={loadScanRanges} cmp={edgeCmp} onCmpReload={() => setEdgeCmpTick((n) => n + 1)}
       />
     </>
   );

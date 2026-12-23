@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText } from './edgeRangeText.js';
+import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, overlapText, rangeStatusOf, scanRequestText, scanRequestBlock, centralPlaceText } from './edgeRangeText.js';
 import { RANGE_COMPARE_STATES } from '../../../../server/src/central/edgeIdracRanges.js';
 
 const NOW = 10_000_000_000;
@@ -51,5 +51,38 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(handoverText({ active: true, hold: true, reason: '전환 보류 — 엣지 스캔 인증 실패 3대', at: NOW }, NOW)).toEqual({ tone: 'amber', text: '전환 보류 — 엣지 스캔 인증 실패 3대 · 시작 방금' });
     expect(convertPreviewText({ plan: [] })).toContain('없습니다');
     expect(convertPreviewText({ plan: [{}, {}], totals: { accounts: 3, passwords: 2 } })).toContain('넘겨줄 계정 3개');
+  });
+
+  it('등록 상태 · 겹침(v3.127)', () => {
+    const L = { pending: 'x', 'edge-only': '승인 대기', 'corp-deleted': '법인에서 삭제됨' };
+    expect(rangeStatusOf({ state: 'central' }, L)).toBe(null);
+    expect(rangeStatusOf(null, L)).toBe(null);
+    expect(rangeStatusOf({ state: 'corp', flags: [] }, L)).toEqual({ color: 'green', text: '일치' });
+    // 요약이 없거나 오래된 법인 대역을 '일치' 로 말하지 않는다
+    for (const f of ['no-summary', 'shared-only', 'unreadable', 'stale', 'partial', 'corp-differs']) expect(rangeStatusOf({ state: 'corp', flags: [f] }, L).color).toBe('amber');
+    expect(rangeStatusOf({ state: 'corp-deleted', flags: [] }, L)).toEqual({ color: 'red', text: '법인에서 삭제됨' });
+    expect(overlapText({ overlaps: [] })).toBe('');
+    expect(overlapText({ overlaps: [{ agent: 'edge-b', ips: 64 }] })).toBe('대역 겹침 — edge-b · IP 64개');
+    expect(overlapText({ overlaps: [{ agent: 'b', ips: 1, unknownCorp: true }], overlapsMore: 3 })).toMatch(/법인을 몰라.*외 1곳/);
+  });
+  it('스캔 요청 · 중앙이 정한 자리(v3.127)', () => {
+    const ok = { state: 'corp', flags: [], edge: [{}], scanReq: true };
+    expect(scanRequestBlock(ok)).toBe('');
+    expect(scanRequestBlock(null)).toMatch(/읽/);
+    expect(scanRequestBlock({ ...ok, state: 'corp-deleted' })).toMatch(/삭제/);
+    expect(scanRequestBlock(ok, false)).toMatch(/꺼 둔/);
+    expect(scanRequestBlock({ ...ok, scanRequest: { active: true } })).toMatch(/이미/);
+    expect(scanRequestBlock({ ...ok, flags: ['stale'] })).toMatch(/요약/);
+    expect(scanRequestBlock({ ...ok, scanReq: false })).toMatch(/업그레이드/);
+    expect(scanRequestText(null)).toBe(null);
+    const now = 1_000_000;
+    expect(scanRequestText({ state: 'done', at: now, found: null, authFailed: 0 }, now).text).not.toMatch(/발견|인증/);   // 모르는 수를 0대로 말하지 않는다
+    expect(scanRequestText({ state: 'done', at: now, found: 0, authFailed: 2 }, now).text).toMatch(/발견 0대 · 인증 실패 2대/);
+    expect(scanRequestText({ state: 'lost', at: now, text: '요청 전달 실패' }, now)).toMatchObject({ tone: 'amber' });
+    expect(centralPlaceText(undefined, false)).toBe('—');
+    expect(centralPlaceText(undefined, true)).toBe('중앙에 아직 없음');
+    expect(centralPlaceText({ state: 'corp', corp: '독일', site: '' }, true)).toBe('독일 · 데이터센터 미지정');
+    expect(centralPlaceText({ state: 'corp', corp: '독일', site: null }, true)).toMatch(/모름/);
+    expect(centralPlaceText({ state: 'pending' }, true)).toBe('중앙 승인 대기');
   });
 });

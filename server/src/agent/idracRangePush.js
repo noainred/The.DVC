@@ -75,7 +75,7 @@ export function buildIdracRangeReport(now = Date.now(), { loadError = scanRanges
     const s = summarizeRange(e, budget); if (s) items.push(s);
   }
   let intervalMs = null; try { intervalMs = config.idrac.enabled ? numOrNull(status().intervalMs) : 0; } catch { intervalMs = null; }
-  return { v: 1, gen: lastGen, edgeAt: now, handover: 1, ver: String(currentVersion() || '').slice(0, 32), items, ...(notLocal ? { notLocal } : {}), ...(omitted ? { omitted } : {}), ...(intervalMs != null ? { intervalMs } : {}) };
+  return { v: 1, gen: lastGen, edgeAt: now, handover: 1, scanReq: 1, scanRun: _scanRun, ver: String(currentVersion() || '').slice(0, 32), items, ...(notLocal ? { notLocal } : {}), ...(omitted ? { omitted } : {}), ...(intervalMs != null ? { intervalMs } : {}) };
 }
 
 /**
@@ -100,6 +100,19 @@ async function acceptHandovers(list) {
   } catch (e) { console.warn(`[idrac-range-push] 넘겨받은 대역의 저장 결과를 중앙에 알리지 못했습니다: ${String(e?.message || e).slice(0, 160)}`); }
   return out;
 }
+
+/** 중앙이 돌려준 '중앙에서 본 내 대역'(v3.127) — 아는 칸만 · 상한. 배열이 아니면 null(모름 · 옛 중앙). site null = 중앙이 데이터센터 원장을 못 읽음. */
+export function sanitizeCentralView(v) {
+  if (!Array.isArray(v)) return null;
+  const s = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
+  return v.slice(0, MAX_ITEMS).filter((x) => x && typeof x === 'object' && s(x.id, 128)).map((x) => ({ id: s(x.id, 128), state: ['corp', 'pending', 'switching', 'central'].includes(x.state) ? x.state : '',
+    corp: s(x.corp, 80), site: x.site === null ? null : s(x.site, 80) }));
+}
+
+/** 지금 안고 있는 중앙 스캔 요청 번호(없으면 '') — 중앙이 '끝 회신을 잃은 요청' 을 6시간 기다리지 않게 요약에 싣는다. */
+let _scanRun = '';
+export const rangeScanRun = () => _scanRun;
+export function setRangeScanRun(reqId) { _scanRun = String(reqId || '').slice(0, 64); }
 
 export async function pushIdracRangesNow() {
   if (!config.agent.centralUrl) return { ok: false, reason: 'CENTRAL_URL 미설정' };
@@ -128,7 +141,7 @@ export async function pushIdracRangesNow() {
     const gen = numOrNull(data.gen);
     last = { at: Date.now(), ms: Date.now() - startedAt, ok: true, status: 200, sent: body.items ? body.items.length : 0, unreadable: body.unreadable?.code || '',
       accepted: Number(data.accepted) || 0, dropped: Number(data.dropped) || 0, truncated: Number(data.truncated) || 0, stale: data.stale === true, reason: '',
-      gen: gen != null && gen > 0 ? gen : null, needAgentToken: data.needAgentToken === true };   // 중앙이 받은 판 · 공유 토큰이면 승인 대기로만
+      gen: gen != null && gen > 0 ? gen : null, needAgentToken: data.needAgentToken === true, centralView: sanitizeCentralView(data.centralView) };   // 중앙이 받은 판 · 공유 토큰이면 승인 대기로만
     if (Array.isArray(data.handover) && data.handover.length) last.handover = await acceptHandovers(data.handover);
     if (last.needAgentToken && _logChange('need-token', '1')) console.warn('[idrac-range-push] 공유 토큰으로 보냈습니다 — 중앙은 이 대역을 \'승인 대기 — 개별 토큰 필요\' 로만 둡니다. 중앙에서 이 엣지의 개별 토큰을 발급해 설정하세요.');
     if (body.unreadable && _logChange('unreadable', body.unreadable.code)) console.warn(`[idrac-range-push] iDRAC 스캔 대역 파일을 읽지 못해(${body.unreadable.code}) 목록 없이 '못 읽음' 만 중앙에 알렸습니다`);

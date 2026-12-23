@@ -90,7 +90,7 @@ test('법인 관리 뒤 — 중앙 수정 · 삭제 · 라벨 · 스캔을 막�
   let e = S.listScanRanges()[0];
   assert.deepEqual([e.service, e.ranges, e.datacenterId, e.lastRun.found, e.lastRun.fromEdge], ['ERP2', ['10.94.20.0/24', '10.94.21.0/24'], 'dc-pl', 12, true], '법인(귀속)은 중앙 값 그대로');
   const mt = fs.statSync(path.join(config.configDir, 'idrac-scan-ranges.json')).mtimeMs; await edge(); assert.equal(fs.statSync(path.join(config.configDir, 'idrac-scan-ranges.json')).mtimeMs, mt, '같으면 쓰지 않는다');
-  await report([], TOKEN); assert.deepEqual([(await row(id)).flags, S.listScanRanges()[0].ranges.length], [['corp-not-listed'], 2], '요약에서 빠져도 지우지 않는다');
+  await report([], TOKEN); assert.deepEqual([(await row(id)).state, S.listScanRanges()[0].ranges.length], ['corp-deleted', 2], '요약에서 빠져도 지우지 않는다');
   assert.equal((await admin('/idrac-edge-ranges/revert', 'POST', { id }, 'demo')).status, 403); assert.equal((await admin('/idrac-edge-ranges/revert', 'POST', { id }, 'scoped')).status, 403);
   assert.equal((await admin('/idrac-edge-ranges/revert', 'POST', { id })).status, 200);
   assert.equal((await admin('/idrac-edge-ranges/revert', 'POST', { id })).body.code, 'not-corp');
