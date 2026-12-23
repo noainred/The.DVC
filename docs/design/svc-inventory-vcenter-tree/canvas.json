@@ -173,6 +173,51 @@
       "w": 400,
       "x": 2040,
       "y": 0
+    },
+    "SplitSub.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘하위 폴더’ 탭을 연 화면",
+      "w": 1440,
+      "x": 0,
+      "y": 2080
+    },
+    "SplitExtra.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "추가 자료를 켠 화면",
+      "w": 1440,
+      "x": 0,
+      "y": 3120
+    },
+    "SplitCorp.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "한 법인을 고른 화면",
+      "w": 1440,
+      "x": 1560,
+      "y": 960
+    },
+    "SplitUnread.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "읽지 못한 법인을 고른 화면",
+      "w": 1440,
+      "x": 1560,
+      "y": 2000
+    },
+    "SplitFind.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "찾는 중",
+      "w": 1440,
+      "x": 1560,
+      "y": 3040
     }
   },
   "createdOnFiles": {
