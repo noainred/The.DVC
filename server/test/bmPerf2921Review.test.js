@@ -260,7 +260,7 @@ test('D7 — hostMatch 36표본(반증 h1): 거짓 음성 0 · 거짓 양성 0 �
     if (got && !exp) fp.push(`${h}|${d}`); if (!got && exp) fn.push(`${h}|${d}`);
   }
   assert.deepEqual(fn, [], '거짓 음성 0');
-  assert.deepEqual(fp, [], '거짓 양성 0 — 남아 있던 1건(주소 이름을 첫 옥텟 10 으로 줄인 것)은 hostMatchAddr3124 에서 고쳤다');
+  assert.deepEqual(fp, [], '거짓 양성 0 — 남아 있던 1건(주소 이름을 첫 옥텟 10 으로 줄인 것)은 hostMatchAddr3125 에서 고쳤다');
   assert.deepEqual(M.hostMatchTerms({ name: 'db.corp.local' }).names, [], '2자 짧은 이름은 단서가 아니다');
   // 가상화 호스트(v2.920 경로) — 뒤 연장(-b)·앞 연장은 잡지 않고, 연결어·역할 접미사는 잡는다
   const host = { name: 'kr-esx-01.corp.local', nics: [{ device: 'vmnic0', mac: '00:50:56:aa:bb:01' }, { device: 'vmnic1', mac: '' }] };

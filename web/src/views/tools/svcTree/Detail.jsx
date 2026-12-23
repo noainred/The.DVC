@@ -79,8 +79,8 @@ function SumExtra({ d, r, busy, why }) {
 }
 /** 법인 · vCenter · 폴더 · 서비스 줄 — 누르면 그리로 간다. counts = 이어진 장비 수({ st, net, stIssue?, netIssue? } · 아직이면 null) · countsWhy = 못 받은 까닭. */
 export function SubTable({ t, view, off, extras, narrow, tight, busy, data, tree, counts, countsWhy, faultWhy, onGo }) {
-  const cols = subColumns(t, { view, extras, narrow }); const rows = useMemo(() => subRows(t, { view, off, counts }).map((r) => (r.k.at ? { ...r, at: placeOf(r.k.at, data, tree), place: placeOf(r.k.at, data, tree).text } : r)), [t, view, off, counts, data, tree]);
-  const [list, sort, onSort] = useSorted(rows, subSort, cols.map((c) => c[0])); const mw = subMinWidth(t, { extras, narrow }); const fit = tight && !mw;
+  const cols = useMemo(() => subColumns(t, { view, extras, narrow }), [t, view, extras, narrow]); const rows = useMemo(() => subRows(t, { view, off, counts }).map((r) => (r.k.at ? { ...r, at: placeOf(r.k.at, data, tree), place: placeOf(r.k.at, data, tree).text } : r)), [t, view, off, counts, data, tree]);
+  const [list, sort, onSort] = useSorted(rows, subSort, cols.map((c) => c[0])); const mw = subMinWidth(t, { extras, narrow }); const [over, body] = useSnug(!tight && !mw, list, cols); const fit = (tight || over) && !mw;
   if (!rows.length) return <div className="svp-em">{t.kind === 'svcAll' ? '이름이 같은 폴더를 모을 서비스가 없습니다' : `${t.word}${t.word === 'vCenter' ? ' 가' : '이'} 없습니다`}</div>;
   const gear = (r, g) => {
     const v = r[g]; const u = r[`${g}U`] || 0; const who = u > 0 ? `어느 ${g === 'st' ? '스토리지' : '네트워크 장비'}에 이어졌는지 알 수 없는 장비 ${int(u)}대` : '';
@@ -103,7 +103,7 @@ export function SubTable({ t, view, off, extras, narrow, tight, busy, data, tree
   return (
     <STable sortable={false} className={`svp-t${mw || fit ? ' pin' : ''}${fit ? ' fit' : ''}`} style={mw || fit ? { minWidth: mw || fitMin(cols) } : undefined}>
       <thead><tr>{cols.map(([k, label, n, w], i) => <Th key={k} k={k} label={label} n={n} w={fit ? fitWidth(k, w, true) : w} cls={k === 'n' ? 'nb' : k === 'share' ? 'wr' : ''} sort={sort} onSort={onSort} icon={!narrow || i === 0} />)}</tr></thead>
-      <tbody>{list.map((r) => <tr key={r.k.id} className="go" onClick={() => onGo(r.k.go)}>{cols.map((c) => cell(r, c[0]))}</tr>)}</tbody>
+      <tbody ref={body}>{list.map((r) => <tr key={r.k.id} className="go" onClick={() => onGo(r.k.go)}>{cols.map((c) => cell(r, c[0]))}</tr>)}</tbody>
     </STable>
   );
 }
@@ -141,20 +141,22 @@ const DeviceRow = React.memo(function DeviceRow({ r, vc, cols, extras, got, fail
 /**
  * 표가 옆으로 넘치면 그 표만 폭을 맞춘다(호스트 칸이 가려지지 않게) — 창의 폭만으로는 정할 수 없다: 물리 서버의 줄은 ‘물리 서버’ · ‘장애 1’ · 긴 운영체제 이름 때문에 VM 만 있는 표보다 넓다.
  *   need = 맞추지 않은 표의 폭. 칸이 그만큼 넓어지면 되돌린다. 줄 · 칸이 바뀌면 처음부터 다시 잰다(그리기 앞이라 깜박이지 않는다).
+ *   잴 표는 자기 tbody 로 찾는다 — 바깥 칸의 ref 는 이 효과보다 늦게 채워져, 칸과 표가 함께 처음 그려지면 재지 못한다. 돌려주는 것 = [맞출까, tbody 에 달 ref].
  */
-function useSnug(box, on, rows, cols) {
+function useSnug(on, rows, cols) {
+  const body = useRef(null);
   const [c, setC] = useState(null); const need = on && c && c.rows === rows && c.cols === cols ? c.w : 0;
   useLayoutEffect(() => {
-    const el = on ? box?.current?.querySelector('table.svp-t') : null; if (!el) return undefined; const pane = el.parentElement;
+    const el = on ? body.current?.closest('table') : null; if (!el) return undefined; const pane = el.parentElement;
     const read = () => { const w = pane.clientWidth; if (!w) return; if (!need && el.offsetWidth > w) setC({ rows, cols, w: el.offsetWidth }); else if (need && w >= need) setC(null); }; read();
     if (typeof ResizeObserver === 'undefined') return undefined; const ro = new ResizeObserver(read); ro.observe(pane); return () => ro.disconnect();
-  }, [box, on, rows, cols, need]);
-  return need > 0;
+  }, [on, rows, cols, need]);
+  return [need > 0, body];
 }
 /** top = 앞의 몇 줄만(통합 탭) · hit = 찾아서 고른 장비의 키 — 그 줄을 표시하고 보이게 맞춘다. box = 스크롤하는 칸. */
 export function DeviceTable({ data, t, svcs, view, extras, got, fail, hit, narrow, tight, faultWhy, top = 0, box }) {
-  const at = placeKey(t, svcs); const cols = useMemo(() => deviceColumns({ view, extras, at, narrow }), [view, extras, at, narrow]); const [sorted, sort, onSort] = useSorted(data.rows, cellSort, cols.map((c) => c[0])); const list = top ? sorted.slice(0, top) : sorted;
-  const keys = useMemo(() => rowKeys(data.rows), [data.rows]); const mw = deviceMinWidth({ extras, at, narrow }); const over = useSnug(box, !tight && !mw, data.rows, cols); const fit = (tight || over) && !mw; const ready = !!hit && data.rows.some((r) => r.key === hit); const x0 = cols.findIndex((c) => c[0].startsWith('x.'));
+  const at = placeKey(t, svcs); const cols = useMemo(() => deviceColumns({ view, extras, at, narrow }), [view, extras, at, narrow]); const [sorted, sort, onSort] = useSorted(data.rows, cellSort, cols.map((c) => c[0])); const list = useMemo(() => (top ? sorted.slice(0, top) : sorted), [sorted, top]);   // 폭은 보이는 줄로 잰다(통합 탭은 정렬하면 다른 세 줄이 된다)
+  const keys = useMemo(() => rowKeys(data.rows), [data.rows]); const mw = deviceMinWidth({ extras, at, narrow }); const [over, body] = useSnug(!tight && !mw, list, cols); const fit = (tight || over) && !mw; const ready = !!hit && data.rows.some((r) => r.key === hit); const x0 = cols.findIndex((c) => c[0].startsWith('x.'));
   // 찾은 장비가 표 아래쪽에 있으면 그 줄까지 내린다(표 안에서만) — 고를 때마다 한 번
   useLayoutEffect(() => {
     const el = box?.current; const row = ready && el ? el.querySelector('tr.hit') : null; if (!row) return; const head = (el.querySelector('thead')?.offsetHeight || 0) + 4; const a = el.getBoundingClientRect(); const b = row.getBoundingClientRect();
@@ -164,7 +166,7 @@ export function DeviceTable({ data, t, svcs, view, extras, got, fail, hit, narro
   return (
     <STable sortable={false} className={`svp-t${mw || fit ? ' pin' : ''}${fit ? ' fit' : ''}${top ? ' st' : ''}`} style={mw || fit ? { minWidth: mw || fitMin(cols) } : undefined}>
       <thead><tr>{cols.map(([k, label, n], i) => <Th key={k} k={k} label={label} n={n} w={fit ? fitWidth(k) : undefined} cls={i === x0 ? 'bl' : ''} sort={sort} onSort={onSort} icon={!narrow || i === 0} />)}</tr></thead>
-      <tbody>{list.map((r) => <DeviceRow key={keys.get(r)} r={r} vc={t.range?.vc} cols={cols} extras={extras} got={got} fail={fail} hit={!!hit && r.key === hit} faultWhy={faultWhy} narrow={narrow} faultsOn={extras.some((d) => d.k === 'faults')} />)}</tbody>
+      <tbody ref={body}>{list.map((r) => <DeviceRow key={keys.get(r)} r={r} vc={t.range?.vc} cols={cols} extras={extras} got={got} fail={fail} hit={!!hit && r.key === hit} faultWhy={faultWhy} narrow={narrow} faultsOn={extras.some((d) => d.k === 'faults')} />)}</tbody>
     </STable>
   );
 }

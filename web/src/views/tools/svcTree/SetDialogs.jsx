@@ -98,9 +98,9 @@ export function PickVmDlg({ tree, node, own, batch, busy, error, stale = 0, wait
     return (
       <Dlg key="pick" label="옮길 곳 고르기" onClose={() => setPick(false)}>
         <h3>VM 골라 옮기기 — 옮길 곳 고르기</h3>
-        <PlacePicker tree={tree} rootId={idOf(node.vc, '')} here={node.id} ban={NONE} value={tmp} onPick={setTmp} />
+        <PlacePicker tree={tree} rootId={idOf(node.vc, '')} here={node.id} ban={NONE} value={tmp} wait={wait} onPick={setTmp} />
         <div className="svs-s">다른 vCenter 는 고를 수 없습니다.</div>
-        <div className="svs-row end"><button type="button" className="svs-b" onClick={() => setPick(false)}>취소</button><button type="button" className="svs-b p" disabled={!tree.nodes.has(tmp)} onClick={() => { setTo(tmp); setPick(false); }}>{goText(tree, tmp, '고르기', (n2) => `${n2}${josa(n2, '으로', '로')} 정하기`, '맨 위로 정하기')}</button></div>
+        <div className="svs-row end"><button type="button" className="svs-b" onClick={() => setPick(false)}>취소</button><button type="button" className="svs-b p" disabled={wait || !tree.nodes.has(tmp)} onClick={() => { setTo(tmp); setPick(false); }}>{goText(tree, tmp, '고르기', (n2) => `${n2}${josa(n2, '으로', '로')} 정하기`, '맨 위로 정하기')}</button></div>
       </Dlg>
     );
   }

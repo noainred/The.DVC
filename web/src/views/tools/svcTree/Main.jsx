@@ -19,7 +19,7 @@ import { readPref, writePref, shellPx } from './prefs.js';
 
 const NARROW_AT = 860;   // 본문 폭이 이보다 좁으면 시안의 400px 배치(고르는 칸을 접는다)
 const TIGHTER_AT = 1120;   // 메뉴를 편 1,440px 화면(본문 1,156px)보다도 좁다 — 비중 칸의 제목을 두 줄로 접고 이름 칸의 폭을 지킨다(svcTreeSplit.css .svp-tt)
-const TIGHT_AT = 1300;   // 오른쪽 칸이 시안보다 더 좁아 장비 표가 다 들어가지 않는 폭 — 여백과 긴 글 칸을 줄여 칸을 모두 보인다(svcTreeSplit.js fitWidth). 이보다 넓어도 서버 표가 넘치면 그 표만 맞춘다(Detail.jsx useSnug)
+const TIGHT_AT = 1300;   // 오른쪽 칸이 시안보다 더 좁아 장비 표가 다 들어가지 않는 폭 — 여백과 긴 글 칸을 줄여 칸을 모두 보인다(svcTreeSplit.js fitWidth). 이보다 넓어도 서버 표 · 하위 표가 넘치면 그 표만 맞춘다(Detail.jsx useSnug)
 const MIN_H = 440;   // 뿌리의 높이는 이보다 줄지 않는다. 좌우 칸 · 표 칸의 최소 높이는 svcTreeSplit.css 가 정하고, 모자라면 쪽이 스크롤한다
 const RETRY = 3;   // 판 번호가 어긋났을 때 트리를 다시 받는 횟수의 상한(쓰기가 끊임없이 이어지는 동안 끝없이 받지 않게)
 const useStored = (key, init) => { const [v, setV] = useState(() => init(readPref(key))); return [v, useCallback((n) => { setV(n); writePref(key, n); }, [key])]; };

@@ -3,14 +3,14 @@
  *   왼쪽 폴더 구조에서 고르면 오른쪽에 그 폴더에 할 수 있는 일이 모두 나온다. 바꾸는 즉시 저장하고, 바로 앞의 것은 아래 알림의 '되돌리기' 로 무른다.
  *   고친 것은 포탈에만 남는다 — vCenter 로는 아무것도 보내지 않는다.
  */
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import './svcSet.css';
 import { fetchJson, sendJsonStatus } from '../../../api.js';
 import { useLatest } from '../../../hooks/useLatest.js';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
 import { Ic, FolderIc2 } from './icons.jsx';
 import { API, MAIN_HASH, idOf, int, ancestorsOf, pathOf, failText } from './svcTreeText.js';
-import { indexSettings, filterSettings, settingRows, tagsOf, countHidden, hiddenAbove, upName, whereLabel, hideText, removeText, changeLine, doneText, undoAgain, failToast, closedText, olderRev, nextRev, lagging, apart, shutToast, vcStateText, q, josa } from './svcSetText.js';
+import { focusTo, nameBox, nameMoved, nameStart, indexSettings, filterSettings, settingRows, tagsOf, countHidden, hiddenAbove, upName, whereLabel, hideText, removeText, changeLine, doneText, undoAgain, failToast, closedText, olderRev, nextRev, lagging, apart, shutToast, vcStateText, q, josa } from './svcSetText.js';
 import { AskDlg, MoveDlg, PickVmDlg } from './SetDialogs.jsx';
 import { AddDlg } from './AddDlg.jsx';
 import { GearDlg, GearEditDlg, GearList } from './GearDlg.jsx';
@@ -73,14 +73,14 @@ function TreeCard({ tree, sel, opened, onSelect, onToggle, changes, narrow }) {
 }
 
 const Field = ({ label, children }) => <div className="svs-fr"><div className="lb">{label}</div><div className="ct">{children}</div></div>;
-/** 이름 적는 칸 + 단추 — Enter 로도 보낸다(한글 조합 중의 Enter 는 넘긴다). 적는 사이 남이 그 이름을 바꿨으면 적은 글을 남기고 그렇다고 알린다(from = 적기 시작했을 때의 이름). */
-function NameForm({ label, init, go, max, busy, bad, errId, onGo, placeholder }) {
-  const [v, setV] = useState(init); const [from, setFrom] = useState(init); const typed = useRef(''); // typed = 손댄 뒤 아직 저장하지 않은 글
-  useEffect(() => { if (typed.current && typed.current.trim() !== init) return; typed.current = ''; setV(init); setFrom(init); }, [init]);
-  const send = async () => { if (busy) return; if (!(await onGo(v))) return; typed.current = ''; if (!init) setV(''); };
+/** 이름 적는 칸 + 단추 — Enter 로도 보낸다(한글 조합 중의 Enter 는 넘긴다). 적는 사이 남이 그 이름을 바꿨으면 적은 글을 남기고 그렇다고 알린다. */
+function NameForm({ label, init, seen, go, max, busy, bad, errId, onGo, placeholder }) {
+  const [s, tell] = useReducer(nameBox, init, nameStart);   // 칸이 하는 일은 모두 svcSetText.js nameBox 가 정한다 · seen = 받은 모양(받을 때마다 알린다)
+  useEffect(() => { tell(['recv', init]); }, [init, seen]);
+  const send = async () => { const x = s.v; if (!busy && await onGo(x)) tell(['sent', x]); };
   return (<>
-    <div className="svs-row"><label className="in"><span className="svt-vh">{label}</span><input type="text" className="svs-in" value={v} maxLength={max || undefined} placeholder={placeholder} aria-invalid={bad || undefined} aria-describedby={bad ? errId : undefined} onChange={(e) => { typed.current = e.target.value; setV(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} /></label><button type="button" className="svs-b" disabled={busy} onClick={send}>{go}</button></div>
-    {from !== init && v.trim() !== init ? <div className="svs-er" role="status">그 사이 이름이 {q(init, '으로', '로')} 바뀌었습니다 — {q(go, '을', '를')} 누르면 적은 이름으로 바뀝니다.</div> : null}
+    <div className="svs-row"><label className="in"><span className="svt-vh">{label}</span><input type="text" className="svs-in" value={s.v} maxLength={max || undefined} placeholder={placeholder} aria-invalid={bad || undefined} aria-describedby={bad ? errId : undefined} onChange={(e) => tell(['type', e.target.value])} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} /></label><button type="button" className="svs-b" disabled={busy} onClick={send}>{go}</button></div>
+    {nameMoved(s) ? <div className="svs-er" role="status">그 사이 이름이 {q(init, '으로', '로')} 바뀌었습니다 — {q(go, '을', '를')} 누르면 적은 이름으로 바뀝니다.</div> : null}
   </>);
 }
 
@@ -89,7 +89,7 @@ function FolderCard({ tree, node, own, ownErr, onRetry, limits, narrow, busy, ba
   const kind = root ? 'vCenter' : s.portal ? '포탈에서 만든 폴더' : 'vCenter 에서 온 폴더';
   const add = (
     <Field label="하위 폴더">
-      <NameForm key={`add${node.id}`} label="새 하위 폴더 이름" init="" placeholder="새 하위 폴더 이름" go="추가" max={limits?.name} busy={!!busy} bad={bad?.k === 'add'} errId="svs-er-add" onGo={(name) => send({ op: 'folder.add', vc: node.vc, parent: node.k, name }, 'add')} />
+      <NameForm key={`add${node.id}`} label="새 하위 폴더 이름" init="" seen={tree} placeholder="새 하위 폴더 이름" go="추가" max={limits?.name} busy={!!busy} bad={bad?.k === 'add'} errId="svs-er-add" onGo={(name) => send({ op: 'folder.add', vc: node.vc, parent: node.k, name }, 'add')} />
       {er('add')}{narrow && !er('add') ? null : bad?.k === 'add' ? null : <div className="svs-s">지금 하위 폴더 {kids ? `${int(kids)}개` : '없음'} · 몇 단계든 만들 수 있습니다.</div>}
     </Field>
   );
@@ -105,7 +105,7 @@ function FolderCard({ tree, node, own, ownErr, onRetry, limits, narrow, busy, ba
     <section ref={cardRef} tabIndex={-1} className="svs-cd svs-right" aria-label="고른 폴더">
       {head}
       <Field label="이름">
-        <NameForm key={`nm${node.id}`} label="폴더 이름" init={node.n} go="이름 저장" max={limits?.name} busy={!!busy} bad={bad?.k === 'name'} errId="svs-er-name" onGo={(name) => send({ op: 'folder.rename', vc: node.vc, k: node.k, name }, 'name')} />
+        <NameForm key={`nm${node.id}`} label="폴더 이름" init={node.n} seen={tree} go="이름 저장" max={limits?.name} busy={!!busy} bad={bad?.k === 'name'} errId="svs-er-name" onGo={(name) => send({ op: 'folder.rename', vc: node.vc, k: node.k, name }, 'name')} />
         {er('name') || (s.portal || (narrow && s.was === undefined) ? null : <div className="svs-s">vCenter 에서의 이름: {s.was ?? node.n}</div>)}
       </Field>
       <Field label="위치"><div className="svs-row" style={{ gap: '8px 12px' }}><span className="t" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{whereLabel(upName(tree, node))}</span><button type="button" className="svs-b" disabled={!!busy} onClick={() => open('move')}>옮기기…</button></div></Field>
@@ -203,8 +203,8 @@ export function Settings({ onBack, title, nav, setNav }) {
   const back = useRef(null); const retryRef = useRef(null);
   useEffect(() => {
     const el = back.current; if (busy || !el) return; const at = document.activeElement; if (at && at !== document.body && !(at === el && el.disabled)) { if (at !== el) back.current = null; return; }   // 잠긴 단추는 아직 초점을 쥐고 있어도 곧 잃는다
-    if (el.isConnected && !el.disabled) el.focus({ preventScroll: true }); else if (!el.isConnected) { back.current = null; cardRef.current?.focus({ preventScroll: true }); } else retryRef.current?.focus({ preventScroll: true });   // 다시 받지 못해 단추가 모두 잠겼다
-  }, [busy, data, own, dlg, err]);
+    const to = focusTo({ here: el.isConnected, off: el.disabled, err: !!err, late, dlg: !!dlg }); if (to === 'card') back.current = null; ({ el, card: cardRef.current, retry: retryRef.current })[to]?.focus({ preventScroll: true });
+  }, [busy, data, own, dlg, err, late]);
 
   /**
    * 바꾸는 요청 하나 — 되면 알림을 띄우고 다시 받는다. where = 실패한 까닭을 적을 자리('' = 아래 알림). 돌려주는 값: 됐는가.
@@ -256,7 +256,7 @@ export function Settings({ onBack, title, nav, setNav }) {
   const gone = !!dlg && !!data && !dialog;
   useEffect(() => { if (!gone) return; setDlg(''); setToast((c) => shutToast(c, dErr && bad?.code !== 'changed' && bad?.code !== NOT_FRESH ? dErr : closedText(about.current, dlg === 'edit'))); if (dErr) setBad(null); }, [gone, dErr, bad, dlg]);   // 거절된 까닭(changed) · ‘받고 있습니다’ 는 다시 누를 창이 없으니 옮기지 않는다
   // 창을 닫았는데 초점이 쪽 맨 앞으로 떨어졌으면(열었던 단추가 없어졌거나 다시 받는 동안 잠겨 있다) 그 단추로, 안 되면 고른 폴더 칸으로 돌려준다
-  useEffect(() => { const el = opener.current; if (dlg || !el) return; opener.current = null; if (document.activeElement && document.activeElement !== document.body) return; (el !== document.body && el.isConnected && !el.disabled ? el : cardRef.current)?.focus({ preventScroll: true }); }, [dlg]);
+  useEffect(() => { const el = opener.current; if (dlg || !el) return; opener.current = null; const at = document.activeElement; if (at && at !== document.body && at !== el) return; const ok = el !== document.body && el.isConnected && !el.disabled; (ok ? el : cardRef.current)?.focus({ preventScroll: true }); back.current = ok ? el : null; }, [dlg]);   // back = 새 모양을 받으면 그 단추가 잠길 수 있다(할 것이 없어졌다) — 위 효과가 이어서 본다
   return (
     <div ref={rootRef} className={`svt svs${one ? ' svs-one' : ''}${narrow ? ' svs-nar' : ''}`}>
       <div className="svt-crumb">{onBack ? <button type="button" onClick={onBack}>특수 기능</button> : '특수 기능'} › <a href={MAIN_HASH}>{title}</a> › 설정</div>

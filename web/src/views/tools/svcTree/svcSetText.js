@@ -190,6 +190,25 @@ export function olderRev(...revs) {
 export const nextRev = (rev, ok, r) => (ok && r?.prev && r.prev === rev ? { rev: r.rev, behind: false } : { rev, behind: !!(ok || r?.applied || r?.error === 'changed') });
 /** 폴더 안 장비 목록이 화면보다 옛 판인가 — 화면을 새로 받은 뒤 목록이 올 때까지의 틈. 이때 보내면 목록의 옛 판이 함께 가 또 거절된다. */
 /** 두 판이 서로 다른 시작 표의 것인가 — 화면을 받은 뒤 포탈이 다시 시작됐다(저장소를 새로 들인 것도). 어느 쪽이 새것인지는 번호로 알 수 없다. */
+/**
+ * 초점을 어디로 돌려주나 — 누른(열었던) 단추가 el 일 때. 'el' 그 단추 · 'card' 고른 폴더 칸(없어졌거나, 다 받은 뒤에도 잠겨 있다 — 할 것이 없어졌다) · 'retry' ‘다시 받기’ · '' 아직(받는 동안 · 창이 쥐고 있다).
+ */
+export const focusTo = ({ here, off, err, late, dlg }) => (!here ? 'card' : !off ? 'el' : dlg ? '' : err ? 'retry' : late ? '' : 'card');
+/** 저장되는 이름의 꼴(서버의 cleanFolderName 과 같이 자모를 합치고 앞뒤 빈칸을 뺀다). */
+export const asName = (v) => String(v ?? '').normalize('NFC').trim();
+/**
+ * 이름 칸의 상태 하나 — 칸이 하는 일을 여기서만 정한다(표시를 여럿 두고 화면에서 맞추면 순서마다 어긋난다).
+ *   v = 칸의 글 · name = 받은 이름 · base = 지금 이름이라고 아는 것(받은 이름 · 내가 저장한 이름) · mine = 적는 중인가(글이 base 와 다르다 — 비운 것 · 끝의 빈칸도 적는 중이다) · known = 이 칸이 아는 이름들.
+ * 일: type 적음 · recv 새 모양을 받음(이름이 그대로여도 온다 — 새 모양이 오기 전에 되돌리면 받은 이름이 처음과 같다) · sent 저장됨(보낸 글). 새 하위 폴더 칸은 이름이 늘 '' 이고, 저장하면 비운다.
+ */
+export const nameStart = (name) => ({ v: name, name, base: name, mine: false, known: [name] });
+export function nameBox(s, [what, x]) {
+  if (what === 'type') return { ...s, v: x, mine: x !== s.base };
+  if (what === 'recv') return !s.mine || s.v === x ? nameStart(x) : { ...s, name: x, base: x, known: x === s.name ? s.known : s.known.includes(x) ? [x] : s.known };   // 적는 중이면 글은 남긴다
+  const saved = s.name ? asName(x) : ''; const mine = s.v !== x; return { ...s, v: mine || s.name ? s.v : '', base: saved, mine, known: [...s.known, s.name, saved] };   // 보내는 동안 이어 적은 글은 남긴다
+}
+/** 남이 바꾼 이름인가 — 아는 이름이 아니고 적은 글과도 다르다. 내가 저장한 이름을 ‘그 사이 바뀌었다’ 고 하지 않는다. */
+export const nameMoved = (s) => !s.known.includes(s.name) && asName(s.v) !== s.name;
 export const apart = (a, b) => !!a && !!b && olderRev(a, b) === '-';
 export const lagging = (page, list) => !!page && !!list && list !== page && olderRev(page, list) !== page;
 export const vcStateText = (s) => STATE_TEXT[s] || '';
