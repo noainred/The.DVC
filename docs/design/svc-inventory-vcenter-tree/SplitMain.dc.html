@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>S0 개요 — 좌우로 나눈 서비스 인벤토리</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0a0e17}
+button{font-family:inherit;cursor:pointer;color:inherit}
+input{font-family:inherit}
+.bt{display:inline-flex;align-items:center;gap:6px;height:32px;box-sizing:border-box;padding:0 12px;background:transparent;color:#c8d6e8;border:1px solid #2c3b5a;border-radius:8px;font-size:13px;white-space:nowrap}
+.bt.k{background:#1a2236;color:#e6edf6;font-weight:600}
+.bt.cp{background:rgba(59,130,246,.14);border-color:#3b82f6;color:#e6edf6;font-weight:600}
+.seg{display:inline-flex;height:32px;box-sizing:border-box;border:1px solid #2c3b5a;border-radius:8px;overflow:hidden;font-size:13px}
+.seg span{display:inline-flex;align-items:center;padding:0 12px;color:#9fb0c9;white-space:nowrap}
+.seg .on{background:#2563eb;color:#fff;font-weight:600}
+.fi{display:flex;align-items:center;gap:7px;height:32px;box-sizing:border-box;padding:0 10px;border:1px solid #2c3b5a;border-radius:8px;color:#7a8aa6;font-size:13px;background:#0e1524;min-width:0}
+.pane{background:#0e1524;border:1px solid #1f2b45;border-radius:12px;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid #1b2740;font-size:12px;color:#9fb0c9;font-weight:600;flex:none}
+.sc{overflow-y:auto}
+.sc::-webkit-scrollbar{width:10px;height:10px}
+.sc::-webkit-scrollbar-thumb{background:#33466b;border-radius:999px;border:2px solid #0e1524}
+.r{display:flex;align-items:center;height:32px;gap:6px;padding:0 10px 0 4px;border-radius:7px;font-size:13px;white-space:nowrap;color:#dbe5f2}
+.r:hover{background:rgba(59,130,246,.07)}
+.r.sel{background:rgba(59,130,246,.2);box-shadow:inset 0 0 0 1px rgba(96,165,250,.55);color:#fff;font-weight:600}
+.r .tw{width:18px;display:inline-flex;justify-content:center;color:#8b9bb4;flex:none}
+.r .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .ct{flex:none;font-variant-numeric:tabular-nums;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r.cpr .nm{font-weight:600}
+.r .w{color:#fcd34d;font-size:11.5px;flex:none;font-weight:400}
+.sq{width:10px;height:10px;border-radius:3px;flex:none;margin:0 2px}
+.fo{color:#7f93b3;display:inline-flex;flex:none}
+.ch{margin-left:13px;padding-left:7px;border-left:1px solid #1b2740}
+.sm{min-width:0;padding:7px 12px;background:#131c30;border:1px solid #1f2b45;border-radius:10px;flex:1 1 0}
+.sm .l{font-size:11.5px;color:#9fb0c9}
+.sm .v{font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.25;white-space:nowrap}
+.sm .v span{font-size:12px;color:#9fb0c9;font-weight:500;margin-left:3px}
+.sm .v i{font-style:normal;font-size:11.5px;font-weight:400;color:#8b9bb4;margin-left:6px}
+.tab{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px;margin-right:18px;font-size:13.5px;color:#9fb0c9;border-bottom:2px solid transparent;box-sizing:border-box;white-space:nowrap}
+.tab.on{color:#fff;font-weight:600;border-bottom-color:#3b82f6}
+.tab i{font-style:normal;font-size:12px;color:#8b9bb4;font-weight:400}
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.t th{position:sticky;top:0;background:#0e1524;text-align:left;padding:8px 12px;border-bottom:1px solid #22304d;white-space:nowrap;font-weight:600;color:#9fb0c9;font-size:12px;z-index:1}
+.t td{padding:7px 12px;border-bottom:1px solid #18233a;white-space:nowrap;color:#dbe5f2;vertical-align:middle}
+.t .n{text-align:right;font-variant-numeric:tabular-nums}
+.t .u{color:#8b9bb4;font-size:12px}
+.t .dim{color:#7a8aa6}
+.t a{color:#7fb2ff;text-decoration:none}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.kd{display:inline-flex;align-items:center;gap:6px;color:#c8d6e8}
+.bar{display:flex;gap:2px}
+.bar span{height:22px;border-radius:4px;display:flex;align-items:center;padding:0 7px;box-sizing:border-box;font-size:12px;font-weight:700;color:#0a0e17;white-space:nowrap;min-width:0;overflow:hidden}
+.lg{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:#c8d6e8;margin-top:6px}
+.lg i{font-style:normal;color:#8b9bb4}
+.shb{display:flex;align-items:center;gap:10px}
+.shb .tr{flex:1 1 auto;height:8px;border-radius:999px;background:rgba(59,130,246,.14);overflow:hidden;display:block;min-width:60px}
+.shb .tr span{display:block;height:8px;border-radius:999px}
+.shb .pc{flex:0 0 34px;text-align:right;font-size:12px;color:#c8d6e8;font-variant-numeric:tabular-nums}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:12px;padding:12px 16px;font-size:13px;line-height:1.6}
+.fig{border:1px solid #2c3b5a;border-radius:14px;background:#0a0e17;overflow:hidden;position:relative}
+.cr{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#9fb0c9;min-width:0;white-space:nowrap;overflow:hidden}
+.cr b{color:#7fb2ff;font-weight:500}
+.dt{border-collapse:separate;border-spacing:0;overflow:clip;width:100%}
+.dt th,.dt td{padding:9px 10px;text-align:left;vertical-align:top;font-size:13px}
+.dt tbody td{border-top:1px solid #1f2a40;color:#c8d6e8}
+.dt thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600;white-space:nowrap}
+.u2{padding:1px 8px;border-radius:999px;background:rgba(59,130,246,.18);color:#93c5fd;font-size:11px;font-weight:600;white-space:nowrap}
+.m2{padding:1px 8px;border-radius:999px;background:rgba(245,181,68,.16);color:#f5b544;font-size:11px;font-weight:600;white-space:nowrap}
+.cd{background:#101829;border:1px solid #1f2b45;border-radius:14px;padding:16px 18px}
+.cd h2{margin:0 0 8px;font-size:15px}
+.cd ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:#c8d6e8;font-size:13px;line-height:1.5}
+</style>
+</helmet>
+<div style="min-height: 1200px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased">
+<div style="padding: 28px 28px 40px"><div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; line-height: 1.5">
+<div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center"><h1 style="margin: 0; font-size: 24px; font-weight: 700">서비스 인벤토리 — 좌우로 나눈 화면</h1><span class="m2">컨펌 전 · 2026-12-23</span><span class="u2">법인별 보기(2판) 위에 얹는 틀 바꾸기</span></div>
+<div style="color: #c8d6e8; border-left: 2px solid #3b82f6; padding-left: 10px; max-width: 1040px">“지금 실제로 사용해보니까, 상단 메뉴가 너무 길어서 세부 내용이 잘 안보이고, 세부내용 보이는 영역이 너무 작아” · “폴더 구조를 좌측으로 빼고, 우측에 선택한 폴더의 VM/baremetal 등의 인프라 자원을 보여주는 구조로 개선”</div>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px">
+<div class="cd"><h2>무엇이 바뀌나</h2><ul><li>위쪽 높이 — 약 270px → 약 90px(1440×900 · 그림에서 잰 값).</li><li>장비 표가 남은 높이를 모두 씁니다 — 이 그림에서 14줄(지금 화면의 줄 수는 재지 않았습니다).</li><li>폴더 구조는 왼쪽 칸에 늘 보이고, 오른쪽은 고른 줄의 자원만 씁니다.</li><li>트리에 붙어 있던 비중 막대와 합계 칸은 오른쪽의 ‘하위 폴더’ 탭과 한 줄 막대로 옮깁니다 — 없어지는 값은 없습니다.</li></ul></div>
+<div class="cd"><h2>이번에 그린 것과 안 그린 것</h2><ul><li>그린 것 — S1 본 화면(폴더를 고른 모습 · 아무것도 고르지 않은 모습), S2 400px.</li><li>아직 안 그린 것 — 추가 자료를 켠 모습 · 한 법인을 고른 모습 · 못 읽음 · 찾는 중 · ‘하위 폴더’ 탭을 연 모습. 방향을 정해 주시면 이어서 그립니다.</li><li>설정 화면은 바꾸지 않습니다.</li><li>이름 · 수치는 모두 예시입니다.</li></ul></div>
+</div>
+<div class="cd" style="padding: 0; overflow: hidden"><table class="dt"><thead><tr><th>번호</th><th>정할 것</th><th>이렇게 그렸습니다</th><th>구분</th></tr></thead><tbody><tr><td style="white-space: nowrap; color: #8b9bb4">61</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">화면 틀</td><td>왼쪽 <b>폴더 칸</b>(법인 › vCenter › 폴더) + 오른쪽 <b>고른 줄의 자원</b>. 화면 아래에 붙어 있던 ‘고른 서비스’ 칸은 없어지고 오른쪽 칸이 그 일을 합니다.</td><td><span class="u2">요청</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">62</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">위쪽</td><td>두 줄만 — ① 제목 · 전체 합계 한 줄 글 · CSV · 설정 ② 법인 고르기 · 찾기 · 보기(모두 / VM 만 / 물리 서버만) · 꺼진 VM 포함 · 추가 자료. 큰 숫자 · 위 막대 · 카드 세 개(vCPU · 메모리 · 디스크)는 없앱니다. 조작은 지금과 같은 것들이고 새로 생기는 것은 없습니다.</td><td><span class="u2">요청</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">63</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">왼쪽 줄에 보이는 것</td><td>이름과 수 하나(보기가 ‘물리 서버만’ 이면 물리 서버 수, 아니면 VM 수). 비중 막대 · 물리 서버 · vCPU · 메모리 · 디스크 칸은 오른쪽으로 옮깁니다.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">64</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">오른쪽 위</td><td>경로(누르면 그 위 줄로) · 이름 · 요약 여섯 칸(VM · 물리 서버 · vCPU · 메모리 · 디스크 · 올라간 호스트) — 지금 아래 칸의 요약과 같은 값입니다.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">65</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">비중 막대</td><td>고른 줄의 <b>바로 아래</b>(법인이면 vCenter, vCenter · 폴더면 하위 폴더)를 한 줄 막대로. 조각을 누르면 그 줄을 고릅니다. 하위가 없으면 막대 줄은 나오지 않습니다.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">66</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">오른쪽 탭</td><td>‘장비’(기본 · 하위 폴더의 것까지 — 지금과 같음)와 ‘하위 폴더’(비중 · VM · 물리 서버 · vCPU · 메모리 · 디스크 표 — 지금 트리의 칸들). 법인을 고르면 둘째 탭 이름은 ‘vCenter’ 입니다.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">67</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">아무것도 고르지 않은 때</td><td>오른쪽은 전체(또는 고른 법인)의 요약 + 법인 표(한 법인을 고른 동안은 vCenter 표). 장비 표는 줄을 골라야 나옵니다(지금도 같음).</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">68</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">추가 자료</td><td>켜면 오른쪽 표(장비 · 하위 폴더)에 칸이 붙습니다. 왼쪽 폴더 칸에는 붙지 않습니다 — 왼쪽이 넓어지지 않게.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">69</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">왼쪽 칸의 폭</td><td>320px 고정. 이름이 길면 줄임표 + 올리면 전체 이름. 경계를 끌어 넓히는 기능은 넣지 않습니다(넣기를 원하시면 말씀해 주세요).</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">70</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">400px</td><td>폴더 칸은 ‘지금 고른 경로’ 단추로 접어 두고, 누르면 펼쳐집니다. 줄을 고르면 접힙니다.</td><td><span class="m2">제안</span></td></tr><tr><td style="white-space: nowrap; color: #8b9bb4">71</td><td style="white-space: nowrap; font-weight: 600; color: #e6edf6">그대로 두는 것</td><td>법인 고르기 · ✕ · 미지정 · 합친 줄 · 못 읽음 표시(결정 47 ~ 60), 찾기(결과는 왼쪽 칸에), CSV, 설정 화면, 추가 자료의 종류, 정렬. 서버 응답도 그대로 씁니다(새 수집 없음).</td><td><span class="u2">유지</span></td></tr></tbody></table></div>
+<div class="cd" style="border-color: #f472b6"><h2>먼저 알려 드릴 것</h2><ul><li>법인별 보기(2판 · 컨펌 완료)는 구현이 끝나 검증 중이고 아직 릴리스 전입니다. 이 틀 바꾸기를 컨펌하시면 같은 화면을 다시 짜게 됩니다 — 법인별 보기를 먼저 릴리스할지, 이 틀과 합쳐 한 번에 낼지는 정해 주셔야 합니다.</li><li>‘제안’ 8줄은 제가 정한 것이라 바꾸라고 하시면 바꿉니다. 컨펌하신 뒤에는 이 시안 그대로 구현합니다.</li></ul></div>
+</div></div>
+</div>
+</x-dc>
+</body>
+</html>
