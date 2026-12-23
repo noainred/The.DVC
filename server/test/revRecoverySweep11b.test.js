@@ -78,6 +78,8 @@ const TABLE = {
   // 읽기 오류 표지는 서비스 맵 저장소의 것을 503 본문에 옮겨 싣는 것이다(11c 화면 안내). sharedInputRev 는 입력 다시 읽기 횟수(파일이 아니다) ·
   //   응답 열쇠의 저장소 조각은 서비스 맵 storeRev(bump — 위 행)다.
   'routes/api/svcInventory.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'storeRev', 'servicemap/store.js'] },
+  // v3.123: vaultGen — 연 키볼트 파일의 번호(응답 캐시 열쇠가 아니라 own.js 가 ‘내가 맞춰 둔 그 파일인가’ 를 묻는 값). 읽지 못하면 손잡이를 놓아 0 이 되고, 다시 열면 언제나 새 번호다.
+  'keyvault/db.js': { how: 'bump', evidence: ['keyvaultStore.test.js', 'vaultGen'] },
   'svcmon/trial.js': { how: 'not-gen', evidence: null },
   'invarchive/service.js': { how: 'not-gen', evidence: null },   // v3.86 settingsRev(s) — 인자로 받은 설정의 판 표지(assetmail 과 같은 모양 · 모듈 상태 없음)
   'assetmail/service.js': { how: 'not-gen', evidence: null },   // settingsRev(s) — 인자로 받은 설정의 판 표지(해시 · 모듈 상태 없음). 회복 뒤에는 저장된 판을 다시 읽어 표지가 바뀐다   // latestGeneration(rows) — 점검 결과 행에서 마지막 회차를 고르는 순수 함수

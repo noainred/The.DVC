@@ -96,7 +96,7 @@ export function accountStopText(stop) {
 
 /** 비밀번호 나이 · 교체 예정 글자. 모르면 '—'(0 으로 지어내지 않는다). */
 export function passwordAgeText(a, now = Date.now()) {
-  if (!a || !a.hasPassword) return '저장하지 않음';
+  if (!a || !a.hasPassword) return a?.passwordLost ? '풀지 못함' : '저장하지 않음';
   const age = Number.isFinite(a.pwAgeDays) ? `${a.pwAgeDays}일 전 등록` : '등록 시각 모름';
   if (a.rotateDue) return `${age} · 교체 예정일이 지났습니다`;
   if (a.rotateBy) {

@@ -289,6 +289,34 @@ test('유실 없음 — 인출 → 시작 요청 → 승인 → 실행 → 회�
   assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-result']);
 });
 
+test('저장할 수 없는 엣지 — 바꾼 비밀번호를 자기 등록부에 적을 수 없으면 시작 요청을 보내기 전에 그만둔다(서버 그대로 · 중앙은 대기로 · 문구는 중앙의 고정 문구) · 저장할 수 있으면 실행하고 갱신한다', async () => {
+  const BM = await import('../src/bmstor/registry.js'); const KDB = await import('../src/keyvault/db.js'); const DB = path.join(tmp, 'keyvault.db');
+  assert.equal(BM.saveBmServer({ name: 'edge-own', host: '10.7.9.9', port: 22, username: 'root', password: OLD, mounts: ['/'] }).ok, true); const good = fs.readFileSync(DB);
+  const job = (over = {}) => E.enqueueEdgeJob('edge-a', over.kind || 'change', { credSync: true, targets: [{ key: 'x:sg', channel: 'ssh', family: 'linux', kind: 'bm-linux', host: '10.7.9.9', port: 22, want: ['root'], opts: {} }], ...over.args }, { targets: { 'x:sg': { tries: [{ account: 'root', value: OLD }], rootTries: [], plan: { [over.account || 'root']: 'New#Value-Sg1' }, verify: [] } } });
+  const brk = () => { KDB.dropVaultDb(); for (const x of ['-wal', '-shm', '']) fs.rmSync(DB + x, { force: true }); fs.writeFileSync(DB, 'garbage'.repeat(3000)); };
+  const warn = console.warn; console.warn = () => {};
+  try {
+    reset(); servers.set('x:sg', { root: OLD }); BM.listBmServersRaw(); brk(); seenPaths.length = 0; let p = job();
+    const last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce()); assert.equal(last.ok, false); assert.equal(last.notStarted, true); assert.match(last.error, /저장할 수 없습니다: 키볼트 저장소/);
+    let r = await p; assert.equal(r.ok, false); assert.equal(r.notSent, true); assert.equal(r.afterGo, undefined, '승인 전이라 결과 모름이 아니다'); assert.match(r.reason, /자기 포탈에 저장할 수 없어 실행하지 않았다/); assert.match(r.reason, /그 엣지의 서버 등록부\(설정 › 키볼트\)를 쓰지 못했습니다\(그 엣지의 키볼트 화면이 까닭을 말합니다/, '엣지가 보낸 저장처와 까닭 코드로 어디를 고칠지 말한다');
+    assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-result'], '시작 승인을 받지 않는다'); assert.equal(touched('x:sg'), 0);
+    // 저장할 것이 없는 묶음(저장된 계정이 다름 · 갱신을 끈 회차 · 점검)은 막지 않는다
+    for (const o of [{ account: 'ops' }, { args: { credSync: false } }, { kind: 'precheck' }]) assert.equal(await W.storeBlocksJob({ kind: o.kind || 'change', args: { credSync: true, targets: [{ key: 'x:sg', kind: 'bm-linux', host: '10.7.9.9', port: 22 }], ...o.args }, secretArgs: { targets: { 'x:sg': { plan: { [o.account || 'root']: 'n' } } } } }), null, JSON.stringify(o));
+    KDB._resetVaultDbForTest(); fs.writeFileSync(DB, good); p = job(); await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce()); r = await p; assert.equal(r.ok, true); assert.deepEqual(r.result.credsync, { updated: 1, skipped: 0, failed: 0, reasons: {}, unsaved: [] }); assert.equal(BM.listBmServersRaw()[0].password, 'New#Value-Sg1');
+  } finally { console.warn = warn; KDB._resetVaultDbForTest(); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); }
+});
+
+test('엣지가 바꾼 비밀번호를 자기 등록부에 저장하지 못했다고 회신하면(확인은 통과했는데 그 사이 디스크가 참) — 그 법인의 다음 묶음은 내보내지 않는다 · 메모에 까닭과 할 일', async () => {
+  const BM = await import('../src/bmstor/registry.js'); const REG = path.join(tmp, 'bm-storage.json');
+  reset(); setSettings({ batchSize: 1, concurrency: 1, waves: [100], twoPerson: false }); const rows = fleet(2, 'u', 'edge:edge-a'); const op = await mk('엣지 저장 실패', rows);
+  for (const r of rows) assert.equal(BM.saveBmServer({ name: r.name, host: r.ip, port: 22, username: 'root', password: OLD, mounts: ['/'] }).ok, true);
+  const drive = async (h) => { let done = false; h.done.then(() => { done = true; }, () => { done = true; }); while (!done) { await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce()); await sleep(5); } await h.done; };
+  await drive(await R.startPrecheck(op.id)); const plan = await R.makePlan(op.id, {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan));
+  const mv = fs.renameSync; const err = console.error; console.error = () => {}; fs.renameSync = (a, b) => { if (b === REG) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return mv(a, b); };
+  try { await drive(await R.startWave(op.id, { by: 'alice', ackAttention: true })); } finally { fs.renameSync = mv; console.error = err; for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id); }
+  assert.deepEqual(rows.map((r) => servers.get(r.key)._changes || 0).sort(), [0, 1], '한 대만 바뀌었다'); const { note } = await O.opRow(op.id); assert.match((await O.opView(op.id)).unsaved.text, /^바뀐 비밀번호를 포탈에 저장하지 못한 서버 1대 — .*재검증/); assert.match(note, /‘edge-a’ 가 바꾼 비밀번호를 자기 등록부에 저장하지 못해 이 법인의 다음 서버는 바꾸지 않았습니다/);
+});
+
 test('유실표 — 인출 응답 유실: 엣지는 묶음을 모른다 · 중앙은 시작 시한 뒤 "가져가지 않음"(결과 모름이 아니다) · 서버에 아무것도 가지 않는다', async () => {
   reset(); servers.set('x:w1', { root: OLD }); seenPaths.length = 0;
   mock.timers.enable({ apis: ['setTimeout'] });   // 중앙의 시작 시한만 손으로 넘긴다(가짜 시계는 큐의 setTimeout 에만 쓰인다 — 소켓은 진짜)

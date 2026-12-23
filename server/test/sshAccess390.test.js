@@ -215,7 +215,7 @@ test('③ 키 바꿔치기 감시 — 디스크 파일이 포탈이 쓴 내용�
   // 사람이 ‘받아들이기’ — 디스크가 새 기준. 그래도 원문 ↔ 지문이 다른 키는 첫 사용 대조가 막는다(두 번째 겹)
   assert.equal(SVC.reloadKeyStore({ by: 'own' }).ok, true);
   assert.equal(KS.tamperedKeyIds().length, 0, '표지를 풀었다');
-  assert.equal(REFS.resolveOsAuth(srv, { feature: 'bm-usage' }).code, 'key-tampered', '원문이 지문과 다르다');
+  { const r = REFS.resolveOsAuth({ ...srv, username: 'mon' }, { feature: 'bm-usage' }); assert.equal(r.code, 'key-tampered', '원문이 지문과 다르다'); assert.ok(r.keyFingerprint); assert.equal(r.username, 'mon', '실패에도 그 로그인 이름을 싣는다 — 정지 기록이 같은 자격으로 남는다'); }
   fs.writeFileSync(file, orig);
   assert.equal(SVC.reloadKeyStore({ by: 'own' }).ok, true);
   assert.equal(REFS.resolveOsAuth(srv, { feature: 'bm-usage' }).ok, true, '원래대로 되돌리면 풀린다');
@@ -291,6 +291,15 @@ test('⑤ 서버의 키 고르기 — 폴더 밖 키 409 · 고른 키로 접속
   const rd2 = await SVC.readInstalledKeys({ serverId: s.id, oncePassword: 'Once-Pw-77', by: 'own' });
   assert.equal(rd2.ok, true, JSON.stringify(rd2)); assert.equal(rd2.via, 'password-once');
   for (const f of fs.readdirSync(DIR)) if (f.endsWith('.json')) assert.equal(fs.readFileSync(path.join(DIR, f), 'utf8').includes('Once-Pw-77'), false, `${f} 에 1회 비밀번호가 없다`);
+  // 키볼트 단계 1 점검(o): 키만 있는 공통 계정을 쓰는 서버의 (쓰지 않는) 저장 비밀번호를 못 읽어도 — 1회 비밀번호는 root 가 아니라 그 계정 이름으로 간다
+  const accR = KS.saveAccount({ name: 'once-acc', kind: 'os', corp: 'vcA', username: 'once-user', keyRef: kA.id }); assert.equal(accR.ok, true, JSON.stringify(accR)); const acc = accR.account;
+  const s2 = BM.saveBmServer({ name: 'bm-once', host: '127.0.0.1', port: SSHD.port, username: 'root', mounts: ['/'], vcenterId: 'vcA', password: 'Pw-Old-2', credRef: acc.id, bindApproved: true }).server;
+  const KDB = await import('../src/keyvault/db.js'); const again = () => { VAULT.saveSecretsPolicy({ mode: 'plain' }); BM.listBmServersRaw(); VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); };
+  const good2 = (KDB._resetVaultDbForTest(), fs.readFileSync(KDB.FILE())); fs.writeFileSync(KDB.FILE(), 'x'.repeat(9000)); again();
+  try {
+    assert.equal(BM.listBmServersRaw().find((x) => x.id === s2.id).vaultIssue, 'vault-unreadable', '전제');
+    const rd3 = await SVC.readInstalledKeys({ serverId: s2.id, oncePassword: 'Once-Pw-77', by: 'own' }); assert.equal(rd3.ok, true, JSON.stringify(rd3)); assert.equal(rd3.username, 'once-user');
+  } finally { KDB._resetVaultDbForTest(); fs.writeFileSync(KDB.FILE(), good2); again(); BM.removeBmServer(s2.id); KS.removeAccount?.(acc.id); }
   SSHD.st.password = null;
   // 사용 기록 — 연결 시험(conn-test)으로 남았다 · 파일에는 비밀이 없다
   const u = US.keyUsageView({ fingerprint: ED_S.fingerprint });
@@ -654,4 +663,18 @@ test('⑰ 반증 2차 — 예약 복원은 적용 시점 파일과 다시 합친
   KS.markKeyIntegrity(kA.id, false);
   assert.equal((await SVC.chooseServerKey({ serverId: s.id, keyId: kA.id, expectAddr: addr, by: 'own' })).code, 'key-tampered');
   KS.markKeyIntegrity(kA.id, true);
+});
+
+test('⑱ 1회 비밀번호 — 법인 공통 계정을 물려받은 서버도 화면이 보이는 그 계정 이름으로 간다(서버 칸 기본값 root 가 아니다) · 키만 있는 공통 계정도', async () => {
+  SSHD.st.allow = null; SSHD.st.password = 'Once-Pw-88'; const k = KS.addKey({ name: 'once-inh-key', privateKey: F.ed25519Key().pem, folderCorp: 'vcB' }, { by: 'own' }); assert.equal(k.ok, true, k.reason);
+  const ids = [];
+  try {
+    for (const [name, cred] of [['once-inh-pw', { password: 'Acc-Pw-1' }], ['once-inh-ko', { keyRef: k.key.id }]]) {
+      const acc = KS.saveAccount({ name, kind: 'os', corp: 'vcB', os: 'linux', username: 'monitor', ...cred }, { by: 'own' }); assert.equal(acc.ok, true, acc.reason); assert.equal(ST.setAssign('vcB', 'linux', { account: acc.account.id, auth: '' }, { by: 'own' }).ok, true);
+      const s = BM.saveBmServer({ name, host: '127.0.0.1', port: SSHD.port, mounts: ['/'], vcenterId: 'vcB', os: 'linux' }).server; ids.push(s.id); assert.equal(BM.setBmServerInherit(s.id).ok, true);
+      assert.equal((await SVC.buildView()).servers.find((x) => x.id === s.id).username, 'monitor', '전제 — 화면이 보이는 계정');
+      SSHD.st.seen.length = 0; const rd = await SVC.readInstalledKeys({ serverId: s.id, oncePassword: 'Once-Pw-88', by: 'own' }); assert.equal(rd.ok, true, JSON.stringify(rd));
+      assert.deepEqual([name, rd.username, ...new Set(SSHD.st.seen.filter((x) => x.method === 'password').map((x) => x.username))], [name, 'monitor', 'monitor']);
+    }
+  } finally { for (const id of ids) BM.removeBmServer(id); ST.setAssign('vcB', 'linux', null, { by: 'own' }); SSHD.st.password = null; }
 });

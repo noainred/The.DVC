@@ -20,7 +20,7 @@ import { classifyLoadReason, loadReasonWhere } from './atomicWrite.js';
 // 결정(78 남긴 것 ①): 읽기 단계 실패(read-error)와 parse 실패(corrupt)를 가르는 판정은 공용 읽기 하나다(판정 사본 금지).
 //   jsonFileLoad 가 아니라 순수 단계(jsonFileRead)에서 가져온다 — jsonFileLoad → settingsLoadError → registryCore 라 바로 가져오면 import 순환이다.
 import { makeJsonFileReader, READ_RETRY_MS } from './jsonFileRead.js';
-import { fileMissing } from './fileMissing.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검의 '보존본만 남음' 표시 판정(ENOENT 만 없음 — existsSync 금지 · 134회차)
+import { fileMissing, openProblem } from './fileMissing.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검의 '보존본만 남음' 표시 판정(ENOENT 만 없음 — existsSync 금지 · 134회차)
 
 /*
  * 결정 D1(2026-12-17 · 76~105 반증 1인 A1 성능 관찰): 서비스 점검 한 번에 'settings-files' · 'registry-files' 두 행이 파일 없는 항목마다
@@ -57,7 +57,7 @@ export function corruptOnlyReason(file) {
 /**
  * 로드 오류 상태(`registryLoadError()` 의 원천). 설정 pull 라우트(routes/central.js)가 이 값을 보고 503 으로 답한다 —
  *   빈 목록을 ok:true 로 내려보내면 엣지가 장비 목록·스냅샷을 통째로 지운다. 저장이 성공하면 `clear()`.
- * @param {{ label?:string, file?:(string|(() => string)) }} [opts]
+ * @param {{ label?:string, file?:(string|(() => string)), mustOpen?:boolean }} [opts]  mustOpen — 저장이 파일의 못 푼 암호문을 확인한다(keepLostSeals 를 쓰는 등록부만 — 아래 writeRefusal)
  *   결정(76~105 남긴 것 · 2026-11-20) A1: `label`(사람이 읽는 이름)을 주면 서비스 점검의 '장비 등록부 파일' 행(표시 전용)에 등록된다 —
  *   `file` 은 등록부 파일 경로(글자 또는 호출 시점에 계산하는 함수 — 테스트가 CONFIG_DIR 를 바꿀 수 있다). label 이 없으면 등록하지 않는다(예전과 같다).
  * @returns {{ get:() => (null|{at:number, reason:string}), set:(reason:any) => object, clear:() => void, checkCorruptOnly:(file:string) => void }}
@@ -113,15 +113,19 @@ export function makeLoadError(opts = {}) {
      * 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(라우트 409 — 설정 파일의 settings-unreadable 과 같은 뜻). 손상(보존본으로 옮김)은 거절하지 않는다 —
      *   관리자 저장이 새 등록부를 만드는 v2.612 규약 그대로다(자동 경로는 autoWriteRefusal 이 따로 막는다). 읽기 오류는 원본이 그 자리에 있어
      *   원자적 쓰기(rename)가 그 원본을 **보존본도 없이** 덮는다 — 그래서 사람의 저장도 막는다.
+     * mustOpen 등록부(저장할 때 파일의 못 푼 암호문을 확인하는 곳 — security/keepSealed.js)는 마지막 읽기가 됐어도 **지금** 열리지 않으면(권한만 바뀜 — 로더는 수정 시각만 보고 캐시를 쓴다) 같은 답을 한다. 로더의 상태는 바꾸지 않는다 — 수집은 읽어 둔 목록으로 계속 돈다.
+     *   ⚠ 모든 등록부에 걸지 않는다: 나머지는 읽어 둔 목록으로 저장하면 권한까지 저절로 고쳐진다. 전부에 걸었더니 저장이 실패할 줄 모르는 길이 깨졌다(재현 — 법인 Director 의 비밀번호를 바꾼 뒤 저장이 거절돼 접속을 잃음 · 예약 백업이 표시 없이 멈춤 · 나간 백업을 실패로 답해 두 번 실행).
      * @param {string} what  사람이 읽는 이름(예 'PDU 등록부(pdu-devices.json)')
      * @returns {null|{ok:false, code:'registry-unreadable', status:409, readError:true, reason:string}}
      */
     writeRefusal(what = '등록부') {
-      if (!err?.readError) return null;
+      const at = opts?.mustOpen === true ? readerFile || (typeof opts.file === 'string' ? opts.file : '') : '';   // 이 프로세스가 만든 파일은 아직 읽은 적이 없다(캐시를 저장이 채운다)
+      const now = err?.readError ? (err.code || 'read-error') : at ? openProblem(at) : '';
+      if (!now) return null;
       const secs = Math.round(READ_RETRY_MS / 1000);
       return {
         ok: false, code: 'registry-unreadable', status: 409, readError: true,
-        reason: `${what}를 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류(${err.code || 'read-error'})이고 원본은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(${secs}초마다 다시 읽고, 읽히면 저장이 다시 열립니다).`,
+        reason: `${what}를 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류(${now})이고 원본은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(${secs}초마다 다시 읽고, 읽히면 저장이 다시 열립니다).`,
       };
     },
     /** writeRefusal 을 던지는 꼴(등록부의 persist() 가 마지막 방어선으로 부른다 — 어느 경로도 읽기 오류 중에 원본을 덮지 않게). */
@@ -139,7 +143,7 @@ export function makeLoadError(opts = {}) {
       try { exists = fs.existsSync(file); } catch { exists = false; }
       if (exists) return;
       const why = corruptOnlyReason(file);
-      if (why) api.set(why);
+      if (why) Object.assign(api.set(why), { onlyPreserved: true });   // 지금 손상된 것이 아니라 파일이 없고 예전 보존본만 있다 — 안내가 다르다(더 최근 백업이 있을 수 있다)
     },
   };
   const label = typeof opts?.label === 'string' ? opts.label.trim().slice(0, 80) : '';

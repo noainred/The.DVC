@@ -17,7 +17,7 @@ import { getAllPhysicalGpu } from '../../gpu/physicalStore.js';
 import { physicalPollerStatus, pollPhysicalOnce, reschedulePhysicalPoller } from '../../gpu/physicalPoller.js';
 import { getGuestGpuVms } from '../../gpu/store.js';
 import { getAllGpuGuestDiag } from '../../central/gpuGuestDiag.js';
-import { getAssignedGpuGuest, setAssignedGpuGuest, listAssignedGpuGuestAgents, redactAssignedGpuGuest, gpuGuestFoldStatus, gpuGuestConfigLoadError } from '../../central/agentGpuGuestConfig.js';
+import { getAssignedGpuGuest, setAssignedGpuGuest, listAssignedGpuGuestAgents, redactAssignedGpuGuest, gpuGuestFoldStatus, gpuGuestConfigLoadError, gpuGuestConfigWriteRefusal } from '../../central/agentGpuGuestConfig.js';
 import { upsertAgentUser, upsertAgentUsersBulk, removeAgentUser, listAgentUsers, listAgentUserAgents, GLOBAL_AGENT } from '../../central/agentUsers.js';
 import { loadVcenterConfig } from '../../config.js';
 import { expandIpList } from '../../idrac/iprange.js';
@@ -30,6 +30,7 @@ import { strictIpv4Num } from '../../util/ipv4.js';
 import { ipBlockReason } from '../../util/ssrfBlock.js';
 import { codeOf503 } from '../../util/persistent503.js';
 import { accessMoved } from '../../util/secretCarry.js';   // 98회차: 연결 시험의 비밀 승계 판정 — 저장 경로(gpu/settings.js carriedPw)와 같은 판정
+import { unreadMark } from '../settingsUnreadMark.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
@@ -291,15 +292,15 @@ adminRouter.get('/gpu-guest/deploy/agents', adminOnly, fleetReadOnly, (_req, res
 });
 // 특정 엣지 앞 배포 설정 조회(비밀번호 가림).
 adminRouter.get('/gpu-guest/deploy/:agent', adminOnly, fleetReadOnly, (req, res) => {
-  res.json(redactAssignedGpuGuest(req.params.agent));
+  res.json({ ...redactAssignedGpuGuest(req.params.agent), ...unreadMark(gpuGuestConfigWriteRefusal()) });   // 못 읽는 동안의 빈 값을 ‘배포 안 됨’ 으로 읽고 저장하면, 읽히게 된 뒤 배포해 둔 설정을 덮는다
 });
 // 특정 엣지 앞 배포 설정 저장(병합). 엣지가 다음 pull 주기에 가져가 적용.
 adminRouter.put('/gpu-guest/deploy/:agent', adminOnly, fleetOnly, (req, res) => {
   const agent = String(req.params.agent || '').trim();
   if (!agent) return res.status(400).json({ ok: false, reason: 'agent 필요' });
   // 103회차 F14: 배포 파일을 읽지 못한 동안(읽기 오류 — 원본 그대로)은 저장하지 않는다 — 사유를 화면까지(전역 오류 처리기는 사유를 싣지 않는다).
-  const le = gpuGuestConfigLoadError();
-  if (le?.readError) return res.status(409).json({ ok: false, code: 'settings-unreadable', readError: true, reason: String(le.reason || '').slice(0, 300) });
+  const wr = gpuGuestConfigWriteRefusal();
+  if (wr) return res.status(wr.status).json(wr);
   const droppedSecrets = [];   // v2.612 RECENT2612-05: 로컬 PUT 과 같이 폐기한 비밀을 밝힌다
   setAssignedGpuGuest(agent, req.body || {}, droppedSecrets);
   res.json({ ok: true, ...redactAssignedGpuGuest(agent), ...(droppedSecrets.length ? { droppedSecrets: [...new Set(droppedSecrets)] } : {}) });

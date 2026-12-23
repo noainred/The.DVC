@@ -64,7 +64,7 @@ test('vmMetrics: 범위 계정은 요청 serviceTag 무시하고 스냅샷 host.
 /* ── [MEDIUM] gpu/settings.js 원자적 쓰기 + preserveCorrupt ── */
 test('gpu/settings: atomicWriteFileSync 사용 + 로드 catch preserveCorrupt', () => {
   const s = read('gpu/settings.js');
-  assert.match(s, /import \{ atomicWriteFileSync, preserveCorrupt \}/);
+  assert.match(s, /import \{ atomicWriteFileSync, preserveCorrupt(?:, \w+)* \} from '\.\.\/util\/atomicWrite\.js'/);   // v3.123: 쓰기 가능 여부(fileWriteProblem)도 같은 모듈에서 가져온다
   assert.match(s, /atomicWriteFileSync\(FILE,/);
   assert.match(s, /catch \(e\) \{ (?:_loadErr\.corrupt\(e\); )?preserveCorrupt\(FILE, e\.message\); return \{\}; \}/);   // 36회차 F4: 손상 기억(_loadErr) 뒤 보존
   assert.doesNotMatch(s, /fs\.writeFileSync\(FILE/, 'writeFileSync 직접 쓰기 잔존 금지');
@@ -81,7 +81,7 @@ test('자격증명 스토어 6종: 로드 catch 에 preserveCorrupt(FILE) 존재
   //   손상 → 보존본 · 읽기 오류 → 원본 유지 · 저장 거절은 decideRegistry3189 가 실제 파일로 고정한다.
   {
     const s = read('idrac/registry.js');
-    assert.match(s, /import \{ atomicWriteFileSync \} from '\.\.\/util\/atomicWrite\.js'/, 'idrac/registry.js: 원자적 쓰기');
+    assert.match(s, /import \{ atomicWriteFileSync(?:, \w+)* \} from '\.\.\/util\/atomicWrite\.js'/, 'idrac/registry.js: 원자적 쓰기');
     assert.match(s, /loadErr\.read\(FILE, parseServers\)/, 'idrac/registry.js: 공용 등록부 읽기(손상 보존)');
   }
   // 95회차 F1: gpu/physicalRegistry 도 공용 등록부 읽기(makeLoadError.read — 손상이면 preserveCorrupt, 읽기 오류는 원본 유지 · 쓰기 409)로 옮겼다(gpuAudit95 가 실제 파일로 고정).

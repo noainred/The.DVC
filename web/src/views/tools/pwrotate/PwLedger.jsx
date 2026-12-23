@@ -166,7 +166,7 @@ export default function PwLedger({ status }) {
             {facets.shown.map((r) => (
               <tr key={`${r.key}|${r.account}`}>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.name || r.key}</td><td>{r.ip || '—'}</td><td>{r.corpName || r.corp || '—'}</td><td>{labels.kind[r.kind] || r.kind || '—'}</td><td>{r.account}</td>
-                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge>{r.stale ? <span title="재검증에서 원장의 현재 값이 거부됐습니다 — 변경 뒤 값이 다시 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다."> <Badge tone="red">재검증 거부</Badge></span> : null}</td>
+                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge>{r.stale ? <span title="재검증에서 원장의 현재 값이 거부됐습니다 — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다."> <Badge tone="red">재검증 거부</Badge></span> : null}</td>
                 <td>{r.hasCurrent ? '있음' : '—'}</td><td>{r.hasPrevious ? '있음' : '—'}</td><td>{r.hasPlan ? `있음${names.get(r.planOp) ? ` · ${names.get(r.planOp)}` : ''}` : '—'}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.campaign || '—'}</td>
                 <td data-sort={r.changedAt ?? ''}>{fmtTs(r.changedAt)}</td><td data-sort={r.verifiedAt ?? ''}>{fmtTs(r.verifiedAt)}</td>

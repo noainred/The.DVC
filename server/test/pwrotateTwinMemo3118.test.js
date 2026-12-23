@@ -804,7 +804,7 @@ test('5차 3번 — 직접 확인되는 계정 + 경유해야 하는 계정이 �
   }
 });
 
-test('5차 3번 — 재검증의 섞인 서버(흐름 그대로: 다음 작전의 사전 점검이 원장의 현재 값을 넣어 거부된 뒤, 옛 회차의 주기 재검증): 직접 확인되는 admin 만 나간다 · root 는 통로에 가지 않는다 · admin 이 통과해도 재검증 통과로 적지 않는다', async () => {
+test('5차 3번 — 재검증의 섞인 서버(흐름 그대로: 다음 작전의 사전 점검이 원장의 현재 값을 넣어 거부된 뒤, 옛 회차의 재검증): 사람이 누르면 직접 확인되는 admin 만 나간다 · root 는 통로에 가지 않는다 · admin 이 통과해도 재검증 통과로 적지 않는다 · 주기 재검증은 이미 거부된 값을 다시 보내지 않는다', async () => {
   for (const engine of ENGINES) for (const restored of [false, true]) {
     reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
     const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen);
@@ -819,19 +819,23 @@ test('5차 3번 — 재검증의 섞인 서버(흐름 그대로: 다음 작전�
       assert.equal(row(op2.id, b.key).pre_state, 'mismatch');
       assert.equal((await Lg.attemptState(b.key)).rejected.has(`admin\n${await Lg.fingerprint(newAdmin)}`), true, '전제: 원장의 현재 값이 이 서버에서 거부된 기록이 있다');
       if (restored) sv.admin = newAdmin;
-      const reverify = async () => { sv._auth = []; seen.length = 0; const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done; return authOf(sv, b.key); };
-      const auth = await reverify();
+      const reverify = async (auto) => { sv._auth = []; seen.length = 0; const v = await R.startVerify(op.id, { re: true, auto }); await v.done; return authOf(sv, b.key); };
+      const auth = await reverify(false);   // v3.123: 주기 재검증은 이 자리에서 아무것도 보내지 않는다(아래) — 사람이 누른 것만 한 번 넣는다
       assert.deepEqual(auth, [`login|admin|${restored ? 'ok' : 'reject'}`], `${tag}: root 에는 어떤 인증도 가지 않는다`);
       if (engine !== 'local') { const j = seen.filter((x) => x.kind === 'verify'); assert.equal(j.length, 1); assert.deepEqual(j[0].secret.verify.map((v) => v.account), ['admin']); assert.equal(JSON.stringify(j[0].secret).includes(newRoot), false); }
       const t = row(op.id, b.key);
       if (!restored) assert.deepEqual([t.state, t.reason], ['check', 'verify-reject']);
       else {
-        assert.equal(t.state, 'changed'); assert.equal(t.detail || '', detail0, 'root 를 확인하지 못했다 — 재검증 통과로 적지 않는다');
+        assert.equal(t.state, 'changed'); assert.doesNotMatch(t.detail || '', /재검증 통과/, 'root 를 확인하지 못했다 — 재검증 통과로 적지 않는다'); assert.match(t.detail, /^재검증 확인 안 됨\(root\) — 로그인할 계정이나 앞 계정에서 멈춰 보내지 않았습니다/); assert.ok(t.detail.endsWith(detail0), '앞 메모는 남는다');
         // admin 이 통했다(그 거부 기록이 풀린다) → 다음 주기에는 경유로 root 까지 확인한다
-        assert.deepEqual(await reverify(), ['login|admin|ok', 'su|root|ok'], tag);
+        assert.deepEqual(await reverify(true), ['login|admin|ok', 'su|root|ok'], tag);
         assert.match(row(op.id, b.key).detail || '', /^재검증 통과/);
       }
       await R.closeOp(op2.id, { cancel: true });
+      // 같은 자리에서 주기 재검증 — 이미 거부된 값이므로 묶음도 인증도 없다. 보내지 않았으니 상태는 그대로 두고 메모로 말한다(같은 서버를 다룬 회차마다 자동으로 한 번씩 더 나가 계정을 잠갔다)
+      const b3 = bmRow(`re5a${tag}`, '10.77.0.3', execOf(engine)); const sv3 = mkServer({ _sudo: false }); servers.set(b3.key, sv3); const op3 = await mk(`5차 주기 ${tag}`, [b3], {}, false); await ready(op3); await startW(op3.id); await R.closeOp(op3.id); const [a3, r3] = [sv3.admin, sv3.root]; sv3.admin = 'Ext#Changed-admin';
+      const op4 = await mk(`5차 주기 다음 ${tag}`, [b3], { candidates: [a3, r3] }, false); await quiet(() => R.startPrecheck(op4.id)); if (restored) sv3.admin = a3; sv3._auth = []; seen.length = 0; await (await R.startVerify(op3.id, { re: true, auto: true })).done;
+      assert.deepEqual([authOf(sv3, b3.key), seen.length], [[], 0], `${tag}: 주기`); assert.deepEqual([row(op3.id, b3.key).state, row(op3.id, b3.key).reason || ''], ['changed', '']); assert.match(row(op3.id, b3.key).detail || '', /^재검증 안 함\(admin\) — .* · 재검증 확인 안 됨\(root\) — 로그인할 계정이나 앞 계정에서 멈춰/); await R.closeOp(op4.id, { cancel: true });
     } finally { stop(); }
   }
 });
@@ -859,7 +863,7 @@ test('5차 3번 — 경계: 검증 묶음의 회신이 없으면 보류 판정�
   const op2 = await mk('5차 re solo 다음', [b], { accounts: { linuxLogin: ['admin'], root: false }, candidates: [newAdmin] }, false); await quiet(() => R.startPrecheck(op2.id));
   assert.equal((await Lg.attemptState(b.key)).rejected.has(`admin\n${await Lg.fingerprint(newAdmin)}`), true);
   sv.admin = newAdmin; sv._auth = [];
-  const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done;
+  const v = await R.startVerify(op.id, { re: true }); await v.done;   // 사람이 누른 재검증(주기 재검증은 거부된 값을 보내지 않는다 — v3.123)
   assert.deepEqual(authOf(sv, b.key), ['login|admin|ok']);
   assert.match(row(op.id, b.key).detail || '', /^재검증 통과/);
   await R.closeOp(op2.id, { cancel: true });

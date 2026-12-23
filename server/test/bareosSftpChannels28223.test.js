@@ -23,13 +23,13 @@ const { default: ssh2 } = await import('ssh2');
 const auto = await import('../src/bareos/autoSetup.js');
 // v2.823: 자동 설정은 법인 Director 하나를 대상으로 한다
 const DIR_ID = (await import('../src/bareos/settings.js')).addDirector({ name: '시험', host: '127.0.0.1' }).director.id;
-const newKey = () => crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'sec1', format: 'pem' });
+// 가짜 서버들이 호스트 키 하나를 함께 쓴다 — 서버마다 새로 만들면 OS 가 방금 닫은 포트를 다시 내줄 때 ‘지문이 바뀐 서버’ 로 거부되어 이따금 실패했다(v3.123 전량 검증 실측)
+const HOST_KEY = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'sec1', format: 'pem' });
 
 function bareosHost({ maxSessions, mode /* 'none' | 'managed' */, testFails, noSftp = false }) {
   const stats = { open: 0, peak: 0, rejected: 0, sftpOpened: 0, sftpClosed: 0, cmds: [] };
   const files = new Map();   // 원격 파일(경로 → 내용)
-  const hostKey = newKey();
-  const srv = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
+  const srv = new ssh2.Server({ hostKeys: [HOST_KEY] }, (client) => {
     client.on('authentication', (ctx) => { if (ctx.method === 'password' && ctx.password === 'rootpw') ctx.accept(); else ctx.reject(['password']); });
     client.on('error', () => {});
     const conn = { open: 0 };   // MaxSessions 는 연결당이다

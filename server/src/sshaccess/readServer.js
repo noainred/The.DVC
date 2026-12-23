@@ -118,9 +118,9 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const ownPw = !viaAccount && !srv.privateKey && !srv.keyFingerprint && !!srv.password;
   const BG = ownPw ? await bmstorGuard() : null;
   if (ownPw) {
-    const stop = BG?.bmstorAuthStopFor?.(srv) || null;
+    const stop = BG?.bmstorAuthStopFor?.(srv, feature || undefined) || null;
     // 3회차 F5: 정지 기록 파일을 못 읽는 동안의 정지는 그 사유 그대로(authStopText — 소비처가 ‘거부’ 문장을 지어내지 않는다 · 127회차 규칙)
-    if (stop) return { ok: false, code: 'cred', credCode: 'server-auth-stopped', os, auth, reason: authStopText(stop, (x) => `이 서버의 비밀번호는 앞서 로그인이 거부돼 멈춰 있습니다(${Number(x.attempts) > 0 ? `${x.attempts}회 · ` : ''}계정 잠금 방지 — 보내지 않았습니다). 비밀번호를 고치거나(서버 쪽을 되돌렸다면) 베어메탈 스토리지에서 ‘지금 수집’ 이 성공하면 풀립니다.`) };
+    if (stop) return { ok: false, code: 'cred', credCode: 'server-auth-stopped', os, auth, reason: authStopText(stop, (x) => `이 서버의 비밀번호는 앞서 로그인이 거부돼 멈춰 있습니다(${Number(x.attempts) > 0 ? `${x.attempts}회 · ` : ''}계정 잠금 방지 — 보내지 않았습니다). 비밀번호를 고치거나(서버 쪽을 되돌렸다면) 서버 접속의 ‘연결 시험’ 이나 베어메탈 스토리지의 ‘지금 수집’ 이 성공하면 풀립니다.`) };
   }
   const gated = viaAccount
     ? () => gateAccountLogin(srv, doRun, { feature, channel: viaWinrm ? 'winrm' : 'ssh', rejected: (x) => x?.authFailed === true, stopped: (code) => ({ ok: false, gated: code }) })

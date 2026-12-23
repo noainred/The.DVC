@@ -678,17 +678,17 @@ test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으�
   assert.equal(await C.syncEdgeStored({ mode: 'precheck', targets, results, secrets, enabled: true }), null);
   assert.equal(pwOf('own'), 'old-own');
   const r = await C.syncEdgeStored({ mode: 'change', targets, results, secrets, enabled: true });
-  assert.deepEqual(r, { updated: 1, skipped: 3, failed: 0, reasons: { 'other-account': 1, ambiguous: 1, 'not-found': 1 } });
+  assert.deepEqual(r, { updated: 1, skipped: 3, failed: 0, reasons: { 'other-account': 1, ambiguous: 1, 'not-found': 1 }, unsaved: [], was: [] });
   assert.equal(pwOf('own'), 'New#Edge-Value1', '중앙과 id 가 달라도 같은 주소의 항목을 갱신한다');
   assert.equal(pwOf('other'), 'old-svc'); assert.equal(pwOf('dupA'), 'old-a'); assert.equal(pwOf('dupB'), 'old-b');
   assert.equal(/New#|N[2-6]/.test(JSON.stringify(r)), false, '요약에 값이 없다');
   // 검증 묶음 — verify 의 값으로 · 값을 받지 못한 계정은 건너뜀(no-value)
   const r2 = await C.syncEdgeStored({ mode: 'verify', targets, enabled: true, results: [{ key: 'bm:central-1', state: 'changed', accounts: [{ account: 'root', state: 'changed' }, { account: 'ops', state: 'changed' }] }], secrets: { 'bm:central-1': { verify: [{ account: 'root', value: 'Verified#Value2' }] } } });
-  assert.deepEqual(r2, { updated: 1, skipped: 1, failed: 0, reasons: { 'no-value': 1 } }); assert.equal(pwOf('own'), 'Verified#Value2');
+  assert.deepEqual(r2, { updated: 1, skipped: 1, failed: 0, reasons: { 'no-value': 1 }, unsaved: [], was: [] }); assert.equal(pwOf('own'), 'Verified#Value2');
   // 공통 계정 · 키 · 주소만 서버는 엣지에서도 건드리지 않는다(같은 판정 함수)
   const calls = [];
   const r3 = await C.syncEdgeStored({ mode: 'change', targets, results: results.slice(0, 1), secrets, enabled: true, _sync: async (row, account, value, o) => { calls.push({ row, account, o }); return { updated: [], skipped: [{ where: 'bmstor', code: 'shared-cred' }, { where: 'bmstor', code: '모르는-코드' }], failed: [{ where: 'bmstor', code: 'write-failed' }] }; } });
-  assert.deepEqual(r3, { updated: 0, skipped: 2, failed: 1, reasons: { 'shared-cred': 1, internal: 1, 'write-failed': 1 } });
+  assert.deepEqual(r3, { updated: 0, skipped: 2, failed: 1, reasons: { 'shared-cred': 1, internal: 1, 'write-failed': 1 }, unsaved: [{ key: 'bm:central-1', account: 'root', code: 'write-failed' }], was: [] });
   assert.deepEqual(calls.map((c) => [c.row.key, c.row.host, c.account, c.o.match]), [['bm:central-1', '10.7.0.1', 'root', 'host']]);
   // 중앙(key 로 찾기)은 예전 그대로 — 등록부에 없는 key 는 메모 없이 지나간다
   assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1' }, 'root', 'X'), { updated: [], failed: [], skipped: [] });
@@ -711,7 +711,7 @@ test('B13 엣지 워커 — 중앙이 켜 둔 묶음(args.credSync === true)만 
   r = await W.runPwRotateJob({ ...job({ credSync: true }), kind: 'precheck' }, { _runBatch: runBatch, _syncEdge: sync });
   assert.equal(seen.length, 1); assert.equal(r.credsync, undefined);
   r = await W.runPwRotateJob(job({ credSync: true }), { _runBatch: runBatch, _syncEdge: async () => { throw new Error('boom New#W-Value1'); } });
-  assert.equal(r.ok, true); assert.equal(r.results.length, 1); assert.deepEqual(r.credsync, { updated: 0, skipped: 0, failed: 1, reasons: { internal: 1 } });
+  assert.equal(r.ok, true); assert.equal(r.results.length, 1); assert.deepEqual(r.credsync, { updated: 0, skipped: 0, failed: 1, reasons: { internal: 1 }, unsaved: r.credsync.unsaved }); assert.ok(r.credsync.unsaved.length >= 1); assert.ok(r.credsync.unsaved.every((x) => x.code === 'internal' && !JSON.stringify(x).includes('New#W-Value1')), '무엇을 못 적었는지는 말하고 값은 싣지 않는다');
   assert.equal(JSON.stringify(r).includes('New#W-Value1'), false, '회신에 값 · 오류 원문이 없다');
   const src = stripComments(fs.readFileSync(path.join(SRC, 'agent/pwrotateWorker.js'), 'utf8'));
   assert.equal(/writeFileSync|appendFileSync|createWriteStream/.test(src), false);
@@ -724,7 +724,7 @@ test('B13 중앙 — 엣지가 보낸 갱신 요약은 정제한 것만 쓴다(�
   const clean = Sz.sanitizeEdgeCredSync(dirty);
   assert.deepEqual(clean, { updated: 0, skipped: 0, failed: 0, reasons: { 'shared-cred': 2, internal: 4, 'ssh-key': 100_000 } });
   assert.deepEqual(Sz.sanitizeEdgeCredSync({ updated: 2, skipped: 1, failed: 0, reasons: ['a'] }), { updated: 2, skipped: 1, failed: 0, reasons: {} });
-  assert.match(Sz.credSyncNote({ updated: 2, skipped: 1, failed: 0, reasons: { 'shared-cred': 1 } }), /갱신 2 · 건너뜀 1 · 실패 0\(공통 계정으로 접속하는 서버 1\)/); assert.equal(Sz.credSyncNote(null), '');
+  assert.match(Sz.credSyncNote({ updated: 2, skipped: 1, failed: 0, reasons: { 'shared-cred': 1 } }), /갱신 2, 건너뜀 1\(공통 계정으로 접속하는 서버 1\)/); assert.equal(Sz.credSyncNote(null), '');
   // 큐 — 회신의 원문은 버리고 정제된 요약만 부른 쪽에 준다
   E._resetForTest();
   const p = E.enqueueEdgeJob('edge-a', 'change', { targets: [{ key: 'bm:1' }] }, { targets: {} });
