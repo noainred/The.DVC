@@ -334,7 +334,7 @@ export async function runIdracScanOnce(opts = {}) {
  * 그 대역을 끝냈으면 빠진다. 진행 중인 스캔이 있으면 busy(5분 뒤 다시 본다), 남은 것이 없으면 covered.
  */
 export async function resumeIdracScan(entry) {
-  // v3.126 반증 2차-3: 중앙이 요청한 스캔은 이어서 돌리지 않는다 — 중앙은 '결과를 받지 못함' 으로 끝내고 사람이 다시 누른다(이어 돌리면 같은 계정으로 두 번 스캔한다).
+  // v3.127 반증 2차-3: 중앙이 요청한 스캔은 이어서 돌리지 않는다 — 중앙은 '결과를 받지 못함' 으로 끝내고 사람이 다시 누른다(이어 돌리면 같은 계정으로 두 번 스캔한다).
   if (entry?.meta?.noResume) return { outcome: 'skipped', note: '중앙이 요청한 스캔이라 이어서 하지 않습니다 — 중앙에서 다시 요청하세요' };
   if (!config.idrac.enabled) return { outcome: 'skipped', note: 'iDRAC 수집이 꺼져 있습니다(IDRAC_ENABLED=false)' };
   if (isStopped()) return { outcome: 'busy', note: '긴급중단 중 — 풀리면 다시 봅니다' };

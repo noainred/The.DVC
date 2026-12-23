@@ -1,5 +1,5 @@
 /**
- * central/idracRangeSites.js — iDRAC 스캔 대역의 물리 데이터센터(v3.126.0 — 결정 I3 '데이터센터는 중앙이 대역마다').
+ * central/idracRangeSites.js — iDRAC 스캔 대역의 물리 데이터센터(v3.127.0 — 결정 I3 '데이터센터는 중앙이 대역마다').
  *   목록은 랙 실장도 원장의 사이트, 저장은 장비 → 데이터센터 연결(datacenters.json deviceSiteAssign 'idracrange:<대역 id>'), 판정은 effectiveDeviceSiteOf 하나 — 스토리지 · SAN 과 같다.
  */
 import { listSites } from '../rack/db.js';

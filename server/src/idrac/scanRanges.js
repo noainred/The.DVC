@@ -148,7 +148,7 @@ function redact(id, e) {
     iloHasPassword: Boolean(ilo.password),
     // v3.125(iDRAC 법인 전환 5-2): 관리 주체 '법인' 항목은 계정이 중앙에 없다 · handover = 넘겨주기 진행 상태(비밀 없음).
     ...(rest.managedBy === 'corp' ? { managedBy: 'corp', corpAgent: rest.corpAgent || '', corpRangeId: rest.corpRangeId || '', ...(rest.corpBy ? { corpBy: rest.corpBy } : {}) } : {}),
-    ...(rest.corpNew ? { corpNew: true } : {}),   // v3.126: 엣지가 스스로 등록한 대역 — 되돌려도 남고, 중앙에서 고쳐 저장하면 없어진다
+    ...(rest.corpNew ? { corpNew: true } : {}),   // v3.127: 엣지가 스스로 등록한 대역 — 되돌려도 남고, 중앙에서 고쳐 저장하면 없어진다
     ...(rest.handover ? { handover: { ...rest.handover } } : {}),
     // holds = 넘겨받은 종류의 계정이 지금도 다 있는가(어느 종류인지는 밖으로 말하지 않는다)
     ...(rest.handed ? { handed: { copy: !!rest.handed.copy, holds: (rest.handed.kinds || []).length > 0 && rest.handed.kinds.every((k) => scanCredsOf(e)[k]) } } : {}),

@@ -53,7 +53,7 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(convertPreviewText({ plan: [{}, {}], totals: { accounts: 3, passwords: 2 } })).toContain('넘겨줄 계정 3개');
   });
 
-  it('등록 상태 · 겹침(v3.126)', () => {
+  it('등록 상태 · 겹침(v3.127)', () => {
     const L = { pending: 'x', 'edge-only': '승인 대기', 'corp-deleted': '법인에서 삭제됨' };
     expect(rangeStatusOf({ state: 'central' }, L)).toBe(null);
     expect(rangeStatusOf(null, L)).toBe(null);
@@ -65,7 +65,7 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(overlapText({ overlaps: [{ agent: 'edge-b', ips: 64 }] })).toBe('대역 겹침 — edge-b · IP 64개');
     expect(overlapText({ overlaps: [{ agent: 'b', ips: 1, unknownCorp: true }], overlapsMore: 3 })).toMatch(/법인을 몰라.*외 1곳/);
   });
-  it('스캔 요청 · 중앙이 정한 자리(v3.126)', () => {
+  it('스캔 요청 · 중앙이 정한 자리(v3.127)', () => {
     const ok = { state: 'corp', flags: [], edge: [{}], scanReq: true };
     expect(scanRequestBlock(ok)).toBe('');
     expect(scanRequestBlock(null)).toMatch(/읽/);

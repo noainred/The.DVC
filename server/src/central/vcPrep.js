@@ -53,7 +53,7 @@ export function corpMaps() {
       if (nameCount.get(lc(c.name)) === 1) add(c.name, dc);
     }
   } catch { /* 이 원천만 빈다 */ }
-  // v3.126 반증 2차-2: '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다 — iDRAC 대역은 없으면 승인 대기 · 법인 미지정으로 가르므로 못 읽음을 따로 말한다.
+  // v3.127 반증 2차-2: '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다 — iDRAC 대역은 없으면 승인 대기 · 법인 미지정으로 가르므로 못 읽음을 따로 말한다.
   let edgeCorpUnread = false; try { edgeCorpUnread = !!(edgeVcDefaultsLoadError() || registryLoadError() || datacentersLoadError()); } catch { edgeCorpUnread = true; }
   return { corpOf, edgeCorp, edgeCorpUnread };
 }

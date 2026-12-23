@@ -54,7 +54,7 @@ export default function IdracAdmin() {
   const [srMsg, setSrMsg] = useState(null); // 스캔 대역 폼 인라인 피드백 { ok, text }
   const [scanJobs, setScanJobs] = useState({ status: null, jobs: [], collectors: [], centralEnabled: false }); // 스캔 현황(주기+위임 잡)
 
-  const [edgeCmp, setEdgeCmp] = useState(null);       // v3.126: 법인 대역 대조(표의 관리 주체 · 데이터센터 · 등록 상태와 승인 대기 행이 같은 응답을 쓴다)
+  const [edgeCmp, setEdgeCmp] = useState(null);       // v3.127: 법인 대역 대조(표의 관리 주체 · 데이터센터 · 등록 상태와 승인 대기 행이 같은 응답을 쓴다)
   const [edgeCmpTick, setEdgeCmpTick] = useState(0);
 
   const load = async () => {

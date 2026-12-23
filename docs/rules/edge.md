@@ -1088,7 +1088,7 @@
   - 0대는 '전환을 시작할 때 중앙이 온전히 0대로 알던 대역(`wasEmpty`)' 만 성공이다. 인증 실패 · 건너뜀이 1대라도 있으면 보류(시안 문장 그대로).
   - 법인 관리 대역: 중앙 수정 · 삭제 · 라벨 409 `corp-locked` · 스캔 제외 · 요약을 따라감(법인 귀속은 중앙 값) · 요약에서 빠져도 지우지 않음(5-3) · 백업 복원은 지금 것을 둔다(`reconcileIdracRangesText`).
   - 남긴 것: 되돌린 뒤 새 비밀번호로 다시 전환하면 엣지 사본의 옛 비밀번호는 첫 스캔 확인 전에 덮인다(사람이 고치지 않은 사본일 때) · 전환 **전** 백업 묶음에는 중앙 비밀번호가 남는다 · 비밀번호 일괄 변경은 엣지의 스캔 대역 계정을 고치지 않는다(위임 대역은 전환 전에도 중앙 등록부에 장비가 없어 대상이 아니었다).
-- **(v3.126.0 iDRAC 법인 전환 5-3) 엣지가 등록한 대역 · 승인 대기 · 겹침 · 삭제됨 · 스캔 요청**(중앙 `central/idracCorp.js autoAddRanges · approveRange · removeDeletedRange` · `central/idracScanRequests.js` · `central/idracRangeOwner.js` · 엣지 `agent/idracScanWorker.js`)
+- **(v3.127.0 iDRAC 법인 전환 5-3) 엣지가 등록한 대역 · 승인 대기 · 겹침 · 삭제됨 · 스캔 요청**(중앙 `central/idracCorp.js autoAddRanges · approveRange · removeDeletedRange` · `central/idracScanRequests.js` · `central/idracRangeOwner.js` · 엣지 `agent/idracScanWorker.js`)
   - 법인은 엣지에 정해 둔 값(`edgeVcDefaults` — vCenter V1 과 같은 것)이 **정확히 하나**일 때만 자동으로 붙는다. 없거나 둘 이상이면 '승인 대기' 이고, 그 대역에서 찾은 서버는 법인 미지정이다.
   - 서버의 법인은 **그 서버를 찾은 대역의 법인**이 먼저다(`rangeCorpOf` — `undefined` = 모름 · `''` = 승인 대기). 승인 대기를 IP 대역 짐작으로 다시 채우지 말 것.
   - '법인에서 삭제됨' 은 엣지가 **전부 · 읽을 수 있는** 목록을 올렸고 거기 없을 때만이다(partial · unreadable 이면 아니다). 중앙 항목은 사람이 확인해야 지워진다.

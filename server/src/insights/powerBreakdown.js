@@ -44,7 +44,7 @@ export function computePowerBreakdown(snap, measuredList, opts = {}) {
   const resolveDc = (m, hi) => {
     if (hi) return String(assign[hi.vcenterId] || '');
     // v2.972: 사용자가 이 수집 서버를 법인에 매칭했으면 그것이 서버에 붙은 법인(엣지 태그)보다 먼저 — analysisServers.remoteServersResolved 의 그 단계와 같은 순서.
-    //   v3.126 의 '대역의 법인' 은 여기에 넣지 않는다 — 전력 집계는 바뀌지 않는다(iDRAC 법인 전환 시안 5-3).
+    //   v3.127 의 '대역의 법인' 은 여기에 넣지 않는다 — 전력 집계는 바뀌지 않는다(iDRAC 법인 전환 시안 5-3).
     const cid = m.collectorId != null ? String(m.collectorId) : '';
     const manual = cid && opts.collectorDcManual ? String(opts.collectorDcManual.get(cid) || '') : '';
     if (manual) return manual;

@@ -567,7 +567,7 @@ function deviceSiteContext() {
     .map((d) => ({ kind: d.kind, id: d.id, name: d.name, host: d.host, type: d.type, corp: corpOf.has(String(d.datacenterId || '').toLowerCase()) ? d.datacenterId : '', ...(d.datacenterId && !corpOf.has(String(d.datacenterId).toLowerCase()) ? { corpMissing: d.datacenterId } : {}), key: deviceSiteKey(d.kind, d.id) }))
     .filter((d) => d.key);
   const unreadable = all.unreadable.filter((u) => DEVICE_SITE_KINDS.includes(u.kind));
-  // v3.126(iDRAC 법인 전환 5-3 · I3): 스캔 대역도 대역마다 데이터센터를 정한다 — 같은 사이트 목록 · 같은 저장 · 같은 판정.
+  // v3.127(iDRAC 법인 전환 5-3 · I3): 스캔 대역도 대역마다 데이터센터를 정한다 — 같은 사이트 목록 · 같은 저장 · 같은 판정.
   if (scanRangesLoadError()) unreadable.push({ kind: 'idracrange', label: 'iDRAC 스캔 대역' });
   else for (const e of listScanRanges()) {
     const key = deviceSiteKey('idracrange', e.id); if (!key) continue;

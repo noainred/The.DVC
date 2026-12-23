@@ -166,7 +166,7 @@ export async function runIdracScanWorkerOnce() {
 }
 
 /*
- * v3.126(iDRAC 법인 전환 5-3 · 결정 I2): 중앙이 대역 번호만 보내고, 대역 · 계정은 이 엣지 것으로 스캔한다. 여러 개면 하나씩 차례로.
+ * v3.127(iDRAC 법인 전환 5-3 · 결정 I2): 중앙이 대역 번호만 보내고, 대역 · 계정은 이 엣지 것으로 스캔한다. 여러 개면 하나씩 차례로.
  *   다른 스캔이 도는 중이면 실행하지 않고 'busy' 로 회신한다(기다렸다 몰래 돌리지 않는다). 폴 주기를 붙잡지 않게 뒤에서 돈다.
  *   '시작' 회신이 중앙에 닿은 뒤에만 스캔한다 — 닿지 않았는데 돌리면 중앙은 실패로 보고 사람이 다시 눌러 같은 계정으로 두 번 로그인한다.
  *   끝 회신을 잃으면 다음 폴 때 회신만 다시 보낸다(스캔은 다시 하지 않는다). 그동안 요약의 scanRun 이 '아직 이 요청을 안고 있다' 를 알린다.
@@ -260,7 +260,7 @@ async function runIdracScanWorkerInner() {
     const body = await readJsonCapped(r, EDGE_RESPONSE_MAX_BYTES, '중앙 응답');
     const jobs = body?.jobs;
     if (_unsentReply.size && !_rangeScanBusy) flushRangeReplies().catch(() => {});
-    if (Array.isArray(body?.rangeScans) && body.rangeScans.length) runRangeScans(body.rangeScans);   // v3.126: 법인 관리 대역의 '지금 스캔' 요청(대역 번호만)
+    if (Array.isArray(body?.rangeScans) && body.rangeScans.length) runRangeScans(body.rangeScans);   // v3.127: 법인 관리 대역의 '지금 스캔' 요청(대역 번호만)
     lastPollAt = Date.now(); lastPollError = null; failStreak = 0;
     if (busyPoll) {
       lastSkipBusy = { at: Date.now(), by: busy.by, heartbeat: body?.busyAck === true };

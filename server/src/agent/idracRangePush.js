@@ -101,7 +101,7 @@ async function acceptHandovers(list) {
   return out;
 }
 
-/** 중앙이 돌려준 '중앙에서 본 내 대역'(v3.126) — 아는 칸만 · 상한. 배열이 아니면 null(모름 · 옛 중앙). site null = 중앙이 데이터센터 원장을 못 읽음. */
+/** 중앙이 돌려준 '중앙에서 본 내 대역'(v3.127) — 아는 칸만 · 상한. 배열이 아니면 null(모름 · 옛 중앙). site null = 중앙이 데이터센터 원장을 못 읽음. */
 export function sanitizeCentralView(v) {
   if (!Array.isArray(v)) return null;
   const s = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');

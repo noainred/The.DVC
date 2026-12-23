@@ -4307,7 +4307,7 @@ thead th[data-nosort] { cursor: default; }
   .pboard-main[data-drawer='open'] > aside { position: static; order: -1; }
 }
 
-/* v3.126 iDRAC 스캔 대역 표 — 칸이 늘어 1440px 에서도 가로로 스크롤한다. 작업 칸을 오른쪽에 붙여 늘 보이게 한다(좁은 화면은 그대로 스크롤 — 붙이면 반을 덮는다).
+/* v3.127 iDRAC 스캔 대역 표 — 칸이 늘어 1440px 에서도 가로로 스크롤한다. 작업 칸을 오른쪽에 붙여 늘 보이게 한다(좁은 화면은 그대로 스크롤 — 붙이면 반을 덮는다).
    꺼진 대역은 행이 아니라 칸을 흐리게 한다 — 행을 흐리게 하면 붙은 칸 아래로 지나가는 글자가 비친다. */
 .idr-ranges th, .idr-ranges td { padding-left: 8px; padding-right: 8px; }
 .idr-ranges tr.idr-off > td:not(.idr-act), .idr-ranges tr.idr-off > td.idr-act > span { opacity: .55; }

@@ -6,7 +6,7 @@ import { sitesOfCorp } from '../deviceSiteText.js';
 import { rangesText } from './edgeRangeText.js';
 
 /**
- * 엣지가 등록한 대역의 승인(v3.126 — iDRAC 법인 전환 5-3 · 결정 I3) — 법인과 데이터센터를 정한다. 이미 승인한 대역이면 법인을 고친다.
+ * 엣지가 등록한 대역의 승인(v3.127 — iDRAC 법인 전환 5-3 · 결정 I3) — 법인과 데이터센터를 정한다. 이미 승인한 대역이면 법인을 고친다.
  *   row = 대조 행(GET /admin/idrac-edge-ranges) · 엣지에 정해 둔 법인이 있으면 그 가운데서만 고른다(서버도 같은 판정).
  */
 export default function RangePlacePanel({ row, sites = null, datacenters = [], onClose, onDone }) {

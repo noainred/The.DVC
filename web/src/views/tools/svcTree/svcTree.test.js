@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import * as T from './svcTreeText.js';
 import * as S from './svcSetText.js';
 import { nextSort } from './icons.jsx';
-import { treeMinWidth, nameEdge } from './TreeBody.jsx';
+import { fitPop } from './Pop.jsx';
+import { badBox, badEmpty } from './svcTreeSplit.js';
 
 const st = (vm, o = {}) => ({ v: [vm, vm * 2, 0, vm * 1024, 0, vm * 10, 0, vm * 5, 0, 1], o: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], on: vm, b: 0, ...o });
 const ROW = (k, p, d, n, vm, o) => ({ k, p, d, n, s: st(vm, o) });
@@ -59,71 +60,48 @@ describe('트리 줄', () => {
   it('색인 — 같은 폴더 키라도 vCenter 가 다르면 다른 줄이다', () => {
     expect(tree.nodes.size).toBe(7); expect(T.pathOf(tree, id('a', 'f:2'))).toEqual(['vc-a', 'A.Platform', '10.Backup']); expect(T.pathOf(tree, id('b', 'f:1'))).toEqual(['vc-b', 'Zeta']); expect(T.descendants(tree, id('a', 'f:1'))).toBe(2);
   });
-  it('펼친 것만 · 정렬은 같은 단계 안에서 · 숫자가 든 이름은 수로', () => {
-    const open = new Set([id('a', ''), id('a', 'f:1')]); const names = (o) => T.visibleRows(tree, { opened: open, ...o }).map((r) => r.n.n);
-    expect(names({})).toEqual(['vc-a', 'A.Platform', '10.Backup', '2.Proxy', 'B.Business', 'vc-b']); expect(names({ sort: { k: 'name', dir: 'asc' } })).toEqual(['vc-a', 'A.Platform', '2.Proxy', '10.Backup', 'B.Business', 'vc-b']);
-    expect(names({ sort: { k: 'vm', dir: 'desc' } })).toEqual(['vc-b', 'vc-a', 'A.Platform', '10.Backup', '2.Proxy', 'B.Business']);
-    expect(names({ view: 'bm' })).toEqual(['vc-a', 'A.Platform', '10.Backup', 'vc-b']);   // 물리 서버가 든 폴더와 그 위, vCenter 줄은 늘
+  it('펼친 것만 — 순서는 서버가 준 그대로 · 물리 서버만이면 든 폴더와 그 위, vCenter 줄은 늘', () => {
+    const open = new Set([id('a', ''), id('a', 'f:1')]); const rows = (o) => T.visibleRows(tree, { opened: open, ...o }); const names = (o) => rows(o).map((r) => r.n.n);
+    expect(names({})).toEqual(['vc-a', 'A.Platform', '10.Backup', '2.Proxy', 'B.Business', 'vc-b']); expect(names({ opened: new Set() })).toEqual(['vc-a', 'vc-b']); expect(names({ view: 'bm' })).toEqual(['vc-a', 'A.Platform', '10.Backup', 'vc-b']);
+    expect(rows({}).map((r) => [r.kids, r.open])).toEqual([[2, true], [2, true], [0, false], [0, false], [0, false], [1, false]]); expect(rows({ view: 'bm' })[1].kids, '보이지 않는 하위는 펴는 단추를 만들지 않는다').toBe(1);
   });
-  it('찾기 — 맞는 폴더와 그 위를 펼치고, 서버가 알려 준 장비 폴더도 넣는다', () => {
-    const f = T.searchTree(tree, ' backup '); expect([...f.hit]).toEqual([id('a', 'f:2')]); expect(T.visibleRows(tree, { opened: new Set(), found: f }).map((r) => r.n.n)).toEqual(['vc-a', 'A.Platform', '10.Backup']);
-    const g = T.searchTree(tree, 'zz', [['b', 'f:1', 3], ['b', '없는폴더', 9]]); expect(g.dev.get(id('b', 'f:1'))).toBe(3); expect(g.hit.size).toBe(1); expect(T.searchTree(tree, '  ')).toBe(null);
-    expect(T.visibleRows(tree, { opened: new Set(), found: f, closed: new Set([id('a', '')]) }).map((r) => r.n.n)).toEqual(['vc-a']);
+  it('찾기 — 이름이 맞는 vCenter · 폴더를 트리 순서로 · 그 위는 넣지 않는다', () => {
+    const f = (q, o) => T.searchTree(tree, q, o).map((n) => n.id); expect(f(' backup ')).toEqual([id('a', 'f:2')]); expect(f('')).toEqual([]); expect(f('  ')).toEqual([]); expect(f('없는말')).toEqual([]); expect(f('A')).toEqual([id('a', ''), id('a', 'f:1'), id('a', 'f:2'), id('b', 'f:1')]);
+    expect(f('proxy', { view: 'bm' }), '물리 서버가 없는 폴더').toEqual([]); expect(f('backup', { view: 'bm' })).toEqual([id('a', 'f:2')]); expect(f('vc-b', { view: 'bm' }), 'vCenter 이름이 맞으면 그 줄은 남는다').toEqual([id('b', '')]);
   });
-  it('찾는 중 — 맞는 폴더가 이 보기에 없으면 그 위와 vCenter 줄도 남기지 않는다', () => {
-    const f = T.searchTree(tree, 'proxy'); const names = (o) => T.visibleRows(tree, { opened: new Set(), found: f, ...o }).map((r) => r.n.n); expect(names({})).toEqual(['vc-a', 'A.Platform', '2.Proxy']); expect(names({ view: 'bm' })).toEqual([]);   // 2.Proxy 에는 물리 서버가 없다
-    expect(T.visibleRows(tree, { opened: new Set(), view: 'bm', found: T.searchTree(tree, 'vc-b') }).map((r) => r.n.n)).toEqual(['vc-b']);   // vCenter 이름이 맞으면 그 줄은 남는다
-  });
-  it('읽지 못한 vCenter 는 그 아래 폴더까지 표시를 달고, 정렬에서는 값이 없는 것으로 친다', () => {
+  it('읽지 못한 vCenter 는 그 아래 폴더까지 표시를 단다', () => {
     const t = T.indexTree({ vcs: [{ ...DATA.vcs[1], state: 'unread' }, DATA.vcs[0]] }); expect(t.nodes.get(id('b', '')).off).toBe('unread'); expect(t.nodes.get(id('b', 'f:1')).off).toBe('unread'); expect(t.nodes.get(id('a', 'f:1')).off).toBe('');
-    expect(T.visibleRows(t, { opened: new Set(), sort: { k: 'vm', dir: 'desc' } }).map((r) => r.n.n)).toEqual(['vc-a', 'vc-b']); for (const k of ['unread', 'pending', 'disabled', 'nofold']) expect(T.OFF_TEXT[k]).toMatch(/vCenter/);
   });
   it('값이 없는 것은 어느 방향이든 뒤로', () => { expect([null, 1, 3].sort((a, b) => T.cmpBy(a, b, 'desc'))).toEqual([3, 1, null]); expect([null, 1, 3].sort((a, b) => T.cmpBy(a, b, 'asc'))).toEqual([1, 3, null]); });
 });
 
-describe('요약 막대 · 색', () => {
+describe('색', () => {
   const vcs = (ns) => ns.map((n, i) => ({ vc: `v${i}`, name: `v${i}`, state: 'ok', s: st(n) }));
   it('셋까지는 시안의 세 색 그대로, 많아지면 큰 셋이 서로 다른 색 · 맞닿은 둘은 다른 색', () => {
     expect(T.vcColors(vcs([1, 2, 3]))).toEqual([...T.VC_COLORS]);
     for (const ns of [[1, 9, 2, 8, 7, 1], [9, 1, 1, 8, 1, 1, 7], Array.from({ length: 30 }, (_, i) => (i * 7) % 11)]) { const c = T.vcColors(vcs(ns)); expect(c.every(Boolean)).toBe(true); const top = ns.map((n, i) => [n, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map((x) => c[x[1]]); expect(new Set(top).size).toBe(3); }
     const many = T.vcColors(vcs(Array.from({ length: 20 }, () => 1))); for (let i = 4; i < 20; i += 1) expect(many[i]).not.toBe(many[i - 1]);
   });
-  it('이름표는 넷까지 전부, 넘으면 많은 셋 + 외 N곳 · 읽지 못한 곳은 합에 없다', () => {
-    const d = { vcs: vcs([10, 40, 5, 30, 20, 0]) }; const r = T.vcSegments(d, 'all', true); expect(r.legend.map((x) => x.n)).toEqual([40, 30, 20]); expect(r.more).toBe(3); expect(r.total).toBe(105);
-    d.vcs[1].state = 'unread'; d.vcs[2].state = 'pending'; const u = T.vcSegments(d, 'all', true); expect(u.total).toBe(60); expect(u.segs).toHaveLength(4); expect(T.excludedText(d.vcs)).toBe('vCenter 1곳 읽지 못함 · vCenter 1곳 첫 수집 전'); expect(T.excludedText(vcs([1]))).toBe('');
-  });
 });
 
 describe('합계에 들어간 몫', () => {
   // a 의 폴더에 읽지 못한 b 의 VM 이 5대 들어 있다(줄은 15, 합계는 10) · b 의 폴더에는 a 의 VM 3대가 있다(b 는 읽지 못함)
-  it('막대와 뿌리 줄의 비중은 줄의 수가 아니라 합계의 몫으로 센다 — 합하면 늘 전체다', () => {
-    const d = { vcs: [{ vc: 'a', name: 'a', state: 'ok', s: st(15), t: [10, 4, 1] }, { vc: 'b', name: 'b', state: 'unread', s: st(9), t: [3, 1, 2] }, { vc: 'c', name: 'c', state: 'unread', s: st(7) }] };
-    expect(T.sumOf(d.vcs[0], 'all', true)).toBe(10); expect(T.sumOf(d.vcs[0], 'vm', false)).toBe(6); expect(T.sumOf(d.vcs[1], 'bm', true)).toBe(2); expect(T.sumOf(d.vcs[2], 'all', true)).toBe(0); expect(T.sumOf(null, 'all', true)).toBe(0);
-    const r = T.vcSegments(d, 'all', true); expect(r.total).toBe(13); expect(r.segs.map((x) => [x.vc, x.n])).toEqual([['a', 10], ['b', 3]]); expect(r.okN).toBe(1);
+  it('줄의 수가 아니라 합계의 몫으로 센다 — 합하면 늘 전체다', () => {
+    const d = [{ vc: 'a', state: 'ok', s: st(15), t: [10, 4, 1] }, { vc: 'b', state: 'unread', s: st(9), t: [3, 1, 2] }, { vc: 'c', state: 'unread', s: st(7) }]; const sum = (view, off) => d.map((v) => T.sumOf(v, view, off));
+    expect(sum('all', true)).toEqual([10, 3, 0]); expect(sum('vm', false)).toEqual([6, 2, 0]); expect(sum('bm', true)).toEqual([1, 2, 0]); expect(T.sumOf(null, 'all', true)).toBe(0);
   });
-});
-describe("'고른 서비스' 칸이 아래로 밀리지 않게", () => {
-  it('트리 6줄 + 332px 이 들어가면 화면 아래 고정, 아니면 쌓기', () => {
-    expect(T.frameOf({ avail: 900, head: 300 })).toMatchObject({ stacked: false, panelH: 332 }); expect(T.frameOf({ avail: 855, head: 300 }).stacked).toBe(true); expect(T.frameOf({ avail: 856, head: 300 }).stacked).toBe(false);
-    expect(T.frameOf({ avail: 1400, head: 300 }).panelH).toBe(332);   // 창이 높아지면 늘어난 만큼은 트리 칸으로
-    expect(T.frameOf({ avail: 900, head: 300, narrow: true }).stacked).toBe(true); expect(T.frameOf({ avail: 0, head: 300 }).stacked).toBe(true);
-  });
-  it('추가 자료를 켜도 처음 높이는 332px(결정 30) — 폴더 줄만 36px 이 되고 그만큼 고정에 드는 높이가 커진다', () => {
-    expect([T.rowHeight(false, false), T.rowHeight(false, true), T.rowHeight(true, false)]).toEqual([34, 36, 36]);
-    expect(T.frameOf({ avail: 1400, head: 300, rowH: 36 }).panelH).toBe(332); expect(T.frameOf({ avail: 867, head: 300, rowH: 36 }).stacked).toBe(true); expect(T.frameOf({ avail: 868, head: 300, rowH: 36 }).stacked).toBe(false);
-  });
-  it('끌어 정한 높이는 최소와 최대 사이로', () => { expect(T.frameOf({ avail: 900, head: 300, saved: 10, min: 128 }).panelH).toBe(128); const r = T.frameOf({ avail: 900, head: 300, saved: 5000 }); expect(r.panelH).toBe(r.max); });
+  it('합계에서 빠진 vCenter 는 까닭별로 말한다', () => { const v = (...list) => list.map((state) => ({ state })); expect(T.excludedText(v('ok', 'unread', 'pending'))).toBe('vCenter 1곳 읽지 못함 · vCenter 1곳 첫 수집 전'); expect(T.excludedText(v('ok', 'unread', 'unread', 'disabled'))).toBe('vCenter 2곳 읽지 못함 · vCenter 1곳 수집 꺼짐'); expect(T.excludedText(v('ok'))).toBe(''); });
 });
 
 describe('장비 표', () => {
   it('상태 · 백업 · 정렬', () => {
     expect(T.stateOf({ t: 'bm', st: 'fault', flt: 2 }).text).toBe('장애 2'); expect(T.stateOf({ t: 'vm', st: '이상한값' }).text).toBe('모름');
-    const rows = [{ t: 'vm', n: 'b', vcpu: null }, { t: 'vm', n: 'a', vcpu: 4 }, { t: 'bm', n: 'c', vcpu: 64 }]; expect(T.sortDeviceRows(rows, { k: 'vcpu', dir: 'desc' }).map((r) => r.n)).toEqual(['c', 'a', 'b']); expect(T.sortDeviceRows(rows, { k: 'vcpu', dir: 'asc' }).map((r) => r.n)).toEqual(['a', 'c', 'b']); expect(T.sortDeviceRows(rows, null)).toBe(rows);
-    expect(T.maxOf(rows).vcpu).toBe(64); expect(T.whereText([{ name: 'DB', n: 3 }, { name: 'Web', n: 5 }, { name: 'X', n: 1 }])).toBe('Web 에 5 · DB 에 3 외 1곳');
+    const rows = [{ t: 'vm', n: 'b', vcpu: null }, { t: 'vm', n: 'a', vcpu: 4 }, { t: 'bm', n: 'c', vcpu: 64 }]; const by = (k, dir) => T.sortRows(rows, T.deviceSortValue, k, dir).map((r) => r.n); expect(by('vcpu', 'desc')).toEqual(['c', 'a', 'b']); expect(by('vcpu', 'asc')).toEqual(['a', 'c', 'b']); expect(by('t', 'asc'), '같은 값이면 받은 순서').toEqual(['c', 'b', 'a']); expect(T.sortRows(rows, T.deviceSortValue)).toBe(rows);
+    expect(T.whereText([{ name: 'DB', n: 3 }, { name: 'Web', n: 5 }, { name: 'X', n: 1 }])).toBe('Web 에 5 · DB 에 3 외 1곳'); expect(T.whereText(null)).toBe('');
   });
   it('식별값이 같은 VM(복제본)이 둘이어도 줄 키는 겹치지 않고, 정렬해도 같은 줄은 같은 키다', () => {
     const rows = [{ key: 'u1', id: 'v:1', n: 'a' }, { key: 'u1', id: 'v:1', n: 'a-copy' }, { key: 'u1', id: 'v:2', n: 'b' }, { key: 'st:x', n: 'c' }]; const k = T.rowKeys(rows);
-    expect(new Set(k.values()).size).toBe(4); expect(T.sortDeviceRows(rows, { k: 'n', dir: 'desc' }).map((r) => k.get(r))).toEqual([k.get(rows[3]), k.get(rows[2]), k.get(rows[1]), k.get(rows[0])]);
+    expect(new Set(k.values()).size).toBe(4); expect(T.sortRows(rows, T.deviceSortValue, 'n', 'desc').map((r) => k.get(r))).toEqual([k.get(rows[3]), k.get(rows[2]), k.get(rows[1]), k.get(rows[0])]);
   });
 });
 
@@ -167,17 +145,17 @@ describe('바꾼 곳 · 알림', () => {
   ])('%o', (b, r, x, want) => { expect(S.doneText(b, r, x)).toBe(want); });
   it('바꾸는 요청은 모두 화면이 받은 판 번호를 함께 보낸다 — 보내는 곳은 하나이고, 빼는 것은 되돌리기와 초기화뿐', () => {
     const dir = path.dirname(fileURLToPath(import.meta.url)); const set = fs.readFileSync(path.join(dir, 'Settings.jsx'), 'utf8'); expect(set.match(/sendJsonStatus\(/g)).toHaveLength(1); expect(set).toContain("NO_REV.has(body.op) ? body : { ...body, rev: olderRev(revRef.current, x.rev) }"); expect(set).toContain("const NO_REV = new Set(['undo', 'store.reset']);");
-    for (const f of ['AddDlg', 'SetDialogs', 'Main', 'Panel']) expect(fs.readFileSync(path.join(dir, `${f}.jsx`), 'utf8')).not.toMatch(/sendJson|postJson|putJson/);
-    expect(set).toMatch(/revRef\.current = d\.rev;/); expect(set).toMatch(/if \(r\.prev === revRef\.current\) revRef\.current = r\.rev;/); expect(set).toContain('changes={data.changesN}');   // 전체 수는 서버가 센 것(두 vCenter 에 나오는 줄은 한 번)
+    for (const f of ['AddDlg', 'SetDialogs', 'Main', 'Detail', 'Links', 'TreeBody', 'CorpPicker', 'Pop']) expect(fs.readFileSync(path.join(dir, `${f}.jsx`), 'utf8')).not.toMatch(/sendJson|postJson|putJson/);
+    expect(set).toMatch(/revRef\.current = d\.rev;/); expect(set).toContain('const nx = nextRev(revRef.current, ok, r); revRef.current = nx.rev; if (nx.behind) setBehind(true);'); expect(S.nextRev('a-1', true, { prev: 'a-1', rev: 'a-2' })).toEqual({ rev: 'a-2', behind: false }); expect(set).toContain('changes={data.changesN}');   // 전체 수는 서버가 센 것(두 vCenter 에 나오는 줄은 한 번)
   });
   it('함께 보는 것이 서로 다른 때의 것이면 가장 오래된 판으로 보낸다 — 새 번호로 보내면 그 사이 남이 옮긴 것을 말없이 덮는다', () => {
     expect(S.olderRev('ab-9', 'ab-10')).toBe('ab-9'); expect(S.olderRev('ab-10', undefined, 'ab-9', 'ab-11')).toBe('ab-9'); expect(S.olderRev('ab-3', '')).toBe('ab-3'); expect(S.olderRev()).toBe('');
     expect(S.olderRev('ab-9', 'cd-1')).toBe('-'); expect(S.olderRev('ab-1', 'cd-9', 'ab-2')).toBe('-');   // 포탈이 다시 시작됨 — 견줄 수 없다
     const read = (f) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), f), 'utf8'); const set = read('Settings.jsx');
     // 장비를 고르는 창은 고른 줄의 판을 함께 넘기고, 거절되면 고른 것을 비운다
-    expect(read('AddDlg.jsx')).toMatch(/n\.set\(r\.key, \{ \.\.\.r, rev: now\.rev \}\)/); expect(read('AddDlg.jsx')).toMatch(/if \(stale\) \{ setPicked\(new Map\(\)\); box\.current\?\.focus\(\); \}/); expect(read('SetDialogs.jsx')).toMatch(/x\.set\(k, own\.rev\)/);
+    expect(read('AddDlg.jsx')).toMatch(/n\.set\(r\.key, \{ \.\.\.r, rev: now\.rev \}\)/); expect(read('AddDlg.jsx')).toMatch(/if \(stale\) \{ setLost\(had\.current\); setPicked\(new Map\(\)\); box\.current\?\.focus\(\); \}/); expect(read('SetDialogs.jsx')).toMatch(/x\.set\(k, own\.rev\)/);
     const dl = read('SetDialogs.jsx'); expect(dl).toMatch(/if \(!all\.length\) \{ e\.preventDefault\(\); return; \}/); expect(dl).toMatch(/if \(busy\) \{ if \(at === document\.body \|\| \(el\.contains\(at\) && at\.disabled\)\) \{ [^}]*el\.focus\(\); \} return; \}/);   // 보내는 동안 단추가 잠겨도 초점은 창 안에 있다
-    expect(set.match(/<(MoveDlg|PickVmDlg) key=\{stale\}/g)).toHaveLength(2); expect(set).toMatch(/<AddDlg [^>]*stale=\{stale\}/); expect(set).toMatch(/if \(dlg \|\| !shutBy\.current\) return; shutBy\.current = false; if \(document\.activeElement === document\.body\) cardRef\.current\?\.focus/); expect(set.match(/r\?\.error === 'changed'\) setStale/g)).toHaveLength(1); expect(set).toMatch(/op: 'bms\.remove'[^}]*\}, 'bm', \{ name: b\.n, rev: own\.rev \}/);
+    expect(set.match(/<(MoveDlg|PickVmDlg) stale=\{stale\} wait=\{late && !err\}/g)).toHaveLength(2); expect(set).toMatch(/<AddDlg [^>]*stale=\{stale\}/); expect(set.match(/r\?\.error === 'changed'\) \{ askRev\.current = r\.rev \|\| ''; setStale/g)).toHaveLength(1); expect(set).toMatch(/op: 'bms\.remove'[^}]*\}, 'bm', \{ name: b\.n, rev: own\.rev \}/);
   });
   it('적용하지 않는 기록은 까닭을 말한다', () => {
     const sub = (c) => S.changeLine('a', { t: 'vm', key: 'v', name: 'x', to: 'A', ...c }).sub;
@@ -193,8 +171,8 @@ describe('바꾼 곳 · 알림', () => {
   });
   it('포탈 폴더가 원래 자리를 잃었으면 그 줄에 말한다', () => { expect(S.changeLine('a', { t: 'added', k: 'n:1', name: 'P', to: '맨 위', was: 'B.Business', off: 'lost' }).sub).toBe('맨 위 · 원래 자리(B.Business)의 폴더를 찾지 못함'); expect(S.changeLine('a', { t: 'added', k: 'n:1', name: 'P', to: 'A' }).sub).toBe('A 아래'); });
   it('읽지 못한 vCenter 의 글 — 까닭이 저마다 다르고, 합계에서 빠졌다고 말한다', () => {
-    expect(Object.keys(T.OFF_TEXT)).toEqual(Object.keys(T.STATE_TEXT)); expect(Object.keys(T.STATE_TEXT)).toEqual(['unread', 'pending', 'disabled', 'nofold']); expect(new Set(Object.values(T.OFF_TEXT)).size).toBe(4); expect(T.excludedText([{ state: 'ok' }, { state: 'unread' }, { state: 'unread' }, { state: 'disabled' }])).toBe('vCenter 2곳 읽지 못함 · vCenter 1곳 수집 꺼짐'); expect(T.excludedText([{ state: 'ok' }])).toBe('');
-    const sum = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Summary.jsx'), 'utf8'); expect(sum).toMatch(/meta\?\.bmUnread \? <span/); expect(sum).toContain('물리 서버 수가 실제보다 적을 수 있습니다');
+    const keys = ['unread', 'pending', 'disabled', 'nofold']; expect(Object.keys(T.STATE_TEXT)).toEqual(keys); const box = (off) => badBox({ kind: 'vc', off, bads: [{ name: 'vc-a' }] }); expect(new Set(keys.map((k) => box(k).head)).size).toBe(4); expect(new Set(keys.map((off) => badEmpty({ off }))).size).toBe(4);
+    for (const k of keys) { expect(box(k).head).toMatch(/^이 vCenter/); expect(box(k).text).toContain('전체 합계에서도 빠져 있습니다'); } expect(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Main.jsx'), 'utf8')).toMatch(/data\.meta\?\.bmUnread && '물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다'/);
   });
 });
 
@@ -219,25 +197,13 @@ describe('찾아서 넣기', () => {
 
 describe('시안의 글이 화면에 그대로 있다', () => {
   const here = path.dirname(fileURLToPath(import.meta.url)); const root = path.resolve(here, '../../../../..'); const board = (n) => fs.readFileSync(path.join(root, 'docs/design/svc-inventory-vcenter-tree', `${n}.dc.html`), 'utf8');
-  const src = ['Main', 'Panel', 'Summary', 'TreeBody', 'Settings', 'SetDialogs', 'AddDlg', 'parts'].map((f) => fs.readFileSync(path.join(here, `${f}.jsx`), 'utf8')).join('\n') + ['svcTreeText', 'svcSetText'].map((f) => fs.readFileSync(path.join(here, `${f}.js`), 'utf8')).join('\n');
+  const src = ['Main', 'Detail', 'Links', 'TreeBody', 'CorpPicker', 'Pop', 'Settings', 'SetDialogs', 'AddDlg'].map((f) => fs.readFileSync(path.join(here, `${f}.jsx`), 'utf8')).join('\n') + ['svcTreeText', 'svcTreeSplit', 'svcTreeCorp', 'svcSetText'].map((f) => fs.readFileSync(path.join(here, `${f}.js`), 'utf8')).join('\n');
   it.each([
     ['Settings', ['여기서 바꾼 것은 포탈에만 저장됩니다. vCenter 의 폴더는 바뀌지 않습니다.', '바꾸는 즉시 저장되고, 바로 앞의 것은 ‘되돌리기’ 로 무를 수 있습니다.', '오른쪽 수는 그 폴더의 VM 수입니다.', '몇 단계든 만들 수 있습니다.', '물리 서버 넣기…', 'VM 찾아 넣기…', 'VM 골라 옮기기…', '옮기기…', '이름 저장', '폴더에서 빼기', '꺼짐 — 본 화면에 보입니다', '켜짐 — 본 화면에서 빠져 있습니다', '폴더만 없애기…', '옮기기 — 옮길 곳 고르기', '자기 자신과 그 하위 폴더 · 다른 vCenter 는 고를 수 없습니다.', '옮긴 VM 은 vCenter 에서 폴더가 바뀌어도 포탈의 자리를 지킵니다(‘바꾼 곳’ 에 남음).', '폴더만 없애기 — 확인', 'vCenter 와 다르게 해 둔 것입니다', '모두 vCenter 모양으로…']],
     ['Add', ['찾을 말을 적으면 결과가 나옵니다. 창을 열자마자', '다른 폴더에 든 서버를 고르면 그쪽에서 빠지고 이리로 옵니다 — 한 서버는 한 폴더에만 있습니다.', '넣은 VM 은 포탈에서만 이 폴더로 옵니다 — vCenter 의 폴더는 그대로입니다. 설정의 ‘바꾼 곳’ 에 남아 되돌릴 수 있습니다.', '이미 이 폴더에 있음', '폴더 없음', '이름이나 주소의 일부만 적어도 찾습니다.', '말을 더 적어 좁혀 주세요. 한 번에 보이는 수는 서버가 정한 한도입니다', '못 찾은 것 —']],
-    ['Tree', ['꺼진 VM 포함', '추가 자료', '서비스 · VM · 서버 이름 찾기', '들어간 자원']],
-    ['View', ['VM 만', '물리 서버만']],
-    ['Extra', ['물리 서버에는 백업 값이 없습니다(백업은 VM 단위).', '사용량 — 가장 최근 수집값', '모두 끄기', '고른 것은 이 브라우저에 기억합니다.', '백업 칸에 나오는 글자']],
   ])('%s', (name, list) => { const b = board(name).replace(/\s+/g, ' '); for (const t of list) { expect(b, `시안 ${name}: ${t}`).toContain(t); expect(src, `화면: ${t}`).toContain(t); } });
   const read = (f) => fs.readFileSync(path.join(here, f), 'utf8');
-  it("장비 표의 칸은 보기마다 시안 그대로 — '모두' · 'VM 만' 아홉('VM 만' 의 그림은 셋을 줄여 그렸다고 시안이 말한다) · '물리 서버만' 넷", () => {
-    const heads = (n) => [...board(n).matchAll(/<table class="t[^"]*"[\s\S]*?<\/thead>/g)].map((m) => [...m[0].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((x) => x[1].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]*>/g, '').trim()));
-    const p = read('Panel.jsx'); const list = (name) => [...p.slice(p.indexOf(`const ${name} =`), p.indexOf('];', p.indexOf(`const ${name} =`))).matchAll(/\['(\w+)', '([^']+)'/g)].map((m) => m[2]);
-    expect(list('COLS')).toHaveLength(9); expect(heads('Tree')).toContainEqual(list('COLS')); expect(heads('View')).toContainEqual(list('BM_COLS')); expect(p).toContain("const cols = view === 'bm' ? BM_COLS : COLS;");
-    expect(board('View')).toContain('장비 표의 칸은 화면 1 과 같습니다 — 이 그림은 반 폭이라 종류 · OS · 호스트 칸을 줄여 그렸습니다');
-  });
-  it('‘백업 칸에 나오는 글자’ 는 고른 서비스 칸 밖의 카드다 · 처음 높이에 추가 자료 몫을 더하지 않는다', () => {
-    expect(read('Panel.jsx')).not.toContain('BackupLegend'); expect(read('Main.jsx')).toContain('<BackupLegend />'); expect(T.PANEL).not.toHaveProperty('extra');
-  });
-  it('좁은 화면의 폭은 담는 칸으로 잰다 — 뿌리로 재면 여백만큼 넓어져 두 모양을 오간다', () => { expect(read('Settings.jsx')).toContain('el.parentElement'); expect(read('Main.jsx')).toContain('r.parentElement.getBoundingClientRect().width'); });
+  it('좁은 화면의 폭은 담는 칸으로 잰다 — 뿌리로 재면 여백만큼 넓어져 두 모양을 오간다', () => { expect(read('Settings.jsx')).toContain('el.parentElement'); expect(read('Main.jsx')).toContain('w: innerW(r.parentElement)'); });
   it('화면은 vCenter 로 쓰지 않는다 — 부르는 주소는 이 도구의 API 하나', () => { expect([...src.matchAll(/`(\/[^`]*)`/g)].map((m) => m[1]).filter((u) => !u.startsWith('/tools/svc-inventory'))).toEqual([]); });
 });
 
@@ -245,29 +211,9 @@ describe('칸 제목 · 폭', () => {
   it('정렬 — 처음 누르면 오름차순, 추가 자료 칸은 가장 바쁜 장비가 위로(시안 화면 6)', () => {
     let c = null; const seq = (k) => { c = null; return [0, 1, 2].map(() => { c = nextSort(c, k); return c?.dir ?? null; }); }; expect(seq('n')).toEqual(['asc', 'desc', null]); expect(seq('x.cpu')).toEqual(['desc', 'asc', null]); expect(nextSort({ k: 'n', dir: 'desc' }, 'x.io')).toEqual({ k: 'x.io', dir: 'desc' });
   });
-  it('추가 자료를 모두 켜도 본문 1344px · 3단계 폴더까지는 옆으로 밀지 않는다', () => { const cols = T.columnsOf({ view: 'all', extras: T.shownExtras(T.EXTRA_DEFS.map((d) => d.k), 'all') }); expect(treeMinWidth(cols, 3, false)).toBeLessThanOrEqual(1344 - 4 - 10); });
-  it('옆으로 밀 때 남는 이름 칸 — 끝은 첫 숫자 칸 바로 앞, 폭은 그 자리까지이되 보이는 폭의 상한을 넘지 않는다', () => {
-    const cols = [{ w: 100 }, { w: 60 }]; expect(nameEdge(cols, 600, false, 1000)).toEqual({ end: 600 - 12 - 100 - 60 - 16, w: 412 - 6 }); expect(nameEdge(cols, 600, false, 200).w).toBe(220); expect(nameEdge(cols, 400, true, 1000)).toEqual({ end: 400 - 6 - 160 - 12, w: 222 - 2 });
-    const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'svcTree.css'), 'utf8'); expect(css).toMatch(/\.svt-tree\.svt-hs \.svt-nmb \{[^}]*--bw: calc\(max\(var\(--ne\), min\(var\(--ne\) \+ 2 \* var\(--sx, 0px\), var\(--sx, 0px\) \+ var\(--nw\)\)\) - max\(var\(--at\), var\(--sx, 0px\) \+ 20px\)\);[^}]*margin-right: calc\(0px - var\(--at\) - var\(--bw\)\)/);
-    expect(css).toMatch(/\.svt-tree\.svt-hs \.svt-nmb \+ \* \{ margin-left: var\(--ne\); \}/); expect(css).toMatch(/@supports selector\(::-webkit-scrollbar\) \{ \.svt-tree \{ overflow-y: scroll; scrollbar-gutter: auto; \} \}/); expect(css).toMatch(/\.svt-nar \.svt-tree \{[^}]*overflow-y: auto/); 
-    // 제목 줄도 같은 끝 · 같은 되물림 — 줄만 넓어지면 가려진 칸의 제목 조각이 남는다(화면 점검 N-7)
-    const endOf = (sel, v) => { const i = css.indexOf(sel); expect(i).toBeGreaterThan(-1); const b = css.slice(i, css.indexOf('}', i)); return b.slice(b.indexOf(`${v}: calc(`) + v.length + 7, b.lastIndexOf(' - max(', b.indexOf('; position'))); };
-    expect(endOf('.svt-hx.svt-hs .svt-th > span:first-child {', '--hw')).toBe(endOf('.svt-tree.svt-hs .svt-nmb {', '--bw')); expect(css).toMatch(/svt-hx\.svt-hs [^{]*first-child \{[^}]*flex: 0 0 var\(--hw\); margin-right: calc\(0px - var\(--np\) - var\(--hw\)\)/); expect(css).toMatch(/\.svt-tree\.svt-hs, \.svt-hx\.svt-hs \{ --np: 6px; \}/); expect(css).toMatch(/\.svt-nar \.svt-hx\.svt-hs \{ --np: 2px; \}/); expect(css).toMatch(/svt-hx\.svt-hs [^{]*first-child \+ \* \{ margin-left: var\(--ne\); \}/);
-  });
-  it('끝까지 밀면 이름 칸의 끝이 숫자 칸의 경계와 맞는다 — 어중간하면 수의 앞자리만 가려져 다른 수로 읽힌다', () => {
-    const keys = T.EXTRA_DEFS.map((d) => d.k); const cut = []; let n = 0;
-    for (const view of ['all', 'vm', 'bm']) for (let m = 0; m < 1 << keys.length; m += 1) for (const narrow of [false, true]) {
-      const cols = T.columnsOf({ view, extras: T.shownExtras(keys.filter((_, i) => m & (1 << i)), view), narrow }); const gap = narrow ? 6 : 8;
-      for (const depth of [0, 1, 2, 4, 8]) for (const wide of narrow ? [326, 356, 396, 500, 700] : [830, 960, 1100, 1210, 1240, 1344]) {
-        const min = treeMinWidth(cols, depth, narrow); const lim = min - wide; if (lim <= 1) continue; const cap = Math.round(wide * .52); const e = nameEdge(cols, min, narrow, cap, lim); n += 1;
-        expect(e.w).toBeLessThanOrEqual(Math.max(cap * 1.35, cap + 20)); expect(e.w).toBeGreaterThanOrEqual(116); expect(e.w).toBeLessThanOrEqual(e.end + lim);
-        const at = lim + e.w; let x = e.end + gap; for (const c of cols) { if (c.k !== 'share' && at > x && at < x + c.w) cut.push([view, m, narrow, depth, wide, c.k]); x += c.w + gap; }   // 비중 막대가 잘리는 것은 수가 아니다
-      }
-    }
-    expect(n).toBeGreaterThan(1000); expect(cut).toEqual([]);
-    expect(nameEdge([{ w: 100 }], 600, false, 200, 0).w).toBe(220); expect(nameEdge([{ w: 700 }], 1000, false, 200, 200).w).toBe(220);   // 맞는 경계가 없으면 상한 그대로
-  });
-  it('가장 깊은 줄에도 이름의 최소 폭이 숫자 칸 앞에 남는다', () => {
-    for (const narrow of [false, true]) for (let depth = 0; depth <= 32; depth += 1) { const cols = [{ w: 60 }, { w: 80 }]; const min = treeMinWidth(cols, depth, narrow); const at = (narrow ? 0 : 6) + 20 + depth * (narrow ? 15 : 25); expect(nameEdge(cols, min, narrow, 1000).end - at).toBeGreaterThanOrEqual(96); }
+  it('펼침 목록 — 연 단추 바로 아래, 옆으로도 아래로도 창 밖에 나가지 않는다', () => {
+    const btn = { left: 300, right: 400, bottom: 90 }; const box = { left: 20, top: 60, width: 1100 }; const at = (o) => fitPop({ btn, box, width: 440, win: 900, bar: 34, ...o });
+    expect(at({})).toEqual({ top: 36, left: 280, maxHeight: 760 }); expect(at({ btn: { left: 900, right: 1000, bottom: 90 } }).left, '오른쪽 끝을 넘지 않게 당긴다').toBe(660); expect(at({ end: true, btn: { left: 1000, right: 1120, bottom: 90 }, width: 640 }).left, '단추의 오른쪽 끝에 맞춘다').toBe(460); expect(at({ end: true, width: 640 }).left).toBe(0);
+    expect(at({ win: 200 }).maxHeight, '아주 낮은 창에서도 160px 는 지킨다').toBe(160); expect(at({ narrow: true })).toEqual({ top: 36, maxHeight: 760 }); expect(at({ bar: 52 }).maxHeight).toBe(742);
   });
 });

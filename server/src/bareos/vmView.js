@@ -103,6 +103,12 @@ export function bareosClass(b, { rpoDays = 1, now = Date.now() } = {}) {
 export const relayWaiting = (poll) => !!poll && poll.ok == null && (poll.relay === 'sent' || poll.relay === 'pending');
 
 /**
+ * 그 법인 Director 를 지금 읽지 못하는가(인증 정지 · 조회 실패) — 그 법인의 원장 결과는 옛 값이라 '모름' 으로 둔다(53회차 S1). Backup 화면(veeam.js backupVmRows)과 서비스 트리(svcInventory.js bareosOfVm)가 같이 쓴다.
+ *   Director 를 묶지 않은 법인(unset)은 아니다 — 원장에 잡이 있는지는 아는 사실이다. info = directorInfo 결과(null = 판정 못 함 — 예전대로 안다고 본다).
+ */
+export const directorFailed = (info) => !!info && !info.resultsKnown && (info.state === 'auth' || info.state === 'error');
+
+/**
  * 53회차 N1 · 104회차: 상태 조회가 시한에 잘렸어도(aborted) 읽은 행이 있는가 — 판정 하나(현황판 · Summary 의 directorState · 일일 요약 메일 digest.js).
  *   poll = 폴러의 Director 결과({ ok, code, checked }).
  */

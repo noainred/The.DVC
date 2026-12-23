@@ -108,7 +108,7 @@ function remoteServersResolvedAll() {
   const { map: m, manual } = collectorDcMaps();
   // v2.972: 사용자가 이 수집 서버를 법인에 매칭했으면 그 수집 서버가 보고한 서버는 모두 그 법인이다(법인 · vCenter · 수집 서버 1:1:1) —
   //   엣지가 자기 목록으로 붙인 법인 id(중앙 목록에 없을 수 있다)보다 먼저. 매칭이 없으면 예전대로 엣지 태그 → 이름 맞춤.
-  // v3.126(iDRAC 법인 전환 5-3 · I3): 엣지 자기 대역으로 찾은 서버는 중앙이 정한 **대역의 법인**이 먼저다. 승인 대기 대역이면 법인 미지정(이름 맞춤 · 스캔 대역으로도 채우지 않는다).
+  // v3.127(iDRAC 법인 전환 5-3 · I3): 엣지 자기 대역으로 찾은 서버는 중앙이 정한 **대역의 법인**이 먼저다. 승인 대기 대역이면 법인 미지정(이름 맞춤 · 스캔 대역으로도 채우지 않는다).
   return allRemoteServers().map((s) => {
     const byRange = s.scanRangeId ? rangeCorpOf(s.collectorId, s.scanRangeId) : undefined;
     if (byRange !== undefined) return { ...s, datacenterId: byRange, dcSource: byRange ? 'range-owner' : 'range-pending' };
@@ -178,7 +178,7 @@ export function scanSiteIndex() {
   const lower = new Map([...byCollector].map(([k, v]) => [String(k).toLowerCase(), v]));
   const names = new Map(loadCollectors().map((c) => [String(c.name || '').toLowerCase(), byCollector.get(String(c.id)) || '']));
   const agentDc = (a) => byCollector.get(a) || lower.get(String(a).toLowerCase()) || names.get(String(a).toLowerCase()) || '';
-  // v3.126: 법인 관리 대역의 법인은 중앙이 그 대역에 정한 값이다(엣지 이름으로 짐작한 법인보다 먼저).
+  // v3.127: 법인 관리 대역의 법인은 중앙이 그 대역에 정한 값이다(엣지 이름으로 짐작한 법인보다 먼저).
   //   엣지가 스스로 등록한 대역(corpNew)은 이 짐작에 쓰지 않는다 — 사설 주소는 법인마다 겹쳐, 중앙에 등록한 다른 서버의 법인을 바꾸거나 지웠다. 그 엣지가 찾은 서버의 법인은 대역 번호로 이미 정해진다.
   return buildScanSiteIndex(entries.filter((e) => !e.corpNew).map((e) => (e.managedBy === 'corp' ? { ...e, agent: '' } : e)), { agentDc });
 }

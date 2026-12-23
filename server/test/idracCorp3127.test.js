@@ -1,5 +1,5 @@
 import './_isolateConfig.js';
-// v3.126.0(iDRAC 법인 전환 5-3 · docs/design/corp-federation-idrac): 자동 등록 · 승인 대기 · 대역 겹침 · 법인에서 삭제됨 · 대역의 데이터센터 · 비밀 없는 '지금 스캔' 요청 · 서버의 법인.
+// v3.127.0(iDRAC 법인 전환 5-3 · docs/design/corp-federation-idrac): 자동 등록 · 승인 대기 · 대역 겹침 · 법인에서 삭제됨 · 대역의 데이터센터 · 비밀 없는 '지금 스캔' 요청 · 서버의 법인.
 //   스캔 요청은 다른 프로세스(다른 CONFIG_DIR)의 실제 엣지 워커를 진짜 라우트에 붙여 돌린다.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,11 +9,11 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-process.env.CENTRAL_TOKEN = 'shared-central-token-3126';
+process.env.CENTRAL_TOKEN = 'shared-central-token-3127';
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 let C; let S; let R; let Q; let O; let D; let V; let RI; let AS; let config; let srv; let base; let pl1; let pl2; let us1;
 const T = {};
-const edgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge3126-'));
+const edgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge3127-'));
 const U = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 before(async () => {
@@ -24,12 +24,12 @@ before(async () => {
   const { addCollector } = await import('../src/collector/registry.js'); const K = await import('../src/rack/db.js');
   for (const id of ['dc-pl', 'dc-us']) D.addDatacenter({ id, name: id === 'dc-pl' ? '폴란드' : '미국' });
   pl1 = (await K.addSite({ corpId: 'dc-pl', name: '브로츠와프 A동', user: 'x' })).id; pl2 = (await K.addSite({ corpId: 'dc-pl', name: 'B동', user: 'x' })).id; us1 = (await K.addSite({ corpId: 'dc-us', name: '오스틴', user: 'x' })).id;
-  ['edge-pl', 'edge-pl2', 'edge-us', 'edge-x'].forEach((id, i) => { const r = addCollector({ id, name: id, url: `https://10.1.1.${i + 1}:8080`, token: `collector-token-3126-${i}` }); assert.equal(r.ok, true, JSON.stringify(r)); });
-  const auth = await import('../src/auth/auth.js'); auth.createUser({ username: 'sadm3126', role: 'admin', name: 'S', scope: { vcenters: ['vc-a'] } }, { trusted: true });
+  ['edge-pl', 'edge-pl2', 'edge-us', 'edge-x'].forEach((id, i) => { const r = addCollector({ id, name: id, url: `https://10.1.1.${i + 1}:8080`, token: `collector-token-3127-${i}` }); assert.equal(r.ok, true, JSON.stringify(r)); });
+  const auth = await import('../src/auth/auth.js'); auth.createUser({ username: 'sadm3127', role: 'admin', name: 'S', scope: { vcenters: ['vc-a'] } }, { trusted: true });
   const express = (await import('express')).default;
   const { centralRouter } = await import('../src/routes/central.js'); const { adminRouter } = await import('../src/routes/admin.js');
   const app = express(); app.use(express.json({ limit: '1mb' })); app.use('/api/central', centralRouter);
-  app.use((req, _r, n) => { const u = req.headers['x-u']; req.user = u === 'demo' ? { username: 'demo', role: 'admin', scope: null, demoGuest: true } : u === 'scoped' ? { username: 'sadm3126', role: 'admin', scope: { vcenters: ['vc-a'] } } : { username: 'full', role: 'admin', scope: null }; n(); });
+  app.use((req, _r, n) => { const u = req.headers['x-u']; req.user = u === 'demo' ? { username: 'demo', role: 'admin', scope: null, demoGuest: true } : u === 'scoped' ? { username: 'sadm3127', role: 'admin', scope: { vcenters: ['vc-a'] } } : { username: 'full', role: 'admin', scope: null }; n(); });
   app.use('/api/admin', adminRouter);
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); }); base = `http://127.0.0.1:${srv.address().port}`;
   const TK = await import('../src/central/agentTokens.js'); for (const a of ['edge-pl', 'edge-pl2', 'edge-us', 'edge-x']) T[a] = TK.issueAgentToken(a).token;
@@ -42,7 +42,7 @@ const req = async (url, method, body, headers = {}) => { const r = await fetch(b
 const admin = (p, method = 'GET', body = null, u = 'full') => req(`/api/admin${p}`, method, body, { 'x-u': u });
 let gen = Date.now();
 const item = (id, range, o = {}) => ({ id, service: `S-${range}`, ranges: [range], enabled: true, mode: 'merge', ...o });
-const report = (agent, items, o = {}) => req('/api/central/idrac-range-report', 'POST', { v: 1, gen: gen = Math.max(Date.now(), gen + 1), handover: 1, scanReq: 1, ver: '3.126.0', intervalMs: 3_600_000, items, ...o }, { 'X-Central-Token': T[agent] });
+const report = (agent, items, o = {}) => req('/api/central/idrac-range-report', 'POST', { v: 1, gen: gen = Math.max(Date.now(), gen + 1), handover: 1, scanReq: 1, ver: '3.127.0', intervalMs: 3_600_000, items, ...o }, { 'X-Central-Token': T[agent] });
 const jobs = (agent, q = '') => req(`/api/central/idrac-scan-jobs?agent=${agent}${q}`, 'GET', null, { 'X-Central-Token': T[agent] });
 const reply = (agent, body) => req('/api/central/idrac-range-scan-result', 'POST', body, { 'X-Central-Token': T[agent] });
 const rows = async () => (await admin('/idrac-edge-ranges')).body.rows;

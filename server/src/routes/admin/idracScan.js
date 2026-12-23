@@ -33,7 +33,7 @@ import { getDatacenterAssign } from '../../datacenter/store.js';
 import { allCollectorStatus } from '../../collector/state.js';
 import { listAssignments, getResults, assignmentsLoadError } from '../../central/assignments.js';
 import { edgeIdracRangesLoadError, removeEdgeIdracRanges, EDGE_RANGE_STALE_MS } from '../../central/edgeIdracRanges.js'; // v3.124 iDRAC 법인 전환 5-1
-import { requestRangeScan, listRangeScanRequests } from '../../central/idracScanRequests.js'; // v3.126 5-3
+import { requestRangeScan, listRangeScanRequests } from '../../central/idracScanRequests.js'; // v3.127 5-3
 import { loadRangeSites } from '../../central/idracRangeSites.js';
 import { resetRangeOwner } from '../../central/idracRangeOwner.js';
 import { setDeviceSiteMany, deviceSiteKey } from '../../datacenter/store.js';
@@ -419,7 +419,7 @@ adminRouter.get('/idrac-edge-ranges', adminOnly, fleetOnly, async (req, res) => 
   if (er) return res.status(503).json({ ok: false, code: 'edgeIdracRangesUnreadable', reason: `엣지 대역 요약 보관 파일(edge-idrac-ranges.json)을 읽지 못했습니다(${er}).` });
   const now = Date.now();
   const r = currentRangeCompare(now);
-  // v3.126(5-3): 대역의 데이터센터(못 읽으면 sitesUnreadable — '미지정' 으로 보이지 않게) · '지금 스캔' 요청 상태.
+  // v3.127(5-3): 대역의 데이터센터(못 읽으면 sitesUnreadable — '미지정' 으로 보이지 않게) · '지금 스캔' 요청 상태.
   const s = await loadRangeSites(); const requests = listRangeScanRequests(now);
   for (const x of r.rows) {
     if (!x.central) continue;
@@ -462,7 +462,7 @@ adminRouter.post('/idrac-edge-ranges/revert', adminOnly, fleetOnly, (req, res) =
   return res.json(r);
 });
 /*
- * v3.126(5-3): 승인(법인 · 데이터센터) · '법인에서 삭제됨' 확인 · 비밀 없는 '지금 스캔' 요청. 대역의 데이터센터만 고치는 것은 장비 → 데이터센터 연결(PUT /datacenters/device-site-assign kind idracrange).
+ * v3.127(5-3): 승인(법인 · 데이터센터) · '법인에서 삭제됨' 확인 · 비밀 없는 '지금 스캔' 요청. 대역의 데이터센터만 고치는 것은 장비 → 데이터센터 연결(PUT /datacenters/device-site-assign kind idracrange).
  */
 adminRouter.post('/idrac-edge-ranges/approve', adminOnly, fleetOnly, textFields('agent', 'rangeId', 'datacenterId', 'siteId'), async (req, res) => {
   if (corpWriteDenied(req, res)) return undefined;

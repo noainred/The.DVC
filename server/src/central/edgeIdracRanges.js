@@ -69,7 +69,7 @@ export function _resetEdgeIdracRangesForTest() { _store._reset(); }
 
 /** 대조 상태 — API · 화면 · 시험이 함께 쓰는 키(바꾸지 않는다). 라벨은 시안 문구. */
 export const RANGE_COMPARE_STATES = Object.freeze({
-  'corp-deleted': '법인에서 삭제됨', // v3.126: 담당 엣지의 확실한 목록에 그 대역이 없다 — 표시만 하고 중앙 관리자가 확인하고 지운다
+  'corp-deleted': '법인에서 삭제됨', // v3.127: 담당 엣지의 확실한 목록에 그 대역이 없다 — 표시만 하고 중앙 관리자가 확인하고 지운다
   corp: '법인 관리',                // v3.125: 대역 · 계정의 주인이 법인(엣지) — 중앙에 계정이 없다
   switching: '전환 중',            // v3.125: 넘겨주기 · 엣지 첫 스캔 확인 중(중앙 스캔 · 비밀번호는 아직 그대로)
   both: '양쪽 등록 — 전환 준비',   // 중앙 대역과 같은 IP 집합을 엣지도 갖고 있다
@@ -248,7 +248,7 @@ export function compareIdracRanges({ central = [], edges = [], shared = [], now,
     if (!x.n) flags.add('no-ips');
     rows.push({ key: `${x.shared ? 's' : 'e'}:${x.agent}:${x.item.id}`, ...(x.shared || x.local ? {} : { items: [x], approvable: x.n > 0 && !localUnknown && !edgeCorpUnread, corps: [...(edgeCorp.get(x.key) || [])] }), ...(x.pairs ? { alsoPaired: true } : {}), state: x.shared ? 'need-token' : x.local ? 'central' : 'edge-only', flags: [...flags], lastRecvAt: x.recvAt, central: null, edge: [edgeView(x)] });
   }
-  // I5(v3.126): 서로 다른 엣지가 같은 주소를 스캔한다 — 막지 않고 엣지 이름 · 겹치는 IP 수로 표시한다. 법인이 다르면 같은 사설 주소를 쓰는 다른 망이라 세지 않는다.
+  // I5(v3.127): 서로 다른 엣지가 같은 주소를 스캔한다 — 막지 않고 엣지 이름 · 겹치는 IP 수로 표시한다. 법인이 다르면 같은 사설 주소를 쓰는 다른 망이라 세지 않는다.
   const active = items.filter((x) => !x.local && x.item.enabled && x.iv.length);
   const nearActive = indexOf(active);
   // 중앙이 계정을 갖고 스캔시키는 대역(중앙 직접 · 다른 엣지에 맡김)도 같은 주소에 로그인한다 — 짝이 된 것은 이미 상태로 말하므로 뺀다.

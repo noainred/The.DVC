@@ -70,7 +70,7 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
     enabled: (e) => (e.enabled ? 1 : 0),
     lastRun: (e) => e.lastRun?.at || 0,
   };
-  // v3.126(iDRAC 법인 전환 5-3): 대조 응답으로 관리 주체 · 데이터센터 · 등록 상태를 붙이고, 엣지만 가진 대역(승인 대기)도 같은 표에 보인다.
+  // v3.127(iDRAC 법인 전환 5-3): 대조 응답으로 관리 주체 · 데이터센터 · 등록 상태를 붙이고, 엣지만 가진 대역(승인 대기)도 같은 표에 보인다.
   const isEdge = !!cmp?.isEdge;
   const showCorp = !!cmp && !isEdge;   // 대조를 볼 수 없는 계정(403)이면 그 칸들은 그리지 않는다
   const rowOf = new Map((cmp?.rows || []).filter((r) => r.central).map((r) => [r.central.id, r]));
@@ -307,7 +307,7 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
                 onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, iloPassword: v })); }}
                 placeholder={form.iloHasPassword ? '•••• (유지)' : ''} />
             </div>
-            {/* v3.126: 법인 포탈(엣지)에서는 늘 그 엣지가 스캔한다 — 다른 주체가 저장된 옛 항목만 고칠 수 있게 보인다. */}
+            {/* v3.127: 법인 포탈(엣지)에서는 늘 그 엣지가 스캔한다 — 다른 주체가 저장된 옛 항목만 고칠 수 있게 보인다. */}
             {!(isEdge && (!form.agent || form.agent === '__local__')) && <div style={{ flex: '1 1 160px' }}>
               <label className="muted" style={{ fontSize: 11.5 }}>스캔 수행 Agent</label>
               <Select sort={false} className="input" style={{ width: '100%', padding: '8px 10px' }} value={form.agent} onChange={(e) => setForm({ ...form, agent: e.target.value })}>
