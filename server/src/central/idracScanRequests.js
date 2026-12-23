@@ -101,7 +101,7 @@ export function noteRangeScanRun(agent, scanRun, now = Date.now()) {
 /** 엣지의 작업 폴(보통 5초마다) — 스캔 중인지 · 안고 있는 요청. 중앙이 잊은 요청을 돌리는 중이면 그 사이 들어온 대기 요청은 보내지 않고 끝낸다(두 번 스캔 방지). */
 export function noteRangeScanPoll(agent, { busy = false, run = '' } = {}, now = Date.now()) {
   const k = lc(agent); if (_poll.size >= 2000 && !_poll.has(k)) return;
-  _poll.set(k, { at: now, busy: !!busy, run: typeof run === 'string' ? run.slice(0, 64) : '' });
+  _poll.set(k, { at: now, busy: !!busy, run: typeof run === 'string' ? capStr(run, 64) : '' });
   settle(now);
   if (runsUnknown(agent, now, null)) for (const [q, r] of [..._req]) if (r.state === 'queued' && lc(r.agent) === k) _req.set(q, { ...r, state: 'busy', doneAt: now, reason: '엣지 스캔 중 — 앞서 보낸 요청이 아직 돌고 있어 이 요청은 보내지 않았습니다' });
 }
