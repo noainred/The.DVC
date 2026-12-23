@@ -216,6 +216,7 @@ export const BIG_JSON_SMALL = Object.freeze({
   'central:/capacity-report': '리소스 적정성 요약 — vCenter 단위 집계값(원시 행 없음)',
   'central:/audit-report': '엣지 작업 기록 — 한 번에 200줄 × 400KB 상한(agent/auditPush.js AUDIT_PUSH_MAX_BYTES · v3.106)',
   'central:/vc-registry-report': '엣지 vCenter 등록 요약 — 500건 상한 × 약 400B ≈ 200KB(v3.107 · 비밀 없음)',
+  'central:/idrac-range-report': '엣지 iDRAC 스캔 대역 요약 — 대역 조각 1만 × 약 32B + 항목 500건 ≈ 450KB 상한(v3.124 · 비밀 없음)',
   'central:/svcmon-config-ack': '배정 sig 확인응답 한 줄',
   'central:/idrac-scan-progress': '진행률 숫자 몇 개',
   'central:/sanswitch-test-result': '연결 테스트 1대 결과',

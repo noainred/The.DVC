@@ -2,6 +2,7 @@
 import { config } from '../../config.js';
 import { store, usageReadable } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';
 import { getAllGpuGuestDiag } from '../../central/gpuGuestDiag.js';
 import { listInventory } from '../../central/inventory.js';
 import { getAllAgentConfigs } from '../../central/agentConfig.js';
@@ -23,14 +24,17 @@ import { getSensorSeries, remoteSensorView } from '../../idrac/sensorStore.js';
 import { idracTempMetric, TEMP_SERIES_ENABLED, TEMP_SERIES_DETAIL } from '../../idrac/serverTempSeries.js'; // v2.504: 서버별 온도 장기 추이
 import { getMetricsDb } from '../../metrics/db.js';
 import { fetchInventory as fetchIdracInventory, fetchSensors as fetchIdracSensors, probeGpuTelemetry } from '../../idrac/redfish.js';
-import { listCollectors } from '../../collector/registry.js';
+import { listCollectors, resolveCollectorByName } from '../../collector/registry.js';
 import { findRemoteServer } from '../../collector/remoteInventory.js';
 import { inventoryView, statusFieldsMissing } from '../../idrac/invView.js'; // v2.728: 상세 화면용 판정(NIC 중복·링크·부품 상태)
 import { summarizeServerParts, serverPartFaultInfo } from '../../idrac/serverParts.js'; // v2.728: 부품 상태 요약(표시 전용)
 import { findHostByServiceTag } from '../../idrac/hostMatch.js';
 import { getDatacenterAssign } from '../../datacenter/store.js';
 import { allCollectorStatus } from '../../collector/state.js';
-import { listAssignments, getResults } from '../../central/assignments.js';
+import { listAssignments, getResults, assignmentsLoadError } from '../../central/assignments.js';
+import { compareIdracRanges, listEdgeIdracRanges, listSharedEdgeIdracRanges, edgeIdracRangesLoadError, removeEdgeIdracRanges, EDGE_RANGE_STALE_MS } from '../../central/edgeIdracRanges.js'; // v3.124 iDRAC 법인 전환 5-1
+import { corpMaps, localCollectorAgent } from '../../central/vcPrep.js';
+import { idracRangePushStatus } from '../../agent/idracRangePush.js';
 import { adminOnly, requireSettingsOwner, fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from './shared.js';
 import { isFullReadWriteScope } from '../../auth/scope.js';
 import { numOrNull } from '../../util/numOrNull.js';
@@ -41,6 +45,7 @@ import { idracScopeOf, idracInScope, idracScopedAccount } from './idracCore.js';
 //   v2.629(AUTHZ2629-03) 부터 범위 계정에 귀속 서버만 보인다(아래 hiddenByScope) — 예전 '범위를 걸지 않는다' 결정은 폐기.
 const fleetOnly = fullScopeOnlyWith('iDRAC 등록부·스캔 대역·스캔 실행은 전 법인 공용이라 전체 범위(vCenter 제한 없는) 계정만 바꾸거나 실행할 수 있습니다(재귀속·삭제로 다른 법인 서버를 옮길 수 있었다).');
 import { requirePerm as requireCsvPerm } from '../../auth/auth.js';
+import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { isAdminReq } from '../../auth/addressMask.js'; // v2.973(반증 F4): 관리자 판본이 아니면 관리 NIC 주소 · UUID · iDRAC 계정 가림
 import { textFields, listOrText } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
@@ -388,6 +393,46 @@ adminRouter.delete('/idrac/scan-ranges/:id', adminOnly, fleetOnly, (req, res) =>
   if (r.ok) logAudit({ user: req.user?.username, action: 'iDRAC 스캔 대역 삭제', target: req.params.id });
   // v2.583: '없는 항목' 만 404 — 디스크 쓰기 실패는 500(서버 쪽 문제다. 404 로 두면 사용자가 목록이 낡은 줄 안다)
   res.status(r.ok ? 200 : r.status ? r.status : r.reason === '없는 항목' ? 404 : 500).json(r);   // 93회차 F3: 읽기 오류는 409
+});
+/*
+ * v3.124(iDRAC 법인 전환 5-1 — docs/design/corp-federation-idrac): '법인 대역 대조' — 중앙 스캔 대역 · 엣지가 올린 대역 요약을 IP 집합으로 나란히.
+ *   읽기 전용(스캔 동작 변화 없음). 게이트: 관리자 ∧ 전체 범위 ∧ 관리자 판본(전 법인 관리망 주소가 한 목록이다).
+ *   중앙 대역 · 요약 보관 파일을 못 읽으면 빈 대조(전부 '승인 대기' · '전환 대상')를 내리지 않고 503. 옛 엣지별 배정만 못 읽으면 그 칸만 '못 읽음'.
+ */
+const EDGE_RANGE_REASON = '법인 대역 대조는 관리자 판본에서만 다룰 수 있습니다.';
+/** 중앙 대역의 '스캔 주체' 이름이 가리킬 수 있는 엣지 이름들(수집 서버 id · 표시 이름) — 표시 이름이 겹치면 잇지 않는다. */
+function rangeAgentAliases(agent) {
+  try {
+    const c = resolveCollectorByName(agent).collector; if (!c) return [];
+    return [c.id, ...(c.name && resolveCollectorByName(c.name).collector?.id === c.id ? [c.name] : [])].map(String);
+  } catch { return []; }
+}
+/** 옛 엣지별 배정(agent-assignments.json)이 남은 엣지 — 5-4 에서 대역으로 옮기고 그 경로를 닫는다. */
+function legacyAssignments() {
+  if (assignmentsLoadError()) return { unreadable: true, count: null, withPassword: null, agents: [] };
+  const list = listAssignments();
+  return { count: list.length, withPassword: list.filter((a) => a.hasPassword).length, agents: list.slice(0, 200).map((a) => String(a.agent || '').slice(0, 64)) };
+}
+adminRouter.get('/idrac-edge-ranges', adminOnly, fleetOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON });
+  // 엣지 포탈에는 받은 요약이 없다 — 대조 대신 자기가 올린 상태만 보인다.
+  if (String(config.agent?.centralUrl || '').trim()) return res.json({ ok: true, isEdge: true, edgePush: idracRangePushStatus() });
+  if (scanRangesLoadError()) return res.status(503).json({ ok: false, code: 'scanRangesUnreadable', reason: 'iDRAC 스캔 대역(idrac-scan-ranges.json)을 읽지 못해 대조할 수 없습니다.' });
+  const er = edgeIdracRangesLoadError();
+  if (er) return res.status(503).json({ ok: false, code: 'edgeIdracRangesUnreadable', reason: `엣지 대역 요약 보관 파일(edge-idrac-ranges.json)을 읽지 못했습니다(${er}).` });
+  const r = compareIdracRanges({ central: listScanRanges(), edges: listEdgeIdracRanges(), shared: listSharedEdgeIdracRanges(), now: Date.now(),
+    localAgent: localCollectorAgent(), aliasesOf: rangeAgentAliases, edgeCorp: corpMaps().edgeCorp });
+  res.json({ ok: true, isEdge: false, staleMs: EDGE_RANGE_STALE_MS, ...r, legacy: legacyAssignments() });
+});
+// 걷어낸 엣지의 요약 기록 지우기 — 엣지가 살아 있으면 다음 보내기에 다시 생긴다(중앙 대역 · 스캔은 그대로).
+adminRouter.delete('/idrac-edge-ranges/:agent', adminOnly, fleetOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON });
+  const agent = String(req.params.agent || '');
+  if (!agent || agent.length > 64) return res.status(400).json({ ok: false, reason: '엣지 이름이 필요합니다(64자 이하).' });
+  const r = removeEdgeIdracRanges(agent);
+  if (!r.ok) return res.status(r.code === 'not-found' ? 404 : r.code === 'unreadable' ? 503 : 500).json(r);
+  logAudit({ user: req.user?.username, action: '엣지 iDRAC 대역 요약 기록 지움', target: r.removed.agent, detail: `대역 ${r.removed.count}건 · 마지막 수신 ${r.removed.recvAt ? new Date(r.removed.recvAt).toISOString() : '—'}`, ip: req.ip || '', ...auditChangeFields({ 대역: r.removed.count, 마지막수신: r.removed.recvAt || null }, null) });
+  res.json(r);
 });
 /* ── 스캔 대역 CSV 일괄 관리(v2.339, 사용자 요구) — 수집 서버 CSV(v2.338)와 동일 골격. ──────
  * 내보내기 기본은 비밀번호 제외, ?secrets=1 은 requireSettingsOwner + 감사로그.

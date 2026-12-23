@@ -19,6 +19,7 @@ import { fetchJson, postJson, putJson, delJson } from '../api.js';
 import { droppedSecretNote } from './droppedSecretText.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { IdracScanJobs } from './idrac/IdracScanJobs.jsx';
+import EdgeRangeCard from './idrac/EdgeRangeCard.jsx';   // v3.124 법인 대역 대조(iDRAC 법인 전환 5-1)
 import { IdracScanRanges, scanRangesLoadErrorText } from './idrac/IdracScanRanges.jsx';
 import BoldText from '../components/boldText.jsx';
 import { authStopInfo, authStopSummary, authStopSummaryUnreadOnly } from './tools/storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
@@ -246,6 +247,7 @@ export default function IdracAdmin() {
       )}
 
       {srLoadErr && <ErrorBox error={srLoadErr} />}
+      <EdgeRangeCard datacenters={datacenters} />
       <IdracScanRanges
         loadError={srLoadErr} choiceErrors={choiceErr}
         data={scanRanges} datacenters={datacenters} agents={agents} busy={busy}

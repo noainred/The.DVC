@@ -1069,6 +1069,15 @@
   - (v3.111 작업 기록 설계 정렬 — 상세 `docs/rules/security-api.md` v3.111) 엣지 줄의 이음(prev) 대조 · 끊김(brk) · 새로 시작(rst) · 커서 잃음(lost) 엣지별 경고 · 첫 전송에 보관 기간 안 보관 파일 ·
     예전 판 커서 엣지의 보관분 한 번 보내기(backfill — firstAt 응답 기준 · bf 표지) · 묶음마다 보내기 상태(st)와 빈 묶음 · 법인별 묶어 보기(`central/edgeAuditCorp.js`) · 새 칸(전 · 후 값 · 사유 · 묶음 · 합친 기록)의 중앙 정제 화이트리스트.
     회귀 `server/test/edgeAuditChain3111.test.js`.
+- **(v3.124.0 iDRAC 법인 전환 5-1 — 시안 `docs/design/corp-federation-idrac` · 사용자 컨펌 2026-12-23 '고고' · I1~I8 추천대로) 엣지 iDRAC 스캔 대역 요약**
+  (엣지 `agent/idracRangePush.js` · 중앙 `central/edgeIdracRanges.js` · 보관 공용 `central/edgeSummaryStore.js`(vCenter 요약과 한 벌) · 수신 `POST /api/central/idrac-range-report` ·
+  조회 `GET/DELETE /api/admin/idrac-edge-ranges` · 화면 iDRAC 스캔 대역 '법인 대역 대조' · 회귀 `idracEdgeRanges3124`):
+  - 엣지는 **자기가 직접 스캔하는 대역만**(스캔 주체가 빈 값 · `__local__`) 올린다 — id · 서비스 · 대역 · 켜짐 · 등록 방식 · 마지막 스캔(시각 · 결과 · 수) · 스캔 주기. **계정 · 비밀번호 · '계정 있음' · 법인은 싣지 않는다.**
+    대역 글의 주석('#' 뒤)은 사람이 계정을 적어 두기도 해 떼고, 못 쓰는 조각은 수만 보낸다. 항목 500 · 조각 10,000 을 넘으면 수(omitted · rangesTruncated)만 — 본문이 1MB 를 넘으면 413 으로 전부 잃는다.
+  - 대조는 **실제로 스캔하는 IP 집합**(`iprange.js scanCoverage` — 합계 4,096 초과는 앞부분만)이 같은지다. 위임 대역은 그 엣지의 요약만, 중앙 직접 대역은 관리자가 정한 법인이 다른 엣지를 뺀다(같은 사설 IP).
+  - **엣지 목록을 다 알지 못하면 '없음' 이 아니라 '모름'**(partial · unreadable · no-summary · shared-only) · 짝이 아닌 엣지 등록이 중앙 대역과 겹치면 overlaps-central · 로컬 수집 프로세스는 법인 엣지가 아니다(반증 1~4).
+  - 마지막 스캔의 보류 · 결과 대기는 스캔이 아니고(싣지 않음), 중지 · 로그인만 실패는 성공이 아니다(5-2 의 '첫 스캔 성공' 근거가 될 값).
+  - 5-1 은 스캔 대역 · 스캔 동작을 바꾸지 않는다(시험이 중앙 파일 불변을 고정). 남긴 것(타협): 엣지 1,000 × 항목 500 이면 조회 한 번에 약 1초를 막는다(실측 — 엣지 100 × 100 은 36ms) · 엣지끼리의 겹침 표시는 5-3.
 - **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
   (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
   - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).

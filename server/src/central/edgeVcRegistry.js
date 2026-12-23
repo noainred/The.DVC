@@ -18,31 +18,22 @@
  *  - 엣지가 등록부를 못 읽었으면 목록 없이 `unreadable` 로 온다 — 지난 목록을 지우지 않고 표지만 세운다(빈 목록 ≠ 0대).
  *  - 보관 파일(edge-vc-registry.json)을 읽지 못하면(읽기 오류) 덮어쓰지 않는다 — 수신은 503 성격으로 거절, 조회도 503.
  */
-import path from 'node:path';
-import crypto from 'node:crypto';
-import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
-import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(손상만 보존본으로)
+import { createEdgeSummaryStore } from './edgeSummaryStore.js';
 import { capStr } from '../util/capStr.js';   // central/* 상주 문자열은 평탄화해 자른다(TIM2607-01)
 import { numOrNull } from '../util/numOrNull.js';
 import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';
 
-const FILE = () => path.join(config.configDir, 'edge-vc-registry.json');
 export const EDGE_VC_MAX_ITEMS = 500;     // 엣지 하나가 올릴 수 있는 vCenter 수(넘으면 잘라 받고 truncated 로 센다)
 export const EDGE_VC_MAX_AGENTS = 1000;
 /** v3.111(V4): 공유 토큰으로 온 요약을 받아 둘 엣지 이름 수 상한 — 이름이 인증되지 않아 아무 이름이나 만들 수 있으므로 작게 둔다. */
 export const EDGE_VC_MAX_SHARED = 20;   // 반증 v3.111-V7: 100 × 500 항목이면 보관 파일 수십 MB · 보고마다 수백 ms 동기 쓰기(공유 토큰은 여러 엣지가 나눠 가진 옛 토큰)
 export const EDGE_VC_MAX_SHARED_ITEMS = 50;   // 공유 토큰 요약은 표시만 — 이름당 항목 상한
 export const EDGE_VC_SHARED_EXPIRE_MS = 7 * 86_400_000;   // 7일 넘게 안 온 공유 토큰 기록은 다음 수신 때 버린다
-const PERSIST_QUIET_MS = 5 * 60_000;   // 내용이 같으면 수신 시각만 메모리에서 바꾸고 5분에 한 번만 파일에 쓴다
 /** v3.111(전환 절차 나 3단계): 중앙 직접 수집에서 법인 관리로 바꾼 뒤 '전환 중' 으로 보이는 기간(엣지 요약 · 인벤토리 기본 주기 한 번). */
 export const SWITCH_MIN_MS = 5 * 60_000;
 export const EDGE_VC_OLD_GEN_WINDOW_MS = 15 * 60_000;
 /** 요약이 이보다 오래되면 '낡음'(엣지 기본 주기 5분의 4배). */
 export const EDGE_VC_STALE_MS = 20 * 60_000;
-
-let _db = null;            // { agents: { [lc]: rec } }
-let _readError = null;     // 읽기 오류 코드(있으면 쓰지 않는다)
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -85,152 +76,25 @@ export function sanitizeEdgeVcItem(raw) {
   };
 }
 
-function parseRec(r) {
-  const items = Array.isArray(r.items) ? r.items.map(sanitizeEdgeVcItem).filter(Boolean).slice(0, EDGE_VC_MAX_ITEMS) : [];
-  return {
-    agent: capStr(r.agent, 64), gen: Number.isFinite(r.gen) ? r.gen : 0, recvAt: Number.isFinite(r.recvAt) ? r.recvAt : 0,
-    ...(Number.isFinite(r.edgeAt) ? { edgeAt: r.edgeAt } : {}),
-    unreadable: isPlain(r.unreadable) ? { code: capStr(r.unreadable.code, 40), since: Number.isFinite(r.unreadable.since) ? r.unreadable.since : 0 } : null,
-    items, truncated: Math.max(0, Number(r.truncated) || 0), dropped: Math.max(0, Number(r.dropped) || 0), listed: r.listed !== false,
-  };
-}
-
-const parseDb = (text) => {
-  const p = JSON.parse(text);
-  if (!isPlain(p)) throw new Error('형식 오류');
-  const agents = Object.create(null);
-  if (isPlain(p.agents)) {
-    for (const [k, r] of Object.entries(p.agents)) {
-      if (!isPlain(r) || typeof r.agent !== 'string') continue;
-      agents[lc(k)] = parseRec(r);
-    }
-  }
-  const shared = Object.create(null);
-  if (isPlain(p.shared)) {
-    for (const [k, r] of Object.entries(p.shared)) {
-      if (!isPlain(r) || typeof r.agent !== 'string') continue;
-      if (Object.keys(shared).length >= EDGE_VC_MAX_SHARED) break;
-      shared[lc(k)] = { ...parseRec(r), shared: true };
-    }
-  }
-  return { agents, shared };
-};
-
-function load() {
-  if (_db && !_readError) return _db;
-  const r = readJsonFile(FILE(), { parse: parseDb });
-  if (r.kind === 'ok') { _db = r.value; _readError = null; return _db; }
-  if (r.kind === 'read-error') {
-    _readError = capStr(r.error?.code || 'read-error', 32);
-    if (!_db) _db = { agents: Object.create(null), shared: Object.create(null) };
-    return _db;
-  }
-  _readError = null;   // missing · corrupt(보존본으로 옮겨짐) — 빈 보관으로 시작
-  _db = { agents: Object.create(null), shared: Object.create(null) };
-  return _db;
-}
-
-function persist() {
-  const out = {};
-  for (const [k, r] of Object.entries(_db.agents)) out[k] = r;
-  const sh = {};
-  for (const [k, r] of Object.entries(_db.shared || {})) sh[k] = r;
-  atomicWriteFileSync(FILE(), JSON.stringify({ v: 1, agents: out, shared: sh }), { mode: 0o600 });
-}
-
+/*
+ * v3.124: 보관 · 수신 · 지우기는 공용 한 벌(central/edgeSummaryStore.js) — iDRAC 스캔 대역 요약(central/edgeIdracRanges.js)과 같은 규칙이다
+ *   (판 번호 · 못 읽음 · 공유 토큰 분리 · 읽기 오류면 쓰지 않음 · 쓰기 실패 되돌림 · 5분에 한 번 기록).
+ */
+const _store = createEdgeSummaryStore({
+  fileName: 'edge-vc-registry.json', sanitizeItem: (raw) => sanitizeEdgeVcItem(raw), copyItem: (it) => ({ ...it, location: { ...it.location } }),
+  maxItems: EDGE_VC_MAX_ITEMS, maxAgents: EDGE_VC_MAX_AGENTS, maxShared: EDGE_VC_MAX_SHARED, maxSharedItems: EDGE_VC_MAX_SHARED_ITEMS,
+  sharedExpireMs: EDGE_VC_SHARED_EXPIRE_MS, oldGenWindowMs: EDGE_VC_OLD_GEN_WINDOW_MS,
+});
 /** 보관 파일 읽기 오류 코드(없으면 null). */
-export function edgeVcRegistryLoadError() { load(); return _readError; }
-
-/**
- * 엣지 요약 받기.
- * @param {string} agent 인증된 엣지 이름
- * @param {object} body { v, gen, edgeAt?, items?:[], unreadable?:{code} }
- * @returns {{ok:boolean, code?:string, reason?:string, stale?:true, accepted?:number, truncated?:number, dropped?:number, changed?:boolean}}
- */
-export function ingestEdgeVcRegistry(agent, body, now = Date.now(), { shared = false } = {}) {
-  // 반증 6: 자르면 앞 64자가 같은 두 엣지가 한 기록을 덮어쓴다 — 넘으면 거절(인증 이름은 그대로 대조된다).
-  if (typeof agent !== 'string' || agent.trim().length > 64) return { ok: false, code: 'bad-agent', reason: '엣지 이름은 64자까지입니다.' };
-  const name = capStr(agent, 64);
-  if (!name) return { ok: false, code: 'bad-agent', reason: '엣지 이름이 없습니다.' };
-  if (!isPlain(body)) return { ok: false, code: 'bad-body', reason: '본문은 객체여야 합니다.' };
-  const gen = Number(body.gen);
-  if (!Number.isFinite(gen) || gen <= 0) return { ok: false, code: 'bad-gen', reason: 'gen(판 번호)이 필요합니다.' };
-  const unread = isPlain(body.unreadable);
-  if (!unread && !Array.isArray(body.items)) return { ok: false, code: 'bad-items', reason: 'items(배열) 또는 unreadable 이 필요합니다.' };
-  const db = load();
-  if (_readError) return { ok: false, code: 'unreadable', reason: `중앙 보관 파일(edge-vc-registry.json)을 읽지 못했습니다(${_readError}) — 덮어쓰지 않습니다.` };
-  const key = lc(name);
-  // v3.111(V4): 공유 토큰 요약은 따로 둔다 — 이름이 인증되지 않았으므로 같은 이름의 개별 토큰 엣지 기록을 덮지 못하고, 대조 · 전환 · 자동 등록의 근거가 되지 않는다.
-  if (!db.shared) db.shared = Object.create(null);
-  const box = shared ? db.shared : db.agents;
-  const cap = shared ? EDGE_VC_MAX_SHARED : EDGE_VC_MAX_AGENTS;
-  if (shared) for (const [k, r] of Object.entries(box)) if (k !== key && !(now - (Number(r?.recvAt) || 0) <= EDGE_VC_SHARED_EXPIRE_MS)) delete box[k];
-  const prev = box[key] || null;
-  if (!prev && Object.keys(box).length >= cap) return { ok: false, code: 'full', reason: `${shared ? '공유 토큰 ' : ''}엣지 수 상한(${cap})을 넘었습니다.` };
-  if (prev && gen < prev.gen && now - prev.recvAt < EDGE_VC_OLD_GEN_WINDOW_MS) return { ok: true, stale: true, accepted: 0, gen: prev.gen };
-  const edgeAt0 = Number(body.edgeAt);
-  const edgeAt = Number.isFinite(edgeAt0) && edgeAt0 > 0 ? Math.min(edgeAt0, now) : null;   // 엣지 시각은 수신 시각으로 자른다
-  let rec;
-  if (unread) {
-    rec = { ...(prev || { items: [], truncated: 0, dropped: 0, listed: false }), agent: name, gen, recvAt: now, ...(edgeAt != null ? { edgeAt } : {}),
-      unreadable: { code: capStr(body.unreadable.code, 40) || 'unreadable', since: prev?.unreadable?.since || now } };
-  } else {
-    const seen = new Set(); const items = []; let dropped = 0; let truncated = 0;
-    for (const raw of body.items) {
-      const it = sanitizeEdgeVcItem(raw);
-      if (!it || seen.has(it.id)) { dropped += 1; continue; }
-      if (items.length >= (shared ? EDGE_VC_MAX_SHARED_ITEMS : EDGE_VC_MAX_ITEMS)) { truncated += 1; continue; }
-      seen.add(it.id); items.push(it);
-    }
-    rec = { agent: name, gen, recvAt: now, ...(edgeAt != null ? { edgeAt } : {}), unreadable: null, items, truncated, dropped, listed: true };
-  }
-  const sig = (r) => crypto.createHash('sha1').update(JSON.stringify([r.items, r.unreadable?.code || '', r.truncated, r.dropped])).digest('hex');
-  const changed = !prev || sig(prev) !== sig(rec);
-  if (shared) rec.shared = true;
-  // 반증 v3.111-V7: 내용이 그대로면 매 보고 전체 파일을 동기로 다시 쓰지 않는다(수신 시각은 메모리에 · 5분에 한 번 기록).
-  const lastPersist = Number(prev?.persistAt) || 0;
-  if (!changed && prev && !prev.unreadable === !rec.unreadable && now - lastPersist >= 0 && now - lastPersist < PERSIST_QUIET_MS) {
-    box[key] = { ...rec, persistAt: lastPersist };
-    return { ok: true, accepted: unread ? 0 : rec.items.length, truncated: rec.truncated, dropped: rec.dropped, changed, gen };
-  }
-  rec.persistAt = now;
-  box[key] = rec;
-  try { persist(); } catch (e) {
-    // 반증 7: 쓰기에 실패하면 메모리도 되돌린다(500 을 받았는데 조회에는 새 값이 보이고 재시작하면 사라지지 않게).
-    if (prev) box[key] = prev; else delete box[key];
-    return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(e?.code || e?.message || e, 80)}` };
-  }
-  return { ok: true, accepted: unread ? 0 : rec.items.length, truncated: rec.truncated, dropped: rec.dropped, changed, gen };
-}
-
-/**
- * 엣지 기록 지우기(반증 1 — 걷어낸 · 이름을 바꾼 엣지의 옛 요약이 '충돌' · '법인에만' 을 영원히 남겼다). 관리자 라우트만 부른다.
- * @returns {{ok:boolean, code?:string, reason?:string, removed?:object}}
- */
-export function removeEdgeVcRecord(agent) {
-  const db = load();
-  if (_readError) return { ok: false, code: 'unreadable', reason: `중앙 보관 파일(edge-vc-registry.json)을 읽지 못했습니다(${_readError}) — 지우지 않았습니다.` };
-  const key = lc(agent);
-  // v3.111(V4): 개별 토큰 기록과 공유 토큰 기록을 함께 지운다(같은 이름이면 둘 다 — 걷어낸 엣지).
-  const prevA = db.agents[key]; const prevS = db.shared?.[key];
-  if (!prevA && !prevS) return { ok: false, code: 'not-found', reason: '그 엣지의 기록이 없습니다.' };
-  delete db.agents[key]; if (db.shared) delete db.shared[key];
-  try { persist(); } catch (e) { if (prevA) db.agents[key] = prevA; if (prevS) db.shared[key] = prevS; return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(e?.code || e?.message || e, 80)}` }; }
-  const prev = prevA || prevS;
-  return { ok: true, removed: { agent: prev.agent, count: (prevA?.items.length || 0) + (prevS?.items.length || 0), recvAt: Math.max(prevA?.recvAt || 0, prevS?.recvAt || 0) } };
-}
-
-const copyRec = (r) => ({ ...r, items: r.items.map((it) => ({ ...it, location: { ...it.location } })) });
+export function edgeVcRegistryLoadError() { return _store.loadError(); }
+/** 엣지 요약 받기 — body { v, gen, edgeAt?, items?:[], unreadable?:{code} }(edgeSummaryStore ingest). */
+export function ingestEdgeVcRegistry(agent, body, now = Date.now(), opts = {}) { return _store.ingest(agent, body, now, opts); }
+/** 엣지 기록 지우기(반증 1 — 걷어낸 · 이름을 바꾼 엣지의 옛 요약이 '충돌' · '법인에만' 을 영원히 남겼다). 관리자 라우트만 부른다. */
+export function removeEdgeVcRecord(agent) { return _store.remove(agent); }
 /** 엣지별 보관 기록(사본) — 개별 토큰으로 온 것만(대조 · 전환 · 자동 등록의 근거). */
-export function listEdgeVcRegistry() {
-  const db = load();
-  return Object.values(db.agents).map(copyRec);
-}
+export function listEdgeVcRegistry() { return _store.list(); }
 /** v3.111(V4): 공유 토큰으로 온 요약(사본, shared:true) — 표시만('승인 대기 — 개별 토큰 필요'). */
-export function listSharedEdgeVcRegistry() {
-  const db = load();
-  return Object.values(db.shared || {}).map(copyRec);
-}
+export function listSharedEdgeVcRegistry() { return _store.listShared(); }
 
 /** 대조 상태 — API · 화면 · 시험이 함께 쓰는 키(바꾸지 않는다). 라벨은 설계서(시안 '어긋나는 경우 아홉 가지' · 중앙 화면 표) 문구. */
 export const VC_COMPARE_STATES = Object.freeze({
@@ -407,4 +271,4 @@ export function compareVcRegistries({ central = [], edges = [], shared = [], own
   return { rows, edges: edgeRows, labels: VC_COMPARE_STATES, summary: { counts, centralPassword, total: rows.length } };
 }
 
-export function _resetEdgeVcRegistryForTest() { _db = null; _readError = null; }
+export function _resetEdgeVcRegistryForTest() { _store._reset(); }

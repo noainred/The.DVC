@@ -1,0 +1,110 @@
+// iDRAC 스캔 대역 › '법인 대역 대조'(v3.124 — iDRAC 법인 전환 5-1 · 시안 docs/design/corp-federation-idrac)의 순수 판정 · 문구(시험 edgeRangeText.test.js).
+import { unitText } from '../unitText.js';
+import { recvAgo } from '../edgeVcRegistryText.js';
+
+/** 대조 상태 → 배지 색 · 설명. 키는 서버 central/edgeIdracRanges.js RANGE_COMPARE_STATES 와 같다(라벨은 서버 값을 쓴다). */
+export const RANGE_STATE_TONE = Object.freeze({
+  target: { color: 'blue', hint: '스캔은 엣지가 하는데 대역과 계정은 중앙에만 있습니다 — 법인 관리로 바꿀 대상입니다.' },
+  both: { color: 'green', hint: '중앙 대역과 같은 IP 를 엣지도 등록해 두었습니다 — 전환을 준비할 수 있습니다.' },
+  diff: { color: 'amber', hint: '중앙과 엣지의 대역이 일부만 겹칩니다 — 어느 쪽이 맞는지 사람이 봐야 합니다.' },
+  'edge-only': { color: 'amber', hint: '중앙 대역과 짝이 되지 않은 엣지 등록입니다 — 승인 대기입니다. 스캔은 그 엣지가 스스로 합니다.' },
+  'need-token': { color: 'amber', hint: '공유 토큰 엣지가 올린 대역입니다 — 어느 엣지인지 인증되지 않아 중앙 대역과 견주지 않습니다. 개별 토큰을 발급하면 승인 대기로 바뀝니다.' },
+  central: { color: 'gray', hint: '중앙이 직접 스캔하고 짝이 되는 엣지 등록이 보이지 않습니다 — 지금처럼 중앙 관리입니다.' },
+});
+/** 상태 순서(사람이 볼 것 먼저) — 칩 순서와 상태 열 정렬 값. */
+export const RANGE_STATE_ORDER = ['diff', 'edge-only', 'need-token', 'target', 'both', 'central'];
+
+const FLAG_TEXT = Object.freeze({
+  'no-summary': '엣지 요약 없음 — 옛 판이거나 아직 받지 못함',
+  stale: '대역 요약 낡음',
+  unreadable: '법인 대역 못 읽음',
+  'corp-unknown': '엣지의 법인을 모름 — 같은 법인인지 확인 필요',
+  'ranges-cut': '대역이 많아 일부만 받음',
+  'bad-ranges': '쓸 수 없는 대역 표기 있음',
+  'no-ips': '스캔할 주소 없음',
+  'local-collector': '중앙의 로컬 수집 프로세스',
+  'local-unknown': '로컬 수집 프로세스인지 확인 못 함',
+  partial: '엣지 목록을 다 받지 못함',
+  'shared-only': '공유 토큰 요약뿐 — 견주지 않음',
+  'over-cap': '주소 4,096개 초과 — 앞부분만 스캔',
+  'also-partial': '일부 겹치는 엣지 등록이 더 있음',
+  'overlaps-central': '중앙의 다른 대역과 주소 겹침',
+});
+/** 표지 한 칸의 글 — '낡음' 은 마지막 수신 시각을 붙인다. */
+export function rangeFlagText(f, row, now = Date.now()) {
+  const t = FLAG_TEXT[f] || f;
+  return f === 'stale' ? `${t} · 마지막 수신 ${recvAgo(row?.lastRecvAt, now)}` : t;
+}
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** 대역 목록 한 줄 — 앞 몇 개만, 나머지는 수로. */
+export function rangesText(ranges, max = 4, total = null) {
+  const l = Array.isArray(ranges) ? ranges.filter(Boolean) : [];
+  if (!l.length) return '—';
+  const n = Math.max(l.length, num(total) ?? 0);
+  return n > max ? `${l.slice(0, max).join(', ')} 외 ${n - max}개` : l.join(', ');
+}
+/** 겹치는 엣지 등록이 없는 행의 엣지 칸 — 그 엣지 목록을 다 알 때만 '없음', 아니면 '모름'. */
+export function noEdgeText(row) {
+  return (row?.flags || []).some((f) => ['no-summary', 'shared-only', 'partial', 'unreadable'].includes(f)) ? '모름' : '없음';
+}
+const LAST_STATE_TEXT = { fail: ' · 실패', stopped: ' · 중지됨', auth: ' · 로그인 실패' };
+
+/** 마지막 스캔 — 기록이 없으면 '스캔 기록 없음'(0대가 아니다). */
+export function lastScanText(last, now = Date.now()) {
+  if (!last || num(last.at) == null) return '스캔 기록 없음';
+  const f = num(last.found); const a = num(last.authFailed);
+  return `마지막 스캔 ${recvAgo(last.at, now)}${LAST_STATE_TEXT[last.state] || ''}${f != null ? ` · 발견 ${f}대` : ''}${a ? ` · 인증 실패 ${a}대` : ''}`;
+}
+
+/** 엣지 스캔 주기 — 모르면 '—' · 0 은 끔. */
+export function intervalText(ms) {
+  const v = num(ms);
+  if (v == null) return '—';
+  if (v <= 0) return '꺼짐(수동만)';
+  const h = v / 3_600_000;
+  return h >= 1 ? `${Math.round(h * 10) / 10}시간` : `${Math.max(1, Math.round(v / 60_000))}분`;
+}
+
+/** 엣지 한 줄의 상태 문구 — 공유 토큰 > 못 읽음 > 낡음 > 정상. */
+export function rangeEdgeStatusText(e, now = Date.now()) {
+  if (!e) return '';
+  if (e.shared) return '공유 토큰 — 승인 대기(개별 토큰 필요)';
+  if (e.unreadable) return `법인 대역 못 읽음(${e.unreadable.code || '오류'}) — 마지막으로 받은 목록을 보여 줍니다`;
+  if (e.stale) return `대역 요약 낡음 — 마지막 수신 ${recvAgo(e.recvAt, now)}`;
+  if (e.dropped) return `받지 못한 항목 ${e.dropped}건(형식 · 중복)`;
+  return '정상';
+}
+
+/** 옛 엣지별 배정 수 — 못 읽었으면 0 으로 말하지 않는다. */
+export function legacyText(l) {
+  if (!l) return '';
+  if (l.unreadable) return '옛 엣지별 배정: 파일을 읽지 못해 모름';
+  const n = num(l.count);
+  return n != null ? `옛 엣지별 배정이 남은 엣지 ${n}곳${num(l.withPassword) ? ` (계정 저장 ${l.withPassword}곳)` : ''}` : '';
+}
+
+/** 표 행 거르기 — 상태 키(all = 전체) + 검색(법인 · 서비스 · 대역 · 엣지). nameOf = 법인 id → 이름. */
+export function filterRangeRows(rows, state, q, nameOf = (x) => x) {
+  const needle = String(q || '').trim().toLowerCase();
+  return (Array.isArray(rows) ? rows : []).filter((r) => (state === 'all' || r.state === state)
+    && (!needle || [r.central?.datacenterId, r.central ? nameOf(r.central.datacenterId) : '', r.central?.service, r.central?.agent, ...(r.central?.ranges || []),
+      ...(r.edge || []).flatMap((e) => [e.agent, e.service, ...(e.ranges || [])])].some((v) => String(v || '').toLowerCase().includes(needle))));
+}
+
+/** 엣지 포탈의 한 줄(시안: '이 대역은 중앙에 요약으로 올라갑니다 · 마지막으로 올린 시각 · 중앙이 받은 판'). { tone, text } */
+export function edgePushLine(push, now = Date.now()) {
+  const head = '이 대역은 중앙에 요약으로 올라갑니다(계정 · 비밀번호는 올리지 않습니다)';
+  if (!push) return { tone: '', text: `${head} · 보내기 상태를 알 수 없습니다` };
+  if (!push.enabled) return { tone: 'amber', text: '중앙 토큰이 없어 이 대역의 요약을 중앙에 올리지 않습니다' };
+  const l = push.last;
+  if (!l) return { tone: '', text: `${head} · 아직 보내지 않았습니다` };
+  if (!l.ok) return { tone: 'amber', text: `${head} · ${recvAgo(l.at, now)} 보내기 실패: ${l.reason || '사유 모름'}` };
+  const gen = num(l.gen);
+  return { tone: l.unreadable || l.needAgentToken || l.dropped || l.truncated ? 'amber' : '',
+    text: `${head} · 마지막으로 올린 때 ${recvAgo(l.at, now)} · 중앙이 받은 판 ${gen ? new Date(gen).toLocaleString('ko-KR', { hour12: false }) : '—'}`
+      + `${l.unreadable ? ` · 대역 파일을 읽지 못해(${l.unreadable}) 목록은 올리지 못했습니다` : ` · 대역 ${unitText(num(l.accepted), '건')}`}`
+      + `${l.dropped || l.truncated ? ` · 중앙이 받지 않은 항목 ${(l.dropped || 0) + (l.truncated || 0)}건` : ''}`
+      + `${l.needAgentToken ? ' · 공유 토큰이라 중앙에서 승인 대기로만 보입니다(개별 토큰 필요)' : ''}` };
+}
