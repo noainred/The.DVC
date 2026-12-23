@@ -1209,3 +1209,26 @@ test('H12(#36) 포탈 DB · 안내에 두 사용자 데이터 파일이 설명�
     assert.ok(guideFor(f)?.summary, `${f} 안내`);
   }
 });
+
+test('H13(시안 ③ · ①) 종류 · 버전 행의 수동 지정 수 · 점검 JSON 의 판 번호 · VM 목록 \'수동 지정만\' 필터 · 좁힌 응답 표지', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);   // a 는 바꿈 · c 는 자동 판정과 같음
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: revOf(KEY_C) }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 1).ok, true);   // c(제품 정보 있음)를 일반 VM 으로
+  const s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+  const kind = (k) => s.classify.kinds.find((x) => x.kind === k);
+  assert.deepEqual([kind('centos').manual, kind('centos').versions[0].manual], [{ appliance: 1, general: 0 }, { appliance: 1, general: 0 }]);
+  assert.deepEqual(kind('ubuntu').manual, { appliance: 0, general: 1 });
+  assert.equal(Object.hasOwn(kind('rocky'), 'manual'), false, '수동 지정이 없는 행에는 칸이 없다');
+  assert.equal(s.natureReview.narrowed, undefined);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual?power=on')).body.natureReview.narrowed, true);
+  // 점검 JSON — 수와 판 번호만(이름 · 사유 · 지정자 없음) · 종류 행에는 수동 칸을 싣지 않는다
+  const p = scopedOsProbe(USERS.fadm, store.get(), { now: NOW });
+  assert.equal(p.natureRev, revOf(KEY_C), '파일이 마지막으로 낸 판');
+  assert.deepEqual(p.natureManual, { appliance: 1, general: 1 });
+  assert.equal(p.classify.kinds.some((k) => Object.hasOwn(k, 'manual')), false);
+  assert.doesNotMatch(JSON.stringify([p.natureRev, p.natureManual]), /fadm|sec-proxy/);
+  // 목록 필터 — 수동 지정한 VM 만(Summary 의 성격 필터에는 없다 — 모르는 값은 전체)
+  const l = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms?nature=manual')).body;
+  assert.deepEqual(l.items.map((r) => r.name).sort(), ['sec-proxy-01', 'web-ubuntu-031']);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual?nature=manual')).body.filters.nature, 'all');
+});

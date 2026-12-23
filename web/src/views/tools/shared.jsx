@@ -92,11 +92,11 @@ export function fmtTrendTick(ts, days) {
   return d.toLocaleDateString('ko-KR', { year: '2-digit', month: '2-digit' });                             // 년/월
 }
 
-export function Card({ label, value, meta, accent, onClick, active }) {
+export function Card({ label, value, meta, accent, onClick, active, edge }) {   // edge — 테두리 색(시안 real-os-nature ② '다시 확인' 의 호박색 테두리 등)
   // 누르는 카드는 키보드로도(Tab · Enter · Space — components/pressable.js · 서비스 인벤토리 8차 보강 W9). 장식 카드(onClick 없음)는 그대로.
   return (
     <div className="card kpi" {...pressable(onClick)} aria-pressed={onClick && active !== undefined ? !!active : undefined}
-      style={{ ...(onClick ? { cursor: 'pointer' } : {}), ...(active ? { border: '1px solid var(--accent,#2563eb)', boxShadow: '0 0 0 1px var(--accent,#2563eb)' } : {}) }}
+      style={{ ...(onClick ? { cursor: 'pointer' } : {}), ...(edge ? { borderColor: edge } : {}), ...(active ? { border: '1px solid var(--accent,#2563eb)', boxShadow: '0 0 0 1px var(--accent,#2563eb)' } : {}) }}
       title={onClick ? '클릭하여 필터' : undefined}>
       <div className="label">{label}</div>
       <div className="value" style={{ fontSize: 24, ...(accent ? { color: accent } : {}) }}>{value}</div>

@@ -64,34 +64,38 @@ export function supportCards(d) {
     { key: 'ended', title: '지원 종료', count: numOrNull(s.ended), tone: 'red', detail: top('ended') || '없음' },
     { key: 'standardEnded', title: '표준 지원 종료 · 유료 연장 별도', count: numOrNull(s.standardEnded), tone: 'amber', detail: top('standardEnded') || 'ESM · ESU · LTSS · ELS 가입 여부는 이 화면에서 알 수 없음' },
     { key: 'notLatestMinor', title: '최신 마이너 · 서비스 팩 아님', count: numOrNull(s.notLatestMinor), tone: 'amber', detail: top('notLatestMinor') || '없음' },
-    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s) },
+    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s), manual: numOrNull(s.manual?.appliance) },
   ];
 }
 /**
- * v3.80(5축 2회차 — 결정 ③ 의 통제를 첫 화면에도): 어플라이언스 칸 아래 줄 — 이 범위의 수동 지정 수 · 지정(확인)한 지 기한을 넘긴 수(서버 natureReview).
- *   지정이 없거나 옛 서버면 ''(줄을 그리지 않는다). 'OS 가 바뀜' 은 지정 목록에만 있다(15초 폴링 경로에 이력 조회를 더하지 않는다).
+ * 수동 지정 배너(시안 real-os-nature ③ Summary — 4칸 아래) — '[수동 지정 17] 어플라이언스로 지정 12대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 5대는 경고 수에 넣었습니다. [다시 확인 2] 지정 목록 보기'.
+ *   수: total = 이 범위의 지정 전부(서버 natureReview) · 두 대수 = 위 4칸의 판정을 **바꾼** 지정(support.manual — 확인된 VM · 자동 판정과 다름).
+ *   extra — 둘의 합이 total 보다 적을 때만 덧붙이는 한 줄(시안에 없는 줄 · 사용자 승인 2026-12-23): 시안은 모든 지정이 판정을 바꾼다는 가정이라 실제 자료에서 수가 어긋나 보인다.
+ *   old 는 '지정하거나 확인한 지 기한 넘음' 만(OS 가 바뀜은 지정 목록에 — 60초 폴링 경로에 이력 조회를 더하지 않는다). 지정이 없거나 수를 모르면(옛 서버 · 못 읽음) null.
+ * @returns {{ total:number, lead:string, extra:string, old:number, oldTitle:string } | null}
  */
-export function natureReviewLine(d) {
+export function natureBanner(d) {
   const r = d?.natureReview;
   const total = numOrNull(r?.total); const old = numOrNull(r?.old);
-  if (!(total > 0)) return '';
-  // 기한은 마지막 판(지정 또는 '다시 확인함') 기준이다(서버 natureRevOf) — '지정한 지' 로만 말하지 않는다
-  //   old 는 서버가 지정 목록과 같은 판정으로 센 '다시 확인 · 기한 넘음' 수다(정리 대상을 뺀다 — 디버깅 1회차 · natureView.naturePresenceOf). 글은 시안 그대로
-  return `수동 지정 ${n(total)}건${old > 0 ? ` · 다시 확인 ${n(old)}건(지정하거나 확인한 지 ${reviewAfterText(numOrNull(r?.afterDays))} 넘음)` : ''}`;
+  if (!(total > 0)) return null;
+  const m = d?.support?.manual && typeof d.support.manual === 'object' ? d.support.manual : null;
+  const a = numOrNull(m?.appliance); const g = numOrNull(m?.general);
+  let lead = '';
+  if (a > 0 && g > 0) lead = `어플라이언스로 지정 ${n(a)}대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 ${n(g)}대는 경고 수에 넣었습니다.`;
+  else if (a > 0) lead = `어플라이언스로 지정 ${n(a)}대는 위 경고 수에서 뺐습니다.`;
+  else if (g > 0) lead = `일반 VM 으로 지정 ${n(g)}대는 경고 수에 넣었습니다.`;
+  const rest = a == null || g == null ? 0 : total - a - g;
+  const extra = rest > 0 ? `그 밖 ${n(rest)}건은 판정에 영향 없음(자동 판정과 같음 · OS 미확인 · VM 없음${r.narrowed ? ' · 고른 조건 밖' : ''}).` : '';
+  return { total, lead, extra, old: old > 0 ? old : 0, oldTitle: `지정하거나 확인한 지 ${reviewAfterText(numOrNull(r?.afterDays))} 넘음 — OS 가 바뀐 지정은 지정 목록에서 함께 셉니다` };
 }
 /**
- * v3.80 어플라이언스 칸 설명 — 수동 지정이 있으면 '자동 판정 N · 수동 지정 M'(서버 support.manual — 확인된 VM 가운데 지정 수) · 일반 VM 으로 지정한 수는 경고 수에 든다.
- *   지정이 없거나 옛 서버(manual 칸 없음)면 예전 글 그대로.
+ * 어플라이언스 칸 설명(시안 real-os-nature ③) — 어플라이언스로 지정한 VM 이 있으면 '자동 판정 424 · 수동 지정 12'(합 = 칸의 수), 없으면 예전 글 그대로.
+ *   일반 VM 으로 지정한 수는 배너가 말한다.
  */
 export function applianceDetail(s) {
   const base = '제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음';
-  const m = s?.manual && typeof s.manual === 'object' ? s.manual : null;
-  const ma = numOrNull(m?.appliance); const mg = numOrNull(m?.general); const all = numOrNull(s?.appliance);
-  if (!m || (!(ma > 0) && !(mg > 0))) return base;
-  const parts = [];
-  if (ma > 0 && all != null) parts.push(`제품 정보로 판정 ${n(Math.max(0, all - ma))} · 수동 지정 ${n(ma)}`);   // 점검 카드와 같은 말(5축 L6)
-  if (mg > 0) parts.push(`일반 VM 으로 수동 지정 ${n(mg)}대는 지원 상태 판정에 포함`);
-  return `${parts.join(' · ')} · ${base}`;
+  const ma = numOrNull(s?.manual?.appliance); const all = numOrNull(s?.appliance);
+  return ma > 0 && all != null ? `자동 판정 ${n(Math.max(0, all - ma))} · 수동 지정 ${n(ma)}` : base;
 }
 
 /** 자원 합 둘을 더한다(못 읽은 수도 더하고, 값은 둘 다 null 이면 null). allocOut 모양(vcpu · ramGB · diskGB · *Unknown). */
@@ -118,19 +122,20 @@ export function foldKinds(classify, show = KIND_SHOW) {
   if (!rest.length && !un.length && !(om && num(om.count) > 0)) return { shown, others: null };
   const items = [];
   let alloc = null; let count = 0; let appliance = 0; let configDiff = 0; let configUnread = 0; let anyDiff = false;
-  const status = {};
+  const status = {}; const manual = { appliance: 0, general: 0 };
+  const addManual = (m) => { manual.appliance += num(m?.appliance); manual.general += num(m?.general); };   // 접힌 종류의 수동 지정 수도 합으로
   const addStatus = (st) => { for (const [k, c] of Object.entries(st && typeof st === 'object' ? st : {})) status[k] = (status[k] || 0) + num(c); };
   for (const k of rest) for (const v of Array.isArray(k.versions) ? k.versions : []) {
     items.push({ name: k.name, version: v.version ?? null, count: num(v.count), alloc: v.alloc || null, unclassified: false });
   }
   for (const k of rest) {
-    count += num(k.count); alloc = addAllocOut(alloc, k.alloc); appliance += num(k.appliance); addStatus(k.status);
+    count += num(k.count); alloc = addAllocOut(alloc, k.alloc); appliance += num(k.appliance); addStatus(k.status); addManual(k.manual);
     if (Number.isFinite(k.configDiff)) { configDiff += k.configDiff; anyDiff = true; }
     configUnread += num(k.configUnread);
   }
   for (const u of un) {
     items.push({ name: u.name, version: u.version ?? null, count: num(u.count), alloc: u.alloc || null, unclassified: true });
-    count += num(u.count); alloc = addAllocOut(alloc, u.alloc); appliance += num(u.appliance);
+    count += num(u.count); alloc = addAllocOut(alloc, u.alloc); appliance += num(u.appliance); addManual(u.manual);
     if (Number.isFinite(u.configDiff)) { configDiff += u.configDiff; anyDiff = true; }   // v3.73 분류 못 한 이름의 '설정값과 다름'(지금 코어는 모르는 배포판을 단정하지 않아 0 — 서버가 세면 그대로 받는다)
     configUnread += num(u.configUnread);
   }
@@ -139,14 +144,14 @@ export function foldKinds(classify, show = KIND_SHOW) {
     omittedKinds = num(om.kinds);
     const parts = [num(om.kinds) > 0 ? `종류 ${n(num(om.kinds))}가지` : '', num(om.names) > 0 ? `이름 · 버전 ${n(num(om.names))}가지` : ''].filter(Boolean).join(' · ');
     items.push({ name: `목록 상한으로 생략 — ${parts}`, version: null, count: num(om.count), alloc: om.alloc || null, unclassified: false, omitted: true });
-    count += num(om.count); alloc = addAllocOut(alloc, om.alloc); appliance += num(om.appliance); addStatus(om.status);
+    count += num(om.count); alloc = addAllocOut(alloc, om.alloc); appliance += num(om.appliance); addStatus(om.status); addManual(om.manual);
     if (Number.isFinite(om.configDiff)) { configDiff += om.configDiff; anyDiff = true; }
     configUnread += num(om.configUnread);
   }
   items.sort((a, b) => (a.omitted ? 1 : 0) - (b.omitted ? 1 : 0) || b.count - a.count || String(a.name).localeCompare(String(b.name)));
   // 가짓수 = 접힌 종류 + 생략된 종류 + 분류 못 한 이름(버전과 무관 — 서버가 센 전체 이름 수가 있으면 그것: 생략된 이름까지 · 5축 2회차 N4)
   const unNames = Number.isFinite(classify?.unclassifiedNames) ? classify.unclassifiedNames : new Set(un.map((u) => u.name)).size;
-  return { shown, others: { count, alloc, items, kinds: rest.length + omittedKinds + unNames, omittedKinds, status, appliance, configDiff: anyDiff ? configDiff : null, configUnread } };
+  return { shown, others: { count, alloc, items, kinds: rest.length + omittedKinds + unNames, omittedKinds, status, appliance, ...(manual.appliance || manual.general ? { manual } : {}), configDiff: anyDiff ? configDiff : null, configUnread } };
 }
 
 /** 합계 행의 '설정값과 다름' — 모든 종류 + 상한 생략분(보이는 칸의 합과 같다). 하나도 셀 수 없으면 null. */
@@ -155,11 +160,20 @@ export function totalConfigDiff(classify) {
   return xs.length ? xs.reduce((a, b) => a + b, 0) : null;
 }
 
-/** 종류 행의 지원 상태 배지(일반 VM) + 어플라이언스 수 — lifeBadges 한 벌. */
+/**
+ * 종류 행의 지원 상태 배지(일반 VM) + 어플라이언스 수 — lifeBadges 한 벌.
+ *   수동 지정(시안 real-os-nature ③ 종류 표): 어플라이언스 배지 뒤 '· 수동 2'(note) · 일반 VM 으로 지정은 kindManualNote(이 표는 어플라이언스가 같은 칸의 배지라
+ *   시안의 '왼쪽에' 대신 '지원 상태 수에 포함' — 사용자 승인 2026-12-23).
+ */
 export function kindBadges(o) {
   const b = lifeBadges(o?.status);
-  if (num(o?.appliance) > 0) b.push({ key: 'appliance', text: '어플라이언스', count: num(o.appliance), tone: 'gray' });
+  const ma = num(o?.manual?.appliance);
+  if (num(o?.appliance) > 0) b.push({ key: 'appliance', text: '어플라이언스', count: num(o.appliance), tone: 'gray', ...(ma > 0 ? { note: `· 수동 ${n(ma)}` } : {}) });
   return b;
+}
+export function kindManualNote(o) {
+  const g = num(o?.manual?.general);
+  return g > 0 ? `일반 VM 으로 지정 ${n(g)}대는 지원 상태 수에 포함` : '';
 }
 
 /** '확인 안 됨' 행의 설정값 참고 — 'CentOS 약 1,150 · Ubuntu 약 550 · …'(vCenter 설정값 — 실제 OS 가 아니다). 상위 5 + 그 밖.

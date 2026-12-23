@@ -28,6 +28,8 @@ export const POWER = Object.freeze(['all', 'on', 'off']);
 export const KIND = Object.freeze(['all', 'vm', 'template']);
 /** 성격: 전체 · 일반 VM 만 · 어플라이언스 · 시스템 VM 만(사용자 결정 2026-11-27 — 기본 전체). */
 export const NATURE = Object.freeze(['all', 'general', 'special']);
+/** VM 목록의 성격 필터 — '수동 지정만'(시안 real-os-nature ①)은 목록에만 있다(Summary 는 세 가지). */
+export const NATURE_VM = Object.freeze([...NATURE, 'manual']);
 
 const pick = (v, list) => (list.includes(v) ? v : list[0]);
 const ms = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : null);
@@ -191,7 +193,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     const age = at != null && at <= now ? now - at : null;
     // 판정을 **바꾼** 지정만 센다(자동 판정과 같은 지정은 정리 대상 — 수에 넣으면 '제품 정보로 판정 N' 이 줄고 '제품 정보가 있지만 넣음' 이 거짓이 됐다 · 디버깅 1회차)
     if (nat.manual && !nat.same) manualCount[nat.manual] += 1;
-    entries.push({ id, on, template: !!vm.template, appliance, managed, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
+    entries.push({ id, on, template: !!vm.template, appliance, managed, manual: nat.manual && !nat.same ? nat.manual : null, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
       diff: configDiffers(id, configKindOf(vm.guestOS)), alloc: allocOfVm(vm) });
   }
   const classify = buildClassify(entries, now, { fleetEntries: fleet });
@@ -243,7 +245,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)
   const entries = picked.filter((x) => x.p.id).map((x) => ({ id: x.p.id, template: !!x.vm.template, appliance: x.nv.appliance }));
   const lifeOf = makeLifeOf(entries, now);
-  const ch = pick(chip, VM_CHIPS); const nat = pick(nature, NATURE);
+  const ch = pick(chip, VM_CHIPS); const nat = pick(nature, NATURE_VM);
   const needle = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 100) : '';
   const counts = { all: 0, ended: 0, standardEnded: 0, notLatestMinor: 0, configDiff: 0, unconfirmed: 0, manual: 0 };
   const byKind = new Map();
@@ -259,6 +261,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     // 칩 개수는 범위 · 성격 · vCenter · 이름 거르기 뒤, 칩 · 종류 · 버전 거르기 전(칩을 눌러도 다른 칩 수가 바뀌지 않게)
     if (nat === 'general' && natureOf !== 'general') continue;
     if (nat === 'special' && natureOf === 'general') continue;
+    if (nat === 'manual' && !nv.manual) continue;
     if (vcenterId && String(vm.vcenterId) !== String(vcenterId)) continue;
     if (needle && !String(vm.name || '').toLowerCase().includes(needle)) continue;
     counts.all += 1;

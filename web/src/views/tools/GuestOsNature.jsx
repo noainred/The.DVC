@@ -8,12 +8,13 @@ import { sendJsonStatus, canCsv } from '../../api.js';   // CSV 단추는 데이
 import { statusWrite } from '../../writeOutcome.js';
 import { saveBlob } from '../../util/saveBlob.js';
 import { dayStamp } from '../../dayStamp.js';
+import { useNarrowScreen } from '../../components/useNarrowScreen.js';
 import { useTool, Card } from './shared.jsx';
 import { WRAP_CELL } from './realOsProbeText.js';
 import { NameText } from './realOsCells.jsx';
 import { statusBadge, osCellText } from './guestOsActualText.js';
 import {
-  NATURE_CODES, NATURE_REFRESH_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureFileBanners, NATURE_EDGE_TEXT, NATURE_EDGE_EMPTY, natureListBlind, NATURE_BLIND_EMPTY, NATURE_STORE_DOWN_TEXT,
+  NATURE_CODES, NATURE_REFRESH_CODES, previewText, natureNowText, nameGroups, natureEffectText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureFileBanners, NATURE_EDGE_TEXT, NATURE_EDGE_EMPTY, natureListBlind, NATURE_BLIND_EMPTY, NATURE_STORE_DOWN_TEXT,
 } from './guestOsActualText.js';
 import { useNatureWrites, publishNatureResult, clearNatureNotice } from './natureWrites.js';   // 쓰기 결과 알림 · 판 한 벌(디버깅 2회차 — 보기 전환 · 다시 마운트에도 남는다)
 import { hasVisibleText, hasControlChar } from '../../visibleText.js';   // 서버 util/visibleText.js 와 같은 판정(시험이 대조)
@@ -42,11 +43,14 @@ const STALE_TEXT = Object.freeze({
   unknown: '결과를 확인하지 못했습니다 — 서버가 처리했을 수 있어 목록을 다시 받았습니다. 바뀐 내용을 확인하세요.',
 });
 
+// text — 시안 ① Main(넓은 화면) · short — 시안 ④ Narrow(400px)
 const RADIO = [
-  { key: 'appliance', title: '어플라이언스', text: '제조사가 제품 업데이트로 OS 를 올리는 VM. 지원 상태 경고에서 빠지고 ‘제조사 관리’ 로 표시합니다.' },
-  { key: 'general', title: '일반 VM', text: '제품 정보 때문에 어플라이언스로 판정됐지만 운영자가 OS 를 직접 올리는 VM. 지원 상태 경고에 다시 넣습니다.' },
-  { key: 'auto', title: '자동 판정으로 되돌리기', text: '수동 지정을 지우고 vCenter 제품 정보에 따른 판정으로 돌아갑니다.' },
+  { key: 'appliance', title: '어플라이언스', text: '제조사가 제품 업데이트로 OS 를 올리는 VM. 지원 상태 경고에서 빠지고 ‘제조사 관리’ 로 표시합니다.', short: '지원 상태 경고에서 빠지고 ‘제조사 관리’ 로 표시' },
+  { key: 'general', title: '일반 VM', text: '제품 정보 때문에 어플라이언스로 판정됐지만 운영자가 OS 를 직접 올리는 VM. 지원 상태 경고에 다시 넣습니다.', short: '지원 상태 경고에 다시 넣음' },
+  { key: 'auto', title: '자동 판정으로 되돌리기', text: '수동 지정을 지우고 vCenter 제품 정보에 따른 판정으로 돌아갑니다.', short: '수동 지정을 지움' },
 ];
+/** 시안 ④(400px)의 짧은 글을 쓰는 폭. */
+export const NATURE_NARROW = '(max-width: 480px)';
 
 /**
  * 쓰기 결과를 알림 한 벌(natureWrites)에 싣는다 — 성공 · 목록을 다시 받는 결과(판이 바뀜 · 대상 없음 · 결과 모름)는 판을 올려 두 목록이 함께 다시 받고,
@@ -73,6 +77,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [pv, setPv] = useState({ state: 'idle', lead: '', tail: '' });
+  const narrow = useNarrowScreen(NATURE_NARROW);
   const count = rows.length;
   const over = !!(limits && Number.isFinite(limits.batchMax) && count > limits.batchMax);
   // 판(manualRev)도 열쇠에 — 409 · 403 뒤 목록을 다시 받아 지정이 바뀌면 미리 보기도 다시 계산한다(5축 2회차 N5)
@@ -86,7 +91,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel
     const t = setTimeout(() => {
       sendJsonStatus('/tools/guest-os/nature/preview', 'POST', naturePreviewBody(rows, nature)).then((r) => {
         if (!live) return;
-        if (r?.status === 200 && r.data?.ok) { const tx = previewText(r.data); setPv({ state: 'ok', ...tx }); }
+        if (r?.status === 200 && r.data?.ok) { const tx = previewText(r.data, nature); setPv({ state: 'ok', ...tx }); }
         else setPv({ state: 'err', lead: '', tail: String(r?.data?.reason || `HTTP ${r?.status || '—'}`), canSave: !(r?.status >= 400 && r?.status < 500) });
       }, (e) => { if (live) setPv({ state: 'err', lead: '', tail: String(e?.message || e), canSave: true }); });
     }, 250);
@@ -118,27 +123,30 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel
         <b style={{ fontSize: 14 }}>선택한 VM {n(count)}대의 성격 지정</b>
         {/* 이름은 하나씩 <bdi> 로 가둔다 — 닫히지 않은 RTL 제어 문자(U+202E)가 든 VM 이름이 뒤의 수 글을 뒤집어 그렸다(디버깅 1회차) */}
         <span className="muted" style={{ fontSize: 12, overflowWrap: 'anywhere', minWidth: 0 }}>
-          {rows.slice(0, 4).map((r, i) => <React.Fragment key={rowKeyOf(r)}>{i ? ' · ' : ''}<bdi>{r.name}</bdi></React.Fragment>)}{count > 4 ? ` 외 ${n(count - 4)}대` : ''}
+          {nameGroups(rows).map((g, i) => (
+            <React.Fragment key={i}>{i ? ' · ' : ''}{g.names.map((x, k) => <React.Fragment key={k}>{k ? ' · ' : ''}<bdi>{x}</bdi></React.Fragment>)}{g.vc ? <> (<bdi>{g.vc}</bdi>)</> : null}</React.Fragment>
+          ))}{count > 4 ? ` 외 ${n(count - 4)}대` : ''}
+          {/* 시안 ① — '— 지금 판정: 일반 VM(제품 정보 없음)'. 이름과 따로 가둬 방향 제어 문자가 이 글을 뒤집지 않는다 */}
+          <bdi> — 지금 판정: {natureNowText(rows)}</bdi>
         </span>
-        <span className="muted" style={{ fontSize: 12, minWidth: 0 }}>지금 어플라이언스 {n(cur.appliance)} · 일반 VM 등 {n(count - cur.appliance)}{cur.manual ? ` · 수동 지정 ${n(cur.manual)}` : ''}</span>
       </div>
       <div role="radiogroup" aria-label="성격" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 8 }}>
         {RADIO.map((o) => (
           <label key={o.key} style={{ display: 'flex', gap: 10, padding: 12, borderRadius: 8, cursor: 'pointer', minWidth: 0,
             border: `1px solid ${nature === o.key ? 'var(--accent)' : 'var(--border)'}`, background: nature === o.key ? 'var(--accent-soft, rgba(59,130,246,.12))' : 'transparent' }}>
             <input type="radio" name="vm-nature" value={o.key} checked={nature === o.key} onChange={() => setNature(o.key)} disabled={busy} style={{ marginTop: 2, ...BOX }} />
-            <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}><b>{o.title}</b><span className="muted" style={{ fontSize: 11.5, lineHeight: 1.55, whiteSpace: 'normal' }}>{o.text}</span></span>
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}><b>{o.title}</b><span className="muted" style={{ fontSize: 11.5, lineHeight: 1.55, whiteSpace: 'normal' }}>{narrow ? o.short : o.text}</span></span>
           </label>
         ))}
       </div>
       {/* 줄바꿈 묶음(400px 에서 한 줄씩) — 격자 'span 2' 가 좁은 화면에서 0px 숨은 열을 만들어 두 칸 폭이 어긋났다(디버깅 1회차) */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: '1 1 240px' }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>제품 이름 <span className="muted" style={{ fontWeight: 400 }}>(선택 · 어플라이언스일 때)</span></span>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>제품 이름 <span className="muted" style={{ fontWeight: 400 }}>(선택)</span></span>
           <input className="input" style={TOUCH} value={product} maxLength={limits?.productMax || undefined} disabled={busy || nature !== 'appliance'} onChange={(e) => setProduct(e.target.value)} aria-label="제품 이름" />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: '2 1 480px' }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>사유 {needReason ? <span style={{ color: 'var(--amber)', fontWeight: 400 }}>(필수 — 감사 기록에 남습니다)</span> : <span className="muted" style={{ fontWeight: 400 }}>(되돌리기는 지웠던 지정의 사유가 감사 기록에 남습니다)</span>}</span>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>사유 {needReason ? <span style={{ color: 'var(--amber)', fontWeight: 400 }}>{narrow ? '(필수)' : '(필수 — 감사 기록에 남습니다)'}</span> : <span className="muted" style={{ fontWeight: 400 }}>(되돌리기는 지웠던 지정의 사유가 감사 기록에 남습니다)</span>}</span>
           <input className="input" style={TOUCH} value={reason} maxLength={limits?.reasonMax || undefined} disabled={busy || !needReason} onChange={(e) => setReason(e.target.value)} aria-label="사유" />
         </label>
       </div>
@@ -146,7 +154,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel
         {/* 한글 낱말은 음절 사이에서 끊지 않는다(디버깅 2회차 — '어플라이언' ⏎ '스') */}
         <span style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere', minWidth: 0, flex: '1 1 320px' }}>
           {pv.state === 'loading' ? <span className="muted">바뀌는 지원 상태 수를 계산하는 중…</span> : null}
-          {pv.state === 'ok' && pv.lead ? <><b>{pv.lead}</b>{pv.tail ? ` — ${pv.tail}` : ''}<span className="muted"> (Summary 기준 · 범위 전체)</span></> : null}
+          {pv.state === 'ok' && pv.lead ? <>{pv.pre} <b>{pv.lead}</b>{pv.tail ? ` — ${pv.tail}` : ''}.{!narrow && pv.summary ? ` ${pv.summary}` : ''}</> : null}
           {pv.state === 'err' ? <span className="muted">바뀌는 수를 계산하지 못했습니다({pv.tail}){pv.canSave ? ' — 저장은 할 수 있습니다' : ''}</span> : null}
           {over ? <span style={{ color: 'var(--amber)' }}>{pv.state === 'idle' ? '' : ' · '}한 번에 {n(limits.batchMax)}대까지 바꿀 수 있습니다</span> : null}
           {unreadable ? <span style={{ color: 'var(--amber)' }}> · 지정 파일을 읽지 못해 지금은 저장할 수 없습니다(서버가 다시 읽으면 풀립니다)</span> : null}
@@ -157,7 +165,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel
           {productBad ? <span style={{ color: 'var(--amber)' }}> · 제품 이름에 보이는 글자가 없습니다 — 비우거나 이름을 적어 주세요</span> : null}
         </span>
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8, marginLeft: 'auto' }}>
-          <button type="button" className="tab" style={TOUCH} onClick={onCancel} disabled={busy}>취소</button>
+          <button type="button" className="btn" style={TOUCH} onClick={onCancel} disabled={busy}>취소</button>
           <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', ...TOUCH }} disabled={lock} onClick={submit}>
             {busy ? '저장하는 중…' : nature === 'auto' ? `${n(cur.manual)}대 되돌리기` : `${n(count)}대를 ${NATURE_TO[nature]} 지정`}
           </button>
@@ -229,7 +237,7 @@ export function NatureList({ scope }) {
         <Card label="어플라이언스로 지정" value={n(k.appliance)} meta="지원 상태 경고에서 뺀 VM" />
         <Card label="일반 VM 으로 지정" value={n(k.general)} meta="지원 상태 경고에 다시 넣은 VM" />
         {/* 저장소를 못 읽는 동안 'OS 가 바뀜' 수는 모른다('—' — 0 이 아니다 · 디버깅 2회차) */}
-        <Card label="다시 확인" value={n(k.review)} accent={k.review > 0 ? 'var(--amber)' : undefined} meta={`지정한 뒤 OS 가 바뀜 ${data.storeUnavailable ? '—' : n(k.osChanged)} · ${reviewAfterText(data.reviewAfterDays)} 넘음 ${n(k.old)}`} />
+        <Card label="다시 확인" value={n(k.review)} accent={k.review > 0 ? 'var(--amber)' : undefined} edge={k.review > 0 ? 'rgba(245,158,11,.6)' : undefined} meta={`지정한 뒤 OS 가 바뀜 ${data.storeUnavailable ? '—' : n(k.osChanged)} · ${reviewAfterText(data.reviewAfterDays)} 넘음 ${n(k.old)}`} />
         <Card label="정리 대상" value={n(k.cleanup)} meta={`자동 판정과 같아짐 ${n(k.sameAsAuto)} · VM 없음 ${n(k.missing)}`} />
       </div>
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
@@ -240,15 +248,15 @@ export function NatureList({ scope }) {
           {canWrite && <b style={{ fontSize: 12.5 }}>{n(chosen.length)}건 선택</b>}
           {canWrite && over && <span style={{ fontSize: 12, color: 'var(--amber)' }}>한 번에 {n(batchMax)}건까지 바꿀 수 있습니다</span>}
           {canWrite && resync && <span className="muted" style={{ fontSize: 12 }}>최신 목록을 다시 받는 중입니다</span>}
-          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => setConfirm(true)}>고른 것 자동 판정으로 되돌리기</button>}
-          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => run('review')}>{busy === 'review' ? '적는 중…' : '고른 것 다시 확인함'}</button>}
-          {canCsv() && <button type="button" className="tab" disabled={!rows.length} style={TOUCH} onClick={() => saveBlob(new Blob([natureCsv(rows, data.reviewAfterDays)], { type: 'text/csv;charset=utf-8' }), `vm-nature-manual-${dayStamp()}.csv`)}>CSV</button>}
+          {canWrite && <button type="button" className="btn" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => setConfirm(true)}>고른 것 자동 판정으로 되돌리기</button>}
+          {canWrite && <button type="button" className="btn" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => run('review')}>{busy === 'review' ? '적는 중…' : '고른 것 다시 확인함'}</button>}
+          {canCsv() && <button type="button" className="btn" disabled={!rows.length} style={TOUCH} onClick={() => saveBlob(new Blob([natureCsv(rows, data.reviewAfterDays)], { type: 'text/csv;charset=utf-8' }), `vm-nature-manual-${dayStamp()}.csv`)}>CSV</button>}
         </span>
       </div>
       {confirm && (
         <div className="banner warn" style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, whiteSpace: 'normal' }}>
           <span style={{ flex: '1 1 260px', minWidth: 0 }}>고른 {n(chosen.length)}건의 수동 지정을 지우고 자동 판정으로 되돌립니다 — 지원 상태 경고 수가 바뀔 수 있습니다.</span>
-          <button type="button" className="tab" style={TOUCH} disabled={!!busy} onClick={() => setConfirm(false)}>취소</button>
+          <button type="button" className="btn" style={TOUCH} disabled={!!busy} onClick={() => setConfirm(false)}>취소</button>
           <button type="button" className="login-btn" style={{ flex: 'none', padding: '6px 12px', ...TOUCH }} disabled={lockPick || !chosen.length || over} onClick={() => run('revert')}>{busy === 'revert' ? '되돌리는 중…' : `${n(chosen.length)}건 되돌리기`}</button>
         </div>
       )}
@@ -272,10 +280,11 @@ export function NatureList({ scope }) {
                 <td style={{ ...WRAP_CELL, minWidth: 140 }} data-sort={r.vm?.os ? `${r.vm.os} ${r.vm.version ?? ''}` : ''}>
                   {r.vm && osCellText(r.vm) ? osCellText(r.vm) : <span className="muted">—</span>}
                   {b && <div style={{ marginTop: 3 }}>{b.badge ? <span className={`badge ${b.tone}`} style={NOWRAP}>{b.text}</span> : <span className="muted" style={{ fontSize: 11.5 }}>{b.text}</span>}</div>}
+                  {natureEffectText(r) ? <div className="muted" style={{ fontSize: 11.5, ...NOWRAP }}>{natureEffectText(r)}</div> : null}
                 </td>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.nature}>{r.nature === 'appliance' ? <span className="badge purple" style={NOWRAP}>어플라이언스</span> : <b style={NOWRAP}>일반 VM</b>}{r.product ? <div className="muted" style={{ fontSize: 11.5 }}><bdi>{r.product}</bdi></div> : null}</td>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.auto || ''}>{r.auto ? (r.auto === 'appliance' ? <span className="badge purple" style={NOWRAP}>어플라이언스</span> : <span className="muted" style={NOWRAP}>일반 VM</span>) : <span className="muted">—</span>}
-                  {r.auto === 'appliance' && r.autoProduct ? <div className="muted" style={{ fontSize: 11.5 }}><bdi>{[r.autoProduct.vendor, r.autoProduct.name, r.autoProduct.version].filter(Boolean).join(' ')}</bdi></div> : null}
+                  {r.auto === 'appliance' && r.autoProduct ? <div className="muted" style={{ fontSize: 11.5 }}><bdi>{[r.autoProduct.vendor, r.autoProduct.name, r.autoProduct.version].filter(Boolean).join(' ')}</bdi>{r.nature === 'appliance' ? ' — 제품 정보가 생김' : ''}</div> : null}
                   {r.auto === 'general' ? <div className="muted" style={{ fontSize: 11.5 }}>제품 정보 없음</div> : null}</td>
                 {data.detail && <td style={{ ...WRAP_CELL, minWidth: 180 }}>{r.reason ? <bdi>{r.reason}</bdi> : <span className="muted">—</span>}</td>}
                 {/* 지정자 이름은 칸 안에서 줄을 바꾼다(64자 ID 하나로 표가 밀려 '상태' 칸이 화면 밖으로 나갔다 · 디버깅 2회차) · 날짜만 한 줄 */}
@@ -290,9 +299,9 @@ export function NatureList({ scope }) {
           {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{blind ? NATURE_BLIND_EMPTY : all.length ? '이 조건에 맞는 지정이 없습니다.' : data.central === false ? NATURE_EDGE_EMPTY : data.canDesignate ? '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.' : '수동 지정이 없습니다.'}</td></tr>}
         </tbody>
       </STable>
-      {!showAll && rows.length > LIST_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12, ...TOUCH }} onClick={() => setShowAll(true)}>모두 보기({n(rows.length)})</button>}
+      {!showAll && rows.length > LIST_LIMIT && <button type="button" className="btn" style={{ marginTop: 6, ...TOUCH }} onClick={() => setShowAll(true)}>모두 보기({n(rows.length)})</button>}
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>
-        수동 지정에는 기한이 없습니다 — 대신 지정이 낡았을 수 있는 경우를 ‘다시 확인’ 으로 알립니다(지정한 뒤 OS 종류 · 주 버전이 바뀜 · 지정하거나 마지막으로 확인한 지 {reviewAfterText(data.reviewAfterDays)}이 넘음).
+        수동 지정에는 기한이 없습니다 — 대신 지정이 낡았을 수 있는 경우를 ‘다시 확인’ 으로 알립니다(지정한 뒤 OS 종류 · 주 버전이 바뀜 · 지정한 지 {reviewAfterText(data.reviewAfterDays)}이 넘음).
         {/* 고르기 · 단추가 없는 계정에는 그 단추로 하라고 말하지 않는다(디버깅 1회차) */}
         {canWrite ? ' 확인했으면 ‘고른 것 다시 확인함’ 으로 날짜를 새로 적고, 틀렸으면 되돌립니다.' : ''} ‘정리 대상’ 은 지워도 판정이 달라지지 않는 지정입니다 — 자동으로 지우지 않습니다(vCenter 를 잠시 읽지 못한 것일 수 있습니다).
         지정 · 되돌리기 · 다시 확인은 모두 감사 기록에 남습니다.

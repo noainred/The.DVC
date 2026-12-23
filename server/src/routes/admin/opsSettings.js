@@ -81,6 +81,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
     ...natureFlagsOf(ns, allowed),   // v3.80 지정 파일 못 읽음 · 손상(수에 지정이 빠졌을 수 있다 — 5축 M1 · 반증 E A3)
     // 기동 뒤 한 번도 못 읽음이면 수동 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인) — buildOsProbe 의 natureManual 을 null 로 덮는다(카드가 칸을 그리지 않는다)
     ...(ns.neverRead ? { natureManual: null } : {}),
+    natureRev: ns.neverRead ? null : (ns.lastRev ?? null),   // 지정 파일이 마지막으로 낸 판 번호(시안 real-os-nature ③ — 이름 · 사유 · 지정자 없이 수와 판만)
   };
 }
 export function alertVcenterOf(a, allowed) {

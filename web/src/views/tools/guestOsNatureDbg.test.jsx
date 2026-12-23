@@ -201,12 +201,9 @@ describe('R1 디버깅 반복 1회차 — 지정 칸', () => {
     expect(labels.every((l) => l.props.style.gridColumn === undefined && typeof l.props.style.flex === 'string')).toBe(true);
   });
   it('#31 VM 이름은 하나씩 <bdi> 로 가두고 수 글은 다른 요소(RTL 제어 문자가 수를 뒤집지 않게)', () => {
-    const el = render(panel([row(1, { name: '\u202Ertl-vm-01' }), row(2)]));
-    const bdis = find(el, (e) => e.type === 'bdi');
-    expect(bdis.map(textOf)).toEqual(['\u202Ertl-vm-01', 'vm-2']);
-    const counts = find(el, (e) => e.type === 'span' && /^지금 어플라이언스/.test(textOf(e)));
-    expect(counts).toHaveLength(1);
-    expect(find(counts[0], (e) => e.type === 'bdi')).toHaveLength(0);
+    const el = render(panel([row(1, { name: '\u202Ertl-vm-01', vcenterName: 'AZ' }), row(2, { vcenterName: 'AZ' })]));
+    const bdis = find(el, (e) => e.type === 'bdi').map(textOf);
+    expect(bdis).toEqual(['\u202Ertl-vm-01', 'vm-2', 'AZ', ' — 지금 판정: 일반 VM(제품 정보 없음)']);
   });
   it('#28 VM id 가 다른 VM 을 가리킴(409 nature-vm-changed) — 서버 사유 그대로(거절) · 판 오름(목록을 다시 받는다)', async () => {
     const onDone = vi.fn();
@@ -323,11 +320,12 @@ describe('R1 디버깅 반복 1회차 — 지정 목록', () => {
     expect(find(el, (e) => e.type === 'button' && textOf(e) === '모두 보기(301)')).toHaveLength(1);
     expect(find(listOf({ ...LIST_BASE, rows: rows.slice(0, 300), total: 300 }), (e) => e.type === 'button' && /^모두 보기/.test(textOf(e)))).toHaveLength(0);
   });
-  it('#29 지정한 성격 두 칸은 판정을 바꾼 지정만 — 자동 판정과 같은 지정 · VM 없는 지정은 세지 않는다(칸 설명 · Summary 와 같은 셈)', () => {
+  it('시안 ② — 지정한 성격 두 칸은 성격별 전체(합 = 전체 · 1회차의 \'바꾼 지정만\' 은 시안 임의 변경이라 되돌림)', () => {
     const rows = [lrow(1, { nature: 'appliance', auto: 'general' }), lrow(2, { nature: 'general', auto: 'appliance' }), lrow(3, { nature: 'general', auto: 'general', state: 'cleanup', why: ['sameAsAuto'] }),
-      lrow(4, { nature: 'appliance', auto: null, state: 'cleanup', why: ['missing'], present: false }), lrow(5, { nature: 'appliance', auto: 'appliance', state: 'cleanup', why: ['sameAsAuto'] })];
+      lrow(4, { nature: 'appliance', auto: null, state: 'cleanup', why: ['missing'], present: false }), lrow(5, { nature: 'appliance', auto: 'appliance', state: 'cleanup', why: ['sameAsAuto'], autoProduct: { name: 'LB', version: '3' } })];
     const k = T.natureKpis(rows);
-    expect([k.appliance, k.general, k.sameAsAuto, k.missing]).toEqual([1, 1, 2, 1]);
+    expect([k.appliance, k.general, k.appliance + k.general, k.sameAsAuto, k.missing]).toEqual([3, 2, 5, 2, 1]);
+    expect(textOf(listOf({ ...LIST_BASE, rows, total: 5 }))).toContain('LB 3 — 제품 정보가 생김');
     const el = listOf({ ...LIST_BASE, rows, total: 5 });
     expect(find(el, (e) => e.props?.label === '어플라이언스로 지정')[0].props.meta).toBe('지원 상태 경고에서 뺀 VM');
     expect(find(el, (e) => e.props?.label === '일반 VM 으로 지정')[0].props.meta).toBe('지원 상태 경고에 다시 넣은 VM', '시안 글 그대로');
@@ -403,7 +401,7 @@ describe('R2 디버깅 반복 2회차 — 표시 · 문구', () => {
     const el = GuestOsActual({ scope: '' });
     const bdis = find(el, (e) => e.type === 'bdi').map(textOf);
     expect(bdis.some((t) => t.startsWith('자동 판정은 어플라이언스(\u202eEvil'))).toBe(true);
-    expect(bdis.some((t) => /^kim · /.test(t))).toBe(true);
+    expect(bdis).toEqual(expect.arrayContaining(['kim', '2026-12-01']));   // 지정자 · 날짜도 따로
   });
   it('#25 · #23 지정 목록 — 지정자 이름은 칸 안에서 줄을 바꾸고 사유 · 제품 · 지정자를 가둔다', () => {
     const el = listOf({ ...LIST_BASE, rows: [lrow(1, { by: 'L' + 'x'.repeat(62) + 'z', reason: '\u202e사유', product: '\u202e제품' })], total: 1 });
@@ -441,5 +439,37 @@ describe('R2 디버깅 반복 2회차 — 표시 · 문구', () => {
   });
   it('#18 지정 · 확인 시각이 미래인 지정은 그 사실을 말한다', () => {
     expect(T.natureWhyText({ why: ['futureAt'], present: true })).toEqual(['지정 · 확인 시각이 서버 시계보다 미래 — 서버 시계를 확인하세요(그동안 기한 · OS 바뀜을 판정하지 못함)']);
+  });
+});
+
+describe('시안대로(사용자 결정 2026-12-23 — 15군데) — 지정 칸 · VM 목록', () => {
+  it('성격 필터에 \'수동 지정만\' · 제품 이름 라벨 \'(선택)\' · 안내 글(시안 ① 문장)', () => {
+    const vms = { items: [], total: 0, counts: { all: 0 }, kinds: [], asOf: '2026-12-01', canDesignate: true, natureLimits: LIMITS };
+    H.slots = []; H.i = 0; H.tool = { loading: false, data: vms, error: null };
+    const el = GuestOsActual({ scope: '' });
+    const sel = find(el, (e) => e.props?.['aria-label'] === '성격')[0];
+    expect(find(sel, (e) => e.type === 'option').map((o) => [o.props.value, textOf(o)])).toContainEqual(['manual', '수동 지정만']);
+    expect(textOf(el)).toContain('지정은 저장하는 즉시 이 목록 · Summary · 점검 카드에 반영됩니다. 확인 안 된 VM');
+    expect(textOf(el)).toContain('보여 줍니다. 어플라이언스는 vCenter 의 제품 정보로 자동 판정합니다.');
+    H.slots = [];
+    const p = render({ rows: [row(1)], limits: LIMITS, unreadable: false, resync: false, onDone() {}, onCancel() {} });
+    expect(textOf(p)).toContain('제품 이름 (선택)'); expect(textOf(p)).not.toContain('어플라이언스일 때');
+    expect(textOf(p)).toContain('(필수 — 감사 기록에 남습니다)');
+  });
+  it('400px(시안 ④) — 단추 \'성격 지정\' · 짧은 설명 · \'사유 (필수)\' · 미리 보기에 Summary 문장 없음', async () => {
+    const orig = globalThis.window;
+    globalThis.window = { ...(orig || {}), matchMedia: (q) => ({ matches: q === '(max-width: 480px)', addEventListener() {}, removeEventListener() {} }) };
+    try {
+      const vms = { items: [], total: 0, counts: { all: 0 }, kinds: [], asOf: '2026-12-01', canDesignate: true, natureLimits: LIMITS };
+      H.slots = []; H.i = 0; H.tool = { loading: false, data: vms, error: null };
+      expect(find(GuestOsActual({ scope: '' }), (e) => e.type === 'button' && textOf(e) === '성격 지정')).toHaveLength(1);
+      H.slots = [];
+      send.mockResolvedValue({ status: 200, data: { ok: true, before: { ended: 2, appliance: 0 }, after: { ended: 0, appliance: 2 } } });
+      const props = { rows: [row(1), row(2)], limits: LIMITS, unreadable: false, resync: false, onDone() {}, onCancel() {} };
+      render(props); vi.advanceTimersByTime(400); await flush();
+      const t = textOf(render(props));
+      expect(t).toContain('지원 상태 경고에 다시 넣음'); expect(t).toContain('(필수)'); expect(t).not.toContain('감사 기록에 남습니다');
+      expect(t).toContain('지정하면 지원 상태 경고에서 2대가 빠집니다 — 지원 종료 2.'); expect(t).not.toContain('Summary 의 어플라이언스');
+    } finally { if (orig === undefined) delete globalThis.window; else globalThis.window = orig; }
   });
 });

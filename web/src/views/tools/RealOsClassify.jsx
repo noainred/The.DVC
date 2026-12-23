@@ -119,6 +119,10 @@ export function ClassifyResult({ data }) {
         {nm && nm.general > 0 && <Card label="일반 VM 으로 수동 지정" value={n(nm.general)} meta="제품 정보가 있지만 지원 상태 수에 넣음" />}
         <Card label="분류하지 못함" value={n(s.unclassified)} meta={`일반 VM — 아래 목록은 어플라이언스 포함 ${n(unListed)}대${c.unclassifiedOmitted ? '(상한 안)' : ''}`} />
       </div>
+      {/* 시안 real-os-nature ③ — 점검 JSON 에 무엇이 실리는가(판 번호 natureRev · 점검 JSON 판 19) */}
+      {nm && (nm.appliance > 0 || nm.general > 0 || data?.natureRev != null) && (
+        <div className="muted" style={{ fontSize: 12, margin: '0 0 10px', whiteSpace: 'normal' }}>점검 JSON 에는 수동 지정 수(어플라이언스로 · 일반 VM 으로)와 판 번호만 싣습니다 — VM 이름 · 사유 · 지정자는 싣지 않습니다.</div>
+      )}
       <STable className="v3-table" minWidth={CLASSIFY_TABLE_MIN}>
         <thead><tr>
           <th>종류</th><th>버전</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">어플라이언스</th>

@@ -31,7 +31,8 @@ import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나
 //     · classify(판정 코어 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름).
 // 18: v3.80(VM 성격 수동 지정) — natureManual(확인된 VM 가운데 판정을 바꾼 수동 지정 수 — 어플라이언스로 · 일반 VM 으로 · 자동 판정과 같은 지정은 빼고) · classify 의 어플라이언스는 수동 지정을 더한 판정(vmNature.js).
 //     VM 이름 · 사유 · 지정자는 싣지 않는다(설계 docs/design/real-os-nature §3). samples[].appliance 는 그대로 '제품 정보가 있는 VM'(수집 원문 칸).
-export const PROBE_SCHEMA = 18;
+// 19: 시안(real-os-nature ③) — natureRev(지정 파일이 마지막으로 낸 판 번호 — '점검 JSON 에는 수동 지정 수와 판 번호만' · 라우트가 싣는다). 이름 · 사유 · 지정자는 여전히 없다.
+export const PROBE_SCHEMA = 19;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -520,7 +521,11 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
   const summary = { ...zeroStatus(), appliance: 0, unclassified: 0, vms: 0, old: 0, ageUnknown: 0 };
   const withAlloc = entries.some((e) => e && e.alloc);
   const sumAll = withAlloc ? zeroAlloc() : null;
-  for (const { id, on, appliance, managed, diff, old, ageUnknown, alloc } of entries) {
+  // manual(선택 — Summary 만): 판정을 바꾼 수동 지정('appliance' · 'general')을 종류 · 버전 행마다 센다(시안 real-os-nature ③ '어플라이언스 3 · 수동 2').
+  //   수동 지정이 있는 행에만 manual 칸을 싣는다(점검 JSON 은 넘기지 않는다 — 합계만 싣는 설계 §3)
+  const manualOf = () => ({ appliance: 0, general: 0 });
+  const manualOut = (o) => (o.manual && (o.manual.appliance || o.manual.general) ? { manual: o.manual } : {});
+  for (const { id, on, appliance, managed, diff, old, ageUnknown, alloc, manual = null } of entries) {
     summary.vms += 1;
     if (sumAll) addAlloc(sumAll, alloc);
     if (old) summary.old += 1;
@@ -531,6 +536,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
       const key = JSON.stringify([id.kindName, id.version ?? '']);
       const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, configDiff: 0, configUnread: 0, reported: new Map(), alloc: withAlloc ? zeroAlloc() : null };
       u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1; if (old) u.old += 1; if (ageUnknown) u.ageUnknown += 1;
+      if (manual) (u.manual ||= manualOf())[manual] += 1;
       // v3.73: 분류 못 한 이름도 '설정값과 다름 · 비교 못 함' 을 센다(합계 표 · 목록 칩이 같은 수). 판정 코어는 모르는 배포판을 단정하지 않으므로(configDiffers null —
       //   반증 D 2회차에 B6 '다름' 을 되돌림) 지금은 비교 못 함으로만 들어간다 — 코어가 판정을 넓히면 이 칸이 그대로 받는다.
       if (diff === true) u.configDiff += 1; else if (diff == null) u.configUnread += 1;
@@ -569,6 +575,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
       if (ageUnknown) o.ageUnknown += 1;
       if (diff === true) o.configDiff += 1; else if (diff == null) o.configUnread += 1;
       if (appliance) o.appliance += 1; else o.status[life.status] += 1;
+      if (manual) (o.manual ||= manualOf())[manual] += 1;
     }
     if (rankCmp(verRank(id), v.rank) < 0) v.rank = verRank(id);
     if (id.elsKernel) v.els += 1;
@@ -585,7 +592,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
     const vers = kept.sort((a, b) => rankCmp(a.rank, b.rank) || b.count - a.count);
     return {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
-      configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status,
+      configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status, ...manualOut(k),
       ...(k.alloc ? { alloc: allocOut(k.alloc, k.count) } : {}),
       versions: vers.map((v) => {
         // 행은 두 가지만 싣는다(반증 1~7회차 구조 재설계 — '행 대표 판정' 하나로 상태가 섞인 행을 설명하면 대표를 고치는 방식마다 설명이 배지와 어긋났다):
@@ -594,7 +601,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
         const notes = [...v.notes.values()].sort((a, b) => b.count - a.count || LIFE_STATUS.indexOf(a.status) - LIFE_STATUS.indexOf(b.status) || a.note.localeCompare(b.note));
         const o = {
           version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
-          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status,
+          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status, ...manualOut(v),
           end: f.end, extEnd: f.extEnd, ext: f.ext, latest: f.latest, latestFrom: f.latestFrom, grade: f.grade, state: f.state,
           ...(f.editionEnds ? { editionEnds: f.editionEnds } : {}),
           ...(v.alloc ? { alloc: allocOut(v.alloc, v.count) } : {}),
@@ -606,7 +613,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
       versionsOmitted: Math.max(0, all.length - KIND_VER_MAX),
     };
   });
-  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown,
+  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown, ...manualOut(u),
     ...(u.alloc ? { alloc: allocOut(u.alloc, u.count), configDiff: u.configDiff, configUnread: u.configUnread } : {}) }, 'reported', u.reported));
   // v3.71(반증 A — 4단계): 상한(종류 KIND_MAX · 분류 못 한 이름 UNCLASSIFIED_MAX)으로 목록에서 잘린 것의 **합** — 표의 행 합이 합계와 같게(조용히 빠지지 않게).
   //   버전 행 상한(KIND_VER_MAX)은 종류 행 수 · 자원이 이미 전부라 합에 빠짐이 없다.
@@ -616,13 +623,15 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
   if (restKinds.length || restUn.length) {
     const st = zeroStatus(); const al = withAlloc ? zeroAlloc() : null;
     let count = 0; let configDiff = 0; let configUnread = 0; let appliance = 0;
+    const om = manualOf();
+    for (const o of [...restKinds, ...restUn]) if (o.manual) { om.appliance += o.manual.appliance; om.general += o.manual.general; }
     for (const k of restKinds) {
       count += k.count; configDiff += k.configDiff; configUnread += k.configUnread; appliance += k.appliance;
       for (const [x, c] of Object.entries(k.status)) st[x] += c;
       if (al && k.alloc) mergeAlloc(al, k.alloc);
     }
     for (const u of restUn) { count += u.count; appliance += u.appliance; configDiff += u.configDiff; configUnread += u.configUnread; if (al && u.alloc) mergeAlloc(al, u.alloc); }
-    omitted = { kinds: restKinds.length, names: restUn.length, count, configDiff, configUnread, appliance, status: st, ...(al ? { alloc: allocOut(al, count) } : {}) };
+    omitted = { kinds: restKinds.length, names: restUn.length, count, configDiff, configUnread, appliance, status: st, ...manualOut({ manual: om }), ...(al ? { alloc: allocOut(al, count) } : {}) };
   }
   return { asOf: LIFECYCLE_AS_OF, summary: sumAll ? { ...summary, alloc: allocOut(sumAll, summary.vms) } : summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted,
     ...(omitted ? { omitted } : {}),

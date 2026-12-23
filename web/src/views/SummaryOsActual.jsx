@@ -7,7 +7,7 @@ import { useNarrowScreen } from '../components/useNarrowScreen.js';
 import { allocCell } from './summaryAllocText.js';
 import { lifeDateParts, configDiffText, versionSortKey, WRAP_CELL, WRAP_NUM } from './tools/realOsProbeText.js';
 import { DateText } from './tools/realOsCells.jsx';
-import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureReviewLine } from './summaryOsActualText.js';
+import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureBanner, kindManualNote } from './summaryOsActualText.js';
 import { adminToolAllowed, toolAllowed } from '../api.js';
 import { natureFileBanners } from './tools/guestOsActualText.js';   // v3.80 지정 파일 배너 한 벌(네 화면 — 디버깅 1회차)
 import { ErrorBox } from '../components/ui.jsx';
@@ -37,7 +37,30 @@ const allocTds = (a) => [allocTd(a, 'vcpu'), allocTd(a, 'ram'), allocTd(a, 'disk
 
 function Badges({ list }) {
   if (!list.length) return <span className="muted">—</span>;
-  return list.map((b) => <span key={b.key} className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>);
+  return list.map((b) => (
+    <React.Fragment key={b.key}>
+      <span className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>
+      {b.note ? <span className="muted" style={{ fontSize: 11.5, marginRight: 6, whiteSpace: 'nowrap' }}>{b.note}</span> : null}
+    </React.Fragment>
+  ));
+}
+/** 종류 · 버전 행의 지원 상태 — 배지 + 일반 VM 으로 지정한 수(시안 real-os-nature ③ 종류 표). */
+function KindStatus({ o }) {
+  const note = kindManualNote(o);
+  return <><Badges list={kindBadges(o)} />{note ? <div className="muted" style={{ fontSize: 11.5 }}>{note}</div> : null}</>;
+}
+/** 수동 지정 배너(시안 real-os-nature ③ — 지원 상태 4칸 아래). */
+function NatureBanner({ data }) {
+  const b = natureBanner(data);
+  if (!b) return null;
+  return (
+    <div style={{ fontSize: 12, lineHeight: 1.7, padding: '10px 12px', border: '1px solid rgba(59,130,246,.55)', borderRadius: 8, background: 'rgba(59,130,246,.08)', margin: '0 0 12px', whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
+      <span className="badge blue" style={{ whiteSpace: 'nowrap' }}>수동 지정 {n(b.total)}</span>{' '}
+      {b.lead}{b.extra ? `${b.lead ? ' ' : ''}${b.extra}` : ''}{' '}
+      {b.old > 0 ? <><span className="badge amber" style={{ whiteSpace: 'nowrap' }} title={b.oldTitle}>다시 확인 {n(b.old)}</span>{' '}</> : null}
+      {toolAllowed('guestos') ? <a href="#/tools/guestos/manual" style={{ color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>지정 목록 보기</a> : null}
+    </div>
+  );
 }
 
 /** 확인 출처 막대 + 범례. */
@@ -75,24 +98,24 @@ function SupportCards({ data }) {
     <>
       {/* v3.80 VM 성격 지정 파일을 못 읽음 · 손상 — 어플라이언스 · 경고 수에 수동 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3) */}
       {natureFileBanners(data).map((t) => <div key={t} className="banner warn" style={{ margin: '2px 0 6px', fontSize: 12, whiteSpace: 'normal' }}>{t}</div>)}
-      <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함) · 어플라이언스는 따로 셉니다 · 지원 기준 표 {data.asOf || '—'}</span></div>
+      <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함) · 수동 지정을 반영한 수 · 어플라이언스는 따로 셉니다 · 지원 기준 표 {data.asOf || '—'}</span></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 10, marginBottom: 12 }}>
         {supportCards(data).map((c) => (
-          <div key={c.key} className="card" style={{ padding: '10px 12px', minWidth: 0 }}>
+          <div key={c.key} className="card" style={{ padding: '10px 12px', minWidth: 0, ...(c.key === 'appliance' && c.manual > 0 ? { borderColor: 'rgba(59,130,246,.55)' } : {}) }}>
             <div style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 9, height: 9, borderRadius: 2, background: TONE_COLOR[c.tone] || 'var(--muted)', display: 'inline-block' }} />{c.title}
             </div>
             <div className="tabular" style={{ fontSize: 22, fontWeight: 800, color: c.count > 0 ? TONE_COLOR[c.tone] : undefined }}>{n(c.count)}</div>
-            <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{c.detail}</div>
-            {c.key === 'appliance' && natureReviewLine(data) && (
-              <div style={{ fontSize: 11.5, marginTop: 4, lineHeight: 1.5, whiteSpace: 'normal' }}>
-                <span className={data.natureReview.old > 0 ? '' : 'muted'} style={data.natureReview.old > 0 ? { color: 'var(--amber)' } : undefined}>{natureReviewLine(data)}</span>
-                {toolAllowed('guestos') && <> · <a href="#/tools/guestos/manual" style={{ color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>지정 목록</a></>}
-              </div>
-            )}
+            <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+              {/* 시안 ③ — '자동 판정 424 · 수동 지정 12' 의 수동 지정은 지정 목록으로 가는 링크 */}
+              {c.key === 'appliance' && c.manual > 0 && toolAllowed('guestos')
+                ? <>{c.detail.slice(0, c.detail.lastIndexOf('수동 지정'))}<a href="#/tools/guestos/manual" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{c.detail.slice(c.detail.lastIndexOf('수동 지정'))}</a></>
+                : c.detail}
+            </div>
           </div>
         ))}
       </div>
+      <NatureBanner data={data} />
     </>
   );
 }
@@ -119,7 +142,7 @@ function KindTable({ data, open, toggle }) {
                 </td>
                 <td className="right tabular" data-sort={k.count}>{n(k.count)}</td>
                 {allocTds(k.alloc)}
-                <td style={{ ...WRAP_CELL, minWidth: 200 }}><Badges list={kindBadges(k)} /></td>
+                <td style={{ ...WRAP_CELL, minWidth: 200 }}><KindStatus o={k} /></td>
                 <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }} data-sort={k.configDiff ?? ''}>{configDiffText(k)}</td>
               </tr>
               {isOpen && (k.versions || []).map((v) => (
@@ -130,7 +153,7 @@ function KindTable({ data, open, toggle }) {
                   <td className="right tabular">{n(v.count)}</td>
                   {allocTds(v.alloc)}
                   <td style={{ ...WRAP_CELL, fontSize: 12 }}>
-                    <Badges list={kindBadges(v)} />
+                    <KindStatus o={v} />
                     {lifeDateParts(v).length > 0 && <div className="muted" style={{ fontSize: 11.5 }}>{lifeDateParts(v).map((p, i) => <React.Fragment key={i}>{i > 0 ? ' · ' : ''}<DateText text={p} /></React.Fragment>)}</div>}
                   </td>
                   <td className="right tabular" style={WRAP_NUM}>{configDiffText(v)}</td>
@@ -149,7 +172,7 @@ function KindTable({ data, open, toggle }) {
               <td className="right tabular">{n(others.count)}</td>
               {allocTds(others.alloc)}
               {/* v3.71(반증 A · C): 접힌 종류의 지원 상태 · 설정값과 다름도 합으로(합계 행 = 보이는 칸의 합) */}
-              <td style={{ ...WRAP_CELL, minWidth: 200 }}><Badges list={kindBadges(others)} /></td>
+              <td style={{ ...WRAP_CELL, minWidth: 200 }}><KindStatus o={others} /></td>
               <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }}>{configDiffText(others)}</td>
             </tr>
             {open.__others && others.items.map((it, i) => (
@@ -207,7 +230,7 @@ function KindCards({ data }) {
         <div key={k.kind} className="card" style={{ padding: '10px 12px', minWidth: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{k.name}</b><b className="tabular">{n(k.count)}</b></div>
           <AllocLine a={k.alloc} />
-          <div style={{ margin: '4px 0' }}><Badges list={kindBadges(k)} /></div>
+          <div style={{ margin: '4px 0' }}><KindStatus o={k} /></div>
           {(k.versions || []).map((v) => (
             <div key={v.version ?? ''} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, borderTop: '1px solid var(--border)', padding: '4px 0' }}>
               <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{v.version ?? '버전 모름'} <span className="muted">{lifeBadgeShort(v)}</span></span>
@@ -220,7 +243,7 @@ function KindCards({ data }) {
         <div className="card" style={{ padding: '10px 12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>그 밖의 종류 <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{n(others.kinds)}가지</span></b><b className="tabular">{n(others.count)}</b></div>
           <AllocLine a={others.alloc} />
-          {kindBadges(others).length > 0 && <div style={{ margin: '4px 0' }}><Badges list={kindBadges(others)} /></div>}
+          {kindBadges(others).length > 0 && <div style={{ margin: '4px 0' }}><KindStatus o={others} /></div>}
           <div className="muted" style={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>{others.items.slice(0, 6).map((it) => `${it.name}${it.version ? ` ${it.version}` : ''} — ${n(it.count)}대`).join(' · ')}{others.items.length > 6 ? ` 외 ${n(others.items.length - 6)}가지` : ''}</div>
         </div>
       )}

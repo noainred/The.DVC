@@ -42,16 +42,17 @@ const productText = (p) => (p && typeof p === 'object' ? [p.vendor, p.name, p.ve
 export function natureText(r) {
   const manual = r?.manual === 'appliance' || r?.manual === 'general';
   const day = manual && Number.isFinite(r.manualAt) ? dayStamp(r.manualAt) : '';
-  const who = manual ? [r.manualBy, day].filter(Boolean).join(' · ') : '';
+  const whoParts = manual ? [r.manualBy, day].filter(Boolean) : [];   // 지정자 · 날짜(조각 — 화면이 따로 가두고 날짜는 끊지 않는다)
+  const who = whoParts.join(' · ');
   if (r?.nature === 'appliance') {
     const name = productText(r.product);
-    return { badge: '어플라이언스', text: name || (manual ? '제품 이름 없음' : '제품 정보'), manual, sub: who || null, subParts: who ? [who] : [] };
+    return { badge: '어플라이언스', text: name || (manual ? '제품 이름 없음' : '제품 정보'), manual, sub: who || null, subParts: whoParts };
   }
   // 시스템 VM(확장이 관리) 표시는 성격 지정과 다른 축이라 그대로 두되, 지정한 성격은 말한다(디버깅 1회차: '시스템 VM · 수동 지정' 만 보여 무엇으로 지정했는지 몰랐다)
-  if (r?.nature === 'system') return { badge: '시스템 VM', text: manual ? `${NATURE_TO[r.manual] || ''} 지정` : '', manual, sub: who || null, subParts: who ? [who] : [] };
+  if (r?.nature === 'system') return { badge: '시스템 VM', text: manual ? `${NATURE_TO[r.manual] || ''} 지정` : '', manual, sub: who || null, subParts: whoParts };
   const autoSub = manual && r.auto === 'appliance' ? `자동 판정은 어플라이언스${productText(r.autoProduct) ? `(${productText(r.autoProduct)})` : ''}` : '';
   // subParts — 화면이 조각마다 <bdi> 로 가둔다(vCenter 제품 정보의 방향 제어 문자가 지정자 · 날짜를 뒤집지 않게 · 디버깅 2회차)
-  const subParts = [autoSub, who].filter(Boolean);
+  const subParts = [autoSub, ...whoParts].filter(Boolean);
   return { badge: null, text: '일반 VM', manual, sub: subParts.join(' · ') || null, subParts };
 }
 
@@ -75,26 +76,65 @@ export function pickBlock(r) {
   if (r?.ro) return '쓰기 범위 밖';
   return '';
 }
+/** 지원 상태 경고 이름(미리 보기 문장 · 지정 목록 셋째 줄 — 시안의 말). */
+const WARN_NAME = Object.freeze({ ended: '지원 종료', standardEnded: '표준 지원 종료', notLatestMinor: '최신 마이너 아님' });
 /**
- * 저장 전 미리 보기 글 — 서버 POST /tools/guest-os/nature/preview 의 지정 전후 Summary 지원 상태 칸(before · after — 서버 판정 함수 한 벌).
- *   v3.80 5축 M2 · 반증 E A5: 웹이 고른 줄만 세면 다른 VM 의 '최신 마이너 아님' 판정 변화(함대 최신 마이너)를 놓쳤다 — 그래서 웹은 판정하지 않고 차이만 글로 만든다.
- * @returns {{ lead:string, tail:string }}
+ * 저장 전 미리 보기 문장(시안 real-os-nature ① Main) — '지정하면 **지원 상태 경고에서 3대가 빠집니다** — 지원 종료 2 · 최신 마이너 아님 1. Summary 의 어플라이언스 수는 436 → 439 가 됩니다.'
+ *   수는 서버 POST /tools/guest-os/nature/preview 의 지정 전후 Summary 지원 상태 칸(판정 함수 한 벌 — 웹이 고른 줄만 세면 다른 VM 의 '최신 마이너 아님' 변화를 놓친다 · 5축 M2).
+ *   시안에 그려지지 않은 경우(늘어남 · 둘 다 · 변화 없음 · 되돌리기)는 같은 꼴로. 좁은 화면(시안 ④)은 Summary 문장을 뺀다(부르는 쪽 — summary 를 그리지 않는다).
+ * @returns {{ pre:string, lead:string, tail:string, summary:string }}  pre 는 굵지 않은 앞말('지정하면')
  */
-export function previewText(d) {
+export function previewText(d, nature = 'appliance') {
   const b = d?.before; const a = d?.after;
-  if (!b || !a) return { lead: '', tail: '' };
-  const num = (v) => (Number.isFinite(v) ? v : 0);
-  let dec = 0; let inc = 0; const parts = [];
+  if (!b || !a) return { pre: '', lead: '', tail: '', summary: '' };
+  const num = (v) => (Number.isFinite(v) ? v : 0); const f = (v) => v.toLocaleString('en-US');
+  const down = []; const up = []; let dec = 0; let inc = 0;
   for (const k of WARN_STATUS) {
     const x = num(a[k]) - num(b[k]);
-    if (x < 0) dec -= x; else inc += x;
-    if (x) parts.push(`${LIFE_TEXT[k]} ${num(b[k]).toLocaleString('en-US')} → ${num(a[k]).toLocaleString('en-US')}`);
+    if (x < 0) { dec -= x; down.push(`${WARN_NAME[k]} ${f(-x)}`); } else if (x > 0) { inc += x; up.push(`${WARN_NAME[k]} ${f(x)}`); }
   }
-  if (num(a.appliance) !== num(b.appliance)) parts.push(`어플라이언스 ${num(b.appliance).toLocaleString('en-US')} → ${num(a.appliance).toLocaleString('en-US')}`);
-  const lead = dec && !inc ? `지원 상태 경고가 ${dec.toLocaleString('en-US')}대 줄어듭니다`
-    : inc && !dec ? `지원 상태 경고가 ${inc.toLocaleString('en-US')}대 늘어납니다`
-      : dec && inc ? '지원 상태 경고가 바뀝니다' : '지원 상태 경고 수는 그대로입니다';
-  return { lead, tail: parts.join(' · ') };
+  const back = nature === 'auto';
+  const pre = back ? (dec || inc ? '되돌리면' : '되돌려도') : (dec || inc ? '지정하면' : '지정해도');
+  const lead = dec && inc ? `지원 상태 경고에서 ${f(dec)}대가 빠지고 ${f(inc)}대가 들어갑니다`
+    : dec ? `지원 상태 경고에서 ${f(dec)}대가 빠집니다`
+      : inc ? `지원 상태 경고에 ${f(inc)}대가 들어갑니다` : '지원 상태 경고 수는 그대로입니다';
+  const tail = dec && inc ? `빠짐 ${down.join(' · ')} / 들어감 ${up.join(' · ')}` : [...down, ...up].join(' · ');
+  const summary = num(a.appliance) !== num(b.appliance) ? `Summary 의 어플라이언스 수는 ${f(num(b.appliance))} → ${f(num(a.appliance))} 가 됩니다.` : '';
+  return { pre, lead, tail, summary };
+}
+/**
+ * 지정 칸 머리의 '지금 판정'(시안 ① · ④ — '지금 판정: 일반 VM(제품 정보 없음)'). 고른 줄의 판정이 여러 가지면 '… 2 · … 1' 로 센다.
+ */
+export function natureNowText(rows) {
+  const of = (r) => {
+    if (r?.nature === 'system') return '시스템 VM';
+    if (r?.nature === 'appliance') return r.manual ? '어플라이언스(수동 지정)' : '어플라이언스(제품 정보)';
+    return r?.manual ? '일반 VM(수동 지정)' : '일반 VM(제품 정보 없음)';
+  };
+  const m = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) m.set(of(r), (m.get(of(r)) || 0) + 1);
+  if (m.size <= 1) return [...m.keys()][0] || '';
+  return [...m].sort((x, y) => y[1] - x[1]).map(([k, c]) => `${k} ${c.toLocaleString('en-US')}`).join(' · ');
+}
+/** 지정 칸 머리의 이름 묶음(시안 — 'a · b (AZ) · c (OC2)': 이어지는 같은 vCenter 는 끝에 한 번). 앞의 max 대만. */
+export function nameGroups(rows, max = 4) {
+  const out = [];
+  for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) {
+    const vc = r.vcenterName || r.vcenterId || '';
+    const last = out.at(-1);
+    if (last && last.vc === vc) last.names.push(r.name); else out.push({ vc, names: [r.name] });
+  }
+  return out;
+}
+/**
+ * 지정 목록 '실제 OS · 지원 상태' 칸의 셋째 줄(시안 ② Manage) — 이 지정이 지원 상태 경고에 한 일. 판정을 바꾼 지정(자동 판정과 다름)만:
+ *   어플라이언스로 지정 · 일반 VM 이라면 경고 상태 → '지원 종료를 경고에서 뺌' · 일반 VM 으로 지정 · 지금 경고 상태 → '경고에 포함'.
+ */
+const JOSA_EUL = Object.freeze({ ended: '를', standardEnded: '를', notLatestMinor: '을' });
+export function natureEffectText(r) {
+  if (!r?.vm?.os || !r.auto || r.auto === r.nature) return '';
+  if (r.nature === 'appliance') { const st = r.vm.generalStatus; return WARN_STATUS.includes(st) ? `${WARN_NAME[st]}${JOSA_EUL[st]} 경고에서 뺌` : ''; }
+  return WARN_STATUS.includes(r.vm.status) ? '경고에 포함' : '';
 }
 /**
  * 지정 칸이 보내는 본문(PUT /tools/guest-os/nature) — 대상은 VM id 로(서버가 고유 ID 를 찾는다) · 판 전제는 그 줄의 지정 판(없으면 null) ·
@@ -215,9 +255,8 @@ export function natureWhyText(row, reviewAfterDays) {
 export function natureKpis(rows) {
   const k = { appliance: 0, general: 0, review: 0, osChanged: 0, old: 0, cleanup: 0, sameAsAuto: 0, missing: 0 };
   for (const r of Array.isArray(rows) ? rows : []) {
-    // 지정한 성격 두 칸은 판정을 **바꾼** 지정만(자동 판정이 있고 지정과 다름) — 칸 설명('경고에서 뺀 VM' · '경고에 다시 넣은 VM')이 그 수의 말이고,
-    //   Summary · 점검 카드의 수동 지정 수와 같은 셈이다(디버깅 1회차: 원래 일반 VM 을 일반 VM 으로 지정한 것까지 '다시 넣은 VM' 으로 셌다 · 자동 판정과 같은 지정은 정리 대상 칸에)
-    if (r?.auto && r.auto !== r.nature) { if (r.nature === 'appliance') k.appliance += 1; else if (r.nature === 'general') k.general += 1; }
+    // 지정한 성격 두 칸은 성격별 **전체**(시안 ② — 12 + 5 = 전체 17). 판정을 바꾼 수와의 차이는 Summary 배너가 말한다(디버깅 1회차에 '바꾼 지정만' 으로 고친 것은 시안 임의 변경이라 되돌렸다)
+    if (r?.nature === 'appliance') k.appliance += 1; else if (r?.nature === 'general') k.general += 1;
     const why = Array.isArray(r?.why) ? r.why : [];
     if (r?.state === 'review') { k.review += 1; if (why.includes('osChanged')) k.osChanged += 1; if (why.includes('old')) k.old += 1; }
     if (r?.state === 'cleanup') { k.cleanup += 1; if (why.includes('sameAsAuto')) k.sameAsAuto += 1; if (why.includes('missing') || why.includes('vcRemoved')) k.missing += 1; }

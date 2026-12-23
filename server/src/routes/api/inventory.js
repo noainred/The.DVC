@@ -412,7 +412,10 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
       const pr = naturePresenceOf(e, { ...ctx, sameOf: () => natureSame.has(natureKey(String(e.vcenterId), e.uuid)) });
       if (!pr.why.some((w) => NATURE_CLEANUP_WHY.includes(w))) old += 1;
     }
-    out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };
+    // narrowed — 전원 · 종류 · 성격 · 이름 조건으로 VM 을 좁힌 응답(지정 수 total 은 그 조건을 모른다) — 화면이 '그 밖 N건' 의 까닭에 조건 밖을 넣는다(시안 배너의 차이 한 줄)
+    const f = out.filters || {};
+    const narrowed = [f.power, f.kind, f.nature].some((x) => x && x !== 'all') || !!req.query.q;
+    out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000), ...(narrowed ? { narrowed: true } : {}) };
   }
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)

@@ -8,12 +8,15 @@ import Select from '../../components/Select.jsx';
 import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
 import { BreakText, NameText } from './realOsCells.jsx';
 import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureFileBanners, NATURE_EDGE_TEXT } from './guestOsActualText.js';
-import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
+import { useNarrowScreen } from '../../components/useNarrowScreen.js';
+import { NaturePanel, NatureList, NATURE_NARROW } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
 import { useNatureWrites, clearNatureNotice } from './natureWrites.js';   // 쓰기 결과 알림 · 판 한 벌(디버깅 2회차 — 보기 전환 · 다시 마운트에도 남는다)
 
 /** 표 최소 폭 — 칸 최소 폭 합(VM 150 · vCenter 90 · OS 130 · 커널 190 · 상태 130 · 설정값 170 · 성격 110). 넘으면 표 안 가로 스크롤. */
 export const ACTUAL_VM_TABLE_MIN = 970;
 const VIEW_LIMIT = 300;
+/** 성격 칸 둘째 줄 조각 — 배지가 있으면(어플라이언스 · 시스템 VM) 제품 · 지정한 성격이 먼저. */
+const natureLine = (nt) => [...(nt.badge && nt.text ? [nt.text] : []), ...(nt.subParts || [])];
 
 export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   const [chip, setChip0] = useState(chip0);
@@ -31,6 +34,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   const [panel, setPanel] = useState(false);
   const [visible, setVisible] = useState(null);   // 표가 지금 그린 VM id(정렬 · 상한 뒤 — STable onOrder) — '보이는 VM 모두 선택'(시안)
   const nw = useNatureWrites();
+  const narrow = useNarrowScreen(NATURE_NARROW);   // 시안 ④ Narrow — 단추 글 '성격 지정'
   const [kindNames, setKindNames] = useState(() => ({}));   // 본 적 있는 종류 이름 — 고른 종류가 다른 조건 때문에 선택지에서 빠져도 드롭다운이 그 종류를 보이게(디버깅 1회차 — '종류 전체' 로 보이는데 그 종류로 걸러졌다)
   useEffect(() => { const t = setTimeout(() => setQ(qIn), 300); return () => clearTimeout(t); }, [qIn]);
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(chip !== 'all' && chip !== 'manual' ? { chip } : {}), ...(kind ? { kind } : {}), ...(nature !== 'all' ? { nature } : {}), ...(q.trim() ? { q: q.trim() } : {}) };
@@ -87,6 +91,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           <option value="all">성격 전체</option>
           <option value="general">일반 VM 만</option>
           <option value="special">어플라이언스 · 시스템 VM 만</option>
+          <option value="manual">수동 지정만</option>
         </Select>
         <input className="input" style={{ maxWidth: 220 }} placeholder="VM 이름" value={qIn} onChange={(e) => setQIn(e.target.value)} aria-label="VM 이름" />
         <span className="muted" style={{ fontSize: 12 }}>{data.total.toLocaleString('en-US')} VM{data.omitted > 0 ? ` · 상한으로 ${data.omitted.toLocaleString('en-US')}대 생략` : ''} · 지원 기준 표 {data.asOf || '—'}{loading || qIn !== q ? ' · 불러오는 중…' : ''}</span>
@@ -94,8 +99,8 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           <span style={{ marginLeft: 'auto', display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <b style={{ fontSize: 12.5 }}>{picked.length.toLocaleString('en-US')}대 선택</b>
             {/* 스스로 칸을 닫으면(선택 풀기 · 취소) 지난 거절 알림도 비운다(디버깅 2회차 — 선택 풀기 뒤 방금 생긴 거절처럼 다시 보였다) */}
-            <button type="button" className="tab" style={{ minHeight: 44 }} disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); clearNatureNotice((x) => x.refused); }}>선택 풀기</button>
-            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', minHeight: 44 }} disabled={!picked.length || panel || resync} onClick={() => { setPanel(true); clearNatureNotice(); }}>선택한 VM 성격 지정</button>
+            <button type="button" className="btn" style={{ minHeight: 44 }} disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); clearNatureNotice((x) => x.refused); }}>선택 풀기</button>
+            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', minHeight: 44 }} disabled={!picked.length || panel || resync} onClick={() => { setPanel(true); clearNatureNotice(); }}>{narrow ? '성격 지정' : '선택한 VM 성격 지정'}</button>
           </span>
         )}
       </div>
@@ -142,15 +147,13 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
                   {r.configOs || <span className="muted">—</span>}{!r.os && r.configOs && <span className="muted" style={{ fontWeight: 400, marginLeft: 4, fontSize: 11 }}>참고</span>}
                 </td>
                 <td style={{ ...WRAP_CELL, minWidth: 120 }} data-sort={`${nt.badge || '일반'}${nt.manual ? ' 수동' : ''}`}>
-                  {(nt.badge || nt.manual) && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 2 }}>
-                      {nt.badge ? <span className={`badge ${nt.badge === '어플라이언스' ? 'purple' : 'gray'}`} style={{ whiteSpace: 'nowrap' }}>{nt.badge}</span> : null}
-                      {nt.manual ? <span className="badge blue" style={{ whiteSpace: 'nowrap' }}>수동 지정</span> : null}
-                    </div>
-                  )}
-                  <span className={nt.badge ? 'muted' : ''} style={{ fontSize: 12 }}>{nt.text}</span>
-                  {/* 아래 줄 조각(자동 판정 제품 · 지정자 · 날짜)은 따로 가둔다 — vCenter 제품 정보의 방향 제어 문자가 지정자 · 날짜를 뒤집었다(디버깅 2회차) */}
-                  {nt.subParts?.length ? <div className="muted" style={{ fontSize: 11 }}>{nt.subParts.map((x, i) => <React.Fragment key={i}>{i ? ' · ' : ''}<bdi>{x}</bdi></React.Fragment>)}</div> : null}
+                  {/* 시안 ① — 첫 줄: 성격(배지 또는 '일반 VM') + 파란 '수동 지정' · 둘째 줄: 제품 · 지정자 · 날짜.
+                      조각은 하나씩 가둔다 — vCenter 제품 정보의 방향 제어 문자가 지정자 · 날짜를 뒤집었다(디버깅 2회차) */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                    {nt.badge ? <span className={`badge ${nt.badge === '어플라이언스' ? 'purple' : 'gray'}`} style={{ whiteSpace: 'nowrap' }}>{nt.badge}</span> : <span className={nt.manual ? '' : 'muted'} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{nt.text}</span>}
+                    {nt.manual ? <span className="badge blue" style={{ whiteSpace: 'nowrap' }}>수동 지정</span> : null}
+                  </div>
+                  {natureLine(nt).length ? <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{natureLine(nt).map((x, i) => <React.Fragment key={i}>{i ? ' · ' : ''}<bdi style={/^\d{4}-\d{2}-\d{2}$/.test(x) ? { whiteSpace: 'nowrap' } : undefined}>{x}</bdi></React.Fragment>)}</div> : null}
                   {canPick && (r.noKey || r.dupKey) ? <div className="muted" style={{ fontSize: 11 }}>{pickBlock(r)}</div> : null}
                 </td>
               </tr>
@@ -159,12 +162,14 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           {!items.length && <tr><td colSpan={canPick ? 8 : 7} className="center muted" style={{ padding: 16 }}>조건에 맞는 VM 이 없습니다.</td></tr>}
         </tbody>
       </STable>
-      {!all && items.length > VIEW_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12, minHeight: 44 }} onClick={() => setAll(true)}>모두 보기({items.length.toLocaleString('en-US')})</button>}
+      {!all && items.length > VIEW_LIMIT && <button type="button" className="btn" style={{ marginTop: 6, minHeight: 44 }} onClick={() => setAll(true)}>모두 보기({items.length.toLocaleString('en-US')})</button>}
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>
         설정값이 실제 OS 와 다른 종류면 노란색으로 표시합니다. 꺼진 VM 은 꺼지기 전에 Tools 가 남긴 마지막 보고와 그 시각을 보여 줍니다.
-        Tools 보고로 확인되지 않은 VM 은 게스트 조회(실제 OS 스캔) 결과와 그 시각을 보여 줍니다.
-        어플라이언스는 vCenter 의 제품 정보로 자동 판정하고, 제품 정보가 없는 어플라이언스나 제품 정보는 있지만 운영자가 OS 를 직접 올리는 VM 은 관리자가 성격을 지정합니다
-        (파란 ‘수동 지정’ 으로 따로 표시 · 누가 · 언제 · 왜 지정했는지 남깁니다 — 쓰기 범위 밖 vCenter 의 VM 과 VM 고유 ID 를 읽지 못한 VM 은 고를 수 없고, 법인 엣지 포탈에서는 지정하지 않습니다).
+        Tools 보고로 확인되지 않은 VM 은 게스트 조회(실제 OS 스캔) 결과와 그 시각을 보여 줍니다.{' '}
+        {/* 시안 real-os-nature ① Main 의 안내 글 그대로 */}
+        어플라이언스는 vCenter 의 제품 정보로 자동 판정합니다. 제품 정보가 없는 어플라이언스, 또는 제품 정보는 있지만 운영자가 OS 를 직접 올리는 VM 은 관리자가 성격을 지정합니다 —
+        수동 지정은 파란 ‘수동 지정’ 으로 따로 표시하고 누가 · 언제 · 왜 지정했는지 남깁니다. 쓰기 범위 밖 vCenter 의 VM 과 VM 고유 ID 를 읽지 못한 VM 은 고를 수 없습니다.
+        지정은 저장하는 즉시 이 목록 · Summary · 점검 카드에 반영됩니다.{' '}
         확인 안 된 VM 의 설정값은 참고로만 보여 주고 종류로 세지 않습니다. 지원 상태는 Summary 합계와 같은 판정입니다(칩의 수가 Summary 카드의 수와 같습니다).
       </p>
       </>)}

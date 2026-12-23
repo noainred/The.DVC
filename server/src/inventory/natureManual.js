@@ -156,7 +156,7 @@ export function natureState() {
   }
   // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다
   return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(),
-    overLimit: _overLimit, dropped: _dropped, altered: _altered, issues: _issues, edgeIgnored: 0 };
+    overLimit: _overLimit, dropped: _dropped, altered: _altered, issues: _issues, edgeIgnored: 0, lastRev: _fileLastRev || null };
 }
 const EMPTY_MAP = Object.freeze(new Map());
 
