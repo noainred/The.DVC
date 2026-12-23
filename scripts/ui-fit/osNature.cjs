@@ -175,12 +175,23 @@ for (const w of [1440, 400]) {
     const a = await seat(al); const b = await seat(saveBtn(page)); must(a.top >= b.bottom - 1 && a.top - b.bottom < 40, `거절 사유가 저장 단추 바로 아래가 아닙니다(단추 끝 ${b.bottom} · 알림 ${a.top})`);
     must(await panel(page).isVisible() && await page.getByLabel('사유').inputValue() === 'ISO 로 설치한 보안 장비', '거절 뒤 지정 칸이나 적은 사유가 사라졌습니다');
   });
-  test(`${w} 단추 줄 — 한 줄의 칩 · 단추가 가운데 선에 맞고 고른 칩도 같은 높이다`, { w }, async ({ page }) => {
-    await box(page, VMN(1)).check();
+  test(`${w} 단추 줄 — 한 줄의 칩 · 단추가 가운데 선에 맞고 고른 칩도 같은 높이다(지정 칸 · 되돌리기 확인 줄도)`, { w }, async ({ page }) => {
+    await fill(page, w, [1]);
     for (const h of [VMS, LIST]) {
-      if (h === LIST) await go(page, h);
-      const rows = await page.evaluate(() => [...document.querySelectorAll('.flex.gap.wrap')].filter((r) => r.offsetParent).map((r) => [...r.querySelectorAll('button')].map((x) => { const q = x.getBoundingClientRect(); return { t: x.textContent.trim().slice(0, 16), mid: q.top + q.height / 2, h: q.height, chip: x.hasAttribute('aria-pressed') }; })));
-      must(rows.flat().filter((x) => x.chip).length >= 4, `${h}: 칩이 없습니다`);
+      if (h === LIST) { await go(page, h); await box(page, LBN(1)).check(); await btn(page, '고른 것 자동 판정으로 되돌리기').click(); await shown(btn(page, '1건 되돌리기'), '되돌리기 확인 줄이 없습니다'); }
+      // 단추마다 가장 가까운 '단추가 둘 이상 든 flex 줄' 로 묶는다(표가 든 화면 안만 — 포탈 틀의 단추는 보지 않는다)
+      const rows = await page.evaluate(() => {
+        const seat = document.querySelector('.flex.gap.wrap [aria-pressed]').closest('.flex.gap.wrap').parentElement; const g = new Map();
+        for (const x of seat.querySelectorAll('button')) {
+          if (!x.offsetParent) continue;
+          let p = x.parentElement; while (p !== seat && !(/flex/.test(getComputedStyle(p).display) && p.querySelectorAll('button').length > 1)) p = p.parentElement;
+          if (p === seat) continue;
+          const q = x.getBoundingClientRect(); if (!g.has(p)) g.set(p, []); g.get(p).push({ t: x.textContent.trim().slice(0, 16), mid: q.top + q.height / 2, h: q.height, chip: x.hasAttribute('aria-pressed') });
+        }
+        return [...g.values()];
+      });
+      const all = rows.flat(); must(all.filter((x) => x.chip).length >= 4, `${h}: 칩이 없습니다`);
+      for (const t of h === LIST ? ['취소', '1건 되돌리기'] : ['취소', '1대를 어플라이언스로 지정'.slice(0, 16)]) must(all.some((x) => x.t === t), `${h}: '${t}' 단추를 재지 못했습니다`);
       for (const r of rows) for (const x of r) for (const y of r) {
         const d = Math.abs(x.mid - y.mid); must(!(d > 0.6 && d < 12), `${h}: '${x.t}' 와 '${y.t}' 의 가운데 선이 ${d.toFixed(1)}px 어긋났습니다`);
         must(!x.chip || !y.chip || Math.abs(x.h - y.h) < 0.6, `${h}: 칩 '${x.t}'(${x.h}px) 와 '${y.t}'(${y.h}px) 의 높이가 다릅니다 — 누를 때마다 줄이 밀립니다`);
