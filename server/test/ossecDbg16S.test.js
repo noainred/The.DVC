@@ -2,11 +2,12 @@
  * OS 보안 점검 — 디버깅 16회차 S 묶음(보안 서비스 통신). 반증 보고 dbg14 S.md 의 S14-1 · S14-2.
  *
  *  S14-1 되보내기 표지 기억(rpc.js parseRequest 의 seen — service/main.js 가 넘기는 Map)이 5분 안 요청 2만을 넘으면 **요청마다 Map 전체를 훑었다**
- *        (지울 것이 없으면 끝날 조건이 없었다 — 3만 요청 뒤 요청당 서비스 CPU 약 1ms · 7만 뒤 3.7ms). 이제 넣은 차례의 줄 머리에서만 본다(rememberNonce).
+ *        (지울 것이 없으면 끝날 조건이 없었다 — 3만 요청 뒤 요청당 서비스 CPU 약 1ms · 7만 뒤 3.7ms). 16회차는 넣은 차례의 줄 머리에서 봤고, 17회차(S16R-1 — 시계가 뒤로 돌면
+ *        지울 수 없는 머리가 뒤를 막아 기억이 예전 고리의 두 배)부터 요청 시각의 최소 힙 머리에서 본다(rememberNonce — 시계 역행 장면은 ossecDbg17S).
  *        시험: ① 요청 하나의 일이 기억 크기와 무관(Map 을 다시 돌지 않음 — 결정적으로 세기 + 시간 비율) ② 뜻은 예전 그대로 — 단조 시각이면 예전 고리와 **같은 표지**를 남긴다
  *        (2만을 넘으면 5분 지난 것만 1만까지) ③ 시각이 창 안에서 흔들려도 5분 안 표지는 하나도 지우지 않는다 · 되보내기는 언제나 거부 · 기억은 2만 이하이거나 최근 10분에 받은 수 이하
- *        ④ 경계 — 정확히 5분 된 표지는 남는다(시각 검사가 아직 통과시키는 마지막 ms) ⑤ 시계가 뒤로 크게 돌아 '창보다 먼 미래' 가 된 표지는 남기되 머리를 막지 않는다
- *        ⑥ 부르는 쪽이 미리 넣은 표지(수가 아닌 값 포함) · 따로 고친 표지.
+ *        ④ 경계 — 정확히 5분 된 표지는 남는다(시각 검사가 아직 통과시키는 마지막 ms) ⑤ 시계가 뒤로 크게 돌아 '창보다 먼 미래' 가 된 표지는 남기되 정리를 막지 않는다
+ *        ⑥ 부르는 쪽이 미리 넣은 표지(유한한 수가 아닌 값 포함) · 따로 고친 표지.
  *  S14-2 13회차 새 코드에서 살아남은 변이 셋 — M7 설정 기억 열쇠가 rev(원문 대신) · M9 설정 행이 없을 때 앞 기억 · M16 주기 회차의 retryStopped 를 서비스가 다시 정함.
  * 기준 시각은 실제 시각을 정시 경계로 떨어뜨려 고정한다(docs/rules/common.md).
  */
@@ -72,7 +73,7 @@ test('S14-1 ① 5분 안 표지가 2만을 넘어도 요청마다 Map 을 다시
   const g0 = seen.gets;
   for (let i = 0; i < 400; i++) parse(lineOf(nextNonce(), T0 + i), T0 + i, seen);
   assert.equal(seen.walks, 1, `2만을 넘은 뒤 400 요청 — Map 을 다시 돌지 않는다(예전: 요청마다 전체 · ${seen.walks})`);
-  assert.ok(seen.gets - g0 <= 400, `요청마다 줄 머리 하나만 본다(지울 것이 없으면) — ${seen.gets - g0}`);
+  assert.ok(seen.gets - g0 <= 400, `요청마다 힙 머리 하나만 본다(지울 것이 없으면) — ${seen.gets - g0}`);
   assert.equal(seen.size, 30_401, '5분 안 표지는 하나도 지우지 않는다');
 });
 
@@ -100,8 +101,8 @@ test('S14-1 ② 단조 시각(표지 시각 = 받은 시각)이면 예전 고리
   const seen = new Map(); const oracle = new Map();
   let now = T0; const sent = [];
   let pruned = 0;
-  // 50,000 × 25ms ≈ 21분 — 5분 창(약 1만 2천 건)을 여러 번 넘어 정리가 네 번 돈다(2만 · 2만 8천 · 3만 6천 · 4만 4천 번째). 줄 앞쪽 걷어 내기는 두 번째 · 네 번째 정리 뒤에 돌고
-  // 그 뒤의 정리가 걷어 낸 줄에서 이어지는지(한 쌍을 잃거나 머리 위치가 어긋나면 크기가 예전 고리와 달라진다)도 이 대조가 본다
+  // 50,000 × 25ms ≈ 21분 — 5분 창(약 1만 2천 건)을 여러 번 넘어 정리가 네 번 돈다(2만 · 2만 8천 · 3만 6천 · 4만 4천 번째). 정리 사이에 힙이 줄고 다시 자라는 동안
+  // 차례가 어긋나면(한 칸을 잃거나 내리기가 틀리면) 크기 · 표지가 예전 고리와 달라진다 — 그것을 이 대조가 본다
   for (let i = 0; i < 50_000; i++) {
     now += 25;
     const n = nextNonce(); const l = lineOf(n, now);
@@ -114,11 +115,10 @@ test('S14-1 ② 단조 시각(표지 시각 = 받은 시각)이면 예전 고리
   }
   assert.equal(pruned, 4, `정리가 네 번 돌았다(${pruned})`);
   assert.ok(seen.size <= HIGH + 1);
-  // 줄은 Map 과 어긋나지 않고(남은 표지 = 기억) · 걷어 낼 때 옮긴 수는 그때까지 지나간 수를 넘지 않는다(분할 상환 — 크기에 비례해 자꾸 옮기지 않는다)
+  // 힙은 Map 과 어긋나지 않고(힙에 든 표지 = 기억) 차례를 지킨다(부모 시각 ≤ 자식 시각)
   const st = RPC._seenStatsForTest(seen);
-  assert.equal(st.queued, seen.size, `줄에 남은 표지 ${st.queued} = 기억 ${seen.size}`);
-  assert.ok(st.copied > 0, '걷어 내기가 돌았다');
-  assert.ok(st.copied <= st.passed, `옮긴 ${st.copied} ≤ 지나간 ${st.passed}`);
+  assert.equal(st.queued, seen.size, `힙에 든 표지 ${st.queued} = 기억 ${seen.size}`);
+  assert.equal(st.ordered, true, '힙 차례');
   // 보낸 줄을 다시 보내면 — 5분 안이면 '되보내기', 5분 밖이면 시각 검사가 거부(어느 쪽이든 unauthorized)
   let replayHit = 0;
   for (const [l, ts] of sent) {
@@ -154,8 +154,8 @@ test('S14-1 ③ 무작위(시드 셋) — 표지 시각이 창 안에서 흔들�
     }
     assert.ok(seen.size < acc.length, `시드 ${seed} — 정리가 돌았다(${seen.size} < ${acc.length})`);
     const st = RPC._seenStatsForTest(seen);
-    assert.equal(st.queued, seen.size, `시드 ${seed} — 줄 ${st.queued} = 기억 ${seen.size}`);
-    assert.ok(st.copied <= st.passed, `시드 ${seed} — 옮긴 ${st.copied} ≤ 지나간 ${st.passed}`);
+    assert.equal(st.queued, seen.size, `시드 ${seed} — 힙 ${st.queued} = 기억 ${seen.size}`);
+    assert.equal(st.ordered, true, `시드 ${seed} — 힙 차례`);
   }
 });
 
@@ -179,7 +179,7 @@ test('S14-1 ④ 경계 — 정확히 5분 된 표지는 지우지 않는다(그 
 });
 
 /* ═════════ S14-1 ⑤ 시계가 뒤로 ═════════ */
-test('S14-1 ⑤ 시계가 뒤로 크게 돌면 — 그 전에 받은 표지(창보다 먼 미래)는 남기고(되보내기 거부) 머리를 막지 않는다(뒤의 지난 표지는 지운다)', () => {
+test('S14-1 ⑤ 시계가 뒤로 크게 돌면 — 그 전에 받은 표지(창보다 먼 미래)는 남기고(되보내기 거부) 정리를 막지 않는다(뒤의 지난 표지는 지운다)', () => {
   const seen = new Map(); const oracle = new Map();
   const tf = T0 + HOUR;
   const future = [];
@@ -191,15 +191,15 @@ test('S14-1 ⑤ 시계가 뒤로 크게 돌면 — 그 전에 받은 표지(창�
   now = T0 + MIN;   // 2만 1천 건은 이제 5분 밖 · 앞의 100 건은 여전히 창보다 먼 미래(지울 수 없다)
   let calls = 0;
   while (seen.size > LOW + 50 && calls < 200) { calls += 1; now += 1; const n = nextNonce(); parse(lineOf(n, now), now, seen); oldRemember(oracle, n, now, now); }
-  assert.ok(seen.size <= LOW + 50, `머리를 막지 않는다 — ${calls} 요청 뒤 기억 ${seen.size}(예전 고리 ${oracle.size})`);
-  assert.ok(calls <= 20, `먼 미래 표지 100 을 요청마다 몇 개씩 뒤로 — ${calls} 요청`);
+  assert.ok(seen.size <= LOW + 50, `정리를 막지 않는다 — ${calls} 요청 뒤 기억 ${seen.size}(예전 고리 ${oracle.size})`);
+  assert.ok(calls <= 20, `먼 미래 표지 100 은 힙 아래에 있어 머리에 오지 않는다 — ${calls} 요청`);
   for (const [n] of future) { assert.ok(seen.has(n), '먼 미래 표지는 남는다'); assert.ok(oracle.has(n), '예전 고리도 남겼다'); }
   // 시계가 그 시각 가까이 오면 그 줄은 시각 검사를 통과한다 — 기억이 거부해야 한다
   const e = errOf(() => parse(future[0][1], tf - 4 * MIN, seen));
   assert.equal(e?.code, 'unauthorized'); assert.match(e.message, /되보내기/);
 });
 
-test('S14-1 ⑤ 먼 미래 표지가 2만을 넘어도(시계가 뒤로 돈 직후 · 높은 요청률) 요청 하나의 일은 상수 — 뒤로 보내기는 요청마다 몇 개까지', () => {
+test('S14-1 ⑤ 먼 미래 표지가 2만을 넘어도(시계가 뒤로 돈 직후 · 높은 요청률) 요청 하나의 일은 작다 — 힙 머리(가장 이른 시각) 하나만 보고 멈춘다', () => {
   const seen = new CountingMap();
   const tf = T0 + HOUR;
   for (let i = 0; i < 25_000; i++) parse(lineOf(nextNonce(), tf), tf, seen);
@@ -207,28 +207,32 @@ test('S14-1 ⑤ 먼 미래 표지가 2만을 넘어도(시계가 뒤로 돈 직�
   const g0 = seen.gets; const s0 = seen.size;
   for (let i = 0; i < 300; i++) { now += 10; parse(lineOf(nextNonce(), now), now, seen); }
   assert.equal(seen.size, s0 + 300, '하나도 지우지 않는다(모두 창 안이거나 먼 미래)');
-  assert.ok(seen.gets - g0 <= 300 * 10, `요청마다 줄 머리에서 본 표지 ≤ 뒤로 보내기 상한 + 2 — 300 요청에 ${seen.gets - g0}`);
+  assert.ok(seen.gets - g0 <= 300 * 2, `요청마다 힙 머리에서 본 표지 ≤ 2 — 300 요청에 ${seen.gets - g0}`);
   assert.equal(seen.walks, 1, '첫 요청이 빈 Map 의 줄을 만들 때 한 번뿐');
 });
 
 /* ═════════ S14-1 ⑥ 부르는 쪽이 미리 넣은 · 따로 고친 표지 ═════════ */
-test('S14-1 ⑥ 미리 든 표지(수가 아닌 값 섞음)도 줄에 실어 예전 고리와 같게 정리 · 수가 아닌 값은 지우지 않고 머리도 막지 않는다 · 부르는 쪽이 새 시각으로 고친 표지는 지우지 않는다', () => {
+test('S14-1 ⑥ 미리 든 표지(글자 값 섞음)도 처음 한 번 힙에 싣고 시각이 이른 것부터 정리(예전 고리는 넣은 차례 — 크기는 같다 · 단조 시각이면 표지도 같다) · 글자 값(예전 고리도 남김)은 지우지 않고 정리를 막지도 않는다(수로 바뀌는 값은 예전 고리가 지웠다 — ossecDbg17S S16R-3) · 부르는 쪽이 새 시각으로 고친 표지는 지우지 않는다', () => {
   const seen = new Map(); const oracle = new Map();
   const put = (k, v) => { seen.set(k, v); oracle.set(k, v); };
   const send = () => { const n = nextNonce(); parse(lineOf(n, T0), T0, seen); oldRemember(oracle, n, T0, T0); };
   const strs = []; for (let i = 0; i < 3_000; i++) { const k = nextNonce(); strs.push(k); put(k, 'x'); }
   const old = []; for (let i = 0; i < 15_000; i++) { const k = nextNonce(); old.push(k); put(k, T0 - SKEW - 1_000 - i); }
   for (let i = 0; i < 1_000; i++) put(nextNonce(), T0);
-  send();   // 첫 요청(줄 만들기) — 19,001 은 2만 이하라 정리 없음
+  send();   // 첫 요청(힙 만들기) — 19,001 은 2만 이하라 정리 없음
   assert.equal(seen.size, 19_001);
-  // 부르는 쪽이 지난 표지 하나를 새 시각으로 고침(줄에 실린 값과 다르다) — 지우지 않는다
+  // 부르는 쪽이 지난 표지 하나를 새 시각으로 고침(힙에 실린 값과 다르다) — 지우지 않는다
   seen.set(old[0], T0); oracle.set(old[0], T0);
   for (let i = 0; i < 1_000; i++) send();   // 20,001 에서 정리
   assert.ok(seen.has(old[0]), '새 시각으로 고친 표지는 남는다');
   assert.equal(seen.size, LOW, '5분 지난 표지를 1만까지 지웠다');
   assert.equal(seen.size, oracle.size, '예전 고리와 같은 크기');
-  assert.deepEqual([...seen.keys()].sort(), [...oracle.keys()].sort(), '예전 고리와 같은 표지');
-  for (const k of strs) assert.equal(seen.get(k), 'x', '수가 아닌 값은 지우지 않는다(예전과 같다)');
+  // 지난 표지는 넣은 차례와 시각이 거꾸로다(old[i] = T0 - 5분 - 1초 - i ms). 지금 판은 시각이 가장 이른 10,001(old[4999 ~ 14999])을 지워 늦은 것(old[1 ~ 4998])을 남기고 —
+  // 시계가 뒤로 돌면 먼저 창 안으로 돌아올 표지를 더 오래 든다 — 예전 고리는 넣은 차례로 old[1 ~ 10001] 을 지웠다
+  assert.deepEqual(old.slice(1).filter((k) => seen.has(k)), old.slice(1, 4_999), '남은 지난 표지는 시각이 가장 늦은 것들');
+  assert.deepEqual(old.slice(1).filter((k) => oracle.has(k)), old.slice(10_002), '예전 고리는 넣은 차례로 지웠다');
+  for (const k of strs) assert.equal(seen.get(k), 'x', '글자 값은 지우지 않는다(예전 고리도 남겼다)');
+  assert.equal(RPC._seenStatsForTest(seen).ordered, true, '미리 든 표지를 한 번에 힙으로 만든 차례');
 });
 
 /* ═════════ S14-2 살아남은 변이 셋 ═════════ */
