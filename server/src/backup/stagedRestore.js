@@ -310,6 +310,29 @@ export function reconcileRunFieldsText(backupText, currentText) {
 }
 
 /**
+ * v3.125: iDRAC 스캔 대역 — 지금 '법인 관리' 인 대역은 지금 것을 그대로 둔다(전환 전 백업이 지운 계정 · 중앙 스캔을 되살리지 않게). 넘겨주기 진행 상태(handover)는 백업 것을 버리고
+ *   지금 것을 둔다(백업 때의 '대기' 를 되살리면 계정을 다시 내려보낸다). 지금 파일이 없거나 읽히지 않으면 handover 만 비운다.
+ * @returns {{ text:string, keptCorp:number, keptHanded?:number }}
+ */
+export function reconcileIdracRangesText(backupText, currentText) {
+  const b = parseJson(backupText); const c = parseJson(currentText);
+  if (!isObj(b) || !isObj(b.entries)) return { text: String(backupText), keptCorp: 0 };
+  const now = isObj(c) && isObj(c.entries) ? c.entries : {}; let keptCorp = 0; let keptHanded = 0; let touched = false; const entries = {};
+  for (const [id, e] of Object.entries(b.entries)) {
+    if (id === '__proto__') continue;
+    const cur = Object.hasOwn(now, id) && isObj(now[id]) ? now[id] : null;
+    if (cur?.managedBy === 'corp') { entries[id] = cur; if (!isObj(e) || e.managedBy !== 'corp') keptCorp += 1; touched = true; continue; }
+    // 엣지: 중앙에서 넘겨받은 뒤의 항목 — 중앙은 계정을 지웠을 수 있어 넘겨받기 전 판본으로 되돌리면 그 계정이 어디에도 남지 않는다.
+    if (cur?.handed?.req && (!isObj(e) || e.handed?.req !== cur.handed.req)) { entries[id] = cur; keptHanded += 1; touched = true; continue; }
+    if (!isObj(e) || (!e.handover && !cur?.handover)) { entries[id] = e; continue; }
+    const { handover: _h, ...rest } = e; touched = true;
+    entries[id] = cur?.handover ? { ...rest, handover: { ...cur.handover, state: 'failed', reason: '설정을 백업으로 되돌려 전환을 취소했습니다' } } : rest;
+  }
+  for (const [id, e] of Object.entries(now)) if (id !== '__proto__' && isObj(e) && e.handed?.req && !Object.hasOwn(entries, id)) { entries[id] = e; keptHanded += 1; touched = true; }
+  return { text: touched ? JSON.stringify({ ...b, entries }, null, 2) : String(backupText), keptCorp, keptHanded };
+}
+
+/**
  * 114회차(재현): VM 백업 잡(vm-clone.json) — 잡 정의는 백업 것, **실행 원장은 지금 것**. 백업 판본을 그대로 쓰면
  *   ① 옛 lastRun 때문에 재시작 직후 오늘 백업이 한 번 더 돌고(vmclone/store.js isDue — 매일 HH:MM · N시간 간격) ② 클론 원장(clones — 보존정책이 지울 수 있는
  *   유일한 목록)이 백업 시점으로 돌아가 그 뒤에 만든 사본이 원장에서 빠지고(고아 — 스토리지가 샌다) 이미 지운 사본이 다시 목록에 오르며
@@ -776,6 +799,11 @@ export function reconcileForApply(name, content, configDir) {
   }
   if (RESTORE_RUN_FIELDS_CURRENT.has(name)) {
     const r = reconcileRunFieldsText(content, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+    if (name === 'idrac-scan-ranges.json') {   // v3.125
+      const x = reconcileIdracRangesText(r.text, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+      return { content: x.text, info: { runFieldsKept: r.changed, idracCorpKept: x.keptCorp, idracHandedKept: x.keptHanded || 0 },
+        ...(x.keptHanded ? { warning: { file: name, reason: `중앙에서 넘겨받은 iDRAC 스캔 대역 ${x.keptHanded}개는 백업 판본으로 되돌리지 않고 지금 것을 두었습니다 — 중앙에는 그 계정이 없을 수 있습니다.` } } : x.keptCorp ? { warning: { file: name, reason: `법인 관리로 바꾼 iDRAC 스캔 대역 ${x.keptCorp}개는 백업 판본으로 되돌리지 않았습니다 — 계정은 법인 포탈에만 있습니다(중앙에서 다시 관리하려면 법인 대역 대조에서 되돌린 뒤 계정을 입력하세요).` } } : {}) };
+    }
     return { content: r.text, info: { runFieldsKept: r.changed } };
   }
   if (name === 'vm-clone.json') {

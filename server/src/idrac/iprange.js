@@ -103,6 +103,11 @@ export function scanCoverage(ranges) {
   n = intervalCount(iv);
   return { iv, n, overCap: true, bad };
 }
+/** 두 대역 목록이 실제로 스캔하는 IP 집합이 같은가(빈 집합끼리는 같다고 하지 않는다). */
+export function sameCoverage(a, b) {
+  const x = scanCoverage(a); const y = scanCoverage(b);
+  return x.n > 0 && x.n === y.n && intervalOverlap(x.iv, y.iv) === x.n;
+}
 /** 구간 목록의 주소 수. */
 export function intervalCount(iv) { let n = 0; for (const [a, b] of iv) n += b - a + 1; return n; }
 /** 두 구간 목록(rangeIntervals 결과)에 함께 있는 주소 수. */
