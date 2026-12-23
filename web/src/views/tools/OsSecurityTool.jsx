@@ -23,7 +23,7 @@ import {
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
-  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText, heldLine, PICK_AGED_TEXT,
+  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText, heldLine, pickAgedText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
@@ -200,7 +200,8 @@ export default function OsSecurityTool() {
       </div>
       {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
       {canWrite && pk.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), pk.lapsed, pickHeld(w, pickNow))}</p>}
-      {canWrite && !pk.on && pk.aged && <p className="oss-dim">{PICK_AGED_TEXT}</p>}
+      {/* 내린 표지의 회차가 선택을 실었다고 보였으면 그 사실과 '다시 고르면 한 번 더 시도' 를(반증 16회차 W16-1 — 내림 자체는 사용자 결정 16회차 그대로) */}
+      {canWrite && !pk.on && pk.aged && <p className="oss-dim">{pickAgedText(pk.agedCarried)}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (

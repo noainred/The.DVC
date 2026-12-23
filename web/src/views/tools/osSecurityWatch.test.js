@@ -373,8 +373,9 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
 const picked = (...lines) => { const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', ...lines); return d; };
 // 반증 13회차 W13-1: pick 에 기억한 표지(refs — 이 화면이 지금 선택으로 보낸 POST 의 표지 { ref, no, at })가 생겼다 — 아래 기대값의 refs 는 그 칸(풀리면 · 사람이 바꾸면 빈 목록)
 const R1 = { ref: 'kitref0001', no: 3, at: T0 };   // picked() 의 첫 전체 점검(요청 번호 3 · T0) 표지
-// 반증 14회차 W14-1 · P6(사용자 결정 16회차): 기억한 표지가 하루(PICK_REFS_TTL_MS)를 넘어 선택을 내린 값 — aged 칸은 이때만 있다
-const AGED = { on: false, wait: null, lapsed: false, refs: [], aged: true };
+// 반증 14회차 W14-1 · P6(사용자 결정 16회차): 기억한 표지가 하루(PICK_REFS_TTL_MS)를 넘어 선택을 내린 값 — aged 칸은 이때만 있다.
+// 반증 16회차 W16-1: 내린 때 기억에 있던 표지(agedRefs — picked() 의 첫 전체 점검 표지)를 따로 둔다 — 그 회차가 뒤에 보이면 선택을 실었는지 내린 글이 말한다(예전 기대값은 그 칸 없음)
+const AGED = { on: false, wait: null, lapsed: false, refs: [], aged: true, agedRefs: ['kitref0001'] };
 describe('osSecurityWatch (c) 정지 대상 선택 — 서버가 그 POST 의 표지를 가진 회차를 보이면 푼다 · 기다림에는 시한(P1 ~ P4)', () => {
   it('W12-1 — 202 를 잃으면(답 없음) 선택 · 기다림(표지 · 시한)이 남고 진행을 한 번 묻는다 · 그 /service 가 내 표지의 회차를 보이면 풀린다(자동으로 다시 보내지 않음)', () => {
     const d = picked('run 0');
@@ -631,7 +632,8 @@ describe('osSecurityWatch (c) 정지 대상 선택 — 서버가 그 POST 의 �
     // 시간 — 경계 바로 안은 증거로 풀고(내린 글 없음) · 경계에서는 그 다시 읽기(받아들인 사건)의 처음에 선택을 내린다(그 응답의 증거로 풀지 않음 — 예전 기대값은 기억만 잊고 선택 'unread' 가 남음)
     const at = (ms) => { const t = picked('run 0', 'svc 0', 'wait 60000', 'tick', 'svc 0', 'base 0'); t.do(`wait ${ms - 60000}`, 'reload'); replyNow(t, 'base', baseBody(null, { last: { ...mineRun('r5', 100, 'kitref0001'), finished: T0 } })); return t.s.pick; };
     expect(at(W.PICK_REFS_TTL_MS - 1)).toEqual({ on: false, wait: null, lapsed: false, refs: [] });
-    expect(at(W.PICK_REFS_TTL_MS)).toEqual(AGED);
+    // (반증 16회차 W16-1: 그 응답이 보인 회차는 내린 표지의 것이고 선택을 실었다 — 풀지 않고 그 사실만 적는다 · 예전 기대값 AGED — 내린 글이 '필요하면 다시 고르세요' 뿐)
+    expect(at(W.PICK_REFS_TTL_MS)).toEqual({ on: false, wait: null, lapsed: false, refs: [], aged: true, agedCarried: true });
   });
   it('W13-2 — 시한 전에 보내 시한 뒤에 닿은 응답으로는 내리지 않는다: 지켜보는 중이면 다음 폴링이 · 아니면 곧바로(시계 0) 보낸 시한 뒤의 읽기가 정한다 — 읽기가 모두 성공했으면 \'보이지 않음\'', () => {
     // 남의 회차를 지켜봄 — 시한 0.2초 전에 보낸 폴링이 시한 0.3초 뒤에 닿음(목록에 내 표지 없음)
@@ -726,6 +728,47 @@ describe('osSecurityWatch (c) 정지 대상 선택 — 서버가 그 POST 의 �
     g.do('post');
     expect([g.s.post.retry, g.s.pick.lapsed, g.s.pick.wait.ref, g.s.pick.refs.map((x) => x.ref)]).toEqual([true, false, 'kitref0002', ['kitref0002']]);
   });
+  it('W16-1(반증 16회차) — 하루가 지나 내린 뒤 닿은 \'선택을 실은 내 회차\' 의 증거: 내림 · 체크는 그대로 · 그 사실을 적는다(agedCarried · 모름 알림 carried) — 싣지 않은 회차 · 남의 회차 · 다른 503 은 아님', () => {
+    const TTL = W.PICK_REFS_TTL_MS;
+    // 재현 A(dbg16r/W/p6.mjs) — 응답을 잃음 → 시한의 읽기 실패 → 하루 넘게 둠 → 다시 읽기가 그 선택을 실은 회차(끝남 · 목록)를 보임
+    const lost = () => picked('run 0', 'svc 0', 'wait 60000', 'tick', 'svc 0', 'base 0', `wait ${TTL}`, 'reload');
+    const a = lost(); a.do('base ok - Lr5:100! R:r5!');
+    expect([a.s.pick, a.s.unk.seen]).toEqual([{ on: false, wait: null, lapsed: false, refs: [], aged: true, agedCarried: true }, { released: false, carried: true }]);
+    expect(W.pickAt(a.s, a.now)).toBe(a.s.pick);
+    // 그 뒤의 응답 · 사건은 적은 사실을 지우지 않는다(사람이 고를 때만 — 다시 고르면 싣는다: 사람이 그 사실을 읽은 뒤의 판단)
+    a.do('svc ok - Lr5:100! R:r5!', 'reload', 'base ok -', 'svc 0'); expect(a.s.pick.agedCarried).toBe(true);
+    a.do('pick on'); expect(a.s.pick).toEqual({ on: true, wait: null, lapsed: false, refs: [] });
+    a.do('post'); expect(a.s.post.retry).toBe(true);
+    // 503(보안 서비스 사유) 전체 현황 본문 · 도는 회차(running)로도 · 앞서 근거 없는 읽기가 있은 뒤에도
+    const b = lost(); b.do('base 503 - R:r5!'); expect(b.s.pick.agedCarried).toBe(true);
+    const r = lost(); r.do('base ok r5:9!'); expect(r.s.pick.agedCarried).toBe(true);
+    const l = lost(); l.do('base ok - R:r4%', 'svc ok -'); expect(l.s.pick).toEqual(AGED);
+    l.do('reload', 'base ok - R:r5!,r4%'); expect(l.s.pick.agedCarried).toBe(true);
+    // 그 표지의 회차가 선택을 싣지 않았다고 하면 표지만 뺀다(내린 글은 결정의 글 그대로) · 남의 회차 · 다른 503 · 실패는 아무것도 바꾸지 않는다
+    const n = lost(); n.do('base ok - R:r5&');
+    expect([n.s.pick, n.s.unk.seen]).toEqual([{ on: false, wait: null, lapsed: false, refs: [], aged: true }, { released: false }]);
+    n.do('reload', 'base ok - R:r5!'); expect(n.s.pick.agedCarried).toBeUndefined();   // 뺀 표지 — 그 뒤의 본문으로 바꾸지 않는다
+    for (const tok of ['base ok - R:r5%', 'base 503x', 'base 500', 'base ok -']) { const x = lost(); x.do(tok); expect(x.s.pick, tok).toEqual(AGED); }
+    // retryStopped 칸이 참이 아닌 회차(칸 없음 · 참스러운 값 — 선택을 실었는지 서버가 말하지 않음)는 '실은 회차' 라고 하지 않는다(그 표지는 withPick 처럼 뺀다)
+    for (const rs of [undefined, 1, 'true']) {
+      const u = lost(); replyNow(u, 'base', baseBody(null, { last: { ...run('r5', 100), clientRef: 'kitref0001', finished: T0, ...(rs === undefined ? {} : { retryStopped: rs }) } }));
+      expect([u.s.pick, u.s.unk.seen], String(rs)).toEqual([{ on: false, wait: null, lapsed: false, refs: [], aged: true }, { released: false }]);
+    }
+    // 하루 안이면 예전처럼 푼다(그 증거로 내리지 않는다 — 비교)
+    const k = picked('run 0', 'svc 0', 'wait 60000', 'tick', 'svc 0', 'base 0', `wait ${TTL - 120_000}`, 'reload', 'base ok - Lr5:100! R:r5!');
+    expect([k.s.pick, k.s.unk.seen]).toEqual([{ on: false, wait: null, lapsed: false, refs: [] }, { released: true }]);
+    // POST 가 가는 동안 하루가 지남 — 그 POST 의 202 가 선택을 실었다고 하면(칸이 없는 202 도 — 풂과 같은 규칙) 적고, 싣지 않았다고 하면 표지만 뺀다 · 다른 표지면 아님
+    const fly = (l2) => { const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', 'post', `wait ${TTL}`, l2); return d.s.pick; };
+    expect(fly('late 202 r9 rs')).toEqual({ on: false, wait: null, lapsed: false, refs: [], aged: true, agedCarried: true });
+    expect(fly('late 202 r9').agedCarried).toBe(true);
+    expect(fly('late 202 r9 rs0')).toEqual({ on: false, wait: null, lapsed: false, refs: [], aged: true });
+    for (const l2 of ['late 202 r9 rs badref', 'late 202 r9 rs noref', 'late 409 nt', 'late 0']) expect(fly(l2), l2).toEqual(AGED);
+    // 사람이 선택을 바꾼 뒤 닿은 증거 — 모름 알림이 그 회차가 선택을 실었음을 말한다(풀 선택이 없음 · 다시 고른 선택은 그대로)
+    const t = picked('run 0', 'svc 0', 'pick off', 'reload', 'base ok r5:2!');
+    expect([t.s.unk.seen, t.s.pick]).toEqual([{ released: false, carried: true }, { on: false, wait: null, lapsed: false, refs: [] }]);
+    // 선택 없는 POST 의 회차(서버 값 retryStopped:false)는 carried 가 아니다
+    const p = new Drive(); p.do('open', 'base ok -', 'svc ok -', 'run 0', 'svc ok r5:2&'); expect(p.s.unk.seen).toEqual({ released: false });
+  });
   it('결정 3 runRetryOf — 그 회차 id 의 retryStopped 를 가진 응답(running · last · recentRefs · 503 본문)에서 찾는다 · 없거나 참거짓이 아니면 null', () => {
     const d = new Drive(); d.do('open', 'base ok r5:3! R:r5!', 'svc ok r5:4 Lr4:100&');
     expect(W.runRetryOf(d.s, { id: 'r5' })).toBe(true);
@@ -777,6 +820,8 @@ class World {
     // 반증 14회차 W14-1 · P6: 화면이 마지막으로 그린 선택(그린 때의 시각으로 시간 상한을 건 값 — pickAt) · 하루 넘게 화면을 그대로 두는 장면(pick 세상 · 따로 뽑는 난수 —
     // 그 장면이 없는 시드의 사건열은 그대로)
     this.drawn = null; this.dayRnd = prng(((seed * 40503) ^ 0x2545f491) >>> 0);
+    // 반증 16회차 W16-1: 내린 표지의 거울(agedPosts — 내린 때 이 화면이 지금 선택으로 보낸 POST 의 표지 · 상태 기계 agedRefs 의 거울) · 그 회차가 선택을 실었다고 보였나(agedSeen)
+    this.agedPosts = []; this.agedSeen = false;
     this.truth = { phase: 'idle', id: null, done: 0 }; this.nextId = 1;
     this.modes = { svc: 'ok', base: 'ok' };
     this.net = []; this.live = { base: null, svc: null }; this.snap = new Map();
@@ -789,7 +834,8 @@ class World {
       pickToggle: 0, pickRetryPost: 0, pickLost: 0, pickNever: 0, pickRelease202: 0, pickReleaseReply: 0, pickReleaseLast: 0, pickKeepRefused: 0, pickKeepOther: 0, unknownRead: 0,
       pickFinalRead: 0, pickLapse: 0, pickLapseCreated: 0, pickLapseCreatedUnseen: 0, pickForeign: 0, pickLapseUnseen: 0, pickLapseUnread: 0, pickReleaseList: 0,
       pickReleaseLapsed: 0, pickReleaseOlder: 0, pickUpgrade: 0, pickDue: 0, pickDueTick: 0, pickBusyForget: 0, lateEpisode: 0, reclick: 0, unkSeen: 0, unkSeenReleased: 0,
-      pickHeld: 0, pickReleaseHeld: 0, unkSeenPlain: 0, pickLapsePushed: 0, dayJump: 0, dayRedraw: 0, pickAged: 0, pickAgedPress: 0, pickAgedDrawn: 0, pickAgedStale: 0, pickAgedRepick: 0 };
+      pickHeld: 0, pickReleaseHeld: 0, unkSeenPlain: 0, pickLapsePushed: 0, dayJump: 0, dayRedraw: 0, pickAged: 0, pickAgedPress: 0, pickAgedDrawn: 0, pickAgedStale: 0, pickAgedRepick: 0,
+      agedCarried: 0, agedNotCarried: 0, unkSeenCarried: 0 };
     this.fails = [];
   }
   pickOf(a) { return a[Math.floor(this.rnd() * a.length)]; }
@@ -1232,6 +1278,26 @@ class World {
       else st.pickAged += 1;
     } else if (next.pick.aged && !prev.pick.aged) this.bad(`P6 기억이 하루를 넘지 않았는데 선택을 내림(${ev.type})`);
     else if (prev.pick.aged && !next.pick.aged) this.bad(`P6 내린 글이 사람의 동작 없이 없어짐(${ev.type})`);
+    // W16-1(반증 16회차) — 내린 표지(거울)의 회차가 보이면: 선택을 실었으면 agedCarried(가짜 세상의 진실 — 그 POST 가 선택을 실은 회차를 세웠을 때만) · 싣지 않았으면 그 표지를 뺀다.
+    // 상태 기계의 agedRefs · agedCarried 가 거울과 같다 · 내리지 않았으면 두 칸이 없다 · 사람이 고르면 비운다(내림 · 체크는 P6 검사가 본다)
+    if (ev.type === 'pick') { this.agedPosts = []; this.agedSeen = false; } else {
+      if (expired) { this.agedPosts = this.pickPosts.map((x) => x.ref); this.agedSeen = false; }
+      if (next.pick.aged && this.agedPosts.length) {
+        const d202 = ev.type === 'run' && ev.status === 202 && ev.data && this.agedPosts.includes(ev.data.clientRef) ? [{ clientRef: ev.data.clientRef, retryStopped: ev.data.retryStopped !== false, id: ctx.created }] : [];
+        const hits = ev.type === 'run' ? d202 : seenAll.filter((x) => this.agedPosts.includes(x.clientRef));
+        if (hits.some((x) => x.retryStopped === true)) {
+          this.agedSeen = true; this.agedPosts = []; st.agedCarried += 1;
+          if (!hits.some((x) => x.retryStopped === true && this.retryRuns.has(String(x.id)) && this.runs.get(String(x.id))?.ref === x.clientRef)) this.bad('W16-1 선택을 실은 회차가 아닌데 내린 표지의 회차가 실었다고 봄');
+        } else if (hits.length) { this.agedPosts = this.agedPosts.filter((r) => !hits.some((x) => x.clientRef === r)); st.agedNotCarried += 1; }
+      }
+    }
+    {
+      const p = next.pick;
+      if (!p.aged && (p.agedRefs !== undefined || p.agedCarried !== undefined)) this.bad(`W16-1 내리지 않았는데 내린 표지 · 실었음 칸이 있음(${ev.type})`);
+      if (p.aged && ((p.agedRefs || []).join(',') !== this.agedPosts.join(',') || (p.agedRefs && !p.agedRefs.length) || (p.agedCarried !== undefined && p.agedCarried !== true) || !!p.agedCarried !== this.agedSeen)) {
+        this.bad(`W16-1 내린 표지 · 실었음(${JSON.stringify(p.agedRefs)} · ${p.agedCarried})이 세상([${this.agedPosts}] · ${this.agedSeen})과 다름(${ev.type})`);
+      }
+    }
     if (ev.type === 'pick') { if (next.pick.wait || next.pick.refs.length) this.bad('P3 사람이 바꿨는데 기다림 · 기억이 남음'); this.pickPosts = []; this.heldSince = false; this.syncRefs(next); return; }
     // P5(13회차 메인 결정 ②) — 결과를 모르는 선택 POST(기다림 · 기억)가 있는 동안 전체 점검은 선택을 싣지 않는다 · 그래서 기억은 많아야 하나 · 표지는 모든 POST 에(①)
     if (ev.type === 'post') {
@@ -1297,6 +1363,13 @@ class World {
       st.unkSeen += 1;
       if (this.unkRetry === false) { st.unkSeenPlain += 1; if (next.unk.seen.released) this.bad('W13-3 선택을 싣지 않은 POST 의 확인이 \'선택을 풀었습니다\''); }
       if (next.unk.seen.released) { st.unkSeenReleased += 1; if (releasedBy !== next.unk.ref) this.bad('W13-3 그 표지로 풀지 않았는데 알림이 \'선택을 풀었습니다\''); }
+      // W16-1(반증 16회차) — 풀지 않은 확인이면 그 응답이 보인 그 표지의 회차가 선택을 실었나(서버 값)를 carried 로 · 풀었으면 풂 글이 먼저(carried 칸 없음) ·
+      // 선택을 싣지 않은 POST 면 carried 가 아니다(가짜 서버는 본문의 선택만 싣는다)
+      if (prev.unk) {
+        const said = seenAll.some((x) => x.clientRef === prev.unk.ref && x.retryStopped === true);
+        if (next.unk.seen.released ? next.unk.seen.carried !== undefined : (next.unk.seen.carried !== undefined && next.unk.seen.carried !== true) || !!next.unk.seen.carried !== said) this.bad(`W16-1 모름 알림의 '실은 회차'(${next.unk.seen.carried})가 그 응답(${said})과 다름`);
+        if (next.unk.seen.carried) { st.unkSeenCarried += 1; if (this.unkRetry === false) this.bad('W16-1 선택을 싣지 않은 POST 의 확인이 \'실은 회차\''); }
+      }
     }
     if (ev.type === 'post' && next.unk) this.bad('W13-3 새 POST 뒤에 앞 모름 알림이 남음');
     // 기다리는 동안 남의 POST · 내 앞 POST 의 회차(선택을 실음)를 봄 — 풀지 않는다(셈만 · 풀었다면 위 P1 이 잡는다)
@@ -1531,6 +1604,9 @@ describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
       'pickReleaseLapsed', 'pickUpgrade', 'pickDue', 'lateEpisode', 'reclick', 'unkSeen', 'unkSeenReleased', 'pickHeld', 'pickReleaseHeld', 'unkSeenPlain',
       // 반증 14회차 W14-1 · P6 — 하루 넘게 둔 화면(dayJump) · 그 뒤 다시 그림(dayRedraw) · 선택을 내림(pickAged) · 하루 넘은 기억으로 누름(pickAgedPress) — 그린 때가 하루 전인
       // 채로(pickAgedStale — 그린 글은 '싣지 않습니다' · 재현 A1) · 다시 그린 뒤(pickAgedDrawn — 내린 글) · 내린 것을 그린 칸을 다시 고름(pickAgedRepick)
-      'dayJump', 'dayRedraw', 'pickAged', 'pickAgedPress', 'pickAgedDrawn', 'pickAgedStale', 'pickAgedRepick']) expect(total[k], k).toBeGreaterThan(0);
+      'dayJump', 'dayRedraw', 'pickAged', 'pickAgedPress', 'pickAgedDrawn', 'pickAgedStale', 'pickAgedRepick',
+      // 반증 16회차 W16-1 — 내린 뒤 그 표지의 회차(선택을 실음)를 봄(agedCarried) · 풀지 않은 확인이 '실은 회차'(unkSeenCarried — 하루 뒤 · 사람이 바꾼 뒤).
+      // (agedNotCarried — 내린 표지의 회차가 선택을 싣지 않았다고 함 — 는 가짜 서버가 선택 POST 의 회차를 늘 실음으로 둬 생기지 않는다: 뜻은 (c) 'W16-1' 사건열이 고정)
+      'agedCarried', 'unkSeenCarried']) expect(total[k], k).toBeGreaterThan(0);
   }, PROP_MS);
 });

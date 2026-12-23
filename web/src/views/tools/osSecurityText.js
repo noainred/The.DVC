@@ -468,14 +468,29 @@ export function retryStoppedText(on, pending = false, lapsed = false, held = fal
  * 체크를 고른 채 누른 사람에게 '시작한 것을 확인했습니다' 만 남았다). 보낸 때의 일이라 과거로 쓴다(확인한 때에는 앞 POST 의 결과를 알 수도 있다 — HELD_LINE 의 '아직 모름' 이 아님).
  */
 export const HELD_SEEN_LINE = '이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).';
-export function runSeenText(released, held = false) {
-  return `응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다${released ? ' — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다' : ''}.${held ? ` ${HELD_SEEN_LINE}` : ''}`;
+/**
+ * carried: 그 회차가 선택을 실었는데 이 사건에 풀 선택이 없었다(osSecurityWatch unk.seen.carried — 하루가 지나 내린 뒤 · 사람이 선택을 바꾼 뒤에 닿은 증거 · 반증 16회차
+ * W16-1: '시작한 것을 확인했습니다' 뿐이라 그 회차가 정지 대상도 시도한다는 사실이 빠졌고, 바로 위 내린 글이 다시 고르기를 권했다). 풀었으면(released) 그 글이 먼저다.
+ * 지금 선택이 켜져 있을 수도(사람이 다시 고름) 꺼져 있을 수도 있어 '다시 실으면' 으로 쓴다. '이미 시도했습니다' 라고 쓰지 않는다 — 정지 대상은 회차의 맨 뒤라
+ * 도는 중이거나 회차 시한(6시간)으로 끊겼으면 아직 · 끝내 시도하지 않았을 수 있다.
+ */
+export const CARRIED_SEEN_LINE = ' — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다)';
+export function runSeenText(released, held = false, carried = false) {
+  const tail = released ? ' — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다' : carried ? CARRIED_SEEN_LINE : '';
+  return `응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다${tail}.${held ? ` ${HELD_SEEN_LINE}` : ''}`;
 }
 /**
  * 기억의 시간 상한이 지나 '정지 대상도 다시 시도' 를 내렸을 때(osSecurityWatch P6 · pick.aged) 그 칸 아래 글 — 사용자 결정 16회차(반증 14회차 W14-1)의 글 그대로.
  * '하루' 는 PICK_REFS_TTL_MS(24시간)의 말이다 — 그 값을 바꾸면 이 글도 바꾼다(osSecurityText 시험이 둘을 함께 고정).
  */
 export const PICK_AGED_TEXT = '하루가 지나 선택을 내렸습니다 — 필요하면 다시 고르세요';
+/**
+ * 내린 뒤 서버가 내린 표지의 회차(선택을 실음)를 보였을 때의 글(osSecurityWatch pick.agedCarried — 반증 16회차 W16-1). 내림(사용자 결정 16회차)은 그대로 —
+ * '필요하면 다시 고르세요' 대신 그 회차가 선택을 실었다는 사실과 다시 고르면 일어나는 일(같은 정지 대상을 한 번 더 시도 — 계정 잠금 쪽)을 말한다.
+ */
+export const PICK_AGED_CARRIED_TEXT = '하루가 지나 선택을 내렸습니다 — 서버가 이 선택을 실은 회차를 보였습니다(앞서 보낸 지금 점검이 정지 대상도 시도하는 회차를 시작했습니다). 다시 고르면 다음 전체 ‘지금 점검’ 이 정지 대상을 한 번 더 시도합니다 — 계정을 고친 뒤에 고르세요';
+/** 내린 글 — 내린 표지의 회차가 선택을 실었다고 보였으면(carried) 그 사실을, 아니면 결정의 글 그대로. */
+export const pickAgedText = (carried) => (carried === true ? PICK_AGED_CARRIED_TEXT : PICK_AGED_TEXT);
 /**
  * 결과를 모르는 선택 POST 가 있는 동안 보낸 전체 점검(osSecurityWatch post.held · P5 · 메인 결정 ②)의 결과 글 끝 — 그 요청에는 선택을 싣지 않았다는 사실.
  * 글이 마침표로 끝나면 새 문장으로, 아니면 ' · ' 로 잇는다.

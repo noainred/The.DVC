@@ -1942,6 +1942,40 @@ test('W14-4(메인 결정 16회차) — 보안 서비스 탭의 \'이 포탈이 
   }
 });
 
+// ── 반증 16회차 W16-1(디버깅 17회차 수정) — 재현(scratchpad dbg16r/W/behW16.cjs 'W16-shot')을 회귀 시험으로 ──────────────
+test('W16-1 — 하루가 지나 선택을 내린 뒤 다시 읽기가 \'선택을 실은 내 회차\' 를 보이면 알림 · 내린 글이 그 사실과 \'한 번 더 시도\' 를 말한다(내림 · 체크는 그대로 — 사용자 결정 16회차)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const sv = liveServer(api, { lastRun: (x) => (x.last ? { id: x.last.id, trigger: 'manual', started: x.last.started, finished: x.last.finished, planned: 100, done: 100, cut: false, skipped: {}, note: '', retryStopped: true } : null) });
+  await runBox(page).check(); await settle(page);
+  api.handlers['POST /run'] = () => 'abort';            // 응답을 잃음
+  sv.cut = true;                                        // 그 뒤 읽기도 모두 끊김
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 1); await settle(page, 8);
+  const ref = api.reqs.filter((e) => e.key === 'POST /run')[0].body.clientRef;
+  check1(typeof ref === 'string' && api.reqs.filter((e) => e.key === 'POST /run')[0].body.retryStopped === true, '첫 POST 에 선택 · 표지가 실리지 않았습니다');
+  await page.clock.runFor(61_000); await settle(page, 8); await page.clock.runFor(2_000); await settle(page, 8);
+  await page.clock.fastForward(24 * 3_600_000 + 5_000); await settle(page, 4);   // 화면을 하루 넘게 둠
+  // 서버는 그 POST 로 선택을 실은 회차를 돌렸고(끝남 · 목록에 그 표지) 이제 읽힌다 — 사람의 다시 읽기
+  sv.cut = false;
+  const r9 = { ...runOf('r9', 100), retryStopped: true, clientRef: ref, finished: T0 + 600_000 };
+  sv.last = r9; sv.refs = [refEntry(r9)];
+  await head(page, '다시 읽기').click(); await settle(page, 12);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '정지 대상도 다시 시도를 실은 회차입니다' }, "하루 뒤 닿은 증거의 알림이 그 회차가 선택을 실었다는 사실을 말하지 않습니다(W16-1 — '시작한 것을 확인했습니다' 뿐)");
+  const m = await el(page, '.oss > .oss-msg').innerText();
+  check1(m === '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다).', `알림 글이 다릅니다('${m}')`);
+  const aged = await agedText(page).innerText();
+  check1(aged === '하루가 지나 선택을 내렸습니다 — 서버가 이 선택을 실은 회차를 보였습니다(앞서 보낸 지금 점검이 정지 대상도 시도하는 회차를 시작했습니다). 다시 고르면 다음 전체 ‘지금 점검’ 이 정지 대상을 한 번 더 시도합니다 — 계정을 고친 뒤에 고르세요', `내린 글이 그 회차를 말하지 않습니다('${aged}' — W16-1: '필요하면 다시 고르세요' 가 두 번째 시도를 권함)`);
+  check1(!(await runBox(page).isChecked()), '하루가 지났는데 체크가 고른 채입니다(내림은 사용자 결정 16회차 그대로)');
+  check1(!(await pickText(page).count()), '내린 뒤에도 고른 동안 글이 보입니다');
+  const line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(/ · 수동 · 정지 대상도 시도/.test(line), `전체 현황 마지막 회차 줄에 표지가 없습니다('${line}')`);
+  // 사람이 그 글을 읽고 다시 고르면 내린 글은 없어지고 다음 전체 점검이 싣는다(사람의 판단 — 자동으로 막지 않는다)
+  await runBox(page).check(); await settle(page);
+  check1(!(await agedText(page).count()), '다시 골랐는데 내린 글이 남았습니다');
+  api.handlers['POST /run'] = (e) => ({ status: 202, body: { ok: true, started: true, runId: 'r10', planned: 1, skipped: {}, retryStopped: e.body?.retryStopped === true, clientRef: e.body?.clientRef } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 8);
+  check1(api.reqs.filter((e) => e.key === 'POST /run')[1].body.retryStopped === true, '다시 고른 뒤 누른 POST 에 선택이 실리지 않았습니다');
+});
+
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
   const t0 = Date.now();

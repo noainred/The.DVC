@@ -243,8 +243,10 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     expect(MAIN).toMatch(/\{canWrite && <button type="button" className="btn primary" disabled=\{runLock\} onClick=\{\(\) => startRun\(\)\}/);
     // (13회차 메인 결정 ②: 결과를 모르는 선택 POST 가 있는 동안(pickHeld) 글의 머리가 '싣지 않습니다' — 보냄 사건과 같은 판정 · 14회차: 같은 시각 pickNow 로)
     expect(MAIN).toMatch(/\{canWrite && pk\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), pk\.lapsed, pickHeld\(w, pickNow\)\)\}<\/p>\}/);
-    // 하루가 지나 내린 선택 — 그 사실과 다시 고르는 법(사용자 결정 16회차의 글)
-    expect(MAIN).toMatch(/\{canWrite && !pk\.on && pk\.aged && <p className="oss-dim">\{PICK_AGED_TEXT\}<\/p>\}/);
+    // 하루가 지나 내린 선택 — 그 사실과 다시 고르는 법(사용자 결정 16회차의 글) · 내린 표지의 회차가 선택을 실었다고 보였으면 그 사실(반증 16회차 W16-1 — 상태 기계의
+    // agedCarried 를 그린 값 pk 에서 · 예전 기대값 '{PICK_AGED_TEXT}' 는 그 회차가 정지 대상도 시도한다는 사실 없이 '필요하면 다시 고르세요' 만 보였다)
+    expect(MAIN).toMatch(/\{canWrite && !pk\.on && pk\.aged && <p className="oss-dim">\{pickAgedText\(pk\.agedCarried\)\}<\/p>\}/);
+    expect(SRC.includes('PICK_AGED_TEXT')).toBe(false);
     // 그리는 판정에 상태의 선택을 그대로 쓰지 않는다(그린 때 ≠ 누른 때 — 시간 상한을 건 값만)
     expect(MAIN).not.toMatch(/w\.pick\.on|w\.pick\.lapsed|Date\.now\(\)\)\)/);
     // 잠금 조건을 화면 곳곳에 다시 쓰지 않는다(한 곳 — runLocked)

@@ -43,11 +43,12 @@ export function msgPlace(msg, { tab, targetSel }) {
  * 화면에 보일 알림 — 지금 점검 알림(seq 가 있음)의 수명은 상태 기계(osSecurityWatch notice · unk)만 정한다(반증 8회차 — 화면이 묶던 7회차 판이 W8-1 · W8-2 를 만들었다):
  * 상태 기계의 알림이 같은 번호일 때만 보이고, 그 회차가 이미 끝났으면 글 끝에 그 사실을 붙인다(W7-1 · W8-3 — 되살아나면 떼어진다).
  * 결과를 모르는 지금 점검의 알림(unk)은 서버가 그 POST 의 표지를 가진 회차를 보이면 '시작한 것을 확인했습니다' 로 바뀐다(반증 13회차 W13-3). 그 POST 가 결과를 모르는
- * 앞 선택 POST 때문에 선택을 싣지 않았으면(unk.held — P5) 확인 글에도 그 사실을 남긴다(반증 14회차 W14-3 — 바뀌며 사라졌다). 그 밖의 알림(거절 · 오류)은 그대로.
+ * 앞 선택 POST 때문에 선택을 싣지 않았으면(unk.held — P5) 확인 글에도 그 사실을 남긴다(반증 14회차 W14-3 — 바뀌며 사라졌다). 그 회차가 선택을 실었는데 풀 선택이 없었으면
+ * (unk.seen.carried — 하루가 지나 내린 뒤 · 사람이 바꾼 뒤) 그 사실을 말한다(반증 16회차 W16-1). 그 밖의 알림(거절 · 오류)은 그대로.
  */
 export function shownMsg(msg, notice, unk = null) {
   if (!msg || msg.seq == null) return msg;
-  if (unk && unk.seq === msg.seq) return unk.seen ? { ...msg, tone: 'ok', text: runSeenText(unk.seen.released === true, unk.held === true) } : msg;
+  if (unk && unk.seq === msg.seq) return unk.seen ? { ...msg, tone: 'ok', text: runSeenText(unk.seen.released === true, unk.held === true, unk.seen.carried === true) } : msg;
   if (!notice || notice.seq !== msg.seq) return null;
   return notice.endedAlready ? { ...msg, text: endedLine(msg.text, notice.kind) } : msg;
 }

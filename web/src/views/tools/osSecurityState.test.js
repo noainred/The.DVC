@@ -520,12 +520,15 @@ describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 �
     n.do('tick', 'svc ok r5:4&'); expect([n.s.unk.seen, n.s.pick.on]).toEqual([{ released: false }, false]);
     const o = new Drive(); o.do('open', 'base ok -', 'svc ok -', 'run1 0'); expect(o.s.unk.ref).toBe('kitref0001');
     o.do('svc ok - Lr8:1& R:r8&'); expect(o.s.unk.seen).toEqual({ released: false });
-    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음)
+    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음). 이 고정물은 선택을 싣지 않은 대상 하나 다시 점검의
+    // 표지인데 서버가 선택을 실었다고 하는 꼴(실제 서버는 본문의 선택만 싣는다 — 닿지 않는 조합) — 알림은 서버 값(carried · 반증 16회차 W16-1)을 말한다(예전 기대값 { released: false })
     const p = new Drive(); p.do('open', 'base ok -', 'svc ok -', 'pick on', 'run1 0', 'svc ok r8:1! R:r8!');
-    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false }, true]);
-    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실만 확인
+    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false, carried: true }, true]);
+    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실 · 그 회차가 선택을 실었다는 사실을 확인(반증 16회차 W16-1 — 예전 기대값 { released: false }: 바꾼 선택이
+    // 다음 전체 점검에 또 실리는데 그 회차가 정지 대상을 이미 싣고 있다는 사실이 알림에 없었다)
     const t = new Drive(); t.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'pick off', 'pick on', 'reload', 'base ok r5:2!');
-    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false }, true]);
+    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false, carried: true }, true]);
+    expect(S.shownMsg({ tone: 'warn', seq: t.s.unk.seq, text: 'x' }, null, t.s.unk).text).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다).');
     // 202 · 409 는 결과를 안다 — unk 없음 · 알림 번호는 notice 와 함께 센다(겹치지 않게)
     const k = new Drive(); k.do('open', 'base ok -', 'svc ok -', 'run 0'); const s0 = k.s.unk.seq;
     k.do('svc ok -', 'run 409 nt'); expect(k.s.unk).toBeNull();
