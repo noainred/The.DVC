@@ -24,6 +24,7 @@ import { createAuthGuard, authStopView, authStopText, createAuthBreaker, runWith
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';   // 12회차 R12-M2: 확인용 다시 로그인의 건너뜀 규칙(세 도구 같은 makeVcRelogin)
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 17회차(반증 R16-M2 ②): 확인 후보의 '지금 저장 계정'(GPU 게스트 수집과 같은 함수)
 // 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun)
 import { createAcctRun, planAccounts, makeVcRelogin, ACCT_THRESHOLD, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, acctKeyOf, heavierRec, CRED_COOLDOWN_MS, COOL_MIN } from '../ossec/acctGate.js';
 // 11회차 R11-M1: 대상 준비(vCLS 제외 · Windows VM 에 Linux 공용 계정을 쓰지 않음 · 차례 섞기)도 OS 보안 점검 실행기와 같은 코어(acctGate)
@@ -356,6 +357,8 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
     sessionOf: (id) => (id === j.vcenterId ? me.session : null),
     managersOf: (id) => (id === j.vcenterId ? me.managers : null),
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (x) => new VimSoapClient(x), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => (id === j.vcenterId ? me.managers : null) }),
+    // 17회차(R16-M2 ②): 확인 고리가 저장 계정 출처의 후보를 고를 때 그 VM 의 지금 저장 계정 키가 장부 키와 다르면 건너뛴다(작업 계정의 후보는 저장 계정이 아니라 보지 않는다 — acctGate)
+    credsOf: gpuStoredCredsOf,
     hooks: {
       onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) breakerView.tripped.push({ kind, at: Date.now() }); console.warn(`[gscan] ${j.name}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''} · 포탈 전체 장부)`); },
       onVcStop: (vcId, k, o = {}) => { if (o.own !== false) breakerView.tripped.push({ kind: 'vc-only', at: Date.now() }); console.warn(`[gscan] ${j.name}: 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 이 vCenter 의 그 계정 주기 실행을 멈춥니다(식힘 뒤 한 번 다시)`); },

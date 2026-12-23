@@ -160,11 +160,30 @@ const LEGACY_ALGOS = (() => {
 })();
 const NO_MATCH = /no matching (key exchange|host key|cipher|MAC|compression)|Handshake failed/i;
 
+/*
+ * 17회차(반증 R16-L2): 부분 성공 뒤 keyboard-interactive 프롬프트가 **비밀번호를 묻는가** — 글이 비밀번호 낱말을 담고 일회용 코드 · 토큰 낱말을 담지 않을 때만(서버가 준 글자 — 길이를 먼저 자른다 ·
+ *   앵커 없는 반복 없음). 'Passcode' 는 비밀번호 낱말이 아니다(password 가 아님). 모르는 글(PIN 등)은 묻지 않는 것으로 본다(보내지 않는 쪽).
+ */
+const PW_PROMPT_RE = /password|passwd|암호|비밀번호/i;
+const CODE_PROMPT_RE = /code|otp|token|passcode|verification|코드|일회용|인증 ?번호/i;
+export function isPasswordPrompt(text) {
+  const s = String(text ?? '').slice(0, 200);
+  return PW_PROMPT_RE.test(s) && !CODE_PROMPT_RE.test(s);
+}
+/** 17회차(R16-L2): 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인 — 인증 실패 꼴(level · isSshAuthError 참 — 결과는 예전과 같다) · 표지 sshSecondFactor. */
+export const SSH_SECOND_FACTOR_TEXT = 'SSH 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)';
+function sshSecondFactorError() {
+  return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
+}
+
 function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null }) {
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
   const notePwSent = () => { if (pwSentNoted) return; pwSentNoted = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } };
+  // 17회차(R16-L2): 부분 성공 뒤의 keyboard-interactive 인가(한 번만 처리기가 표지) · 비밀번호가 아닌 것을 물어 답하지 않고 끝냈나
+  let afterPartial = false;
+  let secondFactorRefused = false;
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('SSH 접속 취소(타임아웃)'));
@@ -194,6 +213,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         try { conn.end(); } catch { /* */ }
         return reject(he);
       }
+      if (secondFactorRefused) { try { conn.end(); } catch { /* */ } return reject(sshSecondFactorError()); }   // 17회차 R16-L2: 우리가 끝낸 2단계 — 끊김 오류로 바꾸지 않는다
       say(`SSH 오류: ${e.message}${e.level ? ` (level=${e.level})` : ''}${e.code ? ` code=${e.code}` : ''} +${Date.now() - t0}ms`, 'error');
       // 구형 알고리즘 폴백 — 협상 실패에만, 1회만.
       if (LEGACY_FALLBACK && LEGACY_ALGOS && !_legacy && NO_MATCH.test(e.message || '')) {
@@ -212,7 +232,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     conn.once('error', () => { settled = true; });
     conn.on('close', () => {
       if (trace) say(`SSH 연결 종료 +${Date.now() - t0}ms`, 'debug');
-      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(hk && !hk.ok ? sshHostKeyError(hk) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)')); }
+      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? sshSecondFactorError() : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)')); }
     });
     if (trace) {
       conn.on('banner', (msg) => say(`서버 배너: ${String(msg).trim().slice(0, 300)}`));
@@ -221,6 +241,15 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     // password 대신 keyboard-interactive 만 허용하는 서버 지원(ssh2는 명시적으로 켜야 시도).
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
+      // 17회차(반증 R16-L2 — 재현 rv2 §V7: 맞는 비밀번호면 부분 성공 뒤 'Verification code' 자리에 같은 비밀번호를 보냈다 · OTP 실패 1 이 더해짐):
+      //   한 번만 모드에서 **부분 성공 뒤의** keyboard-interactive 는 프롬프트가 모두 비밀번호를 물을 때만 답한다. 일회용 코드 · 토큰 등을 물으면 보내지 않고 접속을 끝낸다
+      //   (결과는 예전과 같은 인증 실패 — 2단계를 마치지 못함 · 비밀번호는 이미 받아들여졌다). 첫 요소의 k-i(서버가 k-i 만 받음)는 예전 그대로.
+      if (singlePasswordAttempt && afterPartial && prompts.length && !prompts.every((p) => isPasswordPrompt(p?.prompt))) {
+        secondFactorRefused = true;
+        say('부분 성공 뒤 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다', 'warn');
+        try { conn.end(); } catch { /* */ }
+        return;
+      }
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
       if ((password || singlePasswordAttempt) && prompts.length) notePwSent();
@@ -262,7 +291,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
           if (step === 2) say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
           else say(`부분 성공 — 서버가 다음 방식을 더 요구: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');
           if (left.includes('password') && !used.has('password')) { used.add('password'); notePwSent(); return 'password'; }
-          if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기)
+          if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); afterPartial = step > 2; return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기) · 17회차: 부분 성공 뒤면 비밀번호 프롬프트에만 답함
           return false;
         };
       }

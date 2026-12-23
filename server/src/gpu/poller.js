@@ -13,7 +13,7 @@ import { store } from '../store.js';
 import { loadGpuGuestSettings, resolveVmCreds, resolveVmIp, resolveCollectMethod } from './settings.js';
 import { setGuestGpu, pruneGuestGpu, guestGpuCounts } from './store.js';
 import { collectVmGpu, VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from './guestops.js';
-import { collectVmGpuSsh, guestIps, gpuAuthGuard, gpuStopView, isGpuAuthError, pinnedIpCheck, guestAccountStopDev, gpuSshStopDev, confirmSshRejection } from './sshCollect.js';
+import { collectVmGpuSsh, guestIps, gpuAuthGuard, gpuStopView, isGpuAuthError, pinnedIpCheck, guestAccountStopDev, gpuSshStopDev, confirmSshRejection, confirmSshPending, sshHeldKindOf, markSshHeld } from './sshCollect.js';
 // 13회차(사용자 결정 1 '심층 검색 · GPU 게스트 수집도 계정 장부에'): 같은 게스트 계정으로 로그온하는 도구라 포탈 전체 장부 · 정지 기록 · 대상 준비를 같이 쓴다
 import { createAcctRun, planAccounts, makeVcRelogin, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, COOL_MIN, ACCT_THRESHOLD, CRED_COOLDOWN_MS, acctKeyOf } from '../ossec/acctGate.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -61,13 +61,39 @@ const learnedMethod = new Map(); // vmId -> 'ssh'|'guestops' : auto 모드에서
 /** 13회차: 이 VM 에 쓸 게스트 계정 — 세 도구 공용 규칙(acctGate guestCredsOf: Windows VM 에 Linux 공용 계정을 쓰지 않는다 · 없으면 null). */
 const gpuCredsOf = (s, vcId, v) => { const isWindows = /windows/i.test(v?.guestOS || ''); return guestCredsOf(resolveVmCreds(s, vcId, v.id, isWindows), isWindows); };
 /**
+ * 17회차(반증 R16-M2 ② — 메인 결정): 확인 고리의 손잡이 credsOf — 그 VM 의 **지금 저장 계정**(GPU 게스트 설정을 다시 읽는다 · 확인 고리에서만 불려 드물다).
+ * 스냅샷에 VM 이 없으면 후보의 출처('vc-win')로 Windows 를 가른다. 계정이 없으면 null(모름 — 후보를 그대로 둔다). 게스트 조사도 같은 함수를 넘긴다(판정 하나).
+ * @param {{vcId: string, vmId: string, creds?: {source?: string}}} x 확인 후보 @returns {null|{username: string, password: string, source: string}}
+ */
+let storedMemo = { at: -Infinity, gs: null, snap: null, byId: null };
+export function gpuStoredCredsOf(x) {
+  // 확인 고리 한 번이 후보 수만큼 부른다(vCenter 마다 셋) — 설정(복호 포함)은 2초 · VM 색인은 스냅샷마다 한 번만 만든다(8,000대 · 후보 90 이어도 읽기 한 번)
+  const t = Date.now();
+  if (!storedMemo.gs || !(t - storedMemo.at < 2_000) || t < storedMemo.at) storedMemo = { at: t, gs: loadGpuGuestSettings(), snap: storedMemo.snap, byId: storedMemo.byId };
+  const snap = store.get();
+  if (storedMemo.snap !== snap) { storedMemo.snap = snap; storedMemo.byId = new Map((snap?.vms || []).filter((y) => y && y.id != null).map((y) => [y.id, y])); }
+  const vm = storedMemo.byId.get(x?.vmId) || null;
+  const isWindows = vm ? /windows/i.test(vm.guestOS || '') : x?.creds?.source === 'vc-win';
+  return guestCredsOf(resolveVmCreds(storedMemo.gs, x?.vcId, x?.vmId, isWindows), isWindows);
+}
+/** 시험 전용 — 저장 계정 손잡이의 기억을 비운다. */
+export function _resetGpuStoredCredsMemoForTest() { storedMemo = { at: -Infinity, gs: null, snap: null, byId: null }; }
+/**
  * 14회차 R14-M1 ②: SSH 전용 기록(ssh|)이 있어 SSH 로 가지 않은 VM 의 사유(진단 결과 행 · 게스트 테스트 auto 도 쓴다).
  * 16회차: ssh| 는 'SSH 가 이 계정을 거부' 의 기록이다(게스트 작업이 받아들였거나 · 확인을 보내지 못했을 때 — 결정 2) · 방식 'ssh' 에도 듣는다.
  *   푸는 길을 글에 적는다(반증 R15-L4 — sshd 만 고치면 지문이 같아 아무 일도 일어나지 않는다).
  */
 export const SSH_HELD_TEXT = '이 VM 의 SSH 가 그 계정을 거부한 기록이 있어 SSH 로 넘어가지 않았습니다(sshd 의 허용 계정 · PAM 설정 확인 — sshd 를 고친 뒤 방식 SSH 로 게스트 테스트가 성공하거나 계정 · 비밀번호를 바꾸면 다시 시도합니다)';
-/** 16회차(15회차 남긴 것 #C · 메인 결정): 같은 폴에서 같은 계정의 ssh| 가 문턱에 닿아 그 계정의 SSH 를 식힘 동안 멈춘 VM 의 사유. */
-export const SSH_ACCT_HELD_TEXT = `같은 계정의 SSH 거부가 한 수집에서 VM ${ACCT_THRESHOLD}대에 닿아 그 계정의 SSH 를 ${COOL_MIN}분 멈췄습니다(계정 잠금 방지 — sshd 의 허용 계정 · PAM 설정 확인)`;
+/**
+ * 17회차(사용자 결정 1 · 반증 R16-M1 — 묶음 사이 약속): ssh| 가 **판정 대기**(sshCollect sshHeldKindOf 'pending' — SSH 가 거부했는데 자리가 없어 게스트 작업 확인을 보내지 못함)인 VM 의 행 글.
+ *   머리는 정확히 'SSH 가 그 계정을 거부했고 게스트 작업 확인을 아직 보내지 못했습니다'(웹 gpuGuestAcctText 가 이 머리로 대기 행을 가른다) · SSH_HELD_TEXT 머리는 확인 통함 행에만.
+ *   수를 박지 않는다. 대기 동안 실패 로그온은 다음 확인의 거부 1(장부가 센다)뿐이다.
+ */
+export const SSH_PENDING_TEXT = 'SSH 가 그 계정을 거부했고 게스트 작업 확인을 아직 보내지 못했습니다 — 계정이 맞는지 아직 확인하지 못했습니다(그 VM 의 비밀번호 또는 sshd 의 허용 계정 · PAM 설정 확인 — 자리가 나면 다음 수집이 SSH 없이 게스트 작업으로 한 번 확인합니다)';
+/** 17회차: ssh| 기록을 정지 기록 파일을 못 읽어 볼 수 없는 VM(못 읽음은 막는 쪽 — 인증 실패가 확인된 것이 아니다). */
+export const SSH_UNREAD_TEXT = '정지 기록 파일을 읽지 못해 SSH 로 넘어가지 않았습니다 — 인증 실패가 확인된 것이 아닙니다(다음 수집이 다시 봅니다)';
+/** 16회차(15회차 남긴 것 #C · 메인 결정): 같은 폴에서 같은 계정의 ssh| 가 문턱에 닿아 그 계정의 SSH 를 식힘 동안 멈춘 VM 의 사유. 17회차(C-1): 통하던 VM 은 멈춤에서 뺀다. */
+export const SSH_ACCT_HELD_TEXT = `같은 계정의 SSH 거부가 이어져(한 수집에서 VM ${ACCT_THRESHOLD}대 · 또는 SSH 로 통하던 VM 의 거부) 그 계정의 SSH 를 ${COOL_MIN}분 멈췄습니다(계정 잠금 방지 — 멈춤 동안에도 SSH 로 통한 적 있는 VM 은 시도하고 그 VM 이 거부하면 모두 멈춥니다 · sshd 의 허용 계정 · PAM 설정 확인)`;
 /*
  * 16회차(15회차 남긴 것 #C — 재현 'mk.sh h': 첫 폴 SSH 실패 로그온 12): ssh| 는 VM 마다라 게스트 작업은 받아들이고 SSH 만 거부하는 VM 이 N 대면 첫 폴에 SSH 실패 로그온이 N 이었다
  *   (장부는 그 계정을 '통함' 으로 본다 — 계정이 맞으므로 거부로 세지 않는다 · 결정 2 의 '확인 통함' 도 같다). 이제 계정(계정 키 — 표기 무관)마다 SSH 문:
@@ -79,16 +105,27 @@ export const SSH_ACCT_HELD_TEXT = `같은 계정의 SSH 거부가 한 수집에�
  *   · 멈춤은 그 계정의 모든 VM 이다(SSH 로 결과를 내던 VM 포함 — 무리 전체의 sshd 설정이 바뀐 경우에 VM 수만큼 거부되지 않게). 대가: 일부 VM 만 막는 무리를 방식 'ssh' 로
  *     수집하면 막는 VM 들이 ssh| 를 다 얻을 때까지(멈춤 한 번에 3대) 통하는 VM 도 멈춤 동안 비는 구간이 생긴다(auto 는 게스트 작업으로 수집 — 정직 기록).
  *   메모리(프로세스) 기억 — 재시작이면 다시 최대 3(VM 의 ssh| 는 디스크라 그대로 · 14회차 남긴 것 #7 과 같은 받아들인 한계).
+ * 17회차(사용자 결정 2 · 남긴 것 C-1 — 재현 rv §V4: sshd 가 그 계정을 막는 VM 셋으로 멈추면 통하던 GPU VM 까지 30분 동안 수집이 비었다):
+ *   멈춤에서 **이 프로세스에서 그 계정으로 SSH 가 통한 적 있는 VM**(sshOkVms — 서버가 이 비밀번호 · 키를 받아들인 로그인)은 뺀다. 그 VM 도 문(이 폴의 거부 + 안의 시도 < 3 —
+ *   이 폴에서 받아들여진 적이 있으면 기다리지 않음)은 지나고, 멈춤 동안 그 VM 이 거부하면 **그때 모두 멈춘다**(hard — 그 순간부터 식힘 · 뺀 VM 도 null).
+ *   그래서 무리 전체의 sshd 가 바뀌어도 한 폴의 실패는 문턱(3) 안이다(멈춤을 낸 폴은 거부가 이미 3 이라 뺀 VM 도 이 폴에서 받아들여진 적이 없으면 들어가지 않는다 · 다음 폴은 새 셈).
+ *   멈춤 한 번(식힘) 안에는 멈춤을 낸 3 + 멈춤 안에 들인 통하던 VM 의 문 3 까지다(그 뒤 모두 멈춤 — 재현 §C1b: 16회차 3 → 6 · 시험 ossecDbg17Ra).
+ *   받아들인 한계: ① 재시작이면 뺄 VM 기억이 없다(재시작 직후 첫 폴에서 막는 VM 셋이 먼저 오면 통하는 VM 도 그 멈춤 동안 빈다 — 사용자 결정 3 과 같은 한계 · 재현 rv §V4 그대로)
+ *   ② 통하던 VM 가운데 sshd 가 새로 막은 VM 이 멈춤 안에 들어와 거부하면 그 하나로 모두 멈춘다(결정 문구 — 새로 막힌 VM 이 넷 이상이면 넷째가 통하던 VM 의 멈춤을 다시 연다 · 재현 §C1a).
  */
-const sshAcctDoor = new Map();   // 계정 키 → { seq, rej, inflight, ok, until, waiters }
+const sshAcctDoor = new Map();   // 계정 키 → { seq, rej, inflight, ok, until, hard, waiters }
 const SSH_ACCT_DOOR_MAX = 4_096;
+/** 17회차(C-1): 이 프로세스에서 그 계정(계정 키)으로 SSH 가 통한 VM — `계정 키\u0000VM id`. 상한을 넘으면 오래된 것부터. */
+const sshOkVms = new Set();
+const SSH_OK_VMS_MAX = 20_000;
+const okVmKey = (creds, vmKey) => `${acctKeyOf(creds)}\u0000${vmKey}`;
 let pollSeq = 0;
 function sshDoorOf(creds) {
   const k = acctKeyOf(creds);
   let x = sshAcctDoor.get(k);
   if (!x || x.seq !== pollSeq) {
     const keep = x && x.waiters.length ? x : null;   // 같은 폴의 기다림이 남아 있으면(있을 수 없다 — 폴은 겹치지 않는다) 그대로
-    x = keep || { seq: pollSeq, rej: 0, inflight: 0, ok: false, until: x?.until ?? 0, waiters: [] };
+    x = keep || { seq: pollSeq, rej: 0, inflight: 0, ok: false, until: x?.until ?? 0, hard: !!x?.hard, waiters: [] };
     if (!keep) {
       sshAcctDoor.delete(k);
       if (sshAcctDoor.size >= SSH_ACCT_DOOR_MAX) { for (const [k2, y] of sshAcctDoor) if (!y.inflight && !y.waiters.length) { sshAcctDoor.delete(k2); break; } }
@@ -99,18 +136,27 @@ function sshDoorOf(creds) {
 }
 /**
  * 그 계정의 SSH 시도 자리 — null 이면 멈춤(식힘 안). 받은 자리는 결과로 한 번 놓는다(done: 'ok' 서버가 받아들임 · 'rej' 비밀번호를 받고 거부 · 그 밖).
+ * 17회차(C-1): vmKey — 그 VM(이 프로세스에서 그 계정으로 SSH 가 통한 적 있으면 멈춤에서 뺀다 · 머리말).
  * @returns {Promise<null|{ done: (outcome: string) => boolean }>} done 은 이번 거부로 멈췄나
  */
-async function sshSlot(creds) {
+async function sshSlot(creds, vmKey = null) {
   const x = sshDoorOf(creds);
+  const known = vmKey != null && sshOkVms.has(okVmKey(creds, vmKey));
   for (;;) {
-    if (x.until > acctClock()) return null;
-    // 멈춤(식힘)이 이 폴 안에서 지났다(아주 긴 폴) — 새 창으로 센다. 이 줄이 없으면 거부가 문턱에 닿은 채 안에 시도가 없어 기다림이 끝나지 않는다(변이 Q10 — 교착).
-    if (x.rej >= ACCT_THRESHOLD) x.rej = 0;
+    const paused = x.until > acctClock();
+    if (paused && (!known || x.hard)) return null;
+    if (!paused) {
+      x.hard = false;
+      // 멈춤(식힘)이 이 폴 안에서 지났다(아주 긴 폴) — 새 창으로 센다. 이 줄이 없으면 거부가 문턱에 닿은 채 안에 시도가 없어 기다림이 끝나지 않는다(변이 Q10 — 교착).
+      if (x.rej >= ACCT_THRESHOLD) x.rej = 0;
+    }
     if (x.ok || x.rej + x.inflight < ACCT_THRESHOLD) break;
+    // 멈춤 안의 뺀 VM: 문이 닫혔고 안에 시도가 없으면 기다릴 것이 없다(깨울 이가 없다 — 이 폴은 건너뛴다)
+    if (paused && !x.inflight) return null;
     await new Promise((res) => x.waiters.push(res));
   }
   x.inflight += 1;
+  const viaPause = known && x.until > acctClock();   // 멈춤 안에 '통한 적 있는 VM' 으로 들어갔나
   let done = false;
   return {
     done(outcome) {
@@ -118,15 +164,28 @@ async function sshSlot(creds) {
       done = true;
       x.inflight = Math.max(0, x.inflight - 1);
       let paused = false;
-      if (outcome === 'ok') x.ok = true;
-      else if (outcome === 'rej') { x.rej += 1; if (x.rej >= ACCT_THRESHOLD && x.until <= acctClock()) { x.until = acctClock() + CRED_COOLDOWN_MS; paused = true; } }
+      if (outcome === 'ok') {
+        x.ok = true;
+        if (vmKey != null) {
+          const key = okVmKey(creds, vmKey);
+          sshOkVms.delete(key); sshOkVms.add(key);
+          if (sshOkVms.size > SSH_OK_VMS_MAX) sshOkVms.delete(sshOkVms.values().next().value);
+        }
+      } else if (outcome === 'rej') {
+        x.rej += 1;
+        if (vmKey != null) sshOkVms.delete(okVmKey(creds, vmKey));   // 더는 '통하는 VM' 이 아니다
+        if (viaPause) {
+          // 멈춤 안에 들인 '통한 적 있는 VM' 이 거부 — 무리의 sshd 가 바뀌었을 수 있다: 그때부터 모두 멈춘다(식힘을 새로 · 뺀 VM 도). 멈추기 전에 들어간 시도의 거부는 셈만(예전과 같다).
+          if (!x.hard) { x.hard = true; x.until = acctClock() + CRED_COOLDOWN_MS; paused = true; }
+        } else if (x.rej >= ACCT_THRESHOLD && x.until <= acctClock()) { x.until = acctClock() + CRED_COOLDOWN_MS; paused = true; }
+      }
       for (const w of x.waiters.splice(0)) w();
       return paused;
     },
   };
 }
 /** 시험 전용 — 계정 SSH 멈춤 기억을 비운다. */
-export function _resetGpuSshHoldForTest() { sshAcctDoor.clear(); learnedMethod.clear(); }
+export function _resetGpuSshHoldForTest() { sshAcctDoor.clear(); learnedMethod.clear(); sshOkVms.clear(); storedMemo = { at: -Infinity, gs: null, snap: null, byId: null }; }
 /** 13회차: 계정 판정의 시계(식힘 30분 · 다시 시도 시각) — 시험이 '30분 뒤' 를 만든다. */
 let acctClock = () => Date.now();
 /** 시험 전용. */
@@ -243,7 +302,7 @@ async function pollLive(snap, vc, s) {
   const cands = shuffleTargets(onTools.filter((v) => !isSystemVm(v) && gpuCredsOf(s, vc.id, v)).slice(0, s.maxVmsPerVcenter || 1000), targetRandom);
   const counts = { gpuHosts: hostNames.size, vmsOnHost: onHost.length, gpuVms: gpuVms.length, onTools: onTools.length, candidates: cands.length };
   console.log(`[gpu-guest] ${vc.id} 선별: GPU호스트=${counts.gpuHosts} · 호스트위VM=${counts.vmsOnHost} · GPU할당VM=${counts.gpuVms} · On+Tools=${counts.onTools} · 계정있음(수집대상)=${counts.candidates}`);
-  const diag = { vcId: vc.id, at: Date.now(), stage: '선별', counts, results: [], error: null };
+  const diag = { vcId: vc.id, at: Date.now(), stage: '선별', counts, results: [], error: null, sshPendingVms: 0 };   // 17회차(약속): 판정 대기로 SSH 를 보내지 않은 VM 수(정수 — 늘 싣는다)
   if (!cands.length) {
     diag.stage = counts.gpuHosts === 0 ? 'GPU 호스트 없음'
       : counts.gpuVms === 0 ? 'GPU 할당 VM 없음'
@@ -291,6 +350,7 @@ async function pollLive(snap, vc, s) {
     validate: (sc, m, cr, o) => validateGuestCreds(sc, m, cr, o),
     sessionOf: (id) => (id === vc.id ? c : null), managersOf: (id) => managers.get(id) || null,
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (x) => new VimSoapClient(x), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => managers.get(id) || null }),
+    credsOf: gpuStoredCredsOf,   // 17회차 R16-M2 ②: 저장 계정이 바뀐 VM 은 확인 후보에서 뺀다
     planned: planAccounts(cands.map((v) => ({ vcenterId: vc.id, v })), (t) => gpuCredsOf(s, vc.id, t.v)),
     regIds: registryIds(),
     hooks: {
@@ -304,11 +364,25 @@ async function pollLive(snap, vc, s) {
   const acctSkip = (v, isWindows, creds, text, { unread = false } = {}) => {
     if (unread) diag.acctUnread = (diag.acctUnread || 0) + 1;   // 14회차 R14-L7: 못 읽음은 따로 센다(계정 판정의 건너뜀 수에 넣지 않음 — 화면 글이 둘을 따로 말한다)
     else diag.acctSkippedVms = (diag.acctSkippedVms || 0) + 1;
-    pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, ok: false, acctSkipped: true, error: text });
+    // 17회차(약속 보강): 못 읽음 행은 표지 acctUnread(웹이 글 머리로 알아보지 않게) · 방식(method — Windows 조정 뒤)도 싣는다
+    pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, method: resolveCollectMethod(s.collectMethod, isWindows), ok: false, acctSkipped: true, ...(unread ? { acctUnread: true } : {}), error: text });
   };
   try {
     managers.set(vc.id, await guestManagerRefs(c));
-    await poolSettled(cands, s.concurrency, async (v) => {
+    /*
+     * 17회차(사용자 결정 1 — 판정 대기가 실제로 확인을 얻게): 방식 'ssh' 로 도는 VM 가운데 ssh| 가 판정 대기인 VM 은 **나머지를 다 돈 뒤 하나씩** 본다.
+     *   대기의 확인은 장부 자리(roomForCheck — 안에 있는 대상이 모두 거부해도 문턱 안)가 있을 때만 보내는데, 동시 수만큼 대상이 안에 있는 동안에는 자리가 없어
+     *   폴마다 건너뛰어 대기가 끝나지 않았다(시험 '결정1 판정 대기'). 끝에 하나씩이면 안에 있는 것은 그 VM 하나다(다른 vCenter 의 폴이 같은 계정으로 겹치면 그만큼 — 그때는 다음 폴).
+     *   보기만(peek) · 갈래 판정은 sshCollect sshHeldKindOf 하나.
+     */
+    const pendingSsh = (v) => {
+      const cr = gpuCredsOf(s, vc.id, v);
+      if (!cr || resolveCollectMethod(s.collectMethod, /windows/i.test(v.guestOS || '')) !== 'ssh') return false;
+      const st = vmStopOf(gpuAuthGuard, gpuSshStopDev(vc.id, v.id, cr), { grant: false });
+      return !!st && !st.unread && sshHeldKindOf(st.rec) === 'pending';
+    };
+    const later = new Set(cands.filter(pendingSsh));
+    const runOne = async (v) => {
       const isWindows = /windows/i.test(v.guestOS || '');
       const creds = gpuCredsOf(s, vc.id, v);
       if (!creds) return;
@@ -346,7 +420,7 @@ async function pollLive(snap, vc, s) {
       if (vs?.unread) { acctSkip(v, isWindows, creds, '정지 기록 파일을 읽지 못해 이번 수집을 건너뜁니다 — 인증 실패가 확인된 것이 아닙니다(다음 수집이 다시 봅니다)', { unread: true }); return; }
       if (vs) {
         const gStop = vs.rec;
-        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, ok: false, authStopped: gpuStopView(gStop), error: `인증 실패로 주기 수집 정지(${gStop.attempts}회) — 비밀번호를 고치면 자동 재개합니다` });
+        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, method, ok: false, authStopped: gpuStopView(gStop), error: `인증 실패로 주기 수집 정지(${gStop.attempts}회) — 비밀번호를 고치면 자동 재개합니다` });
         diag.authStoppedVms = (diag.authStoppedVms || 0) + 1;
         return;
       }
@@ -373,7 +447,7 @@ async function pollLive(snap, vc, s) {
       const sshDev = gpuSshStopDev(vc.id, v.id, creds);
       let sshPausedNow = false;   // 이번 폴에서 이 VM 의 SSH 거부로 그 계정의 SSH 가 멈췄나(#C — 콘솔 한 줄)
       const viaSsh = async () => {
-        const slot = await sshSlot(creds);
+        const slot = await sshSlot(creds, v.id);   // 17회차 C-1: 이 프로세스에서 SSH 로 통한 VM 은 멈춤에서 뺀다
         if (!slot) { const e = new Error(SSH_ACCT_HELD_TEXT); e.sshAcctHeld = true; throw e; }
         try { const x = await collectVmGpuSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, preferIp: pin.ip }); slot.done(x?.sshPwSent === true ? 'ok' : ''); return accepted('ssh')(x); }
         catch (e) { sshPausedNow = slot.done(isGpuAuthError(e) ? 'rej' : (e?.sshConnected === true && e?.sshPwSent === true) ? 'ok' : ''); throw e; }
@@ -382,13 +456,22 @@ async function pollLive(snap, vc, s) {
       // 14회차 R14-M1 ②: 이 VM 에서 SSH 가 이 계정을 거부한 기록(ssh| — 이 계정 · 비밀번호)이 있으면 SSH 로 가지 않는다(폴마다 SSH 실패 로그온이 쌓이지 않게).
       //   16회차: 방식 'ssh' 에도(결정 2 로 그 방식에서도 ssh| 를 남긴다) · 같은 폴에서 같은 계정의 SSH 거부가 문턱에 닿았으면 그 계정의 SSH 를 식힘 동안 멈춤(#C — viaSsh 의 sshSlot).
       //   정지 기록 파일을 못 읽는 동안은 넘어가지 않는 쪽(못 읽음은 막음 — 보기만 · 탐침을 주지 않는다).
-      const sshHeld = !!vmStopOf(gpuAuthGuard, sshDev, { grant: false });
+      // 17회차(사용자 결정 1 · 반증 R16-M1): ssh| 의 갈래(sshCollect sshHeldKindOf — 사유 머리) — 'confirmed' 확인 통함(SSH 만 막힘) · 'pending' 판정 대기(확인을 보내지 못함 —
+      //   계정이 맞는지 모름) · 못 읽음은 갈래 없음(막는 쪽). 판정 대기면 방식 'ssh' 의 폴은 SSH 를 보내지 않고 게스트 작업 확인 하나만(아래 — 장부 자리가 있을 때만).
+      const sshStop = vmStopOf(gpuAuthGuard, sshDev, { grant: false });
+      const sshHeld = !!sshStop;
+      const sshKind = sshStop && !sshStop.unread ? sshHeldKindOf(sshStop.rec) : null;
+      const heldText = sshStop?.unread ? SSH_UNREAD_TEXT : sshKind === 'pending' ? SSH_PENDING_TEXT : SSH_HELD_TEXT;
       const gen0 = acct.begin(g, vc.id, creds);   // 이 대상을 시작할 때의 거부 세대 · 안에 있는 대상 +1(end 는 아래 finally)
       try {
       let r = null, usedMethod = method;
       let sshAuthFail = false;   // 이번 거부가 SSH 의 계정 거부인가(비밀번호를 보내 거부됨 — 14회차 ② · 16회차 결정 2 의 확인 대상)
+      let pend = null;           // 17회차: 판정 대기의 확인 결과(confirmSshPending — 장부 손잡이 checkPending 이 셈)
       if (method === 'ssh') {
-        if (sshHeld) err = `SSH: ${SSH_HELD_TEXT}`;
+        if (sshKind === 'pending') {
+          pend = await confirmSshPending(acct, g, { vcId: vc.id, vmId: v.id, moref, creds, client: c, authManager: managers.get(vc.id)?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', gen: gen0 });
+          err = pend.held === 'confirmed' ? `SSH: ${SSH_HELD_TEXT} · ${pend.note}` : pend.held === 'pending' ? `SSH: ${SSH_PENDING_TEXT} · ${pend.note}` : `SSH 가 그 계정을 거부한 VM 을 게스트 작업으로 확인 — ${pend.note}`;
+        } else if (sshHeld) err = `SSH: ${heldText}`;
         else r = await viaSsh().catch((e) => { err = e.message; if (isGpuAuthError(e)) { authFail = e; sshAuthFail = true; } return failed('ssh')(e); });
       } else if (method === 'auto') {
         // 직전 성공 방식을 먼저(학습). 처음엔 게스트작업 → 실패하면 SSH 폴백. 추가 설정 없이 자동 수집.
@@ -411,7 +494,8 @@ async function pollLive(snap, vc, s) {
           //   결과가 같고, 폴백하면 실패 로그인이 주기마다 두 배가 된다(공용 계정이면 VM 50대 법인에서 1분에 100회).
           if (authFail) break;
         }
-        if (!(r && r.utilPct != null) && sshHeld) tried.push(`SSH: ${SSH_HELD_TEXT}`);
+        // 17회차: 판정 대기를 이번 게스트 작업이 갈랐으면(받아들임 → 확인 통함 · 거부 → vm|) 그 글로 · 갈래가 그대로면 대기 글
+        if (!(r && r.utilPct != null) && sshHeld && !(sshKind === 'pending' && authFail)) tried.push(`SSH: ${sshKind === 'pending' && gAcc ? SSH_HELD_TEXT : heldText}`);
         if (!(r && r.utilPct != null) && tried.length) err = tried.join(' / ');
       } else {
         r = await viaGuestops().catch((e) => { err = e.message; if (isGpuAuthError(e)) authFail = e; return failed('guestops')(e); });
@@ -423,26 +507,36 @@ async function pollLive(snap, vc, s) {
       //   (상한 표 그대로) 확인을 보내도 상한이 깨지지 않을 때만 보낸다:
       //   ⓐ 받아들임 → SSH 쪽 문제로만(ssh| — 장부의 거부 · vm| 아님 · 그 VM 은 확인한 통함) ⓑ 거부 → 장부의 거부 하나 더 + vm| ⓒ Tools 가 안 돼 확인하지 못함 → 지금처럼(장부의 거부 + vm|)
       //   보내지 않음(장부가 막음 · 자리 없음) → 장부의 거부(SSH)만 · 기록은 ssh|(게스트 작업이 거부한 적이 없다 — 다른 도구의 vm| 를 막지 않는다 · 결정 밖 판단).
+      //   17회차(사용자 결정 1 · 반증 R16-M1): 그 ssh| 는 '판정 대기'(사유 머리 — sshHeldReason 'pending')다. 16회차에는 확인 통함과 같은 꼴이라 화면이 '계정은 맞다' 로 단정했다 —
+      //   다음 폴이 SSH 없이 확인 하나만 보낸다(위 pendingSsh · confirmSshPending).
       let chk = null;
       if (sshAuthFail && !gAcc && !sAcc) {
         chk = await confirmSshRejection(acct, g, { vcId: vc.id, vmId: v.id, moref, creds, client: c, authManager: managers.get(vc.id)?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', msg: err || authFail.message });
         err = `${err || authFail.message} · ${chk.note}`;
       }
-      const valOk = chk?.logonOk === true;
+      const valOk = chk?.logonOk === true || pend?.logonOk === true;
       const gRej = !!authFail && !sshAuthFail;   // 게스트 작업(VMware Tools)이 계정을 거부
       const logonOk = gAcc || sAcc || valOk;
+      // 17회차(사용자 결정 1): 판정 대기의 갈래 — 받아들임(확인 · 이번 게스트 작업) → ssh| 를 확인 통함으로 · 거부(확인 · 이번 게스트 작업) → vm| 로 바꾸고 대기는 지운다 · 그 밖은 대기 그대로
+      const pendOk = sshKind === 'pending' && (pend?.logonOk === true || gAcc);
+      const pendRej = sshKind === 'pending' && (pend?.record === 'vm' || gRej);
+      if (sshKind === 'pending' && !pendOk && !pendRej && method !== 'guestops') diag.sshPendingVms = (diag.sshPendingVms || 0) + 1;
       // v2.590: 자격증명 거부 → 이 VM 의 주기 수집을 멈춘다(조용히 멈추지 않는다 — 진단 결과에 `authStopped`).
       // 14회차 R14-M1 ②(반증 §B — 재현): 공용 VM 단위 기록(vm| — 다섯 도구가 읽는다)은 그 VM 의 게스트가 계정을 거부했을 때 — 16회차: 게스트 작업의 거부(SSH 먼저 차례에서
       //   SSH 가 받아들였어도 — 결정 2) · SSH 거부 뒤 게스트 작업 확인도 거부 · 확인하지 못함(ⓒ 지금처럼). SSH 만 거부했으면 SSH 전용 기록(ssh| — GPU 게스트 수집 · 게스트 테스트만 본다).
       let authRec = null;
-      if (gRej || chk?.record === 'vm') {
-        authRec = gpuAuthGuard.markAuthStopped(guestAuthId, credDev, err || authFail.message);
+      if (gRej || chk?.record === 'vm' || pend?.record === 'vm') {
+        authRec = gpuAuthGuard.markAuthStopped(guestAuthId, credDev, err || authFail?.message || '게스트 계정 거부');
         diag.authStoppedVms = (diag.authStoppedVms || 0) + 1;
         console.warn(`[gpu-guest]   ${v.name}: 인증 실패로 주기 수집 정지(${authRec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
       } else if (sshAuthFail) {
-        const rec = gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, authFail.message);
-        console.warn(`[gpu-guest]   ${v.name}: SSH 가 이 계정을 거부해 이 VM 은 SSH 로 가지 않습니다(${rec.attempts}회)`);
+        // 17회차: 기록에 갈래 머리를 단다(확인 통함 · 게스트 작업이 받아들임 → 'confirmed' · 확인을 보내지 못함 → 'pending')
+        const held = chk ? (chk.held || 'pending') : 'confirmed';
+        const rec = markSshHeld(gpuAuthGuard, sshDev, authFail.message, held);
+        console.warn(`[gpu-guest]   ${v.name}: SSH 가 이 계정을 거부해 이 VM 은 SSH 로 가지 않습니다(${held === 'pending' ? '게스트 작업 확인 대기 · ' : ''}${rec.attempts}회)`);
       }
+      if (pendRej) gpuAuthGuard.clearAuthStop(sshDev.id, { verified: false });   // 판정 대기가 거부로 갈림 — vm| 로 바꾼다(사용자 결정 1 · 성공 신호가 아닌 정리)
+      else if (pendOk) markSshHeld(gpuAuthGuard, sshDev, sshStop?.rec?.reason, 'confirmed');   // 판정 대기가 받아들임으로 갈림 — 확인 통함(SSH 만 막힘)
       if (sshPausedNow) console.warn(`[gpu-guest]   ${v.name}: 같은 계정의 SSH 거부가 이 수집에서 ${ACCT_THRESHOLD}대에 닿아 그 계정의 SSH 를 ${COOL_MIN}분 멈춥니다(계정 잠금 방지)`);
       if (gAcc || valOk || (sAcc && !gRej)) gpuAuthGuard.clearAuthStop(guestAuthId);   // 그 VM 의 게스트가 계정을 받아들였다(게스트 작업이 거부했으면 지우지 않는다)
       if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);   // SSH 로 통했다(기록이 없으면 쓰지 않는다)
@@ -464,15 +558,17 @@ async function pollLive(snap, vc, s) {
         const gpuErrors = Number.isFinite(r.gpuErrors) && r.gpuErrors > 0 ? Math.floor(r.gpuErrors) : 0;
         vms.push({ vmId: v.id, host: v.host, vcenterId: vc.id, utilPct: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, memUsedPct: r.memUsedPct, memUsedMB: r.memUsedMB ?? null, memTotalMB: r.memTotalMB ?? null, tempC: r.tempC ?? null, gpus: r.count, gpuErrors });
         if (!r.utilNA) { const arr = byHost.get(v.host) || []; arr.push(r.utilPct); byHost.set(v.host, arr); }
-        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, ok: true, util: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, mem: r.memUsedPct ?? null, temp: r.tempC ?? null, gpus: r.count, gpuErrors });
+        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, method, ok: true, util: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, mem: r.memUsedPct ?? null, temp: r.tempC ?? null, gpus: r.count, gpuErrors });
       } else {
-        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, ok: false, error: err || 'nvidia-smi 결과 없음(stdout 비어있음)', ...(authRec ? { authStopped: gpuStopView(authRec) } : {}) });
+        pushRow({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, method, ok: false, error: err || 'nvidia-smi 결과 없음(stdout 비어있음)', ...(authRec ? { authStopped: gpuStopView(authRec) } : {}), ...(sshStop?.unread ? { sshUnread: true } : {}), ...(sshKind === 'pending' && !pendOk && !pendRej && method !== 'guestops' ? { sshPending: true } : {}) });
       }
       } finally {
         try { await acct.end(g, vc.id); } catch (e2) { console.warn('[gpu-guest] 계정 상태 끝 처리 실패:', e2?.message || e2); }
       }
       } finally { release(); }
-    });
+    };
+    await poolSettled(cands.filter((v) => !later.has(v)), s.concurrency, runOne);
+    if (later.size) await poolSettled([...later], 1, runOne);
   } finally { acct.close(); await c.logout().catch(() => {}); }
   // 호스트 사용률 = 그 호스트 GPU VM들의 최댓값(대표).
   const hosts = [];

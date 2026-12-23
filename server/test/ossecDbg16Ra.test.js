@@ -38,6 +38,8 @@ const OSS = await import('../src/inventory/osScanner.js');
 const GPU = await import('../src/gpu/poller.js');
 const GS = await import('../src/security/guestScanScheduler.js');
 const ssh2 = (await import('ssh2')).default;
+// 17회차: 열쇠는 저장소 고정물로(ssh2 가 스스로 만든 ed25519 열쇠의 약 0.3% 를 ssh2.Server 가 읽지 못해 파일이 드물게 적재 실패 — 16회차 W 반증 keyflake)
+const { ed25519Key } = await import('./_sshKeyFixtures.js');
 const { stripComments } = await import('./_stripComments.js');
 
 /* ── 가짜 vCenter(SOAP) — VM(moref)마다 bad(계정 거부) · tools(게스트 작업 못 함) · nvOk(nvidia-smi 결과) · 호출을 센다 ── */
@@ -98,7 +100,7 @@ const LOCAL_IP = (() => { for (const v of Object.values(os.networkInterfaces()))
 const NO_IP = LOCAL_IP ? false : '이 기계에 루프백이 아닌 IPv4 가 없어 GPU SSH 장면을 건너뜀(폴러는 루프백을 SSH 대상으로 받지 않는다)';
 const sd = { mode: 'pw', goodPw: '', nvOut: '', seen: [], pwHits: 0, logins: 0 };
 const sdReset = (mode = 'pw', goodPw = '', nvOut = '') => { Object.assign(sd, { mode, goodPw, nvOut, seen: [], pwHits: 0, logins: 0 }); };
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private;
+const hostKey = ed25519Key().pem;
 const sshd = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
     sd.seen.push(ctx.method);
@@ -180,7 +182,7 @@ test('L5 ⓐ 비밀번호를 받기 전에 받아 준 로그인(none 수락 · �
   const k = await once((ctx) => (ctx.method === 'keyboard-interactive' ? ctx.prompt([], () => ctx.accept()) : ctx.reject(['keyboard-interactive'])), GOOD);
   assert.deepEqual([k.r, k.sent], ['LOGIN', 0], '프롬프트 0개 — ssh2 가 처리기를 부르지 않고 답한다(비밀번호를 보내지 않음)');
   // 개인키 길은 처리기를 달지 않는다(그대로) — 키를 받아 준 로그인은 키가 판정된 것
-  const kp = ssh2.utils.generateKeyPairSync('ed25519');
+  const kp = { private: ed25519Key().pem };
   const p = await once((ctx) => (ctx.method === 'publickey' ? ctx.accept() : ctx.reject(['publickey'])), undefined, { key: kp.private });
   assert.equal(p.r, 'LOGIN');
 });
@@ -191,7 +193,8 @@ test('L5 ⓑ 2단계 인증(부분 성공) 뒤에는 아직 쓰지 않은 방식
   const w = await once(twoStep(false), 'bad');
   assert.deepEqual([w.r, w.seen, w.pw], ['AUTHFAIL', 'none>password', 1], '비밀번호가 완전히 거부되면 다른 방식으로 다시 보내지 않는다');
   const o = await once(twoStep(true), GOOD);
-  assert.deepEqual([o.r, o.seen, o.pw, o.otp], ['AUTHFAIL', 'none>password>keyboard-interactive', 1, 1], '두 번째 요소가 OTP 면 인증 실패(14회차 전 판과 같은 차례)');
+  // 17회차(반증 R16-L2): 두 번째 요소가 OTP 면 **답하지 않고** 끝낸다(16회차 판은 OTP 자리에 비밀번호를 보내 OTP 실패 1 이 더해졌다) — 결과는 같은 인증 실패
+  assert.deepEqual([o.r, o.seen, o.pw, o.otp, o.e?.code], ['AUTHFAIL', 'none>password>keyboard-interactive', 1, 0, 'SSH_SECOND_FACTOR'], '두 번째 요소가 OTP 면 보내지 않고 인증 실패');
   // 부분 성공을 되풀이하는 서버(어긋난 구현) — 방식마다 한 번(같은 방식으로 비밀번호를 거듭 보내지 않는다)
   const loop = await once((ctx, st) => {
     const m = ['password', 'keyboard-interactive'];
@@ -255,10 +258,18 @@ test('결정 2 ⓐ sshd 가 그 계정만 거부(게스트 작업은 통함) · 
   const o = await quietly(() => OSS.runOsScanNow(vcs[0], { trigger: 'auto' }));
   assert.equal(o.found, 2, JSON.stringify(o));
   const b = sd.pwHits; const bv = sv.valByUser.root || 0;
+  // 17회차(사용자 결정 1 · R16-M1): 첫 폴에서 자리가 없어 확인을 보내지 못한 SSH 거부는 '판정 대기' — 다음 폴은 SSH 없이 그 VM 들에 게스트 작업 확인 하나씩만
+  const pendingBefore = vms.filter((v) => SC.sshHeldKindOf(sshRec(v.vcenterId, v.id, cr)) === 'pending').length;
+  assert.equal(pendingBefore, sd.pwHits - bv, '확인을 받은 VM 만 확인 통함 · 나머지는 대기');
   await quietly(() => GPU.pollGpuGuestOnce());
   assert.equal(sd.pwHits, b, '다음 폴은 SSH 로 가지 않는다(ssh| · 계정 멈춤)');
-  assert.equal(sv.valByUser.root || 0, bv);
+  assert.equal((sv.valByUser.root || 0) - bv, pendingBefore, '대기 VM 마다 확인 하나');
+  assert.ok(!(sv.valRejByUser.root), '게스트는 받아들임');
+  assert.equal(vms.filter((v) => SC.sshHeldKindOf(sshRec(v.vcenterId, v.id, cr)) === 'confirmed').length, sd.pwHits, '모두 확인 통함으로');
   for (const d of GPU.getGpuGuestDiag().vcenters) for (const x of d.results) assert.ok(x.error.includes(GPU.SSH_HELD_TEXT) || x.error.includes(GPU.SSH_ACCT_HELD_TEXT), x.error);
+  const bv2 = sv.valByUser.root || 0;
+  await quietly(() => GPU.pollGpuGuestOnce());
+  assert.equal([sd.pwHits, sv.valByUser.root || 0].join(), [b, bv2].join(), '그다음 폴은 SSH 도 확인도 없다');
 });
 
 test('결정 2 ⓐ vCenter 하나 × GPU VM 6 — 그 vCenter 만 멈춤(vc-only)도 없다 · 다른 도구가 모두 본다', { skip: NO_IP }, async () => {
@@ -641,7 +652,7 @@ test('부탁 ① testVmGuestSsh pwSent — 비밀번호를 실제로 보냈으�
   assert.deepEqual([t.login, t.pwSent, !!t.authFailed], [false, false, false], '비밀번호를 묻지 않고 거부');
   // 개인키 — 서버가 키를 거부해도 그 키가 판정됐다(참)
   sdReset('pw', 'nope');
-  const kp = ssh2.utils.generateKeyPairSync('ed25519');
+  const kp = { private: ed25519Key().pem };
   t = await SC.testVmGuestSsh(v, { username: 'root', privateKey: kp.private }, { port: SSH_PORT, timeoutMs: 4000 });
   assert.equal(t.pwSent, true);
 });

@@ -40,6 +40,8 @@ const { addUsersToVms } = await import('../src/guest/accountService.js');
 const { registerGpuGuest } = await import('../src/routes/admin/gpuGuest.js');
 const { Router } = (await import('express')).default;
 const ssh2 = (await import('ssh2')).default;
+// 17회차: 열쇠는 저장소 고정물로(ssh2 가 스스로 만든 ed25519 열쇠의 약 0.3% 를 ssh2.Server 가 읽지 못해 파일이 드물게 적재 실패 — 16회차 W 반증 keyflake)
+const { ed25519Key } = await import('./_sshKeyFixtures.js');
 const { stripComments } = await import('./_stripComments.js');
 
 /* ── 가짜 vCenter(SOAP) — VM(moref)마다 bad(계정 거부) · nvOk(nvidia-smi 결과를 줌) · 호출을 센다 ── */
@@ -93,7 +95,7 @@ const LOCAL_IP = (() => { for (const v of Object.values(os.networkInterfaces()))
 const NO_IP = LOCAL_IP ? false : '이 기계에 루프백이 아닌 IPv4 가 없어 SSH 장면을 건너뜀(폴러는 루프백을 SSH 대상으로 받지 않는다)';
 const sd = { mode: 'pubkey', goodPw: '', nvOut: '', seen: [], pwHits: 0, logins: 0 };
 const sdReset = (mode = 'pubkey', goodPw = '', nvOut = '') => { Object.assign(sd, { mode, goodPw, nvOut, seen: [], pwHits: 0, logins: 0 }); };
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private;
+const hostKey = ed25519Key().pem;
 const sshd = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
     sd.seen.push(ctx.method);
@@ -252,7 +254,7 @@ test('M1 ① SSH 방식 · sshd 가 publickey 만 — 장부 · 계정 기록 ·
 
 test('M1 ① 대조 — 개인키 로그인이 거부되면 그 키가 판정된 것(계정 거부 표지) · 비밀번호 길의 \'받지 않음\' 과 가른다(빠른 SSH 테스트 · 개인키)', { skip: NO_IP }, async () => {
   sdReset('pubkey');
-  const key = ssh2.utils.generateKeyPairSync('ed25519').private;
+  const key = ed25519Key().pem;
   const r = await SC.testVmGuestSsh({ ipAddresses: [LOCAL_IP] }, { username: 'u', password: '', privateKey: key }, { timeoutMs: 5000, port: SSH_PORT });
   assert.equal(r.login, false);
   assert.equal(r.authFailed, true, JSON.stringify(r));
