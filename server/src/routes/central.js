@@ -762,6 +762,23 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
   }
 });
 
+// v3.124(iDRAC 법인 전환 5-1 — docs/design/corp-federation-idrac): 엣지 iDRAC 스캔 대역 요약(비밀 · 계정 없음). 보관만 한다 — 중앙 스캔 대역 · 스캔 동작은 바꾸지 않는다.
+//   공유 토큰 요약은 따로 받아 '승인 대기 — 개별 토큰 필요' 로만 보인다(vCenter V4 와 같은 규칙).
+centralRouter.post('/idrac-range-report', requireCentral(), async (req, res) => {
+  const isAgent = req.centralAuth.mode === 'agent';
+  const name = isAgent ? req.centralAuth.agent : requestedAgent(req);
+  if (!isAgent && !name) return res.status(400).json({ ok: false, code: 'need-agent', reason: '공유 토큰은 엣지 이름(agent)을 함께 보내야 합니다 — 개별 토큰을 발급하면 이름이 인증됩니다.' });
+  try {
+    const { ingestEdgeIdracRanges } = await import('../central/edgeIdracRanges.js');
+    const r = ingestEdgeIdracRanges(name, req.body, Date.now(), { shared: !isAgent });
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
+    res.json(isAgent ? r : { ...r, needAgentToken: true });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
+  }
+});
+
 centralRouter.post('/capacity-report', requireCentral(), async (req, res) => {
   if (req.centralAuth.mode !== 'agent') {
     return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 리소스인지 신뢰할 수 없습니다).' });

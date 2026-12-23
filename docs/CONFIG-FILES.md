@@ -1,6 +1,6 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **384개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **383개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
 - 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-23)
@@ -148,7 +148,6 @@
 | `download` | 디렉터리 | iDRAC-scan collector agent auto-deploy. The central portal pushes its offline |  |  | ✅ | agent/deploy.js |
 | `edge-audit` | 디렉터리 | 엣지 작업 기록 중앙 수집 — 중앙 쪽 저장소(결정 D11 · D12 · 제안서 4판 '법인 포탈 작업 기록(전수) … 중앙으로 모음'). | ✅ | ✅ | ✅ | central/edgeAudit.js |
 | `edge-vc-defaults.json` | 설정 | 엣지별 'vCenter 자동 등록 기본값'(v3.109 — vCenter 법인 전환 3단계 · 시안 docs/design/corp-federation-vcenter 결정 V1 추천 | ✅ | ✅ | ✅ | central/edgeVcDefaults.js |
-| `edge-vc-registry.json` | 설정 | 엣지(법인 포탈)가 올린 **vCenter 등록 요약**의 중앙 보관 + 중앙 등록부와의 대조(v3.107.0 — | ✅ | ✅ | ✅ | central/edgeVcRegistry.js |
 | `emergency-stop.json` | 설정 | 긴급중단(Emergency Stop) — 2인 승인(관리자 2명 OTP)으로만 켜고/끄는 전역 수집 정지 스위치. | ✅ |  | ✅ | security/emergencyStop.js |
 | `finops.json` | 설정 | FinOps — 전력 수집(iDRAC/OME/원격) 데이터를 kWh·전기요금·CO2로 환산해 vCenter/지역별로 | ✅ | ✅ |  | insights/finops.js |
 | `fleet-assign.json` | 설정 | 통합 서버 인벤토리 — 베어메탈/물리 서버의 '소속 법인(vCenter)' 수동 등록 저장. | ✅ | ✅ |  | insights/fleetAssign.js |

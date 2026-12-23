@@ -22,14 +22,14 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1859개** |
+| 엔드포인트 | **1862개** |
 | 마운트 그룹 | 15개 |
 | 라우트 파일 | 184개 |
-| GET | 979개 |
-| POST | 602개 |
+| GET | 980개 |
+| POST | 603개 |
 | PUT | 182개 |
 | PATCH | 3개 |
-| DELETE | 93개 |
+| DELETE | 94개 |
 
 | 그룹 | 엔드포인트 | 설명 |
 |---|---:|---|
@@ -37,11 +37,11 @@
 | [`/api/collector`](#apicollector) | 36 | 엣지(수집 서버)가 **자기 데이터를 내주는** 경로. 수집 토큰(`X-Collector-Token`) 게이트이고 사용자 세션을 타지 않는다. |
 | [`/api/capacity`](#apicapacity) | 3 | 리소스 적정성 진단. 라우터가 스스로 `adminOnly` 를 건다. |
 | [`/api/insights`](#apiinsights) | 19 | FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePerm('insights')`. |
-| [`/api/central`](#apicentral) | 85 | 엣지 → 중앙 **push·pull** 경로. 개별/공유 중앙 토큰 게이트이며 라우터 미들웨어가 토큰↔agent 일치를 강제한다. |
+| [`/api/central`](#apicentral) | 86 | 엣지 → 중앙 **push·pull** 경로. 개별/공유 중앙 토큰 게이트이며 라우터 미들웨어가 토큰↔agent 일치를 강제한다. |
 | [`/api/upgrade`](#apiupgrade) | 10 | 자동 업그레이드 제어(번들 수신·적용). |
 | [`/api/remote`](#apiremote) | 20 | 원격 접속(HAProxy/SSH/RDP 중계). |
 | [`/api/svcmon`](#apisvcmon) | 70 | 성능점검(서비스 모니터링). 마운트에서 `requirePerm('svcmon')` — v2.506 에 추가된 게이트다. |
-| [`/api/admin`](#apiadmin) | 473 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
+| [`/api/admin`](#apiadmin) | 475 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
 | [`/api/auth`](#apiauth) | 11 | 로그인·OTP·`/me`. **로그인 전** 호출되므로 `requireEnrolled` 를 타지 않는다(내부 admin 라우트는 스스로 게이트한다). |
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
@@ -158,11 +158,11 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:420](../server/src/routes/central/opsRoutes.js#L420) |
 | POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:425](../server/src/routes/central/opsRoutes.js#L425) |
 | GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
-| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:765](../server/src/routes/central.js#L765) |
+| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:782](../server/src/routes/central.js#L782) |
 | GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:371](../server/src/routes/central/opsRoutes.js#L371) |
 | POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:376](../server/src/routes/central/opsRoutes.js#L376) |
-| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1541](../server/src/routes/central.js#L1541) |
-| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1641](../server/src/routes/central.js#L1641) |
+| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1558](../server/src/routes/central.js#L1558) |
+| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1658](../server/src/routes/central.js#L1658) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
 | GET | `/cvp-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:24](../server/src/routes/central/cvpIsiduRoutes.js#L24) |
 | POST | `/cvp-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:164](../server/src/routes/central/cvpIsiduRoutes.js#L164) |
@@ -172,17 +172,18 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:151](../server/src/routes/central/storageRoutes.js#L151) |
 | GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:189](../server/src/routes/central/storageRoutes.js#L189) |
 | POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:196](../server/src/routes/central/storageRoutes.js#L196) |
-| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1717](../server/src/routes/central.js#L1717) |
+| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1734](../server/src/routes/central.js#L1734) |
 | POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:671](../server/src/routes/central.js#L671) |
-| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1953](../server/src/routes/central.js#L1953) |
-| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1870](../server/src/routes/central.js#L1870) |
-| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1283](../server/src/routes/central.js#L1283) |
+| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1970](../server/src/routes/central.js#L1970) |
+| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1887](../server/src/routes/central.js#L1887) |
+| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1300](../server/src/routes/central.js#L1300) |
 | GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:543](../server/src/routes/central/opsRoutes.js#L543) |
-| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1790](../server/src/routes/central.js#L1790) |
-| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1800](../server/src/routes/central.js#L1800) |
-| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1812](../server/src/routes/central.js#L1812) |
-| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1359](../server/src/routes/central.js#L1359) |
-| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1117](../server/src/routes/central.js#L1117) |
+| POST | `/idrac-range-report` | `requireCentral` | [server/src/routes/central.js:767](../server/src/routes/central.js#L767) |
+| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1807](../server/src/routes/central.js#L1807) |
+| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1817](../server/src/routes/central.js#L1817) |
+| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1829](../server/src/routes/central.js#L1829) |
+| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1376](../server/src/routes/central.js#L1376) |
+| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1134](../server/src/routes/central.js#L1134) |
 | GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:449](../server/src/routes/central/opsRoutes.js#L449) |
 | POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:468](../server/src/routes/central/opsRoutes.js#L468) |
 | GET | `/isidu-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:270](../server/src/routes/central/cvpIsiduRoutes.js#L270) |
@@ -193,8 +194,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:351](../server/src/routes/central/opsRoutes.js#L351) |
 | POST | `/onefs-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:230](../server/src/routes/central/opsRoutes.js#L230) |
 | GET | `/onefs-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:221](../server/src/routes/central/opsRoutes.js#L221) |
-| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1678](../server/src/routes/central.js#L1678) |
-| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1667](../server/src/routes/central.js#L1667) |
+| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1695](../server/src/routes/central.js#L1695) |
+| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1684](../server/src/routes/central.js#L1684) |
 | POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
@@ -218,8 +219,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:316](../server/src/routes/central/storageRoutes.js#L316) |
 | POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:652](../server/src/routes/central/opsRoutes.js#L652) |
 | GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:633](../server/src/routes/central/opsRoutes.js#L633) |
-| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:808](../server/src/routes/central.js#L808) |
-| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:825](../server/src/routes/central.js#L825) |
+| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:825](../server/src/routes/central.js#L825) |
+| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:842](../server/src/routes/central.js#L842) |
 | POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:643](../server/src/routes/central.js#L643) |
 | GET | `/users-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:145](../server/src/routes/central/opsRoutes.js#L145) |
 | POST | `/vc-registry-report` | `requireCentral` | [server/src/routes/central.js:711](../server/src/routes/central.js#L711) |
@@ -229,8 +230,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
 | POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:407](../server/src/routes/central/opsRoutes.js#L407) |
 | GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:391](../server/src/routes/central/opsRoutes.js#L391) |
-| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1481](../server/src/routes/central.js#L1481) |
-| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1702](../server/src/routes/central.js#L1702) |
+| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1498](../server/src/routes/central.js#L1498) |
+| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1719](../server/src/routes/central.js#L1719) |
 
 ## `/api/upgrade`
 
@@ -540,24 +541,26 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/host-access/revert` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/hostAccess.js:61](../server/src/routes/admin/hostAccess.js#L61) |
 | GET | `/idrac` | 역할 `admin` | [server/src/routes/admin/idracCore.js:227](../server/src/routes/admin/idracCore.js#L227) |
 | POST | `/idrac` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracCore.js:289](../server/src/routes/admin/idracCore.js#L289) |
-| DELETE | `/idrac/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:581](../server/src/routes/admin/idracScan.js#L581) |
-| PUT | `/idrac/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:575](../server/src/routes/admin/idracScan.js#L575) |
-| GET | `/idrac/:id/gpu-probe` | 역할 `admin` · `liveFleetOnly` | [server/src/routes/admin/idracScan.js:248](../server/src/routes/admin/idracScan.js#L248) |
-| GET | `/idrac/:id/inventory` | 역할 `admin` | [server/src/routes/admin/idracScan.js:102](../server/src/routes/admin/idracScan.js#L102) |
-| GET | `/idrac/:id/sensors` | 역할 `admin` | [server/src/routes/admin/idracScan.js:159](../server/src/routes/admin/idracScan.js#L159) |
-| GET | `/idrac/:id/temp-history` | 역할 `admin` | [server/src/routes/admin/idracScan.js:203](../server/src/routes/admin/idracScan.js#L203) |
+| GET | `/idrac-edge-ranges` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:416](../server/src/routes/admin/idracScan.js#L416) |
+| DELETE | `/idrac-edge-ranges/:agent` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:428](../server/src/routes/admin/idracScan.js#L428) |
+| DELETE | `/idrac/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:626](../server/src/routes/admin/idracScan.js#L626) |
+| PUT | `/idrac/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:620](../server/src/routes/admin/idracScan.js#L620) |
+| GET | `/idrac/:id/gpu-probe` | 역할 `admin` · `liveFleetOnly` | [server/src/routes/admin/idracScan.js:253](../server/src/routes/admin/idracScan.js#L253) |
+| GET | `/idrac/:id/inventory` | 역할 `admin` | [server/src/routes/admin/idracScan.js:107](../server/src/routes/admin/idracScan.js#L107) |
+| GET | `/idrac/:id/sensors` | 역할 `admin` | [server/src/routes/admin/idracScan.js:164](../server/src/routes/admin/idracScan.js#L164) |
+| GET | `/idrac/:id/temp-history` | 역할 `admin` | [server/src/routes/admin/idracScan.js:208](../server/src/routes/admin/idracScan.js#L208) |
 | GET | `/idrac/:id/trend` | 역할 `admin` | [server/src/routes/admin/idracTrend.js:868](../server/src/routes/admin/idracTrend.js#L868) |
 | GET | `/idrac/:id/trend/hourly` | 역할 `admin` | [server/src/routes/admin/idracTrend.js:830](../server/src/routes/admin/idracTrend.js#L830) |
-| GET | `/idrac/:id/vcenter-host` | 역할 `admin` | [server/src/routes/admin/idracScan.js:126](../server/src/routes/admin/idracScan.js#L126) |
-| POST | `/idrac/assign-vcenter` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:563](../server/src/routes/admin/idracScan.js#L563) |
-| POST | `/idrac/bulk-add` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:280](../server/src/routes/admin/idracScan.js#L280) |
-| POST | `/idrac/delete` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:550](../server/src/routes/admin/idracScan.js#L550) |
-| POST | `/idrac/expand-ips` | 역할 `admin` · `listOrText` | [server/src/routes/admin/idracScan.js:273](../server/src/routes/admin/idracScan.js#L273) |
+| GET | `/idrac/:id/vcenter-host` | 역할 `admin` | [server/src/routes/admin/idracScan.js:131](../server/src/routes/admin/idracScan.js#L131) |
+| POST | `/idrac/assign-vcenter` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:608](../server/src/routes/admin/idracScan.js#L608) |
+| POST | `/idrac/bulk-add` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:285](../server/src/routes/admin/idracScan.js#L285) |
+| POST | `/idrac/delete` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:595](../server/src/routes/admin/idracScan.js#L595) |
+| POST | `/idrac/expand-ips` | 역할 `admin` · `listOrText` | [server/src/routes/admin/idracScan.js:278](../server/src/routes/admin/idracScan.js#L278) |
 | GET | `/idrac/firmware-inventory` | 역할 `admin` | [server/src/routes/admin/idracCore.js:706](../server/src/routes/admin/idracCore.js#L706) |
 | GET | `/idrac/gpu-inventory` | 역할 `admin` | [server/src/routes/admin/idracCore.js:742](../server/src/routes/admin/idracCore.js#L742) |
 | GET | `/idrac/hardware-servers` | 역할 `admin` | [server/src/routes/admin/idracCore.js:532](../server/src/routes/admin/idracCore.js#L532) |
 | GET | `/idrac/hardware-summary` | 역할 `admin` | [server/src/routes/admin/idracCore.js:340](../server/src/routes/admin/idracCore.js#L340) |
-| POST | `/idrac/import` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/idracScan.js:262](../server/src/routes/admin/idracScan.js#L262) |
+| POST | `/idrac/import` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/idracScan.js:267](../server/src/routes/admin/idracScan.js#L267) |
 | GET | `/idrac/nic-models` | 역할 `admin` | [server/src/routes/admin/idracCore.js:453](../server/src/routes/admin/idracCore.js#L453) |
 | GET | `/idrac/nic-speed` | 역할 `admin` | [server/src/routes/admin/idracCore.js:379](../server/src/routes/admin/idracCore.js#L379) |
 | GET | `/idrac/parts-inventory` | 역할 `admin` | [server/src/routes/admin/idracCore.js:803](../server/src/routes/admin/idracCore.js#L803) |
@@ -568,24 +571,24 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/idrac/power-purge` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracCore.js:326](../server/src/routes/admin/idracCore.js#L326) |
 | GET | `/idrac/power-settings` | 역할 `admin` | [server/src/routes/admin/idracCore.js:313](../server/src/routes/admin/idracCore.js#L313) |
 | PUT | `/idrac/power-settings` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracCore.js:314](../server/src/routes/admin/idracCore.js#L314) |
-| POST | `/idrac/register-scanned` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:351](../server/src/routes/admin/idracScan.js#L351) |
-| POST | `/idrac/scan` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:289](../server/src/routes/admin/idracScan.js#L289) |
-| GET | `/idrac/scan-agents` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:337](../server/src/routes/admin/idracScan.js#L337) |
-| GET | `/idrac/scan-job-log` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:524](../server/src/routes/admin/idracScan.js#L524) |
-| POST | `/idrac/scan-job/cancel` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:542](../server/src/routes/admin/idracScan.js#L542) |
-| GET | `/idrac/scan-jobs` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:514](../server/src/routes/admin/idracScan.js#L514) |
-| GET | `/idrac/scan-log` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:488](../server/src/routes/admin/idracScan.js#L488) |
-| GET | `/idrac/scan-ranges` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:368](../server/src/routes/admin/idracScan.js#L368) |
-| PUT | `/idrac/scan-ranges` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:378](../server/src/routes/admin/idracScan.js#L378) |
-| DELETE | `/idrac/scan-ranges/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:386](../server/src/routes/admin/idracScan.js#L386) |
-| GET | `/idrac/scan-ranges/export.csv` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/idracScan.js:397](../server/src/routes/admin/idracScan.js#L397) |
-| POST | `/idrac/scan-ranges/import` | 역할 `admin` · `csvPerm` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:418](../server/src/routes/admin/idracScan.js#L418) |
-| PUT | `/idrac/scan-ranges/interval` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:502](../server/src/routes/admin/idracScan.js#L502) |
-| GET | `/idrac/scan-ranges/sample.csv` | 역할 `admin` · `csvPerm` | [server/src/routes/admin/idracScan.js:412](../server/src/routes/admin/idracScan.js#L412) |
-| POST | `/idrac/scan-ranges/scan` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:476](../server/src/routes/admin/idracScan.js#L476) |
-| GET | `/idrac/scan-ranges/status` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:485](../server/src/routes/admin/idracScan.js#L485) |
-| POST | `/idrac/scan-ranges/stop` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:495](../server/src/routes/admin/idracScan.js#L495) |
-| GET | `/idrac/scan-result` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:328](../server/src/routes/admin/idracScan.js#L328) |
+| POST | `/idrac/register-scanned` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:356](../server/src/routes/admin/idracScan.js#L356) |
+| POST | `/idrac/scan` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:294](../server/src/routes/admin/idracScan.js#L294) |
+| GET | `/idrac/scan-agents` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:342](../server/src/routes/admin/idracScan.js#L342) |
+| GET | `/idrac/scan-job-log` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:569](../server/src/routes/admin/idracScan.js#L569) |
+| POST | `/idrac/scan-job/cancel` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:587](../server/src/routes/admin/idracScan.js#L587) |
+| GET | `/idrac/scan-jobs` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:559](../server/src/routes/admin/idracScan.js#L559) |
+| GET | `/idrac/scan-log` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:533](../server/src/routes/admin/idracScan.js#L533) |
+| GET | `/idrac/scan-ranges` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:373](../server/src/routes/admin/idracScan.js#L373) |
+| PUT | `/idrac/scan-ranges` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:383](../server/src/routes/admin/idracScan.js#L383) |
+| DELETE | `/idrac/scan-ranges/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:391](../server/src/routes/admin/idracScan.js#L391) |
+| GET | `/idrac/scan-ranges/export.csv` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/idracScan.js:442](../server/src/routes/admin/idracScan.js#L442) |
+| POST | `/idrac/scan-ranges/import` | 역할 `admin` · `csvPerm` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:463](../server/src/routes/admin/idracScan.js#L463) |
+| PUT | `/idrac/scan-ranges/interval` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:547](../server/src/routes/admin/idracScan.js#L547) |
+| GET | `/idrac/scan-ranges/sample.csv` | 역할 `admin` · `csvPerm` | [server/src/routes/admin/idracScan.js:457](../server/src/routes/admin/idracScan.js#L457) |
+| POST | `/idrac/scan-ranges/scan` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracScan.js:521](../server/src/routes/admin/idracScan.js#L521) |
+| GET | `/idrac/scan-ranges/status` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:530](../server/src/routes/admin/idracScan.js#L530) |
+| POST | `/idrac/scan-ranges/stop` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:540](../server/src/routes/admin/idracScan.js#L540) |
+| GET | `/idrac/scan-result` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:333](../server/src/routes/admin/idracScan.js#L333) |
 | GET | `/idrac/temps` | 역할 `admin` | [server/src/routes/admin/idracCore.js:588](../server/src/routes/admin/idracCore.js#L588) |
 | POST | `/idrac/test` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracCore.js:299](../server/src/routes/admin/idracCore.js#L299) |
 | GET | `/idrac/trend/export.csv` | 역할 `admin` · 권한 `data.csv` | [server/src/routes/admin/idracTrend.js:742](../server/src/routes/admin/idracTrend.js#L742) |
@@ -2040,10 +2043,10 @@ Prometheus/OTel 익스포터(선택 토큰).
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
 | `fullScopeOnly` | 420 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
-| `fleetOnly` | 265 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
+| `fleetOnly` | 267 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
 | `requireSettingsOwner` | 142 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
 | `textFields` | 133 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
-| `requireCentral` | 85 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
+| `requireCentral` | 86 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
 | `fullRwOnly` | 62 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403. |
 | `reauth` | 45 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
 | `csvPerm` | 38 | **CSV 가져오기/내보내기 권한**(`requirePerm('data.csv')` — v2.643). 관리자 이상만(super_admin 항상, admin 은 권한 설정에서 super_admin 이 끌 수 있다). operator·viewer 는 403. |

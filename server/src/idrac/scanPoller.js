@@ -271,6 +271,7 @@ export async function runIdracScanOnce(opts = {}) {
         } else if (e.id) {
           recordScanRangeRun(e.id, {
             scanned: r.scanned ?? null, found: r.found ?? null, registered: r.registered ?? null,
+            ...(r.aborted ? { stopped: true } : {}), // v3.124: 사용자가 중지한 스캔 — 끝까지 돌지 않았다(법인 대역 요약이 '성공' 으로 말하지 않게)
             blocked: r.blocked ?? null, // v2.537: 차단 대역이라 찌르지 않은 IP 수(조용한 제외 금지)
             // v2.591(감사 C5·F3): 위임 회신과 같은 필드 — 화면(scanRunText)이 '(무응답 N · 인증실패 N)'·소요를 그린다.
             ...(r.delegated ? {} : {
