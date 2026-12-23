@@ -422,3 +422,9 @@
 ### W — OS 보안 화면(W16-1)
 - 하루가 지나 선택을 내린 뒤 닿은 '선택을 실은 내 회차' 의 증거: 내린 글 `PICK_AGED_CARRIED_TEXT`(그 회차가 선택을 실음 · 다시 고르면 한 번 더 시도 · 계정을 고친 뒤에) · 확인 글 `CARRIED_SEEN_LINE`. 내림 · 체크 · 풂 규칙은 그대로. '이미 시도했습니다' 라고 쓰지 않음(정지 대상은 회차 맨 뒤 — 아직일 수 있음).
 - 속성 시험 시드 1 ~ 6만 위반 0 · 동작 시험 89/89(A/B) · 변이 20 중 15(동치 5).
+
+### P — pwrotate ↔ 게스트 계정 장부(결정 ③ · R16-M2 ①)
+- 로그인 전에 장부를 본다(`pwrotate/acctHold.js` → `acctBlockOf`): 게스트 작업 · SSH 로그온 전에 그 계정 키의 끊김 · 식힘을 보고 막혔으면 보내지 않음(login `'held'` · 장부에 넘기지 않음). 막힌 서버는 '닿지 못함' · `acct-held`(다시 대기로) · 검증은 '검증 대기'.
+  엣지 묶음은 그 엣지 프로세스의 장부(중앙 장부의 끊김은 엣지에 전해지지 않음 — 남긴 것) · WinRM · ESXi · iDRAC 은 보지 않음.
+- 비밀번호를 바꾼 VM 은 옛 키의 확인 후보에서 뺌(`credsync.syncStored` · `exec.runBatch` → `forgetVm`) — ① 만으로 credsync 흉내 네 장면(갱신 켬 · 끔 · 엣지 · GPU 폴) 모두 닫힘(② 만이면 넷 중 하나).
+- 규칙 원문은 `docs/design/admin-password-rotation/README.md` '규칙 기록 — OS 보안 디버깅 17회차의 게스트 계정 장부 연결'(`pwrotate/CLAUDE.md` 는 크기 상한이라 줄을 더하지 못함 — 타협). 시험 `ossecDbg17P` 13 · 변이 35 중 34(동치 1).
