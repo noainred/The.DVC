@@ -786,11 +786,20 @@ export const EDGE_RETRY_TTL_MS = 5 * 60_000;
 export const EDGE_RETRY_RQ_RE = /^[a-f0-9]{12}$/;
 const RETRIES = new Map(); // targetId → { agent, at, rq, sent, withTest }
 export function requestEdgeRetry(id, agent, now = Date.now()) { RETRIES.set(String(id), { agent: String(agent).toLowerCase(), at: now, rq: crypto.randomBytes(6).toString('hex'), sent: 0, withTest: false }); }
+/**
+ * 요청의 시한이 지났는가 — 판정은 여기 하나(옛 엣지 갈래 · 알림 갈래가 같이 쓴다).
+ * 벽시계가 뒤로 갔으면 그 시각부터 다시 센다 — 역행한 만큼 더 묵지 않고(끝없이 남지 않는다) 사람이 누른 요청을 버리지도 않는다.
+ * (읽기 재시도가 아니라 공용 inRetryWindow 를 쓰지 않는다 — 그 판정은 역행하면 ‘창 밖’ 이라 요청을 버리게 된다. 훑기 예외: test/leftover128.test.js)
+ */
+function edgeRetryExpired(x, now) {
+  if (now < x.at) x.at = now;
+  return now - x.at >= EDGE_RETRY_TTL_MS;
+}
 /** 옛 판 엣지용 — 꺼내면 지운다(시한이 지난 것은 싣지 않고 지운다). */
 export function takeEdgeRetries(agent, now = Date.now()) {
   const k = String(agent || '').toLowerCase();
   const out = [];
-  for (const [id, x] of RETRIES) { if (x.agent === k) { if (now - x.at < EDGE_RETRY_TTL_MS) out.push(id); RETRIES.delete(id); } }
+  for (const [id, x] of RETRIES) { if (x.agent === k) { if (!edgeRetryExpired(x, now)) out.push(id); RETRIES.delete(id); } }
   return out;
 }
 /**
@@ -803,8 +812,7 @@ export function pendingEdgeRetries(agent, now = Date.now(), keep = () => true) {
   const out = [];
   for (const [id, x] of RETRIES) {
     if (x.agent !== k) continue;
-    if (now < x.at) x.at = now; // 벽시계가 뒤로 갔다 — 지금부터 다시 센다(역행한 만큼 더 묵지 않게 · 요청을 버리지는 않는다)
-    if (now - x.at >= EDGE_RETRY_TTL_MS || !keep(id)) { RETRIES.delete(id); continue; }
+    if (edgeRetryExpired(x, now) || !keep(id)) { RETRIES.delete(id); continue; }   // 벽시계가 뒤로 갔으면 지금부터 다시 센다(edgeRetryExpired)
     out.push({ id, rq: x.rq, again: x.sent > 0, withTest: x.withTest === true });
     x.sent += 1; x.withTest = false;
   }

@@ -879,6 +879,15 @@ test('③ 반증 3회차 — 중앙 대기열: 엣지가 받았다고 알릴 때
   store.requestEdgeRetry('q-t5', A, T0); store.requestEdgeRetry('q-t6', A, T0 + 200 * SEC);
   assert.deepEqual(store.takeEdgeRetries(A, T0 + store.EDGE_RETRY_TTL_MS), ['q-t6'], '5분이 지난 q-t5 는 싣지 않는다');
   assert.deepEqual(queueOf(A), [], '실은 것도 · 지난 것도 지운다');
+  // 옛 엣지 갈래도 같은 판정(edgeRetryExpired) — 벽시계가 뒤로 가도 요청을 버리지 않고 싣는다 · 경계는 알림 갈래와 같다(5분 − 1 은 싣고 · 5분은 버린다)
+  store.requestEdgeRetry('q-t7', A, T0);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 - HOUR), ['q-t7'], '역행 — 싣는다');
+  assert.deepEqual(queueOf(A), []);
+  store.requestEdgeRetry('q-t8', A, T0);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 + store.EDGE_RETRY_TTL_MS - 1), ['q-t8'], '시한 바로 앞');
+  store.requestEdgeRetry('q-t9', A, T0);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 + store.EDGE_RETRY_TTL_MS), [], '시한 — 싣지 않고 지운다');
+  assert.deepEqual(queueOf(A), []);
 });
 
 test('③ 반증 3회차 — 엣지가 알린 ‘받은 다시 연결’ 정제(cleanRetryAck): 객체만 · 그 엣지가 지금 맡은 대상만 · 중앙이 만든 꼴의 표지만 · 상한', () => {
