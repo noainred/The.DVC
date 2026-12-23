@@ -138,32 +138,41 @@
       "x": 4560,
       "y": 2528
     },
-    "SplitMain.dc.html": {
+    "SplitFolder.dc.html": {
       "expand": "fill",
-      "h": 1200,
+      "h": 900,
       "page": "split",
-      "title": "S0. 개요 · 결정 표",
+      "title": "폴더를 고른 화면 (1440×900)",
       "w": 1440,
       "x": 0,
       "y": 0
     },
-    "Split.dc.html": {
+    "SplitAll.dc.html": {
       "expand": "fill",
-      "h": 1963,
+      "h": 900,
       "page": "split",
-      "title": "S1. 본 화면 — 왼쪽 폴더 · 오른쪽 고른 폴더의 자원",
+      "title": "처음 들어온 화면 (1440×900)",
       "w": 1440,
       "x": 0,
-      "y": 1500
+      "y": 1040
     },
     "SplitNarrow.dc.html": {
       "expand": "fill",
-      "h": 1800,
+      "h": 816,
       "page": "split",
-      "title": "S2. 400px",
+      "title": "400px",
       "w": 400,
-      "x": 1520,
-      "y": 1500
+      "x": 1560,
+      "y": 0
+    },
+    "SplitNarrowTree.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — 폴더 칸을 펼친 화면",
+      "w": 400,
+      "x": 2040,
+      "y": 0
     }
   },
   "createdOnFiles": {
@@ -184,10 +193,7 @@
     "nNew",
     "cRead",
     "cAsk",
-    "cRow",
-    "sRead",
-    "sAsk",
-    "sRow"
+    "cRow"
   ],
   "notes": {
     "nAsk": {
@@ -265,33 +271,6 @@
       "x": 0,
       "y": 2128,
       "text": "법인별로 나눠 보기 — 본 화면 · 법인 고르기 · 그 밖의 상태 · 400px"
-    },
-    "sRead": {
-      "fill": "blue",
-      "page": "split",
-      "size": 24,
-      "w": 420,
-      "x": 1520,
-      "y": 0,
-      "text": "읽는 순서\n\n1) 개요 · 결정 표(왼쪽)\n2) 아래의 S1 본 화면 · S2 400px\n\n분홍 점선 · 번호는 설명용 주석입니다. 구현하지 않습니다.\n\n이름 · 수치는 모두 예시입니다(실제 서버 · 폴더 이름은 쓰지 않았습니다)."
-    },
-    "sAsk": {
-      "fill": "pink",
-      "page": "split",
-      "size": 24,
-      "w": 420,
-      "x": 1520,
-      "y": 520,
-      "text": "컨펌 전입니다.\n\n결정 61 ~ 71 가운데 ‘제안’ 8줄은 제가 정한 것이라 바꾸라고 하시면 바꿉니다.\n\n추가 자료를 켠 모습 · 한 법인을 고른 모습 · 못 읽음 · 찾는 중은 아직 그리지 않았습니다. 방향을 정해 주시면 이어서 그립니다."
-    },
-    "sRow": {
-      "kind": "title1",
-      "maxW": 4000,
-      "page": "split",
-      "w": 240,
-      "x": 0,
-      "y": 1380,
-      "text": "좌우로 나눈 화면 — 본 화면 · 400px"
     }
   },
   "order": [
@@ -327,7 +306,7 @@
     },
     {
       "id": "split",
-      "name": "좌우로 나눈 화면 — 3판(컨펌 전)"
+      "name": "좌우로 나눈 화면 — 바뀐 뒤(컨펌 전)"
     }
   ],
   "title": "서비스 인벤토리 — vCenter 폴더 그대로"
