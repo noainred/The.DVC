@@ -108,7 +108,8 @@ export function nsLegacyDevLines(src, kind) {
  *      옵션을 정적으로 알 수 없는 것(위치 인자 $1 · "$@" · 풀리지 않는 배열 · 펼침 · concat · 목록 더하기 · 풀리지 않는 -o 값)을 **인자가 무엇이든** 모두 낸다.
  *   ② 저장소 시험 전체에서 BIND_ALLOWED_FILES(이 파일 · 표본 자료) 밖에 하나라도 있으면 실패(ossecDbg12I) · 이 파일 안의 묶기 줄은 정해 둔 줄뿐(ossecDbg17I 가 글자로 고정).
  *  mount 호출로 보는 것 — 셸: 낱말 mount(경로 접두 /bin · /sbin · /usr/(local/)(s)bin · 따옴표 "mount" · 'mount' · `mount` · $(command -v mount) · 그 값을 담은 셸 변수 $M) ·
- *   JS · 파이썬: 문자열 'mount'(같은 접두 · 백틱)나 그 값을 담은 이름이 목록([…] · (…))의 원소이거나 호출의 첫 인자일 때(뒤의 원소 · 둘째 인자가 인자다) ·
+ *   JS · 파이썬: 문자열 'mount'(같은 접두 · 백틱)나 그 값을 담은 이름이 목록([…] · (…))의 원소이거나 호출의 첫 인자일 때(뒤의 원소 · 둘째 인자가 인자다 —
+ *   괄호로 감싼 원소 · JS 펼침 ...[…] · ...이름 · 파이썬 풀기 *[…] · *이름 은 같은 파일의 대입으로 풀고, 못 풀면 옵션을 알 수 없다) ·
  *   'mount' 뒤에 + 가 이어지는 식(명령 글을 이어 붙임 — 옵션을 알 수 없다). 주석 줄(# · // · /* · *)은 보지 않는다.
  *  ⚠ 남는 것(정적 근사 — 정직 기록): 셸 함수 · 별칭이 mount 를 다른 이름으로 감싸 그 이름으로 묶기 옵션을 넘기는 꼴 · 실행 중에 만든 명령 이름(printf -v · 문자열 계산)은
  *   못 본다 — 그래서 하네스는 앞뒤로 호스트 장치를 견주는 단언(devState)을 함께 둔다. mount 가 아닌 도구(bwrap --dev-bind · systemd-nspawn --bind · docker -v)는 보지 않는다.
@@ -169,10 +170,12 @@ function judgeOpts(toks, vars, arrs, bareIds = false) {
     const raw = String(t).trim();
     if (!raw) continue;
     if (/^["']?\$(?:[@*1-9]|\{(?:[@*]|\d+)\})["']?$/.test(raw)) { unknown ||= `위치 인자 ${raw}`; continue; }
-    const arr = /^["']?\$\{([A-Za-z_][A-Za-z0-9_]*)\[[@*]\]\}["']?$/.exec(raw) || /^\.\.\.\s*([A-Za-z_$][\w$]*)$/.exec(raw) || (bareIds ? /^([A-Za-z_$][\w$]*)$/.exec(raw) : null);
+    // JS 펼침 ...[…] · 파이썬 풀기 *[…] · *(…) — 글자 목록이면 그 원소를 낱말로 본다(파이썬 *이름 은 아래 배열 풀기와 같다)
+    if (/^(?:\.\.\.|\*)\s*[[(]/.test(raw)) { words.push(...innerElems(raw.replace(/^(?:\.\.\.|\*)\s*/, ''))); continue; }
+    const arr = /^["']?\$\{([A-Za-z_][A-Za-z0-9_]*)\[[@*]\]\}["']?$/.exec(raw) || /^(?:\.\.\.|\*)\s*([A-Za-z_$][\w$]*)$/.exec(raw) || (bareIds ? /^([A-Za-z_$][\w$]*)$/.exec(raw) : null);
     if (arr && arrs.has(arr[1])) { for (const l of arrs.get(arr[1])) words.push(...l); continue; }
     if (arr && !/^[A-Za-z_$]/.test(raw)) { unknown ||= `풀리지 않는 배열 ${raw}`; continue; }
-    if (/^\.\.\./.test(raw)) { unknown ||= `펼침 ${raw.slice(0, 40)}`; continue; }
+    if (/^(?:\.\.\.|\*(?=[\w$(\[]))/.test(raw)) { unknown ||= `펼침 ${raw.slice(0, 40)}`; continue; }
     if (bareIds && /^[A-Za-z_$][\w$]*$/.test(raw)) { words.push(...(vars.has(raw) ? [...vars.get(raw)] : [raw])); continue; }
     const quoted = /^["']/.test(raw);
     for (const v of expand(raw, vars)) words.push(...(quoted ? [v] : v.split(/\s+/).filter(Boolean)));

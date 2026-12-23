@@ -635,6 +635,41 @@
     "want": true
   },
   {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 풀기 *[…]",
+    "text": "subprocess.run([\"mount\", *[\"--bind\"], \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 풀기 *이름(같은 파일의 대입)",
+    "text": "OPTS = [\"--bind\"]\nsubprocess.run([\"mount\", *OPTS, \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 풀기 *이름(못 풂)",
+    "text": "subprocess.run([\"mount\", *rest, t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 괄호로 감싼 원소",
+    "text": "subprocess.run([\"mount\", (\"--bind\"), \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — JS 펼친 글자 목록",
+    "text": "execFileSync('sudo', ['mount', ...['--rbind'], '/dev', rt]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 파이썬 풀기(묶기 아님)",
+    "text": "subprocess.run([\"mount\", *[\"-t\", \"tmpfs\"], \"tmpfs\", t])",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 파이썬 풀기 *이름(대입이 묶기 아님)",
+    "text": "TOPTS = [\"-t\", \"tmpfs\"]\nsubprocess.run([\"mount\", *TOPTS, \"tmpfs\", t])",
+    "want": false
+  },
+  {
     "note": "반증 16회차 I16-4 더함 — 음 — tmpfs(옵션이 글자)",
     "text": "M=\"$1\"; mount -t tmpfs -o size=64k,mode=0755 tmpfs \"$M\" && mount -o remount,ro \"$M\"",
     "want": false
