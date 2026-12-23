@@ -174,7 +174,7 @@ test('소스 스윕 — 작업자가 싣는 모듈에 진입점을 거치지 않
   const RAW = /\bfs\.(?:promises\.)?(writeFileSync|writeFile|appendFileSync|appendFile|mkdirSync|mkdir|renameSync|rename|unlinkSync|unlink|rmSync|rm|rmdirSync|copyFileSync|copyFile|chmodSync|chmod|chownSync|truncateSync|utimesSync|symlinkSync|linkSync|createWriteStream|mkdtempSync)\s*\(|\bnew\s+DatabaseSync\b|from\s+['"]node:child_process['"]|\bfs\.openSync\([^)]*,\s*['"][wa]/g;
   /** 아는 예외 — 파일 → { 호출 이름: 사유 }. 여기 없는 것이 나오면 실패한다(새 쓰기는 진입점을 거치게 하거나, 작업자가 부르지 않는 까닭을 적는다). */
   const KNOWN = {
-    'util/atomicWrite.js': '쓰기 진입점 — atomicWriteFileSync · atomicWriteFileAsync · preserveCorrupt · sweepStaleAsyncTmp 가 첫 문장에서 거절한다(아래에서 따로 확인)',
+    'util/atomicWrite.js': '쓰기 진입점 — atomicWriteFileSync · atomicWriteFileAsync · fileWriteProblem · preserveCorrupt · sweepStaleAsyncTmp 가 첫 문장에서 거절한다(아래에서 따로 확인)',
     'audit.js': { mkdirSync: 'appendLines — 첫 문장 refuseWorkerWrite 뒤', appendFileSync: 'appendLines — 첫 문장 refuseWorkerWrite 뒤', chmodSync: 'ensurePerms — appendLines 안에서만(거절 뒤)', unlinkSync: 'pruneAuditArchive — 첫 문장이 작업자면 0 을 돌려준다(v3.102 D12 보관 정리)' },
     'metrics/settings.js': { mkdirSync: 'saveMetricsSettings(저장) — 작업자는 읽기(loadMetricsSettings)만 부른다 · 권한 모델이 막는다' },
     'util/authGuard.js': { rmSync: '_resetForTest — 시험 전용' },
@@ -197,16 +197,16 @@ test('소스 스윕 — 작업자가 싣는 모듈에 진입점을 거치지 않
   // 진입점이 스스로 거절한다 — 함수마다 첫 실행 문장이 거절이다.
   const awText = g.get('util/atomicWrite.js');
   for (const [fn, guard] of [['export function atomicWriteFileSync(', 'refuseWorkerWrite(file)'], ['export async function atomicWriteFileAsync(', 'refuseWorkerWrite(file)'],
-    ['export function sweepStaleAsyncTmp(', 'if (inCollectWorker()) return 0'], ['export function preserveCorrupt(', 'if (inCollectWorker()) return null']]) {
+    ['export function fileWriteProblem(', "if (inCollectWorker()) return 'worker-read-only'"], ['export function sweepStaleAsyncTmp(', 'if (inCollectWorker()) return 0'], ['export function preserveCorrupt(', 'if (inCollectWorker()) return null']]) {
     const i = awText.indexOf(fn);
     assert.ok(i >= 0, `${fn} 가 있다`);
     const body = awText.slice(awText.indexOf('{\n', awText.indexOf(')', i + fn.length - 1)) + 1, i + 900).trim();
     assert.ok(body.startsWith(guard), `${fn.replace('export ', '')} 의 첫 문장이 작업자 거절이다(실제: ${body.slice(0, 60)})`);
   }
-  // atomicWrite 의 쓰기는 그 네 함수 안에만 있다(새 내보내기 함수가 거절 없이 쓰지 않게)
+  // atomicWrite 의 쓰기는 그 다섯 함수 안에만 있다(새 내보내기 함수가 거절 없이 쓰지 않게)
   const exported = [...awText.matchAll(/^export (?:async )?function (\w+)\(/gm)].map((m) => m[1]);
   const writers = exported.filter((n) => { const i = awText.indexOf(`function ${n}(`); const j = awText.indexOf('\nexport ', i + 1); return /\bfs\.(?:promises\.)?(write|append|mkdir|rename|unlink|rm|open|chmod)/.test(awText.slice(i, j < 0 ? undefined : j)); });
-  assert.deepEqual(writers.sort(), ['atomicWriteFileAsync', 'atomicWriteFileSync', 'preserveCorrupt', 'sweepStaleAsyncTmp']);
+  assert.deepEqual(writers.sort(), ['atomicWriteFileAsync', 'atomicWriteFileSync', 'fileWriteProblem', 'preserveCorrupt', 'sweepStaleAsyncTmp']);
   // SQLite 진입점 · 감사 로그 · 장비 신뢰 저장소
   const sq = stripComments(fs.readFileSync(path.join(SRC, 'util', 'sqliteOpen.js'), 'utf8'));
   assert.match(sq, /export function openSqlite\(db, opts = \{\}\) \{\s*if \(inCollectWorker\(\)\) \{\s*try \{ db\.close\(\); \}/, 'openSqlite 의 첫 문장 — 작업자면 닫고 던진다(PRAGMA 전)');

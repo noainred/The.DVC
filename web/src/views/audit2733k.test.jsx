@@ -244,6 +244,14 @@ describe('C5-01 VmCredManager — 저장 400 은 사유를 말하고 입력을 �
     unmount(rt);
   });
 
+  it('설정을 저장하는 동안(locked)은 저장 단추가 까닭을 말하며 잠기고, 자기 저장의 답이 올 때까지만 위 화면에 알린다 — 그 사이 화면에서 사라져도 답이 와야 푼다', async () => {
+    let done; const { rt } = await open(() => new Promise((ok) => { done = () => ok({ ok: true }); })); const save = () => btn(rt, (e) => /^VM별 계정 저장$|저장(하는)? 중…$/.test(textOf(e))); const told = []; rt.props = { ...rt.props, locked: true, onBusy: (b) => told.push(b) }; H.render(rt); expect(save().props.disabled).toBe(true); expect(textOf(save())).toBe('위 설정을 저장하는 중…');
+    rt.props = { ...rt.props, locked: false }; H.render(rt); expect(save().props.disabled).toBe(false); save().props.onClick(); await flush(); expect(told).toEqual([true]); done(); await flush(); expect(told.at(-1)).toBe(false); told.length = 0; save().props.onClick(); await flush(); unmount(rt); expect(told, '저장은 아직 돌고 있다').toEqual([true]); done(); await flush(); expect(told.at(-1)).toBe(false);
+    // 답이 온 뒤 목록을 다시 읽는 동안에는 풀려 있다 · 끊긴 저장도 푼다
+    let list; const slow = await open(() => Promise.resolve({ ok: true }), (n) => (n === 1 ? Promise.resolve(structuredClone(VMS)) : new Promise((ok) => { list = () => ok(structuredClone(VMS)); }))); const seen = []; slow.rt.props = { ...slow.rt.props, onBusy: (b) => seen.push(b) }; H.render(slow.rt); btn(slow.rt, (e) => textOf(e) === 'VM별 계정 저장').props.onClick(); await flush(); expect([slow.vmCalls(), seen]).toEqual([2, [true, false]]); list(); await flush(); expect(seen, '늦게 끝난 다시 읽기가 또 풀면, 그 사이 시작된 다음 저장의 잠금이 풀린다').toEqual([true, false]); unmount(slow.rt);
+    const cut = await open(() => Promise.reject(new Error('끊김'))); const heard = []; cut.rt.props = { ...cut.rt.props, onBusy: (b) => heard.push(b) }; H.render(cut.rt); btn(cut.rt, (e) => textOf(e) === 'VM별 계정 저장').props.onClick(); await flush(); expect(heard).toEqual([true, false]); expect(textOf(cut.rt.out)).toContain('오류: 끊김'); unmount(cut.rt);
+  });
+
   it('저장 200 + 비밀번호 폐기 → 다시 읽은 뒤에도 "저장했습니다"·폐기 안내가 남는다', async () => {
     const { rt, vmCalls } = await open(() => Promise.resolve({ ok: true, droppedSecrets: ['password'] }));
     btn(rt, (e) => textOf(e) === 'VM별 계정 저장').props.onClick(); await flush();
@@ -365,6 +373,93 @@ describe('C5-02 GPU 게스트 설정 — vCenter 목록 조회 실패', () => {
     expect(t).toContain('vCenter 목록을 읽지 못했습니다');
     expect(t).toContain('등록된 vCenter 가 없다는 뜻이 아닙니다');
     unmount(rt);
+  });
+});
+
+/* 2026-12-23 반증(재현): 설정 파일을 못 읽는 동안 연 화면은 빈 폼을 들고 있다 — 읽히게 되면 저장 잠금만 풀려, 그대로 저장하면 공용 계정 비밀번호가 지워지고 수집이 꺼졌다. */
+describe('GPU 게스트 설정 — 못 읽는 동안 채운 폼은 읽히면 저장된 값으로 다시 채운다', () => {
+  const SAVED = { enabled: true, collectMethod: 'guestops', pollIntervalMs: 120_000, vcenters: { vcA: { enabled: true, username: 'svc', password: '********' } } };
+  const EMPTY = { enabled: false, pollIntervalMs: 60_000, vcenters: {} };
+  const formUser = (rt) => all(rt, (e) => e.props?.vcenters && e.props?.onSavedShared)[0]?.props.vcenters.vcA?.username;
+  const saveBtn = (rt) => btn(rt, (e) => /설정 저장$/.test(textOf(e)));
+  const pick = async (rt, value) => { all(rt, (e) => typeof e.props?.onChange === 'function' && /이 포탈\(로컬 수집\)/.test(textOf(e)))[0].props.onChange({ target: { value } }); await flush(); };
+  const open = async (agent) => {
+    const S = { unread: true, vcFail: false, puts: [] };
+    const le = () => (S.unread ? { loadError: { readError: true, reason: '읽지 못했습니다(EACCES)' } } : {});
+    H.api.fetchJson = routes({
+      '/admin/gpu-guest/settings': () => Promise.resolve({ settings: structuredClone(S.unread ? EMPTY : SAVED), status: {}, ...le() }),
+      '/admin/gpu-guest/deploy/edge-a': () => Promise.resolve({ assigned: true, settings: structuredClone(S.unread ? EMPTY : SAVED), ...le() }),
+      '/admin/gpu-guest/deploy/agents': { agents: [{ agent: 'edge-a' }] },
+      '/admin/vcenters': () => (S.vcFail ? Promise.reject(new Error('/admin/vcenters -> 503')) : Promise.resolve({ vcenters: [{ id: 'vcA', name: 'vcA' }] })),
+    });
+    H.api.putJson = async (p, b) => { S.puts.push(b); return { ok: true, settings: structuredClone(b), status: {} }; };
+    const { default: GpuGuestSettings } = await import('./GpuGuestSettings.jsx');
+    const rt = mount(GpuGuestSettings, {}); await flush();
+    if (agent) { S.vcFail = true; all(rt, (e) => typeof e.props?.onChange === 'function' && /이 포탈\(로컬 수집\)/.test(textOf(e)))[0].props.onChange({ target: { value: agent } }); await flush(); S.vcFail = false; }
+    return { S, rt };
+  };
+  it('이 포탈 — 30초 조회가 폼을 다시 채운다 · 저장해도 계정과 켜짐이 남는다 · 읽은 뒤의 입력은 다음 조회가 덮지 않는다', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { S, rt } = await open('');
+      expect([formUser(rt), !!saveBtn(rt).props.disabled]).toEqual(['', true]);
+      vi.advanceTimersByTime(30_000); await flush(); expect(!!saveBtn(rt).props.disabled).toBe(true);
+      S.unread = false; vi.advanceTimersByTime(30_000); await flush();
+      expect([formUser(rt), !!saveBtn(rt).props.disabled]).toEqual(['svc', false]);
+      const on = () => all(rt, (e) => e.type === 'input' && e.props.type === 'checkbox')[0];
+      expect(on().props.checked).toBe(true); on().props.onChange({ target: { checked: false } }); await flush();
+      vi.advanceTimersByTime(30_000); await flush(); expect(on().props.checked).toBe(false);
+      saveBtn(rt).props.onClick(); await flush();
+      expect([S.puts.length, S.puts[0].enabled, S.puts[0].vcenters.vcA.username]).toEqual([1, false, 'svc']);
+      unmount(rt);
+    } finally { vi.useRealTimers(); }
+  });
+  it('원격 엣지 — vCenter 목록 안내의 ‘다시 읽기’ 로 풀려도 폼이 저장된 값으로 채워진다', async () => {
+    const { S, rt } = await open('edge-a');
+    expect([formUser(rt) || '', !!saveBtn(rt).props.disabled]).toEqual(['', true]);
+    S.unread = false; btn(rt, (e) => textOf(e) === '다시 읽기').props.onClick(); await flush();
+    expect([formUser(rt), !!saveBtn(rt).props.disabled]).toEqual(['svc', false]);
+    unmount(rt);
+  });
+  it('손상된 배포 사본에 저장한 뒤의 입력은 다음 조회가 덮지 않는다 · 대상 전환의 조회가 실패했으면 다음 조회가 폼을 채운다', async () => {
+    const { S, rt } = await open(''); const bad = { reason: '손상', readError: false }; let kind = 'corrupt'; const base = H.api.fetchJson;
+    H.api.fetchJson = (p) => (/deploy\/edge-a$/.test(p) ? Promise.resolve({ assigned: true, settings: structuredClone(kind === 'corrupt' ? EMPTY : S.puts[0]), ...(kind === 'corrupt' ? { loadError: bad } : {}) }) : base(p));
+    S.unread = false; S.vcFail = true; await pick(rt, 'edge-a'); S.vcFail = false; const again = btn(rt, (e) => textOf(e) === '다시 읽기').props.onClick;
+    expect(!!saveBtn(rt).props.disabled, '손상은 저장이 해제 길이다').toBe(false); saveBtn(rt).props.onClick(); await flush(); expect(S.puts.length).toBe(1); kind = '';
+    const on = () => all(rt, (e) => e.type === 'input' && e.props.type === 'checkbox')[0]; const was = on().props.checked; on().props.onChange({ target: { checked: !was } }); await flush(); again(); await flush(); expect(on().props.checked, '저장 뒤의 입력').toBe(!was); unmount(rt);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const o = await open(''); o.S.unread = false; vi.advanceTimersByTime(30_000); await flush(); expect(formUser(o.rt)).toBe('svc'); await pick(o.rt, 'edge-a');
+      const ok = H.api.fetchJson; H.api.fetchJson = (p) => (p === '/admin/gpu-guest/settings' ? Promise.reject(new Error('503')) : ok(p)); await pick(o.rt, ''); expect(formUser(o.rt), '전제 — 조회 실패').toBeUndefined();
+      H.api.fetchJson = ok; vi.advanceTimersByTime(30_000); await flush(); expect(formUser(o.rt)).toBe('svc'); unmount(o.rt);
+    } finally { vi.useRealTimers(); }
+  });
+  /* 2026-12-23 반증(재현): 저장의 답을 기다리는 사이 다른 엣지를 고르면, 늦은 답이 폼을 앞 엣지의 값으로 되돌렸다(공용 비밀번호가 지워졌다). 답을 뒤처리하는 고침은 되돌아온 화면 · 그 사이의 입력에서 다시 어긋나, 저장하는 동안 화면을 잠근다. */
+  it('저장하는 동안 설정 대상과 입력 칸이 잠긴다 — 답이 오면 풀리고 저장된 값이 보인다 · 실패 · 던짐에도 풀리고 입력은 남는다', async () => {
+    const { rt } = await open(''); let release; const lock = () => all(rt, (e) => e.type === 'fieldset')[0]; const inside = (pred) => all({ out: lock() }, pred).length;
+    H.api.putJson = (p, b) => new Promise((ok, no) => { release = (r) => (r instanceof Error ? no(r) : ok(r || { ok: true, settings: structuredClone(b), status: {} })); });
+    await pick(rt, 'edge-a'); await pick(rt, ''); expect([!!lock().props.disabled, lock().props.style.minWidth]).toEqual([false, 0]);
+    // 잠금 안에 대상 고르기 · 전역 칸 · 공용 계정 표가 모두 있다
+    expect(inside((e) => typeof e.props?.onChange === 'function' && /이 포탈\(로컬 수집\)/.test(textOf(e)))).toBeGreaterThan(0); const inputs = all(rt, (e) => e.type === 'input' && typeof e.props.onChange === 'function' && e.props.type !== 'search').length; expect(inside((e) => e.type === 'input')).toBe(inputs); expect(inputs).toBeGreaterThan(5);
+    const user = () => all(rt, (e) => e.type === 'input' && e.props.placeholder === 'root')[0]; const typeIt = async (v) => { user().props.onChange({ target: { value: v } }); await flush(); };
+    for (const [reply, shown] of [[null, 'n1'], [{ ok: false, reason: '설정 파일을 읽지 못했습니다' }, 'n2'], [new Error('끊김'), 'n3']]) { await typeIt(shown); saveBtn(rt).props.onClick(); await flush(); expect(lock().props.disabled).toBe(true); release(reply); await flush(); expect([!!lock().props.disabled, user().props.value]).toEqual([false, shown]); }
+    expect(textOf(rt.out)).toContain('오류: 끊김'); unmount(rt);
+  });
+  it('설정 저장과 VM 계정 저장은 겹치지 않는다 — 겹치면 늦게 온 답이 수집 방식을 앞 값으로 되돌린다(반증 재현): 한쪽이 도는 동안 다른 쪽 저장이 잠긴다', async () => {
+    const { rt } = await open(''); let release; H.api.putJson = (p, b) => new Promise((ok) => { release = () => ok({ ok: true, settings: structuredClone(b), status: {} }); }); await pick(rt, 'edge-a'); await pick(rt, '');
+    const mgr = () => all(rt, (e) => e.props?.vcenters && e.props?.onSavedShared)[0].props; expect(mgr().locked).toBe(false); saveBtn(rt).props.onClick(); await flush(); expect(mgr().locked).toBe(true); release(); await flush(); expect(mgr().locked).toBe(false);
+    const btns = () => all(rt, (e) => e.type === 'button' && /설정 저장$|^VM별 계정을 저장하는 중…$/.test(textOf(e))); const saves = () => btns().map((e) => !!e.props.disabled); const free = saves(); const locked = () => !!all(rt, (e) => e.type === 'fieldset' && 'disabled' in e.props)[0].props.disabled; expect([free.length, locked()]).toEqual([2, false]); mgr().onBusy(true); await flush(); expect(saves()).toEqual([true, true]); expect(btns().map(textOf)).toEqual(Array(2).fill('VM별 계정을 저장하는 중…')); expect(locked(), '설정 대상을 바꿨다 돌아오면 잠금이 풀렸다').toBe(true); mgr().onBusy(false); await flush(); expect(saves()).toEqual(free); expect(locked()).toBe(false); unmount(rt);
+  });
+  it('다른 대상을 거쳐 막 돌아왔는데 VM 계정 저장의 답이 먼저 오면, 저장 전에 떠난 조회로 폼을 채우지 않는다', async () => {
+    const { S, rt } = await open(''); S.unread = false; await pick(rt, 'edge-a'); await pick(rt, ''); const mgr = () => all(rt, (e) => e.props?.vcenters && e.props?.onSavedShared)[0].props; const late = mgr().onSavedShared; expect(mgr().collectMethod).toBe('guestops');
+    await pick(rt, 'edge-a'); const base = H.api.fetchJson; let first; let n = 0; H.api.fetchJson = (p) => { if (p !== '/admin/gpu-guest/settings') return base(p); n += 1; if (n > 1) return Promise.resolve({ settings: { ...structuredClone(SAVED), collectMethod: 'auto' }, status: {} }); return new Promise((ok) => { first = () => ok({ settings: structuredClone(SAVED), status: {} }); }); };
+    await pick(rt, ''); late('auto'); await flush(); first(); await flush(); expect([n, mgr().collectMethod]).toEqual([2, 'auto']); unmount(rt);
+  });
+  it('VM 계정을 저장하며 수집 방식이 자동으로 올라가면 폼의 그 칸도 맞춘다 · 그 사이 대상을 바꿨으면 건드리지 않는다', async () => {
+    const { S, rt } = await open(''); S.unread = false; await pick(rt, 'edge-a'); await pick(rt, ''); const mgr = () => all(rt, (e) => e.props?.vcenters && e.props?.onSavedShared)[0].props;
+    const before = mgr().collectMethod; expect(before).not.toBe('auto'); const late = mgr().onSavedShared; mgr().onSavedShared('auto'); await flush(); expect([mgr().collectMethod, formUser(rt)]).toEqual(['auto', 'svc']);
+    saveBtn(rt).props.onClick(); await flush(); expect(S.puts.at(-1).collectMethod).toBe('auto');
+    await pick(rt, 'edge-a'); late('auto'); await flush(); expect(mgr().collectMethod).toBe(before); unmount(rt);
   });
 });
 

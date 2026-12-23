@@ -13,6 +13,11 @@ export async function testSavedOs(s0, { by = '' } = {}) {
   if (!a.ok) return { ok: false, kind: 'auth-unresolved', reason: a.error };
   if (a.authKind === 'none') return { ok: false, kind: 'no-secret', reason: '인증 수단이 없습니다 — 키를 고르거나 비밀번호를 입력하세요.' };
   const r = await testOnce(s0, a);
+  // 서버 자기 비밀번호로 성공했다 — 그 비밀번호의 정지를 푼다(키만 있는 계정 + 비밀번호 고정처럼 스토리지 수집이 허용되지 않은 서버는 ‘지금 수집’ 으로 풀 수 없었다 — 재현). 기록의 자격이 다르면 그대로다(authGuard notMine).
+  if (r.ok && a.authKind === 'password' && !(a.accountId && a.secretVersion != null)) {
+    const { bmstorNoteManualAuth } = await import('../../bmstor/poller.js');
+    bmstorNoteManualAuth({ ...s0, username: a.username, password: a.password }, { ok: true, feature: 'conn-test' });
+  }
   if (a.keyFingerprint || a.accountId) {
     const { noteCredOutcome } = await import('../../sshaccess/outcome.js');
     noteCredOutcome({ ...s0, keyFingerprint: a.keyFingerprint, keyName: a.keyName, credAccountId: a.accountId, credAccountName: a.accountName, ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) },

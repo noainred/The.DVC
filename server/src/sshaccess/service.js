@@ -94,7 +94,7 @@ function publicServer(s, { accById, keyById }) {
   return {
     id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, vcenterId: t(s.vcenterId), agent: t(s.agent), enabled: s.enabled !== false,
     username: usernameOf(s, acc), accountName: acc ? acc.name : '', accountMissing: !!ea.accountId && (ea.source === 'own' || ea.source === 'os' || ea.source === 'corp') && !acc,
-    keyMode: t(s.keyRef) ? 'pinned' : (effKey ? 'corp-default' : (s.osAuth === 'password' || s.password || (acc && acc.password) ? 'password' : 'none')),
+    keyMode: t(s.keyRef) ? 'pinned' : (effKey ? 'corp-default' : (s.osAuth === 'password' || s.password || s.vaultIssue || (acc && acc.password) ? 'password' : 'none')),
     // v3.24 계층: os(서버 OS 종류) · source(own 따로 정함 · os/corp 물려받음 · none) · inherit(승인 상태) · pending(지정은 있는데 승인 없음/주소 바뀜) · mismatch(법인 단계 계정 OS 다름)
     os: SERVER_OS.includes(s.os) ? s.os : '', source: ea.source, level: ea.level || '', pending: !!ea.pending, mismatch: !!ea.mismatch,
     via: ea.via === 'winrm' ? 'winrm' : 'ssh', viaPort: ea.via === 'winrm' ? (ea.port || null) : null,   // v3.25(3단계) — 물려받은 Windows 단계 지정의 접속 방식
@@ -103,7 +103,8 @@ function publicServer(s, { accById, keyById }) {
     detectedOs: detectedOsOf(s),
     keyId: effKey || '', keyName: key ? key.name : '', keyFingerprint: key ? key.fingerprint : '', keyMissing: !!effKey && !key,
     keyStatus: key ? key.status : '', keyFeatures: key ? (Array.isArray(key.features) ? [...key.features] : null) : null, placementIssue: placement || '',
-    hasPassword: !!s.password, passwordPinned: s.osAuth === 'password',
+    hasPassword: !!s.password || !!s.vaultIssue, passwordPinned: s.osAuth === 'password',
+    vaultIssue: s.vaultIssue || '',   // 키볼트: 저장된 비밀번호를 못 읽음(비밀 아닌 코드) — 접속하지 않는다
     // 화면이 키 고르기 때 그대로 돌려보낸다(낡은 화면에서 고른 키를 바뀐 접속처에 묶지 않게 — 점검 A-8).
     addr: regAddrOf(s),
     inheritKey: inheritKeyOf(s),   // v3.24 반증 F8: 승인 때 화면이 돌려보낸다(주소 · 포트 · OS · 법인 — 본 뒤 바뀌었으면 409)
@@ -263,8 +264,9 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
   if (once.length > 1024) return { ok: false, code: 'bad-password', reason: '비밀번호가 너무 깁니다.' };
   let auth;
   if (once) {
-    const r0 = REFS.resolveOsAuth({ ...s, keyRef: '', osAuth: 'password' }, { feature: 'conn-test' });
-    auth = { username: r0.ok ? r0.username : (t(s.username) || 'root'), password: once, authKind: 'password-once' };
+    const r0 = REFS.onceLoginOf(s);   // 저장된 비밀번호는 쓰지 않는다 — 못 읽어도(키볼트) 이 서버에 정한 계정 이름으로
+    if (!r0.ok) return { ok: false, code: r0.code, status: 409, reason: r0.error };
+    auth = { username: r0.username, password: once, authKind: 'password-once' };
   } else {
     const r0 = REFS.resolveOsAuth(s, { feature: 'conn-test' });
     if (!r0.ok) return { ok: false, code: r0.code, status: 409, reason: r0.error };
@@ -396,7 +398,7 @@ export async function approveInbox({ relPath, fingerprint = '', sha = '', name, 
   if (!r.ok) return r;
   const rm = INB.removeInboxFile(relPath, { expectSha: rd.sha });
   ST.addEvent({ kind: 'inbox-approved', corp: owner.corp.id, target: r.key.name, by, detail: `${r.key.fingerprint}${rm.ok ? '' : ' · 평문 파일 삭제 실패'}` });
-  return { ok: true, key: r.key, plaintextRemoved: !!rm.ok, ...(rm.ok ? {} : { plaintextLeft: true, removeError: rm.reason }) };
+  return { ok: true, key: r.key, ...(r.restored ? { restored: true } : {}), plaintextRemoved: !!rm.ok, ...(rm.ok ? {} : { plaintextLeft: true, removeError: rm.reason }) };
 }
 
 /** 지우기 — 사람이 본 파일(sha)과 같을 때만(그 사이 바뀐 파일을 보지 않고 지우지 않게 — 점검 C-6). */
@@ -552,7 +554,7 @@ async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = fal
     a = { ok: true, username: candidate.username, password: candidate.password, authKind: 'password' };
   } else {
     // v3.25 3단계 반증 F4: WinRM 으로 확인하면 비밀번호로 해석한다(키 + 비밀번호 계정에서 키를 고르면 WinRM 확인이 늘 실패했다)
-    a = REFS.resolveOsAuth({ ...s, keyRef: '', credRef: accountId, osAuth: auth === 'password' || via === 'winrm' ? 'password' : '', inherit: undefined, password: '' }, { feature: 'conn-test', ignoreAccountStop });
+    a = REFS.resolveOsAuth({ ...s, keyRef: '', credRef: accountId, osAuth: auth === 'password' || via === 'winrm' ? 'password' : '', inherit: undefined, password: '', vaultIssue: '' }, { feature: 'conn-test', ignoreAccountStop });
     if (!a.ok) return { ok: false, kind: a.code, reason: a.error };
     if (a.authKind === 'none') return { ok: false, kind: 'no-secret', reason: '이 공통 계정에는 키 · 비밀번호가 없습니다.' };
   }
@@ -690,7 +692,7 @@ export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = 
     if (typeof ek !== 'string' || ek !== inheritKeyOf(s)) return { ok: false, code: 'moved', status: 409, reason: `${s.name || s.host} 의 OS 종류 · 법인이 화면과 다릅니다 — 화면을 다시 읽으세요.` };
     if (!clearOwn && hasOwnCred(s)) return { ok: false, code: 'has-own', status: 409, reason: `${s.name || s.host} 는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 승인하세요.` };
     // 승인 뒤 쓸 계정(시뮬레이션 — 승인 칸만 세운 사본으로 같은 판정)
-    const sim = { ...s, keyRef: clearOwn ? '' : s.keyRef, credRef: clearOwn ? '' : s.credRef, osAuth: clearOwn ? '' : s.osAuth, password: clearOwn ? '' : s.password, inherit: { key: inheritKeyOf(s) } };
+    const sim = { ...s, keyRef: clearOwn ? '' : s.keyRef, credRef: clearOwn ? '' : s.credRef, osAuth: clearOwn ? '' : s.osAuth, password: clearOwn ? '' : s.password, vaultIssue: clearOwn ? '' : s.vaultIssue, inherit: { key: inheritKeyOf(s) } };
     const ef = REFS.effectiveAccountOf(sim);
     targets.push({ s, ef });
   }

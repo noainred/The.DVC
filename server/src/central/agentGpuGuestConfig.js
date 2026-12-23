@@ -13,15 +13,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, fileWriteProblem, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
-import { mergeGpuGuestSettings, redactGpuGuestSettings, gpuGuestNonDefaultPatch } from '../gpu/settings.js';
+import { mergeGpuGuestSettings, guestSecretSlots, redactGpuGuestSettings, gpuGuestNonDefaultPatch } from '../gpu/settings.js';
 // v2.743(RECENT-01): 대소문자 중복을 합칠 때 남길 키의 근거(엣지 실제 이름) — 중복이 있을 때만 읽는다(edgeNameEvidence).
 import { listAgentTokens } from './agentTokens.js';
 import { getAllGpuGuestDiag } from './gpuGuestDiag.js';
 import { loadCollectors } from '../collector/registry.js';
 import { agentKeyOf } from '../util/agentKey.js';
 import { makeSettingsLoadError } from '../util/settingsLoadError.js'; // v2.727(감사 D-01): 손상 → 설정 pull 503(v2.631 규약)
+import { openProblem } from '../util/fileMissing.js';
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileRead.js';   // 103회차 F14: 읽기 오류 ≠ 손상
 import { parseJsonObject } from '../util/jsonObject.js'; // v3.17.2: 객체가 아닌 JSON(수 · 글자 · 배열)은 깨진 JSON 과 같이 — 손상 보존 경로로
 
@@ -37,6 +39,8 @@ let byAgent = Object.create(null); // agent -> gpuGuestSettings(전체 병합 �
  *   관리자 저장(persist)만 해제한다. confirm 은 지금 메모리 값(손상이면 빈 맵)을 그대로 쓴다.
  */
 const _loadErr = makeSettingsLoadError(() => FILE, { label: 'GPU 게스트 수집 배포(엣지별)', confirm: () => persist() });
+/** 지금 이 파일에 쓸 수 없는 이유(없으면 null) — 파일 크기만큼 실제로 써 본다(일괄 비밀번호 변경이 엣지 담당 VM 을 바꾸기 전에 묻는다). */
+export function gpuGuestConfigFileRefusal() { const c = fileWriteProblem(FILE); return c ? { status: 503, code: 'registry-write-failed', reason: `엣지로 보내는 게스트 계정 설정 파일(central-agent-gpu-guest.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` } : null; }
 /** 배포 파일을 못 읽었으면 { at, reason }, 읽었으면 null — 라우트가 pull 응답 전에 본다. 파일이 없고 보존본만 있으면 오류다. */
 export function gpuGuestConfigLoadError() { refreshIfReadError(); if (!_loadErr.get() && !fs.existsSync(FILE)) _loadErr.missing(); return _loadErr.get(); }
 /**
@@ -170,10 +174,13 @@ function resolveFoldOf(k) {
  */
 const _reader = makeJsonFileReader(() => FILE, { parse: (t) => t, preserve: false, tag: 'gpu-guest-deploy' });
 function refreshIfReadError() { if (_loadErr.get()?.readError) loadFromDisk(); }
-function assertWritable() {
-  if (!_loadErr.get()?.readError) return;
-  throw Object.assign(new Error('GPU 게스트 수집 배포 파일(central-agent-gpu-guest.json)을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류이고 원본(엣지별 비밀번호 포함)은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽고, 읽히면 저장이 다시 열립니다).'), { status: 409, code: 'settings-unreadable', readError: true });
+/** 지금 저장할 수 없는 이유(409) 또는 null — 읽지 못한 상태이거나, 읽어 둔 뒤 권한이 바뀌어 지금은 열리지 않는다(저장이 못 푼 암호문을 확인할 수 없다 — security/keepSealed.js). 라우트가 먼저 묻는다(전역 오류 처리기는 사유를 싣지 않는다). */
+export function gpuGuestConfigWriteRefusal() {
+  refreshIfReadError();
+  if (!_loadErr.get()?.readError && !openProblem(FILE)) return null;
+  return { ok: false, status: 409, code: 'settings-unreadable', readError: true, reason: 'GPU 게스트 수집 배포 파일(central-agent-gpu-guest.json)을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류이고 원본(엣지별 비밀번호 포함)은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽고, 읽히면 저장이 다시 열립니다).' };
 }
+function assertWritable() { const r = gpuGuestConfigWriteRefusal(); if (r) throw Object.assign(new Error(r.reason), r); }
 function loadFromDisk() {
 const rr = _reader.read();
 if (rr.kind === 'read-error') { _loadErr.readError(rr.error, { retryMs: READ_RETRY_MS }); byAgent = Object.create(null); return; }
@@ -181,9 +188,7 @@ try {
   if (rr.kind === 'ok') {
     const raw = openSecretsDeep(parseJsonObject(rr.value));
     // 이름 근거는 대소문자 중복이 있을 때만 읽는다(등록부·토큰 파일을 매 기동 끌어오지 않게).
-    const keys = raw && typeof raw === 'object' ? Object.keys(raw) : [];
-    const hasDup = new Set(keys.map((k) => k.toLowerCase())).size < keys.length;
-    const folded = foldCaseDuplicateGpuGuest(raw, hasDup ? edgeNameEvidence() : {});
+    const folded = foldCaseDuplicateGpuGuest(raw, hasCaseDup(raw) ? edgeNameEvidence() : {});
     byAgent = Object.assign(Object.create(null), folded.map);
     if (folded.merged.length) _foldReport = { at: Date.now(), groups: folded.merged };
     const BY = { authenticated: '엣지 인증 이름과 같은 키', registry: '수집 서버 등록부 이름과 같은 키', older: '이름 근거가 없어 먼저 있던 키' };
@@ -202,10 +207,17 @@ try {
 }
 loadFromDisk();
 
+function hasCaseDup(map) { const k = Object.keys(map || {}); return new Set(k.map((x) => x.toLowerCase())).size < k.length; }
+/**
+ * 비밀 칸 — 엣지마다 게스트 설정과 같은 모양이다. 대소문자만 다른 사본이 있는 옛 파일은 **로더와 같은 함수로 봉인된 채 합친 뒤** 낸다:
+ *   칸마다 따로 고르면 로더와 다른 값이 남는다(재현 — 계정 이름은 옛 사본, 비밀번호는 최근 사본에 있던 것을 옛 비밀번호로 남겼다). 합치는 판정은 값이 비었는가와 계정 이름만 본다 — 봉인문이어도 답이 같다.
+ */
+function* secretSlots(map) { for (const [agent, s] of Object.entries(hasCaseDup(map) ? foldCaseDuplicateGpuGuest(map).map : map || {})) yield* guestSecretSlots(s, agent.toLowerCase()); }
+
 function persist() {
   assertWritable();   // 103회차 F14: 읽기 오류 중에는 '기본값으로 확정' · 관리자 저장도 원본 자리를 덮지 않는다
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(byAgent)), { mode: 0o600 }); // 암호화 모드면 password 봉인(복제 — byAgent 평문 유지)
+  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(keepLostSeals(FILE, byAgent, secretSlots))), { mode: 0o600 }); // 암호화 모드면 password 봉인(복제 — byAgent 평문 유지) · 못 연 암호문은 그대로
   _loadErr.ok(); // v2.727(D-01): 관리자 저장이 로드 오류를 푼다(settingsLoadError 규약)
 }
 
@@ -226,15 +238,16 @@ export function getAssignedGpuGuest(agent) {
 export function setAssignedGpuGuest(agent, partial, dropped = []) {
   const a = cleanAgent(agent);
   if (!a) return null;
-  refreshIfReadError(); assertWritable();   // 103회차 F14: 메모리(빈 배정)를 바꾸기 전에 거절
+  assertWritable();   // 103회차 F14: 메모리(빈 배정)를 바꾸기 전에 거절
   // 39회차 R2(반증)는 '손상 중 저장이 다른 엣지 배포를 지운다' 를 지적했지만, 전체 점검 18회차 B-3 결정(엣지는 로컬 값을 유지해 파괴적이지 않다 —
   //   관리자 저장이 손상을 푼다)과 충돌해 바꾸지 않았다(사용자 결정 사항 — audits.md 39회차 남긴 것).
   const k = agentKeyOf(byAgent, a) ?? a;
   const cur = byAgent[k] || {};
   const next = mergeGpuGuestSettings(cur, partial || {}, dropped);
   next._updatedAt = Date.now();
+  const had = Object.hasOwn(byAgent, k); const was = byAgent[k];
   byAgent[k] = next;
-  persist();
+  try { persist(); } catch (e) { if (had) byAgent[k] = was; else delete byAgent[k]; throw e; }   // 파일에 못 썼으면 메모리도 앞의 것으로 — 남겨 두면 저장된 것으로 읽힌다(일괄 비밀번호 변경의 ‘저장하지 못한 서버’ 판정)
   resolveFoldOf(k); // v2.744(회귀 검토 GI-R2): 디스크 쓰기가 성공한 뒤에만(실패면 표지를 남긴다)
   return next;
 }

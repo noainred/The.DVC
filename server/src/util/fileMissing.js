@@ -24,3 +24,8 @@ import fs from 'node:fs';
 export function fileMissing(file) {
   try { fs.statSync(file); return false; } catch (e) { return e?.code === 'ENOENT'; }
 }
+
+/** 지금 읽기로 열리는가 — 열리거나 없으면(ENOENT) '', 아니면 오류 코드. SQLite 파일에는 쓰지 않는다(열었다 닫으면 잠금이 풀린다 — util/atomicWrite.js fileWriteProblem). */
+export function openProblem(file) {
+  try { fs.closeSync(fs.openSync(file, 'r')); return ''; } catch (e) { return e?.code === 'ENOENT' ? '' : String(e?.code || 'read-error').slice(0, 32); }
+}

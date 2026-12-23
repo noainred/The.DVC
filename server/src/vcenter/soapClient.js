@@ -12,6 +12,7 @@
 
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { inferGpuMemGB } from '../gpu/gpuModelMem.js';
+import { fetchMarked } from '../util/notSent.js';
 import tls from 'node:tls';
 import { config } from '../config.js';
 import { loadMetricsSettings } from '../metrics/settings.js';
@@ -216,7 +217,7 @@ export class VimSoapClient {
   // v3.54: soapVersion — 이 호출만의 vSphere API 판(예: '8.0.2.0' — guestDetailedData). 형식이 아니면 기본 판. 다른 호출은 그대로 8.0.0.1.
   async #call(body, { ignoreExternal = false, isLogin = false, timeoutMs = null, soapVersion = null } = {}) {
     const perCall = effectiveRequestTimeoutMs(this.vc?.timeoutMs, 30_000);
-    const res = await fetch(this.url, {
+    const res = await fetchMarked(this.url, {   // 이미 나간 요청의 오류를 ‘보내지 않음’ 으로 읽지 않게(util/notSent.js)
       method: 'POST',
       redirect: NO_REDIRECT, // v2.620 SEC2620-01: Login 본문(비밀번호)을 3xx 로 다른 곳에 다시 보내지 않는다
       dispatcher: vcDispatcher, // vCenter 전용 TLS 정책 — 전역 디스패처 오염 제거(감사 C1/C3)
@@ -288,8 +289,10 @@ export class VimSoapClient {
     return this.sc;
   }
 
-  async login() {
+  /** @param {{onAsk?:()=>void}} [o] onAsk — 비밀번호가 실린 Login 을 보내기 직전에 부른다(그 앞의 조회에서 끝나면 부르지 않는다 — pwrotate/chEsxi.js 가 ‘보냈는가’ 를 가른다) */
+  async login({ onAsk = null } = {}) {
     if (!this.sc) await this.retrieveServiceContent();
+    onAsk?.();
     await this.#call(
       `<Login xmlns="urn:vim25"><_this type="SessionManager">${this.sc.sessionManager}</_this>` +
       `<userName>${esc(this.vc.username)}</userName><password>${esc(this.vc.password)}</password></Login>`,

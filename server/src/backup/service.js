@@ -15,6 +15,7 @@ import { config, currentVersion } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { createYielder } from '../util/timeSlice.js';
 import { redactEnvSecrets, mergeRedactedEnv, pinHostSecurityEnv } from '../util/envRedact.js';
+import { keyStoreNow } from './keyStoreNow.js';
 import { KEY_FILE_NAME, redactKeyStoreText, mergeRedactedKeyStore } from '../bmusage/onboard/keyBundle.js'; // 7b: 번들의 SSH 키 저장소 가림 · 복원 병합 // v2.538: 번들의 .env 에서 키·토큰 제거
 import { getAllAgentConfigs } from '../central/agentConfig.js';
 import { isRegisteredStateFile } from '../util/stateFiles.js'; // v2.613 PERSIST2613-01·08: 헬퍼가 만든 상태 파일은 스스로 등록한다
@@ -619,13 +620,12 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     }
     // 7b: 번들의 SSH 키 저장소는 개인키 · 비밀번호가 가려져 있다 — 지금 파일의 같은 키(지문) · 같은 계정(id)으로 되살리고, 못 살리는 키는 뺀다.
     if (base === KEY_FILE_NAME) {
-      let cur = ''; let curErr = '';
-      try { cur = fs.readFileSync(path.join(CONFIG_DIR, base), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') curErr = String(e?.code || 'read-error').slice(0, 32); }
-      // 79회차 반증(재현): 지금 파일의 **읽기 오류**(EACCES · EIO)를 '없음' 으로 보고 합쳐, 번들의 키(개인키가 가려진)를 전부 빼고 지금 봉인본(유일한 사본) 자리에 빈 저장소를 예약했다.
-      //   읽기 오류면 이 파일은 복원하지 않는다(지금 파일 그대로) — 권한 · 디스크를 바로잡은 뒤 다시 복원하면 된다.
-      if (curErr) { failed.push({ file: base, reason: `지금 SSH 키 저장소를 읽지 못해(${curErr}) 복원하지 않았습니다 — 번들에는 개인키가 없어 지금 파일(봉인본 — 유일한 사본)과 합쳐야 합니다. 파일 권한 · 소유자 · 디스크를 확인한 뒤 다시 복원하세요.` }); continue; }
-      const m = mergeRedactedKeyStore(String(content0), cur);   // 저장된 값(봉인 그대로)을 옮겨 붙인다 — 복호 · 재봉인 없음
-      content = m.text;
+      // 79회차 반증(재현): 읽기 오류(EACCES · EIO)를 '없음' 으로 보고 합치면 개인키가 가려진 키만 남은 파일이 지금 봉인본(유일한 사본) 자리에 예약됐다 — 손상 · 보존본만 남은 상태도 같다(판정 keyStoreNow 하나 · 적용할 때도 같은 함수).
+      const { text: cur, issue } = keyStoreNow(CONFIG_DIR);
+      if (issue) { failed.push({ file: base, reason: issue }); continue; }
+      // 여기서 합치는 것은 안내(되살리지 못할 것 · 남길 것)를 위해서다 — **예약에는 번들의 가림 표지를 그대로** 싣고, 실제로 합치는 것은 적용할 때 한 번이다(stagedRestore reconcileForApply).
+      //   합친 결과를 실으면 예약할 때의 비밀번호가 번들의 값처럼 굳어, 재시작 전에 사람이 바꾼 비밀번호를 옛 값으로 되돌렸다(재현 — 옛 비밀번호가 다시 나가 거부됐다).
+      const m = mergeRedactedKeyStore(String(content0), cur);
       envDropped.push(...m.dropped.slice(0, 64).map((d) => `${base}:${d}`));   // 되살리지 못한 키 · 계정 비밀(.env 키를 못 살렸을 때와 같은 칸)
       keysKept.push(...(m.kept || []).slice(0, 64));   // 7b 반증 F13: 백업 뒤 등록한 키 · 계정은 지우지 않고 남겼다(번들에 개인키가 없어 되살릴 수 없으므로)
     }
@@ -657,6 +657,7 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     const pv = reconcileAgentTokensText(toStage['central-agent-tokens.json'], cur);
     if (pv.revived.length) warnings.push({ file: 'central-agent-tokens.json', reason: `재시작 때 백업에만 있는 엣지 토큰 ${pv.revived.length}개(${pv.revived.slice(0, 10).join(', ')}${pv.revived.length > 10 ? ' …' : ''})가 되살아납니다 — 같은 엣지의 현재 토큰은 유지됩니다. 백업 이후 폐기한 토큰이면 재시작 뒤 다시 폐기하세요.` });
   }
+  if (toStage[KEY_FILE_NAME] != null) warnings.push({ file: KEY_FILE_NAME, reason: '재시작 때 그 시점의 SSH 키 · 공통 계정과 합칩니다(백업에는 개인키 · 비밀번호가 없습니다). 그 전에 키나 계정을 지우거나 계정의 로그인 이름을 바꾸면 그 항목의 개인키 · 비밀번호는 되살리지 못합니다.' });
   if (toStage['users.json'] != null) warnings.push({ file: 'users.json', reason: '재시작 때 모든 계정의 세션 버전을 올립니다 — 백업 이후 폐기한 세션이 되살아나지 않게 모든 사용자가 다시 로그인해야 합니다.' });
   // 보안 잔여 11-27 M3(반증 S-5): 봉인된 OTP 키는 그 키(secrets-key · SECRETS_KEY — 번들 밖)로만 열린다. 다른 호스트 · 다른 키로 복원하면 재시작 뒤 그 계정은
   //   OTP 로 로그인하지 못한다(관리자 전원이면 웹 관리자 접근 불가 — 콘솔 도구로만 복구). 막지 않고 지금 알린다(판정은 부작용 없음 — 키를 만들지 않는다).

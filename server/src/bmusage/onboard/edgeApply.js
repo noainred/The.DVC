@@ -173,7 +173,10 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
     const osIds = gone.map((k) => created[k].os).filter(Boolean);
     const idrIds = gone.map((k) => created[k].idrac).filter(Boolean);
     let osOk = true; let idrOk = true;
-    if (osIds.length) { const r = Dx.BM.applyBmServerBatch([], { removeIds: osIds, now }); osOk = !!r?.ok; if (osOk) removed += (r.removed || []).length; }
+    if (osIds.length) {
+      let r = null; try { r = Dx.BM.applyBmServerBatch([], { removeIds: osIds, now }); } catch { r = null; }   // 등록부 · 키볼트 쓰기 실패 — 지우지 못한 것으로 남기고 다음 인출에 다시(만든 항목 목록을 잃지 않게)
+      osOk = !!r?.ok; if (osOk) removed += (r.removed || []).length;
+    }
     if (idrIds.length) { const r = typeof Dx.IDR.removeServersBatch === 'function' ? Dx.IDR.removeServersBatch(idrIds) : { ok: false }; idrOk = !!r?.ok; if (idrOk) removed += (r.removed || []).length; }
     // v2.954(점검 D-3 ①): 실패한 등록부의 항목은 created 에 남긴다(다음 인출에 다시 지운다 — 예전에는 지우지 못해도 목록에서 뺐다)
     for (const k of gone) {

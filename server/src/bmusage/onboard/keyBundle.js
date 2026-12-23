@@ -28,6 +28,9 @@ export function redactKeyStoreText(text) {
   return { text: JSON.stringify({ keys: strip(j?.keys), accounts: strip(j?.accounts) }, null, 2), redacted: n };
 }
 
+/** 키 저장소로 읽히는 글자인가(순수) — 손상을 ‘빈 저장소’ 로 보고 합치지 않게. */
+export function isKeyStoreText(text) { try { const j = JSON.parse(String(text)); return !!j && typeof j === 'object' && !Array.isArray(j); } catch { return false; } }
+
 /** v3.24: 공통 계정의 OS 계열 · 로그인 종류(keyStore.accountFamily 와 같은 규칙 — 이 파일은 무의존 leaf 라 다시 적는다). */
 const accFamily = (a) => (a?.os === 'windows' ? 'windows' : 'linux');
 const accLogon = (a) => (accFamily(a) === 'windows' ? (a?.logon === 'ad' ? 'ad' : 'local') : '');
@@ -60,6 +63,9 @@ export function mergeRedactedKeyStore(bundleText, currentText) {
       const c = curKeyByFp.get(String(o.fingerprint || ''));
       if (!c || typeof c.privateKey !== 'string' || !c.privateKey) { dropped.push(`key:${String(o.name || o.id || '').slice(0, 64)}`); continue; }
       o.privateKey = c.privateKey; o.passphrase = typeof c.passphrase === 'string' ? c.passphrase : ''; restored += 1;
+    } else if (!o.privateKey && cur0 && typeof cur0.privateKey === 'string' && cur0.privateKey) {
+      // 백업을 뜰 때 풀지 못해 비어 있던 개인키 — 그 뒤 다시 넣은 값이 있으면 지금 값이다(빈 값으로 되돌리지 않는다). 키 암호만 가려져 있어도 같다 — 개인키가 비었는지를 먼저 본다
+      o.privateKey = cur0.privateKey; o.passphrase = typeof cur0.passphrase === 'string' ? cur0.passphrase : ''; restored += 1;
     } else if (o.passphrase === REDACTED_SECRET) {
       const c = curKeyByFp.get(String(o.fingerprint || ''));
       o.passphrase = c && typeof c.passphrase === 'string' ? c.passphrase : '';
@@ -81,11 +87,15 @@ export function mergeRedactedKeyStore(bundleText, currentText) {
     if (!a || typeof a !== 'object') continue;
     const o = { ...a };
     const c = curAccById.get(String(o.id || ''));
-    if (o.password === REDACTED_SECRET) {
+    // 가려진 값과 **백업을 뜰 때 이미 풀지 못하던 값**(pwLost)은 같다 — 둘 다 ‘비밀번호 없음’ 이 아니라 ‘모름’ 이다
+    if (o.password === REDACTED_SECRET || (o.pwLost === true && !o.password)) {
       // v3.24 반증 F4(재현): OS 계열 · 로그인 종류 · 도메인도 같아야 지금 비밀번호를 붙인다 — 다르면 새 비밀번호가 옛 도메인 · 다른 OS 로 간다(saveAccount 의 '바뀌면 잇지 않음' 과 같은 규칙).
       const same = c && String(c.kind || '') === String(o.kind || '') && lc(c.corp) === lc(o.corp) && lc(c.username) === lc(o.username)
         && accFamily(c) === accFamily(o) && accLogon(c) === accLogon(o) && lc(c.domain) === lc(o.domain);
-      if (same && typeof c.password === 'string' && c.password) { o.password = c.password; restored += 1; } else { o.password = ''; dropped.push(`account:${String(o.name || o.id || '').slice(0, 64)}`); }
+      if (same && typeof c.password === 'string' && c.password) { o.password = c.password; delete o.pwLost; restored += 1; } else {
+        // 되살리지 못했다 — 표지를 남겨 이 계정으로는 붙지 않게 한다. 빈 값으로만 두면 ‘키만 있는 계정’ 으로 읽혀, 비밀번호로 고정한 서버의 자기 비밀번호가 이 계정 이름으로 나갔다(재현)
+        o.password = ''; o.pwLost = true; dropped.push(`account:${String(o.name || o.id || '').slice(0, 64)}`);
+      }
     }
     // v3.24 반증 F4: 지금 계정이 있으면 허용 기능 · 비밀번호 판(pwSetAt — 계정 단위 정지가 이 판에 걸린다) · 확인 기록 · 교체 예정일은 지금 값이다
     //   (키가 지금의 폴더 · 기능 · 상태를 쓰는 것과 같은 규칙 — OTP 없는 복원이 좁혀 둔 기능을 넓히거나 정지를 풀지 않게).

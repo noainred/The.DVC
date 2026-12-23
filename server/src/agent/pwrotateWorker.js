@@ -81,17 +81,32 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
       return { ...t, tries: Array.isArray(sv.tries) ? sv.tries : [], rootTries: Array.isArray(sv.rootTries) ? sv.rootTries : [], plan: sv.plan && typeof sv.plan === 'object' ? sv.plan : {}, verify: Array.isArray(sv.verify) ? sv.verify : [], via: sv.via && typeof sv.via === 'object' ? sv.via : null };
     });
     const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
+    const C = args.credSync === true && job.kind === 'verify' && !_syncEdge ? await import('../pwrotate/credsync.js') : null; const seen = C ? await C.edgeStoredSeen(targets) : null;   // 로그인을 확인하기 전에 본 저장 값(지문)
     const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });
     // 이 엣지 등록부의 저장 계정 갱신 — 검증된 계정만 · 이 묶음의 새 값으로(메모리) · 중앙이 켜 둔 회차만. 실패해도 결과 회신은 간다.
     let credsync = null;
     if (args.credSync === true && job.kind !== 'precheck') {
-      try { const syncEdge = _syncEdge || (await import('../pwrotate/credsync.js')).syncEdgeStored; credsync = await syncEdge({ mode: job.kind, targets, results, secrets: sec, enabled: true }); }
-      catch { credsync = { updated: 0, skipped: 0, failed: 1, reasons: { internal: 1 } }; }
+      try { const syncEdge = _syncEdge || (await import('../pwrotate/credsync.js')).syncEdgeStored; credsync = await syncEdge({ mode: job.kind, targets, results, secrets: sec, enabled: true, seen, markKey: typeof secret.markKey === 'string' ? secret.markKey : '' }); }
+      catch { const unsaved = results.flatMap((r) => (Array.isArray(r?.accounts) ? r.accounts : []).filter((a) => a?.state === 'changed').map((a) => ({ key: r.key, account: a.account, code: 'internal' }))); credsync = { updated: 0, skipped: 0, failed: Math.max(1, unsaved.length), reasons: { internal: Math.max(1, unsaved.length) }, unsaved }; }
     }
     return { ok: true, results, ...(credsync ? { credsync } : {}) };
   } catch (e) {
     return { ok: false, reason: `엣지 실행 오류(${String(e?.code || e?.name || 'error').slice(0, 40)})` };   // 오류 문구에는 원격 출력이 섞일 수 있어 싣지 않는다
   }
+}
+
+/**
+ * 바꾼 비밀번호를 이 엣지에 저장할 수 없는 변경 묶음인가(중앙이 저장 계정 갱신을 켠 회차만) — 시작 승인을 **받기 전에** 본다. 바꾼 뒤에 알면 이 법인의 수집이 옛 비밀번호로 거부된다(재현).
+ *   승인을 받은 뒤에 거절하면 중앙은 ‘결과 모름’ 으로 남긴다. 판정은 중앙과 같은 함수(자기 등록부에서 주소로 찾는다). 확인하지 못하면 바꾸지 않는다.
+ * @returns {Promise<{reason:string, where:string, why:string}|null>} 까닭(값 없음) — reason 은 이 엣지의 콘솔에만, where · why(저장처 · 사유 코드)는 중앙에 보낸다
+ */
+export async function storeBlocksJob(job) {
+  if (job?.kind !== 'change' || job.args?.credSync !== true) return null;
+  const sec = job.secretArgs?.targets && typeof job.secretArgs.targets === 'object' ? job.secretArgs.targets : {};
+  try {
+    const no = await (await import('../pwrotate/credsync.js')).storeRefusal((Array.isArray(job.args.targets) ? job.args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10), { match: 'host', accountsOf: (k) => Object.keys(sec[k]?.plan || {}) });
+    return no ? { reason: no.reason, where: no.where, why: no.code } : null;
+  } catch (e) { return { reason: `저장할 수 있는지 확인하지 못했습니다(${String(e?.code || e?.name || 'error').slice(0, 40)})`, where: '', why: 'internal' }; }
 }
 
 /** 회신 본문 — gzip(중앙 express.json 이 Content-Encoding 을 풀어 준다 · 상한은 풀린 뒤 길이라 BIG_JSON 등록이 1차 방어). 압축이 실패하면 원문으로 보낸다. */
@@ -160,6 +175,15 @@ export async function runPwRotateWorkerOnce() {
     noteEdgeJobStart(job.id, job.kind, n);
     try {
       let startedAt = receivedAt;
+      const blocked = await storeBlocksJob(job);
+      if (blocked) {
+        job.secretArgs = null;
+        const msg = `${job.kind} ${n}건을 실행하지 않았습니다 — 바꾼 비밀번호를 이 엣지에 저장할 수 없습니다: ${blocked.reason}`;
+        if (_logChange('저장', msg)) console.warn(`[pwrotate-edge] ${msg}`);
+        const pe = await postResult(job.id, { ok: false, notStarted: true, code: 'store-refused', where: blocked.where, why: blocked.why, reason: '바꾼 비밀번호를 저장할 수 없어 실행하지 않았습니다' });
+        _last = { at: Date.now(), ok: false, ops: 1, kind: job.kind, notStarted: true, error: pe ? `${msg} · ${pe}` : msg }; noteError(_last.error);
+        return _last;
+      }
       if (job.needStart === true) {
         // 시작 확인: 승인 응답을 받은 뒤에만 실행한다. 못 받았으면 실행하지 않고 비밀을 버린다(다음 인출에서 새로 받는다).
         const st = await requestStart(job.id);

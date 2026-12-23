@@ -8,9 +8,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { makeSettingsLoadError } from '../util/settingsLoadError.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js'; // 자격증명 파일 규칙(v2.322): 원자적 쓰기 + 로드 손상 보존
+import { atomicWriteFileSync, preserveCorrupt, fileWriteProblem } from '../util/atomicWrite.js'; // 자격증명 파일 규칙(v2.322): 원자적 쓰기 + 로드 손상 보존
 import { clampSetting } from '../util/clampSetting.js';
 import { secretProvided } from '../util/secretCarry.js'; // v2.611 LEFT2611-03: 계정명이 바뀌면 저장 비밀번호를 승계하지 않는다
 import { parseJsonObject } from '../util/jsonObject.js'; // v3.17.2: 객체가 아닌 JSON(수 · 글자 · 배열)은 깨진 JSON 과 같이 — 손상 보존 경로로
@@ -38,6 +39,10 @@ const DEFAULTS = {
 //   주 파일을 그 vCenter 하나만으로 만들었다. 읽기 오류(EACCES · EISDIR)는 옮기지 않는다. 엣지의 중앙 배포 적용(applyPulled)은 막지 않는다(중앙이 원본).
 const _loadErr = makeSettingsLoadError(() => FILE, { label: 'GPU 게스트 수집 설정(게스트 계정) — 확정하면 빈 설정으로 시작합니다(손상 보존본은 그대로 · 계정은 다시 입력)', confirm: () => { fs.mkdirSync(path.dirname(FILE), { recursive: true }); atomicWriteFileSync(FILE, JSON.stringify({}, null, 2), { mode: 0o600 }); _loadErr.ok(); } });
 export function gpuGuestSettingsLoadError() { readFile(); return _loadErr.get(); }
+/** 설정과 읽기 오류를 **한 번 읽어** 함께 준다 — 따로 물으면 파일 전체를 두 번 읽고 푼다(VM 전용 항목 8,000개에서 한 번에 약 0.1초). */
+export function gpuGuestSettingsNow() { const settings = loadGpuGuestSettings(); return { settings, error: _loadErr.get() }; }
+/** 지금 이 파일에 쓸 수 없는 이유(없으면 null) — 파일 크기만큼 실제로 써 본다(일괄 비밀번호 변경이 VM 을 바꾸기 전에 묻는다). */
+export function gpuGuestFileRefusal() { const c = fileWriteProblem(FILE); return c ? { status: 503, code: 'registry-write-failed', reason: `게스트 계정 설정 파일(gpu-guest.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` } : null; }
 function readFile() {
   // 134회차: `fs.existsSync` 가드는 stat 실패(폴더 수준 EACCES · EIO · ESTALE)를 '없음' 으로 읽어 빈 설정을 표지 없이 줬다(저장 거절이 풀려 첫 PUT 이 원본을 덮는다) — ENOENT 만 없음.
   let text;
@@ -106,6 +111,18 @@ function carriedPw(prevUser, newUserRaw, pwRaw, prevPw, dropped, key) {
   if (moved && prevPw && !secretProvided(pwRaw)) { dropped.push(key); return ''; }
   return prevPw || '';
 }
+
+/**
+ * 비밀 칸(엣지 배포 사본도 같이 쓴다 — at 은 엣지 이름) — 이어받아도 되는가는 계정 이름(위 carriedPw 와 같다). 계정 이름이 없거나 비밀번호 없는 계정이면 비어 있는 것이 정상이다.
+ */
+export function* guestSecretSlots(s, at = '') {
+  for (const [id, v] of Object.entries(s?.vcenters && typeof s.vcenters === 'object' ? s.vcenters : {})) {
+    if (!v || typeof v !== 'object') continue;
+    for (const [user, field] of [['username', 'password'], ['winUsername', 'winPassword']]) if (normUser(v[user])) yield { id: `${at}\n${id}`, same: normUser(v[user]), box: v, field };
+    for (const [vmId, c] of Object.entries(v.vms && typeof v.vms === 'object' ? v.vms : {})) if (c && typeof c === 'object' && c.passwordless !== true && normUser(c.username)) yield { id: `${at}\n${id}\n${vmId}`, same: normUser(c.username), box: c, field: 'password' };
+  }
+}
+const sealedText = (next) => JSON.stringify(sealSecretsDeep(keepLostSeals(FILE, next, guestSecretSlots)), null, 2);   // 암호화 모드면 공용 · VM별 비밀번호 봉인 · 지금 키로 못 연 값의 암호문은 그대로
 
 export function mergeGpuGuestSettings(cur, partial = {}, dropped = []) {
   const next = { ...DEFAULTS, ...cur };
@@ -207,7 +224,7 @@ export function saveGpuGuestSettings(partial, dropped = []) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   // 원자적 쓰기(v2.322): writeFileSync 는 'w'(선-truncate)라 쓰기 도중 종료 시 0바이트/부분 파일이
   // 남아 자격증명이 유실된다 — atomicWriteFileSync(임시파일+fsync+rename)로 교체.
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(next), null, 2), { mode: 0o600 }); // 암호화 모드면 공용/VM별 password 봉인
+  atomicWriteFileSync(FILE, sealedText(next), { mode: 0o600 });
   return loadGpuGuestSettings();
 }
 
@@ -241,7 +258,7 @@ export function applyPulledGpuGuestSettings(pulled) {
   const { next, removed } = mergePulledGpuGuestSettings(cur, pulled);
   if (_loadErr.get()?.readError) { const e = new Error('GPU 게스트 설정 파일을 읽지 못해(권한) 중앙 배포를 적용하지 않았습니다.'); e.code = 'settings-unreadable'; throw e; }   // 읽기 오류면 원본을 덮지 않는다
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(next), null, 2), { mode: 0o600 });
+  atomicWriteFileSync(FILE, sealedText(next), { mode: 0o600 });
   _loadErr.ok();
   // 38회차 R7(반증): 로컬 파일이 손상된 상태에서 적용하면 중앙 배포분만으로 다시 쓴다 — 엣지 로컬 전용 vCenter 계정은 보존본에만 남는다(중앙은 전부의 원본이 아니다).
   //   조용히 지나가지 않게 결과와 콘솔에 밝힌다.

@@ -18,7 +18,7 @@ import { toneVar } from './tools/toneVar.js';
 import { unitText } from './unitText.js';
 import {
   LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, INBOX_CODE_TEXT, EVENT_TEXT, USE_CODE_TEXT, UNUSUAL_TEXT,
-  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES,
+  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES, keyRestoredText, doneTone,
 } from './sshAccessText.js';
 import './sshAccess.css';
 import { errText, must, Chip, Otp, FeaturePicker, featuresChosen } from './sshAccessParts.jsx';   // v3.24: 서버 접속 계층 화면과 함께 쓰는 조각
@@ -154,7 +154,7 @@ function ServersTab({ v, corpName, reload, say }) {
             <tbody>{accounts.map((a) => (
               <tr key={a.id}><td data-sort={a.name}><b>{a.name}</b>{!a.corp && <div className="ssa-sub">전 법인 공용</div>}</td><td><code>{a.username}</code></td>
                 <td data-sort={keyName(a.keyRef)}>{a.keyRef ? keyName(a.keyRef) || <Chip tone="bad">키 없음</Chip> : '—'}</td>
-                <td>{a.hasPassword ? '저장됨' : '—'}</td><td className="right" data-sort={a.servers ?? ''}>{a.servers ?? '—'}</td></tr>
+                <td>{a.hasPassword ? '저장됨' : a.passwordLost ? '풀지 못함' : '—'}</td><td className="right" data-sort={a.servers ?? ''}>{a.servers ?? '—'}</td></tr>
             ))}</tbody>
           </STable>
         ) : <p className="ssa-note">{corp ? '이 법인의 공통 계정이 없습니다.' : '미귀속 서버에는 법인 공통 계정이 없습니다.'}</p>}
@@ -357,7 +357,7 @@ function FoldersTab({ v, corpName, reload, say }) {
   /** 쓰기 하나 — 실패는 서버 사유 그대로(충돌 목록 포함). 성공 문구는 결과로 만든다. */
   const run = async (fn, okText) => {
     setBusy(true);
-    try { const r = must(await fn()); say(typeof okText === 'function' ? okText(r) : okText, r.plaintextLeft ? 'bad' : 'ok'); reload(); return true; }
+    try { const r = must(await fn()); const text = typeof okText === 'function' ? okText(r) : okText; say(text, r.plaintextLeft ? 'bad' : doneTone(text)); reload(); return true; }
     catch (e) {
       const cf = e?.body?.conflicts;
       say(cf?.length ? `${errText(e)} — ${cf.slice(0, 8).map((x) => `${x.kind === 'account' ? '공통 계정' : '서버'} ${x.name}`).join(' · ')}${cf.length > 8 ? ` 외 ${cf.length - 8}` : ''}` : errText(e), 'bad');
@@ -457,7 +457,7 @@ function FoldersTab({ v, corpName, reload, say }) {
             <div className="ssa-acts">
               <button className="btn primary" type="button" disabled={busy || !appr.name || !featuresChosen(appr.features)} onClick={async () => {
                 const ok = await run(() => postJson('/settings/ssh-access/inbox/approve', { relPath: appr.item.relPath, fingerprint: appr.item.fingerprint || '', sha: appr.item.sha || '', name: appr.name, passphrase: appr.passphrase, features: appr.features, otp: appr.otp }),
-                  (r) => (r.plaintextLeft ? `${appr.name} — 승인했지만 ⚠ 평문 파일을 지우지 못했습니다(${r.removeError || '사유 모름'}). 서버에서 직접 지우세요.` : `${appr.name} — 승인했습니다(평문 파일 삭제).`));
+                  (r) => `${r.restored ? keyRestoredText(r.key) : `${appr.name} — 승인했습니다.`} ${r.plaintextLeft ? `⚠ 평문 파일을 지우지 못했습니다(${r.removeError || '사유 모름'}) — 서버에서 직접 지우세요.` : '평문 파일은 지웠습니다.'}`);
                 if (ok) setAppr(null); else setAppr((x) => ({ ...x, otp: '', passphrase: '' }));
               }}>승인</button>
               <button className="btn" type="button" onClick={() => setAppr(null)}>닫기</button>
@@ -479,7 +479,7 @@ function FoldersTab({ v, corpName, reload, say }) {
               const body = { name: add.name, privateKey: add.privateKey, passphrase: add.passphrase, rotateAt: add.rotateAt || undefined, folderCorp: node.corp, folderServer: node.kind === 'server' ? node.server : '', features: add.features, otp: add.otp };
               // 개인키 · passphrase · OTP 는 보낸 뒤 성공 · 실패와 무관하게 비운다(입력 칸 위생 — 실패하면 다시 붙여 넣는다).
               setAdd((x) => ({ ...x, privateKey: '', passphrase: '', otp: '' }));
-              const ok = await run(() => postJson('/settings/ssh-access/keys', body), `${body.name} 을 등록했습니다.`);
+              const ok = await run(() => postJson('/settings/ssh-access/keys', body), (r) => (r.restored ? keyRestoredText(r.key) : `${body.name} 을 등록했습니다.`));
               if (ok) setAdd(blankAdd);
             }}>등록</button></div>
             <p className="ssa-note">ed25519 권장 · RSA {v.rsaMinBits || '—'} 비트 미만 · DSA 는 받지 않습니다. 개인키는 암호화해 저장하고 화면 · API · 백업에는 지문 · 공개키만 나갑니다.</p>

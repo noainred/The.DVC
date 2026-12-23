@@ -57,7 +57,7 @@ describe('서버 접속 — 계층 지정 화면 도우미(v3.24)', () => {
     expect(accountStopText({ current: true }).tone).toBe('bad');
     expect(accountStopText({ current: false }).tone).toBe('muted');
     expect(accountStopText({ unreadable: true }).label).toContain('모름');
-    expect(passwordAgeText({ hasPassword: false })).toBe('저장하지 않음');
+    expect(passwordAgeText({ hasPassword: false })).toBe('저장하지 않음'); expect(passwordAgeText({ hasPassword: false, passwordLost: true })).toBe('풀지 못함');
     expect(passwordAgeText({ hasPassword: true, pwAgeDays: null })).toBe('등록 시각 모름');
     expect(passwordAgeText({ hasPassword: true, pwAgeDays: 0 })).toBe('0일 전 등록');
     expect(passwordAgeText({ hasPassword: true, pwAgeDays: 88, rotateDue: true })).toContain('지났습니다');

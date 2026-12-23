@@ -309,7 +309,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.unsavedLeft ? ` 비밀번호는 바뀌었지만 포탈에 저장하지 못한 서버가 ${x.unsavedLeft}대 있습니다 — 까닭을 고친 뒤 재검증을 누르면 다시 저장합니다.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
@@ -358,6 +358,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         </div>
         <Note>{nextHint(op)} 지금 단계: <b>{stageText(op)}</b></Note>
         {op.note ? <Note tone="amber">{op.note}</Note> : null}
+        {op.unsaved?.text ? <Note tone="amber"><div data-pw-unsaved="">{(op.unsaved.lines || [op.unsaved.text]).map((x) => <div key={x} style={{ marginTop: 4 }}>{x}</div>)}</div></Note> : null}
       </div>
 
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>

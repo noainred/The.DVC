@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import { poolSettled } from '../util/pool.js';
 import { withDeadline, deadlineMs } from '../util/deadline.js';
 import { createAuthGuard } from '../util/authGuard.js';
+import { idracAuthDev } from '../idrac/authDev.js';
 import { readLclog, DEFAULT_MGR } from './lclog.js';
 import { probeIdrac } from './probe.js';
 import { readDiskVals } from './diskvals.js';
@@ -81,7 +82,7 @@ function metricLinksOf(inv) {
 async function readPast(s, { inv, mgr, now }) {
   const at = now();
   const fail = (e) => ({ at, status: /시한/.test(String(e?.message || '')) ? 'timeout' : (e?.status === 403 ? 'forbidden' : (e?.status === 404 ? 'absent' : 'error')) });
-  const authStop = (e) => { authGuard.markAuthStopped(s.id, s, t(e?.message, 200)); return { vals: { at, status: 'auth' }, sel: { at, status: 'auth' } }; };
+  const authStop = (e) => { authGuard.markAuthStopped(s.id, idracAuthDev(s), t(e?.message, 200)); return { vals: { at, status: 'auth' }, sel: { at, status: 'auth' } }; };
   const isAuth = (e) => e?.status === 401 || e?.authFailed === true;
   let vals;
   try { vals = await withDeadline(VALS_TIMEOUT_MS, (signal) => readDiskVals(s, { signal, drives: metricLinksOf(inv), now }), '디스크 값 읽기 시한 초과'); }
@@ -115,7 +116,7 @@ export async function scanOne(s, { mode = 'incremental', manual = false, invOf =
   if (mock) return { ...mockScanServer({ ...base, drives, invAt, mode, manual, cursor: mode === 'full' ? null : cursorOf(s.id), now: now() }) };
   if (!manual) {
     if (authStoppedByPoller(s)) return { ...base, ok: false, reason: REASON.authStopped, drives, invAt };
-    if (authGuard.authStopFor(s)) return { ...base, ok: false, reason: REASON.authStopped, drives, invAt };
+    if (authGuard.authStopFor(idracAuthDev(s))) return { ...base, ok: false, reason: REASON.authStopped, drives, invAt };
   }
   // 지난번이 일부만 읽은 것이면(complete:false) 처음부터 다시 읽는다 — 이어 읽기는 '그 아래는 다 읽었다' 가 참일 때만.
   const prevCursor = mode === 'full' ? null : cursorOf(s.id);
@@ -148,7 +149,7 @@ export async function scanOne(s, { mode = 'incremental', manual = false, invOf =
       _cursor: r.newest ? { entryId: r.newest.entryId, created: r.newest.created, complete: !capped && (r.reachedEnd || r.foundCursor) } : (cursor || null) };
   } catch (e) {
     const reason = failReason(e);
-    if (reason === REASON.authFailed) authGuard.markAuthStopped(s.id, s, t(e?.message, 200));
+    if (reason === REASON.authFailed) authGuard.markAuthStopped(s.id, idracAuthDev(s), t(e?.message, 200));
     // 로그 읽기가 실패해도(경로 없음 · 권한) 장비 진단은 답할 수 있다 — 인증 실패 · 연결 실패면 묻지 않는다(다시 로그인하지 않는다).
     const pr = (reason === REASON.authFailed || reason === REASON.unreachable) ? undefined : await probe();
     // 디스크 값 · SEL 은 로그 권한이 없거나(403) 로그 경로가 없어도(404) 읽힐 수 있다. 그 밖(시한 · 인증 · 연결 실패 · 429 · 5xx — 장비가 느리거나
