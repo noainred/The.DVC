@@ -218,6 +218,33 @@
       "w": 1440,
       "x": 1560,
       "y": 3040
+    },
+    "SplitSvcAll.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "서비스별 보기 — 전체 서비스",
+      "w": 1440,
+      "x": 3120,
+      "y": 0
+    },
+    "SplitSvc.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "서비스별 보기 — 한 서비스를 전체 법인에서",
+      "w": 1440,
+      "x": 3120,
+      "y": 1040
+    },
+    "SplitUnified.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "통합 탭 — 서버 · 스토리지 · 네트워크",
+      "w": 1440,
+      "x": 3120,
+      "y": 2080
     }
   },
   "createdOnFiles": {
@@ -343,7 +370,10 @@
     "SplitExtra.dc.html",
     "SplitCorp.dc.html",
     "SplitUnread.dc.html",
-    "SplitFind.dc.html"
+    "SplitFind.dc.html",
+    "SplitSvcAll.dc.html",
+    "SplitSvc.dc.html",
+    "SplitUnified.dc.html"
   ],
   "pages": [
     {
