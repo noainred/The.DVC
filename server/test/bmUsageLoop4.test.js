@@ -113,7 +113,7 @@ test('D1 ① 온보딩 분석(중앙) — 폴더 밖 키는 거부(직접 고른
   // 같은 판정의 접속 때 결과(거부한 행을 그대로 썼다면 — 기준판 재현 꼴): key-folder
   save({ name: 'db-x1', host: '10.40.1.1', vcenterId: 'vcA', keyRef: kB.id });
   const x = resolveOf('db-x1', 'bm-usage');
-  assert.equal(x.authErrorCode, 'key-folder');
+  assert.equal(x.authErrorCode, 'key-folder'); assert.equal(REFS.resolveOsAuth(BM.listBmServersRaw().find((s) => s.name === 'db-x1'), { feature: 'bm-usage' }).username, 'mon', '실패에도 그 계정의 로그인 이름을 싣는다(정지 기록이 같은 자격으로 남는다)');
   // 수집 건강은 cred-config 로 묶지만 서버 상세(osError)는 사유 문구 그대로 — key-folder · key-feature 가 구분된다
   const OSc = await import('../src/bmusage/collectors/osSsh.js');
   const MR = await import('../src/bmusage/missReason.js');

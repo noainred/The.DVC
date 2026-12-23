@@ -51,7 +51,7 @@ test('암호화 — 처음 읽을 때 옮기고 · 두 곳 모두 암호문 · �
   const rs = rows(); assert.deepEqual(rs.map((r) => [r.target, r.src]), [['bm:a', 'moved'], ['bm:c', 'moved']]);
   for (const r of rs) assert.ok(SV.isSealed(r.sealed));
   assert.equal(fs.readFileSync(DB).includes('Own#A1'), false); assert.equal(fs.statSync(DB).mode & 0o777, 0o600);
-  const st = R.bmVaultStatus(); assert.equal(st.mode, 'on'); assert.equal(st.first.moved, 2); assert.equal(st.held, 2); assert.equal(st.shadowed, 1, '키가 먼저라 지금 안 쓰이는 비밀번호'); assert.equal(st.pending, null);
+  const { ownPasswordUse } = await import('../src/bmusage/onboard/refs.js'); const st = R.bmVaultStatus(ownPasswordUse); assert.equal(st.mode, 'on'); assert.equal(st.first.moved, 2); assert.equal(st.held, 2); assert.equal(st.shadowed, 1, '키가 먼저라 지금 안 쓰이는 비밀번호'); assert.equal(st.pending, null);
   assert.equal(JSON.stringify(st).includes('Own#'), false); assert.equal(R.listBmServers().find((s) => s.id === 'a').hasPassword, true); assert.equal(R.listBmServers().find((s) => s.id === 'b').hasPassword, false);
   // 다시 시작해도 다시 옮기지 않는다
   const R2 = await boot(); assert.equal(pwOf(R2, 'a'), 'Own#A1'); assert.deepEqual(hist(), ['bm:a:moved', 'bm:c:moved']); assert.equal(R2.bmVaultStatus().first.moved, 2);
@@ -71,13 +71,13 @@ test('저장 · 바꿈 · 비움(주소 바뀜) · 삭제가 두 곳에 함께 �
   const R2 = await boot(); assert.equal(pwOf(R2, 'a'), ''); assert.equal(R2.listBmServersRaw().length, 1);
 });
 
-test('등록부가 이긴다 — 백업 복원 · 이전 판에서 바꾼 값 · 지운 서버를 다음 시작 때 맞춘다', async () => {
+test('등록부가 이긴다 — 백업 복원 · 이전 판에서 바꾼 값을 다음 시작 때 맞춘다 · 목록에 없는 서버의 값은 남겨 두고 센다', async () => {
   wipe(); writeReg([srv('a', 'Own#A1'), srv('b', 'Own#B1'), srv('c', 'Own#C1')]);
   await boot().then((R) => R.listBmServersRaw());
   writeReg([srv('a', 'Restored#A'), srv('b', '')]);   // 파일만 바뀜(키볼트는 옛 값)
   const R = await boot();
-  assert.equal(pwOf(R, 'a'), 'Restored#A'); assert.equal(pwOf(R, 'b'), ''); assert.equal(SV.openSecret(rows()[0].sealed), 'Restored#A'); assert.equal(rows().length, 1);
-  assert.deepEqual(hist().slice(3).sort(), ['bm:a:resynced', 'bm:b:cleared', 'bm:c:removed']);
+  assert.equal(pwOf(R, 'a'), 'Restored#A'); assert.equal(pwOf(R, 'b'), ''); assert.equal(SV.openSecret(rows()[0].sealed), 'Restored#A'); assert.deepEqual(rows().map((r) => r.target), ['bm:a', 'bm:c']); assert.deepEqual(R.bmVaultStatus().orphans, { n: 1, lost: 0 });
+  assert.deepEqual(hist().slice(3).sort(), ['bm:a:resynced', 'bm:b:cleared']);
   const l = R.bmVaultStatus().last; assert.deepEqual([l.resynced, l.cleared, l.moved, l.lost], [1, 1, 0, 0]);
 });
 
@@ -154,11 +154,13 @@ test('등록부의 암호를 못 풀면(키 분실) — 원래 암호문을 지�
   assert.equal(R.saveBmServer(body(srv('a'), { password: 'Again#1' })).ok, true); assert.equal(pwOf(R, 'a'), 'Again#1');
 });
 
-test('등록부 쪽만 못 풀고 저장소에는 있으면 저장소 값을 쓰고 등록부를 고친다(다음 저장)', async () => {
+test('등록부 쪽만 못 풀고 저장소에는 있으면 저장소 값으로 접속하고 파일도 고쳐 쓴다 — 원래 암호문은 따로 남긴다(다른 키로 봉인된 더 새로운 값일 수 있다) · 사람이 다시 넣으면 버린다', async () => {
   wipe(); writeReg([srv('a', 'Own#A1')]); await boot().then((R) => R.listBmServersRaw());
   const j = readReg(); j.servers[0].password = j.servers[0].password.slice(0, -6) + 'AAAAAA'; fs.writeFileSync(REG, JSON.stringify(j));
   const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(R.bmVaultStatus().lost.length, 0);
-  R.saveBmSettings({ intervalMinutes: 9 }); assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1');
+  assert.equal(R.bmVaultStatus().fileSealed, 0); assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1', '저장 없이도'); assert.deepEqual(readReg().sealedWas, { a: j.servers[0].password });
+  R.saveBmSettings({ intervalMinutes: 9 }); assert.deepEqual(readReg().sealedWas, { a: j.servers[0].password }, '다른 저장도 지킨다'); assert.ok(!JSON.stringify(R.listBmServers()).includes('enc$') && !JSON.stringify(R.listBmServersRaw()).includes('enc$'), '암호문은 등록부 밖으로 나가지 않는다');
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Own#A1' })).ok, true); assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1', '사람이 같은 값을 다시 넣으면 새로 봉인한다'); assert.equal(readReg().sealedWas, undefined);
 });
 
 test('봉인한 프로세스(salt)가 상한을 넘으면 한 번에 다시 봉인한다 — 값 · 바꾼 때는 그대로', async () => {
@@ -187,12 +189,13 @@ test('정책을 못 읽으면(잠금) 있던 저장소는 읽고 새로 만들�
   const run = () => JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', `
     const R = await import(${JSON.stringify(new URL('../src/bmstor/registry.js', import.meta.url).href)});
     const l = console.log; console.log = () => {}; console.warn = () => {}; console.error = () => {};
-    const s = R.listBmServersRaw()[0]; let threw = ''; try { R.saveBmServer({ ...s, password: 'New#1' }); } catch (e) { threw = e.code; }
-    l('@@' + JSON.stringify({ on: R.bmVaultOn(), pw: s.password, issue: s.vaultIssue || '', threw }));`], { env: { ...process.env, CONFIG_DIR: tmp }, encoding: 'utf8' }).split('@@')[1]);
+    const s = R.listBmServersRaw()[0]; let threw = ''; const refusal = R.bmVaultWriteRefusal()?.code || ''; try { R.saveBmServer({ ...s, password: 'New#1' }); } catch (e) { threw = e.code; }
+    l('@@' + JSON.stringify({ on: R.bmVaultOn(), pw: s.password, issue: s.vaultIssue || '', threw, refusal }));`], { env: { ...process.env, CONFIG_DIR: tmp }, encoding: 'utf8' }).split('@@')[1]);
   KDB._resetVaultDbForTest(); lock();
-  assert.deepEqual(run(), { on: true, pw: 'Own#A1', issue: '', threw: 'SECRETS_POLICY_UNAVAILABLE' });
+  assert.deepEqual(run(), { on: true, pw: 'Own#A1', issue: '', threw: 'SECRETS_POLICY_UNAVAILABLE', refusal: 'SECRETS_POLICY_UNAVAILABLE' });
   for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true });
   const r = run(); assert.equal(r.on, true, '저장 방식을 못 읽은 것은 평문이 아니다 — 비밀번호가 든 내보내기를 열지 않는다'); assert.equal(r.pw, 'Own#A1'); assert.equal(fs.existsSync(DB), false);
+  assert.equal(r.refusal, 'SECRETS_POLICY_UNAVAILABLE', '저장소가 없어도 미리 답한다 — 라우트가 OTP 를 쓴 뒤에 500 이 되지 않게'); assert.equal(r.threw, 'SECRETS_POLICY_UNAVAILABLE');
   for (const f of fs.readdirSync(tmp)) if (f.startsWith('secrets-policy.json.corrupt')) fs.rmSync(path.join(tmp, f));
   setPolicy('encrypted');
 });

@@ -16,6 +16,8 @@ import { VmCredManager } from './gpu-guest/VmCredManager.jsx';
 import { PhysicalGpuManager } from './gpu-guest/PhysicalGpuManager.jsx';
 import { STable } from '../components/STable.jsx';
 import { applyDrafts } from './blankKeep.js';
+import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
+import { saveLockedByUnread, unreadMarkOf, unreadKind, shouldReseed } from './settingsUnread.js';
 import { droppedSecretNote } from './droppedSecretText.js'; // v2.611: 계정명 변경 시 폐기된 비밀번호 안내
 import BoldText from '../components/boldText.jsx'; // v2.733(C4-01): 위임·비활성 안내의 **강조**
 import { readFailText } from './readFailText.js'; // v2.733(C5-02): vCenter 목록 조회 실패를 '등록된 vCenter 가 없습니다' 로 그리지 않는다
@@ -149,8 +151,10 @@ export default function GpuGuestSettings() {
   const [loadErr, setLoadErr] = useState(null); // v2.622(감사 WEB-01): 지금 대상의 조회 실패 — 데이터가 있어도 보인다
   const targetRef = useRef('');                  // 지금 고른 대상(늦게 온 이전 대상 응답을 버린다)
   const seqRef = useRef(0);                      // 대상 전환 로드 세대
+  const seedKind = useRef(null);                 // 폼을 채운 조회의 상태 — 못 읽은 동안 채운 빈 폼을, 읽히게 된 뒤 저장하면 공용 계정 비밀번호가 지워졌다(재현)
   const [drafts, setDrafts] = useState({}); // 숫자 칸 입력 원문(저장 전). 빈 칸이면 저장 시 이전 값
   const [busy, setBusy] = useState(false);
+  const [vmBusy, setVmBusy] = useState(false);   // ‘VM별 계정’ 저장 중 — 두 저장이 겹치면 늦게 온 답이 앞 답의 수집 방식을 되돌린다(재현). 한쪽이 도는 동안 다른 쪽 저장과 설정 대상을 잠근다(대상을 바꿨다 돌아오면 잠금이 풀려 다시 겹쳤다 — 재현)
   const [msg, setMsg] = useState(null);
   // 설정 대상: '' = 이 포탈(로컬 수집), 그 외 = 원격 엣지(agent) 앞으로 배포(엣지가 pull해 적용).
   const [deployAgent, setDeployAgent] = useState('');
@@ -171,14 +175,14 @@ export default function GpuGuestSettings() {
       if (stale()) return;
       // 로컬: { settings, status } · 배포: { assigned, settings } (미지정이면 settings=null)
       const settings = agent ? (d.settings || { vcenters: {} }) : d.settings;
-      setData(agent ? { settings, status: {}, deploy: true, assigned: !!d.assigned } : d);
+      const le = unreadMarkOf(d);
+      setData(agent ? { settings, status: {}, deploy: true, assigned: !!d.assigned, loadError: le } : d);
       // v2.733(C5-02): vCenter 목록 실패는 직전 목록을 쓰고 사유를 따로 든다(빈 목록으로 바꾸지 않는다).
       const list = vr.ok ? vr.list : vcsRef.current;
       if (vr.ok) { vcsRef.current = list; setVcs(list); setVcsLoaded(true); setVcsErr(null); }
       else setVcsErr(vr.err || new Error('vCenter 목록 조회 실패'));
-      // 대상 전환(force) 시 폼을 새로 채움. 로컬 30초 폴링은 최초 1회만(미저장 입력 보존).
-      setForm((cur) => (force || !cur ? toForm(settings || { vcenters: {} }, list) : cur));
-      if (force) setDrafts({});
+      // 대상 전환(force) 시 폼을 새로 채움. 로컬 30초 폴링은 최초 1회만(미저장 입력 보존) — 못 읽은 동안 채운 폼은 예외: 상태가 바뀌면 다시 채운다(저장 잠금만 풀리고 빈 값이 남지 않게).
+      if (force || seedKind.current === null || shouldReseed(seedKind.current, le)) { seedKind.current = unreadKind(le); setForm(toForm(settings || { vcenters: {} }, list)); setDrafts({}); }
       setFormFor(agent);
       setError(null);
       setLoadErr(null);
@@ -195,7 +199,7 @@ export default function GpuGuestSettings() {
     // v2.622(감사 WEB-01): 전환하는 순간 이전 대상의 폼을 비운다 — 새 대상 조회가 성공해야 다시 채워진다.
     targetRef.current = deployAgent;
     setFormFor(null);
-    setForm(null);
+    setForm(null); seedKind.current = null;
     setLoadErr(null);
     load(deployAgent, true);
     if (deployAgent) return undefined;
@@ -217,7 +221,7 @@ export default function GpuGuestSettings() {
 
   const save = async () => {
     if (!gate.canSave) return; // v2.622(감사 WEB-01): 다른 대상의 값으로 채워진 폼은 저장하지 않는다
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null);   // 답이 올 때까지 설정 대상 · 입력 칸을 잠근다(아래 fieldset) — 그 사이 대상을 바꾸면 늦은 답이 앞 대상의 값을 지금 대상의 폼에 채워 공용 비밀번호가 지워졌고, 그 사이의 입력은 말없이 사라졌다(재현)
     try {
       const payload = applyDrafts(form, drafts, NUM_MAPS);
       const r = await putJson(settingsUrl(deployAgent), payload);
@@ -227,7 +231,7 @@ export default function GpuGuestSettings() {
       if (why != null) { setMsg(`오류: ${why}`); return; }
       const settings = deployAgent ? (r.settings || payload) : r.settings;
       if (!deployAgent) setData(r);
-      setForm(toForm(settings, vcs, payload));
+      setForm(toForm(settings, vcs, payload)); seedKind.current = '';   // 이제 폼은 저장된 값이다
       setDrafts({});
       setMsg(deployAgent
         // v2.612 RECENT2612-05: 배포 경로도 폐기된 비밀번호를 응답한다 — 말하지 않으면 '저장됨' 만 보인다.
@@ -237,6 +241,10 @@ export default function GpuGuestSettings() {
     } catch (e) { setMsg(`오류: ${e.message}`); }
     finally { setBusy(false); }
   };
+
+  // VM 계정을 저장하며 서버가 수집 방식을 올렸다 — 폼의 그 칸만 맞춘다(그대로 두면 다음 ‘설정 저장’ 이 앞 방식으로 되돌렸다 · 다른 칸의 저장 전 입력은 지킨다)
+  //   그 대상의 폼을 아직 못 채웠으면(다른 대상을 거쳐 막 돌아옴) 저장 전에 떠난 조회를 버리고 다시 읽는다 — 그 조회의 옛 방식이 폼에 남았다(재현).
+  const onSavedShared = (method) => { if (targetRef.current !== deployAgent) return; if (seedKind.current === null) { load(deployAgent, true); return; } if (method) setForm((f) => (f ? { ...f, collectMethod: method } : f)); load(deployAgent, false); };
 
   const status = data.status || {};
   const last = status.lastRun;
@@ -286,13 +294,15 @@ export default function GpuGuestSettings() {
     );
   }
   const monitoredCount = Object.values(form.vcenters).filter((v) => v.enabled).length;
+  const saveLocked = deployAgent ? saveLockedByUnread(unreadMarkOf(data)) : !!data?.loadError;   // 이 포탈의 설정은 손상도 서버가 저장을 거절한다
 
   return (
     <div style={{ maxWidth: 1280 }}>
       <div className="section-title" style={{ marginTop: 0 }}>🎮 GPU 게스트 수집</div>
       {loadErr && <div className="banner warn" style={{ marginBottom: 8 }}>설정을 다시 불러오지 못했습니다: {loadErr} — 아래는 직전에 받은 값입니다.</div>}
       {/* 38회차 R2: 서버가 설정 파일을 읽지 못했으면(손상 · 권한) 그 사실을 밝히고 저장을 잠근다 — 빈 값이 '설정 없음' 으로 읽히지 않게. */}
-      {!deployAgent && data?.loadError && <div className="banner warn" style={{ marginBottom: 8 }}>GPU 게스트 설정 파일(gpu-guest.json)을 읽지 못했습니다 — {data.loadError.reason} · 아래 값은 비어 보일 수 있고 저장은 막혀 있습니다{data.loadError.readError ? '(파일 권한 · 소유자를 고치고 재시작하세요)' : '(서비스 점검에서 확정하거나 손상 보존본을 되돌리세요)'}.</div>}
+      {deployAgent && <SettingsUnreadBanner le={unreadMarkOf(data)} what={`원격 엣지 [${deployAgent}] 배포 설정`} save="저장" lastGood onRecheck={() => load(deployAgent, true)} busy={busy} />}
+      {!deployAgent && data?.loadError && <div className="banner warn" style={{ marginBottom: 8 }}>GPU 게스트 설정(gpu-guest.json) — {data.loadError.reason}. 아래 값은 비어 보일 수 있고 저장은 막혀 있습니다{data.loadError.readError ? '' : '(서비스 점검에서 확정하거나 손상 보존본을 되돌리세요)'}.</div>}
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
 패스쓰루(DirectPath I/O) GPU는 ESXi가 사용률을 보지 못하고, vGPU도 VM별 사용률은 게스트에서 읽는 게 정확합니다. 선택한 <b>법인의 VM</b>에
         VMware Tools 게스트 작업으로 <code>nvidia-smi</code>를 실행해 사용률을 수집합니다.
@@ -300,6 +310,7 @@ export default function GpuGuestSettings() {
         <span className="badge amber" style={{ marginLeft: 6 }}>실환경 BETA</span>
       </p>
 
+      <fieldset disabled={busy || vmBusy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       {targetCard}
 
       <div className="card" style={{ padding: 16 }}>
@@ -335,7 +346,7 @@ export default function GpuGuestSettings() {
           </div>
         )}
         <div className="flex gap" style={{ alignItems: 'center', marginTop: 12 }}>
-          <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || (!deployAgent && !!data?.loadError)} onClick={save}>{busy ? '저장 중…' : '설정 저장'}</button>
+          <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || vmBusy || saveLocked} onClick={save}>{busy ? '저장 중…' : vmBusy ? 'VM별 계정을 저장하는 중…' : '설정 저장'}</button>
           <span className="muted" style={{ fontSize: 12 }}>수집 방식·주기·동시성 등 전역 설정을 저장합니다(아래 공용 계정도 함께).</span>
           {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
         </div>
@@ -395,16 +406,18 @@ export default function GpuGuestSettings() {
           </div>
         )}
         <div className="flex gap" style={{ alignItems: 'center', marginTop: 12 }}>
-          <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || (!deployAgent && !!data?.loadError)} onClick={save}>{busy ? '저장 중…' : '전역·공용 설정 저장'}</button>
+          <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || vmBusy || saveLocked} onClick={save}>{busy ? '저장 중…' : vmBusy ? 'VM별 계정을 저장하는 중…' : '전역·공용 설정 저장'}</button>
           {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
         </div>
       </div>
+
+      </fieldset>
 
       {/* VM 목록 조회 없이 IP+계정만으로 1대 즉시 테스트 */}
       <QuickSshTest />
 
       {/* VM별 계정 관리 + 테스트 */}
-      <VmCredManager vcs={vcs} vcenters={form.vcenters} collectMethod={form.collectMethod} onSavedShared={() => load(deployAgent, false)} deployAgent={deployAgent} />
+      <VmCredManager vcs={vcs} vcenters={form.vcenters} collectMethod={form.collectMethod} onSavedShared={onSavedShared} deployAgent={deployAgent} locked={busy} onBusy={setVmBusy} />
 
       {/* 물리(베어메탈) 서버 GPU 수집 — 가상화 안 한 서버 SSH nvidia-smi. 로컬 전용(엣지 배포 대상 아님). */}
       {!deployAgent && <PhysicalGpuManager vcs={vcs} />}

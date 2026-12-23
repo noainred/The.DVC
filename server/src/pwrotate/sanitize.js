@@ -18,6 +18,7 @@ const reasonOf = (v) => (typeof v === 'string' && Object.prototype.hasOwnPropert
 const bool3 = (v) => (v === true ? true : v === false ? false : null);
 const ACCT_STATE = ['changed', 'check', 'verify-pending', 'reverted', 'failed', 'pending'];
 const LOCAL = ['local', 'directory', 'missing', 'unknown'];
+const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth'];
 
 function cleanSurvey(sv) {
   if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;
@@ -51,9 +52,9 @@ export function sanitizeResults(mode, results, keys) {
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
-      // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부만. 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
-      const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && (r.via.login === 'ok' || r.via.login === 'reject') ? { account: r.via.account, login: r.via.login } : null;
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ms });
+      // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
+      const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && VIA_LOGIN.includes(r.via.login) ? { account: r.via.account, login: r.via.login } : null;
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ms });
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');
@@ -83,6 +84,11 @@ export const CREDSYNC_REASONS = Object.freeze({
   'no-value': '새 값을 갖고 있지 않음',
   'registry-unreadable': '등록부를 읽지 못함',
   'write-failed': '등록부에 쓰지 못함',
+  'key-changed': '암호화 키나 저장 방식이 맞지 않아 저장하지 않음',
+  'address-changed': '저장된 접속 주소가 바뀜',
+  differs: '엣지에 저장된 값이 바꾼 값과도, 바꾸기 전의 값과도 다름(사람이 넣은 값일 수 있어 덮지 않음)',
+  unreadable: '엣지에 저장된 값을 읽지 못함',
+  'changed-meanwhile': '도는 사이 저장된 값이 바뀌어 덮지 않음',
   disabled: '저장 계정 자동 갱신이 꺼져 있음',
   internal: '내부 오류',
 });
@@ -90,8 +96,8 @@ const CS_MAX = 100_000;
 const count = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, CS_MAX) : 0);
 
 /**
- * 엣지가 보낸 갱신 요약의 정제(순수) — 객체만 · 아는 칸만 · 수는 정수(상한) · 사유는 아는 코드만(모르는 코드는 internal 로 모은다). 값 · 지문 · 서버 이름 · 문구가 들어올 자리가 없다.
- * @returns {{updated:number, skipped:number, failed:number, reasons:Record<string, number>}|null} 요약이 없거나 모양이 아니면 null
+ * 엣지가 보낸 갱신 요약의 정제(순수) — 객체만 · 아는 칸만 · 수는 정수(상한) · 사유는 아는 코드만(모르는 코드는 internal 로 모은다). 값 · 문구가 들어올 자리가 없다(서버 번호 · 계정 이름은 중앙이 보낸 것과 대조한 것만 쓴다). at = 바꾸기 직전 그 자리에 있던 값의 지문(ledger.edgeMark — 원장이 지나온 값으로 적어 두고, 다음 재검증이 ‘그 값이면 덮어도 된다’ 로 되돌려 준다).
+ * @returns {{updated:number, skipped:number, failed:number, reasons:Record<string, number>, unsaved?:Array<{key:string, account:string, code:string, at?:string}>, was?:Array<{key:string, account:string, at:string}>}|null} 요약이 없거나 모양이 아니면 null
  */
 export function sanitizeEdgeCredSync(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -103,12 +109,31 @@ export function sanitizeEdgeCredSync(v) {
       if (c) reasons[code] = Math.min(CS_MAX, (reasons[code] || 0) + c);
     }
   }
-  return { updated: count(v.updated), skipped: count(v.skipped), failed: count(v.failed), reasons };
+  // unsaved = 엣지가 자기 등록부에 적지 못한 (서버, 계정, 까닭 코드) — 부른 쪽이 중앙이 보낸 번호 · 계정과 대조해 쓴다. 칸이 없으면 이 칸을 모르는 옛 엣지다(빈 목록과 다르다)
+  const rows = (list) => list.slice(0, 200).filter((x) => x && typeof x === 'object' && !Array.isArray(x) && [x.key, x.account].every((k) => typeof k === 'string' && k && k.length <= 200));
+  const was = !Array.isArray(v.was) ? [] : rows(v.was).filter((x) => isFp(x.at)).map((x) => ({ key: x.key, account: x.account, at: x.at }));   // 저장하면서 밀어낸 값의 지문
+  const unsaved = !Array.isArray(v.unsaved) ? null : rows(v.unsaved)
+    .map((x) => ({ key: x.key, account: x.account, code: typeof x.code === 'string' && Object.prototype.hasOwnProperty.call(CREDSYNC_REASONS, x.code) ? x.code : 'internal', ...(isFp(x.at) ? { at: x.at } : {}) }));
+  return { updated: count(v.updated), skipped: count(v.skipped), failed: count(v.failed), ...(unsaved ? { unsaved } : {}), ...(was.length ? { was } : {}), reasons };
 }
 
-/** 정제된 요약 → 회차 메모 한 줄(고정 문구 · 값 없음). 요약이 없으면 ''. */
-export function credSyncNote(cs) {
-  if (!cs) return '';
-  const why = Object.entries(cs.reasons || {}).map(([k, n]) => `${CREDSYNC_REASONS[k] || k} ${n}`).join(' · ');
-  return `엣지 등록부 저장 계정 — 갱신 ${cs.updated} · 건너뜀 ${cs.skipped} · 실패 ${cs.failed}${why ? `(${why})` : ''}`;
+/**
+ * 묶음마다 온 저장 계정 요약을 엣지별로 더한다(순수). 엣지가 어느 서버를 못 적었는지 알려 왔으면(unsaved) 실패는 더하지 않는다 — 대상 · 회차 화면이 지금 상태로 센다
+ * (메모에 적은 실패는 다시 저장한 뒤에도 남았다 — 재현). 옛 엣지는 그 칸이 없어 메모로만 알 수 있다.
+ */
+export function addCredSync(sum, cs) {
+  const out = sum || { updated: 0, skipped: 0, failed: 0, reasons: {} }; const known = Array.isArray(cs.unsaved);
+  out.updated += cs.updated; out.skipped += cs.skipped; if (!known) out.failed += cs.failed;
+  for (const [k, n] of Object.entries(cs.reasons || {})) { const left = n - (known ? cs.unsaved.filter((u) => u.code === k).length : 0); if (left > 0) out.reasons[k] = (out.reasons[k] || 0) + left; }
+  return out;
 }
+/** 엣지 하나의 요약 → 회차 메모 한 조각(값 · 서버 이름 없음 · 말할 것이 없으면 ''). 조각 안에 ‘ · ’ 를 쓰지 않는다 — 회차 메모가 그 글자로 나눠 겹친 조각을 지운다(재현: 엣지가 둘이면 수가 사라졌다). */
+export const credSyncHead = (agent) => `법인 엣지 ‘${agent}’ 저장 계정 — `;
+export function credSyncNote(cs, agent = '', head = credSyncHead(agent)) {
+  if (!cs || !(cs.updated || cs.skipped || cs.failed)) return '';
+  const why = Object.entries(cs.reasons || {}).map(([k, n]) => `${CREDSYNC_REASONS[k] || k} ${n}`).join(', ');
+  return `${head}갱신 ${cs.updated}, 건너뜀 ${cs.skipped}${cs.failed ? `, 실패 ${cs.failed}` : ''}${why ? `(${why})` : ''}`;
+}
+/** 엣지가 많으면 한 줄로 — 회차 메모는 600자라 엣지마다 적으면 뒤가 잘린다(셋만 싣던 판은 나머지 법인의 수를 아무 데도 남기지 않았다). */
+export const CREDSYNC_ALL = /^법인 엣지 \d{1,4}곳 저장 계정 — /;
+export const credSyncAll = (list) => { const on = list.filter((s) => credSyncNote(s)); return credSyncNote(on.reduce((a, s) => addCredSync(a, s), null), '', `법인 엣지 ${on.length}곳 저장 계정 — `); };

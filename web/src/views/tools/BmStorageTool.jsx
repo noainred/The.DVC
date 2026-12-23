@@ -402,7 +402,7 @@ export default function BmStorageTool() {
           <EscClose onClose={() => { if (!busy) setForm(null); }} />
           <div className="modal card" style={{ maxWidth: 620 }}>
             <h3 style={{ marginTop: 0 }}>{form.id ? `서버 수정 — ${form.name || form.host}` : '서버 추가'}</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 13 }}>
+            <div className="bmst-form">
               <label>이름<input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="표시 이름(비우면 host)" /></label>
               <label>그룹 <span className="muted" style={{ fontSize: 11 }}>(최대 3개 — 쉼표/세미콜론 구분)</span>
                 <input className="input" value={form.groups} onChange={(e) => setForm({ ...form, groups: e.target.value })}

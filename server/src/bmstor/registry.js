@@ -19,10 +19,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { ssrfBlockReason } from '../collector/registry.js'; // v2.537: 등록 시 SSRF 정적 가드
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, fileWriteProblem } from '../util/atomicWrite.js';
+import { logAudit } from '../audit.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { makeLoadError, filterObjectElements } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
-import { openSecretsDeep, sealSecretsDeep, isSealed } from '../security/secretVault.js';
-import { createOwnVault } from '../keyvault/own.js';   // 키볼트(단계 1): 서버 단독 비밀번호는 여기서만 읽는다
+import { openSecretsDeep, sealSecretsDeep, isSealed, openIfKeyReady } from '../security/secretVault.js';
+import { createOwnVault, keyIssue, openStrict } from '../keyvault/own.js';   // 키볼트(단계 1): 서버 단독 비밀번호는 여기서만 읽는다
+import { FILE as vaultFile } from '../keyvault/db.js';
 import { sanitizeMounts } from './collect.js';
 import { accessMoved } from '../util/secretCarry.js'; // v2.607 LEFT2607-06
 import { normalizeBmGroups, groupsOf } from './agg.js';
@@ -38,18 +41,49 @@ let cache = null;
 const loadErr = makeLoadError({ label: 'OS 계정 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 export function registryLoadError() { load(); return loadErr.get(); }
 
+/**
+ * 손으로 고친 등록부에 같은 id 가 둘이면 뒤 서버에 새 id 를 준다(주소 · 순서로 정해 재시작해도 같다 · 다음 저장에 남는다). id 는 수집 결과 · 정지 기록 · 키볼트의 열쇠라
+ *   둘이 섞였다: 한 서버의 거부 기록을 다른 서버의 조회가 ‘다른 접속처’ 로 보고 지워, 거부된 비밀번호가 주기마다 다시 나갔다(재현).
+ */
+function splitSameIds(servers) {
+  const seen = new Set(servers.map((s) => String(s.id || ''))); const used = new Set(); let n = 0;
+  for (const s of servers) {
+    const id = String(s.id || '');
+    if (id && !used.has(id)) { used.add(id); continue; }
+    let next; let k = 0;
+    do { next = crypto.createHash('sha256').update(`${id}|${addrKey(s.host, s.port, s.username)}|${k}`).digest('hex').slice(0, 10); k += 1; } while (seen.has(next) || used.has(next));
+    s.id = next; used.add(next); n += 1;
+  }
+  if (n) console.warn(`[bmstor] 등록부에 id 가 같거나 없는 서버 ${n}대 — 뒤 서버에 새 id 를 줬습니다(수집 결과 · 정지 기록이 섞이지 않게)`);
+}
+
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 · 마이그레이션 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseDb = (text) => {
   const j = JSON.parse(text);
   const arr = Array.isArray(j?.servers) ? j.servers : [];
   const sealed = arr.map((s) => (s && typeof s === 'object' && isSealed(s.password) ? s.password : ''));
   const servers = filterObjectElements(openSecretsDeep(arr)).list; // 객체 원소만 — 변형 루프가 null 에서 던지지 않게
+  splitSameIds(servers);
   // 키볼트: 암호를 풀지 못한 비밀번호는 '' 가 아니라 **null**(못 읽음 ≠ 없음) — 저장할 때 원래 암호문을 그대로 다시 쓴다(예전에는 이름만 고친 저장 한 번이 암호문을 지웠다).
-  lostSealed = new Map();
-  arr.forEach((s, i) => { if (sealed[i] && s.password === '') { s.password = null; lostSealed.set(s, sealed[i]); } });
+  lostSealed = new Map(); openedSeals = new WeakSet(); healDue = false; healAt = 0;
+  const was = j?.sealedWas && typeof j.sealedWas === 'object' ? j.sealedWas : {}; let swapped = 0; let aside = 0;
+  arr.forEach((s, i) => {
+    const old = s && typeof s === 'object' && Object.hasOwn(was, String(s.id)) && isSealed(was[s.id]) ? was[s.id] : '';
+    if (!sealed[i]) {   // 비밀번호 칸이 평문(저장 방식을 평문으로 바꿨다) — 그 값을 쓰고, 보관하던 암호문은 이어서 보관한다(읽지 않고 지나갔더니 다음 저장이 말없이 지웠다 — 재현)
+      if (old && typeof s.password === 'string' && s.password) { lostSealed.set(s, { sealed: '', old, as: s.password, fixed: true }); const o = openIfKeyReady(old); if (o && o !== s.password) aside += 1; }   // 어느 쪽이 새것인지는 알 수 없다 — 바꾸지 않고 말한다(열 수 있는 키가 이미 있을 때만 견준다)
+      return;
+    }
+    if (s.password !== '') { openedSeals.add(s); if (old) lostSealed.set(s, { sealed: '', old, as: s.password, fixed: true }); return; }
+    // 보관하던 암호문을 봉인한 키가 돌아왔다 — 그 값으로 접속하고, **밀려난 암호문을 바꿔 보관한다**. 버렸더니 옛 키로 한 번 시작한 것만으로 최신 비밀번호가 두 곳에서 모두 지워졌다(재현). 어느 키로 시작해도 그 키로 쓰던 값이 돌아온다.
+    const back = old ? openStrict(old) : null;
+    if (back?.ok && back.value) { s.password = back.value; openedSeals.add(s); lostSealed.set(s, { sealed: '', old: sealed[i], as: back.value, fixed: true }); healDue = true; swapped += 1; return; }
+    s.password = null; lostSealed.set(s, { sealed: sealed[i], old, as: null });
+  });
+  if (swapped) console.warn(`[bmstor] 따로 보관하던 비밀번호 ${swapped}건이 지금 암호화 키로 풀려 그 값으로 접속합니다 — 다른 키로 봉인된 값은 바꿔 보관합니다(그 키로 다시 시작하면 돌아옵니다 · 그 전에 저장 방식을 평문으로 바꾸면 자동으로는 돌아오지 않습니다)`);
+  if (aside) console.warn(`[bmstor] 지금 쓰는 비밀번호와 다른, 따로 보관하던 비밀번호가 ${aside}건 있습니다(지금 암호화 키로 풀립니다) — 평문으로 쓰는 동안에는 어느 쪽이 새것인지 알 수 없어 바꾸지 않습니다. 그 서버가 로그인을 거부하면 비밀번호를 다시 넣으세요`);
   // v2.340 저장분(단일 group 문자열) → groups 배열 마이그레이션(로드 시 정규화 — 다음 저장에 영속).
   for (const s of servers) { if (!Array.isArray(s.groups)) s.groups = groupsOf(s); delete s.group; }
-  return { servers, settings: j?.settings || {} };
+  return { servers, settings: j?.settings || {}, gone: j?.vaultDrop };
 };
 const WHAT = 'OS 계정 등록부(bm-storage.json)';
 /*
@@ -58,25 +92,60 @@ const WHAT = 'OS 계정 등록부(bm-storage.json)';
  *   · 저장은 `persist` 한 곳 — 두 저장소가 한 번에 바뀌거나 둘 다 그대로다(keyvault/own.js commit). 모든 쓰기 경로(화면 · CSV · 온보딩 · 일괄 비밀번호 변경 · 삭제)가 지난다.
  *   · 저장 방식이 평문인 포탈은 키볼트를 쓰지 않는다(예전 그대로 — D10). 값을 못 읽은 서버는 `vaultIssue`(비밀 아닌 코드)를 달고 나가 접속하지 않는다(onboard/refs.js).
  */
-let lostSealed = new Map();   // 암호를 풀지 못한 서버(객체) → 원래 암호문
-const KV = createOwnVault({ prefix: 'bm:', what: '베어메탈 서버 계정', addrOf: (s) => addrKey(s.host, s.port, s.username) });
+/**
+ * 암호를 풀지 못한 서버(객체) → { sealed: 비밀번호 칸의 암호문, old: 그 전에 고쳐 쓰며 남겨 둔 암호문(있으면 — 더 앞의 것을 지킨다), as: 지금 메모리의 값(null = 못 읽음 · 글자 = 키볼트가 되살린 값), fixed: 되살린 값을 파일에도 고쳐 썼는가 }.
+ *   값이 as 그대로인 동안 원래 암호문을 파일에 남긴다 — 고치기 전에는 비밀번호 칸에, 고친 뒤에는 따로(`sealedWas[id]`). 사람이 새 값을 넣거나 주소를 바꾸면 버린다.
+ */
+let lostSealed = new Map();
+let healDue = false; let healAt = 0;   // 되살린 값을 파일에 아직 못 고쳐 썼다 — 1분에 한 번 다시
+const HEAL_RETRY_MS = 60_000;
+let openedSeals = new WeakSet(); // 파일의 봉인을 지금 키로 연 서버(객체) — ‘지금 키가 맞는 키인가’ 의 근거(평문이던 값은 근거가 아니다)
+const KV = createOwnVault({ prefix: 'bm:', what: '베어메탈 서버 계정', addrOf: (s) => addrKey(s.host, s.port, s.username), opened: (s) => openedSeals.has(s) });
 function load() {
   const data = loadFile();
   if (loadErr.readPending()) return data;   // 등록부를 못 읽는 동안에는 맞추지 않는다(빈 목록으로 저장소를 지우지 않게)
-  const { heal } = KV.ensure(data.servers, { keepOrphans: !fileOk });
-  if (heal.length) {   // 등록부 쪽 암호는 못 풀었지만 키볼트에는 있는 값 — 메모리를 고친다(다음 저장이 파일도 고친다)
-    const by = new Map(heal.map((h) => [h.id, h.value]));
-    for (const s of data.servers) if (s.password === null && by.has(String(s.id))) { s.password = by.get(String(s.id)); lostSealed.delete(s); }
-  }
+  const { heal } = KV.ensure(data.servers);
+  if (heal.length) healFrom(data, new Map(heal.map((h) => [h.id, h.value])));
+  if (healDue && !inRetryWindow(Date.now(), healAt + HEAL_RETRY_MS, HEAL_RETRY_MS)) healFile(data);
   return data;
 }
-let fileOk = false;
+/** 등록부 쪽 암호는 못 풀었지만 키볼트에는 있는 값 — 메모리(접속)는 곧바로, 등록부 파일은 `healFile` 이 고쳐 쓴다. */
+function healFrom(data, by) {
+  for (const s of data.servers) {
+    if (s.password !== null || !by.has(String(s.id))) continue;
+    s.password = by.get(String(s.id)); const l = lostSealed.get(s); if (l) { l.as = s.password; l.fixed = false; }
+    healDue = true;
+  }
+}
+/**
+ * 되살린 값을 등록부 파일에도 고쳐 쓴다 — 고치지 않으면 저장소를 잃는 순간(손상 · 평문 전환 · 이전 판으로 되돌림 · 백업만 옮김) 포탈이 알고 있던 비밀번호를 전부 잃는데 화면은 정상이었다(재현).
+ *   **원래 암호문은 버리지 않는다**(`sealedWas`): 다른 키로 봉인된 더 새로운 비밀번호일 수 있다 — 그 키가 돌아오면 그 값이 이긴다(재현 — 예비 호스트에 운영 백업을 되돌리고 키를 나중에 옮김).
+ *   지금 키를 믿을 수 없거나 저장할 수 없으면 고치지 않고 1분마다 다시 본다. 그동안의 건수는 화면이 말한다(bmVaultStatus fileSealed).
+ */
+function healFile(data) {
+  healAt = Date.now();
+  const list = data.servers.filter((s) => { const l = lostSealed.get(s); return l && !l.fixed && typeof l.as === 'string' && l.as === s.password; });
+  const why = KV.writeRefusal(Date.now(), { peek: true });
+  if (why) { if (list.length && unfixedNoted !== why.code) { unfixedNoted = why.code; console.warn(`[bmstor] 등록부 파일의 비밀번호 ${list.length}건을 지금 암호화 키로 풀지 못해 키볼트의 값으로 접속합니다 — 파일은 아직 고치지 못했습니다(${why.code})`); } return; }
+  for (const s of list) lostSealed.get(s).fixed = true;
+  const ids = list.slice(0, 20).map((s) => s.name || s.host || s.id).join(', ');
+  try {
+    persist(); healDue = false; unfixedNoted = '';
+    if (!list.length) return;
+    console.log(`[bmstor] 등록부 파일에서 풀지 못한 비밀번호 ${list.length}건을 키볼트의 값으로 고쳐 썼습니다(${ids}) — 원래 암호문은 따로 남겨 둡니다`);
+    try { logAudit({ user: 'system', action: '키볼트 · 등록부 고침', target: WHAT, detail: `등록부 파일에서 풀지 못한 비밀번호 ${list.length}건을 키볼트의 값으로 고쳐 씀(${ids}) · 원래 암호문은 남김` }); } catch { /* 기록 실패는 결과를 바꾸지 않는다 */ }
+  } catch (e) {
+    for (const s of list) { const l = lostSealed.get(s); if (l) l.fixed = false; }   // 파일에는 원래 암호문이 그대로 있다
+    console.warn(`[bmstor] 키볼트의 값으로 고친 비밀번호 ${list.length}건을 등록부 파일에는 쓰지 못했습니다(${String(e?.code || 'error').slice(0, 32)}) — 접속에는 쓰고, 1분 뒤 다시 씁니다`);
+  }
+}
+let unfixedNoted = '';
 function loadFile() {
   if (cache && !loadErr.readPending()) return cache;
   // 손상은 보존본으로 옮기고(사유 포함) 오류를 세운다(loadErr.read). 결정(78 남긴 것 ①): 읽기 오류는 원본을 그대로 두고 · 캐시하지 않고 · 쓰기를 거절한다.
   const r = loadErr.read(FILE, parseDb);
-  cache = r.kind === 'ok' ? r.value : null;
-  fileOk = !!cache;
+  cache = r.kind === 'ok' ? { servers: r.value.servers, settings: r.value.settings } : null;
+  if (r.kind === 'ok') KV.goneBefore(r.value.gone);
   if (!cache) { loadErr.checkCorruptOnly(FILE); cache = { servers: [], settings: {} }; }
   return cache;
 }
@@ -86,11 +155,23 @@ export function registryWriteRefusal() { load(); return loadErr.writeRefusal(WHA
 function persist() {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 덮지 않는다(던진다)
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  // 못 푼 비밀번호(null)는 원래 암호문 그대로 — sealSecretsDeep 은 이미 봉인된 값을 건드리지 않는다
-  const servers = cache.servers.map((s) => (s.password === null ? { ...s, password: lostSealed.get(s) || '' } : s));
-  const write = () => atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ servers, settings: cache.settings }), null, 2), { mode: 0o600 });
+  // 못 푼 비밀번호(null · 아직 파일에 못 고친 값)는 원래 암호문 그대로 — sealSecretsDeep 은 이미 봉인된 값을 건드리지 않는다. 고쳐 쓴 값의 원래 암호문은 sealedWas 에 남긴다
+  const was = {};
+  const servers = cache.servers.map((s) => {
+    const l = lostSealed.get(s); const held = !!l && l.as === s.password;
+    if (held && (l.fixed || l.old)) was[String(s.id)] = l.old || l.sealed;
+    if (held && l.fixed) return s;
+    return s.password === null || held ? { ...s, password: l?.sealed || '' } : s;
+  });
+  const sealed = () => {
+    const gone = KV.dropList(cache.servers);   // 지웠지만 저장소에서는 아직 못 지웠을 수 있는 서버(id 만) — 재시작해도 이어서 지운다
+    const out = sealSecretsDeep({ servers, settings: cache.settings, ...(gone.length ? { vaultDrop: gone } : {}), ...(Object.keys(was).length ? { sealedWas: was } : {}) });
+    // 키를 디스크에 못 써 메모리 임시 키로 도는 중이면, 파일에 평문으로 있던 비밀번호를 그 키로 봉인하지 않는다 — 설정 저장 한 번이 재시작 뒤 전부를 못 열게 했다(재현 · 새 비밀번호는 키볼트가 거절한다)
+    if (KV.modeNow() !== 'off' && keyIssue()?.code === 'key-ephemeral') out.servers.forEach((o, i) => { const p = servers[i].password; if (typeof p === 'string' && p) o.password = p; });
+    return out;
+  };
+  const write = () => atomicWriteFileSync(FILE, JSON.stringify(sealed(), null, 2), { mode: 0o600 });
   KV.commit(cache.servers, { write, keep: keepFile });
-  fileOk = true;
   loadErr.clear(); // v2.612 LEFT2612-01 과 같은 규칙
 }
 /** 지금 파일의 바이트를 잡아 두고, 되돌리는 함수를 돌려준다(키볼트 커밋이 실패했을 때만 부른다). 없던 파일이면 지운다. */
@@ -107,39 +188,68 @@ function persistOrRevert(data, before) {
   try { persist(); } catch (e) { data.servers = before.servers; data.settings = before.settings; throw e; }
 }
 function snapshotOf(data) {
-  const servers = data.servers.map((s) => { const c = structuredClone(s); if (lostSealed.has(s)) lostSealed.set(c, lostSealed.get(s)); return c; });
+  const servers = data.servers.map((s) => { const c = structuredClone(s); if (lostSealed.has(s)) lostSealed.set(c, { ...lostSealed.get(s) }); if (openedSeals.has(s)) openedSeals.add(c); return c; });
   return { servers, settings: structuredClone(data.settings || {}) };
 }
 
-/** 비밀번호가 있는가 — 풀지 못한 값(null)도 ‘있음’ 이다(키볼트를 쓰지 않는 평문 포탈은 예전 그대로 ‘없음’). */
-const redact = ({ password, ...rest }) => ({ ...rest, hasPassword: Boolean(password) || (password === null && KV.modeNow() !== 'off') });
+/** 비밀번호가 있는가 — 풀지 못한 값(null)도 ‘있음’ 이다. */
+const redact = ({ password, ...rest }) => ({ ...rest, hasPassword: Boolean(password) || password === null });
 
 export function listBmServers() { return load().servers.map(redact); }
+/** 등록부의 비밀번호 암호를 풀지 못한 서버 id — 키볼트를 쓰지 않는 평문 포탈에 남은 옛 암호문은 `listBmServersRaw` 가 예전처럼 빈 값으로 주므로, ‘없음’ 과 ‘못 읽음’ 을 여기서 가른다(화면의 셈 전용). */
+export function bmUnreadPasswordIds() { return new Set(load().servers.filter((s) => s.password === null).map((s) => String(s.id))); }
 /** 폴러 전용 원본(비밀 포함, 클론) — API 응답에 절대 그대로 내보내지 말 것. */
-export function listBmServersRaw() {
-  const out = structuredClone(load().servers);
-  for (const s of out) {
-    delete s.vaultIssue;
-    const t = KV.take(s);                      // null = 키볼트를 쓰지 않음(평문 포탈) — 등록부 값
-    if (!t) { if (s.password === null) s.password = ''; continue; }
-    s.password = t.value || '';
-    if (t.issue) s.vaultIssue = t.issue;       // 못 읽음 — 접속하지 않는다(값도 옛 칸도 쓰지 않는다)
-  }
-  return out;
+/** 등록 항목의 사본에 접속에 쓸 비밀번호를 채운다(키볼트 → 못 읽으면 표지). */
+function withVaultSecret(s) {
+  delete s.vaultIssue;
+  const t = KV.take(s);                      // null = 키볼트를 쓰지 않음(평문 포탈) — 등록부 값
+  if (!t) { if (s.password === null) { s.password = ''; s.vaultIssue = 'vault-value-lost'; } return s; }   // 평문 포탈에 남은 옛 암호문을 풀지 못함 — ‘정한 계정이 없음’ 이 아니다(사유가 화면과 달랐고 엣지에는 빈 비밀번호 잡이 갔다)
+  s.password = t.value || '';
+  if (t.issue) s.vaultIssue = t.issue;       // 못 읽음 — 접속하지 않는다(값도 옛 칸도 쓰지 않는다)
+  return s;
 }
-/** 키볼트 상태(비밀 없음) — 설정 › 키볼트. 풀지 못한 서버는 이름 · 주소만. */
-export function bmVaultStatus() {
+export function listBmServersRaw() { const out = structuredClone(load().servers); for (const s of out) withVaultSecret(s); return out; }
+/** 한 대만(없으면 null) — 서버마다 묻는 곳이 등록부 전체를 복제하지 않게: 2,000대에서 비밀번호를 한꺼번에 고치면 정지 판정이 대수의 제곱으로 늘어 포탈이 17초 멈췄다(재현). */
+export function bmServerRawOf(id) { const s = load().servers.find((x) => String(x?.id) === String(id)); return s ? withVaultSecret(structuredClone(s)) : null; }
+/**
+ * 키볼트 상태(비밀 없음) — 설정 › 키볼트. 풀지 못한 서버는 이름 · 주소만.
+ * @param {(s:object)=>'used'|'idle'|'blocked'} useOf 그 서버의 접속이 자기 비밀번호를 쓰는가(refs.ownPasswordUse — refs 가 이 파일을 import 하므로 받는다). 없으면 가르지 않는다(모두 쓰는 것으로).
+ */
+export function bmVaultStatus(useOf = () => 'used') {
   const data = load();
   const st = KV.status(data.servers);
   const byId = new Map(data.servers.map((s) => [String(s.id), s]));
-  // 키 · 공통 계정이 먼저라 지금 쓰이지 않는 비밀번호(resolveOsAuth 의 순서) — 옮기되 따로 말한다(설계 §4 ‘가려짐’)
-  const shadowed = st.mode === 'on' ? data.servers.filter((s) => (s.password || s.password === null) && (String(s.credRef || '').trim() || (String(s.keyRef || '').trim() && s.osAuth !== 'password'))).length : 0;
-  return { ...st, shadowed, lost: (st.lost || []).map((id) => { const s = byId.get(id); return { id, name: String(s?.name || ''), host: String(s?.host || '') }; }), registryUnreadable: !!loadErr.get() };
+  // 키 · 공통 계정이 먼저라 지금 쓰이지 않는 비밀번호 — 옮기되 따로 말한다(설계 §4 ‘가려짐’)
+  const shadowed = st.mode === 'on' ? data.servers.filter((s) => (s.password || s.password === null) && useOf(s) !== 'used').length : 0;
+  // 못 푼 값도 갈라 말한다 — 쓰이지 않는 비밀번호를 못 푼 서버는 키 · 공통 계정으로 그대로 접속한다(‘접속하지 않습니다’ 는 거짓이다). 그 키 · 계정도 못 풀면(blocked) ‘영향이 없다’ 도 거짓이다.
+  const lost = (st.lost || []).map((id) => byId.get(id)).filter(Boolean).map((s) => ({ s, use: useOf(s) }));
+  const n = (use) => lost.filter((x) => x.use === use).length;
+  return { ...st, shadowed, lost: lost.filter((x) => x.use === 'used').map(({ s }) => ({ id: String(s.id), name: String(s.name || ''), host: String(s.host || '') })), lostUnused: n('idle'), lostBlocked: n('blocked'),
+    fileSealed: data.servers.filter((s) => { const l = lostSealed.get(s); return l && !l.fixed && typeof l.as === 'string' && l.as === s.password; }).length,   // 되살린 값으로 접속하지만 등록부 파일은 아직 못 고친 서버 — 저장소를 잃으면 함께 잃는다
+    registryUnreadable: !!loadErr.get(), registryGone: !!loadErr.get()?.onlyPreserved, registryWritable: !loadErr.writeRefusal(WHAT) };
 }
 /** 키볼트가 켜져 있는가(저장 방식 ‘암호화’) — 비밀번호가 든 내보내기를 닫는 판정 하나. 저장 방식을 **못 읽었을 때도 켜진 것으로** 본다(평문이라고 확인됐을 때만 꺼짐). */
 export function bmVaultOn() { load(); return KV.modeNow() !== 'off' || !KV.plainConfirmed(); }
-/** 지금 서버 비밀번호를 새로 저장할 수 없는 이유({status, code, reason} · 없으면 null) — 라우트가 OTP 를 쓰기 전에 묻는다. */
-export function bmVaultWriteRefusal() { load(); return KV.writeRefusal(); }
+/** 지금 서버 비밀번호를 새로 저장할 수 없는 이유({status, code, reason} · 없으면 null) — 라우트가 OTP 를 쓰기 전에 묻는다. peek = 화면(잠금을 기다리지 않는다). */
+export function bmVaultWriteRefusal({ peek = false } = {}) { load(); return KV.writeRefusal(Date.now(), { peek }) || fileRefusal(peek); }
+let fileSeen = null; const FILE_SEEN_MS = 20_000;
+/** 저장소를 볼 때 본체 크기에 더하는 여유 — 저장은 본체가 아니라 -wal 뒤에 붙는다. 본체만큼만 써 봤더니 ‘저장할 수 있음’ 이라 답한 직후 저장이 실패했다(재현 — 본체 4KB · 한 번에 저장한 60대가 16KB 여유에서). 서버 1,000대를 한 번에 저장하는 만큼. */
+const VAULT_SPARE = 1024 * 1024;
+/**
+ * 등록부 파일(bm-storage.json) · 키볼트 저장소의 폴더에 지금 쓸 수 없는 이유(없으면 null) — 키볼트가 멀쩡해도 등록부 파일을 못 쓰면 저장은 실패한다(재현 — 화면은 초록이었다). 파일 크기만큼 실제로 써 본다. 화면(peek)은 잠깐 기억한 결과를 쓴다.
+ *   저장소는 다른 디스크에 있을 수 있고(dbDir), 디스크 가득은 되돌리는 시험 쓰기(probeWrite)로는 드러나지 않는다 — 첫 저장이 OTP 를 쓴 뒤에 실패했다(재현).
+ */
+function fileRefusal(peek) {
+  const t = Date.now(); if (peek && fileSeen && t >= fileSeen.t && t - fileSeen.t < FILE_SEEN_MS) return fileSeen.no;
+  const c = fileWriteProblem(FILE); const v = !c && KV.modeNow() !== 'off' ? fileWriteProblem(vaultFile(), { spare: VAULT_SPARE }) : null;
+  const no = c ? registryFileFailure({ code: c }) : v ? { status: 503, code: 'keyvault-write-failed', reason: `키볼트 저장소(keyvault.db)가 있는 폴더에 쓸 수 없습니다(${v}) — 디스크 여유와 파일 권한을 확인하세요.` } : null;
+  fileSeen = { t, no }; return no;
+}
+/** 등록부 파일을 쓰다 난 파일 오류(ENOSPC · EROFS · EACCES …) → 응답({status, code, reason}). 그 밖의 오류는 null. */
+export function registryFileFailure(e) {
+  const c = String(e?.code || ''); if (!/^(?:E[A-Z0-9]{2,20}|write-error|worker-read-only)$/.test(c)) return null;
+  return { status: 503, code: 'registry-write-failed', reason: `서버 등록부 파일(bm-storage.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` };
+}
 
 export function getBmSettings() {
   const s = load().settings || {};
@@ -229,13 +339,13 @@ export const COLLECT_VIA = Object.freeze(['edge', 'central', 'auto']);
 export function saveBmServer(body = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): 읽지 못한 빈 목록에 넣지 않는다
   const data = load();
-  // 쓰지 못하면 이 한 대만 되돌린다(전체 사본을 뜨지 않는다 — CSV 가 행마다 부른다). 제자리 복원이라 lostSealed(객체 열쇠)도 그대로다.
+  // 쓰지 못하면 이 한 대만 되돌린다(전체 사본을 뜨지 않는다 — CSV 가 행마다 부른다). 제자리 복원 — 원래 암호문(lostSealed · 객체 열쇠)도 함께 되돌린다.
   const target = body.id ? data.servers.find((s) => s.id === body.id) : null;
-  const had = target ? structuredClone(target) : null;
+  const had = target ? structuredClone(target) : null; const hadSeal = target ? lostSealed.get(target) : null;
   const r = applyServerInput(data, body, { now: Date.now() });
   if (!r.ok) return r;
   try { persist(); } catch (e) {
-    if (target) { for (const k of Object.keys(target)) delete target[k]; Object.assign(target, had); } else data.servers.pop();
+    if (target) { for (const k of Object.keys(target)) delete target[k]; Object.assign(target, had); if (hadSeal) lostSealed.set(target, hadSeal); } else data.servers.pop();
     throw e;
   }
   return r;
@@ -243,6 +353,9 @@ export function saveBmServer(body = {}) {
 
 /** 등록 상한(대). 7b 온보딩 일괄 적용도 같은 상한. */
 export const MAX_BM_SERVERS = 1000;
+const ROOM_REASON = '서버는 최대 1,000대까지 등록할 수 있습니다.';
+/** 새 서버를 더 넣을 자리가 없는가(사유 · 있으면 null) — 라우트가 1회용 OTP 를 쓰기 전에 묻는다(저장이 다시 같은 판정을 한다). */
+export function bmServerRoomIssue(body = {}) { const { servers } = load(); return servers.length >= MAX_BM_SERVERS && !(body.id && servers.some((s) => s.id === body.id)) ? ROOM_REASON : null; }
 
 /**
  * 한 행을 메모리의 data 에 반영한다(쓰지 않는다 — saveBmServer · applyBmServerBatch 가 한 번 persist). 검증은 bmServerInputIssue 하나.
@@ -257,7 +370,7 @@ function applyServerInput(data, body = {}, { now = Date.now() } = {}) {
   const { mounts } = sanitizeMounts(body.mounts);
 
   const existing = body.id ? data.servers.find((s) => s.id === body.id) : null;
-  if (!existing && data.servers.length >= MAX_BM_SERVERS) return { ok: false, reason: '서버는 최대 1,000대까지 등록할 수 있습니다.' };
+  if (!existing && data.servers.length >= MAX_BM_SERVERS) return { ok: false, reason: ROOM_REASON };
   const inheritWasActive = !!existing && inheritActive(existing);   // 141회차: 쓰기 전 승인 효력(되돌리는 쓰기가 잠든 승인을 되살리지 않게)
   // 7b r3(재검증 R-N1) — **choke point**: 키 · 공통 계정 참조를 주소에 묶는(새 항목 · 주소 이동 · 다른 참조 · 같은 주소의 인증 방식 변경) 쓰기는
   //   게이트(설정 소유자 등급 + 본인 OTP)를 통과한 호출이 세운 `bindApproved === true` 가 있을 때만 묶는다. 없으면 주소가 바뀐 쓰기는 참조를 버리고,
@@ -297,7 +410,7 @@ function applyServerInput(data, body = {}, { now = Date.now() } = {}) {
   server.enabled = body.enabled !== false;
   // 빈/마스킹 비밀번호는 기존 유지(편집 시 재입력 강요 안 함) — 신규인데 비었으면 빈 값 저장.
   //   146회차(141 결정 D2): 비밀번호도 키도 없는 서버는 접속하지 않는다(‘무비번 SSH’ 시도 없음 — refs.withResolvedAuth no-cred · 수집 함수 · 엣지 위임 잡에서 뺌).
-  if (body.password !== undefined && body.password !== null && body.password !== '' && body.password !== '********') server.password = String(body.password);
+  if (body.password !== undefined && body.password !== null && body.password !== '' && body.password !== '********') { server.password = String(body.password); lostSealed.delete(server); }   // 사람이 다시 넣었다 — 키볼트가 되살린 값과 같더라도 옛 암호문을 지키지 않는다
   else if (!existing || hostChanged) {                    // 신규 또는 접속처 변경 → 빈 값(재입력 필요)
     if (existing && (server.password || server.password === null)) droppedSecrets.push('password');
     server.password = '';

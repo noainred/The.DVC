@@ -63,6 +63,8 @@ export const REASONS = Object.freeze({
   timeout: '시한 초과',
   network: '접속 실패',
   hostkey: '호스트 키 · 장비 인증서를 신뢰할 수 없음',
+  'no-password-login': '서버가 비밀번호 로그인을 받지 않음(sshd 설정) — 비밀번호를 보내지 않았습니다',
+  'more-auth': '비밀번호는 맞지만 서버가 다른 인증을 더 요구함(2단계 인증) — 포탈은 비밀번호로만 들어갑니다',
   lockout: '계정 잠금 표지',
   'vc-login': 'vCenter 로그인 실패',
   'edge-unknown': '법인 엣지가 가져간 뒤 결과를 보내지 않음',
@@ -87,8 +89,8 @@ export const REASONS = Object.freeze({
 });
 export const reasonText = (code) => REASONS[code] || '';
 
-/** 로그인 시도 결과(통로가 돌려주는 값). */
-export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
+/** 로그인 시도 결과(통로가 돌려주는 값). no-password = 서버가 비밀번호 방식을 받지 않아 보내지 않았다 · more-auth = 비밀번호는 맞다고 했는데 다른 인증을 더 요구한다(RFC 4252 의 partial success) — 둘 다 값이 틀렸다는 뜻이 아니다. */
+export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'no-password', 'more-auth', 'error']);
 
 /**
  * 통로 오류를 로그인 결과로 분류한다(순수 — 통로마다 판정 함수를 넘긴다).
@@ -98,7 +100,8 @@ export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'h
 export function classifyLoginError(e, { isAuth = () => false, isHostKey = () => false } = {}) {
   if (!e) return 'error';
   if (isHostKey(e)) return 'hostkey';
-  const msg = String(e.message || e || '').slice(0, 600);   // 길이를 먼저 자른다(외부 오류 문구에 정규식을 무제한으로 돌리지 않는다)
+  // 길이를 먼저 자른다(외부 오류 문구에 정규식을 무제한으로 돌리지 않는다). fetch 는 ‘fetch failed’ 로만 말하고 까닭을 cause 에 둔다 — 안 보면 답 없이 끊긴 것이 ‘모르는 오류’ 가 된다
+  const msg = [e.message || (typeof e === 'string' ? e : ''), e.cause?.code, e.cause?.message].map((x) => (typeof x === 'string' ? x.slice(0, 600) : '')).filter(Boolean).join(' ');
   if (/account (is )?locked|locked out|ERROR_ACCOUNT_LOCKED|pam_faillock|too many (authentication )?failures|계정이 잠|RAC0212/i.test(msg)) return 'lockout';
   if (isAuth(e)) return 'reject';
   if (e.name === 'AbortError' || /abort|타임아웃|시한 초과|timed? ?out|ETIMEDOUT/i.test(msg)) return 'timeout';

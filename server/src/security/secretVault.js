@@ -58,7 +58,9 @@ const keyFile = () => path.join(config.configDir, 'secrets-key');
 // 'edge 접속에 사용하는 계정'). vcenterPass/guestPass/centralToken/collectorToken 은
 // agent-deploy-targets.json(에이전트 배포 대상)의 시크릿 필드명. passwordHash 등 유사 이름은
 // 걸리지 않는다(정확 일치 — users.json 해시 오봉인 방지).
-export const SECRET_FIELDS = new Set(['password', 'privateKey', 'passphrase', 'token', 'vcenterPass', 'guestPass', 'centralToken', 'collectorToken']);
+// winPassword = 게스트 설정의 vCenter Windows 공용 비밀번호(gpu-guest.json · 엣지 배포 사본). 이 이름이 빠져 있어 저장 방식이 ‘암호화’ 인 포탈에도 그 값만 평문으로 남았다(재현 — 3.122 까지).
+//   이미 평문으로 적힌 값은 그 파일의 다음 저장 또는 ‘자격증명 저장 방식’ 을 다시 저장할 때 봉인된다(뜰 때 스스로 다시 쓰지 않는다 — 옛 판으로 되돌리면 그 판은 이 칸의 봉인을 열지 못한다).
+export const SECRET_FIELDS = new Set(['password', 'winPassword', 'privateKey', 'passphrase', 'token', 'vcenterPass', 'guestPass', 'centralToken', 'collectorToken']);
 
 // 마이그레이션(모드 전환) 대상 파일 — 각 레지스트리 load/save 에 open/seal 이 끼워진 파일만.
 // (uagmon 데스크톱 앱은 별도 배포물이라 서버 스코프 밖 — 여기 등록하지 않는다.)
@@ -282,7 +284,7 @@ export function saveSecretsPolicy(partial = {}) {
   const base = cur.locked ? {} : { mode: cur.mode, level: cur.level, algorithm: cur.algorithm };
   const next = normPolicy({ ...base, ...want });
   // 암호화를 켜면 키를 미리 준비한다(있으면 그대로 — 새로 만들지 않는다). 첫 봉인 전에 정책을 잃어도 키 파일이 '암호화를 쓴 흔적' 이 되게.
-  if (next.mode === 'encrypted') masterKey();
+  if (next.mode === 'encrypted') { masterKey(); assertKeyDurable(); }
   atomicWriteFileSync(policyFile(), JSON.stringify(next, null, 2), { mode: 0o600 });
   _lastGoodPolicy = next; _lastGoodFrom = 'policy-file'; _evidence = null; _policyWarnKey = null;
   syncTrustedCopy(next);
@@ -311,6 +313,8 @@ export function secretsKeyMissing() { return _keyMissing ? _keyMissing.message :
  *   거절한다. '봉인된 값이 있는데 키가 없음' 갈래(포탈 · 도구)와 복원 경고 · 자가 점검이 이 문구를 함께 싣는다. 읽기 오류(EACCES 등 — 키는 있다)에는 싣지 않는다
  *   (되살릴 수 있는 키를 버리게 하지 않으려고).
  */
+/** 키를 정말 잃었다고 운영자가 확정했는가(그 환경변수로 재시작함) — 옛 암호문을 지키려고 막던 저장을 여는 판정 하나(게스트 조사 · SSH 키 저장소 · 키볼트). */
+export const keyLostConfirmed = () => process.env.SECRETS_KEY_LOST === 'true';
 export const KEY_LOST_GUIDE = '키를 정말 잃었으면(secrets-key 삭제 · 키를 옮기지 않고 다른 호스트로 복원) 포탈 환경(리눅스 설치본은 portal.env)에 SECRETS_KEY_LOST=true 한 줄을 넣고 포탈을 한 번 재시작하세요 — 포탈이 새 키를 만들고, 옛 키로 봉인한 값(장비 비밀번호 · OTP 키)은 열 수 없게 되어 비밀번호는 다시 입력하고 OTP 는 콘솔 도구(sudo vmware-portal-otp <계정>)로 다시 등록해야 합니다(끝나면 그 줄을 지울 것).';
 /*
  * 반증 S-3: 키를 만든 적 없는 평문 설치에서 '봉인된 비밀이 있는데 키가 없음' 이 뜨면 키를 잃은 것이 아니라 봉인 모양 글자가 비밀 칸에 들어간 것이다(이 판 전에는
@@ -344,7 +348,7 @@ function masterKey() {
   _evidence = null;   // 흔적을 지금 다시 본다(30초 기억을 쓰지 않는다)
   if (encryptionEvidence().includes('sealed-values')) {
     // 22회차 반증 D-2: 키를 정말 잃은 설치의 탈출 — 운영자가 명시적으로 SECRETS_KEY_LOST=true 로 재시작하면 새 키를 만든다(옛 암호문은 복호 실패 · 저장 때 지워진다).
-    if (process.env.SECRETS_KEY_LOST !== 'true') throw keyUnavailable(`${exists ? '키 파일이 짧거나 비었는데 봉인된 비밀이 있음' : '봉인된 비밀이 있는데 키가 없음'}${_evidenceFile ? ` — ${_evidenceFile}` : ''}`, `${KEY_LOST_GUIDE} ${FORGED_SEAL_GUIDE}`);
+    if (!keyLostConfirmed()) throw keyUnavailable(`${exists ? '키 파일이 짧거나 비었는데 봉인된 비밀이 있음' : '봉인된 비밀이 있는데 키가 없음'}${_evidenceFile ? ` — ${_evidenceFile}` : ''}`, `${KEY_LOST_GUIDE} ${FORGED_SEAL_GUIDE}`);
     console.error('[secrets] ⚠ SECRETS_KEY_LOST=true — 키 분실을 확정해 새 키를 만듭니다. 옛 키로 봉인한 비밀은 복호되지 않고, 저장할 때 지워집니다. 모든 장비 비밀번호를 다시 입력하세요 · 옛 키로 봉인한 OTP 키는 지우지 않고 남지만 열 수 없으니 그 계정은 콘솔 도구(sudo vmware-portal-otp <계정>)로 다시 등록하세요(끝나면 이 env 를 지울 것).');
   }
   try {
@@ -363,6 +367,16 @@ function masterKey() {
   return _key;
 }
 let _keyEphemeral = false;   // 키 파일을 쓰지 못해 메모리 키로 도는 중(재시작하면 이 키로 봉인한 값을 열 수 없다)
+/**
+ * 파일 전부를 봉인하는 일(저장 방식 저장 · 일괄 전환)의 문턱 — 메모리 임시 키면 던진다. 키볼트 단계 1 재반증(재현): 디스크가 가득 찬 채 ‘암호화’ 로 저장하니 등록부 전부가
+ *   프로세스와 함께 사라질 키로 봉인돼, 200 으로 답하고 재시작 뒤 장비 비밀번호가 하나도 열리지 않았다(백업이 없으면 영구 손실).
+ */
+function assertKeyDurable() {
+  if (!_keyEphemeral) return;
+  const e = new Error('암호화 키를 디스크에 저장하지 못해 메모리 임시 키로 동작 중입니다 — 이 키로 암호화하면 재시작 뒤 모든 장비 비밀번호를 열 수 없어 바꾸지 않았습니다. 설정 폴더의 여유 · 권한을 확인하고 포탈을 재시작한 뒤 다시 하세요.');
+  Object.assign(e, { code: 'key-ephemeral', status: 503 });
+  throw e;
+}
 /**
  * 지금 쓰는 마스터 키가 **재시작 뒤에도 남는가**(없으면 준비한다 — 준비할 수 없으면 masterKey 처럼 던진다). `ephemeral` 이면 메모리 키다.
  * 잃으면 안 되는 값(관리자 비밀번호 원장 — pwrotate/vault.js · v3.92)은 저장 전에 이것을 본다.
@@ -632,7 +646,7 @@ function sealedParams(v) { const [alg, logN] = v.slice(PREFIX.length).split('$')
 function policyParams(pol) { const lv = LEVELS[pol.level] || LEVELS[2]; return { alg: pol.algorithm || lv.alg, logN: lv.logN }; }
 
 /** 테스트·진단용 — scrypt 호출 수와 캐시 크기. */
-export function _vaultStats() { return { scryptCalls: _scryptCalls, kdfCache: kdfCache.size, reuse: reuse.size, sessionKeys: sessionKeys.size }; }
+export function _vaultStats() { return { scryptCalls: _scryptCalls, kdfCache: kdfCache.size, reuse: reuse.size, sessionKeys: sessionKeys.size, lost: lostSeals.size, lostHits: _lostHits }; }
 
 /** 평문 → 암호문(현재 정책). mode=plain 이면 평문 그대로, 이미 봉인된 값은 그대로(이중 봉인 방지). */
 export function sealSecret(plain, pol = policy()) {
@@ -655,16 +669,25 @@ const warned = new Set(); // 같은 사유 경고 1회(폴링 루프 로그 폭�
 let _decryptFailures = 0;
 /** 복호 실패 누적 횟수(v2.480) — 정책 전환 시 '이 파일에서 실패가 났는가' 판정용. */
 export function decryptFailureCount() { return _decryptFailures; }
+/*
+ * 이 프로세스의 키로 **열어 봤더니 안 열린** 봉인 값의 기억(값은 암호문 그대로). 키는 프로세스가 끝날 때까지 바뀌지 않으므로(masterKey) 한 번 안 열린 값은 다시 해 봐도 안 열린다.
+ *   없으면 키가 바뀐 설치에서 저장마다(security/keepSealed.js) 같은 값을 다시 유도한다 — 값마다 salt 가 다른 옛 봉인이 2,000개(파생키 캐시)를 넘자 이름만 고친 저장 한 번이 약 80초 멈췄다(재현).
+ */
+const lostSeals = new Set(); const LOST_MAX = 40_000; let _lostHits = 0;   // 기억으로 끝낸 횟수(_vaultStats)
+/** 봉인 값 하나를 연다 — 못 열면 던진다. 여는 길은 이것 하나다(openSecret · openQuiet). */
+function openWith(v) {
+  if (lostSeals.has(v)) { _lostHits += 1; throw new Error('Unsupported state or unable to authenticate data'); }   // 처음 실패했을 때의 문구 그대로 — 경고 1회 규칙이 같은 사유로 본다
+  const [alg, logN, salt, iv, tag, ct] = v.slice(PREFIX.length).split('$');
+  if (!Object.prototype.hasOwnProperty.call(ALGOS, alg)) throw new Error(`unknown alg ${alg}`);
+  const key = deriveKey(alg, Number(logN), Buffer.from(salt, 'base64url'));
+  const d = crypto.createDecipheriv(alg, key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
+  d.setAuthTag(Buffer.from(tag, 'base64url')); const head = d.update(Buffer.from(ct, 'base64url'));
+  let tail; try { tail = d.final(); } catch (e) { if (lostSeals.size >= LOST_MAX) lostSeals.clear(); lostSeals.add(v); throw e; }   // 인증 실패만 기억한다(키가 없어 던진 것은 값의 문제가 아니다)
+  return Buffer.concat([head, tail]).toString('utf8');
+}
 export function openSecret(v) {
   if (!isSealed(v)) return v;
-  try {
-    const [alg, logN, salt, iv, tag, ct] = v.slice(PREFIX.length).split('$');
-    if (!Object.prototype.hasOwnProperty.call(ALGOS, alg)) throw new Error(`unknown alg ${alg}`);
-    const key = deriveKey(alg, Number(logN), Buffer.from(salt, 'base64url'));
-    const d = crypto.createDecipheriv(alg, key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
-    d.setAuthTag(Buffer.from(tag, 'base64url'));
-    return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8');
-  } catch (e) {
+  try { return openWith(v); } catch (e) {
     const k = String(e.message).slice(0, 60);
     if (!warned.has(k)) { warned.add(k); console.warn(`[secrets] ⚠ 자격증명 복호 실패(${k}) — 빈 값으로 대체. 키(secrets-key/SECRETS_KEY) 변경·유실 여부를 확인하세요(되돌리고 재시작 · 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작 후 재입력).`); }
     // 빈 값 반환은 유지한다(봉인문을 비밀번호로 쓰면 매 폴링마다 잘못된 비밀번호로 로그인해 서비스 계정 잠금 위험). 대신
@@ -826,14 +849,7 @@ export const RECORD_SALT_CAP = 4;
 /** 조용한 복호 — 성공이면 평문, 실패면 null(경고 · 실패 카운터 · '' 대체 없음). 키를 쓸 수 없으면 null. */
 function openQuiet(v) {
   if (!isSealed(v)) return null;
-  try {
-    const [alg, logN, salt, iv, tag, ct] = v.slice(PREFIX.length).split('$');
-    if (!Object.prototype.hasOwnProperty.call(ALGOS, alg)) return null;
-    const key = deriveKey(alg, Number(logN), Buffer.from(salt, 'base64url'));
-    const d = crypto.createDecipheriv(alg, key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
-    d.setAuthTag(Buffer.from(tag, 'base64url'));
-    return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8');
-  } catch { return null; }
+  try { return openWith(v); } catch { return null; }
 }
 const saltOf = (v) => v.slice(PREFIX.length).split('$')[2] || '';
 function memOf(r) { let m = _recMem.get(r); if (!m) { m = new Map(); _recMem.set(r, m); } return m; }
@@ -971,6 +987,36 @@ export function countUnopenableSealed(text, fields = USER_SECRET_FIELDS) {
   }
   return out;
 }
+/**
+ * 이 설치의 등록부 파일들에 든 봉인 값이 **지금 키로** 몇 개 열리는가 — ‘지금 키가 이 설치의 키인가’ 의 근거(keyvault/own.js otherKey 가 자기 값만으로 정하지 못할 때만 부른다).
+ *   부작용 없음(countUnopenableSealed 와 같다). 같은 salt 는 같은 키로 봉인한 값이라 salt 마다 셋까지만 열어 본다 — scrypt 가 salt 마다 약 0.1초(동기)라 값이 많은 salt 부터 cap 개까지.
+ * @param {{skip?:string[], only?:string, cap?:number}} o skip — 부르는 쪽이 이미 센 파일 · only — 이 파일만
+ * @returns {{opened:number, lost:number}} 값의 수
+ */
+export function sealedTally({ skip = [], only = '', cap = 24 } = {}) {
+  const out = { opened: 0, lost: 0 };
+  if (!keyUsableWithoutCreating()) return out;
+  const salts = new Map();   // alg$logN$salt → { vs: 셋까지(하나가 깨졌을 수 있다), n: 값의 수 }
+  for (const name of SECRET_FILES) {
+    if (skip.includes(name) || (only && name !== only)) continue;
+    let data;
+    try { data = JSON.parse(fs.readFileSync(path.join(config.configDir, name), 'utf8')); } catch { continue; }   // 없음 · 못 읽음 · 손상 — 근거가 되지 않는다
+    const { fields } = sealedFieldSpec(name);
+    walk(data, (k, v) => {
+      if (!k || !fields.has(k) || typeof v !== 'string' || !SEALED_ONE_RE.test(v)) return undefined;
+      const id = v.split('$', 5).slice(2).join('$'); const s = salts.get(id);
+      if (s) { s.n += 1; if (s.vs.length < 3) s.vs.push(v); } else salts.set(id, { vs: [v], n: 1 });
+      return undefined;
+    });
+  }
+  for (const s of [...salts.values()].sort((a, b) => b.n - a.n).slice(0, cap)) out[s.vs.some((v) => openQuiet(v) != null) ? 'opened' : 'lost'] += s.n;
+  return out;
+}
+/**
+ * 보관해 둔 봉인 값을 **견주기만** 할 때 — 쓸 수 있는 키가 이미 있고 그 키로 열릴 때만 평문, 아니면 null. 키를 만들지 않고 콘솔에 ‘복호 실패’ 를 남기지 않는다.
+ *   openSecret 으로 견주던 판은 평문 포탈이 등록부를 읽기만 해도 키 파일을 만들었고, 정책 파일이 없는 설치는 그 파일이 암호화 흔적이 되어 재시작 뒤 비밀번호 저장이 모두 잠겼다(재현).
+ */
+export function openIfKeyReady(v) { return keyUsableWithoutCreating() ? openQuiet(v) : null; }
 // 키를 **만들지 않고** 쓸 수 있는가 — 이미 읽었거나, env 가 유효하거나, 키 파일이 유효한 길이로 있을 때만. 이때 masterKey() 는 생성 갈래에 가지 않는다.
 function keyUsableWithoutCreating() {
   if (_key) return true;
@@ -1124,6 +1170,7 @@ export function migrateSecretFiles(newPolicy) {
   // S-07: 정책이 아닌 값(잠금 상태 객체·알 수 없는 mode)을 normPolicy 로 plain 으로 바꿔 전 파일을 평문으로 재기록하지 않는다.
   if (!newPolicy || !MODES.includes(newPolicy.mode)) throw new Error(`전환할 저장 방식이 올바르지 않습니다(mode: ${String(newPolicy?.mode).slice(0, 40)}).`);
   const pol = normPolicy(newPolicy);
+  if (pol.mode === 'encrypted') { masterKey(); assertKeyDurable(); }   // 마지막 방어선 — 저장 방식을 거치지 않고 부르는 도구도
   const out = { files: [], errors: [] };
   for (const name of SECRET_FILES) {
     const fp = path.join(config.configDir, name);

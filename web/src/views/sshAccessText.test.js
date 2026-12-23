@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   shortFp, dateTime, ageDays, featuresText, legacyPickText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName,
-  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, serverStatus, auditTime,
+  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, serverStatus, auditTime, doneTone, keyRestoredText,
 } from './sshAccessText.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -120,5 +120,14 @@ describe('SSH 공용 접속 화면 — 규약', () => {
     const st = fs.readFileSync(path.join(HERE, 'Settings.jsx'), 'utf8');
     // v3.24(서버 접속 D7 — 사용자 결정 ‘기본값’): 이름만 ‘서버 접속(SSH · Windows)’ 으로 — 설정 키 ssh-access · 묶음은 그대로.
     expect(st).toMatch(/\{ k: 'ssh-access', label: '서버 접속\(SSH · Windows\)', C: SshAccessSettings, group: 'security'/);
+  });
+  it('풀지 못하던 키를 다시 등록하면 — 새로 만든 것이 아니라 되살린 것이고, 입력한 이름 · 폴더는 쓰지 않았다고 말한다(두 등록 화면 모두)', () => {
+    expect(keyRestoredText({ name: 'k-old' })).toMatch(/‘k-old’ 으로 이미 있어.*개인키만 다시 채웠습니다.*전에 정한 그대로/); expect(keyRestoredText(null)).toMatch(/이름 없음/);
+    expect([doneTone(keyRestoredText({ name: 'k', status: 'active' })), doneTone(keyRestoredText({ name: 'k', status: 'retired' })), doneTone('등록했습니다')]).toEqual(['ok', 'warn', 'ok']);
+    expect(keyRestoredText({ name: 'k-old', status: 'active' })).not.toMatch(/퇴역/); expect(keyRestoredText({ name: 'k-old', status: 'retired' })).toMatch(/전에 정한 그대로입니다\. ⚠ 이 키는 퇴역한 키라 접속에 쓰지 않습니다/);
+    for (const f of ['SshAccessSettings.jsx', 'tools/BmOnboardPanel.jsx']) { const src = fs.readFileSync(path.join(HERE, f), 'utf8'); expect(src).toMatch(/restored \? keyRestoredText\(/); expect(src).toMatch(/doneTone\(text\)/); }   // 할 일(⚠)이 있는 결과를 초록으로 두지 않는다
+  });
+  it('공통 계정 표 — 기본 키가 있는 계정도 비밀번호를 풀지 못하면 그렇게 보인다(‘저장하지 않음’ 이 아니다)', () => {
+    expect(fs.readFileSync(path.join(HERE, 'ServerAccessHier.jsx'), 'utf8')).toMatch(/\{a\.passwordLost && <div[^>]*>비밀번호를 풀지 못함<\/div>\}\s*\{!a\.passwordLost && \(a\.hasPassword/);
   });
 });

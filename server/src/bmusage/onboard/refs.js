@@ -12,7 +12,7 @@
 import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
-import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
+import { listBmServersRaw, bmServerRawOf, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
 import { loadRegistry as loadIdracRegistry, registryLoadError as idracLoadError } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
@@ -213,7 +213,7 @@ export function accountUseIssue(before, after = {}) {
 /** 접속 자격 해석 오류 문구(화면 · 수집 오류 · 연결 시험 공용). */
 export const AUTH_ERROR = Object.freeze({
   'key-missing': 'SSH 키 참조가 가리키는 키가 키 저장소에 없습니다(삭제됨) — 서버 설정에서 키를 다시 고르세요.',
-  'key-unreadable': 'SSH 키를 열지 못했습니다(봉인 해제 실패 — 자격증명 저장 방식이 바뀌었을 수 있음) — 키를 다시 등록하세요.',
+  'key-unreadable': 'SSH 키를 열지 못했습니다(암호화 키가 바뀌었을 수 있음) — 원래 암호화 키를 되돌리고 재시작하세요. 키를 정말 잃어 SECRETS_KEY_LOST=true 로 재시작한 포탈이면 SSH 키를 새로 등록하세요.',
   'key-retired': '회전으로 퇴역한 SSH 키를 가리킵니다 — 퇴역 키로는 접속하지 않습니다. 서버 설정에서 새 키를 고르세요.',
   'key-parse': 'SSH 키를 풀지 못했습니다(passphrase 불일치 또는 형식) — 키를 다시 등록하세요.',
   'account-missing': '공통 계정 참조가 가리키는 계정이 없습니다(삭제됨) — 서버 설정에서 계정을 다시 고르세요.',
@@ -245,8 +245,10 @@ export const AUTH_ERROR = Object.freeze({
   'no-account': '물려받기를 승인한 서버인데 그 법인 · OS 종류 단계에 지정된 공통 계정이 없습니다 — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 지정하세요.',
   // 키볼트 단계 1(설계 docs/design/key-vault §4 ‘바꾸지 않는 규칙’): 못 읽은 값은 ‘없음’ 이 아니다 — 옛 칸 · 위 단계 계정으로 넘어가지 않고 붙지 않는다
   'vault-unreadable': '키볼트 저장소를 읽지 못해 이 서버의 비밀번호를 모릅니다 — 붙지 않습니다(다른 계정으로 넘어가지 않음). 설정 › 보안 › 키볼트에서 상태를 확인하세요.',
-  'vault-value-lost': '이 서버의 저장된 비밀번호를 풀지 못했습니다(암호화 키가 바뀌었을 수 있음) — 붙지 않습니다. 원래 암호화 키를 되돌리거나 비밀번호를 다시 넣으세요(설정 › 보안 › 키볼트).',
-  'account-no-secret': '물려받은 공통 계정에 키 · 비밀번호가 없습니다 — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 계정의 비밀번호나 키를 정하세요.',
+  'vault-value-lost': '이 서버의 저장된 비밀번호를 풀지 못했습니다(암호화 키가 바뀌었을 수 있음) — 붙지 않습니다. 원래 암호화 키를 되돌리고 재시작하거나 비밀번호를 다시 넣으세요. 키가 통째로 바뀐 포탈은 새 비밀번호를 받지 않습니다(설정 › 보안 › 키볼트의 안내를 따르세요).',
+  'account-no-secret': '공통 계정에 키 · 비밀번호가 없습니다 — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 계정의 비밀번호나 키를 정하세요.',
+  // 키볼트 단계 1 점검(재현): 공통 계정의 비밀번호만 못 풀면 **이 서버의** 비밀번호가 공통 계정 이름으로 나갔다(틀린 로그인 — 계정 잠금)
+  'account-secret-lost': '공통 계정에 저장된 비밀번호를 풀지 못했습니다(암호화 키가 바뀌었을 수 있음) — 붙지 않습니다(이 서버의 비밀번호를 그 계정 이름으로 보내지 않음). 원래 암호화 키를 되돌리고 재시작하세요. 키를 정말 잃어 SECRETS_KEY_LOST=true 로 재시작한 포탈이면 설정 › 보안 › 서버 접속에서 그 계정의 비밀번호를 다시 넣으세요.',
 });
 
 /**
@@ -333,9 +335,10 @@ function vaultIssueOf(server) {
  * @returns {{ok:true, username:string, password:string, privateKey?:string, passphrase?:string, authKind:'key'|'password'|'none', keyFingerprint?:string, keyName?:string}
  *          | {ok:false, code:string, error:string}}
  */
-export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = false, winrm = false } = {}) {
+export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = false, winrm = false, peek = false } = {}) {
   // winrm — 호출부가 **WinRM 으로 붙을 때만** true(서버 정보 코어 · 먼저 확인). SSH 기능(사용률 · 스토리지 · 연결 시험 …)은 지정에 WinRM 이 있어도 예전 그대로 키 우선이다(v3.25 3단계 반증 F3).
   // ignoreAccountStop — ‘한 대로 다시 확인’(sshaccess/service.verifyAccount) 하나만: 계정 단위 정지를 푸는 확인 한 번은 정지를 넘어야 한다(사람이 누름 · 한 번 · 자동 재시도 없음).
+  // peek — 무엇으로 붙는지만 묻는다(키볼트 화면의 셈 · ownPasswordUse). 키를 풀지도 원문을 대조하지도 않는다: passphrase 키 28개를 처음 풀 때 화면 한 번에 포탈이 7초 멈췄다(재현). 결과에 개인키가 없다.
   const keyRef = t(server.keyRef);
   let credRef = t(server.credRef);
   // v3.24: 자기 자격이 없는 승인된 서버 — 계층 지정의 공통 계정(effectiveAccountOf 하나).
@@ -370,21 +373,23 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
   const useKey = pwPinned ? '' : (keyRef || (acc && acc.keyRef) || '');
   const accMeta = { ...(acc ? { accountId: acc.id, accountName: acc.name, source: inherited ? inherited.source : 'own' } : (inherited ? {} : { source: 'own' })),
     ...(viaWinrm ? { via: 'winrm', viaPort: inherited.port || null } : {}) };
-  if (viaWinrm && !(acc && acc.password)) return { ok: false, code: 'winrm-needs-password', error: AUTH_ERROR['winrm-needs-password'], ...accMeta };
+  const noAccSecret = () => { const code = acc && KS.accountPasswordLost(acc.id) ? 'account-secret-lost' : viaWinrm ? 'winrm-needs-password' : 'account-no-secret'; return { ok: false, code, error: AUTH_ERROR[code], ...accMeta }; };
+  if (viaWinrm && !(acc && acc.password)) return noAccSecret();
   if (useKey) {
     const m = KS.keyMaterial(useKey);
     if (!m.ok) return { ok: false, code: m.code, error: AUTH_ERROR[m.code] || AUTH_ERROR['key-missing'] };
     // v3.9.0: 사용 중지 → 폴더 → 허용 기능 순(사용 중지가 가장 강하다 — 다른 사유보다 먼저 말한다).
-    //   실패에도 키 지문을 싣는다 — 폴러의 인증 정지 기록(authCredOf)이 같은 자격으로 남아, 재개 뒤 이미 거부된 키로 다시 로그인하지 않게(점검 B-6).
+    //   실패에도 키 지문과 로그인 이름을 싣는다 — 폴러의 인증 정지 기록(authCredOf)이 같은 자격으로 남아, 재개 뒤 이미 거부된 키로 다시 로그인하지 않게(점검 B-6).
     const si = stopIssue([server.vcenterId, acc?.corp, m.folderCorp], server, username);
-    if (si) return { ok: false, code: si, error: AUTH_ERROR[si], keyFingerprint: m.fingerprint };
+    if (si) return { ok: false, code: si, error: AUTH_ERROR[si], keyFingerprint: m.fingerprint, username };
     const pi = keyPlacementIssue(m, server, t(feature));
-    if (pi) return { ok: false, code: pi, error: AUTH_ERROR[pi], keyFingerprint: m.fingerprint };
+    if (pi) return { ok: false, code: pi, error: AUTH_ERROR[pi], keyFingerprint: m.fingerprint, username };
+    if (peek) return { ok: true, username, password: '', authKind: 'key', keyFingerprint: m.fingerprint, keyName: m.name, keyId: m.id, ...accMeta };
     // 감사 M-5: passphrase 가 있는 키(OpenSSH bcrypt — 실측 16라운드 약 175ms · 동기)는 접속마다 풀면 1,000대 주기에 이벤트 루프가 수 분 막힌다
     //   → 한 번 푼 ssh2 키 객체를 메모리에 둔다(지문 + 원문 해시 열쇠 — 키를 바꾸면 열쇠가 바뀐다). 디스크의 봉인 원문은 그대로다.
     const pk = m.passphrase ? parsedKeyFor(m) : m.privateKey;
     if (!pk) return { ok: false, code: 'key-parse', error: AUTH_ERROR['key-parse'] };
-    if (!integrityOk(m, m.passphrase ? pk : null)) return { ok: false, code: 'key-tampered', error: AUTH_ERROR['key-tampered'], keyFingerprint: m.fingerprint };
+    if (!integrityOk(m, m.passphrase ? pk : null)) return { ok: false, code: 'key-tampered', error: AUTH_ERROR['key-tampered'], keyFingerprint: m.fingerprint, username };
     // 키 인증일 때 비밀번호는 보내지 않는다(인증 방식을 하나로 — 키가 거부되면 비밀번호로 몰래 넘어가지 않는다).
     return { ok: true, username, password: '', privateKey: pk, passphrase: m.passphrase && typeof pk === 'string' ? m.passphrase : '', authKind: 'key', keyFingerprint: m.fingerprint, keyName: m.name, keyId: m.id, ...accMeta };
   }
@@ -402,11 +407,59 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
   }
   // v3.31(점검 1회차 T3 — 재현): 예전에는 ok:true · authKind 'none' 을 돌려줘 수집이 root + 빈 비밀번호로 로그인했다
   //   (승인 때 addrOnly 를 지우므로 ‘계정 없이 붙지 않기’ 를 막던 targets 의 거름도 지난다). 자격이 없으면 붙지 않는다 — 호출부는 authError 로 거른다.
-  if (inherited) return { ok: false, code: 'account-no-secret', error: AUTH_ERROR['account-no-secret'], ...accMeta };
+  // 키볼트 단계 1 점검: 직접 고른 계정도 같다 — 서버 칸의 비밀번호를 공통 계정 이름으로 보내는 것은 **키만 있는 계정 + 비밀번호 고정**(os_key ‘password’)뿐이다. 못 푼 비밀번호 · 비밀 없는 계정은 붙지 않는다.
+  if (inherited || (acc && (KS.accountPasswordLost(acc.id) || !acc.keyRef))) return noAccSecret();
   if (!keyRef && !credRef && !hasOwnCred(server) && inheritActive(server)) return { ok: false, code: 'no-account', error: AUTH_ERROR['no-account'] };
   if (server.vaultIssue) return { ok: false, ...vaultIssueOf(server) };
   const pw = typeof server.password === 'string' ? server.password : '';
   return { ok: true, username, password: pw, authKind: pw ? 'password' : 'none' };
+}
+
+/**
+ * **이번 한 번만 쓰는 비밀번호**로 붙을 때의 로그인 이름 — 이 서버에 정한(직접 · 물려받은) 공통 계정의 이름, 없으면 서버 칸. 저장된 비밀은 보지 않는다.
+ *   비밀번호를 끼워 넣어 resolveOsAuth 로 해석하면 안 된다: 끼운 값이 ‘따로 정한 계정’ 으로 읽혀 물려받는 서버에서 root 로 나갔고(재현 — 키볼트 단계 1 점검),
+ *   계정이 정지 · 기능 제한이면 해석이 실패해 역시 root 로 나갔다(예전부터). 이름을 못 구하면 root 로 보내지 않고 거절한다.
+ * @returns {{ok:true, username:string}|{ok:false, code:string, error:string}}
+ */
+export function onceLoginOf(server = {}) {
+  const no = (code) => ({ ok: false, code, error: AUTH_ERROR[code] });
+  const ea = effectiveAccountOf(server);
+  if (ea.unreadable) return no('account-state-unreadable');
+  if (!ea.accountId || ea.pending) return { ok: true, username: t(server.username) || 'root' };
+  if (KS.keyStoreLoadError()) return no('store-unreadable');
+  const acc = KS.accountById(ea.accountId);
+  if (!acc) return no('account-missing');
+  if (acc.kind !== 'os') return no('account-kind');
+  if (KS.isAccountTampered(acc.id)) return no('account-tampered');
+  return { ok: true, username: KS.loginNameOf(acc) || t(server.username) || 'root' };
+}
+
+/*
+ * 사람이 정했거나 잠시 쉬는 것 — 이것만 ‘쓰이지 않는 비밀번호’ 로 남긴다. 그 밖에 붙지 못하는 까닭(키 · 계정이 없음 · 퇴역 · 비어 있음 · 풀지 못함 …)은 모두 접속하지 못하는 서버다:
+ *   ‘풀지 못함’ 만 골라 세던 동안, 새 호스트에 백업만 되돌려 한 대도 붙지 않는 포탈이 초록 ‘접속에 영향이 없습니다’ 였다(재현 — key-missing · account-no-secret).
+ */
+const ON_PURPOSE = new Set(['key-folder', 'key-feature', 'corp-stopped', 'account-feature', 'account-corp-stopped', 'account-stopped',
+  'account-probe-unreached', 'account-login-unknown', 'same-cred-rejected', 'same-cred-unreached']);
+/**
+ * 이 서버의 접속이 **서버 자기 비밀번호**를 쓰는가 — 키볼트 화면의 셈(‘쓰이지 않는 비밀번호’ · ‘접속에 영향 없음’). 참조가 적혀 있는지로 세면 틀린다(점검에서 재현:
+ *   키만 있는 공통 계정 + 비밀번호 고정은 서버 비밀번호로 붙는다 · 암호화 키가 바뀌면 키 · 공통 계정도 함께 못 푼다). 판정은 resolveOsAuth 하나 — 표시 값을 끼워 그 값이 나가는지 본다.
+ * @returns {'used'|'idle'|'blocked'} idle — 키 · 공통 계정이 먼저다(사람이 멈춰 둔 것 포함) · blocked — 그 키 · 계정이 없거나 풀지 못해 붙지 않는다
+ */
+export function ownPasswordUse(server = {}) {
+  const probe = 'keyvault-probe'; const { vaultIssue: _v, ...s } = server;
+  const a = resolveOsAuth({ ...s, password: probe }, { peek: true });
+  if (a.ok) return a.password === probe ? 'used' : 'idle';
+  return ON_PURPOSE.has(a.code) ? 'idle' : 'blocked';
+}
+/**
+ * SSH 키 · 공통 계정으로 붙는 서버가 그 키 · 계정이 없거나 풀지 못해 접속하지 못하는가(사람이 멈춘 것은 아니다) — 키볼트 화면의 셈. 법인 · OS 지정으로 물려받은 계정도 본다:
+ *   위의 판정은 표시 값을 ‘자기 비밀번호’ 로 끼우므로 물려받은 서버는 언제나 'used' 다.
+ */
+export function sharedAuthBlocked(server = {}) {
+  if (ownPasswordUse(server) === 'blocked') return true;
+  if (hasOwnCred(server)) return false;
+  const ea = effectiveAccountOf(server); if (ea.source !== 'os' && ea.source !== 'corp' && !ea.unreadable) return false;
+  const a = resolveOsAuth(server, { peek: true }); return !a.ok && !ON_PURPOSE.has(a.code);
 }
 
 /* 감사 M-5 — 암호화 키 파싱 결과 캐시(메모리 · 상한 256). 값은 ssh2 키 객체(복호된 개인키 — resolveOsAuth 가 원문을 메모리에 두는 것과 같은 범위). */
@@ -434,7 +487,24 @@ function parsedKeyFor(m) {
  * bmstor 가 해석 전 원본으로 판정해 키 회전 · 공통 계정 비밀번호 변경 뒤에도 정지가 풀리지 않았다).
  */
 export function authCredOf(s = {}) {
-  return { id: s.id, name: s.name, host: s.host, username: s.username, password: s.keyFingerprint ? `key:${s.keyFingerprint}` : (typeof s.password === 'string' ? s.password : '') };
+  return { id: s.id, name: s.name, host: s.host, username: s.username, addr: t(s.host) ? addrKey(s.host, s.port, '') : '', password: s.keyFingerprint ? `key:${s.keyFingerprint}` : (typeof s.password === 'string' ? s.password : '') };
+}
+
+/** 같은 자격 · 같은 접속처인가(authCredOf 의 결과끼리). */
+export const sameAuthCred = (a, b) => a.addr === b.addr && String(a.username || '') === String(b.username || '') && a.password === b.password;
+/**
+ * 인증 정지 가드에 넘길 자격 — authCredOf + `isCurrent()`(지금 등록부에서 그 서버가 이 자격으로 붙는가). 정지 기록을 쓰는 두 베어메탈 폴러가 함께 쓴다:
+ *   접속해 있는 동안 비밀번호가 바뀌면 늦게 끝난 결과는 새 자격의 기록을 풀지도 덮지도 않는다(util/authGuard.js notMine). 등록부를 못 읽거나 서버가 없어졌으면 ‘지금 자격이 아님’ 이다.
+ */
+export function guardCredOf(s = {}, feature = '') {
+  const dev = authCredOf(s);
+  if (!s.id) return dev;   // 등록 항목을 모르는 대상(예전 형태) — 물을 곳이 없다
+  return { ...dev, isCurrent: () => {
+    if (registryLoadError()) return false;
+    const raw = bmServerRawOf(s.id); if (!raw) return false;
+    const [cur] = withResolvedAuth([raw], { feature });
+    return !cur.vaultIssue && !(cur.authErrorCode && !cur.keyFingerprint) && sameAuthCred(authCredOf(cur), dev);
+  } };
 }
 
 /**
@@ -461,7 +531,7 @@ export function withResolvedAuth(list = [], { feature = '', winrm = false } = {}
     // v3.24: 공통 계정 출처(계정 id · 이름 · 비밀번호 판)를 싣는다 — 수집 결과를 본 곳이 계정 사용 기록 · 계정 단위 정지에 쓴다(sshaccess/outcome.js). 비밀은 아니다.
     const accOut = { ...(a.accountId ? { credAccountId: a.accountId, credAccountName: a.accountName || '', credSource: a.source || '', ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) } : (a.source ? { credSource: a.source } : {})),
       ...(a.via ? { via: a.via, viaPort: a.viaPort || null } : {}) };   // v3.25(3단계): 접속 방식(비밀 아님)
-    if (!a.ok) return { ...s, password: '', authError: a.error, authErrorCode: a.code, ...accOut, ...(a.keyFingerprint ? { keyFingerprint: a.keyFingerprint } : {}) };
+    if (!a.ok) return { ...s, password: '', authError: a.error, authErrorCode: a.code, ...accOut, ...(a.keyFingerprint ? { keyFingerprint: a.keyFingerprint, username: a.username || s.username } : {}) };   // 이름까지 같아야 같은 자격이다 — 서버 칸의 이름(root)으로 두면 사용 중지 → 재개 때 정지가 풀려 거부된 키가 다시 나갔다(재현)
     return { ...s, username: a.username, password: a.password, ...accOut, ...(a.privateKey ? { privateKey: a.privateKey, passphrase: a.passphrase, keyFingerprint: a.keyFingerprint, keyName: a.keyName } : {}) };
   });
 }

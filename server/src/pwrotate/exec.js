@@ -8,7 +8,7 @@
  *    클라이언트를 내준다. 예전에는 묶음의 클라이언트가 대상 시한을 몰라, 시한이 지나도 남은 호출(건당 최대 30초)을 계속 보냈다(협조식).
  *  · 데모(mock)에서는 실제 접속을 하지 않는다(mock/demo/pwrotate.js 의 가짜 통로).
  */
-import { runTarget, verifyTarget } from './engine.js';
+import { runTarget, verifyTarget, sendLog, verifyResult } from './engine.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolRun } from '../util/pool.js';
 
@@ -73,10 +73,10 @@ async function localChannels(signal) {
     return clients.get(id);
   };
   const [{ createSshChannel }, { createGuestChannel }, { createIdracChannel }, { createEsxiChannel }, { createWinrmChannel }] = await Promise.all([import('./chSsh.js'), import('./chGuest.js'), import('./chIdrac.js'), import('./chEsxi.js'), import('./chWinrm.js')]);
-  const directLogin = async (t, account, password, sig) => {
+  const directLogin = async (t, account, password, sig, onAsk) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');
     const c = new VimSoapClient({ id: `esxi-direct:${t.key}`, host: `https://${t.host}`, username: account, password, timeoutMs: 20_000 }, { signal: sig });
-    await c.login();
+    await c.login({ onAsk });
     await c.logout({ timeoutMs: 5_000 }).catch(() => {});
   };
   return {
@@ -87,7 +87,8 @@ async function localChannels(signal) {
 
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
- * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, _channels?:object}} [o]
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object}} [o]
+ *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(던지면 그 대상에는 접속하지 않는다)
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
 export async function runBatch(batch, o = {}) {
@@ -98,17 +99,22 @@ export async function runBatch(batch, o = {}) {
   try {
     return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
       const ch = chs[t.channel];
-      if (!ch) return { key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
+      if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
+      if (mode === 'verify') {
+        const log = sendLog(t); let r;
+        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log }), '대상 시한'); }
+        catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
+        try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
+        return r;
+      }
       const sent = []; const attempts = [];
       try {
         return await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          if (mode === 'verify') return verifyTarget(ch, t, { signal: sig });
           return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
         }, '대상 시한');
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
-        if (mode === 'verify') return { key: t.key, state: 'verify-pending', accounts: [] };
         return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
       }
     });

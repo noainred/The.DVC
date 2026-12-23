@@ -26,7 +26,7 @@ export const CRED_FEATURES = KEY_EXPLICIT_FEATURES;   // 점검 2회차 W2-2: �
 export const CRED_STATES = Object.freeze(['ok', 'feature', 'noentry', 'ambig', 'dup', 'password', 'stopped', 'folder', 'key-missing', 'unreadable', 'not-local', 'local-unknown', 'error']);
 const t = (v) => String(v ?? '').trim();
 const explicit = (key, feature = INSTALL_FEATURE) => !!key && Array.isArray(key.features) && key.features.includes(feature);
-const CODE_STATE = { 'corp-stopped': 'stopped', 'state-unreadable': 'unreadable', 'store-unreadable': 'unreadable', 'vault-unreadable': 'unreadable', 'vault-value-lost': 'unreadable', 'key-feature': 'feature', 'key-folder': 'folder', 'key-missing': 'key-missing', 'account-missing': 'key-missing' };
+const CODE_STATE = { 'corp-stopped': 'stopped', 'state-unreadable': 'unreadable', 'store-unreadable': 'unreadable', 'vault-unreadable': 'unreadable', 'vault-value-lost': 'unreadable', 'account-secret-lost': 'unreadable', 'key-feature': 'feature', 'key-folder': 'folder', 'key-missing': 'key-missing', 'account-missing': 'key-missing' };
 
 /** 한 자격(해석된 원본) → 상태 · 이름(비밀은 withAuth 일 때만). */
 function fromAuth(a, keyId, src, withAuth, feature = INSTALL_FEATURE) {

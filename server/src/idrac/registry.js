@@ -12,8 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { ssrfBlockReason } from '../collector/registry.js'; // v2.537: 등록 시 SSRF 정적 가드
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, fileWriteProblem } from '../util/atomicWrite.js';
 import { makeLoadError, autoWriteRefusal, manualRemoteWriteRefusal } from '../util/registryCore.js'; // v2.743(감사 EDGE-01): 형제 등록부와 같은 로드 오류 판정(corruptOnlyReason 포함) · v2.744(EDGE-03) 자동 저장 거절
+import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { describeError } from '../util/errors.js';
 import { retryTransient } from '../util/resilientFetch.js';
@@ -92,7 +93,7 @@ let _regCache = null; // { mtimeMs, size, servers }
  *   옮겨지므로 다음 pull·재시작 뒤에도 계속 0대였다 — 그래서 '원본 없이 보존본만 남은' 경우(corruptOnlyReason)도 못 읽은 것으로 본다.
  *   풀리는 때: 저장이 성공했을 때(saveRegistry) · 다시 나타난 파일을 정상으로 읽었을 때(사람이 보존본을 되돌린 경우).
  */
-const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE, mustOpen: true });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 /** @returns {null|{at:number, reason:string}} 못 읽었으면 사유. 판정 비용: 파일이 있으면 loadRegistry 캐시, 없으면 설정 폴더 목록 1회. */
 export function registryLoadError() {
   loadRegistry();
@@ -148,10 +149,16 @@ function _loadFrozen() {
 }
 /** 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(409) 또는 null — 로드를 먼저 한다. 손상(보존본)은 예전처럼 관리자 저장을 막지 않는다. */
 export function registryWriteRefusal() { loadRegistry(); return loadErr.writeRefusal(WHAT); }
+/** 지금 이 파일에 쓸 수 없는 이유(없으면 null) — 파일 크기만큼 실제로 써 본다. 일괄 비밀번호 변경이 장비를 바꾸기 전에 묻는다(바꾼 뒤에 알면 수집이 옛 비밀번호로 거부된다). */
+export function registryFileRefusal() { const r = registryWriteRefusal(); if (r) return r; const c = fileWriteProblem(FILE); return c ? { status: 503, code: 'registry-write-failed', reason: `iDRAC 등록부 파일(idrac.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` } : null; }
 
-function saveRegistry(list) {
+/** 비밀 칸 — 이어받아도 되는가는 주소와 계정(위 normalize 의 접속처 판정과 같다). */
+function* secretSlots(d) { for (const s of Array.isArray(d?.servers) ? d.servers : []) if (s && typeof s === 'object') yield { id: String(s.id), same: `${s.host ?? ''}\n${s.username ?? ''}`.toLowerCase(), box: s, field: 'password' }; }
+
+/** fresh: 옛 목록을 물려받지 않는 저장(전체 교체) — 못 연 암호문도 남기지 않는다. 남기면 원래 키를 되돌렸을 때 교체로 지운 비밀번호가 되살아난다. */
+function saveRegistry(list, { fresh = false } = {}) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 보존본도 없이 덮지 않는다(던진다)
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ servers: list }), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인
+  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(fresh ? { servers: list } : keepLostSeals(FILE, { servers: list }, secretSlots)), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인 · 지금 키로 못 연 값의 암호문은 그대로 둔다
   loadErr.clear(); // v2.743(EDGE-01): 저장이 성공하면 그때부터는 관리자가 다시 만든 목록이 진실이다(형제 등록부와 같다)
   // 방금 쓴 내용으로 캐시 즉시 동기화(다음 읽기의 재파싱 회피). 실패 시 캐시 무효화가 안전.
   try {
@@ -373,7 +380,7 @@ export function importServers(incoming, mode = 'merge', { replaceScope = null } 
     const idx = result.findIndex((s) => s.id === entry.id);
     if (idx >= 0) { result[idx] = entry; updated++; } else { result.push(entry); added++; }
   }
-  saveRegistry(result);
+  saveRegistry(result, { fresh: mode === 'replace' });
   // replace 계열로 밀려난(교체로 사라진) 서버의 파생 캐시도 정리 — removeServer/deleteServers와 동일.
   const keptIds = new Set(result.map((s) => s.id));
   const droppedIds = existing.filter((s) => !keptIds.has(s.id)).map((s) => s.id);

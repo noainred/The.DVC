@@ -557,3 +557,9 @@ test('⑧ 화면 배선 — 일반 수정 양식에 8진수 칸 · 변경은 상
   assert.match(ui, /<ConnTag summary=\{summary\}/);
   assert.equal(ui.replace(tag, '').includes('V.connTag('), false, '연결 태그 판정은 ConnTag 안에서만 — 상위 컴포넌트의 멈춘 시계로 그리지 않는다');
 });
+
+test('변경 요청의 끊김 — TLS 가 서기 전에 끊긴 것은 보내지 않은 것이라 ‘결과 모름’ 이 아니고, 붙은 뒤의 끊김 · 시한은 결과 모름이다(코드는 둘 다 ECONNRESET)', async () => {
+  const { markNotSent } = await import('../src/util/notSent.js'); const plan = { method: 'POST', path: '/x', body: {}, headers: {} }; const cut = (cause, netCode) => X.runChange({}, plan, { request: async () => { throw Object.assign(new Error('fetch failed'), { transport: true, netCode, cause }); } }).then(() => 'ok', (e) => e.code || 'plain');
+  const reset = () => Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  assert.deepEqual([await cut(markNotSent(reset()), 'ECONNRESET'), await cut(reset(), 'ECONNRESET'), await cut(undefined, 'ECONNRESET'), await cut(undefined, 'ECONNREFUSED'), await cut(undefined, 'UND_ERR_HEADERS_TIMEOUT')], ['plain', 'unknown', 'unknown', 'plain', 'unknown']);
+});

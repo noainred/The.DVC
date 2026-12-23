@@ -22,6 +22,7 @@ import { isStopped } from '../security/emergencyStop.js';
 import { isMockMode, mockIdracPollTick } from '../mock/seed.js';
 import { onSnapshotRefreshed } from '../partfault/hooks.js'; // v2.548: 인벤토리 갱신 직후 파트 장애 판정/push 트리거
 import { createAuthGuard, isAuthFailureText, authStopView } from '../util/authGuard.js';
+import { idracAuthDev } from './authDev.js';
 
 /**
  * iDRAC·OME 주기 수집의 **인증 실패 정지**(v2.590 — 감사 F1, 계정 잠금 경로).
@@ -52,7 +53,7 @@ const stopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 �
  * 쓰므로 함께 본다). ⚠ 기록을 지우지 않는다(peek) — 해제는 이 폴러만 한다(util/authGuard.js peekAuthStop).
  * @param {{id:string, username:string, password:string}} entry 등록부 id 와 같은 자격증명
  */
-export function idracAuthStopFor(entry) { return authGuard.peekAuthStop(entry); }
+export function idracAuthStopFor(entry) { return authGuard.peekAuthStop(idracAuthDev(entry)); }
 
 /**
  * 다른 경로가 **같은 서버·같은 자격증명**으로 로그인에 성공했을 때 이 폴러의 정지를 푼다(v2.591 — 감사 R-BM1).
@@ -63,7 +64,7 @@ export function idracAuthStopFor(entry) { return authGuard.peekAuthStop(entry); 
  * @returns {boolean} 풀었으면 true
  */
 export function releaseIdracAuthStop(entry) {
-  if (!entry?.id || !authGuard.peekAuthStop(entry)) return false;
+  if (!entry?.id || !authGuard.peekAuthStop(idracAuthDev(entry))) return false;
   return authGuard.clearAuthStop(entry.id);
 }
 
@@ -76,7 +77,7 @@ export function idracAuthStops(registry = null) {
     if (!s?.id) continue;
     // 130회차(127 반증): 보기만 한다(peekAuthStop) — 이 함수는 폴러 상태 · 목록 조회가 등록부 **전체**에 부른다. authStopFor 면 못 읽는 창에서 이번 주기에
     //   수집하지 않는 서버가 자격 지문의 탐침을 받아 가 결과가 오지 않았다(시한 10분씩 지연). 주기 수집의 문(pollOnce)은 그대로 authStopFor 다.
-    const rec = authGuard.peekAuthStop(s);
+    const rec = authGuard.peekAuthStop(idracAuthDev(s));
     if (rec) out.set(String(s.id), stopView(rec));
   }
   return out;
@@ -288,7 +289,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
   async function pollServer(s) {
     // v2.590: **주기 수집만** 인증 실패 정지 서버를 건너뛴다. 수동 '지금 폴' 은 사람이 1회 누르는 것이라
     // 잠금 위험이 없고, 비밀번호를 고친 뒤 확인할 길을 없애면 안 된다(authGuard 규칙 3).
-    const stopped = manual ? null : authGuard.authStopFor(s);
+    const stopped = manual ? null : authGuard.authStopFor(idracAuthDev(s));
     if (stopped) {
       authSkipped += 1;
       results.push({ id: s.id, name: s.name, type: s.type || 'idrac', authStopped: stopView(stopped) });
@@ -319,7 +320,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
         // v2.590: 자격증명 거부면 **이번 주기의 나머지(센서·인벤토리)도 시도하지 않고** 정지를 기록한다 —
         // 같은 계정이라 결과가 같고, 폴백 3단(Basic·Digest·세션)이 요청마다 실패 인증을 더한다.
         if (powerErr && isIdracAuthError(powerErr)) {
-          const rec = authGuard.markAuthStopped(s.id, s, describeError(powerErr).message);
+          const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), describeError(powerErr).message);
           console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
           results.push({ id: s.id, name: s.name, type: 'idrac', watts: null, error: describeError(powerErr).message, authStopped: stopView(rec) });
           return;
@@ -348,7 +349,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
           sensorErr = e;
           // 전력은 통했는데 센서만 자격증명 거부(권한 분리 계정 등) — 같은 계정의 반복이므로 정지한다.
           if (isIdracAuthError(e) && !r) {
-            const rec = authGuard.markAuthStopped(s.id, s, describeError(e).message);
+            const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), describeError(e).message);
             console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
             // 인벤토리도 같은 계정이다 — 이번 주기에 더 로그인하지 않는다.
             results.push({ id: s.id, name: s.name, type: 'idrac', watts: null, error: describeError(e).message, authStopped: stopView(rec) });
@@ -407,7 +408,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
       const d = describeError(err);
       // OME(fetchOmeDevices)의 자격증명 거부도 같은 규칙으로 멈춘다(v2.590).
       if (isIdracAuthError(err)) {
-        const rec = authGuard.markAuthStopped(s.id, s, d.message);
+        const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), d.message);
         console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
         results.push({ id: s.id, name: s.name, type: s.type || 'idrac', error: d.message, authStopped: stopView(rec) });
         return;

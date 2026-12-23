@@ -19,7 +19,7 @@ import { recordNetScan } from './netIssueStore.js';
 import { enqueueNotify as notify } from '../alerts.js'; // v2.742(감사 TIMING-01): 결과를 기다리지 않는 발송은 alerts.js 대기열로 — 동시 발송이 메일 인증 정지 가드를 우회하지 않게 한 번에 하나씩 보낸다.
 import { atomicWriteFileSync, safeLoadText, corruptBackupPath } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 103회차 F7: 읽기 오류 ≠ 손상
-import { openSecretsDeep, sealSecretsDeep, decryptFailureCount } from '../security/secretVault.js'; // v2.538: 이 파일은 v2.537 까지 봉인 대상 미등록이었다(감사 M4 계열)
+import { openSecretsDeep, sealSecretsDeep, decryptFailureCount, keyLostConfirmed } from '../security/secretVault.js'; // v2.538: 이 파일은 v2.537 까지 봉인 대상 미등록이었다(감사 M4 계열)
 import { createAuthGuard, authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';   // 12회차 R12-M2: 확인용 다시 로그인의 건너뜀 규칙(세 도구 같은 makeVcRelogin)
@@ -67,7 +67,6 @@ export function guestScansReadError() { load(); return _readErr ? { ..._readErr 
 let _undecryptable = 0;
 /** 105회차 A3: 봉인을 풀지 못한 게스트 비밀 수(0 이면 정상). */
 export function guestScansUndecryptable() { load(); return _undecryptable; }
-const keyLostConfirmed = () => process.env.SECRETS_KEY_LOST === 'true';
 function assertWritable() {
   if (_undecryptable && !keyLostConfirmed()) throw Object.assign(new Error(`봉인을 풀지 못한 게스트 비밀 ${_undecryptable}개가 있어(자격증명 비밀키 불일치 의심) 게스트 조사 작업을 저장하지 않았습니다 — 저장하면 그 암호문이 지워집니다. 원래 비밀키(SECRETS_KEY · secrets-key)로 되돌린 뒤 다시 시도하세요(키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작).`), { status: 409, code: 'secrets-undecryptable' });   // 105회차 A3
   if (!_readErr) return;

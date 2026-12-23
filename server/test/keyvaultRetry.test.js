@@ -1,5 +1,6 @@
 // 키볼트 단계 1 — 변이 검증에서 살아남은 것을 잡는 시험(손상 · 잠금 · 다시 시도 · CSV). 설계 docs/design/key-vault/README.md §10 · 규칙 src/keyvault/CLAUDE.md.
 import './_isolateConfig.js';
+import { openRawDb } from './_rawDb.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ const wipe = () => { KDB._resetVaultDbForTest(); for (const f of [DB, `${DB}-wal
 const ro = (sql, ...a) => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare(sql).all(...a); } finally { d.close(); } };
 const T0 = 1_700_000_000_000;
 /** 열리기는 하지만 own_cred 를 읽지 못하는 파일 — 표 · 색인의 뿌리 쪽만 깨뜨린다(머리 쪽은 그대로). */
-function breakPages() { KDB._resetVaultDbForTest(); const d = new DatabaseSync(DB); d.exec('PRAGMA wal_checkpoint(TRUNCATE)'); const size = d.prepare('PRAGMA page_size').get().page_size; const roots = d.prepare("SELECT rootpage AS r FROM sqlite_master WHERE tbl_name = 'own_cred'").all().map((x) => x.r); d.close(); for (const f of [`${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true }); const b = fs.readFileSync(DB); for (const r of roots) b.fill(0xff, (r - 1) * size, r * size); fs.writeFileSync(DB, b); }
+function breakPages() { KDB._resetVaultDbForTest(); const d = openRawDb(DB); d.exec('PRAGMA wal_checkpoint(TRUNCATE)'); const size = d.prepare('PRAGMA page_size').get().page_size; const roots = d.prepare("SELECT rootpage AS r FROM sqlite_master WHERE tbl_name = 'own_cred'").all().map((x) => x.r); d.close(); for (const f of [`${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true }); const b = fs.readFileSync(DB); for (const r of roots) b.fill(0xff, (r - 1) * size, r * size); fs.writeFileSync(DB, b); }
 
 test('M1 저장소는 열리지만 표를 읽지 못하면(쪽 손상) — 빈 저장소로 보지 않는다 · 붙지 않는다', () => {
   wipe(); const items = [{ id: 'x', password: 'X#1' }]; V().ensure(items, { now: T0 }); breakPages();
@@ -51,10 +52,10 @@ test('X3 처음 옮길 때 키가 남지 않는다고 미룬 것을 — 1분 뒤
     K.ensure(it, { now: ${T0} }); const p1 = K.status(it).pending?.code; K.ensure(it, { now: ${T0 + 61_000} }); const p2 = K.status(it).pending?.code || null; let save = ''; let wrote = 0; const f = { write: () => { wrote += 1; }, keep: () => () => {} }; try { K.commit([{ id: 'x', password: 'X#2' }], f, { now: ${T0 + 62_000} }); } catch (e) { save = e.code; } const pre = K.writeRefusal(${T0 + 62_000})?.code; const w0 = wrote; K.commit([], f, { now: ${T0 + 63_000} }); const del = wrote - w0; const D = await import(${JSON.stringify(new URL('../src/keyvault/db.js', import.meta.url).href)}); l('@@' + JSON.stringify({ p1, p2, save, pre, w0, del, durable: SV.secretsKeyStatus().durable, rows: D.openVaultDb().db.all('SELECT COUNT(*) AS n FROM own_cred')[0].n }));`], { env: { ...process.env, CONFIG_DIR: dir }, encoding: 'utf8' }).split('@@')[1]);
   assert.deepEqual(out, { p1: 'key-ephemeral', p2: 'key-ephemeral', save: 'key-ephemeral', pre: 'key-ephemeral', w0: 0, del: 1, durable: false, rows: 0 }, '새 비밀번호는 거절(OTP 전에 안다) · 지우기는 된다');
 });
-test('M2 맞추기 쓰기가 실패한 뒤의 다시 시도도 지워진 대상을 지운다', () => {
-  wipe(); V().ensure([{ id: 'x', password: 'X#1' }, { id: 'y', password: 'Y#1' }], { now: T0 }); const o = KDB.openVaultDb(); const exec = o.db.conn.exec.bind(o.db.conn); const K = V(); const it = [{ id: 'x', password: 'X#2' }];
-  o.db.conn.exec = (sql) => { if (sql === 'COMMIT') { const e = new Error('disk full'); e.code = 'ERR_SQLITE_ERROR'; throw e; } return exec(sql); }; K.ensure(it, { now: T0 }); assert.ok(K.status(it).pending); o.db.conn.exec = exec;
-  K.ensure(it, { now: T0 + 61_000 }); assert.equal(K.status(it).pending, null); assert.deepEqual(ro('SELECT target FROM own_cred').map((r) => r.target), ['t:x']);
+test('M2 맞추기 쓰기가 실패한 뒤의 다시 시도 — 새 값을 쓰고, 그 사이 이 포탈에서 지운 대상은 지우고, 처음부터 목록에 없던 것은 남긴다', () => {
+  wipe(); V().ensure([{ id: 'x', password: 'X#1' }, { id: 'y', password: 'Y#1' }, { id: 'z', password: 'Z#1' }], { now: T0 }); const o = KDB.openVaultDb(); const exec = o.db.conn.exec.bind(o.db.conn); const K = V(); const it = [{ id: 'x', password: 'X#2' }];
+  o.db.conn.exec = (sql) => { if (sql === 'COMMIT') { const e = new Error('disk full'); e.code = 'ERR_SQLITE_ERROR'; throw e; } return exec(sql); }; K.ensure([...it, { id: 'y', password: 'Y#1' }], { now: T0 }); assert.ok(K.status(it).pending); K.commit(it, { write: () => {}, keep: () => () => {} }, { now: T0 + 1 }); assert.ok(K.status(it).pending, '전제 — 지우기도 아직 못 씀'); o.db.conn.exec = exec;
+  K.ensure(it, { now: T0 + 62_000 }); assert.equal(K.status(it).pending, null); assert.deepEqual(ro('SELECT target FROM own_cred ORDER BY target').map((r) => r.target), ['t:x', 't:z']); assert.equal(K.status(it).orphans.n, 1);
 });
 test('M3 옮긴 값의 ‘바꾼 때’ 는 모름(null) — 값 나이를 지어내지 않는다 · 사람이 바꾼 것만 시각이 있다', () => {
   wipe(); const it = [{ id: 'x', password: 'X#1' }]; const K = V(); K.ensure(it, { now: T0 }); assert.deepEqual(K.ageOf('x'), { changedAt: null, movedAt: T0, src: 'moved' });

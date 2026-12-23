@@ -83,3 +83,12 @@ export function pwWillDropNote(saved, form, { locked = false } = {}) {
     ? '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호는 설정 소유자만 넣을 수 있어, 저장하면 소유자가 넣을 때까지 이 서버를 수집하지 않습니다.'
     : '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호를 함께 넣으세요.';
 }
+
+/**
+ * 키볼트 단계 1: CSV 가져오기에서 **실제로 저장될** 비밀번호 행 수 — 0 이면 본인 OTP 를 묻지 않는다(서버 적용과 같은 셈 — routes/api/bmstor.js 의 ownerOtpRows: 오류 행 · 상한 밖 제외).
+ *   덮어쓰는 행은 ‘덮어쓰기 허용’ 을 켰을 때만 저장된다. 예전 미리보기는 비밀번호 칸이 찬 행을 모두 세어 저장되지 않을 때도 OTP 가 필요하다고 했다.
+ */
+export function ownerOtpRowsOf(check, allowOverwrite) {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0); const p = check?.ownerOtpRows;
+  return n(p?.add) + (allowOverwrite === true ? n(p?.overwrite) : 0);
+}

@@ -30,6 +30,7 @@ import { parseThermalTemp, parseThermalFan, parseRedfishSensor } from './sensorD
 import { dedupNicPorts } from './nicPorts.js'; // v2.728: 같은 물리 포트(NetworkPorts·Ports 두 URL) 중복 제거
 import { partHealthRollup } from './invView.js'; // v2.731 A2-02: 하위 시스템 롤업 = 원소 partState(못 읽음을 OK 로, Critical 을 Warning 으로 접지 않는다)
 import { trustedRedirect } from '../util/resilientFetch.js'; // v2.612 SEC2612-03
+import { fetchMarked, markSent } from '../util/notSent.js';
 import { ssrfBlockReason } from '../util/ssrfBlock.js'; // v2.612 SEC2612-03
 import { BIOS_KEYS } from './biosKeys.js'; // v2.973: 엣지 축약 인벤토리 · 중앙 수신 정제와 같은 목록
 import { lifePctOf } from './partLife.js';   // v3.51 부품 수명(⑧) — SSD 잔여 수명 판정 하나
@@ -89,7 +90,7 @@ export async function bmcFetch(url, init = {}) {
   let opts = { ...init, dispatcher: init.dispatcher || dispatcher };
   const originHost = (() => { try { return new URL(cur).hostname.toLowerCase(); } catch { return ''; } })();
   for (let hop = 0; ; hop++) {
-    const res = await fetch(cur, { ...opts, redirect: 'manual' });
+    const res = await fetchMarked(cur, { ...opts, redirect: 'manual' }).catch((e) => { throw hop ? markSent(e) : e; });   // 앞 걸음의 요청은 이미 나갔다(util/notSent.js)
     const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
     if (!loc) return res;
     try { await res.body?.cancel?.(); } catch { /* 본문 없음 */ }

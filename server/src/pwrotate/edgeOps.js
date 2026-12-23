@@ -172,6 +172,15 @@ function armResult(job, ms) {
   job.timer.unref?.();
 }
 
+/** 엣지가 시작하지 않은 까닭 코드 — 바꾼 비밀번호를 자기 등록부 · 키볼트에 저장할 수 없다(엣지 워커와 공용). */
+export const STORE_REFUSED = 'store-refused';
+/** 그 까닭의 안내(중앙의 고정 문구 — 엣지는 저장처와 사유 **코드**만 보낸다). 모르는 코드 · 옛 엣지는 저장처를 가리지 않는 안내로. */
+const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을' });
+const STORE_WHY = Object.freeze({ 'registry-unreadable': '읽지 못했습니다(손상 또는 권한 — 백업에서 되돌리세요)', 'keyvault-unreadable': '읽지 못했습니다(키볼트 화면의 안내를 따르세요)', 'registry-write-failed': '쓰지 못했습니다(디스크 여유와 파일 권한을 확인하세요)', 'keyvault-write-failed': '쓰지 못했습니다(그 엣지의 키볼트 화면이 까닭을 말합니다 — 디스크 여유, 파일 권한, 잠김, 저장소 손상)',
+  SECRETS_KEY_MISSING: '암호화 키가 없어 쓸 수 없습니다(그 엣지의 SECRETS_KEY 또는 secrets-key 를 되돌리고 재시작하세요. 키를 정말 잃었으면 그 엣지를 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', 'key-ephemeral': '암호화 키가 디스크에 없어 쓸 수 없습니다(설정 폴더의 여유와 권한을 확인하고 재시작하세요)', 'key-changed': '암호화 키가 저장할 때의 키와 달라 쓸 수 없습니다(그 엣지의 원래 키를 되돌리고 재시작하세요. 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못해 쓸 수 없습니다(설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요)' });
+const own = (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : '');
+const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
+
 /**
  * 엣지의 시작 신호(v3.118) — 가져간(taken) 묶음을 그 대상 엣지가 시작하겠다고 알린다. **승인(`go: true`)은 묶음마다 한 번만** 나간다.
  * 승인하면 그때부터 회신 시한을 센다. 닫힌 묶음(시작 시한 지남 · 멈춤) · 이미 시작한 묶음 · 인출 전 묶음은 거절한다 — 거절받은 엣지는 실행하지 않고 비밀을 버린다.
@@ -216,7 +225,9 @@ export function completeEdgeJob(id, agentName, result) {
   if (edgeNotStarted) {
     // 승인을 이미 내준(dispatched) 변경 묶음이면 `afterGo` 를 싣는다 — 부른 쪽이 '보내지 않음' 으로 단정하지 않게(승인이 나간 뒤의 일은 엣지의 말뿐이다).
     const afterGo = job.status === 'dispatched' && job.kind === 'change';
-    finish(job, { ok: false, notSent: true, ...(afterGo ? { afterGo: true } : {}), reason: afterGo
+    // 엣지가 스스로 밝힌 까닭은 아는 코드 하나만 본다(문구는 중앙의 고정 문구)
+    if (!afterGo && result.code === STORE_REFUSED) finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${job.agent}’ 가 바꾼 비밀번호를 자기 포탈에 저장할 수 없어 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다. ${storeRefusedHint(result)}.` });
+    else finish(job, { ok: false, notSent: true, ...(afterGo ? { afterGo: true } : {}), reason: afterGo
       ? `법인 엣지 ‘${job.agent}’ 가 ${job.ack ? '중앙의 시작 승인 뒤에' : '요청을 가져간 뒤에'} 시작하지 않았다고 알렸습니다 — ${job.ack ? '승인이 나간' : '보냄을 기록하고 내준'} 뒤라 보내지 않았다고 단정하지 않습니다(검증으로 확인하세요).`
       : `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인을 받지 못했거나 시한이 지나 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` });
     return { ok: true };

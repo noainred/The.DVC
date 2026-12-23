@@ -81,6 +81,14 @@ test('① 사유 · 경로 · 서버당 1세션 · 자동 집중은 정지 계�
   F._resetFocusForTest();
 });
 
+test('도는 동안 그 계정이 인증 정지가 되면 — 그 분은 SSH 로 붙지 않는다(결측 auth-stopped) · 정지 기록에 손대지 않는다 · 정지가 풀리면 다음 분부터 잇는다', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  F._resetFocusForTest(); const h = harness(); let stop = null; const asked = []; h.deps.osAuthStop = async (tg) => { asked.push(tg.osHost.password); return stop; }; h.deps.refreshOsHost = async (o) => ({ ...o, password: 'pw-now' }); F._setFocusDepsForTest(h.deps);
+  const r = await F.startFocusLocal({ target: tgt('S1', 'vcStop'), reason: '정지 중 접속', by: 'op' }); assert.equal(r.code, 'ok'); const step = async () => { const x = h.timers.shift(); h.advance(Math.max(0, x.at - h.now())); await x.fn(); await new Promise((q) => setImmediate(q)); };
+  await step(); assert.equal(h.calls.os, 1, '전제 — 첫 분은 붙는다'); const seen = h.calls.osAuth.length; stop = { since: NOW, attempts: 1 }; await step(); assert.equal(h.calls.os, 1, '정지된 분은 붙지 않는다'); assert.equal(h.calls.osAuth.length, seen, '접속하지 않은 분을 결과로 적지 않는다'); assert.ok(asked.includes('pw-now'), '그 분에 쓸 자격으로 묻는다'); assert.equal(h.calls.idrac, 2, 'iDRAC 은 이어진다');
+  stop = null; await h.fireAll(); assert.equal(h.calls.os, 2, '풀리면 다음 분부터'); const O = await import('../src/bmusage/opsDb.js'); const g = await O.focusGet(r.id); assert.equal(g.status, 'done'); assert.equal(g.missOs, 1); assert.ok(JSON.stringify(await O.focusSamples(r.id)).includes('auth-stopped')); F._resetFocusForTest();
+});
+
 test('② 법인당 동시 상한 → 대기열(순번) · 끝나면 다음 세션 · 동시 요청도 예약으로 상한을 넘지 않는다', async (t) => {
   if (!sqlite) return t.skip('node:sqlite 없음');
   F._resetFocusForTest();

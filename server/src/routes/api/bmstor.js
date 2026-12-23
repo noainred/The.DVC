@@ -2,7 +2,7 @@
 // 서버/그룹/전체 합산(총·사용·가용)을 보여준다. 전부 adminOnly(SSH 자격증명·호스트 구성).
 import { requireRole } from '../../auth/auth.js';
 import { logAudit } from '../../audit.js';
-import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, MAX_BM_SERVERS } from '../../bmstor/registry.js';
+import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, bmServerRoomIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, registryFileFailure, MAX_BM_SERVERS } from '../../bmstor/registry.js';
 import { registryMark } from '../settingsUnreadMark.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록은 '등록 없음' 이 아니다
 import { KeyvaultError } from '../../keyvault/own.js';
 import { getBmLatest, bmCollectNow, bmPollerStatus } from '../../bmstor/poller.js';
@@ -90,8 +90,12 @@ const fullScopeOnly = fullScopeOnlyWith('베어메탈 스토리지는 vCenter �
 /** 키볼트 단계 1 — 이 저장이 서버 비밀번호를 넣거나 바꾸는가(빈 값 · 가림 표시는 ‘그대로 둠’ — registry.applyServerInput 과 같은 규칙). */
 const bmSetsPassword = (b) => b.password !== undefined && b.password !== null && String(b.password) !== '' && b.password !== '********';
 const KEYVAULT_OWNER_ONLY = '서버 비밀번호는 키볼트에 저장됩니다 — 넣거나 바꾸는 저장은 설정 소유자(전체 범위)가 본인 OTP 로만 할 수 있습니다. 비밀번호 칸을 비우고 저장하거나 소유자에게 맡기세요.';
-/** 키볼트가 저장을 거절한 오류 → 응답(그 밖의 오류는 null — 예전 처리 그대로). 문구에 값이 없다. */
-const vaultFailure = (e) => (e instanceof KeyvaultError ? { status: e.status, body: { ok: false, code: e.code, reason: e.message } } : null);
+/** 키볼트가 저장을 거절했거나 등록부 파일을 못 쓴 오류 → 응답(그 밖의 오류는 null — 예전 처리 그대로). 문구에 값이 없다. 파일 오류는 까닭 없는 500 이었다(재현 — 디스크 가득). */
+const vaultFailure = (e) => {
+  if (e instanceof KeyvaultError) return { status: e.status, body: { ok: false, code: e.code, reason: e.message } };
+  if (['SECRETS_POLICY_UNAVAILABLE', 'SECRETS_KEY_MISSING'].includes(e?.code)) return { status: 503, body: { ok: false, code: e.code, reason: String(e.message).slice(0, 1400) } };   // 암호화 쪽 — 문구는 고정 글자뿐이다(secretVault.js)
+  const f = registryFileFailure(e); return f ? { status: f.status, body: { ok: false, code: f.code, reason: f.reason } } : null;
+};
 
 /**
  * 7b: 요청이 키 · 공통 계정 참조를 **새로 묶는지**(새 항목 · 주소 변경 · 다른 참조) 판정하고 참조를 확인한다(존재 · 퇴역 · 종류).
@@ -587,7 +591,7 @@ export function registerBmStorage(api) {
       if (!g1.ok) return res.status(g1.status).json({ ...g1.body, reason: bind.binds ? '공통 계정 · SSH 키를 서버 주소에 묶는 저장은 설정 소유자(전체 범위)만 할 수 있습니다 — 소유자에게 맡기세요.' : KEYVAULT_OWNER_ONLY });
       if (setsPw) {   // 저장이 거절될 것이 분명하면 1회용 OTP 를 쓰지 않는다(저장이 다시 같은 판정을 한다)
         const no = registryWriteRefusal() || bmVaultWriteRefusal(); if (no) return res.status(no.status || 409).json({ ok: false, code: no.code, reason: no.reason });
-        const bad = bmServerInputIssue(body); if (bad) return res.status(400).json({ ok: false, reason: bad });
+        const bad = bmServerInputIssue(body) || bmServerRoomIssue(body); if (bad) return res.status(400).json({ ok: false, reason: bad });
       }
       const g2 = await runGate(reauth, req);
       if (!g2.ok) return res.status(g2.status).json(g2.body);
@@ -638,7 +642,8 @@ export function registerBmStorage(api) {
 
   // 수집 주기 저장(분) — 폴러가 30초 틱마다 설정을 다시 읽으므로 재기동 없이 반영된다.
   api.put('/tools/bm-storage/settings', adminOnly, fullScopeOnly, (req, res) => {
-    const r = saveBmSettings(req.body || {});
+    let r;
+    try { r = saveBmSettings(req.body || {}); } catch (e) { const f = vaultFailure(e); if (!f) throw e; return res.status(f.status).json(f.body); }
     if (r.ok) logAudit({ user: req.user?.username, action: '베어메탈 스토리지 주기 변경', target: `${r.settings.intervalMinutes}분`, ip: req.ip || '' });
     res.status(r.ok ? 200 : (r.status || 400)).json(r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
   });
@@ -692,22 +697,23 @@ export function registerBmStorage(api) {
     };
 
     const { report, summary } = analyzeBmServersImport(rows, { existingId, validate: bmServerInputIssue, validAgent, resolveDatacenter });
-    // 키볼트(D4): 비밀번호 칸이 채워진 행이 있으면 화면에서 하나씩 넣는 것과 같은 등급 — 설정 소유자 + 본인 OTP(마지막 · 미리보기에는 묻지 않고 needsOwnerOtp 로 알린다)
+    // 키볼트(D4): 비밀번호 칸이 채워진 행이 있으면 화면에서 하나씩 넣는 것과 같은 등급 — 설정 소유자 + 본인 OTP(마지막 · 미리보기에는 묻지 않고 ownerOtpRows 로 알린다)
     const pwRows = bmVaultOn() ? rows.filter((r) => r._hasPassword).length : 0;
-    if (req.body?.dryRun) return res.json({ ok: true, dryRun: true, report, summary, total: rows.length, ...(pwRows ? { passwordRows: pwRows, needsOwnerOtp: true } : {}) });
-    // 실제로 저장될 비밀번호 행이 있을 때만 1회용 OTP 를 쓴다(오류 행 · 덮어쓰기를 허용하지 않은 기존 행 · 상한을 넘는 추가만 있으면 묻지 않는다)
-    const allowOverwrite = req.body?.overwrite === true;
     const verdictByLine = new Map(report.map((r) => [r.line, r])); // O(rows²) find → O(rows) (v2.342 성능)
-    const pwWrites = pwRows ? (() => {
-      let room = MAX_BM_SERVERS - all.length; let n = 0;
+    // 실제로 저장될 비밀번호 행이 있을 때만 1회용 OTP 를 쓴다(오류 행 · 덮어쓰기를 허용하지 않은 기존 행 · 상한을 넘는 추가만 있으면 묻지 않는다) — 미리보기도 같은 셈으로 알린다
+    const pwPlan = { add: 0, overwrite: 0 };
+    if (pwRows) {
+      let room = MAX_BM_SERVERS - all.length;
       for (const row of rows) {
         if (verdictByLine.get(row._line)?.action === 'error') continue;
         const has = !!existingId(row.host, row.port, row.username);
-        if (has ? !allowOverwrite : room-- <= 0) continue;
-        if (row._hasPassword) n += 1;
+        if (!has && room-- <= 0) continue;
+        if (row._hasPassword) pwPlan[has ? 'overwrite' : 'add'] += 1;
       }
-      return n;
-    })() : 0;
+    }
+    if (req.body?.dryRun) return res.json({ ok: true, dryRun: true, report, summary, total: rows.length, ...(pwPlan.add || pwPlan.overwrite ? { ownerOtpRows: pwPlan } : {}) });
+    const allowOverwrite = req.body?.overwrite === true;
+    const pwWrites = pwPlan.add + (allowOverwrite ? pwPlan.overwrite : 0);
     if (pwWrites) {
       const { runGate } = await import('./bmOnboard.js');
       const { reauth } = await import('./reauth.js');
@@ -718,8 +724,8 @@ export function registerBmStorage(api) {
       if (!g2.ok) return res.status(g2.status).json(g2.body);
     }
 
-    let added = 0, overwritten = 0; const failed = []; const skipped = [];
-    for (const row of rows) {
+    let added = 0, overwritten = 0; const failed = []; const skipped = []; let stopped = '';
+    try { for (const row of rows) {
       const verdict = verdictByLine.get(row._line);
       if (verdict?.action === 'error') { failed.push({ line: verdict.line, host: row.host, reason: verdict.reason }); continue; }
       const id = existingId(row.host, row.port, row.username);
@@ -729,12 +735,18 @@ export function registerBmStorage(api) {
       if (row.datacenter) input.datacenterId = resolveDatacenter(row.datacenter) || '';   // v2.915: 빈 칸은 기존 유지(미전달)
       if (row._hasPassword && pwRows && !pwWrites) { failed.push({ line: row._line, host: row.host, reason: '서버는 최대 1,000대까지 등록할 수 있습니다.' }); continue; }   // 게이트를 지나지 않은 비밀번호는 어떤 길로도 저장하지 않는다
       if (row._hasPassword) input.password = row.password; // 비우면 기존 유지(saveBmServer 규칙)
+      if (stopped) { failed.push({ line: row._line, host: row.host, reason: stopped }); continue; }
       let r;
-      try { r = saveBmServer(input); } catch (e) { const f = vaultFailure(e); if (!f) throw e; r = f.body; }
+      try { r = saveBmServer(input); } catch (e) {
+        const f = vaultFailure(e); if (!f) throw e; r = f.body;
+        if (r.code === 'registry-write-failed') stopped = '앞 행에서 서버 등록부 파일을 쓰지 못해 저장하지 않았습니다.';   // 같은 까닭으로 남은 행을 하나씩 다시 써 보지 않는다
+      }
       if (r.ok) { if (id) overwritten++; else added++; }
       else failed.push({ line: row._line, host: row.host, reason: r.reason });
+    } } finally {   // 중간에 던져도 이미 바뀐 건수와 손대지 못한 행을 남긴다(재현 — 앞 행만 바뀐 채 500 · 감사는 ‘실패 0’)
+      const left = rows.length - added - overwritten - skipped.length - failed.length;
+      logAudit({ user: req.user?.username, action: '베어메탈 스토리지 CSV 가져오기', detail: `추가 ${added}·덮어쓰기 ${overwritten}·건너뜀 ${skipped.length}·실패 ${failed.length}${left > 0 ? ` · 처리하지 못한 행 ${left}` : ''}${pwRows ? ` · 비밀번호가 든 행 ${pwRows}` : ''}`, ip: req.ip || '' });
     }
-    logAudit({ user: req.user?.username, action: '베어메탈 스토리지 CSV 가져오기', detail: `추가 ${added}·덮어쓰기 ${overwritten}·건너뜀 ${skipped.length}·실패 ${failed.length}${pwRows ? ` · 비밀번호가 든 행 ${pwRows}` : ''}`, ip: req.ip || '' });
     res.json({ ok: true, added, overwritten, skipped, failed, total: rows.length });
   });
 

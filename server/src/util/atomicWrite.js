@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { threadId } from 'node:worker_threads';
 import { refuseWorkerWrite, inCollectWorker } from './workerMode.js'; // 수집 작업자는 디스크에 쓰지 않는다(collectWorker/CLAUDE.md)
 
@@ -56,6 +57,26 @@ export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
     try { fs.unlinkSync(tmp); } catch { /* */ }
     throw e;
   }
+}
+
+/**
+ * 이 파일을 지금 크기만큼 새로 쓸 수 있는가 — 같은 폴더에 같은 크기의 임시 파일을 실제로 써 보고(fsync) 지운다. 되면 null, 안 되면 오류 코드(글자).
+ *   spare = 크기에 더해 써 볼 바이트(파일 뒤에 덧붙여 쓰는 저장소 — SQLite 의 -wal).
+ *   권한만 보면 디스크 여유가 파일보다 작은 경우를 놓친다(재현 — 일괄 비밀번호 변경이 장비 40대를 바꾸는 동안 등록부는 한 번도 저장되지 않았다). 난수로 채운다 — 압축하는 파일시스템에서도 자리를 실제로 쓰게.
+ */
+export function fileWriteProblem(file, { spare = 4096 } = {}) {
+  if (inCollectWorker()) return 'worker-read-only';
+  let tmp = '';
+  try {
+    let size = 0; try { size = fs.statSync(file).size; } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+    // 교체(rename)를 막는 파일 자체의 속성 — 바꿀 수 없음(chattr +i)이면 root 도 쓰기로 못 연다(EPERM). 읽기 전용 모드(EACCES)는 교체가 되므로 막지 않는다 — 단 읽기로도 못 열면 막는다: 저장이 파일의 못 푼 암호문을 확인하려고 읽는다(security/keepSealed.js · 재현 — 장비를 바꾼 뒤에야 거절됐다). 옆에 써 보는 것만으로는 모른다(재현 — 첫 묶음의 장비가 바뀐 뒤에야 저장이 실패했다)
+    //   ⚠ SQLite 파일은 열지 않는다 — 같은 프로세스가 그 파일을 열었다 닫으면 POSIX 잠금이 전부 풀려, 바깥 도구가 한 번 읽고 닫을 때 -wal 이 지워지고 그 뒤의 쓰기가 재시작 때 사라졌다(재현). 쓸 수 있는지는 SQLite 로 써 본다(keyvault/db.js probeWrite).
+    if (!/\.db$/i.test(file)) try { fs.closeSync(fs.openSync(file, 'r+')); } catch (e) { if (e?.code === 'EPERM' || e?.code === 'EROFS') throw e; if (e?.code === 'EACCES') fs.closeSync(fs.openSync(file, 'r')); }
+    tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}-t${threadId}-${++_tmpSeq}`);
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try { writeAll(fd, crypto.randomBytes(size + spare)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    return null;
+  } catch (e) { return String(e?.code || 'write-error').slice(0, 32); } finally { if (tmp) { try { fs.unlinkSync(tmp); } catch { /* 만들지 못했다 */ } } }
 }
 
 /**

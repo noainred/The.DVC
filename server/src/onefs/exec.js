@@ -10,6 +10,7 @@
  */
 import { apiRequest } from '../storage/collectors/isilon.js';
 import { isCredReject } from '../storage/collectors/restCommon.js';
+import { NOT_SENT_NET_CODES, neverSent } from '../util/notSent.js';   // 여기 걸리지 않는 전송 오류(시한 · 끊김)는 요청이 나갔을 수 있다
 import { planRead } from './plan.js';
 import { menuByKey, tabOf } from './menu.js';
 
@@ -57,9 +58,6 @@ export async function runRead(device, menuKey, tabKey, opts = {}, { signal, requ
   throw e;
 }
 
-/** 연결이 아예 안 된 전송 오류(장비에 닿지 않았다 — 보내지 않음). 그 밖의 전송 오류(시한 · 끊김)는 요청이 나갔을 수 있다. */
-export const NOT_SENT_NET_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ERR_TLS_CERT_ALTNAME_INVALID', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
-
 /**
  * 변경 1건(plan.js planChange 결과). @returns {{ status, data, truncated }}
  * v3.89.0 반증 C3: 요청을 보낸 뒤 시한 · 끊김이면 '실패' 가 아니라 **결과 모름**(code 'unknown')이다 — '실패' 로 알리면 운영자가 다시 실행해
@@ -70,7 +68,7 @@ export async function runChange(device, plan, { signal, request = apiRequest } =
     const r = await request(device, { method: plan.method, path: plan.path, body: plan.body, headers: plan.headers, signal, account: 'write', maxBytes: 1048576 });
     return { status: r.status, data: r.data ?? null, truncated: !!r.truncated };
   } catch (e) {
-    if (e?.transport && !NOT_SENT_NET_CODES.has(e.netCode)) {
+    if (e?.transport && !(e.cause ? neverSent(e.cause) : NOT_SENT_NET_CODES.has(e.netCode))) {   // cause = 접속기의 원래 오류(TLS 가 서기 전에 끊긴 것은 코드가 ECONNRESET 이어도 보내지 않은 것이다)
       const u = new Error(`${String(e.message || e).slice(0, 600)} — 요청이 장비에 닿은 뒤 끊겼을 수 있어 반영됐는지 알 수 없습니다. 목록을 다시 읽어 확인하세요(포탈은 다시 보내지 않습니다).`);
       u.code = 'unknown';
       throw u;

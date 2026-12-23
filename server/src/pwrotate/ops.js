@@ -10,7 +10,7 @@
  *  · 응답에 값(비밀번호)을 싣지 않는다 — 지문도 응답에는 싣지 않는다(내부 대조용).
  */
 import crypto from 'node:crypto';
-import { pwDb, jparse } from './db.js';
+import { pwDb, jparse, opError, opRow } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
 import { fingerprint, attemptState, currentValue } from './ledger.js';
 import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
@@ -19,6 +19,7 @@ import { WIN_ACCOUNT_RE } from './windows.js';
 import { TERMINAL, STATES, summarize } from './classify.js';
 import { loadSettings, LIMITS } from './settings.js';
 import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
+import { unsavedView, unsavedSummary, withNotes } from './unsaved.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
 /**
@@ -38,8 +39,7 @@ export const APPROVAL_TTL_MS = 30 * 60_000;
 const ACTIVE = "('idle','running','paused')";
 const now = () => Date.now();
 const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
-const opError = (status, reason, extra = {}) => Object.assign(new Error(reason), { status, expose: true, ...extra });
-export { opError };
+export { opError, opRow };
 
 /* ── 만들기 ─────────────────────────────────────────────────────────────── */
 
@@ -236,13 +236,6 @@ function campaignDoneKeys(db, campaign, accounts) {
 
 /* ── 조회(값 없음) ───────────────────────────────────────────────────────── */
 
-export async function opRow(id) {
-  const db = await pwDb();
-  const r = db.get('SELECT * FROM ops WHERE id = ?', String(id || ''));
-  if (!r) throw opError(404, '없는 회차입니다');
-  return { ...r, cfg: jparse(r.cfg, {}), approvals: jparse(r.approvals, null) };
-}
-
 /** 화면에 보이는 상태 — 사전 점검에서 걸린 서버(불일치 · 닿지 못함 · 제외)는 '대기' 가 아니라 그 상태로 보인다(시도 전과 시도 후를 섞지 않는다). */
 export const effState = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state);
 const effReason = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? (t.pre_reason || '') : (t.reason || ''));
@@ -276,9 +269,13 @@ export function publicTarget(t) {
   };
 }
 
+/** 포탈에 저장하지 못한 서버(대상 번호 → 판정) — 볼 때마다 지금 등록부와 견준다(짧게 기억). 못 견줬으면 null. */
+const unsavedNow = (op) => unsavedView(op).catch((e) => { console.warn(`[pwrotate] 저장 계정 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); return null; });
+const UNSAVED_UNKNOWN = Object.freeze({ left: null, text: '바뀐 비밀번호가 포탈에 저장됐는지 확인하지 못했습니다(내부 오류).' });
+
 export async function listOpTargets(id, { limit = MAX_TARGETS } = {}) {
-  const db = await pwDb();
-  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map(publicTarget);
+  const db = await pwDb(); const un = await unsavedNow(await opRow(id));
+  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map((t) => publicTarget(un ? { ...t, detail: withNotes(t.detail, un.get(t.key)) } : t));
 }
 
 export async function opView(id) {
@@ -295,6 +292,7 @@ export async function opView(id) {
   const waves = op.cfg.settings?.waves || [100];
   const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
+  const un = await unsavedNow(op);
   return {
     id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
@@ -305,6 +303,7 @@ export async function opView(id) {
     plannedValues: planned,
     prechecked: rows.filter((r) => r.pre_at != null).length,
     summary: summarize(eff),
+    unsaved: un ? unsavedSummary(un) : UNSAVED_UNKNOWN,   // 장비는 바뀌었는데 포탈 · 법인 엣지에 적지 못한 서버(수와 고정 문구 — 이름 · 값 없음)
     // 법인별 단계(v3.94) — `wave` 는 '마지막으로 시작한 단계' 라 법인을 골라 시작하면 작아진다. 화면의 '지금 단계' 는 이 값들로 그린다.
     stages: stage.stages,
     corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows), stage: stage.byCorp.get(c.corp) || null })).sort((x, y) => x.corpName.localeCompare(y.corpName)),

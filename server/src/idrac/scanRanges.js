@@ -25,6 +25,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.606 LEFT2606-02: 대역·엣지·계정이 바뀌면 저장 비밀번호 폐기
 import { makeLoadError } from '../util/registryCore.js'; // 93회차 F3: 등록부 9개와 같은 읽기 판정(읽기 오류 ≠ 손상)
@@ -39,7 +40,7 @@ let cacheMtime = -1;
  *   다음 저장이 새 파일을 만들었다. 이제 공용 판정(registryCore makeLoadError.read): 손상만 보존본으로 옮기고, 읽기 오류는 원본을 두고
  *   30초마다 다시 읽으며 그동안 사람 저장 · 삭제 · 라벨은 409 로 거절한다(실행 이력 lastRun 은 메모리 목록이 비어 쓰지 않는다).
  */
-const loadErr = makeLoadError({ label: 'iDRAC 스캔 대역', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'iDRAC 스캔 대역', file: FILE, mustOpen: true });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 const WHAT = 'iDRAC 스캔 대역(idrac-scan-ranges.json)';
 const parseRanges = (text) => {
   const j = JSON.parse(text);
@@ -89,6 +90,16 @@ function read() {
   return cache;
 }
 
+const rangeKey = (r) => [...new Set((Array.isArray(r) ? r : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))].sort().join(',');
+/** 비밀 칸 — 이어받아도 되는가는 대역 · 수행 엣지 · 계정(saveScanRanges 의 폐기 판정과 같다). 옛 포맷(법인 · vCenter 키)도 같은 항목이다. */
+function* secretSlots(d) {
+  for (const [id, e] of Object.entries(d?.entries || d?.datacenters || d?.vcenters || {})) {
+    if (!e || typeof e !== 'object') continue; const at = `${rangeKey(e.ranges)}\n${e.agent ?? ''}`.toLowerCase();
+    yield { id, same: `${at}\n${String(e.username ?? '').toLowerCase()}`, box: e, field: 'password' };
+    if (e.ilo && typeof e.ilo === 'object') yield { id: `${id}\nilo`, same: `${at}\n${String(e.ilo.username ?? '').toLowerCase()}`, box: e.ilo, field: 'password' };
+  }
+}
+
 /**
  * 저장. 실패하면 오류 문구를 돌려준다(성공이면 null).
  * ⚠ v2.583(감사 카탈로그 N3 — 실행으로 확인): 예전에는 실패를 콘솔에만 찍고 메모리 캐시는 이미 바꾼 뒤라 라우트가
@@ -99,7 +110,7 @@ function write(data) {
   // 93회차 F3: 마지막 방어선 — 읽기 오류 중에는 원본(보존본도 없다)을 덮지 않는다(실행 이력 갱신 경로 포함).
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref.reason; }
   try {
-    atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(data), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인(복제 — cache 평문 유지)
+    atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(keepLostSeals(FILE, data, secretSlots)), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인(복제 — cache 평문 유지) · 못 연 암호문은 그대로
     loadErr.clear();   // 93회차 F3: 저장이 성공했다 — 손상 표지(보존본으로 옮긴 뒤 관리자가 새로 만든 목록)를 내린다
     cache = data;
     try { cacheMtime = fs.statSync(FILE).mtimeMs; } catch { cacheMtime = -1; }
@@ -280,7 +291,6 @@ export function saveScanRanges(body = {}) {
   //   새 비밀번호가 없으면 저장 비밀번호를 승계하지 않는다(v2.503 S-2 secretCarry 규약. 예전에는 대역만 바꿔 저장하면
   //   다음 스캔이 새 대역의 Redfish 응답 호스트마다 저장 iDRAC 비밀번호를 보냈다). 대역 '추가' 도 대상이다 —
   //   추가된 대역이 곧 새 접속처다. 폐기 사실은 응답 droppedSecrets·skipped 로 밝힌다(조용히 버리지 않는다).
-  const rangeKey = (r) => [...new Set((r || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))].sort().join(',');
   const existed = Boolean(data.entries[id]);
   const moved = existed && (
     rangeKey(cur.ranges) !== rangeKey(next.ranges)

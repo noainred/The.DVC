@@ -12,16 +12,16 @@ const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'kvroute
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
-process.env.SETTINGS_OWNERS = 'own,own2,sown';
+process.env.SETTINGS_OWNERS = 'own,own2,own3,sown';
 process.env.SSH_HOSTKEY_POLICY = 'observe';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 delete process.env.CENTRAL_URL;
 test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const { generateSecret, generateToken } = await import('../src/auth/totp.js');
-const SECRETS = { own: generateSecret(), own2: generateSecret() };
+const SECRETS = { own: generateSecret(), own2: generateSecret(), own3: generateSecret() };
 fs.writeFileSync(path.join(DIR, 'users.json'), JSON.stringify({ users: [
-  { username: 'own', role: 'admin', totpEnabled: true, totpSecret: SECRETS.own }, { username: 'own2', role: 'admin', totpEnabled: true, totpSecret: SECRETS.own2 },
+  { username: 'own', role: 'admin', totpEnabled: true, totpSecret: SECRETS.own }, { username: 'own2', role: 'admin', totpEnabled: true, totpSecret: SECRETS.own2 }, { username: 'own3', role: 'admin', totpEnabled: true, totpSecret: SECRETS.own3 },
   { username: 'sown', role: 'admin', scope: { vcenters: ['vcA'] } },
   { username: 'adm', role: 'admin' }, { username: 'op', role: 'operator' },
 ] }));
@@ -35,7 +35,7 @@ store.snapshot = { ...store.get(), vcenters: [{ id: 'vcA', name: 'KR-SEL' }, { i
 async function api(t) {
   const express = (await import('express')).default;
   const { api: router } = await import('../src/routes/api.js');
-  const USERS = { own: { username: 'own', role: 'admin', scope: null }, own2: { username: 'own2', role: 'admin', scope: null }, adm: { username: 'adm', role: 'admin', scope: null },
+  const USERS = { own: { username: 'own', role: 'admin', scope: null }, own2: { username: 'own2', role: 'admin', scope: null }, own3: { username: 'own3', role: 'admin', scope: null }, adm: { username: 'adm', role: 'admin', scope: null },
     op: { username: 'op', role: 'operator', scope: null }, sown: { username: 'sown', role: 'admin', scope: { vcenters: ['vcA'] } } };
   const app = express(); app.use(express.json({ limit: '4mb' }));
   app.use((req, _r, next) => { req.user = USERS[req.headers['x-u']] || null; next(); });
@@ -111,7 +111,7 @@ test('③ CSV — 비밀번호 포함 내보내기는 409 · 미리보기는 OTP
   const plain = await call('adm', 'GET', '/tools/bm-storage/export.csv'); assert.equal(plain.s, 200); assert.equal(plain.txt.includes('Gate#2'), false);
   const csv = 'name,host,port,username,password,mounts\nbm-b,10.77.0.2,22,root,Csv#B1,/\nbm-c,10.77.0.3,22,root,,/\n';
   const dry = await call('adm', 'POST', '/tools/bm-storage/import', { csv, dryRun: true });
-  assert.equal(dry.s, 200, dry.txt.slice(0, 200)); assert.equal(dry.j.needsOwnerOtp, true); assert.equal(dry.j.passwordRows, 1); assert.equal(dry.txt.includes('Csv#B1'), false);
+  assert.equal(dry.s, 200, dry.txt.slice(0, 200)); assert.deepEqual(dry.j.ownerOtpRows, { add: 1, overwrite: 0 }); assert.equal(dry.txt.includes('Csv#B1'), false);
   assert.equal((await call('adm', 'POST', '/tools/bm-storage/import', { csv })).s, 403);
   const no = await call('own', 'POST', '/tools/bm-storage/import', { csv }); assert.ok(no.s >= 400 && no.s < 500);
   assert.equal(BM.listBmServersRaw().length, 1, '거절이면 한 줄도 들어가지 않는다');
@@ -120,6 +120,9 @@ test('③ CSV — 비밀번호 포함 내보내기는 409 · 미리보기는 OTP
   const ok = await call('own', 'POST', '/tools/bm-storage/import', { csv, overwrite: true, otp: await otp() });
   assert.equal(ok.s, 200, ok.txt.slice(0, 200)); assert.equal(ok.j.added, 1); assert.equal(ok.txt.includes('Csv#B1'), false);
   assert.equal(BM.listBmServersRaw().find((s) => s.host === '10.77.0.2').password, 'Csv#B1');
+  // 미리보기의 수 = 실제로 저장될 행(오류 행은 빼고 · 덮어쓸 행은 따로) — 화면이 ‘덮어쓰기 허용’ 에 맞춰 OTP 칸을 연다
+  const dry2 = await call('adm', 'POST', '/tools/bm-storage/import', { dryRun: true, csv: 'name,host,port,username,password,mounts\nbm-b,10.77.0.2,22,root,Csv#B9,/\nbad,10.77.0.9,99999,root,Csv#X,/\n' }); assert.deepEqual(dry2.j.ownerOtpRows, { add: 0, overwrite: 1 });
+  const dry3 = await call('adm', 'POST', '/tools/bm-storage/import', { dryRun: true, csv: 'name,host,port,username,password,mounts\nbad,10.77.0.9,99999,root,Csv#X,/\n' }); assert.equal(dry3.j.ownerOtpRows, undefined);
   // 저장될 비밀번호 행이 없으면(덮어쓰기를 허용하지 않은 기존 행 · 오류 행) OTP 를 묻지도 쓰지도 않는다 — 비밀번호도 들어가지 않는다
   const none = await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nbm-b,10.77.0.2,22,root,Csv#B9,/\nbad,10.77.0.9,99999,root,Csv#X,/\n' });
   assert.equal(none.s, 200, none.txt.slice(0, 200)); assert.deepEqual([none.j.added, none.j.overwritten, none.j.skipped.length, none.j.failed.length], [0, 0, 1, 1]); assert.equal(BM.listBmServersRaw().find((s) => s.host === '10.77.0.2').password, 'Csv#B1');
@@ -185,7 +188,7 @@ test('⑦ 평문 저장 방식 포탈 — 예전 그대로(D10): 관리자가 �
     assert.equal(r.s, 200, r.txt.slice(0, 200)); assert.equal(pw(ID), 'Plain#9');
     assert.equal((await call('adm', 'GET', '/tools/bm-storage')).j.keyvault, false);
     const ex = await call('own', 'GET', '/tools/bm-storage/export.csv?secrets=1'); assert.equal(ex.s, 200); assert.equal(ex.txt.includes('Plain#9'), true);
-    const dry = await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nz,10.77.0.9,22,root,Z#1,/\n', dryRun: true }); assert.equal(dry.j.needsOwnerOtp, undefined);
+    const dry = await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nz,10.77.0.9,22,root,Z#1,/\n', dryRun: true }); assert.equal(dry.j.ownerOtpRows, undefined);
     const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.policy, 'plain'); assert.equal(st.j.bm.mode, 'off'); assert.equal(st.txt.includes('Plain#9'), false);
   } finally { VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); }
   assert.equal(pw(ID), 'Plain#9', '암호화로 바꾸면 등록부 값을 다시 받는다');
@@ -216,4 +219,61 @@ test('⑧ 폴러 — 저장소를 못 읽는 동안 접속 0회 · 엣지 잡에
   assert.equal(P.bmstorAuthStopFor(BM.listBmServersRaw().find((s) => s.id === edge)) || null, null);
   await P.bmCollectNow('manual'); assert.ok(conns >= 1, '돌아오면 다시 접속한다'); const jobs = (J.takeBmstorJobs('edgeA') || []).flatMap((j) => j.servers || []);
   assert.deepEqual(jobs.map((x) => [x.id, x.password]), [[edge, 'Poll#1']], '엣지 잡의 모양 · 값은 예전 그대로(D7)');
+});
+
+test('⑨ CSV 적용 — 평문 포탈은 비밀번호가 든 행도 예전처럼 들어간다 · 등록 상한 때문에 저장되지 않을 비밀번호 행만 있으면 OTP 를 묻지 않는다', async (t) => {
+  const call = await api(t); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); const head = 'name,host,port,username,password,mounts\n';
+  VAULT.saveSecretsPolicy({ mode: 'plain' });
+  try { const r = await call('adm', 'POST', '/tools/bm-storage/import', { csv: `${head}pl,10.78.0.1,22,root,Plain#C,/\n` }); assert.equal(r.s, 200, r.txt.slice(0, 200)); assert.deepEqual([r.j.added, r.j.failed], [1, []]); assert.equal(BM.listBmServersRaw()[0].password, 'Plain#C'); } finally { VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); }
+  // 비밀번호 행은 오류뿐이고 비밀번호 없는 새 행만 저장된다 — 소유자가 아니어도 된다
+  const mix = await call('adm', 'POST', '/tools/bm-storage/import', { csv: `${head}bad,10.78.0.9,99999,root,Csv#X,/\nok,10.78.0.2,22,root,,/\n` }); assert.equal(mix.s, 200, mix.txt.slice(0, 200)); assert.deepEqual([mix.j.added, mix.j.failed.length], [1, 1]);
+  const fill = Array.from({ length: BM.MAX_BM_SERVERS - 3 }, (_, i) => ({ name: `f${i}`, host: `10.79.${i >> 8}.${i & 255}`, username: 'root', mounts: ['/'] })); assert.equal(BM.applyBmServerBatch(fill).ok, true); assert.equal(BM.listBmServersRaw().length, BM.MAX_BM_SERVERS - 1, '전제 — 한 자리 남음');
+  const last = await call('adm', 'POST', '/tools/bm-storage/import', { csv: `${head}n1,10.78.1.1,22,root,,/\nn2,10.78.1.2,22,root,Csv#N2,/\n` }); assert.equal(last.s, 200, last.txt.slice(0, 200)); assert.deepEqual([last.j.added, last.j.failed.length], [1, 1]); assert.match(last.j.failed[0].reason, /최대 1,000대/); assert.equal(last.txt.includes('Csv#N2'), false);
+  const full = await call('adm', 'POST', '/tools/bm-storage/import', { csv: `${head}n3,10.78.1.3,22,root,Csv#N3,/\n` }); assert.equal(full.s, 200, full.txt.slice(0, 200)); assert.deepEqual([full.j.added, full.j.failed.length], [0, 1]); assert.equal(BM.listBmServersRaw().some((s) => s.host === '10.78.1.3'), false);
+  // 한 대 저장도 같다(여섯 번째 반증 R11 — 재현: 상한에 걸린 저장이 OTP 를 쓴 뒤 거절됐다) — 있는 서버의 비밀번호는 상한에서도 바꾼다
+  const code = await otp('own2'); const one = await call('own2', 'POST', '/tools/bm-storage/servers', { ...base, host: '10.78.1.4', password: 'One#1', otp: code }); assert.equal(one.s, 400); assert.match(one.j.reason, /최대 1,000대/);
+  const [ex] = BM.listBmServersRaw(); const upd = await call('own2', 'POST', '/tools/bm-storage/servers', { ...ex, password: 'One#2', otp: code }); assert.equal(upd.s, 200, `거절된 저장은 OTP 를 쓰지 않는다: ${upd.txt.slice(0, 200)}`); assert.equal(pw(ex.id), 'One#2');
+  assert.equal(BM.applyBmServerBatch([], { removeIds: BM.listBmServersRaw().map((s) => s.id) }).ok, true);
+});
+test('⑩ CSV 의 가림표(********)는 비밀번호가 아니다 — 저장하지 않으므로 OTP 도 묻지 않고 비밀번호 행으로 세지도 않는다', async (t) => {
+  const call = await api(t); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); const csv = 'name,host,port,username,password,mounts\nm1,10.77.0.1,22,root,********,/\n';
+  const pv = await call('adm', 'POST', '/tools/bm-storage/import', { csv, dryRun: true }); assert.equal(pv.s, 200, pv.txt.slice(0, 200)); assert.deepEqual(pv.j.ownerOtpRows || null, null);
+  const r = await call('adm', 'POST', '/tools/bm-storage/import', { csv }); assert.equal(r.s, 200, r.txt.slice(0, 200)); assert.equal(r.j.added, 1); assert.equal(BM.listBmServersRaw()[0].password, '');
+});
+
+/** 이름이 맞는 파일을 쓸 때 ENOSPC — 파일을 여는 단계(open: 시험 쓰기도 걸린다) 또는 바꿔 끼우는 단계(rename: 실제 저장만 걸린다 · skip 번은 지나간다). 되돌리는 함수를 준다. */
+const full = (how, name, skip = 0) => {
+  const [op, mv] = [fs.openSync, fs.renameSync]; let n = 0; const boom = () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+  if (how === 'open') fs.openSync = (f, ...r) => (path.basename(String(f)).startsWith(`.${name}.tmp-`) ? boom() : op(f, ...r)); else fs.renameSync = (a, b) => (String(b).endsWith(name) && (n += 1) > skip ? boom() : mv(a, b));
+  return () => { fs.openSync = op; fs.renameSync = mv; };
+};
+test('⑪ 디스크가 가득 차면 — 한 대 저장 · 가져오기 모두 OTP 를 쓰기 전에 503 과 까닭(등록부 파일 · 다른 디스크의 저장소 둘 다) · 저장 도중에 가득 차도 까닭 없는 500 이 아니다 · 값은 그대로', async (t) => {
+  const call = await api(t); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); const code = await otp('own3'); const body = { ...base, name: 'df', host: '10.80.0.1', password: 'Df#1', otp: code }; const csv = 'name,host,port,username,password,mounts\ndf,10.80.0.1,22,root,Df#1,/\n';
+  for (const [name, want] of [['bm-storage.json', 'registry-write-failed'], ['keyvault.db', 'keyvault-write-failed']]) {
+    const undo = full('open', name); try {
+      for (const [p, b] of [['/tools/bm-storage/servers', body], ['/tools/bm-storage/import', { csv, otp: code }]]) { const r = await call('own3', 'POST', p, b); assert.equal(r.s, 503, `${name} ${p} ${r.txt.slice(0, 200)}`); assert.equal(r.j.code, want); assert.match(r.j.reason, new RegExp(`${name.replace('.', '\\.')}.*ENOSPC`)); }
+      const V = await import('../src/keyvault/index.js'); const real = Date.now; Date.now = () => real() + 60_000; try { const w = V.buildKeyVaultView().bm.writeIssue; assert.equal(w?.code, want, '화면도 같은 답이다'); assert.doesNotMatch(w.reason, /않았습니다|잠시 뒤에| {2}/, '화면은 지금의 상태를 말한다 — 문장이 끊기지 않는다'); } finally { Date.now = real; }
+    } finally { undo(); }
+  }
+  assert.equal(BM.listBmServersRaw().length, 0); const ok = await call('own3', 'POST', '/tools/bm-storage/servers', body); assert.equal(ok.s, 200, `거절된 저장은 OTP 를 쓰지 않았다: ${ok.txt.slice(0, 200)}`);
+  const undo = full('rename', 'bm-storage.json'); try { const r = await call('own3', 'POST', '/tools/bm-storage/servers', { ...body, id: ok.j.server.id, password: 'Df#2', otp: await otp('own3') }); assert.equal(r.s, 503, r.txt.slice(0, 200)); assert.equal(r.j.code, 'registry-write-failed'); assert.equal(r.txt.includes('Df#2'), false); } finally { undo(); } assert.equal(pw(ok.j.server.id), 'Df#1');
+});
+test('⑫ 가져오기 도중에 등록부 파일을 못 쓰게 되면 — 저장된 행 · 못 저장한 행을 까닭과 함께 말하고 감사에 남긴다 · 남은 행을 하나씩 다시 써 보지 않는다', async (t) => {
+  const call = await api(t); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); const rows = [1, 2, 3, 4, 5]; assert.equal(BM.applyBmServerBatch(rows.map((i) => ({ name: `p${i}`, host: `10.81.0.${i}`, port: 22, username: 'root', password: `A#${i}`, mounts: ['/'] }))).ok, true);
+  let tries = 0; const undo = full('rename', 'bm-storage.json', 2); const mv = fs.renameSync; fs.renameSync = (a, b) => { if (String(b).endsWith('bm-storage.json')) tries += 1; return mv(a, b); }; let r;
+  try { r = await call('own3', 'POST', '/tools/bm-storage/import', { csv: `name,host,port,username,password,mounts\n${rows.map((i) => `p${i},10.81.0.${i},22,root,B#${i},/`).join('\n')}\n`, overwrite: true, otp: await otp('own3') }); } finally { undo(); }
+  assert.equal(r.s, 200, r.txt.slice(0, 200)); assert.deepEqual([r.j.overwritten, r.j.failed.map((f) => f.host)], [2, ['10.81.0.3', '10.81.0.4', '10.81.0.5']]); assert.match(r.j.failed[0].reason, /ENOSPC/); assert.match(r.j.failed[2].reason, /앞 행에서 서버 등록부 파일을 쓰지 못해/); assert.equal(tries, 3);
+  assert.deepEqual(BM.listBmServersRaw().map((s) => s.password), ['B#1', 'B#2', 'A#3', 'A#4', 'A#5']); assert.match(audit().split('\n').filter((l) => l.includes('CSV 가져오기')).at(-1), /덮어쓰기 2·건너뜀 0·실패 3/);
+});
+
+test('⑬ 등록부 파일 · 암호화 쪽 오류 — 수집 주기 저장도 까닭을 말한다 · 가져오기는 못 저장한 행만 까닭과 함께 실패로 세고 나머지는 저장한다 · 모르는 오류로 끝나면 감사가 손대지 못한 행을 센다', async (t) => {
+  const call = await api(t); for (const s of BM.listBmServersRaw()) BM.removeBmServer(s.id); assert.equal(BM.applyBmServerBatch([1, 2].map((i) => ({ name: `q${i}`, host: `10.82.0.${i}`, port: 22, username: 'root', password: `Q#${i}`, mounts: ['/'] }))).ok, true);
+  const line = () => audit().split('\n').filter((l) => l.includes('CSV 가져오기')).at(-1); const csv = 'name,host,port,username,password,mounts\nn1,10.82.0.11,22,root,,/\nq1-새,10.82.0.1,22,root,,/\nq2-새,10.82.0.2,22,root,,/\nn2,10.82.0.12,22,root,,/\n';
+  let undo = full('rename', 'bm-storage.json'); try { const r = await call('adm', 'PUT', '/tools/bm-storage/settings', { intervalMinutes: 7 }); assert.equal(r.s, 503, r.txt.slice(0, 200)); assert.equal(r.j.code, 'registry-write-failed'); assert.match(r.j.reason, /ENOSPC/); } finally { undo(); } assert.notEqual(BM.getBmSettings().intervalMinutes, 7);
+  /** n 번째 등록부 쓰기만 code 로 던진다(once 가 아니면 그 뒤로 계속). */
+  const boom = (code, from, to) => { let n = 0; const mv = fs.renameSync; fs.renameSync = (a, b) => { if (String(b).endsWith('bm-storage.json')) { n += 1; if (n >= from && n <= to) throw Object.assign(new Error('저장 방식을 읽지 못해 저장하지 않았습니다'), { code }); } return mv(a, b); }; return () => { fs.renameSync = mv; }; };
+  undo = boom('SECRETS_POLICY_UNAVAILABLE', 2, 3); let r; try { r = await call('adm', 'POST', '/tools/bm-storage/import', { csv, overwrite: true }); } finally { undo(); }
+  assert.equal(r.s, 200, r.txt.slice(0, 200)); assert.deepEqual([r.j.added, r.j.overwritten, r.j.failed.map((f) => f.host)], [2, 0, ['10.82.0.1', '10.82.0.2']]); assert.match(r.j.failed[0].reason, /저장 방식을 읽지 못해/); assert.match(line(), /추가 2·덮어쓰기 0·건너뜀 0·실패 2/); assert.doesNotMatch(line(), /처리하지 못한/);
+  undo = boom('SECRETS_POLICY_UNAVAILABLE', 1, 9); try { const one = await call('adm', 'POST', '/tools/bm-storage/servers', { ...BM.listBmServers().find((s) => s.host === '10.82.0.1'), name: 'q1-다른' }); assert.equal(one.s, 503, one.txt.slice(0, 200)); assert.equal(one.j.code, 'SECRETS_POLICY_UNAVAILABLE'); } finally { undo(); }
+  undo = boom('SOMETHING_ELSE', 2, 2); try { r = await call('adm', 'POST', '/tools/bm-storage/import', { csv, overwrite: true }); } finally { undo(); } assert.equal(r.s, 500); assert.match(line(), /덮어쓰기 1·건너뜀 0·실패 0 · 처리하지 못한 행 3/);
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { droppedSecretKeys, droppedSecretNote, passwordDroppedLines, relaySecretsDroppedText, relaySecretsWillDropText, pwWillDropNote } from './droppedSecretText.js';
+import { droppedSecretKeys, droppedSecretNote, passwordDroppedLines, relaySecretsDroppedText, relaySecretsWillDropText, pwWillDropNote, ownerOtpRowsOf } from './droppedSecretText.js';
 
 describe('droppedSecretText (WEB2607-03 · LEFT2607-07)', () => {
   it('droppedSecrets 가 있으면 다시 입력하라고 말한다', () => {
@@ -81,5 +81,11 @@ describe('저장하기 전에 알리는 비밀번호 폐기(키볼트 단계 1)'
     const t = pwWillDropNote(saved, { ...saved, host: '10.0.0.6' }, { locked: true });
     expect(t).toContain('설정 소유자만');
     expect(t).not.toContain('함께 넣으세요');
+  });
+});
+describe('ownerOtpRowsOf — 가져오기에서 본인 OTP 가 필요한 행 수', () => {
+  it('덮어쓰는 행은 덮어쓰기를 허용했을 때만 · 없으면 0', () => {
+    expect(ownerOtpRowsOf({ ownerOtpRows: { add: 0, overwrite: 2 } }, false)).toBe(0); expect(ownerOtpRowsOf({ ownerOtpRows: { add: 0, overwrite: 2 } }, true)).toBe(2);
+    expect(ownerOtpRowsOf({ ownerOtpRows: { add: 3, overwrite: 2 } }, false)).toBe(3); expect(ownerOtpRowsOf({}, true)).toBe(0); expect(ownerOtpRowsOf(null, true)).toBe(0);
   });
 });

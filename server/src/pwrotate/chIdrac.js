@@ -12,6 +12,7 @@
  *    둘 중 하나면 'lockout'(멈춤 — 시도 기록에 넣지 않는다 · 검증이면 '검증 대기'). 다른 곳에서 걸어 둔 차단을 문구 없이 401 로만 답하는 장비는 가르지 못한다(남은 한계).
  */
 import { bmcFetch } from '../idrac/redfish.js';
+import { neverSent } from '../util/notSent.js';
 
 const T_MS = 20_000;
 const MAX_ACCOUNTS = 32;
@@ -64,13 +65,14 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
     return lockSign(r) || n >= BLOCK_AFTER ? 'lockout' : 'reject';
   };
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onSecret } = {}) => {
     if (!DEV_ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
     if (isPlainHttp(t)) return { login: 'error' };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)
     const cred = { auth: basic(account, password) };
     let list;
-    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); }
-    catch (e) { return { login: loginOf(e) }; }
+    // 요청마다 비밀번호를 싣는다 — 연결이 되지 않은 것이 분명한 오류가 아니면 보낸 것이다(거부하면서 끊는 장비가 있다)
+    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); onSecret?.(); }
+    catch (e) { if (!neverSent(e)) onSecret?.(); return { login: loginOf(e) }; }
     if (list.status === 401) return { login: on401(t, list) };
     if (lockSign(list)) return { login: 'lockout' };
     if (list.status !== 200 || !Array.isArray(list.json?.Members)) return { login: 'error' };
@@ -119,7 +121,7 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
   };
 
   return {
-    kind: 'idrac', errorKinds: {}, open,
+    kind: 'idrac', errorKinds: {}, tellsSecret: true, open,
     async validate(t, account, password, o) { const r = await open(t, account, password, o); return r.login; },
   };
 }

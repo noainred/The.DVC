@@ -12,7 +12,7 @@ import BoldText from '../components/boldText.jsx';
 import { toneVar } from './tools/toneVar.js';
 import { dateTime } from './sshAccessText.js';
 import { Chip, errText } from './sshAccessParts.jsx';
-import { vaultHeadline, vaultKpis, vaultScopeText, lostTodo, firstMoveText, kindRow } from './keyVaultText.js';
+import { vaultHeadline, vaultKpis, vaultScopeText, lostTodo, firstMoveText, orphanText, kindRow } from './keyVaultText.js';
 import './sshAccess.css';
 
 export default function KeyVaultSettings() {
@@ -31,6 +31,7 @@ export default function KeyVaultSettings() {
   const head = vaultHeadline(v);
   const bm = v.bm || {};
   const moved = firstMoveText(bm, dateTime);
+  const orphans = orphanText(bm);
   return (
     <div className="ssa">
       <div className="ssa-head">
@@ -39,8 +40,8 @@ export default function KeyVaultSettings() {
         </div>
         <div className="ssa-acts"><button className="btn btn-sm" type="button" onClick={load} disabled={st.loading}>{st.loading ? '읽는 중…' : '다시 읽기'}</button></div>
       </div>
-      {st.err && <p className="ssa-banner" style={{ color: toneVar('bad') }}>다시 읽지 못했습니다 — 아래는 이전에 읽은 화면입니다({errText(st.err)}).</p>}
-      <div className="ssa-kpis">
+      {st.err && <p className="ssa-banner" style={{ color: toneVar('bad') }}>다시 읽지 못했습니다 — 아래는 이전에 읽은 화면입니다({errText(st.err).replace(/\.$/, '')}).</p>}
+      <div className="ssa-kpis kv-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))' }}>
         <div className="ssa-kpi" style={{ gridColumn: 'span 2' }}>
           <span className="ssa-sub">저장 방식</span>
           <span><Chip tone={head.tone}>{head.title}</Chip></span>
@@ -51,13 +52,14 @@ export default function KeyVaultSettings() {
         ))}
       </div>
       {moved && <p className="ssa-note">{moved} 등록부 파일(bm-storage.json)에도 같은 값이 암호화된 채 남아 있습니다 — 접속에는 키볼트의 값만 씁니다.</p>}
+      {orphans && <p className="ssa-note">{orphans}</p>}
 
       <div className="ssa-sec">
         <h4>구분별 상태</h4>
-        <STable minWidth={860}>
+        <STable minWidth={780} className="kv-kinds">
           <thead><tr><th>구분</th><th>비밀번호를 읽는 곳</th><th style={{ textAlign: 'right' }}>대상</th><th style={{ textAlign: 'right' }}>전용 계정</th><th style={{ textAlign: 'right' }}>공통 계정 · 키</th><th style={{ textAlign: 'right' }}>승인 대기</th><th style={{ textAlign: 'right' }}>엣지가 정함</th><th style={{ textAlign: 'right' }}>계정 없음</th><th style={{ textAlign: 'right' }}>읽지 못함</th></tr></thead>
           <tbody>
-            {(v.kinds || []).map(kindRow).map((k) => (
+            {(v.kinds || []).map((k) => kindRow(k, bm.mode, bm.writeIssue)).map((k) => (
               <tr key={k.key}>
                 <td><b>{k.name}</b>{k.note && <div className="ssa-sub">{k.note}</div>}</td>
                 <td><Chip tone={k.tone}>{k.store}</Chip></td>
@@ -71,14 +73,14 @@ export default function KeyVaultSettings() {
 
       {bm.lost?.length > 0 && bm.mode === 'on' && (
         <div className="ssa-sec">
-          <h4>비밀번호를 풀지 못한 서버 {bm.lostTotal}대</h4>
-          <STable minWidth={480}>
+          <h4>비밀번호를 풀지 못한 서버 {bm.lostTotal.toLocaleString('ko-KR')}대</h4>
+          <STable minWidth={300} className="sah-t kv-lost">
             <thead><tr><th>서버</th><th>주소</th><th>할 일</th></tr></thead>
             <tbody>{bm.lost.map((s) => (
-              <tr key={s.id}><td><b>{s.name || s.id}</b></td><td><code>{s.host || '—'}</code></td><td>{lostTodo(v) || <><a href="#/tools/bm-storage">베어메탈 스토리지</a>에서 비밀번호를 다시 넣으세요</>}</td></tr>
+              <tr key={s.id}><td><b>{s.name || s.id}</b></td><td><code style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{s.host || '—'}</code></td><td>{lostTodo(v) || <><a href="#/tools/bm-storage">베어메탈 스토리지</a>에서 비밀번호를 다시 넣으세요</>}</td></tr>
             ))}</tbody>
           </STable>
-          {bm.lostTotal > bm.lost.length && <p className="ssa-note">앞의 {bm.lost.length}대만 보입니다 — 모두 {bm.lostTotal}대입니다.</p>}
+          {bm.lostTotal > bm.lost.length && <p className="ssa-note">앞의 {bm.lost.length}대만 보입니다 — 모두 {bm.lostTotal.toLocaleString('ko-KR')}대입니다.</p>}
         </div>
       )}
     </div>

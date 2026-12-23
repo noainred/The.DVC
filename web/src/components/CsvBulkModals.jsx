@@ -8,7 +8,7 @@ import { postJson, downloadFile, canCsv, CSV_DENIED_NOTE } from '../api.js';
 import EscClose from './EscClose.jsx';
 import { backdropClose } from './backdropClose.js'; // 95회차: 누름 · 뗌 모두 배경일 때만 닫는다
 import { STable } from './STable.jsx';
-import { passwordDroppedLines } from '../views/droppedSecretText.js';
+import { passwordDroppedLines, ownerOtpRowsOf } from '../views/droppedSecretText.js';
 
 // v2.643: 방어선 — 호출부가 버튼을 숨기지만, 열렸더라도 CSV 권한이 없으면 안내만 보인다.
 function CsvDeniedModal({ title, onClose }) {
@@ -76,7 +76,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [otp, setOtp] = useState('');   // 서버가 검증 응답에 needsOwnerOtp 를 준 파일만(키볼트 — 비밀번호 칸이 채워진 행)
+  const [otp, setOtp] = useState('');   // 서버가 검증 응답에 ownerOtpRows 를 준 파일만(키볼트 — 저장될 비밀번호 행 수)
   const onFile = (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -101,7 +101,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
     } catch (e) { setErr(e?.body?.reason || e.message); } finally { setBusy(false); setOtp(''); }
   };
   const verified = check && checkedText === text; // 검증 후 내용이 바뀌면 재검증 요구
-  const needOtp = !!check?.needsOwnerOtp;
+  const otpRows = ownerOtpRowsOf(check, allowOverwrite); const needOtp = otpRows > 0;
   const actLabel = { add: '추가', overwrite: '덮어쓰기', error: '오류' };
   if (!canCsv()) return <CsvDeniedModal title={title} onClose={onClose} />; // 훅은 모두 위에(React #310)
   return (
@@ -153,7 +153,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
             )}
             {verified && needOtp && !result && (
               <label className="flex gap" style={{ alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, marginTop: 8 }}>
-                <span>비밀번호가 든 행 {check.passwordRows}건 — 설정 소유자의 <b>본인 OTP</b> 가 필요합니다</span>
+                <span>저장할 비밀번호 {otpRows}건 — 설정 소유자의 <b>본인 OTP</b> 가 필요합니다</span>
                 <input className="input" style={{ width: 120 }} inputMode="numeric" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} autoComplete="one-time-code" aria-label="본인 OTP" />
               </label>
             )}

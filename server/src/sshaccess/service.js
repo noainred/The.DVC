@@ -264,8 +264,9 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
   if (once.length > 1024) return { ok: false, code: 'bad-password', reason: '비밀번호가 너무 깁니다.' };
   let auth;
   if (once) {
-    const r0 = REFS.resolveOsAuth({ ...s, keyRef: '', osAuth: 'password', password: once, vaultIssue: '' }, { feature: 'conn-test' });   // 저장된 비밀번호는 쓰지 않는다 — 못 읽어도(키볼트) 이 서버에 정한 계정 이름으로
-    auth = { username: r0.ok ? r0.username : (t(s.username) || 'root'), password: once, authKind: 'password-once' };
+    const r0 = REFS.onceLoginOf(s);   // 저장된 비밀번호는 쓰지 않는다 — 못 읽어도(키볼트) 이 서버에 정한 계정 이름으로
+    if (!r0.ok) return { ok: false, code: r0.code, status: 409, reason: r0.error };
+    auth = { username: r0.username, password: once, authKind: 'password-once' };
   } else {
     const r0 = REFS.resolveOsAuth(s, { feature: 'conn-test' });
     if (!r0.ok) return { ok: false, code: r0.code, status: 409, reason: r0.error };
@@ -397,7 +398,7 @@ export async function approveInbox({ relPath, fingerprint = '', sha = '', name, 
   if (!r.ok) return r;
   const rm = INB.removeInboxFile(relPath, { expectSha: rd.sha });
   ST.addEvent({ kind: 'inbox-approved', corp: owner.corp.id, target: r.key.name, by, detail: `${r.key.fingerprint}${rm.ok ? '' : ' · 평문 파일 삭제 실패'}` });
-  return { ok: true, key: r.key, plaintextRemoved: !!rm.ok, ...(rm.ok ? {} : { plaintextLeft: true, removeError: rm.reason }) };
+  return { ok: true, key: r.key, ...(r.restored ? { restored: true } : {}), plaintextRemoved: !!rm.ok, ...(rm.ok ? {} : { plaintextLeft: true, removeError: rm.reason }) };
 }
 
 /** 지우기 — 사람이 본 파일(sha)과 같을 때만(그 사이 바뀐 파일을 보지 않고 지우지 않게 — 점검 C-6). */
