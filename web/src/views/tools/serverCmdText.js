@@ -16,10 +16,12 @@ export const codeTone = (code) => (code === 'ok' ? 'ok' : ['exec-timeout', 'exec
 export const CRED_TEXT = Object.freeze({
   'account-feature': '이 계정은 ‘서버 명령 실행’ 에 쓰지 않음 — 설정 › 보안 › 서버 접속에서 계정의 쓸 수 있는 기능에 켭니다',
   'key-feature': '이 키는 ‘서버 명령 실행’ 에 쓰지 않음 — 설정 › 보안 › 서버 접속에서 키의 쓸 수 있는 기능에 켭니다',
-  'account-stopped': '계정 정지(앞선 로그인 거부 · 판정 시한)', 'account-corp-stopped': '법인 사용 중지', 'winrm-needs-password': 'WinRM 은 비밀번호 계정만',
+  'account-stopped': '계정 정지(앞선 로그인 거부 · 판정 시한)', 'account-refused-here': '이 서버가 공통 계정을 거부함 — 이 서버에만 보내지 않음', 'account-corp-stopped': '법인 사용 중지', 'winrm-needs-password': 'WinRM 은 비밀번호 계정만',
   // 점검 2회차 — 계정 탐침 문 · 서버 단독 비밀번호 정지(비밀번호를 보내지 않았다)
   'account-probe-unreached': '같은 계정 서버가 연달아 접속 안 됨 — 이번엔 보내지 않음', 'account-login-unknown': '같은 계정 로그인 판정 모름 — 이번엔 보내지 않음',
   'server-auth-stopped': '이 서버 비밀번호 정지 — 사유는 칸에 마우스',
+  // 난수 비밀번호 정책 대응 — 공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버(‘서버 명령 실행’ 을 쓸 수 있는가는 그 공통 계정의 기능을 그대로 따른다 — account-feature)
+  'split-missing': '이 서버만의 비밀번호가 없음 — 설정 › 보안 › 서버 접속에서 공통 비밀번호로 되돌리거나 비밀번호를 다시 넣습니다', 'account-moved': '접속 계정 · 비밀번호가 막 바뀜 — 이번엔 보내지 않음(다시 실행하면 지금 것으로)',
 });
 
 /** 서버의 OS 로 프리셋을 돌릴 수 있나(미지정 = Linux 로 붙는다 — 코어와 같은 규칙). */

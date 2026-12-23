@@ -50,7 +50,8 @@ export function sanitizeEdgeRangeItem(raw, ctx = {}) {
     id, service: capStr(typeof raw.service === 'string' ? raw.service : '', 128), ranges, badTokens: Math.min(bad, 1e6), rangesTruncated: cut,
     ...(raw.copy === 1 ? { copy: 1 } : {}), ...(raw.holds === 1 ? { holds: 1 } : {}), enabled: raw.enabled !== false, mode: raw.mode === 'replace-datacenter' ? 'replace-datacenter' : 'merge',
     // stamp = 엣지 시계 그대로의 시각(같은 스캔인지 알아보는 표식일 뿐 — 화면 · 다른 시각과 섞지 말 것) · req = 그 스캔이 어느 넘겨주기 뒤의 계정으로 돌았는가(전환 판정).
-    last: at != null ? { at, stamp: count(l.stamp, 1e14) || count(at0, 1e14), ...(typeof l.req === 'string' && l.req && l.req.length <= 64 && !CTRL.test(l.req) ? { req: capStr(l.req, 64) } : {}), state: LAST_STATES.has(l.state) ? l.state : 'fail', found: count(l.found), authFailed: count(l.authFailed), ...(l.cur === 1 ? { cur: true } : {}), ...(count(l.authSkipped) ? { authSkipped: count(l.authSkipped) } : {}) } : null,
+    last: at != null ? { at, stamp: count(l.stamp, 1e14) || count(at0, 1e14), ...(typeof l.req === 'string' && l.req && l.req.length <= 64 && !CTRL.test(l.req) ? { req: capStr(l.req, 64) } : {}), state: LAST_STATES.has(l.state) ? l.state : 'fail', found: count(l.found), authFailed: count(l.authFailed), ...(l.cur === 1 ? { cur: true } : {}), ...(count(l.authSkipped) ? { authSkipped: count(l.authSkipped) } : {}),
+      ...(count(l.own) ? { own: count(l.own) } : {}), ...(count(l.ownFailed) ? { ownFailed: count(l.ownFailed) } : {}) } : null,
   };
 }
 
@@ -203,7 +204,7 @@ export function compareIdracRanges({ central = [], edges = [], shared = [], now,
    */
   const directTarget = (c, iv, corp, cand, overlapsCorp) => {
     const same = cand.filter((k) => k.same); const k = same[0]; const v = info.get(k.x.key); const l = k.x.item.last;
-    const fails = (l?.authFailed || 0) + (l?.authSkipped || 0);
+    const fails = Math.max(0, (l?.authFailed || 0) - (l?.ownFailed || 0)) + (l?.authSkipped || 0);   // 자기 비밀번호로 등록된 장비의 거부는 대역 계정의 잘못이 아니다(idracHandover.js judgeFirstScan 과 같다)
     const twin = cents.some((o) => o.c.id !== c.id && o.c.managedBy !== 'corp' && !o.delegated && o.c.enabled !== false && o.corp === corp && intervalOverlap(iv, o.iv) > 0);
     let block = '';
     if (localUnknown) block = '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다 — 다시 시도하세요.';

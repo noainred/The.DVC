@@ -99,7 +99,7 @@ const SETTING_LABEL = {
   'window.enabled': '허용 시간 창 사용', 'window.start': '허용 창 시작', 'window.end': '허용 창 끝', 'window.tz': '기본 시간대', 'window.tzByCorp': '법인별 시간대',
   'breaker.consecutive': '차단기 · 연속 실패', 'breaker.sameReason': '차단기 · 같은 사유', 'breaker.minSample': '차단기 · 최소 표본', 'breaker.failPct': '차단기 · 실패율(%)',
   'complexity.minLen': '새 값 최소 길이', 'complexity.upper': '새 값 · 대문자', 'complexity.lower': '새 값 · 소문자', 'complexity.digit': '새 값 · 숫자', 'complexity.special': '새 값 · 특수문자',
-  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', winrmPort: 'WinRM 포트',
+  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', policyMaxAgeDays: '난수 비밀번호를 오래됨으로 보는 날수', winrmPort: 'WinRM 포트',
 };
 
 export default function PwSettings({ status }) {
@@ -190,6 +190,7 @@ export default function PwSettings({ status }) {
           <N label="물리 Windows 서버 WinRM 포트" value={s.winrmPort} onChange={(v) => set({ winrmPort: v })} range={L.winrmPort} unit="HTTPS · NTLM" />
           <N label="자동 재검증(바꾼 뒤)" value={s.reverifyHours} onChange={(v) => set({ reverifyHours: v })} range={RH} unit="시간 뒤(0 = 안 함)" />
           <N label="열람한 값 가리기" value={s.revealSeconds} onChange={(v) => set({ revealSeconds: v })} range={L.revealSeconds} unit="초 뒤" />
+          <N label="난수 비밀번호를 ‘오래됨’ 으로 보는 날수(정책 준수 탭)" value={s.policyMaxAgeDays} onChange={(v) => set({ policyMaxAgeDays: v })} range={L.policyMaxAgeDays} unit="일(0 = 보지 않음 · 표시만)" />
         </div>
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>새 값 기준</b>

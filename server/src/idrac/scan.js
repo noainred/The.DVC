@@ -36,6 +36,7 @@ export async function scanForIdracs({ ips, username, password, ilo = null, concu
     allowed.push(ip);
   }
   const targets = allowed.slice(0, max);
+  await authPolicy?.prepare?.();   // 이름만으로 등록한 난수 장비의 주소를 먼저 알아 둔다(scanAuth.js ⑧ — 주기 스캔만 · 길어야 3초)
 
   const found = [];
   let unreachable = 0, notIdrac = 0, authFailed = 0;
@@ -84,17 +85,36 @@ export async function scanForIdracs({ ips, username, password, ilo = null, concu
   //   replace-datacenter 가 인증서가 바뀐(펌웨어 갱신·재발급) 등록 서버를 지웠다. unreachable 에도 그대로 센다(화면 '무응답' 의 뜻 유지 — 부분집합).
   let tlsUntrusted = 0;
   const tlsUntrustedIps = [];
+  // 서비스 루트로 벤더는 알았지만 로그인이 통했는지는 보지 못한 장비(무응답 · 끊김 · 5xx — probeIdrac loginUnknown). 발견이지만 ‘이 계정이 맞다’ 는 근거가 아니다:
+  //   등록은 저장된 계정을 바꾸지 않고(registry.registerScanned), 인증 정지 기록도 풀지 않는다.
+  let loginUnknown = 0;
+  const loginUnknownIps = [];
+  const noteLogin = (ip, r) => {
+    if (r.loginUnknown !== true) { authPolicy?.noteOk(ip); return {}; }
+    loginUnknown++;
+    if (loginUnknownIps.length < MAX_AUTHFAIL_IPS) loginUnknownIps.push(ip);
+    return { loginUnknown: true };
+  };
+  // 자기 비밀번호를 쓰는 등록 장비(등록부의 저장값이 이 대역의 값과 다르다 — scanAuth.js ⑥). 주기 스캔은 로그인하지 않고 등록 정보를 그대로 두며, 수동 스캔은 시도하되 몇 대가 그런지 말한다.
+  //   인증 실패도 정지도 아니라서 authSkipped 에 넣지 않는다(넣으면 고칠 것이 있는 것처럼 보이고, ‘부분 결과’ 로 법인 교체가 영영 병합으로 떨어진다).
+  let ownPassword = 0; let ownPasswordSkipped = 0; let ownPasswordFailed = 0;
+  const ownPasswordIps = [];
   let aborted = false;
   async function worker() {
     while (idx < targets.length) {
       // 사용자 '스캔 중지' — 진행 중인 probe는 마치되 새 IP는 시작하지 않는다.
       if (shouldAbort && shouldAbort()) { aborted = true; break; }
       const ip = targets[idx++];
+      const own = authPolicy?.own?.(ip) === true;
+      if (own) { ownPassword++; if (ownPasswordIps.length < MAX_AUTHSKIP_IPS) ownPasswordIps.push(ip); }
       const why = authPolicy ? authPolicy.skip(ip) : null;
       if (why) {
-        authSkipped++;
-        if (why === 'registered') authSkippedRegistered++;
-        if (authSkippedIps.length < MAX_AUTHSKIP_IPS) authSkippedIps.push(ip);
+        if (why === 'own-password') ownPasswordSkipped++;
+        else {
+          authSkipped++;
+          if (why === 'registered') authSkippedRegistered++;
+          if (authSkippedIps.length < MAX_AUTHSKIP_IPS) authSkippedIps.push(ip);
+        }
         done++;
         if (done % step === 0) report();
         continue;
@@ -119,18 +139,18 @@ export async function scanForIdracs({ ips, username, password, ilo = null, concu
       else if (noteUnsupported(ip, r)) { /* 미지원 서버 — found 에 넣지 않는다 */ }
       else if (r.authFailed) {
         authFailed++;
+        if (own) ownPasswordFailed++;   // 그 장비는 다른 비밀번호를 쓰니 거부가 당연하다 — 화면이 ‘계정을 고치세요’ 로만 말하지 않게
         if (r.vendor === 'hpe') hpeAuthFailed++;
         if (r.authHint) authHints.set(r.authHint, (authHints.get(r.authHint) || 0) + 1);
         if (authFailedIps.length < MAX_AUTHFAIL_IPS) authFailedIps.push(ip); // 막힌 IP 기록
         authPolicy?.noteAuthFailed(ip, r.authHint);
-      } else if (r.isIdrac) { found.push({ ip, vendor: 'dell', serviceTag: r.serviceTag || '', model: r.model || '', manufacturer: r.manufacturer || '', hostName: r.hostName || '' }); authPolicy?.noteOk(ip); }
+      } else if (r.isIdrac) found.push({ ip, vendor: 'dell', serviceTag: r.serviceTag || '', model: r.model || '', manufacturer: r.manufacturer || '', hostName: r.hostName || '', ...noteLogin(ip, r) });
       else if (iloCred && r.vendor === 'hpe' && r.credSet === 'ilo') {
-        // v2.610: iLO 계정으로 로그인에 성공한 HPE 서버. credSet 으로 '어느 계정이 통했는지' 를 등록부에 넘긴다.
+        // v2.610: iLO 계정을 보낸 HPE 서버. credSet 으로 '어느 계정으로 붙는 장비인지' 를 등록부에 넘긴다(로그인을 확인하지 못했으면 loginUnknown).
         hpeFound++;
-        found.push({ ip, vendor: 'hpe', credSet: 'ilo', serviceTag: r.serviceTag || '', model: r.model || '', manufacturer: r.manufacturer || '', hostName: r.hostName || '' });
-        authPolicy?.noteOk(ip);
+        found.push({ ip, vendor: 'hpe', credSet: 'ilo', serviceTag: r.serviceTag || '', model: r.model || '', manufacturer: r.manufacturer || '', hostName: r.hostName || '', ...noteLogin(ip, r) });
       }
-      else { notIdrac++; authPolicy?.noteOk(ip); }
+      else { notIdrac++; if (r.loginUnknown !== true) authPolicy?.noteOk(ip); }
       done++;
       if (done % step === 0) report();
     }
@@ -185,6 +205,14 @@ export async function scanForIdracs({ ips, username, password, ilo = null, concu
     tlsUntrusted,
     tlsUntrustedIps: tlsUntrustedIps.sort(IP_COLLATOR.compare),
     tlsUntrustedTruncated: tlsUntrusted > tlsUntrustedIps.length,
+    // 발견했지만 로그인이 통했는지 보지 못한 장비(foundCount 의 부분집합) — 저장된 계정을 바꾸지 않는다.
+    loginUnknown,
+    loginUnknownIps: loginUnknownIps.sort(IP_COLLATOR.compare),
+    // 자기 비밀번호를 쓰는 등록 장비 — 대상 중 몇 대 · 그 가운데 로그인하지 않은 수(주기 스캔) · 시도했다 거부된 수(수동 — authFailed 의 부분집합).
+    ownPassword,
+    ownPasswordSkipped,
+    ownPasswordFailed,
+    ownPasswordIps: ownPasswordIps.sort(IP_COLLATOR.compare),
   };
 }
 

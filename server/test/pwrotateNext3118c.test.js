@@ -562,7 +562,7 @@ test('소스 — 값 · 문구 규칙: 큐 · 워커 · 라우트에 금지 꼴�
   assert.ok(fn.length > 100); assert.equal(/secret/i.test(fn), false, '시작 승인은 비밀을 다루지 않는다(비밀은 인출 응답 한 번)');
   const seg = r.slice(r.indexOf("'/pwrotate-start'"), r.indexOf("'/pwrotate-result'"));
   assert.match(seg, /centralAuth\?\.mode !== 'agent'/); assert.match(seg, /startEdgeJob\(id, req\.centralAuth\.agent\)/); assert.match(seg, /no-store/);
-  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1' \}\)/);
+  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1', split: req\.query\.split === '1' \}\)/);
   // 워커: 승인(go)을 읽지 못하면 실행 함수에 닿지 않는다 — 실행은 needStart 분기 뒤에 한 곳
   assert.equal((w.match(/await runPwRotateJob\(/g) || []).length, 1);
   assert.match(w, /if \(body\?\.go !== true\) return \{ go: false/);

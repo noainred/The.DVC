@@ -524,8 +524,10 @@ test('⑫ r3 소스 스윕 — bindApproved 는 등록부(읽기) · bm-storage 
   const iSet = rt.indexOf('bindApproved: true'); const iGate = rt.indexOf('runGate(reauth, req)'); const iOwner = rt.indexOf('runGate(requireSettingsOwner, req)');
   assert.ok(iOwner > 0 && iGate > iOwner && iSet > iGate, '라우트는 소유자 게이트 → OTP 게이트 뒤에만 세운다');
   assert.equal(rt.match(/bindApproved: true/g).length, 1);
-  assert.match(rt, /const \{ otp, bindApproved: _clientApproval, \.\.\.rest \} = body;/, '클라이언트가 보낸 bindApproved 는 버린다');
-  assert.match(rt, /saveBmServer\(bind\.binds \? \{ \.\.\.rest, bindApproved: true \} : rest\)/);
+  assert.match(rt, /const \{ otp, bindApproved: _clientApproval, passwordFor, \.\.\.rest \} = body;/, '클라이언트가 보낸 bindApproved 는 버린다(어느 비밀번호인지 밝히는 passwordFor 도 본문에서 뗀다)');
+  assert.match(rt, /saveBmServer\(bind\.binds \? \{ \.\.\.rest, bindApproved: true \} : rest, \{ toSplit: passwordFor === 'split' \}\)/);
+  // 이 서버만의 비밀번호에 쓰는 표지는 편집 창의 저장 하나에서만 선다(CSV · 온보딩 · 일괄 변경의 저장에는 없다)
+  assert.deepEqual(has(/toSplit/).sort(), ['bmstor/registry.js', 'routes/api/bmstor.js']); assert.equal(rt.match(/toSplit/g).length, 1);
   const run = stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/onboardRun.js'), 'utf8'));
   assert.deepEqual(run.match(/bindApproved[^\n,]*/g), ['bindApproved: p.binds === true'], '온보딩 적용은 판정(plan.binds — 라우트가 소유자 + OTP 를 통과시킨 행)만');
   const ea = stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/edgeApply.js'), 'utf8'));

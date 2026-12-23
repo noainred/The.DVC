@@ -21,6 +21,8 @@
  *  · **자기 등록부의 저장 계정 갱신**(v3.94): 검증된(changed) 계정에 한해, 이 묶음에서 이미 받은 새 값으로 이 엣지 등록부의 같은 주소 항목을 갱신한다
  *    (pwrotate/credsync.js syncEdgeStored — 중앙과 같은 판정 함수 · 그 등록부의 기존 저장 함수로만). 중앙이 `args.credSync === true` 로 알린 묶음만 한다.
  *    중앙에는 수 · 사유 코드만 올린다(값 · 서버 이름 없음). 갱신이 던져도 실행 결과 회신은 그대로 간다.
+ *  · **공통 계정으로 붙는 서버에 이 서버만의 비밀번호를 먼저 둔다**(`args.split` — pwrotate/splitShared.js): 변경 묶음은 시작 승인을 받기 **전에** 이 엣지 등록부에서 공통 비밀번호로 붙는 서버마다 줄을 하나 두고
+ *    (접속은 그대로다), 두지 못하면 실행하지 않는다. 시작하지 않았거나 비밀번호가 바뀌지 않은 것이 분명한 서버의 줄은 지운다. 이 규칙을 아는 엣지임을 인출의 `split=1` 로 밝힌다(모르는 옛 엣지에는 중앙이 내주지 않는다).
  *  · 회신은 gzip(AD 목록 2만 대는 수 MB) — 중앙은 BIG_JSON 등록(index.js) · 413 은 상태 · 콘솔에 남긴다.
  *  · 무음 실패 금지: `_last` + 콘솔(같은 사유 10분에 1줄) + edgelog/spec.js 등재.
  */
@@ -37,7 +39,7 @@ const gzipAsync = promisify(gzip);
 /** 인출 · 시작 요청의 시한 — 합이 중앙의 시작 확인 시한(edgeOps START_MS)보다 짧아야 한다(시험이 고정). */
 export const FETCH_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 10_000;
-const START_ACK_QUERY = '?startAck=1';
+const START_ACK_QUERY = '?startAck=1&split=1';
 const POLL_MS = clampIntervalMs(Number(process.env.AGENT_PWROTATE_POLL_MS) || 10_000, 10_000, 2_000);
 let timer = null;
 let busy = false;
@@ -58,7 +60,7 @@ function headers() {
 }
 
 /** 묶음 하나 실행 → 회신 본문. 던지지 않는다. */
-export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null, _syncEdge = null } = {}) {
+export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null, _syncEdge = null, cut = null } = {}) {
   const ttl = Math.max(0, Number(job.ttlMs) || 0);
   const deadlineAt = receivedAt + ttl;
   if (!ttl || Date.now() >= deadlineAt) return { ok: false, notStarted: true, reason: '요청 시한이 지나 시작하지 않았습니다' };
@@ -86,9 +88,12 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     // 이 엣지 등록부의 저장 계정 갱신 — 검증된 계정만 · 이 묶음의 새 값으로(메모리) · 중앙이 켜 둔 회차만. 실패해도 결과 회신은 간다.
     let credsync = null;
     if (args.credSync === true && job.kind !== 'precheck') {
-      try { const syncEdge = _syncEdge || (await import('../pwrotate/credsync.js')).syncEdgeStored; credsync = await syncEdge({ mode: job.kind, targets, results, secrets: sec, enabled: true, seen, markKey: typeof secret.markKey === 'string' ? secret.markKey : '' }); }
+      try { const syncEdge = _syncEdge || (await import('../pwrotate/credsync.js')).syncEdgeStored; credsync = await syncEdge({ mode: job.kind, targets, results, secrets: sec, enabled: true, split: args.split === true, seen, markKey: typeof secret.markKey === 'string' ? secret.markKey : '' }); }
       catch { const unsaved = results.flatMap((r) => (Array.isArray(r?.accounts) ? r.accounts : []).filter((a) => a?.state === 'changed').map((a) => ({ key: r.key, account: a.account, code: 'internal' }))); credsync = { updated: 0, skipped: 0, failed: Math.max(1, unsaved.length), reasons: { internal: Math.max(1, unsaved.length) }, unsaved }; }
     }
+    if (credsync && cut) credsync.split = settleSplit(cut, results);
+    // 공통 비밀번호를 거부해 멈춰 있던 서버를 이 묶음이 그 비밀번호로 맞췄으면 푼다 — 저장 계정을 갱신하지 않는 회차도(저장과 상관없는 일이다). 지금 회신에 더할 것은 없다
+    if (job.kind !== 'precheck') try { await (await import('../pwrotate/credsync.js')).rejoinEdge({ mode: job.kind, first: args.first === true, targets, results, secrets: sec }); } catch { /* 기록이 남을 뿐이다 — 사람이 ‘거부한 서버 다시 시도’ 로 푼다 */ }
     return { ok: true, results, ...(credsync ? { credsync } : {}) };
   } catch (e) {
     return { ok: false, reason: `엣지 실행 오류(${String(e?.code || e?.name || 'error').slice(0, 40)})` };   // 오류 문구에는 원격 출력이 섞일 수 있어 싣지 않는다
@@ -107,6 +112,22 @@ export async function storeBlocksJob(job) {
     const no = await (await import('../pwrotate/credsync.js')).storeRefusal((Array.isArray(job.args.targets) ? job.args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10), { match: 'host', accountsOf: (k) => Object.keys(sec[k]?.plan || {}) });
     return no ? { reason: no.reason, where: no.where, why: no.code } : null;
   } catch (e) { return { reason: `저장할 수 있는지 확인하지 못했습니다(${String(e?.code || e?.name || 'error').slice(0, 40)})`, where: '', why: 'internal' }; }
+}
+
+/** 바꾸기 전에 이 엣지의 공통 계정 서버에 이 서버만의 비밀번호를 둔다. 둘 것이 없으면 cut = null. 실패는 storeBlocksJob 과 같은 꼴. */
+export async function splitForJob(job) {
+  if (job?.kind !== 'change' || job.args?.credSync !== true || job.args.split !== true) return { cut: null, blocked: null };
+  const sec = job.secretArgs?.targets && typeof job.secretArgs.targets === 'object' ? job.secretArgs.targets : {};
+  try {
+    const c = await (await import('../pwrotate/splitShared.js')).splitBefore((Array.isArray(job.args.targets) ? job.args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10), (k) => Object.keys(sec[k]?.plan || {}), { match: 'host' });
+    return c.ok ? { cut: c.split.size ? c : null, blocked: null } : { cut: null, blocked: { reason: c.reason, where: 'split', why: c.code } };
+  } catch (e) { return { cut: null, blocked: { reason: `공통 계정으로 붙는 서버에 이 서버만의 비밀번호를 두지 못했습니다(${String(e?.code || e?.name || 'error').slice(0, 40)})`, where: 'split', why: 'internal' } }; }
+}
+/** 비밀번호가 바뀌지 않은 것이 분명한 서버(그 주소로 로그인한 대상 **전부**가 그렇다)의 줄을 지우고, 이 서버만의 비밀번호로 남은 서버 수를 돌려준다. results = null 이면 하나도 실행하지 않았다. */
+function settleSplit(cut, results) {
+  const by = new Map((results || []).map((r) => [r?.key, r])); const back = [...cut.ids].filter(([, v]) => !results || [...v.keys].every((key) => cut.unchanged(by.get(key), v.account))).map(([id]) => id);
+  const u = cut.undo(back); if (u.left) console.warn(`[pwrotate-edge] 비밀번호는 바뀌지 않았고 이 서버만의 비밀번호가 남은 서버 ${u.left}대(접속은 그대로 됩니다)${u.reason ? `: ${u.reason}` : ''}`);
+  return cut.ids.size - u.done;
 }
 
 /** 회신 본문 — gzip(중앙 express.json 이 Content-Encoding 을 풀어 준다 · 상한은 풀린 뒤 길이라 BIG_JSON 등록이 1차 방어). 압축이 실패하면 원문으로 보낸다. */
@@ -171,11 +192,13 @@ export async function runPwRotateWorkerOnce() {
     if (!job) { _last = { at: Date.now(), ok: true, ops: 0 }; return _last; }
     const n = Array.isArray(job.args?.targets) ? job.args.targets.length : 1;
     // v3.95: 실행 ~ 회신 동안은 자동 업그레이드 · 중앙 push 가 기다린다(재시작하면 회신을 못 보내 그 묶음의 서버가 전부 '결과 모름' 이 된다). 인출을 기다리는 동안은 적지 않는다.
-    let res; let postErr;
+    let res; let postErr; let free = null;
     noteEdgeJobStart(job.id, job.kind, n);
     try {
       let startedAt = receivedAt;
-      const blocked = await storeBlocksJob(job);
+      if (job.kind === 'change') free = await (await import('../pwrotate/splitShared.js')).holdServers((Array.isArray(job.args?.targets) ? job.args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10), { match: 'host' }).catch(() => null);
+      let blocked = await storeBlocksJob(job); let cut = null;
+      if (!blocked) ({ cut, blocked } = await splitForJob(job));
       if (blocked) {
         job.secretArgs = null;
         const msg = `${job.kind} ${n}건을 실행하지 않았습니다 — 바꾼 비밀번호를 이 엣지에 저장할 수 없습니다: ${blocked.reason}`;
@@ -188,7 +211,7 @@ export async function runPwRotateWorkerOnce() {
         // 시작 확인: 승인 응답을 받은 뒤에만 실행한다. 못 받았으면 실행하지 않고 비밀을 버린다(다음 인출에서 새로 받는다).
         const st = await requestStart(job.id);
         if (!st.go) {
-          job.secretArgs = null;
+          job.secretArgs = null; if (cut) settleSplit(cut, null);
           const msg = `${job.kind} ${n}건을 실행하지 않았습니다 — ${st.error}`;
           if (_logChange('시작', msg)) console.warn(`[pwrotate-edge] ${msg}`);
           if (!st.refused) await postResult(job.id, { ok: false, notStarted: true, reason: '중앙의 시작 승인을 받지 못해 실행하지 않았습니다' });   // 중앙이 회신 시한을 기다리지 않게(유실돼도 안전 방향)
@@ -198,11 +221,12 @@ export async function runPwRotateWorkerOnce() {
         }
         if (st.ttlMs != null) { job.ttlMs = st.ttlMs; startedAt = st.at; }
       }
-      res = await runPwRotateJob(job, { receivedAt: startedAt });
+      res = await runPwRotateJob(job, { receivedAt: startedAt, cut });
+      if (cut && res.notStarted) settleSplit(cut, null);
       job.secretArgs = null;
       console.log(`[pwrotate-edge] ${job.kind} ${n}건 → ${res.ok ? '완료' : `실패 — ${String(res.reason || '').slice(0, 120)}`}`);
       postErr = await postResult(job.id, res);
-    } finally { noteEdgeJobEnd(job.id); }
+    } finally { free?.(); noteEdgeJobEnd(job.id); }
     _last = postErr ? { at: Date.now(), ok: false, ops: 1, kind: job.kind, error: postErr } : { at: Date.now(), ok: true, ops: 1, kind: job.kind, targets: n };
     if (postErr) { noteError(postErr); if (_logChange('회신', postErr)) console.warn(`[pwrotate-edge] ${postErr}`); }
     return _last;

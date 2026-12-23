@@ -52,6 +52,7 @@ export const REASONS = Object.freeze({
   laps: 'LAPS 가 값을 다시 덮어쓰는 서버',
   'in-other-op': '다른 회차가 잡고 있음',
   'duplicate-address': '같은 주소로 먼저 등록된 서버가 있음 — 그 서버 쪽에서 바꿉니다',
+  'duplicate-unsure': '같은 주소로 등록된 iDRAC 이 있음 — 같은 장비인지 알 수 없어 뺐습니다. 등록을 확인하세요',   // 새 비밀번호를 이 줄에 적지 않는다 — ‘그 서버 쪽에서 바꾼다’ 고 하지 않는다(targets.js dupClash)
   'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다',   // v3.116 점검 C2 — 웹 `REASON_EXTRA` · `views.js VIEW_REASONS` 와 같은 문구
   'not-surveyed': '사전 점검 결과가 없음',
   'unknown-local': '로컬 계정 여부를 읽지 못함',

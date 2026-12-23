@@ -177,3 +177,58 @@ export function authBodyOf(choice = '', c = null) {
   if (choice.startsWith('acc:')) return { credRef: choice.slice(4), keyRef: '' };
   return {};
 }
+
+/* 베어메탈 스토리지 서버 저장 — 본문 조립과 ‘묶는 저장인가’. 화면이 OTP 칸을 열지 정하는 데만 쓴다(막는 것은 서버). */
+const normTok = (v) => String(v ?? '').trim().toLowerCase();
+const addrTok = (host, port, username) => `${normTok(host)}:${Number(port) || 22}|${normTok(username) || 'root'}`;
+/**
+ * 이 저장이 공통 계정 · 키를 주소에 묶는가 — 서버 bmusage/onboard/bindRule.js bindOfWrite 의 사본(server/test/bmSplitInput.test.js 가 같은 입력으로 대조한다).
+ *   예전에는 인증 드롭다운을 바꿨을 때만 칸을 열어, 묶인 서버의 주소 · 포트 · 계정 이름만 고치면 OTP 를 넣을 곳이 없었다(재현 — 저장할 수 없고 실패로 세어 잠겼다).
+ */
+export function bindsOnSave(saved, body = {}) {
+  const ex = saved || null; const pw = (v) => (v === 'password' ? 'password' : '');
+  const moved = !ex || addrTok(ex.host, ex.port, ex.username) !== addrTok(body.host, body.port, body.username);
+  const eff = (f) => (body[f] !== undefined ? String(body[f] || '').trim() : (moved ? '' : String(ex?.[f] || '')));
+  const cred = eff('credRef'); const key = eff('keyRef');
+  if ((cred && (moved || cred !== String(ex?.credRef || ''))) || (key && (moved || key !== String(ex?.keyRef || '')))) return true;
+  return !!cred && !moved && body.osAuth !== undefined && pw(body.osAuth) !== pw(ex?.osAuth);
+}
+/**
+ * 서버 폼 → 저장 본문. 화면만의 칸(auth · otp · otpAsk)은 빼고, 참조 칸과 OTP 는 설정 소유자 등급만 보낸다.
+ *   비밀번호를 넣었고 폼의 인증이 ‘이 서버만의 비밀번호’ 의 공통 계정이면 `passwordFor: 'split'` — 편집 창이 ‘그 비밀번호가 바뀝니다’ 라고 말한 바로 그때만(serverAccessText.splitFormNote 의 head).
+ */
+export function bmSaveBody(form, saved, { owner = false } = {}) {
+  const { auth, otp, otpAsk: _ask, ...base } = form;
+  const toSplit = !!form.password && !!saved?.split?.acct && (auth || '') === `acc:${saved.split.acct}`;
+  return { ...base, ...(owner ? { ...authBodyOf(auth, saved), ...(otp ? { otp } : {}) } : {}), ...(toSplit ? { passwordFor: 'split' } : {}), port: Number(form.port) || 22 };
+}
+/** 본인 OTP 칸을 보일 것인가 — 설정 소유자만 · 키볼트에 넣는 비밀번호 · 묶는 저장 · 서버가 OTP 를 요구한 저장(needOtp). */
+export const bmFormNeedsOtp = (form, saved, { owner = false, keyvault = false } = {}) => !!form && owner && ((keyvault && !!form.password) || form.otpAsk === true || bindsOnSave(saved || null, bmSaveBody(form, saved, { owner })));
+/** 서버 삭제 확인 창 — 이 서버만의 비밀번호가 있으면 함께 지워진다고 말한다(다시 등록하면 공통 계정의 비밀번호로 접속하다 거부될 수 있다). */
+export function bmDeleteConfirmText(s, saved) {
+  return `'${s.name}' (${s.host}) 서버를 목록에서 삭제할까요?${saved?.split ? '\n\n이 서버만의 비밀번호도 지워집니다 — 서버에 걸린 비밀번호는 바뀌지 않고, 포탈은 그 값을 다시 보여 주지 않습니다. 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣으세요(공통 계정의 비밀번호로 접속하면 거부될 수 있습니다).' : ''}`;
+}
+
+/* 서버 등록(CSV) — 따로 확인해야 적용하는 행(서버 분석 needConfirm · 까닭은 경고 문구 그대로) */
+const willApply = (r) => r?.action === 'new' || r?.action === 'update';
+export const confirmRowsOf = (rows = []) => rows.filter((r) => willApply(r) && r.needConfirm === true);
+/** 지금 확인한 행으로 적용하면 본인 OTP 가 필요한가 — 확인하지 않은 행은 적용하지 않으므로 묻지 않는다(서버 라우트와 같은 기준). */
+export const applyNeedsOtp = (rows = [], confirmed = new Set()) => rows.some((r) => willApply(r) && (r.warnings || []).some((w) => w.code === 'needs-owner') && !(r.needConfirm === true && !confirmed.has(r.line)));
+/** 적용 결과의 ‘확인하지 않아 건너뛴 행’. 없으면 ''. */
+export function unconfirmedText(r = {}) {
+  const n = Number(r.applied?.unconfirmed) || 0; if (!n) return '';
+  const rows = Array.isArray(r.unconfirmedRows) ? r.unconfirmedRows : []; const head = rows.slice(0, 5).map((x) => `${x.line}행 ${x.name}`).join(', ');
+  return `확인하지 않아 건너뛴 행 ${numOr(n)}개${head ? `(${head}${n > 5 ? ' …' : ''})` : ''} — 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행입니다. 옮기려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.${rows.some((x) => x.gave) ? ' 그 행에 기존 등록을 내준 행도 함께 건너뜁니다.' : ''}`;
+}
+/** 적용이 덮은 · 지운 iDRAC 비밀번호 수(적용 결과와 엣지가 알린 수가 같은 글). 없거나 모르면 '' — 옛 엣지는 세지 않는다. */
+export function idracLostText(x) {
+  const { replaced, dropped } = x || {};
+  return `${replaced > 0 ? ` · 일괄 변경으로 바꾼 iDRAC 비밀번호를 공통 계정의 값으로 바꿈 ${numOr(replaced)}` : ''}${dropped > 0 ? ` · 저장된 iDRAC 비밀번호를 지움 ${numOr(dropped)}(다시 넣을 때까지 수집하지 못합니다)` : ''}`;
+}
+/** 배포 목록에서 빼기 확인 창 — rotated: 그 주소의 비밀번호를 일괄 변경으로 바꾼 기록(true · false · null = 원장을 읽지 못함). */
+export function edgeRemoveConfirmText(agent, name, rotated) {
+  const base = `${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.`;
+  if (rotated === true) return `${base}\n\n이 서버는 비밀번호 일괄 변경으로 비밀번호를 바꾼 기록이 있습니다. 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면(중앙 포함) 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요.`;
+  if (rotated === null) return `${base}\n\n일괄 변경 원장을 읽지 못해, 이 서버의 비밀번호를 일괄 변경으로 바꾼 적이 있는지 모릅니다. 바꾼 서버면 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다.`;
+  return base;
+}

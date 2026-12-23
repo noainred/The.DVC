@@ -108,7 +108,7 @@
 | `BMUSAGE_MONTH_MAX_OPEN` | `24` |  | bmusage/monthStore.js |
 | `BMUSAGE_REPAIR_BUDGET_MS` | `1000` |  | bmusage/monthStore.js |
 | `BMUSAGE_SESSION_BUDGET_MS` | `50000` |  | bmusage/collectors/osSsh.js |
-| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js |
+| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js, sshaccess/loginOnce.js |
 | `BOARD_MAX_BYTES` |  |  | bulletin/store.js |
 | `CAPACITY_DB_PATH` |  |  | config.js |
 | `CAPACITY_MON_ENABLED` | `기본 적용('false' 로 끄기)` |  | config.js |
@@ -381,7 +381,7 @@
 | `BMSTOR_IO_RAW_DAYS` | `3` |  | bmstor/ioDb.js |
 | `BMSTOR_IO_SAMPLE_SEC` |  |  | bmstor/diskstats.js |
 | `BMSTOR_PUSH_TIMEOUT_MS` | `180000` |  | bmstor/poller.js |
-| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js |
+| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js, sshaccess/loginOnce.js |
 | `SSH_EXEC_TIMEOUT_MS` | `60000` |  | bmstor/collect.js, proxy/sshExec.js |
 
 ## 보안 (18)

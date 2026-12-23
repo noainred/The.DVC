@@ -65,7 +65,7 @@ async function fakeSshd() {
     }));
     client.on('error', () => {});
   });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  await new Promise((r) => srv.listen(0, '0.0.0.0', r));   // 서버마다 다른 루프백 주소(127.0.0.x)로 붙는다 — 확인하러 갈 때 같은 주소의 등록은 같은 장비로 보고 건너뛴다
   return { port: srv.address().port, st, close: () => srv.close() };
 }
 const SSHD = await fakeSshd();
@@ -222,21 +222,21 @@ test('③ 공통 계정 비밀번호에도 — 허용 기능 · 법인 사용 �
   assert.equal(REFS.resolveOsAuth(byName('w1'), { feature: 'bm-usage' }).ok, true);
 });
 
-test('④ 계정 단위 정지 — 로그인 거부 한 번이면 그 계정을 쓰는 서버 전부 멈춤 · 다른 실패는 아님 · 비밀번호를 새로 넣으면 풀림', () => {
+test('④ 계정 단위 정지 — 로그인 거부 한 번이면 그 계정을 쓰는 서버 전부 멈춤 · 다른 실패는 아님 · 비밀번호를 새로 넣으면 풀림', async () => {
   const ad = KS.accountByName('os', 'kr-ad');
   const w2 = srv({ name: 'w2', vcenterId: 'vcA', os: 'windows', addrOnly: true });
   BM.setBmServerInherit(w2.id, { on: true, expectAddr: addrOf(w2), by: 'own' });
   const r1 = REFS.withResolvedAuth([byName('w1')], { feature: 'bm-usage' })[0];
   // 접속 실패(로그인 거부 아님) · 인증 정지 중 결과는 계정을 멈추지 않는다
-  assert.equal(OUT.noteCredOutcome(r1, { ok: false, code: 'connect', feature: 'bm-usage' }).accountStopped, undefined);
-  assert.equal(OUT.noteCredOutcome(r1, { ok: false, rejected: true, authStopped: true, feature: 'bm-usage' }).accountStopped, undefined);
+  assert.equal((await OUT.noteCredOutcome(r1, { ok: false, code: 'connect', feature: 'bm-usage' })).accountStopped, undefined);
+  assert.equal((await OUT.noteCredOutcome(r1, { ok: false, rejected: true, authStopped: true, feature: 'bm-usage' })).accountStopped, undefined);
   // 반증 F3: 로그인에 성공한 뒤 명령 출력의 'Permission denied'(df stderr 를 error 에 담는다)는 거부가 아니다 — 거부 표지는 호출부의 접속 단계 판정뿐
-  assert.equal(OUT.noteCredOutcome(r1, { ok: false, error: 'df: /data/secure: Permission denied', feature: 'bm-storage' }).accountStopped, undefined);
+  assert.equal((await OUT.noteCredOutcome(r1, { ok: false, error: 'df: /data/secure: Permission denied', feature: 'bm-storage' })).accountStopped, undefined);
   assert.equal(REFS.resolveOsAuth(byName('w2'), { feature: 'bm-usage' }).ok, true);
   // 자격 해석이 막은 결과는 기록하지도 않는다
-  assert.equal(OUT.noteCredOutcome({ ...r1, authErrorCode: 'account-feature' }, { ok: false, rejected: true, feature: 'bm-usage' }).recorded, false);
+  assert.equal((await OUT.noteCredOutcome({ ...r1, authErrorCode: 'account-feature' }, { ok: false, rejected: true, feature: 'bm-usage' })).recorded, false);
   // 로그인 거부 → 계정 정지 → 같은 계정의 다른 서버도 접속하지 않는다
-  assert.equal(OUT.noteCredOutcome(r1, { ok: false, rejected: true, feature: 'bm-usage' }).accountStopped, true);
+  assert.equal((await OUT.noteCredOutcome(r1, { ok: false, rejected: true, feature: 'bm-usage' })).accountStopped, true);
   const r2 = REFS.resolveOsAuth(byName('w2'), { feature: 'bm-usage' });
   assert.equal(r2.code, 'account-stopped'); assert.equal(r2.stoppedOn, 'w1');
   assert.equal(REFS.withResolvedAuth([byName('w2')], { feature: 'bm-usage' })[0].password, '', '정지된 계정의 비밀번호를 폴러에 싣지 않는다');
@@ -273,8 +273,8 @@ test('⑤ 한 대 먼저 확인 — 지정 · 승인 · 새 비밀번호 저장 
   assert.equal(r1.ok, true, r1.reason); assert.equal(r1.verified.ok, true); assert.ok(r1.willUse >= 2);
   assert.equal(KS.accountById(ad.id).verifiedOn, 'w1');
   // 승인 — 먼저 확인(틀리면 아무것도 승인하지 않음)
-  const w3 = srv({ name: 'w3', vcenterId: 'vcA', os: 'windows', addrOnly: true });
-  const w4 = srv({ name: 'w4', vcenterId: 'vcA', os: 'windows', addrOnly: true });
+  const w3 = srv({ name: 'w3', host: '127.0.0.3', vcenterId: 'vcA', os: 'windows', addrOnly: true });
+  const w4 = srv({ name: 'w4', host: '127.0.0.4', vcenterId: 'vcA', os: 'windows', addrOnly: true });
   SSHD.st.passwords['svc@corp.example'] = 'Changed-On-Domain';
   const keysOf = (...xs) => Object.fromEntries(xs.map((x) => [x.id, BM.inheritKeyOf(byName(x.name))]));
   const a0 = await SVC.approveInherit({ ids: [w3.id, w4.id], expectAddrs: { [w3.id]: addrOf(w3), [w4.id]: addrOf(w4) }, expectKeys: keysOf(w3, w4), by: 'own' });
@@ -299,11 +299,16 @@ test('⑤ 한 대 먼저 확인 — 지정 · 승인 · 새 비밀번호 저장 
   const a1 = await SVC.approveInherit({ ids: [w3.id, w4.id], expectAddrs: { [w3.id]: addrOf(w3), [w4.id]: addrOf(w4) }, expectKeys: keysOf(w3, w4), by: 'own' });
   assert.equal(a1.ok, true, a1.reason); assert.equal(a1.approved, 2);
   assert.equal(REFS.resolveOsAuth(byName('w4'), { feature: 'bm-usage' }).password, 'Changed-On-Domain');
-  // 한 대로 다시 확인 — 정지를 푼다
-  OUT.noteCredOutcome(REFS.withResolvedAuth([byName('w3')], { feature: 'bm-usage' })[0], { ok: false, rejected: true, feature: 'bm-usage' });
+  // 한 서버의 거부 — 방금 통한 서버로 확인해 그 서버만 멈춘다(2026-12-23 사용자 결정). 확인할 서버가 남지 않으면 계정을 멈춘다
+  await OUT.noteCredOutcome(REFS.withResolvedAuth([byName('w3')], { feature: 'bm-usage' })[0], { ok: false, rejected: true, feature: 'bm-usage' });
+  assert.equal(REFS.resolveOsAuth(byName('w3'), { feature: 'bm-usage' }).code, 'account-refused-here'); assert.equal(REFS.resolveOsAuth(byName('w4'), { feature: 'bm-usage' }).ok, true);
+  const seen = pwTries('Changed-On-Domain');   // w4 는 아직 이 비밀번호로 로그인된 적이 없다 — 확인할 서버가 없으니 보내지 않고 바로 멈춘다
+  await OUT.noteCredOutcome(REFS.withResolvedAuth([byName('w1')], { feature: 'bm-usage' })[0], { ok: false, rejected: true, feature: 'bm-usage' }); assert.equal(pwTries('Changed-On-Domain'), seen);
+  // 한 대로 다시 확인 — 정지를 푼다(앞서 거부한 서버의 기록은 그대로 — 그 서버로 통하거나 ‘다시 시도’ 해야 풀린다)
   assert.equal(REFS.resolveOsAuth(byName('w4'), { feature: 'bm-usage' }).code, 'account-stopped');
   const v1 = await SVC.verifyAccount({ accountId: ad.id, serverId: byName('w4').id, by: 'own' });
-  assert.equal(v1.ok, true, v1.reason); assert.equal(v1.resumed, true);
+  assert.equal(v1.ok, true, v1.reason); assert.equal(v1.resumed, true); assert.equal(REFS.resolveOsAuth(byName('w1'), { feature: 'bm-usage' }).ok, true);
+  assert.equal(REFS.resolveOsAuth(byName('w3'), { feature: 'bm-usage' }).code, 'account-refused-here'); assert.equal(SVC.retryRefused({ accountId: ad.id, by: 'own' }).cleared, 1);
   assert.equal(REFS.resolveOsAuth(byName('w3'), { feature: 'bm-usage' }).ok, true);
   // 따로 정하기 — 실패하면 되돌린다
   const c0 = await SVC.chooseServerAccount({ serverId: byName('w4').id, accountId: bad.id, expectAddr: addrOf(byName('w4')), by: 'own' });
@@ -365,10 +370,11 @@ test('⑧ 스윕 — 승인 · 계정 바꾸기 · 지정 쓰기는 sshaccess/se
   assert.deepEqual(callers(/\bsetBmServerInherit\(/), ['bmstor/registry.js', 'sshaccess/service.js']);
   assert.deepEqual(callers(/\bsetBmServerCredRef\(/), ['bmstor/registry.js', 'sshaccess/service.js']);
   assert.deepEqual(callers(/\bsetAssign\(/), ['sshaccess/service.js', 'sshaccess/state.js']);
-  assert.deepEqual(callers(/ignoreAccountStop: true/), ['sshaccess/service.js'], '계정 정지를 넘는 해석은 ‘한 대로 다시 확인’ 하나');
+  assert.deepEqual(callers(/ignoreAccountStop: true/), ['pwrotate/splitShared.js', 'sshaccess/accountTrust.js', 'sshaccess/service.js'], '계정 정지를 넘는 해석은 ‘한 대로 다시 확인’ 과, 접속하지 않고 어느 비밀번호로 붙는지만 보는 판정(나누기 · 거부 기록이 아직 듣는가 — 정지는 따로 본다)뿐이다');
+  assert.deepEqual(callers(/ignoreRefused: true/), ['bmusage/onboard/connTest.js', 'sshaccess/accountTrust.js', 'sshaccess/loginOnce.js', 'sshaccess/service.js'], '이 서버가 거부한 공통 비밀번호를 다시 보내는 해석은 사람이 누른 접속(연결 시험 · 한 대 확인)뿐이다(accountTrust 는 보내지 않고 보기만 한다)');
   const routes = fs.readFileSync(path.join(SRC, 'routes/api/sshAccess.js'), 'utf8');
   assert.doesNotMatch(routes, /resolveOsAuth|keyMaterial|listKeysRaw|listBmServersRaw|KS\./);
-  for (const p of ['/assign', '/servers/inherit', '/servers/:id/account', '/servers/os', '/accounts/:id/verify', '/accounts/:id/stop']) {
+  for (const p of ['/assign', '/servers/inherit', '/servers/:id/account', '/servers/:id/shared-password', '/servers/os', '/accounts/:id/verify', '/accounts/:id/stop']) {
     const line = routes.split('\n').find((l) => l.includes(`'/settings/ssh-access${p}'`));
     // ownerWrite 그대로이거나, 판정 거절을 OTP 앞에 두는 꼴(반증 F9 — adminOnly → 소유자 → judgeFirst(dryRun) → reauth 마지막)
     assert.ok(line && (/\.\.\.ownerWrite/.test(line) || /adminOnly, requireSettingsOwner, judgeFirst\(.*\), reauth, async/.test(line)), `${p} 는 소유자 + OTP`);

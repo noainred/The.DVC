@@ -156,7 +156,7 @@ export function registerSshAccess(api) {
   api.put('/settings/ssh-access/assign', adminOnly, requireSettingsOwner, judgeFirst((b) => SVC.setAssignment({ ...assignArgs(b), dryRun: true })), reauth, async (req, res) => {
     const b = bodyOf(req);
     const r = await SVC.setAssignment({ ...assignArgs(b), by: who(req) });
-    audit(req, 'ssh-access.assign', `${t(b.corp, 80)}/${t(b.level, 16)}`, { accountId: t(b.accountId, 32) || 'clear', auth: b.auth === 'password' ? 'password' : 'key-first', ok: !!r.ok, code: r.code, affected: r.affected, verified: r.verified?.ok });
+    audit(req, 'ssh-access.assign', `${t(b.corp, 80)}/${t(b.level, 16)}`, { accountId: t(b.accountId, 32) || 'clear', auth: b.auth === 'password' ? 'password' : 'key-first', ok: !!r.ok, code: r.code, affected: r.affected, verified: r.verified?.ok, splitOther: r.splitOther?.n });
     send(res, r);
   });
   api.post('/settings/ssh-access/servers/inherit', adminOnly, requireSettingsOwner, judgeFirst((b) => SVC.approveInherit({ ...inheritArgs(b), dryRun: true })), reauth, async (req, res) => {
@@ -164,7 +164,7 @@ export function registerSshAccess(api) {
     const a = inheritArgs(b);
     const ids = a.ids;
     const r = await SVC.approveInherit({ ...a, by: who(req) });
-    audit(req, b.clearOwn === true ? 'ssh-access.server.inherit-reset' : 'ssh-access.server.inherit', `${ids.length}대`, { ok: !!r.ok, code: r.code, approved: r.approved, failed: r.failed?.length, verified: r.verified?.ok });
+    audit(req, b.clearOwn === true ? 'ssh-access.server.inherit-reset' : 'ssh-access.server.inherit', `${ids.length}대`, { ok: !!r.ok, code: r.code, approved: r.approved, failed: r.failed?.length, verified: r.verified?.ok, splitOther: r.splitOther?.n });
     send(res, r);
   });
   api.delete('/settings/ssh-access/servers/:id/inherit', ...ownerWrite, (req, res) => {
@@ -176,7 +176,14 @@ export function registerSshAccess(api) {
   api.post('/settings/ssh-access/servers/:id/account', ...ownerWrite, async (req, res) => {
     const b = bodyOf(req);
     const r = await SVC.chooseServerAccount({ serverId: t(req.params.id, 64), accountId: t(b.accountId, 32), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null, by: who(req) });
-    audit(req, 'ssh-access.server.account', req.params.id, { accountId: t(b.accountId, 32), ok: !!r.ok, code: r.code, test: r.test?.kind, reverted: r.reverted, revertFailed: r.revertError ? true : undefined });
+    audit(req, 'ssh-access.server.account', req.params.id, { accountId: t(b.accountId, 32), ok: !!r.ok, code: r.code, test: r.test?.kind, reverted: r.reverted, revertFailed: r.revertError ? true : undefined, splitOther: r.splitOther?.n });
+    send(res, r);
+  });
+  // ‘공통 비밀번호로 되돌리기’ — 이 서버만의 비밀번호를 지운다(지우기 전에 공통 비밀번호로 한 번 로그인해 보고 통했을 때만). 거절할 수 있는 것은 OTP 앞에서 거절한다.
+  const sharedPwArgs = (req) => { const b = bodyOf(req); return { serverId: t(req.params.id, 64), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null }; };
+  api.post('/settings/ssh-access/servers/:id/shared-password', adminOnly, requireSettingsOwner, judgeFirst((_b, req) => SVC.useSharedPassword({ ...sharedPwArgs(req), dryRun: true })), reauth, async (req, res) => {
+    const r = await SVC.useSharedPassword({ ...sharedPwArgs(req), by: who(req) });
+    audit(req, 'ssh-access.server.shared-password', req.params.id, { ok: !!r.ok, code: r.code, test: r.test?.kind });
     send(res, r);
   });
   // 서버 OS 종류(여러 대 한 번에) — os: 'linux' | 'windows' | ''(미지정) | 'detected'(수집이 알아낸 값 — 비어 있는 서버만). OS 가 바뀌면 그 서버의 물려받기 승인은 효력을 잃는다.
@@ -210,13 +217,20 @@ export function registerSshAccess(api) {
   });
   api.post('/settings/ssh-access/accounts/:id/verify', ...ownerWrite, async (req, res) => {
     const b = bodyOf(req);
-    const r = await SVC.verifyAccount({ accountId: t(req.params.id, 32), serverId: t(b.serverId, 64), by: who(req) });
-    audit(req, 'ssh-access.account.verify', req.params.id, { ok: !!r.ok, code: r.code, kind: r.kind, resumed: r.resumed });
+    const r = await SVC.verifyAccount({ accountId: t(req.params.id, 32), serverId: t(b.serverId, 64), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null, by: who(req) });
+    // ownPassword — 공통 비밀번호가 아니라 그 서버만의 비밀번호를 확인했다(resumed 도 계정이 아니라 그 서버의 정지다)
+    audit(req, 'ssh-access.account.verify', req.params.id, { ok: !!r.ok, code: r.code, kind: r.kind, resumed: r.resumed, ...(r.ownPassword ? { ownPassword: true, server: t(b.serverId, 64) } : {}) });
     send(res, r);
   });
   api.delete('/settings/ssh-access/accounts/:id/stop', ...ownerWrite, (req, res) => {
     const r = SVC.resumeAccount({ accountId: t(req.params.id, 32), by: who(req) });
     audit(req, 'ssh-access.account.resume', req.params.id, { ok: !!r.ok, code: r.code });
+    send(res, r);
+  });
+  // 이 계정을 거부해 그 서버만 멈춘 기록을 지운다 — 다음 수집이 다시 시도한다(여기서 로그인하지 않는다)
+  api.delete('/settings/ssh-access/accounts/:id/refused', ...ownerWrite, (req, res) => {
+    const r = SVC.retryRefused({ accountId: t(req.params.id, 32), by: who(req) });
+    audit(req, 'ssh-access.account.retry-refused', req.params.id, { ok: !!r.ok, code: r.code, servers: r.cleared });
     send(res, r);
   });
 

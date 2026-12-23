@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, passwordAgeText, assignableAccounts, serversOfNode, loginNamePreview, assignOf, rotateByInput } from './serverAccessText.js';
+import { accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, accountRefusedText, serverRefused, verifiedText, passwordAgeText, assignableAccounts, serversOfNode, loginNamePreview, assignOf, rotateByInput } from './serverAccessText.js';
 
 const accounts = [
   { id: 'a_000000000001', name: 'kr-linux', corp: 'vcA', os: 'linux', family: 'linux' },
@@ -82,6 +82,16 @@ describe('3회차 F2 — 정지 사유', () => {
     expect(accountStopText({ current: true, cause: 'timeout' }).label).toBe('로그인 판정 시한 연달음 — 정지 중');
     expect(accountStopText({ current: true }).label).toBe('로그인 거부 — 정지 중');
   });
+  it('한 서버의 거부 — 다른 서버로 확인한 정지는 두 서버를 말하고, 그 서버만 멈춘 것은 정지와 다르게 말한다', () => {
+    const two = accountStopText({ current: true, first: 's-1', server: 's-2' }); expect(two.label).toBe('로그인 거부 — 정지 중'); expect(two.title).toMatch(/^s-1 에서 .*다른 서버\(s-2\)로 한 번 더 확인했는데 그 서버도 거부/);
+    const mute = accountStopText({ current: true, cause: 'timeout', first: 's-1', server: 's-2' }); expect(mute.label).toBe('로그인 거부 · 확인 못 함 — 정지 중'); expect(mute.title).toMatch(/판정을 받지 못했습니다/); expect(accountStopText({ current: true, cause: 'timeout' }).title).toMatch(/거부를 본 것은 아닙니다/); expect(accountStopText({ current: true }).title).toBeUndefined();
+    for (const x of [null, undefined, {}, { n: 0 }, { n: 'x' }]) expect(accountRefusedText(x)).toBeNull();
+    const r = accountRefusedText({ n: 1234, names: ['a', 'b'], at: 1 }); expect(r.label).toBe('거부한 서버 1,234대'); expect(r.names).toBe('a · b 외 1,232대'); expect(r.tone).toBe('warn'); expect(r.title).toMatch(/나머지 서버는 그대로 수집/);
+    const w = accountRefusedText({ n: 1, names: ['a'], at: 1 }, true); expect(w.label).toBe('거부한 서버 1대'); expect(w.names).toBe('a'); expect(w.title).toMatch(/지금은 계정이 멈춰 있어/); expect(w.title).not.toMatch(/그대로 수집/);
+    expect(serverRefused({ refused: false })).toBeNull(); expect(serverRefused(null)).toBeNull(); const [one, own] = [serverRefused({ refused: true }), serverRefused({ refused: true, split: 'own' })]; expect(one.label).toBe('공통 계정을 거부함'); expect(one.title).toMatch(/한 대로 다시 확인/); expect(own.label).toBe(one.label); expect(own.title).toMatch(/공통 비밀번호와 같아.*연결 시험/); expect(own.title).not.toMatch(/한 대로 다시 확인/);
+    for (const t of [r.title, w.title, two.title, mute.title, one.title, own.title]) expect(t).not.toMatch(/`/);
+    expect(verifiedText({ server: 's-1', rejoined: true }, 'kr')).toBe('kr — s-1 에서 로그인됨 · 이 서버가 거부했던 기록을 지웠습니다.'); expect(verifiedText({ server: 's-1', resumed: true }, 'kr')).toBe('kr — s-1 에서 로그인됨 · 계정 정지를 풀었습니다.');
+  });
 });
 
 describe('서버 접속 — 계정 계층 · 공통 계정 화면 규약(소스)', async () => {
@@ -106,7 +116,7 @@ describe('서버 접속 — 계정 계층 · 공통 계정 화면 규약(소스)
     expect(src).not.toMatch(/<select\b/);
     expect(src).not.toMatch(/text-transform/);
   });
-  it('점검 1회차 W1 · S2 — 공통 계정 기능 0개는 저장 단추를 막는다(키 폼과 같이) · 지우기에도 확인할 서버를 고른다', () => {
+  it('점검 1회차 W1 · S2 — 공통 계정 기능 0개는 저장 단추를 막는다(키 폼과 같이) · 지우기에도 확인할 서버를 고른다', async () => {
     expect(src).toMatch(/!featuresChosen\(form\.features\) \|\| !!busy\} onClick=\{save\}/);
     expect(src).toMatch(/na\.state === 'set' && verifyFor === 'clear' && verifyCands && verifyCands\.length > 0/);
     // 2회차 W2-1: 확인 대상을 화면이 지어내지 않는다 — 지정 폼은 서버 후보만 · 승인 막대는 고른 서버만
@@ -127,7 +137,8 @@ describe('서버 접속 — 계정 계층 · 공통 계정 화면 규약(소스)
     expect(src).toMatch(/<Chip tone=\{stp\.tone\} title=\{stp\.title\}>/);
     // 4회차 R4-W2: 변경 기록의 계정 정지 · 풀기 사건은 서버 사유(detail)를 함께
     const settings = fs.readFileSync(path.join(HERE, 'SshAccessSettings.jsx'), 'utf8');
-    expect(settings).toMatch(/e\.kind === 'account-stopped' \|\| e\.kind === 'account-resumed'\) && e\.detail/);
+    expect(settings).toMatch(/startsWith\('account-'\) && e\.kind !== 'account-changed-outside' && e\.detail/);
+    const { EVENT_TEXT } = await import('./sshAccessText.js'); for (const k of ['account-refused', 'account-refused-cleared', 'account-stopped', 'account-resumed']) expect(EVENT_TEXT[k]).toBeTruthy();
   });
   it('공용 조각을 쓴다(두 벌 금지) — must · Chip · Otp · FeaturePicker 는 sshAccessParts.jsx', () => {
     expect(src).toMatch(/from '\.\/sshAccessParts\.jsx'/);

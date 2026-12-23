@@ -179,8 +179,8 @@ test('비밀번호 로그인이 막힌 것은 그 계정만의 일이다 — roo
 });
 
 test('2단계 인증 서버 — 비밀번호가 맞다는 답(partial success)을 거부로 읽지 않는다. 비밀번호는 한 번만 나간다', async () => {
-  const { Server, utils } = (await import('ssh2')).default; const { createSshChannel } = await import('../src/pwrotate/chSsh.js'); process.env.SSH_HOSTKEY_POLICY = 'observe'; process.env.SSRF_ALLOW_LOOPBACK = 'true';
-  const got = []; let twoFactor = true; const key = utils.generateKeyPairSync('ed25519').private;
+  const { Server } = (await import('ssh2')).default; const { createSshChannel } = await import('../src/pwrotate/chSsh.js'); process.env.SSH_HOSTKEY_POLICY = 'observe'; process.env.SSRF_ALLOW_LOOPBACK = 'true';
+  const got = []; let twoFactor = true; const key = (await import('./_sshKeyFixtures.js')).ed25519Key().pem;
   const srv = new Server({ hostKeys: [key] }, (c) => { c.on('error', () => {}); c.on('authentication', (x) => {
     if (x.method !== 'password') return x.reject(['password']); got.push(x.password); if (x.password !== 'right') return x.reject(['password']); return twoFactor ? x.reject(['keyboard-interactive'], true) : x.accept(); }); });
   await new Promise((r) => { srv.listen(0, '127.0.0.1', r); }); const t = { host: '127.0.0.1', port: srv.address().port }; const ch = createSshChannel();

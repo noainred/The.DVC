@@ -7,7 +7,7 @@ import { fetchJson, postJson, putJson, delJson, canCsv, getCurrentUser } from '.
 import { unreadMarkOf, registryEmptyText } from '../settingsUnread.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록을 ‘등록 없음’ 으로 보이지 않는다
 import { RegistryUnreadBanner } from '../SettingsUnreadBanner.jsx';
 import { requireChanged } from '../changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
-import { canManageKeys, authChoiceOf, authBodyOf, HOSTKEY_OBSERVE_NOTE, authChoicesView, authChoicesNote } from './bmOnboardText.js'; // 7b: 인증(키 · 공통 계정) 드롭다운 — 설정 소유자 등급만
+import { canManageKeys, authChoiceOf, bmSaveBody, bmFormNeedsOtp, bmDeleteConfirmText, HOSTKEY_OBSERVE_NOTE, authChoicesView, authChoicesNote } from './bmOnboardText.js'; // 7b: 인증(키 · 공통 계정) 드롭다운 — 설정 소유자 등급만
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import EscClose from '../../components/EscClose.jsx';
 import { CsvExportModal, CsvImportModal } from '../../components/CsvBulkModals.jsx'; // CSV 일괄 관리(v2.341)
@@ -16,6 +16,7 @@ import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { authStopSummary, authStopSummaryUnreadOnly, authStopShort, isUnreadStop } from './storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
 import { droppedSecretNote, pwWillDropNote } from '../droppedSecretText.js';
+import { splitFormNote } from '../serverAccessText.js';
 import { missingChoice } from '../idrac/scanRangeFormText.js'; // v2.630 WEB2630-03: 목록에 없는 저장값을 그대로 보인다
 import BmStorHistoryPanel from './BmStorHistoryPanel.jsx'; // v2.635: 디스크 사용량 12시간 이력 차트(v2.688: 세 보기)
 import {
@@ -102,23 +103,22 @@ export default function BmStorageTool() {
   if (view === 'compare') return <div className="bm2">{subTabs}<BmSanCompare /></div>;
   if (view === 'set') return <div className="bm2">{subTabs}<BmCompareSet /></div>;
   const cfgOf = (id) => (cfgs || []).find((c) => c.id === id);
+  const splitNote = splitFormNote(form?.id ? cfgOf(form.id) : null, form, { accounts: authOpts.accounts, locked: pwLocked });   // 공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버인가
 
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
       // 7b: 인증 참조(키 · 공통 계정)는 설정 소유자 등급만 보내고(서버가 다시 막는다), 묶음이 바뀌면 본인 OTP 를 함께 보낸다.
-      const { auth, otp, ...base } = form;
-      const extra = owner ? { ...authBodyOf(auth, cfgOf(form.id)), ...(otp ? { otp } : {}) } : {};
-      const r = await postJson('/tools/bm-storage/servers', { ...base, ...extra, port: Number(form.port) || 22 });
+      const r = await postJson('/tools/bm-storage/servers', bmSaveBody(form, cfgOf(form.id), { owner }));
       const dropNote = r.ok ? droppedSecretNote(r) : ''; // v2.607 WEB2607-03: 주소·포트·계정 변경으로 저장 비밀번호 폐기 — 폼 유지
       if (r.ok && dropNote) { setForm((f) => ({ ...f, password: '' })); refresh(); setMsg(dropNote); }
-      else if (r.ok) { setForm(null); refresh(); }
+      else if (r.ok) { setForm(null); refresh(); if (r.note) setMsg(r.note); }
       else setMsg(r.reason);
-    } catch (e) { setMsg(e?.body?.reason || e.message); setForm((f) => (f ? { ...f, otp: '' } : f)); } finally { setBusy(false); }
+    } catch (e) { setMsg(e?.body?.reason || e.message); setForm((f) => (f ? { ...f, otp: '', ...(e?.body?.needOtp ? { otpAsk: true } : {}) } : f)); } finally { setBusy(false); }
   };
   const del = async (s) => {
-    if (!window.confirm(`'${s.name}' (${s.host}) 서버를 목록에서 삭제할까요?`)) return;
-    try { requireChanged(await delJson(`/tools/bm-storage/servers/${encodeURIComponent(s.id)}`)); refresh(); }
+    if (!window.confirm(bmDeleteConfirmText(s, cfgOf(s.id)))) return;
+    try { const r = requireChanged(await delJson(`/tools/bm-storage/servers/${encodeURIComponent(s.id)}`)); refresh(); if (r?.note) setMsg(r.note); }
     catch (e) { setMsg(e.message); }
   };
   const collectNow = async () => {
@@ -205,6 +205,7 @@ export default function BmStorageTool() {
       {canCsv() && csvModal === 'export' && (
         <CsvExportModal title="베어메탈 스토리지 서버 CSV 내보내기" exportPath="/tools/bm-storage/export.csv"
           secretsLabel="비밀번호 포함(SSH 계정)" noSecretsNote={keyvault ? '비밀번호는 키볼트에 있고 다시 꺼내지 않습니다 — 비밀번호 칸 없이 내려받습니다.' : ''}
+          secretsNote={(cfgs || []).some((c) => c.split) ? '공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버의 그 비밀번호는 파일에 넣지 않습니다 — 몇 대인지는 파일 끝의 안내 줄에 적습니다.' : ''}
           description={<>등록 서버(이름·호스트·포트·계정·그룹·엣지·방식·마운트·활성)를 CSV 로 내려받습니다. 마운트 여러 개는 한 셀에 세미콜론(;) 구분. 기본은 <b>비밀번호 제외</b>이며, 가져오기에서 비우면 기존 값이 유지됩니다.</>}
           onClose={() => setCsvModal(null)} />
       )}
@@ -409,6 +410,7 @@ export default function BmStorageTool() {
                   placeholder="예: WA-백업, 전사-아카이브" title={`기존 그룹: ${groups.filter((g) => g.name !== '(그룹 없음)').map((g) => g.name).join(', ') || '(없음)'}`} /></label>
               <label>호스트(IP/FQDN) *<input className="input" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="192.168.10.5" /></label>
               <label>SSH 포트<input className="input" type="number" min={1} max={65535} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} /></label>
+              {splitNote.head && <p className="muted" data-bm-split={cfgOf(form.id)?.split?.state || ''} style={{ fontSize: 12, margin: 0, gridColumn: '1 / -1', lineHeight: 1.6, minWidth: 0, overflowWrap: 'anywhere', color: splitNote.tone === 'warn' ? 'var(--amber)' : undefined }}>{splitNote.head}</p>}
               <label>계정<input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
               <label>비밀번호<input className="input" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={pwLocked ? '설정 소유자만 넣을 수 있음' : form.id ? '비우면 기존 유지' : ''} autoComplete="new-password" disabled={pwLocked} />
                 {keyvault && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{pwLocked ? '비밀번호는 키볼트에 저장됩니다 — 설정 소유자가 본인 OTP 로 넣습니다. 비워 두고 저장할 수 있습니다.' : '키볼트에 암호화해 저장합니다(본인 OTP) — 저장한 값은 다시 보이지 않습니다.'}</span>}</label>
@@ -422,7 +424,7 @@ export default function BmStorageTool() {
                   {authChoicesNote(authOpts) && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{authChoicesNote(authOpts)}</span>}
                 </label>
               )}
-              {owner && ((keyvault && form.password) || ((form.auth || '') !== authChoiceOf(cfgOf(form.id)) && (form.auth || ''))) && (
+              {bmFormNeedsOtp(form, cfgOf(form.id), { owner, keyvault }) && (
                 <label>본인 OTP<input className="input" inputMode="numeric" maxLength={8} value={form.otp || ''} onChange={(e) => setForm({ ...form, otp: e.target.value })} autoComplete="one-time-code" /></label>
               )}
               {owner && <p className="muted" style={{ fontSize: 11, margin: 0, gridColumn: '1 / -1' }}>{HOSTKEY_OBSERVE_NOTE}</p>}
@@ -458,6 +460,7 @@ export default function BmStorageTool() {
               <textarea className="input" style={{ width: '100%', minHeight: 80, fontFamily: 'ui-monospace, monospace', fontSize: 12.5, marginTop: 4 }}
                 value={form.mounts} onChange={(e) => setForm({ ...form, mounts: e.target.value })} placeholder={'/\n/data'} />
             </label>
+            {splitNote.drop && <div data-bm-split-drop="" style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{splitNote.drop}</div>}
             {keyvault && pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked }) && <div style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{pwWillDropNote(cfgOf(form.id), form, { locked: pwLocked })}</div>}
             {msg && <div style={{ color: 'var(--red)', fontSize: 12.5, marginTop: 6 }}>⚠ {msg}</div>}
             <div className="flex gap" style={{ marginTop: 12, justifyContent: 'flex-end' }}>

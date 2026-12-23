@@ -40,6 +40,9 @@ export function isPlaceholderTag(tag) {
   return SEQ.some((s) => s.includes(a));
 }
 
+/** 같은 장비인가를 견주는 서비스 태그 열쇠 — 빈 값 · 자리표시 값이면 ''(견줄 수 없다). 등록부 색인 · 스캔 · 일괄 변경의 같은 장비 판정이 함께 쓴다. */
+export const tagKey = (v) => { const t = String(v ?? '').trim().toLowerCase(); return t && !isPlaceholderTag(t) ? t : ''; };
+
 /**
  * 판정기(순수). rows = 서비스 태그 · 법인이 있는 행(대상 · 대상이 아닌 서버 · 엣지 보관분 대상) · overlapTags = 이 노드 겹침 목록의 태그 ·
  *   complete = 이 노드가 같은 저장소를 쓰는 서버를 다 아는가.
