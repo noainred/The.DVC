@@ -3,14 +3,14 @@
 설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차'.
 1차 범위(결정 35): 높음 18항목 · 이 포탈이 직접 수집하는 vCenter 의 VM(엣지 위임 · 베어메탈 · 메일 · 엑셀 · 침해 흔적은 다음 판).
 상세 · 옮긴 원문 · 회차 반영(10회차~)은 `docs/rules/ossec.md`.
-회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg{1~13}{S,I,R},Dbg13M,Dbg14R,Dbg16{S,I,Ra,Rb}}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
+회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg{1~13}{S,I,R},Dbg13M,Dbg14R,Dbg16{S,I,Ra,Rb},Dbg17{S,I,Ra,Rb,P}}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
 
 ## 두 프로세스(결정 42 '나')
 - 해석 · 판정 · 저장 · 집계는 보안 서비스(`service/`)만. 포탈은 원문을 `ingest` 로 넘길 뿐 · `ossec.db` 를 열지 않는다(client.js). 서비스는 계정 저장소를 import 하지 않는다(시험 ⑥).
 - 통신(판 2): 서비스 폴더의 소켓 + 토큰 · 토큰을 선에 싣지 않고 본문을 방향별 키로 AES-256-GCM 봉인(`rpc.js sealBody`) · 요청 표지 되돌림 · 시각 ±5분 · 되보내기 거부 ·
   호출 다섯 가지뿐(지우기 호출 금지) · 요청 1MB 는 읽는 중에 · 연결 상한 `MAX_CONN`(= `RUN_VC_PARALLEL` × 동시 수 상한 + 32 — 넘으면 기다림 · 넘치면 끊되 셈 · 10회차 S10-1) · 응답 뒤 2초에 닫음 · 끊김은 '응답 없음'(503).
   표지를 확인한 뒤의 검사 오류(시각 · 되보내기 · 모르는 호출 · args)는 그 표지로 답한다(`rpc.js badN` → `main.js replyNonceOf`).
-  되보내기 표지 기억은 `rpc.js rememberNonce` 하나(받은 차례의 줄 머리에서만 정리 · 요청당 분할 상환 상수 — Map 을 처음부터 도는 정리로 되돌리지 말 것 · 16회차 S14-1).
+  되보내기 표지 기억은 `rpc.js rememberNonce` 하나(요청 시각의 최소 힙 머리에서 정리 — 받은 차례 줄 · Map 처음부터 도는 정리로 되돌리지 말 것 · 17회차 S16R-1).
 - 소켓은 끝날 때 지우지 않는다(Node 의 server.close 가 지운다) · 남은 소켓은 시작 때 `clearStaleSocket`(토큰 · 치우기 · 듣기는 시작 표지 `withStartLock` 을 잡은 쪽만) · 소켓 경로 stat 은 **bigint 만**(이유 ossec.md).
 - 진입 판정은 `util/isMainModule.js` 하나(실경로 · 확장자 없음) — 설치 폴더가 링크면 출력 없이 끝 코드 0 으로 끝났다.
 - 길은 `mode.js ossecMode` 하나(사용자 결정 '격리 단위 하나'): 운영은 install.sh 가 깐 단위 하나(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) ·
@@ -44,6 +44,7 @@
   계정 판정은 거부 로그온마다 · 거부 상한 포탈 전체 4(+ 확인 ≤ 2 · 결정 '4 유지') · 대상 준비 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) — 상세 `docs/rules/ossec.md`.
   13회차: 확인 후보는 통함 뒤 거부 없는 VM · 거부 뒤 장부 안 수 불변(cap) · 끊김 동안 장부 문 1 · 도구 일곱이 한 장부(14회차 · ossec.md).
   16회차: 다른 통로(SSH)의 거부는 `channelRejected` 하나(먼저 셈 · 자리 있을 때만 같은 VM 의 게스트 작업 확인 — 상한 그대로 · 판정 `gpu/sshCollect.js confirmSshRejection`).
+  17회차: ssh| 쓰기는 `markSshHeld` 하나(통함 · 대기 — 대기는 다음 폴에 확인만) · `VC_REPEAT_MAX` · 장부 밖은 `acctBlockOf` · `forgetVm`.
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때 + 도는 동안 60초마다(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`) · 끊긴 회차(`runs.cut` — 재시작 · 업그레이드 · `halted`)는 같은 슬롯을 한 번 더(최대 두 번).
