@@ -1112,6 +1112,14 @@ test('③ 반증 3회차 — 엣지의 기억: 알림을 싣고 간 동기화의
 });
 
 /* ── ③ 반증 5회차(확정 A — 받아 실행한 뒤 알리기 전에 엣지가 다시 시작하면 같은 요청을 한 번 더 했다 · 살아남은 변이 D7a · D7b · B7) ───────────── */
+test('③ 반증 6회차(W5) — 엣지 프로세스 표지는 **불러올 때마다** 새로 만든다: 갓 불러온 두 워커(= 두 프로세스)의 처음 표지가 다르다', async () => {
+  // 고정 값이면 다시 시작한 엣지를 가리지 못해 5판의 결함(받아 실행한 요청을 재시작 뒤 한 번 더)이 되돌아온다 — 그런데도 다른 시험은 모두 통과했다:
+  // 그 시험들의 ‘앞 프로세스’ 는 _resetForTest 를 거쳐 표지가 이미 새 값이었다(반증 6회차의 살아남은 변이 W5). 여기서는 **_resetForTest 를 거치지 않은 처음 값끼리** 견준다.
+  const a = await import('../src/agent/focusMonWorker.js?restart=boot-w5a');
+  const b = await import('../src/agent/focusMonWorker.js?restart=boot-w5b');
+  for (const w of [a, b]) assert.match(w._retryBootForTest(), store.EDGE_RETRY_BOOT_RE);
+  assert.notEqual(a._retryBootForTest(), b._retryBootForTest());
+});
 test('③ 반증 5회차(확정 A) — 중앙 대기열: 다시 싣는 것은 처음 실어 보낸 프로세스에게만 · 다른 표지가 물으면 지우고 알린다 · 아직 싣지 않은 것은 누구에게나 · 옛 엣지 갈래도 이미 실은 것은 넘기지 않는다', () => {
   const A = 'edge-qb'; const all = () => true;
   const lost = []; const onLost = (id) => lost.push(id);
@@ -1175,7 +1183,7 @@ test('③ 반증 5회차(확정 A) — 동기화 처리: 프로세스 표지(ret
     const t = edgeTarget('LOGIN-BOOT-S', '10.52.4.21', 'edge-b2');
     const ids = (x) => x.map((y) => y.id);
     // 표지가 없거나 꼴이 틀리면(중앙이 만드는 표지와 같은 꼴 — hex 12자) 옛 엣지로 다룬다: 한 번 싣고 지운다 · rq 를 싣지 않는다
-    for (const bad of [undefined, '', 'abc', 'B00B00B00B00', 'g00g00g00g00', `${BOOT}0`, `${BOOT}\n`, ` ${BOOT}`, 12, null, true, {}, [BOOT]]) {
+    for (const bad of [undefined, '', 'abc', 'B00B00B00B00', 'g00g00g00g00', `${BOOT}0`, BOOT.slice(1), BOOT.slice(0, 11), `${BOOT}\n`, ` ${BOOT}`, 12, null, true, {}, [BOOT]]) {
       store.requestEdgeRetry(t.id, 'edge-b2', T0);
       const out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, ...(bad === undefined ? {} : { retryBoot: bad }) }, T0 + SEC);
       assert.deepEqual(out.retries, [t.id], JSON.stringify(bad)); assert.equal('rq' in out.retryTargets[0], false, `표지 없는 엣지에는 rq 를 싣지 않는다(${JSON.stringify(bad)})`);
@@ -1189,11 +1197,12 @@ test('③ 반증 5회차(확정 A) — 동기화 처리: 프로세스 표지(ret
     out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT }, T0 + 2 * SEC);
     assert.deepEqual(out.retries, [t.id], '같은 프로세스 — 다시 싣는다'); assert.deepEqual(ids(out.tests), [t.id], '같이 실었던 시험도');
     assert.deepEqual(lostWarns(), []);
-    out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 3 * SEC);
+    out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2, name: 'edge-forged', agent: 'edge-forged', key: 'edge-forged', id: 'edge-forged' }, T0 + 3 * SEC);   // 본문이 말한 이름은 경고 줄에 실리지 않는다(반증 6회차 E11)
     assert.deepEqual(out.retries, [], '다시 시작한 엣지 — 앞 프로세스가 실행했는지 알 수 없다'); assert.deepEqual(out.retryTargets, []); assert.deepEqual(queueOf('edge-b2'), []);
     assert.deepEqual(out.tests, [], '같이 보낸 시험을 따라 보내지 않는다(새 로그인을 만들지 않는다)');
     assert.equal(lostWarns().length, 1);
     assert.match(lostWarns()[0], /^\[focusmon\] 엣지 edge-b2 에 이미 보낸 ‘다시 연결’ 1건을 다시 보내지 않고 지웠습니다/);
+    assert.equal(lostWarns()[0].includes('forged'), false, '경고 줄의 이름은 인증된 엣지 이름뿐이다');
     assert.match(lostWarns()[0], /다시 시작했거나\(또는 같은 이름의 엣지가 둘\) 옛 판으로 바뀌어/, '까닭을 하나로 단정하지 않는다');
     // 시험은 예전 규칙대로 60초 뒤에 다시 간다(결과가 없을 때) — 지금 상태(거부로 멈춤)를 화면에 보여 준다
     assert.deepEqual(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 61 * SEC).tests, []);
@@ -1343,6 +1352,34 @@ test('①④ 손으로 넣는 명령의 키 줄(웹 installKeyLine) = 접속 자
   }
   assert.ok(lines >= 10 && lines < inputs.length, `받는 것 · 거절하는 것이 다 있다(${lines}/${inputs.length})`);
   for (const v of [null, undefined]) { assert.equal(WEB.installKeyLine(v), null); assert.equal(PR.keyLineFor(PR.pubKeyForLine(v)), null); }
+});
+
+test('① 설치 명령의 계정 이름 규칙(웹) = 등록부 USER_RE(서버) — 등록할 수 있는 이름만 명령의 U= 줄에 실리고 그 밖은 예시 계정(dvcmon)이다(반증 6-4: 웹 규칙에 $ 를 더한 변이가 살아남았다 — 둘을 견주는 시험이 없었다)', async () => {
+  // U= 줄은 root 가 붙여 넣는 글에 **따옴표 없이** 실린다 — 등록부가 받는 글자(영문 · 숫자 · _ . -)보다 한 글자라도 넓으면 셸에 뜻이 있는 글이 나간다
+  const WEB = await import('../../web/src/views/tools/focusMonText.js');
+  const pub = `ssh-ed25519 ${BLOB} dvc-focusmon@node1`;
+  const uLine = (name) => WEB.installCommand(pub, name).split('\n')[3];
+  assert.equal(uLine('dvcmon'), 'U=dvcmon');
+  const names = ['dvcmon', 'sbpadmin', '_svc', 'a', 'A1', 'a.b-c_d', 'svc-mon', 'a'.repeat(32), 'a'.repeat(33), '', ' ', 'a b', 'a$b', '$(id)', 'a`id`', "a'b", 'a"b', 'a;b', 'a|b', 'a&b', 'a>b', 'a*', 'a?', '~a', 'a#b', 'a!b',
+    'a=b', 'a/b', 'a:b', 'a@b', 'a+b', '-a', '.a', '1a', '가나', 'dvcmon\n', '\ndvcmon', 'a\tb', 'a\\b', 'root', 'null'];
+  let ok = 0;
+  for (const n of names) {
+    if (registry.USER_RE.test(n)) { ok += 1; assert.equal(uLine(n), `U=${n}`, JSON.stringify(n)); } else assert.equal(uLine(n), 'U=dvcmon', JSON.stringify(n));
+  }
+  assert.ok(ok >= 8 && ok < names.length - 20, `받는 것 · 거절하는 것이 다 있다(${ok}/${names.length})`);
+  // 한 글자씩 전수(0x00 ~ 0xff) — 가운데 · 맨 앞 · 맨 끝 자리 모두 서버 규칙과 같다
+  let accepted = '';
+  for (let ch = 0; ch < 256; ch += 1) {
+    const c1 = String.fromCharCode(ch);
+    for (const n of [`a${c1}b`, `${c1}ab`, `ab${c1}`]) assert.equal(uLine(n), registry.USER_RE.test(n) ? `U=${n}` : 'U=dvcmon', JSON.stringify(n));
+    if (uLine(`a${c1}b`) !== 'U=dvcmon') accepted += c1;
+  }
+  assert.equal(accepted, '-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz');
+  // 글이 아닌 값은 글로 바꿔 견주지 않는다(정규식의 test 는 null 을 ‘null’ 로 바꾼다 — ‘null’ 이라는 계정이 나갔다)
+  for (const v of [null, 7, {}, ['a'], ['dvcmon'], true]) assert.equal(uLine(v), 'U=dvcmon', JSON.stringify(v));
+  assert.equal(uLine(undefined), 'U=dvcmon');
+  // 길이: 32자까지(등록부와 같다)
+  assert.equal(registry.USER_RE.test('a'.repeat(32)), true); assert.equal(registry.USER_RE.test('a'.repeat(33)), false);
 });
 
 test('④ 준비 · 되돌리기 — 주석에 공백이 있는 키도 no-key 로 끝나지 않는다(예전: 키는 멀쩡한데 ‘이 노드의 집중 모니터링 키가 없음’)', async () => {

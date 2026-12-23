@@ -327,9 +327,16 @@ export function installKeyLine(pub) {
  *    가장 오래된 읽기 = OpenSSH 7.4 대로). 6판(반증 5회차)은 그 기준은 두고 틀린 곳을 고쳤다 — 5판은 ⓐ 붙여 넣을 때 키 줄 앞에 빈 줄이 끼면 키 파일의 빈 줄을 ‘같은 줄’ 로 보아
  *    넣지 않고 OK 라고 했고(5-1 — 4판부터 있던 거짓 OK) ⓑ 서버가 버리는 옵션 줄(오타 · cert-authority)을 ‘있음’ 이라고 했다(5-5). ‘이미 있음’ 판정은 이제 **실제 sshd 두 판(7.4 · 9.6)의
  *    로그인 결과와 표로 대조한다**(옵션 꼴 · 겹침 · 값 · 무작위 조합 — 표와 남긴 것은 docs/rules/focusmon.md ‘6판’):
- *    ① **키 줄부터 읽는다 — 아무것도 바꾸기 전에**: 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
+ *    **7판**(반증 6회차 — 실제 sshd 두 판으로 재현): ⓐ 손으로 고친 **키 줄의 옵션**을 보지 않고 넣었다(오타 · 닫지 않은 따옴표 · 서버 판에 따라 거부하는 옵션 → ‘OK’ 인데 서버가 그 줄을
+ *    버려 로그인 거부 · 6-1) → 넣기 전에 ㉠과 **같은 판정**(`known`)으로 보고, 아니면 멈춘다. ⓑ 붙여 넣다 블롭 · 종류의 글자가 빠지거나 바뀌면 **다른 키**를 넣고 OK 라고 했다(6-1b) →
+ *    명령 맨 위에 `KEY=종류:블롭` 을 한 번 더 싣고(따옴표 없는 한 줄 — 고른 글자뿐이라 셸에 뜻이 없다) 키 줄의 종류 · 블롭과 **글자 그대로** 견준다(길이 어림이 아니다 — 같은 길이로 바뀐 글자 ·
+ *    종류 이름의 손상도 잡는다). ⓒ root 환경의 `GREP_OPTIONS` 가 runuser 를 건너 안쪽 grep 에 붙었다(grep 2.20 이하 = RHEL 7: `--color=always` · `-n` 은 과한 FAIL, `-v` 는 갈래가 뒤집히고,
+ *    `-m 0` 은 같은 줄을 또 넣었다 · 6-2 — 6판이 grep 단계를 늘리며 커진 회귀) → 안쪽을 **빈 환경**에서 돌린다(`env -i PATH="$PATH" LC_ALL=C`): 변수 하나를 끄는 대신 root 셸의 환경이
+ *    판정에 새는 길을 닫는다(GREP_OPTIONS · 로케일 · bash 가 sh 이름으로도 들이는 내보낸 함수 `export -f grep` — 실제 bash 4.2 로 확인). PATH 만 넘긴다.
+ *    ① **키 줄부터 읽는다 — 그 계정 쪽에서 아무것도 바꾸기 전에**(계정이 없던 서버라면 root 쪽이 **계정은 이미 만든 뒤**다 — 다시 돌리면 그 계정에 넣는다): 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
  *       거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7). 줄은 16,383 바이트 미만(그보다 길면 7.4 가 통째로 버린다) · 종류 · 블롭은 정규식에 넣기 전에
- *       글자를 본다. 꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다 — **권한도 바꾸지 않는다**. awk 가 없는 서버도 여기서 멈춘다.
+ *       글자를 본다. 꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다 — **권한도 바꾸지 않는다**. 이어서 종류 · 블롭이 맨 위 `KEY=` 와 같은지(7판 ⓑ) · 옵션이 ㉠ 꼴인지(7판 ⓐ)
+ *       본다 — 아니면 그 까닭으로 멈춘다. awk 가 없는 서버도 여기서 멈춘다.
  *    ② **그 계정 것이면 권한을 맞춘다**(.ssh 700 → 그 **뒤에** 키 파일의 꼴을 본다 → 키 파일 600). 닫힌(000) .ssh 안의 심링크 · FIFO 를 못 보고 지나치지 않는다(반증 4-6).
  *       남의 것이면 조용히 실패하고 표시(D)만 남긴다. 읽기 전용(400) · 권한 없는(000) 자기 파일이 여기서 고쳐진다.
  *    ③ **‘이미 있음’ 은 모든 sshd(7.4 ~ 9.x)가 그 키로 읽는 줄에 있을 때만**:
@@ -344,6 +351,7 @@ export function installKeyLine(pub) {
  *         ㉡ 옵션 글자로만 됐는데 ㉠이 아닌 것 — 오타 · 모르는 옵션 · cert-authority · principals=(9.6 거부 · 7.4 받음) · 새 판에만 있는 옵션(expiry-time · permitlisten ·
  *            touch/verify-required — 7.4 거부) · 두 번 온 command= / from=(9.6 거부 · 7.4 받음) → **판정하지 않는다**: 넣지도 OK 라고 하지도 않고 그 옵션을 알리며 멈춘다
  *            (오타면 서버가 그 줄을 버리지만, 옆에 온전한 줄을 넣으면 그 줄이 뜻한 제한을 넘어선다 — 사람이 고친다. 포탈의 시험이 되면 그대로 두라고 말한다).
+ *            cert-authority 는 ‘판마다 다른 옵션’ 이 아니다 — 모든 판이 받지만 그 줄은 CA 줄이라 평문 키 로그인에 쓰이지 않는다(글에서 따로 부른다 · 반증 6회차).
  *         ㉢ 옵션 꼴이 아닌 것(BOM · 값 자리가 아닌 따옴표 · 닫히지 않은 따옴표) · 블롭이 **줄의 다른 자리**에만 있는 것(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄) →
  *            없는 것이다: 온전한 줄을 넣고 NOTE 로 알린다.
  *         **값의 뜻은 보지 않는다**(from= 의 주소 · 틀린 값 · command= 가 무엇을 돌리는지 — 남긴 것): ㉠의 NOTE 가 ‘포탈의 시험이 안 되면 그 줄의 옵션을 보라’ 고 말한다.
@@ -356,7 +364,7 @@ export function installKeyLine(pub) {
  *       (sshd StrictModes — uid + 권한 글자). `stat -L`(심링크를 따라간다 — 홈이 심링크인 계정을 4판은 FAIL 이라고 했다 · 반증 4-3) · **그 계정 권한으로**(root 가 홈 안을 못 보는
  *       NFS root_squash 에서 4판은 FAIL 이라고 했다 · 반증 4-4 — sshd 도 그 계정 권한으로 본다). 아니면 ‘key is in place, but sshd (StrictModes) refuses …’ 로 그 경로와 지금 상태를 알린다.
  *       그 계정만 든 그룹의 쓰기를 받아 주는 서버(데비안 계열)에서는 지나치게 엄격하다 — 안내 글에 적었다.
- *    파일은 바이트로 읽는다(LC_ALL=C · grep -a). 디렉터리가 아닌 .ssh · 보통 파일이 아닌 키 파일(디렉터리 · FIFO)은 심링크와 같이 멈춘다(FIFO 를 읽다 서지 않는다).
+ *    파일은 바이트로 읽는다(LC_ALL=C — 7판부터 env 가 넣는다: sed · grep 이 자식 프로세스라 셸 변수로는 닿지 않는다 · grep -a). 디렉터리가 아닌 .ssh · 보통 파일이 아닌 키 파일(디렉터리 · FIFO)은 심링크와 같이 멈춘다(FIFO 를 읽다 서지 않는다).
  *    까닭은 **안쪽이 한 줄로 말하고 90 으로 끝난다** — root 쪽은 줄을 더하지 않는다(예전의 81 ~ 85 번역을 없앴다 — 번역이 틀린 까닭을 말한 것이 반증 4-7). 그 밖의 종료값은 안쪽이 돌지 못한 것이다
  *    (runuser 없음 · 세션 거부) — root 쪽이 종료값을 알린다.
  *  · root 가 하는 일은 그대로다: 계정 만들기 · 남이 못 쓰는 root 소유 홈에 .ssh 만들기(심링크를 **따라가지 않는다** — 심링크 너머의 root 소유 홈에는 만들지 않는다: 그 길을 계정이 바꿀 수 있는
@@ -377,12 +385,14 @@ export function installKeyLine(pub) {
 export function installCommand(pub, user = 'dvcmon') {
   const line = installKeyLine(pub);
   if (!line) return '';
-  const u = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user) ? user : 'dvcmon';
+  const u = typeof user === 'string' && /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user) ? user : 'dvcmon'; // 글일 때만(정규식은 null · 배열을 글로 바꿔 견준다 — ‘null’ 이라는 계정이 나갔다)
+  const [, kt, kb] = line.split(' ');
   return [
     `sh <<':'`,
     `# Run once as root on the target server (the account name is an example - use the account you registered)`,
     `set -e`,
     `U=${u}`,
+    `KEY=${kt}:${kb}`,
     `fail() { echo "FAIL: $*"; exit 1; }`,
     `[ "$(id -u)" = 0 ] || fail "run this as root"`,
     `if ! id "$U" >/dev/null 2>&1; then`,
@@ -395,16 +405,23 @@ export function installCommand(pub, user = 'dvcmon') {
     `if [ ! -e "$S" ] && [ ! -L "$S" ]; then case "$(stat -c %u%A "$H")" in 0d????-??-?)`,
     `  mkdir -m 700 "$S" && chown -h "$N:$(id -g "$U")" "$S" || fail "could not create $S";; esac; fi`,
     `R=0`,
-    `runuser -u "$U" -- /bin/sh -c '`,
-    `  # everything below runs as the account, not as root`,
-    `  LC_ALL=C; export LC_ALL; H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001"); Y=$(printf "\\002")`,
+    `runuser -u "$U" -- env -i PATH="$PATH" LC_ALL=C /bin/sh -c '`,
+    `  # everything below runs as the account, not as root - and in an empty environment (env -i: no GREP_OPTIONS, locale or shell functions of the root shell)`,
+    `  H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001"); Y=$(printf "\\002")`,
     `  fail() { echo "FAIL: $*"; exit 90; }`,
+    `  # known: of the key lines on stdin, those whose options every sshd (7.4 to 9.x) accepts - each quoted value cut to \\002, command= and from= once at most`,
+    `  O="restrict|(no-)?(port-forwarding|agent-forwarding|x11-forwarding|pty|user-rc)|(command|from|environment|permitopen|tunnel)=$Y"`,
+    `  known() { sed -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g" | grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |`,
+    `    grep -aiv -e "^[^[:blank:]]*command=[^[:blank:]]*command=" -e "^[^[:blank:]]*from=[^[:blank:]]*from="; }`,
     `  # the key line is the first non-empty line after this block (a paste can add empty lines)`,
     `  K=$(sed -n "/[^[:space:]]/{p;q;}"); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
     `  case "$T" in ssh-*|ecdsa-*) ;; *) T=$B; B=$(printf "%s\\n" "$K" | cut -s -d" " -f3);; esac`,
     `  case "$T $B" in ssh-*" AAAA"*|ecdsa-*" AAAA"*) ;; *) T=;; esac`,
     `  [ -n "$T" ] && [ "\${#K}" -lt 16383 ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] ||`,
     `    fail "the key line of this command is not: [options] type key comment (was it edited? no spaces inside options) - copy the command again"`,
+    `  [ "$T:$B" = "$4" ] || fail "the key line of this command does not hold the key this command was made for (the KEY= line at the top) - damaged when pasted? copy the command again"`,
+    `  [ -n "$(printf "%s\\n" "$K" | known)" ] || { X=$(printf "%s\\n" "$K" | cut -d" " -f1 | tr -c "A-Za-z0-9=,.:\\"\\n-" "?" | cut -c1-60)`,
+    `    fail "the key line of this command has options this command cannot check ($X) - a typo? write them like from=\\"10.0.0.1\\",restrict (values in double quotes, a comma between options, no spaces); for an option only some sshd versions accept (expiry-time, permitlisten ...) add the key line by hand"; }`,
     `  command -v awk >/dev/null 2>&1 || fail "awk is missing on this server - add the key line by hand"`,
     `  cd "$H" 2>/dev/null || fail "$U cannot enter $H - check the owner and mode of that directory"`,
     `  [ ! -L "$S" ] && { [ ! -e "$S" ] || [ -d "$S" ]; } || fail "$S is a symlink or not a directory - not handled by this command: add the key line by hand (if it is not there already)"`,
@@ -420,14 +437,12 @@ export function installCommand(pub, user = 'dvcmon') {
     `    # V: the lines that hold this key where sshd reads it - at the start, or after one word of options (each quoted value cut to \\002)`,
     `    V=$(good | sed -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g" |`,
     `      grep -a "^\\([A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$")`,
-    `    O="restrict|(no-)?(port-forwarding|agent-forwarding|x11-forwarding|pty|user-rc)|(command|from|environment|permitopen|tunnel)=$Y"`,
     `    if good | grep -aqxF -- "$K"; then`,
     `      echo "NOTE: this key is already in authorized_keys - nothing added"; A=1`,
-    `    elif printf "%s\\n" "$V" | grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |`,
-    `        grep -aqiv -e "^[^[:blank:]]*command=[^[:blank:]]*command=" -e "^[^[:blank:]]*from=[^[:blank:]]*from="; then`,
+    `    elif [ -n "$(printf "%s\\n" "$V" | known)" ]; then`,
     `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is (if the test from the portal fails, check the options on that line)"; A=1`,
     `    elif [ -n "$V" ]; then X=$(printf "%s\\n" "$V" | sed -n "1{s/[[:blank:]].*//;s/$Y/\\"\\"/g;p;}" | cut -c1-80)`,
-    `      fail "authorized_keys already has this key with options this command cannot check ($X) - a typo, a repeated option, or one not every sshd accepts (cert-authority, principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand"`,
+    `      fail "authorized_keys already has this key with options this command cannot check ($X) - a typo, a repeated option, a cert-authority line, or an option not every sshd accepts (principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand"`,
     `    elif grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then J=1`,
     `    fi`,
     `  fi`,
@@ -454,7 +469,7 @@ export function installCommand(pub, user = 'dvcmon') {
     `  for P in "$H" "$S" "$F"; do case "$(stat -L -c %u%A "$P" 2>/dev/null)" in 0[d-]????-??-?|"$N"[d-]????-??-?) ;; *)`,
     `    echo "FAIL: key is in place, but sshd (StrictModes) refuses it while $P is $(stat -L -c "%U %A" "$P" 2>&1) - it must be owned by $U or root and not writable by group or others"; E=1;; esac; done`,
     `  [ "$E" = 0 ] || exit 90`,
-    `' sh "$H" "$U" "$N" <<'DVC_KEY_LINE' || R=$?`,
+    `' sh "$H" "$U" "$N" "$KEY" <<'DVC_KEY_LINE' || R=$?`,
     line,
     `DVC_KEY_LINE`,
     `[ "$R" = 0 ] || [ "$R" = 90 ] || fail "the key step did not run as $U (exit code $R) - check runuser and /bin/sh on this server"`,
@@ -822,7 +837,7 @@ export function sumEstimates(rows = [], pick) {
 
 /** 노드 키가 설치 명령에 넣을 수 있는 꼴이 아닐 때(installKeyLine 이 null) — 빈 상자 대신 보인다. */
 export const INSTALL_NO_KEY_NOTE = '이 노드의 공개키로는 설치 명령을 만들 수 없습니다 — 넣을 수 있는 키는 ssh-ed25519 · ssh-rsa · ecdsa-sha2-nistp256/384/521 입니다(접속 자동 준비도 같은 규칙입니다).';
-export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 안 되면 그 줄의 옵션 · from= 주소 · command= 를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). ‘… options this command cannot check (…)’ 는 같은 키가 이 명령이 판정할 수 없는 옵션(오타 · 두 번 쓴 옵션 · 서버 판에 따라 받거나 거부하는 옵션)과 함께 있다는 뜻입니다 — 넣지 않고 멈춥니다(제한을 풀지 않습니다). 포탈의 ‘시험’ 이 되면 그대로 두고, 안 되면 그 줄의 옵션을 고치거나 키 줄을 직접 넣으세요. 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘OK’ 는 키 파일과 그 경로(홈 · .ssh · authorized_keys)의 소유 · 권한까지 본 것입니다 — sshd 설정(AllowUsers · AllowGroups · DenyUsers · AuthorizedKeysFile · PubkeyAuthentication · AuthenticationMethods 등)이 막으면 OK 가 나와도 로그인이 거부됩니다: 포탈의 ‘시험’ 이 거부되면 대상 서버에서 root 로 sshd -T 의 그 항목을 확인하세요(‘접속 자동 준비’ 는 이 설정들을 먼저 보고, 막히면 까닭을 알립니다). ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 안 되면 그 줄의 옵션 · from= 주소 · command= 를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). ‘authorized_keys already has this key with options this command cannot check (…)’ 는 같은 키가 이 명령이 판정할 수 없는 옵션(오타 · 두 번 쓴 옵션 · 서버 판에 따라 받거나 거부하는 옵션)과 함께 있다는 뜻입니다 — 넣지 않고 멈춥니다(제한을 풀지 않습니다). 포탈의 ‘시험’ 이 되면 그대로 두고, 안 되면 그 줄의 옵션을 고치거나 키 줄을 직접 넣으세요. ‘the key line of this command …’ 로 시작하는 FAIL 은 붙여 넣은 명령의 키 줄(맨 아래 DVC_KEY_LINE 사이의 한 줄)이 까닭입니다 — 키를 넣기 전에 멈춥니다: ‘… does not hold the key this command was made for’ 는 붙여 넣는 중에 키 글자가 빠지거나 바뀐 것이니(맨 위 KEY= 줄과 다릅니다) 명령을 다시 복사해 붙여 넣고, ‘… has options this command cannot check (…)’ 는 키 줄에 덧붙인 옵션을 판정할 수 없는 것이니(오타 · 따옴표 · 서버 판에 따라 받거나 거부하는 옵션) from="10.0.0.1",restrict 꼴로 고치세요(값은 큰따옴표 · 옵션 사이는 쉼표 · 공백 없이). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이 · 적은 주소가 그 노드에서 나가는 주소와 다르면 OK 가 나와도 로그인이 거부됩니다 — 값이 맞는지는 이 명령이 확인하지 못합니다). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }
