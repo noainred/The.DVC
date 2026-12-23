@@ -55,8 +55,11 @@ const deafToAck = { on: false };
 const sentAcks = [];
 /** 표지 꼴이 틀린 중앙 흉내 — 값이 있으면 응답의 retryTargets[].rq 를 그 값으로 바꾼다. */
 const badRq = { value: undefined };
+/** HTTP 실패 흉내(반증 5회차) — n 번의 동기화를 처리하지 않고 503 으로 답한다(엣지는 답을 받는다 — 연결 실패와 다른 갈래). */
+const failHttp = { n: 0 };
 app.use('/api/central/focus-mon/sync', (req, res, next) => {
   if (noEndpoint.on) return res.status(404).type('html').send('<h1>Not Found</h1>');
+  if (failHttp.n > 0) { failHttp.n -= 1; return res.status(503).json({ ok: false, reason: '시험용 실패' }); }
   for (const x of Array.isArray(req.body?.tests) ? req.body.tests : []) sentTests.push([x?.id, x?.result?.kind, x?.ep]);
   const ack = req.body?.retryAck;
   sentAcks.push(ack && typeof ack === 'object' && !Array.isArray(ack) ? { ...ack } : null);
@@ -217,15 +220,15 @@ test('③ 중앙 라우트 — 엣지 대상도 60초 안 두 번째는 429(남�
  * 엣지 워커 — 같은 프로세스의 중앙(위 app)과 실제로 동기화한다(syncOnce 실호출). 러너의 60초 문은 진짜이고(Date 만 흉내),
  * 연결 시험만 가짜다(실제 SSH 접속을 하지 않게) — 진짜 시험과 같은 규칙: 정지가 있으면 시도하지 않고 ‘거부로 멈춤’, 없으면 한 번 시도.
  */
-function edgeHarness(agent) {
+function edgeHarness(agent, w = worker) {
   const tok = issueAgentToken(agent).token;
-  const saved = { url: config.agent.centralUrl, tok: config.agent.centralToken, name: config.agent.name, test: worker._runnerForTest.test };
+  const saved = { url: config.agent.centralUrl, tok: config.agent.centralToken, name: config.agent.name, test: w._runnerForTest.test };
   config.agent.centralUrl = base; config.agent.centralToken = tok; config.agent.name = agent;
   svc.focusKeys.ensureKey();
   const fp = svc.focusKeys.keyInfo({ fresh: true }).fingerprint;
   const attempts = []; const eps = []; // eps — 로그인을 시도한 접속처(계정@주소) · 순서대로
   const state = { keyInstalled: false };
-  worker._runnerForTest.test = async (t) => {
+  w._runnerForTest.test = async (t) => {
     const dev = authDevOf(t, fp);
     const stop = focusAuthGuard.peekAuthStop(dev);
     if (stop) return { ok: false, kind: 'auth-stopped', error: '키 로그인 거부로 멈춰 있습니다', ms: 0 };
@@ -244,28 +247,28 @@ function edgeHarness(agent) {
     let stuck = 0;
     for (let i = 0; i < 6000; i += 1) {
       await sleep(i === 0 ? 0 : 5); // 방금 끝난 시험의 .then · schedule(0) 이 먼저 돌 틈
-      if (worker._syncingForTest() || worker.diagBody().testsBusy > 0) { stuck = 0; continue; }
-      if (!results || worker._bufForTest().tests.length === 0) return;
+      if (w._syncingForTest() || w.diagBody().testsBusy > 0) { stuck = 0; continue; }
+      if (!results || w._bufForTest().tests.length === 0) return;
       stuck += 1;
-      if (stuck >= 6) { stuck = 0; await worker.syncOnce(); }
+      if (stuck >= 6) { stuck = 0; await w.syncOnce(); }
     }
     assert.fail('워커가 조용해지지 않았다(30초)');
   };
-  const sync = async () => { await settle({ results: false }); const r = await worker.syncOnce(); assert.equal(r?.ok, true, JSON.stringify(r)); await settle(); return r; };
-  const restore = () => { worker.stopFocusMonWorker(); worker._resetForTest(); worker._runnerForTest.test = saved.test; config.agent.centralUrl = saved.url; config.agent.centralToken = saved.tok; config.agent.name = saved.name; };
+  const sync = async () => { await settle({ results: false }); const r = await w.syncOnce(); assert.equal(r?.ok, true, JSON.stringify(r)); await settle(); return r; };
+  const restore = () => { w.stopFocusMonWorker(); w._resetForTest(); w._runnerForTest.test = saved.test; config.agent.centralUrl = saved.url; config.agent.centralToken = saved.tok; config.agent.name = saved.name; };
   /** 중앙이 닿지 않는 동기화 한 번(닫힌 포트) — 실패해야 한다. */
-  const syncDown = async () => { await settle({ results: false }); const u = config.agent.centralUrl; config.agent.centralUrl = 'http://127.0.0.1:9'; try { const r = await worker.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); await settle({ results: false }); return r; } finally { config.agent.centralUrl = u; } };
+  const syncDown = async () => { await settle({ results: false }); const u = config.agent.centralUrl; config.agent.centralUrl = 'http://127.0.0.1:9'; try { const r = await w.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); await settle({ results: false }); return r; } finally { config.agent.centralUrl = u; } };
   /** 중앙은 처리했지만 그 답이 엣지에 닿지 못한 동기화 한 번(반증 3회차). */
   const syncLost = async () => {
     await settle({ results: false });
     dropReply.n = 1;
-    try { const r = await worker.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); assert.equal(dropReply.n, 0, '중앙은 그 동기화를 처리했다'); await settle({ results: false }); return r; } finally { dropReply.n = 0; }
+    try { const r = await w.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); assert.equal(dropReply.n, 0, '중앙은 그 동기화를 처리했다'); await settle({ results: false }); return r; } finally { dropReply.n = 0; }
   };
   /** runner.retry 를 센다(되돌리기는 restore 가). */
-  const realRetry = worker._runnerForTest.retry; const retryCalls = [];
-  worker._runnerForTest.retry = (...args) => { retryCalls.push(String(args[0])); return realRetry.apply(worker._runnerForTest, args); };
+  const realRetry = w._runnerForTest.retry; const retryCalls = [];
+  w._runnerForTest.retry = (...args) => { retryCalls.push(String(args[0])); return realRetry.apply(w._runnerForTest, args); };
   const restore0 = restore;
-  return { fp, attempts, eps, retryCalls, state, sync, syncDown, syncLost, settle, restore: () => { worker._runnerForTest.retry = realRetry; restore0(); }, stopped: (t) => !!focusAuthGuard.peekAuthStop(authDevOf(t, fp)) };
+  return { fp, attempts, eps, retryCalls, state, sync, syncDown, syncLost, settle, restore: () => { w._runnerForTest.retry = realRetry; restore0(); }, stopped: (t) => !!focusAuthGuard.peekAuthStop(authDevOf(t, fp)) };
 }
 
 test('③ 엣지 워커 — 60초 문에 걸린 다시 연결을 버리지 않는다: 미뤘다가 정지를 풀고 시험해 그 결과를 올린다(예전: 거부로 멈춤이 그대로)', async () => {
@@ -830,6 +833,9 @@ test('③ 반증 F4 — 중앙 문의 열쇠는 대상 + 접속처: 계정을 �
 
 /* ── ④ 복사한 키의 주석 ───────────────────────────────────────────────────── */
 /* ── ③ 반증 3회차(확정 1 — 중앙의 답이 엣지에 닿지 못하면 ‘다시 연결’ 이 사라졌다 · 살아남은 변이 M1 · M16 · M17 · N15) ───────────── */
+/** 엣지 프로세스 표지(본문 retryBoot — 반증 5회차 확정 A) — 중앙을 직접 부르는 시험이 쓰는 값. 워커를 거치는 시험은 워커가 만든 값을 싣는다. */
+const BOOT = 'b00b00b00b00';
+const BOOT2 = 'b00b00b00b02';
 test('③ 반증 3회차 — 중앙 대기열: 엣지가 받았다고 알릴 때까지 지우지 않는다 · 같은 엣지 · 같은 표지만 지운다 · 5분 시한 · 옛 엣지는 꺼내면 지운다', () => {
   const A = 'edge-q1';
   store.requestEdgeRetry('q-t1', 'Edge-Q1', T0);
@@ -924,38 +930,38 @@ test('③ 반증 3회차 — 동기화 처리: 옛 엣지(알림 칸 없음)에�
     assert.deepEqual(out.retries, [t.id]); assert.deepEqual(out.retryTargets, [ep], '옛 엣지에게는 표지(rq)를 싣지 않는다');
     out = EDGE.handleEdgeSync('edge-k2', { v: 1 }, T0 + 2 * SEC);
     assert.deepEqual(out.retries, [], '다시 보내지 않는다 — 옛 엣지는 받을 때마다 다시 로그인한다'); assert.deepEqual(out.retryTargets, []);
-    // 칸이 객체가 아니면(배열 · 글자 · 수 · null) 옛 엣지로 다룬다
+    // 칸이 객체가 아니면(배열 · 글자 · 수 · null) 옛 엣지로 다룬다(프로세스 표지가 있어도)
     for (const bad of [[], 'x', 1, null]) {
       store.requestEdgeRetry(t.id, 'edge-k2', T0);
-      assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: bad }, T0 + SEC).retries, [t.id]);
+      assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: bad }, T0 + SEC).retries, [t.id]);
       assert.deepEqual(queueOf('edge-k2'), [], JSON.stringify(bad));
     }
     // 알릴 줄 아는 엣지 — 칸이 비어 있어도. 알릴 때까지 다시 싣는다(같은 표지)
     store.requestEdgeRetry(t.id, 'edge-k2', T0);
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: {} }, T0 + SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + SEC);
     assert.deepEqual(out.retries, [t.id]);
     const rq = out.retryTargets[0].rq;
     assert.match(rq, /^[a-f0-9]{12}$/); assert.deepEqual(out.retryTargets, [{ ...ep, rq }]);
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: {} }, T0 + 2 * SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 2 * SEC);
     assert.deepEqual(out.retries, [t.id], '알리지 않았으면 다시 싣는다(예전: 첫 응답이 유실되면 요청이 사라졌다)'); assert.equal(out.retryTargets[0].rq, rq);
     // 다른 엣지가 맡은 대상의 요청은 알림으로 지우지 못한다(그 엣지의 대기열에도 넣지 않는다)
     store.requestEdgeRetry(other.id, 'edge-k3', T0);
     const rqOther = queueOf('edge-k3')[0].rq;
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: { [other.id]: rqOther } }, T0 + 3 * SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: { [other.id]: rqOther } }, T0 + 3 * SEC);
     assert.equal(queueOf('edge-k3').length, 1, '다른 엣지의 요청은 그대로'); assert.deepEqual(out.retries, [t.id], '남의 요청은 받지 않는다');
     // 틀린 표지로는 지우지 못하고 · 맞는 표지면 지운다
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: { [t.id]: 'aaaaaaaaaaaa' } }, T0 + 4 * SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: { [t.id]: 'aaaaaaaaaaaa' } }, T0 + 4 * SEC);
     assert.deepEqual(out.retries, [t.id]);
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: { [t.id]: rq } }, T0 + 5 * SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: { [t.id]: rq } }, T0 + 5 * SEC);
     assert.deepEqual(out.retries, [], '받았다고 알렸다'); assert.deepEqual(queueOf('edge-k2'), []);
     // 이 엣지가 맡지 않은 대상 앞으로 들어온 요청은 싣지 않고 지운다(담당 노드를 옮긴 뒤)
     store.requestEdgeRetry(other.id, 'edge-k2', T0);
-    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: {} }, T0 + 6 * SEC);
+    out = EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 6 * SEC);
     assert.deepEqual(out.retries, []); assert.deepEqual(queueOf('edge-k2'), []);
     // 5분 시한 — 그 안에 닿지 못한 요청은 버린다
     store.requestEdgeRetry(t.id, 'edge-k2', T0);
-    assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: {} }, T0 + store.EDGE_RETRY_TTL_MS - SEC).retries, [t.id]);
-    assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryAck: {} }, T0 + store.EDGE_RETRY_TTL_MS).retries, []);
+    assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + store.EDGE_RETRY_TTL_MS - SEC).retries, [t.id]);
+    assert.deepEqual(EDGE.handleEdgeSync('edge-k2', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + store.EDGE_RETRY_TTL_MS).retries, []);
     assert.deepEqual(queueOf('edge-k2'), []);
   } finally { mock.timers.reset(); }
 });
@@ -969,22 +975,22 @@ test('③ 반증 3회차 — 다시 싣는 요청은 그 응답에 같이 실었
     const ids = (x) => x.map((y) => y.id).sort();
     // a: 시험이 먼저(다른 응답으로) 갔다 · 그 뒤에 다시 연결만 눌렀다
     store.requestEdgeTest(a.id, 'edge-k4', T0);
-    let out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0);
+    let out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0);
     assert.deepEqual(ids(out.tests), [a.id]);
     store.requestEdgeRetry(a.id, 'edge-k4', T0 + SEC);
     // b: 다시 연결과 시험이 같은 응답으로 간다
     store.requestEdgeRetry(b.id, 'edge-k4', T0 + SEC); store.requestEdgeTest(b.id, 'edge-k4', T0 + SEC);
-    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0 + 2 * SEC);   // 이 응답이 엣지에 닿지 못했다
+    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 2 * SEC);   // 이 응답이 엣지에 닿지 못했다
     assert.deepEqual([...out.retries].sort(), [a.id, b.id].sort()); assert.deepEqual(ids(out.tests), [b.id]);
-    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0 + 4 * SEC);   // 알림 없이 온 다음 동기화
+    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 4 * SEC);   // 알림 없이 온 다음 동기화
     assert.deepEqual([...out.retries].sort(), [a.id, b.id].sort(), '둘 다 다시 싣는다');
     assert.deepEqual(ids(out.tests), [b.id], 'b 의 시험만 60초를 기다리지 않고 다시 · a 의 시험은 그대로(다시 주면 클릭 한 번에 로그인이 두 번 될 수 있다)');
     // 또 유실 — 다시 실을 때마다 같이 실은 시험을 따라 보낸다
-    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0 + 6 * SEC);
+    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 6 * SEC);
     assert.deepEqual(ids(out.tests), [b.id]);
     // 알림이 오면 더는 싣지 않고 시험도 다시 주지 않는다
     const acks = Object.fromEntries(out.retryTargets.map((x) => [x.id, x.rq]));
-    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: acks }, T0 + 8 * SEC);
+    out = EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: acks }, T0 + 8 * SEC);
     assert.deepEqual(out.retries, []); assert.deepEqual(out.tests, []);
     // 옛 엣지에게는 시험을 따라 보내지 않는다(다시 싣는 것 자체가 없다)
     store.requestEdgeRetry(b.id, 'edge-k4', T0 + 30 * SEC); store.requestEdgeTest(b.id, 'edge-k4', T0 + 30 * SEC);
@@ -993,8 +999,8 @@ test('③ 반증 3회차 — 다시 싣는 요청은 그 응답에 같이 실었
     out = EDGE.handleEdgeSync('edge-k4', { v: 1 }, T0 + 33 * SEC);
     assert.deepEqual(out.retries, []); assert.deepEqual(out.tests, [], '시험은 예전처럼 60초 뒤에');
     // 60초가 지나면 결과가 없는 시험은 예전 규칙대로 다시 간다(a 는 T0 에 · b 는 T0+31초에 배달)
-    assert.deepEqual(ids(EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0 + 61 * SEC).tests), [a.id]);
-    assert.deepEqual(ids(EDGE.handleEdgeSync('edge-k4', { v: 1, retryAck: {} }, T0 + 91 * SEC).tests), [b.id]);
+    assert.deepEqual(ids(EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 61 * SEC).tests), [a.id]);
+    assert.deepEqual(ids(EDGE.handleEdgeSync('edge-k4', { v: 1, retryBoot: BOOT, retryAck: {} }, T0 + 91 * SEC).tests), [b.id]);
   } finally { mock.timers.reset(); }
 });
 
@@ -1103,6 +1109,184 @@ test('③ 반증 3회차 — 엣지의 기억: 알림을 싣고 간 동기화의
       assert.deepEqual(sentAcks.at(-1), {}, '알리지 않는다');
     }
   } finally { badRq.value = undefined; h.restore(); mock.timers.reset(); }
+});
+
+/* ── ③ 반증 5회차(확정 A — 받아 실행한 뒤 알리기 전에 엣지가 다시 시작하면 같은 요청을 한 번 더 했다 · 살아남은 변이 D7a · D7b · B7) ───────────── */
+test('③ 반증 5회차(확정 A) — 중앙 대기열: 다시 싣는 것은 처음 실어 보낸 프로세스에게만 · 다른 표지가 물으면 지우고 알린다 · 아직 싣지 않은 것은 누구에게나 · 옛 엣지 갈래도 이미 실은 것은 넘기지 않는다', () => {
+  const A = 'edge-qb'; const all = () => true;
+  const lost = []; const onLost = (id) => lost.push(id);
+  assert.match(BOOT, store.EDGE_RETRY_BOOT_RE); assert.match(worker._retryBootForTest(), store.EDGE_RETRY_BOOT_RE, '워커가 만드는 표지의 꼴 = 중앙이 받는 꼴');
+  // 시험의 ‘다시 시작’ 흉내(_resetForTest)는 프로세스 표지도 새로 만든다 — 안 바꾸면 그 흉내로 짠 시험은 재시작을 보지 못한다(변이 검증에서 살아남아 고정)
+  { const b0 = worker._retryBootForTest(); worker._resetForTest(); assert.notEqual(worker._retryBootForTest(), b0); assert.match(worker._retryBootForTest(), store.EDGE_RETRY_BOOT_RE); }
+  store.requestEdgeRetry('qb-1', A, T0);
+  assert.equal(queueOf(A)[0].boot, '', '아직 싣지 않았다');
+  // 처음 싣는다 — 받아 간 프로세스의 표지를 적는다
+  let p = store.pendingEdgeRetries(A, T0 + SEC, all, BOOT, onLost);
+  assert.equal(p.length, 1); assert.equal(p[0].again, false); assert.equal(queueOf(A)[0].boot, BOOT);
+  // 같은 프로세스가 다시 물으면(응답 유실) 다시 싣는다 — 몇 번이든
+  for (let i = 2; i <= 4; i += 1) { p = store.pendingEdgeRetries(A, T0 + i * SEC, all, BOOT, onLost); assert.equal(p.length, 1); assert.equal(p[0].again, true); }
+  assert.deepEqual(lost, []);
+  // 다른 프로세스(다시 시작한 엣지)가 물으면 싣지 않고 지운다 — 알린다(예전: 다시 실어 새 프로세스가 한 번 더 했다 · 로그인 2 → 4회)
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 5 * SEC, all, BOOT2, onLost), []);
+  assert.deepEqual(lost, ['qb-1']); assert.deepEqual(queueOf(A), []);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 6 * SEC, all, BOOT, onLost), [], '앞 프로세스가 돌아와도(같은 이름의 엣지가 둘) 남은 것이 없다');
+  // 아직 싣지 않은 요청은 어느 프로세스에게나 처음 싣는다 — 그 뒤로는 그 프로세스에게만
+  store.requestEdgeRetry('qb-2', A, T0 + 7 * SEC);
+  p = store.pendingEdgeRetries(A, T0 + 8 * SEC, all, BOOT2, onLost);
+  assert.equal(p.length, 1); assert.equal(p[0].again, false); assert.deepEqual(lost, ['qb-1']);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 9 * SEC, all, BOOT, onLost), []); assert.deepEqual(lost, ['qb-1', 'qb-2']);
+  // 한 엣지의 요청 여럿 — 이미 실은 것만 지우고 새 것은 싣는다
+  store.requestEdgeRetry('qb-3', A, T0 + 10 * SEC);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 11 * SEC, all, BOOT, onLost).map((x) => x.id), ['qb-3']);
+  store.requestEdgeRetry('qb-4', A, T0 + 12 * SEC);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 13 * SEC, all, BOOT2, onLost).map((x) => x.id), ['qb-4'], '새 요청은 새 프로세스가 받는다');
+  assert.deepEqual(lost, ['qb-1', 'qb-2', 'qb-3']); assert.deepEqual(queueOf(A).map((x) => [x.id, x.boot]), [['qb-4', BOOT2]]);
+  // 받았다는 알림은 그 엣지 · 그 표지(rq)면 지운다 — 프로세스 표지와는 상관없다
+  assert.equal(store.ackEdgeRetries(A, new Map([['qb-4', queueOf(A)[0].rq]])), 1);
+  // 다른 엣지의 프로세스 표지는 이 엣지의 요청과 상관없다(엣지마다 따로)
+  store.requestEdgeRetry('qb-5', A, T0 + 14 * SEC);
+  store.pendingEdgeRetries(A, T0 + 15 * SEC, all, BOOT, onLost);
+  assert.deepEqual(store.pendingEdgeRetries('edge-qz', T0 + 16 * SEC, all, BOOT2, onLost), []); assert.equal(queueOf(A).length, 1);
+  // 시한이 지난 것 · 더는 맡지 않는 것은 예전처럼 조용히 지운다(‘알 수 없어 지웠다’ 로 세지 않는다)
+  const before = lost.length;
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 14 * SEC + store.EDGE_RETRY_TTL_MS, all, BOOT2, onLost), []); assert.equal(lost.length, before); assert.deepEqual(queueOf(A), []);
+  store.requestEdgeRetry('qb-6', A, T0); store.pendingEdgeRetries(A, T0 + SEC, all, BOOT, onLost);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 2 * SEC, () => false, BOOT2, onLost), []); assert.equal(lost.length, before); assert.deepEqual(queueOf(A), []);
+  // 옛 엣지 갈래 — 알림 방식으로 이미 실은 것은 넘기지 않고 지운다(알린다) · 싣지 않은 것은 예전 그대로 넘긴다 · 시한이 지난 것은 조용히
+  store.requestEdgeRetry('qb-7', A, T0); store.pendingEdgeRetries(A, T0 + SEC, all, BOOT, onLost);
+  store.requestEdgeRetry('qb-8', A, T0 + 2 * SEC);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 + 3 * SEC, onLost), ['qb-8']);
+  assert.deepEqual(lost.slice(before), ['qb-7']); assert.deepEqual(queueOf(A), []);
+  store.requestEdgeRetry('qb-9', A, T0); store.pendingEdgeRetries(A, T0 + SEC, all, BOOT, onLost);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 + store.EDGE_RETRY_TTL_MS, onLost), []); assert.deepEqual(lost.slice(before), ['qb-7'], '시한이 지난 것은 세지 않는다');
+  // 알림 함수를 주지 않아도 된다(기본값)
+  store.requestEdgeRetry('qb-10', A, T0); store.pendingEdgeRetries(A, T0 + SEC, all, BOOT);
+  assert.deepEqual(store.pendingEdgeRetries(A, T0 + 2 * SEC, all, BOOT2), []);
+  store.requestEdgeRetry('qb-11', A, T0); store.pendingEdgeRetries(A, T0 + SEC, all, BOOT);
+  assert.deepEqual(store.takeEdgeRetries(A, T0 + 2 * SEC), []); assert.deepEqual(queueOf(A), []);
+});
+
+test('③ 반증 5회차(확정 A) — 동기화 처리: 프로세스 표지(retryBoot)가 있어야 알릴 줄 아는 엣지 · 다시 시작한 엣지에는 이미 보낸 것을 다시 보내지 않고 콘솔에 남긴다 · 같이 보낸 시험은 예전 규칙대로', () => {
+  reset();
+  mock.timers.enable({ apis: ['Date'], now: T0 });
+  const warn = mock.method(console, 'warn', () => {});
+  const lostWarns = () => warn.mock.calls.map((c) => String(c.arguments[0])).filter((m) => m.includes('다시 보내지 않고 지웠습니다'));
+  try {
+    const t = edgeTarget('LOGIN-BOOT-S', '10.52.4.21', 'edge-b2');
+    const ids = (x) => x.map((y) => y.id);
+    // 표지가 없거나 꼴이 틀리면(중앙이 만드는 표지와 같은 꼴 — hex 12자) 옛 엣지로 다룬다: 한 번 싣고 지운다 · rq 를 싣지 않는다
+    for (const bad of [undefined, '', 'abc', 'B00B00B00B00', 'g00g00g00g00', `${BOOT}0`, `${BOOT}\n`, ` ${BOOT}`, 12, null, true, {}, [BOOT]]) {
+      store.requestEdgeRetry(t.id, 'edge-b2', T0);
+      const out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, ...(bad === undefined ? {} : { retryBoot: bad }) }, T0 + SEC);
+      assert.deepEqual(out.retries, [t.id], JSON.stringify(bad)); assert.equal('rq' in out.retryTargets[0], false, `표지 없는 엣지에는 rq 를 싣지 않는다(${JSON.stringify(bad)})`);
+      assert.deepEqual(queueOf('edge-b2'), [], `다시 보내지 않는다(${JSON.stringify(bad)})`);
+    }
+    assert.deepEqual(lostWarns(), []);
+    // 받아 간 프로세스와 같은 표지면 다시 싣는다(응답 유실) · 다른 표지(다시 시작한 엣지)면 싣지 않고 지운다
+    store.requestEdgeRetry(t.id, 'edge-b2', T0); store.requestEdgeTest(t.id, 'edge-b2', T0);
+    let out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT }, T0 + SEC);
+    assert.deepEqual(out.retries, [t.id]); assert.match(out.retryTargets[0].rq, store.EDGE_RETRY_RQ_RE); assert.deepEqual(ids(out.tests), [t.id]);
+    out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT }, T0 + 2 * SEC);
+    assert.deepEqual(out.retries, [t.id], '같은 프로세스 — 다시 싣는다'); assert.deepEqual(ids(out.tests), [t.id], '같이 실었던 시험도');
+    assert.deepEqual(lostWarns(), []);
+    out = EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 3 * SEC);
+    assert.deepEqual(out.retries, [], '다시 시작한 엣지 — 앞 프로세스가 실행했는지 알 수 없다'); assert.deepEqual(out.retryTargets, []); assert.deepEqual(queueOf('edge-b2'), []);
+    assert.deepEqual(out.tests, [], '같이 보낸 시험을 따라 보내지 않는다(새 로그인을 만들지 않는다)');
+    assert.equal(lostWarns().length, 1);
+    assert.match(lostWarns()[0], /^\[focusmon\] 엣지 edge-b2 에 이미 보낸 ‘다시 연결’ 1건을 다시 보내지 않고 지웠습니다/);
+    assert.match(lostWarns()[0], /다시 시작했거나\(또는 같은 이름의 엣지가 둘\) 옛 판으로 바뀌어/, '까닭을 하나로 단정하지 않는다');
+    // 시험은 예전 규칙대로 60초 뒤에 다시 간다(결과가 없을 때) — 지금 상태(거부로 멈춤)를 화면에 보여 준다
+    assert.deepEqual(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 61 * SEC).tests, []);
+    assert.deepEqual(ids(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 62 * SEC).tests), [t.id]);
+    assert.equal(lostWarns().length, 1, '지울 것이 없으면 남기지 않는다');
+    // 옛 판으로 바뀌어 돌아온 엣지(표지 없음)에도 이미 보낸 것은 넘기지 않는다
+    store.requestEdgeRetry(t.id, 'edge-b2', T0 + 70 * SEC);
+    assert.deepEqual(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 71 * SEC).retries, [t.id]);
+    out = EDGE.handleEdgeSync('edge-b2', { v: 1 }, T0 + 72 * SEC);
+    assert.deepEqual(out.retries, []); assert.deepEqual(queueOf('edge-b2'), []); assert.equal(lostWarns().length, 2);
+    // 두 건이면 한 줄에 수로
+    const t2 = edgeTarget('LOGIN-BOOT-S2', '10.52.4.22', 'edge-b2');
+    store.requestEdgeRetry(t.id, 'edge-b2', T0 + 80 * SEC); store.requestEdgeRetry(t2.id, 'edge-b2', T0 + 80 * SEC);
+    assert.equal(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT }, T0 + 81 * SEC).retries.length, 2);
+    assert.deepEqual(EDGE.handleEdgeSync('edge-b2', { v: 1, retryAck: {}, retryBoot: BOOT2 }, T0 + 82 * SEC).retries, []);
+    assert.equal(lostWarns().length, 3); assert.match(lostWarns()[2], /‘다시 연결’ 2건을/);
+    // 반증 5회차 B7: 옛 엣지 갈래 — 그 엣지가 더는 맡지 않는 대상(삭제 · 다른 노드로 옮김)의 요청이 남아 있어도 처리에 실패하지 않는다(싣지 않고 지운다)
+    store.requestEdgeRetry('fm-gone-0000001', 'edge-b2', T0 + 90 * SEC);
+    out = EDGE.handleEdgeSync('edge-b2', { v: 1 }, T0 + 91 * SEC);
+    assert.equal(out.ok, true); assert.deepEqual(out.retries, []); assert.deepEqual(out.retryTargets, []); assert.deepEqual(queueOf('edge-b2'), []);
+  } finally { warn.mock.restore(); mock.timers.reset(); }
+});
+
+test('③ 반증 5회차(확정 A) — 받아 실행한 뒤 알리기 전에 엣지가 다시 시작해도 같은 요청을 한 번 더 하지 않는다(예전: 새 프로세스가 다시 받아 로그인 2 → 4회) · 그 뒤 사람이 다시 누르면 된다', async () => {
+  reset();
+  mock.timers.enable({ apis: ['Date'], now: T0 });
+  const warn = mock.method(console, 'warn', () => {});
+  const t = edgeTarget('LOGIN-BOOT-1', '10.52.4.11', 'edge-b1');
+  const h = edgeHarness('edge-b1');
+  let h2 = null;
+  try {
+    // 1) 엣지가 요청을 받아 실행했다(키 없음 — 거부 · 정지). 받았다는 알림은 중앙에 닿지 못한다(그사이 중앙은 같은 요청을 계속 다시 싣고, 엣지는 건너뛴다)
+    deafToAck.on = true;
+    const r = await call('POST', `/api/tools/focus-mon/targets/${t.id}/retry`, {});
+    assert.equal(r.status, 200, r.text);
+    await h.sync(); await h.sync();
+    assert.equal(h.retryCalls.length, 1); assert.equal(h.attempts.length, 1, '시험 한 번(거부)'); assert.equal(h.stopped(t), true);
+    const q = queueOf('edge-b1');
+    assert.equal(q.length, 1, '알림을 받지 못한 중앙은 아직 들고 있다'); assert.ok(q[0].sent >= 2); assert.equal(q[0].boot, worker._retryBootForTest());
+    assert.deepEqual(worker._retrySeenForTest(), [{ id: t.id, rq: q[0].rq }]);
+    // 2) 엣지가 끝났다 다시 뜬다 — 새 프로세스: 받은 표지의 기억 · 러너의 60초 문이 없다(둘 다 메모리) · 프로세스 표지가 다르다. 인증 정지는 파일이라 남는다
+    worker.stopFocusMonWorker();
+    const worker2 = await import('../src/agent/focusMonWorker.js?restart=boot-1');
+    assert.notEqual(worker2._retryBootForTest(), worker._retryBootForTest()); assert.deepEqual(worker2._retrySeenForTest(), []);
+    h2 = edgeHarness('edge-b1', worker2);
+    deafToAck.on = false;
+    await h2.sync(); await h2.sync();
+    assert.equal(h2.retryCalls.length, 0, '새 프로세스는 그 요청을 받지 않는다 — 앞 프로세스가 이미 했다');
+    assert.equal(h2.attempts.length, 0, '새 로그인 없음'); assert.equal(h.attempts.length, 1); assert.equal(h2.stopped(t), true);
+    assert.deepEqual(queueOf('edge-b1'), [], '중앙은 지웠다'); assert.equal(worker2._retryWaitForTest().length, 0);
+    assert.equal(warn.mock.calls.map((c) => String(c.arguments[0])).filter((m) => m.includes('edge-b1 에 이미 보낸 ‘다시 연결’ 1건을 다시 보내지 않고 지웠습니다')).length, 1, '중앙 콘솔에 남긴다');
+    // 3) 사람이 다시 누르면(문이 열린 뒤 — 키를 넣었다) 새 프로세스가 한 번 한다
+    h2.state.keyInstalled = true;
+    mock.timers.setTime(T0 + 61 * SEC);
+    assert.equal((await call('POST', `/api/tools/focus-mon/targets/${t.id}/retry`, {})).status, 200);
+    await h2.sync(); await h2.sync();
+    assert.equal(h2.retryCalls.length, 1); assert.equal(h2.attempts.length, 1); assert.equal(h2.stopped(t), false);
+    assert.equal(store.testOf(t.id).result?.kind, 'ok', JSON.stringify(store.testOf(t.id)));
+    assert.deepEqual(queueOf('edge-b1'), []); assert.deepEqual(worker2._retrySeenForTest(), []);
+  } finally { deafToAck.on = false; if (h2) h2.restore(); h.restore(); warn.mock.restore(); mock.timers.reset(); }
+});
+
+test('③ 반증 5회차(D7a · D7b) — 엣지의 ‘받은 표지’ 기억은 실패한 동기화(연결 실패 · HTTP 실패)에서 지워지지 않는다 — 잊으면 중앙이 다시 보낸 같은 요청을 한 번 더 한다', async () => {
+  reset();
+  mock.timers.enable({ apis: ['Date'], now: T0 });
+  const t = edgeTarget('LOGIN-ACK-3', '10.52.3.51', 'edge-k6');
+  const h = edgeHarness('edge-k6');
+  try {
+    deafToAck.on = true;   // 받았다는 알림이 중앙에 닿지 못한다 → 중앙은 같은 요청을 계속 다시 싣는다
+    store.requestEdgeRetry(t.id, 'edge-k6');
+    await h.sync();
+    assert.equal(h.retryCalls.length, 1);
+    const seen = worker._retrySeenForTest();
+    assert.deepEqual(seen, [{ id: t.id, rq: queueOf('edge-k6')[0].rq }]);
+    // 연결 실패(예외 갈래)
+    await h.syncDown();
+    assert.deepEqual(worker._retrySeenForTest(), seen, '연결 실패 — 기억은 그대로');
+    // HTTP 실패(503 — 답은 받았다 · 다른 갈래)
+    await h.settle({ results: false });
+    failHttp.n = 1;
+    const bad = await worker.syncOnce();
+    assert.equal(bad?.ok, false); assert.equal(bad.status, 503); assert.equal(failHttp.n, 0, '그 동기화가 503 을 받았다');
+    await h.settle({ results: false });
+    assert.deepEqual(worker._retrySeenForTest(), seen, 'HTTP 실패 — 기억은 그대로');
+    // 그 뒤 중앙이 같은 요청을 다시 보내와도 두 번 하지 않는다 · 미루지도 않는다
+    await h.sync(); await h.sync();
+    assert.equal(h.retryCalls.length, 1, '같은 표지는 러너에 넘기지 않는다'); assert.equal(worker._retryWaitForTest().length, 0);
+    assert.ok(queueOf('edge-k6')[0].sent >= 3);
+    // 알림이 닿으면 양쪽 다 지운다
+    deafToAck.on = false;
+    await h.sync(); await h.sync();
+    assert.deepEqual(queueOf('edge-k6'), []); assert.deepEqual(worker._retrySeenForTest(), []); assert.equal(h.retryCalls.length, 1);
+  } finally { deafToAck.on = false; failHttp.n = 0; h.restore(); mock.timers.reset(); }
 });
 
 const BLOB = 'AAAAC3NzaC1lZDI1NTE5AAAAIMAk2Lxi5YNyB4sH7jV4nJGJiWlU4HAy6+YojtTxQLC3';

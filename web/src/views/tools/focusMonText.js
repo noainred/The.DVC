@@ -323,23 +323,35 @@ export function installKeyLine(pub) {
  *    홈이 **root 소유이고 그룹 · 다른 사용자가 못 쓰는** 디렉터리이며 .ssh 가 없을 때만 root 가 만든다(그 홈 안의 이름은 root 만 바꿀 수 있어 검사와 mkdir · chown 사이에
  *    끼어들 길이 없다 · mkdir 는 이미 있으면 실패 · chown -h 는 심링크를 따라가지 않는다 — 예전 명령으로 되던 서버가 안 되지 않게 · 반증 1-3). 그 밖의 홈은 그 계정이 만든다.
  *  · 소유 비교는 **숫자 uid**(반증 1-2 — 이름으로 견주면 uid 를 같이 쓰는 계정은 영원히 막혔다) · 실패하면 그 뒤에 까닭을 가려 알린다(미리 보지 않는다 — 검사와 쓰기 사이가 없다).
- *  · 안쪽(그 계정 권한)의 순서 — **5판**(반증 4회차: 4판의 ‘이미 있음’ 판정이 OpenSSH 7.4 의 읽기와 달랐고 · root 쪽 확인이 서버가 보는 것과 달랐다 → **판정 · 쓰기 · 확인을 모두 안쪽에서** 하게 다시 짰다.
- *    부분 수정이 네 번 새 결함을 냈다 — 기준을 ‘sshd 가 실제로 하는 일’ 하나로 맞췄다: 그 계정 권한으로 · 심링크를 따라가서 · 7.4 의 줄 읽기대로):
- *    ① **그 계정 것이면 권한부터 맞춘다**(.ssh 700 → 그 **뒤에** 키 파일의 꼴을 본다 → 키 파일 600). 닫힌(000) .ssh 안의 심링크 · FIFO 를 못 보고 지나치지 않는다(반증 4-6).
+ *  · 안쪽(그 계정 권한)의 순서 — **6판**. 5판(반증 4회차)에서 **판정 · 쓰기 · 확인을 모두 안쪽에서** 하고 기준을 ‘sshd 가 실제로 하는 일’ 하나로 맞췄다(그 계정 권한으로 · 심링크를 따라가서 ·
+ *    가장 오래된 읽기 = OpenSSH 7.4 대로). 6판(반증 5회차)은 그 기준은 두고 틀린 곳을 고쳤다 — 5판은 ⓐ 붙여 넣을 때 키 줄 앞에 빈 줄이 끼면 키 파일의 빈 줄을 ‘같은 줄’ 로 보아
+ *    넣지 않고 OK 라고 했고(5-1 — 4판부터 있던 거짓 OK) ⓑ 서버가 버리는 옵션 줄(오타 · cert-authority)을 ‘있음’ 이라고 했다(5-5). ‘이미 있음’ 판정은 이제 **실제 sshd 두 판(7.4 · 9.6)의
+ *    로그인 결과와 표로 대조한다**(옵션 꼴 · 겹침 · 값 · 무작위 조합 — 표와 남긴 것은 docs/rules/focusmon.md ‘6판’):
+ *    ① **키 줄부터 읽는다 — 아무것도 바꾸기 전에**: 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
+ *       거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7). 줄은 16,383 바이트 미만(그보다 길면 7.4 가 통째로 버린다) · 종류 · 블롭은 정규식에 넣기 전에
+ *       글자를 본다. 꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다 — **권한도 바꾸지 않는다**. awk 가 없는 서버도 여기서 멈춘다.
+ *    ② **그 계정 것이면 권한을 맞춘다**(.ssh 700 → 그 **뒤에** 키 파일의 꼴을 본다 → 키 파일 600). 닫힌(000) .ssh 안의 심링크 · FIFO 를 못 보고 지나치지 않는다(반증 4-6).
  *       남의 것이면 조용히 실패하고 표시(D)만 남긴다. 읽기 전용(400) · 권한 없는(000) 자기 파일이 여기서 고쳐진다.
- *    ② **키 줄을 읽는다 — 종류를 이름으로 찾는다**(첫 칸이 ssh-* · ecdsa-* 면 거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7).
- *       꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다(예전: ‘쓰지 못했다 — 읽기 전용 · 디스크 가득’ 이라고 했다). 종류 · 블롭은 정규식에 넣기 전에 글자를 본다.
- *    ③ **‘이미 있음’ 은 서버(sshd)가 그 키를 읽는 줄에 있을 때만 — 가장 오래된 읽기(OpenSSH 7.4 = RHEL 7.8) 기준**:
- *       · 같은 줄이 통째로 있거나, 줄 맨 앞 · **쓸 수 있는 글자로만 된** 옵션 한 덩이 바로 뒤에 `종류␠블롭` 이 **공백 한 칸**으로 있고 블롭 뒤가 공백이나 줄 끝일 때.
- *         7.6 까지는 종류와 블롭을 공백 한 칸으로만 가른다 — 탭 · 공백 둘은 그 줄을 키로 읽지 못한다(반증 4-1 · 실제 7.4 로 확인: 4판은 NOTE + OK 인데 로그인 거부).
- *         옵션 덩이를 `[A-Za-z0-9=,-]` 로 좁혀 BOM 이 붙은 줄 · 닫는 따옴표가 빠진 옵션도 ‘없는 것’ 이 된다(따옴표 안의 공백과 \" 는 옵션의 일부 — 먼저 지운다).
- *       · **NUL 이 든 줄은 없는 것**이고, 7.7 까지(fgets 로 읽는다)는 줄 가운데에 NUL 이 있으면 **그 다음 줄까지** 버린다(맨 앞이 NUL 인 줄은 그 줄만) — `good()` 이 그대로 흉내 낸다
- *         (실제 7.4 로 확인: NUL 줄 바로 뒤의 온전한 키 줄로는 로그인이 거부됐다). 7.8 부터(getline)는 그 줄만 NUL 에서 끊어 읽는다 — 양쪽에서 다 읽히는 줄만 ‘있음’ 이다.
- *       · 블롭이 **줄의 다른 자리**에만 있으면(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션) 없는 것이다 — 온전한 줄을 넣고 NOTE 로 알린다.
- *       다른 옵션 · 주석으로 ‘있는’ 줄은 그대로 둔다(주소 제한 줄 옆에 제한 없는 줄을 더 넣지 않는다 — 반증 1-5).
- *    ④ **넣어야 하는데 ①이 실패했으면(남의 것) 쓰기 전에 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다. 소유(숫자 uid)를 **그 자리에서** 보고 까닭을 말한다.
+ *    ③ **‘이미 있음’ 은 모든 sshd(7.4 ~ 9.x)가 그 키로 읽는 줄에 있을 때만**:
+ *       · `good()` = 어느 sshd 나 읽는 줄 — **NUL 이 든 줄 · 그 바로 다음 줄 · 16,383 바이트 이상인 줄**을 뺀다. 7.7 까지는 fgets(16KB 버퍼)로 읽어 NUL 줄의 다음 줄까지 버리는 일이 있고
+ *         긴 줄은 통째로 버린다(5-2). 5판은 ‘맨 앞이 NUL 인 줄은 그 줄만 버린다’ 고 흉내 냈는데 버퍼보다 긴 줄에서는 틀렸다(실제 7.4 로 확인) — 흉내 대신 보수적으로 센다
+ *         (세지 않은 줄에만 있던 키는 빈 줄 뒤에 한 줄 더 들어간다). NUL 은 \001 로 바꿔 본다 — 진짜 \001 · \002 바이트는 \003 으로 옮겨 두 표지와 겹치지 않는다(5-6).
+ *       · 같은 줄이 통째로 있거나, 줄 맨 앞 · 옵션 한 덩이 바로 뒤에 `종류␠블롭` 이 **공백 한 칸**으로 있고 블롭 뒤가 공백이나 줄 끝일 때. 7.6 까지는 종류와 블롭을 공백 한 칸으로만
+ *         가른다 — 탭 · 공백 둘은 그 줄을 키로 읽지 못한다(반증 4-1 · 실제 7.4 로 확인).
+ *       · 옵션 덩이는 **세 갈래**다. 값(`="…"`)은 \002 하나로 줄이고 `\"` 는 \001 로 남긴 뒤 본다(따옴표 안의 공백과 \" 는 옵션의 일부 — sshd 와 같은 읽기):
+ *         ㉠ 7.4 부터 9.x 까지 **모든 sshd 가 아는 옵션**의 쉼표 목록(이름 대소문자 무시 · 쉼표 사이가 비어도 된다 — sshd 와 같다)이고 command= · from= 이 한 번씩뿐 → **그대로 둔다**
+ *            (NOTE + OK — 주소 제한 줄 옆에 제한 없는 줄을 더 넣지 않는다 · 반증 1-5).
+ *         ㉡ 옵션 글자로만 됐는데 ㉠이 아닌 것 — 오타 · 모르는 옵션 · cert-authority · principals=(9.6 거부 · 7.4 받음) · 새 판에만 있는 옵션(expiry-time · permitlisten ·
+ *            touch/verify-required — 7.4 거부) · 두 번 온 command= / from=(9.6 거부 · 7.4 받음) → **판정하지 않는다**: 넣지도 OK 라고 하지도 않고 그 옵션을 알리며 멈춘다
+ *            (오타면 서버가 그 줄을 버리지만, 옆에 온전한 줄을 넣으면 그 줄이 뜻한 제한을 넘어선다 — 사람이 고친다. 포탈의 시험이 되면 그대로 두라고 말한다).
+ *         ㉢ 옵션 꼴이 아닌 것(BOM · 값 자리가 아닌 따옴표 · 닫히지 않은 따옴표) · 블롭이 **줄의 다른 자리**에만 있는 것(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄) →
+ *            없는 것이다: 온전한 줄을 넣고 NOTE 로 알린다.
+ *         **값의 뜻은 보지 않는다**(from= 의 주소 · 틀린 값 · command= 가 무엇을 돌리는지 — 남긴 것): ㉠의 NOTE 가 ‘포탈의 시험이 안 되면 그 줄의 옵션을 보라’ 고 말한다.
+ *    ④ **넣어야 하는데 ②가 실패했으면(남의 것) 쓰기 전에 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다. 소유(숫자 uid)를 **그 자리에서** 보고 까닭을 말한다.
  *    ⑤ **쓴다**: 끝 바이트가 줄바꿈이 아니면 줄을 바꾼다 — `tail -c 1 | wc -l` 로 본다(`$(tail -c 1)` 은 NUL 을 버려, NUL 로 끝나는 파일에서 키가 NUL 뒤에 붙었다 · 반증 4-2).
- *       파일에 NUL 이 있으면 알리고 **빈 줄 하나 뒤에** 넣는다(7.7 까지 버려지는 ‘다음 줄’ 자리를 빈 줄이 채운다 — 실제 7.4 로 확인).
+ *       파일에 NUL 이 있으면 **빈 줄 하나 뒤에** 넣는다(7.7 까지 버려지는 ‘다음 줄’ 자리를 빈 줄이 채운다 — 실제 7.4 로 확인).
+ *       마지막 줄이 ‘키 + NUL · 줄 끝 없음’ 이면 **덧붙이지 않고 멈춘다** — 7.7 까지는 그런 줄을 마지막 줄인 동안만 읽어, 덧붙이면 그 키(남의 키일 수 있다)가 죽는다(5-4 · 실제 7.4 로 확인).
+ *       알림(붙은 줄 · NUL)은 **쓴 뒤에** 낸다 — 쓰지 못했으면 ‘넣었다’ 고 하지 않는다(5-3).
  *    ⑥ **‘OK’ 는 서버가 받는 꼴인지 확인한 뒤에만 — 서버가 보는 눈으로**(안쪽 · 읽기만): 홈 · .ssh · authorized_keys 가 **그 계정이나 root 소유이고 그룹 · 다른 사용자가 못 쓸 때**
  *       (sshd StrictModes — uid + 권한 글자). `stat -L`(심링크를 따라간다 — 홈이 심링크인 계정을 4판은 FAIL 이라고 했다 · 반증 4-3) · **그 계정 권한으로**(root 가 홈 안을 못 보는
  *       NFS root_squash 에서 4판은 FAIL 이라고 했다 · 반증 4-4 — sshd 도 그 계정 권한으로 본다). 아니면 ‘key is in place, but sshd (StrictModes) refuses …’ 로 그 경로와 지금 상태를 알린다.
@@ -385,29 +397,38 @@ export function installCommand(pub, user = 'dvcmon') {
     `R=0`,
     `runuser -u "$U" -- /bin/sh -c '`,
     `  # everything below runs as the account, not as root`,
-    `  LC_ALL=C; export LC_ALL; H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001")`,
+    `  LC_ALL=C; export LC_ALL; H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001"); Y=$(printf "\\002")`,
     `  fail() { echo "FAIL: $*"; exit 90; }`,
-    `  cd "$H" 2>/dev/null || fail "$U cannot enter $H - check the owner and mode of that directory"`,
-    `  [ ! -L "$S" ] && { [ ! -e "$S" ] || [ -d "$S" ]; } || fail "$S is a symlink or not a directory - add the key by hand"`,
-    `  D=0; [ ! -d "$S" ] || chmod 700 "$S" 2>/dev/null || D=1`,
-    `  [ ! -L "$F" ] && { [ ! -e "$F" ] || [ -f "$F" ]; } || fail "$F is a symlink or not a plain file - add the key by hand"`,
-    `  [ ! -e "$F" ] || chmod 600 "$F" 2>/dev/null || D=1`,
-    `  K=$(cat); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
+    `  # the key line is the first non-empty line after this block (a paste can add empty lines)`,
+    `  K=$(sed -n "/[^[:space:]]/{p;q;}"); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
     `  case "$T" in ssh-*|ecdsa-*) ;; *) T=$B; B=$(printf "%s\\n" "$K" | cut -s -d" " -f3);; esac`,
     `  case "$T $B" in ssh-*" AAAA"*|ecdsa-*" AAAA"*) ;; *) T=;; esac`,
-    `  [ -n "$T" ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] ||`,
+    `  [ -n "$T" ] && [ "\${#K}" -lt 16383 ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] ||`,
     `    fail "the key line of this command is not: [options] type key comment (was it edited? no spaces inside options) - copy the command again"`,
-    `  # the lines sshd can read: a line with a NUL byte is dropped, and old sshd (up to 7.7) drops the line after it too`,
-    `  good() { tr "\\000" "\\001" < "$F" | sed -e "/^[^$Z].*$Z/{N;s/\\n/$Z/;}" | grep -av "$Z"; }`,
-    `  A=0`,
+    `  command -v awk >/dev/null 2>&1 || fail "awk is missing on this server - add the key line by hand"`,
+    `  cd "$H" 2>/dev/null || fail "$U cannot enter $H - check the owner and mode of that directory"`,
+    `  [ ! -L "$S" ] && { [ ! -e "$S" ] || [ -d "$S" ]; } || fail "$S is a symlink or not a directory - not handled by this command: add the key line by hand (if it is not there already)"`,
+    `  D=0; [ ! -d "$S" ] || chmod 700 "$S" 2>/dev/null || D=1`,
+    `  [ ! -L "$F" ] && { [ ! -e "$F" ] || [ -f "$F" ]; } || fail "$F is a symlink or not a plain file - not handled by this command: add the key line by hand (if it is not there already)"`,
+    `  [ ! -e "$F" ] || chmod 600 "$F" 2>/dev/null || D=1`,
+    `  # NUL bytes become \\001 (real \\001 and \\002 bytes become \\003, so both are free to use as marks below)`,
+    `  nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }`,
+    `  # the lines every sshd reads: not a line with a NUL byte, not the line after one (sshd up to 7.7 can drop both), not a line of 16 KB or more`,
+    `  good() { nul < "$F" | awk -v z="$Z" "{ n = index(\\$0, z); if (n == 0 && p == 0 && length(\\$0) < 16383) print; p = n }"; }`,
+    `  A=0; J=0`,
     `  if [ -f "$F" ] && [ -r "$F" ]; then`,
+    `    # V: the lines that hold this key where sshd reads it - at the start, or after one word of options (each quoted value cut to \\002)`,
+    `    V=$(good | sed -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g" |`,
+    `      grep -a "^\\([A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$")`,
+    `    O="restrict|(no-)?(port-forwarding|agent-forwarding|x11-forwarding|pty|user-rc)|(command|from|environment|permitopen|tunnel)=$Y"`,
     `    if good | grep -aqxF -- "$K"; then`,
     `      echo "NOTE: this key is already in authorized_keys - nothing added"; A=1`,
-    `    elif good | sed -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"//g" -e "s/\\"[^\\"]*\\"//g" |`,
-    `         grep -aq "^\\([A-Za-z0-9=,-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$"; then`,
-    `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is"; A=1`,
-    `    elif grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then`,
-    `      echo "NOTE: authorized_keys has this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - adding a clean line, check the old one"`,
+    `    elif printf "%s\\n" "$V" | grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |`,
+    `        grep -aqiv -e "^[^[:blank:]]*command=[^[:blank:]]*command=" -e "^[^[:blank:]]*from=[^[:blank:]]*from="; then`,
+    `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is (if the test from the portal fails, check the options on that line)"; A=1`,
+    `    elif [ -n "$V" ]; then X=$(printf "%s\\n" "$V" | sed -n "1{s/[[:blank:]].*//;s/$Y/\\"\\"/g;p;}" | cut -c1-80)`,
+    `      fail "authorized_keys already has this key with options this command cannot check ($X) - a typo, a repeated option, or one not every sshd accepts (cert-authority, principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand"`,
+    `    elif grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then J=1`,
     `    fi`,
     `  fi`,
     `  if [ "$A" = 0 ]; then`,
@@ -415,16 +436,18 @@ export function installCommand(pub, user = 'dvcmon') {
     `      fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"; done`,
     `    [ "$D" = 0 ] || fail "$U could not set the mode of $S or $F - read-only or immutable (lsattr)?"`,
     `    [ -d "$S" ] || mkdir -m 700 "$S" 2>/dev/null || fail "$U could not create $S - check the owner and mode of $H"`,
-    `    W=0`,
+    `    # sshd up to 7.7 reads a last line that has NUL bytes and no line end, but only while it is the last line - do not add after it`,
+    `    [ ! -s "$F" ] || [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || ! tail -n 1 "$F" | nul | grep -aq "^[^$Z]* AAAA[^$Z]*$Z" ||`,
+    `      fail "the last line of $F has NUL bytes after a key and no line end - old sshd (up to 7.7) would stop reading that key once a line is added: remove the NUL bytes, then run this again"`,
+    `    W=0; Q=0`,
     `    if [ -s "$F" ]; then`,
     `      [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || echo >> "$F" || W=1`,
-    `      if tr "\\000" "\\001" < "$F" | grep -aq "$Z"; then`,
-    `        echo "NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - adding the key after an empty line, check the other lines"`,
-    `        echo >> "$F" || W=1`,
-    `      fi`,
+    `      ! nul < "$F" | grep -aq "$Z" || { Q=1; echo >> "$F" || W=1; }`,
     `    fi 2>/dev/null`,
     `    { printf "%s\\n" "$K" >> "$F" && chmod 600 "$F"; } 2>/dev/null || W=1`,
     `    [ "$W" = 0 ] || fail "$U could not write $F - read-only or immutable file (lsattr), or the disk is full"`,
+    `    [ "$J" = 0 ] || echo "NOTE: authorized_keys had this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - added a clean line, check the old one"`,
+    `    [ "$Q" = 0 ] || echo "NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - added the key after an empty line, check the other lines"`,
     `  fi`,
     `  # say OK only if sshd (StrictModes) accepts the home, .ssh and the key file as they are now`,
     `  E=0`,
@@ -799,7 +822,7 @@ export function sumEstimates(rows = [], pick) {
 
 /** 노드 키가 설치 명령에 넣을 수 있는 꼴이 아닐 때(installKeyLine 이 null) — 빈 상자 대신 보인다. */
 export const INSTALL_NO_KEY_NOTE = '이 노드의 공개키로는 설치 명령을 만들 수 없습니다 — 넣을 수 있는 키는 ssh-ed25519 · ssh-rsa · ecdsa-sha2-nistp256/384/521 입니다(접속 자동 준비도 같은 규칙입니다).';
-export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 거부되면 그 줄의 옵션 · from= 주소를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 안 되면 그 줄의 옵션 · from= 주소 · command= 를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). ‘… options this command cannot check (…)’ 는 같은 키가 이 명령이 판정할 수 없는 옵션(오타 · 두 번 쓴 옵션 · 서버 판에 따라 받거나 거부하는 옵션)과 함께 있다는 뜻입니다 — 넣지 않고 멈춥니다(제한을 풀지 않습니다). 포탈의 ‘시험’ 이 되면 그대로 두고, 안 되면 그 줄의 옵션을 고치거나 키 줄을 직접 넣으세요. 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }

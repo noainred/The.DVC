@@ -1,7 +1,7 @@
 # `server/src/focusmon/` — 집중 모니터링 불변조건
 
-> v2.976 사용자 요청(2026-11-11 — 원문 `docs/rules/focusmon.md` '옮긴 원문(v3.122.1)') · 설계 `docs/design/focus-mon/README.md`(시안 컨펌 뒤 구현).
-> 회귀 `focusMon2976` · `focusMonApi2976` · web `focusMonText.test` · 변이 10/10(목록 `docs/rules/focusmon.md` '옮긴 원문(v3.54.0)').
+> v2.976 사용자 요청(2026-11-11 — 원문 `focusmon.md` '옮긴 원문(v3.122.1)') · 설계 `docs/design/focus-mon/README.md`(시안 컨펌 뒤 구현).
+> 회귀 `focusMon2976` · `focusMonApi2976` · web `focusMonText.test` · 변이 10/10(목록 `focusmon.md` '옮긴 원문(v3.54.0)').
 
 - **원격 명령은 상수**(`script.js SCRIPTS` — 주기 1·2·5·10초별로 미리 만든 bash 루프 하나). 사용자 · 원격 출력 값을 명령에 넣지 않는다.
   프로세스는 **comm 만**(/proc/<pid>/stat) — cmdline · environ 을 읽지 않는다(인자에 비밀번호가 흔하다 · `docs/rules/security-api.md` 8b 와 같은 규칙).
@@ -11,8 +11,8 @@
 - **인증 거부는 자동 재시도 금지**(`collector.js focusAuthGuard` — `focusmon-auth-stops.json`). 사람이 ‘다시 연결’ 을 눌러야 한 번 시도한다(`RETRY_MIN_MS` 60초에 한 번).
   호스트키는 `withSsh` 의 장비 신뢰(peerTrust) 판정을 그대로 따른다 — 거부되면 자동 승인하지 않고 60초마다 다시 확인만 한다(화면 ‘호스트키 승인 필요’).
   리눅스가 아니면 수집하지 않는다(`unsupported-os`).
-- **로그인 결함 4건(v3.122.1 · `focusMonLogin31221` · `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 미룸 — **중앙이 확인한 접속처로만** `retryHold` · `retryNeeded` 는 정지를 본다) · ‘다시 연결’ 은 엣지가 `retryAck` 로 알릴 때까지 다시 싣는다(같은 `rq` 한 번만 · 옛 엣지엔 예전대로) ·
-  `pwExpiredText` · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 설치 명령은 **그 계정 권한으로**(chown 안내 금지 · 끝 표지 `':'`+`:` · ‘있음’ 은 7.4 가 읽는 줄만 · OK 는 StrictModes 확인 뒤 · 전부 ASCII · 시험이 실행).
+- **로그인 결함 4건(v3.122.1 · `focusMonLogin31221` · `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 미룸 — **중앙이 확인한 접속처로만** `retryHold` · `retryNeeded` 는 정지를 본다) · ‘다시 연결’ 은 엣지가 `retryAck` 로 알릴 때까지 다시 싣는다(같은 `rq` 한 번만 · 같은 프로세스 `retryBoot` 에만 · 옛 엣지엔 예전대로) ·
+  `pwExpiredText` · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 설치 명령은 **그 계정 권한으로**(chown 안내 금지 · 끝 표지 `':'`+`:` · ‘있음’ = 모든 sshd 가 읽는 줄 · 아는 옵션(모르면 FAIL) · OK 는 StrictModes 확인 뒤 · 전부 ASCII · 시험이 실행).
 - **대상 주소는 엄격한 IPv4 + 정적 SSRF 가드**(`registry.js` — `strictIpv4Num` 은 number|false|null 이라 `typeof === 'number'` 로 판정). `agent` 는 아는 엣지 이름만.
 - **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한은 env `FOCUSMON_MAX_STREAMS` 를 넣은 노드만 · 루프 수명 6시간 뒤 다시 연다 ·
   SSH 핸드셰이크 시한 `READY_TIMEOUT_MS` · 무출력 감시 `idleLimitMs`. 느린 서버 하나가 다른 서버를 막지 않는다(서버마다 독립 수집기).
@@ -39,7 +39,6 @@
 - **서버 그룹(v2.982)** — 원문 `focusmon.md`. 요지: 서버마다 하나 · `GROUP_RE`(웹과 대조) · 대소문자 무시 · 상한 50 · 쓰기는 수집 시작 문 + 503 + 감사 · **CSV 그룹 열이 없으면 그대로**.
 - **수집 부하(v2.983)** — 원문 `focusmon.md`. 요지: 원격은 상수 12개 `SCRIPT_TABLE` · 코어 `load.js` · 못 읽음 null · 엣지 `cleanLoad` · 보는 화면 심박은 잠깐 보기 서버만.
 - **카드 아래 줄 고르기(v2.992)** — 원문은 `focusmon.md`. 요지: `rates.summaryOf` 의 **이미 저장된 열에서**(새 열 없음 · 못 읽음 null) · 웹 `CARD_LINE_ITEMS`(최대 4 · `fm.ov.line`) ·
-  회귀 `focusMonCard2992` · web `focusMonCard`.
 - **더할 지표(v3.12.0 ⑬)** — 원문은 `focusmon.md`(v3.13.0 에 줄임). 요지: 원격은 상수 · 새 구획은 기본 묶음 · df 는 `-l` + `timeout -s KILL` · 카운터 감소 null ·
   파일시스템 · D 는 마지막 값을 표본마다(age) · 묶음 메타 fs 는 `codec.mergeMeta` · 엣지 `cleanSample` 화이트리스트 · 가득 찰 때까지는 계속 수집만(추정). 회귀 `focusMonMetrics3120`.
 - **긴 구간 · 사건 · 가장 변했나(v3.13.0 ⑭)** — 상세 `focusmon.md` · 회귀 `focusMonHistory3130` · web `focusMonHistory`. 요약 코어 `summary.js` 하나(못 읽음은 표본 수에 없음) ·

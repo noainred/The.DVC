@@ -17,6 +17,7 @@
  */
 import { createEdgeBench } from './focusMonBench.js';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { config, currentVersion } from '../config.js';
 import { resilientFetch } from '../util/resilientFetch.js';
@@ -338,11 +339,16 @@ const heldTestFor = (ep, held) => ({ host: String(ep.host), port: Number(ep.port
  *  · 알림을 실어 보낸 동기화가 성공했고 그 응답에 같은 표지가 다시 오지 않았으면 잊는다(중앙이 지웠다). 같은 대상의 **새 요청**(표지가 다르다)은 잊지 않는다.
  *    그래서 성공한 동기화가 끝나면 이번 응답에 실려 온 것만 남는다 — 기억은 RETRY_PER_SYNC 건을 넘지 않는다(따로 시한 · 상한을 두지 않는다).
  *  · 표지 없는 응답(옛 판 중앙)은 기억할 것이 없다 — 예전처럼 받는 대로 한다.
- *  · 메모리만: 받은 직후 엣지가 재시작하면 알림이 사라져 중앙이 한 번 더 보낸다(그때는 한 번 더 한다 — 남긴 것 · docs/rules/focusmon.md).
+ *  · 기억은 메모리뿐이다 — 그래서 **이 프로세스의 표지**(retryBoot · 시작할 때 한 번 만든다)를 본문에 같이 싣는다(반증 5회차 확정 A).
+ *    받아 실행한 뒤 알리기 전에 엣지가 다시 시작하면 새 프로세스는 그 요청을 기억하지 못한다 — 예전에는 중앙이 다시 보내 한 번 더 했다(로그인 2 → 4회 · 재시작마다).
+ *    이제 중앙은 처음 실어 보낸 프로세스와 표지가 다르면 그 요청을 지운다(focusmon/store.js pendingEdgeRetries). 표지를 싣지 않으면 중앙은 이 엣지를 옛 판으로 다룬다
+ *    (다시 보내지 않는다) — **칸을 빼거나 동기화마다 새로 만들지 말 것**(매번 다르면 유실된 응답의 요청을 다시 받지 못한다 — 시험 고정).
  */
 export const RETRY_PER_SYNC = 50;    // 한 응답에서 받는 ‘다시 연결’ 수(중앙이 읽는 알림 상한 central/focusMonEdge.js RETRY_ACK_MAX 는 이보다 크다 — 시험 대조)
 const RQ_RE = /^[a-f0-9]{12}$/;      // 중앙이 만든 꼴(focusmon/store.js EDGE_RETRY_RQ_RE)만 기억 · 알린다
 const retrySeen = new Map(); // 대상 id → 받은 표지(rq)
+const newRetryBoot = () => crypto.randomBytes(6).toString('hex');   // 꼴은 focusmon/store.js EDGE_RETRY_BOOT_RE(시험 대조)
+let retryBoot = newRetryBoot();   // 이 프로세스의 표지 — 다시 시작하면 바뀐다(시험은 _resetForTest 로 ‘다시 시작’ 을 흉내 낸다)
 
 /** 중앙이 보낸 ‘다시 연결’ 하나 — 문에 걸리면 미룬다. @returns {boolean} 지금 했는가 */
 function applyRetry(id, target, now) {
@@ -469,7 +475,7 @@ export async function syncOnce(now = Date.now()) {
     askedWait = [...retryWait.keys()];
     // v3.122.1 반증 3회차: 받은 ‘다시 연결’ 의 표지 — 비어 있어도 싣는다(중앙이 이 칸을 보고 ‘받았다고 알릴 줄 아는 엣지’ 로 다룬다)
     const sentAck = new Map(retrySeen);
-    const body = JSON.stringify({ v: 1, version: currentVersion(), sentAt: Date.now(), key: keyView, samples: sendS, procs: sendP, status: statuses, tests: sendT, load: sendL, diag: diagBody(), ...auditBody, bench: edgeBench.body(), ...(askedWait.length ? { retryWait: askedWait } : {}), retryAck: Object.fromEntries(sentAck) });
+    const body = JSON.stringify({ v: 1, version: currentVersion(), sentAt: Date.now(), key: keyView, samples: sendS, procs: sendP, status: statuses, tests: sendT, load: sendL, diag: diagBody(), ...auditBody, bench: edgeBench.body(), ...(askedWait.length ? { retryWait: askedWait } : {}), retryAck: Object.fromEntries(sentAck), retryBoot });
     let payload = body; let hdrs = { 'Content-Type': 'application/json' };
     try { payload = await gzipAsync(Buffer.from(body)); hdrs = { ...hdrs, 'Content-Encoding': 'gzip' }; } catch { /* 원문 */ }
     txBytes += payload.length;
@@ -607,7 +613,8 @@ export function _loadsForTest() { return { ...loads }; }
 export const _retryForTest = { applyRetry, runDueRetries, expireRetryWait, startTest, holdMapOf };
 export function _retryWaitForTest() { return [...retryWait.entries()].map(([id, w]) => ({ id, ...w })); }
 export function _retrySeenForTest() { return [...retrySeen].map(([id, rq]) => ({ id, rq })); }
-export function _resetForTest() { _log = newLog(); retryWait.clear(); retrySeen.clear(); retryDropped = 0; lastNextMs = null; auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
+export function _retryBootForTest() { return retryBoot; }
+export function _resetForTest() { _log = newLog(); retryWait.clear(); retrySeen.clear(); retryBoot = newRetryBoot(); retryDropped = 0; lastNextMs = null; auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
 export const _runnerForTest = runner;
 /** 동기화가 진행 중인가 — 시험이 워커가 스스로 건 동기화(결과가 생기면 곧바로 — schedule(0))와 겹치지 않게 기다릴 때 쓴다(겹치면 syncOnce 는 null). */
 export const _syncingForTest = () => running;

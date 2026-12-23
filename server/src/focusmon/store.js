@@ -781,11 +781,18 @@ export function testOf(id) { const x = TESTS.get(String(id)); return x ? { ...x 
  *    엣지는 같은 표지를 두 번 하지 않는다(로그인 시도 수는 그대로 — 받지 못한 응답의 것은 한 번도 하지 않았다).
  *  · 시한 5분(EDGE_RETRY_TTL_MS) — 그 안에 닿지 못하면 버린다(사람의 클릭을 한참 뒤에 실행하지 않는다). 벽시계가 뒤로 가면 그 시각부터 다시 5분(끝없이 묵지 않는다).
  *  · **받았다고 알릴 줄 모르는 옛 판 엣지**(본문에 retryAck 칸이 없다)는 예전 그대로 꺼내면 지운다 — 다시 보내면 그 엣지는 받을 때마다 다시 로그인한다.
+ *  · **다시 보내는 것은 처음 실어 보낸 그 프로세스에게만**(반증 5회차 확정 A — 실제 프로세스 종료로 재현): 엣지의 ‘받은 표지’ 기억은 메모리라, 받아 실행한 뒤
+ *    알리기 전에 엣지가 다시 시작하면 새 프로세스는 같은 요청을 처음 보는 것으로 알고 한 번 더 했다(수집 중인 대상 로그인 2 → 4회 · 재시작마다 되풀이 —
+ *    ‘자동으로 로그인 시도를 늘리지 않는다’ 는 규칙이 깨졌다). 엣지는 프로세스마다 표지(본문 retryBoot — 시작할 때 만든 hex 12자)를 싣고, 중앙은 요청을 처음 실은
+ *    프로세스의 표지를 적어 둔다(boot). **이미 실은 요청을 다른 표지가 물으면 지운다** — 앞 프로세스가 받아 실행했는지 알 수 없다(받지 못했을 수도 있다:
+ *    그때는 그 클릭을 잃는다 — 로그인을 늘리지 않는 쪽을 골랐다 · 같이 보낸 시험이 예전 규칙대로 다시 가 ‘거부로 멈춤’ 을 보여 준다 → 사람이 다시 누른다).
+ *    같은 이름의 엣지 프로세스가 둘인 구성 실수에서도 한쪽만 실행한다. 옛 판 엣지 갈래(takeEdgeRetries)도 이미 실은 요청은 넘기지 않는다.
  */
 export const EDGE_RETRY_TTL_MS = 5 * 60_000;
 export const EDGE_RETRY_RQ_RE = /^[a-f0-9]{12}$/;
-const RETRIES = new Map(); // targetId → { agent, at, rq, sent, withTest }
-export function requestEdgeRetry(id, agent, now = Date.now()) { RETRIES.set(String(id), { agent: String(agent).toLowerCase(), at: now, rq: crypto.randomBytes(6).toString('hex'), sent: 0, withTest: false }); }
+export const EDGE_RETRY_BOOT_RE = /^[a-f0-9]{12}$/;   // 엣지 프로세스 표지(agent/focusMonWorker.js retryBoot)의 꼴
+const RETRIES = new Map(); // targetId → { agent, at, rq, sent, withTest, boot } · boot = 처음 실어 보낸 엣지 프로세스의 표지(아직 싣지 않았으면 '')
+export function requestEdgeRetry(id, agent, now = Date.now()) { RETRIES.set(String(id), { agent: String(agent).toLowerCase(), at: now, rq: crypto.randomBytes(6).toString('hex'), sent: 0, withTest: false, boot: '' }); }
 /**
  * 요청의 시한이 지났는가 — 판정은 여기 하나(옛 엣지 갈래 · 알림 갈래가 같이 쓴다).
  * 벽시계가 뒤로 갔으면 그 시각부터 다시 센다 — 역행한 만큼 더 묵지 않고(끝없이 남지 않는다) 사람이 누른 요청을 버리지도 않는다.
@@ -795,26 +802,38 @@ function edgeRetryExpired(x, now) {
   if (now < x.at) x.at = now;
   return now - x.at >= EDGE_RETRY_TTL_MS;
 }
-/** 옛 판 엣지용 — 꺼내면 지운다(시한이 지난 것은 싣지 않고 지운다). */
-export function takeEdgeRetries(agent, now = Date.now()) {
+/**
+ * 옛 판 엣지용 — 꺼내면 지운다(시한이 지난 것은 싣지 않고 지운다).
+ * 알림 방식으로 **이미 실어 보낸 것**(sent > 0)도 싣지 않고 지운다 — 받은 프로세스가 실행했을 수 있다(그 엣지가 옛 판으로 바뀌어 돌아온 경우 · onLost 로 알린다).
+ * @param {(id:string)=>void} [onLost] 실행 여부를 알 수 없어 넘기지 않고 지운 대상
+ */
+export function takeEdgeRetries(agent, now = Date.now(), onLost = () => {}) {
   const k = String(agent || '').toLowerCase();
   const out = [];
-  for (const [id, x] of RETRIES) { if (x.agent === k) { if (!edgeRetryExpired(x, now)) out.push(id); RETRIES.delete(id); } }
+  for (const [id, x] of RETRIES) {
+    if (x.agent !== k) continue;
+    if (!edgeRetryExpired(x, now)) { if (x.sent > 0) onLost(id); else out.push(id); }
+    RETRIES.delete(id);
+  }
   return out;
 }
 /**
  * 받았다고 알릴 줄 아는 엣지에 실을 것 — **지우지 않는다**(ackEdgeRetries 가 지운다).
  * @param {(id:string)=>boolean} keep 거짓이면 지운다(그 엣지가 더는 맡지 않는 대상 — 삭제 · 다른 노드로 옮김)
+ * @param {string} boot 이번에 묻는 엣지 프로세스의 표지(본문 retryBoot — 부르는 쪽이 꼴을 확인한다)
+ * @param {(id:string)=>void} [onLost] 이미 다른 프로세스에 실어 보낸 것이라 다시 보내지 않고 지운 대상(실행 여부를 알 수 없다)
  * @returns {{id:string, rq:string, again:boolean, withTest:boolean}[]} again = 앞서 실은 적이 있다(그 응답을 엣지가 받지 못했다) · withTest = 그 응답에 연결 시험도 같이 실었다
  */
-export function pendingEdgeRetries(agent, now = Date.now(), keep = () => true) {
+export function pendingEdgeRetries(agent, now = Date.now(), keep = () => true, boot = '', onLost = () => {}) {
   const k = String(agent || '').toLowerCase();
   const out = [];
   for (const [id, x] of RETRIES) {
     if (x.agent !== k) continue;
     if (edgeRetryExpired(x, now) || !keep(id)) { RETRIES.delete(id); continue; }   // 벽시계가 뒤로 갔으면 지금부터 다시 센다(edgeRetryExpired)
+    // 이미 실어 보낸 요청을 **다른 프로세스**가 묻는다(엣지가 다시 시작했다 · 같은 이름의 엣지가 둘이다) — 다시 보내지 않는다(위 머리말 · 반증 5회차 확정 A)
+    if (x.sent > 0 && x.boot !== boot) { RETRIES.delete(id); onLost(id); continue; }
     out.push({ id, rq: x.rq, again: x.sent > 0, withTest: x.withTest === true });
-    x.sent += 1; x.withTest = false;
+    x.sent += 1; x.withTest = false; x.boot = boot;
   }
   return out;
 }

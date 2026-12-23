@@ -159,15 +159,21 @@ describe('설치 명령', () => {
   const nonRoot = typeof process.getuid === 'function' && process.getuid() !== 0;
   const [TYPE] = PUB.split(' ');
   const NOTE = 'NOTE: this key is already in authorized_keys - nothing added';
-  const NOTE_OTHER = 'NOTE: this key is already in authorized_keys with other options or comment - left as is';
-  const NOTE_JOINED = 'NOTE: authorized_keys has this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - adding a clean line, check the old one';
-  const NOTE_NUL = 'NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - adding the key after an empty line, check the other lines';
+  const NOTE_OTHER = 'NOTE: this key is already in authorized_keys with other options or comment - left as is (if the test from the portal fails, check the options on that line)';
+  // 넣은 **뒤에** 알린다(반증 5-3 — 예전: ‘adding a clean line’ 이라고 한 뒤 쓰지 못하고 FAIL 로 끝난 경우가 있었다)
+  const NOTE_JOINED = 'NOTE: authorized_keys had this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - added a clean line, check the old one';
+  const NOTE_NUL = 'NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - added the key after an empty line, check the other lines';
   const notOwned = (p, u) => `FAIL: ${p} is not owned by ${u} - if it is a leftover: runuser -u ${u} -- mv ${p} ${p}.bak and run this again; if root manages it on purpose: add the key line by hand`;
   const noMode = (f, u) => `FAIL: ${u} could not set the mode of ${path.dirname(f)} or ${f} - read-only or immutable (lsattr)?`;
   const noRun = (u, code) => `FAIL: the key step did not run as ${u} (exit code ${code}) - check runuser and /bin/sh on this server`;
   const BAD_KEY = 'FAIL: the key line of this command is not: [options] type key comment (was it edited? no spaces inside options) - copy the command again';
-  const linkDir = (s) => `FAIL: ${s} is a symlink or not a directory - add the key by hand`;
-  const linkFile = (s) => `FAIL: ${s}/authorized_keys is a symlink or not a plain file - add the key by hand`;
+  // 심링크 너머는 읽지도 않는다 — 그래서 ‘이미 있을 수도 있다’ 를 글에 적는다(반증 5-3 — 예전 글: add the key by hand. 키가 이미 있고 로그인이 되는 서버에서도 그렇게 말했다)
+  const linkDir = (s) => `FAIL: ${s} is a symlink or not a directory - not handled by this command: add the key line by hand (if it is not there already)`;
+  const linkFile = (s) => `FAIL: ${s}/authorized_keys is a symlink or not a plain file - not handled by this command: add the key line by hand (if it is not there already)`;
+  const noWrite = (f, u) => `FAIL: ${u} could not write ${f} - read-only or immutable file (lsattr), or the disk is full`;
+  const lastNul = (f) => `FAIL: the last line of ${f} has NUL bytes after a key and no line end - old sshd (up to 7.7) would stop reading that key once a line is added: remove the NUL bytes, then run this again`;
+  const NO_AWK = 'FAIL: awk is missing on this server - add the key line by hand';
+  const cannotCheck = (opts) => `FAIL: authorized_keys already has this key with options this command cannot check (${opts}) - a typo, a repeated option, or one not every sshd accepts (cert-authority, principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand`;
   const strict = (p) => `FAIL: key is in place, but sshd (StrictModes) refuses it while ${p} is `;
   const STRICT_TAIL = ' - it must be owned by ops or root and not writable by group or others';
 
@@ -222,6 +228,16 @@ describe('설치 명령', () => {
       `restrict,from="10.20.30.40" ${PUB}\n`,
       `from="10.0.0.1, 10.0.0.2",restrict ${PUB}\n`,
       `command="echo \\"hi there\\"",no-pty ${PUB}\n`,
+      `environment="A=\\"b c\\"",restrict ${PUB}\n`,
+      // sshd 는 옵션 이름의 대소문자를 가리지 않고, 쉼표 사이가 비어도 받는다(실제 sshd 7.4 · 9.6 로 확인)
+      `RESTRICT ${PUB}\n`, `no-X11-forwarding,No-Pty,port-forwarding ${PUB}\n`, `restrict, ${PUB}\n`, `,restrict ${PUB}\n`, `restrict,,no-pty ${PUB}\n`,
+      // 7.4 부터 9.x 까지 모든 sshd 가 아는 옵션 · 여러 번 와도 되는 옵션(실제 sshd 두 판으로 확인 — environment · permitopen · tunnel · 꼬리표 옵션)
+      `tunnel="1",agent-forwarding,user-rc ${PUB}\n`, `environment="A=b",ENVIRONMENT="B=c",permitopen="h:1",permitopen="h:2" ${PUB}\n`, `tunnel="1",tunnel="2",restrict,restrict,no-pty,pty ${PUB}\n`,
+      `command="true",from="127.0.0.1",environment="A=b",permitopen="h:1",tunnel="1" ${PUB}\n`, `command="" ${PUB}\n`,
+      // ‘한 번만’ 은 옵션 덩이(첫 낱말) 안에서만 센다 — 주석에 from= · command= 가 여러 번 있어도 옵션이 아니다
+      `from="10.0.0.1",command="x" ${TYPE} ${BLOB} from=a,from=b command=x,command=y\n`, `${TYPE} ${BLOB} from=a,from=b,command=x,command=y\n`,
+      // 판정할 수 없는 줄이 같이 있어도, 읽는 줄이 하나 있으면 ‘있음’ 이다
+      `restict ${PUB}\nfrom="10.0.0.1" ${PUB}\n`,
       `${TYPE} ${BLOB} other-comment\n`,
       `${TYPE} ${BLOB}\n`,
       `  \trestrict\t${TYPE} ${BLOB} c\n`,
@@ -259,6 +275,67 @@ describe('설치 명령', () => {
     } finally { x.done(); }
   });
 
+  it.runIf(posix)('실제 실행 — 같은 키가 **판정할 수 없는 옵션**(오타 · cert-authority · 모르는 옵션)으로 있으면 넣지도 OK 라고 하지도 않는다: 그 옵션을 알리고 멈춘다(반증 5-5 — 예전: ‘left as is’ + OK 인데 서버는 그 줄을 거부했다)', () => {
+    // 옵션 글자로만 된 덩이인데 sshd 가 아는 옵션이 아니다 — 오타면 서버가 그 줄을 버리고(옆에 온전한 줄을 넣으면 로그인은 되지만 그 줄의 의도 — 주소 제한 등 — 를 넘어선다),
+    //   이 명령이 모르는 새 옵션이면 살아 있는 제한이다. 어느 쪽인지 알 수 없으니 넣지 않고(제한을 풀지 않는다) OK 라고도 하지 않는다 — 사람이 그 줄을 고친다
+    for (const [line, shown] of [
+      [`restict ${PUB}`, 'restict'], // 오타 — sshd: Bad options
+      [`cert-authority ${PUB}`, 'cert-authority'], // 이 키를 CA 로 등록한 줄 — 그 키 자체로는 로그인되지 않는다
+      [`no-restrict ${PUB}`, 'no-restrict'],
+      [`x=y,restrict ${PUB}`, 'x=y,restrict'],
+      [`from= ${PUB}`, 'from='], // 따옴표 없는 값
+      [`from=10.0.0.1 ${PUB}`.replace('10.0.0.1', '10'), 'from=10'],
+      [`from="127.0.0.1"x ${PUB}`, 'from=""x'], // 닫는 따옴표 뒤의 군글자(따옴표 값은 "" 로 줄여 보인다)
+      [`x="a b" ${PUB}`, 'x=""'],
+      [`restrict,command ${PUB}`, 'restrict,command'], // 값이 있어야 하는 옵션에 값이 없다
+      // principals= 는 CA 줄의 옵션이다 — 보통 키 줄에 있으면 새 sshd 는 거부한다(실제 sshd 로 확인: 9.6 거부 · 7.4 는 받는다 — 판마다 달라 ‘있음’ 이라고 하지 않는다)
+      [`principals="a,b",restrict ${PUB}`, 'principals="",restrict'],
+      // 옵션 자리에 키 종류 낱말이 한 번 더 — 종류 이름으로 시작한다고 ‘옵션 없는 줄’ 로 읽지 않는다(실제 sshd 두 판 모두 거부)
+      [`${TYPE} ${PUB}`, TYPE],
+      // command= · from= 이 두 번 — 새 sshd 는 거부한다(실제 sshd: 9.6 거부 · 7.4 는 받는다). 대소문자가 달라도 · 사이에 다른 옵션이 있어도 같다
+      [`from="127.0.0.1",from="127.0.0.1" ${PUB}`, 'from="",from=""'],
+      [`from="127.0.0.1",restrict,FROM="10.0.0.1" ${PUB}`, 'from="",restrict,FROM=""'],
+      [`command="a",no-pty,,Command="b c" ${PUB}`, 'command="",no-pty,,Command=""'],
+      // 새 판에만 있는 옵션 — 7.4 는 그 줄을 거부한다(실제 sshd: 7.4 거부 · 9.6 은 받는다). 판마다 달라 ‘있음’ 이라고 하지 않는다
+      [`expiry-time="20300101",restrict ${PUB}`, 'expiry-time="",restrict'],
+      [`permitlisten="8080",permitopen="h:1" ${PUB}`, 'permitlisten="",permitopen=""'],
+      [`verify-required ${PUB}`, 'verify-required'], [`restrict,no-touch-required ${PUB}`, 'restrict,no-touch-required'],
+      // 알림에 싣는 옵션 덩이는 80자까지
+      [`${'no-pty,'.repeat(40)}x ${PUB}`, 'no-pty,'.repeat(40).slice(0, 80)],
+    ]) {
+      for (const pre of ['', '# c\nssh-rsa AAAAother o@o\n']) {
+        const x = sandbox({ users: ['ops'] });
+        try {
+          const before = `${pre}${line}\n`;
+          fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+          for (let i = 0; i < 2; i++) {
+            const r = x.run('ops');
+            expect(r.code, line).not.toBe(0); expect(r.lines, line).toEqual([cannotCheck(shown)]);
+            expect(fs.readFileSync(x.keyFile('ops'), 'utf8'), line).toBe(before);
+          }
+        } finally { x.done(); }
+      }
+    }
+    // 같은 줄(통째로 같은 줄)이 따로 있으면 그것으로 ‘이미 있음’ — 판정할 수 없는 줄은 따지지 않는다
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const before = `restict ${PUB}\n${LINE}\n`;
+      fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+      const r = x.run('ops');
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual([NOTE, 'OK: key installed for ops']);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(before);
+    } finally { x.done(); }
+    { // 판정할 수 없는 줄이 둘이면 첫 줄의 옵션 하나만 알린다(FAIL 은 한 줄)
+      const x = sandbox({ users: ['ops'] });
+      try {
+        const before = `restict ${PUB}\nx=y ${PUB}\n`;
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops');
+        expect(r.code).not.toBe(0); expect(r.lines).toEqual([cannotCheck('restict')]); expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(before);
+      } finally { x.done(); }
+    }
+  });
+
   it.runIf(posix)('실제 실행 — OpenSSH 7.4(RHEL 7.8)가 읽지 못하는 꼴의 같은 키는 ‘이미 있음’ 이 아니다: 탭 · 공백 둘 · 깨진 옵션 · BOM(반증 4-1 — 예전: NOTE + OK 인데 7.4 는 로그인 거부)', () => {
     const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
     for (const before of [
@@ -269,6 +346,12 @@ describe('설치 명령', () => {
       Buffer.concat([BOM, Buffer.from(`${LINE}\n`)]), // 윈도 편집기가 붙인 BOM — 옵션 낱말이 깨진다(모든 판이 거부)
       Buffer.from(`from="127.0.0.1,restrict ${PUB}\n`), // 닫는 따옴표가 빠진 옵션(손 편집 오타)
       Buffer.from(`re.strict ${PUB}\n`), // 옵션 이름에 쓸 수 없는 글자
+      // 값 자리(= 바로 뒤)가 아닌 따옴표 — sshd 는 옵션 이름으로 읽다 거부한다(반증 5-5 — 예전: 따옴표 글을 어디서든 통째로 지워 ‘있음’ + OK 라고 했다)
+      Buffer.from(`restrict,"x y" ${PUB}\n`),
+      Buffer.from(`""${PUB}\n`),
+      Buffer.from(`restrict\\" ${PUB}\n`), // 따옴표 밖의 \" — 예전에는 지우고 ‘restrict’ 로 읽었다
+      // 진짜 0x02 바이트 — 명령이 값(="…")을 줄여 쓰는 표지와 같다: 표지로 읽으면 ‘from= 뒤에 값이 있다’ 고 본다(따옴표 없는 값 — 모든 판이 거부). 파일의 0x01 · 0x02 는 0x03 으로 옮겨 본다
+      Buffer.from(`from=\x02 ${PUB}\n`, 'latin1'), Buffer.from(`restrict\x01 ${PUB}\n`, 'latin1'),
     ]) {
       const x = sandbox({ users: ['ops'] });
       try {
@@ -329,20 +412,25 @@ describe('설치 명령', () => {
     }
   });
 
-  it.runIf(posix)('실제 실행 — NUL 이 든 줄은 서버가 읽지 않는다: 그 줄의 키도 · (OpenSSH 7.7 까지) 그 **다음 줄**의 키도 ‘이미 있음’ 이 아니다 · 새 줄은 빈 줄 하나 뒤에 넣는다(실제 7.4 로 확인 — 반증 4-2 후속)', () => {
-    // 7.7 까지의 읽기(fgets): 줄 맨 앞이 NUL 이면 그 줄만 건너뛰고, 줄 가운데에 NUL 이 있으면 ‘줄이 너무 길다’ 로 보고 **다음 줄 끝까지** 버린다. 7.8 부터(getline)는 그 줄만 NUL 에서 끊어 읽는다.
-    //   그래서 ⓐ NUL 이 든 줄 ⓑ 가운데에 NUL 이 든 줄의 바로 다음 줄은 없는 것으로 보고 ⓒ NUL 이 있는 파일에는 빈 줄을 하나 두고 넣는다(그 빈 줄이 버려지는 ‘다음 줄’ 이 된다)
+  it.runIf(posix)('실제 실행 — NUL 이 든 줄과 그 **다음 줄**의 키는 ‘이미 있음’ 이 아니다(OpenSSH 7.7 까지는 둘 다 버릴 수 있다) · 새 줄은 빈 줄 하나 뒤에 넣는다 · 0x01 은 NUL 이 아니다(실제 7.4 로 확인 — 반증 4-2 후속 · 5-2 · 5-6)', () => {
+    // 7.7 까지의 읽기(fgets · 16,384바이트 버퍼): 줄 가운데에 NUL 이 있으면 ‘줄이 너무 길다’ 로 보고 **다음 줄 끝까지** 버린다. 맨 앞이 NUL 인 줄은 보통 그 줄만 건너뛰지만,
+    //   버퍼보다 긴 줄이면 뒷부분을 새 줄처럼 읽다 다음 줄을 버리기도 한다 — 그래서 **보수적으로** 센다: ⓐ NUL 이 든 줄 ⓑ 그 바로 다음 줄은 없는 것(읽는 서버에서는 온전한 줄이 하나 더 생길 뿐이다)
+    //   ⓒ NUL 이 있는 파일에는 빈 줄을 하나 두고 넣는다(그 빈 줄이 버려지는 ‘다음 줄’ 이 된다). 7.8 부터(getline)는 그 줄만 NUL 에서 끊어 읽는다.
     const cases = [
       // [처음 내용, 알림, 덧붙는 글]
       [`junk\0junk\n${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 가운데 NUL 줄 바로 뒤의 온전한 줄 — 7.4 는 읽지 않는다(실측: 로그인 거부)
       [`# n\0x\n${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 주석 줄이어도 같다(줄을 자르는 단계가 주석 판정보다 먼저)
       [`# n\0x\nssh-ed25519 AAAAexisting someone@pc${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`],
-      [`\0\0junk\n${LINE}\n`, [NOTE], ''], // 맨 앞이 NUL 인 줄은 그 줄만 건너뛴다 — 다음 줄은 읽는다
+      [`\0\0junk\n${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 맨 앞이 NUL 인 줄 뒤 — 7.4 는 읽지만(짧은 줄) 세지 않는다(보수적 — 줄이 하나 더 생길 뿐)
       [`junk\0junk\n\n${LINE}\n`, [NOTE], ''], // 사이에 줄이 하나 있으면 읽는다(이 명령이 넣는 꼴)
-      [`junk\0a\njunk\0b\n${LINE}\n`, [NOTE], ''], // NUL 줄이 둘 이어지면 둘째가 버려지는 ‘다음 줄’ 이다 — 셋째는 읽는다
+      [`junk\0a\njunk\0b\n${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // NUL 줄 둘 뒤 — 바로 앞 줄이 NUL 줄이다
+      [`\0junk\njunk\0b\n${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 맨 앞 NUL 줄 + 가운데 NUL 줄 뒤 — 7.4 는 이 키 줄을 버린다(줄을 둘씩 묶어 버리는 판정은 여기서 ‘있음’ 이라고 했다)
       [`ssh-ed25519 AAAAexisting someone@pc\n\0\0\0\0${LINE}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 예전 명령이 NUL 뒤에 붙여 쓴 줄(반증 4-2)
       [`restrict\0 ${PUB}\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`],
       [`${LINE}\0tail\n`, [NOTE_JOINED, NOTE_NUL], `\n${LINE}\n`], // 키 줄 뒤쪽에 NUL — 7.8 부터는 읽지만 7.7 까지는 버린다
+      // 0x01 은 NUL 이 아니다(반증 5-6 — 예전: NUL 을 0x01 로 바꿔 찾아, 0x01 이 든 줄을 NUL 줄로 보고 ‘NUL bytes’ 라고 알렸다)
+      [`x\x01y\n${LINE}\n`, [NOTE], ''],
+      [`x\x01y\n`, [], `${LINE}\n`],
     ];
     for (const [text, notes, added] of cases) {
       const before = Buffer.from(text, 'latin1');
@@ -364,18 +452,21 @@ describe('설치 명령', () => {
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n', 'utf16le')]); // PowerShell 5 의 > 가 남기는 꼴(끝 바이트 00)
     for (const [before, nul] of [
       [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n\0\0\0\0'), true], // 멀쩡한 줄 + 끝 NUL(전원 장애 뒤 0 으로 채워진 꼬리)
-      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\0\0\0\0'), true], // 줄바꿈 없이 NUL 꼬리 — 7.7 까지는 이 줄 다음 줄을 버린다(빈 줄이 그 자리를 채운다)
+      [Buffer.from('junk\0\0\0\0'), true], // 줄바꿈 없이 NUL 꼬리(키가 아닌 줄) — 7.7 까지는 이 줄 다음 줄을 버린다(빈 줄이 그 자리를 채운다)
+      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n# AAAA\n\0x AAAA y\0'), true], // 마지막 줄이 NUL 로 시작한다 — 어느 sshd 도 그 줄을 키로 읽지 않는다(막지 않는다)
       [Buffer.alloc(400), true], // 전부 NUL
       [utf16, true],
       [Buffer.from('ssh-ed25519 AAAAexisting someone@pc'), false], // 줄바꿈 없이 끝남
       [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n'), false], // 보통의 파일 — 빈 줄을 두지 않는다
+      [Buffer.alloc(0), false], // 0바이트 파일 — 앞에 빈 줄을 두지 않는다
+      [Buffer.from('x\x01y'), false], // 0x01 은 NUL 이 아니다 — 빈 줄을 두지 않는다
     ]) {
       const x = sandbox({ users: ['ops'] });
       try {
         fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
         const r = x.run('ops');
-        const endsNl = before.length > 0 && before[before.length - 1] === 0x0a;
-        const after = Buffer.concat([before, Buffer.from(`${endsNl ? '' : '\n'}${nul ? '\n' : ''}${LINE}\n`)]);
+        const fixNl = before.length > 0 && before[before.length - 1] !== 0x0a;
+        const after = Buffer.concat([before, Buffer.from(`${fixNl ? '\n' : ''}${nul ? '\n' : ''}${LINE}\n`)]);
         // 셸의 ‘ignored null byte’ 경고 줄도 섞이지 않는다(bash 4.4 이상)
         expect(r.code, r.out).toBe(0); expect(r.lines, before.toString('latin1').slice(0, 60)).toEqual([...(nul ? [NOTE_NUL] : []), 'OK: key installed for ops']);
         expect(fs.readFileSync(x.keyFile('ops')).equals(after), before.toString('latin1').slice(0, 60)).toBe(true);
@@ -384,6 +475,157 @@ describe('설치 명령', () => {
         expect(fs.readFileSync(x.keyFile('ops')).equals(after), '두 번째에 늘지 않는다').toBe(true);
       } finally { x.done(); }
     }
+    // 마지막 줄이 ‘키 + NUL’ 이고 줄 끝이 없다 — OpenSSH 7.7 까지는 그 키를 **마지막 줄인 동안만** 읽는다(실제 7.4 로 확인 — 반증 5-4: 예전 판은 뒤에 덧붙여
+    //   남의 키가 7.4 에서 로그인되지 않게 만들고 OK 라고 했다). 덧붙이지 않고 멈춘다 — 파일은 그대로 · 같은 키가 그 줄에 있어도 같다(7.4 가 읽는 줄은 그 줄뿐이다)
+    for (const before of [
+      Buffer.from('ssh-ed25519 AAAAexisting someone@pc\0\0\0\0'),
+      Buffer.from('# c\nssh-rsa AAAAfirst a@b\nfrom="10.0.0.1" ssh-ed25519 AAAAexisting someone@pc\0'),
+      Buffer.from(`${LINE}\0\0`),
+    ]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        for (let i = 0; i < 2; i++) {
+          const r = x.run('ops');
+          expect(r.code, before.toString('latin1')).not.toBe(0); expect(r.lines, before.toString('latin1')).toEqual([lastNul(x.keyFile('ops'))]);
+          expect(fs.readFileSync(x.keyFile('ops')).equals(before), '덧붙이지 않는다').toBe(true);
+        }
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 키 줄은 붙여 넣은 글의 **첫 비지 않은 줄 하나**다: 빈 줄이 끼어도(CRLF 가 줄바꿈 둘로 들어오는 터미널) 판정 · 쓰는 글이 같다(반증 5-1 — 예전: 키 파일에 빈 줄이 있으면 ‘이미 있음’ + OK 인데 키는 없었다)', () => {
+    // 예전: K=$(cat) 이 앞의 빈 줄을 그대로 들고, grep -xF 는 여러 줄 패턴의 빈 줄을 ‘빈 줄과 일치’ 로 읽었다 → 키 파일에 빈 줄만 있어도 NOTE + OK(실제 sshd 로 확인: 로그인 거부)
+    const before = 'ssh-ed25519 AAAAexisting someone@pc\n\n# note\n\n';
+    for (const [what, edit] of [
+      ['키 줄 앞뒤에 빈 줄', (c) => c.replace(`\n${LINE}\n`, `\n\n${LINE}\n\n`)],
+      ['모든 줄 사이에 빈 줄(CRLF 가 줄바꿈 둘로)', (c) => c.replace(/\n/g, '\n\n')],
+      ['키 줄 앞에 공백 · CR 뿐인 줄', (c) => c.replace(`\n${LINE}\n`, `\n  \n\r\n \n${LINE}\n`)],
+    ]) {
+      for (const shell of shells) {
+        const x = sandbox({ users: ['ops'] });
+        try {
+          fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+          const ed = (c) => { const e = edit(c); expect(e, what).not.toBe(c); return e; };
+          const r = x.run('ops', { shell, edit: ed });
+          expect(r.code, `${what} · ${shell}: ${r.out}`).toBe(0); expect(r.lines, `${what} · ${shell}`).toEqual(['OK: key installed for ops']);
+          // 쓰는 글은 키 줄 하나다(앞에 빈 줄을 같이 쓰지 않는다)
+          expect(fs.readFileSync(x.keyFile('ops'), 'utf8'), `${what} · ${shell}`).toBe(`${before}${LINE}\n`);
+          const r2 = x.run('ops', { shell, edit: ed });
+          expect(r2.code, r2.out).toBe(0); expect(r2.lines, `${what} · ${shell}`).toEqual([NOTE, 'OK: key installed for ops']);
+          expect(fs.readFileSync(x.keyFile('ops'), 'utf8'), `${what} · ${shell}`).toBe(`${before}${LINE}\n`);
+        } finally { x.done(); }
+      }
+    }
+    // 키 줄이 아예 없으면(빈 줄뿐) 멈춘다 — 아무것도 만들지 않는다
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const r = x.run('ops', { edit: (c) => c.replace(`\n${LINE}\n`, '\n\n \n') });
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([BAD_KEY]); expect(fs.existsSync(path.dirname(x.keyFile('ops')))).toBe(false);
+    } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 16KB 이상인 줄의 같은 키는 ‘이미 있음’ 이 아니다(OpenSSH 7.7 까지는 16,383바이트 이상인 줄을 통째로 버린다 — 반증 5-2: 실제 7.4 에서 16,382 는 읽고 16,383 은 거부) · 키 줄이 그만큼 길면 쓰지 않는다', () => {
+    const head = `${TYPE} ${BLOB} `;
+    for (const [len, notes, added] of [[16382, [NOTE_OTHER], false], [16383, [NOTE_JOINED], true], [40000, [NOTE_JOINED], true]]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        const before = `${head}${'c'.repeat(len - head.length)}\n`;
+        expect(before.length).toBe(len + 1);
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, String(len)).toEqual([...notes, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8') === `${before}${added ? `${LINE}\n` : ''}`, String(len)).toBe(true);
+        const r2 = x.run('ops');
+        expect(r2.code, r2.out).toBe(0); expect(r2.lines, String(len)).toEqual([added ? NOTE : NOTE_OTHER, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8') === `${before}${added ? `${LINE}\n` : ''}`, `${len}: 두 번째에 늘지 않는다`).toBe(true);
+      } finally { x.done(); }
+    }
+    // 긴 줄 **다음** 줄은 읽는다(NUL 이 없는 긴 줄은 그 줄만 버려진다)
+    let x = sandbox({ users: ['ops'] });
+    try {
+      const before = `${'x'.repeat(40000)}\n${LINE}\n`;
+      fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+      const r = x.run('ops');
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual([NOTE, 'OK: key installed for ops']);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8') === before).toBe(true);
+    } finally { x.done(); }
+    // 키 줄 자체가 16,383바이트 이상이면(명령 글을 손으로 고친 경우) 쓰지 않는다 — 옛 sshd 가 못 읽는 줄을 넣고 OK 라고 하지 않는다(돌릴 때마다 늘지도 않는다)
+    for (const [len, ok] of [[16382, true], [16383, false]]) {
+      x = sandbox({ users: ['ops'] });
+      try {
+        const long = `${LINE}${'c'.repeat(len - LINE.length)}`;
+        const r = x.run('ops', { edit: (c) => c.replace(`\n${LINE}\n`, `\n${long}\n`) });
+        if (ok) { expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']); expect(fs.readFileSync(x.keyFile('ops'), 'utf8') === `${long}\n`).toBe(true); }
+        else { expect(r.code).not.toBe(0); expect(r.lines).toEqual([BAD_KEY]); expect(fs.existsSync(path.dirname(x.keyFile('ops')))).toBe(false); }
+      } finally { x.done(); }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — awk 가 없는 서버에서는 무엇도 바꾸기 전에 멈춘다(서버가 읽는 줄을 awk 로 고른다 — 없이 돌면 ‘없는 키’ 로 보고 돌릴 때마다 덧붙인다)', () => {
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const tools = path.join(x.sb, 'tools'); fs.mkdirSync(tools);
+      const where = (t) => spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim();
+      // 명령이 쓰는 도구만 둔 PATH(awk 만 뺀다) — sh 는 첫 줄의 sh <<
+      for (const t of ['sh', 'stat', 'cut', 'sed', 'tr', 'grep', 'tail', 'wc', 'chmod', 'mkdir', 'cat']) { const w = where(t); expect(w, t).toMatch(/^\//); fs.symlinkSync(w, path.join(tools, t)); }
+      const pre = `PATH=${path.join(x.sb, 'bin')}:${tools}; export PATH`;
+      const r = x.run('ops', { pre });
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([NO_AWK]);
+      expect(fs.existsSync(path.dirname(x.keyFile('ops')))).toBe(false);
+      // 같은 PATH 에 awk 만 더하면 된다(다른 도구가 빠져서 멈춘 것이 아니다)
+      fs.symlinkSync(where('awk'), path.join(tools, 'awk'));
+      const r2 = x.run('ops', { pre });
+      expect(r2.code, r2.out).toBe(0); expect(r2.lines).toEqual(['OK: key installed for ops']);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${LINE}\n`);
+    } finally { x.done(); }
+  });
+
+  it.runIf(posix)('실제 실행 — 쓰기가 실패하면 OK 가 아니다: 까닭 한 줄 · 셸 오류 줄 없음 · ‘넣었다’ 는 알림 없음(파일 크기 제한으로 실제 쓰기 실패를 만든다 — 디스크 가득 · 쿼터와 같은 길)', () => {
+    const inside = '  # everything below runs as the account, not as root\n';
+    // 안쪽 셸에서만 파일 크기 제한을 0 으로 둔다(가짜 도구의 기록 파일은 그 전에 쓴다) · XFSZ 를 무시해야 셸이 죽지 않고 쓰기 오류(EFBIG)를 받는다
+    const edit = (c) => { expect(c).toContain(inside); return c.replace(inside, `${inside}  trap "" XFSZ; ulimit -f 0\n`); };
+    for (const [before, what] of [
+      ['ssh-ed25519 AAAAexisting someone@pc\n', '줄바꿈으로 끝남'],
+      ['ssh-ed25519 AAAAexisting someone@pc', '줄바꿈 없이 끝남(줄바꿈 보정부터 실패)'],
+      [`ssh-ed25519 AAAAexisting someone@pc${LINE}\n`, '붙은 줄(알림 대상) — 쓰지 못했으면 알림도 없다'],
+      [`junk\0junk\n`, 'NUL 이 든 파일(빈 줄부터 실패)'],
+      [null, '키 파일 없음'],
+    ]) {
+      for (const shell of shells) {
+        const x = sandbox({ users: ['ops'] });
+        try {
+          fs.mkdirSync(path.dirname(x.keyFile('ops')));
+          if (before != null) fs.writeFileSync(x.keyFile('ops'), before);
+          const r = x.run('ops', { shell, edit });
+          expect(r.code, `${what} · ${shell}`).not.toBe(0); expect(r.lines, `${what} · ${shell}`).toEqual([noWrite(x.keyFile('ops'), 'ops')]);
+          expect(fs.existsSync(x.keyFile('ops')) ? fs.readFileSync(x.keyFile('ops'), 'latin1') : '', what).toBe(before ?? '');
+        } finally { x.done(); }
+      }
+    }
+  });
+
+  it.runIf(posix)('실제 실행 — 끝나면 root 가 .ssh 의 SELinux 문맥을 맞춘다(restorecon -R) · 실패로 끝나면 부르지 않는다 · restorecon 이 실패해도(SELinux 꺼짐) OK', () => {
+    const log = (x) => fs.writeFileSync(path.join(x.sb, 'bin', 'restorecon'), '#!/bin/sh\necho "restorecon $*" >> "$SB/calls"\n', { mode: 0o755 });
+    let x = sandbox({ users: ['ops'] });
+    try {
+      log(x);
+      const r = x.run('ops');
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']);
+      expect(x.calls()).toEqual(['runuser -u ops --', `restorecon -R ${path.dirname(x.keyFile('ops'))}`]);
+    } finally { x.done(); }
+    x = sandbox({ users: ['ops'] });
+    try {
+      log(x); fs.chmodSync(x.home('ops'), 0o777);
+      const r = x.run('ops');
+      expect(r.code).not.toBe(0); expect(x.calls()).toEqual(['runuser -u ops --']);
+    } finally { x.done(); }
+    x = sandbox({ users: ['ops'] });
+    try {
+      fs.writeFileSync(path.join(x.sb, 'bin', 'restorecon'), '#!/bin/sh\necho "restorecon: SELinux is disabled" >&2\nexit 1\n', { mode: 0o755 });
+      const r = x.run('ops');
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']);
+    } finally { x.done(); }
   });
 
   it.runIf(posix)('실제 실행 — 키 줄의 종류 · 블롭에 고른 글자 밖의 것이 있으면 쓰지 않는다(정규식에 넣기 전에 본다 — 명령 글을 손으로 고친 경우)', () => {
@@ -392,10 +634,13 @@ describe('설치 명령', () => {
       const x = sandbox({ users: ['ops'] });
       try {
         fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 AAAAexisting someone@pc\n');
+        fs.chmodSync(path.dirname(x.keyFile('ops')), 0o755); fs.chmodSync(x.keyFile('ops'), 0o644);
         const r = x.run('ops', { edit: (c) => { expect(c.includes(`\n${LINE}\n`)).toBe(true); return c.replace(`\n${LINE}\n`, `\n${bad}\n`); } });
         // 까닭을 ‘쓰지 못했다’ 로 말하지 않는다(반증 4-7 — 예전: 읽기 전용 · 디스크 가득이라고 했다)
         expect(r.code, bad).not.toBe(0); expect(r.lines, bad).toEqual([BAD_KEY]);
         expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe('ssh-ed25519 AAAAexisting someone@pc\n');
+        // 키 줄은 **무엇도 바꾸기 전에** 본다 — 권한도 그대로다(반증 5-6 — 예전: .ssh 700 · 키 파일 600 으로 바꾼 뒤에 멈췄다)
+        expect(x.mode(path.dirname(x.keyFile('ops'))), bad).toBe('755'); expect(x.mode(x.keyFile('ops')), bad).toBe('644');
       } finally { x.done(); }
     }
     // 손으로 고친 키 줄 — 종류를 **이름으로** 찾는다(칸 번호가 아니다 · 반증 4-7): restrict 를 지운 줄 · 옵션을 덧붙인 줄(공백 없이)
@@ -542,6 +787,31 @@ describe('설치 명령', () => {
       const r = x.run('ops');
       expect(r.code).not.toBe(0); expect(r.lines).toEqual([noMode(x.keyFile('ops'), 'ops')]);
       expect(fs.existsSync(x.keyFile('ops'))).toBe(false);
+    } finally { x.done(); }
+    // ⓗ .ssh 는 그 계정 것(권한이 맞춰진다)이고 **키 파일만** 남의 것(666)이다 — 키 파일의 chmod 실패 하나만으로도 쓰기 전에 멈춘다
+    //    (ⓕ 는 .ssh 의 chmod 도 같이 실패해, 키 파일 쪽 표시를 지운 변이가 살아남았다 — 반증 5회차 X9)
+    x = sandbox({ users: ['ops'] });
+    try {
+      fs.mkdirSync(dirOf(x)); fs.chmodSync(dirOf(x), 0o755);
+      fs.writeFileSync(x.keyFile('ops'), 'ssh-ed25519 OTHERKEY o@o\n'); fs.chmodSync(x.keyFile('ops'), 0o666);
+      x.otherOwned(x.keyFile('ops'));
+      fs.writeFileSync(path.join(x.sb, 'bin', 'chmod'), '#!/bin/sh\ncase "$2" in */authorized_keys) echo "chmod: changing permissions: Operation not permitted" >&2; exit 1;; esac\nPATH=${PATH#*:} chmod "$@"\n', { mode: 0o755 });
+      for (let i = 0; i < 2; i++) {
+        const r = x.run('ops');
+        expect(r.code).not.toBe(0); expect(r.lines).toEqual([notOwned(x.keyFile('ops'), 'ops')]);
+        expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe('ssh-ed25519 OTHERKEY o@o\n');
+      }
+      expect(x.mode(dirOf(x))).toBe('700'); expect(x.mode(x.keyFile('ops'))).toBe('666');
+    } finally { x.done(); }
+    // ⓘ root 가 관리하는 키 파일에 같은 키가 서버가 못 읽을 수 있는 꼴(탭)로 있다 — 넣지 못하므로 ‘넣었다’ 는 알림 없이 FAIL 한 줄(반증 5-3 — 예전: ‘adding a clean line’ 알림 뒤에 FAIL)
+    x = sandbox({ users: ['ops'] });
+    try {
+      const tabbed = `restrict ${TYPE}\t${BLOB} c\n`;
+      fs.mkdirSync(dirOf(x), { mode: 0o755 }); fs.writeFileSync(x.keyFile('ops'), tabbed, { mode: 0o644 });
+      x.rootOwned(dirOf(x), x.keyFile('ops')); x.noChmod();
+      const r = x.run('ops');
+      expect(r.code).not.toBe(0); expect(r.lines).toEqual([notOwned(dirOf(x), 'ops')]);
+      expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(tabbed);
     } finally { x.done(); }
   });
 
@@ -741,16 +1011,19 @@ describe('설치 명령', () => {
       // 그런 홈은 서버(StrictModes)도 거부한다 — 키는 들어갔지만 OK 가 아니다
       expect(r.code).not.toBe(0); expect(r.lines.length, r.out).toBe(1); expect(r.lines[0].startsWith(strict(x.home('svc')))).toBe(true);
     } finally { x.done(); }
-    // ⓒ root 소유 홈 · .ssh 가 이미 있음(심링크 포함) → root 는 손대지 않는다
-    for (const link of [false, true]) {
+    // ⓒ root 소유 홈 · .ssh 가 이미 있음(심링크 포함 — **가리키는 곳이 없는 심링크도**: [ -e ] 는 거짓이라 [ -L ] 을 따로 본다) → root 는 손대지 않는다
+    for (const link of [false, true, 'dangling']) {
       x = sandbox({ users: ['svc', 'other'] });
       try {
         x.rootOwned(x.home('svc'));
-        if (link) { fs.mkdirSync(path.dirname(x.keyFile('other'))); fs.symlinkSync(path.dirname(x.keyFile('other')), path.dirname(x.keyFile('svc'))); } else fs.mkdirSync(path.dirname(x.keyFile('svc')));
+        const dir = path.dirname(x.keyFile('svc')); const far = path.dirname(x.keyFile('other'));
+        if (link === true) fs.mkdirSync(far);
+        if (link) fs.symlinkSync(far, dir); else fs.mkdirSync(dir);
         const r = x.run('svc');
         expect(x.calls(), String(link)).toEqual(['runuser -u svc --']);
         expect(r.code === 0, String(link)).toBe(!link);
-        if (link) expect(fs.existsSync(x.keyFile('other'))).toBe(false);
+        // 심링크면 그 계정 쪽이 한 줄로 멈춘다 — 그 너머에 무엇도 만들지 않는다(끊긴 심링크의 대상 폴더도)
+        if (link) { expect(r.lines, String(link)).toEqual([linkDir(dir)]); expect(fs.existsSync(far), String(link)).toBe(link === true); expect(fs.existsSync(x.keyFile('other')), String(link)).toBe(false); }
       } finally { x.done(); }
     }
     // ⓓ 그 계정 소유 홈 · .ssh 없음(보통의 경우) → root 가 만들지 않는다(그 계정이 만든다)
@@ -782,7 +1055,7 @@ describe('설치 명령', () => {
         const cmd = installCommand(evil, 'ops');
         expect(cmd.split('\n').filter((l) => l === 'DVC_KEY_LINE').length).toBe(1);
         expect(cmd.split('\n').filter((l) => l === ':').length).toBe(1); expect(cmd.split('\n').filter((l) => l === "':'").length).toBe(1);
-        expect(cmd).not.toContain('touch');
+        expect(cmd).not.toContain(marker); expect(cmd).not.toContain('touch');
         const r = x.run('ops', { pub: evil });
         expect(r.code, r.out).toBe(0);
         expect(fs.existsSync(marker)).toBe(false);
@@ -812,15 +1085,33 @@ describe('설치 명령', () => {
     expect(c).not.toMatch(/![^ =]/); expect(c).not.toContain('\t'); expect(lines.some((l) => l.startsWith('^'))).toBe(false);
     // 붙여 넣는 글 **전부** ASCII — 주석 줄도(반증 4-5: 한글 주석 줄이 bracketed paste 가 꺼진 bash + 8비트를 메타로 읽는 readline 에서 이력 명령을 불러 root 로 실행됐다)
     for (const l of lines) expect(/^[\x20-\x7e]*$/.test(l), l).toBe(true);
-    expect(lines.filter((x) => x.startsWith('#')).length).toBe(1); expect(lines.filter((x) => /^ +# /.test(x)).length).toBe(3);
+    expect(lines.filter((x) => x.startsWith('#')).length).toBe(1); expect(lines.filter((x) => /^ +# /.test(x)).length).toBe(7);
     // 안쪽(runuser 에 넘기는 작은따옴표 글)에는 작은따옴표가 없다 — 하나라도 있으면 글이 거기서 끊긴다
     const inner = c.slice(c.indexOf("-- /bin/sh -c '") + 15, c.indexOf("' sh \"$H\" \"$U\" \"$N\" <<'DVC_KEY_LINE'"));
     expect(inner.length).toBeGreaterThan(2000); expect(inner).not.toContain("'");
     // 끝 바이트는 줄 수로 본다($(tail -c 1) 은 NUL 을 버린다 — 반증 4-2) · 종류와 블롭 사이는 공백 한 칸(7.4 — 반증 4-1) · 옵션은 쓸 수 있는 글자만
     expect(c).toMatch(/\[ "\$\(tail -c 1 "\$F" \| wc -l\)" -eq 1 \]/); expect(c).not.toMatch(/-z "\$\(tail -c 1/);
-    expect(c).toContain('\\{0,1\\}${T} ${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$"'); expect(c).toContain('"^\\([A-Za-z0-9=,-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}');
+    expect(c).toContain('\\{0,1\\}${T} ${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$"'); expect(c).toContain('"^\\([A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}');
+    // 6판(반증 5회차): 키 줄은 첫 비지 않은 줄 하나(5-1) · 무엇도 바꾸기 전에 본다(키 줄 → awk → cd → chmod 순) · NUL 표지는 0x01 과 겹치지 않는다(5-6) ·
+    //   따옴표 글은 값 자리(= 뒤)에서만 지운다 · \" 는 표지로 남긴다(5-5)
+    expect(inner).toContain('K=$(sed -n "/[^[:space:]]/{p;q;}")'); expect(inner).not.toContain('K=$(cat)');
+    const at = (t) => { const i = inner.indexOf(t); expect(i, t).toBeGreaterThan(-1); return i; };
+    expect(at('K=$(sed')).toBeLessThan(at('copy the command again')); expect(at('copy the command again')).toBeLessThan(at('command -v awk'));
+    expect(at('command -v awk')).toBeLessThan(at('cd "$H"')); expect(at('cd "$H"')).toBeLessThan(at('chmod 700'));
+    expect(inner).toContain('nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }'); expect(inner.match(/\btr "/g).length).toBe(1); expect(inner.match(/\bnul [<|]|\| nul /g).length).toBe(3);
+    expect(inner).toContain('-e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g"');
+    // 옵션 이름은 sshd 가 아는 것만 ‘읽는 줄’ 이다(대소문자 무시 — grep -i 는 옵션 덩이를 보는 둘째 단계에만: 블롭은 대소문자를 가린다)
+    //   ‘그대로 둠’ 은 7.4 부터 9.x 까지 모든 sshd 가 읽는 옵션 꼴만 — 새 판에만 있는 옵션 · principals= · 두 번 온 command= / from= 은 판마다 달라 판정하지 않는다(실제 sshd 두 판 대조)
+    expect(inner).toContain('O="restrict|(no-)?(port-forwarding|agent-forwarding|x11-forwarding|pty|user-rc)|(command|from|environment|permitopen|tunnel)=$Y"');
+    expect(inner).toContain('grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |');
+    expect(inner).toContain('grep -aqiv -e "^[^[:blank:]]*command=[^[:blank:]]*command=" -e "^[^[:blank:]]*from=[^[:blank:]]*from="; then');
+    expect(inner).toContain('| cut -c1-80)');
+    for (const w of ['cert-authority|', 'principals|', 'expiry-time|', 'permitlisten', 'touch-required', 'verify-required']) expect(inner, w).not.toContain(w);
+    expect(inner.match(/grep -a[a-zA-Z]*i[a-zA-Z]*/g)).toEqual(['grep -aiE', 'grep -aqiv']);
+    // 알림(붙은 줄 · NUL)은 쓴 **뒤에** 낸다 — 쓰지 못했으면 ‘넣었다’ 고 하지 않는다(5-3)
+    expect(at('could not write')).toBeLessThan(at('added a clean line')); expect(at('added a clean line')).toBeLessThan(at('added the key after an empty line'));
     for (const note of [INSTALL_NOTE, INSTALL_NO_KEY_NOTE]) expect(note).not.toContain('`');
-    for (const w of [/OK: key installed/, /FAIL: …/, /NOTE: …/, /key is in place/, /chage/, /is not owned/, /‘':'’ · ‘:’ 두 줄/]) expect(INSTALL_NOTE).toMatch(w);
+    for (const w of [/OK: key installed/, /FAIL: …/, /NOTE: …/, /key is in place/, /chage/, /is not owned/, /‘':'’ · ‘:’ 두 줄/, /options this command cannot check/, /제한을 풀지 않습니다/]) expect(INSTALL_NOTE).toMatch(w);
     expect(INSTALL_NOTE).not.toMatch(/WARN: … writable/);
     expect(INSTALL_NOTE).not.toMatch(/chown/);
     // 화면: 키가 명령에 넣을 수 없는 꼴이면 빈 상자 대신 까닭을 보인다
