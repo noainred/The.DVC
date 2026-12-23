@@ -144,6 +144,7 @@ const ASIS = {
     'veeam-em-vms.json', 'veeam-latest.json', 'veeam-vc-accounts.json', 'veeam-portal-vms.json', 'bareos-policy.json', 'storage-nodeload-ring.json', 'storage-inspect-ring.json',
     'ipam-scan-agents.json', 'ipam-changes.json', 'maintenance-stats.json', 'focusmon-keys.json', 'active-sessions.json',
     'edge-vc-registry.json',   // v3.107 엣지 vCenter 등록 요약(비밀 없음 · 엣지가 5분마다 다시 올린다 — 법인 전환 1단계 대조용)
+    'edge-idrac-ranges.json',   // v3.124 엣지 iDRAC 스캔 대역 요약(비밀 없음 · 엣지가 5분마다 다시 올린다 — 법인 대역 대조용)
     'server-info.json'],   // v3.25 서버 정보 — 마지막 읽은 값(누르면 다시 읽는다 · 비밀 없음)
   '엣지가 받은 중앙 사본 — 다음 pull 이 덮는다': ['bareos-edge-directors.json', 'bm-folders-central.json', 'bmusage-central.json', 'isidu-edge-targets.json', 'maintenance-windows-deployed.json'],
   '작업 로그 · 이력 · 사용 집계 — 표시용(판정 · 실행에 쓰지 않는다)': [
