@@ -278,6 +278,26 @@ export function retryHoldFor(ids, mine) {
   return out;
 }
 
+/** 한 본문에서 읽는 ‘받은 다시 연결’ 알림 수 — 엣지는 한 응답에서 RETRY_PER_SYNC(agent/focusMonWorker.js)건까지만 받아 기억한다(그보다 넉넉히 — 시험 대조). */
+export const RETRY_ACK_MAX = 200;
+/**
+ * 엣지가 알린 ‘받은 다시 연결’(본문 retryAck: { 대상 id: 표지 }) 정제 — 객체만 · 그 엣지가 **지금** 맡은 대상만 · 표지는 중앙이 만든 꼴(hex 12자)만 · 상한.
+ * @returns {Map<string, string>}
+ */
+export function cleanRetryAck(v, mine) {
+  const m = new Map();
+  if (!isObj(v)) return m;
+  let seen = 0;
+  for (const id in v) {
+    if (!Object.prototype.hasOwnProperty.call(v, id)) continue;
+    seen += 1;
+    if (seen > RETRY_ACK_MAX) break;
+    const rq = v[id];
+    if (mine.has(id) && typeof rq === 'string' && store.EDGE_RETRY_RQ_RE.test(rq)) m.set(id, rq);
+  }
+  return m;
+}
+
 /**
  * 동기화 한 번 처리.
  * @param {string} agent  토큰으로 인증된 엣지 이름
@@ -364,7 +384,17 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
   // 측정 도구 자동 설치도 root 작업이다 — 엣지가 '맡은 서버 목록에 있는 대상' 만 돌리므로 그 목록을 함께 싣는다
   if (bench?.jobs.some((j) => j.mode === 'install') && !audit.known) audit.known = [...mine.values()].slice(0, KNOWN_MAX).map((t) => ({ id: t.id, name: t.name, host: t.host, port: t.port, username: t.username }));
   const desired = store.desiredFor(key, (id) => mine.get(id) || null, now);
+  // v3.122.1 반증 3회차(확정 1): ‘다시 연결’ 은 엣지가 **받았다고 알릴 때까지** 들고 있다가 다시 싣는다(store.js ‘다시 연결’ 주석).
+  //   받았다고 알릴 줄 아는 엣지 = 본문에 retryAck 칸이 있다(빈 객체여도). 옛 판 엣지는 예전 그대로 꺼내면 지운다(다시 보내면 받을 때마다 다시 로그인한다).
+  //   다시 싣는 것(again)은 **그 응답에 같이 실었던** 연결 시험(withTest)도 다시 배달한다 — 엣지는 그 응답을 받지 못했다(안 하면 시험만 60초 늦게 가
+  //   ‘정지를 풀었는데 시험이 없는’ 틈이 생긴다). 다른 응답으로 먼저 간 시험은 건드리지 않는다(엣지에서 돌고 있을 수 있다 — 다시 주면 클릭 한 번에 로그인 두 번).
+  //   시험 배달(pendingTestsFor)보다 먼저 정하고, 배달한 뒤에 이번 응답에 같이 실은 시험을 적어 둔다(noteEdgeRetryTests).
+  const ackMode = isObj(b.retryAck);
+  if (ackMode) store.ackEdgeRetries(key, cleanRetryAck(b.retryAck, mine));
+  const retryList = ackMode ? store.pendingEdgeRetries(key, now, (id) => mine.has(id)) : store.takeEdgeRetries(key, now).filter((id) => mine.has(id)).map((id) => ({ id }));
+  for (const x of retryList) if (x.again && x.withTest) store.redeliverTest(x.id);
   const tests = store.pendingTestsFor(key, now, { busy: diag ? diag.testsBusy : null }).filter((id) => mine.has(id)).map((id) => { const t = mine.get(id); return { id, host: t.host, port: t.port, username: t.username, ep: endpointKey(t) }; });
+  if (ackMode) store.noteEdgeRetryTests(key, tests.map((t) => t.id));
   store.edgeFenceSynced([...mine.keys()]); // 옛 엣지 울타리 — 이 엣지의 동기화 한 번을 마쳤다(본문은 위에서 거름)
   return {
     ok: true, now, validUntil: now + VALID_MS,
@@ -372,7 +402,9 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
     targets: desired.map((d) => ({ id: d.id, host: d.host, port: d.port, username: d.username, interval: d.interval, procEvery: procEveryFor(d.id, getSettings().procEvery), ep: epNow.get(d.id) })),
     // retries(id) 는 옛 판 엣지용 · retryTargets(v2.978)는 접속 정보까지 — 수집 중이 아닌 대상(시험만 한 서버)의 인증 정지도 엣지가 풀 수 있게.
     //   예전에는 엣지가 수집 목록에서만 대상을 찾아, 시험만 한 서버의 '다시 연결' 이 아무것도 풀지 못했다(사용자 보고 2026-11-12 — 키를 넣어도 '거부로 멈춤').
-    ...(() => { const ids = store.takeEdgeRetries(key, now).filter((id) => mine.has(id)); return { retries: ids, retryTargets: ids.map((id) => { const t = mine.get(id); return { id, host: t.host, port: t.port, username: t.username }; }) }; })(),
+    //   rq(v3.122.1) = 받았다고 알릴 표지 — 받았다고 알릴 줄 아는 엣지에게만 싣는다.
+    retries: retryList.map((x) => x.id),
+    retryTargets: retryList.map((x) => { const t = mine.get(x.id); return { id: x.id, host: t.host, port: t.port, username: t.username, ...(x.rq ? { rq: x.rq } : {}) }; }),
     // v3.122.1 반증 F1: 엣지가 60초 문 때문에 미뤄 둔 ‘다시 연결’ 의 id(retryWait)에 **지금 접속처**를 답한다 — 엣지는 여기 있는 것만, 접속처가 같을 때만 실행한다.
     //   그 엣지가 맡은 대상만(삭제 · 다른 노드로 옮긴 것은 빠진다 → 엣지가 버린다). 칸을 실은 엣지에게만 답한다(옛 엣지는 모른다).
     ...(Array.isArray(b.retryWait) ? { retryHold: retryHoldFor(b.retryWait, mine) } : {}),

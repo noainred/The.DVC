@@ -323,18 +323,32 @@ export function installKeyLine(pub) {
  *    홈이 **root 소유이고 그룹 · 다른 사용자가 못 쓰는** 디렉터리이며 .ssh 가 없을 때만 root 가 만든다(그 홈 안의 이름은 root 만 바꿀 수 있어 검사와 mkdir · chown 사이에
  *    끼어들 길이 없다 · mkdir 는 이미 있으면 실패 · chown -h 는 심링크를 따라가지 않는다 — 예전 명령으로 되던 서버가 안 되지 않게 · 반증 1-3). 그 밖의 홈은 그 계정이 만든다.
  *  · 소유 비교는 **숫자 uid**(반증 1-2 — 이름으로 견주면 uid 를 같이 쓰는 계정은 영원히 막혔다) · 실패하면 그 뒤에 까닭을 가려 알린다(미리 보지 않는다 — 검사와 쓰기 사이가 없다).
- *  · 안쪽(그 계정 권한)의 순서 — **4판**(반증 3회차: 부분 수정이 세 번 새 결함을 냈다 → ‘이미 있음’ 과 ‘OK’ 를 무엇으로 정하는지부터 다시 짰다):
- *    ① **그 계정 것이면 권한부터 맞춘다**(.ssh 700 · 키 파일 600 — 남의 것이면 조용히 실패하고 표시만 남긴다). 읽기 전용(400) · 권한 없는(000) 자기 파일이 여기서 고쳐진다.
- *    ② **읽는다 — ‘이미 있음’ 은 서버(sshd)가 그 키를 읽는 자리에 있을 때만**: 같은 줄이 통째로 있거나, 줄 맨 앞 · 옵션 한 덩이 바로 뒤에 종류 + 블롭이 있을 때(다른 옵션 · 주석 — 그대로 둔다:
- *       주소 제한 줄 옆에 제한 없는 줄을 더 넣지 않는다 · 따옴표 안의 공백과 \" 는 옵션의 일부). 블롭이 **줄의 다른 자리**에만 있으면 없는 것이다 — 예전 명령은 줄바꿈 없이 끝나는 파일에 그대로 덧붙여
- *       포탈 키를 앞 키의 주석(주석이 없으면 블롭)에 붙였다. 3판까지는 블롭이 어디든 있으면 ‘이미 있음’ 이라며 OK 를 냈다(로그인은 계속 거부 — 반증 3-1 · 실제 sshd 로 재현). 이제 온전한 줄을 넣고
- *       NOTE 로 알린다(그 줄의 앞 키가 깨졌을 수 있다 — 주석 없는 앞 키는 실제로 로그인이 안 됐다).
- *    ③ **넣어야 하는데 ①이 실패했으면(남의 것) 쓰기 전에 85 로 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다(3판은 -w 만 보고 덧붙인 뒤에 FAIL 이라고 했다 — 반증 e5).
- *    파일은 바이트로 읽는다(LC_ALL=C · grep -a — UTF-8 이 아닌 주석 · NUL 이 섞여도 판정이 같다 · 반증 3-4). 종류 · 블롭은 정규식에 넣기 전에 글자를 본다(cut -s — 칸이 모자란 줄은 빈 값).
- *    디렉터리가 아닌 .ssh · 보통 파일이 아닌 키 파일(디렉터리 · FIFO)은 심링크와 같이 82 로 멈춘다(FIFO 를 읽다 서지 않는다).
- *  · **‘OK’ 는 서버가 받는 꼴인지 확인한 뒤에만**(root 쪽 · 읽기만 한다): 홈 · .ssh · authorized_keys 가 **그 계정이나 root 소유이고 그룹 · 다른 사용자가 못 쓸 때**(sshd StrictModes 의 판정 — uid + 권한 글자).
- *    아니면 ‘key is in place, but sshd (StrictModes) refuses …’ 로 그 경로와 지금 상태를 알리고 OK 를 내지 않는다 — 어느 갈래(새로 넣음 · 이미 있음)로 왔든 같다. 3판은 ‘이미 있음’ 갈래가 확인 없이 OK 였고
- *    (제3자 소유 · root 소유 664 키 파일 — 실제 로그인 거부 · 반증 3-2), 홈 권한은 WARN 뒤에 OK 였다. 그 계정만 든 그룹의 쓰기를 받아 주는 서버(데비안 계열)에서는 지나치게 엄격하다 — 안내 글에 적었다.
+ *  · 안쪽(그 계정 권한)의 순서 — **5판**(반증 4회차: 4판의 ‘이미 있음’ 판정이 OpenSSH 7.4 의 읽기와 달랐고 · root 쪽 확인이 서버가 보는 것과 달랐다 → **판정 · 쓰기 · 확인을 모두 안쪽에서** 하게 다시 짰다.
+ *    부분 수정이 네 번 새 결함을 냈다 — 기준을 ‘sshd 가 실제로 하는 일’ 하나로 맞췄다: 그 계정 권한으로 · 심링크를 따라가서 · 7.4 의 줄 읽기대로):
+ *    ① **그 계정 것이면 권한부터 맞춘다**(.ssh 700 → 그 **뒤에** 키 파일의 꼴을 본다 → 키 파일 600). 닫힌(000) .ssh 안의 심링크 · FIFO 를 못 보고 지나치지 않는다(반증 4-6).
+ *       남의 것이면 조용히 실패하고 표시(D)만 남긴다. 읽기 전용(400) · 권한 없는(000) 자기 파일이 여기서 고쳐진다.
+ *    ② **키 줄을 읽는다 — 종류를 이름으로 찾는다**(첫 칸이 ssh-* · ecdsa-* 면 거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7).
+ *       꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다(예전: ‘쓰지 못했다 — 읽기 전용 · 디스크 가득’ 이라고 했다). 종류 · 블롭은 정규식에 넣기 전에 글자를 본다.
+ *    ③ **‘이미 있음’ 은 서버(sshd)가 그 키를 읽는 줄에 있을 때만 — 가장 오래된 읽기(OpenSSH 7.4 = RHEL 7.8) 기준**:
+ *       · 같은 줄이 통째로 있거나, 줄 맨 앞 · **쓸 수 있는 글자로만 된** 옵션 한 덩이 바로 뒤에 `종류␠블롭` 이 **공백 한 칸**으로 있고 블롭 뒤가 공백이나 줄 끝일 때.
+ *         7.6 까지는 종류와 블롭을 공백 한 칸으로만 가른다 — 탭 · 공백 둘은 그 줄을 키로 읽지 못한다(반증 4-1 · 실제 7.4 로 확인: 4판은 NOTE + OK 인데 로그인 거부).
+ *         옵션 덩이를 `[A-Za-z0-9=,-]` 로 좁혀 BOM 이 붙은 줄 · 닫는 따옴표가 빠진 옵션도 ‘없는 것’ 이 된다(따옴표 안의 공백과 \" 는 옵션의 일부 — 먼저 지운다).
+ *       · **NUL 이 든 줄은 없는 것**이고, 7.7 까지(fgets 로 읽는다)는 줄 가운데에 NUL 이 있으면 **그 다음 줄까지** 버린다(맨 앞이 NUL 인 줄은 그 줄만) — `good()` 이 그대로 흉내 낸다
+ *         (실제 7.4 로 확인: NUL 줄 바로 뒤의 온전한 키 줄로는 로그인이 거부됐다). 7.8 부터(getline)는 그 줄만 NUL 에서 끊어 읽는다 — 양쪽에서 다 읽히는 줄만 ‘있음’ 이다.
+ *       · 블롭이 **줄의 다른 자리**에만 있으면(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션) 없는 것이다 — 온전한 줄을 넣고 NOTE 로 알린다.
+ *       다른 옵션 · 주석으로 ‘있는’ 줄은 그대로 둔다(주소 제한 줄 옆에 제한 없는 줄을 더 넣지 않는다 — 반증 1-5).
+ *    ④ **넣어야 하는데 ①이 실패했으면(남의 것) 쓰기 전에 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다. 소유(숫자 uid)를 **그 자리에서** 보고 까닭을 말한다.
+ *    ⑤ **쓴다**: 끝 바이트가 줄바꿈이 아니면 줄을 바꾼다 — `tail -c 1 | wc -l` 로 본다(`$(tail -c 1)` 은 NUL 을 버려, NUL 로 끝나는 파일에서 키가 NUL 뒤에 붙었다 · 반증 4-2).
+ *       파일에 NUL 이 있으면 알리고 **빈 줄 하나 뒤에** 넣는다(7.7 까지 버려지는 ‘다음 줄’ 자리를 빈 줄이 채운다 — 실제 7.4 로 확인).
+ *    ⑥ **‘OK’ 는 서버가 받는 꼴인지 확인한 뒤에만 — 서버가 보는 눈으로**(안쪽 · 읽기만): 홈 · .ssh · authorized_keys 가 **그 계정이나 root 소유이고 그룹 · 다른 사용자가 못 쓸 때**
+ *       (sshd StrictModes — uid + 권한 글자). `stat -L`(심링크를 따라간다 — 홈이 심링크인 계정을 4판은 FAIL 이라고 했다 · 반증 4-3) · **그 계정 권한으로**(root 가 홈 안을 못 보는
+ *       NFS root_squash 에서 4판은 FAIL 이라고 했다 · 반증 4-4 — sshd 도 그 계정 권한으로 본다). 아니면 ‘key is in place, but sshd (StrictModes) refuses …’ 로 그 경로와 지금 상태를 알린다.
+ *       그 계정만 든 그룹의 쓰기를 받아 주는 서버(데비안 계열)에서는 지나치게 엄격하다 — 안내 글에 적었다.
+ *    파일은 바이트로 읽는다(LC_ALL=C · grep -a). 디렉터리가 아닌 .ssh · 보통 파일이 아닌 키 파일(디렉터리 · FIFO)은 심링크와 같이 멈춘다(FIFO 를 읽다 서지 않는다).
+ *    까닭은 **안쪽이 한 줄로 말하고 90 으로 끝난다** — root 쪽은 줄을 더하지 않는다(예전의 81 ~ 85 번역을 없앴다 — 번역이 틀린 까닭을 말한 것이 반증 4-7). 그 밖의 종료값은 안쪽이 돌지 못한 것이다
+ *    (runuser 없음 · 세션 거부) — root 쪽이 종료값을 알린다.
+ *  · root 가 하는 일은 그대로다: 계정 만들기 · 남이 못 쓰는 root 소유 홈에 .ssh 만들기(심링크를 **따라가지 않는다** — 심링크 너머의 root 소유 홈에는 만들지 않는다: 그 길을 계정이 바꿀 수 있는
+ *    서버에서 root 가 임의의 root 소유 디렉터리 안에 그 계정 소유 폴더를 만들게 된다) · restorecon · 마지막 OK 한 줄.
  *  · **`sh <<':'` 로 통째로 넘긴다**: root 의 셸이 무엇이든 같은 sh 가 실행하고, 운영자 셸에는 아무것도 남지 않는다(set -e · 변수 · umask · 현재 폴더).
  *    끝 표지가 `':'` 인 까닭(실제 tcsh 로 확인): csh 는 따옴표 붙은 표지를 **따옴표째** 견준다 — 이름 표지(`<<'X'` … `X`)는 csh 에서 끝나지 않아 붙여 넣은 글과
  *    그 뒤에 치는 글이 통째로 삼켜졌다(아무 출력 없이 멈춘 것처럼 보인다). 맨 끝 두 줄 `':'` · `:` 는 sh 계열(bash · dash · zsh · ksh)이 `:` 줄에서, csh 가 `':'` 줄에서
@@ -343,10 +357,10 @@ export function installKeyLine(pub) {
  *    줄 하나하나도 변수가 비면 아무것도 하지 못하게 썼다(현재 폴더 · 상대 경로에 쓰는 줄이 없다) · 대화형 셸의 이력 확장에 걸리지 않게 ! 뒤는 공백이나 = 뿐.
  *  · **새로 만든 계정만** 비밀번호 칸을 ‘*’ 로(잠금 표시 ‘!’ 는 UsePAM no 에서 키 로그인도 막는다) · 만료를 푼다 — 만료 정책이 있는 서버에서는 만든 지 그 일수 뒤부터
  *    서버가 키 로그인 세션을 닫는다(‘Your password has expired’). 이미 있는 계정은 건드리지 않는다.
- *  · 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다** · 안쪽의 종료값 81(홈에 못 들어감) · 82(심링크 · 꼴이 다름) · 83(.ssh 를 못 만듦) · 84 · 85 는
- *    root 쪽이 까닭 글로 바꿔 알린다(셸 오류 줄을 섞지 않는다 — cd · mkdir · chmod 의 오류 글은 버린다).
- *  · 실행되는 줄에는 한글을 넣지 않는다(터미널 글자셋과 무관하게) — 출력도 ASCII. 키 줄은 installKeyLine 이 고른 글자만.
- * 회귀: focusMonText.test.js 가 이 글을 **실제로 실행**한다(가짜 useradd · runuser 를 PATH 앞에 두고). 실제 계정 · sshd 확인 기록은 docs/rules/focusmon.md ‘v3.122.1’.
+ *  · 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다** · 셸 오류 줄을 섞지 않는다(cd · mkdir · chmod · 쓰기의 오류 글은 버리고 까닭 한 줄만).
+ *  · **붙여 넣는 글 전부가 ASCII**(주석 줄도 — 반증 4-5: 한글 주석 줄이 bracketed paste 가 꺼진 bash + 8비트를 메타로 읽는 readline 설정에서 이력 명령을 불러 root 로 실행됐다) ·
+ *    출력도 ASCII · 탭 없음 · ! 뒤는 공백이나 = 뿐 · 안쪽(작은따옴표 글)에는 작은따옴표가 없다. 키 줄은 installKeyLine 이 고른 글자만.
+ * 회귀: focusMonText.test.js 가 이 글을 **실제로 실행**한다(가짜 useradd · runuser 를 PATH 앞에 두고). 실제 계정 · sshd(OpenSSH 9.6 과 CentOS 7.8 사용자 공간의 7.4) 확인 기록은 docs/rules/focusmon.md ‘v3.122.1’.
  */
 export function installCommand(pub, user = 'dvcmon') {
   const line = installKeyLine(pub);
@@ -354,7 +368,7 @@ export function installCommand(pub, user = 'dvcmon') {
   const u = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user) ? user : 'dvcmon';
   return [
     `sh <<':'`,
-    `# 대상 서버에서 root 로 한 번만 (계정 이름은 예시 — 등록한 계정과 같게)`,
+    `# Run once as root on the target server (the account name is an example - use the account you registered)`,
     `set -e`,
     `U=${u}`,
     `fail() { echo "FAIL: $*"; exit 1; }`,
@@ -370,46 +384,59 @@ export function installCommand(pub, user = 'dvcmon') {
     `  mkdir -m 700 "$S" && chown -h "$N:$(id -g "$U")" "$S" || fail "could not create $S";; esac; fi`,
     `R=0`,
     `runuser -u "$U" -- /bin/sh -c '`,
-    `  LC_ALL=C; export LC_ALL`,
-    `  cd "$1" 2>/dev/null || exit 81`,
-    `  [ ! -L .ssh ] || exit 82; [ ! -e .ssh ] || [ -d .ssh ] || exit 82`,
-    `  F=.ssh/authorized_keys; [ ! -L "$F" ] || exit 82; [ ! -e "$F" ] || [ -f "$F" ] || exit 82`,
-    `  K=$(cat); T=$(printf "%s\\n" "$K" | cut -s -d" " -f2); B=$(printf "%s\\n" "$K" | cut -s -d" " -f3)`,
-    `  [ -n "$T" ] && [ -n "$B" ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] || exit 84`,
-    `  D=0; [ ! -d .ssh ] || chmod 700 .ssh 2>/dev/null || D=1`,
+    `  # everything below runs as the account, not as root`,
+    `  LC_ALL=C; export LC_ALL; H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001")`,
+    `  fail() { echo "FAIL: $*"; exit 90; }`,
+    `  cd "$H" 2>/dev/null || fail "$U cannot enter $H - check the owner and mode of that directory"`,
+    `  [ ! -L "$S" ] && { [ ! -e "$S" ] || [ -d "$S" ]; } || fail "$S is a symlink or not a directory - add the key by hand"`,
+    `  D=0; [ ! -d "$S" ] || chmod 700 "$S" 2>/dev/null || D=1`,
+    `  [ ! -L "$F" ] && { [ ! -e "$F" ] || [ -f "$F" ]; } || fail "$F is a symlink or not a plain file - add the key by hand"`,
     `  [ ! -e "$F" ] || chmod 600 "$F" 2>/dev/null || D=1`,
+    `  K=$(cat); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
+    `  case "$T" in ssh-*|ecdsa-*) ;; *) T=$B; B=$(printf "%s\\n" "$K" | cut -s -d" " -f3);; esac`,
+    `  case "$T $B" in ssh-*" AAAA"*|ecdsa-*" AAAA"*) ;; *) T=;; esac`,
+    `  [ -n "$T" ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] ||`,
+    `    fail "the key line of this command is not: [options] type key comment (was it edited? no spaces inside options) - copy the command again"`,
+    `  # the lines sshd can read: a line with a NUL byte is dropped, and old sshd (up to 7.7) drops the line after it too`,
+    `  good() { tr "\\000" "\\001" < "$F" | sed -e "/^[^$Z].*$Z/{N;s/\\n/$Z/;}" | grep -av "$Z"; }`,
+    `  A=0`,
     `  if [ -f "$F" ] && [ -r "$F" ]; then`,
-    `    if grep -aqxF -- "$K" "$F"; then`,
-    `      echo "NOTE: this key is already in authorized_keys - nothing added"; exit 0`,
-    `    fi`,
-    `    if sed -e "s/^[[:space:]]*//" -e "/^#/d" -e "s/[\\\\]\\"//g" -e "s/\\"[^\\"]*\\"//g" "$F" |`,
-    `       grep -aq "^\\([^[:space:]]\\{1,\\}[[:space:]]\\{1,\\}\\)\\{0,1\\}\${T}[[:space:]]\\{1,\\}\${B}\\([[:space:]].*\\)\\{0,1\\}\\$"; then`,
-    `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is"; exit 0`,
-    `    fi`,
-    `    if grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then`,
-    `      echo "NOTE: authorized_keys has this key on a line sshd does not read as this key (joined to another line?) - adding a clean line, check the old one"`,
+    `    if good | grep -aqxF -- "$K"; then`,
+    `      echo "NOTE: this key is already in authorized_keys - nothing added"; A=1`,
+    `    elif good | sed -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"//g" -e "s/\\"[^\\"]*\\"//g" |`,
+    `         grep -aq "^\\([A-Za-z0-9=,-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$"; then`,
+    `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is"; A=1`,
+    `    elif grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then`,
+    `      echo "NOTE: authorized_keys has this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - adding a clean line, check the old one"`,
     `    fi`,
     `  fi`,
-    `  [ "$D" = 0 ] || exit 85`,
-    `  [ -d .ssh ] || mkdir -m 700 .ssh 2>/dev/null || exit 83`,
-    `  [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || echo >> "$F" || exit 84`,
-    `  printf "%s\\n" "$K" >> "$F" || exit 84`,
-    `  chmod 600 "$F" || exit 84`,
-    `' sh "$H" <<'DVC_KEY_LINE' || R=$?`,
+    `  if [ "$A" = 0 ]; then`,
+    `    for P in "$S" "$F"; do [ "$D" = 0 ] || [ ! -e "$P" ] || [ "$(stat -c %u "$P")" = "$N" ] ||`,
+    `      fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"; done`,
+    `    [ "$D" = 0 ] || fail "$U could not set the mode of $S or $F - read-only or immutable (lsattr)?"`,
+    `    [ -d "$S" ] || mkdir -m 700 "$S" 2>/dev/null || fail "$U could not create $S - check the owner and mode of $H"`,
+    `    W=0`,
+    `    if [ -s "$F" ]; then`,
+    `      [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || echo >> "$F" || W=1`,
+    `      if tr "\\000" "\\001" < "$F" | grep -aq "$Z"; then`,
+    `        echo "NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - adding the key after an empty line, check the other lines"`,
+    `        echo >> "$F" || W=1`,
+    `      fi`,
+    `    fi 2>/dev/null`,
+    `    { printf "%s\\n" "$K" >> "$F" && chmod 600 "$F"; } 2>/dev/null || W=1`,
+    `    [ "$W" = 0 ] || fail "$U could not write $F - read-only or immutable file (lsattr), or the disk is full"`,
+    `  fi`,
+    `  # say OK only if sshd (StrictModes) accepts the home, .ssh and the key file as they are now`,
+    `  E=0`,
+    `  for P in "$H" "$S" "$F"; do case "$(stat -L -c %u%A "$P" 2>/dev/null)" in 0[d-]????-??-?|"$N"[d-]????-??-?) ;; *)`,
+    `    echo "FAIL: key is in place, but sshd (StrictModes) refuses it while $P is $(stat -L -c "%U %A" "$P" 2>&1) - it must be owned by $U or root and not writable by group or others"; E=1;; esac; done`,
+    `  [ "$E" = 0 ] || exit 90`,
+    `' sh "$H" "$U" "$N" <<'DVC_KEY_LINE' || R=$?`,
     line,
     `DVC_KEY_LINE`,
-    `[ "$R" != 81 ] || fail "$U cannot enter $H - check the owner and mode of that directory"`,
-    `[ "$R" != 82 ] || fail "$S or $S/authorized_keys is a symlink or not a plain directory/file - add the key by hand"`,
-    `for P in "$S" "$S/authorized_keys"; do`,
-    `  [ "$R" = 0 ] || [ ! -e "$P" ] || [ "$(stat -c %u "$P")" = "$N" ] || fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"`,
-    `done`,
-    `[ "$R" != 83 ] || fail "$U could not create $S - check the owner and mode of $H"`,
-    `[ "$R" = 0 ] || fail "$U could not write $S/authorized_keys (code $R) - read-only or immutable file (lsattr), or the disk is full"`,
+    `[ "$R" = 0 ] || [ "$R" = 90 ] || fail "the key step did not run as $U (exit code $R) - check runuser and /bin/sh on this server"`,
+    `[ "$R" = 0 ] || exit 1`,
     `restorecon -R "$S" 2>/dev/null || true`,
-    `E=0`,
-    `for P in "$H" "$S" "$S/authorized_keys"; do case "$(stat -c %u%A "$P")" in 0[d-]????-??-?|"$N"[d-]????-??-?) ;; *)`,
-    `  echo "FAIL: key is in place, but sshd (StrictModes) refuses it while $P is $(stat -c "%U %A" "$P") - it must be owned by $U or root and not writable by group or others"; E=1;; esac; done`,
-    `[ "$E" = 0 ] || exit 1`,
     `echo "OK: key installed for $U"`,
     `':'`,
     `:`,
@@ -772,7 +799,7 @@ export function sumEstimates(rows = [], pick) {
 
 /** 노드 키가 설치 명령에 넣을 수 있는 꼴이 아닐 때(installKeyLine 이 null) — 빈 상자 대신 보인다. */
 export const INSTALL_NO_KEY_NOTE = '이 노드의 공개키로는 설치 명령을 만들 수 없습니다 — 넣을 수 있는 키는 ssh-ed25519 · ssh-rsa · ecdsa-sha2-nistp256/384/521 입니다(접속 자동 준비도 같은 규칙입니다).';
-export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 자리에 이미 있으면 더 넣지 않고(다른 옵션 · 주석으로 있어도 그대로 둡니다), 예전 명령이 앞 줄 끝에 붙여 써서 서버가 읽지 못하는 줄이 있으면 온전한 줄을 새로 넣고 알립니다 — 붙은 그 줄의 앞 키(다른 사람 키일 수 있습니다)가 온전한지 확인하세요. 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 줄 앞에 from="노드 IP", 를 덧붙이세요. 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 거부되면 그 줄의 옵션 · from= 주소를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }
