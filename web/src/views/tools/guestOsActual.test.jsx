@@ -1,7 +1,10 @@
 // v3.71 — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계): 글 도우미.
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
-import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText } from './guestOsActualText.js';
-import { LIFE_TEXT, REASON_TEXT } from './realOsProbeText.js';
+import { actualChips, statusBadge, natureText, kernelText, observedText, powerName, productText, pickButtonText } from './guestOsActualText.js';
+import { LIFE_TEXT, LIFE_SHORT, LIFE_ORDER, REASON_TEXT, lifeBadges } from './realOsProbeText.js';
+import { OsText } from './realOsCells.jsx';
 
 describe('guestOsActualText', () => {
   it('칩 — 전체 · 확인 안 됨은 늘 · 0 인 상태 칩은 숨김(고른 칩은 남김)', () => {
@@ -9,15 +12,42 @@ describe('guestOsActualText', () => {
     expect(actualChips(d).map((c) => c.key)).toEqual(['all', 'ended', 'standardEnded', 'configDiff', 'unconfirmed']);
   });
   it('지원 상태 칸 — 판정 글 한 벌 · 제조사 관리 · 판정 안 함 + 사유', () => {
-    expect(statusBadge({ os: 'CentOS', status: 'ended', end: '2024-06-30' })).toMatchObject({ badge: true, text: LIFE_TEXT.ended, sub: '2024-06-30 까지' });
+    expect(statusBadge({ os: 'CentOS', status: 'ended', end: '2024-06-30' })).toMatchObject({ badge: true, text: LIFE_TEXT.ended, date: '2024-06', sub: null });
     expect(statusBadge({ os: 'Photon', status: 'vendor' }).text).toBe('제조사 관리');
     expect(statusBadge({ os: null, reason: 'toolsOld' })).toMatchObject({ badge: false, text: '판정 안 함', sub: REASON_TEXT.toolsOld });
   });
-  it('성격 · OS · 커널 · 마지막 확인', () => {
-    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'VMware vCenter 8.0', manual: false, sub: null, subParts: [] });
+  it('배지는 짧은 이름 · 날짜는 달까지 — 끝난 것은 끝난 달, 지원 중만 까지 · 그 상태의 날짜가 아니면 붙이지 않는다(시안 ① · 디버깅 4회차)', () => {
+    const b = (status, end = '2025-05-31') => { const x = statusBadge({ os: 'Ubuntu', status, end }); return [x.text, x.date]; };
+    expect(LIFE_ORDER.map((k) => b(k))).toEqual([['지원 종료', '2025-05'], ['표준 지원 종료', '2025-05'], ['최신 마이너 아님', null], ['연장 지원 커널', null], ['마이너 모름', '2025-05 까지'],
+      ['에디션 모름', null], ['시험판', null], ['기준 없음', null], ['지원 중', '2025-05 까지']]);
+    expect(b('vendor')).toEqual(['제조사 관리', null]);
+    for (const end of [null, '', 20250531, '모름', '25-05-31']) expect(b('ended', end)).toEqual(['지원 종료', null]);
+    expect(statusBadge({ os: 'Photon', status: 'ended' }).date).toBe(null);
+    expect(b('처음 보는 상태')).toEqual(['기준 없음', null]);
+    // 긴 이름은 점검 카드만 — 배지를 만드는 함수는 이름 표를 받는다(Summary 는 짧은 이름)
+    expect(lifeBadges({ standardEnded: 3 }).map((x) => x.text)).toEqual(['표준 지원 종료 · 유료 연장 별도']);
+    expect(lifeBadges({ standardEnded: 3, ended: 1 }, LIFE_SHORT).map((x) => [x.key, x.text, x.count])).toEqual([['ended', '지원 종료', 1], ['standardEnded', '표준 지원 종료', 3]]);
+    expect(LIFE_ORDER.filter((k) => LIFE_SHORT[k] !== LIFE_TEXT[k])).toEqual(['standardEnded']);
+  });
+  it('제품 글은 이름 · 판 — 제조사는 이름이 없을 때만 · 전원 점의 이름 · 지정 단추의 이름(시안 ① ④ · 디버깅 4회차)', () => {
+    expect(productText({ vendor: 'VMware, Inc.', name: 'VMware vCenter Server Appliance', version: '8.0.3' })).toBe('VMware vCenter Server Appliance 8.0.3');
+    expect([productText({ vendor: 'Acme', version: '2' }), productText({ name: 'A' }), productText({}), productText(null), productText('글')]).toEqual(['Acme 2', 'A', '', '', '']);
+    expect(['POWERED_ON', 'POWERED_OFF', 'SUSPENDED', 'UNKNOWN', undefined].map((powerState) => powerName({ powerState }))).toEqual(['켜짐', '꺼짐', '일시 정지', '전원 상태 모름', '전원 상태 모름']);
+    expect([pickButtonText(false), pickButtonText(true)]).toEqual(['선택한 VM 성격 지정', '성격 지정']);
+  });
+  it('실제 OS 글 — 종류 이름 + 고정폭 버전 · 버전이 없으면 이름만 · 확인 안 됨은 비움(시안 ① ② .mono)', () => {
+    const h = (r) => renderToStaticMarkup(React.createElement(OsText, { r })).replaceAll('<wbr/>', '');
+    expect(h({ os: 'Rocky Linux', version: '8.10' })).toBe('Rocky Linux <span style="font-family:var(--mono);white-space:nowrap">8.10</span>');
+    // 이름은 낱말 사이에서만 줄을 바꾼다('Enterpr' ⏎ 'ise' 였다) · 현실에 없는 긴 버전만 구분 글자에서 끊는다
+    const raw = (r) => renderToStaticMarkup(React.createElement(OsText, { r }));
+    expect(raw({ os: 'SUSE Linux Enterprise Server', version: '15 SP5' })).toBe('SUSE <wbr/>Linux <wbr/>Enterprise <wbr/>Server <span style="font-family:var(--mono);white-space:nowrap">15 SP5</span>');
+    expect(raw({ os: 'X', version: '15.6.20261130.1234' })).toBe('X <span style="font-family:var(--mono)">15.<wbr/>6.<wbr/>20261130.<wbr/>1234</span>');
+    expect(h({ os: 'FreeBSD' })).toBe('FreeBSD');
+    expect([h({ os: null, version: '9' }), h(null)]).toEqual(['', '']);
+  });
+  it('성격 · 커널 · 마지막 확인', () => {
+    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'vCenter 8.0', manual: false, sub: null, subParts: [] });
     expect(natureText({ nature: 'general' })).toEqual({ badge: null, text: '일반 VM', manual: false, sub: null, subParts: [] });   // v3.80: 수동 지정 표지 · 아래 줄
-    expect(osCellText({ os: 'Rocky Linux', version: '9.4' })).toBe('Rocky Linux 9.4');
-    expect(osCellText({ os: null })).toBe('');
     expect(kernelText({ os: 'Windows Server', build: 17763, point: '17763.2931' })).toBe('빌드 17763.2931');
     expect(kernelText({ os: 'Rocky', build: null, kernel: '5.14.0-427' })).toBe('5.14.0-427');
     expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 확실하지 않은 판정(보고 형식 불완전)');

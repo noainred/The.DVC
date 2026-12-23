@@ -54,7 +54,8 @@ const parseDb = (text) => {
 
 export function loadRegistry() {
   const r = loadErr.read(FILE, parseDb);
-  if (r.kind === 'ok') { noteVcenterConfigText(FILE, _parsedText); return r.value; }
+  // 정상으로 읽었다 — 손상 표지도 내린다(사람이 보존본을 되돌린 경우. 디버깅 4회차 재현: 되돌린 뒤에도 표지가 다음 저장 · 재시작까지 남아 화면 배너와 엣지 요약 수신 503 이 계속됐다 — collector · idrac 등록부와 같은 규칙)
+  if (r.kind === 'ok') { loadErr.clear(); noteVcenterConfigText(FILE, _parsedText); return r.value; }
   if (r.kind === 'read-error') {
     const last = lastVcenterConfigText(FILE);   // 마지막으로 읽은 원문(이 로더 · 수집 경로 · 저장 중 가장 최근)
     if (last == null) return [];

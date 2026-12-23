@@ -79,6 +79,18 @@ test('CONFIG-FILES.md — 이관 대상 DB 가 전부 문서에 있다(가장 �
   }
 });
 
+test('CONFIG-FILES.md — 포탈 DB 화면이 설명을 가진 파일이 모두 문서에 있다(이름을 상수에 담은 모듈도 — 디버깅 4회차)', async () => {
+  // 생성기가 따옴표 이름만 읽어 `const X = 'a.json'` 뒤 path.join(폴더, X) 로 쓰는 22종(VM 성격 지정 · 스냅샷 보류 같은 사람이 정한 결정 포함)이 빠져 있었다.
+  const { PURPOSES } = await import('../src/insights/portalDb.js');
+  // agent-config.json 은 예전 버전이 남긴 파일(지금 코드는 쓰지 않는다) · vcenter-logs.ndjson 은 DB 를 열지 못할 때의 폴백 — 이름을 DB 파일 이름에서 만들어 글자가 코드에 없다(다른 DB 의 .ndjson 도 같다)
+  const DERIVED = new Set(['agent-config.json', 'vcenter-logs.ndjson']);
+  const missing = Object.keys(PURPOSES).filter((f) => !DERIVED.has(f) && !CFG_MD.includes(`| \`${f}\` |`));
+  assert.deepEqual(missing, [], `docs/CONFIG-FILES.md 누락: ${missing.join(', ')} — node scripts/config-doc.mjs`);
+  const flags = (f) => new RegExp(`^\\| \`${f.replace(/\./g, '\\.')}\` \\|.*?\\| (✅?) \\| (✅?) \\| (✅?) \\| [^|]*\\|$`, 'm').exec(CFG_MD)?.slice(1).map(Boolean);
+  assert.deepEqual(flags('vm-nature-manual.json'), [true, true, true], '원자적 · 손상 보존 · 0600 은 공용 코어(util/watchedJsonFile.js)의 성질이다');
+  assert.deepEqual(flags('tls-ca-bundle.pem'), [false, false, false], '관리자가 직접 두는 파일에는 쓰기 성질을 붙이지 않는다');
+});
+
 test('CONFIG-FILES.md — DELETE 가 파일을 줄이지 않는다는 사실이 적혀 있다', () => {
   // 이 한계를 빼면 "보존기간 줄였는데 왜 그대로냐"는 오해가 반복된다(실제 문의 사유).
   assert.match(CFG_MD, /VACUUM/);

@@ -1,6 +1,6 @@
 // realOsCells.jsx — 실제 OS 카드 표 칸 글자 조각(v3.63.1). 줄바꿈 규약은 realOsProbeText.js WRAP_CELL · WRAP_NUM · WRAP_HEAD 주석.
 import React from 'react';
-import { breakChunks, dateRuns, BREAK_MAX, toolsParts, managedParts } from './realOsProbeText.js';
+import { breakChunks, dateRuns, BREAK_MAX, BREAK_MAX_MONO, toolsParts, managedParts } from './realOsProbeText.js';
 
 /** 판 · 버전 · 커널 · 빌드처럼 수가 든 글 — 줄바꿈 자리(<wbr>)를 breakChunks 가 정한 곳에만 둔다. 칸은 WRAP_NUM(그 밖에서는 끊지 않음).
  *  max 는 마디 폭 상한 · mono 는 고정폭 글꼴 칸(커널 · 빌드 — BREAK_MAX_MONO 와 함께). 값이 없으면 null(부르는 쪽이 '—' 등을 고른다). */
@@ -8,6 +8,17 @@ export function BreakText({ text, max = BREAK_MAX, mono = false }) {
   const parts = breakChunks(text, max, mono);
   if (!parts.length) return null;
   return <>{parts.map((p, i) => <React.Fragment key={i}>{i > 0 && <wbr />}{p}</React.Fragment>)}</>;
+}
+
+/** 고정폭 글(시안 .mono — 커널 · 빌드 · 버전). `.mono` 클래스는 몇몇 화면 안에서만 정의돼 있어 여기서는 스타일로 준다(디버깅 4회차: class="mono" 가 아무 효과가 없었다). */
+export const MONO = Object.freeze({ fontFamily: 'var(--mono)' });
+/** 실제 OS 글 — 종류 이름 + 고정폭 버전(시안 real-os ② · real-os-nature ① ②). 모르는 종류는 보고된 이름 그대로 · 확인 안 됨은 null(부르는 쪽이 '—'). 칸은 WRAP_CELL.
+ *  이름은 낱말 사이에서만(디버깅 4회차: 여덟 자마다 끊어 'SUSE Linux Enterpr' ⏎ 'ise Server' 였다) · 버전은 한 덩어리('8.' ⏎ '10' 이면 다른 판으로 읽힌다) — 현실에 없는 긴 버전만 구분 글자에서. */
+const VERSION_WHOLE = 12;
+export function OsText({ r }) {
+  if (!r?.os) return null;
+  const v = r.version ? String(r.version) : '';
+  return <><NameText text={r.os} />{v ? <>{' '}<span style={v.length > VERSION_WHOLE ? MONO : { ...MONO, whiteSpace: 'nowrap' }}>{v.length > VERSION_WHOLE ? <BreakText text={v} max={BREAK_MAX_MONO} mono /> : v}</span></> : null}</>;
 }
 
 /** 날짜(YYYY-MM-DD)만 한 줄로 묶은 글 — 하이픈에서 '2027-12-' ⏎ '31' 로 갈리지 않게(기한 조각 · 설명 줄 공통). */

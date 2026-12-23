@@ -188,6 +188,8 @@ export function sanitizeSnapTree(v) {
   return out;
 }
 
+/** 객체 하나에서 받는 missingSet(vCenter 가 읽지 못했다고 알린 속성) 상한 — 이만큼 찼으면 더 있었을 수 있다(묻는 속성이 이보다 많다 — 읽는 쪽이 '없음' 으로 단정하지 말 것). */
+export const MISSING_MAX = 16;
 /** Parse RetrieveProperties response into [{type, ref, props:{path:value}}]. */
 export function parseObjectContent(xml) {
   const out = [];
@@ -207,9 +209,9 @@ export function parseObjectContent(xml) {
       props[p[1]] = raw.indexOf('<') === -1 ? xmlUnescape(raw) : raw;
     }
     // 실제 OS 점검 14회차: vCenter 가 읽지 못한 속성(권한 · 속성 오류)은 missingSet 으로 알린다 — 예전에는 버려 '값 없음' 과 같아졌다.
-    //   반환 모양은 그대로 두고 **있을 때만** missing 칸을 덧붙인다(상한 16 · 조각 4KB — 다른 소비처는 이 칸을 읽지 않는다).
+    //   반환 모양은 그대로 두고 **있을 때만** missing 칸을 덧붙인다(상한 MISSING_MAX · 조각 4KB — 다른 소비처는 이 칸을 읽지 않는다).
     let missing = null;
-    for (const ms of exactTagBodies(block, '<missingSet>', '</missingSet>', 16)) {
+    for (const ms of exactTagBodies(block, '<missingSet>', '</missingSet>', MISSING_MAX)) {
       const m = ms.length > 4096 ? ms.slice(0, 4096) : ms;
       const pm = /<path>([^<]{1,256})<\/path>/.exec(m);
       if (!pm) continue;

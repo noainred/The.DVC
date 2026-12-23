@@ -17,6 +17,7 @@ import { buildOsActualVms, pickMemoFor } from '../../inventory/osActual.js';   /
 import { osLatestBatch, osOnEdge } from '../../inventory/osRecorder.js';   // 〃 — 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
 import { natureState, natureFlagsOf, natureGenKey, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
+import { unreadVcIdsOf } from './natureContext.js';   // 디버깅 4회차 — 다 읽지 못한 vCenter(지정 목록 · 저장과 한 판정)
 import { scopeSig } from '../../util/scopeSig.js';
 import { numOrNull } from '../../util/numOrNull.js'; // v2.727(C-01)
 import { dayKey, localStamp } from "../../util/dayKey.js";
@@ -102,7 +103,9 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   if (allowed) { vms = vms.filter((v) => allowed.has(v.vcenterId)); vcs = vcs.filter((v) => allowed.has(v.id)); }
   const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
   const vcenterId = str(req.query.vcenterId);
-  if (vcenterId && allowed && !allowed.has(vcenterId)) return { asOf: null, counts: { all: 0 }, kinds: [], total: 0, items: [], omitted: 0 };
+  // 첫 수집 전 — VM 목록이 비어 있는 것은 0대가 아니라 아직 모르는 것이다(디버깅 4회차: 재시작 직후 다시 받은 목록이 '전체 0' 을 말하고 고른 줄 · 적던 사유를 지웠다). 지역 범위 계정은 범위도 아직 비어 있다
+  const initial = store.beforeFirstCollection() ? { initial: true } : null;
+  if (vcenterId && allowed && !allowed.has(vcenterId) && !initial) return { asOf: null, counts: { all: 0 }, kinds: [], total: 0, items: [], omitted: 0 };   // 첫 수집 전에는 아래로(실린 VM 이 없다 — 지정할 수 있는 계정인지까지 답한다)
   const vcNames = new Map(vcs.map((v) => [String(v.id), v.name || null]));
   const latestOf = osLatestBatch();
   const admin = isAdminDetailUser(req.user);
@@ -121,7 +124,11 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   if (out.canDesignate) {
     const w = writeScopedVcenterIds(req.user, snap);
     if (w) for (let k = 0; k < out.items.length; k += 1) if (!w.has(String(out.items[k].vcenterId))) out.items[k] = { ...out.items[k], ro: true };
+    // 아직 · 지금 읽지 못해 VM 이 하나도 실리지 않은 vCenter — 화면이 그 vCenter 의 고른 줄을 '없어졌다' 고 빼지 않게(디버깅 4회차 · 지정 목록 · 저장과 같은 판정 natureView.natureVcUnread)
+    const un = initial ? [] : unreadVcIdsOf(snap, vcs, vms);
+    if (un.length) out.unreadVcs = un;
   }
+  Object.assign(out, initial);
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
   // 저장소를 못 열거나(latestOf 없음) 조회가 던진 VM 이 있으면(storeReadErrors — 디버깅 2회차) 같은 표지 — 기준점에 기대던 VM 이 조용히 '확인 안 됨' 으로 옮겨 가지 않게

@@ -9,7 +9,8 @@
  *   version — 쓰기(성공 · 결과 모름 · 목록을 다시 받아야 하는 거절)마다 1 오른다. 두 목록의 조회 열쇠에 넣어 함께 다시 받고,
  *     그 판의 새 목록이 오기 전에는 저장 · 고르기를 잠근다(옛 판으로 보내지 않게). 계정과 무관하다(목록이 바뀐 것은 누구에게나 같다).
  *   pending — { kind: 'set'|'revert'|'review', id } 하나. 있는 동안 두 화면의 쓰기 단추를 함께 잠근다. 요청에는 시한이 있어(api.sendJsonStatus) 언젠가 끝난다.
- *   notice — { ok, text, refused?, id }. 새 쓰기를 시작하면 비우고, 사용자가 칸을 스스로 닫으면(취소 · 선택 풀기) 거절 알림을 비우고, Guest OS 도구를 떠나면 비운다.
+ *   notice — { ok, text, refused?, next?, refetch, id } — 쓰기의 결과(사실)만. '목록을 다시 받았습니다' 는 여기 적지 않는다: 목록이 정말 다시 왔는지는 그 화면만 안다(guestOsActualText.noticeTail ·
+ *     refetch — 이 쓰기 뒤 목록을 다시 받는가 · next — 목록이 오면 보일 다음 할 일). 새 쓰기를 시작하면 비우고, 사용자가 칸을 스스로 닫으면(취소 · 선택 풀기) 거절 알림을 비우고, Guest OS 도구를 떠나면 비운다.
  *   pending · notice 는 **보낸 사람**(로그인 이름)의 것이다 — 저장 중에 로그아웃하고 다른 사람이 로그인하면 앞사람의 결과가 보이지 않는다(3회차).
  */
 import { useState, useEffect } from 'react';
@@ -41,13 +42,13 @@ export function beginNatureWrite(kind) {
 /**
  * 쓰기 결과를 싣고 진행 중을 푼다. bump — 목록을 다시 받아야 하는가(성공 · 결과 모름 · 판이 바뀜 · 목록 표지가 옛것일 수 있는 거절).
  * @param {{ kind:string, owner:string, id:number }} tk  beginNatureWrite 가 준 것
- * @param {{ ok:boolean, text:string, refused?:boolean }} notice
+ * @param {{ ok:boolean, text:string, refused?:boolean, next?:string }} notice
  */
 export function finishNatureWrite(tk, notice, { bump = true } = {}) {
   if (pendings.get(tk.owner) === tk) pendings.delete(tk.owner);
   if (bump) version += 1;
   seq += 1;
-  if (notice) notices.set(tk.owner, Object.freeze({ ...notice, id: seq }));
+  if (notice) notices.set(tk.owner, Object.freeze({ ...notice, refetch: !!bump, id: seq }));
   emit();
 }
 /** 목록만 다시 받는다('목록 다시 받기' — 이 화면들은 스스로 다시 받지 않는다). 알림은 그대로 둔다. */

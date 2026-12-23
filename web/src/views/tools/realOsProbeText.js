@@ -176,12 +176,12 @@ function statusTextOf(st, row, ctx) {
   // 19회차: 남은 수는 상한(perCycle)으로 자르기 전 대상 기준(osLeft) — 없으면(옛 응답) 이번 주기 몫 안의 수(osCut).
   const left = typeof st?.osLeft === 'number' ? st.osLeft : st?.osCut;
   if (st && st.osAt != null && typeof left === 'number' && left > 0) {
-    return { text: `${at(st.osAt)} · 일부만 읽음(${n(left)}대 남음 · 다음 주기에 이어서)${restingText(st)}`, tone: 'amber' };
+    return { text: `${at(st.osAt)} · 일부만 읽음(${n(left)}대 남음 · 다음 주기에 이어서)${restingText(st)}${noConfigText(st)}`, tone: 'amber' };
   }
   // 4회차: 묻지 않은 이유가 '판 미달' 인지 '판 미상' 인지 가른다(서버 detailedApiOk 는 판을 못 읽어도 묻지 않는다).
   // 11회차: 요청 시한으로 쉬는 VM 이 있으면 정상 톤으로 덮지 않는다.
   const resting = restingText(st);
-  if (st && st.osAt != null) return { text: `${at(st.osAt)} · ${st.osAsked ? 'Tools 보고 요청' : notAskedText(st.apiVersion)}${resting}`, tone: resting ? 'amber' : 'ok' };
+  if (st && st.osAt != null) return { text: `${at(st.osAt)} · ${st.osAsked ? 'Tools 보고 요청' : notAskedText(st.apiVersion)}${resting}${noConfigText(st)}`, tone: resting ? 'amber' : 'ok' };
   if (ctx?.demo) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   return { text: '이 포탈 수집 기록 없음(수집 전 · 접속 실패 등)', tone: 'muted' };
 }
@@ -189,6 +189,14 @@ function statusTextOf(st, row, ctx) {
 /** 쉬는 VM 글 — ' · N대 시한 초과로 쉼(다음 시도 …)'. 없으면 ''(오류 · 정상 분기가 같은 함수 — 13회차). */
 function restingText(st) {
   return st && st.osBackoffVms > 0 ? ` · ${n(st.osBackoffVms)}대 시한 초과로 쉼${st.osBackoffNextAt != null ? `(다음 시도 ${at(st.osBackoffNextAt)})` : ''}` : '';
+}
+
+/**
+ * 구성(config)이 오지 않아 이번 주기에 묻지 않은 VM 수 — 접근 불가 · 고아 VM(디버깅 4회차: 빈 답이 '제품 정보 없음' 으로 굳지 않게 마지막 값을 둔다).
+ *   색은 바꾸지 않는다 — 이런 VM 은 몇 대씩 늘 있을 수 있고 수집 자체는 정상이다.
+ */
+function noConfigText(st) {
+  return st && st.osNoConfig > 0 ? ` · 구성을 읽지 못한 VM ${n(st.osNoConfig)}대는 묻지 않고 마지막 값을 둠` : '';
 }
 
 /** 묻지 않은 vCenter 의 사유 글 — 판을 읽었으면 '판 미달 · 8.0.1.0', 못 읽었으면 '판 미상'. */
@@ -271,12 +279,15 @@ export const LIFE_TEXT = Object.freeze({
   unknown: '기준 없음',
   supported: '지원 중',
 });
+/** 배지 · 칩 · Summary 칸 제목의 짧은 이름(시안 real-os · real-os-nature 의 배지는 모두 '표준 지원 종료'). 긴 글(LIFE_TEXT)은 점검 카드만 쓴다
+ *  (디버깅 4회차: VM 목록 배지가 긴 글이라 두 줄로 접히고, 같은 화면의 칩 · 지정 목록과 이름이 달랐다). */
+export const LIFE_SHORT = Object.freeze({ ...LIFE_TEXT, standardEnded: '표준 지원 종료' });
 export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', editionUnknown: 'gray', prerelease: 'gray', unknown: 'gray', supported: 'green' });
 
-/** 상태별 개수({key:n}) → 0 이 아닌 것만 심한 순서로 [{key, text, count, tone}]. */
-export function lifeBadges(status) {
+/** 상태별 개수({key:n}) → 0 이 아닌 것만 심한 순서로 [{key, text, count, tone}]. text — 이름 표(점검 카드 LIFE_TEXT · Summary LIFE_SHORT). */
+export function lifeBadges(status, text = LIFE_TEXT) {
   if (!status || typeof status !== 'object') return [];
-  return LIFE_ORDER.filter((k) => Number.isFinite(status[k]) && status[k] > 0).map((k) => ({ key: k, text: LIFE_TEXT[k], count: status[k], tone: LIFE_TONE[k] }));
+  return LIFE_ORDER.filter((k) => Number.isFinite(status[k]) && status[k] > 0).map((k) => ({ key: k, text: text[k], count: status[k], tone: LIFE_TONE[k] }));
 }
 
 /**

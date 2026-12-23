@@ -4,6 +4,7 @@
 // 실패는 격리한다 — 이 갱신이 실패해도 인벤토리 수집은 성공이고, 직전 캐시 값은 그대로(at 으로 낡음이 보인다).
 import { config } from '../config.js';
 import { poolSettled } from '../util/pool.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { HOST_CFG_PATHS, HOST_LOCKDOWN_PATH, HOST_VSAN_PATHS, HOST_MP_PATH, HOST_NET_PATHS, ADV_OPTIONS, parseHostCfgProps, parseOptionValue, parseCertInfo, applyAdvanced } from './parse.js';
 import { pickDue, put, prune, setStatus, statusOf, noteTransientFail, HOST_FAIL_MAX, get, failOf } from './cache.js';
 
@@ -31,14 +32,14 @@ const OPTIONAL_GROUPS = [
 //   경로 오류(InvalidProperty — 그 버전에 없는 경로)는 예전대로 그 묶음만 '모름'(null)이고 다시 묻지 않는다 — 결함이 아니라 사실이다.
 //   ⚠ 이어 실은 값의 시각은 호스트 at(이번 주기)과 같아 보인다 — 직전 값이라는 표지는 hcfg 에 없다(엣지 정제·화면 모양을 바꾸지 않으려고).
 //   그래서 ② 로 곧 다시 읽게 한다. 예산이 계속 모자라는 vCenter 에서는 그 묶음이 새로 채워지지 않을 수 있다 — 상태가 그 사실을 말한다.
-const _groupGaps = new Map(); // vcId -> Map(ref -> { count, retryAt })
+const _groupGaps = new Map(); // vcId -> Map(ref -> { count, retryAt, wait })
 export const GROUP_RETRY_BASE_MS = 10 * 60_000;
 function noteGroupGap(vcId, ref, { now, periodMs }) {
   let m = _groupGaps.get(vcId);
   if (!m) { m = new Map(); _groupGaps.set(vcId, m); }
   const count = (m.get(ref)?.count || 0) + 1;
   const wait = Math.min(Math.max(GROUP_RETRY_BASE_MS, Number(periodMs) || 0), GROUP_RETRY_BASE_MS * 2 ** (count - 1));
-  m.set(ref, { count, retryAt: now + wait });
+  m.set(ref, { count, retryAt: now + wait, wait });
 }
 function clearGroupGap(vcId, ref) { _groupGaps.get(vcId)?.delete(ref); }
 /** 묶음 재시도 시각이 된 호스트(이번에 읽을 수 있고 · 시한 실패로 쉬는 중이 아니고 · 이미 고른 것이 아닌 것). */
@@ -50,8 +51,8 @@ function dueGroupGaps(vcId, hostRefs, picked, { now, max }) {
   const out = [];
   for (const [ref, g] of [...m].sort((a, b) => a[1].retryAt - b[1].retryAt)) {
     if (out.length >= max) break;
-    if (!live.has(ref) || have.has(ref) || g.retryAt > now) continue;
-    if ((failOf(vcId, ref)?.retryAt || 0) > now) continue; // 요청 시한으로 쉬는 중(v2.720 R1-02)이면 그 규칙이 먼저다
+    if (!live.has(ref) || have.has(ref) || inRetryWindow(now, g.retryAt, g.wait)) continue;
+    const rest = failOf(vcId, ref); if (rest && inRetryWindow(now, rest.retryAt, rest.wait)) continue; // 요청 시한으로 쉬는 중(v2.720 R1-02)이면 그 규칙이 먼저다
     out.push(ref);
   }
   return out;

@@ -21,12 +21,13 @@
 //   이 묶음 규칙은 **normalizeGos 하나**가 세운다 — 수집기(parseVmGosProps)와 엣지 수신 정제(sanitizeVmGos)가 둘 다 이 함수를 지난다.
 //
 // 외부 입력(장비 출력)이라 정규식에 넣기 전에 길이를 자르고, 키=값 목록은 정규식이 아니라 한 번 훑는 스캐너로 읽는다(루트 CLAUDE.md '정규식' 규약).
-import { xmlUnescape } from '../vcenter/soapParse.js';
+import { xmlUnescape, MISSING_MAX } from '../vcenter/soapParse.js';
 
 /** guestDetailedData 가 생긴 vSphere API 판 — 이 요청만 SOAPAction 을 이 판으로 보낸다(포탈 기본은 8.0.0.1 — vcenter/soapClient.js). */
 export const GOS_SOAP_VERSION = '8.0.2.0';
 const DETAIL_PATH = 'guest.guestDetailedData';
 const VAPP_PATH = 'config.vAppConfig.product';
+const CONFIG_PATH = 'config.version';   // 구성(config)이 왔는지 가르는 칸 — 구성이 오면 늘 있다(제품 정보는 없는 것이 보통이라 그 칸만으로는 '없음' 과 '구성을 못 읽음' 을 가를 수 없다)
 
 /** Broadcom API 문서(GuestInfo.guestDetailedData)가 밝힌 키. 그 밖의 키는 extra 로. */
 export const DETAIL_KEYS = Object.freeze([
@@ -200,11 +201,27 @@ export function detailedApiOk(apiVersion) {
   return b > 0 || c >= 2;
 }
 
-/** 이 vCenter 에 요청할 경로 — 어플라이언스 제품 정보는 어느 판이든, Tools 보고는 8.0.2 이상만(없는 속성은 요청 전체를 InvalidProperty 로 만든다). */
-export function gosPaths(asked) { return asked ? [DETAIL_PATH, VAPP_PATH] : [VAPP_PATH]; }
+/** 이 vCenter 에 요청할 경로 — 어플라이언스 제품 정보는 어느 판이든, Tools 보고는 8.0.2 이상만(없는 속성은 요청 전체를 InvalidProperty 로 만든다) · 구성이 왔는지 가르는 칸도 함께. */
+export function gosPaths(asked) { return asked ? [DETAIL_PATH, VAPP_PATH, CONFIG_PATH] : [VAPP_PATH, CONFIG_PATH]; }
 
-/** RetrieveProperties 결과(props) → vm.gos(normalizeGos 를 지난다). */
-export function parseVmGosProps(props = {}, at = Date.now(), { asked = false, missing = null } = {}) {
+/**
+ * 이번 인벤토리에서 구성(config)이 오지 않은 VM 인가 — 접근 불가 · 고아 VM 은 vCenter 가 구성을 통째로 빼고 답하고, 못 읽었다는 표지(missingSet)도 없을 수 있다
+ *   (API 문서 — connectionState inaccessible · invalid 는 'no configuration can be returned'). 이런 VM 에 제품 정보를 물으면 빈 답이 와 '제품 정보 없음' 으로 굳고,
+ *   어플라이언스가 일반 VM 이 되어 지정이 '지워도 판정이 같습니다' 로 바뀌었다(디버깅 4회차 재현). 수집기는 이런 VM 을 이번 주기에 묻지 않고 마지막 값을 둔다.
+ *   권한으로 거부된 것(missing 에 있음 · 표지가 상한까지 차서 잘렸을 수 있음)은 여기서 빼지 않는다 — 물어야 '읽기 거부' 로 센다. 증분 수집(missingUnknown)은 그 표지를 받지 못하므로 연결 상태로 가른다.
+ */
+export function vmConfigUnread(o) {
+  const p = o?.props || {};
+  const conn = String(p['runtime.connectionState'] ?? '').toLowerCase();
+  if (conn === 'inaccessible' || conn === 'invalid') return true;
+  if (typeof p[CONFIG_PATH] === 'string') return false;
+  if (o?.missingUnknown === true) return conn !== '' && conn !== 'connected';
+  const miss = Array.isArray(o?.missing) ? o.missing : [];
+  return miss.length < MISSING_MAX && !miss.some((m) => m?.path === CONFIG_PATH);
+}
+
+/** RetrieveProperties 결과(props) → vm.gos(normalizeGos 를 지난다). configAsked — 구성이 왔는지 가르는 칸도 물은 요청의 답(그 칸이 없으면 제품 정보는 '없음' 이 아니라 읽지 못함). */
+export function parseVmGosProps(props = {}, at = Date.now(), { asked = false, missing = null, configAsked = false } = {}) {
   const p = props || {};
   const rawDetail = typeof p[DETAIL_PATH] === 'string' ? p[DETAIL_PATH] : null;
   const parsed = asked ? parseGuestDetailedData(rawDetail) : null;
@@ -213,7 +230,7 @@ export function parseVmGosProps(props = {}, at = Date.now(), { asked = false, mi
   const unreadable = !!asked && rawDetail == null && miss.has(DETAIL_PATH);
   return normalizeGos({
     at, asked: !!asked, parse: unreadable ? 'unreadable' : outcomeOf(parsed),
-    vappUnreadable: typeof p[VAPP_PATH] !== 'string' && miss.has(VAPP_PATH),
+    vappUnreadable: typeof p[VAPP_PATH] !== 'string' && (miss.has(VAPP_PATH) || (configAsked && typeof p[CONFIG_PATH] !== 'string')),
     detailed: parsed?.ok ? parsed.fields : null,
     extra: parsed && Object.keys(parsed.extra).length ? parsed.extra : null,
     extraDropped: parsed?.extraDropped || 0,

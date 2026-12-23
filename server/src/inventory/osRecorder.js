@@ -26,7 +26,7 @@ import { createYielder } from '../util/timeSlice.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: OS 인벤토리 DB 는 WAL 체크포인트 워커 대상 — 정리 조각마다 쓰기 차례
 import { identifyOs, confidentId, differentOs, labelOfIdentity } from './osIdentity.js';
-import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, detailOfRow } from './osDb.js';
+import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, OBS_FUTURE_SLACK_MS, detailOfRow } from './osDb.js';
 import { pruneScopeOf, registryVcIds } from './osStore.js';
 import { VAPP_UNREAD } from './vmNature.js';   // 저장 행의 '제품 정보를 읽은 적 없음' 표지
 
@@ -89,17 +89,21 @@ function memOf(vc) {
   return mem.get(vc);
 }
 
+/** 포탈 시계가 앞섰던 때의 시각인가(지금보다 여유 넘게 미래 — osDb.OBS_FUTURE_SLACK_MS). */
+const aheadOf = (at, now) => at != null && at > now + OBS_FUTURE_SLACK_MS;
+
 /**
  * 메모리 사본의 행 e 와 지금 VM(이름 · 보고 시각)이 같은 VM 이라는 근거가 있는가 — 보고 시각이 기록한 관측보다 늦지 않다(캐시에서 붙은 같은 보고) 또는 이름이 같다.
  * ⚠ 보고 시각 근거는 vmcfg 가 그 VM 의 OS 를 다시 묻기 전(기본 6시간)이고 기록기가 그 관측을 썼을 때만 성립한다 — 그 밖은 이름에 기댄다(반증 5회차 C1).
  *   그래서 이 근거는 **쓰기(alias)** 에만 쓰고, 정리는 근거 없이도 지우지 않는다(pruneLatest).
+ *   기록한 관측이 미래면(시계가 앞섰던 때 — aheadOf) 바로잡힌 뒤의 보고는 모두 '늦지 않다' 라 근거가 아니다 — 보고도 그때 것일 때만(캐시에서 붙은 같은 보고).
  */
-function sameVmEvidence(e, name, gosAt) {
-  if (gosAt != null && e.obs != null && gosAt <= e.obs) return true;
+function sameVmEvidence(e, name, gosAt, now = Date.now()) {
+  if (gosAt != null && e.obs != null && gosAt <= e.obs && (!aheadOf(e.obs, now) || aheadOf(gosAt, now))) return true;
   return e.vmName != null && name != null && e.vmName === name;
 }
 
-function prevFromMem(vc, vkey, vmId, vmName = null, gosAt = null) {
+function prevFromMem(vc, vkey, vmId, vmName = null, gosAt = null, now = Date.now()) {
   const m = mem.get(vc);
   // uuid 를 지금 못 읽는 VM('vm:' 열쇠)이 이미 uuid 열쇠 행을 가졌으면 그 행이 이 VM 의 행이다 — 두 번째 행을 만들지 않는다(반증 2회차 N2).
   //   같은 VM 인 근거(sameVmEvidence): 보고 시각이 이미 기록한 관측보다 늦지 않다(접근 불가 VM 의 보고는 vmcfg 캐시에서 그대로 붙는다 — 이름이 .vmx 경로 등으로 바뀌어도)
@@ -107,7 +111,7 @@ function prevFromMem(vc, vkey, vmId, vmName = null, gosAt = null) {
   if (isVmKey(vkey) && vmId) {
     const real = byVm.get(vc)?.get(vmId);
     const e = real ? m?.get(real) : null;
-    if (real && !isVmKey(real) && e && sameVmEvidence(e, vmName, gosAt)) return { prev: { vkey: real, ...e }, rekeyFrom: null, alias: real };
+    if (real && !isVmKey(real) && e && sameVmEvidence(e, vmName, gosAt, now)) return { prev: { vkey: real, ...e }, rekeyFrom: null, alias: real };
   }
   const hit = m?.get(vkey);
   if (hit) return { prev: { vkey, ...hit }, rekeyFrom: null };
@@ -122,7 +126,7 @@ function prevFromMem(vc, vkey, vmId, vmName = null, gosAt = null) {
  *   { op:'rekey' } — 새 관측은 없지만 열쇠를 옮기거나(uuid 를 새로 얻음) vm_id 만 고친다(moref 변경).
  *   { op:'write' } — 새 관측을 쓴다(열쇠 바꿈을 함께 할 수 있다).
  */
-export function planVm(vm, prevOf) {
+export function planVm(vm, prevOf, now = Date.now()) {
   const vc = vm?.vcenterId == null ? '' : String(vm.vcenterId);
   const key0 = osKeyOf(vm);
   if (!vc || !key0) return null;
@@ -130,17 +134,18 @@ export function planVm(vm, prevOf) {
   const vmName = typeof vm.name === 'string' ? vm.name : null;
   const g = vm.gos;
   const gosAt = g && typeof g === 'object' ? ms(g.at) : null;
-  const { prev, rekeyFrom, alias } = prevOf(vc, key0, vmId, t(vmName, 200), gosAt);
+  const { prev, rekeyFrom, alias } = prevOf(vc, key0, vmId, t(vmName, 200), gosAt, now);
   const vkey = alias || key0;
   const ok = g && typeof g === 'object' && (g.parse === 'ok' || g.parse === 'partial') && g.detailed && typeof g.detailed === 'object' && !Array.isArray(g.detailed);
   const obs = ok ? ms(g.at) : null;
-  const fresh = ok && obs != null && obs > 0 && (!prev || obs > prev.obs);
+  const reset = !!prev && aheadOf(prev.obs, now) && !aheadOf(obs, now);   // 저장된 관측만 미래다(시계가 앞섰다 바로잡힘) — 그 시각까지 기다리지 않고 새 관측으로 바로잡는다
+  const fresh = ok && obs != null && obs > 0 && (!prev || reset || obs > prev.obs);
   // moref 가 바뀐 같은 VM(같은 uuid · 다른 vmId)은 관측을 기다리지 않고 vm_id 를 고친다 — 옛 vm_id 로 남으면 나중에 uuid 를 못 읽을 때 '있음' 판정이 틀린다.
   const idMoved = !!(prev && vmId && prev.vmId !== vmId);
   if (!fresh) return rekeyFrom || idMoved ? { op: 'rekey', vc, vkey, vmId, vmName, prev, rekeyFrom, alias: !!alias } : null;
   const sig = osSigOf(g.detailed);
   const sigChanged = !prev || prev.sig !== sig;
-  if (prev && !sigChanged && !rekeyFrom && !idMoved && obs - prev.obs < REWRITE_MIN_MS) return null;   // 원문이 같은 잦은 관측 — 쓰지 않는다
+  if (prev && !reset && !sigChanged && !rekeyFrom && !idMoved && obs - prev.obs < REWRITE_MIN_MS) return null;   // 원문이 같은 잦은 관측 — 쓰지 않는다
   return { op: 'write', vc, vkey, vmId, vmName, d: g.detailed, gos: g, sig, obs, prev, rekeyFrom, sigChanged, alias: !!alias };
 }
 
@@ -159,7 +164,7 @@ function writePlan(x, p, now) {
     // 기준점(마지막으로 확실히 판정된 보고)과만 비교한다 — 확실하지 않은 관측은 기준점 · 처음 본 시각을 바꾸지 않는다(osDb.js 머리 주석 · 반증 2회차 재설계).
     const idNew = identifyOs(p.d);
     const confNew = confidentId(idNew);
-    let since = p.prev ? p.prev.since : p.obs;
+    let since = p.prev ? Math.min(p.prev.since, p.obs) : p.obs;   // 처음 본 때가 이 관측보다 뒤일 수 없다(시계가 앞섰던 때 적힌 값)
     let confDetail = null; let confAt = null;   // null = 기준점 그대로
     if (confNew) {
       confDetail = JSON.stringify(p.d); confAt = p.obs;
@@ -175,7 +180,8 @@ function writePlan(x, p, now) {
         if (!idBase || !confidentId(idBase)) since = p.obs;   // 처음으로 확실히 판정됐다 — 변경이 아니다(앞선 관측은 무슨 OS 였는지 모른다)
         else if (differentOs(idBase, idNew)) {
           changed = true; since = p.obs;
-          x.st.changeIns.run(p.vc, p.vkey, 'tools', p.vmId, t(p.vmName, 200), p.obs, baseAt ?? p.prev.obs, t(idBase.reported ?? null, 200), t(idNew.reported ?? null, 200), t(idLabel(base), 300), t(idLabel(p.d), 300));
+          const before = baseAt ?? p.prev.obs;   // 바뀐 때보다 뒤인 '앞 관측 시각' 은 시계가 앞섰던 때의 것이다 — 언제 봤는지 모른다(null)
+          x.st.changeIns.run(p.vc, p.vkey, 'tools', p.vmId, t(p.vmName, 200), p.obs, before <= p.obs ? before : null, t(idBase.reported ?? null, 200), t(idNew.reported ?? null, 200), t(idLabel(base), 300), t(idLabel(p.d), 300));
         }
       }
     }
@@ -305,7 +311,7 @@ async function runInner({ now, snap, prune, registryIds, unreadIn }) {
   }
   const plans = [];
   for (const vm of snap.vms || []) {
-    const p = planVm(vm, prevFromMem);
+    const p = planVm(vm, prevFromMem, now);
     if (!p) continue;
     if (keyCount.get(`${p.vc}\u0001${p.vkey}`) > (p.alias ? 0 : 1)) { out.dupKeys = (out.dupKeys || 0) + 1; continue; }   // 대신 쓸 uuid 행을 지금 다른 VM 이 말하면 쓰지 않는다
     out.seen += 1; plans.push(p);

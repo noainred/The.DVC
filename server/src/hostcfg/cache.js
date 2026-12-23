@@ -1,6 +1,7 @@
 // 호스트 구성 캐시(v2.699) — vCenter 별 · 호스트 moref 별. 인메모리(재시작하면 비고 몇 주기에 걸쳐 다시 찬다 —
 // 그동안 host.hcfg 가 없으면 화면은 '아직 읽지 않음' 이라 말한다). VM 캐시(vmcfg/cache.js)와 나눈 이유:
 // 그 캐시의 prune 은 VM ref 집합 기준이라 같은 저장소에 두면 호스트 항목이 매 주기 지워진다.
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 갱신 주기 · 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { mergeWorkerRows, dropWorkerRows, workerRowIds } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { dropVcCache as dropVmCfg } from '../vmcfg/cache.js';
 import { dropVcCache as dropContention } from '../contention/cache.js';
@@ -17,7 +18,7 @@ import { dropVcRetry as dropStorPathRetry } from '../storpath/collect.js';
 import { dropVcCache as dropVcInfo, vcInfoIds } from '../vcinfo/collect.js'; // v2.898
 const _byVc = new Map();
 const _status = new Map();
-// v2.720(감사 R1-02): 요청 시한으로 계속 못 읽는 호스트 — vcId -> Map(ref -> { count, retryAt }).
+// v2.720(감사 R1-02): 요청 시한으로 계속 못 읽는 호스트 — vcId -> Map(ref -> { count, retryAt, wait }).
 //   예전(v2.719)에는 캐시에 넣지 않아 at=0 으로 매 주기 맨 먼저 다시 골라져 그 호스트의 시한(최대 30초)이 매 주기 수집을 붙잡았다.
 //   이제 다시 고르기 전에 쉬고(10분 → 20분 → …, 갱신 주기 상한), HOST_FAIL_MAX 회 연속이면 호출자가 null 로 캐시한다(예전 동작).
 const _fail = new Map();
@@ -29,9 +30,9 @@ export function pickDue(vcId, refs, { now = Date.now(), periodMs, max }) {
   const f = _fail.get(vcId);
   const due = [];
   for (const ref of refs) {
-    if ((f?.get(ref)?.retryAt || 0) > now) continue; // v2.720(R1-02): 쉬는 중인 호스트는 고르지 않는다
+    const rest = f?.get(ref); if (rest && inRetryWindow(now, rest.retryAt, rest.wait)) continue; // v2.720(R1-02): 쉬는 중인 호스트는 고르지 않는다
     const at = m?.get(ref)?.at || 0;
-    if (!at || now - at >= periodMs) due.push([ref, at]);
+    if (!at || !inRetryWindow(now, at + periodMs, periodMs)) due.push([ref, at]);
   }
   due.sort((a, b) => a[1] - b[1]);
   return due.slice(0, Math.max(0, max)).map((x) => x[0]);
@@ -42,13 +43,13 @@ export function put(vcId, ref, value) {
   m.set(ref, value);
   _fail.get(vcId)?.delete(ref); // 다 읽었다 — 연속 실패 기록을 지운다
 }
-/** v2.720(R1-02): 요청 시한 실패 1회 기록 — 다음 시도 시각을 정한다. @returns {{count:number, retryAt:number}} */
+/** v2.720(R1-02): 요청 시한 실패 1회 기록 — 다음 시도 시각을 정한다. @returns {{count:number, retryAt:number, wait:number}} */
 export function noteTransientFail(vcId, ref, { now = Date.now(), periodMs = 6 * 3_600_000 } = {}) {
   let f = _fail.get(vcId);
   if (!f) { f = new Map(); _fail.set(vcId, f); }
   const count = (f.get(ref)?.count || 0) + 1;
   const wait = Math.min(Math.max(HOST_RETRY_BASE_MS, Number(periodMs) || 0), HOST_RETRY_BASE_MS * 2 ** (count - 1));
-  const rec = { count, retryAt: now + wait };
+  const rec = { count, retryAt: now + wait, wait };
   f.set(ref, rec);
   return rec;
 }

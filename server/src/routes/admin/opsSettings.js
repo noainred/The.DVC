@@ -71,11 +71,19 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const st = src.filter((x) => x && okVc(x.vcenterId));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const ns = natureState();   // v3.80 지정 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
-  return {
+  // 저장소 행 — 못 여는 중(null) · 조회가 던짐(집계는 그 VM 을 '행 없음' 으로 센다)을 기억해 표지로 알린다(디버깅 4회차: Summary · VM 목록 · 지정 목록에는 표지가 있는데 이 카드만 수가 조용히 달랐다)
+  const latestOf = osLatestBatch(); let storeErr = !latestOf;
+  const probe = buildOsProbe(vms, vcenters, st, {
     // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
     // v3.62: 호스트(같은 범위)의 ESXi 판 — 원인 미상 분해가 VM 의 호스트 판으로 센다.
     // v3.80: 성격은 수동 지정을 더한 판정(Summary · VM 목록과 같은 vmNature.js) — 지정 수만 싣는다(이름 · 사유 · 지정자는 싣지 않는다)
-    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)), natures: ns.map, latestOf: osLatestBatch() }),
+    now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)), natures: ns.map,
+    latestOf: latestOf ? (vm) => { try { return latestOf(vm); } catch (e) { storeErr = true; throw e; } } : null,
+  });
+  return {
+    ...probe,
+    // 저장소는 제품 정보 읽기가 거부된 VM 의 판정에만 쓴다 — 그런 VM 이 없으면 수에 영향이 없어 알리지 않는다
+    ...(storeErr && probe.total.vappUnreadable > 0 ? { storeUnavailable: true } : {}),
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),

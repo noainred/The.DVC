@@ -32,7 +32,8 @@ import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나
 // 18: v3.80(VM 성격 수동 지정) — natureManual(확인된 VM 가운데 판정을 바꾼 수동 지정 수 — 어플라이언스로 · 일반 VM 으로 · 자동 판정과 같은 지정은 빼고) · classify 의 어플라이언스는 수동 지정을 더한 판정(vmNature.js).
 //     VM 이름 · 사유 · 지정자는 싣지 않는다(설계 docs/design/real-os-nature §3). samples[].appliance 는 그대로 '제품 정보가 있는 VM'(수집 원문 칸).
 // 19: 시안(real-os-nature ③) — natureRev(지정 파일이 마지막으로 낸 판 번호 — '점검 JSON 에는 수동 지정 수와 판 번호만' · 라우트가 싣는다). 이름 · 사유 · 지정자는 여전히 없다.
-export const PROBE_SCHEMA = 19;
+// 20: 디버깅 4회차 — 행 status.osNoConfig(구성이 오지 않아 묻지 않은 VM 수) · storeUnavailable(제품 정보 읽기가 거부된 VM 이 있는데 저장소도 못 읽음 — 라우트가 싣는다).
+export const PROBE_SCHEMA = 20;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -393,6 +394,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       ...restingNow(s, now),
       // 19회차: 상한으로 자르기 전 읽을 대상 중 남은 수(못 읽으면 null).
       osLeft: Number.isFinite(s.osLeft) && s.osLeft >= 0 ? s.osLeft : null,
+      osNoConfig: Number.isFinite(s.osNoConfig) && s.osNoConfig >= 0 ? s.osNoConfig : null,
     } : null;
   }
 

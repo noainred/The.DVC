@@ -7,6 +7,7 @@
  * 원문 선택(VM 마다 — docs/rules/vcenter.md v3.69.0 '4단계 화면이 정할 것'):
  *   ① 살아 있는 보고(vm.gos — parse ok · partial)가 **확실한 판정** 이면 그것.
  *   ② 아니면 저장소의 기준점(os-inventory.db vm_os_latest.conf_detail — 마지막으로 확실히 판정된 보고) — '마지막 확인 시각' 과 함께.
+ *      게스트 조회 결과가 그 기준점보다 **새롭고 확실하면** 그것(보고가 끊긴 VM 도 — 디버깅 4회차).
  *   ③ 기준점도 없으면 살아 있는 보고 그대로(확실하지 않음 — uncertain 으로 센다).
  *   ④ 살아 있는 보고가 없으면(재시작 직후 · Tools 가 멈춤 · REST 로 받은 vCenter) 저장소의 기준점 → 없으면 저장소 원문 → 없으면 '확인 안 됨'(사유별).
  *   v3.73(5단계): Tools 의 확실한 판정(①②)이 없으면 **게스트 조회 결과**(osStore — guestOf 주입)가 확실한 판정일 때 그것(src 'guest' · 마지막 성공 시각) —
@@ -89,12 +90,10 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
       detail = conf; src = 'stored'; at = ms(r.conf_at); liveUnsure = liveOk;
       // 살아 있는 보고는 없고 저장소의 **더 새로운** 원문이 확실하지 않은 경우도 '최근 보고 형식 불완전 — 마지막 확실한 판정'(5축 M3)
       if (!liveOk) { const raw = detailOfRow(r); const ra = ms(r.observed_at); rawUnsure = !!(raw && ra != null && (at == null || ra > at) && !confidentId(identify(raw))); }
-      // v3.73(반증 D 2회차 B1): 지금 · 그 뒤 보고가 확실하지 않아 옛 기준점을 쓰는 VM 은 게스트 조회 대상이다(osScanner.toolsCoversVm) — 그 결과가 **기준점보다 새롭고 확실하면**
-      //   그것을 쓴다(제자리 업그레이드: 기준점 CentOS 7 · 게스트 조회 Rocky 9.4 — 조회는 하고 화면은 옛 기준점을 보이던 어긋남).
-      if (liveUnsure || rawUnsure) {
-        const gx = guestDetail();
-        if (gx && gx.at != null && (at == null || gx.at > at) && confidentId(identify(gx.detail))) { detail = gx.detail; src = 'guest'; at = gx.at; liveUnsure = false; rawUnsure = false; }
-      }
+      // v3.73(반증 D 2회차 B1): 저장된 기준점을 쓰는 VM 은 게스트 조회 결과가 **기준점보다 새롭고 확실하면** 그것을 쓴다(제자리 업그레이드: 기준점 CentOS 7 · 게스트 조회 Rocky 9.4 — 조회는 하고
+      //   화면은 옛 기준점을 보이던 어긋남). 디버깅 4회차: 지금 보고가 확실하지 않을 때만 견줘, 보고가 아예 끊긴 VM 은 엣지가 새로 조회해 올린 결과를 두고 옛 기준점을 계속 보였다.
+      const gx = guestDetail();
+      if (gx && gx.at != null && (at == null || gx.at > at) && confidentId(identify(gx.detail))) { detail = gx.detail; src = 'guest'; at = gx.at; liveUnsure = false; rawUnsure = false; }
     }
     else if (gq && confidentId(identify(gq.detail))) { detail = gq.detail; src = 'guest'; at = gq.at; }
     else if (liveOk) { detail = g.detailed; src = 'live'; at = ms(g.at); uncertain = true; }
@@ -278,10 +277,15 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   let rowErrs = 0;   // 저장소 조회가 던진 VM 수 — 응답에 storeReadErrors(디버깅 2회차)
   const dupKeys = natureDupKeys(vms);   // 반증 E B1 — 겹친 고유 ID 는 지정을 붙이지 않고 지정할 수도 없다(noKey)
   // 고유 ID 를 지금 읽지 못한 VM(REST 수집 포함) — 지정은 그 VM id 로 적혀 있어도 쓰지 않는다(moref 는 다시 쓰인다 — 결정 ⑤). 줄에 '지정이 있지만 쓰지 못함' 을 밝힌다(디버깅 3회차)
+  //   이미 다른 VM 에 붙어 쓰이는 지정은 뺀다(다시 등록된 VM 의 옛 id 를 받은 다른 VM 에 '지정이 있지만' 이 붙었다) · 다시 등록돼 id 가 바뀐 VM 은 기록기가 아는 지금 id 로도 찾는다(디버깅 4회차)
   let savedById = null;
   const savedOf = (vm) => {
     if (!(natures instanceof Map) || !natures.size) return null;
-    if (!savedById) { savedById = new Map(); for (const e of natures.values()) if (e.vmId) savedById.set(`${e.vcenterId}\n${e.vmId}`, e); }
+    if (!savedById) {
+      savedById = new Map(); const used = new Set(picked.map((x) => x.nv.entry).filter(Boolean));
+      const rowId = (e) => { try { return latestOf?.({ vcenterId: e.vcenterId, id: e.vmId, instanceUuid: e.uuid })?.vm_id ?? null; } catch { return null; } };
+      for (const e of natures.values()) if (!used.has(e)) for (const id of new Set([e.vmId, rowId(e)])) if (id) savedById.set(`${e.vcenterId}\n${id}`, e);
+    }
     return savedById.get(`${vm.vcenterId}\n${vm.id}`) || null;
   };
   for (const vm of Array.isArray(vms) ? vms : []) {

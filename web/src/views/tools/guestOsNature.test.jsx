@@ -51,7 +51,7 @@ describe('성격 칸 · 고르기 · 보내는 본문', () => {
     expect(T.natureText({ nature: 'appliance', manual: 'appliance', product: null, manualAt: new Date(2026, 11, 4, 9).getTime() }))
       .toEqual({ badge: '어플라이언스', text: '제품 이름 없음', manual: true, sub: '2026-12-04', subParts: ['2026-12-04'] }, '관리자 판본이 아니면 지정자 없이 날짜만');
     expect(T.natureText({ nature: 'general', manual: 'general', auto: 'appliance', autoProduct: PROD, manualBy: 'kim', manualAt: new Date(2026, 11, 4, 9).getTime() }))
-      .toEqual({ badge: null, text: '일반 VM', manual: true, sub: '자동 판정은 어플라이언스(Acme Fancy Proxy 3.1) · kim · 2026-12-04', subParts: ['자동 판정은 어플라이언스(Acme Fancy Proxy 3.1)', 'kim', '2026-12-04'] });
+      .toEqual({ badge: null, text: '일반 VM', manual: true, sub: '자동 판정은 어플라이언스(Fancy Proxy 3.1) · kim · 2026-12-04', subParts: ['자동 판정은 어플라이언스(Fancy Proxy 3.1)', 'kim', '2026-12-04'] });
     expect(T.natureText({ nature: 'system', manual: 'general', auto: 'appliance', manualAt: null }).badge).toBe('시스템 VM');
     // 제품 정보를 읽지 못한 VM — 일반 VM 으로 세고 있을 뿐이다(디버깅 3회차 · 서버 productUnread)
     expect(T.natureText({ nature: 'general', productUnread: true })).toEqual({ badge: null, text: '일반 VM', manual: false, sub: '제품 정보 확인 못 함', subParts: ['제품 정보 확인 못 함'] });
@@ -62,7 +62,8 @@ describe('성격 칸 · 고르기 · 보내는 본문', () => {
     expect(T.pickBlock({ ro: true })).toBe('쓰기 범위 밖');
     expect(T.pickBlock({ dupKey: true, ro: true })).toBe('같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 지정할 수 없음', '서버 400 dup-key 와 같은 이유(5축 2회차 N4)');
     expect(T.pickBlock({})).toBe('');
-    expect(T.rowKey({ vcenterId: 'vc-1', id: 'vc-1:a' })).toBe('vc-1\nvc-1:a');
+    // 고유 ID 까지가 줄의 열쇠 — VM id 는 vCenter 가 다시 쓴다(디버깅 4회차: 같은 id 를 받은 다른 VM 이 고른 것으로 남아 사유가 그 VM 에 저장됐다)
+    expect([T.rowKey({ vcenterId: 'vc-1', id: 'vc-1:a', uuid: 'u1' }), T.rowKey({ vcenterId: 'vc-1', id: 'vc-1:a' })]).toEqual(['vc-1\nvc-1:a\nu1', 'vc-1\nvc-1:a\n']);
     // 체크박스 이름(시안 ① aria-label) — 고를 수 없는 줄은 '선택' 이라 읽지 않는다
     expect(['', 'ro', 'noKey', 'dupKey'].map((k) => T.pickLabel({ name: 'a', ...(k ? { [k]: true } : {}) }))).toEqual(['a 선택', 'a — 쓰기 범위 밖', 'a — VM 고유 ID 를 읽지 못함', 'a — 고유 ID 가 겹친 VM 이 있음']);
     // 적어 둔 지정이 지금 쓰이지 않음 — 지정이 사라진 것처럼 보이지 않게(디버깅 3회차)
@@ -153,7 +154,7 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     const h = renderToStaticMarkup(React.createElement(NaturePanel, { rows, limits: { batchMax: 500, reasonMax: 200, productMax: 100 }, blocked: '', resync: false, onDone() {}, onCancel() {} }));
     expect(h).toMatch(/선택한 VM 1대의 성격 지정/);
     expect(h).toMatch(/min-height:44px/, '누르는 곳 44px(설계 §4)');
-    expect(h).toMatch(/<button[^>]*disabled=""[^>]*>1대를 어플라이언스로 지정<\/button>/);
+    expect(h).toMatch(/<button[^>]*aria-disabled="true"[^>]*>1대를 어플라이언스로 지정<\/button>/);
     expect(h).toMatch(/maxLength="200"/);
     const over = renderToStaticMarkup(React.createElement(NaturePanel, { rows: [rows[0], { ...rows[0], id: 'b' }], limits: { batchMax: 1 }, blocked: T.natureSaveBlock({ natureUnreadable: true }), resync: false, onDone() {}, onCancel() {} }));
     expect(over).toMatch(/한 번에 1대까지 바꿀 수 있습니다/);
@@ -188,6 +189,14 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     // OS 가 바뀌었는지 모름 — 저장소를 못 읽음 · 지금 OS 를 모름을 가른다(디버깅 3회차: 저장소가 멀쩡한데 '저장소를 읽지 못해' 라 했다)
     expect(T.natureWhyText(rows[2], 365)).toEqual(['vCenter 를 다 읽지 못해 VM 이 있는지 모름', '지금 OS 를 확인하지 못해 지정한 뒤 OS 가 바뀌었는지 모름']);
     expect(T.natureWhyText(rows[2], 365, { storeDown: true })[1]).toBe('OS 저장소를 읽지 못해 지정한 뒤 OS 가 바뀌었는지 확인하지 못함');
+    // 4회차 — 지정 목록의 이름은 마지막으로 본 이름이다. 그 이름을 모르는 줄(기록 전에 지워진 VM)만 지정할 때의 이름이라고 밝힌다(날짜와 따로 · 함께)
+    const gone = (x) => T.natureWhyText({ why: ['missing'], present: false, ...x }, 365);
+    expect([gone({}), gone({ nameAtMark: true }), gone({ lastSeenAt: rows[1].lastSeenAt, nameAtMark: true }), gone({ lastSeenAt: null, nameAtMark: false })]).toEqual([
+      ['VM 이 인벤토리에 없음'], ['VM 이 인벤토리에 없음 — 이름은 지정할 때의 것'], ['VM 이 인벤토리에 없음 — 마지막으로 본 날 2026-10-30 · 이름은 지정할 때의 것'], ['VM 이 인벤토리에 없음']]);
+    // 4회차 — 지금 OS 는 아는데 견줄 수 없는 이름이면 '지금 OS 를 확인하지 못해' 라 하지 않는다(OS 칸에 이름이 보인다) · 저장소를 못 읽으면 까닭은 저장소다
+    const apart = { why: [], osChangeUnread: true, osChangeApart: true };
+    expect([T.natureWhyText(apart, 365), T.natureWhyText(apart, 365, { storeDown: true })]).toEqual([
+      ['포탈이 종류를 모르는 OS 라 지정할 때 본 이름과 견줄 수 없음 — 지정한 뒤 OS 가 바뀌었는지 모름'], ['OS 저장소를 읽지 못해 지정한 뒤 OS 가 바뀌었는지 확인하지 못함']]);
     expect(T.natureWhyText({ why: [], present: null }, 365)).toEqual([], '까닭은 서버가 준 것만 — present 로 짐작해 덧붙이지 않는다');
     // 언제 바뀌었는지 아는 만큼만(서버 osChange.kind — 디버깅 3회차: 지정 직전에 올린 OS 도 '지정한 뒤' 라 단정했다)
     const at = (m, d) => new Date(2026, m - 1, d, 9).getTime();
@@ -287,8 +296,10 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
   it('Summary 종류 행(시안 ③) — 어플라이언스 배지 뒤 수동 N · 일반 VM 으로 지정한 수 · 접힌 종류도 합으로', () => {
     expect(kindBadges({ appliance: 3, status: {}, manual: { appliance: 2, general: 0 } }).at(-1)).toMatchObject({ key: 'appliance', count: 3, note: '· 수동 2' });
     expect(kindBadges({ appliance: 3, status: {} }).at(-1).note).toBe(undefined);
-    expect(kindManualNote({ manual: { appliance: 0, general: 5 } })).toBe('일반 VM 으로 지정 5대는 지원 상태 수에 포함');
+    // 사용자가 고른 글 그대로('N 은') — 조사는 수를 읽는 소리로(1 일 → 은 · 2 이 → 는 · 10 십 → 은)
+    expect([1, 2, 5, 10, 1200].map((general) => kindManualNote({ manual: { appliance: 0, general } }))).toEqual(['1 은', '2 는', '5 는', '10 은', '1,200 은'].map((x) => `일반 VM 으로 지정 ${x} 지원 상태 수에 포함`));
     expect(kindManualNote({})).toBe('');
+    expect(kindBadges({ status: { standardEnded: 114 } })[0].text).toBe('표준 지원 종료', '시안 ③ 의 배지 — 긴 글은 점검 카드만');
     const k = (name, count, manual) => ({ kind: name, name, count, appliance: 1, status: {}, versions: [], ...(manual ? { manual } : {}) });
     const f = foldKinds({ kinds: [k('a', 9), k('b', 2, { appliance: 1, general: 2 }), k('c', 1, { appliance: 1, general: 0 })], unclassified: [{ name: 'u', count: 1, appliance: 1, manual: { appliance: 1, general: 0 } }] }, 1);
     expect(f.others.manual).toEqual({ appliance: 3, general: 2 });
@@ -304,6 +315,10 @@ describe('Summary · 점검 카드 그리기(시안 ③ · 디버깅 3회차)', 
     expect(h).toMatch(/수동 지정 17<\/span> 어플라이언스로 지정 12대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 5대는 경고 수에 넣었습니다\. <span class="badge amber"[^>]*title="지정 목록의 ‘다시 확인’ 과 같은 수[^"]*"[^>]*>다시 확인 2<\/span>/);
     expect(h).toContain('border-color:rgba(59,130,246,.55)');
     expect(h).toContain('· 수동 지정을 반영한 수 ·');
+    // 시안 ③ 의 칸 — 흐린 제목(색 네모 없음) · 어플라이언스 수는 기본 색 · 유료 연장 설명은 마우스를 올리면(디버깅 4회차)
+    expect(h).toMatch(/<div class="muted" style="font-size:11\.5px" title="유료 연장[^"]*">표준 지원 종료<\/div>/);
+    expect(h).toMatch(/<div class="muted" style="font-size:11\.5px">어플라이언스 — 제조사 관리<\/div><div class="tabular" style="font-size:22px;font-weight:800">436<\/div>/);
+    expect(h).toMatch(/style="font-size:22px;font-weight:800;color:var\(--red\)">4<\/div>/);
     const none = renderToStaticMarkup(React.createElement(SupportCards, { data: D({ natureEdge: true, natureReview: { total: 0, review: 0, afterDays: 365, effect: {} }, support: { ...D().support, manual: { appliance: 0, general: 0 } } }) }));
     expect(none).not.toMatch(/수동 지정|rgba\(59,130,246,\.55\)/);
   });
@@ -312,7 +327,7 @@ describe('Summary · 점검 카드 그리기(시안 ③ · 디버깅 3회차)', 
     const kind = { kind: 'centos', name: 'CentOS', count: 9, appliance: 3, status: { ended: 6 }, manual: { appliance: 2, general: 1 }, versions: [], alloc: null, configDiff: 0 };
     const h = renderToStaticMarkup(React.createElement(KindTable, { data: { classify: { kinds: [kind] }, unconfirmed: {}, support: {} }, open: {}, toggle() {} }));
     expect(h).toMatch(/<span style="display:inline-block;white-space:nowrap;margin-right:6px"><span class="badge gray"[^>]*>어플라이언스 3<\/span><span class="muted" style="font-size:11\.5px">· 수동 2<\/span><\/span>/);
-    expect(h).toContain('일반 VM 으로 지정 1대는 지원 상태 수에 포함');
+    expect(h).toContain('일반 VM 으로 지정 1 은 지원 상태 수에 포함');
   });
   it('점검 카드 — 어플라이언스로 지정한 VM 이 있으면 어플라이언스 칸에 파란 테두리(시안 ③) · 없으면 그대로', async () => {
     const { ClassifyResult } = await import('./RealOsClassify.jsx');
@@ -322,5 +337,13 @@ describe('Summary · 점검 카드 그리기(시안 ③ · 디버깅 3회차)', 
     expect(h).toMatch(/border-color:rgba\(59,130,246,\.55\)"[^>]*><div class="label">어플라이언스 — 제조사 관리/);
     expect(draw({ appliance: 0, general: 2 })).not.toContain('rgba(59,130,246,.55)');
     expect(draw(null)).not.toContain('rgba(59,130,246,.55)');
+  });
+  it('점검 카드 — OS 저장소를 못 읽는 동안(서버 storeUnavailable) 어플라이언스 수가 줄어 보일 수 있다고 말한다 · 멀쩡하면 말하지 않는다(4회차)', async () => {
+    const { ClassifyResult } = await import('./RealOsClassify.jsx');
+    const s = { vms: 10, ended: 1, standardEnded: 0, notLatestMinor: 0, extendedKernel: 0, unknown: 0, minorUnknown: 0, editionUnknown: 0, prerelease: 0, supported: 5, appliance: 4, unclassified: 0 };
+    const draw = (x) => renderToStaticMarkup(React.createElement(ClassifyResult, { data: { classify: { kinds: [], summary: s, unclassified: [], asOf: '2026-12-01' }, natureManual: null, ...x } }));
+    expect(draw({ storeUnavailable: true })).toContain(`<div class="banner warn" style="margin-bottom:8px;font-size:12px;white-space:normal">${T.PROBE_STORE_DOWN_TEXT}</div>`);
+    expect(T.PROBE_STORE_DOWN_TEXT).toMatch(/os-inventory\.db/); expect(T.PROBE_STORE_DOWN_TEXT).not.toMatch(/`|\*\*/);
+    expect([draw({}), draw({ storeUnavailable: false })].map((h) => h.includes('os-inventory.db'))).toEqual([false, false]);
   });
 });

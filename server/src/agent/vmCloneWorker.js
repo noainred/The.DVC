@@ -16,7 +16,7 @@
  */
 
 import fs from 'node:fs';
-import { config, clampIntervalMs, loadVcenterConfig, currentVersion } from '../config.js';
+import { config, clampIntervalMs, loadVcenterConfig, vcenterRegistryUnknown, currentVersion } from '../config.js';
 import { reqTimeoutMs } from './envTimeout.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
@@ -68,15 +68,19 @@ function mountView(m) {
     ...(Number.isFinite(freeBytes) ? { freeBytes } : {}), ...(Number.isFinite(totalBytes) && totalBytes > 0 ? { totalBytes } : {}) };
 }
 
-/** 이 노드가 직접 로그인하는 vCenter id 집합(못 읽으면 null). */
+/** 이 노드가 직접 로그인하는 vCenter id 집합(못 읽으면 ids 는 null · why 는 등록부를 못 읽은 사유 — 디버깅 4회차: 손상되면 빈 집합이라 '직접 수집하는 vCenter 가 아닙니다' 로 보고했다). */
 function localDirectVcIds() {
-  try { return new Set((loadVcenterConfig().vcenters || []).filter(isDirectCollectTarget).map((v) => String(v.id))); }
-  catch { return null; }
+  try {
+    const cfg = loadVcenterConfig();
+    const unknown = vcenterRegistryUnknown(cfg);
+    if (unknown) return { ids: null, why: unknown.text };
+    return { ids: new Set((cfg.vcenters || []).filter(isDirectCollectTarget).map((v) => String(v.id))), why: '' };
+  } catch { return { ids: null, why: '' }; }
 }
 
 /** 보고 본문(순수에 가깝다 — 로컬 상태를 읽는다). */
 export function buildReport() {
-  const direct = localDirectVcIds();
+  const { ids: direct, why: regWhy } = localDirectVcIds();
   const jobs = listJobs().filter(isDelegatedJob).map((j) => ({
     id: j.id,
     lastRun: j.lastRun || null,
@@ -84,7 +88,7 @@ export function buildReport() {
     clones: (j.clones || []).slice(-30).map((c) => ({ ref: c.ref, name: c.name, at: c.at, ...(c.bytes != null ? { bytes: c.bytes } : {}), ...(c.verify ? { verify: c.verify } : {}) })),
     ...(j.running ? { running: true } : {}),
     ...(j.verifying ? { verifying: true } : {}),   // v2.794: 검증 중·중단된 검증 정리 대기(화면 표시용 — 세부는 엣지에만)
-    ...(j.suspended ? { problem: `멈춤 — ${j.suspended}` } : direct && !direct.has(String(j.vcenterId)) ? { problem: '이 엣지가 직접 수집하는 vCenter 가 아닙니다(엣지 설정 › vCenter 에 없거나 꺼짐·점검중) — 실행하지 않습니다' } : {}),
+    ...(j.suspended ? { problem: `멈춤 — ${j.suspended}` } : regWhy ? { problem: `이 엣지의 vCenter 등록부(vcenters.json)를 읽지 못했습니다(${regWhy}) — 되돌릴 때까지 실행하지 못합니다` } : direct && !direct.has(String(j.vcenterId)) ? { problem: '이 엣지가 직접 수집하는 vCenter 가 아닙니다(엣지 설정 › vCenter 에 없거나 꺼짐·점검중) — 실행하지 않습니다' } : {}),
   }));
   let mounts = [];
   try { mounts = listMounts().map(mountView); } catch { mounts = []; }

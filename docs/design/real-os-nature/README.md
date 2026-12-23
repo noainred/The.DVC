@@ -40,7 +40,7 @@
 - **저장**: `CONFIG_DIR/vm-nature-manual.json`(사람이 정하는 설정 · 비밀 없음) — 스냅샷 보류와 같은 규약(원자적 쓰기 · 못 읽으면 이전 목록을 이어 쓰고 저장은 503 으로 거절 ·
   손상 보존 · 세대 번호). **`os-inventory.db` 에 두지 않는다** — 그 파일은 다시 모을 수 있는 수집 데이터라 백업에 없고, 지정은 다시 모을 수 없는 사람의 결정이다.
   (정정: `docs/rules/vcenter.md` 3단계 절은 ‘수동 어플라이언스 지정 표는 그 기능(릴리스 E)에서 더한다’ 고 적어 `os-inventory.db` 의 표를 전제했다 — 백업 규칙을 확인하고 바꾼다.)
-  항목: `{ vcenterId, uuid(instanceUuid), nature, product, reason, by, at, reviewedAt, reviewedBy, rev, vmId, vmName }` + 파일 머리 `lastRev`(마지막으로 낸 판) · 상한 3,000건(넘치면 쓰기 거절).
+  항목: `{ vcenterId, uuid(instanceUuid), nature, product, reason, by, at, reviewedAt, reviewedBy, rev, vmId, vmName, seenOs, seenOsSrc, seenAuto }`(뒤 셋은 디버깅 3회차 — 지정 · 다시 확인할 때 본 OS · 그 출처 · 자동 판정. ‘지정한 뒤 OS 가 바뀜’ · ‘자동 판정도 같아짐’ 을 이 값과 대조한다) + 파일 머리 `lastRev`(마지막으로 낸 판) · 상한 3,000건(넘치면 쓰기 거절).
   `at` · `reviewedAt` 은 실제 시각(화면 날짜 · 기한), `rev` 는 쓰기마다 오르는 판(화면이 본 판과 다르면 409) — 둘을 나눈 까닭은 `docs/rules/vcenter.md` v3.80 절 3회차 ⑤.
 - **키**: `vcenterId + instanceUuid`. instanceUuid 를 읽지 못한 VM(REST 수집 등)은 **지정할 수 없다**(고르기 잠금 + 이유 표시) — moref 로 묶으면 그 번호를 다시 받은 다른 VM 에 지정이 붙는다.
 - **쓰기 API**(여러 건 한 번에): 관리자(`requireRole('admin')`) + `requirePerm('tools')` · VM 마다 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 **아무것도 바꾸지 않는다**(일부만 지정된 상태 금지) ·

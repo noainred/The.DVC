@@ -24,7 +24,7 @@ const OS_BACKOFF_ENDS_MAX = 64;
 /** os 상태 칸 전부 — 끄기 초기화가 이 목록 하나를 쓴다(새 칸을 더하면 여기에도 — 시험이 setStatus 의 os 칸과 대조). */
 export const OS_STATUS_RESET = Object.freeze({
   osAt: null, osError: null, osErrorAt: null, osAsked: null, osApiVersion: null, osFetched: null, osCut: 0, osLeft: null,
-  osSkippedAt: null, osSkipReason: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null, osBackoffEnds: [],
+  osSkippedAt: null, osSkipReason: null, osNoConfig: 0, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null, osBackoffEnds: [],
 });
 const OS_STATUS_KEYS = new Set(Object.keys(OS_STATUS_RESET));
 function osRestingOf(vcId, vmRefs, now) {
@@ -84,8 +84,10 @@ async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budget
  * @param {{ retrieveManyObjectProps: Function }} c 로그인된 SOAP 클라이언트
  * @param {string} vcId
  * @param {string[]} vmRefs 이번 인벤토리의 VM moref 전부
+ * @param {{ osSkip?: Set<string>|null }} [o]  osSkip — 이번 인벤토리에서 구성이 오지 않은 VM(guestDetail.vmConfigUnread): os 를 묻지 않고 마지막 값을 둔다(빈 답이 '제품 정보 없음' 으로 굳지 않게).
+ *   수는 상태(osNoConfig)에 센다
  */
-export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs = VM_CFG_BUDGET_MS, settings = config } = {}) {
+export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs = VM_CFG_BUDGET_MS, settings = config, osSkip = null } = {}) {
   // 점검 1회차: VM_CFG_SCAN(구성 · 장치)과 VM_OS_SCAN(실제 OS)은 따로 끈다 — 예전에는 앞의 것이 꺼지면 os 도 조용히 꺼졌다.
   const cfgOn = !!settings.vmCfgScan;
   const osOn = !!settings.vmOsScan;
@@ -161,8 +163,10 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
     const stale = [];
     const rest = [];
     const unread = [];   // 14회차: vCenter 가 읽기를 거부한 VM — 갱신 주기(6시간)를 기다리지 않고 짧게 다시 묻는다(정상 VM 뒤 — 거부가 계속돼도 정상 VM 을 굶기지 않게)
+    let noConfig = 0;
     for (const r of vmRefs) {
       if (_retry.os.resting(vcId, r, now)) continue;
+      if (osSkip?.has(r)) { noConfig += 1; continue; }
       const e = cacheGet(vcId, r)?.os;
       if (e && e.asked !== asked) stale.push(r);
       else if (e && (e.parse === 'unreadable' || e.vappUnreadable === true)) unread.push(r);
@@ -179,7 +183,7 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
     // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
     const skip = dueAll.length > 0 && Date.now() >= budgetEnd;
     setStatus(vcId, {
-      osAsked: asked, osApiVersion: apiVersion, osBackoffVms: resting, osBackoffNextAt: nextAt, osBackoffEnds: ends,
+      osAsked: asked, osApiVersion: apiVersion, osNoConfig: noConfig, osBackoffVms: resting, osBackoffNextAt: nextAt, osBackoffEnds: ends,
       ...(skip ? { osSkippedAt: now, osSkipReason: 'budget', osLeft: pending } : { osSkipReason: null }),
       ...(dueAll.length === 0 ? { osCut: 0, osLeft: 0 } : {}),
     });
@@ -190,7 +194,7 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
         const r = await fetchKind(c, vcId, due, {
           kind: 'os', paths: gosPaths(asked), chunk: CHUNK, now, budgetEnd, track,
           retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined,
-          parse: (props, at, missing) => parseVmGosProps(props, at, { asked, missing }),
+          parse: (props, at, missing) => parseVmGosProps(props, at, { asked, missing, configAsked: true }),
         });
         out.os = { due: due.length, asked, ...r };
         setStatus(vcId, { osAt: now, osError: null, osErrorAt: null, osFetched: r.fetched, osCut: r.cut, osLeft: Math.max(0, pending - r.fetched) });

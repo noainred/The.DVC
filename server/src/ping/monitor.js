@@ -21,7 +21,7 @@
 
 import dns from 'node:dns';
 import net from 'node:net';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { getPingDb } from './db.js';
 import { enabledTargets, seedVcenterTargets, seedEdgeTargets, syncVcPortTargets } from './store.js';
 import { listCollectors } from '../collector/registry.js';
@@ -355,10 +355,11 @@ export function startPingMonitor() {
   try {
     const vcCfg = loadVcenterConfig();
     const { vcenters } = vcCfg;
-    // 121회차(118회차 반증 R3 — 재현): 기동 때 vcenters.json 을 **못 읽었으면**(readError · 마지막으로 읽은 목록도 없다) 빈 목록은 '등록 0개' 가 아니다 —
+    // 121회차(118회차 반증 R3 — 재현): 기동 때 vcenters.json 을 **못 읽었으면**(읽기 오류 · 마지막으로 읽은 목록도 없다) 빈 목록은 '등록 0개' 가 아니다 —
     //   그 목록으로 동기화하면 vCenter×포트 대상 전부(사용자가 고친 기준값 · 켬/끔 포함)를 지웠고, 등록부가 다시 읽혀도 다음 재시작까지 돌아오지 않았다.
-    const vcUnknown = !!(vcCfg.readError && !vcCfg.file);
-    if (vcUnknown) console.warn(`[ping] vCenter 등록부(vcenters.json)를 읽지 못해(${vcCfg.readError}) vCenter 포트 대상을 맞추지 않았습니다(지우지 않음 — 읽힌 뒤 재시작하거나 vCenter 포트 화면의 ‘vCenter 동기화’ 를 누르세요)`);
+    //   디버깅 4회차(재현): 손상(손으로 고치다 난 오타 — 그 뒤의 재시작이 가장 있을 법한 순서다)에는 readError 가 없어 같은 일이 그대로 났다 — 공용 판정으로 본다.
+    const vcUnknown = vcenterRegistryUnknown(vcCfg);
+    if (vcUnknown) console.warn(`[ping] vCenter 등록부(vcenters.json)를 읽지 못해(${vcUnknown.text}) vCenter 포트 대상을 맞추지 않았습니다(지우지 않음 — 읽힌 뒤 재시작하거나 vCenter 포트 화면의 ‘vCenter 동기화’ 를 누르세요)`);
     const rv = seedVcenterTargets(vcenters); if (rv.added) console.log(`[ping] vCenter ${rv.added}개 자동 대상 등록`);   // 빈 목록의 시드는 아무것도 바꾸지 않는다(추가만 한다)
     const re = seedEdgeTargets(listCollectors()); if (re.added) console.log(`[ping] 엣지 노드 ${re.added}개 자동 대상 등록`);
     if (!vcUnknown) syncVcPortTargets(vcenters.map((v) => ({ id: v.id, name: v.name, host: v.host }))); // vcPorts가 있으면 vCenter×포트 재구성

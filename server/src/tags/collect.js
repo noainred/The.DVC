@@ -2,6 +2,7 @@
 // 캐시는 인메모리다(재시작 뒤 첫 주기에 다시 읽는다). 실패는 격리한다(인벤토리 수집은 성공) — 실패하면 직전 값을 유지하고
 // 오류를 싣는다(조용히 비우지 않는다). 태그는 REST 세션을 따로 연다 — 그 로그인 거부는 '태그 오류' 로만 남기고
 // 주기 정지(authGuard)로 올리지 않는다(같은 계정의 SOAP 로그인이 방금 성공했다 — 401 이면 vAPI 권한·SSO 문제다).
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 갱신 주기 · 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { VCenterClient } from '../vcenter/restClient.js';
@@ -84,7 +85,7 @@ export async function refreshTagInv(c, vc, vmRefs, { now = Date.now(), signal = 
   if (!settings.tagScan) return getTagInv(vc.id);
   const prev = _byVc.get(vc.id) || null;
   // v2.719(S1-02): 직전 갱신이 중단·시한으로 일부를 못 읽었으면 retryAt 이 지나면 tagRefreshMs 를 기다리지 않고 다시 읽는다.
-  if (prev && now - prev.at < settings.tagRefreshMs && !(prev.retryAt != null && now >= prev.retryAt)) return prev;
+  if (prev && inRetryWindow(now, prev.at + settings.tagRefreshMs, settings.tagRefreshMs) && !(prev.retryAt != null && now >= prev.retryAt)) return prev;
   const deadline = Date.now() + budgetMs;
   const next = {
     ...(prev || { categories: null, tags: null, vmTags: null, hostTags: null, fields: null, vmCustom: null, tagsAt: null, customAt: null }),

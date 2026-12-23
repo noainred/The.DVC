@@ -193,7 +193,8 @@ test('B3 API — /tools/guest-os/actual-vms 는 tools 권한 · 범위 교집합
   const scopeAt = body.indexOf('scopedVcenterIds(req.user, snap)');
   const buildAt = body.indexOf('buildOsActualVms(');
   assert.ok(scopeAt > 0 && scopeAt < buildAt, '범위를 먼저 거르지 않는다');
-  assert.match(body, /if \(vcenterId && allowed && !allowed\.has\(vcenterId\)\) return \{/, '범위 밖 vCenter 를 요청하면 빈 목록이어야 한다(존재 은닉)');
+  // 첫 수집 전에는 범위가 아직 비어 있을 수 있어(지역 범위 계정) 이 갈래로 보내지 않는다 — 그때는 어느 id 를 골라도 같은 '첫 수집 전' 답이다(동작은 vmNatureDbg4 U3)
+  assert.match(body, /if \(vcenterId && allowed && !allowed\.has\(vcenterId\) && !initial\) return \{/, '범위 밖 vCenter 를 요청하면 빈 목록이어야 한다(존재 은닉)');
   assert.match(body, /extraKey: `\$\{scopeKey\(req\.user, store\.get\(\)\)\}\|/, 'v3.80: 범위 서명이 열쇠 맨 앞(관리자 판본 · 쓰기 범위가 뒤에)');
 });
 

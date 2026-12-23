@@ -6,6 +6,7 @@
 
 import { diffVcenter, diffDatastores, totalsOf, slotKey, slotStartMs, inventoryUnreadReason, skipCategoryOf } from './diff.js';
 import { commitSnapshot, loadRoster, rosterKnownEmpty, loadDsRoster, readSeries, readChanges, readDsChanges, rosterVcenters, dropRoster, vmtrackMeta, vmtrackStatus, readDsSeries, listDsRoster, dsSeriesWindow, dsSeriesCarry, dsSeriesBoundary, dsSeriesGeneration, vmtrackGeneration, snapsBoundary, dsChangesBoundary, slotsSince, readDsChangesOfSlot, parseSkipDetail } from './db.js';
+import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
 import { createYielder } from '../util/timeSlice.js';
 import { scopeSig } from '../util/scopeSig.js';
 
@@ -51,6 +52,7 @@ export async function takeVmSnapshot(snap, { trigger = 'manual', now = new Date(
   //   건너뛴 vCenter 는 VM·데이터스토어 diff 를 **둘 다** 하지 않는다(빈 DS 목록을 diff 하면 DS 전부가 '해제' 로 적재된다). 로스터는 지우지 않는다(아래).
   const targets = [];
   const skippedVcenters = [];
+  const stale = unreadVcenterReasons(snap);   // 디버깅 4회차: 목록은 있지만 지금 읽은 것이 아닌 vCenter(점검 중 · 접속 실패 · 낡은 위임) — diff 는 그대로 하고 그 슬롯에 표시만 남긴다('마지막으로 본 날' 이 그 슬롯을 세지 않게)
   for (const vc of snap.vcenters || []) {
     const id = String(vc?.id || '');
     if (!id) continue;
@@ -66,7 +68,7 @@ export async function takeVmSnapshot(snap, { trigger = 'manual', now = new Date(
     const d = diffVcenter(byVc.get(vc.id) || [], prev, { knownEmpty });
     const dsPrev = await loadDsRoster(vc.id);
     const ds = diffDatastores(dsByVc.get(vc.id) || [], dsPrev);
-    perVc.push({ vcenterId: vc.id, ...d, ds });
+    perVc.push({ vcenterId: vc.id, ...d, ds, carried: stale.has(vc.id) });
   }
   if (!perVc.length) return { ok: false, reason: '추적할 vCenter 가 없습니다(첫 수집 중·연결 실패·비활성·점검중이라 인벤토리를 읽은 vCenter 가 없음).', ...(skippedVcenters.length ? { skippedCount: skippedVcenters.length } : {}) };
 

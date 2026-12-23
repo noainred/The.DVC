@@ -1,5 +1,6 @@
 // 데이터스토어 운영 속성 갱신(v2.700 — A17). 인벤토리 수집 한 주기 안에서 오래된 DS 부터 상한만큼.
 // 캐시는 vmcfg 처럼 인메모리이고 DS 전용이다(다른 캐시의 prune 이 지우지 않게). 실패는 격리한다.
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 갱신 주기 · 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { DS_CFG_PATHS, parseDsCfgProps } from './parse.js';
@@ -20,18 +21,18 @@ export function isRequestTimeout(err, signal = null) {
   if (err?.name === 'AbortError') return false;
   return /timed? ?out|timeout|데드라인|시한/i.test(String(err?.message || err || ''));
 }
-/** vcId -> Map(ref -> {count, retryAt}) 재시도 기록. */
+/** vcId -> Map(ref -> {count, retryAt, wait}) 재시도 기록 — wait 는 쉬는 길이(간격을 건 때 = retryAt - wait · inRetryWindow). */
 export function createRetryTracker() {
   const byVc = new Map();
   return {
-    resting(vcId, ref, now) { return (byVc.get(vcId)?.get(ref)?.retryAt || 0) > now; },
+    resting(vcId, ref, now) { const r = byVc.get(vcId)?.get(ref); return !!r && inRetryWindow(now, r.retryAt, r.wait); },
     note(vcId, refs, { now = Date.now(), periodMs } = {}) {
       let f = byVc.get(vcId);
       if (!f) { f = new Map(); byVc.set(vcId, f); }
       for (const ref of refs) {
         const count = (f.get(ref)?.count || 0) + 1;
         const wait = Math.min(Math.max(AUX_RETRY_BASE_MS, Number(periodMs) || 0), AUX_RETRY_BASE_MS * 2 ** Math.min(30, count - 1));
-        f.set(ref, { count, retryAt: now + wait });
+        f.set(ref, { count, retryAt: now + wait, wait });
       }
       return refs.length;
     },
@@ -73,7 +74,7 @@ export async function refreshDsCfg(c, vcId, dsRefs, { now = Date.now(), budgetMs
   _retry.prune(vcId, live);
   const st = _status.get(vcId) || {};
   if (st.backoffUntil > now) return { skipped: 'backoff' };
-  const due = dsRefs.filter((r) => !_retry.resting(vcId, r, now)).map((r) => [r, m.get(r)?.at || 0]).filter(([, at]) => !at || now - at >= settings.dsCfgRefreshMs)
+  const due = dsRefs.filter((r) => !_retry.resting(vcId, r, now)).map((r) => [r, m.get(r)?.at || 0]).filter(([, at]) => !at || !inRetryWindow(now, at + settings.dsCfgRefreshMs, settings.dsCfgRefreshMs))
     .sort((a, b) => a[1] - b[1]).slice(0, settings.dsCfgPerCycle).map((x) => x[0]);
   if (!due.length) return { due: 0 };
   const end = Date.now() + budgetMs;

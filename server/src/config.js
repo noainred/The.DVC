@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { reqTimeoutMs } from './util/envTimeout.js';   // v2.605 TIM2605-04: 요청 시한 env 정규화(무의존 leaf 모듈 — v2.613 DEPS2613-01 에 util/ 로 이동)
 import { tlsModeFromEnv } from './security/tlsMode.js';
 import { fileMissing } from './util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만) — fs 만 쓰는 leaf
+import { corruptOnlyReason } from './util/registryCore.js';   // 등록부 공용 판정 — 손상 보존본만 남았는가(util 안에서만 가져온다 — 순환 없음)
 import { safeLoadText } from './util/atomicWrite.js';   // v2.744(적대적 검토 VC 후속): 로드 오류 원문(JSON.parse 조각 = 파일 내용)을 콘솔에 찍지 않는다(무의존 leaf)   // 2026-10-09 S-02: 장비 TLS 검증 모드(무의존 leaf 모듈)
 import { resolveConfigDir } from './util/configDir.js';   // v3.78: 설정 폴더 계산 하나(보안 서비스도 이것만 불러온다)
 
@@ -544,6 +545,26 @@ export function lastVcenterConfigText(file) {
  *   134회차: 같은 꼴이 다른 로더 20여 곳에 남아 있어 판정을 공용(util/fileMissing.js)으로 올렸다 — 여기는 그것을 쓴다(판정 사본 금지).
  */
 const vcFileMissing = fileMissing;
+
+/**
+ * 방금 읽은 vCenter 목록(loadVcenterConfig 의 결과)이 **등록부를 읽지 못한 것**인가 — 빈 목록을 '등록 0개' 로 보고 지우거나 멈추면 안 되는 곳의 공용 판정(디버깅 4회차).
+ *   loadVcenterConfig 는 읽기 오류만 `readError` 로 알린다. 손상(형식 · 복호 실패)은 표지 없이 빈 목록이고, 몇 초 안에 vcenter/registry.js 가 파일을 `.corrupt.<ms>` 로 옮기면 '파일 없음' 과도 같아진다.
+ *   같은 식을 곳곳에 따로 적어 두어 갈라져 있었다(재현): 손상된 채 재시작하면 vCenter 포트 응답속도 대상(사용자가 고친 기준값 · 끔)이 전부 지워지고, 엣지에 맡긴 VM 백업이 '담당 vCenter 없음' 으로 멈췄다.
+ *   ⚠ vcenter/registry.js registryLoadError() 로 대신하지 말 것 — 그 표지는 화면용이라 다음 읽기 · 저장까지 남고, 부를 때마다 비밀을 푼다.
+ * @param {{file:string|null, readError?:string}} cfg  loadVcenterConfig() 의 결과
+ * @returns {null | {code:'read-error'|'parse-error'|'corrupt-only', sysCode:string|null, text:string, fix:string}} 읽었거나 정말 없으면(처음 설치 · 데모) null · 읽기 오류여도 마지막으로 읽은
+ *   목록이 있으면 null(그 목록을 쓴다). code 는 등록부 공용 분류(util/registryCore.js REGISTRY_ERROR_CODES)와 같다 · text(까닭) · fix(할 일)는 콘솔 · 화면에 그대로 싣는 글이다(파일 조각 · 경로 없음).
+ */
+export function vcenterRegistryUnknown(cfg) {
+  const primary = path.join(resolveConfigDir(), 'vcenters.json');
+  if (cfg?.file === primary) return null;
+  if (cfg?.readError) return { code: 'read-error', sysCode: cfg.readError, text: `읽기 오류 ${cfg.readError}`, fix: '파일 권한 · 소유자 · 디스크를 확인하세요' };
+  if (cfg && cfg.file === undefined) return null;   // loadVcenterConfig 가 만든 것이 아니다(시험이 넣은 목록 — file 칸이 없다): 지금 파일의 상태로 남의 목록을 판정하지 않는다
+  const code = !fileMissing(primary) ? 'parse-error' : corruptOnlyReason(primary) ? 'corrupt-only' : null;   // 옛 자리(앱 폴더)의 목록이 대신 답하고 있어도 그것은 지금 등록부가 아니다
+  if (!code) return null;
+  return { code, sysCode: null, text: code === 'parse-error' ? '형식 오류' : '손상되어 보존본만 남음',
+    fix: '파일(또는 보존본 vcenters.json.corrupt.*)을 고쳐 vcenters.json 으로 되돌리거나 설정 › 인프라 등록 › vCenter 등록·관리에서 다시 등록하세요' };
+}
 
 export function loadVcenterConfig() {
   let readError = null;

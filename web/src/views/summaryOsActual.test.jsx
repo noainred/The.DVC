@@ -1,11 +1,15 @@
 // v3.71 — Summary 실제 설치 OS 합계 카드(실제 OS 4단계): 글 도우미와 화면 그리기.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { sourceSegments, sourceLine, supportCards, foldKinds, addAllocOut, configRefText, kindBadges, versionSub, totalConfigDiff, KIND_SHOW } from './summaryOsActualText.js';
 import { cellText } from '../components/sortableText.js';
 import { axisLabel, axisHeightOf, axisAngleOf } from './summaryAllocText.js';
 import { REASON_TEXT } from './tools/realOsProbeText.js';
+import { FIRST_COLLECTION_TEXT } from './tools/guestOsActualText.js';
+
+const P = vi.hoisted(() => ({ now: { data: null, error: null, loading: true } }));   // 카드 전체를 그릴 때의 응답(다른 시험은 조각만 그린다)
+vi.mock('../api.js', async (orig) => ({ ...(await orig()), usePolling: () => P.now }));
 
 const al = (vcpu, ramGB, diskGB, u = 0) => ({ vcpu, ramGB, diskGB, vcpuUnknown: u, ramUnknown: u, diskUnknown: u });
 const kind = (k, name, count, extra = {}) => ({ kind: k, name, count, alloc: al(count * 2, count * 4, count * 50), status: { supported: count }, appliance: 0, configDiff: 0, versions: [{ version: '1', count, alloc: al(count * 2, count * 4, count * 50), status: { supported: count } }], ...extra });
@@ -32,11 +36,21 @@ describe('summaryOsActualText', () => {
   it('출처 줄 — 확인 · 확인 안 됨 · 마지막 확인값 · 형식 불완전', () => {
     expect(sourceLine(DATA)).toBe('게스트 안에서 확인된 VM 100 / 120 · 확인 안 됨 20 · 그중 마지막 확인값 10(지금 보고 없음 · 확인 시각 기준) · 확실하지 않은 판정 2(보고 형식 불완전 · 마지막 확실한 판정 없음)');
   });
-  it('지원 상태 4칸 — 대수와 종류 · 버전 상위 · 없으면 글', () => {
+  it('지원 상태 4칸(시안 real-os-nature ③) — 제목은 짧은 이름 · 글은 가장 많은 것 하나와 그 밖 N(합 = 칸의 수)', () => {
     const c = supportCards(DATA);
     expect(c.map((x) => [x.key, x.count])).toEqual([['ended', 4], ['standardEnded', 7], ['notLatestMinor', 9], ['appliance', 2]]);
-    expect(c[0].detail).toBe('CentOS 7 4');
-    expect(c[1].detail).toMatch(/가입 여부는 이 화면에서 알 수 없음/);
+    expect(c.map((x) => x.title)).toEqual(['지원 종료', '표준 지원 종료', '최신 마이너 아님', '어플라이언스 — 제조사 관리']);
+    expect([c[0].detail, c[2].detail]).toEqual(['CentOS 7 4', 'Rocky Linux 9.4 9'], '하나뿐이면 그 밖 0 을 적지 않는다');
+    expect(c[1].hint).toMatch(/가입 여부는 이 화면에서 알 수 없습니다/);
+    // 시안의 수 — 이름을 여섯까지 늘어놓고 나머지를 말하지 않던 것(12-01 실측 951 ↔ 940 · 디버깅 4회차)
+    const top = [{ name: 'Rocky Linux 9.4', count: 809 }, { name: 'Rocky Linux 8.5', count: 49 }, { name: 'Rocky Linux 9.6', count: 48 }];
+    const d = (o, k = 'notLatestMinor') => supportCards({ support: { [k]: 955, top: { [k]: top }, ...o } }).find((x) => x.key === k).detail.replaceAll('\u00a0', ' ');
+    expect(supportCards({ support: { ended: 5, top: { ended: [{ name: 'A', count: 1 }] } } })[0].detail).toBe('A 1 · 그\u00a0밖\u00a04', '‘그 밖 4’ 는 한 덩어리로 내려간다(400px 에서 수만 떨어졌다)');
+    expect(d({})).toBe('Rocky Linux 9.4 809 · 그 밖 146');
+    expect(d({}, 'ended')).toBe('Rocky Linux 9.4 809 · 그 밖 146');
+    expect([d({ notLatestMinor: 0, top: {} }), d({ notLatestMinor: 5, top: {} }), d({ notLatestMinor: null, top: {} }), d({ notLatestMinor: null })]).toEqual(['없음', '—', '—', 'Rocky Linux 9.4 809'], '못 읽은 수를 없음으로 말하지 않는다');
+    // 경고 세 칸만 색 · 어플라이언스 수는 기본 색
+    expect(c.map((x) => x.tone)).toEqual(['red', 'amber', 'amber', null]);
   });
   it(`종류 접기 — 많은 순 ${KIND_SHOW}종류 · 나머지 종류와 분류 못 한 이름은 '그 밖의 종류' · 합이 맞는다`, () => {
     const f = foldKinds(DATA.classify);
@@ -150,3 +164,14 @@ describe('v3.71 반증 반영(4단계)', () => {
   });
 });
 
+describe('첫 수집 전(재시작 직후 — 디버깅 4회차)', () => {
+  it('수가 아직 없으면 \'0 VM\' · \'없음\' 대신 까닭을 말한다 · VM 이 실렸으면 평소처럼 그린다', async () => {
+    globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
+    const { default: Card } = await import('./SummaryOsActual.jsx');
+    const draw = (data) => { P.now = { data, error: null, loading: false }; return renderToStaticMarkup(React.createElement(Card, { params: {} })); };
+    const zero = { ...DATA, vms: 0, alloc: al(0, 0, 0), source: { live: 0, stored: 0, uncertain: 0, reasons: {} }, support: { ended: 0, standardEnded: 0, notLatestMinor: 0, appliance: 0, top: {} }, classify: { kinds: [], unclassified: [] }, unconfirmed: { vms: 0, alloc: al(0, 0, 0), config: [] } };
+    expect(draw({ ...zero, initial: true })).toBe(`<div class="banner" role="note" style="white-space:normal">${FIRST_COLLECTION_TEXT}</div>`);
+    expect(draw(zero)).toContain('0 VM');   // 첫 수집이 끝났는데 0대면(범위 안에 VM 이 없음) 0 이 맞다
+    expect(draw({ ...DATA, initial: true })).toContain('120 VM');
+  });
+});

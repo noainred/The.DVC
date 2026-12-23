@@ -30,6 +30,7 @@ import { pushAll } from '../util/pushAll.js';
 import { numOrNull } from '../util/numOrNull.js';   // v2.719(B1-09)
 import { capStr } from '../util/capStr.js';   // v2.742(VC-06): 라이선스·확장 조회 실패 사유(원문 SOAP 응답을 붙잡지 않게)
 import { refreshVmCfg, VM_CFG_BUDGET_MS } from '../vmcfg/collect.js';   // v2.697(B10)
+import { vmConfigUnread } from '../inventory/guestDetail.js';
 import { get as vmCfgCacheGet, checkRefUuid as vmCfgRefUuidOk } from '../vmcfg/cache.js';
 import { refreshHostCfg, HOST_CFG_BUDGET_MS } from '../hostcfg/collect.js';   // v2.699(A1·A9·A11·A12)
 import { get as hostCfgCacheGet } from '../hostcfg/cache.js';
@@ -2375,8 +2376,10 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
 
     // v2.697(B10): VM 구성 속성·장치 위생 요약 — 오래된 VM 부터 주기당 상한만큼 다시 읽고(vmcfg/collect.js), 캐시 값을
     // vm.cfg·vm.dev 로 싣는다. 실패는 격리(인벤토리 수집은 성공) — 캐시에 없는 VM 은 키 자체가 없다(= 미수집).
-    const vmRefs = objs.filter((x) => x.type === 'VirtualMachine').map((x) => x.ref);
-    await runAux('vmcfg', 'VM 구성 속성', VM_CFG_BUDGET_MS, (budgetMs) => refreshVmCfg(c, vc.id, vmRefs, { budgetMs }));
+    const vmObjs = objs.filter((x) => x.type === 'VirtualMachine');
+    const vmRefs = vmObjs.map((x) => x.ref);
+    const osSkip = new Set(vmObjs.filter(vmConfigUnread).map((x) => x.ref));   // 구성이 오지 않은 VM(접근 불가 등) — 제품 정보를 묻지 않고 마지막 값을 둔다(guestDetail.js)
+    await runAux('vmcfg', 'VM 구성 속성', VM_CFG_BUDGET_MS, (budgetMs) => refreshVmCfg(c, vc.id, vmRefs, { budgetMs, osSkip }));
     // v2.699(A1·A9·A11·A12): 호스트 구성·보안 — 연결된 호스트만, 오래된 것부터 주기당 상한만큼(hostcfg/collect.js).
     // 캐시 값을 host.hcfg 로 싣는다. 연결이 끊긴 호스트는 갱신하지 않지만 직전 값은 싣는다(판정은 연결 상태를 본다).
     {

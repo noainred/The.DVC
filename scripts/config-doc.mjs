@@ -67,6 +67,8 @@ const NOTES = {
   'bmusage-distribute.json': ['베어메탈 사용률 설정의 엣지 배포(켬·제외 엣지 — 중앙, v2.627)', '배포 원본은 bmusage-settings.json 이다. 손상이면 배포 꺼짐으로 시작한다'],
   'ipscan-agent-state.json': ['엣지 IP 스캔 워커의 마지막 스캔 시각(상태, v2.741 — 재시작 뒤에도 주기를 이어 센다)', '상태 파일(백업 감시 제외). 지우면 다음 기동의 첫 확인이 주기와 무관하게 한 번 다시 스캔한다'],
   'bmusage-central.json': ['엣지가 받은 베어메탈 사용률 설정 중앙 배포 사본(상태, v2.627)', '중앙이 배포를 끄거나 이 엣지를 제외하면 지워지고 엣지 로컬 설정으로 돌아간다'],
+  'vm-nature-manual.json': ['VM 성격 수동 지정(v3.80 — 관리자가 정한 어플라이언스 · 일반 VM. VM 마다 성격 · 제품 이름 · 사유 · 지정한 사람 · 지정한 날 · 다시 확인한 날 · 그때의 OS 와 자동 판정. 비밀 없음)', '**다시 모을 수 없는 사용자 데이터**(백업 대상)다. 지우면 모든 지정이 사라지고 자동 판정으로 돌아간다. 손상이면 옆에 `vm-nature-manual.json.corrupt.<ms>` 로 보존하고 지정 없이 시작하며 화면이 알린다 — 고쳐 원래 이름으로 되돌리면 지정이 돌아온다. 중앙에만 있다(엣지로 배포하지 않는다)'],
+  'vm-snapshot-holds.json': ['스냅샷 보류(v3.28 — 관리자가 정한 기한 있는 예외. 사유 · 기한 · 지정한 사람. 비밀 없음)', '**다시 모을 수 없는 사용자 데이터**(백업 대상)다. 지우면 보류가 사라져 그 스냅샷이 다시 정책 위반으로 센다. 손상이면 보존하고 보류 없이 시작한다'],
   'issues.json': ['이슈 트래커 이슈·댓글·이력(v2.864 — 로그인 사용자가 쓰는 사용자 데이터. 비밀 없음)', '디바운스 비동기 원자 쓰기 + 손상 보존 + 합계 상한(ISSUES_MAX_BYTES, 기본 16MB). 변경 감시 지문에서는 빠지고(이슈마다 change 백업 금지) 백업 번들에는 들어간다. 지우면 모든 이슈가 사라지고 키 번호(ISS-n)가 1부터 다시 매겨진다'],
   'issue-sprints.json': ['이슈 스프린트(v2.882 — 이름 · 기간(포탈 날짜) · 목표 · 상태 예정/진행 중/끝남. 비밀 없음)', '손상이면 보존하고 빈 목록으로 읽는다(관리자 화면이 알린다). 이슈의 sprintId 는 이 파일의 id 를 가리킨다 — 지우면 이슈의 스프린트 표시가 id 로만 남는다. 끝난 스프린트는 회고로 남는다(200개 상한)'],
   'issue-filters.json': ['이슈 저장 필터(v2.882 — 사람마다 검색식 50개 · 공유 여부. 비밀 없음)', '손상이면 보존하고 빈 목록으로 읽는다. 지우면 저장 필터만 사라진다(이슈는 그대로)'],
@@ -132,6 +134,16 @@ function moduleSummary(text) {
   return m[1].replace(/^[\w./-]+\.js\s*[—-]\s*/, '').trim().slice(0, 110);
 }
 
+/**
+ * ③ 이름을 상수에 담는 꼴 — `const X = 'a.json'`(또는 `registerStateFile('a.json')`) 뒤에 `path.join(<...DIR...>, X)`. ① 은 따옴표 이름만 읽어 이 꼴의 파일 22종
+ *   (VM 성격 지정 · 스냅샷 보류 같은 사람이 정한 결정 포함)이 문서에 없었고, 생성은 성공하므로 `--check` 도 통과했다(v3.124 — 디버깅 4회차).
+ *   상수가 **그 모듈 안에서 폴더와 이어질 때만** 센다 — 번들 고지문 · 웹 배포물 이름도 같은 꼴의 상수다. 확장자는 포탈이 쓰는 json · db · ndjson 만(관리자가 직접 두는
+ *   .conf · .pem 은 NOTES 가 싣는다 — 읽기만 하는 모듈의 '원자적 · 0600' 을 붙이면 거짓이다).
+ */
+const DIR_JOIN = String.raw`path\.join\((?:[^()']|\([^()]*\))*?(?:configDir|dbDir|_DIR)(?:[^()']|\([^()]*\))*?,\s*`;
+const constNameHits = (text) => [...text.matchAll(/\bconst\s+([A-Za-z_]\w*)\s*=\s*(?:registerStateFile\(\s*)?'([^'/\n]+\.(?:json|db|ndjson))'/g)]
+  .filter(([, id]) => new RegExp(`${DIR_JOIN}${id}\\s*\\)`).test(text)).map(([m, , name]) => [m, name]);
+
 const files = new Map(); // fileName -> { modules:Set, atomic:bool, preserve:bool, mode600:bool, summary }
 // 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader · jsonFileLoad.js makeJsonFileLoader — 반증 11g N-f)은 기본이 손상 보존(preserve = true) — `preserve: false` 를 주지 않은 호출이 하나라도 있으면
 // 보존으로 센다(일부러 옮기지 않는 모듈(긴급중단 · 수집 서버 전력 등)은 그대로 빈칸). 11d 에 release-notes.js 가 이 판정으로 옮겨 표에서 빠졌다.
@@ -150,6 +162,11 @@ const GUARD_FLAGS = { atomic: ATOMIC_RE.test(GUARD_TEXT), preserve: /preserveCor
 // v2.595(감사 FS-6): 작업 로그 링버퍼는 `createActivityLog({ fileName: '<name>' })` 로 만든다 — 같은 이유로 6종이 빠져 있었다.
 const ACT_TEXT = fs.readFileSync(path.join(SRC, 'util/activityLog.js'), 'utf8');
 const ACT_FLAGS = { atomic: ATOMIC_RE.test(ACT_TEXT), preserve: /preserveCorrupt\(/.test(ACT_TEXT), mode600: MODE600_RE.test(ACT_TEXT) };
+// 사람이 정한 결정을 담는 감시 JSON 파일(VM 성격 지정 · 스냅샷 보류)은 `makeWatchedJsonFile(FILE, …)` 이 읽고 쓴다 — 쓰기 성질은 부르는 모듈이 아니라 공용 코어의 것이다(위 둘과 같은 이유).
+//   0600 은 atomicWriteFileSync 의 기본 mode 다(코어가 mode 를 따로 주지 않는다).
+const WATCH_TEXT = fs.readFileSync(path.join(SRC, 'util/watchedJsonFile.js'), 'utf8');
+const ATOMIC_DEFAULT_600 = /export function atomicWriteFileSync\([^)]*mode = 0o600/.test(fs.readFileSync(path.join(SRC, 'util/atomicWrite.js'), 'utf8'));
+const WATCH_FLAGS = { atomic: ATOMIC_RE.test(WATCH_TEXT), preserve: readerPreserves(WATCH_TEXT), mode600: ATOMIC_DEFAULT_600 && /atomicWriteFileSync\([^,()]*(?:\(\))?,\s*\w+\)/.test(WATCH_TEXT) };
 for (const f of walk(SRC)) {
   const text = fs.readFileSync(f, 'utf8');
   for (const m of text.matchAll(/createActivityLog\(\s*\{\s*fileName:\s*'([^']+)'/g)) {
@@ -176,6 +193,7 @@ for (const f of walk(SRC)) {
     // 디렉터리 변수명은 소문자 `dir` 도 받는다(`path.join(dir, 'vcenter-logs.db')`).
     ...text.matchAll(/path\.join\((?:[^()']|\([^()]*\))*?(?:configDir|dbDir|DIR|ROOT|\bdir\b)(?:[^()']|\([^()]*\))*?,\s*'([^']+)'\s*\)/g),
     ...text.matchAll(/\b\w*(?:dbFile|DbFile|cfgFile|configFile)\(\s*'([^']+)'\s*\)/g),
+    ...constNameHits(text),
   ];
   for (const m of hits) {
     const name = m[1];
@@ -186,6 +204,7 @@ for (const f of walk(SRC)) {
     // 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader)은 기본이 손상 보존(preserve = true) — 그 호출도 보존으로 센다(11d 에 release-notes.js 가 옮겨 표에서 빠졌다)
     if (/preserveCorrupt/.test(text) || readerPreserves(text)) cur.preserve = true;
     if (MODE600_RE.test(text)) cur.mode600 = true;
+    if (/\bmakeWatchedJsonFile\(/.test(text)) for (const k of Object.keys(WATCH_FLAGS)) cur[k] ||= WATCH_FLAGS[k];
     if (!cur.summary && summary) cur.summary = summary;
     files.set(name, cur);
   }

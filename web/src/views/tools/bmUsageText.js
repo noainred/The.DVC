@@ -505,7 +505,19 @@ export function hostsUnreadNote(h = null) {
   const withheld = Array.isArray(h.withheld) ? h.withheld : (Array.isArray(h.vcenters) ? h.vcenters : []);
   const expired = Array.isArray(h.expired) ? h.expired : [];
   const dropped = n(h.dropped);
+  const hours = n(h.withholdMaxMs) != null ? `${Math.round(n(h.withholdMaxMs) / 3_600_000)}시간` : '보류 시한';
   const parts = [];
+  // 디버깅 4회차: 등록부를 읽지 못했으면(손상 · 읽기 오류) vCenter 하나하나의 사정이 아니다 — 원인을 등록부로 말한다.
+  if (h.registry) {
+    const why = t(h.registry.text);
+    if (h.registry.held && dropped) {
+      parts.push(`**vCenter 등록부를 읽지 못했습니다**${why ? `(${why})` : ''} — 어느 iDRAC 이 ESXi 호스트인지 판정할 수 없어 **베어메탈 ${dropped}대를 이번에는 대상에서 뺐습니다**.`
+        + ' 등록부가 다시 읽히면 대상이 됩니다(설정 › 인프라 등록 › vCenter 등록·관리).');
+    } else if (!h.registry.held) {
+      parts.push(`vCenter 등록부를 ${hours} 넘게 읽지 못해${why ? `(${why})` : ''} **보류를 끝내고 다시 수집합니다** — ESXi 호스트의 iDRAC 이 베어메탈로 섞여 보일 수 있습니다.`);
+    }
+    return parts.join(' ');
+  }
   if (withheld.length && dropped) {
     const names = withheld.slice(0, 4).join(' · ');
     const more = withheld.length > 4 ? ` 외 ${withheld.length - 4}개` : '';
@@ -513,8 +525,7 @@ export function hostsUnreadNote(h = null) {
       + ' 그 vCenter 의 수집이 복구되면 다시 대상이 됩니다(수집 상태는 vCenter 화면에서 보세요).');
   }
   if (expired.length) {
-    const hours = n(h.withholdMaxMs) != null ? Math.round(n(h.withholdMaxMs) / 3_600_000) : null;
-    parts.push(`vCenter ${expired.length}개(${expired.slice(0, 4).join(' · ')})는 ${hours != null ? `${hours}시간` : '보류 시한'} 넘게 호스트를 읽지 못해 **보류를 끝내고 다시 수집합니다** — 그 vCenter 의 ESXi 호스트 iDRAC 이 베어메탈로 섞여 보일 수 있습니다.`);
+    parts.push(`vCenter ${expired.length}개(${expired.slice(0, 4).join(' · ')})는 ${hours} 넘게 호스트를 읽지 못해 **보류를 끝내고 다시 수집합니다** — 그 vCenter 의 ESXi 호스트 iDRAC 이 베어메탈로 섞여 보일 수 있습니다.`);
   }
   return parts.join(' ');
 }

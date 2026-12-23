@@ -247,6 +247,7 @@
 - **신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(G2 후속 반증 S-3 — 엣지 자기등록 collectorToken 한 줄이 `_keyMissing` 으로 설치 전체의 비밀 저장을 멈췄다): 판정 `secretVault.sealedInputPath` 하나 ·
   배선은 전역 JSON 파서 바로 뒤 `security/sealedInput.js`(자기 파서 라우터는 핸들러 첫 문장 `rejectSealedInput` — 수집기 /idrac-scan) · 제외 `SEALED_INPUT_SKIP` 을 넓히면 시험 · 문서를 함께 · 본문 칸 이름이 저장 칸과 다르면 `INPUT_ALIAS_FIELDS` 에(저장하지 않는 비밀류 이름은 시험 I6 검토 목록에 사유와 함께 — 소스 대조가 막는다). 회귀 `secResidual1127G2Input`.
 - **134회차**: 설정 · 비밀 · 등록부 파일 유무를 `fs.existsSync` 로 가르지 말 것(stat 실패도 false — 권한 · 계정 · 폐기 목록 · 키가 '없음' 으로 열렸다). 곧바로 읽어 ENOENT 만 없음 · `util/fileMissing.js` · 분류표 `existsSyncSweep134`.
+- **vCenter 등록부를 못 읽은 것은 '0개' 가 아니다**(__VER__): `loadVcenterConfig()` 의 빈 목록으로 지우기 · 멈추기 · 보내기를 정하기 전에 `config.js vcenterRegistryUnknown(cfg)` 하나로 묻는다(손상은 표지 없는 빈 목록이고 곧 `.corrupt.*` 로 옮겨져 '파일 없음' 과 같아진다). 회귀 `vcRegistryUnknownDbg4`.
 
 ## 옮긴 절 (2026-10-20 — 이 파일을 짧게 유지하려고)
 

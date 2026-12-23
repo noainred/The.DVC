@@ -18,7 +18,7 @@ import { snapshotToolView, readableVcenterIds, holdRows } from '../../snaphist/v
 import { historyStatus, historySeries, goneList, vmHistory, dayAgo, clampDays } from '../../snaphist/history.js';
 import { snapHistGeneration } from '../../snaphist/db.js';
 import { loadVmHygieneSettings, vmHygieneJudgeRev, vmHygieneSettingsRev } from '../../vmhygiene/settings.js';
-import { loadVcenterConfig } from '../../config.js';
+import { loadVcenterConfig, vcenterRegistryUnknown } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { memoJson, scopeKey, vcenterPickOf, vcenterPickKey } from './shared.js';
 import { codeOf503 } from '../../util/persistent503.js';
@@ -260,7 +260,7 @@ api.get('/tools/snapshots/holds', requirePerm('tools'), (req, res) => {
   // 등록부를 못 읽었으면 null — '등록에서 뺀 vCenter' 라고 단정하지 않는다. 반증 r3350(재현): JSON 손상이면 loadVcenterConfig 가 readError 없이
   //   { file: null, vcenters: [] } 를 줘 모든 보류가 ‘VM 없음 · vCenter 등록 삭제’ 로 나왔다(풀기를 권한다) — 등록부 파일을 찾지 못한 것도 모름으로 본다.
   let registered = null;
-  try { const c = loadVcenterConfig(); if (!c?.readError && c?.file) registered = new Set((c?.vcenters || []).filter((v) => v && v.id != null).map((v) => String(v.id))); } catch { registered = null; }
+  try { const c = loadVcenterConfig(); if (!c?.readError && c?.file && !vcenterRegistryUnknown(c)) registered = new Set((c?.vcenters || []).filter((v) => v && v.id != null).map((v) => String(v.id))); } catch { registered = null; }
   let dcNames = new Map();
   try { dcNames = new Map(listDatacenters().map((d) => [d.id, d.name || d.id])); } catch { /* vCenter 이름으로 묶는다 */ }
   const holds = holdRows(snap, r.holds, { allowed, writable: writeScopedVcenterIds(req.user, snap), pick: vcenterPickOf(req.query, snap), now: Date.now(), dcOf: (id) => datacenterOfVcenter(id), dcNames, registered,

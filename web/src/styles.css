@@ -101,7 +101,7 @@ body {
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
   font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; text-decoration: none; white-space: nowrap;
 }
-.btn:hover:not(:disabled) { background: var(--panel); border-color: var(--accent); }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--panel); border-color: var(--accent); }   /* aria-disabled — 초점을 지키며 잠근 단추(components/lockedButton.js) */
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 /* v2.597(감사 WEBUI-2597-02 — 재현): .btn-sm 은 규칙이 0건이라 그것만 쓴 버튼이 흰 UA 기본 버튼으로 보였다. */

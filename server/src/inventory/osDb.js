@@ -125,7 +125,7 @@ function schema(db) {
       conf_detail TEXT,                 -- 기준점: 마지막으로 '확실히 판정된' 보고의 원문 칸(JSON — 판정 결과가 아니다 · osRecorder.js confidentId)
       conf_at INTEGER,                  -- 기준점 관측 시각
       since_at INTEGER NOT NULL,        -- 지금 OS 를 처음 본 관측 시각(기준점이 바뀐 관측 · 확실한 판정이 아직 없으면 첫 관측)
-      observed_at INTEGER NOT NULL,     -- 마지막 관측 시각(vm.gos.at — 이보다 큰 관측만 반영한다)
+      observed_at INTEGER NOT NULL,     -- 마지막 관측 시각(vm.gos.at — 이보다 큰 관측만 반영한다 · 미래면 새 관측 — OBS_FUTURE_SLACK_MS)
       written_at INTEGER NOT NULL,      -- 이 행을 마지막으로 쓴 시각(이 프로세스 시계)
       PRIMARY KEY (vc, vkey)
     );
@@ -160,16 +160,25 @@ function ensureColumns(db, table, cols) {
   for (const [name, type] of cols) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 }
 
-/** 최신 행 쓰기 — keepVapp 이면 이미 있는 행의 제품 정보(vapp_*)를 건드리지 않는다(그 관측은 제품 정보를 읽지 못했다 — 못 읽은 값은 '없음' 이 아니다). 인자는 같다. */
+/**
+ * 저장된 관측 시각이 지금보다 이보다 더 미래면 포탈 시계가 앞섰던 때의 값이다(시계를 바로잡은 뒤). 그 시각까지 새 관측을 버리지 않는다 — 디버깅 4회차(재현): 30일 앞섰다 돌아온 뒤 28일 동안
+ *   새 보고를 하나도 적지 않아, VM 이 꺼지면 옛 OS 로 돌아가고 지정 목록이 '정상' 이라 했다. 여유는 지정 시각과 같다(natureView.NATURE_FUTURE_SLACK_MS).
+ */
+export const OBS_FUTURE_SLACK_MS = 3_600_000;
+
+/**
+ * 최신 행 쓰기 — keepVapp 이면 이미 있는 행의 제품 정보(vapp_*)를 건드리지 않는다(그 관측은 제품 정보를 읽지 못했다 — 못 읽은 값은 '없음' 이 아니다). 인자는 같다.
+ *   저장된 것보다 나중 관측만 받는다(저장된 시각이 미래면 받는다 — 위). 기준점 시각도 그 관측보다 뒤로 남기지 않는다(확실하지 않은 관측이 먼저 오면 기준점은 그대로라 미래로 남았다).
+ */
 const latestUpsertSql = (keepVapp) => `INSERT INTO vm_os_latest (vc, vkey, vm_id, vm_name, family_name, distro_name, distro_ver, distro_addl, pretty, kernel, build, arch, bitness, cpe,
         parse, vapp_name, vapp_vendor, vapp_version, sig, conf_detail, conf_at, since_at, observed_at, written_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(vc, vkey) DO UPDATE SET vm_id=excluded.vm_id, vm_name=excluded.vm_name, family_name=excluded.family_name, distro_name=excluded.distro_name,
         distro_ver=excluded.distro_ver, distro_addl=excluded.distro_addl, pretty=excluded.pretty, kernel=excluded.kernel, build=excluded.build, arch=excluded.arch,
         bitness=excluded.bitness, cpe=excluded.cpe, parse=excluded.parse, ${keepVapp ? '' : 'vapp_name=excluded.vapp_name, vapp_vendor=excluded.vapp_vendor, vapp_version=excluded.vapp_version,'}
-        sig=excluded.sig, conf_detail=COALESCE(excluded.conf_detail, vm_os_latest.conf_detail), conf_at=COALESCE(excluded.conf_at, vm_os_latest.conf_at),
+        sig=excluded.sig, conf_detail=COALESCE(excluded.conf_detail, vm_os_latest.conf_detail), conf_at=COALESCE(excluded.conf_at, MIN(vm_os_latest.conf_at, excluded.observed_at)),
         since_at=excluded.since_at, observed_at=excluded.observed_at, written_at=excluded.written_at
-      WHERE excluded.observed_at > vm_os_latest.observed_at`;
+      WHERE excluded.observed_at > vm_os_latest.observed_at OR vm_os_latest.observed_at > excluded.written_at + ${OBS_FUTURE_SLACK_MS}`;
 
 function prepare(db, stamped = true) {
   const st = {

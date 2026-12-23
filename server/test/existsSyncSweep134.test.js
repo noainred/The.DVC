@@ -424,11 +424,17 @@ test('V1 vCenter 등록부를 확인하지 못한 것은 "미구성" 이 아니�
   }, tmpDir());
   assert.equal(r.ids, null, '못 읽은 등록부를 "없음" 으로 보고 스냅샷의 vCenter 만 알려진 것으로 판정했다(vc-b 의 행을 지운다)');
   // v3.69(실제 OS 3단계): 등록부 id 읽기(registryVcIds)를 osScanner.js 에서 osStore.js 로 옮겼다(Tools 보고 기록기도 쓴다) — 대조 파일도 옮긴다.
+  // 디버깅 4회차: 네 곳의 식을 config.js vcenterRegistryUnknown 하나로 모았다(손상되어 옮겨진 것도 '못 읽음') — 파일 유무 판정은 그 안에 있다. 사용처 전체의 표는 vcRegistryUnknownDbg4.
   for (const rel of ['guestdisk/service.js', 'inventory/osStore.js', 'routes/central/opsRoutes.js', 'routes/central.js']) {
     const body = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
     assert.doesNotMatch(body, /existsSync\(/, `${rel}: vcenters.json 유무를 existsSync 로 가르지 않는다`);
-    assert.match(body, /!fileMissing\(/, `${rel}: 공용 판정(util/fileMissing.js)`);
+    assert.match(body, /vcenterRegistryUnknown\(/, `${rel}: 공용 판정(config.js)`);
   }
+  const cfg = stripComments(fs.readFileSync(path.join(SRC, 'config.js'), 'utf8'));
+  const at = cfg.indexOf('export function vcenterRegistryUnknown(');
+  const judge = cfg.slice(at, cfg.indexOf('\nexport ', at + 10));
+  assert.match(judge, /!fileMissing\(primary\)/, '공용 판정(util/fileMissing.js — ENOENT 만 없음)');
+  assert.doesNotMatch(judge, /existsSync\(/);
 });
 
 /* ── L 낮음 ────────────────────────────────────────────────────────────────────────────── */

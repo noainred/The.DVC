@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
-import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown, secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
 import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
@@ -372,6 +372,9 @@ class Store {
       //   soapClient 가 아직 남은 옛 vCenter 의 같은 moref 구성·태그·경합 값을 새 스냅샷에 싣고, 그 값이 다음 수집까지(실패면
       //   lastGood 으로 더 오래) 지금 값처럼 서빙된다(오류 없이 틀린 값). 삭제된 vCenter 의 항목 정리도 여기서 함께 한다.
       syncVcConfigCaches(vcenters);
+      // 디버깅 4회차: 손상(형식 오류 · 보존본만 남음)은 예전처럼 빈 목록으로 돈다 — 건너뛰면 엣지가 옛 스냅샷을 계속 밀고 중앙은 그것을 방금 받은 값으로 보인다(수신 시각으로 센다). 비어 있는 쪽이 정직하다.
+      //   다만 '등록된 vCenter 가 없다' 는 틀린 안내가 되지 않게 사유를 주기 끝의 lastError 에 남긴다(위 읽기 오류와 같은 자리 — storeStatus · 중앙의 빈 인벤토리 진단).
+      const regUnknown = vcenterRegistryUnknown(vcCfg);
       // v2.675: 첫 병합 전에는 등록부만으로 '첫 수집 중' 골격을 먼저 게시한다(publishSkeleton 머리말).
       if (!this._merged) this.publishSkeleton(vcenters, dataSource);
       const now = Date.now();
@@ -596,7 +599,9 @@ class Store {
       try { snapCacheSweep(this.snapshot.generatedAt); } catch { /* 캐시 정리 실패는 수집에 영향 없음 */ } // v2.617: 옛 세대 응답 캐시가 옛 스냅샷을 붙잡지 않게
       this.syncLedger();
       followSnapshot(this.snapshot);   // 서비스 트리(고친 기록이 있는 vCenter 만)가 vCenter 의 폴더 이름 · 자리를 따라간다 — 기다리지 않는다
-      this.lastError = null;
+      this.lastError = !regUnknown ? null : `vCenter 등록부(vcenters.json)를 읽지 못해(${regUnknown.text}) ${vcenters.length
+        ? `예전 자리의 목록(vCenter ${vcenters.length}개)으로 수집하고 있습니다 — 지금 등록부와 다를 수 있습니다`
+        : 'vCenter 를 수집하지 못하고 있습니다 — 등록된 vCenter 가 없는 것이 아닙니다'}(${regUnknown.fix})`;
     } catch (err) {
       this.lastError = err.message;
       console.error('[store] refresh failed:', err.message);

@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import path from 'node:path';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { store } from '../store.js';
 import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
@@ -311,7 +311,16 @@ async function runJob(j, { manual = false } = {}) {
     console.log(`[gscan] ${j.name} 데모 실행 — 게스트 접속 없음 · ${found ?? '—'}건(합성 자료)`);
     return;
   }
-  const vc = (loadVcenterConfig().vcenters || []).find((v) => v.id === j.vcenterId);
+  const cfg = loadVcenterConfig();
+  // 디버깅 4회차: 등록부를 읽지 못한 것(읽기 오류 · 손상)은 '설정 없음' 이 아니다 — 실행한 것으로 적지 않는다(다시 읽히면 다음 틱에 돈다 · inventory/osScanner.js 와 같은 규칙).
+  const unknown = vcenterRegistryUnknown(cfg);
+  if (unknown) {
+    const why = `vCenter 등록부(vcenters.json)를 읽지 못해(${unknown.text}) 조사하지 않았습니다 — ${unknown.fix}`;
+    const cur = (load() || []).find((x) => x.id === j.id) || j;
+    if (cur.lastErr !== why) { cur.lastErr = j.lastErr = why; persist(); }
+    return;
+  }
+  const vc = (cfg.vcenters || []).find((v) => v.id === j.vcenterId);
   if (!vc) { const cur = (load() || []).find((x) => x.id === j.id) || j; cur.lastRun = j.lastRun = Date.now(); cur.lastErr = j.lastErr = 'vCenter 설정 없음(live 필요)'; persist(); return; }
   const jobCreds = !!(j.guestUser && j.guestPass);
   liveJobs.set(j.id, j);

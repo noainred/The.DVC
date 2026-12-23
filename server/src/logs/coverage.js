@@ -16,7 +16,7 @@
  *  · 범위 계정 응답에서는 허용 vCenter 만 싣는다(notCollectedList 의 allowed).
  * ⚠ vcenter/collectTarget.js 는 import 0 규약(store.js·폴러들이 함께 쓴다)이라 등록부를 읽는 이 헬퍼는 여기 둔다.
  */
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { directCollectSkipReason, DIRECT_SKIP_REASONS } from '../vcenter/collectTarget.js';
 // v2.772(Z4-S3): 지연 판정 — 가용성과 같은 코어(measureEndOf) · 못 읽은 값 판정 · 수집 주기(허용치)
 import { measureEndOf, TAIL_TOLERANCE_MS } from '../availability/analyze.js';
@@ -109,7 +109,7 @@ export function eventCollectedIds({ registry = null } = {}) {
   if (eventCoverageIsMock()) return [];
   let list = registry;
   if (!Array.isArray(list)) {
-    try { list = loadVcenterConfig().vcenters; } catch { return null; }
+    try { const c = loadVcenterConfig(); if (vcenterRegistryUnknown(c)) return null; list = c.vcenters; } catch { return null; }   // 손상도 못 읽음이다(공용 판정 — 디버깅 4회차)
   }
   if (!Array.isArray(list)) return null;
   const out = [];

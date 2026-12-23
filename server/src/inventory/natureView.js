@@ -12,7 +12,8 @@
  * 못 읽은 값(저장소를 못 여는 중 — changesOf 가 undefined)은 '바뀌지 않음' 이 아니다 — osChangeUnread 로 따로 알린다.
  */
 import { natureKey, natureRevOf, natureBaseOf, natureUuidOf } from './vmNature.js';
-import { OS_KINDS, identifyGuest, labelOfIdentity } from './osIdentity.js';
+import { OS_KINDS, identifyGuest, labelOfIdentity, sameBuildLtsc } from './osIdentity.js';
+import { cleanLine } from '../util/visibleText.js';
 
 export const NATURE_REVIEW_AFTER_MS = 365 * 86_400_000;
 /** 지정 · 확인 시각이 이만큼 넘게 미래면 '시각이 미래'(시계 어긋남 — 작은 NTP 보정은 넘긴다). */
@@ -72,10 +73,11 @@ export function labelText(label) {
 }
 const unknownKind = (l) => typeof l === 'string' && l.startsWith('?');
 /** 화면이 보이던 OS(판정 열쇠 글)와 지금 OS 의 종류 · 주 버전이 다른가 — 오래 열어 둔 목록에서 한 지정을 거절할 때(아는 종류끼리만 — 모르면 막지 않는다). */
-export function shownOsDiffers(shown, label) { return !!labelMajor(shown) && !!labelMajor(label) && !unknownKind(shown) && !unknownKind(label) && majorChanged(shown, label); }
-/** 두 판정 { label, src } 을 바로 견줄 수 있는가 — 모르는 종류('?이름')의 이름은 보고 출처(Tools · 게스트 조회)와 포탈 버전에 따라 달라 같은 출처의 모르는 종류끼리만 견준다. */
+export function shownOsDiffers(shown, label) { return !!labelMajor(shown) && !!labelMajor(label) && !unknownKind(shown) && !unknownKind(label) && majorChanged(shown, label) && !sameBuildLtsc(shown, label); }
+/** 두 판정 { label, src } 을 바로 견줄 수 있는가 — 모르는 종류('?이름')의 이름은 보고 출처(Tools · 게스트 조회)와 포탈 버전에 따라 달라 같은 출처의 모르는 종류끼리만 견준다. 글자까지 같으면 출처와 무관하게 같은 OS 다. */
 function comparable(a, b) {
   if (!labelMajor(a.label) || !labelMajor(b.label)) return false;
+  if (a.label === b.label) return true;
   const ua = unknownKind(a.label); const ub = unknownKind(b.label);
   return ua || ub ? ua && ub && a.src === b.src : true;
 }
@@ -87,11 +89,13 @@ function comparable(a, b) {
  *   지금 — cur.label(확실한 판정). 없으면(VM 이 없거나 못 읽음) 마지막 변경 이력의 '뒤' OS.
  *   둘의 주 버전이 같으면 바뀐 것이 아니다(되돌린 VM). 둘을 견줄 수 없으면(모르는 종류) 같은 출처끼리 견줘 적은 변경 이력의 앞 · 뒤로 본다.
  *   본 OS 는 있는데 지금 OS 를 모르거나 견줄 수 없고 이력도 없으면 모른다(unread — '바뀌지 않음' 이 아니다). 본 OS 가 없는 항목은 이력이 없으면 말하지 않는다.
+ *   apart — 지금 OS 는 아는데 이름을 견줄 수 없어서 모르는 것(화면이 '지금 OS 를 확인하지 못해' 라 하지 않게 · 디버깅 4회차).
+ *   같은 빌드의 LTSC 와 일반 판은 **출처가 다르면** 바뀐 것이 아니다(Tools 이름에는 LTSC 표식이 없다 — sameBuildLtsc · 4회차 재현: Tools 를 올린 LTSC 가 모두 '다시 확인' 이 됐다).
  * kind — 'after' 앞 관측도 지정보다 뒤(지정한 뒤 바뀐 것이 맞다) · 'around' 앞 관측은 지정보다 앞이라(또는 모름) 언제 바뀌었는지 모른다 · 'differs' 바뀐 때의 기록이 없다.
  * @param {object} e  지정 항목
  * @param {{ cur:{label:string|null, src:string|null}|null, changesOf:()=>object[]|undefined, base:number, detail?:boolean }} o
  *   changesOf — base 뒤의 변경 이력(오래된 순 · 저장소를 못 열면 undefined) — 필요할 때만 한 번 부른다 · detail false — 이름 · 날짜를 만들지 않는다(세기만)
- * @returns {{ change: {kind:'after'|'around'|'differs', from:string|null, to:string|null, at:number|null, prevAt:number|null}|null, unread: boolean }}
+ * @returns {{ change: {kind:'after'|'around'|'differs', from:string|null, to:string|null, at:number|null, prevAt:number|null}|null, unread: boolean, apart?: true }}
  */
 export function osChangeOf(e, { cur, changesOf, base, detail = true }) {
   let rows; let asked = false;
@@ -108,12 +112,12 @@ export function osChangeOf(e, { cur, changesOf, base, detail = true }) {
     const h = history();
     if (h === undefined) return { change: null, unread: true };
     const hits = h.filter((r) => majorChanged(r.from, r.to));
-    if (!hits.length) return { change: null, unread: !!then && !!cur };
+    if (!hits.length) return { change: null, unread: !!then && !!cur, ...(then && now ? { apart: true } : {}) };
     const first = { label: hits[0].from, src: hits[0].src }; const last = { label: h[h.length - 1].to, src: h[h.length - 1].src };
     then ||= first; now ||= last;
     if (!comparable(then, now)) { then = first; now = last; }
   }
-  if (!majorChanged(then.label, now.label)) return { change: null, unread: false };
+  if (!majorChanged(then.label, now.label) || (then.src !== now.src && sameBuildLtsc(then.label, now.label))) return { change: null, unread: false };
   if (!detail) return { change: { kind: 'differs', from: null, to: null, at: null, prevAt: null }, unread: false };
   // 언제 — 지금 주 버전으로 넘어간 마지막 이력
   const m = labelMajor(now.label);
@@ -127,9 +131,10 @@ export const NATURE_CLEANUP_WHY = Object.freeze(['missing', 'vcRemoved', 'sameAs
 /**
  * 스냅샷의 VM 색인 — VM id · 고유 ID 열쇠 · 겹친 열쇠 · REST 로 받는 vCenter · 데모로 채운 vCenter(지정 목록 · Summary · 대상 해석 한 벌). isRest(vc) — vcSource.restCollected(부르는 쪽이 넘긴다 · 이 모듈은 순수).
  *   REST 로 받는 vCenter 의 VM 은 고유 ID 가 없어 열쇠를 만들지 않는다.
+ *   noUuid — 이번 수집에서 고유 ID 를 읽지 못한 VM(접근 불가 · 막 등록됨)의 vCenter · 이름 · rowIdOf(vc, uuid) — 기록기가 그 고유 ID 로 마지막에 적은 VM id(부르는 쪽이 넘긴다).
  */
-export function natureVmIndex(snap, isRest = () => false) {
-  const byId = new Map(); const byKey = new Map(); const dup = new Set(); const rest = new Set(); const mock = new Set();
+export function natureVmIndex(snap, isRest = () => false, rowIdOf = () => null) {
+  const byId = new Map(); const byKey = new Map(); const dup = new Set(); const rest = new Set(); const mock = new Set(); const noUuid = new Set();
   for (const vc of snap?.vcenters || []) {
     if (!vc || vc.id == null) continue;
     if (isRest(vc)) rest.add(String(vc.id));
@@ -139,16 +144,30 @@ export function natureVmIndex(snap, isRest = () => false) {
     if (!vm || vm.vcenterId == null || vm.id == null) continue;
     byId.set(`${vm.vcenterId}\n${vm.id}`, vm);
     const u = rest.has(String(vm.vcenterId)) ? null : natureUuidOf(vm);
-    if (!u) continue;
+    if (!u) { noUuid.add(`${vm.vcenterId}\n${cleanLine(vm.name)}`); continue; }
     const k = natureKey(String(vm.vcenterId), u);
     if (byKey.has(k)) dup.add(k); else byKey.set(k, vm);
   }
-  return { byId, byKey, rest, dup, mock };
+  return { byId, byKey, rest, dup, mock, noUuid, rowIdOf };
+}
+
+/**
+ * 그 vCenter 의 VM 목록을 다 읽지 못했는가 — 참이면 VM 이 안 보여도 '없음' 이 아니다. 지정 목록의 상태(naturePresenceOf) · 저장(없는 VM 404 인가 아직 못 읽음 409 인가) ·
+ *   VM 목록(다시 받은 목록에 없는 고른 줄을 뺄 것인가)이 이 판정 하나를 쓴다(디버깅 4회차: 재시작 직후 첫 수집 동안의 저장이 '찾을 수 없습니다' 로 거절되고 적던 사유 · 고른 것이 사라졌다).
+ *   첫 수집 전(scope null) · 데모로 채운 vCenter(실제 인벤토리가 아니다) · 등록돼 있지만 '다 읽은 vCenter' 가 아닌 것(점검 중 · 비활성 · 연결 못 함 · 긴급중단). 등록에서 빠진 vCenter 는 아니다(정말 없다).
+ * @param {string} vc
+ * @param {{ mock:Set<string>, scope:{complete:Set, known:Set, registryKnown:boolean}|null }} ctx
+ */
+export function natureVcUnread(vc, { mock, scope }) {
+  const id = String(vc);
+  if (!scope || mock.has(id)) return true;
+  if (scope.registryKnown && !scope.known.has(id)) return false;
+  return !scope.complete.has(id);
 }
 
 /**
  * 지정이 **붙지 않은** 지정 하나 — VM 이 어디 있는가. 붙은 지정(지금 판정에 쓰는 것)은 부르지 않는다(natureStateOf 의 cur).
- * @param {{ idx:{byId:Map, byKey:Map, rest:Set, dup:Set, mock:Set}, scope:{complete:Set, known:Set, registryKnown:boolean}|null }} ctx
+ * @param {{ idx:ReturnType<typeof natureVmIndex>, scope:{complete:Set, known:Set, registryKnown:boolean}|null }} ctx
  *   idx — natureVmIndex · scope — 정리 범위(osStore.pruneScopeOf · 첫 병합 전이면 null — 모두 '모름')
  * @returns {{ vm:object|null, present:boolean|null, why:'mockVc'|'dupKey'|'vcRemoved'|'uuidUnread'|'restNoKey'|'missing'|'unread'|null }}
  *   present — true 있음 · false 없음(vcRemoved · missing) · null 모른다
@@ -166,10 +185,11 @@ export function naturePresenceOf(e, { idx, scope }) {
   if (idx.rest.has(vc)) return { vm: null, present: null, why: 'restNoKey' };
   // 5축 L1: 지정에 적힌 VM id 의 VM 이 있는데 이번 수집에서 고유 ID 를 읽지 못했으면(접근 불가 등) '없음' 이 아니다 — 모른다.
   //   그 VM 이 **다른** 고유 ID 를 말하면 moref 를 다시 받은 다른 VM 이다(그때는 아래 판정 그대로).
-  const byId = e.vmId ? idx.byId.get(`${vc}\n${e.vmId}`) : null;
-  if (byId && !natureUuidOf(byId)) return { vm: null, present: null, why: 'uuidUnread' };
-  if (scope && scope.complete.has(vc)) return { vm: null, present: false, why: 'missing' };
-  return { vm: null, present: null, why: 'unread' };   // 다 읽지 못한 vCenter — 모른다
+  //   지정한 뒤 다시 등록된 VM 은 id 가 바뀌었다(지정의 VM id 는 지정 · 다시 확인 때만 적힌다) — 기록기가 아는 지금 id, 그 행도 정리됐으면 이름으로 찾는다
+  //   (디버깅 4회차 재현: 있는 VM 의 지정이 '정리 대상 — VM 이 인벤토리에 없음' 이라, 그 안내대로 지우면 고유 ID 가 돌아온 뒤에도 지정이 없다).
+  const unreadAt = (id) => { const vm2 = id ? idx.byId.get(`${vc}\n${id}`) : null; return !!vm2 && !natureUuidOf(vm2); };
+  if (unreadAt(e.vmId) || unreadAt(idx.rowIdOf(vc, e.uuid)) || (e.vmName && idx.noUuid.has(`${vc}\n${e.vmName}`))) return { vm: null, present: null, why: 'uuidUnread' };
+  return natureVcUnread(vc, { mock: idx.mock, scope }) ? { vm: null, present: null, why: 'unread' } : { vm: null, present: false, why: 'missing' };   // 다 읽지 못한 vCenter — 모른다
 }
 
 /**
@@ -179,7 +199,7 @@ export function naturePresenceOf(e, { idx, scope }) {
  *   changesOf:(vc:string, uuid:string, base:number)=>object[]|undefined, now:number, detail?:boolean }} o
  *   cur — 지금 판정에 **붙은** 지정의 VM(osActual.seenOf). 붙지 않았으면 null(그때만 presenceOf 를 부른다)
  *   detail false — 상태만 센다(Summary): 'OS 가 바뀜' 의 날짜 · 이름을 만들지 않아 본 OS 를 적은 항목은 저장소를 읽지 않는다
- * @returns {{ state:'review'|'cleanup'|'unknown'|'ok', why:string[], present:boolean|null, vm:object|null, osChange:object|null, osChangeUnread:boolean }}
+ * @returns {{ state:'review'|'cleanup'|'unknown'|'ok', why:string[], present:boolean|null, vm:object|null, osChange:object|null, osChangeUnread:boolean, osChangeApart:boolean }}
  */
 export function natureStateOf(e, { cur, presenceOf, changesOf, now, detail = true }) {
   const base = natureBaseOf(e);   // 지정 · 다시 확인 시각(벽시계) — 기한 · OS 바뀜 판정은 이것으로(판은 시각이 아니다 · 반증 E 2회차 N3)
@@ -196,7 +216,7 @@ export function natureStateOf(e, { cur, presenceOf, changesOf, now, detail = tru
   // 확인하지 못한 줄은 '정상' 이라 하지 않는다(못 읽은 값은 0 이 아니다 — 디버깅 2회차) · 제품 정보를 못 읽어 자동 판정을 모르면 '지워도 같은지' 도 모른다(디버깅 3회차)
   const state = NATURE_CLEANUP_WHY.includes(add) ? 'cleanup'
     : os.change || why.includes('old') ? 'review' : future || os.unread || add || pr.present === null ? 'unknown' : 'ok';
-  return { state, why, present: pr.present, vm: pr.vm, osChange: os.change, osChangeUnread: os.unread };
+  return { state, why, present: pr.present, vm: pr.vm, osChange: os.change, osChangeUnread: os.unread, osChangeApart: os.apart === true };
 }
 
 /**
@@ -215,9 +235,9 @@ export function natureBucketOf(bucket, why) { return bucket || BUCKET_OF_WHY[why
 
 /**
  * @param {object[]} entries  범위로 거른 지정(natureManual 항목)
- * @param {{ idx:object, rowsByVm:Map<string,object>, scope:object|null, changesOf:Function, lastSeenOf?:(e:object)=>number|null, now:number, admin:boolean, writable:Set<string>|null, vcNames:Map<string,string> }} o
+ * @param {{ idx:object, rowsByVm:Map<string,object>, scope:object|null, changesOf:Function, lastSeenOf?:(e:object)=>{at:number|null,name:string}|null, now:number, admin:boolean, writable:Set<string>|null, vcNames:Map<string,string> }} o
  *   rowsByVm — 같은 범위의 VM 목록 줄(osActual.buildOsActualVms chip 'manual' — 지금 판정에 붙은 지정만 있다 · 열쇠 natureKey) · writable null = 쓰기 무제한 ·
- *   lastSeenOf — VM 이 없는 지정을 인벤토리에서 마지막으로 본 시각(ms · 모르면 null)
+ *   lastSeenOf — VM 이 보이지 않는 지정(없음 · 그 vCenter 를 못 읽음)을 인벤토리에서 마지막으로 본 때 · 그때의 이름({ at, name } · 모르면 null). 때는 '없음' 에만 말한다. 이름을 모르면 지정 때 이름으로 말하고 nameAtMark 로 밝힌다(디버깅 4회차)
  */
 export function natureRows(entries, { idx, rowsByVm, scope, changesOf, lastSeenOf = null, now, admin, writable, vcNames }) {
   const out = [];
@@ -225,17 +245,18 @@ export function natureRows(entries, { idx, rowsByVm, scope, changesOf, lastSeenO
     const row = rowsByVm.get(natureKey(e.vcenterId, e.uuid)) || null;
     const st = natureStateOf(e, { cur: row ? { auto: row.auto ?? null, label: row.osLabel || null, src: row.osSrc || null } : null, presenceOf: (x) => naturePresenceOf(x, { idx, scope }), changesOf, now });
     const vm = row ? { id: row.id, name: row.name } : st.vm;
+    const gone = st.why.includes('missing'); const last = (!vm && lastSeenOf && lastSeenOf(e)) || null;
     out.push({
       vcenterId: e.vcenterId, vcenterName: vcNames.get(String(e.vcenterId)) || null, uuid: e.uuid,
-      vmId: vm ? vm.id : e.vmId, vmName: vm ? (vm.name || '') : e.vmName, present: st.present,
+      vmId: vm ? vm.id : e.vmId, vmName: vm ? (vm.name || '') : last?.name || e.vmName, ...(gone && !last?.name ? { nameAtMark: true } : {}), present: st.present,
       nature: e.nature, product: e.product, rev: natureRevOf(e), at: e.at, reviewedAt: e.reviewedAt,   // rev — 쓰기 전제(화면이 돌려보낸다)
       ...(admin ? { by: e.by, reason: e.reason, reviewedBy: e.reviewedBy } : {}),
       vm: row ? { os: row.os, kind: row.kind, version: row.version, uncertain: !!row.uncertain, status: row.status, generalStatus: row.generalStatus || null, end: row.end || null, nature: row.nature, powerState: row.powerState } : null,
       auto: row ? row.auto ?? null : null, autoProduct: row ? row.autoProduct || null : null,
       // 지정할 때는 제품 정보가 없던 VM 에 제품 정보가 생겼다 — 그때 읽어 둔 것이 있을 때만 말한다(디버깅 3회차: 지정 전부터 있던 제품에도 '생김' 이라 했다)
       ...(row && row.auto === 'appliance' && e.seenAuto === 'general' ? { productNew: true } : {}),
-      state: st.state, why: st.why, osChange: st.osChange, osChangeUnread: st.osChangeUnread,
-      lastSeenAt: st.why.includes('missing') && lastSeenOf ? lastSeenOf(e) || null : null,
+      state: st.state, why: st.why, osChange: st.osChange, osChangeUnread: st.osChangeUnread, ...(st.osChangeApart ? { osChangeApart: true } : {}),
+      lastSeenAt: (gone && last?.at) || null,
       writable: writable == null || writable.has(String(e.vcenterId)),
     });
   }

@@ -495,6 +495,17 @@ describe('v2.605 hostsUnreadNote', () => {
     expect(e).toMatch(/6시간/);
     expect(e).toMatch(/다시 수집/);
   });
+  // 디버깅 4회차 — vCenter 등록부(vcenters.json)를 읽지 못해 ESXi 의 iDRAC 을 가릴 수 없는 동안
+  it('등록부를 읽지 못했으면 vCenter 이름 대신 등록부가 원인이라고 말한다(뺀 것이 없으면 말하지 않는다)', () => {
+    const H = 6 * 3_600_000;
+    const t = _hun({ vcenters: ['vcA'], withheld: ['vcA'], expired: [], dropped: 3, withholdMaxMs: H, registry: { text: '형식 오류', held: true } });
+    expect(t).toBe('**vCenter 등록부를 읽지 못했습니다**(형식 오류) — 어느 iDRAC 이 ESXi 호스트인지 판정할 수 없어 **베어메탈 3대를 이번에는 대상에서 뺐습니다**. 등록부가 다시 읽히면 대상이 됩니다(설정 › 인프라 등록 › vCenter 등록·관리).');
+    expect(_hun({ vcenters: [], withheld: [], expired: [], dropped: 0, withholdMaxMs: H, registry: { text: '형식 오류', held: true } })).toBe('');
+    const over = _hun({ vcenters: ['vcA'], withheld: [], expired: ['vcA'], dropped: 0, withholdMaxMs: H, registry: { text: '읽기 오류 EACCES', held: false } });
+    expect(over).toBe('vCenter 등록부를 6시간 넘게 읽지 못해(읽기 오류 EACCES) **보류를 끝내고 다시 수집합니다** — ESXi 호스트의 iDRAC 이 베어메탈로 섞여 보일 수 있습니다.');
+    expect(_hun({ withheld: [], expired: [], dropped: 1, registry: { held: true } })).not.toMatch(/undefined|null|`/);   // 까닭이 없는 옛 서버
+    expect(_hun({ withheld: [], expired: [], dropped: 0, registry: { held: false } })).toMatch(/보류 시한 넘게/);
+  });
 });
 
 describe('v2.709 데모(mock) 판정', () => {

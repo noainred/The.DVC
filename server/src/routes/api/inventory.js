@@ -385,6 +385,7 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
     natures: nl.map, natureOut });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
   // 지정 파일을 못 읽음 · 손상 — 수에 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3 · C2). 열쇠에 상태가 들어가 캐시에 남지 않는다(natureGenKey)
   Object.assign(out, natureFlagsOf(nl, allowed));   // 범위 계정에는 범위 안 항목 문제 수만(디버깅 1회차)
+  if (store.beforeFirstCollection()) out.initial = true;   // 첫 수집 전 — 0 은 대수가 아니다(카드가 수 대신 '첫 수집 중' 을 말한다 · 디버깅 4회차)
   if (nl.edge) out.natureEdge = true;   // 법인 엣지 — 지정은 중앙에서 받는다: 이 화면의 성격은 자동 판정뿐이다('수동 지정을 반영한 수' 라 하지 않게 · 디버깅 3회차)
   // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수동 지정 수 · 다시 확인 수를 싣지 않는다
   if (nl.neverRead) { if (out.support) out.support.manual = null; } else {

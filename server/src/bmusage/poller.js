@@ -383,8 +383,9 @@ export async function currentTargets() {
    *   결정 파일을 못 읽으면 결정을 하나도 적용하지 않는다(별도 키 수집도 멈춤 — 모르는 키로 적재하지 않는다) · 사유는 sourceErrors 로.
    */
   const wh = new Set(hostsUnread?.withheld || []);
+  const holding = wh.size > 0 || hostsUnread?.registry?.held === true;   // 등록부를 못 읽었으면 귀속 법인이 하나도 없어도 보류다
   const dupes0 = Array.isArray(fleet.bareMetalDupes) ? fleet.bareMetalDupes : [];
-  const dupes = attributeBareMetalFromSnap(wh.size ? dupes0.filter((d) => d && d.vcenterId && !wh.has(d.vcenterId)) : dupes0, snap).bareMetal || [];
+  const dupes = attributeBareMetalFromSnap(holding ? dupes0.filter((d) => d && d.vcenterId && !wh.has(d.vcenterId)) : dupes0, snap).bareMetal || [];
   const KD = await import('./keyDecisions.js');
   const dec = KD.readKeyDecisions();
   const registry = (() => {
@@ -476,31 +477,42 @@ const _unreadLog = createChangeLogger({ windowMs: 10 * 60_000 }); // 같은 상�
  * 값)를 넘으면 그 vCenter 로는 더 빼지 않고 `hostsUnread.expired` 로 밝힌다(ESXi 오판 가능성이 있다는 사실도 함께).
  */
 const _unreadSince = new Map();   // vcenterId → 처음 '못 읽음' 으로 본 시각
+/*
+ * 디버깅 4회차(재현): vCenter 등록부가 손상되면(형식 오류 · 보존본만 남음) 수집이 vCenter 0개로 돌아 스냅샷에 호스트가 하나도 없는데, 여기서 읽은 등록부도 빈 목록이라
+ *   '못 읽은 vCenter 없음' 으로 통과했다 — ESXi 를 받치는 iDRAC 전부가 사용률 수집 대상이 됐다. 등록부를 못 읽었으면(공용 판정 vcenterRegistryUnknown) 스냅샷에 호스트가 있는
+ *   vCenter 로 귀속된 것만 남긴다. 보류 시한은 같다(REG_UNREAD — vCenter id 와 겹치지 않는 열쇠) · 사유는 hostsUnread.registry 로 밝힌다.
+ */
+const REG_UNREAD = Symbol('vcenters.json');
 export async function withholdUnreadBareMetal(snap, bareMetal = [], registered = null, { now = Date.now(), sinceMap = _unreadSince } = {}) {
-  const [{ unreadHostVcenters }, { loadVcenterConfig }, { WITHHOLD_MAX_MS }] = await Promise.all([
+  const [{ unreadHostVcenters }, { loadVcenterConfig, vcenterRegistryUnknown }, { WITHHOLD_MAX_MS }] = await Promise.all([
     import('../agent/fleetPush.js'), import('../config.js'), import('../agent/inventoryPush.js'),
   ]);
   let reg = registered;
-  if (!Array.isArray(reg)) { try { reg = loadVcenterConfig()?.vcenters || []; } catch { reg = []; } }
-  const unread = unreadHostVcenters(snap, reg);
+  let regWhy = null;
+  if (!Array.isArray(reg)) { try { const c = loadVcenterConfig(); regWhy = isMockMode() ? null : vcenterRegistryUnknown(c); reg = c?.vcenters || []; } catch { reg = []; } }   // 데모(mock)의 스냅샷은 등록부로 만들지 않는다
+  const hostVcs = new Set((Array.isArray(snap?.hosts) ? snap.hosts : []).map((h) => h?.vcenterId));
+  const unread = regWhy ? [...new Set(bareMetal.map((b) => b?.vcenterId).filter((id) => id && !hostVcs.has(id)))] : unreadHostVcenters(snap, reg);
   const unreadSet = new Set(unread);
+  if (regWhy) unreadSet.add(REG_UNREAD);
   for (const id of [...sinceMap.keys()]) if (!unreadSet.has(id)) sinceMap.delete(id);   // 복구된 것은 시계를 지운다
-  if (!unread.length) return { bareMetal, hostsUnread: null };
-  for (const id of unread) if (!sinceMap.has(id)) sinceMap.set(id, now);
+  if (!unreadSet.size) return { bareMetal, hostsUnread: null };
+  for (const id of unreadSet) if (!sinceMap.has(id)) sinceMap.set(id, now);
+  const regHeld = !!regWhy && now - sinceMap.get(REG_UNREAD) <= WITHHOLD_MAX_MS;
   const active = unread.filter((id) => now - sinceMap.get(id) <= WITHHOLD_MAX_MS);
   const expired = unread.filter((id) => now - sinceMap.get(id) > WITHHOLD_MAX_MS);
   const u = new Set(active);
   // 보류 중인 vCenter 가 하나도 없으면(전부 시한 초과) 귀속 없는 베어메탈도 더 빼지 않는다.
-  const kept = active.length ? bareMetal.filter((b) => b && b.vcenterId && !u.has(b.vcenterId)) : bareMetal.slice();
+  const kept = active.length || regHeld ? bareMetal.filter((b) => b && b.vcenterId && !u.has(b.vcenterId)) : bareMetal.slice();
   const dropped = bareMetal.length - kept.length;
   // 범위 계정에 다시 세어 줄 수 있게 뺀 대수를 vCenter 별로 둔다(''=귀속 없음).
   const keptSet = new Set(kept);
   const droppedByVc = {};
   for (const b of bareMetal) if (!keptSet.has(b)) { const k = String(b?.vcenterId || ''); droppedByVc[k] = (droppedByVc[k] || 0) + 1; }
-  if (dropped && _unreadLog('bm-unread', `${active.join(',')}|${dropped}`)) console.warn(`[bmusage] 호스트를 아직 읽지 못한 vCenter ${active.length}개(${active.slice(0, 5).join(', ')}) — ESXi 를 받치는 iDRAC 이 베어메탈로 잘못 잡히지 않도록 귀속이 그 vCenter 이거나 없는 베어메탈 ${dropped}대를 이번에는 대상에서 뺐습니다`);
+  if (regWhy && dropped && _unreadLog('bm-reg-unread', `${regWhy.code}|${dropped}`)) console.warn(`[bmusage] vCenter 등록부(vcenters.json)를 읽지 못해(${regWhy.text}) 어느 iDRAC 이 ESXi 호스트인지 판정할 수 없습니다 — 베어메탈 ${dropped}대를 이번에는 대상에서 뺐습니다(${regWhy.fix})`);
+  else if (dropped && _unreadLog('bm-unread', `${active.join(',')}|${dropped}`)) console.warn(`[bmusage] 호스트를 아직 읽지 못한 vCenter ${active.length}개(${active.slice(0, 5).join(', ')}) — ESXi 를 받치는 iDRAC 이 베어메탈로 잘못 잡히지 않도록 귀속이 그 vCenter 이거나 없는 베어메탈 ${dropped}대를 이번에는 대상에서 뺐습니다`);
   if (expired.length && _unreadLog('bm-unread-expired', expired.join(','))) console.warn(`[bmusage] 호스트를 ${Math.round(WITHHOLD_MAX_MS / 3_600_000)}시간 넘게 읽지 못한 vCenter ${expired.length}개(${expired.slice(0, 5).join(', ')}) — 보류 시한이 지나 베어메탈을 다시 수집합니다(그 vCenter 의 ESXi iDRAC 이 섞일 수 있습니다)`);
   const since = Object.fromEntries(unread.slice(0, 32).map((id) => [id, sinceMap.get(id)]));
-  return { bareMetal: kept, hostsUnread: { vcenters: unread.slice(0, 32), withheld: active.slice(0, 32), expired: expired.slice(0, 32), dropped, droppedByVc, since, withholdMaxMs: WITHHOLD_MAX_MS } };
+  return { bareMetal: kept, hostsUnread: { vcenters: unread.slice(0, 32), withheld: active.slice(0, 32), expired: expired.slice(0, 32), dropped, droppedByVc, since, withholdMaxMs: WITHHOLD_MAX_MS, ...(regWhy ? { registry: { text: regWhy.text, held: regHeld } } : {}) } };
 }
 
 /** 공통 계정 **비밀번호**로 붙는 서버인가 — 서버별 정지가 아니라 계정 단위 정지 하나가 판정한다(3회차 보안 R3S-1: 서버별 정지가 남아 계정을 풀어도 그 서버만 빠지던 것). */

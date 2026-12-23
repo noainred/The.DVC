@@ -40,7 +40,7 @@ const parseDb = (text) => {
 
 export function loadRegistry() {
   const r = loadErr.read(FILE, parseDb);
-  if (r.kind === 'ok') { _lastGood = structuredClone(r.value); return r.value; }
+  if (r.kind === 'ok') { loadErr.clear(); _lastGood = structuredClone(r.value); return r.value; }   // 정상으로 읽었다 — 사람이 보존본을 되돌렸으면 손상 표지도 내린다(vcenter/registry.js 와 같은 규칙)
   if (r.kind === 'read-error') return _lastGood ? structuredClone(_lastGood) : [];
   // 파일 없음 · 손상(보존본으로 옮김 — save() 주석대로 조용히 빈 목록으로 넘기면 다음 저장이 원본을 덮는다): 예전과 같이 빈 목록.
   _lastGood = null;

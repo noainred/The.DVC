@@ -400,9 +400,9 @@ test('L1 마지막으로 본 날 — VM 수량 이력의 명단에 마지막으�
   const t6 = await snap([c, m('vc-1:a', 'other-a'), e]);                              // 6 — 마지막 스냅샷
   const q = (list) => VT.lastSeenInRoster('vc-1', list.map(([key, vmId, since = t0]) => ({ key, vmId, since })));
   const got = Object.fromEntries(await q([['a', 'vc-1:a'], ['b', 'vc-1:b'], ['c', 'vc-1:c'], ['d', 'vc-1:d'], ['e', 'vc-1:e'], ['none', 'vc-1:zz'], ['noid', null]]));
-  assert.deepEqual(got, { a: t1, b: t4, c: t6, d: t2 + 12 * H, e: t6 }, '모르는 VM(명단에 없던 id · id 없음)은 날짜가 없다');
+  assert.deepEqual(got, { a: { at: t1, name: 'gone-a' }, b: { at: t4, name: 'moved-b' }, c: { at: t6, name: 'back-c' }, d: { at: t2 + 12 * H, name: 'other-d' }, e: { at: t6, name: 'late-e' } }, '모르는 VM(명단에 없던 id · id 없음)은 날짜가 없다');
   // 지정 뒤의 행만 — 그 id 가 앞서 다른 VM 의 것이던 때의 사라짐을 이 지정의 것으로 읽지 않는다
-  assert.equal((await q([['a', 'vc-1:a', t2]])).get('a'), t6, '지정(t2) 뒤에 사라진 적이 없다 — 마지막 스냅샷까지 있었다');
+  assert.deepEqual((await q([['a', 'vc-1:a', t2]])).get('a'), { at: t6, name: 'other-a' }, '지정(t2) 뒤에 사라진 적이 없다 — 마지막 스냅샷까지 있었다');
   assert.deepEqual([VT.goneRowOf([]), VT.goneRowOf([{ kind: 'removed', name: 'x', ts: 1 }, { kind: 'added', name: 'x', ts: 2 }]), VT.goneRowOf([{ kind: 'removed', name: 'x', ts: 1 }, { kind: 'added', name: 'y', ts: 2 }, { kind: 'removed', name: 'y', ts: 3 }])?.ts], [null, null, 1]);
   // 지정 목록 — 사라진 VM 에만 · 모르면 null
   reset([]);

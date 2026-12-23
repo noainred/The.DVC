@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadVcenterConfig } from '../config.js';
+import { loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { parsePrivateKey, KEY_REJECT } from '../bmusage/onboard/keyParse.js';
 import { inboxDir, inboxPathOf, folderSlug, serverSlug, MAX_FILE_BYTES } from './inbox.js';
 import { isMainModule } from '../util/isMainModule.js';
@@ -67,7 +67,8 @@ export function defaultName(hostname, now = Date.now()) {
 export function knownCorps() {
   let r;
   try { r = loadVcenterConfig(); } catch (e) { return { error: `vCenter 등록부를 읽지 못했습니다(${String(e?.code || 'error').slice(0, 16)}) — 법인을 확인할 수 없어 멈춥니다.` }; }
-  if (r.readError) return { error: `vCenter 등록부를 읽지 못했습니다(${r.readError}) — 법인을 확인할 수 없어 멈춥니다.` };
+  const why = r.readError || vcenterRegistryUnknown(r)?.text;   // 손상(형식 오류 · 보존본만 남음)도 '등록된 법인 없음' 이 아니다(공용 판정)
+  if (why) return { error: `vCenter 등록부를 읽지 못했습니다(${why}) — 법인을 확인할 수 없어 멈춥니다.` };
   const list = (r.vcenters || []).filter((v) => v && typeof v.id === 'string' && v.id).map((v) => ({ id: v.id, name: typeof v.name === 'string' ? v.name.slice(0, 80) : '' }));
   return { list };
 }

@@ -299,13 +299,12 @@ export function filterTargets(rows, scope = {}) {
 
 /** 수집 — 지금의 인벤토리 · 등록부 · DB 에서 대상 목록을 만든다. 등록부를 못 읽었으면 던진다(빈 목록으로 답하지 않는다). */
 export async function loadTargets(kind = 'os') {
-  const [{ store }, { config, loadVcenterConfig }, { listInventory }, { execTargets }, { isMockMode }, { pwDb }, dc] = await Promise.all([
+  const [{ store }, { loadVcenterConfig, vcenterRegistryUnknown }, { listInventory }, { execTargets }, { isMockMode }, { pwDb }, dc] = await Promise.all([
     import('../store.js'), import('../config.js'), import('../central/inventory.js'), import('../vmclone/dispatch.js'), import('../mock/demo/flags.js'), import('./db.js'),
     import('../datacenter/store.js').catch(() => null),
   ]);
-  const path = await import('node:path'); const { fileMissing } = await import('../util/fileMissing.js');   // 134회차: '정말 없는가' 는 ENOENT 만 — 확인 못 함은 '있다' 로 보고 던진다
-  const cfg = loadVcenterConfig();
-  if (!cfg.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) throw Object.assign(new Error('vCenter 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
+  const cfg = loadVcenterConfig();   // 못 읽음 = 읽기 오류 · 형식 오류 · 손상 보존본만 남음(공용 판정)
+  if (vcenterRegistryUnknown(cfg)) throw Object.assign(new Error('vCenter 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
   // 데모(mock)는 등록부 파일이 비어 있다 — 복제 작업과 같은 조립(targetsNow)으로 수집 스냅샷의 vCenter 를 채운다.
   const { targetsNow } = await import('../vmclone/opDispatch.js');
   const now = targetsNow();

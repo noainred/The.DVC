@@ -6,7 +6,7 @@
  * 응답성을 위해 짧은 주기(기본 4s)로 폴링하되, 대기 작업이 없으면 ping을 돌리지 않는다.
  */
 
-import { config, clampIntervalMs, loadVcenterConfig } from '../config.js';
+import { config, clampIntervalMs, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { pingMany } from '../util/ping.js';
@@ -69,7 +69,11 @@ export async function runPingWorkerOnce() {
 }
 
 async function runPingWorkerInner() {
-  const vcIds = (loadVcenterConfig().vcenters || []).map((v) => v.id).filter(Boolean);
+  const cfg = loadVcenterConfig();
+  const vcIds = (cfg.vcenters || []).map((v) => v.id).filter(Boolean);
+  // 디버깅 4회차: 등록부를 읽지 못한 것(읽기 오류 · 손상)은 '등록 없음' 이 아니다 — 실패로 알린다(logQueryWorker 와 같은 규칙).
+  const unknown = vcIds.length ? null : vcenterRegistryUnknown(cfg);
+  if (unknown) { _last = { at: Date.now(), ok: false, jobs: 0, error: `이 엣지의 vCenter 등록부(vcenters.json)를 읽지 못했습니다(${unknown.text}) — ${unknown.fix}` }; return null; }
   // v2.600 EDGE2600-07: '잴 것 0건' 도 상태로 남긴다(logQueryWorker 와 같은 규약).
   if (!vcIds.length) { _last = { at: Date.now(), ok: true, jobs: 0, note: '이 엣지에 등록된 vCenter 가 없습니다.' }; return null; }
   try {

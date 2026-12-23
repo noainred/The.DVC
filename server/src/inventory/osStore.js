@@ -28,12 +28,11 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { identifyGuest, guestKindName, configKindOf, configDiffers, confidentId, differentOs } from './osIdentity.js';   // v3.73(실제 OS 5단계): 옛 osDetect.classifyOs(계열 글자 비교)를 판정 코어 한 벌로 합쳤다
 import { atomicWriteFileSync, corruptBackupPath } from '../util/atomicWrite.js'; // v2.582 ARCH-3: 상태 파일도 원자 쓰기 · 손상본 보존 경로
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js'; // v2.742(VC-04): '지금 읽히지 않는 vCenter' 판정은 샘플러와 한 벌(잎 모듈)
-import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만)
 import { inRetryWindow } from '../util/jsonFileRead.js';   // 11d: 재시도 간격 판정은 공용 하나(시계 역행 — 125회차 F2)
 import { osDb, osDbError, inTx, metaGet, metaSet, osKeyOf, t } from './osDb.js';
 
@@ -1087,7 +1086,8 @@ export function upsertOs(vm, detected, error = '') {
   //   다름 = 둘 다 읽은 칸(계열 · os-release ID · 버전 번호) 중 하나가 다르다. 표시 이름(os — PRETTY_NAME · Windows 캡션)만 다른 것은 변경이 아니다
   //   (Ubuntu 22.04.4 → 22.04.5 · 표기 차이). 한쪽이 빈 칸(옛 레코드에 없던 칸)은 비교하지 않는다(들여온 옛 기록과 첫 재조회가 거짓 변경이 되지 않게).
   if (detected && prev && prev.os && mode === 'db' && guestOsChanged(prev, rec)) {
-    const prevAt = Number.isFinite(prev.okAt) ? prev.okAt : (Number.isFinite(prev.at) ? prev.at : null);
+    const prevT = Number.isFinite(prev.okAt) ? prev.okAt : (Number.isFinite(prev.at) ? prev.at : null);
+    const prevAt = prevT != null && prevT <= now ? prevT : null;   // 바뀐 때보다 뒤면 시계가 앞섰던 때의 것 — 언제 봤는지 모른다
     pendingChanges.push([t(rec.vcenterId, 200) || '', keyOf.get(vm.id) || `vm:${vm.id}`, 'guest', vm.id, t(rec.vmName, 200), now, prevAt,
       t(prev.os, 200), t(rec.os, 200), t(`${prev.family || ''}|${prev.osId || ''}|${prev.osVersion || ''}`, 300), t(`${rec.family || ''}|${rec.osId || ''}|${rec.osVersion || ''}`, 300)]);
   }
@@ -1111,29 +1111,55 @@ export function getScannedIds() { ready(); return new Set(map.keys()); }
 /** v3.73(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
 // 화면 반증 11c: 읽지 못한 원본이 있으면 먼저 다시 읽어 본다(간격은 trySwitch · 재읽기 쪽) — 엣지 push 틱이 이 함수만 보고 '바뀐 것 없음' 으로 건너뛰었다
 export function osStoreGen() { if (importPending) ready(); return gen; }
-/** v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). uuid — 그 결과를 낸 VM 의 고유 ID(알 때만 · 중앙이 같은 VM 인지 견준다). */
-export function guestRecordsAll() { ready(); return [...map.values()].map((r) => { const k = keyOf.get(r.vmId); return isUuidKey(k) ? { ...r, uuid: k } : { ...r }; }); }
+/**
+ * v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). uuid — 그 결과를 낸 VM 의 고유 ID(알 때만 · 중앙이 같은 VM 인지 견준다).
+ * 스냅샷을 주면 **지금 VM 의 것이 아닌** 결과를 뺀다 — ① 그 id 를 다시 받은 다른 VM 의 결과(rowsOf 와 같은 판정) ② 온전히 읽은 vCenter 에서 사라진 VM 의 결과(pruneMissing ② 와 같은 범위).
+ *   디버깅 4회차(재현): 엣지가 이 둘을 주기마다 다시 보내 중앙 화면에 '중앙 인벤토리에 없는 VM N대' 가 풀리지 않았다 — 정리는 조회 한 바퀴의 끝에만 돌아 조회를 끈 엣지에는 돌지 않고,
+ *   ① 은 정리 대상도 아니다. 보낼 때만 뺀다(저장소에서 지우면 앞 VM 의 열쇠가 사라져, 고유 ID 를 싣지 않는 옛 판 엣지가 다시 보낸 옛 결과가 새 VM 에 붙는다).
+ * @param {object|null} [snap] 지금 스냅샷(store.get()) — 첫 병합 전 · 못 읽은 vCenter 의 결과는 빼지 않는다
+ */
+export function guestRecordsAll(snap = null) {
+  ready();
+  const vms = vmMapOf(snap);
+  const complete = vms ? pruneScopeOf(snap)?.complete : null;
+  const out = [];
+  for (const r of map.values()) {
+    const k = keyOf.get(r.vmId);
+    const vm = vms ? vms.get(r.vmId) : null;
+    if (vm ? otherVmKey(k, osKeyOf(vm)) : complete?.has(String(r.vcenterId ?? ''))) continue;
+    out.push(isUuidKey(k) ? { ...r, uuid: k } : { ...r });
+  }
+  return out;
+}
 
 /**
  * v3.73(실제 OS 5단계): 엣지가 조회한 게스트 결과를 중앙 저장소에 합친다(central/osScanEdge.js 가 정제 · 소유 확인 뒤 부른다).
  *   VM 이름 · 위치 · 설정값은 **중앙 스냅샷의 VM** 이 정본(엣지 레코드의 칸을 믿지 않는다). OS 칸은 마지막 성공 시각(okAt), 시도 칸은 마지막 시도 시각(at)이
  *   더 새로운 쪽(mergeGuest — 중앙 조회 · 들여오기와 같은 규칙). 새것이 없으면 아무것도 하지 않는다(엣지는 같은 결과를 주기마다 다시 보낸다).
  *   OS 를 새로 읽었고 직전에 읽은 OS 와 다르면 변경 이력 1행(DB 일 때 — upsertOs 와 같다).
+ *   rec.uuid(그 결과를 낸 VM 의 고유 ID — 싣는 판의 엣지만): 스냅샷이 이번에 고유 ID 를 못 읽었으면 이것이 열쇠다. 디버깅 4회차(재현): 받고도 쓰지 않아, 그 사이에 온 새 VM 의 결과가
+ *   앞 VM 의 열쇠로 적혔다 — 거짓 'OS 변경' 이 남고, 고유 ID 가 읽힌 뒤에는 '앞 VM 의 것' 으로 가려져 같은 결과를 다시 받아도 '새것 없음' 이라 다시 조회할 때까지 '확인 안 됨' 이었다.
  * @returns {'new'|'same'}
  */
 export function ingestEdgeGuest(vm, rec) {
   ready();
+  const own = isUuidKey(rec.uuid) && !isUuidKey(osKeyOf(vm)) ? { ...vm, instanceUuid: rec.uuid } : vm;   // 열쇠 판정용 — 이름 · 위치는 vm
   const had = map.get(vm.id) || null;   // 그 id 로 가진 결과(앞 VM 의 것일 수 있다)
-  const prev = recordOf(vm);            // 이 VM 의 직전 결과
+  const prev = recordOf(own);           // 이 VM 의 직전 결과
   const inc = {
     vmId: vm.id, vmName: vm.name || '', vcenterId: vm.vcenterId, host: vm.host || '', cluster: vm.cluster || '', esxiGuestOS: vm.guestOS || '',
     os: rec.os || '', osId: rec.osId || '', osVersion: rec.osVersion || '', family: '', kernel: rec.kernel || '', mismatch: false,
     error: rec.error || '', at: rec.at || 0, okAt: rec.okAt ?? null, ...(rec.errorAt != null ? { errorAt: rec.errorAt } : {}),
   };
-  // 가진 것보다 새것이 없다 — 가진 것이 앞 VM 의 결과여도 같다: 고유 ID 를 싣지 않는 옛 판 엣지가 그 옛 결과를 다시 보낸 것이다(받으면 앞 VM 의 OS 가 새 VM 에 붙는다)
-  if (had && (had.at || 0) >= inc.at && (had.okAt ?? -1) >= (inc.okAt ?? -1)) return 'same';
-  // 시도는 새것인데 OS 를 읽은 때가 앞 VM 의 결과보다 나중이 아니다 — 그 OS 는 앞 VM 의 것이다(옛 판 엣지는 새 VM 의 조회가 실패해도 앞 VM 의 OS 를 남겨 보낸다)
-  if (had && !prev && inc.okAt != null && inc.okAt <= (had.okAt ?? -1)) Object.assign(inc, { os: '', osId: '', osVersion: '', kernel: '', okAt: null, error: inc.error || '결과 없음' });
+  if (had && otherVmKey(keyOf.get(vm.id), rec.uuid)) {
+    // 가진 것과 온 것이 확실히 다른 VM 의 결과다 — 시각으로 '새것 없음' 이라 하지 않는다(엣지 시계가 늦어도 받는다). 지금 VM 이 어느 쪽인지 중앙이 아직 모르면(own ≠ vm) 나중에 조회한 쪽만
+    if (own !== vm && (had.at || 0) >= inc.at) return 'same';
+  } else {
+    // 가진 것보다 새것이 없다 — 가진 것이 앞 VM 의 결과여도 같다: 고유 ID 를 싣지 않는 옛 판 엣지가 그 옛 결과를 다시 보낸 것이다(받으면 앞 VM 의 OS 가 새 VM 에 붙는다)
+    if (had && (had.at || 0) >= inc.at && (had.okAt ?? -1) >= (inc.okAt ?? -1)) return 'same';
+    // 시도는 새것인데 OS 를 읽은 때가 앞 VM 의 결과보다 나중이 아니다 — 그 OS 는 앞 VM 의 것이다(옛 판 엣지는 새 VM 의 조회가 실패해도 앞 VM 의 OS 를 남겨 보낸다)
+    if (had && !prev && inc.okAt != null && inc.okAt <= (had.okAt ?? -1)) Object.assign(inc, { os: '', osId: '', osVersion: '', kernel: '', okAt: null, error: inc.error || '결과 없음' });
+  }
   // 쓰기 순서 표지는 **지금**(중앙이 쓴 때) — 시도 시각(엣지의 at)은 예전일 수 있다. JSON 모드에서 받은 것을 DB 가 돌아올 때 '이미 있음' 으로 건너뛰지 않게(v3.76.1).
   const st = stampNow();
   const osInc = !prev || timeSources(prev, inc, stamps.get(vm.id) || null, st).osB;   // OS 칸을 엣지 결과가 정했나(관측 시각끼리 — mergeGuest 와 같은 판정)
@@ -1147,7 +1173,7 @@ export function ingestEdgeGuest(vm, rec) {
   ownAtt.add(vm.id);
   if (importPending) { pendAtt.add(vm.id); if (osInc) { if (next.os || next.okAt != null) pendOs.add(vm.id); else pendOs.delete(vm.id); } }
   if (!prev) keyOf.delete(vm.id);
-  noteKey(vm);
+  noteKey(own);
   dirty.add(vm.id); redoOnly.delete(vm.id); removed.delete(vm.id); goneAt.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;
   if (prev && prev.os && next.os && (next.okAt ?? -1) > (prev.okAt ?? -1) && mode === 'db' && guestOsChanged(prev, next)) {
     const prevAt = Number.isFinite(prev.okAt) ? prev.okAt : (Number.isFinite(prev.at) ? prev.at : null);
@@ -1212,13 +1238,16 @@ export function pruneScopeOf(snap, { registryIds = [], unread = null } = {}) {
 
 /**
  * 등록부의 vCenter id(정리의 '알려진 vCenter' — 스냅샷 vCenter 와 합친다). v3.69: osScanner.js 에서 옮겼다(기록기도 쓴다).
- * 등록부를 **못 읽었으면 null**(파일이 있는데 파싱 실패 — loadVcenterConfig 는 빈 목록을 돌려준다) — 그때는 vCenter 단위 정리를 하지 않는다
- * (손상 한 번이 전 vCenter 의 OS 기록을 지우지 않게). 파일이 아예 없으면(미구성·데모) 빈 목록이다.
+ * 등록부를 **못 읽었으면 null** — 그때는 vCenter 단위 정리를 하지 않고(손상 한 번이 전 vCenter 의 OS 기록을 지우지 않게) 성격 지정도 '등록에서 빠짐' 이라 하지 않는다. '못 읽음' 은 넷이다:
+ *   읽기 오류 · 파싱 실패(파일이 그 자리에 있다) · **손상이라 옆으로 옮겨짐**(vcenter/registry.js 가 몇 초 안에 `vcenters.json.corrupt.<ms>` 로 옮긴다 — 그 뒤로는 '파일 없음' 이다) ·
+ *   그 동안 다른 자리(옛 자리 · 예제)의 목록이 대신 답함. 디버깅 4회차(재현): 옮겨진 것을 '등록 0개' 로 읽어 10분 정리가 OS 기록 167행을 모두 지웠고, 등록부를 되돌려도 꺼진 VM 의 OS ·
+ *   게스트 조회 결과는 돌아오지 않았다 · 성격 지정 25건이 모두 '정리 대상 — vCenter 가 등록에서 빠짐' 이었다.
+ * 판정은 config.js vcenterRegistryUnknown 하나(같은 식이 여섯 곳에 갈라져 있었다). 파일도 보존본도 없으면(미구성 · 데모) 빈 목록이다. 관리자가 등록부를 새로 저장하면 그 목록이 등록부다(v2.612 규약).
  */
 export function registryVcIds() {
   try {
     const r = loadVcenterConfig();
-    if (!r.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) return null;   // 134회차: 확인하지 못한 것(stat 실패 — existsSync 는 false)도 '있는데 못 읽음' 이다(전 vCenter 의 OS 기록을 지우지 않게)
+    if (vcenterRegistryUnknown(r)) return null;
     return (r.vcenters || []).map((v) => v?.id).filter(Boolean);
   } catch { return null; }
 }

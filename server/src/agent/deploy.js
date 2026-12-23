@@ -241,27 +241,57 @@ export function envPairs({ agentName, centralUrl, centralToken, collectorToken, 
 const creds = (t) => ({ host: t.host, port: t.port || 22, username: t.username, password: t.password, privateKey: t.privateKey || undefined, passphrase: t.passphrase || undefined, signal: t.signal });
 
 /**
+ * 도는 포탈이 읽는 설정 파일을 통째로 바꾼다 — 같은 폴더의 임시 파일(0600)에 다 쓰고 소유자를 맞춘 뒤 이름만 바꾼다(mv).
+ * 디버깅 4회차(재현 — 응답이 800ms 늦은 SFTP): 제자리에 쓰면 약 1.6초 동안 파일이 0바이트다. install.sh 가 포탈을 이미 다시 띄운 뒤라, 그 틈에 포탈이 읽으면 손상으로 보고
+ *   원본을 .corrupt.* 로 옮겨 **등록부가 통째로 사라졌다**(12회 중 2회) — 배포는 성공으로 보고됐다. 소유자를 못 바꾸면 포탈(서비스 계정)이 읽지 못하는 파일이 되므로 바꾸지 않고 실패로 알린다.
+ */
+async function replaceConfigFile({ exec, writeFile }, file, text, owner) {
+  const tmp = `${file}.portal-new.${crypto.randomBytes(8).toString('hex')}`;
+  try {
+    await writeFile(tmp, text, 0o600);
+    const r = await exec(`chmod 600 '${tmp}' && chown '${owner}' '${tmp}' && mv -f '${tmp}' '${file}'`);
+    if (r?.code !== 0) throw new Error(`엣지의 ${path.basename(file)} 을 바꾸지 못했습니다(예전 파일 그대로): ${String(r?.stderr || '').slice(0, 200)}`);
+  } finally {
+    await exec(`rm -f '${tmp}'`).catch(() => {});
+  }
+}
+
+/** SFTP 의 '그런 파일이 없음'(SSH_FX_NO_SUCH_FILE). */
+const SFTP_NO_SUCH_FILE = 2;
+
+/**
  * 배포 대상(agent)에 GPU 게스트 수집 설정을 직접 주입한다 — agent 포탈에 따로 로그인해
  * 구성할 필요 없이, vcenters.json(수집할 vCenter)과 gpu-guest.json(게스트 계정/사용)을
  * /etc/vmware-portal 에 써넣는다. 기존 파일이 있으면 같은 vCenter id를 병합한다.
  *   g: { vcenterId, vcenterName, vcenterHost, vcenterUser, vcenterPass, guestUser, guestPass, pollIntervalMs }
  */
-async function writeGpuGuestConfig({ exec, readFile, writeFile }, g) {
+async function writeGpuGuestConfig({ exec, readFile, writeFile }, g, { dir = '/etc/vmware-portal', owner = 'vmportal:vmportal' } = {}) {
   if (!g.vcenterId || !g.vcenterHost) return { ok: false, reason: 'vCenter id/host가 필요합니다.' };
-  const dir = '/etc/vmware-portal';
-  const readJson = async (f) => { try { const t = await readFile(`${dir}/${f}`); return t ? JSON.parse(t) : {}; } catch { return {}; } };
+  // 못 읽은 것(권한 · 끊김 · 형식 오류)을 '없음' 으로 보지 않는다 — 예전에는 빈 값 위에 이 vCenter 하나만 써서 그 엣지의 나머지 등록 · 게스트 계정을 지웠다. 두 파일을 다 읽은 뒤에만 쓴다.
+  const readJson = async (f, okShape) => {
+    let t = '';
+    try { t = await readFile(`${dir}/${f}`); } catch (e) {
+      if (e?.code === SFTP_NO_SUCH_FILE) return {};
+      throw new Error(`엣지의 ${f} 을 읽지 못해 바꾸지 않았습니다: ${String(e?.message || e).slice(0, 200)}`);
+    }
+    if (!String(t || '').trim()) return {};
+    let j = null;
+    try { j = JSON.parse(t); } catch { j = null; }   // 오류 원문은 파일 조각(비밀번호)을 싣는다 — 옮기지 않는다
+    if (!j || typeof j !== 'object' || Array.isArray(j) || !okShape(j)) throw new Error(`엣지의 ${f} 형식이 깨져 있어 바꾸지 않았습니다 — 그 파일을 고치거나 지운 뒤 다시 배포하세요`);
+    return j;
+  };
+  const vcs = await readJson('vcenters.json', (j) => Array.isArray(j.vcenters));
+  const gg = await readJson('gpu-guest.json', (j) => j.vcenters == null || (typeof j.vcenters === 'object' && !Array.isArray(j.vcenters)));
 
   // 1) vcenters.json — agent가 수집할 vCenter(중앙과 동일한 id로). 같은 id면 갱신.
-  const vcs = await readJson('vcenters.json');
   if (!Array.isArray(vcs.vcenters)) vcs.vcenters = [];
   const host = /^https?:\/\//i.test(g.vcenterHost) ? g.vcenterHost : `https://${String(g.vcenterHost).trim()}`; // 스킴 보강
   const entry = { id: g.vcenterId, name: g.vcenterName || g.vcenterId, host, username: g.vcenterUser || '', password: g.vcenterPass || '', enabled: true };
   const i = vcs.vcenters.findIndex((v) => v && v.id === g.vcenterId);
   if (i >= 0) vcs.vcenters[i] = { ...vcs.vcenters[i], ...entry }; else vcs.vcenters.push(entry);
-  await writeFile(`${dir}/vcenters.json`, JSON.stringify(vcs, null, 2), 0o600);
+  await replaceConfigFile({ exec, writeFile }, `${dir}/vcenters.json`, JSON.stringify(vcs, null, 2), owner);
 
   // 2) gpu-guest.json — 게스트 수집 on + 그 법인 공용 계정.
-  const gg = await readJson('gpu-guest.json');
   gg.enabled = true;
   gg.pollIntervalMs = gg.pollIntervalMs || Number(g.pollIntervalMs) || 60_000;
   gg.concurrency = gg.concurrency || 4;
@@ -270,12 +300,10 @@ async function writeGpuGuestConfig({ exec, readFile, writeFile }, g) {
   gg.vcenters = gg.vcenters || {};
   const prevVms = (gg.vcenters[g.vcenterId] && gg.vcenters[g.vcenterId].vms) || {};
   gg.vcenters[g.vcenterId] = { enabled: true, username: g.guestUser || '', password: g.guestPass || '', vms: prevVms };
-  await writeFile(`${dir}/gpu-guest.json`, JSON.stringify(gg, null, 2), 0o600);
-
-  // 서비스 계정 소유/권한(설치 시 dir은 vmportal 소유) — 새 파일도 vmportal:vmportal 0600.
-  await exec(`chown vmportal:vmportal ${dir}/vcenters.json ${dir}/gpu-guest.json 2>/dev/null; chmod 600 ${dir}/vcenters.json ${dir}/gpu-guest.json 2>/dev/null || true`);
+  await replaceConfigFile({ exec, writeFile }, `${dir}/gpu-guest.json`, JSON.stringify(gg, null, 2), owner);
   return { ok: true, vcenterId: g.vcenterId, vcenterHost: g.vcenterHost, guestUser: g.guestUser || '' };
 }
+export { writeGpuGuestConfig as _writeGpuGuestConfigForTest };
 
 // 번들 Node 22는 glibc >= 2.28(EL8/EL9, Rocky/Alma/RHEL 9 등) 필요. 대상 glibc 점검.
 const MIN_GLIBC = [2, 28];

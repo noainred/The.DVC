@@ -9,7 +9,7 @@ import { lifeDateParts, configDiffText, versionSortKey, WRAP_CELL, WRAP_NUM } fr
 import { DateText } from './tools/realOsCells.jsx';
 import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureBanner, kindManualNote, supportNote } from './summaryOsActualText.js';
 import { adminToolAllowed, toolAllowed } from '../api.js';
-import { natureFileBanners } from './tools/guestOsActualText.js';   // v3.80 지정 파일 배너 한 벌(네 화면 — 디버깅 1회차)
+import { natureFileBanners, FIRST_COLLECTION_TEXT } from './tools/guestOsActualText.js';   // v3.80 지정 파일 배너 한 벌(네 화면 — 디버깅 1회차)
 import { ErrorBox } from '../components/ui.jsx';
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -17,7 +17,7 @@ const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
 export const OS_ACTUAL_TABLE_MIN = 900;
 /** 펼침 단추 — 글자 단추(배경 없음). */
 const TOGGLE_STYLE = { background: 'none', border: 0, padding: '0 4px', color: 'inherit', cursor: 'pointer', marginRight: 2 };
-const TONE_COLOR = { red: 'var(--red)', amber: 'var(--amber)', gray: 'var(--muted)', green: 'var(--green)', blue: 'var(--accent)' };
+const TONE_COLOR = { red: 'var(--red)', amber: 'var(--amber)' };   // 경고 세 칸의 수 — 어플라이언스 칸의 수는 기본 색(시안 ③)
 
 /** 자원 칸의 글(값 · 미상 표지) — 표 칸과 좁은 카드 줄이 같은 글을 쓴다. */
 function allocOf(a, k) {
@@ -101,9 +101,7 @@ function SupportCards({ data }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 10, marginBottom: 12 }}>
         {supportCards(data).map((c) => (
           <div key={c.key} className="card" style={{ padding: '10px 12px', minWidth: 0, ...(c.key === 'appliance' && c.manual > 0 ? { borderColor: 'rgba(59,130,246,.55)' } : {}) }}>
-            <div style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 9, height: 9, borderRadius: 2, background: TONE_COLOR[c.tone] || 'var(--muted)', display: 'inline-block' }} />{c.title}
-            </div>
+            <div className="muted" style={{ fontSize: 11.5 }} title={c.hint}>{c.title}</div>
             <div className="tabular" style={{ fontSize: 22, fontWeight: 800, color: c.count > 0 ? TONE_COLOR[c.tone] : undefined }}>{n(c.count)}</div>
             <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
               {/* 시안 ③ — '자동 판정 424 · 수동 지정 12' 의 수동 지정은 지정 목록으로 가는 링크 */}
@@ -279,6 +277,8 @@ export default function SummaryOsActual({ params, nature }) {
   // v3.71(5축 L9): 받은 합계가 있으면 일시 폴링 오류로 갈아치우지 않는다(Summary 본체와 같은 규칙) — 오류는 위에 한 줄로
   if (error && !data) return <ErrorBox message={`실제 설치 OS 합계를 불러오지 못했습니다 — ${String(error.message || error)}`} />;
   if (!data) return <div className="muted" style={{ padding: 12 }}>{loading ? '불러오는 중…' : '데이터 없음'}</div>;
+  // 첫 수집 전(재시작 직후) — 0 은 대수가 아니다: 수 대신 까닭을 말한다(디버깅 4회차). 이 카드는 스스로 다시 받는다(60초)
+  if (data.initial && !data.vms) return <div className="banner" role="note" style={{ whiteSpace: 'normal' }}>{FIRST_COLLECTION_TEXT}</div>;
   const { shown, others } = foldKinds(data.classify);
   return (
     <div>

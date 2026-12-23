@@ -20,6 +20,7 @@ import { reqTimeoutMs } from './envTimeout.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { readCentralReply, dropSummaryOf, mergeDrop, warnDrop } from './centralReply.js';
 import { agentHeaders, withAgentQuery, agentHostnameHeader } from './agentNameCarry.js';
+import { store } from '../store.js';
 import { guestRecordsAll, osStoreGen } from '../inventory/osStore.js';
 import { osScanStatusForPush } from '../inventory/osScanner.js';
 import { safeRawLoadText } from '../util/atomicWrite.js';   // 반증 11g N-b · 11h N2: 적재 실패 원인(콘솔)
@@ -100,7 +101,7 @@ export async function pushOsScanNow() {
   try {
     // 화면 반증 11d S11d-5: 세대 읽기도 try 안에서 — osStoreGen 은 미룬 들여오기가 있으면 적재(ready)를 하므로 던질 수 있다. 밖에서 던지면 running 이 영영 true 로 남아 push 가 멈췄다.
     genAt = readGen();
-    const slim = guestRecordsAll().map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
+    const slim = guestRecordsAll(store.get()).map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
     records = slim.length;
     chunks = chunkOsRecords(slim); loaded = true;
     const status = { ...osScanStatusForPush(), version: currentVersion(), fullMs: FULL_MS };

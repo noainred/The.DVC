@@ -11,7 +11,7 @@
  *  - 회차는 하나씩(재진입 가드). 회차에 상한(6시간) — 넘으면 남은 대상을 시작하지 않는다(가드를 영원히 붙잡지 않게).
  *  - 데모(mock): 게스트에 접속하지 않고 `demo.js` 의 합성 출력으로 같은 길(보안 서비스의 해석 · 판정)을 탄다.
  */
-import { loadVcenterConfig } from '../config.js';
+import { loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
@@ -69,6 +69,9 @@ export function targetIdOf(v) {
   if (/^[A-Za-z0-9-]{8,64}$/.test(iu)) return { id: `vm|${idPart(v.vcenterId)}|${iu.toLowerCase()}`, idStable: true };
   return { id: `vmid|${idPart(String(v?.id || '').slice(0, 160))}`, idStable: false };
 }
+
+/** 등록부를 못 읽었는가 — 읽기 오류(마지막으로 읽은 목록이 있어도 이 실행기는 새 회차를 시작하지 않는다) · 손상(공용 판정 — 디버깅 4회차: readError 만 봐서 손상이면 대상 0 인 주기 회차가 그 주 슬롯을 소진했다). */
+const regUnread = (r) => !!r?.readError || !!vcenterRegistryUnknown(r);
 
 /** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
 // 데모(mock)는 등록부(vcenters.json)가 비어 있다 — 스냅샷의 목 vCenter 를 직접 수집 대상으로 본다(게스트에는 접속하지 않는다 — executeRun 의 데모 길).
@@ -183,7 +186,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
   //  · 계정 설정(손상 · 읽기 오류 · 손상 보존본만 — gpuGuestSettingsLoadError): 빈 설정으로 읽혀 전 대상에 '게스트 계정 없음' 을 새로 넣어 지난 판정을 덮었다.
   if (!deps.isMockMode()) {
     let regErr = false;
-    try { regErr = !!deps.loadVcenterConfig().readError; } catch { regErr = true; }
+    try { regErr = regUnread(deps.loadVcenterConfig()); } catch { regErr = true; }
     if (regErr) return { ok: false, reason: 'registry-unreadable', runId: null };
     let credErr = false;
     try { credErr = !!deps.gpuGuestSettingsLoadError(); } catch { credErr = true; }
@@ -289,7 +292,7 @@ export function presenceChunks(ids, { maxBytes = PRESENT_CHUNK_BYTES, maxIds = P
 export async function reportPresence(runId, { call = ossecCall, demo = !!deps.isMockMode(), out = null } = {}) {
   const snap = deps.getSnapshot();
   // 등록부를 못 읽었거나(readError) vCenter 가 하나도 없으면 모른다 — 빈 목록으로 '전부 범위 밖' 을 만들지 않는다(루트 '못 읽었으면 빈 목록을 내려보내지 않는다')
-  if (!demo && deps.loadVcenterConfig().readError) return 0;
+  if (!demo && regUnread(deps.loadVcenterConfig())) return 0;
   const vcs = vcenterList(demo);
   if (!vcs.length) return 0;
   const { candidates } = buildCandidates(snap, vcs);
@@ -486,7 +489,7 @@ async function executeRun(run, targets, cfg, { now }) {
       if (now() - regNow.at < GSET_REFRESH_MS) return null;
       regNow.at = now();
       let cur;
-      try { const r = deps.loadVcenterConfig(); if (r?.readError) return null; cur = (r?.vcenters || []).find((v) => v?.id === vcId) || null; } catch { return null; }
+      try { const r = deps.loadVcenterConfig(); if (regUnread(r)) return null; cur = (r?.vcenters || []).find((v) => v?.id === vcId) || null; } catch { return null; }
       regNow.why = cur ? directCollectSkipReason(cur) || null : 'removed';
       return regNow.why;
     };

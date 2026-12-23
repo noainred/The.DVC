@@ -77,8 +77,9 @@ test('③ API 판 · Tools 판', () => {
   for (const [v, want] of [['8.0.3.0', true], ['8.0.2.0', true], ['8.0.2', true], ['8.0.1.0', false], ['8.0.0.1', false], ['7.0.3.0', false], ['9.0.0.0', true], ['8.1.0.0', true], ['', false], [null, false], ['abc', false]]) {
     assert.equal(detailedApiOk(v), want, String(v));
   }
-  assert.deepEqual(gosPaths(true), ['guest.guestDetailedData', 'config.vAppConfig.product']);
-  assert.deepEqual(gosPaths(false), ['config.vAppConfig.product']);
+  // config.version — 구성이 왔는지 가르는 칸(디버깅 4회차 — 접근 불가 VM 의 빈 답이 '제품 정보 없음' 으로 굳었다)
+  assert.deepEqual(gosPaths(true), ['guest.guestDetailedData', 'config.vAppConfig.product', 'config.version']);
+  assert.deepEqual(gosPaths(false), ['config.vAppConfig.product', 'config.version']);
   assert.deepEqual(toolsVersionParts('11328'), { major: 11, minor: 2, patch: 0 });
   assert.deepEqual(toolsVersionParts(12352), { major: 12, minor: 2, patch: 0 });
   for (const x of ['2147483647', '', 'abc', '0', '-5', null, '1e3']) assert.equal(toolsVersionParts(x), null, String(x));
@@ -169,7 +170,7 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   assert.equal(r.os.fetched, 2);
   assert.equal(r.os.asked, true);
   const os = c.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
-  assert.deepEqual(os.paths, ['guest.guestDetailedData', 'config.vAppConfig.product']);
+  assert.deepEqual(os.paths, ['guest.guestDetailedData', 'config.vAppConfig.product', 'config.version']);
   assert.deepEqual(os.opts, { soapVersion: '8.0.2.0' });
   for (const x of c.calls.filter((y) => y !== os)) assert.equal(x.opts, null, 'cfg · dev 요청은 판을 바꾸지 않는다(인자 4개)');
   assert.equal(c.calls.indexOf(os), c.calls.length - 1, '12회차: cfg → dev → os(마지막)');
@@ -187,7 +188,7 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   const r3 = await refreshVmCfg(old, 'vcB', ['vm-1'], { now: NOW, settings: SET });
   assert.equal(r3.os.asked, false);
   const os3 = old.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
-  assert.deepEqual(os3.paths, ['config.vAppConfig.product']);
+  assert.deepEqual(os3.paths, ['config.vAppConfig.product', 'config.version']);
   assert.equal(os3.opts, null, '판 미달이면 SOAP 판을 바꾸지 않는다(인자 4개)');
   assert.equal(cacheGet('vcB', 'vm-1').os.asked, false);
   // 판을 못 읽은 클라이언트(sc 없음)도 묻지 않는다
@@ -409,7 +410,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 19);   // v3.62: otherBreakdown · classify · v3.80: natureManual
+  assert.equal(p.schema, 20);   // v3.62: otherBreakdown · classify · v3.80: natureManual · 20: osNoConfig · storeUnavailable
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);

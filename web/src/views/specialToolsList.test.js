@@ -75,6 +75,11 @@ describe('aka(구 명칭 별칭)와 공용 검색', () => {
     expect(all[0].k).toBe(TOOLS[0].k);
   });
 
+  it('실제 설치 OS · VM 성격 지정 화면은 그 화면이 쓰는 말로 찾는다(디버깅 4회차 — 설명이 옛 판 그대로라 ‘어플라이언스’ 를 치면 무관한 도구만 나왔다)', () => {
+    for (const q of ['어플라이언스', '성격', 'VM 성격', '수동 지정', '일반 VM', '실제 설치 OS', '지원 종료', 'eol']) expect(searchTools(TOOLS, q)[0].k, q).toBe('guestos');
+    expect(searchTools(TOOLS, '실제 OS')[0].k).toBe('real-os');   // 수집 점검 카드는 이름으로 먼저
+  });
+
   it('aka 를 가진 도구는 aka 가 문자열 배열이다', () => {
     for (const t of TOOLS) {
       if (t.aka === undefined) continue;

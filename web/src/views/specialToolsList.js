@@ -84,7 +84,8 @@ export const TOOLS = [
   { k: 'esxitemp', icon: '🌡️', label: '서버 온도', desc: 'iDRAC/ESXi 수집 온도 — 물리·가상화 구분, 법인별 평균, 5년 추이' },
   { k: 'forecast', icon: '🔮', label: '용량 추세/예측', desc: '데이터스토어 증가율·가득 찰 예상일' },
   { k: 'dsusage', icon: '💽', label: 'vCenter별 스토리지', desc: 'DataCenter/vCenter별 데이터스토어 연결 현황 · 가용/전체 용량' },
-  { k: 'guestos', icon: '🐧', label: 'Guest OS 종류/버전', desc: 'OS·버전별 VM 수 · 전체/법인별 · 검색' },
+  // 디버깅 4회차 — 설명이 v3.71(실제 설치 OS) · v3.80(VM 성격 수동 지정) 전 그대로라 화면이 쓰는 말(어플라이언스 · 성격 · 수동 지정 · 지원 종료)로 찾을 수 없었다
+  { k: 'guestos', icon: '🐧', label: 'Guest OS 종류/버전', desc: 'OS·버전별 VM 수 · 실제 설치 OS 와 지원 종료 · VM 성격(어플라이언스 · 일반 VM) 수동 지정 · 전체/법인별 · 검색', aka: ['실제 설치 OS', '지원 종료', 'VM 성격 지정', '수동 지정', '어플라이언스', '일반 VM', 'EOL', 'end of life'] },
   // v2.520 — 게스트 계정 없이(사용자 결정 "Guestos 계정 없이") 게스트가 스스로 발행한
   // `guestinfo.curuser.*` 를 vCenter 구성에서 읽는다. `aka` 는 옛/다른 이름으로도 찾게 한다.
   { k: 'curuser', icon: '👥', label: '현재 사용자', desc: '지정 폴더의 Windows 서버에 로그인한 사용자 수 · 전체/법인(vCenter)별 · 같은 계정이 여러 서버에 있으면 1명 · 활성/연결끊김 구분 · 10분 주기 DB 저장·추이 · 게스트 계정 불필요(VMware Tools 발행값 읽기)', aka: ['로그인 사용자', '접속자', 'quser', 'rdp 사용자', 'current users'] },

@@ -4,7 +4,7 @@
  * 조회 결과(페이지)만 중계된다. 응답성을 위해 짧은 주기로 폴링한다.
  */
 
-import { config, clampIntervalMs, loadVcenterConfig } from '../config.js';
+import { config, clampIntervalMs, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { getLogsDb } from '../logs/db.js';
@@ -50,7 +50,11 @@ export async function runLogQueryWorkerOnce() {
 
 async function runLogQueryWorkerInner() {
   const t0 = Date.now();
-  const vcIds = (loadVcenterConfig().vcenters || []).map((v) => v.id).filter(Boolean);
+  const cfg = loadVcenterConfig();
+  const vcIds = (cfg.vcenters || []).map((v) => v.id).filter(Boolean);
+  // 디버깅 4회차: 등록부를 읽지 못한 것(읽기 오류 · 손상)은 '등록 없음' 이 아니다 — 실패로 알린다(pingWorker 와 같은 규칙).
+  const unknown = vcIds.length ? null : vcenterRegistryUnknown(cfg);
+  if (unknown) { _last = { at: Date.now(), ms: 0, ok: false, queries: 0, phase: 'registry', error: `이 엣지의 vCenter 등록부(vcenters.json)를 읽지 못했습니다(${unknown.text}) — ${unknown.fix}` }; return null; }
   // ⚠ '잴 것이 0건' 도 상태로 남긴다 — 조기 return 이 상태를 비우면 '워커가 도는지' 를 알 수 없다.
   if (!vcIds.length) { _last = { at: Date.now(), ms: 0, ok: true, queries: 0, note: '이 엣지에 등록된 vCenter 가 없습니다.' }; return null; }
   try {

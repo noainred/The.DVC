@@ -14,7 +14,7 @@
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { config, loadVcenterConfig, clampIntervalMs } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown, clampIntervalMs } from '../config.js';
 import { reqTimeoutMs } from './envTimeout.js';
 import { store } from '../store.js';
 import { resilientFetch } from '../util/resilientFetch.js';
@@ -213,10 +213,13 @@ export async function pushFleetNow() {
     // 118회차(84회차 남긴 것 ①): vCenter 등록부를 **못 읽었고 마지막으로 읽은 목록도 없으면** 아래 '호스트 못 읽은 vCenter' 보류가 빈 목록으로 통과한다 —
     //   수집도 그 주기를 건너뛰어(store) 스냅샷에 호스트가 없으므로 ESXi 를 받치는 iDRAC 이 전부 베어메탈로 올라간다. 보내지 않는다(상태 · 콘솔에 사유).
     //   시한: 따로 붙잡지 않는다 — 중앙은 마지막 수신부터 TTL(기본 30분) 뒤 이 엣지 목록을 '보고 없음' 으로 내린다(빈 목록 · 틀린 목록 교체가 아니다).
-    if (vcCfg?.readError && !vcCfg.file) {
-      const note = `vCenter 등록부(vcenters.json)를 읽지 못해(${vcCfg.readError}) 어느 iDRAC 이 ESXi 호스트인지 판정할 수 없습니다 — 베어메탈 목록을 보내지 않았습니다(파일 권한 · 소유자 · 디스크를 확인하세요 · 읽히면 다음 주기에 보냅니다)`;
-      last = { at: Date.now(), sent: 0, error: note, skipped: true, vcRegistryUnreadable: { code: vcCfg.readError }, note };
-      if (_regLog('vc-registry', String(vcCfg.readError))) console.warn(`[fleet-push] ${note}`);
+    //   디버깅 4회차: 손상(형식 오류 · 보존본만 남음)도 같다 — 그때는 수집이 vCenter 0개로 돌아 스냅샷에 호스트가 없다(공용 판정 config.js vcenterRegistryUnknown).
+    const regWhy = vcCfg ? vcenterRegistryUnknown(vcCfg) : null;
+    if (regWhy) {
+      const code = regWhy.sysCode || regWhy.code;
+      const note = `vCenter 등록부(vcenters.json)를 읽지 못해(${regWhy.text}) 어느 iDRAC 이 ESXi 호스트인지 판정할 수 없습니다 — 베어메탈 목록을 보내지 않았습니다(${regWhy.fix} · 읽히면 다음 주기에 보냅니다)`;
+      last = { at: Date.now(), sent: 0, error: note, skipped: true, vcRegistryUnreadable: { code }, note };
+      if (_regLog('vc-registry', String(code))) console.warn(`[fleet-push] ${note}`);
       return { ok: false, skipped: true, vcRegistryUnreadable: true, reason: note };
     }
     const unread = unreadHostVcenters(snap, registered);

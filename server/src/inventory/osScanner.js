@@ -8,7 +8,7 @@ import { clampSetting } from '../util/clampSetting.js';
 import fs from 'node:fs';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import path from 'node:path';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { store } from '../store.js';
 import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
@@ -19,7 +19,7 @@ import { confidentId } from './osIdentity.js';
 import { restCollected } from './vcSource.js';
 import { osLatestBatch } from './osRecorder.js';   // 〃 — 꺼졌다 켜진 VM 의 저장소 기준점(osRowKeyOf 규칙 · 일괄 읽기)
 import { atomicWriteFileSync, safeLoadText, corruptBackupPath } from '../util/atomicWrite.js';
-import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
+import { makeJsonFileReader, inRetryWindow } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { splitDirectCollectTargets, skippedCountsOf, directCollectSkipReason } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
@@ -191,7 +191,7 @@ function vcMapOf(snap) { const m = new Map(); for (const v of snap?.vcenters || 
 
 function pickTargets(scopeVcId, settings, { manual = false, acct = null } = {}) {
   const snap = store.get();
-  const cut = settings.rescanDays > 0 ? Date.now() - settings.rescanDays * 86_400_000 : -1;
+  const now = Date.now(); const rescanMs = settings.rescanDays * 86_400_000;   // 0 = 다시 조회하지 않음
   let vms = (snap.vms || []).filter((v) => !v.template && v.powerState === 'POWERED_ON' && v.toolsStatus === 'RUNNING');
   if (scopeVcId) vms = vms.filter((v) => v.vcenterId === scopeVcId);
   // 11회차 R11-M1: vSphere 시스템 VM(vCLS — 고객이 로그온할 수 없다)은 고르지 않는다(acctGate isSystemVm — 세 도구 공용) · 수는 돌려준다(로그 · 결과)
@@ -202,7 +202,7 @@ function pickTargets(scopeVcId, settings, { manual = false, acct = null } = {}) 
   const latestOf = osLatestBatch();   // 꺼졌다 켜진 VM 은 저장소 기준점 — vCenter 마다 한 번에 읽는다(VM 수천 대의 점 조회 대신)
   const vcMap = vcMapOf(snap);
   vms = vms.filter((v) => { if (toolsCoversVm(v, snap, latestOf, vcMap)) { toolsCovered += 1; return false; } return true; });
-  const due = vms.filter((v) => { const info = scanInfoOf(v); if (!info) return true; if (info.error) return true; return cut > 0 && (info.at || 0) < cut; });
+  const due = vms.filter((v) => { const info = scanInfoOf(v); if (!info) return true; if (info.error) return true; return rescanMs > 0 && !inRetryWindow(now, (info.at || 0) + rescanMs, rescanMs); });
   if (manual) return { targets: due.slice(0, settings.maxVms), authStopped: 0, toolsCovered, system };
   const gset = loadGpuGuestSettings();
   let authStopped = 0;
@@ -358,7 +358,16 @@ async function runOsScanNowInner(scopeVcId, manual) {
   const s = loadOsScanSettings();
   if (isMockMode()) return runDemoOsScan(scopeVcId || (s.scope && s.scope !== 'all' ? s.scope : ''), s);
   const scope = scopeVcId || (s.scope && s.scope !== 'all' ? s.scope : '');
-  const reg = (loadVcenterConfig().vcenters || []).filter((v) => !scope || v.id === scope);
+  const cfg = loadVcenterConfig();
+  // 디버깅 4회차: 등록부를 읽지 못한 것(읽기 오류 · 손상)은 '설정 없음' 이 아니다 — 마지막 실행 시각을 옮기지 않는다(옮기면 등록부를 되돌린 뒤에도 한 주기를 더 쉰다). 다시 읽히면 다음 틱(1분)에 돈다.
+  const unknown = vcenterRegistryUnknown(cfg);
+  if (unknown) {
+    const why = `vCenter 등록부(vcenters.json)를 읽지 못해(${unknown.text}) 조회하지 않았습니다 — ${unknown.fix}`;
+    const cur = loadOsScanSettings();   // 마지막 실행 기록(시각 · 발견 수 · 건너뜀)을 둔 채 사유만 바꾼다 — rawSettings 는 설정 칸뿐이다
+    if (cur.lastErr !== why) write({ ...cur, lastErr: why });   // 틱마다 같은 글을 다시 쓰지 않는다
+    return { ok: false, reason: why };
+  }
+  const reg = (cfg.vcenters || []).filter((v) => !scope || v.id === scope);
   if (!reg.length) { write({ ...rawSettings(), lastRun: Date.now(), lastErr: 'live vCenter 설정 없음' }); return { ok: false, reason: 'live vCenter 설정 없음(데모/미구성)' }; }
   // v2.732(점검 2회차 B4-01): 직접 수집 vCenter 만 스캔한다 — 비활성·점검중·엣지 위임(site)에는 로그인하지 않는다(store.js 주 폴러와 같은
   //   판정 — vcenter/collectTarget.js). 예전에는 등록부 전량이라, 대상 VM 을 스냅샷에서 고르므로 엣지가 push 한 site VM·점검중 vCenter 에
@@ -474,7 +483,8 @@ export function osScanTick() {
   if (running) return null;
   const s = loadOsScanSettings();
   if (!demoOn(s.enabled)) return null;   // v2.708: 데모(mock)는 켜진 것처럼
-  if (s.lastRun && Date.now() - s.lastRun < s.intervalMin * 60_000) return null;
+  const every = s.intervalMin * 60_000;
+  if (s.lastRun && inRetryWindow(Date.now(), s.lastRun + every, every)) return null;   // 시계가 앞섰다 돌아와도 그 차만큼 멈추지 않는다(공용 판정 · 디버깅 4회차)
   // 가드는 runOsScanNow 안에서 공유 · 주기 실행이므로 인증 실패 정지를 따른다('auto').
   return runOsScanNow(undefined, { trigger: 'auto' }).catch((e) => console.warn('[osscan] 실행 실패:', e?.message));
 }

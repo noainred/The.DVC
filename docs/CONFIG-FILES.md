@@ -1,6 +1,6 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **384개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **406개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
 - 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-23)
@@ -129,31 +129,44 @@
 | `curuser.db` | DB | '현재 사용자' 전용 시계열 DB(v2.520). |  |  | ✅ | curuser/db.js |
 | `cvp-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | cvp/poller.js |
 | `cvp-cfgbak-key.json` | 설정 | 설정 백업 비밀 줄 지문(HMAC) 키(v3.60 — 사용자 결정 2026-11-29 '중앙이 내려 줌'). | ✅ |  | ✅ | cvp/cfgbak/key.js |
+| `cvp-cfgbak-state.json` | 설정 | CVP 설정 백업 수집 · 엣지 전송(v3.60 — docs/design/cvp-config-backup). | ✅ |  | ✅ | cvp/cfgbak/worker.js |
 | `cvp-cfgbak.db` | DB | CVP 설정 백업 저장소(v3.60). 파일: <dbDir|configDir>/cvp-cfgbak.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/cfgbak/store.js |
 | `cvp-cfgbak.json` | 설정 | CVP 설정 백업 설정(v3.60). 파일: CONFIG_DIR/cvp-cfgbak.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/cfgbak/settings.js |
 | `cvp-flow.db` | DB | ⑪ 트래픽 흐름 요약 저장소(v3.62). 파일: <dbDir|configDir>/cvp-flow.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/flow/store.js |
 | `cvp-flow.json` | 설정 | ⑪ 트래픽 흐름(sFlow · IPFIX · NetFlow v9) 설정(v3.62). 파일: CONFIG_DIR/cvp-flow.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/flow/settings.js |
 | `cvp-l3.db` | DB | ⑭ 경로 추적용 L3 자료 저장소(v3.62 · 점검 반영 재설계). 파일: <dbDir|configDir>/cvp-l3.db — 0600 · WAL · dbLocation MIGRATABLE 등재 |  |  | ✅ | cvp/l3/store.js |
+| `cvp-push.json` | 설정 | 엣지 → 중앙 CloudVision(CVP) 수집 결과 push(v2.608). | ✅ |  | ✅ | cvp/push.js |
 | `cvp-servers.json` | 설정 | Arista CloudVision(CVP) 서버 등록부(v2.608). | ✅ | ✅ | ✅ | cvp/registry.js |
 | `cvp-settings.json` | 설정 | CloudVision(CVP) 수집 설정(v2.608). 파일: CONFIG_DIR/cvp-settings.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/settings.js |
 | `cvp.db` | DB | CloudVision(CVP) 수집 전용 DB(v2.608, 사용자 요청 "데이터 용량이 많으니까 별도의 DB 로"). |  |  | ✅ | cvp/db.js |
 | `daily-report.json` | 설정 | 일일 헬스체크 리포트 발송 스케줄러 — 매일 지정 시각(HH:MM)에 computeHealthReport 결과를 | ✅ | ✅ | ✅ | reports/dailyReport.js |
 | `datacenters.json` | 설정 | DataCenter(법인) 레지스트리 — vCenter의 '상위 개념'. | ✅ | ✅ |  | datacenter/store.js |
 | `db-location.json` | 설정 | 시계열 DB 저장 경로(dbDir) |  |  |  | insights/dbLocation.js |
+| `demo-docs-seed.json` | 설정 | 데모 위키 · 게시판 · 이슈 샘플의 **넣은 것 기록**(v3.76.0 — 반증 F2 · F3). | ✅ |  | ✅ | mock/demo/docsSeed.js |
+| `demo-ping-seed.json` | 설정 | 목업(DATA_SOURCE=mock) 데모용 보조 데이터 시더. | ✅ |  | ✅ | mock/seed.js |
 | `dirusage.db` | DB | 폴더 사용량 스캔 이력 DB (`dirusage.db`, v2.454). |  |  | ✅ | dirusage/db.js |
 | `dirusage.json` | 설정 | 폴더 사용량 리포트 설정 (`dirusage.json`, v2.454). | ✅ | ✅ | ✅ | dirusage/settings.js |
 | `disk-bad-settings.json` | 설정 | 디스크 배드 섹터 이력 설정(v3.8.0). **중앙에만** 있다(엣지는 중앙이 보낸 작업만 돈다). | ✅ | ✅ |  | diskbad/settings.js |
 | `disk-bad.db` | DB | 중앙의 디스크 배드 섹터 이력 저장소(SQLite, v3.8.0). |  |  | ✅ | diskbad/db.js |
 | `diskbad-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | diskbad/scan.js |
+| `diskbad-cursors.json` | 설정 | 이 노드가 서버마다 '지난번 읽은 가장 새 로그 항목' 을 기억한다(v3.8.0). | ✅ | ✅ | ✅ | diskbad/cursors.js |
 | `download` | 디렉터리 | iDRAC-scan collector agent auto-deploy. The central portal pushes its offline |  |  | ✅ | agent/deploy.js |
 | `edge-audit` | 디렉터리 | 엣지 작업 기록 중앙 수집 — 중앙 쪽 저장소(결정 D11 · D12 · 제안서 4판 '법인 포탈 작업 기록(전수) … 중앙으로 모음'). | ✅ | ✅ | ✅ | central/edgeAudit.js |
+| `edge-token-apply-log.json` | 설정 | 엣지 **개별 central 토큰 자동 적용** 작업(v2.776 — 사용자 요청 "이걸 자동으로 수정하는 기능 만들어줘, | ✅ | ✅ | ✅ | central/tokenApplyJob.js |
 | `edge-vc-defaults.json` | 설정 | 엣지별 'vCenter 자동 등록 기본값'(v3.109 — vCenter 법인 전환 3단계 · 시안 docs/design/corp-federation-vcenter 결정 V1 추천 | ✅ | ✅ | ✅ | central/edgeVcDefaults.js |
 | `edge-vc-registry.json` | 설정 | 엣지(법인 포탈)가 올린 **vCenter 등록 요약**의 중앙 보관 + 중앙 등록부와의 대조(v3.107.0 — | ✅ | ✅ | ✅ | central/edgeVcRegistry.js |
 | `emergency-stop.json` | 설정 | 긴급중단(Emergency Stop) — 2인 승인(관리자 2명 OTP)으로만 켜고/끄는 전역 수집 정지 스위치. | ✅ |  | ✅ | security/emergencyStop.js |
 | `finops.json` | 설정 | FinOps — 전력 수집(iDRAC/OME/원격) 데이터를 kWh·전기요금·CO2로 환산해 vCenter/지역별로 | ✅ | ✅ |  | insights/finops.js |
 | `fleet-assign.json` | 설정 | 통합 서버 인벤토리 — 베어메탈/물리 서버의 '소속 법인(vCenter)' 수동 등록 저장. | ✅ | ✅ |  | insights/fleetAssign.js |
 | `fleet-tags.json` | 설정 | 통합 서버 인벤토리 — 수동 분류 예외(override) 저장. | ✅ | ✅ |  | insights/fleetTags.js |
+| `focusmon-alert-rules.json` | 설정 | 서버 집중 모니터링 ‘지속 시간 조건 알림’(v3.16.0 ⑯ C1 — 시안 Alerts · 사용자 "기본값대로 모두 구현해줘"). | ✅ | ✅ | ✅ | focusmon/alerts.js |
+| `focusmon-alert-state.json` | 설정 | 서버 집중 모니터링 ‘지속 시간 조건 알림’(v3.16.0 ⑯ C1 — 시안 Alerts · 사용자 "기본값대로 모두 구현해줘"). | ✅ | ✅ | ✅ | focusmon/alerts.js |
+| `focusmon-audit-settings.json` | 설정 | 디스크 점검 **설치 디렉터리 설정**(v3.17.0 — 사용자 "설치 디렉터리를 사전에 사용자가 지정하는 기능 추가" · 시안 ⑱ §21 · 컨펌 ⑤ 포탈 전체에 하나). | ✅ | ✅ |  | focusmon/audit/settings.js |
+| `focusmon-audit.json` | 설정 | 디스크 점검의 **중앙 쪽**(v3.11.0): 작업 접수 · 중앙 실행기 · 엣지 배달 · 결과 해석 · 준비 상태 · 최근 결과. | ✅ | ✅ |  | focusmon/audit/service.js |
 | `focusmon-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | focusmon/collector.js |
+| `focusmon-bench.json` | 설정 | 디스크 속도 측정의 **중앙 쪽**: 접수 · 중앙 실행기 · 엣지 배달 · 원문 해석 · 준비 상태 · 최근 결과 · 알림 보류 창구. | ✅ | ✅ | ✅ | focusmon/bench/service.js |
+| `focusmon-keys.json` | 설정 | 중앙의 집중 모니터링 상태(v2.976): **최근 31분 메모리 묶음 · 수집(세션) · 대상 상태 · 엣지 상태 · DB 쓰기 대기열**. | ✅ | ✅ | ✅ | focusmon/store.js |
+| `focusmon-sessions.json` | 설정 | 중앙의 집중 모니터링 상태(v2.976): **최근 31분 메모리 묶음 · 수집(세션) · 대상 상태 · 엣지 상태 · DB 쓰기 대기열**. | ✅ | ✅ | ✅ | focusmon/store.js |
 | `focusmon-targets.json` | 설정 | 집중 모니터링 **대상 서버 등록부 + 설정**(v2.976). 파일 `CONFIG_DIR/focusmon-targets.json`. | ✅ | ✅ | ✅ | focusmon/registry.js |
 | `focusmon.db` | DB | 집중 모니터링 기록 DB(`focusmon.db` — 30일 보관 · v2.976 · 사용자 결정 2026-11-11 ‘뒤로 30일 · DB 에 저장 · 프로세스 목록도’). |  |  | ✅ | focusmon/db.js |
 | `gpu-alloc.db` | DB | GPU 할당율 **일 단위 이력**(v2.939 개선 7 · gpu-alloc.db). |  |  | ✅ | config.js, gpu/allocHistory.js |
@@ -203,6 +216,7 @@
 | `ipam-settings.json` | 설정 | IPMS settings — IP ranges to hide from the IP ledger. Supports a global | ✅ | ✅ |  | ipam/settings.js |
 | `ipam-subnet-notes.json` | 설정 | /24 대역 단위 용도 · 설명(v3.5.0 재설계 묶음 나 · 설계 docs/design/ipam-redesign §4 '대역 용도'). | ✅ | ✅ | ✅ | ipam/subnetNotes.js |
 | `ipam-vcenter-ranges.json` | 설정 | vCenter별 IP 스캔 대역 저장소 — 각 vCenter(법인/사이트)에 귀속된 스캔 대역을 저장하고, | ✅ | ✅ | ✅ | ipam/rangeStore.js, ipam/vcRangeMigrate.js |
+| `ipam-vcrange-migration.json` | 설정 | v2.691: 'vCenter 별 스캔 대역'(rangeStore, ipam-vcenter-ranges.json)을 **그 vCenter 를 수집하는 에이전트의 | ✅ | ✅ | ✅ | ipam/vcRangeMigrate.js |
 | `ipam.db` | DB | IPAM IP 관리대장(외부 프로그램이 직접 읽는 공유 파일) |  |  |  | (외부/설치 스크립트) |
 | `ipscan-agent-state.json` | 설정 | 엣지 IP 스캔 워커의 마지막 스캔 시각(상태, v2.741 — 재시작 뒤에도 주기를 이어 센다) | ✅ | ✅ | ✅ | agent/ipScanWorker.js |
 | `isidu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | isidu/collect.js |
@@ -214,10 +228,10 @@
 | `isidu.db` | DB | 아이실론 디렉터리 사용량 이력 DB(v2.736). 파일: `<dbDir>/isidu.db` |  |  | ✅ | isidu/db.js |
 | `issue-alert-auto.json` | 설정 | 다른 알람 · 백업 실패 → 이슈 자동 등록 설정(v2.908 — 종류 켬/끔 · 우선순위 · 지연 분 · 하루 상한 · 라벨 · 해소 처리. 비밀 없음) | ✅ | ✅ | ✅ | issues/alertIssues.js |
 | `issue-autocreate.json` | 설정 | 파트 장애 → 이슈 자동 등록 설정(v2.880 — 켜기 · 부품 종류 × 장비군 칸(끔/fault/fault+warn) · 우선순위 · 라벨 · 제목 틀 · 폭주 묶음 · 하루 상한 · 해소 처리 · 법인 예외. 비밀 없음) | ✅ | ✅ | ✅ | issues/autoCreate.js |
-| `issue-filter-mail-state.json` | 설정 | 저장 필터 주간 메일 기록(상태, v2.883) |  |  |  | (외부/설치 스크립트) |
+| `issue-filter-mail-state.json` | 설정 | 저장 필터 주간 메일 기록(상태, v2.883) | ✅ | ✅ | ✅ | issues/notify.js |
 | `issue-filters.json` | 설정 | 이슈 저장 필터(v2.882 — 사람마다 검색식 50개 · 공유 여부. 비밀 없음) | ✅ | ✅ | ✅ | issues/filters.js |
-| `issue-inbox.json` | 설정 | 포탈 알림함(상태, v2.908) |  |  |  | (외부/설치 스크립트) |
-| `issue-notify-state.json` | 설정 | 이슈 기한 알림 기록(상태, v2.871) |  |  |  | (외부/설치 스크립트) |
+| `issue-inbox.json` | 설정 | 포탈 알림함(상태, v2.908) | ✅ | ✅ | ✅ | issues/inbox.js |
+| `issue-notify-state.json` | 설정 | 이슈 기한 알림 기록(상태, v2.871) | ✅ | ✅ | ✅ | issues/notify.js |
 | `issue-settings.json` | 설정 | 이슈 트래커 설정(v2.871 — 자동 할당 규칙 · 알림 켜기·이벤트 · 사람별 메일 주소. 비밀 없음) | ✅ | ✅ | ✅ | issues/settings.js |
 | `issue-sprints.json` | 설정 | 이슈 스프린트(v2.882 — 이름 · 기간(포탈 날짜) · 목표 · 상태 예정/진행 중/끝남. 비밀 없음) | ✅ | ✅ | ✅ | issues/sprints.js |
 | `issue-templates.json` | 설정 | 이슈 관리자 템플릿(v2.907 — 이름 · 유형 · 우선순위 · 라벨 · 컴포넌트 · 설명, 30개. 비밀 없음) | ✅ | ✅ | ✅ | issues/templates.js |
@@ -275,6 +289,7 @@
 | `ping-monitor.db` | DB | 핑 모니터 응답시간·손실 시계열 |  |  |  | config.js |
 | `ping-settings.json` | 설정 | Ping 모니터 측정 설정(v2.964 · 사용자 요청 "화면에서 주기 설정할 수 있게 · ping 은 중단없이 계속 ping"). | ✅ | ✅ | ✅ | ping/settings.js |
 | `ping-targets.json` | 설정 | Ping 모니터링 대상 레지스트리 — CONFIG_DIR/ping-targets.json. | ✅ | ✅ |  | ping/store.js |
+| `portal-db-size-history.json` | 설정 | 포탈 DB 인벤토리 — 포탈이 실제로 사용하는 모든 데이터 파일(SQLite DB · JSON 레지스트리 · | ✅ | ✅ | ✅ | insights/portalDb.js |
 | `portal.env` | 기타 | 환경변수(설치본이 읽는 유일한 설정 파일) |  |  |  | security/secretScan.js, security/selfCheck.js |
 | `power-off-check.json` | 설정 | 전원 꺼짐 점검 설정(`power-off-check.json`, v2.484, 사용자 요청 "몇 시간마다 점검하는지 설정"). | ✅ | ✅ | ✅ | tools/powerOffSettings.js |
 | `power-settings.json` | 설정 | 전력 집계 표시 설정 — CONFIG_DIR/power-settings.json. | ✅ | ✅ | ✅ | idrac/powerSettings.js |
@@ -334,6 +349,7 @@
 | `ssh-keys.json` | 설정 | SSH 키 저장소 + 법인 공통 계정(7b단계 · 설계 PROFILES §18 'SSH 키 저장소' · §19 자격증명). | ✅ | ✅ | ✅ | bmusage/onboard/keyStore.js |
 | `storage-activity.json` | 설정 | 수집 작업 로그(최근 N건 링버퍼 · 재생성 가능한 캐시) — util/activityLog.js | ✅ |  | ✅ | storage/activityLog.js |
 | `storage-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | storage/authGuard.js |
+| `storage-collect-mail-state.json` | 설정 | 스토리지 **수집 실패가 이어질 때** 메일(v3.90.0 — 사용자 결정 2026-12-15 '수집 실패가 이어질 때 메일도 추가'). | ✅ | ✅ | ✅ | storage/collectMail.js |
 | `storage-collect-mail.json` | 설정 | 스토리지 **수집 실패가 이어질 때** 메일(v3.90.0 — 사용자 결정 2026-12-15 '수집 실패가 이어질 때 메일도 추가'). | ✅ | ✅ | ✅ | storage/collectMail.js |
 | `storage-devices.json` | 설정 | 스토리지 장비 등록부(v2.302). | ✅ | ✅ | ✅ | storage/registry.js |
 | `storage-growth-settings.json` | 설정 | 스토리지 사용량 보존 설정(v2.531). | ✅ | ✅ | ✅ | storage/growthSettings.js |
@@ -365,6 +381,7 @@
 | `ui.json` | 설정 | Shared UI settings persisted server-side (CONFIG_DIR/ui.json) so layout | ✅ | ✅ | ✅ | ui-settings.js |
 | `upgrade-kept-bundles.json` | 설정 | 중앙이 패키지 폴더에 보관한 업그레이드 번들 기록(상태, v2.859) | ✅ | ✅ | ✅ | upgrade/fleetBundle.js |
 | `upgrade-signature-log.json` | 설정 | 업그레이드 번들 서명 검증 기록(최근 10건, 상태, v2.736.1) | ✅ | ✅ | ✅ | upgrade/signature.js |
+| `upgrade-signature-override.json` | 설정 | 업그레이드 서명 확인을 **시한부로** 끄는 화면 설정(v2.810, 사용자 요청 '서명 검증 활성화/비활성화'). | ✅ | ✅ |  | upgrade/signatureOverride.js |
 | `upgrade-status.json` | 설정 | 업그레이드 확인·적용·자동 확인·엣지 동기화 기록(상태, v2.736.2 · v2.865 lastEdgeSync) | ✅ | ✅ | ✅ | upgrade/statusStore.js |
 | `upgrade.json` | 설정 | Runtime-editable auto-upgrade settings. Env vars provide the defaults; values | ✅ | ✅ | ✅ | upgrade/settings.js |
 | `usage-settings.json` | 설정 | 기능 사용 추적 설정(v2.913). 파일 `usage-settings.json`(CONFIG_DIR, 비밀 없음). | ✅ | ✅ |  | usage/settings.js |
@@ -376,9 +393,10 @@
 | `vcenter-logs.db` | DB | vCenter 이벤트/태스크 로그 수집 캐시 | ✅ |  | ✅ | logs/db.js |
 | `vcenter-logs.json` | 설정 | vCenter 로그 보관 설정 — CONFIG_DIR/vcenter-logs.json. 보관 기간(retentionDays)을 여기서 지정. | ✅ | ✅ | ✅ | logs/settings.js |
 | `vcenter-order.json` | 설정 | vCenter display order — a user-defined ordering applied to every "vCenter | ✅ |  | ✅ | vcenter/order.js |
-| `vcenters.json` | 설정 | vCenter 등록(주소·계정·수집 옵션) | ✅ | ✅ | ✅ | guestdisk/service.js, inventory/osStore.js 외 7 |
+| `vcenters.json` | 설정 | vCenter 등록(주소·계정·수집 옵션) | ✅ |  | ✅ | ipam/scanDatacenterSource.js, localCollector/assign.js 외 2 |
 | `veeam-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | veeam/poller.js |
 | `veeam-backup-run.json` | 설정 | 백업 실행 설정(v2.818, `veeam-backup-run.json` — 비밀 없음). | ✅ | ✅ | ✅ | veeam/run/settings.js |
+| `veeam-backup-runs.json` | 설정 | 백업 요청(실행) 기록과 Veeam 세션 추적(v2.818). | ✅ | ✅ | ✅ | veeam/run/runs.js |
 | `veeam-em-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | veeam/em/poller.js |
 | `veeam-em-latest.json` | 설정 | Enterprise Manager 별 마지막 결과(v2.788). veeam/store.js 와 같은 모양: |  |  |  | veeam/em/store.js |
 | `veeam-em-map.json` | 설정 | EM 백업 서버 매핑(v2.788.1 — 사용자 요청 'EM 에 연결된 백업 서버 매핑하는 기능'). | ✅ | ✅ | ✅ | veeam/em/mapping.js |
@@ -387,6 +405,7 @@
 | `veeam-history.db` | DB | Veeam 일 단위 이력 DB(v2.788 · veeam-history.db). |  |  | ✅ | config.js, veeam/historyDb.js |
 | `veeam-latest.json` | 설정 | Veeam 서버별 마지막 결과(v2.751). 중앙 직접 수집과 엣지 push 가 같은 표에 들어간다. |  |  |  | veeam/store.js |
 | `veeam-license-alert-state.json` | 설정 | Veeam 라이선스 감시(v2.788, 사용자 채택 '라이선스 만료 알림·추이'). **중앙 전용** · 1시간마다. | ✅ |  | ✅ | veeam/licenseWatch.js |
+| `veeam-portal-vms.json` | 설정 | **포탈로 백업한 VM 목록**(v2.819). vCenter 폴더 트리 배지와 '포탈 백업 VM' 표가 읽는다. | ✅ | ✅ | ✅ | veeam/run/portalVms.js |
 | `veeam-servers.json` | 설정 | Veeam Backup & Replication 서버 등록부(v2.751). | ✅ | ✅ | ✅ | veeam/registry.js |
 | `veeam-snap.db` | DB |  |  |  |  | config.js |
 | `veeam-vc-accounts.json` | 설정 | vCenter 이벤트로 본 Veeam 백업 흔적(v2.754). Veeam 연동·VM 메모 없이 쓴다(사용자 지시). | ✅ | ✅ |  | veeam/snapEvents.js |
@@ -396,8 +415,11 @@
 | `vm-clone.json` | 설정 | VM 복제(백업식) 잡 저장소(v2.299). | ✅ | ✅ | ✅ | vmclone/store.js |
 | `vm-dns-policy.json` | 설정 | VM DNS 승인 정책(`vm-dns-policy.json`, v2.696). 사람이 손으로 정하는 **설정** 파일이다(상태 파일 아님 — | ✅ | ✅ | ✅ | vmdns/policy.js |
 | `vm-dns.db` | DB | VM DNS 서버 설정 **변경 이력** 전용 DB(`vm-dns.db`, v2.696). |  |  | ✅ | vmdns/db.js |
+| `vm-hygiene-state.json` | 설정 | 스냅샷 정책 위반 하루 한 번 알림(A20, v2.698). 기본 꺼짐(설정 notify.enabled). | ✅ | ✅ |  | vmhygiene/notifier.js |
 | `vm-hygiene.json` | 설정 | VM 구성 점검·스냅샷 정책 설정(`vm-hygiene.json`, v2.698). 사람이 정하는 **설정** 파일이다 | ✅ | ✅ |  | vmhygiene/settings.js |
 | `vm-list-prefs.json` | 설정 | VM 목록 내보내기 '내 저장값'(계정별, v2.798 — 사용자 결정 '계정에 저장'). | ✅ | ✅ | ✅ | veeam/vmListPrefs.js |
+| `vm-nature-manual.json` | 설정 | VM 성격 수동 지정(v3.80 — 관리자가 정한 어플라이언스 · 일반 VM. VM 마다 성격 · 제품 이름 · 사유 · 지정한 사람 · 지정한 날 · 다시 확인한 날 · 그때의 OS 와 자동 판정. 비밀 없음) | ✅ | ✅ | ✅ | inventory/natureManual.js |
+| `vm-snapshot-holds.json` | 설정 | 스냅샷 보류(v3.28 — 관리자가 정한 기한 있는 예외. 사유 · 기한 · 지정한 사람. 비밀 없음) | ✅ | ✅ | ✅ | vmhygiene/holds.js |
 | `vm-track.db` | DB | VM 수량·데이터스토어 사용량 추이(변경분만 저장) |  |  | ✅ | vmtrack/db.js |
 | `vmperf` | 디렉터리 | 디렉터리 — vCenter별 VM 성능 DB(+ _index.json 역산 매핑) | ✅ | ✅ | ✅ | metrics/vmperfDb.js |
 | `vmperf.json` | 설정 | 낭비 리소스(VM 성능) 트래킹 설정 — 보존기간 + 대상 vCenter 선택(v2.376). | ✅ | ✅ | ✅ | metrics/vmperfSettings.js |
@@ -456,6 +478,8 @@
 - **`bmusage-distribute.json`** — 배포 원본은 bmusage-settings.json 이다. 손상이면 배포 꺼짐으로 시작한다
 - **`ipscan-agent-state.json`** — 상태 파일(백업 감시 제외). 지우면 다음 기동의 첫 확인이 주기와 무관하게 한 번 다시 스캔한다
 - **`bmusage-central.json`** — 중앙이 배포를 끄거나 이 엣지를 제외하면 지워지고 엣지 로컬 설정으로 돌아간다
+- **`vm-nature-manual.json`** — **다시 모을 수 없는 사용자 데이터**(백업 대상)다. 지우면 모든 지정이 사라지고 자동 판정으로 돌아간다. 손상이면 옆에 `vm-nature-manual.json.corrupt.<ms>` 로 보존하고 지정 없이 시작하며 화면이 알린다 — 고쳐 원래 이름으로 되돌리면 지정이 돌아온다. 중앙에만 있다(엣지로 배포하지 않는다)
+- **`vm-snapshot-holds.json`** — **다시 모을 수 없는 사용자 데이터**(백업 대상)다. 지우면 보류가 사라져 그 스냅샷이 다시 정책 위반으로 센다. 손상이면 보존하고 보류 없이 시작한다
 - **`issues.json`** — 디바운스 비동기 원자 쓰기 + 손상 보존 + 합계 상한(ISSUES_MAX_BYTES, 기본 16MB). 변경 감시 지문에서는 빠지고(이슈마다 change 백업 금지) 백업 번들에는 들어간다. 지우면 모든 이슈가 사라지고 키 번호(ISS-n)가 1부터 다시 매겨진다
 - **`issue-sprints.json`** — 손상이면 보존하고 빈 목록으로 읽는다(관리자 화면이 알린다). 이슈의 sprintId 는 이 파일의 id 를 가리킨다 — 지우면 이슈의 스프린트 표시가 id 로만 남는다. 끝난 스프린트는 회고로 남는다(200개 상한)
 - **`issue-filters.json`** — 손상이면 보존하고 빈 목록으로 읽는다. 지우면 저장 필터만 사라진다(이슈는 그대로)

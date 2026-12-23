@@ -6,6 +6,7 @@
 // 매 주기 수십 MB 다(28 vCenter · RTT 800ms 회선). 구성은 거의 바뀌지 않으므로 **오래된 것부터 주기당 상한만큼**
 // 다시 읽는다 — 정상 상태 비용은 (VM 수 ÷ 갱신 주기 ÷ 폴 주기) ≈ 5,850 / 60 ≈ 100 VM/주기.
 
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 갱신 주기 · 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { mergeWorkerRows, workerRowOf } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 const _byVc = new Map(); // vcId -> Map(ref -> { cfg, dev })
 const _status = new Map(); // vcId -> { cfgAt, devAt, cfgError, devError, cfgFetched, devFetched, backoffUntil }
@@ -26,7 +27,7 @@ export function pickDue(vcId, refs, kind, { now = Date.now(), periodMs, max }) {
   for (const ref of refs) {
     const e = m.get(ref)?.[kind];
     const at = e?.at || 0;
-    if (!at || now - at >= periodMs) due.push([ref, at]);
+    if (!at || !inRetryWindow(now, at + periodMs, periodMs)) due.push([ref, at]);   // 디버깅 4회차: 읽은 때가 지금보다 뒤면(시계가 앞섰다 바로잡힘) 그 차만큼 다시 읽지 않던 것 — 공용 판정
   }
   due.sort((a, b) => a[1] - b[1]);
   return due.slice(0, Math.max(0, max)).map((x) => x[0]);

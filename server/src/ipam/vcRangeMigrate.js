@@ -22,7 +22,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { registerStateFile } from '../util/stateFiles.js';
@@ -154,7 +154,13 @@ export function runVcRangeMigration({ now = Date.now(), force = false } = {}) {
     return { ran: true, state: st };
   }
   let vcenters = [];
-  try { vcenters = loadVcenterConfig()?.vcenters || []; } catch (e) { return { ran: false, state: prev, reason: `vCenter 등록부를 읽지 못했습니다: ${e.message}` }; }
+  try {
+    const cfg = loadVcenterConfig();
+    // 디버깅 4회차: 등록부를 읽지 못한 것(읽기 오류 · 손상)은 '등록 0개' 가 아니다 — 빈 목록으로 옮기고 'done' 을 굳히면 되돌린 뒤에도 다시 돌지 않는다(위 배정 · 대역 파일과 같은 보류).
+    const why = vcenterRegistryUnknown(cfg);
+    if (why) return { ran: false, state: prev, reason: `vCenter 등록부를 읽지 못해(${why.text}) 옮기지 않았습니다 — ${why.fix}(읽히면 다음 실행에서 다시 시도합니다).` };
+    vcenters = cfg?.vcenters || [];
+  } catch (e) { return { ran: false, state: prev, reason: `vCenter 등록부를 읽지 못했습니다: ${e.message}` }; }
   const snap = store.get() || {};
   const plan = planVcRangeMigration({ vcRanges, vcenters, snapVcenters: snap.vcenters, agentNames: listScanAgents().map((a) => a.name) });
   // 백업 — 원본을 그대로 복사한다(실패하면 옮기지 않는다).

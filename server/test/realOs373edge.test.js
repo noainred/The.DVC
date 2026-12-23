@@ -167,7 +167,11 @@ test('E4 엣지 설정 pull(가짜 중앙) — 보낸 칸만 적용 · 같은 �
 test('E5 엣지 push(가짜 중앙) — gzip · 300개 청크 · 청크 0 에 상태와 판 · 이름 · 위치 칸 없음 · 413 은 상태에 · 틱은 바뀐 것이 있을 때만', async () => {
   config.agent.centralUrl = `http://127.0.0.1:${fakePort}`;
   push._resetOsScanPushForTest();
-  for (let i = 0; i < 301; i += 1) osStore.upsertOs(vm('vc-site1', 1000 + i), { os: 'Rocky Linux 9.4 (Blue Onyx)', osId: 'rocky', osVersion: '9.4', family: '', kernel: '' });
+  const many = Array.from({ length: 301 }, (_, i) => vm('vc-site1', 1000 + i)); const late = vm('vc-site1', 5000);
+  const snap0 = store.snapshot;
+  store.snapshot = { ...snap0, vms: [...(snap0?.vms || []), ...many, late] };   // 지금 인벤토리에 있는 VM 의 결과만 보낸다(디버깅 4회차)
+  for (const v of many) osStore.upsertOs(v, { os: 'Rocky Linux 9.4 (Blue Onyx)', osId: 'rocky', osVersion: '9.4', family: '', kernel: '' });
+  osStore.upsertOs(vm('vc-site1', 4999), { os: 'CentOS Linux 7 (Core)', osId: 'centos', osVersion: '7', family: '', kernel: '' });   // 지워진 VM — 저장소에는 남아 있어도 보내지 않는다
   fakeReply = { status: 200, body: { ok: true } };
   const before = fakeGot.length;
   const r = await push.pushOsScanNow();
@@ -181,10 +185,12 @@ test('E5 엣지 push(가짜 중앙) — gzip · 300개 청크 · 청크 0 에 �
   assert.ok(one.vmId && one.vcenterId && one.os && Number.isFinite(one.at));
   assert.equal(one.vmName, undefined); assert.equal(one.host, undefined);
   const total = sent.reduce((a, g) => a + g.body.records.length, 0);
-  assert.equal(total, osStore.guestRecordsAll().length);
+  assert.ok(total >= 301); assert.equal(total, osStore.guestRecordsAll(store.get()).length);
+  assert.equal(osStore.guestRecordsAll().length - total, 1, '보내지 않은 것은 지워진 VM 하나 — 저장소에서 지우지는 않는다');
+  assert.ok(!sent.some((g) => g.body.records.some((x) => x.vmId === 'vc-site1:vm-4999')), '지워진 VM 의 결과를 보냈다');
   // 바뀐 것이 없으면 틱은 보내지 않는다 · 바뀌면 보낸다
   assert.equal(push.osScanPushTick(), null);
-  osStore.upsertOs(vm('vc-site1', 5000), { os: 'Rocky Linux 9.5', osId: 'rocky', osVersion: '9.5', family: '', kernel: '' });
+  osStore.upsertOs(late, { os: 'Rocky Linux 9.5', osId: 'rocky', osVersion: '9.5', family: '', kernel: '' });
   const p = push.osScanPushTick();
   assert.ok(p && typeof p.then === 'function', '바뀐 결과가 있는데 보내지 않았다');
   await p;
@@ -201,6 +207,7 @@ test('E5 엣지 push(가짜 중앙) — gzip · 300개 청크 · 청크 0 에 �
   assert.equal(r4.ok, true);
   assert.equal(fakeGot.length - n0, 1, '0건이면 상태 청크 하나');
   assert.ok(fakeGot.at(-1).body.status);
+  store.snapshot = snap0;
 });
 
 test('E6 보고 없는 엣지 — 위임 vCenter 의 인벤토리를 올리는 엣지(인벤토리 소유 · 대소문자 무시) 중 결과를 보낸 적 없는 곳 · 소유 엣지가 없는 위임 vCenter 는 따로 · direct 는 빼고', () => {

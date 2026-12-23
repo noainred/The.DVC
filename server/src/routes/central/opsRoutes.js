@@ -17,8 +17,7 @@ import { edgeConfigFor as svcStatusEdgeConfigFor, putEdgeReport as putSvcStatusE
 import { setLogQueryResult, takeLogQueries, vcenterOfReq } from '../../central/logQueries.js';
 import { setPingResults, takePingJobs } from '../../central/pingJobs.js';
 import { listCollectors as listCollectorsForLinks, registryLoadError as collectorsRegistryLoadError } from '../../collector/registry.js';
-import { config, currentVersion, loadVcenterConfig } from '../../config.js';
-import { fileMissing } from '../../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
+import { config, currentVersion, loadVcenterConfig, vcenterRegistryUnknown } from '../../config.js';
 import { instanceId } from '../../instanceId.js';
 import { ipToNum } from '../../ipam/ledger.js';
 import { specToRange } from '../../ipam/rangePolicies.js';
@@ -31,8 +30,6 @@ import { getDataSource as getDataSourceForVmClone } from '../../runtime-settings
 import { capStr } from '../../util/capStr.js';
 import { strOf } from '../../util/coercionTrap.js';
 import { listRegistry as listVcentersForLinks } from '../../vcenter/registry.js';
-import fs from 'node:fs';
-import path from 'node:path';
 import { codeOf503 } from '../../util/persistent503.js';
 import { fwdNamesForAgent } from '../admin/bmOsSuggest.js'; // v2.993: 스캔 배정에 정방향 DNS 이름(그 엣지 법인의 물리서버)
 // central.js 의 공용 판정 — 등록 때 인자로 받는다(import 하면 central.js ↔ 이 파일 순환이 생긴다 — archScan IMPORT_CYCLE_MAX)
@@ -82,10 +79,10 @@ function vmCloneAgentOnly(req, res) {
   return null;
 }
 
-/** vCenter 등록부·위임 인벤토리 → 실행 위치. 등록부 파일이 있는데 읽지 못했으면 null(빈 목록으로 답하지 않는다). */
+/** vCenter 등록부·위임 인벤토리 → 실행 위치. 등록부를 읽지 못했으면(읽기 오류 · 손상) null(빈 목록으로 답하지 않는다). */
 async function vmCloneTargets() {
   const cfg = loadVcenterConfig();
-  if (!cfg.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) return null;   // 134회차: 확인하지 못한 것(stat 실패 — existsSync 는 false)도 '있는데 못 읽음' 이다
+  if (vcenterRegistryUnknown(cfg)) return null;   // 134회차: 확인하지 못한 것(stat 실패)도 · 디버깅 4회차(재현): 손상되어 옮겨진 것도 '못 읽음' 이다 — '담당 0곳' 으로 답하면 엣지가 위임 잡을 멈춘다
   const { execTargets } = await import('../../vmclone/dispatch.js');
   return execTargets(cfg.vcenters || [], listInventory(), { mock: isMockModeForVmClone() });
 }

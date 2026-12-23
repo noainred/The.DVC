@@ -35,7 +35,8 @@ export const VAPP_UNREAD = '';
  *   ① 지금 읽은 제품(vm.gos.vapp) → 그것
  *   ② 지금 읽었고 없음(vm.gos 가 있고 읽기 거부가 아님 — 수집은 제품 정보를 늘 묻는다: guestDetail.gosPaths) → null
  *   ③ 그 밖(수집 전 · 읽기 거부 · REST 수집)은 저장소의 마지막 제품 정보 — 저장된 '없음'(NULL)이면 null
- *   ④ 저장 행도 없거나 저장소를 못 읽거나 저장 행도 '읽지 못함' → undefined(**모름** — 없음이 아니다)
+ *   ④ 저장 행도 없거나 저장소를 못 읽거나 저장 행도 '읽지 못함' → undefined(**모름** — 없음이 아니다).
+ *      지금 읽기가 거부된 VM 은 저장된 NULL 도 모름이다 — 3.123 까지는 거부도 NULL 로 적었고, 거부가 이어지는 동안은 그 칸을 고쳐 쓰지 않아 스스로 풀리지 않는다(디버깅 4회차)
  * @param {object|null} gos  스냅샷의 vm.gos(REST 로 받은 VM 은 null 로 넘긴다)
  * @param {(() => object|null|undefined)|null} [rowOf]  저장소 행 — 필요할 때만 부른다
  * @returns {{name:string|null, vendor:string|null, version:string|null}|null|undefined}
@@ -48,7 +49,7 @@ export function autoProductOf(gos, rowOf = null) {
   if (g && g.vappUnreadable !== true) return null;
   const r = typeof rowOf === 'function' ? rowOf() : null;
   if (!r) return undefined;
-  return of(r.vapp_name, r.vapp_vendor, r.vapp_version) || (r.vapp_name === VAPP_UNREAD ? undefined : null);
+  return of(r.vapp_name, r.vapp_vendor, r.vapp_version) || (r.vapp_name === VAPP_UNREAD || g ? undefined : null);   // 여기까지 온 g 는 읽기 거부뿐이다
 }
 
 /**

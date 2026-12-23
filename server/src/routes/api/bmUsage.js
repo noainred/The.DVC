@@ -195,7 +195,7 @@ export function scopeHostsUnread(h, allowed) {
     vcenters, withheld: inScope(h.withheld), expired: inScope(h.expired),
     dropped: Object.values(byVc).reduce((a, n) => a + n, 0), droppedByVc: byVc,
     since: Object.fromEntries(Object.entries(h.since || {}).filter(([id]) => allowed.has(id))),
-    withholdMaxMs: h.withholdMaxMs ?? null, scoped: true,
+    withholdMaxMs: h.withholdMaxMs ?? null, ...(h.registry ? { registry: h.registry } : {}), scoped: true,
   };
 }
 

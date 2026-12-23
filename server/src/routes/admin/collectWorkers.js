@@ -9,7 +9,7 @@
 import os from 'node:os';
 import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
-import { config, loadVcenterConfig } from '../../config.js';
+import { config, loadVcenterConfig, vcenterRegistryUnknown } from '../../config.js';
 import { adminOnly, fullScopeOnlyWith, requireSettingsOwner } from './shared.js';
 import { unreadMark } from '../settingsUnreadMark.js';
 import { vcenterWorkerStatus, requestVcenterRebalance, resumeVcenterWorker, versionHaltReason, PROBATION_MS } from '../../collectWorker/vcenterDispatch.js';
@@ -36,7 +36,7 @@ function registryList() {
         collectMode: vc.collectMode, enabled: vc.enabled, maintenance: !!vc.maintenance,
         // vCenter 별 수집 주기(고지연 vCenter 는 길게 잡는다) — '오래됨' 판정이 이 주기로 한다(전역 주기로 보면 정상인 vCenter 가 늦은 것으로 보인다).
         pollIntervalSec: Number.isFinite(Number(vc.pollIntervalSec)) && Number(vc.pollIntervalSec) > 0 ? Number(vc.pollIntervalSec) : null }));
-    return { list, unread: !!r?.readError };
+    return { list, unread: !!r?.readError || !!vcenterRegistryUnknown(r) };   // 손상된 등록부도 '등록 없음' 이 아니다(공용 판정)
   } catch { return { list: [], unread: true }; }
 }
 

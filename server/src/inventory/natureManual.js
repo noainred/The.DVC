@@ -158,7 +158,10 @@ export function natureFileState() { const { map: _m, ...rest } = natureState(); 
  */
 export function natureGenKey() {
   if (osOnEdge()) return `e${edgeSig()}`;   // 엣지 — 지정 파일의 있음 · 건수만(감시기를 타지 않는다)
-  const g = _file.generation(); return `n${g}${_file.unreadable() ? 'u' : ''}${_file.corrupt() ? 'c' : ''}${_file.corruptInPlace() ? 'p' : ''}`;
+  const g = _file.generation();
+  // 손상 — **어느** 보존 파일인지도(디버깅 4회차: 손상 → 또 손상은 내용이 둘 다 '없음' 이라 세대가 그대로다. 화면들이 첫 보존 파일의 이름을 다음 스냅샷까지 말해 옛 파일을 고치게 했다)
+  const c = _file.corrupt() ? `c${String(_file.corruptFile()?.name || '').split('.').pop()}` : '';
+  return `n${g}${_file.unreadable() ? 'u' : ''}${c}${_file.corruptInPlace() ? 'p' : ''}`;
 }
 
 let _map = null; let _mapGen = -1; let _mapUnreadable = false;
@@ -211,12 +214,12 @@ const EDGE_STATE_BASE = Object.freeze({ edge: true, map: EMPTY_MAP, gen: 0, unre
 export function natureFlagsOf(st, allowed = null) {
   // 엣지 — 쓰지 않는 파일이 있다는 것만(건수 · 읽을 수 없음). 판정 · 저장에 영향이 있다는 표지는 싣지 않는다(디버깅 2회차)
   if (st?.edge) return st.edgeFile ? { ...(st.edgeFile.count > 0 ? { natureEdgeIgnored: st.edgeFile.count } : {}), ...(st.edgeFile.count == null ? { natureEdgeFileUnreadable: true } : {}) } : {};
-  const c = issueCountsOf(st, allowed);
+  const c = issueCountsOf(st, allowed); const now = corruptNowOf(st, allowed);
   return {
     ...(st.unreadable ? { natureUnreadable: true, ...(st.neverRead ? { natureNeverRead: true } : {}) } : {}),
-    // 손상 — 그 뒤에 새로 정한 지정(범위 안 수)도 싣는다: 보존 파일의 이름을 되돌리면 지금 파일을 덮어 그 지정이 사라진다(디버깅 3회차)
+    // 손상 — 그 뒤에 새로 정한 지정도 싣는다: 보존 파일의 이름을 되돌리면 지금 파일을 덮어 그 지정이 사라진다(디버깅 3회차)
     ...(st.corrupt ? { natureCorrupt: true, ...(st.corruptFile ? { natureCorruptFile: st.corruptFile } : {}), ...(st.corruptInPlace ? { natureCorruptInPlace: true } : {}),
-      ...(natureCountOf(st, allowed) ? { natureCorruptNow: natureCountOf(st, allowed) } : {}) } : {}),
+      ...(now ? { natureCorruptNow: now } : {}), ...(allowed ? { natureCorruptShared: true } : {}) } : {}),
     ...(c.over ? { natureOverLimit: c.over } : {}),
     ...(c.dropped ? { natureDropped: c.dropped } : {}),
     ...(c.altered ? { natureAltered: c.altered } : {}),
@@ -230,6 +233,12 @@ export function natureCountOf(st, allowed = null) {
   let n = 0; for (const e of st.map.values()) if (allowed.has(e.vcenterId)) n += 1;
   return n;
 }
+/**
+ * 손상 뒤 지금 파일에 새로 정한 지정 수 — 범위 계정에는 범위 안만. 손상이 아니면 0.
+ *   디버깅 4회차(재현): 새 지정이 다른 범위에만 있으면 범위 관리자에게 '보존 파일을 되돌리면 지정이 돌아온다' 고만 했다 — 그대로 하면 그 지정이 덮인다. 그래서 범위 계정에는 이 수와 상관없이
+ *   **늘** 공유 표지(natureCorruptShared · 지정 목록은 corruptShared — '이 파일은 모든 범위의 지정을 함께 담는다')를 준다. '범위 밖에 새 지정이 있을 때만' 켜면 그 표지로 다른 법인에 지정이 있는지가 드러난다.
+ */
+export function corruptNowOf(st, allowed = null) { return st?.corrupt ? natureCountOf(st, allowed) : 0; }
 /**
  * 지정이 바뀌었는지 알아보는 번호(점검 카드 — '몇 번째 지정까지 반영한 수' ). 전체 범위에는 파일의 마지막 판, 범위 계정에는 **범위 안 지정의 가장 큰 판**만
  *   (디버깅 3회차: 파일의 마지막 판은 범위 밖 지정이 바뀔 때마다 올라 다른 법인의 움직임이 보였다). 모르면 null(엣지 · 한 번도 못 읽음 · 지정 없음).
@@ -265,7 +274,7 @@ const CORRUPT_IN_PLACE = Object.freeze({ ok: false, status: 503, code: 'natureUn
 const FULL = Object.freeze({ ok: false, status: 400, code: 'nature-full', reason: `성격 지정은 ${NATURE_MAX}건까지입니다.` });
 const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', reason: `지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있어 저장하지 않습니다(넘친 ${_overLimit}건이 지워지지 않게) — 파일을 줄인 뒤 다시 시도하세요.` });
 const DROPPED = () => ({ ok: false, status: 409, code: 'nature-dropped-items', reason: `지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있어 저장하지 않습니다(저장하면 그 항목이 지워지므로) — 파일을 고치세요.` });
-const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
+const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 ${n}대의 지정이 바뀌었습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });   // 누가 바꿨는지 단정하지 않는다(응답을 잃은 자기 저장과도 부딪친다 · 디버깅 4회차)
 // 판으로 받을 수 있는 값만(vmNature.natureRevNum — 0 · 소수 · 2^52 이상은 어떤 판과도 맞을 수 없어 '그 사이 다른 사람이 바꿨습니다' 라는 거짓 충돌로 답했다 · 디버깅 1회차)
 const isRevLike = (v) => v === null || natureRevNum(v) != null;
 /**

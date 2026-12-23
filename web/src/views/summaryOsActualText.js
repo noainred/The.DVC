@@ -1,6 +1,7 @@
 // views/summaryOsActualText.js — Summary '실제 설치 OS' 합계 카드(실제 OS 4단계 · 시안 docs/design/real-os/Main.dc.html · 컨펌 2026-12-01)의 순수 글 · 묶음.
 // 판정은 서버(inventory/osActual.js)가 한다 — 여기는 응답을 줄 · 막대 · 칸 글로 바꿀 뿐이다(사유 글은 realOsProbeText.REASON_TEXT 한 벌).
-import { REASON_TEXT, lifeBadges } from './tools/realOsProbeText.js';
+import { REASON_TEXT, LIFE_SHORT, lifeBadges } from './tools/realOsProbeText.js';
+import { josa } from './tools/svcTree/svcSetText.js';   // 은 · 는(수 뒤) — 조사 판정 한 벌
 import { numOrNull } from '../numOrNull.js';
 import { reviewAfterText } from './tools/guestOsActualText.js';   // v3.80 기한 글 한 벌(지정 목록과 같은 말)
 
@@ -54,17 +55,24 @@ export function sourceLine(d) {
 }
 
 /**
- * 지원 상태 요약 4칸(시안 — 일반 VM 기준 · 어플라이언스는 따로). 칸 글은 대수와 종류 · 버전 상위.
- * @returns {{ key:string, title:string, count:number|null, tone:string, detail:string }[]}
+ * 지원 상태 요약 4칸(시안 real-os-nature ③ — 앞 시안 real-os ① 의 네 칸을 다시 그린 것이라 이쪽을 따른다). 경고 세 칸의 글은 '가장 많은 것 하나 · 그 밖 N'(합 = 칸의 수),
+ *   넷째 칸은 '자동 판정 · 수동 지정'. 디버깅 4회차: 이름을 여섯까지 늘어놓고 나머지를 말하지 않아, 적힌 수를 더해도 칸의 수가 되지 않았다(12-01 실측 분포 951 ↔ 940).
+ *   hint — 마우스를 올리면 보이는 설명(시안에 없는 말이라 화면 글로는 두지 않는다).
+ * @returns {{ key:string, title:string, count:number|null, tone:string|null, detail:string, hint?:string }[]}
  */
 export function supportCards(d) {
   const s = d?.support || {};
-  const top = (k) => (Array.isArray(s.top?.[k]) ? s.top[k].map((x) => `${x.name} ${n(x.count)}`).join(' · ') : '');
+  const warn = (key, tone, hint) => {
+    const count = numOrNull(s[key]);
+    const first = Array.isArray(s.top?.[key]) ? s.top[key][0] : null;
+    const rest = first && count != null ? count - num(first.count) : 0;
+    return { key, title: LIFE_SHORT[key], count, tone, detail: first ? `${first.name} ${n(first.count)}${rest > 0 ? ` · 그\u00a0밖\u00a0${n(rest)}` : ''}` : count === 0 ? '없음' : '—', ...(hint ? { hint } : {}) };
+  };
   return [
-    { key: 'ended', title: '지원 종료', count: numOrNull(s.ended), tone: 'red', detail: top('ended') || '없음' },
-    { key: 'standardEnded', title: '표준 지원 종료 · 유료 연장 별도', count: numOrNull(s.standardEnded), tone: 'amber', detail: top('standardEnded') || 'ESM · ESU · LTSS · ELS 가입 여부는 이 화면에서 알 수 없음' },
-    { key: 'notLatestMinor', title: '최신 마이너 · 서비스 팩 아님', count: numOrNull(s.notLatestMinor), tone: 'amber', detail: top('notLatestMinor') || '없음' },
-    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s), manual: numOrNull(s.manual?.appliance) },
+    warn('ended', 'red'),
+    warn('standardEnded', 'amber', '유료 연장(ESM · ESU · LTSS · ELS 등) 가입 여부는 이 화면에서 알 수 없습니다'),
+    warn('notLatestMinor', 'amber'),
+    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: null, detail: applianceDetail(s), manual: numOrNull(s.manual?.appliance) },
   ];
 }
 /** 지원 상태 줄의 설명(시안 real-os-nature ③ '· 수동 지정을 반영한 수'). 법인 엣지(지정은 중앙에서만) · 지정 파일을 한 번도 못 읽은 동안은 반영하지 않은 수라 그 말을 뺀다(디버깅 3회차). */
@@ -182,17 +190,17 @@ export function totalConfigDiff(classify) {
 /**
  * 종류 행의 지원 상태 배지(일반 VM) + 어플라이언스 수 — lifeBadges 한 벌.
  *   수동 지정(시안 real-os-nature ③ 종류 표): 어플라이언스 배지 뒤 '· 수동 2'(note) · 일반 VM 으로 지정은 kindManualNote(이 표는 어플라이언스가 같은 칸의 배지라
- *   시안의 '왼쪽에' 대신 '지원 상태 수에 포함' — 사용자 승인 2026-12-23).
+ *   시안의 '왼쪽에' 대신 '지원 상태 수에 포함' — 사용자가 고른 글 '일반 VM 으로 지정 N 은 지원 상태 수에 포함' 그대로 · 2026-12-23).
  */
 export function kindBadges(o) {
-  const b = lifeBadges(o?.status);
+  const b = lifeBadges(o?.status, LIFE_SHORT);
   const ma = num(o?.manual?.appliance);
   if (num(o?.appliance) > 0) b.push({ key: 'appliance', text: '어플라이언스', count: num(o.appliance), tone: 'gray', ...(ma > 0 ? { note: `· 수동 ${n(ma)}` } : {}) });
   return b;
 }
 export function kindManualNote(o) {
   const g = num(o?.manual?.general);
-  return g > 0 ? `일반 VM 으로 지정 ${n(g)}대는 지원 상태 수에 포함` : '';
+  return g > 0 ? `일반 VM 으로 지정 ${n(g)} ${josa(n(g), '은', '는')} 지원 상태 수에 포함` : '';
 }
 
 /** '확인 안 됨' 행의 설정값 참고 — 'CentOS 약 1,150 · Ubuntu 약 550 · …'(vCenter 설정값 — 실제 OS 가 아니다). 상위 5 + 그 밖.

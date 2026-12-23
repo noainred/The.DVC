@@ -43,3 +43,10 @@
   설치 패키지 조건 문구 `INSTALLER_RULE_TEXT` 는 웹 `installerVersionText.js` 에 같은 글자가 한 벌 더 있다(시험이 대조) — 지정 경로를 못 쓰면 `INSTALLER_PATH_REFUSED_TEXT`('경로를 지정하세요' 가 아니다).
   문구는 판정보다 좁으면 안 된다(운영 반증 6회차 nit 2 — 시험이 `INSTALLER_RE` 의 OS 표지 · 기본 `PACKAGE_DIR` · 링크 이름 조건을 대조): 이름 규칙 el9 · cent9 · 링크는 **링크 이름과 실파일 모두** · 자동 선택은 폴더 맨 위만.
   `resolveInstaller` 는 글자가 아닌 참값 지정 경로를 거절(null)한다 — 예전에는 `path.basename` TypeError(같은 회차 범위 밖 관찰).
+
+# 재배포가 엣지 설정 파일을 바꾸는 방식(`deploy.js writeGpuGuestConfig` · `replaceConfigFile`) — __VER__
+
+- 도는 엣지의 `vcenters.json` · `gpu-guest.json` 을 **제자리에서 덮어쓰지 않는다** — 800ms 회선에서 SFTP 가 쓰는 동안 엣지 포탈이 반쯤 쓴 파일을 읽어 손상으로 옮겼고(12번 가운데 2번 재현) 배포는 성공으로 보고됐다.
+  같은 폴더의 임시 파일(0600) → 소유자 → `mv -f`. 소유자를 못 바꾸면 바꾸지 않는다(서비스 계정이 못 읽는 파일이 된다).
+- **못 읽은 파일 · 형식이 깨진 파일 위에는 쓰지 않는다**(SFTP '없음'(code 2)만 새로 만든다) — 두 파일을 모두 읽은 뒤에 쓴다. 까닭은 배포 결과의 `gpuGuest.reason` 으로 화면에 보인다. 파일 조각은 싣지 않는다.
+- 남은 한계: 그 엣지의 등록부가 이미 `.corrupt.*` 로 옮겨진 뒤면 '없음' 이라 이 vCenter 하나로 새로 쓴다 · 읽고 바꾸는 사이에 엣지가 쓴 것은 덮는다. 회귀 `test/edgeDeployRegistryDbg4.test.js`.

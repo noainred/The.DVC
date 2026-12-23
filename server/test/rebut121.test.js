@@ -385,6 +385,6 @@ test('스윕: 수집 로더는 existsSync 로 후보 유무를 가르지 않는�
   const sv = nsx.slice(nsx.indexOf('function saveRegistry(list)'), nsx.indexOf('export function redact'));
   assert.ok(sv.indexOf('atomicWriteFileSync(') >= 0 && sv.indexOf('_lastGood = structuredClone(list)') > sv.indexOf('atomicWriteFileSync('), '쓰기 성공 뒤에 마지막 목록을 맞춘다');
   const mon = stripComments(fs.readFileSync(path.join(SRC, 'ping', 'monitor.js'), 'utf8'));
-  assert.match(mon, /const vcUnknown = !!\(vcCfg\.readError && !vcCfg\.file\);/);
+  assert.match(mon, /const vcUnknown = vcenterRegistryUnknown\(vcCfg\);/);   // 디버깅 4회차: 읽기 오류만 보던 식 → 손상도 함께 보는 공용 판정(config.js)
   assert.match(mon, /if \(!vcUnknown\) syncVcPortTargets\(/);
 });

@@ -1,6 +1,7 @@
 // 클러스터 HA·DRS 구성 갱신(v2.701 — A6). 인벤토리 수집 한 주기 안에서 오래된 클러스터부터 상한만큼.
 // 캐시는 인메모리이고 클러스터 전용이다(다른 캐시의 prune 이 지우지 않게). 실패는 격리한다(인벤토리 수집은 성공).
 // configurationEx 는 VM 별 재정의(dasVmConfig·drsVmConfig)를 함께 실어 큰 클러스터에서 응답이 커진다 — 5개씩 나눠 읽는다.
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 갱신 주기 · 쉼 판정 — 시계가 뒤로 가도 그 차만큼 기다리지 않는다(공용 하나)
 import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { CLUSTER_CFG_PATHS, parseClusterCfgProps } from './parse.js';
@@ -35,7 +36,7 @@ export async function refreshClusterCfg(c, vcId, clusterRefs, { now = Date.now()
   _retry.prune(vcId, live);
   const st = _status.get(vcId) || {};
   if (st.backoffUntil > now) return { skipped: 'backoff' };
-  const due = clusterRefs.filter((r) => !_retry.resting(vcId, r, now)).map((r) => [r, m.get(r)?.at || 0]).filter(([, at]) => !at || now - at >= settings.clusterCfgRefreshMs)
+  const due = clusterRefs.filter((r) => !_retry.resting(vcId, r, now)).map((r) => [r, m.get(r)?.at || 0]).filter(([, at]) => !at || !inRetryWindow(now, at + settings.clusterCfgRefreshMs, settings.clusterCfgRefreshMs))
     .sort((a, b) => a[1] - b[1]).slice(0, settings.clusterCfgPerCycle).map((x) => x[0]);
   if (!due.length) return { due: 0 };
   const end = Date.now() + budgetMs;

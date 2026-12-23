@@ -4074,8 +4074,8 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
   F6 `cvpConfigPull runEndpointRequests` — 대기열을 비운 뒤 결과 push(고RTT 수 초)를 기다리는 동안 온 'EndpointLocation 지금 조회' 요청이 '실행 중' 에 붙기만 하고 처리되지 않았다
   (중앙은 내려보낼 때 지우므로 다시 오지 않는다 — 모듈 목 재현). push 뒤 대기열 재확인 · 확인과 비우기 사이 await 없음(storage '지금 수집' 과 같은 규칙) ·
   개선 I1 `linkCheckWorker` 가 중앙이 내린 주기 · 동시성을 엣지에서도 자른다(중앙 저장 범위 1분~6시간 · 1~32). 변이 13/13.
-  **남긴 것**: ① `fleetPush` — vcenters.json 이 손상 · 읽기 오류면 `loadVcenterConfig` 가 빈 목록이라 '호스트 못 읽은 vCenter' 보류가 빈 목록으로 통과 → ESXi 를 받치는 iDRAC 이
-  베어메탈로 둔갑해 중앙에 올라갈 수 있다(추정 — config.js 가 읽기 오류를 구분하지 않음 · 범위 밖 공용) ② `veeam/registry.js applyPulledServers` 가 `db.servers` 를 persist 전에 바꾼다 — 저장 실패 뒤
+  **남긴 것**: ① ~~`fleetPush` — vcenters.json 이 손상 · 읽기 오류면 '호스트 못 읽은 vCenter' 보류가 빈 목록으로 통과 → ESXi 를 받치는 iDRAC 이 베어메탈로 둔갑해 중앙에 올라간다~~ →
+  **고침**(읽기 오류는 118회차 · 손상과 보존본만 남은 상태는 __VER__ — 재현한 결함이었다. 공용 판정 `config.js vcenterRegistryUnknown` · 회귀 `vcRegistryUnknownDbg4`) ② `veeam/registry.js applyPulledServers` 가 `db.servers` 를 persist 전에 바꾼다 — 저장 실패 뒤
   다음 pull 의 removed · moved 가 비어 빠진 서버의 결과 · 인증 정지가 남을 수 있다(추정 · veeam 도메인) ③ 옛 워커 · pull 약 15곳이 중앙 응답을 상한 없는 `res.json()` 으로 읽는다(형제는 `readJsonCapped`) ·
   결정 필요: 배포 대상 등록부 **손상**(파싱 실패) 때도 쓰기를 거절할지(registryCore 결정 78 ① 과 맞출지) · `GET /agent-deploy/targets` 가 `deployTargetsLoadError()` 를 실어 화면이 '읽기 오류' 를 말하게(routes/admin/deployLlm.js — 제안).
   깊이 보지 못한 곳: focusMonWorker · bareosOpWorker · veeamRunWorker(도메인 회차가 본 곳 — 가볍게) · deploy.js SSH 명령 조립(검증 존재만 확인) · deployCsv · deployText 파서 · svcmon · curUser · vmSeries · gpuGuest push 세부 · pduConfigPull 세부.
@@ -4372,7 +4372,8 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
   에이전트가 패널까지 들어가지 못한 곳은 2차에서 다시 본다(로그인 실패 감시 · 게스트 파티션 · Bareos 번들 · VM 내보내기 저장값 · EM 매핑 · 삭제 거절 · vCenter 관리).
 - **남긴 것(다음 점검 후보)**: 분류표 `settingsUnreadSweep112` out 21개(97 · 103 · 116회차 등록부 · 설정 — 화면 미대조 · 표본 2 중 1 이 결함이었다) · left 6 · `postJson` 409 호출부 전수 · upgrade 화면 ·
   `restoreSweep114` 의 '그대로' 194개 중 이름으로만 분류한 약 170개 · OPEN 5(본인 OTP 저장인데 복원이 옛 승인값으로 — bm-storage · bm-onboard-edge 키 묶음 · bareos-rehearsal · veeam-backup-run · focusmon-audit-settings) ·
-  `loadVcenterConfig` 77호출 중 '기동 때부터 못 읽음' 을 보는 곳은 store · fleetPush 둘뿐(`linkcheck/settingsLinks` · `settingsStatus` 는 0건 · 정상으로 읽는다 — 추정) · runtime.json **손상**(보존본으로 옮긴 뒤 env 기본값 — 읽기 오류와 같은 위험 · 결정 필요) ·
+  ~~`loadVcenterConfig` 77호출 중 '기동 때부터 못 읽음' 을 보는 곳은 store · fleetPush 둘뿐~~(**고침** __VER__ — 지우기 · 멈춤 · 보내기로 이어지는 21곳이 공용 판정 하나를 쓴다. 쓰지 않는 곳은 까닭과 함께 `vcRegistryUnknownDbg4` 의 표에 있다 ·
+  `linkcheck/settingsLinks` · `settingsStatus` 는 등록부 표지를 이미 본다 — 읽기 오류 · 손상 · 보존본만 남음에서 건수를 싣지 않음을 실제로 불러 확인) · runtime.json **손상**(보존본으로 옮긴 뒤 env 기본값 — 읽기 오류와 같은 위험 · 결정 필요) ·
   bareos 재해 복구 상태를 못 읽는 동안 중복 복원 가드(115 D3 — 추정) · `metrics/sampler` 적재 실패를 삼키고 lastRun 을 세움(111) · NSX 폴러 매니저당 전체 시한 없음 · Ollama 설치 시한(116) · 공용 유틸 약 40개는 훑기만(108 —
   `registryCore` · `jsonFileLoad` · `userDocWriter` · `scanJournal` 동시 쓰기 · 실패 주입 안 함) · pyportal slowloris(117 D1 — 재현 · 출발지별 동시 연결 상한 필요) · pyportal `note_success` 의 전역 실패 카운터 초기화 · `static/app.js` 미독 ·
   설치: `--prefix /home/…` ↔ 유닛 `ProtectHome=true`(109 E-1 — systemd 없어 미재현) · `install-service.ps1` 의 `2>$null`(Windows 미확인) · 릴리스 경로(`update-versions.mjs` latest 하향 방지 · release.yml prune 순서 — 고치지 않고 보고만) ·
@@ -4477,7 +4478,8 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
   store 가 수집 캐시(lastGood) · 위임 인벤토리를 지우고 스냅샷 0개(재현) → 마지막으로 읽은 원문(한 곳 — 두 로더가 맞춘다) + `readError` · 마지막 원문이 없으면 store 는 주기를 건너뛴다. F4 `vcenter/order.js` 같은 꼴(빈 순서 영구 캐시).
   결정(84회차 남긴 것 ①): fleetPush 는 vCenter 등록부를 못 읽고 마지막 목록도 없으면 보내지 않는다. 반증: `openSecretsDeep` 은 던지지 않는다(키 없음 = '' · 파일 유지 · 저장 거절은 secretVault 가 한다).
   **정정**: '67곳이 loadRegistry()' 는 다른 등록부까지 센 수 — vCenter 는 16파일이고 수집 경로는 `loadVcenterConfig`. 변이 26/26.
-  **남긴 것**: ① linkcheck/settingsLinks · settingsStatus 는 기동 때부터 못 읽은 등록부를 '0건 · 정상' 으로 읽는다(추정) ② loadVcenterConfig 77호출 중 기동 때부터 못 읽음(빈 목록 + readError)을 보는 곳은 store · fleetPush 둘뿐
+  **남긴 것**: ① ~~linkcheck/settingsLinks · settingsStatus 는 기동 때부터 못 읽은 등록부를 '0건 · 정상' 으로 읽는다(추정)~~ — 아니다(__VER__ 확인: 읽기 오류 · 손상 · 보존본만 남음 모두 '못 읽음' · 건수 없음)
+  ② ~~loadVcenterConfig 77호출 중 기동 때부터 못 읽음(빈 목록 + readError)을 보는 곳은 store · fleetPush 둘뿐~~ → **고침** __VER__(공용 판정 `vcenterRegistryUnknown`)
   ③ 주 후보를 못 읽으면 레거시 후보(앱 폴더의 옛 vcenters.json)로 넘어가는 예전 동작 ④ settingsUnreadSweep112 분류표에 nsx · vcenter 3줄 ⑤ 캐시(mtime)는 넣지 않았다(호출부가 목록을 고쳐 쓴다).
 
 ## 전체 점검 이어서 — 119~131회차(2026-11-18 · 같은 요청 '전체 소스 분석해서 버그, 보안 취약점패치, 잔여작업 등 수행 · 버그가 없을때까지 · 최대 30회' 의 두 번째 묶음 · 표준 검증 · 3영역 + 반증 1 병행 · 결정은 권장안대로 · v3.18.12)

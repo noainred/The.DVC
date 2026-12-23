@@ -71,6 +71,16 @@ const WIN10_BUILD = Object.freeze({
 const WIN11_BUILD = Object.freeze({ 22000: '21H2', 22621: '22H2', 22631: '23H2', 26100: '24H2', 26200: '25H2', 26300: '26H2', 28000: '26H1' });
 // LTSC · LTSB 채널은 기능 업데이트 판이 아니라 채널 이름으로 지원 기한이 정해진다.
 const WIN_LTSC_BUILD = Object.freeze({ 10240: 'LTSB 2015', 14393: 'LTSB 2016', 17763: 'LTSC 2019', 19044: 'LTSC 2021', 26100: 'LTSC 2024' });
+/** 같은 빌드를 함께 쓰는 LTSC 와 일반 판('windows-10|LTSC 2019' → 'windows-10|1809') — 위 표에서 만든다. */
+const WIN_LTSC_TWIN = new Map(Object.entries(WIN_LTSC_BUILD).map(([b, name]) => { const w11 = Number(b) >= 22000; const k = w11 ? 'windows-11' : 'windows-10'; return [`${k}|${name}`, `${k}|${(w11 ? WIN11_BUILD : WIN10_BUILD)[b]}`]; }));
+/**
+ * 두 판정 열쇠(labelOfIdentity)가 **같은 빌드**의 LTSC 와 일반 판인가 — Tools 의 이름 표에는 'LTSC' 글자가 없어 같은 VM 을 게스트 조회는 LTSC 2021, Tools 는 21H2 라 한다.
+ *   출처가 다른 두 판정이 이만큼만 다르면 OS 가 바뀐 것이 아니다(natureView.osChangeOf — 디버깅 4회차).
+ */
+export function sameBuildLtsc(a, b) {
+  const k = (l) => String(l ?? '').split('|').slice(0, 2).join('|'); const x = k(a); const y = k(b);
+  return WIN_LTSC_TWIN.get(x) === y || WIN_LTSC_TWIN.get(y) === x;
+}
 // 옛 클라이언트(빌드 → 판). 이름이 이 판을 말하면 그것으로(빌드가 없을 때).
 const WIN_LEGACY_BUILD = Object.freeze({ 2600: 'XP', 3790: 'XP', 6000: 'Vista', 6001: 'Vista', 6002: 'Vista', 7600: '7', 7601: '7', 9200: '8', 9600: '8.1' });   // 3790 = XP x64(서버 분기가 먼저라 Server 2003 과 섞이지 않는다)
 const WIN_LEGACY_NAME = Object.freeze([['windows xp', 'XP'], ['windows vista', 'Vista'], ['windows 7', '7'], ['windows 8.1', '8.1'], ['windows 8', '8']]);

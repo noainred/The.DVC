@@ -34,11 +34,9 @@ import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리�
 import { inRetryWindow } from '../util/jsonFileRead.js';
 import { safeLoadText } from '../util/atomicWrite.js'; // v2.744(회귀 검토 리드): 설정 파일 손상 사유도 요약(원문 = 파일 조각)
 import { Router } from 'express';
-import fs from 'node:fs';   // v2.793: VM 백업 위임 — 등록부 파일 존재 확인(읽지 못함 ≠ 비어 있음)
 import path from 'node:path';
 import { getDataSource as getDataSourceForVmClone } from '../runtime-settings.js';
-import { config, loadVcenterConfig, currentVersion, clampIntervalMs, vcenterConfigGeneration } from '../config.js';
-import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
+import { config, loadVcenterConfig, currentVersion, clampIntervalMs, vcenterConfigGeneration, vcenterRegistryUnknown } from '../config.js';
 import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
 import { tokenMatches } from '../util/secureCompare.js';
@@ -479,15 +477,10 @@ function vcCollectModes() {
     // 96회차(95회차 추정 ③ 반증): loadVcenterConfig 는 파일이 있는데 못 읽으면(읽기 오류 · 손상 · 복호 실패) 던지지 않고 빈 목록을 준다 — 위 map 은 null 이
     //   아니라 **빈 Map** 이라 '판정하지 않음' 이 아니라 모든 id 가 등록 밖(거부)이 된다. 수신 거부 자체는 안전측이지만 사유가 '등록되지 않은 vCenter' 로
     //   틀리게 남는다 — 그 사실을 따로 기록한다(gpu-guest-data 는 503 registryUnreadable 로 답한다). 반환 모양은 그대로(다른 수신은 예전처럼 거부).
-    const f = path.join(config.configDir, 'vcenters.json');
-    if (!cfg.file && !fileMissing(f)) {   // 134회차: 확인하지 못한 것(stat 실패 — existsSync 는 false)도 '있는데 못 읽음' 이다
-      // 읽기 단계 실패(EACCES · EIO · EISDIR)인지 형식 · 복호 실패인지만 가른다(원문 · 파일 조각은 싣지 않는다 — 조치가 다르다).
-      let sysCode = null;
-      try { fs.readFileSync(f); } catch (e) { sysCode = typeof e?.code === 'string' && /^E[A-Z]{2,15}$/.test(e.code) ? e.code : 'EIO'; }
-      unreadable = sysCode
-        ? { at: now, readError: true, reason: `${sysCode}: vcenters.json 을 읽지 못했습니다` }
-        : { at: now, reason: 'vcenters.json 을 해석하지 못했습니다(형식 · 복호 — 중앙 콘솔의 [config] 줄)' };
-    }
+    // 134회차: 확인하지 못한 것(stat 실패)도 '못 읽음' 이다 · 디버깅 4회차(재현): 손상되어 보존본으로 옮겨진 뒤에는 '파일 없음' 으로 보고 200 으로 받아 버렸다 — 공용 판정 하나로 본다.
+    //   읽기 오류(권한 · 디스크)와 손상은 조치가 달라 code · sysCode 로 가른다(원문 · 파일 조각은 싣지 않는다).
+    const why = vcenterRegistryUnknown(cfg);
+    if (why) unreadable = { at: now, ...(why.code === 'read-error' ? { readError: true } : {}), code: why.code, sysCode: why.sysCode, reason: `vcenters.json — ${why.text}` };
   } catch { map = null; corp = null; }
   _vcModes = { at: now, gen: vcenterConfigGeneration(), map, unreadable, prep, corp };
   return map;
