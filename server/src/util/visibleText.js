@@ -8,12 +8,17 @@
 const INVISIBLE = /[\p{Cf}\p{Cc}\p{M}\p{Z}\s\u115F\u1160\u3164\uFFA0\u2800]/gu;
 const SEEN = /[\p{L}\p{N}\p{P}\p{S}]/u;
 // 사람이 적는 한 줄 글에 들어올 까닭이 없는 제어 문자(Cc — NUL · ESC · 줄바꿈 포함). 탭도 막는다(감사 한 줄 · CSV 한 칸).
-const CONTROL = /\p{Cc}/u;
+//   글자 방향 제어(U+061C · U+200E · U+200F · U+202A–202E · U+2066–2069)도 막는다 — 닫히지 않은 RLO 한 글자가 감사 화면 그 줄의 뒷부분(건수 · 사유)을
+//   뒤집어 보였다(디버깅 2회차 · 저장소 선례 bmusage/snapshot/reason.js v2.923 · docs/rules/security-api.md '양방향 제어').
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const CONTROL = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 
 /** 보이는 글자(문자 · 숫자 · 문장 부호 · 기호)가 하나 이상 있는가. 글자가 아니면 false. */
 export function hasVisibleText(s) {
   if (typeof s !== 'string' || !s) return false;
   return SEEN.test(s.replace(INVISIBLE, ''));
 }
-/** 제어 문자(Cc)가 섞였는가. 글자가 아니면 false. */
+/** 제어 문자(Cc) · 글자 방향 제어 문자가 섞였는가. 글자가 아니면 false. */
 export function hasControlChar(s) { return typeof s === 'string' && CONTROL.test(s); }
+/** 글자 방향 제어 문자를 지운다(손으로 고친 파일 · 수집한 이름을 감사 한 줄 · 화면에 넣기 전에). 글자가 아니면 그대로. */
+export function stripBidi(s) { return typeof s === 'string' ? s.replace(BIDI, '') : s; }

@@ -404,9 +404,10 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
       if (!(now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS)) continue;
       if (!ctx) {
         const idx = natureVmIndex(snap, restCollected);
-        let scope = null;
-        try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; }
-        ctx = { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, scope, restVc: idx.rest };
+        let scope = null;   // 첫 병합 전에는 '다 읽은 vCenter' 를 모른다(지정 목록과 같은 규칙)
+        if (!store.beforeFirstCollection()) { try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; } }
+        const mockVc = new Set((snap.vcenters || []).filter((v) => v && v.mock === true).map((v) => String(v.id)));
+        ctx = { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, scope, restVc: idx.rest, mockVc };
       }
       const pr = naturePresenceOf(e, { ...ctx, sameOf: () => natureSame.has(natureKey(String(e.vcenterId), e.uuid)) });
       if (!pr.why.some((w) => NATURE_CLEANUP_WHY.includes(w))) old += 1;
@@ -415,7 +416,8 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   }
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
-  return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
+  // 저장소를 못 열거나(latestOf 없음) 조회가 던진 VM 이 있으면(storeReadErrors — 디버깅 2회차) 같은 표지 — 기준점에 기대던 VM 이 조용히 '확인 안 됨' 으로 옮겨 가지 않게
+  return latestOf && !out.storeReadErrors ? out : { ...out, storeUnavailable: true, __noStore: true };
 }, { extraKey: scopeKey(req.user, store.get()), genKey: natureGenKey() }));   // 지정 세대(+ 못 읽음 · 손상) — 저장 즉시 반영
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로

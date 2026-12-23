@@ -25,7 +25,7 @@ import { samplingUnreadReasons } from '../metrics/sampler.js';
 import { createYielder } from '../util/timeSlice.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: OS 인벤토리 DB 는 WAL 체크포인트 워커 대상 — 정리 조각마다 쓰기 차례
-import { identifyOs, confidentId, differentOs } from './osIdentity.js';
+import { identifyOs, confidentId, differentOs, labelOfIdentity } from './osIdentity.js';
 import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, detailOfRow } from './osDb.js';
 import { pruneScopeOf, registryVcIds } from './osStore.js';
 
@@ -65,12 +65,7 @@ export function osSigOf(d) {
  * 판정 열쇠(이력에 적는 한 줄) — 판정 코어(identifyOs)로 읽은 **종류 · 버전 행 · 에디션**. 판정 코어가 모르는 종류는 보고된 이름 · 주.부 버전.
  * 포인트 · 빌드는 넣지 않는다: Windows 보고 이름에는 누적 업데이트 번호가 들어 있어('Build 17763.1879' — 실측) 매달 바뀐다.
  */
-export function idLabel(d) {
-  const id = identifyOs(d);
-  if (!id) return null;
-  if (!id.kind) return [`?${id.kindName || ''}`, `${id.major ?? ''}.${id.minor ?? ''}`, ''].join('|');
-  return [id.kind, id.version ?? '', id.edition ?? ''].join('|');
-}
+export function idLabel(d) { return labelOfIdentity(identifyOs(d)); }   // 열쇠 글은 osIdentity.labelOfIdentity 한 벌(지정 목록이 게스트 이력을 같은 글로 읽는다)
 
 // confidentId · differentOs 는 판정 코어 옆(osIdentity.js)으로 옮겼다(4단계 집계도 쓴다 — 판정 한 벌). 여기서는 다시 내보낸다.
 export { confidentId, differentOs };
@@ -427,6 +422,15 @@ export function osLatestByKey(vc, vkey) {
 export function osChangesByKey(vc, vkey, limit = 50) {
   const x = osDb(); if (!x) return undefined;
   return x.st.changeOfVm.all(String(vc), String(vkey), Math.max(1, Math.min(500, Math.trunc(limit) || 50)));
+}
+/**
+ * 한 열쇠의 변경 이력 가운데 since(ms) **뒤**의 것만(오래된 순) — 지정 목록 '지정한 뒤 OS 가 바뀜'(디버깅 2회차: 최근 50줄에서만 찾아 그보다 앞선 주 버전 변경이 묻혔다).
+ *   저장소를 못 열면 undefined(모름). 상한은 넉넉히(한 VM 의 OS 변경이 이만큼 쌓일 일은 없다 — 넘으면 앞쪽만 본다).
+ */
+export const OS_CHANGES_SINCE_MAX = 5000;
+export function osChangesSinceByKey(vc, vkey, since) {
+  const x = osDb(); if (!x) return undefined;
+  return x.st.changeOfVmSince.all(String(vc), String(vkey), Number(since) || 0, OS_CHANGES_SINCE_MAX);
 }
 /** 이 포탈이 엣지(중앙에 보고하는 법인 포탈)인가 — 기록기는 중앙에서만 돈다 · VM 성격 지정도 중앙에서만 받는다(v3.80 · 설계 §6). */
 export const osOnEdge = () => isEdge();

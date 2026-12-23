@@ -177,7 +177,8 @@ export default function Audit() {
                 <td><b>{e.user}</b></td>
                 {/* ⚠ `action` 이 빈 줄은 v2.568 이전 `logAudit(req, …)` 오용으로 **기록 자체가 소실**된 것이다.
                     빈칸으로 두면 화면 결함처럼 읽히므로 소실 사실을 말한다 — 값을 지어내지 않는다. */}
-                <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
+                {/* 공백 없는 긴 사유 · 대상 글도 칸 안에서 줄을 바꾼다(VM 성격 지정 디버깅 2회차: 200자 사유 한 줄로 표가 2,235px 로 늘어 결과 · 대상 칸이 밖으로 밀렸다) */}
+                <td style={{ whiteSpace: 'normal', minWidth: 260, overflowWrap: 'anywhere' }}>
                   {e.action
                     ? (/실패|거부/.test(e.action) ? <span className="badge red">{e.action}</span> : e.action)
                     : <span className="muted" title="이 줄은 작업 이름이 기록되지 않았습니다(v2.568 이전 기록 결함). 사용자·시각·IP 는 유효합니다.">작업 미기록</span>}

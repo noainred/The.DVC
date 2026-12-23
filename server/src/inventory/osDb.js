@@ -182,6 +182,7 @@ function prepare(db, stamped = true) {
     latestOfVc: db.prepare('SELECT * FROM vm_os_latest WHERE vc=?'),
     changeIns: db.prepare('INSERT INTO vm_os_change (vc, vkey, src, vm_id, vm_name, at, prev_at, from_text, to_text, from_label, to_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     changeOfVm: db.prepare('SELECT * FROM vm_os_change WHERE vc=? AND vkey=? ORDER BY at DESC, id DESC LIMIT ?'),
+    changeOfVmSince: db.prepare('SELECT * FROM vm_os_change WHERE vc=? AND vkey=? AND at>? ORDER BY at ASC, id ASC LIMIT ?'),   // 지정 목록 — 지정 뒤 변경(오래된 순)
     changeSince: db.prepare('SELECT * FROM vm_os_change WHERE at>=? ORDER BY at DESC, id DESC LIMIT ?'),
     changePrune: db.prepare('DELETE FROM vm_os_change WHERE rowid IN (SELECT rowid FROM vm_os_change WHERE at<? LIMIT ?)'),
     guestAll: db.prepare('SELECT * FROM vm_os_guest'),

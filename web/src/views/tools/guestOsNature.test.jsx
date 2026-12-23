@@ -47,11 +47,11 @@ describe('쓰기 결과 판정 — writeOutcome 한 벌(스냅샷 보류와 같�
 describe('성격 칸 · 고르기 · 보내는 본문', () => {
   it('수동 지정 표지 · 지정자 · 자동 판정 글', () => {
     expect(T.natureText({ nature: 'appliance', manual: 'appliance', product: { name: '보안 장비', manual: true }, manualBy: 'kim', manualAt: new Date(2026, 11, 4, 9).getTime() }))
-      .toEqual({ badge: '어플라이언스', text: '보안 장비', manual: true, sub: 'kim · 2026-12-04' });
+      .toEqual({ badge: '어플라이언스', text: '보안 장비', manual: true, sub: 'kim · 2026-12-04', subParts: ['kim · 2026-12-04'] });
     expect(T.natureText({ nature: 'appliance', manual: 'appliance', product: null, manualAt: new Date(2026, 11, 4, 9).getTime() }))
-      .toEqual({ badge: '어플라이언스', text: '제품 이름 없음', manual: true, sub: '2026-12-04' }, '관리자 판본이 아니면 지정자 없이 날짜만');
+      .toEqual({ badge: '어플라이언스', text: '제품 이름 없음', manual: true, sub: '2026-12-04', subParts: ['2026-12-04'] }, '관리자 판본이 아니면 지정자 없이 날짜만');
     expect(T.natureText({ nature: 'general', manual: 'general', auto: 'appliance', autoProduct: PROD, manualBy: 'kim', manualAt: new Date(2026, 11, 4, 9).getTime() }))
-      .toEqual({ badge: null, text: '일반 VM', manual: true, sub: '자동 판정은 어플라이언스(Acme Fancy Proxy 3.1) · kim · 2026-12-04' });
+      .toEqual({ badge: null, text: '일반 VM', manual: true, sub: '자동 판정은 어플라이언스(Acme Fancy Proxy 3.1) · kim · 2026-12-04', subParts: ['자동 판정은 어플라이언스(Acme Fancy Proxy 3.1)', 'kim · 2026-12-04'] });
     expect(T.natureText({ nature: 'system', manual: 'general', auto: 'appliance', manualAt: null }).badge).toBe('시스템 VM');
   });
   it('고를 수 없는 이유 — 고유 ID 없음 · 쓰기 범위 밖(서버가 같은 이유로 전부 거절)', () => {
@@ -150,7 +150,8 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/\(vm-nature-manual\.json\.corrupt\.\*\)/);
     expect(T.natureCorruptText({ natureCorrupt: true, natureCorruptFile: { name: 'x.corrupt.7', at: null } })).toMatch(/보존된 파일\(x\.corrupt\.7\)이/, '보존 때 시계가 틀림 — 날짜 없이 이름만(반증 E 6회차 U-3)');
     // 디버깅 1회차: 보존 파일이 남아 있는 동안 표지가 켜져 있다 — 새로 저장해도 풀리지 않으므로 그렇게 말하지 않는다
-    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/보존 파일을 확인한 뒤 지우면 이 알림이 사라집니다\.$/);
+    // 디버깅 2회차: 되살리는 길(보존 파일을 고쳐 원래 이름으로)을 말한다 — '다시 지정' 만 알리면 사유 · 지정자 · 날짜를 잃는다
+    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/보존 파일을 고쳐 원래 이름\(vm-nature-manual\.json\)으로 되돌리면 지정이 돌아오고, 필요 없으면 지우면 이 알림이 사라집니다\.$/);
     expect(T.natureCorruptText({ natureCorrupt: true })).not.toMatch(/새로 저장하면|지정 목록은 비어 있습니다/);
     // 항목 문제(상한 넘침 · 읽을 수 없거나 겹친 항목) — 네 화면 한 벌(반증 E 4회차 S-4 · S-5)
     expect(T.natureFileIssueText({ natureOverLimit: 2, natureDropped: 1 })).toEqual([

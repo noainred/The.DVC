@@ -13,8 +13,9 @@ import { WRAP_CELL } from './realOsProbeText.js';
 import { NameText } from './realOsCells.jsx';
 import { statusBadge, osCellText } from './guestOsActualText.js';
 import {
-  NATURE_CODES, NATURE_REFRESH_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureFileBanners, NATURE_EDGE_TEXT, NATURE_EDGE_EMPTY, natureListBlind, NATURE_BLIND_EMPTY,
+  NATURE_CODES, NATURE_REFRESH_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureFileBanners, NATURE_EDGE_TEXT, NATURE_EDGE_EMPTY, natureListBlind, NATURE_BLIND_EMPTY, NATURE_STORE_DOWN_TEXT,
 } from './guestOsActualText.js';
+import { useNatureWrites, publishNatureResult, clearNatureNotice } from './natureWrites.js';   // 쓰기 결과 알림 · 판 한 벌(디버깅 2회차 — 보기 전환 · 다시 마운트에도 남는다)
 import { hasVisibleText, hasControlChar } from '../../visibleText.js';   // 서버 util/visibleText.js 와 같은 판정(시험이 대조)
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -48,18 +49,29 @@ const RADIO = [
 ];
 
 /**
+ * 쓰기 결과를 알림 한 벌(natureWrites)에 싣는다 — 성공 · 목록을 다시 받는 결과(판이 바뀜 · 대상 없음 · 결과 모름)는 판을 올려 두 목록이 함께 다시 받고,
+ *   받지 않은 거절(400 · 403 · 503 …)은 사유를 싣는다(목록 표지가 옛것일 수 있는 거절만 판을 올린다 — 쓰기 범위 · 못 읽음 · 고유 ID · VM id 재사용).
+ * @returns {boolean} 목록이 옛것일 수 있는 결과인가(부르는 쪽이 고른 것을 비운다)
+ */
+function publishFailure(e, refusedSuffix = '') {
+  if (staleAfter(e)) { publishNatureResult({ ok: false, text: staleText(e) }); return true; }
+  const raw = String(e?.message || e);
+  publishNatureResult({ ok: false, refused: true, text: `${raw}${refusedSuffix && !/아무것도 바꾸지 않았/.test(raw) ? refusedSuffix : ''}` }, { bump: refreshAfter(e) });
+  return false;
+}
+
+/**
  * 시안 ① — 고른 VM 의 성격 지정 칸(목록 위에 펼친다 · 고른 줄을 가리지 않는다).
  * @param {{ rows:object[], limits:{batchMax:number, reasonMax:number, productMax:number}|null, unreadable:boolean, resync:boolean,
- *   onDone:(text:string)=>void, onStale:(text:string)=>void, onRefused?:(text:string)=>void, onCancel:()=>void }} p
+ *   onDone:()=>void, onCancel:()=>void }} p
  *   resync — 쓰기 뒤 목록을 다시 받는 중(옛 판으로 다시 보내지 않게 저장 단추를 잠근다)
- *   onRefused — 받지 않은 거절(칸 안에도 적는다 — 목록을 다시 받아 칸이 닫히면 부모가 대신 보인다 · 디버깅 1회차)
+ *   결과 글은 칸 안이 아니라 알림 한 벌(natureWrites — 목록 위)에 싣는다: 칸이 닫히거나 보기가 바뀌어도 사유가 남는다(디버깅 2회차 — 칸 안 글은 칸과 함께 사라졌다)
  */
-export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale, onRefused, onRefresh, onCancel, onSubmit }) {
+export function NaturePanel({ rows, limits, unreadable, resync, onDone, onCancel }) {
   const [nature, setNature] = useState(() => defaultNature(rows));
   const [product, setProduct] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
   const [pv, setPv] = useState({ state: 'idle', lead: '', tail: '' });
   const count = rows.length;
   const over = !!(limits && Number.isFinite(limits.batchMax) && count > limits.batchMax);
@@ -89,21 +101,15 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
   const noManual = nature === 'auto' && !cur.manual;
   const lock = busy || resync || unreadable || over || !count || reasonBad || productBad || noManual;
   const submit = async () => {
-    setBusy(true); setErr('');
-    if (onSubmit) onSubmit();   // 지난 결과 알림(위 알림 — 409 등)을 비운다 — 새 거절과 함께 두 글이 보였다(디버깅 반증 X-1)
+    setBusy(true);
+    clearNatureNotice();   // 지난 결과 알림을 비운다 — 새 결과와 두 글이 함께 보이지 않게(디버깅 반증 X-1)
     try {
       const d = await statusWrite(() => sendJsonStatus('/tools/guest-os/nature', 'PUT', natureBody(rows, nature, product, reason)), okShape, NATURE_CODES);
-      onDone(nature === 'auto' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대를 ${NATURE_TO[nature]} 지정했습니다.`);
+      publishNatureResult({ ok: true, text: nature === 'auto' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대를 ${NATURE_TO[nature]} 지정했습니다.` });
+      if (onDone) onDone();
     } catch (e) {
-      // 목록을 다시 받는 결과(판이 바뀜 · 대상 없음 · 결과 모름)는 위 알림 하나로 말한다 — 칸 안에도 서버 사유를 적어 같은 말이 두 번 보였다(디버깅 2026-12-08).
-      //   결과 모름은 원인(HTTP · 연결)을 덧붙인다. 받지 않은 거절(400 · 403 · 503 …)만 칸 안에 적는다(칸에서 고칠 것이므로)
-      if (staleAfter(e)) onStale(staleText(e));
-      else {
-        const text = String(e?.message || e);
-        setErr(text);
-        if (onRefused) onRefused(text);
-        if (refreshAfter(e) && onRefresh) onRefresh();
-      }
+      // 결과 모름은 원인(HTTP · 연결)을 덧붙이고, 받지 않은 거절은 서버 사유 그대로(칸 바로 위 알림 — 칸에서 고칠 것은 그대로 보인다)
+      publishFailure(e);
     } finally { setBusy(false); }
   };
   return (
@@ -137,7 +143,8 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
         </label>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px' }}>
-        <span style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'normal', minWidth: 0, flex: '1 1 320px' }}>
+        {/* 한글 낱말은 음절 사이에서 끊지 않는다(디버깅 2회차 — '어플라이언' ⏎ '스') */}
+        <span style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere', minWidth: 0, flex: '1 1 320px' }}>
           {pv.state === 'loading' ? <span className="muted">바뀌는 지원 상태 수를 계산하는 중…</span> : null}
           {pv.state === 'ok' && pv.lead ? <><b>{pv.lead}</b>{pv.tail ? ` — ${pv.tail}` : ''}<span className="muted"> (Summary 기준 · 범위 전체)</span></> : null}
           {pv.state === 'err' ? <span className="muted">바뀌는 수를 계산하지 못했습니다({pv.tail}){pv.canSave ? ' — 저장은 할 수 있습니다' : ''}</span> : null}
@@ -156,26 +163,29 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
           </button>
         </span>
       </div>
-      {err && <div className="banner warn" role="alert" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{err}</div>}
     </div>
   );
 }
 
 const pickable = (r, canWrite) => canWrite && r.writable;
 /** 시안 ② — 수동 지정 목록(‘수동 지정’ 칩). 지정 · 지금의 자동 판정 · 사유 · 지정자 · 상태(정상 · 다시 확인 · 정리 대상 · 확인 못 함). */
-export function NatureList({ scope, onChanged }) {
-  const [v, setV] = useState(0);
+export function NatureList({ scope }) {
   const [filter, setFilter] = useState('all');
   const [sel, setSel] = useState(() => new Set());
   const [busy, setBusy] = useState('');
   const [confirm, setConfirm] = useState(false);
-  const [msg, setMsg] = useState(null);
   const [last, setLast] = useState(null);
   const [showAll, setShowAll] = useState(false);
-  const { loading, data: fresh, error } = useTool('/tools/guest-os/nature', v ? { v } : {});
+  const [visible, setVisible] = useState(null);   // 표가 지금 그린 줄(정렬 · 상한 뒤 — STable onOrder) — '보이는 지정 모두 선택'(시안)
+  // 쓰기 판(natureWrites)을 조회 열쇠에 — VM 목록 · 이 목록 어디서 쓰든 함께 다시 받는다(디버깅 2회차: 저장 중 칩을 옮기면 새 지정 없이 남았다)
+  const nw = useNatureWrites();
+  const { loading, data: fresh, error } = useTool('/tools/guest-os/nature', nw.version ? { v: nw.version } : {});
   useEffect(() => { if (fresh) setLast(fresh); }, [fresh]);
   useEffect(() => { setSel(new Set()); setConfirm(false); }, [scope, filter]);
   const data = fresh || last;
+  // 이 판의 목록을 아직 받지 못함(쓰기 뒤 다시 받는 중) — 고르기 · 단추를 잠근다(옛 판으로 다시 보내 본인 첫 요청 때문에 '다른 사람이 바꿨습니다' 가 났다 · 디버깅 2회차).
+  //   다시 받기가 실패하면 풀린다(옛 판으로 보내도 서버가 409 로 막는다 — VM 목록과 같은 규칙)
+  const resync = !fresh && !error && !!last;
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox message={error} />;
   if (!data) return null;
@@ -187,23 +197,26 @@ export function NatureList({ scope, onChanged }) {
   const canWrite = !!data.canDesignate && !data.unreadable;
   const keyOf = (r) => `${r.vcenterId}\n${r.uuid}`;
   const chosen = rows.filter((r) => sel.has(keyOf(r)) && pickable(r, canWrite));
-  const allPick = rows.filter((r) => pickable(r, canWrite));
+  // '보이는 지정 모두 선택'(시안) — 표가 그린 줄만(300줄 상한 밖의 줄을 고르지 않는다 · 디버깅 2회차: 그리지 않은 줄까지 골랐다)
+  const shown = visible ? new Set(visible) : null;
+  const allPick = rows.filter((r) => pickable(r, canWrite) && (!shown || shown.has(keyOf(r))));
+  const batchMax = Number.isFinite(data.batchMax) && data.batchMax > 0 ? data.batchMax : null;
+  const over = batchMax != null && chosen.length > batchMax;   // 한 번에 바꿀 수 있는 수 — 서버 400 을 받기 전에 잠근다(VM 목록 지정 칸과 같은 판정)
   const toggle = (r) => setSel((s) => { const x = new Set(s); if (x.has(keyOf(r))) x.delete(keyOf(r)); else x.add(keyOf(r)); return x; });
-  const reload = () => setV((x) => x + 1);
   const run = async (kind) => {
-    setBusy(kind); setMsg(null);
+    setBusy(kind); clearNatureNotice();
     const targets = natureListTargets(chosen);
     try {
       const d = kind === 'revert'
         ? await statusWrite(() => sendJsonStatus('/tools/guest-os/nature', 'PUT', { nature: 'auto', targets }), okShape, NATURE_CODES)
         : await statusWrite(() => sendJsonStatus('/tools/guest-os/nature/review', 'POST', { targets }), okShape, NATURE_CODES);
-      setMsg({ ok: true, text: kind === 'revert' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대의 확인 날짜를 새로 적었습니다.` });
-      setSel(new Set()); setConfirm(false); reload(); if (onChanged) onChanged();   // 부모 칩 수도 다시(5축 L5 ③)
+      publishNatureResult({ ok: true, text: kind === 'revert' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대의 확인 날짜를 새로 적었습니다.` });
+      setSel(new Set()); setConfirm(false);
     } catch (e) {
-      if (staleAfter(e)) { setMsg({ ok: false, text: staleText(e) }); setSel(new Set()); setConfirm(false); reload(); if (onChanged) onChanged(); }
-      else { setMsg({ ok: false, text: `${String(e?.message || e)}${/아무것도 바꾸지 않았/.test(String(e?.message || '')) ? '' : ' — 고른 것 모두 바꾸지 않았습니다.'}` }); if (refreshAfter(e)) reload(); }
+      if (publishFailure(e, ' — 고른 것 모두 바꾸지 않았습니다.')) { setSel(new Set()); setConfirm(false); }
     } finally { setBusy(''); }
   };
+  const lockPick = !!busy || resync;
   const chips = [['all', '전체', blind ? null : all.length], ['review', '다시 확인', k.review], ['cleanup', '정리 대상', k.cleanup], ['unknown', '확인 못 함', all.filter((r) => r.state === 'unknown').length]]
     .filter(([key, , c]) => key === 'all' || c > 0 || key === filter);
   return (
@@ -211,10 +224,12 @@ export function NatureList({ scope, onChanged }) {
       {data.central === false && <div className="banner" role="note" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_EDGE_TEXT}</div>}
       {/* 파일 상태 배너는 숫자 칸 위에 — 400px 에서 '—' 칸 넷이 이유보다 먼저 보였다(반증 E 3회차 R-4) */}
       {natureFileBanners(data, { list: true }).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
+      {data.storeUnavailable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_STORE_DOWN_TEXT}</div>}
       <div className="kpis" style={{ marginBottom: 10 }}>
         <Card label="어플라이언스로 지정" value={n(k.appliance)} meta="지원 상태 경고에서 뺀 VM" />
         <Card label="일반 VM 으로 지정" value={n(k.general)} meta="지원 상태 경고에 다시 넣은 VM" />
-        <Card label="다시 확인" value={n(k.review)} accent={k.review > 0 ? 'var(--amber)' : undefined} meta={`지정한 뒤 OS 가 바뀜 ${n(k.osChanged)} · ${reviewAfterText(data.reviewAfterDays)} 넘음 ${n(k.old)}`} />
+        {/* 저장소를 못 읽는 동안 'OS 가 바뀜' 수는 모른다('—' — 0 이 아니다 · 디버깅 2회차) */}
+        <Card label="다시 확인" value={n(k.review)} accent={k.review > 0 ? 'var(--amber)' : undefined} meta={`지정한 뒤 OS 가 바뀜 ${data.storeUnavailable ? '—' : n(k.osChanged)} · ${reviewAfterText(data.reviewAfterDays)} 넘음 ${n(k.old)}`} />
         <Card label="정리 대상" value={n(k.cleanup)} meta={`자동 판정과 같아짐 ${n(k.sameAsAuto)} · VM 없음 ${n(k.missing)}`} />
       </div>
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
@@ -223,8 +238,10 @@ export function NatureList({ scope, onChanged }) {
         ))}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           {canWrite && <b style={{ fontSize: 12.5 }}>{n(chosen.length)}건 선택</b>}
-          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || !!busy} onClick={() => setConfirm(true)}>고른 것 자동 판정으로 되돌리기</button>}
-          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || !!busy} onClick={() => run('review')}>{busy === 'review' ? '적는 중…' : '고른 것 다시 확인함'}</button>}
+          {canWrite && over && <span style={{ fontSize: 12, color: 'var(--amber)' }}>한 번에 {n(batchMax)}건까지 바꿀 수 있습니다</span>}
+          {canWrite && resync && <span className="muted" style={{ fontSize: 12 }}>최신 목록을 다시 받는 중입니다</span>}
+          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => setConfirm(true)}>고른 것 자동 판정으로 되돌리기</button>}
+          {canWrite && <button type="button" className="tab" style={TOUCH} disabled={!chosen.length || lockPick || over} onClick={() => run('review')}>{busy === 'review' ? '적는 중…' : '고른 것 다시 확인함'}</button>}
           {canCsv() && <button type="button" className="tab" disabled={!rows.length} style={TOUCH} onClick={() => saveBlob(new Blob([natureCsv(rows, data.reviewAfterDays)], { type: 'text/csv;charset=utf-8' }), `vm-nature-manual-${dayStamp()}.csv`)}>CSV</button>}
         </span>
       </div>
@@ -232,14 +249,13 @@ export function NatureList({ scope, onChanged }) {
         <div className="banner warn" style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, whiteSpace: 'normal' }}>
           <span style={{ flex: '1 1 260px', minWidth: 0 }}>고른 {n(chosen.length)}건의 수동 지정을 지우고 자동 판정으로 되돌립니다 — 지원 상태 경고 수가 바뀔 수 있습니다.</span>
           <button type="button" className="tab" style={TOUCH} disabled={!!busy} onClick={() => setConfirm(false)}>취소</button>
-          <button type="button" className="login-btn" style={{ flex: 'none', padding: '6px 12px', ...TOUCH }} disabled={!!busy || !chosen.length} onClick={() => run('revert')}>{busy === 'revert' ? '되돌리는 중…' : `${n(chosen.length)}건 되돌리기`}</button>
+          <button type="button" className="login-btn" style={{ flex: 'none', padding: '6px 12px', ...TOUCH }} disabled={lockPick || !chosen.length || over} onClick={() => run('revert')}>{busy === 'revert' ? '되돌리는 중…' : `${n(chosen.length)}건 되돌리기`}</button>
         </div>
       )}
-      {msg && <div className={`banner ${msg.ok ? '' : 'warn'}`} role={msg.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{msg.text}</div>}
       {error && <div className="banner warn" style={{ marginBottom: 8 }}>목록을 다시 읽지 못했습니다: {String(error)} — 아래는 직전에 받은 목록입니다.</div>}
-      <STable className="v3-table" minWidth={980} limit={showAll ? 0 : LIST_LIMIT}>
+      <STable className="v3-table" minWidth={980} limit={showAll ? 0 : LIST_LIMIT} onOrder={setVisible}>
         <thead><tr>
-          {canWrite && <th data-nosort style={{ width: 34 }}><input type="checkbox" style={BOX} aria-label="이 목록의 지정 모두 선택" checked={!!allPick.length && chosen.length === allPick.length} disabled={!allPick.length || !!busy}
+          {canWrite && <th data-nosort style={{ width: 34 }}><input type="checkbox" style={BOX} aria-label="보이는 지정 모두 선택" checked={!!allPick.length && allPick.every((r) => sel.has(keyOf(r)))} disabled={!allPick.length || lockPick}
             onChange={(e) => setSel(e.target.checked ? new Set(allPick.map(keyOf)) : new Set())} /></th>}
           <th>VM</th><th>vCenter</th><th>실제 OS ·<br />지원 상태</th><th>지정한<br />성격</th><th>자동 판정<br />(지금)</th>{data.detail && <th>사유</th>}<th>{data.detail ? <>지정자 ·<br />날짜</> : '지정한 날짜'}</th><th>상태</th>
         </tr></thead>
@@ -249,20 +265,21 @@ export function NatureList({ scope, onChanged }) {
             const why = natureWhyText(r, data.reviewAfterDays);
             const can = pickable(r, canWrite);
             return (
-              <tr key={keyOf(r)}>
-                {canWrite && <td><input type="checkbox" style={BOX} checked={sel.has(keyOf(r)) && can} disabled={!can || !!busy} onChange={() => toggle(r)} aria-label={`${r.vmName || r.uuid} 선택${can ? '' : ' — 쓰기 범위 밖'}`} /></td>}
+              <tr key={keyOf(r)} data-rowid={keyOf(r)}>
+                {canWrite && <td><input type="checkbox" style={BOX} checked={sel.has(keyOf(r)) && can} disabled={!can || lockPick} onChange={() => toggle(r)} aria-label={`${r.vmName || r.uuid} 선택${can ? '' : ' — 쓰기 범위 밖'}`} /></td>}
                 <td style={{ ...WRAP_CELL, minWidth: 140 }}><b><NameText text={r.vmName || '—'} /></b></td>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }}><NameText text={r.vcenterName || r.vcenterId} />{!r.writable && canWrite ? <div className="muted" style={{ fontSize: 11 }}>쓰기 범위 밖</div> : null}</td>
                 <td style={{ ...WRAP_CELL, minWidth: 140 }} data-sort={r.vm?.os ? `${r.vm.os} ${r.vm.version ?? ''}` : ''}>
                   {r.vm && osCellText(r.vm) ? osCellText(r.vm) : <span className="muted">—</span>}
                   {b && <div style={{ marginTop: 3 }}>{b.badge ? <span className={`badge ${b.tone}`} style={NOWRAP}>{b.text}</span> : <span className="muted" style={{ fontSize: 11.5 }}>{b.text}</span>}</div>}
                 </td>
-                <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.nature}>{r.nature === 'appliance' ? <span className="badge purple" style={NOWRAP}>어플라이언스</span> : <b style={NOWRAP}>일반 VM</b>}{r.product ? <div className="muted" style={{ fontSize: 11.5 }}>{r.product}</div> : null}</td>
+                <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.nature}>{r.nature === 'appliance' ? <span className="badge purple" style={NOWRAP}>어플라이언스</span> : <b style={NOWRAP}>일반 VM</b>}{r.product ? <div className="muted" style={{ fontSize: 11.5 }}><bdi>{r.product}</bdi></div> : null}</td>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.auto || ''}>{r.auto ? (r.auto === 'appliance' ? <span className="badge purple" style={NOWRAP}>어플라이언스</span> : <span className="muted" style={NOWRAP}>일반 VM</span>) : <span className="muted">—</span>}
-                  {r.auto === 'appliance' && r.autoProduct ? <div className="muted" style={{ fontSize: 11.5 }}>{[r.autoProduct.vendor, r.autoProduct.name, r.autoProduct.version].filter(Boolean).join(' ')}</div> : null}
+                  {r.auto === 'appliance' && r.autoProduct ? <div className="muted" style={{ fontSize: 11.5 }}><bdi>{[r.autoProduct.vendor, r.autoProduct.name, r.autoProduct.version].filter(Boolean).join(' ')}</bdi></div> : null}
                   {r.auto === 'general' ? <div className="muted" style={{ fontSize: 11.5 }}>제품 정보 없음</div> : null}</td>
-                {data.detail && <td style={{ ...WRAP_CELL, minWidth: 180 }}>{r.reason || <span className="muted">—</span>}</td>}
-                <td style={{ whiteSpace: 'nowrap' }} data-sort={r.at}>{data.detail ? (r.by || '—') : ''}<div className="muted" style={{ fontSize: 11.5 }}>{Number.isFinite(r.at) ? dayStamp(r.at) : '—'}{Number.isFinite(r.reviewedAt) ? ` · 확인 ${dayStamp(r.reviewedAt)}` : ''}</div></td>
+                {data.detail && <td style={{ ...WRAP_CELL, minWidth: 180 }}>{r.reason ? <bdi>{r.reason}</bdi> : <span className="muted">—</span>}</td>}
+                {/* 지정자 이름은 칸 안에서 줄을 바꾼다(64자 ID 하나로 표가 밀려 '상태' 칸이 화면 밖으로 나갔다 · 디버깅 2회차) · 날짜만 한 줄 */}
+                <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.at}>{data.detail ? (r.by ? <bdi>{r.by}</bdi> : '—') : ''}<div className="muted" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{Number.isFinite(r.at) ? dayStamp(r.at) : '—'}{Number.isFinite(r.reviewedAt) ? ` · 확인 ${dayStamp(r.reviewedAt)}` : ''}</div></td>
                 <td style={{ ...WRAP_CELL, minWidth: 180 }} data-sort={STATE_ORDER[r.state] ?? 9}>
                   {r.state === 'ok' ? <span className="muted">{NATURE_STATE_TEXT.ok}</span> : <span className={`badge ${NATURE_STATE_TONE[r.state] || 'gray'}`} style={NOWRAP}>{NATURE_STATE_TEXT[r.state] || r.state}</span>}
                   {why.map((w) => <div key={w} className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{w}</div>)}
@@ -273,7 +290,7 @@ export function NatureList({ scope, onChanged }) {
           {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{blind ? NATURE_BLIND_EMPTY : all.length ? '이 조건에 맞는 지정이 없습니다.' : data.central === false ? NATURE_EDGE_EMPTY : data.canDesignate ? '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.' : '수동 지정이 없습니다.'}</td></tr>}
         </tbody>
       </STable>
-      {!showAll && rows.length > LIST_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12 }} onClick={() => setShowAll(true)}>모두 보기({n(rows.length)})</button>}
+      {!showAll && rows.length > LIST_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12, ...TOUCH }} onClick={() => setShowAll(true)}>모두 보기({n(rows.length)})</button>}
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>
         수동 지정에는 기한이 없습니다 — 대신 지정이 낡았을 수 있는 경우를 ‘다시 확인’ 으로 알립니다(지정한 뒤 OS 종류 · 주 버전이 바뀜 · 지정하거나 마지막으로 확인한 지 {reviewAfterText(data.reviewAfterDays)}이 넘음).
         {/* 고르기 · 단추가 없는 계정에는 그 단추로 하라고 말하지 않는다(디버깅 1회차) */}

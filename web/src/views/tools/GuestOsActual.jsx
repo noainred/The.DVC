@@ -9,6 +9,7 @@ import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
 import { BreakText, NameText } from './realOsCells.jsx';
 import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureFileBanners, NATURE_EDGE_TEXT } from './guestOsActualText.js';
 import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
+import { useNatureWrites, clearNatureNotice } from './natureWrites.js';   // 쓰기 결과 알림 · 판 한 벌(디버깅 2회차 — 보기 전환 · 다시 마운트에도 남는다)
 
 /** 표 최소 폭 — 칸 최소 폭 합(VM 150 · vCenter 90 · OS 130 · 커널 190 · 상태 130 · 설정값 170 · 성격 110). 넘으면 표 안 가로 스크롤. */
 export const ACTUAL_VM_TABLE_MIN = 970;
@@ -25,30 +26,31 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
   const [last, setLast] = useState(null);   // 마지막으로 받은 응답 — 조건을 바꿔 다시 부르는 동안에도 입력칸 · 표를 내리지 않는다
-  // v3.80 성격 지정 — 고른 줄(rowKey) · 지정 칸 · 저장 뒤 다시 받기(v) · 다시 받는 동안 저장 잠금(resync) · 결과 글
+  // v3.80 성격 지정 — 고른 줄(rowKey) · 지정 칸. 결과 글 · 쓰기 판은 natureWrites 한 벌(지정 목록과 함께 — 디버깅 2회차)
   const [sel, setSel] = useState(() => new Set());
   const [panel, setPanel] = useState(false);
-  const [v, setV] = useState(0);
-  const [resync, setResync] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [visible, setVisible] = useState(null);   // 표가 지금 그린 VM id(정렬 · 상한 뒤 — STable onOrder) — '보이는 VM 모두 선택'(시안)
+  const nw = useNatureWrites();
   const [kindNames, setKindNames] = useState(() => ({}));   // 본 적 있는 종류 이름 — 고른 종류가 다른 조건 때문에 선택지에서 빠져도 드롭다운이 그 종류를 보이게(디버깅 1회차 — '종류 전체' 로 보이는데 그 종류로 걸러졌다)
   useEffect(() => { const t = setTimeout(() => setQ(qIn), 300); return () => clearTimeout(t); }, [qIn]);
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(chip !== 'all' && chip !== 'manual' ? { chip } : {}), ...(kind ? { kind } : {}), ...(nature !== 'all' ? { nature } : {}), ...(q.trim() ? { q: q.trim() } : {}) };
   const filterKey = JSON.stringify(params);
-  // 조건이 바뀌면 고른 줄 · 지정 칸을 비운다(보이지 않는 줄이 고른 채 남지 않게)
-  useEffect(() => { setSel(new Set()); setPanel(false); }, [filterKey]);
   // 수동 지정 목록 보기에서도 칩 수는 새로 받는다(limit 1 — 수는 상한 전에 센다 · 표는 그리지 않는다). 저장 직후 칩을 누르면 목록 요청이 취소돼 칩이 옛 수였다(1440 화면 확인)
   const listMode = chip !== 'manual';
-  // 지정 목록 보기에서는 이름 · 종류 · 성격 필터를 빼고 센다(그 입력이 보이지 않는다 — 5축 L5 ①)
+  // 조건이 바뀌거나 '수동 지정' 보기를 오가면 고른 줄 · 지정 칸을 비운다(보이지 않는 줄이 고른 채 남지 않게 · 돌아왔을 때 옛 목록으로 칸이 다시 열리지 않게 — 디버깅 2회차)
+  useEffect(() => { setSel(new Set()); setPanel(false); }, [filterKey, listMode]);
+  // 지정 목록 보기에서는 이름 · 종류 · 성격 필터를 빼고 센다(그 입력이 보이지 않는다 — 5축 L5 ①). 쓰기 판(nw.version)이 열쇠에 — 어디서 쓰든 함께 다시 받는다
+  const v = nw.version;
   const { loading, data: fresh, error } = useTool('/tools/guest-os/actual-vms', listMode ? { ...params, ...(v ? { v } : {}) } : { ...(scope ? { vcenterId: scope } : {}), ...(v ? { v } : {}), limit: 1 });
-  useEffect(() => { if (fresh && listMode) { setLast(fresh); setResync(false); } }, [fresh, listMode]);
+  useEffect(() => { if (fresh && listMode) setLast(fresh); }, [fresh, listMode]);
   useEffect(() => {
     const ks = fresh && Array.isArray(fresh.kinds) ? fresh.kinds.filter((k) => k?.kind) : [];
     if (ks.length) setKindNames((m) => (ks.every((k) => m[k.kind] === (k.name || k.kind)) ? m : { ...m, ...Object.fromEntries(ks.map((k) => [k.kind, k.name || k.kind])) }));
   }, [fresh]);
-  // 다시 받기가 실패해도 저장 잠금을 푼다(옛 판으로 보내면 서버가 409 로 막는다 — 5축 L4 · 보류 r3770o 와 같은 규칙)
-  useEffect(() => { if (error) setResync(false); }, [error]);
   const data = listMode ? (fresh || last) : last;
+  // 이 조건 · 이 판의 목록을 아직 받지 못함(쓰기 뒤 · 조건을 바꾼 뒤) — 지정 칸 열기 · 저장을 잠근다(옛 판으로 보내지 않게).
+  //   다시 받기가 실패하면 풀린다(옛 판으로 보내면 서버가 409 로 막는다 — 5축 L4 · 보류 r3770o 와 같은 규칙)
+  const resync = listMode && !fresh && !error;
   const chipSrc = listMode ? data : (fresh || last);
   if (listMode && loading && !data) return <Loading />;
   if (listMode && error && !data) return <ErrorBox message={error} />;
@@ -59,8 +61,11 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   const items = data && Array.isArray(data.items) ? data.items : [];
   const canPick = !!data?.canDesignate;
   const picked = items.filter((r) => sel.has(rowKey(r)) && !pickBlock(r));
-  const pickAll = items.filter((r) => !pickBlock(r));
+  // '보이는 VM 모두 선택'(시안 Main) — 표가 그린 줄만(300줄 상한 밖의 VM 을 고르지 않는다 · 디버깅 2회차: 한 번도 보이지 않은 VM 까지 지정됐다)
+  const shown = visible ? new Set(visible) : null;
+  const pickAll = items.filter((r) => !pickBlock(r) && (!shown || shown.has(String(r.id))));
   const panelShown = canPick && panel && picked.length > 0;
+  const noticeBox = nw.notice ? <div className={`banner ${nw.notice.ok ? '' : 'warn'}`} role={nw.notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{nw.notice.text}</div> : null;
   const toggle = (r) => setSel((x) => { const y = new Set(x); if (y.has(rowKey(r))) y.delete(rowKey(r)); else y.add(rowKey(r)); return y; });
   return (
     <div>
@@ -71,7 +76,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           </button>
         ))}
       </div>
-      {chip === 'manual' ? <NatureList scope={scope} onChanged={() => setV((x) => x + 1)} /> : (<>
+      {chip === 'manual' ? <>{noticeBox}<NatureList scope={scope} /></> : (<>
       <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
         <Select sort={false} className="select" value={kind} onChange={(e) => setKind(e.target.value)} style={{ fontSize: 12 }} aria-label="실제 OS 종류">
           <option value="">종류 전체</option>
@@ -88,28 +93,26 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
         {canPick && (
           <span style={{ marginLeft: 'auto', display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <b style={{ fontSize: 12.5 }}>{picked.length.toLocaleString('en-US')}대 선택</b>
-            <button type="button" className="tab" style={{ minHeight: 44 }} disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); }}>선택 풀기</button>
-            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', minHeight: 44 }} disabled={!picked.length || panel} onClick={() => { setPanel(true); setNotice(null); }}>선택한 VM 성격 지정</button>
+            {/* 스스로 칸을 닫으면(선택 풀기 · 취소) 지난 거절 알림도 비운다(디버깅 2회차 — 선택 풀기 뒤 방금 생긴 거절처럼 다시 보였다) */}
+            <button type="button" className="tab" style={{ minHeight: 44 }} disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); clearNatureNotice((x) => x.refused); }}>선택 풀기</button>
+            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', minHeight: 44 }} disabled={!picked.length || panel || resync} onClick={() => { setPanel(true); clearNatureNotice(); }}>선택한 VM 성격 지정</button>
           </span>
         )}
       </div>
       {data.natureEdge && <div className="banner" role="note" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_EDGE_TEXT}</div>}
       {natureFileBanners(data).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
-      {/* 받지 않은 거절은 지정 칸 안에 적는다 — 칸이 닫혔으면(목록을 다시 받아 고른 줄이 모두 잠김 — 403 쓰기 범위 밖) 여기에(디버깅 1회차: 칸과 함께 사유가 사라졌다) */}
-      {notice && !(notice.refused && panelShown) && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{notice.text}</div>}
+      {/* 쓰기 결과(성공 · 거절 사유 · 결과 모름)는 한 곳 — 지정 칸 바로 위. 칸이 닫히거나 보기 · 범위가 바뀌어도 남는다(디버깅 2회차) */}
+      {noticeBox}
       {panelShown && (
         <NaturePanel key={[...sel].sort().join('|')} rows={picked} limits={data.natureLimits || null} unreadable={!!data.natureUnreadable} resync={resync}
-          onCancel={() => { setPanel(false); setNotice((x) => (x?.refused ? null : x)); }} onSubmit={() => setNotice(null)}
-          onRefused={(text) => setNotice({ ok: false, refused: true, text })}
-          onDone={(text) => { setNotice({ ok: true, text }); setPanel(false); setSel(new Set()); setResync(true); setV((x) => x + 1); }}
-          onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }}
-          onRefresh={() => setV((x) => x + 1)} />
+          onCancel={() => { setPanel(false); clearNatureNotice((x) => x.refused); }}
+          onDone={() => { setPanel(false); setSel(new Set()); }} />
       )}
       {error && <div className="banner warn" style={{ marginBottom: 8 }}>목록을 다시 읽지 못했습니다: {String(error)} — 아래는 직전에 받은 목록입니다.</div>}
       {data.storeUnavailable && <div className="banner warn" style={{ marginBottom: 8 }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 늘어 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).</div>}
-      <STable className="v3-table" minWidth={ACTUAL_VM_TABLE_MIN} limit={all ? 0 : VIEW_LIMIT}>
+      <STable className="v3-table" minWidth={ACTUAL_VM_TABLE_MIN} limit={all ? 0 : VIEW_LIMIT} onOrder={setVisible}>
         <thead><tr>
-          {canPick && <th data-nosort style={{ width: 34 }}><input type="checkbox" style={{ width: 18, height: 18 }} aria-label={`조건에 맞는 VM 모두 선택(${pickAll.length.toLocaleString('en-US')}대)`} checked={!!pickAll.length && picked.length === pickAll.length}
+          {canPick && <th data-nosort style={{ width: 34 }}><input type="checkbox" style={{ width: 18, height: 18 }} aria-label="보이는 VM 모두 선택" checked={!!pickAll.length && pickAll.every((r) => sel.has(rowKey(r)))}
             disabled={!pickAll.length || panel} onChange={(e) => setSel(e.target.checked ? new Set(pickAll.map(rowKey)) : new Set())} /></th>}
           <th>VM</th><th>vCenter</th><th>실제 OS ·<br />버전</th><th>커널 /<br />빌드</th><th>지원 상태</th><th>vCenter<br />설정값</th><th>성격 ·<br />제품</th>
         </tr></thead>
@@ -146,7 +149,8 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
                     </div>
                   )}
                   <span className={nt.badge ? 'muted' : ''} style={{ fontSize: 12 }}>{nt.text}</span>
-                  {nt.sub && <div className="muted" style={{ fontSize: 11 }}>{nt.sub}</div>}
+                  {/* 아래 줄 조각(자동 판정 제품 · 지정자 · 날짜)은 따로 가둔다 — vCenter 제품 정보의 방향 제어 문자가 지정자 · 날짜를 뒤집었다(디버깅 2회차) */}
+                  {nt.subParts?.length ? <div className="muted" style={{ fontSize: 11 }}>{nt.subParts.map((x, i) => <React.Fragment key={i}>{i ? ' · ' : ''}<bdi>{x}</bdi></React.Fragment>)}</div> : null}
                   {canPick && (r.noKey || r.dupKey) ? <div className="muted" style={{ fontSize: 11 }}>{pickBlock(r)}</div> : null}
                 </td>
               </tr>
@@ -155,7 +159,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           {!items.length && <tr><td colSpan={canPick ? 8 : 7} className="center muted" style={{ padding: 16 }}>조건에 맞는 VM 이 없습니다.</td></tr>}
         </tbody>
       </STable>
-      {!all && items.length > VIEW_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12 }} onClick={() => setAll(true)}>모두 보기({items.length.toLocaleString('en-US')})</button>}
+      {!all && items.length > VIEW_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12, minHeight: 44 }} onClick={() => setAll(true)}>모두 보기({items.length.toLocaleString('en-US')})</button>}
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>
         설정값이 실제 OS 와 다른 종류면 노란색으로 표시합니다. 꺼진 VM 은 꺼지기 전에 Tools 가 남긴 마지막 보고와 그 시각을 보여 줍니다.
         Tools 보고로 확인되지 않은 VM 은 게스트 조회(실제 OS 스캔) 결과와 그 시각을 보여 줍니다.

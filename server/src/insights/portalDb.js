@@ -38,6 +38,8 @@ const PURPOSES = {
   'issue-sprints.json': '이슈 스프린트(이름 · 기간 · 목표 · 상태 — 사용자 데이터, v2.882)',
   'issue-filters.json': '이슈 저장 필터(검색식 · 공유 — 사용자 데이터, v2.882)',
   'wiki.json': '위키 스페이스 · 문서 · 판 · 댓글(사용자 데이터, v2.881)',
+  'vm-nature-manual.json': 'VM 성격 수동 지정 — 관리자가 정한 어플라이언스 · 일반 VM(사유 · 지정자 · 확인 날짜 · 다시 모을 수 없는 사용자 데이터 · 백업 대상, v3.80)',
+  'vm-snapshot-holds.json': '스냅샷 보류 — 관리자가 정한 기한 있는 예외(사유 · 기한 · 사용자 데이터 · 백업 대상, v3.28)',
   'wiki-user.json': '위키 즐겨찾기 · 최근 본 문서 · 조회 수(사용자 데이터, v2.888)',
   'attachments.json': '위키 · 이슈 첨부 목록(사용자 데이터 · 본체는 attachments/ 폴더 — 백업 제외, v2.889)',
   'attach-settings.json': '첨부 전체 상한(MB)(설정, v2.889)',
@@ -337,6 +339,18 @@ const DETAILS = {
     writer: '설정 › vCenter 등록·관리 › 법인 등록분 대조 › 엣지 표의 기본값(원자적 쓰기 0600)',
     retention: '영구(설정) — 엣지 1,000 상한',
     note: '자동이 켜진 엣지가 새 vCenter 를 등록하면 중앙이 법인 관리 항목으로 바로 만든다. 못 읽으면 덮어쓰지 않는다. 백업 · 복원 대상(설정).',
+  },
+  'vm-nature-manual.json': {
+    keeps: 'VM 마다(vCenter id + VM 고유 ID) 관리자가 정한 성격(어플라이언스 · 일반 VM) · 제품 이름 · 사유 · 지정자 · 지정 · 다시 확인 시각 · 판 번호. 비밀 없음.',
+    writer: 'Guest OS › 실제 설치 OS › 선택한 VM 성격 지정 · 수동 지정 목록(되돌리기 · 다시 확인함) — 원자적 쓰기 + 손상 보존(inventory/natureManual.js)',
+    retention: '영구(사람의 결정 — 기한 없음, 3,000건 상한) · 정리 대상은 표시만 하고 자동으로 지우지 않는다',
+    note: '다시 모을 수 없는 사용자 데이터 — 백업 · 복원 대상. 손상되면 vm-nature-manual.json.corrupt.<시각> 으로 보존하고 빈 목록으로 시작한다(보존 파일을 확인해 원래 이름으로 되돌리면 지정이 돌아온다 · 지우면 손상 알림이 풀린다). 법인 엣지에서는 판정에 쓰지 않는다.',
+  },
+  'vm-snapshot-holds.json': {
+    keeps: 'VM 마다(vCenter id + VM id) 스냅샷 정책 판정에서 기한까지 빼는 보류 — 사유 · 건 사람 · 기한. 비밀 없음.',
+    writer: 'vCenter › 스냅샷 화면의 보류(관리자) — 원자적 쓰기 + 손상 보존(vmhygiene/holds.js)',
+    retention: '보류마다 1~90일 기한 · 지난 보류는 정리(2,000건 상한)',
+    note: '사람이 정한 예외라 백업 · 복원 대상. 못 읽으면 직전 목록을 이어 쓰고 저장은 거절한다.',
   },
   'audit.ndjson': {
     keeps: '감사 로그 — 누가·언제·무엇을 변경했는지(추가형 append-only).',

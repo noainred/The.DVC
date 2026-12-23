@@ -6,6 +6,59 @@
  */
 /* eslint-disable */
 export const DB_GUIDE_DATA = {
+  "vm-nature-manual.json": {
+    "title": "VM 성격 수동 지정",
+    "summary": "관리자가 VM 마다 정한 성격(어플라이언스 · 일반 VM)입니다. vCenter 제품 정보로 자동 판정한 성격을 이 지정이 바꿉니다 — 어플라이언스로 지정한 VM 은 지원 상태 경고에서 빠지고, 일반 VM 으로 지정한 VM 은 경고에 들어갑니다. Summary · Guest OS 실제 설치 OS · 실제 OS 확인 점검 카드가 같은 판정으로 이 파일을 읽습니다.",
+    "stores": [
+      "지정마다 vCenter id · VM 고유 ID(instanceUuid) · 성격 · 제품 이름 · 사유 · 지정자 · 지정 시각 · 다시 확인한 시각과 사람 · 판 번호 · 지정 때 VM id · 이름.",
+      "파일 머리에 마지막으로 낸 판 번호(lastRev). 비밀번호는 없습니다."
+    ],
+    "writer": "Guest OS › 실제 설치 OS 의 '선택한 VM 성격 지정' 과 수동 지정 목록의 되돌리기 · 다시 확인함(관리자 · 쓰기 범위)이 씁니다(원자적 쓰기, 손상 보존). 중앙 포탈에서만 씁니다.",
+    "usedBy": [
+      "Summary › 실제 설치 OS 지원 상태 · 어플라이언스 칸",
+      "Guest OS › 실제 설치 OS — VM 목록 · 수동 지정 목록",
+      "실제 OS 확인 점검 카드(수동 지정 수)"
+    ],
+    "retention": "기한이 없습니다(사람의 결정) — 3,000건까지. 정리 대상(자동 판정과 같아짐 · VM 없음)은 표시만 하고 자동으로 지우지 않습니다.",
+    "growth": "관리자가 지정한 VM 수에 비례하며 작습니다.",
+    "shrink": "수동 지정 목록에서 정리 대상을 골라 되돌립니다.",
+    "ifDeleted": "모든 수동 지정이 사라져 자동 판정으로 돌아갑니다 — 어플라이언스로 지정한 VM 이 지원 상태 경고에 다시 나옵니다. 다시 모을 수 없으므로 백업에서 되살려야 합니다. 파일이 깨지면 ‘.corrupt.<시각>’ 으로 보존하고 빈 목록으로 시작합니다(보존 파일을 고쳐 원래 이름으로 되돌리면 지정이 돌아옵니다).",
+    "cautions": [
+      "사용자 데이터라 백업 · 복원 대상입니다. 법인 엣지 포탈은 이 파일을 판정에 쓰지 않습니다(지정은 중앙에서만)."
+    ],
+    "settings": [
+      "Guest OS › 실제 설치 OS · 수동 지정"
+    ],
+    "sources": [
+      "server/src/inventory/natureManual.js",
+      "server/src/inventory/vmNature.js",
+      "server/src/routes/api/guestOsNature.js"
+    ]
+  },
+  "vm-snapshot-holds.json": {
+    "title": "스냅샷 보류",
+    "summary": "관리자가 VM 마다 정한 스냅샷 정책 예외입니다. 보류한 VM 은 기한까지 스냅샷 정책 판정(오래된 스냅샷 경고)에서 빠집니다. 보류에는 반드시 기한이 있습니다.",
+    "stores": [
+      "보류마다 vCenter id · VM id · VM 이름 · 사유 · 건 사람 · 건 시각 · 기한(1~90일). 비밀번호는 없습니다."
+    ],
+    "writer": "vCenter › 스냅샷 화면의 보류 걸기 · 바꾸기 · 풀기(관리자 · 쓰기 범위)가 씁니다(원자적 쓰기, 손상 보존).",
+    "usedBy": [
+      "vCenter › 스냅샷 · VM 구성 점검 · 스냅샷 정책 알림"
+    ],
+    "retention": "보류마다 기한까지 — 지난 보류는 판정에서 빠지고 목록에서 정리됩니다(2,000건 상한).",
+    "growth": "보류한 VM 수에 비례하며 작습니다.",
+    "shrink": "줄일 필요가 없습니다(지난 보류는 저절로 정리됩니다).",
+    "ifDeleted": "모든 보류가 풀려 보류한 VM 의 오래된 스냅샷이 다시 경고에 나옵니다. 파일이 깨지면 ‘.corrupt.<시각>’ 으로 보존하고 빈 목록으로 시작합니다.",
+    "cautions": [
+      "사용자 데이터라 백업 · 복원 대상입니다."
+    ],
+    "settings": [
+      "vCenter › 스냅샷"
+    ],
+    "sources": [
+      "server/src/vmhygiene/holds.js"
+    ]
+  },
   "veeam-portal-vms.json": {
     "title": "포탈 백업 VM 목록",
     "summary": "포탈에서 Veeam 백업을 요청한 VM 의 목록입니다. VM 마다 한 줄로 마지막 요청 시각·방식(Quick Backup 또는 포탈 전용 잡)·결과, 포탈 전용 잡에서 뺀 시각, 백업을 지운 시각, 최근 새 VM 복원 요청이 들어 있습니다. vCenter › VM 및 폴더 트리의 Portal 배지와 Backup › 백업 실행의 포탈 백업 VM 표가 이 파일을 읽습니다. 포탈이 보낸 요청과 그 결과일 뿐이고, Veeam 이 지금 가진 복원 지점은 관리 창이 Veeam 에 직접 묻습니다.",

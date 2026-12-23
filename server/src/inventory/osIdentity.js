@@ -523,6 +523,16 @@ export function detailOfGuest(rec) {
   return { familyName: 'Linux', prettyName: os, distroVersion: txt(rec.osVersion), kernelVersion: kernel && lower(kernel).startsWith('linux ') ? kernel.slice(6).trim() || null : kernel };
 }
 
+/**
+ * 판정 → 이력 판정 열쇠 글('종류|버전 행|에디션' · 모르는 종류는 '?이름|주.부|') — 기록기(osRecorder.idLabel)와 지정 목록(natureView)이 같은 글을 쓴다.
+ * @returns {string|null}
+ */
+export function labelOfIdentity(id) {
+  if (!id) return null;
+  if (!id.kind) return [`?${id.kindName || ''}`, `${id.major ?? ''}.${id.minor ?? ''}`, ''].join('|');
+  return [id.kind, id.version ?? '', id.edition ?? ''].join('|');
+}
+
 /** 게스트 조회 결과의 판정(판정 코어 identifyOs 한 벌). 못 읽었으면 null. */
 export function identifyGuest(rec) {
   const d = detailOfGuest(rec);

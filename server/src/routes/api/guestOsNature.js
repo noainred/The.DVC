@@ -17,7 +17,7 @@ import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { logAuditMany } from '../../audit.js';
 import { store } from '../../store.js';
 import { buildOsActual, buildOsActualVms, pickMemoFor } from '../../inventory/osActual.js';
-import { osLatestBatch, osLatestByKey, osChangesByKey, osOnEdge } from '../../inventory/osRecorder.js';
+import { osLatestBatch, osLatestByKey, osChangesSinceByKey, osOnEdge } from '../../inventory/osRecorder.js';
 import { guestOsOf, pruneScopeOf, registryVcIds } from '../../inventory/osStore.js';
 import { samplingUnreadReasons } from '../../metrics/sampler.js';
 import { restCollected } from '../../inventory/vcSource.js';
@@ -72,7 +72,10 @@ function resolveTargets(req, snap, raw, { allowMissing, forWrite = true, allowDu
     // 5축 L7: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면(정상이면 없다 — 기록기도 그 열쇠를 쓰지 않는다) 어느 VM 의 지정인지 모른다 — 지정하지 않는다.
     //   지우기(auto) · 다시 확인은 VM 이 아니라 지정(열쇠)에 하는 쓰기라 받는다 — 지정한 뒤 겹친 지정을 화면에서 치울 길이 없었다(반증 E 2회차 N1)
     if (!allowDup && idx.dup.has(natureKey(vcenterId, uuid))) { dupKey += 1; continue; }
-    out.push({ vcenterId, uuid, vmId: vm ? String(vm.id) : (map.get(natureKey(vcenterId, uuid))?.vmId || null), vmName: vm ? (vm.name || '') : (map.get(natureKey(vcenterId, uuid))?.vmName || ''),
+    // 겹친 고유 ID(allowDup — 지우기 · 다시 확인)는 어느 VM 의 지정인지 모른다: VM id · 이름은 스냅샷의 첫 VM 이 아니라 지정에 적힌 값(디버깅 2회차 — 다른 VM 이름이 파일 · 감사에 적혔다)
+    const k = natureKey(vcenterId, uuid); const dup = idx.dup.has(k); const saved = map.get(k);
+    const useVm = vm && !dup;
+    out.push({ vcenterId, uuid, vmId: useVm ? String(vm.id) : (saved?.vmId || null), vmName: useVm ? (vm.name || '') : (saved?.vmName || ''), ...(dup ? { dup: true } : {}),
       expectRev: Object.hasOwn(t, 'expectRev') ? t.expectRev : undefined });
   }
   if (outOfWrite) return { ok: false, status: 403, body: OUT_OF_WRITE };
@@ -141,15 +144,23 @@ export function registerGuestOsNature(api) {
     const list = buildOsActualVms(vms, vcs, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), vcNames, chip: 'manual', natures: map, limit: NATURE_MAX });
     const rowsByVm = new Map(list.items.map((r) => [`${r.vcenterId}\n${r.id}`, r]));
     const idx = vmIndex(snap);
+    // 첫 병합 전(기동 직후 빈 스냅샷)에는 '다 읽은 vCenter' 를 모른다 — 정리 범위 없이(모두 '확인 못 함' · 디버깅 2회차: 1초 동안 모든 지정이 'vCenter 가 등록에서 빠짐')
     let scope = null;
-    try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; }
-    const rows = natureRows(entries, { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, rowsByVm, scope, restVc: idx.rest, latestOf: osLatestByKey, changesOf: osChangesByKey, now: Date.now(), admin,
+    if (!store.beforeFirstCollection()) { try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; } }
+    const mockVc = new Set((snap.vcenters || []).filter((v) => v && v.mock === true).map((v) => String(v.id)));   // 데모로 채운 vCenter — 있음 · 없음을 말하지 않는다
+    // 저장소 조회가 던지면(손상 · 잠금) 그 줄은 '모름' — 목록 전체를 500 으로 만들지 않는다(디버깅 2회차: 지정 파일은 멀쩡한데 지정 목록이 통째로 '연결할 수 없음')
+    let storeErr = false;
+    const safe = (fn, onErr) => (...a) => { try { return fn(...a); } catch { storeErr = true; return onErr; } };
+    const rows = natureRows(entries, { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, rowsByVm, scope, restVc: idx.rest, mockVc,
+      latestOf: safe(osLatestByKey, null), changesOf: safe(osChangesSinceByKey, undefined), now: Date.now(), admin,
       writable: admin ? writable : new Set(), vcNames });
+    const storeDown = !latestOf || storeErr || list.storeReadErrors > 0;
     return { ok: true, rows, unreadable, canDesignate: admin && !osOnEdge(), detail: admin, central: !osOnEdge(), max: NATURE_MAX, batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX,
       productMax: NATURE_PRODUCT_MAX, reviewAfterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000),   // 화면이 '1년' 을 박지 않게(API 값 — 5축 L6)
       // 처음부터 못 읽음(neverRead) — 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인)
       total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...issueFields(issueCountsOf(fs0, allowed)), ...(fs0.edgeIgnored ? { edgeIgnored: fs0.edgeIgnored } : {}),
-      ...(latestOf ? {} : { storeUnavailable: true, __noStore: true }) };
+      ...(fs0.edgeFile?.count === null ? { edgeFileUnreadable: true } : {}),
+      ...(storeDown ? { storeUnavailable: true, __noStore: true } : {}) };
   }, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}|${osOnEdge() ? 'e' : 'c'}`,
     genKey: natureGenKey() }));
 

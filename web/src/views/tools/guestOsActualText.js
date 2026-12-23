@@ -45,18 +45,21 @@ export function natureText(r) {
   const who = manual ? [r.manualBy, day].filter(Boolean).join(' · ') : '';
   if (r?.nature === 'appliance') {
     const name = productText(r.product);
-    return { badge: '어플라이언스', text: name || (manual ? '제품 이름 없음' : '제품 정보'), manual, sub: who || null };
+    return { badge: '어플라이언스', text: name || (manual ? '제품 이름 없음' : '제품 정보'), manual, sub: who || null, subParts: who ? [who] : [] };
   }
   // 시스템 VM(확장이 관리) 표시는 성격 지정과 다른 축이라 그대로 두되, 지정한 성격은 말한다(디버깅 1회차: '시스템 VM · 수동 지정' 만 보여 무엇으로 지정했는지 몰랐다)
-  if (r?.nature === 'system') return { badge: '시스템 VM', text: manual ? `${NATURE_TO[r.manual] || ''} 지정` : '', manual, sub: who || null };
+  if (r?.nature === 'system') return { badge: '시스템 VM', text: manual ? `${NATURE_TO[r.manual] || ''} 지정` : '', manual, sub: who || null, subParts: who ? [who] : [] };
   const autoSub = manual && r.auto === 'appliance' ? `자동 판정은 어플라이언스${productText(r.autoProduct) ? `(${productText(r.autoProduct)})` : ''}` : '';
-  return { badge: null, text: '일반 VM', manual, sub: [autoSub, who].filter(Boolean).join(' · ') || null };
+  // subParts — 화면이 조각마다 <bdi> 로 가둔다(vCenter 제품 정보의 방향 제어 문자가 지정자 · 날짜를 뒤집지 않게 · 디버깅 2회차)
+  const subParts = [autoSub, who].filter(Boolean);
+  return { badge: null, text: '일반 VM', manual, sub: subParts.join(' · ') || null, subParts };
 }
 
 /* ───────────── v3.80 VM 성격 수동 지정(설계 docs/design/real-os-nature · 사용자 컨펌 2026-12-06) ───────────── */
 
 /** 쓰기 결과 코드(서버 inventory/natureManual.js · routes/api/guestOsNature.js) — writeOutcome.js 에 넘긴다. */
-export const NATURE_CODES = Object.freeze({ changed: 'nature-changed', unreadable: 'natureUnreadable' });
+// unreadable — 쓰기 전에 거절한 503(파일 못 읽음 · 파일 쓰기 실패 natureWriteFailed — 아무것도 바뀌지 않았다 · 디버깅 2회차: 쓰기 실패가 500 '결과 모름' 이었다)
+export const NATURE_CODES = Object.freeze({ changed: 'nature-changed', unreadable: Object.freeze(['natureUnreadable', 'natureWriteFailed']) });
 /** 받지 않은 거절 가운데 목록을 다시 받아야 하는 코드 — VM id 가 다른 VM 을 가리킴(서버 사유를 그대로 보인다 · 디버깅 1회차) · 고유 ID 없음 · 겹침. */
 export const NATURE_REFRESH_CODES = Object.freeze(['nature-vm-changed', 'no-key', 'dup-key']);
 export const NATURE_LABEL = Object.freeze({ appliance: '어플라이언스', general: '일반 VM', auto: '자동 판정으로 되돌리기' });
@@ -155,6 +158,7 @@ export function natureFileIssueText(d) {
   // 법인 엣지 — 지정은 중앙에서만 받으므로 엣지에 남은 지정 파일은 판정에 쓰지 않는다(서버 natureState · 디버깅 1회차)
   const edge = numOrNull(d?.natureEdgeIgnored ?? d?.edgeIgnored);
   if (edge > 0) out.push(`이 엣지 포탈에 VM 성격 지정 파일(vm-nature-manual.json)이 있지만 그 지정 ${edge.toLocaleString('en-US')}건은 판정에 쓰지 않습니다 — 지정은 중앙 포탈에서 합니다(필요 없으면 파일을 지워도 됩니다).`);
+  else if (d?.natureEdgeFileUnreadable || d?.edgeFileUnreadable) out.push('이 엣지 포탈에 VM 성격 지정 파일(vm-nature-manual.json)이 있지만 판정에 쓰지 않습니다(읽을 수 없는 파일) — 지정은 중앙 포탈에서 합니다(필요 없으면 파일을 지워도 됩니다).');
   return out;
 }
 /**
@@ -165,7 +169,8 @@ export function natureCorruptText(d) {
   const f = d?.natureCorruptFile || d?.corruptFile;
   const name = f && typeof f.name === 'string' && f.name ? f.name.slice(0, 120) : 'vm-nature-manual.json.corrupt.*';
   const day = f && Number.isFinite(f.at) ? dayStamp(f.at) : '';
-  return `VM 성격 지정 파일이 손상돼 옆에 보존된 파일(${name}${day ? ` · ${day}` : ''})이 있습니다 — 손상 전의 수동 지정이 판정에서 빠졌을 수 있습니다(보존 파일에서 확인해 다시 지정하세요). 보존 파일을 확인한 뒤 지우면 이 알림이 사라집니다.`;
+  // 되살리는 길(디버깅 2회차: '다시 지정' 만 알려 사유 · 지정자 · 날짜를 잃는 길뿐이었다 — 앞의 보이지 않는 BOM 하나로도 손상이 됐다)
+  return `VM 성격 지정 파일이 손상돼 옆에 보존된 파일(${name}${day ? ` · ${day}` : ''})이 있습니다 — 손상 전의 수동 지정이 판정에서 빠졌을 수 있습니다. 보존 파일을 고쳐 원래 이름(vm-nature-manual.json)으로 되돌리면 지정이 돌아오고, 필요 없으면 지우면 이 알림이 사라집니다.`;
 }
 /**
  * 지정 파일 배너 한 벌(Summary · 점검 카드 · VM 목록 · 지정 목록 — 디버깅 1회차: Summary · 점검 카드는 못 읽음 · 손상 가운데 하나만 그려 '저장하면 풀린다' 와 저장 503 이 엇갈렸다).
@@ -178,6 +183,8 @@ export function natureFileBanners(d, { list = false } = {}) {
   if (list ? d?.corrupt : d?.natureCorrupt) out.push(natureCorruptText(d));
   return out.concat(natureFileIssueText(d));
 }
+/** 지정 목록 — 실제 OS 저장소를 못 읽는 동안(storeUnavailable — 디버깅 2회차: 'OS 가 바뀜 0' · '정상' 으로만 보였다). */
+export const NATURE_STORE_DOWN_TEXT = '실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 지정한 뒤 OS 가 바뀌었는지 확인하지 못했습니다 — 그 지정은 ‘확인 못 함’ 으로 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).';
 /** 지정 목록 상태 글(서버 inventory/natureView.js state). */
 export const NATURE_STATE_TEXT = Object.freeze({ review: '다시 확인', cleanup: '정리 대상', unknown: '확인 못 함', ok: '정상' });
 export const NATURE_STATE_TONE = Object.freeze({ review: 'amber', cleanup: 'gray', unknown: 'gray', ok: '' });
@@ -197,6 +204,7 @@ export function natureWhyText(row, reviewAfterDays) {
     else if (w === 'sameAsAuto') out.push('자동 판정과 같아짐 — 지워도 판정이 같습니다');
     else if (w === 'missing') out.push(`VM 이 인벤토리에 없음${Number.isFinite(row.lastSeenAt) ? ` — 마지막으로 본 날 ${dayStamp(row.lastSeenAt)}` : ''}`);
     else if (w === 'vcRemoved') out.push('vCenter 가 등록에서 빠짐');
+    else if (w === 'futureAt') out.push('지정 · 확인 시각이 서버 시계보다 미래 — 서버 시계를 확인하세요(그동안 기한 · OS 바뀜을 판정하지 못함)');
   }
   const whyUnknown = Array.isArray(row?.why) && row.why.some((w) => w === 'uuidUnread' || w === 'dupKey');
   if (row?.present === null && !whyUnknown) out.push('vCenter 를 다 읽지 못해 VM 이 있는지 모름');

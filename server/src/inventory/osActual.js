@@ -94,8 +94,11 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
     else if (gq) { detail = gq.detail; src = 'guest'; at = gq.at; uncertain = true; }
   }
   const r = src === 'stored' ? rowOf() : null;
+  // 제품 정보(자동 판정)는 원문 출처와 떼어 읽는다 — 살아 있는 보고가 제품 정보를 실었으면 그것, 원문이 살아 있는 보고(live)면 '없음',
+  //   그 밖(저장소 · 게스트 조회 · 원문 없음)은 저장소의 마지막 제품 정보(디버깅 2회차: 꺼진 어플라이언스의 원문이 게스트 조회면 저장된 제품 정보를 버려 '일반 VM' · 지원 종료로 바뀌었다)
+  const pr = g?.vapp || src === 'live' ? null : rowOf();
   const product = g?.vapp ? { name: g.vapp.name || null, vendor: g.vapp.vendor || null, version: g.vapp.version || null }
-    : (r?.vapp_name || r?.vapp_vendor ? { name: r.vapp_name || null, vendor: r.vapp_vendor || null, version: r.vapp_version || null } : null);
+    : (pr?.vapp_name || pr?.vapp_vendor ? { name: pr.vapp_name || null, vendor: pr.vapp_vendor || null, version: pr.vapp_version || null } : null);
   const mb = vm.cfg && typeof vm.cfg === 'object' ? vm.cfg.managedBy : null;
   // appliance 는 **자동 판정**(제품 정보)뿐이다 — 수동 지정을 더한 판정은 vmNature.natureOfVm(부르는 쪽 · v3.80). 이 결과는 스냅샷 기억에 들어가므로 지정을 섞지 않는다(지정은 저장 즉시 바뀐다).
   return { id: detail ? identify(detail) : null, detail, src, at, uncertain, liveUnsure, newerUnsure: liveUnsure || rawUnsure, rowErr, appliance: !!product, managed: !!(mb && (mb.extensionKey || mb.type)), row: r, product };
@@ -130,10 +133,12 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   //   (그 스냅샷 동안 저장소에 기대는 VM 이 '확인 안 됨' 으로 굳지 않게 — 5축 2회차 N5).
   const pickMemo = memo instanceof Map && typeof latestOf === 'function' ? memo : new Map();
   const dupKeys = natures instanceof Map && natures.size ? natureDupKeys(fleetVms || vms) : null;   // 반증 E B1 — 겹친 고유 ID 는 지정을 붙이지 않는다
+  const rowErrVms = new Set();   // 저장소 조회가 던진 VM — 응답에 storeReadErrors 로(그 VM 이 '확인 안 됨' 으로 옮겨 간 까닭 · 디버깅 2회차)
   const choose = (vm, vi) => {
     const k = memoKey(vm, vi);
     let p = k == null ? null : pickMemo.get(k);
     if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (k != null && !p.rowErr) pickMemo.set(k, p); }
+    if (p.rowErr) rowErrVms.add(String(vm.id));
     return p;
   };
   if (fleetVms) {
@@ -196,7 +201,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   for (const k of classify.kinds) for (const v of k.versions) for (const st of Object.keys(tops)) if (v.status?.[st]) tops[st].set(`${k.name} ${v.version ?? ''}`.trim(), (tops[st].get(`${k.name} ${v.version ?? ''}`.trim()) || 0) + v.status[st]);
   const topOf = (m) => [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([name, count]) => ({ name, count }));
   return {
-    asOf: classify.asOf, filters: f, vms: totalVms, alloc: allocOut(total, totalVms), mockSkipped,
+    asOf: classify.asOf, filters: f, vms: totalVms, alloc: allocOut(total, totalVms), mockSkipped, ...(rowErrVms.size ? { storeReadErrors: rowErrVms.size } : {}),
     source,
     support: { ended: s.ended, standardEnded: s.standardEnded, notLatestMinor: s.notLatestMinor, appliance: s.appliance, manual: manualCount,
       top: { ended: topOf(tops.ended), standardEnded: topOf(tops.standardEnded), notLatestMinor: topOf(tops.notLatestMinor) } },
@@ -222,6 +227,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   const idMemo = new Map();
   const identify = (d) => { const k = identityInputKey(d); if (!idMemo.has(k)) idMemo.set(k, identifyOs(d)); return idMemo.get(k); };
   const picked = [];
+  let rowErrs = 0;   // 저장소 조회가 던진 VM 수 — 응답에 storeReadErrors(디버깅 2회차)
   const dupKeys = natureDupKeys(vms);   // 반증 E B1 — 겹친 고유 ID 는 지정을 붙이지 않고 지정할 수도 없다(noKey)
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
@@ -231,6 +237,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
     let p = useMemo ? memo.get(mk) : null;
     if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
+    if (p.rowErr) rowErrs += 1;
     picked.push({ vm, vi, p, nv: natureOfVm(vm, p.product, natures, dupKeys) });   // v3.80 성격 = 자동 판정 + 수동 지정(합계와 같은 함수) — 이름 nv: 아래 성격 필터 값(nat)을 가리지 않게(5축 H1 — 가려서 필터가 늘 거짓이었다)
   }
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)
@@ -287,5 +294,5 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   items.sort((a, b) => String(a.vcenterName || a.vcenterId).localeCompare(String(b.vcenterName || b.vcenterId)) || String(a.name).localeCompare(String(b.name)));
   const cap = Math.max(1, Math.min(VM_LIST_MAX, Math.trunc(Number(limit)) || VM_LIST_MAX));
   return { asOf: LIFECYCLE_AS_OF, chip: ch, nature: nat, counts, kinds: [...byKind.values()].sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name))),
-    total: items.length, items: items.slice(0, cap), omitted: Math.max(0, items.length - cap) };
+    total: items.length, items: items.slice(0, cap), omitted: Math.max(0, items.length - cap), ...(rowErrs ? { storeReadErrors: rowErrs } : {}) };
 }

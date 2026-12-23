@@ -33,6 +33,10 @@ const { buildOsProbe } = await import('../src/inventory/osProbe.js');
 const { natureRows, majorChanged } = await import('../src/inventory/natureView.js');
 const { osDb } = await import('../src/inventory/osDb.js');
 const { listAudit } = await import('../src/audit.js');
+const { hasVisibleText, hasControlChar } = await import('../src/util/visibleText.js');
+const WEB_VT = await import('../../web/src/visibleText.js');   // 웹 한 벌(번들 경계 — 같은 입력으로 대조 · 디버깅 1회차)
+const { dayKey } = await import('../src/util/dayKey.js');
+const { makeWatchedJsonFile } = await import('../src/util/watchedJsonFile.js');
 
 const D = (distroName, distroVersion, prettyName) => ({ familyName: 'Linux', distroName, distroVersion, prettyName, architecture: 'X86', bitness: '64' });
 const C7 = D('CentOS Linux', '7', 'CentOS Linux 7 (Core)');
@@ -801,9 +805,6 @@ test('G2(디버깅 1회차) 막 바뀐 파일의 파싱 실패는 손상으로 �
 });
 
 // ───────────── 디버깅 반복 1회차(2026-12-23 · '버그 안나올때까지 디버깅') — 서버 쪽 확정 결함 고정 ─────────────
-const { hasVisibleText, hasControlChar } = await import('../src/util/visibleText.js');
-const WEB_VT = await import('../../web/src/visibleText.js');
-const { dayKey } = await import('../src/util/dayKey.js');
 
 test('G1(#13) 보이는 글자 판정 — 서버 · 웹 두 벌이 같은 입력에 같은 답(번들 경계) · 사유 · 제품 이름 400', async () => {
   const corpus = ['', ' ', '사유', ' a ', 'é', '😀', '-', '\u200b', '\u200b\u200d', '\u0000', 'a\u0000', 'a\tb', '\u0301\u0301', '\u3164', '\u115F\u1160', '\uFFA0', '\u2800', '\u202E', '\u202Ex', '\u00A0\u2003', 'ㄱ', '1', '\uFEFF', null, 5, undefined];
@@ -941,7 +942,6 @@ test('G8(#20 · #24) 손상 보존 파일이 심볼릭 링크여도 표지 · �
     fs.rmSync(dirOnly, { recursive: true });
   } finally { try { fs.rmSync(link); } catch { /* */ } fs.rmSync(target, { force: true }); }
   // 감시기 계약 — 저장(commit) 직후(다시 읽기 전)에도 보존 파일이 있으면 표지(응답 캐시 열쇠 natureGenKey 는 다시 읽지 않고 이 값을 본다)
-  const { makeWatchedJsonFile } = await import('../src/util/watchedJsonFile.js');
   const f2 = path.join(dir, 'wjf-g8.json'); const sib = `${f2}.corrupt.${NOW}`; fs.writeFileSync(sib, '{ 깨짐');
   try {
     const w = makeWatchedJsonFile(() => f2, { parse: JSON.parse, normalize: (v) => v, tag: 'g8', corruptSibling: true });
@@ -995,4 +995,217 @@ test('G11(#1 · #26) Summary \'다시 확인\' 수 = 지정 목록의 \'다시 �
   // 같은 셈 — 범위 계정
   const ss = (await send('sadm', 'GET', '/api/summary/os-actual')).body;
   assert.deepEqual([ss.natureReview.total, ss.natureReview.old], [3, 1]);
+});
+
+// ───────────── 디버깅 반복 2회차(2026-12-23) — 서버 쪽 확정 결함 고정 ─────────────
+test('H1(#2 · #35 · #38) 법인 엣지 — 지정 파일은 판정 경로에 올리지 않는다: 있음 · 건수만 · 못 읽음 · 손상 · 항목 문제 표지 없음 · 손상 파일을 옮기지 않음', async () => {
+  reset();
+  const dir = path.dirname(FILE); const base = path.basename(FILE);
+  const sibs = () => fs.readdirSync(dir).filter((n) => n.startsWith(`${base}.corrupt`));
+  for (const n of sibs()) fs.rmSync(path.join(dir, n), { recursive: true });
+  fs.writeFileSync(FILE, JSON.stringify({ items: [
+    { vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'r', by: 'x', at: NOW - DAY, unknownKey: 1 },   // 고쳐 읽을 항목
+    { vcenterId: 'vc-1', uuid: 'bad uuid!', nature: 'appliance', at: NOW },                                         // 읽을 수 없는 항목
+  ] }));
+  NM._resetNaturesForTest();
+  const prev = { ...config.agent };
+  config.agent.centralUrl = 'https://central.example'; config.agent.centralToken = 't';
+  try {
+    store.snapshot = SNAP();
+    let st = NM.natureState();
+    assert.deepEqual([st.map.size, st.unreadable, st.corrupt, st.dropped, st.altered, st.edgeIgnored], [0, false, false, 0, 0, 2]);
+    assert.deepEqual(NM.natureFlagsOf(st), { natureEdgeIgnored: 2 }, '쓰지 않는 파일의 건수만');
+    const s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.deepEqual([s.natureDropped, s.natureAltered, s.natureUnreadable, s.natureEdgeIgnored, s.support.manual], [undefined, undefined, undefined, 2, { appliance: 0, general: 0 }]);
+    const l = (await send('fadm', 'GET', URL)).body;
+    assert.deepEqual([l.central, l.dropped, l.altered, l.edgeIgnored, l.rows.length], [false, undefined, undefined, 2, 0]);
+    // 손상 — 엣지는 옮기지 않는다 · '읽을 수 없는 파일' 하나만
+    fs.writeFileSync(FILE, '{ "items": [ 깨짐');
+    st = NM.natureState();
+    assert.deepEqual([st.corrupt, st.unreadable, sibs().length, NM.natureFlagsOf(st)], [false, false, 0, { natureEdgeFileUnreadable: true }]);
+    const s2 = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.deepEqual([s2.natureCorrupt, s2.natureUnreadable, s2.natureEdgeFileUnreadable, s2.support.manual], [undefined, undefined, true, { appliance: 0, general: 0 }]);
+    assert.equal((await send('fadm', 'GET', URL)).body.edgeFileUnreadable, true);
+    assert.ok(fs.existsSync(FILE), '원본이 그대로');
+    fs.rmSync(FILE);
+    assert.deepEqual(NM.natureFlagsOf(NM.natureState()), {}, '파일이 없으면 아무 표지도 없다');
+  } finally { config.agent.centralUrl = prev.centralUrl; config.agent.centralToken = prev.centralToken; store.snapshot = SNAP(); NM._resetNaturesForTest(); }
+});
+
+test('H2(#40) 판 회복은 이 프로세스가 낸 보통 판 아래로 내리지 않는다 — 실행 중 파일이 옛 사본으로 돌아가도 같은 밀리초에 앞 판을 다시 내지 않는다', () => {
+  reset();
+  NM._setNaturesRacyMsForTest(0);
+  try {
+    const T0 = NOW + 5000;
+    assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'alice', T0).ok, true);
+    assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'bob', T0).ok, true);
+    const bobRev = revOf(natureKey('vc-1', 'uu-vc1b'));
+    // 한 시간 전 사본으로 되돌림(지정 없음 · lastRev 옛 값)
+    fs.writeFileSync(FILE, JSON.stringify({ items: [], lastRev: NOW - H }));
+    NM.natureState();
+    assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'general', reason: 'r' }, 'carol', T0).ok, true);
+    assert.equal(NM.setNatures([{ vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'dave', T0).ok, true);
+    const revs = [revOf(KEY_C), revOf(natureKey('vc-2', 'uu-vc2e'))];
+    assert.ok(revs.every((r) => r > bobRev), `앞서 낸 판(${bobRev})보다 커야 한다: ${revs}`);
+    // 옛 화면(bob 의 판)의 다시 확인은 dave 의 지정에 통과하지 않는다
+    assert.equal(NM.reviewNatures([{ vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: bobRev }], 'x', T0).ok, false);
+  } finally { NM._setNaturesRacyMsForTest(); }
+});
+
+test('H3(#11) 지정 파일 쓰기 실패 — 503 natureWriteFailed(아무것도 바뀌지 않음) · 파일 · 목록 · 감사 그대로 · 저널 한 줄', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const before = fs.readFileSync(FILE, 'utf8');
+  const auditN = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature').length;
+  const origRename = fs.renameSync; const origWarn = console.warn; const warns = [];
+  fs.renameSync = function renameFail(a, b) { if (String(b) === FILE) { const e = new Error('EACCES: permission denied'); e.code = 'EACCES'; throw e; } return origRename.apply(this, arguments); };
+  console.warn = (...a) => { warns.push(a.join(' ')); };
+  let r; let rv;
+  try {
+    r = await send('fadm', 'PUT', URL, { nature: 'general', reason: 'r2', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:b', expectRev: null }] });
+    rv = await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }] });
+  } finally { fs.renameSync = origRename; console.warn = origWarn; }
+  assert.deepEqual([r.status, r.body.code, rv.status, rv.body.code], [503, 'natureWriteFailed', 503, 'natureWriteFailed']);
+  assert.match(r.body.reason, /아무것도 바뀌지 않았습니다/);
+  assert.equal(fs.readFileSync(FILE, 'utf8'), before, '파일 그대로');
+  assert.equal(NM.natureLookup().map.size, 1, '목록 그대로');
+  assert.equal(listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature').length, auditN, '감사 줄 없음');
+  assert.equal(warns.filter((w) => /지정 파일을 쓰지 못했습니다\(EACCES\)/.test(w)).length, 1, '같은 원인은 한 줄');
+  for (const f of fs.readdirSync(path.dirname(FILE))) if (f.startsWith(`${path.basename(FILE)}.`) && f.endsWith('.tmp')) fs.rmSync(path.join(path.dirname(FILE), f), { force: true });
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'general', reason: 'r3', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:b', expectRev: null }] })).status, 200, '권한이 돌아오면 다시 된다');
+});
+
+test('H4(#37) 겹친 고유 ID 지정의 다시 확인 · 되돌리기는 적힌 VM id · 이름을 그대로 둔다(스냅샷의 첫 VM 이름으로 덮지 않음)', async () => {
+  reset();
+  // vc-1 에 고유 ID 가 같은 VM 둘 — 첫 VM 은 clone-b
+  const dupSnap = () => ({ ...SNAP(), vms: [vm('vc-1:z', 'vc-1', 'clone-b', C7, { instanceUuid: 'uu-vc1a' }), ...SNAP().vms] });
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', vmId: 'vc-1:a', vmName: 'sec-proxy-01', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW).ok, true);
+  store.snapshot = dupSnap();
+  try {
+    const r = await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }] });
+    assert.equal(r.status, 200);
+    const e = NM.natureLookup().map.get(KEY_A);
+    assert.deepEqual([e.vmId, e.vmName], ['vc-1:a', 'sec-proxy-01']);
+    const line = listAudit({ limit: 500 }).items.find((a) => a.action === 'os.nature' && /다시 확인함/.test(a.detail));
+    assert.equal(line.target, 'vc-1/sec-proxy-01');
+    const rv = await send('fadm', 'PUT', URL, { nature: 'auto', targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }] });
+    assert.equal(rv.status, 200);
+    const del = listAudit({ limit: 500 }).items.find((a) => a.action === 'os.nature' && /지움/.test(a.detail));
+    assert.equal(del.target, 'vc-1/sec-proxy-01');
+  } finally { store.snapshot = SNAP(); }
+});
+
+test('H5(#3 · #23) 글자 방향 제어 문자 — 사유 · 제품 이름 400 · 손으로 적은 파일은 지우고 고쳐 읽음 · 감사 줄에 남지 않음', async () => {
+  reset();
+  for (const [field, body] of [['reason', { reason: '사유\u202e끝' }], ['product', { reason: '사유', product: '제품\u2067' }], ['reason', { reason: '\u200f사유' }]]) {
+    const r = await send('fadm', 'PUT', URL, { nature: 'appliance', ...body, targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', expectRev: null }] });
+    assert.deepEqual([r.status, r.body.field], [400, field], JSON.stringify(body));
+  }
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', product: '\u202eRLO제품', reason: '사유\u202e', by: 'k\u2066im', at: NOW - DAY }] }));
+  NM._resetNaturesForTest();
+  const st = NM.natureState();
+  const e = st.map.get(KEY_A);
+  assert.deepEqual([e.product, e.reason, e.by, st.altered], ['RLO제품', '사유', 'kim', 1]);
+});
+
+test('H6(#33) 앞의 BOM 은 손상이 아니다 — 지정 그대로', () => {
+  reset();
+  fs.writeFileSync(FILE, '\uFEFF' + JSON.stringify({ items: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'r', by: 'x', at: NOW - DAY }] }));
+  NM._resetNaturesForTest();
+  NM._setNaturesRacyMsForTest(0);
+  try { const st = NM.natureState(); assert.deepEqual([st.corrupt, st.unreadable, st.map.size], [false, false, 1]); } finally { NM._setNaturesRacyMsForTest(); }
+});
+
+test('H7(#12 · #13 · #19) 저장소 조회가 던지면 지정 목록은 200 · storeUnavailable · 그 줄은 \'확인 못 함\' · Summary 도 표지', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW - DAY).ok, true);
+  const x = osDb();
+  const orig = { since: x.st.changeOfVmSince, latest: x.st.latestOf, latestVc: x.st.latestOfVc };
+  const boom = { all() { throw new Error('database disk image is malformed'); }, get() { throw new Error('database disk image is malformed'); } };
+  x.st.changeOfVmSince = boom; x.st.latestOf = boom; x.st.latestOfVc = boom;
+  try {
+    store.snapshot = SNAP();
+    const r = await send('fadm', 'GET', URL);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.storeUnavailable, true);
+    const row = r.body.rows.find((z) => z.uuid === 'uu-vc1a');
+    assert.deepEqual([row.state, row.osChangeUnread], ['unknown', true], '정상이라 하지 않는다');
+    const s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.equal(s.storeUnavailable, true, '조회가 던진 VM 이 있으면 Summary 도 표지');
+  } finally { Object.assign(x.st, { changeOfVmSince: orig.since, latestOf: orig.latest, latestOfVc: orig.latestVc }); store.snapshot = SNAP(); }
+});
+
+test('H8(#14 · #17 · #5) 지정 뒤 변경 — 게스트 조회 이력도 판정 코어로 읽고 · 줄 수와 관계없이 · Ubuntu 판(yy.mm)', () => {
+  const run = (changes, base = NOW - 10 * DAY) => natureRows([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', at: base, rev: base }], {
+    vmByKey: new Map([[KEY_A, { id: 'vc-1:a', name: 'a' }]]), rowsByVm: new Map(), scope: null, restVc: new Set(),
+    latestOf: () => null, changesOf: (vc, u, since) => changes.filter((c) => c.at > since), now: NOW, admin: true, writable: null, vcNames: new Map() })[0];
+  const g = (at, fromT, toT, fromL, toL) => ({ at, src: 'guest', from_text: fromT, to_text: toT, from_label: fromL, to_label: toL });
+  let r = run([g(NOW - DAY, 'Rocky Linux 8.10 (Green Obsidian)', 'Rocky Linux 9.4 (Blue Onyx)', 'Linux|rocky|8.10', 'Linux|rocky|9.4')]);
+  assert.deepEqual([r.state, r.why], ['review', ['osChanged']], '게스트 조회 Rocky 8 → 9');
+  r = run([g(NOW - DAY, 'Microsoft Windows Server 2019 Standard', 'Microsoft Windows Server 2022 Standard', 'Windows|windows|10.0.17763', 'Windows|windows|10.0.20348')]);
+  assert.deepEqual([r.state, r.why], ['review', ['osChanged']], '게스트 조회 Server 2019 → 2022');
+  r = run([g(NOW - DAY, 'Rocky Linux 9.3 (Blue Onyx)', 'Rocky Linux 9.4 (Blue Onyx)', 'Linux|rocky|9.3', 'Linux|rocky|9.4')]);
+  assert.equal(r.state, 'ok', '마이너는 아니다');
+  // 주 버전 변경 하나 뒤에 마이너 60줄 — 묻히지 않는다(지금 OS 는 마지막 줄)
+  const t = (at, f, to, fl, tl) => ({ at, src: 'tools', from_text: f, to_text: to, from_label: fl, to_label: tl });
+  const many = [t(NOW - 9 * DAY, 'Rocky Linux 8.10', 'Rocky Linux 9.0', 'rocky|8.10|', 'rocky|9.0|')];
+  for (let i = 0; i < 60; i += 1) many.push(t(NOW - 8 * DAY + i * H, `Rocky Linux 9.${i % 2}`, `Rocky Linux 9.${(i + 1) % 2}`, `rocky|9.${i % 2}|`, `rocky|9.${(i + 1) % 2}|`));
+  r = run(many);
+  assert.deepEqual([r.state, r.osChange.from, r.osChange.to], ['review', 'Rocky Linux 8.10', many.at(-1).to_text]);
+  assert.equal(majorChanged('ubuntu|22.04 LTS|', 'ubuntu|22.10|'), true);
+  assert.equal(majorChanged('ubuntu|23.04|', 'ubuntu|23.10|'), true);
+  assert.equal(majorChanged('ubuntu|22.04 LTS|', 'ubuntu|22.04 LTS|Pro'), false);
+});
+
+test('H9(#17) osChangesSinceByKey — 지정 뒤 줄만 오래된 순으로 상한 없이(최근 50줄이 아니다)', async () => {
+  const { osChangesSinceByKey } = await import('../src/inventory/osRecorder.js');
+  const x = osDb();
+  x.db.exec("DELETE FROM vm_os_change WHERE vc='vc-9'");
+  for (let i = 0; i < 70; i += 1) x.st.changeIns.run('vc-9', 'uu-z', 'tools', 'vc-9:z', 'z', NOW + i, NOW + i - 1, 'a', 'b', `rocky|9.${i}|`, `rocky|9.${i + 1}|`);
+  const rows = osChangesSinceByKey('vc-9', 'uu-z', NOW + 4);
+  assert.equal(rows.length, 65);
+  assert.deepEqual([rows[0].at, rows.at(-1).at], [NOW + 5, NOW + 69]);
+  x.db.exec("DELETE FROM vm_os_change WHERE vc='vc-9'");
+});
+
+test('H10(#15 · #20 · #18) 데모로 채운 vCenter · 첫 병합 전 · 시각이 미래 — \'정리 대상\' 으로 단정하지 않는다', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-gone', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW - DAY).ok, true);
+  const gone = () => (send('fadm', 'GET', URL)).then((r) => r.body.rows.find((z) => z.uuid === 'uu-gone'));
+  assert.deepEqual([(await gone()).state, (await gone()).why], ['cleanup', ['missing']], '다 읽은 vCenter — VM 없음(대조)');
+  store.snapshot = { ...SNAP(), vcenters: SNAP().vcenters.map((v) => (v.id === 'vc-1' ? { ...v, mock: true } : v)) };
+  assert.deepEqual([(await gone()).state, (await gone()).present], ['unknown', null], '데모 vCenter');
+  // 첫 병합 전 — 스냅샷에 아직 없는 vCenter 를 '등록에서 빠짐' 으로 보지 않는다(목 모드는 등록 파일이 없어 모든 지정이 그렇게 보였다).
+  //   등록부에도 스냅샷에도 없는 vc-9 의 지정: 병합 뒤에는 '등록에서 빠짐'(정리 대상), 병합 전에는 모른다
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-9', uuid: 'uu-nine', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW - DAY + 5).ok, true);
+  const nine = () => (send('fadm', 'GET', URL)).then((r) => r.body.rows.find((z) => z.uuid === 'uu-nine'));
+  assert.deepEqual([(await nine()).state, (await nine()).why], ['cleanup', ['vcRemoved']], '병합 뒤(대조)');
+  store.snapshot = { ...SNAP(), initial: true, vcenters: [], vms: [] };
+  assert.deepEqual([(await nine()).state, (await nine()).why], ['unknown', []], '첫 병합 전 — 등록에서 빠졌다고 하지 않는다');
+  assert.deepEqual([(await gone()).state, (await gone()).why], ['unknown', []], '첫 병합 전 — 없다고 단정하지 않는다');
+  store.snapshot = SNAP();
+  // 시각이 미래(시계가 앞서 있던 포탈) — 확인 못 함 · 이유
+  const FUT = NOW + 400 * DAY;
+  const r = natureRows([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', at: FUT, rev: FUT }], { vmByKey: new Map([[KEY_A, { id: 'vc-1:a', name: 'a' }]]), rowsByVm: new Map(), scope: null, restVc: new Set(),
+    latestOf: () => null, changesOf: () => [], now: NOW, admin: true, writable: null, vcNames: new Map() })[0];
+  assert.deepEqual([r.state, r.why], ['unknown', ['futureAt']]);
+});
+
+test('H11(#16) 꺼진 어플라이언스의 저장된 제품 정보는 원문 출처(게스트 조회)와 관계없이 쓴다', async () => {
+  const { pickVmOs } = await import('../src/inventory/osActual.js');
+  const v = { id: 'vc-1:q', vcenterId: 'vc-1', name: 'q', powerState: 'POWERED_OFF' };   // 지금 Tools 보고 없음
+  const row = { vapp_name: 'Acme Proxy', vapp_vendor: 'Acme', vapp_version: '1', observed_at: NOW - DAY, detail: null };
+  const guestOf = () => ({ os: 'CentOS Linux 7 (Core)', osId: 'centos', osVersion: '7', family: 'Linux', okAt: NOW - H });
+  const p = pickVmOs(v, { rest: false }, { latestOf: () => row, guestOf });
+  assert.equal(p.src, 'guest');
+  assert.deepEqual([p.appliance, p.product?.name], [true, 'Acme Proxy']);
+});
+
+test('H12(#36) 포탈 DB · 안내에 두 사용자 데이터 파일이 설명과 함께 있다', async () => {
+  const { detailFor } = await import('../src/insights/portalDb.js');
+  const { guideFor } = await import('../src/insights/dbGuide.js');
+  for (const f of ['vm-nature-manual.json', 'vm-snapshot-holds.json']) {
+    assert.ok(detailFor(f)?.keeps, `${f} 자세히`);
+    assert.ok(guideFor(f)?.summary, `${f} 안내`);
+  }
 });

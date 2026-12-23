@@ -18,7 +18,7 @@
  * @param {number} status
  * @param {any} data
  * @param {boolean} [redirected]
- * @param {{ changed?: string, unreadable?: string }} [codes]
+ * @param {{ changed?: string, unreadable?: string|string[] }} [codes]
  * @returns {'ok'|'changed'|'gone'|'refused'|'unknown'}
  */
 export function writeOutcome(status, data, redirected = false, codes = {}) {
@@ -29,7 +29,8 @@ export function writeOutcome(status, data, redirected = false, codes = {}) {
   if (st === 409) return codes.changed && b?.code === codes.changed ? 'changed' : 'refused';
   if (st === 404) return 'gone';
   if (st >= 400 && st < 500) return 'refused';
-  if (st === 503 && codes.unreadable && b?.code === codes.unreadable) return 'refused';
+  // codes.unreadable — 쓰기 전에 거절한 503 코드(글자 하나 또는 여럿 — 예: 파일 못 읽음 · 파일 쓰기 실패 — VM 성격 지정 디버깅 2회차)
+  if (st === 503 && codes.unreadable && typeof b?.code === 'string' && [].concat(codes.unreadable).includes(b.code)) return 'refused';
   return 'unknown';
 }
 
