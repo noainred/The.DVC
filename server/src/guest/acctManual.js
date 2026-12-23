@@ -17,7 +17,7 @@ import { VimSoapClient, validateGuestCreds } from '../gpu/guestops.js';
 import { gpuAuthGuard, guestAccountStopDev } from '../gpu/sshCollect.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
-import { createAcctRun, planAccounts, makeVcRelogin, guestCredsOf, shuffleTargets, acctKeyOf, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
+import { createAcctRun, planAccounts, makeVcRelogin, guestCredsOf, shuffleTargets, acctKeyOf, ACCT_THRESHOLD, COOL_MIN, VC_REPEAT_MAX } from '../ossec/acctGate.js';
 
 /** 계정 판정의 시계(식힘 30분) — 시험이 '30분 뒤' 를 만든다. */
 let acctClock = () => Date.now();
@@ -109,15 +109,26 @@ export const SSH_NOT_EVIDENCE_TEXT = 'SSH 로그인은 됐지만 접속한 IP �
 export const SSH_FOREIGN_FAIL_TEXT = '접속한 IP 가 이 VM 이 보고한 IP 가 아니라 이 VM 의 정지 기록에는 쓰지 않았습니다(실제 실패 로그온이라 계정 판정의 거부로는 셉니다)';
 
 /**
- * 16회차(반증 R15-L4): SSH 폴백 전용 기록(ssh| — 게스트 작업은 계정을 받아들였는데 SSH 가 그 계정을 거부)을 **푸는 길**(사람이 읽는 글).
- *   auto 수집 · auto 테스트는 그 기록이 있는 VM 에서 SSH 로 넘어가지 않는다 — sshd 설정만 고치면(계정 · 비밀번호는 그대로) 지문이 같아 기록이 남는다.
+ * 16회차(반증 R15-L4): SSH 폴백 전용 기록(ssh|)을 **푸는 길**(사람이 읽는 글).
+ *   auto 수집 · auto 테스트는 그 기록이 있는 VM 에서 SSH 로 넘어가지 않는다(방식 'SSH 직접' 의 수집은 그 VM 을 수집하지 않는다) — sshd 설정만 고치면(계정 · 비밀번호는 그대로) 지문이 같아 기록이 남는다.
  *   푸는 길: 방식 'SSH 직접' 테스트가 성공(Linux VM) · 계정 · 비밀번호를 바꿈(지문이 바뀜). Windows VM 은 'SSH 직접' 이 auto 로 바뀌어(resolveCollectMethod) 첫 길이 없다.
+ * 17회차(반증 R16-M1 · 사용자 결정 '다음 폴에서 확인만 보냄'): ssh| 는 두 갈래다 —
+ *   · 확인 통함(pending 거짓 — 게스트 작업이 그 계정을 받아들였는데 SSH 만 거부): 계정은 맞다 · sshd 설정을 본다(위 길).
+ *   · 판정 대기(pending — 장부에 자리가 없어 게스트 작업 확인을 아직 보내지 못함): 계정이 맞는지 모른다 — 그 VM 의 비밀번호도 본다 · 다음 GPU 수집이(자리가 있으면) 게스트 작업 확인 하나로 가른다.
+ * @param {boolean} isWindows @param {{pending?: boolean}} [o]
  */
-export function sshHeldHowText(isWindows) {
+export function sshHeldHowText(isWindows, { pending = false } = {}) {
+  if (pending) {
+    return isWindows
+      ? '계정이 맞는지 아직 확인하지 못했습니다 — 그 VM 의 계정 · 비밀번호를 확인하세요(바꾸면 기록이 풀립니다) · 다음 GPU 수집이 자리가 있으면 게스트 작업 확인 하나로 가립니다(SSH 는 다시 보내지 않음)'
+      : '계정이 맞는지 아직 확인하지 못했습니다 — 그 VM 의 계정 · 비밀번호를 먼저 확인하세요(틀렸으면 고치면 기록이 풀립니다) · 맞으면 sshd 설정(허용 계정 · PAM)을 보세요 · 다음 GPU 수집이 자리가 있으면 게스트 작업 확인 하나로 가립니다(SSH 는 다시 보내지 않음)';
+  }
   return isWindows
     ? 'Windows VM 은 방식 ‘SSH 직접’ 을 골라도 auto 로 바뀌어 SSH 로 다시 확인할 수 없습니다 — 계정 · 비밀번호를 바꾸면 기록이 풀립니다'
     : 'sshd 설정(허용 계정 · PAM)을 고쳤으면 방식 ‘SSH 직접’ 으로 테스트하세요 — 성공하면 기록이 풀리고 다음 수집부터 SSH 로 넘어갑니다(계정 · 비밀번호를 바꿔도 풀립니다)';
 }
+/** 17회차: SSH 폴백 전용 기록을 읽지 못해(정지 기록 파일을 못 읽는 동안) SSH 로 넘어가지 않은 사유 — 인증 실패가 확인된 것이 아니다(보기만 하는 판정은 못 읽음을 막음으로 본다). */
+export const SSH_HELD_UNREAD_TEXT = '정지 기록 파일을 읽지 못해 이 VM 의 SSH 거부 기록을 확인하지 못했습니다 — SSH 로 넘어가지 않았습니다(인증 실패가 확인된 것이 아닙니다)';
 
 /** 공용 계정을 고른 경우의 계정(OS 별 — Windows VM 에 Linux 공용 계정을 쓰지 않는다). 없으면 { creds: null, why }. */
 export function sharedCredsOf(vcShared, isWindows) {
@@ -136,12 +147,21 @@ export const SYSTEM_VM_TEXT = 'vSphere 시스템 VM(vCLS)이라 로그온하지 
 export const STOP_UNREAD_TEXT = '정지 기록 파일을 읽지 못해 이 VM 은 시도하지 않았습니다 — 인증 실패가 확인된 것이 아닙니다';
 
 /**
+ * 17회차(반증 R16-L1 · 사용자 결정 R16-L5): 그 vCenter 만 멈춘 까닭(세 수동 길 · 심층 검색 같은 글). 셈의 뜻대로 — 예전 글 '서로 다른 VM 3대 이상' 은 틀렸다:
+ *   ① 게스트 작업 확인 호출의 거부도 서로 다른 대상 하나로 센다(VM 둘로 멈출 수 있다 — 재현 §V3) ② 어디서도 통한 적 없는 계정은 같은 VM 되풀이를 포함한 거부 로그온 수가 VC_REPEAT_MAX 에 닿아도 멈춘다.
+ *   수는 박지 않는다(장부의 ACCT_THRESHOLD · VC_REPEAT_MAX).
+ */
+export function vcStopWhyText() {
+  return `같은 게스트 계정의 거부가 이 vCenter 에서 이어져(서로 다른 대상 ${ACCT_THRESHOLD}곳 — 게스트 작업 확인 호출도 한 곳으로 셈 — 또는 어디서도 통한 적 없는 계정은 같은 VM 되풀이를 포함한 거부 ${VC_REPEAT_MAX}번)`;
+}
+
+/**
  * 계정 판정(acctGate blockedWhy)으로 건너뛴 VM 의 사유 한 줄. 수동 실행이라 식힘이 지나면 누를 때마다 한 번 시도한다는 사실을 말한다.
  * @param {{why: string}} bw
  */
 export function manualBlockedText(bw) {
   const w = bw?.why;
-  if (w === 'vc-stopped' || w === 'vc-cool') return `같은 게스트 계정이 이 vCenter 의 서로 다른 VM ${ACCT_THRESHOLD}대 이상에서 거부돼 그 vCenter 만 멈췄습니다 — 이 VM 은 시도하지 않았습니다(멈춘 지 ${COOL_MIN}분이 지나면 다시 누를 때 한 번 시도합니다)`;
+  if (w === 'vc-stopped' || w === 'vc-cool') return `${vcStopWhyText()} 그 vCenter 만 멈췄습니다 — 이 VM 은 시도하지 않았습니다(멈춘 지 ${COOL_MIN}분이 지나면 다시 누를 때 한 번 시도합니다)`;
   if (w === 'acct-cool') return `같은 게스트 계정이 앞서 거부돼 멈춘 지 ${COOL_MIN}분이 안 되어 이 VM 은 시도하지 않았습니다(같은 계정을 쓰는 다른 실행 · 도구가 멈췄을 수 있습니다 — ${COOL_MIN}분이 지나면 다시 누를 때 한 번 시도합니다)`;
   return `같은 게스트 계정의 거부가 이어져(계정 판정 문턱 ${ACCT_THRESHOLD}회 — 같은 계정을 쓰는 실행 · 도구가 함께 셈) 그 계정을 멈췄습니다 — 이 VM 은 시도하지 않았습니다(같은 틀린 비밀번호로 계속 로그온하면 계정이 잠깁니다)`;
 }

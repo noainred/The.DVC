@@ -17,7 +17,7 @@ import { poolRun } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소�
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { vcAuthStopOf, noteVcAuthFailure, authStopView } from '../vcenter/authStopGate.js';
 // 16회차(반증 R15-L2 = R14-L5): 손으로 넣은 계정의 대상 준비는 게스트 테스트 · 계정 추가와 같은 한 벌(Windows VM 에 Linux 공용 계정 금지 · 설정 계정과 같으면 설정 계정 규칙)
-import { typedCredsFor } from '../guest/acctManual.js';
+import { typedCredsFor, vcStopWhyText } from '../guest/acctManual.js';
 
 /**
  * v2.629(감사 AUTHZ2629-01): 검색어 소문자화는 **루프 밖에서 1회**. 예전 `has()` 는 VM 마다·필드마다 검색어를 다시
@@ -328,7 +328,8 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
       auth.acctSkipped += skip.acct; auth.vcSkipped += skip.vc; auth.coolSkipped += skip.cool; auth.vmStopped += skip.vm; auth.vmUnread += skip.unread;
       // 건너뛴 것을 조용히 빼지 않는다 — vCenter 마다 사유 한 줄(VM 마다 줄을 늘어놓지 않게)
       if (skip.acct) errors.push({ vcenterId: vcId, error: `같은 게스트 계정의 거부가 이어져(계정 판정 문턱 ${ACCT_THRESHOLD}회 — 같은 계정을 쓰는 실행 · 도구가 함께 셈) 그 계정을 멈췄습니다 — VM ${skip.acct}대는 탐침하지 않았습니다(같은 틀린 비밀번호로 계속 로그인하면 계정이 잠깁니다)` });
-      if (skip.vc) errors.push({ vcenterId: vcId, error: `이 vCenter 에서 같은 게스트 계정이 서로 다른 VM ${ACCT_THRESHOLD}대 이상에서 거부돼 그 vCenter 만 멈췄습니다 — VM ${skip.vc}대는 탐침하지 않았습니다` });
+      // 17회차(반증 R16-L1): 멈춘 까닭은 세 수동 길과 같은 글(셈의 뜻대로 — 확인 호출 포함 · 되풀이 포함 거부 수 · 수는 장부 값)
+      if (skip.vc) errors.push({ vcenterId: vcId, error: `${vcStopWhyText()} 그 vCenter 만 멈췄습니다 — VM ${skip.vc}대는 탐침하지 않았습니다` });
       if (skip.cool) errors.push({ vcenterId: vcId, error: `같은 게스트 계정이 앞서 거부돼 멈춘 지 ${COOL_MIN}분이 안 되어 VM ${skip.cool}대는 탐침하지 않았습니다(같은 계정을 쓰는 다른 실행 · 도구가 멈췄을 수 있습니다)` });
       if (skip.vm) errors.push({ vcenterId: vcId, error: `그 VM 에서 이 계정이 거부된 기록이 있어 VM ${skip.vm}대는 탐침하지 않았습니다(계정을 고치면 기록이 풀립니다)` });
       if (skip.unread) errors.push({ vcenterId: vcId, error: `정지 기록 파일을 읽지 못해 VM ${skip.unread}대는 탐침하지 않았습니다 — 인증 실패가 확인된 것이 아닙니다` });

@@ -387,7 +387,7 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
               onClick={() => runTest(rows.filter((r) => selected.has(r.id)))}>✅ 선택 테스트 ({selected.size})</button>
             <button className="logout-btn" style={{ padding: '8px 14px' }} disabled={!!testProg || !!deployAgent} title={deployAgent ? '원격 엣지 배포 모드 — 테스트는 엣지에서 수행됩니다' : ''} onClick={() => runTest(shown)}>⚡ {osFilter === 'all' ? '모두' : osFilter} 테스트</button>
             {selected.size > 0 && <button className="tab" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => setSelected(new Set())}>선택 해제</button>}
-            <label className="flex gap" style={{ alignItems: 'center', fontSize: 12 }} title="테스트 수집 방식. SSH=게스트 IP로 직접 접속해 nvidia-smi(VMware Tools 게스트작업 인증이 막힐 때). auto=게스트작업 먼저, 읽지 못하면 SSH 폴백(계정 거부면 폴백하지 않음 · SSH 거부 기록이 있는 VM 은 SSH 로 넘어가지 않음 — sshd 를 고친 뒤 ‘SSH 직접’ 테스트가 성공하면 그 기록이 풀립니다).">
+            <label className="flex gap" style={{ alignItems: 'center', fontSize: 12 }} title="테스트 수집 방식. SSH=게스트 IP로 직접 접속해 nvidia-smi(VMware Tools 게스트작업 인증이 막힐 때). auto=게스트작업 먼저, 읽지 못하면 SSH 폴백(계정 거부면 폴백하지 않음 · SSH 거부 기록이 있는 VM 은 SSH 로 넘어가지 않음 — 확인 통함이면 sshd 를 고친 뒤 ‘SSH 직접’ 테스트가 성공하면 그 기록이 풀리고, 판정 대기면 그 VM 의 계정 · 비밀번호도 확인).">
               <span className="muted">방식</span>
               <Select sort={false} className="select" style={{ width: 120 }} value={testMethod} onChange={(e) => setTestMethod(e.target.value)}>
                 <option value="">설정값</option>
@@ -441,8 +441,9 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
           <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
             ※ <b>로그인</b>=게스트 계정 인증(명령 실행 안 함) · <b>읽기</b>=nvidia-smi로 GPU 사용률 실제 수집. 둘 다 ✅면 수집 준비 완료입니다.
             전원 Off/Tools 미동작 VM은 테스트 불가(수집 대상에서도 자동 제외).
-            {/* 16회차(반증 R15-L4): SSH 거부 기록(ssh|)을 푸는 길 */}
-            {' '}SSH 로 넘어가지 않는다는 VM(게스트 작업은 받아들였는데 SSH 가 거부한 기록)은 sshd 설정을 고친 뒤 방식 <b>SSH 직접</b>으로 테스트해 성공하면 기록이 풀립니다(Windows VM 은 계정 · 비밀번호를 바꿔야 풀립니다).
+            {/* 16회차(반증 R15-L4): SSH 거부 기록(ssh|)을 푸는 길 · 17회차(반증 R16-M1 · W16-2): 그 기록은 확인 통함 · 판정 대기 두 갈래 — 대기는 계정이 맞는지 모른다 */}
+            {' '}SSH 로 넘어가지 않는다는 VM 은 두 갈래입니다 — <b>확인 통함</b>(게스트 작업은 계정을 받아들였는데 SSH 가 거부 — 계정은 맞음): sshd 설정(허용 계정 · PAM)을 고친 뒤 방식 <b>SSH 직접</b>으로 테스트해 성공하면 기록이 풀립니다 ·
+            {' '}<b>판정 대기</b>(SSH 가 거부했고 게스트 작업 확인을 아직 보내지 못함 — 계정이 맞는지 모름): 그 VM 의 계정 · 비밀번호도 확인하세요 — 다음 수집이 게스트 작업 확인 하나로 가립니다. Windows VM 은 계정 · 비밀번호를 바꿔야 풀립니다.
           </div>
         </>
       )}

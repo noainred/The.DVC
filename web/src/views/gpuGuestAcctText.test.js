@@ -5,8 +5,8 @@ import { gpuAcctLines, resultCounts, isAcctSkipped } from './gpuGuestAcctText.js
 describe('gpuGuestAcctText', () => {
   it('건너뛴 행은 실패 수에 넣지 않는다', () => {
     const rows = [{ ok: true }, { ok: false, error: 'x' }, { ok: false, acctSkipped: true, error: 'y' }, { ok: false, acctSkipped: 'true' }, null];
-    expect(resultCounts(rows)).toEqual({ fail: 2, skip: 1 });   // 글자 'true' 는 건너뜀이 아니다(정확히 true 만)
-    expect(resultCounts(undefined)).toEqual({ fail: 0, skip: 0 });
+    expect(resultCounts(rows)).toEqual({ fail: 2, skip: 1, unread: 0 });   // 글자 'true' 는 건너뜀이 아니다(정확히 true 만)
+    expect(resultCounts(undefined)).toEqual({ fail: 0, skip: 0, unread: 0 });
     expect(isAcctSkipped({ acctSkipped: true })).toBe(true);
     expect(isAcctSkipped({ acctSkipped: 1 })).toBe(false);
   });
@@ -35,7 +35,7 @@ describe('gpuGuestAcctText', () => {
 });
 
 // 16회차(반증 W14-5 · W14-6 · R15-L3 · R15-L4 · R15-L6): 거르기 · 행 상한 · 정지 · SSH 거부 기록 · 실행 로그 색(순수)
-import { failOnlyRows, failOnlyEmptyText, resultsView, resultsCapLine, gpuAuthStopLine, isSshHeldRow, sshHeldLine, testLogTone } from './gpuGuestAcctText.js';
+import { failOnlyRows, failOnlyEmptyText, resultsView, resultsCapLine, gpuAuthStopLine, isSshHeldRow, sshHeldLines, testLogTone } from './gpuGuestAcctText.js';
 
 describe('gpuGuestAcctText — 16회차', () => {
   const rows = [{ ok: true }, { ok: false, error: 'x' }, { ok: false, acctSkipped: true, error: 'y' }, { ok: false, acctSkipped: true, error: 'z' }];
@@ -46,7 +46,7 @@ describe('gpuGuestAcctText — 16회차', () => {
     expect(f.hiddenSkips).toBe(2);
     expect(failOnlyEmptyText(2)).toMatch(/건너뛴 2대는 실패가 아니라/);
     expect(failOnlyEmptyText(0)).toBe('실패한 VM 없음');
-    expect(failOnlyRows(undefined)).toEqual({ rows: [], hiddenSkips: 0 });
+    expect(failOnlyRows(undefined)).toEqual({ rows: [], hiddenSkips: 0, hiddenUnread: 0 });
   });
   it('W14-6 결과 표가 행 상한에 닿으면 "그 VM 행에 있습니다" 라고 단정하지 않는다 · 상한 수는 API 값', () => {
     const many = Array.from({ length: 200 }, (_, i) => ({ ok: false, acctSkipped: i < 10, error: 'e' }));
@@ -84,8 +84,8 @@ describe('gpuGuestAcctText — 16회차', () => {
     const held = { ok: false, error: '게스트작업: x / SSH: 이 VM 에서 게스트 작업은 계정을 받아들였는데 SSH 가 그 계정을 거부한 기록이 있어 SSH 로 넘어가지 않았습니다(…)' };
     expect(isSshHeldRow(held)).toBe(true);
     expect(isSshHeldRow({ ...held, ok: true })).toBe(false);
-    expect(sshHeldLine(rows)).toBeNull();
-    const line = sshHeldLine([held, held, rows[0]]);
+    expect(sshHeldLines(rows)).toEqual([]);
+    const [line] = sshHeldLines([held, held, rows[0]]);
     expect(line).toMatch(/VM 2대는 SSH 로 넘어가지 않았습니다/);
     expect(line).toMatch(/SSH 직접/);
     expect(line).toMatch(/Windows VM/);
@@ -103,5 +103,101 @@ describe('gpuGuestAcctText — 16회차', () => {
     expect(testLogTone('12:00:00.000 [vm1] ℹ 접속한 IP 가 … 실제 실패 로그온이라')).toBe('info');
     expect(testLogTone('12:00:00.000 [vm1] 명령: /bin/sh -c x')).toBe('cmd');
     expect(testLogTone('12:00:00.000 [vm1] SOAP StartProgramInGuest')).toBe('');
+  });
+});
+
+// 17회차(반증 R16-M1 · W16-2 · W16-3 · W16-5 · R16-L1): SSH 거부 기록 두 갈래 · 방식 · 행 상한의 빈 표 · 못 읽음 건너뜀(순수)
+import { isSshPendingRow, heldMethodOf, isUnreadSkip, isJudgedSkip, skipRowLabel } from './gpuGuestAcctText.js';
+
+describe('gpuGuestAcctText — 17회차', () => {
+  // 폴러 글의 머리(묶음 사이 약속 — 서버 시험 ossecDbg17Rb 가 실제 폴러 글과 대조한다)
+  const HELD = '이 VM 의 SSH 가 그 계정을 거부한 기록이 있어 SSH 로 넘어가지 않았습니다(sshd 의 허용 계정 · PAM 설정 확인 …)';
+  const PEND = 'SSH 가 그 계정을 거부했고 게스트 작업 확인을 아직 보내지 못했습니다(…)';
+  const row = (error, o = {}) => ({ ok: false, error, account: 'root(vc)·auto', ...o });
+  it('R16-M1 행 판정 — 확인 통함과 판정 대기를 가른다 · 그 폴에 게스트가 거부해 멈춘 행(authStopped) · 건너뜀 행은 어느 쪽도 아니다', () => {
+    expect(isSshHeldRow(row(`게스트작업: x / SSH: ${HELD}`))).toBe(true);
+    expect(isSshPendingRow(row(`게스트작업: x / SSH: ${HELD}`))).toBe(false);
+    expect(isSshPendingRow(row(`SSH: ${PEND}`))).toBe(true);
+    expect(isSshHeldRow(row(`SSH: ${PEND}`))).toBe(false);
+    expect(isSshHeldRow(row(`SSH: ${PEND} / ${HELD}`)), '두 글이 함께면 모르는 쪽(대기)').toBe(false);
+    expect(isSshPendingRow(row(`SSH: ${PEND} / ${HELD}`))).toBe(true);
+    const stopped = row(`게스트작업: 게스트 로그인 실패 / SSH: ${HELD}`, { authStopped: { since: 1 } });
+    expect(isSshHeldRow(stopped), 'W16-2 갈래 2 — 같은 VM 에 정지 글과 계정은 맞음 글이 함께 뜨지 않는다').toBe(false);
+    expect(isSshPendingRow({ ...stopped, error: `SSH: ${PEND}` })).toBe(false);
+    expect(isSshHeldRow(row(HELD, { acctSkipped: true }))).toBe(false);
+    expect(isSshHeldRow({ ...row(HELD), ok: true })).toBe(false);
+  });
+  it("R16-M1 · W16-2 진단 줄 — 확인 통함만 '계정은 맞음' · 판정 대기는 '계정이 맞는지 아직 확인하지 못함' 과 그 VM 의 비밀번호 · 방식에 맞게('SSH 직접' 은 수집 자체를 멈춤)", () => {
+    const lines = sshHeldLines([row(`SSH: ${HELD}`, { account: 'root(vc)·ssh' }), row(`게스트작업: x / SSH: ${HELD}`), row(`SSH: ${PEND}`, { account: 'root(vc)·ssh' }), row(`SSH: ${PEND}`, { account: 'root(vc)·ssh' }), { ok: true }]);
+    expect(lines).toHaveLength(2);
+    const [held, pend] = lines;
+    expect(held).toMatch(/VM 2대는 SSH 로 넘어가지 않았습니다 — 확인 통함\(sshd 만 거부 · 계정은 맞음\)/);
+    expect(held).toMatch(/방식 ‘SSH 직접’ 인 1대는 수집하지 않았습니다/);
+    expect(held).toMatch(/auto 인 1대는 SSH 폴백을 보내지 않았습니다/);
+    expect(held).not.toMatch(/SSH 폴백만 멈춤/);
+    expect(pend).toMatch(/VM 2대는 SSH 로 넘어가지 않았습니다 — 판정 대기\(계정이 맞는지 아직 확인하지 못함\)/);
+    expect(pend).toMatch(/그 VM 의 계정 · 비밀번호도 확인하세요/);
+    expect(pend).toMatch(/게스트 작업 확인 하나만 보내/);
+    expect(pend).toMatch(/방식 ‘SSH 직접’ 인 2대는 수집하지 않았습니다/);
+    expect(pend).not.toMatch(/계정은 맞/);
+    for (const x of lines) expect(x).not.toMatch(/`/);
+    // 대기만 있으면 '계정은 맞음' 줄이 없다(예전: 대기도 '게스트 작업은 계정을 받아들였는데 … 계정은 맞습니다')
+    const only = sshHeldLines([row(`SSH: ${PEND}`)]);
+    expect(only).toHaveLength(1);
+    expect(only.join(' ')).not.toMatch(/계정은 맞|받아들였는데/);
+    // 방식을 모르면(계정 칸 없음 — 옛 엣지) 두 갈래를 함께 말한다(지어내지 않는다)
+    expect(sshHeldLines([row(`SSH: ${HELD}`, { account: undefined })])[0]).toMatch(/1대는 수집 방식을 알 수 없습니다/);
+    expect(heldMethodOf({ account: 'svc(vc-win)·auto' })).toBe('auto');
+    expect(heldMethodOf({ account: 'root(vc)·guestops' })).toBeNull();
+    expect(heldMethodOf(null)).toBeNull();
+  });
+  it('R16-M1 진단 집계(sshPendingVms)가 표의 대기 행보다 많으면 그 수를 말한다 · 못 읽은 값은 0 이 아니다', () => {
+    const t = sshHeldLines([row(`SSH: ${PEND}`)], { pendingVms: 5 });
+    expect(t[0]).toMatch(/VM 5대는 SSH 로 넘어가지 않았습니다 — 판정 대기/);
+    expect(t[0]).toMatch(/진단 집계는 5대이고 아래 표의 실패 행은 1행/);
+    expect(sshHeldLines([], { pendingVms: 2 })[0]).toMatch(/VM 2대는 SSH 로 넘어가지 않았습니다 — 판정 대기/);
+    expect(sshHeldLines([], { pendingVms: '2' })).toEqual([]);
+    expect(sshHeldLines([], { pendingVms: 0 })).toEqual([]);
+    expect(sshHeldLines([row(`SSH: ${PEND}`)], { pendingVms: 1 })[0]).not.toMatch(/진단 집계/);
+  });
+  it("W16-3 '실패한 VM만' 빈 표 — 표가 행 상한에 닿았으면 '실패한 VM 없음' 이라고 단정하지 않는다", () => {
+    const ok200 = Array.from({ length: 200 }, () => ({ ok: true }));
+    const v = resultsView({ results: ok200, resultsOmitted: 37 }, { cap: 200 });
+    const t = failOnlyEmptyText(failOnlyRows(ok200), v);
+    expect(t).toMatch(/^표에 실린 행에는 실패한 VM 이 없습니다/);
+    expect(t).toMatch(/표에 싣지 않은 결과 37건은 이 거르기로 볼 수 없습니다/);
+    expect(t).not.toMatch(/^실패한 VM 없음/);
+    const v2 = resultsView({ results: ok200 }, { cap: 200 });
+    expect(failOnlyEmptyText(failOnlyRows(ok200), v2)).toMatch(/결과 표의 행 상한 밖 결과는 이 거르기로 볼 수 없습니다/);
+    // 잘리지 않았으면 예전 그대로
+    expect(failOnlyEmptyText(failOnlyRows([{ ok: true }]), resultsView({ results: [{ ok: true }] }, { cap: 200 }))).toBe('실패한 VM 없음');
+  });
+  it("W16-5 정지 기록 못 읽음 행은 '계정 판정으로 건너뛴' 수에 넣지 않는다 — 머리 수 · 빈 표 글 · 행 상한 견줌 · 행 머리", () => {
+    const UNREAD = '정지 기록 파일을 읽지 못해 이번 수집을 건너뜁니다 — 인증 실패가 확인된 것이 아닙니다(다음 수집이 다시 봅니다)';
+    const judged = (i) => ({ vm: `j${i}`, ok: false, acctSkipped: true, error: '같은 게스트 계정의 거부가 이어져 그 계정을 멈췄습니다 — 계정을 고치면 자동 재개합니다' });
+    const unread = (i) => ({ vm: `u${i}`, ok: false, acctSkipped: true, error: UNREAD });
+    const rs = [judged(1), judged(2), judged(3), unread(4), unread(5)];
+    expect(resultCounts(rs)).toEqual({ fail: 0, skip: 3, unread: 2 });
+    const f = failOnlyRows(rs);
+    expect([f.rows.length, f.hiddenSkips, f.hiddenUnread]).toEqual([0, 3, 2]);
+    const t = failOnlyEmptyText(f);
+    expect(t).toBe('실패한 VM 없음(건너뛴 5대(계정 판정 3 · 정지 기록 못 읽음 2)는 실패가 아니라 이 거르기에서 뺐습니다)');
+    expect(failOnlyEmptyText(failOnlyRows([unread(1)]))).toBe('실패한 VM 없음(정지 기록을 못 읽어 건너뛴 1대는 실패가 아니라 이 거르기에서 뺐습니다)');
+    expect(failOnlyEmptyText(3)).toMatch(/계정 판정으로 건너뛴 3대/);   // 옛 호출 꼴(수 하나)
+    expect(isUnreadSkip(unread(1))).toBe(true);
+    expect(isJudgedSkip(unread(1))).toBe(false);
+    expect(isUnreadSkip({ ok: false, acctSkipped: true, acctUnread: true, error: 'x' }), '중앙 정제가 받는 표지').toBe(true);
+    expect(isUnreadSkip({ ok: false, error: UNREAD }), '건너뜀 행이 아니면 아니다').toBe(false);
+    expect(skipRowLabel(unread(1))).toBe('건너뜀(정지 기록 못 읽음)');
+    expect(skipRowLabel(judged(1))).toBe('건너뜀(계정 판정)');
+    // 행 상한 견줌: 서버 acctSkippedVms 는 계정 판정만 — 표의 못 읽음 행은 견주지 않는다
+    const v = resultsView({ results: rs, acctSkippedVms: 3, acctUnread: 2 }, { cap: 200 });
+    expect([v.skipRows, v.skipMissing]).toEqual([3, false]);
+    expect(resultsView({ results: rs, acctSkippedVms: 4 }, { cap: 200 }).skipMissing).toBe(true);
+  });
+  it('R16-L1 vCenter 멈춤 줄은 서로 다른 VM 수를 단정하지 않는다', () => {
+    const [t] = gpuAcctLines({ vcAcctStopped: true });
+    expect(t).toMatch(/같은 게스트 계정의 거부가 이 vCenter 에서 이어져 이 vCenter 의 수집을 멈췄습니다/);
+    expect(t).not.toMatch(/서로 다른 VM/);
   });
 });

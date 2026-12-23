@@ -5,13 +5,13 @@ import { loadMetricsSettings, saveMetricsSettings, METRICS_LIMITS, metricsSettin
 import { forceGpuUtilCollect, clearGpuUtilForce } from '../../vcenter/soapClient.js';
 import { metricsSamplerStatus, rescheduleMetricsSampler } from '../../metrics/sampler.js';
 import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, resolveVmCreds, resolveCollectMethod, gpuGuestSettingsLoadError } from '../../gpu/settings.js';
-import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT } from '../../gpu/poller.js';
+import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT, SSH_PENDING_TEXT } from '../../gpu/poller.js';
 import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
-import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection } from '../../gpu/sshCollect.js';
+import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection, sshHeldKindOf } from '../../gpu/sshCollect.js';
 // 14회차(반증 R14-M3 · 사용자 결정): 게스트 테스트도 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 게스트 계정 추가와 같은 한 벌
 import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../../ossec/acctGate.js';
-import { createManualAcctRun, cfgOrInput, typedCredsFor, sharedCredsOf, shuffleManual, manualBlockedText, sshLogonCounts, sshHeldHowText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, SSH_NOT_EVIDENCE_TEXT, SSH_FOREIGN_FAIL_TEXT } from '../../guest/acctManual.js';
+import { createManualAcctRun, cfgOrInput, typedCredsFor, sharedCredsOf, shuffleManual, manualBlockedText, sshLogonCounts, sshHeldHowText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, SSH_NOT_EVIDENCE_TEXT, SSH_FOREIGN_FAIL_TEXT, SSH_HELD_UNREAD_TEXT } from '../../guest/acctManual.js';
 import { listPhysical, addPhysical, updatePhysical, removePhysical, getPhysicalRaw, findPhysicalByHost, physicalHostIssue, physicalRegistryLoadErrorSummary, physicalWriteRefusal } from '../../gpu/physicalRegistry.js';
 import { getAllPhysicalGpu } from '../../gpu/physicalStore.js';
 import { physicalPollerStatus, pollPhysicalOnce, reschedulePhysicalPoller } from '../../gpu/physicalPoller.js';
@@ -623,12 +623,19 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
             r = await guest(seed);
             if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
             if (!r.read && !authFail) {
-              // SSH 폴백 전용 기록(ssh| — 게스트 작업은 받아들였는데 SSH 만 거부)이 있으면 넘어가지 않는다 — 그 거부는 장부가 세지 않아(계정은 통함) 누를 때마다 쌓인다.
+              // SSH 폴백 전용 기록(ssh| — SSH 가 그 계정을 거부한 기록: 확인 통함 · 판정 대기 — 17회차)이 있으면 넘어가지 않는다 — 넘어가면 누를 때마다 SSH 실패 로그온이 쌓인다.
               //   SSH 로만 다시 확인하려면 방식 'ssh' 로 테스트한다(그때는 SSH 거부가 장부의 거부로 셈).
-              const sshHeld = isCfg && !!vmStopOf(gpuAuthGuard, sshDev, { grant: false });
+              const sh = isCfg ? vmStopOf(gpuAuthGuard, sshDev, { grant: false }) : null;
               // 16회차(반증 R15-L4): 푸는 길을 함께 말한다(sshd 만 고치면 지문이 같아 기록이 남는다 — 방식 'SSH 직접' 테스트 성공 · Windows VM 은 그 길이 없음)
-              if (sshHeld) r = { ...r, sshHeld: true, trace: (r.trace || seed).concat({ t: Date.now(), msg: `✗ SSH 로 넘어가지 않음 — ${SSH_HELD_TEXT} — ${sshHeldHowText(isWindows)}` }), error: `${r.error || '게스트작업 미수집'} / SSH: ${SSH_HELD_TEXT} — ${sshHeldHowText(isWindows)}` };
-              else {
+              // 17회차(반증 R16-M1 · W16-2 — 사용자 결정 '다음 폴에서 확인만 보냄'): 그 기록이 확인 통함인지 판정 대기인지로 글을 고른다(sshCollect sshHeldKindOf — 폴러와 같은 판정).
+              //   이번 누름에서 게스트 작업이 계정을 받아들였으면(gAcc — 로그인은 됐고 읽지 못함) 계정이 맞다는 것은 이번 누름의 사실이라 확인 통함 글 · 기록을 못 읽으면 못 읽음 글 ·
+              //   판정을 모르는 꼴(null)은 '모름' 쪽(판정 대기 글 — 계정이 맞다고 단정하지 않는다).
+              if (sh) {
+                const kind = sh.unread ? 'unread' : gAcc ? 'confirmed' : sshHeldKindOf(sh.rec);
+                const why = kind === 'unread' ? SSH_HELD_UNREAD_TEXT
+                  : kind === 'confirmed' ? `${SSH_HELD_TEXT} — ${sshHeldHowText(isWindows)}` : `${SSH_PENDING_TEXT} — ${sshHeldHowText(isWindows, { pending: true })}`;
+                r = { ...r, sshHeld: true, trace: (r.trace || seed).concat({ t: Date.now(), msg: `✗ SSH 로 넘어가지 않음 — ${why}` }), error: `${r.error || '게스트작업 미수집'} / SSH: ${why}` };
+              } else {
                 const g1 = r;
                 const r2 = await ssh((g1?.trace || seed).concat({ t: Date.now(), msg: '게스트작업 미수집 → SSH로 폴백' }));
                 if (r2.login) tookSsh(r2); else if (r2.authFailed) { authFail = r2.error; sshAuthFail = true; }
@@ -650,7 +657,9 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
           if (sshAuthFail && !gAcc && !sAcc && !foreignFail) {
             chk = await confirmSshRejection(acct, g, { vcId: vcenterId, vmId: it.vmId, moref, creds, client: c, authManager: managers?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', msg: String(authFail || '게스트 계정 거부') });
             // 결과 칸(error)에도 확인 결과를 붙인다 — 확인이 받아들인 행이 '계정/비번' 실패로만 보이지 않게(16회차 Rb2 보고 · 낮음)
-            r = { ...r, error: `${r.error || 'SSH 인증 실패'} — ${chk.note}`, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}` }) };
+            // 17회차(반증 R16-M1): 확인을 보내지 못했으면(판정 대기 — 장부에 자리가 없음) 계정이 맞는지 모른다는 사실과 길을 붙인다(그 VM 의 비밀번호도 확인 — 계정은 맞다고 단정하지 않는다)
+            const pendHow = chk.verdict === 'skipped' ? ` — ${sshHeldHowText(isWindows, { pending: true })}` : '';
+            r = { ...r, error: `${r.error || 'SSH 인증 실패'} — ${chk.note}${pendHow}`, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}${pendHow}` }) };
           }
           const valOk = chk?.logonOk === true;
           const logonOk = gAcc || sAcc || valOk;

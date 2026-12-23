@@ -38,6 +38,8 @@ function cleanResult(r) {
     ...(isObj(r.authStopped) ? { authStopped: stopView(r.authStopped) } : {}),
     // 13회차(사용자 결정 1 — GPU 게스트 수집도 포탈 전체 계정 장부): 계정 판정으로 건너뛴 VM(실패가 아니다 — 시도하지 않음)
     ...(r.acctSkipped === true ? { acctSkipped: true } : {}),
+    // 17회차(반증 W16-5): 그 건너뜀이 정지 기록을 못 읽어서인가(계정 판정의 건너뜀이 아니다 — 화면이 따로 센다 · 표지를 싣는 엣지 판만 · 없으면 화면이 행 글 머리로 본다)
+    ...(r.acctSkipped === true && r.acctUnread === true ? { acctUnread: true } : {}),
   };
 }
 
@@ -63,6 +65,8 @@ function cleanVc(v) {
     ...(v.acctSkippedVms !== undefined ? { acctSkippedVms: numOrNull(v.acctSkippedVms) } : {}),
     ...(v.acctUnread !== undefined ? { acctUnread: numOrNull(v.acctUnread) } : {}),
     ...(v.vcAcctStopped === true ? { vcAcctStopped: true } : {}),
+    // 17회차(반증 R16-M1 · 묶음 사이 약속): SSH 판정 대기 기록이 있어 SSH 로 가지 않은 VM 수(엣지 export 새 칸) — 수 · 0 이상 정수 · 상한(VM_COUNT_MAX) · 그 밖은 칸 없음
+    ...(vmCountOf(v.sshPendingVms) != null ? { sshPendingVms: vmCountOf(v.sshPendingVms) } : {}),
     ...(Array.isArray(v.acctCut) ? { acctCut: acctCutView(v.acctCut) } : {}),
     // 조용히 자르지 않는다 — 몇 건을 뺐는지 화면이 말할 수 있게. 16회차(반증 W14-6): 엣지 폴러가 행 상한으로 싣지 못한 수(resultsOmitted — 엣지 export 새 칸)도 더한다
     //   (예전에는 중앙이 자른 수만 셌다 — 엣지가 이미 자른 수는 화이트리스트 밖이라 사라졌다). 엣지 값은 0 이상 정수 · 상한 안만.
@@ -71,6 +75,13 @@ function cleanVc(v) {
 }
 /** 16회차: 결과 행에서 빠진 수 = 엣지가 센 수(정제 — 수가 아니면 0 · 음수 0 · 상한 OMITTED_MAX) + 중앙이 자른 수. */
 export const OMITTED_MAX = 1_000_000;
+/** 17회차: vCenter 하나의 VM 수 칸(엣지가 보낸 값) — 수(문자열 수치는 수로)가 아니거나 음수면 null · 정수로 내림 · 상한. */
+export const VM_COUNT_MAX = 1_000_000;
+function vmCountOf(v) {
+  const n = numOrNull(v);
+  if (n == null || !Number.isFinite(n) || n < 0) return null;
+  return Math.min(Math.floor(n), VM_COUNT_MAX);
+}
 function omittedOf(edge, here) {
   const e = numOrNull(edge);
   const fromEdge = Number.isFinite(e) && e > 0 ? Math.min(Math.floor(e), OMITTED_MAX) : 0;

@@ -42,6 +42,7 @@ const { registerGpuGuest } = await import('../src/routes/admin/gpuGuest.js');
 const { Router } = (await import('express')).default;
 const ssh2 = (await import('ssh2')).default;
 const WEB = await import('../../web/src/views/gpuGuestAcctText.js');
+const { ed25519Key } = await import('./_sshKeyFixtures.js');
 
 /* ── 가짜 vCenter(SOAP) — VM(moref)마다 bad(계정 거부) · nvOk(nvidia-smi 결과) · tools(도구 꺼짐 — 계정을 싣기 전) · xfer(올리기 전송 실패 — 계정 수락 뒤) · slow(ms) ·
  *    세션 쿠키(sessionCheck 면 로그아웃한 세션의 호출을 NotAuthenticated 로) · onLogout(로그아웃을 받기 전에 부르는 손잡이) ── */
@@ -104,7 +105,8 @@ const LOCAL_IP = (() => { for (const v of Object.values(os.networkInterfaces()))
 const NO_IP = LOCAL_IP ? false : '이 기계에 루프백이 아닌 IPv4 가 없어 SSH 장면을 건너뜀(폴러 · 테스트는 루프백을 SSH 대상으로 받지 않는다)';
 const sd = { goodPw: '', nvOut: '', noneOk: false, pwHits: 0, logins: 0 };
 const sdReset = (goodPw = '', nvOut = '', noneOk = false) => { Object.assign(sd, { goodPw, nvOut, noneOk, pwHits: 0, logins: 0 }); };
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private;
+// 17회차: 호스트 키는 node:crypto 고정물(_sshKeyFixtures) — ssh2 의 generateKeyPairSync('ed25519') 는 드물게 자기 parseKey 가 거절하는 키를 만들어 시험이 깜빡였다(실측 3000 중 11)
+const hostKey = ed25519Key().pem;
 const sshd = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
     const methods = ['password', 'keyboard-interactive'];
