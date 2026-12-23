@@ -137,7 +137,7 @@ test('저장소를 못 읽으면 빈 트리를 보이지 않고 503 · 초기화
 });
 test('CSV: 머리글 · 폴더 경로 · 보기 · 수식 주입 막기', async () => {
   reset(); await op({ op: 'folder.rename', vc: 'vc-a', k: 'f:g3', name: '=cmd' }); const r = await call(CSV, { query: { view: 'vm', off: '0' } }); assert.equal(r.statusCode, 200); const t = String(r.body); const lines = t.split('\r\n');
-  assert.match(lines[0], /vCenter,폴더,종류,이름/); assert.equal(lines.length, 5, '켜진 VM 4대'); assert.ok(t.includes('A.Platform / 10.Backup')); assert.equal(/(^|,)=cmd/m.test(t), false); assert.equal((await call(CSV, { user: SC_A })).statusCode, 403, 'CSV 는 data.csv 권한'); const own = await call(CSV, { user: { ...ADMIN, scope: sc(['vc-a']) } }); assert.equal(own.statusCode, 200); assert.equal(own.body.includes('vc-b'), false);
+  assert.match(lines[0], /^\uFEFF법인,vCenter,폴더,종류,이름/); assert.equal(lines.length, 5, '켜진 VM 4대'); assert.ok(t.includes('A.Platform / 10.Backup')); assert.equal(/(^|,)=cmd/m.test(t), false); assert.equal((await call(CSV, { user: SC_A })).statusCode, 403, 'CSV 는 data.csv 권한'); const own = await call(CSV, { user: { ...ADMIN, scope: sc(['vc-a']) } }); assert.equal(own.statusCode, 200); assert.equal(own.body.includes('vc-b'), false);
 });
 test('이 라우트에는 vCenter 쓰기 호출이 없다(포탈에만 저장)', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/svcTree.js', import.meta.url), 'utf8');
@@ -313,7 +313,7 @@ test('CSV 의 끝 칸은 vCenter 상태 — 읽지 못한 vCenter 의 줄은 남
   reset(); const s = snapOf(); store.snapshot = { ...s, vcenters: s.vcenters.map((v) => (v.id === 'vc-b' ? { ...v, status: 'unreachable' } : v)) }; R._resetSvcTreeForTest();
   const lines = String((await call(CSV)).body).split('\r\n'); assert.match(lines[0], /,장애,vCenter 상태$/); const of = (n) => lines.find((l) => l.includes(n)); assert.match(of('vc-a-srv-1'), /,정상$/); assert.match(of('vc-b-srv-5'), /,읽지 못함\(마지막으로 읽은 값\)$/);
   assert.equal((await call(TREE)).body.total.v[0], 5, '화면의 합계에서는 빠진다');
-  await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g3', keys: [await vmKey('srv-5')] }); assert.match(String((await call(CSV)).body).split('\r\n').find((l) => l.includes('vc-b-srv-5')), /^name-vc-a,.*,읽지 못함\(마지막으로 읽은 값\)$/, '놓인 곳이 아니라 그 VM 의 원래 vCenter 상태'); assert.equal((await call(TREE)).body.total.v[0], 5);
+  await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g3', keys: [await vmKey('srv-5')] }); assert.match(String((await call(CSV)).body).split('\r\n').find((l) => l.includes('vc-b-srv-5')), /^첫째 법인,name-vc-a,.*,읽지 못함\(마지막으로 읽은 값\)$/, '놓인 곳이 아니라 그 VM 의 원래 vCenter 상태'); assert.equal((await call(TREE)).body.total.v[0], 5);
 });
 
 test('쓰기 응답의 바뀐 수 — 볼 수 없는 vCenter 의 장비가 함께 옮겨진 것은 세지 않는다(그 폴더에 남의 장비가 있다는 사실을 알리지 않는다)', async () => {
@@ -386,4 +386,83 @@ test('이미 그 폴더에 있는 장비를 다시 넣으면 0대 — 저장하�
     const one = await op({ op: what, vc: 'vc-a', to, keys: [key] }); assert.equal(one.body.result.moved, 1); const two = await op({ op: what, vc: 'vc-a', to, keys: [key] }); assert.deepEqual([two.statusCode, two.body.result.moved, two.body.changed, two.body.rev], [200, 0, 0, one.body.rev], what);
   }
   assert.equal((await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g2', keys: [await vmKey('srv-2')] })).body.result.moved, 0, 'vCenter 에서도 그 폴더다');
+});
+
+// ── 법인별로 나눠서 보기(README 12절 — 결정 47 ~ 60) ──
+const corpList = (b) => b.corps.list.map((c) => [c.id, c.label, c.vcs, c.s.v[0], c.s.b]);
+const SC_AC = { ...ADMIN, username: 'ac', scope: sc(['vc-a', 'vc-c']) };
+const withDc = async (fn) => { const DCF = path.join(tmp, 'datacenters.json'); const good = fs.readFileSync(DCF); try { await fn(DCF); } finally { fs.writeFileSync(DCF, good); for (const f of fs.readdirSync(tmp)) if (f.startsWith('datacenters.json.corrupt')) fs.rmSync(path.join(tmp, f), { force: true }); store.snapshot = snapOf(); assert.equal(dc.datacentersLoadError(), null); assert.equal(dc.datacenterOfVcenter('vc-b'), G1); } };
+test('법인 묶음: 표시 순서 · 소계를 더하면 전체 · 추가 자료 · 미지정은 맨 뒤 · 범위 계정은 보이는 것만', async () => {
+  reset(); await op({ op: 'bms.place', vc: 'vc-a', to: 'f:g2', keys: [await bmKey('kr-db-01')] }); let b = (await call(TREE, { query: { extra: 'cpu,gpu' } })).body;
+  assert.deepEqual(corpList(b), [[G1, '첫째 법인', ['vc-a', 'vc-b'], 5, 1], [G2, '둘째 법인', ['vc-c'], 1, 0]]); assert.equal(b.corps.empty, undefined); assert.equal(b.corps.unread, undefined);
+  for (let i = 0; i < 9; i += 1) assert.equal(b.corps.list.reduce((a, c) => a + c.s.v[i], 0), b.total.v[i], `칸 ${i} — 더하면 전체`); assert.deepEqual(Object.keys(b.corps.list[0].s.x), ['cpu', 'gpu']); assert.equal(b.corps.list[0].s.x.cpu[0], 50);
+  b = (await call(TREE, { user: SC_AC })).body; assert.deepEqual(corpList(b), [[G1, '첫째 법인', ['vc-a'], 4, 1], [G2, '둘째 법인', ['vc-c'], 1, 0]], '같은 법인에 못 보는 vCenter 가 있어도 알리지 않는다'); assert.equal(JSON.stringify(b).includes('vc-b'), false);
+  await withDc(async () => {
+    dc.saveDatacenterOrder([G2, G1]); dc.setVcenterDatacenter('vc-a', ''); dc.addDatacenter({ id: 'corp3', name: '빈 곳' }); b = (await call(TREE)).body;
+    assert.deepEqual(corpList(b).map((c) => c.slice(0, 3)), [[G2, '둘째 법인', ['vc-c']], [G1, '첫째 법인', ['vc-b']], ['*none', '법인 미지정', ['vc-a']]]); assert.equal(b.corps.list[2].none, true); assert.equal(b.corps.empty, 1, 'vCenter 가 없는 법인 수');
+    assert.equal('empty' in (await call(TREE, { user: SC_AC })).body.corps, false, '범위 계정에는 vCenter 가 없는 법인 수를 말하지 않는다 — 못 보는 vCenter 가 든 법인일 수 있다');
+    assert.equal((await call(DEV, { query: { corp: '*none' } })).body.path[0], '법인 미지정'); assert.deepEqual((await call(FIND, { query: { q: 'srv', corp: '*none' } })).body.hits.map((x) => x[0]), ['vc-a', 'vc-a', 'vc-a']);
+  });
+});
+test('법인을 바꾸면(배정 · 순서 · 이름) 같은 주소의 응답도 바뀐다 — 옛 묶음이 캐시에서 나가지 않고 판 번호도 바뀐다', async () => {
+  reset(); await withDc(async () => {
+    const get = async () => (await call(TREE, { n: 'corp-same' })).body; const a = await get(); const dev = async () => (await call(DEV, { query: { vc: 'vc-a', k: '' } })).body.rev; assert.equal(await dev(), a.rev, '본 화면과 장비 목록의 판 번호는 같은 규칙이다'); assert.ok(a.rev.startsWith(`${St.storeRev()}.`));
+    dc.updateDatacenter(G2, { name: '새 이름' }); const b = await get(); assert.deepEqual(b.corps.list.map((c) => c.label), ['첫째 법인', '새 이름 법인']); assert.notEqual(b.rev, a.rev); assert.equal(await dev(), b.rev);
+    dc.saveDatacenterOrder([G2, G1]); const c = await get(); assert.deepEqual(c.corps.list.map((x) => x.id), [G2, G1]); assert.notEqual(c.rev, b.rev); dc.setVcenterDatacenter('vc-b', G2); const d = await get(); assert.deepEqual(d.corps.list.map((x) => x.vcs), [['vc-b', 'vc-c'], ['vc-a']]); assert.notEqual(d.rev, c.rev);
+  });
+});
+test('판 번호는 그 계정에 보이는 묶음으로만 만든다 — 못 보는 vCenter 의 법인이 바뀌어도 같다(번호로 맞혀 볼 수 없다)', async () => {
+  reset(); await withDc(async () => {
+    const seen = async () => { const t = (await call(TREE, { user: SC_AC })).body.rev; assert.equal((await call(DEV, { user: SC_AC, query: { vc: 'vc-a', k: '' } })).body.rev, t); assert.equal((await call(DEV, { user: SC_AC, query: { corp: G1 } })).body.rev, t); return t; };
+    const all = async () => (await call(TREE)).body.rev; const a = await seen(); const w = await all(); dc.setVcenterDatacenter('vc-b', G2); assert.equal(await seen(), a, 'vc-b 는 이 계정에 보이지 않는다'); assert.notEqual(await all(), w, '전체를 보는 계정은 바뀐다');
+    dc.addDatacenter({ id: 'corp9', name: '빈 법인' }); assert.equal(await seen(), a, 'vCenter 가 없는 법인이 생긴 것도 알리지 않는다'); dc.setVcenterDatacenter('vc-a', G2); assert.notEqual((await call(TREE, { user: SC_AC })).body.rev, a, '보이는 vCenter 의 법인이 바뀌면 바뀐다');
+  });
+});
+test('법인 하나의 장비: vCenter 가 하나뿐인 법인은 폴더 글도 준다 · 폴더 이름은 놓인 vCenter 의 것', async () => {
+  reset(); await op({ op: 'bms.place', vc: 'vc-c', to: 'f:g1', keys: [await bmKey('us-db-01', ADMIN, 'vc-c', 'f:g1')] });
+  let b = (await call(DEV, { query: { corp: G2 } })).body; assert.deepEqual([b.where, b.total, b.vms], [[{ n: 1, name: 'A.Platform' }], 2, 1], '본 화면의 합친 줄(vCenter 하나뿐인 법인)은 물리 서버 칸에 어느 폴더인지도 적는다');
+  const s = snapOf(); const other = { ...folders, list: folders.list.map((f) => ({ ...f, name: `${f.name}-B` })) }; store.snapshot = { ...s, vcenters: s.vcenters.map((v) => (v.id === 'vc-b' ? { ...v, vmFolders: other } : v)) }; R._resetSvcTreeForTest();
+  b = (await call(DEV, { query: { corp: G1 } })).body; assert.deepEqual(b.rows.map((x) => [x.n, x.vn, x.f]), [['vc-a-srv-1', 'name-vc-a', '10.Backup'], ['vc-a-srv-2', 'name-vc-a', '10.Backup'], ['vc-a-srv-3', 'name-vc-a', 'B.Business'], ['vc-a-srv-4', 'name-vc-a', 'Templates'], ['vc-b-srv-5', 'name-vc-b', 'A.Platform-B']]);
+});
+test('법인 소계의 장애 — 호스트의 부품 장애를 vCenter · 전체와 같은 값으로 싣는다', async () => {
+  reset(); const pf = await import('../src/partfault/db.js'); const s = snapOf(); store.snapshot = { ...s, hosts: [{ id: 'vc-a:h1', vcenterId: 'vc-a', name: 'esx-1', serviceTag: 'TAGH1' }, { id: 'vc-c:h1', vcenterId: 'vc-c', name: 'esx-1', serviceTag: 'TAGH2' }] };
+  assert.equal((await pf.applyTransition({ opened: [1, 2].map((i) => ({ agent: '', partKey: `idrac:TAGH1:psu:${i}`, scope: 'idrac', deviceId: 'd', deviceKey: 'TAGH1', state: 'fault' })) })).saved, true);
+  try {
+    R._resetSvcTreeForTest(); const b = (await call(TREE, { query: { extra: 'faults' } })).body; const of = (v) => v.s.x.faults; const [g1, g2] = b.corps.list; const [va, vb, vc] = b.vcs;
+    assert.equal(of(va)[2], 2, 'esx-1 의 열린 장애 둘'); assert.equal(of(va)[3], 1, 'esx-2 는 목록에 없어 모름'); assert.deepEqual(of(g1), of(va).map((n, i) => n + of(vb)[i])); assert.deepEqual(of(g2), of(vc)); assert.deepEqual(of(g2).slice(2, 4), [0, 0], '장애가 없는 것은 0 — 모름이 아니다');
+    const d = (await call(DEV, { query: { corp: G1, extra: 'faults' } })).body; assert.deepEqual(d.rows.map((x) => x.x.faults), [{ host: 2 }, { host: 2 }, { host: null }, { host: 2 }, { host: null }]);
+  } finally { await pf.applyTransition({ closed: [1, 2].map((i) => ({ agent: '', partKey: `idrac:TAGH1:psu:${i}`, state: 'fault' })) }); }
+});
+test('법인 하나의 장비: vCenter 칸 · 상한 한 번 · 물리 서버 먼저 · 소계와 같은 수 · 폴더 글은 싣지 않는다', async () => {
+  reset(); await op({ op: 'bms.place', vc: 'vc-b', to: 'f:g1', keys: [await bmKey('pl-db-01', ADMIN, 'vc-b', 'f:g1')] }); await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g3', keys: [await vmKey('srv-5')] });
+  let b = (await call(DEV, { query: { corp: G1, extra: 'cpu' } })).body; assert.deepEqual(b.rows.map((x) => [x.n, x.vn, x.f]), [['pl-db-01', 'name-vc-b', 'A.Platform'], ['vc-a-srv-1', 'name-vc-a', '10.Backup'], ['vc-a-srv-2', 'name-vc-a', '10.Backup'], ['vc-a-srv-3', 'name-vc-a', 'B.Business'], ['vc-a-srv-4', 'name-vc-a', 'Templates'], ['vc-b-srv-5', 'name-vc-a', 'B.Business']], 'vCenter 칸 = 놓인 폴더의 vCenter');
+  assert.deepEqual([b.corp, b.path, b.where, b.total, b.vms, b.on, 'vc' in b, 'k' in b], [G1, ['첫째 법인'], [], 6, 5, 3, false, false]); assert.equal(b.rows[5].vc, 'vc-b', '상세 화면은 원래 vCenter 의 것'); assert.equal(b.rows[1].vc, 'vc-a'); assert.ok(b.top.cpu);
+  const s = (await call(TREE)).body.corps.list.find((c) => c.id === G1).s; assert.deepEqual([s.v[0], s.b, s.v[9]], [b.vms, b.total - b.vms, b.hosts]); assert.equal('vn' in (await call(DEV, { query: { vc: 'vc-a', k: '' } })).body.rows[0], false, 'vCenter 줄 · 폴더 줄에는 그 칸이 없다');
+  assert.deepEqual((await call(DEV, { query: { corp: G1, view: 'bm' } })).body.rows.map((x) => x.t), ['bm']); assert.deepEqual((await call(DEV, { query: { corp: G1, view: 'vm', off: '0' } })).body.rows.map((x) => x.n), ['vc-a-srv-1', 'vc-a-srv-3', 'vc-b-srv-5']);
+  assert.equal((await call(DEV, { query: { corp: G1, vc: 'vc-c', k: 'f:zz' } })).body.total, 6, '법인을 적었으면 vCenter · 폴더는 보지 않는다');
+  const snap = snapOf(); store.snapshot = { ...snap, vms: [...snap.vms, ...Array.from({ length: 1300 }, (_, i) => vm('vc-a', 1000 + i, 'g3')), ...Array.from({ length: 1300 }, (_, i) => vm('vc-b', 3000 + i, 'g3'))] }; R._resetSvcTreeForTest(); b = (await call(DEV, { query: { corp: G1 } })).body; assert.deepEqual([b.total, b.limit, b.rows.length], [2606, 2000, 2000]);
+});
+test('법인 하나의 장비: 읽지 못한 vCenter 의 것과 뺀 폴더의 것은 없다 — 소계와 같다', async () => {
+  reset(); await op({ op: 'folder.hide', vc: 'vc-a', k: 'f:g9', hidden: true }); const s = snapOf(); store.snapshot = { ...s, vcenters: s.vcenters.map((v) => (v.id === 'vc-b' ? { ...v, status: 'unreachable' } : v)) }; R._resetSvcTreeForTest();
+  const b = (await call(DEV, { query: { corp: G1 } })).body; assert.deepEqual(b.rows.map((x) => x.n), ['vc-a-srv-1', 'vc-a-srv-2', 'vc-a-srv-3']); const t = (await call(TREE)).body; assert.equal(t.corps.list[0].s.v[0], 3); assert.deepEqual(t.vcs.map((v) => v.state), ['ok', 'unread', 'ok']);
+});
+test('법인으로 거르기 — 없는 법인 · 범위 밖 법인 · 묶음을 못 읽을 때는 404(전체를 대신 주지 않는다)', async () => {
+  reset(); assert.deepEqual((await call(FIND, { query: { q: 'srv', corp: G2 } })).body.hits, [['vc-c', 'f:g1', 1]]);
+  for (const k of [DEV, FIND, CSV]) {
+    for (const corp of ['nope', '__proto__', 'constructor', '*none']) { const r = await call(k, { query: { q: 'srv', corp } }); assert.equal(r.statusCode, 404, `${k} ${corp}`); assert.match(r.body.reason, /법인/); }
+    assert.equal((await call(k, { user: { ...ADMIN, scope: sc(['vc-a']) }, query: { q: 'srv', corp: G2 } })).statusCode, 404, `${k} — 못 보는 vCenter 만 든 법인은 있다는 것도 알리지 않는다`);
+  }
+  await withDc(async (DCF) => {
+    fs.writeFileSync(DCF, '{ 깨진'); store.snapshot = snapOf(); R._resetSvcTreeForTest(); assert.ok(dc.datacentersLoadError()); const t = (await call(TREE)).body; assert.deepEqual(t.corps, { unread: true, list: [] }); assert.equal(t.total.v[0], 6, '합계는 그대로'); assert.equal(JSON.stringify(t).includes('깨진'), false);
+    for (const k of [DEV, FIND, CSV]) assert.equal((await call(k, { query: { q: 'srv', corp: G1 } })).statusCode, 404, k); const l = String((await call(CSV)).body).split('\r\n'); assert.match(l[0], /^\uFEFF법인,vCenter,/); assert.equal(l.slice(1).every((x) => x.startsWith('읽지 못함,')), true, '법인 칸은 빈칸이 아니라 읽지 못했다고 적는다');
+  });
+});
+test('CSV: 고른 법인만 · 파일 이름에 법인 · 미지정 · 법인을 하나도 정하지 않은 포탈은 예전 파일 그대로', async () => {
+  reset(); let r = await call(CSV, { query: { corp: G2 } }); const lines = String(r.body).split('\r\n'); assert.equal(lines.length, 2); assert.match(lines[1], /^둘째 법인,name-vc-c,A\.Platform,VM,vc-c-srv-6,/);
+  const head = (x) => x.headers['Content-Disposition']; const day = /filename="svc-inventory-(\d{4}-\d\d-\d\d)\.csv"/.exec(head(r))[1]; assert.equal(head(r), `attachment; filename="svc-inventory-${day}.csv"; filename*=UTF-8''${encodeURIComponent(`svc-inventory-둘째법인-${day}.csv`)}`); assert.equal(head(await call(CSV)), `attachment; filename="svc-inventory-${day}.csv"`);
+  await withDc(async () => {
+    dc.updateDatacenter(G2, { name: `A/B "x"; y'(1)*\r\nZ:?` }); r = await call(CSV, { query: { corp: G2 } }); assert.match(head(r), /^[\x20-\x7e]+$/); assert.equal(decodeURIComponent(/filename\*=UTF-8''([A-Za-z0-9%._-]+)$/.exec(head(r))[1]), `svc-inventory-ABx;y'(1)Z법인-${day}.csv`);
+    dc.setVcenterDatacenter('vc-c', ''); r = await call(CSV, { query: { corp: '*none' } }); assert.match(String(r.body).split('\r\n')[1], /^법인 미지정,name-vc-c,/); assert.match(decodeURIComponent(head(r)), /svc-inventory-법인미지정-/);
+    dc.removeDatacenter(G1); dc.removeDatacenter(G2); r = await call(CSV); assert.match(String(r.body).split('\r\n')[0], /^\uFEFFvCenter,폴더,/); assert.match(String(r.body).split('\r\n')[1], /^name-vc-a,/); assert.deepEqual((await call(TREE)).body.corps.list.map((c) => c.id), ['*none']);
+  });
 });

@@ -157,7 +157,7 @@
 | `relaytopo/` | 4 | 795 | `relaytopo/store.js` (4) | relaytopo/store.js — 중계 토폴로지(Main – Edge DVC – IRS) 저장(v2.431, 사용자 요구 '첨부한 표처럼 Main-Edge1-Edge2 구조의 |
 | `reports/` | 8 | 1,050 | `reports/compliance.js` (7) | 버전/패치 준수 리포트 — VMware Tools 상태·VM 하드웨어 버전·ESXi 버전 분포를 스냅샷만으로 |
 | `rma/` | 14 | 2,919 | `rma/jobs.js` (8) | RMA 원격 명령 잡 큐(중앙, 인메모리) — claim→ack 2단계 확인응답(captureJobs.js 패턴 이식) |
-| `routes/` | 202 | 66,431 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
+| `routes/` | 202 | 66,459 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
 | `sanswitch/` | 51 | 11,866 | `sanswitch/registry.js` (13) | sanswitch/registry.js — SAN 스위치 등록부(v2.410). |
 | `search/` | 4 | 1,050 | `search/deepSearch.js` (3) | 심층 검색 — 다조건으로 VM을 검색한다. 1차는 스냅샷 기반(즉시): 게이트웨이·IP/서브넷·OS·전원· |
 | `secfeed/` | 6 | 1,792 | `secfeed/service.js` (3) | secfeed/service.js — 포탈(중앙)의 보안 자료 꾸러미 **받기 · 가져오기 · 앞 판으로 · 보류 · 상태**(v3.79 · 설계 docs/design/secfeed-bundle/README.md §4-4). |
@@ -172,7 +172,7 @@
 | `storpath/` | 4 | 393 | `storpath/cache.js` (3) | ESXi 경로 카운터 캐시(v2.935 C-①) — vCenter 별 · 호스트 moref 별 최근 표본 요약(storpath/parse.js summarizeHostPaths). 인메모리다. |
 | `svcmon/` | 22 | 8,694 | `svcmon/store.js` (16) | 성능점검 대상/폴더 저장소 — `CONFIG_DIR/svcmon.json` 전용 파일(포탈 코어와 분리). |
 | `svcstatus/` | 9 | 1,738 | `svcstatus/service.js` (4) | svcstatus/service.js — 대상 계획(등록부 읽기) · 화면 행 · 엣지 설정/보고를 묶는 입출력 층(v3.54 — 중앙 전용). |
-| `svctree/` | 6 | 1,225 | `svctree/build.js` (1) | svctree/build.js — 서비스 인벤토리 '서비스 트리' 판정 · 집계(순수). 설계: docs/design/svc-inventory-vcenter-tree/README.md(2026-12-22 사용자 컨펌). |
+| `svctree/` | 7 | 1,275 | `svctree/build.js` (1) | svctree/build.js — 서비스 인벤토리 '서비스 트리' 판정 · 집계(순수). 설계: docs/design/svc-inventory-vcenter-tree/README.md(2026-12-22 사용자 컨펌). |
 | `system/` | 2 | 336 | `system/nfsMounts.js` (4) | system/nfsMounts.js — Edge 노드 NFS 마운트 관리(v2.299). |
 | `tags/` | 4 | 534 | `tags/analyze.js` (6) | tags/analyze.js — 특수 기능 '태그·사용자 지정 속성 점검'(도구 키 `vm-tags`, v2.703 — A15) 판정(순수). |
 | `toolcats/` | 2 | 384 | `toolcats/settings.js` (3) | toolcats/settings.js — 특수 기능 카테고리 설정 (`tool-categories.json`, v2.455). |
@@ -197,7 +197,7 @@
 | `winrm/` | 3 | 566 | `winrm/client.js` (3) | winrm/client.js — WinRM HTTPS(5986) + NTLMv2 로 PowerShell 하나를 돌리고 출력을 받는다(서버 접속 3단계 · 설계 docs/design/server-access ④). |
 | `xferspeed/` | 7 | 2,006 | `xferspeed/schedule.js` (7) | xferspeed/schedule.js — 전송 속도 측정의 **실행 일정**(순수 — 파일·타이머 없음, v2.735). |
 
-디렉터리 120개 · 파일 1858개 · 444,852줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
+디렉터리 120개 · 파일 1859개 · 444,930줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
 <!-- arch-doc:modules:end -->
 
 ### 3-3. 라우트 그룹 → 게이트

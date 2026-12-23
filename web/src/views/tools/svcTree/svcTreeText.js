@@ -138,39 +138,49 @@ export function cmpBy(a, b, dir) {
   return dir === 'desc' ? -c : c;
 }
 export const idOf = (vc, k) => `${vc}\u0000${k}`;
+/** 법인 줄의 id — vCenter id 는 비어 있을 수 없어 폴더 줄과 겹치지 않는다. */
+export const corpIdOf = (id) => idOf('', id);
 
 /**
- * 서버 트리 → 화면이 쓰는 색인. 뿌리(vCenter) 줄은 k = ''.
- *   nodes: id → { id, vc, k, p(위 줄 id | ''), d, n, s, off, root?, dc? } · kids: id → [id] · roots: [id]
+ * 서버 트리 → 화면이 쓰는 색인. vCenter 줄은 k = '' · root(서버의 vCenter 값).
+ *   nodes: id → { id, vc, k, p(위 줄 id | ''), d, n, s, off, root?, dc?, lv?(vCenter 안에서 몇 단계 폴더인가) } · kids: id → [id] · roots: [id]
  *   off = 그 vCenter 의 수집 상태가 정상이 아니면 그 상태('unread' · 'pending' · 'disabled' · 'nofold') — 그 아래 줄의 수도 지금 값이 아니다(화면 '—').
+ *   groups(svcTreeCorp.js corpLayout().tree)가 있으면 법인 › vCenter › 폴더 — 법인 줄은 corp 만 있고 root 가 없다. vCenter 가 하나뿐인 법인은 vCenter 줄 하나로 합친다(n = 법인 이름 · vcn = vCenter 이름 · s = 법인 소계 — 고르기 목록 · 위 요약과 같은 값).
  */
-export function indexTree(data) {
-  const nodes = new Map(); const kids = new Map(); const roots = []; const colors = vcColors(data?.vcs);
-  (data?.vcs || []).forEach((v, i) => {
-    const rid = idOf(v.vc, ''); roots.push(rid); kids.set(rid, []); const off = v.state && v.state !== 'ok' ? v.state : '';
-    nodes.set(rid, { id: rid, vc: v.vc, k: '', p: '', d: 0, n: v.name, s: v.s, root: v, color: colors[i], off });
+export function indexTree(data, groups = null) {
+  const nodes = new Map(); const kids = new Map(); const roots = [];
+  const add = (v, color, g) => {
+    const up = g && !g.merged ? corpIdOf(g.id) : ''; const d = up ? 1 : 0; const rid = idOf(v.vc, ''); (up ? kids.get(up) : roots).push(rid); kids.set(rid, []); const off = v.state && v.state !== 'ok' ? v.state : '';
+    nodes.set(rid, { id: rid, vc: v.vc, k: '', p: up, d, n: g?.merged ? g.label : v.name, s: g?.merged ? g.s : v.s, root: v, color, off, ...(up ? { hollow: true } : g ? { corp: g, vcn: v.name } : {}) });
     for (const r of v.rows || []) {
       const id = idOf(v.vc, r.k); const p = idOf(v.vc, r.p || '');
-      nodes.set(id, { id, vc: v.vc, k: r.k, p, d: r.d, n: r.n, s: r.s, dc: r.dc, color: colors[i], off });
+      nodes.set(id, { id, vc: v.vc, k: r.k, p, d: r.d + d, lv: r.d, n: r.n, s: r.s, dc: r.dc, color, off });
       if (!kids.has(id)) kids.set(id, []);
       if (!kids.has(p)) kids.set(p, []);
       kids.get(p).push(id);
     }
-  });
-  return { nodes, kids, roots };
+  };
+  if (!groups) { const colors = vcColors(data?.vcs); (data?.vcs || []).forEach((v, i) => add(v, colors[i], null)); return { nodes, kids, roots, grouped: false }; }
+  for (const g of groups) {
+    if (!g.merged) { const id = corpIdOf(g.id); roots.push(id); kids.set(id, []); nodes.set(id, { id, vc: '', k: '', p: '', d: 0, n: g.label, s: g.s, color: g.color, off: g.off, corp: g }); }
+    for (const v of g.list) add(v, g.color, g);
+  }
+  return { nodes, kids, roots, grouped: true };
 }
 /** 위 줄들(자기 제외) — 가까운 것부터. */
 export function ancestorsOf(tree, id) { const out = []; let n = tree.nodes.get(id); while (n && n.p) { out.push(n.p); n = tree.nodes.get(n.p); } return out; }
-/** 경로 글 — 'vcenter › A › B'. */
-export const pathOf = (tree, id) => [id, ...ancestorsOf(tree, id)].reverse().map((x) => tree.nodes.get(x)?.n || '');
-/** 하위 폴더 수(그 아래 전부). */
-export function descendants(tree, id) { let n = 0; const st = [...(tree.kids.get(id) || [])]; while (st.length) { const x = st.pop(); n += 1; st.push(...(tree.kids.get(x) || [])); } return n; }
+/** 경로 글 — 'vcenter › A › B'. 합친 줄은 법인과 vCenter 를 모두 적는다. */
+export const pathOf = (tree, id) => [id, ...ancestorsOf(tree, id)].reverse().flatMap((x) => { const n = tree.nodes.get(x); return n?.vcn ? [n.n, n.vcn] : [n?.n || '']; });
+/** 하위 폴더 수(그 아래 전부) — 법인 아래의 vCenter 줄은 폴더가 아니라 세지 않는다. */
+export function descendants(tree, id) { let n = 0; const st = [...(tree.kids.get(id) || [])]; while (st.length) { const x = st.pop(); if (!tree.nodes.get(x)?.root) n += 1; st.push(...(tree.kids.get(x) || [])); } return n; }
 
+/** 찾을 때 맞춰 보는 이름 — 법인 이름은 찾지 않는다(법인은 고르기 목록에서 고른다). 합친 줄은 옅게 적힌 vCenter 이름으로 찾는다. */
+const findName = (n) => (n.vcn || (n.corp ? '' : n.n));
 /** 찾기 — 이름이 맞는 폴더 + 장비 이름이 맞는 폴더(서버) → { hit: Set, keep: Set(그 위 폴더까지), dev: Map(id → 장비 수) }. */
 export function searchTree(tree, q, hits = []) {
   const w = String(q || '').trim().toLowerCase(); if (!w) return null;
   const hit = new Set(); const dev = new Map();
-  for (const n of tree.nodes.values()) if (n.n.toLowerCase().includes(w)) hit.add(n.id);
+  for (const n of tree.nodes.values()) if (findName(n).toLowerCase().includes(w)) hit.add(n.id);
   for (const [vc, k, c] of hits || []) { const id = idOf(vc, k); if (tree.nodes.has(id)) { hit.add(id); dev.set(id, c); } }
   const keep = new Set(hit); for (const id of hit) for (const a of ancestorsOf(tree, id)) keep.add(a);
   return { hit, keep, dev };
@@ -182,12 +192,13 @@ export function searchTree(tree, q, hits = []) {
 export function visibleRows(tree, { opened, view = 'all', off = true, sort = null, found = null, closed = null } = {}) {
   const stat = new Map(); const st = (id) => { let v = stat.get(id); if (!v) { v = statOf(tree.nodes.get(id).s, { view, off }); stat.set(id, v); } return v; };
   // 찾는 중에는 맞는 폴더와 그 위만 — 맞는 폴더가 이 보기에 없으면 그 위(vCenter 줄도)도 남기지 않는다
-  const inView = (id) => view !== 'bm' || !!tree.nodes.get(id).root || st(id).bm > 0; const memo = new Map();
+  const inView = (id) => { const n = tree.nodes.get(id); return view !== 'bm' || !!n.root || !!n.corp || st(id).bm > 0; }; const memo = new Map();
   const ok = (id) => { if (!found) return inView(id); let v = memo.get(id); if (v === undefined) { v = found.keep.has(id) && inView(id) && (found.hit.has(id) || (tree.kids.get(id) || []).some(ok)); memo.set(id, v); } return v; };
   const order = (ids) => {
     const list = ids.filter(ok); if (!sort) return list;
     const deco = list.map((id) => [id, sort.k === 'name' ? tree.nodes.get(id).n : tree.nodes.get(id).off ? null : sortValueOf(st(id), sort.k)]);
-    return deco.sort((a, b) => cmpBy(a[1], b[1], sort.dir)).map((x) => x[0]);
+    const last = (id) => !!tree.nodes.get(id).corp?.none;   // '법인 미지정' 은 어떻게 정렬해도 맨 아래
+    return deco.sort((a, b) => last(a[0]) - last(b[0]) || cmpBy(a[1], b[1], sort.dir)).map((x) => x[0]);
   };
   const out = [];
   const walk = (ids) => {
@@ -196,7 +207,7 @@ export function visibleRows(tree, { opened, view = 'all', off = true, sort = nul
       out.push({ n: tree.nodes.get(id), st: st(id), kids: ch.length, open }); if (open) walk(ch);
     }
   };
-  // 찾기 중이 아니면 vCenter 줄은 늘 보인다(물리 서버가 없는 vCenter 도 — '물리 서버만' 에서 0 으로)
+  // 찾기 중이 아니면 법인 · vCenter 줄은 늘 보인다(물리 서버가 없는 곳도 — '물리 서버만' 에서 0 으로)
   walk(order(tree.roots)); return out;
 }
 
@@ -218,7 +229,7 @@ export function deviceSortValue(r, k) {
   }
   if (k === 't') return r.t === 'bm' ? '물리 서버' : 'VM';
   if (k === 'st') return stateOf(r).text;
-  if (k === 'n' || k === 'f' || k === 'os' || k === 'host') return r[k] ? r[k] : null;
+  if (k === 'n' || k === 'vn' || k === 'f' || k === 'os' || k === 'host') return r[k] ? r[k] : null;
   return numOrNull(r[k]);
 }
 export function sortDeviceRows(rows, sort) {
@@ -252,7 +263,7 @@ export function sumOf(v, view, off) {
 /** vCenter 별 막대 — 합계에 들어가는 곳만. 이름표는 넷까지 전부, 넘으면 많은 셋 + '외 N곳'(전부는 트리의 뿌리 줄에 있다). */
 export function vcSegments(data, view, off) {
   const colors = vcColors(data?.vcs); const list = (data?.vcs || []).map((v, i) => ({ vc: v.vc, name: v.name, color: colors[i], state: v.state, n: sumOf(v, view, off) })).filter((v) => v.state === 'ok' || v.n > 0);
-  const total = list.reduce((a, v) => a + v.n, 0); const segs = list.map((v) => ({ ...v, p: total > 0 ? (v.n / total) * 100 : 0 }));
+  const total = list.reduce((a, v) => a + v.n, 0); const segs = list.map((v) => { const s = shareOf(v.n, total); return { ...v, p: s ? s.p : 0, text: s ? s.text : '' }; });
   const okN = segs.filter((v) => v.state === 'ok').length;   // 'vCenter N곳' — 읽지 못한 곳은 몫이 막대에 있어도 세지 않는다
   if (segs.length <= 4) return { total, segs, legend: segs, more: 0, okN };
   const top = new Set([...segs].filter((v) => v.n > 0).sort((a, b) => b.n - a.n).slice(0, 3).map((v) => v.vc));
@@ -262,6 +273,8 @@ export function vcSegments(data, view, off) {
 export const STATE_TEXT = Object.freeze({ unread: '읽지 못함', pending: '첫 수집 전', disabled: '수집 꺼짐', nofold: '폴더를 읽지 못함' });
 /** 읽지 못한 vCenter 의 폴더를 골랐을 때 장비 자리에 적는 글. */
 export const OFF_TEXT = Object.freeze({ unread: '이 vCenter 를 읽지 못해 지금 값을 알 수 없습니다', pending: '이 vCenter 는 아직 수집한 값이 없습니다', disabled: '이 vCenter 는 수집이 꺼져 있어 지금 값을 알 수 없습니다', nofold: '이 vCenter 의 폴더를 읽지 못해 어느 서비스의 장비인지 알 수 없습니다' });
+/** 법인 줄을 골랐는데 그 법인의 vCenter 를 하나도 읽지 못했을 때. */
+export const CORP_OFF_TEXT = '이 법인의 vCenter 를 하나도 읽지 못해 지금 값을 알 수 없습니다';
 export function excludedText(vcs) {
   return Object.entries(STATE_TEXT).map(([k, t]) => { const n = (vcs || []).filter((v) => v.state === k).length; return n ? `vCenter ${n}곳 ${t}` : ''; }).filter(Boolean).join(' · ');
 }
@@ -274,14 +287,21 @@ export const rowHeight = (narrow, extra) => (narrow || extra ? PANEL.rowHTall : 
  * 화면 틀 — 트리 6줄과 아래 칸(기본 높이 또는 끌어 정한 높이 중 작은 쪽)이 한 화면에 들어가지 않으면 쌓기(트리 10줄 · 칸은 그 아래 · 쪽이 스크롤). 들어가면 화면 아래 고정.
  *   처음 높이는 '요약 한 줄 + 장비 4줄' = 332px 이다(결정 30). 추가 자료를 켜도 같다 — 더해진 줄은 칸 안에서 스크롤하고, 더 크게 보려면 끈다.
  *   avail: 뿌리가 쓸 수 있는 높이 · head: 트리 칸 위의 높이 · min: 제목 + 요약 한 줄 · saved: 끌어 정한 높이(없으면 null) · rowH: 폴더 줄의 높이
+ *   wrap: 법인 단추 때문에 위 요약이 한 줄 더 높아진 만큼(wrapOf) — 이만큼은 트리에서 덜어 6줄 미만이 되어도 틀을 바꾸지 않는다('트리가 한 줄 줄어든다' — README 12절). 법인을 고를 때마다 화면 틀이 바뀌면 안 된다.
  */
-export function frameOf({ avail, head, min = PANEL.min, saved = null, narrow = false, rowH = PANEL.rowH }) {
+export function frameOf({ avail, head, wrap = 0, min = PANEL.min, saved = null, narrow = false, rowH = PANEL.rowH }) {
   if (narrow || !(avail > 0)) return { stacked: true };
-  const max = Math.floor(avail - head - PANEL.split - PANEL.minRows * rowH - PANEL.pad);
+  const max = Math.floor(avail - head + wrap - PANEL.split - PANEL.minRows * rowH - PANEL.pad);
   const want = saved == null ? PANEL.h : Math.max(min, saved);
   if (max < Math.min(PANEL.h, want)) return { stacked: true };
   return { stacked: false, panelH: Math.min(want, max), min, max };
 }
+
+/**
+ * 법인 단추 때문에 위 요약이 늘어난 높이 — 머리 글이 단추 옆에 다 들어가지 않아 한 줄 내려갔거나, 첫 칸이 넓어져 막대의 이름표가 한 줄 더 접힌 것. 한 줄(24px)까지만 봐 준다.
+ *   grid: 요약 한 줄(세 칸)의 높이 · cell: 첫 칸의 높이 · label: 그 안의 머리 글 높이 · one: 단추의 높이. 단추(법인 이름)가 없으면 0.
+ */
+export const wrapOf = ({ grid = 0, cell = 0, label = 0, one = 0 } = {}) => (one > 0 && cell > 0 ? Math.min(24, Math.max(0, Math.round(grid - (cell - Math.max(0, label - one))))) : 0);
 
 /** 쓰기 실패 글 — 서버가 준 까닭이 먼저다. */
 export const failText = (e) => String(e?.reason || e?.message || e || '알 수 없는 오류').slice(0, 300);

@@ -1,9 +1,9 @@
 /**
  * routes/api/svcTree.js — 서비스 인벤토리 '서비스 트리'(vCenter 폴더 그대로 + 포탈에서 고친 것). 설계 docs/design/svc-inventory-vcenter-tree/README.md(2026-12-22 컨펌).
  *   GET  /tools/svc-inventory/tree           본 화면(폴더 줄 · 합계 · 켠 추가 자료만)
- *   GET  /tools/svc-inventory/tree/devices   고른 서비스에 든 장비
- *   GET  /tools/svc-inventory/tree/find      장비 이름이 맞는 폴더
- *   GET  /tools/svc-inventory/tree.csv       장비 한 줄씩(본 화면에 보이는 것)
+ *   GET  /tools/svc-inventory/tree/devices   고른 서비스에 든 장비(vc · k) 또는 법인 하나에 든 장비(corp)
+ *   GET  /tools/svc-inventory/tree/find      장비 이름이 맞는 폴더(corp = 그 법인 안에서만)
+ *   GET  /tools/svc-inventory/tree.csv       장비 한 줄씩(본 화면에 보이는 것 · corp = 그 법인만)
  *   GET  /tools/svc-inventory/tree/settings  설정(쓰기 계정 — 뺀 폴더 · '바꾼 곳' 까지)
  *   GET  /tools/svc-inventory/tree/own       설정에서 고른 폴더 바로 아래의 장비
  *   GET  /tools/svc-inventory/tree/search    찾아서 넣기(같은 법인의 장비만)
@@ -12,6 +12,7 @@
  *   볼 수 없는 값은 '맞은 말' 계산에도 들어가지 않는다 · 조회 범위 밖 장비의 기록은 내 폴더에 들어 있어도 줄 · 수 · 순서 어디에도 드러내지 않는다(seesOf) · 장비를 빼고 되돌리는 것도 그 장비의 vCenter 쓰기 권한을 본다(shutOut) · 물리 서버 키 · 이름 가림은 서비스 인벤토리의 것 하나(svcInventory.js pubKey · maskName)를 쓴다.
  * 입력(장비 · 백업 · 장애 · 사용률)은 서비스 인벤토리의 입력 수집 하나(sharedGather)를 같이 쓴다 — 여기서 새로 모으는 것은 GPU 값과 OS 접속 주소뿐이고 vCenter 왕복은 없다.
  */
+import { createHash } from 'node:crypto';
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { scopedVcenterIds, inUserScope, inUserWriteScope, writeScopedVcenterIds } from '../../auth/scope.js';
 import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
@@ -37,6 +38,7 @@ import { hostKeyOf } from '../../servicemap/build.js';
 import { MAX_DEPTH, namePath, overlayOf, depthOf } from '../../svctree/build.js';
 import { prepareSteps, forestSteps, physGpuIndex, changesOf, whereIs, deviceOf, deviceState, recordKeys, originOf, seesRec } from '../../svctree/forest.js';
 import { parseExtra, treeView, settingsView, devicesUnder, inView, deviceRow, sortDevices, topOf, searchVms, splitWords, statusOf } from '../../svctree/view.js';
+import { corpGroups, corpsView, devicesOfCorp, fileWord } from '../../svctree/corps.js';
 import * as ops from '../../svctree/ops.js';
 import { LIMITS, CHANGED, isFolderKey, followVcenter, lastGuidOf, peekStore, storeRev, viewToken, changedSince, storeLoadError, storeSaveError, mutate, undo, undoTarget, flushStore, resetCorrupt } from '../../svctree/store.js';
 
@@ -158,7 +160,25 @@ function unreadable(res) {
 const fail = (res, e) => { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); };
 const notFound = (res, reason = '그 폴더를 찾지 못했습니다. 화면을 새로 고쳐 주세요.') => res.status(404).json({ ok: false, error: 'not_found', reason });
 const viewOf = (q) => ({ view: q.view === 'vm' || q.view === 'bm' ? q.view : 'all', off: q.off !== '0' });
-const cacheKey = (req, snap) => `${scopeKey(req.user, snap)}|w${writerOk(req.user) ? scopeSig(writeScopedVcenterIds(req.user, snap)) : '-'}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|r${storeRev()}|i${sharedInputRev()}|s${storeSaveError() ? 1 : 0}`;
+const cacheKey = (req, snap, C) => `${scopeKey(req.user, snap)}|w${writerOk(req.user) ? scopeSig(writeScopedVcenterIds(req.user, snap)) : '-'}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|r${storeRev()}|i${sharedInputRev()}|s${storeSaveError() ? 1 : 0}|c${C.sig}`;
+/**
+ * 법인 묶음의 재료 — 요청마다 **한 번만** 읽는다(묶음 · 캐시 열쇠 · 응답의 판이 같은 값을 쓴다). sig = 배정 · 순서 · 이름 · 읽기 실패를 모두 넣은 서명 — 설정에서 법인을 바꾸면 옛 묶음이 나가지 않는다.
+ *   못 읽음은 앞뒤로 두 번 본다: 읽는 사이에 되살아나거나 끊기면 빈 목록이 '법인이 없는 포탈' 로 보인다.
+ */
+function corpInput() {
+  const bad = !!datacentersLoadError(); let choices = datacenterChoices(); let assign = getDatacenterAssign(); const unread = bad || !!datacentersLoadError(); if (unread) { choices = []; assign = {}; }
+  const sig = createHash('sha256').update(JSON.stringify([unread, choices.map((c) => [c.id, c.name]), Object.entries(assign).sort((a, b) => (a[0] < b[0] ? -1 : 1))])).digest('hex').slice(0, 16);
+  return { unread, choices, assign, sig };
+}
+const corpsOf = (C, forest) => corpGroups(forest.list, { ...C, same: sameCorp });
+/** 요청이 고른 법인 — { list: 볼 vCenter, g: 묶음 | null }. 그 법인이 이 계정에 보이지 않으면(없거나 · 범위 밖이거나 · 목록을 못 읽음) null = 404. */
+function pickCorp(q, C, forest) { const id = t(q.corp); if (!id) return { list: forest.list, g: null }; const g = corpsOf(C, forest).groups.find((y) => y.id === id); return g ? { list: g.xs, g } : null; }
+const noCorp = (res) => notFound(res, '그 법인을 찾지 못했습니다. 화면을 새로 고쳐 주세요.');
+/**
+ * 본 화면이 '위의 합계와 아래의 장비가 같은 때의 것인가' 를 보는 번호 — 저장소의 판 + **이 계정에 보이는 묶음** 의 서명(묶음만 바뀌어도 트리를 다시 받는다).
+ *   C.sig 는 싣지 않는다 — 등록부 전체로 만든 값이라, 못 보는 vCenter 가 어느 법인인지 맞혀 볼 수 있다(그것은 밖으로 나가지 않는 캐시 열쇠에만 쓴다).
+ */
+const pageRev = (rev, cs) => `${rev}.${createHash('sha256').update(JSON.stringify([cs.unread, cs.groups.map((g) => [g.id, g.label, g.xs.map((x) => x.id)])])).digest('hex').slice(0, 16)}`;
 const folderText = (x, k) => (k === '' ? '맨 위' : x.tree.nodes.get(k)?.name || '');
 
 /** 같은 법인 — 그 vCenter 가 든 법인 묶음의 vCenter 전부(묶음에 없으면 그 하나). 조회 범위로 자른다. */
@@ -172,27 +192,31 @@ function corpOf(vc, snap, allowed) {
 export function registerSvcTree(api) {
   api.get('/tools/svc-inventory/tree', toolsPerm, async (req, res) => {
     if (unreadable(res)) return;
+    const C = corpInput();
     await memoJson(req, res, 'svc-tree', async (snap) => {
-      const { g, prep, rev, forest, allowed } = await stateOf(req.user, snap);
+      const { g, prep, rev, forest, allowed } = await stateOf(req.user, snap); const extra = parseExtra(req.query.extra); const cs = corpsOf(C, forest);
       return {
-        ok: true, at: snap?.generatedAt || null, initial: snap?.initial === true, rev, canSet: writerOk(req.user) && forest.list.some((x) => canWriteVc(req.user, snap, x.id)),
-        ...treeView(forest, { extra: parseExtra(req.query.extra), faultOf: prep.faultOf }), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unsaved: !!storeSaveError(), ...(g.bmBlocked ? { bmUnread: true } : {}) },
+        ok: true, at: snap?.generatedAt || null, initial: snap?.initial === true, rev: pageRev(rev, cs), canSet: writerOk(req.user) && forest.list.some((x) => canWriteVc(req.user, snap, x.id)),
+        ...treeView(forest, { extra, faultOf: prep.faultOf }), corps: corpsView(cs, { extra, faultOf: prep.faultOf, full: !allowed }), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unsaved: !!storeSaveError(), ...(g.bmBlocked ? { bmUnread: true } : {}) },
       };
-    }, { extraKey: cacheKey(req, store.get()), genKey: `r${storeRev()}.i${sharedInputRev()}`, dropSuperseded: true });
+    }, { extraKey: cacheKey(req, store.get(), C), genKey: `r${storeRev()}.i${sharedInputRev()}.c${C.sig}`, dropSuperseded: true });
   });
 
   api.get('/tools/svc-inventory/tree/devices', toolsPerm, async (req, res) => {
     try {
       if (unreadable(res)) return;
       const snap = store.get(); const { g, prep, rev, forest, allowed, nameOf, keyOf } = await stateOf(req.user, snap);
-      const x = forest.byId.get(t(req.query.vc)); const k = typeof req.query.k === 'string' ? req.query.k : ''; const all = x ? devicesUnder(x, k) : null; if (!all) return notFound(res);
+      const C = corpInput(); const byCorp = !!t(req.query.corp); const c = byCorp ? pickCorp(req.query, C, forest) : null; if (byCorp && !c) return noCorp(res);
+      // 법인 줄 — 그 법인 전부를 한 번에(vCenter 마다 나눠 받으면 상한이 vCenter 마다 걸린다) · 소계에 든 장비만
+      const x = byCorp ? null : forest.byId.get(t(req.query.vc)); const k = !byCorp && typeof req.query.k === 'string' ? req.query.k : ''; const all = c ? devicesOfCorp(forest.byId, c.g) : x ? devicesUnder(x, k) : null; if (!all) return notFound(res);
+      const at = x || (c.g.xs.length === 1 ? c.g.xs[0] : null);   // 폴더가 한 vCenter 의 것일 때만 '어느 폴더에 몇 대' 를 센다 — 두 vCenter 에 같은 이름의 폴더가 있을 수 있다
       const extra = parseExtra(req.query.extra); const v = viewOf(req.query); const list = sortDevices(all.filter((y) => inView(y.d, v)), nameOf, keyOf);
-      const where = new Map(); const hosts = new Set(); let on = 0; let os = 0;
-      for (const y of list) { if (y.d.kind === 'bm') where.set(y.k, (where.get(y.k) || 0) + 1); else { if (y.d.on) on += 1; if (y.d.hostKey) hosts.add(y.d.hostKey); os += y.d.usedGB ?? 0; } }
+      const where = new Map(); const hosts = new Set(); let on = 0; let os = 0; let bmN = 0;
+      for (const y of list) { if (y.d.kind === 'bm') { bmN += 1; if (at) where.set(y.k, (where.get(y.k) || 0) + 1); } else { if (y.d.on) on += 1; if (y.d.hostKey) hosts.add(y.d.hostKey); os += y.d.usedGB ?? 0; } }
       res.json({
-        ok: true, at: snap?.generatedAt || null, rev, vc: x.id, k, path: [x.name, ...namePath(x.tree, k)], total: list.length, limit: LIMITS.devices, vms: list.length - [...where.values()].reduce((a, b) => a + b, 0),
-        on, usedGB: Math.round(os * 10) / 10, hosts: hosts.size, where: [...where].map(([kk, n]) => ({ n, name: folderText(x, kk) })), top: extra.size ? topOf(list, nameOf) : undefined,
-        rows: list.slice(0, LIMITS.devices).map((y) => deviceRow(y.d, { key: keyOf(y.d), name: nameOf(y.d), folder: folderText(x, y.k), extra, vc: x.id, faultOf: prep.faultOf })), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), ...(g.bmBlocked ? { bmUnread: true } : {}) },
+        ok: true, at: snap?.generatedAt || null, rev: pageRev(rev, corpsOf(C, forest)), ...(c ? { corp: c.g.id, path: [c.g.label] } : { vc: x.id, k, path: [x.name, ...namePath(x.tree, k)] }), total: list.length, limit: LIMITS.devices, vms: list.length - bmN,
+        on, usedGB: Math.round(os * 10) / 10, hosts: hosts.size, where: [...where].map(([kk, n]) => ({ n, name: folderText(at, kk) })), top: extra.size ? topOf(list, nameOf) : undefined,
+        rows: list.slice(0, LIMITS.devices).map((y) => deviceRow(y.d, { key: keyOf(y.d), name: nameOf(y.d), folder: folderText(y.x || x, y.k), extra, ...(c ? { vc: null, at: y.x.name } : { vc: x.id }), faultOf: prep.faultOf })), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), ...(g.bmBlocked ? { bmUnread: true } : {}) },
       });
     } catch (e) { fail(res, e); }
   });
@@ -202,8 +226,8 @@ export function registerSvcTree(api) {
     try {
       if (unreadable(res)) return;
       const q = t(req.query.q).slice(0, LIMITS.tokenLen).toLowerCase(); if (!q) return res.json({ ok: true, q, hits: [], n: 0 });
-      const { forest, nameOf } = await stateOf(req.user, store.get()); const v = viewOf(req.query); const hits = []; let n = 0;
-      for (const x of forest.list) {
+      const { forest, nameOf } = await stateOf(req.user, store.get()); const of = pickCorp(req.query, corpInput(), forest); if (!of) return noCorp(res); const v = viewOf(req.query); const hits = []; let n = 0;
+      for (const x of of.list) {
         const skip = new Set(x.roll.rows.filter((r) => r.underHidden || r.node.hidden).map((r) => r.k));
         for (const [k, o] of x.at) { if (skip.has(k)) continue; let c = 0; for (const d of [...o.bms, ...o.vms]) if (inView(d, v) && nameOf(d).toLowerCase().includes(q)) c += 1; if (c) { hits.push([x.id, k, c]); n += c; } }
       }
@@ -216,16 +240,20 @@ export function registerSvcTree(api) {
     const lock = acquireExport('svc-tree-csv', req); if (!lock.ok) return res.status(lock.status).json(lock.body);
     try {
       const { prep, forest, nameOf, keyOf } = await stateOf(req.user, store.get()); const v = viewOf(req.query);
+      const C = corpInput(); const c = pickCorp(req.query, C, forest); if (!c) return noCorp(res);
+      // 맨 앞의 '법인' 칸 — 법인을 하나도 정하지 않은 포탈의 파일만 예전 그대로다
+      const cs = corpsOf(C, forest); const corpText = new Map(cs.groups.flatMap((y) => y.xs.map((x) => [x.id, y.label]))); const corpCell = (x) => (cs.defined ? [corpText.get(x.id) || '읽지 못함'] : []);
       const ST = { on: '켜짐', off: '꺼짐', sus: '일시 중지', unk: '모름', ok: '정상', fault: '장애' }; const BK = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };
-      const lines = [CSV_BOM + csvLine(['vCenter', '폴더', '종류', '이름', '상태', 'OS · 모델', 'vCPU · 코어', '메모리 GB', '디스크 GB(할당)', '디스크 GB(사용)', '호스트', 'CPU %', '메모리 %', '디스크 MB/s', '네트워크 Mbps', 'GPU %', '백업', '장애', 'vCenter 상태'])];
+      const lines = [CSV_BOM + csvLine([...(cs.defined ? ['법인'] : []), 'vCenter', '폴더', '종류', '이름', '상태', 'OS · 모델', 'vCPU · 코어', '메모리 GB', '디스크 GB(할당)', '디스크 GB(사용)', '호스트', 'CPU %', '메모리 %', '디스크 MB/s', '네트워크 Mbps', 'GPU %', '백업', '장애', 'vCenter 상태'])];
       const VC = { ok: '정상', unread: '읽지 못함(마지막으로 읽은 값)', pending: '첫 수집 전', disabled: '수집 꺼짐(마지막으로 읽은 값)', nofold: '폴더를 읽지 못함' };   // 화면의 합계는 읽지 못한 vCenter 를 뺀다 — 표는 줄을 남기고 **그 장비의 원래 vCenter** 의 상태를 적는다(다른 vCenter 의 폴더로 옮겨 둔 장비)
       const mb = (n) => (n == null ? '' : Math.round((n / 1048576) * 100) / 100); const mbps = (n) => (n == null ? '' : Math.round(((n * 8) / 1e6) * 100) / 100); const gb = (n) => (n == null ? '' : Math.round((n / 1024) * 10) / 10);
-      for (const x of forest.list) for (const { d, k } of sortDevices((devicesUnder(x, '') || []).filter((y) => inView(y.d, v)), nameOf, keyOf)) {
+      for (const x of c.list) for (const { d, k } of sortDevices((devicesUnder(x, '') || []).filter((y) => inView(y.d, v)), nameOf, keyOf)) {
         const isVm = d.kind === 'vm'; const flt = isVm ? (d.hostKey ? prep.faultOf(d.hostKey) : null) : d.faults;
-        lines.push(csvLine([x.name, namePath(x.tree, k).join(' / '), isVm ? 'VM' : '물리 서버', nameOf(d), ST[statusOf(d)], isVm ? d.os : d.model, (isVm ? d.vcpu : d.cores) ?? '', isVm ? gb(d.memMB) : d.memGB ?? '', isVm && d.diskGB != null ? Math.round(d.diskGB * 10) / 10 : '', isVm ? d.usedGB ?? '' : '', isVm ? d.host : '',
+        lines.push(csvLine([...corpCell(x), x.name, namePath(x.tree, k).join(' / '), isVm ? 'VM' : '물리 서버', nameOf(d), ST[statusOf(d)], isVm ? d.os : d.model, (isVm ? d.vcpu : d.cores) ?? '', isVm ? gb(d.memMB) : d.memGB ?? '', isVm && d.diskGB != null ? Math.round(d.diskGB * 10) / 10 : '', isVm ? d.usedGB ?? '' : '', isVm ? d.host : '',
           d.cpu ?? '', d.memPct ?? '', mb(d.io), mbps(d.net), d.hasGpu ? d.gpu ?? '모름' : '', isVm && d.backup !== undefined ? (Object.hasOwn(BK, String(d.backup)) ? BK[d.backup] : '모름') : '', flt == null ? '' : isVm ? `호스트 ${flt}` : flt, VC[deviceState(forest.byId, d, x)]]));
       }
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`); res.send(lines.join('\r\n'));
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8'); const day = todayStamp(); const word = c.g ? fileWord(c.g.label) : '';
+      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${day}.csv"${word ? `; filename*=UTF-8''${encodeURIComponent(`svc-inventory-${word}-${day}.csv`).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}` : ''}`); res.send(lines.join('\r\n'));
     } catch (e) { fail(res, e); } finally { lock.release(); }
   });
 

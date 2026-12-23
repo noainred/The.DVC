@@ -137,7 +137,7 @@ export function addHints(kind, show) {
   if (show && !show.addr) { const f = show.tag ? ['호스트 이름', '서비스 태그', '모델'] : ['이름', '모델']; return [list(f), `${list(f)}${tail}`]; }
   return ['iDRAC 주소 · 호스트 이름 · 서비스 IP', `iDRAC 주소 · 호스트 이름 · 서비스 IP · 서비스 태그 · 모델${tail}`];
 }
-const corpName = (n) => (n.endsWith('법인') ? n : `${n} 법인`);   // 이름이 이미 ‘… 법인’ 이면 한 번만 적는다
+export const corpName = (n) => (n.endsWith('법인') ? n : `${n} 법인`);   // 이름이 이미 ‘… 법인’ 이면 한 번만 적는다(서버 svctree/corps.js corpLabel 과 같은 규칙 — 시험이 대조)
 export const atCorp = (corp) => (!corp ? '' : corp.kind === 'corp' ? `${corpName(corp.name)}에` : `${corp.name} 에`);
 export const scopeText = (corp) => (!corp ? '' : corp.kind === 'corp' ? `${corpName(corp.name)} 장비만` : `${corp.name} 의 장비만`);
 /** 지금 폴더 — { t: 'here' | 'none' | 'at', text, hidden }. */

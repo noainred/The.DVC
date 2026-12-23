@@ -550,3 +550,30 @@ test('서로의 안에 든 포탈 폴더 둘(저장 파일이 그렇게 된 때)
   const [a, b] = ['n:00000000000000aa', 'n:00000000000000bb'];
   for (const k of [a, b]) { fresh(); run((d) => { const r = d.rec(VC); r.added[a] = { name: 'A1', parent: b, at: 1, by: '' }; r.added[b] = { name: 'B1', parent: a, at: 1, by: '' }; return {}; }); const other = k === a ? b : a; const s = run((d) => O.removeFolder(d, treeNow(), { vc: VC, k }, who)); assert.equal(s.ok, true); assert.deepEqual(Object.entries(St.peekStore().vcs[VC]?.added || {}).map(([q, e]) => [q, e.parent]), [[other, '']]); }
 });
+
+// ── 법인 묶음(corps.js) ──
+const C = await import('../src/svctree/corps.js');
+const { sameCorp } = await import('../src/datacenter/store.js');
+const same = sameCorp; const shape = (r) => r.groups.map((g) => [g.id, g.label, g.xs.map((x) => x.id)]);
+test('법인 묶음: 법인 표시 순서 · 목록에 없는 id 가 배정에 남아 있으면 미지정 · 한 vCenter 는 한 묶음에만', () => {
+  const list = ['a', 'b', 'c', 'd'].map((id) => ({ id })); const choices = [{ id: 'kr', name: 'KR' }, { id: 'pl', name: '폴란드 법인' }, { id: 'us', name: 'US' }];
+  let r = C.corpGroups(list, { assign: { a: 'us', b: 'KR', c: 'gone' }, choices, same }); assert.deepEqual(shape(r), [['kr', 'KR 법인', ['b']], ['us', 'US 법인', ['a']], [C.NO_CORP, '법인 미지정', ['c', 'd']]], '대소문자가 달라도 같은 법인(sameCorp)'); assert.deepEqual([r.empty, r.defined, r.unread], [1, true, false]);
+  r = C.corpGroups(list, { assign: { a: 'us', b: 'us', c: 'us', d: 'us' }, choices: [{ id: 'us', name: 'US' }, { id: 'US', name: 'US 둘' }, null, { id: '' }], same }); assert.deepEqual(shape(r), [['us', 'US 법인', ['a', 'b', 'c', 'd']]], '대소문자만 다른 두 법인이 있어도 두 번 세지 않는다'); assert.equal(r.empty, 1);
+  r = C.corpGroups(list, { assign: {}, choices: [], same }); assert.deepEqual([shape(r).length, r.defined, r.groups[0].none], [1, false, true]); r = C.corpGroups(list, { assign: { a: 'us' }, choices, unread: true, same }); assert.deepEqual([r.unread, r.defined, r.groups], [true, true, []], '못 읽음은 법인이 없는 포탈이 아니다');
+  assert.deepEqual(C.corpGroups([], { choices, same }).groups, []);
+});
+test('법인 소계는 전체 합계의 몫 — 다른 vCenter 의 폴더로 옮긴 VM · 못 읽는 vCenter · 두 vCenter 에 걸친 호스트', () => {
+  fresh(); const a = [vm('g4'), vm('g4')]; const b = [vm('g4', { vcenterId: 'vc-b' }), vm('g4', { vcenterId: 'vc-b' }), vm('g4', { vcenterId: 'vc-b' })]; const c = [vm('g4', { vcenterId: 'vc-c' })]; const p = prep([vcOf(T3), vcOf(T3, 'vc-b'), vcOf(T3, 'vc-c')], [...a, ...b, ...c]);
+  run((d) => { d.rec(VC); d.vms[keyOf(b[0]).key] = { vc: VC, folder: 'f:g2', name: 'x', from: 'vc-b', at: 1, by: '' }; return {}; });
+  const o = { assign: { [VC]: 'k1', 'vc-b': 'k1', 'vc-c': 'k2' }, choices: [{ id: 'k1', name: '가' }, { id: 'k2', name: '나' }], same };
+  for (const unread of [new Set(), new Set(['vc-b']), new Set([VC]), new Set([VC, 'vc-b', 'vc-c'])]) {
+    const f = forest(p, { unread }); const g = C.corpGroups(f.list, o); const v = C.corpsView(g, { full: true }); for (let i = 0; i < 9; i += 1) assert.equal(v.list.reduce((s, x) => s + x.s.v[i], 0), f.total.a[['n', 'vcpu', 'vcpuU', 'mem', 'memU', 'disk', 'diskU', 'used', 'usedU'][i]], `${[...unread]} 칸 ${i}`);
+    for (const [i, y] of g.groups.entries()) { const d = C.devicesOfCorp(f.byId, y); assert.equal(d.length, v.list[i].s.v[0] + v.list[i].s.b, '장비 목록의 수 = 소계'); assert.equal(d.every((z) => y.xs.includes(z.x)), true); }
+  }
+  const f = forest(p); const g = C.corpGroups(f.list, o).groups[0]; const one = f.byId.get(VC).sum.a.n; C.corpsView({ unread: false, empty: 0, groups: [g] }); C.corpsView({ unread: false, empty: 0, groups: [g] }); assert.equal(f.byId.get(VC).sum.a.n, one, '더하면서 원본을 바꾸지 않는다(숲은 여러 요청이 함께 쓴다)');
+  assert.equal('empty' in C.corpsView({ unread: false, empty: 3, groups: [] }), false); assert.equal(C.corpsView({ unread: false, empty: 3, groups: [] }, { full: true }).empty, 3);
+});
+test('법인 이름 — 뒤에 ‘법인’ 을 붙이되 겹치지 않게 · 파일 이름에 넣을 글', () => {
+  assert.deepEqual(['KR', '폴란드 법인', '서울법인', ' US ', 'x법인 '].map(C.corpLabel), ['KR 법인', '폴란드 법인', '서울법인', 'US 법인', 'x법인']);
+  assert.equal(C.fileWord('US-East 법인'), 'US-East법인'); assert.equal(C.fileWord('a/b\\c:d*e?f"g<h>i|j\r\nk\u0000l\u202Em\ud800n'), 'abcdefghijklmn'); assert.equal(C.fileWord('가'.repeat(500)).length, 60); assert.equal(C.fileWord(null), ''); assert.doesNotThrow(() => encodeURIComponent(C.fileWord('😀'.repeat(200))));
+});

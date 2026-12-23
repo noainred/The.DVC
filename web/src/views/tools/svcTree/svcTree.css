@@ -26,12 +26,47 @@
 .svt-cnt { display: inline-flex; min-width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 999px; background: #2563eb; color: #fff; font-size: 11.5px; font-weight: 700; }
 
 /* 위 요약 */
-.svt-sum { flex: none; padding-bottom: 10px; }
+.svt-sum { flex: none; padding-bottom: 10px; position: relative; }
 /* 첫 칸은 내용만큼이되 긴 안내가 붙어도 360px 까지 — 막대가 사라지지 않게 최소 폭을 둔다 */
 .svt-sumg { display: grid; grid-template-columns: fit-content(360px) minmax(160px, 1fr) auto; gap: 36px; align-items: end; }
 .svt-sumg.two { grid-template-columns: fit-content(360px) minmax(160px, 1fr); }
 .svt-suml { font-size: 12.5px; color: #9fb0c9; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .svt-suml .warn { color: #fcd34d; }
+/* 법인 고르기(시안 화면 C1 ~ C4) — 늘 보이는 조작은 단추 하나, 한 법인을 고른 동안만 옆에 ✕ */
+.svt-sumg.cp { grid-template-columns: fit-content(380px) minmax(160px, 1fr) auto; }
+.svt-sumg.cp.two { grid-template-columns: fit-content(380px) minmax(160px, 1fr); }
+.svt-suml.cp { gap: 4px 10px; margin-bottom: 4px; }
+.svt-cp { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.svt-cp button { font-family: inherit; cursor: pointer; line-height: normal; }
+.svt-cpb { display: inline-flex; align-items: center; gap: 7px; height: 26px; box-sizing: border-box; padding: 0 10px; max-width: 320px; min-width: 0; background: #131c30; color: #e6edf6; border: 1px solid #2c3b5a; border-radius: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.svt-cpb:hover { border-color: #4b6191; }
+.svt-cpb.on { background: rgba(59, 130, 246, .14); border-color: #3b82f6; }
+.svt-cpb > span, .svt-cpn > span { overflow: hidden; text-overflow: ellipsis; }
+.svt-cpx { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; box-sizing: border-box; padding: 0; background: transparent; color: #c8d6e8; border: 1px solid #2c3b5a; border-radius: 8px; }
+.svt-cpx:hover { border-color: #4b6191; }
+.svt-cpn { display: inline-flex; align-items: center; gap: 6px; color: #e6edf6; font-weight: 600; font-size: 13px; max-width: 320px; min-width: 0; white-space: nowrap; }
+.svt-cpn > svg { color: #9fb0c9; }
+.svt-cpop { position: absolute; left: 0; top: 30px; z-index: 12; width: 440px; max-width: 100%; box-sizing: border-box; padding: 10px; gap: 8px; display: flex; flex-direction: column; background: #131c30; border: 1px solid #3b82f6; border-radius: 12px; box-shadow: 0 0 0 4px #0a0e17, 0 18px 40px rgba(0, 0, 0, .55); }
+.svt-cpop .fd { position: relative; display: flex; align-items: center; color: #8b9bb4; flex: none; }
+.svt-cpop .fd > svg { position: absolute; left: 10px; }
+.svt-cpop .fd input { width: 100%; box-sizing: border-box; padding: 7px 10px 7px 32px; background: #0e1524; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px; font-family: inherit; }
+.svt-cpop .fd input::placeholder { color: #757f92; }
+.svt-cpop .ls { min-width: 0; max-height: 340px; padding-right: 2px; overscroll-behavior: contain; }
+.svt-cpop .hr { height: 1px; background: #22304d; margin: 4px 6px; }
+.svt-cpop .ft { font-size: 12px; color: #8b9bb4; padding: 2px 4px 0; line-height: 1.5; }
+.svt-opt { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 34px; padding: 0 10px 0 8px; background: none; border: 0; border-radius: 7px; font-size: 13px; font-family: inherit; line-height: normal; color: #dbe5f2; text-align: left; white-space: nowrap; cursor: pointer; }
+.svt-opt:hover { background: rgba(59, 130, 246, .1); }
+.svt-opt.on { background: rgba(59, 130, 246, .2); color: #fff; font-weight: 600; }
+.svt-opt:focus-visible { outline-offset: -2px; }
+.svt-opt > svg { color: #93c5fd; }
+.svt-opt > .ck { width: 14px; flex: none; }
+.svt-opt > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.svt-opt > .svt-sb { font-size: 12px; font-weight: 400; color: #8b9bb4; flex: none; }   /* 줄어드는 것은 이름뿐이다 — 곁글이 먼저 잘리면 몇 곳인지 알 수 없다 */
+.svt-opt > .svt-sb.w { color: #fcd34d; }
+.svt-opt > .ct { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; color: #c8d6e8; font-weight: 400; }
+.svt-opt > .ct.no { color: #7a8aa6; }
+.svt-opt.on > .ct.no { color: #8b9bb4; }   /* 고른 줄의 바탕 위에서도 읽히게(4.6:1) */
+.svt-opt > .ct i { font-style: normal; color: #8b9bb4; font-size: 12px; }
 .svt-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
 .svt-big b { font-size: 48px; font-weight: 700; letter-spacing: -.035em; line-height: 1; }
 .svt-big b + span { font-size: 16px; color: #9fb0c9; font-weight: 600; margin-right: 16px; }
@@ -39,11 +74,15 @@
 .svt-big em + span { font-size: 14px; color: #9fb0c9; font-weight: 600; }
 .svt-bar { display: flex; gap: 2px; }
 .svt-bar span { min-width: 0; height: 28px; border-radius: 4px; display: flex; align-items: center; padding: 0 9px; box-sizing: border-box; font-size: 12.5px; font-weight: 700; color: #0a0e17; overflow: hidden; white-space: nowrap; }
+.svt-bar span.sm { padding: 0 5px; }
 .svt-bar span.nt { padding: 0; }
 .svt-leg { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
 .svt-leg > span { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: #c8d6e8; white-space: nowrap; min-width: 0; }
 .svt-leg > span > i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .svt-leg > span > em { font-style: normal; color: #8b9bb4; }
+.svt-leg > span.lg { max-width: min(320px, 100%); }
+.svt-leg > span.lg > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.svt-leg > span.lg > em { flex: none; }
 .svt-sts { display: grid; grid-template-columns: repeat(3, auto); gap: 10px; }
 .svt-st { min-width: 0; padding: 9px 14px; background: #101829; border: 1px solid #1f2b45; border-radius: 12px; }
 .svt-st .l { font-size: 12px; color: #9fb0c9; }
@@ -107,6 +146,10 @@
 .svt-row { --rbg: #0a0e17; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; height: var(--rh, 34px); padding: 0 12px 0 6px; gap: 8px; font-size: 13.5px; white-space: nowrap; border-radius: 8px; box-sizing: border-box; cursor: pointer; }
 .svt-row:hover { --rbg: #0d1627; background: rgba(59, 130, 246, .07); }
 .svt-row.sel { --rbg: #13233f; background: rgba(59, 130, 246, .18); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .55); }
+/* 법인 줄 — 옅은 바탕(고른 줄은 다른 줄과 같은 색) */
+.svt-row.cp { --rbg: #0e1524; background: #0e1524; }
+.svt-row.cp:hover { --rbg: #121b2e; background: #121b2e; }
+.svt-row.cp.sel { --rbg: #13233f; background: rgba(59, 130, 246, .18); }
 .svt-tw { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: #9fb0c9; flex: none; }
 .svt-nmb { position: relative; background: none; border: 0; padding: 0; font-size: 13.5px; font-weight: 500; text-align: left; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; color: #dbe5f2; }
 .svt-nmb .tx { overflow: hidden; text-overflow: ellipsis; }
@@ -114,10 +157,17 @@
 .svt-nmb .rt { font-weight: 600; color: #e6edf6; flex: 0 1 auto; }
 .svt-nmb .sq { width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 3px; }
 .svt-row.sel .svt-nmb .tx { color: #fff; font-weight: 600; }
+/* 채운 네모 = 맨 위 줄(법인 · 묶지 않은 vCenter) · 빈 네모 = 법인 아래의 vCenter */
+.svt-nmb .sq.cp { width: 11px; height: 11px; }
+.svt-nmb .sq.ho, .svt-pan-h .sq.ho { box-sizing: border-box; border: 2px solid; }
+.svt-row .svt-nmb .tx.cn { font-weight: 700; color: #fff; flex: 0 1 auto; }
+.svt-row .svt-nmb .tx.cn.no { font-weight: 600; color: #c8d6e8; }
+.svt-nmb .svt-sb { font-size: 12px; font-weight: 400; color: #8b9bb4; flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .svt-hid { display: inline-flex; align-items: center; gap: 5px; flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; color: #8b9bb4; }
 .svt-hid > svg { flex: none; }
 .svt-hid > .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.svt-hidl { display: flex; align-items: center; gap: 5px; height: 20px; margin-top: -5px; padding-left: 49px; font-size: 12px; color: #8b9bb4; white-space: nowrap; }
+.svt-hidl { display: flex; align-items: center; gap: 5px; height: 20px; margin-top: -5px; padding-left: 59px; font-size: 12px; color: #8b9bb4; white-space: nowrap; min-width: 0; }
+.svt-hidl.cp { margin-top: -2px; }   /* 법인 줄은 바탕이 있어 글을 3px 더 띄운다 */
 /* 옆으로 밀어야 하는 폭(칸이 많거나 폴더가 깊을 때) — 이름 칸은 남는다. 바탕은 그 줄의 색을 불투명하게 섞은 값 */
 .svt-tree.svt-hs, .svt-hx.svt-hs { background: #0a0e17; }   /* 남는 이름 칸의 바탕과 같은 색 — 포탈의 옅은 배경 위에 상자로 떠 보이지 않게 */
 .svt-tree.svt-hs .svt-tw { position: sticky; left: 0; z-index: 2; }
@@ -132,6 +182,7 @@
 /* 제목 줄의 이름 칸도 줄과 같은 끝(--bw 의 앞 식)까지 — 줄만 넓어지면 가려진 칸의 제목 조각이 빈자리 위에 남는다. 되물리는 법도 줄과 같다 */
 .svt-hx.svt-hs .svt-th > span:first-child { --hw: calc(max(var(--ne), min(var(--ne) + 2 * var(--sx, 0px), var(--sx, 0px) + var(--nw))) - max(var(--np), var(--sx, 0px))); position: sticky; left: 0; z-index: 1; background: #0a0e17; flex: 0 0 var(--hw); margin-right: calc(0px - var(--np) - var(--hw)); box-sizing: border-box; box-shadow: min(var(--sx, 0px), 14px) 0 0 #0a0e17; }   /* 그림자 = 가려진 칸의 정렬 아이콘(칸 밖 14px 에 걸린다)만 남지 않게 */
 .svt-un { font-size: 12px; font-weight: 600; color: #fcd34d; flex: none; }
+.svt-box .svt-un, .svt-pan-h .svt-un { font-weight: 400; }   /* 본 화면의 트리와 아래 칸(시안 화면 C3 · C4) — 설정 화면은 그대로 */
 .svt-c { text-align: right; font-variant-numeric: tabular-nums; color: #c8d6e8; flex: 0 0 auto; overflow: hidden; text-overflow: clip; }
 .svt-c .u { color: #8b9bb4; font-size: 12px; }
 .svt-c.z { color: #7a8aa6; }
@@ -233,6 +284,12 @@ table.svt-t td.cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis
 .svt-nar h1 { font-size: 20px; }
 .svt-nar .svt-head { padding-bottom: 12px; }
 .svt-nar .svt-sum { padding-bottom: 0; display: flex; flex-direction: column; gap: 10px; }
+.svt-nar .svt-suml.cp { margin-bottom: 6px; }
+.svt-nar .svt-cpb { height: 32px; max-width: 100%; }
+.svt-nar .svt-cpx { width: 32px; height: 32px; }
+.svt-nar .svt-cpn { max-width: 100%; }
+.svt-nar .svt-cpop { right: 0; top: 38px; width: auto; }
+.svt-nar .svt-cpop .ls { max-height: 306px; }
 .svt-nar .svt-sumg { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .svt-nar .svt-big b { font-size: 44px; }
 .svt-nar .svt-sts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -248,6 +305,10 @@ table.svt-t td.cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis
 .svt-nar .svt-tree.svt-hs { --np: 0px; }
 .svt-nar .svt-hx.svt-hs { --np: 2px; }
 .svt-nar .svt-ln > i { flex-basis: 15px; }
+.svt-nar .svt-cps .svt-ln > i { flex-basis: 11px; }   /* 법인으로 묶였을 때만 — 한 단이 더해지므로 들여쓰기 · 네모 여백을 줄인다 */
+.svt-nar .svt-cps .svt-nmb .sq { margin: 0 1px; }
+.svt-nar .svt-hidl { padding-left: 49px; }
+.svt-nar .svt-cps .svt-hidl { padding-left: 47px; }
 .svt-nar .svt-ln > i::before { left: 8px; }
 .svt-nar .svt-row { padding: 0 6px 0 2px; gap: 6px; font-size: 13px; }
 .svt-nar .svt-nmb { font-size: 13px; gap: 6px; }

@@ -63,10 +63,10 @@ export function statusOf(d) {
   if (d.faults != null) return d.faults > 0 ? 'fault' : 'ok';
   return d.powered === true ? 'on' : 'unk';
 }
-/** 장비 표 한 줄. vc = 지금 보는 vCenter — 다른 vCenter 의 폴더에서 온 VM 은 원래 vCenter 를 함께 싣는다(상세 화면은 그쪽에 있다). */
-export function deviceRow(d, { key, name, folder, extra, vc = d.vc, faultOf = () => null }) {
+/** 장비 표 한 줄. vc = 지금 보는 vCenter — 다른 vCenter 의 폴더에서 온 VM 은 원래 vCenter 를 함께 싣는다(상세 화면은 그쪽에 있다). at = 놓인 vCenter 의 이름(법인 줄을 골랐을 때만 — 표의 'vCenter' 칸). */
+export function deviceRow(d, { key, name, folder, extra, vc = d.vc, at, faultOf = () => null }) {
   const o = {
-    key, t: d.kind, n: name, st: statusOf(d), f: folder, os: d.kind === 'vm' ? d.os : d.model, vcpu: d.kind === 'vm' ? d.vcpu : d.cores, mem: d.kind === 'vm' ? d.memMB : d.memGB == null ? null : d.memGB * 1024,
+    key, t: d.kind, n: name, st: statusOf(d), ...(at !== undefined ? { vn: at } : {}), f: folder, os: d.kind === 'vm' ? d.os : d.model, vcpu: d.kind === 'vm' ? d.vcpu : d.cores, mem: d.kind === 'vm' ? d.memMB : d.memGB == null ? null : d.memGB * 1024,
     disk: d.kind === 'vm' ? r1(d.diskGB) : null, host: d.kind === 'vm' ? d.host : '', ...(d.kind === 'vm' ? { id: d.id, ...(d.vc !== vc ? { vc: d.vc } : {}) } : {}), ...(d.tpl ? { tpl: true } : {}), ...(d.kind === 'bm' && d.faults > 0 ? { flt: d.faults } : {}),
   };
   if (!extra?.size) return o;
