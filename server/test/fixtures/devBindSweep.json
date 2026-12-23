@@ -650,6 +650,11 @@
     "want": true
   },
   {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 풀기 *속성(못 풂)",
+    "text": "subprocess.run([\"mount\", *self.opts, t])",
+    "want": true
+  },
+  {
     "note": "반증 16회차 I16-4 더함 — 양 — 괄호로 감싼 원소",
     "text": "subprocess.run([\"mount\", (\"--bind\"), \"/dev\", t])",
     "want": true
