@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findWholeDevBinds, nsDevCoverLines, devState, NS_DEVS } from './_nsDev.js';
+import { findBindMounts, nsDevCoverLines, devState, NS_DEVS } from './_nsDev.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -218,12 +218,18 @@ test('L13-2 · L13-5 — 자식에게만 TERM · HUP · INT · USR1 · RTMIN+3 �
   }
 });
 
-test('반증 14회차 I L14-5 — 돌던 명령(손자)을 기다리는 동안 신호가 둘 이상 쌓이면 먼저 보낸 신호가 아니라 번호가 낮은 신호의 꼴로 알리고 끝난다(주석 · 문서가 말하는 동작) · 알림은 한 번 · 잠금은 풀린다', { skip: (SKIP_LOCK || !HAS_DEFSIG) && 'root · root 전용 임시 폴더 · env --default-signal 필요' }, async () => {
-  // 예전 주석 · 문서는 '첫 신호의 꼴로 끝난다' 였다 — bash 는 쌓인 처리를 번호 차례로 돌려(온 차례는 남지 않는다) TERM 뒤 INT 면 INT 로 끝났다(반증 14회차 재현과 같은 세 벌)
-  for (const [sigs, want] of [[['SIGTERM', 'SIGINT'], 'SIGINT'], [['SIGTERM', 'SIGHUP'], 'SIGHUP'], [['SIGUSR1', 'SIGHUP', 'SIGTERM'], 'SIGHUP']]) {
+test('반증 14회차 I L14-5 — 돌던 명령(손자)을 기다리는 동안 신호가 둘 이상 쌓이면 먼저 보낸 신호가 아니라 INT 가 있으면 INT · 없으면 번호가 가장 낮은 신호의 꼴로 알리고 끝난다(반증 16회차 I16-3 — HUP · INT 두 차례 · 셋 포함 · 주석 · 문서가 말하는 동작) · 알림은 한 번 · 잠금은 풀린다', { skip: (SKIP_LOCK || !HAS_DEFSIG) && 'root · root 전용 임시 폴더 · env --default-signal 필요' }, async () => {
+  // 예전 주석 · 문서는 '첫 신호의 꼴로 끝난다' 였다(14회차) — 16회차 글 '번호가 낮은 신호부터' 도 HUP(1) · INT(2) 가 함께 쌓이면 틀렸다(반증 16회차 I16-3 — 어느 차례든 INT).
+  //   규칙: 쌓인 것 가운데 INT 가 있으면 INT, 없으면 번호가 가장 낮은 신호(온 차례 무관 — bash 5.2.21 에서 표의 순서쌍 2,756벌 · 셋 205벌 재현과 맞다). 기대값은 규칙으로 낸다.
+  //   코어 신호(QUIT 등)는 부모가 다시 보내지 않아 128+n 으로 끝난다 — 이 시험의 벌은 모두 코어가 아닌 신호가 이기는 벌이다.
+  const winner = (sigs) => (sigs.includes('SIGINT') ? 'SIGINT' : [...sigs].sort((x, y) => os.constants.signals[x] - os.constants.signals[y])[0]);
+  const sets = [['SIGTERM', 'SIGINT'], ['SIGTERM', 'SIGHUP'], ['SIGUSR1', 'SIGHUP', 'SIGTERM'], ['SIGHUP', 'SIGINT'], ['SIGINT', 'SIGHUP'], ['SIGUSR1', 'SIGINT', 'SIGHUP'], ['SIGQUIT', 'SIGHUP'], ['SIGALRM', 'SIGUSR2']];
+  assert.deepEqual(sets.map(winner), ['SIGINT', 'SIGHUP', 'SIGHUP', 'SIGINT', 'SIGINT', 'SIGINT', 'SIGHUP', 'SIGUSR2'], '규칙의 답(번호만으로는 HUP · INT 벌이 HUP 이 된다)');
+  for (const sigs of sets) {
+    const want = winner(sigs);
     const d = tmp('t25');
     const inF = path.join(d, 'in'); const doneF = path.join(d, 'done');
-    const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then : > ${JSON.stringify(inF)}; sleep 1.5; : > ${JSON.stringify(doneF)}; exit 0; fi\necho FREE`);
+    const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then : > ${JSON.stringify(inF)}; sleep 1; : > ${JSON.stringify(doneF)}; exit 0; fi\necho FREE`);
     const p = bg(['bash', f, 'hold']);
     await waitFor(inF);
     const [kid] = childOf(p.pid);
@@ -233,7 +239,7 @@ test('반증 14회차 I L14-5 — 돌던 명령(손자)을 기다리는 동안 �
     assert.ok(alive(kid), `${sigs}: 손자가 끝날 때까지 자식은 산다(신호가 쌓인다)`);
     const r = await p.done;
     const notes = [...r.out.matchAll(/✖ self\.sh 가 신호 (\S+) 을 받아 멈췄습니다/g)].map((m) => m[1]);
-    assert.deepEqual(notes, [want.slice(3)], `${sigs.join(' → ')}: 번호가 낮은 신호 하나로 알린다(먼저 보낸 ${sigs[0]} 아님): ${r.out}`);
+    assert.deepEqual(notes, [want.slice(3)], `${sigs.join(' → ')}: INT 가 있으면 INT · 없으면 번호가 가장 낮은 신호 하나로 알린다(먼저 보낸 ${sigs[0]} 와 무관): ${r.out}`);
     assert.deepEqual([r.code, r.sig], [null, want], `${sigs.join(' → ')}: 부모도 그 신호로 끝난다: ${JSON.stringify(r)}`);
     assert.equal(fs.existsSync(doneF), false, '그 뒤 줄은 돌지 않았다');
     assert.match(run(f).stdout, /FREE/, `${sigs}: 잠금이 풀렸다`);
@@ -303,11 +309,12 @@ test('L13-5 vp_exit_like — 끝 코드 → 끝나는 꼴: 0 · 1 · 255 그대�
 
 /* ── L13-3 실패 사유 ─────────────────────────────────────────────────────────────────────────────────── */
 test('L13-3 — 잠금 폴더를 만들지 못하면(읽기 전용 · inode 가득 — 사설 이름공간의 tmpfs) mkdir 이 알린 사유를 그대로 싣고 멈춘다(예전: \'링크이거나 폴더가 아닙니다 — 치운 뒤\' — 치울 것이 없었다)', { skip: (SKIP_LOCK || !CAN_NS) && 'root · root 전용 임시 폴더 · unshare -m 필요' }, () => {
-  for (const [label, opts, ro, re] of [['읽기 전용', 'size=64k,mode=0755', true, /: Read-only file system\)/], ['inode 가득', 'nr_inodes=1,mode=0755', false, /: No space left on device\)/]]) {
+  // 반증 16회차 I16-4: mount 옵션은 글자로 둔다(허용 목록 스윕 — 옵션을 정적으로 알 수 없는 mount 는 헬퍼 밖에서 걸린다 · 예전: -o \${opts})
+  for (const [label, mnt, re] of [['읽기 전용', 'M="$1"; mount -t tmpfs -o size=64k,mode=0755 tmpfs "$M" && mount -o remount,ro "$M"', /: Read-only file system\)/], ['inode 가득', 'M="$1"; mount -t tmpfs -o nr_inodes=1,mode=0755 tmpfs "$M"', /: No space left on device\)/]]) {
     const d = tmp('t3');
     const m = path.join(d, 'mnt'); fs.mkdirSync(m); fs.chmodSync(m, 0o755);
     const { f } = fixture(d, 'echo BODY', path.join(m, 'lk'));
-    const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', `mount -t tmpfs -o ${opts} tmpfs "$1"${ro ? ' && mount -o remount,ro "$1"' : ''} && bash "$2"; echo "rc=$?"`, '_', m, f], { encoding: 'utf8', cwd: '/', timeout: 30000, env: { ...process.env, LC_ALL: 'C' } });
+    const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', `${mnt} && bash "$2"; echo "rc=$?"`, '_', m, f], { encoding: 'utf8', cwd: '/', timeout: 30000, env: { ...process.env, LC_ALL: 'C' } });
     assert.deepEqual(mountsUnder(BASE), [], '마운트가 남지 않는다');
     assert.match(r.stdout, /^rc=1$/m, `${label}: ${r.stdout}${r.stderr}`);
     // v3.87.5(CI 실측): mkdir 의 글은 구현마다 다르다 — GNU 'mkdir: cannot create directory '<경로>': <사유>' · GitHub 러너(ubuntu-26.04)는 'mkdir: <사유>' — 사유를 그대로 싣는가만 본다
@@ -427,19 +434,25 @@ test('L13-6 — flock 이 없으면(PATH 에 flock 만 뺀 도구) 그 사유로
 
 /* ── L13-6 · 사용자 결정 4 '/dev 통째 묶기' ───────────────────────────────────────────────────────────── */
 const SAMPLES_REL = path.join('server', 'test', 'fixtures', 'devBindSweep.json');
-test('L13-6 스윕 표본 — 반증 13회차 I 의 12꼴 모두 · 더한 꼴(//dev · -o 목록 · --options= · -obind · 짧은 옵션 묶음 · --move · devtmpfs · / 재귀 · 줄 이음 · for 목록 · JS · 파이썬 배열)은 걸리고 · 공용 헬퍼 · tmpfs 가림 · 장치 하나 · 주석은 걸리지 않는다 · 표본 파일은 자료뿐', () => {
+test('L13-6 스윕 표본 — 반증 13회차 I 의 12꼴 모두 · 더한 꼴(//dev · -o 목록 · --options= · -obind · 짧은 옵션 묶음 · --move · devtmpfs · / 재귀 · 줄 이음 · for 목록 · JS · 파이썬 배열)은 걸리고 · 반증 16회차 I16-4 허용 목록: 헬퍼 밖 묶기는 장치 하나 · 임시 루트여도 걸리고 · tmpfs 가림 · 전파 끊기 · umount · 주석 · mount 낱말뿐인 줄은 걸리지 않는다 · 표본 파일은 자료뿐', () => {
   const raw = fs.readFileSync(path.join(ROOT, SAMPLES_REL), 'utf8');
   const samples = JSON.parse(raw);
-  assert.ok(Array.isArray(samples) && samples.length >= 40);
+  assert.ok(Array.isArray(samples) && samples.length >= 120);
   for (const s of samples) assert.deepEqual(Object.keys(s).sort(), ['note', 'text', 'want'], '자료뿐(시험이 읽기만 한다 — 저장소 스윕의 허용 목록 근거)');
+  assert.equal(new Set(samples.map((s) => s.note)).size, samples.length, '표본 이름이 겹치지 않는다');
   // 반증 보고의 12꼴은 표본 파일에 '표본 1' ~ '표본 12' 로 있다(이 시험 원문에 꼴을 적지 않는다 — 저장소 스윕에 걸리지 않게)
   const twelve = samples.filter((x) => /^(반증 13회차 I L13-6 )?표본 \d+/.test(x.note)).map((x) => x.text);
   assert.equal(twelve.length, 12, '반증 보고의 12꼴');
   for (const t of twelve) assert.match(t, /\bmount\b/);
   for (const t of twelve) assert.ok(samples.some((x) => x.want === true && x.text === t), `반증 표본은 걸려야 할 것: ${t}`);
   for (const s of samples) {
-    const h = findWholeDevBinds(s.text);
+    const h = findBindMounts(s.text);
     assert.equal(h.length > 0, s.want, `${s.note}: ${s.text} → ${JSON.stringify(h)}`);
+  }
+  // 음(걸리지 않아야 할 것)이 남아 있다 — 허용 목록이 모든 mount 낱말을 막는 꼴로 넓어지지 않았다(묶기가 아닌 mount · 다른 명령 · 주석)
+  for (const re of [/tmpfs 로 가림/, /전파 끊기/, /^umount$/, /셸 주석/, /mount 낱말만/, /mountpoint/, /JS 블록 주석 안/, /tmpfs\(옵션이 글자\)/, /React mount/, /proc\/self\/mounts/, /시험 도우미 이름 mk/]) {
+    const s = samples.find((x) => re.test(x.note));
+    assert.ok(s && s.want === false, `음 표본: ${re}`);
   }
   // 12회차의 두 정규식은 이 표본에서 10꼴을 놓쳤다(대조 — 넓힌 까닭)
   const old = (t) => /--rbind\s+["']?\/dev\b/.test(t) || /mount\s+--bind\s+["']?\/dev["']?\s+["']?\$RT/.test(t);
@@ -450,16 +463,18 @@ test('사용자 결정 4 — secResidual1127G2Sudo G4 는 공용 헬퍼(nsDevCov
   const t = fs.readFileSync(path.join(HERE, 'secResidual1127G2Sudo.test.js'), 'utf8');
   assert.match(t, /import \{ nsDevCoverLines, devState \} from '\.\/_nsDev\.js';/);
   assert.match(t, /\n\$\{nsDevCoverLines\('"\$W\/devstage"'\)\}\nset \+e\n/, 'G4 의 장치 줄은 헬퍼 한 줄');
-  assert.doesNotMatch(t, /olddev|mount --bind "\$W\/olddev\/\$n"/, '옛 무대(호스트 /dev 통째) 없음');
-  assert.deepEqual(findWholeDevBinds(t), [], '스윕에 걸리지 않는다');
+  assert.doesNotMatch(t, /olddev/, '옛 무대(호스트 /dev 통째) 없음');
+  assert.deepEqual(findBindMounts(t), [], '헬퍼 밖 묶기 mount 가 없다(반증 16회차 I16-4 허용 목록)');
   const g4 = t.slice(t.indexOf("test('G4 가짜 /dev/log"), t.indexOf("test('G2h "));
   assert.ok(g4.indexOf('const devBefore = devState();') > 0 && g4.indexOf('const devBefore = devState();') < g4.indexOf("spawnSync('unshare'"), '실행 전에 호스트 장치를 적는다');
   assert.ok(g4.indexOf('assert.deepEqual(devState(), devBefore') > g4.indexOf("spawnSync('unshare'"), '실행 뒤 견준다');
   for (const keep of ['assert.equal(log.includes(KEY_A), false', 'sudoLine.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`)', '/rc-otp=0[^]*rc-users=0/', '[NOBODY.uid, true, fpOf(KEY_A), false]']) assert.ok(g4.includes(keep), `뜻 그대로: ${keep}`);
   assert.match(t.slice(0, t.indexOf('*/')), /반증 13회차 I · 사용자 결정 4/, '보안 잔여 시험이라 머리말에 바꾼 까닭을 적었다');
-  const lines = nsDevCoverLines('"$W/devstage"');
-  assert.deepEqual(findWholeDevBinds(lines), []);
-  assert.match(lines, /mount -t tmpfs -o mode=0755 tmpfs \/dev\nfor n in null zero random urandom tty; do : > "\/dev\/\$n"; mount --bind "\$RT\/dev\/\$n" "\/dev\/\$n"; mount -o remount,bind,ro "\/dev\/\$n"; done/);
+  // 헬퍼가 내는 줄은 표본 자료의 고정 글과 글자 그대로 같다(tmpfs 로 /dev 를 가린 뒤 장치마다 묶고 읽기 전용으로 다시 단다 — 이 파일에 묶기 글자를 쓰지 않는다)
+  const pin = JSON.parse(fs.readFileSync(path.join(ROOT, SAMPLES_REL), 'utf8')).find((x) => x.note === `헬퍼 고정 — nsDevCoverLines('"$W/devstage"')`);
+  assert.equal(nsDevCoverLines('"$W/devstage"'), pin?.text);
+  assert.match(pin.text, /\nmount -t tmpfs -o mode=0755 tmpfs \/dev\n/);
+  assert.match(pin.text, /remount,bind,ro "\/dev\/\$n"; done/);
   assert.throws(() => nsDevCoverLines('/dev'), /무대 폴더 식/);
 });
 

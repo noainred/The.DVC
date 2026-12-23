@@ -97,15 +97,24 @@ jobs:
       # runner 계정)에서는 건너뛴다. 여기서 root 로 다시 돌리고, **건너뛴 시험이 하나라도 있으면 실패**한다(조용히 지나가지 않게).
       # 시험이 만드는 임시 폴더는 os.tmpdir()(/tmp) 아래라 작업 트리에 root 소유 파일을 남기지 않는다.
       # 반증 13회차: secResidual1127G2Sudo(콘솔 래퍼 서비스 계정 강등 · G3 · G4 — /dev 는 _nsDev.js 장치별 묶기)도 root 전용이라 여기서 함께 돌린다.
+      # 반증 16회차 I16-5: OS 보안 root 전용 e2e(ossecDbg2R — 게스트 출력 폴더 선점 · 위조 경쟁: root · setpriv · python3 · nobody 가 /tmp 에 들어올 수 있어야 돈다)도 —
+      #   샤드(러너 일반 계정)에서는 건너뛰어 어디서도 돌지 않았다. ossecDbg17I(퍼지 · 잠금 안내의 일반 계정 꼴)도 root 전용 시험이 있다.
+      # 반증 16회차 I16-6: 건너뜀 0 만 보면 이름 거름(--test-name-pattern · --test-skip-pattern · --test-only)이 시험을 하나도 돌리지 않아도 통과했다 — node 는 거른 시험을
+      #   건너뜀으로 세지 않고, 시험이 하나도 남지 않은 파일은 그 파일 이름 한 줄(ok N - test/…)을 통과로 센다(# pass 가 0 이 아니다). 그래서 돈 시험 수의 하한(min_pass —
+      #   목록 파일의 맨 위 test( 수 · ossecDbg17I 가 대조)과 '파일 이름 줄 없음' 도 본다.
       - name: 설치 스크립트 시험 — root 로(작업 폴더 · 소유 확인)
         working-directory: server
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/ossec-install-root.tap"
-          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js test/ossecDbg10I.test.js test/ossecDbg12I.test.js test/ossecDbg13I.test.js test/secResidual1127G2Sudo.test.js | tee "$out"
+          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js test/ossecDbg10I.test.js test/ossecDbg12I.test.js test/ossecDbg13I.test.js test/secResidual1127G2Sudo.test.js test/ossecDbg2R.test.js test/ossecDbg17I.test.js | tee "$out"
           skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
           if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
-          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · setpriv · flock(ossecDbg10I 통째 실행) · mknod(ossecDbg12I · 13I 대역 장치) · env --default-signal(ossecDbg13I 신호 시험 — coreutils 8.31+) · python3(ACL 시험 · secResidual1127G2Sudo G2f ctypes · G3c pty) · logger · runuser --pty(secResidual1127G2Sudo G3c · G4) 가 되는지 확인하세요"; exit 1; fi
+          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · setpriv · flock(ossecDbg10I 통째 실행) · mknod(ossecDbg12I · 13I 대역 장치) · env --default-signal(ossecDbg13I 신호 시험 — coreutils 8.31+) · python3(ACL 시험 · secResidual1127G2Sudo G2f ctypes · G3c pty · ossecDbg2R 선점 경쟁) · nobody 가 /tmp 에 들어옴(ossecDbg2R) · logger · runuser --pty(secResidual1127G2Sudo G3c · G4) 가 되는지 확인하세요"; exit 1; fi
+          min_pass=200
+          passed="$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
+          if [ -z "$passed" ] || [ "$passed" -lt "$min_pass" ]; then echo "::error::root 로 돈 시험이 ${passed:-?}개입니다(하한 ${min_pass}) — 명령에 이름 거름(--test-name-pattern 등)이 붙었거나 목록의 파일이 시험을 내지 않았습니다"; exit 1; fi
+          if grep -Eq '^(not )?ok [0-9]+ - test/[^ ]+[.]test[.]js$' "$out"; then echo "::error::시험이 하나도 돌지 않은 파일이 있습니다(TAP 에 파일 이름 줄 — 이름 거름 · 불러오기 실패): $(grep -E '^(not )?ok [0-9]+ - test/' "$out" | head -n 3 | tr '\n' ' ')"; exit 1; fi
 
       # v2.689(I1): uagmon(UAG 모니터) 단위테스트가 CI 어디서도 돌지 않아 SSRF 가드(lib/guard.js) 회귀가
       # 게시까지 갈 수 있었다. Node 내장 모듈만 쓰므로 설치가 필요 없다.

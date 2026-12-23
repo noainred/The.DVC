@@ -92,7 +92,7 @@ if [[ "$cmd" == disable ]]; then
     die "넘긴 vCenter 가 ${n}개 있습니다 — 먼저 이 서버의 포탈 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌리세요. 그래도 끄려면 --force(그 vCenter 는 중앙에서 다시 직접 수집으로 바꿀 때까지 멈춥니다)."
   fi
   systemctl disable --now "$UNIT" 2>/dev/null || true
-  echo "✓ $UNIT 를 껐습니다. 설정 디렉터리 $COL_DIR 는 지우지 않았습니다(다시 켤 때 그대로 씁니다 — 지우려면 직접 rm -rf)."
+  echo "✓ $UNIT 를 껐습니다. 설정 디렉터리 $COL_DIR 는 지우지 않았습니다(다시 켤 때 그대로 씁니다 — 중앙 공유 토큰 · 봉인 키가 든다: 지우려면 직접 rm -rf · 포탈을 지울 때는 uninstall.sh --purge 가 함께 지운다)."
   edge_note
   exit 0
 fi

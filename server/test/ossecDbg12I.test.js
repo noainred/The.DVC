@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { nsDevMountLines, devState, NS_DEVS, findWholeDevBinds, repoTestTexts } from './_nsDev.js';
+import { nsDevMountLines, nsLegacyDevLines, devState, NS_DEVS, findBindMounts, repoTestTexts, BIND_ALLOWED_FILES } from './_nsDev.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OFF = path.join(ROOT, 'packaging/offline');
@@ -160,7 +160,7 @@ test('잠금 ① · ③ — 첫 실행이 root 0700 폴더 · root 0600 파일�
   assert.equal(fs.lstatSync(lock).ino, ino, '② 같은 잠금 파일을 계속 쓴다');
 });
 
-test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않았다고 알림 · 쥔 프로세스 찾는 법 — 반증 14회차 I L14-2: 안내한 명령이 쥔 동안 잡은 셸을 실제로 보여 준다) · 자식은 뜨지 않는다 · 풀리면 0', { skip: SKIP_LOCK }, async () => {
+test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않았다고 알림 · 쥔 프로세스 찾는 법 — 반증 14회차 I L14-2: 안내한 명령이 쥔 동안 잡은 셸을 실제로 보여 준다 · 16회차 I16-2: 일반 계정 셸에서 붙여도 글롭을 펼치지 않고 sudo 로 · 권한 오류를 숨기지 않는다) · 자식은 뜨지 않는다 · 풀리면 0', { skip: (SKIP_LOCK || !HAS_SETPRIV) && 'root · root 전용 임시 폴더 · setpriv 필요' }, async () => {
   const d = tmp('lk2');
   // 못 잡은 쪽이 돌아온 뒤 fd 표도 본다(못 잡았으면 연 fd 를 닫고 돌아온다 — 부르는 쪽이 곧 끝나지 않아도 잠금 파일을 쥐지 않는다)
   const FD_SCAN_FAIL = `for x in /proc/$$/fd/*; do t="$(readlink "$x" 2>/dev/null || true)"; case "$t" in *install.lock*) echo "LEAK fail \${x##*/} -> $t";; esac; done;`;
@@ -175,10 +175,22 @@ test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않
   assert.equal(fs.existsSync(path.join(d, 'ran')), false, '본문(자식)이 돌지 않았다');
   // 반증 14회차 I L14-2: 예전 안내(lslocks | grep vmware-portal-install)는 0줄이었다 — 잠금은 곧 끝나는 flock 명령이 걸어 lslocks 가 '(unknown) … /…' 로만 냈다.
   //   글자가 아니라 동작으로 본다: 알림에 실린 명령을 그대로, 다른 셸이 잠금을 쥔 동안 돌려 그 셸(pid · fd 9)이 나오는지 · 풀린 뒤에는 아무것도 나오지 않는지.
-  const cmd = /잠금을 쥔 프로세스: (find \/proc\/\[0-9\]\*\/fd -lname '[^']+\*' 2>\/dev\/null) — 나온 \/proc\/<pid>\/fd\/<n> 의 <pid> 가 잠금을 잡은 셸입니다/.exec(held.stderr)?.[1];
+  // 반증 16회차 I16-2: 예전 명령(find /proc/[0-9]*/fd … 2>/dev/null)은 root 셸에서만 맞았다 — 알림을 본 셸은 흔히 일반 계정(sudo ./install.sh)이라 붙이면 권한 오류가 숨겨져 0줄 ·
+  //   글롭을 부르는 셸이 펼쳐 /proc 가 hidepid 면 0줄. 이제 sudo 로 · 글롭은 따옴표 안의 -path(find 가 root 로 맞춘다) · 2>/dev/null 없음(권한 오류가 보인다).
+  const cmd = /잠금을 쥔 프로세스는 root 로 찾습니다 — (sudo find \/proc -ignore_readdir_race -mindepth 3 -maxdepth 3 -path '\/proc\/\[0-9\]\*\/fd\/\*' -lname '[^']+\*') — 나온 \/proc\/<pid>\/fd\/<n> 의 <pid> 가 잠금을 잡은 셸입니다\(ps -fp <pid>\) · sudo 없이 일반 계정으로 돌리면 남의 프로세스를 읽지 못해\(Permission denied\) 찾지 못합니다 · 권한 오류 없이 아무것도 나오지 않으면 잠금을 쥔 실행이 없습니다/.exec(held.stderr)?.[1];
   assert.ok(cmd, `쥔 프로세스를 찾는 명령이 알림에 있다:\n${held.stderr}`);
-  assert.ok(cmd.includes(`'${path.join(lk, 'install.lock')}*'`), `그 잠금 파일을 찾는다: ${cmd}`);
+  assert.ok(cmd.endsWith(`-lname '${path.join(lk, 'install.lock')}*'`), `그 잠금 파일을 찾는다: ${cmd}`);
+  assert.doesNotMatch(cmd, /2>/, '오류를 숨기지 않는다');
   assert.doesNotMatch(held.stderr, /lslocks/, '보여 주지 않는 안내를 남기지 않는다');
+  // root 셸에서 붙인 꼴(sudo 는 root 그대로 실행 — 대역 함수) · 일반 계정 셸에서 붙인 꼴(셸이 sudo 에 넘기는 인자를 적는 대역 — 펼침이 부르는 셸의 /proc 보기에 기대지 않는가)
+  const asRoot = (c) => spawnSync('bash', ['-c', `sudo() { "$@"; }\n${c}`], { encoding: 'utf8' });
+  const argvFile = path.join(d, 'sudo-argv');
+  fs.writeFileSync(argvFile, ''); fs.chmodSync(argvFile, 0o666); fs.chmodSync(d, 0o755);
+  const asNobodyArgv = () => {
+    const r = spawnSync('setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', `sudo() { printf '%s\\n' "$@" > "$SUDO_ARGV"; }\n${cmd}`], { encoding: 'utf8', cwd: '/', env: { PATH: process.env.PATH, SUDO_ARGV: argvFile } });
+    assert.equal(r.status, 0, r.stderr);
+    return fs.readFileSync(argvFile, 'utf8').replace(/\n$/, '').split('\n');
+  };
   const ready = path.join(d, 'holding');
   const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 || exit 3; : > "$2"; read -r _', '_', path.join(lk, 'install.lock'), ready], { cwd: '/', stdio: ['pipe', 'ignore', 'ignore'] });
   const holderDone = new Promise((res) => holder.on('exit', (code) => res(code)));
@@ -186,15 +198,23 @@ test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않
     for (const t = Date.now(); !fs.existsSync(ready); await new Promise((r) => setTimeout(r, 20))) if (Date.now() - t > 10000) throw new Error('잠금을 쥔 셸이 준비되지 않았다');
     const blocked = run(f);
     assert.equal(blocked.status, 1, '쥔 동안 다른 실행은 막힌다');
-    const shown = spawnSync('bash', ['-c', cmd], { encoding: 'utf8' });
+    const shown = asRoot(cmd);
     assert.deepEqual(shown.stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], `안내한 명령이 잠금을 쥔 셸을 보여 준다(${cmd}):\n${shown.stdout}`);
+    // 반증 16회차 I16-2 — 일반 계정 셸에 붙여도 sudo 가 받는 인자는 글자 그대로(그 셸이 /proc 를 펼치지 않는다 · hidepid 여도 같다) · 그 인자를 root 가 돌리면 쥔 셸이 나온다
+    const argv = asNobodyArgv();
+    assert.deepEqual(argv, ['find', '/proc', '-ignore_readdir_race', '-mindepth', '3', '-maxdepth', '3', '-path', '/proc/[0-9]*/fd/*', '-lname', `${path.join(lk, 'install.lock')}*`], '일반 계정 셸이 sudo 에 넘기는 인자(펼침 없음)');
+    assert.deepEqual(spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' }).stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], '그 인자를 root 로 돌리면 쥔 셸이 나온다');
+    // sudo 를 빼고 일반 계정으로 돌리면(관리자가 sudo 를 지운 꼴) 찾지 못하는데 — 그 사실이 권한 오류로 보인다(예전: 2>/dev/null 이 숨겨 0줄 · 오류 없음)
+    const bare = spawnSync('setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', cmd.replace(/^sudo /, '')], { encoding: 'utf8', cwd: '/' });
+    assert.equal(bare.stdout, '', '일반 계정은 root 셸의 fd 를 읽지 못한다');
+    assert.match(bare.stderr, /Permission denied/, '권한 오류를 숨기지 않는다(0줄을 \'쥔 실행 없음\' 으로 읽지 않게)');
     // 관리자가 폴더째 치운 뒤(쥔 셸의 fd 는 '… (deleted)' 를 가리킨다)에도 쥔 셸이 나온다 — 안내의 끝 * 가 받는 꼴(치우기 전에 확인하라는 안내와 같은 명령)
     fs.rmSync(lk, { recursive: true, force: true });
     assert.equal(fs.readlinkSync(`/proc/${holder.pid}/fd/9`), `${path.join(lk, 'install.lock')} (deleted)`);
-    assert.deepEqual(spawnSync('bash', ['-c', cmd], { encoding: 'utf8' }).stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], '치워진 잠금 파일을 쥔 셸도 보여 준다');
+    assert.deepEqual(asRoot(cmd).stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], '치워진 잠금 파일을 쥔 셸도 보여 준다');
   } finally { holder.stdin.end('\n'); }
   assert.equal(await holderDone, 0);
-  assert.equal(spawnSync('bash', ['-c', cmd], { encoding: 'utf8' }).stdout, '', '풀린 뒤에는 아무것도 나오지 않는다');
+  assert.equal(asRoot(cmd).stdout, '', '풀린 뒤에는 아무것도 나오지 않는다');
   assert.equal(run(f).status, 0);
   assert.equal(fs.existsSync(path.join(d, 'ran')), true);
 });
@@ -380,24 +400,28 @@ test('L-7 — 위 경로(링크를 푼 대상)가 폴더가 아니면: install.s
 });
 
 /* ── L-4 · L-5 하네스 /dev 격리 ──────────────────────────────────────────────────────────────────────── */
-test('L-4 · L-5 정적 — 저장소 시험 어디에도 /dev 를 통째로 묶는 줄이 없다(13회차 L13-6: 꼴 둘이 아니라 뜻으로 — 공용 스윕 findWholeDevBinds · 저장소 시험 전체) · 두 통째 실행 하네스가 공용 헬퍼(하나씩 bind + 읽기 전용)를 쓰고 호스트 장치를 앞뒤로 견준다', () => {
+test('L-4 · L-5 정적 — 저장소 시험 어디에도 헬퍼(_nsDev.js) 밖에 묶기 종류 mount 가 없다(반증 16회차 I16-4: 허용 목록 — 인자를 풀어 /dev 인지 보지 않는다 · 공용 스윕 findBindMounts · 저장소 시험 전체) · 두 통째 실행 하네스가 공용 헬퍼(하나씩 bind + 읽기 전용)를 쓰고 호스트 장치를 앞뒤로 견준다', () => {
   const dir = path.dirname(fileURLToPath(import.meta.url));
-  // 반증 13회차 I L13-6: 12회차의 두 정규식(--rbind /dev · mount --bind /dev "$RT…)은 12꼴 가운데 10꼴을 놓쳤고 server/test 만 봤다 — 스윕 표본(양 · 음)은 ossecDbg13I 가 고정한다.
-  //   허용 목록은 표본 자료 하나(fixtures/devBindSweep.json — 시험이 읽기만 하는 자료 · ossecDbg13I 가 '자료뿐' 임을 단언). 이 파일의 대역 장치 옛 꼴('단언이 잡는다')은 경로가 대역 폴더라 걸리지 않는다.
-  const ALLOW = new Set([path.join('server', 'test', 'fixtures', 'devBindSweep.json')]);
+  // 반증 13회차 I L13-6: 12회차의 두 정규식(--rbind /dev · mount --bind /dev "$RT…)은 12꼴 가운데 10꼴을 놓쳤고 server/test 만 봤다 — 13 · 14 · 16회차에 꼴을 더했지만 회차마다 새 꼴이 남았다.
+  // 반증 16회차 I16-4(구조 다시 설계): 묶기 종류 mount 는 헬퍼(_nsDev.js) 안에서만 — 그 밖에서는 인자가 무엇이든(옵션을 알 수 없는 꼴 포함) 걸린다. 허용 목록은 헬퍼와 표본 자료(시험이 읽기만 한다)
+  //   둘뿐이고, 헬퍼 안의 묶기 줄은 표본 자료의 '헬퍼 고정' 글과 글자로 같아야 한다(ossecDbg17I). 표본(양 · 음)은 ossecDbg13I · 16I · 17I 가 고정한다.
+  assert.deepEqual([...BIND_ALLOWED_FILES].sort(), [path.join('server', 'test', '_nsDev.js'), path.join('server', 'test', 'fixtures', 'devBindSweep.json')].sort(), '허용 목록은 헬퍼 · 표본 자료 둘뿐');
+  const ALLOW = new Set(BIND_ALLOWED_FILES);
   const files = repoTestTexts(ROOT);
   assert.ok(files.length > 1000 && files.some((f) => f.rel.startsWith(`web${path.sep}`)) && files.some((f) => f.rel.startsWith(`pyportal${path.sep}`)), `저장소 시험 전체를 본다(${files.length})`);
-  const hits = files.filter((f) => !ALLOW.has(f.rel)).flatMap((f) => findWholeDevBinds(f.text).map((h) => `${f.rel}:${h.line} ${h.why} — ${h.text}`));
-  assert.deepEqual(hits, [], `/dev 를 통째로 묶는 줄:\n${hits.join('\n')}`);
+  assert.ok(files.some((f) => f.rel === path.join('server', 'test', '_nsDev.js')), '헬퍼도 스윕 대상 목록에 든다(허용 목록이 빼는 것)');
+  const hits = files.filter((f) => !ALLOW.has(f.rel)).flatMap((f) => findBindMounts(f.text).map((h) => `${f.rel}:${h.line} ${h.why} — ${h.text}`));
+  assert.deepEqual(hits, [], `헬퍼 밖의 묶기 mount(공용 헬퍼 함수로 옮길 것):\n${hits.join('\n')}`);
   for (const n of ['ossecDbg6I.test.js', 'ossecDbg10I.test.js']) {
     const t = fs.readFileSync(path.join(dir, n), 'utf8');
-    assert.match(t, /import \{ nsDevMountLines, devState \} from '\.\/_nsDev\.js';/, n);
-    assert.match(t, /\$\{nsDevMountLines\(\)\}/, `${n} — 공용 헬퍼로 장치를 단다`);
+    assert.match(t, /import \{ nsRootBaseLines, devState \} from '\.\/_nsDev\.js';/, n);
+    assert.match(t, /\n\$\{nsRootBaseLines\((?:\{ usrLocal: true, hostNode: true \})?\)\}\n/, `${n} — 공용 헬퍼로 임시 루트 바탕(장치 다섯 포함)을 단다`);
     assert.ok((t.match(/devState\(\)/g) || []).length >= 2, `${n} — 앞뒤로 호스트 장치를 견준다`);
-    assert.doesNotMatch(t, /mount --bind "\/dev\/\$n"/, `${n} — 장치 묶기 줄을 따로 두지 않는다(헬퍼 한 벌)`);
   }
-  const h = nsDevMountLines();
-  assert.match(h, /mount --bind "\/dev\/\$n" "\$RT\/dev\/\$n"; mount -o remount,bind,ro "\$RT\/dev\/\$n"/, 'L-5 — 장치마다 읽기 전용으로 다시 단다');
+  // 헬퍼의 장치 줄은 표본 자료의 고정 글과 글자 그대로 같다(장치마다 bind 뒤 읽기 전용으로 다시 단다 — 12회차 L-5 · 이 파일에 묶기 글자를 쓰지 않는다)
+  const pin = JSON.parse(rd('server/test/fixtures/devBindSweep.json')).find((x) => x.note === '헬퍼 고정 — nsDevMountLines()');
+  assert.equal(nsDevMountLines(), pin?.text, 'L-5 — 장치마다 읽기 전용으로 다시 단다(헬퍼 고정 글)');
+  assert.match(pin.text, /remount,bind,ro "\$RT\/dev\/\$n"/);
   assert.deepEqual(NS_DEVS, ['null', 'zero', 'random', 'urandom', 'tty']);
 });
 
@@ -444,12 +468,12 @@ test('L-5 — 공용 헬퍼로 단 장치는 안쪽의 rm · mv · chmod · chow
 });
 test('L-5 — 단언이 잡는다: 옛 꼴(장치 폴더 rbind)은 rm · mv · chmod · chown 이 대역 장치를 바꾸고 · 읽기 전용 없이 하나씩 묶은 꼴은 chown 이 uid:gid 를 바꾼다 — devState 가 둘 다 드러낸다', { skip: !CAN_MKNOD && 'root · unshare -m · mknod 필요' }, () => {
   const a = fakeDev(); const beforeA = devState(a);
-  devScene(a, `mount --rbind "${a}" "$RT/dev"`);
+  devScene(a, nsLegacyDevLines(a, 'rbind'));   // 반증 16회차 I16-4: 옛 꼴 줄은 헬퍼에(대역 장치 폴더가 아니면 던진다)
   const afterA = devState(a);
   assert.notDeepEqual(afterA, beforeA, '옛 꼴(rbind)은 대역 장치를 바꾼다 — 하네스의 앞뒤 단언이 실패한다');
   assert.ok(afterA.some((l) => /^null (absent|x )/.test(l)) || afterA.some((l) => / 65534:65534 /.test(l)), afterA.join('\n'));
   const b = fakeDev(); const beforeB = devState(b);
-  devScene(b, `for n in ${NS_DEVS.join(' ')}; do : > "$RT/dev/$n"; mount --bind "${b}/$n" "$RT/dev/$n"; done`);
+  devScene(b, nsLegacyDevLines(b, 'bind-rw'));
   const afterB = devState(b);
   assert.notDeepEqual(afterB, beforeB, '읽기 전용 없는 bind 는 chmod · chown 이 호스트 쪽 inode 에 닿는다');
   assert.ok(afterB.some((l) => l.startsWith('urandom ') && / 65534:65534 /.test(l)), `chown 은 uid:gid 칸으로 드러난다(예전 devOf 는 놓쳤다):\n${afterB.join('\n')}`);

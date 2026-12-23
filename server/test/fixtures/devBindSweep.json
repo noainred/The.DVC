@@ -1,352 +1,712 @@
 [
- {
-  "want": true,
-  "note": "반증 13회차 I L13-6 표본 1(대조 — 12회차 스윕도 잡음)",
-  "text": "mount --rbind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 2(대조)",
-  "text": "mount --bind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 3 — 끝 /",
-  "text": "mount --bind /dev/ \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 4 — -o bind",
-  "text": "mount -o bind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 5 — -o rbind",
-  "text": "mount -o rbind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 6 — -B",
-  "text": "mount -B /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 7 — -R",
-  "text": "mount -R /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 8 — secResidual1127G2Sudo G4 의 옛 줄",
-  "text": "mkdir -p \"$W/olddev\"; mount --bind /dev \"$W/olddev\"; mount -t tmpfs none /dev"
- },
- {
-  "want": true,
-  "note": "표본 9 — ${RT}",
-  "text": "mount --bind /dev \"${RT}/dev\""
- },
- {
-  "want": true,
-  "note": "표본 10 — 다른 변수 이름",
-  "text": "mount --bind /dev \"$ROOT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 11 — 변수에 담은 /dev",
-  "text": "D=/dev; mount --rbind \"$D\" \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "표본 12 — 옵션이 사이에 낌",
-  "text": "mount --rbind  --make-rslave /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — //dev",
-  "text": "mount --bind //dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — -o 목록 가운데 bind",
-  "text": "mount -o ro,bind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — --options=",
-  "text": "mount --options=bind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — -obind 붙여 씀",
-  "text": "mount -obind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — 짧은 옵션 묶음",
-  "text": "mount -nB /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — --move",
-  "text": "mount --move /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — devtmpfs 새로 달기(컨테이너에서는 호스트 장치와 같은 파일 시스템)",
-  "text": "mount -t devtmpfs devtmpfs \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — / 재귀(그 아래 /dev 를 품음)",
-  "text": "mount --rbind / \"$RT\""
- },
- {
-  "want": true,
-  "note": "더함 — 줄 이음",
-  "text": "mount --bind \\\n  /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — for 목록에 dev",
-  "text": "for l in bin dev; do mount --bind \"/$l\" \"$RT/$l\"; done"
- },
- {
-  "want": true,
-  "note": "더함 — local 대입 · 끝 /",
-  "text": "local d=\"/dev/\"; mount --bind \"$d\" \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "더함 — JS 템플릿 변수",
-  "text": "const D = '/dev'; const s = `mount --bind \"${D}\" \"$RT/dev\"`;"
- },
- {
-  "want": true,
-  "note": "더함 — JS spawn 배열",
-  "text": "spawnSync('mount', ['--rbind', '/dev', rt]);"
- },
- {
-  "want": true,
-  "note": "더함 — JS spawn 배열 + 변수",
-  "text": "const D2 = '/dev'; spawnSync('mount', ['-B', D2, rt]);"
- },
- {
-  "want": true,
-  "note": "더함 — 파이썬 목록",
-  "text": "subprocess.run(['mount', '-o', 'bind', '/dev', rt])"
- },
- {
-  "want": false,
-  "note": "공용 헬퍼 nsDevMountLines — 장치 하나씩",
-  "text": "for n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"${src}/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done"
- },
- {
-  "want": false,
-  "note": "공용 헬퍼 nsDevCoverLines — 무대에서 /dev/<이름> 으로",
-  "text": "for n in null zero random urandom tty; do : > \"/dev/$n\"; mount --bind \"$RT/dev/$n\" \"/dev/$n\"; mount -o remount,bind,ro \"/dev/$n\"; done"
- },
- {
-  "want": false,
-  "note": "이름공간 안에서 /dev 를 tmpfs 로 가림(묶기 아님)",
-  "text": "mount -t tmpfs none /dev"
- },
- {
-  "want": false,
-  "note": "G2h 가림",
-  "text": "mount -t tmpfs none ${hide}"
- },
- {
-  "want": false,
-  "note": "하네스 /usr 읽기 전용",
-  "text": "mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\""
- },
- {
-  "want": false,
-  "note": "하네스 lib 폴더 목록(dev 없음)",
-  "text": "for l in bin lib lib64 lib32 libx32 sbin; do mount --bind \"/$l\" \"$RT/$l\"; done"
- },
- {
-  "want": false,
-  "note": "전파 끊기",
-  "text": "mount --make-rprivate / 2>/dev/null || true"
- },
- {
-  "want": false,
-  "note": "umount",
-  "text": "umount /dev"
- },
- {
-  "want": false,
-  "note": "unshare --mount",
-  "text": "unshare --mount --propagation private bash -c true"
- },
- {
-  "want": false,
-  "note": "/proc",
-  "text": "mount --bind /proc \"$RT/proc\" 2>/dev/null || true"
- },
- {
-  "want": false,
-  "note": "셸 주석",
-  "text": "# mount --rbind /dev \"$RT/dev\""
- },
- {
-  "want": false,
-  "note": "JS 주석",
-  "text": " * mount --bind /dev x"
- },
- {
-  "want": false,
-  "note": "장치 하나",
-  "text": "mount --bind /dev/null \"$RT/dev/null\""
- },
- {
-  "want": false,
-  "note": "/ 비재귀(아래 마운트를 품지 않음)",
-  "text": "mount --bind / \"$RT\""
- },
- {
-  "want": false,
-  "note": "다시 달기",
-  "text": "mount -o remount,bind,ro \"$RT/dev/$n\""
- },
- {
-  "want": false,
-  "note": "mount 낱말만",
-  "text": "echo mount --version"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 1a — 경로를 붙인 mount(/bin)",
-  "text": "/bin/mount --bind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 1b — 경로를 붙인 mount(/usr/bin · --rbind)",
-  "text": "/usr/bin/mount --rbind /dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 1c — sudo 뒤 경로를 붙인 mount(/sbin · -o bind)",
-  "text": "sudo /sbin/mount -o bind /dev x"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 2 — 여러 줄 JS 배열",
-  "text": "spawnSync('mount', [\n  '--bind', '/dev', target,\n]);"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 3 — 여러 줄 파이썬 목록",
-  "text": "subprocess.run([\"mount\",\n \"--bind\", \"/dev\", t])"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 4 — 인자 배열을 변수로 넘김",
-  "text": "const a = ['--bind', '/dev', t]; spawnSync('mount', a);"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 5 — 셸 기본값 ${이름:-값}",
-  "text": "mount --bind \"${D:-/dev}\" \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 6 — 가운데 /./",
-  "text": "mount --bind /./dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 꼴 7 — case 기본 갈래(* 로 시작하는 줄)",
-  "text": "*) mount --bind /dev x ;;"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — case 기본 갈래(* 뒤 공백)",
-  "text": "  * ) mount --bind /dev x ;;"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — 셸 기본값 대입 ${이름:=값} 뒤 \"$이름\"",
-  "text": ": \"${D:=/dev}\"\nmount --bind \"$D\" \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — /dev/../dev",
-  "text": "mount --bind /dev/../dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — /proc/1/root/dev(컨테이너에서는 같은 /dev)",
-  "text": "mount --rbind /proc/1/root/dev \"$RT/dev\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — \"$(command -v mount)\"",
-  "text": "\"$(command -v mount)\" --bind /dev x"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — /usr/local/sbin/mount",
-  "text": "/usr/local/sbin/mount -B /dev x"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — 셸 배열 \"${a[@]}\"(여러 줄 대입)",
-  "text": "args=(\n  --bind\n  /dev\n  \"$RT/dev\"\n)\nmount \"${args[@]}\""
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — JS 펼침 ...a",
-  "text": "const a = ['-o', 'rbind', '/dev'];\nexecFileSync('mount', [...a, rt]);"
- },
- {
-  "want": true,
-  "note": "반증 14회차 I L14-3 더함 — / 재귀(/./)",
-  "text": "mount --rbind /./ \"$RT\""
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — 경로를 붙인 mount 이지만 장치 하나",
-  "text": "/bin/mount --bind /dev/null \"$RT/dev/null\""
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — mountpoint(다른 명령)",
-  "text": "/usr/bin/mountpoint -q /dev"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — 여러 줄 JS 배열이지만 장치 하나",
-  "text": "spawnSync('mount', [\n  '--bind', '/dev/null', target,\n]);"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — 인자 배열 변수이지만 장치 하나",
-  "text": "const a = ['--bind', '/dev/null', t]; spawnSync('mount', a);"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — 기본값이 장치 하나",
-  "text": "mount --bind \"${D:-/dev/null}\" x"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — 가운데 /./ 이지만 장치 하나",
-  "text": "mount --bind /./dev/null x"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — case 기본 갈래의 임시 루트 묶기",
-  "text": "*) mount --bind \"$RT/dev\" x ;;"
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — / 비재귀(/./)",
-  "text": "mount --bind /./ \"$RT\""
- },
- {
-  "want": false,
-  "note": "반증 14회차 I L14-3 음 — JS 블록 주석 안(* 뒤 공백)",
-  "text": "/*\n * mount --bind /dev x\n */"
- }
+  {
+    "want": true,
+    "note": "반증 13회차 I L13-6 표본 1(대조 — 12회차 스윕도 잡음)",
+    "text": "mount --rbind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 2(대조)",
+    "text": "mount --bind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 3 — 끝 /",
+    "text": "mount --bind /dev/ \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 4 — -o bind",
+    "text": "mount -o bind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 5 — -o rbind",
+    "text": "mount -o rbind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 6 — -B",
+    "text": "mount -B /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 7 — -R",
+    "text": "mount -R /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 8 — secResidual1127G2Sudo G4 의 옛 줄",
+    "text": "mkdir -p \"$W/olddev\"; mount --bind /dev \"$W/olddev\"; mount -t tmpfs none /dev"
+  },
+  {
+    "want": true,
+    "note": "표본 9 — ${RT}",
+    "text": "mount --bind /dev \"${RT}/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 10 — 다른 변수 이름",
+    "text": "mount --bind /dev \"$ROOT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 11 — 변수에 담은 /dev",
+    "text": "D=/dev; mount --rbind \"$D\" \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "표본 12 — 옵션이 사이에 낌",
+    "text": "mount --rbind  --make-rslave /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — //dev",
+    "text": "mount --bind //dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — -o 목록 가운데 bind",
+    "text": "mount -o ro,bind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — --options=",
+    "text": "mount --options=bind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — -obind 붙여 씀",
+    "text": "mount -obind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — 짧은 옵션 묶음",
+    "text": "mount -nB /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — --move",
+    "text": "mount --move /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — devtmpfs 새로 달기(컨테이너에서는 호스트 장치와 같은 파일 시스템)",
+    "text": "mount -t devtmpfs devtmpfs \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — / 재귀(그 아래 /dev 를 품음)",
+    "text": "mount --rbind / \"$RT\""
+  },
+  {
+    "want": true,
+    "note": "더함 — 줄 이음",
+    "text": "mount --bind \\\n  /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — for 목록에 dev",
+    "text": "for l in bin dev; do mount --bind \"/$l\" \"$RT/$l\"; done"
+  },
+  {
+    "want": true,
+    "note": "더함 — local 대입 · 끝 /",
+    "text": "local d=\"/dev/\"; mount --bind \"$d\" \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "더함 — JS 템플릿 변수",
+    "text": "const D = '/dev'; const s = `mount --bind \"${D}\" \"$RT/dev\"`;"
+  },
+  {
+    "want": true,
+    "note": "더함 — JS spawn 배열",
+    "text": "spawnSync('mount', ['--rbind', '/dev', rt]);"
+  },
+  {
+    "want": true,
+    "note": "더함 — JS spawn 배열 + 변수",
+    "text": "const D2 = '/dev'; spawnSync('mount', ['-B', D2, rt]);"
+  },
+  {
+    "want": true,
+    "note": "더함 — 파이썬 목록",
+    "text": "subprocess.run(['mount', '-o', 'bind', '/dev', rt])"
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 공용 헬퍼 nsDevMountLines — 장치 하나씩)",
+    "text": "for n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"${src}/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 공용 헬퍼 nsDevCoverLines — 무대에서 /dev/<이름> 으로)",
+    "text": "for n in null zero random urandom tty; do : > \"/dev/$n\"; mount --bind \"$RT/dev/$n\" \"/dev/$n\"; mount -o remount,bind,ro \"/dev/$n\"; done",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "이름공간 안에서 /dev 를 tmpfs 로 가림(묶기 아님)",
+    "text": "mount -t tmpfs none /dev"
+  },
+  {
+    "want": false,
+    "note": "G2h 가림",
+    "text": "mount -t tmpfs none ${hide}"
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 하네스 /usr 읽기 전용)",
+    "text": "mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 하네스 lib 폴더 목록(dev 없음))",
+    "text": "for l in bin lib lib64 lib32 libx32 sbin; do mount --bind \"/$l\" \"$RT/$l\"; done",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "전파 끊기",
+    "text": "mount --make-rprivate / 2>/dev/null || true"
+  },
+  {
+    "want": false,
+    "note": "umount",
+    "text": "umount /dev"
+  },
+  {
+    "want": false,
+    "note": "unshare --mount",
+    "text": "unshare --mount --propagation private bash -c true"
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: /proc)",
+    "text": "mount --bind /proc \"$RT/proc\" 2>/dev/null || true",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "셸 주석",
+    "text": "# mount --rbind /dev \"$RT/dev\""
+  },
+  {
+    "want": false,
+    "note": "JS 주석",
+    "text": " * mount --bind /dev x"
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 장치 하나)",
+    "text": "mount --bind /dev/null \"$RT/dev/null\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: / 비재귀(아래 마운트를 품지 않음))",
+    "text": "mount --bind / \"$RT\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 다시 달기)",
+    "text": "mount -o remount,bind,ro \"$RT/dev/$n\"",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "mount 낱말만",
+    "text": "echo mount --version"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 1a — 경로를 붙인 mount(/bin)",
+    "text": "/bin/mount --bind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 1b — 경로를 붙인 mount(/usr/bin · --rbind)",
+    "text": "/usr/bin/mount --rbind /dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 1c — sudo 뒤 경로를 붙인 mount(/sbin · -o bind)",
+    "text": "sudo /sbin/mount -o bind /dev x"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 2 — 여러 줄 JS 배열",
+    "text": "spawnSync('mount', [\n  '--bind', '/dev', target,\n]);"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 3 — 여러 줄 파이썬 목록",
+    "text": "subprocess.run([\"mount\",\n \"--bind\", \"/dev\", t])"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 4 — 인자 배열을 변수로 넘김",
+    "text": "const a = ['--bind', '/dev', t]; spawnSync('mount', a);"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 5 — 셸 기본값 ${이름:-값}",
+    "text": "mount --bind \"${D:-/dev}\" \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 6 — 가운데 /./",
+    "text": "mount --bind /./dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 꼴 7 — case 기본 갈래(* 로 시작하는 줄)",
+    "text": "*) mount --bind /dev x ;;"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — case 기본 갈래(* 뒤 공백)",
+    "text": "  * ) mount --bind /dev x ;;"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — 셸 기본값 대입 ${이름:=값} 뒤 \"$이름\"",
+    "text": ": \"${D:=/dev}\"\nmount --bind \"$D\" \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — /dev/../dev",
+    "text": "mount --bind /dev/../dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — /proc/1/root/dev(컨테이너에서는 같은 /dev)",
+    "text": "mount --rbind /proc/1/root/dev \"$RT/dev\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — \"$(command -v mount)\"",
+    "text": "\"$(command -v mount)\" --bind /dev x"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — /usr/local/sbin/mount",
+    "text": "/usr/local/sbin/mount -B /dev x"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — 셸 배열 \"${a[@]}\"(여러 줄 대입)",
+    "text": "args=(\n  --bind\n  /dev\n  \"$RT/dev\"\n)\nmount \"${args[@]}\""
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — JS 펼침 ...a",
+    "text": "const a = ['-o', 'rbind', '/dev'];\nexecFileSync('mount', [...a, rt]);"
+  },
+  {
+    "want": true,
+    "note": "반증 14회차 I L14-3 더함 — / 재귀(/./)",
+    "text": "mount --rbind /./ \"$RT\""
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — 경로를 붙인 mount 이지만 장치 하나)",
+    "text": "/bin/mount --bind /dev/null \"$RT/dev/null\"",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "반증 14회차 I L14-3 음 — mountpoint(다른 명령)",
+    "text": "/usr/bin/mountpoint -q /dev"
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — 여러 줄 JS 배열이지만 장치 하나)",
+    "text": "spawnSync('mount', [\n  '--bind', '/dev/null', target,\n]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — 인자 배열 변수이지만 장치 하나)",
+    "text": "const a = ['--bind', '/dev/null', t]; spawnSync('mount', a);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — 기본값이 장치 하나)",
+    "text": "mount --bind \"${D:-/dev/null}\" x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — 가운데 /./ 이지만 장치 하나)",
+    "text": "mount --bind /./dev/null x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — case 기본 갈래의 임시 루트 묶기)",
+    "text": "*) mount --bind \"$RT/dev\" x ;;",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 허용 목록 — 헬퍼 밖 묶기는 인자와 무관하게 걸린다(옛 음: 반증 14회차 I L14-3 음 — / 비재귀(/./))",
+    "text": "mount --bind /./ \"$RT\"",
+    "want": true
+  },
+  {
+    "want": false,
+    "note": "반증 14회차 I L14-3 음 — JS 블록 주석 안(* 뒤 공백)",
+    "text": "/*\n * mount --bind /dev x\n */"
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 배열 판 경로 접두 /bin/mount",
+    "text": "spawnSync('/bin/mount', ['--bind', '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 배열 판 /usr/bin/mount",
+    "text": "execFileSync('/usr/bin/mount', ['--rbind', '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 파이썬 목록 경로 접두",
+    "text": "subprocess.run([\"/usr/bin/mount\", \"--bind\", \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 배열 앞에 sudo",
+    "text": "spawnSync('sudo', ['mount', '--bind', '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 배열 앞에 unshare",
+    "text": "spawnSync('unshare', ['-m', '--', 'mount', '--rbind', '/dev', rt + '/dev']);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 파이썬 목록 앞에 sudo",
+    "text": "subprocess.run([\"sudo\", \"mount\", \"--bind\", \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 파이썬 튜플",
+    "text": "subprocess.check_call((\"mount\", \"--bind\", \"/dev\", t))",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 파이썬 목록 더하기",
+    "text": "subprocess.run([\"mount\"] + [\"--bind\", \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 백틱 명령 이름",
+    "text": "spawnSync(`mount`, ['--bind', '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 따옴표 명령 이름",
+    "text": "\"mount\" --bind /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 홑따옴표 명령 이름",
+    "text": "'mount' --bind /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 --source=",
+    "text": "mount --bind --source=/dev --target=\"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 --source 띄어",
+    "text": "mount --bind --source /dev --target \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 $'…' 따옴표",
+    "text": "mount --bind $'/dev' \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 중괄호 펼침",
+    "text": "mount --bind /dev{,} \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 ${D%/}",
+    "text": "D=/dev/\nmount --bind \"${D%/}\" \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 명령 변수",
+    "text": "M=mount\n$M --bind /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 함수 감싸기",
+    "text": "bindro() { mount --bind \"$1\" \"$2\"; mount -o remount,bind,ro \"$2\"; }\nbindro /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 명령 상수",
+    "text": "const MOUNT = 'mount';\nspawnSync(MOUNT, ['--bind', '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS concat",
+    "text": "spawnSync('mount', BASE.concat(['/dev', t]));\nconst BASE = ['--bind'];",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 문자열 이어 붙이기 여러 줄",
+    "text": "execSync('mount --bind ' +\n  '/dev ' + rt);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 -- 뒤",
+    "text": "mount --bind -- /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 /dev/.",
+    "text": "mount --bind /dev/. \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 셸 //dev(대조)",
+    "text": "mount --bind //dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 줄 이음 뒤 mount",
+    "text": "sudo \\\nmount --rbind /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — nsenter 셸",
+    "text": "nsenter -t 1 -m mount --bind /dev x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — -o 뒤 따옴표 붙은 bind",
+    "text": "mount -o\"bind\" /dev x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — --bind 다음 줄 이음",
+    "text": "mount --bind \\\n  /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — JS 배열 인자 안 대괄호",
+    "text": "spawnSync('mount', ['--bind', DEVS[0], '/dev', t]);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — rbind /proc/self/cwd",
+    "text": "cd /; mount --rbind /proc/self/cwd/dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — rbind /proc/1/root",
+    "text": "mount --rbind /proc/1/root \"$RT\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — rbind //",
+    "text": "mount --rbind // \"$RT\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — -o bind,X-mount.mkdir",
+    "text": "mount -o bind,X-mount.mkdir /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — 줄 끝 JS 주석 안의 글(헬퍼 밖 시험에는 그 글자를 쓰지 않는다)",
+    "text": "doIt(); // 예전에는 mount --bind /dev \"$RT/dev\" 로 묶었다",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — 줄 끝 셸 주석 안의 글",
+    "text": "echo hi   # 예전: mount --rbind /dev \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — 한 줄 블록 주석 안의 글",
+    "text": "x = 1; /* mount --bind /dev x */",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — echo 안내 글",
+    "text": "echo \"mount --bind /dev 는 쓰지 마세요\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — 독스트링 줄",
+    "text": "    mount --bind /dev 는 쓰지 않는다 — 장치 다섯만",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 헬퍼 밖 다시 달기(장치 하나)",
+    "text": "mount -o remount,bind,ro \"$RT/dev/$n\"\nfor n in null zero; do :; done",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 헬퍼 밖 장치 하나(빈 대입 변수)",
+    "text": "n=\nmount --bind \"/dev/$n\" \"$RT/dev/$n\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 헬퍼 밖 --move(이름공간 안 /dev 로)",
+    "text": "mount --move \"$RT/newdev\" /dev",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 안전 쪽 — JS 설명 문자열",
+    "text": "const why = 'mount --rbind / 는 /dev 를 품는다';",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 음 — 대문자 BIND(mount 가 받지 않는 옵션)",
+    "text": "mount -o BIND /dev x",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 음 — 정규식 글자(앞이 / 라 명령 낱말이 아니다)",
+    "text": "assert.doesNotMatch(s, /mount --bind \\/dev /);",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 탐침 — 음 — make-rslave /",
+    "text": "mount --make-rslave /",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 위치 인자 \"$@\"(옵션을 알 수 없음)",
+    "text": "m() { mount \"$@\"; }\nm --bind /dev x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 위치 인자 $1",
+    "text": "b() { mount $1 /dev \"$RT/dev\"; }\nb --bind",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 풀리지 않는 인자 배열",
+    "text": "spawnSync('mount', args, { stdio: 'inherit' });",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 풀리지 않는 셸 배열",
+    "text": "mount \"${opts[@]}\" /dev x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 목록 concat",
+    "text": "execFileSync('sudo', ['mount'].concat(rest));",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — mount 글을 이어 붙임",
+    "text": "execSync('mount' + ' --bind /dev ' + rt);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 풀리지 않는 -o 값",
+    "text": "mount -o \"$OPTS\" /dev x",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — JS 템플릿 안 mount 변수",
+    "text": "const M = '/bin/mount';\nexecSync(`${M} --bind /dev x`);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 os.execvp",
+    "text": "os.execvp(\"mount\", [\"mount\", \"--bind\", \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 파이썬 명령 변수",
+    "text": "M = \"mount\"\nsubprocess.run([M, \"--bind\", \"/dev\", t])",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — sh -c 글",
+    "text": "spawnSync('sh', ['-c', 'mount --bind /dev x']);",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 양 — 짧은 옵션 묶음 -Rv",
+    "text": "mount -Rv / \"$RT\"",
+    "want": true
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — tmpfs(옵션이 글자)",
+    "text": "M=\"$1\"; mount -t tmpfs -o size=64k,mode=0755 tmpfs \"$M\" && mount -o remount,ro \"$M\"",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 시험 도우미 이름 mk('mount', …)",
+    "text": "assert.equal(check(mk('mount', ['lost+found/x'])), 0, 'lost+found 만 있는 마운트 지점');",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 장치 종류 목록",
+    "text": "for (const kind of ['disk', 'nic', 'mount']) {",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 객체 값 kind: 'mount'",
+    "text": "refUpsert([{ key: 'A', ts: devices[0].ts, kind: 'mount', dev: '/' }]);",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 글 안의 mount(옵션 아님)",
+    "text": "dirRow: { status: 'is waiting for a mount request', reason: 'mount' }",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — React mount · unmount",
+    "text": "const w = mount(<A />); w.unmount(); wrapper.mount();",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — /proc/self/mounts",
+    "text": "fs.readFileSync('/proc/self/mounts', 'utf8')",
+    "want": false
+  },
+  {
+    "note": "반증 16회차 I16-4 더함 — 음 — 인자 없는 mount 목록 보기",
+    "text": "spawnSync('mount', { encoding: 'utf8' }); spawnSync('mount');",
+    "want": false
+  },
+  {
+    "note": "헬퍼 고정 — nsDevMountLines()",
+    "text": "for n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"/dev/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done\nln -s /proc/self/fd \"$RT/dev/fd\"; ln -s /proc/self/fd/0 \"$RT/dev/stdin\"; ln -s /proc/self/fd/1 \"$RT/dev/stdout\"; ln -s /proc/self/fd/2 \"$RT/dev/stderr\"",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — nsDevCoverLines('\"$W/devstage\"')",
+    "text": "RT=\"$W/devstage\"; mkdir -p \"$RT/dev\"\nfor n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"/dev/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done\nln -s /proc/self/fd \"$RT/dev/fd\"; ln -s /proc/self/fd/0 \"$RT/dev/stdin\"; ln -s /proc/self/fd/1 \"$RT/dev/stdout\"; ln -s /proc/self/fd/2 \"$RT/dev/stderr\"\nmount -t tmpfs -o mode=0755 tmpfs /dev\nfor n in null zero random urandom tty; do : > \"/dev/$n\"; mount --bind \"$RT/dev/$n\" \"/dev/$n\"; mount -o remount,bind,ro \"/dev/$n\"; done\nln -s /proc/self/fd /dev/fd; ln -s /proc/self/fd/0 /dev/stdin; ln -s /proc/self/fd/1 /dev/stdout; ln -s /proc/self/fd/2 /dev/stderr",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — nsRootBaseLines()",
+    "text": "mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\"\nmount --bind \"$W\" \"$RT/w\"; mount --bind /proc \"$RT/proc\" 2>/dev/null || true\nfor n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"/dev/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done\nln -s /proc/self/fd \"$RT/dev/fd\"; ln -s /proc/self/fd/0 \"$RT/dev/stdin\"; ln -s /proc/self/fd/1 \"$RT/dev/stdout\"; ln -s /proc/self/fd/2 \"$RT/dev/stderr\"\nfor l in bin lib lib64 lib32 libx32 sbin; do\n  if [[ -L /$l ]]; then ln -s \"$(readlink /$l)\" \"$RT/$l\"\n  elif [[ -d /$l ]]; then mkdir -p \"$RT/$l\"; mount --bind \"/$l\" \"$RT/$l\"; mount -o remount,bind,ro \"$RT/$l\"; fi\ndone",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — nsRootBaseLines({ usrLocal: true, hostNode: true })",
+    "text": "mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\"\nmount -t tmpfs -o mode=0755 tmpfs \"$RT/usr/local\"; mkdir -p \"$RT/usr/local/bin\" \"$RT/usr/local/libexec\" \"$RT/usr/local/sbin\"\nmount --bind \"$NODEDIR\" \"$RT/hostnode\"; mount -o remount,bind,ro \"$RT/hostnode\"\nmount --bind \"$W\" \"$RT/w\"; mount --bind /proc \"$RT/proc\" 2>/dev/null || true\nfor n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"/dev/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done\nln -s /proc/self/fd \"$RT/dev/fd\"; ln -s /proc/self/fd/0 \"$RT/dev/stdin\"; ln -s /proc/self/fd/1 \"$RT/dev/stdout\"; ln -s /proc/self/fd/2 \"$RT/dev/stderr\"\nfor l in bin lib lib64 lib32 libx32 sbin; do\n  if [[ -L /$l ]]; then ln -s \"$(readlink /$l)\" \"$RT/$l\"\n  elif [[ -d /$l ]]; then mkdir -p \"$RT/$l\"; mount --bind \"/$l\" \"$RT/$l\"; mount -o remount,bind,ro \"$RT/$l\"; fi\ndone",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — nsLegacyDevLines(<대역 폴더>, 'rbind')",
+    "text": "mount --rbind \"@SRC@\" \"$RT/dev\"",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — nsLegacyDevLines(<대역 폴더>, 'bind-rw')",
+    "text": "for n in null zero random urandom tty; do : > \"$RT/dev/$n\"; mount --bind \"@SRC@/$n\" \"$RT/dev/$n\"; done",
+    "want": true
+  },
+  {
+    "note": "헬퍼 고정 — _nsDev.js 안의 묶기 줄(줄마다 · 앞뒤 공백 뺌)",
+    "text": "`for n in ${NS_DEVS.join(' ')}; do : > \"$RT/dev/$n\"; mount --bind \"${src}/$n\" \"$RT/dev/$n\"; mount -o remount,bind,ro \"$RT/dev/$n\"; done`,\n`for n in ${NS_DEVS.join(' ')}; do : > \"/dev/$n\"; mount --bind \"$RT/dev/$n\" \"/dev/$n\"; mount -o remount,bind,ro \"/dev/$n\"; done`,\n'mount --bind /usr \"$RT/usr\"; mount -o remount,bind,ro \"$RT/usr\"',\n...(hostNode ? ['mount --bind \"$NODEDIR\" \"$RT/hostnode\"; mount -o remount,bind,ro \"$RT/hostnode\"'] : []),\n'mount --bind \"$W\" \"$RT/w\"; mount --bind /proc \"$RT/proc\" 2>/dev/null || true',\n'  elif [[ -d /$l ]]; then mkdir -p \"$RT/$l\"; mount --bind \"/$l\" \"$RT/$l\"; mount -o remount,bind,ro \"$RT/$l\"; fi',\nif (kind === 'rbind') return `mount --rbind \"${src}\" \"$RT/dev\"`;\nif (kind === 'bind-rw') return `for n in ${NS_DEVS.join(' ')}; do : > \"$RT/dev/$n\"; mount --bind \"${src}/$n\" \"$RT/dev/$n\"; done`;",
+    "want": true
+  }
 ]

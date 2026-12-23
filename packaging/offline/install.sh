@@ -1025,7 +1025,7 @@ fi
 #   좁은 창이고, 다시 실행하면 새 런타임 · 앱이 놓인다(반증 10회차 재현). 지금 실제로 있는 것만 적고(cwd = 작업 폴더 · '..' = 고정한 설치 폴더) 끝낸다.
 vp_swap_trap() {
   local sig="$1" n="$2" here="" there=""
-  vp_trap_term_sigs ':'   # 반증 13회차 I: 안내를 쓰는 동안 온 신호는 버린다 — 이 처리를 시작한 신호의 꼴(128+n)로 끝난다(lib vp_sig_stop 과 같은 까닭 · 함께 쌓인 신호면 번호가 낮은 쪽 — 14회차 L14-5)
+  vp_trap_term_sigs ':'   # 반증 13회차 I: 안내를 쓰는 동안 온 신호는 버린다 — 이 처리를 시작한 신호의 꼴(128+n)로 끝난다(lib vp_sig_stop 과 같은 까닭 · 함께 쌓인 신호면 INT 가 있으면 INT · 없으면 번호가 가장 낮은 쪽 — 14회차 L14-5 · 16회차 I16-3)
   set +e                  #   표준 오류가 끊겨 안내 쓰기가 실패해도(EPIPE) set -e 로 1 이 되지 않고 끝까지 간다(위 버림이 없으면 SIGPIPE 로 죽었다)
   if [[ -e ../runtime || -L ../runtime ]]; then here+=" · runtime 있음"; else here+=" · runtime 없음"; fi
   if [[ -e ../app || -L ../app ]]; then here+=" · app 있음"; else here+=" · app 없음"; fi
