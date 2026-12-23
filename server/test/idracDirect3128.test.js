@@ -152,9 +152,13 @@ test('엣지 요약 — 지금의 대역 · 계정으로 돈 스캔에만 표지
   assert.equal(S.setScanRangeLabel(id, '라벨', { datacenterId: 'dc-pl' }).ok, true); assert.equal(cur(), 1);
   S.saveScanRanges({ id, datacenterId: 'dc-pl', ranges: ['10.94.10.0/25'] }); assert.equal(cur(), undefined);
   S.updateScanRangeEntries((e) => { e[id].updatedAt = null; }); S.recordScanRangeRun(id, { scanned: 1, found: 0, forUpdatedAt: null }); assert.equal(cur(), 1, '판이 없는 옛 항목도 스캔하면 풀린다');
+  // 스캔이 도는 사이 — 이름만 바꾸면 그 스캔은 지금 것이고, 계정을 바꾸면 아니다
+  const { scannedVersion } = await import('../src/idrac/scanPoller.js'); let raw = S.getScanRangeRaw(id); await new Promise((d) => setTimeout(d, 5));
+  S.saveScanRanges({ id, datacenterId: 'dc-pl', service: '도는 중 이름' }); S.recordScanRangeRun(id, { scanned: 1, forUpdatedAt: scannedVersion(raw) }); assert.equal(cur(), 1);
+  raw = S.getScanRangeRaw(id); await new Promise((d) => setTimeout(d, 5)); S.saveScanRanges({ id, datacenterId: 'dc-pl', iloPassword: 'ilo-new', iloUsername: 'ilo' }); S.recordScanRangeRun(id, { scanned: 1, forUpdatedAt: scannedVersion(raw) }); assert.equal(cur(), undefined);
   S.recordScanRangeRun(id, { scanned: 254, found: 2 }); assert.equal(cur(), undefined, '어느 판인지 모르면 붙이지 않는다');
   assert.equal(S.scannedAsIs({ updatedAt: null, lastRun: { at: 1 } }), false, '옛 판의 기록은 판이 없는 항목이어도 확인된 것이 아니다'); assert.equal(S.scannedAsIs({ lastRun: { forUpdatedAt: undefined }, updatedAt: undefined }), false);
-  assert.match(fs.readFileSync(new URL('../src/idrac/scanPoller.js', import.meta.url), 'utf8'), /forUpdatedAt: raw\.updatedAt \?\? null/);
+  assert.match(fs.readFileSync(new URL('../src/idrac/scanPoller.js', import.meta.url), 'utf8'), /forUpdatedAt: scannedVersion\(raw\)/);
 });
 
 test('폴러 — 읽는 사이 등록이 지워지면 남은 읽기를 하지 않고 인벤토리를 되살리지 않는다', async () => {
@@ -182,7 +186,7 @@ test('전환 — 서버를 지우다 실패하면 대역 · 이력 연결을 되
     const r = await post(id, { seen }); assert.deepEqual([r.body.ok, r.body.code], [false, 'write-failed']);
     const e = S.getScanRangeRaw(id); assert.deepEqual([e.managedBy, e.password, e.ilo.password, G.loadRegistry().length, H.historyLinkOf('TAG1')], [undefined, 'range-pw', 'ilo-pw', 2, null]);
     ranges = 0; failRanges = 2; const n = audit().split('\n').length; const b = await post(id, { seen });
-    assert.deepEqual([b.body.ok, b.body.partial, S.getScanRangeRaw(id).managedBy], [false, undefined, 'corp']); assert.match(b.body.reason, /이미 법인 관리로/); assert.ok(H.historyLinkOf('TAG1'));
+    assert.deepEqual([b.body.ok, b.body.partial, S.getScanRangeRaw(id).managedBy], [false, undefined, 'corp']); assert.match(b.body.reason, /이미 법인 관리로/); assert.ok(H.historyLinkOf('TAG1')); assert.match(audit(), /지우지 못한 서버별 비밀번호 2개/);
     assert.match(audit().split('\n').slice(n - 1).join('\n'), /중앙 직접 iDRAC 대역 법인 관리로 전환.*"result":"fail"|"result":"fail".*중앙 직접 iDRAC 대역 법인 관리로 전환/);
   } finally { fs.renameSync = real; }
 });
@@ -198,6 +202,12 @@ test('막는 조건 — 같은 대역을 두 엣지가 등록 · 이미 법인 �
     const c = range({ ranges: ['10.94.10.128/25'] }); S.updateScanRangeEntries((e) => { Object.assign(e[c], { managedBy: 'corp', corpAgent: 'edge-pl', corpRangeId: U(3), agent: 'edge-pl', password: '' }); });
     await report('edge-pl', [item(U(1)), item(U(3), { ranges: ['10.94.10.128/25'] })]); assert.match((await row(id)).convertBlock, /이미 법인 관리인 대역과/);
   } finally { V.removeEdgeVcDefault('edge-x'); }
+});
+
+test('양쪽 0대 — 중앙이 지금의 주소로 0대를 확인했을 때만 전환한다(옛 주소의 0대는 아니다)', async () => {
+  const id = range({ ranges: ['10.94.99.0/24'] }); const zero = () => S.recordScanRangeRun(id, { scanned: 254, found: 0, authFailed: 0, unreachable: 0, forUpdatedAt: S.getScanRangeRaw(id).updatedAt }); zero();
+  S.saveScanRanges({ id, datacenterId: 'dc-pl', ranges: [NET], username: 'root', password: 'p2' }); RI.setCollectorServers('edge-pl', '', []); await report('edge-pl', [item(U(1), { last: ok({ found: 0 }) })]);
+  assert.match((await row(id)).convertBlock, /양쪽 모두 서버가 0대.*한 번 스캔/); zero(); const r = await row(id); assert.equal(r.convertible, true, r.convertBlock);
 });
 
 test('이력 — 전력은 서비스 태그로 옛 열쇠의 전환 전 값을 잇고, 같은 버킷은 지금 값이 이긴다 · 전환 뒤 옛 id 의 값은 붙이지 않는다', async () => {
@@ -244,7 +254,7 @@ test('옛 배정 — 새 배정 · 수정 · 가져오기는 410 이고 남은 �
   assert.equal((await pull()).body.password, 'asg-pw');
   assert.equal((await fold({ dryRun: true }, 'demo')).status, 403); assert.equal((await fold({ dryRun: true }, 'scoped')).status, 403); assert.equal((await fold({})).status, 400);
   const r = await fold({ agents: ['EDGE-PL'] }); assert.equal(r.body.moved.length, 1, JSON.stringify(r.body));
-  assert.equal((await fold({ agents: ['edge-pl'] })).body.skipped[0].reason, '이미 없는 배정입니다.');
+  assert.deepEqual((await fold({ agents: ['Edge-PL'] })).body.skipped, [{ agent: 'Edge-PL', reason: '이미 없는 배정입니다.' }]);
   assert.deepEqual((await pull()).body, { ok: true, assigned: false }); assert.equal(A.listAssignments().length, 0); assert.doesNotMatch(fs.readFileSync(file('agent-assignments.json'), 'utf8'), /asg-pw/);
   const e = S.listScanRanges(); assert.equal(e.length, 1); const raw = S.getScanRangeRaw(e[0].id);
   assert.deepEqual([raw.agent, raw.datacenterId, raw.dispatch, raw.mode, raw.enabled, raw.username, raw.password, raw.ranges], ['edge-pl', 'dc-pl', 'poll', 'merge', true, 'root', 'asg-pw', ['10.96.1.0/24', '10.96.2.1-10.96.2.9']]);

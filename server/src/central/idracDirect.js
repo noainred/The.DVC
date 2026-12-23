@@ -8,7 +8,7 @@
  *  하나씩 등록한 서버(대역 스캔이 아닌 등록)는 건드리지 않고 수로 알린다.
  */
 import { createHash } from 'node:crypto';
-import { scanRangesLoadError, scanRangesWriteRefusal, listScanRanges, getScanRangeRaw, updateScanRangeEntries } from '../idrac/scanRanges.js';
+import { scanRangesLoadError, scanRangesWriteRefusal, listScanRanges, getScanRangeRaw, updateScanRangeEntries, scannedAsIs } from '../idrac/scanRanges.js';
 import { loadRegistryShared, registryLoadError, registryFileRefusal, removeServersBatch } from '../idrac/registry.js';
 import { getInventory } from '../idrac/invCache.js';
 import { scanCoverage } from '../idrac/iprange.js';
@@ -67,7 +67,7 @@ export function matchByTag(c, e) {
 /** 수 판정(순수) — 통과면 ''. empty = 중앙 마지막 스캔이 '서버 없음' 을 온전히 확인했다 · found = 엣지 스캔이 찾은 수. */
 export function countBlock(m, { empty = false, found = null, hasAccount = true } = {}) {
   if ((m.central === 0) !== (m.edge === 0)) return `서버 수가 한쪽만 0 입니다(중앙 ${m.central}대 · 엣지 ${m.edge}대).${m.central === 0 && !hasAccount ? ' 중앙이 이 대역을 스캔하지 않을 것이면 이 중앙 항목을 지우세요 — 엣지의 대역이 다음 보고 때 법인 관리(법인이 정해져 있지 않으면 승인 대기)로 올라옵니다.' : ''}`;
-  if (m.central === 0) return empty && found === 0 ? '' : '양쪽 모두 서버가 0대입니다 — 중앙과 엣지 스캔이 모두 정상으로 0대일 때만 전환합니다.';
+  if (m.central === 0) return empty && found === 0 ? '' : '양쪽 모두 서버가 0대입니다 — 중앙과 엣지 스캔이 모두 정상으로 0대일 때만 전환합니다. 중앙에서 이 대역을 지금의 주소 · 계정으로 한 번 스캔한 뒤 다시 보세요.';
   if (!m.both) return '서비스 태그가 같은 서버가 하나도 없습니다 — 같은 망인지 확인하세요.';
   if (!m.collected) return '엣지가 이 서버들을 아직 수집하지 않았습니다(발견만 됨) — 수집이 한 번 끝난 뒤 전환하세요.';
   return '';
@@ -87,7 +87,7 @@ function checkRow(r, entry, registry, now, live) {
   const edge = got.servers.filter((s) => s.scanRangeId === r.direct.rangeId).map((s) => ({ tag: s.serviceTag || s.inv?.system?.serviceTag || '', name: s.name || s.id, ok: !!(s.inv || s.sensors) }));
   const m = matchByTag(central, edge);
   const dropped = collectorServersDropped(col.id) || 0;   // 상한 · 형식으로 받지 못한 서버 — '엣지에 없음' 으로 단정하지 않게 수를 함께 준다
-  return { counts: { ...base, ...m, ...(dropped ? { edgeDropped: dropped } : {}) }, block: r.direct.block || countBlock(m, { empty: knownEmpty(entry.lastRun), found: r.direct.found, hasAccount: accountsOf(entry) > 0 }), scoped };
+  return { counts: { ...base, ...m, ...(dropped ? { edgeDropped: dropped } : {}) }, block: r.direct.block || countBlock(m, { empty: scannedAsIs(entry) && knownEmpty(entry.lastRun), found: r.direct.found, hasAccount: accountsOf(entry) > 0 }), scoped };
 }
 
 /** 대조 행에 절차 나의 수 대조를 붙인다(행을 고친다). 등록부를 못 읽었으면 '모름' 으로 막는다. */

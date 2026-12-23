@@ -22,13 +22,16 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 96회차 ⓑ:
 import { scanForIdracs, scanPartialReasons } from './scan.js';
 import { registerScanned, hasHpeInScanReplaceScope } from './registry.js';
 import { pollNow } from './poller.js';
-import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady, scanRangesLoadError } from './scanRanges.js';
+import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady, scanRangesLoadError, sameScanTarget } from './scanRanges.js';
 import { appendIdracScanLog } from './scanLog.js';
 import { enqueueIdracScan, cancelPendingIdracScanJobs } from '../central/idracScanJobs.js';
 import { pushIdracScan, iloEdgeGate, edgeVersionOf, collectorAmbiguityReason } from '../central/idracScanPush.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { makeScanAuthPolicy } from './scanAuth.js';
 import { scanStarted, scanFinished, registerScanResumer, journalFor } from '../util/scanJournal.js';
+
+/** 이 판(raw)으로 돈 스캔을 어느 판에 적을까 — 도는 사이 이름만 고쳤으면(대상 · 계정이 그대로) 지금 판, 아니면 시작할 때의 판. */
+export function scannedVersion(raw) { const now = getScanRangeRaw(raw.id); return (sameScanTarget(raw, now) ? now : raw).updatedAt ?? null; }
 
 const JKIND = 'idrac-scan';
 
@@ -294,7 +297,7 @@ export async function runIdracScanOnce(opts = {}) {
               ...(r.modeDowngraded ? { modeDowngraded: true, modeDowngradedReason: r.modeDowngradedReason || '' } : {}),
             }),
             ...(r.iloNote ? { iloNote: r.iloNote } : {}),
-            ...(!r.delegated && raw ? { forUpdatedAt: raw.updatedAt ?? null } : {}),   // v3.128: 어느 판의 대역 · 계정으로 돈 스캔인가(그 뒤 고쳤으면 '지금 것의 스캔' 이 아니다)
+            ...(!r.delegated && raw ? { forUpdatedAt: scannedVersion(raw) } : {}),   // v3.128: 어느 판의 대역 · 계정으로 돈 스캔인가(그 뒤 고쳤으면 '지금 것의 스캔' 이 아니다)
             ...(handedReq && !r.delegated ? { handedReq } : {}),   // v3.125(엣지): 이 넘겨주기를 저장한 뒤의 계정 · 대역으로 돈 스캔
             delegated: !!r.delegated, agent: r.agent || null, error: r.error || r.registerError || null,
             ...(r.delegated ? { reqId: r.reqId || '', dispatch: r.dispatch || e.dispatch || 'poll', dispatchedAt: Date.now(), pending: true } : {}),

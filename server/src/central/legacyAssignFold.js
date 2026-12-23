@@ -54,9 +54,9 @@ export function planFold(picks = {}) {
 export function foldAssignments(agents, picks = {}, { now = Date.now() } = {}) {
   const p = planFold(picks); if (!p.ok) return p;
   const refusal = assignmentsWriteRefusal() || scanRangesWriteRefusal(); if (refusal) return { ok: false, code: 'write-failed', reason: refusal.reason };
-  const want = new Set(agents.map(lc)); const raw = new Map(loadAssignments().map((a) => [lc(a.agent), a]));
+  const want = new Map(agents.map((a) => [lc(a), String(a)])); const raw = new Map(loadAssignments().map((a) => [lc(a.agent), a]));
   const due = p.rows.filter((r) => want.has(lc(r.agent))); const skipped = due.filter((r) => r.block).map((r) => ({ agent: r.agent, reason: r.block }));
-  for (const a of want) if (!raw.has(a)) skipped.push({ agent: a, reason: '이미 없는 배정입니다.' });
+  for (const [k, a] of want) if (!raw.has(k)) skipped.push({ agent: a, reason: '이미 없는 배정입니다.' });
   const work = due.filter((r) => !r.block);
   if (!work.length) return { ok: true, moved: [], skipped };
   const err = updateScanRangeEntries((entries) => {

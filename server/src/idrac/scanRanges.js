@@ -231,6 +231,11 @@ export function scanRangesForDatacenter(datacenterId) {
 
 /** 대역 · 계정이 그대로인 저장 — 판(updatedAt)은 올리되 '지금 것으로 돈 스캔' 표지(lastRun.forUpdatedAt)는 따라 올린다(v3.128). */
 const bump = (e, at = Date.now()) => ({ updatedAt: at, lastRun: e.lastRun && scannedAsIs(e) ? { ...e.lastRun, forUpdatedAt: at } : e.lastRun || null });
+/** 두 판의 스캔 대상(주소 · 스캔 주체 · 계정)이 같은가 — 값은 비교에만 쓰고 저장하지 않는다. */
+export function sameScanTarget(a, b) {
+  const pick = (e) => { const i = normIlo(e.ilo); return JSON.stringify([rangeKey(e.ranges), e.agent || '', e.username || '', e.password || '', i.username, i.password]); };
+  return !!a && !!b && pick(a) === pick(b);
+}
 /** 마지막 스캔이 지금 저장된 대역 · 계정으로 돈 것인가. 어느 판인지 적히지 않은 기록(옛 판)은 아니다. */
 export const scannedAsIs = (e) => !!e?.lastRun && e.lastRun.forUpdatedAt === (e.updatedAt ?? null);
 
@@ -326,8 +331,7 @@ export function saveScanRanges(body = {}) {
     next.ilo = { ...next.ilo, password: '' };
     droppedSecrets.push('iloPassword');
   }
-  const pick = (e) => { const i = normIlo(e.ilo); return JSON.stringify([rangeKey(e.ranges), e.agent || '', e.username || '', e.password || '', i.username, i.password]); };
-  if (existed && pick(cur) === pick(next)) next.lastRun = bump(cur, next.updatedAt).lastRun;
+  if (existed && sameScanTarget(cur, next)) next.lastRun = bump(cur, next.updatedAt).lastRun;
   else if (next.lastRun?.forUpdatedAt !== undefined) { const { forUpdatedAt: _f, ...run } = next.lastRun; next.lastRun = run; }   // 같은 1ms 안의 저장이어도 옛 대역 · 계정의 스캔이 '지금 것' 으로 남지 않게
   const prevEntries = data.entries;
   data.entries = { ...data.entries, [id]: next };

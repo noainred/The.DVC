@@ -452,7 +452,7 @@ adminRouter.post('/idrac-edge-ranges/convert', adminOnly, fleetOnly, (req, res) 
   const r = convertAny(b.ids, { dryRun: b.dryRun === true, expect, seen: b.seen && typeof b.seen === 'object' && !Array.isArray(b.seen) ? b.seen : null, by: req.user?.username || '' });
   const direct = (r.partial || r.started || []).filter((x) => x.kind === 'direct');   // partial = 대역은 바뀌었는데 서버를 지우지 못했고 되돌리지도 못했다 — 바뀐 사실은 남긴다
   if (direct.length) resetRangeOwner();
-  for (const p of direct) logAudit({ user: req.user?.username, action: '중앙 직접 iDRAC 대역 법인 관리로 전환', target: p.name, detail: `담당 엣지 ${p.agent}(${p.edgeVersion || '판 모름'}) · 서버 중앙 ${p.counts.central}대 · 엣지 ${p.counts.edge}대 · 양쪽 ${p.counts.both}대 · 지운 비밀번호 대역 ${p.passwords}개 · 서버별 ${p.serverAccounts}개`, ip: req.ip || '', ...(r.ok ? {} : { result: 'fail' }),
+  for (const p of direct) logAudit({ user: req.user?.username, action: '중앙 직접 iDRAC 대역 법인 관리로 전환', target: p.name, detail: `담당 엣지 ${p.agent}(${p.edgeVersion || '판 모름'}) · 서버 중앙 ${p.counts.central}대 · 엣지 ${p.counts.edge}대 · 양쪽 ${p.counts.both}대 · 지운 비밀번호 대역 ${p.passwords}개 · ${r.ok ? `서버별 ${p.serverAccounts}개` : `지우지 못한 서버별 비밀번호 ${p.serverAccounts}개(중앙 등록부에 남아 있음)`}`, ip: req.ip || '', ...(r.ok ? {} : { result: 'fail' }),
     ...auditChangeFields({ 관리: '중앙(직접 스캔)' }, { 관리: `법인(${p.agent})` }) });
   if (!r.ok) { const { partial: _p, ...out } = r; return res.status(corpStatus(r)).json(out); }
   for (const p of r.started.filter((x) => x.kind !== 'direct')) logAudit({ user: req.user?.username, action: 'iDRAC 대역 법인 관리로 전환 시작', target: p.name, detail: `담당 엣지 ${p.agent}(${p.edgeVersion || '판 모름'}) · 넘겨줄 계정 ${p.accounts}개 · 확인 뒤 지울 중앙 비밀번호 ${p.passwords}개`, ip: req.ip || '', ...auditChangeFields({ 넘겨주기: '없음' }, { 넘겨주기: '대기' }) });

@@ -25,18 +25,20 @@ export default function AgentScans() {
   // v2.977(전체 점검): 403 · 404 는 다시 물어도 같다 — 폴링을 멈추고 오류 객체를 넘겨 ErrorBox 가 권한 안내로 그리게 한다.
   const pollRef = React.useRef(null);
   const seq = React.useRef(0);
+  const busyLoad = React.useRef(0);   // 기다리는 조회 수 — 주기 조회는 앞 응답이 오기 전에 겹치지 않는다(느린 회선에서 모든 응답이 버려지지 않게)
   const load = async () => {
+    busyLoad.current += 1;
     const my = ++seq.current;   // 늦게 온 이전 응답은 버린다(옮긴 배정이 다시 보이지 않게)
     try { const d = await fetchJson('/admin/assignments'); if (my === seq.current) { setData(d); setError(null); } }
     catch (e) {
       if (my !== seq.current) return;
       setError(e);
       if ((e?.status === 403 || e?.status === 404) && pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-    }
+    } finally { busyLoad.current -= 1; }
   };
   useEffect(() => {
     load();
-    pollRef.current = setInterval(load, 15_000);
+    pollRef.current = setInterval(() => { if (!busyLoad.current) load(); }, 15_000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); pollRef.current = null; };
   }, []);
 
