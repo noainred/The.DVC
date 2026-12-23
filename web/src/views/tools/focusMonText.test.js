@@ -452,6 +452,18 @@ describe('설치 명령', { timeout: 180_000 }, () => {
         } finally { x.done(); }
       }
     }
+    // 기본 로케일이 UTF-8 인 libc 흉내 — 빈 환경만으로는 바이트 읽기가 되지 않는 서버가 있다(musl 은 LC_ALL · LC_* · LANG 이 모두 없으면 C.UTF-8 로 본다 — 소스 판독 · 돌려 보지 않음. glibc 는 C).
+    //   그래서 env 가 LC_ALL=C 를 **넣는다**: `env -i` 줄에서 LC_ALL=C 를 뺀 변이(V3)가 glibc 에서는 모든 시험을 지나갔다 → sed · grep 을 ‘LC_ALL 이 없으면 C.UTF-8’ 로 감싸서 고정한다
+    for (const [before, notes, added] of cases) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        for (const tool of ['sed', 'grep']) fs.writeFileSync(path.join(x.sb, 'bin', tool), `#!/bin/sh\n[ -n "$LC_ALL" ] || { LC_ALL=C.UTF-8; export LC_ALL; }\nPATH=\${PATH#*:} exec ${tool} "$@"\n`, { mode: 0o755 });
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops', { env: { LC_ALL: undefined, LANG: undefined, LC_CTYPE: undefined } });
+        expect(r.code, r.out).toBe(0); expect(r.lines, `기본 로케일 UTF-8 흉내 ${before.toString('latin1')}`).toEqual([...notes, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops')).equals(Buffer.concat([before, Buffer.from(added)]))).toBe(true);
+      } finally { x.done(); }
+    }
   });
 
   it.runIf(posix)('실제 실행 — 판정은 **빈 환경**에서 돈다: root 셸의 GREP_OPTIONS 가 안쪽 grep 에 닿지 않는다(반증 6-2 — grep 2.20 이하 = RHEL 7 에서 --color=always · -n 은 과한 FAIL, -v 는 갈래가 뒤집히고, -m 0 은 같은 줄을 또 넣었다)', () => {
