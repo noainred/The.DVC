@@ -14,6 +14,7 @@ import { isGuestLoginFault, validateGuestCreds, startGuestScript, guestProcessSt
 import { classifyLoginError } from './classify.js';
 import { probeScript, parseProbe, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
 import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, WIN_ACCOUNT_RE } from './windows.js';
+import { heldOf } from './acctHold.js';
 
 /** 기다리되 신호가 오면 바로 깬다(장비당 시한 — 남은 주기를 채우지 않는다). */
 const sleep = (ms, signal) => new Promise((r) => {
@@ -96,6 +97,10 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     const isWindows = t.family === 'windows';
     if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error' };
     if (signal?.aborted) return { login: 'timeout' };
+    // 17회차(사용자 결정 P-1 — acctHold.js): 로그인(ValidateCredentialsInGuest) 전에 OS 보안 게스트 계정 장부가 이 계정 키 · 이 vCenter 를 막았는지 본다 — 막혔으면 보내지 않는다.
+    //   열린 뒤의 호출(시작 · 진행 확인 · 읽기 · 지우기)은 방금 이 VM 이 받아들인 같은 계정이라 다시 보지 않는다(변경 도중에 끊지 않는다).
+    const held = heldOf(account, password, { vcId: t.vcenterId });
+    if (held) return { login: 'held', held };
     const credsRef = { creds: { username: account, password } };
     let c; let managers = null;
     try {
@@ -154,6 +159,7 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
      */
     async validate(t, account, password, { signal } = {}) {
       if (signal?.aborted) return 'timeout';
+      if (heldOf(account, password, { vcId: t.vcenterId })) return 'held';   // 17회차 P-1 — 장부가 막은 계정 키에는 확인도 보내지 않는다
       try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }); return 'ok'; }
       catch (e) { if (signal?.aborted) return 'timeout'; const k = classifyLoginError(e, guestErrorKinds); return k === 'reject' ? 'unknown' : k; }   // 시한에 끊긴 확인은 거부가 아니다
     },

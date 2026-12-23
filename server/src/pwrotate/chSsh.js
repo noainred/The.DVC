@@ -5,6 +5,7 @@
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
 import { classifyLoginError } from './classify.js';
 import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
+import { heldOf } from './acctHold.js';
 
 const READY_MS = 15_000;
 export const sshErrorKinds = Object.freeze({ isAuth: isSshAuthError, isHostKey: isSshHostKeyError });
@@ -22,6 +23,10 @@ function holdSsh(creds, _withSsh = withSsh) {
 export function createSshChannel({ _withSsh = withSsh } = {}) {
   const open = async (t, account, password, { signal } = {}) => {
     if (!ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
+    // 17회차(사용자 결정 P-1 — acctHold.js): 접속 전에 OS 보안 게스트 계정 장부가 이 계정 키를 막았는지 본다(계정 단위만 — 물리 서버의 vcenterId 는 법인 표시라
+    //   장부의 vCenter 멈춤(그 vCenter 의 VM 들이 거부)을 대지 않는다). 막혔으면 접속하지 않는다. 검증(validate)도 이 열기를 지난다.
+    const hold = heldOf(account, password);
+    if (hold) return { login: 'held', held: hold };
     let held;
     try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true }, _withSsh); }
     catch (e) { return { login: classifyLoginError(e, sshErrorKinds) }; }

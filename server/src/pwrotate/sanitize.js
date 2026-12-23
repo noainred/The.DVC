@@ -6,6 +6,7 @@
  *  · 계정 이름은 형식 검사 · 지문은 정해진 글자만. 값(비밀번호)이 들어올 자리는 없다 — 모르는 필드는 통째로 버린다.
  */
 import { STATES, REASONS, LOGIN, ESCALATIONS, SURVEY_CLASS } from './classify.js';
+import { cleanHeld } from './acctHold.js';
 
 const ACCT = /^(su:)?[A-Za-z0-9._@-]{1,40}$/;
 const FP = /^[A-Za-z0-9_-]{8,64}$/;   // ledger.fingerprint 의 모양(base64url 22자)
@@ -53,16 +54,20 @@ export function sanitizeResults(mode, results, keys) {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
       // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부만. 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && (r.via.login === 'ok' || r.via.login === 'reject') ? { account: r.via.account, login: r.via.login } : null;
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ms });
+      // 17회차 P-1: 장부가 막아 보내지 않은 열기의 갈래(아는 갈래 · 시각 수만 — 메모는 중앙이 고정 문구로 만든다)
+      const held = cleanHeld(r.held);
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ...(held ? { held } : {}), ms });
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');
     // 모르는 상태: 점검이면 '닿지 못함'(미변경이 분명), 변경이면 '변경 보냄 · 결과 모름'(바뀌었을 수 있다고 본다)
     const state = oneOf(r.state, allowed, mode === 'precheck' ? 'unreachable' : 'sent');
     const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null })) : [];
+    const held = cleanHeld(r.held);
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
+      ...(held ? { held } : {}),
     });
   }
   return out;

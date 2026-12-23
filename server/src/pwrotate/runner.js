@@ -22,6 +22,7 @@ import { planPasswords, ISSUE_TEXT } from './policy.js';
 import { ATTENTION, TERMINAL, REASONS } from './classify.js';
 import { inWindow, tzOfCorp } from './settings.js';
 import { syncStored } from './credsync.js';
+import { HELD_REASON, heldNote } from './acctHold.js';
 import * as L from './ledger.js';
 import { pruneTick } from './prune.js';
 import { poolRun } from '../util/pool.js';
@@ -293,6 +294,9 @@ async function applyChange(op, t, input, res, { edge, memo = '', hint = '' }) {
     for (const a of lockedSkip) { await L.unmarkSent(op.id, t.key, a); await L.dropPlan(op.id, t.key, a, 'unchanged'); }
     if (lockedSkip.length) notes.push(`잠긴 계정은 바꾸지 않음(${lockedSkip.slice(0, 5).join(', ')})`);
   }
+  // 17회차 P-1: 게스트 계정 장부가 막아 로그인을 보내지 않은 서버 — 사유(acct-held)에 더해 갈래 · 풀리는 시각을 메모로(고정 문구 · 값 없음 — 엣지 결과도 정제된 갈래로 중앙이 만든다)
+  const hn = res.reason === HELD_REASON || (Array.isArray(res.accounts) && res.accounts.some((a) => a?.reason === HELD_REASON)) ? heldNote(res.held) : '';
+  if (hn) notes.unshift(hn);
   if (memo) notes.unshift(memo);
   if (hint) notes.unshift(hint);   // '다른 통로에서 이미 변경됨'(메모만 — 상태 · 사유 · 원장은 그대로). 결과를 적을 때마다 표지를 새로 쓴다(조건이 풀렸으면 거둔다)
   db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ?, hint = ? WHERE op_id = ? AND key = ?',
@@ -320,6 +324,8 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
     // 재검증(9번) — 원장의 현재 값으로 다시 들어가 본다. 거부가 분명하면 '확인 필요'(누군가 · 무언가 값을 덮어썼다). 원장은 건드리지 않는다.
     if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었을 수 있습니다', op.id, t.key);
     else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`, op.id, t.key);
+    // 17회차 P-1: 게스트 계정 장부가 막아 재검증 로그인을 보내지 않았다 — 상태는 그대로(통과도 거부도 아니다) · 메모만(통과 메모와 같은 자리)
+    else if (res.accounts?.some?.((a) => a?.login === 'held')) db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 보류 ${new Date().toISOString().slice(0, 16)}Z — ${heldNote(res.held) || REASONS[HELD_REASON]}`.slice(0, 300), op.id, t.key);
     // 거부된 계정은 원장에 '재검증 거부' 표지를 남긴다 — 같은 작전의 다음 회차가 이 서버를 끝난 서버로 건너뛰지 않게(반증 v3.94-7). 통과한 계정은 표지를 지운다.
     for (const a of Array.isArray(res.accounts) ? res.accounts : []) {
       if (typeof a?.account !== 'string') continue;
@@ -354,11 +360,16 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
   //   4차 L3: 문구는 사유의 라벨(`classify.REASONS`) 하나다 — 대상 메모에 같은 글을 또 싣지 않는다(화면에 두 번 보였다). 덮기 전 사유는 `reason_prev` 에 두었다가
   //   그 사정이 풀린 검증(경유를 넣었다)에서 되돌린다(예전에는 빈 값이 됐다 — '엣지 회신 없음' 같은 원래 사유를 잃었다). 상태가 확정되면 그 사유가 이긴다. 상태는 건드리지 않는다.
   const waiting = input?.viaRejected === true && (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.state === 'verify-pending');
+  // 17회차 P-1: 게스트 계정 장부가 막아 **로그인을 보내지 않고** 남은 계정이 있다 — 같은 자리(사유 · reason_prev)에 `acct-held` 를 둔다(경유 거부가 먼저다).
+  //   사정이 풀린 검증(보냈다)에서 원래 사유로 되돌린다. 두 기다림 사유 사이를 오가도 reason_prev 는 처음 사유를 지킨다.
+  const heldWait = (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.login === 'held');
+  const waitCode = waiting ? VIA_REJECTED_REASON : heldWait ? HELD_REASON : '';
+  const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON;
   const row = db.get('SELECT state, reason, reason_prev FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
-  if (row && waiting && !state && (row.state === 'sent' || row.state === 'verify-pending')) {
-    if (row.reason !== VIA_REJECTED_REASON) db.run('UPDATE op_targets SET reason = ?, reason_prev = ? WHERE op_id = ? AND key = ?', VIA_REJECTED_REASON, row.reason || '', op.id, t.key);
-  } else if (row && (row.reason === VIA_REJECTED_REASON || row.reason_prev != null)) {
-    db.run('UPDATE op_targets SET reason = ?, reason_prev = NULL WHERE op_id = ? AND key = ?', row.reason === VIA_REJECTED_REASON ? (row.reason_prev || '') : row.reason, op.id, t.key);
+  if (row && waitCode && !state && (row.state === 'sent' || row.state === 'verify-pending')) {
+    if (row.reason !== waitCode) db.run('UPDATE op_targets SET reason = ?, reason_prev = ? WHERE op_id = ? AND key = ?', waitCode, isWait(row.reason) ? (row.reason_prev ?? '') : (row.reason || ''), op.id, t.key);
+  } else if (row && (isWait(row.reason) || row.reason_prev != null)) {
+    db.run('UPDATE op_targets SET reason = ?, reason_prev = NULL WHERE op_id = ? AND key = ?', isWait(row.reason) ? (row.reason_prev || '') : row.reason, op.id, t.key);
   }
 }
 
@@ -427,6 +438,7 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
  */
 export const VIA_REJECTED_REASON = 'via-rejected';
 if (!Object.hasOwn(REASONS, VIA_REJECTED_REASON)) throw new Error('pwrotate: via-rejected 사유가 등재되지 않았습니다');
+if (!Object.hasOwn(REASONS, HELD_REASON)) throw new Error('pwrotate: acct-held 사유가 등재되지 않았습니다');   // 17회차 P-1 — 엣지 회신 정제가 모르는 사유를 internal 로 바꾸지 않게
 
 /** 승인 뒤 '시작 안 함' 회신을 받은 대상의 메모(고정 문구 — 엣지가 보낸 문구는 싣지 않는다). */
 export const AFTER_GO_MEMO = '엣지가 시작 승인 뒤 시작 안 함을 알림 — 다음 변경 전에 검증';

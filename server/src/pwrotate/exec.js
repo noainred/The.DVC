@@ -100,8 +100,9 @@ export async function runBatch(batch, o = {}) {
       const ch = chs[t.channel];
       if (!ch) return { key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
       const sent = []; const attempts = [];
+      let r;
       try {
-        return await withDeadline(TARGET_MS[mode], async (signal) => {
+        r = await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
           if (mode === 'verify') return verifyTarget(ch, t, { signal: sig });
           return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
@@ -111,6 +112,28 @@ export async function runBatch(batch, o = {}) {
         if (mode === 'verify') return { key: t.key, state: 'verify-pending', accounts: [] };
         return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
       }
+      await forgetRotated(mode, t, r);   // 대상 시한 밖에서(정리는 결과를 늦추지 않게 짧다 — 메모리 · 설정 기억 한 번)
+      return r;
     });
   } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
+}
+
+/**
+ * 17회차(반증 R16-M2 ① — 메인 결정): 이 노드(중앙 · 법인 엣지)의 게스트 계정 장부에서, 값이 바뀐 것이 **검증된** VM 계정을 옛 키 확인 후보에서 뺀다
+ * (credsync.forgetRotatedVm — 그 VM 의 저장 계정 키 + 이 묶음이 가진 그 계정의 옛 후보 값). 저장 계정 자동 갱신이 꺼져 있어도 · 엣지에서도 닿게 여기서 한다.
+ * 결과 모름 · 검증 대기 · 확인 필요 · 되돌림은 보지 않는다(값이 바뀌었는지 모른다 — 맞는 후보를 버리지 않는다). 던지지 않는다 · 값은 이 메모리에서만.
+ */
+async function forgetRotated(mode, t, r) {
+  try {
+    if (mode === 'precheck' || !t || typeof t.key !== 'string' || !t.key.startsWith('vm:') || !r || !Array.isArray(r.accounts)) return;
+    for (const a of r.accounts) {
+      if (!a || a.state !== 'changed' || typeof a.account !== 'string') continue;
+      const nv = mode === 'change' ? t.plan?.[a.account] : (Array.isArray(t.verify) ? t.verify.find((x) => x && x.account === a.account)?.value : null);
+      if (typeof nv !== 'string' || !nv) continue;
+      const olds = [...(Array.isArray(t.tries) ? t.tries : []).filter((x) => x && x.account === a.account).map((x) => ({ username: x.account, password: x.value })),
+        ...(a.account === 'root' && Array.isArray(t.rootTries) ? t.rootTries.map((x) => ({ username: 'root', password: x?.value })) : [])];
+      const { forgetRotatedVm } = await import('./credsync.js');
+      await forgetRotatedVm(t, a.account, nv, { olds });
+    }
+  } catch { /* 장부 정리 실패는 결과에 영향 없음 */ }
 }

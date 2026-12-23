@@ -76,6 +76,9 @@ export const REASONS = Object.freeze({
   'edge-after-go': '법인 엣지가 시작 승인 뒤 시작하지 않았다고 알림 — 다음 변경 전에 검증하세요',   // v3.118 점검 한계11 — 승인이 나간 뒤라 '보내지 않음' 으로 단정하지 않는다
   // v3.118 3차 T3 — 검증의 경유(로그인) 값이 이 서버에서 거부된 적이 있어 인증을 보내지 않고 기다린다(고정 문구 · 주기 · 상한 숫자를 박지 않는다 · 자동으로 다시 넣지 않는다)
   'via-rejected': '로그인 계정의 값이 이 서버에서 거부되어 검증을 보내지 않고 기다림 — 그 계정의 값을 확인하세요 · 시도 창이 지난 뒤 검증을 누르면 한 번 다시 시도합니다',
+  // 17회차(사용자 결정 P-1 — acctHold.js): 게스트 작업 · SSH 로그온 전에 OS 보안 게스트 계정 장부가 그 계정(이름 · 값)을 끊었거나 식히는 중이면 보내지 않는다 —
+  //   시도가 아니다(시도 기록 · 거부 셈에 들지 않음 · '후보 불일치' 가 아니다). 숫자 · 백틱을 박지 않는다(풀리는 시각은 대상 메모에).
+  'acct-held': 'OS 보안 게스트 계정 장부가 그 계정(이름 · 값)을 계정 잠금 방지로 멈춘 동안이라 로그인을 보내지 않음 — 시도로 세지 않았습니다 · 그 멈춤이 풀린 뒤 다시 대기로 돌리거나 검증을 다시 돌리세요',
   'verify-reject': '새 값으로 인증 거부',
   'verify-unknown': '새 값을 확인하지 못함(맞는지 거부인지 가리지 못함) — 검증을 다시 돌리세요',   // v3.116 점검 C3: 예전에는 '접속 실패' 로 찍혔다
   'old-unknown': '이전 값을 몰라 되돌릴 수 없음',
@@ -87,8 +90,8 @@ export const REASONS = Object.freeze({
 });
 export const reasonText = (code) => REASONS[code] || '';
 
-/** 로그인 시도 결과(통로가 돌려주는 값). */
-export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
+/** 로그인 시도 결과(통로가 돌려주는 값). 'held' = 보내지 않음(게스트 계정 장부가 그 계정 키를 막음 — 시도가 아니다 · 17회차 P-1). */
+export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error', 'held']);
 
 /**
  * 통로 오류를 로그인 결과로 분류한다(순수 — 통로마다 판정 함수를 넘긴다).
@@ -113,8 +116,12 @@ export function verifyState(login) {
   return 'verify-pending';
 }
 
-/** 로그인 탐색이 끝난 뒤(한 번도 못 들어감) 상태. */
-export function discoveryState({ rejects = 0, last = '' } = {}) {
+/**
+ * 로그인 탐색이 끝난 뒤(한 번도 못 들어감) 상태.
+ * held = 장부가 막아 보내지 않은 후보 수(17회차 P-1) — 하나라도 있으면 '닿지 못함'(시도하지 않은 후보가 남았다 · 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다).
+ */
+export function discoveryState({ rejects = 0, last = '', held = 0 } = {}) {
+  if (held > 0) return 'unreachable';
   if (rejects > 0 && (last === 'reject' || last === 'budget' || last === 'no-candidate')) return 'mismatch';
   if (last === 'no-candidate' || last === 'budget') return 'mismatch';
   return 'unreachable';

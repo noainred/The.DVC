@@ -16,6 +16,7 @@
  *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
  */
 import { classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
+import { HELD_REASON } from './acctHold.js';
 
 const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
 const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', error: 'network' };
@@ -32,14 +33,19 @@ const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
 export async function runTarget(ch, t, mode, hooks = {}) {
   const t0 = Date.now();
   const attempts = Array.isArray(hooks.attempts) ? hooks.attempts : [];   // 부르는 쪽이 배열을 주면 시한으로 끊겨도 그때까지의 시도가 남는다(시도 예산)
-  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra });
+  // 17회차(사용자 결정 P-1): 게스트 계정 장부가 막아 보내지 않은 로그인의 갈래(통로 open 이 돌려준 { why, until } — 처음 것). 결과에 싣는다(값 없음 · 메모용).
+  //   그 막힘이 결과를 정했을 때만 싣는다(사유 acct-held — 다른 후보로 들어가 바꿨으면 싣지 않는다).
+  let heldInfo = null;
+  const noteHeld = (r) => { if (!heldInfo && r?.held && typeof r.held === 'object') heldInfo = { why: r.held.why, until: r.held.until ?? null }; };
+  const heldDecided = (reason, extra) => reason === HELD_REASON || (Array.isArray(extra?.accounts) && extra.accounts.some((a) => a?.reason === HELD_REASON));
+  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra, ...(heldInfo && heldDecided(reason, extra) ? { held: heldInfo } : {}) });
   const signal = hooks.signal;
   const gone = () => signal?.aborted === true;
   // 시한에 걸려 '판정 못 함' 으로 끝난 걸음 — 보내기 전이다(미변경). '내부 오류 · 제외' 로 적지 않는다.
   const cut = (extra = {}) => out('unreachable', 'timeout', extra);
 
   // 1) 기존 값 찾기
-  let session = null; let login = null; let rejects = 0; let last = t.tries?.length ? '' : 'no-candidate';
+  let session = null; let login = null; let rejects = 0; let held = 0; let last = t.tries?.length ? '' : 'no-candidate';
   for (const tr of t.tries || []) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
     let r;
@@ -48,9 +54,12 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     last = r.login;
     if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
     if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
+    // 17회차 P-1: 장부가 그 계정 키를 막아 보내지 않았다 — 시도가 아니다(시도 기록 · 거부 셈에 넣지 않는다). 다른 키(다른 후보 값 · 다른 계정)는 이어서 넣는다.
+    if (r.login === 'held') { held += 1; noteHeld(r); continue; }
     if (STOP.has(r.login)) return out('unreachable', STOP_REASON[r.login] || 'network', { survey: { login: r.login } });
   }
-  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
+  // 보내지 않은 후보가 남았다(held) — 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다(닿지 못함 · 사유 acct-held — 다시 대기로 돌릴 수 있다)
+  if (!session) return out(discoveryState({ rejects, last, held }), held ? HELD_REASON : t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects && !held ? 'reject' : 'unknown' } });
 
   try {
     if (gone()) return cut({ survey: { login: 'timeout' } });
@@ -143,7 +152,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       let v; let how = '';
       try {
         if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
-        else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (r.session) { await r.session.close?.().catch?.(() => {}); } }
+        else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
         else if (t.family === 'linux' && probe.shells?.[a] === 'nologin' && typeof session.verifyHash === 'function') {
           // 로그인할 수 없는 계정(nologin · false 셸) — su 는 맞는 값이어도 실패한다(인증 뒤 셸이 곧바로 끝난다). 값은 shadow 해시 대조로 확인하고(root 권한 ·
           //   값은 표준 입력), 대조 도구가 없으면 '변경 명령 성공 + 이 명령이 해시를 바꿈' 을 근거로 삼는다 — 어느 쪽인지 사유에 남긴다(로그인 확인이 아니다).
@@ -157,7 +166,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
-      let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : STOP_REASON[v] || 'network') : how;
+      let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : v === 'held' ? HELD_REASON : STOP_REASON[v] || 'network') : how;
       // 변경 결과를 모르는데 확인도 시한에 끊겼다 — '변경함 · 검증 대기' 라고 하지 않는다(변경 보냄 · 결과 모름 — exec.js 의 시한 처리와 같은 답)
       if (ch1.unknown && gone()) { unsure = { account: a, reason: 'timeout' }; break; }
       if (state === 'changed') { if (self) { loginPw = newValue; session.rekey?.(newValue); } if (a === 'root' && rootPw) rootPw = newValue; }
@@ -205,6 +214,8 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const t0 = Date.now();
   const signal = hooks.signal;
   const accounts = [];
+  let heldInfo = null;   // 17회차 P-1: 장부가 막아 보내지 않은 열기의 갈래(처음 것 — 메모용 · 값 없음)
+  const noteHeld = (r) => { if (!heldInfo && r?.login === 'held' && r.held && typeof r.held === 'object') heldInfo = { why: r.held.why, until: r.held.until ?? null }; };
   const gone = () => signal?.aborted === true;
   const openIsAuth = ch?.openIsAuth !== false;
   const viaBlocked = t.viaRejected === true;   // 경유 값이 이 서버에서 이미 거부됐다(부르는 쪽 판정) — 경유가 필요한 계정에는 인증을 보내지 않는다
@@ -213,6 +224,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const viaSession = async () => {
     if (via) return via;
     const r = t.via ? await ch.open(t, t.via.account, t.via.value, { signal }) : { login: 'error' };
+    noteHeld(r);
     via = r; return r;
   };
   /**
@@ -251,6 +263,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
           //   vCenter 에 '호스트 연결됨' 만 묻고 '변경됨' 을 확정했다). 그 계정으로 직접 로그인하는 길(validate)만 쓰고, 못 하면 '검증 대기' 로 남는다.
           const r = v.direct && openIsAuth ? await ch.open(t, v.account, v.value, { signal }) : { login: await ch.validate(t, v.account, v.value, { signal }) };
           if (r.session) await r.session.close?.();
+          noteHeld(r);
           login = r.login;
         } else {
           const s = await viaSession();
@@ -262,7 +275,8 @@ export async function verifyTarget(ch, t, hooks = {}) {
         }
       } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
       if (gone() && login !== 'ok') login = 'timeout';   // 시한에 끊긴 확인은 판정이 아니다
-      if (login === 'unknown' || !['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error'].includes(login)) login = 'error';
+      // 'held'(17회차 P-1 — 장부가 막아 보내지 않음)는 그대로 둔다: 검증 대기이고, 부르는 쪽이 사유(acct-held)를 남긴다. 시도가 아니라 다음 계정은 이어서 본다(STOP 아님).
+      if (login === 'unknown' || !['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error', 'held'].includes(login)) login = 'error';
       accounts.push({ account: v.account, login, state: verifyState(login) });
       if (STOP.has(login) && login !== 'error') break;   // 닿지 못하면 나머지 계정도 넣지 않는다
     }
@@ -271,5 +285,6 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const state = states.includes('check') ? 'check' : states.includes('verify-pending') || accounts.length < (t.verify || []).length ? 'verify-pending' : 'changed';
   // 경유 열기의 인증 결과(맞음 · 거부만 — 값 없음): 부르는 쪽이 시도 기록에 남긴다(v3.118 2차 S4 — 예전에는 경유의 거부가 어디에도 남지 않아 같은 거부를 되풀이했다)
   const viaOut = t.via && via && (via.login === 'ok' || via.login === 'reject') ? { via: { account: t.via.account, login: via.login } } : {};
-  return { key: t.key, state, accounts, ...viaOut, ms: Date.now() - t0 };
+  const heldOut = accounts.some((a) => a.login === 'held') ? { held: heldInfo || { why: null, until: null } } : {};
+  return { key: t.key, state, accounts, ...viaOut, ...heldOut, ms: Date.now() - t0 };
 }
