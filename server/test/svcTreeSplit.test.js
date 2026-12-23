@@ -24,9 +24,9 @@ const stReg = await import('../src/storage/registry.js');
 const sanReg = await import('../src/sanswitch/registry.js');
 const cvpReg = await import('../src/cvp/registry.js');
 const { actualBackup } = await import('../src/svctree/backup.js');
-const { emptyStat, addVm } = await import('../src/svctree/build.js');
+const { emptyStat, mergeStat, addVm } = await import('../src/svctree/build.js'); const { vmScope } = await import('../src/veeam/backupStatus.js');
 const { svcId } = await import('../src/svctree/services.js');
-const { deviceRow } = await import('../src/svctree/view.js');
+const { deviceRow, packStat } = await import('../src/svctree/view.js');
 
 const routes = new Map();
 R.registerSvcTree({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h) });
@@ -84,6 +84,18 @@ test('VM 백업 합계 — 됨 + 모름 + 이어지지 않음 + 안 됨 = VM · 
   for (const [bk, on] of [[{ v: true, b: false }, true], [{ v: true, b: true }, true], [{ v: undefined, b: true }, false], [{ v: null, b: false }, true], [{ v: false, b: null }, true], [{ v: undefined, b: undefined }, true], [{ v: false, b: false }, false], [{ v: true, b: null }, true]]) addVm(s, d(bk, on));
   const a = s.a; assert.deepEqual([a.n, a.kOk, a.kV, a.kB, a.kBoth, a.kU, a.kNone], [8, 4, 3, 2, 1, 2, 1]); assert.equal(a.n - a.kOk - a.kU - a.kNone, 1, '안 됨 — 확인된 한 대뿐');
   assert.deepEqual([s.f.n, s.f.kOk, s.f.kB], [2, 1, 1]);
+});
+test('VM 백업 합계 — 템플릿 · vCLS 는 세지 않는다: 분모가 Backup › Summary 와 같고, 백업된 템플릿도 어느 수에 들지 않으며, 합친 줄 · 꺼진 VM 의 몫도 같다', async () => {
+  const s = emptyStat(); const d = (bk, sys, on = true) => ({ kind: 'vm', on, off: !on, bk, sys });
+  for (const [bk, sys, on] of [[{ v: true, b: true }, true, false], [{ v: null }, true, true], [{}, true, true], [{ v: false }, true, false], [{ v: true }, false, true], [{ v: false }, false, false]]) addVm(s, d(bk, sys, on));
+  assert.deepEqual(packStat(s, new Set()).k, [1, 1, 0, 0, 0, 0, 4]); assert.deepEqual(packStat(s, new Set()).ko, [0, 0, 0, 0, 0, 0, 2]); assert.equal(s.a.n, 6, 'VM 수에는 그대로 센다(결정 14)');
+  const sum = mergeStat(mergeStat(emptyStat(), s), s); assert.deepEqual([sum.a.kSys, sum.f.kSys, sum.a.kOk], [8, 4, 2]);
+  const odd = [vm('vc-a', 1, 'g2'), vm('vc-a', 2, 'g2', { template: true, powerState: 'POWERED_OFF' }), vm('vc-a', 3, 'g2', { name: 'vCLS-4c4c4544-0001' }), vm('vc-a', 4, 'g2', { name: 'VCLS (1)', powerState: 'POWERED_OFF' }), vm('vc-a', 5, 'g3', { name: 'my-vcls' }), vm('vc-a', 6, 'g3', { template: 'true' }), vm('vc-c', 7, 'g1', { template: true })];
+  reset({ vms: odd }); const t = await get(''); const n = (list) => vmScope(list).vms.length; const of = (x) => x.v[0] - x.k[6];
+  assert.deepEqual([t.total.v[0], t.total.k[6], of(t.total)], [7, 4, n(odd)]); assert.deepEqual([t.total.ko[6], t.total.o[0]], [2, 2]);
+  for (const v of t.vcs) assert.equal(of(v.s), n(odd.filter((x) => x.vcenterId === v.vc)), v.vc);
+  assert.deepEqual(t.vcs.find((v) => v.vc === 'vc-a').rows.filter((r) => ['f:g2', 'f:g3'].includes(r.k)).map((r) => [r.k, r.s.v[0], r.s.k[6]]), [['f:g2', 4, 3], ['f:g3', 2, 0]]);
+  assert.equal(t.corps.list.reduce((a, c) => a + c.s.k[6], 0), 4); assert.equal(t.svcs.list.reduce((a, x) => a + x.s.k[6], 0) + (t.svcs.rest.k?.[6] || 0), 4, '서비스별로 더해도 같다');
 });
 
 // ───────── ② 서비스별 ─────────

@@ -1,7 +1,7 @@
 /**
  * svctree/view.js — 서비스 트리 응답 조립(순수). 화면이 받는 꼴은 여기 하나다.
  *   합계 한 벌(s): { v: [VM, vCPU, vCPU 모름, 메모리 MB, 모름, 디스크 GB(할당), 모름, 사용 GB, 모름, 호스트], o: [같은 순서 — 꺼진 VM 몫 · 호스트는 꺼진 VM 만 있는 것],
- *     k: VM 백업 [됨, Veeam, Bareos, 둘 다, 모름, 미연동], ko: [같은 순서 — 꺼진 VM 몫] | 0(꺼진 VM 이 없다) — '안 됨' 은 VM − 됨 − 모름 − 미연동,
+ *     k: VM 백업 [됨, Veeam, Bareos, 둘 다, 모름, 미연동, 세지 않은 것(템플릿 · vCLS)], ko: [같은 순서 — 꺼진 VM 몫] | 0(꺼진 VM 이 없다) — '안 됨' 은 VM − 세지 않은 것 − 됨 − 모름 − 미연동,
  *     on: 켜진 VM, b: 물리 서버, x?: { 켠 추가 자료만 } } — 화면이 v − o 로 '꺼진 VM 빼고' 를 만든다(다시 받지 않는다).
  *   추가 자료(x): cpu · mem · io · net [VM 값, VM 모름, 물리 값, 물리 모름] · gpu [… , GPU 달린 VM, GPU 달린 물리] · backup [성공, 대상, 모름, 꺼진 VM 의 셋] · faults [물리, 모름, 호스트, 모름, 켜진 VM 이 있는 호스트, 모름].
  */
@@ -21,7 +21,7 @@ function hostFaults(hosts, faultOf) {
 export function packStat(s, ex, faultOf = () => null) {
   const z = (o) => [o.n, o.vcpu, o.vcpuU, o.mem, o.memU, r1(o.disk), o.diskU, r1(o.used), o.usedU];
   let live = 0; for (const v of s.hosts.values()) if (v) live += 1;
-  const bk = (o) => [o.kOk, o.kV, o.kB, o.kBoth, o.kU, o.kNone];
+  const bk = (o) => [o.kOk, o.kV, o.kB, o.kBoth, o.kU, o.kNone, o.kSys];
   const o = { v: [...z(s.a), s.hosts.size], o: s.f.n ? [...z(s.f), s.hosts.size - live] : 0, k: bk(s.a), ko: s.f.n ? bk(s.f) : 0, on: s.on, b: s.b };
   if (!ex?.size) return o;
   const x = {}; const four = (k) => [r1(s.vu[k]), s.vu[`${k}U`], r1(s.bu[k]), s.bu[`${k}U`]];

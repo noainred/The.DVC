@@ -8,6 +8,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { staleAfterMs } from '../contention/analyze.js';
 import { drainGenerator } from '../util/timeSlice.js';
 import { aliasGuardOf } from '../bmfolders/build.js';
+import { isSystemVm } from '../veeam/backupStatus.js';
 import { baseOf, overlayOf, rollup, emptyStat, mergeStat, addVm, addBm, namePath, hiddenAt, subtreeKeys, cmpName } from './build.js';
 
 const t = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -37,7 +38,7 @@ export function vmDevice(vm, x) {
   const used = numOrNull(vm.storageGB); const more = numOrNull(vm.uncommittedGB);   // 할당 = 쓴 것 + 아직 안 쓴 것 — 한쪽이라도 모르면 모름(vmExportCatalog 와 같다)
   const ips = [...new Set([vm.ipAddress, ...(Array.isArray(vm.ipAddresses) ? vm.ipAddresses : [])].map(t).filter(isIp))].slice(0, 32);
   return {
-    kind: 'vm', key: x.key, aliasKeys: x.aliasKeys || [], vc, id: t(vm.id), name: t(vm.name), os: t(vm.guestOS), on, off, sus: vm.powerState === 'SUSPENDED', tpl: vm.template === true,
+    kind: 'vm', key: x.key, aliasKeys: x.aliasKeys || [], vc, id: t(vm.id), name: t(vm.name), os: t(vm.guestOS), on, off, sus: vm.powerState === 'SUSPENDED', tpl: vm.template === true, sys: isSystemVm(vm),
     host: t(vm.host), hostKey: t(vm.host) ? `${vc}|${lc(vm.host)}` : '',
     vcpu: some(vm.cpuCount), memMB: some(vm.memMB), usedGB: used, diskGB: used == null || more == null ? null : used + more,
     cpu: on && !x.stale ? pct(vm.cpuUsagePct) : null, memPct: on && !x.stale ? pct(vm.memUsagePct) : null, io: fresh ? rate(fresh.diskKBps) : null, net: fresh ? rate(fresh.netKBps) : null,
