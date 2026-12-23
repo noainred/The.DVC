@@ -289,51 +289,101 @@ export function sessionPill(s, now) {
 }
 
 /**
+ * 공개키 한 줄 → authorized_keys 에 넣을 줄(restrict + 종류 + 블롭 + 주석). 규칙 밖이면 null.
+ * 서버의 접속 자동 준비(focusmon/audit/prep.js pubKeyForLine + keyLineFor)와 **같은 규칙 · 같은 글자** — 손으로 넣은 줄과 자동 준비가 넣는 줄이 한 글자도 다르지 않아야
+ * 자동 준비가 ‘이미 있음(have)’ 으로 본다(다르면 ‘같은 키가 다른 옵션으로 있음’ 이라고 잘못 알린다 — 반증 1-7). server/test/focusMonLogin31221 이 같은 입력으로 대조한다.
+ *  · 첫 줄만(줄바꿈 뒤의 글은 쓰지 않는다) · 주석의 규칙 밖 글자는 ‘-’(공백 · 따옴표 · $ · 백틱 · ! 이 명령 글에 들어가지 않는다) · 주석이 없으면 ‘dvc-focusmon’
+ */
+export const INSTALL_KEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) ([A-Za-z0-9+/]{40,}={0,3})(?: ([A-Za-z0-9@._:+-]{1,100}))?$/;
+export const INSTALL_KEY_MAX = 16384;
+export function installKeyLine(pub) {
+  const first = String(pub ?? '').trim().split('\n')[0].replace(/\r/g, '').trim();
+  if (!first || first.length > INSTALL_KEY_MAX) return null;
+  const i = first.indexOf(' ');
+  const j = i < 0 ? -1 : first.indexOf(' ', i + 1);
+  let s = first;
+  if (j >= 0) {
+    const c = first.slice(j + 1, j + 1 + 400).replace(/[^A-Za-z0-9@._:+-]/g, '-').slice(0, 100);
+    s = /[A-Za-z0-9]/.test(c) ? `${first.slice(0, j)} ${c}` : first.slice(0, j);
+  }
+  const m = INSTALL_KEY_RE.exec(s);
+  return m ? `restrict ${m[1]} ${m[2]} ${m[3] || 'dvc-focusmon'}` : null;
+}
+
+/**
  * 공개키를 대상 서버에 넣는 명령(복사용). from= 은 그 노드 주소를 사람이 확인해 넣는다 — 모르면 줄을 빼라고 말한다.
  *
- * v3.122.1 다시 씀(사용자 보고 2026-12-23 '로그인이 안 돼' — 실제 sshd 로 재현):
+ * v3.122.1 다시 씀(사용자 보고 2026-12-23 '로그인이 안 돼' — 실제 sshd 로 재현 · 반증 2인의 지적을 받아 한 번 더 다시 짰다):
  *  · 예전 명령은 **계정 이름과 같은 이름의 그룹**이 있다고 가정했다(`install -o u -g u` · `chown u:u`). 이미 있는 계정의 기본 그룹은 이름이 다른 일이 흔해
  *    (`install: invalid group`) .ssh 를 못 만들거나 authorized_keys 가 root 소유 600 으로 남았다 — sshd 는 그 계정 권한으로 파일을 읽어 ‘Permission denied’ → 키 로그인 거부.
  *    마지막 줄이 `|| true` 라 붙여 넣은 사람에게는 끝난 것처럼 보였다.
- *  · 이제 **그 계정 권한으로**(runuser) 쓴다 — 접속 자동 준비(prep.js)와 같은 방식. 소유 · 그룹을 root 가 맞출 일이 없고, 남의 홈에 root 가 직접 쓰지 않는다(심링크로 다른 파일을 덮거나 chown 하게 하는 길이 없다).
- *  · 홈은 passwd 에서(getent) · 기존 파일이 줄바꿈 없이 끝나면 먼저 줄을 바꾼다(앞 키와 한 줄로 붙으면 둘 다 못 쓴다).
+ *  · 이제 **그 계정 권한으로**(runuser) 쓴다 — 접속 자동 준비(prep.js)의 쓰기 부분과 같은 순서(심링크면 멈춤 · 같은 키가 있으면 더 넣지 않음 · 줄바꿈 보정 · 700/600).
+ *    root 는 계정이 바꿀 수 있는 경로에 쓰지도 chown 하지도 않고, **그렇게 하라고 권하지도 않는다**(반증 1-1 — 재현: ‘chown -h 로 고치라’ 는 안내를 따르면
+ *    계정이 `.ssh` 를 남의 디렉터리로 가는 심링크로 바꿔 둔 서버에서 남의 authorized_keys 가 그 계정 소유가 됐다). 소유가 다를 때의 안내는 **그 계정 권한으로** 옮겨 두기뿐이다.
+ *    홈이 **root 소유이고 그룹 · 다른 사용자가 못 쓰는** 디렉터리이며 .ssh 가 없을 때만 root 가 만든다(그 홈 안의 이름은 root 만 바꿀 수 있어 검사와 mkdir · chown 사이에
+ *    끼어들 길이 없다 · mkdir 는 이미 있으면 실패 · chown -h 는 심링크를 따라가지 않는다 — 예전 명령으로 되던 서버가 안 되지 않게 · 반증 1-3). 그 밖의 홈은 그 계정이 만든다.
+ *  · 소유 비교는 **숫자 uid**(반증 1-2 — 이름으로 견주면 uid 를 같이 쓰는 계정은 영원히 막혔다) · 실패하면 그 뒤에 까닭을 가려 알린다(미리 보지 않는다 — 검사와 쓰기 사이가 없다).
+ *  · **`sh <<':'` 로 통째로 넘긴다**: root 의 셸이 무엇이든 같은 sh 가 실행하고, 운영자 셸에는 아무것도 남지 않는다(set -e · 변수 · umask · 현재 폴더).
+ *    끝 표지가 `':'` 인 까닭(실제 tcsh 로 확인): csh 는 따옴표 붙은 표지를 **따옴표째** 견준다 — 이름 표지(`<<'X'` … `X`)는 csh 에서 끝나지 않아 붙여 넣은 글과
+ *    그 뒤에 치는 글이 통째로 삼켜졌다(아무 출력 없이 멈춘 것처럼 보인다). 맨 끝 두 줄 `':'` · `:` 는 sh 계열(bash · dash · zsh · ksh)이 `:` 줄에서, csh 가 `':'` 줄에서
+ *    끝나고, 남는 한 줄은 어느 셸에서나 아무 일도 하지 않는 명령이다(sh 안의 `':'` · csh 의 `:`). sh 계열에서는 블록의 종료값이 그대로 남는다(실패 1 · 성공 0).
+ *    1차 판(괄호 서브셸)은 csh 에서 오류만 나고 아무것도 되지 않았다(tcsh 로 확인 — 현재 폴더 권한이 바뀐다는 반증의 추정은 재현되지 않았다).
+ *    줄 하나하나도 변수가 비면 아무것도 하지 못하게 썼다(현재 폴더 · 상대 경로에 쓰는 줄이 없다) · 대화형 셸의 이력 확장에 걸리지 않게 ! 뒤는 공백이나 = 뿐.
  *  · **새로 만든 계정만** 비밀번호 칸을 ‘*’ 로(잠금 표시 ‘!’ 는 UsePAM no 에서 키 로그인도 막는다) · 만료를 푼다 — 만료 정책이 있는 서버에서는 만든 지 그 일수 뒤부터
  *    서버가 키 로그인 세션을 닫는다(‘Your password has expired’). 이미 있는 계정은 건드리지 않는다.
- *  · 괄호(서브셸) + set -e — 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다**. exit 는 서브셸만 끝낸다(운영자 셸은 그대로).
- *  · 실행되는 줄에는 한글을 넣지 않는다(터미널 글자셋과 무관하게) — 출력도 ASCII.
- * 회귀: focusMonText.test.js 가 이 글을 **실제로 실행**한다(가짜 useradd · runuser 를 PATH 앞에 두고).
+ *  · 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다** · 홈 디렉터리가 그룹 · 다른 사용자에게 쓰기 가능이면 경고한다(sshd StrictModes 가 키를 거부한다 —
+ *    포탈에는 ‘키 로그인 거부’ 로만 보여 키가 틀린 것과 구별되지 않는다 · prep.js 의 home-perm 과 같은 판정).
+ *  · 실행되는 줄에는 한글을 넣지 않는다(터미널 글자셋과 무관하게) — 출력도 ASCII. 키 줄은 installKeyLine 이 고른 글자만.
+ * 회귀: focusMonText.test.js 가 이 글을 **실제로 실행**한다(가짜 useradd · runuser 를 PATH 앞에 두고). 실제 계정 · sshd 확인 기록은 docs/rules/focusmon.md ‘v3.122.1’.
  */
 export function installCommand(pub, user = 'dvcmon') {
-  // 공개키는 **한 줄만** — 줄바꿈 뒤에 ‘EOF’ 가 오면 아래 heredoc 이 끊기고 그 뒤 글이 root 셸에서 실행된다(서버가 한 줄로 주지만 여기서도 막는다).
-  const key = String(pub || '').split('\n')[0].replace(/\r/g, '').trim();
-  if (!key) return '';
+  const line = installKeyLine(pub);
+  if (!line) return '';
   const u = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user) ? user : 'dvcmon';
   return [
+    `sh <<':'`,
     `# 대상 서버에서 root 로 한 번만 (계정 이름은 예시 — 등록한 계정과 같게)`,
-    `(`,
     `set -e`,
     `U=${u}`,
+    `fail() { echo "FAIL: $*"; exit 1; }`,
+    `[ "$(id -u)" = 0 ] || fail "run this as root"`,
     `if ! id "$U" >/dev/null 2>&1; then`,
     `  useradd -m "$U"`,
     `  usermod -p '*' "$U" || echo "WARN: usermod -p failed"`,
     `  chage -M 99999 -E -1 -I -1 "$U" || echo "WARN: chage failed"`,
     `fi`,
-    `H=$(getent passwd "$U" | cut -d: -f6)`,
-    `[ -d "$H" ] || { echo "FAIL: no home directory for $U"; exit 1; }`,
-    `for P in "$H/.ssh" "$H/.ssh/authorized_keys"; do`,
-    `  [ ! -e "$P" ] || [ -L "$P" ] || [ "$(stat -c %U "$P")" = "$U" ] || { echo "FAIL: $P is not owned by $U (fix: chown -h $U: $P)"; exit 1; }`,
-    `done`,
+    `N=$(id -u "$U"); H=$(getent passwd "$U" | cut -d: -f6); S=$H/.ssh`,
+    `[ -d "$H" ] || fail "no home directory for $U"`,
+    `if [ ! -e "$S" ] && [ ! -L "$S" ]; then case "$(stat -c %u%A "$H")" in 0d????-??-?)`,
+    `  mkdir -m 700 "$S" && chown -h "$N:$(id -g "$U")" "$S" || fail "could not create $S";; esac; fi`,
+    `R=0`,
     `runuser -u "$U" -- /bin/sh -c '`,
-    `  umask 077`,
-    `  cd "$1" && mkdir -p .ssh && cd .ssh || exit 1`,
-    `  [ ! -s authorized_keys ] || [ -z "$(tail -c 1 authorized_keys)" ] || echo >> authorized_keys`,
-    `  cat >> authorized_keys && chmod 700 . && chmod 600 authorized_keys`,
-    `' sh "$H" <<'EOF'`,
-    `restrict ${key}`,
-    `EOF`,
-    `restorecon -R "$H/.ssh" 2>/dev/null || true`,
+    `  cd "$1" || exit 81`,
+    `  [ ! -L .ssh ] || exit 82`,
+    `  [ -d .ssh ] || mkdir -m 700 .ssh || exit 83`,
+    `  F=.ssh/authorized_keys; [ ! -L "$F" ] || exit 82`,
+    `  [ ! -e "$F" ] || [ -w "$F" ] || exit 85`,
+    `  K=$(cat); B=$(printf "%s\\n" "$K" | cut -d" " -f3); [ -n "$B" ] || exit 84`,
+    `  if [ -f "$F" ] && grep -v "^[[:space:]]*#" "$F" | grep -qF -- "$B"; then`,
+    `    echo "NOTE: this key is already in authorized_keys - nothing added"`,
+    `  else`,
+    `    [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || echo >> "$F" || exit 84`,
+    `    printf "%s\\n" "$K" >> "$F" || exit 84`,
+    `  fi`,
+    `  chmod 700 .ssh && chmod 600 "$F" || exit 84`,
+    `' sh "$H" <<'DVC_KEY_LINE' || R=$?`,
+    line,
+    `DVC_KEY_LINE`,
+    `[ "$R" != 82 ] || fail "$S or $S/authorized_keys is a symlink - add the key by hand"`,
+    `for P in "$S" "$S/authorized_keys"; do`,
+    `  [ "$R" = 0 ] || [ ! -e "$P" ] || [ "$(stat -c %u "$P")" = "$N" ] || fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"`,
+    `done`,
+    `[ "$R" = 0 ] || fail "could not write $S/authorized_keys as $U (code $R)"`,
+    `restorecon -R "$S" 2>/dev/null || true`,
+    `case "$(stat -c %a "$H")" in *[2367]?|*[2367]) echo "WARN: $H is writable by group or others - sshd (StrictModes) may refuse the key";; esac`,
     `echo "OK: key installed for $U"`,
-    `)`,
+    `':'`,
+    `:`,
   ].join('\n');
 }
 /** 키 로그인 거부일 때 — 가장 흔한 원인(사용자 보고 2026-11-12: ssh-copy-id 로 넣었는데 거부). */
@@ -691,7 +741,9 @@ export function sumEstimates(rows = [], pick) {
   return out;
 }
 
-export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 그 위의 오류 줄을 보세요(‘FAIL: … is not owned’ 는 옆에 적힌 chown 으로 고친 뒤 다시 실행). 키는 그 계정 권한으로 넣습니다(runuser). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 줄 앞에 from="노드 IP", 를 덧붙이세요. 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+/** 노드 키가 설치 명령에 넣을 수 있는 꼴이 아닐 때(installKeyLine 이 null) — 빈 상자 대신 보인다. */
+export const INSTALL_NO_KEY_NOTE = '이 노드의 공개키로는 설치 명령을 만들 수 없습니다 — 넣을 수 있는 키는 ssh-ed25519 · ssh-rsa · ecdsa-sha2-nistp256/384/521 입니다(접속 자동 준비도 같은 규칙입니다).';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다(‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행 · root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). 같은 키가 이미 있으면 더 넣지 않습니다(‘NOTE: …’). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). ‘WARN: … writable by group or others’ 가 나오면 홈 디렉터리의 그룹 · 다른 사용자 쓰기 권한을 빼세요 — 서버(StrictModes)가 키를 거부합니다. 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 줄 앞에 from="노드 IP", 를 덧붙이세요. 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }

@@ -52,8 +52,11 @@ export const PUBKEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521))
  * 주석은 사람이 보는 표지일 뿐 인증에 쓰이지 않는다 — 규칙 밖 글자를 ‘-’ 로 바꿔 넣는다. 영문 · 숫자가 하나도 안 남으면 주석을 뺀다(keyLineFor 가 기본 표지를 붙인다).
  * ⚠ 규칙(PUBKEY_RE)을 넓히지 말 것 — 이 줄은 root 로 도는 준비 파일의 KEYLINE='…' 안에 들어간다. 바꾼 뒤에도 keyLineFor 가 같은 규칙으로 다시 검사한다.
  */
+export const PUBKEY_MAX = 16384;
 export function pubKeyForLine(pub) {
-  const s = String(pub || '').trim().slice(0, 16384);
+  // 첫 줄만 · 상한을 넘으면 거절한다(잘라 넣지 않는다 — 잘린 블롭이 규칙을 통과하면 다른 키가 된다 · 반증 1-8). 웹 installKeyLine 과 같은 규칙(시험 대조).
+  const s = String(pub || '').trim().split('\n')[0].replace(/\r/g, '').trim();
+  if (s.length > PUBKEY_MAX) return '';
   const i = s.indexOf(' ');
   const j = i < 0 ? -1 : s.indexOf(' ', i + 1);
   if (j < 0) return s;

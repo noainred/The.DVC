@@ -12,10 +12,11 @@
  *    ep(v3.57.0) = 중앙이 준 기계 열쇠 — 그 수집기가 연 기계의 값에 붙는다(엣지 중앙이 예전 서버 값을 거른다). 접속처가 같고 열쇠만 바뀌면 다시 열지 않고 바꿔 붙인다.
  *  · v2.983: 원하는 대상의 procEvery(프로세스 표본 주기 — 설정)가 바뀌면 명령만 바꾼다(주기와 같은 길). 수집 부하 창은 sink.load 로.
  */
-import { createCollector, testTarget, focusAuthGuard, authIdOf } from './collector.js';
+import { createCollector, testTarget, focusAuthGuard, authIdOf, authDevOf } from './collector.js';
 import { normInterval, normProcEvery } from './script.js';
 import { demoSample, demoProcs, demoHello, demoLoad, isDemoTarget, demoKmsg } from './mock.js';
 import { TOPO_EVERY_S } from './script.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 
 /** 비었거나 0 이하 · 숫자가 아니면 상한 없음. */
 export const maxStreamsOf = (raw) => { const v = Math.floor(Number(raw)); return v >= 1 ? v : Infinity; };
@@ -139,8 +140,9 @@ export function createRunner({ keys, sink, connect } = {}) {
       const x = live.get(String(id));
       const now = Date.now();
       // 60초 검사가 **먼저** — 예전 라우트는 정지를 먼저 지우고 429 를 돌려줘, '다시 연결 → 시험' 을 번갈아 누르면 로그인 시도가 무제한이었다(반증 6번).
-      const last = lastRetry.get(id) || 0;
-      if (last + RETRY_MIN_MS > now) return retryTooSoon(last + RETRY_MIN_MS - now);
+      // 문 안인가는 **양쪽 비교**(공용 inRetryWindow) — 한쪽 비교는 벽시계가 뒤로 간 만큼(NTP 보정 등) ‘다시 연결’ 을 거절했다(화면에는 ‘약 60초 뒤’ 라고만 보인다)
+      const last = lastRetry.get(id);
+      if (last != null && inRetryWindow(now, last + RETRY_MIN_MS, RETRY_MIN_MS)) return retryTooSoon(last + RETRY_MIN_MS - now);
       lastRetry.set(id, now);
       if (!x) {
         if (target) { focusAuthGuard.clearAuthStop(authIdOf(target), { verified: false }); return { ok: true, running: false }; } // 수집 중이 아니면 정지만 푼다(다음 시험 · 시작이 한 번 시도)
@@ -148,6 +150,16 @@ export function createRunner({ keys, sink, connect } = {}) {
       }
       x.col.retry();
       return { ok: true, running: true };
+    },
+    /**
+     * 미뤄 둔 ‘다시 연결’ 이 지금도 할 일이 있는가(v3.122.1 반증 F3 — 문을 보지도 쓰지도 않는다).
+     * 수집기가 정상(ok) · 접속 중이면 없다 — 멀쩡한 세션을 끊고 다시 로그인하지 않는다. 수집 중이 아닌 대상은 풀 정지가 있을 때만.
+     */
+    retryNeeded(id, target = null) {
+      const x = live.get(String(id));
+      if (x) { const s = x.col.status()?.state; return s !== 'ok' && s !== 'connecting'; }
+      if (!target) return false;
+      try { return !!focusAuthGuard.peekAuthStop(authDevOf(target, keys.keyInfo()?.fingerprint)); } catch { return true; }
     },
     async test(t) {
       if (t.demo || isDemoTarget(t.id)) return { ok: true, kind: 'ok', hello: demoHello(t.id), ms: 12 };

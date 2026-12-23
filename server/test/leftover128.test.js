@@ -151,7 +151,7 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
       ['cvp/flow/worker.js', 'DATE_NOW - _unsupportedAt < UNSUPPORTED_HOLD_MS'], ['cvp/l3/push.js', 'DATE_NOW - _unsupportedAt < UNSUPPORTED_HOLD_MS'],
       ['cvp/flow/worker.js', 'now - _lastStatusAt >= STATUS_EVERY_MS'], ['cvp/flow/worker.js', 'now - _lastStatusAt >= (s.enabled ? STATUS_EVERY_MS : 60 * 60_000)']]
       .map(([f, e]) => [f, e, NET]),
-    ...[['bmusage/perfAlerts.js', 'now >= p.retryAt'], ['isidu/mailRules.js', 'now - t >= FAIL_ALERT_MIN_MS'], ['focusmon/runner.js', '(lastRetry.get(id) || 0) + RETRY_MIN_MS > now']]
+    ...[['bmusage/perfAlerts.js', 'now >= p.retryAt'], ['isidu/mailRules.js', 'now - t >= FAIL_ALERT_MIN_MS']]
       .map(([f, e]) => [f, e, '알림 · 발송 · 사람 동작 간격(읽기 재시도 아님)']),
     ...[['auth/ad.js', 'DATE_NOW - _plainWarnAt > 3_600_000'], ['bmstor/poller.js', 'DATE_NOW - _ioLogAt > 10 * 60_000', 2], ['collector/denyLog.js', 'now - (_denyLogAt.get(key) || 0) < DENY_LOG_WINDOW_MS'],
       ['diskbad/edge.js', 'DATE_NOW - _missingWarnAt > 3_600_000'], ['partfault/poller.js', 'now - _overflowWarnAt > 60_000'], ['proxy/deploy.js', 'now - (_refusalWarnAt.get(key) ?? -Infinity) < REFUSAL_WARN_MS'],

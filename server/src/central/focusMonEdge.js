@@ -264,6 +264,20 @@ export function edgeTimeToCentral(t, sentAt, now) {
 }
 export const EDGE_BACKLOG_MS = BACKLOG_MS;
 
+/** 엣지가 실을 수 있는 미룸 수(agent/focusMonWorker.js RETRY_DEFER_MAX 와 같게 — 시험 대조). */
+export const RETRY_HOLD_MAX = 200;
+/** 엣지가 기다리는 ‘다시 연결’ id → 그 엣지가 **지금** 맡은 대상의 접속처(글자 id 만 · 상한 · 중복 한 번). */
+export function retryHoldFor(ids, mine) {
+  const out = []; const seen = new Set();
+  for (const id of arr(ids, RETRY_HOLD_MAX)) {
+    if (typeof id !== 'string' || id.length > 64 || seen.has(id)) continue;
+    seen.add(id);
+    const t = mine.get(id);
+    if (t) out.push({ id, host: t.host, port: t.port, username: t.username });
+  }
+  return out;
+}
+
 /**
  * 동기화 한 번 처리.
  * @param {string} agent  토큰으로 인증된 엣지 이름
@@ -359,6 +373,9 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
     // retries(id) 는 옛 판 엣지용 · retryTargets(v2.978)는 접속 정보까지 — 수집 중이 아닌 대상(시험만 한 서버)의 인증 정지도 엣지가 풀 수 있게.
     //   예전에는 엣지가 수집 목록에서만 대상을 찾아, 시험만 한 서버의 '다시 연결' 이 아무것도 풀지 못했다(사용자 보고 2026-11-12 — 키를 넣어도 '거부로 멈춤').
     ...(() => { const ids = store.takeEdgeRetries(key, now).filter((id) => mine.has(id)); return { retries: ids, retryTargets: ids.map((id) => { const t = mine.get(id); return { id, host: t.host, port: t.port, username: t.username }; }) }; })(),
+    // v3.122.1 반증 F1: 엣지가 60초 문 때문에 미뤄 둔 ‘다시 연결’ 의 id(retryWait)에 **지금 접속처**를 답한다 — 엣지는 여기 있는 것만, 접속처가 같을 때만 실행한다.
+    //   그 엣지가 맡은 대상만(삭제 · 다른 노드로 옮긴 것은 빠진다 → 엣지가 버린다). 칸을 실은 엣지에게만 답한다(옛 엣지는 모른다).
+    ...(Array.isArray(b.retryWait) ? { retryHold: retryHoldFor(b.retryWait, mine) } : {}),
     tests,
     ...(audit.jobs.length || audit.ack.length || audit.cancel.length || audit.known ? { audit } : {}),
     ...(bench && (bench.jobs.length || bench.ack.length || bench.cancel.length || bench.stop.length) ? { bench } : {}),

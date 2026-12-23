@@ -189,7 +189,7 @@ export function createCollector(target, { interval, procEvery, keys, onSample, o
         ? `원격 명령이 ${Math.round(idleLimitMs(iv) / 1000)}초 동안 아무것도 내지 않아 세션을 끊었습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.`
         // v3.122.1: 서버가 '비밀번호 만료' 라고 말하고 닫았으면 그대로 전한다(예전에는 stderr 를 버려 셸 · command= 만 의심하게 했다)
         : pwExpiredIn(done?.stream?.stderr)
-          ? `${PW_EXPIRED_TEXT} ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.`
+          ? `${pwExpiredText(t.username)} ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.`
           : `로그인은 됐지만 세션이 곧바로 끝났습니다(표본 ${sessionSamples}개) — 계정 셸이 bash 인지, 키에 command= · ForceCommand 제한이 없는지 확인하세요. ${Math.round(wait / 1000)}초 뒤 다시 시도합니다.` });
       schedule(wait);
     } catch (e) {
@@ -262,8 +262,19 @@ export function pwExpiredIn(text) {
   const s = String(text ?? '').slice(0, PW_TEXT_MAX);
   return s.includes('Password change required but no TTY available') || s.includes('Your password has expired');
 }
-/** 화면에 싣는 글(엣지 → 중앙 정제 상한 240자 안 — 시험이 길이를 고정한다). 값 인용에 백틱을 쓰지 않는다. */
-export const PW_EXPIRED_TEXT = '대상 계정의 비밀번호가 만료돼 서버가 세션을 닫았습니다(키는 받아들여졌습니다) — 대상 서버에서 root 로 그 계정의 만료를 풀어 주세요(예: chage -M 99999 계정 이름).';
+/**
+ * 화면에 싣는 글(엣지 → 중앙 정제 상한 240자 안 — 시험이 길이를 고정한다). 값 인용에 백틱을 쓰지 않는다.
+ * 반증 F2(실제 sshd 로 재현): 예시가 `chage -M 99999` 뿐이면 **변경이 강제된** 계정(마지막 변경일 0 — chage -d 0 · passwd -e · '첫 로그인 때 바꾸기' 로 만든 계정)은
+ *   안내대로 해도 그대로다(최대 일수와 무관하게 만료). 마지막 변경일을 오늘로 함께 고치는 예시를 준다 — 기간 만료 · 강제 변경 · 비활성 유예(-I)가 모두 풀린다.
+ * 계정 이름은 등록부 규칙(registry.js USER_RE — 시험이 대조)에 맞을 때만 넣는다(그대로 붙여 넣는 명령 모양이라 그 밖의 글자는 싣지 않는다).
+ */
+export const PW_USER_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+export function pwExpiredText(username) {
+  const u = typeof username === 'string' && PW_USER_RE.test(username) ? username : '계정 이름';
+  return `대상 계정의 비밀번호가 만료됐거나 변경이 강제돼 서버가 세션을 닫았습니다(키는 받아들여졌습니다) — 대상 서버에서 root 로 풀어 주세요(예: chage -d "$(date +%F)" -M 99999 ${u}).`;
+}
+/** 계정을 모를 때의 글(시험 · 문서용 이름). */
+export const PW_EXPIRED_TEXT = pwExpiredText(null);
 
 /**
  * 연결 시험 1회 — HELLO 만 받고 끊는다(반복문 상수의 앞부분을 쓰지 않고 별도 상수 — 아래). 인증 거부는 같은 가드에 남긴다.
@@ -301,7 +312,7 @@ export async function testTarget(target, { keys, connect = withSsh, timeoutMs = 
       async (api) => { const r = await api.exec(TEST_COMMAND, 20_000); errText = String(r.stderr || '').slice(0, PW_TEXT_MAX); String(r.stdout || '').split('\n').forEach((l) => parser.push(l)); return {}; }, { signal: ctl.signal });
     focusAuthGuard.clearAuthStop(dev.id);
     // v3.122.1: 종류는 그대로 'bad-output'(엣지 → 중앙 계약 · 화면 표의 이름을 늘리지 않는다) — 까닭만 서버가 말한 대로
-    if (!hello) return { ok: false, kind: 'bad-output', error: pwExpiredIn(errText) ? PW_EXPIRED_TEXT : '서버 정보를 읽지 못했습니다(셸이 sh 계열인지 확인하세요).', ms: Date.now() - t0 };
+    if (!hello) return { ok: false, kind: 'bad-output', error: pwExpiredIn(errText) ? pwExpiredText(target.username) : '서버 정보를 읽지 못했습니다(셸이 sh 계열인지 확인하세요).', ms: Date.now() - t0 };
     if (!hello.isLinux) return { ok: false, kind: 'unsupported-os', hello, error: '리눅스가 아닙니다.', ms: Date.now() - t0 };
     return { ok: true, kind: hello.rhelMajor?.startsWith('7.') ? 'ok' : 'os-unverified', hello, ms: Date.now() - t0 };
   } catch (e) {
