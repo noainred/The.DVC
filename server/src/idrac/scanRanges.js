@@ -147,7 +147,7 @@ function redact(id, e) {
     iloUsername: ilo.username,
     iloHasPassword: Boolean(ilo.password),
     // v3.125(iDRAC 법인 전환 5-2): 관리 주체 '법인' 항목은 계정이 중앙에 없다 · handover = 넘겨주기 진행 상태(비밀 없음).
-    ...(rest.managedBy === 'corp' ? { managedBy: 'corp', corpAgent: rest.corpAgent || '', corpRangeId: rest.corpRangeId || '', ...(rest.corpBy ? { corpBy: rest.corpBy } : {}) } : {}),
+    ...(rest.managedBy === 'corp' ? { managedBy: 'corp', corpAgent: rest.corpAgent || '', corpRangeId: rest.corpRangeId || '', ...(rest.corpBy ? { corpBy: rest.corpBy } : {}), ...(rest.corpSwitchedAt ? { corpSwitchedAt: rest.corpSwitchedAt } : {}) } : {}),
     ...(rest.corpNew ? { corpNew: true } : {}),   // v3.127: 엣지가 스스로 등록한 대역 — 되돌려도 남고, 중앙에서 고쳐 저장하면 없어진다
     ...(rest.handover ? { handover: { ...rest.handover } } : {}),
     // holds = 넘겨받은 종류의 계정이 지금도 다 있는가(어느 종류인지는 밖으로 말하지 않는다)
@@ -229,6 +229,11 @@ export function scanRangesForDatacenter(datacenterId) {
     .map(([eid, e]) => structuredClone({ id: eid, ...e }));
 }
 
+/** 대역 · 계정이 그대로인 저장 — 판(updatedAt)은 올리되 '지금 것으로 돈 스캔' 표지(lastRun.forUpdatedAt)는 따라 올린다(v3.128). */
+const bump = (e, at = Date.now()) => ({ updatedAt: at, lastRun: e.lastRun && scannedAsIs(e) ? { ...e.lastRun, forUpdatedAt: at } : e.lastRun || null });
+/** 마지막 스캔이 지금 저장된 대역 · 계정으로 돈 것인가. 어느 판인지 적히지 않은 기록(옛 판)은 아니다. */
+export const scannedAsIs = (e) => !!e?.lastRun && e.lastRun.forUpdatedAt === (e.updatedAt ?? null);
+
 /**
  * v2.887(서비스 인벤토리 — 4차 검토 반증 7): 엔트리 **라벨(service)만** 바꾼다. saveScanRanges 를 쓰지 않는 이유 —
  *   그 함수는 모르는 id 에 새 엔트리를 만들고(빈 대역·계정) datacenterId 를 요청값으로 옮긴다. 여기서는
@@ -251,7 +256,7 @@ export function setScanRangeLabel(id, label, { datacenterId = '' } = {}) {
   if (e.handover && e.handover.state !== 'failed') return { ok: false, status: 409, code: 'switching', reason: '법인 관리로 전환 중인 대역입니다 — 전환이 끝난 뒤 법인 포탈에서 이름을 넣으세요.' };
   if (String(e.service || '').trim()) return { ok: false, status: 409, reason: `이미 라벨('${String(e.service).slice(0, 40)}')이 있습니다 — 대역 관리 화면에서 바꾸십시오.` };
   const data = structuredClone(cur);
-  data.entries[key] = { ...data.entries[key], service: svc, updatedAt: Date.now(), ...(e.handed?.req ? { handed: { ...e.handed, copy: undefined } } : {}) };
+  data.entries[key] = { ...data.entries[key], service: svc, ...bump(data.entries[key]), ...(e.handed?.req ? { handed: { ...e.handed, copy: undefined } } : {}) };
   const err = write(data);
   if (err) { cache = cur; return { ok: false, status: 500, reason: `저장 실패: ${String(err).slice(0, 120)}` }; }
   return { ok: true };
@@ -321,6 +326,9 @@ export function saveScanRanges(body = {}) {
     next.ilo = { ...next.ilo, password: '' };
     droppedSecrets.push('iloPassword');
   }
+  const pick = (e) => { const i = normIlo(e.ilo); return JSON.stringify([rangeKey(e.ranges), e.agent || '', e.username || '', e.password || '', i.username, i.password]); };
+  if (existed && pick(cur) === pick(next)) next.lastRun = bump(cur, next.updatedAt).lastRun;
+  else if (next.lastRun?.forUpdatedAt !== undefined) { const { forUpdatedAt: _f, ...run } = next.lastRun; next.lastRun = run; }   // 같은 1ms 안의 저장이어도 옛 대역 · 계정의 스캔이 '지금 것' 으로 남지 않게
   const prevEntries = data.entries;
   data.entries = { ...data.entries, [id]: next };
   const err = write(data);

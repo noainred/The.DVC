@@ -149,7 +149,11 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
   const started = Date.now();
   const ilo = e.ilo && e.ilo.username && e.ilo.password ? e.ilo : null;   // v2.610: HPE iLO 계정(선택)
   const authPolicy = makeScanAuthPolicy({ rangeId: e.id || e.datacenterId || '', username: e.username, password: e.password, ilo, periodic: trigger === 'periodic' });
-  const r = await scanForIdracs({ ips, username: e.username, password: e.password, ilo, onProgress, shouldAbort: () => stopRequested, authPolicy });
+  // v3.128(전환 절차 나): 스캔하는 사이 법인 관리로 바뀌었으면 멈추고, 이미 찾은 서버도 등록하지 않는다(지운 계정이 등록부에 되살아난다).
+  let moved = false; let movedAt = 0;
+  const movedNow = () => { if (e.id && !moved) moved = getScanRangeRaw(e.id)?.managedBy === 'corp'; return moved; };
+  const r = await scanForIdracs({ ips, username: e.username, password: e.password, ilo, onProgress, shouldAbort: () => { if (stopRequested) return true; const t = Date.now(); if (Math.abs(t - movedAt) >= 1000) { movedAt = t; movedNow(); } return moved; }, authPolicy });
+  if (movedNow()) return { datacenterId: e.datacenterId, delegated: false, scanned: r.scanned, found: 0, registered: 0, aborted: true, error: '스캔하는 사이 법인 관리로 바뀌어 등록하지 않았습니다.' };
   let registered = 0;
   // v2.495: 비-Dell(미지원) 서버 보관 — 중앙 직접 스캔은 agent '' 키. 중단된 스캔은 부분 결과라 저장하지 않는다(직전 보존).
   if (!r.aborted) {
@@ -290,6 +294,7 @@ export async function runIdracScanOnce(opts = {}) {
               ...(r.modeDowngraded ? { modeDowngraded: true, modeDowngradedReason: r.modeDowngradedReason || '' } : {}),
             }),
             ...(r.iloNote ? { iloNote: r.iloNote } : {}),
+            ...(!r.delegated && raw ? { forUpdatedAt: raw.updatedAt ?? null } : {}),   // v3.128: 어느 판의 대역 · 계정으로 돈 스캔인가(그 뒤 고쳤으면 '지금 것의 스캔' 이 아니다)
             ...(handedReq && !r.delegated ? { handedReq } : {}),   // v3.125(엣지): 이 넘겨주기를 저장한 뒤의 계정 · 대역으로 돈 스캔
             delegated: !!r.delegated, agent: r.agent || null, error: r.error || r.registerError || null,
             ...(r.delegated ? { reqId: r.reqId || '', dispatch: r.dispatch || e.dispatch || 'poll', dispatchedAt: Date.now(), pending: true } : {}),

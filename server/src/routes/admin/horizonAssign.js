@@ -6,11 +6,13 @@ import * as hzBulk from '../../horizon/bulk.js';                     // v2.525: 
 import { enrichAdvice, selectRows } from '../../util/bulkImport.js';
 import { startBulkTest, publicRun, passedLines } from '../../util/bulkRun.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';
 import { listCollectors } from '../../collector/registry.js';
-import { listAssignments, addAssignment, updateAssignment, removeAssignment, getResults, parseCsv as parseAssignmentsCsv, importAssignments, mergeKnownAgents } from '../../central/assignments.js';
+import { listAssignments, removeAssignment, getResults, mergeKnownAgents } from '../../central/assignments.js';
 import { adminOnly, fullScopeOnlyWith } from './shared.js';
 import { requirePerm as requireCsvPerm } from '../../auth/auth.js';
-import { demoRegistryView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7: 데모 계정에는 데모(mock-) 할당만
+import { planFold, foldAssignments } from '../../central/legacyAssignFold.js'; // v3.128 옛 배정을 대역으로
+import { demoRegistryView, isAdminDetailUser } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7: 데모 계정에는 데모(mock-) 할당만
 import { isDemoEdgeId, isDemoCollector } from '../../mock/demo/edge.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
@@ -217,29 +219,32 @@ adminRouter.get('/assignments', adminOnly, fleetOnly, (req, res) => {
   res.json({ assignments: A, results: R0, knownAgents, centralEnabled: Boolean(config.central.token) });
 });
 
-adminRouter.post('/assignments', adminOnly, fleetOnly, (req, res) => {
-  const result = addAssignment(req.body || {});
-  res.status(result.ok ? 201 : (result.status || 400)).json(result);
-});
-
-adminRouter.put('/assignments/:agent', adminOnly, fleetOnly, (req, res) => {
-  const result = updateAssignment(req.params.agent, req.body || {});
-  res.status(result.ok ? 200 : (result.status || 400)).json(result);
+/*
+ * v3.128(iDRAC 법인 전환 5-4 · 결정 I7): 새 배정 · 수정 · 가져오기를 닫았다 — 계정이 스캔마다 엣지로 내려가는 두 번째 길이라 iDRAC 스캔 대역 하나로 합친다.
+ *   남은 배정은 아래 fold 로 옮긴다(미리 보기 → 실행). 옮기기 전까지는 엣지가 예전대로 받아 간다.
+ */
+const assignClosed = (res) => res.status(410).json({ ok: false, code: 'assign-closed', reason: '엣지별 IP 배정은 더 만들거나 고칠 수 없습니다 — 설정의 iDRAC 스캔 대역에서 스캔 주체를 그 엣지로 정해 등록하세요. 남은 배정은 ‘스캔 대역으로 옮기기’ 로 옮깁니다.' });
+adminRouter.post('/assignments', adminOnly, fleetOnly, (_req, res) => assignClosed(res));
+adminRouter.put('/assignments/:agent', adminOnly, fleetOnly, (_req, res) => assignClosed(res));
+adminRouter.post('/assignments/import', csvPerm, adminOnly, fleetOnly, (_req, res) => assignClosed(res));
+adminRouter.post('/assignments/fold', adminOnly, fleetOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '배정 옮기기는 관리자 판본에서만 할 수 있습니다.' });
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const corps = {};
+  for (const [k, v] of Object.entries(b.corps && typeof b.corps === 'object' && !Array.isArray(b.corps) ? b.corps : {}).slice(0, 1000)) if (typeof v === 'string' && k !== '__proto__') corps[k.trim().toLowerCase()] = v;
+  const fail = (r) => res.status(r.code === 'registry-unreadable' ? 503 : 500).json(r);
+  if (b.dryRun === true) { const p = planFold(corps); return p.ok ? res.json(p) : fail(p); }
+  if (!Array.isArray(b.agents) || !b.agents.length || b.agents.some((x) => typeof x !== 'string')) return res.status(400).json({ ok: false, code: 'bad-agents', reason: '옮길 엣지를 고르세요.' });
+  const r = foldAssignments(b.agents, corps);
+  if (!r.ok) return fail(r);
+  for (const m of r.moved) logAudit({ user: req.user?.username, action: '옛 엣지별 IP 배정을 iDRAC 스캔 대역으로 옮김', target: m.agent, detail: `${m.action === 'create' ? '새 대역' : m.fill ? '이미 있는 대역에 계정 채움' : '이미 있는 대역(배정만 지움)'} · 대역 ${m.ranges}개`, ip: req.ip || '',
+    ...auditChangeFields({ 등록: '엣지별 배정' }, { 등록: 'iDRAC 스캔 대역', 법인: m.corp }) });
+  return res.json(r);
 });
 
 adminRouter.delete('/assignments/:agent', adminOnly, fleetOnly, (req, res) => {
   const result = removeAssignment(req.params.agent);
+  if (result.ok) logAudit({ user: req.user?.username, action: '옛 엣지별 IP 배정 삭제', target: String(req.params.agent).slice(0, 64), detail: '그 엣지는 다음 확인부터 이 배정으로 스캔하지 않습니다', ip: req.ip || '', ...auditChangeFields({ 등록: '엣지별 배정' }, { 등록: '' }) });
   res.status(result.ok ? 200 : (result.status || 404)).json(result);
-});
-
-// Import assignments from CSV text or a JSON array. Body:
-//   { csv:"...", mode? } | { assignments:[...], mode? } | bare array
-adminRouter.post('/assignments/import', csvPerm, adminOnly, fleetOnly, (req, res) => {
-  const b = req.body || {};
-  let list;
-  if (typeof b.csv === 'string') list = parseAssignmentsCsv(b.csv);
-  else list = Array.isArray(b) ? b : b.assignments;
-  const result = importAssignments(list, b.mode === 'replace' ? 'replace' : 'merge');
-  res.status(result.ok ? 200 : (result.status || 400)).json(result);
 });
 }

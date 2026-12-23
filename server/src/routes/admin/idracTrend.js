@@ -16,6 +16,7 @@
  *   응답의 `retention` 으로 싣는다. 첫 관측 이전은 비워 둔다(firstTs).
  * ⚠ '/idrac/trend/*' 는 '/idrac/:id/…' 보다 **먼저** 등록한다(:id 가 'trend' 를 먹지 않게) — admin.js 가 registerIdracScan 앞에서 부른다.
  */
+import { olderIdOf, fillOlder } from '../../idrac/historyLinks.js';
 import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
 import { findRemoteServer, allRemoteServers } from '../../collector/remoteInventory.js';
 import { getInventory as getIdracInventory } from '../../idrac/invCache.js';
@@ -273,6 +274,7 @@ async function seriesFor(s, win, { host = undefined } = {}) {
   const errors = {};
   const out = { cpuPct: [], cpuTemp: [], gpuTemp: [], inletTemp: [], exhaustTemp: [], powerW: [], hostCpuPct: [], hostGpuPct: [], hostGpuMemPct: [] };
   const matched = host !== undefined ? host : (() => { try { return kindOf(s).host; } catch { return null; } })();
+  const old = olderIdOf(s);   // v3.128 5-4: 중앙이 수집하던 때의 등록 id(서비스 태그로 잇는다)
   let hostCpuFirstTs = null;
   const hostGpuFirstTs = {};
   const cpuParts = { telemetry: [], sensor: [], bmIdrac: [], history: [] };
@@ -286,7 +288,7 @@ async function seriesFor(s, win, { host = undefined } = {}) {
       ? db.historyRangeAsync(metric, key, win.start, win.end, win.bucketMs, win.offsetMs || 0)
       : db.historyRange(metric, key, win.start, win.end, win.bucketMs, win.offsetMs || 0));
     const read = async (k, metric) => {
-      try { return await range(metric, id); }
+      try { const rows = await range(metric, id); return old && win.start < old.at ? fillOlder(rows, await range(metric, old.id), old.at) : rows; }
       catch (e) { errors[k] = e?.message || String(e); return []; }
     };
     cpuParts.telemetry = await read('cpuPct', TREND_METRICS.cpuPct);
@@ -307,7 +309,7 @@ async function seriesFor(s, win, { host = undefined } = {}) {
       }
     }
     for (const metric of [...Object.values(TREND_METRICS), ...Object.values(CPU_FALLBACK_METRICS)]) {
-      try { const m = db.metaKey?.(metric, id); if (m?.firstTs && (firstTs == null || m.firstTs < firstTs)) firstTs = m.firstTs; } catch { /* 첫 관측은 참고값 */ }
+      try { for (const key of old ? [id, old.id] : [id]) { const m = db.metaKey?.(metric, key); if (m?.firstTs && (firstTs == null || m.firstTs < firstTs)) firstTs = m.firstTs; } } catch { /* 첫 관측은 참고값 */ }
     }
   } catch (e) { errors.metrics = e?.message || String(e); }
   // 과거 구간: 중앙이 직접 수집한 베어메탈 사용률 원시 이력 중 **iDRAC 출처 행만**(엣지 수집분은 엣지 DB 에만 있어 여기서 못 읽는다 — 정직 기록).
@@ -845,7 +847,8 @@ export function registerIdracTrend(adminRouter) {
     const series = {}; const errors = {};
     try {
       const db = await getMetricsDb();
-      const read = (metric, key) => db.historyRange(metric, key, since, now + HOUR, HOUR, 0);
+      const old = olderIdOf(s);
+      const read = (metric, key) => { const rows = db.historyRange(metric, key, since, now + HOUR, HOUR, 0); return old && key === id && since < old.at ? fillOlder(rows, db.historyRange(metric, old.id, since, now + HOUR, HOUR, 0), old.at) : rows; };
       for (const key of keys) {
         if (key === 'powerW') continue;
         try {

@@ -4,7 +4,7 @@
  * A3-01 ① 업그레이드 원격 소스 주소(remoteBase)를 바꾸고 토큰 칸을 비워 저장하면 저장(또는 env UPGRADE_TOKEN) 토큰이
  *         새 주소의 versions.json 요청에 Bearer 로 실렸다 — **실제 upgradeRouter** 를 express 에 마운트해 PUT → POST /check 를 부르고
  *         목 수신 서버가 받은 Authorization 헤더로 판정한다. 폐기 사실은 응답 droppedSecrets·skipped 로 밝힌다.
- *       ② 위임 IP 스캔 할당(central/assignments.js)의 대역(ips)·계정(username)을 바꾸고 비밀번호 칸을 비워 저장하면 기존 iDRAC
+ *       ② (v3.128 에 수정 · 가져오기를 닫음) 위임 IP 스캔 할당(central/assignments.js)의 대역(ips)·계정(username)을 바꾸고 비밀번호 칸을 비워 저장하면 기존 iDRAC
  *         비밀번호가 그대로 남아 엣지가 새 대역에 그 비밀번호로 로그인했다 — **실제 admin 라우터**(registerHorizonAssign)로
  *         수정·CSV merge 가져오기를 부르고 getAssignment 의 password(엣지에 내려가는 값)로 판정한다.
  * A4-03   엣지 IP 스캔 워커가 중앙 배정 응답의 에이전트별 intervalMs 를 무시하고 env(AGENT_SCAN_INTERVAL_MS)로 고정한
@@ -121,72 +121,9 @@ test('A3-01 ①: remoteBase 가 바뀌면 저장·env 토큰을 승계하지 않
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-test('A3-01 ②: 위임 IP 스캔 할당의 대역·계정이 바뀌면 iDRAC 비밀번호를 승계하지 않는다(수정·CSV merge)', async () => {
-  const { registerHorizonAssign } = await import('../src/routes/admin/horizonAssign.js');
-  const { getAssignment } = await import('../src/central/assignments.js');
-  const app = express();
-  app.use(express.json());
-  app.use(asAdmin);
-  const router = express.Router();
-  registerHorizonAssign(router);
-  app.use('/api/admin', router);
-  const srv = app.listen(0, '127.0.0.1');
-  await new Promise((r) => srv.once('listening', r));
-  const base = `http://127.0.0.1:${srv.address().port}/api/admin`;
-  const call = (method, p, body) => fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-    .then(async (r) => ({ status: r.status, body: await r.json() }));
-  try {
-    const add = await call('POST', '/assignments', { agent: 'e1', ips: '10.20.0.0/24', username: 'root', password: 'IDRAC-PW-1', enabled: true });
-    assert.equal(add.status, 201, JSON.stringify(add.body));
-
-    // 화면 수정 창이 보내는 모양 그대로(password:'' · hasPassword 동반).
-    const up = await call('PUT', '/assignments/e1', { agent: 'e1', ips: '203.0.113.50', username: 'root', password: '', enabled: true, hasPassword: true });
-    assert.equal(up.status, 200, JSON.stringify(up.body));
-    assert.deepEqual(up.body.droppedSecrets, ['password'], JSON.stringify(up.body));
-    assert.ok(up.body.skipped?.some((x) => x.field === 'password' && /비밀번호/.test(x.reason)), JSON.stringify(up.body));
-    assert.equal(up.body.assignment.hasPassword, false);
-    const noteU = webText.droppedSecretNote(up.body);
-    assert.match(noteU, /^저장했습니다 — 단 IP 대역·iDRAC 계정이 바뀌어/, noteU);
-    noMarkup(noteU);
-    assert.equal(getAssignment('e1').password, '', '엣지에 내려가는 비밀번호가 비어야 한다');
-
-    // 새 비밀번호와 함께 바꾸면 그 비밀번호.
-    const up2 = await call('PUT', '/assignments/e1', { agent: 'e1', ips: '10.30.0.0/24\n10.30.1.0/24', username: 'root', password: 'IDRAC-PW-2' });
-    assert.equal(up2.body.droppedSecrets, undefined);
-    assert.equal(getAssignment('e1').password, 'IDRAC-PW-2');
-
-    // 같은 대역(순서·공백·대소문자만 다름) + 비밀번호 칸 비움 → 유지.
-    const same = await call('PUT', '/assignments/e1', { agent: 'e1', ips: ' 10.30.1.0/24 , 10.30.0.0/24 \n', username: 'ROOT', password: '' });
-    assert.equal(same.body.droppedSecrets, undefined, JSON.stringify(same.body));
-    assert.equal(getAssignment('e1').password, 'IDRAC-PW-2');
-    // 다른 칸만(enabled) 고친 저장도 유지.
-    await call('PUT', '/assignments/e1', { enabled: false });
-    assert.equal(getAssignment('e1').password, 'IDRAC-PW-2');
-
-    // 계정만 바뀌어도 접속처 변경이다(같은 호스트의 다른 계정으로 비밀번호가 옮겨 가면 계정 잠금 위험).
-    const acct = await call('PUT', '/assignments/e1', { agent: 'e1', username: 'admin', password: '' });
-    assert.deepEqual(acct.body.droppedSecrets, ['password']);
-    assert.equal(getAssignment('e1').password, '');
-
-    // CSV merge 가져오기: 비밀번호 칸이 빈 줄이 대역을 바꾸면 폐기하고 passwordDropped 로 밝힌다.
-    await call('PUT', '/assignments/e1', { agent: 'e1', ips: '10.20.0.0/24', username: 'root', password: 'IDRAC-PW-3' });
-    const imp = await call('POST', '/assignments/import', { csv: 'agent,ips,username,password,enabled\ne1,198.51.100.7,root,,true\n', mode: 'merge' });
-    assert.equal(imp.status, 200, JSON.stringify(imp.body));
-    assert.equal(getAssignment('e1').password, '', 'CSV merge 가 새 대역에 옛 비밀번호를 남겼다');
-    assert.ok(Array.isArray(imp.body.passwordDropped) && imp.body.passwordDropped.some((x) => x.name === 'e1' && /비밀번호/.test(x.reason)), JSON.stringify(imp.body));
-    const lines = webText.passwordDroppedLines(imp.body);
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], /^e1 — IP 대역·iDRAC 계정이 바뀌어/, lines[0]);
-    noMarkup(lines[0]);
-
-    // 같은 대역의 CSV merge(비밀번호 칸 비움)는 유지 — 폐기 목록도 없다.
-    await call('PUT', '/assignments/e1', { agent: 'e1', password: 'IDRAC-PW-4' });
-    const imp2 = await call('POST', '/assignments/import', { csv: 'agent,ips,username,password,enabled\ne1,198.51.100.7,root,,true\n', mode: 'merge' });
-    assert.equal(getAssignment('e1').password, 'IDRAC-PW-4');
-    assert.ok(!imp2.body.passwordDropped?.length, JSON.stringify(imp2.body));
-  } finally {
-    srv.close();
-  }
+test('A3-01 ②: 위임 IP 스캔 할당의 수정 · CSV 가져오기는 닫혔다(v3.128 — 대역이 바뀌며 비밀번호가 따라가던 길 자체가 없다 · idracDirect3128)', async () => {
+  const src = fs.readFileSync(new URL('../src/central/assignments.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /export function (updateAssignment|importAssignments|parseCsv)/);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
