@@ -4,6 +4,8 @@ import { recvAgo } from '../edgeVcRegistryText.js';
 
 /** 대조 상태 → 배지 색 · 설명. 키는 서버 central/edgeIdracRanges.js RANGE_COMPARE_STATES 와 같다(라벨은 서버 값을 쓴다). */
 export const RANGE_STATE_TONE = Object.freeze({
+  corp: { color: 'green', hint: '법인 관리 대역입니다 — 대역 · 계정 · 스캔은 법인 포탈(엣지)이 주인이고 중앙에는 계정이 없습니다.' },
+  switching: { color: 'blue', hint: '법인 관리로 넘어가는 중입니다 — 엣지 저장과 엣지 첫 스캔이 확인될 때까지 중앙 스캔과 비밀번호는 그대로입니다.' },
   target: { color: 'blue', hint: '스캔은 엣지가 하는데 대역과 계정은 중앙에만 있습니다 — 법인 관리로 바꿀 대상입니다.' },
   both: { color: 'green', hint: '중앙 대역과 같은 IP 를 엣지도 등록해 두었습니다 — 전환을 준비할 수 있습니다.' },
   diff: { color: 'amber', hint: '중앙과 엣지의 대역이 일부만 겹칩니다 — 어느 쪽이 맞는지 사람이 봐야 합니다.' },
@@ -12,7 +14,7 @@ export const RANGE_STATE_TONE = Object.freeze({
   central: { color: 'gray', hint: '중앙이 직접 스캔하고 짝이 되는 엣지 등록이 보이지 않습니다 — 지금처럼 중앙 관리입니다.' },
 });
 /** 상태 순서(사람이 볼 것 먼저) — 칩 순서와 상태 열 정렬 값. */
-export const RANGE_STATE_ORDER = ['diff', 'edge-only', 'need-token', 'target', 'both', 'central'];
+export const RANGE_STATE_ORDER = ['switching', 'diff', 'edge-only', 'need-token', 'target', 'both', 'corp', 'central'];
 
 const FLAG_TEXT = Object.freeze({
   'no-summary': '엣지 요약 없음 — 옛 판이거나 아직 받지 못함',
@@ -26,6 +28,8 @@ const FLAG_TEXT = Object.freeze({
   'local-unknown': '로컬 수집 프로세스인지 확인 못 함',
   partial: '엣지 목록을 다 받지 못함',
   'shared-only': '공유 토큰 요약뿐 — 견주지 않음',
+  'overlaps-corp': '법인 관리 대역과 주소가 겹침',
+  'corp-not-listed': '담당 엣지 요약에 없음',
   'over-cap': '주소 4,096개 초과 — 앞부분만 스캔',
   'also-partial': '일부 겹치는 엣지 등록이 더 있음',
   'overlaps-central': '중앙의 다른 대역과 주소 겹침',
@@ -55,7 +59,7 @@ const LAST_STATE_TEXT = { fail: ' · 실패', stopped: ' · 중지됨', auth: ' 
 export function lastScanText(last, now = Date.now()) {
   if (!last || num(last.at) == null) return '스캔 기록 없음';
   const f = num(last.found); const a = num(last.authFailed);
-  return `마지막 스캔 ${recvAgo(last.at, now)}${LAST_STATE_TEXT[last.state] || ''}${f != null ? ` · 발견 ${f}대` : ''}${a ? ` · 인증 실패 ${a}대` : ''}`;
+  return `마지막 스캔 ${recvAgo(last.at, now)}${LAST_STATE_TEXT[last.state] || ''}${f != null ? ` · 발견 ${f}대` : ''}${a ? ` · 인증 실패 ${a}대` : ''}${num(last.authSkipped) ? ` · 인증 정지로 건너뜀 ${last.authSkipped}대` : ''}`;
 }
 
 /** 엣지 스캔 주기 — 모르면 '—' · 0 은 끔. */
@@ -65,6 +69,20 @@ export function intervalText(ms) {
   if (v <= 0) return '꺼짐(수동만)';
   const h = v / 3_600_000;
   return h >= 1 ? `${Math.round(h * 10) / 10}시간` : `${Math.max(1, Math.round(v / 60_000))}분`;
+}
+
+/** 넘겨주기 상태 한 줄 — 없으면 null. { tone, text } */
+export function handoverText(h, now = Date.now(), passwords = null) {
+  if (!h) return null;
+  if (!h.active) return { tone: 'red', text: `넘겨주기 실패 — ${h.reason}. ${num(passwords) === 0 ? '중앙에 비밀번호가 없어 중앙 스캔이 멈춰 있습니다 — 계정을 다시 입력하세요. ' : h.edited ? '' : '중앙 스캔과 비밀번호는 그대로입니다. '}${h.edgeCopy ? '엣지에도 넘겨받은 대역이 남아 스스로 스캔합니다 — 쓰지 않으려면 법인 포탈에서 지우세요.' : ''}`.trim() };
+  return { tone: h.hold ? 'amber' : 'blue', text: `${h.reason}${num(h.at) ? ` · 시작 ${recvAgo(h.at, now)}` : ''}` };
+}
+
+/** 전환 미리 보기 한 줄 — 대상 대역 · 넘겨줄 계정 수 · 지워질 비밀번호 수. */
+export function convertPreviewText(r) {
+  const n = r?.plan?.length || 0;
+  if (!n) return '전환할 수 있는 대역이 없습니다.';
+  return `대역 ${n}개를 엣지에 한 번 넘겨줍니다 · 넘겨줄 계정 ${unitText(num(r.totals?.accounts), '개')} · 엣지 첫 스캔이 확인되면 지울 중앙 비밀번호 ${unitText(num(r.totals?.passwords), '개')}. 그 전까지 중앙 스캔은 그대로입니다.`;
 }
 
 /** 엣지 한 줄의 상태 문구 — 공유 토큰 > 못 읽음 > 낡음 > 정상. */

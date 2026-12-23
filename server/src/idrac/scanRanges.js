@@ -28,6 +28,7 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.606 LEFT2606-02: 대역·엣지·계정이 바뀌면 저장 비밀번호 폐기
+import { sameCoverage } from './iprange.js';
 import { makeLoadError } from '../util/registryCore.js'; // 93회차 F3: 등록부 9개와 같은 읽기 판정(읽기 오류 ≠ 손상)
 
 const FILE = path.join(config.configDir, 'idrac-scan-ranges.json');
@@ -145,6 +146,11 @@ function redact(id, e) {
     // v2.610: iLO 계정은 계정명과 '비밀번호 있음' 만(평문 미노출).
     iloUsername: ilo.username,
     iloHasPassword: Boolean(ilo.password),
+    // v3.125(iDRAC 법인 전환 5-2): 관리 주체 '법인' 항목은 계정이 중앙에 없다 · handover = 넘겨주기 진행 상태(비밀 없음).
+    ...(rest.managedBy === 'corp' ? { managedBy: 'corp', corpAgent: rest.corpAgent || '', corpRangeId: rest.corpRangeId || '' } : {}),
+    ...(rest.handover ? { handover: { ...rest.handover } } : {}),
+    // holds = 넘겨받은 종류의 계정이 지금도 다 있는가(어느 종류인지는 밖으로 말하지 않는다)
+    ...(rest.handed ? { handed: { copy: !!rest.handed.copy, holds: (rest.handed.kinds || []).length > 0 && rest.handed.kinds.every((k) => scanCredsOf(e)[k]) } } : {}),
   };
 }
 
@@ -178,8 +184,9 @@ export function scanEntryRuntime(id, e) {
     mode: e.mode || 'merge',
   };
 }
-/** v2.610: 스캔 가능 여부(대역 + 어느 한쪽 계정). 사유 문구는 호출부가 쓴다. */
+/** v2.610: 스캔 가능 여부(대역 + 어느 한쪽 계정). 사유 문구는 호출부가 쓴다. v3.125: 법인 관리 대역은 중앙이 스캔하지 않는다. */
 export function scanEntryReady(e) {
+  if (e?.managedBy === 'corp') return false;
   return Boolean((e?.ranges || []).filter(Boolean).length) && scanCredsOf(e).any;
 }
 
@@ -196,7 +203,7 @@ export function enabledScanRanges() {
   const map = read().entries || {};
   const out = [];
   for (const [id, e] of Object.entries(map)) {
-    if (e.enabled === false) continue;
+    if (e.enabled === false || e.managedBy === 'corp') continue;
     const ranges = (e.ranges || []).filter(Boolean);
     if (!ranges.length) continue;
     // 계정(iDRAC 또는 v2.610 iLO) 이 하나도 없으면 인증 불가 → 건너뜀(스캔 보류)
@@ -239,9 +246,11 @@ export function setScanRangeLabel(id, label, { datacenterId = '' } = {}) {
   const e = (cur.entries || {})[key];
   if (!e) return { ok: false, status: 404, reason: '스캔 엔트리를 찾지 못했습니다.' };
   if (String(e.datacenterId || '').trim() !== String(datacenterId || '').trim()) return { ok: false, status: 403, reason: '이 엔트리는 다른 DataCenter 소속입니다.' };
+  if (e.managedBy === 'corp') return corpLocked();
+  if (e.handover && e.handover.state !== 'failed') return { ok: false, status: 409, code: 'switching', reason: '법인 관리로 전환 중인 대역입니다 — 전환이 끝난 뒤 법인 포탈에서 이름을 넣으세요.' };
   if (String(e.service || '').trim()) return { ok: false, status: 409, reason: `이미 라벨('${String(e.service).slice(0, 40)}')이 있습니다 — 대역 관리 화면에서 바꾸십시오.` };
   const data = structuredClone(cur);
-  data.entries[key] = { ...data.entries[key], service: svc, updatedAt: Date.now() };
+  data.entries[key] = { ...data.entries[key], service: svc, updatedAt: Date.now(), ...(e.handed?.req ? { handed: { ...e.handed, copy: undefined } } : {}) };
   const err = write(data);
   if (err) { cache = cur; return { ok: false, status: 500, reason: `저장 실패: ${String(err).slice(0, 120)}` }; }
   return { ok: true };
@@ -261,6 +270,7 @@ export function saveScanRanges(body = {}) {
   // 93회차 F3: 읽기 오류면 빈 목록 위에 '새 엔트리' 를 만들지 않는다(id 를 준 수정도 새 UUID 로 둔갑했다) — 409.
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }
   const id = String(body.id || '').trim() && data.entries[String(body.id).trim()] ? String(body.id).trim() : crypto.randomUUID();
+  if (data.entries[id]?.managedBy === 'corp') return corpLocked();
   const cur = data.entries[id] || { datacenterId: dcId, service: '', ranges: [], username: '', password: '', agent: '', dispatch: 'poll', enabled: true, mode: 'merge' };
   const next = {
     datacenterId: dcId,
@@ -275,6 +285,9 @@ export function saveScanRanges(body = {}) {
     mode: body.mode !== undefined ? (['merge', 'replace-datacenter'].includes(body.mode) ? body.mode : 'merge') : (cur.mode || 'merge'),
     updatedAt: Date.now(),
     lastRun: cur.lastRun || null, // 실행 이력은 보존
+    ...(cur.handed?.req ? { handed: { ...cur.handed, copy: undefined } } : {}),   // v3.125(엣지): 사람이 고쳤으면 '중앙이 넣어 준 그대로' 가 아니다
+    // v3.125: 넘겨주는 중에 중앙 항목을 고치면 엣지가 받은 것과 달라진다 — 넘겨주기를 취소한다(아무것도 지우지 않는다).
+    ...(cur.handover ? { handover: cur.handover.state === 'failed' ? cur.handover : { ...cur.handover, state: 'failed', edited: true, reason: '중앙에서 이 대역을 고쳐 전환을 취소했습니다' } } : {}),
   };
   // v2.610: HPE iLO 계정(선택). iloUsername 을 보내면 갱신, 빈 iloPassword 는 기존 유지(Dell 비밀번호와 같은 규칙).
   //   iloClear:true 면 iLO 계정을 지운다(이후 이 대역의 HPE 는 예전처럼 '미지원 서버' 로 남는다).
@@ -335,12 +348,85 @@ export function scanHoldText(e) {
   return '입력 전까지 이 항목의 스캔은 보류됩니다';
 }
 
+/** v3.125: 법인 관리 항목은 법인 포탈에서만 고친다(항목별 주인 — docs/design/corp-federation-idrac). */
+function corpLocked() {
+  return { ok: false, status: 409, code: 'corp-locked', reason: '법인 관리 대역입니다 — 대역 · 계정은 법인 포탈(엣지)에서 고칩니다. 중앙에서 다시 관리하려면 법인 대역 대조에서 ‘중앙 관리로 되돌림’ 을 하세요.' };
+}
+
+/**
+ * v3.125: 중앙 전환 절차(central/idracCorp.js)의 여러 항목 한 번에 고치기 — 디스크에 쓴 뒤에만 반영한다. fn 은 항목 표(얕은 사본)를 고친다.
+ * @returns {string|null} 오류 문구(성공이면 null)
+ */
+export function updateScanRangeEntries(fn) {
+  const cur = read();
+  { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref.reason; }
+  const entries = { ...cur.entries };
+  fn(entries);
+  const err = write({ ...cur, entries });
+  if (err) cache = cur;
+  return err;
+}
+
+/**
+ * v3.125(엣지 쪽): 중앙이 한 번 넘겨준 대역을 자기 저장소에 넣는다. 법인이 같은 대역을 이미 등록했으면 그 항목이 주인이다(법인 계정을 덮지 않는다).
+ *   id 는 중앙 id 를 그대로 쓴다 — 위임 스캔이 등록한 서버의 scanRangeId 와 이어지고, 다시 넘겨받아도 항목이 늘지 않는다.
+ * @returns {{ok:true, edgeId:string, existing:boolean, filled:number}|{ok:false, reason:string}}
+ */
+export function saveHandedRange(h) {
+  const id = typeof h?.id === 'string' ? h.id.trim() : '';
+  const str = (v, n) => (typeof v === 'string' && v.length <= n && ![...v].some((c) => c.charCodeAt(0) < 32) ? v : null);
+  const dc = str(h?.datacenterId, 128); const service = str(h?.service, 128); const user = str(h?.username, 128); const iu = str(h?.iloUsername, 128);
+  const ranges = Array.isArray(h?.ranges) && h.ranges.length <= 10_000 && h.ranges.every((r) => typeof r === 'string') ? normRanges(h.ranges) : [];
+  if (!id || id.length > 128 || ['__proto__', 'constructor', 'prototype'].includes(id) || !dc || service == null || user == null || iu == null || !ranges.length || typeof h.password !== 'string' || typeof h.iloPassword !== 'string') return { ok: false, reason: '넘겨받은 대역의 형식이 맞지 않습니다' };
+  const cur = read();
+  { const ref = loadErr.writeRefusal(WHAT); if (ref) return { ok: false, reason: '엣지의 스캔 대역 파일을 읽지 못했습니다' }; }
+  const req = str(h.reqId, 64); if (!req) return { ok: false, reason: '넘겨받은 대역의 형식이 맞지 않습니다' };
+  const given = { username: user, password: h.password, ilo: { username: iu, password: iu ? h.iloPassword : '' } };
+  const give = scanCredsOf(given);
+  if (!give.any) return { ok: false, reason: '넘겨받은 대역에 쓸 수 있는 계정이 없습니다' };
+  const isLocal = (e) => { const a = String(e?.agent || '').trim(); return !a || a === '__local__'; };
+  const same = (e) => isLocal(e) && sameCoverage(e?.ranges, ranges);
+  // 중앙에 지금 있는 모든 항목 번호(모르면 null). 넘겨받은 자리는 그 번호(from)의 것이다 — 중앙에 살아 있는 다른 항목의 자리는 주소가 같아도 쓰지 않는다(덮거나 나눠 쓰면 어느 한쪽의 계정이 사라진다).
+  const known = Array.isArray(h.ids) ? new Set(h.ids.map(String)) : null;
+  const gone = (e) => !!e.handed?.from && e.handed.from !== id && !!known && !known.has(e.handed.from);
+  const free = (e) => !e.handed || e.handed.from === id || gone(e);
+  const ids = Object.keys(cur.entries); const mine = ids.find((k) => cur.entries[k].handed?.from === id) || null; const own = mine ? cur.entries[mine] : null;
+  // 자리: ① 전에 이 항목으로 넘겨받은 자리(번호가 아니라 from 으로 찾는다 — 엣지에 우연히 같은 번호의 남의 항목이 있을 수 있다) ② 법인이 등록한 같은 대역 ③ 새 항목. 중앙에서 없어진 번호의 사본(그대로인 것)은 같은 대역이면 치운다(옛 계정으로 계속 스캔하지 않게).
+  const slot = own ? (own.handed.copy || same(own) ? mine : null) : ids.find((k) => !cur.entries[k].handed?.copy && free(cur.entries[k]) && same(cur.entries[k])) || (Object.hasOwn(cur.entries, id) ? crypto.randomUUID() : id);
+  const stale = ids.filter((k) => k !== slot && cur.entries[k].handed?.copy && gone(cur.entries[k]) && same(cur.entries[k]));
+  if (!slot) return { ok: false, reason: '이 대역은 엣지에서 이미 고쳐 중앙 대역과 다릅니다 — 어느 쪽이 맞는지 먼저 맞추세요' };
+  const e = Object.hasOwn(cur.entries, slot) ? cur.entries[slot] : null;
+  const corps = !!e && !e.handed?.copy;   // 법인 것 — 대역 · 이름 · 계정을 덮지 않고, 비어 있는 종류(Dell · iLO)의 계정만 채운다
+  if (corps && e.enabled === false) return { ok: false, reason: '엣지에 같은 대역이 꺼진 채로 있습니다' };
+  const has = scanCredsOf(e);
+  // 법인이 계정 이름만 바꾸고 비밀번호를 아직 안 넣은 상태 — 이름을 말없이 되돌리지 않는다.
+  if (corps && ((give.dell && !has.dell && e.username && e.username !== user) || (give.ilo && !has.ilo && e.ilo?.username && e.ilo.username !== iu))) return { ok: false, reason: '엣지의 같은 대역에 다른 계정 이름이 비밀번호 없이 적혀 있습니다 — 법인 포탈에서 먼저 정리하세요' };
+  const put = { dell: give.dell && !(corps && has.dell), ilo: give.ilo && !(corps && has.ilo) };
+  // 사본을 새로 넘겨받을 때도 이번에 오지 않은 종류의 계정은 지우지 않는다 — 중앙에는 이미 없을 수 있다. 다만 대역이 달라졌으면 옛 비밀번호를 새 주소로 보내지 않는다(secretCarry 와 같은 규칙).
+  const keep = e && same(e) ? e : null;
+  const next = {
+    ...(corps ? e : { datacenterId: dc, service: service || e?.service || '', ranges, username: keep?.username || '', password: keep?.password || '', ...(keep?.ilo ? { ilo: keep.ilo } : {}), agent: '', dispatch: 'poll', enabled: true, mode: h.mode === 'replace-datacenter' ? 'replace-datacenter' : 'merge', lastRun: null }),
+    ...(put.dell ? { username: user, password: h.password } : {}), ...(put.ilo ? { ilo: given.ilo } : {}),
+    updatedAt: Date.now(), handed: { req, from: id, kinds: [...(give.dell ? ['dell'] : []), ...(give.ilo ? ['ilo'] : [])], ...(corps ? {} : { copy: true }) },   // req = 이 넘겨주기 뒤에 돈 스캔인지 알아보는 번호 · copy = 중앙이 넣어 준 그대로(사람이 고치면 떨어진다)
+  };
+  // 치우는 사본에만 남은 종류의 계정은 옮겨 둔다(중앙에는 이미 없을 수 있다).
+  for (const k of stale) {
+    const o = scanCredsOf(cur.entries[k]); const n = scanCredsOf(next);
+    if (o.dell && !n.dell && !next.username) { next.username = cur.entries[k].username; next.password = cur.entries[k].password; }
+    if (o.ilo && !n.ilo && !next.ilo?.username) next.ilo = { ...cur.entries[k].ilo };
+  }
+  const err = updateScanRangeEntries((entries) => { entries[slot] = next; for (const k of stale) delete entries[k]; });
+  if (err) return { ok: false, reason: '엣지의 스캔 대역 파일에 저장하지 못했습니다' };
+  return { ok: true, edgeId: slot, existing: corps, filled: corps ? Number(put.dell) + Number(put.ilo) : 0, ...(stale.length ? { replaced: stale.length } : {}) };
+}
+
 /** 삭제. id로 삭제. */
 export function removeScanRanges(id) {
   const key = String(id || '').trim();
   const data = read();
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }   // 93회차 F3: 읽기 오류면 '없는 항목' 404 보다 먼저 409
   if (!data.entries[key]) return { ok: false, reason: '없는 항목' };
+  if (data.entries[key].managedBy === 'corp') return corpLocked();
   const rest = { ...data.entries };
   delete rest[key];
   const err = write({ ...data, entries: rest });
@@ -356,6 +442,7 @@ export function lastScanCycleAt() {
   const map = read().entries || {};
   let max = 0;
   for (const e of Object.values(map)) {
+    if (e?.managedBy === 'corp' || e?.lastRun?.fromEdge) continue;   // v3.125: 엣지가 한 스캔은 중앙 주기가 아니다
     const at = e?.lastRun?.at;
     if (typeof at === 'number' && at > max) max = at;
   }
@@ -367,7 +454,7 @@ export function recordScanRangeRun(id, run) {
   const key = String(id || '').trim();
   const data = read();
   const cur = data.entries[key];
-  if (!cur) return; // 도중에 삭제됐으면 무시
+  if (!cur || (cur.managedBy === 'corp')) return; // 도중에 삭제됐으면 무시 · v3.125: 법인 관리로 바뀌었으면 최근 결과의 주인은 엣지다
   data.entries = { ...data.entries, [key]: { ...cur, lastRun: { at: Date.now(), ...run } } };
   write(data);
 }

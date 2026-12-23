@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine } from './edgeRangeText.js';
+import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText } from './edgeRangeText.js';
 import { RANGE_COMPARE_STATES } from '../../../../server/src/central/edgeIdracRanges.js';
 
 const NOW = 10_000_000_000;
@@ -42,5 +42,14 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(edgePushLine({ enabled: true, last: { ok: false, at: NOW, reason: 'HTTP 503' } }, NOW)).toEqual({ tone: 'amber', text: expect.stringContaining('HTTP 503') });
     expect(edgePushLine({ enabled: false }, NOW).tone).toBe('amber');
     expect(edgePushLine({ enabled: true, last: { ok: true, at: NOW, gen: 1, unreadable: 'EIO', accepted: 0 } }, NOW).text).not.toContain('대역 0건');
+  });
+  it('넘겨주기 상태 · 미리 보기(v3.125)', () => {
+    expect(handoverText(null)).toBe(null);
+    expect(handoverText({ active: false, reason: '회신 없음' }).text).toContain('넘겨주기 실패 — 회신 없음');
+    expect(handoverText({ active: false, reason: 'x', edited: true, edgeCopy: true }, NOW, 1).text).toBe('넘겨주기 실패 — x.  엣지에도 넘겨받은 대역이 남아 스스로 스캔합니다 — 쓰지 않으려면 법인 포탈에서 지우세요.'.replace('  ', ' '));
+    expect(handoverText({ active: false, reason: 'x' }, NOW, 0).text).toContain('중앙 스캔이 멈춰');
+    expect(handoverText({ active: true, hold: true, reason: '전환 보류 — 엣지 스캔 인증 실패 3대', at: NOW }, NOW)).toEqual({ tone: 'amber', text: '전환 보류 — 엣지 스캔 인증 실패 3대 · 시작 방금' });
+    expect(convertPreviewText({ plan: [] })).toContain('없습니다');
+    expect(convertPreviewText({ plan: [{}, {}], totals: { accounts: 3, passwords: 2 } })).toContain('넘겨줄 계정 3개');
   });
 });

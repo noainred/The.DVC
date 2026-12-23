@@ -23,7 +23,7 @@ function dur(ms) {
 export function describeScanRun(r, now = Date.now()) {
   if (!r) return { state: 'none', badge: '', tone: 'muted', text: '—', title: '아직 실행 기록이 없습니다.', when: '' };
   const when = r.at ? new Date(r.at).toLocaleString('ko-KR') : '';
-  const who = r.agent ? `위임(${r.agent})` : '중앙';
+  const who = r.fromEdge ? `법인 포탈(${r.agent || '엣지'})` : r.agent ? `위임(${r.agent})` : '중앙';   // v3.125: 법인 관리 대역은 엣지 자기 스캔 결과
 
   // ① 실패 — 사유를 그대로 보여준다(툴팁에 전문).
   if (r.error) {
@@ -57,6 +57,9 @@ export function describeScanRun(r, now = Date.now()) {
       when,
     };
   }
+
+  // v3.125: 엣지 요약에 발견 수가 없으면 0대로 말하지 않는다.
+  if (r.fromEdge && r.found == null) return { state: 'ok', badge: '스캔함', tone: 'muted', text: '발견 수 모름', title: `${who} 가 스캔했지만 요약에 발견 수가 없습니다.`, when };
 
   // ③ 성공 — 사용자 요구 형식: '발견 N대'. 등록/스캔/무응답/인증실패는 뒤에 덧붙인다.
   // metrics 로도 함께 내보낸다 — 화면이 **등록 수량 숫자만 빨간색**으로 강조하기 위해서다

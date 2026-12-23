@@ -247,7 +247,7 @@ export default function IdracAdmin() {
       )}
 
       {srLoadErr && <ErrorBox error={srLoadErr} />}
-      <EdgeRangeCard datacenters={datacenters} />
+      <EdgeRangeCard datacenters={datacenters} onChanged={loadScanRanges} />
       <IdracScanRanges
         loadError={srLoadErr} choiceErrors={choiceErr}
         data={scanRanges} datacenters={datacenters} agents={agents} busy={busy}

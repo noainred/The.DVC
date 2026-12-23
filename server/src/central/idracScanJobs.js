@@ -217,6 +217,7 @@ export function enqueueIdracScan(agent, { ips, username, password, ilo = null, v
     if (!jj) { pend.delete(rid); continue; } // gc로 사라진 잡의 잔여 reqId 정리
     if ((jj.action || 'scan') === 'scan' && jj.state === 'pending'
       && String(jj.datacenterId || '').trim() === dcNorm
+      && (!jj.rangeId || !rangeId || jj.rangeId === String(rangeId))   // v3.125: 같은 주소를 두 항목으로 둔 대역은 합치지 않는다(다른 항목의 계정으로 덮이고 결과가 한쪽에만 간다)
       && String(jj.ips || '').trim() === ipsNorm) {
       // 대상(대역·법인)이 같아도 자격증명/등록플래그가 다르면 병합하면 안 된다 — 비밀번호를
       // 고쳐 재스캔했는데 옛 잡을 재사용해 틀린 비번으로 스캔되거나, noRegister 의도(등록 보류
@@ -380,6 +381,26 @@ export function cancelIdracScanJob(reqId) {
   const pend = byAgent.get(key);
   if (pend) { pend.delete(rid); if (!pend.size) byAgent.delete(key); }
   return { ok: true };
+}
+
+/**
+ * v3.125: 법인 관리로 바뀐 대역의 중앙 작업을 거둔다 — 아직 가져가지 않았거나, 가져갔지만 확인이 없어 다시 내려갈 수 있는(재인출) 작업. 작업에는 계정이 실려 있다.
+ *   이미 진행 보고가 온 작업은 엣지가 돌리는 중이라 그대로 둔다(계정은 이미 엣지에 있다). 대역의 최근 결과는 건드리지 않는다(실패가 아니다).
+ */
+export function dropRangeScanJobs(rangeId) {
+  const id = String(rangeId || ''); let n = 0;
+  if (!id) return 0;
+  for (const [rid, j] of jobs) {
+    if (j.rangeId !== id || j.dispatch === 'push' || !(j.state === 'pending' || (j.state === 'running' && !j.acked))) continue;
+    const why = '대역이 법인 관리로 바뀌어 중앙 스캔 작업을 거뒀습니다.';
+    j.state = 'error'; j.doneAt = Date.now(); j.claimDeadline = null; j.password = ''; j.ilo = null;
+    j.result = { scanned: 0, foundCount: 0, found: [], registered: 0, error: why };
+    addEvent(j, why, 'info');
+    const key = String(j.agent || '').trim().toLowerCase(); const pend = byAgent.get(key);
+    if (pend) { pend.delete(rid); if (!pend.size) byAgent.delete(key); }
+    n += 1;
+  }
+  return n;
 }
 
 /** 에이전트가 스캔 진행률 보고(중간) — { scanned, total, found }. */
