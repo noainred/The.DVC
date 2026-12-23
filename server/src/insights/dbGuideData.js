@@ -5529,6 +5529,33 @@ export const DB_GUIDE_DATA = {
       "server/src/routes/admin/vcenters.js"
     ]
   },
+  "edge-idrac-ranges.json": {
+    "title": "엣지 iDRAC 스캔 대역 요약(법인 대역 대조)",
+    "summary": "엣지(법인 포탈)가 5분마다 올리는 자기 iDRAC 스캔 대역 요약을 중앙이 엣지마다 한 판씩 보관하는 파일입니다. iDRAC 스캔 대역 화면의 법인 대역 대조가 이 파일과 중앙 스캔 대역(idrac-scan-ranges.json)을 같은 IP 인지로 나란히 보여 줍니다. iDRAC 법인 전환 5-1 단계(v3.124)에 생겼고 스캔 동작에는 쓰이지 않습니다.",
+    "stores": [
+      "엣지마다 이름 · 판 번호(gen) · 받은 시각 · 엣지가 적은 시각(받은 시각으로 자름) · 못 읽음 상태 · 스캔 주기 · 엣지가 직접 스캔하지 않는 대역 수 · 상한 초과 · 버린 건수.",
+      "대역마다 id · 서비스 · 스캔 대역 · 켜짐 · 등록 방식 · 마지막 스캔 시각 · 발견 수 · 인증 실패 수. 계정 · 비밀번호와 계정이 있는지 여부는 없습니다."
+    ],
+    "writer": "중앙 수신 라우트 POST /api/central/idrac-range-report(central/edgeIdracRanges.js — 원자적 쓰기, 권한 0600). 공유 토큰으로 온 요약은 따로 담아 승인 대기로만 보입니다. 관리자가 대조 화면에서 낡은 엣지의 기록 지우기를 누를 때도 씁니다.",
+    "usedBy": [
+      "iDRAC 스캔 대역 화면 — 법인 대역 대조 카드"
+    ],
+    "retention": "엣지당 마지막 한 판만 둡니다(덮어쓰기). 엣지 1,000곳 · 엣지당 대역 항목 500개 · 대역 조각 10,000개 상한. 걷어낸 엣지의 기록은 사람이 지웁니다.",
+    "growth": "엣지 수 × 대역 수에 비례하며 작습니다(수십 KB 수준 — 추정).",
+    "shrink": "줄일 필요가 없습니다. 걷어낸 엣지는 대조 화면의 기록 지우기로 뺍니다.",
+    "ifDeleted": "대조 화면이 비었다가 엣지들이 다음 주기(5분)에 다시 보내면 채워집니다. 스캔 · 등록된 서버에는 영향이 없습니다.",
+    "cautions": [
+      "못 읽으면(권한 · 디스크) 덮어쓰지 않고 대조 조회가 503(edgeIdracRangesUnreadable)으로 답합니다. 수집 사본이라 백업 · 복원 대상이 아닙니다."
+    ],
+    "settings": [
+      "엣지 보내기 주기: 환경 변수 IDRAC_RANGE_PUSH_INTERVAL_MS(기본 5분)"
+    ],
+    "sources": [
+      "server/src/central/edgeIdracRanges.js",
+      "server/src/agent/idracRangePush.js",
+      "server/src/routes/admin/idracScan.js"
+    ]
+  },
   "vcenter-order.json": {
     "title": "vCenter 표시 순서",
     "summary": "여러 vCenter 를 화면에 나열할 때 쓸 순서를 담은 작은 설정 파일입니다. 화면 곳곳의 vCenter 선택 목록과 vCenter 관리 목록이 이 순서대로 정렬됩니다. 관리자가 순서를 저장한 포탈에만 생기며, 파일이 없으면 기본 순서를 씁니다.",

@@ -353,6 +353,7 @@ const TABLE = {
   'search/inventoryIndex.js': ['display', ''],
   'store.js': ['shared', '롤업 · 전력 적재(vcSkip)'],
   'svctree/forest.js': ['own', '호출자(routes/api/svcTree.js)가 넘긴 unread · hold 로 그 vCenter 의 사용률을 모름으로 두고 전체 합계에서 뺀다(nUnread 로 따로 센다)'],
+  'svctree/links.js': ['shared', '데이터스토어의 사용률 · 접근 불가 표시는 공용 판정(unreadVcenterReasons)의 vCenter 이면 비운다 — 용량은 마지막으로 읽은 구성값으로 둔다'],
   'vcenter/vmExport.js': ['shared', '130 R5 — inventoryNotCurrent: 상태 invAt(읽은 시각 · 모르면 null) · invNotCurrent · 내보내기 메타'],
   'vcenter/vmExportXlsx.js': ['own', '130 R5 — 메타 invNotCurrent 를 요약 · 폴더 트리의 ‘기준’ 줄과 읽는 법 시트에 적는다(CSV 는 머리말이 없어 화면 타일이 말한다)'],
   'periodic/readers/vsphere.js': ['own', 'v3.32 정기 점검 보고 — 법인 행의 판정은 원본 도구 그대로(computeHealthReport 는 낡은 위임 · 점검중 · 첫 수집 중을 확인 불가로) · 원본에 행이 없는 vCenter 는 readers/common.js vcUnreadReason(공용 unreadVcenterReasons + 첫 수집 중)으로 확인 불가'],

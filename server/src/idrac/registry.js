@@ -32,8 +32,14 @@ import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
+/** 등록이 지워진 때 — 도는 중인 수집 주기가 떠 둔 목록으로 지운 서버에 다시 로그인하지 않게(지운 계정이다). 최근 1시간만 기억한다. */
+const _removedAt = new Map();
+export function removedSince(id, ts) { return (_removedAt.get(String(id)) ?? 0) >= ts; }
 function dropDerivedCaches(ids) {
+  const now = Date.now();
+  for (const [k, at] of _removedAt) if (now - at > 3_600_000 || at > now) _removedAt.delete(k);
   for (const id of ids) {
+    _removedAt.set(String(id), now);
     try { removeInventory(id); } catch { /* best effort */ }
     try { removeSensorDetail(id); } catch { /* best effort */ }
     try { clearSensorSeries(id); } catch { /* best effort */ }

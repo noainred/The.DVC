@@ -167,6 +167,10 @@ const ACT_FLAGS = { atomic: ATOMIC_RE.test(ACT_TEXT), preserve: /preserveCorrupt
 const WATCH_TEXT = fs.readFileSync(path.join(SRC, 'util/watchedJsonFile.js'), 'utf8');
 const ATOMIC_DEFAULT_600 = /export function atomicWriteFileSync\([^)]*mode = 0o600/.test(fs.readFileSync(path.join(SRC, 'util/atomicWrite.js'), 'utf8'));
 const WATCH_FLAGS = { atomic: ATOMIC_RE.test(WATCH_TEXT), preserve: readerPreserves(WATCH_TEXT), mode600: ATOMIC_DEFAULT_600 && /atomicWriteFileSync\([^,()]*(?:\(\))?,\s*\w+\)/.test(WATCH_TEXT) };
+// 엣지가 주기로 올리는 등록 요약의 중앙 보관(vCenter 등록 · iDRAC 스캔 대역)은 `createEdgeSummaryStore({ fileName: '<name>' })` 로 만든다(v3.124) — 같은 이유로 두 파일이 이 문서에서 빠졌다
+//   (edge-vc-registry.json 은 v3.107 부터 있던 줄이 공용 모듈로 옮기면서 사라졌다). 쓰기 성질은 공용 코어의 것이다.
+const EDGESUM_TEXT = fs.readFileSync(path.join(SRC, 'central/edgeSummaryStore.js'), 'utf8');
+const EDGESUM_FLAGS = { atomic: ATOMIC_RE.test(EDGESUM_TEXT), preserve: readerPreserves(EDGESUM_TEXT), mode600: MODE600_RE.test(EDGESUM_TEXT) };
 for (const f of walk(SRC)) {
   const text = fs.readFileSync(f, 'utf8');
   for (const m of text.matchAll(/createActivityLog\(\s*\{\s*fileName:\s*'([^']+)'/g)) {
@@ -178,6 +182,12 @@ for (const f of walk(SRC)) {
   for (const m of text.matchAll(/createAuthGuard\(\s*\{\s*file:\s*'([^']+)'/g)) {
     const name = m[1];
     const cur = files.get(name) || { modules: new Set(), ...GUARD_FLAGS, summary: '인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js' };
+    cur.modules.add(path.relative(SRC, f).replace(/\\/g, '/'));
+    files.set(name, cur);
+  }
+  for (const m of text.matchAll(/createEdgeSummaryStore\(\s*\{\s*fileName:\s*'([^']+)'/g)) {
+    const name = m[1];
+    const cur = files.get(name) || { modules: new Set(), ...EDGESUM_FLAGS, summary: moduleSummary(text) };
     cur.modules.add(path.relative(SRC, f).replace(/\\/g, '/'));
     files.set(name, cur);
   }

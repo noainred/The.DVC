@@ -180,7 +180,7 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/bareosConfigPull.js::pullBareosConfigNow', 'agent/bareosOpWorker.js::runBareosOpWorkerOnce', // v2.824 — 호출 테스트는 bareosEdge2824.test.js(실제 centralRouter)
     'agent/onefsOpWorker.js::runOnefsOpWorkerOnce', // v3.89.0 — 호출 테스트는 isilonOnefs3890.test.js ⑥(실제 centralRouter · 가짜 OneFS)
     'agent/veeamConfigPull.js::pullVeeamConfigNow', 'veeam/push.js::pushVeeamNow', // v2.751 — 호출 테스트는 veeam2751.test.js(실제 centralRouter)
-    'agent/auditPush.js::pushAuditNow', 'agent/vcRegistryPush.js::pushVcRegistryNow', // v3.106 엣지 작업 기록 중앙 수집 — 호출 테스트는 edgeAudit3106.test.js(실제 centralRouter · 가짜 중앙 413/507)
+    'agent/auditPush.js::pushAuditNow', 'agent/vcRegistryPush.js::pushVcRegistryNow', 'agent/idracRangePush.js::pushIdracRangesNow', // v3.106 엣지 작업 기록 중앙 수집 — 호출 테스트는 edgeAudit3106.test.js(실제 centralRouter · 가짜 중앙 413/507)
     'agent/invLivePush.js::pushInvLiveNow', // v3.86 인벤토리 보관 실시간 칸 — 호출 테스트는 invArchive.test.js ⑩(실제 centralRouter · 가짜 중앙 주소)
     'agent/osScanConfigPull.js::pullOsScanConfigNow', 'agent/osScanPush.js::pushOsScanNow', // v3.73 실제 OS 5단계 — 호출 테스트는 realOs373edge.test.js(실제 centralRouter · 가짜 중앙)
     'agent/pwrotateWorker.js::runPwRotateWorkerOnce', // v3.92 — 호출 테스트는 pwrotate3920.test.js(실제 centralRouter 계약 · 워커 직접 호출)

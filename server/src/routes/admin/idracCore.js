@@ -238,7 +238,7 @@ adminRouter.get('/idrac', adminOnly, async (req, res) => {
   const remoteInv = new Map();
   const remote = remoteServersResolved()
     .filter((s) => !seen.has(String(s.id)))
-    .map((s) => { remoteInv.set(String(s.id), s.inv || null); return { id: s.id, name: s.name, host: s.host, serviceTag: s.serviceTag || '', model: s.model || s.inv?.system?.model || '', vcenterId: s.vcenterId || '', mappedVcenterId: s.vcenterId || mapTag(s), datacenterId: s.datacenterId || '', type: s.type || 'idrac', vendor: s.vendor === 'hpe' || s.vendor === 'dell' ? s.vendor : '', remote: true, collectorId: s.collectorId, hasInventory: !!s.inv }; });
+    .map((s) => { remoteInv.set(String(s.id), s.inv || null); return { id: s.id, name: s.name, host: s.host, serviceTag: s.serviceTag || '', model: s.model || s.inv?.system?.model || '', vcenterId: s.vcenterId || '', mappedVcenterId: s.vcenterId || mapTag(s), datacenterId: s.datacenterId || '', ...(s.dcSource ? { dcSource: s.dcSource } : {}), type: s.type || 'idrac', vendor: s.vendor === 'hpe' || s.vendor === 'dell' ? s.vendor : '', remote: true, collectorId: s.collectorId, hasInventory: !!s.inv }; });
   // v2.629(AUTHZ2629-03): 범위 계정은 귀속 vCenter 가 허용 집합인 서버만(BMC 주소·계정명·서비스태그 전 법인분 유출 차단).
   // v2.969(사용자 요청 '서버 분석에서도 수집한 Agent 이름에 따라 분류'): 상태 보드 · 법인별 서버 정보가 쓰는 이 목록에도 **Agent 로 스캔한 대역 → 그 Agent 의
   //   법인** 단계(withScanDatacenter — v2.660)를 건다. 예전에는 온도 · 추이 · 검색 · 하드웨어 내보내기(analysisServersWithRemote)만 이 단계를 거쳐, 같은 서버가

@@ -19,6 +19,7 @@ import { fetchJson, postJson, putJson, delJson } from '../api.js';
 import { droppedSecretNote } from './droppedSecretText.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { IdracScanJobs } from './idrac/IdracScanJobs.jsx';
+import EdgeRangeCard from './idrac/EdgeRangeCard.jsx';   // v3.124 법인 대역 대조(iDRAC 법인 전환 5-1)
 import { IdracScanRanges, scanRangesLoadErrorText } from './idrac/IdracScanRanges.jsx';
 import BoldText from '../components/boldText.jsx';
 import { authStopInfo, authStopSummary, authStopSummaryUnreadOnly } from './tools/storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
@@ -52,6 +53,9 @@ export default function IdracAdmin() {
   const [srForm, setSrForm] = useState(null); // 스캔 대역 편집 폼 { vcenterId, ranges, username, password, agent, enabled, mode } | null
   const [srMsg, setSrMsg] = useState(null); // 스캔 대역 폼 인라인 피드백 { ok, text }
   const [scanJobs, setScanJobs] = useState({ status: null, jobs: [], collectors: [], centralEnabled: false }); // 스캔 현황(주기+위임 잡)
+
+  const [edgeCmp, setEdgeCmp] = useState(null);       // v3.127: 법인 대역 대조(표의 관리 주체 · 데이터센터 · 등록 상태와 승인 대기 행이 같은 응답을 쓴다)
+  const [edgeCmpTick, setEdgeCmpTick] = useState(0);
 
   const load = async () => {
     try { setData(await fetchJson('/admin/idrac')); setError(null); }
@@ -246,12 +250,13 @@ export default function IdracAdmin() {
       )}
 
       {srLoadErr && <ErrorBox error={srLoadErr} />}
+      <EdgeRangeCard datacenters={datacenters} onChanged={loadScanRanges} onData={setEdgeCmp} reloadKey={`${edgeCmpTick}|${(scanRanges.ranges || []).map((e) => `${e.id}:${e.updatedAt || ''}:${e.managedBy || ''}`).join(',')}`} />
       <IdracScanRanges
         loadError={srLoadErr} choiceErrors={choiceErr}
         data={scanRanges} datacenters={datacenters} agents={agents} busy={busy}
         form={srForm} setForm={setSrForm} msg={srMsg} setMsg={setSrMsg}
         onNew={srOpenNew} onEdit={srEdit} onSave={srSave} onDelete={srDelete} onScan={srScanNow}
-        onReload={loadScanRanges}
+        onReload={loadScanRanges} cmp={edgeCmp} onCmpReload={() => setEdgeCmpTick((n) => n + 1)}
       />
     </>
   );

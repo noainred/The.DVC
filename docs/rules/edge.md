@@ -1071,6 +1071,41 @@
   - (v3.111 작업 기록 설계 정렬 — 상세 `docs/rules/security-api.md` v3.111) 엣지 줄의 이음(prev) 대조 · 끊김(brk) · 새로 시작(rst) · 커서 잃음(lost) 엣지별 경고 · 첫 전송에 보관 기간 안 보관 파일 ·
     예전 판 커서 엣지의 보관분 한 번 보내기(backfill — firstAt 응답 기준 · bf 표지) · 묶음마다 보내기 상태(st)와 빈 묶음 · 법인별 묶어 보기(`central/edgeAuditCorp.js`) · 새 칸(전 · 후 값 · 사유 · 묶음 · 합친 기록)의 중앙 정제 화이트리스트.
     회귀 `server/test/edgeAuditChain3111.test.js`.
+- **(v3.124.0 iDRAC 법인 전환 5-1 — 시안 `docs/design/corp-federation-idrac` · 사용자 컨펌 2026-12-23 '고고' · I1~I8 추천대로) 엣지 iDRAC 스캔 대역 요약**
+  (엣지 `agent/idracRangePush.js` · 중앙 `central/edgeIdracRanges.js` · 보관 공용 `central/edgeSummaryStore.js`(vCenter 요약과 한 벌) · 수신 `POST /api/central/idrac-range-report` ·
+  조회 `GET/DELETE /api/admin/idrac-edge-ranges` · 화면 iDRAC 스캔 대역 '법인 대역 대조' · 회귀 `idracEdgeRanges3124`):
+  - 엣지는 **자기가 직접 스캔하는 대역만**(스캔 주체가 빈 값 · `__local__`) 올린다 — id · 서비스 · 대역 · 켜짐 · 등록 방식 · 마지막 스캔(시각 · 결과 · 수) · 스캔 주기. **계정 · 비밀번호 · '계정 있음' · 법인은 싣지 않는다.**
+    대역 글의 주석('#' 뒤)은 사람이 계정을 적어 두기도 해 떼고, 못 쓰는 조각은 수만 보낸다. 항목 500 · 조각 10,000 을 넘으면 수(omitted · rangesTruncated)만 — 본문이 1MB 를 넘으면 413 으로 전부 잃는다.
+  - 대조는 **실제로 스캔하는 IP 집합**(`iprange.js scanCoverage` — 합계 4,096 초과는 앞부분만)이 같은지다. 위임 대역은 그 엣지의 요약만, 중앙 직접 대역은 관리자가 정한 법인이 다른 엣지를 뺀다(같은 사설 IP).
+  - **엣지 목록을 다 알지 못하면 '없음' 이 아니라 '모름'**(partial · unreadable · no-summary · shared-only) · 짝이 아닌 엣지 등록이 중앙 대역과 겹치면 overlaps-central · 로컬 수집 프로세스는 법인 엣지가 아니다(반증 1~4).
+  - 마지막 스캔의 보류 · 결과 대기는 스캔이 아니고(싣지 않음), 중지 · 로그인만 실패는 성공이 아니다(5-2 의 '첫 스캔 성공' 근거가 될 값).
+  - 5-1 은 스캔 대역 · 스캔 동작을 바꾸지 않는다(시험이 중앙 파일 불변을 고정). 남긴 것(타협): 엣지 1,000 × 항목 500 이면 조회 한 번에 약 1초를 막는다(실측 — 엣지 100 × 100 은 36ms) · 엣지끼리의 겹침 표시는 5-3.
+- **(v3.125.0 iDRAC 법인 전환 5-2 — 전환 절차 가) 엣지가 스캔하는 대역을 '법인 관리' 로**(중앙 `central/idracHandover.js` 판정 · `central/idracCorp.js` 진행 · 엣지 `scanRanges.saveHandedRange` · `agent/idracRangePush.acceptHandovers`)
+  흐름: 전환 실행(queued) → 엣지 요약 **응답**에 계정을 한 번 실음(sent) → `POST /api/central/idrac-range-handover-result` 저장 회신(saved) → 엣지 자기 스캔 성공이 요약에 오면 한 번의 쓰기로 표지(`managedBy:'corp'`) + 중앙 계정 삭제.
+  - **넘겨주기는 한 번** — '보냄' 을 디스크에 먼저 쓰고 싣는다(응답을 잃어도 다시 보내지 않는다). 개별 토큰 엣지 · `handover:1` 을 알린 판에만. 계정은 로그 · 감사 · GET 에 싣지 않는다.
+  - **첫 스캔 판정은 시각이 아니라 번호**(반증 1 · 2차): 엣지가 대역을 스캔하기 직전에 읽은 항목의 `handed.req` 를 결과(`lastRun.handedReq` → 요약 `last.req`)에 남기고 중앙은 넘겨준 번호와 견준다. 시각 비교는 시계 어긋남 · 저장 전에 시작한 주기 · 옛 계정 스캔을 통과시켰다.
+    스캔 주기는 차례가 온 대역을 **다시 읽는다**(주기 시작 때 떠 둔 계정으로 스캔하거나 법인 관리 대역에 계정을 다시 내려보내지 않게).
+  - **중앙이 지울 계정은 반드시 엣지에 남는다**: 법인이 등록한 같은 대역은 덮지 않되 빈 종류(Dell · iLO)는 채운다 · 중앙이 넣은 사본(`handed.copy` — 사람이 저장 · 이름을 붙이면 떨어진다)은 새 값으로 바꾸되 이번에 안 온 종류는 지우지 않는다(대역이 달라졌으면 비운다 — secretCarry).
+    엣지 요약의 `holds`(넘겨받은 계정이 지금도 다 있다 — 어느 종류인지는 말하지 않는다)가 없으면 중앙은 마치지 않는다. 중앙의 같은 대역 두 항목은 엣지에서도 두 자리다 — **넘겨받은 자리는 그 번호(`handed.from`)의 것**이라 중앙에 살아 있는 다른 항목(`ids` — 중앙 항목 번호 전부)의 자리는 주소가 같아도 쓰지 않는다(반증 2~4차가 모두 자리 재사용에서 났다).
+  - 0대는 '전환을 시작할 때 중앙이 온전히 0대로 알던 대역(`wasEmpty`)' 만 성공이다. 인증 실패 · 건너뜀이 1대라도 있으면 보류(시안 문장 그대로).
+  - 법인 관리 대역: 중앙 수정 · 삭제 · 라벨 409 `corp-locked` · 스캔 제외 · 요약을 따라감(법인 귀속은 중앙 값) · 요약에서 빠져도 지우지 않음(5-3) · 백업 복원은 지금 것을 둔다(`reconcileIdracRangesText`).
+  - 남긴 것: 되돌린 뒤 새 비밀번호로 다시 전환하면 엣지 사본의 옛 비밀번호는 첫 스캔 확인 전에 덮인다(사람이 고치지 않은 사본일 때) · 전환 **전** 백업 묶음에는 중앙 비밀번호가 남는다 · 비밀번호 일괄 변경은 엣지의 스캔 대역 계정을 고치지 않는다(위임 대역은 전환 전에도 중앙 등록부에 장비가 없어 대상이 아니었다).
+- **(v3.127.0 iDRAC 법인 전환 5-3) 엣지가 등록한 대역 · 승인 대기 · 겹침 · 삭제됨 · 스캔 요청**(중앙 `central/idracCorp.js autoAddRanges · approveRange · removeDeletedRange` · `central/idracScanRequests.js` · `central/idracRangeOwner.js` · 엣지 `agent/idracScanWorker.js`)
+  - 법인은 엣지에 정해 둔 값(`edgeVcDefaults` — vCenter V1 과 같은 것)이 **정확히 하나**일 때만 자동으로 붙는다. 없거나 둘 이상이면 '승인 대기' 이고, 그 대역에서 찾은 서버는 법인 미지정이다.
+  - 서버의 법인은 **그 서버를 찾은 대역의 법인**이 먼저다(`rangeCorpOf` — `undefined` = 모름 · `''` = 승인 대기). 승인 대기를 IP 대역 짐작으로 다시 채우지 말 것.
+  - '법인에서 삭제됨' 은 엣지가 **전부 · 읽을 수 있는** 목록을 올렸고 거기 없을 때만이다(partial · unreadable 이면 아니다). 중앙 항목은 사람이 확인해야 지워진다.
+  - 스캔 요청은 대역 번호만 싣고 **한 번만** 나간다 — 회신이 없어도 다시 보내지 않는다(인증 실패가 거듭되면 장비 계정이 잠긴다). 개별 토큰 엣지에만 나간다.
+  - 요청의 시한은 `settle` 이 **저장 상태로 굳힌다**(계산으로만 끝내면 실패로 알린 요청이 되살아난다 — 반증 2차). 엣지마다 한 번에 하나 · 엣지는 '시작' 회신이 닿은 뒤에만 스캔 · 재시작 뒤 이어 돌리지 않는다(`noResume`).
+  - '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다(`corpMaps().edgeCorpUnread`) — 못 읽은 동안은 승인 대기라고 하지 않고 승인 · 자동 등록도 멈춘다. 엣지가 스스로 등록한 대역(`corpNew`)은 IP → 법인 짐작에 쓰지 않는다.
+  - 겹침은 표시만 한다. 같은 엣지 · 꺼진 대역 · 법인이 다르다고 아는 대역은 겹침이 아니다(사설 주소는 법인마다 겹칠 수 있다).
+- **(v3.128.0 iDRAC 법인 전환 5-4) 중앙 직접 대역 전환(절차 나) · 옛 엣지별 배정 닫기**(중앙 `central/idracDirect.js` · `central/legacyAssignFold.js` · `idrac/historyLinks.js` · 회귀 `idracDirect3128`)
+  - 막는 조건은 `edgeIdracRanges.directTarget`(엣지 요약) → `idracDirect.checkRow`(서비스 태그 수 대조) 둘이다. **모름 · 낡음 · 못 읽음은 통과가 아니다**. 스캔 결과는 지금 저장된 대역 · 계정으로 돈 것(`last.cur`)이어야 한다.
+  - 지우는 서버는 **이 대역 번호가 붙고 법인이 같은 등록만**이다(`centralServersOf`). 번호 없는 등록(IP 목록 등록은 늘 이 모양) · 사람이 다른 법인으로 옮긴 서버는 남기고 이름을 보인다 — 주소만 보고 지우지 말 것(반증 1).
+  - 실행에는 미리 본 `counts.seen` 이 있어야 한다. 순서는 이력 연결 → 대역 표지 · 계정 → 서버이고 실패하면 거꾸로 되돌린다.
+  - 등록이 지워진 뒤에는 `removedSince` 로 읽던 폴링도 멈춘다(지운 계정으로 로그인하지 않고 캐시를 되살리지 않는다).
+  - 이력은 행을 옮기지 않고 읽을 때 잇는다. 옛 열쇠는 **전환 시각까지만** — 되돌리면 옛 열쇠에 다시 쌓인다.
+  - 옛 배정(`agent-assignments.json`)은 새로 만들거나 고칠 수 없다(410 `assign-closed`). 남은 것은 옮길 때까지 엣지가 받아 가고, 같은 엣지에 겹치는 배정이 남아 있으면 절차 가 · 나 모두 막는다.
+  - 남긴 것: 하나씩 등록한 서버는 중앙이 계속 수집한다(수를 보고 정하기로 함 — 시안) · 준비 기간에 두 곳이 함께 수집한 구간은 표 평균에 두 번 든다.
 - **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
   (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
   - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).

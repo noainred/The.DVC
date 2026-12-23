@@ -84,6 +84,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   'central-agent-storage.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json',
   'central-agent-gpu-guest.json', 'central-unsupported-servers.json', 'agent-results.json',
   'edge-vc-registry.json', // v3.107 엣지 vCenter 등록 요약(엣지 push 마다 수신 시각이 바뀐다 — 법인 전환 1단계)
+  'edge-idrac-ranges.json', // v3.124 엣지 iDRAC 스캔 대역 요약(엣지가 5분마다 다시 올린다 — 법인 전환 5-1)
   'active-sessions.json', 'sanswitch-perf-push.json', 'ipam-scan-history.json', 'ipam-scan-results.json',
   'bmusage-central.json', // v2.627: 엣지가 받은 중앙 배포 사본(상태 — 원본은 중앙의 bmusage-settings.json)
   // v2.613 PERSIST2613-01(재현): v2.608 CVP 의 상태 파일 2개가 빠져 있었다 — 중앙은 CVP 엣지 push 마다, 엣지는 표본이 있는 push(5분)
@@ -182,6 +183,11 @@ export const MIXED_EXTRA_RUN_FIELDS = new Map([
     if (!obj || typeof obj !== 'object') return obj;
     const FLOW_RUN = new Set(['counters', 'prevCounters', 'prevAt', 'active', 'rawSample']);   // v2.940 rawSample(못 읽은 출력 원문)도 실행 값
     return { flows: Array.isArray(obj.flows) ? obj.flows.map((f) => (f && typeof f === 'object' ? Object.fromEntries(Object.entries(f).filter(([k]) => !FLOW_RUN.has(k))) : f)) : obj.flows };
+  }],
+  // v3.125: 법인 관리 전환의 진행 상태(handover) — 단계마다 change 백업이 생기지 않게. 법인 관리 표지(managedBy)는 설정이라 남긴다.
+  ['idrac-scan-ranges.json', (obj) => {
+    if (!obj || typeof obj !== 'object' || !obj.entries || typeof obj.entries !== 'object') return obj;
+    return { ...obj, entries: Object.fromEntries(Object.entries(obj.entries).map(([k, e]) => { if (!e || typeof e !== 'object') return [k, e]; const { handover: _h, ...rest } = e; return [k, rest]; })) };
   }],
   ['bareos-groups.json', (obj) => {
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.groups)) return obj;

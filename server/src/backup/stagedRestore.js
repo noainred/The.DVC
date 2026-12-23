@@ -98,7 +98,9 @@ const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지�
 const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
 const KEEP_HOLD = '보안 자료 꾸러미의 보류 목록 · 지금 판 — 되돌리면 앞 판으로 되돌려 보류한 판을 다음 확인이 다시 적용한다(지금 파일이 없을 때만 백업에서 — v3.79 점검 A3-01)';
+const KEEP_LINKS = '법인 관리로 전환한 서버의 옛 등록 번호 — 되돌리면 백업 뒤에 전환한 서버의 전환 전 이력이 이어지지 않는다(지금 파일이 없을 때만 백업에서 — v3.128)';
 export const RESTORE_KEEP_CURRENT = new Map([
+  ['idrac-history-links.json', KEEP_LINKS],
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
     'bm-perf-alert-state.json', 'bmusage-alert-state.json', 'focusmon-alert-state.json', 'guestpart-mail-state.json', 'ipam-report-state.json',
@@ -307,6 +309,29 @@ export function reconcileRunFieldsText(backupText, currentText) {
   const text = JSON.stringify(carryRunFields(b, c), null, 2);
   const changed = text !== JSON.stringify(b, null, 2);
   return { text: changed ? text : String(backupText), changed };   // 바뀐 것이 없으면 글자 그대로
+}
+
+/**
+ * v3.125: iDRAC 스캔 대역 — 지금 '법인 관리' 인 대역은 지금 것을 그대로 둔다(전환 전 백업이 지운 계정 · 중앙 스캔을 되살리지 않게). 넘겨주기 진행 상태(handover)는 백업 것을 버리고
+ *   지금 것을 둔다(백업 때의 '대기' 를 되살리면 계정을 다시 내려보낸다). 지금 파일이 없거나 읽히지 않으면 handover 만 비운다.
+ * @returns {{ text:string, keptCorp:number, keptHanded?:number }}
+ */
+export function reconcileIdracRangesText(backupText, currentText) {
+  const b = parseJson(backupText); const c = parseJson(currentText);
+  if (!isObj(b) || !isObj(b.entries)) return { text: String(backupText), keptCorp: 0 };
+  const now = isObj(c) && isObj(c.entries) ? c.entries : {}; let keptCorp = 0; let keptHanded = 0; let touched = false; const entries = {};
+  for (const [id, e] of Object.entries(b.entries)) {
+    if (id === '__proto__') continue;
+    const cur = Object.hasOwn(now, id) && isObj(now[id]) ? now[id] : null;
+    if (cur?.managedBy === 'corp') { entries[id] = cur; if (!isObj(e) || e.managedBy !== 'corp') keptCorp += 1; touched = true; continue; }
+    // 엣지: 중앙에서 넘겨받은 뒤의 항목 — 중앙은 계정을 지웠을 수 있어 넘겨받기 전 판본으로 되돌리면 그 계정이 어디에도 남지 않는다.
+    if (cur?.handed?.req && (!isObj(e) || e.handed?.req !== cur.handed.req)) { entries[id] = cur; keptHanded += 1; touched = true; continue; }
+    if (!isObj(e) || (!e.handover && !cur?.handover)) { entries[id] = e; continue; }
+    const { handover: _h, ...rest } = e; touched = true;
+    entries[id] = cur?.handover ? { ...rest, handover: { ...cur.handover, state: 'failed', reason: '설정을 백업으로 되돌려 전환을 취소했습니다' } } : rest;
+  }
+  for (const [id, e] of Object.entries(now)) if (id !== '__proto__' && isObj(e) && e.handed?.req && !Object.hasOwn(entries, id)) { entries[id] = e; keptHanded += 1; touched = true; }
+  return { text: touched ? JSON.stringify({ ...b, entries }, null, 2) : String(backupText), keptCorp, keptHanded };
 }
 
 /**
@@ -776,6 +801,11 @@ export function reconcileForApply(name, content, configDir) {
   }
   if (RESTORE_RUN_FIELDS_CURRENT.has(name)) {
     const r = reconcileRunFieldsText(content, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+    if (name === 'idrac-scan-ranges.json') {   // v3.125
+      const x = reconcileIdracRangesText(r.text, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+      return { content: x.text, info: { runFieldsKept: r.changed, idracCorpKept: x.keptCorp, idracHandedKept: x.keptHanded || 0 },
+        ...(x.keptHanded ? { warning: { file: name, reason: `중앙에서 넘겨받은 iDRAC 스캔 대역 ${x.keptHanded}개는 백업 판본으로 되돌리지 않고 지금 것을 두었습니다 — 중앙에는 그 계정이 없을 수 있습니다.` } } : x.keptCorp ? { warning: { file: name, reason: `법인 관리로 바꾼 iDRAC 스캔 대역 ${x.keptCorp}개는 백업 판본으로 되돌리지 않았습니다 — 계정은 법인 포탈에만 있습니다(중앙에서 다시 관리하려면 법인 대역 대조에서 되돌린 뒤 계정을 입력하세요).` } } : {}) };
+    }
     return { content: r.text, info: { runFieldsKept: r.changed } };
   }
   if (name === 'vm-clone.json') {

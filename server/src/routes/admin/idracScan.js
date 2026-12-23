@@ -2,6 +2,7 @@
 import { config } from '../../config.js';
 import { store, usageReadable } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';
 import { getAllGpuGuestDiag } from '../../central/gpuGuestDiag.js';
 import { listInventory } from '../../central/inventory.js';
 import { getAllAgentConfigs } from '../../central/agentConfig.js';
@@ -30,7 +31,16 @@ import { summarizeServerParts, serverPartFaultInfo } from '../../idrac/serverPar
 import { findHostByServiceTag } from '../../idrac/hostMatch.js';
 import { getDatacenterAssign } from '../../datacenter/store.js';
 import { allCollectorStatus } from '../../collector/state.js';
-import { listAssignments, getResults } from '../../central/assignments.js';
+import { listAssignments, getResults, assignmentsLoadError } from '../../central/assignments.js';
+import { edgeIdracRangesLoadError, removeEdgeIdracRanges, EDGE_RANGE_STALE_MS } from '../../central/edgeIdracRanges.js'; // v3.124 iDRAC 법인 전환 5-1
+import { requestRangeScan, listRangeScanRequests } from '../../central/idracScanRequests.js'; // v3.127 5-3
+import { loadRangeSites } from '../../central/idracRangeSites.js';
+import { resetRangeOwner } from '../../central/idracRangeOwner.js';
+import { setDeviceSiteMany, deviceSiteKey } from '../../datacenter/store.js';
+import { approveRange, removeDeletedRange, currentRangeCompare, revertRange, cancelHandover } from '../../central/idracCorp.js'; // v3.125 5-2 전환 절차 가
+import { olderIdOf, fillOlder } from '../../idrac/historyLinks.js';
+import { convertAny, decorateDirect } from '../../central/idracDirect.js'; // v3.128 5-4 전환 절차 나
+import { idracRangePushStatus } from '../../agent/idracRangePush.js';
 import { adminOnly, requireSettingsOwner, fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from './shared.js';
 import { isFullReadWriteScope } from '../../auth/scope.js';
 import { numOrNull } from '../../util/numOrNull.js';
@@ -41,6 +51,7 @@ import { idracScopeOf, idracInScope, idracScopedAccount } from './idracCore.js';
 //   v2.629(AUTHZ2629-03) 부터 범위 계정에 귀속 서버만 보인다(아래 hiddenByScope) — 예전 '범위를 걸지 않는다' 결정은 폐기.
 const fleetOnly = fullScopeOnlyWith('iDRAC 등록부·스캔 대역·스캔 실행은 전 법인 공용이라 전체 범위(vCenter 제한 없는) 계정만 바꾸거나 실행할 수 있습니다(재귀속·삭제로 다른 법인 서버를 옮길 수 있었다).');
 import { requirePerm as requireCsvPerm } from '../../auth/auth.js';
+import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { isAdminReq } from '../../auth/addressMask.js'; // v2.973(반증 F4): 관리자 판본이 아니면 관리 NIC 주소 · UUID · iDRAC 계정 가림
 import { textFields, listOrText } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
@@ -216,6 +227,7 @@ adminRouter.get('/idrac/:id/temp-history', adminOnly, async (req, res) => {
     || (days <= 2 ? 3_600_000 : days <= 14 ? 6 * 3_600_000 : days <= 120 ? 86_400_000 : days <= 800 ? 7 * 86_400_000 : 30 * 86_400_000);
   const limit = bucketMs <= 60_000 ? 5000 : bucketMs <= 3_600_000 ? 3000 : 1500;
 
+  const old = olderIdOf(known);   // v3.128 5-4: 중앙이 수집하던 때의 등록 id(서비스 태그로 잇는다)
   const series = {};
   let firstTs = null;
   let dbError = '';
@@ -225,11 +237,11 @@ adminRouter.get('/idrac/:id/temp-history', adminOnly, async (req, res) => {
     for (const kind of kinds) {
       const metric = idracTempMetric(kind);
       // v2.660: idractemp_cpu 는 dead-band 계열이 됐다 — 짧은 버킷은 step 채움(historyStep)으로 읽는다(그 외는 history 와 같다).
-      series[kind] = db.historyStep ? db.historyStep(metric, id, since, bucketMs, limit).points : db.history(metric, id, since, bucketMs, limit);
+      const read = (key) => (db.historyStep ? db.historyStep(metric, key, since, bucketMs, limit).points : db.history(metric, key, since, bucketMs, limit));
+      series[kind] = old && since < old.at ? fillOlder(read(id), read(old.id), old.at).slice(-limit) : read(id);
       // 첫 관측 시각 — 화면이 '수집 시작 이전' 을 소급 표시하지 않게 한다(v2.351 '+2만 TB' 교훈).
       try {
-        const m = db.metaKey ? db.metaKey(metric, id) : null;
-        if (m?.firstTs && (firstTs == null || m.firstTs < firstTs)) firstTs = m.firstTs;
+        for (const key of old ? [id, old.id] : [id]) { const m = db.metaKey ? db.metaKey(metric, key) : null; if (m?.firstTs && (firstTs == null || m.firstTs < firstTs)) firstTs = m.firstTs; }
       } catch { /* metaKey 미지원 버전 — firstTs 없이 응답(화면이 null 을 다룬다) */ }
     }
   } catch (e) {
@@ -368,7 +380,7 @@ adminRouter.post('/idrac/register-scanned', adminOnly, fleetOnly, textFields('ag
 adminRouter.get('/idrac/scan-ranges', adminOnly, fleetOnly, (_req, res) => {
   // 93회차 F3: 스캔 대역 파일 읽기 오류면 빈 목록이 '대역 없음' 이 아니다 — 고정 문구 사유만 싣는다(파일 조각 없음 · 손상은 예전처럼 보존본).
   const le = scanRangesLoadError();
-  res.json({ ok: true, ranges: listScanRanges(), status: idracScanStatus(), centralEnabled: Boolean(config.central.token),
+  res.json({ ok: true, ranges: listScanRanges().map(({ handover: h, ...e }) => ({ ...e, ...(h ? { handover: { state: h.state } } : {}) })), status: idracScanStatus(), centralEnabled: Boolean(config.central.token),
     ...(le?.readError ? { loadError: { code: 'registry-unreadable', readError: true, reason: String(le.reason || '').slice(0, 200) } } : {}) });
 });
 // 저장/수정. Body: { id?, datacenterId, service?, ranges?, username?, password?, agent?, enabled?, mode? }
@@ -388,6 +400,150 @@ adminRouter.delete('/idrac/scan-ranges/:id', adminOnly, fleetOnly, (req, res) =>
   if (r.ok) logAudit({ user: req.user?.username, action: 'iDRAC 스캔 대역 삭제', target: req.params.id });
   // v2.583: '없는 항목' 만 404 — 디스크 쓰기 실패는 500(서버 쪽 문제다. 404 로 두면 사용자가 목록이 낡은 줄 안다)
   res.status(r.ok ? 200 : r.status ? r.status : r.reason === '없는 항목' ? 404 : 500).json(r);   // 93회차 F3: 읽기 오류는 409
+});
+/*
+ * v3.124(iDRAC 법인 전환 5-1 — docs/design/corp-federation-idrac): '법인 대역 대조' — 중앙 스캔 대역 · 엣지가 올린 대역 요약을 IP 집합으로 나란히.
+ *   읽기 전용(스캔 동작 변화 없음). 게이트: 관리자 ∧ 전체 범위 ∧ 관리자 판본(전 법인 관리망 주소가 한 목록이다).
+ *   중앙 대역 · 요약 보관 파일을 못 읽으면 빈 대조(전부 '승인 대기' · '전환 대상')를 내리지 않고 503. 옛 엣지별 배정만 못 읽으면 그 칸만 '못 읽음'.
+ */
+const EDGE_RANGE_REASON = '법인 대역 대조는 관리자 판본에서만 다룰 수 있습니다.';
+/** 옛 엣지별 배정(agent-assignments.json)이 남은 엣지 — 5-4 에서 대역으로 옮기고 그 경로를 닫는다. */
+function legacyAssignments() {
+  if (assignmentsLoadError()) return { unreadable: true, count: null, withPassword: null, agents: [] };
+  const list = listAssignments();
+  return { count: list.length, withPassword: list.filter((a) => a.hasPassword).length, agents: list.slice(0, 200).map((a) => String(a.agent || '').slice(0, 64)) };
+}
+adminRouter.get('/idrac-edge-ranges', adminOnly, fleetOnly, async (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON });
+  // 엣지 포탈에는 받은 요약이 없다 — 대조 대신 자기가 올린 상태만 보인다.
+  if (String(config.agent?.centralUrl || '').trim()) return res.json({ ok: true, isEdge: true, edgePush: idracRangePushStatus() });
+  if (scanRangesLoadError()) return res.status(503).json({ ok: false, code: 'scanRangesUnreadable', reason: 'iDRAC 스캔 대역(idrac-scan-ranges.json)을 읽지 못해 대조할 수 없습니다.' });
+  const er = edgeIdracRangesLoadError();
+  if (er) return res.status(503).json({ ok: false, code: 'edgeIdracRangesUnreadable', reason: `엣지 대역 요약 보관 파일(edge-idrac-ranges.json)을 읽지 못했습니다(${er}).` });
+  const now = Date.now();
+  const r = currentRangeCompare(now); decorateDirect(r.rows, now);
+  // v3.127(5-3): 대역의 데이터센터(못 읽으면 sitesUnreadable — '미지정' 으로 보이지 않게) · '지금 스캔' 요청 상태.
+  const s = await loadRangeSites(); const requests = listRangeScanRequests(now);
+  for (const x of r.rows) {
+    if (!x.central) continue;
+    if (s.ok) { x.site = s.of(x.central.id, x.central.datacenterId); if (!x.site && s.stale(x.central.id, x.central.datacenterId)) x.siteStale = true; }
+    if (Object.hasOwn(requests, x.central.id)) x.scanRequest = requests[x.central.id];
+  }
+  res.json({ ok: true, isEdge: false, staleMs: EDGE_RANGE_STALE_MS, ...r, ...(s.ok ? { sites: s.sites } : { sitesUnreadable: true }), legacy: legacyAssignments() });
+});
+/*
+ * v3.125(5-2 전환 절차 가 — 이미 엣지가 스캔하는 대역): 미리 보기(dryRun) → 실행(미리 본 { id: 담당 엣지 } 에 묶는다) · 중앙 관리로 되돌림.
+ *   실행은 넘겨주기를 시작할 뿐이다 — 중앙 스캔 · 비밀번호는 엣지 첫 스캔이 확인될 때까지 그대로다(routes/central.js /idrac-range-report).
+ */
+const corpStatus = (r) => (r.code === 'registry-unreadable' ? 503 : r.code === 'write-failed' ? 500 : r.code === 'not-found' ? 404 : 400);
+/** 전환 · 되돌림 공통 관문 — 통과면 false. */
+function corpWriteDenied(req, res) {
+  if (!isAdminDetailUser(req.user)) { res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON }); return true; }
+  if (String(config.agent?.centralUrl || '').trim()) { res.status(400).json({ ok: false, code: 'edge-node', reason: '법인 관리 전환은 중앙 포탈에서 합니다.' }); return true; }
+  if (edgeIdracRangesLoadError()) { res.status(503).json({ ok: false, code: 'edgeIdracRangesUnreadable', reason: '엣지 대역 요약 보관 파일을 읽지 못해 바꾸지 않았습니다.' }); return true; }
+  return false;
+}
+adminRouter.post('/idrac-edge-ranges/convert', adminOnly, fleetOnly, (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!Array.isArray(b.ids) || !b.ids.length || b.ids.some((x) => typeof x !== 'string')) return res.status(400).json({ ok: false, code: 'bad-ids', reason: 'ids(문자열 배열)가 필요합니다.' });
+  const expect = b.expect && typeof b.expect === 'object' && !Array.isArray(b.expect) ? b.expect : null;
+  if (b.dryRun !== true && !expect) return res.status(400).json({ ok: false, code: 'need-preview', reason: '먼저 미리 보기를 한 뒤 그 결과로 실행하세요(expect 없음).' });
+  const r = convertAny(b.ids, { dryRun: b.dryRun === true, expect, seen: b.seen && typeof b.seen === 'object' && !Array.isArray(b.seen) ? b.seen : null, by: req.user?.username || '' });
+  const direct = (r.partial || r.started || []).filter((x) => x.kind === 'direct');   // partial = 대역은 바뀌었는데 서버를 지우지 못했고 되돌리지도 못했다 — 바뀐 사실은 남긴다
+  if (direct.length) resetRangeOwner();
+  for (const p of direct) logAudit({ user: req.user?.username, action: '중앙 직접 iDRAC 대역 법인 관리로 전환', target: p.name, detail: `담당 엣지 ${p.agent}(${p.edgeVersion || '판 모름'}) · 서버 중앙 ${p.counts.central}대 · 엣지 ${p.counts.edge}대 · 양쪽 ${p.counts.both}대 · 지운 비밀번호 대역 ${p.passwords}개 · ${r.ok ? `서버별 ${p.serverAccounts}개` : `지우지 못한 서버별 비밀번호 ${p.serverAccounts}개(중앙 등록부에 남아 있음)`}`, ip: req.ip || '', ...(r.ok ? {} : { result: 'fail' }),
+    ...auditChangeFields({ 관리: '중앙(직접 스캔)' }, { 관리: `법인(${p.agent})` }) });
+  if (!r.ok) { const { partial: _p, ...out } = r; return res.status(corpStatus(r)).json(out); }
+  for (const p of r.started.filter((x) => x.kind !== 'direct')) logAudit({ user: req.user?.username, action: 'iDRAC 대역 법인 관리로 전환 시작', target: p.name, detail: `담당 엣지 ${p.agent}(${p.edgeVersion || '판 모름'}) · 넘겨줄 계정 ${p.accounts}개 · 확인 뒤 지울 중앙 비밀번호 ${p.passwords}개`, ip: req.ip || '', ...auditChangeFields({ 넘겨주기: '없음' }, { 넘겨주기: '대기' }) });
+  return res.json(r);
+});
+adminRouter.post('/idrac-edge-ranges/revert', adminOnly, fleetOnly, (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  const r = revertRange(id);
+  if (!r.ok) return res.status(corpStatus(r)).json(r);
+  resetRangeOwner();
+  logAudit({ user: req.user?.username, action: 'iDRAC 대역 중앙 관리로 되돌림', target: r.reverted.name, detail: `담당 엣지 ${r.reverted.agent || '—'} 의 대역은 그대로${r.reverted.direct ? ' · 스캔 주체 = 중앙 직접' : ''} · 중앙이 다시 스캔하려면 계정 입력 필요`, ip: req.ip || '', ...auditChangeFields({ 관리주체: '법인' }, { 관리주체: '중앙' }) });
+  return res.json(r);
+});
+/*
+ * v3.127(5-3): 승인(법인 · 데이터센터) · '법인에서 삭제됨' 확인 · 비밀 없는 '지금 스캔' 요청. 대역의 데이터센터만 고치는 것은 장비 → 데이터센터 연결(PUT /datacenters/device-site-assign kind idracrange).
+ */
+adminRouter.post('/idrac-edge-ranges/approve', adminOnly, fleetOnly, textFields('agent', 'rangeId', 'datacenterId', 'siteId'), async (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const { agent = '', rangeId = '', datacenterId = '', siteId = '' } = req.body || {};
+  if (!agent || agent.length > 64 || !rangeId || rangeId.length > 128) return res.status(400).json({ ok: false, code: 'bad-id', reason: '엣지 이름과 대역 번호가 필요합니다.' });
+  let sites = null;
+  if (siteId) {   // 데이터센터를 골랐으면 먼저 확인한다 — 승인만 되고 데이터센터가 빠지지 않게
+    sites = await loadRangeSites();
+    if (!sites.ok) return res.status(503).json({ ok: false, code: 'rackUnreadable', reason: '데이터센터 목록을 읽지 못해 승인하지 않았습니다.' });
+    const s = sites.sites.find((x) => x.id === siteId);
+    if (!s || s.corpId.toLowerCase() !== datacenterId.toLowerCase()) return res.status(400).json({ ok: false, code: 'bad-site', reason: '그 법인의 데이터센터가 아닙니다.' });
+  }
+  const r = approveRange(agent, rangeId, { datacenterId });
+  if (!r.ok) return res.status(corpStatus(r)).json(r);
+  resetRangeOwner();
+  let siteFailed = '';
+  // 이미 승인한 대역을 데이터센터 '(미지정)' 으로 저장하면 연결을 푼다 — 원장을 못 읽어 고를 수 없던 때(siteId 를 싣지 않음)는 그대로 둔다.
+  if (!sites && !r.created && req.body.siteId === '') {
+    const w = setDeviceSiteMany([{ kind: 'idracrange', id: r.id, siteId: '' }], { deviceCorp: new Map([[deviceSiteKey('idracrange', r.id), r.datacenterId]]), siteCorp: new Map() });
+    if (!w.ok) siteFailed = String(w.reason || '저장 실패').slice(0, 160);
+  }
+  if (sites) {
+    const w = setDeviceSiteMany([{ kind: 'idracrange', id: r.id, siteId }], { deviceCorp: new Map([[deviceSiteKey('idracrange', r.id), r.datacenterId]]), siteCorp: new Map(sites.sites.map((x) => [x.id, x.corpId])) });
+    if (!w.ok) siteFailed = String(w.reason || '저장 실패').slice(0, 160);
+  }
+  const siteName = sites && !siteFailed ? sites.sites.find((x) => x.id === siteId)?.name || '' : '';
+  logAudit({ user: req.user?.username, action: r.created ? 'iDRAC 대역 승인(법인 관리)' : '법인 관리 iDRAC 대역의 법인 고침', target: r.name, detail: `담당 엣지 ${r.agent} · 법인 ${r.datacenterId}${siteName ? ` · 데이터센터 ${siteName}` : ''}${siteFailed ? ' · 데이터센터 저장 실패' : ''}`, ip: req.ip || '',
+    ...auditChangeFields({ 법인: r.from || '' }, { 법인: r.datacenterId, ...(siteName ? { 데이터센터: siteName } : {}) }) });
+  return res.json({ ...r, ...(siteFailed ? { siteFailed } : {}) });
+});
+adminRouter.post('/idrac-edge-ranges/remove-deleted', adminOnly, fleetOnly, (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  const r = removeDeletedRange(id);
+  if (!r.ok) return res.status(corpStatus(r)).json(r);
+  resetRangeOwner();
+  logAudit({ user: req.user?.username, action: '법인에서 삭제된 iDRAC 대역 지움', target: r.removed.name, detail: `담당 엣지 ${r.removed.agent || '—'} · 발견했던 서버와 이력은 그대로`, ip: req.ip || '', ...auditChangeFields({ 법인: r.removed.datacenterId, 관리주체: '법인' }, { 법인: '', 관리주체: '' }) });
+  return res.json(r);
+});
+adminRouter.post('/idrac-edge-ranges/scan', adminOnly, fleetOnly, (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  if (scanRangesLoadError()) return res.status(503).json({ ok: false, code: 'scanRangesUnreadable', reason: 'iDRAC 스캔 대역 파일을 읽지 못해 요청하지 않았습니다.' });
+  const r = requestRangeScan(id, { by: req.user?.username || '' });
+  if (!r.ok) return res.status(r.code === 'already' ? 409 : r.code === 'not-found' ? 404 : 400).json(r);
+  logAudit({ user: req.user?.username, action: 'iDRAC 대역 스캔 요청(법인 관리)', target: r.name, detail: `담당 엣지 ${r.agent} · 대역 번호만 보냄(계정 없음)`, ip: req.ip || '', ...auditChangeFields({}, { 요청: '스캔' }) });
+  return res.json({ ok: true, request: r.request });
+});
+// 요청 상태만(가벼운 조회 — 요청한 뒤 화면이 잠깐 본다).
+adminRouter.get('/idrac-edge-ranges/scan-requests', adminOnly, fleetOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON });
+  return res.json({ ok: true, requests: listRangeScanRequests() });
+});
+// 진행 중인 전환 취소 — 중앙 스캔 · 비밀번호는 그대로.
+adminRouter.post('/idrac-edge-ranges/cancel', adminOnly, fleetOnly, (req, res) => {
+  if (corpWriteDenied(req, res)) return undefined;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  const r = cancelHandover(id);
+  if (!r.ok) return res.status(corpStatus(r)).json(r);
+  logAudit({ user: req.user?.username, action: 'iDRAC 대역 법인 관리 전환 취소', target: r.canceled.name, detail: `담당 엣지 ${r.canceled.agent || '—'} · 중앙 스캔 · 비밀번호 그대로`, ip: req.ip || '', ...auditChangeFields({ 넘겨주기: '전환 중' }, { 넘겨주기: '취소' }) });
+  return res.json(r);
+});
+// 걷어낸 엣지의 요약 기록 지우기 — 엣지가 살아 있으면 다음 보내기에 다시 생긴다(중앙 대역 · 스캔은 그대로).
+adminRouter.delete('/idrac-edge-ranges/:agent', adminOnly, fleetOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: EDGE_RANGE_REASON });
+  const agent = String(req.params.agent || '');
+  if (!agent || agent.length > 64) return res.status(400).json({ ok: false, reason: '엣지 이름이 필요합니다(64자 이하).' });
+  const r = removeEdgeIdracRanges(agent);
+  if (!r.ok) return res.status(r.code === 'not-found' ? 404 : r.code === 'unreadable' ? 503 : 500).json(r);
+  logAudit({ user: req.user?.username, action: '엣지 iDRAC 대역 요약 기록 지움', target: r.removed.agent, detail: `대역 ${r.removed.count}건 · 마지막 수신 ${r.removed.recvAt ? new Date(r.removed.recvAt).toISOString() : '—'}`, ip: req.ip || '', ...auditChangeFields({ 대역: r.removed.count, 마지막수신: r.removed.recvAt || null }, null) });
+  res.json(r);
 });
 /* ── 스캔 대역 CSV 일괄 관리(v2.339, 사용자 요구) — 수집 서버 CSV(v2.338)와 동일 골격. ──────
  * 내보내기 기본은 비밀번호 제외, ?secrets=1 은 requireSettingsOwner + 감사로그.
@@ -438,7 +594,7 @@ adminRouter.post('/idrac/scan-ranges/import', csvPerm, adminOnly, fleetOnly, tex
     .filter((e) => e.datacenterId === dcId && String(e.service || '').toLowerCase() === String(service || '').toLowerCase())
     .map((e) => e.id);
 
-  const { report, summary } = analyzeScanRangesImport(rows, { resolveDc, existingIds });
+  const { report, summary } = analyzeScanRangesImport(rows, { resolveDc, existingIds, isCorp: (id) => all.some((e) => e.id === id && e.managedBy === 'corp') });
   if (req.body?.dryRun) return res.json({ ok: true, dryRun: true, report, summary, total: rows.length });
 
   const allowOverwrite = req.body?.overwrite === true;
