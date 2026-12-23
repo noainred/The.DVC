@@ -184,6 +184,11 @@ export const MIXED_EXTRA_RUN_FIELDS = new Map([
     const FLOW_RUN = new Set(['counters', 'prevCounters', 'prevAt', 'active', 'rawSample']);   // v2.940 rawSample(못 읽은 출력 원문)도 실행 값
     return { flows: Array.isArray(obj.flows) ? obj.flows.map((f) => (f && typeof f === 'object' ? Object.fromEntries(Object.entries(f).filter(([k]) => !FLOW_RUN.has(k))) : f)) : obj.flows };
   }],
+  // v3.125: 법인 관리 전환의 진행 상태(handover) — 단계마다 change 백업이 생기지 않게. 법인 관리 표지(managedBy)는 설정이라 남긴다.
+  ['idrac-scan-ranges.json', (obj) => {
+    if (!obj || typeof obj !== 'object' || !obj.entries || typeof obj.entries !== 'object') return obj;
+    return { ...obj, entries: Object.fromEntries(Object.entries(obj.entries).map(([k, e]) => { if (!e || typeof e !== 'object') return [k, e]; const { handover: _h, ...rest } = e; return [k, rest]; })) };
+  }],
   ['bareos-groups.json', (obj) => {
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.groups)) return obj;
     const GROUP_RUN = new Set(['sending', 'missed', 'fires']);   // v2.831 fires = 실행 이력(실행 상태) · lastPrune 은 last* 로 빠진다

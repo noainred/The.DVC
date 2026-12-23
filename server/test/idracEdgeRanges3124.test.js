@@ -89,7 +89,7 @@ test('엣지 요약 — 조각 상한은 중앙과 같고 가득 찬 본문이 1
 test('중앙 정제 — 아는 칸만 · 엣지 시각은 수신 시각으로 자름 · 수가 아니면 null · 조각 상한은 묶음 전체', () => {
   reset();
   const s = R.sanitizeEdgeRangeItem({ id: 'a', service: 'S', ranges: ['10.0.0.0/24', 'x', 5, '10.0.0.1\n'], username: 'root', password: 'p', hasPassword: true, datacenterId: 'dc', last: { at: 9e15, state: 'evil', found: '12', authFailed: -1, reason: 'secret' } }, { now: 1000 });
-  assert.deepEqual(s, { id: 'a', service: 'S', ranges: ['10.0.0.0/24', '10.0.0.1'], badTokens: 2, rangesTruncated: false, enabled: true, mode: 'merge', last: { at: 1000, state: 'fail', found: 12, authFailed: null } });
+  assert.deepEqual(s, { id: 'a', service: 'S', ranges: ['10.0.0.0/24', '10.0.0.1'], badTokens: 2, rangesTruncated: false, enabled: true, mode: 'merge', last: { at: 1000, stamp: null, state: 'fail', found: 12, authFailed: null } });
   assert.equal(R.sanitizeEdgeRangeItem({ id: 'a\u0000b' }), null);
   const r = R.ingestEdgeIdracRanges('e', { gen: 1, intervalMs: 'x', notLocal: 3, items: [{ id: 'a', ranges: Array(R.EDGE_RANGE_MAX_TOKENS).fill('10.0.0.1') }, { id: 'b', ranges: ['10.0.0.2'] }] }, 5_000);
   assert.equal(r.ok, true);
@@ -122,7 +122,7 @@ test('대조 — 전환 대상 · 양쪽 등록 · 대역 다름 · 중앙 관�
   assert.deepEqual(['c:t', 'c:b', 'c:d', 'c:c', 'c:db', 'e:edge-pl:only', 's:edge-x:s'].map((k) => by(r, k)?.state), ['target', 'both', 'diff', 'central', 'both', 'edge-only', 'need-token']);
   assert.equal(by(r, 'c:d').edge[0].overlap, 10);
   assert.deepEqual(by(r, 'c:t').flags, []);
-  assert.deepEqual(r.summary, { counts: { both: 2, diff: 1, target: 1, central: 1, 'edge-only': 1, 'need-token': 1 }, delegated: 3, direct: 2, passwords: 5, total: 7 });
+  assert.deepEqual(r.summary, { counts: { corp: 0, switching: 0, both: 2, diff: 1, target: 1, central: 1, 'edge-only': 1, 'need-token': 1 }, delegated: 3, direct: 2, corp: 0, passwords: 5, total: 7 });
   assert.ok(!JSON.stringify(r).includes('root'), '중앙 계정 이름을 싣지 않는다');
   // 상태 라벨은 시안 문구
   assert.deepEqual([r.labels.target, r.labels.both, r.labels.diff, r.labels['edge-only'], r.labels.central], ['전환 대상', '양쪽 등록 — 전환 준비', '대역 다름', '승인 대기', '중앙 관리']);
