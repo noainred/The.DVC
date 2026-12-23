@@ -308,6 +308,42 @@
       "w": 400,
       "x": 6720,
       "y": 0
+    },
+    "SplitSetGear2.dc.html": {
+      "expand": "fill",
+      "h": 1206,
+      "page": "split",
+      "title": "설정 — 등록 안 된 장비를 적어 넣은 뒤",
+      "w": 1440,
+      "x": 7800,
+      "y": 0
+    },
+    "SplitSetGearHand.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "설정 — ‘네트워크 장비 넣기’ 창 · 등록 안 된 장비 적어 넣기",
+      "w": 1440,
+      "x": 7800,
+      "y": 1320
+    },
+    "SplitNetwork2.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘네트워크’ 탭 — 적어 넣은 L4 스위치",
+      "w": 1440,
+      "x": 7800,
+      "y": 2340
+    },
+    "SplitSetGearHandNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — ‘스토리지 넣기’ 창 · 적어 넣기",
+      "w": 400,
+      "x": 7200,
+      "y": 0
     }
   },
   "createdOnFiles": {
@@ -443,7 +479,11 @@
     "SplitSetGear.dc.html",
     "SplitSetGearAdd.dc.html",
     "SplitSetGearNarrow.dc.html",
-    "SplitSetGearAddNarrow.dc.html"
+    "SplitSetGearAddNarrow.dc.html",
+    "SplitSetGear2.dc.html",
+    "SplitSetGearHand.dc.html",
+    "SplitNetwork2.dc.html",
+    "SplitSetGearHandNarrow.dc.html"
   ],
   "pages": [
     {
@@ -460,7 +500,7 @@
     },
     {
       "id": "split",
-      "name": "좌우로 나눈 화면 — 컨펌 완료 · 직접 넣기 7장은 컨펌 전"
+      "name": "좌우로 나눈 화면 — 컨펌 완료 · 오른쪽 끝 4장만 컨펌 전"
     }
   ],
   "title": "서비스 인벤토리 — vCenter 폴더 그대로"
