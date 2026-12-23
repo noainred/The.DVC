@@ -13,7 +13,7 @@ import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { envPositive } from '../util/envNumber.js';
 import { numOrNull } from '../util/numOrNull.js';
-import { listScanRanges, scanRangesLoadError, saveHandedRange } from '../idrac/scanRanges.js';
+import { listScanRanges, scanRangesLoadError, saveHandedRange, scannedAsIs } from '../idrac/scanRanges.js';
 import { idracScanStatus } from '../idrac/scanPoller.js';
 import { ipTokens, tokenInterval } from '../idrac/iprange.js';
 import { logAudit } from '../audit.js';
@@ -54,6 +54,7 @@ export function summarizeRange(e, budget = { left: MAX_TOKENS }) {
     budget.left -= 1; ranges.push(t);
   }
   const last = lastScanOf(e.lastRun);
+  if (last && scannedAsIs(e)) last.cur = 1;   // v3.128: 지금 저장된 대역 · 계정으로 돈 스캔
   return {
     id: String(e.id), service: String(e.service ?? '').slice(0, 128), ranges, ...(badTokens ? { badTokens } : {}), ...(cut ? { rangesTruncated: true } : {}),
     enabled: e.enabled !== false, mode: e.mode === 'replace-datacenter' ? 'replace-datacenter' : 'merge',

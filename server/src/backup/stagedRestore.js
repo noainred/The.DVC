@@ -98,7 +98,9 @@ const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지�
 const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
 const KEEP_HOLD = '보안 자료 꾸러미의 보류 목록 · 지금 판 — 되돌리면 앞 판으로 되돌려 보류한 판을 다음 확인이 다시 적용한다(지금 파일이 없을 때만 백업에서 — v3.79 점검 A3-01)';
+const KEEP_LINKS = '법인 관리로 전환한 서버의 옛 등록 번호 — 되돌리면 백업 뒤에 전환한 서버의 전환 전 이력이 이어지지 않는다(지금 파일이 없을 때만 백업에서 — v3.128)';
 export const RESTORE_KEEP_CURRENT = new Map([
+  ['idrac-history-links.json', KEEP_LINKS],
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
     'bm-perf-alert-state.json', 'bmusage-alert-state.json', 'focusmon-alert-state.json', 'guestpart-mail-state.json', 'ipam-report-state.json',

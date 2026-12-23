@@ -7,7 +7,8 @@
  */
 import crypto from 'node:crypto';
 import { scanRangesLoadError, getScanRangeRaw, updateScanRangeEntries, listScanRanges } from '../idrac/scanRanges.js';
-import { sameCoverage } from '../idrac/iprange.js';
+import { sameCoverage, scanCoverage, intervalOverlap } from '../idrac/iprange.js';
+import { loadAssignments, assignmentsLoadError, assignRanges } from './assignments.js';
 import { listEdgeIdracRanges, listSharedEdgeIdracRanges, compareIdracRanges } from './edgeIdracRanges.js';
 import { handoverPhase, judgeFirstScan, firstScanDeadlineMs, knownEmpty } from './idracHandover.js';
 import { localCollectorAgent, corpMaps } from './vcPrep.js';
@@ -18,8 +19,8 @@ import { capStr } from '../util/capStr.js';
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const NO_CREDS = { username: '', password: '', ilo: { username: '', password: '' } };
-const passwordsOf = (e) => (e?.password ? 1 : 0) + (e?.ilo?.password ? 1 : 0);
-const accountsOf = (e) => (e?.username && e?.password ? 1 : 0) + (e?.ilo?.username && e?.ilo?.password ? 1 : 0);
+export const passwordsOf = (e) => (e?.password ? 1 : 0) + (e?.ilo?.password ? 1 : 0);
+export const accountsOf = (e) => (e?.username && e?.password ? 1 : 0) + (e?.ilo?.username && e?.ilo?.password ? 1 : 0);
 
 /** 중앙 대역의 '스캔 주체' 이름이 가리킬 수 있는 엣지 이름들(수집 서버 id · 표시 이름) — 표시 이름이 겹치면 잇지 않는다. */
 export function rangeAgentAliases(agent) {
@@ -29,11 +30,22 @@ export function rangeAgentAliases(agent) {
   } catch { return []; }
 }
 
+/** 이 엣지에 남은 옛 IP 배정이 그 주소와 겹치면 막는 사유(없으면 '') — 배정이 남으면 스캔마다 중앙 계정이 내려가 '중앙에 계정 없음' 이 거짓이 되고, 엣지 등록부의 법인 계정을 덮는다(5-4 반증 3). */
+function legacyBlocker() {
+  let rows = null;
+  return (agent, iv) => {
+    if (assignmentsLoadError()) return '옛 엣지별 IP 배정을 읽지 못했습니다 — 서비스 점검의 설정 파일을 확인하세요.';
+    rows ??= loadAssignments().map((a) => ({ names: new Set([a.agent, ...rangeAgentAliases(a.agent)].map(lc)), iv: scanCoverage(assignRanges(a.ips)).iv }));
+    const mine = new Set([agent, ...rangeAgentAliases(agent)].map(lc));
+    return rows.some((r) => [...mine].some((n) => r.names.has(n)) && intervalOverlap(iv || [], r.iv) > 0) ? '이 엣지에 같은 주소의 옛 IP 배정이 남아 있습니다 — ‘에이전트 작업’ 에서 먼저 스캔 대역으로 옮기거나 지우세요.' : '';
+  };
+}
+
 /** 지금의 대조(조회 라우트와 전환 판정이 함께 쓴다). */
 export function currentRangeCompare(now = Date.now(), opts = {}) {
   const { edgeCorp, edgeCorpUnread } = corpMaps();
   return compareIdracRanges({ central: listScanRanges(), edges: listEdgeIdracRanges(), shared: listSharedEdgeIdracRanges(), now,
-    localAgent: localCollectorAgent(), aliasesOf: rangeAgentAliases, edgeCorp, edgeCorpUnread, ...opts });
+    localAgent: localCollectorAgent(), aliasesOf: rangeAgentAliases, edgeCorp, edgeCorpUnread, legacyOf: legacyBlocker(), ...opts });
 }
 
 const unreadable = () => (scanRangesLoadError() ? { ok: false, code: 'registry-unreadable', reason: 'iDRAC 스캔 대역(idrac-scan-ranges.json)을 읽지 못해 바꾸지 않았습니다.' } : null);
@@ -155,7 +167,7 @@ export function syncRangesFromEdge(agent, now = Date.now()) {
 export const CORP_RANGE_MAX = 5000;   // 중앙 대역 항목 수가 이보다 많으면 자동으로 더 만들지 않는다(승인도 거절)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** 법인 id(대소문자 무시) → 지금 목록의 실제 id. 없으면 ''. */
-function realDc(id) { try { return resolvePickedDc(id, listDatacenters()) || ''; } catch { return ''; } }
+export function realDc(id) { try { return resolvePickedDc(id, listDatacenters()) || ''; } catch { return ''; } }
 /** 엣지에 정해 둔 법인들의 실제 id(없으면 빈 배열). */
 export function presetCorpsOf(agent) { return [...(corpMaps().edgeCorp.get(lc(agent)) || [])].map(realDc).filter(Boolean); }
 
@@ -271,7 +283,7 @@ export function revertRange(id) {
   const e = getScanRangeRaw(id);
   if (!e) return { ok: false, code: 'not-found', reason: '없는 항목입니다.' };
   if (e.managedBy !== 'corp') return { ok: false, code: 'not-corp', reason: '법인 관리 항목이 아닙니다.' };
-  const err = updateScanRangeEntries((entries) => { const { managedBy: _m, corpAgent: _a, corpRangeId: _r, corpAt: _t, corpBy: _b, ...rest } = entries[e.id]; entries[e.id] = { ...rest, updatedAt: Date.now() }; });
+  const err = updateScanRangeEntries((entries) => { const { managedBy: _m, corpAgent: _a, corpRangeId: _r, corpAt: _t, corpBy: _b, corpSwitchedAt: _s, corpFrom, ...rest } = entries[e.id]; entries[e.id] = { ...rest, ...(corpFrom === 'direct' ? { agent: '' } : {}), updatedAt: Date.now() }; });
   if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}` };
-  return { ok: true, reverted: { id: e.id, name: e.service || (e.ranges || [])[0] || e.id, agent: e.corpAgent || '' } };
+  return { ok: true, reverted: { id: e.id, name: e.service || (e.ranges || [])[0] || e.id, agent: e.corpAgent || '', direct: e.corpFrom === 'direct' } };
 }

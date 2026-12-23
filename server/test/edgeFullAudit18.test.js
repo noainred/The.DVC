@@ -2,7 +2,7 @@
  * edgeFullAudit18.test.js — 전체 점검 18회차(16 · 17회차 반증 + 중앙 수신 잔여) 확정분.
  *  B-1 '기본값으로 확정' 은 파일이 다시 있으면(되돌린 보존본) 덮지 않는다(409 file-present)
  *  B-2 확정 게이트는 그 설정의 쓰기 게이트보다 약하지 않다(ownerOnly — 엣지 배포 사용자)
- *  B-3 iDRAC 스캔 배정도 못 읽은 동안 한 엣지 쓰기를 거절한다(바꾸기 가져오기만 허용)
+ *  B-3 iDRAC 스캔 배정도 못 읽은 동안 한 엣지 쓰기를 거절한다(기본값 확정으로만 풀린다)
  *  B-4 성능점검 배정 파일을 못 읽으면 '기동 후 보고 없음' 감시는 판정 보류를 밝힌다(조용히 꺼지지 않는다)
  *  (A-1 · A-2 · A-3 은 edgeFullAudit16 에)
  */
@@ -50,19 +50,18 @@ test('B-2 — 엣지 배포 사용자는 ownerOnly(확정 라우트가 설정 �
   assert.match(src, /if \(settingsFileOwnerOnly\(file\)\) \{ const g = settingsOwnerGradeDenial\(req\); if \(g\) return res\.status\(403\)\.json\(g\); \}\n(?:.*\n)?  const r = confirmSettingsDefault/);   // 20회차 F8: super 게이트 줄이 사이에 올 수 있다
 });
 
-test('B-3 — iDRAC 스캔 배정: 못 읽은 동안 추가 · 수정 · 삭제 · 병합 가져오기 거절 · 바꾸기는 허용', async () => {
+test('B-3 — iDRAC 스캔 배정: 못 읽은 동안 추가 · 삭제 거절 · 기본값 확정으로 풀린다(수정 · 가져오기는 v3.128 에 닫음)', async () => {
   const A = await import('../src/central/assignments.js');
+  const { confirmSettingsDefault } = await import('../src/util/settingsLoadError.js');
   assert.ok(A.assignmentsLoadError());
-  const body = { agent: 'edge-b', ips: '10.1.0.0/24', username: 'root', password: 'pw' };
-  for (const r of [A.addAssignment(body), A.updateAssignment('edge-a', body), A.removeAssignment('edge-a'), A.importAssignments([body], 'merge')]) {
+  for (const r of [A.addAssignment({ agent: 'edge-b', ips: '10.1.0.0/24', username: 'root', password: 'pw' }), A.removeAssignment('edge-a'), A.removeAssignments(['edge-a'])]) {
     assert.equal(r.ok, false); assert.equal(r.code, 'registry-unreadable'); assert.equal(r.status, 503);
   }
   assert.ok(A.assignmentsLoadError(), '표지가 그대로(→ /assignment 503 유지)');
-  const rep = A.importAssignments([body], 'replace');
-  assert.equal(rep.ok, true, JSON.stringify(rep));
-  assert.equal(A.assignmentsLoadError(), null, '목록 전체를 다시 정하면 풀린다');
+  assert.equal(confirmSettingsDefault('agent-assignments.json').ok, true);
+  assert.equal(A.assignmentsLoadError(), null, '사람이 확정하면 풀린다');
   const src = fs.readFileSync(new URL('../src/routes/admin/horizonAssign.js', import.meta.url), 'utf8');
-  assert.equal((src.match(/\(result\.status \|\| 40[04]\)/g) || []).length, 4, '라우트 4곳이 503 을 그대로 낸다');
+  assert.equal((src.match(/\(result\.status \|\| 40[04]\)/g) || []).length, 1, '삭제 라우트가 503 을 그대로 낸다');
 });
 
 test('B-4 — 성능점검 배정 파일을 못 읽으면 무보고 감시는 판정 보류를 밝힌다', async () => {
