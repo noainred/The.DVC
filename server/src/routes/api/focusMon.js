@@ -48,6 +48,8 @@ import { judgeLoad, estimateLoad, averageLoads, averageNodes, loadTotals } from 
 import { demoNodeLoad } from '../../focusmon/mock.js';
 import { IOSTAT_COLS, IOSTAT_NAME } from '../../focusmon/rates.js';
 import { focusAuthGuard, authDevOf } from '../../focusmon/collector.js';
+import { RETRY_MIN_MS, retryTooSoon } from '../../focusmon/runner.js';
+import { inRetryWindow } from '../../util/jsonFileRead.js';
 import { registerFocusMonAudit } from './focusMonAudit.js'; // v3.11.0 디스크 점검(배드 섹터 점검 프로그램)
 import { corpResolver } from '../../focusmon/audit/corp.js';
 import { forgetTarget as benchForgetTarget, forgetReadiness as benchForgetReadiness, benchSpans } from '../../focusmon/bench/service.js'; // 디스크 속도 측정
@@ -459,23 +461,45 @@ api.post('/tools/focus-mon/targets/:id/test', adminOnly, fullRwOnly, demoBlockWr
  *    아무것도 하지 않아 사용자가 '시험' 을 다시 눌러야 했고, 엣지 서버는 정지조차 풀리지 않았다).
  *  · 시험은 시험 문턱(10초 · 진행 중 1건)을 같이 쓴다 — 문턱에 걸리면 정지만 풀고 시험은 건너뛴다.
  */
+/**
+ * 엣지 대상의 ‘다시 연결’ 문(v3.122.1) — 대상 id → 마지막으로 그 엣지에 보낸 시각.
+ * 예전에는 엣지 대상에 60초 검사가 없어(중앙 대상은 러너가 429 로 알린다) 두 번째 요청이 엣지까지 갔고, 엣지 러너의 60초 문에 걸려 **소리 없이** 버려졌다 —
+ * 화면은 ‘정지를 풀고 한 번 시험합니다’ 라고 했지만 정지는 그대로였고 이어 온 시험은 ‘거부로 멈춤’ 만 돌려줬다(사용자 보고 2026-12-23 · 실제 sshd 로 재현).
+ * 이제 중앙 대상과 같은 답(429 too-soon · 남은 시간)을 여기서 준다. 엣지의 문은 **엣지가 실행한 시각** 기준이라 이 문(보낸 시각)과 어긋날 수 있다
+ * (깨우기가 닿지 않는 엣지는 쉬는 주기만큼 늦게 받는다) — 그 틈은 엣지 워커가 버리지 않고 미뤘다가 한다(agent/focusMonWorker.js retryWait).
+ * 메모리만(재시작하면 비지만 엣지 러너의 문이 로그인 시도 수를 지킨다).
+ * 열쇠는 **대상 + 접속처(주소 · 포트 · 계정)** — 계정 · 주소를 고친 직후의 클릭을 예전 접속처의 문으로 막지 않는다(반증 F4 — 재현: 고친 뒤 50초 동안 다시 연결할 길이 없었다).
+ * 담당 노드만 옮긴 것은 같은 계정이라 그대로 막는다(같은 계정에 60초 안 두 번 시도하지 않게).
+ */
+const edgeRetryGate = new Map();
+const edgeRetryKey = (t) => `${t.id}|${t.host}|${t.port}|${t.username}`;
 api.post('/tools/focus-mon/targets/:id/retry', adminOnly, fullRwOnly, demoBlockWrite, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const t = visibleById(req).get(String(req.params.id));
   if (!t) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 대상입니다.' });
   if (aclDenied(req, res, [t])) return;   // v3.83.0 그룹별 쓰기 권한
-  logAudit({ user: req.user?.username, action: 'focus-mon.target.retry', target: t.name, ip: req.ip });
+  // 감사 기록은 판정 뒤에 — 60초 문에 걸려 하지 않은 클릭을 ‘다시 연결함’ 과 같은 줄로 남기지 않는다(반증 F4)
+  //   거절은 결과 칸에(result 'denied' · 429 — 작업 기록 화면이 ‘거부 — 요청 제한’ 으로 보인다)
+  const audit = (detail, denied = false) => logAudit({ user: req.user?.username, action: 'focus-mon.target.retry', target: t.name, ...(detail ? { detail } : {}), ...(denied ? { result: 'denied', status: '429' } : {}), ip: req.ip });
   const nowT = Date.now();
   const g = testGate.get(t.id);
   const gateOpen = !(g && (g.busy || nowT - g.at < TEST_MIN_MS));
   if (t.agent && !t.demo) {
+    const gk = edgeRetryKey(t);
+    const lastEdge = edgeRetryGate.get(gk);
+    // 양쪽 비교(러너의 문과 같은 공용 판정) — 벽시계가 뒤로 가면 문을 연다(한쪽 비교는 역행한 만큼 429 였다)
+    if (lastEdge != null && inRetryWindow(nowT, lastEdge + RETRY_MIN_MS, RETRY_MIN_MS)) { audit('60초 문 — 하지 않음', true); return res.status(429).json(retryTooSoon(lastEdge + RETRY_MIN_MS - nowT)); }
+    edgeRetryGate.set(gk, nowT);
+    if (edgeRetryGate.size > 1000) for (const [k, at] of edgeRetryGate) if (!inRetryWindow(nowT, at + RETRY_MIN_MS, RETRY_MIN_MS)) edgeRetryGate.delete(k);
+    audit(`엣지 ${t.agent}`);
     store.requestEdgeRetry(t.id, t.agent);
     if (gateOpen) { testGate.set(t.id, { at: nowT, busy: false }); store.requestEdgeTest(t.id, t.agent, nowT); }
     wakeEdge(t.agent).catch(() => {});
     return res.json({ ok: true, via: 'edge', test: gateOpen });
   }
   const r = localRunner.retry(t.id, t);
-  if (!r.ok && r.code === 'too-soon') return res.status(429).json(r);
+  if (!r.ok && r.code === 'too-soon') { audit('60초 문 — 하지 않음', true); return res.status(429).json(r); }
+  audit('');
   if (r.running || !gateOpen) return res.json({ ok: true, via: 'central', running: !!r.running, test: false });
   testGate.set(t.id, { at: nowT, busy: true });
   try {

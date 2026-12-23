@@ -766,14 +766,95 @@ export function putTestResult(id, result, now = Date.now()) {
 export function testOf(id) { const x = TESTS.get(String(id)); return x ? { ...x } : null; }
 
 /* ── 다시 연결(엣지 대행) ──────────────────────────────────────────────────── */
-const RETRIES = new Map(); // targetId → { agent, at }
-export function requestEdgeRetry(id, agent, now = Date.now()) { RETRIES.set(String(id), { agent: String(agent).toLowerCase(), at: now }); }
-export function takeEdgeRetries(agent, now = Date.now()) {
+/**
+ * 엣지에 보낼 ‘다시 연결’ 대기열. 메모리만(재시작하면 빈다 — 화면에서 다시 누른다).
+ *
+ * v3.122.1 반증 3회차(확정 1 — 재현): 예전에는 동기화 응답에 실을 때 **지웠다**(takeEdgeRetries). 그 응답이 엣지에 닿지 못하면(고RTT 회선의 시간 초과 · 끊김)
+ * 요청은 어디에도 남지 않았다 — 정지는 그대로인데 화면은 ‘정지를 풀고 한 번 시험합니다’ 라고 했다. 같은 판에서 중앙에 60초 문을 달아
+ * (routes/api/focusMon.js edgeRetryGate) 다시 눌러도 60초 동안 429 였다(예전에는 5초 뒤 다시 누르면 됐다 — 고친 것이 복구 시간을 늘렸다).
+ * 이제 **엣지가 받았다고 알릴 때까지 들고 있다가 다시 보낸다**:
+ *  · 요청마다 표지(rq — 무작위 hex 12자)를 붙인다. 엣지는 받은 표지를 다음 동기화 본문(retryAck)에 싣고, 중앙은 그 엣지 것 · 같은 표지일 때만 지운다
+ *    (예전 요청의 표지가 그 뒤에 새로 누른 요청을 지우지 않는다 · 다른 엣지가 지울 수 없다).
+ *  · 받았다고 알리지 않은 것은 다음 동기화에 다시 싣는다(again = 앞서 실은 적이 있다). **그 응답에 같이 실었던 연결 시험**(withTest)도 그때 다시 배달한다
+ *    (central/focusMonEdge.js) — 엣지는 그 응답을 받지 못했으니 그 시험도 받지 못했다. 다른 응답으로 먼저 간 시험은 건드리지 않는다(엣지에서 돌고 있을 수 있다 —
+ *    다시 주면 클릭 한 번에 로그인이 두 번 될 수 있다 · v2.978 반증 5번과 같은 부류).
+ *    엣지는 같은 표지를 두 번 하지 않는다(로그인 시도 수는 그대로 — 받지 못한 응답의 것은 한 번도 하지 않았다).
+ *  · 시한 5분(EDGE_RETRY_TTL_MS) — 그 안에 닿지 못하면 버린다(사람의 클릭을 한참 뒤에 실행하지 않는다). 벽시계가 뒤로 가면 그 시각부터 다시 5분(끝없이 묵지 않는다).
+ *  · **받았다고 알릴 줄 모르는 옛 판 엣지**(본문에 retryAck 칸이 없다)는 예전 그대로 꺼내면 지운다 — 다시 보내면 그 엣지는 받을 때마다 다시 로그인한다.
+ *  · **다시 보내는 것은 처음 실어 보낸 그 프로세스에게만**(반증 5회차 확정 A — 실제 프로세스 종료로 재현): 엣지의 ‘받은 표지’ 기억은 메모리라, 받아 실행한 뒤
+ *    알리기 전에 엣지가 다시 시작하면 새 프로세스는 같은 요청을 처음 보는 것으로 알고 한 번 더 했다(수집 중인 대상 로그인 2 → 4회 · 재시작마다 되풀이 —
+ *    ‘자동으로 로그인 시도를 늘리지 않는다’ 는 규칙이 깨졌다). 엣지는 프로세스마다 표지(본문 retryBoot — 시작할 때 만든 hex 12자)를 싣고, 중앙은 요청을 처음 실은
+ *    프로세스의 표지를 적어 둔다(boot). **이미 실은 요청을 다른 표지가 물으면 지운다** — 앞 프로세스가 받아 실행했는지 알 수 없다(받지 못했을 수도 있다:
+ *    그때는 그 클릭을 잃는다 — 로그인을 늘리지 않는 쪽을 골랐다 · 같이 보낸 시험이 예전 규칙대로 다시 가 ‘거부로 멈춤’ 을 보여 준다 → 사람이 다시 누른다).
+ *    같은 이름의 엣지 프로세스가 둘인 구성 실수에서도 한쪽만 실행한다. 옛 판 엣지 갈래(takeEdgeRetries)도 이미 실은 요청은 넘기지 않는다.
+ */
+export const EDGE_RETRY_TTL_MS = 5 * 60_000;
+export const EDGE_RETRY_RQ_RE = /^[a-f0-9]{12}$/;
+export const EDGE_RETRY_BOOT_RE = /^[a-f0-9]{12}$/;   // 엣지 프로세스 표지(agent/focusMonWorker.js retryBoot)의 꼴
+const RETRIES = new Map(); // targetId → { agent, at, rq, sent, withTest, boot } · boot = 처음 실어 보낸 엣지 프로세스의 표지(아직 싣지 않았으면 '')
+export function requestEdgeRetry(id, agent, now = Date.now()) { RETRIES.set(String(id), { agent: String(agent).toLowerCase(), at: now, rq: crypto.randomBytes(6).toString('hex'), sent: 0, withTest: false, boot: '' }); }
+/**
+ * 요청의 시한이 지났는가 — 판정은 여기 하나(옛 엣지 갈래 · 알림 갈래가 같이 쓴다).
+ * 벽시계가 뒤로 갔으면 그 시각부터 다시 센다 — 역행한 만큼 더 묵지 않고(끝없이 남지 않는다) 사람이 누른 요청을 버리지도 않는다.
+ * (읽기 재시도가 아니라 공용 inRetryWindow 를 쓰지 않는다 — 그 판정은 역행하면 ‘창 밖’ 이라 요청을 버리게 된다. 훑기 예외: test/leftover128.test.js)
+ */
+function edgeRetryExpired(x, now) {
+  if (now < x.at) x.at = now;
+  return now - x.at >= EDGE_RETRY_TTL_MS;
+}
+/**
+ * 옛 판 엣지용 — 꺼내면 지운다(시한이 지난 것은 싣지 않고 지운다).
+ * 알림 방식으로 **이미 실어 보낸 것**(sent > 0)도 싣지 않고 지운다 — 받은 프로세스가 실행했을 수 있다(그 엣지가 옛 판으로 바뀌어 돌아온 경우 · onLost 로 알린다).
+ * @param {(id:string)=>void} [onLost] 실행 여부를 알 수 없어 넘기지 않고 지운 대상
+ */
+export function takeEdgeRetries(agent, now = Date.now(), onLost = () => {}) {
   const k = String(agent || '').toLowerCase();
   const out = [];
-  for (const [id, x] of RETRIES) { if (x.agent === k) { if (now - x.at < 5 * 60_000) out.push(id); RETRIES.delete(id); } }
+  for (const [id, x] of RETRIES) {
+    if (x.agent !== k) continue;
+    if (!edgeRetryExpired(x, now)) { if (x.sent > 0) onLost(id); else out.push(id); }
+    RETRIES.delete(id);
+  }
   return out;
 }
+/**
+ * 받았다고 알릴 줄 아는 엣지에 실을 것 — **지우지 않는다**(ackEdgeRetries 가 지운다).
+ * @param {(id:string)=>boolean} keep 거짓이면 지운다(그 엣지가 더는 맡지 않는 대상 — 삭제 · 다른 노드로 옮김)
+ * @param {string} boot 이번에 묻는 엣지 프로세스의 표지(본문 retryBoot — 부르는 쪽이 꼴을 확인한다)
+ * @param {(id:string)=>void} [onLost] 이미 다른 프로세스에 실어 보낸 것이라 다시 보내지 않고 지운 대상(실행 여부를 알 수 없다)
+ * @returns {{id:string, rq:string, again:boolean, withTest:boolean}[]} again = 앞서 실은 적이 있다(그 응답을 엣지가 받지 못했다) · withTest = 그 응답에 연결 시험도 같이 실었다
+ */
+export function pendingEdgeRetries(agent, now = Date.now(), keep = () => true, boot = '', onLost = () => {}) {
+  const k = String(agent || '').toLowerCase();
+  const out = [];
+  for (const [id, x] of RETRIES) {
+    if (x.agent !== k) continue;
+    if (edgeRetryExpired(x, now) || !keep(id)) { RETRIES.delete(id); continue; }   // 벽시계가 뒤로 갔으면 지금부터 다시 센다(edgeRetryExpired)
+    // 이미 실어 보낸 요청을 **다른 프로세스**가 묻는다(엣지가 다시 시작했다 · 같은 이름의 엣지가 둘이다) — 다시 보내지 않는다(위 머리말 · 반증 5회차 확정 A)
+    if (x.sent > 0 && x.boot !== boot) { RETRIES.delete(id); onLost(id); continue; }
+    out.push({ id, rq: x.rq, again: x.sent > 0, withTest: x.withTest === true });
+    x.sent += 1; x.withTest = false; x.boot = boot;
+  }
+  return out;
+}
+/** 이번 응답에 ‘다시 연결’ 과 같이 실은 연결 시험(대상 id 들)을 적어 둔다 — 이 응답이 닿지 못하면 다음에 그 시험도 다시 배달한다(pendingEdgeRetries 의 withTest). */
+export function noteEdgeRetryTests(agent, testIds) {
+  const k = String(agent || '').toLowerCase();
+  const set = new Set((Array.isArray(testIds) ? testIds : []).map(String));
+  for (const [id, x] of RETRIES) if (x.agent === k) x.withTest = set.has(id);
+}
+/** 엣지가 받았다고 알린 것(id → rq)을 지운다 — 그 엣지 것 · 같은 표지일 때만. @returns {number} 지운 수 */
+export function ackEdgeRetries(agent, acks) {
+  const k = String(agent || '').toLowerCase();
+  let n = 0;
+  for (const [id, rq] of acks) {
+    const x = RETRIES.get(String(id));
+    if (x && x.agent === k && x.rq === rq) { RETRIES.delete(String(id)); n += 1; }
+  }
+  return n;
+}
+/** 시험용 — 대기열의 지금 모습(표지 포함). */
+export function _edgeRetriesForTest() { return [...RETRIES].map(([id, x]) => ({ id, ...x })); }
 
 /**
  * 접속처가 바뀐 대상(v2.980 — 등록된 서버 수정): 예전 접속처의 수집 상태 · 연결 시험 결과 · 다시 연결 요청을 지운다.

@@ -19,7 +19,7 @@ import { requireChanged } from '../changeResult.js';   // 156회차: 연장 409(
 import {
   DASH, STATE_TEXT, TEST_TEXT, MODE_TEXT, ENDED_TEXT, sessionIndex, sessionLabel, startNote, joinResultText, TABS, IOSTAT_LABEL, SUMMARY_COLS, METRICS,
   pctText, msText, numText, bpsText, bytesText, sizeText, metricValueText, metricUnitText, iostatText, remainText, clockText, agoShort, etText,
-  levelOf, awaitLevel, cardBadge, windowCaption, sessionPill, shouldStopPolling, PIN_COLORS, REST_COLOR, RX_COLOR, TX_COLOR, bulkLine, needsRetry, AUTH_HINT, nameTitle,
+  levelOf, awaitLevel, cardBadge, windowCaption, sessionPill, shouldStopPolling, PIN_COLORS, REST_COLOR, RX_COLOR, TX_COLOR, bulkLine, needsRetry, retrySentText, AUTH_HINT, nameTitle,
   atOptions, atCaption, normAt, editFormOf, editChanges, editNotes, editResultText,
   procDescOf, PROC_STATE_TEXT, procKey, procCoverText, procIoNote, procWaitNote, procThreadNote, PROC_NET_NOTE, PROC_ARGS_NOTE, mbsText, mbText,
   GROUP_NONE, groupLabel, groupSections, groupChips, filterByGroup, groupChipOn, groupSummary, groupSuggestions, suggestionText,
@@ -1282,11 +1282,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
         <td><span className="fm-row fm-acts">
           {sIdx.has(t.id) ? <button type="button" className="fm-btn sm danger" disabled={!!busy || !wr} title={noW} onClick={() => stopOne(t, sIdx.get(t.id))}>수집 종료</button> : null}
           <button type="button" className="fm-btn sm" disabled={!!busy || t.demo || !wr} title={noW} onClick={() => run('t1', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/test`, {}).then((r) => (r?.queued ? { ok: true, reason: `${t.name} 연결 시험을 엣지에 보냈습니다.` } : { ok: !!r?.result?.ok, reason: `${t.name}: ${TEST_TEXT[r?.result?.kind] || r?.result?.kind}${r?.result?.error ? ` — ${r.result.error}` : ''}` })))}>시험</button>
-          {needsRetry(t) ? <button type="button" className="fm-btn sm" disabled={!!busy || !wr} title={noW} onClick={() => run('retry', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/retry`, {}).then((r) => (r?.via === 'edge'
-            ? { ok: true, reason: `${t.name}: 엣지 ${t.agent} 에 다시 연결을 보냈습니다 — 정지를 풀고 한 번 시험합니다(결과는 키 로그인 칸 · 몇 초 걸립니다).` }
-            : r?.result ? { ok: !!r.result.ok, reason: `${t.name}: ${TEST_TEXT[r.result.kind] || r.result.kind}${r.result.error ? ` — ${r.result.error}` : ''}` }
-              : r?.running ? { ok: true, reason: `${t.name} 을(를) 다시 연결합니다(수집기가 한 번 시도).` }
-                : { ok: true, reason: `${t.name}: 정지를 풀었습니다 — 방금 시험해 10초 뒤에 ‘시험’ 을 누르면 한 번 접속합니다.` })))}>다시 연결</button> : null}
+          {needsRetry(t) ? <button type="button" className="fm-btn sm" disabled={!!busy || !wr} title={noW} onClick={() => run('retry', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/retry`, {}).then((r) => retrySentText(t, r)))}>다시 연결</button> : null}
           {!t.demo ? <button type="button" className={`fm-btn sm ${ed ? 'pri' : ''}`} disabled={!!busy || !wr} aria-expanded={!!ed} title={noW || '이름 · IP · 포트 · 계정 · 담당 노드 · 그룹을 고칩니다(이 줄 아래에 수정 칸)'} onClick={() => setEdit(ed ? null : { id: t.id, form: editFormOf(t) })}>{ed ? '수정 닫기' : '수정'}</button> : null}
           {!t.demo ? <button type="button" className="fm-btn sm" disabled={!!busy || !wr || ownLock} title={noW || (ownLock ? '쓰기 제한 그룹의 서버를 지우는 것은 설정 소유자만 할 수 있습니다(제한이 풀린다).' : undefined)} onClick={() => { if (window.confirm(`${t.name} 을(를) 등록에서 지울까요? 기록은 보관 기간 동안 남습니다.`)) run('del', () => delJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}`).then(() => ({ ok: true, reason: `${t.name} 을(를) 지웠습니다.` }))); }}>삭제</button> : null}
         </span></td>
