@@ -1,6 +1,7 @@
 /**
  * svctree/backup.js — VM 한 대가 **어느 솔루션으로 백업되는가**(순수). 시안 docs/design/svc-inventory-vcenter-tree/README.md 14절(2026-12-23 컨펌).
  *   기준은 Backup › Summary 의 '실제 백업' 과 같다(veeam/backupPolicy.js actualOf): Veeam = 그 VM 이 Veeam 대조에 있다 · Bareos = 원장에 그 VM 의 잡이 있다.
+ *   템플릿 · vCLS 를 세지 않는 것도 같다 — 그 판정은 합계(build.js addVm)가 하고 여기서는 VM 하나의 사실만 말한다.
  *   마지막 백업이 성공했는지는 보지 않는다 — 그것은 추가 자료 '최근 백업' 이 따로 말한다.
  *   값: true(백업됨) · false(백업되지 않는다고 확인) · null(지금 모름) · undefined(그 vCenter 가 그 솔루션과 이어지지 않았다). 모름과 미연동은 '안 됨' 이 아니다.
  */

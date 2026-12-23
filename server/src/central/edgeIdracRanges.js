@@ -20,6 +20,7 @@ import { tokenInterval, scanCoverage, intervalOverlap } from '../idrac/iprange.j
 export const EDGE_RANGE_MAX_ITEMS = 500;       // 엣지 하나가 올릴 수 있는 대역 항목 수
 export const EDGE_RANGE_MAX_TOKENS = 10_000;   // 엣지 하나의 대역 조각 합(본문 1MB 아래 — 조각당 32B 안팎)
 /** 요약이 이보다 오래되면 '낡음'(엣지 기본 주기 5분의 4배). */
+const DIRECT_SCAN_MAX_AGE_MS = 24 * 3_600_000;   // v3.128: 전환 판정에 쓰는 엣지 스캔의 나이 상한(엣지 주기의 3배가 더 길면 그것)
 export const EDGE_RANGE_STALE_MS = 20 * 60_000;
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
@@ -49,7 +50,7 @@ export function sanitizeEdgeRangeItem(raw, ctx = {}) {
     id, service: capStr(typeof raw.service === 'string' ? raw.service : '', 128), ranges, badTokens: Math.min(bad, 1e6), rangesTruncated: cut,
     ...(raw.copy === 1 ? { copy: 1 } : {}), ...(raw.holds === 1 ? { holds: 1 } : {}), enabled: raw.enabled !== false, mode: raw.mode === 'replace-datacenter' ? 'replace-datacenter' : 'merge',
     // stamp = 엣지 시계 그대로의 시각(같은 스캔인지 알아보는 표식일 뿐 — 화면 · 다른 시각과 섞지 말 것) · req = 그 스캔이 어느 넘겨주기 뒤의 계정으로 돌았는가(전환 판정).
-    last: at != null ? { at, stamp: count(l.stamp, 1e14) || count(at0, 1e14), ...(typeof l.req === 'string' && l.req && l.req.length <= 64 && !CTRL.test(l.req) ? { req: capStr(l.req, 64) } : {}), state: LAST_STATES.has(l.state) ? l.state : 'fail', found: count(l.found), authFailed: count(l.authFailed), ...(count(l.authSkipped) ? { authSkipped: count(l.authSkipped) } : {}) } : null,
+    last: at != null ? { at, stamp: count(l.stamp, 1e14) || count(at0, 1e14), ...(typeof l.req === 'string' && l.req && l.req.length <= 64 && !CTRL.test(l.req) ? { req: capStr(l.req, 64) } : {}), state: LAST_STATES.has(l.state) ? l.state : 'fail', found: count(l.found), authFailed: count(l.authFailed), ...(l.cur === 1 ? { cur: true } : {}), ...(count(l.authSkipped) ? { authSkipped: count(l.authSkipped) } : {}) } : null,
   };
 }
 
@@ -123,7 +124,7 @@ const viewLast = (l) => { if (!l) return null; const { stamp: _s, req: _r, ...v 
  *   central = scanRanges listScanRanges()(비밀번호 가림) · aliasesOf = 중앙 대역의 스캔 주체 이름이 가리킬 수 있는 엣지 이름들(수집 서버 id · 표시 이름) ·
  *   edgeCorp = 엣지 이름(소문자) → 관리자가 정한 법인 id 들(vcPrep corpMaps) · localAgent = 중앙의 로컬 수집 프로세스 이름(중앙 자신의 스캔이라 법인 엣지로 보지 않는다)
  */
-export function compareIdracRanges({ central = [], edges = [], shared = [], now, staleMs = EDGE_RANGE_STALE_MS, localAgent = '', aliasesOf = null, edgeCorp = new Map(), edgeCorpUnread = false, maxRows = COMPARE_MAX_ROWS }) {
+export function compareIdracRanges({ central = [], edges = [], shared = [], now, staleMs = EDGE_RANGE_STALE_MS, localAgent = '', aliasesOf = null, edgeCorp = new Map(), edgeCorpUnread = false, legacyOf = () => '', maxRows = COMPARE_MAX_ROWS }) {
   const edgeRows = []; const items = []; const sharedItems = [];
   const info = new Map(); const sharedNames = new Set();
   const localUnknown = localAgent === LOCAL_UNKNOWN; const localKey = localUnknown ? '' : lc(localAgent);
@@ -172,10 +173,12 @@ export function compareIdracRanges({ central = [], edges = [], shared = [], now,
     const flags = new Set(); let deleted = false; const v = info.get(lc(c.corpAgent)); const x = itemOf(c.corpAgent, c.corpRangeId);
     if (x) { x.used = true; x.corp = lc(c.datacenterId) || '-'; flagsOfEdge(x, flags); if (otherCorp(x, x.corp)) flags.add('corp-differs'); } else if (!v) flags.add(sharedNames.has(lc(c.corpAgent)) ? 'shared-only' : 'no-summary'); else if (v.partial) flags.add('partial'); else if (!v.unreadable) deleted = true;   // 다 받은 목록에 없을 때만 '삭제됨'(못 읽음 · 일부만 받음은 모름)
     if (v?.stale) flags.add('stale'); if (v?.unreadable) flags.add('unreadable');
-    rows.push({ key: `c:${c.id}`, state: deleted ? 'corp-deleted' : 'corp', ...(x ? { items: [x] } : {}), scanReq: !!v?.scanReq, flags: [...flags], lastRecvAt: v?.recvAt || null, central: { ...centralView(c, n, delegated), managedBy: 'corp', corpAgent: capStr(c.corpAgent, 64), corpRangeId: c.corpRangeId || '', placeBy: c.corpBy === 'preset' ? 'preset' : '' }, edge: x ? [edgeView(x)] : [] });
+    // v3.128(절차 나 3단계): 중앙 직접 수집에서 바꾼 직후 한 주기 — 그 뒤에 받은 첫 요약까지 '전환 중'(요약이 끊겨도 시한 뒤에는 '법인 관리' + 낡음 표지).
+    const settling = !deleted && c.corpSwitchedAt > 0 && now >= c.corpSwitchedAt && now - c.corpSwitchedAt < staleMs && !(v?.recvAt > c.corpSwitchedAt);
+    rows.push({ key: `c:${c.id}`, state: deleted ? 'corp-deleted' : settling ? 'switching' : 'corp', ...(settling ? { switchedAt: c.corpSwitchedAt } : {}), ...(x ? { items: [x] } : {}), scanReq: !!v?.scanReq, flags: [...flags], lastRecvAt: v?.recvAt || null, central: { ...centralView(c, n, delegated), managedBy: 'corp', corpAgent: capStr(c.corpAgent, 64), corpRangeId: c.corpRangeId || '', placeBy: c.corpBy === 'preset' ? 'preset' : '' }, edge: x ? [edgeView(x)] : [] });
   }
   /** 전환 절차 가를 시작할 수 있는가 — { agent, block, ver, intervalMs }. block 이 비면 가능. 모름은 통과가 아니다. */
-  const handTarget = (c, n, corp, names, state, { off = false, overlapsCorp = false, ownCopy = false } = {}) => {
+  const handTarget = (c, n, corp, names, state, { off = false, overlapsCorp = false, ownCopy = false, iv = [] } = {}) => {
     const k = [...names].find((x) => info.has(x)); const v = k ? info.get(k) : null;
     let block = '';
     if (!v) block = [...names].some((x) => sharedNames.has(x)) ? '공유 토큰 엣지입니다 — 개별 토큰을 발급한 뒤 전환하세요.' : '엣지 업그레이드 필요 — 엣지가 대역 요약을 아직 올리지 않았습니다.';
@@ -190,8 +193,36 @@ export function compareIdracRanges({ central = [], edges = [], shared = [], now,
     else if (off) block = '엣지에 같은 대역이 꺼진 채로 있습니다 — 법인 포탈에서 먼저 켜세요.';
     else if (c.enabled === false) block = '꺼진 대역입니다 — 켠 뒤 전환하세요.';
     else if (!n) block = '스캔할 주소가 없습니다.';
+    else if (legacyOf(c.agent, iv)) block = legacyOf(c.agent, iv);
     else if (!(c.hasPassword && c.username) && !(c.iloHasPassword && c.iloUsername)) block = '넘겨줄 계정이 중앙에 없습니다.';
     return { agent: v?.agent || '', block, ver: v?.ver || '', intervalMs: v?.intervalMs ?? null };
+  };
+  /**
+   * v3.128(5-4 전환 절차 나): 중앙이 직접 스캔하는 대역을 법인 관리로 바꿀 상대 엣지 — { agent, rangeId, block }. 수 대조는 등록부 · 엣지 서버가 필요해 central/idracDirect.js 가 마저 한다.
+   *   같은 대역을 가진 엣지가 하나이고 그 엣지의 법인이 하나로 정해져 이 대역의 법인과 같을 때만. 모름은 통과가 아니다.
+   */
+  const directTarget = (c, iv, corp, cand, overlapsCorp) => {
+    const same = cand.filter((k) => k.same); const k = same[0]; const v = info.get(k.x.key); const l = k.x.item.last;
+    const fails = (l?.authFailed || 0) + (l?.authSkipped || 0);
+    const twin = cents.some((o) => o.c.id !== c.id && o.c.managedBy !== 'corp' && !o.delegated && o.c.enabled !== false && o.corp === corp && intervalOverlap(iv, o.iv) > 0);
+    let block = '';
+    if (localUnknown) block = '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다 — 다시 시도하세요.';
+    else if (edgeCorpUnread) block = '엣지에 정해 둔 법인을 읽지 못했습니다 — 다시 시도하세요.';
+    else if (same.length > 1) block = '같은 대역을 등록한 엣지가 둘 이상입니다 — 한 곳만 남기세요.';
+    else if (k.unknown) block = '이 엣지의 법인이 하나로 정해져 있지 않습니다 — 엣지에 법인을 먼저 정하세요.';
+    else if (v.unreadable) block = '엣지가 자기 대역 파일을 읽지 못하고 있습니다.';
+    else if (v.stale) block = '엣지 요약이 오래됐습니다 — 엣지 통신을 확인하세요.';
+    else if (overlapsCorp) block = '이미 법인 관리인 대역과 주소가 겹칩니다 — 이 항목을 지우거나 대역을 나누세요.';
+    else if (twin) block = '중앙이 직접 스캔하는 다른 대역과 주소가 겹칩니다 — 대역을 나누거나 하나를 지우세요.';
+    else if (legacyOf(k.x.agent, iv)) block = legacyOf(k.x.agent, iv);
+    else if (k.x.item.enabled === false) block = '엣지에 같은 대역이 꺼진 채로 있습니다 — 법인 포탈에서 먼저 켜세요.';
+    else if (!l) block = '엣지가 아직 이 대역을 스캔하지 않았습니다.';
+    else if (l.state === 'auth' || fails > 0) block = `엣지 스캔 인증 실패 ${fails}대 — 법인 포탈에서 계정을 확인하세요.`;
+    else if (l.state !== 'ok') block = l.state === 'stopped' ? '엣지에서 스캔을 중지했습니다 — 끝까지 돈 스캔이 필요합니다.' : '엣지 스캔이 실패했습니다 — 법인 포탈에서 확인하세요.';
+    else if (!l.cur) block = '엣지가 지금의 대역 · 계정으로 스캔한 기록이 없습니다 — 법인 포탈에서 한 번 스캔하세요(v3.128 이상 엣지만 알려 줍니다).';
+    else if (Math.abs(now - l.at) > Math.max(DIRECT_SCAN_MAX_AGE_MS, 3 * (v.intervalMs || 0))) block = '엣지의 마지막 스캔이 오래됐습니다 — 법인 포탈에서 다시 스캔하세요.';
+    else if (l.found == null) block = '엣지 스캔 결과 수를 모릅니다.';
+    return { agent: k.x.agent, rangeId: k.x.item.id, found: l?.found ?? null, ver: v.ver, intervalMs: v.intervalMs ?? null, block };
   };
   for (const { c, iv, n, cov, corp, delegated } of cents) {
     if (c.managedBy === 'corp') continue;
@@ -234,10 +265,11 @@ export function compareIdracRanges({ central = [], edges = [], shared = [], now,
     let state = same ? 'both' : cand.length ? 'diff' : delegated ? 'target' : 'central';
     const hx = c.handover ? itemOf(c.handover.agent, c.handover.edgeId || c.id) : null;
     const hand = c.handover ? handoverView(c, hx?.item || null, now, hx?.recvAt ?? null) : null;
-    const target = delegated ? handTarget(c, n, corp, names, state, { off: cand.some((k) => k.same && k.x.item.enabled === false), overlapsCorp: flags.has('overlaps-corp'), ownCopy: cand.length > 0 && cand.every((k) => k.x.item.copy === 1 && k.x.item.id === c.id) }) : null;
+    const target = delegated ? handTarget(c, n, corp, names, state, { iv, off: cand.some((k) => k.same && k.x.item.enabled === false), overlapsCorp: flags.has('overlaps-corp'), ownCopy: cand.length > 0 && cand.every((k) => k.x.item.copy === 1 && k.x.item.id === c.id) }) : null;
     if (hand?.active) state = 'switching';
     rows.push({ key: `c:${c.id}`, state, flags: [...flags], lastRecvAt, ...(hand ? { handover: hand } : {}),
       ...(target && !hand?.active ? { convertible: !target.block, ...(target.block ? { convertBlock: target.block } : { handAgent: target.agent, handVersion: target.ver, handIntervalMs: target.intervalMs, handEdge: same ? (cand.some((k) => k.same && !k.x.item.copy) ? 'own' : 'copy') : cand.length ? 'copy' : '' }) } : {}),
+      ...(!delegated && same ? { direct: directTarget(c, iv, corp, cand, flags.has('overlaps-corp')) } : {}),
       items: cand.map((k) => k.x), central: centralView(c, n, delegated),
       edge: cand.map((k) => edgeView(k.x, k.o, k.unknown)) });
   }

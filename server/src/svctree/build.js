@@ -173,7 +173,7 @@ function breakLoops(nodes) {
 }
 
 // ───────── 합계 ─────────
-const zero = () => ({ n: 0, vcpu: 0, vcpuU: 0, mem: 0, memU: 0, disk: 0, diskU: 0, used: 0, usedU: 0, bOk: 0, bN: 0, bU: 0, kOk: 0, kV: 0, kB: 0, kBoth: 0, kU: 0, kNone: 0 });
+const zero = () => ({ n: 0, vcpu: 0, vcpuU: 0, mem: 0, memU: 0, disk: 0, diskU: 0, used: 0, usedU: 0, bOk: 0, bN: 0, bU: 0, kOk: 0, kV: 0, kB: 0, kBoth: 0, kU: 0, kNone: 0, kSys: 0 });
 const useZero = () => ({ cpu: null, cpuU: 0, mem: null, memU: 0, gpu: null, gpuU: 0, gpuN: 0, io: null, ioU: 0, net: null, netU: 0 });
 const addV = (o, k, v, sign = 1) => { if (v == null) o[`${k}U`] += sign; else o[k] += v * sign; };
 const maxV = (o, k, v) => { if (v == null) o[`${k}U`] += 1; else if (o[k] == null || v > o[k]) o[k] = v; };
@@ -187,8 +187,10 @@ const mergeU = (a, b) => {
 export const emptyStat = () => ({ a: zero(), f: zero(), b: 0, vu: useZero(), bu: useZero(), flt: 0, fltU: 0, on: 0, hosts: new Map() });
 export function mergeStat(x, y) { mergeZ(x.a, y.a); mergeZ(x.f, y.f); x.b += y.b; mergeU(x.vu, y.vu); mergeU(x.bu, y.bu); x.flt += y.flt; x.fltU += y.fltU; x.on += y.on; for (const [h, live] of y.hosts) if (live || !x.hosts.has(h)) x.hosts.set(h, live); return x; }
 
-/** 'VM 백업' 한 대 — d.bk = backup.js actualBackup. 어느 한쪽이라도 백업하면 됨(kOk) · 그것을 확인하지 못했고 한쪽을 모르면 모름(kU) · 둘 다 이어지지 않았으면 미연동(kNone). 나머지가 '안 됨' 이다(수에서 뺀다). */
-function addBackup(o, bk) {
+/** 'VM 백업' 한 대 — d.bk = backup.js actualBackup. 어느 한쪽이라도 백업하면 됨(kOk) · 그것을 확인하지 못했고 한쪽을 모르면 모름(kU) · 둘 다 이어지지 않았으면 미연동(kNone). 나머지가 '안 됨' 이다(수에서 뺀다).
+ *   d.sys = 템플릿 · vCLS(veeam/backupStatus.js isSystemVm) — Backup › Summary 처럼 어느 수에도 넣지 않고 뺀 수(kSys)만 센다(2026-12-23 사용자 결정). */
+function addBackup(o, bk, sys) {
+  if (sys) { o.kSys += 1; return; }
   const v = bk?.v; const b = bk?.b;
   if (v === true || b === true) { o.kOk += 1; if (v === true) o.kV += 1; if (b === true) o.kB += 1; if (v === true && b === true) o.kBoth += 1; } else if (v === null || b === null) o.kU += 1; else if (v === undefined && b === undefined) o.kNone += 1;
 }
@@ -201,7 +203,7 @@ export function addVm(s, d) {
   for (const o of d.off ? [s.a, s.f] : [s.a]) {
     o.n += 1; addV(o, 'vcpu', d.vcpu); addV(o, 'mem', d.memMB); addV(o, 'disk', d.diskGB); addV(o, 'used', d.usedGB);
     if (d.backup !== undefined) { o.bN += 1; if (d.backup === 'ok') o.bOk += 1; else if (d.backup === null) o.bU += 1; }
-    addBackup(o, d.bk);
+    addBackup(o, d.bk, d.sys);
   }
   if (d.hostKey && (!d.off || !s.hosts.has(d.hostKey))) s.hosts.set(d.hostKey, !d.off);   // 값 = 꺼지지 않은 VM 이 하나라도 있는가('꺼진 VM 포함' 을 끄면 그 호스트만 센다)
   if (!d.on) return;

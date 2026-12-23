@@ -6,9 +6,9 @@ import { recvAgo } from '../edgeVcRegistryText.js';
 export const RANGE_STATE_TONE = Object.freeze({
   'corp-deleted': { color: 'red', hint: '담당 엣지에서 이 대역이 지워졌습니다 — 항목과 찾은 서버의 이력은 그대로입니다. 아래 표에서 확인하고 지우거나 그대로 두세요.' },
   corp: { color: 'green', hint: '법인 관리 대역입니다 — 대역 · 계정 · 스캔은 법인 포탈(엣지)이 주인이고 중앙에는 계정이 없습니다.' },
-  switching: { color: 'blue', hint: '법인 관리로 넘어가는 중입니다 — 엣지 저장과 엣지 첫 스캔이 확인될 때까지 중앙 스캔과 비밀번호는 그대로입니다.' },
+  switching: { color: 'blue', hint: '법인 관리로 넘어가는 중입니다 — 넘겨주는 대역은 엣지 저장과 첫 스캔이 확인될 때까지 중앙 스캔과 비밀번호가 그대로이고, 중앙이 직접 스캔하던 대역은 엣지의 다음 보고를 기다립니다.' },
   target: { color: 'blue', hint: '스캔은 엣지가 하는데 대역과 계정은 중앙에만 있습니다 — 법인 관리로 바꿀 대상입니다.' },
-  both: { color: 'green', hint: '중앙 대역과 같은 IP 를 엣지도 등록해 두었습니다 — 전환을 준비할 수 있습니다.' },
+  both: { color: 'green', hint: '중앙 대역과 같은 IP 를 엣지도 등록해 두었습니다 — 엣지 수집이 확인되면 법인 관리로 전환합니다. 그때까지 화면 자료는 중앙 수집분입니다.' },
   diff: { color: 'amber', hint: '중앙과 엣지의 대역이 일부만 겹칩니다 — 어느 쪽이 맞는지 사람이 봐야 합니다.' },
   'edge-only': { color: 'amber', hint: '중앙 대역과 짝이 되지 않은 엣지 등록입니다 — 승인 대기입니다. 아래 표에서 법인을 정해 승인하세요. 승인 전에는 이 대역에서 찾은 서버가 법인 미지정으로 보입니다. 스캔은 그 엣지가 스스로 합니다.' },
   'need-token': { color: 'amber', hint: '공유 토큰 엣지가 올린 대역입니다 — 어느 엣지인지 인증되지 않아 중앙 대역과 견주지 않습니다. 개별 토큰을 발급하면 승인 대기로 바뀝니다.' },
@@ -74,6 +74,7 @@ export function scanRequestText(q, now = Date.now()) {
 /** 스캔 요청을 누를 수 없는 사유 — 누를 수 있으면 ''. */
 export function scanRequestBlock(row, enabled = true) {
   if (!row) return '엣지 요약을 읽는 중이거나 읽지 못했습니다.';
+  if (row.state === 'switching') return '전환 중입니다 — 엣지의 다음 보고 뒤에 요청하세요.';
   if (row.state !== 'corp') return '법인에서 삭제된 대역입니다.';
   if (!enabled) return '법인이 꺼 둔 대역입니다 — 법인 포탈에서 켜야 합니다.';
   if (row.scanRequest?.active) return '이미 요청했습니다.';
@@ -117,10 +118,27 @@ export function handoverText(h, now = Date.now(), passwords = null) {
   return { tone: h.hold ? 'amber' : 'blue', text: `${h.reason}${num(h.at) ? ` · 시작 ${recvAgo(h.at, now)}` : ''}` };
 }
 
+/** 중앙 직접 대역의 수 대조 한 줄(서비스 태그 기준 — 5-4). 없으면 ''. 못 받은 수는 0 이 아니라 '모름'. */
+export function directCountText(c) {
+  if (!c) return '';
+  const hand = num(c.manual) ? ` · 이 대역이 등록하지 않은 서버 ${c.manual}대는 중앙에 그대로 둡니다` : '';
+  if (num(c.edge) == null) return `서버 중앙 ${unitText(num(c.central), '대')} · 엣지 모름${hand}`;
+  return `서버 중앙 ${c.central}대 · 엣지 ${c.edge}대 — 서비스 태그로 양쪽 ${c.both}대${c.foundOnly ? `(그중 ${c.foundOnly}대는 엣지가 발견만 하고 아직 값을 수집하지 못함)` : ''} · 중앙에만 ${c.centralOnly}대 · 엣지에만 ${c.edgeOnly}대${c.unknown ? ` · 태그 모름 ${c.unknown}대` : ''}${c.edgeDropped ? ` · 엣지 목록에서 받지 못한 서버 ${c.edgeDropped}대(어느 대역인지 모름)` : ''}${hand}`;
+}
+/** 한쪽에만 있는 서버 이름 — 미리 보기와 칸 설명에 쓴다. 없으면 ''. */
+export function oneSideNames(c) {
+  const part = (label, n, l) => (n ? `${label}: ${(l || []).join(', ')}${n > (l || []).length ? ` 외 ${n - (l || []).length}대` : ''}` : '');
+  return c ? [part('중앙에만 있는 서버(전환하면 목록에서 빠집니다)', c.centralOnly, c.centralOnlyNames), part('엣지가 발견만 한 서버(전환하면 엣지가 수집할 때까지 값이 비어 있습니다)', c.foundOnly, c.foundOnlyNames), part('태그를 몰라 맞추지 못한 중앙 서버(전환하면 목록에서 빠집니다)', c.centralUnknown, c.centralUnknownNames), part('엣지에만 있는 서버', c.edgeOnly, c.edgeOnlyNames), part('중앙에 남는 서버(중앙이 계속 로그인합니다)', c.manual, c.manualNames)].filter(Boolean).join(' · ') : '';
+}
+
 /** 전환 미리 보기 한 줄 — 대상 대역 · 넘겨줄 계정 수 · 지워질 비밀번호 수. */
 export function convertPreviewText(r) {
   const n = r?.plan?.length || 0;
   if (!n) return '전환할 수 있는 대역이 없습니다.';
+  const d = r.plan.filter((x) => x.kind === 'direct'); const h = n - d.length;
+  const direct = d.length ? `중앙이 직접 스캔하던 대역 ${d.length}개는 바로 엣지 자료로 바꿉니다 — 중앙 스캔과 서버 ${unitText(num(r.totals?.servers), '대')}의 중앙 수집을 멈추고, 중앙의 대역 비밀번호 ${d.reduce((a, x) => a + (x.passwords || 0), 0)}개와 서버별 비밀번호 ${d.reduce((a, x) => a + (x.serverAccounts || 0), 0)}개를 지웁니다. 이력은 서비스 태그로 이어 봅니다.` : '';
+  if (!h) return direct;
+  if (d.length) return `${direct} 나머지 대역 ${h}개는 엣지에 한 번 넘겨주고(계정 ${unitText(num(r.totals?.accounts), '개')}), 엣지 첫 스캔이 확인되면 중앙 비밀번호를 지웁니다.`;
   return `대역 ${n}개를 엣지에 한 번 넘겨줍니다 · 넘겨줄 계정 ${unitText(num(r.totals?.accounts), '개')} · 엣지 첫 스캔이 확인되면 지울 중앙 비밀번호 ${unitText(num(r.totals?.passwords), '개')}. 그 전까지 중앙 스캔은 그대로입니다.`;
 }
 

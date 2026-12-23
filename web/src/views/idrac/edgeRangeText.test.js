@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, overlapText, rangeStatusOf, scanRequestText, scanRequestBlock, centralPlaceText } from './edgeRangeText.js';
+import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, directCountText, oneSideNames, overlapText, rangeStatusOf, scanRequestText, scanRequestBlock, centralPlaceText } from './edgeRangeText.js';
 import { RANGE_COMPARE_STATES } from '../../../../server/src/central/edgeIdracRanges.js';
 
 const NOW = 10_000_000_000;
@@ -86,3 +86,20 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(centralPlaceText({ state: 'pending' }, true)).toBe('중앙 승인 대기');
   });
 });
+
+describe('절차 나(v3.128) — 수 대조 · 미리 보기', () => {
+  const c = { central: 3, edge: 4, both: 2, centralOnly: 1, centralOnlyNames: ['c1'], edgeOnly: 25, edgeOnlyNames: ['e1', 'e2'], unknown: 1, manual: 2, manualNames: ['h1'] };
+  it('받지 못한 엣지 수는 0 이 아니라 모름', () => {
+    expect(directCountText(c)).toBe('서버 중앙 3대 · 엣지 4대 — 서비스 태그로 양쪽 2대 · 중앙에만 1대 · 엣지에만 25대 · 태그 모름 1대 · 이 대역이 등록하지 않은 서버 2대는 중앙에 그대로 둡니다');
+    expect(directCountText({ ...c, foundOnly: 1 })).toMatch(/양쪽 2대\(그중 1대는 엣지가 발견만 하고/); expect(directCountText({ central: 3, edge: null, manual: 0 })).toBe('서버 중앙 3대 · 엣지 모름'); expect(directCountText(null)).toBe('');
+    expect(oneSideNames(c)).toBe('중앙에만 있는 서버(전환하면 목록에서 빠집니다): c1 · 엣지에만 있는 서버: e1, e2 외 23대 · 중앙에 남는 서버(중앙이 계속 로그인합니다): h1 외 1대'); expect(oneSideNames({ centralOnly: 0, edgeOnly: 0 })).toBe('');
+  });
+  it('직접 대역과 넘겨주기 대역을 나눠 말한다', () => {
+    const d = { kind: 'direct', passwords: 2, serverAccounts: 5 }; const t = { accounts: 1, passwords: 3, servers: 6 };
+    expect(convertPreviewText({ plan: [d], totals: t })).toMatch(/^중앙이 직접 스캔하던 대역 1개는 바로 .*서버 6대.*대역 비밀번호 2개와 서버별 비밀번호 5개를 지웁니다\. 이력은 서비스 태그로 이어 봅니다\.$/);
+    expect(convertPreviewText({ plan: [d, {}], totals: t })).toMatch(/나머지 대역 1개는 엣지에 한 번 넘겨주고\(계정 1개\)/);
+    expect(convertPreviewText({ plan: [{}], totals: t })).toMatch(/^대역 1개를 엣지에 한 번 넘겨줍니다/);
+  });
+});
+
+it('전환 중인 대역의 스캔 요청 사유는 삭제됨이 아니다', () => { expect(scanRequestBlock({ state: 'switching' })).toMatch(/^전환 중/); expect(scanRequestBlock({ state: 'corp-deleted' })).toMatch(/삭제/); });
