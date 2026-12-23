@@ -28,7 +28,7 @@ const P = await import('../src/pwrotate/policy.js');
 const Sz = await import('../src/pwrotate/sanitize.js');
 const St = await import('../src/pwrotate/settings.js');
 const A = await import('../src/pwrotate/ad.js');
-const C = await import('../src/pwrotate/credsync.js');
+const C = await import('../src/pwrotate/credsync.js'); const SE = await import('../src/pwrotate/storeEntry.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
 const { registerPwRotate, otherApprovers } = await import('../src/routes/admin/pwrotate.js');
@@ -651,7 +651,7 @@ test('B13 판정 함수는 중앙 · 엣지가 같다 — 그 서버만의 저�
   assert.equal(C.ownEntryCode({ username: 'root' }, 'root', { shared: false }), '', 'iDRAC 등록부는 공유 판정이 없다');
   for (const c of ['shared-cred', 'ssh-key', 'inherit', 'addr-only', 'no-password', 'not-found', 'other-account', 'ambiguous']) assert.ok(Sz.CREDSYNC_REASONS[c], c);
   assert.match(C.bmSharedReason({ credRef: 'a_1' }, inh), /공통 계정/); assert.equal(C.bmSharedReason({ password: 'x' }, inh), '');
-  assert.equal(C.hostKey(' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp'); assert.equal(C.hostKey('10.0.0.5:22'), '10.0.0.5'); assert.equal(C.hostKey('fe80::1'), 'fe80::1'); assert.equal(C.hostKey(null), '');
+  assert.equal(SE.hostKey(' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp'); assert.equal(SE.hostKey('10.0.0.5:22'), '10.0.0.5'); assert.equal(SE.hostKey('fe80::1'), 'fe80::1'); assert.equal(SE.hostKey(null), '');
 });
 
 test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으로 자기 등록부의 같은 주소 항목을 갱신하고, 요약(수 · 사유 코드)만 돌려준다', async () => {
@@ -691,8 +691,11 @@ test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으�
   assert.deepEqual(r3, { updated: 0, skipped: 2, failed: 1, reasons: { 'shared-cred': 1, internal: 1, 'write-failed': 1 }, unsaved: [{ key: 'bm:central-1', account: 'root', code: 'write-failed' }], was: [] });
   assert.deepEqual(calls.map((c) => [c.row.key, c.row.host, c.account, c.o.match]), [['bm:central-1', '10.7.0.1', 'root', 'host']]);
   // 중앙(key 로 찾기)은 예전 그대로 — 등록부에 없는 key 는 메모 없이 지나간다
-  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1' }, 'root', 'X'), { updated: [], failed: [], skipped: [] });
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.99' }, 'root', 'X'), { updated: [], failed: [], skipped: [] });
   assert.equal(pwOf('own'), 'Verified#Value2');
+  // 난수 정책 재설계: 저장 자리는 번호가 아니라 주소다 — 번호가 사라졌어도 그 주소로 등록된 항목이 새 값을 가진다(그대로 두면 옛 비밀번호로 계속 접속한다). 엣지 담당 항목은 중앙이 고치지 않는다
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1' }, 'root', 'By#Address-3'), { updated: ['bmstor'], failed: [], skipped: [] }); assert.equal(pwOf('own'), 'By#Address-3');
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1', exec: 'edge:e1' }, 'root', 'X'), { updated: [], failed: [], skipped: [] }); assert.equal(pwOf('own'), 'By#Address-3', '엣지에서 바꾼 서버의 주소는 이 포탈의 등록부와 견주지 않는다');
 });
 
 test('B13 엣지 워커 — 중앙이 켜 둔 묶음(args.credSync === true)만 갱신을 돌리고, 요약을 회신에 싣는다. 받은 비밀을 파일 · 로그에 쓰지 않는다', async () => {

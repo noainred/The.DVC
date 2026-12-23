@@ -36,6 +36,21 @@ describe('describeScanRun', () => {
     expect(d.text).toContain('(무응답 250 · 인증실패 2)');
   });
 
+  it('발견했지만 로그인을 확인하지 못한 장비 — 수와 ‘계정 그대로’ 를 말한다 · 옛 기록(칸 없음)과 0 은 말하지 않는다', () => {
+    expect(describeScanRun({ at: 1, ok: true, found: 3, scanned: 10, loginUnknown: 2 }).text).toContain('로그인 확인 못 함 2(등록된 장비는 계정 그대로)');
+    for (const v of [0, null, undefined]) expect(describeScanRun({ at: 1, ok: true, found: 3, scanned: 10, loginUnknown: v }).extra).toEqual([]);
+  });
+
+  it('자기 비밀번호로 등록된 장비 — 주기 스캔은 로그인하지 않았다고, 수동 스캔은 거부가 인증실패에 들어 있다고 말한다 · 덮은 수도 말한다 · 옛 기록(칸 없음)과 0 은 말하지 않는다', () => {
+    const run = (o) => describeScanRun({ at: 1, ok: true, found: 3, scanned: 10, ...o });
+    expect(run({ ownPassword: 4, ownPasswordSkipped: 4 }).text).toContain('자기 비밀번호로 등록된 장비 4(로그인하지 않고 그대로 둠)');
+    expect(run({ ownPassword: 5, ownPasswordSkipped: 4 }).extra).toEqual(['자기 비밀번호로 등록된 장비 5(4대는 로그인하지 않고 그대로 둠)']);
+    expect(run({ authFailed: 6, ownPassword: 4, ownPasswordFailed: 4 }).extra).toEqual(['인증실패 6', '자기 비밀번호로 등록된 장비 4(대역 비밀번호를 거부 4 — 인증실패에 포함)']);
+    expect(run({ ownPassword: 1 }).extra).toEqual(['자기 비밀번호로 등록된 장비 1']);
+    expect(run({ overwrote: 2 }).extra).toEqual(['저장된 비밀번호가 맞지 않아 이 대역의 비밀번호로 바꿈 2']);
+    for (const v of [0, null, undefined]) expect(run({ ownPassword: v, ownPasswordSkipped: v, ownPasswordFailed: v, overwrote: v }).extra).toEqual([]);
+  });
+
   it('차단 대역이라 찌르지 않은 IP 는 개수를 말한다(v2.537 — 조용한 제외 금지)', () => {
     const d = describeScanRun({ at: 1, ok: true, found: 1, scanned: 10, blocked: 3 });
     expect(d.extra).toContain('차단대역 제외 3');

@@ -7,7 +7,8 @@
  *     (v3.24 서버 접속 — 설계 docs/design/server-access §4.6)
  *     assign: { [법인]: { all?: A, linux?: A, windows?: A } }  A = { account(공통 계정 id), auth(''=키 우선 | 'password'), at, by }
  *                                                                                 — 계층 지정(법인 › OS 종류). 비밀은 없다(계정 id 만)
- *     accountStops: { [공통 계정 id]: { at, server, feature, version, cause? } } }  — 계정 단위 정지(로그인 거부 한 번 · cause 'timeout' = 보낸 뒤 판정 모름 연달음 — 그 비밀번호 판 동안)
+ *     accountStops: { [공통 계정 id]: { at, server, feature, version, cause?, first? } },  — 계정 단위 정지(확인까지 거부 · 확인할 서버가 없는 거부 · cause 'timeout' = 보낸 뒤 판정 모름 — 그 비밀번호 판 동안 · first = 먼저 거부한 서버)
+ *     accountRefused: { [공통 계정 id]: { version, servers: { [서버 번호]: { at, name, addr, feature } } } } }  — 이 계정을 거부해 **그 서버만** 멈춘 기록(판정은 accountTrust.js — 그 비밀번호 판 · 그 주소 동안)
  * 서버에서 읽은 authorized_keys 지문은 판정에 쓰지 않으므로 따로 둔다(`installed.js` — 그 파일이 깨져도 키 접속을 멈추지 않는다).
  *
  * 불변조건(sshaccess/CLAUDE.md):
@@ -43,6 +44,7 @@ export const ASSIGN_LEVELS = Object.freeze(['all', 'linux', 'windows']);
 const viaOf = (level, a) => (level === 'windows' && a?.via === 'winrm' ? { via: 'winrm', ...(Number.isInteger(a.port) ? { port: a.port } : {}) } : {});
 const ACC_ID_RE = /^a_[0-9a-f]{12}$/;
 const MAX_ACCOUNT_STOPS = 500;
+const MAX_REFUSED = 5_000;   // 거부한 서버의 합(모든 계정) — 넘으면 적지 않고 계정을 멈춘다
 
 const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
@@ -100,9 +102,23 @@ function norm(j) {
   for (const [id, v] of sents) {
     if (!ACC_ID_RE.test(id)) throw new ShapeError('accountStops 의 계정 id 가 올바르지 않습니다');
     if (!isObj(v)) throw new ShapeError(`accountStops.${id} 가 객체가 아닙니다`);
-    accountStops[id] = { at: num(v.at), server: t(v.server, 128), feature: t(v.feature, 32), version: t(v.version, 20), ...(v.cause === 'timeout' ? { cause: 'timeout' } : {}) };
+    accountStops[id] = { at: num(v.at), server: t(v.server, 128), feature: t(v.feature, 32), version: t(v.version, 20), ...(v.cause === 'timeout' ? { cause: 'timeout' } : {}), ...(t(v.first, 128) ? { first: t(v.first, 128) } : {}) };
   }
-  return { stops, events, assign, accountStops };
+  // 거부한 서버의 기록도 모양이 틀리면 손상이다 — 조용히 비우면 이미 거부한 서버에 같은 비밀번호가 다시 나간다.
+  if (j.accountRefused !== undefined && !isObj(j.accountRefused)) throw new ShapeError('accountRefused 가 객체가 아닙니다');
+  const accountRefused = Object.create(null); let refusedN = 0;
+  for (const [id, v] of Object.entries(j.accountRefused || {})) {
+    if (!ACC_ID_RE.test(id)) throw new ShapeError('accountRefused 의 계정 id 가 올바르지 않습니다');
+    if (!isObj(v) || !isObj(v.servers)) throw new ShapeError(`accountRefused.${id} 의 모양이 올바르지 않습니다`);
+    const rows = Object.create(null);
+    for (const [sid, r] of Object.entries(v.servers)) {
+      if (!t(sid, 160) || !isObj(r)) throw new ShapeError(`accountRefused.${id} 의 서버 기록이 올바르지 않습니다`);
+      rows[t(sid, 160)] = { at: num(r.at), name: t(r.name, 128), addr: t(r.addr, 300), feature: t(r.feature, 32) }; refusedN += 1;
+    }
+    if (refusedN > MAX_REFUSED) throw new ShapeError(`accountRefused 가 ${MAX_REFUSED}대를 넘습니다`);
+    if (Object.keys(rows).length) accountRefused[id] = { version: t(v.version, 20), servers: rows };
+  }
+  return { stops, events, assign, accountStops, accountRefused };
 }
 
 function load() {
@@ -155,7 +171,7 @@ function draft() {
   const d = load();
   const assign = Object.create(null);
   for (const [c, row] of Object.entries(d.assign)) assign[c] = Object.assign(Object.create(null), row);
-  return { stops: Object.assign(Object.create(null), d.stops), events: d.events.slice(), assign, accountStops: Object.assign(Object.create(null), d.accountStops) };
+  return { stops: Object.assign(Object.create(null), d.stops), events: d.events.slice(), assign, accountStops: Object.assign(Object.create(null), d.accountStops), accountRefused: Object.assign(Object.create(null), d.accountRefused) };   // 서버 기록은 고치는 함수가 그 계정의 것만 새로 만든다
 }
 function commit(next) {
   let normed;
@@ -293,7 +309,7 @@ export function setAssign(corp, level, a, { by = '', now = Date.now() } = {}) {
   return commit(d);
 }
 
-/* ── v3.24 계정 단위 정지(로그인 거부 한 번) ─────────────────────────────── */
+/* ── v3.24 계정 단위 정지 ─────────────────────────────── */
 
 /**
  * 그 계정이 정지돼 있는가. 정지는 **그 비밀번호 판(version)** 에만 걸린다 — 비밀번호를 새로 넣으면(판이 바뀜) 풀린 것으로 본다.
@@ -310,7 +326,8 @@ export function accountStopFor(accountId, version = null) {
 }
 export function listAccountStops() { const d = load(); return d && !loadErr.get() ? Object.entries(d.accountStops).map(([account, v]) => ({ account, ...v })) : null; }
 /** 로그인 거부를 본 곳(폴러 · 연결 시험)이 부른다. 같은 판으로 이미 정지돼 있으면 다시 쓰지 않는다(주기마다 파일을 쓰지 않게). */
-export function setAccountStop(accountId, { server = '', feature = '', version = '', accountName = '', cause = '', now = Date.now() } = {}) {
+// first — 먼저 거부한 서버(server 는 확인하러 가서 또 거부당한 서버) · none — 확인하지 못한 까닭('none' 확인할 서버가 없음 · 'unreached' 닿지 못함 · 'sent' 앞서 답을 받지 못한 로그인이 쌓여 더 보내지 않음). 부르는 곳은 accountTrust.stopAccount 하나다.
+export function setAccountStop(accountId, { server = '', feature = '', version = '', accountName = '', cause = '', first = '', none = '', now = Date.now() } = {}) {
   const u = unreadable(); if (u) return u;
   const id = t(accountId, 32);
   if (!ACC_ID_RE.test(id)) return { ok: false, code: 'bad-account' };
@@ -318,10 +335,55 @@ export function setAccountStop(accountId, { server = '', feature = '', version =
   if (Object.hasOwn(d.accountStops, id) && d.accountStops[id].version === String(version)) return { ok: true, already: true };
   if (!Object.hasOwn(d.accountStops, id) && Object.keys(d.accountStops).length >= MAX_ACCOUNT_STOPS) return { ok: false, code: 'too-many' };
   // 2회차 보안 B1: cause 'timeout' = 비밀번호를 보낸 뒤 판정을 받지 못함이 연달음(거부를 본 것이 아니다 — 화면 · 사건이 그렇게 말한다)
-  d.accountStops[id] = { at: now, server: t(server, 128), feature: t(feature, 32), version: t(version, 20), ...(cause === 'timeout' ? { cause: 'timeout' } : {}) };
-  pushEvents(d, [{ kind: 'account-stopped', target: t(accountName, 64) || id, detail: cause === 'timeout' ? `${t(server, 80)} 등에서 비밀번호를 보낸 뒤 판정을 시한 안에 받지 못함 연달아 · ${t(feature, 32)}` : `${t(server, 80)} 에서 로그인 거부 · ${t(feature, 32)}` }], now);
+  d.accountStops[id] = { at: now, server: t(server, 128), feature: t(feature, 32), version: t(version, 20), ...(cause === 'timeout' ? { cause: 'timeout' } : {}), ...(t(first, 128) && t(first, 128) !== t(server, 128) ? { first: t(first, 128) } : {}) };
+  pushEvents(d, [{ kind: 'account-stopped', target: t(accountName, 64) || id, detail: t(first, 128) && t(first, 128) !== t(server, 128) ? `${t(first, 80)} 에서 로그인 거부 · ${t(server, 80)} 로 다시 확인했으나 ${cause === 'timeout' ? '판정을 받지 못함' : '또 거부'} · ${t(feature, 32)}` : cause === 'timeout' ? `${t(server, 80)} 등에서 비밀번호를 보낸 뒤 판정을 시한 안에 받지 못함 연달아 · ${t(feature, 32)}` : `${t(server, 80)} 에서 로그인 거부 · ${t(feature, 32)}${none === 'unreached' ? ' — 확인할 서버에 닿지 못함' : none === 'sent' ? ' — 앞서 답을 받지 못한 로그인이 있어 다른 서버로 확인하지 않음' : none === 'none' ? ' — 최근에 로그인된 다른 서버가 없어 확인하지 못함' : ''}` }], now);
   return commit(d);
 }
+/* ── 이 계정을 거부한 서버(그 서버만 멈춤) — 판정은 accountTrust.js, 여기는 기록만 ── */
+/** 접속처 — 거부 기록과 ‘통한 서버’ 의 근거(accountTrust)가 같은 글자로 견준다: 주소가 바뀌면 둘 다 듣지 않는다. */
+export const addrOf = (srv) => `${t(srv?.host, 256).toLowerCase()}:${Number(srv?.port) || 22}`;
+/** 서버 하나의 열쇠 — 등록부의 번호(없으면 주소). 탐침 문 · 거부 판정 · 이 기록이 같은 글자를 쓴다. */
+export const serverIdOf = (srv) => String(srv?.id || `${srv?.host || ''}:${srv?.port || 22}`).slice(0, 160).trim();
+function dropRefused(d, id, sids) {
+  const cur = Object.hasOwn(d.accountRefused, id) ? d.accountRefused[id] : null; if (!cur || !sids?.length) return 0;
+  const servers = Object.assign(Object.create(null), cur.servers); let n = 0; for (const s of sids) if (Object.hasOwn(servers, s)) { delete servers[s]; n += 1; }
+  if (n) { if (Object.keys(servers).length) d.accountRefused[id] = { version: cur.version, servers }; else delete d.accountRefused[id]; }
+  return n;
+}
+/** 이 서버가 이 계정의 **이 비밀번호 판**을 거부했는가. 비밀번호를 새로 넣었거나 서버의 주소가 바뀌었으면 아니다. 못 읽으면 { unreadable }. */
+export function accountRefusedAt(accountId, version, srv) {
+  const d = load(); if (!d || loadErr.get()) return { unreadable: true };
+  const id = t(accountId, 32); const cur = Object.hasOwn(d.accountRefused, id) ? d.accountRefused[id] : null; if (!cur || cur.version !== String(version)) return null;
+  const sid = serverIdOf(srv); const r = Object.hasOwn(cur.servers, sid) ? cur.servers[sid] : null;
+  return r && r.addr === addrOf(srv) ? { ...r } : null;
+}
+/** 화면용 — 이 판의 거부 기록 전부(최근 먼저). 못 읽으면 null. */
+export function listAccountRefused(accountId, version) {
+  const d = load(); if (!d || loadErr.get()) return null;
+  const id = t(accountId, 32); const cur = Object.hasOwn(d.accountRefused, id) ? d.accountRefused[id] : null; if (!cur || cur.version !== String(version)) return [];
+  return Object.entries(cur.servers).map(([sid, r]) => ({ sid, ...r })).sort((a, b) => b.at - a.at);
+}
+/** 거부를 적는다 — 다른 서버(by)로 확인한 뒤 그 서버들만 멈춘다(accountTrust 하나가 부른다). 판이 다른 옛 기록은 이때 버린다. */
+export function setAccountRefused(accountId, srvs, { version = '', by = '', feature = '', accountName = '', now = Date.now() } = {}) {
+  const u = unreadable(); if (u) return u;
+  const id = t(accountId, 32); if (!ACC_ID_RE.test(id) || !srvs.length || srvs.some((s) => !serverIdOf(s))) return { ok: false, code: 'bad-account' };
+  const d = draft(); const cur = Object.hasOwn(d.accountRefused, id) && d.accountRefused[id].version === String(version) ? d.accountRefused[id] : null;
+  const servers = Object.assign(Object.create(null), cur?.servers); for (const s of srvs) servers[serverIdOf(s)] = { at: now, name: t(s.name || s.host, 128), addr: addrOf(s), feature: t(feature, 32) };
+  d.accountRefused[id] = { version: t(version, 20), servers };
+  if (Object.values(d.accountRefused).reduce((n, a) => n + Object.keys(a.servers).length, 0) > MAX_REFUSED) return { ok: false, code: 'too-many' };
+  pushEvents(d, [{ kind: 'account-refused', target: t(accountName, 64) || id, detail: `${srvs.slice(0, 5).map((s) => t(s.name || s.host, 60)).join(' · ')}${srvs.length > 5 ? ` 외 ${srvs.length - 5}대` : ''} 에서 로그인 거부 · ${t(feature, 32)} — ${t(by, 80)} 에서는 로그인돼 계정은 멈추지 않음` }], now);
+  return commit(d);
+}
+/** 거부 기록을 지운다 — 그 서버로 로그인이 통했거나(sids) 사람이 다시 시도하게 했다(sids 없음 = 이 계정의 전부). `version` 을 주면 그 판일 때만. */
+export function clearAccountRefused(accountId, { sids = null, version = null, by = '', accountName = '', why = '', now = Date.now() } = {}) {
+  const u = unreadable(); if (u) return u;
+  const id = t(accountId, 32); const d = draft(); const cur = Object.hasOwn(d.accountRefused, id) ? d.accountRefused[id] : null;
+  if (!cur || (version != null && cur.version !== String(version))) return { ok: true, cleared: 0 };
+  const n = dropRefused(d, id, sids || Object.keys(cur.servers)); if (!n) return { ok: true, cleared: 0 };
+  pushEvents(d, [{ kind: 'account-refused-cleared', target: t(accountName, 64) || id, by, detail: `${n}대 · ${t(why, 120)}` }], now);
+  const w = commit(d); return w.ok ? { ok: true, cleared: n } : w;
+}
+
 // 2회차 상태 Q4: 사람이 정지를 풀면(또는 확인 성공) 계정 탐침의 메모리 정지(디스크 쓰기 실패 때만)도 풀리게 — 탐침 문이 이 수를 대조한다(순환 import 없이).
 const resumeEpoch = new Map();
 export function accountResumeEpoch(accountId) { return resumeEpoch.get(String(accountId || '')) || 0; }
@@ -329,12 +391,12 @@ export function accountResumeEpoch(accountId) { return resumeEpoch.get(String(ac
  * 풀기(한 대로 다시 확인 성공 · 사람이 풂 · 비밀번호를 바꿈). 없으면 할 일 없음.
  * 2회차 상태 Q3: `version` 을 주면 **그 판의 정지일 때만** 지운다(새 비밀번호 확인 성공이 옛 판 정지를 지우면 주기 시작 때 옛 판으로 해석해 둔 서버가 틀린 비밀번호를 한 번 더 보냈다 — 재현).
  */
-export function clearAccountStop(accountId, { by = '', accountName = '', why = '', version = null, now = Date.now() } = {}) {
+export function clearAccountStop(accountId, { by = '', accountName = '', why = '', version = null, keepEpoch = false, now = Date.now() } = {}) {
   const u = unreadable(); if (u) return u;
   const id = t(accountId, 32);
   const d = draft();
   if (version != null && Object.hasOwn(d.accountStops, id) && d.accountStops[id].version !== String(version)) return { ok: true, kept: true };
-  resumeEpoch.set(id, accountResumeEpoch(id) + 1);
+  if (!keepEpoch) resumeEpoch.set(id, accountResumeEpoch(id) + 1);   // keepEpoch — 지금 비밀번호를 확인한 것이 아니다(옛 판의 기록만 치운다)
   if (!Object.hasOwn(d.accountStops, id)) return { ok: true, already: true };
   delete d.accountStops[id];
   pushEvents(d, [{ kind: 'account-resumed', target: t(accountName, 64) || id, by, detail: t(why, 120) }], now);

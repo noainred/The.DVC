@@ -149,7 +149,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (gone()) { unsure = { account: a, reason: 'timeout' }; break; }
 
       // 5) 검증(로그인 경로에 맞춰 — H5)
-      let v; let how = '';
+      let v; let how = ''; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
       try {
         if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
         else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (r.session) { await r.session.close?.().catch?.(() => {}); } }
@@ -180,7 +180,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
           if (back.ok) { state = 'reverted'; reason = 'verify-reject'; }
         }
       }
-      results.push({ account: a, state, reason, oldFp });
+      results.push({ account: a, state, reason, oldFp, ...(state === 'changed' && how !== 'nologin-changed' ? { loginNo } : {}) });
       if (state !== 'changed') break;                    // 문제가 난 서버에서 다음 계정으로 넘어가지 않는다
     }
     if (locked.size) survey.accounts = accounts.filter((a) => !locked.has(a));
@@ -245,11 +245,11 @@ export async function verifyTarget(ch, t, hooks = {}) {
     if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password'].includes(r?.login)))) log.mark(x);
     return r || { login: 'error' };
   };
-  const judged = (account, l) => { const login = gone() && l !== 'ok' ? 'timeout' : LOGIN.includes(l) ? l : 'error'; accounts.push({ account, login, state: verifyState(login) }); return login; };   // 시한에 끊긴 확인은 판정이 아니다 · ‘모름’ 은 error
+  let viaNo = 0; const judged = (account, l, loginNo) => { const login = gone() && l !== 'ok' ? 'timeout' : LOGIN.includes(l) ? l : 'error'; accounts.push({ account, login, state: verifyState(login), ...(login === 'ok' ? { loginNo } : {}) }); return login; };   // 시한에 끊긴 확인은 판정이 아니다 · ‘모름’ 은 error
   const viaBlocked = t.viaRejected === true;   // 경유 값이 이 서버에서 이미 거부됐다(부르는 쪽 판정) — 경유가 필요한 계정에는 인증을 보내지 않는다
   let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다. 한 번 연 답(실패 포함)을 뒤 계정이 함께 쓴다 — 계정마다 다시 열지 않는다
   let viaProbe;     // 경유 세션의 점검 결과(셸 종류 · 승격) — nologin 계정을 만났을 때 한 번만 읽는다
-  const viaSession = async () => { if (!via) via = t.via ? await ask(t.via, (o) => ch.open(t, t.via.account, t.via.value, o), { auth: openIsAuth }) : { login: 'error' }; return via; };
+  const viaSession = async () => { if (!via) viaNo = hooks.loginNo?.() || 0; if (!via) via = t.via ? await ask(t.via, (o) => ch.open(t, t.via.account, t.via.value, o), { auth: openIsAuth }) : { login: 'error' }; return via; };
   const isVia = (v) => v.direct && openIsAuth && !!t.via && t.via.account === v.account && t.via.value === v.value;
   /**
    * 로그인할 수 없는 계정(nologin 셸)의 값 확인 — su 가 판정하지 못했을 때만. 경유 세션이 root 가 될 수 있으면 shadow 해시와 대조한다(linux.verifyHash).
@@ -296,11 +296,11 @@ export async function verifyTarget(ch, t, hooks = {}) {
   try {
     for (const v of t.verify || []) {
       if (gone()) break;                                 // 시한 — 남은 계정은 넣지 않는다('검증 대기')
-      const login = judged(v.account, await check(v));
+      const no = hooks.loginNo?.() || 0; const l = await check(v); const login = judged(v.account, l, isVia(v) ? viaNo : no);
       if (STOP.has(login) && login !== 'error') break;   // 닿지 못하면 나머지 계정도 넣지 않는다
     }
     // 앞 계정에서 멈췄어도 경유 열기의 답이 이미 나온 계정은 그 답을 싣는다 — 빼면 통한 계정도 ‘확인 안 됨’ 이 된다
-    for (const v of t.verify || []) if (via && isVia(v) && !accounts.some((a) => a.account === v.account)) judged(v.account, via.login);
+    for (const v of t.verify || []) if (via && isVia(v) && !accounts.some((a) => a.account === v.account)) judged(v.account, via.login, viaNo);
   } finally { try { await via?.session?.close?.(); } catch { /* 이미 닫힘 */ } }
   // 경유 열기의 인증 결과(값 없음): 맞음 · 거부는 부르는 쪽이 시도 기록에 남긴다(v3.118 2차 S4 — 예전에는 경유의 거부가 어디에도 남지 않아 같은 거부를 되풀이했다).
   //   그 계정에 비밀번호만으로 못 들어간 것(SHUT)도 알린다 — 시도 기록에는 남지 않지만, 알리지 않으면 부르는 쪽이 ‘보냈는데 답을 모름’ 으로 붙들어 설정을 되돌린 뒤에도 주기 재검증이 그 서버를 계속 걸렀다(재현)

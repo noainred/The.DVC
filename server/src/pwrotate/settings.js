@@ -21,6 +21,7 @@ export const LIMITS = Object.freeze({
   pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
   minLen: [MIN_LEN_FLOOR, MAX_LEN_CEIL], reverifyHours: [0, 168], breaker: Object.freeze({ consecutive: [2, 20], sameReason: [2, 50], minSample: [5, 200], failPct: [5, 90] }),   // v3.116: 화면이 이 범위를 읽는다(웹에 같은 숫자를 박지 않는다)
   pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
+  policyMaxAgeDays: [0, 3650],        // 정책 준수 현황 — 난수 비밀번호를 ‘오래됨’ 으로 보는 날수(0 = 나이를 보지 않음)
   tzByCorp: 100,                      // 법인별 시간대 지도의 법인 수 상한(v3.118 — 화면이 이 값을 읽는다)
 });
 export const DEFAULTS = Object.freeze({
@@ -37,6 +38,7 @@ export const DEFAULTS = Object.freeze({
   complexity: { ...DEFAULT_COMPLEXITY },
   linuxLogin: ['root', 'admin'], winLogin: ['Administrator'],
   revealSeconds: 30,
+  policyMaxAgeDays: 90,               // 바꾼 지 이만큼 지나면 정책 준수 현황에 ‘난수지만 오래됨’(표시만 — 자동으로 바꾸지 않는다)
   winrmPort: 5986,                    // 물리 Windows 서버의 WinRM(HTTPS) 포트(v3.93)
 });
 
@@ -111,6 +113,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
     linuxLogin: keep(linuxLogin, base.linuxLogin) || [...DEFAULTS.linuxLogin],
     winLogin: keep(winLogin, base.winLogin) || [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),
+    policyMaxAgeDays: clampInt(o.policyMaxAgeDays, LIMITS.policyMaxAgeDays, base.policyMaxAgeDays ?? DEFAULTS.policyMaxAgeDays),
     winrmPort: clampInt(o.winrmPort, LIMITS.winrmPort, base.winrmPort),
   };
 }

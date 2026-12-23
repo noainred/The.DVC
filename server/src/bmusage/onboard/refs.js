@@ -6,16 +6,17 @@
  *    → 바뀐 서버 목록을 돌려준다(화면이 '전 서버 재시험' 을 권한다 — 자동 재시험 · 자동 재시도 없음).
  *  · 접속 자격 해석 `resolveOsAuth` — 폴러 · 연결 시험이 같은 하나를 쓴다(판정 코어 하나).
  *    순서: 서버 keyRef → 공통 계정(credRef)의 기본 키 → 공통 계정 비밀번호 → 서버 비밀번호. 키 참조가 있는데 키가 없으면 **비밀번호로 몰래 넘어가지 않고** 오류다.
+ *    ‘공통 계정 비밀번호’ 자리에 **이 서버만의 비밀번호**(등록부 `splits` — splitOfAccount)가 있으면 그것이 나간다. 계정의 규칙(법인 사용 중지 · 쓸 수 있는 기능 · OS · 접속 방식)은 그대로이고, 거부는 그 서버만의 일이다.
  *    v3.24(서버 접속 — 설계 docs/design/server-access §4.6): 서버에 자기 자격이 **없고** 계층 지정 승인이 살아 있으면(registry.inheritActive)
  *    법인 › OS 종류 → 법인 순으로 가장 가까운 지정의 공통 계정을 쓴다(effectiveAccountOf 하나). 그 계정에도 법인 사용 중지 · 계정 단위 정지 · 허용 기능 · OS 계열을 본다.
  */
 import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
-import { listBmServersRaw, bmServerRawOf, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
+import { listBmServersRaw, bmServerRawOf, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred, dropBmSplitsOfAccount } from '../../bmstor/registry.js';
 import { loadRegistry as loadIdracRegistry, registryLoadError as idracLoadError } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
-import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
+import { stopMatch, assignFor, accountStopFor, accountRefusedAt, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
 import { addrKey } from './bindRule.js';
 import { parsePrivateKey } from './keyParse.js';
@@ -92,7 +93,10 @@ export function deleteAccountIfUnused(id) {
     if (ar.length) return { ok: false, code: 'in-use', status: 409, reason: `계층 지정 ${ar.length}곳(법인 · OS 종류)이 이 계정을 가리켜 지울 수 없습니다 — 그 지정을 먼저 바꾸세요.` };
   }
   if (u.servers > 0) return { ok: false, code: 'in-use', status: 409, reason: a.kind === 'idrac' ? `iDRAC ${u.servers}대에 이 계정 비밀번호 사본이 있어 지울 수 없습니다 — 그 항목의 계정을 바꾼 뒤 지우세요.` : `이 계정을 쓰는 서버 ${u.servers}대가 있어 지울 수 없습니다.` };
-  return KS._removeAccount(a.id);
+  const r = KS._removeAccount(a.id);
+  // 그 계정의 이름으로 둔 ‘이 서버만의 비밀번호’ 도 함께 지운다(쓰는 서버가 없으므로 모두 잠든 줄). 계정이 먼저다 — 줄만 지우고 계정이 남으면, 다시 골랐을 때 공통 비밀번호가 그 서버로 나간다. 못 지워도 계정이 없어 쓰이지 않는다.
+  if (r.ok && a.kind === 'os') { const d = dropBmSplitsOfAccount(a.id); if (!d.ok) console.warn(`[bmusage] 지운 공통 계정에 딸린 서버별 비밀번호를 등록부에서 지우지 못했습니다(${d.code})`); }
+  return r;
 }
 
 /**
@@ -230,6 +234,8 @@ export const AUTH_ERROR = Object.freeze({
   'account-state-unreadable': '서버 접속 상태 파일(ssh-access-state.json)을 읽지 못해 공통 계정으로 접속하지 않았습니다 — 계층 지정 · 정지 기록을 모르는 채 저장된 비밀번호를 보내지 않습니다.',
   'winrm-needs-password': 'WinRM 으로 붙는 Windows 단계 계정에 비밀번호가 없습니다(WinRM 은 비밀번호 로그인만 — 키로는 붙지 않습니다) — 설정 › 보안 › 서버 접속 › 공통 계정에서 비밀번호를 넣으세요.',
   'account-stopped': '이 공통 계정은 로그인 거부(또는 비밀번호를 보낸 뒤 판정 시한이 연달음)로 정지됐습니다(계정 잠금 방지 — 이 계정을 쓰는 서버 전부) — 설정 › 보안 › 서버 접속에서 사유를 보고 비밀번호를 고치거나 ‘한 대로 다시 확인’ 을 하세요.',
+  // 한 서버의 거부 — 최근에 통한 다른 서버로 확인해, 통하면 그 서버만 멈춘다(sshaccess/accountTrust.js)
+  'account-refused-here': '이 서버가 공통 계정의 로그인을 거부해 이 서버에만 보내지 않습니다(계정 잠금 방지) — 이 서버의 비밀번호가 공통 계정과 다르면 서버에 따로 넣으세요. 서버 쪽을 고쳤다면 설정 › 보안 › 서버 접속의 ‘한 대로 다시 확인’ 에서 이 서버를 고르세요.',
   // 2회차 M1 · B1(계정 탐침 문 — 비밀번호를 보내지 않았다 · 다음 주기에 다시 본다)
   'account-probe-unreached': '같은 공통 계정을 쓰는 서버가 연달아 접속되지 않아(망 끊김 추정) 이번에는 이 서버에 붙지 않았습니다 — 비밀번호를 보내지 않았습니다. 2분 뒤(주기 수집은 다음 주기에) 다시 봅니다.',
   'account-login-unknown': '이 서버에 보낸 로그인이 시한 안에 판정되지 않아(거부였을 수 있음 — 계정 잠금 방지) 이 서버는 잠시(최대 30분) 쉽니다. 같은 공통 계정에서 성공 없이 3번이면 계정을 멈춥니다.',
@@ -237,6 +243,9 @@ export const AUTH_ERROR = Object.freeze({
   'same-cred-rejected': SAME_CRED_TEXT['same-cred-rejected'],
   'same-cred-unreached': SAME_CRED_TEXT['same-cred-unreached'],
   'account-corp-stopped': '이 법인의 저장 계정 · 키 사용이 중지됐습니다(긴급 조치) — 설정 › 보안 › 서버 접속에서 재개하기 전에는 공통 계정으로 접속하지 않습니다.',
+  'account-moved': '이 서버의 접속 계정이나 비밀번호가 그 사이 바뀌어(이 서버만의 비밀번호로 나눔 · 다른 계정 · 공통 비밀번호를 새로 넣음) 이번에는 접속하지 않았습니다 — 다음 수집부터 지금 것으로 붙습니다.',
+  // 공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버(등록부 splits) — 값이 없으면 공통 비밀번호로 넘어가지 않는다(그 서버의 비밀번호가 아니라 거부되고, 거부가 그 계정을 쓰는 서버 전부를 멈춘다)
+  'split-missing': '이 서버만의 비밀번호가 없습니다(서버 주소가 바뀌어 지웠습니다) — 붙지 않습니다. 이 서버의 비밀번호를 다시 넣거나 설정 › 보안 › 서버 접속에서 공통 비밀번호로 되돌리세요.',
   'account-feature': '이 공통 계정은 이 기능에 허용되지 않았습니다 — 설정 › 보안 › 서버 접속에서 계정의 ‘쓸 수 있는 기능’ 을 확인하세요.',
   'account-os': '공통 계정의 OS(Linux · Windows)가 서버의 OS 와 다릅니다 — 다른 OS 의 비밀번호를 보내지 않습니다. 서버의 OS 종류나 계정을 확인하세요.',
   'account-other-corp': '다른 법인의 공통 계정입니다 — 계층 지정으로는 다른 법인 계정을 물려받지 않습니다.',
@@ -289,12 +298,49 @@ export function effectiveAccountOf(server = {}) {
   const via = hit.level === 'windows' && hit.via === 'winrm' ? { via: 'winrm', port: Number.isInteger(hit.port) ? hit.port : null } : {};
   return { source: hit.level === 'all' ? 'corp' : 'os', level: hit.level, accountId: hit.account, auth: hit.auth || '', ...via };
 }
+/**
+ * 이 서버가 그 공통 계정의 이름에 쓰는 **이 서버만의 비밀번호**(등록부 splits 의 줄) — 없으면 null. 그 계정으로 붙을 때만이다(다른 계정을 고른 동안에는 잠들어 있다).
+ *   줄을 둔 주소 · 포트와 다르면 값이 없는 줄로 준다(비밀번호를 새 주소로 보내지 않게 — 등록부가 저장할 때도 지우지만, 주소를 바꿔 끼운 사본을 해석하는 호출부가 있다).
+ */
+export function splitOfAccount(server = {}, accountId = '') {
+  const p = server?.split; if (!p || !accountId || t(p.acct) !== t(accountId)) return null;
+  return p.addr === addrKey(server.host, server.port, '') ? p : { ...p, password: '', issue: '', gone: 'moved' };
+}
+/**
+ * 이 서버에 **다른 공통 계정**의 것으로 둔 이 서버만의 비밀번호가 있고, 로그인 이름이 이 계정과 같은가 — 이 계정으로 옮기면 그 비밀번호는 잠들고(위) 이 계정의 공통 비밀번호가 같은 이름으로 나간다.
+ *   일괄 변경이 서버마다 다르게 바꾼 비밀번호면 거부된다(값을 잃은 줄 — 주소가 바뀜 · 못 읽음 — 도 그 서버의 비밀번호가 이 계정의 것이 아니라는 표지는 그대로다). **저장하기 전에 말하는 데만** 쓴다 — 다른 계정의 줄로 붙는 판정에 쓰지 말 것(서버의 비밀번호를 새 계정의 것으로 맞춘 뒤 옮기는 정상 길이 막힌다).
+ */
+export function splitOfOther(server = {}, acc = null) {
+  const p = server?.split; if (!p || !acc?.id || t(p.acct) === t(acc.id)) return false;
+  return !!t(p.login) && t(p.login).toLowerCase() === KS.loginNameOf(acc).toLowerCase();
+}
+/**
+ * 지금 등록부에서 이 서버가 **그 공통 비밀번호로 붙지 않는가**(다른 계정을 골랐거나, 이 서버만의 비밀번호가 생겼다) — 해석해 둔 자격(`credAccountId`)을 들고 있던 접속이 보내기 직전 · 거부를 본 직후에 묻는다.
+ *   일괄 비밀번호 변경이 이 서버를 나눈 뒤 비밀번호를 바꾸면, 그 전에 해석한 공통 비밀번호는 거부된다 — 그 거부로 공통 계정을 멈추면 같은 계정을 쓰는 나머지 서버의 수집이 모두 선다.
+ *   그 계정의 **키로** 붙는 접속(keyFingerprint)은 비밀번호가 나뉘어도 그대로다. 모르면(등록부를 못 읽음 · 등록 항목이 아님 · 지워짐) false — 예전 그대로 보내고 센다.
+ */
+export function leftAccount(srv = {}) {
+  const id = t(srv?.id); const acc = t(srv?.credAccountId); if (!id || !acc || registryLoadError()) return false;
+  const raw = bmServerRawOf(id); if (!raw) return false;
+  if (!srv.keyFingerprint && !srv.privateKey && splitOfAccount(raw, acc)) return true;
+  const ea = effectiveAccountOf(raw); if (ea.unreadable) return false;
+  return ea.source === 'none' ? false : t(ea.accountId) !== acc;
+}
 /*
  * 키 배치 판정(keyPlacementIssue · ALWAYS_ALLOWED_FEATURES)은 순수 모듈 placement.js 로 옮겼다(4회차 점검 D1 — 온보딩 분석이 같은 함수를 직접 부른다).
  *   여기서 그대로 다시 내보낸다 — 기존 호출부(REFS.keyPlacementIssue · sshaccess)는 바뀌지 않는다. 판정은 여전히 하나다.
  */
 export { ALWAYS_ALLOWED_FEATURES, EXPLICIT_FEATURES, KEY_EXPLICIT_FEATURES, keyPlacementIssue } from './placement.js';
 import { featureBlocked } from './placement.js';
+/**
+ * 해석해 둔 공통 비밀번호를 **보내기 바로 앞에서** — 그 사이 이 서버 · 계정의 법인이 사용 중지(긴급 조치)됐는가. 주기 시작 때 해석한 자격은 길게는 수십 분 뒤에 나간다(sshaccess/accountGate 하나가 부른다).
+ * @returns {''|'account-corp-stopped'|'account-state-unreadable'}
+ */
+export function corpStopOf(srv = {}) {
+  const s = (t(srv?.id) && bmServerRawOf(t(srv.id))) || srv; const acc = KS.accountById(t(srv?.credAccountId));
+  const si = stopIssue([s.vcenterId, acc?.corp], s, srv.username || (acc ? KS.loginNameOf(acc) : ''));
+  return si === 'state-unreadable' ? 'account-state-unreadable' : si ? 'account-corp-stopped' : '';
+}
 /**
  * 법인 사용 중지 판정 — 서버 법인 · 공통 계정 법인 · 키 폴더 법인 중 하나라도 멈췄거나, 중지할 때 적어 둔 서버(id · 접속처)이면.
  * 법인 칸만 보면 OTP 없이 칸을 비워 빠져나갈 수 있었다(점검 A-4). 상태 파일을 못 읽으면 멈춘 것으로 본다.
@@ -335,7 +381,7 @@ function vaultIssueOf(server) {
  * @returns {{ok:true, username:string, password:string, privateKey?:string, passphrase?:string, authKind:'key'|'password'|'none', keyFingerprint?:string, keyName?:string}
  *          | {ok:false, code:string, error:string}}
  */
-export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = false, winrm = false, peek = false } = {}) {
+export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = false, ignoreRefused = false, winrm = false, peek = false } = {}) {
   // winrm — 호출부가 **WinRM 으로 붙을 때만** true(서버 정보 코어 · 먼저 확인). SSH 기능(사용률 · 스토리지 · 연결 시험 …)은 지정에 WinRM 이 있어도 예전 그대로 키 우선이다(v3.25 3단계 반증 F3).
   // ignoreAccountStop — ‘한 대로 다시 확인’(sshaccess/service.verifyAccount) 하나만: 계정 단위 정지를 푸는 확인 한 번은 정지를 넘어야 한다(사람이 누름 · 한 번 · 자동 재시도 없음).
   // peek — 무엇으로 붙는지만 묻는다(키볼트 화면의 셈 · ownPasswordUse). 키를 풀지도 원문을 대조하지도 않는다: passphrase 키 28개를 처음 풀 때 화면 한 번에 포탈이 7초 멈췄다(재현). 결과에 개인키가 없다.
@@ -374,7 +420,8 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
   const accMeta = { ...(acc ? { accountId: acc.id, accountName: acc.name, source: inherited ? inherited.source : 'own' } : (inherited ? {} : { source: 'own' })),
     ...(viaWinrm ? { via: 'winrm', viaPort: inherited.port || null } : {}) };
   const noAccSecret = () => { const code = acc && KS.accountPasswordLost(acc.id) ? 'account-secret-lost' : viaWinrm ? 'winrm-needs-password' : 'account-no-secret'; return { ok: false, code, error: AUTH_ERROR[code], ...accMeta }; };
-  if (viaWinrm && !(acc && acc.password)) return noAccSecret();
+  const line = acc ? splitOfAccount(server, acc.id) : null;   // 이 서버만의 비밀번호 — 비밀번호로 붙는 갈래에서만 본다(키로 붙는 서버는 그대로 키)
+  if (viaWinrm && !line && !(acc && acc.password)) return noAccSecret();
   if (useKey) {
     const m = KS.keyMaterial(useKey);
     if (!m.ok) return { ok: false, code: m.code, error: AUTH_ERROR[m.code] || AUTH_ERROR['key-missing'] };
@@ -393,16 +440,19 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
     // 키 인증일 때 비밀번호는 보내지 않는다(인증 방식을 하나로 — 키가 거부되면 비밀번호로 몰래 넘어가지 않는다).
     return { ok: true, username, password: '', privateKey: pk, passphrase: m.passphrase && typeof pk === 'string' ? m.passphrase : '', authKind: 'key', keyFingerprint: m.fingerprint, keyName: m.name, keyId: m.id, ...accMeta };
   }
-  if (acc && acc.password) {
-    // v3.24: 공통 계정 비밀번호에도 법인 사용 중지(긴급 조치)와 계정 단위 정지(로그인 거부 한 번 — 그 비밀번호 판 동안)를 건다.
+  if (acc && (line || acc.password)) {
+    // v3.24: 공통 계정 비밀번호에도 법인 사용 중지(긴급 조치)와 계정 단위 정지 · 서버 단위 거부(sshaccess/accountTrust.js — 그 비밀번호 판 동안)를 건다.
     //   상태 파일을 못 읽으면 정지 기록을 모른다 — 저장된 공통 비밀번호를 보내지 않는다(fail-closed · 키와 같은 규칙).
     const si = stopIssue([server.vcenterId, acc.corp], server, username);
     if (si === 'state-unreadable') return { ok: false, code: 'account-state-unreadable', error: AUTH_ERROR['account-state-unreadable'], ...accMeta };
     if (si) return { ok: false, code: 'account-corp-stopped', error: AUTH_ERROR['account-corp-stopped'], ...accMeta };
+    const refused = (v) => (ignoreAccountStop || ignoreRefused ? null : accountRefusedAt(acc.id, v, server));
+    if (line) return splitAuth(line, acc, accMeta, ignoreAccountStop, refused);
     const version = KS.accountSecretVersion(acc);
     const st = ignoreAccountStop ? null : accountStopFor(acc.id, version);
     if (st?.unreadable) return { ok: false, code: 'account-state-unreadable', error: AUTH_ERROR['account-state-unreadable'], ...accMeta };
     if (st) return { ok: false, code: 'account-stopped', error: AUTH_ERROR['account-stopped'], ...accMeta, stoppedAt: st.at, stoppedOn: st.server };
+    if (refused(version)) return { ok: false, code: 'account-refused-here', error: AUTH_ERROR['account-refused-here'], ...accMeta };
     return { ok: true, username, password: acc.password, authKind: 'password', ...accMeta, secretVersion: version };
   }
   // v3.31(점검 1회차 T3 — 재현): 예전에는 ok:true · authKind 'none' 을 돌려줘 수집이 root + 빈 비밀번호로 로그인했다
@@ -413,6 +463,26 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
   if (server.vaultIssue) return { ok: false, ...vaultIssueOf(server) };
   const pw = typeof server.password === 'string' ? server.password : '';
   return { ok: true, username, password: pw, authKind: pw ? 'password' : 'none' };
+}
+/** 자기 비밀번호로 붙는 서버의 `account-refused-here` — 고칠 자리가 다르다(공통 계정이 아니라 이 서버에 넣은 비밀번호). */
+const LINE_REFUSED = '이 서버가 이 비밀번호의 로그인을 거부해 이 서버에 보내지 않습니다(계정 잠금 방지) — 이 서버의 지금 비밀번호를 다시 넣으세요. 서버 쪽을 고쳤다면 설정 › 보안 › 서버 접속에서 이 서버로 확인하세요(통하면 다시 접속합니다).';
+/**
+ * 이 서버만의 비밀번호로 붙는다 — 이름은 그 비밀번호의 주인(줄의 로그인 이름). 결과에 **계정 id · 비밀번호 판을 싣지 않는다**(`splitOf`): 계정 단위 문 · 정지 · ‘이 계정을 확인함’ 표지는 공통 비밀번호의 것이고,
+ *   이 비밀번호의 거부는 이 서버만의 정지(util/authGuard)다.
+ *  · 아직 바꾸지 않은 줄(값이 공통 비밀번호와 같음)은 그 계정이 정지 중이거나 이 서버가 그 값을 거부했으면 함께 멈춘다 — 나눴다고 거부된 비밀번호가 다시 나가면 계정이 잠긴다.
+ *  · 값이 없으면(주소가 바뀌어 지움 · 못 읽음) 공통 비밀번호로 넘어가지 않는다.
+ */
+function splitAuth(line, acc, { accountId: _id, ...meta }, ignoreAccountStop, refused) {
+  const out = { splitOf: acc.id, ...meta }; const no = (code, more = {}) => ({ ok: false, code, error: AUTH_ERROR[code], ...out, ...more });
+  if (line.issue) return { ok: false, ...vaultIssueOf({ vaultIssue: line.issue }), ...out };
+  if (!line.password) return no('split-missing');
+  if (!ignoreAccountStop && line.password === acc.password) {
+    const st = accountStopFor(acc.id, KS.accountSecretVersion(acc));
+    if (st?.unreadable) return no('account-state-unreadable');
+    if (st) return no('account-stopped', { stoppedAt: st.at, stoppedOn: st.server });
+    if (refused(KS.accountSecretVersion(acc))) return no('account-refused-here', { error: LINE_REFUSED });
+  }
+  return { ok: true, username: line.login || KS.loginNameOf(acc) || 'root', password: line.password, authKind: 'password', ...out };
 }
 
 /**
@@ -431,7 +501,7 @@ export function onceLoginOf(server = {}) {
   if (!acc) return no('account-missing');
   if (acc.kind !== 'os') return no('account-kind');
   if (KS.isAccountTampered(acc.id)) return no('account-tampered');
-  return { ok: true, username: KS.loginNameOf(acc) || t(server.username) || 'root' };
+  return { ok: true, username: splitOfAccount(server, acc.id)?.login || KS.loginNameOf(acc) || t(server.username) || 'root' };   // 이 서버만의 비밀번호가 있으면 그 비밀번호의 주인
 }
 
 /*
@@ -439,7 +509,7 @@ export function onceLoginOf(server = {}) {
  *   ‘풀지 못함’ 만 골라 세던 동안, 새 호스트에 백업만 되돌려 한 대도 붙지 않는 포탈이 초록 ‘접속에 영향이 없습니다’ 였다(재현 — key-missing · account-no-secret).
  */
 const ON_PURPOSE = new Set(['key-folder', 'key-feature', 'corp-stopped', 'account-feature', 'account-corp-stopped', 'account-stopped',
-  'account-probe-unreached', 'account-login-unknown', 'same-cred-rejected', 'same-cred-unreached']);
+  'account-refused-here', 'account-probe-unreached', 'account-login-unknown', 'same-cred-rejected', 'same-cred-unreached']);
 /**
  * 이 서버의 접속이 **서버 자기 비밀번호**를 쓰는가 — 키볼트 화면의 셈(‘쓰이지 않는 비밀번호’ · ‘접속에 영향 없음’). 참조가 적혀 있는지로 세면 틀린다(점검에서 재현:
  *   키만 있는 공통 계정 + 비밀번호 고정은 서버 비밀번호로 붙는다 · 암호화 키가 바뀌면 키 · 공통 계정도 함께 못 푼다). 판정은 resolveOsAuth 하나 — 표시 값을 끼워 그 값이 나가는지 본다.
@@ -452,10 +522,20 @@ export function ownPasswordUse(server = {}) {
   return ON_PURPOSE.has(a.code) ? 'idle' : 'blocked';
 }
 /**
+ * 이 서버의 접속이 **이 서버만의 비밀번호**(등록부 splits)를 쓰는가 — 'used' · 'idle'(줄이 없음 · 지금 다른 계정을 씀 · 키가 먼저). 판정은 위와 같이 resolveOsAuth 하나(표시 값을 끼워 본다).
+ *   SSH 는 키로, WinRM 은 비밀번호로 붙는 서버도 'used' 다. 공통 계정의 기능 제한 · 법인 사용 중지는 값의 쓰임을 바꾸지 않는다 — 켜면 그 비밀번호로 붙는다(재현: 사용률만 허용한 계정의 서버가 화면에 ‘공통 비밀번호’ 로 보였다).
+ */
+export function splitUse(server = {}) {
+  if (!server.split) return 'idle';
+  const probe = 'keyvault-probe'; const s = { ...server, split: { ...server.split, password: probe, issue: '', addr: addrKey(server.host, server.port, '') } };
+  return [false, true].some((winrm) => { const a = resolveOsAuth(s, { feature: 'conn-test', peek: true, winrm }); return a.ok ? !!a.splitOf && a.password === probe : a.code === 'account-corp-stopped' && a.accountId === server.split.acct; }) ? 'used' : 'idle';
+}
+/**
  * SSH 키 · 공통 계정으로 붙는 서버가 그 키 · 계정이 없거나 풀지 못해 접속하지 못하는가(사람이 멈춘 것은 아니다) — 키볼트 화면의 셈. 법인 · OS 지정으로 물려받은 계정도 본다:
  *   위의 판정은 표시 값을 ‘자기 비밀번호’ 로 끼우므로 물려받은 서버는 언제나 'used' 다.
  */
 export function sharedAuthBlocked(server = {}) {
+  if (splitUse(server) === 'used') return false;   // 이 서버만의 비밀번호로 붙는다 — 그 값을 못 풀었으면 ‘풀지 못한 비밀번호’ 로 따로 센다(registry.bmVaultStatus)
   if (ownPasswordUse(server) === 'blocked') return true;
   if (hasOwnCred(server)) return false;
   const ea = effectiveAccountOf(server); if (ea.source !== 'os' && ea.source !== 'corp' && !ea.unreadable) return false;
@@ -494,7 +574,7 @@ export function authCredOf(s = {}) {
 export const sameAuthCred = (a, b) => a.addr === b.addr && String(a.username || '') === String(b.username || '') && a.password === b.password;
 /**
  * 인증 정지 가드에 넘길 자격 — authCredOf + `isCurrent()`(지금 등록부에서 그 서버가 이 자격으로 붙는가). 정지 기록을 쓰는 두 베어메탈 폴러가 함께 쓴다:
- *   접속해 있는 동안 비밀번호가 바뀌면 늦게 끝난 결과는 새 자격의 기록을 풀지도 덮지도 않는다(util/authGuard.js notMine). 등록부를 못 읽거나 서버가 없어졌으면 ‘지금 자격이 아님’ 이다.
+ *   `s.via` 가 'winrm' 이면 WinRM 의 자격으로 본다(withResolvedAuth 의 결과를 그대로 넘기면 실려 있다). 접속해 있는 동안 비밀번호가 바뀌면 늦게 끝난 결과는 새 자격의 기록을 풀지도 덮지도 않는다(util/authGuard.js notMine). 등록부를 못 읽거나 서버가 없어졌으면 ‘지금 자격이 아님’ 이다.
  */
 export function guardCredOf(s = {}, feature = '') {
   const dev = authCredOf(s);
@@ -502,7 +582,7 @@ export function guardCredOf(s = {}, feature = '') {
   return { ...dev, isCurrent: () => {
     if (registryLoadError()) return false;
     const raw = bmServerRawOf(s.id); if (!raw) return false;
-    const [cur] = withResolvedAuth([raw], { feature });
+    const [cur] = withResolvedAuth([raw], { feature, winrm: s.via === 'winrm' });   // 같은 접속 방식으로 — SSH 로만 다시 해석하면 WinRM 의 비밀번호가 언제나 ‘지금 자격이 아님’ 이다(키가 함께 있는 계정)
     return !cur.vaultIssue && !(cur.authErrorCode && !cur.keyFingerprint) && sameAuthCred(authCredOf(cur), dev);
   } };
 }
@@ -511,29 +591,37 @@ export function guardCredOf(s = {}, feature = '') {
  * 폴러용 — OS 등록부 원본에 해석한 자격을 덧씌운다(원본 객체는 바꾸지 않는다). 해석 실패 항목은 authError 를 달아
  * 수집이 접속하지 않고 그 사유로 실패하게 한다(빈 비밀번호로 시도해 인증 실패 · 계정 잠금을 부르지 않게).
  */
-export function withResolvedAuth(list = [], { feature = '', winrm = false } = {}) {
+export function withResolvedAuth(list = [], { feature = '', winrm = false, ignoreRefused = false } = {}) {
   return (Array.isArray(list) ? list : []).map((s) => {
     if (!s || typeof s !== 'object') return s;
-    // 예전 항목(서버 비밀번호) — 그대로. v3.24: 자기 자격이 없는 승인된 서버(계층 지정을 물려받음)는 해석한다.
-    // v3.31(점검 1회차 T3 — 재현): 자격이 하나도 없고 승인도 효력이 없는 서버(승인 거둠 · 주소 · OS · 법인이 바뀌어 승인이 풀림)는 붙지 않는다 —
-    //   승인 때 addrOnly 를 지워 targets 의 거름을 지나 root + 빈 비밀번호로 로그인했다. 엣지 위임 서버는 그 엣지가 자기 자격으로 붙는다(중앙 판정 밖 — 그대로 둠).
-    //   점검 2회차 X-1(재현 — 가짜 sshd 로그): 주소만 등록(addrOnly)을 거르는 것은 bm-usage targets 뿐이었다 — bm-storage 수집은 계정 없는 addrOnly 서버에
-    //   root + 빈 비밀번호로 붙었다(수동 수집은 누를 때마다). 이제 addrOnly 도 같이 막는다(자격이 없으면 붙지 않는다).
-    if (!t(s.keyRef) && !t(s.credRef) && !hasOwnCred(s) && !inheritActive(s) && !t(s.agent)) {
-      return { ...s, password: '', authError: AUTH_ERROR['not-configured'], authErrorCode: 'not-configured' };
-    }
-    // 키볼트: 서버 단독 비밀번호를 못 읽었으면 붙지 않는다(엣지 위임 서버도 — 호출부가 잡에서 뺀다)
-    if (!t(s.keyRef) && !t(s.credRef) && s.vaultIssue) { const v = vaultIssueOf(s); return { ...s, password: '', authError: v.error, authErrorCode: v.code }; }
-    if (!t(s.keyRef) && !t(s.credRef) && (hasOwnCred(s) || !inheritActive(s))) return s;
-    const a = resolveOsAuth(s, { feature, winrm });
-    // 키볼트: 키 · 공통 계정으로 붙는 서버 — 쓰지 않는 비밀번호를 못 읽은 표지는 떼고 낸다(남기면 폴러가 ‘못 읽은 서버’ 로 보고 정지 판정 · 기록을 건너뛰었다)
-    if (s.vaultIssue && !String(a.code || '').startsWith('vault-')) { s = { ...s }; delete s.vaultIssue; }
-    // v3.24: 공통 계정 출처(계정 id · 이름 · 비밀번호 판)를 싣는다 — 수집 결과를 본 곳이 계정 사용 기록 · 계정 단위 정지에 쓴다(sshaccess/outcome.js). 비밀은 아니다.
-    const accOut = { ...(a.accountId ? { credAccountId: a.accountId, credAccountName: a.accountName || '', credSource: a.source || '', ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) } : (a.source ? { credSource: a.source } : {})),
-      ...(a.via ? { via: a.via, viaPort: a.viaPort || null } : {}) };   // v3.25(3단계): 접속 방식(비밀 아님)
-    if (!a.ok) return { ...s, password: '', authError: a.error, authErrorCode: a.code, ...accOut, ...(a.keyFingerprint ? { keyFingerprint: a.keyFingerprint, username: a.username || s.username } : {}) };   // 이름까지 같아야 같은 자격이다 — 서버 칸의 이름(root)으로 두면 사용 중지 → 재개 때 정지가 풀려 거부된 키가 다시 나갔다(재현)
-    return { ...s, username: a.username, password: a.password, ...accOut, ...(a.privateKey ? { privateKey: a.privateKey, passphrase: a.passphrase, keyFingerprint: a.keyFingerprint, keyName: a.keyName } : {}) };
+    // 이 서버만의 비밀번호(비밀)는 해석에만 쓰고 떼고 낸다 — 결과를 펼쳐 쓰는 곳(엣지 잡 · 상태)에 따라가지 않게
+    const r = withResolvedOne(s, { feature, winrm, ignoreRefused }); if (!r.split) return r;
+    const { split: _split, ...pub } = r; return pub;
   });
+}
+function withResolvedOne(s, { feature, winrm, ignoreRefused }) {
+  // 예전 항목(서버 비밀번호) — 그대로. v3.24: 자기 자격이 없는 승인된 서버(계층 지정을 물려받음)는 해석한다.
+  // v3.31(점검 1회차 T3 — 재현): 자격이 하나도 없고 승인도 효력이 없는 서버(승인 거둠 · 주소 · OS · 법인이 바뀌어 승인이 풀림)는 붙지 않는다 —
+  //   승인 때 addrOnly 를 지워 targets 의 거름을 지나 root + 빈 비밀번호로 로그인했다. 엣지 위임 서버는 그 엣지가 자기 자격으로 붙는다(중앙 판정 밖 — 그대로 둠).
+  //   점검 2회차 X-1(재현 — 가짜 sshd 로그): 주소만 등록(addrOnly)을 거르는 것은 bm-usage targets 뿐이었다 — bm-storage 수집은 계정 없는 addrOnly 서버에
+  //   root + 빈 비밀번호로 붙었다(수동 수집은 누를 때마다). 이제 addrOnly 도 같이 막는다(자격이 없으면 붙지 않는다).
+  if (!t(s.keyRef) && !t(s.credRef) && !hasOwnCred(s) && !inheritActive(s) && !t(s.agent)) {
+    return { ...s, password: '', authError: AUTH_ERROR['not-configured'], authErrorCode: 'not-configured' };
+  }
+  // 키볼트: 서버 단독 비밀번호를 못 읽었으면 붙지 않는다(엣지 위임 서버도 — 호출부가 잡에서 뺀다)
+  if (!t(s.keyRef) && !t(s.credRef) && s.vaultIssue) { const v = vaultIssueOf(s); return { ...s, password: '', authError: v.error, authErrorCode: v.code }; }
+  if (!t(s.keyRef) && !t(s.credRef) && (hasOwnCred(s) || !inheritActive(s))) return s;
+  const a = resolveOsAuth(s, { feature, winrm, ignoreRefused });
+  // 키볼트: 키 · 공통 계정으로 붙는 서버 — 쓰지 않는 비밀번호를 못 읽은 표지는 떼고 낸다(남기면 폴러가 ‘못 읽은 서버’ 로 보고 정지 판정 · 기록을 건너뛰었다)
+  if (s.vaultIssue && !String(a.code || '').startsWith('vault-')) { s = { ...s }; delete s.vaultIssue; }
+  else if (a.splitOf && String(a.code || '').startsWith('vault-')) s = { ...s, vaultIssue: a.code };   // 이 서버만의 비밀번호를 못 읽음 — 폴러에는 서버 비밀번호를 못 읽은 것과 같은 일이다
+  // v3.24: 공통 계정 출처(계정 id · 이름 · 비밀번호 판)를 싣는다 — 수집 결과를 본 곳이 계정 사용 기록 · 계정 단위 정지에 쓴다(sshaccess/outcome.js). 비밀은 아니다.
+  const accOut = { ...(a.accountId ? { credAccountId: a.accountId, credAccountName: a.accountName || '', credSource: a.source || '', ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) }
+    // 이 서버만의 비밀번호로 붙는 서버: 계정 이름 · 출처만(계정 id · 판이 없어 계정 단위 문 · 정지 · 확인 표지에서 빠진다 — 거부는 이 서버만의 일)
+    : a.splitOf ? { credSplit: true, credAccountName: a.accountName || '', credSource: a.source || '' } : (a.source ? { credSource: a.source } : {})),
+    ...(a.via ? { via: a.via, viaPort: a.viaPort || null } : {}) };   // v3.25(3단계): 접속 방식(비밀 아님)
+  if (!a.ok) return { ...s, password: '', authError: a.error, authErrorCode: a.code, ...accOut, ...(a.keyFingerprint ? { keyFingerprint: a.keyFingerprint, username: a.username || s.username } : {}) };   // 이름까지 같아야 같은 자격이다 — 서버 칸의 이름(root)으로 두면 사용 중지 → 재개 때 정지가 풀려 거부된 키가 다시 나갔다(재현)
+  return { ...s, username: a.username, password: a.password, ...accOut, ...(a.privateKey ? { privateKey: a.privateKey, passphrase: a.passphrase, keyFingerprint: a.keyFingerprint, keyName: a.keyName } : {}) };
 }
 
 /** 서버 목록 화면용 — 인증 방식 표시(비밀 없음). */

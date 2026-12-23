@@ -545,6 +545,8 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
 
   // 2) System identity (with auth). rawGet이 Basic → Digest → 세션 토큰 순으로 자동 시도한다.
   let model = '', manufacturer = '', serviceTag = '', hostName = '', authHint = '';
+  // 로그인이 통한 것을 본 적이 있는가 — 무응답 · 끊김 · 5xx 는 ‘통과’ 도 ‘거부’ 도 아니다. 예전에는 통과로 읽혀, 대역 계정이 맞지 않는 장비의 저장된 계정까지 대역 계정으로 덮었다(재현).
+  let loginOk = false;
   try {
     const sres = await rawGet(base, '/redfish/v1/Systems', username, password, timeoutMs);
     if (sres.status === 401 && sres.basicAuthBodyCapped) {
@@ -568,6 +570,7 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
       return { ok: true, isIdrac: dell, dell, authFailed: true, authHint, credSet, ...vendorFields() };
     }
     if (sres.ok) {
+      loginOk = true;
       const sroot = JSON.parse(await readTextCapped(sres, PROBE_SYSTEMS_MAX_BYTES, 'Systems'));   // v2.606: 상한(1MB)
       const first = firstMember(sroot);
       if (first) {
@@ -591,7 +594,7 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
   const vend2 = (vend.vendor === 'unknown' && (manufacturer || model)) ? classifyBmcVendor({ root, manufacturer, model }) : vend;
   if (vend2.vendor === 'dell') dell = true;
   return {
-    ok: true, isIdrac: dell, dell, authFailed: false, model, manufacturer, serviceTag, hostName, credSet,
+    ok: true, isIdrac: dell, dell, authFailed: false, ...(loginOk ? {} : { loginUnknown: true }), model, manufacturer, serviceTag, hostName, credSet,
     redfish: vend2.redfish, vendor: dell ? 'dell' : vend2.vendor, vendorLabel: dell ? 'Dell' : vend2.label, vendorEvidence: vend2.evidence, product: vend2.product,
   };
 }

@@ -14,6 +14,10 @@
  */
 import crypto from 'node:crypto';
 import { withSsh, withDeadline } from '../../proxy/sshExec.js';
+import { loginStart } from '../../sshaccess/accountTrust.js';
+import { loginTimeoutMs } from '../../sshaccess/loginOnce.js';
+import { outcomeText, unsureNow, stoodAt } from '../../sshaccess/outcome.js';
+import { leftAccount } from '../onboard/refs.js';
 import { SNAPSHOT_COMMAND, parseSnapshot, fitSnapshotResult, SNAPSHOT_RESULT_MAX, SNAPSHOT_CODE_STATUS, SNAPSHOT_CODES } from './command.js';
 import { config } from '../../config.js';
 import { SNAPSHOT_KEEP_DAYS } from '../settings.js';
@@ -48,6 +52,8 @@ const PATH_ISSUE_REASON = Object.freeze({
 export const SNAPSHOT_READY_MS = 15_000;
 export const SNAPSHOT_CMD_MS = 30_000;
 export const SNAPSHOT_DEADLINE_MS = 50_000;
+/** 로그인 시한 — 수집 시한을 늘려 둔 느린 서버에서 여기만 짧으면, 누를 때마다 답 없음이 되어 그 서버의 수집이 쉰다. 전체 시한 안으로 자른다. */
+export const snapshotReadyMs = (env = process.env) => Math.min(SNAPSHOT_DEADLINE_MS - 5_000, Math.max(SNAPSHOT_READY_MS, loginTimeoutMs(env)));
 export const SNAPSHOT_KEEP_MS = SNAPSHOT_KEEP_DAYS * 86_400_000;   // settings.js 단일 원천(폴러 주기 정리와 같은 값)
 export const SNAPSHOT_WINDOW_MS = 86_400_000;
 // 사유 정제는 snapshot/reason.js(v2.929 — 집중 모니터링도 같은 함수를 쓰는데 이 파일을 import 하면 poller 순환이 생겨 나눴다). 재수출은 그대로.
@@ -147,25 +153,28 @@ export async function runSnapshotLocal({ target, reason, by = '', settings = {},
     const used = gate.used0;
     try { await DB.snapshotPrune({ before: now - SNAPSHOT_KEEP_MS }); } catch { /* 지우기 실패는 실행을 막지 않는다 — 주기 정리(poller pruneTick)가 다시 지운다 */ }
     const stopBefore = await D.authStop(target).catch(() => null);
-    const t0 = Date.now();
-    let code = 'ok'; let errText = ''; let result = null;
+    const t0 = Date.now(); const started = loginStart(); const oh = target.osHost; const shared = !!oh?.credAccountId && !oh.keyFingerprint && oh.credVersion != null;
+    let code = 'ok'; let errText = ''; let result = null; let sent = false; let logged = false; let says = '';
     try {
       const out = await D.withDeadline(SNAPSHOT_DEADLINE_MS, (signal) => D.withSsh({
         host: String(target.osHost.host).trim(), port: Number(target.osHost.port) || 22,
         username: String(target.osHost.username || 'root'), password: target.osHost.password || '', privateKey: target.osHost.privateKey || undefined, passphrase: target.osHost.passphrase || undefined,
         // 점검 1회차 S3: 비밀번호는 한 번만(k-i 로 같은 비밀번호를 다시 보내지 않는다 — 계층 공통 계정 비밀번호가 닿는 길이라 계정 잠금 횟수를 두 배로 셌다)
-        readyTimeout: SNAPSHOT_READY_MS, signal, singlePasswordAttempt: true,
-      }, async ({ exec }) => exec(SNAPSHOT_COMMAND, SNAPSHOT_CMD_MS)), '진단 스냅샷 시한 초과');
+        readyTimeout: snapshotReadyMs(), signal, singlePasswordAttempt: true, onPasswordSent: () => { sent = true; },
+      }, async ({ exec }) => { logged = true; return exec(SNAPSHOT_COMMAND, SNAPSHOT_CMD_MS); }), '진단 스냅샷 시한 초과');
       const parsed = parseSnapshot(out?.stdout || '', { topN: snapCfg.topN, dmesgLines: snapCfg.dmesgLines });
       // 구획 표지가 하나도 없으면(Windows · 제한 셸) 리눅스 스냅샷이 아니다.
       if (!['cpu', 'mem', 'io', 'ss', 'dmesg'].some((k) => parsed.states[k] !== 'missing')) { code = 'not-linux'; errText = '구획 표지가 없습니다 — 리눅스 셸이 아니거나 명령이 제한된 계정입니다.'; }
       else result = parsed;
     } catch (e) {
       errText = String(e?.message || e).slice(0, 300);
-      code = isPeerRejectText(errText) ? 'host-key' : isAuthFailureText(errText) ? 'auth' : /시한 초과|timeout|타임아웃/i.test(errText) ? 'timeout' : 'ssh-error';
+      code = isPeerRejectText(errText) ? 'host-key' : !logged && isAuthFailureText(errText) ? 'auth' : /시한 초과|timeout|타임아웃/i.test(errText) ? 'timeout' : 'ssh-error';
     }
-    const ms = Date.now() - t0;
-    try { await D.authOutcome(target, { ok: code === 'ok', errorText: code === 'auth' ? errText : '' }); } catch { /* 가드 기록 실패는 결과를 바꾸지 않는다 */ }
+    const ms = Date.now() - t0; const stood = shared && stoodAt(oh.credAccountId, oh.credVersion);
+    try { await D.authOutcome(target, { ok: code === 'ok', errorText: code === 'auth' ? errText : '', started, passwordSent: sent && !logged && code !== 'auth', loggedIn: logged }); } catch { /* 가드 기록 실패는 결과를 바꾸지 않는다 */ }
+    // 누른 탓에 그 서버의 수집이 쉬거나, 셋째라 계정이 멈췄다(가장 큰 결과를 말하지 않던 판 — 반증 p1-3). 찍는 사이 이 계정에서 떨어져 나간 서버는 세지 않았으므로 말하지 않는다.
+    //   보관하는 글(error)에는 시점이 지나도 맞는 것만, 지금의 형편(쉬는 시간 · 몇 번째)은 이 응답의 reason 에만.
+    if (sent && !logged && code !== 'auth' && shared && !leftAccount(oh)) { const u = unsureNow(oh, stood); const head = `${errText.slice(0, 200)} —`; says = `${head}${outcomeText(u)}`; errText = `${head}${outcomeText(u, { keep: true })}`; }
     const idrac = await Promise.resolve(D.idrac(target)).catch(() => null);
     const id = crypto.randomUUID();
     const at = Date.now();
@@ -177,7 +186,7 @@ export async function runSnapshotLocal({ target, reason, by = '', settings = {},
       catch { return { ok: false }; }
       finally { if (reserved) { reserved = false; const n = (_corpRunning.get(vc) || 1) - 1; if (n > 0) _corpRunning.set(vc, n); else _corpRunning.delete(vc); } }
     });
-    return { ok: code === 'ok', code, id, at, ms, key: target.key, result: full, stored: !!ins?.ok, ...(errText ? { reason: errText } : {}), used: used + 1, max };
+    return { ok: code === 'ok', code, id, at, ms, key: target.key, result: full, stored: !!ins?.ok, ...(errText ? { reason: says || errText } : {}), used: used + 1, max };
   } finally {
     _running.delete(target.key);
     if (reserved) { const n = (_corpRunning.get(vc) || 1) - 1; if (n > 0) _corpRunning.set(vc, n); else _corpRunning.delete(vc); }

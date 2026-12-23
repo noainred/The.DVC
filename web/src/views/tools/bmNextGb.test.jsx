@@ -42,7 +42,7 @@ describe('⑥ 스냅샷 표지 · 근거', () => {
       expect(WRITE_WHY_TEXT[k]).toBeTruthy(); expect(SNAP_CODE_TEXT[k]?.text).toBeTruthy();
       expect(WRITE_WHY_TEXT[k].includes('`')).toBe(false); expect(SNAP_CODE_TEXT[k].text.includes('`')).toBe(false);
     }
-    expect(gateWhy({ ok: false, why: 'auth-unresolved' })).toMatch(/참조를 해석하지 못했거나 비밀번호\(키볼트\)를 읽지 못해/);
+    expect(gateWhy({ ok: false, why: 'auth-unresolved' })).toMatch(/참조나 비밀번호\(키볼트\)를 읽지 못했거나, 공통 계정이 멈췄거나 이 서버가 그 계정을 거부했습니다/);
     expect(gateWhy({ ok: false, why: 'demo-target' })).toMatch(/데모 합성/);
   });
   it('엣지 대행만 근거 한 줄 — 시각은 API 값 · 이 노드는 빈 글', () => {

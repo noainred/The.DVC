@@ -3,6 +3,7 @@
  * base64 는 큰 파일도 조각으로 · 키 관리 버튼은 소유자 등급만 · 화면 문구에 백틱 없음.
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import * as T from './bmOnboardText.js';
 
 describe('bmOnboardText', () => {
@@ -88,5 +89,18 @@ describe('bmOnboardText', () => {
     expect([bad.keys.length, bad.accounts.length, bad.error]).toEqual([0, 0, true]);
     expect(T.authChoicesNote(bad)).toMatch(/읽지 못했습니다/);
     for (const t of [T.authChoicesNote(v), T.authChoicesNote(bad)]) expect(t.includes('`')).toBe(false);
+  });
+  it('확인하지 않아 건너뛴 행 — 그 행에 기존 등록을 내준 행이 함께 빠졌을 때만 그렇게 덧붙인다 · 없으면 빈 글', () => {
+    const rows = [{ line: 2, name: 'web-01-old', reason: 'x' }, { line: 3, name: 'web-01', reason: 'y', gave: true }];
+    expect(T.unconfirmedText({ applied: { unconfirmed: 2 }, unconfirmedRows: rows })).toMatch(/^확인하지 않아 건너뛴 행 2개\(2행 web-01-old, 3행 web-01\) — .*확인한 뒤 적용하세요\. 그 행에 기존 등록을 내준 행도 함께 건너뜁니다\.$/);
+    expect(T.unconfirmedText({ applied: { unconfirmed: 1 }, unconfirmedRows: rows.slice(0, 1) })).toMatch(/확인한 뒤 적용하세요\.$/); expect(T.unconfirmedText({ applied: {} })).toBe('');
+  });
+  it('덮은 · 지운 iDRAC 비밀번호 수 — 있을 때만 말한다(0 · 모름 · 옛 엣지는 빈 글) · 적용 결과와 엣지 배포 목록이 같은 글을 쓴다', () => {
+    for (const x of [undefined, null, {}, { replaced: 0, dropped: 0 }, { replaced: null, dropped: null }, { replaced: 'x' }]) expect(T.idracLostText(x)).toBe('');
+    expect(T.idracLostText({ replaced: 1234, dropped: 0 })).toBe(' · 일괄 변경으로 바꾼 iDRAC 비밀번호를 공통 계정의 값으로 바꿈 1,234');
+    expect(T.idracLostText({ replaced: null, dropped: 2 })).toBe(' · 저장된 iDRAC 비밀번호를 지움 2(다시 넣을 때까지 수집하지 못합니다)');
+    expect(T.idracLostText({ replaced: 1, dropped: 2 })).toMatch(/바꿈 1 · 저장된 .* 지움 2/);
+    const src = fs.readFileSync(new URL('./BmOnboardPanel.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/idracLostText\(\{ replaced: a\.idracReplaced, dropped: a\.idracDropped \}\)/); expect(src).toMatch(/idracLostText\(a\.appliedIdrac\)/);
   });
 });

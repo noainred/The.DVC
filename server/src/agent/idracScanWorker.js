@@ -10,7 +10,8 @@
 import { config, clampIntervalMs } from '../config.js';
 import { resilientFetch, retryDelayMs } from '../util/resilientFetch.js';
 import { createChangeLogger } from '../util/logThrottle.js';
-import { runLocalIdracScan } from '../idrac/localScan.js';
+import { runLocalIdracScan, overwroteReport } from '../idrac/localScan.js';
+import { heldScanStart } from '../idrac/scanAuth.js';
 import { registerScanned } from '../idrac/registry.js';
 import { getScanRangeRaw, scanRangesLoadError } from '../idrac/scanRanges.js';
 import { lastScanOf, pushIdracRangesNow, setRangeScanRun, rangeScanRun } from './idracRangePush.js';
@@ -194,6 +195,11 @@ async function flushRangeReplies() {
   }
   if (!_rangeScanBusy) { noteRun(''); if (cleared) pushIdracRangesNow().catch(() => {}); }
 }
+/** 끝난 스캔(lastScanOf) → 중앙에 보낼 끝 회신. ownFailed = 인증 실패 가운데 자기 비밀번호로 등록된 장비 — 대역 계정의 잘못이 아니다(사람이 누른 스캔은 그 장비에도 시도한다). */
+export function rangeScanReply(l) {
+  return { state: !l || l.state === 'fail' || l.state === 'stopped' ? 'failed' : 'done', found: l?.found ?? null, authFailed: l?.authFailed ?? null, ...(l?.ownFailed ? { ownFailed: l.ownFailed } : {}),
+    ...(l?.state === 'stopped' ? { reason: '중지됨' } : l?.state === 'fail' ? { reason: '스캔 오류' } : {}) };
+}
 let _rangeScanBusy = false;
 async function runOneRangeScan(q) {
   const reqId = typeof q?.reqId === 'string' ? q.reqId.slice(0, 64) : ''; const id = typeof q?.id === 'string' ? q.id.slice(0, 128) : '';
@@ -218,7 +224,7 @@ async function runOneRangeScan(q) {
   const r = await runIdracScanOnce({ id, manual: true, noResume: true });
   if (!r?.ok) return finish('failed', { reason: String(r?.reason || '사유 모름').slice(0, 200) });
   const l = lastScanOf(getScanRangeRaw(id)?.lastRun);
-  await finish(!l || l.state === 'fail' || l.state === 'stopped' ? 'failed' : 'done', { found: l?.found ?? null, authFailed: l?.authFailed ?? null, ...(l?.state === 'stopped' ? { reason: '중지됨' } : l?.state === 'fail' ? { reason: '스캔 오류' } : {}) });
+  const { state, ...rest } = rangeScanReply(l); await finish(state, rest);
   return undefined;
 }
 function runRangeScans(list) {
@@ -282,12 +288,13 @@ async function runIdracScanWorkerInner() {
           //   포탈에서 보존본을 되돌리거나 등록부를 다시 저장한 뒤 다시 등록하세요' 로 말한다. 손상 등록부에 저장하지 않는 것은 같다.
           //   중앙이 장차 자동 등록 잡을 만든다면 job.auto === true 로 표시하게 한다(그때만 자동 경로 문구).
           const autoJob = job.auto === true;
-          const rr = registerScanned(job.found || [], job.username, job.password, job.mode || 'merge', job.vcenterId || '', job.datacenterId || '', { ilo: job.ilo || null, scanRangeId: String(job.rangeId || ''), ...(autoJob ? { auto: true } : { manualRemote: config.agent.name || true }) });
+          const start = heldScanStart(job.found);   // 이 목록을 찾은 이 엣지의 스캔(등록 보류)이 시작될 때의 저장값 — 그 뒤에 바뀐 장비는 덮지 않는다
+          const rr = registerScanned(job.found || [], job.username, job.password, job.mode || 'merge', job.vcenterId || '', job.datacenterId || '', { ilo: job.ilo || null, scanRangeId: String(job.rangeId || ''), scanStart: start, ...(autoJob ? { auto: true } : { manualRemote: config.agent.name || true }) });
           const registered = rr.ok ? ((rr.added || 0) + (rr.updated || 0)) : 0;
-          if (rr.ok) pollNow().catch(() => {});
+          if (rr.ok) { start.done(); pollNow().catch(() => {}); }
           if (rr.code === 'registry-unreadable') console.warn(`[idrac-scan-agent] ${config.agent.name}: 등록 잡 ${job.reqId} — ${rr.reason}`);
           // v2.621(감사 EDGE-01): 등록 잡도 회신 실패(410 = 중앙에 잡 없음 등)를 상태에 싣는다 — 스캔 잡(v2.593 EDGE-4)과 같은 규칙.
-          const regPostErr = await postResult({ reqId: job.reqId, agent: config.agent.name, scanned: 0, found: job.found || [], foundCount: (job.found || []).length, registered, error: rr.ok ? null : (rr.reason || '등록 실패'), durationMs: Date.now() - started });
+          const regPostErr = await postResult({ reqId: job.reqId, agent: config.agent.name, scanned: 0, found: job.found || [], foundCount: (job.found || []).length, registered, ...(rr.overwrote?.length ? { overwrote: overwroteReport(rr.overwrote) } : {}), error: rr.ok ? null : (rr.reason || '등록 실패'), durationMs: Date.now() - started });
           last = { at: Date.now(), reqId: job.reqId, registered, ...(rr.code === 'registry-unreadable' ? { registerError: rr.reason, registryUnreadable: rr.registryUnreadable } : {}), ...(regPostErr ? { postError: regPostErr } : {}) };
           console.log(`[idrac-scan-agent] ${config.agent.name}: 등록 잡 — ${registered}대 현지 등록`);
           continue;

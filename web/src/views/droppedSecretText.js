@@ -33,10 +33,15 @@ export function droppedSecretKeys(r) {
   return [...new Set([...top, ...dev].filter((x) => typeof x === 'string' && x))];
 }
 
-/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). */
+const SPLIT_DROPPED = '주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다. 그 비밀번호로 접속하던 서버면 새 비밀번호를 넣거나 설정 › 보안 › 서버 접속에서 다시 정할 때까지 수집하지 않습니다.';
+
+/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). 이 서버만의 비밀번호(split)는 따로 말한다 — 접속처의 비밀번호와 되돌리는 길이 다르다. */
 export function droppedSecretNote(r) {
-  const keys = droppedSecretKeys(r);
-  if (!keys.length) return '';
+  const all = droppedSecretKeys(r); const keys = all.filter((k) => k !== 'split'); const split = all.length > keys.length;
+  if (!keys.length) return split ? `저장했습니다 — ${SPLIT_DROPPED}` : '';
+  return split ? `${keysNote(r, keys)} ${SPLIT_DROPPED}` : keysNote(r, keys);
+}
+function keysNote(r, keys) {
   // 서버가 준 사유(폐기한 키에 해당하는 것만) — 도구마다 폐기 조건이 달라 화면이 지어내지 않는다.
   const reasons = (Array.isArray(r.skipped) ? r.skipped : [])
     .filter((x) => x && typeof x === 'object' && keys.includes(x.field) && typeof x.reason === 'string' && x.reason)

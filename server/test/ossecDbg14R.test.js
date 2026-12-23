@@ -39,7 +39,7 @@ const MAN = await import('../src/guest/acctManual.js');
 const { addUsersToVms } = await import('../src/guest/accountService.js');
 const { registerGpuGuest } = await import('../src/routes/admin/gpuGuest.js');
 const { Router } = (await import('express')).default;
-const ssh2 = (await import('ssh2')).default;
+const ssh2 = (await import('ssh2')).default; const { ed25519Key } = await import('./_sshKeyFixtures.js');
 const { stripComments } = await import('./_stripComments.js');
 
 /* ── 가짜 vCenter(SOAP) — VM(moref)마다 bad(계정 거부) · nvOk(nvidia-smi 결과를 줌) · 호출을 센다 ── */
@@ -93,7 +93,7 @@ const LOCAL_IP = (() => { for (const v of Object.values(os.networkInterfaces()))
 const NO_IP = LOCAL_IP ? false : '이 기계에 루프백이 아닌 IPv4 가 없어 SSH 장면을 건너뜀(폴러는 루프백을 SSH 대상으로 받지 않는다)';
 const sd = { mode: 'pubkey', goodPw: '', nvOut: '', seen: [], pwHits: 0, logins: 0 };
 const sdReset = (mode = 'pubkey', goodPw = '', nvOut = '') => { Object.assign(sd, { mode, goodPw, nvOut, seen: [], pwHits: 0, logins: 0 }); };
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private;
+const hostKey = ed25519Key().pem;
 const sshd = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
     sd.seen.push(ctx.method);
@@ -177,7 +177,7 @@ test('M2 스윕 — withSsh 호출부 표(한 번만 / 예외 · 사유) · 장�
   const DEVICE = '장비 수집 · 배포 — 장부 · 계정 단위 정지(acctGate · sshaccess/accountGate)를 쓰지 않음(v3.25 F1 범위 밖)';
   const TABLE = {
     'gpu/sshCollect.js': [2, 'single'],              // GPU 게스트 수집 · 게스트 테스트(장부) · 물리 서버 탐지(장부는 아니지만 IP 대역 전체에 같은 계정 — 14회차에 함께 켬)
-    'sshaccess/readServer.js': [1, 'single'], 'sshaccess/service.js': [2, 'single'],
+    'sshaccess/readServer.js': [1, 'single'], 'sshaccess/service.js': [1, 'single'], 'sshaccess/loginOnce.js': [1, 'single'],
     'bmusage/collectors/osSsh.js': [1, 'single'], 'bmusage/onboard/connTest.js': [1, 'single'], 'bmusage/snapshot/run.js': [1, 'single'], 'bmstor/collect.js': [1, 'single'],
     'agent/deploy.js': [5, DEVICE], 'isidu/collect.js': [3, DEVICE], 'llm/ollamaDeploy.js': [1, DEVICE], 'net/tcpdump.js': [2, DEVICE], 'pdu/collectors/apcSsh.js': [1, DEVICE],
     'proxy/deploy.js': [3, DEVICE], 'relaytopo/ops.js': [2, DEVICE], 'rma/deploy.js': [3, DEVICE], 'rma/exec.js': [1, DEVICE], 'routes/remote.js': [1, DEVICE],
@@ -252,7 +252,7 @@ test('M1 ① SSH 방식 · sshd 가 publickey 만 — 장부 · 계정 기록 ·
 
 test('M1 ① 대조 — 개인키 로그인이 거부되면 그 키가 판정된 것(계정 거부 표지) · 비밀번호 길의 \'받지 않음\' 과 가른다(빠른 SSH 테스트 · 개인키)', { skip: NO_IP }, async () => {
   sdReset('pubkey');
-  const key = ssh2.utils.generateKeyPairSync('ed25519').private;
+  const key = ed25519Key().pem;
   const r = await SC.testVmGuestSsh({ ipAddresses: [LOCAL_IP] }, { username: 'u', password: '', privateKey: key }, { timeoutMs: 5000, port: SSH_PORT });
   assert.equal(r.login, false);
   assert.equal(r.authFailed, true, JSON.stringify(r));

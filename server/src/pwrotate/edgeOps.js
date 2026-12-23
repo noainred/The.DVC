@@ -29,6 +29,8 @@
  *    판본 혼재: 표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작 · 승인 단계 없음) · 옛 중앙은 `needStart` 를 싣지 않으므로 새 엣지도 예전 방식으로 실행한다.
  *    산수(시험이 고정): 엣지 인출 시한 + 엣지 시작 요청 시한 < START_MS ≤ min(PICKUP_MS, SECRET_TTL_MS) · START_MS + 가장 긴 묶음 회신 시한 + PICKUP_MS ≤ HOLD_MAX_MS.
  *    적용 범위: 큐의 네 종류 전부(precheck · change · verify · ad) — 점검 · 검증도 시도 예산을 쓰고 AD 조회는 읽기 계정 비밀번호를 싣는다.
+ *  · **공통 계정 나누기를 아는 엣지에게만**(`split` — pwrotate/splitShared.js): 서버마다 다른 값을 넣는 변경 묶음은 엣지가 바꾸기 전에 자기 등록부의 공통 계정 서버마다 이 서버만의 비밀번호를 둬야 한다. 인출 때 `split=1` 을 붙이지 않은
+ *    옛 엣지에는 그 묶음을 내주지 않고 닫는다(notSent) — 내주면 그 법인의 다음 수집이 옛 공통 비밀번호로 거부되고, 같은 계정을 쓰는 서버 전부의 수집이 멈춘다.
  *  · **'보냄' 표시는 실행이 시작되는 그 순간에**(v3.118 점검 한계13 — `beforeStart`): 부른 쪽(runner)이 준 **동기** 함수를 실행이 시작되는 두 곳에서만 부른다 —
  *    시작 확인 묶음은 **승인을 내주기 직전**(`startEdgeJob`), 옛 엣지(표지 없는 인출)는 **인출해 내주기 직전**(`takeEdgeJobs`). 같은 틱 안에서 `표시 → 상태 바꿈 → 승인/비밀 반환` 순서다.
  *    표시가 던지면 **승인하지 않고 · 비밀을 내주지 않고** '보내지 않음' 으로 닫는다. 그래서 '승인은 나갔는데 표시가 없다' 는 상태는 없고, 반대(표시는 됐는데 승인 응답이 유실)는
@@ -127,8 +129,10 @@ function markStart(job) {
 }
 const MARK_FAILED_TEXT = '보냄 표시를 기록하지 못해 시작하지 않았습니다 — 서버에는 아무것도 보내지 않았습니다.';
 
+const SPLIT_OLD_TEXT = (a) => `법인 엣지 ‘${a}’ 의 판이 낮아 공통 계정으로 붙는 서버에 이 서버만의 비밀번호를 두지 못합니다 — 그 엣지를 최신판으로 올린 뒤 다시 시작하세요. 서버에는 아무것도 보내지 않았습니다.`;
+
 /** 이 엣지 몫을 꺼낸다 — 한 번에 하나. 이미 가져가 돌리는 묶음이 있으면 주지 않는다. */
-export function takeEdgeJobs(agentName, { startAck = false } = {}) {
+export function takeEdgeJobs(agentName, { startAck = false, split = false } = {}) {
   const me = lc(agentName);
   if (!me) return [];
   const mine = [..._jobs.values()].filter((j) => lc(j.agent) === me);
@@ -140,6 +144,7 @@ export function takeEdgeJobs(agentName, { startAck = false } = {}) {
     let why = null;
     if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
     if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
+    if (j.kind === 'change' && j.args?.split === true && split !== true) { finish(j, { ok: false, notSent: true, reason: SPLIT_OLD_TEXT(j.agent) }); continue; }
     // 옛 엣지(표지 없는 인출)는 인출이 곧 시작이다 — 비밀을 내주기 **전에** '보냄' 을 기록한다. 기록하지 못하면 내주지 않는다.
     if (startAck !== true && !markStart(j)) { finish(j, { ok: false, notSent: true, reason: MARK_FAILED_TEXT }); continue; }
     job = j; break;
@@ -175,11 +180,13 @@ function armResult(job, ms) {
 /** 엣지가 시작하지 않은 까닭 코드 — 바꾼 비밀번호를 자기 등록부 · 키볼트에 저장할 수 없다(엣지 워커와 공용). */
 export const STORE_REFUSED = 'store-refused';
 /** 그 까닭의 안내(중앙의 고정 문구 — 엣지는 저장처와 사유 **코드**만 보낸다). 모르는 코드 · 옛 엣지는 저장처를 가리지 않는 안내로. */
-const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을' });
+const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을', split: '공통 계정 서버에 이 서버만의 비밀번호를' });
 const STORE_WHY = Object.freeze({ 'registry-unreadable': '읽지 못했습니다(손상 또는 권한 — 백업에서 되돌리세요)', 'keyvault-unreadable': '읽지 못했습니다(키볼트 화면의 안내를 따르세요)', 'registry-write-failed': '쓰지 못했습니다(디스크 여유와 파일 권한을 확인하세요)', 'keyvault-write-failed': '쓰지 못했습니다(그 엣지의 키볼트 화면이 까닭을 말합니다 — 디스크 여유, 파일 권한, 잠김, 저장소 손상)',
   SECRETS_KEY_MISSING: '암호화 키가 없어 쓸 수 없습니다(그 엣지의 SECRETS_KEY 또는 secrets-key 를 되돌리고 재시작하세요. 키를 정말 잃었으면 그 엣지를 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', 'key-ephemeral': '암호화 키가 디스크에 없어 쓸 수 없습니다(설정 폴더의 여유와 권한을 확인하고 재시작하세요)', 'key-changed': '암호화 키가 저장할 때의 키와 달라 쓸 수 없습니다(그 엣지의 원래 키를 되돌리고 재시작하세요. 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못해 쓸 수 없습니다(설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요)' });
+/** 이 서버만의 비밀번호를 두지 못한 까닭(where 'split') — 저장처의 까닭과 문장이 달라 따로 둔다. */
+const SPLIT_WHY = Object.freeze({ 'store-unreadable': '둘 수 없습니다(그 엣지의 공통 계정 저장소나 정지 기록을 읽지 못했습니다)', 'registry-unreadable': '둘 수 없습니다(그 엣지의 서버 등록부를 읽지 못했습니다)' });
 const own = (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : '');
-const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
+const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = r.where === 'split' ? own(SPLIT_WHY, r.why) || '두지 못했습니다(그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요)' : own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
 
 /**
  * 엣지의 시작 신호(v3.118) — 가져간(taken) 묶음을 그 대상 엣지가 시작하겠다고 알린다. **승인(`go: true`)은 묶음마다 한 번만** 나간다.

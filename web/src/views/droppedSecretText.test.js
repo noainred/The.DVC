@@ -8,6 +8,10 @@ describe('droppedSecretText (WEB2607-03 · LEFT2607-07)', () => {
     expect(droppedSecretNote(r)).toMatch(/비밀번호을\(를\) 폐기했습니다/);
     expect(droppedSecretNote(r)).toMatch(/다시 입력/);
   });
+  it('이 서버만의 비밀번호(split)는 따로 말한다 — 접속처의 비밀번호 문장에 섞지 않는다', () => {
+    const only = droppedSecretNote({ ok: true, droppedSecrets: ['split'] }); expect(only).toMatch(/^저장했습니다 — 주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다/); expect(only).toMatch(/그 비밀번호로 접속하던 서버면.*수집하지 않습니다/); expect(only).not.toMatch(/split|폐기/);
+    const both = droppedSecretNote({ ok: true, droppedSecrets: ['password', 'split'] }); expect(both).toMatch(/저장된 비밀번호을\(를\) 폐기했습니다.*이 서버만의 비밀번호를 지웠습니다/); expect(droppedSecretNote({ ok: true, droppedSecrets: [] })).toBe('');
+  });
   it('장비 객체 안(r.device.droppedSecrets — 스토리지·SAN)도 본다', () => {
     expect(droppedSecretKeys({ ok: true, device: { id: 'd1', droppedSecrets: ['password'] } })).toEqual(['password']);
     expect(droppedSecretNote({ ok: true, device: { id: 'd1' } })).toBe('');

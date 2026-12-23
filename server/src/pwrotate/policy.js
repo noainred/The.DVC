@@ -18,6 +18,12 @@ import { pushAll } from '../util/pushAll.js';
 
 export const METHODS = Object.freeze(['compose', 'single', 'derive', 'random']);
 export const SINGLE_SCOPES = Object.freeze(['corp', 'kind', 'all']);
+/**
+ * 이 회차가 공통 계정으로 붙는 서버에 **그 서버만의 비밀번호**를 두는가 — 판정은 이것 하나다(시작 판정 · 변경 · 승인 표지 · 화면의 `splits` · 감사). `cfg.splitShared` 를 직접 보지 말 것:
+ *   켜 두었어도 저장 계정을 갱신하지 않는 회차(나눠도 새 값을 적지 않아 옛 값이 남는다) · 단일 비밀번호(닫을 때 공통 계정을 갱신한다) · 공통 계정으로 붙는 물리 서버가 없는 종류는 나누지 않는다.
+ *   (반증 secweb-2 — 화면 · 승인 상자 · 감사가 `cfg.splitShared` 만 보고 나누지 않는 회차를 ‘나눔’ 이라 했다)
+ */
+export const splitOn = (op) => op?.cfg?.splitShared === true && (op.kind ?? 'os') === 'os' && op.cfg.method !== 'single' && op.cfg.settings?.credSync !== false;
 /** 서버 종류 — 운영체제 네 종류 + 별도 회차 종류(ESXi · iDRAC). */
 export const KINDS = Object.freeze(['vm-linux', 'vm-windows', 'bm-linux', 'bm-windows', 'esxi', 'idrac']);
 

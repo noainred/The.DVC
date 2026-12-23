@@ -13,6 +13,7 @@ import PwRun from './pwrotate/PwRun.jsx';
 import PwNew from './pwrotate/PwNew.jsx';
 import PwFolder from './pwrotate/PwFolder.jsx';
 import PwTargets from './pwrotate/PwTargets.jsx';
+import PwPolicy from './pwrotate/PwPolicy.jsx';
 import PwLedger from './pwrotate/PwLedger.jsx';
 import PwSurvey from './pwrotate/PwSurvey.jsx';
 import PwAd from './pwrotate/PwAd.jsx';
@@ -57,6 +58,7 @@ export default function PwRotateTool() {
       {tab === 'new' && <PwNew {...common} preset={preset} onClearPreset={() => setPreset(null)} onCreated={(id) => { setPreset(null); setOpenOp(id); go('run'); }} />}
       {tab === 'folder' && <PwFolder {...common} onNew={startNew} />}
       {tab === 'targets' && <PwTargets {...common} onNew={startNew} />}
+      {tab === 'policy' && <PwPolicy {...common} onNew={startNew} />}
       {tab === 'ledger' && <PwLedger {...common} />}
       {tab === 'survey' && <PwSurvey {...common} />}
       {tab === 'ad' && <PwAd {...common} />}

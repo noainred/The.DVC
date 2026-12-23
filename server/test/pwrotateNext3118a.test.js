@@ -78,7 +78,7 @@ test('짝 판정 — 실행 위치 · 종류 · 주소가 같은 VM 하나 + 등
   const bm = { key: 'bm:1', channel: 'ssh', exec: 'local', family: 'linux', ip: '10.0.0.5', corp: 'vc1', name: 'db01-phys' };
   const tw = T.twinIndex([vm, bm]);
   assert.deepEqual(tw.get('vm:1'), { key: 'bm:1', name: 'db01-phys' }); assert.deepEqual(tw.get('bm:1'), { key: 'vm:1', name: 'db01' });
-  assert.equal(T.sameServerKey(vm), T.sameServerKey({ ...bm, ip: '010.000.0.5' }), '주소는 정규화해 견준다');
+  assert.equal(T.sameServerKey(vm), T.sameServerKey({ ...bm, ip: ' 10.0.0.5. ' }), '주소는 정규화해 견준다'); assert.notEqual(T.sameServerKey(vm), T.sameServerKey({ ...bm, ip: '010.000.0.5' }), '앞자리 0 은 걷지 않는다(8진수로 읽히는 다른 주소)');
   const none = (rows, why) => assert.equal(T.twinIndex(rows).size, 0, why);
   none([vm, { ...bm, ip: '10.0.0.6', name: 'db01' }], '이름만 같은 것은 짝이 아니다');
   none([vm, { ...bm, ip: 'db01' }, { ...vm, key: 'vm:2', ip: '' }], '주소가 이름 꼴 · 빈 주소');
@@ -191,7 +191,7 @@ test('소스 — 짝 판정은 targets.js 하나 · 러너의 서버 잠금은 �
   const rd = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
   const runner = rd('runner.js'); const engine = rd('engine.js'); const ledger = rd('ledger.js');
   assert.match(runner, /import \{ sameServerKey \} from '\.\/targets\.js'/);
-  assert.match(runner, /finally \{ lock\.release\(\); \}/);
+  assert.match(runner, /finally \{ free\?\.\(\); lock\.release\(\); \}/);
   assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later\); continue; \}/);
   // 2026-12-22 결정: 짝 값을 서버에 넣지 않는다 — 묶음 비밀은 예전 다섯 칸 그대로 · 엔진 · 원장에 짝 값 코드가 없다
   assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);

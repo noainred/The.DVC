@@ -6,7 +6,7 @@
  */
 import { secretsPolicyCached, keyLostConfirmed } from '../security/secretVault.js';
 import { listBmServersRaw, bmVaultStatus, bmVaultWriteRefusal, bmUnreadPasswordIds, registryLoadError } from '../bmstor/registry.js';
-import { effectiveAccountOf, ownPasswordUse, sharedAuthBlocked } from '../bmusage/onboard/refs.js';
+import { effectiveAccountOf, ownPasswordUse, sharedAuthBlocked, splitUse } from '../bmusage/onboard/refs.js';
 import { KINDS, bmKindOf } from './kinds.js';
 import { REBUILD_GUIDE, REBUILD_CODES, NOT_SAVED } from './own.js';
 
@@ -26,7 +26,9 @@ function countBm() {
     const ea = effectiveAccountOf(s);
     // 칸은 서로 겹치지 않는다(합 = 대상). 서버에 직접 지정한 키 · 공통 계정은 비밀번호보다 먼저 쓰이므로 ‘공통 계정 · 키’ 다(키만 있는 계정 + 비밀번호 고정은 서버 비밀번호 — ownPasswordUse 하나).
     //   비밀번호를 쓰는 서버인데 비밀번호가 없으면(고정만 해 둠) 접속할 자격이 없다 — ‘전용 계정’ 이 아니다.
-    if (ea.source === 'own') c[ownPasswordUse(s) !== 'used' ? 'shared' : lost ? 'unread' : s.password ? 'own' : 'none'] += 1;
+    // 공통 계정의 이름에 이 서버만의 비밀번호(등록부 splits)를 쓰는 서버는 ‘전용’ 이다 — 공통 비밀번호를 쓰지 않는다.
+    if (splitUse(s) === 'used') c[s.split.issue ? 'unread' : s.split.password ? 'own' : 'none'] += 1;
+    else if (ea.source === 'own') c[ownPasswordUse(s) !== 'used' ? 'shared' : lost ? 'unread' : s.password ? 'own' : 'none'] += 1;
     else if (ea.source === 'os' || ea.source === 'corp') c.shared += 1;
     else if (ea.unreadable || lost) c.unread += 1;
     else if (String(s.agent || '').trim()) c.edge += 1;      // 엣지가 수집하는 서버 — 계정은 그 엣지 포탈이 정한다(D7)
@@ -55,7 +57,7 @@ export function keyVaultPolicy() {
 export function buildKeyVaultView() {
   const policy = keyVaultPolicy();
   const regErr = registryLoadError();
-  const bm = bmVaultStatus(ownPasswordUse);
+  const bm = bmVaultStatus(ownPasswordUse, splitUse);
   const counts = regErr ? null : countBm();
   return {
     policy,

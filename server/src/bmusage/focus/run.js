@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { withDeadline, isSshAuthError } from '../../proxy/sshExec.js';
 import { gateAccountLogin, FOCUS_FRESH_MS } from '../../sshaccess/accountGate.js';   // 점검 2회차 A1: 분마다 도는 세션도 같은 계정 탐침 문을 지난다
 import { markLoggedIn, markPasswordSent } from '../../sshaccess/loginMark.js';
+import { noteLogin } from '../../sshaccess/accountTrust.js';
 import { config } from '../../config.js';
 import { osMissOf, idracMissOf } from '../missReason.js';
 import { numOrNull } from '../../util/numOrNull.js';
@@ -392,7 +393,7 @@ async function tick(sess, idx) {
       extraCommands: [{ name: 'snap', cmd: FOCUS_SNAPSHOT_COMMAND, timeoutMs: 15_000, maxBytes: 16 * 1024 }],
       // 8b 반증 F10: 집중 모니터링은 프로세스 Top-N exec 을 돌리지 않는다(자체 스냅샷 ps 상위가 있다 · top 값은 저장하지 않는다 — 매 분 top 대기 · /proc 읽기를 더하지 않게).
       top: false,
-      onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; },
+      onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; noteLogin(osHostNow); },
     }), '집중 수집 시한 초과').catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }), { priority: true, waitMs, onBusy: busy }); }, {
       feature: 'bm-usage', freshMs: FOCUS_FRESH_MS,   // 3회차 R3-5: 분마다의 성공이 주기 수집의 빠른 길을 늘 열어 두지 않게(같은 분 세션끼리만)
       rejected: (r) => !!r && r.ok === false && !r.authErrorCode && !r.busy && isSshAuthError({ message: String(r.error || '') }),
@@ -406,7 +407,7 @@ async function tick(sess, idx) {
   const missIdrac = sess.hasIdrac ? idracMissOf(idrac) : 'no-path';
   // 인증 결과를 주기 수집과 같은 가드에 — 실패는 정지 · 성공은 해제.
   // 인증 결과는 이번 분에 실제로 쓴 자격 기준(세션 시작 때의 옛 자격이 아니라 — 반증 D9). 해석이 막은 분은 로그인하지 않았으므로 적지 않는다.
-  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok, errorText: missOs === 'auth' ? os.error : '' }).catch(() => {});
+  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok, errorText: missOs === 'auth' ? os.error : '', gated: true }).catch(() => {});
   if (sess.hasIdrac && idrac && idrac.kind !== 'auth-stopped' && !idrac.busy) await _D.recordIdracAuth(tg, { ok: !!idrac.ok, kind: idrac.kind || '', errorText: idrac.error || '' }).catch(() => {});
 
   // 값 — 주기 수집과 같은 계산(buildUsage · buildPerfEntry). 누적 카운터 이전 표본은 이 세션 것(첫 분은 주기 수집의 마지막 표본 사본 — 주기 수집 상태는 건드리지 않는다).
