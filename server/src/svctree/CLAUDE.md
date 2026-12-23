@@ -22,8 +22,8 @@
   화면 쪽 판정은 `web/src/views/tools/svcTree/svcTreeCorp.js corpLayout` 하나다: 묶음이 둘 이상일 때만 묶고, 기억한 법인이 목록에 없으면 전체로 보이되 기억은 지우지 않는다.
 - **서비스별 보기는 `services.js` 하나**(14절 결정 72 · 73): 서비스 = 1단계 폴더의 이름이 같은 것(`svcId` — 앞뒤 공백 · 대소문자 무시). 서비스의 합 + 어느 폴더에도 들지 않은 몫(`rest`) = 전체 — `x.sum` 과 같은 판정(`deviceState`)으로만 센다.
   장비(`devicesOfService`) · 이음(`/links`) · 수(`/links/counts`)가 모두 `targetOf` 의 같은 대상을 본다. 법인을 못 읽거나 하나도 정하지 않았으면 줄은 vCenter(`by:'vc'`).
-- **VM 백업은 Backup › Summary 의 '실제 백업' 과 같은 기준**(`backup.js` ← `routes/api/veeam.js veeamActualOf` · `svcInventory.js bareosOfVm`): 대조에 있음 · 원장에 잡이 있음. 마지막 성공 여부는 섞지 않는다.
-  `true/false/null(모름)/undefined(그 솔루션과 이어지지 않음)` 을 가르고, '안 됨' 은 화면이 VM − 됨 − 모름 − 미연동으로 구한다(`s.k`). 물리 서버는 세지 않는다. Veeam 의 앎/모름 판정은 `veeam/backupStatus.js veeamKnowledge` 하나.
+- **VM 백업은 Backup › Summary 의 '실제 백업' 과 같은 기준**(`backup.js` ← `routes/api/veeam.js veeamActualOf` · `svcInventory.js bareosOfVm`): 대조에 있음 · 원장에 잡이 있음(마지막 성공은 보지 않는다). 템플릿 · vCLS(`isSystemVm`) · 물리 서버는 분모에도 없다.
+  `true/false/null(모름)/undefined(그 솔루션과 이어지지 않음)` 을 가르고, '안 됨' 은 화면이 나머지로 구한다(`s.k`). Veeam 의 앎/모름 판정은 `veeam/backupStatus.js veeamKnowledge` 하나.
 - **스토리지 · 네트워크 이음**(`links.js` 순수 · `routes/api/svcTreeLinks.js` 자료 · 범위): 자동(확정 / 추정 · 후보)과 직접 넣음을 가르고 근거를 함께 준다. 범위 계정의 표는 처음부터 그 법인의 장비만으로 계산한다. 못 읽은 것은 0 이 아니라 까닭(`issue` · `unk` — 찾은 것이 0 인데 모르는 서버가 있으면 화면은 '—').
 - **직접 넣은 스토리지 · 네트워크**(15 · 16절 결정 81 ~ 98): `rec.gears['<장비 열쇠>|<폴더 키>']`(한 장비가 여러 폴더에) + 손으로 적은 내용 `hands['h:<16진16>']`(최상위 하나 — 고치면 모든 폴더에 바뀐다). 놓인 곳이 없어진 `hands` 는 `mutate` 가 지운다(되돌리기 표에는 남는다).
   열쇠: `s:` 스토리지 · `w:` SAN 스위치 · `a:<cvp>/<키>` Arista · `h:` 손으로 적은 것(`x:` 는 자동 이음에만 — 저장하지 않는다). 법인은 적지 않는다 — 놓인 폴더의 vCenter 로 정한다. 맨 위(vCenter 줄)에는 넣지 않는다.
