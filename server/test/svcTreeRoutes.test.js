@@ -433,6 +433,19 @@ test('법인 소계의 장애 — 호스트의 부품 장애를 vCenter · 전�
     const d = (await call(DEV, { query: { corp: G1, extra: 'faults' } })).body; assert.deepEqual(d.rows.map((x) => x.x.faults), [{ host: 2 }, { host: 2 }, { host: null }, { host: 2 }, { host: null }]);
   } finally { await pf.applyTransition({ closed: [1, 2].map((i) => ({ agent: '', partKey: `idrac:TAGH1:psu:${i}`, state: 'fault' })) }); }
 });
+test('부품 장애 기능을 끄면 DB 에 옛 장애가 남아 있어도 세지 않고 꺼짐(off)이라고 말한다', async () => {
+  reset(); const pf = await import('../src/partfault/db.js'); const s = snapOf(); store.snapshot = { ...s, hosts: [{ id: 'vc-a:h1', vcenterId: 'vc-a', name: 'esx-1', serviceTag: 'TAGOFF' }] };
+  assert.equal((await pf.applyTransition({ opened: [{ agent: '', partKey: 'idrac:TAGOFF:psu:1', scope: 'idrac', deviceId: 'd', deviceKey: 'TAGOFF', state: 'fault' }] })).saved, true);
+  const was = process.env.PARTFAULT_ENABLED;
+  const see = async () => { R._resetSvcTreeForTest(); store.snapshot = { ...store.snapshot, generatedAt: store.snapshot.generatedAt + 1 }; const b = (await call(TREE, { query: { extra: 'faults' } })).body; return [b.meta.faults, b.vcs.find((x) => x.vc === 'vc-a').s.x.faults]; };
+  try {
+    process.env.PARTFAULT_ENABLED = 'true'; const on = await see(); assert.equal(on[0].available, true); assert.equal(on[1][2], 1, '켜면 센다');
+    process.env.PARTFAULT_ENABLED = 'false'; const off = await see(); assert.deepEqual(off[0], { available: false, reason: 'off' }); assert.equal(off[1][2], 0); assert.equal(off[1][3], 2, '끄면 모든 호스트가 모름 — 장애 0 이 아니다');
+  } finally {
+    if (was === undefined) delete process.env.PARTFAULT_ENABLED; else process.env.PARTFAULT_ENABLED = was;
+    await pf.applyTransition({ closed: [{ agent: '', partKey: 'idrac:TAGOFF:psu:1', state: 'fault' }] });
+  }
+});
 test('법인 하나의 장비: vCenter 칸 · 상한 한 번 · 물리 서버 먼저 · 소계와 같은 수 · 폴더 글은 싣지 않는다', async () => {
   reset(); await op({ op: 'bms.place', vc: 'vc-b', to: 'f:g1', keys: [await bmKey('pl-db-01', ADMIN, 'vc-b', 'f:g1')] }); await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g3', keys: [await vmKey('srv-5')] });
   let b = (await call(DEV, { query: { corp: G1, extra: 'cpu' } })).body; assert.deepEqual(b.rows.map((x) => [x.n, x.vn, x.f]), [['pl-db-01', 'name-vc-b', 'A.Platform'], ['vc-a-srv-1', 'name-vc-a', '10.Backup'], ['vc-a-srv-2', 'name-vc-a', '10.Backup'], ['vc-a-srv-3', 'name-vc-a', 'B.Business'], ['vc-a-srv-4', 'name-vc-a', 'Templates'], ['vc-b-srv-5', 'name-vc-a', 'B.Business']], 'vCenter 칸 = 놓인 폴더의 vCenter');

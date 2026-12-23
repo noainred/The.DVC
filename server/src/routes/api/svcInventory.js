@@ -297,7 +297,7 @@ async function gatherNowInner(snap, tagCategory) {
   let faultsMeta = { available: false, reason: 'off' };
   let faultBy = null;
   try {
-    if (!pfSet.partFaultEnabled()) faultsMeta = { available: false, reason: 'off' };
+    if (!pfSet.partFaultEnabled().enabled) faultsMeta = { available: false, reason: 'off' };
     else if (!pfDb.partFaultDbExists()) faultsMeta = { available: false, reason: 'no-db' };
     else {
       const st = await pfDb.partFaultDbStatus();

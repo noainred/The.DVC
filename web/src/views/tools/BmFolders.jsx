@@ -24,6 +24,7 @@ import MapView from './bmFolders/MapView.jsx';
 import EdgeView from './bmFolders/EdgeView.jsx'; // v2.996: 엣지 포탈 화면
 import { canMove, moveTargets, movedPath, followSel, moveNote } from './bmFolders/folderMove.js'; // v2.997: 폴더 옮기기
 import { useNarrowScreen } from '../../components/useNarrowScreen.js';
+import { FAULT_REASON } from './svcInventoryText.js';   // 장애를 모르는 까닭(꺼짐 · 기록 없음 · 못 읽음)
 import { storeUnreadNote } from '../loadErrorText.js';   // 화면 반증 11c: 읽기 오류면 손상 · 초기화 안내를 하지 않는다
 import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx';
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
@@ -207,7 +208,7 @@ export default function BmFolders() {
           {d.at ? `서버 목록 읽은 시각 ${new Date(d.at).toLocaleTimeString()}. ` : ''}
           {d.scoped ? '범위가 지정된 계정이라 자기 법인 서버만 보이고 서비스 태그 · 엣지 이름은 싣지 않습니다. ' : ''}
           {d.settings?.autoRules ? `자동 규칙이 켜져 있습니다(규칙 ${(d.rules || []).length}개 — 손 등록이 먼저). ` : `자동 규칙은 꺼져 있습니다${(d.rules || []).length ? `(저장된 규칙 ${d.rules.length}개는 적용되지 않음)` : ''}. `}
-          {d.faultsMeta && d.faultsMeta.available === false ? '부품 장애를 읽지 못해 장애 칸은 ‘—’ 입니다. ' : ''}
+          {d.faultsMeta && d.faultsMeta.available === false ? `${FAULT_REASON[d.faultsMeta.reason] || FAULT_REASON.unreadable} — 장애 칸은 ‘—’ 입니다. ` : ''}
           {!d.canWrite ? '조회 전용 계정입니다.' : ''}
         </div>
       </div>
