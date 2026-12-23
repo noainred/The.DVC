@@ -63,9 +63,10 @@ export function hideText(n, narrow) {
 /** 'VM 4대' · '하위 폴더 2개' 뒤의 조사 — 대 · 개는 받침이 없다. */
 const josaTail = (text, a, b) => `${text}${josa(text, a, b)}`;
 export function removeText(tree, n) {
-  const up = upName(tree, n); const inside = insideText(n.s.ov, n.s.ob, (tree.kids.get(n.id) || []).length);
+  const up = upName(tree, n); const gear = [n.s.gs > 0 ? `스토리지 ${int(n.s.gs)}대` : '', n.s.gn > 0 ? `네트워크 장비 ${int(n.s.gn)}대` : ''].filter(Boolean).join(' · ');
+  const body = insideText(n.s.ov, n.s.ob, (tree.kids.get(n.id) || []).length); const inside = body || gear; const all = [body, gear].filter(Boolean).join(' · ');   // 직접 넣은 스토리지 · 네트워크 장비는 그것만 들었을 때 여기에 적고, 확인 창에는 늘 적는다
   return { up, inside, note: inside ? `폴더 줄만 없어집니다. 안의 ${josaTail(inside, '은', '는')} 한 단계 위(${up || '맨 위'})로 올라갑니다.` : '폴더 줄만 없어집니다. 안에 든 것이 없습니다.',
-    ask: `${q(n.n)} 폴더를 없앱니다.${inside ? ` 안의 ${josaTail(inside, '은', '는')} ${up ? `${q(up)} 바로 아래로` : '맨 위로'} 올라갑니다.` : ''}${inside && n.s.hidden && !hiddenAbove(tree, n.id) ? ' 화면에서 빼 둔 것도 함께 풀려 안의 것이 본 화면에 다시 나옵니다.' : ''}${n.s.portal ? '' : ' vCenter 의 폴더는 그대로입니다.'}` };
+    ask: `${q(n.n)} 폴더를 없앱니다.${all ? ` 안의 ${josaTail(all, '은', '는')} ${up ? `${q(up)} 바로 아래로` : '맨 위로'} 올라갑니다.` : ''}${inside && n.s.hidden && !hiddenAbove(tree, n.id) ? ' 화면에서 빼 둔 것도 함께 풀려 안의 것이 본 화면에 다시 나옵니다.' : ''}${n.s.portal ? '' : ' vCenter 의 폴더는 그대로입니다.'}` };
 }
 
 // ───────── 바꾼 곳 ─────────
@@ -74,22 +75,38 @@ const OFF = { lost: '옮길 곳의 폴더를 찾지 못해 적용하지 않음',
 function offText(c) {
   if (c.off !== 'lost') return OFF[c.off] || ''; const was = c.was || '이름 모름';
   if (c.t === 'added') return `원래 자리(${was})의 폴더를 찾지 못함`;
-  if (c.t !== 'bm' && c.t !== 'vm') return OFF.lost;
+  if (!DEV.has(c.t)) return OFF.lost;
   return c.to ? `넣은 폴더(${was})를 찾지 못해 위 폴더에 둠` : '넣은 폴더의 vCenter 를 찾지 못해 적용하지 않음';
 }
-const T = { hidden: '뺌', name: '이름 바꿈', parent: '옮김', added: '포탈', removed: '없앰', bm: '물리 서버', vm: 'VM' };
+const T = { hidden: '뺌', name: '이름 바꿈', parent: '옮김', added: '포탈', removed: '없앰', bm: '물리 서버', vm: 'VM', st: '스토리지', net: '네트워크' };
+const GEAR_LINE = new Set(['st', 'net']); const DEV = new Set(['bm', 'vm', 'st', 'net']);   // 폴더가 아니라 장비의 줄
 /** '바꾼 곳' 한 줄 → { tag, teal, text, sub, op } — op 는 그 줄만 되돌리는 요청. */
 export function changeLine(vc, c) {
-  const gone = c.gone === 'sure' ? (c.t === 'bm' || c.t === 'vm' ? '지금은 없는 장비' : 'vCenter 에 이제 없는 폴더') : c.gone === 'maybe' ? '지금 있는지 확인하지 못함' : '';
+  const gone = c.gone === 'sure' ? (DEV.has(c.t) ? '지금은 없는 장비' : 'vCenter 에 이제 없는 폴더') : c.gone === 'maybe' ? '지금 있는지 확인하지 못함' : '';
   const sub = c.t === 'hidden' ? insideShort(c) : c.t === 'parent' ? (c.was ? `원래 ${c.was}` : '') : c.t === 'removed' ? (c.to ? `안의 것은 ${c.to === '맨 위' ? '맨 위' : c.to}${josa(c.to, '으로', '로')}` : '') : c.t === 'added' ? (c.to ? whereLabel(c.to === '맨 위' ? '' : c.to) : '') : '';
-  const text = c.t === 'name' ? `${c.was || '(이름 모름)'} → ${c.name}` : c.t === 'parent' || c.t === 'bm' || c.t === 'vm' ? `${c.name || '(이름 모름)'}${c.to ? ` → ${c.to}` : ''}` : c.name || '(이름 모름)';
-  const op = c.t === 'bm' ? { op: 'bms.remove', vc, keys: [c.key] } : c.t === 'vm' ? { op: 'vms.revert', vc, keys: [c.key] } : { op: 'folder.revert', vc, k: c.k, what: c.t };
-  return { tag: T[c.t] || c.t, teal: c.t === 'bm' || c.t === 'vm' || c.t === 'added', text, sub: [sub, gone, offText(c)].filter(Boolean).join(' · '), op };
+  const text = c.t === 'name' ? `${c.was || '(이름 모름)'} → ${c.name}` : c.t === 'parent' || DEV.has(c.t) ? `${c.name || '(이름 모름)'}${c.to ? ` → ${c.to}` : ''}` : c.name || '(이름 모름)';
+  const op = GEAR_LINE.has(c.t) ? { op: 'gear.remove', vc, k: c.k, keys: [c.key] } : c.t === 'bm' ? { op: 'bms.remove', vc, keys: [c.key] } : c.t === 'vm' ? { op: 'vms.revert', vc, keys: [c.key] } : { op: 'folder.revert', vc, k: c.k, what: c.t };
+  return { tag: T[c.t] || c.t, teal: DEV.has(c.t) || c.t === 'added', text, sub: [sub, gone, offText(c)].filter(Boolean).join(' · '), op };
 }
 const insideShort = (c) => [c.vms > 0 ? `VM ${int(c.vms)}` : '', c.bms > 0 ? `물리 서버 ${int(c.bms)}` : ''].filter(Boolean).join(' · ');
 
-/** 바꾼 뒤 화면 아래에 잠깐 나오는 알림의 글. body = 보낸 요청 · r = 서버의 result · x = 화면이 아는 이름(name · n). 옮긴 수는 서버의 moved 가 먼저다(이미 그 자리에 있던 것은 세지 않는다). */
-export function doneText(body, r, x = {}) {
+/**
+ * 실패한 되돌리기를 다시 누를 수 있는가 — 그 표(token)를 돌려준다(없으면 null). 잠깐 못 읽어 거절된 것(503) · 응답을 받지 못한 것은 표가 살아 있다.
+ * 이미 되돌렸거나 그 사이 바뀜(409) · 없음(404) · 권한(403)은 다시 눌러도 같고, applied 면 되돌려졌는데 저장만 못 한 것이다.
+ */
+export const undoAgain = (body, status = 0, r = null) => (body?.op === 'undo' && !r?.applied && ![403, 404, 409].includes(status) ? body.token : null);
+/**
+ * 실패한 까닭의 알림 — 앞의 되돌리기가 잠깐 안 돼 남겨 둔 표(now.again)가 있으면 이어받는다. 다른 일이 실패했다고 버리면 되돌릴 길이 없어진다(표는 알림에만 있다).
+ *   되돌리기 자신의 실패(own)는 제 결과를 따른다 — 다시 눌러 볼 수 있으면(undo) 남기고, 끝난 것이면 버린다.
+ */
+export const failToast = (now, text, undo = null, own = false) => { const token = undo || (!own && now?.again ? now.undo : null); return { text, bad: true, undo: token, again: !!token }; };
+/** 열어 둔 창이 다루던 것이 없어져 창을 닫았다 — edit = ‘고치기’ 창(적어 둔 장비를 남이 이 폴더에서 뺐다). 말하지 않으면 적던 글이 까닭 없이 사라진다. */
+export const shutToast = (now, text) => ({ ...failToast(now, text), warn: true });   // 읽고 손을 써야 한다(적던 것이 없어졌다) — 닫을 때까지 남는다
+export const closedText = (name, edit = false) => `${q(name, '이', '가')} 그 사이 ${edit ? '이 폴더에서 빠져' : '없어져'} 창을 닫았습니다. 창에서 적거나 고른 것은 저장되지 않았습니다.`;
+/** 바꾼 뒤 화면 아래에 나오는 알림의 글 — 하던 말(sayDone) 뒤에 서버가 알리는 것(result.warn: 같은 이름의 장비가 또 있음 · 확인하지 못함)을 붙인다. */
+export const doneText = (body, r, x = {}) => [sayDone(body, r, x), r?.warn].filter(Boolean).join(' ');
+/** 하던 말. body = 보낸 요청 · r = 서버의 result · x = 화면이 아는 이름(name · n). 옮긴 수는 서버의 moved 가 먼저다(이미 그 자리에 있던 것은 세지 않는다). */
+function sayDone(body, r, x) {
   const res = r || {}; const n = res.moved ?? x.n; const name = res.name || x.name || '';
   switch (body.op) {
     case 'folder.rename': return res.was === res.name ? '이름이 그대로입니다.' : `${q(res.was)} 의 이름을 ${q(res.name, '으로', '로')} 바꿨습니다.`;
@@ -99,7 +116,10 @@ export function doneText(body, r, x = {}) {
     case 'folder.remove': return `${q(name)} 폴더를 없앴습니다.`;
     case 'vms.place': case 'bms.place': return n === 0 ? '이미 그 자리에 있습니다.' : x.moved ? `VM ${int(n)}대를 ${res.to === '맨 위' ? '맨 위로' : q(res.to, '으로', '로')} 옮겼습니다.` : `${int(n)}대를 넣었습니다.`;
     case 'bms.remove': return x.revert ? '되돌렸습니다.' : `${q(x.name, '을', '를')} 폴더에서 뺐습니다.`;
-    case 'vc.reset': return `${x.name} 의 바꾼 곳을 모두 vCenter 모양으로 되돌렸습니다.${res.kept > 0 ? ` 이 계정으로 바꿀 수 없는 장비 ${int(res.kept)}대는 그대로 두었습니다.` : ''}`;
+    case 'gear.place': return n === 0 ? '이미 그 자리에 있습니다.' : `${int(n)}대를 넣었습니다.`;
+    case 'gear.remove': return x.revert ? `되돌렸습니다.${res.hand ? ' 직접 적은 내용도 함께 없어졌습니다 — ‘되돌리기’ 를 누르면 적은 내용까지 돌아옵니다.' : ''}` : `${q(name, '을', '를')} 폴더에서 뺐습니다.${res.hand ? ' 마지막으로 남은 폴더라 적은 내용도 함께 없어졌습니다 — ‘되돌리기’ 를 누르면 적은 내용까지 돌아옵니다.' : ''}`;
+    case 'gear.edit': return x.same ? '적은 내용이 그대로입니다.' : `${q(name)} 의 적은 내용을 고쳤습니다.${res.folders > 1 ? ` 넣어 둔 폴더 ${int(res.folders)}곳에 함께 바뀌었습니다.` : ''}`;
+    case 'vc.reset': return `${x.name} 의 바꾼 곳을 모두 vCenter 모양으로 되돌렸습니다.${res.kept > 0 ? ` 이 계정으로 바꿀 수 없는 장비 ${int(res.kept)}대는 그대로 두었습니다.` : ''}${res.unsure ? ' 지금 어느 법인의 것인지 확인할 수 없는 스토리지 · 네트워크 장비는 남겨 두었을 수 있습니다.' : ''}`;
     case 'store.reset': return '손상된 파일을 보관하고 초기화했습니다.';
     default: return '되돌렸습니다.';
   }
@@ -148,6 +168,8 @@ export function carryText(rows, folder) {
   const from = rows.filter((r) => placeOf(r).t === 'at'); if (!from.length) return null; const one = from[0]; const tail = `넣으면 그쪽에서 빠지고 ${q(folder, '으로', '로')} 옵니다.`;
   return from.length === 1 ? [one.n, ` ${josa(one.n, '은', '는')} 지금 ${q(placeOf(one).text)} 에 있습니다. ${tail}`] : [one.n, ` 외 ${int(from.length - 1)}대는 지금 다른 폴더에 있습니다. ${tail}`];
 }
+/** ‘그 사이 바뀜’ 으로 거절되어 고른 것을 비웠을 때 — 몇 대를 비웠는지. what = ‘고른 …대’ 가 아닌 것(고른 자리). */
+export const lostText = (n, what = `고른 ${int(n)}대`) => `${what}${josa(what, '은', '는')} 비웠습니다 — 지금 모양에서 다시 골라 주세요.`;
 /**
  * 판 번호(<시작 표>-<수>)들 가운데 가장 오래된 것 — 화면과 창은 서로 다른 때에 받은 것을 함께 보고 있다. 가장 오래된 것으로 보내야 그 사이 남이 바꾼 것을 서버가 잡아낸다.
  *   시작 표가 서로 다르면(그 사이 포탈이 다시 시작됨) 견줄 수 없다 — '-' 를 보내 거절을 받는다.
@@ -161,4 +183,13 @@ export function olderRev(...revs) {
   }
   return out;
 }
+/**
+ * 쓰기의 답을 받은 뒤 화면의 판 — prev(그 쓰기 바로 앞의 판)가 화면이 들고 있던 것과 같으면 새 판을 이어 쓴다.
+ *   아니면 화면은 옛 모양이다(behind): 내가 쓰는 사이 남도 썼거나, 남이 먼저 바꿔 거절됐거나, 바뀌었지만 저장하지 못했다. 다시 받을 때까지 이어 보내면 또 거절된다.
+ */
+export const nextRev = (rev, ok, r) => (ok && r?.prev && r.prev === rev ? { rev: r.rev, behind: false } : { rev, behind: !!(ok || r?.applied || r?.error === 'changed') });
+/** 폴더 안 장비 목록이 화면보다 옛 판인가 — 화면을 새로 받은 뒤 목록이 올 때까지의 틈. 이때 보내면 목록의 옛 판이 함께 가 또 거절된다. */
+/** 두 판이 서로 다른 시작 표의 것인가 — 화면을 받은 뒤 포탈이 다시 시작됐다(저장소를 새로 들인 것도). 어느 쪽이 새것인지는 번호로 알 수 없다. */
+export const apart = (a, b) => !!a && !!b && olderRev(a, b) === '-';
+export const lagging = (page, list) => !!page && !!list && list !== page && olderRev(page, list) !== page;
 export const vcStateText = (s) => STATE_TEXT[s] || '';

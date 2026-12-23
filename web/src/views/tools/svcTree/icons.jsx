@@ -18,6 +18,13 @@ const PATHS = {
   corp: <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4" />,
   check: <path d="m5 12 5 5 9-10" />,
   move: <path d="M5 12h14M13 6l6 6-6 6" />,
+  net: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
+  // 좌우로 나눈 본 화면의 그림(시안 Split*.dc.html) — 같은 이름의 위 그림과 선이 조금 다르다
+  folderL: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  vm2: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
+  server2: <><rect x="3" y="3" width="18" height="7" rx="1.5" /><rect x="3" y="14" width="18" height="7" rx="1.5" /><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" /></>,
+  find2: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  gear2: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></>,
 };
 /** 선 그림 하나 — n 이름 · s 크기 · w 선 굵기. */
 export function Ic({ n, s = 14, w = 2, style }) {

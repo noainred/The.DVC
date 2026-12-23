@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const tmp = process.env.CONFIG_DIR; const FILE = path.join(tmp, 'svc-tree.json');
+// 데모(mock)로 두면 스토리지 · SAN · CVP 데모 시드가 시험 도중 법인 목록에 데모 법인을 더한다 — 실제 모드로 돌린다(값은 아래에서 직접 넣는다)
+process.env.DATA_SOURCE = 'live'; process.env.PARTFAULT_ENABLED = 'true'; fs.writeFileSync(path.join(tmp, 'runtime.json'), JSON.stringify({ dataSource: 'live' }));
 const registry = await import('../src/idrac/registry.js');
 const dc = await import('../src/datacenter/store.js');
 const { store } = await import('../src/store.js');
@@ -184,7 +186,7 @@ test('화면이 본 뒤로 그 vCenter 가 바뀌었으면 어떤 쓰기도 하�
   reset(); const at0 = (await call(SET)).body.rev; const key = await bmKey('kr-db-01'); await op({ op: 'folder.rename', vc: 'vc-a', k: 'f:g3', name: '하나' }, OPER); await op({ op: 'bms.place', vc: 'vc-a', to: 'f:g2', keys: [key] }, OPER); const was = JSON.stringify(St.peekStore());
   const all = [{ op: 'folder.add', parent: '', name: 'N' }, { op: 'folder.rename', k: 'f:g3', name: '둘' }, { op: 'folder.move', k: 'f:g9', to: 'f:g3' }, { op: 'folder.hide', k: 'f:g3', hidden: true }, { op: 'folder.remove', k: 'f:g3' }, { op: 'folder.revert', k: 'f:g3', what: 'name' }, { op: 'vc.reset' },
     { op: 'vms.place', to: 'f:g3', keys: ['iu:vc-a:u-vc-a-1'] }, { op: 'bms.place', to: 'f:g3', keys: [key] }, { op: 'vms.revert', keys: ['iu:vc-a:u-vc-a-1'] }, { op: 'bms.remove', keys: [key] }];
-  for (const b of all) { const r = await op({ ...b, vc: 'vc-a', rev: at0 }); assert.deepEqual([r.statusCode, r.body.error], [409, 'changed'], b.op); }
+  for (const b of all) { const r = await op({ ...b, vc: 'vc-a', rev: at0 }); assert.deepEqual([r.statusCode, r.body.error, r.body.rev], [409, 'changed', St.viewToken()], `${b.op} — 거절한 때의 판을 함께 준다`); }
   for (const b of all) { const r = await op({ ...b, vc: 'vc-a', rev: undefined }); assert.deepEqual([r.statusCode, r.body.error], [400, 'norev'], `${b.op} — 판 번호 없이 쓰는 길은 없다`); }
   for (const rev of ['x', '-1', `${at0.split('-')[0]}-`, `${at0.split('-')[0]}-1.5`, `${at0.split('-')[0]}-NaN`, 'deadbeef-999']) assert.equal((await op({ op: 'vc.reset', vc: 'vc-a', rev })).statusCode, 409, rev);
   assert.equal(JSON.stringify(St.peekStore()), was, '아무것도 바뀌지 않았다');
@@ -194,7 +196,7 @@ test('화면이 본 뒤로 그 vCenter 가 바뀌었으면 어떤 쓰기도 하�
 });
 test('다른 vCenter 의 장비를 건드리는 쓰기는 그 vCenter 도 본 뒤로 그대로여야 한다 — 두 사람이 같은 VM 을 옮길 때', async () => {
   reset(); const key = await vmKey('vc-b-srv-5'); const seen = (await call(SET)).body.rev; assert.equal((await op({ op: 'vms.place', vc: 'vc-b', to: 'f:g3', keys: [key] }, OPER)).statusCode, 200);
-  let r = await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g2', keys: [key], rev: seen }); assert.deepEqual([r.statusCode, r.body.error], [409, 'changed'], 'vc-a 는 그대로지만 그 VM 의 vCenter 가 바뀌었다'); assert.equal(St.peekStore().vms[key].vc, 'vc-b');
+  let r = await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g2', keys: [key], rev: seen }); assert.deepEqual([r.statusCode, r.body.error, r.body.rev], [409, 'changed', St.viewToken()], 'vc-a 는 그대로지만 그 VM 의 vCenter 가 바뀌었다'); assert.equal(St.peekStore().vms[key].vc, 'vc-b');
   r = await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g2', keys: [key] }); assert.equal(r.statusCode, 200); assert.equal(St.peekStore().vms[key].vc, 'vc-a');
   r = await op({ op: 'folder.rename', vc: 'vc-b', k: 'f:g3', name: 'Z', rev: seen }); assert.equal(r.statusCode, 409, '떠난 쪽도 바뀐 것이다');
   reset(); const s0 = (await call(SET)).body.rev; await op({ op: 'vms.place', vc: 'vc-a', to: 'f:g2', keys: [key] }, OPER); r = await op({ op: 'folder.rename', vc: 'vc-b', k: 'f:g3', name: 'Z', rev: s0 }); assert.equal(r.statusCode, 409, '기록이 없던 VM 을 처음 보낸 것도 원래 vCenter 의 바뀜이다');

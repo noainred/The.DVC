@@ -3,11 +3,15 @@
  *
  * 근거 우선순위: LLDP 이웃(확정) → MAC 테이블 학습(높음) → **포트 설명 일치(보통 · 지금 가능)** → 없음(미매칭).
  *   포탈 CVP 수집은 LLDP·MAC 테이블을 아직 읽지 않으므로(docs/rules/cvp.md) A 단계는 설명 일치뿐이다 — 근거 없는 매칭은 만들지 않는다.
- *   설명에서 찾는 것: ① 호스트 짧은 이름(FQDN 앞 토큰, 3자 이상 — 토큰 경계로 'esx1' 이 'esx10' 에 맞지 않게) ② 물리 NIC MAC(콜론·하이픈·점 표기 모두)
+ *   설명에서 찾는 것: ① 호스트 짧은 이름(FQDN 앞 토큰, 3자 이상 — 토큰 경계로 'esx1' 이 'esx10' 에 맞지 않게)
+ *     — 이름이 통째로 주소인 호스트(IP 로 등록한 ESXi)는 줄이지 않고 주소 전체로 ② 물리 NIC MAC(콜론·하이픈·점 표기 모두)
  *   ③ 'vmnicN' 글자(NIC 까지 지목). ② 와 ③ 이 있으면 NIC 를 특정하고, ① 만 있으면 호스트 수준 매칭(NIC 미확정).
  * 방향은 스위치 포트 기준: In = 서버 송신 · Out = 서버 수신(화면 띠와 열 이름이 말한다).
  * 중복: MLAG 양쪽 포트에 같은 설명이면 둘 다 업링크다(정상). 같은 MAC 이 세 포트 이상에서 보이면 '충돌' 로 표시만 한다.
  */
+
+import { isWholeAddress } from '../auth/addressMask.js';
+import { shortOf } from './portmap.js';
 
 const SEP = /[^a-z0-9]+/;
 const normMac = (m) => String(m || '').toLowerCase().replace(/[^0-9a-f]/g, '');
@@ -21,7 +25,8 @@ const macForms = (mac) => {
 /** 호스트에서 설명에 찾을 단서. */
 export function hostMatchTerms(host = {}) {
   const full = String(host.name || '').trim().toLowerCase();
-  const short = full.split('.')[0];
+  // 이름이 통째로 주소면 첫 점 앞('192')으로 줄이지 않는다 — 'to 192.0.2.99' 같은 남의 포트가 업링크로 잡혔고, '10.…' 은 2자라 자기 포트도 못 찾았다(2026-12-23 재현).
+  const short = isWholeAddress(full) ? full : shortOf(full);
   const names = [];
   if (short.length >= 3) names.push(short);
   // v2.922(리눅스 성능 3a — 베어메탈 서버 NIC ↔ 포트): 별칭(서비스 태그 등)도 이름 단서로 — 같은 토큰 경계 규칙. 가상화 호스트 호출은 aliases 를 넘기지 않아 예전과 같다.
@@ -35,9 +40,17 @@ export function hostMatchTerms(host = {}) {
  *   다른 호스트 이름의 일부로 본다(‘esx-01-b’ · ‘bm-kr1-db01-old’ · ‘db-1-0’ · ‘kr-esx-01’). 목록은 흔한 표기만(추정 — 현장 표기로 늘릴 수 있다).
  */
 export const JOIN_OK_RE = /^(vmnic\d{1,3}|vmk\d{1,3}|nic\d{1,3}|eth\d{1,3}|en[a-z]{0,2}\d[a-z0-9]{0,8}|bond\d{1,3}|team\d{1,3}|p\d{1,2}p?\d{0,2}|port\d{1,3}|mgmt|mgt|oob|idrac|ilo|bmc|ipmi|uplink\d{0,2}|lag\d{0,3}|po\d{1,4}|mlag|vmotion|vsan|iscsi|nfs|data|backup)$/;
-/** 설명을 소문자 토큰열로(각 토큰 뒤 구분자 원문 포함 — 붙은 이어짐 판정용). 길이를 먼저 자르고 선형으로. */
+const DESC_MAX = 1024;
+/** 설명은 길이를 먼저 자른다 — 낱말 가운데서 잘리면 '…100' 이 '…10' 으로 읽히므로 마지막 빈칸까지만 쓴다. */
+function clip(desc) {
+  const d = String(desc || '').slice(0, DESC_MAX + 1).toLowerCase();
+  if (d.length <= DESC_MAX) return d;
+  const cut = d.lastIndexOf(' ');
+  return d.slice(0, cut > 0 ? cut : DESC_MAX);
+}
+/** 설명을 소문자 토큰열로(각 토큰 뒤 구분자 원문 포함 — 붙은 이어짐 판정용). 선형. */
 function tokensOf(desc) {
-  const d = String(desc || '').toLowerCase().slice(0, 1024);
+  const d = clip(desc);
   const out = [];
   let i = 0;
   while (i < d.length) {
@@ -62,9 +75,13 @@ export const JOIN_PREFIX_OK_RE = /^(to|from|link|conn|uplink|srv|svr|server|host
  *    거짓 후보를 사람이 지우는 비용보다 거짓 매칭이 업링크 트래픽을 잘못 귀속하는 비용이 크다고 판단했다.
  *  · 여러 토큰 이름은 영숫자 합이 3자 이상일 때만(‘a-b’ ↔ ‘link a b c’ 같은 흔한 토큰 쌍 방지). 한 토큰 이름의 길이 하한은 호출부(hostMatchTerms 3자)가 정한다.
  *  · strict:false — NIC 장치 이름(eno1 · vmnic0) 찾기용: 붙은 이어짐을 따지지 않는다(‘db01-eno1’ 의 eno1).
+ *  · 이름이 통째로 주소면 그 주소 **전체**일 때만(descHasAddress) — 더 긴 주소 · 번호의 일부('192.0.2.100' · '1.192.0.2.10') · 인터페이스 자리('10/0/0/1') · 범위의 끝('192.0.2.5-192.0.2.10')은 아니다.
+ *    IPv4 는 '192-0-2-10' 표기도 같은 주소로 보되, 세 자리 수가 하나도 없는 주소('10-0-0-1')는 자리 번호와 구별되지 않아 '.' 표기만 본다.
+ *    IPv6 는 적힌 글자 그대로만 — 줄여 쓴 꼴이 다르면 못 찾는다(거짓 매칭보다 미매칭).
  */
 export function descHasName(desc, name, { strict = true } = {}) {
   if (!name) return false;
+  if (isWholeAddress(name)) return descHasAddress(desc, name.trim().toLowerCase());
   const parts = String(name).toLowerCase().split(SEP).filter(Boolean);
   if (!parts.length) return false;
   if (parts.length > 1 && parts.join('').length < 3) return false;
@@ -79,6 +96,42 @@ export function descHasName(desc, name, { strict = true } = {}) {
     const next = i + parts.length < toks.length ? toks[i + parts.length] : null;
     if (prev && JOINED(prev.sepAfter) && !JOIN_OK_RE.test(prev.t) && !JOIN_PREFIX_OK_RE.test(prev.t)) continue;
     if (next && JOINED(last.sepAfter) && !JOIN_OK_RE.test(next.t)) continue;
+    return true;
+  }
+  return false;
+}
+
+// IPv6 옆 글자가 그 주소를 더 길게 만드는가 — 붙은 영숫자, '::', ':' · '.' 로 이은 16진 조각. 이름표('mgmt:2001:…')나 장치('…::10:vmnic0')는 16진이 아니라 경계다.
+const V6_MORE_BEFORE = /[0-9a-z]$|::$|(?:^|[^0-9a-z])[0-9a-f]{1,4}[:.]$/;
+const V6_MORE_AFTER = /^(?:[0-9a-z]|::|[:.][0-9a-f]{1,4}(?![0-9a-z]))/;
+// 범위의 끝 — '192.0.2.10-20' · '192.0.2.5-192.0.2.10' · '192.0.2.5 ~ 192.0.2.10'. 이은 것이 **앞 세 마디가 같은 주소**일 때만이다: 날짜 · 판 번호('2026.12.23 - …' · 'EOS 4.28.3 - …')나 다른 대역의 주소(양끝을 적은 것)는 범위가 아니다.
+const RANGE_BEFORE = /(?:^|[^\d.])((?:\d{1,3}\.){3})\d{1,3} ?[-~] ?$/;
+const RANGE_AFTER = /^ ?[-~] ?((?:\d{1,3}\.){3})\d/;
+const RANGE_LAST = /^[-~]\d/;   // 끝자리만 적은 꼴('192.0.2.10-20') — 붙여 쓴 '-10G' 와 구별되지 않아 함께 뺀다(거짓 매칭보다 미매칭)
+/** d 의 [start, end) 에 있는 주소가 범위의 한쪽 끝인가. net = 앞 세 마디('192.0.2.'). */
+function inRange(d, start, end, net) {
+  if (RANGE_LAST.test(d.slice(end, end + 2))) return true;
+  return RANGE_BEFORE.exec(d.slice(Math.max(0, start - 19), start))?.[1] === net || RANGE_AFTER.exec(d.slice(end, end + 16))?.[1] === net;   // 19 = 앞 경계 1 + 주소 15 + ' - '
+}
+/** 설명 안에 이 주소 **전체**가 있는가(위 descHasName 머리말의 주소 규칙). addr = 소문자 주소. */
+function descHasAddress(desc, addr) {
+  const d = clip(desc);
+  if (addr.includes(':')) {
+    for (let i = d.indexOf(addr); i >= 0; i = d.indexOf(addr, i + 1)) {
+      if (!V6_MORE_BEFORE.test(d.slice(Math.max(0, i - 6), i)) && !V6_MORE_AFTER.test(d.slice(i + addr.length, i + addr.length + 6))) return true;
+    }
+    return false;
+  }
+  const parts = addr.split('.'); const net = `${parts.slice(0, 3).join('.')}.`; const plain = !parts.some((p) => p.length === 3); const toks = tokensOf(d); const digits = (x) => !!x && /^\d+$/.test(x.t);
+  for (let i = 0; i + 4 <= toks.length; i++) {
+    const sep = toks[i].sepAfter;
+    if (sep !== '.' && sep !== '-' && sep !== '_') continue;
+    if (!parts.every((p, j) => toks[i + j].t === p && (j === 3 || toks[i + j].sepAfter === sep))) continue;
+    const prev = i > 0 ? toks[i - 1] : null; const last = toks[i + 3]; const next = toks[i + 4];
+    if (sep === '.') {
+      if ((digits(prev) && prev.sepAfter === '.') || (digits(next) && last.sepAfter === '.')) continue;
+      if (inRange(d, toks[i].start, last.end, net)) continue;
+    } else if (plain || (prev && JOINED(prev.sepAfter) && !JOIN_OK_RE.test(prev.t) && !JOIN_PREFIX_OK_RE.test(prev.t)) || (next && JOINED(last.sepAfter) && !JOIN_OK_RE.test(next.t))) continue;   // 이름과 같은 이어짐 규칙
     return true;
   }
   return false;

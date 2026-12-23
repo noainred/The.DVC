@@ -243,7 +243,7 @@ test('저장: 다시 읽어도 같고 · 모르는 꼴은 버리고 · 위험한
   fresh(); run((d) => O.addFolder(d, treeNow(), { vc: VC, parent: 'f:g5', name: '가' }, who)); run((d) => O.placeBms(d, treeNow(), { vc: VC, to: 'f:g5', items: [{ key: 'st:a b', name: 'a', addr: true }] }, who));
   assert.equal(St.flushStore(), true); const s = JSON.stringify(St.peekStore()); St._resetForTest(); assert.equal(JSON.stringify(St.peekStore()), s);
   const n = St.normalizeStore(JSON.parse('{"rev":3,"vcs":{"__proto__":{"edits":{"f:g1":{"name":"x"}}},"v":{"edits":{"f:g1":{"name":"a/b"},"n:0123456789abcdef":{"name":"z"},"f:g2":{"hidden":"yes","parent":"f:g2"},"f:g3":{"hidden":true}},"added":{"n:zz":{"name":"q","parent":""}},"seen":{"f:g3":{"path":"no-bar"}}}},"vms":{"iu:v:1":{"vc":"v","folder":"bad"},"iu:v:2":{"vc":"v","folder":""}},"bms":{"zz":{"vc":"v","folder":""}}}'));
-  assert.deepEqual(n, { rev: 3, vcs: { v: { edits: { 'f:g3': { hidden: true, at: 0, by: '' } }, added: {}, seen: {} } }, vms: { 'iu:v:2': { vc: 'v', folder: '', name: '', at: 0, by: '' } }, bms: {} });
+  assert.deepEqual(n, { rev: 3, vcs: { v: { edits: { 'f:g3': { hidden: true, at: 0, by: '' } }, added: {}, gears: {}, seen: {} } }, vms: { 'iu:v:2': { vc: 'v', folder: '', name: '', at: 0, by: '' } }, bms: {}, hands: {} });
 });
 test('저장소를 못 읽으면 빈 트리로 시작하지 않고 쓰기를 막는다 · 초기화는 손상본을 남긴다', () => {
   fresh(); fs.writeFileSync(FILE, '{ broken'); St._resetForTest();

@@ -1,10 +1,10 @@
-/* 서비스 인벤토리 설정 — 시안 docs/design/svc-inventory-vcenter-tree 화면 3(1440) · 5(400) · 7(찾아서 넣기)의 값 그대로. 이름은 svs- 로 시작한다. */
-.svs { max-width: 1384px; gap: 14px; }
+/* 서비스 인벤토리 설정 — 시안 docs/design/svc-inventory-vcenter-tree 화면 3 · SplitSetGear2(1440) · SplitSetGearNarrow(400) · 5(좁은 창) · 7(찾아서 넣기)의 값 그대로. 두 시안이 다르면 나중에 컨펌한 SplitSetGear 쪽을 따른다. 이름은 svs- 로 시작한다. */
+.svs { max-width: 1384px; gap: 12px; }
 .svs h1 { margin: 0; font-size: 20px; letter-spacing: normal; }
-.svs-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.svs-top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .svs-a { color: #7fb2ff; font-size: 13px; text-decoration: underline; }
 .svs-a:hover { color: #b3d1ff; }
-.svs-ban { background: rgba(59, 130, 246, .10); border: 1px solid rgba(59, 130, 246, .35); border-radius: 10px; padding: 10px 14px; font-size: 13px; color: #c8d6e8; line-height: 1.5; }
+.svs-ban { background: rgba(59, 130, 246, .10); border: 1px solid rgba(59, 130, 246, .35); border-radius: 10px; padding: 9px 14px; font-size: 13px; color: #c8d6e8; line-height: 1.5; }
 .svs-ban.warn { background: rgba(245, 158, 11, .10); border-color: rgba(245, 158, 11, .4); color: #fcd34d; }
 .svs-cols { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
 .svs-cd { background: #101829; border: 1px solid #1f2b45; border-radius: 14px; padding: 14px 16px; min-width: 0; box-sizing: content-box; display: flex; flex-direction: column; }   /* 폭은 안쪽 기준(시안과 같은 셈) — 왼쪽 548 · 오른쪽 822 */
@@ -61,13 +61,14 @@
 .svs-dc { color: #8b9bb4; font-size: 12px; font-weight: 400; flex: none; }
 
 /* 고른 폴더 */
-.svs-hd { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding-bottom: 12px; }
-.svs-hd h2 { font-size: 16px; }
+.svs-hd { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding-bottom: 10px; }
+.svs-hd h2 { font-size: 17px; }
 .svs-hd > .nm { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }   /* 그림과 이름은 한 덩어리 — 긴 이름에서 그림만 윗줄에 남지 않는다 */
 .svs-hd > .nm > svg, .svs-hd > .nm > .svs-sq { flex: none; }
-.svs-hd .svs-s { flex: 1 1 220px; }
-.svs-fr { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid #1f2a40; }
-.svs-fr > .lb { flex: 0 0 104px; font-size: 13px; font-weight: 600; padding-top: 6px; }
+.svs-hd .svs-s { flex: 1 1 200px; }
+.svs-left > .svs-s, .svs-right .svs-s, .svs-chg .svs-s { font-size: 12.5px; }
+.svs-fr { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: flex-start; padding: 10px 0; border-top: 1px solid #1f2a40; }
+.svs-fr > .lb { flex: 0 0 108px; font-size: 13px; font-weight: 600; padding-top: 6px; }
 .svs-fr > .ct { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .svs-fr .t { font-size: 13px; }
 .svs-fr .in { flex: 1 1 200px; max-width: 320px; min-width: 0; }
@@ -84,8 +85,10 @@
 .svs-sw:disabled { opacity: .5; cursor: not-allowed; }
 
 /* 바꾼 곳 · 알림 */
-.svs-chg { gap: 4px; }
-.svs-chg .svs-li > .a { flex: 1 1 240px; }
+.svs-chg { gap: 8px; }
+.svs-chg .svs-lis { gap: 0; }
+.svs-chg .svs-li { padding: 7px 0; border-top: 1px solid #1f2a40; border-bottom: 0; }
+.svs-chg .svs-li > .a { flex: 1 1 160px; }
 .svs-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--statusbar-h, 34px) + 18px); z-index: 190; width: max-content; max-width: min(560px, calc(100vw - 32px)); box-sizing: border-box; background: #1a2236; border: 1px solid #243049; border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); padding: 10px 14px; display: flex; gap: 8px 12px; align-items: center; font-size: 13px; }
 .svs-toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .svs-toast > button { flex: none; }
@@ -183,35 +186,22 @@ table.sva-t tr.dis td.nm { font-weight: 500; }
 .sva-it .i2 i { font-style: normal; color: #8b9bb4; font-family: inherit; }
 .sva-it .s { font-size: 12px; }
 
-/* 좁은 화면(시안 화면 5 · 7 오른쪽) */
-.svs-nar { gap: 12px; width: auto; margin: 0 -8px; }
-.svs-nar h1 { font-size: 19px; }
-.svs-nar .svs-top { flex-direction: column; align-items: flex-start; gap: 12px; }
-.svs-nar .svs-ban { padding: 10px 12px; }
-.svs-nar .svs-cd { padding: 12px; }
-.svs-nar .svs-in { padding: 10px 11px; font-size: 14px; }
-.svs-nar .svs-b { padding: 10px 14px; }
-.svs-nar .svs-b.pill { padding: 8px 12px; }
-.svs-nar .svs-b.s, .svs-nar .svs-b.m { padding: 8px 11px; }
-.svs-nar .svs-left .svs-row > .g { flex: 1 1 100%; }
+/* 좁은 화면 — 화면은 SplitSetGearNarrow(나중에 컨펌한 쪽)의 값: 단추 · 입력칸 · 트리 줄이 넓은 화면과 같고, 줄은 폭이 모자랄 때만 바뀐다. */
+.svs-nar { gap: 12px; width: auto; margin: 0 -12px; }   /* 화면 양옆 여백 12px(본문의 여백 24 에서 뺀다) */
+.svs-nar .svs-left .svs-row > .g { flex-basis: 110px; }   /* 수가 커져도 단추 둘은 그대로, 찾기 칸이 줄어든다 */
 .svs-nar .svs-tree { max-height: 326px; }
-.svs-nar .svs-ln > i { flex-basis: 14px; }
-.svs-nar .svs-ln > i::before { left: 9px; }
-.svs-nar .svs-r, .svs-nar .svs-r.rt { gap: 5px; height: 32px; padding: 0 6px; font-size: 13px; }
-.svs-nar .svs-hd { padding-bottom: 10px; gap: 4px 8px; }
-.svs-nar .svs-hd > .nm { gap: 8px; }
-.svs-nar .svs-hd .svs-s { flex: 1 1 100%; }
-.svs-nar .svs-fr { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
-.svs-nar .svs-fr > .lb { flex: none; padding-top: 0; }
-.svs-nar .svs-fr > .ct { flex: none; }
-.svs-nar .svs-fr .in { flex: 1 1 160px; max-width: none; }
-.svs-nar .svs-fr .t { flex: 1 1 120px; }
-.svs-nar .svs-li { padding: 8px 0; }
-.svs-nar .svs-chg .svs-li { flex-wrap: nowrap; }
-.svs-nar .svs-chg .svs-li > .a { flex: 1 1 0; }
-.svs-nar .svs-chg .svs-li > .svs-b { flex: none; }
-.svs-nar .svs-sw { width: 44px; height: 26px; padding: 3px; }
-.svs-nar .svs-sw i { width: 20px; height: 20px; }
+.svs-nar .svs-hd .svs-s { flex: 1 1 100%; }   /* 길은 늘 이름 아래 줄 */
+.svs-nar .svs-b.s { padding: 5px 10px; }
+.svs-nar .svs-chg .svs-li > .a { flex-basis: 130px; }   /* 360px 화면에서도 ‘되돌리기’ 가 같은 줄에 남는다 */
+/* 창은 앞 시안(화면 5 · 7 오른쪽)의 값 — 새 시안이 이 창들을 다시 그리지 않았다. :where 는 아래 @media 보다 세지지 않게 */
+.svs-nar :where(.svs-ov) .svs-cd { padding: 12px; }
+.svs-nar :where(.svs-ov) .svs-in { padding: 10px 11px; font-size: 14px; }
+.svs-nar :where(.svs-ov) .svs-b { padding: 10px 14px; }
+.svs-nar :where(.svs-ov) .svs-b.s, .svs-nar :where(.svs-ov) .svs-b.m { padding: 8px 11px; }
+.svs-nar :where(.svs-ov) .svs-ln > i { flex-basis: 14px; }
+.svs-nar :where(.svs-ov) .svs-ln > i::before { left: 9px; }
+.svs-nar :where(.svs-ov) .svs-r, .svs-nar :where(.svs-ov) .svs-r.rt { gap: 5px; height: 32px; padding: 0 6px; font-size: 13px; }
+.svs-nar :where(.svs-ov) .svs-li { padding: 8px 0; }
 @media (max-width: 640px) {
   .svs-ov { padding: 0; }
   .svs-w { max-width: none; border-radius: 18px; max-height: calc(100% - 16px); }

@@ -190,7 +190,10 @@ test('C 소스 — 스냅샷 요약·매칭은 전체 vms · backupRow 에만 �
   const body = src.slice(i, src.indexOf('\n}\n', i));
   assert.match(body, /cachedSnapEvents\(vc\.id, vms,/);
   assert.match(body, /snapCount\(\{ ev, vms \}\)/);
-  assert.match(body, /matchToVcenter\(\{ id: vc\.id, host: r\.host \}, vms,/);
+  // 대조는 veeamPart 하나가 한다(서비스 인벤토리의 'VM 백업' 과 함께 쓴다) — 거기에도 전체 vms 를 그대로 넘긴다
+  assert.match(body, /= veeamPart\(vc, vms, req, \{ initial \}\);/);
+  const j = src.indexOf('function veeamPart('); const part = src.slice(j, src.indexOf('\n}\n', j));
+  assert.match(part, /matchToVcenter\(\{ id: vc\.id, host: r\.host \}, vms,/);
   assert.match(body, /backupRow\(\{ vms: sv\.vms,/);
   for (const r of ["'/tools/backup-summary.csv', csvPerm, toolsPerm", "'/tools/backup-detail.csv', csvPerm, toolsPerm"]) assert.ok(src.includes(r), r);
 });
