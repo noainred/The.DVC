@@ -323,6 +323,10 @@ export function installKeyLine(pub) {
  *    홈이 **root 소유이고 그룹 · 다른 사용자가 못 쓰는** 디렉터리이며 .ssh 가 없을 때만 root 가 만든다(그 홈 안의 이름은 root 만 바꿀 수 있어 검사와 mkdir · chown 사이에
  *    끼어들 길이 없다 · mkdir 는 이미 있으면 실패 · chown -h 는 심링크를 따라가지 않는다 — 예전 명령으로 되던 서버가 안 되지 않게 · 반증 1-3). 그 밖의 홈은 그 계정이 만든다.
  *  · 소유 비교는 **숫자 uid**(반증 1-2 — 이름으로 견주면 uid 를 같이 쓰는 계정은 영원히 막혔다) · 실패하면 그 뒤에 까닭을 가려 알린다(미리 보지 않는다 — 검사와 쓰기 사이가 없다).
+ *    순서는 **읽기 먼저 · 바꾸는 것은 넣어야 할 때만**: 같은 키가 읽을 수 있는 파일에 이미 있으면 아무것도 쓰지 않고 끝낸다(권한만 되는 만큼 좁힌다 — 그 계정 것이 아니면 조용히 넘어간다).
+ *    그래서 root 가 일부러 관리하는 키 파일(그 계정은 읽기만)에 키 줄을 손으로 넣은 서버에서 다시 돌려도 FAIL 이 아니라 NOTE + OK 다.
+ *    넣어야 하는데 그 계정이 손댈 수 없으면 **쓰기 전에 조용히 코드 85 로** 멈춘다 — `.ssh` 의 권한을 먼저 700 으로 맞춰 보고(남의 디렉터리면 여기서 실패 · 그 계정 것이면 이상한 권한이 고쳐진다),
+ *    키 파일은 -w 로 본다. 미리 보지 않으면 ‘cannot create … Permission denied’ 같은 셸 오류 줄이 FAIL 줄 앞에 섞여 나왔다(실제 계정으로 확인).
  *  · **`sh <<':'` 로 통째로 넘긴다**: root 의 셸이 무엇이든 같은 sh 가 실행하고, 운영자 셸에는 아무것도 남지 않는다(set -e · 변수 · umask · 현재 폴더).
  *    끝 표지가 `':'` 인 까닭(실제 tcsh 로 확인): csh 는 따옴표 붙은 표지를 **따옴표째** 견준다 — 이름 표지(`<<'X'` … `X`)는 csh 에서 끝나지 않아 붙여 넣은 글과
  *    그 뒤에 치는 글이 통째로 삼켜졌다(아무 출력 없이 멈춘 것처럼 보인다). 맨 끝 두 줄 `':'` · `:` 는 sh 계열(bash · dash · zsh · ksh)이 `:` 줄에서, csh 가 `':'` 줄에서
@@ -360,17 +364,18 @@ export function installCommand(pub, user = 'dvcmon') {
     `runuser -u "$U" -- /bin/sh -c '`,
     `  cd "$1" || exit 81`,
     `  [ ! -L .ssh ] || exit 82`,
-    `  [ -d .ssh ] || mkdir -m 700 .ssh || exit 83`,
     `  F=.ssh/authorized_keys; [ ! -L "$F" ] || exit 82`,
-    `  [ ! -e "$F" ] || [ -w "$F" ] || exit 85`,
     `  K=$(cat); B=$(printf "%s\\n" "$K" | cut -d" " -f3); [ -n "$B" ] || exit 84`,
-    `  if [ -f "$F" ] && grep -v "^[[:space:]]*#" "$F" | grep -qF -- "$B"; then`,
+    `  if [ -f "$F" ] && [ -r "$F" ] && grep -v "^[[:space:]]*#" "$F" | grep -qF -- "$B"; then`,
     `    echo "NOTE: this key is already in authorized_keys - nothing added"`,
-    `  else`,
-    `    [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || echo >> "$F" || exit 84`,
-    `    printf "%s\\n" "$K" >> "$F" || exit 84`,
+    `    chmod 700 .ssh 2>/dev/null; chmod 600 "$F" 2>/dev/null; exit 0`,
     `  fi`,
-    `  chmod 700 .ssh && chmod 600 "$F" || exit 84`,
+    `  [ -d .ssh ] || mkdir -m 700 .ssh || exit 83`,
+    `  chmod 700 .ssh 2>/dev/null || exit 85`,
+    `  [ ! -e "$F" ] || [ -w "$F" ] || exit 85`,
+    `  [ ! -s "$F" ] || [ -z "$(tail -c 1 "$F")" ] || echo >> "$F" || exit 84`,
+    `  printf "%s\\n" "$K" >> "$F" || exit 84`,
+    `  chmod 600 "$F" || exit 84`,
     `' sh "$H" <<'DVC_KEY_LINE' || R=$?`,
     line,
     `DVC_KEY_LINE`,

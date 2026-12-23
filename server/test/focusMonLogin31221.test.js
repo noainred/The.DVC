@@ -37,12 +37,16 @@ const { config } = await import('../src/config.js');
 const { focusAuthGuard, authDevOf } = CO;
 const EDGE = await import('../src/central/focusMonEdge.js');
 const { listAudit } = await import('../src/audit.js');
+const { endpointKey } = await import('../src/focusmon/audit/service.js');
 
 const app = express();
 app.use(express.json({ limit: '16mb' }));
 /** 옛 중앙 흉내(반증 F1 시험) — 켜면 동기화 응답에서 retryHold 칸을 뺀다(실었는지는 적어 둔다). */
 const oldCentral = { on: false, sawHold: [] };
+/** 엣지가 올린 연결 시험 결과(동기화 본문 tests) — [id, 종류, 접속처 표지]. 결과가 생기면 워커가 곧바로 동기화해 버퍼로는 볼 수 없다. */
+const sentTests = [];
 app.use('/api/central/focus-mon/sync', (req, res, next) => {
+  for (const x of Array.isArray(req.body?.tests) ? req.body.tests : []) sentTests.push([x?.id, x?.result?.kind, x?.ep]);
   if (!oldCentral.on) return next();
   const json = res.json.bind(res);
   res.json = (b) => { if (!b || typeof b !== 'object') return json(b); oldCentral.sawHold.push(Array.isArray(b.retryHold)); const { retryHold: _drop, ...rest } = b; return json(rest); };
@@ -205,11 +209,28 @@ function edgeHarness(agent) {
     if (!state.keyInstalled) { focusAuthGuard.markAuthStopped(dev.id, dev, '키 로그인 거부(연결 시험)'); return { ok: false, kind: 'auth', error: '키 로그인이 거부됐습니다 — 공개키를 확인하세요.', ms: 3 }; }
     return { ok: true, kind: 'ok', hello: { isLinux: true }, ms: 3 };
   };
-  const settle = () => new Promise((r) => setTimeout(r, 20)); // 시험 결과(.then)가 보낼 묶음에 들어갈 틈
-  const sync = async () => { const r = await worker.syncOnce(); assert.equal(r?.ok, true, JSON.stringify(r)); await settle(); return r; };
+  /**
+   * 워커가 조용해질 때까지 기다린다 — 진행 중인 동기화 · 연결 시험이 없고 (results 면) 올릴 시험 결과도 남지 않을 때까지.
+   * 시험 결과가 생기면 워커는 스스로 곧바로 동기화한다(schedule(0)). 예전 판의 고정 대기(20ms)는 느린 기계에서 그 동기화가 끝나기 전에
+   * 다음 syncOnce 를 불러 null(진행 중)을 받았다 — 부하가 높을 때 이 파일의 시험이 흔들렸다(변이 검증 중 실측). 조건으로 기다린다.
+   * 결과가 진행 중인 동기화와 겹쳐 다음 주기로 밀렸으면(워커는 그때 다시 걸지 않는다) 직접 한 번 돌려 올린다.
+   */
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const settle = async ({ results = true } = {}) => {
+    let stuck = 0;
+    for (let i = 0; i < 6000; i += 1) {
+      await sleep(i === 0 ? 0 : 5); // 방금 끝난 시험의 .then · schedule(0) 이 먼저 돌 틈
+      if (worker._syncingForTest() || worker.diagBody().testsBusy > 0) { stuck = 0; continue; }
+      if (!results || worker._bufForTest().tests.length === 0) return;
+      stuck += 1;
+      if (stuck >= 6) { stuck = 0; await worker.syncOnce(); }
+    }
+    assert.fail('워커가 조용해지지 않았다(30초)');
+  };
+  const sync = async () => { await settle({ results: false }); const r = await worker.syncOnce(); assert.equal(r?.ok, true, JSON.stringify(r)); await settle(); return r; };
   const restore = () => { worker.stopFocusMonWorker(); worker._resetForTest(); worker._runnerForTest.test = saved.test; config.agent.centralUrl = saved.url; config.agent.centralToken = saved.tok; config.agent.name = saved.name; };
   /** 중앙이 닿지 않는 동기화 한 번(닫힌 포트) — 실패해야 한다. */
-  const syncDown = async () => { const u = config.agent.centralUrl; config.agent.centralUrl = 'http://127.0.0.1:9'; try { const r = await worker.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); await settle(); return r; } finally { config.agent.centralUrl = u; } };
+  const syncDown = async () => { await settle({ results: false }); const u = config.agent.centralUrl; config.agent.centralUrl = 'http://127.0.0.1:9'; try { const r = await worker.syncOnce(); assert.equal(r?.ok, false, JSON.stringify(r)); await settle({ results: false }); return r; } finally { config.agent.centralUrl = u; } };
   /** runner.retry 를 센다(되돌리기는 restore 가). */
   const realRetry = worker._runnerForTest.retry; const retryCalls = [];
   worker._runnerForTest.retry = (...args) => { retryCalls.push(String(args[0])); return realRetry.apply(worker._runnerForTest, args); };
@@ -236,7 +257,8 @@ test('③ 엣지 워커 — 60초 문에 걸린 다시 연결을 버리지 않�
     assert.equal(w.length, 1, '버리지 않고 미뤘다'); assert.equal(w[0].id, t.id);
     assert.ok(w[0].dueAt > T0 + 55 * SEC && w[0].dueAt <= T0 + 61 * SEC, `러너의 문이 열리는 때(${w[0].dueAt - T0})`);
     assert.deepEqual(w[0].target, { id: t.id, host: '10.52.0.13', port: 22, username: 'sbpadmin' });
-    assert.ok(w[0].test, '거부로 멈춤 결과는 올리지 않고 묶어 둔다');
+    // 묶는 것은 ‘시험 필요’ 표지(중앙이 준 접속처 표지)뿐이다 — 접속처 사본을 들지 않는다(다시 시험할 곳은 그때 중앙이 확인해 준 접속처)
+    assert.deepEqual(w[0].test, { tep: endpointKey(registry.getTarget(t.id)) }, '거부로 멈춤 결과는 올리지 않고 표지만 묶어 둔다');
     assert.equal(h.attempts.length, 1, '문 안에서는 로그인을 더 시도하지 않는다'); assert.equal(h.stopped(t), true);
     await h.sync();
     assert.notEqual(store.testOf(t.id).result?.kind, 'auth-stopped', '예전: 키가 맞는데도 ‘거부로 멈춤 — 다시 연결을 누르세요’ 가 올라왔다');
@@ -250,7 +272,10 @@ test('③ 엣지 워커 — 60초 문에 걸린 다시 연결을 버리지 않�
     await h.sync();
     assert.equal(worker._retryWaitForTest().length, 0); assert.equal(h.stopped(t), false, '정지가 풀렸다');
     assert.equal(h.attempts.length, 2, '요청 하나 = 시도 하나');
+    assert.equal(h.eps[1], 'sbpadmin@10.52.0.13', '중앙이 확인해 준 접속처로');
+    // 올릴 결과에는 중앙이 준 표지가 그대로 실린다(표지가 빠지면 중앙이 ‘접속처를 고친 뒤의 예전 결과’ 를 가려내지 못한다)
     await h.sync();
+    assert.deepEqual(sentTests.filter((x) => x[0] === t.id).at(-1), [t.id, 'ok', endpointKey(registry.getTarget(t.id))]);
     const res = store.testOf(t.id).result;
     assert.equal(res.ok, true, JSON.stringify(res)); assert.equal(res.kind, 'ok'); assert.equal(res.via, 'edge');
   } finally { h.restore(); mock.timers.reset(); }
@@ -300,6 +325,28 @@ test('③ 엣지 워커 — 미룸의 시한 · 상한 · 접속 정보 없이 �
   } finally { console.warn = origWarn; h.restore(); mock.timers.reset(); }
 });
 
+test('③ 엣지 워커 — 기다리는 미룸과 접속처가 다른 시험의 ‘거부로 멈춤’ 은 묶지 않는다(그 접속처의 결과로 그대로 올린다)', async () => {
+  reset();
+  mock.timers.enable({ apis: ['Date'], now: T0 });
+  const t = edgeTarget('LOGIN-EDGE-4B', '10.52.0.24', 'edge-l4b');
+  const h = edgeHarness('edge-l4b');
+  const realRetry = worker._runnerForTest.retry;
+  try {
+    // 기다리는 것은 고치기 전 계정(oldacct)의 다시 연결이다 — 등록부의 지금 접속처는 sbpadmin
+    worker._runnerForTest.retry = () => RU.retryTooSoon(30 * SEC);
+    worker._retryForTest.applyRetry(t.id, { id: t.id, host: t.host, port: 22, username: 'oldacct' }, T0);
+    assert.equal(worker._retryWaitForTest().length, 1); assert.equal(worker._retryWaitForTest()[0].test, null);
+    // 지금 접속처(sbpadmin)의 시험이 ‘거부로 멈춤’ 을 돌려준다 — 묶으면 화면에 그 결과가 오지 않고, 문이 열릴 때 예전 표지로 한 번 더 접속한다
+    focusAuthGuard.markAuthStopped(`fm|${t.id}`, authDevOf(t, h.fp), '키 로그인 거부');
+    worker._retryForTest.startTest(t.id, { host: t.host, port: 22, username: 'sbpadmin', tep: endpointKey(registry.getTarget(t.id)) });
+    await h.settle();
+    // 묶지 않았으므로 결과가 곧바로 올라간다(워커가 스스로 동기화) — 그 동기화에서 중앙이 지금 접속처(sbpadmin)를 답해 예전 계정의 미룸은 버려진다
+    assert.equal(store.testOf(t.id)?.result?.kind, 'auth-stopped', '그 접속처의 결과로 그대로 올라온다(묶으면 오지 않는다)');
+    assert.deepEqual(worker._retryWaitForTest(), [], '예전 계정의 미룸은 중앙의 확인으로 버려진다');
+    assert.equal(h.attempts.length, 0);
+  } finally { worker._runnerForTest.retry = realRetry; h.restore(); mock.timers.reset(); }
+});
+
 test('③ 엣지 워커 — 문이 열린 동기화의 순서: 미룸이 이번 시험보다 먼저 · 새 다시 연결이 오면 묶어 둔 시험을 바로 · 문 전에는 러너를 다시 부르지 않는다 · 기다리는 동안 2초 주기', async () => {
   reset();
   mock.timers.enable({ apis: ['Date'], now: T0 });
@@ -330,6 +377,8 @@ test('③ 엣지 워커 — 문이 열린 동기화의 순서: 미룸이 이번 
     store.requestEdgeTest(b.id, 'edge-l5');
     store.requestEdgeRetry(a.id, 'edge-l5');
     await h.sync(); await h.sync();
+    // 올린 결과 둘 다 중앙이 준 접속처 표지를 싣는다 — a 는 묶어 뒀다가 지금 한 시험(applyRetry 길) · b 는 이번에 온 시험
+    for (const t of [a, b]) assert.deepEqual(sentTests.filter((x) => x[0] === t.id).at(-1), [t.id, 'ok', endpointKey(registry.getTarget(t.id))]);
     assert.equal(worker._retryWaitForTest().length, 0); assert.equal(h.stopped(a), false); assert.equal(h.stopped(b), false);
     assert.equal(h.attempts.length, 2, '대상마다 한 번씩');
     assert.equal(store.testOf(b.id)?.result?.kind, 'ok', JSON.stringify(store.testOf(b.id)));

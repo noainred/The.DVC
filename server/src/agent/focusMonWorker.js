@@ -320,11 +320,14 @@ const testsInFlight = new Set(); // 진행 중인 연결 시험 — 같은 시�
  */
 export const RETRY_DEFER_TTL_MS = 2 * 60_000;
 export const RETRY_DEFER_MAX = 200;
-const retryWait = new Map(); // 대상 id → { target, dueAt, until, test }
+const retryWait = new Map(); // 대상 id → { target, at, dueAt, until, test } · test = 묶어 둔 시험의 표지 { tep } 또는 null(접속처는 들지 않는다)
 let retryDropped = 0;        // 시한 · 상한 · 접속처 확인 실패로 하지 못하고 버린 수(상태에 싣는다 — 엣지 로그 push.focusMon)
 let lastNextMs = null;       // 마지막 동기화가 잡은 다음 주기(ms) — 상태에 싣는다(기다리는 미룸이 있으면 2초여야 한다 · 시험 고정)
 const deferWaitMs = (ms) => { const w = Number(ms); return Number.isFinite(w) && w > 0 ? Math.min(RETRY_MIN_MS, Math.max(1_000, Math.round(w))) : RETRY_MIN_MS; };
 const sameEp = (a, b) => !!a && !!b && a.host === b.host && Number(a.port) === Number(b.port) && a.username === b.username;
+
+/** 묶어 둔 시험을 **지금 확인된 접속처**로 — 접속처는 부르는 쪽이 준다(이번 요청의 target · 중앙이 확인해 준 retryHold). 묶음에는 표지만 있다. */
+const heldTestFor = (ep, held) => ({ host: String(ep.host), port: Number(ep.port) || 22, username: String(ep.username), tep: held.tep });
 
 /** 중앙이 보낸 ‘다시 연결’ 하나 — 문에 걸리면 미룬다. @returns {boolean} 지금 했는가 */
 function applyRetry(id, target, now) {
@@ -347,7 +350,7 @@ function applyRetry(id, target, now) {
   // 지금 했다 — 기다리던 것은 끝났다. 묶어 둔 시험이 있으면 정지가 풀린 지금 한다(이번 동기화에 같은 시험이 또 왔으면 아래 반복문이 겹침으로 건너뛴다)
   const held = keep?.test || null;
   retryWait.delete(id);
-  if (r && r.ok === true && held && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, held);
+  if (r && r.ok === true && held && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, heldTestFor(target, held));
   return true;
 }
 
@@ -357,9 +360,9 @@ function startTest(id, { host, port, username, tep }) {
   runner.test({ id, host, port, username })
     .then((result) => {
       // 미뤄 둔 ‘다시 연결’ 이 있는 대상의 ‘거부로 멈춤’ 은 올리지 않는다 — 정지를 푼 뒤(runDueRetries) 한 번 시험해 그 결과를 올린다
-      //   같은 접속처일 때만 묶는다(묶어 둔 시험은 그 접속처로 다시 접속한다 — 반증 F1)
+      //   같은 접속처일 때만 묶는다 · 묶는 것은 ‘시험 필요’ 표지(tep)뿐이다 — 접속처 사본을 들지 않는다(반증 F1: 다시 시험할 곳은 그때 확인받은 접속처다)
       const w = retryWait.get(id);
-      if (w && result && result.kind === 'auth-stopped' && sameEp(w.target, { host, port, username })) { w.test = { host, port, username, tep }; return; }
+      if (w && result && result.kind === 'auth-stopped' && sameEp(w.target, { host, port, username })) { w.test = { tep }; return; }
       testResults.push(tep ? { id, result, ep: tep } : { id, result }); schedule(0);
     })
     .catch(() => {})
@@ -403,8 +406,8 @@ function runDueRetries(now, hold, asked) {
     // 중앙이 지금 접속처를 확인해 주지 않았다(옛 중앙 · 대상 삭제 · 다른 노드로 옮김) 또는 접속처가 바뀌었다 — 예전 접속처에 대한 요청이다
     if (!cur || !sameEp(cur, w.target)) { retryWait.delete(id); gone += 1; continue; }
     if (now < w.dueAt) continue;
-    const test = w.test && sameEp(w.test, cur) ? w.test : null;
-    const startHeld = () => { if (test && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, test); };
+    const held = w.test || null;
+    const startHeld = () => { if (held && !testsInFlight.has(id) && testsInFlight.size < EDGE_TEST_CONCURRENCY) startTest(id, heldTestFor(cur, held)); };
     // 할 일이 남아 있지 않다(정상 수집 중 · 풀 정지 없음) — 멀쩡한 세션을 끊고 다시 로그인하지 않는다(반증 F3). 묶어 둔 시험만 한다
     let need = true;
     try { need = runner.retryNeeded(id, cur) !== false; } catch { need = true; }
@@ -573,3 +576,5 @@ export const _retryForTest = { applyRetry, runDueRetries, expireRetryWait, start
 export function _retryWaitForTest() { return [...retryWait.entries()].map(([id, w]) => ({ id, ...w })); }
 export function _resetForTest() { _log = newLog(); retryWait.clear(); retryDropped = 0; lastNextMs = null; auditResults = []; auditDropped = 0; loads = {}; txBytes = 0; nodeLast = null; nodePrevTx = null; testsInFlight.clear(); samples.length = 0; procs.length = 0; testResults = []; statuses = {}; validUntil = 0; unsupportedUntil = 0; lastTargets = 0; _last = null; dropped = 0; running = false; idleHintMs = null; fails = 0; lastRttMs = null; lastError = ''; lastErrorAt = 0; runner.stopAll(); }
 export const _runnerForTest = runner;
+/** 동기화가 진행 중인가 — 시험이 워커가 스스로 건 동기화(결과가 생기면 곧바로 — schedule(0))와 겹치지 않게 기다릴 때 쓴다(겹치면 syncOnce 는 null). */
+export const _syncingForTest = () => running;

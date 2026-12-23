@@ -11,8 +11,8 @@
 - **인증 거부는 자동 재시도 금지**(`collector.js focusAuthGuard` — `focusmon-auth-stops.json`). 사람이 ‘다시 연결’ 을 눌러야 한 번 시도한다(`RETRY_MIN_MS` 60초에 한 번).
   호스트키는 `withSsh` 의 장비 신뢰(peerTrust) 판정을 그대로 따른다 — 거부되면 자동 승인하지 않고 60초마다 다시 확인만 한다(화면 ‘호스트키 승인 필요’).
   리눅스가 아니면 수집하지 않는다(`unsupported-os`).
-- **로그인 결함 4건(v3.122.1 · 회귀 `focusMonLogin31221` · 상세 `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 `retryWait` 미룸 — 러너의 문을 지나야 실행) ·
-  만료 안내 `pwExpiredIn`(종류 `bad-output` 그대로) · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 웹 설치 명령은 **그 계정 권한으로**(runuser · 시험이 실제로 실행).
+- **로그인 결함 4건(v3.122.1 · `focusMonLogin31221` · `focusmon.md`)**: `runner.retry` 의 too-soon 을 **버리지 않는다**(중앙 429 · 엣지 미룸 — **중앙이 확인한 접속처로만** `retryHold`) ·
+  만료 안내 `pwExpiredText` · `pubKeyForLine`(`PUBKEY_RE` 그대로) · 설치 명령은 **그 계정 권한으로**(runuser · chown 안내 금지 · 끝 표지 `':'`+`:` · 시험이 실행).
 - **대상 주소는 엄격한 IPv4 + 정적 SSRF 가드**(`registry.js` — `strictIpv4Num` 은 number|false|null 이라 `typeof === 'number'` 로 판정). `agent` 는 아는 엣지 이름만.
 - **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한은 env `FOCUSMON_MAX_STREAMS` 를 넣은 노드만 · 루프 수명 6시간 뒤 다시 연다 ·
   SSH 핸드셰이크 시한 `READY_TIMEOUT_MS` · 무출력 감시 `idleLimitMs`. 느린 서버 하나가 다른 서버를 막지 않는다(서버마다 독립 수집기).
