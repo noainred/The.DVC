@@ -12,6 +12,8 @@ import { listEdgeIdracRanges, listSharedEdgeIdracRanges, compareIdracRanges } fr
 import { handoverPhase, judgeFirstScan, firstScanDeadlineMs, knownEmpty } from './idracHandover.js';
 import { localCollectorAgent, corpMaps } from './vcPrep.js';
 import { resolveCollectorByName } from '../collector/registry.js';
+import { resolvePickedDc } from '../collector/datacenterMatch.js';
+import { listDatacenters } from '../datacenter/store.js';
 import { capStr } from '../util/capStr.js';
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
@@ -28,9 +30,10 @@ export function rangeAgentAliases(agent) {
 }
 
 /** 지금의 대조(조회 라우트와 전환 판정이 함께 쓴다). */
-export function currentRangeCompare(now = Date.now()) {
+export function currentRangeCompare(now = Date.now(), opts = {}) {
+  const { edgeCorp, edgeCorpUnread } = corpMaps();
   return compareIdracRanges({ central: listScanRanges(), edges: listEdgeIdracRanges(), shared: listSharedEdgeIdracRanges(), now,
-    localAgent: localCollectorAgent(), aliasesOf: rangeAgentAliases, edgeCorp: corpMaps().edgeCorp });
+    localAgent: localCollectorAgent(), aliasesOf: rangeAgentAliases, edgeCorp, edgeCorpUnread, ...opts });
 }
 
 const unreadable = () => (scanRangesLoadError() ? { ok: false, code: 'registry-unreadable', reason: 'iDRAC 스캔 대역(idrac-scan-ranges.json)을 읽지 못해 바꾸지 않았습니다.' } : null);
@@ -145,6 +148,112 @@ export function syncRangesFromEdge(agent, now = Date.now()) {
   return { ok: true, finished, changed };
 }
 
+/*
+ * ── v3.126(5-3): 엣지가 스스로 등록한 대역 → 중앙 '법인 관리' 항목. 법인은 그 엣지에 정해 둔 값(vCenter 와 같은 값 — 결정 I3) 하나일 때만 자동으로 만든다.
+ *    없거나 둘 이상이면 '승인 대기' 로 남고 관리자가 법인을 정해 승인한다. 발견된 서버는 따로 승인하지 않는다(I4). 중앙 항목에는 계정이 없다. ──
+ */
+export const CORP_RANGE_MAX = 5000;   // 중앙 대역 항목 수가 이보다 많으면 자동으로 더 만들지 않는다(승인도 거절)
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 법인 id(대소문자 무시) → 지금 목록의 실제 id. 없으면 ''. */
+function realDc(id) { try { return resolvePickedDc(id, listDatacenters()) || ''; } catch { return ''; } }
+/** 엣지에 정해 둔 법인들의 실제 id(없으면 빈 배열). */
+export function presetCorpsOf(agent) { return [...(corpMaps().edgeCorp.get(lc(agent)) || [])].map(realDc).filter(Boolean); }
+
+/** 요약 항목들 → 법인 관리 항목으로 한 번에 저장. picks = [{ item, agent, datacenterId, by }] */
+function addCorpEntries(picks, now) {
+  if (!picks.length) return { ok: true, added: [] };
+  const room = CORP_RANGE_MAX - listScanRanges().length;
+  if (room <= 0) return { ok: false, code: 'full', reason: `중앙 스캔 대역이 상한(${CORP_RANGE_MAX}개)에 닿아 더 만들지 않았습니다.`, added: [] };
+  const added = [];
+  const err = updateScanRangeEntries((entries) => {
+    for (const { item: it, agent, datacenterId, by } of picks.slice(0, room)) {
+      // 엣지 번호를 그대로 쓴다 — 서버의 스캔 대역 번호와 이어진다. 이미 쓰는 번호면 새 번호(남의 항목을 덮지 않는다).
+      const id = UUID.test(it.id) && !Object.hasOwn(entries, it.id) ? it.id : crypto.randomUUID();
+      const base = { datacenterId, service: '', ranges: [], ...NO_CREDS, agent, dispatch: 'poll', enabled: it.enabled, mode: it.mode, lastRun: null, managedBy: 'corp', corpAgent: agent, corpRangeId: it.id, corpAt: now, corpBy: by, corpNew: true, updatedAt: now };   // corpNew = 엣지가 스스로 등록한 대역(중앙에 있던 적이 없다)
+      entries[id] = { ...base, ...(corpPatch(base, it) || {}) };
+      added.push({ id, name: it.service || it.ranges[0] || it.id, agent, datacenterId, ranges: it.ranges.length });
+    }
+  });
+  if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}`, added: [] };
+  return { ok: true, added, ...(picks.length > added.length ? { left: picks.length - added.length } : {}) };
+}
+
+/** 요약을 받은 뒤: 법인이 하나로 정해진 엣지의 '승인 대기' 대역을 바로 법인 관리로 만든다. 정해 둔 법인이 바뀌었으면 자동으로 만든 항목의 법인도 따라간다. */
+export function autoAddRanges(agent, now = Date.now()) {
+  const none = { ok: true, added: [], moved: [] };
+  const bad = unreadable(); if (bad) return { ...bad, added: [], moved: [] };
+  if (corpMaps().edgeCorpUnread) return none;   // 못 읽은 동안은 만들지도 옮기지도 않는다(다음 요약 때 다시)
+  const preset = presetCorpsOf(agent); if (preset.length !== 1) return none;
+  const rec = listEdgeIdracRanges().find((x) => lc(x.agent) === lc(agent)); if (!rec || rec.unreadable || rec.listed === false) return none;
+  const items = new Map(rec.items.map((it) => [it.id, it]));
+  const wait = currentRangeCompare(now, { maxRows: Infinity }).rows.filter((r) => r.state === 'edge-only' && r.approvable && lc(r.edge[0].agent) === lc(agent));
+  const moved = listScanRanges().filter((e) => e.managedBy === 'corp' && e.corpBy === 'preset' && lc(e.corpAgent) === lc(agent) && lc(e.datacenterId) !== lc(preset[0])).map((e) => ({ id: e.id, name: e.service || e.ranges[0] || e.id, from: e.datacenterId, to: preset[0] }));
+  if (moved.length) {
+    const err = updateScanRangeEntries((entries) => { for (const m of moved) entries[m.id] = { ...entries[m.id], datacenterId: m.to, updatedAt: now }; });
+    if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}`, added: [], moved: [] };
+  }
+  const r = addCorpEntries(wait.map((x) => ({ item: items.get(x.edge[0].id), agent: rec.agent, datacenterId: preset[0], by: 'preset' })).filter((p) => p.item), now);
+  return { ...r, moved };
+}
+
+/**
+ * 승인 — 관리자가 법인을 정한다. 이미 관리자가 승인한 항목이면 법인만 고친다(엣지에 정해 둔 법인으로 만든 항목은 엣지 쪽 값을 고친다).
+ * @returns {{ok:boolean, code?:string, reason?:string, id?:string, name?:string, agent?:string, from?:string, datacenterId?:string, created?:boolean}}
+ */
+export function approveRange(agent, rangeId, { datacenterId = '', now = Date.now() } = {}) {
+  const bad = unreadable(); if (bad) return bad;
+  const dc = realDc(datacenterId);
+  if (!dc) return { ok: false, code: 'bad-datacenter', reason: datacenterId ? '없는 법인입니다.' : '법인을 정하세요.' };
+  if (corpMaps().edgeCorpUnread) return { ok: false, code: 'registry-unreadable', reason: '엣지에 정해 둔 법인(엣지별 기본값 · 수집 서버 · 법인 목록)을 읽지 못해 승인하지 않았습니다 — 다시 시도하세요.' };
+  const preset = presetCorpsOf(agent);
+  if (preset.length && !preset.some((p) => lc(p) === lc(dc))) return { ok: false, code: 'preset-corp', reason: '이 엣지에 정해 둔 법인과 다릅니다 — 정해 둔 법인 가운데서 고르거나 엣지의 법인을 먼저 고치세요.' };
+  const cur = listScanRanges().find((e) => e.managedBy === 'corp' && lc(e.corpAgent) === lc(agent) && e.corpRangeId === rangeId);
+  if (cur) {
+    if (preset.length === 1 && cur.corpBy === 'preset') return { ok: false, code: 'preset-corp', reason: '엣지에 정해 둔 법인을 따르는 대역입니다 — 엣지의 법인을 고치세요.' };
+    const from = cur.datacenterId;
+    if (from !== dc) { const err = updateScanRangeEntries((entries) => { entries[cur.id] = { ...entries[cur.id], datacenterId: dc, corpBy: 'admin', updatedAt: now }; }); if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}` }; }
+    return { ok: true, id: cur.id, name: cur.service || cur.ranges[0] || cur.id, agent: cur.corpAgent, from, datacenterId: dc, created: false };
+  }
+  const row = currentRangeCompare(now, { maxRows: Infinity }).rows.find((r) => r.state === 'edge-only' && lc(r.edge[0].agent) === lc(agent) && r.edge[0].id === rangeId);
+  if (!row) return { ok: false, code: 'not-pending', reason: '승인 대기인 대역이 아닙니다 — 목록을 다시 읽으세요.' };
+  if (row.flags.includes('local-unknown')) return { ok: false, code: 'local-unknown', reason: '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다 — 다시 시도하세요.' };
+  if (!row.approvable) return { ok: false, code: 'no-ips', reason: '스캔할 주소가 없는 대역입니다.' };
+  const rec = listEdgeIdracRanges().find((x) => lc(x.agent) === lc(agent)); const item = rec?.items.find((it) => it.id === rangeId);
+  if (!item) return { ok: false, code: 'not-pending', reason: '승인 대기인 대역이 아닙니다 — 목록을 다시 읽으세요.' };
+  const r = addCorpEntries([{ item, agent: rec.agent, datacenterId: dc, by: preset.length === 1 ? 'preset' : 'admin' }], now);
+  if (!r.ok) return r;
+  return { ok: true, ...r.added[0], from: '', created: true };
+}
+
+/** '법인에서 삭제됨' 을 확인하고 중앙 항목을 지운다 — 지우기 직전에 다시 대조한다. 그 엣지의 요약 기록 자체가 없을 때(걷어낸 엣지)도 지울 수 있다. 서버 이력은 그대로다. */
+export function removeDeletedRange(id, now = Date.now()) {
+  const bad = unreadable(); if (bad) return bad;
+  const row = currentRangeCompare(now, { maxRows: Infinity }).rows.find((r) => r.central?.id === id);
+  if (!row) return { ok: false, code: 'not-found', reason: '없는 항목입니다.' };
+  if (row.state !== 'corp-deleted' && !(row.state === 'corp' && row.flags.includes('no-summary'))) return { ok: false, code: 'not-deleted', reason: '법인에서 삭제된 대역이 아닙니다 — 목록을 다시 읽으세요.' };
+  const e = getScanRangeRaw(id);
+  const err = updateScanRangeEntries((entries) => { delete entries[id]; });
+  if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}` };
+  return { ok: true, removed: { id, name: e.service || (e.ranges || [])[0] || id, agent: e.corpAgent || '', datacenterId: e.datacenterId || '' } };
+}
+
+/** 엣지에 돌려줄 '중앙에서 본 내 대역' — 그 엣지가 올린 대역만(다른 엣지 · 계정 정보 없음). siteOf(중앙 항목 id, 법인) → 데이터센터 이름 | '' | null(못 읽음). */
+export function rangeCentralView(agent, { now = Date.now(), siteOf = () => '' } = {}) {
+  let names = new Map(); try { names = new Map(listDatacenters().map((d) => [lc(d.id), String(d.name || d.id)])); } catch { names = new Map(); }
+  const out = [];
+  for (const r of currentRangeCompare(now, { maxRows: Infinity }).rows) {
+    const mine = r.edge.filter((e) => lc(e.agent) === lc(agent)); if (!mine.length) continue;
+    const own = r.state === 'corp';
+    for (const e of mine) {
+      if (out.length >= 500) return out;
+      const site = own ? siteOf(r.central.id, r.central.datacenterId) : '';
+      out.push({ id: e.id, state: own ? 'corp' : r.state === 'edge-only' ? 'pending' : r.state === 'switching' ? 'switching' : 'central',
+        ...(own ? { corp: capStr(names.get(lc(r.central.datacenterId)) || r.central.datacenterId, 80), site: site == null ? null : capStr(site, 80) } : {}) });
+    }
+  }
+  return out;
+}
+
 /** 진행 중인 전환 취소 — 중앙 스캔 · 비밀번호는 그대로다. 이미 엣지에 저장된 사본은 엣지에 남는다(화면이 알린다). */
 export function cancelHandover(id, now = Date.now()) {
   const bad = unreadable(); if (bad) return bad;
@@ -162,7 +271,7 @@ export function revertRange(id) {
   const e = getScanRangeRaw(id);
   if (!e) return { ok: false, code: 'not-found', reason: '없는 항목입니다.' };
   if (e.managedBy !== 'corp') return { ok: false, code: 'not-corp', reason: '법인 관리 항목이 아닙니다.' };
-  const err = updateScanRangeEntries((entries) => { const { managedBy: _m, corpAgent: _a, corpRangeId: _r, corpAt: _t, ...rest } = entries[e.id]; entries[e.id] = { ...rest, updatedAt: Date.now() }; });
+  const err = updateScanRangeEntries((entries) => { const { managedBy: _m, corpAgent: _a, corpRangeId: _r, corpAt: _t, corpBy: _b, ...rest } = entries[e.id]; entries[e.id] = { ...rest, updatedAt: Date.now() }; });
   if (err) return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(err, 120)}` };
   return { ok: true, reverted: { id: e.id, name: e.service || (e.ranges || [])[0] || e.id, agent: e.corpAgent || '' } };
 }

@@ -217,6 +217,7 @@ export const BIG_JSON_SMALL = Object.freeze({
   'central:/audit-report': '엣지 작업 기록 — 한 번에 200줄 × 400KB 상한(agent/auditPush.js AUDIT_PUSH_MAX_BYTES · v3.106)',
   'central:/vc-registry-report': '엣지 vCenter 등록 요약 — 500건 상한 × 약 400B ≈ 200KB(v3.107 · 비밀 없음)',
   'central:/idrac-range-report': '엣지 iDRAC 스캔 대역 요약 — 대역 조각 1만 × 약 32B + 항목 500건 ≈ 450KB 상한(v3.124 · 비밀 없음)',
+  'central:/idrac-range-scan-result': '법인 관리 대역 스캔 요청의 회신 — 한 건 · 상태와 수 몇 칸(v3.126 · 비밀 없음)',
   'central:/idrac-range-handover-result': '넘겨받은 스캔 대역의 저장 회신 — 한 번에 50건 이하 · 번호와 결과 몇 칸(v3.125 · 비밀 없음)',
   'central:/svcmon-config-ack': '배정 sig 확인응답 한 줄',
   'central:/idrac-scan-progress': '진행률 숫자 몇 개',

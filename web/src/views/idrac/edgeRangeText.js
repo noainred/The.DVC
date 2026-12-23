@@ -4,23 +4,24 @@ import { recvAgo } from '../edgeVcRegistryText.js';
 
 /** 대조 상태 → 배지 색 · 설명. 키는 서버 central/edgeIdracRanges.js RANGE_COMPARE_STATES 와 같다(라벨은 서버 값을 쓴다). */
 export const RANGE_STATE_TONE = Object.freeze({
+  'corp-deleted': { color: 'red', hint: '담당 엣지에서 이 대역이 지워졌습니다 — 항목과 찾은 서버의 이력은 그대로입니다. 아래 표에서 확인하고 지우거나 그대로 두세요.' },
   corp: { color: 'green', hint: '법인 관리 대역입니다 — 대역 · 계정 · 스캔은 법인 포탈(엣지)이 주인이고 중앙에는 계정이 없습니다.' },
   switching: { color: 'blue', hint: '법인 관리로 넘어가는 중입니다 — 엣지 저장과 엣지 첫 스캔이 확인될 때까지 중앙 스캔과 비밀번호는 그대로입니다.' },
   target: { color: 'blue', hint: '스캔은 엣지가 하는데 대역과 계정은 중앙에만 있습니다 — 법인 관리로 바꿀 대상입니다.' },
   both: { color: 'green', hint: '중앙 대역과 같은 IP 를 엣지도 등록해 두었습니다 — 전환을 준비할 수 있습니다.' },
   diff: { color: 'amber', hint: '중앙과 엣지의 대역이 일부만 겹칩니다 — 어느 쪽이 맞는지 사람이 봐야 합니다.' },
-  'edge-only': { color: 'amber', hint: '중앙 대역과 짝이 되지 않은 엣지 등록입니다 — 승인 대기입니다. 스캔은 그 엣지가 스스로 합니다.' },
+  'edge-only': { color: 'amber', hint: '중앙 대역과 짝이 되지 않은 엣지 등록입니다 — 승인 대기입니다. 아래 표에서 법인을 정해 승인하세요. 승인 전에는 이 대역에서 찾은 서버가 법인 미지정으로 보입니다. 스캔은 그 엣지가 스스로 합니다.' },
   'need-token': { color: 'amber', hint: '공유 토큰 엣지가 올린 대역입니다 — 어느 엣지인지 인증되지 않아 중앙 대역과 견주지 않습니다. 개별 토큰을 발급하면 승인 대기로 바뀝니다.' },
   central: { color: 'gray', hint: '중앙이 직접 스캔하고 짝이 되는 엣지 등록이 보이지 않습니다 — 지금처럼 중앙 관리입니다.' },
 });
 /** 상태 순서(사람이 볼 것 먼저) — 칩 순서와 상태 열 정렬 값. */
-export const RANGE_STATE_ORDER = ['switching', 'diff', 'edge-only', 'need-token', 'target', 'both', 'corp', 'central'];
+export const RANGE_STATE_ORDER = ['corp-deleted', 'switching', 'diff', 'edge-only', 'need-token', 'target', 'both', 'corp', 'central'];
 
 const FLAG_TEXT = Object.freeze({
   'no-summary': '엣지 요약 없음 — 옛 판이거나 아직 받지 못함',
   stale: '대역 요약 낡음',
   unreadable: '법인 대역 못 읽음',
-  'corp-unknown': '엣지의 법인을 모름 — 같은 법인인지 확인 필요',
+  'corp-unknown': '엣지의 법인을 하나로 정할 수 없음 — 같은 법인인지 확인 필요',
   'ranges-cut': '대역이 많아 일부만 받음',
   'bad-ranges': '쓸 수 없는 대역 표기 있음',
   'no-ips': '스캔할 주소 없음',
@@ -29,10 +30,10 @@ const FLAG_TEXT = Object.freeze({
   partial: '엣지 목록을 다 받지 못함',
   'shared-only': '공유 토큰 요약뿐 — 견주지 않음',
   'overlaps-corp': '법인 관리 대역과 주소가 겹침',
-  'corp-not-listed': '담당 엣지 요약에 없음',
+  'corp-unread': '엣지에 정해 둔 법인을 읽지 못함',
+  'corp-differs': '엣지에 정해 둔 법인과 다름',
   'over-cap': '주소 4,096개 초과 — 앞부분만 스캔',
   'also-partial': '일부 겹치는 엣지 등록이 더 있음',
-  'overlaps-central': '중앙의 다른 대역과 주소 겹침',
 });
 /** 표지 한 칸의 글 — '낡음' 은 마지막 수신 시각을 붙인다. */
 export function rangeFlagText(f, row, now = Date.now()) {
@@ -49,6 +50,44 @@ export function rangesText(ranges, max = 4, total = null) {
   const n = Math.max(l.length, num(total) ?? 0);
   return n > max ? `${l.slice(0, max).join(', ')} 외 ${n - max}개` : l.join(', ');
 }
+/** 대역 겹침(결정 I5) — 엣지 이름 · 겹치는 IP 수. 겹치지 않으면 ''. */
+export function overlapText(row) {
+  const l = row?.overlaps || []; if (!l.length) return '';
+  return `대역 겹침 — ${l.slice(0, 3).map((o) => `${o.agent} · IP ${o.ips}개${o.unknownCorp ? '(법인을 몰라 같은 망인지 확인 필요)' : ''}`).join(', ')}${l.length + (row.overlapsMore || 0) > 3 ? ` 외 ${l.length + (row.overlapsMore || 0) - 3}곳` : ''}`;
+}
+/** 스캔 대역 표의 '등록 상태' 칸 — 시안 문구. 중앙 직접 대역은 null('—'). { color, text } */
+export function rangeStatusOf(row, labels = {}) {
+  if (!row || row.state === 'central') return null;
+  if (row.state === 'corp') {
+    const f = (row.flags || []).find((x) => ['no-summary', 'shared-only', 'unreadable', 'stale', 'partial', 'corp-differs'].includes(x));
+    return f ? { color: 'amber', text: FLAG_TEXT[f] } : { color: 'green', text: '일치' };
+  }
+  return { color: RANGE_STATE_TONE[row.state]?.color || 'gray', text: labels[row.state] || row.state };
+}
+/** '스캔 요청' 상태 한 줄 — 없으면 null. { tone, text } */
+export function scanRequestText(q, now = Date.now()) {
+  if (!q) return null;
+  const done = q.state === 'done';
+  return { tone: q.active ? 'blue' : done ? 'green' : 'amber',
+    text: `스캔 요청(${recvAgo(q.at, now)}) — ${done ? `끝남${num(q.found) != null ? ` · 발견 ${q.found}대` : ''}${num(q.authFailed) ? ` · 인증 실패 ${q.authFailed}대` : ''}` : q.text}` };
+}
+/** 스캔 요청을 누를 수 없는 사유 — 누를 수 있으면 ''. */
+export function scanRequestBlock(row, enabled = true) {
+  if (!row) return '엣지 요약을 읽는 중이거나 읽지 못했습니다.';
+  if (row.state !== 'corp') return '법인에서 삭제된 대역입니다.';
+  if (!enabled) return '법인이 꺼 둔 대역입니다 — 법인 포탈에서 켜야 합니다.';
+  if (row.scanRequest?.active) return '이미 요청했습니다.';
+  if (!row.edge?.length || (row.flags || []).some((f) => ['stale', 'unreadable'].includes(f))) return '담당 엣지의 요약이 없거나 오래됐습니다 — 엣지 통신을 확인하세요.';
+  if (!row.scanReq) return '엣지 업그레이드 필요 — 스캔 요청을 모르는 판입니다.';
+  return '';
+}
+/** 법인 포탈(엣지) — 중앙이 정한 법인 · 데이터센터(읽기 전용). v = 이 대역의 중앙 보기 · known = 중앙이 목록을 돌려준 적이 있다. */
+export function centralPlaceText(v, known) {
+  if (!v) return known ? '중앙에 아직 없음' : '—';
+  if (v.state === 'corp') return `${v.corp || '—'} · ${v.site === null ? '데이터센터 모름(중앙이 읽지 못함)' : v.site || '데이터센터 미지정'}`;
+  return { pending: '중앙 승인 대기', switching: '전환 중', central: '중앙 관리 대역과 짝' }[v.state] || '—';
+}
+
 /** 겹치는 엣지 등록이 없는 행의 엣지 칸 — 그 엣지 목록을 다 알 때만 '없음', 아니면 '모름'. */
 export function noEdgeText(row) {
   return (row?.flags || []).some((f) => ['no-summary', 'shared-only', 'partial', 'unreadable'].includes(f)) ? '모름' : '없음';

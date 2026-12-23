@@ -12,8 +12,11 @@ import { resilientFetch, retryDelayMs } from '../util/resilientFetch.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { runLocalIdracScan } from '../idrac/localScan.js';
 import { registerScanned } from '../idrac/registry.js';
+import { getScanRangeRaw, scanRangesLoadError } from '../idrac/scanRanges.js';
+import { lastScanOf, pushIdracRangesNow, setRangeScanRun, rangeScanRun } from './idracRangePush.js';
+import { logAudit } from '../audit.js';
 import { pollNow } from '../idrac/poller.js';
-import { tryAcquireScan, releaseScan, scanLockBusy } from '../idrac/scanPoller.js'; // v2.612 EDGE2612-01
+import { tryAcquireScan, releaseScan, scanLockBusy, runIdracScanOnce } from '../idrac/scanPoller.js'; // v2.612 EDGE2612-01
 
 let timer = null;
 import { centralStatusOnlySupport } from './centralStatusOnly.js';
@@ -162,6 +165,73 @@ export async function runIdracScanWorkerOnce() {
   } finally { running = false; }
 }
 
+/*
+ * v3.126(iDRAC 법인 전환 5-3 · 결정 I2): 중앙이 대역 번호만 보내고, 대역 · 계정은 이 엣지 것으로 스캔한다. 여러 개면 하나씩 차례로.
+ *   다른 스캔이 도는 중이면 실행하지 않고 'busy' 로 회신한다(기다렸다 몰래 돌리지 않는다). 폴 주기를 붙잡지 않게 뒤에서 돈다.
+ *   '시작' 회신이 중앙에 닿은 뒤에만 스캔한다 — 닿지 않았는데 돌리면 중앙은 실패로 보고 사람이 다시 눌러 같은 계정으로 두 번 로그인한다.
+ *   끝 회신을 잃으면 다음 폴 때 회신만 다시 보낸다(스캔은 다시 하지 않는다). 그동안 요약의 scanRun 이 '아직 이 요청을 안고 있다' 를 알린다.
+ */
+const UNSENT_MAX_MS = 30 * 60_000;
+let _rangeScan = null;
+let lastRangeScan = null;
+const _unsentReply = new Map();   // reqId → 못 보낸 끝 회신
+function noteRun(reqId) { setRangeScanRun(reqId || [..._unsentReply.keys()].pop() || ''); }
+async function replyRangeScan(body) {
+  try {
+    const r = await resilientFetch(`${config.agent.centralUrl}/api/central/idrac-range-scan-result`, { method: 'POST', headers: headers(), body: JSON.stringify({ ...body, agent: config.agent.name }), timeoutMs: 15_000, retries: 3 });
+    if (r.status === 410) return { gone: true, error: '중앙에 없는 요청입니다' };   // 다시 누른 새 요청에 밀렸거나 중앙이 재시작했다
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return null;
+  } catch (e) { const why = String(e?.message || e).slice(0, 160); console.warn(`[idrac-scan-agent] 스캔 요청 회신(${body.state})을 중앙에 보내지 못했습니다: ${why}`); return { gone: false, error: why }; }
+}
+async function flushRangeReplies() {
+  let cleared = false;
+  for (const [reqId, { at, ...body }] of [..._unsentReply]) {
+    const f = await replyRangeScan(body);
+    if (f && !f.gone && Date.now() - at <= UNSENT_MAX_MS) return;   // 다음 폴에 다시
+    if (f && !f.gone) console.warn('[idrac-scan-agent] 스캔 요청 끝 회신을 30분 동안 보내지 못해 버렸습니다 — 중앙은 결과를 받지 못한 것으로 끝냅니다.');
+    _unsentReply.delete(reqId); cleared = true;
+  }
+  if (!_rangeScanBusy) { noteRun(''); if (cleared) pushIdracRangesNow().catch(() => {}); }
+}
+let _rangeScanBusy = false;
+async function runOneRangeScan(q) {
+  const reqId = typeof q?.reqId === 'string' ? q.reqId.slice(0, 64) : ''; const id = typeof q?.id === 'string' ? q.id.slice(0, 128) : '';
+  if (!reqId || !id) return;
+  const finish = async (state, extra = {}) => {
+    const f = await replyRangeScan({ reqId, state, ...extra });
+    if (f && !f.gone && _unsentReply.size < 20) _unsentReply.set(reqId, { at: Date.now(), reqId, state, ...extra });
+    lastRangeScan = { at: Date.now(), reqId, state, ...extra, ...(f ? { postError: f.error } : {}) };
+  };
+  const e = getScanRangeRaw(id); const a = String(e?.agent || '').trim();
+  if (!e) return finish('refused', { reason: scanRangesLoadError() ? '엣지의 스캔 대역 파일을 읽지 못했습니다' : '엣지에 없는 대역입니다' });
+  if (a && a !== '__local__') return finish('refused', { reason: '이 엣지가 직접 스캔하는 대역이 아닙니다' });
+  if (e.enabled === false) return finish('refused', { reason: '법인이 꺼 둔 대역입니다' });
+  if (scanLockBusy()) return finish('busy');
+  const name = String(e.service || (e.ranges || [])[0] || id).slice(0, 80);
+  noteRun(reqId);
+  const f = await replyRangeScan({ reqId, state: 'started' });
+  if (f?.gone) { lastRangeScan = { at: Date.now(), reqId, state: 'refused', reason: f.error }; return undefined; }
+  if (f) return finish('refused', { reason: '시작 회신을 보내지 못해 스캔하지 않았습니다' });
+  if (scanLockBusy()) return finish('busy');
+  logAudit({ user: 'central', action: '중앙 요청으로 iDRAC 대역 스캔', target: name, detail: '대역 · 계정은 이 엣지 것을 씀' });
+  const r = await runIdracScanOnce({ id, manual: true, noResume: true });
+  if (!r?.ok) return finish('failed', { reason: String(r?.reason || '사유 모름').slice(0, 200) });
+  const l = lastScanOf(getScanRangeRaw(id)?.lastRun);
+  await finish(!l || l.state === 'fail' || l.state === 'stopped' ? 'failed' : 'done', { found: l?.found ?? null, authFailed: l?.authFailed ?? null, ...(l?.state === 'stopped' ? { reason: '중지됨' } : l?.state === 'fail' ? { reason: '스캔 오류' } : {}) });
+  return undefined;
+}
+function runRangeScans(list) {
+  const run = async () => {
+    _rangeScanBusy = true;
+    try { for (const q of list.slice(0, 20)) { try { await runOneRangeScan(q); } catch (e) { console.warn(`[idrac-scan-agent] 스캔 요청 처리 오류: ${String(e?.code || e?.name || 'error')}`); } finally { noteRun(''); pushIdracRangesNow().catch(() => {}); } } } finally { _rangeScanBusy = false; }
+  };
+  _rangeScan = (_rangeScan || Promise.resolve()).then(run);
+  return _rangeScan;
+}
+export const _runRangeScansForTest = (l) => runRangeScans(l);
+export const _rangeScanIdleForTest = () => _rangeScan || Promise.resolve();
+
 async function runIdracScanWorkerInner() {
   try {
     // v2.612 EDGE2612-01: 이 엣지에서 스캔(중앙 PUSH·주기)이 도는 중이면 잡을 인출하지 않는다 — 인출하면 겹쳐 돌거나
@@ -178,7 +248,7 @@ async function runIdracScanWorkerInner() {
       if (!cap.ok) { lastSkipBusy = { at: Date.now(), by: busy.by, heartbeat: false, reason: `${cap.reason || 'central-version-unknown'} — 중앙 v${cap.version || '미상'} 이 생존 폴(v${IDRAC_BUSY_POLL_MIN_CENTRAL} 이상)을 모르거나 버전을 읽지 못해 잠금 중에는 폴하지 않습니다` }; return null; }
       busyPoll = true;
     }
-    const url = `${config.agent.centralUrl}/api/central/idrac-scan-jobs?agent=${encodeURIComponent(config.agent.name)}${busyPoll ? '&busy=1' : ''}`;
+    const url = `${config.agent.centralUrl}/api/central/idrac-scan-jobs?agent=${encodeURIComponent(config.agent.name)}${busyPoll ? '&busy=1' : ''}${rangeScanRun() ? `&scanRun=${encodeURIComponent(rangeScanRun())}` : ''}`;
     const r = await resilientFetch(url, { headers: headers(), timeoutMs: 15_000, retries: busyPoll ? 0 : 2 });
     if (!r.ok) {
       // v2.582 BUG-1: 예전에는 여기서 조용히 null — 중앙이 403(개별 토큰 아님·엣지 이름 불일치)이나 5xx 를
@@ -189,6 +259,8 @@ async function runIdracScanWorkerInner() {
     }
     const body = await readJsonCapped(r, EDGE_RESPONSE_MAX_BYTES, '중앙 응답');
     const jobs = body?.jobs;
+    if (_unsentReply.size && !_rangeScanBusy) flushRangeReplies().catch(() => {});
+    if (Array.isArray(body?.rangeScans) && body.rangeScans.length) runRangeScans(body.rangeScans);   // v3.126: 법인 관리 대역의 '지금 스캔' 요청(대역 번호만)
     lastPollAt = Date.now(); lastPollError = null; failStreak = 0;
     if (busyPoll) {
       lastSkipBusy = { at: Date.now(), by: busy.by, heartbeat: body?.busyAck === true };
@@ -270,7 +342,7 @@ function noteFail(kind, detail) {
 
 export function getIdracScanWorkerStatus() {
   // lastPollAt: 마지막 성공 인출 · lastPollError: 마지막 실패(성공하면 null · streak 는 연속 실패 수)
-  return { name: config.agent.name, centralUrl: config.agent.centralUrl || null, pollMs: POLL_MS, last, lastPollAt: lastPollAt || null, lastPollError, progressError: _progressError, lastSkipBusy,
+  return { name: config.agent.name, centralUrl: config.agent.centralUrl || null, pollMs: POLL_MS, last, lastPollAt: lastPollAt || null, lastPollError, progressError: _progressError, lastSkipBusy, lastRangeScan,
     // v2.742(EDGE-03): 보내지 못해 다음 주기에 다시 보낼 결과 회신 · 끝내 버린 회신
     unsentResults: _unsent.map((x) => ({ reqId: x.payload?.reqId || null, attempts: x.attempts, nextAt: x.nextAt, lastError: x.lastError })),
     unsentDropped: _unsentDropped };

@@ -323,8 +323,8 @@ export function setVcenterSiteMany(entries = [], siteCorp = new Map()) {
   return { ok: true, changed, applied, ...extra };
 }
 
-/** 결정 D4 2단계: 장비 → 데이터센터 연결의 종류(등록부에 법인 칸 datacenterId 가 있는 물리 장비). 키 · 화면이 함께 쓴다. */
-export const DEVICE_SITE_KINDS = Object.freeze(['storage', 'sanswitch', 'pdu']);
+/** v3.126 idracrange = iDRAC 스캔 대역(결정 I3 — 대역마다 중앙이 정한다). 결정 D4 2단계: 장비 → 데이터센터 연결의 종류(등록부에 법인 칸 datacenterId 가 있는 물리 장비). 키 · 화면이 함께 쓴다. */
+export const DEVICE_SITE_KINDS = Object.freeze(['storage', 'sanswitch', 'pdu', 'idracrange']);
 /** 저장 키 '<종류>:<id>' — 종류가 틀리거나 id 가 비면 ''. */
 export function deviceSiteKey(kind, id) {
   const k = String(kind ?? ''); const i = norm(id);

@@ -51,6 +51,7 @@ import { setGuestGpu, withGpuTrust, mbOrNull, tempOrNull } from '../gpu/store.js
 import { setGpuGuestDiag } from '../central/gpuGuestDiag.js';
 import { takePingJobs, setPingResults } from '../central/pingJobs.js';
 import { dropRangeScanJobs, takeIdracScanJobs, applyIdracScanResult, setIdracScanProgress, agentOfReq, noteIdracScanBusyPoll } from '../central/idracScanJobs.js';
+import { takeRangeScanRequests, noteRangeScanPoll, noteRangeScanRun, applyRangeScanReply } from '../central/idracScanRequests.js';   // v3.126
 import { pullNow as pullCollectorsNow } from '../collector/puller.js';
 import { upsertCollectorFromAgent, ssrfBlockReasonResolved, verifyDerivedCollectorUrl } from '../collector/registry.js';
 import { selfRegisterDerivedUrl } from '../collector/transportPolicy.js'; // 2026-10-09 검토 S-09
@@ -85,7 +86,9 @@ import { load as loadGuestDiskSettings } from '../guestdisk/settings.js';
 import { sanitizeGuestDiskVms, splitVmsByOwner } from '../guestdisk/analyze.js';
 import { namespaceShadows, inVcNamespace } from '../util/vcNamespace.js';   // 반증 19회차 E1' — 인벤토리 원소 id 네임스페이스(최장 프리픽스 코어 하나)
 import { brokerFetch as credentialBrokerFetch } from '../security/credentialStore.js';
-import { logAudit } from '../audit.js';
+import { logAudit, logAuditMany } from '../audit.js';
+import { resetRangeOwner } from '../central/idracRangeOwner.js';   // v3.126
+import { rangeSiteNames } from '../central/idracRangeSites.js';
 import { auditChangeFields } from '../auditChange.js';
 import { takeBmstorJobs, ackBmstorJob, bmstorAgentOfReq, lateBmstorResult, bmstorJobKnown } from '../bmstor/jobs.js';
 import { applyBmstorResults } from '../bmstor/poller.js';
@@ -794,10 +797,10 @@ centralRouter.post('/idrac-range-report', requireCentral(), async (req, res) => 
     if (!isAgent) return res.json({ ...r, needAgentToken: true });
     // v3.125(5-2 전환 절차 가): 요약이 새로 왔으면 ① 엣지 첫 스캔이 확인된 대역을 법인 관리로 마치고 법인 관리 항목을 요약에 맞춘다 ② 대기 중인 넘겨주기를 이 응답에 한 번 싣는다.
     //   반영 실패는 수신을 실패로 만들지 않는다(다음 요약 때 다시 본다). ⚠ handover 에는 계정이 들어 있다 — 로그 · 기록에 싣지 말 것.
-    let corp = null; let handover = [];
+    let corp = null; let handover = []; let centralView = null;
     if (!r.stale) {
       try {
-        const { syncRangesFromEdge, takeHandovers } = await import('../central/idracCorp.js');
+        const { syncRangesFromEdge, takeHandovers, autoAddRanges, rangeCentralView } = await import('../central/idracCorp.js');
         const s = syncRangesFromEdge(name);
         corp = s.ok ? { finished: s.finished.length, changed: s.changed.length } : { failed: s.code || 'error' };
         if (!s.ok) console.warn(`[idrac-corp] ${name} 요약 반영 실패: ${String(s.reason || s.code).slice(0, 160)}`);
@@ -810,10 +813,21 @@ centralRouter.post('/idrac-range-report', requireCentral(), async (req, res) => 
           const { lastRun: _l, ...patch } = c.patch;
           if (Object.keys(patch).length) logAudit({ user: `edge:${name}`, action: '법인 관리 iDRAC 대역 엣지 요약 반영', target: c.name, detail: Object.keys(patch).join(' · '), ip: req.ip || '', ...auditChangeFields(Object.fromEntries(Object.keys(patch).map((k) => [k, c.before[k]])), patch) });
         }
+        // v3.126(5-3): 법인이 하나로 정해진 엣지의 새 대역은 바로 법인 관리로 — 아니면 '승인 대기' 로 남는다.
+        const a = autoAddRanges(name);
+        if (!a.ok) { corp.addFailed = a.code || 'error'; console.warn(`[idrac-corp] ${name} 새 대역 등록 실패: ${String(a.reason || a.code).slice(0, 160)}`); }
+        if (a.added.length || a.moved?.length) {
+          corp.added = a.added.length; resetRangeOwner();
+          logAuditMany([...a.added.map((x) => ({ user: `edge:${name}`, action: 'iDRAC 대역 법인 관리로 등록(엣지에 정해 둔 법인)', target: x.name, detail: `담당 엣지 ${x.agent} · 대역 ${x.ranges}개`, ip: req.ip || '', ...auditChangeFields({ 관리주체: '' }, { 관리주체: '법인', 법인: x.datacenterId }) })),
+            ...(a.moved || []).map((x) => ({ user: `edge:${name}`, action: '법인 관리 iDRAC 대역의 법인 바뀜(엣지에 정해 둔 법인)', target: x.name, detail: `${x.from} → ${x.to}`, ip: req.ip || '', ...auditChangeFields({ 법인: x.from }, { 법인: x.to }) }))]);
+        }
         if (req.body?.handover === 1) handover = takeHandovers(name);
+        if (a.left) { corp.left = a.left; console.warn(`[idrac-corp] ${name} 새 대역 ${a.left}개는 중앙 대역 상한 때문에 등록하지 못했습니다`); }
+        if (req.body?.scanReq === 1) noteRangeScanRun(name, typeof req.body.scanRun === 'string' ? req.body.scanRun : '');
+        if (req.body?.scanReq === 1) centralView = rangeCentralView(name, { siteOf: await rangeSiteNames() });
       } catch (e) { corp = { failed: 'error' }; console.warn(`[idrac-corp] 요약 반영 오류: ${String(e?.code || e?.name || 'error').slice(0, 80)}`); }
     }
-    res.json({ ...r, ...(corp ? { corp } : {}), ...(handover.length ? { handover } : {}) });
+    res.json({ ...r, ...(corp ? { corp } : {}), ...(handover.length ? { handover } : {}), ...(centralView ? { centralView } : {}) });
   } catch (e) {
     res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
   }
@@ -1847,10 +1861,23 @@ function edgeNameRegistered(name) {
 centralRouter.get('/idrac-scan-jobs', requireCentral(), (req, res) => {
   // v2.604(감사 TIM2604-04): 개별 토큰이면 토큰 이름을 먼저 쓴다(바인딩 검사와 같은 이름). 공유 토큰만 ?agent= 를 쓴다.
   const who = req.centralAuth?.mode === 'agent' && req.centralAuth.agent ? req.centralAuth.agent : req.query.agent;
+  const own = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : '';   // v3.126: '지금 스캔' 요청(대역 번호만)은 개별 토큰 엣지에만
   // v2.622(감사 RECENT-03·EDGE-02): ?busy=1 = 엣지가 스캔 잠금 중이라 잡을 받을 수 없다 — 폴 시각만 갱신하고 잡은 주지 않는다.
   //   busyAck 로 '이 중앙은 busy 를 이해한다' 를 알린다(엣지는 health-probe 버전으로 먼저 확인한 뒤에만 이 폴을 보낸다).
-  if (String(req.query.busy || '') === '1') { noteIdracScanBusyPoll(who); return res.json({ ok: true, jobs: [], busyAck: true }); }
-  res.json({ ok: true, jobs: takeIdracScanJobs(who) });
+  const busyPoll = String(req.query.busy || '') === '1';
+  if (own) noteRangeScanPoll(own, { busy: busyPoll, run: req.query.scanRun });
+  if (busyPoll) { noteIdracScanBusyPoll(who); return res.json({ ok: true, jobs: [], busyAck: true }); }
+  const jobs = takeIdracScanJobs(who);
+  const rangeScans = own && !jobs.length ? takeRangeScanRequests(own) : [];   // 작업을 함께 주면 엣지가 바빠 요청을 버린다 — 다음에 준다
+  res.json({ ok: true, jobs, ...(rangeScans.length ? { rangeScans } : {}) });
+});
+
+// v3.126(iDRAC 법인 전환 5-3): '지금 스캔' 요청의 엣지 회신(시작 · 끝 · 스캔 중 · 거절) — 개별 토큰 엣지만.
+centralRouter.post('/idrac-range-scan-result', requireCentral(), (req, res) => {
+  if (req.centralAuth.mode !== 'agent') return res.status(403).json({ ok: false, code: 'need-agent-token', reason: '스캔 요청의 회신은 개별 토큰 엣지만 보낼 수 있습니다.' });
+  const r = applyRangeScanReply(req.centralAuth.agent, req.body);
+  if (!r.ok) return res.status(r.code === 'unknown' ? 410 : 400).json({ ok: false, code: r.code, reason: r.reason });
+  res.json({ ok: true });
 });
 
 // 위임 iDRAC 스캔: 에이전트가 스캔 진행률(중간)을 보고. Body: { reqId, scanned, total }

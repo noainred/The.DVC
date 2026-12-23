@@ -3,14 +3,14 @@ import { fetchJson, sendJson, postJson } from '../../api.js';
 import { ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { recvAgo, stateLabel, edgeCountText } from '../edgeVcRegistryText.js';
-import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText } from './edgeRangeText.js';
+import { RANGE_STATE_TONE, RANGE_STATE_ORDER, rangeFlagText, rangesText, noEdgeText, lastScanText, intervalText, rangeEdgeStatusText, legacyText, filterRangeRows, edgePushLine, handoverText, convertPreviewText, overlapText } from './edgeRangeText.js';
 
 /**
  * iDRAC 스캔 대역 › 법인 대역 대조(v3.124 — iDRAC 법인 전환 5-1 · 시안 docs/design/corp-federation-idrac). 5-2(v3.125)부터 '전환 대상' · '양쪽 등록' 을 골라 법인 관리로 전환한다.
  *   중앙: 중앙 스캔 대역과 엣지(법인 포탈)가 올린 대역 요약을 같은 IP 인지로 나란히. 엣지 포탈: 자기가 올린 상태 한 줄.
  *   서버: GET /admin/idrac-edge-ranges(관리자 · 전체 범위 · 관리자 판본). 403 이면 그리지 않는다.
  */
-export default function EdgeRangeCard({ datacenters = [], onChanged }) {
+export default function EdgeRangeCard({ datacenters = [], onChanged, onData, reloadKey = '' }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [hidden, setHidden] = useState(false);
@@ -26,11 +26,11 @@ export default function EdgeRangeCard({ datacenters = [], onChanged }) {
     const my = ++seq.current;
     setBusy(true);
     return fetchJson('/admin/idrac-edge-ranges')
-      .then((d) => { if (my === seq.current) { setData(d); setErr(null); } })
-      .catch((e) => { if (my !== seq.current) return; if (e?.status === 403) setHidden(true); else setErr(e); })
+      .then((d) => { if (my === seq.current) { setData(d); setErr(null); onData?.(d); } })
+      .catch((e) => { if (my !== seq.current) return; if (e?.status === 403) setHidden(true); else { setErr(e); onData?.((prev) => (prev ? { ...prev, reloadFailed: true } : prev)); } })
       .finally(() => { if (my === seq.current) setBusy(false); });
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [reloadKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- 중앙 대역이 바뀌면(저장 · 승인 · 삭제) 다시 대조한다
   const removeEdge = (agent) => {
     setDelBusy(true); setDelErr(null);
     sendJson(`/admin/idrac-edge-ranges/${encodeURIComponent(agent)}`, 'DELETE')
@@ -97,7 +97,7 @@ export default function EdgeRangeCard({ datacenters = [], onChanged }) {
             ))}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 6, overflowWrap: 'anywhere' }}>
-            중앙 대역: 엣지가 스캔 {data.summary?.delegated ?? 0}개 · 중앙이 직접 스캔 {data.summary?.direct ?? 0}개 · 법인 관리 {data.summary?.corp ?? 0}개 · 중앙에 저장된 비밀번호 {data.summary?.passwords ?? 0}개
+            중앙 대역: 엣지가 스캔 {data.summary?.delegated ?? 0}개 · 중앙이 직접 스캔 {data.summary?.direct ?? 0}개 · 법인 관리 {data.summary?.corp ?? 0}개{data.summary?.overlaps ? <span style={{ color: 'var(--red)' }}> · 대역 겹침 {data.summary.overlaps}건</span> : null} · 중앙에 저장된 비밀번호 {data.summary?.passwords ?? 0}개
             {legacy ? <span title={(data.legacy?.agents || []).join(', ')} style={data.legacy?.count === 0 ? undefined : { color: 'var(--amber)' }}> · {legacy}</span> : null}
           </div>
         </>
@@ -162,8 +162,9 @@ export default function EdgeRangeCard({ datacenters = [], onChanged }) {
                     <td data-sort={RANGE_STATE_ORDER.indexOf(r.state)} style={{ whiteSpace: 'normal', minWidth: 140, maxWidth: 230 }}><span className={`badge ${RANGE_STATE_TONE[r.state]?.color || 'gray'}`} style={{ whiteSpace: 'normal' }} title={RANGE_STATE_TONE[r.state]?.hint}>{stateLabel(data.labels, r.state)}</span>
                       {(() => { const h = handoverText(r.handover, now, r.central?.passwords); return h ? <div style={{ fontSize: 11, marginTop: 3, color: `var(--${h.tone})` }}>{h.text}</div> : null; })()}
                       {r.state === 'switching' && <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title="중앙 스캔과 비밀번호는 그대로 둡니다" onClick={() => cancel(r.central.id)}>전환 취소</button>}
+                      {overlapText(r) ? <div style={{ fontSize: 11, marginTop: 3, color: 'var(--red)' }}>{overlapText(r)}</div> : null}
                       {r.convertBlock ? <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>{r.convertBlock}</div> : null}
-                      {r.state === 'corp' && (confirmRev === r.central.id
+                      {(r.state === 'corp' || r.state === 'corp-deleted') && (confirmRev === r.central.id
                         ? <span className="flex gap" style={{ flexWrap: 'wrap', marginTop: 4 }}><button className="logout-btn" style={{ padding: '4px 10px' }} disabled={convBusy} onClick={() => revert(r.central.id)}>{convBusy ? '되돌리는 중…' : '되돌림 확인'}</button><button className="logout-btn" style={{ padding: '4px 10px' }} disabled={convBusy} onClick={() => setConfirmRev(null)}>취소</button></span>
                         : <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title="법인 관리 표지를 뗍니다. 중앙이 다시 스캔하려면 계정을 다시 입력해야 합니다." onClick={() => setConfirmRev(r.central.id)}>중앙 관리로 되돌림</button>)}</td>
                     <td data-sort={r.central?.ips ?? ''} style={{ whiteSpace: 'normal', minWidth: 200, maxWidth: 300, wordBreak: 'break-word' }}>{r.central

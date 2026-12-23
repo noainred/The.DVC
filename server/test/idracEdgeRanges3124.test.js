@@ -122,7 +122,7 @@ test('대조 — 전환 대상 · 양쪽 등록 · 대역 다름 · 중앙 관�
   assert.deepEqual(['c:t', 'c:b', 'c:d', 'c:c', 'c:db', 'e:edge-pl:only', 's:edge-x:s'].map((k) => by(r, k)?.state), ['target', 'both', 'diff', 'central', 'both', 'edge-only', 'need-token']);
   assert.equal(by(r, 'c:d').edge[0].overlap, 10);
   assert.deepEqual(by(r, 'c:t').flags, []);
-  assert.deepEqual(r.summary, { counts: { corp: 0, switching: 0, both: 2, diff: 1, target: 1, central: 1, 'edge-only': 1, 'need-token': 1 }, delegated: 3, direct: 2, corp: 0, passwords: 5, total: 7 });
+  assert.deepEqual(r.summary, { overlaps: 0, counts: { 'corp-deleted': 0, corp: 0, switching: 0, both: 2, diff: 1, target: 1, central: 1, 'edge-only': 1, 'need-token': 1 }, delegated: 3, direct: 2, corp: 0, passwords: 5, total: 7 });
   assert.ok(!JSON.stringify(r).includes('root'), '중앙 계정 이름을 싣지 않는다');
   // 상태 라벨은 시안 문구
   assert.deepEqual([r.labels.target, r.labels.both, r.labels.diff, r.labels['edge-only'], r.labels.central], ['전환 대상', '양쪽 등록 — 전환 준비', '대역 다름', '승인 대기', '중앙 관리']);
@@ -162,7 +162,7 @@ const cmp = (o) => R.compareIdracRanges({ now: 1_000_000, ...o });
 test('반증 1 — 중앙이 다른 엣지에 맡긴 대역과 겹치는 엣지 등록은 표지로 말한다 · 같은 대역 말고 일부 겹치는 등록도 함께 보인다 · 다른 법인은 빼고', () => {
   const edges = [E('a', [['a1', '10.0.0.0/24']]), E('b', [['b1', '10.0.0.0/25']])];
   const d = cmp({ central: [C('t', ['10.0.0.0/24'], { agent: 'a' })], edges });
-  assert.deepEqual([by(d, 'c:t').state, by(d, 'e:b:b1').state, by(d, 'e:b:b1').flags], ['both', 'edge-only', ['overlaps-central']]);
+  assert.deepEqual([by(d, 'c:t').state, by(d, 'e:b:b1').state, by(d, 'e:b:b1').flags], ['both', 'edge-only', []]);
   const c = cmp({ central: [C('t', ['10.0.0.0/24'])], edges, edgeCorp: new Map([['a', new Set(['dc-pl'])], ['b', new Set(['dc-pl'])]]) });
   assert.deepEqual([by(c, 'c:t').state, by(c, 'c:t').flags, by(c, 'c:t').edge.map((x) => [x.agent, x.overlap]), c.rows.length], ['both', ['also-partial'], [['a', 254], ['b', 126]], 1]);
   const o = cmp({ central: [C('t', ['10.0.0.0/24'], { agent: 'a' })], edges: [edges[1]], edgeCorp: new Map([['b', new Set(['dc-us'])]]) });
