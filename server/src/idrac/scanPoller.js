@@ -240,7 +240,7 @@ export async function runIdracScanOnce(opts = {}) {
   scanStarted(JKIND, 'cycle', {
     label: opts.id ? `대역 ${opts.id}` : opts.datacenterId ? `법인 ${opts.datacenterId}` : `전체 ${entries.length}개 대역`,
     trigger: opts.resumeOf ? 'resume' : (opts.manual ? 'manual' : 'periodic'), resumeOf: opts.resumeOf || null, coversPending: false,
-    meta: { ids: entries.map((e) => String(e.id || '')).filter(Boolean).slice(0, 500), manual: !!opts.manual },
+    meta: { ids: entries.map((e) => String(e.id || '')).filter(Boolean).slice(0, 500), manual: !!opts.manual, ...(opts.noResume ? { noResume: true } : {}) },
   });
   const results = [];
   let foundTotal = 0, registeredTotal = 0, delegatedTotal = 0, heldTotal = 0; const errors = [];
@@ -334,6 +334,8 @@ export async function runIdracScanOnce(opts = {}) {
  * 그 대역을 끝냈으면 빠진다. 진행 중인 스캔이 있으면 busy(5분 뒤 다시 본다), 남은 것이 없으면 covered.
  */
 export async function resumeIdracScan(entry) {
+  // v3.127 반증 2차-3: 중앙이 요청한 스캔은 이어서 돌리지 않는다 — 중앙은 '결과를 받지 못함' 으로 끝내고 사람이 다시 누른다(이어 돌리면 같은 계정으로 두 번 스캔한다).
+  if (entry?.meta?.noResume) return { outcome: 'skipped', note: '중앙이 요청한 스캔이라 이어서 하지 않습니다 — 중앙에서 다시 요청하세요' };
   if (!config.idrac.enabled) return { outcome: 'skipped', note: 'iDRAC 수집이 꺼져 있습니다(IDRAC_ENABLED=false)' };
   if (isStopped()) return { outcome: 'busy', note: '긴급중단 중 — 풀리면 다시 봅니다' };
   if (running) return { outcome: 'busy', note: scanBusyReason(runningKind) };
@@ -407,7 +409,7 @@ export function startIdracScanNow(opts = {}) {
 }
 
 /** v3.125: 법인 관리 대역은 중앙에 계정이 없다 — '계정을 입력하세요' 로 안내하지 않는다. */
-const CORP_SCAN_REFUSAL = '법인 관리 대역입니다 — 스캔은 법인 포탈(엣지)이 자기 주기로 하고, 바로 스캔하려면 법인 포탈에서 실행하세요.';
+const CORP_SCAN_REFUSAL = '법인 관리 대역입니다 — 스캔은 법인 포탈(엣지)이 자기 계정으로 합니다. 바로 스캔하려면 그 대역의 ‘스캔 요청’ 을 누르거나 법인 포탈에서 실행하세요.';
 
 export function idracScanStatus() {
   const enabled = enabledScanRanges();

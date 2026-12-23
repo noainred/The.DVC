@@ -1,6 +1,6 @@
 // 결정 D4 2단계: 장비 → 데이터센터(물리) 연결 카드(DeviceSiteCard.jsx)의 순수 판정 · 문구. 시험은 deviceSiteText.test.js.
 
-export const DEVICE_KIND_LABEL = Object.freeze({ storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU' });
+export const DEVICE_KIND_LABEL = Object.freeze({ storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU', idracrange: 'iDRAC 스캔 대역' });
 
 /** 그 법인의 사이트(대소문자 무시 — 서버 sameCorp 와 같은 기준). 법인이 없으면 빈 목록. */
 export function sitesOfCorp(sites, corp) {
