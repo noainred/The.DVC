@@ -2,11 +2,12 @@
  * svctree/ops.js — 서비스 트리를 고치는 동작(순수 — 저장소 초안 d 만 고친다. vCenter 에는 아무것도 보내지 않는다).
  *   폴더: add(하위 폴더 추가) · rename · move · hide(화면에서 빼기) · remove(폴더만 없애기) · revert(바꾼 곳 한 줄) · resetVc(모두 vCenter 모양으로)
  *   장비: placeVms · placeBms(넣기 · 옮기기) · dropPlaces(되돌리기 · 폴더에서 빼기)
+ *   스토리지 · 네트워크: placeGears(여러 폴더에 넣을 수 있다 · 등록 안 된 것은 적어 넣는다) · dropGears · editHand
  * 권한 · 범위 · 같은 법인 판정은 라우트가 먼저 한다(routes/api/svcTree.js). 여기서는 트리 규칙만: 같은 곳에 같은 이름 없음 · 자기 자신/하위로 못 감 · 32단계.
  * 모든 동작은 { error, status? } 또는 { result } 를 돌려준다(store.mutate 규약).
  */
 import { MAX_DEPTH, isPortalKey, isVcKey, namePath, depthOf } from './build.js';
-import { cleanFolderName, newFolderKey } from './store.js';
+import { cleanFolderName, newFolderKey, cleanHand, newHandKey, gearSlot, gearFold, handHomes, isGearSide } from './store.js';
 import { q } from '../util/josa.js';
 
 const no = (error, status = 400, code) => ({ error, status, ...(code ? { code } : {}) });
@@ -86,6 +87,10 @@ export function hideFolder(d, tree, { vc, k, hidden }, { by, at }) {
   }
   return { result: { k, name: n.name, hidden } };
 }
+/** 직접 넣은 장비의 자리를 옮겨 적는다(폴더가 없어질 때) — 그 자리에 같은 장비가 이미 있으면 한 줄로 합친다. */
+function moveGear(rec, tree, slot, p, to, by, at) {
+  if (p.folder === to) return; delete rec.gears[slot]; const s = gearSlot(p.key, to); if (!rec.gears[s]) rec.gears[s] = { ...p, folder: to, at, by }; note(rec, tree, to);
+}
 /** 폴더만 없애기 — 안의 것은 한 단계 위로. vCenter 폴더는 '없앰' 표시만(되돌릴 수 있다) · 포탈 폴더는 기록을 지우고 안의 것을 위로 옮겨 적는다. */
 export function removeFolder(d, tree, { vc, k }, { by, at }, homeOf = () => null) {
   const n = liveNode(tree, k); if (!n) return no(GONE, 404);
@@ -103,6 +108,7 @@ export function removeFolder(d, tree, { vc, k }, { by, at }, homeOf = () => null
   for (const m of ['edits', 'added']) for (const [ek, e] of Object.entries(rec[m])) if (ek !== k && e.parent === k) { if (heir !== ek) { rec[m][ek] = { ...e, parent: heir }; note(rec, tree, heir); } else rec[m][ek] = m === 'added' ? { ...e, parent: '' } : bareOf(e); }   // 시각은 그대로 — 올리면 같은 폴더의 더 새 기록을 이긴다
   for (const [key, p] of Object.entries(d.vms)) if (p.vc === vc && p.folder === k) { if (!n.parentLost && homeOf(key) === up) delete d.vms[key]; else { d.vms[key] = { ...p, folder: heir, at, by }; note(rec, tree, heir); } }
   for (const [key, p] of Object.entries(d.bms)) if (p.vc === vc && p.folder === k) { d.bms[key] = { ...p, folder: heir, at, by }; note(rec, tree, heir); }
+  for (const [s, p] of Object.entries(rec.gears)) if (p.folder === k) moveGear(rec, tree, s, p, heir, by, at);
   delete rec.added[k];
   return { result };
 }
@@ -123,23 +129,29 @@ export function revertFolder(d, tree, { vc, k, what }, { by, at }, homeOf) {
 }
 /**
  * 이 vCenter 에서 포탈이 바꾼 것을 모두 지운다 — 폴더 · 옮긴 VM(다른 vCenter 의 폴더로 보낸 것도) · 넣은 물리 서버.
+ * keepGear(기록) 가 참인 스토리지 · 네트워크 장비(그 계정에 알릴 수 없는 것)도 남긴다 — 자리는 같은 방식으로.
  * keysOf(kind, key, rec) = 함께 지울 그 장비의 기록 키(옛 줄까지 — forest.js recordKeys).
  * keep(kind, key, rec) 가 참인 기록(그 계정이 바꿀 수 없는 vCenter 의 장비 · 자리)이 하나라도 섞인 장비는 남긴다 — 들어 있던 폴더가 함께 지워지면 가장 가까운 vCenter 폴더로 옮겨 적는다.
  */
-export function resetVc(d, tree, vc, { keep = () => false, keysOf = (_kind, key) => [key] } = {}, { by = '', at = 0 } = {}) {
+export function resetVc(d, tree, vc, { keep = () => false, keepGear = () => false, keysOf = (_kind, key) => [key] } = {}, { by = '', at = 0 } = {}) {
   const rec = d.rec(vc); const stay = []; const cut = { vm: new Set(), bm: new Set() }; const maps = { vm: d.vms, bm: d.bms };
   for (const kind of ['vm', 'bm']) for (const [k, p] of Object.entries(maps[kind])) {
     if (p.vc !== vc && !(kind === 'vm' && p.from === vc)) continue;
     const all = keysOf(kind, k, p); if (all.some((w) => keep(kind, w, maps[kind][w]))) { if (p.vc === vc) stay.push([maps[kind], k, p]); } else for (const w of all) cut[kind].add(w);
   }
   const safe = (k) => { let c = k; for (let g = 0; g <= tree.nodes.size && isPortalKey(c); g += 1) { const n = tree.nodes.get(c); if (!n) return ''; c = n.parentLost ? n.parentRaw : n.parent; } return c; };
-  const seen = { ...rec.seen }; for (const m of ['edits', 'added', 'seen']) for (const k of Object.keys(rec[m])) delete rec[m][k];
+  const seen = { ...rec.seen }; const was = Object.entries(rec.gears); for (const m of ['edits', 'added', 'gears', 'seen']) for (const k of Object.keys(rec[m])) delete rec[m][k];
   for (const kind of ['vm', 'bm']) for (const k of cut[kind]) { d.rec(maps[kind][k].vc); delete maps[kind][k]; }
   for (const [m, k, p] of stay) {
     const f = safe(p.folder); if (f !== p.folder) m[k] = { ...p, folder: f, at, by };
     if (Object.hasOwn(seen, f)) rec.seen[f] = seen[f]; note(rec, tree, f);
   }
-  return { result: { vms: cut.vm.size, bms: cut.bm.size } };
+  let gears = 0;
+  for (const [s, p] of was) {
+    if (!keepGear(p)) { gears += 1; continue; }
+    const f = safe(p.folder); if (Object.hasOwn(seen, f)) rec.seen[f] = seen[f]; if (f === p.folder) { rec.gears[s] = p; note(rec, tree, f); } else moveGear(rec, tree, s, p, f, by, at);
+  }
+  return { result: { vms: cut.vm.size, bms: cut.bm.size, ...(gears ? { gears } : {}) } };
 }
 const newest = (map, olds) => olds.reduce((a, k) => (!a || map[k].at > a.at ? map[k] : a), null);
 /**
@@ -169,6 +181,41 @@ export function placeBms(d, tree, { vc, to, items }, { by, at }) {
     d.bms[x.key] = { vc, folder: to, name: x.name, ...(x.addr ? { addr: true } : {}), from: x.vc, at, by }; note(rec, tree, to); moved += 1;
   }
   return { result: { moved, to: placeLabel(tree, to) } };
+}
+/**
+ * 스토리지 · 네트워크 장비 넣기 — 다른 폴더에 넣어 둔 것은 그대로 둔다(결정 83). items: [{ key, name, addr }] · hand = 새로 적은 것 하나({ name, kind, model, memo }) · taken = 같은 법인 · 같은 묶음에 이미 있는 이름(gearFold).
+ */
+export function placeGears(d, tree, { vc, to, g, items = [], hand = null, taken = new Set() }, { by, at }) {
+  if (!isGearSide(g)) return no('무엇을 넣을지 알 수 없습니다.');
+  if (typeof to !== 'string' || !okTarget(tree, to)) return no(GONE, 404);
+  if (to === '') return no('스토리지 · 네트워크 장비는 폴더를 골라 넣어 주세요.');
+  const rec = d.rec(vc); const inHere = new Set(Object.values(rec.gears).filter((p) => tree.placeKey(p.folder) === to).map((p) => p.key)); let moved = 0; let word = null;
+  if (hand) {
+    const c = cleanHand(g, hand); if (c.error) return no(c.error);
+    if (taken.has(gearFold(c.value.name))) return no(`${q(c.value.name, '은', '는')} 이미 있는 장비입니다. 위에서 찾아 고르십시오.`, 409, 'hand-dup');
+    word = { key: newHandKey(), name: '' }; d.hands[word.key] = { ...c.value, at, by };
+  }
+  for (const x of word ? [...items, word] : items) {
+    if (inHere.has(x.key)) continue; inHere.add(x.key);
+    rec.gears[gearSlot(x.key, to)] = { g, key: x.key, folder: to, name: x.name, ...(x.addr ? { addr: true } : {}), at, by }; moved += 1;
+  }
+  if (moved) note(rec, tree, to);
+  return { result: { moved, to: placeLabel(tree, to), ...(word ? { hand: true } : {}) } };
+}
+/** 그 폴더에서 빼기 — 지금 그 폴더에 놓인 것으로 가린다(가리키던 폴더가 없어져 위로 올라온 것도). 손으로 적은 장비가 마지막 자리에서 빠지면 적은 내용도 없어진다(저장소가 지운다 — store.js mutate). */
+export function dropGears(d, tree, { vc, k, keys }) {
+  const rec = d.rec(vc); const set = new Set(keys); let moved = 0; const names = []; const gone = new Set();
+  for (const [s, p] of Object.entries(rec.gears)) if (set.has(p.key) && tree.placeKey(p.folder) === k) { if (!gone.has(p.key)) { gone.add(p.key); names.push(d.hands[p.key]?.name || p.name); moved += 1; } delete rec.gears[s]; }
+  return moved ? { result: { moved, name: names[0], keys: [...gone] } } : no('폴더에서 뺄 장비를 찾지 못했습니다. 화면을 새로 고쳐 주세요.', 404);
+}
+/** 손으로 적은 내용 고치기 — 그 장비를 넣어 둔 모든 폴더에 함께 바뀐다(결정 96). vcs = 저장소의 vcs(어느 vCenter 에 놓였는가) · folders = 지금 보이는 자리의 수(기록 줄이 아니라 폴더 — 두 줄이 한 폴더로 모일 수 있다) · always = 이름을 새로 적었다(받은 이름을 그대로 두지 않았다): 이름을 가려 받은 계정이 적은 것이 우연히 원래 이름과 같아도 바뀐 것으로 남긴다('바뀐 것 없음' 이 곧 맞혔다는 답이 된다). */
+export function editHand(d, { key, hand, vcs, folders = 0, taken = new Set(), always = false }, { by, at }) {
+  const was = d.hands[key]; if (!was) return no('고칠 장비를 찾지 못했습니다. 화면을 새로 고쳐 주세요.', 404);
+  const c = cleanHand(was.g, hand); if (c.error) return no(c.error);
+  if (gearFold(c.value.name) !== gearFold(was.name) && taken.has(gearFold(c.value.name))) return no(`${q(c.value.name, '은', '는')} 이미 있는 장비입니다. 다른 이름을 적어 주세요.`, 409, 'hand-dup');
+  for (const vc of handHomes(vcs, key)) d.rec(vc);
+  if (always || ['name', 'kind', 'model', 'memo'].some((f) => (c.value[f] ?? '') !== (was[f] ?? ''))) d.hands[key] = { ...c.value, at, by };
+  return { result: { name: c.value.name, folders } };
 }
 export function dropPlaces(map, keys) { let n = 0; for (const k of keys) if (map[k]) { delete map[k]; n += 1; } return { result: { moved: n } }; }
 /**

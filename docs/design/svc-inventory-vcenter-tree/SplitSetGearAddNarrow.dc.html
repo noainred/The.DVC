@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>400px 설정 — 네트워크 장비 넣기 창</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0a0e17}
+button{font-family:inherit;cursor:pointer;color:inherit}
+input{font-family:inherit}
+.bt{display:inline-flex;align-items:center;gap:6px;height:32px;box-sizing:border-box;padding:0 12px;background:transparent;color:#c8d6e8;border:1px solid #2c3b5a;border-radius:8px;font-size:13px;white-space:nowrap}
+.bt.k{background:#1a2236;color:#e6edf6;font-weight:600}
+.bt.cp{background:rgba(59,130,246,.14);border-color:#3b82f6;color:#e6edf6;font-weight:600}
+.seg{display:inline-flex;height:32px;box-sizing:border-box;border:1px solid #2c3b5a;border-radius:8px;overflow:hidden;font-size:13px}
+.seg span{display:inline-flex;align-items:center;padding:0 12px;color:#9fb0c9;white-space:nowrap}
+.seg .on{background:#2563eb;color:#fff;font-weight:600}
+.fi{display:flex;align-items:center;gap:7px;height:32px;box-sizing:border-box;padding:0 10px;border:1px solid #2c3b5a;border-radius:8px;color:#7a8aa6;font-size:13px;background:#0e1524;min-width:0}
+.pane{background:#0e1524;border:1px solid #1f2b45;border-radius:12px;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid #1b2740;font-size:12px;color:#9fb0c9;font-weight:600;flex:none}
+.sc{overflow-y:auto}
+.sc::-webkit-scrollbar{width:10px;height:10px}
+.sc::-webkit-scrollbar-thumb{background:#33466b;border-radius:999px;border:2px solid #0e1524}
+.r{display:flex;align-items:center;height:32px;gap:6px;padding:0 10px 0 4px;border-radius:7px;font-size:13px;white-space:nowrap;color:#dbe5f2}
+.r:hover{background:rgba(59,130,246,.07)}
+.r.sel{background:rgba(59,130,246,.2);box-shadow:inset 0 0 0 1px rgba(96,165,250,.55);color:#fff;font-weight:600}
+.r .tw{width:18px;display:inline-flex;justify-content:center;color:#8b9bb4;flex:none}
+.r .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .ct{flex:none;font-variant-numeric:tabular-nums;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r.cpr .nm{font-weight:600}
+.r .w{color:#fcd34d;font-size:11.5px;flex:none;font-weight:400}
+.sq{width:10px;height:10px;border-radius:3px;flex:none;margin:0 2px}
+.fo{color:#7f93b3;display:inline-flex;flex:none}
+.ch{margin-left:13px;padding-left:7px;border-left:1px solid #1b2740}
+.sm{min-width:0;padding:7px 12px;background:#131c30;border:1px solid #1f2b45;border-radius:10px;flex:1 1 0}
+.sm .l{font-size:11.5px;color:#9fb0c9}
+.sm .v{font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.25;white-space:nowrap}
+.sm .v span{font-size:12px;color:#9fb0c9;font-weight:500;margin-left:3px}
+.sm .v i{font-style:normal;font-size:11.5px;font-weight:400;color:#8b9bb4;margin-left:6px}
+.tab{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px;margin-right:18px;font-size:13.5px;color:#9fb0c9;border-bottom:2px solid transparent;box-sizing:border-box;white-space:nowrap}
+.tab.on{color:#fff;font-weight:600;border-bottom-color:#3b82f6}
+.tab i{font-style:normal;font-size:12px;color:#8b9bb4;font-weight:400}
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.t th{position:sticky;top:0;background:#0e1524;text-align:left;padding:8px 12px;border-bottom:1px solid #22304d;white-space:nowrap;font-weight:600;color:#9fb0c9;font-size:12px;z-index:1}
+.t td{padding:7px 12px;border-bottom:1px solid #18233a;white-space:nowrap;color:#dbe5f2;vertical-align:middle}
+.t .n{text-align:right;font-variant-numeric:tabular-nums}
+.t .u{color:#8b9bb4;font-size:12px}
+.t .dim{color:#7a8aa6}
+.t a{color:#7fb2ff;text-decoration:none}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.kd{display:inline-flex;align-items:center;gap:6px;color:#c8d6e8}
+.bar{display:flex;gap:2px}
+.bar span{height:22px;border-radius:4px;display:flex;align-items:center;padding:0 7px;box-sizing:border-box;font-size:12px;font-weight:700;color:#0a0e17;white-space:nowrap;min-width:0;overflow:hidden}
+.lg{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:#c8d6e8;margin-top:6px}
+.lg i{font-style:normal;color:#8b9bb4}
+.shb{display:flex;align-items:center;gap:10px}
+.shb .tr{flex:1 1 auto;height:8px;border-radius:999px;background:rgba(59,130,246,.14);overflow:hidden;display:block;min-width:60px}
+.shb .tr span{display:block;height:8px;border-radius:999px}
+.shb .pc{flex:0 0 34px;text-align:right;font-size:12px;color:#c8d6e8;font-variant-numeric:tabular-nums}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:12px;padding:12px 16px;font-size:13px;line-height:1.6}
+.fig{border:1px solid #2c3b5a;border-radius:14px;background:#0a0e17;overflow:hidden;position:relative}
+.cr{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#9fb0c9;min-width:0;white-space:nowrap;overflow:hidden}
+.cr b{color:#7fb2ff;font-weight:500}
+.dt{border-collapse:separate;border-spacing:0;overflow:clip;width:100%}
+.dt th,.dt td{padding:9px 10px;text-align:left;vertical-align:top;font-size:13px}
+.dt tbody td{border-top:1px solid #1f2a40;color:#c8d6e8}
+.dt thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600;white-space:nowrap}
+.u2{padding:1px 8px;border-radius:999px;background:rgba(59,130,246,.18);color:#93c5fd;font-size:11px;font-weight:600;white-space:nowrap}
+.m2{padding:1px 8px;border-radius:999px;background:rgba(245,181,68,.16);color:#f5b544;font-size:11px;font-weight:600;white-space:nowrap}
+.cd{background:#101829;border:1px solid #1f2b45;border-radius:14px;padding:16px 18px}
+.cd h2{margin:0 0 8px;font-size:15px}
+.cd ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:#c8d6e8;font-size:13px;line-height:1.5}
+
+.s{font-size:12.5px;color:#8b9bb4;line-height:1.5}
+.sr{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;font-size:13px;white-space:nowrap;color:#e6edf6}
+.sr .nm{font-weight:600;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sr .n{margin-left:auto;color:#8b9bb4;font-size:12px;font-variant-numeric:tabular-nums}
+.sr.sel{background:rgba(59,130,246,.18);box-shadow:inset 0 0 0 1px rgba(96,165,250,.55)}
+.ca{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:#9fb0c9;flex:none}
+.sch{margin-left:16px;border-left:1px solid #1b2740;padding-left:6px}
+.gy{padding:0 7px;border-radius:999px;background:rgba(139,155,180,.18);color:#c8d6e8;font-size:11px;font-weight:600;white-space:nowrap}
+.pt{padding:0 7px;border-radius:999px;background:rgba(45,212,191,.16);color:#5eead4;font-size:11px;font-weight:600;white-space:nowrap}
+.scd{background:#101829;border:1px solid #1f2b45;border-radius:14px;padding:14px 16px;min-width:0;box-sizing:border-box}
+.in{box-sizing:border-box;padding:7px 10px;background:#0c1321;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;min-width:0}
+.in.ph{color:#6f7f9c}
+.b1{padding:7px 13px;background:#2563eb;color:#fff;border:0;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap}
+.b2{padding:7px 13px;background:#1a2236;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;white-space:nowrap}
+.b3{padding:7px 13px;background:transparent;color:#fca5a5;border:1px solid rgba(252,165,165,.45);border-radius:8px;font-size:13px;white-space:nowrap}
+.fr{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:flex-start;padding:10px 0;border-top:1px solid #1f2a40}
+.fr .lb{flex:0 0 108px;font-size:13px;font-weight:600;padding-top:6px}
+.fr .ct{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.li{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0;font-size:13px}
+.sw{display:inline-flex;align-items:center;width:38px;height:22px;border-radius:999px;border:0;padding:2px;background:#33415c;flex:none;box-sizing:border-box}
+.sw i{display:block;width:18px;height:18px;border-radius:999px;background:#e6edf6}
+.mono{font-family:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;font-size:12.5px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.dlg{background:#0f1728;border:1px solid #2a3a5c;border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,.45);min-width:0;display:flex;flex-direction:column;box-sizing:border-box}
+.dlg h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em}
+.xb{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:transparent;border:1px solid transparent;color:#9fb0c9;flex:none}
+.scope{display:inline-flex;align-items:center;gap:6px;padding:4px 11px 4px 9px;border-radius:999px;background:rgba(59,130,246,.14);border:1px solid rgba(96,165,250,.4);color:#bfdbfe;font-size:12.5px;font-weight:600;white-space:nowrap}
+.q{display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:40px;padding:5px 10px 5px 12px;background:#0b1220;border:1px solid #60a5fa;box-shadow:0 0 0 3px rgba(59,130,246,.22);border-radius:10px;color:#e6edf6;min-width:0;font-size:14px}
+.rt{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+.rt th{background:#0f1728;text-align:left;font-size:12px;font-weight:600;color:#9fb0c9;padding:8px 10px;border-bottom:1px solid #22304d;white-space:nowrap}
+.rt td{padding:9px 10px;border-bottom:1px solid #18233a;white-space:nowrap;vertical-align:middle}
+.rt tr:last-child td{border-bottom:0}
+.rt tr.on td{background:rgba(59,130,246,.10)}
+.rt tr.dis td{color:#6f7f9c}
+.rt td.nm{font-weight:600}
+.rt tr.dis td.nm{font-weight:500}
+.hb{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+mark{background:rgba(250,204,21,.22);color:#fde68a;border-radius:3px;padding:0 1px}
+.cb{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:4px;border:1px solid #5b6f94;box-sizing:border-box;flex:none;color:#fff}
+.cb.on{background:#3b82f6;border-color:#3b82f6}
+.cb.dis{opacity:.35;background:#33415c}
+.pl{display:inline-flex;align-items:center;gap:5px;font-size:12.5px}
+.pl.none{color:#8b9bb4}
+.pl.here{color:#6f7f9c}
+.ft{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px 20px 16px;border-top:1px solid #1c2842}
+.it{display:flex;gap:10px;align-items:flex-start;padding:11px 2px;border-bottom:1px solid #18233a}
+.it.on{background:rgba(59,130,246,.10);margin:0 -8px;padding:11px 10px;border-radius:8px;border-bottom-color:transparent}
+.it.dis{color:#6f7f9c}
+.it .ib{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
+.it .i1{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.it .i1 b{font-size:13.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it .i2{display:flex;flex-wrap:wrap;gap:0 10px;color:#c8d6e8;font-size:12.5px}
+.it.dis .i2{color:#6f7f9c}
+.it .i2 i{font-style:normal;color:#8b9bb4}
+</style>
+</helmet>
+<div style="min-height: 816px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased">
+<div style="height: 816px; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; background: rgba(5,8,14,.66)"><section class="dlg" role="dialog" aria-label="네트워크 장비 넣기" style="flex: 1 1 0; min-height: 0; border-radius: 14px"><div style="display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 0"><span aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #18233a; color: #bfdbfe; flex: none"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span><div style="flex: 1 1 auto; min-width: 0"><h3>네트워크 장비 넣기</h3><div class="s" style="margin-top: 2px">‘20.Commerce’ 에 넣을 장비를 고릅니다.</div></div><span class="xb" role="button" aria-label="닫기"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></span></div><div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 0; align-items: flex-start"><span class="scope"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>KR-Central 법인 장비만</span><span class="s">넣을 곳: vcenter-kr-central-01 › 20.Commerce</span></div><div style="display: flex; padding: 10px 14px 0"><div class="q" style="flex: 1 1 auto"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span style="flex: 1 1 auto; min-width: 0">krc</span><span class="xb" style="width: 26px; height: 26px" aria-label="지우기"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></span></div></div><div class="s" style="padding: 6px 14px 0">포탈에 등록된 Arista 스위치 · SAN 스위치의 이름 · 관리 주소에서 찾습니다.</div><div style="display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 2px"><span style="font-size: 13.5px; font-weight: 700">맞는 장비 <span style="color: #9fb0c9">6</span></span><span class="s">2대 고름</span></div><div class="sc" style="flex: 1 1 0; min-height: 0; padding: 0 14px"><div class="it dis"><span class="cb dis" aria-hidden="true"></span><span class="ib"><span class="i1"><b>sw-<mark>krc</mark>-mgmt-01</b><span class="pl here">이미 있음</span></span><span class="i2"><span>Arista 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.61</span></span></span></span></div><div class="it "><span class="cb " aria-hidden="true"></span><span class="ib"><span class="i1"><b>sw-<mark>krc</mark>-leaf-a11</b><span class="pl none">없음</span></span><span class="i2"><span>Arista 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.71</span></span></span><span class="i2"><span><i>이 폴더에 이어진 근거</i> <span style="display: inline-flex; align-items: center; gap: 6px"><span class="u2">확정</span></span></span></span></span></div><div class="it on"><span class="cb on" aria-hidden="true"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m5 12 5 5 9-10"/></svg></span><span class="ib"><span class="i1"><b>sw-<mark>krc</mark>-leaf-a12</b><span class="pl none">없음</span></span><span class="i2"><span>Arista 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.72</span></span></span><span class="i2"><span><i>이 폴더에 이어진 근거</i> <span style="display: inline-flex; align-items: center; gap: 6px"><span class="m2">후보</span></span></span></span></span></div><div class="it on"><span class="cb on" aria-hidden="true"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m5 12 5 5 9-10"/></svg></span><span class="ib"><span class="i1"><b>sw-<mark>krc</mark>-spine-01</b><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" style="flex: none; fill: #f5b544"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg>10.Platform</span></span><span class="i2"><span>Arista 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.81</span></span></span></span></div><div class="it "><span class="cb " aria-hidden="true"></span><span class="ib"><span class="i1"><b>san-<mark>krc</mark>-fc-01</b><span class="pl none">없음</span></span><span class="i2"><span>SAN 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.91</span></span></span><span class="i2"><span><i>이 폴더에 이어진 근거</i> <span style="display: inline-flex; align-items: center; gap: 6px"><span class="u2">확정</span></span></span></span></span></div><div class="it "><span class="cb " aria-hidden="true"></span><span class="ib"><span class="i1"><b>san-<mark>krc</mark>-fc-03</b><span class="pl none">없음</span></span><span class="i2"><span>SAN 스위치</span><span><i>관리 주소</i> <span class="mono">192.0.2.93</span></span></span></span></div></div><div class="ft" style="padding: 10px 14px 12px; flex: none"><span class="s" style="flex: 1 1 100%">다른 폴더에 넣어 둔 장비는 거기에도 그대로 남습니다.</span><button type="button" class="b2" style="flex: 1 1 0; padding: 10px">취소</button><button type="button" class="b1" style="flex: 1.7 1 0; padding: 10px">2대 넣기</button></div></section></div>
+</div>
+</x-dc>
+</body>
+</html>

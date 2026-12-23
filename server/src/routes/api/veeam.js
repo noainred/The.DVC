@@ -27,7 +27,7 @@ import { veeamEdgeStatus } from '../../central/veeamEdge.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { requirePerm, requireRole, toolActorOf } from '../../auth/auth.js';
 import { issueFor } from '../../auth/toolAccess.js';
-import { backupRow, backupTotals, vmBackupView, cloneView, cloneResultText, METHOD_TEXT, vmScope, POWER_VALUES, RPO_DAYS, VIEW_FILTERS, vmViewMatches, priorityCandidates, priorityRank, PRIORITY_MAX, ynDaysOf } from '../../veeam/backupStatus.js';   // v2.779 백업 메뉴 · v2.780 범위·CSV
+import { backupRow, veeamKnowledge, backupTotals, vmBackupView, cloneView, cloneResultText, METHOD_TEXT, vmScope, POWER_VALUES, RPO_DAYS, VIEW_FILTERS, vmViewMatches, priorityCandidates, priorityRank, PRIORITY_MAX, ynDaysOf } from '../../veeam/backupStatus.js';   // v2.779 백업 메뉴 · v2.780 범위·CSV
 import { vmListCsvAsync, vmTreeCmp, VM_LIST_MAX_IDS, folderParts } from '../../veeam/vmListCsv.js';
 import { resolveCols, needsOf, selectedColumns, catalogView } from '../../veeam/vmListCatalog.js';   // v2.798 필요한 항목만 고르기(v2.800 백업 현황 › Detail '백업 내보내기' 전용)
 import { getPrefs, setPref, clearPref } from '../../veeam/vmListPrefs.js';   // v2.798 계정 저장값(기본값 · 5칸)
@@ -37,7 +37,7 @@ import { setVeeamVmViewProvider } from '../../veeam/vmViewProvider.js';
 import { cloneStateByVm } from '../../vmclone/jobState.js';   // v2.803 백업 현황 Detail 'Clone' 칸(복제 잡 마지막 실행 — 실행 노드 기준)
 import { jobsRev } from '../../vmclone/store.js';
 import { jobDigests as bareosJobDigests, registryLoadError as bareosRegistryLoadError, registryRev as bareosRegistryRev } from '../../bareos/registry.js';   // v2.828 Detail 'Bareos' 칸
-import { bareosVmView } from '../../bareos/vmView.js';   // v2.801 VM 전체 정보 내보내기의 Veeam 묶음(같은 vcBackup → vmBackupView)
+import { bareosVmView, directorFailed as bareosDirectorFailed } from '../../bareos/vmView.js';   // v2.801 VM 전체 정보 내보내기의 Veeam 묶음(같은 vcBackup → vmBackupView)
 import { listGroups as bareosGroups, groupsLoadError as bareosGroupsLoadError, groupsRev as bareosGroupsRev } from '../../bareos/groups.js';
 import { groupHoldReason as bareosGroupHoldReason } from '../../bareos/groupRunner.js';   // 화면 반증 9회차 N9-2: Summary '다음 회차' 가 예약 보류를 말한다(틱과 같은 판정)   // v2.835 Detail '다음 예정'(Bareos 그룹 예약)
 import { nextSlot as bareosNextSlot } from '../../bareos/groupSchedule.js';
@@ -717,7 +717,11 @@ export function veeamMatchFor(vc, vms, req) {
   return { known, match, views: r.views, host: r.host, results: br.length, ...(truncated ? { truncated: true } : {}) };
 }
 
-async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvents = true } = {}) {
+/**
+ * 그 vCenter 의 Veeam 대조 한 벌 — vcBackup(Backup 화면)과 veeamActualOf(서비스 인벤토리의 'VM 백업')가 같이 쓴다(판정 코어 하나).
+ *   vms 는 그 vCenter **전체** 목록이다(범위로 거른 목록을 넣지 않는다).
+ */
+function veeamPart(vc, vms, req, { initial = false } = {}) {
   const admin = isAdminDetailUser(req.user);
   const linked = !registryBroken() && veeamLinked(vc.id);
   // v2.781(점검 G3 C-B1): VM 목록이 없으면(재시작 직후 골격 · 아직 수집 전 · 그 vCenter 인벤토리 0대) 대조 결과 0 은 사실이 아니다 — 모름.
@@ -744,6 +748,21 @@ async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvent
     demoVeeam = true;
   }
   const isLinked = linked || (isMockMode() && !!match) || registryBroken();
+  return { isLinked, noInventory, vcnt, match, views, runningStale, demoVeeam };
+}
+
+/**
+ * 서비스 인벤토리의 'VM 백업'(routes/api/svcTree.js) — Backup › Summary 와 같은 대조에서 'Veeam 이 이 VM 을 백업하는가' 만 뽑는다. 장비 이름 · 서버 정보는 싣지 않는다.
+ * @returns {null | { known:boolean, absentKnown:boolean, byVm:object }} null = 이 vCenter 는 Veeam 과 이어지지 않았다 · known:false = 아직 · 지금 모른다 · absentKnown:false = 대조에 없는 VM 은 모름(맞은 VM 은 사실)
+ */
+export function veeamActualOf(vc, vms, { initial = false } = {}) {
+  const p = veeamPart(vc, vms, { user: null }, { initial }); if (!p.isLinked) return null;
+  const k = veeamKnowledge({ linked: true, vcnt: p.vcnt, match: p.match });
+  return { known: k.known, absentKnown: k.known && !k.absentUnknown, byVm: k.known ? p.match.byVm : {} };
+}
+
+async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvents = true } = {}) {
+  const { isLinked, noInventory, vcnt, match, views, runningStale, demoVeeam } = veeamPart(vc, vms, req, { initial });
   // ⚠ v2.780: 매칭·스냅샷 요약은 늘 vCenter **전체** VM 으로 — cachedSnapEvents 는 vCenter 별 캐시라 부분 목록으로 부르면 다른 화면의 값이 바뀐다.
   //   범위(전원·템플릿 제외)는 backupRow 에 넘기는 목록으로만 정한다.
   // v3.59: 정기 점검 보고 백업 적재(backupObserveData)는 스냅샷 칸을 쓰지 않는다 — 10분마다 로그 DB 요약을 다시 만들지 않게 snapEvents:false(스냅샷 칸 '모름')
@@ -874,7 +893,7 @@ function backupVmRows(vc, b, { now = Date.now(), marks = getMarks(), unreadable 
   // 화면 반증 9회차 N9-1(재현): 원장을 못 읽은 채 그 Director 의 인증 정지 기록이 남아 있으면 세부 배너 · 머리 줄 · Summary 법인 줄이 'Director 조회 실패' 로 말하고
   //   원장 못 읽음 · 그룹 예약 보류를 빠뜨렸다 — 설정 못 읽음과 같이 원장 못 읽음도 dirFail 에서 뺀다(결과는 어느 쪽이든 '모름' — 까닭을 원장으로 말한다).
   const regUnread = bareosRegUnreadBit() === 1;
-  const dirFail = !setUnread && !regUnread && !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
+  const dirFail = !setUnread && !regUnread && bareosDirectorFailed(dirInfo);
   const partialPoll = !!dirInfo?.partial;   // 반증 G1(55회차 #9): 잘린 조회 — 진행 중 VM 의 결과는 모름(법인 칩 · 그룹 · CSV 와 같은 판정)
   const ledger = bareosStatesOf(vc.id);   // 반증 F1: 원장 그대로(지난 실패 · 경고 실행 기록은 Director 가 지금 닿지 않아도 사실이다 — 오류 목록 · 멈춤 의심은 이것으로)
   const bareos = dirFail || setUnread ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
