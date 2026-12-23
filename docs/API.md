@@ -509,7 +509,7 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/gpu-guest/settings` | 역할 `admin` | [server/src/routes/admin/gpuGuest.js:192](../server/src/routes/admin/gpuGuest.js#L192) |
 | PUT | `/gpu-guest/settings` | 역할 `admin` | [server/src/routes/admin/gpuGuest.js:198](../server/src/routes/admin/gpuGuest.js#L198) |
 | POST | `/gpu-guest/test` | 역할 `admin` | [server/src/routes/admin/gpuGuest.js:482](../server/src/routes/admin/gpuGuest.js#L482) |
-| POST | `/gpu-guest/test-ssh` | 역할 `admin` · `rawIpFleetOnly` · `textFields` | [server/src/routes/admin/gpuGuest.js:686](../server/src/routes/admin/gpuGuest.js#L686) |
+| POST | `/gpu-guest/test-ssh` | 역할 `admin` · `rawIpFleetOnly` · `textFields` | [server/src/routes/admin/gpuGuest.js:697](../server/src/routes/admin/gpuGuest.js#L697) |
 | GET | `/gpu-guest/vms` | 역할 `admin` | [server/src/routes/admin/gpuGuest.js:241](../server/src/routes/admin/gpuGuest.js#L241) |
 | GET | `/gpu-physical` | 역할 `admin` | [server/src/routes/admin/gpuGuest.js:351](../server/src/routes/admin/gpuGuest.js#L351) |
 | POST | `/gpu-physical` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/gpuGuest.js:355](../server/src/routes/admin/gpuGuest.js#L355) |

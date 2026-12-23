@@ -89,7 +89,7 @@
 | `bmusage/` | 111 | 26,169 | `bmusage/poller.js` (20) | bmusage/poller.js — 베어메탈 사용률 주기 수집(v2.550). |
 | `bulletin/` | 1 | 873 | `bulletin/store.js` (5) | bulletin/store.js — 접속 공지(팝업)와 게시판 글 저장소(v2.722). |
 | `capacity/` | 4 | 860 | `capacity/sampler.js` (4) | Capacity Advisor 샘플러 — 운영 중인 포탈 프로세스 안에서 30초마다 자기 호스트를 실측한다 |
-| `central/` | 75 | 14,760 | `central/inventory.js` (23) | 사이트 위임 수집 — 중앙(OC2) 측 인벤토리 캐시. |
+| `central/` | 75 | 14,777 | `central/inventory.js` (23) | 사이트 위임 수집 — 중앙(OC2) 측 인벤토리 캐시. |
 | `clustercfg/` | 4 | 584 | `clustercfg/analyze.js` (13) | clustercfg/analyze.js — 특수 기능 '클러스터 HA·DRS 점검'(도구 키 `cluster-check`, v2.701) 판정(순수). |
 | `collectWorker/` | 13 | 1,922 | `collectWorker/sideRows.js` (7) | collectWorker/sideRows.js — 작업자가 수집한 vCenter 의 '구성 캐시 상태 줄' 보관(포탈 쪽 · 순수 — 다른 모듈을 불러오지 않는다). |
 | `collector/` | 13 | 2,684 | `collector/registry.js` (91) | Collector registry — the list of remote collector agents (one per datacenter) |
@@ -110,8 +110,8 @@
 | `edgemove/` | 1 | 198 | `edgemove/index.js` (2) | edgemove/index.js — 담당 엣지 이관(결정 D7 · 2026-12-19 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나'). |
 | `fieldcheck/` | 1 | 156 | `fieldcheck/judge.js` (1) | fieldcheck/judge.js — 법인별 실환경 확인(v2.938 · 사용자 요청 '개선 포인트 8번은 법인별로 적용'). |
 | `focusmon/` | 48 | 12,185 | `focusmon/service.js` (9) | focusmon/service.js — 이 노드의 집중 모니터링을 묶는다(v2.976): 키 · 중앙 직접 수집기 · 1초/10초 틱 · 수집 시작/끝 · 엣지 깨우기. |
-| `gpu/` | 18 | 4,267 | `gpu/settings.js` (13) | GPU 게스트 수집 설정 — 어떤 법인(vCenter)의 패스쓰루 GPU VM을 게스트 OS 계정으로 |
-| `guest/` | 2 | 280 | `guest/acctManual.js` (2) | 14회차(반증 R14-M3 · 사용자 결정 '두 길도 장부에'): 관리자가 누르는 게스트 로그온 두 길 — GPU **게스트 테스트**(`POST /admin/gpu-guest/test`)와 |
+| `gpu/` | 18 | 4,434 | `gpu/settings.js` (13) | GPU 게스트 수집 설정 — 어떤 법인(vCenter)의 패스쓰루 GPU VM을 게스트 OS 계정으로 |
+| `guest/` | 2 | 300 | `guest/acctManual.js` (2) | 14회차(반증 R14-M3 · 사용자 결정 '두 길도 장부에'): 관리자가 누르는 게스트 로그온 두 길 — GPU **게스트 테스트**(`POST /admin/gpu-guest/test`)와 |
 | `guestdisk/` | 5 | 1,457 | `guestdisk/settings.js` (6) | guestdisk/settings.js — 게스트 디스크 회수 리포트 설정 (`guest-disk.json`, v2.459). |
 | `guestpart/` | 5 | 1,426 | `guestpart/notify.js` (2) | guestpart/notify.js — 게스트 파티션 사용률 메일 발송·일정·기록(v2.749). 규칙은 아이실론 디렉터리 사용량과 같은 코어를 쓴다 |
 | `health/` | 3 | 893 | `health/services.js` (2) | 다빈치 서비스 점검 — 포탈 내부 서비스/수집기의 상태를 한 번에 집계한다(빠르고 비차단). |
@@ -139,7 +139,7 @@
 | `netpath/` | 1 | 534 | `netpath/core.js` (2) | netpath/core.js — 통신 경로 점검(net-path) 판정 코어(순수 · v3.88 — 사용자 2026-11-26 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가 |
 | `nsx/` | 6 | 1,134 | `nsx/store.js` (10) | In-memory NSX aggregator + poller. Mirrors the vCenter store design: each |
 | `onefs/` | 7 | 1,619 | `onefs/edgeOps.js` (3) | onefs/edgeOps.js — 아이실론 OneFS 내장 메뉴의 **법인 엣지 대행 큐**(중앙 · 인메모리 — v3.89.0 · 선례 bareos/edgeOps.js). |
-| `ossec/` | 20 | 6,286 | `ossec/acctGate.js` (8) | ossec/acctGate.js — **게스트 계정 판정 코어**(공용 — OS 보안 점검 실행기 · OS 판별 `inventory/osScanner.js` · 게스트 조사 `security/guestScanScheduler.js` · |
+| `ossec/` | 20 | 6,480 | `ossec/acctGate.js` (8) | ossec/acctGate.js — **게스트 계정 판정 코어**(공용 — OS 보안 점검 실행기 · OS 판별 `inventory/osScanner.js` · 게스트 조사 `security/guestScanScheduler.js` · |
 | `overview/` | 1 | 170 | `overview/trend.js` (1) | overview/trend.js — 경영 보기 Overview 핵심 지표 추이(v2.670, 순수 모듈). |
 | `partfault/` | 17 | 4,044 | `partfault/db.js` (10) | partfault/db.js — 파트 장애 이력 DB(v2.547, 스키마 v2 는 v2.548). 파일 `part-faults.db`. |
 | `pdu/` | 11 | 2,214 | `pdu/poller.js` (7) | pdu/poller.js — PDU 주기 수집. |
@@ -149,7 +149,7 @@
 | `portalcheck/` | 8 | 2,655 | `portalcheck/archScan.js` (2) | portalcheck/archScan.js — 특수 기능 › 포탈 점검 › **아키텍처 점검**(v2.614) 판정 코어. |
 | `power/` | 1 | 181 | `power/total.js` (3) | power/total.js — 전체 소비 전력 합산(v2.664, **순수 모듈** — 테스트로 고정). |
 | `provision/` | 7 | 1,459 | `provision/jobs.js` (2) | VM provisioning job engine. Holds deployment jobs in memory and runs them |
-| `proxy/` | 14 | 3,601 | `proxy/sshExec.js` (53) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
+| `proxy/` | 14 | 3,630 | `proxy/sshExec.js` (53) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
 | `publicapi/` | 5 | 941 | `publicapi/time.js` (7) | 공개 API 의 **시각 표기 단일 소유자** (v2.562) — 순수 모듈. |
 | `pwrotate/` | 27 | 6,603 | `pwrotate/ad.js` (2) | pwrotate/ad.js — 법인별 AD 컴퓨터 목록 연결(가입 여부 판정용). 법인 : vCenter : 도메인 = 1:1:1(2026-12-16 사용자 확인). |
 | `rack/` | 8 | 4,038 | `rack/db.js` (4) | rack/db.js — 랙 실장도 **원장**(중앙 한 곳 · 2026-11-20 사용자 결정 '원장 위치는 중앙에 한곳'). |
@@ -157,11 +157,11 @@
 | `relaytopo/` | 4 | 795 | `relaytopo/store.js` (4) | relaytopo/store.js — 중계 토폴로지(Main – Edge DVC – IRS) 저장(v2.431, 사용자 요구 '첨부한 표처럼 Main-Edge1-Edge2 구조의 |
 | `reports/` | 8 | 1,050 | `reports/compliance.js` (7) | 버전/패치 준수 리포트 — VMware Tools 상태·VM 하드웨어 버전·ESXi 버전 분포를 스냅샷만으로 |
 | `rma/` | 14 | 2,919 | `rma/jobs.js` (8) | RMA 원격 명령 잡 큐(중앙, 인메모리) — claim→ack 2단계 확인응답(captureJobs.js 패턴 이식) |
-| `routes/` | 202 | 66,460 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
+| `routes/` | 202 | 66,471 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
 | `sanswitch/` | 51 | 11,866 | `sanswitch/registry.js` (13) | sanswitch/registry.js — SAN 스위치 등록부(v2.410). |
-| `search/` | 4 | 1,065 | `search/deepSearch.js` (3) | 심층 검색 — 다조건으로 VM을 검색한다. 1차는 스냅샷 기반(즉시): 게이트웨이·IP/서브넷·OS·전원· |
+| `search/` | 4 | 1,066 | `search/deepSearch.js` (3) | 심층 검색 — 다조건으로 VM을 검색한다. 1차는 스냅샷 기반(즉시): 게이트웨이·IP/서브넷·OS·전원· |
 | `secfeed/` | 6 | 1,792 | `secfeed/service.js` (3) | secfeed/service.js — 포탈(중앙)의 보안 자료 꾸러미 **받기 · 가져오기 · 앞 판으로 · 보류 · 상태**(v3.79 · 설계 docs/design/secfeed-bundle/README.md §4-4). |
-| `security/` | 21 | 6,286 | `security/secretVault.js` (44) | secretVault.js — 설정 파일 자격증명(비밀번호·SSH 키·토큰)의 저장 방식(평문/암호화) 중앙 모듈(v2.296). |
+| `security/` | 21 | 6,289 | `security/secretVault.js` (44) | secretVault.js — 설정 파일 자격증명(비밀번호·SSH 키·토큰)의 저장 방식(평문/암호화) 중앙 모듈(v2.296). |
 | `servercmd/` | 2 | 437 | `servercmd/presets.js` (1) | servercmd/presets.js — 기능 ‘서버 명령 실행’ 의 **프리셋 목록 · 값 검사 · 명령 만들기 · 출력 다듬기**(순수 · 의존 없음 · v3.30 · 설계 docs/design/server-cmd ② · D2 · D3 · D11… |
 | `serverinfo/` | 4 | 475 | `serverinfo/service.js` (1) | serverinfo/service.js — 기능 ‘서버 정보’(설계 docs/design/server-access §4.1 안 C — 별도 기능 · 공통 코어를 불러 쓴다 · §4.5 · D3). |
 | `servicemap/` | 5 | 1,310 | `servicemap/store.js` (6) | servicemap/store.js — 서비스 인벤토리 저장소(v2.887, docs/design/service-map/README.md 시안 A 3차 + 4차 검토). |
@@ -197,7 +197,7 @@
 | `winrm/` | 3 | 566 | `winrm/client.js` (3) | winrm/client.js — WinRM HTTPS(5986) + NTLMv2 로 PowerShell 하나를 돌리고 출력을 받는다(서버 접속 3단계 · 설계 docs/design/server-access ④). |
 | `xferspeed/` | 7 | 2,006 | `xferspeed/schedule.js` (7) | xferspeed/schedule.js — 전송 속도 측정의 **실행 일정**(순수 — 파일·타이머 없음, v2.735). |
 
-디렉터리 120개 · 파일 1858개 · 445,220줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
+디렉터리 120개 · 파일 1858개 · 445,662줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
 <!-- arch-doc:modules:end -->
 
 ### 3-3. 라우트 그룹 → 게이트

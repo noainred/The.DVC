@@ -40,8 +40,14 @@ function cleanResult(r) {
     ...(r.acctSkipped === true ? { acctSkipped: true } : {}),
     // 17회차(반증 W16-5): 그 건너뜀이 정지 기록을 못 읽어서인가(계정 판정의 건너뜀이 아니다 — 화면이 따로 센다 · 표지를 싣는 엣지 판만 · 없으면 화면이 행 글 머리로 본다)
     ...(r.acctSkipped === true && r.acctUnread === true ? { acctUnread: true } : {}),
+    // 17회차(R-a 보강 ③ — 메인 합침): 엣지 폴러가 행에 싣는 새 칸도 화이트리스트에 — 방식(아는 값만) · SSH 거부 기록 판정 대기 · 그 기록을 못 읽음
+    ...(ROW_METHODS.includes(r.method) ? { method: r.method } : {}),
+    ...(r.sshPending === true ? { sshPending: true } : {}),
+    ...(r.sshUnread === true ? { sshUnread: true } : {}),
   };
 }
+/** 17회차: 폴러 행의 방식 칸이 가질 수 있는 값(gpu/poller.js — Windows 조정 뒤 값). */
+const ROW_METHODS = Object.freeze(['ssh', 'auto', 'guestops']);
 
 export const MAX_ACCT_CUT = 16;   // 한 폴에서 그 vCenter 가 낸 계정 끊김(계정마다 하나 — 넉넉히)
 function acctCutView(a) {

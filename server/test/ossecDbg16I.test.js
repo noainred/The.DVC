@@ -139,5 +139,5 @@ test('관찰(반증 14회차 I) — 처리가 불린 자리의 IFS 에 숫자가
       assert.equal(b.status, 129, `vp_swap_trap · IFS=${ifs}: ${b.stderr}`);
       assert.match(b.stderr, /✖ 런타임 · 앱을 바꾸는 도중 신호\(HUP\)로 멈췄습니다/);
     }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

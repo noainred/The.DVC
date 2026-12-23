@@ -33,7 +33,7 @@ const LOW = 10_000;    // 줄이는 목표(rpc.js SEEN_LOW)
 const TOKEN = crypto.createHash('sha256').update('ossec-dbg16s').digest('hex');
 const tmps = [];
 const mkTmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg16s-')); tmps.push(d); return d; };
-test.after(() => { for (const d of tmps) fs.rmSync(d, { recursive: true, force: true }); });
+test.after(() => { for (const d of tmps) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } } });
 
 let nonceSeq = 0;
 const nextNonce = () => (nonceSeq += 1).toString(16).padStart(32, '0');

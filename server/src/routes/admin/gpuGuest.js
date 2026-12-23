@@ -8,7 +8,7 @@ import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, res
 import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT, SSH_PENDING_TEXT } from '../../gpu/poller.js';
 import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
-import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection, sshHeldKindOf } from '../../gpu/sshCollect.js';
+import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection, sshHeldKindOf, markSshHeld } from '../../gpu/sshCollect.js';
 // 14회차(반증 R14-M3 · 사용자 결정): 게스트 테스트도 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 게스트 계정 추가와 같은 한 벌
 import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../../ossec/acctGate.js';
 import { createManualAcctRun, cfgOrInput, typedCredsFor, sharedCredsOf, shuffleManual, manualBlockedText, sshLogonCounts, sshHeldHowText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, SSH_NOT_EVIDENCE_TEXT, SSH_FOREIGN_FAIL_TEXT, SSH_HELD_UNREAD_TEXT } from '../../guest/acctManual.js';
@@ -671,7 +671,9 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
             if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
             else if (authFail && !foreignFail && (!chk || chk.record === 'vm')) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
             // SSH 만 거부(게스트 작업은 받아들임 · 확인이 받아들임 · 확인을 보내지 않음) → SSH 전용 기록
-            if (authFail && sshAuthFail && !foreignFail && (logonOk || chk?.record === 'ssh')) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
+            //   17회차(R16-M1 이음매 — R-b 보고): 폴러와 같은 쓰기 손잡이 하나(sshCollect markSshHeld) — 확인 통함(게스트가 받아들임 · 확인 통함)과 판정 대기(확인을 보내지 못함)를 사유 머리로 가른다.
+            //   예전에는 표지 없이 써서 sshHeldKindOf 가 '판정 대기' 로 읽었다(확인 통함인데 화면이 '계정이 맞는지 모름').
+            if (authFail && sshAuthFail && !foreignFail && (logonOk || chk?.record === 'ssh')) markSshHeld(gpuAuthGuard, sshDev, String(authFail), logonOk ? 'confirmed' : (chk?.held || 'pending'));
             if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
           }
           if (sshWeak) r = { ...r, notEvidence: true, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_NOT_EVIDENCE_TEXT}` }) };
