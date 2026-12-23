@@ -72,6 +72,9 @@ const TABLE = {
   'svcmon/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRevision'] },
   // 11c: 엣지 push 의 '바뀐 것' 세대 — 다시 읽어 합쳐도 세대 그대로였다(한 시간 전체 전송까지 회복분을 보내지 않음) → 합치면 올리고 · 세대 함수가 미룬 읽기를 먼저 한다
   'inventory/osStore.js': { how: 'bump', evidence: ['realOsStamp3761.test.js', 'osStoreGen'] },
+  // VM 성격 수동 지정 — 읽기 오류 동안에는 마지막 지정을 이어 쓰고(세대 그대로) 응답 열쇠(natureGenKey)에 'u' 를 단다. 같은 내용으로 회복하면 'u' 만 빠지고(그 내용의 열쇠),
+  //   기동부터 못 읽었으면 회복 때 세대가 오른다. natureScopeRev(st, …) 는 인자로 받은 상태의 판을 고르는 순수 함수다.
+  'inventory/natureManual.js': { how: 'content', evidence: ['vmNatureDbg3.test.js', 'natureGenKey'] },
   // 읽기 오류 표지는 서비스 맵 저장소의 것을 503 본문에 옮겨 싣는 것이다(11c 화면 안내). sharedInputRev 는 입력 다시 읽기 횟수(파일이 아니다) ·
   //   응답 열쇠의 저장소 조각은 서비스 맵 storeRev(bump — 위 행)다.
   'routes/api/svcInventory.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'storeRev', 'servicemap/store.js'] },

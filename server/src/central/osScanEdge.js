@@ -9,11 +9,13 @@
  *  · 소유 — 등록부에 site 로 등록된 vCenter 이고, 그 vCenter 의 인벤토리를 올리는 엣지(중앙 인벤토리 소유)가 있으면 토큰 종류와 무관하게 그 엣지만
  *    (routes/central.js 가 판정 함수를 넘긴다). 데모 vCenter(스냅샷의 mock 표지)는 버림. 거부한 vCenter 는 사유와 함께 응답 · 상태에.
  *  · VM 이름 · 위치 · 설정값 · instanceUuid 는 **중앙 스냅샷의 VM** 이 정본 — 스냅샷에 없는 VM(아직 인벤토리 push 전 · 지워짐 · 위조)은 버리고 센다.
+ *    레코드의 uuid(그 결과를 낸 VM — 새 판 엣지만 싣는다)가 스냅샷 VM 의 것과 다르면 그 VM 은 스냅샷에 없는 것이다(vCenter 재구축으로 같은 VM id 를 받은 다른 VM).
  *  · 엣지 시각은 수신 시각으로 자른다(엣지 시계가 앞서 있으면 그 결과가 앞으로의 정상 조회를 영원히 이기지 않게) — 자른 수를 센다.
  *  · 상태(엣지의 마지막 실행 · 탐지 수 · Tools 로 확인돼 건너뛴 수 · 오류 요지 · 인증 정지 수)는 청크 0 에만 — 수 · 짧은 글자만.
  * 저장은 osStore.ingestEdgeGuest(칸 묶음별 병합 — 새것이 없으면 아무것도 안 한다). 엣지 상태는 메모리(엣지가 한 시간에 한 번은 다시 보낸다 — 중앙 재시작 뒤 그때까지 '받은 적 없음').
  */
-import { ingestEdgeGuest, pruneMissing, registryVcIds, getScanInfo } from '../inventory/osStore.js';
+import { ingestEdgeGuest, pruneMissing, registryVcIds, getScanInfo, otherVmKey } from '../inventory/osStore.js';
+import { osKeyOf } from '../inventory/osDb.js';
 import { listInventory } from './inventory.js';
 import { store } from '../store.js';
 import { capStr } from '../util/capStr.js';
@@ -43,9 +45,10 @@ export function sanitizeOsScanRecord(r, now = Date.now()) {
   if (at == null) return { rec: null, clamped: false };   // 시도 시각이 없는 결과는 병합 규칙이 성립하지 않는다
   const okAt = at0(r.okAt); const errorAt = at0(r.errorAt);
   const os = s(r.os, 256);
+  const uuid = osKeyOf({ instanceUuid: typeof r.uuid === 'string' && r.uuid.length <= 64 ? r.uuid : '' });   // 열쇠 규칙 한 벌(빈 값 · 'vm:' 자리표시는 모름) — 상한을 넘으면 자르지 않고 모름
   return {
     rec: {
-      vmId, vcenterId, os, osId: s(r.osId, 64), osVersion: s(r.osVersion, 64), kernel: s(r.kernel, 256),
+      vmId, vcenterId, ...(uuid ? { uuid } : {}), os, osId: s(r.osId, 64), osVersion: s(r.osVersion, 64), kernel: s(r.kernel, 256),
       error: os ? s(r.error, 500) : (s(r.error, 500) || '결과 없음'),
       at, okAt: os ? (okAt ?? at) : null, ...(errorAt != null ? { errorAt } : {}),
     },
@@ -103,7 +106,7 @@ export function receiveOsScanChunk({ agent, body, snap, denied, now = Date.now()
     const why = whyOf(rec.vcenterId);
     if (why) { const id = s(rec.vcenterId, 64); rejected.add(id); if (Object.keys(rejectedWhy).length < 50) rejectedWhy[id] = why; continue; }   // 화면 · 응답에 싣는 거부 id 는 64자까지(반증 D B3)
     const vm = vms.get(rec.vmId);
-    if (!vm || String(vm.vcenterId) !== rec.vcenterId) { unknownVm += 1; continue; }
+    if (!vm || String(vm.vcenterId) !== rec.vcenterId || otherVmKey(rec.uuid, osKeyOf(vm))) { unknownVm += 1; continue; }
     if (c) clamped += 1;
     // 같은 엣지 원본(자르기 전 시각)을 다시 받으면 쓰지 않는다 — 시계가 앞선 엣지의 결과가 자를 때마다 '새것' 이 되어 매 push 다시 쓰이지 않게(5축 D L4 · 원본 시각은 이 메모리에 둔다)
     // 열쇠는 정제한 수만(반증 D 2회차 B3: 원본 글자를 그대로 넣어 1MB 글자 × VM 수만큼 메모리가 쌓였다) · 기록이 지금 있을 때만 건너뛴다(B4: 정리로 지워진 뒤 같은 원본이면 되살려야 한다)

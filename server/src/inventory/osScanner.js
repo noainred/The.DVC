@@ -13,7 +13,7 @@ import { store } from '../store.js';
 import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { detectGuestOs } from './osDetect.js';
-import { upsertOs, getScanInfo, osSummary, pruneMissing, registryVcIds, osStoreStatus } from './osStore.js';   // v3.69: 등록부 id 읽기는 osStore 한 벌(기록기도 쓴다)
+import { upsertOs, scanInfoOf, osSummary, pruneMissing, registryVcIds, osStoreStatus } from './osStore.js';   // v3.69: 등록부 id 읽기는 osStore 한 벌(기록기도 쓴다)
 import { pickVmOs } from './osActual.js';        // v3.73(실제 OS 5단계): Tools 보고로 이미 확인된 VM 은 게스트에 로그인하지 않는다(판정 한 벌)
 import { confidentId } from './osIdentity.js';
 import { restCollected } from './vcSource.js';
@@ -202,7 +202,7 @@ function pickTargets(scopeVcId, settings, { manual = false, acct = null } = {}) 
   const latestOf = osLatestBatch();   // 꺼졌다 켜진 VM 은 저장소 기준점 — vCenter 마다 한 번에 읽는다(VM 수천 대의 점 조회 대신)
   const vcMap = vcMapOf(snap);
   vms = vms.filter((v) => { if (toolsCoversVm(v, snap, latestOf, vcMap)) { toolsCovered += 1; return false; } return true; });
-  const due = vms.filter((v) => { const info = getScanInfo(v.id); if (!info) return true; if (info.error) return true; return cut > 0 && (info.at || 0) < cut; });
+  const due = vms.filter((v) => { const info = scanInfoOf(v); if (!info) return true; if (info.error) return true; return cut > 0 && (info.at || 0) < cut; });
   if (manual) return { targets: due.slice(0, settings.maxVms), authStopped: 0, toolsCovered, system };
   const gset = loadGpuGuestSettings();
   let authStopped = 0;

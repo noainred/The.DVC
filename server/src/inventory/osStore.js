@@ -22,7 +22,7 @@
  *     옮길 때 JSON 에서 바꾼 것은 DB 행과 합쳐 쓰고 지운 것은 DB 에서도 지운다(switchToDb — 읽지 못한 파일이 있어도 옮긴다 · 그 파일은 덮지 않는다).
  *     DB 저장이 실패하면 JSON 에 남기고 다시 시도한다. 한 설정 폴더(CONFIG_DIR)를 두 포탈이 함께 쓰는 구성은 지원하지 않는다(반증 5회차 L4).
  *   - 조회 성공이 직전 OS 와 다르면 변경 이력(`vm_os_change` · src 'guest')에 1행(DB 일 때만 — guestOsChanged).
- * API(upsertOs · getOsResults · getScanInfo · osSummary · pruneMissing)와 레코드 모양은 그대로다.
+ * API(upsertOs · getOsResults · getScanInfo · osSummary · pruneMissing)와 레코드 모양은 그대로다. 엣지 push(guestRecordsAll)에만 그 결과를 낸 VM 의 고유 ID(uuid)를 덧붙인다 — 중앙이 같은 VM 인지 견준다.
  */
 
 import fs from 'node:fs';
@@ -752,11 +752,15 @@ function switchToDb(x) {
         stamps.set(id, s);
         if (ownOs.has(id)) ostamps.set(id, s);
         const so = ostamps.get(id) || null;
-        const cur = x.st.guestOf.get(id);
+        const row = x.st.guestOf.get(id);
+        // DB 의 행이 그 id 를 앞서 가졌던 다른 VM 의 것이면 합치지 않는다. 이 프로세스가 직접 읽지 않은 OS 도 남기지 않는다 — JSON 에는 VM 열쇠가 없어 앞 VM 의 것을 이어 들었을 수 있다(다음 조회가 채운다)
+        const other = !!row && otherVmKey(row.vkey, keyOf.get(id));
+        const cur = other ? null : row;
         const curRec = cur ? recOfRow(cur) : null;
+        const drop = other && !ownOs.has(id);
         const m = curRec
           ? mergeStored(curRec, rec, { st: stampFrom(cur.wt, cur.sq, cur.at), ost: ostFrom(cur.ok_wt, cur.ok_sq, curRec.okAt) }, { st: s, ost: so })
-          : { rec, st: s, ost: so };
+          : { rec: drop ? { ...rec, os: '', osId: '', osVersion: '', family: '', kernel: '', mismatch: false, okAt: null } : rec, st: s, ost: drop ? null : so };
         x.st.guestUpsert.run(...rowArgs(m.rec, cur?.vkey || null, m.st, m.ost));
       }
     });
@@ -1008,6 +1012,40 @@ function vmMapOf(snap) {
   return m;
 }
 
+/*
+ * 그 VM id 의 결과가 **지금 이 VM** 의 것인가 — VM id(vCenter 등록 id + moref)는 같은 주소로 vCenter 를 다시 세우면 다른 VM 이 다시 받는다.
+ *   두 열쇠가 모두 instanceUuid 인데 다르면 다른 VM 이다. 한쪽이 uuid 를 모르면(옛 레코드 · 잠시 못 읽음 · JSON 모드로 다시 뜬 뒤 — JSON 에는 열쇠가 없다) 막지 않는다(osDb.osKeyOf 와 같은 너그러움).
+ *   읽기(guestOsOf)만 막고 쓰기는 VM id 로만 찾던 때 — 새 VM 의 조회가 실패하면 앞 VM 의 OS 를 남긴 채 열쇠를 새 것으로 바꿔 그 OS 가 새 VM 에 붙었고(지원 종료로 셈),
+ *   성공하면 앞 VM 과 견준 거짓 'OS 변경' 이 이력에 남았다(실제 OS 디버깅 3회차). 읽기 · 쓰기 · 엣지 결과 · 목록 · 다시 조회할 대상이 모두 이 판정 하나를 쓴다.
+ */
+const isUuidKey = (k) => typeof k === 'string' && k !== '' && !k.startsWith('vm:');
+/** 두 VM 열쇠가 서로 다른 VM 인가(둘 다 instanceUuid 일 때만 안다). */
+export const otherVmKey = (a, b) => isUuidKey(a) && isUuidKey(b) && a !== b;
+/** 그 VM 의 저장된 결과(오류만 있어도) — 없거나 다른 VM 의 것이면 null. */
+function recordOf(vm) {
+  const r = map.get(vm.id);
+  if (!r) return null;
+  if (r.vcenterId && vm.vcenterId != null && String(r.vcenterId) !== String(vm.vcenterId)) return null;
+  return otherVmKey(keyOf.get(vm.id), osKeyOf(vm)) ? null : r;
+}
+/** 열쇠를 적는다 — 아는 instanceUuid 를 'vm:' 자리표시로 내리지 않는다(uuid 를 한 번 못 읽은 사이에 '모름' 이 되면 다른 VM 인지 다시 가를 수 없다). */
+function noteKey(vm) {
+  const k = osKeyOf(vm);
+  if (k && (isUuidKey(k) || !isUuidKey(keyOf.get(vm.id)))) keyOf.set(vm.id, k);
+}
+/** 목록 · 요약의 행 — 스냅샷을 주면 지금 값으로 맞추고, 그 id 를 다시 받은 다른 VM 의 옛 결과는 뺀다(지금 VM 의 이름으로 앞 VM 의 OS 를 보이지 않게). */
+function rowsOf(snap) {
+  const vms = vmMapOf(snap);
+  if (!vms) return [...map.values()];
+  const out = [];
+  for (const r of map.values()) {
+    const vm = vms.get(r.vmId);
+    if (vm && String(vm.vcenterId ?? '') === String(r.vcenterId ?? '') && otherVmKey(keyOf.get(r.vmId), osKeyOf(vm))) continue;
+    out.push(withLiveMeta(r, vms));
+  }
+  return out;
+}
+
 /**
  * 탐지 결과 upsert. vm: {id,name,vcenterId,host,cluster,guestOS}. detected: osDetect 결과 또는 null(+error).
  *
@@ -1021,8 +1059,8 @@ export function upsertOs(vm, detected, error = '') {
   ready();
   const stamp = stampNow();
   const now = Date.now();   // 관측 시각은 벽시계 그대로(반증 4회차 K1) — 순서(병합 · 들여오기)는 표지가 맡는다
-  const prevOst = ostamps.get(vm.id) || null;
-  const prev = map.get(vm.id) || null;
+  const prev = recordOf(vm);   // 그 id 를 다시 받은 다른 VM 의 결과는 직전 결과가 아니다
+  const prevOst = prev ? (ostamps.get(vm.id) || null) : null;
   const keep = !detected && prev && prev.os ? prev : null;   // 실패 + 직전에 읽은 OS 가 있다 → 그 OS 를 남긴다
   const src = detected || keep || null;
   const mismatch = src ? computeMismatch(vm.guestOS, src) : false;
@@ -1042,8 +1080,8 @@ export function upsertOs(vm, detected, error = '') {
   ownAtt.add(vm.id);
   // 미룬 동안 쓴 묶음(행에 남는다 — 그 파일이 읽히면 이긴다). 실패가 남긴 OS 는 이 쓰기가 정한 것이 아니다(OS 칸 표시는 그대로).
   if (importPending) { pendAtt.add(vm.id); if (detected) pendOs.add(vm.id); else if (!keep) pendOs.delete(vm.id); }
-  const k = osKeyOf(vm);
-  if (k) keyOf.set(vm.id, k);
+  if (!prev) keyOf.delete(vm.id);   // 앞 결과가 이 VM 의 것이 아니면 그 열쇠를 잇지 않는다
+  noteKey(vm);
   dirty.add(vm.id); redoOnly.delete(vm.id); removed.delete(vm.id); goneAt.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;
   // 3단계: 조회 성공이 직전에 읽은 OS 와 다르면 변경 이력 1행(DB 일 때만 — JSON 에는 이력 표가 없다).
   //   다름 = 둘 다 읽은 칸(계열 · os-release ID · 버전 번호) 중 하나가 다르다. 표시 이름(os — PRETTY_NAME · Windows 캡션)만 다른 것은 변경이 아니다
@@ -1060,8 +1098,7 @@ export function upsertOs(vm, detected, error = '') {
 /** @param {{ vcenterId?:string, mismatch?:boolean, snap?:object }} [o] snap — 지금 스냅샷(주면 이름 · 위치 · 설정값 · 불일치를 그것으로 맞춘다 — withLiveMeta). */
 export function getOsResults({ vcenterId = '', mismatch = false, snap = null } = {}) {
   ready();
-  const vm = vmMapOf(snap);
-  let rows = vm ? [...map.values()].map((r) => withLiveMeta(r, vm)) : [...map.values()];
+  let rows = rowsOf(snap);
   if (vcenterId) rows = rows.filter((r) => r.vcenterId === vcenterId);
   if (mismatch) rows = rows.filter((r) => r.mismatch);
   return rows.sort((a, b) => (a.vcenterId === b.vcenterId
@@ -1074,8 +1111,8 @@ export function getScannedIds() { ready(); return new Set(map.keys()); }
 /** v3.73(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
 // 화면 반증 11c: 읽지 못한 원본이 있으면 먼저 다시 읽어 본다(간격은 trySwitch · 재읽기 쪽) — 엣지 push 틱이 이 함수만 보고 '바뀐 것 없음' 으로 건너뛰었다
 export function osStoreGen() { if (importPending) ready(); return gen; }
-/** v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). */
-export function guestRecordsAll() { ready(); return [...map.values()].map((r) => ({ ...r })); }
+/** v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). uuid — 그 결과를 낸 VM 의 고유 ID(알 때만 · 중앙이 같은 VM 인지 견준다). */
+export function guestRecordsAll() { ready(); return [...map.values()].map((r) => { const k = keyOf.get(r.vmId); return isUuidKey(k) ? { ...r, uuid: k } : { ...r }; }); }
 
 /**
  * v3.73(실제 OS 5단계): 엣지가 조회한 게스트 결과를 중앙 저장소에 합친다(central/osScanEdge.js 가 정제 · 소유 확인 뒤 부른다).
@@ -1086,13 +1123,17 @@ export function guestRecordsAll() { ready(); return [...map.values()].map((r) =>
  */
 export function ingestEdgeGuest(vm, rec) {
   ready();
-  const prev = map.get(vm.id) || null;
+  const had = map.get(vm.id) || null;   // 그 id 로 가진 결과(앞 VM 의 것일 수 있다)
+  const prev = recordOf(vm);            // 이 VM 의 직전 결과
   const inc = {
     vmId: vm.id, vmName: vm.name || '', vcenterId: vm.vcenterId, host: vm.host || '', cluster: vm.cluster || '', esxiGuestOS: vm.guestOS || '',
     os: rec.os || '', osId: rec.osId || '', osVersion: rec.osVersion || '', family: '', kernel: rec.kernel || '', mismatch: false,
     error: rec.error || '', at: rec.at || 0, okAt: rec.okAt ?? null, ...(rec.errorAt != null ? { errorAt: rec.errorAt } : {}),
   };
-  if (prev && (prev.at || 0) >= inc.at && (prev.okAt ?? -1) >= (inc.okAt ?? -1)) return 'same';
+  // 가진 것보다 새것이 없다 — 가진 것이 앞 VM 의 결과여도 같다: 고유 ID 를 싣지 않는 옛 판 엣지가 그 옛 결과를 다시 보낸 것이다(받으면 앞 VM 의 OS 가 새 VM 에 붙는다)
+  if (had && (had.at || 0) >= inc.at && (had.okAt ?? -1) >= (inc.okAt ?? -1)) return 'same';
+  // 시도는 새것인데 OS 를 읽은 때가 앞 VM 의 결과보다 나중이 아니다 — 그 OS 는 앞 VM 의 것이다(옛 판 엣지는 새 VM 의 조회가 실패해도 앞 VM 의 OS 를 남겨 보낸다)
+  if (had && !prev && inc.okAt != null && inc.okAt <= (had.okAt ?? -1)) Object.assign(inc, { os: '', osId: '', osVersion: '', kernel: '', okAt: null, error: inc.error || '결과 없음' });
   // 쓰기 순서 표지는 **지금**(중앙이 쓴 때) — 시도 시각(엣지의 at)은 예전일 수 있다. JSON 모드에서 받은 것을 DB 가 돌아올 때 '이미 있음' 으로 건너뛰지 않게(v3.76.1).
   const st = stampNow();
   const osInc = !prev || timeSources(prev, inc, stamps.get(vm.id) || null, st).osB;   // OS 칸을 엣지 결과가 정했나(관측 시각끼리 — mergeGuest 와 같은 판정)
@@ -1105,8 +1146,8 @@ export function ingestEdgeGuest(vm, rec) {
   if (osInc) { if (next.os || next.okAt != null) { ostamps.set(vm.id, st); ownOs.add(vm.id); } else { ostamps.delete(vm.id); ownOs.delete(vm.id); } }
   ownAtt.add(vm.id);
   if (importPending) { pendAtt.add(vm.id); if (osInc) { if (next.os || next.okAt != null) pendOs.add(vm.id); else pendOs.delete(vm.id); } }
-  const k = osKeyOf(vm);
-  if (k) keyOf.set(vm.id, k);
+  if (!prev) keyOf.delete(vm.id);
+  noteKey(vm);
   dirty.add(vm.id); redoOnly.delete(vm.id); removed.delete(vm.id); goneAt.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;
   if (prev && prev.os && next.os && (next.okAt ?? -1) > (prev.okAt ?? -1) && mode === 'db' && guestOsChanged(prev, next)) {
     const prevAt = Number.isFinite(prev.okAt) ? prev.okAt : (Number.isFinite(prev.at) ? prev.at : null);
@@ -1117,29 +1158,22 @@ export function ingestEdgeGuest(vm, rec) {
   return 'new';
 }
 export function getScanInfo(vmId) { ready(); return map.get(vmId) || null; }
+/** 스냅샷 VM 하나의 마지막 조회 결과(실패도) — 다시 조회할 때인지 볼 때 쓴다(그 id 를 다시 받은 다른 VM 의 결과면 null — 이 VM 은 아직 조회하지 않았다). */
+export function scanInfoOf(vm) { if (!vm || vm.id == null) return null; ready(); return recordOf(vm); }
 
 /**
  * 스냅샷 VM 하나의 게스트 조회 결과(OS 를 읽은 적이 있는 것만) — Summary 합계 · VM 목록의 보완 출처(osActual.pickVmOs guestOf · v3.73 실제 OS 5단계).
- *   같은 VM 인가를 본다: 결과의 vCenter 가 다르거나, 저장된 열쇠와 지금 열쇠가 둘 다 instanceUuid 인데 다르면(moref 재사용 · 같은 주소로 vCenter 재구축) 붙이지 않는다.
- *   어느 한쪽이 uuid 를 모르면(옛 레코드 · uuid 를 잠시 못 읽음) 막지 않는다 — 열쇠 규칙(osDb.osKeyOf)과 같은 너그러움.
+ *   같은 VM 의 결과인지는 recordOf 하나가 본다(moref 재사용 · 같은 주소로 vCenter 재구축이면 붙이지 않는다).
  */
 export function guestOsOf(vm) {
-  if (!vm || vm.id == null) return null;
-  ready();
-  const r = map.get(vm.id);
-  if (!r || !r.os) return null;
-  if (r.vcenterId && vm.vcenterId != null && String(r.vcenterId) !== String(vm.vcenterId)) return null;
-  const was = keyOf.get(vm.id);
-  const now = osKeyOf(vm);
-  if (was && now && !was.startsWith('vm:') && !now.startsWith('vm:') && was !== now) return null;
-  return r;
+  const r = scanInfoOf(vm);
+  return r && r.os ? r : null;
 }
 
 /** @param {(r:object)=>boolean} [keep] 행 필터(v2.599 — 범위 계정 요약은 그 범위 행으로만 센다). */
 export function osSummary(keep = null, snap = null) {
   ready();
-  const vm = vmMapOf(snap);
-  const all = vm ? [...map.values()].map((r) => withLiveMeta(r, vm)) : [...map.values()];
+  const all = rowsOf(snap);
   const rows = keep ? all.filter(keep) : all;
   const byFamily = {};
   for (const r of rows) { const f = r.family || '미상'; byFamily[f] = (byFamily[f] || 0) + 1; }

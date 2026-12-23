@@ -28,6 +28,7 @@ import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: OS 인벤
 import { identifyOs, confidentId, differentOs, labelOfIdentity } from './osIdentity.js';
 import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, detailOfRow } from './osDb.js';
 import { pruneScopeOf, registryVcIds } from './osStore.js';
+import { VAPP_UNREAD } from './vmNature.js';   // 저장 행의 '제품 정보를 읽은 적 없음' 표지
 
 const TICK_MS = 60_000;
 /**
@@ -179,9 +180,12 @@ function writePlan(x, p, now) {
       }
     }
     const d = p.d; const v = p.gos.vapp && typeof p.gos.vapp === 'object' ? p.gos.vapp : null;
-    x.st.latestUpsert.run(p.vc, p.vkey, p.vmId, t(p.vmName, 200),
+    // 제품 정보 읽기가 거부된 관측(vappUnreadable)은 저장된 제품 정보를 지우지 않는다 — 어플라이언스가 '제품 정보 없음' 이 되어 지정이 '지워도 판정이 같습니다' 로 나왔다(디버깅 3회차).
+    //   처음 쓰는 행이면 '읽은 적 없음' 표지('')를 남긴다(NULL 은 '읽었고 없음')
+    const vappUnread = !v && p.gos.vappUnreadable === true;
+    (vappUnread ? x.st.latestUpsertKeepVapp : x.st.latestUpsert).run(p.vc, p.vkey, p.vmId, t(p.vmName, 200),
       t(d.familyName), t(d.distroName), t(d.distroVersion), t(d.distroAddlVersion), t(d.prettyName), t(d.kernelVersion), t(d.buildNumber), t(d.architecture), t(d.bitness), t(d.cpeString),
-      p.gos.parse, t(v?.name ?? null, 128), t(v?.vendor ?? null, 128), t(v?.version ?? null, 64), p.sig, confDetail, confAt, since, p.obs, now);
+      p.gos.parse, vappUnread ? VAPP_UNREAD : t(v?.name ?? null, 128), t(v?.vendor ?? null, 128), t(v?.version ?? null, 64), p.sig, confDetail, confAt, since, p.obs, now);
     next = { vmId: p.vmId, vmName: t(p.vmName, 200), sig: p.sig, since, obs: p.obs };
   } else {
     next = { vmId: p.vmId, vmName: t(p.vmName, 200), sig: p.prev.sig, since: p.prev.since, obs: p.prev.obs };
@@ -401,13 +405,17 @@ export function osLatestOf(vm) {
 const BATCH_AFTER = 20;
 export function osLatestBatch() {
   const x = osDb(); if (!x) return null;   // DB 를 못 여는 중 — 함수 대신 null(받는 쪽이 이 결과를 스냅샷 기억에 넣지 않게 · 5축 2회차 N5)
-  const perVc = new Map();   // vc → { n, rows: Map|null }
+  const perVc = new Map();   // vc → { n, rows: Map|null, noBatch }
   return (vm) => {
     const k = osRowKeyOf(x, vm); if (!k) return null;
     const vc = String(vm.vcenterId);
     let e = perVc.get(vc);
-    if (!e) { e = { n: 0, rows: null }; perVc.set(vc, e); }
-    if (!e.rows && (e.n += 1) > BATCH_AFTER) { e.rows = new Map(); for (const r of x.st.latestOfVc.all(vc)) e.rows.set(r.vkey, r); }
+    if (!e) { e = { n: 0, rows: null, noBatch: false }; perVc.set(vc, e); }
+    // 묶어 읽기가 던지면(잠금 · 손상) 빈 묶음을 남기지 않는다 — 그 요청의 나머지 VM 이 '행 없음' 으로 읽혀 표지 없이 '확인 안 됨' 이 되고 스냅샷 기억에 굳었다(디버깅 3회차).
+    //   그 vCenter 는 VM 마다 점 조회로(던지면 부르는 쪽이 그 VM 을 '못 읽음' 으로 센다)
+    if (!e.rows && !e.noBatch && (e.n += 1) > BATCH_AFTER) {
+      try { const m = new Map(); for (const r of x.st.latestOfVc.all(vc)) m.set(r.vkey, r); e.rows = m; } catch { e.noBatch = true; }
+    }
     return e.rows ? (e.rows.get(k) ?? null) : (x.st.latestOf.get(vc, k) ?? null);
   };
 }

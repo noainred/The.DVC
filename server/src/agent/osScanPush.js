@@ -38,10 +38,13 @@ let timer = null; let running = false;
 export function osScanPushEnabled() { return !!(config.agent.pushOsScan && config.agent.centralUrl); }
 export function osScanPushStatus() { return { enabled: osScanPushEnabled(), checkMs: CHECK_MS, fullMs: FULL_MS, last }; }
 
-/** push 에 실을 칸만(이름 · 위치 · 설정값은 중앙 스냅샷이 정본이라 싣지 않는다). 순수 — 시험이 고정. */
+/**
+ * push 에 실을 칸만(이름 · 위치 · 설정값은 중앙 스냅샷이 정본이라 싣지 않는다). 순수 — 시험이 고정.
+ *   uuid — 그 결과를 낸 VM 의 고유 ID(알 때만): VM id 는 vCenter 를 다시 세우면 다른 VM 이 다시 받으므로 중앙이 같은 VM 인지 견준다(옛 중앙은 모르는 칸이라 버린다).
+ */
 export function slimOsRecord(r) {
   return {
-    vmId: String(r?.vmId || ''), vcenterId: String(r?.vcenterId || ''),
+    vmId: String(r?.vmId || ''), vcenterId: String(r?.vcenterId || ''), ...(r?.uuid ? { uuid: String(r.uuid).slice(0, 64) } : {}),
     os: String(r?.os || '').slice(0, 256), osId: String(r?.osId || '').slice(0, 64), osVersion: String(r?.osVersion || '').slice(0, 64),
     kernel: String(r?.kernel || '').slice(0, 256), error: String(r?.error || '').slice(0, 500),
     at: Number.isFinite(r?.at) ? r.at : null, okAt: Number.isFinite(r?.okAt) ? r.okAt : null, ...(Number.isFinite(r?.errorAt) ? { errorAt: r.errorAt } : {}),

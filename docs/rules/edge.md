@@ -1043,7 +1043,7 @@
 
 - **(v3.73.0) 실제 OS 게스트 조회 — 엣지 로컬 실행**(상세 `docs/rules/vcenter.md` '(v3.73.0 추가) 실제 설치 OS 5단계'): 중앙 `GET /api/central/os-scan-config`(범위가 다른 엣지의 vCenter 면 꺼짐 · 못 읽으면 503) →
   엣지 `agent/osScanConfigPull.js` → 엣지 osScanner(자기 vCenter) → `agent/osScanPush.js`(gzip · 청크 · 세대가 바뀌었거나 1시간마다 · 0건도 상태 청크) → 중앙 `POST /api/central/os-scan`(BIG_JSON · `central/osScanEdge.js`).
-  새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
+  새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 레코드의 `uuid`(__VER__ — 그 결과를 낸 VM 의 고유 ID · 알 때만 · 64자 넘으면 모름)는 중앙 스냅샷 VM 의 것과 다르면 그 VM 을 스냅샷에 없는 것으로 센다(vCenter 재구축으로 같은 VM id 를 받은 다른 VM — 회귀 `osGuestVmReuse`). 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
   이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs373edge`(실제 centralRouter · 가짜 중앙).
 
 - **(v3.104.0 결정 D7 — 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나') 담당 엣지 이관**(`server/src/edgemove/index.js` · `routes/admin/edgeMove.js` · 화면 `#/settings/edge-move`):

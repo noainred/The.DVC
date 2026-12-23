@@ -115,7 +115,7 @@ export function ClassifyResult({ data }) {
         <Card label="연장 지원 커널" value={n(s.extendedKernel)} meta="끝났거나 뒤처졌지만 TuxCare 등 연장 커널" />
         <Card label="판정 보류" value={n(held)} meta={`기준 없음 ${n(s.unknown)} · 마이너 모름 ${n(s.minorUnknown)} · 에디션 모름 ${n(s.editionUnknown)} · 시험판 ${n(s.prerelease)}`} />
         <Card label="지원 중" value={n(s.supported)} meta="일반 VM" />
-        <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} meta={nm && nm.appliance > 0 ? `지원 상태 수에서 따로 셈 · 제품 정보로 판정 ${n(Math.max(0, s.appliance - nm.appliance))} · 수동 지정 ${n(nm.appliance)}` : '지원 상태 수에서 따로 셈(분류하지 못한 것 포함)'} />
+        <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} edge={nm && nm.appliance > 0 ? 'rgba(59,130,246,.55)' : undefined} meta={nm && nm.appliance > 0 ? `지원 상태 수에서 따로 셈 · 제품 정보로 판정 ${n(Math.max(0, s.appliance - nm.appliance))} · 수동 지정 ${n(nm.appliance)}` : '지원 상태 수에서 따로 셈(분류하지 못한 것 포함)'} />
         {nm && nm.general > 0 && <Card label="일반 VM 으로 수동 지정" value={n(nm.general)} meta="제품 정보가 있지만 지원 상태 수에 넣음" />}
         <Card label="분류하지 못함" value={n(s.unclassified)} meta={`일반 VM — 아래 목록은 어플라이언스 포함 ${n(unListed)}대${c.unclassifiedOmitted ? '(상한 안)' : ''}`} />
       </div>

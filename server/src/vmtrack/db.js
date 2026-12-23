@@ -22,7 +22,7 @@ import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen
 import { numOrNull } from '../util/numOrNull.js';
 import { performance } from 'node:perf_hooks';
 import { chunkedDelete, createPruneFlight, nextAdaptiveChunk, PRUNE_CHUNK_ROWS, PRUNE_MAX_ROWS } from '../util/chunkedPrune.js';
-import { yieldTurn } from '../util/timeSlice.js';
+import { yieldTurn, createYielder } from '../util/timeSlice.js';
 // v2.599 DB2599-02: 첫 open 잠금은 래치하지 않고 잠시 뒤 다시 연다.
 const lockRetry = createLockRetry();
 
@@ -231,6 +231,11 @@ function initSqlite() {
       offSeenOf: db.prepare('SELECT vm_id, name, off_since, last_seen FROM power_off_seen WHERE vcenter_id=?'),
       upsertOffSeen: db.prepare(`INSERT INTO power_off_seen (vcenter_id, vm_id, name, off_since, last_seen) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(vcenter_id, vm_id) DO UPDATE SET name=excluded.name, last_seen=excluded.last_seen`), // off_since 는 유지
+      // 지정 목록의 '마지막으로 본 날'(lastSeenInRoster) — VM 하나의 생김 · 사라짐(idx_changes_vc_kind) · 같은 스냅샷에서 같은 이름으로 생긴 것(idx_changes_snap) · 그 앞 스냅샷 시각(idx_snaps_vc_ts)
+      lifeOfVm: db.prepare("SELECT snap_id, ts, kind, name FROM changes WHERE vcenter_id=? AND kind IN ('added','removed') AND vm_id=? AND ts>? ORDER BY ts, rowid"),
+      addedAsInSnap: db.prepare("SELECT vm_id FROM changes WHERE snap_id=? AND kind='added' AND name=? AND vm_id<>? LIMIT 2"),
+      prevVcSnapTs: db.prepare('SELECT ts FROM snaps WHERE vcenter_id=? AND ts<? ORDER BY ts DESC, id DESC LIMIT 1'),
+      inRoster: db.prepare('SELECT 1 AS y FROM roster WHERE vcenter_id=? AND vm_id=?'),
       delOffSeen: db.prepare('DELETE FROM power_off_seen WHERE vcenter_id=? AND vm_id=?'),
       offSeenMaxTs: db.prepare('SELECT MAX(last_seen) AS mx FROM power_off_seen'),
       rosterVcenters: db.prepare('SELECT DISTINCT vcenter_id FROM roster'),
@@ -505,6 +510,45 @@ export async function rosterAsOf(vcenterId) {
   const r = x.st.lastVcSnapTs.get(String(vcenterId));
   const t = Number(r?.ts);
   return Number.isFinite(t) && t > 0 ? t : null;
+}
+
+/**
+ * VM 하나의 생김 · 사라짐(오래된 순)에서 '사라진 때' 의 행(순수) — 같은 이름으로 다시 생기면 사라진 것이 아니다. 사라진 뒤 **다른 이름**으로 생긴 것은 VM id 를 다시 받은 다른 VM 이라 거기서 멈춘다.
+ */
+export function goneRowOf(rows) {
+  let gone = null;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (r.kind === 'removed') gone = r;
+    else if (gone) { if (r.name === gone.name) gone = null; else break; }
+  }
+  return gone;
+}
+/**
+ * 지금 인벤토리에 없는 VM 들이 명단에 **마지막으로 있던 스냅샷 시각**(ms) — VM 성격 지정 목록의 '마지막으로 본 날'(읽기 전용 · 디버깅 3회차: 마지막 Tools 보고 시각을 '본 날' 이라 했고 그 행은
+ *   VM 이 사라지면 10분 안에 지워졌다). 스냅샷은 하루 두 번이라 실제로 사라진 때보다 최대 한 슬롯 이르다. 같은 스냅샷에서 같은 이름의 VM 이 새 VM id 로 하나 생겼으면(다시 등록) 그 id 로 이어 본다.
+ * @param {string} vcenterId
+ * @param {{ key:string, vmId:string|null, since:number }[]} list  since — VM 이 있던 것을 아는 시각(지정 시각) · 그 뒤의 행만 본다
+ * @returns {Promise<Map<string, number>>} key → 시각. 모르면 없다(저장소를 못 열면 빈 Map)
+ */
+export async function lastSeenInRoster(vcenterId, list) {
+  const out = new Map();
+  const x = await getDb();
+  if (!x) return out;
+  const vc = String(vcenterId); const tick = createYielder();
+  const asOf = Number(x.st.lastVcSnapTs.get(vc)?.ts) || null;
+  for (const t of list) {
+    let id = t.vmId ? String(t.vmId) : ''; let since = Number(t.since) || 0; let at = null;
+    for (let hop = 0; id && hop < 8; hop += 1) {
+      const gone = goneRowOf(x.st.lifeOfVm.all(vc, id, since));
+      if (!gone) { if (x.st.inRoster.get(vc, id)) at = asOf; break; }   // 마지막 스냅샷까지 있었다(그 뒤에 사라졌다)
+      const moved = gone.name ? x.st.addedAsInSnap.all(gone.snap_id, gone.name, id) : [];
+      if (moved.length === 1) { id = moved[0].vm_id; since = Number(gone.ts); continue; }
+      at = Number(x.st.prevVcSnapTs.get(vc, gone.ts)?.ts) || null; break;
+    }
+    if (at) out.set(t.key, at);
+    await tick();
+  }
+  return out;
 }
 
 /** v2.483: VM 별 최신 전원 전환 시각(Map vm_id → {offTs,onTs}). changes 는 diff 만 저장돼 작다(풀스캔 무해). */

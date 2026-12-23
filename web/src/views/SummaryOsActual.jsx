@@ -7,7 +7,7 @@ import { useNarrowScreen } from '../components/useNarrowScreen.js';
 import { allocCell } from './summaryAllocText.js';
 import { lifeDateParts, configDiffText, versionSortKey, WRAP_CELL, WRAP_NUM } from './tools/realOsProbeText.js';
 import { DateText } from './tools/realOsCells.jsx';
-import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureBanner, kindManualNote } from './summaryOsActualText.js';
+import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureBanner, kindManualNote, supportNote } from './summaryOsActualText.js';
 import { adminToolAllowed, toolAllowed } from '../api.js';
 import { natureFileBanners } from './tools/guestOsActualText.js';   // v3.80 지정 파일 배너 한 벌(네 화면 — 디버깅 1회차)
 import { ErrorBox } from '../components/ui.jsx';
@@ -37,12 +37,11 @@ const allocTds = (a) => [allocTd(a, 'vcpu'), allocTd(a, 'ram'), allocTd(a, 'disk
 
 function Badges({ list }) {
   if (!list.length) return <span className="muted">—</span>;
-  return list.map((b) => (
-    <React.Fragment key={b.key}>
-      <span className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>
-      {b.note ? <span className="muted" style={{ fontSize: 11.5, marginRight: 6, whiteSpace: 'nowrap' }}>{b.note}</span> : null}
-    </React.Fragment>
-  ));
+  return list.map((b) => {
+    const badge = <span key={b.key} className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>;
+    // 배지와 덧붙은 말('· 수동 2')은 한 덩어리 — 그 사이에서 줄이 갈리면 어느 배지의 수인지 몰랐다(시안 ③ 은 한 줄 · 디버깅 3회차)
+    return b.note ? <span key={b.key} style={{ display: 'inline-block', whiteSpace: 'nowrap', marginRight: 6 }}>{badge}<span className="muted" style={{ fontSize: 11.5 }}>{b.note}</span></span> : badge;
+  });
 }
 /** 종류 · 버전 행의 지원 상태 — 배지 + 일반 VM 으로 지정한 수(시안 real-os-nature ③ 종류 표). */
 function KindStatus({ o }) {
@@ -57,7 +56,7 @@ function NatureBanner({ data }) {
     <div style={{ fontSize: 12, lineHeight: 1.7, padding: '10px 12px', border: '1px solid rgba(59,130,246,.55)', borderRadius: 8, background: 'rgba(59,130,246,.08)', margin: '0 0 12px', whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
       <span className="badge blue" style={{ whiteSpace: 'nowrap' }}>수동 지정 {n(b.total)}</span>{' '}
       {b.lead}{b.extra ? `${b.lead ? ' ' : ''}${b.extra}` : ''}{' '}
-      {b.old > 0 ? <><span className="badge amber" style={{ whiteSpace: 'nowrap' }} title={b.oldTitle}>다시 확인 {n(b.old)}</span>{' '}</> : null}
+      {b.review > 0 ? <><span className="badge amber" style={{ whiteSpace: 'nowrap' }} title={b.reviewTitle}>다시 확인 {n(b.review)}</span>{' '}</> : null}
       {toolAllowed('guestos') ? <a href="#/tools/guestos/manual" style={{ color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>지정 목록 보기</a> : null}
     </div>
   );
@@ -98,7 +97,7 @@ function SupportCards({ data }) {
     <>
       {/* v3.80 VM 성격 지정 파일을 못 읽음 · 손상 — 어플라이언스 · 경고 수에 수동 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3) */}
       {natureFileBanners(data).map((t) => <div key={t} className="banner warn" style={{ margin: '2px 0 6px', fontSize: 12, whiteSpace: 'normal' }}>{t}</div>)}
-      <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함) · 수동 지정을 반영한 수 · 어플라이언스는 따로 셉니다 · 지원 기준 표 {data.asOf || '—'}</span></div>
+      <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">{supportNote(data)}</span></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 10, marginBottom: 12 }}>
         {supportCards(data).map((c) => (
           <div key={c.key} className="card" style={{ padding: '10px 12px', minWidth: 0, ...(c.key === 'appliance' && c.manual > 0 ? { borderColor: 'rgba(59,130,246,.55)' } : {}) }}>
@@ -302,3 +301,4 @@ export default function SummaryOsActual({ params, nature }) {
 /** 시험용 — 데이터 모양으로 표 · 카드 조각을 그린다(usePolling 없이). */
 export const __KindTableForTest = KindTable;
 export const __KindCardsForTest = KindCards;
+export const __SupportCardsForTest = SupportCards;

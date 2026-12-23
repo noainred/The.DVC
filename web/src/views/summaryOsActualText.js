@@ -67,26 +67,45 @@ export function supportCards(d) {
     { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s), manual: numOrNull(s.manual?.appliance) },
   ];
 }
+/** 지원 상태 줄의 설명(시안 real-os-nature ③ '· 수동 지정을 반영한 수'). 법인 엣지(지정은 중앙에서만) · 지정 파일을 한 번도 못 읽은 동안은 반영하지 않은 수라 그 말을 뺀다(디버깅 3회차). */
+export const supportNote = (d) => `확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함)${d?.natureEdge || d?.natureNeverRead ? '' : ' · 수동 지정을 반영한 수'} · 어플라이언스는 따로 셉니다 · 지원 기준 표 ${d?.asOf || '—'}`;
+/** 배너 — 지금 판정에 영향이 없는 까닭 · 지금 적용하지 못하는 까닭(서버 natureReview.effect 의 칸 → 글). */
+const BANNER_NONE = Object.freeze([['same', '자동 판정과 같음'], ['unconfirmed', 'OS 미확인'], ['productUnread', '제품 정보 확인 못 함'], ['gone', 'VM 없음']]);
+const BANNER_HELD = Object.freeze([['noKey', 'VM 고유 ID 를 읽지 못함'], ['dupKey', '고유 ID 가 겹침'], ['unread', 'vCenter 를 다 읽지 못함'], ['mock', '데모 데이터로 보이는 vCenter']]);
 /**
  * 수동 지정 배너(시안 real-os-nature ③ Summary — 4칸 아래) — '[수동 지정 17] 어플라이언스로 지정 12대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 5대는 경고 수에 넣었습니다. [다시 확인 2] 지정 목록 보기'.
- *   수: total = 이 범위의 지정 전부(서버 natureReview) · 두 대수 = 위 4칸의 판정을 **바꾼** 지정(support.manual — 확인된 VM · 자동 판정과 다름).
- *   extra — 둘의 합이 total 보다 적을 때만 덧붙이는 한 줄(시안에 없는 줄 · 사용자 승인 2026-12-23): 시안은 모든 지정이 판정을 바꾼다는 가정이라 실제 자료에서 수가 어긋나 보인다.
- *   old 는 '지정하거나 확인한 지 기한 넘음' 만(OS 가 바뀜은 지정 목록에 — 60초 폴링 경로에 이력 조회를 더하지 않는다). 지정이 없거나 수를 모르면(옛 서버 · 못 읽음) null.
- * @returns {{ total:number, lead:string, extra:string, old:number, oldTitle:string } | null}
+ *   수는 서버 natureReview.effect 를 **센 것뿐**이다(지정마다 칸 하나 · 합 = total — inventory/natureView.js NATURE_BUCKETS). 화면이 빼서 만들지 않는다(디버깅 3회차:
+ *   경고에 있던 적 없는 VM 까지 '경고 수에서 뺐습니다' · 성격 필터로 가려진 지정을 '판정에 영향 없음' 으로 말했다).
+ *   두 대수 = 판정을 **바꾼** 지정(지정이 없을 때와 판정이 다르다 — 4칸의 '수동 지정 12' 와 같은 수). 그 가운데 경고에 있던 · 들어간 VM 이 일부뿐이면 '… 가운데 N대' 로 말한다.
+ *   review = 지정 목록의 '다시 확인' 과 같은 수(서버가 같은 함수로 센다). 지정이 없거나 수를 모르면(옛 서버 · 못 읽음) null.
+ * @returns {{ total:number, lead:string, extra:string, review:number, reviewTitle:string } | null}
  */
 export function natureBanner(d) {
   const r = d?.natureReview;
-  const total = numOrNull(r?.total); const old = numOrNull(r?.old);
-  if (!(total > 0)) return null;
-  const m = d?.support?.manual && typeof d.support.manual === 'object' ? d.support.manual : null;
-  const a = numOrNull(m?.appliance); const g = numOrNull(m?.general);
+  const total = numOrNull(r?.total);
+  const e = r?.effect && typeof r.effect === 'object' ? r.effect : null;
+  if (!(total > 0) || !e) return null;
+  const c = (k) => num(e[k]);
+  const a = c('outWarn') + c('outOther'); const g = c('inWarn') + c('inOther');
+  // 한 쪽의 말 — 모두 경고였음(시안 문장) · 일부 · 하나도 아님
+  const say = (all, warn, head, did) => (warn === 0 ? `${head} ${n(all)}대는 ${did.none}` : `${head} ${n(all)}대${warn < all ? ` 가운데 ${n(warn)}대` : ''}는 ${did.some}`);
   let lead = '';
-  if (a > 0 && g > 0) lead = `어플라이언스로 지정 ${n(a)}대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 ${n(g)}대는 경고 수에 넣었습니다.`;
-  else if (a > 0) lead = `어플라이언스로 지정 ${n(a)}대는 위 경고 수에서 뺐습니다.`;
-  else if (g > 0) lead = `일반 VM 으로 지정 ${n(g)}대는 경고 수에 넣었습니다.`;
-  const rest = a == null || g == null ? 0 : total - a - g;
-  const extra = rest > 0 ? `그 밖 ${n(rest)}건은 판정에 영향 없음(자동 판정과 같음 · OS 미확인 · VM 없음${r.narrowed ? ' · 고른 조건 밖' : ''}).` : '';
-  return { total, lead, extra, old: old > 0 ? old : 0, oldTitle: `지정하거나 확인한 지 ${reviewAfterText(numOrNull(r?.afterDays))} 넘음 — OS 가 바뀐 지정은 지정 목록에서 함께 셉니다` };
+  if (a > 0 && g > 0 && !c('outWarn') && !c('inWarn')) lead = `어플라이언스로 지정 ${n(a)}대 · 일반 VM 으로 지정 ${n(g)}대는 위 경고 수를 바꾸지 않았습니다.`;
+  else {
+    const end = g > 0 ? '고, ' : '습니다.';
+    if (a > 0) lead += `${say(a, c('outWarn'), '어플라이언스로 지정', { some: '위 경고 수에서 뺐', none: '위 경고 수를 바꾸지 않았' })}${end}`;
+    if (g > 0) lead += `${say(g, c('inWarn'), '일반 VM 으로 지정', { some: '경고 수에 넣었', none: `${a > 0 ? '' : '위 '}경고 수를 바꾸지 않았` })}습니다.`;
+  }
+  const part = (list) => list.filter(([k]) => c(k) > 0).map(([k, t]) => `${t} ${n(c(k))}`).join(' · ');
+  const sum = (list) => list.reduce((x, [k]) => x + c(k), 0);
+  const none = sum(BANNER_NONE); const held = sum(BANNER_HELD);
+  const extra = [
+    none > 0 ? `${lead ? '그 밖 ' : ''}${n(none)}건은 판정에 영향 없음(${part(BANNER_NONE)}).` : '',
+    held > 0 ? `${n(held)}건은 지금 적용하지 못함(${part(BANNER_HELD)}).` : '',
+    c('filtered') > 0 ? `${n(c('filtered'))}건은 고른 조건 밖.` : '',
+  ].filter(Boolean).join(' ');
+  const review = num(r?.review);
+  return { total, lead, extra, review, reviewTitle: `지정 목록의 ‘다시 확인’ 과 같은 수 — 지정하거나 확인한 뒤 OS 가 바뀌었거나 ${reviewAfterText(numOrNull(r?.afterDays))}이 넘은 지정` };
 }
 /**
  * 어플라이언스 칸 설명(시안 real-os-nature ③) — 어플라이언스로 지정한 VM 이 있으면 '자동 판정 424 · 수동 지정 12'(합 = 칸의 수), 없으면 예전 글 그대로.

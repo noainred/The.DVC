@@ -6,6 +6,8 @@
  * 규칙(보류에서 옮긴 그대로 — 근거는 각 줄의 회차):
  *   · 못 읽은 파일(read-error)은 **빈 목록이 아니다** — 직전에 적용한 목록을 이어 쓰고(기동 직후면 빈 목록) unreadable 로 알린다. 쓰기는 부르는 쪽이 거절한다.
  *   · 손상(corrupt)은 보존(preserveCorrupt — jsonFileRead)하고 빈 목록으로 시작한다 · 없음(missing)은 빈 목록.
+ *     보존에 실패하면(폴더를 쓸 수 없음) 원본이 **그 자리에** 있다 — corruptInPlace 로 알린다: 옆의 옛 보존 파일은 이번 손상의 것이 아니다(디버깅 3회차: 그 이름을 말해
+ *     '되돌리라' 고 안내하면 그 자리의 원본이 옛 사본으로 덮였다). 읽을 때마다(저장할 때 곧바로 · 그 밖은 길어야 RECHECK_MS) 다시 옮겨 보므로 폴더를 고치면 저절로 풀린다. 콘솔은 상태가 바뀔 때 한 줄만.
  *   · 세대는 **적용한 내용이 바뀔 때마다** 오른다 — 쓰기 API 만이 아니라 밖에서 바뀐 파일(손으로 고침 · 손상 · 지움 · 못 읽음에서 다른 내용으로 풀림)도(r3770p P1 · P1b · P3).
  *   · 세대를 물을 때 읽히는 동안에는 stat 서명만 본다(다르면 다시 읽는다) — 서명에 ctime 을 넣고(사람이 되돌릴 수 없다) **막 바뀐 파일은 서명을 믿지 않는다**
  *     (ctime · mtime 이 racyMs 안 — 시각 눈금 안의 같은 크기 재쓰기 · r3770q R3). 서명이 같아도 RECHECK_MS(단조 시계)마다 한 번 내용을 본다(r3770r C1).
@@ -49,6 +51,8 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
   //   corruptFile = 가장 새 보존 파일 { name, at }(화면이 이름 · 시각을 보인다 — 지울 파일을 알게).
   let corruptSeen = false;
   let corruptFile = null;
+  let corruptInPlace = false;   // 손상된 원본을 옮기지 못함 — 그 자리에 있다
+  let warnedFor = null;         // 마지막으로 콘솔에 말한 손상(같은 상태를 읽을 때마다 되풀이하지 않게)
 
   /**
    * 가장 새 보존 파일 { name, at } — 없으면 null. 보존이 만드는 이름(atomicWrite.corruptBackupPath — '<이름>.corrupt.<ms>')의 **일반 파일만** 본다
@@ -100,14 +104,18 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     const racy = racyParse && reader.due() && st === null;   // statSig 가 null = 막 바뀐 파일(없음 · stat 오류는 글자로 돌려준다) — stat 을 더 하지 않는다
     const r = reader.read(racy ? { preserve: false } : undefined);
     if (r.kind === 'corrupt' && racy) { unreadable = true; stat = null; return { value: last, unreadable, gen }; }
+    if (r.kind !== 'read-error') corruptInPlace = r.kind === 'corrupt' && !r.backup;
     if (r.kind === 'ok') { if (corruptSibling) siblingVerdict(); else { corruptSeen = false; corruptFile = null; } }
-    else if (r.kind === 'corrupt') { corruptSeen = true; corruptFile = corruptSibling ? newestCorruptSibling() : null; }
+    else if (r.kind === 'corrupt') { corruptSeen = true; corruptFile = corruptSibling && r.backup ? newestCorruptSibling() : null; }
     // '없음' — 보존이 원본을 옮겼거나(직전 손상 · 재시작 뒤) 사람이 지웠다. 옆에 보존 파일이 있는 동안만 손상으로 본다(읽을 때마다 다시 — 지우면 풀린다)
     else if (r.kind === 'missing') { if (corruptSibling) siblingVerdict(); else corruptFile = null; }
     if (r.kind === 'read-error') unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
     else {
       if (r.kind === 'ok') last = normalize(r.value);
-      else { if (r.kind !== 'missing') console.warn(`[${tag}] ${emptyWarn}`); last = normalize(null); }
+      else last = normalize(null);
+      const seen = r.kind === 'corrupt' ? (r.backup ? String(r.backup) : 'in-place') : null;
+      if (seen && seen !== warnedFor) console.warn(`[${tag}] ${r.backup ? emptyWarn : '손상된 파일을 옆으로 옮기지 못했습니다 — 원본이 그 자리에 그대로 있습니다. 먼저 복사해 두고 폴더 권한을 확인하세요(그동안 빈 목록으로 봅니다)'}`);
+      warnedFor = seen;
       const s = r.kind === 'ok' ? r.text : '';
       // 적용한 내용이 바뀌면 세대. 못 읽는 동안 last 는 sig 의 목록 그대로라 같은 내용으로 풀리면 판이 같다(올리지 않는다) · 기동 때 못 읽었으면 sig 가 null 이라 풀릴 때 오른다
       if (s !== sig) gen += 1;
@@ -129,6 +137,8 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     unreadable: () => unreadable,
     /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기 · 보존 파일 지움이 오면 풀린다). */
     corrupt: () => corruptSeen,
+    /** 손상된 원본을 보존 파일로 옮기지 못해 **그 자리에** 있는가(부르는 쪽은 그 위에 쓰지 않는다 — 보존본 없이 덮인다). */
+    corruptInPlace: () => corruptSeen && corruptInPlace,
     /** 가장 새 보존 파일 { name, at }(corruptSibling 일 때만 · 손상 표지가 켜진 동안). */
     corruptFile: () => (corruptSeen ? corruptFile : null),
     /** 이 프로세스가 내용을 한 번이라도 적용했는가(못 읽음이 기동 뒤 처음부터인지 — 직전 목록이 빈 목록인지 가른다 · 5축 2회차 N6). */
@@ -138,12 +148,13 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
       atomicWriteFileSync(fileOf(), text);
       reader.reset(); last = value; gen += 1; sig = text; stat = statSig();
       // 보존 파일이 남아 있으면 저장 뒤에도 손상 표지를 둔다(디버깅 1회차: 손상 위에 새 지정을 저장하면 200 으로 끝나고 표지가 지워져, 앞의 지정이 사라진 사실이 어느 화면에도 남지 않았다)
+      corruptInPlace = false; warnedFor = null;
       if (corruptSibling) siblingVerdict(); else { corruptSeen = false; corruptFile = null; }
       if (onChange) { try { onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
     },
     onChange(fn) { onChange = typeof fn === 'function' ? fn : null; },
     /** 시험 — 읽은 상태를 비운다(세대 · 단조 시각은 둔다 — stat null 이면 다음 확인이 먼저 읽는다). */
-    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; corruptFile = null; },
+    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; corruptFile = null; corruptInPlace = false; warnedFor = null; },
     /** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
     _setRacyMs(ms = WATCHED_RACY_MS) { racyMs = ms; },
     /** 시험 — 다시 읽기 간격의 단조 시계(ms 를 돌려주는 함수). 인자 없으면 performance.now. */

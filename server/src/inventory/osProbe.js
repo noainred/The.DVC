@@ -5,7 +5,7 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
-import { natureOfVm, natureDupKeys } from './vmNature.js';   // v3.80 성격 판정 한 벌
+import { natureOfVm, natureDupKeys, autoProductOf } from './vmNature.js';   // v3.80 성격 판정 한 벌
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
@@ -123,8 +123,9 @@ function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.it
  * @param {object[]} vms       스냅샷 VM(이미 범위 · 요청 필터 적용)
  * @param {object[]} vcenters  스냅샷 vCenter(같은 범위)
  * @param {object[]} statuses  vmcfg/cache.js vmCfgStatus().vcenters(이 포탈이 직접 수집하는 vCenter 만 있다 — 엣지 수집분은 없다)
+ * @param {{ natures?:Map|null, latestOf?:((vm:object)=>object|null)|null }} [o]  latestOf — 저장소의 마지막 행(osRecorder.osLatestBatch). 제품 정보를 읽지 못한 VM 의 자동 판정에만 쓴다(vmNature.autoProductOf)
  */
-export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null, natures = null } = {}) {
+export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null, natures = null, latestOf = null } = {}) {
   const natureManual = { appliance: 0, general: 0 };   // v3.80
   const natureDup = natures instanceof Map && natures.size ? natureDupKeys(vms) : null;   // 반증 E B1
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
@@ -312,8 +313,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       const id = identify(d);
       // 반증 D11: 오래된 보고(읽은 지 7일 넘음)와 시각 미상은 따로 센다 — 판정에는 넣되 수를 밝힌다(둘을 섞지 않는다 · C2-2).
       // v3.80: 성격은 Summary 합계 · VM 목록과 같은 판정(vmNature.natureOfVm — 제품 정보 + 수동 지정) — 세 화면의 어플라이언스 수가 어긋나지 않게
-      const nat = id ? natureOfVm(vm, g.vapp, natures, natureDup) : null;
-      if (nat?.manual && !nat.same) natureManual[nat.manual] += 1;   // 판정을 바꾼 지정만(Summary support.manual 과 같은 규칙 · 디버깅 1회차)
+      //   제품 정보도 같은 함수로 고른다(autoProductOf — 디버깅 3회차: 읽기 거부 VM 이 여기서는 일반 VM, Summary 에서는 저장된 제품 정보로 어플라이언스였다)
+      const nat = id ? natureOfVm(vm, autoProductOf(g, latestOf ? () => { try { return latestOf(vm); } catch { return null; } } : null), natures, natureDup) : null;
+      if (nat?.changes) natureManual[nat.manual] += 1;   // 판정을 바꾼 지정만(Summary support.manual 과 같은 규칙 · 디버깅 1회차)
       if (id) idEntries.push({ id, on, template: !!vm.template, appliance: nat.appliance, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
     } else {
       why = noDetailReason(vm);
@@ -511,10 +513,10 @@ export function makeLifeOf(entries, now = Date.now()) {
 /**
  * @param {object[]} entries 판정할 VM 들
  * @param {{ noteMax?:number, fleetEntries?:object[] }} [o] fleetEntries — 함대 최신 마이너를 볼 VM 집합(v3.71 반증 B: Summary 합계와 VM 목록이 **같은 범위 전체**로
- *   보게 — 주지 않으면 entries). 고른 법인 · 성격 · 전원 필터가 '최신 마이너 아님' 판정을 바꾸지 않게 한다.
+ *   보게 — 주지 않으면 entries). 고른 법인 · 성격 · 전원 필터가 '최신 마이너 아님' 판정을 바꾸지 않게 한다. lifeOf — 이미 만든 판정 함수(makeLifeOf)를 함께 쓸 때(Summary).
  */
-export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, fleetEntries = null } = {}) {
-  const lifeOf = makeLifeOf(Array.isArray(fleetEntries) ? fleetEntries : entries, now);
+export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, fleetEntries = null, lifeOf: given = null } = {}) {
+  const lifeOf = given || makeLifeOf(Array.isArray(fleetEntries) ? fleetEntries : entries, now);
   const fleetOf = lifeOf.fleetOf;
   const kinds = new Map();
   const unclassified = new Map();

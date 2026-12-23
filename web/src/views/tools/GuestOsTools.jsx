@@ -13,7 +13,8 @@ import BoldText from '../../components/boldText.jsx';
 import { guestAuthLines } from '../authSkipText.js'; // v2.591(감사 F2): 게스트 계정 인증 실패 정지·차단기
 import { RealOsProbe } from './RealOsProbe.jsx'; // v3.54(실제 OS 1단계 실측): VMware Tools 보고 수집 점검
 import { GuestOsActual } from './GuestOsActual.jsx'; // v3.71(실제 OS 4단계): 실제 설치 OS VM 목록(시안 VmList)
-import { clearNatureNotice } from './natureWrites.js';   // VM 성격 지정 결과 알림 — Guest OS 도구를 떠나면 비운다(디버깅 2회차)
+import { CHIP } from './GuestOsNature.jsx';
+import { useClearNatureNoticeOnLeave } from './natureWrites.js';   // VM 성격 지정 결과 알림 — Guest OS 도구를 떠나면 비운다(디버깅 2회차)
 import { allocText } from '../summaryAllocText.js';   // v3.28.1: 할당 vCPU — 못 읽은 VM 은 0 이 아니라 '미상 N'(하나도 못 읽었으면 '—')
 import { saveBlob } from '../../util/saveBlob.js';   // v3.17.5: 내려받기는 공용 헬퍼 하나(즉시 revoke · 문서 밖 click 금지)
 import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from '../settingsUnread.js';   // 112회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다
@@ -24,11 +25,13 @@ import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';   // 
 const FIELD = { alignItems: 'center', gap: 6, whiteSpace: 'nowrap' };
 // v3.13.9 필터 묶음(이름 + 버튼들) — 줄이 바뀌어도 함께 움직인다
 const FILTER_GROUP = { alignItems: 'center', gap: 6, flex: 'none' };
+// 보기 단추 — 고른 단추(.login-btn)의 로그인 화면용 위 여백 4px 를 지운다(한 줄에서 2.5px 내려앉았다)
+const VIEW_BTN = { flex: 'none', padding: '7px 14px', marginTop: 0 };
 
 
 export function GuestOs({ scope }) {
   const [q, setQ] = useState('');
-  useEffect(() => () => clearNatureNotice(), []);   // 도구를 떠날 때 지난 지정 결과 알림을 비운다(범위 · 보기 전환에는 남긴다)
+  useClearNatureNoticeOnLeave();   // 도구를 떠날 때 지난 지정 결과 알림을 비운다(범위 · 보기 전환에는 남긴다)
   // 하위 탭을 URL 에 실어 새로고침·북마크·뒤로가기에서 유지한다(v2.438, hooks/useHashTab.js).
   // v3.71(실제 OS 4단계 — 시안 VmList · 컨펌 2026-12-01): '실제 설치 OS'(게스트가 보고한 OS 의 VM 목록)를 첫 보기로. 나머지 셋은 vCenter 설정값 기준.
   // v3.80: 'manual' = 실제 설치 OS 의 수동 지정 목록(칩) — 주소로 열 수 있게(Summary 어플라이언스 칸의 '지정 목록' 링크 · 5축 2회차)
@@ -40,7 +43,7 @@ export function GuestOs({ scope }) {
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(power !== 'all' ? { power } : {}), ...(kind !== 'all' ? { kind } : {}) };
   const actualView = view === 'actual' || view === 'manual';
   const { loading, data, error } = useTool(actualView ? null : '/tools/guest-os', params);   // v3.71(5축 L10): 실제 설치 OS 보기에서는 부르지 않는다
-  const viewBtn = (k, label) => <button key={k} className={view === k || (k === 'actual' && view === 'manual') ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView(k)}>{label}</button>;
+  const viewBtn = (k, label) => <button key={k} className={view === k || (k === 'actual' && view === 'manual') ? 'login-btn' : 'logout-btn'} style={VIEW_BTN} onClick={() => setView(k)}>{label}</button>;
   if (actualView) {
     return (
       <>
@@ -88,22 +91,22 @@ export function GuestOs({ scope }) {
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
         {viewBtn('actual', '실제 설치 OS')}
         <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
-        <button className={view === 'os' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('os')}>OS·버전별 ({data.items.length})</button>
-        <button className={view === 'family' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('family')}>계열별 ({data.families.length})</button>
-        <button className={view === 'vcenter' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('vcenter')}>vCenter별 ({(data.byVcenter || []).length})</button>
+        <button className={view === 'os' ? 'login-btn' : 'logout-btn'} style={VIEW_BTN} onClick={() => setView('os')}>OS·버전별 ({data.items.length})</button>
+        <button className={view === 'family' ? 'login-btn' : 'logout-btn'} style={VIEW_BTN} onClick={() => setView('family')}>계열별 ({data.families.length})</button>
+        <button className={view === 'vcenter' ? 'login-btn' : 'logout-btn'} style={VIEW_BTN} onClick={() => setView('vcenter')}>vCenter별 ({(data.byVcenter || []).length})</button>
         <SearchBox className="input" style={{ maxWidth: 260 }} placeholder={view === 'vcenter' ? 'vCenter 이름 검색' : 'OS 이름 검색 (예: Windows, Ubuntu 22)'} value={q} onChange={setQ} />
         <span style={{ width: 8 }} />
         {/* v3.13.9: 이름과 버튼을 한 묶음(role=group)으로 — 400px 에서 '전원 [전체]' 다음 줄에 '켜짐 꺼짐 종류 [전체] …' 처럼 갈라져 켜짐 · 꺼짐이 '종류' 것처럼 보였다. 고른 버튼은 aria-pressed. */}
         <span role="group" aria-label="전원" className="flex" style={FILTER_GROUP}>
           <span className="muted" style={{ fontSize: 12 }}>전원</span>
           {[['all', '전체'], ['on', '켜짐'], ['off', '꺼짐']].map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={power === k} className={power === k ? 'login-btn' : 'tab'} style={{ flex: 'none', padding: '6px 11px', fontSize: 12 }} onClick={() => setPower(k)}>{l}</button>
+            <button key={k} type="button" aria-pressed={power === k} className={power === k ? 'login-btn' : 'tab'} style={CHIP} onClick={() => setPower(k)}>{l}</button>
           ))}
         </span>
         <span role="group" aria-label="종류" className="flex" style={FILTER_GROUP}>
           <span className="muted" style={{ fontSize: 12 }}>종류</span>
           {[['all', '전체'], ['vm', 'VM'], ['template', '템플릿']].map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'login-btn' : 'tab'} style={{ flex: 'none', padding: '6px 11px', fontSize: 12 }} onClick={() => setKind(k)}>{l}</button>
+            <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'login-btn' : 'tab'} style={CHIP} onClick={() => setKind(k)}>{l}</button>
           ))}
         </span>
       </div>

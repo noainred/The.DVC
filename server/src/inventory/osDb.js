@@ -120,7 +120,7 @@ function schema(db) {
       family_name TEXT, distro_name TEXT, distro_ver TEXT, distro_addl TEXT, pretty TEXT,
       kernel TEXT, build TEXT, arch TEXT, bitness TEXT, cpe TEXT,
       parse TEXT,                       -- 'ok' | 'partial'(guestDetail.js parse — 그 밖은 기록하지 않는다)
-      vapp_name TEXT, vapp_vendor TEXT, vapp_version TEXT,
+      vapp_name TEXT, vapp_vendor TEXT, vapp_version TEXT,   -- 마지막으로 **읽은** 제품 정보. NULL = 읽었고 없음 · vapp_name '' = 읽은 적 없음(읽기 거부만 — vmNature.VAPP_UNREAD)
       sig TEXT NOT NULL,                -- 원문 열쇠(osSigOf — 커널 · cpe 제외 · 같으면 다시 판정하지 않는다)
       conf_detail TEXT,                 -- 기준점: 마지막으로 '확실히 판정된' 보고의 원문 칸(JSON — 판정 결과가 아니다 · osRecorder.js confidentId)
       conf_at INTEGER,                  -- 기준점 관측 시각
@@ -160,19 +160,23 @@ function ensureColumns(db, table, cols) {
   for (const [name, type] of cols) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 }
 
-function prepare(db, stamped = true) {
-  const st = {
-    latestAll: db.prepare('SELECT vc, vkey, vm_id, vm_name, sig, since_at, observed_at FROM vm_os_latest ORDER BY observed_at'),
-    // conf_detail · conf_at 은 NULL 을 넘기면 그대로 둔다(확실하지 않은 관측은 기준점을 바꾸지 않는다).
-    latestUpsert: db.prepare(`INSERT INTO vm_os_latest (vc, vkey, vm_id, vm_name, family_name, distro_name, distro_ver, distro_addl, pretty, kernel, build, arch, bitness, cpe,
+/** 최신 행 쓰기 — keepVapp 이면 이미 있는 행의 제품 정보(vapp_*)를 건드리지 않는다(그 관측은 제품 정보를 읽지 못했다 — 못 읽은 값은 '없음' 이 아니다). 인자는 같다. */
+const latestUpsertSql = (keepVapp) => `INSERT INTO vm_os_latest (vc, vkey, vm_id, vm_name, family_name, distro_name, distro_ver, distro_addl, pretty, kernel, build, arch, bitness, cpe,
         parse, vapp_name, vapp_vendor, vapp_version, sig, conf_detail, conf_at, since_at, observed_at, written_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(vc, vkey) DO UPDATE SET vm_id=excluded.vm_id, vm_name=excluded.vm_name, family_name=excluded.family_name, distro_name=excluded.distro_name,
         distro_ver=excluded.distro_ver, distro_addl=excluded.distro_addl, pretty=excluded.pretty, kernel=excluded.kernel, build=excluded.build, arch=excluded.arch,
-        bitness=excluded.bitness, cpe=excluded.cpe, parse=excluded.parse, vapp_name=excluded.vapp_name, vapp_vendor=excluded.vapp_vendor, vapp_version=excluded.vapp_version,
+        bitness=excluded.bitness, cpe=excluded.cpe, parse=excluded.parse, ${keepVapp ? '' : 'vapp_name=excluded.vapp_name, vapp_vendor=excluded.vapp_vendor, vapp_version=excluded.vapp_version,'}
         sig=excluded.sig, conf_detail=COALESCE(excluded.conf_detail, vm_os_latest.conf_detail), conf_at=COALESCE(excluded.conf_at, vm_os_latest.conf_at),
         since_at=excluded.since_at, observed_at=excluded.observed_at, written_at=excluded.written_at
-      WHERE excluded.observed_at > vm_os_latest.observed_at`),
+      WHERE excluded.observed_at > vm_os_latest.observed_at`;
+
+function prepare(db, stamped = true) {
+  const st = {
+    latestAll: db.prepare('SELECT vc, vkey, vm_id, vm_name, sig, since_at, observed_at FROM vm_os_latest ORDER BY observed_at'),
+    // conf_detail · conf_at 은 NULL 을 넘기면 그대로 둔다(확실하지 않은 관측은 기준점을 바꾸지 않는다).
+    latestUpsert: db.prepare(latestUpsertSql(false)),
+    latestUpsertKeepVapp: db.prepare(latestUpsertSql(true)),   // 제품 정보를 읽지 못한 관측(디버깅 3회차)
     latestDel: db.prepare('DELETE FROM vm_os_latest WHERE vc=? AND vkey=?'),
     latestRekey: db.prepare('UPDATE vm_os_latest SET vkey=?, vm_id=?, vm_name=? WHERE vc=? AND vkey=?'),
     confOf: db.prepare('SELECT conf_detail, conf_at FROM vm_os_latest WHERE vc=? AND vkey=?'),

@@ -22,3 +22,15 @@ export function hasVisibleText(s) {
 export function hasControlChar(s) { return typeof s === 'string' && CONTROL.test(s); }
 /** 글자 방향 제어 문자를 지운다(손으로 고친 파일 · 수집한 이름을 감사 한 줄 · 화면에 넣기 전에). 글자가 아니면 그대로. */
 export function stripBidi(s) { return typeof s === 'string' ? s.replace(BIDI, '') : s; }
+/** 제어 문자(줄바꿈 · 탭 · NUL · ESC) 묶음 — 한 줄 글에서는 빈칸 하나다. */
+const CONTROL_RUN = /\p{Cc}+/gu;
+/**
+ * 글 칸 하나를 **한 줄 글**로 정리한다(손으로 고친 파일 · 수집한 이름 · 붙여 넣은 입력) — 글자 방향 제어 문자는 지우고, 그 밖의 제어 문자는 빈칸으로, 앞뒤 빈칸을 떼고,
+ *   보이는 글자가 없으면 ''. 유한한 수는 글자로 읽는다(손으로 적은 사번 · 티켓 번호). 그 밖(배열 · 객체 · 참/거짓 · 없음)은 ''.
+ *   두 번 정리해도 같다 — 정리한 글을 다시 읽어 '값이 바뀌었다' 고 하지 않는다(시험이 고정한다).
+ */
+export function cleanLine(v) {
+  const s = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+  const out = s.replace(BIDI, '').replace(CONTROL_RUN, ' ').trim();
+  return hasVisibleText(out) ? out : '';
+}

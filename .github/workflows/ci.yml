@@ -249,6 +249,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/os-sec-shots"
           node scripts/ui-fit/osSecurityBehavior.cjs 4797 "$RUNNER_TEMP/os-sec-shots"
 
+      # 디버깅 반복(실제 OS · VM 성격 수동 지정): 1440px 표 넘침 · 저장 거절 알림이 화면 밖 · 저장 중 잠금 · 단추 글 갈림이 세 회차 되풀이됐다 — 판정 시험(vitest)은
+      #   모두 통과하던 결함이다. /api/tools/guest-os/* 응답은 스크립트가 만들어 목 서버 상태와 무관하다(같은 목 서버 · 같은 Chromium).
+      - name: VM 성격 지정 화면 표 폭 · 동작
+        env:
+          UI_FIT_PLAYWRIGHT: ${{ runner.temp }}/pw/node_modules/playwright/package.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/os-nature-shots"
+          node scripts/ui-fit/osNature.cjs 4797 "$RUNNER_TEMP/os-nature-shots"
+
       - name: 실패 화면 · 서버 로그 올리기
         if: failure()
         uses: actions/upload-artifact@v4
@@ -257,6 +266,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ui-fit-shots
             ${{ runner.temp }}/os-sec-shots
+            ${{ runner.temp }}/os-nature-shots
             ${{ runner.temp }}/mock.log
           retention-days: 7
 

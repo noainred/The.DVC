@@ -1,7 +1,7 @@
 /**
  * inventory/vmNature.js — VM 성격(어플라이언스 · 일반 VM) 판정 **한 벌**(v3.80 · 설계 docs/design/real-os-nature · 사용자 컨펌 2026-12-06 '모두 제안대로').
  *
- *   자동 판정 = vCenter 제품 정보(config.vAppConfig.product — 살아 있는 vm.gos.vapp · 저장소 vapp_*) — 있으면 어플라이언스.
+ *   자동 판정 = vCenter 제품 정보(config.vAppConfig.product — 살아 있는 vm.gos.vapp · 저장소 vapp_* — autoProductOf 하나) — 있으면 어플라이언스 · 읽지 못했으면 모름.
  *   수동 지정 = 관리자가 정한 성격(inventory/natureManual.js — vm-nature-manual.json) — 있으면 자동 판정보다 앞선다(양방향 · 결정 ①).
  *   Summary 합계 · VM 목록(osActual) · 점검 카드(osProbe)가 이 함수 하나를 쓴다 — 셋의 어플라이언스 수가 어긋나지 않게(지금까지 두 곳이 따로 `!!vapp` 를 봤다).
  *   시스템 VM(config.managedBy)은 다른 축이다 — 여기서는 어플라이언스인가만 정한다(목록의 '시스템 VM' 표시는 부르는 쪽).
@@ -24,20 +24,51 @@ export const natureKey = (vcenterId, uuid) => `${vcenterId}\n${uuid}`;
 
 const productOk = (p) => !!(p && typeof p === 'object' && (p.name || p.vendor));
 
+/** 지정할 때 본 OS(지정 항목의 seenOs · osActual.seenOf 의 label — 판정 열쇠 글)의 길이 상한. */
+export const SEEN_OS_MAX = 300;
+/** 저장소 행(vm_os_latest.vapp_name)의 '제품 정보를 읽지 못함' 표지 — NULL 은 '읽었고 없음'(osRecorder 가 쓴다 · osDb.js 스키마 주석). */
+export const VAPP_UNREAD = '';
+/**
+ * 자동 판정의 근거(제품 정보) 고르기 **한 벌** — Summary · VM 목록(osActual.pickVmOs) · 점검 카드(osProbe)가 쓴다.
+ *   제품 정보는 Tools 보고가 아니라 vCenter 설정값이라 OS 원문의 출처와 무관하다 — '제품 정보를 읽었는가' 로만 가른다(디버깅 3회차: 출처로 가르다 양쪽으로 틀렸다 —
+ *   읽기 거부를 '없음' 으로 읽어 지정이 '지워도 판정이 같습니다' 가 됐고, 지금 '없음' 이라고 읽은 VM 을 저장된 옛 제품으로 어플라이언스라 했다):
+ *   ① 지금 읽은 제품(vm.gos.vapp) → 그것
+ *   ② 지금 읽었고 없음(vm.gos 가 있고 읽기 거부가 아님 — 수집은 제품 정보를 늘 묻는다: guestDetail.gosPaths) → null
+ *   ③ 그 밖(수집 전 · 읽기 거부 · REST 수집)은 저장소의 마지막 제품 정보 — 저장된 '없음'(NULL)이면 null
+ *   ④ 저장 행도 없거나 저장소를 못 읽거나 저장 행도 '읽지 못함' → undefined(**모름** — 없음이 아니다)
+ * @param {object|null} gos  스냅샷의 vm.gos(REST 로 받은 VM 은 null 로 넘긴다)
+ * @param {(() => object|null|undefined)|null} [rowOf]  저장소 행 — 필요할 때만 부른다
+ * @returns {{name:string|null, vendor:string|null, version:string|null}|null|undefined}
+ */
+export function autoProductOf(gos, rowOf = null) {
+  const of = (name, vendor, version) => (name || vendor ? { name: name || null, vendor: vendor || null, version: version || null } : null);
+  const g = gos && typeof gos === 'object' ? gos : null;
+  const live = g?.vapp && typeof g.vapp === 'object' ? of(g.vapp.name, g.vapp.vendor, g.vapp.version) : null;
+  if (live) return live;
+  if (g && g.vappUnreadable !== true) return null;
+  const r = typeof rowOf === 'function' ? rowOf() : null;
+  if (!r) return undefined;
+  return of(r.vapp_name, r.vapp_vendor, r.vapp_version) || (r.vapp_name === VAPP_UNREAD ? undefined : null);
+}
+
 /**
  * 성격 하나 정하기(순수).
- * @param {{name?:string|null, vendor?:string|null, version?:string|null}|null} product  자동 판정 근거(제품 정보 — 없으면 null)
+ * @param {{name?:string|null, vendor?:string|null, version?:string|null}|null|undefined} product  자동 판정 근거(제품 정보 — null 은 '없음' · **undefined 는 '읽지 못함'**)
  * @param {{nature:string, product?:string|null}|null} manual  수동 지정(없으면 null · 모르는 성격은 없는 것으로)
- * @returns {{ appliance:boolean, auto:'appliance'|'general', manual:'appliance'|'general'|null, same:boolean, product:object|null, autoProduct:object|null, entry:object|null }}
- *   product = 화면에 보일 제품(수동 어플라이언스에 제품 이름을 적었으면 그것 · 아니면 자동 판정의 제품) · same = 지정이 자동 판정과 같음(지워도 판정이 같다 — '정리 대상')
+ * @returns {{ appliance:boolean, auto:'appliance'|'general'|null, manual:'appliance'|'general'|null, same:boolean, changes:boolean, product:object|null, autoProduct:object|null, entry:object|null }}
+ *   auto null = 제품 정보를 읽지 못해 자동 판정을 모른다(지정이 없으면 일반 VM 으로 센다) ·
+ *   same = 지정이 자동 판정과 같음(지워도 판정이 같다 — '정리 대상'. 자동 판정을 모르면 같다고 하지 않는다) ·
+ *   changes = 지정이 지금 판정을 바꾼다(지정이 없을 때 포탈이 쓸 판정과 다르다 — Summary · 점검 카드가 세는 '수동 지정') ·
+ *   product = 화면에 보일 제품(수동 어플라이언스에 제품 이름을 적었으면 그것 · 아니면 자동 판정의 제품)
  */
 export function decideNature(product, manual) {
   const autoProduct = productOk(product) ? product : null;
-  const auto = autoProduct ? 'appliance' : 'general';
+  const auto = autoProduct ? 'appliance' : product === undefined ? null : 'general';
   const m = manual && MANUAL_NATURES.includes(manual.nature) ? manual.nature : null;
   const appliance = m ? m === 'appliance' : auto === 'appliance';
   const named = m === 'appliance' && typeof manual.product === 'string' && manual.product.trim() ? { name: manual.product.trim(), vendor: null, version: null, manual: true } : null;
-  return { appliance, auto, manual: m, same: m != null && m === auto, product: appliance ? (named || autoProduct) : null, autoProduct, entry: m ? manual : null };
+  return { appliance, auto, manual: m, same: m != null && m === auto, changes: m != null && (m === 'appliance') !== (auto === 'appliance'),
+    product: appliance ? (named || autoProduct) : null, autoProduct, entry: m ? manual : null };
 }
 /** 판으로 받을 수 있는 수(안전한 정수 · 2^52 미만 — 손으로 적은 큰 값에 +1 을 거듭해도 같은 수가 되지 않게). */
 export const NATURE_REV_MAX = 2 ** 52;
