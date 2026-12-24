@@ -849,7 +849,7 @@ async function runSetup(d, kind, b, local) {
       // 미리 본 판정을 지났는데도 실패(그사이 다른 저장·디스크) — 원격은 이미 새 콘솔이다. 사실대로 알린다(엣지에는 되돌릴 SSH 비밀번호가 남아 있지 않다).
       throw Object.assign(new Error(`법인 엣지 '${d.agent}' 가 Director 자동 설정을 끝냈지만(새 콘솔 접속 확인까지) 중앙 설정을 저장하지 못했습니다(${se?.code || '저장 오류'}) — 법인 Director 와 엣지 사본은 새 콘솔 비밀번호로 바뀌었고 중앙은 옛 값입니다. 이 Director 조회가 인증 실패로 멈출 수 있습니다. 원인을 고친 뒤 이 단계를 다시 실행하세요(포탈이 만든 파일을 덮어 새 콘솔로 맞춥니다).`), { code: 'save', files: value.files });
     }
-    bareosAuthGuard.clearAuthStop(directorCred(d).id);
+    { const cred = directorCred(directorById(d.id, loadSettings()) || d); bareosAuthGuard.clearAuthStop(cred.id, { dev: cred }); }   // 통한 것은 방금 저장한 새 콘솔 자격이다(d 는 고치기 전 항목)
     return { ok: true, directorId: d.id, ...value, director: saved.director, droppedSecrets: saved.droppedSecrets, relay: d.agent };
   }
   return { ok: true, directorId: d.id, ...value, relay: d.agent, ...(site ? { vcenterId: site.vcenterId, vcserver: site.vcserver } : {}) };

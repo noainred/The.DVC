@@ -65,6 +65,8 @@ export function emFingerprint(d) {
   const key = `${String(d.host ?? '').trim().toLowerCase()}:${Number(d.port) || DEFAULT_EM_PORT}:${String(d.username ?? '').trim().toLowerCase()}`;
   return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
+/** 이 사본의 접속처가 등록부의 지금 접속처인가(veeam/registry.js isCurrentAccess 와 같은 규칙 — 늦은 거부로 고친 EM 을 멈추지 않는다). */
+export function isCurrentEmAccess(d) { const now = getEmWithSecret(d?.id); return !now || emFingerprint(now) === emFingerprint(d); }
 /** 목록 — 비밀번호는 반환하지 않는다(hasPassword 만). */
 export function listEms() { return load().ems.map(redact); }
 /** 수집기 전용(비밀 포함). */

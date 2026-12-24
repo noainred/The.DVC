@@ -15,7 +15,8 @@
 import { config, clampIntervalMs } from '../config.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline } from '../util/deadline.js';
-import { createAuthGuard, authStopView } from '../util/authGuard.js';
+import { authStopLogText, authStopView, isMovedStop } from '../util/authGuard.js';
+import { cvpAuthGuard } from './authGuard.js';
 import { poolSettled } from '../util/pool.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { serversForThisNode, getServerWithSecret } from './registry.js';
@@ -50,13 +51,14 @@ import { datacenterOfVcenter } from '../datacenter/store.js';
 import { pickEndpointMacs, noteVmHosts } from './endpoint.js';   // v2.935(C-③) EndpointLocation
 import { normMac } from './parse.js';
 
-export const cvpAuthGuard = createAuthGuard({ file: 'cvp-auth-stops.json' });
+export { cvpAuthGuard };
 import { PARTS_EVERY_MS } from './faults.js'; // v2.680: 장애 판정의 부품 신선도와 같은 값(한 벌)
 const warnLog = createChangeLogger({ windowMs: 10 * 60_000, maxKeys: 256 });
 
-/** 정지 판정용 자격증명 모양(평문은 지문 계산에만 — util/credFingerprint). 토큰 모드는 토큰이 '비밀번호' 다. */
+/** 정지 판정용 자격증명 모양(평문은 지문 계산에만 — util/credFingerprint). 토큰 모드는 토큰이 '비밀번호' 다. host 는 고치기 전 접속처의 사본을 가리는 데만 쓴다(authGuard.js). */
 export const credOf = (s) => ({
   id: s?.id,
+  host: s?.host,
   username: s?.authMode === 'password' ? String(s?.username || '') : '(token)',
   password: s?.authMode === 'password' ? String(s?.password || '') : String(s?.token || ''),
 });
@@ -162,6 +164,7 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
   const demo = isMockMode() && isDemoId(full.id);
   if (periodic && !demo) {
     const stop = cvpAuthGuard.authStopFor(credOf(full));
+    if (isMovedStop(stop)) return 'moved';   // 기다리는 사이 등록부에서 빠진 CVP — 멈춘 것이 아니다(상태를 되살리지 않는다)
     if (stop) {
       const prev = getStatus(full.id);
       putStatus(full.id, { ...(prev || {}), ok: false, name: full.name, authStopped: authStopView(stop), error: prev?.error || `인증 실패로 주기 수집을 멈췄습니다 — ${stop.reason}` });
@@ -192,7 +195,7 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       if (auth) {
         const rec = cvpAuthGuard.markAuthStopped(full.id, credOf(full), msg);
         authStopped = authStopView(rec);
-        console.warn(`[cvp] ${full.name || full.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 토큰·비밀번호를 고치면 자동 재개합니다`);
+        console.warn(`[cvp] ${full.name || full.id}: ${authStopLogText(rec, '토큰·비밀번호를')}`);
       } else if (warnLog(full.id, msg)) console.warn(`[cvp] ${full.name || full.id}: 수집 실패 — ${msg}`);
       const prev = getStatus(full.id);
       putStatus(full.id, { name: full.name, ok: false, collectedAt: prev?.collectedAt ?? null, lastAttemptAt: Date.now(), durationMs: Date.now() - t0,
@@ -206,10 +209,10 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       putStatus(full.id, { name: full.name, ok: false, collectedAt: prev?.collectedAt ?? null, lastAttemptAt: Date.now(), durationMs: Date.now() - t0,
         deviceCount: prev?.deviceCount ?? null, error: r.error, authStopped: null, usedPaths: r.usedPaths, missing: r.missing, seenFields: r.seenFields, truncated: r.truncated,
         ...(r.samples ? { samples: r.samples } : {}) }); // v2.640: 실패해도 원문 표본(오류 본문)은 진단 근거다
-      cvpAuthGuard.clearAuthStop(full.id); // 로그인은 됐다 — 자격증명 문제가 아니다
+      cvpAuthGuard.clearAuthStop(full.id, { dev: credOf(full) }); // 로그인은 됐다 — 자격증명 문제가 아니다
       return 'failed';
     }
-    cvpAuthGuard.clearAuthStop(full.id);
+    cvpAuthGuard.clearAuthStop(full.id, { dev: credOf(full) });
     // v2.611(TIM2611-01): 부품을 **실제로 읽은 장비가 있을 때만** '부품 조회 시각' 을 올린다 — 예산·시한에 걸려 아무 장비도 못 읽은
     //   주기를 '읽었다' 로 적으면 다음 30분 동안 부품을 다시 보지 않고 화면은 partsRead 를 참으로 말한다.
     // v2.935 반증 L-8: 위치 조회를 멈춘 · 건너뛴 사유를 콘솔에도 남긴다(무음 금지 — 같은 사유는 warnLog 가 묶는다).
@@ -374,7 +377,7 @@ export async function pollCvpOnce({ manual = false, only = null, demoOnly = fals
 export async function testServerConnection(server, { timeoutMs = 60_000 } = {}) {
   const r = await withDeadline(timeoutMs, (signal) => testCvp(server, { signal }), '테스트 시한 초과').catch((e) => ({ ok: false, reason: e.message }));
   // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590).
-  if (r.ok && server?.id) cvpAuthGuard.clearAuthStop(server.id);
+  if (r.ok && server?.id) cvpAuthGuard.clearByTest(credOf(server), credOf(getServerWithSecret(server.id)));
   return r;
 }
 

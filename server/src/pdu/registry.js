@@ -19,6 +19,8 @@ import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesF
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { accessMoved, secretProvided } from '../util/secretCarry.js'; // v2.607 SEC2607-07
+import { pduAuthGuard } from './authGuard.js';
+import { releaseMovedStops } from '../util/authGuard.js';
 
 const FILE = path.join(config.configDir, 'pdu-devices.json');
 
@@ -58,8 +60,10 @@ const writeRefusal = registryWriteRefusal;
 function save(devices) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ devices }), null, 2), { mode: 0o600 });
+  const before = _cache?.devices;
   _cache = { devices };
   loadErr.clear(); // v2.612 LEFT2612-01
+  releaseMovedStops(pduAuthGuard, before, devices, pduAccessMoved);   // 접속처를 고친 장비는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
 
 export function redact(d) {

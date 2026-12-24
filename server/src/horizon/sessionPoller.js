@@ -19,7 +19,8 @@ import { store } from '../store.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withJob } from '../perf/monitor.js';
 import { describeError } from '../util/errors.js';
-import { createAuthGuard } from '../util/authGuard.js';
+import { horizonAuthGuard as authGuard } from './authGuard.js';
+import { isMovedStop } from '../util/authGuard.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { load as loadHzSettings, onHorizonSessionSettingsChange } from './sessionSettings.js';
 import { collectServerSessions, mockSessionResult } from './sessionCollect.js';
@@ -58,7 +59,6 @@ const inFlight = new Map();                         // serverId -> startedAt ('�
  * ⚠ 파일을 스토리지와 **나눈다**(`horizon-auth-stops.json`) — 한 파일에 섞으면 두 도구의 id 가
  *   충돌해 엉뚱한 대상이 멈춘다.
  */
-const authGuard = createAuthGuard({ file: 'horizon-auth-stops.json' });
 
 /** 테스트용 — 정지 기록 초기화. */
 export function _resetHzAuthGuard() { authGuard._resetForTest(); }
@@ -191,7 +191,8 @@ export async function runHzSessionsNow(trigger = 'manual', { demoOnly = false } 
     // ⚠ **수동 실행은 막지 않는다**(authGuard 규칙 3) — 사람이 1회 누르는 것은 잠금 위험이 없고,
     //   비밀번호를 고쳤는지 확인할 길을 없애면 안 된다. 막는 것은 주기 수집뿐이다.
     const periodic = trigger !== 'manual';
-    const results = await pool(servers, Math.min(CONCURRENCY_CAP, s.concurrency), (srv) => withJob(`horizon.sessions:${srv.id}`, async () => {
+    const results = await pool(servers, Math.min(CONCURRENCY_CAP, s.concurrency), (listed) => withJob(`horizon.sessions:${listed.id}`, async () => {
+      const srv = loadHorizon().find((x) => x.id === listed.id) || listed;   // 차례가 온 순간의 등록부(주기 시작 때의 목록은 옛 접속처일 수 있다 — util/authGuard.js '접속처를 고치면')
       inFlight.set(srv.id, Date.now());
       try {
         let stop = periodic && !mock ? authGuard.authStopFor(srv) : null;
@@ -203,9 +204,12 @@ export async function runHzSessionsNow(trigger = 'manual', { demoOnly = false } 
           //   말없이 건너뛰면 사용자는 '수집이 되는 줄' 안다.
           return {
             serverId: srv.id, name: srv.name || srv.id, host: srv.host,
-            ok: false, kind: 'auth-stopped', authStopped: stop,
-            error: `인증 실패로 주기 수집을 멈췄습니다 — ${stop.reason}`,
-            hint: '설정 › Horizon 등록에서 비밀번호를 고치면 자동으로 재개합니다(‘지금 수집’ 은 그대로 동작합니다).',
+            // 도는 사이에 등록부에서 빠진 서버(옛 접속처의 사본)는 인증 정지가 아니다
+            ...(isMovedStop(stop) ? { ok: false, kind: 'error', error: stop.reason, hint: '' } : {
+              ok: false, kind: 'auth-stopped', authStopped: stop,
+              error: `인증 실패로 주기 수집을 멈췄습니다 — ${stop.reason}`,
+              hint: '설정 › Horizon 등록에서 비밀번호를 고치면 자동으로 재개합니다(‘지금 수집’ 은 그대로 동작합니다).',
+            }),
             parsed: false, sessions: null, connected: null, disconnected: null, pending: null,
             users: null, usersConnected: null, names: [], pools: [],
             usersOmitted: 0, poolsOmitted: 0, usedUserKey: null, usedStateKey: null, userIdOnly: false,
@@ -231,7 +235,7 @@ export async function runHzSessionsNow(trigger = 'manual', { demoOnly = false } 
         // 바뀌면 `authStopFor` 가 credHash 비교로 이미 자동 재개하므로 여기는 성공 경로만 본다).
         if (!mock) {
           if (r?.kind === 'auth') authGuard.markAuthStopped(srv.id, srv, r.error || '인증·권한 거부');
-          else if (r?.ok || LOGIN_OK_KINDS.has(r?.kind)) authGuard.clearAuthStop(srv.id);   // 로그인이 됐으면 자격증명은 맞다
+          else if (r?.ok || LOGIN_OK_KINDS.has(r?.kind)) authGuard.clearAuthStop(srv.id, { dev: srv });   // 로그인이 됐으면 자격증명은 맞다
           if (BACKOFF_KINDS.includes(r?.kind)) _noEndpoint.set(srv.id, { until: Date.now() + NO_ENDPOINT_BACKOFF_MS, sig: accessSig(srv), kind: r.kind });
           else if (r?.ok) _noEndpoint.delete(srv.id);
         }

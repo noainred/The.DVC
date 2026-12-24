@@ -942,6 +942,25 @@ test('조정 ①(11R 결정 ② · L2 의 흔들림 — 제품 결함) — 같�
   }
 });
 
+test('도는 중에 다른 vCenter 를 보게 고친 작업 — 앞 vCenter 의 늦은 거부가 작업 계정 정지로 남아 새 vCenter 의 첫 주기를 막지 않는다(재현: 약 30분 동안 게스트 로그온 0)', { timeout: 120_000 }, async () => {
+  fresh();
+  const K = { guestUser: 'dom\\job9', guestPass: 'pw' };
+  world({ vcs: ['mA', 'mB'], vms: ['mA', 'mB'].flatMap((vc, k) => Array.from({ length: 10 }, (_, i) => vmRow(vc, 900 + k * 100 + i))), gset: {} });
+  for (let i = 0; i < 10; i++) { sv.bad.add(`vm-${900 + i}`); sv.slow.set(`vm-${900 + i}`, 40); }
+  const job = GS.saveGuestScan({ name: 'M9', type: 'login-fails', vcenterId: 'mA', os: 'all', intervalMin: 1, maxVms: 100, ...K });
+  const run = gsAt(0, () => GS.runGuestScanNow(job.id, { trigger: 'schedule' }));
+  for (let i = 0; i < 4000 && !sv.calls; i++) await sleep(2);
+  assert.ok(sv.calls > 0 && !sv.rejByUser['dom\\job9'], '전제 — 첫 거부가 오기 전에 고친다');
+  GS.saveGuestScan({ id: job.id, name: 'M9', type: 'login-fails', vcenterId: 'mB', os: 'all', intervalMin: 1, maxVms: 100, ...K });
+  await run;
+  assert.ok(sv.rejByUser['dom\\job9'] >= 1, '전제 — 앞 vCenter 에서 거부됐다');
+  assert.equal(GS.guestScanAuthGuard.peekAuthStop({ id: `gscan|${job.id}`, username: 'dom\\job9', password: 'pw' }), null, '작업 계정은 새 vCenter 에서 멈춘 적이 없다');
+  sv.startByVm = {};
+  await gsAt(1, () => GS.runGuestScanNow(job.id, { trigger: 'schedule' }));
+  assert.equal(Object.keys(sv.startByVm).filter((m) => Number(m.split('-')[1]) >= 1000).length, 10, `새 vCenter 의 첫 주기 — ${JSON.stringify(sv.startByVm)}`);
+  GS.removeGuestScan(job.id);
+});
+
 test('C10 — OS 판별 응답(lastAuth)에 계정 판정 문턱(threshold)을 싣는다(화면이 3 을 지어내지 않게 · 게스트 조사 breaker.threshold 와 같은 값)', { timeout: 120_000 }, async () => {
   fresh();
   const vc = 'thC';

@@ -10,7 +10,7 @@
 
 import { withSsh, withDeadline, isSshAuthError } from '../proxy/sshExec.js';
 import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY } from './guestops.js';
-import { createAuthGuard, authStopView } from '../util/authGuard.js';
+import { authAddr, createAuthGuard, authStopView } from '../util/authGuard.js';
 import { strictIpv4Num } from '../util/ipv4.js';
 import { ipBlockReason } from '../util/ssrfBlock.js';
 
@@ -25,7 +25,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
  *   **첫 실패 주기에는 VM 마다 1회씩** 실패가 난다(도메인 계정이면 그 합이 잠금 임계에 닿을 수 있다 — 정직 기록).
  *   그 뒤로는 VM 마다 0회다. 예전에는 1분마다 VM 수 × 방식 수(auto 는 2)였다.
  */
-export const gpuAuthGuard = createAuthGuard({ file: 'gpu-auth-stops.json' });
+export const gpuAuthGuard = createAuthGuard({ file: 'gpu-auth-stops.json', placeOf: (d) => authAddr(d.host, Number(d.port) || 22) });   // 접속처는 GPU 물리 서버(phys|)만 싣는다 — 게스트 기록은 VM 이 대상이라 주소가 신원이 아니다
 /**
  * **계정 단위** 정지 id(v2.591 — 감사 F2). 게스트를 **많이 도는** 조사(OS 판별 스캐너·게스트 조사 공용 계정)가
  * 한 실행에서 같은 계정의 연속 거부로 회로 차단기를 끊으면 이 기록을 남긴다. VM 단위(`vm|…`)만 두면 다음 주기가

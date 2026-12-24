@@ -17,6 +17,7 @@ import { loadVcenterConfig } from '../config.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { authStopView } from '../util/authGuard.js';
+import { noteVcRejected, vcTurn } from '../vcenter/authStopGate.js';
 import { demoOn, isMockMode } from '../mock/demo/flags.js'; // v2.708
 
 const TICK_MS = 60_000;
@@ -64,8 +65,7 @@ export async function runOrphanPrune() {
 
 // v2.579(ARCH-01): 풀 스캐폴드는 util/pool.js 하나다 — 항목별 결과 모양(예전 그대로)만 여기서 입힌다.
 async function pool(items, n, fn) {
-  // v2.591: 로그인 거부 표시(authFailed)를 문자열로 바꾸며 버리지 않는다 — 아래에서 정지 기록에 올린다.
-  return (await poolSettled(items, n, fn)).map((r) => (r.status === 'fulfilled' ? r.value : { error: String(r.reason?.message || r.reason), authFailed: isVcAuthError(r.reason) }));
+  return (await poolSettled(items, n, fn)).map((r) => (r.status === 'fulfilled' ? r.value : { error: String(r.reason?.message || r.reason) }));
 }
 
 /** 전체 vCenter 수집 1회(수동/자동 공용). 진행 중이면 skipped. */
@@ -125,14 +125,28 @@ export async function runGuestDiskNow(trigger = 'manual') {
     let vms = 0; let vmSeriesRows = 0; let partSeriesRows = 0; let partsUnknown = 0; const errors = [];
     // v2.631(감사 R2631-01·A6-2631-04): 부분 합이라 추이에 적재하지 않은 VM 수를 상태에 싣는다(예전엔 commit 결과에만 있었다 — 조용한 보류).
     let partialVms = 0; let partialHeld = 0; let partialShown = 0; let partialStale = 0;
-    const res = await pool(vcs, CONCURRENCY, (id) => collectAndStore(id, { changeThresholdGB: s.changeThresholdGB }));
+    const rejected = new Map();   // vCenter id → 로그인 거부를 적은 결과(noteVcRejected)
+    const res = await pool(vcs, CONCURRENCY, async (id) => {
+      const listed = regById.get(id);
+      const turn = listed ? vcTurn(listed, { manual: trigger === 'manual' }) : { vc: null };   // 차례가 온 순간의 등록부로(앞 vCenter 의 조회가 길 수 있다) · 등록부에 없던 것(목 데이터 등)은 그대로
+      if (turn.why) return { turnSkip: turn };
+      try { return await collectAndStore(id, { changeThresholdGB: s.changeThresholdGB, vc: turn.vc }); }
+      // v2.591: 로그인 거부면 주 폴러와 같은 정지 기록에 시도를 올린다(화면의 시도 횟수가 정직해지게). 접속에 쓴 사본으로, 그 자리에서(풀이 다 끝난 뒤면 그 사이 고친 주소의 거부로 적힌다).
+      catch (e) { if (turn.vc && isVcAuthError(e)) rejected.set(id, noteVcRejected(turn.vc, String(e?.message || e))); throw e; }
+    });
+    let turnSkips = 0;   // 차례가 왔을 때 붙지 않은 vCenter(그 사이 끔 · 위임 · 빠짐 · 정지)
     for (let k = 0; k < res.length; k++) {
       const r = res[k];
+      if (r?.turnSkip) {
+        const { why, stop } = r.turnSkip; turnSkips += 1;
+        if (why === 'site') siteDelegated += 1;
+        else if (stop) authStopped.push({ vcenterId: vcs[k], ...authStopView(stop) });
+        else notCollected.push({ vcenterId: vcs[k], why });
+        continue;
+      }
       if (!r || r.error) {
-        // v2.591: 로그인 거부면 주 폴러와 같은 정지 기록에 시도를 올린다(화면의 시도 횟수가 정직해지게).
-        const cfg = regById.get(vcs[k]);
-        const rec = (r?.authFailed && cfg) ? vcAuthGuard.markAuthStopped(cfg.id, cfg, r.error) : null;
-        errors.push({ vcenterId: vcs[k], error: r?.error || '알 수 없음', ...(rec ? { authStopped: authStopView(rec) } : {}) });
+        const rej = rejected.get(vcs[k]);
+        errors.push({ vcenterId: vcs[k], error: rej?.error || r?.error || '알 수 없음', ...(rej?.authStopped ? { authStopped: rej.authStopped } : {}) });
         continue;
       }
       vms += r.withGuest;
@@ -148,7 +162,7 @@ export async function runGuestDiskNow(trigger = 'manual') {
     await prune(settingsLoadError() ? RETENTION_MAX_DAYS : s.retentionDays);
     await runOrphanPrune();
     lastRunTs = Date.now();
-    lastResult = { at: lastRunTs, trigger, vcenters: vcs.length, siteDelegated, vms, vmSeriesRows, partSeriesRows, ...(partsUnknown ? { partsUnknown } : {}),
+    lastResult = { at: lastRunTs, trigger, vcenters: vcs.length - turnSkips, siteDelegated, vms, vmSeriesRows, partSeriesRows, ...(partsUnknown ? { partsUnknown } : {}),
       ...(partialVms ? { partialVms, partialHeld, partialShown, partialStale } : {}), ms: Date.now() - started, errors, ...(authStopped.length ? { authStopped } : {}), ...(notCollected.length ? { notCollected } : {}) };
     emitRunDone(lastResult);
     return { ok: true, ...lastResult };

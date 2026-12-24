@@ -17,8 +17,9 @@
  *  · 한 요청 안에서는 vCenter 마다 **첫 시도의 결과를 본 뒤** 나머지를 시작한다(`createVcAuthGate`) — 동시성 6 으로
  *    보내면 정지 기록이 생기기 전에 실패 로그인이 6회 나간다. 자격증명이 맞으면 첫 시도 뒤 예전처럼 동시에 돈다.
  */
+import { loadVcenterConfig } from '../config.js';
 import { vcAuthGuard, isVcAuthError } from './restClient.js';
-import { authStopView as guardStopView, authStopText } from '../util/authGuard.js';   // 127회차: 못 읽음 정지의 표지 · 사유를 떨구지 않는다(판정 · 문구는 공용 하나)
+import { authStopView as guardStopView, authStopText, authStopLogText, isMovedStop } from '../util/authGuard.js';   // 127회차: 못 읽음 정지의 표지 · 사유를 떨구지 않는다(판정 · 문구는 공용 하나)
 import { directCollectSkipReason } from './collectTarget.js';
 
 /*
@@ -61,11 +62,39 @@ export function vcAuthStopOf(vc) {
 export function noteVcAuthFailure(vc, err) {
   if (!vc?.id || !isVcAuthError(err)) return null;
   const rec = vcAuthGuard.markAuthStopped(vc.id, vc, err.message);
+  if (isMovedStop(rec)) return null;   // 고치기 전 접속처의 늦은 거부 — 이 vCenter 는 멈추지 않았다(다시 부르면 지금 접속처로 간다)
   return view(rec, `vCenter 인증 실패 — ${err.message}`);
 }
 
 /** 표지 → 응답 필드(부분 결과의 vCenter 별 `authStopped` 값과 같은 모양 — `{since, at, attempts, reason}`). */
 export const authStopView = (info) => guardStopView(info);
+
+/**
+ * 차례가 온 순간의 vCenter — 대상 목록을 쥔 채 차례를 기다린 보조 수집기(부하 추이 · 현재 사용자 · 게스트 디스크 · GPU 게스트)가 로그인 바로 앞에서 부른다.
+ *   시작 때의 사본으로 붙으면, 기다리는 사이 고친 주소를 두고 옛 주소에 로그인해 그 거부가 **새 주소까지** 멈췄다(재현 — util/authGuard.js '접속처를 고치면').
+ *   등록부에서 빠졌거나 끔 · 점검중 · 위임으로 바뀌었으면 붙지 않는다. 등록부를 못 읽었으면 받은 사본 그대로다. 거부를 적을 때도 **여기서 받은 vc** 를 넘긴다.
+ * @returns {{vc:object} | {why:'not-registered'|'disabled'|'maintenance'|'site'|'auth-stopped'|'moved', stop?:object}}
+ */
+export function vcTurn(listed, { manual = false } = {}) {
+  const reg = loadVcenterConfig();
+  const vc = (reg.vcenters || []).find((v) => v?.id === listed?.id) || (reg.readError ? listed : null);
+  if (!vc) return { why: 'not-registered' };
+  const why = directCollectSkipReason(vc);
+  if (why) return { why };
+  const stop = manual ? null : vcAuthGuard.peekAuthStop(vc);
+  if (stop) return isMovedStop(stop) ? { why: 'moved' } : { why: 'auth-stopped', stop };
+  return { vc };
+}
+
+/**
+ * 로그인 거부를 주 폴러와 같은 기록에 올리고 화면에 실을 것을 돌려준다 — 자격증명 거부가 아니면 null.
+ *   고치기 전 접속처의 늦은 거부면 적지 않고 `error`(그 사실을 말하는 문장)만 준다 — 이 vCenter 는 멈추지 않았다.
+ * @returns {null | {authStopped?:object, error?:string, log:string}}
+ */
+export function noteVcRejected(vc, reason) {
+  const rec = vcAuthGuard.markAuthStopped(vc.id, vc, reason);
+  return isMovedStop(rec) ? { error: String(rec.reason), log: authStopLogText(rec) } : { authStopped: guardStopView(rec), log: authStopLogText(rec) };
+}
 
 /** 응답 본문용 — `{ok:false, ...표지}`. */
 export const authStopBody = (info) => ({ ok: false, ...info });

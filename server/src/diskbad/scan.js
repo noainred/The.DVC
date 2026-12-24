@@ -130,7 +130,7 @@ export async function scanOne(s, { mode = 'incremental', manual = false, invOf =
   };
   try {
     const r = await withDeadline(timeout, (signal) => readLclog(s, { cursor, signal, budgetMs: Math.max(30_000, timeout - 60_000), maxEntries: MAX_ENTRIES(), now }), 'Lifecycle 로그 읽기 시한 초과');
-    authGuard.clearAuthStop(s.id);
+    authGuard.clearAuthStop(s.id, { dev: idracAuthDev(s) });
     const log = {
       order: r.order, total: r.total, read: r.read, undated: r.undated, undatedStorage: r.undatedStorage, newestId: r.newest?.entryId || '', newestCreated: r.newest?.created ?? null,
       oldestRead: r.oldestRead, reachedEnd: r.reachedEnd, foundCursor: r.foundCursor, cursorUsed: r.cursorUsed, stopped: r.stopped,

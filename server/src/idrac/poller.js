@@ -65,7 +65,7 @@ export function idracAuthStopFor(entry) { return authGuard.peekAuthStop(idracAut
  */
 export function releaseIdracAuthStop(entry) {
   if (!entry?.id || !authGuard.peekAuthStop(idracAuthDev(entry))) return false;
-  return authGuard.clearAuthStop(entry.id);
+  return authGuard.clearAuthStop(entry.id, { dev: idracAuthDev(entry) });
 }
 
 /** 등록부 전체의 정지 기록(id → 보기용). 화면이 서버 행마다 '멈췄다' 를 말하게 한다. */
@@ -328,7 +328,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
           results.push({ id: s.id, name: s.name, type: 'idrac', watts: null, error: describeError(powerErr).message, authStopped: stopView(rec) });
           return;
         }
-        if (r) authGuard.clearAuthStop(s.id); // 인증이 통했다 — 정지 기록 해제
+        if (r) authGuard.clearAuthStop(s.id, { dev: idracAuthDev(s) }); // 인증이 통했다 — 정지 기록 해제
         // 온도센서 + CPU 사용량을 매 주기(1분) 수집해 시계열에 적재(차트용, 격리).
         // 시계열에는 팬을 {name,rpm}만 싣는다 — 파트 필드(model/partNumber)는 정적 정보라
         // 1440샘플 시계열에 반복 저장하면 메모리만 낭비(인벤토리 갱신 시에만 보관).

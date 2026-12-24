@@ -461,7 +461,7 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
     const r = await testVmGuestSsh({ ipAddresses: [host] }, { username, password }, { timeoutMs: st.timeoutMs, port, trace: seed });
     // v2.590(감사 F2): 저장된 자격증명(비밀번호 미입력)으로 성공했으면 그 서버의 인증 실패 정지를 푼다 — 원격에서
     //   잠금만 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동 재개되지 않는다.
-    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`));
+    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`, { dev: { id: `phys|${b.id}`, host, port, username, password } }));
     res.json({ ok: true, host, port, ...r, ...(authStopCleared ? { authStopCleared } : {}) });
   } catch (e) { res.json({ ok: false, host, port, login: false, read: false, error: e.message, trace: seed }); }
 });
@@ -635,10 +635,10 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
           else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           // VM 단위 기록 — 그 VM 의 주기 도구가 쓰는 계정일 때만(손으로 넣은 다른 계정이 설정 계정의 기록을 덮지 않게)
           if (isCfg) {
-            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
+            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id, { dev: vmDev })) r.authStopCleared = true; }
             else if (authFail) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
             if (authFail && logonOk && sshAuthFail) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
-            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
+            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id, { dev: sshDev });
           }
           if (r.authFailed !== undefined) delete r.authFailed;
           results[i] = { vmId: it.vmId, ...r, ...(authFail && !logonOk ? { authFailed: true } : {}) };

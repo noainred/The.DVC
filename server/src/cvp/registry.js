@@ -14,10 +14,12 @@
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
-import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
+import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent, splitForPull } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { accessMoved, dropCarriedSecrets, secretProvided } from '../util/secretCarry.js';
+import { cvpAuthGuard } from './authGuard.js';
+import { releaseMovedStops } from '../util/authGuard.js';
 
 const FILE = () => path.join(config.configDir, 'cvp-servers.json');
 export const MAX_SERVERS = 64;
@@ -64,9 +66,13 @@ function assertWritable() { load(); loadErr.assertWritable(WHAT); }
 
 function persist(servers = load().servers) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
+  const before = _db?.servers;   // 쓰기 전 목록 — 호출부는 쓰기가 끝난 뒤에 메모리를 바꾼다
   atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep({ version: 1, servers }), null, 2), { mode: 0o600 });
   loadErr.clear(); // v2.612 LEFT2612-01
+  releaseMovedStops(cvpAuthGuard, before, servers, cvpAccessMoved);   // 접속처를 고친 서버는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
+/** 접속처(주소 · 계정 · 인증 방식)가 바뀌었는가 — 저장 비밀을 버리는 판정(saveServer)과 정지를 푸는 판정(persist)이 같은 하나다. */
+const cvpAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username', 'authMode']);
 
 /**
  * host 입력 → 기준 URL(`https://host[:port]`). URL(스킴 http/https) 또는 `host[:port]` 를 받는다.
@@ -147,7 +153,7 @@ export function saveServer(input = {}) {
   const f = normFields(input);
   // 25회차 F-6(재현): 사본에 고치고 쓰기 성공 뒤에만 메모리를 바꾼다(저장 실패에도 폴러 · /cvp-config 가 새 host · 토큰을 쓰던 것)
   const srv = existing ? { ...existing } : { id: `cvp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, createdAt: Date.now() };
-  const moved = !!existing && accessMoved(existing, f, ['host', 'username', 'authMode']);
+  const moved = !!existing && cvpAccessMoved(existing, f);
   let droppedSecrets = [];
   if (moved) droppedSecrets = dropCarriedSecrets(srv, input, ['token', 'password']);
   if (secretProvided(input.token)) srv.token = String(input.token).trim();
@@ -202,13 +208,11 @@ export function serversForAgent(agentName) {
 /** 엣지: 중앙 pull 결과 반영 — 내 몫을 통째로 교체. 빠진 id 를 돌려준다(호출자가 스냅샷·DB 행을 지운다). */
 export function applyPulledServers(list) {
   const db = load();
-  const mine = config.agent.name;
-  const before = new Set(db.servers.filter((s) => agentKeyEq(s.agent, mine)).map((s) => s.id));
-  const keep = db.servers.filter((s) => !agentKeyEq(s.agent, mine));
   const next = (Array.isArray(list) ? list : [])
     .filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && s.id)
     .slice(0, MAX_SERVERS)
     .map((s) => ({ ...s, pulled: true }));
+  const { keep, mine: before } = splitForPull(db.servers, next, config.agent.name);
   const all = [...keep, ...next];
   persist(all); db.servers = all;   // 25회차 F-6: 쓰기 성공 뒤에만
   const nextIds = new Set(next.map((s) => s.id));

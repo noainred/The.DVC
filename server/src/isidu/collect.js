@@ -10,14 +10,33 @@
  *    (그 폴더 크기는 실제보다 작을 수 있다). 해석된 것이 하나도 없으면 실패다(빈 결과를 '사용자 0명' 으로 만들지 않는다).
  */
 import { withSsh, withDeadline, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
-import { createAuthGuard, isAuthFailureText, authStopText } from '../util/authGuard.js';
+import { isAuthFailureText, authStopText, releaseMovedStops } from '../util/authGuard.js';
+import { authGuard } from './authGuard.js';
 import { parseDuOutput, duCommand, totalsOf } from './parse.js';
 import { privateKeyForConnect, keyInfo, ensureKey } from './sshKey.js';
 import { isMockMode } from '../mock/demo/flags.js';
-import { sessionPlanOf } from './settings.js';
+import { sessionPlanOf, loadSettings, edgeTargets } from './settings.js';
+import { getDeviceWithSecret, onStorageDeviceMoved } from '../storage/registry.js';
+import { accessMoved } from '../util/secretCarry.js';
 import { runDetached, killCommand, JOB_RE } from './detach.js';
 
-export const authGuard = createAuthGuard({ file: 'isidu-auth-stops.json' });
+export { authGuard };
+
+/*
+ * 스토리지 등록부의 장비를 고른 대상은 그 장비의 주소로 붙는다 — 등록부가 주소를 고친 · 그 장비가 다시 나타난 저장에서 이 대상의 정지도 한 번 푼다(util/authGuard.js '접속처를 고치면').
+ *   중앙: 장비를 고른 대상 전부. 엣지: 장비 계정으로 붙는 대상만 — 키로 붙는 대상의 주소는 중앙이 채워 보내고 그 사본의 적용에서 푼다(settings.js applyEdgeTargets).
+ */
+onStorageDeviceMoved((moved) => {
+  const byDev = new Map(moved.map((m) => [m.id, m]));
+  const before = []; const after = [];
+  for (const t of [...loadSettings().targets, ...edgeTargets().targets.filter((x) => x.auth === 'device')]) {
+    const m = t.deviceId ? byDev.get(String(t.deviceId)) : null;
+    if (!m) continue;
+    for (const p of m.prev) before.push({ id: t.id, host: p.host, port: t.port });
+    after.push({ id: t.id, host: m.next.host, port: t.port });
+  }
+  if (after.length) releaseMovedStops(authGuard, before, after, (p, n) => accessMoved(p, n, ['host']));
+});
 
 /** 실패 종류 — 웹 `isiduText.js FAIL_TEXT` 와 1:1(테스트가 대조). */
 export const FAIL_KINDS = Object.freeze(['no-key', 'device-missing', 'device-not-isilon', 'auth', 'hostkey', 'timeout', 'unreachable', 'exec', 'parse', 'output-cap', 'db']);
@@ -25,7 +44,6 @@ export const FAIL_KINDS = Object.freeze(['no-key', 'device-missing', 'device-not
 /** 이 노드에서 대상의 접속 정보를 만든다. 실패면 { error, kind }. */
 export async function credsFor(t) {
   if (t.auth === 'device') {
-    const { getDeviceWithSecret } = await import('../storage/registry.js');
     const dev = t.deviceId ? getDeviceWithSecret(t.deviceId) : null;
     if (!dev) return { kind: 'device-missing', error: '이 노드의 스토리지 등록부에 그 아이실론이 없습니다(엣지면 스토리지 설정을 아직 받지 못했을 수 있습니다)' };
     if (dev.type !== 'isilon') return { kind: 'device-not-isilon', error: '고른 장비가 아이실론이 아닙니다' };
@@ -34,7 +52,7 @@ export async function credsFor(t) {
     const host = String(dev.host || '').trim();
     if (!host) return { kind: 'device-missing', error: '등록부의 그 아이실론에 주소가 없습니다' };
     const username = t.username || dev.username || '';
-    return { creds: { host, port: t.port || 22, username, password: String(dev.password || '') }, credId: { id: t.id, username, password: String(dev.password || '') } };
+    return { creds: { host, port: t.port || 22, username, password: String(dev.password || '') }, credId: { id: t.id, username, password: String(dev.password || ''), host, port: t.port } };
   }
   let pem = privateKeyForConnect();
   let created = false;
@@ -44,7 +62,7 @@ export async function credsFor(t) {
     if (!pem) return { kind: 'no-key', error: keyInfo().error || 'SSH 키가 없습니다' };
   }
   const fp = keyInfo().fingerprint || '';
-  return { creds: { host: t.host, port: t.port || 22, username: t.username, privateKey: pem }, credId: { id: t.id, username: t.username, password: fp }, keyCreated: created };
+  return { creds: { host: t.host, port: t.port || 22, username: t.username, privateKey: pem }, credId: { id: t.id, username: t.username, password: fp, host: t.host, port: t.port }, keyCreated: created };
 }
 
 /**
@@ -55,12 +73,11 @@ export async function authStopOf(t) {
   if (!t?.id) return null;
   let credId;
   if (t.auth === 'device') {
-    const { getDeviceWithSecret } = await import('../storage/registry.js');
     const dev = t.deviceId ? getDeviceWithSecret(t.deviceId) : null;
     if (!dev) return null;
-    credId = { id: t.id, username: t.username || dev.username || '', password: String(dev.password || '') };
+    credId = { id: t.id, username: t.username || dev.username || '', password: String(dev.password || ''), host: dev.host, port: t.port };
   } else {
-    credId = { id: t.id, username: t.username, password: keyInfo().fingerprint || '' };
+    credId = { id: t.id, username: t.username, password: keyInfo().fingerprint || '', host: t.host, port: t.port };
   }
   return authGuard.peekAuthStop(credId);
 }
@@ -150,7 +167,7 @@ export async function collectTarget(t, { trigger = 'schedule', manual = false, a
       const tail = killed === true ? ' — 장비의 du 작업을 멈췄습니다' : killed === false ? ' — 장비의 du 작업을 멈추지 못했습니다(다음 실행이 2일 지난 작업 파일을 지웁니다)' : '';
       return fail(kind, kind === 'hostkey' ? `${e.message} — 설정 › 보안 › 장비 신뢰에서 이 아이실론의 호스트키 지문을 확인하고 승인하세요` : `${e.message}${tail}`, detach ? { runMode: 'detached' } : {});
     }
-    authGuard.clearAuthStop(t.id);
+    authGuard.clearAuthStop(t.id, { dev: c.credId });
   }
   const parsed = parseDuOutput(stdout, t.path, { mode: t.sizeMode || 'h', stderr });
   if (!parsed.entries.length && !parsed.total) {
@@ -199,7 +216,7 @@ export async function testTargetPath(r, { clearStopId = '' } = {}) {
     const out = String(x?.stdout || '').trim().split('\n')[0].slice(0, 300);
     const err = String(x?.stderr || '').trim().split('\n')[0].slice(0, 300);
     const ok = x?.code === 0 && out.length > 0;
-    if (ok && clearStopId) authGuard.clearAuthStop(clearStopId);
+    if (ok && clearStopId) authGuard.clearAuthStop(clearStopId, { dev: c.credId });
     return { ok, ms: Date.now() - started, out, err, code: x?.code ?? null, command, ...(c.keyCreated ? { keyCreated: true } : {}),
       ...(ok ? {} : { reason: err || `종료코드 ${x?.code} — 경로가 없거나 그 계정에 읽기 권한이 없습니다` }) };
   } catch (e) {

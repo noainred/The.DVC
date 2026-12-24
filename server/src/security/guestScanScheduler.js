@@ -158,7 +158,7 @@ export function saveGuestScan(body = {}) {
     lastRun: null, lastFound: null, lastErr: '',
   };
   const idx = cache.findIndex((x) => x.id === id);
-  let next;
+  let next; let retarget = false;
   if (idx >= 0) {
     const p = cache[idx];
     j.guestUser = body.guestUser || p.guestUser;
@@ -166,11 +166,14 @@ export function saveGuestScan(body = {}) {
     //   빈 칸 = 기존 유지는 '같은 계정 · 같은 대상' 일 때만). 예전에는 vc-A 의 도메인 계정 비밀번호가 vc-B 의 다른 계정 이름으로 쓰였다.
     const moved = j.guestUser !== p.guestUser || j.vcenterId !== p.vcenterId;
     j.guestPass = body.guestPass || (moved ? '' : p.guestPass);
+    retarget = j.vcenterId !== p.vcenterId;
     j.lastRun = p.lastRun; j.lastFound = p.lastFound; j.lastErr = p.lastErr; j.lastAuth = p.lastAuth || null;
     next = cache.map((x, i) => (i === idx ? j : x));
   } else next = [...cache, j];
   writeList(next);   // 21회차 L-3: 실패면 던진다(메모리 불변)
   cache = next;
+  // 다른 vCenter 를 보게 한 작업의 계정 기록은 앞 vCenter 에서 거부된 것이다 — 한 번 푼다(계정만 바꾸면 자격 지문이 달라 저절로 풀린다). VM 단위 기록은 열쇠에 vCenter 가 들어 있어 그대로 둔다(되돌리면 다시 맞는다).
+  if (retarget) guestScanAuthGuard.purgeWhere((k) => k === `gscan|${id}`);
   return redact(j);
 }
 /**
@@ -249,7 +252,10 @@ function jobStopDev(vcId, creds) {
 function jobGroupOf(vcId, creds) {
   const k = acctKeyOf(creds);
   const out = new Map();
-  for (const x of [...(load() || []), ...liveJobs.values()]) {
+  const listed = load() || [];
+  // 도는 사이에 다른 vCenter 를 보게 고친 작업은 무리에서 뺀다 — `gscan|<작업>` 기록은 이제 새 vCenter 의 것이다(앞 vCenter 의 늦은 거부가 새 것을 멈추고, 늦은 성공이 새 정지를 풀었다).
+  const retargeted = (x) => listed.some((c) => c.id === x.id && c.vcenterId !== x.vcenterId);
+  for (const x of [...listed, ...[...liveJobs.values()].filter((v) => !retargeted(v))]) {
     const cr = jobCredsOf(x);
     if (cr && x.vcenterId === vcId && acctKeyOf(cr) === k && !out.has(x.id)) out.set(x.id, x);
   }

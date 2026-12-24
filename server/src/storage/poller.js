@@ -7,7 +7,8 @@
  */
 import { config } from '../config.js';
 // v2.528: 인증 실패(401) 장비는 주기 수집을 멈춘다(계정 잠금 방지) + 자격증명 지문 표시.
-import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor, credHashOf } from './authGuard.js';
+import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor, storageAuthGuard } from './authGuard.js';
+import { credKeyOf, isMovedStop } from '../util/authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError } from './registry.js';
 import { putSnapshot, flushSnapshotsQueued, snapshotStoreStatus } from './store.js';
@@ -88,7 +89,7 @@ const _flightMeta = new WeakMap();
  */
 export function collectKeyOf(dev) {
   if (!dev) return '';
-  return [credHashOf(dev), String(dev.host || ''), String(dev.sshPort || ''), String(dev.collectMethod || ''), String(dev.type || '')].join('|');
+  return [credKeyOf(dev), String(dev.host || ''), String(dev.sshPort || ''), String(dev.collectMethod || ''), String(dev.type || '')].join('|');
 }
 /** 진행 중 수집의 접속 키(없으면 null) — 엣지 '지금 수집' 대기열이 낡은 수집인지 가릴 때 쓴다. */
 export function inFlightKeyOf(id) { const e = _inFlight.get(String(id)); return e ? (_flightMeta.get(e)?.key ?? null) : null; }
@@ -118,11 +119,14 @@ export function runSampleExclusive(dev, fn) {
 }
 export function sampleInFlightIds() { return [..._sampleFlight.keys()]; }
 
+const MOVED_SKIP = Symbol('moved-skip');   // 옛 접속처의 사본이라 건너뜀 — 인증 정지(null) · 실패로 세지 않는다
+
 async function collectOne(dev, { periodic = false } = {}) {
   // v2.528: **주기 수집만** 인증 실패 장비를 건너뛴다. 수동 실행('지금 수집'·연결 테스트)은
   // 사람이 1회 누르는 것이라 잠금 위험이 없고, 막으면 '고쳤는지 확인할 길' 이 사라진다.
   if (periodic) {
-    const stop = authStopFor(dev);
+    const stop = authStopFor(getDeviceWithSecret(dev.id) || dev);   // 차례가 온 순간의 등록부로 묻는다(주기 시작 때의 목록은 옛 접속처일 수 있다 — util/authGuard.js '접속처를 고치면')
+    if (isMovedStop(stop)) return MOVED_SKIP;   // 기다리는 사이 등록부에서 빠진 장비 — 멈춘 것이 아니다
     if (stop) return null;
   }
   const sp = _sampleFlight.get(dev.id);
@@ -222,19 +226,21 @@ async function collectOneInner(dev, startedAt) {
   // (조용히 멈추면 사용자는 수집이 되는 줄 안다 — authGuard.js 규칙 1).
   if (isAuthFailure(snap)) {
     const rec = markAuthStopped(dev.id, full, snap.error || '인증 실패');
-    const fp = credFingerprintParts(full.username, full.password);
-    snap.extra = {
-      ...(snap.extra || {}),
-      authStopped: { since: rec.since, attempts: rec.attempts, reason: rec.reason },
-      // ⚠ 평문이 아니다 — 계정명·길이·비복원 해시뿐(credFingerprint.js 규칙 1).
-      //   중앙 등록값과 눈으로 대조해 '배포가 상했나' vs '장비 비밀번호가 다른가' 를 가른다.
-      credFp: { user: fp.user, len: fp.len, hash: fp.hash, space: fp.space, empty: fp.empty, userSpace: fp.userSpace },
-      // 이 지문을 만든 주체(중앙인지 어느 엣지인지) — 위임 장비는 엣지 값이어야 한다.
-      credFpSource: config.agent.centralUrl ? (config.agent.name || 'edge') : 'central',
-    };
-    putSnapshot(snap);
+    if (!isMovedStop(rec)) {   // 고치기 전 접속처의 늦은 거부면 멈춘 것이 아니다 — '인증 정지' 를 싣지 않는다
+      const fp = credFingerprintParts(full.username, full.password);
+      snap.extra = {
+        ...(snap.extra || {}),
+        authStopped: { since: rec.since, attempts: rec.attempts, reason: rec.reason },
+        // ⚠ 평문이 아니다 — 계정명·길이·비복원 해시뿐(credFingerprint.js 규칙 1).
+        //   중앙 등록값과 눈으로 대조해 '배포가 상했나' vs '장비 비밀번호가 다른가' 를 가른다.
+        credFp: { user: fp.user, len: fp.len, hash: fp.hash, space: fp.space, empty: fp.empty, userSpace: fp.userSpace },
+        // 이 지문을 만든 주체(중앙인지 어느 엣지인지) — 위임 장비는 엣지 값이어야 한다.
+        credFpSource: config.agent.centralUrl ? (config.agent.name || 'edge') : 'central',
+      };
+      putSnapshot(snap);
+    }
   } else if (snap.ok) {
-    clearAuthStop(dev.id);      // 다시 성공했다 — 정지 해제(다음 주기부터 정상 수집)
+    clearAuthStop(dev.id, { dev: full });      // 다시 성공했다 — 정지 해제(다음 주기부터 정상 수집)
   }
 
   // 작업 로그 기록(v2.315) — 성공/실패 모두 1건. 출처는 이 노드 성격: 중앙(centralUrl 없음)이면
@@ -268,7 +274,7 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
     let ok = 0, fail = 0;
     // 병렬 3개 제한 — 수집이 몰려 장비/네트워크에 부하 주지 않게(v2.575 IMP-08: 풀은 util/pool.js).
     let authStopped = 0;
-    let deviceErrors = 0;
+    let deviceErrors = 0; let movedSkipped = 0;
     const inFlightIds = []; // v2.770(R5-E2-04): 이미 수집 중이라 이번 주기에 건너뛴 장비(실패 아님)
     await poolRun(runDevs, 3, async (d) => {
       // v2.733(감사 C4-03): 장비 하나의 예상치 못한 예외가 **주기 전체를 끊지 않게** 여기서 받는다. 예전에는 poolRun 이 첫
@@ -285,6 +291,7 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
       // null = 인증 실패로 건너뛴 것(v2.528). 실패로 세면 '수집 실패 N대' 가 매 주기 늘어나
       // 새 장애처럼 보인다 — 별도로 센다.
       if (r === null) authStopped++;
+      else if (r === MOVED_SKIP) movedSkipped++;
       else if (r === IN_FLIGHT_BUSY) inFlightIds.push(String(d.id));
       else if (r) ok++; else fail++;
     });
@@ -293,7 +300,7 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
       // 무음 금지 — 상태(inFlightSkipped)와 콘솔에 남긴다. 장비 id 만(주소·자격증명 없음), 앞 10개.
       console.log(`[storage] 이미 수집 중인 장비 ${inFlightSkipped}대는 이번 주기에서 건너뜀(실패 아님): ${inFlightIds.slice(0, 10).join(', ')}${inFlightSkipped > 10 ? ' …' : ''}`);
     }
-    const extra = { ...(deviceErrors ? { deviceErrors } : {}), ...(inFlightSkipped ? { inFlightSkipped } : {}) };
+    const extra = { ...(deviceErrors ? { deviceErrors } : {}), ...(inFlightSkipped ? { inFlightSkipped } : {}), ...(movedSkipped ? { movedSkipped } : {}) };
     _last = { at: Date.now(), collected: ok, failed: fail, authStopped, ...extra };
     return { ok, fail, authStopped, ...extra, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
   } finally {
@@ -376,7 +383,8 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000 } = {}) 
       fn({ ...device, _signal: ac.signal, _test: true, _testTimeoutMs: effMs }, { signal: ac.signal }),   // v3.41.1: 바깥 시한을 알려 준다(Isilon SSH 가 예산을 그 안으로 잡는다)
       new Promise((_, reject) => ac.signal.addEventListener('abort', () => reject(new Error(`테스트 시간 초과(${Math.round(effMs / 1000)}초) — 방화벽/포트 또는 장비 응답 지연을 확인하세요.`)), { once: true })),
     ]);
-    return { ...snap, ms: Date.now() - startedAt };
+    const cleared = !!snap?.ok && storageAuthGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 정지를 푼다
+    return { ...snap, ms: Date.now() - startedAt, ...(cleared ? { authStopCleared: true } : {}) };
   } catch (e) {
     return { ok: false, error: e.message, sections: {}, ms: Date.now() - startedAt };
   } finally { clearTimeout(timer); }

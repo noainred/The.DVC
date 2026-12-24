@@ -192,7 +192,7 @@ export async function runFlowCommands(device, cmds, { onTrace = null } = {}) {
     if (authFailed) { try { sanAuthGuard.markAuthStopped(device.id, device, reason); } catch { /* 기록 실패는 사유로만 */ } }
     return { ok: false, outputs, reason, ...(inFlight ? { inFlight } : {}), ...(authFailed ? { authFailed: true } : {}) };
   }
-  if (loggedIn) { try { sanAuthGuard.clearAuthStop(device.id); } catch { /* */ } }
+  if (loggedIn) { try { sanAuthGuard.clearAuthStop(device.id, { dev: device }); } catch { /* */ } }
   return { ok: outputs.length > 0 && outputs.every((o) => o.ok), outputs };
 }
 
