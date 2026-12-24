@@ -275,7 +275,7 @@ export function createAuthGuard({ file, placeOf = null, probeTtlMs = UNREAD_PROB
   const _rekeys = [];          // 그동안 요청된 신원 모양 이관([id, fromHash, toHash])
   const _purges = [];          // 124회차: 그동안 요청된 일괄 정리 조건(purgeWhere) — 읽히면 파일의 기록에 적용한다(상한 PURGES_MAX)
   const PURGES_MAX = 8;
-  // 127회차 탐침 상태(창이 끝나면 버린다): 지문 → { st: 'probing'|'ok'|'rejected', id(탐침 · 거부 대상 — probing 에서 null 이면 빈 자리), at, waiting, tried, vacantAt, retry(rejected 에서 그 대상이 다시 확인할, 고친 접속처) }
+  // 127회차 탐침 상태(창이 끝나면 버린다): 지문 → { st: 'probing'|'ok'|'rejected', id(탐침 · 거부 대상 — probing 에서 null 이면 빈 자리), at, waiting, tried, vacantAt, retry(rejected 에서 그 대상이 접속처를 고쳐 다시 확인하는 중) }
   const _probes = new Map();
   const _probeOf = new Map();  // 대상 id → 그 대상이 탐침을 받은 지문(늦게 온 성공 신호를 그 지문에 잇는다)
   const _denied = new Set();   // 이 창에서 '정지' 로 답한 모르는 대상(clearAuthStop 의 '풀었는가' 판정 — 124회차 A2)
@@ -369,7 +369,7 @@ export function createAuthGuard({ file, placeOf = null, probeTtlMs = UNREAD_PROB
     if (p?.st === 'ok') return pass(k);                                   // 2. 통과한 지문
     if (p?.st === 'rejected') {                                           // 1. 거부된 지문 — 접속처를 고친 바로 그 대상만 새 접속처에서 다시 확인한다(placeSaved)
       if (!p.retry || p.id !== k) return deny(k, rejectedStop(p));
-      if (grant) probeIs(k, h);                                           //    통하면 이 지문이 열린다(clearAuthStop)
+      if (grant) probeIs(k, h);                                           //    통하면 이 지문은 '모름' 으로 돌아가 다음 대상 하나가 확인한다(clearAuthStop)
       return pass(k);
     }
     if (!p) {                                                             // 4. 탐침이 없다
@@ -488,10 +488,10 @@ export function createAuthGuard({ file, placeOf = null, probeTtlMs = UNREAD_PROB
         const used = dev ? fingerprintOf(dev) : null;   // 통한 자격의 지문(호출부가 넘겼을 때만 안다)
         // 이 대상의 거부로 닫혀 있던 지문은 다시 '모름' 으로 — 다음 묻는 대상 하나가 확인한다(이 성공이 어느 자격증명으로 된 것인지 모르면 바로 열지 않는다). 다른 자격이 통한 것이면 그대로 닫아 둔다.
         if (rec) { const rk = _wide.get(rec)?.cred; const q = _probes.get(rk); if (q?.st === 'rejected' && q.id === k && (!used || used === rk)) _probes.delete(rk); }
-        // 접속처를 고쳐 다시 확인할 권리(retry)만 남은 지문 — **고친 바로 그 접속처**에서 통했으면 연다. 주기 확인(authStopFor)을 거친 성공은 아래 _probeOf 로 열리지만, 저장 직후의 수집 ·
-        //   연결 시험은 그것을 묻지 않는다: 두면 같은 계정의 나머지가 파일이 읽힐 때까지 멈췄다(재현 — 6대 중 5대).
-        //   그 밖의 성공(비밀번호를 고친 뒤 옛 비밀번호로 돌던 세션의 늦은 성공 · 옛 접속처의 성공)으로는 열지 않는다 — 열면 이미 거부된 비밀번호가 나머지 전부에 나간다(재현 — 실제 vCenter 수집에서 0 → 5회).
-        if (verified && used) { const q = _probes.get(used); if (q?.st === 'rejected' && q.id === k && q.retry && q.retry === placeNow(k, dev)) _probes.set(used, { st: 'ok', id: k, at: nowMs() }); }
+        // 접속처를 고쳐 다시 확인할 권리(retry)만 남은 지문도 같다 — 고친 곳에서 통했으면 '모름' 으로 되돌려 다음 묻는 대상 하나가 확인하고, 그 하나가 통하면 나머지가 모두 돈다. 두면 파일이 읽힐 때까지 멈춘다(재현 — 6대 중 5대).
+        //   **바로 열지 않는다**: 이 성공이 거부보다 먼저 로그인한 세션의 늦은 성공인지 여기서는 알 수 없다. 바로 열면 거부된 비밀번호가 나머지 전부에 한꺼번에 나갔다(재현 — 실제 vCenter 수집에서 5회).
+        //   '고친 바로 그 접속처일 때만' 같은 조건을 덧대는 것으로는 되돌린 접속처 · 시한이 지난 접속처 · 다른 대상의 거부마다 새 틈이 났다 — 확인 한 번이면 어느 순서든 거부는 한 번이다.
+        else if (verified && used) { const q = _probes.get(used); if (q?.st === 'rejected' && q.id === k && q.retry) _probes.delete(used); }
         const h = _probeOf.get(k);
         if (h) {
           const p = _probes.get(h);
@@ -555,14 +555,10 @@ export function createAuthGuard({ file, placeOf = null, probeTtlMs = UNREAD_PROB
       //   지문을 다시 열지 않는다('모름' · 탐침 중 · '정지 아님' 어느 쪽이든): 한꺼번에 고친 같은 계정의 대상 전부 · 손대지 않은 다른 대상이 거부된 비밀번호로 로그인한다
       //   (재현 — 20대를 옮김 · 주소와 비밀번호를 함께 고침(손대지 않은 26대) · 고친 곳이 응답하지 않아 탐침 시한이 지남). 비밀번호도 고쳤으면 이 대상은 새 지문으로 물으므로 이 권리는 쓰이지 않는다.
       if (_gone.size < UNREAD_IDS_MAX) _gone.add(k);
-      if (!rec) {
-        // 고친 접속처에서 확인하기 전에 또 고쳤다(가 → 나 → 다) — 권리는 마지막 접속처의 것이다. 되돌린 것(가 → 나 → 가)이면 옮기지 않는다(거부된 바로 그 접속처 — 돌던 세션의 늦은 성공일 수 있다).
-        if (!held?.from.has(here)) for (const q of _probes.values()) if (q.st === 'rejected' && q.id === k && q.retry) q.retry = here;
-        return false;
-      }
+      if (!rec) return false;
       const p = _probes.get(_wide.get(rec)?.cred);
       delete _over[id];
-      if (p?.st === 'rejected' && p.id === k) p.retry = here;
+      if (p?.st === 'rejected' && p.id === k) p.retry = true;
       return true;
     },
     /** `defer` 로 미룬 변경을 한 번에 쓴다(변경이 없으면 쓰지 않는다). */

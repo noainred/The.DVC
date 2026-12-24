@@ -224,28 +224,59 @@ test('⑭-5 못 읽는 동안 다른 비밀번호가 통한 것은 옛 비밀번
     assert.equal(G.authStopFor(other), null); G.markAuthStopped('d1', other, '거부'); assert.ok(G.authStopFor(moved), '되돌린 비밀번호'); assert.equal(asks(G), 0); done(); }
 });
 
-test('⑭-6 못 읽는 동안 주소를 고친 대상이 통하면 같은 계정의 나머지가 다시 돈다 — 저장 직후의 수집 · 연결 시험이 주기 확인보다 먼저여도 · 거부된 로그인은 한 번뿐', () => {
-  let n = 0; const old = at('192.0.2.1'); const moved = at('192.0.2.9'); const mates = [2, 3, 4, 5, 6].map((i) => ({ ...at(`192.0.2.${i}`), id: `d${i}` })); const asks = (G) => mates.filter((m) => !G.authStopFor(m)).length;
-  const run = (fn) => { const name = `mv14h${n++}-auth-stops.json`; const F = fileOf(name); fs.mkdirSync(F); const G = placeGuard(name); assert.equal(G.authStopFor(old), null); G.markAuthStopped('d1', old, '거부'); assert.equal(asks(G), 0, '전제 — 같은 계정은 따라 멈춘다'); fn(G); fs.rmdirSync(F); };
+test('⑭-6 못 읽는 동안 주소를 고친 대상이 통하면 같은 계정의 나머지가 다시 돈다 — 한 대가 먼저 확인하고, 거부된 비밀번호는 어느 순서로도 한 대에만 나간다', () => {
+  let n = 0; const old = at('192.0.2.1'); const moved = at('192.0.2.9'); const third = at('192.0.2.10'); const other = { ...old, password: 'Other#77' };
+  const mates = [2, 3, 4, 5, 6].map((i) => ({ ...at(`198.51.100.${i}`), id: `d${i}` }));
+  const asks = (G) => mates.filter((m) => !G.authStopFor(m));                                    // 이번 주기에 로그인하러 나가는 나머지
+  const good = (G) => { const first = asks(G); assert.equal(first.length, 1, '한 대가 먼저 확인한다'); G.clearAuthStop(first[0].id, { dev: first[0] }); assert.equal(asks(G).length, 5, '그 한 대가 통하면 나머지가 모두 돈다'); };
+  const bad = (G, max, why) => { let sent = 0; for (let r = 0; r < 3; r++) for (const m of asks(G)) { sent += 1; G.markAuthStopped(m.id, m, '거부'); } assert.ok(sent <= max, `${why}: 거부된 비밀번호로 나간 대상 ${sent} — 많아야 ${max}`); };
+  const run = (fn, start = null) => { const name = `mv14h${n++}-auth-stops.json`; const F = fileOf(name); fs.mkdirSync(F); const G = placeGuard(name); assert.equal(G.authStopFor(old), null); if (start) start(G); else { G.markAuthStopped('d1', old, '거부'); assert.equal(asks(G).length, 0, '전제 — 같은 계정은 따라 멈춘다'); } fn(G); fs.rmdirSync(F); };
   const manual = (G, d) => G.clearAuthStop('d1', { dev: d });   // 수동 수집 · 저장 직후의 수집은 정지를 묻지 않고 붙는다
-  for (const [why, pass] of [['주기 확인 먼저', (G) => { assert.equal(G.authStopFor(moved), null); manual(G, moved); }], ['저장 직후의 수집 먼저', (G) => manual(G, moved)], ['연결 시험 먼저', (G) => { G.clearByTest(moved, moved); }]]) {
-    run((G) => { move(G, old, moved); assert.equal(asks(G), 0, `${why}: 저장만으로는 열지 않는다`); pass(G); assert.equal(asks(G), 5, why); assert.equal(G.authStopFor(moved), null, why); });
+  const passes = [['주기 확인 먼저', (G, d) => { assert.equal(G.authStopFor(d), null); manual(G, d); }], ['저장 직후의 수집 먼저', (G, d) => manual(G, d)], ['연결 시험 먼저', (G, d) => { G.clearByTest(d, d); }]];
+  for (const [why, pass] of passes) {
+    for (const path of [[moved], [moved, third], [moved, old], [moved, third, moved]]) {
+      const go = (G) => { let cur = old; for (const next of path) { move(G, cur, next); cur = next; } assert.equal(asks(G).length, 0, `${why}: 저장만으로는 열지 않는다`); pass(G, cur); return cur; };
+      run((G) => { const cur = go(G); good(G); assert.equal(G.authStopFor(cur), null, why); });
+      run((G) => { go(G); bad(G, 1, `${why} — 통한 뒤 계정의 비밀번호가 바뀌었다`); });
+    }
   }
-  // 고친 곳에서 확인하기 전에 또 고쳤다 — 마지막 접속처에서 통하면 연다
-  run((G) => { const third = at('192.0.2.10'); move(G, old, moved); move(G, moved, third); G.clearAuthStop('d1', { dev: moved }); assert.equal(asks(G), 0, '지나온 접속처'); manual(G, third); assert.equal(asks(G), 5, '마지막 접속처'); });
-  // 거부된 비밀번호를 여는 것은 고친 접속처의 성공뿐이다 — 비밀번호를 고친 뒤 옛 비밀번호로 돌던 세션의 늦은 성공이 열면, 거부된 비밀번호가 나머지 전부에 나간다(계정 잠금)
-  const other = { ...old, password: 'Other#77' };
-  run((G) => { assert.equal(G.authStopFor(other), null); manual(G, old); assert.equal(asks(G), 0, '주기 확인이 새 비밀번호를 본 뒤 옛 비밀번호의 늦은 성공'); });
-  run((G) => { G.clearByTest(other, other); manual(G, old); assert.equal(asks(G), 0, '연결 시험이 새 비밀번호로 통한 뒤 옛 비밀번호의 늦은 성공'); });
-  run((G) => { G.markAuthStopped('d1', other, '새 비밀번호도 거부'); manual(G, old); assert.equal(asks(G), 0, '새 비밀번호도 거부된 뒤 옛 비밀번호의 늦은 성공'); });
-  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소도 거부'); G.authStopFor({ ...moved, password: 'Other#77' }); manual(G, moved); assert.equal(asks(G), 0, '새 주소에서 거부된 뒤 그 주소의 늦은 성공'); });
-  run((G) => { move(G, old, moved); shifted(11 * 60_000, () => { manual(G, old); assert.equal(asks(G), 0, '옛 접속처를 가리는 시한(10분)이 지난 뒤 옛 접속처의 늦은 성공'); }); });
-  run((G) => { move(G, old, moved); move(G, moved, old); manual(G, old); assert.equal(asks(G), 0, '되돌린 접속처 — 거부된 바로 그곳이다'); });
-  // 열지 않는 것: 다른 대상의 성공(같은 비밀번호라도 그 대상에서 거부된 적이 없다) · 성공이 아닌 정리 · 옛 주소의 늦은 성공 · 새 주소에서도 거부
-  run((G) => { move(G, old, moved); G.clearAuthStop('d1', { verified: false, dev: moved }); assert.equal(asks(G), 0, '정리'); G.clearAuthStop('d1', { dev: old }); assert.equal(asks(G), 0, '옛 주소의 늦은 성공'); manual(G, { ...moved, password: 'Other#77' }); assert.equal(asks(G), 0, '다른 비밀번호의 성공'); });
-  run((G) => { move(G, old, moved); G.clearAuthStop('d2', { dev: mates[0] }); assert.equal(asks(G), 1, '다른 대상에서 통했다 — 그 대상만 돈다(d1 의 거부는 그대로다)'); });
-  run((G) => { move(G, old, moved); G.clearAuthStop('d2', { dev: { ...moved, id: 'd2' } }); assert.equal(asks(G), 1, '같은 접속처라도 다른 대상의 성공'); });
-  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소에서도 거부'); assert.equal(asks(G), 0); assert.ok(G.authStopFor(moved)); });
+  // 거부보다 먼저 로그인한 세션의 늦은 성공(계정의 비밀번호가 그 사이 바뀌었다) — 여는 증거가 아니다. 접속처를 고친 적이 없으면 0대, 고쳤으면 확인 한 대까지.
+  run((G) => { assert.equal(G.authStopFor(other), null); manual(G, old); bad(G, 0, '주기 확인이 새 비밀번호를 본 뒤'); });
+  run((G) => { G.clearByTest(other, other); manual(G, old); bad(G, 0, '연결 시험이 새 비밀번호로 통한 뒤'); });
+  run((G) => { G.markAuthStopped('d1', other, '새 비밀번호도 거부'); manual(G, old); bad(G, 0, '새 비밀번호도 거부된 뒤'); });
+  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소도 거부'); G.authStopFor({ ...moved, password: 'Other#77' }); manual(G, moved); bad(G, 0, '새 주소에서도 거부된 뒤'); });
+  run((G) => { move(G, old, moved); shifted(11 * 60_000, () => { manual(G, old); bad(G, 1, '옛 접속처를 가리는 시한(10분)이 지난 뒤 옛 접속처의 성공'); }); });
+  run((G) => { move(G, old, moved); shifted(11 * 60_000, () => { move(G, moved, old); manual(G, old); bad(G, 1, '시한이 지난 뒤 되돌린 접속처의 성공'); }); });
+  run((G) => { move(G, old, moved); G.markAuthStopped('d2', mates[0], '다른 대상도 거부'); manual(G, moved); bad(G, 1, '다른 대상이 거부된 뒤'); });
+  run((G) => { move(G, old, third); G.markAuthStopped('d1', third, '거부'); move(G, third, old); manual(G, old); bad(G, 1, '성공해 돌던 접속처로 되돌린 뒤'); }, () => {});
+  // 열지 않는 것: 성공이 아닌 정리 · 옛 주소의 늦은 성공 · 다른 비밀번호의 성공 · 새 주소에서도 거부 · 다른 대상의 성공(그 대상만 돈다 — d1 의 거부는 그대로다)
+  run((G) => { move(G, old, moved); G.clearAuthStop('d1', { verified: false, dev: moved }); assert.equal(asks(G).length, 0, '정리'); G.clearAuthStop('d1', { dev: old }); assert.equal(asks(G).length, 0, '옛 주소의 늦은 성공'); manual(G, { ...moved, password: 'Other#77' }); assert.equal(asks(G).length, 0, '다른 비밀번호의 성공'); });
+  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소에서도 거부'); assert.equal(asks(G).length, 0); assert.ok(G.authStopFor(moved)); });
+  run((G) => { move(G, old, moved); G.clearAuthStop('d2', { dev: mates[0] }); assert.deepEqual(asks(G).map((m) => m.id), ['d2'], '다른 대상의 성공'); });
+});
+
+test('⑭-7 못 읽는 동안 한 번 거부된 비밀번호는, 나머지 가운데 하나가 통하기 전에는 한 주기에 한 대에만 나간다 — 무작위 순서 4,000가지', () => {
+  // 순서마다 조건을 덧대 막던 판에서 새 틈이 세 번 났다(되돌린 접속처 · 지난 시한 · 다른 대상의 거부). 순서를 고르지 않고 규칙 자체를 확인한다. 씨앗은 고정 — 실패하면 같은 순서가 다시 나온다.
+  let seed = 20261224; const rnd = (k) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff; return (seed >>> 8) % k; };
+  const PLACES = ['192.0.2.1', '192.0.2.9', '192.0.2.10']; const name = 'mv14p-auth-stops.json'; const F = fileOf(name); fs.mkdirSync(F);
+  const mates = [2, 3, 4, 5].map((i) => ({ ...at(`198.51.100.${i}`), id: `d${i}` })); const { password: P1 } = mates[0]; const P2 = 'Other#77';
+  let checked = 0; let resumed = 0; let now = 0;
+  const STEPS = {
+    '수동 수집': (x) => x.login(x.cur), '주기 수집': (x) => { if (!x.G.authStopFor(x.cur)) x.login(x.cur); }, '앞 세션이 끝남': (x) => { const d = x.live.shift(); if (d) x.G.clearAuthStop('d1', { dev: d }); }, '뒤 세션이 끝남': (x) => { const d = x.live.pop(); if (d) x.G.clearAuthStop('d1', { dev: d }); },
+    '연결 시험': (x) => { if (x.valid(x.cur)) x.G.clearByTest({ ...x.cur }, x.cur); }, '접속처를 고침': (x) => { const next = { ...x.cur, host: PLACES[rnd(3)] }; if (next.host !== x.cur.host) { move(x.G, x.cur, next); x.cur = next; } }, '비밀번호를 고침': (x) => { x.cur = { ...x.cur, password: x.cur.password === P1 ? P2 : P1 }; },
+    '계정의 비밀번호가 바뀜': (x) => { x.pw = P2; }, '6분이 지남': () => { now += 6 * 60_000; },
+    '나머지의 주기': (x) => { const sent = mates.filter((m) => { if (x.G.authStopFor(m)) return false; if (x.pw === P1) { x.passed = true; x.G.clearAuthStop(m.id, { dev: m }); } else x.G.markAuthStopped(m.id, m, '거부'); return true; }).length; if (x.rejected && !x.wasPassed) { checked += 1; if (x.pw === P1) resumed += sent === mates.length ? 1 : 0; else assert.ok(sent <= 1, `거부된 비밀번호가 ${sent}대에 나갔다: ${x.log.join(' → ')}`); } x.wasPassed = x.passed; },
+  };
+  const names = Object.keys(STEPS);
+  for (let i = 0; i < 4_000; i++) {
+    const real = new Set(PLACES.filter(() => rnd(2))); const x = { G: placeGuard(name), cur: at(PLACES[0]), live: [], pw: P1, rejected: false, passed: false, wasPassed: false, log: [] };
+    x.valid = (d) => d.password === x.pw && real.has(d.host);
+    x.login = (d) => { if (x.valid(d)) { x.live.push({ ...d }); return; } x.G.markAuthStopped('d1', d, '거부'); if (d.password === P1) x.rejected = true; };
+    // 첫 걸음은 거부 — 탐침이 통해 이미 열린 비밀번호(그 뒤의 거부는 그 대상만의 사정이다 — 127회차)는 이 규칙의 대상이 아니다
+    shifted(now, () => { x.G.authStopFor(x.cur); x.G.markAuthStopped('d1', x.cur, '거부'); x.rejected = true; });
+    for (let k = 4 + rnd(12); k > 0; k--) { const step = k === 1 ? '나머지의 주기' : names[rnd(names.length)]; x.log.push(step); shifted(now, () => STEPS[step](x)); }
+  }
+  fs.rmdirSync(F); assert.ok(checked > 1_000, `확인한 주기 ${checked}`); assert.ok(resumed > 100, `모두 다시 돈 주기 ${resumed}`);
 });
 
 test('⑭-4 연결 시험이 정지를 푸는 때 — 시험에 쓴 접속처 · 자격이 지금 등록부의 것일 때만', () => {
