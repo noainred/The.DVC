@@ -195,6 +195,23 @@ async function saveSurvey(db, op, t, sv, state, reason) {
     JSON.stringify({ isLocal: sv.isLocal, change: sv.accounts, skipped: sv.skippedAccounts, uses: sv.uses, domain: sv.domain }), reason || '', op.id, null);
 }
 
+/**
+ * 19회차(사용자 결정 2026-12-24 ② '후보 불일치 + 메모'): 서버가 비밀번호를 묻지 않고 받아 준 계정(엔진 `unasked` — SSH 로그인 · 'su:<계정>' 은 그 계정으로의 su)의 대상 메모(값 없음 ·
+ *   가운뎃점 없음). 사유가 후보 불일치 · acct-held 여도 이 사실이 남는다. 사유가 이미 pw-unasked 면 까닭 글은 사유 라벨에 있다 — 계정 이름만(같은 글을 두 번 보이지 않는다 · 4차 L3).
+ */
+export const UNASKED_HEAD = '비밀번호를 묻지 않고 받아 줌(';
+export const unaskedMemo = (list, reason = '') => `${UNASKED_HEAD}${(Array.isArray(list) ? list : []).slice(0, 5).join(', ')})${reason === 'pw-unasked' ? '' : ' — 그 계정의 값은 확인하지 않았습니다(빈 비밀번호 허용이나 질문 없는 PAM — sshd 와 PAM 설정을 확인하세요)'}`;
+/** 사전 점검이 붙이는 메모(묻지 않고 받아 줌 · 장부 갈래)를 뗀다 — 다시 점검할 때 앞 판정의 메모가 남지 않게. 장부 메모의 머리는 acctHold.heldNote 의 글이다(시험이 대조한다). */
+export const HELD_MEMO_HEAD = '게스트 계정 장부';
+const isPreMemo = (x) => x.startsWith(UNASKED_HEAD) || x.startsWith(HELD_MEMO_HEAD);
+/** 이 결과가 대상 메모에 남길 조각(값 없음) — 묻지 않고 받아 준 계정 · (사유가 acct-held 면) 장부 갈래와 풀리는 시각. */
+export function resultMemos(res) {
+  const out = [];
+  if (res?.reason === HELD_REASON || (Array.isArray(res?.accounts) && res.accounts.some((a) => a?.reason === HELD_REASON))) { const hn = heldNote(res?.held); if (hn) out.push(hn); }
+  if (Array.isArray(res?.unasked) && res.unasked.length) out.push(unaskedMemo(res.unasked, res.reason));
+  return out;
+}
+
 async function applyPrecheck(op, t, res, { hint = '' } = {}) {
   const db = await pwDb();
   if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
@@ -205,10 +222,13 @@ async function applyPrecheck(op, t, res, { hint = '' } = {}) {
       res.state, res.reason || '', now(), sv?.account || (op.kind === 'esxi' ? op.cfg.accounts.device : null), sv?.escalation || null,
       JSON.stringify(sv?.accounts || []), combo ? JSON.stringify(combo) : null, res.ms, op.id, t.key);
     // '다른 통로에서 이미 변경됨' 메모(값 없음 — `twinHints`): 사전 점검은 대상 메모를 쓰지 않으므로 여기서만 앞에 붙이고, 조건이 풀리면 붙였던 것만 거둔다
+    //   19회차: 사전 점검의 판정 메모(묻지 않고 받아 줌 · 장부 갈래 — resultMemos)도 같은 자리다 — 다시 점검하면 앞 판정의 것을 떼고 이번 것을 붙인다(사유가 후보 불일치여도 그 사실이 보인다)
     const row = db.get('SELECT detail, hint FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
-    if (row && (hint || row.hint === TWIN_HINT)) {
-      const rest = row.hint === TWIN_HINT ? stripTwinHint(row.detail) : String(row.detail || '');
-      db.run('UPDATE op_targets SET detail = ?, hint = ? WHERE op_id = ? AND key = ?', (hint ? [hint, rest].filter(Boolean).join(' · ') : rest).slice(0, 300), hint ? TWIN_HINT : null, op.id, t.key);
+    const pre = resultMemos(res);
+    const had = row ? String(row.hint === TWIN_HINT ? stripTwinHint(row.detail) : row.detail || '').split(' · ').filter(Boolean) : [];
+    if (row && (hint || row.hint === TWIN_HINT || pre.length || had.some(isPreMemo))) {
+      const rest = had.filter((x) => !isPreMemo(x));
+      db.run('UPDATE op_targets SET detail = ?, hint = ? WHERE op_id = ? AND key = ?', [...(hint ? [hint] : []), ...pre, ...rest].join(' · ').slice(0, 300), hint ? TWIN_HINT : null, op.id, t.key);
     }
   });
   await saveSurvey(db, op, t, sv || (res.state !== 'pending' ? { login: res.state === 'mismatch' ? 'reject' : 'unknown', family: null, account: '', escalation: null, cls: 'unknown', isAdmin: null, isDc: null, builtinAdmin: '', isLocal: {}, uses: {}, accounts: [], skippedAccounts: [], domain: null } : null), res.state, res.reason);
@@ -356,8 +376,8 @@ async function applyChange(op, t, input, res, { edge, memo = '', hint = '', run 
     if (lockedSkip.length) notes.push(`잠긴 계정은 바꾸지 않음(${lockedSkip.slice(0, 5).join(', ')})`);
   }
   // 17회차 P-1: 게스트 계정 장부가 막아 로그인을 보내지 않은 서버 — 사유(acct-held)에 더해 갈래 · 풀리는 시각을 메모로(고정 문구 · 값 없음 — 엣지 결과도 정제된 갈래로 중앙이 만든다)
-  const hn = res.reason === HELD_REASON || (Array.isArray(res.accounts) && res.accounts.some((a) => a?.reason === HELD_REASON)) ? heldNote(res.held) : '';
-  if (hn) notes.unshift(hn);
+  //   19회차(사용자 결정 ②): 서버가 비밀번호를 묻지 않고 받아 준 계정(엔진 unasked)도 앞에 — 사유가 후보 불일치 · acct-held 여도 그 사실이 남는다(resultMemos 하나 — 사전 점검과 같은 글)
+  notes.unshift(...resultMemos(res));
   if (split?.has(t.key) && touchedBy(db, op.id, t.key, split.get(t.key))) notes.push(SPLIT_NOTE);
   if (memo) notes.unshift(memo);
   if (hint) notes.unshift(hint);   // '다른 통로에서 이미 변경됨'(메모만 — 상태 · 사유 · 원장은 그대로). 결과를 적을 때마다 표지를 새로 쓴다(조건이 풀렸으면 거둔다)
@@ -374,7 +394,7 @@ export const REVERIFY_LEFT = Object.freeze({
   net: (a) => `재검증 확인 안 됨(${a}) — 비밀번호를 보내기 전에 멈췄습니다(연결 실패, 호스트 키나 인증서 미승인, vCenter 나 호스트의 응답 없음, VM 꺼짐이나 작업 중 가운데 하나)`,
   nopw: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 로그인을 받지 않아 보내지 않았습니다(sshd 설정을 확인하세요)`,
   more: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 말고 다른 인증도 요구해 들어가지 못했습니다(2단계 인증)`,
-  unasked: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호를 묻지 않고 로그인을 받아 줘 값을 확인할 수 없었습니다(빈 비밀번호 허용이나 질문 없는 PAM — sshd 와 PAM 설정을 확인하세요)`,
+  unasked: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호를 묻지 않고 로그인이나 su 를 받아 줘 값을 확인할 수 없었습니다(빈 비밀번호 허용이나 질문 없는 PAM — sshd 와 PAM 설정을 확인하세요)`,
   late: (a) => `재검증 확인 안 됨(${a}) — 답을 받지 못했습니다(시한 초과이거나 연결이 끊김, 주기 재검증은 이 값을 다시 보내지 않습니다)`,
   silent: (a) => `재검증 확인 안 됨(${a}) — 법인 엣지가 결과를 알리지 않았습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
   unproven: (a) => `재검증 확인 안 됨(${a}) — 거부됐거나 그 계정의 로그인이 막혀 있을 수 있습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
@@ -504,13 +524,7 @@ async function applyVerify(op, t, res, { re = false, run = null, lost = null } =
   // 3차 T3: 경유 값이 거부된 적이 있어 **인증을 보내지 않고** 남은 서버 — 왜 기다리는지 대상 행의 **사유 코드**로 남긴다(예전에는 아무 표시 없이 '검증 대기' 였다).
   //   4차 L3: 문구는 사유의 라벨(`classify.REASONS`) 하나다 — 대상 메모에 같은 글을 또 싣지 않는다(화면에 두 번 보였다). 덮기 전 사유는 `reason_prev` 에 두었다가
   //   그 사정이 풀린 검증(경유를 넣었다)에서 되돌린다(예전에는 빈 값이 됐다 — '엣지 회신 없음' 같은 원래 사유를 잃었다). 상태가 확정되면 그 사유가 이긴다. 상태는 건드리지 않는다.
-  const waiting = input?.viaRejected === true && (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.state === 'verify-pending');
-  // 17회차 P-1: 게스트 계정 장부가 막아 **로그인을 보내지 않고** 남은 계정이 있다 — 같은 자리(사유 · reason_prev)에 `acct-held` 를 둔다(경유 거부가 먼저다).
-  //   사정이 풀린 검증(보냈다)에서 원래 사유로 되돌린다. 두 기다림 사유 사이를 오가도 reason_prev 는 처음 사유를 지킨다.
-  const heldWait = (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.login === 'held');
-  // 서버가 비밀번호를 묻지 않고 받아 줘 확인하지 못한 계정(pw-unasked — chSsh.js)도 같은 자리에 둔다: 검증 대기의 까닭이 서버 설정(sshd · PAM)이라는 것을 사람이 본다(앞의 둘이 먼저다)
-  const unasked = (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.login === 'pw-unasked');
-  const waitCode = waiting ? VIA_REJECTED_REASON : heldWait ? HELD_REASON : unasked ? UNASKED_REASON : '';
+  const waitCode = waitReasonOf(input, res);
   const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON || r === UNASKED_REASON;
   const row = db.get('SELECT state, reason, reason_prev FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
   if (row && waitCode && !state && (row.state === 'sent' || row.state === 'verify-pending')) {
@@ -518,6 +532,21 @@ async function applyVerify(op, t, res, { re = false, run = null, lost = null } =
   } else if (row && (isWait(row.reason) || row.reason_prev != null)) {
     db.run('UPDATE op_targets SET reason = ?, reason_prev = NULL WHERE op_id = ? AND key = ?', isWait(row.reason) ? (row.reason_prev || '') : row.reason, op.id, t.key);
   }
+}
+
+/**
+ * 검증 대기의 까닭(대상 행의 사유 칸 — 덮기 전 사유는 reason_prev). 순위 고정(시험 pwrotateNoPw19 P13): 경유 거부 > 장부 보류 > 묻지 않고 받아 줌.
+ *  · 3차 T3: 경유 값이 거부된 적이 있어 **인증을 보내지 않고** 남은 계정 — via-rejected.
+ *  · 17회차 P-1: 게스트 계정 장부가 막아 **로그인을 보내지 않고** 남은 계정 — acct-held(사정이 풀린 검증에서 원래 사유로 되돌린다 · 두 기다림 사유 사이를 오가도 reason_prev 는 처음 사유를 지킨다).
+ *  · 서버가 비밀번호를 묻지 않고 받아 줘 확인하지 못한 계정(pw-unasked — chSsh.js · 19회차부터 su 도 — linux.js trySu): 까닭이 서버 설정(sshd · PAM)이라는 것을 사람이 본다.
+ * @returns {''|'via-rejected'|'acct-held'|'pw-unasked'}
+ */
+export function waitReasonOf(input, res) {
+  const accounts = Array.isArray(res?.accounts) ? res.accounts : [];
+  if (input?.viaRejected === true && accounts.some((a) => a?.state === 'verify-pending')) return VIA_REJECTED_REASON;
+  if (accounts.some((a) => a?.login === 'held')) return HELD_REASON;
+  if (accounts.some((a) => a?.login === 'pw-unasked')) return UNASKED_REASON;
+  return '';
 }
 
 /* ── 묶음 실행 ──────────────────────────────────────────────────────────── */

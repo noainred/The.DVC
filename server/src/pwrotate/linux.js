@@ -11,6 +11,7 @@
  *  · 명령의 출력(stdout · stderr)을 그대로 돌려주지 않는다 — 분류 코드만 돌려준다(오류 문구에 입력이 되비칠 수 있다).
  *  · 이 컨테이너(Ubuntu 24.04)에서 실제 계정으로 확인한 것: `su` 는 터미널 없이 표준 입력에서 비밀번호를 읽고 남은 입력을 명령에 넘긴다.
  *    다른 배포판은 확인하지 못했다 — `su` 가 터미널을 요구하면 'error' 로 분류돼 승격 불가로 남는다(잠금은 만들지 않는다).
+ *  · **su 의 끝 코드는 값의 근거가 아니다**(19회차 PN-M1) — su 가 비밀번호를 실제로 읽었는지(`trySu` 의 `PWR su=read`)를 함께 본다. 묻지 않은 su 는 'pw-unasked'.
  */
 export const ACCOUNT_RE = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 const PATHFIX = 'PATH=/usr/sbin:/sbin:/usr/bin:/bin:$PATH; export PATH; LC_ALL=C; export LC_ALL;';
@@ -84,24 +85,42 @@ export async function trySudo(sh, loginPw) {
   return 'error';
 }
 
-/** 그 계정의 비밀번호로 su 가 되는가(바꾸지 않는다). 'ok' | 'reject' | 'error'. ⚠ 세션이 root 면 su 는 비밀번호를 묻지 않으므로 쓰지 말 것. */
-export async function trySu(sh, account, password) {
-  const r = await sh.exec(`${PATHFIX} su ${q(account)} -c true`, T, { stdin: `${oneLine(password)}\n` });
+/*
+ * 19회차 반증 PN-M1(재현 — 빈 비밀번호 + nullok 계정은 su 가 비밀번호를 묻지 않고 받아 준다: 이 컨테이너(Ubuntu 24.04 · Linux-PAM 1.5.3)에서 실제 계정으로 확인 ·
+ *   root 의 su(pam_rootok)도 같다 · pam_wheel trust 도 그럴 것으로 본다 — 추정): 끝 코드만 보던 판은 **틀린 root 후보가 '맞은 값'**(시도 기록 ok · 원장의 이전 값 ·
+ *   되돌리기 값)이 되고, 묻지 않는 su 로 확인한 새 값이 '검증됨' 이었다. SSH 로그인 단계의 none 수락(chSsh 'pw-unasked')과 같은 결함이다.
+ * 가르는 법: su 가 끝난 뒤 **같은 셸이 표준 입력을 한 줄 더 읽는다**. su(PAM 대화 — 터미널이 아니면 한 바이트씩 한 줄만 읽는다)가 비밀번호를 읽었으면 남은 입력이 없고(끝),
+ *   읽지 않았으면 값 줄이 그대로 남는다 → `PWR su=read | unread` 한 줄만 내보낸다(값은 셸 변수에만 · 출력하지 않는다). 표준 입력은 예전 그대로 값 한 줄이다(표지 줄을 더하지 않는다 —
+ *   한꺼번에 읽는 옛 PAM 이면 표지까지 비밀번호로 읽어 맞는 값을 거부로 만든다). 로캘 · 문구에 기대지 않고, su 를 한 번 더 하지 않는다(pam_faillock 셈이 늘지 않는다).
+ *   버퍼로 읽는 대화(남은 입력까지 삼킴)는 '끝' 이라 '읽음' 이다 — 실제로 읽었다. 511자를 넘는 값은 PAM 이 앞부분만 읽어 '읽지 않음' 쪽(판정 못 함)이 된다 — 맞음 · 거부로 단정하지 않는다.
+ * 'pw-unasked' = su 가 묻지 않고 받아 줬다(값의 판정이 아니다 — 맞은 값 · 시도 기록 · 이전 값 · 검증됨에 쓰지 않는다 · classify LOGIN).
+ *   묻지 않은 채 실패한 su(터미널 요구 · 묻기 전 거절 — pam_access 등)는 'error' 다: 문구가 '인증 실패' 여도 그 값을 본 적이 없다(예전에는 맞는 값이 '거부' 로 적힐 수 있었다).
+ *   표지를 받지 못했으면(시한 · 끊김) 끝 코드가 0 이어도 'error' — 확인하지 못한 것을 '맞음' 이라 하지 않는다.
+ */
+const SU_READ = 'r=$?; m=; IFS= read -r m; if [ -n "$m" ]; then echo "PWR su=unread"; else echo "PWR su=read"; fi; exit $r';
+function suVerdict(r) {
+  const mark = /^PWR su=(read|unread)$/m.exec(String(r?.stdout || '').slice(0, 4000))?.[1] || '';
+  if (mark === 'unread') return r.code === 0 ? 'pw-unasked' : 'error';
+  if (mark !== 'read') return 'error';
   if (r.code === 0) return 'ok';
   if (AUTH_FAIL.test(text(r))) return 'reject';
   return 'error';
 }
 
+/** 그 계정의 비밀번호로 su 가 되는가(바꾸지 않는다). 'ok' | 'reject' | 'pw-unasked' | 'error'. ⚠ 세션이 root 면 su 는 비밀번호를 묻지 않으므로 쓰지 말 것(그래도 'pw-unasked' 로 가려진다). */
+export async function trySu(sh, account, password) {
+  const r = await sh.exec(`${PATHFIX} su ${q(account)} -c true; ${SU_READ}`, T, { stdin: `${oneLine(password)}\n` });
+  return suVerdict(r);
+}
+
 /**
  * root 세션에서 다른 계정의 비밀번호를 확인한다 — root 의 su 는 비밀번호를 묻지 않으므로 권한 없는 계정(nobody)으로 내려가서 su 한다.
- * (이 컨테이너에서 실제 계정으로 확인: 맞으면 0, 틀리면 'Authentication failure'.) 'ok' | 'reject' | 'error'
+ * (이 컨테이너에서 실제 계정으로 확인: 맞으면 0, 틀리면 'Authentication failure' · 빈 비밀번호 계정은 묻지 않고 0 — 'pw-unasked'.) 'ok' | 'reject' | 'pw-unasked' | 'error'
  */
 export async function trySuDropped(sh, account, password) {
   const a = q(account);
-  const r = await sh.exec(`${PATHFIX} if command -v runuser >/dev/null 2>&1; then runuser -u nobody -- su ${a} -c true; else su nobody -s /bin/sh -c "su ${a} -c true"; fi`, T, { stdin: `${oneLine(password)}\n` });
-  if (r.code === 0) return 'ok';
-  if (AUTH_FAIL.test(text(r))) return 'reject';
-  return 'error';
+  const r = await sh.exec(`${PATHFIX} if command -v runuser >/dev/null 2>&1; then runuser -u nobody -- su ${a} -c true; else su nobody -s /bin/sh -c "su ${a} -c true"; fi; ${SU_READ}`, T, { stdin: `${oneLine(password)}\n` });
+  return suVerdict(r);
 }
 
 /**

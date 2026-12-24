@@ -219,6 +219,13 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
       if (e.gpuLost) throw pwMark(e, pwSent); // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다) · 17회차: 그 IP 의 표지
       lastErr = cleanSshErr(e.message);
       tlog(trace, `✗ ${ip}: ${lastErr}`);
+      // 19회차(사용자 결정 ③): 비밀번호를 보낸 뒤 서버가 코드 · 토큰을 물어 끝낸 로그인(sshExec SSH_LATER_FACTOR_TEXT — 인증 실패 꼴이 아니다 · 판정 모름)도 다른 IP 를 더 시도하지 않는다 —
+      //   같은 게스트의 같은 sshd 라 답이 같고, 다른 IP 로 가면 같은 비밀번호가 IP 수만큼 나간다(예전에는 그 자리에서 거부로 끝났다).
+      if (e?.sshSecondFactor === true && !isSshAuthError(e)) {
+        const err = new Error(`SSH 수집 실패: ${lastErr}`);
+        err.guestDiag = true; err.sshConnected = false; err.sshSecondFactor = true;
+        throw pwMark(err, pwSent);
+      }
       // v2.590(감사 F2): 자격증명 거부면 **다른 IP 를 더 시도하지 않는다** — 같은 게스트의 같은 계정이라 결과가
       // 같고, IP 수만큼 실패 로그인이 곱해진다(계정 잠금 경로). 호출자가 `authFailed` 로 주기 수집을 멈춘다.
       // 14회차 R14-M1(반증 — 재현): `authFailed`(계정 거부 — 장부의 거부 · VM 단위 정지)는 **서버가 받는 방식으로 비밀번호를 보내 거부됐을 때만**(개인키면 그 키가 거부됨).

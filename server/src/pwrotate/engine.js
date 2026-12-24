@@ -43,7 +43,10 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   let heldInfo = null;
   const noteHeld = (r) => { if (!heldInfo && r?.held && typeof r.held === 'object') heldInfo = { why: r.held.why, until: r.held.until ?? null }; };
   const heldDecided = (reason, extra) => reason === HELD_REASON || (Array.isArray(extra?.accounts) && extra.accounts.some((a) => a?.reason === HELD_REASON));
-  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra, ...(heldInfo && heldDecided(reason, extra) ? { held: heldInfo } : {}) });
+  // 19회차(사용자 결정 2026-12-24 ② '후보 불일치 + 메모'): 서버가 비밀번호를 묻지 않고 받아 준 계정(SSH 로그인 · su — 'su:<계정>')의 이름 — 사유가 다른 것(후보 불일치 · acct-held)이어도
+  //   그 사실이 대상 메모에 남게 결과에 싣는다(값 없음 · 이름만 — runner unaskedMemo · 엣지 정제 sanitize.js).
+  const unasked = new Set();
+  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra, ...(heldInfo && heldDecided(reason, extra) ? { held: heldInfo } : {}), ...(unasked.size ? { unasked: [...unasked] } : {}) });
   const signal = hooks.signal;
   const gone = () => signal?.aborted === true;
   // 시한에 걸려 '판정 못 함' 으로 끝난 걸음 — 보내기 전이다(미변경). '내부 오류 · 제외' 로 적지 않는다.
@@ -57,7 +60,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     let r;
     try { r = await ch.open(t, tr.account, tr.value, { signal }); }
     catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
-    if (SHUT.has(r.login)) { shut.set(tr.account, r.login); continue; }
+    if (SHUT.has(r.login)) { shut.set(tr.account, r.login); if (r.login === 'pw-unasked') unasked.add(tr.account); continue; }
     last = r.login;
     if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
     if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
@@ -67,9 +70,11 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   }
   // 거부가 하나도 없었거나, 서버가 어느 값을 맞다고 하면서 다른 인증을 더 요구했다 — ‘맞는 값이 없음’ 이 아니다(틀린 후보가 앞에 하나 있으면 2단계 인증 이야기 없이 ‘후보 불일치’ 로 적혔다 — 재현)
   //   병합(17회차 P-1 × v3.130): 장부가 막아 보내지 않은 후보(held)가 있으면 'more-auth' 가 아닌 한 그 사유(acct-held)를 앞세운다 — 보내지 않은 후보가 남았다(다시 대기로 돌릴 수 있다)
-  //   pw-unasked 도 거부 · held 보다 앞선다(more-auth 다음): 서버 설정(sshd · PAM)을 고치기 전에는 그 계정의 값을 확인할 수 없다 — '후보 불일치' 로 덮으면 사람이 후보만 바꿔 넣는다
+  //   pw-unasked 는 no-password 와 같은 자리다(사용자 결정 2026-12-24 ② — 19회차 PN-L3): 다른 계정의 거부가 실제로 나갔으면 '후보 불일치'(mismatch · auth-reject — 변경 단계 차단기가 센다)이고,
+  //   held 가 섞이면 acct-held(풀리는 시각 메모가 실린다). 그 계정이 묻지 않고 받아 줬다는 사실은 대상 메모로 남는다(unasked). 거부 · held 가 없을 때만 사유 pw-unasked(닿지 못함).
+  //   (18 ~ 19회차 판은 pw-unasked 를 거부 · held 보다 앞세워 실제로 나간 거부가 상태에 보이지 않았고 차단기 셈에서도 빠졌다 — 재현 R19 C.)
   const shutWhy = [...shut.values()];
-  const why = shutWhy.includes('more-auth') ? 'more-auth' : shutWhy.includes('pw-unasked') ? 'pw-unasked' : rejects || held ? '' : shutWhy[0] || '';
+  const why = shutWhy.includes('more-auth') ? 'more-auth' : rejects || held ? '' : shutWhy.includes('pw-unasked') ? 'pw-unasked' : shutWhy[0] || '';
   if (!session && why) return out('unreachable', STOP_REASON[why], { survey: { login: why } });
   // 보내지 않은 후보가 남았다(held) — 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다(닿지 못함 · 사유 acct-held — 다시 대기로 돌릴 수 있다)
   if (!session) return out(discoveryState({ rejects, last, held }), held ? HELD_REASON : t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects && !held ? 'reject' : 'unknown' } });
@@ -99,6 +104,9 @@ export async function runTarget(ch, t, mode, hooks = {}) {
           // su 로 넣은 root 값은 'su:root' 로 따로 적는다 — SSH 의 root 로그인 거부(PermitRootLogin no)는 값이 틀렸다는 뜻이 아니어서 섞으면 안 된다
           if (s === 'ok') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'ok' }); esc = 'su'; rootPw = rt.value; rootFp = rt.fp; break; }
           if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); continue; }
+          // 19회차 PN-M1: su 가 root 비밀번호를 묻지 않고 받아 줬다(빈 비밀번호 + nullok · pam_wheel trust — linux.js trySu) — 그 후보가 맞다는 근거가 아니다.
+          //   시도 기록 · rootFp(원장의 이전 값 · 되돌리기 값)에 넣지 않고 그 su 로 승격하지도 않는다(사용자 결정 2026-12-24 ① '묻지 않고 받아 준 세션은 쓰지 않음' 과 같은 뜻 · 어느 후보든 같은 답이다).
+          if (s === 'pw-unasked') unasked.add('su:root');
           break;                                         // 판정 못 함 — 더 넣지 않는다
         }
       }
@@ -128,7 +136,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (survey.isDc === true) exclude = 'domain-controller'; else if (survey.isDc == null) exclude = 'unknown-dc';
       else if (survey.isAdmin == null) exclude = 'unknown-admin';   // 판정 줄을 못 받았다 — '관리자가 아님' 으로 단정하지 않는다(반증 v3.94-8 · classify 는 같은 null 을 모름으로 본다)
       else if (survey.isAdmin !== true) exclude = 'not-admin';
-    } else if (t.family === 'linux' && survey.escalation === 'none') exclude = 'no-escalation';
+    } else if (t.family === 'linux' && survey.escalation === 'none') exclude = unasked.has('su:root') ? 'pw-unasked' : 'no-escalation';   // root 의 su 가 묻지 않고 받아 줬다 — 승격할 길은 있으나 쓰지 않는다(PN-M1 · 사유가 서버 설정을 가리킨다)
     if (!exclude && !accounts.length) exclude = skippedAccounts[0]?.why || 'account-missing';
 
     if (mode === 'precheck') return out(exclude ? 'excluded' : 'pending', exclude, { survey });
@@ -162,7 +170,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (gone()) { unsure = { account: a, reason: 'timeout' }; break; }
 
       // 5) 검증(로그인 경로에 맞춰 — H5)
-      let v; let how = ''; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
+      let v; let how = ''; let bySu = false; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
       try {
         if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
         else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
@@ -173,10 +181,12 @@ export async function runTarget(ch, t, mode, hooks = {}) {
           if (v === 'ok') how = 'nologin-hash';
           else if (v !== 'reject' && ch1.ok && ch1.hashChanged === true && !gone()) { v = 'ok'; how = 'nologin-changed'; }
         }
-        else if (t.family === 'linux' && probe.uid !== 0) v = await session.trySu(a, newValue);
-        else if (t.family === 'linux' && session.trySuDropped) v = await session.trySuDropped(a, newValue);   // root 세션 — 권한을 내려서 확인
+        else if (t.family === 'linux' && probe.uid !== 0) { bySu = true; v = await session.trySu(a, newValue); }
+        else if (t.family === 'linux' && session.trySuDropped) { bySu = true; v = await session.trySuDropped(a, newValue); }   // root 세션 — 권한을 내려서 확인
         else v = await ch.validate(t, a, newValue, { signal });
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
+      // 19회차 PN-M1: su 가 새 값을 묻지 않고 받아 줬다('pw-unasked' — linux.js trySu) — '검증됨' 이 아니다(검증 대기 · 사유 pw-unasked). 어느 길이 묻지 않았는지 메모에(값 없음)
+      if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
       let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : v === 'held' ? HELD_REASON : STOP_REASON[v] || 'network') : how;
@@ -228,6 +238,8 @@ export function sendLog(t) {
   return {
     accounts: [],   // 지금까지 나온 계정별 판정 — 도중에 끊겨도 앞 계정의 판정이 남는다
     mark: (x) => { sent.add(id(x)); },
+    /** 보낸 것으로 적었던 값을 거둔다 — 받는 쪽이 그 값을 읽지 않은 것이 분명할 때만(19회차 PN-M1: su 가 묻지 않고 받아 줌 — 표준 입력의 값 줄이 그대로 남았다). */
+    unmark: (x) => { sent.delete(id(x)); },
     /** 어느 값도 보내지 않은 계정들. */
     unsent: () => { const hit = new Set(all.filter((x) => sent.has(id(x))).map((x) => x.account)); return [...new Set(all.map((x) => x.account))].filter((a) => !hit.has(a)); },
   };
@@ -306,7 +318,10 @@ export async function verifyTarget(ch, t, hooks = {}) {
     let login;
     try {
       login = t.via.account === 'root' ? await s.session.trySuDropped(v.account, v.value) : await s.session.trySu(v.account, v.value);
-      if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
+      // 19회차 PN-M1: su 가 묻지 않고 받아 줬다 — 그 값은 인증에 쓰이지 않았다(값 줄이 표준 입력에 그대로 남음 · linux.js trySu): '검증됨' 이 아니고(검증 대기 · pw-unasked) 보낸 것도 아니다.
+      //   해시 대조로 내려가지 않는다(nologin 계정이 아니다 — su 가 받아 줬다).
+      if (login === 'pw-unasked') log.unmark(v);
+      else if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
     } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
     return login;
   };

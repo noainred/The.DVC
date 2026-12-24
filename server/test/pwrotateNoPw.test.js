@@ -83,7 +83,8 @@ const srv = new Server({ hostKeys: [ed25519Key().pem] }, (c) => {
           return done('PWR hash=changed\n', 0);
         }
         const su = /\bsu '([A-Za-z0-9._-]+)' -c true/.exec(cmd);
-        if (su) { const pw = input.split('\n')[0]; return lax(su[1]) || users.get(su[1])?.pw === pw ? done('', 0) : done('su: Authentication failure\n', 1); }
+        // 실제 su 와 같게: 묻는 su 는 표준 입력의 값 줄을 읽고(그 뒤 셸의 read 는 끝 — 'PWR su=read'), 묻지 않는 su 는 읽지 않는다(값 줄이 남음 — 'unread' · 19회차 PN-M1 linux.js trySu)
+        if (su) { const pw = input.split('\n')[0]; const mark = /PWR su=/.test(cmd) ? `PWR su=${lax(su[1]) ? 'unread' : 'read'}\n` : ''; return lax(su[1]) || users.get(su[1])?.pw === pw ? done(mark, 0) : done(`su: Authentication failure\n${mark}`, 1); }
         done('', 0);
       });
     });
@@ -147,10 +148,10 @@ test('① 기존 값 찾기 — none 을 받아 주는 계정의 후보는 맞�
   const mixed = [{ account: 'root', fp: 'fpwrong0001', value: 'Wrong#1' }, { account: 'admin', fp: 'fpadmin0001', value: 'Adm#1' }];
   const m = await runTarget(ch, T({ tries: mixed, want: { root: true, login: true, extra: [] }, opts: {} }), 'precheck');
   assert.deepEqual([m.state, m.survey.account, m.survey.fp, m.attempts.map((a) => `${a.account} ${a.result}`)], ['pending', 'admin', 'fpadmin0001', ['admin ok']]);
-  // 다른 계정이 틀렸어도(거부) 비밀번호를 묻지 않는 계정이 있으면 그 사유를 앞세운다(후보 불일치로 덮지 않는다 — sshd · PAM 을 고쳐야 그 계정의 값을 확인할 수 있다)
+  // 다른 계정이 틀렸으면(거부가 실제로 나감) '후보 불일치'(main 의 no-password 와 같은 자리 — 사용자 결정 2026-12-24 ② · 19회차 PN-L3) — 묻지 않고 받아 준 계정은 결과의 unasked 로(대상 메모)
   reset({ root: { mode: 'none', pw: 'Real#1' }, admin: { mode: 'pw', pw: 'Adm#1' } });
   const rej = await runTarget(ch, T({ tries: [{ account: 'admin', fp: 'fpadminbad1', value: 'Bad#1' }, ...tries.slice(0, 1)], want: { root: true, login: true, extra: [] }, opts: {} }), 'precheck');
-  assert.deepEqual([rej.state, rej.reason, rej.attempts.map((a) => `${a.account} ${a.result}`)], ['unreachable', 'pw-unasked', ['admin reject']], '거부는 그대로 적는다');
+  assert.deepEqual([rej.state, rej.reason, rej.attempts.map((a) => `${a.account} ${a.result}`), rej.unasked], ['mismatch', 'auth-reject', ['admin reject'], ['root']], '거부는 그대로 적는다(18 ~ 19회차 판: unreachable · pw-unasked 로 덮었다)');
   // 2단계 인증(more-auth — 어느 값이 맞다고 했다)이 함께면 그쪽이 먼저다(main v3.130 규칙 그대로)
   const both = await runTarget({ errorKinds: {}, async open(t, a) { return { login: a === 'root' ? 'pw-unasked' : 'more-auth' }; } }, T({ tries: mixed, want: { root: true, login: true } }), 'precheck');
   assert.equal(both.reason, 'more-auth');

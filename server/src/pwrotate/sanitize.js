@@ -67,10 +67,12 @@ export function sanitizeResults(mode, results, keys, { local = false } = {}) {
     const state = oneOf(r.state, allowed, mode === 'precheck' ? 'unreachable' : 'sent');
     const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null, ...noOf(a) })) : [];
     const held = cleanHeld(r.held);
+    // 19회차(사용자 결정 ②): 서버가 비밀번호를 묻지 않고 받아 준 계정 이름(엔진 unasked — 'su:<계정>' 포함) — 메모는 중앙이 고정 문구로 만든다(runner unaskedMemo · 이름만)
+    const unasked = Array.isArray(r.unasked) ? [...new Set(r.unasked.filter(isAcct))].slice(0, 8) : [];
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
-      ...(held ? { held } : {}),
+      ...(held ? { held } : {}), ...(unasked.length ? { unasked } : {}),
     });
   }
   return out;
