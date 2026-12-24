@@ -360,12 +360,12 @@ test('결정 ③ sshExec — 첫 대화의 프롬프트 하나는 예전처럼 �
   assert.deepEqual([r.ok, r.got], [true, ['<비밀번호>', '<비밀번호>']]);
 });
 
-test('결정 ③ chSsh · 엔진 — 코드를 함께 물은 첫 대화는 no-password(보내지 않음 · 시도 기록 0) · 둘째 대화의 코드는 판정 모름(거부로 적지 않음)', async () => {
+test('결정 ③ chSsh · 엔진 — 코드를 함께 물은 첫 대화는 more-auth(2단계 요구 · 보내지 않음 · 시도 기록 0 — 합칠 때 묶음 C 판) · 둘째 대화의 코드는 판정 모름(거부로 적지 않음)', async () => {
   const ch = createSshChannel();
   reset({ root: { mode: 'ki', ki: [['Password: ', 'Verification code: ']], pw: 'Real#1' } });
   let told = 0;
   const a = await ch.open(T(), 'root', 'Real#1', { onSecret: () => { told += 1; } });
-  assert.deepEqual([a.login, told], ['no-password', 0], '수정 전: reject(맞는 값이 거부된 값)');
+  assert.deepEqual([a.login, told], ['more-auth', 0], '수정 전: reject(맞는 값이 거부된 값)');
   const t1 = await runTarget(ch, T({ tries: [{ account: 'root', fp: 'fprootREAL01', value: 'Real#1' }], want: { root: true, login: true } }), 'precheck');
   assert.deepEqual([t1.state, t1.attempts], ['unreachable', []], '시도 기록 0(수정 전: root reject — 그 값을 다시 넣지 않았다)');
   reset({ root: { mode: 'ki', ki: [['Password: '], ['Verification code: ']], pw: 'Real#1' } });

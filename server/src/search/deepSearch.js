@@ -9,6 +9,7 @@ import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜
 import { VimSoapClient, runGuestScript, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(설정 계정은 GPU 게스트 설정 — 같은 함수 · 손으로 넣은 계정의 후보는 장부가 보지 않는다)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 // 13회차(사용자 결정 1 '심층 검색 · GPU 게스트 수집도 계정 장부에'): 같은 게스트 계정으로 로그온하는 도구라 포탈 전체 장부 · 정지 기록 · 대상 준비를 같이 쓴다
 import { createAcctRun, planAccounts, makeVcRelogin, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
@@ -247,6 +248,7 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
     // D5(계정 전체 끊김을 남길 vCenter)는 이 탐침이 실제로 로그인할 vCenter 만 — 위임 · 끔 · 점검중 · 미등록 vCenter 에는 기록을 남기지 않는다(OS 판별과 같다)
     planned: planAccounts([...byVc].filter(([id]) => { const x = cfgVcs.find((c) => c.id === id); return !!x && !directCollectSkipReason(x); }).flatMap(([vcenterId, vms]) => vms.map((v) => ({ vcenterId, v }))), (t) => credsOf(t.v)),
     regIds: cfgVcs.map((v) => v?.id).filter((x) => typeof x === 'string'),
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다
     hooks: {
       // 16회차(반증 R14-L4 · G): 끊김을 낸 거부가 이 탐침의 후보 밖 vCenter(다른 실행 · 도구의 거부)에서 났으면 그 id 를 싣지 않는다 — 후보는 라우트가 요청자의 쓰기 범위로
       //   거른 것이라 범위 계정 응답에 범위 밖 vCenter id 가 실렸다(재현 §S). 끊김 자체(이 탐침의 거부가 근거에 든 계정 끊김)는 kind 만 남긴다.
