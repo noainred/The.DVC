@@ -6,19 +6,20 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import { execFile } from 'node:child_process';
 import { LONG_MS } from './_keepAlive.js';
 
 const open = [];
 after(() => Promise.all(open.map((s) => new Promise((r) => { s.closeAllConnections(); s.close(r); }))));
 /** 응답에 그 연결의 클라이언트 쪽 포트를 적는 서버 — 같은 연결을 다시 썼는지 본다. */
-const serve = async ({ ms, holdMs = 0 } = {}) => {
-  const s = http.createServer((q, r) => { const body = String(q.socket.remotePort); if (holdMs) setTimeout(() => r.end(body), holdMs); else r.end(body); });
+const serve = async ({ ms } = {}) => {
+  const s = http.createServer((q, r) => { r.end(String(q.socket.remotePort)); });
   if (ms !== undefined) s.keepAliveTimeout = ms;
   await new Promise((r) => { s.listen(0, '127.0.0.1', r); }); open.push(s); return { s, url: `http://127.0.0.1:${s.address().port}/` };
 };
 const byFetch = (url) => fetch(url).then((r) => r.text());
 const byRequest = (url) => new Promise((ok, no) => { http.get(url, (r) => { let t = ''; r.on('data', (c) => { t += c; }); r.on('end', () => ok(t)); }).on('error', no); });
-const tick = (ms = 30) => new Promise((r) => { setTimeout(r, ms); });
 /** 이벤트 루프를 막는다 — 소스 전수 훑기 같은 긴 동기 시험의 흉내. 서버가 유휴 연결을 닫는 때(기본 5초 + 여유 1초)보다 길어야 한다. */
 const block = (ms) => { const t = Date.now(); while (Date.now() - t < ms); };
 
@@ -33,20 +34,35 @@ test('① 이벤트 루프가 6초 넘게 막힌 뒤에도 남아 있던 연결�
   assert.equal(shortFetch.reason?.cause?.code, 'ECONNRESET'); assert.equal(shortRequest.reason?.code, 'ECONNRESET');
 });
 
-test('② 열려 있는 동안만 올린다 — 응답 도중 close() · unref() 한 서버는 원래 값으로(연결이 늘린 시한만큼 남아 시험 프로세스를 붙잡지 않는다)', async () => {
-  const normal = http.createServer().keepAliveTimeout; assert.notEqual(normal, LONG_MS);
-  const x = await serve(); assert.equal(x.s.keepAliveTimeout, normal, '요청이 오기 전'); await byFetch(x.url); await tick(); assert.equal(x.s.keepAliveTimeout, LONG_MS);
-  const closing = await serve({ holdMs: 60 }); const p = byFetch(closing.url); await tick(); assert.equal(closing.s.keepAliveTimeout, LONG_MS, '응답 도중'); closing.s.close(); await p; await tick(); assert.equal(closing.s.keepAliveTimeout, normal, 'close');
-  const loose = await serve(); await byFetch(loose.url); loose.s.unref(); await byFetch(loose.url); await tick(); assert.equal(loose.s.keepAliveTimeout, normal, 'unref'); loose.s.ref();
+/** 응답이 끝난 뒤 그 연결의 서버 쪽 유휴 시한(ms)과 응답 머리말. act — 응답을 쓰기 직전에 서버에 하는 일. */
+const idleOf = async ({ ms, act = () => {}, rounds = 2, send = byHead } = {}) => {
+  let socket = null; let head = ''; const s = http.createServer((q, r) => { socket = q.socket; if ((rounds -= 1) === 0) act(s); r.end('ok'); }); if (ms !== undefined) s.keepAliveTimeout = ms;
+  await new Promise((r) => { s.listen(0, '127.0.0.1', r); }); open.push(s); const port = s.address().port; const agent = new http.Agent({ keepAlive: true });
+  while (rounds > 0) head = await send(port, agent);
+  await new Promise((r) => { setImmediate(r); }); const idle = socket.timeout ?? 0; agent.destroy(); return { idle, head, value: s.keepAliveTimeout };
+};
+const byHead = (port, agent) => new Promise((ok, no) => { http.get({ port, host: '127.0.0.1', agent }, (r) => { r.resume(); r.on('end', () => ok(r.headers['keep-alive'] || '')); }).on('error', no); });
+/** 본문을 100바이트라 하고 3바이트만 보낸다. */
+const byHalf = (port) => new Promise((ok, no) => { const c = net.connect(port, '127.0.0.1', () => c.write('POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 100\r\n\r\nabc')); c.once('data', (d) => ok(/^keep-alive: (.*)$/im.exec(String(d))?.[1].trim() || '')); c.on('error', no); after(() => c.destroy()); });
+
+test('② 서버 쪽 유휴 타이머만 길어진다 — 응답 머리말과 서버의 값은 그대로 · 닫히거나 unref 된 서버와 본문을 다 받지 못한 연결은 올리지 않는다', async () => {
+  const normal = http.createServer().keepAliveTimeout; const hint = `timeout=${normal / 1000}`; const long = (x) => x.idle >= LONG_MS; const short = (x) => x.idle >= normal && x.idle < normal + 5_000;
+  for (const rounds of [1, 2, 3]) { const x = await idleOf({ rounds }); assert.ok(long(x), `${rounds}번째 응답 뒤 ${x.idle}`); assert.deepEqual([x.head, x.value], [hint, normal], `${rounds}번째`); }
+  for (const [name, o] of [['close', { act: (s) => s.close() }], ['unref', { act: (s) => s.unref() }], ['본문 미완', { rounds: 1, send: byHalf }]]) { const x = await idleOf(o); assert.ok(short(x), `${name} — ${x.idle}`); assert.equal(x.value, normal, name); }
 });
 
-test('③ 시험이 스스로 정한 시한은 건드리지 않는다 — 짧은 값 · 끔(0) · 같은 긴 값(닫을 때도 그대로)', async () => {
-  for (const ms of [1, 0, 30_000, LONG_MS]) {
-    const x = await serve({ ms, holdMs: 40 }); const p = byFetch(x.url); await tick(15); assert.equal(x.s.keepAliveTimeout, ms); x.s.close(); await p; await tick(); assert.equal(x.s.keepAliveTimeout, ms, `${ms} — 닫은 뒤`);
-  }
+test('③ 시험이 스스로 정한 시한은 건드리지 않는다 — 짧은 값 · 끔(0) · 같은 긴 값', async () => {
+  for (const ms of [1, 0, 30_000, LONG_MS]) { const x = await idleOf({ ms, rounds: 1 }); assert.equal(x.value, ms); assert.ok(x.idle >= ms && x.idle < ms + 5_000, `${ms} — ${x.idle}`); }
 });
 
 test('④ 모든 시험 파일에 걸린다 — npm test 가 미리 불러오는 격리 파일이 이 보정을 부른다', () => {
   assert.match(fs.readFileSync(new URL('./_isolateConfig.js', import.meta.url), 'utf8'), /^import '\.\/_keepAlive\.js';/m);
   assert.match(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts.test, /--import \.\/test\/_isolateConfig\.js/);
+});
+
+test('⑤ 응답을 도중에 취소하고 서버를 닫은 시험의 프로세스가 곧 끝난다 — 클라이언트가 늘린 시한만큼 연결을 쥐고 있지 않는다', async () => {
+  const code = `const http = await import('node:http'); const s = http.createServer((q, r) => { r.end(q.url === '/big' ? Buffer.alloc(2_000_000) : 'ok'); }); await new Promise((r) => { s.listen(0, '127.0.0.1', r); });
+    const u = 'http://127.0.0.1:' + s.address().port; for (let i = 0; i < 2; i += 1) await (await fetch(u)).text(); const r = await fetch(u + '/big'); await r.body.cancel(); await new Promise((r2) => { setTimeout(r2, 50); }); s.close(); console.log('done');`;
+  const r = await new Promise((ok) => { execFile(process.execPath, ['--import', new URL('./_keepAlive.js', import.meta.url).href, '--input-type=module', '-e', code], { timeout: 60_000 }, (e, out) => ok({ e, out })); });
+  assert.deepEqual([r.e?.signal ?? null, r.out.trim()], [null, 'done'], '60초 안에 스스로 끝나지 않았다');   // 되돌리지 않던 판은 118초
 });

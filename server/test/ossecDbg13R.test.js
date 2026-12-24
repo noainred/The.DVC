@@ -56,6 +56,11 @@ const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** 빠른 양보 — 루프를 k 번 돌려 차례만 섞는다(무작위 겹침 시험 수천 회를 짧게 — 판정은 가짜 시계라 실제 시간과 무관). */
 const turns = (k) => new Promise((r) => { let n = Math.max(1, k | 0); const step = () => (n-- > 0 ? setImmediate(step) : r()); step(); });
+/**
+ * 게스트 명령의 상태를 묻는 간격(1초 — gpu/guestops.js runGuestScript)만 이 시험 동안 줄인다. 판정은 가짜 시계와 호출 수라 이 간격과 무관하다.
+ * 이 파일은 시한(npm test — 파일당 120초)에 가깝다: 시험 하나를 더하자 CI 에서 넘었다. 게스트 조사를 여러 번 돌리는 시험에는 이것을 쓴다(호출의 빠르기를 재는 M3 은 두지 않는다).
+ */
+const fastPoll = (t) => { const real = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => real(f, ms === 1000 ? 50 : ms, ...a); t.after(() => { globalThis.setTimeout = real; }); };
 const srv = http.createServer(async (req, res) => {
   const body = await readBody(req);
   const send = (code, xml) => { res.writeHead(code, { 'content-type': 'text/xml' }); res.end(xml); };
@@ -844,7 +849,8 @@ test('M1(실제 실행기 — 반증 real_selfconfirm) — 방금 통했던 VM �
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('M1(실제 게스트 조사 · OS 판별 — 반증 real_vcrotate) — 한 vCenter(법인)의 VM 암호만 바뀜: 그 vCenter 만 멈춤 · 다른 vCenter 의 주기 작업 · OS 판별은 그대로(반증: 계정 전체 끊김 → 0)', { timeout: 120_000 }, async () => {
+test('M1(실제 게스트 조사 · OS 판별 — 반증 real_vcrotate) — 한 vCenter(법인)의 VM 암호만 바뀜: 그 vCenter 만 멈춤 · 다른 vCenter 의 주기 작업 · OS 판별은 그대로(반증: 계정 전체 끊김 → 0)', { timeout: 120_000 }, async (t) => {
+  fastPoll(t);
   fresh();
   const vcs = ['kA', 'kB'];
   const vms = vcs.flatMap((vc, k) => Array.from({ length: 8 }, (_, i) => vmRow(vc, k * 100 + i + 1)));
@@ -874,7 +880,8 @@ test('M1(실제 게스트 조사 · OS 판별 — 반증 real_vcrotate) — 한 
   for (const j of jobs) GS.removeGuestScan(j.id);
 });
 
-test('M2(실제 게스트 조사 — 반증 real_unconf) — 통하던 공용 계정이 어디서도 거부 + 확인을 판정하지 못함: 31분 간격 주기 16번 3,1,0,… 합 4 · 기록에 표지(반증: 3,1,1,…,1 합 15)', { timeout: 300_000 }, async () => {
+test('M2(실제 게스트 조사 — 반증 real_unconf) — 통하던 공용 계정이 어디서도 거부 + 확인을 판정하지 못함: 31분 간격 주기 16번 3,1,0,… 합 4 · 기록에 표지(반증: 3,1,1,…,1 합 15)', { timeout: 300_000 }, async (t) => {
+  fastPoll(t);
   fresh();
   const vc = 'uS';
   const vms = Array.from({ length: 40 }, (_, i) => vmRow(vc, 300 + i + 1));
@@ -942,7 +949,8 @@ test('조정 ①(11R 결정 ② · L2 의 흔들림 — 제품 결함) — 같�
   }
 });
 
-test('정지 기록 파일을 못 읽는 동안 같은 작업 계정의 두 작업 — 서로를 기다리지 않고 조사한다 · 다른 표기의 작업이 통한 것도 그 작업의 표기로 알린다', { timeout: 120_000 }, async () => {
+test('정지 기록 파일을 못 읽는 동안 같은 작업 계정의 두 작업 — 서로를 기다리지 않고 조사한다 · 다른 표기의 작업이 통한 것도 그 작업의 표기로 알린다', { timeout: 120_000 }, async (t) => {
+  fastPoll(t);
   const F = GS.guestScanAuthGuard._fileForTest(); const vc = 'uJ1';
   const vms = Array.from({ length: 6 }, (_, i) => vmRow(vc, 870 + i, i < 3 ? {} : { guestOS: 'Microsoft Windows Server 2022 (64-bit)' }));
   const start = () => { fresh(); GS.guestScanAuthGuard._resetForTest(); fs.mkdirSync(F); world({ vcs: [vc], vms, gset: {} }); };
@@ -963,7 +971,8 @@ test('정지 기록 파일을 못 읽는 동안 같은 작업 계정의 두 작�
   const got = []; for (let m = 0; m < 3; m++) got.push(await at(80 + m * 2, b)); GS._setTargetRandomForTest(null); assert.deepEqual(got.slice(1), [6, 6], `B 의 조사 — ${got}`); end();
 });
 
-test('도는 중에 다른 vCenter 를 보게 고친 작업 — 앞 vCenter 의 늦은 거부가 작업 계정 정지로 남아 새 vCenter 의 첫 주기를 막지 않는다(재현: 약 30분 동안 게스트 로그온 0)', { timeout: 120_000 }, async () => {
+test('도는 중에 다른 vCenter 를 보게 고친 작업 — 앞 vCenter 의 늦은 거부가 작업 계정 정지로 남아 새 vCenter 의 첫 주기를 막지 않는다(재현: 약 30분 동안 게스트 로그온 0)', { timeout: 120_000 }, async (t) => {
+  fastPoll(t);
   fresh();
   const K = { guestUser: 'dom\\job9', guestPass: 'pw' };
   world({ vcs: ['mA', 'mB'], vms: ['mA', 'mB'].flatMap((vc, k) => Array.from({ length: 10 }, (_, i) => vmRow(vc, 900 + k * 100 + i))), gset: {} });
