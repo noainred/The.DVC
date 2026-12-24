@@ -17,7 +17,6 @@
 import { requireRole } from '../../auth/auth.js';
 import { memoJson } from './shared.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
-import { listCollectors } from '../../collector/registry.js';
 import { getIngestStats } from '../../central/ingestStats.js';
 import { pullStats } from '../../central/pullStats.js';
 import { rejectStats } from '../../central/ingestReject.js';
@@ -28,6 +27,7 @@ import { buildDataFlow, KINDS } from '../../dataflow/build.js';
 import { GROUP_LABEL } from '../../edgelog/spec.js';
 import { maskFlowInputsForDemoGuest } from '../../commmap/demoMask.js';
 import { DEMO_FLOW_PREDS, demoFlowKey } from './commMap.js';
+import { collectorsOrError, registryUnreadableIn, INSTRUMENT_TTL_MS, instrumentGen } from './flowShared.js';
 
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('데이터 흐름 지도는 전체 범위(vCenter 제한 없는) 계정만 조회할 수 있습니다 — 전 법인 엣지의 이름·주소·거부 사유가 들어갑니다.');
@@ -46,8 +46,7 @@ export function declaredRoutes() {
 
 /** 데이터 흐름 입력 — 3단 지도(v2.588)가 재사용한다. 왕복 0(인메모리 계측기 + 등록부 캐시). */
 export function gatherFlowInputs(sourceErrors) {
-  let collectors = [];
-  try { collectors = listCollectors(); } catch (e) { sourceErrors.push({ source: 'collectors', error: String(e?.message || e).slice(0, 160) }); }
+  const collectors = collectorsOrError(sourceErrors);
   const ingest = getIngestStats();
   return {
     now: Date.now(),
@@ -70,7 +69,8 @@ export function registerDataFlow(api) {
       const { inputs, masked } = demo ? maskFlowInputsForDemoGuest(inputs0, DEMO_FLOW_PREDS) : { inputs: inputs0, masked: null };
       const flow = buildDataFlow(inputs);
       // 엣지 주소는 origin 만(경로·쿼리에 토큰이 실릴 수 있다) — build 가 이미 origin 만 담는다.
-      return { ok: true, ...flow, ...(demo ? { demoMasked: masked } : {}), kinds: KINDS, innerGroupLabel: GROUP_LABEL, sourceErrors, generatedAt: Date.now() };
-    }, { extraKey: demoFlowKey(req) });
+      return { ok: true, ...flow, ...(demo ? { demoMasked: masked } : {}), kinds: KINDS, innerGroupLabel: GROUP_LABEL, sourceErrors,
+        registryUnreadable: registryUnreadableIn(sourceErrors), generatedAt: Date.now() };
+    }, { extraKey: demoFlowKey(req), ttlMs: INSTRUMENT_TTL_MS, genKey: instrumentGen() });
   });
 }

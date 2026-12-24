@@ -1,0 +1,102 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-24T02:40:00.000Z"
+ },
+ "title": "수집 흐름 관제 — 시안",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "수집 흐름 관제 — 1440(재생 중)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Fail.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "실패 연결을 비춘 순간(정지)",
+   "expand": "fill"
+  },
+  "Warm.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "중앙 재시작 3분 뒤 — 일부만 관측",
+   "expand": "fill"
+  },
+  "Stale.dc.html": {
+   "x": 0,
+   "y": 1020,
+   "w": 1440,
+   "h": 900,
+   "title": "조회 실패 — 직전 값 · 재생 멈춤",
+   "expand": "fill"
+  },
+  "NoData.dc.html": {
+   "x": 1520,
+   "y": 1020,
+   "w": 1440,
+   "h": 900,
+   "title": "시작 3시간 뒤에도 기록 없음",
+   "expand": "fill"
+  },
+  "WithRing.dc.html": {
+   "x": 3040,
+   "y": 1020,
+   "w": 1440,
+   "h": 900,
+   "title": "확장안 — 요청 표본 · 분당 요청 수를 더했을 때",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Many.dc.html": {
+   "x": 0,
+   "y": 2040,
+   "w": 1440,
+   "h": 900,
+   "title": "엣지 56곳 — 목록 두 열",
+   "expand": "fill"
+  },
+  "Narrow.dc.html": {
+   "x": 1520,
+   "y": 2040,
+   "w": 400,
+   "h": 2440,
+   "title": "좁은 화면 400",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Entry.dc.html": {
+   "x": 2000,
+   "y": 2040,
+   "w": 1440,
+   "h": 300,
+   "title": "들어가는 곳 — 데이터 흐름 지도 머리줄",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Fail.dc.html",
+  "Warm.dc.html",
+  "Stale.dc.html",
+  "NoData.dc.html",
+  "WithRing.dc.html",
+  "Many.dc.html",
+  "Narrow.dc.html",
+  "Entry.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

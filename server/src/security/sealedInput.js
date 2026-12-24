@@ -82,7 +82,9 @@ function importTextField(req, b) {
 }
 
 // 판정 + 응답 한 번(미들웨어 · 핸들러 공용). 거절해 응답했으면 true. 본문이 객체가 아니면(파싱 안 됨 · 다른 형식) 넘긴다.
-function rejectWith(req, res, skipSet) {
+// onReject — 거절을 따로 적을 곳(index.js 가 준다: 엣지 push 가 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못해 데이터 흐름 지도에 아무것도 남지 않았다 — v3.131.1).
+//   이 모듈은 라우터를 import 하지 않는다(의존 방향) · 기록이 던져도 응답은 나간다.
+function rejectWith(req, res, skipSet, onReject) {
   const b = req.body;
   if (!b || typeof b !== 'object') return false;
   const imp = importTextField(req, b);
@@ -91,6 +93,7 @@ function rejectWith(req, res, skipSet) {
   const field = imp || sealedInputPath(b, { acyclic: true });   // req.body = 파서 출력(JSON.parse · qs — 나무만 만든다 · 순환 없음): 경로 위 집합 비용을 내지 않는다(G2 반증 4회차 U-1)
   if (!field) return false;
   warnOnce(req, field);
+  if (onReject) { try { onReject(req, { status: 400, code: SEALED_INPUT_CODE, field }); } catch { /* 기록은 best-effort */ } }
   res.status(400).json({ ok: false, code: SEALED_INPUT_CODE, reason: SEALED_INPUT_REASON, error: SEALED_INPUT_REASON, field });
   return true;
 }
@@ -102,9 +105,10 @@ function rejectWith(req, res, skipSet) {
 export function rejectSealedInput(req, res) { return rejectWith(req, res, null); }
 
 /** 미들웨어(index.js 전역 배선). skip = 제외 경로(전체 경로 — 앱 단계 마운트 기준). */
-export function sealedInputGuard({ skip = SEALED_INPUT_SKIP } = {}) {
+export function sealedInputGuard({ skip = SEALED_INPUT_SKIP, onReject = null } = {}) {
   const skipSet = new Set(skip.map(normPath));
+  const cb = typeof onReject === 'function' ? onReject : null;
   return function sealedInputGuardMw(req, res, next) {
-    if (!rejectWith(req, res, skipSet)) next();
+    if (!rejectWith(req, res, skipSet, cb)) next();
   };
 }
