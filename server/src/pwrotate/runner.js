@@ -525,7 +525,7 @@ async function applyVerify(op, t, res, { re = false, run = null, lost = null } =
   //   4차 L3: 문구는 사유의 라벨(`classify.REASONS`) 하나다 — 대상 메모에 같은 글을 또 싣지 않는다(화면에 두 번 보였다). 덮기 전 사유는 `reason_prev` 에 두었다가
   //   그 사정이 풀린 검증(경유를 넣었다)에서 되돌린다(예전에는 빈 값이 됐다 — '엣지 회신 없음' 같은 원래 사유를 잃었다). 상태가 확정되면 그 사유가 이긴다. 상태는 건드리지 않는다.
   const waitCode = waitReasonOf(input, res);
-  const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON || r === UNASKED_REASON;
+  const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON || r === UNASKED_REASON || r === HASH_DIFFER_REASON;
   const row = db.get('SELECT state, reason, reason_prev FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
   if (row && waitCode && !state && (row.state === 'sent' || row.state === 'verify-pending')) {
     if (row.reason !== waitCode) db.run('UPDATE op_targets SET reason = ?, reason_prev = ? WHERE op_id = ? AND key = ?', waitCode, isWait(row.reason) ? (row.reason_prev ?? '') : (row.reason || ''), op.id, t.key);
@@ -534,17 +534,20 @@ async function applyVerify(op, t, res, { re = false, run = null, lost = null } =
   }
 }
 
+/** 23회차(반증 R23-L2): 해시 대조가 '다름'(변경 길 · 검증 길 같은 사유 — classify.REASONS). */
+export const HASH_DIFFER_REASON = 'su-unasked-hash-differ';
 /**
  * 검증 대기의 까닭(대상 행의 사유 칸 — 덮기 전 사유는 reason_prev). 순위 고정(시험 pwrotateNoPw19 P13): 경유 거부 > 장부 보류 > 묻지 않고 받아 줌.
  *  · 3차 T3: 경유 값이 거부된 적이 있어 **인증을 보내지 않고** 남은 계정 — via-rejected.
  *  · 17회차 P-1: 게스트 계정 장부가 막아 **로그인을 보내지 않고** 남은 계정 — acct-held(사정이 풀린 검증에서 원래 사유로 되돌린다 · 두 기다림 사유 사이를 오가도 reason_prev 는 처음 사유를 지킨다).
  *  · 서버가 비밀번호를 묻지 않고 받아 줘 확인하지 못한 계정(pw-unasked — chSsh.js · 19회차부터 su 도 — linux.js trySu): 까닭이 서버 설정(sshd · PAM)이라는 것을 사람이 본다.
- * @returns {''|'via-rejected'|'acct-held'|'pw-unasked'}
+ * @returns {''|'via-rejected'|'acct-held'|'su-unasked-hash-differ'|'pw-unasked'}
  */
 export function waitReasonOf(input, res) {
   const accounts = Array.isArray(res?.accounts) ? res.accounts : [];
   if (input?.viaRejected === true && accounts.some((a) => a?.state === 'verify-pending')) return VIA_REJECTED_REASON;
   if (accounts.some((a) => a?.login === 'held')) return HELD_REASON;
+  if (accounts.some((a) => a?.login === 'pw-unasked' && a?.hashDiffer === true)) return HASH_DIFFER_REASON;   // 23회차 R23-L2: 해시가 다름 — '모름' 보다 앞선다
   if (accounts.some((a) => a?.login === 'pw-unasked')) return UNASKED_REASON;
   return '';
 }

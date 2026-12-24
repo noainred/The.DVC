@@ -260,3 +260,20 @@ test('21회차 R21-L5(시험 공백 Y22 ~ Y24) — 실제 통로 셋(SSH open ·
   assert.equal(await guest.validate(tG, 'chan21', 'Old#1', o), 'held', '게스트 validate');
   assert.deepEqual([sshCalls, guestCalls], [0, 0], '보내지 않았다');
 });
+
+test('23회차 R23-L2 · L3(W7) — 검증 길의 해시 \'다름\' 도 표지로 남아 대상 사유가 su-unasked-hash-differ(모름보다 앞) · 엣지 정제가 표지와 사유를 지킨다', async () => {
+  const R = await import('../src/pwrotate/runner.js');
+  const { sanitizeResults } = await import('../src/pwrotate/sanitize.js');
+  const s = m3Session({ hash: 'reject' });
+  const v = await E.verifyTarget({ ...s.ch, open: async () => ({ login: 'ok', session: s.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
+  assert.deepEqual([v.state, v.accounts?.[0]?.login, v.accounts?.[0]?.hashDiffer], ['verify-pending', 'pw-unasked', true], `22회차 판: 표지 없음 — 다음 검증이 사유를 pw-unasked 로 덮었다 · ${JSON.stringify(v)}`);
+  assert.equal(R.waitReasonOf({}, v), 'su-unasked-hash-differ');
+  assert.equal(R.waitReasonOf({}, { accounts: [{ account: 'root', login: 'pw-unasked' }] }), 'pw-unasked', '모름은 그대로');
+  assert.ok(C.REASONS['su-unasked-hash-differ'], '사유 표에 있다(없으면 엣지 정제가 internal 로 바꾼다)');
+  const clean = sanitizeResults('verify', [{ key: 'k-m3', state: 'verify-pending', accounts: [{ account: 'root', login: 'pw-unasked', state: 'verify-pending', hashDiffer: true }], unsent: ['root'] }], ['k-m3']);
+  const got = clean instanceof Map ? clean.get('k-m3') : clean?.[0];
+  assert.equal(got?.accounts?.[0]?.hashDiffer, true, '엣지가 돈 검증도 표지가 실린다');
+  const cleanC = sanitizeResults('change', [{ key: 'k-m3', state: 'verify-pending', reason: 'su-unasked-hash-differ', attempts: [], accounts: [{ account: 'root', state: 'verify-pending', reason: 'su-unasked-hash-differ' }] }], ['k-m3']);
+  const gotC = cleanC instanceof Map ? cleanC.get('k-m3') : cleanC?.[0];
+  assert.equal(gotC?.reason, 'su-unasked-hash-differ', '변경 결과의 사유도 지킨다(internal 이 아니다)');
+});

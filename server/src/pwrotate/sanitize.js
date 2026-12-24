@@ -54,7 +54,7 @@ export function sanitizeResults(mode, results, keys, { local = false } = {}) {
     const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
-      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noOf(a) })) : [];
+      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noOf(a), ...(a.hashDiffer === true ? { hashDiffer: true } : {}) })) : [];   // 23회차 R23-L2: 해시 '다름' 표지(참일 때만)
       // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && VIA_LOGIN.includes(r.via.login) ? { account: r.via.account, login: r.via.login } : null;
       // 17회차 P-1: 장부가 막아 보내지 않은 열기의 갈래(아는 갈래 · 시각 수만 — 메모는 중앙이 고정 문구로 만든다)

@@ -291,7 +291,8 @@ export async function verifyTarget(ch, t, hooks = {}) {
     if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password', 'pw-unasked', 'held'].includes(r?.login)))) log.mark(x);   // pw-unasked — 비밀번호를 보내기 전에 들어갔다(보내지 않음)
     return r || { login: 'error' };
   };
-  let viaNo = 0; const judged = (account, l, loginNo) => { const login = gone() && l !== 'ok' ? 'timeout' : LOGIN.includes(l) ? l : 'error'; accounts.push({ account, login, state: verifyState(login), ...(login === 'ok' ? { loginNo } : {}) }); return login; };   // 시한에 끊긴 확인은 판정이 아니다 · ‘모름’ 은 error
+  const hashDiffer = new Set();   // 23회차(반증 R23-L2): su 가 묻지 않아 해시로 대조했더니 '다름' 인 계정 — 러너가 사유 su-unasked-hash-differ 로 남긴다('모름' 과 구별)
+  let viaNo = 0; const judged = (account, l, loginNo) => { const login = gone() && l !== 'ok' ? 'timeout' : LOGIN.includes(l) ? l : 'error'; accounts.push({ account, login, state: verifyState(login), ...(login === 'ok' ? { loginNo } : {}), ...(login === 'pw-unasked' && hashDiffer.has(account) ? { hashDiffer: true } : {}) }); return login; };   // 시한에 끊긴 확인은 판정이 아니다 · ‘모름’ 은 error
   const viaBlocked = t.viaRejected === true;   // 경유 값이 이 서버에서 이미 거부됐다(부르는 쪽 판정) — 경유가 필요한 계정에는 인증을 보내지 않는다
   let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다. 한 번 연 답(실패 포함)을 뒤 계정이 함께 쓴다 — 계정마다 다시 열지 않는다
   let viaProbe;     // 경유 세션의 점검 결과(셸 종류 · 승격) — nologin 계정을 만났을 때 한 번만 읽는다
@@ -339,7 +340,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
       // 19회차 PN-M1: su 가 묻지 않고 받아 줬다 — 그 값은 인증에 쓰이지 않았다(값 줄이 표준 입력에 그대로 남음 · linux.js trySu): '검증됨' 이 아니고(검증 대기 · pw-unasked) 보낸 것도 아니다.
       //   해시 대조로 내려가지 않는다(nologin 계정이 아니다 — su 가 받아 줬다).
       //   20회차(R20-M3 · 사용자 결정 '해시 대조로 확인'): 그 뒤 root 권한이 있으면 shadow 해시로 대조한다(보낸 것으로 적지 않는다 — PAM 에 값이 가지 않는다 · 판정 못 하면 pw-unasked 그대로).
-      if (login === 'pw-unasked') { log.unmark(v); if (!gone() && await nologinCheck(s, v, { anyShell: true }) === 'ok') login = 'ok'; }   // 21회차 R21-L2: '같음' 만 근거
+      if (login === 'pw-unasked') { log.unmark(v); if (!gone()) { const h = await nologinCheck(s, v, { anyShell: true }); if (h === 'ok') login = 'ok'; else if (h === 'reject') hashDiffer.add(v.account); } }   // 21회차 R21-L2: '같음' 만 근거 · 23회차 R23-L2: '다름' 은 표지로
       else if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
     } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
     return login;

@@ -396,10 +396,14 @@ test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코�
     ['Password for svc_token: ', true], ['Password for token_svc: ', true], ["root's password: ", true], ['Password for user-otp-bot: ', true],
     // 21회차 R21-L4
     ['Duo password: ', false], ['SMS password: ', false], ['2-factor password: ', false], ['secondfactor password: ', false], ['일회성 비밀번호: ', false], ['추가 인증 비밀번호: ', false],
-    ['Password for mfa.svc: ', true], ['Password for otp.admin: ', true], ['(svc.token) Password: ', true], ['Password for CORP\\otp: ', true], ['token.example.com password: ', true], ["verify's password: ", true], ['Enter OTP. Password: ', false],
+    ['Password for mfa.svc: ', true], ['Password for otp.admin: ', true], ['(svc.token) Password: ', true], ['Password for CORP\\otp: ', true], ['token.example.com password: ', true], ["verify's password: ", false], ['Enter OTP. Password: ', false],   // verify's — 23회차부터 답하지 않음(밑말이 코드 낱말 — 'otp's' 와 가르지 못함 · 보내지 않는 쪽)
     // 22회차 R22-M1(21회차 판: 앞 여섯을 비밀번호로 답함 — 코드 자리로 비밀번호) · R22-L1(21회차 판: 뒤 셋에 답하지 않음)
     ['Password/OTP: ', false], ['OTP/Password: ', false], ['Password (MFA/OTP): ', false], ['Passcode/Password: ', false], ['Password.OTP: ', false], ["Enter 'otp' password: ", false],
     ['RSA key password: ', true], ['Dynamic DNS password: ', true], ['임시 비밀번호: ', true], ['Password for root.admin@corp: ', true], ['Password for svc\\backup: ', true],
+    // 23회차 R23-L1(22회차 판: 앞 여섯을 비밀번호로 답함 — 이름이 올 자리가 아닌 토막을 이름으로 뺐다)
+    ['Password and otp.code: ', false], ['Password + mfa.code: ', false], ['Password + OTP(v2.0): ', false], ['Password + v2.OTP: ', false], ['Password and OTP\\PIN: ', false], ["otp's password: ", false],
+    ["admin's password: ", true], ["(svc.deploy's) password: ", true], ['Password for admin.: ', true], ['host.local OTP code password: ', false],
+    ['Enter password (svc.token): ', true], ['Password (mfa.svc): ', true], ["(otp)admin's password: ", false],   // 괄호 자리의 이름 · 소유격은 토막 맨 앞에서만
   ];
   const bad = rows.filter(([p, want]) => SX.isPasswordPrompt(p) !== want).map(([p]) => JSON.stringify(p.slice(0, 50)));
   assert.deepEqual(bad, []);

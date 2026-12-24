@@ -181,11 +181,27 @@ const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|o
 const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_-])${CODE_CORE}(?=$|[^a-z0-9_-])|코드|일회용|일회 ?용|일회성|1회 ?용|보안 ?카드|인증 ?번호|추가 ?인증|2 ?차|이차|2 ?단계`, 'i');
 const GLUED_CODE_RE = new RegExp(`(?:password|passwd)[_-]?${CODE_CORE}|${CODE_CORE}[_-]?(?:password|passwd)`, 'i');
 /** 이름 토막인가 — user@host · 점 · 역슬래시가 글자 사이에 든 것 · 소유격('s) — 비밀번호 낱말이 든 토막은 이름으로 보지 않는다. */
-const NAME_PIECE_RE = /@|[a-z0-9][.\\][a-z0-9]|^[\w.-]+'s\b/i;
+const NAME_PIECE_RE = /@|[a-z0-9][.\\][a-z0-9]/i;
+const POSSESSIVE_RE = /^\(?([\w.-]{1,64})'s\b/i;
+/*
+ * 23회차(반증 R23-L1 — 재현): 이름은 **이름이 올 자리**의 토막만 뺀다 — 맨 앞 토막 · 'for' 바로 뒤 · 괄호로 싸인 토막('@' 토막은 어디서든 이름).
+ *   22회차 판은 자리를 보지 않아 'Password and otp.code' · 'Password + OTP(v2.0)' · 'Password and OTP\\PIN' 같은 코드 프롬프트의 토막을 이름으로 빼 비밀번호로 답했다.
+ *   소유격은 밑말이 코드 낱말이 아닐 때만 이름이다("verify's" 는 이름일 수도 있지만 'otp's' 와 가르지 못한다 — 보내지 않는 쪽: 답하지 않음).
+ */
+const namePiece = (w, i, ws) => {
+  if (PW_PROMPT_RE.test(w)) return false;
+  if (w.includes('@')) return true;
+  const atName = i === 0 || /^for$/i.test(ws[i - 1] || '') || /^\(.*\)[:,]?$/.test(w);
+  if (!atName) return false;
+  if (NAME_PIECE_RE.test(w)) return true;
+  const m = POSSESSIVE_RE.exec(w);
+  return !!m && !CODE_WORD_RE.test(` ${m[1]} `);
+};
 export function isPasswordPrompt(text) {
   const s = String(text ?? '').slice(0, 200);
   if (!PW_PROMPT_RE.test(s)) return false;
-  const bare = s.split(/\s/).filter((w) => !(NAME_PIECE_RE.test(w) && !PW_PROMPT_RE.test(w))).join(' ');   // 이름 토막은 빼고 본다
+  const ws = s.split(/\s/);
+  const bare = ws.filter((w, i) => !namePiece(w, i, ws)).join(' ');   // 이름 자리의 이름 토막은 빼고 본다
   return !CODE_WORD_RE.test(bare) && !GLUED_CODE_RE.test(bare);
 }
 /*
