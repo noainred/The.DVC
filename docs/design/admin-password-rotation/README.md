@@ -700,6 +700,8 @@ AD 읽기 계정 비밀번호 저장은 키 확인(keyCheck)을 거치지 않는
   한 번 로그인(`loginOnce` — 연결 시험 · 거부 판정의 '다른 서버로 확인')과 온보딩 연결 시험은 kind `pw-unasked`(성공 아님 — outcome 은 noteMiss · 수정 전에는 확인 서버가 틀린 공통 비밀번호를 '통함' 으로 판정해 거부한 서버만 멈췄다) ·
   코어 읽기 · 설치된 키 읽기는 결과에 `pwUnproven: true` + 사용 기록 `pw-unasked` · bmstor · bmusage 폴러와 코어 읽기는 서버별 인증 정지를 풀지 않음 · 진단 스냅샷은 ok · loggedIn 거짓으로 기록.
   키 로그인과 비밀번호를 보낸 로그인에는 표지를 달지 않는다(키가 근거다).
+  **GPU 물리 서버(19회차 C 덧붙임 — 병합 담당이 찾음 · 시험 `ossecDbg19Phys`)**: 수집(`gpu/physicalPoller.js`)은 읽은 값을 싣되 그 로그인이 비밀번호를 보내지 않았으면(`sshPwSent` 거짓) 인증 정지(phys|)를 풀지 않는다 ·
+  접속 시험(`POST /admin/gpu-physical/test`)은 'ok:false · code `pw-unasked` · 글 `loginOnce.PW_UNASKED_REASON`'(수집 OK 가 아님 · 표본을 싣지 않음 · 정지를 풀지 않음 · 저장 · 입력 비밀번호 둘 다). 판정은 `loginMark.pwUnprovenLogin`.
 - **남긴 것**(다음 점검의 첫 후보): ① 한 번만 모드를 **쓰지 않는** SSH 호출부(ssh2 기본 처리기도 none 을 먼저 보낸다 · 비밀번호를 보냈는지 알 길이 없다 — 집중 모니터링 · 장비 수집기들)는 그대로 ·
   ② GPU 물리 서버 탐지 · 자동 등록(`gpu/sshCollect.js detectPhysicalGpu` — 한 번만 모드 · 알림 없음)은 묻지 않고 받아 준 로그인에서도 넣은 비밀번호를 저장한다(그 서버에는 비밀번호가 나가지 않아 잠금 위험은 없다 — 확인되지 않은 값이 등록부에 남는다) ·
   ③ 엣지가 돈 스토리지 수집 결과는 표지가 JSON 을 건너지 못해(WeakSet) 중앙의 서버별 정지 판정은 예전대로(엣지 자신의 일괄 문 · 정지는 표지를 본다) ·

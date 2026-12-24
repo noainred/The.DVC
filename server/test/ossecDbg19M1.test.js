@@ -334,6 +334,43 @@ test('장부 결정이 걸려 있으면(확인 중) 장부 밖 통함은 그 결
   assert.deepEqual([L.cut?.kind, L.cut?.hard, L.cut?.spent], ['unconfirmed', true, true], '다시 판정 못 함 → 수동 회복(그 결정 그대로)');
 });
 
+test('2단계 오류 둘(묶음 A 의 sshExec — 꼴은 sshSecondFactorError 그대로) — 첫 대화에서 코드를 물음은 more-auth(보내지 않음 · 한 번으로 세지 않음) · 둘째 대화부터는 보낸 뒤 판정 모름(error · 장부는 결과 모름 · 세지 않음) · 기존 값 찾기는 둘 다 다음 후보를 넣지 않는다', async () => {
+  const first = () => Object.assign(new Error('SSH 로그인에서 서버가 비밀번호와 함께 일회용 코드 · 토큰을 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 2단계 인증은 지원하지 않습니다)'), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
+  const later = () => Object.assign(new Error('SSH 로그인 중 서버가 비밀번호 다음에 일회용 코드 · 토큰을 물어 답하지 않고 끝냈습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다 · 2단계 인증은 지원하지 않습니다)'), { code: 'SSH_SECOND_FACTOR_UNSURE', sshSecondFactor: true, pwVerdictUnknown: true });
+  const partial = () => Object.assign(new Error('SSH 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)'), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
+  const mk = (mkErr, sends) => { const calls = []; return { calls, ch: createSshChannel({ _withSsh: async (creds) => { calls.push(creds.password); if (sends) creds.onPasswordSent?.(); throw mkErr(); } }) }; };
+  // 통로의 판정 — 수정 전: first 는 'no-password'(서버가 비밀번호 로그인을 받지 않음 — 틀린 사유)
+  assert.equal((await mk(first, false).ch.open(srv(120), 'root', 'X#1')).login, 'more-auth');
+  assert.equal((await mk(partial, true).ch.open(srv(120), 'root', 'X#1')).login, 'more-auth', '부분 성공은 예전 그대로');
+  assert.equal((await mk(later, true).ch.open(srv(120), 'root', 'X#1')).login, 'error', '보낸 뒤 판정 모름 — more-auth 가 아니다(러너가 보낸 more-auth 를 맞은 값으로 읽는다)');
+  assert.equal(await mk(first, false).ch.validate(srv(120), 'root', 'X#1'), 'more-auth');
+  assert.equal(await mk(later, true).ch.validate(srv(120), 'root', 'X#1'), 'error');
+  // 판정은 표지(pwVerdictUnknown)로 — 글에 기대지 않는다(끊김 낱말이 든 글이어도 '닿지 못함' 이 아니다 · 보낸 뒤다)
+  const laterClosed = () => Object.assign(later(), { message: 'SSH 로그인 중 코드를 물은 뒤 연결이 끊겼습니다' });
+  assert.equal((await mk(laterClosed, true).ch.open(srv(120), 'root', 'X#1')).login, 'error');
+  // 장부(굳은 끊김 · 식힘 지남): first 는 보내지 않음 — 한 번을 쓰지 않는다 · later 는 결과 모름 — 그 실행은 한 번을 쓰고 식힘 · 둘 다 계정 셈은 그대로
+  for (const [name, mkErr, sends, spent] of [['first', first, false, false], ['later', later, true, true]]) {
+    ACCT._resetAcctMemoryForTest();
+    const cr = { username: 'root', password: 'X#1' };
+    const L = await cutHard(cr, 31 * MIN);
+    const c0 = L.consec; const at0 = L.cut.at;
+    const a = mk(mkErr, sends);
+    await a.ch.open(srv(121), 'root', 'X#1', { pass: `op2f|${name}` });
+    assert.deepEqual([L.consec, L.cut.at, L.out?.spent.has(`op2f|${name}`) ?? false, L.out?.fly ?? null], [c0, at0, spent, null], name);
+    const again = await a.ch.open(srv(122), 'root', 'X#1', { pass: `op2f|${name}` });
+    assert.equal(again.login === 'held', spent, `${name} — 같은 실행의 다음 서버`);
+  }
+  // 엔진의 기존 값 찾기 — 둘 다 그 계정의 다음 후보를 넣지 않는다(비밀번호를 더 보내지 않음)
+  ACCT._resetAcctMemoryForTest();
+  for (const [mkErr, sends, want] of [[first, false, ['unreachable', 'more-auth']], [later, true, ['unreachable', 'network']]]) {
+    const a = mk(mkErr, sends);
+    const r = await runTarget(a.ch, { key: 'bm:s130', host: '192.0.2.130', port: 22, family: 'linux', tries: [{ account: 'root', value: 'A#1', fp: 'fpa1111111' }, { account: 'root', value: 'B#2', fp: 'fpb2222222' }] }, 'precheck', {});
+    assert.deepEqual([r.state, r.reason], want, JSON.stringify(r));
+    assert.equal(a.calls.length, 1, '다음 후보를 보내지 않았다');
+    assert.deepEqual(r.attempts, [], '거부로 적지 않는다(시도 기록 없음)');
+  }
+});
+
 /* ══════════════════ 게스트 통로 ══════════════════ */
 
 test('게스트 통로 — 같은 규칙(식힘 뒤 실행마다 한 번 · 보낸 뒤 확인은 막지 않음) · 그 vCenter 만 멈춤은 그대로 막되 보낸 뒤 확인은 막지 않는다 · 결과에 값이 없다', async () => {

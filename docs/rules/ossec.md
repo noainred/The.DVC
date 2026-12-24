@@ -471,6 +471,24 @@
 - 재현 고정: §P2 OS 판별이 거부를 냄 — 수정 전 `{"cut":"confirmed","hard":true,"confirmTo":["Y"],"diskX":"account","osFound":0}` → 수정 뒤 `{"cut":null,"confirmTo":["X"],"diskX":null,"osFound":3}`(GPU 폴 대조는 전후 같음).
 - 남는 한계(결함 아님 — 반증 그대로): 저장 계정은 그대로이고 VM 비밀번호만 바뀐 경우는 '저장 계정이 틀렸다' 와 구별할 근거가 없다.
 
+### C-3 — 덧붙임: GPU 물리 서버의 인증 정지가 비밀번호 확인 없이 풀리던 두 길(병합 담당이 찾음 — 시험 `ossecDbg19Phys`)
+- 수집(`gpu/physicalPoller.js pollPhysicalOnce` — 주기 · 지금 수집): 통하면 비밀번호를 보냈는지 보지 않고 phys| 정지를 풀었다 → 그 로그인의 `sshPwSent`(sshCollect — 그 IP 의 짝)가 거짓이면
+  읽은 값은 싣되 정지를 풀지 않는다(판정 `sshaccess/loginMark.js pwUnprovenLogin` — pwrotate · sshaccess · GPU 게스트와 같은 코어).
+- 접속 시험(`POST /admin/gpu-physical/test`): 저장 계정으로 읽기가 되면 '수집 OK' + 정지 풂이었다 → 로그인이 됐는데 비밀번호를 보내지 않았으면 `ok:false` · `code:'pw-unasked'` · `login:false` · `read:false` ·
+  글 `sshaccess/loginOnce.js PW_UNASKED_REASON`(가져다 씀 — 복제 없음) · 표본 없음 · 시험 기록(trace)은 그대로 · 정지를 풀지 않음(입력 비밀번호 시험도 같은 답). 화면(`PhysicalGpuManager.jsx`)은 고치지 않았다 — 지금 화면이 `read` 거짓 + `error` 를 '❌ 글' 로 그린다.
+- 재현(실제 ssh2 서버 — 이 기계의 루프백이 아닌 IPv4 · 키 `_sshKeyFixtures.js`): 수정 전 none · 질문 없는 k-i 수락에서 지금 수집이 정지를 풂 · 접속 시험 `{ok:true, read:true, authStopCleared:true}` → 수정 뒤 정지 그대로 · `pw-unasked`.
+  대조(비밀번호로 통함 — 정지 풂 · 수집 OK · 비밀번호 거부 · 닿지 못함은 예전 그대로). 변이 9 중 9 잡힘.
+- 남긴 것: 자동 등록 · 대역 일괄 등록(`detectPhysicalGpu` — 알림 없음)은 묻지 않고 받아 준 로그인에서도 넣은 비밀번호를 저장한다(설계 README 'pwrotate SSH — 비밀번호 확인 없는 로그인' 의 남긴 것 ② 그대로 — 이번 범위 밖).
+
+### C-4 — 묶음 A 의 부탁: pwrotate `chSsh` 가 sshExec 의 2단계 오류 둘을 가른다(시험 `ossecDbg19M1` '2단계 오류 둘')
+- 첫 대화가 비밀번호와 함께 코드를 물어 끝냄(`code:'SSH_SECOND_FACTOR'` · partialAuth 없음 · 보내지 않음): 'no-password'(틀린 사유) → 'more-auth'(그 계정의 다음 후보를 보내지 않음 · 장부 none).
+- 둘째 대화부터 코드를 물어 끝냄(`code:'SSH_SECOND_FACTOR_UNSURE'` · `pwVerdictUnknown` · 보냄): 표지로 'error'(보낸 뒤 판정 모름 — 기존 값 찾기 멈춤 · 검증 대기 · 재검증 unproven · 장부 sent).
+  'more-auth' 로 두지 않는다 — 러너(`settleReverifySent`)가 보낸 more-auth 를 '맞은 값' 으로 읽어 주기 재검증이 다시 보낸다(틀린 값이면 PAM 실패가 주기마다).
+- 남긴 것: ② 의 사유 글이 '접속 실패' 다 — 새 로그인 갈래(분류 · 엔진 — 묶음 A 파일)가 있어야 바른 글을 낸다 · ① 의 more-auth 글('비밀번호는 맞지만')도 값 판정 없이 말하게 고칠 것(메인 · A 에 부탁).
+
+### 병합(19회차 C 묶음 끝) — 개발 브랜치 머리 `cea044f9e`(main v3.131.2 병합)
+- 충돌은 `docs/ARCHITECTURE.md`(생성 절) 하나 — 받는 쪽을 받고 다시 만듦. 자동 병합된 `ossec/runner.js` · `inventory/osScanner.js` · `search/deepSearch.js` 는 main 의 `clearAuthStop(id, { dev })` 와 이 묶음의 `credsOf` 가 함께 들어감.
+
 ### 결정 밖 판단(19회차 C)
 1. 장부 밖 통함은 끊김 · 메모리 식힘만 푼다(D · 계정 셈 · 근거는 잇는다) — 깨끗한 통함처럼 다 지우면 물리 서버에서 통하는 값으로 VM 들이 다시 4 씩 거부할 수 있었다. 대가: 끊김이 풀린 뒤 도구의 첫 거부는 바로 다시 끊김(통하던 계정이면 확인 1 ~ 2 포함).
 2. 같은 키의 다른 대상은 날아가는 한 번의 결과를 기다린다(바로 held 로 돌려주면 그 한 번이 통해도 같은 실행의 나머지가 '닿지 못함' 으로 남았다).
@@ -485,4 +503,4 @@
 - `server/src/ossec/CLAUDE.md` 의 '장부 밖은 `acctBlockOf`' 줄은 크기 상한(15,000B) 때문에 고치지 않았다(이 절이 정본).
 - 변이 생존 2(동치에 가까움 · 방어 줄 — 아래 시험 줄).
 - 실기 24(실제 pwrotate 회차에서 굳은 끊김이 후보 값에 걸리는 빈도와 운영 차례)는 그대로.
-- 시험 `ossecDbg19M1` 12 · `ossecDbg19M2` 5 · 변이 42 중 잡힘 40(첫 판 37 → 시험 보강 3) · 생존 2(C15 끊김 없을 때의 통함 처리 — 끊김 없이 메모리 식힘이 남는 길이 없음 · C29 SSH 열기의 남은 길 알림 — 도달하는 예외 길 없음).
+- 시험 `ossecDbg19M1` 12 · `ossecDbg19M2` 5 · `ossecDbg19Phys` 3 · 변이 42 중 잡힘 40(첫 판 37 → 시험 보강 3) + 덧붙임 9 중 9 · 2단계 분류 4 중 4 · 생존 2(C15 끊김 없을 때의 통함 처리 — 끊김 없이 메모리 식힘이 남는 길이 없음 · C29 SSH 열기의 남은 길 알림 — 도달하는 예외 길 없음).

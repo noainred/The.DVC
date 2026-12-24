@@ -5,6 +5,8 @@ import { loadMetricsSettings, saveMetricsSettings, METRICS_LIMITS, metricsSettin
 import { forceGpuUtilCollect, clearGpuUtilForce } from '../../vcenter/soapClient.js';
 import { metricsSamplerStatus, rescheduleMetricsSampler } from '../../metrics/sampler.js';
 import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, resolveVmCreds, resolveCollectMethod, gpuGuestSettingsLoadError } from '../../gpu/settings.js';
+import { pwUnprovenLogin } from '../../sshaccess/loginMark.js';   // 19회차 C(덧붙임): 물리 서버 접속 시험 — 비밀번호를 보내지 않은 로그인은 연결 성공이 아니다(판정 코어 하나)
+import { PW_UNASKED_REASON } from '../../sshaccess/loginOnce.js';   // 〃 글(한 번 로그인의 연결 시험과 같은 글 — 복제하지 않는다)
 import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT, SSH_PENDING_TEXT } from '../../gpu/poller.js';
 import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
@@ -460,6 +462,9 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
   const seed = b.revealCreds ? [{ t: Date.now(), msg: `🔓 자격증명: id=${username} · pw=${maskPw(password)} · 포트=${port}` }] : [];
   try {
     const r = await testVmGuestSsh({ ipAddresses: [host] }, { username, password }, { timeoutMs: st.timeoutMs, port, trace: seed });
+    // 19회차 C(덧붙임 — 병합 담당이 찾음): 서버가 비밀번호를 묻지 않고 받아 준 로그인(none 수락 · 질문 없는 keyboard-interactive)은 '연결 성공' 이 아니다 —
+    //   그 비밀번호(저장 · 입력)가 맞는지 확인하지 못했다. 예전에는 '수집 OK' 로 답하고 저장 계정이면 인증 정지를 풀었다. 읽은 표본은 싣지 않고 시험 기록(trace)만 그대로.
+    if (r?.login && pwUnprovenLogin({ sent: r.pwSent === true })) return res.json({ ok: false, code: 'pw-unasked', host, port, login: false, read: false, pwUnasked: true, error: PW_UNASKED_REASON, trace: r.trace || seed });
     // v2.590(감사 F2): 저장된 자격증명(비밀번호 미입력)으로 성공했으면 그 서버의 인증 실패 정지를 푼다 — 원격에서
     //   잠금만 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동 재개되지 않는다.
     const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`, { dev: { id: `phys|${b.id}`, host, port, username, password } }));
