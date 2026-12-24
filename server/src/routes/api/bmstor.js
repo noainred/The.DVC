@@ -6,6 +6,7 @@ import { logAudit } from '../../audit.js';
 import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, bmServerRoomIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, registryFileFailure, MAX_BM_SERVERS, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
 import { registryMark } from '../settingsUnreadMark.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록은 '등록 없음' 이 아니다
 import { KeyvaultError } from '../../keyvault/own.js';
+import { accessOf, splitUse } from '../../bmusage/onboard/refs.js';
 import { getBmLatest, bmCollectNow, bmPollerStatus } from '../../bmstor/poller.js';
 import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js'; // v2.720(감사 R1-03) · 보안 잔여 11-27 L7(데모 판본)
 import { aggregate } from '../../bmstor/agg.js';
@@ -103,7 +104,7 @@ const splitOtherOf = async () => {
   return (s, accId, osAuth = s?.osAuth) => !!s?.split && REFS.splitOfOther(s, KS.accountById(accId)) && !PL.effectiveKeyOf({ key: '', cred: accId, osAuth: osAuth === 'password' ? 'password' : '' }, { keyById: KS.keyById, accountById: KS.accountById });
 };
 const SPLIT_OTHER = '이 서버에는 다른 공통 계정에 묶인 이 서버만의 비밀번호가 있습니다 — 고른 공통 계정의 비밀번호로는 붙지 못할 수 있습니다. 서버의 비밀번호를 고른 계정의 것으로 맞춘 것이 아니면 원래 공통 계정으로 되돌리세요.';
-const splitUsedOf = async () => { const { splitUse } = await import('../../bmusage/onboard/refs.js'); return (s) => !!s?.split && splitUse(s) === 'used'; };
+const usesSplit = (s) => !!s?.split && splitUse(s) === 'used';
 /** 본인 OTP 로 확인해야 하는데 코드를 보내지 않았는가 — 검증을 부르지 않는다(빈 코드도 실패로 세어 다섯 번이면 잠겼다 — 재현). 화면은 needOtp 를 받으면 칸을 연다. 인증이 꺼진 설치 · OTP 를 등록하지 않은 소유자는 reauth 가 판정한다. */
 const otpAsked = (req) => config.auth.enabled && !!getUser(req.user?.username || '')?.totpEnabled;
 const otpBlank = (req) => otpAsked(req) && !String(req.body?.otp ?? '').trim();
@@ -176,11 +177,12 @@ export function registerBmStorage(api) {
     // v2.743 AUTHZ-01: 관리 주소·SSH 계정은 관리자 상세(데모 계정 제외)에게만 — 형제 스토리지·SAN 목록과 같은 maskDeviceAddress.
     //   오류 문구 속 주소도 같은 목록으로 가린다(v2.599 '형제 경로가 우회로' 규약). 가린 사실은 addressHidden.
     const full = isAdminReq(req);
+    const access = new Map(listBmServersRaw().map((s) => [String(s.id), accessOf(s, 'bm-storage')]));   // 지금 붙을 수 있는가 — 구분 전체 계정까지 본 판정(계정 이름은 관리자 상세에게만)
     const hosts = full ? [] : servers.map((x) => x?.host).filter(Boolean);
     const rows = full ? perServer : perServer.map((r) => ({ ...maskDeviceAddress(r), error: r.error ? scrubHosts(r.error, hosts) : r.error }));
     res.json({
       ok: true, total, groups, servers: rows,
-      config: full ? servers : servers.map(maskDeviceAddress), // 편집 폼용 원본(마운트 목록 포함, 비밀번호는 hasPassword 만)
+      config: (full ? servers : servers.map(maskDeviceAddress)).map((s) => { const a = access.get(String(s.id)); return a ? { ...s, access: full ? a : { code: a.code, source: a.source } } : s; }), // 편집 폼용 원본(마운트 목록 포함, 비밀번호는 hasPassword 만)
       ...(full ? {} : { addressHidden: true }),
       settings: getBmSettings(), status: bmPollerStatus(),
       keyvault: bmVaultOn(),   // 화면: 비밀번호를 넣는 저장에 OTP 칸을 열고 ‘비밀번호 포함’ 내려받기를 감춘다
@@ -687,7 +689,7 @@ export function registerBmStorage(api) {
       if (withPw && bmVaultOn()) return res.status(409).json({ ok: false, code: 'keyvault-no-export', reason: '비밀번호는 키볼트에 있고 다시 꺼내지 않습니다 — 비밀번호 칸 없이 내려받으세요.' });
       const list = withPw ? listBmServersRaw() : listBmServers();
       // 비밀번호 포함 파일(평문 포탈) — 이 서버만의 비밀번호는 싣지 않는다. 말하지 않으면 이 파일로 옮긴 포탈에서 그 서버들이 옛 비밀번호로 접속한다.
-      const own = withPw ? list.filter(await splitUsedOf()).length : 0;
+      const own = withPw ? list.filter(usesSplit).length : 0;
       const csv = bmServersToCsv(list, { includeSecrets: withPw, notes: own ? [`이 서버만의 비밀번호로 접속하는 서버 ${own}대 — 그 비밀번호는 이 파일에 없습니다(password 칸은 접속에 쓰지 않는 서버 칸의 값입니다). 이 파일로 다른 포탈에 등록하면 수집을 켜기 전에 그 비밀번호를 서버 편집 창에서 넣으세요(값은 비밀번호 일괄 변경의 원장에서 봅니다).`] : [] });
       logAudit({ user: req.user?.username, action: withPw ? '베어메탈 스토리지 CSV 내보내기(비밀번호 포함)' : '베어메탈 스토리지 CSV 내보내기', detail: `${list.length}대${own ? ` · 이 서버만의 비밀번호 ${own}대는 뺌` : ''}`, ip: req.ip || '' });
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -744,7 +746,7 @@ export function registerBmStorage(api) {
       }
     }
     // 이 서버만의 비밀번호로 접속하는 서버의 비밀번호 행 — 파일의 값은 서버 칸에만 남는다(계정 이름이 그 비밀번호의 로그인과 같아도). 대수를 미리보기와 결과에 말한다.
-    const usesSplit = await splitUsedOf(); const byId = new Map(all.map((s) => [String(s.id), s]));
+    const byId = new Map(all.map((s) => [String(s.id), s]));
     const keepsSplit = (id) => { const s = byId.get(String(id)); return !!s?.split && s.credRef === s.split.acct && usesSplit(s); };   // 물려받는 서버(자기 지정이 없음)에 넣은 비밀번호는 서버 자신의 것으로 쓰인다 — 여기에 들지 않는다
     // 지금 위 단계에서 물려받는 서버(자기 비밀번호가 있으면 이미 물려받지 않는다) — 저장하기 전 상태로 가른다
     const inheriting = new Set(listBmServersRaw().filter((s) => inheritActive(s) && !hasOwnCred(s)).map((s) => String(s.id)));
@@ -780,7 +782,7 @@ export function registerBmStorage(api) {
       if (row._hasPassword) input.password = row.password; // 비우면 기존 유지(saveBmServer 규칙)
       if (stopped) { failed.push({ line: row._line, host: row.host, reason: stopped }); continue; }
       let r;
-      try { r = saveBmServer(input); } catch (e) {
+      try { r = saveBmServer(input, { src: 'import' }); } catch (e) {
         const f = vaultFailure(e); if (!f) throw e; r = f.body;
         if (r.code === 'registry-write-failed') stopped = '앞 행에서 서버 등록부 파일을 쓰지 못해 저장하지 않았습니다.';   // 같은 까닭으로 남은 행을 하나씩 다시 써 보지 않는다
       }

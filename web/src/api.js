@@ -347,6 +347,7 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
 /** 변경 요청 시한 — opts.timeoutMs 가 있으면 그 값(서버가 더 오래 기다리는 호출 — 예: Bareos 엣지 대행 작업), 없으면 기본. */
 const mutTimeout = (opts) => (opts?.timeoutMs > 0 ? opts.timeoutMs : MUT_TIMEOUT_MS);
 
+/** opts.signal — 부르는 쪽이 끊을 수 있게(시한과 함께 듣는다). 끊은 것은 AbortError 로 던진다. 서버는 이미 받은 요청을 끝까지 할 수 있으니 저장하는 요청을 끊는 데 쓰지 말 것. */
 export async function postJson(path, body = {}, opts = {}) {
   const perfId = startReq(path, 'POST');
   const sent = {};
@@ -355,7 +356,7 @@ export async function postJson(path, body = {}, opts = {}) {
       method: 'POST',
       headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' }), sent),
       body: JSON.stringify(body),
-      signal: timeoutSignal(mutTimeout(opts)),
+      signal: withTimeout(opts?.signal, mutTimeout(opts)),
     });
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
     const data = await res.json().catch(() => ({}));

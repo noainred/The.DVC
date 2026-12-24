@@ -53,6 +53,10 @@ const _inFlight = new Map();
  * 정지 id 는 장비 id — 엣지는 자기 몫 장비·자기 정지 파일을 쓰므로 법인 사이에 충돌하지 않는다.
  */
 export const sanAuthGuard = createAuthGuard({ file: 'sanswitch-auth-stops.json' });
+/** 이 결과를 낸 접속처 · 계정 · 비밀번호가 지금 등록부의 것인가 — 못 읽으면 모르므로 아니다. */
+function isCurrentDevice(d) { if (registryLoadError()) return false; const r = getDeviceWithSecret(d.id); return !!r && String(r.host ?? '') === String(d.host ?? '') && String(r.username ?? '') === String(d.username ?? '') && r.password === d.password; }
+/** 로그인 **결과**를 정지 기록에 적을 때 넘기는 대상 — 옛 값으로 시작한 주기가 늦게 끝나 새 값의 정지를 풀거나 덮지 않게(util/authGuard.js notMine · 재현). */
+export const sanResultDev = (d) => ({ ...d, isCurrent: () => isCurrentDevice(d) });
 /** v2.935(C-② 반증 L-11): 이 장비를 지금 수집 중인가 — 플로우 작업이 같은 스위치에 세션을 겹치지 않게 기다리는 데 쓴다. */
 export const isDeviceCollecting = (id) => _inFlight.has(String(id));
 
@@ -174,11 +178,11 @@ async function collectOne(dev, { periodic = false } = {}) {
     attachRateReason(snap, full.id || dev.id, startedAt);
     // v2.590: 자격증명 거부면 주기 수집을 멈추고 그 사실을 스냅샷에 싣는다(조용히 멈추지 않는다).
     if (authErr) {
-      const rec = sanAuthGuard.markAuthStopped(full.id || dev.id, full, snap.error);
+      const rec = sanAuthGuard.markAuthStopped(full.id || dev.id, sanResultDev(full), snap.error);
       withAuthStopExtra(snap, full, rec);
       console.warn(`[sanswitch] ${dev.name || dev.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
     } else if (snap.ok) {
-      sanAuthGuard.clearAuthStop(full.id || dev.id);
+      sanAuthGuard.clearAuthStop(full.id || dev.id, { dev: sanResultDev(full) });
     }
     putSnapshot(snap);
     // 작업 로그(v2.516) — 성공/실패 모두 1건. 출처는 이 노드 성격: 중앙(centralUrl 없음)이면

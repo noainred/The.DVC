@@ -149,7 +149,7 @@ test('② 계층 해석 — 승인 전 물려받지 않음 · OS 단계가 이�
   assert.deepEqual(REFS.effectiveAccountOf(w1), { source: 'none', pending: true, level: 'windows', accountId: ad.id });
   assert.equal(REFS.resolveOsAuth(w1, { feature: 'bm-usage' }).authKind, 'none');
   // 점검 2회차 X-1: 승인 전 주소만 등록 서버도 폴러가 root + 빈 비밀번호로 붙지 않게 막는다(예전에는 그대로 — bm-storage 가 붙었다 · 재현)
-  assert.equal(REFS.withResolvedAuth([w1], { feature: 'bm-usage' })[0].authErrorCode, 'not-configured');
+  assert.equal(REFS.withResolvedAuth([w1], { feature: 'bm-usage' })[0].authErrorCode, 'inherit-pending');   // 키볼트 단계 2: 걸린 계정이 있고 승인만 없는 것은 ‘계정 없음’ 과 가른다
   // 승인(등록부 — 서비스만 부른다) → OS 단계(windows) · 로그인 이름 · 비밀번호
   for (const s of [w1, l1, n1]) assert.equal(BM.setBmServerInherit(s.id, { on: true, expectAddr: addrOf(s), by: 'own' }).ok, true);
   const rw = REFS.resolveOsAuth(byName('w1'), { feature: 'bm-usage' });
@@ -369,7 +369,7 @@ test('⑧ 스윕 — 승인 · 계정 바꾸기 · 지정 쓰기는 sshaccess/se
   const callers = (re) => files.filter((f) => re.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(SRC, f)).sort();
   assert.deepEqual(callers(/\bsetBmServerInherit\(/), ['bmstor/registry.js', 'sshaccess/service.js']);
   assert.deepEqual(callers(/\bsetBmServerCredRef\(/), ['bmstor/registry.js', 'sshaccess/service.js']);
-  assert.deepEqual(callers(/\bsetAssign\(/), ['sshaccess/service.js', 'sshaccess/state.js']);
+  assert.deepEqual(callers(/\bsetAssign\(/), ['keyvault/groupOps.js', 'sshaccess/service.js', 'sshaccess/state.js'], '키볼트의 묶음 계정(groupOps)은 자기 판정(걸리는 서버 · 한 대 먼저 확인)을 거친 뒤에만 지정을 쓴다');
   assert.deepEqual(callers(/ignoreAccountStop: true/), ['pwrotate/splitShared.js', 'sshaccess/accountTrust.js', 'sshaccess/service.js'], '계정 정지를 넘는 해석은 ‘한 대로 다시 확인’ 과, 접속하지 않고 어느 비밀번호로 붙는지만 보는 판정(나누기 · 거부 기록이 아직 듣는가 — 정지는 따로 본다)뿐이다');
   assert.deepEqual(callers(/ignoreRefused: true/), ['bmusage/onboard/connTest.js', 'sshaccess/accountTrust.js', 'sshaccess/loginOnce.js', 'sshaccess/service.js'], '이 서버가 거부한 공통 비밀번호를 다시 보내는 해석은 사람이 누른 접속(연결 시험 · 한 대 확인)뿐이다(accountTrust 는 보내지 않고 보기만 한다)');
   const routes = fs.readFileSync(path.join(SRC, 'routes/api/sshAccess.js'), 'utf8');
@@ -377,9 +377,9 @@ test('⑧ 스윕 — 승인 · 계정 바꾸기 · 지정 쓰기는 sshaccess/se
   for (const p of ['/assign', '/servers/inherit', '/servers/:id/account', '/servers/:id/shared-password', '/servers/os', '/accounts/:id/verify', '/accounts/:id/stop']) {
     const line = routes.split('\n').find((l) => l.includes(`'/settings/ssh-access${p}'`));
     // ownerWrite 그대로이거나, 판정 거절을 OTP 앞에 두는 꼴(반증 F9 — adminOnly → 소유자 → judgeFirst(dryRun) → reauth 마지막)
-    assert.ok(line && (/\.\.\.ownerWrite/.test(line) || /adminOnly, requireSettingsOwner, judgeFirst\(.*\), reauth, async/.test(line)), `${p} 는 소유자 + OTP`);
+    assert.ok(line && (/\.\.\.ownerWrite/.test(line) || /adminOnly, requireSettingsOwner, untrap, judgeFirst\(.*\), reauth, async/.test(line)), `${p} 는 소유자 + OTP`);
   }
-  assert.match(routes, /'\/settings\/ssh-access\/accounts', adminOnly, requireSettingsOwner, (?:textFields\([^)]*\), )?pwVaultFirst,\s*judgeFirst\([\s\S]{0,400}?dryRun: true[\s\S]{0,40}?\), reauth,/);
+  assert.match(routes, /'\/settings\/ssh-access\/accounts', adminOnly, requireSettingsOwner, untrap, textFields\([^)]*\), pwVaultFirst,\s*judgeFirst\([\s\S]{0,400}?dryRun: true[\s\S]{0,40}?\), reauth,/);
   assert.match(routes, /const judgeFirst = [\s\S]{0,200}?r\.ok === false\) return send\(res, r\); return next\(\)/, 'dryRun 거절이면 OTP 전에 돌려준다');
   const restore = fs.readFileSync(path.join(SRC, 'backup/stagedRestore.js'), 'utf8');
   assert.match(restore, /\['ssh-access-state\.json', '[^']*계층 지정/);

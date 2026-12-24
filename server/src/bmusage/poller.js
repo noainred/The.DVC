@@ -749,7 +749,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   const [idrac, os] = await Promise.all(jobs);
   // 자격 해석이 막아 접속하지 않은 키(사용 중지 · 폴더 · 기능 · 바꿔치기)는 ‘사용’ 이 아니다 — 주기마다 실패로 쌓지 않는다(반증 D3).
   //   v3.24: 공통 계정 비밀번호 접속도 기록하고, 로그인 거부의 처리(그 서버만 · 계정 전체)는 접속을 허락한 문이 이미 했다(sshaccess/accountTrust.js 하나).
-  if (os && (target.osHost?.keyFingerprint || target.osHost?.credAccountId) && !target.osHost.authErrorCode && !os.authErrorCode) {
+  if (os && target.osHost && !target.osHost.authErrorCode && !os.authErrorCode) {
     const oh = target.osHost;
     noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok, rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, feature: 'bm-usage', trigger });
   }

@@ -15,9 +15,12 @@ import { toneVar } from './tools/toneVar.js';
 import { errText, must, Chip, Otp, FeaturePicker, featuresChosen } from './sshAccessParts.jsx';
 import { KEY_MODE_TEXT, dateTime, featuresText, splitLabelOf, splitOtherText, candidateText, accountStopped } from './sshAccessText.js';
 import {
-  LEVEL_LABEL, OS_LABEL, accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, passwordAgeText,
-  assignableAccounts, serversOfNode, loginNamePreview, familyOf, rotateByInput, usesSharedPassword, usesOwnWinrm, verifyTargets, verifyNote, verifiedText, accountRefusedText, serverRefused, retriedText, refusalRisk, approvedUncheckedText, sendsPassword,
+  LEVEL_LABEL, OS_LABEL, accountKindText, buildHierTree, nodeAccount, serverSourceText, leafText, accountStopText, passwordAgeText,
+  assignableAccounts, serversOfNode, loginNamePreview, familyOf, rotateByInput, usesSharedPassword, usesOwnWinrm, verifyTargets, verifyNote, verifiedText, vaultLinkText, waitsHere, inheritsAccount, accountRefusedText, serverRefused, retriedText, refusalRisk, approvedUncheckedText, sendsPassword,
+  SHARED_SIDE, accountUsers, onSide, serverSides, sharedSideOf, usersText,
 } from './serverAccessText.js';
+import { bmHref } from './keyvault/credNotice.js';
+import './keyvault/kv.css';   // 키볼트 링크(.kv-cred-go)
 
 const AUTH_TEXT = Object.freeze({ '': '키 우선(키가 없으면 비밀번호)', password: '비밀번호 고정' });
 const STATE_CHIP = Object.freeze({ set: ['정함', 'ok'], inherit: ['물려받음', 'muted'], empty: ['비움', 'muted'], unknown: ['모름', 'bad'] });
@@ -128,7 +131,7 @@ export function HierTab({ v, corpName, reload, say }) {
   const pickedPlain = pickedList.filter((s) => !s.lineOther?.inherit && !s.refusedInherit).length;   // 서버가 고르지 않은 값을 고르는 순서와 같다 — 거부한 서버로는 확인하지 않고, 이 서버만의 비밀번호가 있는 서버는 뒤로
   const approveOther = splitOtherText({ n: pickedOther.length, names: pickedOther.slice(0, 10).map((s) => s.name) });
   const ownOther = !!own && !!own.accountId && (own.server.lineOther?.pick || []).includes(own.accountId);
-  const splits = new Map(list.map((s) => [s.id, splitLabelOf(s)]).filter(([, t]) => t));
+  const splits = list.flatMap(serverSides).filter(splitLabelOf);
   return (
     <div className="ssa-main">
     <div className="ssa-split">
@@ -153,7 +156,7 @@ export function HierTab({ v, corpName, reload, say }) {
                     </button>
                     {sel === k.id && k.leaves.map((s) => {
                       const st = serverSourceText(s);
-                      return <span key={s.id} className="ssa-node d2 sah-leaf" title={st.title}><span className="ssa-node-l">{s.name}</span><span className="ssa-sub" style={{ color: toneVar(st.tone) }}>{st.label}</span></span>;
+                      return <span key={s.id} className="ssa-node d2 sah-leaf" title={[st.label, st.block?.why || st.title].filter(Boolean).join(' — ')}><span className="ssa-node-l">{s.name}</span><span className="ssa-sub" style={{ color: toneVar((st.block || st).tone) }}>{leafText(s)}</span></span>;
                     })}
                     {sel === k.id && k.more > 0 && <span className="ssa-node d2 ssa-sub">외 {k.more}대 — 아래 표</span>}
                   </React.Fragment>
@@ -182,7 +185,7 @@ export function HierTab({ v, corpName, reload, say }) {
                 {level === 'windows' && <><dt>접속 방식</dt><dd>{na.assign?.via === 'winrm' ? `WinRM HTTPS · 포트 ${na.assign.port || 5986}(NTLM — 인증서는 장비 신뢰에서 승인)` : 'SSH(OpenSSH Server)'}</dd></>}
                 <dt>로그인</dt><dd>{AUTH_TEXT[na.assign?.auth || '']}{curAcc.keyRef ? ` · 기본 키 ${(v.keys || []).find((k) => k.id === curAcc.keyRef)?.name || '없음'}` : ''}</dd>
                 <dt>비밀번호</dt><dd>{passwordAgeText(curAcc)}</dd>
-                <dt>닿는 서버</dt><dd>{central.filter((s) => s.accountId === curAcc.id && (s.source === 'os' || s.source === 'corp')).length}대 물려받음 · 승인 대기 {central.filter((s) => s.pending).length}대</dd>
+                <dt>닿는 서버</dt><dd>{central.filter((s) => inheritsAccount(s, curAcc.id)).length}대 물려받음 · 승인 대기 {central.filter(waitsHere).length}대</dd>
               </dl>
             ) : <p className="ssa-note">{na.blockedByOs ? '법인 단계 계정의 OS 가 달라 이 단계에는 닿지 않습니다 — 여기에 계정을 정하세요.' : (node.kind === 'corp' ? '이 법인 단계에는 계정이 없습니다. OS 마다 계정이 다르면 비워 두고 OS 종류 단계에 정합니다.' : '이 단계와 위 단계 모두 계정이 없습니다 — 이 아래 서버는 따로 정한 서버만 접속합니다.')}</p>}
             {!edit ? (
@@ -274,7 +277,7 @@ export function HierTab({ v, corpName, reload, say }) {
             {approveOther && <p className="ssa-note" data-sah-split-other="approve" style={{ color: toneVar('warn') }}>물려받기를 승인하면, {approveOther}</p>}
             <Otp value={otp} onChange={setOtp} />
             <p className="ssa-note"><BoldText text={'승인 = 위 단계 계정을 이 서버에 묶는 일이라 **설정 소유자 + 본인 OTP** 가 필요합니다. 승인으로 쓰게 되는 계정마다 서버 한 대에서 먼저 로그인해 보고, 실패하면 아무것도 승인하지 않습니다. ' + refusalRisk('그 계정') + ' 승인 뒤 주소 · 포트 · OS · 법인이 바뀌거나 서버에 따로 계정을 정하면 승인은 저절로 풀립니다.'} /></p>
-            {splits.size > 0 && <p className="ssa-note" data-sah-split-note="">‘이 서버만의 비밀번호’ 는 공통 계정의 이름으로 로그인하되 비밀번호만 서버마다 다른 서버입니다(일괄 비밀번호 변경에서 나눈 서버). ‘공통 비밀번호로 되돌리기’ 는 공통 계정의 비밀번호로 한 번 로그인해 보고, 통했을 때만 이 서버만의 비밀번호를 지웁니다(본인 OTP · 실패하면 그대로 두고 다시 시도하지 않습니다).{list.some((s) => s.split === 'own' && s.accountLogin) ? ' 로그인 이름은 비밀번호를 나눌 때의 것입니다 — 공통 계정의 이름을 그 뒤에 바꿨어도 그 서버는 나눌 때의 이름으로 로그인합니다.' : ''}</p>}
+            {splits.length > 0 && <p className="ssa-note" data-sah-split-note="">‘이 서버만의 비밀번호’ 는 공통 계정의 이름으로 로그인하되 비밀번호만 서버마다 다른 서버입니다(일괄 비밀번호 변경에서 나눈 서버). ‘공통 비밀번호로 되돌리기’ 는 공통 계정의 비밀번호로 한 번 로그인해 보고, 통했을 때만 이 서버만의 비밀번호를 지웁니다(본인 OTP · 실패하면 그대로 두고 다시 시도하지 않습니다).{splits.some((s) => s.split === 'own' && s.accountLogin) ? ' 로그인 이름은 비밀번호를 나눌 때의 것입니다 — 공통 계정의 이름을 그 뒤에 바꿨어도 그 서버는 나눌 때의 이름으로 로그인합니다.' : ''}</p>}
           </div>
           <STable minWidth={760} className="ssa-t sah-t" limit={200}>
             <thead><tr>
@@ -283,24 +286,21 @@ export function HierTab({ v, corpName, reload, say }) {
             </tr></thead>
             <tbody>
               {list.map((s) => {
-                const st = serverSourceText(s); const sp = splits.get(s.id); const off = !!accById.get(s.accountId)?.stop?.current; const no = serverRefused(s, off); const cut = off && !no && (!sp || s.heldByAccount) ? accountStopped(s) : null;
+                const st = serverSourceText(s); const go = vaultLinkText(s); const part = sharedSideOf(s); const pt = part && serverSourceText(part); const offOf = (x) => !!accById.get(x.accountId)?.stop?.current; const spSide = [s, part].find((x) => x && splitLabelOf(x));
                 return (
                   <tr key={s.id}>
                     <td data-nosort>{s.agent ? null : <input type="checkbox" aria-label={`${s.name} 고르기`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />}</td>
                     <td data-sort={s.name}><b>{s.name}</b><div className="ssa-sub"><code>{s.host}{s.port !== 22 ? `:${s.port}` : ''}</code>{s.agent ? ` · 엣지 ${s.agent}` : ''}{s.addrOnly ? ' · 주소만 등록' : ''}</div></td>
                     <td data-sort={s.os || ''}>{s.os ? OS_LABEL[s.os] : <span className="ssa-sub">미지정</span>}{!s.os && s.detectedOs && <div className="ssa-sub">수집: {OS_LABEL[s.detectedOs]}</div>}{s.os && s.detectedOs && s.detectedOs !== s.os && <div className="ssa-sub" style={{ color: toneVar('warn') }}>수집과 다름({OS_LABEL[s.detectedOs]})</div>}</td>
-                    <td data-sort={st.label}><Chip tone={st.tone} title={st.title}>{st.label}</Chip>{s.inheritApproved && s.inheritAt && <div className="ssa-sub">승인 {dateTime(s.inheritAt)}{s.inheritBy ? ` · ${s.inheritBy}` : ''}</div>}</td>
-                    <td data-sort={s.accountName || ''}>{s.accountMissing ? <Chip tone="bad">계정 없음</Chip> : s.accountName ? <><b>{s.accountName}</b><div className="ssa-sub"><code>{s.loginName || s.username}</code></div></> : <span className="ssa-sub">—</span>}
-                      <div className="ssa-sub">{s.via === 'winrm' ? `WinRM HTTPS:${s.viaPort || 5986} · 비밀번호` : <>{KEY_MODE_TEXT[s.keyMode] || s.keyMode}{s.keyName && <> · <code>{s.keyName}</code></>}</>}</div>
-                      {no && <div data-sah-refused=""><Chip tone={no.tone} title={no.title}>{no.label}</Chip></div>}
-                      {cut && <div data-sah-stopped=""><Chip tone={cut.tone} title={cut.title}>{cut.label}</Chip></div>}
-                      {sp && <div data-sah-split={s.split}><Chip tone={sp.tone} title={sp.title}>{sp.label}</Chip>{sp.why && <div className="ssa-sub" style={{ whiteSpace: 'normal' }}>{sp.why}</div>}</div>}</td>
+                    <td data-sort={st.label}><Chip tone={st.tone} title={st.title}>{st.label}</Chip>{st.block && <div><Chip tone={st.block.tone} title={st.block.why}>{st.block.chip}</Chip></div>}{go && <div className="ssa-sub"><a className="kv-cred-go" href={bmHref(s.id)}>{go}</a></div>}{s.inheritApproved && s.inheritAt && <div className="ssa-sub">승인 {dateTime(s.inheritAt)}{s.inheritBy ? ` · ${s.inheritBy}` : ''}</div>}
+                      {part && <div data-sah-part="source" style={{ marginTop: 4 }}><div className="ssa-sub">{SHARED_SIDE}</div><Chip tone={pt.tone} title={onSide(pt, part).title}>{pt.label}</Chip>{pt.block && <div><Chip tone={pt.block.tone} title={pt.block.why}>{pt.block.chip}</Chip></div>}</div>}</td>
+                    <td data-sort={s.accountName || part?.accountName || ''}>{accountUse(s, offOf(s))}{part && part.source !== 'none' && <div data-sah-part="account" style={{ marginTop: 4 }}><div className="ssa-sub">{SHARED_SIDE}</div>{accountUse(part, offOf(part))}</div>}</td>
                     <td data-nosort>
                       {s.agent ? <span className="ssa-sub">그 엣지에서</span> : (
                         <div className="ssa-acts sah-stack">
                           <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => setOwn({ server: s, accountId: s.source === 'own' ? s.accountId : '' })}>따로 정하기</button>
                           {s.inheritApproved && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => revoke(s)}>{busy === `revoke:${s.id}` ? '거두는 중…' : '승인 거두기'}</button>}
-                          {sp && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => backToShared(s)}>{busy === `shared:${s.id}` ? '확인 중…' : '공통 비밀번호로 되돌리기'}</button>}
+                          {spSide && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => backToShared(spSide)}>{busy === `shared:${s.id}` ? '확인 중…' : '공통 비밀번호로 되돌리기'}</button>}
                         </div>
                       )}
                     </td>
@@ -331,6 +331,20 @@ export function HierTab({ v, corpName, reload, say }) {
   );
 }
 
+/** 서버 표의 ‘쓰는 계정 · 로그인’ 칸 — 한 쪽의 것(전용 계정을 일부 기능에만 쓰는 서버는 두 번 그린다). off = 그 공통 계정이 멈춰 있다. */
+function accountUse(s, off) {
+  const sp = splitLabelOf(s); const no = onSide(serverRefused(s, off), s); const cut = off && !no && !serverSourceText(s).block && (!sp || s.heldByAccount) ? onSide(accountStopped(s), s) : null;
+  return (
+    <>
+      {s.accountMissing ? <Chip tone="bad">계정 없음</Chip> : s.accountName ? <><b>{s.accountName}</b><div className="ssa-sub"><code>{s.loginName || s.username}</code></div></> : <span className="ssa-sub">—</span>}
+      <div className="ssa-sub">{s.via === 'winrm' ? `WinRM HTTPS:${s.viaPort || 5986} · 비밀번호` : <>{KEY_MODE_TEXT[s.keyMode] || s.keyMode}{s.keyName && <> · <code>{s.keyName}</code></>}</>}</div>
+      {no && <div data-sah-refused=""><Chip tone={no.tone} title={no.title}>{no.label}</Chip></div>}
+      {cut && <div data-sah-stopped=""><Chip tone={cut.tone} title={cut.title}>{cut.label}</Chip></div>}
+      {sp && <div data-sah-split={s.split}><Chip tone={sp.tone} title={sp.title}>{sp.label}</Chip>{sp.why && <div className="ssa-sub" style={{ whiteSpace: 'normal' }}>{sp.why}</div>}</div>}
+    </>
+  );
+}
+
 /* ── 공통 계정(Linux · Windows 로컬 · Windows AD) ───────────────────── */
 const blankAcc = { id: '', name: '', corp: '', os: 'linux', logon: 'local', domain: '', username: '', keyRef: '', password: '', rotateBy: '', features: null };
 
@@ -341,7 +355,7 @@ export function AccountsTab({ v, corpName, reload, say }) {
   const [ver, setVer] = useState(null);         // { accountId, serverId } — 계정은 그릴 때마다 목록에서 찾는다(정지 · 거부는 다시 읽으면 바뀐다)
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState('');
-  const usersOf = (a) => servers.filter((s) => !s.agent && s.accountId === a.id && (s.source === 'own' || s.source === 'os' || s.source === 'corp'));
+  const usersOf = (a) => accountUsers(servers, a.id);
   const verAcc = ver ? accounts.find((a) => a.id === ver.accountId) || null : null;
   const checkable = (a) => usersOf(a).filter(usesSharedPassword);   // 자기 비밀번호를 쓰는 서버로는 공통 비밀번호가 맞는지 확인할 수 없다(서버도 후보에서 뺀다)
   const activeKeys = (v.keys || []).filter((k) => k.status === 'active' && !k.folderServer);
@@ -402,7 +416,7 @@ export function AccountsTab({ v, corpName, reload, say }) {
                   {a.passwordLost && <div style={{ color: toneVar('warn') }}>비밀번호를 풀지 못함</div>}
                   {!a.passwordLost && (a.hasPassword || a.pwSetAt) && <div className="ssa-sub" style={{ color: a.rotateDue ? toneVar('warn') : undefined }}>{passwordAgeText(a)}</div>}</td>
                 <td data-sort={a.features == null ? '' : a.features.length}>{a.features == null ? <span className="ssa-sub">{featuresText(null, v.features)}</span> : featuresText(a.features, v.features)}</td>
-                <td data-sort={n}>{n}대{a.splitN > 0 && <div className="ssa-sub" data-sah-splitn="">{Number(a.splitN).toLocaleString()}대는 자기 비밀번호</div>}{a.verifiedAt ? <div className="ssa-sub">확인 {a.verifiedOn} · {dateTime(a.verifiedAt)}</div> : <div className="ssa-sub">{a.hasPassword ? '확인 안 함' : ''}</div>}</td>
+                <td data-ssa-users="" data-sort={n}>{usersText(n, v)}{a.splitN > 0 && <div className="ssa-sub" data-sah-splitn="">{Number(a.splitN).toLocaleString()}대는 자기 비밀번호</div>}{a.verifiedAt ? <div className="ssa-sub">확인 {a.verifiedOn} · {dateTime(a.verifiedAt)}</div> : <div className="ssa-sub">{a.hasPassword ? '확인 안 함' : ''}</div>}</td>
                 <td data-nosort>
                   <div className="ssa-acts sah-stack">
                     <button className="btn btn-sm" type="button" onClick={() => edit(a)}>수정</button>
@@ -423,7 +437,7 @@ export function AccountsTab({ v, corpName, reload, say }) {
         <div className="ssa-form">
           <b>{verAcc.name} — 한 대로 다시 확인</b>
           <label className="ssa-field">서버 <Select sort={false} className="select select-sm" value={ver.serverId} onChange={(e) => setVer({ ...ver, serverId: e.target.value })}>
-            {verifyTargets(usersOf(verAcc)).map((s) => <option key={s.id} value={s.id}>{usesOwnWinrm(s) ? `${s.name} (이 서버만의 비밀번호)` : s.refused ? `${s.name} (이 계정을 거부함)` : s.name}</option>)}
+            {verifyTargets(usersOf(verAcc)).map((s) => <option key={s.id} value={s.id}>{usesOwnWinrm(s) ? `${s.name} (이 서버만의 비밀번호)` : s.refused ? `${s.name} (이 계정을 거부함)` : s.partly ? `${s.name} (전용 계정을 쓰지 않는 기능만)` : s.name}</option>)}
           </Select></label>
           <Otp value={otp} onChange={setOtp} />
           <div className="ssa-acts">

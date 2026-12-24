@@ -24,6 +24,7 @@ const TRIGGER = /export\.csv|sample\.csv|\/import'|\/import`|export\.txt|\.xlsx|
 const ALLOW = new Map([
   // 예: ['views/foo.jsx', '경로 상수만 정의하고 버튼은 호출부(bar.jsx)가 게이팅한다'],
   ['views/tools/ScanRangeImportModal.jsx', "v2.691 '/admin/ipam/scan/import' 는 /24 가져오기 제안(JSON 목록) — CSV 파일 입출력이 아니다(서버 superAdmin2643 NOT_CSV 와 같은 판단)"],
+  ['views/keyvault/JobWatch.jsx', "가져오기의 접속 시험이 도는 동안 상태(JSON)를 묻기만 한다 — 그리는 것도 누를 것도 없다. 파일을 주고받는 단추는 ImportPage.jsx 가 canCsv 로 가린다"],
 ]);
 
 function walk(dir, out = []) {

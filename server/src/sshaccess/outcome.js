@@ -6,27 +6,30 @@
  *    다른 서버 한 대로 확인해 그 서버만 멈출지 계정을 멈출지(state.setAccountStop — 그 비밀번호 판 동안 그 계정을 쓰는 서버 전부) 정하고 기록한다. 서버마다 한 번씩
  *    틀린 비밀번호를 보내 AD 계정 잠금 횟수를 넘기지 않게다. 비밀번호를 새로 넣으면 판이 바뀌어 풀린다(refs.resolveOsAuth 가 판을 대조한다).
  *    문(accountGate)을 지난 접속은 문이 이미 판정했다 — 사용 기록(noteCredUse)만 남긴다.
+ *  · 키볼트 단계 2: **서버 전용 비밀번호**로 접속했으면 사용 기록만(`OWN:<서버 id>`) — 계정 단위 판정은 없다(그 서버의 인증 정지는 폴러의 authGuard 가 한다). 데모 서버 · 엣지가 수집한 결과는 적지 않는다.
  *  · 자격 해석이 막아 **접속하지 않은** 결과(authErrorCode)는 사용이 아니다 — 쌓지 않는다(반증 D3 와 같은 규칙).
  *  · 로그인 거부 판정은 **호출부가 접속 단계에서 본 값**(`rejected` — bm-storage `authFailed` · bm-usage `isSshAuthError` · 연결 시험 kind 'auth-rejected')만 쓴다.
  *    문구로 다시 판정하지 않는다(반증 F3 — 로그인에 성공한 뒤 df 의 'Permission denied' 가 문구 판정에 걸려 법인 전체 수집을 멈췄다).
  * 판정(접속 허락)에는 이 기록을 쓰지 않는다 — 정지 여부 판정은 refs.resolveOsAuth 하나다.
  */
-import { noteKeyUse, accountUseFingerprint } from './usage.js';
+import { noteKeyUse, accountUseFingerprint, ownUseFingerprint } from './usage.js';
 import { noteOk, noteSent, noteMiss, judgeRefusal, restingAt, stopAccount, stopOf, sentSoFar, isCurrent, sendsShared, SENT_STOP_TOTAL, SERVER_SENT_HOLD_MS } from './accountTrust.js';
 import { accountRefusedAt } from './state.js';
 
 /**
  * 사용 기록만 남긴다(동기) — **탐침 문(accountGate)을 지난 접속**은 이것을 부른다: 거부 · 성공의 뜻은 문이 그 자리에서 이미 정했다. 주기 끝에 다시 판정하면 그 사이 사람이 푼 정지를 되살린다.
  * @param {object} srv  withResolvedAuth 가 해석한 서버(keyFingerprint · credAccountId · credVersion — 비밀 아님) 또는 resolveOsAuth 결과를 덧씌운 서버
- * @param {{ok:boolean, rejected?:boolean, code?:string, feature:string, trigger?:string, by?:string, authStopped?:boolean}} r  rejected — 접속 단계의 로그인 거부(호출부 판정)
+ * @param {{ok:boolean, rejected?:boolean, code?:string, feature:string, trigger?:string, by?:string, authStopped?:boolean, notSent?:boolean}} r  rejected — 접속 단계의 로그인 거부(호출부 판정) · notSent — 접속하지 않았다(loginOnce 의 결과): 적지 않는다. 적던 판은 멈춘 계정으로 승인을 누를 때마다 ‘접속 시험’ 횟수가 늘었다(재현)
  * @returns {{recorded:boolean}}
  */
-export function noteCredUse(srv, { ok = false, rejected = false, code = '', feature = '', trigger = 'poll', by = '', authStopped = false } = {}) {
-  if (!srv || typeof srv !== 'object' || srv.authErrorCode || !(srv.keyFingerprint || srv.credAccountId)) return { recorded: false };
+export function noteCredUse(srv, { ok = false, rejected = false, code = '', feature = '', trigger = 'poll', by = '', authStopped = false, notSent = false } = {}) {
+  if (!srv || typeof srv !== 'object' || srv.authErrorCode || notSent) return { recorded: false };
+  const id = String(srv.id || ''); const own = !srv.keyFingerprint && !srv.credAccountId;
+  if (own && (authStopped || !srv.password || !id || id.startsWith('mock-') || String(srv.agent || '').trim())) return { recorded: false };
   const outCode = ok ? 'ok' : authStopped ? 'auth-stopped' : rejected === true ? 'auth-rejected' : (code || 'fail');
-  noteKeyUse({ fingerprint: srv.keyFingerprint || accountUseFingerprint(srv.credAccountId), keyName: (srv.keyFingerprint ? srv.keyName : srv.credAccountName) || '',
+  const w = noteKeyUse({ fingerprint: own ? ownUseFingerprint(id, { split: srv.credSplit === true }) : srv.keyFingerprint || accountUseFingerprint(srv.credAccountId), keyName: (own ? '' : srv.keyFingerprint ? srv.keyName : srv.credAccountName) || '',
     server: String(srv.name || srv.host || '').slice(0, 128), corp: String(srv.vcenterId || ''), feature, ok: !!ok, code: outCode, trigger, by });
-  return { recorded: true };
+  return { recorded: own ? !!w.recorded : true };
 }
 /**
  * 문을 **지나지 않은** 로그인(사람이 누른 연결 시험 · 한 대 먼저 확인 · 설치된 키 읽기 · 진단 스냅샷)의 결과 — 사용 기록 + 판정(accountTrust). 거부면 다른 서버로 확인하는 로그인까지 기다린다(확인할 서버가 없으면 첫 await 전에 정지가 선다).
@@ -36,7 +39,7 @@ export function noteCredUse(srv, { ok = false, rejected = false, code = '', feat
  *   passwordSent — 비밀번호를 보냈는데 답을 받지 못했다. **넘겨야 한다**: 거부였을 수 있다 — 문을 지난 접속과 같은 셈에 들고 그 서버의 수집은 30분 쉰다(그 서버로는 확인하러 가지 않는다 · 성공 없이 쌓이면 확인하지 않고 멈춘다 — accountTrust.SENT_STOP_TOTAL).
  *   loggedIn — 실패했지만 로그인은 통했다(명령 채널 · WinRM 셸만 거절). 비밀번호는 맞다 — 그 서버의 거부 기록을 지우고 통한 것으로 센다(문을 지난 접속과 같게). 계정 정지를 푸는 것은 부르는 곳이 ok 일 때만 한다.
  *   moved — 그 서버가 접속하는 사이 이 계정에서 떨어져 나갔다(refs.leftAccount). 등록부의 자격으로 붙은 곳(연결 시험 · 설치된 키 읽기 · 스냅샷)이 넘긴다 — 계정을 멈추지 않는다.
- *     아직 쓰지 않는 계정을 먼저 확인하는 곳(서버 접속의 ‘한 대 먼저 확인’)은 넘기지 않는다: 그 거부는 그 계정의 비밀번호가 틀린 것이다.
+ *     아직 쓰지 않는 계정을 먼저 확인하는 곳(‘한 대 먼저 확인’ — service.probeOne)은 계정에서 떨어졌는지로 묻지 않고, 접속하는 사이 이 서버만의 **다른** 비밀번호가 생겼을 때만 넘긴다.
  * @returns {Promise<{recorded:boolean, counted?:boolean, latest?:boolean, accountStopped?:boolean, alreadyStopped?:boolean, refusedHere?:boolean, by?:string, unsure?:boolean, old?:boolean, held?:boolean, resting?:boolean, sentN?:number}>}
  *   counted · latest — 성공의 뜻(accountTrust.noteOk — 정지를 풀 근거는 latest 뿐) · accountStopped = 계정이 멈췄다(alreadyStopped — 이 로그인을 보내기 전부터 멈춰 있었다) · refusedHere = 그 서버만 멈췄다(by = 같은 비밀번호로 로그인된 다른 서버) · unsure = 비밀번호를 보낸 뒤 답을 받지 못했다(held · resting · sentN 은 unsureNow) · old = 지난 일이라 기록하지 않았다(그 사이 새 비밀번호를 저장했거나 그 서버가 다시 통했다)
  */

@@ -24,6 +24,8 @@
 .ssa-tab.on { background: var(--accent); color: #fff; }
 .ssa-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .ssa-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; padding: 1px 8px; border: 1px solid; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+/* 서버(키) 표의 계정 이름과 둘째 줄 — 칸 안에서 줄을 바꾼다(한 줄로 두면 1440px 에서 동작 열이 표 밖으로 밀려났다) */
+.ssa-part { max-width: 132px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .ssa-split { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; min-width: 0; }
 .ssa-main { flex: 999 1 560px; display: grid; gap: 12px; min-width: 0; }
 .ssa-corp-pick { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-dim); min-width: 0; flex-wrap: wrap; }
@@ -53,6 +55,7 @@
 .ssa-form > .ssa-wide { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; }
 .ssa-form > p { grid-column: 1 / -1; }
 .ssa-feats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; min-width: 0; }
+.ssa-featsets { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }
 .ssa-feats label { display: inline-flex; gap: 6px; align-items: center; }
 .ssa-check, .ssa-list { margin: 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 6px; min-width: 0; }
 .ssa-list { padding-left: 18px; list-style: disc; font-size: 12px; color: var(--text-dim); }

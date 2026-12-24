@@ -52,21 +52,27 @@ const isAuthResult = (r) => !!(r && r.ok === false && (r.authFailed === true || 
 /*
  * 정지 기록의 자리는 **접속 방식마다** 하나 — SSH `<서버 id>` · WinRM `<서버 id>#winrm`. WinRM 을 정한 Windows 서버의 공통 계정에 키와 비밀번호가 둘 다 있으면 사람이 읽는 길은 WinRM(비밀번호),
  *   주기 수집은 SSH(키)라 자격이 다르다: 자리가 하나이던 판은 주기 수집이 WinRM 의 거부를 ‘자격이 바뀜’ 으로 읽고 풀어, 거부된 비밀번호가 누를 때마다 다시 나갔다(재현).
- *  · 자격이 **같으면**(비밀번호만 있는 계정) 한쪽의 거부가 다른 쪽도 멈춘다 — 다른 자리는 보기만 한다(peekAuthStop — 자격이 다르면 없는 것으로 답하고, 지우지 않는다).
- *  · 통한 자격과 같은 기록은 두 자리 모두 푼다. 자격이 다른 자리는 사람이 누른 ‘지금 수집’ 이 통했을 때만 푼다(서버 쪽 권한을 고친 뒤 다시 읽을 수 있게).
+ *  · 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 물려받은 계정이 또 한 벌이다 — `<서버 id>#shared` · `<서버 id>#shared#winrm`(앞부분은 refs.authCredOf 가 정한다). 그래서 자리는 넷이다.
+ *  · 자격이 **같으면**(비밀번호만 있는 계정 · 전용 계정과 같은 값) 한 자리의 거부가 나머지도 멈춘다 — 다른 자리는 보기만 한다(peekAuthStop — 자격이 다르면 없는 것으로 답하고, 지우지 않는다).
+ *  · 통한 자격과 같은 기록은 네 자리 모두 푼다. 자격이 다른 자리는 사람이 누른 ‘지금 수집’ 이 통했을 때, **같은 계정 쪽의 다른 접속 방식**만 푼다(서버 쪽 권한을 고친 뒤 다시 읽을 수 있게).
+ *    전용 계정이 통한 것은 물려받은 계정이 통한 것이 아니다 — 그쪽은 그 계정으로 읽거나 ‘지금 시험’(물려받는 쪽)이 푼다.
  *  · SSH 가 없는 WinRM 서버는 ‘한 대로 다시 확인’(sshaccess/service.verifyAccount — 이 서버만의 비밀번호로 WinRM 에 한 번)이 푼다.
  */
-const WINRM_SLOT = '#winrm';
+const WINRM_SLOT = '#winrm'; const SHARED_SLOT = '#shared';
+/** 같은 계정 쪽의 다른 접속 방식 자리. */
 const otherSlot = (id) => (id.endsWith(WINRM_SLOT) ? id.slice(0, -WINRM_SLOT.length) : `${id}${WINRM_SLOT}`);
-/** 이 서버가 **이 접속 방식으로** 보내는 자격(guardCredOf) — id 는 그 방식의 자리다. */
-const slotDevOf = (s, feature) => { const dev = guardCredOf(s, feature); return s?.id && s.via === 'winrm' ? { ...dev, id: `${s.id}${WINRM_SLOT}` } : dev; };
-/** 다른 방식의 자리에 있는 **같은 자격**의 기록. 파일을 못 읽는 동안의 ‘모름’ 은 빼놓는다 — 그것은 자기 자리가 답했고, 여기서 또 막으면 확인할 한 대도 나가지 못한다. */
-const otherStopOf = (dev) => { const o = dev?.id ? authGuard.peekAuthStop({ ...dev, id: otherSlot(String(dev.id)) }) : null; return o && !isUnreadStop(o) ? o : null; };
+/** 이 자리를 뺀 나머지 세 자리 — 같은 계정 쪽을 먼저. */
+const slotsBeside = (id) => { const o = otherSlot(id); const [ssh, win] = id.endsWith(WINRM_SLOT) ? [o, id] : [id, o]; const flip = (x) => (ssh.endsWith(SHARED_SLOT) ? x.replace(SHARED_SLOT, '') : `${ssh}${SHARED_SLOT}${x.slice(ssh.length)}`); return [o, flip(ssh), flip(win)]; };
+/** 이 서버가 **이 접속 방식으로** 보내는 자격(guardCredOf) — id 는 그 방식의 자리다(전용 · 물려받은 쪽의 구분은 dev.id 에 이미 있다). */
+const slotDevOf = (s, feature) => { const dev = guardCredOf(s, feature); return s?.id && s.via === 'winrm' ? { ...dev, id: `${dev.id}${WINRM_SLOT}` } : dev; };
+/** 다른 자리에 있는 **같은 자격**의 기록들. 파일을 못 읽는 동안의 ‘모름’ 은 빼놓는다 — 그것은 자기 자리가 답했고, 여기서 또 막으면 확인할 한 대도 나가지 못한다. */
+const sameStops = (dev) => (dev?.id ? slotsBeside(String(dev.id)).map((id) => ({ id, stop: authGuard.peekAuthStop({ ...dev, id }) })).filter((x) => x.stop && !isUnreadStop(x.stop)) : []);
+const otherStopOf = (dev) => sameStops(dev)[0]?.stop || null;
 const stopFor = (dev) => authGuard.authStopFor(dev) || otherStopOf(dev);
-/** 통한 뒤 다른 방식의 자리 풀기 — 자격이 같은 기록만. all 이면 다른 자격의 기록도(풀기만 하고 ‘그 자격이 통했다’ 고 적지 않는다). */
+/** 통한 뒤 다른 자리 풀기 — 자격이 같은 기록만. all 이면 같은 계정 쪽의 다른 접속 방식은 다른 자격의 기록도(풀기만 하고 ‘그 자격이 통했다’ 고 적지 않는다). */
 function clearOther(dev, all = false) {
-  const same = !!otherStopOf(dev);
-  if (same || all) authGuard.clearAuthStop(otherSlot(String(dev.id)), { dev, verified: same });
+  const same = sameStops(dev).map((x) => x.id); for (const id of same) authGuard.clearAuthStop(id, { dev, verified: true });
+  const o = otherSlot(String(dev.id)); if (all && !same.includes(o)) authGuard.clearAuthStop(o, { dev, verified: false });
 }
 
 /** 결과 1건을 반영하며 정지 기록을 갱신한다(성공이면 해제, 자격증명 거부면 정지). srv = 접속 방식의 자리를 가진 자격(slotDevOf). */
@@ -111,10 +117,12 @@ export function getBmLatest() { return latest; }
 /** 점검 2회차 C1: 이 서버(서버 단독 비밀번호)의 스토리지 수집 인증 정지 기록 — 코어 readServer 가 접속 전에 본다(같은 틀린 비밀번호를 사람 실행마다 보내지 않게). 없으면 null.
  *  feature = 실제로 접속하는 기능 — ‘지금 자격인가’ 를 그 기능으로 다시 해석한다. 스토리지로 고정해 두면 그 기능에만 허용한 계정에서 언제나 ‘지금 자격이 아님’ 이 되어, 거부된 비밀번호가 누를 때마다 나갔다(재현). */
 export function bmstorAuthStopFor(server, feature = 'bm-storage') { try { return stopFor(slotDevOf(server, feature)); } catch { return null; } }
+/** 보기만(키볼트 화면) — 기록을 지우지도 탐침을 주지도 않는다. authStopFor 는 자격이 다르면 정지를 푼다: 화면이 조금 다른 모양으로 물어 정지를 푸는 일이 없게. 보는 자리는 접속할 때와 같다(다른 자리의 같은 자격도). */
+export function bmstorAuthStopPeek(server) { try { const dev = slotDevOf(server, 'bm-storage'); return authGuard.peekAuthStop(dev) || otherStopOf(dev); } catch { return null; } }
 /** 점검 2회차 C1: 코어 readServer(사람 실행)가 본 서버 단독 비밀번호 결과를 같은 기록에 — 성공이면 해제 · 접속 단계 거부면 정지(폴러가 다음 주기에 같은 비밀번호를 보내지 않게). */
 export function bmstorNoteManualAuth(server, { ok = false, rejected = false, feature = '' } = {}) {
   try {
-    const dev = slotDevOf(server, feature || 'bm-storage');
+    const dev = slotDevOf(server, feature || 'bm-storage');   // 전용 계정을 나눠 쓰는 서버는 두 자격이, WinRM 서버는 접속 방식마다 따로 정지된다
     if (ok) { noteAuth(dev, { ok: true }); return; }
     if (rejected) authGuard.markAuthStopped(dev.id, dev, `${server.via === 'winrm' ? 'WinRM' : 'SSH'} 인증 실패(${String(feature || '사람 실행').slice(0, 32)})`);
   } catch { /* 기록 실패는 결과를 바꾸지 않는다 */ }
@@ -323,7 +331,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       if (!stop) return true;
       authStopped++;
       const prev = latest.get(s.id);
-      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: authStopText(stop, `인증 실패로 주기 수집 정지(${stop.attempts}회) — 비밀번호를 고치면 자동 재개합니다`), authStopped: stopView(stop), at: prev?.at || stop.at, agent: s.agent || '' });
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: authStopText(stop, `인증 실패로 주기 수집 정지(${stop.attempts}회) — 비밀번호를 고치면 자동 재개합니다`), authStopped: stopView(stop), credCode: '', at: prev?.at || stop.at, agent: s.agent || '' });
       return false;
     });
     // v2.708: 데모는 데모 서버를 중앙에서 합성한다(엣지 PUSH·잡 큐를 타지 않는다 — 접속처가 없다).
@@ -343,7 +351,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     for (const s of realServers) {
       const a = String(s.agent || '').trim();
       if (!a) continue;
-      if (s.vaultIssue && s.authError) { noSecret.push(s); continue; }   // 키볼트: 비밀번호를 못 읽음 — 빈 비밀번호 잡을 보내지 않는다(사유를 남긴다)
+      if (s.authError && (s.vaultIssue || s.credShared)) { noSecret.push(s); continue; }   // 키볼트: 비밀번호를 못 읽음 · 이 기능에 쓰지 않도록 정함 — 빈 비밀번호 잡을 보내지 않는다(사유를 남긴다)
       if (String(s.keyRef || '').trim() || String(s.credRef || '').trim()) { keyDelegated.push(s); continue; }
       const map = s.dispatch === 'push' ? pushByAgent : pollByAgent; // 기본 poll(엣지 표준 경로)
       if (!map.has(a)) map.set(a, []);
@@ -357,11 +365,11 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     }
     for (const s of keyDelegated) {
       const prev = latest.get(s.id);
-      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: 'SSH 키 · 공통 계정 인증 서버는 엣지 위임 잡으로 보내지 않습니다(키는 법인 밖으로 나가지 않음) — 이 서버를 그 엣지 포탈에 등록하세요.', at: Date.now(), agent: s.agent || '' });
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], credCode: 'edge-no-key', error: AUTH_ERROR['edge-no-key'], at: Date.now(), agent: s.agent || '' });
     }
     for (const s of noSecret) {
       const prev = latest.get(s.id);
-      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: s.authError, at: Date.now(), agent: s.agent || '' });
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: s.authError, credCode: s.authErrorCode || 'cred', at: Date.now(), agent: s.agent || '' });
     }
     const [centralResults, ...edgeResults] = await Promise.all([
       (async () => [...demoBmResults(demoServers), ...(central.length ? await collectMany(central, { collect: gatedCollect }) : [])])(),
@@ -380,7 +388,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       // v3.9.0: 중앙이 키로 접속한 결과만 적는다(엣지 PUSH 결과는 엣지 키 — 엣지가 자기 기록에 적는다).
       // 자격 해석이 막아 접속하지 않은 키는 적지 않는다(반증 D3 — 접속 0회를 ‘실패한 사용’ 으로 쌓지 않게).
       // v3.24: 공통 계정 비밀번호 접속도 기록 · 로그인 거부면 계정 단위 정지(sshaccess/outcome.js 하나).
-      if ((srv?.keyFingerprint || srv?.credAccountId) && !srv.authErrorCode && !r.authErrorCode && !String(srv.agent || '').trim()) {
+      if (srv && !srv.authErrorCode && !r.authErrorCode && !r.sameCredRejected && !String(srv.agent || '').trim()) {
         noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, feature: 'bm-storage', trigger });
       }
       ioEntries.push({ id: r.id, result: row, name: srv?.name || srv?.host || '' });

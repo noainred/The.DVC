@@ -16,6 +16,8 @@
  *   참조를 떼던 판은 계정의 기능 제한 · 사용 중지 · 접속 방식 · 법인 규칙을 함께 잃었고, 다시 등록하는 길마다 옛 공통 비밀번호가 나갔다(재현 20건). 해석은 onboard/refs.js resolveOsAuth 하나.
  *   줄의 저장 · 암호문 지키기 · 키볼트는 서버 항목과 **같은 코드**를 지난다(`rowsOf` — 두 목록을 이은 것). 줄(객체)은 고치지 않고 새 것으로 바꾼다 — 되돌리기는 옛 배열을 다시 거는 것이다.
  *   줄의 정리(서버가 없어짐 · 주소가 바뀜)는 `persist` 한 곳이고, 저장이 끝난 뒤에만 메모리에 둔다. 3.123 이하의 판은 이 칸을 모른다(다음 저장에서 지운다).
+ *   키볼트 단계 2(설계 docs/design/key-vault §11): kind(사용자 구분의 키 — 없으면 기본 구분) · ownFeatures(전용 계정을 쓰는 기능 목록 — 없으면 전부. 나머지 기능은 물려받은 계정이고, 그 계정의 이름에
+ *   이 서버만의 비밀번호가 있으면 그것) · inherit.dc(승인할 때의 법인 — 구분 전체 계정은 이것이 지금과 같을 때만 쓴다). 모두 일반 저장 본문은 무시하고 전용 함수(`setBmServersKind` · `setBmServerOwn` · 승인)만 바꾼다.
  * 설정: { intervalMinutes } — 사용자가 정하는 수집 주기(기본 10분, 1~1440 클램프).
  */
 
@@ -25,6 +27,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { ssrfBlockReason } from '../collector/registry.js'; // v2.537: 등록 시 SSRF 정적 가드
 import { atomicWriteFileSync, fileWriteProblem } from '../util/atomicWrite.js';
+import { datacenterOfServer, datacentersLoadError, onCorpLinksChange } from '../datacenter/store.js';   // 승인할 때의 법인이 지금과 같은가
 import { logAudit } from '../audit.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
 import { makeLoadError, filterObjectElements } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
@@ -35,7 +38,7 @@ import { sanitizeMounts } from './collect.js';
 import { accessMoved } from '../util/secretCarry.js'; // v2.607 LEFT2607-06
 import { normalizeBmGroups, groupsOf } from './agg.js';
 import { datacenterInputIssue } from './corp.js'; // v2.915: 법인(선택) — 설계 bm-san-compare §4.4
-import { bindOfWrite, addrKey } from '../bmusage/onboard/bindRule.js'; // 7b r3(R-N1): 비밀을 주소에 묶는 판정 하나(choke point)
+import { bindOfWrite, addrKey, bodyUser } from '../bmusage/onboard/bindRule.js'; // 7b r3(R-N1): 비밀을 주소에 묶는 판정 하나(choke point)
 
 const FILE = path.join(config.configDir, 'bm-storage.json');
 const DEFAULT_INTERVAL_MIN = 10;
@@ -196,7 +199,8 @@ function tidyLines(data) {
   }
   return same ? data.splits : out;
 }
-function persist() {
+/** src — 이 저장이 넣은 비밀번호의 출처(직접 입력 set · 일괄 변경 rotate · 가져오기 import — 화면의 ‘출처’). 호출부가 정한다 — 요청 본문에서 받지 않는다. ages — 되돌리는 저장만: 값을 넣은 때 · 출처도 예전으로(own.js fromSave). */
+function persist({ src = 'set', ages = null } = {}) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 덮지 않는다(던진다)
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   // 못 푼 비밀번호(null · 아직 파일에 못 고친 값)는 원래 암호문 그대로 — sealSecretsDeep 은 이미 봉인된 값을 건드리지 않는다. 고쳐 쓴 값의 원래 암호문은 sealedWas 에 남긴다
@@ -216,7 +220,7 @@ function persist() {
     return out;
   };
   const write = () => atomicWriteFileSync(FILE, JSON.stringify(sealed(), null, 2), { mode: 0o600 });
-  KV.commit(rows, { write, keep: keepFile });
+  KV.commit(rows, { write, keep: keepFile, src, ages });
   cache.splits = lines;   // 저장이 끝난 뒤에만 — 실패하면 메모리의 줄도 예전 그대로다
   loadErr.clear(); // v2.612 LEFT2612-01 과 같은 규칙
 }
@@ -271,6 +275,8 @@ const withLine = (data, s) => { delete s.split; const l = lineOf(data, s.id); if
 export function listBmServersRaw(only = null) { const data = load(); const out = structuredClone(typeof only === 'function' ? data.servers.filter((s) => only(s)) : data.servers); for (const s of out) withLine(data, withVaultSecret(s)); return out; }
 /** 한 대만(없으면 null) — 서버마다 묻는 곳이 등록부 전체를 복제하지 않게: 2,000대에서 비밀번호를 한꺼번에 고치면 정지 판정이 대수의 제곱으로 늘어 포탈이 17초 멈췄다(재현). */
 export function bmServerRawOf(id) { const data = load(); const s = data.servers.find((x) => String(x?.id) === String(id)); return s ? withLine(data, withVaultSecret(structuredClone(s))) : null; }
+/** 전용 비밀번호의 나이 재료(비밀 없음) — { changedAt(넣은 때 · 모르면 null), movedAt(키볼트로 옮긴 때) } 또는 null(저장소에 없음). */
+export function bmOwnPwAge(id) { load(); return KV.ageOf(id); }
 /**
  * 키볼트 상태(비밀 없음) — 설정 › 키볼트. 풀지 못한 서버는 이름 · 주소만.
  * @param {(s:object)=>'used'|'idle'|'blocked'} useOf 그 서버의 접속이 자기 비밀번호를 쓰는가(refs.ownPasswordUse — refs 가 이 파일을 import 하므로 받는다). 없으면 가르지 않는다(모두 쓰는 것으로).
@@ -312,6 +318,13 @@ function fileRefusal(peek) {
 export function registryFileFailure(e) {
   const c = String(e?.code || ''); if (!/^(?:E[A-Z0-9]{2,20}|write-error|worker-read-only)$/.test(c)) return null;
   return { status: 503, code: 'registry-write-failed', reason: `서버 등록부 파일(bm-storage.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` };
+}
+/** 키볼트에 있는데 등록부에 없는 비밀번호(고아 점검 — 비밀 없음). 등록부를 못 읽었으면 null: 무엇이 ‘없는 서버’ 인지 모른다. */
+export function listBmVaultOrphans() { const d = load(); return registryLoadError() ? null : KV.orphanList(d.servers); }
+/** 사람이 고른 것만 지운다(설정 소유자 등급 + 본인 OTP 라우트 뒤). 등록부를 못 읽었으면 지우지 않는다 — 지금 있는 서버의 비밀번호일 수 있다. */
+export function dropBmVaultOrphans(ids, { dryRun = false } = {}) {
+  const d = load(); if (registryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 어느 서버의 것인지 모릅니다 — 지우지 않았습니다.' };
+  return KV.dropOrphans(d.servers, ids, { dryRun });
 }
 
 export function getBmSettings() {
@@ -370,7 +383,20 @@ export const SERVER_OS = Object.freeze(['linux', 'windows']);
  *   v3.24 반증 F1(재현): 법인이 빠져 있어 승인 뒤 법인 칸만 바꾸면(OTP 없는 서버 저장) **다른 법인의 공통 계정 비밀번호**가 그 서버로 갔다.
  */
 export function inheritKeyOf(s = {}) {
-  return `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}|${SERVER_OS.includes(s.os) ? s.os : ''}|${String(s.vcenterId ?? '').trim()}`;
+  const kind = String(s.kind ?? '').trim();   // 키볼트: 사용자 구분이 바뀌면 물려받을 계정이 달라진다 — 구분이 없는 서버의 승인 키는 예전과 같은 글자다
+  return `${String(s.host ?? '').trim().toLowerCase()}:${Number(s.port) || 22}|${SERVER_OS.includes(s.os) ? s.os : ''}|${String(s.vcenterId ?? '').trim()}${kind ? `|k:${kind}` : ''}`;
+}
+/** 전용 계정을 일부 기능에만 쓰는 서버인가(키볼트 ‘한 대상에 계정 둘’) — 나머지 기능은 물려받은 계정이라 전용 계정이 있어도 승인을 지우지 않는다. */
+export const isSplitOwn = (s = {}) => Array.isArray(s?.ownFeatures);
+/**
+ * 전용 계정과 나눠 쓰기 · 승인의 뒷정리(모든 쓰기 경로의 끝에서 하나). 전용 계정이 없어졌으면 그 계정에 딸린 표지(쓰는 기능 목록)도 지운다.
+ *   엣지가 수집하는 서버로 바꿔도 목록은 남긴다 — 엣지로 가는 스토리지 수집 잡에는 중앙에 저장된 비밀번호가 실리므로, 목록을 지우면 OTP 없는 저장 하나로 ‘명령 실행에만’ 둔 비밀번호가 엣지로 나갔다(재현).
+ */
+function settleOwn(s) {
+  if (!hasOwnCred(s)) { delete s.ownFeatures; return; }
+  // v3.24 반증 F5(재현): 자기 자격이 생기면 계층 승인을 지운다 — 남겨 두면 위 단계 지정이 바뀌는 동안(이 서버는 ‘따로 정함’ 이라 확인 대상에서 빠진다)
+  //   묻혀 있다가 OTP 없는 ‘떼기’ 한 번으로 새 지정의 비밀번호를 물려받았다. 다시 물려받으려면 소유자 + OTP 승인.
+  if (!isSplitOwn(s)) delete s.inherit;
 }
 /** 이 서버가 지금 계층 지정을 물려받아도 되는가 — 승인이 있고, 승인 때의 주소 · 포트 · OS · 법인과 같고, 엣지 위임 서버가 아니다. */
 export function inheritActive(s = {}) {
@@ -387,6 +413,24 @@ function settleInherit(s, wasActive) {
   if (s && s.inherit && typeof s.inherit === 'object' && s.inherit.key !== '' && !(wasActive && inheritActive(s))) s.inherit = { ...s.inherit, key: '' };
 }
 /**
+ * 승인할 때의 법인(`inherit.dc`)이 지금과 달라졌으면 그 표지를 지운다 — 남겨 두면 법인을 되돌렸을 때 승인이 저절로 살아나, 그 사이 (걸리는 서버가 없어 확인 없이) 바뀐 구분 전체 계정이 그대로 나갔다(재현).
+ *   묶음(vCenter)에 걸린 계정은 법인과 무관하므로 계속 쓴다. 사용자 구분의 서버는 고르는 순서째 승인한 것이라 승인을 통째로 거둔다(안 그러면 구분 계정 대신 묶음 계정이 나간다). 목록을 못 읽는 동안은 모르므로 그대로 둔다.
+ * @returns {boolean} 바꿨는가
+ */
+function settleCorp(s) {
+  const dc = s?.inherit?.dc; if (!dc || datacentersLoadError() || datacenterOfServer(s) === dc) return false;
+  const { dc: _was, ...rest } = s.inherit; s.inherit = String(s.kind || '').trim() ? { ...rest, key: '' } : rest;
+  return true;
+}
+/** vCenter · 법인의 연결이 바뀐 저장 뒤 — 어긋난 승인을 한 번에 정리한다(한 번 쓰기). 쓰지 못하면 메모리를 되돌린다: 지금은 법인이 달라 어차피 쓰이지 않는다. */
+function settleCorps() {
+  const data = load(); if (loadErr.get()) return;
+  const had = data.servers.filter((s) => s.inherit?.dc).map((s) => [s, s.inherit]);
+  if (!had.filter(([s]) => settleCorp(s)).length) return;
+  try { persist(); } catch (e) { for (const [s, was] of had) s.inherit = was; console.warn(`[bmstor] 법인이 바뀐 서버의 승인을 정리하지 못했습니다(${String(e?.code || 'error').slice(0, 40)}) — 그 서버들은 지금 물려받지 않습니다`); }
+}
+onCorpLinksChange(settleCorps);
+/**
  * 서버가 자기 자격(키 · 공통 계정 · 비밀번호)을 갖고 있는가 — 있으면 ‘따로 정함’ 이고 계층 지정을 보지 않는다.
  *   키볼트: 비밀번호를 **못 읽은** 서버(`vaultIssue` 표지 · 등록부 메모리의 null)도 자기 자격이 있는 서버다 — ‘없음’ 으로 보면 위 단계의 다른 계정이 그 서버로 간다(거부되면 넘어가지 않는다는 D8 과 같은 이유).
  */
@@ -401,10 +445,11 @@ export const COLLECT_VIA = Object.freeze(['edge', 'central', 'auto']);
 /**
  * 추가/수정 — id 있으면 수정(빈 비밀번호는 기존 유지), 없으면 신규. 검증은 저장과 단일 소스.
  * @param {object} body
- * @param {{toSplit?:boolean}} [o] toSplit — 넣은 비밀번호가 **이 서버만의 비밀번호**(공통 계정으로 붙는 서버의 splits 줄)다. 서버 편집 창이 그렇게 밝힌 저장에만 라우트가 세운다(본문에 적힌 것은 읽지 않는다).
+ * @param {{src?:string, toSplit?:boolean}} [o] src — 누가 고친 비밀인가(키볼트의 ‘변경’ 표시 — 일괄 비밀번호 변경은 'rotate').
+ *   toSplit — 넣은 비밀번호가 **이 서버만의 비밀번호**(공통 계정으로 붙는 서버의 splits 줄)다. 서버 편집 창이 그렇게 밝힌 저장에만 라우트가 세운다(본문에 적힌 것은 읽지 않는다).
  *   없으면 서버 칸에만 쓴다: 예전에는 CSV 를 다시 올리기만 해도 파일의 옛 비밀번호가 방금 바꾼 비밀번호를 덮었고, 그 로그인이 거부되면 공통 계정 전체가 멈췄다(재현).
  */
-export function saveBmServer(body = {}, { toSplit = false } = {}) {
+export function saveBmServer(body = {}, { src = 'set', toSplit = false } = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): 읽지 못한 빈 목록에 넣지 않는다
   const data = load();
   // 쓰지 못하면 이 한 대만 되돌린다(전체 사본을 뜨지 않는다 — CSV 가 행마다 부른다). 제자리 복원 — 원래 암호문(lostSealed · 객체 열쇠)도 함께 되돌린다.
@@ -412,7 +457,7 @@ export function saveBmServer(body = {}, { toSplit = false } = {}) {
   const had = target ? structuredClone(target) : null; const hadSeal = target ? lostSealed.get(target) : null; const hadSplits = data.splits;
   const r = applyServerInput(data, body, { now: Date.now(), toSplit: toSplit === true });
   if (!r.ok) return r;
-  try { persist(); } catch (e) {
+  try { persist({ src }); } catch (e) {
     data.splits = hadSplits;
     if (target) { for (const k of Object.keys(target)) delete target[k]; Object.assign(target, had); if (hadSeal) lostSealed.set(target, hadSeal); } else data.servers.pop();
     throw e;
@@ -435,10 +480,10 @@ function applyServerInput(data, body = {}, { now = Date.now(), toSplit = false }
   if (issue) return { ok: false, reason: issue };
   const host = String(body.host || '').trim();
   const port = body.port === undefined || body.port === '' ? 22 : Number(body.port);
-  const username = String(body.username ?? 'root').trim() || 'root';
+  const existing = body.id ? data.servers.find((s) => s.id === body.id) : null;
+  const username = bodyUser(body, existing);
   const { mounts } = sanitizeMounts(body.mounts);
 
-  const existing = body.id ? data.servers.find((s) => s.id === body.id) : null;
   if (!existing && data.servers.length >= MAX_BM_SERVERS) return { ok: false, reason: ROOM_REASON };
   const inheritWasActive = !!existing && inheritActive(existing);   // 141회차: 쓰기 전 승인 효력(되돌리는 쓰기가 잠든 승인을 되살리지 않게)
   // 7b r3(재검증 R-N1) — **choke point**: 키 · 공통 계정 참조를 주소에 묶는(새 항목 · 주소 이동 · 다른 참조 · 같은 주소의 인증 방식 변경) 쓰기는
@@ -450,6 +495,7 @@ function applyServerInput(data, body = {}, { now = Date.now(), toSplit = false }
   const kept = (f) => (bind.moved || detach(f) ? '' : String(existing?.[f] || ''));
   const refOut = bindRefused ? { credRef: kept('credRef'), keyRef: kept('keyRef') } : { credRef: bind.cred, keyRef: bind.key };
   const server = existing || { id: crypto.randomBytes(5).toString('hex') };
+  const refsBefore = { key: String(existing?.keyRef || ''), cred: String(existing?.credRef || '') };
   const droppedSecrets = [];
   // v2.479(감사 S-2): host 변경 시 비밀번호 이월 금지. v2.607(감사 LEFT2607-06): host 만 보던 것을 공용 판정
   //   (host·port·username)으로 — 계정·포트를 바꿔도 옛 비밀번호가 새 계정으로 시도됐다. agent 변경은 승계한다(위임 수집에 필요).
@@ -514,10 +560,10 @@ function applyServerInput(data, body = {}, { now = Date.now(), toSplit = false }
   if (!existing && body.addrOnly === true) server.addrOnly = true;
   else if (body.addrOnly === false) delete server.addrOnly;
   settleInherit(server, inheritWasActive);   // 141회차: 이 쓰기로 효력을 잃었거나(OS · 법인 · 주소 · 포트 · 엣지) 잠든 승인이 되돌림으로 살아나면 — 죽인다
+  settleCorp(server);
   if (server.addrOnly && (server.password || server.keyRef || server.credRef || inheritActive(server))) delete server.addrOnly;
-  // v3.24 반증 F5(재현): 자기 자격이 생기면 계층 승인을 지운다 — 남겨 두면 위 단계 지정이 바뀌는 동안(이 서버는 ‘따로 정함’ 이라 확인 대상에서 빠진다)
-  //   묻혀 있다가 OTP 없는 ‘떼기’ 한 번으로 새 지정의 비밀번호를 물려받았다. 다시 물려받으려면 소유자 + OTP 승인.
-  if (hasOwnCred(server)) delete server.inherit;
+  if (String(server.keyRef || '') !== refsBefore.key || String(server.credRef || '') !== refsBefore.cred) delete server.ownFeatures;   // 다른 키 · 계정을 고르는 화면은 ‘이 서버의 계정’ 을 정한다 — 모든 기능에
+  settleOwn(server);
   if (!existing) data.servers.push(server);
   return { ok: true, server: redactIn(data, server), created: !existing, ...(droppedSecrets.length ? { droppedSecrets } : {}), ...(bindRefused ? { bindRefused: true } : {}), ...(toLine ? { splitSaved: true } : lineUsed ? { splitKept: true } : {}) };
 }
@@ -552,17 +598,17 @@ const writeFailed = (e) => (Number.isInteger(e?.status) && typeof e?.reason === 
   ? { ok: false, code: e.code || 'write-failed', status: e.status, reason: e.reason }
   : { ok: false, code: e?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 'SECRETS_POLICY_UNAVAILABLE' : 'write-failed', status: 503, reason: `OS 계정 등록부를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` });
 /** 줄 목록을 바꿔 한 번 저장한다 — 쓰지 못하면 메모리도 예전 목록이다. @returns {null | {ok:false, code, status, reason}} */
-function saveLines(data, next) {
+function saveLines(data, next, src = 'set') {
   const before = data.splits; data.splits = next;
-  try { persist(); return null; } catch (e) { data.splits = before; return writeFailed(e); }
+  try { persist({ src }); return null; } catch (e) { data.splits = before; return writeFailed(e); }
 }
 const lineUnread = (what) => (loadErr.get() ? { ok: false, code: 'registry-unreadable', status: 503, reason: `OS 계정 등록부를 읽지 못해 ${what}` } : null);
 function lineIssue(s, it, cur) {
   const no = (code, status, reason) => ({ ok: false, code, status, reason });
   if (String(s.agent || '').trim()) return no('edge-delegated', 409, '엣지가 수집하는 서버입니다 — 계정은 그 엣지 포탈에서 정합니다.');
   if (addrKey(s.host, s.port, s.username) !== String(it.expectAddr)) return no('moved', 409, '서버 주소 · 포트 · 계정이 바뀌었습니다.');
-  if (!REF_RE.acc.test(String(it.acct || ''))) return no('bad-ref', 400, '공통 계정 참조가 올바르지 않습니다.');
-  if (!(String(s.credRef || '') === it.acct || (!hasOwnCred(s) && inheritActive(s)) || cur?.acct === it.acct)) return no('not-shared', 409, '그 사이 이 서버의 계정이 바뀌었습니다.');
+  if (!/^(?:a|kv)_[0-9a-f]{12}$/.test(String(it.acct || ''))) return no('bad-ref', 400, '공통 계정 참조가 올바르지 않습니다.');
+  if (!(String(s.credRef || '') === it.acct || ((!hasOwnCred(s) || isSplitOwn(s)) && inheritActive(s)) || cur?.acct === it.acct)) return no('not-shared', 409, '그 사이 이 서버의 계정이 바뀌었습니다.');
   if (!String(it.login || '').trim() || String(it.login).length > 256) return no('bad-username', 400, '로그인 이름이 올바르지 않습니다.');
   return typeof it.password === 'string' && it.password !== '' ? null : no('need-secret', 400, '비밀번호가 없습니다.');
 }
@@ -583,7 +629,7 @@ export function putBmServerSplits(items, { by = 'rotate', now = Date.now() } = {
     if (no) return { ...no, id: sid };
     made.set(sid, { id: lineIdOf(sid), sid, acct: it.acct, username: String(it.login).trim(), host: s.host, port: Number(s.port) || 22, password: it.password, at: now, by }); had.set(sid, lineOf(data, sid));
   }
-  if (made.size) { const no = saveLines(data, data.splits.filter((l) => !made.has(l.sid)).concat([...made.values()])); if (no) return no; }
+  if (made.size) { const no = saveLines(data, data.splits.filter((l) => !made.has(l.sid)).concat([...made.values()]), by === 'rotate' ? 'rotate' : 'set'); if (no) return no; }
   const undo = (ids, { sharedOf = () => null } = {}) => {
     const d = load(); const left = []; const done = new Set(); const unread = lineUnread('되돌리지 못했습니다.'); if (unread) return { ...unread, done: [], left: [...new Set(ids)] };
     for (const id of new Set(ids)) {
@@ -634,6 +680,9 @@ export function replaceBmServerKeyRefs(fromId, toId) {
   return { ok: true, ids };
 }
 
+/** 전용 계정에 딸린 표지(비밀 아님 — 쓰는 기능 목록)의 사본 · 되돌리기 — 키 · 공통 계정 고르기의 previous 가 함께 싣는다. */
+const ownMarks = (s) => ({ ownFeatures: isSplitOwn(s) ? [...s.ownFeatures] : null });
+function putOwnMarks(s, previous = {}) { if (Array.isArray(previous.ownFeatures)) s.ownFeatures = [...previous.ownFeatures]; else delete s.ownFeatures; }
 /**
  * v3.9.0 SSH 공용 접속 — **같은 주소**에서 이 서버가 쓸 키만 바꾼다(키 회전 `replaceBmServerKeyRefs` 와 같은 꼴 — 접속처 불변이라 choke point 를 지나지 않는다).
  *  · keyRef 빈 값 = 서버 키를 떼고 공통 계정의 기본 키(또는 비밀번호)를 따른다. 키를 고르면 '비밀번호 고정'(osAuth) 표지를 지운다(고른 키가 쓰이게).
@@ -651,14 +700,14 @@ export function setBmServerKeyRef(id, keyRef, { expectAddr = null } = {}) {
   if (expectAddr != null && addr !== String(expectAddr)) return { ok: false, code: 'moved', status: 409, reason: '서버 주소 · 포트 · 계정이 바뀌었습니다 — 화면을 다시 읽으세요.' };
   const k = String(keyRef || '').trim();
   if (k && !REF_RE.key.test(k)) return { ok: false, code: 'bad-ref', reason: 'SSH 키 참조가 올바르지 않습니다.' };
-  const previous = { keyRef: String(s.keyRef || ''), osAuth: s.osAuth === 'password' ? 'password' : '', addrOnly: s.addrOnly === true, addr, inherit: s.inherit ? { ...s.inherit } : null };
-  const had = { keyRef: s.keyRef, osAuth: s.osAuth, addrOnly: s.addrOnly, inherit: s.inherit };
+  const previous = { keyRef: String(s.keyRef || ''), osAuth: s.osAuth === 'password' ? 'password' : '', addrOnly: s.addrOnly === true, addr, inherit: s.inherit ? { ...s.inherit } : null, ...ownMarks(s) };
+  const had = { keyRef: s.keyRef, osAuth: s.osAuth, addrOnly: s.addrOnly, inherit: s.inherit, ownFeatures: s.ownFeatures };
   if (k) s.keyRef = k; else delete s.keyRef;
   delete s.osAuth;
   if (s.addrOnly && (s.password || s.keyRef || s.credRef)) delete s.addrOnly;
-  if (hasOwnCred(s)) delete s.inherit;   // v3.24 반증 F5: 자기 자격이 생기면 계층 승인을 지운다(되돌리기는 previous.inherit)
+  delete s.ownFeatures; settleOwn(s);   // 이 화면은 ‘이 서버가 쓸 키’ 를 정한다 — 모든 기능에(되돌리기는 previous)
   try { persist(); } catch (e) {
-    for (const f of ['keyRef', 'osAuth', 'addrOnly', 'inherit']) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
+    for (const f of ['keyRef', 'osAuth', 'addrOnly', 'inherit', 'ownFeatures']) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
     return { ok: false, code: e?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 'SECRETS_POLICY_UNAVAILABLE' : 'write-failed', status: 503, reason: `OS 계정 등록부를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
   }
   return { ok: true, previous };
@@ -673,16 +722,26 @@ export function restoreBmServerKeyRef(id, previous = {}) {
   const s = data.servers.find((x) => x.id === String(id || ''));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버가 그 사이 지워졌습니다.' };
   if (addrKey(s.host, s.port, s.username) !== String(previous.addr || '')) return { ok: false, code: 'moved', status: 409, reason: '그 사이 서버 주소 · 포트 · 계정이 바뀌어 되돌리지 않았습니다(옛 키를 새 주소에 묶지 않음) — 서버 설정을 확인하세요.' };
-  const had = { keyRef: s.keyRef, osAuth: s.osAuth, addrOnly: s.addrOnly, inherit: s.inherit };
+  const had = { keyRef: s.keyRef, osAuth: s.osAuth, addrOnly: s.addrOnly, inherit: s.inherit, ownFeatures: s.ownFeatures };
+  putOwnMarks(s, previous);
   if (previous.keyRef) s.keyRef = previous.keyRef; else delete s.keyRef;
   if (previous.osAuth === 'password') s.osAuth = 'password'; else delete s.osAuth;
   if (previous.addrOnly) s.addrOnly = true; else delete s.addrOnly;
   if (previous.inherit) s.inherit = { ...previous.inherit };   // 그 사이 OS · 법인이 바뀌었으면 승인 키가 달라 저절로 효력이 없다(inheritActive)
   try { persist(); } catch (e) {
-    for (const f of ['keyRef', 'osAuth', 'addrOnly', 'inherit']) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
+    for (const f of ['keyRef', 'osAuth', 'addrOnly', 'inherit', 'ownFeatures']) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
     return { ok: false, code: 'write-failed', status: 503, reason: `되돌리지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
   }
   return { ok: true };
+}
+
+const INHERIT_FIELDS = Object.freeze(['inherit', 'keyRef', 'credRef', 'osAuth', 'addrOnly', 'password', 'ownFeatures']);
+const OWN_FIELDS = Object.freeze([...INHERIT_FIELDS, 'username']);
+/** 승인 하나를 세운다(한 대 · 여러 대가 같은 함수). dc — 승인할 때의 법인(키볼트 구분 전체 계정은 이것이 지금과 같을 때만 쓴다 — vCenter 를 다른 법인으로 옮기는 일은 OTP 없이 된다). */
+function grantInherit(s, { clearOwn = false, dc = '', by = '', now = Date.now() } = {}) {
+  if (clearOwn) { delete s.keyRef; delete s.credRef; delete s.osAuth; delete s.ownFeatures; s.password = ''; }
+  s.inherit = { key: inheritKeyOf(s), at: now, by: String(by || '').slice(0, 64), ...(dc ? { dc: String(dc).slice(0, 64) } : {}) };
+  delete s.addrOnly;
 }
 
 /**
@@ -693,7 +752,7 @@ export function restoreBmServerKeyRef(id, previous = {}) {
  *  · 엣지가 수집하는 서버는 물려받지 않는다(그 엣지가 자기 계정 · 키로 접속한다).
  * @returns {{ok:true, previous:object} | {ok:false, code:string, status?:number, reason:string}}  previous 는 비밀을 담지 않는다(되돌리기는 메모리의 previousSecret 로)
  */
-export function setBmServerInherit(id, { on = true, clearOwn = false, expectAddr = null, expectKey = null, by = '', now = Date.now() } = {}) {
+export function setBmServerInherit(id, { on = true, clearOwn = false, expectAddr = null, expectKey = null, dc = '', by = '', now = Date.now() } = {}) {
   const data = load();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 바꾸지 않았습니다.' };
   const s = data.servers.find((x) => x.id === String(id || ''));
@@ -703,13 +762,11 @@ export function setBmServerInherit(id, { on = true, clearOwn = false, expectAddr
   if (expectAddr != null && addr !== String(expectAddr)) return { ok: false, code: 'moved', status: 409, reason: '서버 주소 · 포트 · 계정이 바뀌었습니다 — 화면을 다시 읽으세요.' };
   // v3.24 반증 F8: 승인은 화면이 본 승인 키(주소 · 포트 · OS · 법인)와 같을 때만 — 본 뒤 OS · 법인이 바뀌면 소유자가 본 것과 다른 단계를 승인하게 된다.
   if (on && expectKey != null && inheritKeyOf(s) !== String(expectKey)) return { ok: false, code: 'moved', status: 409, reason: '서버의 OS 종류 · 법인이 바뀌었습니다 — 화면을 다시 읽으세요.' };
-  const FIELDS = ['inherit', 'keyRef', 'credRef', 'osAuth', 'addrOnly', 'password'];
+  const FIELDS = INHERIT_FIELDS;
   const had = Object.fromEntries(FIELDS.map((f) => [f, s[f] === undefined ? undefined : structuredClone(s[f])]));
   if (on) {
-    if (!clearOwn && hasOwnCred(s)) return { ok: false, code: 'has-own', status: 409, reason: '이 서버는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 그 계정을 떼면서 승인하세요.' };
-    if (clearOwn) { delete s.keyRef; delete s.credRef; delete s.osAuth; s.password = ''; }
-    s.inherit = { key: inheritKeyOf(s), at: now, by: String(by || '').slice(0, 64) };
-    delete s.addrOnly;
+    if (!clearOwn && hasOwnCred(s) && !isSplitOwn(s)) return { ok: false, code: 'has-own', status: 409, reason: '이 서버는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 그 계정을 떼면서 승인하세요.' };
+    grantInherit(s, { clearOwn, dc, by, now });
   } else {
     delete s.inherit;
   }
@@ -717,20 +774,20 @@ export function setBmServerInherit(id, { on = true, clearOwn = false, expectAddr
     for (const f of FIELDS) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
     return { ok: false, code: e?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 'SECRETS_POLICY_UNAVAILABLE' : 'write-failed', status: 503, reason: `OS 계정 등록부를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
   }
-  return { ok: true, previous: { addr, inherit: had.inherit ? { ...had.inherit } : null, keyRef: had.keyRef || '', credRef: had.credRef || '', osAuth: had.osAuth || '', addrOnly: had.addrOnly === true, hadPassword: !!had.password } };
+  return { ok: true, previous: { addr, inherit: had.inherit ? { ...had.inherit } : null, keyRef: had.keyRef || '', credRef: had.credRef || '', osAuth: had.osAuth || '', addrOnly: had.addrOnly === true, ...ownMarks(had), hadPassword: !!had.password } };
 }
 
 /**
  * 점검 2회차 Q2(재현 — 1,000대 등록부 중 666대 승인에 이벤트 루프 최대 1.7초(평문) · 3.6초(암호화)): 승인 여러 대를 **한 번 쓰기**로.
  *  · 서버마다 setBmServerInherit 와 같은 판정(엣지 · 접속처 · 승인 키 · 자기 자격)을 하고, 통과한 것만 메모리에 세운 뒤 persist 한 번.
  *  · 쓰기에 실패하면 이번에 바꾼 서버를 모두 되돌린다(일부만 남지 않는다).
- * @param {Array<{id:string, expectAddr:string, expectKey:string}>} items
+ * @param {Array<{id:string, expectAddr:string, expectKey:string, dc?:string}>} items
  * @returns {{ok:boolean, done:string[], failed:Array<{id,code,reason}>, code?, status?, reason?}}
  */
 export function setBmServersInherit(items = [], { clearOwn = false, by = '', now = Date.now() } = {}) {
   const data = load();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 바꾸지 않았습니다.', done: [], failed: [] };
-  const FIELDS = ['inherit', 'keyRef', 'credRef', 'osAuth', 'addrOnly', 'password'];
+  const FIELDS = INHERIT_FIELDS;
   const byId = new Map(data.servers.map((x) => [x.id, x]));
   const undo = []; const done = []; const failed = [];
   for (const it of Array.isArray(items) ? items : []) {
@@ -740,11 +797,9 @@ export function setBmServersInherit(items = [], { clearOwn = false, by = '', now
     if (String(s.agent || '').trim()) { fail('edge-delegated', '엣지가 수집하는 서버입니다.'); continue; }
     if (it.expectAddr == null || addrKey(s.host, s.port, s.username) !== String(it.expectAddr)) { fail('moved', '서버 주소 · 포트 · 계정이 바뀌었습니다 — 화면을 다시 읽으세요.'); continue; }
     if (it.expectKey == null || inheritKeyOf(s) !== String(it.expectKey)) { fail('moved', '서버의 OS 종류 · 법인이 바뀌었습니다 — 화면을 다시 읽으세요.'); continue; }
-    if (!clearOwn && hasOwnCred(s)) { fail('has-own', '이 서버는 따로 정한 계정이 있습니다.'); continue; }
+    if (!clearOwn && hasOwnCred(s) && !isSplitOwn(s)) { fail('has-own', '이 서버는 따로 정한 계정이 있습니다.'); continue; }
     undo.push([s, Object.fromEntries(FIELDS.map((f) => [f, s[f] === undefined ? undefined : structuredClone(s[f])]))]);
-    if (clearOwn) { delete s.keyRef; delete s.credRef; delete s.osAuth; s.password = ''; }
-    s.inherit = { key: inheritKeyOf(s), at: now, by: String(by || '').slice(0, 64) };
-    delete s.addrOnly;
+    grantInherit(s, { clearOwn, dc: it.dc, by, now });
     done.push(s.id);
   }
   if (!done.length) return { ok: failed.length === 0, done, failed };
@@ -770,14 +825,14 @@ export function setBmServerCredRef(id, credRef, { expectAddr = null } = {}) {
   if (expectAddr != null && addr !== String(expectAddr)) return { ok: false, code: 'moved', status: 409, reason: '서버 주소 · 포트 · 계정이 바뀌었습니다 — 화면을 다시 읽으세요.' };
   const c = String(credRef || '').trim();
   if (!REF_RE.acc.test(c)) return { ok: false, code: 'bad-ref', reason: '공통 계정 참조가 올바르지 않습니다.' };
-  const FIELDS = ['credRef', 'keyRef', 'osAuth', 'inherit', 'addrOnly'];
+  const FIELDS = ['credRef', 'keyRef', 'osAuth', 'inherit', 'addrOnly', 'ownFeatures'];
   const had = Object.fromEntries(FIELDS.map((f) => [f, s[f] === undefined ? undefined : structuredClone(s[f])]));
-  s.credRef = c; delete s.keyRef; delete s.osAuth; delete s.inherit; delete s.addrOnly;
+  s.credRef = c; delete s.keyRef; delete s.osAuth; delete s.inherit; delete s.addrOnly; delete s.ownFeatures;
   try { persist(); } catch (e) {
     for (const f of FIELDS) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
     return { ok: false, code: 'write-failed', status: 503, reason: `OS 계정 등록부를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
   }
-  return { ok: true, previous: { addr, credRef: had.credRef || '', keyRef: had.keyRef || '', osAuth: had.osAuth || '', inherit: had.inherit ? { ...had.inherit } : null, addrOnly: had.addrOnly === true } };
+  return { ok: true, previous: { addr, credRef: had.credRef || '', keyRef: had.keyRef || '', osAuth: had.osAuth || '', inherit: had.inherit ? { ...had.inherit } : null, addrOnly: had.addrOnly === true, ...ownMarks(had) } };
 }
 /** 되돌리기(setBmServerCredRef · setBmServerInherit 의 previous). 그 사이 접속처가 바뀌었으면 되돌리지 않는다(restoreBmServerKeyRef 와 같은 규칙). */
 export function restoreBmServerAccess(id, previous = {}) {
@@ -786,11 +841,12 @@ export function restoreBmServerAccess(id, previous = {}) {
   const s = data.servers.find((x) => x.id === String(id || ''));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버가 그 사이 지워졌습니다.' };
   if (addrKey(s.host, s.port, s.username) !== String(previous.addr || '')) return { ok: false, code: 'moved', status: 409, reason: '그 사이 서버 주소 · 포트 · 계정이 바뀌어 되돌리지 않았습니다 — 서버 설정을 확인하세요.' };
-  const FIELDS = ['credRef', 'keyRef', 'osAuth', 'inherit', 'addrOnly'];
+  const FIELDS = ['credRef', 'keyRef', 'osAuth', 'inherit', 'addrOnly', 'ownFeatures'];
   const had = Object.fromEntries(FIELDS.map((f) => [f, s[f] === undefined ? undefined : structuredClone(s[f])]));
   for (const f of ['credRef', 'keyRef', 'osAuth']) { if (previous[f]) s[f] = previous[f]; else delete s[f]; }
   if (previous.inherit) s.inherit = { ...previous.inherit }; else delete s.inherit;
   if (previous.addrOnly) s.addrOnly = true; else delete s.addrOnly;
+  putOwnMarks(s, previous);
   try { persist(); } catch (e) {
     for (const f of FIELDS) { if (had[f] === undefined) delete s[f]; else s[f] = had[f]; }
     return { ok: false, code: 'write-failed', status: 503, reason: `되돌리지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
@@ -841,6 +897,108 @@ export function setBmServersOs(map = {}) {
     return { ok: false, code: 'write-failed', status: 503, reason: `OS 계정 등록부를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` };
   }
   return { ok: true, changed: had.size };
+}
+
+/**
+ * 키볼트 — 사용자 구분 바꾸기(여러 대 · 한 번 쓰기). kind '' = 기본 구분으로. 구분이 있는지 · 바탕이 맞는지는 호출부(keyvault/service.js)가 본다.
+ *  · 물려받을 계정이 달라지므로 승인은 죽는다(settleInherit — 되돌려도 살아나지 않는다 · 다시 승인). 전용 계정은 그대로다.
+ *  · 화면이 본 값(expectKind · expectKey)과 다르면 그 서버만 건너뛴다. 엣지가 수집하는 서버는 계정을 물려받지 않아 구분을 두지 않는다.
+ * @param {Array<{id:string, expectKey?:string}>} items
+ */
+export function setBmServersKind(items = [], kind = '') {
+  const data = load();
+  if (loadErr.get()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 바꾸지 않았습니다.', done: [], failed: [] };
+  const k = String(kind || '').trim().slice(0, 40);
+  const byId = new Map(data.servers.map((x) => [x.id, x]));
+  const undo = []; const done = []; const failed = []; let lost = 0;
+  for (const it of Array.isArray(items) ? items : []) {
+    const s = byId.get(String(it?.id || ''));
+    const fail = (code, reason) => failed.push({ id: String(it?.id || ''), code, reason });
+    if (!s) { fail('not-found', '서버를 찾을 수 없습니다.'); continue; }
+    if (k && String(s.agent || '').trim()) { fail('edge-delegated', '엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 정합니다.'); continue; }   // 빼는 것(빈 값)은 된다 — 이 값은 중앙에만 있다
+    if (it.expectKey != null && inheritKeyOf(s) !== String(it.expectKey)) { fail('moved', '서버의 주소 · OS · 법인 · 구분이 바뀌었습니다 — 화면을 다시 읽으세요.'); continue; }
+    if (String(s.kind || '') === k) { done.push(s.id); continue; }
+    const wasActive = inheritActive(s);
+    undo.push([s, s.kind, s.inherit]);
+    if (k) s.kind = k; else delete s.kind;
+    settleInherit(s, wasActive);
+    if (wasActive) lost += 1;
+    done.push(s.id);
+  }
+  if (!undo.length) return { ok: failed.length === 0, done, failed, changed: 0, inheritLost: 0 };
+  try { persist(); } catch (e) {
+    for (const [s, kd, ih] of undo) { if (kd === undefined) delete s.kind; else s.kind = kd; if (ih === undefined) delete s.inherit; else s.inherit = ih; }
+    return { ...writeFailed(e), done: [], failed };
+  }
+  return { ok: failed.length === 0, done, failed, changed: undo.length, inheritLost: lost };
+}
+
+/**
+ * 키볼트 — **대상 전용 계정** 정하기 · 바꾸기 · 지우기(같은 주소 · 한 번 쓰기).
+ *  · ⚠ 비밀을 주소에 묶는 쓰기 — 부르는 곳은 keyvault/service.js 하나(설정 소유자 등급 + 본인 OTP 라우트 뒤 · 소스 스윕).
+ *  · own = null 이면 지운다. 아니면 { username, password | keyRef, features } — features 가 배열이면 그 기능에만 쓰고 나머지는 물려받은 계정(승인은 남는다), null 이면 모든 기능(승인은 지운다).
+ *    비밀번호를 비우면 지금 것을 그대로 둔다(계정 이름이 같을 때만 — 이름이 바뀌면 다른 계정이다).
+ *  · 접속 확인에 실패하면 서비스가 `undo()` 로 되돌린다 — 되돌리기는 메모리의 예전 값으로 하고(비밀을 밖으로 내주지 않는다) 그 사이 접속처가 바뀌었으면 하지 않는다.
+ */
+export function setBmServerOwn(id, own, { expectAddr = null } = {}) {
+  const r = putBmServersOwn([{ id, own, expectAddr }]); if (!r.ok) return r;
+  return { ok: true, had: r.had[0], undo: r.undo };
+}
+/** 한 대의 자격 칸을 메모리에서 바꾼다(쓰지 않는다). @returns {object|null} 거절이면 그 까닭 — 바꾼 것이 없다 */
+function applyTargetOwn(s, own, expectAddr) {
+  // 엣지가 수집하는 서버의 비밀번호는 지금처럼 중앙에 두고 수집 잡에 실린다(D7) — 키는 엣지로 보내지 않으므로 여기서 정하지 않는다
+  if (String(s.agent || '').trim() && String(own?.keyRef || '').trim()) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다 — 키는 그 엣지 포탈에서 등록합니다(키는 엣지로 보내지 않습니다).' };
+  if (expectAddr != null && addrKey(s.host, s.port, s.username) !== String(expectAddr)) return { ok: false, code: 'moved', status: 409, reason: '서버 주소 · 포트 · 계정이 바뀌었습니다 — 화면을 다시 읽으세요.' };
+  if (!own) { delete s.keyRef; delete s.credRef; delete s.osAuth; delete s.ownFeatures; s.password = ''; settleOwn(s); return null; }
+  const username = String(own.username || '').trim();
+  if (!username || username.length > 256 || /[\s'"`;|&<>$]/.test(username)) return { ok: false, code: 'bad-username', status: 400, reason: '계정 이름에 쓸 수 없는 글자가 있습니다.' };
+  const keyRef = String(own.keyRef || '').trim();
+  if (keyRef && !REF_RE.key.test(keyRef)) return { ok: false, code: 'bad-ref', status: 400, reason: 'SSH 키 참조가 올바르지 않습니다.' };
+  const given = typeof own.password === 'string' && own.password !== '';
+  const same = username.toLowerCase() === String(s.username || 'root').toLowerCase() && !s.keyRef && !s.credRef;
+  if (!keyRef && !given && !(same && (s.password || s.password === null))) return { ok: false, code: 'need-secret', status: 400, reason: '비밀번호나 키를 넣으세요.' };
+  s.username = username; delete s.credRef; delete s.osAuth;
+  if (keyRef) { s.keyRef = keyRef; s.password = ''; } else { delete s.keyRef; if (given) s.password = own.password; }
+  if (Array.isArray(own.features)) s.ownFeatures = [...new Set(own.features.map((x) => String(x)))]; else delete s.ownFeatures;
+  delete s.addrOnly; settleOwn(s);
+  return null;
+}
+/**
+ * 여러 대의 전용 계정을 **한 번의 쓰기로**(키볼트 가져오기 — 200대를 하나씩 쓰면 3.6초). 한 대라도 거절되거나 쓰지 못하면 아무것도 바꾸지 않는다.
+ * @param {{id:string, own:object|null, expectAddr?:string|null}[]} items  own — setBmServerOwn 과 같다 · 같은 서버가 두 번 들어 있으면 거절한다
+ * @returns {{ok:true, had:object[], undo:() => object}|{ok:false, code, status, reason, id?:string}} undo — 부르기 전으로(그 사이 주소 · 계정이 바뀌었으면 거절). src — 전용 비밀번호의 출처(own.js)
+ */
+export function putBmServersOwn(items, { src = 'set' } = {}) {
+  const data = load();
+  if (loadErr.get()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못해 바꾸지 않았습니다.' };
+  const byId = new Map(data.servers.map((x) => [x.id, x])); const done = new Map();
+  const take = (s) => Object.fromEntries(OWN_FIELDS.map((f) => [f, s[f] === undefined ? undefined : structuredClone(s[f])]));
+  const put = (s, v, sealed) => { for (const f of OWN_FIELDS) { if (v[f] === undefined) delete s[f]; else s[f] = v[f]; } if (sealed && s.password === null) lostSealed.set(s, sealed); };
+  const back = () => { for (const [s, x] of done) put(s, x.had, x.sealed); };
+  for (const it of items) {
+    const s = byId.get(String(it.id || ''));
+    const bad = !s ? { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' } : done.has(s) ? { ok: false, code: 'duplicate', status: 409, reason: '같은 서버가 두 번 들어 있습니다.' } : null;
+    if (bad) { back(); return { ...bad, id: String(it.id || '') }; }
+    const x = { had: take(s), sealed: lostSealed.get(s) }; const no = applyTargetOwn(s, it.own, it.expectAddr ?? null);
+    if (no) { back(); return { ...no, id: s.id }; }
+    done.set(s, x);
+  }
+  const ages = new Map([...done.keys()].map((s) => [String(s.id), KV.ageOf(s.id)]));
+  try { persist({ src }); } catch (e) { back(); return writeFailed(e); }
+  const after = new Map([...done.keys()].map((s) => [s, addrKey(s.host, s.port, s.username)]));
+  const undo = () => {
+    const live = new Map(load().servers.map((y) => [y.id, y]));
+    for (const [s, addr] of after) {
+      const x = live.get(s.id);
+      if (!x) return { ok: false, code: 'not-found', status: 404, reason: '서버가 그 사이 지워졌습니다.' };
+      if (x !== s || addrKey(x.host, x.port, x.username) !== addr) return { ok: false, code: 'moved', status: 409, reason: '그 사이 서버 주소 · 포트 · 계정이 바뀌어 되돌리지 않았습니다 — 서버 설정을 확인하세요.' };
+    }
+    const cur = new Map([...done.keys()].map((s) => [s, take(s)])); back();
+    try { persist({ ages }); } catch (e) { for (const [s, v] of cur) put(s, v, null); return writeFailed(e); }
+    return { ok: true };
+  };
+  const had = (h) => ({ secret: !!(h.password || h.password === null), keyRef: h.keyRef || '', credRef: h.credRef || '', username: h.username || '', ownFeatures: Array.isArray(h.ownFeatures) ? h.ownFeatures : null });
+  return { ok: true, had: [...done.values()].map((x) => had(x.had)), undo };
 }
 
 export function removeBmServer(id) {
