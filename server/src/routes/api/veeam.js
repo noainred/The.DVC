@@ -66,7 +66,7 @@ import { acquireExport } from '../../util/exportBusy.js';   // v2.781(점검 G3 
 import { getMarks, setMarks, markCounts, markView, marksRev, marksUnreadable, marksCorruptKept, MAX_IDS_PER_REQUEST } from '../../veeam/backupMarks.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { pushAll } from '../../util/pushAll.js';
-import { listEms, getEmWithSecret } from '../../veeam/em/registry.js';
+import { listEms, getEmWithSecret, isCurrentEmAccess } from '../../veeam/em/registry.js';
 import { getEmRecord } from '../../veeam/em/store.js';
 import { emPollMs, emAuthGuard } from '../../veeam/em/poller.js';
 import { sessionDetail } from '../../veeam/em/client.js';
@@ -1564,7 +1564,7 @@ export function registerBackupStatus(api) {
       return res.json(detailView(body));
     } catch (e) {
       const reason = String(e?.message || e).slice(0, 400);
-      if (e?.authFailed) { emAuthGuard.markAuthStopped(em.id, em, reason); emAuthGuard.flush(); }
+      if (e?.authFailed && isCurrentEmAccess(em)) { emAuthGuard.markAuthStopped(em.id, em, reason); emAuthGuard.flush(); }
       return res.status(502).json({ ok: false, reason: admin ? reason : (e?.authFailed ? `인증 실패로 ${EM_FAIL_TEXT}` : EM_FAIL_TEXT), ...(e?.authFailed ? { code: 'auth' } : {}) });   // G7 후속 N-2: '인증 실패 — … — …' 겹침 대신 한 문장
     } finally { _emDetailBusy.delete(em.id); }
   });

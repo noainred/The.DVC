@@ -204,7 +204,7 @@ function noteSide(m, side, { authFailed = false, ok = false, reason = '' } = {})
   if (authFailed) {
     const rec = netmonAuthGuard.markAuthStopped(dev.id, dev, reason || 'SSH 인증 실패');
     console.warn(`[netmon] '${m.name}' ${side} 쪽 SSH 인증 실패 — 주기 실행을 멈춥니다(${rec.attempts}회). 계정·비밀번호를 고치면 자동 재개되고 '지금 실행' 은 막지 않습니다.`);
-  } else if (ok && netmonAuthGuard.clearAuthStop(dev.id)) {
+  } else if (ok && netmonAuthGuard.clearAuthStop(dev.id, { dev })) {
     console.log(`[netmon] '${m.name}' ${side} 쪽 SSH 로그인 성공 — 인증 실패 정지를 풀었습니다`);
   }
 }

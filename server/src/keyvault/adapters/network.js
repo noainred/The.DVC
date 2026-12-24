@@ -208,7 +208,7 @@ function stateOf(st, d, ctx) {
   if (stop && isUnreadStop(stop)) return { state: 'unknown', why: '로그인 거부 기록을 읽지 못했습니다', lastOkAt };
   if (stop && (direct || st.edgeStopMine(d, last, settled))) {
     const stoppedAt = ms(stop.at) || ms(stop.since) || null;
-    // 거부 뒤에 이 화면의 확인이 성공했다 — 계정은 맞지만 주기 수집의 정지는 그 도구가 푼다(여기서 풀지 않는다)
+    // 거부 뒤에 이 화면의 확인이 성공했다 — 그런데도 정지가 남아 있다(보통은 그 도구의 연결 시험이 저장된 값 그대로 통하면 정지를 푼다 — authGuard clearByTest)
     if (lastOkAt && stoppedAt && lastOkAt > stoppedAt) return { state: 'stopped', why: `로그인은 되지만 주기 수집이 멈춰 있습니다 — ${st.tool} 화면에서 지금 수집하세요`, stoppedAt, lastOkAt };
     return { state: 'rejected', why: '이 장비가 로그인을 거부해 주기 수집을 멈췄습니다', stoppedAt, lastOkAt };
   }
@@ -388,7 +388,7 @@ export async function test(id, { by = '' } = {}) {
   const p = { auth: st.authOf(d), username: st.userOf(d), secret: st.secretOf(d), given: false, stored: true };
   const issue = st.issue(st.bodyOf(d, p), d); if (issue) return no('cannot-verify', String(issue).slice(0, 300));   // 저장된 주소가 지금 규칙(SSRF)에 걸린다
   const r = await loginOnce(st, d, p); if (r.busy) return BUSY();
-  if (r.ok) noteOk(st, d, Date.now());   // 이 장비가 거부해서 선 정지는 그 도구가 푼다
+  if (r.ok) noteOk(st, d, Date.now());   // 이 장비가 거부해서 선 정지는 두 도구의 연결 시험이 푼다(저장된 접속처 · 자격 그대로 통했을 때 — authGuard clearByTest)
   else if (r.kind === 'auth-rejected') st.guard.markAuthStopped(d.id, st.resultOf(d), r.reason);   // 저장된 값이 거부됐다 — 다음 주기가 같은 값을 또 보내지 않게
   return { ok: r.ok, kind: r.kind, reason: r.reason, who: p.username };
 }

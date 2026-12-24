@@ -462,7 +462,7 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
     const r = await testVmGuestSsh({ ipAddresses: [host] }, { username, password }, { timeoutMs: st.timeoutMs, port, trace: seed });
     // v2.590(감사 F2): 저장된 자격증명(비밀번호 미입력)으로 성공했으면 그 서버의 인증 실패 정지를 푼다 — 원격에서
     //   잠금만 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동 재개되지 않는다.
-    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`));
+    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`, { dev: { id: `phys|${b.id}`, host, port, username, password } }));
     res.json({ ok: true, host, port, ...r, ...(authStopCleared ? { authStopCleared } : {}) });
   } catch (e) { res.json({ ok: false, host, port, login: false, read: false, error: e.message, trace: seed }); }
 });
@@ -669,13 +669,13 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
           else if (gAcc || sAcc) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
           else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           if (isCfg) {
-            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
+            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id, { dev: vmDev })) r.authStopCleared = true; }
             else if (authFail && !foreignFail && (!chk || chk.record === 'vm')) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
             // SSH 만 거부(게스트 작업은 받아들임 · 확인이 받아들임 · 확인을 보내지 않음) → SSH 전용 기록
             //   17회차(R16-M1 이음매 — R-b 보고): 폴러와 같은 쓰기 손잡이 하나(sshCollect markSshHeld) — 확인 통함(게스트가 받아들임 · 확인 통함)과 판정 대기(확인을 보내지 못함)를 사유 머리로 가른다.
             //   예전에는 표지 없이 써서 sshHeldKindOf 가 '판정 대기' 로 읽었다(확인 통함인데 화면이 '계정이 맞는지 모름').
             if (authFail && sshAuthFail && !foreignFail && (logonOk || chk?.record === 'ssh')) markSshHeld(gpuAuthGuard, sshDev, String(authFail), logonOk ? 'confirmed' : (chk?.held || 'pending'));
-            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
+            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id, { dev: sshDev });
           }
           if (sshWeak) r = { ...r, notEvidence: true, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_NOT_EVIDENCE_TEXT}` }) };
           else if (foreignFail) r = { ...r, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_FOREIGN_FAIL_TEXT}` }) };

@@ -106,7 +106,7 @@ export async function addUsersToVms({ vcenterId, vmIds = [], username, password,
           const r = await addGuestUser(c, moref, creds, { username, password, sudo, nopasswd, isWindows, dlHosts });
           // 스크립트가 돌았다 = 게스트가 계정을 받아들였다(장부의 통함 — 확인 후보)
           acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId });
-          if (isCfg) gpuAuthGuard.clearAuthStop(dev.id);
+          if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev });
           results[at] = { vmId, name, ok: r.ok, exitCode: r.exitCode, stdout: r.stdout, error: r.ok ? null : (r.stderr || `exitCode=${r.exitCode}`) };
         } catch (e) {
           if (isGpuAuthError(e)) {
@@ -115,7 +115,7 @@ export async function addUsersToVms({ vcenterId, vmIds = [], username, password,
             await acct.reject(g, vcenterId, e.message, vmId);
             results[at] = { vmId, name, ok: false, authFailed: true, error: `게스트 로그인 실패(게스트 인증 계정 거부)${isCfg ? ' — 그 VM 은 계정을 고칠 때까지 주기 수집에서 건너뜁니다' : ''}` };
           } else {
-            if (guestLogonAccepted(e)) { acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id); }
+            if (guestLogonAccepted(e)) { acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); }
             results[at] = { vmId, name, ok: false, error: e.guestDiag ? e.message : String(e.message).slice(0, 200) };
           }
         } finally {

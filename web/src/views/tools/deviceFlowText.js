@@ -5,11 +5,11 @@
  * (v2.553 규약). 키 집합은 서버 테스트(`devFlow2588.test.js`)가 대조한다 — 한쪽만 늘면 화면이 코드를 그대로 보여준다.
  * ⚠ 문구에 백틱 금지(BoldText 는 **강조** 만 해석한다).
  */
-import { ageText, spanText, bytesText, STATE_LABEL as EDGE_STATE_LABEL, STATE_COLOR as EDGE_STATE_COLOR, REASON_TEXT } from './commMapText.js';
+import { ageText, spanText, bytesText, STATE_LABEL as EDGE_STATE_LABEL, STATE_COLOR as EDGE_STATE_COLOR, REASON_TEXT, displayReasons } from './commMapText.js';
 import { unauthNote, sharedUrlNote, sharedMark } from './dataFlowText.js';
 export { sharedMark };
 
-export { ageText, spanText, bytesText, EDGE_STATE_LABEL, EDGE_STATE_COLOR, REASON_TEXT };
+export { ageText, displayReasons, spanText, bytesText, EDGE_STATE_LABEL, EDGE_STATE_COLOR, REASON_TEXT };
 
 export const DEV_KIND_LABEL = Object.freeze({ vcenter: 'vCenter', idrac: 'iDRAC 서버', storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU' });
 export const DEV_KIND_SHORT = Object.freeze({ vcenter: 'vCenter', idrac: 'iDRAC', storage: '스토리지', sanswitch: 'SAN', pdu: 'PDU' });
@@ -106,15 +106,33 @@ export function reasonText(code) {
   return r ? `${r.title} ${r.fix}`.trim() : String(code || '');
 }
 
+/** 판정할 기록이 없는 채널인가(상태 none 이거나 경로 0). */
+const channelEmpty = (c) => !c || c.state === 'none' || !c.routes;
+/**
+ * 채널 상태 글자(표 칸). v3.131.1 반증 5차 R2(재현): 확인된 통신은 없지만 **판정에서 뺀 연결이 있는** 채널을 ‘기록 없음’ 이라 적었다 —
+ *  그 이름으로 온 통신은 있었고 뺐을 뿐이다(통신 지도는 같은 상태를 ‘확인된 수신 없음’ 이라 한다 — `commMapText.pushStateLabel`).
+ */
+export function channelStateLabel(c) {
+  if (channelEmpty(c)) return Number(c?.claimed) > 0 ? '확인된 통신 없음' : CH_STATE_LABEL.none;
+  return CH_STATE_LABEL[c.state] || CH_STATE_LABEL.none;
+}
+
 /** 채널 한 줄 설명. */
 export function channelText(c = {}, now = Date.now()) {
-  if (!c || c.state === 'none' || !c.routes) return '기록 없음 — 중앙이 시작된 뒤 이 방향 통신이 없었습니다(정상이라는 뜻이 아닙니다).';
+  // v3.131.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 채널 상태에서 뺐다 — 뺀 수를 밝힌다.
+  const claimed = Number(c?.claimed) > 0 ? `이 엣지의 토큰으로 확인되지 않은 연결 ${Number(c.claimed)}개는 뺌` : '';
+  if (channelEmpty(c)) {
+    // 반증 5차 R2: 뺀 연결이 있으면 ‘이 방향 통신이 없었습니다’ 는 틀린 말이다 — 확인된 통신이 없다는 것과 뺀 수 · 볼 곳만 말한다(원인을 단정하지 않는다).
+    if (claimed) return `확인된 통신 없음 — 이 방향에는 이 엣지의 토큰으로 확인된 통신이 없습니다(정상이라는 뜻이 아닙니다). 같은 이름으로 온 확인되지 않은 연결 ${Number(c.claimed)}개는 판정에 넣지 않았습니다 — 데이터 흐름 지도에서 그 연결을 볼 수 있습니다.`;
+    return '기록 없음 — 중앙이 시작된 뒤 이 방향 통신이 없었습니다(정상이라는 뜻이 아닙니다).';
+  }
   const bits = [`${CH_STATE_LABEL[c.state]} · 경로 ${c.routes}개`];
   if (c.failRoutes) bits.push(`실패 ${c.failRoutes}`);
   if (c.staleRoutes) bits.push(`낡음 ${c.staleRoutes}`);
   bits.push(`마지막 성공 ${c.lastOkAt ? ageText(c.lastOkAt, now) : '없음'}`);
   if (c.lastFailAt) bits.push(`마지막 실패 ${ageText(c.lastFailAt, now)}`);
   if (c.unverified) bits.push('이름 미검증');
+  if (claimed) bits.push(claimed);
   return bits.join(' · ');
 }
 
@@ -126,7 +144,7 @@ export function headerNote(data = {}, now = Date.now()) {
   const unreg = (data.edges || []).filter((e) => !e.registered).length;
   if (unreg) parts.push(`등록부에 없는 이름 ${unreg}개가 통신 기록에 있어 노드로 함께 그렸습니다.`);
   if (tot.unassignedDevices) parts.push(`어느 엣지에도 붙일 수 없는 장비 **${tot.unassignedDevices}대**는 아래에 따로 모았습니다.`);
-  if (Number(data.rejectsWithoutTime) > 0) parts.push(`시각을 모르는 거부 ${data.rejectsWithoutTime}건은 선에 넣지 않았습니다.`);
+  if (Number(data.rejectsWithoutTime) > 0) parts.push(`경로나 시각을 모르는 거부 ${data.rejectsWithoutTime}건은 선에 넣지 않았습니다.`);
   const un = unauthNote(data, now);
   if (un) parts.push(un);
   const sh = sharedUrlNote(data); // v2.601 WEB2601-02

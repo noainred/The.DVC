@@ -18,10 +18,10 @@
  */
 import { parseObjectContent, xmlUnescape } from './soapParse.js';
 import { config } from '../config.js';
-import { credHashOf } from '../util/authGuard.js';
+import { credKeyOf } from '../util/authGuard.js';
 
 // 접속처 + 자격증명 지문 — 둘 중 하나가 바뀌면 세션을 버린다(옛 세션이 옛 주소·계정으로 남지 않게).
-const accessKey = (vc) => `${vc?.host || ''}|${credHashOf(vc)}`;
+const accessKey = (vc) => `${vc?.host || ''}|${credKeyOf(vc)}`;
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const IDLE_MS = 15 * 60_000;

@@ -24,6 +24,8 @@ import { ssrfBlockReason, ssrfBlockReasonResolved } from '../collector/registry.
 import { ssrfLookup } from '../util/ssrfLookup.js';   // v2.506: DNS 리바인딩(TOCTOU) 차단
 import { deviceTlsConnect, tlsModeInfo } from '../security/tlsTrust.js'; // 2026-10-09 S-02: CA 체인 또는 승인 지문 — AD 계정 전에 판정
 import { normRequestTimeoutMs, effectiveRequestTimeoutMs } from '../vcenter/soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분]
+import { horizonAuthGuard } from './authGuard.js';
+import { releaseMovedStops } from '../util/authGuard.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 
 const FILE = path.join(config.configDir, 'horizon.json');
@@ -57,7 +59,7 @@ const dispatcher = new Agent({ connect: deviceTlsConnect({ subsystem: 'horizon',
  * 전체 점검 36회차 F4(재현): 손상 · 읽기 오류를 기억하고 그동안 등록 · 삭제를 거절한다 — 예전에는 빈 목록을 돌려주고 저장을 막지 않아, 손상 뒤 첫 저장이
  *   주 파일을 그 한 건만으로 만들었다(원본은 보존본에 남지만 사람이 손으로 합쳐야 했다). 읽기 오류(EACCES · EISDIR)는 옮기지 않는다(34회차 F4 와 같은 규약).
  */
-const _loadErr = makeSettingsLoadError(() => FILE, { label: 'Horizon 커넥션 서버 등록부 — 확정하면 빈 등록부로 시작합니다(손상 보존본은 그대로 · 자격증명은 다시 입력)', confirm: () => saveHorizon([]) });
+const _loadErr = makeSettingsLoadError(() => FILE, { label: 'Horizon 커넥션 서버 등록부 — 확정하면 빈 등록부로 시작합니다(손상 보존본은 그대로 · 자격증명은 다시 입력)', confirm: () => saveHorizon([], []) });
 export function horizonLoadError() { loadHorizon(); return _loadErr.get(); }
 const UNREADABLE = { ok: false, code: 'settings-unreadable', status: 409, reason: 'Horizon 등록부(horizon.json)를 읽지 못한 상태라 저장하지 않았습니다 — 서비스 점검에서 확정하거나 손상 보존본을 되돌리고 재시작하세요(지금 저장하면 등록부가 이 한 건만 남습니다).' };
 
@@ -73,11 +75,15 @@ export function loadHorizon() {
   } catch (e) { _loadErr.corrupt(e); preserveCorrupt(FILE); return []; } // v2.322: 손상본 보존(Horizon 자격증명 유실 방지)
 }
 
-function saveHorizon(list) {
+/** @param {object[]} before 쓰기 전 목록(호출부가 방금 읽은 것) — 접속처를 고친 서버의 인증 정지를 한 번 푸는 데 쓴다. 기본값을 두지 않는다(빠뜨리면 지운 서버의 늦은 거부가 기록된다) (util/authGuard.js '접속처를 고치면'). */
+function saveHorizon(list, before) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ servers: list }), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인
   _loadErr.ok();
+  releaseMovedStops(horizonAuthGuard, before, list, hzAccessMoved);
 }
+/** 접속처(주소 · 계정 · 도메인)가 바뀌었는가 — 저장 비밀을 버리는 판정(normalize)과 정지를 푸는 판정(saveHorizon)이 같은 하나다. */
+const hzAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username', 'domain']);
 
 export function redactHorizon(s) { const { password, ...rest } = s; return { ...rest, hasPassword: Boolean(password) }; }
 export function listHorizon() { return loadHorizon().map(redactHorizon); }
@@ -134,7 +140,7 @@ function normalize(body, existing = null) {
   // 그대로 남아, 다음 수집 주기에 **운영 계정·비밀번호가 그 호스트로 평문 전송**된다.
   // v2.480 의 "연결 테스트는 host 를 저장값으로 고정" 은 테스트 라우트만 막으므로 저장 1회로 우회된다.
   // 버린 키는 호출부가 `droppedSecrets` 로 받아 '비밀번호를 다시 입력하세요' 를 안내한다.
-  const droppedSecrets = existing && accessMoved(existing, body.host !== undefined ? { ...body, host } : body, ['host', 'username', 'domain'])
+  const droppedSecrets = existing && hzAccessMoved(existing, body.host !== undefined ? { ...body, host } : body)
     ? dropCarriedSecrets(entry, body, ['password']) : [];
   return [entry, null, droppedSecrets];
 }
@@ -164,8 +170,9 @@ export function upsertHorizon(body) {
   // 수정 시 비번을 비우면 normalize가 기존 비번을 물려받는다(신규만 password 필수 오류).
   const [entry, err, droppedSecrets] = normalize(body, idx >= 0 ? list[idx] : null);
   if (err) return { ok: false, reason: err };
+  const before = list.slice();
   if (idx >= 0) list[idx] = entry; else list.push(entry);
-  saveHorizon(list);
+  saveHorizon(list, before);
   cache.delete(id); // 자격증명 변경 즉시 반영
   return { ok: true, server: redactHorizon(entry), droppedSecrets };
 }
@@ -175,7 +182,7 @@ export function removeHorizon(id) {
   if (_loadErr.get()) return { ...UNREADABLE };   // 36회차 F4
   const next = list.filter((s) => s.id !== id);
   if (next.length === list.length) return { ok: false, reason: `없는 Horizon 서버: ${id}` };
-  saveHorizon(next);
+  saveHorizon(next, list);
   cache.delete(id);
   return { ok: true };
 }
@@ -397,6 +404,7 @@ export async function testHorizon(body) {
       versionProbe: { kind: v.kind, path: v.path, status: v.status, attempts: v.attempts },
       features: out.features,
     };
+    if (horizonAuthGuard.clearByTest(entry, loadHorizon().find((s) => s.id === entry.id))) res.authStopCleared = true;   // 저장된 접속처 · 자격 그대로 통했다 — 정지를 푼다
     if (licF.kind !== 'ok') {
       res.licenseStatus = licF.status;
       res.licenseError = licF.status ? licenseFailText(licF.status, { versionRead: v.kind === 'ok', version: v.version }) : `라이선스 조회 실패 (${licF.detail || licF.kind})`;

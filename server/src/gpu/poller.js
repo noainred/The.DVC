@@ -17,6 +17,7 @@ import { collectVmGpuSsh, guestIps, gpuAuthGuard, gpuStopView, isGpuAuthError, p
 // 13회차(사용자 결정 1 '심층 검색 · GPU 게스트 수집도 계정 장부에'): 같은 게스트 계정으로 로그온하는 도구라 포탈 전체 장부 · 정지 기록 · 대상 준비를 같이 쓴다
 import { createAcctRun, planAccounts, makeVcRelogin, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, COOL_MIN, ACCT_THRESHOLD, CRED_COOLDOWN_MS, acctKeyOf } from '../ossec/acctGate.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
+import { isMovedStop } from '../util/authGuard.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
 import { vmVgpuAllocGB } from './vgpuProfile.js'; // v2.650: 데모 VRAM 용량(vGPU 는 프로파일 크기)
@@ -319,6 +320,10 @@ async function pollLive(snap, vc, s) {
   // v2.590(감사 F1): vCenter 계정이 인증 실패로 멈춰 있으면 로그인하지 않는다 — 인벤토리 수집(store)과 **같은
   //   계정**이라 여기서 1분마다 따로 로그인하면 store 가 멈춰도 잠금은 그대로다(같은 정지 기록을 본다).
   const vcStop = vcAuthGuard.authStopFor(vc);
+  if (isMovedStop(vcStop)) {   // 옛 접속처의 사본(등록부를 못 읽어 시작 때의 목록으로 왔다) — 이 vCenter 는 멈추지 않았다
+    diag.stage = '접속처 변경 — 이번 주기 건너뜀'; diag.error = vcStop.reason; diag.unread = true;
+    return { hosts: [], vms: [], diag, unread: '접속처 변경' };
+  }
   if (vcStop) {
     diag.stage = 'vCenter 인증 실패 정지'; diag.error = vcStop.reason; diag.authStopped = gpuStopView(vcStop); diag.unread = true;
     return { hosts: [], vms: [], diag, unread: 'vCenter 인증 실패 정지' };
@@ -327,7 +332,10 @@ async function pollLive(snap, vc, s) {
   try { await c.login(); }
   catch (e) {
     diag.stage = 'vCenter 로그인 실패'; diag.error = e.message; console.warn(`[gpu-guest] ${vc.id} vCenter 로그인 실패: ${e.message}`);
-    if (isVcAuthError(e)) diag.authStopped = gpuStopView(vcAuthGuard.markAuthStopped(vc.id, vc, e.message));
+    if (isVcAuthError(e)) {
+      const rec = vcAuthGuard.markAuthStopped(vc.id, vc, e.message);
+      if (isMovedStop(rec)) diag.error = rec.reason; else diag.authStopped = gpuStopView(rec);   // 로그인하는 사이 접속처를 고쳤다 — 새 접속처는 멈추지 않았다
+    }
     diag.unread = true;
     return { hosts: [], vms: [], diag, unread: 'vCenter 로그인 실패' };
   }
@@ -538,8 +546,8 @@ async function pollLive(snap, vc, s) {
       if (pendRej) gpuAuthGuard.clearAuthStop(sshDev.id, { verified: false });   // 판정 대기가 거부로 갈림 — vm| 로 바꾼다(사용자 결정 1 · 성공 신호가 아닌 정리)
       else if (pendOk) markSshHeld(gpuAuthGuard, sshDev, sshStop?.rec?.reason, 'confirmed');   // 판정 대기가 받아들임으로 갈림 — 확인 통함(SSH 만 막힘)
       if (sshPausedNow) console.warn(`[gpu-guest]   ${v.name}: 같은 계정의 SSH 거부가 이 수집에서 ${ACCT_THRESHOLD}대에 닿아 그 계정의 SSH 를 ${COOL_MIN}분 멈춥니다(계정 잠금 방지)`);
-      if (gAcc || valOk || (sAcc && !gRej)) gpuAuthGuard.clearAuthStop(guestAuthId);   // 그 VM 의 게스트가 계정을 받아들였다(게스트 작업이 거부했으면 지우지 않는다)
-      if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);   // SSH 로 통했다(기록이 없으면 쓰지 않는다)
+      if (gAcc || valOk || (sAcc && !gRej)) gpuAuthGuard.clearAuthStop(guestAuthId, { dev: credDev });   // 그 VM 의 게스트가 계정을 받아들였다(게스트 작업이 거부했으면 지우지 않는다) · main v3.130.1: 통한 자격을 넘긴다(못 읽는 동안 그 비밀번호만 연다)
+      if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id, { dev: sshDev });   // SSH 로 통했다(기록이 없으면 쓰지 않는다)
       // 13회차: 포탈 전체 장부 — 받아들였으면 통함(근거 · 깨끗한 통함은 세대 규칙대로) · 아니고 계정 거부면 거부(서로 다른 VM 셈 · 문 · 확인 · 끊김)
       //   14회차 R14-L2: 확인 후보는 게스트 작업으로 받아들인 VM 만 — SSH 로만 통한 VM 은 통함(근거 없음 지우기 · 문)에는 쓰되 후보에는 넣지 않는다
       //   16회차: SSH 의 거부는 channelRejected 가 이미 넘겼다(확인 통함 포함) · 게스트 작업의 거부는 SSH 가 받아들였으면 장부에 넘기지 않는다(계정은 맞다 — 결정 2)
@@ -612,7 +620,9 @@ async function pollOnce() {
         let result;
         if (mock) result = pollMock(snap, vcId);
         else {
-          const vc = reg.find((x) => x.id === vcId);
+          // 차례가 온 순간의 등록부로 — 앞 vCenter 의 수집이 길면 주기 시작 때의 목록은 옛 접속처일 수 있다(그 거부가 새 주소까지 멈췄다 — 재현). 못 읽었으면 시작 때의 목록으로.
+          const regNow = loadVcenterConfig();
+          const vc = (regNow.readError ? reg : regNow.vcenters || []).find((x) => x.id === vcId);
           if (!vc) { unreadVcenters.push({ vcId, reason: 'vCenter 미등록' }); diags.push({ vcId, at: Date.now(), stage: 'vCenter 미등록(vcenters.json)', counts: {}, results: [], error: '이 agent의 vcenters.json에 해당 id가 없음' }); return; }
           // v2.733(C4-01): site·비활성·점검중은 로그인 전에 거른다(인벤토리 판정·인증 정지보다 먼저 — 등록부가 진실의 원천).
           const why = directCollectSkipReason(vc);

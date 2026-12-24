@@ -12,7 +12,7 @@
  * ── 반드시 지킬 것(스토리지 v2.528 규약 그대로) ────────────────────────────────
  * 1. **조용히 멈추지 않는다.** 정지 사실·시각·시도 횟수를 응답에 실어 화면이 말한다.
  *    말없이 멈추면 사용자는 '수집이 되는 줄' 안다 — 이 기능이 만들 수 있는 최악의 거짓이다.
- * 2. **자격증명이 바뀌면 자동 재개**한다(`credHash` 비교). 비밀번호를 고치는 것이 곧 조치인데
+ * 2. **자격증명이 바뀌면 자동 재개**한다(지문 비교). 접속처를 고친 것은 아래 '접속처를 고치면' 의 세 때에 푼다. 비밀번호를 고치는 것이 곧 조치인데
  *    버튼을 한 번 더 눌러야 하면 '고쳤는데 왜 안 되지' 가 된다.
  * 3. **수동 실행은 막지 않는다.** 사람이 1회 누르는 것은 잠금 위험이 없고, 고쳤는지 확인할
  *    길을 없애면 안 된다. 막는 것은 **주기 수집뿐**이다.
@@ -20,6 +20,7 @@
  *    수집을 영구 정지시킨다.
  */
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from './atomicWrite.js';
@@ -90,20 +91,65 @@ export function credHashOf(dev) {
   const p = credFingerprintParts(dev?.username, dev?.password);
   return `${p.user}:${p.len}:${p.hash}`;
 }
-/**
- * 접속처 지문(선택 — dev.addr 을 준 도구만 · 베어메탈 두 폴러). 자격 지문에는 주소가 없어서, 틀린 주소에서 거부된 서버를 주소와 **같은 비밀번호**로 고쳐도
- *   한 번도 거부한 적 없는 새 주소를 계속 건너뛰었다(재현 — 키볼트 단계 1 점검). 기록과 지금이 둘 다 접속처를 알고 서로 다를 때만 ‘다른 곳의 거부’ 로 본다(예전 기록 · 주지 않는 도구는 그대로).
+/*
+ * ── 지문 두 벌 ────────────────────────────────────────────────────────────────
+ * 파일에는 **짧은 지문**(16비트 — credFingerprint 규칙 1)만 남긴다. 짧아서 길이가 같은 비밀번호 둘이 약 6만분의 1, 포트만 다른 주소 둘이 약 2만분의 1로 겹치고(실측),
+ *   겹치면 비밀번호 · 주소를 고쳐도 '바뀌지 않음' 으로 읽어 그 대상이 계속 멈춰 있었다(재현 — CI 에서 무작위 포트로 드러남).
+ * 그래서 이 프로세스가 아는 기록에는 **넓은 지문**(프로세스마다 새로 뽑는 키의 HMAC)을 메모리에 함께 둔다. 짧은 지문이 다르면 확실히 다르고, 같으면 넓은 지문으로 가른다.
+ *   · 넓은 지문은 **파일에 쓰지 않는다** — 정지 기록은 백업에 실린다. 강한 지문이 나가면 비밀번호를 대입해 볼 수 있다(짧은 지문은 후보가 너무 많아 못 한다). 형식도 그대로라 옛 판으로 되돌려도 읽힌다.
+ *   · 파일에서 읽은 기록은 넓은 지문을 모른다 — 짧은 지문이 같으면 예전처럼 정지이고, 주인(authStopFor)이 처음 확인할 때 그 자격 · 접속처로 채운다(업그레이드 · 재시작만으로 풀리지 않는다).
  */
-const addrHashOf = (dev) => (dev?.addr ? credFingerprintParts('', String(dev.addr)).hash : '');
-const otherAddr = (rec, dev) => { const h = addrHashOf(dev); return !!(h && rec?.addrHash && rec.addrHash !== h); };
+const WIDE_KEY = crypto.randomBytes(32);
+const wide = (...parts) => crypto.createHmac('sha256', WIDE_KEY).update(JSON.stringify(parts.map((x) => String(x ?? '')))).digest('base64url');
+/** 자격증명의 넓은 지문 — **이 프로세스 안의 비교 전용**(재시작하면 값이 달라진다 · 저장 · 응답 · 로그에 싣지 않는다). 메모리에서 '같은 자격인가' 를 볼 때는 credHashOf 대신 이것을 쓴다. */
+export const credKeyOf = (dev) => wide('cred', dev?.username, dev?.password);
+const _wide = new WeakMap();   // 정지 기록 → { cred, addr }(넓은 지문 — addr 는 접속처를 모르면 '')
+
+/*
+ * ── 접속처를 고치면 — 푸는 때는 셋뿐이다 ──────────────────────────────────────
+ * 자격 지문에는 주소가 없다. 그래서 틀린 주소에서 거부돼 멈춘 대상을 주소와 **같은 비밀번호**로 고치면, 한 번도 거부한 적 없는 새 주소를 계속 건너뛰었다
+ *   (재현 — 스토리지 · SAN · PDU · CVP · vCenter · NSX · Horizon · 아이실론 · GPU 물리 서버). 이제 정지 기록에 **어느 접속처의 거부인가**(짧은 지문 addrHash)를 적고, 다음 셋에서만 푼다.
+ *   ⓐ 등록부가 기존 항목의 접속처를 고쳐 저장했다 — 그 등록부의 *AccessMoved(저장 비밀을 버리는 판정과 같은 하나)가 참이고 **접속처 글자도 다를 때**(끝 슬래시 · 스킴 · 빈 포트 칸처럼 표기만 다르면 풀지 않는다).
+ *   ⓑ 등록부에 없던 항목이 나타났는데 남아 있던 기록이 **다른 접속처의 것**이다(엣지에서 끔 → 고침 → 켬 · 지우고 같은 id 로 다시 등록). 같은 접속처면 풀지 않는다 — 등록부가 손상돼 빈 목록에서
+ *      다시 채워지면 멈춰 있던 대상 전부가 거부된 비밀번호로 한꺼번에 로그인한다.
+ *   ⓒ 이 프로세스가 **파일에서 읽은 기록을 처음 확인할 때** 다른 접속처의 것이다(등록부 코드를 지나지 않은 변경 — 백업 복원 · 엣지 배포 · 로컬 수집 배정 · 못 읽는 창 뒤의 재시작).
+ * ⚠ 주기마다 견줘 풀지 말 것(그렇게 만들었다가 되돌렸다 — 반증에서 재현): 확인하는 자리와 적는 자리가 접속처를 조금이라도 다르게 알면(엣지 등록부에 같은 id 가 둘 · 수집 방식만 바꿔 저장 ·
+ *   돌던 주기의 옛 사본) 매 주기 풀려 **거부된 비밀번호가 되풀이해 나간다** — 계정 잠금. 위 셋은 저장 한 번 · 기동 한 번에 많아야 한 번이다.
+ * ⚠ 접속처 글자(placeOf · authAddr)의 모양을 바꾸면 파일에 적힌 지문이 전부 달라져 업그레이드 때 멈춰 있던 대상이 모두 한 번씩 로그인한다(모양은 test/authStopMoved.test.js 가 고정한다).
+ *
+ * 저장할 때 이미 돌고 있던 수집은 고치기 전 접속처를 쥐고 있다 — 그 사본의 늦은 거부가 새 접속처를 멈추거나, 차례가 온 사본이 옛 접속처로 다시 로그인한다. 고치거나 뺀 뒤 MOVED_HOLD_MS 동안
+ *   옛 접속처의 확인은 ‘건너뜀’(표지 moved — 인증 정지가 아니다)으로 답하고, 거부는 적지 않고, 성공은 새 접속처의 기록을 풀지 않는다. 시한이 지나면 보통 대상과 같다(보류에는 반드시 시한 — CLAUDE.md).
+ *   수집기는 이 가림에 기대지 말고 **차례가 온 순간 등록부를 다시 읽어** 그 사본으로 묻고 접속한다(목록을 오래 쥔 수집기는 시한보다 늦게 차례가 온다 — 재현).
+ * iDRAC · 베어메탈 두 폴러 · 디스크 점검은 예전부터 대상에 `addr` 을 실어 비교로 가른다(그대로 둔다 — 같은 addrHash 칸).
+ */
+export const MOVED_HOLD_MS = 10 * 60_000;
+/** 접속처 글자 — 스킴 · 끝 슬래시 · 대소문자 차이는 같은 곳이다. rest 에는 그 등록부가 '접속처가 바뀌었다' 고 보는 나머지 칸(포트 · 도메인)을 준다. 주소가 없으면 ''(모름). */
+export const authAddr = (host, ...rest) => {
+  const h = String(host ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  return h ? [h, ...rest.map((x) => String(x ?? '').trim().toLowerCase())].join('|') : '';
+};
+const addrHashOf = (addr) => (addr ? credFingerprintParts('', addr).hash : '');
+
+/** 이 기록이 dev 의 자격으로 적힌 것인가. */
+const sameCred = (rec, dev) => {
+  if (rec.credHash !== credHashOf(dev)) return false;
+  const w = _wide.get(rec)?.cred;
+  return !w || w === credKeyOf(dev);
+};
+/** 이 기록이 **다른 접속처**의 거부인가 — 둘 다 알 때만(접속처를 모르는 기록 · 대상은 자격만 본다). 주기 확인에는 dev.addr(이 비교를 쓰는 도구만 싣는다)만 준다 — placeOf 의 글자는 위 ⓐⓑⓒ 에서만 견준다. */
+const otherAddr = (rec, addr) => {
+  if (!addr) return false;
+  const w = _wide.get(rec)?.addr;
+  return w ? w !== wide('addr', addr) : !!rec.addrHash && rec.addrHash !== addrHashOf(addr);
+};
 /**
  * 이 결과(dev 의 자격으로 낸 것)가 **손대면 안 되는 기록**인가 — 기록이 다른 자격 · 다른 접속처의 것이고, 이 결과의 자격이 지금 그 대상의 자격이 아니다(또는 모른다).
  *   옛 비밀번호로 접속해 있는 동안 비밀번호를 고치고 새 값이 거부돼 멈췄는데, 늦게 끝난 옛 비밀번호의 성공 · 거부가 그 기록을 풀거나 덮어 거부된 새 값이 한 번 더 나갔다(재현 — 스토리지 · 사용률 · 집중 수집 · 사람 실행).
  *   ‘언제의 결과인가’ 로 가르지 않는다: 시각을 넘기지 않은 경로마다 같은 결함이 남았고, 시계를 되돌리거나 비밀번호를 바꿨다 되돌리면 진짜 거부를 적지 않았다(재현).
  *   dev.isCurrent() — 지금 등록부의 자격이 이 결과의 자격인가(다른 자격의 기록을 만났을 때만 부른다 · 못 읽으면 false). 주지 않는 도구는 예전 그대로다(기록을 풀고 덮는다).
  */
-const notMine = (rec, dev) => {
-  if (!rec || typeof dev?.isCurrent !== 'function' || (rec.credHash === credHashOf(dev) && !otherAddr(rec, dev))) return false;
+const notMine = (rec, dev, addr) => {
+  if (!rec || typeof dev?.isCurrent !== 'function' || (sameCred(rec, dev) && !otherAddr(rec, addr))) return false;
   try { return dev.isCurrent() !== true; } catch { return true; }
 };
 
@@ -113,7 +159,7 @@ const notMine = (rec, dev) => {
  *   기동 때 못 읽으면(권한 · 소유자) 스스로 낫지 않고, 그 도구의 주기 수집 전부(vCenter 면 전 vCenter + 보조 수집 9곳 · 메일이면 자동 메일 전체)가 **시한 없이** 멈춘다
  *   (CLAUDE.md '보류에는 반드시 시한'). 둘을 함께 지킨다 — ① 틀린 자격증명으로의 자동 재로그인은 지문마다 한 대상을 넘지 않는다 ② 파일을 못 읽는다는 이유만으로 전부가 멈추지 않는다.
  * 못 읽는 창(_unread) 안에서 이 창이 아직 모르는 대상(기록도 해제도 없는 대상)을 물으면:
- *   1. 그 지문이 이 창에서 **거부**됐으면(같은 지문의 대상이 markAuthStopped) → 정지.
+ *   1. 그 지문이 이 창에서 **거부**됐으면(같은 지문의 대상이 markAuthStopped) → 정지. 거부된 그 대상의 접속처를 고쳐 저장하면 그 대상만 새 접속처에서 다시 확인한다(v3.131.1).
  *   2. 그 지문이 이 창에서 **통과**했으면(탐침 대상의 성공 신호 clearAuthStop) → 정지 아님(대상마다 평소처럼 — 거부되면 그 대상만 기록).
  *   3. 같은 지문을 다른 대상이 탐침 중이면 → 이번에는 정지(판정이 나면 1 · 2 로 간다).
  *   4. 탐침이 없으면 → **이 대상이 탐침**이다(정지 아님 — 평소의 '기록 없는 대상' 과 똑같이 다룬다. 그 대상을 여러 수집기가 함께 쓰면 평소의 첫 거부처럼 수집기 수만큼 나갈 수 있다).
@@ -135,6 +181,7 @@ const notMine = (rec, dev) => {
 export const UNREAD_PROBE_TTL_MS = 10 * 60_000;
 const UNREAD_FPS_MAX = 4_096;      // 한 창에서 따라가는 지문 수 상한(넘으면 그 지문은 119회차 그대로 정지)
 const UNREAD_TRIED_MAX = 2_048;    // 한 지문에서 '결과 없이 끝난 탐침 대상' 기억 상한(iDRAC 대역 2,048 IP — 넘으면 한 바퀴 돈 것으로 본다)
+const MOVED_IDS_MAX = 4_096;       // 접속처를 고친 대상 기억 상한(가장 오래된 것부터 덜어낸다)
 const UNREAD_IDS_MAX = 16_384;     // 창 안의 대상 id 기억 상한(해제 · 정지로 답한 대상 · 탐침을 받은 대상 — 124회차 E3: 예전에는 상한이 없었다)
 
 /** 127회차: 만든 가드의 등록부(파일 이름 → 못 읽는 중인가) — 서비스 점검 · 엣지 로그가 한곳에서 본다(가드마다 unreadable() 을 부르는 소비처는 0곳이었다 — 무음). */
@@ -176,9 +223,49 @@ export function authGuardHealthRow(now = Date.now()) {
  * 도구 하나의 정지 저장소를 만든다.
  * @param {{file:string, probeTtlMs?:number}} opts file — CONFIG_DIR 아래 파일명(도구마다 달라야 한다. 한 파일에
  *   섞으면 도구 A 의 id 와 도구 B 의 id 가 충돌해 엉뚱한 대상이 멈춘다) · probeTtlMs — 테스트 주입(운영은 기본값)
+ *   placeOf — 이 도구의 대상에서 접속처 글자를 만드는 함수(authAddr). 정지 기록에 적고, 위 '접속처를 고치면' 의 세 때와 옛 사본 가리기에만 쓴다(주기마다 견주지 않는다).
+ *   byMethod — 접속처 글자가 `주소|방식:포트` 꼴인 도구(스토리지 · SAN): 기록에 방식 · 주소만의 지문도 적어, ⓑⓒ 를 등록부와 같은 규칙으로 가른다(방식이 같으면 포트까지 · 다르면 주소만).
  */
-export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
+export function createAuthGuard({ file, placeOf = null, byMethod = false, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
   if (!file) throw new Error('authGuard: file 이 필요합니다.');
+  const addrIn = (dev) => String(dev?.addr || '');
+  const placeIn = (dev) => String((placeOf && dev ? placeOf(dev) : '') || '');
+  const siteOf = (place) => { const [host, rest = ''] = place.split('|'); return { host, method: rest.split(':')[0] }; };
+  /** 기록에 적는 접속처의 칸(짧은 지문 — 파일). */
+  const placeFields = (place) => (!place ? {} : { addrHash: addrHashOf(place), ...(byMethod ? { hostHash: addrHashOf(siteOf(place).host), method: siteOf(place).method } : {}) });
+  /** 이 기록의 넓은 지문(메모리). */
+  const setWide = (rec, cred, place) => _wide.set(rec, { cred, addr: place ? wide('addr', place) : '', host: place && byMethod ? wide('host', siteOf(place).host) : '' });
+  /**
+   * 기록이 이 대상과 **다른 곳**의 거부인가(ⓑⓒ — 등록부의 '바뀌었다' 판정을 모르는 때). byMethod 도구는 방식이 다르면 주소만 견준다 — 등록부(storageAccessMoved · sanAccessMoved)와 같은 규칙이다.
+   *   ⚠ 규칙을 달리하지 말 것: 바뀐 글자를 메모리에 적어 두면 재시작에 잊혔고, 지금 항목으로 '다른 방식일 때의 글자' 를 만들어 견주면 안 쓰게 된 포트 칸까지 고친 저장을 놓쳤다
+   *     (둘 다 재현 — 고친 대수만큼 거부된 비밀번호가 나갔다).
+   */
+  const elsewhere = (rec, place) => {
+    if (!otherAddr(rec, place)) return false;
+    if (!byMethod || !rec.hostHash) return true;
+    const { host, method } = siteOf(place); const w = _wide.get(rec)?.host;
+    return rec.method === method || (w ? w !== wide('host', host) : rec.hostHash !== addrHashOf(host));
+  };
+  const _moved = new Map();   // 대상 id → { from: Set(고치기 전 접속처), at } — 메모리에만(재시작하면 옛 사본도 없다)
+  const _alias = new Map();   // 대상 id → { from: Set(지금 접속처의 고치기 전 표기), now(지금 표기), at } — 수집 방식만 바꾼 저장(접속처 글자는 달라졌고 등록부는 같은 곳으로 본다)
+  const heldIn = (map, id) => {
+    const m = map.size ? map.get(String(id)) : null;
+    if (!m) return null;
+    const now = nowMs();
+    if (m.at > now) m.at = now;                      // 시계가 뒤로 갔다 — 시한을 지금부터 다시 센다(지우면 돌던 수집의 늦은 거부가 새 접속처를 멈춘다 · unreadVerdict 의 130회차와 같은 규칙)
+    if (now - m.at < MOVED_HOLD_MS) return m;
+    map.delete(String(id)); return null;
+  };
+  const remember = (map, k, v) => { map.delete(k); if (map.size >= MOVED_IDS_MAX) map.delete(map.keys().next().value); map.set(k, v); };
+  const movedOf = (id) => heldIn(_moved, id);
+  /** 이 사본의 접속처 글자 — 표기만 바뀐 저장 앞의 사본이면 지금 표기로 읽는다(옛 표기로 적으면 재시작 뒤 ⓒ 가 '다른 접속처' 로 풀어 거부된 비밀번호가 한 번 더 나갔다 — 재현). */
+  const placeNow = (id, dev) => { const x = placeIn(dev); const a = x ? heldIn(_alias, id) : null; return a?.from.has(x) ? a.now : x; };
+  /** 이 대상 사본이 **고치기 전 접속처**를 쥐고 있는가(고치거나 뺀 뒤 MOVED_HOLD_MS 동안만). */
+  const fromOldPlace = (id, dev) => !!movedOf(id)?.from.has(placeIn(dev));
+  const movedStop = (id) => {
+    const at = _moved.get(String(id))?.at || Date.now();
+    return { since: at, at, attempts: 0, moved: true, reason: '등록부에서 접속처를 고치거나 뺐습니다 — 고치기 전 접속처로 돌던 이번 수집은 건너뛰고 다음 주기에 지금 접속처로 수집합니다(인증 실패로 멈춘 것이 아닙니다).' };
+  };
   registerStateFile(file); // v2.613 PERSIST2613-08: 인증 정지 기록 — 폴러가 스스로 쓰는 상태 파일(이름 규약 -stops 와 이중)
   const FILE = () => path.join(config.configDir, file);
 
@@ -201,16 +288,17 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
   let _unread = null;          // { since, code } — 읽기 오류로 기록을 모르는 중
   let _over = {};              // 그동안 메모리에만 둔 기록(id → rec)
   const _cleared = new Set();  // 그동안 해제된 id(이 창 안에서 '정지 아님' 이 확인된 대상)
+  const _gone = new Set();     // 그동안 접속처를 고친 id — 파일의 기록은 옛 접속처의 것이라 읽히면 버린다(_cleared 와 달리 '정지 아님' 이 아니다 — 탐침 규칙은 그대로)
   const _rekeys = [];          // 그동안 요청된 신원 모양 이관([id, fromHash, toHash])
   const _purges = [];          // 124회차: 그동안 요청된 일괄 정리 조건(purgeWhere) — 읽히면 파일의 기록에 적용한다(상한 PURGES_MAX)
   const PURGES_MAX = 8;
-  // 127회차 탐침 상태(창이 끝나면 버린다): 지문 → { st: 'probing'|'ok'|'rejected', id(탐침 · 거부 대상 — probing 에서 null 이면 빈 자리), at, waiting, tried, vacantAt }
+  // 127회차 탐침 상태(창이 끝나면 버린다): 지문 → { st: 'probing'|'ok'|'rejected', id(탐침 · 거부 대상 — probing 에서 null 이면 빈 자리), at, waiting, tried, vacantAt, retry(rejected 에서 그 대상이 접속처를 고쳐 다시 확인하는 중) }
   const _probes = new Map();
   const _probeOf = new Map();  // 대상 id → 그 대상이 탐침을 받은 지문(늦게 온 성공 신호를 그 지문에 잇는다)
   const _denied = new Set();   // 이 창에서 '정지' 로 답한 모르는 대상(clearAuthStop 의 '풀었는가' 판정 — 124회차 A2)
   const K = (id) => String(id);
   const TTL = Math.max(1, Number(probeTtlMs) || UNREAD_PROBE_TTL_MS);
-  const resetUnread = () => { _unread = null; _over = {}; _cleared.clear(); _rekeys.length = 0; _purges.length = 0; _probes.clear(); _probeOf.clear(); _denied.clear(); };
+  const resetUnread = () => { _unread = null; _over = {}; _cleared.clear(); _gone.clear(); _rekeys.length = 0; _purges.length = 0; _probes.clear(); _probeOf.clear(); _denied.clear(); };
   const load = () => {
     if (_mem) return _mem;
     const r = _reader.read();
@@ -225,12 +313,15 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
       for (const [id, from, to] of _rekeys) if (_mem[id]?.credHash === from) _mem[id].credHash = to;
       let purged = 0;
       for (const pred of _purges) for (const id of Object.keys(_mem)) { let hit = false; try { hit = !!pred(id); } catch { hit = false; } if (hit) { delete _mem[id]; purged++; } }
-      for (const id of _cleared) delete _mem[id];
+      for (const set of [_cleared, _gone]) for (const id of set) delete _mem[id];
       for (const [id, rec] of Object.entries(_over)) {
         const old = _mem[id];
-        _mem[id] = old && old.credHash === rec.credHash ? { ...rec, since: old.since, attempts: (old.attempts || 0) + (rec.attempts || 0) } : rec;
+        const same = old && old.credHash === rec.credHash && (!old.addrHash || !rec.addrHash || old.addrHash === rec.addrHash);   // 다른 접속처의 거부는 다른 기록이다(횟수 · 처음 시각을 잇지 않는다)
+        const merged = same ? { ...rec, since: old.since, attempts: (old.attempts || 0) + (rec.attempts || 0) } : rec;
+        if (merged !== rec && _wide.has(rec)) _wide.set(merged, _wide.get(rec));   // 넓은 지문은 기록 객체에 매여 있다 — 합친 기록에도 잇는다
+        _mem[id] = merged;
       }
-      const changed = _rekeys.length || _cleared.size || Object.keys(_over).length || purged;
+      const changed = _rekeys.length || _cleared.size || _gone.size || Object.keys(_over).length || purged;
       resetUnread();   // 127회차: 탐침 상태도 버린다 — 읽힌 뒤에는 파일의 기록이 판정한다
       if (changed) persist();
     }
@@ -245,7 +336,8 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
    * 못 읽은 동안 '모르는 대상' 에 돌려주는 정지(반환 꼴은 정지 기록과 같다).
    * 124회차(119 반증 — 재현): 이 정지는 **인증 실패가 아니다**. 소비처 다수가 사유(reason) 대신 자기 문장('인증 실패로 … 정지(N회) — 비밀번호를 고치면 자동 재개')을
    *   만들어, 화면 · 메일 이력이 '인증 실패(0회)' 와 '비밀번호를 고치면 재개' 를 말했다(둘 다 사실이 아니다 — 모르는 대상은 자격증명을 고쳐도 정지로 답한다).
-   *   그래서 표지 `unread: true` 를 싣는다. **`attempts: 0` 은 이 정지에만 쓴다**(실제 정지 기록은 1 이상) — 표지를 떨구는 옛 view 함수를 지나도 화면이 가릴 수 있다.
+   *   그래서 표지 `unread: true` 를 싣는다. `attempts: 0` 도 이 정지의 표지다(실제 정지 기록은 1 이상) — 표지를 떨구는 옛 view 함수를 지나도 화면이 가릴 수 있다.
+   *   옛 접속처의 사본에 답하는 movedStop 도 0 이지만 정지가 아니다 — `moved: true` 로 가르고 화면에 싣지 않는다(authStopView 가 null).
    */
   const unreadStop = () => ({
     since: _unread.since, at: _unread.since, attempts: 0, unread: true,
@@ -265,16 +357,18 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
     reason: `정지 기록 파일(${file})을 읽지 못해 확인할 수 없는 동안 같은 자격증명이 다른 대상에서 거부돼, 이 대상의 주기 수집도 건너뜁니다 — 읽기 오류(${_unread.code})이고 원본은 그대로 있습니다. 같은 계정으로 대상 수만큼 다시 로그인하지 않으려는 것입니다(자격증명을 고치면 한 대상으로 다시 확인합니다 · 30초마다 파일을 다시 읽습니다 · 연결 시험이나 수동 수집이 성공하면 이 대상은 풀립니다).`,
   });
   /** 지문 — 계정 · 비밀번호가 둘 다 비면 '같은 자격증명' 을 말할 수 없다(null → 119회차 그대로 정지). */
-  const fingerprintOf = (dev) => ((String(dev?.username ?? '') || String(dev?.password ?? '')) ? credHashOf(dev) : null);
+  const fingerprintOf = (dev) => ((String(dev?.username ?? '') || String(dev?.password ?? '')) ? credKeyOf(dev) : null);   // 메모리 전용 상태(_probes)라 넓은 지문 — 짧은 지문이 겹친 다른 비밀번호의 거부를 따라 멈추지 않게
   const deny = (id, stop) => { if (_denied.size < UNREAD_IDS_MAX) _denied.add(K(id)); return stop; };
   const pass = (id) => { _denied.delete(K(id)); return null; };
-  /** 이 대상을 지문 h 의 탐침 대상으로 세운다. 다른 지문의 탐침을 쥐고 있었으면(자격증명이 바뀜) 그 자리는 비운다. */
-  const hold = (p, h, k, now) => {
-    const old = _probeOf.get(k);
-    if (old && old !== h) { const q = _probes.get(old); if (q?.st === 'probing' && q.id === k) { q.id = null; q.vacantAt = now; } }
-    if (_probeOf.has(k) || _probeOf.size < UNREAD_IDS_MAX) _probeOf.set(k, h);
-    p.id = k; p.at = now;
+  /** 이 대상이 쥔 탐침 자리를 놓는다(자격증명이 바뀜 · 성공이 아닌 정리) — 그 지문은 다음 대상이 이어받는다. */
+  const letGo = (k) => {
+    const p = _probes.get(_probeOf.get(k));
+    _probeOf.delete(k);
+    if (p?.st === 'probing' && p.id === k) { p.id = null; p.vacantAt = nowMs(); }
   };
+  const probeIs = (k, h) => { if (_probeOf.has(k) || _probeOf.size < UNREAD_IDS_MAX) _probeOf.set(k, h); };
+  /** 이 대상을 지문 h 의 탐침 대상으로 세운다. */
+  const hold = (p, h, k, now) => { probeIs(k, h); p.id = k; p.at = now; };
   /** 결과 없이 끝난 탐침 대상을 기억한다(다음 탐침은 다른 대상에 — 상한을 넘으면 한 바퀴 돈 것으로 본다). */
   const tried = (p, k) => { if (!p.tried) p.tried = new Set(); if (p.tried.size >= UNREAD_TRIED_MAX) p.tried.clear(); p.tried.add(k); };
   /**
@@ -284,11 +378,17 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
   const unreadVerdict = (dev, grant) => {
     const k = K(dev.id);
     const h = fingerprintOf(dev);
+    // 자격증명이 바뀐 대상은 옛 지문의 자리를 **먼저** 놓는다 — 쥔 채로 새 자격증명이 통하면 그 성공이 확인된 적 없는 옛 지문을 열어, 손대지 않은 나머지 전부가 옛 비밀번호로 로그인했다(재현 — 28대 중 26대).
+    if (grant && _probeOf.has(k) && _probeOf.get(k) !== h) letGo(k);
     if (!h) return deny(k, unreadStop());
     const now = nowMs();
     let p = _probes.get(h);
     if (p?.st === 'ok') return pass(k);                                   // 2. 통과한 지문
-    if (p?.st === 'rejected') return deny(k, rejectedStop(p));            // 1. 거부된 지문
+    if (p?.st === 'rejected') {                                           // 1. 거부된 지문 — 접속처를 고친 바로 그 대상만 새 접속처에서 다시 확인한다(placeSaved)
+      if (!p.retry || p.id !== k) return deny(k, rejectedStop(p));
+      if (grant) probeIs(k, h);                                           //    통하면 이 지문은 '모름' 으로 돌아가 다음 대상 하나가 확인한다(clearAuthStop)
+      return pass(k);
+    }
     if (!p) {                                                             // 4. 탐침이 없다
       if (!grant) return deny(k, waitingStop());
       if (_probes.size >= UNREAD_FPS_MAX) return deny(k, unreadStop());
@@ -323,6 +423,7 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
   /** 이 창에서 지문 h 가 거부됐다(통과가 확인된 지문은 뒤집지 않는다 — 그 대상만의 사정이다). */
   const noteRejected = (h, id) => {
     const p = _probes.get(h);
+    if (p?.st === 'rejected' && p.id === K(id)) p.retry = false;          // 고친 접속처도 거부했다
     if (p?.st === 'ok' || p?.st === 'rejected') return;
     if (!p && _probes.size >= UNREAD_FPS_MAX) return;
     _probes.set(h, { st: 'rejected', id: K(id), at: nowMs() });
@@ -353,24 +454,28 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
   return {
     /** 정지 기록. 같은 자격증명으로 반복 실패해도 `since` 는 **처음 시각**을 유지한다. 다른 자격의 기록은 dev.isCurrent 가 참일 때만 덮는다(notMine). */
     markAuthStopped(id, dev, reason, { defer = false } = {}) {
+      if (fromOldPlace(id, dev)) return movedStop(id);   // 고치기 전 접속처의 늦은 거부 — 새 접속처의 거부가 아니다(적지 않는다)
       const db = load() || _over;   // 119회차: 못 읽은 동안은 메모리에만
-      if (notMine(db[id], dev)) return db[id];
-      const credHash = credHashOf(dev); const addrHash = addrHashOf(dev);
-      const prev = db[id]?.credHash === credHash && !otherAddr(db[id], dev) ? db[id] : null;
+      const addr = addrIn(dev);
+      if (notMine(db[id], dev, addr)) return db[id];
+      const where = addr || placeNow(id, dev);
+      const prev = db[id] && sameCred(db[id], dev) && !otherAddr(db[id], where) ? db[id] : null;
       db[id] = {
-        credHash,
-        ...(addrHash ? { addrHash } : {}),
+        credHash: credHashOf(dev),
+        ...placeFields(where),
         since: prev ? prev.since : Date.now(),
         at: Date.now(),
         attempts: (prev?.attempts || 0) + 1,
         reason: String(reason || '인증 실패').slice(0, 200),
       };
+      const credKey = credKeyOf(dev);
+      setWide(db[id], credKey, where);
       if (db === _over) {
         const k = K(id);
         _cleared.delete(k); _denied.delete(k);
         // 127회차: 같은 지문의 다른 대상은 이 거부를 따라 멈춘다(지문당 한 번). 이 대상이 그 지문의 탐침 대상이었으면 탐침은 끝났다.
-        if (fingerprintOf(dev)) noteRejected(credHash, k);
-        if (_probeOf.get(k) === credHash) _probeOf.delete(k);
+        if (fingerprintOf(dev)) noteRejected(credKey, k);
+        if (_probeOf.get(k) === credKey) _probeOf.delete(k);
         return db[id];
       }
       _mem = db; save(defer);
@@ -381,11 +486,13 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
      * 127회차: **로그인이 통했다는 신호**이기도 하다(못 읽는 창에서 탐침 대상의 성공이 같은 지문을 연다). 성공이 아닌 정리 — 대상 삭제 · 접속처 변경 ·
      *   시도 없이 사람이 누른 해제 · 낡은 기록 정리 — 는 `{ verified: false }` 를 준다(그 대상만 풀고 지문은 열지 않는다 — 탐침은 다음 대상이 이어받는다).
      *   새 호출부는 `test/authGuardProbe127.test.js` 의 분류표에 올린다(성공인가 · 정리인가).
-     * dev(선택): 통한 자격 — 다른 자격의 기록은 dev.isCurrent 가 참일 때만 푼다(notMine). 성공으로 푸는 호출부는 넘긴다.
+     * dev(선택): 통한 자격 — 다른 자격의 기록은 dev.isCurrent 가 참일 때만 푼다(notMine) · 못 읽는 창에서는 **그 자격의 지문만** 연다. 성공으로 푸는 호출부는 넘긴다
+     *   (자격증명을 고친 뒤 주기 확인보다 먼저 오는 연결 시험 · 수동 수집이 넘기지 않으면, 그 성공이 이 대상이 쥐고 있던 옛 지문을 연다).
      */
     clearAuthStop(id, { defer = false, verified = true, dev = null } = {}) {
+      if (dev && fromOldPlace(id, dev)) return false;   // 고치기 전 접속처의 늦은 성공 — 새 접속처의 기록을 풀지 않는다
       const db = load();
-      if (notMine((db || _over)[id], dev)) return false;
+      if (notMine((db || _over)[id], dev, addrIn(dev))) return false;
       // 119회차: 읽히면 파일의 기록에서도 지운다. 124회차: '풀렸는가' 는 이 호출 전에 정지로 답하고 있었는가다(그동안의 기록이 있었거나 · 정지로 답한 모르는 대상이었거나) —
       //   예전에는 모르는 대상을 풀고도 false 를 돌려줘 연결 시험이 '정지를 풀었다' 고 말하지 않았다. 127회차: 탐침 대상 · 통과한 지문의 대상은 정지로 답한 적이 없다(false).
       if (!db) {
@@ -394,20 +501,81 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
         const had = !!rec || _denied.has(k);
         delete _over[id]; _denied.delete(k);
         if (_cleared.size < UNREAD_IDS_MAX) _cleared.add(k);
-        // 이 대상의 거부로 닫혀 있던 지문은 다시 '모름' 으로 — 다음 묻는 대상 하나가 확인한다(이 성공이 어느 자격증명으로 된 것인지 이 호출은 모른다 — 바로 열지 않는다).
-        if (rec) { const q = _probes.get(rec.credHash); if (q?.st === 'rejected' && q.id === k) _probes.delete(rec.credHash); }
+        const used = dev ? fingerprintOf(dev) : null;   // 통한 자격의 지문(호출부가 넘겼을 때만 안다)
+        // 이 대상의 거부로 닫혀 있던 지문은 다시 '모름' 으로 — 다음 묻는 대상 하나가 확인한다(이 성공이 어느 자격증명으로 된 것인지 모르면 바로 열지 않는다). 다른 자격이 통한 것이면 그대로 닫아 둔다.
+        if (rec) { const rk = _wide.get(rec)?.cred; const q = _probes.get(rk); if (q?.st === 'rejected' && q.id === k && (!used || used === rk)) _probes.delete(rk); }
+        // 접속처를 고쳐 다시 확인할 권리(retry)만 남은 지문도 같다 — 고친 곳에서 통했으면 '모름' 으로 되돌려 다음 묻는 대상 하나가 확인하고, 그 하나가 통하면 나머지가 모두 돈다. 두면 파일이 읽힐 때까지 멈춘다(재현 — 6대 중 5대).
+        //   **바로 열지 않는다**: 이 성공이 거부보다 먼저 로그인한 세션의 늦은 성공인지 여기서는 알 수 없다. 바로 열면 거부된 비밀번호가 나머지 전부에 한꺼번에 나갔다(재현 — 실제 vCenter 수집에서 5회).
+        //   '고친 바로 그 접속처일 때만' 같은 조건을 덧대는 것으로는 되돌린 접속처 · 시한이 지난 접속처 · 다른 대상의 거부마다 새 틈이 났다 — 이 갈래에서는 확인 한 번이면 거부도 한 번이다
+        //   (아래 탐침 대상의 성공은 다르다 — 바로 연다. 확인하러 나간 한 대의 결과이므로 127회차가 그렇게 정했다. 그 한 대가 붙어 있는 사이 계정의 비밀번호가 바뀌었으면 나머지가 한 번씩 거부된다).
+        else if (verified && used) { const q = _probes.get(used); if (q?.st === 'rejected' && q.id === k && q.retry) _probes.delete(used); }
         const h = _probeOf.get(k);
         if (h) {
-          _probeOf.delete(k);
           const p = _probes.get(h);
-          if (verified) { if (p && p.st !== 'ok') _probes.set(h, { st: 'ok', id: k, at: nowMs() }); }   // 탐침을 받은 대상의 성공 — 그 지문은 통한다(늦게 와도 · 그사이 다른 대상이 거부됐어도)
-          else if (p?.st === 'probing' && p.id === k) { p.id = null; p.vacantAt = nowMs(); }              // 성공이 아닌 정리 — 탐침 자리만 비운다
+          if (verified && (!used || used === h)) { _probeOf.delete(k); if (p && p.st !== 'ok') _probes.set(h, { st: 'ok', id: k, at: nowMs() }); }   // 탐침을 받은 대상의 성공 — 그 지문은 통한다(늦게 와도 · 그사이 다른 대상이 거부됐어도)
+          else letGo(k);                                                                                    // 성공이 아닌 정리 · 다른 자격의 성공 — 탐침 자리만 비운다
         }
         return had;
       }
       if (!db[id]) return false;
       delete db[id];
       _mem = db; save(defer);
+      return true;
+    },
+    /**
+     * 연결 시험이 통했다 — **시험에 쓴 접속처 · 자격이 지금 등록부의 것일 때만** 그 대상의 정지를 푼다(장비 쪽에서 잠금만 풀었거나 같은 비밀번호로 되돌린 경우 — 저장값이
+     *   그대로라 자동 재개가 없다). 새로 입력한 비밀번호 · 바꿔 본 접속처로 통한 것은 저장값이 맞다는 증거가 아니다(풀면 주기 수집이 틀린 저장값으로 다시 로그인한다).
+     * @param {object} used 시험에 쓴 대상 @param {object|null} saved **시험이 끝난 뒤에** 읽은 등록부 항목(등록 전 시험이면 없다) @returns {boolean} 정지를 풀었는가
+     */
+    clearByTest(used, saved) {
+      if (!used?.id || !saved || K(used.id) !== K(saved.id) || credKeyOf(used) !== credKeyOf(saved) || placeIn(used) !== placeIn(saved)) return false;
+      if (String(used.type ?? '') !== String(saved.type ?? '')) return false;   // 장비 종류를 바꿔 본 시험 — 다른 API 로 통한 것이다(접속처 글자에는 종류가 없다)
+      return this.clearAuthStop(saved.id, { dev: { ...used, isCurrent: () => true } });
+    },
+    /**
+     * 등록부가 목록을 쓴 뒤 대상마다 한 번(위 '접속처를 고치면' ⓐⓑ · 옛 사본 가리기). 부르는 곳은 releaseMovedStops 하나 — 거기서 한 번에 쓴다(flush).
+     * @param {object[]} prev 앞 목록의 항목(없으면 새 항목 · 같은 id 가 둘이던 등록부면 여럿) @param {object[]} next 뒤 목록의 항목(없으면 빠졌다)
+     * @param {boolean} moved 등록부의 '접속처가 바뀌었다'(앞 항목이 있을 때만 뜻이 있다)
+     * @returns {boolean} 정지를 풀었는가
+     */
+    placeSaved(id, prev, next, moved) {
+      const k = K(id);
+      const was = prev.map(placeIn);
+      const now = next.map(placeIn);
+      // 지금 등록부에 있는 접속처는 옛 접속처가 아니다(가 → 나 → 가) · 잇달아 고치면(가 → 나 → 다) 가 · 나 둘 다 옛 접속처다. 빠진 항목의 접속처도 기억한다 — 돌던 수집의 늦은 거부가 기록으로 남지 않게.
+      const held = movedOf(k); const alias = heldIn(_alias, k);
+      const left = moved || !next.length;
+      const added = (left ? [...was, ...(alias?.from || [])] : []).filter((x) => x && !now.includes(x));
+      const from = new Set([...(held?.from || []), ...added].filter((x) => !now.includes(x)));
+      _moved.delete(k);
+      if (from.size) remember(_moved, k, { from, at: added.length ? nowMs() : held.at });
+      const here = now[0];
+      // 등록부가 같은 곳으로 보는데 글자만 달라졌다(수집 방식만 바꿈) — 옛 표기로 돌던 수집의 늦은 거부를 지금 표기로 적게 한다(placeNow).
+      const renamedTo = !left && here ? was.filter((x) => x && x !== here) : [];
+      const same = new Set([...(left ? [] : alias?.from || []), ...renamedTo].filter((x) => x !== here));
+      _alias.delete(k);
+      if (same.size) remember(_alias, k, { from: same, now: here, at: renamedTo.length ? nowMs() : alias.at });
+      if (!here || now.some((x) => x !== here)) return false;   // 빠졌다(기록은 둔다 — ⓑ 가 돌아온 접속처를 보고 정한다) · 접속처를 모른다 · 같은 id 가 두 곳이다(어느 쪽의 거부인지 모른다)
+      const db = load();
+      const rec = (db || _over)[id];
+      const known = !!rec && !!(_wide.get(rec)?.addr || rec.addrHash);
+      const renamed = prev.length > 0 && moved && was.every((x) => x !== here);
+      // 접속처를 적지 않은 옛 판의 기록은 앞 항목의 접속처에서 거부된 것으로 본다(ⓐ 만) — 새 항목이면 알 수 없어 풀지 않는다.
+      if (known ? !otherAddr(rec, here) : !renamed || (db && !rec)) return false;
+      if (known && !(prev.length ? moved : elsewhere(rec, here))) {
+        // 접속처 글자는 달라졌는데 같은 곳이다(수집 방식만 바꿈 — 등록부는 저장 비밀을 그대로 쓴다): 풀지 않고 기록의 접속처만 지금 글자로 맞춘다(두면 다음에 포트를 고칠 때 옛 글자와 견준다).
+        if (was.every((x) => x && !otherAddr(rec, x))) { Object.assign(rec, placeFields(here)); setWide(rec, _wide.get(rec)?.cred || '', here); if (db) save(true); }
+        return false;
+      }
+      if (db) return this.clearAuthStop(id, { defer: true, verified: false });   // 로그인이 통한 것이 아니다
+      // 못 읽는 창 — 파일의 기록은 읽힌 뒤 버린다. 이 대상의 거부로 닫혀 있던 지문은 **닫아 둔 채** 이 대상에게만 새 접속처에서 다시 확인할 권리(retry)를 준다.
+      //   지문을 다시 열지 않는다('모름' · 탐침 중 · '정지 아님' 어느 쪽이든): 한꺼번에 고친 같은 계정의 대상 전부 · 손대지 않은 다른 대상이 거부된 비밀번호로 로그인한다
+      //   (재현 — 20대를 옮김 · 주소와 비밀번호를 함께 고침(손대지 않은 26대) · 고친 곳이 응답하지 않아 탐침 시한이 지남). 비밀번호도 고쳤으면 이 대상은 새 지문으로 물으므로 이 권리는 쓰이지 않는다.
+      if (_gone.size < UNREAD_IDS_MAX) _gone.add(k);
+      if (!rec) return false;
+      const p = _probes.get(_wide.get(rec)?.cred);
+      delete _over[id];
+      if (p?.st === 'rejected' && p.id === k) p.retry = true;
       return true;
     },
     /** `defer` 로 미룬 변경을 한 번에 쓴다(변경이 없으면 쓰지 않는다). */
@@ -418,18 +586,30 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
      */
     authStopFor(dev) {
       if (!dev?.id) return null;
+      if (fromOldPlace(dev.id, dev)) return movedStop(dev.id);
       const db = load();
       const rec = (db || _over)[dev.id];
       // 119회차: 못 읽은 동안 모르는 대상은 정지로(해제된 대상은 아님) → 127회차: 지문마다 한 대상을 먼저 시도한다(unreadVerdict — 머리말 1~5).
       if (!rec) return db || _cleared.has(K(dev.id)) ? null : unreadVerdict(dev, true);
       // 자격증명(또는 접속처)이 바뀌었으면 자동 재개(규칙 2) — 기록을 지우고 이번 주기부터 다시 시도한다.
       //   단, 이 자격이 지금 등록부의 자격이 아니면(주기 시작 때 읽은 옛 비밀번호 — 그 사이 고친 새 값이 거부돼 적힌 기록이다) 지우지 않는다(notMine).
-      if (rec.credHash !== credHashOf(dev) || otherAddr(rec, dev)) {
-        if (notMine(rec, dev)) return db ? null : unreadVerdict(dev, true);
+      //   파일에서 읽은 기록을 처음 확인하는데 다른 접속처의 것이면 한 번 푼다(위 ⓒ) — 이 프로세스가 적었거나 이미 확인한 기록(넓은 지문이 있다)은 다시 견주지 않는다.
+      const addr = addrIn(dev);
+      const place = addr ? '' : placeNow(dev.id, dev);
+      if (!sameCred(rec, dev) || otherAddr(rec, addr) || (place && !_wide.get(rec)?.addr && elsewhere(rec, place))) {
+        if (notMine(rec, dev, addr)) return db ? null : unreadVerdict(dev, true);
         if (db) { if (this.clearAuthStop(dev.id, { defer: true })) flushSoon(); return null; }
         // 127회차: 못 읽는 창 — 그 기록은 옛 자격증명의 것이다. 새 자격증명은 이 창이 모르는 것이므로 탐침 규칙으로 본다(고친 값이 여러 대상에 한꺼번에 나가지 않게).
         delete _over[dev.id];
         return unreadVerdict(dev, true);
+      }
+      // 파일에서 읽은 기록(예전 판 · 재시작 전)은 넓은 지문 · 접속처를 모른다 — 이 대상의 것으로 채워, 다음에 고치는 값과 가를 수 있게 한다(위 '지문 두 벌'). 접속처를 몰랐거나 다른 방식의 글자로 적힌 기록은 지금 글자의 짧은 지문을 파일에도 적는다.
+      const w = _wide.get(rec);
+      const where = addr || place;
+      if (!w?.cred || (where && !w.addr)) {
+        if (w?.addr) _wide.set(rec, { ...w, cred: w.cred || credKeyOf(dev) });
+        else setWide(rec, w?.cred || credKeyOf(dev), where);
+        if (where && rec.addrHash !== addrHashOf(where)) { Object.assign(rec, placeFields(where)); if (db) { save(true); flushSoon(); } }
       }
       return { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason };
     },
@@ -442,8 +622,9 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
       const db = load();
       if (!db) { _rekeys.push([fromDev.id, credHashOf(fromDev), credHashOf(toDev)]); return false; }   // 119회차: 읽히면 그때 옮긴다(그동안은 '모름' = 정지)
       const rec = db[fromDev.id];
-      if (!rec || rec.credHash !== credHashOf(fromDev)) return false;
+      if (!rec || !sameCred(rec, fromDev)) return false;
       rec.credHash = credHashOf(toDev);
+      if (_wide.has(rec)) _wide.set(rec, { ..._wide.get(rec), cred: credKeyOf(toDev) });
       _mem = db; save(false);
       return true;
     },
@@ -455,11 +636,13 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
      */
     peekAuthStop(dev) {
       if (!dev?.id) return null;
+      if (fromOldPlace(dev.id, dev)) return movedStop(dev.id);
       const db = load();
       const rec = (db || _over)[dev.id];
+      const other = !!rec && (!sameCred(rec, dev) || otherAddr(rec, addrIn(dev)));
       // 119회차: 못 읽은 동안 모르는 대상은 정지로 → 127회차: 주인의 판정을 지문으로 따라간다(보기만 — 탐침을 주지 않는다). 창 안의 기록이 다른 자격증명의 것이어도 같다.
-      if (!db && (rec ? rec.credHash !== credHashOf(dev) || otherAddr(rec, dev) : !_cleared.has(K(dev.id)))) return unreadVerdict(dev, false);
-      if (!rec || rec.credHash !== credHashOf(dev) || otherAddr(rec, dev)) return null;
+      if (!db && (rec ? other : !_cleared.has(K(dev.id)))) return unreadVerdict(dev, false);
+      if (!rec || other) return null;
       return { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason };
     },
     /**
@@ -477,22 +660,59 @@ export function createAuthGuard({ file, probeTtlMs = UNREAD_PROBE_TTL_MS }) {
     },
     /** 119회차: 정지 기록 파일을 못 읽어(읽기 오류 — 원본 그대로) 모르는 대상을 정지로 답하는 중이면 { since, code }, 아니면 null. */
     unreadable() { load(); return _unread ? { ..._unread } : null; },
-    _resetForTest() { _mem = null; _dirty = false; _reader.reset(); resetUnread(); try { fs.rmSync(FILE()); } catch { /* 없음 */ } },
+    _resetForTest() { _mem = null; _dirty = false; _moved.clear(); _alias.clear(); _reader.reset(); resetUnread(); try { fs.rmSync(FILE()); } catch { /* 없음 */ } },
     _fileForTest() { return FILE(); },
+    _placeForTest(dev) { return placeIn(dev); },
+    _byMethodForTest: byMethod,
   };
 }
 
-/** 정지 기록 → 화면·API 용(자격증명 해시 제외). */
-export const authStopView = (rec) => (rec ? { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason, ...(rec.unread === true ? { unread: true } : {}) } : null);
-/** 124회차: 이 정지가 '정지 기록 파일을 못 읽어 건너뜀'(인증 실패 아님)인가 — 소비처가 자기 문장을 만들 때 가른다. */
-export const isUnreadStop = (rec) => !!rec && (rec.unread === true || rec.attempts === 0);
 /**
- * 127회차(124회차 A1 의 남은 소비처): 정지 사유 문구 — 못 읽음 정지(인증 실패가 이 대상에서 확인된 것이 아니다)면 가드가 준 사유를 **그대로**, 실제 인증 정지면 호출부 문장을 쓴다.
- *   소비처가 '인증 실패로 … 정지(N회) — 비밀번호를 고치면 자동 재개' 를 직접 만들면 못 읽음 정지에도 그 말이 나갔다(0회 · 사실이 아닌 조치). 판정은 isUnreadStop 하나 — 복제하지 말 것.
+ * 등록부가 목록을 쓴 **뒤에** 부른다(머리말 '접속처를 고치면' ⓐⓑ). 저장 · 삭제 · 대량 가져오기 · 엣지의 설정 받기가 모두 등록부의 쓰기 함수 하나를 지나므로 거기서 부른다.
+ *   같은 앞뒤 목록으로 두 번 불러도 두 번 풀리지 않는다 — 풀린 뒤에 적힌 기록은 지금 접속처의 것이다.
+ *   같은 id 가 둘이던 목록(이름을 바꾼 엣지)은 **그 모두와** 다를 때만 바뀐 것이다.
+ * @param {(prev:object, next:object) => boolean} moved 그 등록부의 '접속처가 바뀌었다' 판정(저장 비밀을 버리는 판정과 같은 것)
+ * @param {(entry:object) => string} [idOf] 정지 기록의 id
+ * @returns {Array<{id:string, prev:object[], next:object}>} 접속처를 고친 항목 · 새로 나타난 항목(prev 가 빈 배열) — 이 등록부의 주소로 붙는 다른 수집기가 제 기록을 푸는 데 쓴다
+ */
+export function releaseMovedStops(guard, before, after, moved, idOf = (d) => d.id) {
+  const out = [];
+  try {
+    const group = (list) => {
+      const m = new Map();
+      for (const d of Array.isArray(list) ? list : []) { if (d?.id == null) continue; const k = String(d.id); if (m.has(k)) m.get(k).push(d); else m.set(k, [d]); }
+      return m;
+    };
+    const old = group(before); const now = group(after);
+    for (const [id, next] of now) {
+      const prev = old.get(id) || [];
+      const isMoved = prev.length > 0 && next.every((d) => prev.every((p) => p !== d && moved(p, d)));
+      if (isMoved || !prev.length) out.push({ id, prev, next: next[0] });
+      guard?.placeSaved(idOf(next[0]), prev, next, isMoved);
+    }
+    for (const [id, prev] of old) if (!now.has(id)) guard?.placeSaved(idOf(prev[0]), prev, [], false);
+    guard?.flush();
+  } catch (e) { console.warn(`[authGuard] 접속처를 고친 항목의 정지를 풀지 못했습니다 — 연결 시험이나 수동 수집이 성공하면 풀립니다(${e?.message || e})`); }   // 저장은 이미 끝났다 — 저장을 실패로 만들지 않는다
+  return out;
+}
+
+/** 옛 접속처의 사본에 답한 '건너뜀' 인가(movedStop) — 이 대상은 멈추지 않았다. */
+export const isMovedStop = (rec) => rec?.moved === true;
+/** 정지 기록 → 화면·API 용(자격증명 해시 제외). 정지가 아닌 것(옛 접속처의 사본)은 null — 화면 · 메일 · 설정 상태가 '인증 정지' 로 세지 않게. */
+export const authStopView = (rec) => (rec && !isMovedStop(rec) ? { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason, ...(rec.unread === true ? { unread: true } : {}) } : null);
+/** 124회차: 이 정지가 '정지 기록 파일을 못 읽어 건너뜀'(인증 실패 아님)인가 — 소비처가 자기 문장을 만들 때 가른다. */
+export const isUnreadStop = (rec) => !!rec && !isMovedStop(rec) && (rec.unread === true || rec.attempts === 0);
+/** 정지를 적은 직후의 콘솔 한 줄 — 적지 않은 것(옛 접속처의 늦은 거부)을 '정지(0회)' 라 하지 않는다. what = 고칠 것. */
+export const authStopLogText = (rec, what = '비밀번호를') => (isMovedStop(rec)
+  ? '고치기 전 접속처의 인증 거부입니다 — 지금 접속처의 수집은 멈추지 않았습니다(다음 주기에 새 접속처로 수집합니다)'
+  : `인증 실패로 주기 수집 정지(${rec?.attempts ?? 0}회) — ${what} 고치면 자동 재개합니다`);
+/**
+ * 127회차(124회차 A1 의 남은 소비처): 정지 사유 문구 — 못 읽음 정지 · 옛 접속처의 사본(인증 실패가 이 대상에서 확인된 것이 아니다)이면 가드가 준 사유를 **그대로**, 실제 인증 정지면 호출부 문장을 쓴다.
+ *   소비처가 '인증 실패로 … 정지(N회) — 비밀번호를 고치면 자동 재개' 를 직접 만들면 못 읽음 정지에도 그 말이 나갔다(0회 · 사실이 아닌 조치). 판정은 isUnreadStop · isMovedStop — 복제하지 말 것.
  * @param {null|object} stop  authStopFor · peekAuthStop 의 반환
  * @param {string|((stop:object) => string)} real  실제 인증 정지일 때의 문장(함수면 그때만 부른다)
  */
-export const authStopText = (stop, real) => (isUnreadStop(stop) ? String(stop.reason || '') : (typeof real === 'function' ? String(real(stop) ?? '') : String(real ?? '')));
+export const authStopText = (stop, real) => (isUnreadStop(stop) || isMovedStop(stop) ? String(stop.reason || '') : (typeof real === 'function' ? String(real(stop) ?? '') : String(real ?? '')));
 
 /**
  * **한 실행 안의 회로 차단기**(v2.591 — 감사 F2). 대상마다 멈추는 정지 기록(`createAuthGuard`)만으로는
@@ -513,24 +733,24 @@ export const authStopText = (stop, real) => (isUnreadStop(stop) ? String(stop.re
  *   무관한 실패가 `threshold` 회 쌓이면 워밍업을 끝낸다 — 그 경우의 상한은 `threshold + 동시수 − 1` 이다(정직 기록).
  */
 export function createAuthBreaker({ threshold = 3 } = {}) {
-  const consecutive = new Map();   // credHash → 연속 거부 수
-  const tripped = new Map();       // credHash → { at, fails, user }
+  const consecutive = new Map();   // 넓은 지문(credKeyOf — 메모리 전용) → 연속 거부 수
+  const tripped = new Map();       // 넓은 지문 → { at, fails, user }
   let skipped = 0;
   let confirmed = false;           // 이번 실행에서 로그인이 한 번이라도 통했나(워밍업 해제 신호)
   let neutrals = 0;                // 인증과 무관한 실패 수(워밍업 해제의 두 번째 신호)
   return {
     /** 이 자격증명의 대상을 시작해도 되나. 끊겼으면 건너뛴 수를 센다. */
     allow(dev) {
-      if (tripped.has(credHashOf(dev))) { skipped += 1; return false; }
+      if (tripped.has(credKeyOf(dev))) { skipped += 1; return false; }
       return true;
     },
     /** 로그인이 통했다(그 뒤 단계가 실패해도 자격증명은 맞다). */
-    ok(dev) { consecutive.set(credHashOf(dev), 0); confirmed = true; },
+    ok(dev) { consecutive.set(credKeyOf(dev), 0); confirmed = true; },
     /** 인증과 무관한 실패 — 계정이 맞는지 모른다. 카운터는 건드리지 않는다(위 머리말). */
     neutral() { neutrals += 1; },
     /** 자격증명 거부. 임계에 닿으면 true(이번 호출로 끊겼다). */
     fail(dev) {
-      const h = credHashOf(dev);
+      const h = credKeyOf(dev);
       const n = (consecutive.get(h) || 0) + 1;
       consecutive.set(h, n);
       if (n >= threshold && !tripped.has(h)) {
@@ -539,7 +759,7 @@ export function createAuthBreaker({ threshold = 3 } = {}) {
       }
       return false;
     },
-    isTripped(dev) { return tripped.has(credHashOf(dev)); },
+    isTripped(dev) { return tripped.has(credKeyOf(dev)); },
     /** 첫 성공 전인가 — 호출자는 이때 대상을 하나씩 돌린다(동시 실행 중인 대상이 임계를 넘겨 새지 않게). */
     warmupSequential() { return !confirmed && neutrals < threshold; },
     summary() {
