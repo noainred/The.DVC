@@ -198,12 +198,16 @@ const namePiece = (w, i, ws) => {
   const m = POSSESSIVE_RE.exec(w);
   return !!m && !CODE_WORD_RE.test(` ${m[1]} `);
 };
-export function isPasswordPrompt(text) {
+/** 일회용 코드 · 토큰을 묻는 프롬프트인가(코드 낱말이 있다 — 이름 자리의 이름 토막은 빼고 본다). 비밀번호 낱말과 무관하다. */
+export function isCodePrompt(text) {
   const s = String(text ?? '').slice(0, 200);
-  if (!PW_PROMPT_RE.test(s)) return false;
   const ws = s.split(/\s/);
   const bare = ws.filter((w, i) => !namePiece(w, i, ws)).join(' ');   // 이름 자리의 이름 토막은 빼고 본다
-  return !CODE_WORD_RE.test(bare) && !GLUED_CODE_RE.test(bare);
+  return CODE_WORD_RE.test(bare) || GLUED_CODE_RE.test(bare);
+}
+export function isPasswordPrompt(text) {
+  const s = String(text ?? '').slice(0, 200);
+  return PW_PROMPT_RE.test(s) && !isCodePrompt(s);
 }
 /*
  * 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인의 오류 셋 — 셋 모두 level 'client-authentication'(isSshAuthError 참 · 17 · 19회차 그대로).
@@ -300,6 +304,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     }
     // password 대신 keyboard-interactive 만 허용하는 서버 지원(ssh2는 명시적으로 켜야 시도).
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
+    // ⚠ ‘또 물으면 답하지 않는다’ 로 바꾸지 말 것 — 틀린 비밀번호가 물은 수만큼 나가는 것을 알고 둔다. 두 단계로 묻는 서버(PAM 을 겹친 LDAP 등)와 구분할 길이 없다: 끊는 판을 세 번 만들었고 세 번 다 맞는 비밀번호가 막혔다(설계 key-vault §12 · 회귀 keyvaultImportAnswer K1~K3).
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
       // 17회차(반증 R16-L2 — 재현 rv2 §V7: 맞는 비밀번호면 부분 성공 뒤 'Verification code' 자리에 같은 비밀번호를 보냈다 · OTP 실패 1 이 더해짐):
       //   한 번만 모드에서 **부분 성공 뒤의** keyboard-interactive 는 프롬프트가 모두 비밀번호를 물을 때만 답한다. 일회용 코드 · 토큰 등을 물으면 보내지 않고 접속을 끝낸다
@@ -310,7 +315,10 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   첫 대화에서 끝내면 아무것도 보내지 않았다(onPasswordSent 없음 · 문구는 19회차 그대로) · 둘째 대화부터면 비밀번호는 보냈고 판정은 모른다(표지 pwVerdictUnknown · 문구도 인증 실패 — 20회차 R20-H1 · 위 오류 셋의 머리말).
       const judge = singlePasswordAttempt && prompts.length > 0 && (afterPartial || prompts.length > 1 || kiAsked > 0);
       if (prompts.length) kiAsked += 1;
-      if (judge && !prompts.every((p) => isPasswordPrompt(p?.prompt))) {
+      // 병합(main v3.131.5 — 또 묻는 서버 · 설계 key-vault §12 · 회귀 keyvaultImportAnswer K1 ~ K3): 두 단계로 묻는 서버(PAM 을 겹친 LDAP · 'Press enter' · 빈 프롬프트)는 글로 '다음 단계' 와
+      //   '틀렸으니 다시' 를 가를 수 없다 — 첫 요소 k-i 의 둘째 대화 · 여러 프롬프트는 **코드 낱말이 있는 프롬프트에만** 답하지 않는다(모르는 글은 답한다 — 맞는 비밀번호가 막히지 않게).
+      //   부분 성공 뒤(비밀번호는 이미 받아들여짐)는 17회차 그대로 비밀번호 프롬프트에만 답한다.
+      if (judge && (afterPartial ? !prompts.every((p) => isPasswordPrompt(p?.prompt)) : prompts.some((p) => isCodePrompt(p?.prompt)))) {
         secondFactorRefused = afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }

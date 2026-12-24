@@ -32,7 +32,7 @@ import { isAbsentWord } from './fosParse.js';   // v2.742 DEV-02: 빈 슬롯 판
 // v2.537: DNS 리바인딩(TOCTOU) 차단 — util/ssrfLookup.js 머리말. v2.506 배선(11곳)에서 빠져 있던 dispatcher.
 const dispatcher = new Agent({ connect: deviceTlsConnect({ subsystem: 'sanswitch', envKey: 'SANSWITCH_TLS_VERIFY', envRaw: process.env.SANSWITCH_TLS_VERIFY, tls: withSsrfLookup({}) }) });
 import { NO_REDIRECT, refuseRedirect } from '../../util/noRedirect.js';
-import { guardSend, sendGate } from '../../util/sendGuard.js';
+import { guardSend, isAnswer, sendGate } from '../../util/sendGuard.js';
 const TIMEOUT_MS = reqTimeoutMs(process.env.SANSW_HTTP_TIMEOUT_MS, 20_000);   // v2.606 TIM2606-03: 음수·2^31 초과 차단
 
 const RE_HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/; // eslint-disable-line no-control-regex
@@ -85,7 +85,7 @@ export function toDbm(v) {
 }
 
 const sig = (ms, outer) => (outer ? AbortSignal.any([outer, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
-function makeClient(device, signal, maySend = null) {
+function makeClient(device, signal, maySend = null, log = null) {
   // 포트 기본 443 — 등록부에서 바꿀 수 있다(NAT/포트포워딩 뒤 스위치).
   const base = `https://${device.host}:${Number(device.httpsPort) || 443}/rest`;
   const auth = Buffer.from(`${device.username}:${device.password || ''}`).toString('base64');
@@ -98,14 +98,15 @@ function makeClient(device, signal, maySend = null) {
       const res = await fetch(`${base}/login`, {
         method: 'POST', headers: { Authorization: `Basic ${auth}`, Accept: 'application/yang-data+json' },
         redirect: NO_REDIRECT, // v2.620 SEC2620-01
-        dispatcher: guardSend(dispatcher, sendGate(maySend)), signal: sig(TIMEOUT_MS, signal),
+        dispatcher: guardSend(dispatcher, sendGate(maySend, { onSent: log?.sent })), signal: sig(TIMEOUT_MS, signal),
       }).catch((e) => { throw unwrapTlsPeer(e); });
       refuseRedirect(res, 'SAN 스위치');
+      if (!res.ok && isAnswer(res.status)) log?.settled();   // 거부했거나 /rest 가 없다
       if (res.status === 401) throw new Error('인증 실패(401) — 계정/비밀번호 확인');
       if (res.status === 404) throw new Error('/rest 없음(404) — FOS 8.2.1 미만으로 보입니다. 수집 방식을 SSH 로 바꾸세요.');
       if (!res.ok) throw new Error(`login HTTP ${res.status}`);
       token = res.headers.get('authorization') || '';
-      if (!token) throw new Error('login 응답에 Authorization 토큰이 없습니다.');
+      if (!token) throw new Error('login 응답에 Authorization 토큰이 없습니다.'); log?.settled();
       try { await res.body?.cancel?.(); } catch { /* */ }
     },
     async get(modulePath) {
@@ -229,8 +230,8 @@ export function fruCounts(list) {
 }
 
 /** 수집 진입점. 섹션 실패는 sections 에 남기고 계속 진행한다(포트 표는 살린다). */
-export async function collect(device, { signal, trace = null, noRates = false, maySend = null } = {}) {
-  const c = makeClient(device, signal, maySend);
+export async function collect(device, { signal, trace = null, noRates = false, maySend = null, log = null } = {}) {
+  const c = makeClient(device, signal, maySend, log);
   const t0 = Date.now();
   trace?.(`REST 로그인 → https://${device.host}:${Number(device.httpsPort) || 443}/rest/login (Basic · 인증서는 CA 체인 또는 승인 지문 — security/tlsTrust.js)`);
   try { await c.login(); trace?.(`REST 로그인 성공 +${Date.now() - t0}ms`); }

@@ -361,6 +361,11 @@ test('결정 ③ sshExec — 첫 대화의 프롬프트 하나는 예전처럼 �
   assert.deepEqual([r.ok, r.told], [true, 1], '비밀번호 → 안내');
   r = await kiOpen([[], ['Verification code: ']]);
   assert.deepEqual([r.ok, r.told, r.got.filter(Boolean)], [true, 1, ['<비밀번호>']], '안내 뒤의 첫 프롬프트 하나는 첫 대화처럼(판정하지 않는다)');
+  // 병합(main v3.131.5 — 또 묻는 서버): 둘째 대화의 **모르는 글**(빈 프롬프트 · 'Press enter' · PIN 등 코드 낱말이 없는 것)은 답한다 — 두 단계 서버와 가를 수 없다(맞는 비밀번호가 막히지 않게)
+  r = await kiOpen([['Password: '], ['']]);
+  assert.deepEqual([r.ok, r.told, r.got], [true, 1, ['<비밀번호>', '<비밀번호>']], '빈 프롬프트의 둘째 대화(19 ~ 23회차 판: 답하지 않고 끝냄)');
+  r = await kiOpen([['Password: ', 'Enter PIN: ']]);
+  assert.deepEqual([r.ok, r.told], [true, 1], '한 대화의 모르는 글도 답한다');
   // 둘째 대화가 비밀번호 프롬프트면 결정 그대로 답한다(같은 값 — 한계: 다시 묻는 장비에는 두 번 나간다)
   r = await kiOpen([['Password: '], ['Password: ']]);
   assert.deepEqual([r.ok, r.got], [true, ['<비밀번호>', '<비밀번호>']]);
