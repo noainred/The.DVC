@@ -209,7 +209,8 @@ export function unknownFillText(pullIntervalMs) {
   const n = num(pullIntervalMs);
   const push = 'push 기록은 각 엣지의 다음 push 에 채워집니다';
   if (n != null && n <= 0) return `중앙의 엣지 pull 주기가 꺼져 있어 주기 수집으로는 pull 기록이 채워지지 않습니다. 중앙이 재시작한 직후면 ${push}.`;
-  if (n == null) return `중앙이 재시작한 직후면 pull 기록은 다음 pull 주기에, ${push}.`;
+  // 1초 미만은 주기 글자가 ‘0초’ 가 된다(spanText 는 초로 반올림) — 숫자를 적지 않는다(설정이 5초 아래를 받지 않아 지금은 닿지 않는 방어 · 반증 7차 관찰).
+  if (n == null || n < 1000) return `중앙이 재시작한 직후면 pull 기록은 다음 pull 주기에, ${push}.`;
   return `중앙이 재시작한 직후면 pull 기록은 한 주기(${spanText(n)}) 안에 채워지고 ${push}.`;
 }
 
@@ -223,19 +224,26 @@ export function headerNote(data, now = Date.now()) {
   if (by.unknown) bits.push(`확인 불가 ${by.unknown}곳`);
   if (by.disabled) bits.push(`비활성 ${by.disabled}곳`);
   const live = (by.ok || 0) + (by.warn || 0) + (by.fail || 0);
+  // 반증 7차 G1(재현 — 예전부터 있던 것): ‘엣지 N곳 전부 · 모두’ 의 N 이 **비활성 엣지까지** 셌다 — 비활성 1 + 확인 불가 1 이 ‘엣지 2곳 전부 확인 불가’,
+  //   비활성 1 + 정상 2 가 ‘엣지 3곳 모두 정상’, **전부 비활성** 이 초록 ‘모두 pull·push 가 정상’ 이었다. 비활성은 정상에도 장애에도 넣지 않는다(서버 EDGE_STATES 의 계약) —
+  //   ‘전부 · 모두’ 는 활성 엣지만 세고 비활성은 따로 적는다.
+  const off = by.disabled || 0;
+  const active = Math.max(0, c.edges - off);
+  const scope = off ? `활성 엣지 ${active}곳(비활성 ${off}곳 제외)` : `엣지 ${active}곳`;
   let text;
-  if (live === 0 && by.unknown) text = `엣지 ${c.edges}곳 전부 ‘확인 불가’ 입니다 — ${unknownFillText(data.hub?.pullIntervalMs)} 그 뒤에도 비어 있으면 등록 URL·토큰을 보세요.`;
+  if (live === 0 && by.unknown) text = `${scope} 전부 ‘확인 불가’ 입니다 — ${unknownFillText(data.hub?.pullIntervalMs)} 그 뒤에도 비어 있으면 등록 URL·토큰을 보세요.`;
   else if (by.fail) text = `엣지 ${c.edges}곳 중 ${bits.join(' · ')}. 장애 엣지의 법인은 중앙 화면이 **낡은 값**을 보여주고 있을 수 있습니다 — 노드를 눌러 어느 방향이 막혔는지 보세요.`;
   else if (by.warn || by.unknown) text = `엣지 ${c.edges}곳 중 ${bits.join(' · ')}. 노드를 누르면 사유와 조치가 나옵니다.`;
+  else if (off && !active) text = `엣지 ${off}곳이 모두 비활성입니다 — 등록부에서 비활성으로 둔 엣지는 이 지도의 판정 대상이 아닙니다. 수집이 필요하면 설정 › 엣지·원격 › 수집 서버(원격)에서 활성으로 바꾸세요.`;
   else {
     // 결정(56~75 남긴 것) 63 ③: '정상' 엣지 중 한 방향 기록 없음(info — pull-none · push-none)은 정상과 따로 센다(판정은 그대로 — 이상 아님, 문구만).
     const oneWay = oneWayNoRecordCount(data.edges);
     text = oneWay
-      ? `엣지 ${c.edges}곳 — 정상 ${Math.max(0, (by.ok || 0) - oneWay)}곳 · 한 방향 기록 없음 ${oneWay}곳입니다(한 방향 기록 없음은 이상이 아닙니다 — 노드를 누르면 어느 방향인지 나옵니다 · 마지막 조회 ${ageText(data.at, now)}).`
-      : `엣지 ${c.edges}곳 모두 pull·push 가 정상입니다(마지막 조회 ${ageText(data.at, now)}).`;
+      ? `${scope} — 정상 ${Math.max(0, (by.ok || 0) - oneWay)}곳 · 한 방향 기록 없음 ${oneWay}곳입니다(한 방향 기록 없음은 이상이 아닙니다 — 노드를 누르면 어느 방향인지 나옵니다 · 마지막 조회 ${ageText(data.at, now)}).`
+      : `${scope} 모두 pull·push 가 정상입니다(마지막 조회 ${ageText(data.at, now)}).`;
   }
   if (c.unassigned) text += ` 담당 엣지를 알 수 없는 자원 ${c.unassigned}개는 그래프에 붙이지 않고 아래 목록에 두었습니다.`;
-  return { tone: by.fail ? 'red' : (by.warn || by.unknown) ? 'amber' : 'green', text };
+  return { tone: by.fail ? 'red' : (by.warn || by.unknown) ? 'amber' : (off && !active) ? 'muted' : 'green', text };
 }
 
 /**

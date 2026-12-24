@@ -58,6 +58,37 @@ describe('commMapText', () => {
     expect(fail.tone).toBe('red'); expect(fail.text).toMatch(/\*\*장애 2곳\*\*/); expect(fail.text).toMatch(/미배정|담당 엣지를 알 수 없는 자원 2개/);
     const ok = headerNote({ at: NOW - 5000, counts: { edges: 2, byState: { ok: 2 } } }, NOW);
     expect(ok.tone).toBe('green'); expect(ok.text).toMatch(/모두 pull·push 가 정상/);
+    expect(ok.text.startsWith('엣지 2곳 모두 pull·push 가 정상입니다(')).toBe(true);
+  });
+  it('headerNote — ‘전부 · 모두’ 는 활성 엣지만 센다: 비활성은 정상에도 장애에도 넣지 않고 따로 적는다(반증 7차 G1)', () => {
+    // 재현: 비활성 1 + 확인 불가 1 이 ‘엣지 2곳 전부 확인 불가’ 였다
+    const u = headerNote({ at: NOW, hub: { pullIntervalMs: 60_000 }, counts: { edges: 2, byState: { disabled: 1, unknown: 1 } } }, NOW);
+    expect(u.tone).toBe('amber');
+    expect(u.text.startsWith('활성 엣지 1곳(비활성 1곳 제외) 전부 ‘확인 불가’ 입니다 — ')).toBe(true);
+    expect(u.text).not.toMatch(/엣지 2곳 전부/);
+    // 재현: 비활성 1 + 정상 2 가 ‘엣지 3곳 모두 정상’ 이었다
+    const o = headerNote({ at: NOW - 5000, counts: { edges: 3, byState: { ok: 2, disabled: 1 } } }, NOW);
+    expect(o.tone).toBe('green');
+    expect(o.text.startsWith('활성 엣지 2곳(비활성 1곳 제외) 모두 pull·push 가 정상입니다(')).toBe(true);
+    expect(o.text).not.toMatch(/엣지 3곳 모두/);
+    // 재현: **전부 비활성** 이 초록 ‘모두 pull·push 가 정상’ 이었다 — 정상이라고 말하지 않고 색도 초록이 아니다
+    const d = headerNote({ at: NOW - 5000, counts: { edges: 2, byState: { ok: 0, warn: 0, fail: 0, disabled: 2, unknown: 0 } } }, NOW);
+    expect(d.tone).toBe('muted');
+    expect(d.text.startsWith('엣지 2곳이 모두 비활성입니다 — ')).toBe(true);
+    expect(d.text).not.toMatch(/정상입니다|확인 불가/);
+    expect(d.text).not.toMatch(/`/);
+    // 한 방향 기록 없음 갈래도 같은 범위 글자를 쓴다(비활성 1 은 ‘제외’ 로)
+    const edges = [{ id: 'a', state: 'ok', reasons: [] }, { id: 'b', state: 'ok', reasons: ['push-none'] }, { id: 'e', state: 'disabled', reasons: ['disabled'] }];
+    const w = headerNote({ at: NOW - 5000, edges, counts: { edges: 3, byState: { ok: 2, disabled: 1 } } }, NOW);
+    expect(w.text.startsWith('활성 엣지 2곳(비활성 1곳 제외) — 정상 1곳 · 한 방향 기록 없음 1곳입니다(')).toBe(true);
+    // 장애 · 주의가 있으면 예전대로 전체 수 + 상태별 수(비활성도 목록에 적힌다)
+    expect(headerNote({ at: NOW, counts: { edges: 3, byState: { ok: 1, fail: 1, disabled: 1 } } }, NOW).text.startsWith('엣지 3곳 중 **장애 1곳** · 비활성 1곳.')).toBe(true);
+    expect(headerNote({ at: NOW, counts: { edges: 2, byState: { warn: 1, disabled: 1 } } }, NOW).text.startsWith('엣지 2곳 중 주의 1곳 · 비활성 1곳.')).toBe(true);
+    // 비활성이 없으면 글자가 그대로다
+    expect(headerNote({ at: NOW, hub: { pullIntervalMs: 60_000 }, counts: { edges: 3, byState: { unknown: 3 } } }, NOW).text.startsWith('엣지 3곳 전부 ‘확인 불가’ 입니다 — ')).toBe(true);
+    // 1초 미만 주기는 ‘한 주기(0초)’ 라고 적지 않는다(닿지 않는 값의 방어 — 숫자 없이)
+    for (const ms of [1, 300, 999]) { expect(unknownFillText(ms)).toBe(unknownFillText(null)); expect(unknownFillText(ms)).not.toMatch(/0초/); }
+    expect(unknownFillText(1000)).toMatch('한 주기(1초) 안에');
   });
   it('결정(56~75) 63 ③ — 정상 중 한 방향 기록 없음(info)은 따로 센다 · 판정(색)은 그대로', () => {
     const edges = [
