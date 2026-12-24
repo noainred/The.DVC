@@ -12,6 +12,7 @@
  *    확인된 것이 아니다 — 사람이 누른 실행 · 조회를 막지 않는다(authGuard 규칙 3). 그 실행이 거부되면 아래에서 실제 정지로 기록되고 그때부터 보내지 않는다(서버당 거부 1회).
  */
 import { authGuard } from '../poller.js';
+import { isCurrentAccess } from '../registry.js';
 import { isUnreadStop } from '../../util/authGuard.js';
 import { getRecord } from '../store.js';
 import { runOp } from './ops.js';
@@ -43,6 +44,6 @@ export async function dispatchOp(server, kind, args = {}, { signal, fetchImpl } 
   if (server.agent) return enqueueEdgeOp(server, kind, args);
   const deadline = AbortSignal.timeout(RESULT_MS[kind] || 120_000);
   const r = await runOp(server, kind, { ...args, deadlineAt: Date.now() + (RESULT_MS[kind] || 120_000) - 5_000 }, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, fetchImpl });
-  if (r.authFailed) { authGuard.markAuthStopped(server.id, server, r.reason); authGuard.flush?.(); }
+  if (r.authFailed && isCurrentAccess(server)) { authGuard.markAuthStopped(server.id, server, r.reason); authGuard.flush?.(); }
   return r;
 }

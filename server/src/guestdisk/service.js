@@ -48,14 +48,15 @@ export function withTimeout(run, ms, label) {
 /**
  * 한 vCenter 의 게스트 디스크를 조회해 VM별 파티션 요약을 만든다(DB 저장은 호출부).
  * 반환: { vcenterId, vcenterName, vms:[{vmId,vmName,allocGB,usedGB,freeGB,ratioPct,partCount,parts}], total, withGuest }
+ * vc: 접속에 쓸 등록부 항목 — 폴러가 넘긴다(거부를 적을 때 같은 사본을 쓰려고). 없으면 지금 등록부에서 읽는다.
  */
-export async function collectVcenterGuestDisk(vcenterId) {
+export async function collectVcenterGuestDisk(vcenterId, { vc: given = null } = {}) {
   const snap = store.get();
   const vc = (snap.vcenters || []).find((v) => v.id === vcenterId);
   const vcName = vc?.name || vcenterId;
   // v2.708: 데모(mock)는 게스트에 접속하지 않고 스냅샷 VM 에서 파티션을 합성한다(같은 정제를 거친다).
   if (snap.source === 'mock') return demoCollect(vcenterId, vcName, snap, Date.now());
-  const vcCfg = loadVcenterConfig().vcenters.find((v) => v.id === vcenterId);
+  const vcCfg = given || loadVcenterConfig().vcenters.find((v) => v.id === vcenterId);
   if (!vcCfg) throw new Error('vCenter 접속 정보 없음');
   const vms = (snap.vms || []).filter((v) => v.vcenterId === vcenterId);
   const morefs = vms.map((v) => v.id.slice(vcenterId.length + 1)).filter(Boolean);
@@ -148,9 +149,9 @@ export async function pruneOrphanGuestDisk(snap) {
 }
 
 /** 한 vCenter 수집 + DB 커밋(폴러/수동 공용). */
-export async function collectAndStore(vcenterId, { changeThresholdGB = 1 } = {}) {
+export async function collectAndStore(vcenterId, { changeThresholdGB = 1, vc = null } = {}) {
   if (store.get()?.source === 'mock') { try { await demoBackfill(vcenterId, changeThresholdGB); } catch (e) { console.warn(`[guestdisk] 데모 백필 실패(${vcenterId}): ${e.message}`); } }
-  const r = await collectVcenterGuestDisk(vcenterId);
+  const r = await collectVcenterGuestDisk(vcenterId, { vc });
   // v3.80(2026-12-05 7분 측정 g1 — 기동 100초 249ms 멈춤 귀속): 데모 수집(demoCollect)은 동기이고 getDb 도 캐시라, 폴러 pool(동시 4)의
   //   여러 vCenter 가 '합성 → 커밋' 을 마이크로태스크로만 이어 **한 덩어리**로 돌았다. 커밋(트랜잭션 하나) 앞에서 루프 한 바퀴를 양보해
   //   vCenter 하나의 수집 · 커밋이 따로 돈다(운영 수집은 SOAP 왕복 뒤라 원래 갈라져 있다 — 양보 한 번이 더해질 뿐).

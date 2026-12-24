@@ -31,6 +31,7 @@ export const FAIL_TEXT = Object.freeze({
   parse: { title: '출력 해석 실패', fix: 'du 출력에서 폴더를 하나도 읽지 못했습니다 — 경로가 비어 있거나 명령이 다른 출력을 냈습니다. 오류 원문을 확인하세요.' },
   'output-cap': { title: '출력 상한 초과', fix: '하위 폴더가 너무 많아 출력이 상한을 넘었습니다 — 더 아래 경로로 나눠 등록하세요.' },
   db: { title: 'DB 저장 실패', fix: '조사는 끝났지만 결과를 DB 에 쓰지 못했습니다 — 디스크 여유와 서버 로그의 [isidu-db] 줄을 보세요.' },
+  moved: { title: '접속처가 바뀜', fix: '조사하는 사이 접속처를 고쳤거나 대상을 뺐습니다. 인증 정지가 아닙니다 — 다음 조사부터 지금 등록된 접속처로 붙습니다(바로 보려면 ‘지금 수집’).' },
 });
 
 export const failTitle = (kind) => FAIL_TEXT[kind]?.title || (kind ? String(kind) : '실패');

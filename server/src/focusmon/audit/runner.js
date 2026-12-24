@@ -153,7 +153,7 @@ export async function auditOnce(t, { mode = 'run', keys, connect = withSsh, onPh
       if (s.aborted) throw new Error('aborted');
       return {};
     }, { signal: ctl.signal });
-    focusAuthGuard.clearAuthStop(dev.id);
+    focusAuthGuard.clearAuthStop(dev.id, { dev });
     const out = keep.done();
     if (!ranRun) return { ...base, ok: true, kind: mode === 'run' ? 'not-ready' : 'done', ready, dir: found, ms: Date.now() - t0 };
     // ran: 실행을 시도했다(출력이 비어도 — sudo 자체가 실패하면 표준 출력은 비고 표준 오류에만 남는다 · 반증 F4)

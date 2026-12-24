@@ -52,7 +52,7 @@ export async function collectEmOne(em, { manual = false } = {}) {
   try {
     const r = await withDeadline(emDeadlineMs(), (signal) => collectEm(full, { signal, now: t0, vmSince: emVmSince(full.id, target) }), `Veeam EM ${full.name} 시한 초과`);
     if (moved()) return { discarded: true };
-    emAuthGuard.clearAuthStop(full.id);
+    emAuthGuard.clearAuthStop(full.id, { dev: full });
     return r;
   } catch (e) {
     const msg = String(e?.message || e).slice(0, 600);

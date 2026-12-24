@@ -13,7 +13,7 @@ import { scopedNsxRollup } from './scope.js'; // v2.600: rollup 단일 소스(sc
 import { collectFromNsx } from './client.js';
 import { generateNsxSnapshot, generateNsxForManager } from './mock.js';
 import { nsxAuthGuard, isNsxAuthError } from './client.js'; // v2.590: 인증 실패 정지(정의는 client.js — 순환 방지)
-import { authStopView } from '../util/authGuard.js';
+import { authStopLogText, authStopView } from '../util/authGuard.js';
 export { nsxAuthGuard };
 import { pushAll } from '../util/pushAll.js';
 const stopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 표지 unread 를 떨구지 않는다)
@@ -81,14 +81,14 @@ class NsxStore {
     results.forEach((r, i) => {
       const m = due[i];
       this.last.set(m.id, Date.now());
-      if (r.status === 'fulfilled') { this.cache.set(m.id, { ok: true, data: r.value }); nsxAuthGuard.clearAuthStop(m.id); }
+      if (r.status === 'fulfilled') { this.cache.set(m.id, { ok: true, data: r.value }); nsxAuthGuard.clearAuthStop(m.id, { dev: m }); }
       else {
         const d = describeError(r.reason);
         console.error(`[nsx] ${m.id} (${m.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
         this.cache.set(m.id, { ok: false, mgr: m, err: d, at: Date.now() });
         if (isNsxAuthError(r.reason)) {
           const rec = nsxAuthGuard.markAuthStopped(m.id, m, d.message);
-          console.warn(`[nsx] ${m.id} (${m.name}) 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
+          console.warn(`[nsx] ${m.id} (${m.name}) ${authStopLogText(rec)}`);
         }
       }
     });

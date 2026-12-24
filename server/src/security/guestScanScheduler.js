@@ -158,7 +158,7 @@ export function saveGuestScan(body = {}) {
     lastRun: null, lastFound: null, lastErr: '',
   };
   const idx = cache.findIndex((x) => x.id === id);
-  let next;
+  let next; let retarget = false;
   if (idx >= 0) {
     const p = cache[idx];
     j.guestUser = body.guestUser || p.guestUser;
@@ -166,11 +166,14 @@ export function saveGuestScan(body = {}) {
     //   빈 칸 = 기존 유지는 '같은 계정 · 같은 대상' 일 때만). 예전에는 vc-A 의 도메인 계정 비밀번호가 vc-B 의 다른 계정 이름으로 쓰였다.
     const moved = j.guestUser !== p.guestUser || j.vcenterId !== p.vcenterId;
     j.guestPass = body.guestPass || (moved ? '' : p.guestPass);
+    retarget = j.vcenterId !== p.vcenterId;
     j.lastRun = p.lastRun; j.lastFound = p.lastFound; j.lastErr = p.lastErr; j.lastAuth = p.lastAuth || null;
     next = cache.map((x, i) => (i === idx ? j : x));
   } else next = [...cache, j];
   writeList(next);   // 21회차 L-3: 실패면 던진다(메모리 불변)
   cache = next;
+  // 다른 vCenter 를 보게 한 작업의 계정 기록은 앞 vCenter 에서 거부된 것이다 — 한 번 푼다(계정만 바꾸면 자격 지문이 달라 저절로 풀린다). VM 단위 기록은 열쇠에 vCenter 가 들어 있어 그대로 둔다(되돌리면 다시 맞는다).
+  if (retarget) guestScanAuthGuard.purgeWhere((k) => k === `gscan|${id}`);
   return redact(j);
 }
 /**
@@ -249,7 +252,10 @@ function jobStopDev(vcId, creds) {
 function jobGroupOf(vcId, creds) {
   const k = acctKeyOf(creds);
   const out = new Map();
-  for (const x of [...(load() || []), ...liveJobs.values()]) {
+  const listed = load() || [];
+  // 도는 사이에 다른 vCenter 를 보게 고친 작업은 무리에서 뺀다 — `gscan|<작업>` 기록은 이제 새 vCenter 의 것이다(앞 vCenter 의 늦은 거부가 새 것을 멈추고, 늦은 성공이 새 정지를 풀었다).
+  const retargeted = (x) => listed.some((c) => c.id === x.id && c.vcenterId !== x.vcenterId);
+  for (const x of [...listed, ...[...liveJobs.values()].filter((v) => !retargeted(v))]) {
     const cr = jobCredsOf(x);
     if (cr && x.vcenterId === vcId && acctKeyOf(cr) === k && !out.has(x.id)) out.set(x.id, x);
   }
@@ -272,16 +278,19 @@ function jobVmGuardOf(j) {
   const others = (dev) => {
     const vmPart = String(dev?.id || '').startsWith(own) ? String(dev.id).slice(own.length) : null;
     if (vmPart == null) return [];
-    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ ...dev, id: `gscan|${x.id}|${vmPart}` }));
+    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ job: x, id: `gscan|${x.id}|${vmPart}` }));
   };
+  // 못 읽는 동안의 '모름'(unread)은 뺀다 — 같은 자격으로 묻는 것이라 이 작업 자리의 판정과 같은 지문이고, 넣으면 이 작업이 확인할 차례여도 '다른 대상이 확인 중' 으로 읽혀 두 작업이 서로를 기다렸다(재현 — 조사 0대가 이어졌다).
+  const seen = (dev) => others(dev).map((o) => guestScanAuthGuard.peekAuthStop({ ...dev, id: o.id })).filter((r) => r && !r.unread);
   return {
     unreadable: () => guestScanAuthGuard.unreadable(),
-    peekAuthStop: (dev) => heaviestRec([guestScanAuthGuard.peekAuthStop(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
-    authStopFor: (dev) => heaviestRec([guestScanAuthGuard.authStopFor(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
+    peekAuthStop: (dev) => heaviestRec([guestScanAuthGuard.peekAuthStop(dev), ...seen(dev)]),
+    authStopFor: (dev) => heaviestRec([guestScanAuthGuard.authStopFor(dev), ...seen(dev)]),
     markAuthStopped: (id, dev, reason) => guestScanAuthGuard.markAuthStopped(id, dev, reason),
     clearAuthStop: (id, o) => {
       let any = guestScanAuthGuard.clearAuthStop(id, o);
-      for (const d of others({ id, username: j.guestUser, password: j.guestPass })) any = guestScanAuthGuard.clearAuthStop(d.id, o) || any;
+      // 다른 작업의 기록은 그 작업의 표기(`도메인\계정` · `계정@도메인`)로 적혀 있다 — 통한 자격도 그 표기로 넘긴다(이 작업의 표기로 넘기면 그 지문이 닫힌 채 남았다 — 재현)
+      for (const x of others({ id, username: j.guestUser, password: j.guestPass })) any = guestScanAuthGuard.clearAuthStop(x.id, { ...o, ...(o?.dev ? { dev: { ...o.dev, ...jobCredsOf(x.job), id: x.id } } : {}) }) || any;
       return any;
     },
   };
@@ -457,7 +466,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
               if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
             }
             breaker.ok(dev);
-            vmGuard.clearAuthStop(id);
+            vmGuard.clearAuthStop(id, { dev });   // 통한 자격 — 못 읽는 동안 그 비밀번호만 연다(OS 판별 · GPU 수집과 같다)
             // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
             acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id });
           } catch (e) {
@@ -468,7 +477,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
               await acct.reject(g, j.vcenterId, e.message, v.id);   // 서로 다른 VM 셈(12회차 R12-M1)
             } else {
               // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
-              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id }); }
+              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id, { dev }); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id }); }
               else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
               errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
             }

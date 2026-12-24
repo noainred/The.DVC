@@ -202,6 +202,8 @@ async function notifyInner({ targetId, scanId, ok, ts }) {
     }
     const latest = await db.latestOf(HISTORY_AGENT, id);
     const scan = latest?.lastTry && (latest.lastTry.id === sid || !Number.isFinite(sid)) ? latest.lastTry : { ts: sts, path: t.path, host: t.host, kind: 'error', error: '사유를 읽지 못했습니다' };
+    // 조사하는 사이 접속처를 고쳤거나 대상을 뺐다 — 장비가 거부한 것도 멈춘 것도 아니고 할 일도 없다(다음 조사가 지금 접속처로 간다).
+    if (scan.kind === 'moved') return { state: 'moved', last: note(id, { kind: 'failure', scanId: sid, scanTs: sts, state: 'skipped', reason: '조사하는 사이 접속처를 고쳐 끝내지 못한 조사라 보내지 않았습니다 — 다음 조사부터 지금 접속처로 붙습니다' }) };
     const ok = latest?.okScan || null;
     const firstFailTs = await firstFailureAfter(id, ok?.ts ?? null).catch(() => null);
     const mail = buildFailureMail(t, scan, { failStreak: latest?.failStreak || 0, lastOk: ok ? { ts: ok.ts, bytes: totalOf(ok)?.bytes ?? null } : null, firstFailTs, corp: corpNameOf(t) });
