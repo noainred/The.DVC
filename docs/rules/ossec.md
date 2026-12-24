@@ -360,7 +360,9 @@
   다른 호출부는 표지 `sshaccess/loginMark.js markPwUnproven`(판정 `pwUnprovenLogin`)으로 가른다 — 계정 탐침 · 일괄 문은 'skip' · 한 번 로그인 · 연결 시험은 kind `pw-unasked` · 수집 · 코어 읽기는 읽은 것은 그대로 · 정지를 풀지 않음.
   규칙 원문 · 남긴 것(GPU 물리 탐지 · 한 번만 모드 밖 호출부 · 엣지 결과 · bmusage 폴러 가드 시험)은 `docs/design/admin-password-rotation/README.md` '규칙 기록 — pwrotate SSH — 비밀번호 확인 없는 로그인' · 시험 `pwrotateNoPw` · `sshNoPwCallers` · `accountConfirm` 끝 둘.
   대조표: 표준 서버 24줄 중 바뀐 줄은 '비밀번호 undefined' 5줄뿐.
-  2단계 인증의 둘째 요소가 OTP 면 비밀번호를 답해 OTP 거부가 1 더해진다(14회차 전 판과 같은 동작 — 남김).
+  ~~2단계 인증의 둘째 요소가 OTP 면 비밀번호를 답해 OTP 거부가 1 더해진다(14회차 전 판과 같은 동작 — 남김)~~ → 부분 성공 뒤는 17회차 R16-L2 · 첫 요소 k-i 는 19회차(아래 R16-L2 줄의 정정)에 고침.
+  **19회차 정정(PN-M1)**: '비밀번호를 받기 전에 받아 준 로그인' 은 SSH 로그인 단계만이 아니다 — 세션 안의 `su` 도 묻지 않고 받아 준다(빈 비밀번호 + nullok · root 의 su — 이 컨테이너 실제 su 로 확인).
+  `pwrotate/linux.js trySu` 가 su 가 값을 읽었는지 가른다('pw-unasked') — 원문은 위 설계 README 절의 '19회차'.
 - **R14-L1**: 계정 확인에서 후보가 거부한 vCenter 에만 있으면 같은 vCenter 의 다음 후보를 한 번 더(확인 ≤ 2 안). **R14-L6**: 작업 계정 무리 VM 기록은 `acctKeyOf` 하나로(`DOM\job` · `job@dom` 같은 계정).
 - 시험 `ossecDbg16Ra` 21 · 변이 49(잡힘 44 · 생존 5 — 동치 2 · 동치에 가까움 2 · 처리량만 1).
 
@@ -413,6 +415,10 @@
 - **R16-M2**: `forgetVm(옛 계정, vcId, vmId)`(credsync 가 부름 — P) · 확인 고리의 `credsOf`(지금 저장 계정 키가 다르면 후보에서 뺌 — GPU 폴 · 게스트 조사가 `gpuStoredCredsOf` 를 넘김 · 다른 도구는 선택 인자). credsync 흉내 재현 confirmed · OS 판별 0/3 → 끊김 없음 · 3/3.
 - **`acctBlockOf(creds, { vcId })`**(결정 ③ — 장부 밖 도구가 로그인 전에 끊김 · 식힘을 봄 · 읽기 전용 · 메모리만 — 재시작하면 모름).
 - **R16-L2** 부분 성공 뒤 k-i 는 프롬프트가 비밀번호를 물을 때만(OTP · code · token · PIN 이면 보내지 않고 `SSH_SECOND_FACTOR` 실패) · **R16-L3** `sshPwSent` 는 IP 마다 · **R16-L6** 같은 자리를 다른 키가 쓰면 `<자리>|#2 … #4`(쓴 차례 · 메모리 · 비밀번호 파생 값 없음) · **R16-L4** 변이 A3 · Q11 시험.
+  **19회차 정정(R18-L4 · R18-L5 — 사용자 결정 ③ 2026-12-24)**: ① R18-L4 — 17회차 판 `isPasswordPrompt` 는 15개 표 가운데 7개가 어긋났다(거짓 양성: 'One-time password (OATH)' · 'One Time Password' · 'Enter your one-time password' · '2차 비밀번호' 에 비밀번호를 답함 ·
+  거짓 음성: 'Password for svc_token@…' · 'Password for decoder' · '(barcode01) Password' 에 답하지 않음). 코드 낱말에 one-time · OATH · 2차 · 2단계 · MOTP 등을 더하고, '@' 가 든 토막은 빼고 · 영어 코드 낱말은 낱말 경계로 본다(어긋남 0).
+  ② R18-L5 — '첫 요소 k-i 는 그대로' 를 고쳤다: 한 번만 모드에서 **한 대화에 프롬프트가 둘 이상이거나 둘째 대화부터**는 같은 판정(첫 대화의 프롬프트 하나는 예전처럼 답함 — 낯선 장비 · 한계).
+  첫 대화에서 끝내면 보내지 않음(`SSH_SECOND_FACTOR` · onPasswordSent 없음) · 둘째 대화부터면 판정 모름(`SSH_SECOND_FACTOR_UNSURE` — 인증 실패 꼴이 아님 · GPU 게스트 수집은 다른 IP 로 넘어가지 않음). 시험 `pwrotateNoPw19`.
 - 로컬 수집 프로세스: 장부 · 식힘 · 정지 기록 파일이 프로세스마다 — 같은 계정을 중앙 직접 vCenter 와 넘긴 vCenter 에 같이 쓰면 상한이 프로세스마다(계정 하나에 8). 남긴 것(엣지와 같은 성질).
 - 시험 `ossecDbg17Ra` 20 · 변이 42 중 41(동치에 가까움 1). 시험 열쇠는 `test/_sshKeyFixtures.js`(ssh2 스스로 만든 ed25519 의 약 0.3% 를 ssh2.Server 가 못 읽음 — 파일째 드물게 실패하던 원인).
 
