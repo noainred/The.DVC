@@ -33,7 +33,8 @@ const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
  * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}],
  *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
  * @param {'precheck'|'change'} mode
- * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal}} [hooks]
+ * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal, pass?:string|null}} [hooks] pass = 회차의 실행 한 번 표지(19회차 R18-M1 — 장부의 굳은 끊김은 식힘 뒤 실행마다 한 번 · 통로 `holdGate`).
+ *   변경 뒤 확인(5단계)은 통로에 `afterSend: true` 를 넘긴다 — 이 회차가 방금 그 대상 · 계정에 보낸 예정 값이다(장부가 막지 않고 결과만 센다 · 묶음 C 약속 fix-C 3절).
  */
 export async function runTarget(ch, t, mode, hooks = {}) {
   const t0 = Date.now();
@@ -58,7 +59,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
     if (shut.has(tr.account)) continue;   // 그 계정의 나머지 후보도 같은 답이다
     let r;
-    try { r = await ch.open(t, tr.account, tr.value, { signal }); }
+    try { r = await ch.open(t, tr.account, tr.value, { signal, pass: hooks.pass }); }
     catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     if (SHUT.has(r.login)) { shut.set(tr.account, r.login); if (r.login === 'pw-unasked') unasked.add(tr.account); continue; }
     last = r.login;
@@ -172,8 +173,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       // 5) 검증(로그인 경로에 맞춰 — H5)
       let v; let how = ''; let bySu = false; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
       try {
-        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
-        else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
+        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, afterSend: true });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
+        else if (self) { const r = await ch.open(t, a, newValue, { signal, pass: hooks.pass, afterSend: true }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
         else if (t.family === 'linux' && probe.shells?.[a] === 'nologin' && typeof session.verifyHash === 'function') {
           // 로그인할 수 없는 계정(nologin · false 셸) — su 는 맞는 값이어도 실패한다(인증 뒤 셸이 곧바로 끝난다). 값은 shadow 해시 대조로 확인하고(root 권한 ·
           //   값은 표준 입력), 대조 도구가 없으면 '변경 명령 성공 + 이 명령이 해시를 바꿈' 을 근거로 삼는다 — 어느 쪽인지 사유에 남긴다(로그인 확인이 아니다).
@@ -183,7 +184,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
         }
         else if (t.family === 'linux' && probe.uid !== 0) { bySu = true; v = await session.trySu(a, newValue); }
         else if (t.family === 'linux' && session.trySuDropped) { bySu = true; v = await session.trySuDropped(a, newValue); }   // root 세션 — 권한을 내려서 확인
-        else v = await ch.validate(t, a, newValue, { signal });
+        else v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, afterSend: true });
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       // 19회차 PN-M1: su 가 새 값을 묻지 않고 받아 줬다('pw-unasked' — linux.js trySu) — '검증됨' 이 아니다(검증 대기 · 사유 pw-unasked). 어느 길이 묻지 않았는지 메모에(값 없음)
       if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);
@@ -254,7 +255,8 @@ export function verifyResult(t, log) {
 /**
  * 검증만 한다(재개 · 변경 뒤 재검증) — 새 값으로 한 번씩 로그인해 본다. 바꾸지 않는다.
  * @param {object} t { key, verify:[{account, value, direct:boolean}], via?:{account, value}|null, viaRejected?:boolean }
- * @param {{signal?:AbortSignal, log?:ReturnType<typeof sendLog>}} [hooks] log = 부르는 쪽이 쥔 기록(도중에 던져도 무엇을 보냈는지 남는다)
+ * @param {{signal?:AbortSignal, log?:ReturnType<typeof sendLog>, pass?:string|null}} [hooks] log = 부르는 쪽이 쥔 기록(도중에 던져도 무엇을 보냈는지 남는다) · pass = 실행 한 번 표지(runTarget 과 같다).
+ *   verify · via 항목의 `afterSend: true`(러너 verifyInput — 첫 검증의 보낸 예정 값만)를 통로에 그대로 넘긴다. 재검증 · 원장 값 · 통했던 값의 경유에는 없다.
  * @returns {Promise<{key:string, state:string, accounts:object[], unsent:string[], via?:object, ms:number}>} unsent = 이 서버에 그 값을 **보내지 않은** 계정(부르는 쪽이 ‘보냈는데 확인하지 못함’ 과 가른다)
  */
 export async function verifyTarget(ch, t, hooks = {}) {
@@ -268,7 +270,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   //   'held'(17회차 P-1 — 장부가 막아 보내지 않음)는 보낸 것이 아니다(알리지 않는 통로라도).
   const ask = async (x, call, { auth = true } = {}) => {
     let said = false; let r;
-    try { r = await call({ signal, onSecret: () => { said = true; } }); } catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
+    try { r = await call({ signal, onSecret: () => { said = true; }, pass: hooks.pass, afterSend: x?.afterSend === true }); } catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     if (typeof r === 'string') r = { login: r };
     noteHeld(r);
     if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password', 'pw-unasked', 'held'].includes(r?.login)))) log.mark(x);   // pw-unasked — 비밀번호를 보내기 전에 들어갔다(보내지 않음)

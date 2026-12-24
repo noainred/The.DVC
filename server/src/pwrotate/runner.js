@@ -577,7 +577,8 @@ async function verifyInput(op, t, { re = false, auto = false, redo = null } = {}
   for (const a of accounts) {
     const v = await valueOf(a); if (!v) { unopened.push(a); continue; }
     const fp = await L.fingerprint(v); if (hold?.(a, fp, true)) { skip.push(a); continue; }
-    verify.push({ account: a, value: v, direct: !viaManager && (a === login || ref.family === 'device' && op.kind === 'idrac') }); fps[a] = fp;
+    // 19회차 R18-M1(묶음 C 약속): 첫 검증(re 없음)의 값은 이 회차가 그 대상 · 계정에 변경으로 보낸 예정 값이다(live = phase sent · check) — 장부가 막지 않는다(afterSend · 결과는 센다)
+    verify.push({ account: a, value: v, direct: !viaManager && (a === login || ref.family === 'device' && op.kind === 'idrac'), ...(re ? {} : { afterSend: true }) }); fps[a] = fp;
   }
   // 경유(로그인) 값 고르기 — v3.118 3차 T3(재현: 로그인 계정의 원장 현재 값이 이 서버에서 이미 거부됐는데도 그 값만 경유로 골라, 인증 없이 '검증 대기' 에 영영 갇혔다).
   //  · 순서: 이 회차가 그 계정을 보냈으면 예정 값. 아니면 원장의 현재 값 — 단 그 값이 **거부된 적이 있거나 낡음 표지**가 있으면 뒤로 미루고,
@@ -612,7 +613,7 @@ async function verifyInput(op, t, { re = false, auto = false, redo = null } = {}
     const pick = order.find((x) => !blocked(x.fp));
     if (pick) { viaValue = pick.value; viaFp = pick.fp; } else if (order.length) viaRejected = true;
   }
-  return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, ...(viaRejected ? { viaRejected: true } : {}), _fps: fps, _viaFp: viaFp, _rejected: st?.rejected || null, _skip: skip, _unopened: unopened };
+  return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue, ...(!re && live.has(login) ? { afterSend: true } : {}) } : null, ...(viaRejected ? { viaRejected: true } : {}), _fps: fps, _viaFp: viaFp, _rejected: st?.rejected || null, _skip: skip, _unopened: unopened };
 }
 
 /**
@@ -682,7 +683,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   };
   if (send.length) {
     if (exec === 'local') {
-      const r = await runBatch({ mode, targets: send.map(wireOf) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); }, ...(sentRows.size ? oneByOne() : {}) });
+      const r = await runBatch({ mode, targets: send.map(wireOf) }, { concurrency: set.concurrency, pass: run?.pass ?? null, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); }, ...(sentRows.size ? oneByOne() : {}) });
       pushAll(results, r);
     } else {
       const agent = exec.slice(5);
@@ -707,7 +708,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       }
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
       // 재검증은 엣지의 값이 바꾸기 전의 값일 때만 다시 저장하게 한다(secret 의 over — 계정마다 덮어도 되는 값의 지문). 그 칸을 모르는 옛 엣지는 예전처럼 전부 저장한다
-      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false, ...(splitOn(op) && mode !== 'precheck' ? { split: true } : {}), ...(mode === 'verify' && !opts?.re ? { first: true } : {}) }, secret, {
+      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false, ...(run?.pass ? { pass: run.pass } : {}), ...(splitOn(op) && mode !== 'precheck' ? { split: true } : {}), ...(mode === 'verify' && !opts?.re ? { first: true } : {}) }, secret, {
         concurrency: set.concurrency, tag: op.id,
         // 줄 서 있다가 나가는 묶음: 인출 직전에 멈춤 · 허용 시간 창을 다시 본다(넣을 때의 판정으로 최대 15분 뒤에 나가지 않게)
         guard: () => (run.stop ? '회차를 멈췄습니다' : (mode === 'change' && send.some((x) => !inWindow(set.window, tzOfCorp(set.window, x.t.corp)))) ? '변경 허용 시간이 지났습니다' : null),
@@ -902,6 +903,8 @@ async function settleUnsaved(op) {
 }
 function background(op, mode, fn, prev = null) {
   const run = { stop: false, note: '', mode, edgeNotes: [], edgeBad: [], edgeSums: new Map(), windowSkipped: 0, splitLeft: 0, startedAt: now(), view: U.sharedView(splitOn(op)) };   // edgeBad = 저장하지 못해 멈춘 엣지(먼저 · 3건 상한 밖 — 법인이 4곳이면 잘려 아무 데도 남지 않았다) · edgeSums = 엣지별 저장 계정 요약
+  // 19회차 R18-M1: 실행 한 번 표지(장부의 굳은 끊김은 식힘 뒤 실행마다 한 번 — acctHold.holdGate · 비밀이 아니다 · 비밀번호에서 만든 값 없음)
+  run.pass = `${op.id}:${mode}:${run.startedAt}`;
   _runs.set(op.id, run);
   noteRunStart(op.id, mode, run.startedAt);   // v3.95: 도는 동안 자동 업그레이드 · 중앙 push 가 기다린다(upgrade/manager.js restartBlockers)
   const p = (async () => {
