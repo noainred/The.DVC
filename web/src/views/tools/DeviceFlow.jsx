@@ -9,22 +9,25 @@
  *    판정을 **그대로** 묶어 준다 — 이 화면은 새로 판정하지 않는다.
  *  · 배치는 `deviceFlowLayout.js`, 문구는 `deviceFlowText.js`(순수) — 이 파일은 조립만 한다.
  *  · 등록만 알고 판정하지 않은 묶음은 **회색**이고, 기록 없는 엣지 ↔ 메인 선은 **회색 점선**이다(정상이 아니다).
- *  · 그래프는 고정폭이고 좁은 화면에서는 **그 상자만** 가로로 스크롤한다(페이지는 밀리지 않는다).
+ *  · 그래프 폭은 상자를 재서 맞춘다(v3.130.1 — 메뉴를 편 1440 화면에서 메인 카드가 잘려 있었다). 그보다 좁은 화면에서는 **그 상자만** 가로로 스크롤하고
+ *    그 사실을 안내한다(페이지는 밀리지 않는다).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePolling } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
-import { layoutDeviceFlow, W, EDGE_X, EDGE_W, MAIN_X, HEAD_H } from './deviceFlowLayout.js';
+import { sourceErrorsText } from './dataFlowText.js'; // v3.130.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
+import { layoutDeviceFlow, EDGE_W, HEAD_H } from './deviceFlowLayout.js';
 import {
   DEV_KIND_LABEL, DEV_KIND_SHORT, CHANNEL_LABEL, CHANNEL_ICON, CHANNEL_WORD, CH_STATE_LABEL, CH_STATE_COLOR,
   ITEM_STATE_LABEL, ITEM_STATE_COLOR, TONE_LABEL, TONE_COLOR, UNASSIGNED_REASON,
   EDGE_STATE_LABEL, EDGE_STATE_COLOR,
-  groupTitle, countsText, groupNote, itemExtra, channelText, headerNote, reasonText, noEdgesNote, LEGEND, ageText, spanText, bytesText, sharedMark,
+  groupTitle, countsText, groupNote, itemExtra, channelText, channelStateLabel, headerNote, reasonText, displayReasons, noEdgesNote, LEGEND, ageText, spanText, bytesText, sharedMark,
 } from './deviceFlowText.js';
 
 const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+const GRAPH_PAD = 12; // 그래프 상자의 좌우 안쪽 여백
 const PANEL = { background: '#13161c', border: '1px solid #1f242e', borderRadius: 6, padding: '10px 12px', minWidth: 0 };
 const CAP = { fontFamily: MONO, fontSize: 10, color: '#6b7384', letterSpacing: '0.08em', marginBottom: 6 };
 const CHANNELS = ['up', 'down', 'cpull', 'cpush'];
@@ -37,7 +40,7 @@ function Chip({ g, pos, on, dim, onClick }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on}
       title={`${groupTitle(g)} — ${TONE_LABEL[g.tone]} · ${countsText(g)} · 클릭하면 아래에 목록`}
-      style={{ ...CARD, left: 12 + pos.x, top: pos.y, width: pos.w, height: pos.h, opacity: dim ? 0.35 : 1,
+      style={{ ...CARD, left: GRAPH_PAD + pos.x, top: pos.y, width: pos.w, height: pos.h, opacity: dim ? 0.35 : 1,
         border: `1px solid ${on ? '#e0a43a' : '#232833'}`, borderTop: `3px solid ${TONE_COLOR[g.tone]}` }}>
       <span style={{ padding: '3px 7px 0', fontSize: 10.5, color: '#8a93a6', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{DEV_KIND_SHORT[g.kind] || g.kind}</span>
       <span style={{ padding: '0 7px', display: 'flex', alignItems: 'baseline', gap: 5, fontFamily: MONO, whiteSpace: 'nowrap' }}>
@@ -51,7 +54,20 @@ function Chip({ g, pos, on, dim, onClick }) {
 export default function DeviceFlow() {
   const { data, error } = usePolling('/tools/device-flow', {}, 15_000);
   const [sel, setSel] = useState(null);
-  const lay = useMemo(() => (data ? layoutDeviceFlow(data, sel) : null), [data, sel]);
+  // v3.130.1: 지도 상자의 폭을 재서 배치에 넘긴다(데이터 흐름 지도와 같은 방식 — deviceFlowLayout.js geometry).
+  //   ⚠ 상자는 데이터가 온 뒤에야 그려진다 — 마운트 1회 효과면 ref 가 null 이라 영영 재지 못한다. 데이터 유무가 의존성이다. 그리기 전에 재려고 layout 효과를 쓴다.
+  const boxRef = useRef(null);
+  const [boxW, setBoxW] = useState(0);
+  const hasData = !!data;
+  useLayoutEffect(() => {
+    const el = boxRef.current; if (!el) return undefined;
+    const measure = () => setBoxW(Math.floor(el.clientWidth) || 0);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el); return () => ro.disconnect();
+  }, [hasData]);
+  const lay = useMemo(() => (data ? layoutDeviceFlow(data, sel, { width: boxW > 0 ? boxW - GRAPH_PAD * 2 : undefined }) : null), [data, sel, boxW]);
   const edgesById = useMemo(() => new Map((data?.edges || []).map((e) => [e.id, e])), [data]);
   const catLabel = useMemo(() => new Map((data?.cats || []).map((c) => [c.id, c.label])), [data]);
 
@@ -89,21 +105,22 @@ export default function DeviceFlow() {
         <span>조회 {ageText(data.generatedAt, now)}</span>
       </div>
       <div style={{ fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}><BoldText text={headerNote(data, now)} /></div>
-      {data.sourceErrors?.length > 0 && <div className="banner warn">원천을 읽지 못했습니다: {data.sourceErrors.map((s) => `${s.source} — ${s.error}`).join(' · ')}</div>}
+      {sourceErrorsText(data.sourceErrors) && <div className="banner warn">원천을 읽지 못했습니다: {sourceErrorsText(data.sourceErrors)}</div>}
 
-      <div style={{ overflowX: 'auto', background: '#0d0f13', border: '1px solid #1f242e', borderRadius: 6 }}>
-        <div style={{ position: 'relative', width: W + 24, height: lay.height, padding: '0 12px' }}>
-          <svg width={W} height={lay.height} style={{ position: 'absolute', left: 12, top: 0 }} aria-hidden="true">
+      {boxW > 0 && boxW < lay.width + GRAPH_PAD * 2 && <div className="muted" style={{ fontSize: 12 }}>화면이 좁아 지도의 오른쪽(엣지 일부 · 메인 카드)이 가려져 있습니다 — 지도를 가로로 밀어 보세요.</div>}
+      <div ref={boxRef} style={{ overflowX: 'auto', background: '#0d0f13', border: '1px solid #1f242e', borderRadius: 6 }}>
+        <div style={{ position: 'relative', width: lay.width + GRAPH_PAD * 2, height: lay.height, padding: `0 ${GRAPH_PAD}px`, boxSizing: 'border-box' }}>
+          <svg width={lay.width} height={lay.height} style={{ position: 'absolute', left: GRAPH_PAD, top: 0 }} aria-hidden="true">
             <text x={0} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">① 장비(종류별 묶음)</text>
-            <text x={EDGE_X} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">② 엣지</text>
-            <text x={MAIN_X} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">③ 메인(중앙)</text>
+            <text x={lay.cols.edge} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">② 엣지</text>
+            <text x={lay.cols.main} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">③ 메인(중앙)</text>
             {lay.rows.map((r) => (
               <g key={r.key} opacity={r.dim ? 0.15 : 1}>
                 {r.inLine && <path d={r.inLine.d} fill="none" stroke={TONE_COLOR[r.inLine.tone] || '#5b6272'} strokeWidth={1.4} strokeOpacity={0.8} />}
                 {r.outLine && <path d={r.outLine.d} fill="none" stroke={CH_STATE_COLOR[r.outLine.state]} strokeWidth={r.outLine.state === 'fail' ? 2.2 : 1.6}
                   strokeDasharray={r.outLine.dashed ? '4 4' : undefined} strokeOpacity={r.outLine.dashed ? 0.8 : 0.9} />}
                 {r.kind === 'direct' && (
-                  <text x={EDGE_X + EDGE_W / 2} y={r.cy - 6} fill="#6b7384" fontSize={10} fontFamily={MONO} textAnchor="middle">
+                  <text x={lay.cols.edge + EDGE_W / 2} y={r.cy - 6} fill="#6b7384" fontSize={10} fontFamily={MONO} textAnchor="middle">
                     {r.chips.length ? '엣지를 거치지 않음 · 메인이 직접 수집' : '메인이 직접 수집하는 장비 없음'}
                   </text>
                 )}
@@ -125,7 +142,7 @@ export default function DeviceFlow() {
             return (
               <button type="button" key={r.key} onClick={() => toggle({ type: 'edge', id: e.id })} aria-pressed={on}
                 title={`${e.name}${e.origin ? ` — ${e.origin}` : ''} · 클릭하면 아래에 방향별 통신`}
-                style={{ ...CARD, left: 12 + r.edge.x, top: r.edge.y, width: r.edge.w, height: r.edge.h, opacity: r.dim ? 0.35 : 1,
+                style={{ ...CARD, left: GRAPH_PAD + r.edge.x, top: r.edge.y, width: r.edge.w, height: r.edge.h, opacity: r.dim ? 0.35 : 1,
                   border: `1px solid ${on ? '#e0a43a' : '#232833'}`, borderLeft: `3px solid ${EDGE_STATE_COLOR[e.state] || '#5b6272'}` }}>
                 <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 9px 2px' }}>
                   <b style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{e.name}</b>
@@ -150,7 +167,7 @@ export default function DeviceFlow() {
           })}
 
           {lay.emptyEdges && (
-            <div role="note" style={{ position: 'absolute', left: 12 + lay.emptyEdges.x, top: lay.emptyEdges.y, width: lay.emptyEdges.w, minHeight: lay.emptyEdges.h,
+            <div role="note" style={{ position: 'absolute', left: GRAPH_PAD + lay.emptyEdges.x, top: lay.emptyEdges.y, width: lay.emptyEdges.w, minHeight: lay.emptyEdges.h,
               boxSizing: 'border-box', padding: '8px 10px', border: '1px dashed #2c3240', borderRadius: 6, fontSize: 11.5, lineHeight: 1.55, color: '#aab1bf' }}>
               <BoldText text={noEdgesNote(data)} />
             </div>
@@ -158,7 +175,7 @@ export default function DeviceFlow() {
 
           <button type="button" onClick={() => toggle({ type: 'main' })} aria-pressed={sel?.type === 'main'}
             title="메인(중앙) — 클릭하면 아래에 종류별 합계"
-            style={{ ...CARD, left: 12 + lay.main.x, top: lay.main.y, width: lay.main.w, height: lay.main.h,
+            style={{ ...CARD, left: GRAPH_PAD + lay.main.x, top: lay.main.y, width: lay.main.w, height: lay.main.h,
               border: `1px solid ${sel?.type === 'main' ? '#e0a43a' : '#2c3240'}`, background: '#161b24' }}>
             <span style={{ padding: '10px 14px 4px', fontSize: 15, fontWeight: 700 }}>메인 포탈</span>
             <span style={{ padding: '0 14px', fontFamily: MONO, fontSize: 10.5, color: '#8a93a6' }}>
@@ -226,7 +243,7 @@ export default function DeviceFlow() {
           </div>
           {selEdge.reasons?.length > 0 && (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}>
-              {selEdge.reasons.map((c) => <li key={c}><BoldText text={reasonText(c)} /></li>)}
+              {displayReasons(selEdge.reasons).map((c) => <li key={c}><BoldText text={reasonText(c)} /></li>)}
             </ul>
           )}
           <STable minWidth={820}>
@@ -237,11 +254,11 @@ export default function DeviceFlow() {
                 return (
                   <tr key={k}>
                     <td style={{ whiteSpace: 'nowrap' }}>{CHANNEL_ICON[k]} {CHANNEL_LABEL[k]}</td>
-                    <td data-sort={c.state} style={{ whiteSpace: 'nowrap', color: CH_STATE_COLOR[c.state || 'none'] }}>{CH_STATE_LABEL[c.state || 'none']}</td>
+                    <td data-sort={c.state} style={{ whiteSpace: 'nowrap', color: CH_STATE_COLOR[c.state || 'none'] }}>{channelStateLabel(c)}</td>
                     <td className="right">{c.routes || 0}{c.failRoutes ? ` (실패 ${c.failRoutes})` : ''}</td>
                     <td data-sort={c.lastOkAt || 0}>{c.lastOkAt ? ageText(c.lastOkAt, now) : '—'}</td>
                     <td data-sort={c.lastFailAt || 0}>{c.lastFailAt ? ageText(c.lastFailAt, now) : '—'}</td>
-                    <td className="right">{c.count || 0}</td>
+                    <td className="right">{c.seen ?? c.count ?? 0}</td>
                     <td className="right" data-sort={c.bytes || 0}>{c.bytes ? bytesText(c.bytes) : '—'}</td>
                     <td style={{ whiteSpace: 'normal' }}>{(c.cats || []).map((x) => catLabel.get(x) || x).join(', ') || '—'}{c.unverified ? ' · 이름 미검증' : ''}</td>
                   </tr>

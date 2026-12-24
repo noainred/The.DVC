@@ -19,13 +19,13 @@ function ewma(prev, sample, alpha = 0.3) { return prev == null ? sample : prev *
  * @param endpoint  중앙 경로(예: /inventory)
  * @param wireBytes 와이어 바이트(Content-Length; gzip이면 압축 크기)
  * @param summary   페이로드 요약(선택) { vcenterId, hosts, vms, datastores, networks, alarms, gzip }
+ * @param now       기록 시각(시험용 — 운영 호출은 주지 않는다)
  */
-export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, verified = false } = {}) {
+export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, verified = false, now = Date.now() } = {}) {
   // v2.591(PR-1): 키 길이 상한 — 호출부도 자르지만 저장소가 스스로 지킨다(본문 문자열이 Map 키가 되던 결함).
   // v2.606(감사 TIM2606-02): `.slice` 만으로는 SlicedString 이 원문(최대 16MB 본문)을 붙잡는다 — capStr 가 평탄화한다.
   const key = capTrim(agent, 64) || '(unknown)';
   const ep = capStr(endpoint, 200);
-  const now = Date.now();
   let a = byAgent.get(key);
   if (!a) {
     if (byAgent.size >= MAX_AGENTS) { // 백스톱: 오래된 항목 정리
@@ -35,16 +35,29 @@ export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, v
       if (!oldest) return; // 전부 검증된 행이면 새 미검증 이름을 세지 않는다(상한은 지킨다)
       byAgent.delete(oldest[0]);
     }
-    a = { agent: key, firstAt: now, lastAt: now, pushes: 0, verifiedPushes: 0, wireBytes: 0, intervalMsEwma: null, byEndpoint: new Map(), last: null };
+    a = { agent: key, firstAt: now, lastAt: now, pushes: 0, verifiedPushes: 0, wireBytes: 0, intervalMsEwma: null, lastVerifiedAt: 0, intervalMsEwmaVerified: null, byEndpoint: new Map(), last: null };
     byAgent.set(key, a);
   }
   if (a.lastAt && now > a.lastAt) a.intervalMsEwma = ewma(a.intervalMsEwma, now - a.lastAt);
   a.lastAt = now; a.pushes++; a.wireBytes += wireBytes;
-  if (verified) a.verifiedPushes = (a.verifiedPushes || 0) + 1; // 개별 토큰으로 온 push — 데이터 흐름 지도가 '이름 검증됨' 을 가른다
+  if (verified) {
+    a.verifiedPushes = (a.verifiedPushes || 0) + 1; // 개별 토큰으로 온 push — 데이터 흐름 지도가 '이름 검증됨' 을 가른다
+    // v3.130.1(반증 2차 E1): **검증된 push 끼리의** 이름 단위 간격 — 통신 지도의 신선 경계(간격 × 배수)가 쓴다. 위 `intervalMsEwma` 는 같은 이름을 쓴
+    //   공유 토큰 push 도 섞는다(2시간 끊긴 엣지에 공유 토큰 한 건 → 간격 표본 7,200초 → 경계가 늘어 '정상' 으로 되돌아갔다 — 재현).
+    if (a.lastVerifiedAt && now > a.lastVerifiedAt) a.intervalMsEwmaVerified = ewma(a.intervalMsEwmaVerified, now - a.lastVerifiedAt);
+    a.lastVerifiedAt = now;
+  }
   let e = a.byEndpoint.get(ep);
   if (!e) {
     if (a.byEndpoint.size >= 200) return; // 경로 수 상한(라우터 선언 경로 수보다 넉넉하게) — 그 이상은 세지 않는다
-    e = { endpoint: ep, count: 0, wireBytes: 0, firstAt: now, lastAt: 0, lastBytes: 0, intervalMsEwma: null }; a.byEndpoint.set(ep, e);
+    e = { endpoint: ep, count: 0, wireBytes: 0, firstAt: now, lastAt: 0, lastBytes: 0, intervalMsEwma: null, lastVerifiedAt: 0, intervalMsEwmaVerified: null }; a.byEndpoint.set(ep, e);
+  }
+  // v3.130.1: 이 push 가 개별 토큰으로 검증됐을 때만 오르는 경로별 시각 — 같은 이름을 쓴 공유 토큰 push 가 검증된 연결의 '정상' 을 갱신하지 못하게(pullStats 와 같은 규칙).
+  //   반증 D1: 검증된 push **끼리의 간격**도 따로 든다 — 아래 `intervalMsEwma` 는 공유 토큰 push 를 섞어, 검증된 근거로 판정하는 연결의 '낡음' 경계를
+  //   공유 토큰 보유자가 움직일 수 있었다(재현 — 40건으로 1시간 주기 연결이 '낡음', 한 건으로 죽은 엣지가 '정상').
+  if (verified) {
+    if (e.lastVerifiedAt && now > e.lastVerifiedAt) e.intervalMsEwmaVerified = ewma(e.intervalMsEwmaVerified, now - e.lastVerifiedAt);
+    e.lastVerifiedAt = now;
   }
   // v2.587 — 경로별 간격(데이터 흐름 지도의 '낡음' 경계). 에이전트 전체 간격은 경로가 섞여 짧게 나온다.
   if (e.lastAt && now > e.lastAt) e.intervalMsEwma = ewma(e.intervalMsEwma, now - e.lastAt);
@@ -66,6 +79,7 @@ export function getIngestStats() {
       avgBytes: Math.round(a.wireBytes / a.pushes),
       bytesPerSec: Math.round(a.wireBytes / spanSec),  // 추적기간 평균 수신율
       intervalSec: a.intervalMsEwma != null ? Math.round(a.intervalMsEwma / 1000) : null, // push 평균 간격
+      intervalSecVerified: a.intervalMsEwmaVerified != null ? Math.round(a.intervalMsEwmaVerified / 1000) : null, // 개별 토큰 push 끼리의 간격(없으면 null)
       firstAt: a.firstAt, lastAt: a.lastAt, ageSec: Math.round((now - a.lastAt) / 1000),
       byEndpoint: [...a.byEndpoint.values()].sort((x, z) => z.wireBytes - x.wireBytes),
       last: a.last,
@@ -74,6 +88,24 @@ export function getIngestStats() {
   rows.sort((x, z) => z.wireBytes - x.wireBytes);
   const totalBytes = rows.reduce((s, r) => s + r.wireBytes, 0);
   return { rows, totalBytes, agents: rows.length, since: rows.length ? Math.min(...rows.map((r) => r.firstAt)) : null };
+}
+
+/**
+ * 이 이름의 검증 표지를 내린다(개별 토큰 회수 — `central/verifiedEvidence.js`). 기록(횟수 · 바이트 · 시각)은 그대로 두고 미검증 근거로 돌린다.
+ *  반증 5차 뒤(재현): **대소문자만 다른 칸도 함께** 내린다 — 토큰 이름은 대소문자를 가리지 않고 하나인데(발급 · 회수 · 지도의 엣지 접기) 기록 칸의 키는 글자 그대로라,
+ *  이름의 대소문자를 달리해 재발급(회전)한 뒤 회수하면 옛 글자 칸의 표지가 남았다(그 엣지가 공유 토큰으로 내려가도 옛 확인 기록으로 판정됐다).
+ */
+export function forgetVerifiedIngest(agent) {
+  const want = capTrim(agent, 64).toLowerCase();
+  if (!want) return false;
+  let hit = false;
+  for (const [key, a] of byAgent) {
+    if (key.toLowerCase() !== want) continue;
+    a.verifiedPushes = 0; a.lastVerifiedAt = 0; a.intervalMsEwmaVerified = null;
+    for (const e of a.byEndpoint.values()) { e.lastVerifiedAt = 0; e.intervalMsEwmaVerified = null; }
+    hit = true;
+  }
+  return hit;
 }
 
 /** 통계 초기화(진단 리셋용). */

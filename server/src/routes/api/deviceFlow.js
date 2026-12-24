@@ -20,6 +20,8 @@ import { buildDeviceFlow, ITEM_MAX } from '../../devflow/build.js';
 import { gatherCommInputs, DEMO_FLOW_PREDS, demoFlowKey } from './commMap.js';
 import { maskFlowInputsForDemoGuest, maskIdracForDemoGuest, mergeMasked, maxMasked } from '../../commmap/demoMask.js';
 import { gatherFlowInputs } from './dataFlow.js';
+import { registryUnreadableIn, INSTRUMENT_TTL_MS, instrumentGen } from './flowShared.js';
+import { safeLoadText } from '../../util/atomicWrite.js';
 import { loadRegistry as loadIdrac } from '../../idrac/registry.js';
 import { allRemoteServers } from '../../collector/remoteInventory.js';
 
@@ -39,9 +41,10 @@ export function registerDeviceFlow(api) {
       const comm = buildCommMap({ ...cm.inputs, resMax: Infinity, directMax: Infinity });
       const flow = buildDataFlow(fm.inputs);
       let idracLocal = [];
-      try { idracLocal = loadIdrac(); } catch (e) { sourceErrors.push({ source: 'idrac', error: String(e?.message || e).slice(0, 160) }); }
+      // v3.130.1: 사유는 예외 원문이 아니라 요약(safeLoadText — 등록부 파일 조각을 싣지 않는다).
+      try { idracLocal = loadIdrac(); } catch (e) { sourceErrors.push({ source: 'idrac', error: safeLoadText(String(e?.message || e), 160) }); }
       let idracRemote = [];
-      try { idracRemote = allRemoteServers(); } catch (e) { sourceErrors.push({ source: 'idrac-edge', error: String(e?.message || e).slice(0, 160) }); }
+      try { idracRemote = allRemoteServers(); } catch (e) { sourceErrors.push({ source: 'idrac-edge', error: safeLoadText(String(e?.message || e), 160) }); }
       const im = demo ? maskIdracForDemoGuest(idracLocal, idracRemote, DEMO_FLOW_PREDS) : { idracLocal, idracRemote, masked: null };
       const out = buildDeviceFlow({
         now: Date.now(), comm, flow, idracLocal: im.idracLocal, idracRemote: im.idracRemote,
@@ -50,7 +53,8 @@ export function registerDeviceFlow(api) {
       // 비밀 필드(password)는 idracItem 이 애초에 옮기지 않는다 — 여기서 추가로 싣지 말 것.
       // 가린 수 — 통신 입력과 흐름 입력이 같은 수집 서버·기록을 두 번 세지 않게 키별 최댓값(같은 원천)을 쓴다.
       const masked = demo ? mergeMasked(maxMasked(cm.masked, fm.masked), im.masked) : null;
-      return { ok: true, ...out, ...(demo ? { demoMasked: masked } : {}), cats: flow.cats || [], itemMax: ITEM_MAX, sourceErrors, generatedAt: Date.now() };
-    }, { extraKey: demoFlowKey(req) });
+      return { ok: true, ...out, ...(demo ? { demoMasked: masked } : {}), cats: flow.cats || [], itemMax: ITEM_MAX, sourceErrors,
+        registryUnreadable: registryUnreadableIn(sourceErrors), generatedAt: Date.now() };
+    }, { extraKey: demoFlowKey(req), ttlMs: INSTRUMENT_TTL_MS, genKey: instrumentGen() });
   });
 }

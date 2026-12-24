@@ -40,10 +40,12 @@ export const REASON_TEXT = Object.freeze({
   'pull-none': { title: '중앙이 이 엣지를 아직 당긴 기록이 없습니다.', fix: '중앙이 방금 재시작했으면 한 주기 안에 채워집니다. 그 뒤에도 비어 있으면 등록 URL 을 확인하세요.' },
   'pull-edge-registry': { title: '엣지가 자기 iDRAC 등록부(idrac.json)를 읽지 못해 export 를 거절했습니다(503).', fix: '중앙은 직전에 받은 서버·전력을 유지합니다. 그 엣지 설정 폴더의 손상 보존본(idrac.json.corrupt.시각)을 되돌리거나 엣지에서 iDRAC 서버를 다시 저장하세요.' },
   'pull-identity': { title: '이 URL 에 응답한 엣지의 이름이 등록 항목과 다릅니다.', fix: '포트포워딩이 다른 엣지로 가거나 자기등록 URL 이 중계 엣지를 가리킵니다. 수집 서버 진단 모달을 여세요.' },
-  'push-rejected': { title: '이 이름으로 온 push 가 마지막 정상 수신 뒤에 거부됐습니다.', fix: '거부 종류(토큰 불일치·목 차단·소유권 충돌)를 상세에서 보세요. 거부된 요청의 이름은 검증되지 않은 값입니다.' },
+  'push-rejected': { title: '이 이름으로 온 push 가 마지막 정상 수신 뒤에 거부됐습니다.', fix: '거부 종류(토큰 불일치·목 차단·소유권 충돌)를 상세에서 보세요. 개별 토큰 엣지는 그 토큰으로 확인된 거부만 판정에 쓰고, 공유 토큰 엣지의 거부는 이름이 검증되지 않은 값입니다.' },
   'push-stale': { title: '엣지 → 중앙 push 가 평소 간격보다 오래 끊겼습니다.', fix: '엣지 로그 화면에서 push 워커의 마지막 실패 사유를 보세요. 중앙 화면은 그동안 낡은 값을 보여줍니다.' },
   'push-none': { title: '엣지 → 중앙 push 수신 기록이 없습니다(위임 자원도 없음).', fix: '위임 자원이 없는 엣지는 push 가 없어도 이상이 아닙니다. 수신 통계는 중앙 재시작 시 초기화됩니다.' },
   'push-none-expected': { title: '위임 자원이 있는데 엣지 → 중앙 push 수신 기록이 없습니다.', fix: '중앙 재시작 직후면 첫 push 를 기다리세요. 계속 비어 있으면 엣지의 CENTRAL_URL·CENTRAL_TOKEN 과 엣지 로그를 확인하세요.' },
+  'push-claimed-only': { title: '개별 토큰으로 확인된 push 가 없습니다(위임 자원도 없음). 같은 이름의 공유 토큰 요청은 있지만 판정에 넣지 않았습니다.', fix: '이 엣지는 개별 토큰으로 확인된 적이 있어 그 토큰의 요청만 판정에 씁니다. 토큰을 막 적용했다면 다음 push 에서 풀립니다. 이어지면 엣지가 아직 공유 토큰으로 올리고 있거나 다른 곳에서 같은 이름을 쓰는 것일 수 있습니다 — 설정 › 엣지 토큰 맞추기에서 이 엣지의 토큰 상태를 확인하세요.' },
+  'push-claimed-only-expected': { title: '위임 자원이 있는데 개별 토큰으로 확인된 push 가 없습니다. 같은 이름의 공유 토큰 요청은 있지만 판정에 넣지 않았습니다.', fix: '이 엣지는 개별 토큰으로 확인된 적이 있어 그 토큰의 요청만 판정에 씁니다. 토큰을 막 적용했다면 다음 push 에서 풀립니다. 이어지면 엣지가 아직 공유 토큰으로 올리고 있거나 다른 곳에서 같은 이름을 쓰는 것일 수 있습니다 — 설정 › 엣지 토큰 맞추기에서 이 엣지의 토큰 상태를 확인하세요.' },
   'link-fail': { title: '통신 점검(중앙 → 엣지)의 최신 판정이 실패입니다.', fix: '통신 점검 화면에서 막힌 단계(DNS·TCP·TLS·HTTP·인증)를 확인하세요.' },
   'edge-report-stale': { title: '엣지가 올린 통신 점검 보고가 오래됐습니다.', fix: '엣지의 점검 워커가 멈췄거나 개별 토큰이 아닙니다(공유 토큰은 이 보고를 올릴 수 없습니다).' },
   'mock': { title: '이 엣지는 목(데모) 데이터로 응답하고 있습니다.', fix: '운영 엣지라면 DATA_SOURCE 설정을 확인하세요. 목 엣지의 push 는 중앙이 차단합니다.' },
@@ -77,19 +79,82 @@ export function pullAtRow(pull, now = Date.now()) {
 export function spanText(ms) {
   const n = num(ms);
   if (n == null || n < 0) return '—';
-  if (n < 60_000) return `${Math.round(n / 1000)}초`;
-  if (n < 3_600_000) { const m = n / 60_000; return `${Number.isInteger(m) ? m : m.toFixed(1)}분`; }
-  const h = n / 3_600_000; return `${Number.isInteger(h) ? h : h.toFixed(1)}시간`;
+  // v3.130.1: 단위는 **반올림한 뒤의 값**으로 가른다 — 59.6초가 ‘60초’, 59분 59초가 ‘60.0분’, 23시간 59분이 ‘24.0시간’ 으로 나왔다
+  //   (관측 간격은 지터가 섞인 평균이라 경계 바로 아래 값이 흔하다). 소수 첫째 자리가 0 이면 떼어 적는다(‘5.0분’ → ‘5분’).
+  const s = Math.round(n / 1000);
+  if (s < 60) return `${s}초`;
+  const m = Math.round(n / 6_000) / 10;
+  if (m < 60) return `${Number.isInteger(m) ? m : m.toFixed(1)}분`;
+  const h = Math.round(n / 360_000) / 10;
+  return `${Number.isInteger(h) ? h : h.toFixed(1)}시간`;
 }
 
 /** 바이트 — ⚠ null 은 '0 B' 가 아니라 '—' 다(측정값 규약). */
 export function bytesText(b) {
   const n = num(b);
   if (n == null) return '—';
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  // v3.130.1: 단위는 **반올림한 뒤에** 고른다(spanText 와 같은 규칙) — 1023.6 이 ‘1024 B’ · 1048575 가 ‘1024.0 KB’ 로 보였다.
+  if (Math.round(n) < 1024) return `${Math.round(n)} B`;
+  if (Number((n / 1024).toFixed(1)) < 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (Number((n / 1024 ** 2).toFixed(1)) < 1024) return `${(n / 1024 ** 2).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+/**
+ * 거부 줄 아래 한 줄 — 이 거부의 이름이 확인된 것인가(v3.130.1). 서버가 개별 토큰으로 확인된 근거로 판정했으면 `rejects.unverified:false`.
+ * 예전에는 늘 '검증되지 않은 값' 이라고만 적었다(판정도 늘 섞인 값이었다).
+ */
+export function rejectNameNote(rejects) {
+  if (!rejects) return '';
+  return rejects.unverified === false
+    ? '이 엣지의 개별 토큰으로 온 요청이 거부된 것입니다(이름 확인됨).'
+    : '거부된 요청의 엣지 이름은 검증되지 않은 값입니다.';
+}
+
+/**
+ * 판정에서 **뺀** 미검증 기록 한 줄(v3.130.1 — `push.claimed`). 없으면 ''.
+ * 개별 토큰으로 확인된 근거가 있는 엣지는 그것만으로 판정한다 — 같은 이름을 주장한 공유 토큰 요청(거부 · 수신)은 판정에 넣지 않고 여기서 수와 시각을 밝힌다.
+ */
+export function pushClaimedText(push, now = Date.now()) {
+  const c = push?.claimed;
+  if (!c) return '';
+  const bits = [];
+  const rej = num(c.rejects);
+  if (rej != null && rej > 0) bits.push(`거부 ${rej}건${num(c.lastRejectAt) ? `(마지막 ${ageText(c.lastRejectAt, now)})` : ''}`);
+  const pushed = !!num(c.lastPushAt);
+  if (pushed) bits.push(`수신(마지막 ${ageText(c.lastPushAt, now)})`);
+  if (!bits.length) return '';
+  const head = `같은 이름을 쓴 공유 토큰 요청 ${bits.join(' · ')}은 판정에 넣지 않았습니다. 이 엣지는 개별 토큰으로 확인된 요청만으로 판정합니다.`;
+  // 반증 4차 H1(재현): 확인된 push 가 하나도 없으면(state 'none' — 개별 토큰으로는 가져가기만 했다) 화면의 수신 누계는 '—' 이고 경로 표도 없다 —
+  //   예전 문구는 그때도 '수신 누계와 경로 표의 횟수에는 그 수신도 들어 있습니다' 로 끝났다(틀린 말). 그 상태는 엣지 자신이 아직 공유 토큰으로 올리는 것일 수 있다
+  //   (개별 토큰을 막 적용했거나 엣지에 적용되지 않았다) — 가능성과 볼 곳을 적는다(원인을 단정하지 않는다).
+  if (push?.state === 'none') return `${head} 확인된 push 는 아직 없습니다. 엣지 자신이 아직 공유 토큰으로 올리는 것일 수 있습니다(개별 토큰 적용 직후이거나 엣지에 적용되지 않은 경우) — 설정 › 엣지 토큰 맞추기에서 확인하세요.`;
+  // 수신 누계 · 경로 표의 횟수 · 바이트는 이름 단위 합이다 — 판정에서만 뺐다는 것을 같이 적는다(숫자가 서로 어긋나 보이지 않게). 화면이 누계를 그릴 때만
+  //   (없으면 '—' 이다), 그리고 '섞여 있을 수 있다' 로 — 별칭(대소문자만 다른 이름)의 행은 누계에 들어 있지 않다.
+  return `${head}${pushed && num(push?.pushes) > 0 ? ' 수신 누계와 경로 표의 횟수는 이름 단위 합이라 그 수신이 섞여 있을 수 있습니다.' : ''}`;
+}
+
+/**
+ * push 상태 글자(상세 · 한 줄 요약 공용). 반증 4차 H1: 확인된 push 는 없는데 같은 이름의 공유 토큰 요청(판정에서 뺀 것)이 있으면 '기록 없음' 이 아니다 —
+ * 기록은 있고 **확인된 것이 없다**. 서버 사유 `push-claimed-only`(`-expected`) 와 같은 조건이다.
+ */
+export function pushStateLabel(push) {
+  if (push?.state === 'none' && push.verified === true && push.claimed) return '확인된 수신 없음';
+  return PUSH_LABEL[push?.state] || '—';
+}
+
+/**
+ * ‘확인 불가’ 카드의 한 줄(v3.130.1 반증 5차 R3 — 재현): 고정 글자 ‘기록 없음(재시작 직후 등)’ 은 확인 불가 엣지의 push 쪽에 **판정에서 뺀 요청만 있는** 상태일 때도 그대로 나왔다
+ *  (상세는 ‘확인된 수신 없음’ 인데 카드는 기록이 없다고 했다). 확인 불가 엣지의 사유를 보고 고른다 — 원인은 단정하지 않는다.
+ *  ⚠ 반증 6차 F1: 처음 문구는 ‘판정에서 뺀 요청**만** 있음’ 이었다 — 틀린 말이다. push 가 없는데 ‘확인된 엣지’ 가 되는 길은 **확인된 가져가기(GET)** 뿐이라
+ *    (`commmap/pushEvidence.js`) 그 엣지에는 정의상 확인된 요청이 있다. 없는 것은 확인된 **수신(push)** 이다.
+ */
+export function unknownMeta(edges) {
+  const un = (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'unknown');
+  const claimedOnly = un.filter((e) => Array.isArray(e.reasons) && e.reasons.some((r) => r === 'push-claimed-only' || r === 'push-claimed-only-expected')).length;
+  if (!claimedOnly) return '기록 없음(재시작 직후 등)';
+  if (claimedOnly === un.length) return '확인된 수신 없음(판정에서 뺀 요청 있음)';
+  return `기록 없음 · 그중 ${claimedOnly}곳은 판정에서 뺀 요청 있음`;
 }
 
 /** 엣지 한 줄 요약(툴팁·상세 머리말). */
@@ -97,7 +162,7 @@ export function edgeSummary(e, now = Date.now()) {
   if (!e) return '';
   const parts = [`${STATE_LABEL[e.state] || e.state}`];
   parts.push(`pull ${PULL_LABEL[e.pull?.state] || '—'}${e.pull?.at ? ` (${ageText(e.pull.at, now)})` : ''}`);
-  parts.push(`push ${PUSH_LABEL[e.push?.state] || '—'}${e.push?.lastAt ? ` (${ageText(e.push.lastAt, now)})` : ''}`);
+  parts.push(`push ${pushStateLabel(e.push)}${e.push?.lastAt ? ` (${ageText(e.push.lastAt, now)})` : ''}`);
   if (e.resourceCounts?.total) parts.push(`위임 ${e.resourceCounts.total}개`);
   return parts.join(' · ');
 }
@@ -118,13 +183,36 @@ export function resourceSummary(r, now = Date.now()) {
 
 /** 결정(56~75 남긴 것) 63 ③: 상태가 정상(ok)인데 한 방향(pull 또는 push) 기록이 없는(info 사유) 엣지 수. */
 export function oneWayNoRecordCount(edges) {
-  return (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'ok' && Array.isArray(e.reasons) && e.reasons.some((r) => r === 'pull-none' || r === 'push-none')).length;
+  return (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'ok' && Array.isArray(e.reasons) && e.reasons.some((r) => r === 'pull-none' || r === 'push-none' || r === 'push-claimed-only')).length;
 }
 
 /**
  * 상단 배너 — 화면이 '지금 무엇을 보고 있는가' 를 한 번만 말한다(패널마다 반복 금지, v2.509).
  * 우선순위: 수집 서버 0 → 전부 unknown(재시작 직후) → 장애 있음 → 주의 있음 → 정상.
  */
+/**
+ * 화면에 적을 사유 목록(v3.130.1 화면 확인에서 재현): pull 주기가 꺼진 중앙에서는 서버가 사유 ‘puller-off’ 와 ‘pull-none’ 을 함께 준다 —
+ *  ‘pull-none’ 의 조치(‘방금 재시작했으면 한 주기 안에 채워집니다’)는 주기가 꺼져 있으면 틀린 말이다. 원인(‘puller-off’)이 이미
+ *  ‘중앙 → 엣지 방향은 측정되지 않습니다’ 를 말하므로 그 줄만 뺀다(판정 · 집계는 서버 사유 그대로 — 화면의 문장만 고른다).
+ */
+export function displayReasons(reasons) {
+  const list = Array.isArray(reasons) ? reasons : [];
+  return list.includes('puller-off') ? list.filter((r) => r !== 'pull-none') : list;
+}
+
+/**
+ * ‘전부 확인 불가’ 안내의 pull · push 절(v3.130.1 반증 5차 화면 확인에서 재현): pull 주기가 **꺼져 있으면**(0) ‘한 주기(0초) 안에 채워진다’ 고 적혔다 — 채워지지 않는다.
+ *  꺼짐(0 이하 — 서버 `commmap/build.js` 의 꺼짐 판정과 같은 경계) · 못 읽음(null) · 켜짐을 가른다(못 읽은 값은 0 이 아니다 — 주기 숫자를 지어내지 않는다).
+ *  ⚠ 반증 6차 F3: 꺼짐 문장은 ‘pull 기록은 채워지지 않습니다’ 였다 — 수동 수집 · 수집 서버 등록 직후의 한 번(`pullNow`)은 주기가 꺼져 있어도 기록을 남긴다. **주기 수집으로는** 안 채워진다.
+ */
+export function unknownFillText(pullIntervalMs) {
+  const n = num(pullIntervalMs);
+  const push = 'push 기록은 각 엣지의 다음 push 에 채워집니다';
+  if (n != null && n <= 0) return `중앙의 엣지 pull 주기가 꺼져 있어 주기 수집으로는 pull 기록이 채워지지 않습니다. 중앙이 재시작한 직후면 ${push}.`;
+  if (n == null) return `중앙이 재시작한 직후면 pull 기록은 다음 pull 주기에, ${push}.`;
+  return `중앙이 재시작한 직후면 pull 기록은 한 주기(${spanText(n)}) 안에 채워지고 ${push}.`;
+}
+
 export function headerNote(data, now = Date.now()) {
   if (!data) return { tone: 'muted', text: '' };
   const c = data.counts || {}; const by = c.byState || {};
@@ -136,7 +224,7 @@ export function headerNote(data, now = Date.now()) {
   if (by.disabled) bits.push(`비활성 ${by.disabled}곳`);
   const live = (by.ok || 0) + (by.warn || 0) + (by.fail || 0);
   let text;
-  if (live === 0 && by.unknown) text = `엣지 ${c.edges}곳 전부 ‘확인 불가’ 입니다 — 중앙이 재시작한 직후면 pull 기록은 한 주기(${spanText(data.hub?.pullIntervalMs)}) 안에 채워지고 push 기록은 각 엣지의 다음 push 에 채워집니다. 그 뒤에도 비어 있으면 등록 URL·토큰을 보세요.`;
+  if (live === 0 && by.unknown) text = `엣지 ${c.edges}곳 전부 ‘확인 불가’ 입니다 — ${unknownFillText(data.hub?.pullIntervalMs)} 그 뒤에도 비어 있으면 등록 URL·토큰을 보세요.`;
   else if (by.fail) text = `엣지 ${c.edges}곳 중 ${bits.join(' · ')}. 장애 엣지의 법인은 중앙 화면이 **낡은 값**을 보여주고 있을 수 있습니다 — 노드를 눌러 어느 방향이 막혔는지 보세요.`;
   else if (by.warn || by.unknown) text = `엣지 ${c.edges}곳 중 ${bits.join(' · ')}. 노드를 누르면 사유와 조치가 나옵니다.`;
   else {

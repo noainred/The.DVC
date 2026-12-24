@@ -17,12 +17,13 @@ import { usePolling } from '../../api.js';
 import { Loading, ErrorBox, Kpi } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
-import { layoutCommMap, arcPath, labelAnchor } from './commMapLayout.js';
+import { sourceErrorsText } from './dataFlowText.js'; // v3.130.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
+import { layoutCommMap, arcPath, labelAnchor, placeEdgeLabels } from './commMapLayout.js';
 import { rejectKindLabel } from './invCheckText.js'; // v2.599: 거부 종류 코드 → 라벨(unknown-route 포함)
 import {
   STATE_LABEL, STATE_COLOR, RES_KIND_LABEL, RES_KIND_ICON, RES_STATE_LABEL, RES_STATE_COLOR,
-  PULL_LABEL, PUSH_LABEL, REASON_TEXT, ageText, pullAtRow, spanText, bytesText, edgeSummary, resourceSummary,
-  headerNote, activityOf, LEGEND_NOTES,
+  PULL_LABEL, REASON_TEXT, ageText, pullAtRow, spanText, bytesText, edgeSummary, resourceSummary,
+  headerNote, activityOf, LEGEND_NOTES, rejectNameNote, pushClaimedText, pushStateLabel, unknownMeta, displayReasons,
 } from './commMapText.js';
 
 const SIZE = 1000;
@@ -55,7 +56,7 @@ function LinkRow({ label, lk, now }) {
 }
 
 function EdgeDetail({ e, now }) {
-  const reasons = (e.reasons || []).map((c) => REASON_TEXT[c] ? { code: c, ...REASON_TEXT[c] } : { code: c, title: c, fix: '' });
+  const reasons = displayReasons(e.reasons).map((c) => REASON_TEXT[c] ? { code: c, ...REASON_TEXT[c] } : { code: c, title: c, fix: '' });
   const resRows = [];
   for (const k of ['vcenter', 'storage', 'sanswitch', 'pdu']) for (const r of e.resources?.[k]?.items || []) resRows.push({ ...r, kind: k });
   const omitted = Object.values(e.resources || {}).reduce((s, g) => s + (g?.omitted || 0), 0);
@@ -82,11 +83,12 @@ function EdgeDetail({ e, now }) {
       {e.pull?.hosts != null && <Row k="export 호스트" v={`${e.pull.hosts}대`} />}
       {e.pull?.identityIssue?.reason && <Row k="정체" v={e.pull.identityIssue.reason} />}
       <div style={{ fontWeight: 600, fontSize: 13, margin: '10px 0 2px' }}>엣지 → 중앙 push</div>
-      <Row k="상태" v={<Badge color={PUSH_COLOR[e.push?.state] || STATE_COLOR.unknown}>{PUSH_LABEL[e.push?.state] || '—'}</Badge>} />
+      <Row k="상태" v={<Badge color={PUSH_COLOR[e.push?.state] || STATE_COLOR.unknown}>{pushStateLabel(e.push)}</Badge>} />
       <Row k="마지막 수신" v={ageText(e.push?.lastAt, now)} />
       <Row k="수신 누계" v={e.push?.pushes ? `${e.push.pushes}회 · ${bytesText(e.push.wireBytes)}` : '—'} />
       <Row k="평균 간격" v={e.push?.intervalSec != null ? `${spanText(e.push.intervalSec * 1000)} (신선 경계 ${spanText(e.push.freshMs)})` : '—'} />
-      {e.push?.rejects && <Row k="거부" v={<>{e.push.rejects.total}건 · 마지막 {ageText(e.push.rejects.lastAt, now)} · {rejectKindLabel(e.push.rejects.lastKind)} {e.push.rejects.lastReason}<div className="muted" style={{ fontSize: 11 }}>거부된 요청의 엣지 이름은 검증되지 않은 값입니다.</div></>} />}
+      {e.push?.rejects && <Row k="거부" v={<>{e.push.rejects.total}건 · 마지막 {ageText(e.push.rejects.lastAt, now)} · {rejectKindLabel(e.push.rejects.lastKind)} {e.push.rejects.lastReason}<div className="muted" style={{ fontSize: 11 }}>{rejectNameNote(e.push.rejects)}</div></>} />}
+      {pushClaimedText(e.push, now) && <Row k="판정 제외" v={<span className="muted" style={{ fontSize: 12 }}>{pushClaimedText(e.push, now)}</span>} />}
       {e.push?.endpoints?.length > 0 && (
         <STable minWidth={360} style={{ marginTop: 6 }} className="v3-table">
           <thead><tr><th>경로</th><th className="right">횟수</th><th className="right">바이트</th><th>마지막</th></tr></thead>
@@ -163,6 +165,9 @@ export default function CommMap() {
 
   const layout = useMemo(() => layoutCommMap(data, { size: SIZE }), [data]);
   const compact = width < 700;
+  const fontEdge = compact ? 30 : 21; const fontRes = 15;
+  // 엣지 이름의 자리 — 이웃 이름이 겹치면 바깥 단으로 민다(v3.130.1 · 훅이라 조기 return 위에 둔다)
+  const edgeLabels = useMemo(() => placeEdgeLabels(layout.edges, { fontSize: fontEdge, room: layout.rRes - layout.rEdge }), [layout, fontEdge]);
   const note = useMemo(() => headerNote(data, now), [data, now]);
 
   if (error && !data) return <ErrorBox message={error} />;
@@ -173,7 +178,7 @@ export default function CommMap() {
     : selected.type === 'res' ? layout.resources.find((r) => r.id === selected.id) || null : null;
   const showOuterLabels = !compact && !layout.labelsHidden;
   const edgeById = new Map(layout.edges.map((e) => [e.id, e]));
-  const fontEdge = compact ? 30 : 21; const fontRes = 15;
+  const labelById = new Map(edgeLabels.labels.map((l) => [l.id, l]));
 
   return (
     <div ref={wrapRef} style={{ minWidth: 0 }}>
@@ -185,7 +190,7 @@ export default function CommMap() {
         <Kpi label="정상" value={by.ok ?? 0} accent={STATE_COLOR.ok} />
         <Kpi label="주의" value={by.warn ?? 0} accent={by.warn ? STATE_COLOR.warn : undefined} />
         <Kpi label="장애" value={by.fail ?? 0} accent={by.fail ? STATE_COLOR.fail : undefined} />
-        <Kpi label="확인 불가" value={by.unknown ?? 0} meta="기록 없음(재시작 직후 등)" />
+        <Kpi label="확인 불가" value={by.unknown ?? 0} meta={<span style={{ wordBreak: 'keep-all' }}>{unknownMeta(data.edges)}</span>} />
         <Kpi label="위임 자원" value={data.counts?.resources ?? 0} meta={`중앙 직접 ${data.counts?.direct ?? 0} · 미배정 ${data.counts?.unassigned ?? 0}`} />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: compact ? 'minmax(0,1fr)' : 'minmax(0,1fr) 380px', gap: 12, minWidth: 0 }}>
@@ -248,11 +253,14 @@ export default function CommMap() {
             {layout.edges.map((e) => (
               <g key={e.id} className="cm-node" onClick={() => setSelected({ type: 'edge', id: e.id })} role="button" tabIndex={0} onKeyDown={(ev) => { if (ev.key === 'Enter') setSelected({ type: 'edge', id: e.id }); }}>
                 <circle cx={e.x} cy={e.y} r={selected.id === e.id ? 19 : 15} fill={STATE_COLOR[e.state] || STATE_COLOR.unknown} stroke={selected.id === e.id ? '#fff' : '#0b1220'} strokeWidth={3} />
-                <text x={e.x + Math.cos(e.angle) * 26} y={e.y + Math.sin(e.angle) * 26 + 7} textAnchor={labelAnchor(e.angle)} fill="#f1f5f9" fontSize={fontEdge} fontWeight={600}>{e.name}</text>
-                <title>{edgeSummary(e.raw, now)}</title>
+                {/* 바깥 단으로 민 이름은 가는 선으로 자기 노드에 잇는다(어느 노드의 이름인지) */}
+                {labelById.get(e.id)?.level > 0 && <line x1={e.x} y1={e.y} x2={labelById.get(e.id).x} y2={labelById.get(e.id).y - 7} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="3 4" />}
+                <text x={labelById.get(e.id)?.x ?? e.x} y={labelById.get(e.id)?.y ?? e.y} textAnchor={labelById.get(e.id)?.anchor ?? labelAnchor(e.angle)} fill="#f1f5f9" fontSize={fontEdge} fontWeight={600}>{e.name}</text>
+                <title>{`${e.name} — ${edgeSummary(e.raw, now)}`}</title>
               </g>
             ))}
           </svg>
+          {(edgeLabels.crowded || layout.edgeCrowded) && <div className="muted" style={{ fontSize: 11, padding: '4px 6px' }}>엣지가 많아 {layout.edgeCrowded ? '노드와 이름이' : '이름이'} 일부 겹칩니다 — 노드에 마우스를 올리면 이름과 상태가 보이고, 누르면(또는 Tab 으로 옮겨 Enter) 상세가 열립니다.</div>}
           {(layout.labelsHidden || compact) && <div className="muted" style={{ fontSize: 11, padding: '4px 6px' }}>바깥 링 라벨은 {compact ? '좁은 화면이라 ' : `노드가 ${layout.outerCount}개라 겹쳐서`}숨겼습니다 — 노드를 누르거나 마우스를 올리면 이름이 보입니다.</div>}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', padding: '6px 6px 2px', fontSize: 12 }}>
             {Object.keys(STATE_LABEL).map((k) => <span key={k}><span style={{ color: STATE_COLOR[k] }}>●</span> {STATE_LABEL[k]}</span>)}
@@ -289,7 +297,7 @@ export default function CommMap() {
           </STable>
         </div>
       )}
-      {data.sourceErrors?.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>읽지 못한 원천: {data.sourceErrors.map((s) => `${s.source}(${s.error})`).join(', ')}</div>}
+      {sourceErrorsText(data.sourceErrors) && <div className="banner warn" style={{ marginTop: 8 }}>원천을 읽지 못했습니다: {sourceErrorsText(data.sourceErrors)}</div>}
       <ul className="muted" style={{ fontSize: 12, marginTop: 10, paddingLeft: 18 }}>
         {LEGEND_NOTES.map((n, i) => <li key={i}><BoldText text={n} /></li>)}
       </ul>

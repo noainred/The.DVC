@@ -18,12 +18,13 @@
  */
 
 import crypto from 'node:crypto';
+import { forgetVerifiedEvidence } from './verifiedEvidence.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
-import { capStr } from '../util/capStr.js';
+import { capStr, capTrim } from '../util/capStr.js';
 import { makeLoadError, summarizeRegistryError } from '../util/registryCore.js'; // v2.771(점검 R6-F4-2): '읽지 못함' 표지
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회차 ⓐ: 읽기 오류 ≠ 손상(공용 읽기 판정)
 import { isMockMode } from '../mock/demo/flags.js';
@@ -179,10 +180,47 @@ export function revokeAgentToken(agent) {
   const list = load();
   const next = list.filter((t) => norm(t.agent) !== norm(agent));
   if (next.length === list.length) return { ok: false, reason: `발급된 토큰이 없습니다: ${agent}` };
+  // 회수된 이름(저장된 글자 그대로). 기록기의 표지 내리기는 대소문자를 가리지 않는다 — 대소문자를 달리해 재발급하면 저장된 글자가 바뀌어, 옛 글자 칸이 따로 남는다(반증 5차 뒤 재현).
+  const agents = list.filter((t) => norm(t.agent) === norm(agent)).map((t) => String(t.agent || '')).filter(Boolean);
   cache = next;
-  save();
-  return { ok: true };
+  try {
+    save();
+  } catch (e) {
+    // v3.130.1(반증 4차 H3 — 재현): 저장이 실패하면 메모리도 되돌린다(위 발급의 v2.782 K5 와 같은 규칙 — 메모리 = 디스크). 되돌리지 않으면
+    //   ① 재시작 전까지만 회수된 것처럼 보이다가 디스크에 남은 토큰이 재시작 때 되살아나고 ② 다시 회수하려 해도 '발급된 토큰이 없습니다' 라 재시도할 수 없으며
+    //   ③ 아래 표지 내리기를 건너뛰어 '토큰이 없는 이름에 검증 표지' 가 남았다. 토큰이 그대로이므로 표지도 그대로 둔다.
+    cache = list;
+    throw e;
+  }
+  // v3.130.1(반증 3차 F2): 그 이름의 '검증된 근거' 표지는 **여기서** 내린다 — 회수 경로가 둘(관리자 라우트 · 자동 적용 작업의 발급 취소 `tokenApplyJob`)인데
+  //   라우트에서만 내려, 작업이 회수한 엣지는 공유 토큰으로 멀쩡히 통신해도 옛 검증 기록으로 판정돼 '낡음' 으로 굳었다(재현). 회수를 부르는 곳이 늘어도 빠지지 않게
+  //   호출부가 아니라 회수 자체에 둔다. 계측은 best-effort — 회수 결과에 영향 없음.
+  //   반증 5차 R4(손으로 고친 파일에서만 — 재현): 기록 칸은 이름의 앞 64자다(`capTrim`). 64자를 넘는 이름을 회수하면 앞 64자가 같은 **다른 살아 있는 토큰**의
+  //   표지까지 내려갔다 — 그 칸에 살아 있는 토큰이 남아 있으면 내리지 않는다(불변은 '칸' 단위다: 표지는 지금 개별 토큰이 있는 칸에만 선다).
+  const liveCells = new Set(next.map((t) => recordCellOf(t?.agent)));
+  for (const name of agents) { if (liveCells.has(recordCellOf(name))) continue; try { forgetVerifiedEvidence(name); } catch { /* 계측 */ } }
+  return { ok: true, agents };
 }
+
+/**
+ * 이 지문(인증에 쓰인 토큰의 해시 — `resolveAgentToken().mark`)의 토큰이 **지금도 살아 있는가** — 계측의 '검증됨' 표지용(`routes/central.js centralRecordAgent`).
+ *  요청은 시작할 때 인증하고 기록은 응답 끝에서 한다. 그 사이 토큰이 회수되면 회수 때 내린 표지를 그 요청 하나가 되살린다(반증 3차 — 되살아난 표지 하나로
+ *  그 이름이 다시 '검증된 근거만으로 판정' 이 되어 공유 토큰 통신이 판정에서 빠진다). 표지는 **그 요청을 인증한 토큰이 살아 있을 때만** 선다.
+ *  반증 4차(H4 · H5 · H7): 처음에는 '그 이름에 토큰이 있는가' 로 물었다 — ① 회전(같은 이름 재발급)에 걸친 **옛 토큰** 요청이 새 토큰의 검증 근거가 됐고
+ *  ② 이름을 64자로 잘라 물어, 손으로 고친 65자 이름의 토큰은 영영 미검증이었고 ③ '못 읽으면 true' 라는 주석은 사실이 아니었다(읽기 오류에 던지지 않는다).
+ *  이름이 아니라 **토큰 자체**로 묻는다. 목록을 못 읽는 동안에는 false 다(빈 목록 — 그때는 개별 토큰 인증 자체가 서지 않는다).
+ * @param {string} mark 해시 hex — 평문 토큰이 아니다
+ * @param {string} agent 그 토큰으로 인증된 이름(인증 객체의 agent — 저장된 글자)
+ */
+export function agentTokenLive(mark, agent) {
+  if (typeof mark !== 'string' || !mark) return false;
+  // 반증 5차 R4(손으로 고친 파일에서만 — 재현): 지문만 보면, 같은 해시가 두 이름에 적힌 파일에서 한 이름을 회수해도 그 이름으로 인증된 요청이
+  //   다른 이름의 항목 덕에 '살아 있음' 이 됐다(회수된 이름에 표지가 섰다). **그 이름의 그 토큰**이 살아 있어야 한다(이름 대조는 회수와 같은 접기 — norm).
+  const who = norm(agent);
+  return !!who && load().some((t) => t?.hash === mark && norm(t.agent) === who);
+}
+/** 계측 기록기 세 곳(`ingestStats` · `pullStats` · `ingestReject`)의 표지 내리기가 칸을 찾는 방식 — 앞뒤 공백을 떼고 64자 · 대소문자를 가리지 않는다. */
+const recordCellOf = (name) => capTrim(String(name ?? ''), 64).toLowerCase();
 
 // lastUsedAt 갱신은 요청마다 디스크를 쓰면 안 된다(엣지 28대 × 여러 엔드포인트 × 60초 주기 =
 // 초당 수 회 쓰기). 에이전트별 60초 스로틀로 묶는다.
@@ -302,7 +340,11 @@ export function unclaimedSeededEdgePredicate() {
   return (name) => isSeededDemoEdge(name) && !claimed.has(String(name ?? '').trim().toLowerCase());
 }
 
-export function resolveAgentByToken(token, opts) {
+/**
+ * 토큰 → `{ agent, mark }`(없으면 null). mark 는 그 토큰의 지문(저장된 해시 hex)이다 — 기록 시점에 `agentTokenLive(mark)` 로 '아직 살아 있는가' 를 묻는 데만 쓴다.
+ *  평문이 아니지만 응답 · 로그 · 인증 객체의 열거 칸에 싣지 말 것(`routes/central.js` 는 WeakMap 에 둔다).
+ */
+export function resolveAgentToken(token, opts) {
   const t = String(token || '');
   if (!t) return null;
   const h = sha256(t);
@@ -316,7 +358,12 @@ export function resolveAgentByToken(token, opts) {
   }
   if (!found) return null;
   if (opts?.record === true) touch(found);
-  return found.agent;
+  return { agent: found.agent, mark: String(found.hash) };
+}
+
+export function resolveAgentByToken(token, opts) {
+  const hit = resolveAgentToken(token, opts);
+  return hit ? hit.agent : null;
 }
 
 /** 테스트용 — 캐시를 비워 파일을 다시 읽게 한다. */

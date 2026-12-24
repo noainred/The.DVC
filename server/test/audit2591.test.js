@@ -127,8 +127,16 @@ test('★ PR-1/PR-2: 수신 집계 키는 64자로 자르고 검증 여부를 �
   assert.equal(rows.find((r) => r.agent === 'edge-a').verified, true);
   assert.equal(rows.find((r) => r.agent !== 'edge-a').verified, false);
   assert.ok(rows.find((r) => r.agent === 'edge-a').byEndpoint.every((e) => e.endpoint.length <= 200));
+  // v3.130.1: 이름 칸은 `centralRecordAgent` 하나가 정한다(라우터 훅 · 본문 파서 거부 · 게이트 거부 공용) — 소스 글자 대신 **실제로 부른다**.
+  //   (예전 단언은 훅 안의 식 `verified ? String(auth.agent…` 을 글자로 찾았다 — 식을 함수로 옮기자 규약은 그대로인데 시험만 깨졌다.)
+  const { centralRecordAgent } = await import('../src/routes/central.js');
+  //   (v3.130.1 반증 3차: verified 는 '그 이름에 지금 토큰이 있을 때만' — 이 단언은 이름 칸 규약을 보므로 그 판정을 주입한다. 판정 자체는 dataFlowRecord31301 이 실제 등록부로 본다.)
+  assert.deepEqual(centralRecordAgent({ ok: true, mode: 'agent', agent: 'edge-token' }, 'claimed-name', () => true), { agent: 'edge-token', verified: true, unauth: false },
+    "개별 토큰이면 인증된 이름을 써야 한다(데이터 흐름 지도가 '(unknown)' 을 그렸다)");
+  assert.deepEqual(centralRecordAgent({ ok: true, mode: 'shared' }, 'claimed-name'), { agent: 'claimed-name', verified: false, unauth: false });
+  assert.equal(centralRecordAgent({ ok: true, mode: 'agent', agent: 'e'.repeat(5000) }, '').agent.length, 64);
   const s = src('routes/central.js');
-  assert.match(s, /verified\s*\?\s*String\(auth\.agent/, "개별 토큰이면 인증된 이름을 써야 한다(데이터 흐름 지도가 '(unknown)' 을 그렸다)");
+  assert.match(s, /recordIngest\(agent, ep \|\| UNKNOWN_ROUTE_KEY/, '수신 기록이 centralRecordAgent 가 정한 이름을 쓰지 않는다');
   st.resetIngestStats();
 });
 
@@ -163,7 +171,8 @@ test('★ PR-6: 413 은 too-large 로 분류되고 전역 오류 처리기가 /a
   const rj = await import('../src/central/ingestReject.js');
   assert.equal(rj.rejectKindOf(413), 'too-large');
   const s = src('index.js');
-  assert.match(s, /recordReject\(/, '본문 파서 거부가 기록되지 않는다');
+  // v3.130.1: 기록은 routes/central.js recordCentralBodyReject 로 옮겼다(이름 · 경로 칸을 라우터 훅과 같은 규칙으로 — 실제 호출 시험은 dataFlowRecord31301 R1 · D2 · D7).
+  assert.match(s, /recordCentralBodyReject\(req, \{ status, err \}\)/, '본문 파서 거부가 기록되지 않는다');
   assert.match(s, /\/api\/central\//);
 });
 

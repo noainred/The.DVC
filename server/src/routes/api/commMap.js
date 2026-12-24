@@ -12,18 +12,21 @@
  * ── 비용 ────────────────────────────────────────────────────────────────────
  * 15초 폴링 화면이다. 장비·엣지 왕복은 **0** — 등록부(파일 캐시)·인메모리 통계·`link_latest` SELECT 1회뿐이다.
  * `memoJson`(스냅샷 세대 + URL 키, TTL 12초)이 동시 사용자·탭의 계산을 1회로 합류시킨다(v2.577 `/top` 규약).
- * ⚠ 이 응답은 스냅샷 밖의 값(수신 통계·pull 상태)도 담으므로 세대 키만으로는 12초 안의 변화가 안 보이지만,
- *   화면 폴링이 15초라 TTL 이 폴링보다 짧다 — 다음 폴에서는 새 값이다.
+ * ⚠ v3.130.1 정정: 예전 주석은 "화면 폴링이 15초라 TTL 이 폴링보다 짧다 — 다음 폴에서는 새 값이다" 였는데 **사실이 아니었다** — 화면은 If-None-Match 를 보내고
+ *   ETag 가 열쇠(스냅샷 세대 + URL)의 해시라, 스냅샷 세대가 바뀔 때까지 304 로 옛 지도를 받았다(재현). 이 응답은 스냅샷 밖의 값(수신 통계 · pull 상태)도 담으므로
+ *   세대에 시간 버킷을 붙인다(`dataFlow.js instrumentGen` — 세 지도 공용).
  */
 import { requireRole } from '../../auth/auth.js';
 import { config, currentVersion } from '../../config.js';
 import { store, SITE_STALE_MS } from '../../store.js';
 import { memoJson } from './shared.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
-import { listCollectors } from '../../collector/registry.js';
+import { safeLoadText } from '../../util/atomicWrite.js';
+import { collectorsOrError, registryUnreadableIn, INSTRUMENT_TTL_MS, instrumentGen } from './flowShared.js';
 import { allCollectorStatus } from '../../collector/state.js';
 import { getIngestStats } from '../../central/ingestStats.js';
 import { rejectStats } from '../../central/ingestReject.js';
+import { pullStats } from '../../central/pullStats.js';
 import { latestAll } from '../../linkcheck/db.js';
 import { linkCheckEnabled } from '../../linkcheck/settings.js';
 import { allEdgeLinkReports } from '../../central/linkCheckEdge.js';
@@ -42,9 +45,12 @@ import { buildCommMap, RES_MAX_PER_KIND, DIRECT_MAX_PER_KIND, PUSH_FRESH_FACTOR,
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('통신 지도는 전체 범위(vCenter 제한 없는) 계정만 조회할 수 있습니다 — 전 법인의 엣지 주소·위임 장비 이름이 들어갑니다.');
 
-/** 저장소 읽기 실패가 화면 전체를 죽이지 않게 — 빈 목록 + 사유(조용히 비우지 않는다). */
+/**
+ * 저장소 읽기 실패가 화면 전체를 죽이지 않게 — 빈 목록 + 사유(조용히 비우지 않는다).
+ * v3.130.1: 사유는 예외 원문이 아니라 `safeLoadText`(파일 조각을 싣지 않는 요약) — 등록부는 자격증명 파일이고 JSON.parse 오류 원문은 그 조각을 싣는다.
+ */
 function safeList(fn, errors, name) {
-  try { return fn(); } catch (e) { errors.push({ source: name, error: String(e?.message || e).slice(0, 160) }); return []; }
+  try { return fn(); } catch (e) { errors.push({ source: name, error: safeLoadText(String(e?.message || e), 160) }); return []; }
 }
 
 /** SAN 엣지 보고는 per-agent export 가 없어 스냅샷에서 접는다(`pushedAt` = 그 엣지의 마지막 push). */
@@ -70,10 +76,11 @@ export async function gatherCommInputs(snap, sourceErrors) {
   for (const v of snap.vms || []) { const c = vcCounts.get(v.vcenterId) || { hosts: 0, vms: 0 }; c.vms += 1; vcCounts.set(v.vcenterId, c); }
   return {
     now: Date.now(),
-    collectors: safeList(listCollectors, sourceErrors, 'collectors'),
+    collectors: collectorsOrError(sourceErrors), // v3.130.1: 등록부를 못 읽었으면(던지지 않고 빈 목록) 그 사실을 싣는다
     status: allCollectorStatus(),
     ingest: getIngestStats(),
     rejects: rejectStats(),
+    pulls: pullStats(),   // 반증 3차 F1: '확인된 엣지' 판정(확인된 pull 도 근거) — 데모 계정 가림은 demoMask 의 pulls 가 이미 한다
     latestLinks: await latestAll().catch(() => []),
     edgeReports: allEdgeLinkReports(),
     vcenters: safeList(listVcenters, sourceErrors, 'vcenters'),
@@ -120,7 +127,8 @@ export function registerCommMap(api) {
         limits: { resMaxPerKind: RES_MAX_PER_KIND, directMaxPerKind: DIRECT_MAX_PER_KIND, pushFreshFactor: PUSH_FRESH_FACTOR },
         reasonSeverity: REASON_SEVERITY,
         sourceErrors,
+        registryUnreadable: registryUnreadableIn(sourceErrors),
       };
-    }, { extraKey: demoFlowKey(req) });
+    }, { extraKey: demoFlowKey(req), ttlMs: INSTRUMENT_TTL_MS, genKey: instrumentGen() });
   });
 }

@@ -31,6 +31,7 @@
  */
 import { linkIdOf, centralEdgeLinkId, collectorNameCount } from '../linkcheck/links.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { pushEvidence, verifiedPullAgents } from './pushEvidence.js';
 
 const t = (v) => String(v ?? '').trim();
 const norm = (v) => t(v).toLowerCase();
@@ -66,6 +67,10 @@ export const REASON_SEVERITY = Object.freeze({
   'push-stale': 'warn',
   'push-none': 'info',
   'push-none-expected': 'warn',
+  // 반증 4차 H1: 확인된 push 는 없는데 같은 이름의 공유 토큰 요청(판정에서 뺀 것)은 있다 — '수신 기록이 없습니다' 는 틀린 말이다(기록은 있고 확인된 것이 없다).
+  //   ⚠ 심각도는 **대신하는 사유와 같다**(push-none = info · push-none-expected = warn). 다르게 두면 검증되지 않은 요청 한 건이 엣지 상태를 바꾼다(반증 3차 F1 의 규칙을 깬다).
+  'push-claimed-only': 'info',
+  'push-claimed-only-expected': 'warn',
   'link-fail': 'fail',
   'edge-report-stale': 'warn',
   'mock': 'info',
@@ -132,6 +137,7 @@ function capList(list, max) {
  * @param {object} p.status           allCollectorStatus()  (id → 상태)
  * @param {object} p.ingest           getIngestStats()
  * @param {object} p.rejects          rejectStats()
+ * @param {object} [p.pulls]          pullStats() — 엣지가 중앙에서 가져간(GET) 기록. '확인된 엣지' 판정에만 쓴다(반증 3차 F1)
  * @param {Array}  p.latestLinks      latestAll()  (link_latest 행)
  * @param {object} p.edgeReports      allEdgeLinkReports()
  * @param {Array}  p.vcenters         vCenter 등록부(listRegistry)
@@ -168,16 +174,19 @@ export function buildCommMap(p = {}) {
   const toId = (name) => alias.get(norm(name)) || null;
 
   // ── 통계를 엣지 id 로 접는다(이름·id 어느 쪽으로 기록됐든) ──
-  const ingestById = new Map();
   // v2.589: 한 엣지가 이름·id 두 행을 가질 수 있다(이름 변경 뒤). 행은 바이트 순으로 오므로 '첫 행' 을 쓰면
   //   몇 시간 전의 큰 행이 이겨 건강한 엣지가 '거부/낡음' 이 됐다 — **마지막 수신이 가장 늦은 행**을 쓴다.
-  const latestBy = (rows) => {
+  // v3.130.1(반증 2차 E1): 행을 하나로 고르기 전에 **엣지별로 전부 모아** `pushEvidence` 가 근거를 고른다 — 개별 토큰으로 확인된 근거가 있으면
+  //   그것만으로(공유 토큰이 이름 · 대소문자만 다른 별칭을 주장한 행이 '가장 늦은 행' 이 되어 판정을 가져가지 못하게).
+  const rowsBy = (rows) => {
     const m = new Map();
-    for (const r of rows) { const id = toId(r.agent); if (!id) continue; const cur = m.get(id); if (!cur || (Number(r.lastAt) || 0) > (Number(cur.lastAt) || 0)) m.set(id, r); }
+    for (const r of rows) { const id = toId(r?.agent); if (!id) continue; const cur = m.get(id); if (cur) cur.push(r); else m.set(id, [r]); }
     return m;
   };
-  for (const [k, v] of latestBy(ingestRows)) ingestById.set(k, v);
-  const rejectById = latestBy(rejectRows);
+  const ingestRowsById = rowsBy(ingestRows);
+  const rejectRowsById = rowsBy(rejectRows);
+  // 반증 3차 F1: 개별 토큰으로 확인된 pull 이 있는 엣지 — 수신 · 거부에 확인된 근거가 없어도 '확인된 엣지' 다(pushEvidence).
+  const verifiedPullIds = new Set(verifiedPullAgents(p.pulls?.rows).map(toId).filter(Boolean));
   const linkById = new Map(latestLinks.map((r) => [r.link_id, r]));
   const reportsOf = (list, id) => (Array.isArray(list) ? list : []).find((r) => toId(r.agent) === id) || null;
   // 66회차(65회차 F1 의 형제 — 재현): 통신 점검 엣지 보고는 **인증된 토큰의 agent 표기**로 저장된다 — 등록부 이름 · id 와 대소문자만 다를 수 있다.
@@ -257,24 +266,31 @@ export function buildCommMap(p = {}) {
     if (pull.identityIssue && typeof pull.identityIssue === 'object' && !pull.identityIssue.reason) pull.identityIssue = null;
 
     // push(엣지 → 중앙)
-    const ing = ingestById.get(id) || null;
-    const rej = rejectById.get(id) || null;
-    const intervalMs = ing?.intervalSec != null ? ing.intervalSec * 1000 : null;
+    // v3.130.1(반증 2차 E1): 판정 근거는 pushEvidence 하나 — 검증된 근거가 있으면 그것만(`ev.verified`), 없으면 예전처럼 가장 늦은 행.
+    const ev = pushEvidence(ingestRowsById.get(id), rejectRowsById.get(id), { verifiedPull: verifiedPullIds.has(id) });
+    const ing = ev.okAt != null ? ev.ing : null;
+    const rej = ev.rej;
+    const intervalMs = ing && ev.intervalSec != null ? ev.intervalSec * 1000 : null;
     const freshMs = Math.max(siteStaleMs, intervalMs != null ? intervalMs * PUSH_FRESH_FACTOR : 0);
     let push;
     if (!ing) push = { state: 'none', lastAt: null, ageMs: null, pushes: 0, wireBytes: 0, bytesPerSec: null, intervalSec: null, endpoints: [] };
     else {
-      const ageMs = now - ing.lastAt;
+      // 마지막 수신 시각 · 경과는 **판정에 쓴 근거의 것**이다(검증 근거면 확인된 수신만 — 행의 lastAt 은 같은 이름의 미검증 수신도 올린다).
+      const ageMs = now - ev.okAt;
       push = {
-        state: ageMs > freshMs ? 'stale' : 'ok', lastAt: ing.lastAt, ageMs, pushes: ing.pushes, wireBytes: ing.wireBytes,
-        bytesPerSec: ing.bytesPerSec ?? null, intervalSec: ing.intervalSec ?? null,
+        state: ageMs > freshMs ? 'stale' : 'ok', lastAt: ev.okAt, ageMs, pushes: ing.pushes, wireBytes: ing.wireBytes,
+        bytesPerSec: ing.bytesPerSec ?? null, intervalSec: ev.intervalSec ?? null,
         endpoints: (ing.byEndpoint || []).slice(0, 8).map((e) => ({ endpoint: e.endpoint, count: e.count, wireBytes: e.wireBytes, lastAt: e.lastAt })),
       };
     }
     push.freshMs = freshMs;
     // ③ 거부가 마지막 정상 수신보다 **뒤**일 때만 거부 상태
-    if (rej && (!ing || rej.lastAt > ing.lastAt)) push.state = 'rejected';
-    push.rejects = rej ? { total: rej.total, lastAt: rej.lastAt, lastKind: t(rej.lastKind), lastReason: t(rej.lastReason).slice(0, 200), unverified: true } : null;
+    if (rej && (!ing || rej.lastAt > ev.okAt)) push.state = 'rejected';
+    // unverified — 이 거부의 이름이 확인된 것인가(검증 근거로 판정했으면 false). 예전에는 늘 true 였다.
+    push.rejects = rej ? { total: rej.total, lastAt: rej.lastAt, lastKind: t(rej.lastKind), lastReason: t(rej.lastReason).slice(0, 200), unverified: !ev.verified } : null;
+    // 근거 표지 — verified: 개별 토큰으로 확인된 근거로 판정했다 · claimed: 그때 **뺀** 미검증 기록(숨기지 않는다 — 화면이 수와 시각을 밝힌다)
+    push.verified = ev.verified;
+    push.claimed = ev.claimed;
 
     // 통신 점검(v2.552) 최신값 — 있으면 싣고, 없으면 null(정상으로 칠하지 않는다)
     const lkRow = (r) => (r ? { ok: !!r.ok, ts: r.ts, phase: t(r.phase), failKind: t(r.fail_kind), streak: num(r.streak) ?? 1, sinceTs: num(r.since_ts), totalMs: num(r.total_ms) } : null);
@@ -312,7 +328,7 @@ export function buildCommMap(p = {}) {
       if (pull.identityIssue) reasons.push('pull-identity');
       if (push.state === 'rejected') reasons.push('push-rejected');
       else if (push.state === 'stale') reasons.push('push-stale');
-      else if (push.state === 'none') reasons.push(resTotal > 0 ? 'push-none-expected' : 'push-none');
+      else if (push.state === 'none') reasons.push(`${push.verified === true && push.claimed ? 'push-claimed-only' : 'push-none'}${resTotal > 0 ? '-expected' : ''}`);
       if (linkCheck['central->edge'] && linkCheck['central->edge'].ok === false) reasons.push('link-fail');
       if (rep && rep.stale) reasons.push('edge-report-stale');
       if (st?.mock) reasons.push('mock');

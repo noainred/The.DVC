@@ -39,8 +39,12 @@ function prune(now) {
   }
 }
 
-/** Express 미들웨어. opts.skip(req)=true면 제한 제외(헬스/정적 등). */
-export function rateLimit({ skip = null } = {}) {
+/**
+ * Express 미들웨어. opts.skip(req)=true면 제한 제외(헬스/정적 등).
+ * opts.onLimit(req, { status, retryAfterSec }) — 429 로 돌려보내기 **직전**에 한 번 부른다(v3.130.1 반증 2차 E3: 엣지 요청이 여기서 막혀도 어디에도 남지 않았다).
+ *   던져도 429 는 그대로 나간다. ⚠ 한도를 넘긴 요청마다 불린다 — 가벼운 일만(기록 한 줄). 본문은 아직 읽지 않았다.
+ */
+export function rateLimit({ skip = null, onLimit = null } = {}) {
   return function rateLimitMiddleware(req, res, next) {
     if (DISABLED) return next();
     if (skip && skip(req)) return next();
@@ -55,6 +59,7 @@ export function rateLimit({ skip = null } = {}) {
       res.setHeader('Retry-After', String(Math.max(1, retryAfter)));
       res.setHeader('X-RateLimit-Limit', String(MAX));
       res.setHeader('X-RateLimit-Remaining', '0');
+      if (onLimit) { try { onLimit(req, { status: 429, retryAfterSec: retryAfter }); } catch { /* 기록 실패가 제한 응답을 바꾸지 않는다 */ } }
       return res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', retryAfterSec: retryAfter });
     }
     res.setHeader('X-RateLimit-Limit', String(MAX));

@@ -40,7 +40,8 @@ test('49회차 F49-2: SSH 게이트웨이 data 는 글자만 stream 에 쓴다(�
 
 test('48회차 F3: 레이트리밋 skip 은 소문자 경로로 판정한다(소스)', () => {
   const s = stripComments(fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8'));
-  const m = /app\.use\(rateLimit\(\{ skip: \(req\) => \{([\s\S]{0,400}?)\} \}\)\);/.exec(s);
+  // v3.130.1: 요청 제한에 막힌 엣지 요청을 거부 기록에 남기는 onLimit 이 skip 뒤에 붙었다 — skip 블록의 판정은 그대로다.
+  const m = /app\.use\(rateLimit\(\{ skip: \(req\) => \{([\s\S]{0,400}?)\},\s*onLimit: \(req, info\) => recordCentralRateReject\(req, info\) \}\)\);/.exec(s);
   assert.ok(m, '레이트리밋 skip 블록');
   assert.match(m[1], /String\(req\.path \|\| ''\)\.toLowerCase\(\)/);
 });

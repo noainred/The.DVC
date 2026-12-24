@@ -62,12 +62,17 @@ function idracItem(s, remote) {
 /** 한 엣지의 데이터 흐름 연결을 채널 4개로 접는다. */
 export function channelsOf(edgeId, flow = {}) {
   const routeById = new Map((flow.routes || []).map((r) => [r.id, r]));
-  const out = Object.fromEntries(CHANNELS.map((c) => [c, { state: 'none', routes: 0, failRoutes: 0, staleRoutes: 0, count: 0, failCount: 0, bytes: 0, lastOkAt: 0, lastFailAt: 0, unverified: false, cats: [] }]));
+  const out = Object.fromEntries(CHANNELS.map((c) => [c, { state: 'none', routes: 0, failRoutes: 0, staleRoutes: 0, count: 0, failCount: 0, seen: 0, bytes: 0, lastOkAt: 0, lastFailAt: 0, unverified: false, claimed: 0, cats: [] }]));
   for (const l of flow.links || []) {
     if (l.edge !== edgeId) continue;
     const r = routeById.get(l.route); const ch = CHANNEL_OF[r?.kind]; if (!ch) continue;
     const c = out[ch];
+    // v3.130.1(반증 D3): 주장만 한 연결(개별 토큰으로 확인된 엣지에 붙은 미검증 연결 — dataflow/build.js `claimed`)은 채널 상태 · 시각 · 횟수에 넣지 않고
+    //   수만 밝힌다. 넣으면 공유 토큰 요청이 그 엣지의 채널을 '실패' 로, 죽은 엣지의 '마지막 성공' 을 방금으로 만든다.
+    if (l.claimed) { c.claimed += 1; continue; }
     c.routes += 1; c.count += num(l.count) || 0; c.failCount += num(l.failCount) || 0; c.bytes += num(l.bytes) || 0;
+    // v3.130.1: seen = 관측한 요청 수(성공 + 실패 — dataflow/build.js). 화면의 '횟수' 는 이 값이다 — count 는 방향마다 뜻이 달라(push 는 성공만) 더할 수 없다.
+    c.seen += num(l.seen) ?? num(l.count) ?? 0;
     if (l.state === 'fail') c.failRoutes += 1; else if (l.state === 'stale') c.staleRoutes += 1;
     if ((num(l.okAt) || 0) > c.lastOkAt) c.lastOkAt = l.okAt;
     if ((num(l.failAt) || 0) > c.lastFailAt) c.lastFailAt = l.failAt;

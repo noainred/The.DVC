@@ -3,8 +3,8 @@ import {
   layoutDataFlow, W, EDGE_X, BUS_X, EDGE_COLS, MAIN_X, MAIN_MIN_H, MAIN_BASE_H, MAIN_ROW_H, UP_KINDS, DOWN_KINDS, edgeDirections, mainSummary,
 } from './dataFlowLayout.js';
 import {
-  edgeBadge, innerItemText, sinceNote, linkText, routePath, edgeLasts, LEGEND, legendLines, KIND_LABEL, STATE_LABEL,
-  dirCellText, dirSumText, DIR_LABEL, DIR_KINDS_TEXT, shortEdgeLabels, unauthNote,
+  edgeBadge, innerItemText, sinceNote, linkText, seenOf, routePath, edgeLasts, LEGEND, legendLines, KIND_LABEL, STATE_LABEL,
+  dirCellText, dirSumText, DIR_LABEL, DIR_KINDS_TEXT, shortEdgeLabels, unauthNote, claimedMark, unverifiedText,
 } from './dataFlowText.js';
 
 const data = {
@@ -22,6 +22,13 @@ const data = {
 };
 
 describe('dataFlowLayout', () => {
+  it('주장만 한 연결(claimed)은 선에 표지가 실린다 — 화면이 점선으로 그린다(반증 2차 X01: 소스 글자만 보던 것을 출력으로 고정)', () => {
+    const d2 = { ...data, links: [{ ...data.links[0], claimed: true }, data.links[1]] };
+    const l = layoutDataFlow(d2);
+    const byRoute = Object.fromEntries(l.outLines.map((x) => [x.route, x.claimed]));
+    expect(byRoute).toEqual({ 'central:POST /inventory': true, 'collector:GET /export': false });
+    expect(layoutDataFlow(data).outLines.every((x) => x.claimed === false)).toBe(true);
+  });
   it('선은 기록 있는 연결만, 들어오는 선은 경로마다 1개', () => {
     const l = layoutDataFlow(data);
     expect(l.inLines).toHaveLength(3);
@@ -88,6 +95,12 @@ describe('dataFlowText', () => {
     expect(sinceNote({ since: Date.now() - 60_000 })).toMatch('정상으로 칠하지 않습니다');
     expect(sinceNote({ rejectsWithoutTime: 3 })).toMatch('거부 3건');
     expect(linkText({ state: 'fail', lastAt: Date.now(), reason: '토큰 불일치', unverified: true })).toMatch('이름 미검증');
+    // v3.130.1: 횟수는 관측한 요청 수(seen) — 거부만 있는 push 연결(count 0)이 ‘0회’ 로 빠지지 않는다 · 없으면 count
+    expect(linkText({ state: 'fail', lastAt: Date.now(), count: 0, failCount: 3, seen: 3 })).toMatch('3회');
+    expect(linkText({ state: 'ok', lastAt: Date.now(), count: 5 })).toMatch('5회');
+    expect(seenOf({ count: 4, failCount: 2, seen: 6 })).toBe(6);
+    expect(seenOf({ count: 5, failCount: 2 })).toBe(5); // 더하지 않는다(count 가 실패를 포함하는 방향이 있다)
+    expect(seenOf({})).toBe(null); expect(seenOf({ seen: '' })).toBe(null);
     expect(routePath({ side: 'collector', path: '/export' })).toBe('/api/collector/export');
     expect(routePath({ side: 'central', path: '/inventory' })).toBe('/api/central/inventory');
   });
@@ -322,5 +335,375 @@ describe('같은 주소 엣지 안내 (v2.601 WEB2601-02)', () => {
   it('카드 표지는 짧게', () => {
     expect(sharedMark(data.edges[0])).toBe('주소 공유');
     expect(sharedMark(data.edges[2])).toBe('');
+  });
+});
+
+// ── v3.130.1 점검 2차(독립 검토에서 재현한 것) ──────────────────────────────────────────────────────────
+const { okPctText, dirLastOkAt, namesCell, sourceErrorsText, unregisteredText } = await import('./dataFlowText.js');
+const { bytesText: bytesText2 } = await import('./commMapText.js');
+describe('v3.130.1 — 화면이 만들던 거짓', () => {
+  const now = 1_800_000_000_000;
+  it('‘N% 정상’ 은 전부 정상일 때만 100 이다(반올림으로 실패가 가려지지 않는다)', () => {
+    expect(okPctText({ ok: 200, stale: 0, fail: 0 })).toBe('100% 정상');
+    expect(okPctText({ ok: 199, stale: 0, fail: 1 })).toBe('99% 정상');
+    expect(okPctText({ ok: 999, stale: 1, fail: 0 })).toBe('99% 정상');
+    expect(okPctText({ ok: 0, stale: 0, fail: 3 })).toBe('0% 정상');
+    expect(okPctText({ ok: 0, stale: 0, fail: 0 })).toBe('기록 없음');
+    expect(okPctText({})).toBe('기록 없음');
+  });
+  it('방향 표의 마지막 성공 — 낡음·실패는 그 상태인 연결의 것(다른 연결의 방금 성공이 아니다)', () => {
+    expect(dirLastOkAt({ state: 'stale', okAt: now - 30_000, worstOkAt: now - 7_200_000 })).toBe(now - 7_200_000);
+    expect(dirLastOkAt({ state: 'fail', okAt: now - 30_000, worstOkAt: 0 })).toBe(0);
+    expect(dirLastOkAt({ state: 'ok', okAt: now - 30_000, worstOkAt: now - 90_000 })).toBe(now - 30_000);
+    expect(dirLastOkAt({ state: 'none' })).toBe(0);
+    // 실제 방향 요약으로: 낡은 연결 하나 + 방금 성공한 연결 하나
+    const rb = new Map([['r1', { kind: 'push' }], ['r2', { kind: 'push' }]]);
+    const d = edgeDirections('a', [
+      { edge: 'a', route: 'r1', state: 'stale', okAt: now - 7_200_000, lastAt: now - 7_200_000 },
+      { edge: 'a', route: 'r2', state: 'ok', okAt: now - 30_000, lastAt: now - 30_000 },
+    ], rb).up;
+    expect(d.state).toBe('stale');
+    expect(dirLastOkAt(d)).toBe(now - 7_200_000);
+  });
+  it('이름 목록 칸 — 많으면 앞 몇 곳 + 외 N곳, 전체는 title', () => {
+    const many = Array.from({ length: 27 }, (_, i) => `edge-${i}`);
+    const c = namesCell(many, 8);
+    expect(c.text).toContain('edge-7 외 19곳');
+    expect(c.text).not.toContain('edge-8');
+    expect(namesCell(many).text).toContain('edge-3 외 23곳');   // 기본은 4곳 — 긴 이름 8개면 한 칸이 네 줄이었다(Chromium 판독)
+    expect(c.title).toContain('edge-26');
+    expect(namesCell(['a', 'b'])).toEqual({ text: 'a, b', title: '' });
+    expect(namesCell([])).toEqual({ text: '—', title: '' });
+    expect(namesCell(null)).toEqual({ text: '—', title: '' });
+  });
+  it('등록부를 못 읽은 응답 — ‘등록부에 없음’ 이라 단정하지 않는다', () => {
+    expect(unregisteredText({ registryUnreadable: true })).toBe('등록 여부 모름');
+    expect(unregisteredText({})).toBe('등록부에 없음');
+    // 카드 배지는 등록 여부로 판정하지 않고 관측한 상태를 보인다(등록 여부는 배너 · 상세가 말한다 — 전 카드에 같은 배지를 달지 않는다)
+    expect(edgeBadge({ registered: false, used: 3, fail: 2 }, { registryUnreadable: true })).toEqual({ text: '실패 2', tone: 'bad' });
+    expect(edgeBadge({ registered: false, used: 3 }, { registryUnreadable: true })).toEqual({ text: '정상', tone: 'ok' });
+    expect(edgeBadge({ registered: false, used: 0 }, { registryUnreadable: true })).toEqual({ text: '기록 없음', tone: 'muted' });
+    expect(edgeBadge({ registered: false, used: 3, fail: 2 })).toEqual({ text: '등록부에 없음', tone: 'bad' });
+    expect(edgeBadge({ registered: false })).toEqual({ text: '등록부에 없음', tone: 'bad' });
+    const t = sourceErrorsText([{ source: 'collectors', code: 'registry-unreadable', error: '수집 서버 등록부를 읽지 못했습니다 — JSON 형식 오류' }]);
+    expect(t).toContain('수집 서버 등록부를 읽지 못했습니다 — JSON 형식 오류');
+    expect(t).not.toContain('collectors —');
+    expect(t).toContain('엣지가 없다는 뜻이 아닙니다');
+    expect(sourceErrorsText([{ source: 'idrac', error: '읽기 오류(EACCES)' }])).toBe('idrac — 읽기 오류(EACCES)');
+    expect(sourceErrorsText([])).toBe('');
+    expect(sourceErrorsText(null)).toBe('');
+    expect(sourceErrorsText([null, 'x'])).toBe('');
+  });
+  it('배지 — 비활성 엣지의 실패를 가리지 않는다', () => {
+    expect(edgeBadge({ registered: true, enabled: false, used: 3, fail: 2 })).toEqual({ text: '비활성 · 실패 2', tone: 'muted' });
+    expect(edgeBadge({ registered: true, enabled: false, used: 3, fail: 0 })).toEqual({ text: '비활성', tone: 'muted' });
+  });
+  it('내부 수집 항목 — 불리언 표지를 건수로 읽지 않는다', () => {
+    const at = now - 60_000;
+    expect(innerItemText({ ok: true, value: { last: { at, failed: true } } }, now).text).not.toContain('실패 1');
+    expect(innerItemText({ ok: true, value: { last: { at, failed: 3 } } }, now).text).toContain('실패 3');
+    expect(innerItemText({ ok: true, value: { last: { at, failed: '2' } } }, now).text).toContain('실패 2');
+    expect(innerItemText({ ok: true, value: { last: { at, failed: '' } } }, now).text).not.toContain('실패');
+  });
+  it('도우미의 빈 입력 — 던지지 않고 ‘undefined’ 를 화면에 내지 않는다', () => {
+    expect(routePath(null)).toBe('/api/central');
+    expect(routePath(undefined)).toBe('/api/central');
+    expect(routePath({ side: 'collector', path: 5 })).toBe('/api/collector');
+    expect(linkText({}, now)).not.toContain('undefined');
+    expect(linkText({}, now)).toContain('상태 모름');
+  });
+  it('인증 실패 묶음 — 경로를 가르지 못한 건수를 밝힌다', () => {
+    const t = unauthNote({ unauth: { count: 12, otherCount: 5, routes: [{}, {}], lastAt: now - 1000 } }, now);
+    expect(t).toContain('인증에 실패한 요청 12건');
+    expect(t).toContain('그중 5건은 경로를 가르지 못함');
+    expect(unauthNote({ unauth: { count: 3, routes: [{}] } }, now)).not.toContain('가르지 못함');
+  });
+  it('머리말 — since 는 중앙(기록기)이 시작된 시각이다(가장 오래된 기록의 시각이라 말하지 않는다 — 반증 D5)', () => {
+    // 서버 since = 요청 · 호출 기록기가 로드된 시각. 기록이 하나도 없어도 값이 있다 — ‘가장 오래된 기록 3일 전’ 은 연결 0개인 화면에서 거짓이었다.
+    const t = sinceNote({ since: now - 3_600_000, links: [] }, now);
+    expect(t).toContain('기록은 중앙이 시작된 뒤(1시간 전)부터만 있습니다');
+    expect(t).not.toContain('가장 오래된 기록');
+    expect(sinceNote({}, now)).toContain('아직 기록이 없습니다');
+  });
+  it('주장만 한 연결(claimed · 반증 D3) — 카드 표지 · 연결 표지 · 방향 요약 · 카드 시각', () => {
+    expect(claimedMark({})).toBe(null);
+    expect(claimedMark({ claimed: 0, claimedFail: 0 })).toBe(null);
+    expect(claimedMark({ claimed: '2' })).toMatchObject({ text: '미검증 2' });
+    const m = claimedMark({ claimed: 3, claimedFail: 2 });
+    expect(m.text).toBe('미검증 3');
+    expect(m.title).toContain('연결 3개(실패 2)');
+    expect(m.title).toContain('카드의 상태 · 시각에 넣지 않았습니다');
+    expect(m.title).not.toContain('`');
+    expect(unverifiedText({})).toBe('');
+    expect(unverifiedText({ unverified: true })).toBe('이름 미검증');
+    expect(unverifiedText({ unverified: true, claimed: true })).toBe('이름 미검증 · 이 엣지의 상태에서 제외');
+    expect(linkText({ state: 'fail', lastAt: now - 1000, reason: 'x', unverified: true, claimed: true }, now)).toContain('이 엣지의 상태에서 제외');
+    // 방향 요약 · 카드 시각 — 주장만 한 연결은 상태 · 시각 · 사유에 넣지 않는다
+    const routes = new Map([
+      ['p1', { id: 'p1', kind: 'push' }], ['p2', { id: 'p2', kind: 'push' }], ['g1', { id: 'g1', kind: 'pull' }],
+    ]);
+    const links = [
+      { edge: 'e', route: 'p1', state: 'ok', okAt: now - 600_000, lastAt: now - 600_000 },
+      { edge: 'e', route: 'p2', state: 'fail', okAt: now - 1_000, failAt: now - 500, lastAt: now - 500, reason: '남이 만든 거부', unverified: true, claimed: true },
+      { edge: 'e', route: 'g1', state: 'ok', okAt: now - 2_000, lastAt: now - 2_000, unverified: true, claimed: true },
+    ];
+    const d = edgeDirections('e', links, routes);
+    expect([d.up.state, d.up.links, d.up.fail, d.up.okAt, d.up.claimed]).toEqual(['ok', 1, 0, now - 600_000, 1]);
+    expect(d.up.reasons).toEqual([]);
+    expect([d.down.state, d.down.links, d.down.claimed]).toEqual(['none', 0, 1]);
+    expect(dirCellText(d.up, now).title).toContain('확인되지 않은 연결 1개는 뺌');
+    expect(dirCellText(d.down, now).text).toBe('—');
+    expect(dirCellText(d.down, now).title).toContain('미검증 연결 1개');
+    expect(dirCellText(edgeDirections('e', links.slice(0, 1), routes).up, now).title).not.toContain('뺌');
+    expect(edgeLasts('e', links, routes)).toEqual({ up: now - 600_000, down: 0, central: 0 });
+  });
+  it('범례 — 버튼 위치·미검증 규칙이 화면과 같다 · 백틱 없음', () => {
+    const all = LEGEND.join('\n');
+    expect(all).toContain('‘내부 수집 가져오기’');
+    expect(all).not.toContain('엣지 카드의 ‘내부 수집’ 버튼');
+    expect(all).toContain('개별 토큰으로 확인된 기록이 있는 연결은 그 기록만으로 판정');
+    expect(all).not.toContain('`');
+  });
+  it('크기 문구 — 단위는 반올림한 뒤에 고른다', () => {
+    expect(bytesText2(1023.6)).toBe('1.0 KB');
+    expect(bytesText2(1023.4)).toBe('1023 B');
+    expect(bytesText2(1024 ** 2 - 1)).toBe('1.0 MB');
+    expect(bytesText2(1024 ** 3 - 1)).toBe('1.00 GB');
+    expect(bytesText2(0)).toBe('0 B');
+    expect(bytesText2(null)).toBe('—');
+    expect(bytesText2('')).toBe('—');
+  });
+});
+
+// ── v3.130.1 배치: 폭에 맞춘 가로 좌표 · 오른쪽 열 선의 길 ────────────────────────────────────────────
+const { geometry, MIN_W, EDGE_W: EW2, EDGE_H: EH2, EDGE_GAP_Y: EGY2, BUS_W: BW2, CAT_W: CW2, MAIN_W: MW2 } = await import('./dataFlowLayout.js');
+
+/** 경로 d(M · C · H · V · Q)를 점으로 푼다 — 곡선은 잘게 나눠 표본을 낸다(시험용). */
+function samplePath(d) {
+  const tok = d.replace(/,/g, ' ').match(/[MCHVQ]|-?\d+(?:\.\d+)?/g) || [];
+  const pts = []; let i = 0, x = 0, y = 0;
+  const num = () => Number(tok[i++]);
+  while (i < tok.length) {
+    const c = tok[i++];
+    if (c === 'M') { x = num(); y = num(); pts.push([x, y]); }
+    else if (c === 'H') { const nx = num(); for (let k = 1; k <= 20; k++) pts.push([x + ((nx - x) * k) / 20, y]); x = nx; }
+    else if (c === 'V') { const ny = num(); for (let k = 1; k <= 20; k++) pts.push([x, y + ((ny - y) * k) / 20]); y = ny; }
+    else if (c === 'C') {
+      const [x1, y1, x2, y2, x3, y3] = [num(), num(), num(), num(), num(), num()];
+      for (let k = 1; k <= 60; k++) { const t = k / 60, u = 1 - t; pts.push([u ** 3 * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t ** 3 * x3, u ** 3 * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y3]); }
+      x = x3; y = y3;
+    } else if (c === 'Q') {
+      const [x1, y1, x2, y2] = [num(), num(), num(), num()];
+      for (let k = 1; k <= 12; k++) { const t = k / 12, u = 1 - t; pts.push([u * u * x + 2 * u * t * x1 + t * t * x2, u * u * y + 2 * u * t * y1 + t * t * y2]); }
+      x = x2; y = y2;
+    } else throw new Error(`모르는 경로 명령: ${c}`);
+  }
+  return pts;
+}
+
+describe('v3.130.1 — 배치가 화면 폭을 따른다', () => {
+  const many = (n) => {
+    const routes = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, side: 'central', path: `/p${i}`, kind: i % 2 ? 'pull' : 'push', cat: i % 3 ? 'inv' : 'gpu', state: 'ok' }));
+    const edges = Array.from({ length: n }, (_, i) => ({ id: `e${i}`, name: `edge-${i}`, registered: true, used: 12 }));
+    const links = edges.flatMap((e) => routes.map((r) => ({ edge: e.id, route: r.id, state: 'ok', okAt: 100, lastAt: 100 })));
+    return { cats: [{ id: 'inv', label: '인벤토리', routes: 8 }, { id: 'gpu', label: 'GPU', routes: 4 }], routes, edges, links };
+  };
+  it('기본 폭이면 예전 좌표 그대로', () => {
+    const g = geometry(W);
+    expect(g).toMatchObject({ width: W, busX: BUS_X, edgeX: EDGE_X, mainX: MAIN_X, fits: true });
+    for (const v of [undefined, null, NaN, 0, -5, '1100', 5000]) expect(geometry(v).width).toBe(W);
+    expect(layoutDataFlow(data).width).toBe(W);
+  });
+  it('메뉴를 편 1440 화면(본문 1139 − 여백 24 = 1115)에 MAIN 카드까지 들어간다', () => {
+    const g = geometry(1115);
+    expect(g.width).toBe(1115);
+    expect(g.fits).toBe(true);
+    expect(g.mainX + g.mainW).toBe(1115);
+    expect(g.mainW).toBe(MW2);                                   // 카드 폭은 줄이지 않는다
+    expect(g.busX - CW2).toBeGreaterThanOrEqual(110);            // 선 다발이 지날 간격이 남는다
+    expect(g.edgeX - (g.busX + BW2)).toBeGreaterThanOrEqual(110);
+    const l = layoutDataFlow(many(7), null, { width: 1115 });
+    expect(l.width).toBe(1115);
+    expect(l.main.x + l.main.w).toBe(1115);
+    for (const p of l.edgePos.values()) { expect(p.x).toBeGreaterThanOrEqual(g.edgeX); expect(p.x + p.w).toBeLessThanOrEqual(g.mainX); }
+    expect(l.bus.x).toBe(g.busX);
+  });
+  it('최소 폭보다 좁으면 줄이지 않고 들어가지 않는다고 말한다(가로로 민다)', () => {
+    const g = geometry(900);
+    expect(g.width).toBe(MIN_W);
+    expect(g.fits).toBe(false);
+    expect(geometry(MIN_W).fits).toBe(true);
+    expect(geometry(MIN_W - 1).fits).toBe(false);
+  });
+  for (const width of [W, 1115, MIN_W]) {
+    it(`버스 → 엣지 선은 어떤 엣지 카드 속도 지나지 않는다(폭 ${width} · 엣지 7곳)`, () => {
+      const l = layoutDataFlow(many(7), null, { width });
+      const rects = [...l.edgePos.entries()].map(([id, p]) => ({ id, ...p }));
+      let checked = 0;
+      for (const ln of l.outLines) {
+        const pts = samplePath(ln.d);
+        const end = pts[pts.length - 1];
+        const target = l.edgePos.get(ln.edge);
+        // 끝점은 그 엣지 카드의 테두리(왼쪽 열은 왼쪽 변 · 오른쪽 열은 윗변)
+        if (target.col === 0) { expect(end[0]).toBe(target.x); expect(end[1]).toBeGreaterThan(target.y); expect(end[1]).toBeLessThan(target.y + target.h); }
+        else { expect(end[1]).toBe(target.y); expect(end[0]).toBeGreaterThan(target.x); expect(end[0]).toBeLessThan(target.x + target.w); }
+        for (const [x, y] of pts) {
+          for (const r of rects) {
+            const inside = x > r.x + 0.5 && x < r.x + r.w - 0.5 && y > r.y + 0.5 && y < r.y + r.h - 0.5;
+            if (inside) throw new Error(`선 ${ln.key} 이 카드 ${r.id} 속을 지난다 (${x.toFixed(1)}, ${y.toFixed(1)})`);
+          }
+          checked += 1;
+        }
+      }
+      expect(checked).toBeGreaterThan(1000);
+    });
+  }
+  it('오른쪽 열 선은 행 간격의 가운데로 — MAIN 두 가닥과 같은 높이에 겹치지 않는다', () => {
+    const l = layoutDataFlow(many(6), null, { width: 1115 });
+    for (const ln of l.outLines) {
+      const p = l.edgePos.get(ln.edge);
+      if (p.col === 0) continue;
+      const gy = p.y - EGY2 / 2;
+      expect(ln.d).toContain(` ${gy} `);
+      expect(gy).toBeGreaterThanOrEqual(0);
+      for (const m of l.mainLines) expect(Math.abs(m.mainY - gy)).toBeGreaterThanOrEqual(4);
+    }
+    // 왼쪽 열의 MAIN 가닥은 그 카드 **아래** 행 간격 안에 있다
+    for (const m of l.mainLines) {
+      const p = l.edgePos.get(m.edge);
+      if (p.col !== 0) continue;
+      expect(m.mainY).toBeGreaterThan(p.y + EH2); expect(m.mainY).toBeLessThan(p.y + EH2 + EGY2);
+    }
+    expect(EW2).toBeGreaterThan(0);
+  });
+});
+
+const { splitTail } = await import('./dataFlowText.js');
+describe('v3.130.1 — 카드 이름의 가운데 말줄임', () => {
+  it('긴 이름은 꼬리를 따로 — 앞부분이 같은 이름이 꼬리로 갈린다', () => {
+    const a = splitTail('ESS-KR-OCHANG-EDGE01'), b = splitTail('ESS-KR-OCHANG-EDGE02');
+    expect(a).toEqual({ head: 'ESS-KR-OCHANG-', tail: 'EDGE01' });
+    expect(a.head).toBe(b.head);
+    expect(a.tail).not.toBe(b.tail);
+    expect(a.head + a.tail).toBe('ESS-KR-OCHANG-EDGE01');
+    const k = splitTail('폴란드 브로츠와프 1공장 엣지');
+    expect(k.tail).toBe('1공장 엣지');
+    expect(k.head + k.tail).toBe('폴란드 브로츠와프 1공장 엣지');
+  });
+  it('짧은 이름 · 빈 값은 통째로(쪼개서 얻을 것이 없다)', () => {
+    expect(splitTail('edge-a')).toEqual({ head: 'edge-a', tail: '' });
+    expect(splitTail('abcdefghij')).toEqual({ head: 'abcdefghij', tail: '' });
+    expect(splitTail('abcdefghijk')).toEqual({ head: 'abcde', tail: 'fghijk' });
+    expect(splitTail('')).toEqual({ head: '', tail: '' });
+    expect(splitTail(null)).toEqual({ head: '', tail: '' });
+    expect(splitTail(undefined)).toEqual({ head: '', tail: '' });
+    expect(splitTail(123)).toEqual({ head: '123', tail: '' });
+  });
+});
+
+describe('v3.130.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데가 다르다)', () => {
+  const NAMES = ['ESS-KR-OCHANG-EDGE01', 'ESS-KR-OCHANG-EDGE02', 'ESS-PL-WROCLAW-EDGE01', 'ESS-PL-WROCLAW-EDGE02', 'ESS-CN-NANJING-EDGE01', 'ESS-CN-NANJING-EDGE02',
+    '폴란드 브로츠와프 1공장 엣지', '폴란드 브로츠와프 2공장 엣지', 'edge-id-karawang', 'edge-in-pune', 'edge-us-ohio', 'edge-us-tennessee', 'edge-us-arizona', 'edge-kr-seoul-hq'];
+  for (const max of [9, 10, 14]) {
+    it(`전부 서로 다르고 ${max}자를 넘지 않는다`, () => {
+      const x = shortEdgeLabels(NAMES, max);
+      expect(new Set(x).size).toBe(NAMES.length);
+      for (const v of x) expect(Array.from(v).length).toBeLessThanOrEqual(max);
+      // 지어낸 글자가 없다 — 말줄임표를 뺀 앞 · 뒤 조각이 원래 이름의 앞 · 뒤다
+      x.forEach((v, i) => { const [h, t = ''] = v.split('…'); expect(NAMES[i].startsWith(h)).toBe(true); expect(NAMES[i].endsWith(t)).toBe(true); });
+    });
+  }
+  it('같은 이름 둘은 어떤 자르기로도 못 가른다 — 원래 이름 그대로(지어내지 않는다)', () => {
+    expect(shortEdgeLabels(['SITE-AAAAAAAA-EDGE01', 'SITE-AAAAAAAA-EDGE01', 'short'], 9)).toEqual(['SITE-AAAAAAAA-EDGE01', 'SITE-AAAAAAAA-EDGE01', 'short']);
+  });
+  it('빈 값 · 글자가 아닌 값에 던지지 않는다', () => {
+    expect(shortEdgeLabels([], 9)).toEqual([]);
+    expect(shortEdgeLabels([null, undefined, 12345678901], 9)).toEqual(['', '', '12345678…']);
+  });
+});
+
+const { linkCountCell } = await import('./dataFlowText.js');
+describe('v3.130.1 — 방향 표의 연결 칸', () => {
+  it('전부 정상이면 숫자만, 아니면 정상이 아닌 것만 — 전체 내역은 title', () => {
+    expect(linkCountCell({ links: 12, ok: 12, stale: 0, fail: 0 })).toEqual({ text: '12', title: '연결 12개 — 정상 12 · 낡음 0 · 실패 0' });
+    expect(linkCountCell({ links: 12, ok: 1, stale: 0, fail: 11 }).text).toBe('12 (실패 11)');
+    expect(linkCountCell({ links: 12, ok: 9, stale: 3, fail: 0 }).text).toBe('12 (낡음 3)');
+    expect(linkCountCell({ links: 12, ok: 8, stale: 3, fail: 1 }).text).toBe('12 (실패 1 · 낡음 3)');
+  });
+  it('기록이 없으면 — (0 을 정상처럼 적지 않는다)', () => {
+    expect(linkCountCell({ links: 0 })).toEqual({ text: '—', title: '' });
+    expect(linkCountCell({})).toEqual({ text: '—', title: '' });
+    expect(linkCountCell()).toEqual({ text: '—', title: '' });
+  });
+});
+
+// ── v3.130.1 컴포넌트 배선(소스 대조) — 순수 함수만 고치고 화면이 옛 식을 그대로 쓰는 회귀를 막는다 ──────────
+const fsMod = await import('node:fs');
+const { stripComments } = await import('../../test/_stripComments.js');
+const readSrc = (rel) => stripComments(fsMod.readFileSync(new URL(rel, import.meta.url), 'utf8'));
+describe('v3.130.1 — DataFlow.jsx 배선', () => {
+  const src = readSrc('./DataFlow.jsx');
+  it('상태 열은 세 표 모두 심각도 순으로 정렬한다(글자순 금지)', () => {
+    expect(src).not.toMatch(/data-sort=\{[a-z]\.state\}/);
+    expect(src.match(/data-sort=\{SEVERITY_SORT\[/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+  it('값이 없는 칸의 정렬 키는 빈 값이다(0 을 주면 ‘—’ 가 오름차순 맨 앞에 선다)', () => {
+    expect(src).not.toMatch(/data-sort=\{[^}]*\|\| 0\}/);
+  });
+  it('방향 표의 마지막 성공 · 연결 칸 · 종류별 정상 비율은 문구 모듈의 함수를 쓴다', () => {
+    expect(src).toMatch(/dirLastOkAt\(d\)/);
+    expect(src).not.toMatch(/data-sort=\{d\.okAt/);
+    expect(src).toMatch(/linkCountCell\(d\)\.text/);
+    expect(src).toMatch(/okPctText\(c\)/);
+    expect(src).not.toMatch(/Math\.round\(\(c\.ok/);
+  });
+  it('권한 거부(403)는 직전 값을 계속 보이지 않고 권한 안내로 바꾼다 — 판정은 데이터 유무보다 먼저', () => {
+    const a = src.indexOf('if (errorInfo) return <ErrorBox'), b = src.indexOf('if (error && !data) return');
+    expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
+  });
+  it('지도 폭을 재는 효과는 데이터 유무가 의존성이다(반증 T3 — 마운트 1회 효과면 상자가 아직 없어 영영 재지 못한다)', () => {
+    const i = src.indexOf('useLayoutEffect(() => {');
+    expect(i).toBeGreaterThan(0);
+    const body = src.slice(i, src.indexOf('const lay = useMemo', i));
+    expect(body).toMatch(/boxRef\.current/);
+    expect(body).toMatch(/\}, \[hasData\]\);\s*$/);
+    expect(src).toMatch(/const hasData = !!data;/);
+  });
+  it('주장만 한 연결 — 카드에 표지를 달고 선은 점선 · 표는 문구 함수를 쓴다', () => {
+    expect(src).toMatch(/const cm = claimedMark\(e\)/);
+    expect(src).toMatch(/\{cm && <span[^>]*title=\{cm\.title\}>\{cm\.text\}<\/span>\}/);
+    expect(src).toMatch(/strokeDasharray=\{l\.claimed \? '4 3' : undefined\}/);
+    expect(src).toMatch(/unverifiedText\(l\)/);
+    expect(src).not.toMatch(/l\.unverified \? '이름 미검증'/);
+  });
+  it('사라진 선택은 상태에서도 버린다(다시 나타난 조회에서 저절로 되살아나지 않게)', () => {
+    expect(src).toMatch(/if \(sel && lay && !lay\.sel\) setSel\(null\)/);
+  });
+  it('최근 관측은 자른 사실을 밝힌다 · 지도 폭은 상자를 재서 넘긴다 · 고르면 아래에 상세가 있다고 알린다', () => {
+    expect(src).toMatch(/recentAll\.length > RECENT_SHOWN/);
+    expect(src).toMatch(/layoutDataFlow\(data, sel, \{ width:/);
+    expect(src).toMatch(/new ResizeObserver\(/);
+    expect(src).toMatch(/role="status"/);
+    // 알림 영역은 글자만 감싼다 — 버튼은 그 밖(형제)에 둔다
+    expect(src).toMatch(/<span role="status"[^>]*>선택: <b>\{selName\}<\/b>/);
+    expect(src).not.toMatch(/<div role="status"/);
+    expect(src).toMatch(/var\(--statusbar-h/);          // 하단 상태바 높이는 셸이 재서 준다(숫자를 박지 않는다)
+    expect(src).not.toMatch(/\bW \+ 24\b/);
+  });
+  it('훅은 조기 return 위에 있다(React #310)', () => {
+    const firstReturn = src.indexOf('if (errorInfo) return');
+    for (const h of ['useLayoutEffect(', 'useEffect(', 'useMemo(', 'useRef(', 'useState(']) {
+      const body = src.slice(src.indexOf('export default function DataFlow'));
+      const cut = body.indexOf('if (errorInfo) return');
+      expect(body.slice(cut).includes(h)).toBe(false);
+    }
+    expect(firstReturn).toBeGreaterThan(0);
+  });
+  it('세 지도가 같은 원천 오류 문구를 쓴다', () => {
+    for (const f of ['./DataFlow.jsx', './DeviceFlow.jsx', './CommMap.jsx']) {
+      const t = readSrc(f);
+      expect(t).toMatch(/sourceErrorsText\(data\.sourceErrors\)/);
+      expect(t).not.toMatch(/sourceErrors\.map\(/);
+    }
   });
 });
