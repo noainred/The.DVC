@@ -66,7 +66,7 @@ export function idracAuthStopFor(entry) { return authGuard.peekAuthStop(idracAut
  */
 export function releaseIdracAuthStop(entry) {
   if (!entry?.id || !authGuard.peekAuthStop(idracAuthDev(entry))) return false;
-  return authGuard.clearAuthStop(entry.id);
+  return authGuard.clearAuthStop(entry.id, { dev: idracResultDev(entry) });
 }
 /** 저장된 값으로 사람이 한 접속 시험이 거부됐다 — 주기 수집이 같은 값을 다시 보내지 않게 적는다. */
 export const noteIdracAuthStop = (entry, reason) => { if (entry?.id) authGuard.markAuthStopped(entry.id, idracResultDev(entry), reason); };

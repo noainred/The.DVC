@@ -132,6 +132,7 @@ it('④ CVP 상태 — 저장 시각 뒤에 시작한 성공만 확인됨 · 실
 it('⑤ 정지 기록 파일을 못 읽으면 ‘거부’ 가 아니라 모름이다 — 두 도구 모두', async () => {
   reset(); const c = mkCvp(); const s = mkSan(); const real = fs.readFileSync;
   for (const f of ['cvp-auth-stops.json', 'sanswitch-auth-stops.json']) fs.writeFileSync(path.join(DIR, f), '{}');
+  CP.cvpAuthGuard._resetForTest(); SP.sanAuthGuard._resetForTest();   // 다시 켠 포탈 — 등록부 저장이 정지 기록을 이미 읽어 두었다(접속처를 고친 저장에서 푸는 판정)
   fs.readFileSync = (f, ...a) => { if (/-auth-stops\.json$/.test(String(f))) { const e = new Error('EACCES'); e.code = 'EACCES'; throw e; } return real.call(fs, f, ...a); };
   const w = console.warn; const l = console.error; console.warn = () => {}; console.error = () => {};
   try { for (const ref of [`cvp.${c}`, `san.${s}`]) { const r = await rowOf(ref); assert.deepEqual([r.state, r.level], ['unknown', 'target']); assert.match(r.why, /읽지 못/); } } finally { fs.readFileSync = real; console.warn = w; console.error = l; }
@@ -261,14 +262,14 @@ it('⑬ 화면과 다른 주소 · 지우기 거절 · 디스크 오류', async 
 });
 
 /* ── 접속 시험 ─────────────────────────────────────────────────────────── */
-it('⑭ 저장된 자격으로 한 번 — 성공은 확인됨 · 거부 · 접속 실패 · 데모 장비에는 붙지 않는다 · CVP 의 정지는 성공이 푼다', { timeout: 60_000 }, async () => {
+it('⑭ 저장된 자격으로 한 번 — 성공은 확인됨 · 거부 · 접속 실패 · 데모 장비에는 붙지 않는다 · 두 도구의 정지는 성공이 푼다', { timeout: 60_000 }, async () => {
   reset(); const tok = sec('Tok-Test-5'); const pw = sec('San-Test-5!'); const h = await fakeCvp({ token: tok }); const sw = await fakeSwitch({ pass: pw });
   const c = mkCvp({ host: h.host, token: tok }); const s = mkSan({ host: '127.0.0.1', sshPort: sw.port, password: pw, vfId: null }); const bad = mkCvp({ host: h.host.replace('127.0.0.1', 'localhost') }); const off = mkSan({ host: 'localhost', sshPort: 1 });
   CP.cvpAuthGuard.markAuthStopped(c, CP.credOf(CVP.getServerWithSecret(c)), '인증 실패(401)'); assert.equal(await stateOf(`cvp.${c}`), 'rejected');
   assert.deepEqual([await A.test(`cvp.${c}`, {}), await A.test(`san.${s}`, {})], [{ ok: true, kind: 'ok', reason: '', who: '' }, { ok: true, kind: 'ok', reason: '', who: SAN.getDeviceWithSecret(s).username }]); assert.ok(SAN.getDeviceWithSecret(s).username, '토큰에는 이름이 없고 스위치에는 있다'); assert.deepEqual([await stateOf(`cvp.${c}`), await stateOf(`san.${s}`)], ['ok', 'ok']);
   const n0 = h.bearer; let r = await A.test(`cvp.${bad}`, {}); assert.deepEqual([r.ok, r.kind, h.bearer - n0], [false, 'auth-rejected', 1], '거부되면 한 번으로 끝난다'); r = await A.test(`san.${off}`, {}); assert.deepEqual([r.ok, r.kind], [false, 'connect']);
   SP.sanAuthGuard.markAuthStopped(s, SAN.getDeviceWithSecret(s), 'All configured authentication methods failed'); assert.equal(await stateOf(`san.${s}`), 'rejected'); await new Promise((q) => setTimeout(q, 5)); await A.test(`san.${s}`, {});
-  const x = await rowOf(`san.${s}`); assert.equal(x.state, 'stopped'); assert.match(x.why, /로그인은 되지만 주기 수집이 멈춰/); assert.ok(SP.sanAuthGuard.peekAuthStop(SAN.getDeviceWithSecret(s)), 'SAN 의 정지는 그 도구가 푼다');
+  const x = await rowOf(`san.${s}`); assert.deepEqual([x.state, x.why], ['ok', '']); assert.equal(SP.sanAuthGuard.peekAuthStop(SAN.getDeviceWithSecret(s)), null, '저장된 비밀번호 그대로 통했다 — SAN 의 정지도 연결 시험이 푼다(v3.131.1)');
   sw.show = 'permission denied\n'; r = await A.test(`san.${s}`, {}); assert.deepEqual([r.ok, r.kind], [false, 'read-failed'], '로그인 뒤의 권한 부족은 계정 거부가 아니다');
   reset(); CVP.seedDemoServers([{ id: 'mock-cvp-1', name: 'demo', host: '127.0.0.1', authMode: 'token', token: 'mock-demo-token', username: '', agent: '', enabled: true, datacenterId: 'dca' }]); assert.equal((await rowOf('cvp.mock-cvp-1')).canTest, false); assert.deepEqual(code(await A.test('cvp.mock-cvp-1', {})), [false, 'cannot-verify', 409]);
 });

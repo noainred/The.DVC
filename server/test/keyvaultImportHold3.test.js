@@ -4,6 +4,7 @@ import './_isolateConfig.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import { stripComments } from './_stripComments.js';
 import { A, APPLY, BM, CVP, G, GW, H, JOB, K, OPS, POLL, REG, SAN, SR, TG, V, all, apply, approve, at, can, csv, fakeIdrac, group, hold, holds, mk, mkSan, own, plan, quiet, raw, reset, rowOf, rowsNow, run, sleep, sqlFail, uses, vm, world } from './_keyvaultImportKit.js';
 
@@ -186,8 +187,11 @@ test('A6 로그인은 통했는데 그 사이 그 대상의 계정이 바뀐 것
   assert.ok(j.results.some((x) => x.kind === 'changed'), `계정 이름은 그대로이고 비밀번호만 바뀐 것 — ${JSON.stringify(j.results)}`); assert.deepEqual([(await rowOf(`vcA-g${first.slice(3)}`)).who, (await rowOf(`vcA-g${first === 'vm-1' ? 2 : 1}`)).who], ['else', U]);
 }));
 
-test('A7 닿지 않는 첫 대상을 두드리는 사이 다음 후보를 새로 가져왔으면 — 그 대상에는 옛 값을 보내지 않는다', async () => {
-  reset(); mk('dead', { port: 1 }); mk('w2'); await apply(file(['dead', 'w2'], 'Wrong#1')); H.ok = (_i, _u, p) => p !== 'Wrong#1'; const probe = TG.probeTarget; const id = hold().id; const p = APPLY.releaseHold(id, { by: 'own' }); void probe; const b = await apply(file(['w2'], 'Right#2')); assert.equal(b.held, 1, b.reason); await p; assert.equal(sent('Wrong#1'), 0, H.seen.join());
+test('A7 닿지 않는 첫 대상을 두드리는 사이 다음 후보를 새로 가져왔으면 — 그 대상에는 옛 값을 보내지 않는다', async (t) => {
+  // 첫 대상의 접속을 새 가져오기가 끝날 때까지 붙잡는다 — 거부되는 포트(1)로 두면 바쁜 기계에서 그 거부가 새 가져오기보다 먼저 끝나, 아직 새 값이 없는 다음 후보에 옛 값이 (맞게) 나갔다(부하에서 84번 중 32번 실패)
+  let hit; const knocked = new Promise((r) => { hit = r; }); const socks = []; let released = false; const wall = net.createServer((c) => { c.on('error', () => {}); if (released) c.destroy(); else { socks.push(c); hit(); } }); await new Promise((r) => { wall.listen(0, '0.0.0.0', r); }); t.after(() => { for (const c of socks) c.destroy(); wall.close(); });
+  reset(); mk('dead', { port: wall.address().port }); mk('w2'); await apply(file(['dead', 'w2'], 'Wrong#1')); H.ok = (_i, _u, p) => p !== 'Wrong#1'; const p = APPLY.releaseHold(hold().id, { by: 'own' }); await knocked; const b = await apply(file(['w2'], 'Right#2')); assert.equal(b.held, 1, b.reason);
+  assert.ok(socks.every((c) => !c.destroyed), '전제 — 첫 대상을 아직 두드리고 있다'); released = true; for (const c of socks) c.destroy(); await p; assert.equal(sent('Wrong#1'), 0, H.seen.join());
 });
 
 test('A8 만료일 · 메모를 적지 못했으면 — 확인됨으로 세되 결과 줄과 감사로 말한다', () => quiet(async () => {
@@ -241,7 +245,7 @@ test('A12 접속 시험이 도는 사이 그 장비의 계정을 바꿨으면 �
 
 test('A12 정지 기록에 로그인 결과를 적는 자리는 모두 결과용 대상을 넘긴다 — iDRAC · 디스크 점검 · SAN(처리량 · 포트 포함) · CVP(설정 백업 · 지금 보기 포함)', () => {
   const bad = []; let n = 0; const root = new URL('../src/', import.meta.url); for (const dir of ['idrac', 'diskbad', 'sanswitch', 'cvp']) for (const f of fs.readdirSync(new URL(dir, root), { recursive: true }).filter((x) => x.endsWith('.js') && !(dir === 'idrac' && x === 'scanAuth.js'))) {   // scanAuth — 스캔 후보라 등록부의 ‘지금 값’ 이 없다
-    for (const [i, line] of stripComments(fs.readFileSync(new URL(`${dir}/${f}`, root), 'utf8')).split('\n').entries()) for (const call of line.split(/(?=\.(?:mark|clear)AuthStop)/).filter((x) => /^\.(?:markAuthStopped|clearAuthStop)\(/.test(x))) { n += 1; if (!/ResultDev\(/.test(call) && !(f === 'poller.js' && dir === 'idrac' && call.startsWith('.clearAuthStop(entry.id)'))) bad.push(`${dir}/${f}:${i + 1}`); }   // 이 한 곳은 기록과 같은 자격일 때만 부른다(앞줄의 peekAuthStop)
+    for (const [i, line] of stripComments(fs.readFileSync(new URL(`${dir}/${f}`, root), 'utf8')).split('\n').entries()) for (const call of line.split(/(?=\.(?:mark|clear)AuthStop)/).filter((x) => /^\.(?:markAuthStopped|clearAuthStop)\(/.test(x))) { n += 1; if (!/ResultDev\(/.test(call)) bad.push(`${dir}/${f}:${i + 1}`); }
   }
   assert.deepEqual(bad, []); assert.ok(n >= 17, `찾은 자리 ${n}`);
 });

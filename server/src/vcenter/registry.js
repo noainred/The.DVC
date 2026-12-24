@@ -19,6 +19,7 @@ import { geocode } from './geocode.js';
 import { normRequestTimeoutMs } from './soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분] (0 = 기본값)
 import { config, noteVcenterConfigText, lastVcenterConfigText } from '../config.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
+import { releaseMovedStops } from '../util/authGuard.js';
 
 // User registry lives in CONFIG_DIR (default app/server/config) so it can be
 // kept outside the app dir (e.g. /etc/vmware-portal) to survive upgrades.
@@ -85,11 +86,17 @@ function saveRegistry(list) {
   loadErr.assertWritable(WHAT); // 118회차: 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 덮지 않는다(던진다)
   // v3.111: v3.110 '전환 중' 표지(corpSwitch)는 효력이 없다 — 남은 것은 쓸 때 뗀다(어느 쓰기 경로든 한 곳에서).
   list = list.map(withoutOldSwitchMark);
+  const before = lastList();
   const text = JSON.stringify(sealSecretsDeep({ vcenters: list }), null, 2); // 암호화 모드면 password 봉인(깊은 복제 — 메모리 불변)
   atomicWriteFileSync(FILE, text, { mode: 0o600 });
   noteVcenterConfigText(FILE, text);   // 쓰기 성공 뒤에 — 바로 뒤의 읽기 오류가 저장 전 목록(지운 vCenter · 옛 비밀번호)을 되살리지 않게
   loadErr.clear();        // 손상 뒤의 관리자 저장이 새 등록부를 만들었다(v2.612 규약)
+  releaseMovedStops(vcAuthGuard, before, list, vcAccessMoved);   // 접속처를 고친 vCenter 는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
+/** 쓰기 전 등록부(이 모듈이 마지막으로 읽거나 쓴 원문 — 쓰는 함수는 모두 먼저 읽는다). 모르면 빈 목록. */
+function lastList() { try { const t = lastVcenterConfigText(FILE); return t == null ? [] : parseDb(t); } catch { return []; } }
+/** 접속처(주소 · 계정)가 바뀌었는가 — 저장 비밀을 버리는 판정(normalize)과 정지를 푸는 판정(saveRegistry)이 같은 하나다. */
+export const vcAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username']);
 
 /** Strip secrets before sending an entry to the client. */
 export function redact(vc) {
@@ -170,7 +177,7 @@ function normalize(body, existing = null, { knownId = false } = {}) {
   // 그대로 남아, 다음 수집 주기에 **운영 계정·비밀번호가 그 호스트로 평문 전송**된다.
   // v2.480 의 "연결 테스트는 host 를 저장값으로 고정" 은 테스트 라우트만 막으므로 저장 1회로 우회된다.
   // 버린 키는 호출부가 `droppedSecrets` 로 받아 '비밀번호를 다시 입력하세요' 를 안내한다.
-  const droppedSecrets = existing && accessMoved(existing, body, ['host', 'username'])
+  const droppedSecrets = existing && vcAccessMoved(existing, body)
     ? dropCarriedSecrets(entry, body, ['password']) : [];
   return [entry, null, droppedSecrets];
 }
@@ -351,7 +358,7 @@ export async function testConnection(body, { pinSavedHost = false } = {}) {
   try {
     await client.login();
     await client.logout();
-    const authStopCleared = usedSaved ? vcAuthGuard.clearAuthStop(entry.id) : false;
+    const authStopCleared = usedSaved && vcAuthGuard.clearByTest(entry, loadRegistry().find((v) => v.id === entry.id));
     return { ok: true, ms: Date.now() - started, ...(authStopCleared ? { authStopCleared: true } : {}) };
   } catch (err) {
     const d = describeError(err);

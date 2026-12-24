@@ -13,7 +13,8 @@
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { config } from '../config.js';
 import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { createAuthGuard, authStopView } from '../util/authGuard.js';
+import { authStopLogText, authStopView } from '../util/authGuard.js';
+import { pduAuthGuard as authGuard } from './authGuard.js';
 import * as apcSsh from './collectors/apcSsh.js';
 import { devicesForThisNode, getDeviceWithSecret } from './registry.js';
 import { recordSnapshot } from './db.js';
@@ -42,7 +43,6 @@ const _snapshots = new Map();         // deviceId → 최근 스냅샷(중앙/�
  * 실패로는 멈추지 않는다. 수동 '지금 수집'·'전체 수집'·연결 테스트는 막지 않는다. 정지 사실은 스냅샷의
  * `authStopped` 로 화면이 말한다(엣지 스냅샷은 그대로 중앙에 push 된다).
  */
-const authGuard = createAuthGuard({ file: 'pdu-auth-stops.json' });
 const stopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 표지 unread 를 떨구지 않는다)
 
 /** 한 대 수집 + 시계열 적재. 실패해도 스냅샷(ok:false)을 남겨 화면이 원인을 보여준다. */
@@ -84,7 +84,7 @@ export async function collectDeviceNow(deviceId, { onTrace = null, periodic = fa
     snap.agent = config.agent.centralUrl ? config.agent.name : '';
     if (demo && snap.ok === false) { _snapshots.set(dev.id, snap); return { ok: false, ms: Date.now() - started, reason: snap.error }; }
     _snapshots.set(dev.id, snap);
-    authGuard.clearAuthStop(dev.id); // 로그인됐다 — 정지 해제
+    authGuard.clearAuthStop(dev.id, { dev }); // 로그인됐다 — 정지 해제
     await recordSnapshot(snap);
     return { ok: true, ms: Date.now() - started, snap: { ...snap, summary: summarize(snap) } };
   } catch (e) {
@@ -96,7 +96,7 @@ export async function collectDeviceNow(deviceId, { onTrace = null, periodic = fa
     if (isSshAuthError(e)) {
       const rec = authGuard.markAuthStopped(dev.id, dev, snap.error);
       snap.authStopped = stopView(rec);
-      console.warn(`[pdu] ${dev.name || dev.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
+      console.warn(`[pdu] ${dev.name || dev.id}: ${authStopLogText(rec)}`);
     }
     _snapshots.set(dev.id, snap);
     return { ok: false, ms: Date.now() - started, reason: snap.error, ...(snap.authStopped ? { authStopped: snap.authStopped } : {}) };
@@ -125,8 +125,9 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, onTrace
   const testBudgetMs = Math.min(apcSsh.PDU_SESSION_BUDGET_MS, Math.max(1_000, timeoutMs - Math.min(10_000, Math.floor(timeoutMs / 6))));
   try {
     const snap = await withDeadline(timeoutMs, (signal) => apcSsh.collect(device, { signal, onTrace, budgetMs: testBudgetMs }), '테스트 타임아웃');
+    const cleared = !!snap.ok && authGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 정지를 푼다
     return {
-      ok: snap.ok, ms: Date.now() - t0,
+      ok: snap.ok, ms: Date.now() - t0, ...(cleared ? { authStopCleared: true } : {}),
       model: snap.model, serial: snap.serial, aosVersion: snap.aosVersion, appVersion: snap.appVersion,
       units: snap.units.length, sensors: snap.sensors.length,
       summary: summarize(snap), notes: snap.notes,

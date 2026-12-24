@@ -37,6 +37,10 @@ import { normPath, SIZE_MODES } from './parse.js';
 import { normalizeTargetMail, normalizeCommonMail, isEmail, targetMailIsDefault } from './mailRules.js';
 import { digestOf, normalizeDigest } from './digestRules.js';
 import { ssrfBlockReason } from '../util/ssrfBlock.js';
+import { accessMoved } from '../util/secretCarry.js';
+import { releaseMovedStops } from '../util/authGuard.js';
+import { authGuard } from './authGuard.js';
+import { getDeviceWithSecret } from '../storage/registry.js';
 
 const FILE = () => path.join(config.configDir, 'isidu-settings.json');
 registerStateFile('isidu-edge-targets.json');
@@ -268,6 +272,15 @@ export function normalizeTarget(input, prev, ctx) {
 }
 
 /**
+ * 대상의 접속처(고른 장비 · 주소 · 포트 · 계정)가 바뀌었는가. 장비 계정으로 붙는 대상의 주소는 스토리지 등록부가 정한다 — 그 변경은 등록부의 저장에서 푼다(collect.js) ·
+ *   여기서 또 보면 엣지에서 설정 두 가지가 따로 도착해 한 번 고친 것에 두 번 풀린다. 엣지 사본에 실린 그 주소는 접속에 쓰는 값이 아니다(resolveTarget 이 등록부에서 읽는다) —
+ *   applyEdgeTargets 가 정지 기록 쪽에는 등록부의 지금 주소로 바꿔 넘긴다.
+ */
+export function targetAccessMoved(prev, next) {
+  return accessMoved(prev, next, ['deviceId', 'port', 'username', ...(next?.auth === 'device' ? [] : ['host'])]);
+}
+
+/**
  * 설정 저장(전체 목록 교체). 같은 id 의 이전 값을 기준으로 숫자 빈 칸을 메운다.
  * @returns {{ok:true, settings:object} | {ok:false, error:string, field?:string, index?:number}}
  */
@@ -290,6 +303,10 @@ export function saveSettings(input, ctx) {
   // v2.742: 종합 메일 설정은 이 저장이 바꾸지 않는다(전용 저장 saveDigestSettings — 대상 목록 저장이 그 값을 지우지 않게).
   const value = { targets: out, retentionDays: numField(input?.retentionDays, RANGES.retentionDays, cur.retentionDays), mail: { ...cm.mail, digest: cloneDigest(cur.mail?.digest) } };
   saveSettingsRaw(value);
+  // 접속처를 고친 대상은 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면'). 장비를 고른 대상의 설정에는 주소가 없다 — 등록부의 지금 주소를 채워 준다(없으면 고치기 전 접속처의 사본을 가리지 못한다).
+  const hostOf = new Map((ctx?.devices || []).map((d) => [String(d?.id), d?.host]));
+  const withHost = (t) => (t.deviceId ? { ...t, host: hostOf.get(String(t.deviceId)) } : t);
+  releaseMovedStops(authGuard, cur.targets.map(withHost), out.map(withHost), targetAccessMoved);
   return { ok: true, settings: loadSettings() };
 }
 
@@ -388,6 +405,11 @@ export function applyEdgeTargets(list, retentionDays) {
   _edge = next;
   // v3.80 3차: 동기화마다 쓰므로 대기열 원자 쓰기(스레드 풀) — 메모리(_edge)가 진실 · 실패는 대기열이 10분에 한 번 경고(메모리로 계속 — 예전과 같다)
   writeFileQueued(EDGE_FILE(), JSON.stringify(next, null, 2), { tag: 'isidu-edge' });
+  // 장비 계정으로 붙는 대상은 **이 엣지의 스토리지 등록부** 주소로 붙는다 — 중앙이 실어 보낸 주소로 견주면, 두 설정이 어느 쪽이 먼저 오든 한쪽 도착이 '지금 접속처' 를
+  //   옛 접속처(또는 표기만 바뀐 것)로 기억해, 늦은 거부가 새 주소를 멈추거나 새 주소의 수집을 10분 건너뛰었다(재현).
+  //   등록부에 아직 없으면 주소를 비운다(모름 — 붙을 수도 없다. 장비가 등록부에 들어오는 저장이 판정한다).
+  const real = (t) => (t.auth === 'device' ? { ...t, host: getDeviceWithSecret(String(t.deviceId || ''))?.host } : t);
+  releaseMovedStops(authGuard, prev.targets.map(real), clean.map(real), targetAccessMoved);
   return { applied: changed, count: clean.length, rejected, removed };
 }
 
