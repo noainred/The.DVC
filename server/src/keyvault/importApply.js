@@ -244,7 +244,7 @@ export async function releaseHold(id, { by = '', login = true } = {}) {
   /** 할 일이 끝났다 — 대기를 지운다. 못 지우면 숨기지 않는다(다시 누르면 savedBefore 가 알아본다). */
   const finish = (r = {}) => {
     const d = A.dropHolds([id], { by, event: 'hold-applied' }); if (d.ok) { _proved.delete(id); return { ok: true, saved: true, verified, server, ...r, ...(note ? { note } : {}), ...(verified ? {} : { reason: r.reason || NO_LOGIN }) }; }
-    if (verified) _proved.add(id); return { ok: false, saved: true, verified, server, ...r, code: d.code || 'hold-write', kind: 'hold-write', reason: `계정은 저장했습니다${r.approved ? `(서버 ${r.approved}대 승인)` : ''} — 대기 정리만 못 했습니다(${String(d.reason || '저장소 오류').slice(0, 160)}). 다시 시험하면 이어서 끝냅니다.` };
+    if (verified) _proved.add(id); return { ok: false, saved: true, verified, server, ...r, code: d.code || 'hold-write', kind: 'hold-write', reason: `계정은 저장했습니다${r.approved ? `(서버 ${r.approved}대 승인)` : ''} — 대기 정리만 못 했습니다(${String(d.reason || '저장소 오류').slice(0, 160)}). 다시 시험하면 이어서 끝냅니다.`, ...(note ? { note } : {}) };
   };
   if (it.phase === 'save') {
     let accountId = ''; const mine = savedBefore(it);

@@ -228,7 +228,7 @@ function readRow(r, D, T, opts, now, { format, encoding }, veiled) {
   }
   const note = r.v.note || ''; if (note.length > 200) out.notes.push('메모가 200자를 넘어 앞 200자만 넣습니다'); const token = a.auth === 'token'; if (token && val !== val.trim()) out.notes.push('토큰의 앞뒤 공백은 떼고 넣습니다');
   const input = { auth: a.auth, ...(token ? {} : { username: r.v.username }), ...(a.auth === 'domain' ? { domain: r.v.domain || '' } : r.v.domain ? { domain: r.v.domain } : {}), ...(token ? { token: val.trim() } : key ? { keyRef: key.id } : { password: val }), ...(features ? { features } : {}), ackPassword: true };
-  return Object.assign(out, { verdict: 'new', gap: place.gap || '', corpAlso: (found.also || []).map((x) => D.corpName.get(x) || x), csv: format === 'csv', guessed: encoding === 'euc-kr', sig: place.x?.sig || place.sig || '', item: { place: place.id, scope, corp, kind: kind.key, base: kind.base || kind.key, family: kind.family, x: place.x || null, g: place.g || null, input, keep, expires: e.at, note: note.slice(0, 200) } });
+  return Object.assign(out, { verdict: 'new', gap: place.gap || '', corpAlso: (found.also || []).map((x) => D.corpName.get(x) || x), csv: format === 'csv', guessed: encoding === 'euc-kr', sig: place.x?.sig || place.sig || '', item: { place: place.id, scope, corp, kind: kind.key, base: kind.base || kind.key, family: kind.family, x: place.x || null, g: place.g || null, input, keep, expires: e.at, note: note.slice(0, 200).trim() } });
 }
 
 /* ── 전체 ────────────────────────────────────────────────────── */
