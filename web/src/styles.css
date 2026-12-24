@@ -3736,7 +3736,8 @@ table.bmf-t tr.bmf-picked td { background: rgba(59, 130, 246, .08); }
 .bmd-kvnote { display: block; font-size: 11px; font-weight: 400; color: var(--text-dim); margin-top: 2px; }
 .bmd-corp { color: var(--text); font-weight: 600; }
 .bmd-seg { white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; max-width: 100%; }
-.bmd-seg > span:last-child, .bmd-seg > b:last-child { overflow: hidden; text-overflow: ellipsis; }
+.bmd-seg > .bmd-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bmd-seg > .bmd-sep { flex: none; }
 .bmd-dot-none { background: transparent; border: 1.5px solid var(--text-dim); box-sizing: border-box; }
 .bmd-chart { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 8px; min-width: 0; overflow: hidden; }
 .bmd-spec { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }

@@ -77,6 +77,22 @@ describe('BmDrawer — 틀 · 머리 · 단추 줄 · 바닥 줄', () => {
     const off = await render({ r: row({ powered: false }) });
     expect(off).toMatch(/<div class="vmh-crumb"><span class="badge gray">꺼짐<\/span>/);
   });
+  it('경로 줄 구분 글자는 앞 항목 뒤에 붙는다 — 줄이 넘치면 시안 Narrow · D 처럼 ‘·’ 가 앞줄 끝(다음 줄 앞이 아니다) · 마지막 항목 뒤에는 없다', async () => {
+    const html = await render({ r: row() });
+    const crumb = html.match(/<div class="vmh-crumb">(.*?)<\/div>/)[1];
+    expect(crumb).toContain('<span class="bmd-seg"><b class="bmd-corp bmd-t" title="KR2">KR2</b><span class="bmd-sep" aria-hidden="true">›</span></span>');
+    expect(crumb).toContain('<span class="bmd-t" title="PowerEdge R740xd">PowerEdge R740xd</span>');   // 말줄임될 수 있는 글자는 설명으로 전체를(5차 반증)
+    expect(crumb).toMatch(/<span class="bmd-seg"><span class="bmd-t"[^>]*>KR2_Service › SBP › DP › Airflow<\/span><span class="bmd-sep" aria-hidden="true">·<\/span><\/span>/);
+    expect(crumb).toContain('<span class="bmd-seg"><span class="bmd-t">베어메탈</span><span class="bmd-sep" aria-hidden="true">·</span></span>');
+    expect(crumb).toContain('<span class="bmd-seg"><span class="bmd-t mono">AAA1111</span></span>');   // 마지막 — 구분 글자 없음
+    expect(crumb).not.toMatch(/<span class="bmd-seg"><span class="bmd-sep"/);   // 구분 글자로 시작하는 덩어리는 없다
+    expect((crumb.match(/class="bmd-sep"/g) || []).length).toBe(4);   // 항목 5개 사이 4개
+    // 범위 계정(서비스 태그 없음) · 모델 없음 — 마지막 항목이 바뀌어도 그 뒤에는 구분 글자가 없다
+    const scoped = await render({ r: row({ model: '' }), scoped: true });
+    const c2 = scoped.match(/<div class="vmh-crumb">(.*?)<\/div>/)[1];
+    expect(c2).toContain('<span class="bmd-seg"><span class="bmd-t">베어메탈</span></span>');
+    expect((c2.match(/class="bmd-sep"/g) || []).length).toBe(2);
+  });
   it('전원 모름(시안 A) — 경로 줄에 배지를 두지 않고 위 배지 줄에 회색 ‘전원 모름’ · 신호로 세지 않는다', async () => {
     const html = await render({ r: row({ powered: null, faults: 0 }) });
     expect(html).toMatch(/<div class="vmh-sig">(?:(?!<\/div>).)*<span class="vmh-badge gray" title="[^"]*신호가 아닙니다[^"]*">전원 모름<\/span><\/div>/);
@@ -224,6 +240,19 @@ describe('DrawerSections — 추이', () => {
     const html = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'local', rows: pts, why: '' }, err: '' } });
     const t = text(html);
     expect(html).toMatch(/<svg viewBox="0 0 578 150" width="578" height="150"[^>]*role="img" aria-label="지난 24시간 CPU 마지막 35% · 메모리 마지막 60%">/);
+    // 시안 B — 엣지에서 받은 구간 평균은 높이 110(0% 선 y=90 · 눈금 y=106)
+    const edge = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'edge', rows: pts, why: '' }, err: '' } });
+    expect(edge).toMatch(/<svg viewBox="0 0 578 110" width="578" height="110"/);
+    expect(edge).toMatch(/<line x1="0" x2="538" y1="90" y2="90"/);
+    expect(edge).toMatch(/<text x="538" y="106"[^>]*text-anchor="end">지금<\/text>/);
+    expect(text(edge)).toContain('이 서버를 수집하는 엣지에서 받았습니다(구간 평균)');
+    // 시안 B 눈금 — 넓은 폭에서도 가운데 하나(‘어제 18시 · 6시 · 지금’) · 로컬은 6시간마다
+    const day = Array.from({ length: 25 }, (_, i) => ({ ts: NOW - (24 - i) * HOUR, cpu: 30, mem: 60 }));
+    const ticksOf = (h, y) => (h.match(new RegExp(`<text x="[^"]*" y="${y}"`, 'g')) || []).length;
+    const e24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'edge', rows: day, why: '' }, err: '' } });
+    const l24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'local', rows: day, why: '' }, err: '' } });
+    expect(ticksOf(e24, 106)).toBe(3);
+    expect(ticksOf(l24, 146)).toBe(5);
     expect(t).toContain('CPU 35%');
     expect(t).toContain('메모리 60%');
     expect(t).toContain('점 6개 · 못 읽은 구간은 선을 잇지 않습니다');   // 시안 ⑬
@@ -236,9 +265,10 @@ describe('DrawerSections — 추이', () => {
   });
   it('그림 틀(높이 · 값 칸 · 띠 글자)은 trendBox 하나에서 — 좁은 화면 130 은 서버 렌더(넓은 폭)로 볼 수 없어 소스로 고정', () => {
     const src = read('./BmDrawer.jsx');
-    expect(src).toContain('const box = trendBox(W);');
+    expect(src).toContain('const box = trendBox(W, { edge });');
     expect(src).toContain('const { narrow, H } = box;');
-    expect(src).toContain('trendView(rows, { w: W - 40, h: box.h, now, narrow })');
+    expect(src).toContain('trendView(rows, { w: W - 40, top: box.top, h: box.h, now, narrow: box.midTick })');
+    expect(src).toContain("<TrendChart rows={trend.d.rows} now={at} edge={trend.d.via === 'edge'} />");
     expect(src).toContain('{box.gapLabel(g.w) ? <text');
     expect(src).not.toMatch(/const H = 150/);
   });
@@ -574,5 +604,11 @@ describe('드로어 단추 · 고르기 칸 스타일(반증 1 · 4 · 5 · 13)'
     const base = css.indexOf('.bmd-acts .bmd-btn.logout-btn { background: var(--panel-2);');
     expect(css.indexOf('.bmd-acts .bmd-btn.logout-btn:not(:disabled):hover')).toBeGreaterThan(base);
     expect(css).not.toContain('.bmd-acts .bmd-btn.logout-btn:disabled:hover');
+  });
+  it('경로 줄 덩어리 — 긴 글자(폴더 경로)만 말줄임으로 줄고 뒤에 붙은 구분 글자는 줄지 않는다', () => {
+    expect(css).toContain('.bmd-seg { white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; max-width: 100%; }');
+    expect(css).toContain('.bmd-seg > .bmd-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }');
+    expect(css).toContain('.bmd-seg > .bmd-sep { flex: none; }');
+    expect(css).not.toContain('.bmd-seg > span:last-child');   // 예전(구분 글자가 앞) 규칙 — 이제 마지막 칸은 구분 글자다
   });
 });

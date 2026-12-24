@@ -291,10 +291,14 @@ const TICK_PAD_PX = 10;
  *   좁은 화면: 높이 130(값 칸 90) · 눈금 3개 · 못 읽은 띠 안 글자 없음(시안 Narrow 의 40px 띠에는 글자가 없다).
  *   넓은 화면: 높이 150(값 칸 110) · 띠가 40px 이상일 때만 ‘못 읽음’(좁은 띠에 넘치지 않게).
  */
-export function trendBox(W) {
+export function trendBox(W, { edge = false } = {}) {
   const w = Number.isFinite(Number(W)) ? Number(W) : 0;
   const narrow = w < 480;
-  return { narrow, H: narrow ? 130 : 150, h: narrow ? 90 : 110, gapLabel: (gw) => !narrow && Number(gw) >= 40 };
+  // 엣지에서 받은 구간 평균(시안 B — ‘이 서버를 수집하는 엣지에서 받았습니다’)은 높이 110(위 10 · 값 칸 80 · 0% 선 90 · 눈금 106) — 폭과 무관.
+  //   시안 B 는 넓은 폭만 그렸고, 좁은 폭에서도 Narrow 130 보다 낮은 110 을 쓴다(엣지 행만 높이가 다르다 · 2026-12-25 사용자가 맡긴 결정)
+  //   눈금도 시안 B 대로 가운데 하나(‘어제 18시 · 6시 · 지금’ — Narrow 와 같은 고르기 · midTick)
+  if (edge === true) return { narrow, midTick: true, H: 110, top: 10, h: 80, gapLabel: (gw) => !narrow && Number(gw) >= 40 };
+  return { narrow, midTick: narrow, H: narrow ? 130 : 150, top: 20, h: narrow ? 90 : 110, gapLabel: (gw) => !narrow && Number(gw) >= 40 };
 }
 
 export function trendView(rows, { w = 560, top = 20, h = 110, now = Date.now(), narrow = false } = {}) {

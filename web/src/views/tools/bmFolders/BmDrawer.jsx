@@ -134,6 +134,15 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
   const nb = neighborOfKey(rows, r.key, lastIdx.current);
   if (nb.index >= 0) lastIdx.current = nb.index;
   const sigs = bmSignalRows(r);
+  // 경로 줄 항목(법인 › 폴더 · 종류 · 모델 · 서비스 태그) — 구분 글자는 렌더에서 앞 항목 뒤에 붙인다
+  const crumbItems = [
+    // 글자 칸은 넘치면 말줄임(.bmd-t) — 잘려도 읽을 수 있게 설명(title)을 단다(5차 반증: 법인 · 모델 글자에 없었다)
+    { k: 'corp', el: <b className="bmd-corp bmd-t" title={r.corp ? corpName(r.corp) : undefined}>{r.corp ? corpName(r.corp) : '(법인 미지정)'}</b> },
+    { k: 'path', el: <span className="bmd-t" title={r.place ? pathText(r.path) : undefined}>{r.place ? pathText(r.path) : '(미분류)'}</span> },
+    { k: 'kind', el: <span className="bmd-t">{isBm ? '베어메탈' : 'ESXi 호스트'}</span> },
+    r.model ? { k: 'model', el: <span className="bmd-t" title={r.model}>{r.model}</span> } : null,
+    !scoped && r.serviceTag ? { k: 'tag', el: <span className="bmd-t mono">{r.serviceTag}</span> } : null,
+  ].filter(Boolean);
   const pw = crumbPower(r);   // 시안 ① — 경로 줄 ‘켜짐’ · ‘꺼짐’. 모르면 위 배지 줄에 회색 ‘전원 모름’(신호가 아니다 — 신호 수에 세지 않는다)
   const addr = hw.d?.addr || r.addr || '';
   const opNote = freshNote(note, seen.current.note);
@@ -193,12 +202,10 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
           ) : null}
           <div className="vmh-crumb">
             {pw ? <span className={`badge ${pw.tone}`}>{pw.text}</span> : null}
-            <b className="bmd-corp">{r.corp ? corpName(r.corp) : '(법인 미지정)'}</b>
-            {/* 구분 글자는 뒤 항목과 한 덩어리로 줄바꿈한다(줄 끝에 › · 만 남지 않게 — 1440 · 400 Chromium 판독) */}
-            <span className="bmd-seg"><span aria-hidden="true">›</span><span title={r.place ? pathText(r.path) : undefined}>{r.place ? pathText(r.path) : '(미분류)'}</span></span>
-            <span className="bmd-seg"><span aria-hidden="true">·</span><span>{isBm ? '베어메탈' : 'ESXi 호스트'}</span></span>
-            {r.model ? <span className="bmd-seg"><span aria-hidden="true">·</span><span>{r.model}</span></span> : null}
-            {!scoped && r.serviceTag ? <span className="bmd-seg"><span aria-hidden="true">·</span><span className="mono">{r.serviceTag}</span></span> : null}
+            {/* 구분 글자는 **앞 항목**과 한 덩어리 — 줄이 넘치면 시안 Narrow · D 처럼 ‘·’ 가 앞줄 끝에 남는다(다음 줄 앞에 오면 글머리표처럼 읽힌다 · 2026-12-25 사용자가 맡긴 결정) */}
+            {crumbItems.map((it, i) => (
+              <span key={it.k} className="bmd-seg">{it.el}{i < crumbItems.length - 1 ? <span className="bmd-sep" aria-hidden="true">{i === 0 ? '›' : '·'}</span> : null}</span>
+            ))}
             {nb.index >= 0 ? <span className="pos">목록 {nb.index + 1}/{nb.total}</span>
               : nb.gone ? <span className="pos" title="지금 보기의 목록에 이 서버가 없습니다(넣기 · 옮기기 · 빼기 뒤이거나 목록이 바뀌었습니다) — ‹ › 는 있던 자리의 앞뒤 서버로 갑니다">목록에서 빠짐</span> : null}
           </div>
@@ -329,7 +336,7 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
           : trend.err ? <div className="bmd-cnote" style={{ color: 'var(--red)' }}>{trend.err}</div>
             : !trend.d ? <div className="bmd-cnote muted">읽는 중…</div>
               : !trendRows ? <div className="bmd-cnote muted">{TREND_WHY[trend.d.why] || TREND_WHY.none}{trend.d.reason ? ` — ${trend.d.reason}` : ''}</div>
-                : <TrendChart rows={trend.d.rows} now={at} />}
+                : <TrendChart rows={trend.d.rows} now={at} edge={trend.d.via === 'edge'} />}
       </section>
       {afterTrend}
 
@@ -455,13 +462,13 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
  * 24시간 CPU · 메모리 추이 — 못 읽은 점은 선을 끊고(0 으로 그리지 않는다) 둘 다 없는 구간은 띠로 표시한다. 폭은 칸의 실제 폭.
  *   시안 ⑪ ⑫ ⑬ ⑭: 눈금은 시계에 맞춘 6시간(좁은 폭 12시간) · 띠 안 ‘못 읽음’ · 범례 한 줄(선 모양 표지 · 반올림 값) · 못 읽은 구간이 있을 때만 안내 글.
  */
-function TrendChart({ rows, now }) {
+function TrendChart({ rows, now, edge = false }) {
   const boxRef = useRef(null);
   const boxW = useBoxWidth(boxRef, 578);
   const W = Math.max(200, boxW);
-  const box = trendBox(W);   // 좁은 화면(400 폭 드로어의 그림 칸 ≈ 348) — 시안 Narrow 의 높이 130 · 눈금 3개 · 띠 글자 없음 · 짧은 안내 글
+  const box = trendBox(W, { edge });   // 좁은 화면(400 폭 드로어의 그림 칸 ≈ 348) — 시안 Narrow 의 높이 130 · 눈금 3개 · 띠 글자 없음 · 짧은 안내 글 / 엣지 구간 평균 — 시안 B 의 높이 110
   const { narrow, H } = box;
-  const v = trendView(rows, { w: W - 40, h: box.h, now, narrow });
+  const v = trendView(rows, { w: W - 40, top: box.top, h: box.h, now, narrow: box.midTick });   // 눈금 고르기만(띠 글자 · 범례는 아래 narrow)
   if (!v) return null;
   return (
     <div className="bmd-chart">

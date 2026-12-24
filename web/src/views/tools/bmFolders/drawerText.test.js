@@ -563,6 +563,22 @@ describe('trendBox — 추이 그림 틀(시안 Full 150 · Narrow 130)', () => 
     expect(trendBox(480).narrow).toBe(false);
     expect(trendBox(479).narrow).toBe(true);
   });
+  it('엣지 구간 평균은 폭과 무관하게 높이 110 · 위 10 · 값 칸 80(시안 B — 0% 선 90 · 눈금 106)', () => {
+    for (const W of [578, 348]) {
+      const b = trendBox(W, { edge: true });
+      expect([b.H, b.top, b.h, b.midTick]).toEqual([110, 10, 80, true]);
+      expect(b.narrow).toBe(W < 480);
+      expect(b.gapLabel(40)).toBe(W >= 480);
+    }
+    // 엣지가 아니면(없음 · 참 아닌 값) 예전 틀 그대로 — 위 20
+    expect([trendBox(578).H, trendBox(578).top, trendBox(578).midTick, trendBox(348).midTick]).toEqual([150, 20, false, true]);
+    expect([trendBox(578, { edge: 'edge' }).H, trendBox(348, { edge: 1 }).H]).toEqual([150, 130]);
+    const NOW2 = Date.UTC(2026, 11, 24, 12);
+    const rows = [{ ts: NOW2 - 3600_000, cpu: 0, mem: 100 }, { ts: NOW2, cpu: 0, mem: 100 }];
+    const b = trendBox(578, { edge: true });
+    const v = trendView(rows, { w: 538, top: b.top, h: b.h, now: NOW2 });
+    expect([v.y100, v.y50, v.y0]).toEqual([10, 50, 90]);
+  });
   it('좁은 틀의 값 칸으로 그린 0% 선은 110 · 눈금은 그 아래(시안 Narrow y=110 · 126)', () => {
     const NOW2 = Date.UTC(2026, 11, 24, 12);
     const rows = [{ ts: NOW2 - 3600_000, cpu: 0, mem: 100 }, { ts: NOW2, cpu: 0, mem: 100 }];
