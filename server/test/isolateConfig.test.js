@@ -210,9 +210,9 @@ test('⑥ 웹 vitest 전역 준비도 같은 규칙 — 계정별 상위 폴더 
 });
 
 /* ── ⑦ 기본 설정 폴더에 쓴 시험을 잡는다(2026-11-28) ─────────────────────────────────────────────────────────── */
-// 실제 실행기로 돌린다: 임시 폴더에 격리 파일 셋(_isolateConfig · _tmpRoot · _stripComments)의 **사본**과 시험 파일을 두고 `node --test --import ./_isolateConfig.js`.
+// 실제 실행기로 돌린다: 임시 폴더에 격리 파일 넷(_isolateConfig · _tmpRoot · _stripComments · _keepAlive)의 **사본**과 시험 파일을 두고 `node --test --import ./_isolateConfig.js`.
 //   사본인 이유 — 선언은 시험 파일 **옆의** './_isolateConfig.js' 를 부르는 줄이다(미리 불러오기와 같은 모듈이어야 한 번만 평가된다).
-const HELPERS = ['_isolateConfig.js', '_tmpRoot.js', '_stripComments.js'];
+const HELPERS = ['_isolateConfig.js', '_tmpRoot.js', '_stripComments.js', '_keepAlive.js'];
 /** @returns {{status:number|null, out:string, left:string[]}} left = 끝난 뒤 임시 폴더에 남은 이름(사본 · 시험 파일 포함) */
 function runGuard(files, { preload = true, env: extra = {}, runner = ['--test', '--test-reporter=spec'] } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-isolate-guard-'));
