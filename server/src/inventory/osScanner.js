@@ -399,7 +399,7 @@ async function runOsScanNowInner(scopeVcId, manual) {
     hooks: {
       // 12회차 R12-L1: breakerTripped 는 이 실행의 거부가 근거에 든 결정만(own) — 같은 계정을 쓰는 다른 실행이 낸 결정의 건너뜀은 식힘으로 센다(scanVcenter skipOf)
       onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind, at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''}) — 계정 단위 정지 기록(세 도구 공용)`); },
-      onVcStop: (vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 그 vCenter 만 멈춥니다`); },
+      onVcStop: (vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 그 계정 이름으로 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 그 vCenter 에서 그 이름을 쓰는 VM 만 멈춥니다`); },
     },
   });
   // 12회차: 포탈 전체 장부에서 떨어지는 것은 어떤 길로 끝나든(마지막 실행이면 그 계정의 마당이 끝난다)

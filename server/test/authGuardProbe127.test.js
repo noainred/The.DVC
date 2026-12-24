@@ -504,13 +504,15 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   // 키볼트 단계 3: idrac/poller.js 2 → 3 — OME 수집 성공도 지운다(앞의 폴러는 OME 로 통해도 정지 기록이 남아 화면이 ‘멈춤’ 이라고 했다 — 성공 신호).
 
   // 키볼트 단계 2 × 이 서버만의 비밀번호: bmstor/poller.js 2 → 3 — 같은 자격으로 멈춘 다른 자리(전용 · 물려받은 쪽 × SSH · WinRM)를 푸는 것은 성공 신호, 사람이 누른 수집이 통해 자격이 **다른** 접속 방식의 정지를 푸는 것은 정리(verified: false).
+  // v3.131.3(같은 계정의 다른 표기): ossec/acctGate.js 2 → 1 — 통함의 지우기 두 줄이 하나로(조건만 합침 · 성공 신호) · security/guestScanScheduler.js 5 → 6 — 계정이 통했을 때 **다른 표기**의 작업이
+  //   쉬던 기록을 지우는 자리(clearOthers). 그 표기로 로그인이 통한 것은 아니므로 verified:false(못 읽는 동안 그 표기의 지문을 열지 않는다).
   const TABLE = {
     'agent/bareosConfigPull.js': [1, 1], 'agent/veeamConfigPull.js': [2, 2], 'bareos/autoSetup.js': [2, 1], 'bareos/edgeSetup.js': [1, 1], 'bareos/service.js': [2, 0],
     'bmstor/poller.js': [3, 1], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [2, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0], 'focusmon/bench/runner.js': [1, 0],
     'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [2, 0], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [3, 0],
-    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'keyvault/adapters/vm.js': [1, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [2, 0], 'ossec/runner.js': [2, 0],
+    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'keyvault/adapters/vm.js': [1, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [1, 0], 'ossec/runner.js': [2, 0],
     'pdu/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [3, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
-    'sanswitch/flowJobs.js': [1, 0], 'search/deepSearch.js': [2, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [5, 0], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
+    'sanswitch/flowJobs.js': [1, 0], 'search/deepSearch.js': [2, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [6, 1], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
     'storage/nodeLoadPoller.js': [1, 0], 'storage/poller.js': [1, 0], 'store.js': [1, 0], 'veeam/em/poller.js': [1, 0], 'veeam/poller.js': [1, 0],
   };
   const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p, out); else if (e.name.endsWith('.js')) out.push(p); } return out; };
@@ -528,7 +530,7 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   assert.deepEqual(got, TABLE);
   // v3.131.1: 성공 신호는 통한 자격({ dev })을 넘긴다 — 넘기지 않으면 못 읽는 동안 옛 비밀번호의 늦은 성공이, 그사이 고친(아무 데서도 통한 적 없는) 비밀번호를 열어 같은 계정의 대상 전부가 로그인한다(재현 — 게스트 조사 5대).
   //   넘기지 않는 자리: 계정 장부(세대 규칙이 따로 본다) · Bareos 자동 설정(폴백) · 받은 것을 그대로 넘기는 둘(게스트 조사의 무리 가드 2 · 스토리지의 옛 이름).
-  assert.deepEqual(bare, { 'ossec/acctGate.js': 2, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 2, 'storage/authGuard.js': 1 });
+  assert.deepEqual(bare, { 'ossec/acctGate.js': 1, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 2, 'storage/authGuard.js': 1 });
 });
 
 /* ── ⑩ 보이게 하기 ──────────────────────────────────────────────────────── */
