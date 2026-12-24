@@ -942,6 +942,27 @@ test('조정 ①(11R 결정 ② · L2 의 흔들림 — 제품 결함) — 같�
   }
 });
 
+test('정지 기록 파일을 못 읽는 동안 같은 작업 계정의 두 작업 — 서로를 기다리지 않고 조사한다 · 다른 표기의 작업이 통한 것도 그 작업의 표기로 알린다', { timeout: 120_000 }, async () => {
+  const F = GS.guestScanAuthGuard._fileForTest(); const vc = 'uJ1';
+  const vms = Array.from({ length: 6 }, (_, i) => vmRow(vc, 870 + i, i < 3 ? {} : { guestOS: 'Microsoft Windows Server 2022 (64-bit)' }));
+  const start = () => { fresh(); GS.guestScanAuthGuard._resetForTest(); fs.mkdirSync(F); world({ vcs: [vc], vms, gset: {} }); };
+  const end = () => { for (const j of GS.listGuestScans()) GS.removeGuestScan(j.id); fs.rmdirSync(F); GS.guestScanAuthGuard._resetForTest(); };
+  const mk = (name, guestUser, os = 'all', type = 'login-fails') => GS.saveGuestScan({ name, type, vcenterId: vc, os, intervalMin: 1, maxVms: 100, guestUser, guestPass: 'pw' });
+  const at = async (min, j, trigger = 'schedule') => { sv.startByVm = {}; await gsAt(min, () => GS.runGuestScanNow(j.id, { trigger })); return Object.keys(sv.startByVm).length; };
+  for (const other of ['corp\\svc', 'svc@corp.example']) {
+    start(); const jobs = [mk('U-a', 'corp\\svc'), mk('U-b', other, 'all', 'net-issues')]; const got = [];
+    for (let m = 0; m < 3; m++) for (const j of jobs) got.push(await at(m * 2, j));
+    assert.ok(got[0] >= 1, `첫 작업이 한 대로 확인하고 이어 조사한다(예전: 0) — ${got}`); assert.deepEqual(got.slice(2), [6, 6, 6, 6], `${other} — 다음 주기부터 두 작업 모두 전부 — ${got}`); end();
+  }
+  // 작업 B 가 거부된 뒤(계정 잠김) 같은 계정을 다른 표기로 쓰는 작업 A 가 통하고 지워졌다 — B 의 표기도 다시 한 대로 확인한다(예전: B 의 나머지가 파일이 읽힐 때까지 멈췄다)
+  start(); const b = mk('U-b', 'svc@corp.example'); const a = mk('U-a', 'corp\\svc', 'linux');
+  for (const v of vms) sv.bad.add(v.id.split(':')[1]);
+  GS._setTargetRandomForTest(() => 0.999999);   // 차례를 섞지 않는다 — 처음 거부되는 VM 이 A 도 보는 리눅스다
+  await at(0, b, 'manual'); assert.ok(sv.rejByUser['svc@corp.example'] >= 1, '전제 — B 가 거부됐다');
+  sv.bad.clear(); assert.equal(await at(40, a, 'manual'), 3, '전제 — A 는 리눅스 3대에서 통한다'); GS.removeGuestScan(a.id);
+  const got = []; for (let m = 0; m < 3; m++) got.push(await at(80 + m * 2, b)); GS._setTargetRandomForTest(null); assert.deepEqual(got.slice(1), [6, 6], `B 의 조사 — ${got}`); end();
+});
+
 test('도는 중에 다른 vCenter 를 보게 고친 작업 — 앞 vCenter 의 늦은 거부가 작업 계정 정지로 남아 새 vCenter 의 첫 주기를 막지 않는다(재현: 약 30분 동안 게스트 로그온 0)', { timeout: 120_000 }, async () => {
   fresh();
   const K = { guestUser: 'dom\\job9', guestPass: 'pw' };

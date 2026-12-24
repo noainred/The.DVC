@@ -278,16 +278,19 @@ function jobVmGuardOf(j) {
   const others = (dev) => {
     const vmPart = String(dev?.id || '').startsWith(own) ? String(dev.id).slice(own.length) : null;
     if (vmPart == null) return [];
-    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ ...dev, id: `gscan|${x.id}|${vmPart}` }));
+    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ job: x, id: `gscan|${x.id}|${vmPart}` }));
   };
+  // 못 읽는 동안의 '모름'(unread)은 뺀다 — 같은 자격으로 묻는 것이라 이 작업 자리의 판정과 같은 지문이고, 넣으면 이 작업이 확인할 차례여도 '다른 대상이 확인 중' 으로 읽혀 두 작업이 서로를 기다렸다(재현 — 조사 0대가 이어졌다).
+  const seen = (dev) => others(dev).map((o) => guestScanAuthGuard.peekAuthStop({ ...dev, id: o.id })).filter((r) => r && !r.unread);
   return {
     unreadable: () => guestScanAuthGuard.unreadable(),
-    peekAuthStop: (dev) => heaviestRec([guestScanAuthGuard.peekAuthStop(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
-    authStopFor: (dev) => heaviestRec([guestScanAuthGuard.authStopFor(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
+    peekAuthStop: (dev) => heaviestRec([guestScanAuthGuard.peekAuthStop(dev), ...seen(dev)]),
+    authStopFor: (dev) => heaviestRec([guestScanAuthGuard.authStopFor(dev), ...seen(dev)]),
     markAuthStopped: (id, dev, reason) => guestScanAuthGuard.markAuthStopped(id, dev, reason),
     clearAuthStop: (id, o) => {
       let any = guestScanAuthGuard.clearAuthStop(id, o);
-      for (const d of others({ id, username: j.guestUser, password: j.guestPass })) any = guestScanAuthGuard.clearAuthStop(d.id, o) || any;
+      // 다른 작업의 기록은 그 작업의 표기(`도메인\계정` · `계정@도메인`)로 적혀 있다 — 통한 자격도 그 표기로 넘긴다(이 작업의 표기로 넘기면 그 지문이 닫힌 채 남았다 — 재현)
+      for (const x of others({ id, username: j.guestUser, password: j.guestPass })) any = guestScanAuthGuard.clearAuthStop(x.id, { ...o, ...(o?.dev ? { dev: { ...o.dev, ...jobCredsOf(x.job), id: x.id } } : {}) }) || any;
       return any;
     },
   };

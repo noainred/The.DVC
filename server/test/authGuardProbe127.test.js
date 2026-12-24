@@ -523,8 +523,8 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   }
   assert.deepEqual(got, TABLE);
   // v3.130.1: 성공 신호는 통한 자격({ dev })을 넘긴다 — 넘기지 않으면 못 읽는 동안 옛 비밀번호의 늦은 성공이, 그사이 고친(아무 데서도 통한 적 없는) 비밀번호를 열어 같은 계정의 대상 전부가 로그인한다(재현 — 게스트 조사 5대).
-  //   넘기지 않는 자리: 계정 장부(세대 규칙이 따로 본다) · Bareos 자동 설정(폴백) · 받은 것을 그대로 넘기는 둘(무리 가드 3 · 스토리지의 옛 이름).
-  assert.deepEqual(bare, { 'ossec/acctGate.js': 2, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 3, 'storage/authGuard.js': 1 });
+  //   넘기지 않는 자리: 계정 장부(세대 규칙이 따로 본다) · Bareos 자동 설정(폴백) · 받은 것을 그대로 넘기는 둘(게스트 조사의 무리 가드 2 · 스토리지의 옛 이름).
+  assert.deepEqual(bare, { 'ossec/acctGate.js': 2, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 2, 'storage/authGuard.js': 1 });
 });
 
 /* ── ⑩ 보이게 하기 ──────────────────────────────────────────────────────── */

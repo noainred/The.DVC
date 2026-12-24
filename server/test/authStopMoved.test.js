@@ -178,11 +178,20 @@ test('⑬-2 재시작 뒤 첫 확인 — 기록이 다른 접속처의 것이면
 test('⑬-4 수집 방식만 다른 접속처 글자는 같은 곳이다 — 뺐다 다시 넣음 · 재시작 뒤 첫 확인에서 풀지 않고 파일의 글자를 맞춘다 · 주소가 다르면 푼다', async () => {
   const { sanAuthGuard: G } = await import('../src/sanswitch/authGuard.js'); const F = G._fileForTest(); const sw = (host, collectMethod = 'ssh', extra = {}) => ({ ...at(host), sshPort: 22, httpsPort: 443, collectMethod, ...extra });
   const a = sw('192.0.2.1'); const rest = sw('192.0.2.1', 'rest'); const start = () => { G._resetForTest(); G.markAuthStopped('d1', a, '거부'); }; const reboot = () => { G.flush(); const t = fs.readFileSync(F, 'utf8'); G._resetForTest(); fs.writeFileSync(F, t); };
-  for (const [why, next, stays] of [['방식만', rest, true], ['그대로', a, true], ['주소', sw('192.0.2.2'), false], ['방식 · 주소', sw('192.0.2.2', 'rest'), false], ['SSH 포트', sw('192.0.2.1', 'ssh', { sshPort: 2222 }), false]]) {
+  for (const [why, next, stays] of [['방식만', rest, true], ['그대로', a, true], ['주소', sw('192.0.2.2'), false], ['방식 · 주소', sw('192.0.2.2', 'rest'), false], ['SSH 포트', sw('192.0.2.1', 'ssh', { sshPort: 2222 }), false], ['방식 · 안 쓰게 된 포트', sw('192.0.2.1', 'rest', { sshPort: 2222 }), true], ['방식 · 두 포트', sw('192.0.2.1', 'rest', { sshPort: 2222, httpsPort: 8443 }), true]]) {
     start(); releaseMovedStops(G, [a], [], hostMoved); releaseMovedStops(G, [], [next], hostMoved); assert.equal(G.authStopFor(next)?.attempts ?? null, stays ? 1 : null, `뺐다 다시 넣음 — ${why}`);
     start(); reboot(); assert.equal(G.authStopFor(next)?.attempts ?? null, stays ? 1 : null, `재시작 뒤 첫 확인 — ${why}`);
   }
-  start(); reboot(); G.authStopFor(rest); G.flush(); assert.equal(JSON.parse(fs.readFileSync(F, 'utf8')).d1.addrHash, short('192.0.2.1|rest:443'), '파일의 글자를 지금 방식으로 맞춘다 — 다음에 그 방식의 포트만 고쳐도 가를 수 있게'); G._resetForTest();
+  // 파일의 글자를 지금 방식으로 맞춘다 — 다음에 그 방식의 포트만 고쳐도 가를 수 있게(첫 확인 · 저장 · 뺐다 다시 넣음)
+  const want = [short('192.0.2.1|rest:443'), short('192.0.2.1'), 'rest']; const kept = () => { G.flush(); const r = JSON.parse(fs.readFileSync(F, 'utf8')).d1; return [r.addrHash, r.hostHash, r.method]; };
+  const never = () => false;   // 등록부의 판정 — 방식만 바꾼 저장은 접속처를 고친 것이 아니다
+  for (const [why, go] of [['첫 확인', () => { reboot(); G.authStopFor(rest); }], ['저장', () => releaseMovedStops(G, [a], [rest], never)], ['뺐다 다시 넣음', () => { releaseMovedStops(G, [a], [], never); releaseMovedStops(G, [], [rest], never); }]]) {
+    start(); go(); assert.deepEqual(kept(), want, why); const back = sw('192.0.2.1', 'ssh', { sshPort: 2222 });
+    releaseMovedStops(G, [rest], [back], never); assert.equal(G.authStopFor(back)?.attempts, 1, `${why} — 등록부가 같은 곳으로 본 저장은 풀지 않는다`); reboot(); assert.equal(G.authStopFor(back)?.attempts, 1, `${why} — 재시작해도`);
+  }
+  // 주소만의 짧은 지문이 겹쳐도(약 6만분의 1) 이 프로세스가 적은 기록은 넓은 지문으로 가른다
+  const seen = new Map(); let pair = null; for (let i = 0; !pair; i++) { const h = `2001:db8::${i.toString(16)}`; const k = short(h); if (seen.has(k)) pair = [seen.get(k), h]; else seen.set(k, h); }
+  const [p, q] = [sw(pair[0]), sw(pair[1], 'rest')]; G._resetForTest(); G.markAuthStopped('d1', p, '거부'); releaseMovedStops(G, [p], [], hostMoved); releaseMovedStops(G, [], [q], hostMoved); assert.equal(G.authStopFor(q), null, `주소와 방식을 함께 고쳤으면 풀린다 — ${pair}`); G._resetForTest();
 });
 
 test('⑬-3 접속처 글자의 모양 — 바꾸면 업그레이드 때 멈춰 있던 대상이 모두 한 번씩 로그인한다(바꾸지 말 것)', async () => {
@@ -316,7 +325,7 @@ const movedCase = (name, { guard, save, now, from, keep = [], to, loose = [], st
     guard.flush(); fs.copyFileSync(guard._fileForTest(), fileOf('mv-boot-auth-stops.json')); const G2 = createAuthGuard({ file: 'mv-boot-auth-stops.json', placeOf: guard._placeForTest }); assert.equal(G2.authStopFor(dev())?.attempts, 1, `${name} — ${JSON.stringify(k)} 뒤에 재시작해도`);
     save(id, from); assert.equal(stop()?.attempts, 1);
     // 정지 기록 파일을 못 읽는 동안 고쳐도(파일의 기록은 옛 글자 그대로다 — 다른 접속처로 읽으면 거부된 비밀번호가 고친 대수만큼 나간다). 한 번 고침 · 고쳤다 되돌림 · 되돌렸다 다시 고침
-    const F = guard._fileForTest(); guard.flush(); const kept = fs.readFileSync(F); const boot = () => createAuthGuard({ file: 'mv-boot-auth-stops.json', placeOf: guard._placeForTest, kinOf: guard._kinForTest }).authStopFor(dev())?.attempts;
+    const F = guard._fileForTest(); guard.flush(); const kept = fs.readFileSync(F); const boot = () => createAuthGuard({ file: 'mv-boot-auth-stops.json', placeOf: guard._placeForTest, byMethod: guard._byMethodForTest }).authStopFor(dev())?.attempts;
     const blind = (steps, then) => { guard._resetForTest(); fs.rmSync(F, { force: true }); fs.mkdirSync(F); assert.ok(guard.unreadable(), '전제 — 못 읽는다'); for (const x of steps) save(id, { ...from, ...x }); fs.rmdirSync(F); fs.writeFileSync(F, kept); then(); guard._resetForTest(); fs.writeFileSync(F, kept); save(id, from); assert.equal(stop()?.attempts, 1); };
     for (const path of [[k], [k, {}], [k, {}, k]]) blind(path, () => {
       const say = `${name} — 못 읽는 동안 ${JSON.stringify(path)} 로 고친 뒤`; fs.writeFileSync(fileOf('mv-boot-auth-stops.json'), kept); assert.equal(boot(), 1, `${say} 읽히기 전에 재시작해도 멈춘 채다`);
@@ -339,13 +348,13 @@ const byList = (R) => (id, o) => { const r = must(R.saveDevice({ ...(id ? { id }
 test('⑮ 스토리지 · SAN 스위치 · PDU · CVP — 접속처를 고친 저장에서만 풀린다', async () => {
   const ST = await import('../src/storage/registry.js'); const { storageAuthGuard } = await import('../src/storage/authGuard.js');
   movedCase('스토리지(SSH)', { guard: storageAuthGuard, save: byList(ST), now: (id) => ST.devicesForThisNode().find((d) => d.id === id), from: { type: 'isilon', host: '192.0.2.10', collectMethod: 'ssh', sshPort: 22 },
-    keep: [{ host: ' 192.0.2.10 ' }, { collectMethod: 'api' }, { sshPort: '' }, { sshPort: '22' }], to: [{ host: '192.0.2.20' }, { sshPort: 2222 }] });
+    keep: [{ host: ' 192.0.2.10 ' }, { collectMethod: 'api' }, { collectMethod: 'api', sshPort: 2222 }, { sshPort: '' }, { sshPort: '22' }], to: [{ host: '192.0.2.20' }, { sshPort: 2222 }] });
   // 쓰기에 실패한 저장은 접속처를 고친 것이 아니다 — 등록부에는 옛 주소가 남아 있고 정지도 그대로다.
   storageAuthGuard._resetForTest(); const dev0 = byList(ST)(null, { type: 'isilon', host: '192.0.2.35' }); const cur = () => ST.getDeviceWithSecret(dev0); storageAuthGuard.markAuthStopped(dev0, cur(), 'HTTP 401'); const rename = fs.renameSync; fs.renameSync = () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); };
   try { assert.throws(() => byList(ST)(dev0, { type: 'isilon', host: '192.0.2.36' }), /ENOSPC/); } finally { fs.renameSync = rename; } assert.equal(cur().host, '192.0.2.35'); assert.equal(storageAuthGuard.authStopFor(cur())?.attempts, 1, '저장 실패로는 풀리지 않는다');
   const SW = await import('../src/sanswitch/registry.js'); const SA = await import('../src/sanswitch/authGuard.js'); assert.equal((await import('../src/sanswitch/poller.js')).sanAuthGuard, SA.sanAuthGuard);
-  movedCase('SAN(SSH)', { guard: SA.sanAuthGuard, save: byList(SW), now: SW.getDeviceWithSecret, from: { type: 'brocade', host: '192.0.2.11', sshPort: 22 }, keep: [{ collectMethod: 'rest' }, { sshPort: '' }, { sshPort: '22' }], to: [{ host: '192.0.2.21' }, { sshPort: 2222 }] });
-  movedCase('SAN(REST)', { guard: SA.sanAuthGuard, save: byList(SW), now: SW.getDeviceWithSecret, from: { type: 'brocade', host: '192.0.2.12', collectMethod: 'rest', httpsPort: 443 }, keep: [{ sshPort: 2222 }, { httpsPort: '' }], to: [{ host: '192.0.2.22' }, { httpsPort: 8443 }] });
+  movedCase('SAN(SSH)', { guard: SA.sanAuthGuard, save: byList(SW), now: SW.getDeviceWithSecret, from: { type: 'brocade', host: '192.0.2.11', sshPort: 22 }, keep: [{ collectMethod: 'rest' }, { collectMethod: 'rest', sshPort: 2222 }, { collectMethod: 'rest', sshPort: 2222, httpsPort: 8443 }, { sshPort: '' }, { sshPort: '22' }], to: [{ host: '192.0.2.21' }, { sshPort: 2222 }] });
+  movedCase('SAN(REST)', { guard: SA.sanAuthGuard, save: byList(SW), now: SW.getDeviceWithSecret, from: { type: 'brocade', host: '192.0.2.12', collectMethod: 'rest', httpsPort: 443 }, keep: [{ sshPort: 2222 }, { collectMethod: 'ssh' }, { collectMethod: 'ssh', httpsPort: 8443 }, { httpsPort: '' }], to: [{ host: '192.0.2.22' }, { httpsPort: 8443 }] });
   const PR = await import('../src/pdu/registry.js'); const { pduAuthGuard } = await import('../src/pdu/authGuard.js');
   movedCase('PDU', { guard: pduAuthGuard, save: byList(PR), now: PR.getDeviceWithSecret, from: { host: '192.0.2.15', sshPort: 22 }, keep: [{ sshPort: undefined }, { sshPort: '22' }], to: [{ host: '192.0.2.25' }, { sshPort: 2222 }] });
   const CR = await import('../src/cvp/registry.js'); const CP = await import('../src/cvp/poller.js');
