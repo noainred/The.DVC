@@ -83,6 +83,11 @@ export function SecretInput({ value, onChange, placeholder = '', width = 260, ar
     onChange={(e) => onChange(e.target.value)} style={{ width, maxWidth: '100%', minWidth: 0 }} />;
 }
 
+/** 표의 서버 이름 칸 — 긴 이름은 칸 안에서 줄을 바꾼다(표의 칸은 기본이 한 줄이라, 긴 이름 하나가 상태 · 사유 열을 1440px 화면 밖으로 밀어냈다 — 2026-12-23 화면 확인). */
+export const NAME_CELL = Object.freeze({ overflowWrap: 'anywhere', whiteSpace: 'normal', minWidth: 160 });
+/** 이어지는 안내 문단 묶음 — 문단 사이를 띄운다(붙어 있으면 다섯 문단이 한 덩어리로 읽힌다). */
+export const NOTE_STACK = Object.freeze({ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', justifyItems: 'start', gap: 8 });
+
 export function Note({ children, tone }) {
   return <div className="muted" style={{ fontSize: 12, lineHeight: 1.6, color: tone === 'amber' ? 'var(--amber)' : tone === 'red' ? 'var(--red)' : undefined, overflowWrap: 'anywhere' }}>{children}</div>;
 }

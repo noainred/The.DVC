@@ -3,7 +3,7 @@
 `server/src` 가 실제로 읽는 환경변수 **813개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-23)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-24)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -108,7 +108,7 @@
 | `BMUSAGE_MONTH_MAX_OPEN` | `24` |  | bmusage/monthStore.js |
 | `BMUSAGE_REPAIR_BUDGET_MS` | `1000` |  | bmusage/monthStore.js |
 | `BMUSAGE_SESSION_BUDGET_MS` | `50000` |  | bmusage/collectors/osSsh.js |
-| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js |
+| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js, sshaccess/loginOnce.js |
 | `BOARD_MAX_BYTES` |  |  | bulletin/store.js |
 | `CAPACITY_DB_PATH` |  |  | config.js |
 | `CAPACITY_MON_ENABLED` | `기본 적용('false' 로 끄기)` |  | config.js |
@@ -381,7 +381,7 @@
 | `BMSTOR_IO_RAW_DAYS` | `3` |  | bmstor/ioDb.js |
 | `BMSTOR_IO_SAMPLE_SEC` |  |  | bmstor/diskstats.js |
 | `BMSTOR_PUSH_TIMEOUT_MS` | `180000` |  | bmstor/poller.js |
-| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js |
+| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js, sshaccess/loginOnce.js |
 | `SSH_EXEC_TIMEOUT_MS` | `60000` |  | bmstor/collect.js, proxy/sshExec.js |
 
 ## 보안 (18)

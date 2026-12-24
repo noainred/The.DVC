@@ -14,6 +14,7 @@ delete process.env.DATA_SOURCE;
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
 const T = await import('../src/pwrotate/targets.js');
+const SE = await import('../src/pwrotate/storeEntry.js');
 const AD = await import('../src/pwrotate/ad.js');
 const Z = await import('../src/pwrotate/sanitize.js');
 const { createIdracChannel, isPlainHttp } = await import('../src/pwrotate/chIdrac.js');
@@ -59,9 +60,9 @@ test('C8: iDRAC 중복 주소는 주소 + 포트로 본다(스킴 · 기본 포�
   const by = Object.fromEntries(rows.map((r) => [r.key, r.noChannel || 'target']));
   assert.deepEqual(by, { 'idrac:1': 'target', 'idrac:2': 'duplicate-address', 'idrac:3': 'duplicate-address', 'idrac:4': 'duplicate-address', 'idrac:5': 'target', 'idrac:6': 'target', 'idrac:7': 'duplicate-address' });
   assert.equal(rows.find((r) => r.key === 'idrac:2').dupOf, 'idrac:1');
-  assert.deepEqual(T.idracAddr('https://10.9.9.9'), { addr: '10.9.9.9', port: 443, plain: false });
-  assert.deepEqual(T.idracAddr('http://10.9.9.9'), { addr: '10.9.9.9', port: 80, plain: true });
-  assert.equal(T.idracAddr(''), null);
+  assert.deepEqual(SE.idracAddr('https://10.9.9.9'), { addr: '10.9.9.9', port: 443, plain: false });
+  assert.deepEqual(SE.idracAddr('http://10.9.9.9'), { addr: '10.9.9.9', port: 80, plain: true });
+  assert.equal(SE.idracAddr(''), null);
 });
 
 /* ── C3: 게스트 통로 ─────────────────────────────────────────────────── */

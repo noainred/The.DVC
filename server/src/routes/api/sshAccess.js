@@ -15,23 +15,31 @@ import { reauth } from './reauth.js';
 import { logAudit, listAuditByActionPrefix } from '../../audit.js';
 import * as SVC from '../../sshaccess/service.js';
 import * as ST from '../../sshaccess/state.js';   // 사건 목록 조회만(쓰기는 전부 service — 법인 사용 중지도 service 가 서버 목록을 함께 적는다)
-import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { invalidate as dropVaultView } from '../../keyvault/view.js';   // 키볼트 화면은 대상 줄을 5초 함께 쓴다 — 여기서 푼 정지 · 다시 확인이 그동안 옛 상태로 보였다(재현)
+import { textFields, stripCoercionTraps, strOf } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const adminOnly = requireRole('admin');
+/** 본문의 toString · valueOf 함정을 지운다 — 그런 객체를 서비스의 String()/Number() 가 읽으면 던져 500 이었다(재현). 게이트 뒤 · OTP 앞. */
+const untrap = (req, _res, next) => { stripCoercionTraps(req.body); next(); };
 /** 조회 게이트 — 관리자 → 설정 소유자 등급. */
-const ownerRead = [adminOnly, requireSettingsOwner];
+const ownerRead = [adminOnly, requireSettingsOwner, untrap];
 /** 쓰기 게이트 — 순서가 뜻이다(관리자 → 소유자 등급 → OTP 마지막). */
-const ownerWrite = [adminOnly, requireSettingsOwner, reauth];
+const ownerWrite = [adminOnly, requireSettingsOwner, untrap, reauth];
 /** 키를 새로 받는 쓰기 — 저장 방식 검사 → OTP. */
 const vaultFirst = (_req, res, next) => { const v = SVC.keyVaultIssue(); if (v) return send(res, v); return next(); };
-const keyAddWrite = [adminOnly, requireSettingsOwner, vaultFirst, reauth];
+const keyAddWrite = [adminOnly, requireSettingsOwner, untrap, vaultFirst, reauth];
 
-const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
+/** 글자 · 수 · 불리언만 — 그 밖(객체 · 배열)은 ''. */
+const t = (v, max = 256) => strOf(v, max).trim();
+/** 조회 주소의 건수 — 같은 이름을 두 번 적거나 대괄호로 적으면 글자가 아니다. */
+const limitOf = (v) => Number(t(v, 12)) || 200;
+const portOf = (v) => { const n = Number(t(v, 12)); return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null; };
 const bodyOf = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 const who = (req) => req.user?.username || '';
 const featuresOf = (v) => (v === null ? null : Array.isArray(v) ? v.map((x) => t(x, 32)) : undefined);
 
 function send(res, r, okStatus = 200) {
+  if (res.req?.method !== 'GET') dropVaultView();
   res.set('Cache-Control', 'no-store');
   if (r && r.ok) return res.status(okStatus).json(r);
   const status = Number(r?.status) || (r?.code === 'registry-unreadable' || r?.code === 'state-unreadable' || r?.code === 'SECRETS_POLICY_UNAVAILABLE' ? 503 : 400);
@@ -146,25 +154,25 @@ export function registerSshAccess(api) {
     try { const r = await fn(bodyOf(req), req); if (r && r.ok === false) return send(res, r); return next(); } catch (e) { return next(e); }
   };
   const assignArgs = (b) => ({ corp: t(b.corp, 128), level: t(b.level, 16), accountId: t(b.accountId, 32), auth: b.auth === 'password' ? 'password' : '', verifyServerId: t(b.verifyServerId, 64),
-    via: b.via === 'winrm' ? 'winrm' : '', port: Number.isInteger(Number(b.port)) && Number(b.port) >= 1 && Number(b.port) <= 65535 ? Number(b.port) : null });   // v3.26 WinRM(Windows 단계만 — 서비스가 다시 본다)
+    via: b.via === 'winrm' ? 'winrm' : '', port: portOf(b.port) });   // v3.26 WinRM(Windows 단계만 — 서비스가 다시 본다)
   const inheritArgs = (b) => ({
     ids: Array.isArray(b.ids) ? b.ids.slice(0, 1000).map((x) => t(x, 64)) : [],
     expectAddrs: b.expectAddrs && typeof b.expectAddrs === 'object' && !Array.isArray(b.expectAddrs) ? Object.fromEntries(Object.entries(b.expectAddrs).slice(0, 1000).map(([k, v]) => [t(k, 64), typeof v === 'string' ? t(v, 400) : ''])) : {},
     expectKeys: b.expectKeys && typeof b.expectKeys === 'object' && !Array.isArray(b.expectKeys) ? Object.fromEntries(Object.entries(b.expectKeys).slice(0, 1000).map(([k, v]) => [t(k, 64), typeof v === 'string' ? t(v, 600) : ''])) : {},
     clearOwn: b.clearOwn === true, verifyServerId: t(b.verifyServerId, 64),
   });
-  api.put('/settings/ssh-access/assign', adminOnly, requireSettingsOwner, judgeFirst((b) => SVC.setAssignment({ ...assignArgs(b), dryRun: true })), reauth, async (req, res) => {
+  api.put('/settings/ssh-access/assign', adminOnly, requireSettingsOwner, untrap, judgeFirst((b) => SVC.setAssignment({ ...assignArgs(b), dryRun: true })), reauth, async (req, res) => {
     const b = bodyOf(req);
     const r = await SVC.setAssignment({ ...assignArgs(b), by: who(req) });
-    audit(req, 'ssh-access.assign', `${t(b.corp, 80)}/${t(b.level, 16)}`, { accountId: t(b.accountId, 32) || 'clear', auth: b.auth === 'password' ? 'password' : 'key-first', ok: !!r.ok, code: r.code, affected: r.affected, verified: r.verified?.ok });
+    audit(req, 'ssh-access.assign', `${t(b.corp, 80)}/${t(b.level, 16)}`, { accountId: t(b.accountId, 32) || 'clear', auth: b.auth === 'password' ? 'password' : 'key-first', ok: !!r.ok, code: r.code, affected: r.affected, verified: r.verified?.ok, splitOther: r.splitOther?.n });
     send(res, r);
   });
-  api.post('/settings/ssh-access/servers/inherit', adminOnly, requireSettingsOwner, judgeFirst((b) => SVC.approveInherit({ ...inheritArgs(b), dryRun: true })), reauth, async (req, res) => {
+  api.post('/settings/ssh-access/servers/inherit', adminOnly, requireSettingsOwner, untrap, judgeFirst((b) => SVC.approveInherit({ ...inheritArgs(b), dryRun: true })), reauth, async (req, res) => {
     const b = bodyOf(req);
     const a = inheritArgs(b);
     const ids = a.ids;
     const r = await SVC.approveInherit({ ...a, by: who(req) });
-    audit(req, b.clearOwn === true ? 'ssh-access.server.inherit-reset' : 'ssh-access.server.inherit', `${ids.length}대`, { ok: !!r.ok, code: r.code, approved: r.approved, failed: r.failed?.length, verified: r.verified?.ok });
+    audit(req, b.clearOwn === true ? 'ssh-access.server.inherit-reset' : 'ssh-access.server.inherit', `${ids.length}대`, { ok: !!r.ok, code: r.code, approved: r.approved, failed: r.failed?.length, verified: r.verified?.ok, splitOther: r.splitOther?.n });
     send(res, r);
   });
   api.delete('/settings/ssh-access/servers/:id/inherit', ...ownerWrite, (req, res) => {
@@ -176,7 +184,14 @@ export function registerSshAccess(api) {
   api.post('/settings/ssh-access/servers/:id/account', ...ownerWrite, async (req, res) => {
     const b = bodyOf(req);
     const r = await SVC.chooseServerAccount({ serverId: t(req.params.id, 64), accountId: t(b.accountId, 32), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null, by: who(req) });
-    audit(req, 'ssh-access.server.account', req.params.id, { accountId: t(b.accountId, 32), ok: !!r.ok, code: r.code, test: r.test?.kind, reverted: r.reverted, revertFailed: r.revertError ? true : undefined });
+    audit(req, 'ssh-access.server.account', req.params.id, { accountId: t(b.accountId, 32), ok: !!r.ok, code: r.code, test: r.test?.kind, reverted: r.reverted, revertFailed: r.revertError ? true : undefined, splitOther: r.splitOther?.n });
+    send(res, r);
+  });
+  // ‘공통 비밀번호로 되돌리기’ — 이 서버만의 비밀번호를 지운다(지우기 전에 공통 비밀번호로 한 번 로그인해 보고 통했을 때만). 거절할 수 있는 것은 OTP 앞에서 거절한다.
+  const sharedPwArgs = (req) => { const b = bodyOf(req); return { serverId: t(req.params.id, 64), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null }; };
+  api.post('/settings/ssh-access/servers/:id/shared-password', adminOnly, requireSettingsOwner, untrap, judgeFirst((_b, req) => SVC.useSharedPassword({ ...sharedPwArgs(req), dryRun: true })), reauth, async (req, res) => {
+    const r = await SVC.useSharedPassword({ ...sharedPwArgs(req), by: who(req) });
+    audit(req, 'ssh-access.server.shared-password', req.params.id, { ok: !!r.ok, code: r.code, test: r.test?.kind });
     send(res, r);
   });
   // 서버 OS 종류(여러 대 한 번에) — os: 'linux' | 'windows' | ''(미지정) | 'detected'(수집이 알아낸 값 — 비어 있는 서버만). OS 가 바뀌면 그 서버의 물려받기 승인은 효력을 잃는다.
@@ -199,7 +214,7 @@ export function registerSshAccess(api) {
     ...(b.keyRef !== undefined ? { keyRef: t(b.keyRef, 32) } : {}), ...(typeof b.password === 'string' ? { password: b.password } : {}), ...(b.clearPassword === true ? { clearPassword: true } : {}),
     ...(b.features !== undefined ? { features: featuresOf(b.features) } : {}), ...(b.rotateBy !== undefined ? { rotateBy: b.rotateBy === null || b.rotateBy === '' ? null : t(b.rotateBy, 16) } : {}),
   });
-  api.post('/settings/ssh-access/accounts', adminOnly, requireSettingsOwner, textFields('id', 'name', 'os', 'logon', 'domain', 'keyRef', 'verifyServerId', 'rotateBy'), pwVaultFirst,
+  api.post('/settings/ssh-access/accounts', adminOnly, requireSettingsOwner, untrap, textFields('id', 'name', 'os', 'logon', 'domain', 'keyRef', 'verifyServerId', 'rotateBy'), pwVaultFirst,
     judgeFirst((b) => { const { otp, ...rest } = b; void otp; return SVC.saveAccountChecked({ input: accountInput(rest), verifyServerId: t(rest.verifyServerId, 64), dryRun: true }); }), reauth, async (req, res) => {
     const { otp, ...b } = bodyOf(req); void otp;
     const r = await SVC.saveAccountChecked({ input: accountInput(b), verifyServerId: t(b.verifyServerId, 64), by: who(req) });
@@ -210,8 +225,9 @@ export function registerSshAccess(api) {
   });
   api.post('/settings/ssh-access/accounts/:id/verify', ...ownerWrite, async (req, res) => {
     const b = bodyOf(req);
-    const r = await SVC.verifyAccount({ accountId: t(req.params.id, 32), serverId: t(b.serverId, 64), by: who(req) });
-    audit(req, 'ssh-access.account.verify', req.params.id, { ok: !!r.ok, code: r.code, kind: r.kind, resumed: r.resumed });
+    const r = await SVC.verifyAccount({ accountId: t(req.params.id, 32), serverId: t(b.serverId, 64), expectAddr: typeof b.expectAddr === 'string' ? t(b.expectAddr, 400) : null, by: who(req) });
+    // ownPassword — 공통 비밀번호가 아니라 그 서버만의 비밀번호를 확인했다(resumed 도 계정이 아니라 그 서버의 정지다)
+    audit(req, 'ssh-access.account.verify', req.params.id, { ok: !!r.ok, code: r.code, kind: r.kind, resumed: r.resumed, ...(r.ownPassword ? { ownPassword: true, server: t(b.serverId, 64) } : {}) });
     send(res, r);
   });
   api.delete('/settings/ssh-access/accounts/:id/stop', ...ownerWrite, (req, res) => {
@@ -219,13 +235,19 @@ export function registerSshAccess(api) {
     audit(req, 'ssh-access.account.resume', req.params.id, { ok: !!r.ok, code: r.code });
     send(res, r);
   });
+  // 이 계정을 거부해 그 서버만 멈춘 기록을 지운다 — 다음 수집이 다시 시도한다(여기서 로그인하지 않는다)
+  api.delete('/settings/ssh-access/accounts/:id/refused', ...ownerWrite, (req, res) => {
+    const r = SVC.retryRefused({ accountId: t(req.params.id, 32), by: who(req) });
+    audit(req, 'ssh-access.account.retry-refused', req.params.id, { ok: !!r.ok, code: r.code, servers: r.cleared });
+    send(res, r);
+  });
 
   /* ── 기록 ───────────────────────────────────────────────────────── */
   api.get('/settings/ssh-access/usage', ...ownerRead, (req, res) => {
-    send(res, { ok: true, ...SVC.usageView({ fingerprint: t(req.query.fingerprint, 80), limit: Number(req.query.limit) || 200 }) });
+    send(res, { ok: true, ...SVC.usageView({ fingerprint: t(req.query.fingerprint, 80), limit: limitOf(req.query.limit) }) });
   });
   api.get('/settings/ssh-access/changes', ...ownerRead, async (req, res) => {
-    const items = await listAuditByActionPrefix(['ssh-access.', 'bm-usage.ssh-key.', 'bm-usage.account.'], { limit: Number(req.query.limit) || 200 });
+    const items = await listAuditByActionPrefix(['ssh-access.', 'key-vault.', 'bm-usage.ssh-key.', 'bm-usage.account.'], { limit: limitOf(req.query.limit) });
     send(res, { ok: true, items, events: ST.listEvents({ limit: 100 }) });
   });
 }

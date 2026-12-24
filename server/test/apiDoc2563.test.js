@@ -82,7 +82,7 @@ test('문서의 모든 행이 실제 라우트 선언이다 — 비-라우트 0�
     const f = r.src.slice(0, i); const ln = Number(r.src.slice(i + 1));
     const text = (read(path.join(ROOT, f)).split('\n')[ln - 1]) || '';
     if (/\breq\.(get|post|put|patch|delete)\(/.test(text)) { bad.push(`${r.src} → 헤더 읽기: ${text.trim().slice(0, 70)}`); continue; }
-    if (!/\.(get|post|put|patch|delete)\(\s*'/.test(text)) bad.push(`${r.src} → 라우트 선언이 아님: ${text.trim().slice(0, 70)}`);
+    if (!/\.(get|post|put|patch|delete)\(\s*(?:'|`|[A-Za-z_$][\w$]*\s*,)/.test(text)) bad.push(`${r.src} → 라우트 선언이 아님: ${text.trim().slice(0, 70)}`);
   }
   assert.deepEqual(bad, [], `라우트가 아닌 행이 문서에 있습니다:\n  ${bad.join('\n  ')}`);
 
@@ -102,6 +102,13 @@ test('문서의 모든 행이 실제 라우트 선언이다 — 비-라우트 0�
   for (const r of ROWS) {
     assert.ok(r.sub === '' || r.sub.startsWith('/'), `경로 형태가 아님: ${r.method} ${r.sub} (${r.src})`);
   }
+});
+
+test('경로를 상수 · 템플릿 · 반복문으로 적은 라우트도 문서에 있고, 가드 묶음 함수는 풀려서 나온다(예전에는 조용히 빠졌다 — Bareos 설치 · CVP 일괄 등록)', () => {
+  const at = (m, sub) => ROWS.find((r) => r.method === m && r.sub === sub);
+  for (const [m, sub] of [['GET', '/tools/bareos-backup/settings/install'], ['POST', '/tools/bareos-backup/settings/install/start'], ['POST', '/tools/cvp/bulk/servers/import'], ['GET', '/tools/bm-usage/perf/:key/baseline'], ['GET', '/tools/bm-usage/perf/:key/compare']]) assert.ok(at(m, sub), `${m} ${sub} 가 문서에 없습니다`);
+  const w = at('POST', '/settings/key-vault/accounts'); assert.ok(w); assert.match(w.guard, /역할 `admin`.*`requireSettingsOwner`.*`reauth`/); assert.doesNotMatch(API_MD, /`ownerWrite`/);
+  assert.doesNotMatch(API_MD, /\| `[^`]*\$\{/, '풀지 못한 템플릿이 경로로 실리지 않는다');
 });
 
 test('엔드포인트 수가 독립 계수와 일치한다', () => {

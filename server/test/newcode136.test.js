@@ -53,7 +53,7 @@ test('② 채널 바인딩을 정할 수 없는 인증서(Ed25519) — 코드 tl
   const KS = await import('../src/bmusage/onboard/keyStore.js');
   const BM = await import('../src/bmstor/registry.js');
   const ST = await import('../src/sshaccess/state.js');
-  const RS = await import('../src/sshaccess/readServer.js');
+  const RS = await import('../src/sshaccess/readServer.js'); const { WINRM_CBT_REASON } = await import('../src/winrm/client.js');
   const SVC = await import('../src/sshaccess/service.js');
   const P = await import('../src/serverinfo/profiles.js');
   const { store } = await import('../src/store.js');
@@ -92,13 +92,13 @@ test('② 채널 바인딩을 정할 수 없는 인증서(Ed25519) — 코드 tl
   // 지정 저장 전 확인(loginOnce) — 저장하지 않고, 사유는 인증서 교체(승인 안내가 아니다)
   const sa = await SVC.setAssignment({ corp: 'vcW', level: 'windows', accountId: a.account.id, via: 'winrm', port, verifyServerId: s.id, by: 't' });
   assert.equal(sa.ok, false); assert.equal(sa.code, 'verify-failed');
-  assert.ok(sa.reason.includes(RS.WINRM_CBT_REASON), sa.reason);
+  assert.ok(sa.reason.includes(WINRM_CBT_REASON), sa.reason);
   assert.equal(st.authenticate, 0, '비밀번호에서 만든 값은 보내지 않았다');
   // 서버 정보 읽기(readServer) — 같은 사유
   assert.equal(ST.setAssign('vcW', 'windows', { account: a.account.id, auth: '', via: 'winrm', port }, { by: 't' }).ok, true);
   const r = await RS.readServer(s.id, { feature: 'server-info', plan: P.SERVER_INFO_PLAN });
   assert.equal(r.code, 'tls'); assert.equal(r.via, 'winrm');
-  assert.equal(r.reason, RS.WINRM_CBT_REASON);
+  assert.equal(r.reason, WINRM_CBT_REASON);
   assert.ok(!/승인하세요/.test(r.reason));
   assert.ok(st.negotiate >= 2); assert.equal(st.authenticate, 0);
 });

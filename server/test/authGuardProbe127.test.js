@@ -499,12 +499,15 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   // 14회차(반증 R14-M1 ② · M3 — 사용자 결정 '두 길도 장부에'): gpu/poller.js 1 → 2 — SSH 로 통하면 SSH 폴백 전용 기록(ssh|)을 지운다 ·
   //   routes/admin/gpuGuest.js 2 → 3 — 게스트 테스트가 그 VM 의 설정 계정으로 받아들여지면 vm| · SSH 로 통하면 ssh| 를 지운다 ·
   //   guest/accountService.js 0 → 2 — 게스트 계정 추가가 설정 계정으로 받아들여지면(스크립트가 돎 · 로그온 수락 뒤 오류) vm| 를 지운다(모두 성공 신호).
+  // 키볼트 단계 2: keyvault/adapters/vm.js 1 — VM 의 저장 전 확인 · 접속 시험이 설정 계정으로 받아들여지면 그 VM 의 기록을 지운다(성공 신호).
+  // 키볼트 단계 3: idrac/poller.js 2 → 3 — OME 수집 성공도 지운다(앞의 폴러는 OME 로 통해도 정지 기록이 남아 화면이 ‘멈춤’ 이라고 했다 — 성공 신호).
 
+  // 키볼트 단계 2 × 이 서버만의 비밀번호: bmstor/poller.js 2 → 3 — 같은 자격으로 멈춘 다른 자리(전용 · 물려받은 쪽 × SSH · WinRM)를 푸는 것은 성공 신호, 사람이 누른 수집이 통해 자격이 **다른** 접속 방식의 정지를 푸는 것은 정리(verified: false).
   const TABLE = {
     'agent/bareosConfigPull.js': [1, 1], 'agent/veeamConfigPull.js': [2, 2], 'bareos/autoSetup.js': [2, 1], 'bareos/edgeSetup.js': [1, 1], 'bareos/service.js': [2, 0],
-    'bmstor/poller.js': [2, 0], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [3, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0], 'focusmon/bench/runner.js': [1, 0],
-    'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [2, 0], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [2, 0],
-    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/registry.js': [1, 0], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [2, 0], 'ossec/runner.js': [2, 0],
+    'bmstor/poller.js': [3, 1], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [3, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0], 'focusmon/bench/runner.js': [1, 0],
+    'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [2, 0], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [3, 0],
+    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'keyvault/adapters/vm.js': [1, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/registry.js': [1, 0], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [2, 0], 'ossec/runner.js': [2, 0],
     'pdu/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [3, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
     'sanswitch/flowJobs.js': [1, 0], 'search/deepSearch.js': [2, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [5, 0], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
     'storage/nodeLoadPoller.js': [1, 0], 'storage/poller.js': [1, 0], 'store.js': [1, 0], 'vcenter/registry.js': [1, 0], 'veeam/em/poller.js': [1, 0], 'veeam/poller.js': [1, 0],

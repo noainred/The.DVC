@@ -19,11 +19,23 @@ const FILE = () => path.join(config.configDir, 'ssh-key-usage.json');   // = USA
 export const RETAIN_MS = 90 * 24 * 3600_000;
 export const MAX_ROWS = 20_000;
 export const MAX_RECENT = 500;
+/** 서버 전용 비밀번호의 사건은 몫을 따로 둔다 — 같은 칸을 쓰면 비밀번호 서버 수백 대의 첫 접속 · 붙지 않는 서버의 거듭된 실패가 키 · 공통 계정의 사건(‘평소와 다른 서버’)을 밀어냈다(재현). */
+export const MAX_RECENT_OWN = 300;
 const FLUSH_MS = 30_000;
 // v3.24(서버 접속): 공통 계정 비밀번호 접속도 같은 기록에 쌓는다 — 지문 칸에 `ACCT:<계정 id>`(비밀 아님 · 화면이 ‘공통 계정’ 으로 보인다).
-const FP_RE = /^(?:SHA256:[A-Za-z0-9+/]{43}|ACCT:a_[0-9a-f]{12})$/;
+//   키볼트 단계 2: 구분 전체 계정(`ACCT:kv_…`)과 서버 전용 비밀번호(`OWN:<서버 id>` · 공통 계정의 이름에 이 서버만의 비밀번호는 `OWN:<서버 id>~split`)도 — ‘마지막 사용’ · ‘오래 안 쓰인 계정’ 이 값의 종류를 가리지 않게.
+const FP_RE = /^(?:SHA256:[A-Za-z0-9+/]{43}|ACCT:(?:a|kv)_[0-9a-f]{12}|OWN:[A-Za-z0-9_.:-]{1,64}(?:~split)?)$/;
 /** 공통 계정 사용 기록의 지문 칸(sshaccess/outcome.js · 화면이 같은 글자). */
 export const accountUseFingerprint = (accountId) => `ACCT:${String(accountId || '')}`;
+/** 서버 전용 비밀번호의 지문 칸. split — 공통 계정의 이름에 이 서버만의 비밀번호(등록부 splits): 전용 계정을 일부 기능에만 쓰는 서버는 둘 다 가질 수 있어 가른다. */
+export const ownUseFingerprint = (serverId, { split = false } = {}) => `OWN:${String(serverId || '')}${split ? '~split' : ''}`;
+const isOwnUse = (fp) => fp.startsWith('OWN:');
+/** 최근 사건을 몫대로 자른다(새것부터 세고 순서는 그대로). */
+function trimRecent(list) {
+  let a = 0; let b = 0; const out = [];
+  for (let i = list.length - 1; i >= 0; i -= 1) { const own = isOwnUse(list[i].fingerprint); if (own ? b >= MAX_RECENT_OWN : a >= MAX_RECENT) continue; if (own) b += 1; else a += 1; out.push(list[i]); }
+  return out.reverse();
+}
 
 const t = (v, max = 128) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
@@ -61,9 +73,10 @@ function load() {
         fingerprint: fp, keyName: t(r.keyName, 64), server, corp: t(r.corp), feature,
         firstAt: num(r.firstAt), lastAt: num(r.lastAt), count: num(r.count), okCount: num(r.okCount), failCount: num(r.failCount),
         lastOk: r.lastOk === true, lastCode: t(r.lastCode, 40),
+        lastOkAt: num(r.lastOkAt) || (r.lastOk === true ? num(r.lastAt) : 0),   // 앞 판의 기록에는 없다 — 마지막이 실패면 언제 성공했는지 모른다(0 = 모름)
       });
     }
-    recent = (Array.isArray(j?.recent) ? j.recent : []).filter((e) => e && typeof e === 'object').slice(-MAX_RECENT).map(normEvent).filter(Boolean);
+    recent = (Array.isArray(j?.recent) ? j.recent : []).filter((e) => e && typeof e === 'object').slice(-(MAX_RECENT + MAX_RECENT_OWN)).map(normEvent).filter(Boolean);
     rebuildIndex();
   } catch (e) {
     rows = new Map(); recent = []; byFp = new Map(); loadFailed = true;
@@ -84,9 +97,9 @@ function rereadAndMerge() {
     if (!d) { rows.set(k, m); continue; }
     rows.set(k, { ...d, keyName: m.keyName || d.keyName, firstAt: Math.min(d.firstAt || m.firstAt, m.firstAt || d.firstAt), lastAt: Math.max(d.lastAt, m.lastAt),
       count: d.count + m.count, okCount: d.okCount + m.okCount, failCount: d.failCount + m.failCount,
-      lastOk: m.lastAt >= d.lastAt ? m.lastOk : d.lastOk, lastCode: m.lastAt >= d.lastAt ? m.lastCode : d.lastCode });
+      lastOk: m.lastAt >= d.lastAt ? m.lastOk : d.lastOk, lastCode: m.lastAt >= d.lastAt ? m.lastCode : d.lastCode, lastOkAt: Math.max(d.lastOkAt || 0, m.lastOkAt || 0) });
   }
-  recent = [...recent, ...memRecent].sort((a, b) => a.at - b.at).slice(-MAX_RECENT);
+  recent = trimRecent([...recent, ...memRecent].sort((a, b) => a.at - b.at));
   rebuildIndex();
   return true;
 }
@@ -117,7 +130,7 @@ export function flushKeyUsage({ now = Date.now() } = {}) {
     const drop = [...rows.entries()].sort((a, b) => a[1].lastAt - b[1].lastAt).slice(0, rows.size - MAX_ROWS);
     for (const [k] of drop) rows.delete(k);
   }
-  recent = recent.filter((e) => e.at >= cut).slice(-MAX_RECENT);
+  recent = trimRecent(recent.filter((e) => e.at >= cut));
   rebuildIndex();
   try {
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
@@ -148,16 +161,16 @@ export function noteKeyUse(u = {}, { now = Date.now() } = {}) {
     const ix = byFp.get(fp);
     unusual = !ix || !ix.servers.has(srvKey(server, corp)) ? 'new-server' : (!ix.features.has(feature) ? 'new-feature' : '');
   }
-  const row = prev || { fingerprint: fp, keyName: '', server, corp, feature, firstAt: now, lastAt: 0, count: 0, okCount: 0, failCount: 0, lastOk: false, lastCode: '' };
+  const row = prev || { fingerprint: fp, keyName: '', server, corp, feature, firstAt: now, lastAt: 0, count: 0, okCount: 0, failCount: 0, lastOk: false, lastCode: '', lastOkAt: 0 };
   const changed = !prev || prev.lastOk !== ok || (!ok && prev.lastCode !== code);
   Object.assign(row, { keyName: t(u.keyName, 64) || row.keyName, corp: t(u.corp) || row.corp, lastAt: now, count: row.count + 1,
-    okCount: row.okCount + (ok ? 1 : 0), failCount: row.failCount + (ok ? 0 : 1), lastOk: ok, lastCode: code });
+    okCount: row.okCount + (ok ? 1 : 0), failCount: row.failCount + (ok ? 0 : 1), lastOk: ok, lastCode: code, ...(ok ? { lastOkAt: now } : {}) });
   rows.set(k, row);
   if (!prev) indexRow(row);
   // 사건은 처음 · 결과가 바뀜 · 실패 · 사람이 누른 것만(주기 성공을 매번 쌓지 않는다 — 기록이 넘치면 볼 수 없다).
   if (changed || !ok || u.trigger === 'manual' || u.by) {
     recent.push({ at: now, fingerprint: fp, keyName: row.keyName, server, corp: row.corp, feature, trigger: t(u.trigger, 16) || 'auto', by: t(u.by, 64), ok, code, unusual });
-    if (recent.length > MAX_RECENT * 2) recent = recent.slice(-MAX_RECENT);
+    if (recent.length > (MAX_RECENT + MAX_RECENT_OWN) * 2) recent = trimRecent(recent);
   }
   schedule();
   return { recorded: true, ...(unusual ? { unusual } : {}) };
@@ -172,12 +185,18 @@ export function lastUseByFingerprint() {
 }
 export function keyUsageLoadFailed() { load(); return loadFailed; }
 
-/** 화면용 — 묶음(최근 사용 순) · 최근 사건(최신 먼저). 비밀 없음. */
-export function keyUsageView({ fingerprint = '', limit = 200 } = {}) {
+/** 사용 기록의 줄 전부(사본 — 키볼트의 셈 전용. 비밀 없음). */
+export function usageRows() { load(); return [...rows.values()].map((r) => ({ ...r })); }
+/** 이 기록이 시작된 때(가장 오래된 줄) — ‘90일 동안 안 쓰임’ 을 말할 수 있는가의 근거. 기록이 없으면 0. */
+export function usageSince() { load(); let m = 0; for (const r of rows.values()) if (r.firstAt && (!m || r.firstAt < m)) m = r.firstAt; return m; }
+
+/** 화면용 — 묶음(최근 사용 순) · 최근 사건(최신 먼저). 비밀 없음. own — 서버 전용 비밀번호도(키볼트 화면. 키 화면은 키 · 공통 계정만). */
+export function keyUsageView({ fingerprint = '', limit = 200, own = false } = {}) {
   load();
   const fp = t(fingerprint, 80);
-  const list = [...rows.values()].filter((r) => !fp || r.fingerprint === fp).sort((a, b) => b.lastAt - a.lastAt);
-  const ev = recent.filter((e) => !fp || e.fingerprint === fp).slice(-Math.max(1, Math.min(MAX_RECENT, limit))).reverse();
+  const shown = (x) => (fp ? x.fingerprint === fp : own || !isOwnUse(x.fingerprint));
+  const list = [...rows.values()].filter(shown).sort((a, b) => b.lastAt - a.lastAt);
+  const ev = recent.filter(shown).slice(-Math.max(1, Math.min(MAX_RECENT, limit))).reverse();
   return { rows: list.slice(0, Math.max(1, Math.min(2000, limit * 5))), totalRows: list.length, recent: ev, retainDays: RETAIN_MS / 86_400_000, loadFailed };
 }
 

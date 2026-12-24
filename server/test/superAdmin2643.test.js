@@ -53,6 +53,10 @@ const NOT_CSV = {
   '/ipam/scan/import': '스캔 대역 /24 가져오기 제안(iDRAC 서비스·VM 주소 → JSON 목록, v2.691) — 파일 입출력이 아니다',
   '/tools/offline-export': '오프라인 포함 전체 내보내기 **화면 목록**(vCenter · 보관 세대 · 상태 JSON) — 압축 파일은 /zip 경로가 data.csv 로 게이트된다(v3.86)',
   '/tools/offline-export/settings': '인벤토리 보관 설정 저장(설정 소유자 · 전체 범위) — 파일 입출력이 아니다(v3.86)',
+  '/settings/key-vault/import': '키볼트 가져오기의 상태 조회(대기 · 이력 JSON) — 파일을 받는 template · preview · apply 는 data.csv 게이트가 있다',
+  '/settings/key-vault/import/test': '가져온 계정의 접속 시험 시작 — 파일 입출력이 아니다',
+  '/settings/key-vault/import/test/stop': '접속 시험 멈춤 — 파일 입출력이 아니다',
+  '/settings/key-vault/import/holds/:id': '대기 중인 계정 지우기(본인 OTP) — 파일 입출력이 아니다',
   '/tools/offline-export/gen': '보관 세대 삭제(설정 소유자 · 전체 범위) — 파일 입출력이 아니다(v3.86)',
 };
 

@@ -1,0 +1,128 @@
+/* 키볼트 ‘계정 — 법인 × 구분’ 탭(시안 2판 ② Vault.dc.html · kv.css 의 .cellbtn .bar .corp .kind .t 를 포탈 토큰으로). 이 탭만 쓴다 — 접두 kv-a-.
+   그리드 · 플렉스 자식 min-width:0 · 표는 자기 안에서만 가로 스크롤 · 글자 대문자 변환 금지 */
+.kv-a { display: grid; gap: 18px; min-width: 0; }
+.kv-a > * { min-width: 0; }
+.kv-a h4 { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.kv-a-sec { display: grid; gap: 8px; min-width: 0; }
+.kv-a-sec > * { min-width: 0; }
+/* 붙박이 동작 줄이 든 칸 — 그리드의 자식은 자기 줄 안에서만 붙박이가 되므로 세로 플렉스로 */
+.kv-a-sec.col { display: flex; flex-direction: column; }
+.kv-a-sec.col > * { flex: none; }
+.kv-a-h { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; min-width: 0; }
+.kv-a-dim { color: var(--text-dim); font-weight: 400; }
+.kv-a-mono { font-family: var(--mono); font-size: 12px; }
+.kv-a-line { display: block; font-size: 12px; font-weight: 400; color: var(--text-dim); overflow-wrap: anywhere; }
+.kv-a-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.kv-a-chips .ssa-chip { margin-right: 0; }
+.kv-a-edge { color: color-mix(in srgb, var(--accent) 55%, var(--text)); background: color-mix(in srgb, var(--accent) 16%, var(--panel-deep)); border-color: color-mix(in srgb, var(--accent) 45%, var(--panel-deep)); margin-right: 0; }
+
+/* 표 — 전역 thead th · tbody td(nowrap)를 이 탭의 표에서만 시안 값으로 덮는다 */
+.kv-a-tw { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
+table.kv-a-t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+table.kv-a-t thead th { position: static; padding: 8px 10px; background: var(--panel-deep); color: var(--text-dim); font-size: 12.5px; letter-spacing: 0; }
+table.kv-a-t tbody td, table.kv-a-t tbody th { padding: 9px 10px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: break-word; word-break: keep-all; }
+table.kv-a-t tbody th { font-weight: 600; }
+table.kv-a-t tbody tr:last-child td, table.kv-a-t tbody tr:last-child th { border-bottom: 0; }
+table.kv-a-t tbody td.kv-a-mono { font-size: 12px; }
+table.kv-a-t tbody tr.kv-a-picked { background: var(--hover); }
+table.kv-a-t input[type='checkbox'] { margin: 2px 0 0; }
+/* 좁으면 제목을 두 줄로 접는다(접기는 칸의 whiteSpace) */
+table.kv-a-t thead th { word-break: keep-all; vertical-align: bottom; }
+/* ‘N대는 자기 비밀번호 · 승인 대기 N대’ 가 글자마다 꺾이지 않게 */
+table.kv-a-accts tbody td:nth-child(5) { min-width: 86px; }
+table.kv-a-accts tbody td:nth-child(5) .kv-a-line { overflow-wrap: normal; }
+table.kv-a-targets tbody td:nth-child(6) { min-width: 118px; }
+table.kv-a-targets tbody td:nth-child(8) { min-width: 76px; }
+table.kv-a-targets tbody td:nth-child(9) { min-width: 66px; }
+/* 이름 · 계정 — 점 · 붙임표 뒤에서 줄을 바꾸고(kvParts Name 의 wbr) 낱말 가운데는 칸보다 길 때만 끊는다. 주소는 한 줄로 */
+table.kv-a-t tbody th.kv-a-name { min-width: 132px; max-width: 280px; }
+table.kv-a-t tbody th.kv-a-name .kv-a-mono { white-space: nowrap; overflow-wrap: normal; }
+table.kv-a-t tbody td.kv-a-mono { min-width: 80px; max-width: 220px; }
+/* 동작 열은 오른쪽에 고정한다 — 설정 화면은 시안(1,376px)보다 좁아(1440 에서 약 880px) 표가 옆으로 밀리는데, 그때도 ‘열기 · 승인’ 이 보이게.
+   고정 칸은 불투명 배경이어야 뒤 칸이 비치지 않는다(마우스 올림 · 고른 줄의 옅은 색은 그 위에 겹친다). */
+table.kv-a-t .kv-a-pin { position: sticky; right: 0; z-index: 1; width: 66px; white-space: nowrap; box-shadow: -1px 0 0 var(--border-soft); }
+table.kv-a-t tbody .kv-a-pin { background: var(--panel); }
+table.kv-a-t tbody tr:hover .kv-a-pin, table.kv-a-t tbody tr.kv-a-picked .kv-a-pin { background: linear-gradient(var(--hover), var(--hover)), var(--panel); }
+table.kv-a-t tbody tr:hover { background: var(--hover); }
+
+/* 현황 칸 — 법인 이름은 왼쪽에 고정(구분이 많아 옆으로 밀어도 어느 법인인지 보이게) */
+table.kv-a-census thead th { padding: 8px 8px 8px 12px; }
+table.kv-a-census tbody td { padding: 9px 6px; }
+table.kv-a-census tbody th { min-width: 76px; }
+table.kv-a-census tr > th:first-child { position: sticky; left: 0; z-index: 1; }
+table.kv-a-census tbody tr > th:first-child { background: var(--panel); }
+table.kv-a-census tbody tr:hover { background: transparent; }
+table.kv-a-census tbody td > .kv-a-dim { display: inline-block; padding: 4px 6px; }
+.kv-a-cell { display: block; width: 100%; min-height: 40px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.kv-a-cell > span:not(.kv-a-bar) { display: block; font-size: 11.5px; }
+.kv-a-cell b { font-size: 13px; color: var(--text); }
+.kv-a-cell:hover { background: var(--hover); }
+.kv-a-cell.on { border-color: var(--accent); background: var(--hover); }
+.kv-a-cell:focus-visible, .kv-a-corp:focus-visible, .kv-a-kind:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+.kv-a-bar { display: block; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--border-soft); overflow: hidden; }
+.kv-a-bar i { display: block; height: 100%; background: var(--text-faint); }
+.kv-a-bar i.ok { background: var(--green); }
+.kv-a-bar i.warn { background: var(--amber); }
+.kv-a-bar i.bad { background: var(--red); }
+
+/* 법인 목록 + 오른쪽 */
+.kv-a-split { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; min-width: 0; scroll-margin-top: calc(var(--topbar-h, 56px) + 10px); }
+.kv-a-corps { flex: 1 1 200px; max-width: 220px; padding: 10px; gap: 4px; }
+.kv-a-main { flex: 999 1 560px; display: grid; gap: 14px; min-width: 0; }
+.kv-a-main > * { min-width: 0; }
+.kv-a-corp { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.kv-a-corp > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.kv-a-corp > span:last-child { flex: none; margin-right: 0; }
+.kv-a-corp:hover { background: var(--hover); }
+.kv-a-corp.on { border-color: var(--accent); background: var(--hover); font-weight: 600; }
+.kv-a-foot { margin: 6px 4px 2px; font-size: 11.5px; line-height: 1.5; color: var(--text-dim); }
+.kv-a-kind { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.kv-a-kind:hover { border-color: var(--accent); }
+.kv-a-kind.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.kv-a-kind.on .kv-a-dim { color: #fff; opacity: .85; }
+.kv-a-kind.add { border-style: dashed; }
+
+/* 거르기 · 고른 대상 */
+.kv-a-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; min-width: 0; }
+.kv-a-filters h4 { flex: 2 1 130px; min-width: 0; }
+.kv-a-fld { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--text-dim); }
+.kv-a-fld .input, .kv-a-fld .select { width: 100%; min-width: 0; }
+.kv-a-fld.st { flex: 1 1 110px; max-width: 150px; }
+.kv-a-fld.src { flex: 1 1 150px; max-width: 220px; }
+.kv-a-fld.q { flex: 3 1 170px; }
+.kv-a-corps .kv-a-fld { margin: 2px 0 6px; }
+.kv-a-members { display: grid; gap: 6px; min-width: 0; scroll-margin: calc(var(--topbar-h, 56px) + 10px) 0 calc(var(--statusbar-h, 34px) + 10px); }
+.kv-a-members > * { min-width: 0; }
+/* 고른 것이 있으면 화면 아래(상태바 위)에 붙인다 — 표가 수백 줄이어도 고른 채로 누를 수 있게 */
+.kv-a-members.on { position: sticky; bottom: calc(var(--statusbar-h, 34px) + 8px); z-index: 5; max-height: min(70vh, 620px); overflow-y: auto; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel-2); box-shadow: var(--shadow); }
+/* 폼이 길어 안에서 밀릴 때도 실패는 보이게 */
+.kv-a-members.on [role='alert'] { position: sticky; bottom: -10px; margin: 0; padding: 6px 0; background: var(--panel-2); }
+.kv-a-members.on .kv-note.w [role='alert'] { background: color-mix(in srgb, var(--amber) 9%, var(--bg)); }
+.kv-a-retry { display: block; margin-top: 4px; }
+.kv-a-retrybox { min-width: 0; scroll-margin: calc(var(--topbar-h, 56px) + 10px) 0 calc(var(--statusbar-h, 34px) + 10px); }
+.kv-a-retrybox .ssa-acts { align-items: flex-end; }
+.kv-a-retrybox .kv-a-fld { flex: 0 1 260px; }
+.kv-a-sibs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; min-width: 0; }
+.kv-a-slot, .kv-a-slot .kv-card { min-width: 0; scroll-margin-top: calc(var(--topbar-h, 56px) + 10px); }
+/* 폼과 대상 하나를 함께 열면 시안대로 — 왼쪽에 폼, 오른쪽에 인증 방식과 대상 카드가 차례로. 두 줄이 들어갈 폭일 때만(kv.css .kv-cols 와 같은 폭) */
+.kv-a-openbox { container-type: inline-size; min-width: 0; }
+.kv-a-open { display: grid; gap: 18px; min-width: 0; }
+@container (min-width: 852px) {
+  .kv-a-open.both { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 12px; align-items: start; }
+  .kv-a-open.both > .form, .kv-a-open.both > .form > .kv-formwrap { display: contents; }
+  .kv-a-open.both .kv-formwrap > :first-child { grid-column: 1; grid-row: 1 / span 2; }
+  .kv-a-open.both .kv-formwrap > :nth-child(2) { grid-column: 2; grid-row: 1; }
+  .kv-a-open.both > .target { grid-column: 2; grid-row: 2; }
+}
+.kv-a-sec { scroll-margin-top: calc(var(--topbar-h, 56px) + 10px); }
+
+/* 좁은 화면 — 법인 목록이 위로, 고르기 칸은 한 줄씩 */
+@media (max-width: 720px) {
+  .kv-a-corps { max-width: none; }
+  .kv-a-main { flex-basis: 100%; }
+  .kv-a-filters h4 { flex-basis: 100%; }
+  .kv-a-fld.st, .kv-a-fld.src { max-width: none; }
+  .kv-a-members.on { max-height: calc(100vh - var(--topbar-h, 56px) - var(--statusbar-h, 34px) - 24px); }
+  /* 붙박이일 때는 화면을 덜 가리게 — 긴 설명은 고르지 않았을 때 보인다 */
+  .kv-a-members.on .kv-bar > p.ssa-note:last-child { display: none; }
+}

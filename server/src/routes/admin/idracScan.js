@@ -17,7 +17,7 @@ import { listScanRanges, saveScanRanges, removeScanRanges, getScanRangeRaw, scan
 import { scanRangesToCsv, sampleCsv as scanRangesSampleCsv, parseScanRangesCsv, analyzeScanRangesImport } from '../../idrac/scanRangesCsv.js';
 import { listDatacenters } from '../../datacenter/store.js';
 import { startIdracScanNow, idracScanStatus, stopIdracScanNow, setIdracScanIntervalMs, tryAcquireScan, releaseScan } from '../../idrac/scanPoller.js';
-import { makeScanAuthPolicy } from '../../idrac/scanAuth.js';
+import { makeScanAuthPolicy, holdScanStart, heldScanStart } from '../../idrac/scanAuth.js';
 import { listIdracScanLog, idracScanLogDatacenters } from '../../idrac/scanLog.js';
 import { getInventory as getIdracInventory } from '../../idrac/invCache.js';
 import { getSensorSeries, remoteSensorView } from '../../idrac/sensorStore.js';
@@ -330,6 +330,7 @@ adminRouter.post('/idrac/scan', adminOnly, fleetOnly, textFields('agent'), async
   try {
     const authPolicy = makeScanAuthPolicy({ rangeId: 'adhoc', username, password, periodic: false, record: false });
     const result = await scanForIdracs({ ips, username, password, authPolicy });
+    holdScanStart(result.found, authPolicy.start);   // 결과를 본 뒤 등록한다(아래 register-scanned) — 그 사이 바뀐 장비를 알아보게
     res.json({ ok: true, delegated: false, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, reason: err.message });
@@ -369,7 +370,10 @@ adminRouter.post('/idrac/register-scanned', adminOnly, fleetOnly, textFields('ag
     if (!reqId) return res.status(429).json({ ok: false, reason: '등록할 iDRAC가 없거나 대기 잡이 너무 많습니다.' });
     return res.json({ ok: true, delegated: true, agent: ag, reqId });
   }
-  const result = registerScanned(found, username, password, normIdracMode(mode), vcenterId || '');
+  const start = heldScanStart(found);
+  const result = registerScanned(found, username, password, normIdracMode(mode), vcenterId || '', '', { scanStart: start });
+  if (result.ok) start.done();
+  if (result.overwrote) import('../../pwrotate/idracLink.js').then((m) => m.noteScanOverwrites(result.overwrote, [{ username, password }], { since: start.at })).catch((e) => console.warn(`[idrac-scan] 원장 표시 실패 — ${String(e?.code || e?.message || e).slice(0, 120)}`));   // 일괄 변경이 바꾼 장비를 덮었으면 그 값은 더 이상 맞지 않는다
   if (result.ok) pollNow().catch(() => {});
   res.status(result.ok ? 200 : (result.status || 400)).json(result);   // 93회차 F2
 });

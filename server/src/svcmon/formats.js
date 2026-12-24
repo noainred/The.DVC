@@ -9,6 +9,7 @@
 
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import zlib from 'node:zlib';
+import { Readable } from 'node:stream';
 import { CSV_COLUMNS } from './testSchema.js';
 import { csvLine } from '../util/csv.js';
 import { targetRows, targetsToCsv, parseTargetsCsv } from './csvio.js';
@@ -357,6 +358,29 @@ export function assertXlsxMergesOk(buf, { dataValidations = 'check' } = {}) {
 
 /** 엑셀 시트의 마지막 행 번호 — 이보다 큰 행 번호는 엑셀이 쓰지 않는다(손상 · 조작). */
 export const XLSX_SHEET_MAX_ROW = 1_048_576;
+const EMPTY_SHEET = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>';
+const META_MAX = 4 * 1024 * 1024;
+/** exceljs 가 읽는 시트의 항목 이름(그의 xlsx.js 와 같은 꼴) — 차트 시트 · 대화 시트는 여기 없다. 관계의 Type 은 보지 않는다: exceljs 도 경로만 본다. */
+const SHEET_ENTRY = /^xl\/worksheets\/sheet\d{1,9}\.xml$/;
+/**
+ * 숨기지 않은 첫 시트의 항목 이름 — exceljs 자신의 해석기로 통합 문서 목록과 관계를 읽어, 그가 나중에 찾을 이름과 같은 꼴로 만든다. 알 수 없으면 빈 글자(부르는 쪽이 모든 시트를 읽는다).
+ *   exceljs 가 읽지 않는 탭은 건너뛴다 — 첫 탭이 차트 시트면 그 이름만 남기고 표를 모두 비워 ‘머리글이 없다’ 고 했다(재현).
+ */
+async function firstSheetEntry(reader, parseWorkbook, buffer) {
+  try {
+    const z = zipCentral(buffer); if (!z.ok) return ''; const nameOf = (x) => buffer.toString('latin1', x.nameAt, x.nameAt + x.nameLen).replace(/^\//, '');
+    const read = (name) => {
+      const e = z.entries.find((x) => nameOf(x) === name); if (!e) return null;
+      const at = e.lho + 30 + buffer.readUInt16LE(e.lho + 26) + buffer.readUInt16LE(e.lho + 28); const raw = buffer.subarray(at, at + e.csize);
+      return Readable.from([(e.method === 0 ? raw : zlib.inflateRawSync(raw, { maxOutputLength: META_MAX })).toString('utf8')]);
+    };
+    const book = read('xl/workbook.xml'); const links = read('xl/_rels/workbook.xml.rels'); if (!book || !links) return '';
+    const sheets = (await parseWorkbook.call(reader, book))?.sheets || []; const rels = (await reader.parseRels(links)) || [];
+    const names = new Set(z.entries.map(nameOf)); const target = new Map(rels.map((r) => [r.Id, String(r.Target || '')]));
+    for (const x of sheets) { if ((x.state || 'visible') !== 'visible') continue; const path = `xl/${(target.get(x.rId) || '').replace(/^(\s|\/xl\/){1,4}/, '')}`; if (SHEET_ENTRY.test(path) && names.has(path)) return path; }
+    return '';
+  } catch { return ''; }
+}
 /**
  * 값만 읽는 가져오기(svcmon 대상 · 수동 IP 매핑 · 7b 서버 등록)가 exceljs 로 통합 문서를 로드하는 **한 곳**. 사전 점검(assertXlsxSizeOk · assertXlsxMergesOk) 뒤에 부른다.
  * 159회차(재현 — 154 가 막은 병합 · 유효성 검사 밖에도 exceljs 4.4 가 범위 · 번호를 그대로 전개하는 경로가 셋 더 있었다. 각 6KB 급 파일 · 힙 256MB 자식 프로세스):
@@ -364,9 +388,9 @@ export const XLSX_SHEET_MAX_ROW = 1_048_576;
  *     무시 옵션이 없어 파싱 결과에서 뺀다(가져오기는 이름 정의를 쓰지 않는다 · 인쇄 영역도 여기서 나온다). exceljs 의 그 함수가 사라지면 **조용히 지나가지 않고 던진다**.
  *  ② 열 정의(`<col min="1" max="2000000000">`) — `Column.fromModel` 이 max 까지 Column 객체를 만든다(1.5초 안에 힙 고갈) → `ignoreNodes`(열 너비 · 숨김은 쓰지 않는다).
  *  ③ 행 번호(`<row r="4294967295">`) — 로드는 빠르지만 `eachRow` 가 길이 42억짜리 성긴 배열을 forEach 로 돈다(40초 넘게 이벤트 루프 정지 · r=1억이면 3.9초) → 돌기 전에 `rowCount` 로 거부.
- *  유효성 검사(154 Z3)도 여기서 읽지 않는다. 호출부가 각자 옵션을 주면 한쪽이 빠진다(154 의 '남은 호출부' — 메인이 따로 고쳤다) — 새 가져오기도 이 함수를 쓴다.
+ *  유효성 검사(154 Z3)도 여기서 읽지 않는다. `onlyFirst` — 숨기지 않은 첫 시트만 읽는다(나머지는 빈 시트로 남아 이름 · 수는 셀 수 있다). exceljs 는 쓰지 않는 시트까지 칸마다 객체로 만들어, 둘째 시트에 8,000행 목록이 든 파일이 포탈을 0.3~0.6초 멈췄다(실측). 호출부가 각자 옵션을 주면 한쪽이 빠진다(154 의 '남은 호출부' — 메인이 따로 고쳤다) — 새 가져오기도 이 함수를 쓴다.
  */
-export async function loadXlsxValues(buffer) {
+export async function loadXlsxValues(buffer, { onlyFirst = false } = {}) {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   const reader = wb.xlsx;
@@ -377,6 +401,10 @@ export async function loadXlsxValues(buffer) {
     if (model) model.definedNames = [];
     return model;
   };
+  const keep = onlyFirst ? await firstSheetEntry(reader, parseWorkbook, buffer) : ''; const parseSheet = reader._processWorksheetEntry;
+  if (keep && typeof parseSheet === 'function') {
+    reader._processWorksheetEntry = function onlyThatSheet(stream, model, no, options, path) { return parseSheet.call(this, path === keep ? stream : Readable.from([EMPTY_SHEET]), model, no, options, path); };
+  }
   await reader.load(buffer, { ignoreNodes: ['dataValidations', 'cols'] });
   for (const ws of wb.worksheets) {
     if (ws.rowCount > XLSX_SHEET_MAX_ROW) throw new Error(`행 번호가 엑셀 범위(${XLSX_SHEET_MAX_ROW.toLocaleString()}행)를 넘습니다 — 손상된 파일입니다.`);

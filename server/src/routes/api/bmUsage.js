@@ -30,6 +30,7 @@ import { TIER_LABEL } from '../../bmusage/license.js';
 import { publicTarget, publicSkipped, maskTargetAddress, maskBmIdentity, NO_PATH_REASON, pathCountsOf } from '../../bmusage/targets.js';
 import { maskActivityEvents, maskPollerStatus, scrubHosts, addressMatcher, isAdminReq, scrubberFor, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { nodePairIdOf } from '../../bmusage/maint/judge.js'; // 다음 점검 ①: 서버 = (법인, 키) 쌍 — 정비 창 판정과 같은 식별 함수(targetIdOf · 귀속 없음은 노드까지 — 4회차 D3 로 하나로)
+import { bmVaultOn } from '../../bmstor/registry.js';
 import { currentTargets, pollBmUsageOnce, bmUsageStatus, authStopsFor, sourceErrorsView, usageDetailFor } from '../../bmusage/poller.js';
 import { isDemoGuest } from '../../auth/demoGuest.js'; // v2.720(감사 R1-03)
 import { bmGate, bmGates, writableVc } from './bmWriteGate.js';
@@ -1106,6 +1107,7 @@ api.get('/tools/bm-usage', toolsPerm, async (req, res) => {
        *   범위 계정에는 보이는 대상만.
        */
       authStops: (isAdmin ? (x) => x : (l) => maskBmList(l, match))(applyScope(authStopsFor(tg.targets), allowed)),
+      keyvault: isAdmin && !allowed && bmVaultOn(),   // 정지 안내에 키볼트 링크를 단다(전체 범위 관리자)
       // v2.605 LEFT2605-05: 호스트를 못 읽은 vCenter 때문에 이번에 뺀 베어메탈 — 화면이 말해야 조용한 제외가 아니다.
       hostsUnread: scopeHostsUnread(tg.hostsUnread, allowed),
       // v2.607(감사 LEFT2607-02): 엣지가 일부만 보낸 베어메탈 목록(부분 전송·상한 제외·귀속 비움) — 범위 계정에는 null(엣지는 나눌 축이 없다).

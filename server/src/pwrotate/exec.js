@@ -95,14 +95,14 @@ export async function runBatch(batch, o = {}) {
   const mode = ['precheck', 'change', 'verify'].includes(batch?.mode) ? batch.mode : null;
   const targets = Array.isArray(batch?.targets) ? batch.targets.slice(0, BATCH_MAX) : [];
   if (!mode) return targets.map((t) => ({ key: t.key, state: 'failed', reason: 'internal' }));
-  const chs = o._channels || await localChannels(o.signal);
+  const chs = o._channels || await localChannels(o.signal); const { loginStart } = await import('../sshaccess/accountTrust.js');
   try {
     return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
       const ch = chs[t.channel];
       if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
       if (mode === 'verify') {
         const log = sendLog(t); let r;
-        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log }), '대상 시한'); }
+        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart }), '대상 시한'); }
         catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
         try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
         return r;
@@ -111,7 +111,7 @@ export async function runBatch(batch, o = {}) {
       try {
         return await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
+          return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
         }, '대상 시한');
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)

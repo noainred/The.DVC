@@ -10,6 +10,12 @@ import { backdropClose } from './backdropClose.js'; // 95회차: 누름 · 뗌 �
 import { STable } from './STable.jsx';
 import { passwordDroppedLines, ownerOtpRowsOf } from '../views/droppedSecretText.js';
 
+/** 서버가 검증 · 실행 응답에 실은 안내(notes — 글 목록). 화면은 그대로 보이기만 한다. */
+function CsvNotes({ list }) {
+  const notes = (Array.isArray(list) ? list : []).filter((t) => typeof t === 'string' && t);
+  return notes.length ? <div data-csv-notes="" style={{ marginTop: 8, color: 'var(--amber)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{notes.map((t) => <div key={t}>{t}</div>)}</div> : null;
+}
+
 // v2.643: 방어선 — 호출부가 버튼을 숨기지만, 열렸더라도 CSV 권한이 없으면 안내만 보인다.
 function CsvDeniedModal({ title, onClose }) {
   return (
@@ -29,8 +35,9 @@ function CsvDeniedModal({ title, onClose }) {
 /**
  * 내보내기 모달. exportPath 로 다운로드하고, secrets 체크 시 `?secrets=1`(또는 secretsQuery)을
  * 붙인다 — 서버가 설정 소유자 게이트 + 감사로그를 강제한다. noSecretsNote 를 주면 체크 칸 대신 그 안내만 보인다(키볼트 — 저장한 값을 다시 꺼내지 않는다).
+ * secretsNote 는 비밀 포함을 켰을 때만 보인다(파일에 들어가지 않는 비밀이 있을 때).
  */
-export function CsvExportModal({ title, description, exportPath, secretsQuery = 'secrets=1', secretsLabel, noSecretsNote = '', onClose }) {
+export function CsvExportModal({ title, description, exportPath, secretsQuery = 'secrets=1', secretsLabel, noSecretsNote = '', secretsNote = '', onClose }) {
   const [withSecrets, setWithSecrets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -51,6 +58,7 @@ export function CsvExportModal({ title, description, exportPath, secretsQuery = 
           <input type="checkbox" checked={withSecrets} onChange={(e) => setWithSecrets(e.target.checked)} />
           <span>{secretsLabel} — <b style={{ color: 'var(--amber)' }}>자격증명 평문 덤프</b>(설정 소유자만 가능 · 감사로그 기록 · 파일을 자격증명과 동급으로 보관)</span>
         </label>}
+        {!noSecretsNote && withSecrets && secretsNote && <p style={{ fontSize: 12.5, margin: '0 0 12px', color: 'var(--amber)', lineHeight: 1.6 }}>{secretsNote}</p>}
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5, marginBottom: 8 }}>⚠ {err}</div>}
         <div className="flex gap" style={{ justifyContent: 'flex-end' }}>
           <button className="tab" style={{ padding: '8px 16px' }} onClick={onClose}>닫기</button>
@@ -101,7 +109,8 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
     } catch (e) { setErr(e?.body?.reason || e.message); } finally { setBusy(false); setOtp(''); }
   };
   const verified = check && checkedText === text; // 검증 후 내용이 바뀌면 재검증 요구
-  const otpRows = ownerOtpRowsOf(check, allowOverwrite); const needOtp = otpRows > 0;
+  const otpRows = ownerOtpRowsOf(check, allowOverwrite); const needOtp = otpRows > 0 && check.ownOtp !== false;   // ownOtp: false — 코드가 필요 없는 계정(서버 판정 — 인증이 꺼진 설치 · OTP 를 등록하지 않은 소유자)
+  const otpEmpty = needOtp && !otp.trim();
   const actLabel = { add: '추가', overwrite: '덮어쓰기', error: '오류' };
   if (!canCsv()) return <CsvDeniedModal title={title} onClose={onClose} />; // 훅은 모두 위에(React #310)
   return (
@@ -144,6 +153,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
                 </tbody>
               </STable>
             </div>
+            {!result && <CsvNotes list={check.notes} />}
             {/* 덮어쓰기 확인 — 명시 체크 없이는 기존 항목을 건드리지 않는다(서버도 강제). */}
             {verified && check.summary.overwrite > 0 && !result && (
               <label className="flex gap" style={{ alignItems: 'center', fontSize: 12.5, marginTop: 8, cursor: 'pointer', color: 'var(--amber)' }}>
@@ -167,6 +177,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
               {result.skipped?.length ? <> · <span className="muted">건너뜀 {result.skipped.length}</span></> : ''}
               {result.failed?.length ? <> · <span style={{ color: 'var(--red)' }}>실패 {result.failed.length}</span></> : ''}
               {passwordDroppedLines(result).length ? <> · <span style={{ color: 'var(--amber)' }}>비밀번호 폐기 {passwordDroppedLines(result).length}</span></> : ''}</div>
+            <CsvNotes list={result.notes} />
             {/* v2.607 WEB2607-03: 저장은 됐지만 접속처가 바뀌어 저장 비밀번호를 폐기한 행 — 다시 입력하지 않으면 인증 실패 */}
             {passwordDroppedLines(result).length > 0 && (
               <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: 'var(--amber)' }}>
@@ -190,8 +201,8 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
             ? <button className="login-btn" style={{ padding: '8px 18px' }} onClick={onDone}>완료(목록 새로고침)</button>
             : <>
               <button className="tab" style={{ padding: '8px 16px' }} disabled={busy || !text.trim()} onClick={verify}>{busy ? '검사 중…' : '1) 검증(드라이런)'}</button>
-              <button className="login-btn" style={{ padding: '8px 18px' }} disabled={busy || !verified}
-                title={verified ? (check.summary.error ? '오류 행은 건너뛰고 정상 행만 처리됩니다' : '') : '먼저 검증을 통과하세요'}
+              <button className="login-btn" style={{ padding: '8px 18px' }} disabled={busy || !verified || otpEmpty}
+                title={verified && otpEmpty ? '본인 OTP 6자리를 넣으면 가져올 수 있습니다' : verified ? (check.summary.error ? '오류 행은 건너뛰고 정상 행만 처리됩니다' : '') : '먼저 검증을 통과하세요'}
                 onClick={run}>{busy ? '가져오는 중…' : '2) 가져오기 실행'}</button>
             </>}
         </div>

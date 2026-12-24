@@ -36,7 +36,7 @@ async function verifyInLedger(op, campaign, key, account, value) {
   await Lg.markSent(op.id, key, account);
   assert.equal((await Lg.commitVerified(op.id, campaign, key, account, {})).ok, true);
 }
-const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux', listAccountsRaw: () => [] }, refs: { effectiveAccountOf: () => null }, saveAccountChecked: async () => ({ ok: true }) };
+const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux', listAccountsRaw: () => [] }, refs: { accountSides: () => [] }, saveAccountChecked: async () => ({ ok: true }) };
 const NO_SCANS = { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) };
 const NO_GPU = { gpu: { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: {} }), saveGpuGuestSettings: () => {} }, agentGpu: { gpuGuestConfigLoadError: () => null, listAssignedGpuGuestAgents: () => [], getAssignedGpuGuest: () => null, setAssignedGpuGuest: () => {} } };
 const deps = { ...OS_BASE, guestScans: NO_SCANS, ...NO_GPU, store: { get: () => ({ vms: [] }) } };
@@ -186,7 +186,7 @@ test('공통 값 쓰기 직전 다시 읽기 — 판정하는 사이 계정 이�
   await R.closeOp(op.id, {});
   let reads = 0; const saved = [];
   const acc = { id: 'acc1', kind: 'os', username: 'root', password: 'Old#Common-1' };
-  const mk = (second) => ({ ...deps, bmstor: { registryLoadError: () => null, listBmServersRaw: () => [{ id: 's1', os: 'linux' }] }, refs: { effectiveAccountOf: () => ({ accountId: 'acc1', source: 'os' }) },
+  const mk = (second) => ({ ...deps, bmstor: { registryLoadError: () => null, listBmServersRaw: () => [{ id: 's1', os: 'linux' }] }, refs: { accountSides: () => [{ shared: false, unread: false, ef: { accountId: 'acc1', source: 'os' } }] },
     keyStore: { ...OS_BASE.keyStore, accountById: () => { reads += 1; return reads === 1 ? { ...acc } : second; } }, saveAccountChecked: async (a) => { saved.push(a.input.id); return { ok: true }; } });
   let r = await C.syncSharedForOp(op.id, { _deps: mk({ ...acc, username: 'admin' }) });
   assert.deepEqual(r.accounts, { updated: 0, stale: 1, failed: 0 }); assert.equal(saved.length, 0, '바뀐 계정에 새 값을 적지 않는다');

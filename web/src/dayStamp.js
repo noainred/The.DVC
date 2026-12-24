@@ -12,3 +12,15 @@ export function dayStamp(ts = Date.now()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+/**
+ * **날짜만 담은 값**(만료일 · 회전 예정일처럼 서버가 ‘YYYY-MM-DD’ 를 UTC 자정으로 저장한 것)을 그 날짜 그대로 되돌린다.
+ * 이런 값에 dayStamp 를 쓰면 UTC 보다 늦은 시간대(미국)에서 하루 앞 날짜가 나와, 고치기를 저장할 때마다 하루씩 당겨진다.
+ */
+export function dateOnly(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+}
