@@ -13,10 +13,12 @@ import Select from '../../components/Select.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { toneVar } from './toneVar.js';
 import { downloadBlob } from './bmCapture.js';
+import { keyRestoredText, doneTone } from '../sshAccessText.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
   numOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText,
+  confirmRowsOf, applyNeedsOtp, unconfirmedText, edgeRemoveConfirmText, idracLostText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -49,7 +51,7 @@ function KeysSection({ manage, onChanged }) {
     try {
       const r = await postJson('/tools/bm-usage/ssh-keys', { name: f.name, privateKey: f.privateKey, passphrase: f.passphrase, rotateAt: f.rotateAt || undefined, otp: f.otp });
       if (r?.ok === false) { setMsg({ text: `등록하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      setMsg({ text: `등록했습니다 — ${r.key.algo} ${r.key.bits ?? ''} · ${r.key.fingerprint}`, tone: 'ok' });
+      const text = r.restored ? keyRestoredText(r.key) : `등록했습니다 — ${r.key.algo} ${r.key.bits ?? ''} · ${r.key.fingerprint}`; setMsg({ text, tone: doneTone(text) });
       setF({ name: '', privateKey: '', passphrase: '', rotateAt: '', otp: '' });
       load(); onChanged?.();
     } catch (e) { setMsg({ text: `등록하지 못했습니다 — ${errText(e)}`, tone: 'bad' }); setF((x) => ({ ...x, otp: '' })); }
@@ -211,12 +213,13 @@ function ImportSection({ onApplied }) {
   const [ap, setAp] = useState({ busy: false, msg: '', tone: 'muted' });
   const [only, setOnly] = useState('');
   const [otp, setOtp] = useState('');
+  const [okRows, setOkRows] = useState(() => new Set());   // 따로 확인한 행 번호(needConfirm) — 새로 분석하면 비운다
   const gen = useRef(0);
   const pick = async (ev) => {
     const fl = ev.target.files?.[0]; ev.target.value = '';
     if (!fl) return;
     const g = ++gen.current;
-    setAn({ busy: true, resp: null, err: null }); setAp({ busy: false, msg: '', tone: 'muted' });
+    setAn({ busy: true, resp: null, err: null }); setAp({ busy: false, msg: '', tone: 'muted' }); setOkRows(new Set());
     try {
       const data = bufToBase64(await fl.arrayBuffer());
       const f = { name: fl.name, data };
@@ -231,19 +234,21 @@ function ImportSection({ onApplied }) {
   const apply = async () => {
     const r0 = an.resp;
     if (!r0 || !file) return;
-    if (!window.confirm(`신규 ${r0.summary.new} · 갱신 ${r0.summary.update} 행을 적용합니다(거부 ${r0.summary.reject} 행은 적용하지 않습니다). 직전 등록부를 스냅샷으로 남깁니다.`)) return;
+    if (!window.confirm(`신규 ${r0.summary.new} · 갱신 ${r0.summary.update} 행을 적용합니다(거부 ${r0.summary.reject} 행은 적용하지 않습니다). ${held ? `따로 확인하지 않은 ${held} 행은 건너뜁니다. ` : ''}직전 등록부를 스냅샷으로 남깁니다.`)) return;
     setAp({ busy: true, msg: '', tone: 'muted' });
     try {
-      const needOtp = Number(r0.summary?.needOwner) > 0;
-      const r = await postJson('/tools/bm-usage/onboard/apply', { fileName: file.name, data: file.data, sig: r0.sig, ...(needOtp ? { otp } : {}) }, { timeoutMs: 180_000 });
+      const r = await postJson('/tools/bm-usage/onboard/apply', { fileName: file.name, data: file.data, sig: r0.sig, ...(okRows.size ? { confirm: [...okRows] } : {}), ...(needOtp ? { otp } : {}) }, { timeoutMs: 180_000 });
       setOtp('');   // 1회용 — 실패해도 비운다
       if (r?.ok === false) { setAp({ busy: false, msg: r.code === 'analysis-changed' ? r.reason : `적용하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      const a = r.applied || {};
-      setAp({ busy: false, msg: r.nothing ? `적용할 행이 없습니다${a.blocked ? `(쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked})` : ''}.` : `적용했습니다 — OS ${a.os} · iDRAC ${a.idrac} · 엣지 배포 ${a.edge} · 중앙에서 뺌 ${a.removed}${a.tags ? ` · 태그 ${a.tags}` : ''}${a.blocked ? ` · 쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked}` : ''}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).`, tone: a.blocked ? 'warn' : 'ok' });
+      const a = r.applied || {}; const skipped = unconfirmedText(r);
+      setAp({ busy: false, msg: `${r.nothing ? `적용할 행이 없습니다${a.blocked ? `(쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked})` : ''}.` : `적용했습니다 — OS ${a.os} · iDRAC ${a.idrac} · 엣지 배포 ${a.edge} · 중앙에서 뺌 ${a.removed}${a.tags ? ` · 태그 ${a.tags}` : ''}${a.idracKept ? ` · 일괄 변경으로 바꾼 iDRAC 비밀번호를 그대로 둠 ${a.idracKept}` : ''}${idracLostText({ replaced: a.idracReplaced, dropped: a.idracDropped })}${a.blocked ? ` · 쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked}` : ''}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).`}${skipped ? ` ${skipped}` : ''}`, tone: a.blocked || skipped ? 'warn' : 'ok' });
       setAn({ busy: false, resp: null, err: null }); setFile(null); onApplied?.();
     } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다 — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
   };
   const rows = an.resp?.rows || [];
+  // 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행 — 되돌릴 수 없어 하나씩 확인한다(서버가 다시 막는다). OTP 는 실제로 적용할 행만 보고 묻는다
+  const askRows = confirmRowsOf(rows); const held = askRows.filter((r) => !okRows.has(r.line)).length; const needOtp = applyNeedsOtp(rows, okRows);
+  const mark = (ln, on) => setOkRows((s) => { const n = new Set(s); if (on) n.add(ln); else n.delete(ln); return n; });
   const shown = only ? rows.filter((r) => (only === 'warn' ? r.action !== 'reject' && r.warnings?.length : r.action === only)) : rows;
   return (
     <section className="bmob-sec">
@@ -283,10 +288,19 @@ function ImportSection({ onApplied }) {
           </STable>
           {shown.length > 500 && <p className="bmo-sub">앞 500행만 그립니다 — 전체는 결과 CSV 로 보세요.</p>}
           {Number(an.resp.summary?.needOwner) > 0 && <p className="bmo-note" style={{ color: toneVar('warn') }}>공통 계정 · SSH 키를 주소에 묶는 행 {numOr(an.resp.summary.needOwner)}개 — 적용할 때 본인 OTP 를 묻습니다. {HOSTKEY_OBSERVE_NOTE}</p>}
+          {askRows.length > 0 && (
+            <fieldset className="bmob-ask" data-bmob-ask="">
+              <legend>따로 확인할 행 {numOr(askRows.length)}개 — 확인하지 않은 행은 적용하지 않습니다</legend>
+              <p className="bmo-sub">{askRows[0].warnings.find((w) => w.code === 'os-split-edge')?.text || ''}</p>
+              {askRows.map((r) => (
+                <label key={r.line}><input type="checkbox" checked={okRows.has(r.line)} disabled={ap.busy} onChange={(e) => mark(r.line, e.target.checked)} /> <span>{r.line}행 · {r.name} · {r.agent ? `${r.agent} 엣지로` : '엣지로'} 옮깁니다</span></label>
+              ))}
+            </fieldset>
+          )}
           <div className="bmob-acts">
-            {Number(an.resp.summary?.needOwner) > 0 && <label className="bmo-sub">본인 OTP <input className="input" inputMode="numeric" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} autoComplete="one-time-code" style={{ width: 110 }} /></label>}
+            {needOtp && <label className="bmo-sub">본인 OTP <input className="input" inputMode="numeric" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} autoComplete="one-time-code" style={{ width: 110 }} /></label>}
             <button className="btn" type="button" onClick={() => downloadBlob(new Blob([an.resp.resultCsv], { type: 'text/csv;charset=utf-8' }), 'bm-onboard-result.csv')}>결과 CSV(판정 열)</button>
-            <button className="btn btn-primary" type="button" disabled={ap.busy || !applicable(an.resp.summary) || (Number(an.resp.summary?.needOwner) > 0 && !otp)} onClick={apply}>{ap.busy ? '적용 중…' : '적용'}</button>
+            <button className="btn btn-primary" type="button" disabled={ap.busy || !applicable(an.resp.summary) || (needOtp && !otp)} onClick={apply}>{ap.busy ? '적용 중…' : '적용'}</button>
           </div>
         </>
       )}
@@ -302,9 +316,9 @@ function EdgeRowsSection({ rev }) {
   const [msg, setMsg] = useState('');
   const agents = st.resp?.agents || [];
   if (st.resp?.edge) return null;
-  const remove = async (agent, name) => {
-    if (!window.confirm(`${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.`)) return;
-    try { const r = await delJson(`/tools/bm-usage/onboard/edge-rows?agent=${encodeURIComponent(agent)}&name=${encodeURIComponent(name)}`); setMsg(r?.ok === false ? `빼지 못했습니다 — ${r.reason}` : `뺐습니다 — ${agent} / ${name}`); load(); }
+  const remove = async (agent, name, rotated) => {
+    if (!window.confirm(edgeRemoveConfirmText(agent, name, rotated))) return;
+    try { const r = await delJson(`/tools/bm-usage/onboard/edge-rows?agent=${encodeURIComponent(agent)}&name=${encodeURIComponent(name)}`); setMsg(r?.ok === false ? `빼지 못했습니다 — ${r.reason}` : `뺐습니다 — ${agent} / ${name}${r?.note ? ` — ${r.note}` : ''}`); load(); }
     catch (e) { setMsg(`빼지 못했습니다 — ${errText(e)}`); }
   };
   if (st.err) return <section className="bmob-sec"><h4>엣지 배포 목록</h4><ErrorBox error={st.err} /></section>;
@@ -316,14 +330,14 @@ function EdgeRowsSection({ rev }) {
         const sy = edgeSyncText(a);
         return (
           <details key={a.agent} className="bmob-edge">
-            <summary><b>{a.agent}</b> · {numOr(a.total)}대{a.pending ? ` · 제거 대기 ${a.pending}` : ''} · <span style={{ color: toneVar(sy.tone) }}>{sy.text}</span>{a.applied ? <span className="bmo-sub"> · 엣지 적용 {numOr(a.applied.ok)} · 거부 {numOr(a.applied.rejected)} · 지움 {numOr(a.applied.removed)}</span> : null}</summary>
+            <summary><b>{a.agent}</b> · {numOr(a.total)}대{a.pending ? ` · 제거 대기 ${a.pending}` : ''} · <span style={{ color: toneVar(sy.tone) }}>{sy.text}</span>{a.applied ? <span className="bmo-sub"> · 엣지 적용 {numOr(a.applied.ok)} · 거부 {numOr(a.applied.rejected)} · 지움 {numOr(a.applied.removed)}{idracLostText(a.appliedIdrac)}</span> : null}</summary>
             <STable minWidth={640} className="bmo-t" style={{ fontSize: 12 }}>
               <thead><tr><th>name</th><th>법인</th><th>경로</th><th>공통 계정 · 키(이름)</th><th data-nosort>동작</th></tr></thead>
               <tbody>{a.rows.map((r) => (
                 <tr key={r.name}><td className="bmo-name" data-sort={r.name}>{r.name}</td><td data-sort={r.corp}>{r.corp || '—'}</td>
                   <td data-sort={`${r.idracHost}${r.osHost}`}>{[r.idracHost && 'iDRAC', r.osHost && 'OS'].filter(Boolean).join(' + ') || '—'}</td>
                   <td data-sort={edgeCredText(r)}>{edgeCredText(r)}</td>
-                  <td data-nosort><button type="button" className="btn btn-sm" onClick={() => remove(a.agent, r.name)}>빼기</button></td></tr>
+                  <td data-nosort><button type="button" className="btn btn-sm" onClick={() => remove(a.agent, r.name, r.rotated)}>빼기</button></td></tr>
               ))}</tbody>
             </STable>
           </details>

@@ -13,9 +13,10 @@
  */
 
 import { listBmServersRaw, getBmSettings } from './registry.js';
-import { withResolvedAuth, authCredOf, AUTH_ERROR } from '../bmusage/onboard/refs.js'; // 7b: 키 · 공통 계정 참조 해석 · 인증 정지 자격 지문(판정 하나)
+import { withResolvedAuth, guardCredOf, sameAuthCred, authCredOf, AUTH_ERROR } from '../bmusage/onboard/refs.js'; // 7b: 키 · 공통 계정 참조 해석 · 인증 정지 자격 지문(판정 하나)
 import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
-import { noteCredOutcome } from '../sshaccess/outcome.js';
+import { noteCredUse } from '../sshaccess/outcome.js';
+import { noteLogin } from '../sshaccess/accountTrust.js';
 import { wasLoggedIn, markLoggedIn, markPasswordSent } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { isAuthFailureText } from '../util/authGuard.js';
 import { collectMany, collectServer, collectDeadlineMs } from './collect.js';
@@ -26,7 +27,7 @@ import { resilientFetch } from '../util/resilientFetch.js';
 import { readJsonCapped, EDGE_RESPONSE_MAX_BYTES } from '../util/readCapped.js'; // v2.604: 엣지 응답 크기 상한
 import { strOf } from '../util/coercionTrap.js';
 import { withOutboundTag } from '../util/outboundStats.js'; // v2.601 WEB2601-02: 같은 주소 엣지를 기록에서 나눈다
-import { createAuthGuard, authStopView, authStopText } from '../util/authGuard.js';
+import { createAuthGuard, authStopView, authStopText, isUnreadStop } from '../util/authGuard.js';
 import { isSshAuthError } from '../proxy/sshExec.js';
 import { numOrNull } from '../util/numOrNull.js';
 // v2.708 데모(mock): 접속 없이 df 결과를 만든다. live 에서는 mock- 서버(데모 시드 잔재)를 수집하지 않는다.
@@ -48,11 +49,32 @@ const stopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 �
 /** 결과가 SSH 자격증명 거부인가 — 직접 수집은 플래그, 엣지 회신은 ssh2 정식 문구(플래그가 빠져 온다). */
 const isAuthResult = (r) => !!(r && r.ok === false && (r.authFailed === true || isSshAuthError({ message: r.error || '' })));
 
-/** 결과 1건을 반영하며 정지 기록을 갱신한다(성공이면 해제, 자격증명 거부면 정지). */
+/*
+ * 정지 기록의 자리는 **접속 방식마다** 하나 — SSH `<서버 id>` · WinRM `<서버 id>#winrm`. WinRM 을 정한 Windows 서버의 공통 계정에 키와 비밀번호가 둘 다 있으면 사람이 읽는 길은 WinRM(비밀번호),
+ *   주기 수집은 SSH(키)라 자격이 다르다: 자리가 하나이던 판은 주기 수집이 WinRM 의 거부를 ‘자격이 바뀜’ 으로 읽고 풀어, 거부된 비밀번호가 누를 때마다 다시 나갔다(재현).
+ *  · 자격이 **같으면**(비밀번호만 있는 계정) 한쪽의 거부가 다른 쪽도 멈춘다 — 다른 자리는 보기만 한다(peekAuthStop — 자격이 다르면 없는 것으로 답하고, 지우지 않는다).
+ *  · 통한 자격과 같은 기록은 두 자리 모두 푼다. 자격이 다른 자리는 사람이 누른 ‘지금 수집’ 이 통했을 때만 푼다(서버 쪽 권한을 고친 뒤 다시 읽을 수 있게).
+ *  · SSH 가 없는 WinRM 서버는 ‘한 대로 다시 확인’(sshaccess/service.verifyAccount — 이 서버만의 비밀번호로 WinRM 에 한 번)이 푼다.
+ */
+const WINRM_SLOT = '#winrm';
+const otherSlot = (id) => (id.endsWith(WINRM_SLOT) ? id.slice(0, -WINRM_SLOT.length) : `${id}${WINRM_SLOT}`);
+/** 이 서버가 **이 접속 방식으로** 보내는 자격(guardCredOf) — id 는 그 방식의 자리다. */
+const slotDevOf = (s, feature) => { const dev = guardCredOf(s, feature); return s?.id && s.via === 'winrm' ? { ...dev, id: `${s.id}${WINRM_SLOT}` } : dev; };
+/** 다른 방식의 자리에 있는 **같은 자격**의 기록. 파일을 못 읽는 동안의 ‘모름’ 은 빼놓는다 — 그것은 자기 자리가 답했고, 여기서 또 막으면 확인할 한 대도 나가지 못한다. */
+const otherStopOf = (dev) => { const o = dev?.id ? authGuard.peekAuthStop({ ...dev, id: otherSlot(String(dev.id)) }) : null; return o && !isUnreadStop(o) ? o : null; };
+const stopFor = (dev) => authGuard.authStopFor(dev) || otherStopOf(dev);
+/** 통한 뒤 다른 방식의 자리 풀기 — 자격이 같은 기록만. all 이면 다른 자격의 기록도(풀기만 하고 ‘그 자격이 통했다’ 고 적지 않는다). */
+function clearOther(dev, all = false) {
+  const same = !!otherStopOf(dev);
+  if (same || all) authGuard.clearAuthStop(otherSlot(String(dev.id)), { dev, verified: same });
+}
+
+/** 결과 1건을 반영하며 정지 기록을 갱신한다(성공이면 해제, 자격증명 거부면 정지). srv = 접속 방식의 자리를 가진 자격(slotDevOf). */
 function noteAuth(srv, r, { logged = false } = {}) {
   if (!srv) return r;
   // 3회차 F4(재현): 로그인은 됐는데 df 가 실패한 결과(Windows · 마운트 없음)도 자격은 맞다 — 정지를 푼다(코어 readServer 와 같은 기준)
-  if (r?.ok || logged) { authGuard.clearAuthStop(srv.id); return r; }
+  if (r?.ok || logged) clearOther(srv);
+  if (r?.ok || logged) { authGuard.clearAuthStop(srv.id, { dev: srv }); return r; }
   // 점검 3회차 R3S-2: 문(계정 탐침 · 일괄 문)이 보내지 않은 결과(authErrorCode — 접속 0회)는 서버별 인증 정지를 걸지 않는다(그 서버는 거부를 본 적이 없다)
   if (r?.authErrorCode) return r;
   if (isAuthResult(r)) {
@@ -86,13 +108,15 @@ let lastRunAt = 0;
 let lastRunSummary = null;
 
 export function getBmLatest() { return latest; }
-/** 점검 2회차 C1: 이 서버(서버 단독 비밀번호)의 스토리지 수집 인증 정지 기록 — 코어 readServer 가 접속 전에 본다(같은 틀린 비밀번호를 사람 실행마다 보내지 않게). 없으면 null. */
-export function bmstorAuthStopFor(server) { try { return authGuard.authStopFor(authCredOf(server)); } catch { return null; } }
+/** 점검 2회차 C1: 이 서버(서버 단독 비밀번호)의 스토리지 수집 인증 정지 기록 — 코어 readServer 가 접속 전에 본다(같은 틀린 비밀번호를 사람 실행마다 보내지 않게). 없으면 null.
+ *  feature = 실제로 접속하는 기능 — ‘지금 자격인가’ 를 그 기능으로 다시 해석한다. 스토리지로 고정해 두면 그 기능에만 허용한 계정에서 언제나 ‘지금 자격이 아님’ 이 되어, 거부된 비밀번호가 누를 때마다 나갔다(재현). */
+export function bmstorAuthStopFor(server, feature = 'bm-storage') { try { return stopFor(slotDevOf(server, feature)); } catch { return null; } }
 /** 점검 2회차 C1: 코어 readServer(사람 실행)가 본 서버 단독 비밀번호 결과를 같은 기록에 — 성공이면 해제 · 접속 단계 거부면 정지(폴러가 다음 주기에 같은 비밀번호를 보내지 않게). */
 export function bmstorNoteManualAuth(server, { ok = false, rejected = false, feature = '' } = {}) {
   try {
-    if (ok) { authGuard.clearAuthStop(server.id); return; }
-    if (rejected) authGuard.markAuthStopped(server.id, authCredOf(server), `SSH 인증 실패(${String(feature || '사람 실행').slice(0, 32)})`);
+    const dev = slotDevOf(server, feature || 'bm-storage');
+    if (ok) { noteAuth(dev, { ok: true }); return; }
+    if (rejected) authGuard.markAuthStopped(dev.id, dev, `${server.via === 'winrm' ? 'WinRM' : 'SSH'} 인증 실패(${String(feature || '사람 실행').slice(0, 32)})`);
   } catch { /* 기록 실패는 결과를 바꾸지 않는다 */ }
 }
 export function bmPollerStatus() { return { running, lastRunAt, lastRunSummary, intervalMinutes: getBmSettings().intervalMinutes, ioSampleSec: ioSampleSec() }; }
@@ -188,10 +212,17 @@ export function sanitizeBmResult(r, { at = Date.now(), agent = '' } = {}) {
   };
 }
 
-export function applyBmstorResults(agent, results) {
+/** 보낸 자격(주소 · 계정 · 비밀번호)이 지금 등록부의 것과 같은가. */
+const sameCred = (a, b) => sameAuthCred(authCredOf(a), authCredOf(b));
+/**
+ * @param {Array<object>|null} sent 그 잡에 실어 보낸 서버들(bmstor/jobs.js bmstorSentServers) — 잡을 보낸 뒤 주소 · 비밀번호를 고친 서버의 늦은 회신은 정지 기록에 쓰지 않는다
+ *   (옛 주소의 거부가 한 번도 시도하지 않은 새 주소를 멈췄다 — 재현). 없으면(모르는 잡) 지금 자격의 회신으로 본다.
+ */
+export function applyBmstorResults(agent, results, { sent = null } = {}) {
   const at = Date.now();
   let applied = 0;
   let byId = null;
+  const sentById = new Map((Array.isArray(sent) ? sent : []).map((s) => [String(s?.id), s]));
   const ioEntries = [];
   for (const r of Array.isArray(results) ? results : []) {
     if (!r || !r.id) continue;
@@ -199,7 +230,11 @@ export function applyBmstorResults(agent, results) {
     // v2.590: 엣지 회신의 자격증명 거부도 정지 기록에 반영한다(중앙이 다음 주기의 잡 대상에서 뺀다).
     if (!byId) { try { byId = new Map(listBmServersRaw().map((s) => [String(s.id), s])); } catch { byId = new Map(); } }
     const srv = byId.get(String(r.id));
-    latest.set(String(r.id), noteAuth(srv, row));
+    // 키볼트를 못 읽는 동안 온 회신은 정지 기록에 쓰지 않는다 — 빈 비밀번호를 지문으로 남기면 다음 주기에 ‘비밀번호가 바뀜’ 으로 읽혀 거부된 비밀번호를 다시 보낸다.
+    // 기록은 접속처 지문과 함께(authCredOf) — 등록부 원본을 그대로 넘기면 지문이 빠져, 주소를 고치고 같은 비밀번호를 넣어도 정지가 풀리지 않았다(재현).
+    const was = sentById.get(String(r.id));
+    const skip = !srv || srv.vaultIssue || (was && !sameCred(was, srv));
+    latest.set(String(r.id), skip ? row : noteAuth(slotDevOf(srv, 'bm-storage'), row));
     ioEntries.push({ id: String(r.id), result: row, name: srv?.name || srv?.host || '' });
     applied++;
   }
@@ -250,7 +285,7 @@ const gateHeld = (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || 
 const gatedCollect = (s, { onLoggedIn: gateLoggedIn = null } = {}) => gateAccountLogin(s, () => {
   // 4회차 R4S-3: 장비 시한 안에서(탐침 대기는 시한 밖 — run 안에서 연다) · 시한이면 로그인 · 송신 표시를 잇는다(탐침 판정)
   let logged = false; let pwSent = false;
-  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; gateLoggedIn?.(); }, onPasswordSent: () => { pwSent = true; } }), '스토리지 수집 시한 초과')
+  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; noteLogin(s); gateLoggedIn?.(); }, onPasswordSent: () => { pwSent = true; } }), '스토리지 수집 시한 초과')
     .catch((e) => { const o = { ok: false, mounts: [], error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; });
 }, {
   feature: 'bm-storage',
@@ -281,7 +316,10 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       // 3회차 보안 R3S-1(재현): 공통 계정 비밀번호 서버는 **계정 단위 정지 하나**가 판정한다(accountGate · state.accountStops) — 서버별 정지를 더 보면
       //   사람이 ‘한 대로 다시 확인’ · ‘정지 풀기’ 로 계정을 풀어도 탐침이었던 그 서버만 ‘비밀번호를 고치면 재개’ 로 계속 빠졌다(비밀번호는 맞다).
       if (s.credAccountId && s.credVersion != null && !s.keyFingerprint) return true;
-      const stop = authGuard.authStopFor(authCredOf(s));
+      // 자격을 해석하지 못한 서버(키볼트 못 읽음 · 키 · 계정을 못 찾음)는 어차피 접속하지 않는다(아래 · 수집 함수) — 정지 판정에 넣으면 빈 비밀번호 지문이
+      //   ‘자격이 바뀜’ 으로 읽혀 정지 기록을 풀고, 돌아온 뒤 이미 거부된 자격으로 다시 로그인한다(재현). 키 지문이 실린 실패(폴더 · 기능 · 사용 중지)는 같은 자격이라 그대로 묻는다.
+      if (s.authErrorCode && !s.keyFingerprint) return true;
+      const stop = stopFor(slotDevOf(s, 'bm-storage'));
       if (!stop) return true;
       authStopped++;
       const prev = latest.get(s.id);
@@ -301,10 +339,11 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     const pollByAgent = new Map(); // 에이전트 폴링 — NAT 뒤 엣지(iDRAC/IP스캔과 동일, v2.341)
     // 7b: 키 · 공통 계정으로 인증하는 서버는 엣지 잡 · 엣지 PUSH 에 싣지 않는다 — 개인키를 법인 밖(중앙 → 엣지)으로 보내지 않고,
     //   빈 비밀번호로 엣지가 시도해 계정을 잠그지 않게. 그 서버는 사유를 남긴다(엣지 포탈에 등록하면 엣지가 자기 키로 읽는다).
-    const keyDelegated = [];
+    const keyDelegated = []; const noSecret = [];
     for (const s of realServers) {
       const a = String(s.agent || '').trim();
       if (!a) continue;
+      if (s.vaultIssue && s.authError) { noSecret.push(s); continue; }   // 키볼트: 비밀번호를 못 읽음 — 빈 비밀번호 잡을 보내지 않는다(사유를 남긴다)
       if (String(s.keyRef || '').trim() || String(s.credRef || '').trim()) { keyDelegated.push(s); continue; }
       const map = s.dispatch === 'push' ? pushByAgent : pollByAgent; // 기본 poll(엣지 표준 경로)
       if (!map.has(a)) map.set(a, []);
@@ -320,6 +359,10 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       const prev = latest.get(s.id);
       latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: 'SSH 키 · 공통 계정 인증 서버는 엣지 위임 잡으로 보내지 않습니다(키는 법인 밖으로 나가지 않음) — 이 서버를 그 엣지 포탈에 등록하세요.', at: Date.now(), agent: s.agent || '' });
     }
+    for (const s of noSecret) {
+      const prev = latest.get(s.id);
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: s.authError, at: Date.now(), agent: s.agent || '' });
+    }
     const [centralResults, ...edgeResults] = await Promise.all([
       (async () => [...demoBmResults(demoServers), ...(central.length ? await collectMany(central, { collect: gatedCollect }) : [])])(),
       ...[...pushByAgent.entries()].map(([agent, list]) => collectViaEdge(agent, list)),
@@ -330,13 +373,15 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     const ioEntries = [];
     for (const r of [...centralResults, ...edgeResults.flat()]) {
       const srv = srvById.get(r.id);
-      const row = noteAuth(srv ? authCredOf(srv) : srv, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });
+      const dev = srv ? slotDevOf(srv, 'bm-storage') : srv;
+      if (dev && trigger === 'manual' && (r.ok || wasLoggedIn(r))) clearOther(dev, true);   // 사람이 누른 수집이 통했다 — 자격이 다른 접속 방식(WinRM)의 정지도 푼다
+      const row = noteAuth(dev, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });   // 자격은 주기 시작 때 읽은 것 — 그 사이 바뀐 자격의 기록은 두고 간다(guardCredOf)
       latest.set(r.id, row);
       // v3.9.0: 중앙이 키로 접속한 결과만 적는다(엣지 PUSH 결과는 엣지 키 — 엣지가 자기 기록에 적는다).
       // 자격 해석이 막아 접속하지 않은 키는 적지 않는다(반증 D3 — 접속 0회를 ‘실패한 사용’ 으로 쌓지 않게).
       // v3.24: 공통 계정 비밀번호 접속도 기록 · 로그인 거부면 계정 단위 정지(sshaccess/outcome.js 하나).
       if ((srv?.keyFingerprint || srv?.credAccountId) && !srv.authErrorCode && !r.authErrorCode && !String(srv.agent || '').trim()) {
-        noteCredOutcome(srv, { ok: !!r.ok, rejected: r.authFailed === true, feature: 'bm-storage', trigger });
+        noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, feature: 'bm-storage', trigger });
       }
       ioEntries.push({ id: r.id, result: row, name: srv?.name || srv?.host || '' });
       if (r.ok) ok++; else errors++;

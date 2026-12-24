@@ -2736,6 +2736,9 @@ tr.row-sel > td { background: rgba(59, 130, 246, .10); }
 .iss-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-dim); min-width: 0; }
 .iss-field .input, .iss-field .select { min-width: 0; width: 100%; box-sizing: border-box; color: var(--text); }
 .iss-field textarea.input { resize: vertical; font-family: inherit; }
+.bmst-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; font-size: 13px; }
+.bmst-form > label:not(.flex) { display: block; min-width: 0; }
+.bmst-form > label:not(.flex) > .input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .iss-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
 .iss-detail { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .iss-detail-main { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -4302,4 +4305,13 @@ thead th[data-nosort] { cursor: default; }
 @media (max-width: 1100px) {
   .pboard-main[data-drawer='open'] { grid-template-columns: minmax(0, 1fr); }
   .pboard-main[data-drawer='open'] > aside { position: static; order: -1; }
+}
+
+/* v3.127 iDRAC 스캔 대역 표 — 칸이 늘어 1440px 에서도 가로로 스크롤한다. 작업 칸을 오른쪽에 붙여 늘 보이게 한다(좁은 화면은 그대로 스크롤 — 붙이면 반을 덮는다).
+   꺼진 대역은 행이 아니라 칸을 흐리게 한다 — 행을 흐리게 하면 붙은 칸 아래로 지나가는 글자가 비친다. */
+.idr-ranges th, .idr-ranges td { padding-left: 8px; padding-right: 8px; }
+.idr-ranges tr.idr-off > td:not(.idr-act), .idr-ranges tr.idr-off > td.idr-act > span { opacity: .55; }
+@media (min-width: 900px) {
+  .idr-ranges th.idr-act, .idr-ranges td.idr-act { position: sticky; right: 0; z-index: 1; background: var(--panel); box-shadow: -1px 0 0 var(--border); }
+  .idr-ranges thead th.idr-act { background: var(--panel-deep); }
 }

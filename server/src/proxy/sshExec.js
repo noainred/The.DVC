@@ -172,14 +172,16 @@ export function isPasswordPrompt(text) {
 }
 /** 17회차(R16-L2): 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인 — 인증 실패 꼴(level · isSshAuthError 참 — 결과는 예전과 같다) · 표지 sshSecondFactor. */
 export const SSH_SECOND_FACTOR_TEXT = 'SSH 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)';
+//   병합(main v3.130 partialAuth): 이 오류는 늘 부분 성공 뒤에만 난다 — 'partialAuth' 표지도 단다(pwrotate chSsh 가 'more-auth' 로 가른다 · 비밀번호는 맞았다).
 function sshSecondFactorError() {
-  return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
+  return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
 }
 
 function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null }) {
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
+  let partialAuth = false;   // 서버가 ‘보낸 비밀번호는 맞다 · 다른 인증이 더 필요하다’ 고 답했다(RFC 4252 5.1 partial success — 2단계 인증). 한 번만 모드에서만 본다
   const notePwSent = () => { if (pwSentNoted) return; pwSentNoted = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } };
   // 17회차(R16-L2): 부분 성공 뒤의 keyboard-interactive 인가(한 번만 처리기가 표지) · 비밀번호가 아닌 것을 물어 답하지 않고 끝냈나
   let afterPartial = false;
@@ -222,6 +224,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent }).then(resolve, reject);
         return;
       }
+      if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
       reject(e);
     });
     // 준비(ready) 전에 연결이 닫히면(서버가 핸드셰이크/인증 중 소켓을 끊는 경우 ssh2 는 'error' 없이 'close' 만 낼 수 있다)
@@ -285,6 +288,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         const hasPw = typeof password === 'string';
         auth.authHandler = (left, partial) => {
           step += 1;
+          if (partial === true) partialAuth = true;
           if (step === 1) return 'none';
           if (!Array.isArray(left) || !hasPw) return false;
           if (step > 2 && partial !== true) return false;   // 비밀번호(또는 k-i 답)가 완전히 거부됨 — 다른 방식으로 다시 보내지 않는다

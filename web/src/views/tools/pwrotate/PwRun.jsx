@@ -5,8 +5,8 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName } from './pwText.js';
-import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName, approvalNotice, sharedNotice } from './pwText.js';
+import { ActMsg, Badge, ConfirmModal, Kpi, KvList, NAME_CELL, NOTE_STACK, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
@@ -244,6 +244,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const [otp, setOtp] = useState('');
   const act = useAct();
   const [preview, setPreview] = useState(null);
+  const [previewTick, setPreviewTick] = useState(0);
   const [corpSel, setCorpSel] = useState(() => new Set());
   const [needAck, setNeedAck] = useState(0);
   const [ack, setAck] = useState(false);
@@ -261,13 +262,16 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const setCloseNote = (note) => onNote?.(id, note);
 
   const canWave = !!op && !running && (op.status === 'idle' || op.status === 'paused') && (op.phase === 'planned' || op.phase === 'wave');
-  const corpsKey = [...corpSel].sort().join(',');
+  // 승인을 기다리는 동안의 미리보기는 **요청한 범위**(approval.corps)로 묻는다 — 승인자의 화면에는 법인 한정 단추가 없고, 요청자가 고른 법인과 다른 범위의 수를 보이면 안 된다.
+  const waiting = op?.approval && !op.approval.approvedAt ? op.approval : null;
+  const askedAt = waiting ? waiting.requestedAt ?? 0 : null;   // 이 미리보기가 어느 승인 요청의 것인가(없으면 시작 상자의 것) — 요청이 막 생긴 순간 앞 답(‘나누지 않으면 막힘’)을 승인 상자에 보이지 않게
+  const corpsKey = [...(waiting ? waiting.corps || [] : corpSel)].sort().join(',');
   useEffect(() => {
     if (!canWave) { setPreview(null); return undefined; }
     let live = true;
-    fetchJson(`/admin/pwrotate/ops/${id}/wave-preview`, corpsKey ? { corps: corpsKey } : {}).then((r) => { if (live) setPreview(r); }).catch((e) => { if (live) setPreview({ error: e.message || '다음 단계를 계산하지 못했습니다' }); });
+    fetchJson(`/admin/pwrotate/ops/${id}/wave-preview`, corpsKey ? { corps: corpsKey } : {}).then((r) => { if (live) setPreview({ ...r, askedAt }); }).catch((e) => { if (live) setPreview({ error: e.message || '다음 단계를 계산하지 못했습니다', askedAt }); });
     return () => { live = false; };
-  }, [id, canWave, corpsKey, op?.updatedAt]);
+  }, [id, canWave, corpsKey, op?.updatedAt, askedAt, previewTick]);
 
   const facets = useMemo(() => facetState({
     rows: (rows || []).filter((r) => !stateSel || r.state === stateSel).map((r) => ({ ...r, datacenterId: r.corpName })), dcSel, typeSel, query: q,
@@ -285,7 +289,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const after = () => { setOtp(''); setTick((n) => n + 1); };
   const post = (name, path, extra, okText) => { setPlanFail(null); return runPost(name, path, extra, okText); };   // 다른 동작을 시작하면 지난 '같은 값 거절' 상자를 거둔다(5차 화면 4번 — 도는 동안 숨었다 다시 나타났다)
   const runPost = (name, path, extra, okText) => act.run(name, () => postJson(`/admin/pwrotate/ops/${id}/${path}`, body(extra)), okText).then((r) => { after(); return r; });
-  const pending = op.approval && !op.approval.approvedAt;
+  const pending = !!waiting;
   const singleKeys = op.cfg.method !== 'single' ? [] : op.cfg.singleScope === 'all' ? [['*', '전부']]
     : op.cfg.singleScope === 'corp' ? op.corps.map((c) => [c.corp, c.corpName])
       : [...new Set((rows || []).map((r) => r.kind))].map((k) => [k, labels.kind[k] || k]);
@@ -309,7 +313,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.unsavedLeft ? ` 비밀번호는 바뀌었지만 포탈에 저장하지 못한 서버가 ${x.unsavedLeft}대 있습니다 — 까닭을 고친 뒤 재검증을 누르면 다시 저장합니다.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
@@ -325,10 +329,18 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
     const r = await post('resolve', 'resolve', { key: confirm.row.key, confirmed: true }, '미변경으로 정리했습니다.');
     if (r?.ok) setConfirm(null);
   };
-  const doWave = async () => {
-    const r = await act.run('wave', () => postJson(`/admin/pwrotate/ops/${id}/wave`, body({ corps: corpSel.size ? [...corpSel] : undefined, ackAttention: ack })),
+  const shared = sharedNotice(preview?.shared);
+  const asked = pending && preview?.askedAt === askedAt ? preview : null; const askedShared = approvalNotice(asked?.shared);
+  const recheck = <button type="button" className="btn" onClick={() => setPreviewTick((n) => n + 1)}>다시 확인</button>;   // 막은 까닭은 다른 화면(서버 접속 · 키볼트)에서 고친다 — 고친 뒤 여기서 다시 묻는다
+  const doApprove = async () => {
+    const r = await post('approve', 'approve', {}, (x) => `승인했습니다 — ${x.count}대를 시작합니다.`);
+    if (r?.code === 'PW_SHARED') setPreviewTick((n) => n + 1);   // 요청 뒤 공통 계정 서버가 생겨 서버가 요청을 지웠다 — 시작 상자가 지금 상태로 열린다
+  };
+  const doWave = async ({ splitShared = false } = {}) => {
+    const r = await act.run('wave', () => postJson(`/admin/pwrotate/ops/${id}/wave`, body({ corps: corpSel.size ? [...corpSel] : undefined, ackAttention: ack, ...(splitShared ? { splitShared: true } : {}) })),
       (x) => (x.needApproval ? `전체 단계 ${x.count}대의 승인을 요청했습니다 — 다른 설정 소유자가 승인하면 시작합니다.` : `${x.count}대를 시작했습니다.`));
     if (r && r.ok === false && r.needAck) setNeedAck(r.attention || 1); else { setNeedAck(0); setAck(false); }
+    if (r?.code === 'PW_SHARED') setPreviewTick((n) => n + 1);   // 미리보기 뒤에 공통 계정이 바뀌었다 — 지금 상태로 다시 그린다
     after();
   };
 
@@ -344,7 +356,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
           <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <b style={{ fontSize: 15 }}>{op.campaign}</b>{op.title ? ` · ${op.title}` : ''}
-            <span className="muted" style={{ fontSize: 12 }}> · {METHOD_LABEL[op.cfg.method] || op.cfg.method}{op.cfg.method === 'single' ? ` — ${SINGLE_SCOPE_LABEL[op.cfg.singleScope] || ''}` : ''} · 후보 {op.candidates}개 · 시험 {op.cfg.pilotCount}대
+            <span className="muted" style={{ fontSize: 12 }}> · {METHOD_LABEL[op.cfg.method] || op.cfg.method}{op.cfg.method === 'single' ? ` — ${SINGLE_SCOPE_LABEL[op.cfg.singleScope] || ''}` : ''} · 후보 {op.candidates}개 · 시험 {op.cfg.pilotCount}대{op.splits ? ' · 공통 계정 서버는 비밀번호 나눔' : ''}
               {op.cfg.scope?.folder ? ` · 폴더 ${op.cfg.scope.folder.path}` : ''}</span>
           </div>
           <Badge tone={OP_STATUS[running ? 'running' : op.status]?.[1]}>{OP_STATUS[running ? 'running' : op.status]?.[0]}</Badge>
@@ -358,6 +370,8 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         </div>
         <Note>{nextHint(op)} 지금 단계: <b>{stageText(op)}</b></Note>
         {op.note ? <Note tone="amber">{op.note}</Note> : null}
+        {op.approval?.splitOnAt ? <Note><span data-pw-split-later="">승인({op.approval.approvedBy || '승인자'} · {fmtTs(op.approval.approvedAt)}) 뒤 {op.approval.splitOnBy || '요청자'} 님이 {fmtTs(op.approval.splitOnAt)} 에 공통 계정 나누기를 켰습니다 — 승인할 때는 꺼져 있었습니다.</span></Note> : null}
+        {op.unsaved?.text ? <Note tone="amber"><div data-pw-unsaved="">{(op.unsaved.lines || [op.unsaved.text]).map((x) => <div key={x} style={{ marginTop: 4 }}>{x}</div>)}</div></Note> : null}
       </div>
 
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
@@ -437,8 +451,9 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                         <span>앞 단계에 확인이 필요한 서버가 {needAck}대 있습니다. 살펴봤고, 그대로 다음 단계로 넘어갑니다.</span>
                       </label>
                     ) : null}
-                    <div><button type="button" className="login-btn" disabled={!!act.busy || !preview.count || (needAck > 0 && !ack)} onClick={doWave} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>
-                      {preview.needApproval ? '전체 단계 승인 요청' : `${waveName(preview.wave, preview.lastWave)} 시작`}</button></div>
+                    {shared ? <div data-pw-shared={preview.shared.mode} style={NOTE_STACK}><Note tone={shared.tone}>{shared.text}</Note>{(shared.notes || []).map((t) => <Note key={t} tone="amber">{t}</Note>)}{shared.block && !shared.split ? recheck : null}</div> : null}
+                    <div><button type="button" className="login-btn" disabled={!!act.busy || !preview.count || (needAck > 0 && !ack) || (!!shared?.block && !shared.split)} onClick={() => doWave({ splitShared: !!shared?.split })} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>
+                      {shared?.split ? '나누고 ' : ''}{preview.needApproval ? '전체 단계 승인 요청' : `${waveName(preview.wave, preview.lastWave)} 시작`}</button></div>
                   </>
                 )}
               </div>
@@ -462,9 +477,12 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
           {pending ? (
             <div style={{ ...boxStyle, borderColor: 'var(--amber)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <b>전체 단계 승인 대기</b>
-              <Note>{op.approval.requestedBy || '요청자'} 님이 {fmtTs(op.approval.requestedAt)} 에 요청했습니다. 요청한 사람은 승인할 수 없고, 대상이 바뀌면 요청이 무효가 됩니다.</Note>
+              <Note>{op.approval.requestedBy || '요청자'} 님이 {fmtTs(op.approval.requestedAt)} 에 요청했습니다{op.approval.count != null ? <> — 대상 <b>{op.approval.count.toLocaleString()}대</b></> : ''}. 요청한 사람은 승인할 수 없고, 대상이 바뀌면 요청이 무효가 됩니다.</Note>
+              {!asked ? <Note>공통 계정으로 접속하는 서버가 있는지 확인하는 중…</Note>
+                : asked.error ? <div style={NOTE_STACK}><Note tone="amber">공통 계정으로 접속하는 서버가 있는지 확인하지 못했습니다: {asked.error}</Note>{recheck}</div>
+                  : askedShared ? <div data-pw-approval-shared={asked.shared.mode} style={NOTE_STACK}><Note tone={askedShared.tone}>{askedShared.text}</Note>{(askedShared.notes || []).map((t) => <Note key={t} tone="amber">{t}</Note>)}{askedShared.block ? recheck : null}</div> : null}
               <div style={rowStyle}>
-                <button type="button" className="login-btn" disabled={!!act.busy || (status.authEnabled && status.me === op.approval.requestedBy)} onClick={() => post('approve', 'approve', {}, (x) => `승인했습니다 — ${x.count}대를 시작합니다.`)} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>승인하고 시작</button>
+                <button type="button" className="login-btn" disabled={!!act.busy || (status.authEnabled && status.me === op.approval.requestedBy) || !!askedShared?.block} onClick={doApprove} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>승인하고 시작</button>
                 <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('cancel', () => postJson(`/admin/pwrotate/ops/${id}/approval-cancel`, {}), '승인 요청을 취소했습니다.').then(after)}>요청 취소</button>
               </div>
             </div>
@@ -535,7 +553,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
                     <td>{pickable(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
-                    <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}<TwinNote twin={r.twin} /></td>
+                    <td data-sort={r.name || ''} style={NAME_CELL}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}<TwinNote twin={r.twin} /></td>
                     <td>{r.ip || '—'}</td>
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>

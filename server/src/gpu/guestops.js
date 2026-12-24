@@ -156,10 +156,10 @@ const tmpId = () => `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
  * 짧게 — 확인이 로그아웃 뒤로 밀리지 않게(관리자 조회(guestManagers)는 클라이언트 기본 시한 — 남긴 것).
  */
 export const GUEST_VALIDATE_TIMEOUT_MS = 10_000;
-export async function validateGuestCreds(c, vmMoref, creds, { authManager = null, timeoutMs = GUEST_VALIDATE_TIMEOUT_MS } = {}) {
+export async function validateGuestCreds(c, vmMoref, creds, { authManager = null, timeoutMs = GUEST_VALIDATE_TIMEOUT_MS, onAsk = null } = {}) {   // onAsk — 계정을 실은 호출을 보내기 직전(관리자 조회에서 끝나면 부르지 않는다)
   const am = authManager || (await guestManagers(c)).authManager;
   if (!am) { const e = new Error('GuestAuthManager 를 모름 — 게스트 계정을 확인하지 못함'); e.unsupported = true; throw e; }
-  const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
+  const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`; onAsk?.();
   await c.callRaw(`<ValidateCredentialsInGuest xmlns="urn:vim25"><_this type="GuestAuthManager">${am}</_this>${vmRef}${authXml(creds)}</ValidateCredentialsInGuest>`, { timeoutMs })
     .catch((e) => { throw tagGuestAuth(e, e); });
   return true;

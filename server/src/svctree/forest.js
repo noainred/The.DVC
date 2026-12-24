@@ -8,7 +8,8 @@ import { numOrNull } from '../util/numOrNull.js';
 import { staleAfterMs } from '../contention/analyze.js';
 import { drainGenerator } from '../util/timeSlice.js';
 import { aliasGuardOf } from '../bmfolders/build.js';
-import { baseOf, overlayOf, rollup, emptyStat, mergeStat, addVm, addBm, namePath, hiddenAt, cmpName } from './build.js';
+import { isSystemVm } from '../veeam/backupStatus.js';
+import { baseOf, overlayOf, rollup, emptyStat, mergeStat, addVm, addBm, namePath, hiddenAt, subtreeKeys, cmpName } from './build.js';
 
 const t = (v) => (typeof v === 'string' ? v.trim() : '');
 const lc = (v) => t(v).toLowerCase();
@@ -17,7 +18,18 @@ const pct = (v) => { const n = numOrNull(v); return n != null && n >= 0 ? n : nu
 const some = (v) => { const n = numOrNull(v); return n != null && n > 0 ? n : null; };   // 0 vCPU · 0 MB 인 VM 은 없다 — 수집기가 못 읽은 값을 0 으로 준 것
 
 /**
- * VM 한 대. x: { key, aliasKeys, backup, gpuPct(undefined = 이 VM 의 GPU 를 읽은 적 없음), stale(그 vCenter 를 못 읽는 중), now, perfStaleMs }
+ * VM 의 디스크가 놓인 데이터스토어 이름들 — null = 모름, [] = 디스크가 없음.
+ *   구성을 아직 못 받은 것만이 아니라, 디스크는 있는데 이름을 하나도 얻지 못한 것 · 장치가 하나도 없는 것(vCenter 가 그 VM 의 장치 칸을 주지 않으면 수집이 빈 목록으로 남긴다)도 모름이다.
+ */
+function dsOf(dev) {
+  if (!Array.isArray(dev?.disks)) return null;
+  const names = [...new Set(dev.disks.map((k) => t(k?.datastore)).filter(Boolean))]; if (names.length) return names;
+  const rest = ['nics', 'cdroms', 'floppies'].some((k) => dev[k]?.length > 0) || ['usb', 'serial', 'parallel', 'omitted'].some((k) => dev[k] > 0);
+  return !dev.disks.length && rest ? [] : null;
+}
+
+/**
+ * VM 한 대. x: { key, aliasKeys, backup, bk(어느 솔루션이 백업하는가 — backup.js), gpuPct(undefined = 이 VM 의 GPU 를 읽은 적 없음), stale(그 vCenter 를 못 읽는 중), now, perfStaleMs }
  */
 export function vmDevice(vm, x) {
   const vc = t(vm.vcenterId); const on = vm.powerState === 'POWERED_ON'; const off = vm.powerState === 'POWERED_OFF';
@@ -26,18 +38,21 @@ export function vmDevice(vm, x) {
   const used = numOrNull(vm.storageGB); const more = numOrNull(vm.uncommittedGB);   // 할당 = 쓴 것 + 아직 안 쓴 것 — 한쪽이라도 모르면 모름(vmExportCatalog 와 같다)
   const ips = [...new Set([vm.ipAddress, ...(Array.isArray(vm.ipAddresses) ? vm.ipAddresses : [])].map(t).filter(isIp))].slice(0, 32);
   return {
-    kind: 'vm', key: x.key, aliasKeys: x.aliasKeys || [], vc, id: t(vm.id), name: t(vm.name), os: t(vm.guestOS), on, off, sus: vm.powerState === 'SUSPENDED', tpl: vm.template === true,
+    kind: 'vm', key: x.key, aliasKeys: x.aliasKeys || [], vc, id: t(vm.id), name: t(vm.name), os: t(vm.guestOS), on, off, sus: vm.powerState === 'SUSPENDED', tpl: vm.template === true, sys: isSystemVm(vm),
     host: t(vm.host), hostKey: t(vm.host) ? `${vc}|${lc(vm.host)}` : '',
     vcpu: some(vm.cpuCount), memMB: some(vm.memMB), usedGB: used, diskGB: used == null || more == null ? null : used + more,
     cpu: on && !x.stale ? pct(vm.cpuUsagePct) : null, memPct: on && !x.stale ? pct(vm.memUsagePct) : null, io: fresh ? rate(fresh.diskKBps) : null, net: fresh ? rate(fresh.netKBps) : null,
-    hasGpu: !!vm.gpu, gpu: vm.gpu && on ? pct(x.gpuPct) : null, backup: x.backup, ips, hn: t(vm.cfg?.guestHostName),
+    hasGpu: !!vm.gpu, gpu: vm.gpu && on ? pct(x.gpuPct) : null, backup: x.backup, bk: x.bk, ips, hn: t(vm.cfg?.guestHostName),
+    ds: dsOf(vm.dev),
   };
 }
-/** 물리 서버 한 대(gather 의 bm 구성원). x: { gpuPct(undefined = 모름), hasGpu } */
+/** 물리 서버의 운영체제 글 — 이름에 판이 들어 있거나 Windows(판 글자가 빌드 번호)면 이름만. 웹 bmFolders/hwText.js osText 와 같은 판정(짧게 줄이지는 않는다). */
+export const osWord = (os) => { const name = t(os?.name); const ver = t(os?.ver); return (ver && !/^(?:microsoft )?windows/i.test(name) && !name.includes(ver) ? `${name} ${ver}` : name).trim().slice(0, 160); };
+/** 물리 서버 한 대(gather 의 bm 구성원). x: { gpuPct(undefined = 모름), hasGpu, hw(iDRAC 하드웨어 요약 — idrac/hwSummary.js · 없으면 운영체제 · 디스크를 모른다) } */
 export function bmDevice(m, x = {}) {
   const u = m.usage?.state === 'ok' ? m.usage : null;
   return {
-    kind: 'bm', key: m.key, aliasKeys: m.aliasKeys || [], vc: t(m.corp), name: t(m.name), nameIsAddr: !!m.nameIsAddr, tag: t(m.serviceTag), model: t(m.model), powered: m.powered ?? null,
+    kind: 'bm', key: m.key, aliasKeys: m.aliasKeys || [], vc: t(m.corp), name: t(m.name), nameIsAddr: !!m.nameIsAddr, tag: t(m.serviceTag), model: t(m.model), os: osWord(x.hw?.os), diskGB: numOrNull(x.hw?.disk?.gb), powered: m.powered ?? null,
     cores: numOrNull(m.cores), memGB: numOrNull(m.memGB), cpu: u ? pct(u.cpuPct) : null, memPct: u ? pct(u.memPct) : null, io: u ? pct(u.io?.diskBps) : null, net: u ? pct(u.io?.netBps) : null,
     hasGpu: x.hasGpu === true || x.gpuPct !== undefined, gpu: pct(x.gpuPct), faults: m.faults === null || m.faults === undefined ? null : m.faults, at: numOrNull(u?.at), m,
   };
@@ -64,7 +79,7 @@ export const prepare = (o) => drainGenerator(prepareSteps(o));
 export const buildForest = (p, data, o) => drainGenerator(forestSteps(p, data, o));
 
 /** 스냅샷 + 입력 한 벌에 한 번만 만드는 것 — 장비 목록 · vCenter 폴더 바탕. */
-export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Set(), bmHeld = null, vmKeyOf, vmAliasKeys, backupOfVm = () => undefined, unread = new Set(), gpuOfVm = () => undefined, gpuOfBm = new Map(), hasGpuBm = () => false, now = Date.now(), refreshMs }) {
+export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Set(), bmHeld = null, vmKeyOf, vmAliasKeys, backupOfVm = () => undefined, bkOfVm = () => undefined, hwOfBm = () => null, unread = new Set(), gpuOfVm = () => undefined, gpuOfBm = new Map(), hasGpuBm = () => false, now = Date.now(), refreshMs }) {
   const perfStaleMs = staleAfterMs(refreshMs);
   const vcs = new Map();
   for (const v of snap?.vcenters || []) { const id = t(v?.id); if (id && !vcs.has(id)) vcs.set(id, { vc: v, id, name: t(v.name) || id, raw: [], vms: [] }); }
@@ -73,7 +88,7 @@ export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Se
     if ((++n & 511) === 0) yield;
     const e = vcs.get(t(vm?.vcenterId)); if (!e) continue;
     const { key, keyKind } = vmKeyOf(vm);
-    e.raw.push(vm); e.vms.push(vmDevice(vm, { key, aliasKeys: vmAliasKeys(vm, keyKind), backup: backupOfVm(vm), gpuPct: gpuOfVm(vm), stale: unread.has(e.id), now, perfStaleMs }));
+    e.raw.push(vm); e.vms.push(vmDevice(vm, { key, aliasKeys: vmAliasKeys(vm, keyKind), backup: backupOfVm(vm), bk: bkOfVm(vm), gpuPct: gpuOfVm(vm), stale: unread.has(e.id), now, perfStaleMs }));
   }
   const vmBy = new Map(); const dupVm = new Set(); const vmAlias = new Map(); const noUuid = new Set(uuidUnread);   // noUuid = 식별값을 못 읽은 VM 이 한 대라도 있는 vCenter(그 VM 이 '없어진 것' 의 정체일 수 있다)
   for (const e of vcs.values()) {
@@ -89,7 +104,7 @@ export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Se
   const held = new Set(bmHeld || []); for (const m of bmAll) for (const k of m.aliasKeys || []) held.add(k);
   const bmList = bms.map((m) => {
     const ok = okIn.get(t(m.corp)); const aliasKeys = (m.aliasKeys || []).filter((k) => !!ok?.has(k));
-    return bmDevice({ ...m, aliasKeys }, { gpuPct: gpuOfBm.has(m.key) ? gpuOfBm.get(m.key) : undefined, hasGpu: hasGpuBm(m) });
+    return bmDevice({ ...m, aliasKeys }, { gpuPct: gpuOfBm.has(m.key) ? gpuOfBm.get(m.key) : undefined, hasGpu: hasGpuBm(m), hw: hwOfBm(m) });
   });
   const bmAlias = new Map(); for (const d of bmList) for (const a of d.aliasKeys) bmAlias.set(`${d.vc}|${a}`, d);
   return { vcs, vmBy, vmAlias, dupVm, bms: bmList, bmBy: new Map(bmList.map((d) => [d.key, d])), bmAlias, noUuid, bmHeld: held };
@@ -137,13 +152,15 @@ export function deviceState(byId, d, x) { if (x.state === 'nofold') return 'nofo
  *   합계는 **장비의 원래 vCenter** 로 가른다 — 읽은 vCenter 의 VM 을 못 읽는 vCenter 의 폴더로 옮겨 두었다고 합계에서 사라지지 않는다.
  * @returns {{ list: {id,name,state,tree,roll,at,sum}[], byId: Map, total: stat, unread: number, placeOf: Map }}
  */
+/** 넣어 둔 스토리지 · 네트워크 장비가 있는가 — 범위 계정에는 손으로 적은 것만 센다(등록된 장비는 그 뒤로 다른 법인의 것이 됐을 수 있고, 그것은 여기서 알 수 없다 — routes/api/svcTree.js gearKit). */
+const gearHeld = (rec, allowed) => Object.values(rec?.gears || {}).some((p) => !allowed || p.key.startsWith('h:'));
 export function* forestSteps(prep, data, { allowed = null, unread = new Set(), hold = new Map() } = {}) {
   const list = []; const byId = new Map(); const placeOf = new Map(); const total = emptyStat(); let nUnread = 0; const sees = seesRec(prep, allowed);
   for (const e of prep.vcs.values()) {
     if (allowed && !allowed.has(e.id)) continue;
-    yield; const h = hold.get(e.id); const o = placesOf(data, e.id); const held = e.base.mode === 'none' && (o.bms.some(([k, p]) => sees('bm', k, p)) || o.vms.some(([k, p]) => sees('vm', k, p)) || o.away.some(([k, p]) => sees('vm', k, p))); const tree = overlayOf(e.base, data.vcs[e.id], held);
+    yield; const h = hold.get(e.id); const o = placesOf(data, e.id); const held = e.base.mode === 'none' && (o.bms.some(([k, p]) => sees('bm', k, p)) || o.vms.some(([k, p]) => sees('vm', k, p)) || o.away.some(([k, p]) => sees('vm', k, p)) || gearHeld(data.vcs[e.id], allowed)); const tree = overlayOf(e.base, data.vcs[e.id], held);
     const state = h === 'corp-pending' ? 'pending' : h === 'corp-disabled' ? 'disabled' : unread.has(e.id) ? 'unread' : tree.blind ? 'nofold' : 'ok';
-    const x = { id: e.id, name: e.name, state, tree, at: new Map(), guest: false };   // guest = 다른 vCenter 의 장비가 들어와 있다
+    const x = { id: e.id, name: e.name, state, tree, at: new Map(), gears: gearsAt(tree, data.vcs[e.id]), guest: false };   // guest = 다른 vCenter 의 장비가 들어와 있다
     list.push(x); byId.set(e.id, x);
   }
   const put = (x, k, d) => {
@@ -175,6 +192,25 @@ export function* forestSteps(prep, data, { allowed = null, unread = new Set(), h
   return { list, byId, total, unread: nUnread, placeOf };
 }
 
+/**
+ * 직접 넣은 스토리지 · 네트워크 장비 — Map<지금 놓인 폴더 키, 기록[]>. 한 장비는 여러 폴더에 들어갈 수 있다(결정 86) · 가리키던 폴더가 없어져 두 기록이 한 폴더로 모이면 한 번만 센다(나중 것).
+ *   합계(VM · 물리 서버)에는 들어가지 않는다. 그 장비를 이 계정이 볼 수 있는지는 부르는 쪽(routes/api/svcTree.js gearKit)이 가른다.
+ */
+function gearsAt(tree, rec) {
+  const at = new Map();
+  for (const p of Object.values(rec?.gears || {})) {
+    const k = tree.placeKey(p.folder); let l = at.get(k); if (!l) { l = new Map(); at.set(k, l); }
+    const was = l.get(p.key); if (!was || p.at > was.at) l.set(p.key, p);
+  }
+  return new Map([...at].map(([k, l]) => [k, [...l.values()]]));
+}
+/** 그 폴더(하위 포함 · 뺀 폴더 제외)에 직접 넣은 장비의 기록 — 같은 장비는 한 번만. own = 바로 아래만. 뺀 폴더 · 없는 폴더면 빈 배열. */
+export function gearsUnder(x, k, { own = false } = {}) {
+  if (own) return x.gears.get(k) || []; if (!x.gears.size || hiddenAt(x.tree, k)) return [];
+  const out = new Map(); for (const f of k === '' ? ['', ...x.roll.rows.filter((r) => !r.underHidden && !r.node.hidden).map((r) => r.k)] : subtreeKeys(x.roll.rows, k)) for (const p of x.gears.get(f) || []) if (!out.has(p.key)) out.set(p.key, p);
+  return [...out.values()];
+}
+
 /** 장비의 지금 폴더 — { path:[이름…], hidden } | null(폴더 없음 · 뿌리면 path 가 빈 배열). */
 export function whereIs(forest, key) {
   const p = forest.placeOf.get(key); if (!p) return null;
@@ -194,16 +230,17 @@ export function placesOf(data, vc) {
   return m.get(vc) || NONE;
 }
 const pathIn = (tree, k) => (k === '' ? '맨 위' : namePath(tree, k).join(' › '));
-const ORDER = Object.freeze({ hidden: 0, name: 1, parent: 2, added: 3, removed: 4, bm: 5, vm: 6 });
+const ORDER = Object.freeze({ st: -2, net: -1, hidden: 0, name: 1, parent: 2, added: 3, removed: 4, bm: 5, vm: 6 });
 /**
- * '바꾼 곳' — vCenter 와 다르게 해 둔 것(그 vCenter 하나). 줄: { t: hidden|name|parent|added|removed|bm|vm, k(폴더 키) | key(장비 키), name, to?, was?, vms?, bms?, gone?, off?, at }.
+ * '바꾼 곳' — vCenter 와 다르게 해 둔 것(그 vCenter 하나). 줄: { t: st|net|hidden|name|parent|added|removed|bm|vm, k(폴더 키) | key(장비 키), name, to?, was?, vms?, bms?, gone?, off?, at }.
  *   gone = 가리키던 폴더 · 장비가 지금 목록에 없다 — 'sure'(다 읽었는데 없음) · 'maybe'(못 읽는 중 · 빈 폴더를 알 수 없는 수집 · 상한에서 잘린 목록이라 단정하지 못함).
  *   off = 기록은 있는데 지금 적용하지 않는 까닭 — 'lost'(옮길 곳 · 만든 곳의 폴더를 찾지 못함 — 장비면 가장 가까운 위 폴더에 있다) · 'loop'(서로의 안이 됨) · 'dup'(같은 식별값의 VM 이 둘) · 'corp'(적용하지만 장비가 다른 법인으로 바뀌었다).
  *   away = 이 vCenter 의 VM 을 다른 vCenter 의 폴더로 옮겨 둔 것(그 vCenter 의 목록에도 같은 줄이 있다) — 이 vCenter 에서도 되돌릴 수 있다.
  * 조회 범위(forest) 밖 장비의 기록은 줄도 수도 만들지 않는다 — 내 폴더에 들어 있어도 이름 · 키 · 주소를 알리지 않는다(원래 vCenter 를 모르는 기록도 범위 계정에는 싣지 않는다).
+ * @param {(p:object)=>object|null} [o.gear] 직접 넣은 장비의 기록 → 그 계정에 보이는 줄의 칸({ key, name, hand?, gone?, off? }) · 볼 수 없으면 null
  * @param {(c:object)=>object} [o.mask] 그 계정에 보이는 줄로 바꾼다(이름 · 키) — **바꾼 뒤에** 정렬한다(가린 원문의 순서가 드러나지 않게 — 호출부가 앞 몇 건만 싣는다).
  */
-export function changesOf(x, data, prep, forest, { bmSure = true, allowed = null, sameCorp = () => true, mask = (c) => c } = {}) {
+export function changesOf(x, data, prep, forest, { bmSure = true, allowed = null, sameCorp = () => true, gear = () => null, mask = (c) => c } = {}) {
   const { tree } = x; const rowOf = new Map(x.roll.rows.map((r) => [r.k, r])); const out = [];
   const path = (k) => pathIn(tree, k); const full = x.state === 'ok' && tree.mode === 'list' && !tree.over;
   for (const n of tree.nodes.values()) {
@@ -216,6 +253,7 @@ export function changesOf(x, data, prep, forest, { bmSure = true, allowed = null
     if (n.removed) out.push({ ...b, t: 'removed', name: n.name, to: path(tree.placeKey(n.parent)) });
   }
   for (const { k, e } of tree.gone) for (const w of ['hidden', 'name', 'parent', 'removed']) if (e[w] !== undefined) out.push({ k, t: w, name: w === 'name' ? e.name : tree.seenName(k), was: w === 'name' ? tree.seenName(k) : undefined, gone: full ? 'sure' : 'maybe', at: e.at || 0 });
+  for (const [k, list] of x.gears) for (const p of list) { const c = gear(p); if (c) out.push({ t: p.g, k, key: c.key, name: c.name, to: path(k), at: p.at, ...(c.hand ? { hand: true } : {}), ...(c.gone ? { gone: c.gone } : {}), ...(tree.lost(p.folder) ? { off: 'lost', was: tree.seenName(p.folder) } : c.off ? { off: c.off } : {}) }); }
   const mine = placesOf(data, x.id);
   for (const [kind, list] of [['bm', mine.bms], ['vm', mine.vms], ['vm', mine.away]]) for (const [key, p] of list) {
     const d = deviceOf(prep, kind, key, p); const from = d?.vc || p.from || '';

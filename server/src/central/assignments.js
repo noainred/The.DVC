@@ -7,19 +7,18 @@
  * CONFIG_DIR/agent-results.json (0600; scan summaries).
  */
 
+import { ipTokens } from '../idrac/iprange.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // v2.538: 이 파일은 v2.537 까지 봉인 대상 미등록이었다(감사 M4 계열)
-import { parseCsvRows } from '../util/csv.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
 import { capStr } from '../util/capStr.js';
 import { makeSettingsLoadError } from '../util/settingsLoadError.js'; // v2.727(감사 D-01): 손상 → 설정 pull 503(v2.631 규약)
 import { makeJsonFileReader, readJsonFile, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회차 ⓐ: 읽기 오류 ≠ 손상(공용 읽기 판정)
 import { inRetryWindow } from '../util/jsonFileRead.js';   // 128회차: 재읽기 간격 판정은 공용(시계가 뒤로 가도 그 차만큼 굳지 않게)
-import { accessMoved } from '../util/secretCarry.js'; // v2.731(점검 A3-01 ②): 접속처가 바뀌면 저장 비밀번호를 승계하지 않는다
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
 const FILE = path.join(config.configDir, 'agent-assignments.json');
@@ -73,7 +72,7 @@ function writeRefusal() {
   if (readBlocked()) return { ok: false, code: 'registry-unreadable', status: 503, readError: true,
     reason: `iDRAC 스캔 배정 파일(agent-assignments.json)을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류이고 원본은 그대로 있습니다. 파일 권한 · 소유자(포탈 서비스 계정) · 디스크를 확인하세요(${Math.round(READ_RETRY_MS / 1000)}초마다 다시 읽고, 읽히면 저장이 다시 열립니다).` };   // 87회차 ⓐ
   return { ok: false, code: 'registry-unreadable', status: 503,
-    reason: 'iDRAC 스캔 배정 파일(agent-assignments.json)을 읽지 못한 상태라 저장하지 않았습니다 — 지금 한 엣지를 저장하면 손상 보존본(.corrupt.*)에만 남은 다른 엣지의 배정이 빠져 그 엣지들의 위임 스캔이 멈춥니다. 보존본을 되돌리고 재시작하거나, 서비스 점검의 설정 파일에서 기본값으로 확정하거나, 전체 목록 가져오기(바꾸기)로 목록 전체를 다시 정하세요.' };
+    reason: 'iDRAC 스캔 배정 파일(agent-assignments.json)을 읽지 못한 상태라 저장하지 않았습니다 — 지금 한 엣지를 저장하면 손상 보존본(.corrupt.*)에만 남은 다른 엣지의 배정이 빠져 그 엣지들의 위임 스캔이 멈춥니다. 보존본을 되돌리고 재시작하거나, 서비스 점검의 설정 파일에서 기본값으로 확정하세요.' };
 }
 
 function save(list) {
@@ -99,53 +98,21 @@ export function getAssignment(agentName) {
   return loadAssignments().find((a) => String(a.agent).trim().toLowerCase() === key) || null;
 }
 
-/**
- * 스캔 대역 비교 키(순수) — 줄·쉼표로 나눈 항목을 정규화한 집합. 순서·공백·대소문자·주석('#' 뒤)만 다른 입력은 같은 대역이다
- * (idrac/iprange.js expandIpList 와 같은 구분자 — 줄 · 쉼표. CSV 가져오기는 ';'·'|' 를 줄로 바꿔 둔다).
- */
-export function ipsKey(v) {
-  const items = [];
-  for (const line of String(v ?? '').split(/\r?\n/)) {
-    const body = line.split('#')[0];
-    for (const t of body.split(/[,;|]/)) { const k = t.replace(/\s+/g, '').toLowerCase(); if (k) items.push(k); }
-  }
-  return [...new Set(items)].sort().join(',');
-}
-
-/**
- * 폐기 안내(응답 skipped·passwordDropped 의 reason) — 엣지는 다음 배정 조회에서 빈 비밀번호를 받는다.
- * v2.732(점검 2회차 B1-03): 2.731 이상 엣지는 빈 비밀번호 할당을 **스캔하지 않는다**(agent/scanner.js 'no-password' — 대역 전체에
- *   빈 비밀번호로 로그인하면 계정이 잠긴다). 예전 문구 '스캔은 iDRAC 로그인에 실패합니다' 는 2.730 이하 엣지에만 맞는 말이라
- *   관리자가 iDRAC 인증 실패 로그·계정 잠금을 찾게 했다(건너뜀을 실패라 말하지 않는다 — v2.513 규약). 구버전 엣지의 실패는 단서로 남긴다.
- */
-export const ASSIGN_PASSWORD_DROPPED_REASON = 'IP 대역·iDRAC 계정이 바뀌어 저장된 iDRAC 비밀번호를 폐기했습니다 — 새 대역에 보낼 비밀번호를 다시 입력하세요(그 전까지 이 에이전트는 iDRAC 스캔을 하지 않습니다. 단 2.730 이하 엣지는 빈 비밀번호로 로그인을 시도해 실패합니다).';
-
-/**
- * 반환 [entry, err, dropped]. dropped = 기존 비밀번호를 승계하지 않고 버렸는가.
- * v2.731(점검 A3-01 ②): 대역(ips — 정규화 집합)·계정(username)이 바뀌었는데 새 비밀번호가 없으면 기존 비밀번호를 승계하지 않는다
- *   (server/CLAUDE.md '접속처가 바뀌면 저장 비밀을 승계하지 않는다 — 자격증명 스토어 전부'. 형제 idrac/scanRanges.js 는 v2.606
- *   LEFT2606-02 에 같은 결함을 고쳤는데 이 스토어만 빠졌다). 예전에는 수정 창(비밀번호 칸이 빈 채로 열린다)에서 대역만 바꿔
- *   저장하면 엣지가 새 대역의 Redfish 응답 호스트마다 저장 iDRAC 비밀번호로 로그인했다(재현). CSV merge 가져오기도 이 함수를 지난다.
- *   대역 '추가' 도 대상이다 — 추가된 대역이 곧 새 접속처다.
- */
-function normalize(body, existing = null) {
-  const e = existing ? { ...existing } : {};
-  const agent = String(body.agent ?? e.agent ?? '').trim();
-  const ips = String(body.ips ?? e.ips ?? '').trim();
-  const username = String(body.username ?? e.username ?? '').trim();
+/** 배정 한 건 정규화 — [entry, err]. */
+function normalize(body) {
+  const agent = String(body.agent ?? '').trim();
+  const ips = String(body.ips ?? '').trim();
+  const username = String(body.username ?? '').trim();
   if (!agent) return [null, '에이전트 이름(agent)은 필수입니다.'];
   if (!ips) return [null, 'IP 대역(ips)은 필수입니다.'];
   if (!username) return [null, 'iDRAC 계정(username)은 필수입니다.'];
-  const newPw = body.password ? String(body.password) : '';
-  const moved = Boolean(existing) && (ipsKey(e.ips) !== ipsKey(ips) || accessMoved({ username: e.username || '' }, { username }, ['username']));
-  const dropped = !newPw && moved && Boolean(e.password);
-  return [{
-    agent, ips, username,
-    password: newPw || (dropped ? '' : e.password || ''),
-    enabled: body.enabled != null ? Boolean(body.enabled) : (e.enabled != null ? e.enabled : true),
-  }, null, dropped];
+  return [{ agent, ips, username, password: body.password ? String(body.password) : '', enabled: body.enabled != null ? Boolean(body.enabled) : true }, null];
 }
 
+/** 배정의 IP 칸(줄 · 쉼표 · ';' · '|' 구분 · '#' 주석) → 대역 조각. */
+export const assignRanges = (ips) => ipTokens(String(ips ?? '').replace(/[;|]/g, ','));
+
+/** 데모 자료 · 시험용 — 사람이 새 배정을 만드는 길은 v3.128 에 닫혔다(iDRAC 스캔 대역으로 등록한다 — routes/admin/horizonAssign.js). */
 export function addAssignment(body) {
   const list = loadAssignments();
   const refused = writeRefusal(); if (refused) return refused;
@@ -156,85 +123,21 @@ export function addAssignment(body) {
   return { ok: true, assignment: redact(entry) };
 }
 
-export function updateAssignment(agent, body) {
-  const list = loadAssignments();
-  const refused = writeRefusal(); if (refused) return refused;
-  const idx = list.findIndex((a) => a.agent.toLowerCase() === String(agent).toLowerCase());
-  if (idx === -1) return { ok: false, reason: `없는 에이전트: ${agent}` };
-  const [entry, err, dropped] = normalize({ ...body, agent: list[idx].agent }, list[idx]);
-  if (err) return { ok: false, reason: err };
-  list[idx] = entry; save(list);
-  // v2.731(A3-01 ②): 폐기 사실은 응답이 말한다(v2.607 droppedSecrets 규약 — 화면 views/droppedSecretText.js 가 읽는다).
-  return { ok: true, assignment: redact(entry), ...(dropped ? { droppedSecrets: ['password'], skipped: [{ field: 'password', reason: ASSIGN_PASSWORD_DROPPED_REASON }] } : {}) };
-}
-
 export function removeAssignment(agent) {
+  const r = removeAssignments([agent]);
+  return r.ok && !r.removed ? { ok: false, reason: `없는 에이전트: ${agent}` } : r;
+}
+/** 여러 배정을 한 번에 지운다(대역으로 옮긴 뒤 — central/legacyAssignFold.js). */
+export function removeAssignments(agents) {
   const list = loadAssignments();
   const refused = writeRefusal(); if (refused) return refused;
-  const next = list.filter((a) => a.agent.toLowerCase() !== String(agent).toLowerCase());
-  if (next.length === list.length) return { ok: false, reason: `없는 에이전트: ${agent}` };
-  save(next);
-  return { ok: true };
+  const drop = new Set(agents.map((a) => String(a).toLowerCase()));
+  const next = list.filter((a) => !drop.has(a.agent.toLowerCase()));
+  if (next.length !== list.length) { try { save(next); } catch (e) { return { ok: false, status: 500, reason: `저장 실패: ${e.message || e}` }; } }
+  return { ok: true, removed: list.length - next.length };
 }
-
-/**
- * Parse an assignments CSV. Columns: agent, ips, username, password, enabled.
- * The ips cell may hold several ranges separated by ';' or '|' (commas are the
- * CSV delimiter). A header row is optional. Lines starting with '#' are skipped.
- */
-export function parseCsv(text) {
-  // RFC4180 파서로 통일 — 위임 스캔용 iDRAC 비밀번호에 쉼표/따옴표/줄바꿈이 있어도 온전히 보존한다
-  // (idrac/registry.js와 동일). 이전 line.split(',')는 p@ss,w0rd 같은 비번을 잘라 위임 스캔이 전부
-  // 인증 실패(401)했다. 주석(#)으로 시작하는 레코드는 건너뛴다.
-  const rows = parseCsvRows(text).filter((r) => !String(r[0] ?? '').trim().startsWith('#'));
-  if (!rows.length) return [];
-  const headerCells = rows[0].map((h) => h.trim().toLowerCase());
-  const hasHeader = headerCells.includes('agent') && headerCells.includes('ips');
-  const cols = hasHeader ? headerCells : ['agent', 'ips', 'username', 'password', 'enabled'];
-  const out = [];
-  for (const cells of rows.slice(hasHeader ? 1 : 0)) {
-    const row = {};
-    // 비밀번호는 앞뒤 공백이 유의미할 수 있어 trim하지 않는다(다른 필드만 trim).
-    cols.forEach((c, i) => { const v = cells[i] ?? ''; row[c] = c === 'password' ? v : v.trim(); });
-    if (!row.agent) continue;
-    out.push({
-      agent: row.agent,
-      ips: (row.ips || '').split(/[;|]/).map((s) => s.trim()).filter(Boolean).join('\n'),
-      username: row.username || 'root',
-      password: row.password || '',
-      enabled: !/^(0|false|no|off|중지|disabled)$/i.test((row.enabled || 'true').trim()),
-    });
-  }
-  return out;
-}
-
-/**
- * Import assignments. mode 'merge' (default) upserts by agent name; 'replace'
- * swaps the whole list. Returns { ok, mode, added, updated, skipped[], total }.
- */
-export function importAssignments(incoming, mode = 'merge') {
-  if (!Array.isArray(incoming)) return { ok: false, reason: 'assignments 배열을 찾을 수 없습니다.' };
-  const existing = loadAssignments();
-  if (mode !== 'replace' || readBlocked()) { const refused = writeRefusal(); if (refused) return refused; }   // 18회차 B-3: 바꾸기(목록 전체)만 손상 중에도 쓴다 — 87회차 ⓐ: 읽기 오류(원본 그대로)는 바꾸기도 거절
-  const result = mode === 'replace' ? [] : [...existing];
-  let added = 0, updated = 0;
-  const skipped = [];
-  const passwordDropped = []; // v2.731(A3-01 ②): merge 로 대역·계정이 바뀌어 비밀번호를 승계하지 않은 에이전트(화면 passwordDroppedLines)
-  for (const raw of incoming) {
-    const base = mode === 'replace' ? null : existing.find((a) => a.agent.toLowerCase() === String(raw?.agent || '').toLowerCase());
-    const [entry, err, dropped] = normalize(raw || {}, base);
-    if (err) { skipped.push({ agent: raw?.agent || '(이름없음)', reason: err }); continue; }
-    if (dropped) passwordDropped.push({ name: entry.agent, reason: ASSIGN_PASSWORD_DROPPED_REASON });
-    const idx = result.findIndex((a) => a.agent.toLowerCase() === entry.agent.toLowerCase());
-    if (idx >= 0) { result[idx] = entry; updated++; } else { result.push(entry); added++; }
-  }
-  // 안전장치: 'replace'인데 유효 항목이 0건이면 전체 삭제 금지(빈/무효 CSV로 스캔 할당 소실 방지).
-  if (mode === 'replace' && result.length === 0) {
-    return { ok: false, mode, added: 0, updated: 0, skipped, total: existing.length, reason: '가져올 유효한 할당이 없어 전체 교체를 취소했습니다(기존 유지).' };
-  }
-  save(result);
-  return { ok: true, mode, added, updated, skipped, total: result.length, ...(passwordDropped.length ? { passwordDropped } : {}) };
-}
+/** 지금 이 파일에 쓸 수 없는 이유(없으면 null). */
+export function assignmentsWriteRefusal() { loadAssignments(); return writeRefusal(); }
 
 // ---- results --------------------------------------------------------------
 

@@ -1,16 +1,23 @@
 /* 설정 › 보안 › SSH 공용 접속(v3.9.0) — 그리드 · 플렉스 자식 min-width:0 · 버튼 여러 개 행은 flex-wrap · 400px 은 표 안 스크롤 · 글자 대문자 변환 금지 */
 .ssa { display: grid; gap: 12px; min-width: 0; }
+.ssa.ssa-page { display: flex; flex-direction: column; }   /* 격자 칸 안에서는 sticky 가 자기 칸을 벗어나지 못한다(.ssa-say) */
+.ssa.ssa-page > * { flex: 0 0 auto; }   /* 줄 안에서 폭을 정하는 flex-basis(.ssa-main 560px)가 세로에서는 높이가 된다 — 짧은 탭에 빈 틈이 생겼다(재현) */
 .ssa h3 { margin: 0; }
 .ssa h4 { margin: 0; font-size: 13.5px; }
 .ssa code { font-size: 11.5px; }
+.ssa a:not(.btn) { color: var(--accent); text-decoration: underline; }
 .ssa-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: flex-start; min-width: 0; }
 .ssa-title { display: grid; gap: 4px; flex: 1 1 520px; min-width: 0; }
 .ssa-note { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; overflow-wrap: anywhere; }
 .ssa-sub { font-size: 11.5px; color: var(--text-dim); }
+/* 누른 결과 — 폼은 표 아래에 열리고 이 글은 탭 밑에 뜬다. 스크롤해 내려가 있어도 머리말 아래에 붙어 보이게 한다(실패를 못 보고 다시 누르면 같은 비밀번호가 또 나간다 — 재현 1440 · 400). */
+.ssa-say { position: sticky; top: calc(var(--topbar-h, 56px) + 6px); z-index: 6; display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px; background: var(--panel); font-size: 12.5px; line-height: 1.5; min-width: 0; }
+.ssa-say > span { flex: 1 1 auto; min-width: 0; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.ssa-say > .btn { flex: 0 0 auto; }
 .ssa-banner { margin: 0; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
 .ssa-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; min-width: 0; }
-.ssa-kpi { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); min-width: 0; }
-.ssa-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ssa-kpi { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); min-width: 0; }
+.ssa-kpi > b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .ssa-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-deep, var(--bg-soft)); width: fit-content; max-width: 100%; }
 .ssa-tab { min-height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .ssa-tab:hover { color: var(--text); }
@@ -62,6 +69,9 @@
 .ssa-opt input { margin-top: 3px; }
 .ssa-installed { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); min-width: 0; }
 .ssa-installed .ssa-otp { flex: 1 1 220px; }
+/* 키볼트 구분별 상태 — 아홉 열이 1440px(설정 사이드바 옆 약 896px)에서 가로 스크롤 없이 들어가게(‘읽지 못함’ 이 맨 끝이라 가려지면 모른다) */
+.kv-kinds th, .kv-kinds tbody td { padding-left: 7px; padding-right: 7px; }
+.kv-kinds tbody td:first-child { white-space: normal; min-width: 128px; }
 /* 키 표 — 기능 칸은 줄바꿈 허용(1440 에서 동작 열이 보이게) */
 .ssa-keys td:nth-child(3) { white-space: normal; min-width: 120px; }
 .ssa-keys td:first-child { white-space: normal; min-width: 170px; }
@@ -80,7 +90,14 @@
 /* 표 안 동작 버튼은 세로로(열 폭을 줄여 1440px 에서 동작 열이 가려지지 않게) */
 .sah-stack { flex-direction: column; align-items: stretch; }
 .sah-inline { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--text-dim); }
+.sah-inline > *, .sah-inline select { max-width: 100%; min-width: 0; }   /* 긴 서버 이름 + 표시가 든 고르기 칸이 화면 밖으로 나갔다(400px) */
 .sah-accform .sah-wide { grid-column: 1 / -1; }
 /* 계층 · 공통 계정 표 — 전역 'tbody td nowrap' 을 풀어 긴 기능 목록 · 로그인 이름이 칸 안에서 줄바꿈되게(1440px 에서 동작 열이 래퍼 밖으로 밀리지 않게) */
 .sah-t tbody td { white-space: normal; }
 .sah-t tbody td code { overflow-wrap: anywhere; }
+/* 공통 계정 표 — ‘거부한 서버 다시 시도’ 가 늘어 동작 칸이 1440px 에서 잘렸다: 칸 사이를 줄이고, 법인 이름 · 대수는 낱말 안에서 끊지 않는다 */
+.sah-acc th, .sah-acc tbody td { padding-left: 8px; padding-right: 8px; }
+.sah-acc tbody td:not(:first-child) { word-break: keep-all; }
+.kv-kpis .ssa-sub, .kv-kinds .ssa-sub { word-break: keep-all; }
+.kv-lost tbody td { word-break: keep-all; }
+.kv-lost tbody td:nth-child(2) code { white-space: nowrap; }

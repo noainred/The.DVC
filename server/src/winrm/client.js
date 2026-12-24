@@ -17,6 +17,18 @@ import { deviceTlsConnect, unwrapTlsPeer } from '../security/tlsTrust.js';
 import { withSsrfLookup } from '../util/ssrfLookup.js';   // DNS 리바인딩 차단(다른 장비 클라이언트와 같은 연결 옵션)
 
 export const WINRM_PORT = 5986;
+/**
+ * 인증서는 믿었지만(TLS 판정 통과) 그 서명 알고리즘으로 채널 바인딩 해시를 정할 수 없어 AUTHENTICATE 를 보내지 않은 경우(`cbt` — RFC 5929 4.1 · Ed25519 · RSASSA-PSS 등).
+ *   장비 신뢰 승인으로는 풀리지 않는다 — ‘승인하세요’ 로 안내하면 이미 승인한 사람이 같은 곳을 맴돈다(136회차).
+ */
+export const WINRM_CBT_REASON = 'WinRM 서버 인증서의 서명 알고리즘(Ed25519 · RSASSA-PSS 등)으로는 채널 바인딩 값을 정할 수 없어 비밀번호를 보내지 않았습니다 — 장비 신뢰 승인으로는 풀리지 않습니다. WinRM 인증서를 RSA · ECDSA(SHA-256 계열) 서명 인증서로 바꾸세요.';
+/** NTLM 에 보낼 계정명 · 도메인(로그인 이름 하나에서 — keyStore.loginNameOf 의 두 꼴): DOMAIN\user → (user, DOMAIN) · user@dom → (user@dom, '') · 로컬 → (user, ''). */
+export function ntlmNameOf(loginName) {
+  const s = (typeof loginName === 'string' ? loginName : loginName == null ? '' : String(loginName)).slice(0, 300).trim();
+  const i = s.indexOf('\\');
+  if (i > 0) return { username: s.slice(i + 1), domain: s.slice(0, i) };
+  return { username: s, domain: '' };
+}
 const MAX_STDIN = 64 * 1024;
 // 응답 하나의 상한 — 청한 MaxEnvelopeSize(512KB · wsman.envelope)보다 조금 크게(v3.25 3단계 반증 F5: 4MB 응답 하나를 읽는 데 0.2~0.5초 — 이벤트 루프)
 const MAX_RESPONSE = 640 * 1024;
@@ -77,7 +89,7 @@ const negotiateOf = (headers) => {
 /** WinRM(WS-Man) 응답 봉투 표지 — SOAP 1.2 이름공간 또는 WSManFault(앞 4KB 만 본다 — 선형). */
 const SOAP12_RE = /http:\/\/www\.w3\.org\/2003\/05\/soap-envelope|WSManFault/;
 
-export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null } = {}) {
+export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null, onPasswordSent = null } = {}) {
   if (!host || !username || typeof password !== 'string' || !password) throw new WinrmError('no-secret', 'WinRM 접속에는 계정과 비밀번호가 필요합니다(키 로그인은 SSH 방식에서만 됩니다).');
   if (!HOST_RE.test(String(host)) || String(host).length > 253) throw new WinrmError('bad-host', 'WinRM 접속처 글자가 올바르지 않습니다.');
   // v3.93 표준 입력(선택): 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길 — 문자열 · Buffer 만, 64KB 까지. 주지 않으면 예전과 같은 요청을 보낸다.
@@ -152,7 +164,7 @@ export async function winrmRun({ host, port = WINRM_PORT, username, domain = '',
     try { ({ message } = NTLM.authenticateMessage({ user: username, domain, password, negotiate: neg, challenge: ch, certDer: st.certDer })); }
     catch (e) { throw new WinrmError('cbt', String(e?.message || e).slice(0, 200)); }   // 채널 바인딩을 정할 수 없으면 AUTHENTICATE 를 보내지 않는다(F2)
     // ③ AUTHENTICATE 와 함께 셸 만들기(같은 연결) — 이 요청부터 비밀번호(NTLMv2 응답)가 나간다(2회차 B1: 판정 전 시한이면 passwordSent)
-    authSent = true;
+    authSent = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ }
     const created = await call(WS.ACTION.create, WS.createShellBody(), { options: WS.CREATE_OPTIONS }, `Negotiate ${message.toString('base64')}`);
     // 점검 1회차 R2: AUTHENTICATE 를 실은 요청이 401 이 아니면 비밀번호는 받아들여졌다 — 그 뒤의 실패(시한 · 상한 · Fault · 세션 잃음)는 afterLogin 을 단다.
     //   계정 탐침(accountGate)은 이것을 ‘성공’ 으로 본다(예전에는 ‘모름’ 이라 같은 계정 서버들을 하나씩 직렬로 돌렸다 — 3대 15초 · 50대면 약 50분).

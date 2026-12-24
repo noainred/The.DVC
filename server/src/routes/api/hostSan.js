@@ -38,7 +38,7 @@ import { normSerial } from '../../sanswitch/endpointKey.js';
 import { listDevices as listStorageDevices } from '../../storage/registry.js';
 import { localSnapshots as storageLocalSnaps } from '../../storage/store.js';
 import { edgeStorageSnapshots } from '../../central/storageEdge.js';
-import { datacenterOfVcenter, listDatacenters } from '../../datacenter/store.js';
+import { datacenterOfVcenter, listDatacenters, sameCorp } from '../../datacenter/store.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { ensureSanSwitchDemo } from '../../sanswitch/poller.js';
 import * as cdb from '../../cvp/db.js';
@@ -58,7 +58,7 @@ const EVENTS_MAX = 20;
 const NOT_FOUND = { ok: false, error: '호스트를 찾을 수 없습니다.', reason: '호스트를 찾을 수 없습니다.' };
 
 /** 도구 키 게이트 — hostExport.accessOf 와 같은 판정(관리자는 항상, 그 밖은 tools 권한 + 거부 목록). */
-function toolIssue(req, key) {
+export function toolIssue(req, key) {
   const actor = toolActorOf(req);
   const who = !config.auth.enabled ? { role: actor.role } : req.user;
   if (!userHasPermission(who, 'tools')) return { tool: key, reason: '기능(tools) 권한이 없습니다.' };
@@ -114,8 +114,9 @@ function corpLimitOf(req, snap, host) {
   return String(datacenterOfVcenter(host.vcenterId) || '');
 }
 
+const sameDc = (dc, corp) => String(dc || '') === corp || sameCorp(dc, corp);   // 손으로 고친 대문자 id 도 같은 법인
 /** 등록 스토리지 시리얼 색인(storage-summary 와 같은 규칙) — 시리얼 정규화 → 장비. corp 가 있으면 그 법인만. */
-function storageIndex({ corp = null, admin = true } = {}) {
+export function storageIndex({ corp = null, admin = true } = {}) {
   const devById = new Map(listStorageDevices().map((d) => [d.id, admin ? d : maskDeviceAddress(d)]));
   const bySerial = new Map();
   const put = (key, info) => { if (key && (typeof key === 'string' || typeof key === 'number') && !bySerial.has(normSerial(key))) bySerial.set(normSerial(key), info); };
@@ -123,21 +124,21 @@ function storageIndex({ corp = null, admin = true } = {}) {
     if (!snap?.ok) continue;
     const d = devById.get(snap.deviceId);
     if (!d) continue;
-    if (corp != null && String(d.datacenterId || '') !== corp) continue;
+    if (corp != null && !sameDc(d.datacenterId, corp)) continue;
     const info = { id: d.id, name: d.name || snap.name || '', type: d.type || '', datacenterId: String(d.datacenterId || '') };
     const apps = Array.isArray(snap.extra?.appliances) ? snap.extra.appliances : [];
     for (const k of [snap.serial, ...apps.map((a) => (a && typeof a === 'object' ? a.serviceTag : null))]) put(k, info);
   }
   // 스냅샷이 아직 없는 등록 장비도 시리얼이 등록돼 있으면 대조한다.
   for (const d of devById.values()) {
-    if (corp != null && String(d.datacenterId || '') !== corp) continue;
+    if (corp != null && !sameDc(d.datacenterId, corp)) continue;
     if (d.serial) put(d.serial, { id: d.id, name: d.name || '', type: d.type || '', datacenterId: String(d.datacenterId || '') });
   }
   return (serialNorm) => bySerial.get(serialNorm) || null;
 }
 
 /** 중앙 직접 + 엣지 push 스냅샷을 장비별 최신으로 합치고 등록부 이름·법인을 붙인다(목록 라우트와 같은 규칙). */
-async function fabricSnapshots({ corp = null, dcSet = null, admin = true } = {}) {
+export async function fabricSnapshots({ corp = null, dcSet = null, admin = true } = {}) {
   if (isMockMode()) { try { await ensureSanSwitchDemo(); } catch (e) { console.warn(`[hostsan] 데모 시드 실패: ${e.message}`); } }
   const reg = new Map(listSanDevices().filter((d) => d.enabled !== false).map((d) => [d.id, admin ? d : maskDeviceAddress(d)]));
   const byId = new Map();

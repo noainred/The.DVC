@@ -179,7 +179,7 @@ test('M2 스윕 — withSsh 호출부 표(한 번만 / 예외 · 사유) · 장�
   const DEVICE = '장비 수집 · 배포 — 장부 · 계정 단위 정지(acctGate · sshaccess/accountGate)를 쓰지 않음(v3.25 F1 범위 밖)';
   const TABLE = {
     'gpu/sshCollect.js': [2, 'single'],              // GPU 게스트 수집 · 게스트 테스트(장부) · 물리 서버 탐지(장부는 아니지만 IP 대역 전체에 같은 계정 — 14회차에 함께 켬)
-    'sshaccess/readServer.js': [1, 'single'], 'sshaccess/service.js': [2, 'single'],
+    'sshaccess/readServer.js': [1, 'single'], 'sshaccess/service.js': [1, 'single'], 'sshaccess/loginOnce.js': [1, 'single'],
     'bmusage/collectors/osSsh.js': [1, 'single'], 'bmusage/onboard/connTest.js': [1, 'single'], 'bmusage/snapshot/run.js': [1, 'single'], 'bmstor/collect.js': [1, 'single'],
     'agent/deploy.js': [5, DEVICE], 'isidu/collect.js': [3, DEVICE], 'llm/ollamaDeploy.js': [1, DEVICE], 'net/tcpdump.js': [2, DEVICE], 'pdu/collectors/apcSsh.js': [1, DEVICE],
     'proxy/deploy.js': [3, DEVICE], 'relaytopo/ops.js': [2, DEVICE], 'rma/deploy.js': [3, DEVICE], 'rma/exec.js': [1, DEVICE], 'routes/remote.js': [1, DEVICE],

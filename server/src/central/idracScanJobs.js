@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { expandIpList } from '../idrac/iprange.js';
 import { saveUnsupportedServers } from './unsupportedServers.js'; // v2.495: 비-Dell(미지원) 서버 영속 보관
 import { appendIdracScanLog } from '../idrac/scanLog.js';
-import { recordScanRangeRunByReqId } from '../idrac/scanRanges.js';
+import { recordScanRangeRunByReqId, getScanRangeRaw } from '../idrac/scanRanges.js';
 import { buildPendingRemedy, buildPushErrorRemedy } from './scanRemedy.js';
 // 자격증명 지문은 공용 모듈 하나가 소유한다(v2.528) — 스토리지 401 진단이 같은 표기를 쓴다.
 // 두 벌로 두면 표기가 갈라져 '법인 간 눈으로 대조' 라는 이 기능의 목적이 깨진다.
@@ -217,6 +217,7 @@ export function enqueueIdracScan(agent, { ips, username, password, ilo = null, v
     if (!jj) { pend.delete(rid); continue; } // gc로 사라진 잡의 잔여 reqId 정리
     if ((jj.action || 'scan') === 'scan' && jj.state === 'pending'
       && String(jj.datacenterId || '').trim() === dcNorm
+      && (!jj.rangeId || !rangeId || jj.rangeId === String(rangeId))   // v3.125: 같은 주소를 두 항목으로 둔 대역은 합치지 않는다(다른 항목의 계정으로 덮이고 결과가 한쪽에만 간다)
       && String(jj.ips || '').trim() === ipsNorm) {
       // 대상(대역·법인)이 같아도 자격증명/등록플래그가 다르면 병합하면 안 된다 — 비밀번호를
       // 고쳐 재스캔했는데 옛 잡을 재사용해 틀린 비번으로 스캔되거나, noRegister 의도(등록 보류
@@ -279,6 +280,19 @@ export function createPushScanJob(agent, { ips, username, password, ilo = null, 
   return reqId;
 }
 
+/**
+ * 등록하려는 주소마다 그것을 찾은 **가장 나중 스캔 잡을 맡긴 때**(보존 중인 끝난 잡만 — 10분). 등록 잡의 회신에는 언제 로그인됐는지가 없다: 등록 잡을 만든 때로 견주면 스캔과 등록 사이에 바꾼 장비를
+ *   ‘거부됨’ 으로 적는다. 찾은 스캔을 모르면 등록 잡을 만든 때를 쓴다(그 앞에 바꾼 계정은 예전처럼 표시한다 — 맞지 않는 값을 ‘적용’ 으로 두지 않는 쪽).
+ */
+function scansThatFound(key, found) {
+  const at = new Map(found.map((x) => [String(x?.ip ?? ''), 0])); at.delete('');
+  for (const j of jobs.values()) {
+    if (agentKeyOf(j) !== key || (j.action || 'scan') !== 'scan' || !Array.isArray(j.result?.found)) continue;
+    for (const x of j.result.found) if (at.has(x.ip) && j.createdAt > at.get(x.ip)) at.set(x.ip, j.createdAt);
+  }
+  return at;
+}
+
 /** UI가 위임 '등록' 요청(스캔에서 확인한 found 목록을 에이전트 현지에 등록) → reqId 반환. */
 export function enqueueIdracRegister(agent, { found, username, password, vcenterId = '', datacenterId = '', mode = 'merge' }) {
   gc();
@@ -288,7 +302,7 @@ export function enqueueIdracRegister(agent, { found, username, password, vcenter
   const pend = byAgent.get(key) || new Set();
   if (pend.size >= MAX_PENDING) return null;
   const reqId = newReqId();
-  jobs.set(reqId, { reqId, agent, action: 'register', found, username, password, vcenterId, datacenterId, mode, state: 'pending', createdAt: Date.now(), progress: { scanned: 0, total: found.length, at: Date.now() } });
+  jobs.set(reqId, { reqId, agent, action: 'register', foundAt: scansThatFound(key, found), found, username, password, vcenterId, datacenterId, mode, state: 'pending', createdAt: Date.now(), progress: { scanned: 0, total: found.length, at: Date.now() } });
   pend.add(reqId); byAgent.set(key, pend);
   return reqId;
 }
@@ -382,6 +396,26 @@ export function cancelIdracScanJob(reqId) {
   return { ok: true };
 }
 
+/**
+ * v3.125: 법인 관리로 바뀐 대역의 중앙 작업을 거둔다 — 아직 가져가지 않았거나, 가져갔지만 확인이 없어 다시 내려갈 수 있는(재인출) 작업. 작업에는 계정이 실려 있다.
+ *   이미 진행 보고가 온 작업은 엣지가 돌리는 중이라 그대로 둔다(계정은 이미 엣지에 있다). 대역의 최근 결과는 건드리지 않는다(실패가 아니다).
+ */
+export function dropRangeScanJobs(rangeId) {
+  const id = String(rangeId || ''); let n = 0;
+  if (!id) return 0;
+  for (const [rid, j] of jobs) {
+    if (j.rangeId !== id || j.dispatch === 'push' || !(j.state === 'pending' || (j.state === 'running' && !j.acked))) continue;
+    const why = '대역이 법인 관리로 바뀌어 중앙 스캔 작업을 거뒀습니다.';
+    j.state = 'error'; j.doneAt = Date.now(); j.claimDeadline = null; j.password = ''; j.ilo = null;
+    j.result = { scanned: 0, foundCount: 0, found: [], registered: 0, error: why };
+    addEvent(j, why, 'info');
+    const key = String(j.agent || '').trim().toLowerCase(); const pend = byAgent.get(key);
+    if (pend) { pend.delete(rid); if (!pend.size) byAgent.delete(key); }
+    n += 1;
+  }
+  return n;
+}
+
 /** 에이전트가 스캔 진행률 보고(중간) — { scanned, total, found }. */
 export function setIdracScanProgress(reqId, { scanned, total, found } = {}) {
   const j = jobs.get(reqId);
@@ -444,6 +478,8 @@ function scanObjs(v, keys, max) {
     if ('authFailed' in x) o.authFailed = x.authFailed === true;
     // v2.621(감사 WEB-05): 계정이 없어 로그인하지 않은 미지원 장비 — 이 표시가 빠지면 위임 스캔 결과에서 '통과' 로 보인다.
     if ('noCreds' in x) o.noCreds = x.noCreds === true;
+    // 로그인이 통했는지 보지 못한 발견 — 이 표지가 빠지면 ‘등록’ 이 그 장비의 저장된 계정을 대역 계정으로 덮는다(idrac/registry.js registerScanned).
+    if (x.loginUnknown === true) o.loginUnknown = true;
     if ('at' in x) o.at = numOrNull(x.at);
     out.push(o);
   }
@@ -463,12 +499,19 @@ export function sanitizeIdracScanData(raw) {
     iloEnabled: d.iloEnabled === true,
     noCredsIps: noCredsList(d.noCredsIps), noCredsTruncated: d.noCredsTruncated === true,
     // v2.770(점검 R5-E4-01): 인증서 미신뢰(교체 → 병합 강등 사유)·교체로 지운 현지 등록·강등 표지 — 엣지가 판정하고 중앙은 보여 주기만 한다.
-    tlsUntrustedIps: scanIps(d.tlsUntrustedIps, 200), removedIps: scanIps(d.removedIps, 200),
+    tlsUntrustedIps: scanIps(d.tlsUntrustedIps, 200), loginUnknownIps: scanIps(d.loginUnknownIps, 200), removedIps: scanIps(d.removedIps, 200),
     modeDowngraded: d.modeDowngraded === true, modeDowngradedReason: scanStr(d.modeDowngradedReason, 500),
+    ownPasswordIps: scanIps(d.ownPasswordIps, 200), overwrote: overwroteList(d.overwrote),
   };
   for (const k of ['scanned', 'foundCount', 'registered', 'unreachable', 'notIdrac', 'authFailed', 'authSkipped', 'authSkippedRegistered', 'blocked', 'unsupportedCount', 'durationMs', 'httpStatus',
-    'hpeFound', 'hpeDetected', 'hpeAuthFailed', 'dellFound', 'noCreds', 'tlsUntrusted', 'removed']) o[k] = scanCnt(d[k]);
+    'hpeFound', 'hpeDetected', 'hpeAuthFailed', 'dellFound', 'noCreds', 'tlsUntrusted', 'loginUnknown', 'removed', 'ownPassword', 'ownPasswordSkipped', 'ownPasswordFailed']) o[k] = scanCnt(d[k]);
   return o;
+}
+/** 엣지가 저장된 비밀번호를 이번 스캔의 값으로 바꾼 장비 — `{ip, username}` 만(값은 엣지도 싣지 않는다) · 200대까지. 원장 표시에만 쓴다. */
+function overwroteList(v) {
+  const out = []; if (!Array.isArray(v)) return out;
+  for (const x of v.slice(0, 200)) { const ip = scanStr(x?.ip, 64); const username = scanStr(x?.username, 128); if (ip && username) out.push({ ip, username }); }
+  return out;
 }
 /** noCredsIps — `{ip, vendor}`(v2.610 scan.js 모양)만, 상한 200. vendor 는 짧은 글자. 옛 모양(문자열 IP)도 받는다. */
 function noCredsList(v) {
@@ -481,6 +524,12 @@ function noCredsList(v) {
     out.push({ ip, vendor: scanStr(x?.vendor, 32) || 'unknown' });
   }
   return out;
+}
+
+/** 자기 비밀번호를 쓰는 등록 장비(엣지가 자기 등록부로 판정 — idrac/scanAuth.js ⑥) 한 줄. 고칠 것이 아니라 알려 주는 것이다. */
+function ownPasswordEvent(d) {
+  const skip = d.ownPasswordSkipped || 0; const fail = d.ownPasswordFailed || 0;
+  return `이 대역과 다른 자기 비밀번호로 등록된 서버 ${d.ownPassword}대${skip ? ` · 주기 스캔이라 ${skip}대에는 로그인하지 않고 등록 정보를 그대로 두었습니다` : ''}${fail ? ` · 시도한 ${fail}대는 대역 비밀번호를 거부했습니다(인증실패에 포함)` : ''}`;
 }
 
 /** 에이전트가 스캔 결과 보고. 반영했으면(또는 같은 결과의 재전송이면) true, 모르는 reqId 면 false. */
@@ -527,6 +576,8 @@ export function applyIdracScanResult(reqId, rawData = {}) {
     if (data.registerError) addEvent(j, `현지 등록 안 함: ${data.registerError}`, 'warn'); // v2.744(EDGE-03)
     // v2.591(감사 F3): 주기 스캔이 인증 실패 정지로 건너뛴 IP — 조용히 빼면 '전부 스캔했다' 는 거짓이 된다.
     if (Number(data.authSkipped) > 0) addEvent(j, `인증 실패 정지로 이번 주기에 시도하지 않은 IP ${Number(data.authSkipped)}개${Number(data.authSkippedRegistered) > 0 ? `(그중 ${Number(data.authSkippedRegistered)}개는 등록 서버의 전력 수집이 같은 계정으로 이미 정지)` : ''} — 계정을 고치면 자동 재개되고, '지금 스캔'(수동)은 전부 시도합니다.`, 'warn');
+    if (data.ownPassword > 0) addEvent(j, ownPasswordEvent(data));
+    if (data.overwrote.length) addEvent(j, `등록된 비밀번호가 맞지 않아 이 대역의 비밀번호로 바꾼 서버 ${data.overwrote.length}대${data.overwrote.length <= 10 ? `: ${data.overwrote.map((x) => x.ip).join(', ')}` : ''}`, 'warn');
     // v2.537: 차단 대역(루프백·링크로컬)이라 찌르지 않은 IP — 조용히 빼면 '전부 스캔했다' 는 거짓이 된다.
     if (Number(data.blocked) > 0) addEvent(j, `차단 대역이라 스캔하지 않은 IP ${Number(data.blocked)}개${Array.isArray(data.blockedIps) && data.blockedIps.length ? `: ${data.blockedIps.slice(0, 10).join(', ')}${data.blockedIps.length > 10 ? ' …' : ''}` : ''}`, 'warn');
     // '계정 맞는데 막힌' IP 목록을 이벤트에 남긴다(어느 iDRAC을 점검할지 — 처음 몇 개는 인라인, 전체는 result).
@@ -549,6 +600,8 @@ export function applyIdracScanResult(reqId, rawData = {}) {
       blocked: data.blocked ?? null, // v2.537
       authSkipped: Number(data.authSkipped) || 0, // v2.591(감사 F3)
       noCreds: data.noCreds ?? null, // v2.611(RECENT2611-04) — 구버전 엣지는 필드가 없어 null(0 으로 지어내지 않는다)
+      loginUnknown: data.loginUnknown ?? null,
+      ownPassword: data.ownPassword ?? null, ownPasswordSkipped: data.ownPasswordSkipped ?? null, ownPasswordFailed: data.ownPasswordFailed ?? null, ...(data.overwrote.length ? { overwrote: data.overwrote.length } : {}),   // 이 칸을 모르는 엣지는 null
       durationMs: data.durationMs ?? null, error: data.error || null,
     });
   } catch { /* 기록 실패가 결과 처리를 막지 않는다 */ }
@@ -573,6 +626,8 @@ export function applyIdracScanResult(reqId, rawData = {}) {
     // v2.611(CEN2611-01·RECENT2611-04): 중앙 직접 경로와 대칭 — 계정이 없어 시도하지 않은 서버·Dell 발견 수.
     noCreds: data.noCreds ?? null, noCredsIps: data.noCredsIps || [], noCredsTruncated: !!data.noCredsTruncated,
     dellFound: data.dellFound ?? null, hpeAuthFailed: data.hpeAuthFailed ?? null,
+    loginUnknown: data.loginUnknown ?? null, loginUnknownIps: data.loginUnknownIps || [],
+    ownPassword: data.ownPassword ?? null, ownPasswordSkipped: data.ownPasswordSkipped ?? null, ownPasswordFailed: data.ownPasswordFailed ?? null, ownPasswordIps: data.ownPasswordIps || [], overwrote: data.overwrote.length,
     ...(iloIgnoredByEdge ? { iloIgnoredByEdge: true } : {}),
     unsupportedTruncated: !!data.unsupportedTruncated,
     registered: data.registered || 0,
@@ -580,6 +635,7 @@ export function applyIdracScanResult(reqId, rawData = {}) {
     durationMs: data.durationMs || null,
     error: data.error || null,
   };
+  if (data.overwrote.length) markEdgeOverwrites(j, data.overwrote);
   // v2.495: 미지원 서버 영속 보관 — 성공한 '스캔' 잡에서만(오류·중단 시 직전 스냅샷 보존). 귀속은 본문이
   // 아니라 잡 레코드(j.agent/j.datacenterId/j.service)에서, 항목은 잡의 대상 IP 범위 안의 것만(침해된
   // 엣지가 임의 IP 를 심는 것 차단 — ip-scan-result 선례). 스캔이 절단(truncated)됐어도 받은 만큼은 저장한다.
@@ -604,10 +660,25 @@ export function applyIdracScanResult(reqId, rawData = {}) {
       scanned: data.scanned ?? null, found: j.result.foundCount, registered: data.registered ?? null,
       durationMs: data.durationMs ?? null, error: data.error || null,
       unreachable: data.unreachable ?? null, authFailed: data.authFailed ?? null, authSkipped: Number(data.authSkipped) || 0,
-      noCreds: data.noCreds ?? null,
+      noCreds: data.noCreds ?? null, loginUnknown: data.loginUnknown ?? null,
+      ownPassword: data.ownPassword ?? null, ownPasswordSkipped: data.ownPasswordSkipped ?? null, overwrote: data.overwrote.length,
     });
   }
   return { ok: true };
+}
+
+/**
+ * 엣지가 덮은 장비 가운데 일괄 변경이 바꾼 iDRAC 이 있으면 원장에 거부 표지를 남긴다(원장은 중앙에만 있다). 대역 밖의 주소는 버린다(엣지가 다른 서버의 표지를 세우지 못하게) · 계정은 이 잡에 실어 보낸 것만 견준다.
+ * 엣지 회신에는 스캔을 시작한 때가 없다(소요 시간은 있지만 회신이 늦게 · 여러 번 만에 올 수 있어 거꾸로 셀 수 없다). 그래서 **잡을 만든 때**를 쓴다 — 어떤 스캔 시작보다 앞이고, 엣지가 다시 가져가도(takenAt 이 바뀐다)
+ *   그대로다. 잡을 만든 뒤에 바꾼 장비를 이 스캔이 대역 값으로 로그인했다면 그 로그인은 바꾸기 전의 일이므로 표시하지 않는다(시작 모습을 모르는 구버전 엣지가 등록부를 덮었어도 원장의 값은 맞다).
+ * 결과 처리를 기다리게 하지 않는다 — 실패는 콘솔에 남긴다(표지가 없어도 그 서버의 수집기가 멈추면 정책 준수 현황이 따로 안다).
+ */
+function markEdgeOverwrites(j, list) {
+  let allowed; try { allowed = new Set(expandIpList(j.action === 'register' ? (j.found || []).map((f) => f?.ip).join('\n') : j.ips).ips); } catch { return; }
+  const mine = list.filter((x) => allowed.has(x.ip)); if (!mine.length) return;
+  const raw = j.rangeId ? getScanRangeRaw(j.rangeId) : null;
+  import('../pwrotate/idracLink.js').then((m) => m.noteScanOverwrites(mine, [{ username: j.username || raw?.username, password: j.password || raw?.password }, j.ilo || raw?.ilo || null], { agent: j.agent, since: (ip) => j.foundAt?.get(ip) || j.createdAt }))
+    .catch((e) => console.warn(`[central] idrac-scan-result: 원장 표시 실패(${j.agent}) — ${String(e?.code || e?.message || e).slice(0, 120)}`));
 }
 
 /** reqId 의 배정 agent(소유권 판정용). 없으면 빈 문자열 — reqId 는 예측가능해 결과/진행 위조 주입 방지에 쓴다. */

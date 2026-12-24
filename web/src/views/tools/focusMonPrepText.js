@@ -19,7 +19,7 @@ export const PREP_CRED_TEXT = Object.freeze({
   stopped: { tone: 'bad', label: '못 함 — 법인 키 사용 중지', hint: 'SSH 공용 접속에서 이 법인의 키 접속을 멈춰 두었습니다.' },
   folder: { tone: 'warn', label: '못 함 — 키 폴더 밖', hint: '찾은 키의 폴더(법인 · 서버)가 이 서버를 덮지 않습니다.' },
   'key-missing': { tone: 'warn', label: '못 함 — 키 · 계정 없음', hint: '참조한 키 · 공통 계정이 지워졌습니다.' },
-  unreadable: { tone: 'bad', label: '모름 — 키 저장소를 못 읽음', hint: 'SSH 키 저장소 · 서버 등록부 · 사용 중지 상태 파일을 읽지 못했습니다.' },
+  unreadable: { tone: 'bad', label: '모름 — 저장소를 못 읽음', hint: 'SSH 키 저장소 · 서버 등록부 · 키볼트 · 사용 중지 상태 파일을 읽지 못했습니다.' },
   'not-local': { tone: 'warn', label: '못 함 — 엣지가 모르는 주소', hint: '엣지는 법인 공통 계정(root 키)을 자기가 아는 서버에만 씁니다 — 그 엣지 vCenter 의 VM IP 이거나 그 엣지 SSH 공용 접속에 등록한 서버 주소여야 합니다. 물리 서버 · VMware Tools 가 IP 를 알리지 않는 VM 은 그 엣지 포탈의 SSH 공용 접속에 이 서버(같은 주소)를 등록하세요.' },
   'local-unknown': { tone: 'off', label: '모름 — 엣지가 인벤토리를 아직 다 읽지 못함', hint: '엣지가 막 다시 시작했거나 그 엣지의 vCenter 를 읽지 못하는 동안입니다 — 이 서버가 그 엣지가 아는 서버인지 아직 모릅니다. 잠시 뒤 다시 보세요(그동안 법인 공통 계정은 쓰지 않습니다).' },
   error: { tone: 'bad', label: '모름 — 해석 오류', hint: '' },

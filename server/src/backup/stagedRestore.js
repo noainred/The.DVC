@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { keyStoreNow } from './keyStoreNow.js';
 import { KEY_FILE_NAME, mergeRedactedKeyStore } from '../bmusage/onboard/keyBundle.js';   // v3.9.0 반증 D5: 적용 시점 다시 합치기
 // 114회차: 판정 코어는 하나 — 두 모듈 다 무의존 leaf 다(signing.js 는 node:crypto 만 · groupRetention.js 는 names.js 만 — config.js 를 싣지 않는다 · 시험이 고정).
 import { scheduleSignRequired } from '../rma/signing.js';           // 서명이 필요한(셸을 주기 실행하는) 점검인가
@@ -97,7 +98,9 @@ const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지�
 const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
 const KEEP_HOLD = '보안 자료 꾸러미의 보류 목록 · 지금 판 — 되돌리면 앞 판으로 되돌려 보류한 판을 다음 확인이 다시 적용한다(지금 파일이 없을 때만 백업에서 — v3.79 점검 A3-01)';
+const KEEP_LINKS = '법인 관리로 전환한 서버의 옛 등록 번호 — 되돌리면 백업 뒤에 전환한 서버의 전환 전 이력이 이어지지 않는다(지금 파일이 없을 때만 백업에서 — v3.128)';
 export const RESTORE_KEEP_CURRENT = new Map([
+  ['idrac-history-links.json', KEEP_LINKS],
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
     'bm-perf-alert-state.json', 'bmusage-alert-state.json', 'focusmon-alert-state.json', 'guestpart-mail-state.json', 'ipam-report-state.json',
@@ -253,7 +256,7 @@ const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
  * 114회차(재현): 인증 실패 정지 기록(`<도구>-auth-stops.json` — util/authGuard.js)은 백업 판본으로 **풀지 않는다**. 백업에 없는 지금의 정지(백업 뒤에 거부된
  *   자격증명)가 사라지면 다음 주기에 그 장비 전부가 같은 틀린 계정으로 한 번씩 다시 로그인한다 — 한 계정을 여러 장비가 쓰면 그 한 주기가 계정 잠금 임계를 넘는다
  *   (자동 재시도 금지 — v2.535 · v2.847). 규칙(장비 id 마다): 지금에만 있으면 지금 기록 · 백업에만 있으면 백업 기록(더 닫는 쪽) ·
- *   둘 다 있고 자격 지문(credHash)이 같으면 지금 기록(더 늦은 시도 수 · 시각) · 다르면 백업 기록(함께 복원되는 등록부의 자격증명에 맞는 쪽 —
+ *   둘 다 있고 자격 지문(credHash) · 접속처(addrHash — 지금 기록에 적혀 있을 때)가 같으면 지금 기록(더 늦은 시도 수 · 시각) · 다르면 백업 기록(함께 복원되는 등록부의 자격증명에 맞는 쪽 —
  *   정지는 기록의 지문과 지금 자격이 같을 때만 걸리고, 다르면 수집기가 스스로 지우고 한 번 시도한다).
  *   지금 파일이 없거나 객체로 읽히지 않으면 백업 그대로. 읽기 오류는 reconcileForApply 가 던진다.
  * @returns {{ text:string, keptStops:number }}
@@ -266,7 +269,8 @@ export function reconcileAuthStopsText(backupText, currentText) {
   for (const [id, rec] of Object.entries(c)) {
     if (!isObj(rec) || id === '__proto__') continue;
     const bak = Object.hasOwn(b, id) && isObj(b[id]) ? b[id] : null;
-    if (bak && bak.credHash !== rec.credHash) continue;
+    // 접속처(addrHash)가 다르면 자격이 같아도 백업 기록 — 함께 복원되는 등록부의 주소에 맞는 쪽이다(지금 기록을 두면 ‘다른 곳의 거부’ 로 지워지고, 돌아온 옛 주소로 거부된 비밀번호가 다시 나갔다 — 재현).
+    if (bak && (bak.credHash !== rec.credHash || (rec.addrHash && bak.addrHash !== rec.addrHash))) continue;
     if (!bak) keptStops += 1;
     out[id] = rec;
   }
@@ -305,6 +309,29 @@ export function reconcileRunFieldsText(backupText, currentText) {
   const text = JSON.stringify(carryRunFields(b, c), null, 2);
   const changed = text !== JSON.stringify(b, null, 2);
   return { text: changed ? text : String(backupText), changed };   // 바뀐 것이 없으면 글자 그대로
+}
+
+/**
+ * v3.125: iDRAC 스캔 대역 — 지금 '법인 관리' 인 대역은 지금 것을 그대로 둔다(전환 전 백업이 지운 계정 · 중앙 스캔을 되살리지 않게). 넘겨주기 진행 상태(handover)는 백업 것을 버리고
+ *   지금 것을 둔다(백업 때의 '대기' 를 되살리면 계정을 다시 내려보낸다). 지금 파일이 없거나 읽히지 않으면 handover 만 비운다.
+ * @returns {{ text:string, keptCorp:number, keptHanded?:number }}
+ */
+export function reconcileIdracRangesText(backupText, currentText) {
+  const b = parseJson(backupText); const c = parseJson(currentText);
+  if (!isObj(b) || !isObj(b.entries)) return { text: String(backupText), keptCorp: 0 };
+  const now = isObj(c) && isObj(c.entries) ? c.entries : {}; let keptCorp = 0; let keptHanded = 0; let touched = false; const entries = {};
+  for (const [id, e] of Object.entries(b.entries)) {
+    if (id === '__proto__') continue;
+    const cur = Object.hasOwn(now, id) && isObj(now[id]) ? now[id] : null;
+    if (cur?.managedBy === 'corp') { entries[id] = cur; if (!isObj(e) || e.managedBy !== 'corp') keptCorp += 1; touched = true; continue; }
+    // 엣지: 중앙에서 넘겨받은 뒤의 항목 — 중앙은 계정을 지웠을 수 있어 넘겨받기 전 판본으로 되돌리면 그 계정이 어디에도 남지 않는다.
+    if (cur?.handed?.req && (!isObj(e) || e.handed?.req !== cur.handed.req)) { entries[id] = cur; keptHanded += 1; touched = true; continue; }
+    if (!isObj(e) || (!e.handover && !cur?.handover)) { entries[id] = e; continue; }
+    const { handover: _h, ...rest } = e; touched = true;
+    entries[id] = cur?.handover ? { ...rest, handover: { ...cur.handover, state: 'failed', reason: '설정을 백업으로 되돌려 전환을 취소했습니다' } } : rest;
+  }
+  for (const [id, e] of Object.entries(now)) if (id !== '__proto__' && isObj(e) && e.handed?.req && !Object.hasOwn(entries, id)) { entries[id] = e; keptHanded += 1; touched = true; }
+  return { text: touched ? JSON.stringify({ ...b, entries }, null, 2) : String(backupText), keptCorp, keptHanded };
 }
 
 /**
@@ -774,6 +801,11 @@ export function reconcileForApply(name, content, configDir) {
   }
   if (RESTORE_RUN_FIELDS_CURRENT.has(name)) {
     const r = reconcileRunFieldsText(content, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+    if (name === 'idrac-scan-ranges.json') {   // v3.125
+      const x = reconcileIdracRangesText(r.text, readCurrentOrThrow(configDir, name, '설정(마지막 실행 기록 포함)'));
+      return { content: x.text, info: { runFieldsKept: r.changed, idracCorpKept: x.keptCorp, idracHandedKept: x.keptHanded || 0 },
+        ...(x.keptHanded ? { warning: { file: name, reason: `중앙에서 넘겨받은 iDRAC 스캔 대역 ${x.keptHanded}개는 백업 판본으로 되돌리지 않고 지금 것을 두었습니다 — 중앙에는 그 계정이 없을 수 있습니다.` } } : x.keptCorp ? { warning: { file: name, reason: `법인 관리로 바꾼 iDRAC 스캔 대역 ${x.keptCorp}개는 백업 판본으로 되돌리지 않았습니다 — 계정은 법인 포탈에만 있습니다(중앙에서 다시 관리하려면 법인 대역 대조에서 되돌린 뒤 계정을 입력하세요).` } } : {}) };
+    }
     return { content: r.text, info: { runFieldsKept: r.changed } };
   }
   if (name === 'vm-clone.json') {
@@ -831,15 +863,15 @@ export function reconcileForApply(name, content, configDir) {
   // v3.9.0(반증 D5): SSH 키 저장소는 **적용 시점의 지금 파일**과 다시 합친다 — 예약 때 합친 값으로 쓰면 예약 뒤 본인 OTP 로 좁힌 폴더 · 기능 · 퇴역이
   //   되돌아가고, 예약 뒤 등록한 키(번들에 없음)는 개인키째 사라졌다. 합치는 규칙은 mergeRedactedKeyStore 하나(지금 키의 폴더 · 기능 · 상태 유지 · 번들에 없는 지금 키 남김).
   if (name === KEY_FILE_NAME) {
-    let cur = '';
-    try { cur = fs.readFileSync(path.join(configDir, name), 'utf8'); } catch (e) {
-      // 79회차 반증(재현): 읽기 오류(EACCES · EIO)를 '없음' 으로 보고 합치면 번들의 키가 전부 빠진 파일이 지금 봉인본(유일한 사본)을 덮는다 —
-      //   던져서 이 파일만 적용하지 않는다(applyStagedRestore 가 failed 로 남긴다 · 지금 파일 그대로).
-      if (e?.code !== 'ENOENT') throw new Error(`지금 SSH 키 저장소를 읽지 못해(${String(e?.code || 'read-error').slice(0, 32)}) 복원하지 않았습니다 — 지금 파일(봉인본 — 유일한 사본)을 그대로 둡니다`);
-      cur = '';
-    }
-    const m = mergeRedactedKeyStore(String(content), cur);
-    return { content: m.text, info: { sshKeysKept: (m.kept || []).length, sshKeysDropped: (m.dropped || []).length } };
+    // 79회차 반증(재현): 읽기 오류를 '없음' 으로 보고 합치면 번들의 키가 전부 빠진 파일이 지금 봉인본(유일한 사본)을 덮는다. 예약과 재시작 사이의 손상도 같다 —
+    //   던져서 이 파일만 적용하지 않는다(applyStagedRestore 가 failed 로 남긴다 · 지금 파일 그대로). 예약할 때와 같은 판정(keyStoreNow).
+    const { text: cur, issue } = keyStoreNow(configDir);
+    if (issue) throw new Error(issue);
+    const m = mergeRedactedKeyStore(String(content), cur); const dropped = m.dropped || [];
+    const out = { content: m.text, info: { sshKeysKept: (m.kept || []).length, sshKeysDropped: dropped.length } };
+    // 예약할 때는 되살릴 수 있었어도 재시작 전에 키 · 계정을 지우거나 로그인 이름을 바꾸면 붙일 값이 없다 — 조용히 비우지 않고 말한다
+    if (dropped.length) out.warning = { file: name, reason: `백업에는 개인키 · 비밀번호가 없어 지금 파일에서 되살리는데, 짝이 없는 ${dropped.length}건은 되살리지 못했습니다(${dropped.slice(0, 10).map((d) => d.replace(/^key:/, 'SSH 키 ').replace(/^account:/, '계정 ')).join(' · ')}${dropped.length > 10 ? ' …' : ''}) — 설정 › 보안 › 서버 접속에서 키를 다시 등록하거나 비밀번호를 다시 넣으세요. 그때까지 그 계정으로는 접속하지 않습니다.` };
+    return out;
   }
   if (name !== 'users.json' && name !== 'central-agent-tokens.json') return { content };
   // 110회차(91회차 R2 의 형제 — 재현): 지금 파일의 **읽기 오류**(EACCES · EIO)를 '없음' 으로 보면 ① users.json 은 지금 세션 버전을 모른 채 백업 값 + 1 을 써

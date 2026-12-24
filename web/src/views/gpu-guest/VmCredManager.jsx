@@ -65,7 +65,7 @@ export function vmCredSaveOutcome(saved, { deployAgent = '', bumpToAuto = false 
 /** VM별 계정 관리 — 법인 선택 → 패스쓰루 GPU VM 조회 → 공용/별도 선택 + 로그인/읽기 테스트(개별·일괄).
  * deployAgent 지정 시: 저장이 로컬이 아니라 '그 엣지 앞 배포 설정'으로 가고, 테스트는 비활성(중앙이
  * 원격 VM에 도달 못 하므로). VM 목록/저장 표시는 배포 설정 기준. */
-export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, deployAgent = '' }) {
+export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, deployAgent = '', locked = false, onBusy = null }) {
   const [selVc, setSelVc] = useState('');
   const [rows, setRows] = useState(null);   // null=미조회, []=없음
   const [rowsFor, setRowsFor] = useState(null); // v2.622(감사 WEB-04): { vcId, agent } — 행을 불러온 대상
@@ -217,14 +217,18 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
       // 게스트작업으로 잘 수집되던 VM이 끊길 수 있어 안전한 'auto'를 쓴다.
       const bumpToAuto = !deployAgent && (testMethod === 'ssh' || testMethod === 'auto') && collectMethod === 'guestops';
       const url = deployAgent ? `/admin/gpu-guest/deploy/${encodeURIComponent(deployAgent)}` : '/admin/gpu-guest/settings';
-      const saved = await putJson(url, {
-        vcenters: { [selVc]: { vms, vmIps } },
-        ...(bumpToAuto ? { collectMethod: 'auto' } : {}),
-      });
+      let saved;
+      onBusy?.(true);   // 위 화면의 저장 · 설정 대상을 잠근다 — 이 요청 하나에 켜고 끄기가 한 번씩이다(뒤에서 또 끄면, 늦게 끝난 목록 다시 읽기가 그 사이 시작된 다음 저장의 잠금을 푼다 — 재현)
+      try {
+        saved = await putJson(url, {
+          vcenters: { [selVc]: { vms, vmIps } },
+          ...(bumpToAuto ? { collectMethod: 'auto' } : {}),
+        });
+      } finally { onBusy?.(false); }
       // v2.733(C5-01): 서버가 거부하면(400 — 고정 IP 가 보고된 IP 가 아님 등) 사유를 말하고 **다시 읽지 않는다** — 입력을 지우지 않는다.
       const out = vmCredSaveOutcome(saved, { deployAgent, bumpToAuto });
       if (!out.ok) { setMsg(out.text); return; }
-      if (out.bumped) onSavedShared?.();
+      if (out.bumped) onSavedShared?.('auto');
       // 성공 문구는 다시 읽기 뒤에도 남는다(savedMsg — 예전에는 loadVms 가 지웠다).
       await loadVms(selVc, { savedMsg: out.text });
     } catch (e) { setMsg(`오류: ${e.message}`); }
@@ -399,7 +403,7 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
             <label className="flex gap" style={{ alignItems: 'center', fontSize: 12 }} title="실행 로그에 실제 전송되는 계정명과 비밀번호 길이를 표시합니다(디버그). 비밀번호 값은 서버가 보내지 않으며, 이 응답에만 보이고 디스크/중앙에는 기록되지 않습니다.">
               <input type="checkbox" checked={revealCreds} onChange={(e) => setRevealCreds(e.target.checked)} /> 🔓 자격증명 확인(계정명·비번 길이)
             </label>
-            <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy} onClick={saveCreds}>{busy ? '저장 중…' : 'VM별 계정 저장'}</button>
+            <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || locked} onClick={saveCreds}>{busy ? '저장 중…' : locked ? '위 설정을 저장하는 중…' : 'VM별 계정 저장'}</button>
             {testProg && (
               <span className="badge teal" style={{ fontSize: 12 }}>
                 테스트 중 {testProg.done}/{testProg.total} ({testProg.total ? Math.round((testProg.done / testProg.total) * 100) : 0}%) — 끝나는 대로 표시됩니다

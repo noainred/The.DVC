@@ -108,7 +108,8 @@ function gapi(vms, log) {
   };
 }
 const mkGuest = (vms, log) => createGuestChannel({ clientFor: async () => { log.push('vc-login'); return { c: {}, dlHostsOf: () => [] }; }, _api: gapi(vms, log), pollMs: 1, runMs: 500 });
-const mkSsh = (log) => createSshChannel({ _withSsh: (creds) => { log.push(`ssh|${creds.host}|${creds.username}`); return Promise.reject(Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' })); } });
+// 병합(main v3.130 chSsh 'no-password'): 비밀번호를 보냈다고 알린 뒤 거부한다(보내지 않은 거부는 이제 'no-password' 다 — 이 가짜는 '보냈는데 거부' 를 흉내 낸다)
+const mkSsh = (log) => createSshChannel({ _withSsh: (creds) => { log.push(`ssh|${creds.host}|${creds.username}`); creds.onPasswordSent?.(); return Promise.reject(Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' })); } });
 const gT = (o = {}) => ({ key: 'vm:VC9:vm-1', family: 'linux', vcenterId: 'VC9', moref: 'vm-1', ...o });
 
 /* ══════════════════ P-1 — 통로(실제 chGuest · chSsh) ══════════════════ */

@@ -114,7 +114,7 @@ export function parseScanRangesCsv(text) {
  * @param {{resolveDc:(v:string)=>string|null, existingIds:(dcId:string, service:string)=>string[]}} deps
  *   resolveDc: 이름/ID → datacenterId(못 찾으면 null → 오류 — 오타로 유령 법인 생성 방지)
  */
-export function analyzeScanRangesImport(rows, { resolveDc, existingIds }) {
+export function analyzeScanRangesImport(rows, { resolveDc, existingIds, isCorp = null }) {
   const seen = new Map(); // dcId|service → 첫 행
   const report = [];
   const summary = { add: 0, overwrite: 0, error: 0, withPassword: 0 };
@@ -138,6 +138,7 @@ export function analyzeScanRangesImport(rows, { resolveDc, existingIds }) {
         seen.set(k, row._line);
         const ids = existingIds(dcId, row.service);
         if (ids.length > 1) reason = `기존에 같은 법인+서비스 엔트리가 ${ids.length}개 — 어느 것을 덮어쓸지 모호(화면에서 정리 후 재시도)`;
+        else if (ids.length === 1 && isCorp?.(ids[0])) reason = '법인 관리 대역입니다 — 대역 · 계정은 법인 포탈(엣지)에서 고칩니다';
         else action = ids.length === 1 ? 'overwrite' : 'add';
       }
     }

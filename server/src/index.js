@@ -104,6 +104,7 @@ import { capacityRouter } from './routes/capacity.js';
 import { startCapacitySampler } from './capacity/sampler.js';
 import { startCapacityPush } from './agent/capacityPush.js';
 import { startAuditPush } from './agent/auditPush.js';   // 결정 D11 · D12: 엣지 작업 기록 → 중앙
+import { startIdracRangePush } from './agent/idracRangePush.js';   // v3.124 iDRAC 법인 전환 5-1: 엣지 스캔 대역 요약 → 중앙(비밀 없음)
 import { startVcRegistryPush } from './agent/vcRegistryPush.js';   // v3.107 vCenter 법인 전환 1단계: 엣지 vCenter 등록 요약 → 중앙(비밀 없음)
 import { startSvcmonPoller } from './svcmon/poller.js';
 import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
@@ -166,6 +167,7 @@ import { startL3Push } from './cvp/l3/push.js';                     // CVP 경�
 import { startSanSwitchPerfPoller } from './sanswitch/perfPoller.js';    // 〃 포트 사용량(portperfshow) 수집(v2.411)
 import { startSanSwitchPerfPush } from './sanswitch/perfPush.js';        // 〃 엣지→중앙 포트 사용량 시계열 중계(v2.423)
 import { startRelayCheckPoller } from './relaycheck/poller.js';          // HAProxy 경로 점검(v2.429)
+import { bmVaultStatus } from './bmstor/registry.js';             // 키볼트 — 기동 때 한 번(대상 전용 계정 이전)
 import { startBmstorPoller } from './bmstor/poller.js';           // 베어메탈 스토리지(SSH df, v2.340)
 import { startBmstorHistory } from './bmstor/historySampler.js';  // 〃 디스크 사용량 12시간 이력(v2.635) — 별도 DB, 장비 접속 없음
 import { startBmstorWorker } from './agent/bmstorWorker.js';       // 〃 폴링 위임 워커(엣지, v2.341)
@@ -699,7 +701,7 @@ const stagger = [
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
   startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
-  startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
+  startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush, startIdracRangePush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.
   // 둘 다 재진입 가드가 있고, 조건(CENTRAL_URL·토큰) 미충족이면 스스로 기동하지 않는다.
   startSvcmonPush, startSvcmonConfigPull, startSvcmonSilenceWatch,
@@ -868,6 +870,8 @@ server.listen(() => {
   // v2.443: 차단이 들어오기 전에 저장된 목(가짜) 인벤토리를 1회 정리한다 — 업그레이드만 해도
   // 중앙 화면에서 데모 사이트('east us' 등)가 사라진다(사용자 신고).
   try { pruneMockInventory(); } catch { /* 정리 실패가 기동을 막지 않게 */ }
+  // 키볼트: 저장 방식이 ‘암호화’ 면 베어메탈 서버의 비밀번호를 기동 때 옮긴다(첫 수집 · 첫 화면을 기다리지 않게 · 이미 옮겼으면 등록부와 맞는지만 본다).
+  try { bmVaultStatus(); } catch { /* 이전 실패가 기동을 막지 않게 — 상태는 설정 › 보안 › 키볼트가 말한다 */ }
 });
 startMappingExpiry(); // remove ephemeral quick-connect mappings 1 day after last use
 

@@ -14,6 +14,11 @@ export function must(r) {
   return r;
 }
 export const Chip = ({ tone = 'muted', children, title }) => <span className="ssa-chip" style={{ color: toneVar(tone), borderColor: 'currentColor' }} title={title}>{children}</span>;
+/** 누른 결과 한 줄 — 화면을 내려도 머리말 아래에 붙어 있고(sshAccess.css .ssa-say) 닫을 수 있다. 부모는 격자가 아니어야 한다(.ssa-page). */
+export function SayBar({ msg, onClose }) {
+  if (!msg?.text) return null;
+  return <div className="ssa-say" role="status" style={{ color: toneVar(msg.tone) }}><span>{msg.text}</span><button className="btn btn-sm" type="button" onClick={onClose}>닫기</button></div>;
+}
 export const Otp = ({ value, onChange }) => (
   <label className="ssa-otp">본인 OTP <input className="input" inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} maxLength={8} autoComplete="one-time-code" /></label>
 );

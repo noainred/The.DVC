@@ -104,7 +104,7 @@ describe('B5-03 · B5-04 · B5-05 · B5-08 배정 파일의 변경 호출은 전
   // 판정 모양: requireChanged(await X( · 이 그룹이 만든 판정 헬퍼(await X( · NetTrafficAnalysis 의 act(() => X(
   const JUDGED = /(requireChanged|intervalSaveText|bulkAssignDoneText|clearHangsText)\(\s*await\s+(putJson|patchJson|delJson)\(|act\(\(\) => (putJson|patchJson|delJson)\(/g;
   const FILES = {
-    'idrac/IdracScanRanges.jsx': 1, 'svcmon/BulkTab.jsx': 1, 'tools/FleetInventory.jsx': 3, 'SanSwitchPerf.jsx': 1,
+    'idrac/IdracScanRanges.jsx': 2, 'svcmon/BulkTab.jsx': 1, 'tools/FleetInventory.jsx': 3, 'SanSwitchPerf.jsx': 1,
     'PerfMonitor.jsx': 2, 'StorageIntervals.jsx': 1, 'NetTrafficAnalysis.jsx': 3, 'tools/VmCloneTool.jsx': 1, 'Alarms.jsx': 1,
   };
   for (const [f, n] of Object.entries(FILES)) {

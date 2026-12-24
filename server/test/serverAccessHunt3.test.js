@@ -198,7 +198,7 @@ test('F2 · F4 · F5 — 정지 사유가 화면 응답에 실린다 · 펼쳐�
   const res = await C.collectMany([{ id: 'x' }], { collect: async () => LM.markLoggedIn({ ok: false, mounts: [], error: 'df 출력에서 요청 마운트를 찾지 못했습니다.' }) });
   assert.equal(LM.wasLoggedIn(res[0]), true);
   const src = fs.readFileSync(new URL('../src/bmstor/poller.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(r\?\.ok \|\| logged\) \{ authGuard\.clearAuthStop\(srv\.id\); return r; \}/);
+  assert.match(src, /if \(r\?\.ok \|\| logged\) \{ authGuard\.clearAuthStop\(srv\.id, \{ dev: srv \}\); return r; \}/);
   assert.match(src, /\{ logged: wasLoggedIn\(r\) \}\)/);
   // F5: 정지 문구는 authStopText 로(못 읽음 정지를 ‘거부’ 로 지어내지 않는다)
   const rs = fs.readFileSync(new URL('../src/sshaccess/readServer.js', import.meta.url), 'utf8');

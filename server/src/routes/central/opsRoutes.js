@@ -5,7 +5,7 @@
  *   **글자 그대로** 옮겼다. 등록은 central.js 가 원래 자리에서 `registerOpsRoutes(centralRouter)` 로 부른다 — 라우트 순서 · 미들웨어 · 응답이 같다
  *   (회귀 `test/centralSplit2954.test.js` 가 등록 순서 · 개수 · 순환 없음을 고정한다 — 분할 때 라우트 본문은 원문 비교로 0 차이). 공용 판정(requireCentral · 503 응답 등)은 central.js 의 것을 그대로 쓴다.
  */
-import { ackBmstorJob, bmstorAgentOfReq, bmstorJobKnown, lateBmstorResult, takeBmstorJobs } from '../../bmstor/jobs.js';
+import { ackBmstorJob, bmstorAgentOfReq, bmstorJobKnown, bmstorSentServers, lateBmstorResult, takeBmstorJobs } from '../../bmstor/jobs.js';
 import { applyBmstorResults } from '../../bmstor/poller.js';
 import { setAgentConfig } from '../../central/agentConfig.js';
 import { getEffectiveUsers, registryLoadError as agentUsersLoadError } from '../../central/agentUsers.js';
@@ -253,7 +253,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
     const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1' }) });
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1', split: req.query.split === '1' }) });
   });
   // Body: { id } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다).
   centralRouter.post('/pwrotate-start', requireCentral({ notFound: { ok: false } }), async (req, res) => {
@@ -441,7 +441,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     // 서버 id 를 끼워 넣어 그 서버의 latest 용량 수치를 위조하는 것을 차단(잡 소유권 = 서버 소유권).
     const owned = new Set((ackd.serverIds || []).map(String));
     const results = (Array.isArray(b.results) ? b.results : []).filter((r) => r && owned.has(String(r.id)));
-    applyBmstorResults(ackd.agent, results);
+    applyBmstorResults(ackd.agent, results, { sent: bmstorSentServers(String(b.reqId)) });
     res.json({ ok: true, ...(ackd.late ? { late: true } : {}) });
   });
 

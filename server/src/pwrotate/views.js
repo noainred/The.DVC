@@ -18,7 +18,7 @@ const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/;
  *   모르는 코드를 영문 그대로 보이지 않게 — 웹 `pwText.js REASON_EXTRA` 와 같은 표(두 벌 · 시험이 대조).
  */
 export const VIEW_REASONS = Object.freeze({ 'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다' });
-const noChannelTextOf = (code) => { if (!code) return ''; const t = reasonText(code); return t && t !== code ? t : (VIEW_REASONS[code] || t || ''); };
+export const noChannelTextOf = (code) => { if (!code) return ''; const t = reasonText(code); return t && t !== code ? t : (VIEW_REASONS[code] || t || ''); };
 
 /**
  * 법인 값이 등록부에 있는 vCenter id 인가 — 아니면 400(v3.116 점검 D11: 없는 법인으로 추가 대상 · AD 연결이 저장됐다).
@@ -66,7 +66,7 @@ export async function surveyRows() {
   });
 }
 
-const csvCell = (v) => { let t = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+export const csvCell = (v) => { let t = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 /** 로그인 정보 종합 CSV(비밀 없음 · 수식 주입 방지). */
 export function surveyCsv(rows) {
   const head = ['법인', '서버', '주소', '종류', '로그인', '로그인 계정', '분류', '승격', '관리자', '도메인 컨트롤러', '바꿀 계정', '건너뛴 계정', '사유', '점검 시각'];

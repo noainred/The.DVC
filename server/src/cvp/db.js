@@ -19,6 +19,7 @@
  *   ts 단독 인덱스 · COUNT(*) 는 짧게 캐시하고 캐시임을 밝힌다(countsAt).
  */
 import fs from 'node:fs';
+import { isIPv4 } from 'node:net';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
 import { createYielder, runSlicedTxn, yieldTurn } from '../util/timeSlice.js';
@@ -1161,11 +1162,13 @@ export async function portsByDesc(terms = [], { limit = 200, macs = [] } = {}) {
   if (!ts.length && !ms.length) return { rows: [] };
   const esc = (t) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
   const NORM = "replace(replace(replace(lower(p.descr), ':', ''), '-', ''), '.', '')";
-  const where = [...ts.map(() => "lower(p.descr) LIKE ? ESCAPE '\\'"), ...ms.map(() => `${NORM} LIKE ?`)].join(' OR ');
+  // 주소 단서는 숫자로 이어진 것(192.0.2.10 ↔ 192.0.2.100)을 여기서 뺀다 — LIKE 로 뽑으면 앞자리가 같은 포트가 상한을 채워 정작 그 포트가 밀려난다. '192-0-2-10' 표기도 함께(판정은 hostMatch).
+  const ADDR = "' ' || replace(replace(p.descr, '-', '.'), '_', '.') || ' ' GLOB ?";
+  const where = [...ts.map((t) => (isIPv4(t) ? ADDR : "lower(p.descr) LIKE ? ESCAPE '\\'")), ...ms.map(() => `${NORM} LIKE ?`)].join(' OR ');
   const lim = Math.max(1, Math.min(1000, Math.trunc(Number(limit)) || 200));
   const rows = db.conn.prepare(`SELECT p.*, d.hostname AS dev_hostname, d.serial AS dev_serial FROM port_latest p
       LEFT JOIN device_latest d ON d.agent = p.agent AND d.cvp_id = p.cvp_id AND d.device_key = p.device_key
-      WHERE p.descr IS NOT NULL AND p.descr != '' AND (${where}) ORDER BY p.cvp_id, p.device_key, p.port LIMIT ?`).all(...ts.map((t) => `%${esc(t)}%`), ...ms.map((m) => `%${m}%`), lim + 1);
+      WHERE p.descr IS NOT NULL AND p.descr != '' AND (${where}) ORDER BY p.cvp_id, p.device_key, p.port LIMIT ?`).all(...ts.map((t) => (isIPv4(t) ? `*[^0-9]${t}[^0-9]*` : `%${esc(t)}%`)), ...ms.map((m) => `%${m}%`), lim + 1);
   const out = rows.slice(0, lim).map((p) => ({ agent: p.agent, cvpId: p.cvp_id, key: p.device_key, hostname: p.dev_hostname || '', serial: p.dev_serial || '',
     port: p.port, desc: p.descr, speedBps: p.speed_bps ?? null, oper: p.oper || 'unknown', admin: p.admin || 'unknown', vlan: p.vlan || '', lag: p.lag || '',
     inBps: p.in_bps ?? null, outBps: p.out_bps ?? null, inUtil: p.in_util ?? null, outUtil: p.out_util ?? null, inErr: p.in_err ?? null, outErr: p.out_err ?? null,

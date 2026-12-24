@@ -28,11 +28,12 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
 import { createAuthGuard, isAuthFailureText, authStopText, isPeerRejectText } from '../util/authGuard.js';
 import { loadBmUsageSettings, bmUsageEnabled, enterpriseActive, onBmUsageSettingsChange, STORE_DEFAULTS, effectiveRawDays, SNAPSHOT_KEEP_DAYS, bmUsageLocalLoadError, RETENTION_MAX } from './settings.js';
-import { withResolvedAuth, authCredOf, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
+import { withResolvedAuth, guardCredOf, leftAccount, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
 import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
 import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
 import { markPasswordSent, markLoggedIn } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b)
-import { noteCredOutcome } from '../sshaccess/outcome.js';   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
+import { noteOk, noteLogin } from '../sshaccess/accountTrust.js';
+import { noteCredOutcome, noteCredUse } from '../sshaccess/outcome.js';   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { resolveTargets, pathCountsOf } from './targets.js';
 import { enterpriseEligible } from './license.js';
 import { collectEnterpriseUsage, SESSION_BUDGET_MS as ENT_BUDGET_MS } from './collectors/idracEnterprise.js';
@@ -52,6 +53,8 @@ import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 �
 import { numOrNull } from '../util/numOrNull.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js'; // 점검 반복 5회차 D4 — 대상 전수 정비 창 판정 사이 양보 · v3.80 주기 끝 단계 사이 루프 한 바퀴
 import { capStr } from '../util/capStr.js'; // v2.744(RV2744F-WEB-03): 상주 상세 문자열 평탄화
+import { loadRegistry, loadRegistryShared as idracRegistryShared, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
+import { idracAddrKey } from '../idrac/authDev.js';
 import { idracAuthStopFor as mainIdracAuthStopFor, releaseIdracAuthStop } from '../idrac/poller.js'; // v2.590: 같은 iDRAC 계정을 쓰는 주 폴러의 인증 실패 정지
 import { withSlot, configureSlots, slotPeakReset } from './slots.js'; // v2.929(5단계): 전역 동시성 풀 — 집중 수집과 슬롯을 나눠 쓴다 · 6단계: 주기 최대 사용(수집 건강)
 import { summarizeCycle, dbFilesNow, collectCells } from './collectHealth.js'; // 6단계 수집 건강(메타 모니터링)
@@ -357,8 +360,8 @@ export async function currentTargets() {
   const saved = loadBmUsageSettings();
   const demoMod = isMockMode() ? await import('../mock/demo/baremetal.js') : null;
   const s = demoMod ? demoMod.demoBmSettings(saved, snap?.vcenters || []) : saved;
-  const [{ getFleetInventory }, { loadRegistry }, { listBmServersRaw, registryLoadError: bmRegistryLoadError }, { getInventory }] = await Promise.all([
-    import('../insights/fleetInventory.js'), import('../idrac/registry.js'), import('../bmstor/registry.js'),
+  const [{ getFleetInventory }, { listBmServersRaw, registryLoadError: bmRegistryLoadError }, { getInventory }] = await Promise.all([
+    import('../insights/fleetInventory.js'), import('../bmstor/registry.js'),
     import('../idrac/invCache.js'),
   ]);
   const sourceErrors = [];
@@ -501,6 +504,8 @@ export async function withholdUnreadBareMetal(snap, bareMetal = [], registered =
   return { bareMetal: kept, hostsUnread: { vcenters: unread.slice(0, 32), withheld: active.slice(0, 32), expired: expired.slice(0, 32), dropped, droppedByVc, since, withholdMaxMs: WITHHOLD_MAX_MS } };
 }
 
+/** 공통 계정 **비밀번호**로 붙는 서버인가 — 서버별 정지가 아니라 계정 단위 정지 하나가 판정한다(3회차 보안 R3S-1: 서버별 정지가 남아 계정을 풀어도 그 서버만 빠지던 것). */
+const viaAccountPassword = (h) => !!(h?.credAccountId && h.credVersion != null && !h.keyFingerprint);
 /**
  * 인증 정지 판정용 식별자 — **도구 안에서 유일**해야 한다(`authGuard` 는 `dev.id` 로 찾는다).
  * ⚠ 서버 키만 쓰면 한 법인의 정지가 다른 법인의 같은 태그 서버를 멈춘다 → agent 축을 앞에 둔다
@@ -508,10 +513,13 @@ export async function withholdUnreadBareMetal(snap, bareMetal = [], registered =
  */
 function authDev(target) {
   if (!target.osHost) return null;
+  // 자격을 해석하지 못함(키볼트 못 읽음 · 키 · 계정을 못 찾음) — 빈 비밀번호 지문으로 물으면 정지 기록이 ‘자격이 바뀜’ 으로 풀린다(접속은 authError 가 막는다 · bmstor/poller.js 와 같은 규칙)
+  if (target.osHost.vaultIssue || (target.osHost.authErrorCode && !target.osHost.keyFingerprint)) return null;
   return {
-    id: `${config.agent?.name || 'central'}|os|${target.key}`,
     // 7b: 키 인증은 키 지문을 자격 지문으로 — 키를 바꾸면(회전) 정지가 풀리는 신호가 된다(bmstor 폴러와 같은 refs.authCredOf 하나).
-    username: authCredOf(target.osHost).username, password: authCredOf(target.osHost).password,
+    //   isCurrent 까지 싣는다 — 접속해 있는 동안 비밀번호가 바뀌면 늦은 결과가 새 자격의 기록을 풀거나 덮지 않는다(주기 · 집중 수집 · 진단 스냅샷이 모두 이 하나를 탄다).
+    ...guardCredOf(target.osHost, 'bm-usage'),
+    id: `${config.agent?.name || 'central'}|os|${target.key}`,
   };
 }
 /**
@@ -523,9 +531,15 @@ function authDev(target) {
  */
 function authDevIdrac(target) {
   if (!target.idrac) return null;
+  const { regId, host, username, password } = target.idrac;
   return {
-    id: `${config.agent?.name || 'central'}|idrac|${target.key}`,
-    username: target.idrac.username, password: target.idrac.password,
+    id: `${config.agent?.name || 'central'}|idrac|${target.key}`, username, password, ...(host ? { addr: idracAddrKey(host) } : {}),   // 접속처까지 같아야 같은 거부다(틀린 주소에서 거부된 뒤 주소만 고치면 다시 붙는다 — OS 와 같은 규칙)
+    // OS 와 같은 규칙 — 그 사이 iDRAC 비밀번호가 바뀌었으면 늦은 결과가 새 자격의 기록을 풀거나 덮지 않는다
+    ...(regId ? { isCurrent: () => {
+      if (idracRegistryLoadError()) return false;
+      const r = idracRegistryShared().find((x) => String(x.id) === String(regId));
+      return !!r && String(r.username ?? '').trim() === String(username ?? '') && r.password === password && (!host || idracAddrKey(r.host) === idracAddrKey(host));
+    } } : {}),
   };
 }
 
@@ -533,7 +547,7 @@ function authDevIdrac(target) {
 function mainIdracStop(target) {
   const i = target?.idrac;
   if (!i?.regId) return null;
-  try { return mainIdracAuthStopFor({ id: i.regId, username: i.username, password: i.password }); } catch { return null; }
+  try { return mainIdracAuthStopFor({ id: i.regId, host: i.host, username: i.username, password: i.password }); } catch { return null; }
 }
 
 /**
@@ -542,20 +556,25 @@ function mainIdracStop(target) {
  *  · 성공이면 정지를 푼다 — 같은 계정으로 실제 로그인에 성공했다(v2.591 ‘수동 성공은 정지를 푼다’ 와 같은 판단).
  *  · 스냅샷 자체는 막지 않는다(규칙 3 — 수동 실행은 막지 않는다). 호스트키 거부 · 시한 · 연결 실패는 인증 실패가 아니다(규칙 4).
  */
-export function recordOsAuthOutcome(target, { ok = false, errorText = '' } = {}) {
+export function recordOsAuthOutcome(target, { ok = false, errorText = '', gated = false, started = undefined, passwordSent = false, loggedIn = false } = {}) {
   const dev = authDev(target || {});
   if (!dev) return null;
   // v3.24 반증 F7: 집중 모니터링 · 진단 스냅샷의 로그인 거부도 공통 계정 단위 정지에(접속 단계 판정만 — 성공 · 다른 실패는 기록하지 않는다 · 매 분 사용 기록을 쌓지 않게).
   const oh = target?.osHost;
-  if (!ok && oh?.credAccountId && !oh.authErrorCode && isSshAuthError({ message: String(errorText || '') })) {
-    noteCredOutcome({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: false, rejected: true, feature: 'bm-usage', trigger: 'manual' });
+  const rejected = isSshAuthError({ message: String(errorText || '') });
+  if (!ok && oh?.credAccountId && !oh.authErrorCode && (rejected || (passwordSent && !gated))) {   // passwordSent — 문을 지나지 않은 로그인(스냅샷)이 비밀번호를 보내고 답을 못 받았다: 거부였을 수 있다(accountTrust.noteSent)
+    const srv = { ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }; const r = { ok: false, rejected, ...(rejected ? {} : { code: 'timeout' }), feature: 'bm-usage', trigger: 'manual' };
+    if (gated) noteCredUse(srv, r); else noteCredOutcome(srv, { ...r, moved: leftAccount(oh), started, passwordSent }).catch(() => { /* 다른 서버로 확인하는 로그인은 뒤에서 끝난다 — 그 동안 그 계정의 접속은 문에서 기다린다 */ });
   }
-  if (ok) { guard.clearAuthStop(dev.id); return null; }
+  // 스냅샷의 로그인이 통했다 — 앞선 스냅샷이 답을 못 받아 쉬던 수집을 푼다(사용 기록은 남기지 않는다). 문을 지난 로그인은 문이 이미 셌다.
+  if ((ok || loggedIn) && !gated && viaAccountPassword(oh)) noteOk(oh, oh.credAccountId, String(oh.credVersion), started);
+  if (ok) { guard.clearAuthStop(dev.id, { dev }); return null; }
   if (isAuthFailureText(errorText)) return guard.markAuthStopped(dev.id, dev, String(errorText || '인증 실패').slice(0, 200));
   return null;
 }
 /** v2.923 — 이 대상의 OS 인증 정지 기록(없으면 null · 자격증명이 바뀌었으면 풀린다). */
 export function osAuthStopFor(target) {
+  if (viaAccountPassword(target?.osHost)) return null;   // 공통 계정 비밀번호 — 계정 단위 정지 하나가 판정한다(collectOne 과 같은 규칙 · 접속은 gateAccountLogin 이 막는다)
   const dev = authDev(target || {});
   return dev ? guard.authStopFor(dev) : null;
 }
@@ -574,7 +593,7 @@ export function idracAuthStopFor(target) {
 export function recordIdracAuthOutcome(target, { ok = false, kind = '', errorText = '' } = {}) {
   const dev = authDevIdrac(target || {});
   if (!dev) return null;
-  if (ok) { guard.clearAuthStop(dev.id); return null; }
+  if (ok) { guard.clearAuthStop(dev.id, { dev }); return null; }
   if (kind === 'auth') return guard.markAuthStopped(dev.id, dev, String(errorText || 'iDRAC 인증 실패').slice(0, 200));
   return null;
 }
@@ -686,9 +705,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   const dev = authDev(target);
   // ⚠ **수동 실행은 막지 않는다** — 사람이 1회 누르는 것은 잠금 위험이 없고, 비밀번호를 고친 뒤
   //   확인할 길을 없애면 안 된다(v2.528·v2.535 규약). 막는 것은 주기 수집뿐이다.
-  // 3회차 보안 R3S-1: 공통 계정 비밀번호 서버는 계정 단위 정지 하나가 판정한다(서버별 정지가 남아 계정을 풀어도 그 서버만 빠지던 것)
-  const viaAccountPw = !!(target.osHost?.credAccountId && target.osHost?.credVersion != null && !target.osHost?.keyFingerprint);
-  const stopped = (dev && trigger !== 'manual' && !viaAccountPw) ? guard.authStopFor(dev) : null;
+  const stopped = (dev && trigger !== 'manual' && !viaAccountPassword(target.osHost)) ? guard.authStopFor(dev) : null;
   if (stopped) _authStopped.set(target.key, stopped); else _authStopped.delete(target.key);
   const jobs = [];
   /*
@@ -715,7 +732,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   // v3.24 반증 F2: 공통 계정 비밀번호 접속은 계정 탐침을 지난다 — 대기는 장비 시한 밖(시한은 탐침 뒤 run 안에서 연다).
   // 점검 2회차 B1: 장비 시한이 먼저 오면(비밀번호를 보낸 뒤 판정 전) 그 결과에도 표시 — 탐침 문이 남은 서버에 이어 보내지 않게
   // 반증 F5: gateHooks — 서버 단독 비밀번호 일괄 문의 탐침이면 로그인 순간에 대기자를 푼다(피크 창 표본이 끝날 때까지 풀 자리를 쥐지 않게)
-  const osJob = (gateHooks = null) => gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => { osRunAt = Date.now(); return collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; gateHooks?.loggedIn?.(); } }); }, 'OS 수집 시한 초과')
+  const osJob = (gateHooks = null) => gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => { osRunAt = Date.now(); return collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; noteLogin(target.osHost); gateHooks?.loggedIn?.(); } }); }, 'OS 수집 시한 초과')
       .catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }); }, {
       feature: 'bm-usage',
       rejected: osLoginRejected,
@@ -731,10 +748,10 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
     : Promise.resolve(stopped ? { ok: false, error: authStopText(stopped, `인증 실패로 주기 수집이 정지됐습니다(${stopped.attempts}회 시도). 비밀번호를 고치면 자동 재개합니다.`), authStopped: stopped } : null));
   const [idrac, os] = await Promise.all(jobs);
   // 자격 해석이 막아 접속하지 않은 키(사용 중지 · 폴더 · 기능 · 바꿔치기)는 ‘사용’ 이 아니다 — 주기마다 실패로 쌓지 않는다(반증 D3).
-  //   v3.24: 공통 계정 비밀번호 접속도 기록하고, 로그인 거부면 그 계정을 쓰는 서버 전부를 멈춘다(계정 단위 정지 — sshaccess/outcome.js 하나).
+  //   v3.24: 공통 계정 비밀번호 접속도 기록하고, 로그인 거부의 처리(그 서버만 · 계정 전체)는 접속을 허락한 문이 이미 했다(sshaccess/accountTrust.js 하나).
   if (os && (target.osHost?.keyFingerprint || target.osHost?.credAccountId) && !target.osHost.authErrorCode && !os.authErrorCode) {
     const oh = target.osHost;
-    noteCredOutcome({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok, rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, feature: 'bm-usage', trigger });
+    noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok, rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, feature: 'bm-usage', trigger });
   }
   /*
    * 이 서버의 표본 시각. Linux 는 명령 1회 왕복이라 '출력을 받은 시각' 과 여기의 차이는 수십 ms 이고
@@ -751,13 +768,13 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
     entStopped = rec;
     console.warn(`[bmusage] ${target.name}: iDRAC 인증 실패로 텔레메트리 주기 수집 정지(${rec.attempts}회)`);
   } else if (entDev && idrac?.ok) {
-    guard.clearAuthStop(entDev.id);
+    guard.clearAuthStop(entDev.id, { dev: entDev });
     // v2.591(감사 R-BM1): 수동 '지금 수집' 이 **같은 regId·같은 자격증명**으로 텔레메트리를 읽었다면 계정은 맞다 —
     //   주 iDRAC 폴러의 정지도 푼다. 그 폴러는 정지된 서버를 주기에서 건너뛰므로 스스로는 풀리지 않고, 그대로 두면
     //   다음 주기에 이 도구도 주 폴러 정지를 따라 다시 멈춘다(화면 문구 '고친 뒤 지금 수집으로 확인' 이 거짓이 된다).
     //   주기 수집은 주 폴러 정지 중에는 텔레메트리를 시도하지 않으므로(위 entStopped) 이 분기는 사실상 수동 전용이다.
     const i = target.idrac;
-    if (trigger === 'manual' && i?.regId && releaseIdracAuthStop({ id: i.regId, username: i.username, password: i.password })) {
+    if (trigger === 'manual' && i?.regId && releaseIdracAuthStop({ id: i.regId, host: i.host, username: i.username, password: i.password })) {
       console.log(`[bmusage] ${target.name}: 수동 수집이 같은 iDRAC 계정으로 성공 — 주 iDRAC 폴러의 인증 실패 정지를 풀었습니다`);
     }
   }
@@ -807,7 +824,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
         _authStopped.set(`${target.key}|idrac`, rec);
         console.warn(`[bmusage] ${target.name}: iDRAC 인증 실패로 대체 수집 정지(${rec.attempts}회)`);
       } else if (entDev && ent.ok) {
-        guard.clearAuthStop(entDev.id);
+        guard.clearAuthStop(entDev.id, { dev: entDev });
         _authStopped.delete(`${target.key}|idrac`);
       }
     }
@@ -820,7 +837,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
     _authStopped.set(target.key, rec);
     console.warn(`[bmusage] ${target.name}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — ${rec.reason}`);
   } else if (dev && os && os.ok) {
-    guard.clearAuthStop(dev.id);
+    guard.clearAuthStop(dev.id, { dev });
     _authStopped.delete(target.key);
   }
 

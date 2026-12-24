@@ -22,13 +22,16 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 96회차 ⓑ:
 import { scanForIdracs, scanPartialReasons } from './scan.js';
 import { registerScanned, hasHpeInScanReplaceScope } from './registry.js';
 import { pollNow } from './poller.js';
-import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady } from './scanRanges.js';
+import { enabledScanRanges, recordScanRangeRun, getScanRangeRaw, scanRangesForDatacenter, lastScanCycleAt, scanEntryRuntime, scanEntryReady, scanRangesLoadError, sameScanTarget } from './scanRanges.js';
 import { appendIdracScanLog } from './scanLog.js';
 import { enqueueIdracScan, cancelPendingIdracScanJobs } from '../central/idracScanJobs.js';
 import { pushIdracScan, iloEdgeGate, edgeVersionOf, collectorAmbiguityReason } from '../central/idracScanPush.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { makeScanAuthPolicy } from './scanAuth.js';
 import { scanStarted, scanFinished, registerScanResumer, journalFor } from '../util/scanJournal.js';
+
+/** 이 판(raw)으로 돈 스캔을 어느 판에 적을까 — 도는 사이 이름만 고쳤으면(대상 · 계정이 그대로) 지금 판, 아니면 시작할 때의 판. */
+export function scannedVersion(raw) { const now = getScanRangeRaw(raw.id); return (sameScanTarget(raw, now) ? now : raw).updatedAt ?? null; }
 
 const JKIND = 'idrac-scan';
 
@@ -149,7 +152,11 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
   const started = Date.now();
   const ilo = e.ilo && e.ilo.username && e.ilo.password ? e.ilo : null;   // v2.610: HPE iLO 계정(선택)
   const authPolicy = makeScanAuthPolicy({ rangeId: e.id || e.datacenterId || '', username: e.username, password: e.password, ilo, periodic: trigger === 'periodic' });
-  const r = await scanForIdracs({ ips, username: e.username, password: e.password, ilo, onProgress, shouldAbort: () => stopRequested, authPolicy });
+  // v3.128(전환 절차 나): 스캔하는 사이 법인 관리로 바뀌었으면 멈추고, 이미 찾은 서버도 등록하지 않는다(지운 계정이 등록부에 되살아난다).
+  let moved = false; let movedAt = 0;
+  const movedNow = () => { if (e.id && !moved) moved = getScanRangeRaw(e.id)?.managedBy === 'corp'; return moved; };
+  const r = await scanForIdracs({ ips, username: e.username, password: e.password, ilo, onProgress, shouldAbort: () => { if (stopRequested) return true; const t = Date.now(); if (Math.abs(t - movedAt) >= 1000) { movedAt = t; movedNow(); } return moved; }, authPolicy });
+  if (movedNow()) return { datacenterId: e.datacenterId, delegated: false, scanned: r.scanned, found: 0, registered: 0, aborted: true, error: '스캔하는 사이 법인 관리로 바뀌어 등록하지 않았습니다.' };
   let registered = 0;
   // v2.495: 비-Dell(미지원) 서버 보관 — 중앙 직접 스캔은 agent '' 키. 중단된 스캔은 부분 결과라 저장하지 않는다(직전 보존).
   if (!r.aborted) {
@@ -169,13 +176,16 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
   const effectiveMode = (e.mode === 'replace-datacenter' && !partial) ? 'replace-datacenter' : 'merge';
   if (partial) console.warn(`[idrac-scan] ${e.datacenterId}: 부분 결과라 법인 교체(replace-datacenter) 대신 병합(merge)으로 등록합니다 — ${partialReasons.join(' · ')}`);
   let registerError = null; // v2.744(감사 EDGE-03)
+  let overwrote = 0; // 저장돼 있던 비밀번호를 이번 스캔의 값으로 바꾼 장비 수(같은 계정으로 로그인됐다 — 저장값이 틀렸다). 일괄 변경이 바꾼 장비였으면 원장에도 표시한다
   let removed = 0, removedIps = []; // v2.770(점검 R5-E4-01): 교체로 지운 등록(결과·스캔 로그에 남긴다 — 감사 로그는 registerScanned 가)
   if (r.found.length) {
     // v2.742(감사 DEV-01): 엔트리 id·대역을 넘긴다 — 교체(replace-datacenter)는 **이 엔트리가 등록한 서버만** 지운다(같은 법인의 다른
     //   서비스 엔트리 등록·수동 등록은 남긴다). 예전에는 법인 전체를 지워 엔트리 둘이 서로의 등록을 매 주기 지웠다.
     // v2.744(감사 EDGE-03): 스캔 등록은 자동 경로(auto)다 — '지금 스캔' 도 사람이 고른 것은 스캔이지 손상 등록부 덮어쓰기가 아니다.
     //   이 노드의 iDRAC 등록부를 읽지 못했으면 저장하지 않고 '최근 결과'·로그에 사유를 남긴다.
-    const reg = registerScanned(r.found, e.username, e.password, effectiveMode, '', e.datacenterId, { ilo, scanRangeId: e.id || '', scanRanges: e.ranges, auto: true });
+    const reg = registerScanned(r.found, e.username, e.password, effectiveMode, '', e.datacenterId, { ilo, scanRangeId: e.id || '', scanRanges: e.ranges, auto: true, keepAddrs: authPolicy.ownSkipped, scanStart: authPolicy.start });
+    overwrote = reg.overwrote?.length || 0;
+    if (overwrote) { try { const { noteScanOverwrites } = await import('../pwrotate/idracLink.js'); await noteScanOverwrites(reg.overwrote, [{ username: e.username, password: e.password }, ilo], { since: authPolicy.start.at }); } catch (err) { console.warn(`[idrac-scan] ${e.datacenterId}: 원장 표시 실패 — ${String(err?.code || err?.message || err).slice(0, 120)}`); } }
     if (reg.ok) { registered = (reg.added || 0) + (reg.updated || 0); removed = reg.removed || 0; removedIps = Array.isArray(reg.removedIds) ? reg.removedIds : []; }
     else if (reg.code === 'registry-unreadable') { registerError = reg.reason; console.warn(`[idrac-scan] ${e.datacenterId}: 발견한 iDRAC ${r.found.length}대를 등록하지 않았습니다 — ${reg.reason}`); }
   }
@@ -192,6 +202,8 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
     noCredsIps: Array.isArray(r.noCredsIps) ? r.noCredsIps : [], noCredsTruncated: !!r.noCredsTruncated,
     // v2.770(점검 R5-E4-01): 인증서 미신뢰(무응답의 부분집합 — replace 강등 사유) · 교체로 지운 등록.
     tlsUntrusted: r.tlsUntrusted || 0, tlsUntrustedIps: Array.isArray(r.tlsUntrustedIps) ? r.tlsUntrustedIps : [],
+    loginUnknown: r.loginUnknown || 0, loginUnknownIps: Array.isArray(r.loginUnknownIps) ? r.loginUnknownIps : [],
+    ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ownPasswordFailed: r.ownPasswordFailed || 0, ownPasswordIps: r.ownPasswordIps || [], ...(overwrote ? { overwrote } : {}),
     ...(removed ? { removed, removedIps } : {}),
     durationMs: Date.now() - started,
   };
@@ -217,6 +229,7 @@ export async function runIdracScanOnce(opts = {}) {
     const raw = getScanRangeRaw(opts.id);
     // v2.610: 계정은 iDRAC 또는 HPE iLO 중 하나만 있어도 된다(둘 다 없을 때만 거절).
     if (!raw || !(raw.ranges || []).length) return { ok: false, reason: '대상 항목의 대역이 없습니다.' };
+    if (raw.managedBy === 'corp') return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!scanEntryReady(raw)) {
       return { ok: false, reason: '대상 항목에 스캔 계정이 없습니다 — iDRAC 계정·비밀번호 또는 HPE iLO 계정·비밀번호를 스캔 대역 수정에서 입력하세요.' };
     }
@@ -239,15 +252,20 @@ export async function runIdracScanOnce(opts = {}) {
   scanStarted(JKIND, 'cycle', {
     label: opts.id ? `대역 ${opts.id}` : opts.datacenterId ? `법인 ${opts.datacenterId}` : `전체 ${entries.length}개 대역`,
     trigger: opts.resumeOf ? 'resume' : (opts.manual ? 'manual' : 'periodic'), resumeOf: opts.resumeOf || null, coversPending: false,
-    meta: { ids: entries.map((e) => String(e.id || '')).filter(Boolean).slice(0, 500), manual: !!opts.manual },
+    meta: { ids: entries.map((e) => String(e.id || '')).filter(Boolean).slice(0, 500), manual: !!opts.manual, ...(opts.noResume ? { noResume: true } : {}) },
   });
   const results = [];
   let foundTotal = 0, registeredTotal = 0, delegatedTotal = 0, heldTotal = 0; const errors = [];
   try {
     for (let i = 0; i < entries.length; i++) {
       if (stopRequested) { errors.push('사용자가 스캔을 중지했습니다.'); break; }
-      const e = entries[i];
+      let e = entries[i]; let handedReq = '';
       const trigger = opts.manual ? 'manual' : 'periodic';
+      // v3.125: 차례가 온 대역은 다시 읽는다 — 주기가 도는 사이 법인 관리로 바뀐 대역에 떠 둔 계정을 다시 내려보내지 않고, 고친(엣지에서는 넘겨받은) 계정 · 대역으로 스캔한다.
+      const raw = e.id ? getScanRangeRaw(e.id) : null;
+      if (e.id && !raw && scanRangesLoadError()?.readError) { errors.push('스캔 대역 파일을 읽지 못해 남은 대역을 스캔하지 않았습니다.'); break; }
+      if (e.id && (!raw || !scanEntryReady(raw) || (!opts.manual && raw.enabled === false))) continue;   // 그 사이 지웠거나 끄거나 계정이 없어졌다(법인 관리 포함)
+      if (raw) { e = scanEntryRuntime(raw.id, raw); handedReq = raw.handed?.req || ''; }
       const entryStart = Date.now();
       progress = { datacenterId: e.datacenterId, done: 0, total: 0, foundSoFar: foundTotal, idx: i, totalDatacenters: entries.length, startedAt: started };
       try {
@@ -271,6 +289,7 @@ export async function runIdracScanOnce(opts = {}) {
         } else if (e.id) {
           recordScanRangeRun(e.id, {
             scanned: r.scanned ?? null, found: r.found ?? null, registered: r.registered ?? null,
+            ...(r.aborted ? { stopped: true } : {}), // v3.124: 사용자가 중지한 스캔 — 끝까지 돌지 않았다(법인 대역 요약이 '성공' 으로 말하지 않게)
             blocked: r.blocked ?? null, // v2.537: 차단 대역이라 찌르지 않은 IP 수(조용한 제외 금지)
             // v2.591(감사 C5·F3): 위임 회신과 같은 필드 — 화면(scanRunText)이 '(무응답 N · 인증실패 N)'·소요를 그린다.
             ...(r.delegated ? {} : {
@@ -280,9 +299,13 @@ export async function runIdracScanOnce(opts = {}) {
               hpeDetected: r.hpeDetected || 0, hpeDetectedApprox: false, hpeFound: r.hpeFound || 0, iloEnabled: !!r.iloEnabled,
               // v2.611(감사 RECENT2611-04): 계정이 없어 시도하지 않은 서버 — 화면이 '계정 없어 시도 안 함 N' 을 말한다.
               noCreds: r.noCreds || 0,
+              loginUnknown: r.loginUnknown || 0,
+              ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ownPasswordFailed: r.ownPasswordFailed || 0, ...(r.overwrote ? { overwrote: r.overwrote } : {}),
               ...(r.modeDowngraded ? { modeDowngraded: true, modeDowngradedReason: r.modeDowngradedReason || '' } : {}),
             }),
             ...(r.iloNote ? { iloNote: r.iloNote } : {}),
+            ...(!r.delegated && raw ? { forUpdatedAt: scannedVersion(raw) } : {}),   // v3.128: 어느 판의 대역 · 계정으로 돈 스캔인가(그 뒤 고쳤으면 '지금 것의 스캔' 이 아니다)
+            ...(handedReq && !r.delegated ? { handedReq } : {}),   // v3.125(엣지): 이 넘겨주기를 저장한 뒤의 계정 · 대역으로 돈 스캔
             delegated: !!r.delegated, agent: r.agent || null, error: r.error || r.registerError || null,
             ...(r.delegated ? { reqId: r.reqId || '', dispatch: r.dispatch || e.dispatch || 'poll', dispatchedAt: Date.now(), pending: true } : {}),
           });
@@ -297,7 +320,7 @@ export async function runIdracScanOnce(opts = {}) {
           durationMs: r.delegated ? null : Date.now() - entryStart, error: r.error || r.registerError || null, stopped: r.aborted,
           ...(r.delegated ? {} : { unreachable: r.unreachable ?? null, authFailed: r.authFailed ?? null, authSkipped: r.authSkipped || 0, noCreds: r.held ? null : (r.noCreds || 0),
             // v2.770(점검 R5-E4-01): 인증서 미신뢰 대수 · 교체로 지운 등록(IP) — '왜 등록이 사라졌나' 를 이력에서 찾게 한다.
-            ...(r.held ? {} : { tlsUntrusted: r.tlsUntrusted || 0, ...(r.removed ? { removed: r.removed, removedIps: r.removedIps || [] } : {}) }) }),
+            ...(r.held ? {} : { tlsUntrusted: r.tlsUntrusted || 0, loginUnknown: r.loginUnknown || 0, ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ...(r.overwrote ? { overwrote: r.overwrote } : {}), ...(r.removed ? { removed: r.removed, removedIps: r.removedIps || [] } : {}) }) }),
           ...(r.held ? { error: r.heldReason || '위임 보류' } : {}),
         });
         if (!r.delegated && (r.authSkipped || 0) > 0) console.warn(`[idrac-scan] ${e.datacenterId}: 인증 실패 정지로 ${r.authSkipped}개 IP 를 건너뛰었습니다(주기 스캔 — 계정을 고치거나 '지금 스캔' 으로 확인)`);
@@ -312,7 +335,8 @@ export async function runIdracScanOnce(opts = {}) {
     if (registeredTotal > 0) pollNow().catch(() => {});
     const authSkippedTotal = results.reduce((a, x) => a + (x.authSkipped || 0), 0);
     const noCredsTotal = results.reduce((a, x) => a + (x.noCreds || 0), 0);
-    lastRun = { at: Date.now(), durationMs: Date.now() - started, datacenters: entries.length, vcenters: entries.length, found: foundTotal, registered: registeredTotal, delegated: delegatedTotal, errors, manual: !!opts.manual, stopped: stopRequested || undefined, ...(authSkippedTotal ? { authSkipped: authSkippedTotal } : {}), ...(noCredsTotal ? { noCreds: noCredsTotal } : {}), ...(heldTotal ? { held: heldTotal } : {}), results };
+    const ownSkippedTotal = results.reduce((a, x) => a + (x.ownPasswordSkipped || 0), 0);
+    lastRun = { at: Date.now(), durationMs: Date.now() - started, datacenters: entries.length, vcenters: entries.length, found: foundTotal, registered: registeredTotal, delegated: delegatedTotal, errors, manual: !!opts.manual, stopped: stopRequested || undefined, ...(authSkippedTotal ? { authSkipped: authSkippedTotal } : {}), ...(noCredsTotal ? { noCreds: noCredsTotal } : {}), ...(ownSkippedTotal ? { ownPasswordSkipped: ownSkippedTotal } : {}), ...(heldTotal ? { held: heldTotal } : {}), results };
     return { ok: true, ...lastRun };
   } catch (e) {
     lastRun = { at: Date.now(), error: e.message };
@@ -326,6 +350,8 @@ export async function runIdracScanOnce(opts = {}) {
  * 그 대역을 끝냈으면 빠진다. 진행 중인 스캔이 있으면 busy(5분 뒤 다시 본다), 남은 것이 없으면 covered.
  */
 export async function resumeIdracScan(entry) {
+  // v3.127 반증 2차-3: 중앙이 요청한 스캔은 이어서 돌리지 않는다 — 중앙은 '결과를 받지 못함' 으로 끝내고 사람이 다시 누른다(이어 돌리면 같은 계정으로 두 번 스캔한다).
+  if (entry?.meta?.noResume) return { outcome: 'skipped', note: '중앙이 요청한 스캔이라 이어서 하지 않습니다 — 중앙에서 다시 요청하세요' };
   if (!config.idrac.enabled) return { outcome: 'skipped', note: 'iDRAC 수집이 꺼져 있습니다(IDRAC_ENABLED=false)' };
   if (isStopped()) return { outcome: 'busy', note: '긴급중단 중 — 풀리면 다시 봅니다' };
   if (running) return { outcome: 'busy', note: scanBusyReason(runningKind) };
@@ -380,11 +406,13 @@ export function startIdracScanNow(opts = {}) {
   if (opts.id) {
     const raw = getScanRangeRaw(opts.id);
     if (!raw || !(raw.ranges || []).length) return { ok: false, reason: '대상 항목의 대역이 없습니다.' };
+    if (raw.managedBy === 'corp') return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!scanEntryReady(raw)) {
       return { ok: false, reason: '대상 항목에 스캔 계정이 없습니다 — iDRAC 계정·비밀번호 또는 HPE iLO 계정·비밀번호를 스캔 대역 수정에서 입력하세요.' };
     }
   } else if (opts.datacenterId) {
-    const list = scanRangesForDatacenter(opts.datacenterId).filter((e) => scanEntryReady(e));
+    const all = scanRangesForDatacenter(opts.datacenterId); const list = all.filter((e) => scanEntryReady(e));
+    if (!list.length && all.some((e) => e.managedBy === 'corp')) return { ok: false, reason: CORP_SCAN_REFUSAL };
     if (!list.length) return { ok: false, reason: '대상 법인에 스캔 가능한 대역/계정이 없습니다.' };
   } else if (!enabledScanRanges().length) {
     return { ok: false, reason: '스캔할 대역이 없습니다.' };
@@ -395,6 +423,9 @@ export function startIdracScanNow(opts = {}) {
   );
   return { ok: true, started: true };
 }
+
+/** v3.125: 법인 관리 대역은 중앙에 계정이 없다 — '계정을 입력하세요' 로 안내하지 않는다. */
+const CORP_SCAN_REFUSAL = '법인 관리 대역입니다 — 스캔은 법인 포탈(엣지)이 자기 계정으로 합니다. 바로 스캔하려면 그 대역의 ‘스캔 요청’ 을 누르거나 법인 포탈에서 실행하세요.';
 
 export function idracScanStatus() {
   const enabled = enabledScanRanges();

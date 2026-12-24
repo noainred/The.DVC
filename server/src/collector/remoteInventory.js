@@ -449,6 +449,12 @@ export function dedupRemoteServers(list = []) {
   return out;
 }
 
+/** 한 수집 서버가 보낸 서버 목록과 받은 때 — 받은 적이 없으면 null(빈 목록과 다르다). */
+export function remoteServersOf(collectorId) {
+  const e = byCollector.get(String(collectorId || ''));
+  return e ? { at: e.at ?? null, servers: e.servers || [] } : null;
+}
+
 /** Find one remote server by id (for the detail-inventory popup). */
 export function findRemoteServer(id) {
   const want = String(id || '');

@@ -13,16 +13,20 @@
  */
 import { pwDb, jparse } from './db.js';
 import { noteRunStart, noteRunEnd } from './inflight.js';
-import { opRow, setOp, openCandidates, buildTargetInput, pickWave, stageTally, nextStageOf, approvalDigest, opError, APPROVAL_TTL_MS, TWIN_HINT_MARK as TWIN_HINT } from './ops.js';
+import { opRow, setOp, openCandidates, buildTargetInput, pickWave, stageTally, nextStageOf, approvalDigest, opError, SPLIT_SINGLE_TEXT, APPROVAL_TTL_MS, TWIN_HINT_MARK as TWIN_HINT } from './ops.js';
 import { runBatch } from './exec.js';
 import { runTarget } from './engine.js';
-import { sanitizeResults, credSyncNote } from './sanitize.js';
+import { sanitizeResults, addCredSync, credSyncNote, credSyncHead, credSyncAll, CREDSYNC_ALL } from './sanitize.js';
 import { enqueueEdgeJob, cancelQueuedEdgeJobs } from './edgeOps.js';
-import { planPasswords, ISSUE_TEXT } from './policy.js';
+import { planPasswords, ISSUE_TEXT, splitOn } from './policy.js';
 import { ATTENTION, TERMINAL, REASONS } from './classify.js';
 import { inWindow, tzOfCorp } from './settings.js';
-import { syncStored } from './credsync.js';
+import { syncStored, storeRefusal, flushGuestCopies, rejoinShared } from './credsync.js';
 import { HELD_REASON, heldNote } from './acctHold.js';
+import { splitBefore, holdServers, elsewhereUse, sharedUse, heldText } from './splitShared.js';
+import * as U from './unsaved.js';
+import { fillOldRefs, refWaits } from './oldRefs.js';
+import { sameIpOf } from './storeEntry.js';
 import * as L from './ledger.js';
 import { pruneTick } from './prune.js';
 import { poolRun } from '../util/pool.js';
@@ -174,7 +178,7 @@ function claim(opId, text = BUSY_TEXT) {
 }
 export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; cancelQueuedEdgeJobs(opId, '회차를 멈췄습니다'); } return !!r; }
 
-const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family }; };
+const lightRow = U.lightRow;
 
 /* ── 결과 반영 ──────────────────────────────────────────────────────────── */
 
@@ -244,22 +248,82 @@ export function reverifyAccounts(text) {
   return (named.some((a) => a.state) ? named.filter((a) => a.state === 'changed') : named).map((a) => a.account);
 }
 
-/** 저장 계정 갱신 결과 → 대상 메모 조각(값 없음). 변경 직후 · 뒤늦은 검증이 같은 문구를 쓴다. */
+/**
+ * 재검증에서 이 서버의 어느 계정으로 들어가 볼지. ‘변경됨’ 서버는 이 회차가 바꾼 계정 + 포탈에 적지 못한 계정(redo — 저장하는 순간 꺼져 이름만 남은 계정과, 엣지가 ‘다르다’ · ‘못 읽었다’ 고 해 다시 물어야 하는 계정 포함),
+ * 그 밖의 서버(다른 계정이 거부돼 미변경 · 확인 필요로 남은 서버)는 포탈에 적지 못한 계정만. 목록에 상태가 없으면(이름만 — 결과를 적기 전에 꺼짐 · 옛 회차) 이 회차가 확정한 계정으로 좁힌다 —
+ * 좁히지 않으면 이 회차가 바꾸지 않은 계정에 앞 회차의 값으로 로그인했다(재현).
+ */
+async function reverifyOf(op, t, redo = new Set()) {
+  if (t.state !== 'changed') return [...redo];
+  const named = reverifyAccounts(t.accounts); if (jparse(t.accounts, []).some?.((a) => a?.state)) return [...new Set([...named, ...redo])];
+  const mine = new Set((await pwDb()).all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account));
+  return [...new Set([...(mine.size ? named.filter((a) => mine.has(a)) : named), ...redo])];
+}
+
+/** 서버를 바꾸기 전에 멈춘 이유(값 없음) — 바꾼 비밀번호를 포탈의 저장 계정에 적을 수 없다. */
+const storeRefusedText = (no) => `${no.label} ${no.n}대의 바꾼 비밀번호를 포탈에 저장할 수 없어 바꾸지 않았습니다: ${no.reason} 저장하지 않고 바꾸려면 일괄 변경 설정에서 ‘포탈에 저장된 수집 계정 값도 함께 갱신’ 을 끄고 회차를 새로 만드세요.`;
+
+/** 이 회차가 서버마다 바꿀(보낸) 계정 — 대상 수만큼 조회하지 않는다. */
+function plannedOf(db, opId) {
+  const m = new Map(); for (const r of db.all('SELECT key, account FROM ledger WHERE plan_op = ? AND plan IS NOT NULL', opId)) { if (!m.has(r.key)) m.set(r.key, []); m.get(r.key).push(r.account); }
+  return (key) => m.get(key) || [];
+}
+
+/** 저장 계정 갱신 결과 → 대상 메모 조각(값 없음). 변경 직후 · 뒤늦은 검증이 같은 문구를 쓴다. 저장하지 못한 것은 적지 않는다 — 화면이 볼 때마다 지금 상태로 판정한다(unsaved.js). */
 function syncNotes(s) {
   const notes = [];
-  for (const f of s?.failed || []) notes.push(`저장 계정 갱신 실패(${f.where})`);
-  for (const u of s?.updated || []) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : `저장 계정 갱신(${u})`);
-  for (const k of s?.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`);
+  for (const u of new Set(s?.updated || [])) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : `저장 계정 갱신(${u})`);
+  for (const x of new Set((s?.skipped || []).map((k) => `저장 계정 갱신 안 함(${k.where} — ${k.reason})`))) notes.push(x);
   return notes;
 }
 
-async function applyChange(op, t, input, res, { edge, memo = '', hint = '' }) {
+/**
+ * 원장에 확정하고 저장 계정에 적는다. 확정하는 문장이 지금 포탈에 있는 값의 지문을 함께 적으므로(`seen`) 그 사이 꺼져도 ‘아직 적지 못함’ 이 남고, 적은 것을 확인하면 그렇게 적는다.
+ * 적지 못한 서버가 생기면 이번 실행에 표시한다(다음 묶음의 장비를 더 바꾸지 않게 — execute).
+ */
+async function commitAndStore(op, t, account, { oldValue, run, notes, loginNo = 0 }) {
+  const c = await commitStored(op, t, account, { oldValue, run, notes });
+  // 이 서버의 비밀번호를 방금 바꿨고 그 값으로 로그인됐다 — 그것이 공통 비밀번호면 ‘거부한 서버’ 기록은 지난 일이다(credsync.js). 엣지가 확인한 결과에는 번호가 없다 — 그 엣지가 스스로 지운다. **재검증은 부르지 않는다**: 바꾼 것이 아니어서, 다른 길로만 통하는 서버를 되풀이해 풀고 다시 거부당한다(재현)
+  if (c.ok) await rejoinShared(lightRow(t), account, async () => { const v = await L.currentValue(t.key, account); return v.ok ? v.value : ''; }, { loginNo });
+  return c;
+}
+async function commitStored(op, t, account, { oldValue, run, notes }) {
+  const light = lightRow(t); const sync = op.cfg.settings.credSync !== false;
+  let was = oldValue ?? null; if (sync && was == null && String(t.key).startsWith('vm:')) { const c = await L.currentValue(t.key, account); if (c.ok) was = c.value; }   // 바꾸기 전의 값 — 주소만 같은 등록 항목이 같은 서버인지 가린다(storeEntry.js unsureOf)
+  const seen = sync ? await U.seenBefore(light, account, run?.view(), was) : null;
+  const c = await L.commitVerified(op.id, op.campaign, t.key, account, { ...(oldValue === undefined ? {} : { oldValue }), seen, method: op.cfg.method });
+  const nv = c.ok && sync ? await L.currentValue(t.key, account) : { ok: false };
+  if (!nv.ok) return c;
+  const s = await syncStored(light, account, nv.value, { opId: op.id, split: splitOn(op), was });
+  if (s.failed.length) {
+    if (run) run.unsaved = true;
+    // 확정할 때 견준 사본은 잠깐 오래된 것일 수 있다 — 그 사이 사람이 바꾼 값이면 지문이 남지 않아 ‘다시 저장’ 이 아니라 ‘직접 확인’ 이 됐다(재현). 실패한 서버만 지금 값을 다시 본다
+    if (seen) await L.addSeen(op.id, t.key, account, seen, await U.seenBefore(light, account, undefined, was));
+  } else if (seen && !s.updated.some((u) => u.startsWith('gpu-guest'))) await L.markStored(op.id, [{ key: t.key, account, mark: L.seenMark(op.id, seen) }]);   // 게스트 설정은 모아서 쓴다 — 쓴 것은 실행이 끝날 때 확인한다(background)
+  pushAll(notes, syncNotes(s));
+  return c;
+}
+
+/** 이 회차가 이 계정을 바꿨거나 바뀌었는지 모르는가(원장 — 보내기 전에 적은 ‘보냄’ 표시가 근거다). 둘 다 아니면 비밀번호는 바뀌지 않았다. ‘되돌림’ 도 모르는 쪽이다: 서버가 되돌렸다고 답했을 뿐 옛 비밀번호로 로그인해 보지 않았다. */
+const touchedBy = (db, opId, key, account) => !!db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND plan_op = ? AND phase IN ('sent','check')", key, account, opId)
+  || !!db.get("SELECT 1 AS x FROM ledger_hist WHERE key = ? AND op_id = ? AND account = ? AND event IN ('verified','reverted') LIMIT 1", key, opId, account);
+export const SPLIT_NOTE = '공통 계정의 비밀번호는 그대로 두고 이 서버만의 비밀번호로 접속';
+/**
+ * 이 묶음이 둔 ‘이 서버만의 비밀번호’ 가운데 비밀번호가 바뀌지 않은 것이 분명한 서버의 것을 지운다(묶음마다 — 결과를 원장에 적은 뒤). 못 지운 서버는 그대로 둔다(그 서버에 맞는 값이라 접속은 그대로다).
+ *   등록 항목 하나의 주소로 로그인한 대상 **전부**를 본다 — 하나라도 보냈거나 바꿨으면 그 서버의 비밀번호는 옛 공통 값이 아닐 수 있다. 앞 묶음에서 다른 통로로 바꾼 서버의 줄은 여기 없다(이미 있던 줄은 새로 두지 않는다).
+ */
+function unsplit(db, op, cut, run) {
+  const u = cut.undo([...cut.ids].filter(([, v]) => ![...v.keys].some((key) => touchedBy(db, op.id, key, v.account))).map(([id]) => id));
+  if (u.left) { run.splitLeft += u.left; console.warn(`[pwrotate] 이 서버만의 비밀번호를 지우지 못한 서버 ${u.left}대${u.reason ? `: ${u.reason}` : ''}`); }
+  if (u.done) run.view = U.sharedView(true);
+}
+
+async function applyChange(op, t, input, res, { edge, memo = '', hint = '', run = null, split = null }) {
   const db = await pwDb();
   if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
   const planned = (await L.plannedAccounts(op.id, t.key)).map((r) => r.account);
   const fpValue = input._fpValue || new Map();
   const notes = [];
-  const light = lightRow(t);
   const untouched = ['unreachable', 'mismatch', 'excluded'].includes(res.state) || (res.state === 'failed' && !res.accounts.length);
   if (untouched) {
     for (const a of planned) await L.unmarkSent(op.id, t.key, a);
@@ -269,13 +333,10 @@ async function applyChange(op, t, input, res, { edge, memo = '', hint = '' }) {
       seen.add(a.account);
       const oldValue = a.oldFp ? (fpValue.get(a.oldFp) ?? null) : null;
       if (a.state === 'changed') {
-        const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, { oldValue });
+        const kept = []; const c = await commitAndStore(op, t, a.account, { oldValue, run, notes: kept, loginNo: a.loginNo });
         if (!c.ok) { notes.push(`${a.account}: 원장 반영 실패`); continue; }
         if (c.prevIssue) notes.push(`${a.account}: ${L.OLD_ISSUE_TEXT[c.prevIssue]}${c.prevIssue === 'seal-failed' && c.hasPrevious ? ' — 원장의 직전 현재 값이 이전 값으로 남았습니다' : ''}`);
-        if (op.cfg.settings.credSync !== false) {
-          const nv = await L.currentValue(t.key, a.account);
-          if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id })));
-        }
+        pushAll(notes, kept);
       } else if (a.state === 'check' || a.state === 'verify-pending') {
         const m = await L.markCheck(op.id, t.key, a.account, a.state === 'check' ? { oldValue } : { oldValue, event: 'verify-pending' });
         if (m && m.prevIssue) notes.push(`${a.account}: ${L.OLD_ISSUE_TEXT[m.prevIssue]}`);
@@ -297,6 +358,7 @@ async function applyChange(op, t, input, res, { edge, memo = '', hint = '' }) {
   // 17회차 P-1: 게스트 계정 장부가 막아 로그인을 보내지 않은 서버 — 사유(acct-held)에 더해 갈래 · 풀리는 시각을 메모로(고정 문구 · 값 없음 — 엣지 결과도 정제된 갈래로 중앙이 만든다)
   const hn = res.reason === HELD_REASON || (Array.isArray(res.accounts) && res.accounts.some((a) => a?.reason === HELD_REASON)) ? heldNote(res.held) : '';
   if (hn) notes.unshift(hn);
+  if (split?.has(t.key) && touchedBy(db, op.id, t.key, split.get(t.key))) notes.push(SPLIT_NOTE);
   if (memo) notes.unshift(memo);
   if (hint) notes.unshift(hint);   // '다른 통로에서 이미 변경됨'(메모만 — 상태 · 사유 · 원장은 그대로). 결과를 적을 때마다 표지를 새로 쓴다(조건이 풀렸으면 거둔다)
   db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ?, hint = ? WHERE op_id = ? AND key = ?',
@@ -304,45 +366,126 @@ async function applyChange(op, t, input, res, { edge, memo = '', hint = '' }) {
   if (res.survey) await saveSurvey(db, op, t, res.survey, res.state, res.reason);
 }
 
-async function applyVerify(op, t, res, { re = false } = {}, input = null) {
+/** 재검증이 확인하지 못한 계정의 메모(고정 문구 — 값 없음). ‘재검증 ’ 으로 시작한다: 다음 재검증이 앞 메모를 거둔다. 문구 안에 가운뎃점(메모를 나누는 글자)을 쓰지 않는다. */
+export const REVERIFY_LEFT = Object.freeze({
+  known: (a) => `재검증 안 함(${a}) — 앞서 거부됐거나 확인되지 않은 값이라 주기 재검증이 보내지 않았습니다(‘재검증’ 을 누르면 보냅니다)`,
+  unopened: (a) => `재검증 안 함(${a}) — 원장의 값을 열지 못했습니다`,
+  via: (a) => `재검증 확인 안 됨(${a}) — 로그인할 계정이나 앞 계정에서 멈춰 보내지 않았습니다`,
+  net: (a) => `재검증 확인 안 됨(${a}) — 비밀번호를 보내기 전에 멈췄습니다(연결 실패, 호스트 키나 인증서 미승인, vCenter 나 호스트의 응답 없음, VM 꺼짐이나 작업 중 가운데 하나)`,
+  nopw: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 로그인을 받지 않아 보내지 않았습니다(sshd 설정을 확인하세요)`,
+  more: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 말고 다른 인증도 요구해 들어가지 못했습니다(2단계 인증)`,
+  late: (a) => `재검증 확인 안 됨(${a}) — 답을 받지 못했습니다(시한 초과이거나 연결이 끊김, 주기 재검증은 이 값을 다시 보내지 않습니다)`,
+  silent: (a) => `재검증 확인 안 됨(${a}) — 법인 엣지가 결과를 알리지 않았습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
+  unproven: (a) => `재검증 확인 안 됨(${a}) — 거부됐거나 그 계정의 로그인이 막혀 있을 수 있습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
+  // 17회차 P-1(병합 — v3.130 의 재검증 메모 표에 옮김): 게스트 계정 장부가 막아 재검증 로그인을 보내지 않았다 — 상태는 그대로(통과도 거부도 아니다) · 메모만. 갈래 · 풀리는 시각은 heldNote(값 없음)
+  held: (a, res) => `재검증 보류 ${new Date().toISOString().slice(0, 16)}Z — ${heldNote(res?.held) || REASONS[HELD_REASON]} — 계정 ${a}`,
+});
+/**
+ * 거부된 계정(표지 `ledger_stale` 에서 읽는다) — **지난 일만** 적는다(칸이 300자라 길게 쓰면 다른 메모가 잘린다). ‘거부된 값은 다시 보내지 않는다’ 고 **앞일을 단정하지 말 것**: 나가는지는 통로 · 로그인할 계정인지 ·
+ *   누가 눌렀는지에 따라 다르고, 그 조건을 여기서 다시 셈하던 판은 회차마다 다른 경우에 틀린 말을 했다(재현 셋 — 게스트 Windows · 주기 재검증 · 로그인할 계정). ‘그 뒤로 확인되지 않음’ · ‘마지막 거부’ 도 적지 않는다 — 다른 회차가 그 값으로 통하거나 거부돼도 이 글은 고쳐지지 않는다(재현).
+ */
+export const REVERIFY_REFUSED = (list, ts) => `재검증 거부(${list}) — 바꾼 비밀번호로 로그인되지 않았습니다(${new Date(ts).toISOString().slice(0, 16)}Z). 장비의 비밀번호를 확인하세요`;
+const REVERIFY_REJECT = '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다';
+/** 결과에서 ‘이 계정의 값은 보내지 않았다’ 를 읽는다 — 돈 쪽이 알린 목록 그대로. 그 목록을 모르는 옛 엣지만 로그인 결과로 짐작한다. */
+const unsentIn = (res) => { const l = new Map((Array.isArray(res?.accounts) ? res.accounts : []).map((a) => [a?.account, a?.login])); return Array.isArray(res?.unsent) ? (a) => res.unsent.includes(a) : (a) => l.get(a) === 'unreachable' || l.get(a) === 'hostkey'; };
+/** 재검증할 계정 가운데 통과도 거부도 아닌 것 — 까닭 → 계정들. res = null 이면 이 서버의 결과가 없다(보낼 것이 없었거나 엣지가 회신하지 않았다). */
+function reverifyLeft(input, res) {
+  const out = new Map(); const add = (why, a) => { if (!out.has(why)) out.set(why, []); out.get(why).push(a); };
+  for (const a of input?._skip || []) add('known', a);
+  for (const a of input?._unopened || []) add('unopened', a);
+  const got = new Map((Array.isArray(res?.accounts) ? res.accounts : []).map((a) => [a?.account, a])); const unsent = unsentIn(res);
+  const all = [...(input?.verify || []).map((v) => v.account), ...(input?.via ? [input.via.account] : [])];
+  for (const v of input?.verify || []) {
+    const a = got.get(v.account);
+    if (a?.state === 'changed' || a?.state === 'check') continue;
+    if (input.viaRejected === true && !v.direct) add('via', v.account);
+    else if (!res) add('silent', v.account);
+    else if (a?.login === 'held') add('held', v.account);   // 17회차 P-1 — 보내지 않았다(장부). 'via' · 'net' 으로 적지 않는다
+    else if (a?.login === 'no-password') add('nopw', v.account);
+    else if (a?.login === 'more-auth') add('more', v.account);
+    else if (unsent(v.account)) add(a?.login !== 'unreachable' && a?.login !== 'hostkey' && all.some((x) => !unsent(x)) ? 'via' : 'net', v.account);   // 다른 계정의 값은 나갔다 — 거기서 멈춘 것이다
+    else add(!a || a.login === 'timeout' || a.login === 'unreachable' ? 'late' : 'unproven', v.account);   // 보낸 뒤 답이 없다(결과에 그 계정이 없으면 대상 시한이 끊은 것이다)
+  }
+  return out;
+}
+/**
+ * 재검증(9번) — 원장의 현재 값으로 다시 들어가 본 결과를 적는다. 거부가 분명하면 ‘확인 필요’(누군가 · 무언가 값을 덮어썼다). 원장의 값은 건드리지 않는다.
+ *  · **보내지 않았거나 확인하지 못한 서버의 상태는 바꾸지 않는다** — 그 사실은 메모로 말한다. 주기 재검증이 보내지도 않고 ‘확인 필요’ 로 바꾸던 판은, 장비가 원장 그대로인 서버도 사람이 다시 확인할 단추가 없었다(재현).
+ *  · 통과라고 적는 것은 볼 계정을 **모두** 확인했을 때뿐이다.
+ */
+async function applyReverify(op, t, res, { run = null, lost = null, att = [] } = {}, input = null) {
+  const db = await pwDb(); const accounts = (Array.isArray(res?.accounts) ? res.accounts : []).filter((a) => typeof a?.account === 'string');
+  if (res?.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", REVERIFY_REJECT, op.id, t.key);
+  // 포탈에 적지 못한 계정만, 로그인이 통했을 때만 다시 저장한다 — 전 대상을 원장 값으로 맞추지 않는다(unsaved.js 머리말의 재현 둘).
+  const ok = new Set(accounts.filter((a) => a.state === 'changed').map((a) => a.account));
+  const again = ok.size && op.cfg.settings.credSync !== false ? await U.saveAgain(op, t, ok, run?.view()) : [];
+  const row = db.get('SELECT state, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
+  const memos = [...reverifyLeft(input, res)].map(([why, list]) => REVERIFY_LEFT[why](list.slice(0, 5).join(', '), res));
+  // 거부된 계정은 원장에 '재검증 거부' 표지를 남긴다 — 같은 작전의 다음 회차가 이 서버를 끝난 서버로 건너뛰지 않게(반증 v3.94-7). 통과한 계정은 표지를 지운다.
+  for (const a of accounts) {
+    if (a.state === 'check' && res.state === 'check') await L.markStale(op.id, t.key, a.account);
+    else if (a.state === 'changed') await L.clearStale(t.key, a.account);
+  }
+  // 시도 기록은 표지 뒤에 남긴다 — 낡음 표지의 이력 사건이 '재검증 거부' 로 남게(먼저 적으면 `recordAttempts` 가 '현재 값 거부' 로 표지를 만든다)
+  if (att.length) await L.recordAttempts(op.id, att, { clear: true });
+  // 포탈에 바꾼 값이 없는 채 그 값이 거부됐다 — 이 뒤로는 저장하지 못한 서버로 세지 않으므로(unsaved.js) 그 사실을 여기 남긴다. 계정이 여럿이면 어느 계정의 일인지 밝힌다.
+  const gone = accounts.filter((a) => a.state === 'check' && lost?.get(t.key)?.has(a.account)).map((a) => a.account);
+  if (gone.length) memos.unshift(LOST_MEMO(gone.slice(0, 5).join(', ')));
+  // 일부 계정만 바뀐 서버는 거부가 상태에 드러나지 않는다 — 엣지의 값이 다르다던 표시도 거부와 함께 사라져, 화면에 아무 말이 없었다(재현).
+  //   이번 결과가 아니라 **표지**에서 만든다: 다른 계정만 다시 본 다음 재검증이 이 글을 거두면, 거부는 그대로인데 화면이 다시 조용해졌다(재현).
+  if (!(row?.state === 'check' && String(row.detail || '').includes(REVERIFY_REJECT))) {
+    const seen = new Set(accounts.filter((a) => a.state === 'check').map((a) => a.account));
+    const refused = (await L.staleIn(op.id, t.key)).filter((r) => row?.state !== 'changed' || seen.has(r.account));
+    if (refused.length) memos.unshift(REVERIFY_REFUSED(refused.slice(0, 5).map((r) => r.account).join(', '), Math.max(...refused.map((r) => r.ts))));
+  }
+  // 통과 표시는 ‘변경됨’ 서버에만 — 다른 계정이 거부돼 ‘미변경’ 으로 남은 서버는 앞 메모를 지키고 다시 저장한 결과만 더한다. 새로 안 것을 앞에 둔다(칸이 300자다)
+  //   앞 재검증의 메모는 언제나 거둔다 — 새로 할 말이 없을 때 그냥 두던 판은 로그인이 통한 뒤에도 ‘보내지 않았습니다’ 가 남았다(재현)
+  //   앞서 거부됐을 때의 글은 이 회차가 바꾼 계정이 **이번에 모두** 통했을 때만 거둔다 — ‘거부 표지가 없다’ 로 가르면 앞 계정에서 멈춰 보내지도 못한 계정이 확인된 것처럼 조용해진다(재현)
+  //   경유로 통한 계정도 통한 것이다(재검증의 경유는 원장의 지금 값뿐이다 — 후보를 읽지 않는다) — 거부 표지가 있는 계정은 재검증 목록에서 빠지고 경유로만 나가므로, 빼고 세면 모두 통해도 글이 영영 남았다(재현)
+  const passed = new Set([...ok, ...(input?.via && res?.via?.login === 'ok' && res.via.account === input.via.account ? [input.via.account] : [])]);
+  const mine = ok.size ? await L.changedIn(op.id, t.key) : []; const over = mine.length > 0 && row?.state !== 'check' && mine.every((a) => passed.has(a));
+  const rest = U.withNotes(row?.detail).split(' · ').filter((x) => x && !x.startsWith('재검증 ') && !(over && (x === REVERIFY_REJECT || x.startsWith(LOST_HEAD))));
+  const parts = row?.state === 'changed' && res?.state === 'changed' && !memos.length ? [...again, `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`]
+    : rest[0] === REVERIFY_REJECT ? [...rest, ...memos, ...again] : [...memos, ...again, ...rest];
+  const text = [...new Set(parts.filter(Boolean))].join(' · ').slice(0, 300);
+  if (row && text !== (row.detail || '')) db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', text, op.id, t.key);
+}
+
+/** 재검증이 이 서버에 보내려는 (계정, 지문) — 보내기 직전에 적는다(ledger.noteReverifySent). */
+const reverifyRows = (input, verify) => [...verify.map((v) => ({ key: input.key, account: v.account, fp: input._fps[v.account] })), ...(input.via && input._viaFp ? [{ key: input.key, account: input.via.account, fp: input._viaFp }] : [])];
+/** 결과를 보고 그 줄을 지운다 — 통과한 값 · 보내지 않은 값만. 거부 · 모름 · 답 없음은 남는다. */
+function settleReverifySent(settle, input, rows, res) {
+  if (!res || !settle) return; const got = new Map((Array.isArray(res.accounts) ? res.accounts : []).map((a) => [a?.account, a?.login])); const unsent = unsentIn(res);
+  const loginOf = (r) => { const own = input._fps[r.account] === r.fp ? got.get(r.account) : undefined; return own === 'ok' || own === 'reject' ? own : input.via?.account === r.account && input._viaFp === r.fp ? res.via?.login ?? own : own; };
+  settle(rows.filter((r) => loginOf(r) === 'ok' || (loginOf(r) === 'more-auth' && !unsent(r.account))));   // more-auth = 서버가 그 값이 맞다고 했다 — 다음 주기에 다시 봐도 거부가 쌓이지 않고, 설정을 되돌리면 저절로 통과한다
+  settle(rows.filter((r) => loginOf(r) !== 'ok' && loginOf(r) !== 'reject' && unsent(r.account)), { unsent: true });
+}
+
+async function applyVerify(op, t, res, { re = false, run = null, lost = null } = {}, input = null) {
   const db = await pwDb();
   // v3.93 점검 ③-1: 검증의 인증 결과(통과 · 거부)도 시도 기록에 남긴다 — 예전에는 검증의 거부가 시도 예산 밖이었다(계정 잠금 산수에 안 잡혔다)
   //   v3.118 2차 S4: **경유(로그인) 계정의 열기 결과**도 남긴다 — 예전에는 경유의 거부가 어디에도 남지 않아, 틀린 경유 값이 검증할 때마다 다시 나갔다(`verifyInput` 이 이 기록을 본다).
   //   경유 계정이 곧 검증 대상이면 엔진이 열기 한 번을 그 계정의 판정으로 쓴다(인증 1회) — 기록도 한 줄이다.
   //   v3.118 3차 T7(재현): **재검증**의 인증 거부는 시도 기록에 남지 않았다 — 사람이 누른 재검증의 거부가 잠금 산수 밖이었다.
   //   재검증도 거부를 지문과 함께 남긴다(검증의 거부 기록과 같은 함수 · 같은 효과: 창 안 거부 수 · 거부된 조합 · 원장 값이면 낡음 표지). 재검증의 통과는 그 조합이 거부 집합에
-  //   있을 때만 남긴다(그 거부를 푼다) — 전 대상의 통과를 주기마다 쌓지 않는다. 차단기는 대상 상태로 판정하므로 이 기록과 무관하다.
+  //   있거나 그 계정에 거부 표지가 있을 때만 남긴다(그 거부를 푼다) — 전 대상의 통과를 주기마다 쌓지 않는다. 차단기는 대상 상태로 판정하므로 이 기록과 무관하다.
   const att = [];
   if (input?._fps) {
-    const keep = (account, fp, result) => !re || result === 'reject' || input._rejected?.has(`${account}\n${fp}`);
+    const marked = re ? await L.staleOf(t.key) : null;   // 거부 표지가 있는 계정의 통과도 남긴다 — 시도 기록이 정리된 뒤에도 표지를 지울 수 있게
+    const keep = (account, fp, result) => !re || result === 'reject' || marked.has(account) || ['', 'su:'].some((p) => input._rejected?.has(`${p}${account}\n${fp}`));
     for (const a of Array.isArray(res.accounts) ? res.accounts : []) if ((a.login === 'ok' || a.login === 'reject') && input._fps[a.account] && keep(a.account, input._fps[a.account], a.login)) att.push({ key: t.key, account: a.account, fp: input._fps[a.account], result: a.login });
     const via = res.via;
-    if (via && input.via && via.account === input.via.account && input._viaFp && !att.some((a) => a.account === via.account && a.fp === input._viaFp) && keep(via.account, input._viaFp, via.login)) att.push({ key: t.key, account: via.account, fp: input._viaFp, result: via.login });
+    if (via && (via.login === 'ok' || via.login === 'reject') && input.via && via.account === input.via.account && input._viaFp && !att.some((a) => a.account === via.account && a.fp === input._viaFp) && keep(via.account, input._viaFp, via.login)) att.push({ key: t.key, account: via.account, fp: input._viaFp, result: via.login });
+    // 같은 비밀번호가 su 로 거부된 적이 있으면 그 거부도 푼다 — ‘su:root’ 의 거부가 남아 사람이 눌러 통과한 서버도 다음 주기 재검증에서 다시 빠졌다(재현)
+    for (const a of att.filter((x) => x.result === 'ok')) if (input._rejected?.has(`su:${a.account}\n${a.fp}`)) att.push({ ...a, account: `su:${a.account}` });
     if (att.length && !re) await L.recordAttempts(op.id, att);
   }
-  if (re) {
-    // 재검증(9번) — 원장의 현재 값으로 다시 들어가 본다. 거부가 분명하면 '확인 필요'(누군가 · 무언가 값을 덮어썼다). 원장은 건드리지 않는다.
-    if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었을 수 있습니다', op.id, t.key);
-    else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`, op.id, t.key);
-    // 17회차 P-1: 게스트 계정 장부가 막아 재검증 로그인을 보내지 않았다 — 상태는 그대로(통과도 거부도 아니다) · 메모만(통과 메모와 같은 자리)
-    else if (res.accounts?.some?.((a) => a?.login === 'held')) db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 보류 ${new Date().toISOString().slice(0, 16)}Z — ${heldNote(res.held) || REASONS[HELD_REASON]}`.slice(0, 300), op.id, t.key);
-    // 거부된 계정은 원장에 '재검증 거부' 표지를 남긴다 — 같은 작전의 다음 회차가 이 서버를 끝난 서버로 건너뛰지 않게(반증 v3.94-7). 통과한 계정은 표지를 지운다.
-    for (const a of Array.isArray(res.accounts) ? res.accounts : []) {
-      if (typeof a?.account !== 'string') continue;
-      if (a.state === 'check' && res.state === 'check') await L.markStale(op.id, t.key, a.account);
-      else if (a.state === 'changed') await L.clearStale(t.key, a.account);
-    }
-    // 시도 기록은 표지 뒤에 남긴다 — 낡음 표지의 이력 사건이 '재검증 거부' 로 남게(먼저 적으면 `recordAttempts` 가 '현재 값 거부' 로 표지를 만든다)
-    if (att.length) await L.recordAttempts(op.id, att);
-    return;
-  }
-  const light = lightRow(t);
+  if (re) return applyReverify(op, t, res, { run, lost, att }, input);
   // 뒤늦은 검증에서도 저장 계정 갱신의 결과(갱신 · 실패 · 건너뜀)를 대상 메모에 남긴다(v3.116 점검 B8 — 예전에는 반환값을 버려 실패가 어디에도 보이지 않았다)
   const notes = [];
   for (const a of res.accounts) {
     if (a.state === 'changed') {
-      const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, {});
-      if (c.ok && op.cfg.settings.credSync !== false) { const nv = await L.currentValue(t.key, a.account); if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id }))); }
+      await commitAndStore(op, t, a.account, { run, notes, loginNo: a.loginNo });
     } else if (a.state === 'check') await L.markCheck(op.id, t.key, a.account, {});
   }
   if (notes.length) {
@@ -382,9 +525,9 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
  *  · 경유(로그인) 계정의 값 = 그 계정을 보냈으면 예정 값, 아니면 원장의 현재 값, 그것도 없으면 사전 점검에서 맞은 후보(combo).
  *  · 경유 값의 지문(`_viaFp`)을 함께 둔다 — 경유 열기의 맞음 · 거부를 시도 기록에 남긴다(`applyVerify`).
  */
-async function verifyInput(op, t, { re = false, auto = false } = {}, cands = []) {
+async function verifyInput(op, t, { re = false, auto = false, redo = null } = {}, cands = []) {
   const ref = jparse(t.ref, {});
-  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
+  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost, sshPort: ref.sshPort, sameIp: sameIpOf(t.key, ref) };
   const login = t.login_account || '';
   // 관리자를 거쳐 바꾸는 통로(ESXi — vCenter 의 계정 관리자): 통로 '열기' 는 그 계정의 인증이 아니다(vCenter 에 호스트가 연결돼 있는지만 본다).
   //   직접 확인(direct)으로 두면 검증이 로그인 없이 '변경됨' 을 확정했다(v3.116 점검 C1 — 재현). 그 계정으로 호스트에 직접 로그인하는 길(validate)로만 확인한다.
@@ -393,8 +536,16 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
   const cur = async (a) => { const c = await L.currentValue(t.key, a); return c.ok ? c.value : null; };
   const live = re ? new Set() : new Set((await L.plannedAccounts(op.id, t.key)).filter((r) => r.phase === 'sent' || r.phase === 'check').map((r) => r.account));
   const valueOf = async (a) => { if (re) return cur(a); const p = await L.plannedValue(op.id, t.key, a); return p.ok ? p.value : null; };
-  const accounts = re ? reverifyAccounts(t.accounts) : [...live];
-  for (const a of accounts) { const v = await valueOf(a); if (v) { verify.push({ account: a, value: v, direct: !viaManager && (a === login || ref.family === 'device' && op.kind === 'idrac') }); fps[a] = await L.fingerprint(v); } }
+  const accounts = re ? await reverifyOf(op, t, redo?.get(t.key)) : [...live];
+  const st = login || re ? await L.attemptState(t.key, { windowMs: op.cfg.settings.tryWindowMin * 60_000 }) : null;
+  // 주기 재검증은 이 서버에서 통과하지 못한 값을 다시 보내지 않는다(판정은 ledger.autoHold 하나 — 확인할 계정 · 경유할 계정이 함께 쓴다). 같은 서버를 다룬 회차 · 단계가 여럿이면 그 수만큼 자동으로 나가 계정을 잠갔다(재현).
+  //   사람이 누른 재검증은 보낸다(통하면 풀린다)
+  const hold = re && auto ? await L.autoHold(t.key, st.rejected) : null; const skip = []; const unopened = [];
+  for (const a of accounts) {
+    const v = await valueOf(a); if (!v) { unopened.push(a); continue; }
+    const fp = await L.fingerprint(v); if (hold?.(a, fp, true)) { skip.push(a); continue; }
+    verify.push({ account: a, value: v, direct: !viaManager && (a === login || ref.family === 'device' && op.kind === 'idrac') }); fps[a] = fp;
+  }
   // 경유(로그인) 값 고르기 — v3.118 3차 T3(재현: 로그인 계정의 원장 현재 값이 이 서버에서 이미 거부됐는데도 그 값만 경유로 골라, 인증 없이 '검증 대기' 에 영영 갇혔다).
   //  · 순서: 이 회차가 그 계정을 보냈으면 예정 값. 아니면 원장의 현재 값 — 단 그 값이 **거부된 적이 있거나 낡음 표지**가 있으면 뒤로 미루고,
   //    **이 서버에서 그 계정으로 실제로 통한 값**(시도 기록의 가장 최근 맞은 지문 `lastOk` → 사전 점검의 조합 지문)을 먼저 쓴다. 지문의 값은 이 회차의 후보에서만 찾는다
@@ -404,15 +555,14 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
   //  · 막힌 조합은 넣지 않는다: 사람이 누른 검증은 **시도 창 안에서** 거부된 (계정, 지문), 주기 재검증(자동)은 **한 번이라도** 거부된 (계정, 지문) — 자동으로는 다시 넣지 않는다.
   //    고를 값이 막힌 것뿐이면 경유 없이 간다(`viaRejected` — 경유가 필요한 계정은 인증 없이 '검증 대기'. 대상 행에 사유 `via-rejected` 와 고정 메모를 남긴다 · `applyVerify`).
   //    시도 창이 지난 뒤 사람이 검증을 누르면 그 값을 한 번 다시 넣는다(영영 갇히지 않는다 — 거부되면 다시 기록되고 다음 창까지 막힌다).
-  let viaValue = null; let viaFp = ''; let viaRejected = false; let st = null;
+  let viaValue = null; let viaFp = ''; let viaRejected = false; let curFp = '';
   if (login) {
-    st = await L.attemptState(t.key, { windowMs: op.cfg.settings.tryWindowMin * 60_000 });
     const order = [];   // 넣어 볼 순서대로 { value, fp }
     const add = async (value) => { if (!value) return; const fp = await L.fingerprint(value); if (!order.some((x) => x.fp === fp)) order.push({ value, fp }); };
     if (!re && live.has(login)) await add(await valueOf(login));
     else {
       const c = await cur(login);
-      const cfp = c ? await L.fingerprint(c) : '';
+      const cfp = c ? await L.fingerprint(c) : ''; curFp = cfp;
       const demoted = !!c && (st.rejected.has(`${login}\n${cfp}`) || await L.isStale(t.key, login));
       if (c && !demoted) await add(c);
       else {
@@ -425,11 +575,11 @@ async function verifyInput(op, t, { re = false, auto = false } = {}, cands = [])
         await add(c);   // 미뤄 둔 원장 값(맞았던 값을 찾지 못했을 때의 마지막 후보)
       }
     }
-    const blocked = (fp) => (auto ? st.rejected : st.rejectedRecent).has(`${login}\n${fp}`);
+    const blocked = (fp) => (hold ? hold(login, fp, fp === curFp) : (auto ? st.rejected : st.rejectedRecent).has(`${login}\n${fp}`));
     const pick = order.find((x) => !blocked(x.fp));
     if (pick) { viaValue = pick.value; viaFp = pick.fp; } else if (order.length) viaRejected = true;
   }
-  return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, ...(viaRejected ? { viaRejected: true } : {}), _fps: fps, _viaFp: viaFp, _rejected: st?.rejected || null };
+  return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, ...(viaRejected ? { viaRejected: true } : {}), _fps: fps, _viaFp: viaFp, _rejected: st?.rejected || null, _skip: skip, _unopened: unopened };
 }
 
 /**
@@ -442,6 +592,11 @@ if (!Object.hasOwn(REASONS, HELD_REASON)) throw new Error('pwrotate: acct-held �
 
 /** 승인 뒤 '시작 안 함' 회신을 받은 대상의 메모(고정 문구 — 엣지가 보낸 문구는 싣지 않는다). */
 export const AFTER_GO_MEMO = '엣지가 시작 승인 뒤 시작 안 함을 알림 — 다음 변경 전에 검증';
+
+/** 재검증이 거부된 대상의 메모(고정 문구 · 값 없음) — 포탈에 바꾼 값이 저장돼 있지 않던 계정. */
+const LOST_HEAD = '거부될 때 포탈에는 바꾼 값이 저장돼 있지 않았습니다';
+export const LOST_MEMO = (list) => `${LOST_HEAD}(${list}) — 포탈의 비밀번호가 맞는지 확인하세요`;
+
 
 async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   const db = await pwDb();
@@ -477,35 +632,57 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   for (const x of direct) results.push(await runTarget({}, x.input, mode));
   // 검증할 '보낸 계정' 이 없는 서버(부분 변경 서버를 다시 돌리다 남은 계정을 보내기 전에 죽은 경우 등 — 반증 v3.93): 접속하지 않고 원장으로 판정한다.
   //   예전에는 건너뛰기만 해 '변경 보냄' 으로 사람이 정리할 때까지 남았다. 예정이 없으면 변경됨, 보내지 않은 예정만 남았으면 일부만 바뀜(partial-left).
-  if (mode === 'verify' && !opts?.re) for (const x of inputs) if (!x.input.verify.length) await applyVerify(op, x.t, { accounts: [] }, opts, x.input);
+  if (mode === 'verify' && !opts?.re) for (const x of inputs) if (!x.input.verify.length) await applyVerify(op, x.t, { accounts: [] }, { ...opts, run }, x.input);
   if (mode === 'change' && send.length) db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'running', started_at = ? WHERE op_id = ? AND key = ?", now(), op.id, x.t.key); });
 
-  let edgeUnknown = false; let ok = true; let afterGo = false;
+  let edgeUnknown = false; let ok = true; let afterGo = false; let edgeUnsaved = false;
+  // 재검증이 보내는 값은 **보내기 직전에** 적는다 — 도는 중에 꺼지거나 엣지가 회신하지 않아도 주기 재검증이 같은 값을 되풀이하지 않는다.
+  //   여기서 도는 서버는 한 대씩(접속하기 직전 · 끝난 직후), 엣지의 묶음은 시작하는 순간에 통째로. 묶음을 먼저 다 적던 판은 도중에 꺼지면 한 번도 보내지 않은 서버까지 주기 재검증에서 빠졌다(재현)
+  const sentRows = new Map(mode === 'verify' && opts?.re ? send.map((x) => [x.t.key, reverifyRows(x.input, x.wire || x.input.verify)]) : []);
+  let edgeSettle = null;
+  const oneByOne = () => {
+    const by = new Map(); const inOf = new Map(send.map((x) => [x.t.key, x.input]));
+    return { onOpen: (key) => { by.set(key, L.noteReverifySent(db, op.id, sentRows.get(key))); }, onClose: (key, res) => settleReverifySent(by.get(key), inOf.get(key), sentRows.get(key), res) };
+  };
   if (send.length) {
     if (exec === 'local') {
-      const r = await runBatch({ mode, targets: send.map(wireOf) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
+      const r = await runBatch({ mode, targets: send.map(wireOf) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); }, ...(sentRows.size ? oneByOne() : {}) });
       pushAll(results, r);
     } else {
       const agent = exec.slice(5);
       // v3.118 점검 한계13: '보냄' 표시는 큐에 넣을 때가 아니라 **실행이 시작되는 그 순간**(시작 확인 묶음 = 승인 직전 · 옛 엣지 = 인출 직전)에 남긴다 — edgeOps 가 같은 틱에서
       //   `표시 → 승인` 순서로 부른다(동기 · 한 트랜잭션). 표시가 던지면 승인이 나가지 않는다. 예전에는 넣을 때 표시해, 줄 서 있는 동안 중앙이 재시작하면
       //   한 번도 나가지 않은 서버가 '변경 보냄 · 결과 모름' 이 됐다. 표시 전의 대상 행은 '진행 중' + 원장 '예정' 이다(재시작 복구 `settleRunning` 이 대기로 돌린다).
-      const markStarted = mode !== 'change' ? null : () => {
+      const markStarted = sentRows.size ? () => { edgeSettle = L.noteReverifySent(db, op.id, [...sentRows.values()].flat()); } : mode !== 'change' ? null : () => {
         db.tx(() => {
           const ts = now();
           for (const x of send) { for (const a of Object.keys(x.input.plan)) L.markSentSync(db, op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', ts, op.id, x.t.key); }
         });
       };
-      const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done, ...(input.viaRejected ? { viaRejected: true } : {}) }));
+      // 겹침 표지는 겹치지 않는다는 답('')도 싣는다 · 모름('?')은 옛 엣지도 언제나 막는 글자('vc')로 바꿔 싣는다 — 옛 엣지는 모르는 글자를 ‘vCenter 가 같으면 이 VM 의 것’ 으로 읽는다
+      const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, ...(input.sshPort ? { sshPort: input.sshPort } : {}), ...(input.sameIp == null ? {} : { sameIp: input.sameIp === '?' ? 'vc' : input.sameIp }), want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done, ...(input.viaRejected ? { viaRejected: true } : {}) }));
       const secret = { targets: Object.fromEntries(send.map(wireOf).map((input) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
+      // 엣지가 자기 등록부의 값을 가릴 지문의 열쇠 · 재검증이면 계정마다 덮어도 되는 값의 지문(unsaved.js edgeMarks) — 변경 · 첫 검증에는 싣지 않는다(언제나 저장). 첫 검증에는 바꾸기 전 값들의 지문을 따로 싣는다(firstMarks)
+      if (mode !== 'precheck' && set.credSync !== false) {
+        const m = await U.edgeMarks(opts?.re ? send.map((x) => ({ key: x.t.key, told: x.t.edge_unsaved, accounts: (x.wire || x.input.verify).map((v) => v.account) })) : null);
+        if (m.key) secret.markKey = m.key;
+        for (const [key, over] of m.over || []) secret.targets[key].over = over;
+        if (m.key && mode === 'verify' && !opts?.re) for (const [key, was] of await U.firstMarks(m.key, send.map((x) => ({ key: x.t.key, combo: x.t.combo, accounts: (x.wire || x.input.verify).map((v) => v.account) })), cands)) secret.targets[key].was = was;   // 뒤늦은 확정 — 엣지는 바꾸기 전의 값을 모른다
+      }
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
-      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, {
+      // 재검증은 엣지의 값이 바꾸기 전의 값일 때만 다시 저장하게 한다(secret 의 over — 계정마다 덮어도 되는 값의 지문). 그 칸을 모르는 옛 엣지는 예전처럼 전부 저장한다
+      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false, ...(splitOn(op) && mode !== 'precheck' ? { split: true } : {}), ...(mode === 'verify' && !opts?.re ? { first: true } : {}) }, secret, {
         concurrency: set.concurrency, tag: op.id,
         // 줄 서 있다가 나가는 묶음: 인출 직전에 멈춤 · 허용 시간 창을 다시 본다(넣을 때의 판정으로 최대 15분 뒤에 나가지 않게)
         guard: () => (run.stop ? '회차를 멈췄습니다' : (mode === 'change' && send.some((x) => !inWindow(set.window, tzOfCorp(set.window, x.t.corp)))) ? '변경 허용 시간이 지났습니다' : null),
         beforeStart: markStarted,
       });
-      if (r.ok && r.result?.credsync) { const n = credSyncNote(r.result.credsync); if (n) run.edgeNotes.push(n); }
+      if (r.ok && r.result?.credsync) {
+        const cs = r.result.credsync; run.edgeSums.set(agent, addCredSync(run.edgeSums.get(agent), cs));
+        if (cs.unsaved) await U.noteEdge(op.id, new Map(send.map((x) => [x.t.key, new Set(mode === 'change' ? Object.keys(x.input.plan) : (x.wire || x.input.verify).map((v) => v.account))])), r.result.results, cs.unsaved, cs.was);
+        // 그 엣지가 바꾼 비밀번호를 자기 등록부에 적지 못했다 — 다음 묶음의 장비를 더 바꾸지 않는다(이 법인만 · 바꾼 것은 재검증이 다시 저장한다)
+        if (mode === 'change' && cs.failed > 0) { edgeUnsaved = true; run.edgeBad.push(`법인 엣지 ‘${agent}’ 가 바꾼 비밀번호를 자기 등록부에 저장하지 못해 이 법인의 다음 서버는 바꾸지 않았습니다`); }
+      }
       // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
       const edgeRefused = r.ok && r.result && r.result.ok === false;
       // v3.118 점검 한계11: **시작 승인이 나간 뒤**에 엣지가 '시작하지 않았다' 고 알린 변경 묶음 — 승인이 나갔으므로 '보내지 않음(대기)' 으로 되돌리지 않는다.
@@ -520,7 +697,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
         edgeUnknown = true;
         run.edgeNotes.push('엣지가 시작 승인 뒤 시작하지 않았다고 알렸습니다 — 그 서버는 검증으로 확인하세요');
       } else if (notSent) {
-        ok = false;
+        ok = false; edgeSettle?.([...sentRows.values()].flat(), { unsent: true });
         if (mode === 'change') {
           for (const x of send) for (const a of Object.keys(x.input.plan)) await L.unmarkSent(op.id, x.t.key, a);
           db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'pending', sent_at = NULL, started_at = NULL WHERE op_id = ? AND key = ?", op.id, x.t.key); });
@@ -533,31 +710,33 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       }
     }
   }
-  const clean = sanitizeResults(mode, results, inputs.map((x) => x.t.key));
+  const clean = sanitizeResults(mode, results, inputs.map((x) => x.t.key), { local: exec === 'local' });
   // '다른 통로에서 이미 변경됨' 메모를 붙일 대상 — 정제한 결과로 묶음 전체를 한 번에 판정한다(로컬 · 새 엣지 · 옛 엣지 결과가 같은 길 · 인증 없음)
   const hints = mode === 'verify' ? new Map() : await twinHints(op, inputs.map((x) => ({ t: x.t, res: clean.get(x.t.key) })).filter((p) => p.res));
   for (const x of inputs) {
     let res = clean.get(x.t.key);
+    if (edgeSettle && ok && sentRows.has(x.t.key)) settleReverifySent(edgeSettle, x.input, sentRows.get(x.t.key), res);
     const hold = held.get(x.t.key);
     if (hold) {
       if (res) res = { ...res, accounts: [...(Array.isArray(res.accounts) ? res.accounts : []), ...hold], state: res.state === 'changed' ? 'verify-pending' : res.state };
       else if (!send.includes(x)) res = { key: x.t.key, state: 'verify-pending', accounts: hold, ms: null };
     }
     if (!res) {
+      if (mode === 'verify' && opts?.re && (!send.includes(x) || ok)) await applyReverify(op, x.t, null, { run }, x.input);   // 보낼 것이 없었거나 엣지가 회신하지 않았다 — 상태는 두고 메모로 말한다
       if (!send.includes(x) || !ok) continue;                         // 보내지 않았다
       if (mode !== 'change') continue;                                // 점검 · 검증은 결과가 없으면 그대로 둔다(지어내지 않는다)
       res = { key: x.t.key, state: 'sent', reason: afterGo ? 'edge-after-go' : edgeUnknown ? 'edge-unknown' : 'internal', attempts: [], ms: null, survey: null, accounts: [], sentAccounts: [] };
     }
     try {
       if (mode === 'precheck') await applyPrecheck(op, x.t, res, { hint: hints.get(x.t.key) || '' });
-      else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local', memo: afterGo ? AFTER_GO_MEMO : '', hint: hints.get(x.t.key) || '' });
-      else await applyVerify(op, x.t, res, opts, x.input);
+      else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local', memo: afterGo ? AFTER_GO_MEMO : '', hint: hints.get(x.t.key) || '', run, split: opts?.split || null });
+      else await applyVerify(op, x.t, res, { ...opts, run }, x.input);
     } catch (e) {
       console.warn(`[pwrotate] 결과 반영 실패(${mode}): ${String(e?.code || e?.message || e).slice(0, 120)}`);
       if (mode === 'change') db.run("UPDATE op_targets SET state = 'sent', reason = 'internal', done_at = ? WHERE op_id = ? AND key = ? AND state = 'running'", now(), op.id, x.t.key);
     }
   }
-  return ok && !afterGo;   // 승인 뒤 '시작 안 함' — 이 법인 엣지와의 통신이 어긋났다. 이 법인은 여기서 멈춘다(다음 묶음을 잇지 않는다)
+  return ok && !afterGo && !edgeUnsaved;   // 승인 뒤 '시작 안 함' — 이 법인 엣지와의 통신이 어긋났다. 이 법인은 여기서 멈춘다(다음 묶음을 잇지 않는다)
 }
 
 /** 차단기가 끝에서부터 읽는 건수의 여유 — 연속 실패 문구의 대수는 (연속 기준 + 이 값)에서 멈춘다(그 전에 이미 선다). */
@@ -636,13 +815,24 @@ async function execute(op, mode, rows, run, opts = {}) {
       if (lock.later.length) pushAll(queue, lock.later);
       if (!lock.take.length) { await waitServers(lock.later); continue; }
       chunk = lock.take;
+     let cut = null; let free = null;
      try {
       if (mode === 'change') {
         // 반증 3회차(재현): 도는 중에 저장 방식이 평문으로 바뀌거나 키가 바뀌면 변경은 나가는데 원장 반영이 실패했다 — 묶음을 보내기 전에 멈춘다
         const vs = await L.vaultOk(false);
         if (!vs.ok) { run.stop = true; run.note = '비밀 저장소를 쓸 수 없어 멈췄습니다 — 자격증명 저장 방식과 암호화 키를 확인하세요(보내지 않은 서버는 대기로 남습니다)'; break; }
+        const no = set.credSync === false ? null : await storeRefusal(chunk.map(lightRow), { accountsOf: plannedOf(db, op.id), split: splitOn(op) });
+        if (no) { run.stop = true; run.storeStop = no.reason; break; }
+        free = await holdServers(chunk.map(lightRow));
+        // 공통 계정으로 붙는 서버는 바꾸기 전에 이 서버만의 비밀번호를 둔다(splitShared.js — 접속은 그대로다). 두지 못하면 바꾸지 않는다: 바꾸면 옛 공통 비밀번호가 다시 나가 그 계정을 쓰는 서버 전부의 수집이 멈춘다
+        if (splitOn(op)) { cut = await splitBefore(chunk.map(lightRow), plannedOf(db, op.id)); if (!cut.ok) { run.stop = true; run.storeStop = cut.reason; break; } if (cut.split.size) run.view = U.sharedView(true); }
+        else if (splitMode(op) === 'ask') { const u = await sharedUse(chunk.map(lightRow), plannedOf(db, op.id)); if (u.n + u.heldN) { run.stop = true; run.note = u.heldN ? SHARED_LATE_HELD(u) : SHARED_LATE_RUN; break; } }   // 시작할 때 본 것은 그때의 등록부다 — 보내기 직전에 다시 본다(나누는 회차는 위에서 묶음마다 본다)
       }
-      const ok = await runChunk(op, mode, exec, chunk, cands, run, opts);
+      let ok = false;
+      try { ok = await runChunk(op, mode, exec, chunk, cands, run, cut?.split.size ? { ...opts, split: cut.split } : opts); }
+      finally { if (cut?.split.size) unsplit(db, op, cut, run); }
+      // 장비는 바뀌었는데 저장하지 못했다 — 다음 묶음의 장비를 더 바꾸지 않는다(판정이 통과한 뒤에 디스크가 찬 경우 등)
+      if (mode === 'change' && run.unsaved && !run.stop) { run.stop = true; run.storeStop = '바꾼 비밀번호를 저장하지 못한 서버가 생겼습니다.'; }
       if (!ok) break;                                                 // 이 법인 엣지가 가져가지 않는다 — 이 법인은 여기서 멈춘다
       if (mode === 'change') {
         // v3.93 점검 ①-3(재현 — 새 실패 없이 16번 눌러야 끝났다): 이번 실행에서 끝난 서버만 센다. 사람이 확인하고 이어 한 뒤에도 앞 실행의 실패가 남아 묶음 하나마다 다시 섰다.
@@ -653,10 +843,12 @@ async function execute(op, mode, rows, run, opts = {}) {
           run.note = v.why === 'consecutive' ? `차단기: 연속 ${v.n}대 실패 — 멈췄습니다` : v.why === 'same-reason' ? `차단기: 같은 원인(${v.reason}) ${v.n}대 — 멈췄습니다` : v.why === 'rate' ? `차단기: 실패 ${v.n}/${v.of}대 — 멈췄습니다` : `차단기: 닿지 못함 ${v.n}/${v.of}대 — 통로 · 망을 확인하세요`;
         }
       }
-     } finally { lock.release(); }
+     } finally { free?.(); lock.release(); }
     }
    } catch (e) { run.stop = true; if (!firstError) firstError = e; }
   });
+  // 저장하지 못해 멈춘 회차의 메모 — 막힌 묶음의 수가 아니라 남은 서버를 말한다. 이미 바꿨는데 저장하지 못한 서버의 수는 메모에 적지 않는다(화면이 볼 때마다 센다 — unsaved.js)
+  if (run.storeStop) { const n = db.get("SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND wave = ? AND state = 'pending'", op.id, op.wave)?.n || 0; run.note = `포탈에 저장할 수 없어 멈췄습니다: ${run.storeStop}${n ? ` 아직 바꾸지 않은 서버 ${n}대는 대기로 남습니다.` : ''}`; }
   if (firstError) throw firstError;
 }
 
@@ -666,8 +858,14 @@ async function execute(op, mode, rows, run, opts = {}) {
  *   변경 실행은 주지 않는다 — 변경 실행이 남긴 멈춤 사유는 다음 변경 실행이 시작될 때만 지워진다.
  */
 const READ_ONLY_MODES = new Set(['precheck', 'verify']);
+/** 저장하지 못한 서버를 지금 등록부와 견줘 다시 센다(실행이 끝날 때 · 닫을 때) — 모아 둔 게스트 설정을 먼저 쓰고, 적힌 것을 확인한 계정의 표지를 비운다. */
+async function settleUnsaved(op) {
+  flushGuestCopies();
+  const map = await U.unsavedOf(op, { settle: true }); U.forgetView(op.id);
+  return U.unsavedSummary(map).left;
+}
 function background(op, mode, fn, prev = null) {
-  const run = { stop: false, note: '', mode, edgeNotes: [], windowSkipped: 0, startedAt: now() };
+  const run = { stop: false, note: '', mode, edgeNotes: [], edgeBad: [], edgeSums: new Map(), windowSkipped: 0, splitLeft: 0, startedAt: now(), view: U.sharedView(splitOn(op)) };   // edgeBad = 저장하지 못해 멈춘 엣지(먼저 · 3건 상한 밖 — 법인이 4곳이면 잘려 아무 데도 남지 않았다) · edgeSums = 엣지별 저장 계정 요약
   _runs.set(op.id, run);
   noteRunStart(op.id, mode, run.startedAt);   // v3.95: 도는 동안 자동 업그레이드 · 중앙 push 가 기다린다(upgrade/manager.js restartBlockers)
   const p = (async () => {
@@ -677,10 +875,14 @@ function background(op, mode, fn, prev = null) {
     finally {
       // 실행이 던졌으면 그 묶음의 대상이 '진행 중' 으로 남는다 — 재시작 복구와 같은 규칙으로 돌린다(이 시점에는 이 회차의 묶음이 하나도 돌고 있지 않다)
       if (run.failed) { try { const db = await pwDb(); db.tx(() => { settleRunning(db, op.id); }); } catch { /* 다음 재시작의 복구가 다시 본다 */ } }
+      if (mode !== 'precheck') await settleUnsaved(op).catch((e) => console.warn(`[pwrotate] 저장 계정 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`));   // 실행 표지를 거두기 전에(그 사이 다른 시작이 끼어들지 않게)
       _runs.delete(op.id); noteRunEnd(op.id);
-      const extra = [...new Set(run.edgeNotes)].slice(0, 3).join(' / ');
+      const sums = [...run.edgeSums].map(([agent, s]) => ({ bad: s.failed > 0, text: credSyncNote(s, agent) })).filter((x) => x.text);
+      const good = sums.filter((x) => !x.bad).map((x) => x.text);
+      const extra = [...new Set([...run.edgeBad, ...sums.filter((x) => x.bad).map((x) => x.text)])].slice(0, 10).concat([...new Set(run.edgeNotes)].slice(0, 3), good.length > 3 ? credSyncAll([...run.edgeSums.values()].filter((s) => !s.failed)) : good).join(' · ');
       const win = run.windowSkipped ? `허용 시간 밖 ${run.windowSkipped}대는 넣지 않았습니다` : '';
-      const own = [note, extra, win].filter(Boolean).join(' · ');
+      const kept1 = run.splitLeft ? `비밀번호는 바뀌지 않았고 이 서버만의 비밀번호가 남은 서버 ${run.splitLeft}대(접속은 그대로 됩니다)` : '';
+      const own = [note, extra, win, kept1].filter(Boolean).join(' · ');
       // 닫힌 회차의 검증 · 재검증(4차 L2 · I2): 회차의 상태 · 메모를 **쓰지 않는다** — 예전에는 여기서 '대기/멈춤' 으로 썼다가 뒤에서 되돌렸고(그 사이 화면 · 다른 요청이 열린 회차로 읽었다),
       //   멈춘 검증의 '사람이 멈췄습니다 …' 메모가 닫힌 회차에 영영 남았다. 닫힌 회차는 실행 전 그대로다(오류는 위에서 콘솔에 남겼다).
       if (!prev?.closed) {
@@ -690,7 +892,9 @@ function background(op, mode, fn, prev = null) {
         const inherit = !!prev && !selfPaused;                // 메모는 멈춘 적 없는 회차의 것(허용 시간 밖 안내 등)도 남긴다
         const keepPaused = !stopped && inherit && prev.status === 'paused';
         if (stopped) _pausedBy.set(op.id, mode); else if (!keepPaused) _pausedBy.delete(op.id);
-        const text = (inherit ? [...new Set(`${prev.note || ''} · ${own}`.split(' · ').filter(Boolean))].join(' · ') : own).slice(0, 600);
+        const again = [...run.edgeSums.keys()].map(credSyncHead);   // 이번에 다시 답한 엣지의 앞 요약은 이어받지 않는다(모두 저장한 뒤에도 ‘실패 3’ 이 남았다)
+        const kept = inherit ? String(prev.note || '').split(' · ').filter((x) => !again.some((h) => x.startsWith(h)) && !(again.length && CREDSYNC_ALL.test(x))) : [];
+        const text = (inherit ? [...new Set([...kept, ...own.split(' · ')].filter(Boolean))].join(' · ') : own).slice(0, 600);
         await setOp(op.id, { status: stopped || keepPaused ? 'paused' : 'idle', note: text }).catch(() => {});
       }
     }
@@ -714,7 +918,7 @@ export async function startPrecheck(opId, { keys = null, all = false } = {}) {
 }
 async function startPrecheckInner(opId, { keys, all }) {
   const op = await opRow(opId);
-  await ensureIdle(op);
+  await ensureIdle(op); await fillOldRefs(op.id, { force: true });
   const db = await pwDb();
   let rows = db.all("SELECT * FROM op_targets WHERE op_id = ? AND state = 'pending' ORDER BY seq", op.id).filter((t) => all || t.pre_at == null || t.pre_state !== 'pending');
   if (keys) { const k = new Set(keys.map(String)); rows = rows.filter((t) => k.has(t.key)); }
@@ -842,7 +1046,7 @@ async function eligibleRows(op) {
 
 /** 다음 단계에 무엇이 들어가는지(실행하지 않는다) — 화면의 확인 · 승인 요청이 이 값을 보여 준다. */
 export async function previewWave(opId, { corps = null, keys = null } = {}) {
-  const op = await opRow(opId);
+  const op = await opRow(opId); await fillOldRefs(op.id, { force: true });
   const db = await pwDb();
   const lastWave = op.cfg.settings.waves.length;
   const resume = db.all("SELECT * FROM op_targets WHERE op_id = ? AND wave >= 0 AND state = 'pending' ORDER BY seq", op.id);
@@ -877,20 +1081,61 @@ export async function previewWave(opId, { corps = null, keys = null } = {}) {
 }
 
 /**
- * 단계 시작. 마지막(전체) 단계이고 2인 승인이 켜진 회차면 승인 요청만 남기고 돌아온다(needApproval).
- * @param {{by:string, corps?:string[], keys?:string[], ackAttention?:boolean, _approved?:boolean}} o
+ * 이번에 바꿀 서버 가운데 공통 계정의 비밀번호로 붙는 서버(읽기 전용 · 값 없음)와, 이 회차가 그 서버를 어떻게 다루는지.
+ *   mode: split = 바꾸기 전에 그 서버만의 비밀번호를 둔다(`splitOn`) · ask = 나누지 않으면 시작하지 않는다 · single = 단일 비밀번호(닫을 때 공통 계정을 갱신한다) · nosync = 저장 계정을 갱신하지 않는 회차
+ *   edgeN · edgeSame · hubSame = 이 포탈이 나눌 수 없는 자리의 수(splitShared.js elsewhereUse) — 막는 까닭이 아니다. 화면이 시작 전에 말하기만 한다.
+ *   ⚠ 라우트(wave-preview)는 여기서 `held`(까닭별 대수 — 코드가 열쇠인 내부 칸)만 빼고 **그대로** 싣는다. 이름을 옮겨 적지 말 것 — 화면은 이 이름(heldN · heldText)을 읽는다(반증 secweb-1).
  */
-export async function startWave(opId, { by = '', corps = null, keys = null, ackAttention = false } = {}) {
-  const release = claim(opId);
-  try { return await startWaveInner(opId, { by, corps, keys, ackAttention, _approved: false }); } finally { release(); }
+export async function waveShared(op, rows) {
+  const light = rows.map(lightRow); const planned = plannedOf(await pwDb(), op.id); const u = await sharedUse(light, planned, { other: otherValue(rows), waits: light.some((r) => r.sameIp === '?') ? await refWaits(op.id) : null });
+  return { ...u, ...await elsewhereUse(light, planned), heldText: u.heldN ? heldText(u.held) : '', mode: splitMode(op) };
 }
-async function startWaveInner(opId, { by = '', corps = null, keys = null, ackAttention = false, _approved = false } = {}) {
+/** 이 값이 바꾸기 전의 값이 **아닌 것이 분명한가** — 사전 점검에서 통한 값(root 는 su 로 통한 값), 없으면 원장의 현재 값으로 견준다(commitAndStore 의 was 와 같은 차례). 견줄 것이 없으면 false. 이 계정이 지나온 값이면 우리 값이다. */
+function otherValue(rows) {
+  const combos = new Map(rows.map((t) => [t.key, t.combo]));
+  return async (key, account, value) => {
+    const c = jparse(combos.get(key), null); let was = c?.a === account ? c.fp : account === 'root' ? c?.rfp : ''; if (!was) { const cur = await L.currentValue(key, account); was = cur.ok ? await L.fingerprint(cur.value) : ''; }
+    const fp = was ? await L.fingerprint(value) : ''; return fp !== was && !(await L.pastFps(key, account)).has(fp);
+  };
+}
+const splitMode = (op) => (splitOn(op) ? 'split' : op.cfg.settings.credSync === false ? 'nosync' : op.cfg.method === 'single' ? 'single' : 'ask');
+const sharedNames = (u) => (u.names.length ? `공통 계정 ${u.names.map((n) => `‘${n}’`).join(', ')}${u.accounts > u.names.length ? ` 외 ${u.accounts - u.names.length}개` : ''}` : '공통 계정');
+export const SHARED_ASK = (u) => (u.n && !u.heldN ? `이번에 바꿀 서버 가운데 ${u.n}대가 ${sharedNames(u)}의 비밀번호로 붙습니다 — 나누지 않고 바꾸면 그 공통 계정의 값이 어느 서버와도 맞지 않게 되어, 같은 계정을 쓰는 서버 전부의 수집이 멈출 수 있습니다. ‘나누고’ 단추로 시작하세요(공통 계정은 그대로 쓰고, 바꾼 서버만 자기 비밀번호로 붙습니다).`
+  : `공통 계정을 쓰는 서버인지 확인하지 못한 서버가 있어 시작하지 않았습니다: ${heldText(u.held)}`);
+export const SHARED_HELD = (u) => `공통 계정을 쓰는 서버의 비밀번호를 나눌 수 없어 시작하지 않았습니다: ${u.heldText}`;
+/** 승인하려는데 요청 때 없던 공통 계정 서버가 생겼다 — 승인자는 나누기를 켤 수 없으므로 요청을 지우고 다시 요청하게 한다(‘요청 뒤 대상이 달라졌습니다’ 와 같은 길 · 반증 secweb-4). */
+export const SHARED_LATE = '요청 뒤 공통 계정으로 접속하는 서버가 생겼습니다 — 나누고 다시 요청하세요';
+/** 나누지 않는 회차가 도는 사이 아직 차례가 오지 않은 서버를 공통 계정으로 옮겼다 — 시작할 때 한 번만 보던 판은 그대로 바꿔, 다음 수집에서 그 계정을 쓰는 서버가 모두 멈췄다(재현). 이어 하기가 다시 물어 ‘나누고’ 단추를 보인다. */
+export const SHARED_LATE_RUN = '요청 뒤 공통 계정으로 접속하는 서버가 생겼습니다 — 바꾸지 않은 서버는 대기로 남겨 두고 멈췄습니다. ‘나누고’ 단추로 이어 하세요';
+export const SHARED_LATE_HELD = (u) => `공통 계정을 쓰는 서버인지 확인하지 못해 멈췄습니다: ${heldText(u.held)} 바꾸지 않은 서버는 대기로 남습니다.`;
+
+/**
+ * 단계 시작. 마지막(전체) 단계이고 2인 승인이 켜진 회차면 승인 요청만 남기고 돌아온다(needApproval).
+ * @param {{by:string, corps?:string[], keys?:string[], ackAttention?:boolean, splitShared?:boolean, _approved?:boolean}} o splitShared = 이 회차의 ‘공통 계정 나누기’ 를 지금부터 켠다(만들 때 끈 회차 · 이 칸이 없던 판이 만든 회차)
+ */
+export async function startWave(opId, { by = '', corps = null, keys = null, ackAttention = false, splitShared = false } = {}) {
+  const release = claim(opId);
+  try { return await startWaveInner(opId, { by, corps, keys, ackAttention, splitShared, _approved: false }); } finally { release(); }
+}
+async function startWaveInner(opId, { by = '', corps = null, keys = null, ackAttention = false, splitShared = false, _approved = false } = {}) {
   const pv = await previewWave(opId, { corps, keys });
   const { op, wave, rows, isLast } = pv;
   await ensureIdle(op);
   if (op.phase === 'created' || op.phase === 'prechecked') throw opError(409, '새 값을 먼저 만드세요(계획)');
   { const vs = await L.vaultOk(true); if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code }); }   // 반증 3회차: 회차를 만든 뒤 저장 방식 · 키가 바뀌었으면 시작하지 않는다
   if (!rows.length) throw opError(400, '이 단계에 넣을 서버가 없습니다(사전 점검 통과 · 새 값 있음 · 대기 상태인 서버가 없습니다)');
+  // ‘나누고 시작’ — **메모리의 op.cfg 에만** 얹어 판정하고, 저장은 이 시작이 받아들여질 때(승인 요청을 적거나 running 으로 바꿀 때) 그 쓰기에 함께 싣는다. 여기서 먼저 저장하면 거절된 시작이
+  //   회차의 설정을 바꿔 놓고(반증 secweb-3 — 다음 시작이 묻지 않고 나눴다), 남이 올린 승인 요청의 내용도 승인자 모르게 바뀐다.
+  const turnOn = splitShared === true && op.cfg.splitShared !== true;
+  if (turnOn) {
+    if (op.cfg.method === 'single') throw opError(400, SPLIT_SINGLE_TEXT, { code: 'bad-input' });
+    op.cfg = { ...op.cfg, splitShared: true };
+  }
+  // 공통 계정으로 붙는 서버를 나누지 않고 바꾸면 그 계정을 쓰는 서버 전부의 수집이 멈춘다 — 나누기를 켜지 않았거나 나눌 수 없으면 시작하지 않는다
+  const sh = await waveShared(op, rows);
+  if (sh.mode === 'ask' && sh.n + sh.heldN) throw opError(409, SHARED_ASK(sh), { code: 'PW_SHARED', canSplit: sh.n > 0 && !sh.heldN });
+  if (sh.mode === 'split' && sh.heldN) throw opError(409, SHARED_HELD(sh), { code: 'PW_SHARED', canSplit: false });
+  { const no = op.cfg.settings.credSync === false ? null : await storeRefusal(rows.map(lightRow), { accountsOf: plannedOf(await pwDb(), op.id), split: splitOn(op) }); if (no) throw opError(409, storeRefusedText(no), { code: 'PW_STORE' }); }   // 바꾼 뒤에 저장하지 못할 서버는 시작하지 않는다
   const db = await pwDb();
   if (!pv.resume && op.wave >= 0) {
     // 단계를 법인별로 따지므로 '앞 단계' 는 지금까지 넣은 서버 전부다(끝나지 않은 것이 하나라도 있으면 넘어가지 않는다). 확인 필요는 마지막으로 시작한 단계의 것을 묻는다.
@@ -899,20 +1144,23 @@ async function startWaveInner(opId, { by = '', corps = null, keys = null, ackAtt
     const att = prev.filter((r) => ATTENTION.includes(r.state)).length;
     if (att && !ackAttention) throw opError(409, `앞 단계에 확인이 필요한 서버가 ${att}대 있습니다 — 확인한 뒤 넘어가세요`, { needAck: true, attention: att });
   }
+  const keep = turnOn ? { cfg: { ...(await opRow(op.id)).cfg, splitShared: true } } : {};   // 여기까지 왔으면 받아들인 시작이다 — 지금 저장된 cfg 에 이 칸만 얹어 아래 쓰기에 싣는다(앞 실행이 방금 적은 재검증 예약을 덮지 않게)
   if (isLast && !pv.resume && op.cfg.settings.twoPerson !== false && !_approved) {
     const digest = approvalDigest(op, wave, rows.map((r) => r.key));
-    await setOp(op.id, { approvals: { wave, requestedBy: by, requestedAt: now(), digest, corps: corps || null, count: rows.length, ackAttention: !!ackAttention } });
-    return { needApproval: true, wave, count: rows.length };
+    await setOp(op.id, { approvals: { wave, requestedBy: by, requestedAt: now(), digest, corps: corps || null, count: rows.length, ackAttention: !!ackAttention }, ...keep });
+    return { needApproval: true, wave, count: rows.length, split: sh.mode === 'split' ? sh.n : 0, turnedOn: turnOn && splitOn(op) };
   }
+  // 승인된 단계를 이어 하면서 나누기를 켰다 — 승인을 다시 묻지는 않는다(대상도 새 값도 승인받은 그대로고, 켜는 쪽이 더 안전하다). 다만 승인자가 보지 못한 결정이므로 승인 기록에 누가 · 언제 켰는지 남긴다(회차 화면이 보인다)
+  const late = turnOn && pv.resume && !!op.approvals?.approvedBy;
   db.tx(() => { for (const t of rows) db.run('UPDATE op_targets SET wave = ?, pilot = ? WHERE op_id = ? AND key = ?', wave, wave === 0 ? 1 : 0, op.id, t.key); });
-  await setOp(op.id, { status: 'running', phase: 'wave', wave, note: '', ...(isLast ? { approvals: op.approvals?.approvedBy ? op.approvals : null } : {}) });
+  await setOp(op.id, { status: 'running', phase: 'wave', wave, note: '', ...(late ? { approvals: { ...op.approvals, splitOnBy: by, splitOnAt: now() } } : isLast ? { approvals: op.approvals?.approvedBy ? op.approvals : null } : {}), ...keep });
   const live = { ...op, wave, phase: 'wave' };
   const set = op.cfg.settings;
   const done = background(live, 'change', async (run) => {
     await execute(live, 'change', rows, run);
     if (set.reverifyHours > 0) { const cur = await opRow(op.id); await setOp(op.id, { cfg: { ...cur.cfg, reverifyAt: now() + set.reverifyHours * 3_600_000, reverifiedAt: null } }); }
   });
-  return { started: rows.length, wave, done };
+  return { started: rows.length, wave, split: sh.mode === 'split' ? sh.n : 0, turnedOn: turnOn && splitOn(op), done };   // turnedOn = 이번 시작이 나누기를 켰다(감사 문구)
 }
 
 /** 마지막 단계 승인 — 요청자와 다른 사람이어야 하고, 승인자가 본 대상 목록이 그대로여야 한다. */
@@ -931,7 +1179,11 @@ async function approveWaveInner(opId, { by }) {
   await setOp(op.id, { approvals: { ...ap, approvedBy: by, approvedAt: now() } });
   // 시작이 던지면(저장소 잠김 · 앞 단계 미완 등) 승인 표지를 되돌린다 — '승인됨' 으로 남으면 다시 승인할 수도 요청할 수도 없었다(v3.92 재반증 ②)
   try { return await startWaveInner(opId, { by: ap.requestedBy, corps: ap.corps, ackAttention: ap.ackAttention, _approved: true }); }
-  catch (e) { await setOp(op.id, { approvals: ap }).catch(() => {}); throw e; }
+  catch (e) {
+    // 공통 계정 때문에 막혔으면 되돌려 두지 않는다 — 승인자는 나누기를 켤 수 없고, 승인 대기 중에는 시작 상자도 닫혀 있어 이 요청으로는 나아갈 길이 없다(반증 secweb-4)
+    if (e?.code === 'PW_SHARED') { await setOp(op.id, { approvals: null }); throw opError(409, e.canSplit ? SHARED_LATE : `${e.message} 승인 요청은 지웠습니다 — 까닭을 고친 뒤 다시 요청하세요.`, { code: 'PW_SHARED', canSplit: e.canSplit === true }); }
+    await setOp(op.id, { approvals: ap }).catch(() => {}); throw e;
+  }
 }
 
 export async function cancelApproval(opId) { const op = await opRow(opId); if (op.approvals && !op.approvals.approvedBy) await setOp(op.id, { approvals: null }); return { ok: true }; }
@@ -947,8 +1199,12 @@ async function startVerifyInner(opId, { re, keys, auto }) {
   const op = await opRow(opId);
   await recover();
   if (_runs.has(op.id) || op.status === 'running') throw opError(409, BUSY_TEXT);
-  const db = await pwDb();
-  let rows = db.all(`SELECT * FROM op_targets WHERE op_id = ? AND state IN (${re ? "'changed'" : "'sent','verify-pending'"}) ORDER BY seq`, op.id);
+  await fillOldRefs(op.id, { force: true }); const db = await pwDb();
+  // 재검증은 변경된 서버 + 바꾼 계정을 포탈에 저장하지 못한 서버(계정 하나는 바뀌고 다른 계정이 거부된 서버 — 다시 저장할 길이 없었다). 거부된 값은 여기 들지 않는다(unsaved.js — 다시 보내지 않는다).
+  //   아직 결과를 모르는 서버(변경 보냄 · 검증 대기)는 검증이 먼저다.
+  //   엣지의 값이 다르거나 읽히지 않는다던 계정(look)도 다시 묻는다 — 엣지의 지금 값은 재검증의 회신으로만 안다. 포탈에 바꾼 값이 없다고 말하는 것(lost)은 적지 못한 계정뿐이다.
+  const redo = new Map(); const lost = new Map(); if (re) for (const [key, e] of await U.unsavedOf(op)) { const miss = new Set([...e.again, ...e.edge]); if (miss.size) lost.set(key, miss); if (miss.size || e.look.size) redo.set(key, new Set([...miss, ...e.look])); }
+  let rows = db.all(`SELECT * FROM op_targets WHERE op_id = ? AND state ${re ? "NOT IN ('running','sent','verify-pending')" : "IN ('sent','verify-pending')"} ORDER BY seq`, op.id).filter((t) => !re || t.state === 'changed' || redo.has(t.key));
   if (keys) { const k = new Set(keys.map(String)); rows = rows.filter((t) => k.has(t.key)); }
   if (re) {
     // 재검증은 원장의 현재 값으로 들어가 본다 — 다른 회차가 그 서버를 바꾸는 중(예정 값을 보냈거나 확인 필요)이면 현재 값이 이미 옛 값일 수 있다.
@@ -956,11 +1212,11 @@ async function startVerifyInner(opId, { re, keys, auto }) {
     const moving = new Set(db.all("SELECT DISTINCT key FROM ledger WHERE plan IS NOT NULL AND plan_op != ? AND phase IN ('sent','check')", op.id).map((r) => r.key));
     rows = rows.filter((t) => !moving.has(t.key));
   }
-  if (!rows.length) throw opError(400, re ? '재검증할 서버가 없습니다' : '검증할 서버가 없습니다');
+  if (!rows.length) throw opError(400, !re ? '검증할 서버가 없습니다' : db.get("SELECT 1 AS x FROM op_targets WHERE op_id = ? AND state IN ('sent','verify-pending') LIMIT 1", op.id) ? '재검증할 서버가 없습니다 — 변경 결과를 모르는 서버는 먼저 ‘검증’ 으로 확인하세요' : '재검증할 서버가 없습니다');
   const closed = op.status === 'done' || op.status === 'cancelled';
   if (!closed) await setOp(op.id, { status: 'running' });
   const done = background(op, 'verify', async (run) => {
-    await execute(op, 'verify', rows, run, { re, auto });   // auto = 주기 재검증(사람이 누른 것이 아니다 — 거부된 경유 값을 다시 넣지 않는다)
+    await execute(op, 'verify', rows, run, { re, auto, redo, lost });   // auto = 주기 재검증(사람이 누른 것이 아니다 — 거부된 경유 값을 다시 넣지 않는다)
     if (re) { const cur = await opRow(op.id); await setOp(op.id, { cfg: { ...cur.cfg, reverifiedAt: now() } }); }
   }, { status: op.status, note: op.note || '', closed });
   return { started: rows.length, done };
@@ -1021,7 +1277,8 @@ async function closeOpInner(opId, { cancel }) {
   db.run('DELETE FROM op_cands WHERE op_id = ?', op.id);
   await setOp(op.id, { status: cancel ? 'cancelled' : 'done', finished_at: now(), approvals: null });
   const left = db.get("SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN ('sent','check','verify-pending','reverted')", op.id).n;
-  return { ok: true, attentionLeft: left };
+  const unsaved = await settleUnsaved(op);
+  return { ok: true, attentionLeft: left, ...(unsaved ? { unsavedLeft: unsaved } : {}) };
 }
 
 /** 한 틱이 훑는 '재검증 시각이 된 회차' 후보 수의 상한(오래된 것부터 — 남은 것은 다음 틱). */
@@ -1042,6 +1299,7 @@ export async function tick() {
   for (const o of due) {
     const cfg = jparse(o.cfg, {});
     if (!cfg.reverifyAt || cfg.reverifiedAt || cfg.reverifyAt > now() || _runs.has(o.id) || _claims.has(o.id)) continue;
+    if ((await refWaits(o.id)).size) continue;   // 재시작 직후 — 주소가 겹치는지 아직 모르는 서버가 있다. 기다림이 끝난 틱이 한다(주기 재검증은 한 번뿐이다 — oldRefs.js)
     try { await startVerify(o.id, { re: true, auto: true }); return; }   // 틱 하나에 실제 시작은 한 회차
     catch (e) {
       // 재검증할 서버가 없는 회차(400)는 끝난 것으로 적고, 그 밖의 오류로 못 시작한 회차는 그대로 두고 **다음 후보로 넘어간다**(한 회차가 계속 던져도 뒤 회차를 막지 않는다)

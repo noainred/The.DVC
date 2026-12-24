@@ -79,6 +79,9 @@ function appendShape(rec = {}) {
     noCreds: n(rec.noCreds),
     // v2.770(점검 R5-E4-01): 인증서 미신뢰 대수 · 교체(replace-datacenter)로 지운 등록 — 옛 기록·위임은 null/없음.
     tlsUntrusted: n(rec.tlsUntrusted),
+    loginUnknown: n(rec.loginUnknown),   // 발견했지만 로그인이 통했는지 보지 못한 장비 — 옛 기록 · 옛 엣지는 null
+    ownPassword: n(rec.ownPassword), ownPasswordSkipped: n(rec.ownPasswordSkipped),   // 대역과 다른 자기 비밀번호를 쓰는 등록 장비 · 그 가운데 로그인하지 않은 수 — 옛 기록 · 옛 엣지는 null
+    ...(n(rec.overwrote) ? { overwrote: n(rec.overwrote) } : {}),
     ...(n(rec.removed) ? { removed: n(rec.removed), removedIps: (Array.isArray(rec.removedIps) ? rec.removedIps : []).slice(0, 200).map((x) => s(x, 64)).filter(Boolean) } : {}),
     error: rec.error ? s(rec.error, 500) : null,
     stopped: rec.stopped ? true : undefined,

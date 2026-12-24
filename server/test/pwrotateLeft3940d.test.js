@@ -42,6 +42,6 @@ test('소스 — 열람 라우트가 버린 예정 값을 같은 게이트로 �
   const body = route.slice(i, i + 1400);
   assert.match(body, /'dropped'/); assert.match(body, /L\.revealDropped\(key, account, \{ by: who\(req\) \}\)/); assert.match(body, /audit\(req/); assert.match(body, /no-store/);
   const runner = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/runner.js'), 'utf8'));
-  assert.match(runner, /enqueueEdgeJob\(agent, mode, \{ targets: pub, credSync: set\.credSync !== false \}/);
-  assert.match(runner, /credSyncNote\(r\.result\.credsync\)/);
+  assert.match(runner, /enqueueEdgeJob\(agent, mode, \{ targets: pub, credSync: set\.credSync !== false,/);
+  assert.match(runner, /const cs = r\.result\.credsync; run\.edgeSums\.set\(agent, addCredSync\(run\.edgeSums\.get\(agent\), cs\)\)/);
 });
