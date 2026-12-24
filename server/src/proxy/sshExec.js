@@ -200,7 +200,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       signal?.removeEventListener('abort', onAbort);
       // 16회차(반증 R15-L5 ⓐ): 한 번만 모드(비밀번호 길)에서 서버가 비밀번호를 받기 **전에** 로그인을 받아 주면(none 수락 — 빈 비밀번호 허용 · 질문 없는 keyboard-interactive)
       //   로그인은 되지만 저장한 비밀번호가 맞다는 근거는 없다 — onPasswordSent 가 울리지 않는다. 그 로그인을 '비밀번호가 통함'(계정 장부의 통함 · 계정 단위 정지 풀기 ·
-      //   비밀번호 일괄 변경의 '검증됨')으로 쓰는 호출부는 onPasswordSent 로 가른다(GPU 게스트 수집 · 게스트 테스트 — sshCollect sshPwSent). 접속 자체는 막지 않는다
+      //   비밀번호 일괄 변경의 '검증됨')으로 쓰는 호출부는 onPasswordSent 로 가른다(GPU 게스트 수집 · 게스트 테스트 — sshCollect sshPwSent · 비밀번호 일괄 변경 — pwrotate/chSsh.js 'pw-unasked' ·
+      //   서버 접속 · 베어메탈 사용률 · 스토리지 — sshaccess/loginMark.js pwUnprovenLogin · markPwUnproven). 접속 자체는 막지 않는다
       //   (서버가 받아 준 접속의 읽기 결과는 사실이다 · 모든 것을 받아 주는 가짜 서버를 쓰는 시험과 장비 — 결정 밖 판단 · 보고서).
       say(`SSH 세션 준비 완료(인증 성공${singlePasswordAttempt && !privateKey && !pwSentNoted ? ' — 비밀번호를 보내기 전에 서버가 받아 줌: 비밀번호 확인 아님' : ''}) +${Date.now() - t0}ms`);
       resolve(conn);

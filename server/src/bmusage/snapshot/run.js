@@ -17,6 +17,7 @@ import { withSsh, withDeadline } from '../../proxy/sshExec.js';
 import { loginStart } from '../../sshaccess/accountTrust.js';
 import { loginTimeoutMs } from '../../sshaccess/loginOnce.js';
 import { outcomeText, unsureNow, stoodAt } from '../../sshaccess/outcome.js';
+import { pwUnprovenLogin } from '../../sshaccess/loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
 import { leftAccount } from '../onboard/refs.js';
 import { SNAPSHOT_COMMAND, parseSnapshot, fitSnapshotResult, SNAPSHOT_RESULT_MAX, SNAPSHOT_CODE_STATUS, SNAPSHOT_CODES } from './command.js';
 import { config } from '../../config.js';
@@ -171,7 +172,9 @@ export async function runSnapshotLocal({ target, reason, by = '', settings = {},
       code = isPeerRejectText(errText) ? 'host-key' : !logged && isAuthFailureText(errText) ? 'auth' : /시한 초과|timeout|타임아웃/i.test(errText) ? 'timeout' : 'ssh-error';
     }
     const ms = Date.now() - t0; const stood = shared && stoodAt(oh.credAccountId, oh.credVersion);
-    try { await D.authOutcome(target, { ok: code === 'ok', errorText: code === 'auth' ? errText : '', started, passwordSent: sent && !logged && code !== 'auth', loggedIn: logged }); } catch { /* 가드 기록 실패는 결과를 바꾸지 않는다 */ }
+    // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(sshaccess/loginMark.js) — 스냅샷은 그대로 싣되 정지 풀기 · 공통 계정의 통함에 넣지 않는다(비밀번호의 판정이 아니다)
+    const unproven = logged && pwUnprovenLogin({ privateKey: target.osHost.privateKey, sent });
+    try { await D.authOutcome(target, { ok: code === 'ok' && !unproven, errorText: code === 'auth' ? errText : '', started, passwordSent: sent && !logged && code !== 'auth', loggedIn: logged && !unproven }); } catch { /* 가드 기록 실패는 결과를 바꾸지 않는다 */ }
     // 누른 탓에 그 서버의 수집이 쉬거나, 셋째라 계정이 멈췄다(가장 큰 결과를 말하지 않던 판 — 반증 p1-3). 찍는 사이 이 계정에서 떨어져 나간 서버는 세지 않았으므로 말하지 않는다.
     //   보관하는 글(error)에는 시점이 지나도 맞는 것만, 지금의 형편(쉬는 시간 · 몇 번째)은 이 응답의 reason 에만.
     if (sent && !logged && code !== 'auth' && shared && !leftAccount(oh)) { const u = unsureNow(oh, stood); const head = `${errText.slice(0, 200)} —`; says = `${head}${outcomeText(u)}`; errText = `${head}${outcomeText(u, { keep: true })}`; }

@@ -3,9 +3,12 @@
  * 판정 · 기록은 하지 않는다(부르는 쪽 — service.js · accountTrust.js). accountTrust 가 정적으로 들이므로 service · accountGate · readServer 는 여기서 정적으로 들이지 않는다(순환).
  */
 import * as REFS from '../bmusage/onboard/refs.js';
+import { pwUnprovenLogin } from './loginMark.js';
 import * as ST from './state.js';
 import { bmServerRawOf } from '../bmstor/registry.js';
 import { reqTimeoutMs } from '../util/envTimeout.js';
+/** 서버가 비밀번호를 묻지 않고 로그인을 받아 준 연결 시험 · 확인 로그인의 글(값 · 숫자 없음). */
+export const PW_UNASKED_REASON = '서버가 비밀번호를 묻지 않고 로그인을 받아 줬습니다(빈 비밀번호 허용이나 질문 없는 PAM) — 저장한 비밀번호가 맞는지 확인하지 못했습니다. sshd 와 PAM 설정을 확인하세요.';
 
 const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 
@@ -63,8 +66,13 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
   let sent = false; let logged = false;   // sent 이고 logged 가 아니면 비밀번호를 보낸 뒤 판정을 받지 못했다(passwordSent) — 거부였을 수 있다
   try {
     // ‘echo ok’ — Linux 셸 · Windows cmd · PowerShell 어디서나 같은 출력(uname 은 Windows 에 없다).
+    let unproven = false;
     await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; reached(); }, ...(ac ? { signal: ac.signal } : {}) },   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
-      async ({ exec }) => { logged = true; return exec('echo ok', 10_000); });
+      // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(none 수락 · 질문 없는 keyboard-interactive — loginMark.js): 명령은 돌리지 않는다(확인할 것이 없다)
+      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent }); return unproven ? null : exec('echo ok', 10_000); });
+    // 그 로그인은 저장한 비밀번호가 맞다는 근거가 아니다 — 성공으로 돌려주면 거부 판정의 '다른 서버로 확인'(confirmLogin)이 틀린 공통 비밀번호를 맞다고 보고
+    //   그 서버만 멈춰 남은 서버에 계속 보냈고, 연결 시험은 '연결 성공' 이었다. 닿지 못함 꼴로 돌려준다(거부도 '보낸 뒤 모름' 도 아니다 — outcome 은 noteMiss).
+    if (unproven) return { ok: false, kind: 'pw-unasked', reason: PW_UNASKED_REASON, secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
     return { ok: true, kind: 'ok', authKind: a.authKind, ms: Date.now() - t0, secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
   } catch (e) {
     const msg = String(e?.message || e);

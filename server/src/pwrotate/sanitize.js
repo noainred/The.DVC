@@ -19,7 +19,7 @@ const reasonOf = (v) => (typeof v === 'string' && Object.prototype.hasOwnPropert
 const bool3 = (v) => (v === true ? true : v === false ? false : null);
 const ACCT_STATE = ['changed', 'check', 'verify-pending', 'reverted', 'failed', 'pending'];
 const LOCAL = ['local', 'directory', 'missing', 'unknown'];
-const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth'];
+const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth', 'pw-unasked'];   // 경유 열기의 판정 가운데 부르는 쪽이 쓰는 것(engine verifyTarget 의 viaOut — SHUT 포함)
 
 function cleanSurvey(sv) {
   if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;

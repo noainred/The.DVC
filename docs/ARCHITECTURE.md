@@ -85,8 +85,8 @@
 | `bareos/` | 58 | 15,584 | `bareos/settings.js` (14) | bareos/settings.js — Bareos 연동 설정(v2.820 · v2.823 법인별 Director). 파일: CONFIG_DIR/bareos.json (0600 · 원자적 쓰기 · 비밀 봉인). |
 | `bmcheck/` | 9 | 1,281 | `bmcheck/fw.js` (3) | bmcheck/fw.js — 물리서버 **펌웨어 기준선 대조**의 판정 코어(v3.45 · 설계 docs/design/bm-feature-proposals ②). 순수 — 파일 · 네트워크 없음. |
 | `bmfolders/` | 7 | 1,053 | `bmfolders/build.js` (4) | bmfolders/build.js — 물리서버 폴더 판정 · 집계(순수 — DB · 네트워크 · 저장소를 읽지 않는다. v2.984). |
-| `bmstor/` | 16 | 3,684 | `bmstor/registry.js` (26) | bmstor/registry.js — 베어메탈 스토리지 서버 목록 + 설정(v2.340). |
-| `bmusage/` | 112 | 26,642 | `bmusage/poller.js` (21) | bmusage/poller.js — 베어메탈 사용률 주기 수집(v2.550). |
+| `bmstor/` | 16 | 3,690 | `bmstor/registry.js` (26) | bmstor/registry.js — 베어메탈 스토리지 서버 목록 + 설정(v2.340). |
+| `bmusage/` | 112 | 26,650 | `bmusage/poller.js` (21) | bmusage/poller.js — 베어메탈 사용률 주기 수집(v2.550). |
 | `bulletin/` | 1 | 873 | `bulletin/store.js` (5) | bulletin/store.js — 접속 공지(팝업)와 게시판 글 저장소(v2.722). |
 | `capacity/` | 4 | 860 | `capacity/sampler.js` (4) | Capacity Advisor 샘플러 — 운영 중인 포탈 프로세스 안에서 30초마다 자기 호스트를 실측한다 |
 | `central/` | 84 | 15,931 | `central/inventory.js` (23) | 사이트 위임 수집 — 중앙(OC2) 측 인벤토리 캐시. |
@@ -150,9 +150,9 @@
 | `portalcheck/` | 8 | 2,658 | `portalcheck/archScan.js` (2) | portalcheck/archScan.js — 특수 기능 › 포탈 점검 › **아키텍처 점검**(v2.614) 판정 코어. |
 | `power/` | 1 | 181 | `power/total.js` (3) | power/total.js — 전체 소비 전력 합산(v2.664, **순수 모듈** — 테스트로 고정). |
 | `provision/` | 7 | 1,459 | `provision/jobs.js` (2) | VM provisioning job engine. Holds deployment jobs in memory and runs them |
-| `proxy/` | 14 | 3,634 | `proxy/sshExec.js` (54) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
+| `proxy/` | 14 | 3,635 | `proxy/sshExec.js` (54) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
 | `publicapi/` | 5 | 941 | `publicapi/time.js` (7) | 공개 API 의 **시각 표기 단일 소유자** (v2.562) — 순수 모듈. |
-| `pwrotate/` | 34 | 8,776 | `pwrotate/idracLink.js` (4) | pwrotate/idracLink.js — 일괄 변경 **원장**과 **iDRAC 등록부**(idrac/registry.js)를 잇는 자리. 값은 이 프로세스 안에서 견주기만 한다(응답 · 로그 · 이력에 싣지 않는다). |
+| `pwrotate/` | 34 | 8,793 | `pwrotate/idracLink.js` (4) | pwrotate/idracLink.js — 일괄 변경 **원장**과 **iDRAC 등록부**(idrac/registry.js)를 잇는 자리. 값은 이 프로세스 안에서 견주기만 한다(응답 · 로그 · 이력에 싣지 않는다). |
 | `rack/` | 8 | 4,038 | `rack/db.js` (5) | rack/db.js — 랙 실장도 **원장**(중앙 한 곳 · 2026-11-20 사용자 결정 '원장 위치는 중앙에 한곳'). |
 | `relaycheck/` | 5 | 568 | `relaycheck/poller.js` (5) | relaycheck/poller.js — HAProxy 경로 주기 점검(v2.429). CLAUDE.md 폴러 규약: 재진입 가드 + 동시 점검 제한 + 대상당 타임아웃 + |
 | `relaytopo/` | 4 | 795 | `relaytopo/store.js` (4) | relaytopo/store.js — 중계 토폴로지(Main – Edge DVC – IRS) 저장(v2.431, 사용자 요구 '첨부한 표처럼 Main-Edge1-Edge2 구조의 |
@@ -168,7 +168,7 @@
 | `servicemap/` | 5 | 1,310 | `servicemap/store.js` (6) | servicemap/store.js — 서비스 인벤토리 저장소(v2.887, docs/design/service-map/README.md 시안 A 3차 + 4차 검토). |
 | `settingsStatus/` | 2 | 288 | `settingsStatus/sources.js` (3) | 설정 메뉴 상태 배지 — 사실 수집(v2.916). 판정은 grade.js 하나. |
 | `snaphist/` | 6 | 1,203 | `snaphist/db.js` (2) | snaphist/db.js — VM 별 스냅샷 이력 DB(v3.26.0 — 사용자 ‘VM 별 스냅샷 이력 DB 추가’ · 설계 docs/design/snapshots §5). |
-| `sshaccess/` | 16 | 3,389 | `sshaccess/accountTrust.js` (7) | sshaccess/accountTrust.js — 공통 계정의 **거부 하나를 어떻게 볼 것인가**(2026-12-23 사용자 결정 — ‘다른 서버 한 대로 한 번 더 확인한 뒤에 전체를 멈춤’). |
+| `sshaccess/` | 16 | 3,426 | `sshaccess/accountTrust.js` (7) | sshaccess/accountTrust.js — 공통 계정의 **거부 하나를 어떻게 볼 것인가**(2026-12-23 사용자 결정 — ‘다른 서버 한 대로 한 번 더 확인한 뒤에 전체를 멈춤’). |
 | `storage/` | 76 | 17,190 | `storage/registry.js` (28) | storage/registry.js — 스토리지 장비 등록부(v2.302). |
 | `storpath/` | 4 | 393 | `storpath/cache.js` (3) | ESXi 경로 카운터 캐시(v2.935 C-①) — vCenter 별 · 호스트 moref 별 최근 표본 요약(storpath/parse.js summarizeHostPaths). 인메모리다. |
 | `svcmon/` | 22 | 8,694 | `svcmon/store.js` (16) | 성능점검 대상/폴더 저장소 — `CONFIG_DIR/svcmon.json` 전용 파일(포탈 코어와 분리). |
@@ -198,7 +198,7 @@
 | `winrm/` | 3 | 578 | `winrm/client.js` (3) | winrm/client.js — WinRM HTTPS(5986) + NTLMv2 로 PowerShell 하나를 돌리고 출력을 받는다(서버 접속 3단계 · 설계 docs/design/server-access ④). |
 | `xferspeed/` | 7 | 2,006 | `xferspeed/schedule.js` (7) | xferspeed/schedule.js — 전송 속도 측정의 **실행 일정**(순수 — 파일·타이머 없음, v2.735). |
 
-디렉터리 121개 · 파일 1893개 · 454,289줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
+디렉터리 121개 · 파일 1893개 · 454,358줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
 <!-- arch-doc:modules:end -->
 
 ### 3-3. 라우트 그룹 → 게이트

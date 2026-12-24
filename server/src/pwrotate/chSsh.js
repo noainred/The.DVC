@@ -32,6 +32,11 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
     // 비밀번호를 한 번도 보내지 않았는데 인증이 실패했다 = 서버가 비밀번호 방식을 받지 않는다. 거부로 적으면 맞는 값이 ‘거부된 값’ 이 되어 설정을 되돌린 뒤에도 쓰지 않는다(재현)
     // 비밀번호가 맞아도 다른 인증을 더 요구하면 접속 오류는 거부와 같은 글이다 — 거부로 적으면 맞는 값에 낡음 표지가 붙었다(재현)
     catch (e) { const l = classifyLoginError(e, sshErrorKinds); return { login: l !== 'reject' ? l : e?.partialAuth === true ? 'more-auth' : told ? l : 'no-password' }; }
+    // 서버가 비밀번호를 받기 **전에** 로그인을 받아 줬다(none 수락 — 빈 비밀번호 계정 + PermitEmptyPasswords · 질문 없는 keyboard-interactive — PAM): 들어가기는 했지만
+    //   넣은 값이 맞다는 근거가 없다(sshExec 한 번만 모드 — onPasswordSent 가 울리지 않았다). 'ok' 로 돌려주던 판은 아무 후보나 '맞은 값' 이 되어 그 값으로 바꾸고
+    //   원장의 이전 값에 올렸고, 바꾼 뒤 확인 · 경유 열기 · validate 가 새 값을 보내지 않은 채 '검증됨' 이었다(재현 — pwrotateNoPw). 세션은 쓰지 않고 닫는다:
+    //   그런 PAM 은 su · sudo 도 묻지 않을 수 있어 세션 안의 판정도 근거가 못 되고, 값을 모르는 계정은 되돌릴 수도 없다(안전한 쪽 — 설계 README 'pwrotate SSH — 비밀번호 확인 없는 로그인').
+    if (!told) { await held.close().catch(() => {}); return { login: 'pw-unasked' }; }
     const { sh } = held;
     return {
       login: 'ok',

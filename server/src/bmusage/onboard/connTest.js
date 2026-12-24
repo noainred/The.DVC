@@ -41,9 +41,12 @@ async function testOnce(s0, a) {
   const { withSsh } = await import('../../proxy/sshExec.js');
   const { isAuthFailureText, isPeerRejectText } = await import('../../util/authGuard.js'); const { loginTimeoutMs } = await import('../../sshaccess/loginOnce.js');
   const t0 = Date.now(); let sent = false; let logged = false;   // sent 이고 logged 가 아니면 비밀번호를 보낸 뒤 판정을 받지 못했다(passwordSent) — 거부였을 수 있다
+  const { pwUnprovenLogin } = await import('../../sshaccess/loginMark.js'); const { PW_UNASKED_REASON } = await import('../../sshaccess/loginOnce.js'); let unproven = false;
   try {
     const out = await withSsh({ host: String(s0.host), port: Number(s0.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; } },
-      async ({ exec }) => { logged = true; return exec('uname -s', 10_000); });
+      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent }); return unproven ? null : exec('uname -s', 10_000); });
+    // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 연결 시험은 저장한 비밀번호를 확인하는 것이다: 성공이 아니다(정지를 풀지 않고 · 공통 계정 판정은 닿지 못함 — loginOnce 와 같은 꼴)
+    if (unproven) return { ok: false, kind: 'pw-unasked', authKind: a.authKind, reason: PW_UNASKED_REASON };
     const os = String(out?.stdout || '').trim().slice(0, 32);
     return { ok: true, kind: 'ok', authKind: a.authKind, os: /^[A-Za-z0-9_.-]{1,32}$/.test(os) ? os : '', ms: Date.now() - t0 };
   } catch (e) {

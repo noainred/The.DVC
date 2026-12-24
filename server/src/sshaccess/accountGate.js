@@ -22,7 +22,7 @@
  */
 import { accountRefusedAt, serverIdOf } from './state.js';
 import { stopOf, stopAccount, isCurrent, confirmOf, judgingOf, loginStart, noteOk, noteMiss, dropOk, isLatest, judgeRefusal, noteSent, hungAt, SENT_STOP_TOTAL, SERVER_SENT_HOLD_MS, _resetAccountTrustForTest } from './accountTrust.js';
-import { wasLoggedIn, wasPasswordSent } from './loginMark.js';
+import { wasLoggedIn, wasPasswordSent, wasPwUnproven } from './loginMark.js';
 import { leftAccount, corpStopOf } from '../bmusage/onboard/refs.js';
 import { PROBE_MISS_MAX } from './credGate.js';   // 점검 3회차 R3S-2: 정의는 하나(서버 단독 비밀번호 일괄 문과 같은 값 — 엣지 수집 bmstor/collect.js 도 쓴다)
 
@@ -205,6 +205,8 @@ export async function gateAccountLogin(srv, run, { feature = '', rejected, stopp
  * (비밀번호는 받아들여졌다 — ‘모름’ 이면 기다리던 접속을 하나씩 직렬로 풀어 같은 계정 서버 50대가 약 50분 걸렸다).
  */
 function verdictOf(r, rejected, srv) {
+  // 비밀번호를 받기 전에 서버가 받아 준 로그인 — 그 비밀번호의 판정이 아니다: 빠른 길을 열지 않고 · 거부 · 답 없음에도 넣지 않는다(다음 서버가 탐침 — loginMark.js)
+  if (wasPwUnproven(r)) return 'skip';
   if (r?.ok || wasLoggedIn(r)) return 'ok';
   // 접속하지 않은 결과(전역 슬롯 가득 · 주소 없음 · 자격 해석이 막음)는 판정에 넣지 않는다 — 다음 하나가 탐침이 될 뿐 ‘모름’ 연속에 세지 않는다
   if (r?.busy === true || r?.notConnected === true || (typeof r?.authErrorCode === 'string' && r.authErrorCode)) return 'skip';
@@ -231,5 +233,7 @@ async function settle(srv, id, v, key, verdict, feature, freshMs, started, chann
   await judgeRefusal(srv, id, v, { started, feature, via: channel });
 }
 
+/** 시험용 — 결과 → 판정(verdictOf). */
+export const _gateVerdictForTest = (r, rejected = () => false, srv = {}) => verdictOf(r, rejected, srv);
 /** 시험용. */
 export function _resetAccountGateForTest({ now = null, ask = null, maint = null } = {}) { okVersion.clear(); okFocus.clear(); inflight.clear(); serverSeen.clear(); missRun.clear(); waitingRank.clear(); sentWin.clear(); clock = typeof now === 'function' ? now : () => Date.now(); _resetAccountTrustForTest({ now, ask, maint }); }

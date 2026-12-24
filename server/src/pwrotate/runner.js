@@ -374,6 +374,7 @@ export const REVERIFY_LEFT = Object.freeze({
   net: (a) => `재검증 확인 안 됨(${a}) — 비밀번호를 보내기 전에 멈췄습니다(연결 실패, 호스트 키나 인증서 미승인, vCenter 나 호스트의 응답 없음, VM 꺼짐이나 작업 중 가운데 하나)`,
   nopw: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 로그인을 받지 않아 보내지 않았습니다(sshd 설정을 확인하세요)`,
   more: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호 말고 다른 인증도 요구해 들어가지 못했습니다(2단계 인증)`,
+  unasked: (a) => `재검증 확인 안 됨(${a}) — 서버가 비밀번호를 묻지 않고 로그인을 받아 줘 값을 확인할 수 없었습니다(빈 비밀번호 허용이나 질문 없는 PAM — sshd 와 PAM 설정을 확인하세요)`,
   late: (a) => `재검증 확인 안 됨(${a}) — 답을 받지 못했습니다(시한 초과이거나 연결이 끊김, 주기 재검증은 이 값을 다시 보내지 않습니다)`,
   silent: (a) => `재검증 확인 안 됨(${a}) — 법인 엣지가 결과를 알리지 않았습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
   unproven: (a) => `재검증 확인 안 됨(${a}) — 거부됐거나 그 계정의 로그인이 막혀 있을 수 있습니다(주기 재검증은 이 값을 다시 보내지 않습니다)`,
@@ -403,6 +404,7 @@ function reverifyLeft(input, res) {
     else if (a?.login === 'held') add('held', v.account);   // 17회차 P-1 — 보내지 않았다(장부). 'via' · 'net' 으로 적지 않는다
     else if (a?.login === 'no-password') add('nopw', v.account);
     else if (a?.login === 'more-auth') add('more', v.account);
+    else if (a?.login === 'pw-unasked') add('unasked', v.account);   // 보내지 않았다 — 'via' · 'net' 으로 적지 않는다(서버 설정의 일)
     else if (unsent(v.account)) add(a?.login !== 'unreachable' && a?.login !== 'hostkey' && all.some((x) => !unsent(x)) ? 'via' : 'net', v.account);   // 다른 계정의 값은 나갔다 — 거기서 멈춘 것이다
     else add(!a || a.login === 'timeout' || a.login === 'unreachable' ? 'late' : 'unproven', v.account);   // 보낸 뒤 답이 없다(결과에 그 계정이 없으면 대상 시한이 끊은 것이다)
   }
@@ -506,8 +508,10 @@ async function applyVerify(op, t, res, { re = false, run = null, lost = null } =
   // 17회차 P-1: 게스트 계정 장부가 막아 **로그인을 보내지 않고** 남은 계정이 있다 — 같은 자리(사유 · reason_prev)에 `acct-held` 를 둔다(경유 거부가 먼저다).
   //   사정이 풀린 검증(보냈다)에서 원래 사유로 되돌린다. 두 기다림 사유 사이를 오가도 reason_prev 는 처음 사유를 지킨다.
   const heldWait = (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.login === 'held');
-  const waitCode = waiting ? VIA_REJECTED_REASON : heldWait ? HELD_REASON : '';
-  const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON;
+  // 서버가 비밀번호를 묻지 않고 받아 줘 확인하지 못한 계정(pw-unasked — chSsh.js)도 같은 자리에 둔다: 검증 대기의 까닭이 서버 설정(sshd · PAM)이라는 것을 사람이 본다(앞의 둘이 먼저다)
+  const unasked = (Array.isArray(res.accounts) ? res.accounts : []).some((a) => a?.login === 'pw-unasked');
+  const waitCode = waiting ? VIA_REJECTED_REASON : heldWait ? HELD_REASON : unasked ? UNASKED_REASON : '';
+  const isWait = (r) => r === VIA_REJECTED_REASON || r === HELD_REASON || r === UNASKED_REASON;
   const row = db.get('SELECT state, reason, reason_prev FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key);
   if (row && waitCode && !state && (row.state === 'sent' || row.state === 'verify-pending')) {
     if (row.reason !== waitCode) db.run('UPDATE op_targets SET reason = ?, reason_prev = ? WHERE op_id = ? AND key = ?', waitCode, isWait(row.reason) ? (row.reason_prev ?? '') : (row.reason || ''), op.id, t.key);
@@ -589,6 +593,9 @@ async function verifyInput(op, t, { re = false, auto = false, redo = null } = {}
 export const VIA_REJECTED_REASON = 'via-rejected';
 if (!Object.hasOwn(REASONS, VIA_REJECTED_REASON)) throw new Error('pwrotate: via-rejected 사유가 등재되지 않았습니다');
 if (!Object.hasOwn(REASONS, HELD_REASON)) throw new Error('pwrotate: acct-held 사유가 등재되지 않았습니다');   // 17회차 P-1 — 엣지 회신 정제가 모르는 사유를 internal 로 바꾸지 않게
+/** 서버가 비밀번호를 받기 전에 로그인을 받아 줘 확인하지 못함(chSsh.js — 검증 대기의 까닭 · 사유 코드). */
+const UNASKED_REASON = 'pw-unasked';
+if (!Object.hasOwn(REASONS, UNASKED_REASON)) throw new Error('pwrotate: pw-unasked 사유가 등재되지 않았습니다');
 
 /** 승인 뒤 '시작 안 함' 회신을 받은 대상의 메모(고정 문구 — 엣지가 보낸 문구는 싣지 않는다). */
 export const AFTER_GO_MEMO = '엣지가 시작 승인 뒤 시작 안 함을 알림 — 다음 변경 전에 검증';

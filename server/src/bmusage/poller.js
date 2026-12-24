@@ -31,7 +31,7 @@ import { loadBmUsageSettings, bmUsageEnabled, enterpriseActive, onBmUsageSetting
 import { withResolvedAuth, guardCredOf, leftAccount, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
 import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
 import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
-import { markPasswordSent, markLoggedIn } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b)
+import { markPasswordSent, markLoggedIn, wasPwUnproven } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b) · 비밀번호를 받기 전에 받아 준 로그인
 import { noteOk, noteLogin } from '../sshaccess/accountTrust.js';
 import { noteCredOutcome, noteCredUse } from '../sshaccess/outcome.js';   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { resolveTargets, pathCountsOf } from './targets.js';
@@ -751,7 +751,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   //   v3.24: 공통 계정 비밀번호 접속도 기록하고, 로그인 거부의 처리(그 서버만 · 계정 전체)는 접속을 허락한 문이 이미 했다(sshaccess/accountTrust.js 하나).
   if (os && (target.osHost?.keyFingerprint || target.osHost?.credAccountId) && !target.osHost.authErrorCode && !os.authErrorCode) {
     const oh = target.osHost;
-    noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok, rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, feature: 'bm-usage', trigger });
+    noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok && !wasPwUnproven(os), rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, ...(wasPwUnproven(os) ? { code: 'pw-unasked' } : {}), feature: 'bm-usage', trigger });
   }
   /*
    * 이 서버의 표본 시각. Linux 는 명령 1회 왕복이라 '출력을 받은 시각' 과 여기의 차이는 수십 ms 이고
@@ -836,7 +836,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
     const rec = guard.markAuthStopped(dev.id, dev, os.error);
     _authStopped.set(target.key, rec);
     console.warn(`[bmusage] ${target.name}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — ${rec.reason}`);
-  } else if (dev && os && os.ok) {
+  } else if (dev && os && os.ok && !wasPwUnproven(os)) {   // 비밀번호를 받기 전에 받아 준 로그인은 그 비밀번호가 맞다는 근거가 아니다 — 정지를 풀지 않는다(loginMark.js)
     guard.clearAuthStop(dev.id, { dev });
     _authStopped.delete(target.key);
   }

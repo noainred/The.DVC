@@ -21,8 +21,9 @@ import { HELD_REASON } from './acctHold.js';
 const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
 /** 비밀번호만으로는 그 **계정**에 들어갈 수 없다 — 값이 틀렸다는 뜻도 서버에 닿지 못했다는 뜻도 아니다. sshd 는 계정마다 방식을 정할 수 있어(Match User) 다음 계정은 해 본다
  *  (서버 전체의 일로 보던 판은 root 만 막힌 서버에서 admin 을 시도하지 않고 멈췄고, 재검증은 뒤 계정을 확인하지 않은 채 ‘막힘’ 으로 적었다 — 모두 재현). */
-const SHUT = new Set(['no-password', 'more-auth']);
-const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', 'no-password': 'no-password-login', 'more-auth': 'more-auth', error: 'network' };
+//  pw-unasked(서버가 비밀번호를 받기 전에 받아 줌 — chSsh.js)도 같다: 그 계정의 어느 후보로도 값을 확인할 수 없다 — 나머지 후보를 넣지 않고 · 시도 기록에 넣지 않고 · '맞은 값' 으로 쓰지 않는다.
+const SHUT = new Set(['no-password', 'more-auth', 'pw-unasked']);
+const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', 'no-password': 'no-password-login', 'more-auth': 'more-auth', 'pw-unasked': 'pw-unasked', error: 'network' };
 const RANK = ['reverted', 'check', 'sent', 'verify-pending', 'failed', 'changed'];
 const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
 
@@ -66,8 +67,9 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   }
   // 거부가 하나도 없었거나, 서버가 어느 값을 맞다고 하면서 다른 인증을 더 요구했다 — ‘맞는 값이 없음’ 이 아니다(틀린 후보가 앞에 하나 있으면 2단계 인증 이야기 없이 ‘후보 불일치’ 로 적혔다 — 재현)
   //   병합(17회차 P-1 × v3.130): 장부가 막아 보내지 않은 후보(held)가 있으면 'more-auth' 가 아닌 한 그 사유(acct-held)를 앞세운다 — 보내지 않은 후보가 남았다(다시 대기로 돌릴 수 있다)
+  //   pw-unasked 도 거부 · held 보다 앞선다(more-auth 다음): 서버 설정(sshd · PAM)을 고치기 전에는 그 계정의 값을 확인할 수 없다 — '후보 불일치' 로 덮으면 사람이 후보만 바꿔 넣는다
   const shutWhy = [...shut.values()];
-  const why = shutWhy.includes('more-auth') ? 'more-auth' : rejects || held ? '' : shutWhy[0] || '';
+  const why = shutWhy.includes('more-auth') ? 'more-auth' : shutWhy.includes('pw-unasked') ? 'pw-unasked' : rejects || held ? '' : shutWhy[0] || '';
   if (!session && why) return out('unreachable', STOP_REASON[why], { survey: { login: why } });
   // 보내지 않은 후보가 남았다(held) — 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다(닿지 못함 · 사유 acct-held — 다시 대기로 돌릴 수 있다)
   if (!session) return out(discoveryState({ rejects, last, held }), held ? HELD_REASON : t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects && !held ? 'reject' : 'unknown' } });
@@ -257,7 +259,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
     try { r = await call({ signal, onSecret: () => { said = true; } }); } catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     if (typeof r === 'string') r = { login: r };
     noteHeld(r);
-    if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password', 'held'].includes(r?.login)))) log.mark(x);
+    if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password', 'pw-unasked', 'held'].includes(r?.login)))) log.mark(x);   // pw-unasked — 비밀번호를 보내기 전에 들어갔다(보내지 않음)
     return r || { login: 'error' };
   };
   let viaNo = 0; const judged = (account, l, loginNo) => { const login = gone() && l !== 'ok' ? 'timeout' : LOGIN.includes(l) ? l : 'error'; accounts.push({ account, login, state: verifyState(login), ...(login === 'ok' ? { loginNo } : {}) }); return login; };   // 시한에 끊긴 확인은 판정이 아니다 · ‘모름’ 은 error

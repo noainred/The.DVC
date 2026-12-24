@@ -25,6 +25,7 @@ import { noteCredUse } from './outcome.js';
 import { authStopText } from '../util/authGuard.js';
 // 점검 3회차 R3S-2: 일괄 문 · 열쇠는 무의존 leaf 하나(credGate.js) — 두 폴러(bm-storage · bm-usage)가 주기마다 같은 문을 쓴다. 예전 이름으로도 내보낸다(batch.js · 시험).
 import { makeCredGate, credKey } from './credGate.js';
+import { markPwUnproven, wasPwUnproven, pwUnprovenLogin } from './loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
 export { makeCredGate, credKey };
 /*
  * 점검 2회차 C1(재현 — 폴러 1회 정지 뒤 서버 명령 3번 → 틀린 비밀번호 +3): 서버 단독 비밀번호(공통 계정 · 키 아님)는 일괄 문(한 일괄 동안)만 지났다 —
@@ -82,14 +83,15 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   // 점검 1회차 R2 · T4: 로그인 뒤의 실패(채널 · 연결 끊김 · 시한)는 loggedIn 을 단다 — 비밀번호는 받아들여졌으니 계정 탐침은 ‘성공’ 으로 본다(‘모름’ 이면 같은 계정 서버를 하나씩 직렬로 돌렸다).
   //   2회차 보안 B1: 비밀번호를 보낸 뒤 판정을 받지 못한 실패는 passwordSent 를 단다(탐침 문 · 일괄 문이 남은 서버에 이어 보내지 않는다).
   const run = () => {
-    let logged = false; let pwSent = false;
+    // unproven — 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(sshaccess/loginMark.js): 읽은 것은 그대로 돌려주되 계정 탐침 · 정지 기록 · 사용 기록에 '통함' 으로 넣지 않는다
+    let logged = false; let pwSent = false; let unproven = false; const mk = (o) => (unproven ? markPwUnproven(o) : o);
     return withDeadline(deadlineMs, (sig) => withSsh({ host: String(srv.host), port: Number(srv.port) || 22, username: srv.username || 'root', password: srv.password || '',
       privateKey: srv.privateKey, passphrase: srv.passphrase, readyTimeout: READ_LOGIN_TIMEOUT_MS, singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; }, signal: signal ? AbortSignal.any([sig, signal]) : sig },
-    async ({ exec }) => { logged = true; noteLogin(srv); return { out: await exec(step.command, step.timeoutMs, { partial: true, maxBytes: step.maxBytes }) }; })
+    async ({ exec }) => { logged = true; noteLogin(srv); unproven = pwUnprovenLogin({ privateKey: srv.privateKey, sent: pwSent }); return { out: await exec(step.command, step.timeoutMs, { partial: true, maxBytes: step.maxBytes }) }; })
       // 로그인에 성공하면 명령이 시한 · 상한에 걸려도 ok(탐침 판정 — 비밀번호는 맞았다)
-      .then((x) => ({ ok: true, out: x.out }))
-      .catch((e) => ({ ok: false, error: String(e?.message || e), hostkey: isSshHostKeyError(e), notConnected: isSshHostKeyError(e), authFailed: !logged && isSshAuthError(e), timeout: sig.aborted || !!signal?.aborted, loggedIn: logged, passwordSent: pwSent && !logged })), '서버 읽기 시한 초과')
-      .catch((e) => ({ ok: false, error: String(e?.message || e), timeout: true, loggedIn: logged, passwordSent: pwSent && !logged }));
+      .then((x) => mk({ ok: true, out: x.out }))
+      .catch((e) => mk({ ok: false, error: String(e?.message || e), hostkey: isSshHostKeyError(e), notConnected: isSshHostKeyError(e), authFailed: !logged && isSshAuthError(e), timeout: sig.aborted || !!signal?.aborted, loggedIn: logged, passwordSent: pwSent && !logged })), '서버 읽기 시한 초과')
+      .catch((e) => mk({ ok: false, error: String(e?.message || e), timeout: true, loggedIn: logged, passwordSent: pwSent && !logged }));
   };
   // v3.25(3단계): Windows 단계 지정이 WinRM 이면 WinRM HTTPS + NTLM 으로(비밀번호만 — resolveOsAuth(winrm) 가 키를 쓰지 않게 이미 막았다)
   if (viaWinrm && (!step.winrm || !srv.password)) return { ok: false, code: 'no-plan', os, auth, reason: 'WinRM 으로 읽을 묶음이나 비밀번호가 없습니다.' };
@@ -121,9 +123,10 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const r = await gated();
   if (r.gated) return { ok: false, code: 'cred', credCode: r.gated, os, auth, reason: AUTH_ERROR[r.gated] || AUTH_ERROR['account-stopped'] };
   if (r.sameCredRejected) return { ok: false, code: 'same-cred-rejected', os, auth, reason: '같은 계정명 · 비밀번호로 이번 일괄에서 먼저 읽은 서버가 로그인을 거부했거나 판정을 시한 안에 받지 못해 이 서버에는 보내지 않았습니다(계정 잠금 방지).' };
-  if (ownPw && BG && !r.gated && !r.sameCredRejected) BG.bmstorNoteManualAuth?.(srv, { ok: !!r.ok || r.loggedIn === true, rejected: r.authFailed === true, feature });
+  const unproven = wasPwUnproven(r);   // 비밀번호를 받기 전에 받아 준 로그인 — 정지를 풀지 않고 · 사용 기록도 '통함' 이 아니다
+  if (ownPw && BG && !r.gated && !r.sameCredRejected && !unproven) BG.bmstorNoteManualAuth?.(srv, { ok: !!r.ok || r.loggedIn === true, rejected: r.authFailed === true, feature });
   // 키 · 공통 계정 사용 기록(로그인 거부의 처리는 문이 이미 했다 — accountTrust 하나)
-  noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, code: r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
+  noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, code: unproven ? 'pw-unasked' : r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
   const ms = Date.now() - (runAt || t0);
   const via = viaWinrm ? 'winrm' : 'ssh';
   if (!r.ok) {
@@ -145,5 +148,5 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const base = { os, via, auth, ms, exit: Number.isInteger(exit) ? exit : null, stdout: String(out.stdout || ''), stderr: String(out.stderr || '').slice(0, stderrMax) };
   if (out.timedOut) return { ok: false, code: 'exec-timeout', reason: `명령이 시한(${Math.round((step.timeoutMs || 0) / 1000)}초) 안에 끝나지 않았습니다 — 받은 칸만 씁니다.`, partial: true, ...base };
   if (out.truncated) return { ok: false, code: 'exec-truncated', reason: '출력이 상한을 넘어 잘랐습니다 — 받은 칸만 씁니다.', partial: true, ...base };
-  return { ok: true, code: 'ok', ...base };
+  return { ok: true, code: 'ok', ...base, ...(unproven ? { pwUnproven: true } : {}) };   // 읽기는 사실이다 — 비밀번호를 확인하지 않은 로그인이었다는 표지만 싣는다
 }

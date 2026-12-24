@@ -19,7 +19,7 @@
  * ⚠ 마운트 경로는 `bmstor/collect.js sanitizeMounts` 를 **반드시** 통과한 것만 명령에 넣는다
  *   (명령 주입 방어 — 그 함수가 단일 소스다).
  */
-import { markLoggedIn, markPasswordSent } from '../../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1
+import { markLoggedIn, markPasswordSent, markPwUnproven, pwUnprovenLogin } from '../../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
 import { withSsh, EXEC_MAX_OUTPUT, clipSshError } from '../../proxy/sshExec.js';
 import { sanitizeMounts, parseDfOutput } from '../../bmstor/collect.js';
 import {
@@ -348,7 +348,8 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
   const known = _osKind.get(hostKey) || '';
 
   // 점검 2회차 Q1(b) · B1: 로그인 뒤 실패는 markLoggedIn(계정 탐침이 성공으로 본다) · 비밀번호를 보낸 뒤 판정 모름은 markPasswordSent(호출부 onPasswordSent 도 알린다)
-  let logged = false; let pwSent = false;
+  let logged = false; let pwSent = false; let unproven = false;   // unproven — 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js — 읽은 것은 그대로 · 비밀번호의 판정은 아니다)
+  const mark = (o) => (unproven && o && typeof o === 'object' ? markPwUnproven(o) : o);
   try {
     const r = await withSsh({
       host, port: Number(osHost.port) || 22,
@@ -357,7 +358,8 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
       readyTimeout: READY_TIMEOUT_MS, signal, singlePasswordAttempt: true,   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
       onPasswordSent: () => { pwSent = true; try { onPasswordSent?.(); } catch { /* */ } },
     }, async ({ exec }) => {
-      logged = true; try { onLoggedIn?.(); } catch { /* */ }
+      logged = true; unproven = pwUnprovenLogin({ privateKey: osHost.privateKey, sent: pwSent });
+      if (!unproven) try { onLoggedIn?.(); } catch { /* */ }   // 일괄 문의 '로그인 순간 대기자 풀기' 는 비밀번호로 확인된 로그인만
       // 예산 시계는 **SSH 연결이 끝난 시점**부터 센다(READY 는 withSsh 가 이미 소비했다).
       // v2.613 RUNTIME2613-05: 예산은 호출자(폴러)가 장비 시한과 묶어 준 값(`budgetMs`)이 먼저다 — 기본은 이 모듈의 상수.
       const endsAt = Date.now() + Math.max(MIN_SLICE_MS, budgetMs - READY_TIMEOUT_MS);
@@ -472,11 +474,11 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
         budgetSkipped: !!budgetSkipped,
       };
     });
-    return r && r.ok === false ? markLoggedIn(r) : r;
+    return mark(r && r.ok === false ? markLoggedIn(r) : r);
   } catch (e) {
     // 재반증 R1: 끝의 호스트키 표지를 남기고 자른다(일괄 문 skip · 결측 사유 host-key 가 표지를 본다)
     const out = { ok: false, error: clipSshError(e?.message || e, 300) };
-    if (logged) return markLoggedIn(out);
+    if (logged) return mark(markLoggedIn(out));
     return pwSent ? markPasswordSent(out) : out;
   }
 }

@@ -356,7 +356,10 @@
   대가: 일부 VM 만 막는 무리를 방식 'ssh' 로 수집하면 통하는 VM 도 멈춤 동안 빈다. `ssh|` 는 방식 'ssh' 폴에도 듣는다.
 - **R15-L5** 한 번만 모드(`proxy/sshExec.js`): 부분 성공(2단계 인증)이면 쓰지 않은 다음 방식으로 한 번 · 완전 거부 뒤에는 가지 않음 · 비밀번호가 문자열이 아니면 password · k-i 를 고르지 않음 ·
   비밀번호를 받기 전에 받아 준 로그인(none · 질문 없는 k-i)은 접속은 막지 않고 표지(`onPasswordSent` 가 울리지 않음 · ready 로그) — GPU 길(폴러 · 게스트 테스트)만 통함 근거에서 뺀다.
-  다른 6곳(sshaccess · bmusage · bmstor)과 비밀번호 일괄 변경(`pwrotate/chSsh.js validate`)은 그대로 — 별건(제안 작업으로 남김). 대조표: 표준 서버 24줄 중 바뀐 줄은 '비밀번호 undefined' 5줄뿐.
+  ~~다른 6곳(sshaccess · bmusage · bmstor)과 비밀번호 일괄 변경(`pwrotate/chSsh.js validate`)은 그대로 — 별건(제안 작업으로 남김)~~ → **정정(2026-12-24 고침)**: pwrotate SSH 통로는 그 로그인을 `login: 'pw-unasked'`(세션을 쓰지 않음 · 기존 값 · 검증됨으로 쓰지 않음)로,
+  다른 호출부는 표지 `sshaccess/loginMark.js markPwUnproven`(판정 `pwUnprovenLogin`)으로 가른다 — 계정 탐침 · 일괄 문은 'skip' · 한 번 로그인 · 연결 시험은 kind `pw-unasked` · 수집 · 코어 읽기는 읽은 것은 그대로 · 정지를 풀지 않음.
+  규칙 원문 · 남긴 것(GPU 물리 탐지 · 한 번만 모드 밖 호출부 · 엣지 결과 · bmusage 폴러 가드 시험)은 `docs/design/admin-password-rotation/README.md` '규칙 기록 — pwrotate SSH — 비밀번호 확인 없는 로그인' · 시험 `pwrotateNoPw` · `sshNoPwCallers` · `accountConfirm` 끝 둘.
+  대조표: 표준 서버 24줄 중 바뀐 줄은 '비밀번호 undefined' 5줄뿐.
   2단계 인증의 둘째 요소가 OTP 면 비밀번호를 답해 OTP 거부가 1 더해진다(14회차 전 판과 같은 동작 — 남김).
 - **R14-L1**: 계정 확인에서 후보가 거부한 vCenter 에만 있으면 같은 vCenter 의 다음 후보를 한 번 더(확인 ≤ 2 안). **R14-L6**: 작업 계정 무리 VM 기록은 `acctKeyOf` 하나로(`DOM\job` · `job@dom` 같은 계정).
 - 시험 `ossecDbg16Ra` 21 · 변이 49(잡힘 44 · 생존 5 — 동치 2 · 동치에 가까움 2 · 처리량만 1).

@@ -66,6 +66,8 @@ export const REASONS = Object.freeze({
   hostkey: '호스트 키 · 장비 인증서를 신뢰할 수 없음',
   'no-password-login': '서버가 비밀번호 로그인을 받지 않음(sshd 설정) — 비밀번호를 보내지 않았습니다',
   'more-auth': '비밀번호는 맞지만 서버가 다른 인증을 더 요구함(2단계 인증) — 포탈은 비밀번호로만 들어갑니다',
+  // SSH 서버가 비밀번호를 받기 **전에** 로그인을 받아 줬다(none 수락 · 질문 없는 keyboard-interactive) — 넣은 값이 맞다는 근거가 아니다(chSsh.js). 숫자 · 백틱을 박지 않는다
+  'pw-unasked': '서버가 비밀번호를 묻지 않고 로그인을 받아 줌(빈 비밀번호 허용 · 질문 없는 PAM) — 값이 맞는지 확인할 수 없어 쓰지 않았습니다. sshd 와 PAM 설정을 확인하세요',
   lockout: '계정 잠금 표지',
   'vc-login': 'vCenter 로그인 실패',
   'edge-unknown': '법인 엣지가 가져간 뒤 결과를 보내지 않음',
@@ -96,8 +98,9 @@ export const reasonText = (code) => REASONS[code] || '';
 /**
  * 로그인 시도 결과(통로가 돌려주는 값). no-password = 서버가 비밀번호 방식을 받지 않아 보내지 않았다 · more-auth = 비밀번호는 맞다고 했는데 다른 인증을 더 요구한다(RFC 4252 의 partial success) — 둘 다 값이 틀렸다는 뜻이 아니다.
  * 'held' = 보내지 않음(게스트 계정 장부가 그 계정 키를 막음 — 시도가 아니다 · 17회차 P-1).
+ * 'pw-unasked' = 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(SSH — 보내지 않았다) — 값이 맞다는 근거도 틀렸다는 근거도 아니다. 그 세션은 쓰지 않는다(chSsh.js).
  */
-export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'no-password', 'more-auth', 'error', 'held']);
+export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'no-password', 'more-auth', 'pw-unasked', 'error', 'held']);
 
 /**
  * 통로 오류를 로그인 결과로 분류한다(순수 — 통로마다 판정 함수를 넘긴다).

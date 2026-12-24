@@ -17,7 +17,7 @@ import { withResolvedAuth, guardCredOf, sameAuthCred, authCredOf, AUTH_ERROR } f
 import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
 import { noteCredUse } from '../sshaccess/outcome.js';
 import { noteLogin } from '../sshaccess/accountTrust.js';
-import { wasLoggedIn, markLoggedIn, markPasswordSent } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
+import { wasLoggedIn, markLoggedIn, markPasswordSent, wasPwUnproven } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { isAuthFailureText } from '../util/authGuard.js';
 import { collectMany, collectServer, collectDeadlineMs } from './collect.js';
 import { withDeadline } from '../util/deadline.js';   // 4회차 R4S-3: 중앙 수집 장비 시한
@@ -374,14 +374,16 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     for (const r of [...centralResults, ...edgeResults.flat()]) {
       const srv = srvById.get(r.id);
       const dev = srv ? slotDevOf(srv, 'bm-storage') : srv;
-      if (dev && trigger === 'manual' && (r.ok || wasLoggedIn(r))) clearOther(dev, true);   // 사람이 누른 수집이 통했다 — 자격이 다른 접속 방식(WinRM)의 정지도 푼다
-      const row = noteAuth(dev, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });   // 자격은 주기 시작 때 읽은 것 — 그 사이 바뀐 자격의 기록은 두고 간다(guardCredOf)
+      const unproven = wasPwUnproven(r);   // 비밀번호를 받기 전에 받아 준 로그인 — 통함 · 거부의 근거가 아니다
+      if (dev && trigger === 'manual' && (r.ok || wasLoggedIn(r)) && !unproven) clearOther(dev, true);   // 사람이 누른 수집이 통했다 — 자격이 다른 접속 방식(WinRM)의 정지도 푼다
+      // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 그 비밀번호가 맞다는 근거가 아니다: 정지를 풀지도 걸지도 않는다(읽은 결과는 그대로 싣는다)
+      const row = unproven ? { ...r, at, agent: srv?.agent || '' } : noteAuth(dev, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });   // 자격은 주기 시작 때 읽은 것 — 그 사이 바뀐 자격의 기록은 두고 간다(guardCredOf)
       latest.set(r.id, row);
       // v3.9.0: 중앙이 키로 접속한 결과만 적는다(엣지 PUSH 결과는 엣지 키 — 엣지가 자기 기록에 적는다).
       // 자격 해석이 막아 접속하지 않은 키는 적지 않는다(반증 D3 — 접속 0회를 ‘실패한 사용’ 으로 쌓지 않게).
       // v3.24: 공통 계정 비밀번호 접속도 기록 · 로그인 거부면 계정 단위 정지(sshaccess/outcome.js 하나).
       if ((srv?.keyFingerprint || srv?.credAccountId) && !srv.authErrorCode && !r.authErrorCode && !String(srv.agent || '').trim()) {
-        noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, feature: 'bm-storage', trigger });
+        noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, ...(unproven ? { code: 'pw-unasked' } : {}), feature: 'bm-storage', trigger });
       }
       ioEntries.push({ id: r.id, result: row, name: srv?.name || srv?.host || '' });
       if (r.ok) ok++; else errors++;

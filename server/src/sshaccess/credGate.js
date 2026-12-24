@@ -18,7 +18,7 @@
  *     서버별 정지가 N대에 다 걸리기까지 폴러마다 주기당 1번씩 간다(누적 N번). 같은 AD 계정은 공통 계정(계정 단위 정지 · 한 대 확인)으로 옮기도록 안내한다.
  */
 import crypto from 'node:crypto';
-import { wasLoggedIn, wasPasswordSent } from './loginMark.js';
+import { wasLoggedIn, wasPasswordSent, wasPwUnproven } from './loginMark.js';
 
 /** 문이 보내지 않은 결과 code — 두 폴러(authErrorCode) · 코어 readServer(code)가 같은 열쇠를 쓴다. */
 export const SAME_CRED_CODES = Object.freeze(['same-cred-rejected', 'same-cred-unreached']);
@@ -51,6 +51,7 @@ const defaultRejected = (r) => r?.authFailed === true;
  *   'skip' = 접속하지 않음(호출부 `skip` — 호스트키 거부처럼 비밀번호 전에 끊긴 것 포함): 연결 실패 연속에도 판정에도 넣지 않는다.
  */
 export function credVerdict(r, rejected = defaultRejected, skip = null) {
+  if (wasPwUnproven(r)) return 'skip';   // 비밀번호를 받기 전에 서버가 받아 준 로그인 — 그 비밀번호의 판정이 아니다(loginMark.js)
   if (r?.ok || wasLoggedIn(r)) return 'ok';
   if (r?.busy === true || r?.notConnected === true || !!r?.authStopped || (typeof r?.authErrorCode === 'string' && r.authErrorCode)) return 'skip';
   if (rejected?.(r)) return 'rejected';
