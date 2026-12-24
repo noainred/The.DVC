@@ -14,6 +14,7 @@ import { Agent, request } from 'undici';
 import * as NTLM from './ntlm.js';
 import * as WS from './wsman.js';
 import { deviceTlsConnect, unwrapTlsPeer } from '../security/tlsTrust.js';
+import { sendGate } from '../util/sendGuard.js';
 import { withSsrfLookup } from '../util/ssrfLookup.js';   // DNS 리바인딩 차단(다른 장비 클라이언트와 같은 연결 옵션)
 
 export const WINRM_PORT = 5986;
@@ -89,7 +90,7 @@ const negotiateOf = (headers) => {
 /** WinRM(WS-Man) 응답 봉투 표지 — SOAP 1.2 이름공간 또는 WSManFault(앞 4KB 만 본다 — 선형). */
 const SOAP12_RE = /http:\/\/www\.w3\.org\/2003\/05\/soap-envelope|WSManFault/;
 
-export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null, onPasswordSent = null } = {}) {
+export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null, onPasswordSent = null, maySend = null } = {}) {
   if (!host || !username || typeof password !== 'string' || !password) throw new WinrmError('no-secret', 'WinRM 접속에는 계정과 비밀번호가 필요합니다(키 로그인은 SSH 방식에서만 됩니다).');
   if (!HOST_RE.test(String(host)) || String(host).length > 253) throw new WinrmError('bad-host', 'WinRM 접속처 글자가 올바르지 않습니다.');
   // v3.93 표준 입력(선택): 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길 — 문자열 · Buffer 만, 64KB 까지. 주지 않으면 예전과 같은 요청을 보낸다.
@@ -164,6 +165,7 @@ export async function winrmRun({ host, port = WINRM_PORT, username, domain = '',
     try { ({ message } = NTLM.authenticateMessage({ user: username, domain, password, negotiate: neg, challenge: ch, certDer: st.certDer })); }
     catch (e) { throw new WinrmError('cbt', String(e?.message || e).slice(0, 200)); }   // 채널 바인딩을 정할 수 없으면 AUTHENTICATE 를 보내지 않는다(F2)
     // ③ AUTHENTICATE 와 함께 셸 만들기(같은 연결) — 이 요청부터 비밀번호(NTLMv2 응답)가 나간다(2회차 B1: 판정 전 시한이면 passwordSent)
+    sendGate(maySend)?.ask();   // 아직 보내도 되는가(util/sendGuard.js) — 아니면 보내지 않고 던진다
     authSent = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ }
     const created = await call(WS.ACTION.create, WS.createShellBody(), { options: WS.CREATE_OPTIONS }, `Negotiate ${message.toString('base64')}`);
     // 점검 1회차 R2: AUTHENTICATE 를 실은 요청이 401 이 아니면 비밀번호는 받아들여졌다 — 그 뒤의 실패(시한 · 상한 · Fault · 세션 잃음)는 afterLogin 을 단다.

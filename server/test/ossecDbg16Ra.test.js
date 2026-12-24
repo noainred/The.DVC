@@ -722,6 +722,8 @@ test('소스 — 결정 2 의 확인은 사본 없이 guestops.validateGuestCred
   assert.match(sx, /typeof password === 'string'/);
 
   // 상한 표의 '확인 ≤ 2' — 같은 vCenter 의 다음 후보도 CONFIRM_TRIES 안
+  //   병합(main v3.131.3 표기 고리): 고리가 while 로 바뀌었다 — 한 번 더(sameVcAgain)는 표기 고리의 '한 번 더'(open)가 걸리지 않을 때만 · 확인 자리가 남았을 때만(n < CONFIRM_TRIES)
   const ag = stripComments(fs.readFileSync(path.join(SRC, 'ossec/acctGate.js'), 'utf8'));
-  assert.match(ag, /if \(n >= CONFIRM_TRIES\) break;\s*if \(rejVcs\.has\(x\.vcId\) && !sameVcAgain\.has\(x\.vcId\)\) continue;/);
+  assert.match(ag, /while \(rest\.length && n < CONFIRM_TRIES \+ \(open && rej < CONFIRM_TRIES \? 1 : 0\)\) \{\s*const x = rest\.shift\(\);\s*if \(verdict !== 'rejected' && rejVcs\.has\(x\.vcId\) && !sameVcAgain\.has\(x\.vcId\)\) continue;/);
+  assert.match(ag, /if \(!opens && verdict !== 'rejected' && dirty\.has\(x\.vcId\) && rejVcs\.size < 2 && n < CONFIRM_TRIES\) \{/);
 });

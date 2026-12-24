@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { stripComments } from './_stripComments.js';
 
 process.env.IDRAC_POLL_CONCURRENCY = '1';   // ENG-1: 한 대씩 돌게 — 차례를 기다리는 장비를 만든다(모듈을 읽기 전에)
-const { A, APPLY, BM, GW, H, JOB, K, PLAN, POLL, REG, SR, V, all, apply, approve, can, csv, fakeIdrac, group, hold, holds, mk, own, plan, raw, reset, rowOf, run, sleep, vm, world } = await import('./_keyvaultImportKit.js');
+const { A, APPLY, BM, GW, H, JOB, K, PLAN, POLL, REG, SR, V, all, apply, approve, can, csv, fakeIdrac, group, hold, holds, latch, mk, own, plan, raw, reset, rowOf, run, sleep, until, vm, world } = await import('./_keyvaultImportKit.js');
 const U = 'svc@corp.example'; const VM = (o) => ({ kind: 'vm-linux', ...o }); const EDGE = { agent: 'edge-pl' };
 const sum = (j) => j.ok + j.rejected + j.failed + j.held + j.skipped + j.unverified + j.edge; const whole = (j) => { assert.equal(j.done, j.total, JSON.stringify(j)); assert.equal(sum(j), j.total, JSON.stringify(j)); };
 
@@ -15,8 +15,8 @@ const sum = (j) => j.ok + j.rejected + j.failed + j.held + j.skipped + j.unverif
 
 test('ENG-1 주기 시작 때 읽은 옛 값이, 그 사이 거부돼 멈춘 새 값의 정지를 지우지 않는다 — 다음 주기에 틀린 값이 다시 나가지 않는다', async () => {
   reset(); const a = await fakeIdrac(() => 'Old#1'); const b = await fakeIdrac(() => 'Old#1'); for (const [i, h] of [[0, a], [1, b]]) REG.addServer({ id: `i${i}`, name: `b${i}`, host: h.host, username: 'root', password: 'Old#1', type: 'idrac', enabled: true, datacenterId: 'dca' });
-  a.slow = 1500; const wrong = () => b.pws.filter((x) => x === 'Wrong#1').length; const p = POLL.pollNow(); for (let i = 0; i < 100 && !a.pws.length; i += 1) await sleep(10); a.slow = 0; assert.equal(b.pws.length, 0, '앞 장비를 읽는 중이라 아직 차례가 아니다');
-  assert.equal((await apply(csv(own('b1', 'root', 'Wrong#1', { kind: 'idrac' })))).saved, 1); const j = await run(); assert.deepEqual([j.rejected, (await rowOf('b1')).state, wrong()], [1, 'rejected', 1], JSON.stringify(j)); await p; assert.equal((await rowOf('b1')).state, 'rejected', '옛 값을 든 주기가 새 값의 정지를 지웠다');
+  const l = latch(); a.slow = l.shut; const wrong = () => b.pws.filter((x) => x === 'Wrong#1').length; const p = POLL.pollNow(); await until(() => a.pws.length, '주기가 앞 장비에 로그인'); a.slow = 0; assert.equal(b.pws.length, 0, '앞 장비를 읽는 중이라 아직 차례가 아니다');
+  assert.equal((await apply(csv(own('b1', 'root', 'Wrong#1', { kind: 'idrac' })))).saved, 1); const j = await run(); assert.deepEqual([j.rejected, (await rowOf('b1')).state, wrong()], [1, 'rejected', 1], JSON.stringify(j)); l.open(); await p; assert.equal((await rowOf('b1')).state, 'rejected', '옛 값을 든 주기가 새 값의 정지를 지웠다');
   await POLL.pollNow(); assert.equal(wrong(), 1, '거부된 값이 다음 주기에 다시 나갔다');
 });
 

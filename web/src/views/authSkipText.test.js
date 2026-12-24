@@ -51,6 +51,12 @@ describe('guestAuthLines (F2)', () => {
     expect(lines.join(' ')).toContain('건너뛴 VM 10대');
   });
 
+  it('같은 계정을 다른 이름으로 쓴 거부로 쉬는 작업 — 제 계정을 고치라고 하지 않고 언제 다시 보는지 말한다(분은 서버 값 · 없으면 지어내지 않는다)', () => {
+    const [t, ...rest] = guestAuthLines({ jobStopped: { attempts: 1, other: true, coolMin: 30 } }, { manual: '지금' });
+    expect(rest).toEqual([]); expect(t).toContain('다른 이름으로 쓴 작업이 거부'); expect(t).toContain('30분'); expect(t).not.toMatch(/비밀번호를 고치면|막지 않습니다|`/);
+    expect(guestAuthLines({ jobStopped: { attempts: 1, other: true } })[0]).not.toMatch(/\d+분/);
+    expect(guestAuthLines({ jobStopped: { attempts: 1 } })[0]).toContain('비밀번호를 고치면');
+  });
   it('게스트 스캔 모양(vcStopped 객체 · jobStopped · breaker 객체) — 임계는 서버 값을 쓴다', () => {
     const lines = guestAuthLines({ vcStopped: { vcenterId: 'vc9' }, jobStopped: { attempts: 1 }, breaker: { threshold: 4, tripped: ['x'], skipped: 6 } }, { manual: '지금' });
     expect(lines[0]).toContain('vc9');

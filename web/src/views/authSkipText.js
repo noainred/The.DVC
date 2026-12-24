@@ -64,7 +64,10 @@ export function guestAuthLines(a, { manual = '', now = Date.now() } = {}) {
   if (vcs.length) {
     out.push(`**vCenter 인증 실패로 로그인하지 않았습니다**${names(vcs.map((x) => x.vcenterId).filter(Boolean))} — 같은 vCenter 계정을 쓰므로 주 수집이 멈추면 이 조사도 멈춥니다. 설정 › vCenter 에서 고치면 다시 시작합니다.`);
   }
-  if (a.jobStopped) {
+  if (a.jobStopped?.other) {   // 이 작업의 이름은 거부된 적이 없다 — 같은 계정을 다른 이름(도메인 표기)으로 쓴 작업의 거부로 함께 쉰다
+    const minN = n0(a.jobStopped.coolMin);
+    out.push(`**같은 계정을 다른 이름으로 쓴 작업이 거부되어 이 작업도 쉽니다** — 이 작업의 계정 이름이 거부된 것은 아닙니다. ${minN ? `멈춘 지 ${minN}분이 지나면` : '식힘이 끝나면'} 주기 실행이 한 번 다시 확인합니다.`);
+  } else if (a.jobStopped) {
     const st = a.jobStopped;
     out.push(`**작업 계정이 인증 실패로 주기 실행을 멈췄습니다**${n0(st.attempts) ? `(실패 ${n0(st.attempts)}회)` : ''} — 게스트 계정·비밀번호를 고치면 자동으로 다시 시작합니다.${manual ? ` '${manual}'${topicOf(manual)} 막지 않습니다.` : ''}`);
   }

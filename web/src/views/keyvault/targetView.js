@@ -70,7 +70,7 @@ const RESULT = Object.freeze({
   // VM 게스트(adapters/vm.js) · 관리 보드 · 네트워크 장비가 주는 것
   auth: ['bad', '로그인 거부'], blocked: ['bad', '계정 정지'], busy: ['muted', '이미 확인 중'], vcenter: ['bad', 'vCenter 에 붙지 못함'], 'vc-session': ['bad', 'vCenter 에 붙지 못함'], tools: ['warn', 'VMware Tools 응답 없음'], 'guest-perm': ['warn', '게스트 작업 권한 없음'],
   timeout: ['warn', '응답 없음'], unsupported: ['muted', '지원하지 않음'], 'read-failed': ['warn', '로그인은 됨 — 읽지 못함'],
-  'account-login-unknown': ['warn', '결과 모름'], unknown: ['warn', '결과 모름'], held: ['muted', '보내지 않음'], skipped: ['muted', '시험하지 않음'],
+  'account-login-unknown': ['warn', '결과 모름'], unknown: ['warn', '결과 모름'], held: ['muted', '보내지 않음'], slipped: ['muted', '보내지 않음'], skipped: ['muted', '시험하지 않음'],
   'pw-unasked': ['warn', '비밀번호 확인 안 됨'],   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 받아 줬다(까닭은 서버의 reason) — 접속 실패도 성공도 아니다
 });
 /** 접속 시험 한 번의 결과 → 칩과 까닭(E18 — 원인별로). 모르는 코드는 서버의 까닭을 그대로 보인다. */
@@ -89,7 +89,7 @@ export function toResult(r, err = null) {
 export const stopsAccount = (r) => r?.refusedHere !== true && ['auth-rejected', 'auth', 'account-stopped', 'blocked', 'account-login-unknown', 'same-cred-rejected', 'unknown'].includes(r?.kind);
 
 /** 로그인을 보내지 않은 결과 — 서버가 보내기 전에 멈춘 것이다. ‘실패’ 로 세면 틀린 비밀번호가 그만큼 나간 것처럼 읽힌다. */
-const NOT_SENT = new Set(['held', 'account-stopped', 'blocked', 'corp-stopped', 'account-corp-stopped', 'kind-unapproved', 'no-account', 'not-configured', 'own-feature', 'no-secret', 'split-missing', 'winrm-needs-password', 'edge-delegated', 'cannot-verify', 'gone', 'not-found', 'auth-unresolved', 'busy']);
+const NOT_SENT = new Set(['held', 'slipped', 'account-stopped', 'blocked', 'corp-stopped', 'account-corp-stopped', 'kind-unapproved', 'no-account', 'not-configured', 'own-feature', 'no-secret', 'split-missing', 'winrm-needs-password', 'edge-delegated', 'cannot-verify', 'gone', 'not-found', 'auth-unresolved', 'busy']);
 /** 나머지를 보내지 않는 까닭 — 앞의 결과가 무엇이었는지에 따라. 이미 정지된 계정은 앞 대상도 거부한 적이 없다. */
 const heldWhy = ({ name, kind }) => (kind === 'account-stopped' || kind === 'blocked' ? '이 계정은 이미 정지돼 있어 보내지 않았습니다(계정 잠금 방지).'
   : kind === 'unknown' || kind === 'account-login-unknown' ? `같은 계정을 ${name} 에 보낸 결과를 몰라 보내지 않았습니다(계정 잠금 방지).` : `같은 계정이 ${name} 에서 거부되어 보내지 않았습니다(계정 잠금 방지).`);

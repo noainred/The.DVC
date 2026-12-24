@@ -32,6 +32,7 @@ import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교�
 import { tagKey } from '../bmusage/commonTag.js'; // 화이트박스 공통 태그(‘To Be Filled By O.E.M.’)는 같은 장비라는 근거가 아니다
 import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 '/' 제거는 선형으로(정규식 /\/+$/ 는 O(n²))
 import { fileUndoPoint } from '../util/fileUndo.js';
+import { heldMark } from '../util/sendGuard.js';
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
@@ -712,7 +713,7 @@ const CARRY_MOVED_REASON = '접속 주소나 계정이 저장값과 달라 저�
 /** 저장(normalize)과 같은 host 꼴 — 스킴 없으면 https · 끝 / 제거(비교용). 길이를 먼저 자른다(외부 입력 정규식). */
 const testHostKey = (h) => { let t = String(h ?? '').trim().slice(0, 2048); if (!/^https?:\/\//.test(t)) t = `https://${t}`; while (t.endsWith('/')) t = t.slice(0, -1); return t; };
 /** Test connectivity + read current power for a server (uses stored pw if blank). */
-export async function testServer(body) {
+export async function testServer(body, { maySend = null } = {}) {
   let entry = body;
   if (!entry.password && entry.id) {
     const saved = loadRegistry().find((s) => s.id === entry.id);
@@ -736,19 +737,19 @@ export async function testServer(body) {
   const started = Date.now();
   try {
     if (entry.type === 'ome') {
-      const r = await testOme(normalized, { once: body?.once === true });
+      const r = await testOme(normalized, { once: body?.once === true, maySend });
       return { ok: true, ms: r.ms, devices: r.devices, auth: r.auth, watts: r.sampleWatts, type: 'ome' };
     }
     // 고RTT 블립으로 '연결 실패' 오판되지 않도록 전력 확인은 1회 재시도.
     // once(키볼트 ‘먼저 확인’ · 접속 시험): 비밀번호를 한 번만 보낸다 — 방식마다 한 번씩 보내는 보통 길은 틀린 비밀번호 하나로 장비의 실패를 두세 번 쌓는다(재현). 시한 초과에도 다시 보내지 않는다.
-    if (body?.once === true) await loginSingle(normalized);
+    if (body?.once === true) await loginSingle(normalized, { maySend });
     const r = body?.once === true ? await fetchPower(normalized) : await retryTransient(() => fetchPower(normalized));
     let info = null;
     try { info = await fetchInventory(normalized); } catch { /* power test still succeeds */ }
     return { ok: true, ms: Date.now() - started, watts: r.watts, model: r.model, serviceTag: r.serviceTag, powerState: r.powerState, info };
   } catch (err) {
     const d = describeError(err);
-    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started };
+    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started, ...heldMark(err) };
   }
 }
 

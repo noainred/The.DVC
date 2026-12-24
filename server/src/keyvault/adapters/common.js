@@ -39,6 +39,10 @@ export const NO_CORP = '';
 export const OTHERS_WAIT = '이 계정을 쓸 대상이 모두 전용 계정을 기다리는 중이라 확인할 대상이 없습니다 — 그 대기를 끝내거나 지운 뒤 다시 시험하세요. 그때까지 이 계정은 쓰이지 않습니다.';
 /** 접속 시험이 로그인하는 사이 그 대기가 없어졌다 — 저장 함수에 넘기는 still() 의 답. */
 export const HOLD_GONE = Object.freeze({ ok: false, code: 'moved', status: 409, reason: '확인하는 사이 이 대기를 지웠거나 새로 가져왔습니다 — 저장하지 않았습니다.' });
+/** 연결하는 사이 그 대기가 없어져 비밀을 보내지 않고 끊었다 — 저장 함수에 넘기는 maySend() 가 아니라고 답했을 때(util/sendGuard.js). 보내지 않았으니 시도로 세지 않는다. */
+export const HELD_BACK = Object.freeze({ ...HOLD_GONE, withheld: true });
+/** 연결하는 사이 바뀐 것이 대기가 아니라 **붙어 보는 대상**이다 — 대기는 그대로라 다음 대상으로 가거나 다시 시험한다. */
+export const SLIPPED = Object.freeze({ ok: false, code: 'slipped', status: 409, withheld: true, reason: '붙어 보는 사이 그 대상의 주소 · 계정 · 허용 기능이 바뀌었거나 대상을 읽지 못하게 돼 비밀번호를 보내지 않았습니다 — 다시 시험하세요.' });
 
 const zero = () => ({ total: 0, covered: 0, none: 0, pending: 0, unknown: 0, edge: 0, stopped: 0, unverified: 0 });
 /**

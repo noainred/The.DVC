@@ -19,7 +19,7 @@ import { listDatacenters, datacentersLoadError, datacenterOfVcenter, datacenterO
 import { parsePrivateKey } from '../bmusage/onboard/keyParse.js';
 import { isDefaultCred } from './defaultCreds.js';
 import { bmKindOf } from './kinds.js';
-import { OTHERS_WAIT } from './adapters/common.js';
+import { OTHERS_WAIT, HELD_BACK } from './adapters/common.js';
 
 const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 const lc = (v) => t(v).toLowerCase();
@@ -203,10 +203,10 @@ export function verifyList({ using, pending, skip = null }) {
 export function waitingOf(xs, next) { const on = new Set(SVC.leaving(xs, next).map((s) => s.id)); return [...xs.filter(({ s }) => !on.has(s.id)), ...xs.filter(({ s }) => on.has(s.id))].map(({ s }) => ({ id: s.id, name: label(s), ...(on.has(s.id) ? { splitOther: true } : {}) })); }
 /**
  * 구분 전체 계정 저장. 승인된 서버에 곧바로 걸리면(새로 만들기 · 자격이 바뀜) 그중 한 대(verifyServerId)로 먼저 로그인한다 — 실패하면 저장하지 않는다.
- * 가져오기의 ‘한 대 먼저’ 만 넘기는 둘 — tryPending: 바로 쓰게 될 서버가 없으면 **승인을 기다리는 서버**를 후보로 되묻는다(붙어 보기 전에 저장하지 않게) · still: 로그인하고 돌아와 저장하기 바로 앞에서 ‘아직 저장해도 되는가’.
- * @param {{input:{corp:string, kind:string, id?:string, updatedAt?:number, auth:string, username:string, domain?:string, password?:string, keyRef?:string, newKey?:object, features?:string[], expires?:string|null, note?:string, ackPassword?:boolean}, verifyServerId?:string, by?:string, dryRun?:boolean, tryPending?:boolean, still?:() => (object|null)}} o
+ * 가져오기의 ‘한 대 먼저’ 만 넘기는 셋 — tryPending: 바로 쓰게 될 서버가 없으면 **승인을 기다리는 서버**를 후보로 되묻는다(붙어 보기 전에 저장하지 않게) · still: 로그인하고 돌아와 저장하기 바로 앞에서 ‘아직 저장해도 되는가’ · maySend: 비밀을 보내기 바로 앞에서 ‘아직 보내도 되는가’(연결하는 사이 그 대기를 새로 가져왔으면 옛 값을 보내지 않는다 — util/sendGuard.js).
+ * @param {{input:{corp:string, kind:string, id?:string, updatedAt?:number, auth:string, username:string, domain?:string, password?:string, keyRef?:string, newKey?:object, features?:string[], expires?:string|null, note?:string, ackPassword?:boolean}, verifyServerId?:string, by?:string, dryRun?:boolean, tryPending?:boolean, still?:() => (object|null), maySend?:(() => boolean)|null}} o
  */
-export async function saveKindAccount({ input = {}, verifyServerId = '', by = '', dryRun = false, tryPending = false, still = () => null, skip = null, now = Date.now() } = {}) {
+export async function saveKindAccount({ input = {}, verifyServerId = '', by = '', dryRun = false, tryPending = false, still = () => null, maySend = null, skip = null, now = Date.now() } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
   const wi = A.kvWriteIssue({ secret: true, now }); if (wi) return wi;
   const j = judgeAcct(input, now); if (!j.ok) return j;
@@ -227,7 +227,7 @@ export async function saveKindAccount({ input = {}, verifyServerId = '', by = ''
   if (dryRun) return { ok: true, dry: true, effect: countOf(e, probing), changed };
   let verified = null; let login = null;
   if (target) {
-    const r = await SVC.loginOnce(target.s, { candidate: candidateOf(row, fresh), via: row.via, port: row.port }); login = r;
+    const r = await SVC.loginOnce(target.s, { candidate: candidateOf(row, fresh), via: row.via, port: row.port, maySend }); login = r; if (r.withheld) return { ...HELD_BACK };
     if (!r.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: failedLogin(label(target.s), r) });
     verified = { server: label(target.s), ok: true };
     // 확인하는 사이 다른 사람이 고쳤으면 덮지 않는다(로그인은 길면 30초다)
@@ -332,7 +332,7 @@ const serverOf = (id, expectAddr) => {
  * features — 배열이면 그 기능에만 쓰고 나머지는 물려받은 계정(한 대상에 계정 둘 — 시안 ②), null/생략이면 모든 기능.
  * 엣지가 수집하는 서버: 스토리지 수집 잡에 이 비밀번호가 실려 간다(D7 — 지금 방식) → 비밀번호 방식만 · 이 포탈은 확인하지 못한다. 막아 두면 그 서버의 비밀번호를 넣을 화면이 어디에도 없었다(재현).
  */
-export async function saveServerOwn({ serverId, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
+export async function saveServerOwn({ serverId, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null, maySend = null } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
   const g = serverOf(serverId, expectAddr); if (!g.ok) return g; const { s } = g;
   const j = judgeOwn(s, input); if (!j.ok) return j; const { username, features, fresh, keyRef, given, newIdent } = j;
@@ -341,8 +341,8 @@ export async function saveServerOwn({ serverId, expectAddr = null, input = {}, v
   if (dryRun) return { ok: true, dry: true };
   let verified = null; const seen = ownSig(s);
   if (verify !== false && newIdent) {
-    const r = await SVC.loginOnce(s, { candidate: fresh ? { username, privateKey: fresh.privateKey, passphrase: fresh.passphrase } : keyRef ? { username, keyRef } : { username, password: given ? input.password : s.password } });
-    if (!r.ok) return no('verify-failed', `${label(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: failedLogin(label(s), r) });
+    const r = await SVC.loginOnce(s, { candidate: fresh ? { username, privateKey: fresh.privateKey, passphrase: fresh.passphrase } : keyRef ? { username, keyRef } : { username, password: given ? input.password : s.password }, maySend });
+    if (r.withheld) return { ...HELD_BACK }; if (!r.ok) return no('verify-failed', `${label(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: failedLogin(label(s), r) });
     verified = { server: label(s), ok: true };
     const cur = listBmServersRaw().find((x) => x.id === s.id); if (!cur || ownSig(cur) !== seen) return no('moved', '확인하는 사이 이 서버의 계정이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
     if (probe) return { ok: true, probed: true, verified, seen: () => SVC.noteOwnVerified(s.id, { by }) };
@@ -520,10 +520,10 @@ export function arrangeKinds({ order = null, prefs = null } = {}, { by = '', dry
 }
 
 /** 접속 시험(저장된 자격으로 한 번 · 결과만). which — 'own'(대상 전용) · 'shared'(물려받은 계정). 없으면 지금 쓰이는 쪽. */
-export async function testTarget({ serverId, which = '', by = '' } = {}) {
+export async function testTarget({ serverId, which = '', by = '', maySend = null } = {}) {
   const si = SVC.storesIssue('시험하지 않았습니다'); if (si) return si;
   const s = listBmServersRaw().find((x) => x.id === t(serverId, 64)); if (!s) return no('not-found', '서버를 찾을 수 없습니다.', 404);
-  const own = t(s.credRef) ? KS.accountById(t(s.credRef)) : null; if (which !== 'shared') return { ...(await SVC.testSavedServer({ serverId: s.id, by })), who: own ? KS.loginNameOf(own) : t(s.username) || 'root' };   // who — 실제로 보낸 이름. 화면의 줄은 그 사이 바뀐 계정의 옛 이름일 수 있다
+  const own = t(s.credRef) ? KS.accountById(t(s.credRef)) : null; if (which !== 'shared') return { ...(await SVC.testSavedServer({ serverId: s.id, by, maySend })), who: own ? KS.loginNameOf(own) : t(s.username) || 'root' };   // who — 실제로 보낸 이름. 화면의 줄은 그 사이 바뀐 계정의 옛 이름일 수 있다
   if (t(s.agent)) return no('edge-delegated', '엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 시험합니다.');
   const ef = REFS.effectiveAccountOf(s, { shared: true });
   if (!REFS.isInherited(ef.source)) { const code = ef.issue || (ef.unreadable ? 'account-state-unreadable' : ef.pending ? 'kind-unapproved' : 'no-account'); return { ok: false, kind: code, reason: REFS.AUTH_ERROR[code] }; }
