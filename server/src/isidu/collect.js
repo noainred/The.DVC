@@ -10,7 +10,7 @@
  *    (그 폴더 크기는 실제보다 작을 수 있다). 해석된 것이 하나도 없으면 실패다(빈 결과를 '사용자 0명' 으로 만들지 않는다).
  */
 import { withSsh, withDeadline, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
-import { isAuthFailureText, authStopText, releaseMovedStops } from '../util/authGuard.js';
+import { isAuthFailureText, authStopText, isMovedStop, releaseMovedStops } from '../util/authGuard.js';
 import { authGuard } from './authGuard.js';
 import { parseDuOutput, duCommand, totalsOf } from './parse.js';
 import { privateKeyForConnect, keyInfo, ensureKey } from './sshKey.js';
@@ -39,7 +39,7 @@ onStorageDeviceMoved((moved) => {
 });
 
 /** 실패 종류 — 웹 `isiduText.js FAIL_TEXT` 와 1:1(테스트가 대조). */
-export const FAIL_KINDS = Object.freeze(['no-key', 'device-missing', 'device-not-isilon', 'auth', 'hostkey', 'timeout', 'unreachable', 'exec', 'parse', 'output-cap', 'db']);
+export const FAIL_KINDS = Object.freeze(['no-key', 'device-missing', 'device-not-isilon', 'auth', 'hostkey', 'timeout', 'unreachable', 'exec', 'parse', 'output-cap', 'db', 'moved']);
 
 /** 이 노드에서 대상의 접속 정보를 만든다. 실패면 { error, kind }. */
 export async function credsFor(t) {
@@ -139,6 +139,7 @@ export async function collectTarget(t, { trigger = 'schedule', manual = false, a
     if (c.error) return fail(c.kind, c.error);
     if (!manual) {
       const stop = authGuard.authStopFor(c.credId);
+      if (isMovedStop(stop)) return fail('moved', stop.reason);   // 실행이 쥔 사본이 고치기 전 접속처다 — 인증 정지가 아니다(메일이 '멈춤' 이라 하지 않게)
       if (stop) return fail('auth', authStopText(stop, `인증 거부로 주기 수집을 멈췄습니다(${new Date(stop.since).toISOString()} 이후 ${stop.attempts}회) — 키·계정이 바뀌면 자동으로 다시 시도합니다. '지금 수집' 은 막지 않습니다`), { authStopped: true });
     }
     const plan = sessionPlanOf(t);
@@ -159,7 +160,8 @@ export async function collectTarget(t, { trigger = 'schedule', manual = false, a
     } catch (e) {
       if (Number(e?.startedAt) > 0) runStart = Number(e.startedAt);   // 42회차 R1
       const kind = classify(e);
-      if (kind === 'auth') authGuard.markAuthStopped(c.credId.id, c.credId, e.message);
+      const rec = kind === 'auth' ? authGuard.markAuthStopped(c.credId.id, c.credId, e.message) : null;
+      if (isMovedStop(rec)) return fail('moved', rec.reason, detach ? { runMode: 'detached' } : {});   // 로그인하는 사이 접속처를 고쳤다 — 새 접속처는 멈추지 않았다
       // 포탈 쪽 시한(세션 시한)에 걸리면 장비의 du 를 멈춘다 — 재시작으로 끝날 때는 여기 오지 않는다(그때는 이어 받는다).
       const jid = e?.jobId || jobRef;
       let killed = null;

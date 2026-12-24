@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 import { stripComments } from './_stripComments.js';
 
-process.env.DATA_SOURCE = 'live';
+process.env.DATA_SOURCE = 'live'; process.env.SANSW_CONCURRENCY = '1';   // 스위치는 한 대씩 — 뒤의 것이 차례를 기다리게
 const DIR = process.env.CONFIG_DIR; const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const PW = 'Right#12345'; const base = { username: 'admin', password: PW };
 const P1 = 'Example#00662'; const P2 = 'Example#02000';   // 짧은 지문이 겹치는 짝(지어낸 값 — authStopMoved.test.js 의 전제가 확인한다)
@@ -66,6 +66,38 @@ test('② 스토리지 — 도는 사이 고친 접속처: 기다리던 장비�
   // 진행 중 수집의 열쇠 — 겹치는 비밀번호로 고친 뒤 '지금 수집' 이 낡은 수집을 새 결과로 읽지 않게
   assert.notEqual(P.collectKeyOf({ ...cur(a), password: P1 }), P.collectKeyOf({ ...cur(a), password: P2 })); assert.equal(P.collectKeyOf(cur(a)), P.collectKeyOf({ ...cur(a) }));
   for (const id of [a, x, y, z]) R.deleteDevice(id);
+  // 기다리는 사이 지운 장비 — 로그인하지 않고, 인증 정지로도 실패로도 세지 않는다
+  const four = [71, 72, 73, 74].map((n) => save({ name: `n${n}`, host: `192.0.2.${n}` })); let gone = false; let last;
+  const q = await placesOf(async () => { last = await P.pollStorageOnce(); }, () => { if (!gone) { gone = true; R.deleteDevice(four[3]); } }); assert.ok(!q.at.includes('192.0.2.74:22'), JSON.stringify(q.at)); assert.deepEqual([last.authStopped || 0, last.movedSkipped], [0, 1], JSON.stringify(last)); for (const id of four) R.deleteDevice(id);
+});
+
+test('②-2 SAN 스위치 — 기다리는 사이 지운 스위치는 로그인하지 않고, 인증 정지로도 실패로도 세지 않는다 · 실패한 연결 시험은 정지를 풀지 않는다', async () => {
+  const R = await import('../src/sanswitch/registry.js'); const P = await import('../src/sanswitch/poller.js'); const { sanAuthGuard: G } = await import('../src/sanswitch/authGuard.js');
+  const [a, b] = [75, 76].map((n) => { const r = must(R.saveDevice({ name: `s${n}`, type: 'brocade', host: `192.0.2.${n}`, sshPort: 22, ...base })); return r.id || r.device?.id || R.listDevices().at(-1).id; }); let gone = false; let last;
+  const r = await placesOf(async () => { last = await P.pollSanSwitchOnce(); }, () => { if (!gone) { gone = true; R.deleteDevice(b); } }); assert.deepEqual(r.at, ['192.0.2.75:22']); const st = last?.at ? last : P.sanSwitchPollerStatus?.() || last; assert.deepEqual([st.authStopped, st.movedSkipped], [0, 1], JSON.stringify(st));
+  assert.equal(G.peekAuthStop(R.getDeviceWithSecret(a))?.attempts, 1); let t; await placesOf(async () => { t = await P.testDeviceConnection(R.getDeviceWithSecret(a)); }); assert.equal(t.ok, false); assert.equal(t.authStopCleared, undefined); assert.ok(G.peekAuthStop(R.getDeviceWithSecret(a)), '거부된 시험'); R.deleteDevice(a);
+});
+
+test('②-3 CVP — 기다리는 사이 지운 서버는 붙지 않고, 인증 정지로도 실패로도 세지 않는다', async () => {
+  const R = await import('../src/cvp/registry.js'); const P = await import('../src/cvp/poller.js'); const { saveSettings } = await import('../src/cvp/settings.js'); must(saveSettings({ enabled: true, concurrency: 1 }));
+  for (const n of [77, 78]) must(R.saveServer({ name: `c${n}`, authMode: 'password', host: `192.0.2.${n}`, ...base })); const [a, b] = R.listServers().map((s) => s.id); let gone = false; let last;
+  const r = await placesOf(async () => { last = await P.pollCvpOnce(); }, () => { if (!gone) { gone = true; R.deleteServer(b); } });
+  assert.deepEqual(r.at, ['192.0.2.77:443']); assert.deepEqual([last.total, last.failed, last.authStopped, last.movedSkipped], [2, 1, 0, 1], JSON.stringify(last)); assert.equal(P.cvpPollerStatus().movedSkipped, 1); R.deleteServer(a);
+  await P.pollCvpOnce(); assert.equal(P.cvpPollerStatus().movedSkipped, undefined, '다음 주기에는 남지 않는다');
+});
+
+test('②-4 아이실론 디렉터리 — 조사하는 사이 접속처를 고쳤으면 인증 정지로 적지 않는다(메일이 멈췄다고 하지 않게) · 진짜 거부는 그대로 멈춘다', async () => {
+  const C = await import('../src/isidu/collect.js'); const R = await import('../src/storage/registry.js'); C.authGuard._resetForTest(); const save = (host, id) => { const r = must(R.saveDevice({ ...(id ? { id } : {}), name: 'iso', type: 'isilon', host, ...base })); return id || r.id || r.device?.id || R.listDevices().at(-1).id; };
+  const dev = save('192.0.2.81'); const S = await import('../src/isidu/settings.js'); const { ssrfBlockReason } = await import('../src/util/ssrfBlock.js');
+  const put = (port = 22) => must(S.saveSettings({ targets: [{ id: 't-run', auth: 'device', deviceId: dev, port, path: '/ifs/a' }] }, { devices: R.listDevices(), agents: [], dcs: [], pickAgent: () => ({ value: '' }), pickDatacenter: () => ({ value: '' }), ssrfBlockReason })); put();
+  const t = (o = {}) => ({ ...S.resolveTarget(S.loadSettings().targets.find((x) => x.id === 't-run'), { devices: R.listDevices() }), ...o }); const collect = async (x, hook, o = {}) => { let out; const r = await placesOf(async () => { out = await C.collectTarget(x, o); }, hook); return { ...r, out }; };
+  for (const detach of [true, false]) {
+    save('192.0.2.81', dev); C.authGuard._resetForTest(); const late = await collect(t({ detach }), () => save('192.0.2.82', dev)); assert.deepEqual(late.at, ['192.0.2.81:22']); assert.deepEqual([late.out.ok, late.out.kind, late.out.authStopped], [false, 'moved', undefined], JSON.stringify(late.out)); assert.doesNotMatch(late.out.error, /멈췄/); assert.equal(await C.authStopOf(t()), null);
+    const real = await collect(t({ detach })); assert.deepEqual([real.at[0], real.out.kind], ['192.0.2.82:22', 'auth'], '새 주소로 붙어 거부됐다'); assert.equal((await C.authStopOf(t())).attempts, 1); const stop = await collect(t({ detach })); assert.deepEqual([stop.at, stop.out.kind, stop.out.authStopped], [[], 'auth', true]);
+  }
+  // 실행이 쥔 사본이 고치기 전 포트다 — 로그인하지 않는다(예전에는 '인증 정지' 로 적었다)
+  C.authGuard._resetForTest(); put(2222); const held = t(); put(22); const skip = await collect(held); assert.deepEqual([held.port, skip.at, skip.out.kind, skip.out.authStopped], [2222, [], 'moved', undefined]); assert.equal((await collect(held, undefined, { manual: true })).at[0], '192.0.2.82:2222', '수동 실행은 막지 않는다');
+  S.saveSettings({ targets: [] }, {}); R.deleteDevice(dev); assert.ok(C.FAIL_KINDS.includes('moved'));
 });
 
 test('③ vCenter 증분 수집 세션 — 실패 뒤 쉬는 동안 겹치는 비밀번호로 고쳐도 바로 다시 연다', async () => {
@@ -128,8 +160,11 @@ test('⑧ 보조 수집기(부하 추이 · 현재 사용자 · 게스트 디스
   const late = noteVcRejected(listed, '거부'); assert.equal(late.authStopped, undefined); assert.ok(late.error && late.log); assert.equal(G.peekAuthStop(now()), null, '옛 주소의 늦은 거부');
   const rej = noteVcRejected(turn.vc, '거부'); assert.equal(rej.authStopped.attempts, 1); assert.equal(vcTurn(listed).why, 'auth-stopped'); assert.equal(vcTurn(listed).stop.attempts, 1); assert.equal(vcTurn(listed, { manual: true }).vc?.host, 'https://192.0.2.102', '수동은 막지 않는다');
   must(VR.updateVcenter('vc-t', b('192.0.2.102', { enabled: false }))); assert.equal(vcTurn(listed, { manual: true }).why, 'disabled'); must(VR.removeVcenter('vc-t')); assert.equal(vcTurn(listed, { manual: true }).why, 'not-registered', '빠진 vCenter 에는 붙지 않는다');
-  fs.rmSync(F, { force: true });
+  // 등록부를 못 읽는 동안 — 받은 사본 그대로 간다(빠진 것이 아니다) · 그 사본이 고치기 전 접속처면 붙지 않되 인증 정지가 아니다
+  must(VR.addVcenter(b('192.0.2.103'))); const was = now(); must(VR.updateVcenter('vc-t', b('192.0.2.104'))); const cur = now(); const read = fs.readFileSync; fs.readFileSync = (f, ...o) => { if (String(f) === F) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return read(f, ...o); };
+  try { const { lastVcenterConfigText, noteVcenterConfigText } = await import('../src/config.js'); const text = lastVcenterConfigText(F); noteVcenterConfigText(F, null); assert.equal(vcTurn(cur).vc, cur); assert.deepEqual(vcTurn(was), { why: 'moved' }); if (text) noteVcenterConfigText(F, text); } finally { fs.readFileSync = read; }
+  must(VR.removeVcenter('vc-t')); fs.rmSync(F, { force: true });
   // 네 수집기 모두 로그인 바로 앞에서 다시 읽는다
   for (const f of ['vmseries/poller.js', 'curuser/poller.js', 'guestdisk/poller.js']) { const c = stripComments(fs.readFileSync(path.join(SRC, f), 'utf8')); assert.match(c, /vcTurn\(/, f); assert.doesNotMatch(c, /vcAuthGuard\.markAuthStopped/, `${f} — 거부는 noteVcRejected 로`); }
-  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'gpu/poller.js'), 'utf8')), /isMovedStop\(vcStop\)/);
+  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'gpu/poller.js'), 'utf8')), /isMovedStop\(vcStop\)/); assert.match(stripComments(fs.readFileSync(path.join(SRC, 'gpu/poller.js'), 'utf8')), /const regNow = loadVcenterConfig\(\);\s*const vc = \(regNow\.readError \? reg : regNow\.vcenters \|\| \[\]\)\.find/, 'GPU 게스트 — vCenter 마다 다시 읽는다');
 });

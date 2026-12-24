@@ -364,7 +364,7 @@ export async function pollCvpOnce({ manual = false, only = null, demoOnly = fals
     const count = (v) => res.filter((x) => x.status === 'fulfilled' && x.value === v).length;
     const crashed = res.filter((x) => x.status === 'rejected');
     for (const c of crashed) console.warn(`[cvp] 수집 중 예외: ${c.reason?.message || c.reason}`);
-    _last = { at: Date.now(), trigger, total: servers.length, collected: count('ok'), failed: count('failed') + crashed.length, authStopped: count('stopped'), durationMs: Date.now() - t0, ...(demoScope ? { demoOnly: true, skippedNonDemo } : {}) };
+    _last = { at: Date.now(), trigger, total: servers.length, collected: count('ok'), failed: count('failed') + crashed.length, authStopped: count('stopped'), ...(count('moved') ? { movedSkipped: count('moved') } : {}), durationMs: Date.now() - t0, ...(demoScope ? { demoOnly: true, skippedNonDemo } : {}) };
     prunePerSettings(settings); // maybePrune 가 실패를 콘솔에 남긴다
     if (config.agent.centralUrl && servers.length) {
       import('./push.js').then((m) => m.pushCvpNow()).catch((e) => console.warn(`[cvp] 수집 뒤 push 실패: ${e.message}`));

@@ -213,9 +213,44 @@ test('⑭-3 못 읽는 동안 한 대의 주소와 비밀번호를 함께 고쳐
   }
 });
 
+test('⑭-5 못 읽는 동안 다른 비밀번호가 통한 것은 옛 비밀번호를 열지 않는다 — 확인 중이면 다음 한 대만, 거부됐으면 닫힌 채 · 비밀번호를 고친 대상은 확인할 자리를 바로 놓는다', () => {
+  let n = 0; const locked = () => { const name = `mv14g${n++}-auth-stops.json`; fs.mkdirSync(fileOf(name)); return [placeGuard(name), () => fs.rmdirSync(fileOf(name))]; };
+  const a = at('192.0.2.1'); const b = { ...a, password: 'Other#77' }; const mates = [2, 3, 4, 5].map((i) => ({ ...at(`192.0.2.${i}`), id: `d${i}` })); const asks = (G) => mates.filter((m) => !G.authStopFor(m)).length;   // 로그인하러 나가는 대상 수
+  { const [G, done] = locked(); assert.equal(G.authStopFor(a), null); assert.equal(asks(G), 0, '전제 — 한 대가 확인하는 동안 나머지는 기다린다'); G.clearAuthStop('d1', { dev: b }); assert.equal(asks(G), 1, '수동 수집 · 연결 시험이 새 비밀번호로 통했다 — 옛 비밀번호는 아직 확인된 적이 없다'); done(); }
+  { const [G, done] = locked(); assert.equal(G.authStopFor(a), null); assert.equal(G.authStopFor(b), null); assert.equal(asks(G), 1, '비밀번호를 고친 대상이 자리를 쥔 채면 나머지가 시한까지 기다린다'); done(); }
+  for (const asked of [false, true]) { const [G, done] = locked(); assert.equal(G.authStopFor(a), null); G.markAuthStopped('d1', a, '거부'); if (asked) assert.equal(G.authStopFor(b), null); G.clearAuthStop('d1', { dev: b }); assert.equal(asks(G), 0, `거부된 비밀번호는 닫힌 채(주기로 확인 ${asked})`); done(); }
+  // 고친 주소에서도 거부된 비밀번호는, 다른 비밀번호를 거쳐 되돌려도 다시 보내지 않는다(다시 확인할 권리는 한 번뿐이다)
+  { const [G, done] = locked(); const moved = at('192.0.2.9'); const other = { ...moved, password: 'Other#77' }; assert.equal(G.authStopFor(a), null); G.markAuthStopped('d1', a, '거부'); move(G, a, moved); assert.equal(G.authStopFor(moved), null); G.markAuthStopped('d1', moved, '거부');
+    assert.equal(G.authStopFor(other), null); G.markAuthStopped('d1', other, '거부'); assert.ok(G.authStopFor(moved), '되돌린 비밀번호'); assert.equal(asks(G), 0); done(); }
+});
+
+test('⑭-6 못 읽는 동안 주소를 고친 대상이 통하면 같은 계정의 나머지가 다시 돈다 — 저장 직후의 수집 · 연결 시험이 주기 확인보다 먼저여도 · 거부된 로그인은 한 번뿐', () => {
+  let n = 0; const old = at('192.0.2.1'); const moved = at('192.0.2.9'); const mates = [2, 3, 4, 5, 6].map((i) => ({ ...at(`192.0.2.${i}`), id: `d${i}` })); const asks = (G) => mates.filter((m) => !G.authStopFor(m)).length;
+  const run = (fn) => { const name = `mv14h${n++}-auth-stops.json`; const F = fileOf(name); fs.mkdirSync(F); const G = placeGuard(name); assert.equal(G.authStopFor(old), null); G.markAuthStopped('d1', old, '거부'); assert.equal(asks(G), 0, '전제 — 같은 계정은 따라 멈춘다'); fn(G); fs.rmdirSync(F); };
+  const manual = (G, d) => G.clearAuthStop('d1', { dev: d });   // 수동 수집 · 저장 직후의 수집은 정지를 묻지 않고 붙는다
+  for (const [why, pass] of [['주기 확인 먼저', (G) => { assert.equal(G.authStopFor(moved), null); manual(G, moved); }], ['저장 직후의 수집 먼저', (G) => manual(G, moved)], ['연결 시험 먼저', (G) => { G.clearByTest(moved, moved); }]]) {
+    run((G) => { move(G, old, moved); assert.equal(asks(G), 0, `${why}: 저장만으로는 열지 않는다`); pass(G); assert.equal(asks(G), 5, why); assert.equal(G.authStopFor(moved), null, why); });
+  }
+  // 고친 곳에서 확인하기 전에 또 고쳤다 — 마지막 접속처에서 통하면 연다
+  run((G) => { const third = at('192.0.2.10'); move(G, old, moved); move(G, moved, third); G.clearAuthStop('d1', { dev: moved }); assert.equal(asks(G), 0, '지나온 접속처'); manual(G, third); assert.equal(asks(G), 5, '마지막 접속처'); });
+  // 거부된 비밀번호를 여는 것은 고친 접속처의 성공뿐이다 — 비밀번호를 고친 뒤 옛 비밀번호로 돌던 세션의 늦은 성공이 열면, 거부된 비밀번호가 나머지 전부에 나간다(계정 잠금)
+  const other = { ...old, password: 'Other#77' };
+  run((G) => { assert.equal(G.authStopFor(other), null); manual(G, old); assert.equal(asks(G), 0, '주기 확인이 새 비밀번호를 본 뒤 옛 비밀번호의 늦은 성공'); });
+  run((G) => { G.clearByTest(other, other); manual(G, old); assert.equal(asks(G), 0, '연결 시험이 새 비밀번호로 통한 뒤 옛 비밀번호의 늦은 성공'); });
+  run((G) => { G.markAuthStopped('d1', other, '새 비밀번호도 거부'); manual(G, old); assert.equal(asks(G), 0, '새 비밀번호도 거부된 뒤 옛 비밀번호의 늦은 성공'); });
+  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소도 거부'); G.authStopFor({ ...moved, password: 'Other#77' }); manual(G, moved); assert.equal(asks(G), 0, '새 주소에서 거부된 뒤 그 주소의 늦은 성공'); });
+  run((G) => { move(G, old, moved); shifted(11 * 60_000, () => { manual(G, old); assert.equal(asks(G), 0, '옛 접속처를 가리는 시한(10분)이 지난 뒤 옛 접속처의 늦은 성공'); }); });
+  run((G) => { move(G, old, moved); move(G, moved, old); manual(G, old); assert.equal(asks(G), 0, '되돌린 접속처 — 거부된 바로 그곳이다'); });
+  // 열지 않는 것: 다른 대상의 성공(같은 비밀번호라도 그 대상에서 거부된 적이 없다) · 성공이 아닌 정리 · 옛 주소의 늦은 성공 · 새 주소에서도 거부
+  run((G) => { move(G, old, moved); G.clearAuthStop('d1', { verified: false, dev: moved }); assert.equal(asks(G), 0, '정리'); G.clearAuthStop('d1', { dev: old }); assert.equal(asks(G), 0, '옛 주소의 늦은 성공'); manual(G, { ...moved, password: 'Other#77' }); assert.equal(asks(G), 0, '다른 비밀번호의 성공'); });
+  run((G) => { move(G, old, moved); G.clearAuthStop('d2', { dev: mates[0] }); assert.equal(asks(G), 1, '다른 대상에서 통했다 — 그 대상만 돈다(d1 의 거부는 그대로다)'); });
+  run((G) => { move(G, old, moved); G.clearAuthStop('d2', { dev: { ...moved, id: 'd2' } }); assert.equal(asks(G), 1, '같은 접속처라도 다른 대상의 성공'); });
+  run((G) => { move(G, old, moved); G.markAuthStopped('d1', moved, '새 주소에서도 거부'); assert.equal(asks(G), 0); assert.ok(G.authStopFor(moved)); });
+});
+
 test('⑭-4 연결 시험이 정지를 푸는 때 — 시험에 쓴 접속처 · 자격이 지금 등록부의 것일 때만', () => {
   const G = placeGuard('mv14e-auth-stops.json'); const a = at('192.0.2.1'); const on = () => G.peekAuthStop(a)?.attempts ?? null; G.markAuthStopped('d1', a, '거부');
-  for (const [why, used, saved] of [['새로 입력한 비밀번호', { ...a, password: 'Other#77' }, a], ['바꿔 본 주소', at('192.0.2.2'), a], ['등록 전 시험', a, null], ['id 없는 시험', { ...a, id: undefined }, a], ['다른 장비', { ...a, id: 'd2' }, a], ['시험하는 사이 등록부의 비밀번호를 고쳤다', a, { ...a, password: 'Other#77' }]]) { assert.equal(G.clearByTest(used, saved), false, why); assert.equal(on(), 1, why); }
+  for (const [why, used, saved] of [['새로 입력한 비밀번호', { ...a, password: 'Other#77' }, a], ['바꿔 본 주소', at('192.0.2.2'), a], ['등록 전 시험', a, null], ['id 없는 시험', { ...a, id: undefined }, a], ['다른 장비', { ...a, id: 'd2' }, a], ['바꿔 본 장비 종류', { ...a, type: 'x' }, { ...a, type: 'y' }], ['시험하는 사이 등록부의 비밀번호를 고쳤다', a, { ...a, password: 'Other#77' }]]) { assert.equal(G.clearByTest(used, saved), false, why); assert.equal(on(), 1, why); }
   assert.equal(G.clearByTest({ ...a }, a), true, '저장값 그대로 통했다'); assert.equal(on(), null); assert.equal(G.clearByTest(a, a), false, '풀 것이 없다');
   // 못 읽는 동안에도 — 새 비밀번호로 통한 시험은 옛 비밀번호의 다른 대상을 열지 않고, 저장값으로 통한 시험은 연다
   const F = fileOf('mv14f-auth-stops.json'); fs.mkdirSync(F); const U = placeGuard('mv14f-auth-stops.json'); const mate = { ...at('192.0.2.9'), id: 'd9' }; assert.equal(U.authStopFor(a), null); U.markAuthStopped('d1', a, '거부');
