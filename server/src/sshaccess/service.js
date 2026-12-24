@@ -19,13 +19,14 @@ import * as REFS from '../bmusage/onboard/refs.js';
 import { addrKey } from '../bmusage/onboard/bindRule.js';
 import { RSA_MIN_BITS } from '../bmusage/onboard/keyParse.js';
 import { listBmServersRaw, bmServerRawOf, registryLoadError as bmRegistryLoadError, setBmServerKeyRef, restoreBmServerKeyRef,
-  setBmServerInherit, setBmServersInherit, setBmServerCredRef, restoreBmServerAccess, setBmServersOs, dropBmServerSplit, inheritActive, inheritKeyOf, hasOwnCred, SERVER_OS } from '../bmstor/registry.js';
+  setBmServerInherit, setBmServersInherit, setBmServerCredRef, restoreBmServerAccess, setBmServersOs, dropBmServerSplit, inheritActive, inheritKeyOf, hasOwnCred, isSplitOwn, SERVER_OS } from '../bmstor/registry.js';
+import { datacenterOfVcenter, datacenterOfServer, listDatacenters } from '../datacenter/store.js';
 import { loadSecretsPolicy } from '../security/secretVault.js';
 import * as ST from './state.js';
 import * as INS from './installed.js';
 import * as INB from './inbox.js';
 import { keyUsageView, flushKeyUsage, lastUseByFingerprint, keyUsageLoadFailed, accountUseFingerprint } from './usage.js';
-import { noteCredOutcome, outcomeText, hereOf } from './outcome.js';
+import { noteCredOutcome, noteCredUse, outcomeText, hereOf } from './outcome.js';
 import { loginStart, noteOk, noteLineOk, sendsShared, lineIsShared, wake, stopOf as accountStopNow } from './accountTrust.js';
 import { loginOnce as tryLogin, loginTimeoutMs } from './loginOnce.js';
 import { buildKeyCheck, checkKeyDrift } from './check.js';
@@ -51,37 +52,44 @@ export const FEATURE_CATALOG = Object.freeze([
   // v3.30 — 특수 기능 ‘서버 명령 실행’: 정해 둔 확인 명령(프리셋)을 누를 때만 · 출력이 화면에 나온다 · **직접 켠 계정 · 키만**(목록 없는 예전 항목은 쓰지 않는다).
   Object.freeze({ id: 'server-cmd', label: '서버 명령 실행', tool: 'server-cmd', ready: true, note: '정해 둔 확인 명령(가동 시간 · 디스크 · 프로세스 · 네트워크 · 서비스 상태 · 로그)을 누를 때만 · 읽기 전용 · sudo 없음 · 출력이 화면에 보인다 — 직접 켠 계정 · 키만 쓴다' }),
 ]);
+/**
+ * 허용 기능 묶음(키볼트 시안 E4) — 여러 기능을 한 번에 고르는 이름이다. **저장은 늘 기능 목록으로 한다**: 묶음의 이름을 저장하면 나중에 묶음에 기능을 더하는 것만으로 이미 정해 둔 계정이 넓어진다.
+ *   가져오기 파일의 features 칸도 이 이름(id · 화면 이름)을 받는다.
+ */
+export const FEATURE_SETS = Object.freeze([
+  Object.freeze({ id: 'collect', label: '수집 전용', features: Object.freeze([...COLLECT]) }),
+  Object.freeze({ id: 'check', label: '점검', features: Object.freeze(['server-info', 'server-cmd']) }),
+]);
 
 /** 이 노드가 아는 법인(vCenter) — id · 이름 · DataCenter 이름. */
 export async function corpList() {
   const snap = store.get();
   let dcName = new Map(); let dcOf = () => '';
   try {
-    const DC = await import('../datacenter/store.js');
-    dcName = new Map((DC.listDatacenters() || []).map((d) => [String(d.id), String(d.name || d.id)]));
-    dcOf = (id) => { try { return DC.datacenterOfVcenter(id) || ''; } catch { return ''; } };
+    dcName = new Map((listDatacenters() || []).map((d) => [String(d.id), String(d.name || d.id)]));
+    dcOf = (id) => { try { return datacenterOfVcenter(id) || ''; } catch { return ''; } };
   } catch { /* 법인 이름 없이 */ }
   return (snap?.vcenters || []).filter((v) => v && v.id).map((v) => ({ id: String(v.id), name: String(v.name || v.id), dc: dcName.get(String(dcOf(v.id))) || '' }));
 }
 
+/** 계정 찾기(id → 비밀 포함 원본) — 공통 계정과 키볼트의 구분 전체 계정(`kv_`)을 같은 꼴로. 화면 · 판정 한 번 동안 같은 답을 준다. */
+export function accountLookup(list = KS.keyStoreLoadError() ? [] : KS.listAccountsRaw()) {
+  const m = new Map(list.map((a) => [a.id, a]));
+  return { get: (id) => { if (!m.has(id) && KS.isKvAccId(id)) m.set(id, KS.accountById(id)); return m.get(id) || null; } };
+}
 /**
- * 서버의 효력 공통 계정 — 자기 credRef 또는 (v3.24) 계층 지정을 물려받은 계정(refs.effectiveAccountOf 하나). 비밀번호 고정 표지도 함께.
- * @returns {{acc:object|null, ea:object, pwPinned:boolean}}
+ * 서버의 효력 공통 계정 — 자기 credRef 또는 (v3.24) 계층 지정을 물려받은 계정(refs.effectiveAccountOf 하나).
+ * @returns {{acc:object|null, ea:object}}
  */
 function effAccount(s, accById) {
   const ea = REFS.effectiveAccountOf(s);
-  const inh = ea.source === 'os' || ea.source === 'corp';
+  const inh = REFS.isInherited(ea.source);
   const acc = ea.accountId && (ea.source === 'own' || inh) ? (accById.get(ea.accountId) || null) : null;
-  return { acc, ea, pwPinned: s.osAuth === 'password' || (inh && ea.auth === 'password') };
+  return { acc, ea };
 }
-/** 서버의 효력 키 id(서버 keyRef → 공통 계정(자기 · 물려받음) 기본 키, 비밀번호 고정이면 없음). */
-function effectiveKeyId(s, accById) {
-  if (s.osAuth === 'password') return '';
-  if (t(s.keyRef)) return t(s.keyRef);
-  const { acc, pwPinned } = effAccount(s, accById);
-  if (pwPinned) return '';
-  return acc && acc.kind === 'os' ? t(acc.keyRef) : '';
-}
+/** 서버의 효력 키 id(서버 keyRef → 공통 계정(자기 · 물려받음) 기본 키, 비밀번호 고정이면 없음) — 화면의 전용 쪽 표시. ‘이 키를 쓰는 서버인가’ 는 두 쪽을 보는 usesKey 로 묻는다. */
+const effectiveKeyId = (s, accById) => REFS.keyOfSide(s, { shared: false, ef: REFS.effectiveAccountOf(s) }, accById.get);
+const usesKey = (s, keyId, accById) => REFS.usesKey(s, keyId, accById.get);
 /** 접속 계정 — resolveOsAuth 와 같은 규칙(공통 계정이 있으면 그 계정의 로그인 이름, 없으면 서버 칸 · root). */
 const usernameOf = (s, acc) => (acc ? KS.loginNameOf(acc) : (t(s.username) || 'root'));
 /**
@@ -90,9 +98,14 @@ const usernameOf = (s, acc) => (acc ? KS.loginNameOf(acc) : (t(s.username) || 'r
  */
 /** 그 계정의 이름에 이 서버만의 비밀번호를 쓰는가 — 'own' | 'missing'(줄은 있는데 값이 없거나 풀지 못한다) | ''. 키를 골라 두어 그 줄이 잠들어 있어도 말한다. */
 const ownLineOf = (s, accId) => { const line = REFS.splitOfAccount(s, accId); return !line ? '' : line.password && !line.issue ? 'own' : 'missing'; };
-const usesOwnLine = (s, acc, o) => !!REFS.splitOfAccount(s, acc?.id) && !byKey(acc, o);
+export const usesOwnLine = (s, acc, o) => !!REFS.splitOfAccount(s, acc?.id) && !byKey(acc, o);
 /** 그 계정으로 붙을 때 키를 쓰는가(resolveOsAuth 와 같은 규칙 — 비밀번호 고정 · WinRM 은 비밀번호). */
 const byKey = (acc, { auth = '', via = '' } = {}) => !!t(acc?.keyRef) && auth !== 'password' && via !== 'winrm';
+/**
+ * 먼저 확인할 수 있는 서버만 — 그 판정(ef)대로 붙으면 그 계정의 비밀번호 · 키가 나가는 서버. acc — 아직 저장하지 않은 계정으로 물을 때 그 계정(없으면 저장된 것).
+ *   계층 지정 · 승인 · 계정 저장 · 구분 전체 계정(keyvault/ops.js · groupOps.js)이 모두 이 하나로 고른다.
+ */
+export const probeable = (list, acc = null) => list.filter(({ s, ef }) => { const a = acc && (!ef.accountId || ef.accountId === acc.id) ? acc : KS.accountById(ef.accountId); return !a || !usesOwnLine(s, a, { auth: REFS.authOf(s, ef), via: ef.via || '' }); });
 /** 그 계정으로 옮기면 이 서버만의 비밀번호가 잠들고 같은 이름으로 그 계정의 공통 비밀번호가 나가는 서버인가(refs.splitOfOther — 키로 붙으면 아니다). */
 const leavesLine = (s, acc, o) => REFS.splitOfOther(s, acc) && !byKey(acc, o);
 const SPLIT_OTHER_NAMES = 10;
@@ -100,81 +113,105 @@ const SPLIT_OTHER_NAMES = 10;
  * 그런 서버의 수와 이름(상한) — 지정 바꾸기 · 승인 · 계정 고르기의 응답에 싣는다(화면이 **저장 전에** 말한다). 없으면 칸을 싣지 않는다.
  *   막지는 않는다: 서버의 비밀번호를 그 계정의 것으로 맞춘 뒤 옮기는 것은 정상 길이고, 통하는지는 로그인해 봐야 안다.
  */
-const splitOtherOf = (servers) => (servers.length ? { splitOther: { n: servers.length, names: servers.slice(0, SPLIT_OTHER_NAMES).map((s) => s.name || s.host) } } : {});
-/** 이 서버가 그 계정의 지금 비밀번호를 거부해 멈춰 있는가. 키로 붙는 서버는 비밀번호를 보내지 않으므로 해당이 없다 — 부르는 쪽이 접속 방식을 안다(pw). */
+export const splitOtherOf = (servers) => (servers.length ? { splitOther: { n: servers.length, names: servers.slice(0, SPLIT_OTHER_NAMES).map((s) => s.name || s.host) } } : {});
+/** 바뀐 뒤의 판정({ s, ef } — probeGroups 와 같은 꼴)에서 그런 서버만. acc — 아직 저장하지 않은 계정으로 물을 때 그 계정(probeable 과 같은 뜻). */
+export const leaving = (list, acc = null) => list.filter(({ s, ef }) => leavesLine(s, acc && (!ef.accountId || ef.accountId === acc.id) ? acc : KS.accountById(ef.accountId), ef)).map(({ s }) => s);
+/** 이 서버가 그 계정의 지금 비밀번호를 거부해 멈춰 있는가. 키로 붙는 서버는 비밀번호를 보내지 않으므로 해당이 없다 — 부르는 쪽이 접속 방식을 안다(byKey). */
 const refusedAt = (s, acc) => ST.accountRefusedAt(acc.id, KS.accountSecretVersion(acc), s)?.at > 0;
-const byPassword = (acc, { auth = '', via = '' } = {}) => !acc.keyRef || auth === 'password' || via === 'winrm';
-/** 먼저 확인할 서버의 후보 — 자기 비밀번호가 있던 서버 · 이 계정을 거부한 서버는 뒤로 보내고 표시한다(자르기 전에). 빼면 안 된다: 후보가 0대가 되면 ‘지금 쓰는 서버가 없다’ 로 읽혀 확인 없이 저장된다. */
-const candidatesOf = (servers, others = [], refused = () => false) => {
-  const on = new Set(others.map((s) => s.id)); const rank = (s) => (refused(s) ? 2 : on.has(s.id) ? 1 : 0);
-  return servers.map((s) => ({ s, r: rank(s) })).sort((a, b) => a.r - b.r).slice(0, 50).map(({ s, r }) => ({ id: s.id, name: s.name || s.host, ...(on.has(s.id) ? { splitOther: true } : {}), ...(r === 2 ? { refused: true } : {}) }));
+/** 바뀐 뒤의 판정({ s, ef })대로 붙으면 쓰게 될 계정을 이 서버가 이미 거부했는가. */
+const refusesNext = ({ s, ef }, accById) => { const a = ef.accountId ? accById.get(ef.accountId) : null; return !!a && !byKey(a, { auth: REFS.authOf(s, ef), via: ef.via }) && refusedAt(s, a); };
+/** 먼저 확인할 서버의 후보 — 자기 비밀번호가 잠드는 서버(others) · 그 계정을 거부한 서버는 뒤로 보내고 표시한다(자르기 전에). 빼면 안 된다: 후보가 0대가 되면 ‘지금 쓰는 서버가 없다’ 로 읽혀 확인 없이 저장된다. */
+export const candidatesOf = (list, others = leaving(list)) => {
+  const on = new Set(others.map((s) => s.id)); const accById = accountLookup();
+  return list.map((x) => ({ s: x.s, r: refusesNext(x, accById) ? 2 : on.has(x.s.id) ? 1 : 0 })).sort((a, b) => a.r - b.r).slice(0, 50)
+    .map(({ s, r }) => ({ id: s.id, name: s.name || s.host, ...(on.has(s.id) ? { splitOther: true } : {}), ...(r === 2 ? { refused: true } : {}) }));
 };
-/** 물려받기를 승인하면 쓸 계정(승인 칸만 세운 사본으로 같은 판정) — clearOwn 이면 서버 자기 자격을 뗀 뒤의 것이다. */
-const afterApprove = (s, clearOwn) => REFS.effectiveAccountOf({ ...s, keyRef: clearOwn ? '' : s.keyRef, credRef: clearOwn ? '' : s.credRef, osAuth: clearOwn ? '' : s.osAuth, password: clearOwn ? '' : s.password, vaultIssue: clearOwn ? '' : s.vaultIssue, inherit: { key: inheritKeyOf(s) } });
+/** 승인하면 쓸 계정을 물을 사본 — 승인 칸만 세운다(지금 주소 · 법인으로). clearOwn 이면 서버 자기 자격을 뗀 뒤의 것이다. */
+const approvedCopy = (s, clearOwn) => ({ ...s, ...(clearOwn ? { keyRef: '', credRef: '', osAuth: '', password: '', vaultIssue: '', ownFeatures: undefined } : {}), inherit: { key: inheritKeyOf(s), dc: dcOf(s) } });
 /**
  * 서버 목록의 `lineOther` — 화면이 저장 전에 말할 재료(판정은 여기 하나). pick = 직접 고르면 위와 같이 되는 공통 계정들 · inherit = 물려받기를 승인하면 그렇게 되는가. 해당이 없으면 칸을 싣지 않는다.
  */
 function lineOtherOf(s, { accById, byLogin }) {
   if (!s.split || t(s.agent)) return {};
   const pick = (byLogin.get(lc(s.split.login)) || []).filter((a) => leavesLine(s, a)).map((a) => a.id);
-  const ef = afterApprove(s, true); const inherit = (ef.source === 'os' || ef.source === 'corp') && leavesLine(s, accById.get(ef.accountId), ef);
+  const ef = REFS.effectiveAccountOf(approvedCopy(s, true), { shared: true }); const inherit = REFS.isInherited(ef.source) && leavesLine(s, accById.get(ef.accountId), ef);
   return pick.length || inherit ? { lineOther: { pick, inherit } } : {};
 }
 /**
  * 일괄 비밀번호 변경이 지금 바꾸는 중인 서버의 계정은 바꾸지 않는다 — 지금은 옛 비밀번호가 통해도 곧 바뀌고, 그 뒤의 거부는 그 서버(확인할 다른 서버가 없으면 그 계정을 쓰는 서버 전부)를 멈춘다. 접속하기 전과 확인 로그인 뒤 **쓰기 직전에** 두 번 본다.
- * @returns {Promise<(servers:object[]) => null|object>} 동기 판정 — 판정과 쓰기 사이에 끼어들 틈이 없게 모듈은 미리 읽어 둔다
+ * @returns {Promise<(servers:object[], what?:string) => null|object>} what = 사람이 고른 것이 아니라 그 저장으로 계정이 바뀌는 서버들의 이름 · 동기 판정 — 판정과 쓰기 사이에 끼어들 틈이 없게 모듈은 미리 읽어 둔다
  */
-async function busyGate() {
+export async function busyGate() {
   const { splitBusy } = await import('../pwrotate/splitShared.js');
-  return (servers) => {
+  return (servers, what = '') => {
     const on = servers.filter((s) => splitBusy(s.id)); if (!on.length) return null;
-    const who = servers.length === 1 ? '이 서버' : `고른 서버 가운데 ${on.length}대(${on.slice(0, 5).map((s) => s.name || s.host).join(' · ')}${on.length > 5 ? ' …' : ''})`;
+    const who = !what && servers.length === 1 ? '이 서버' : `${what || '고른 서버'} 가운데 ${on.length}대(${on.slice(0, 5).map((s) => s.name || s.host).join(' · ')}${on.length > 5 ? ' …' : ''})`;
     return { ok: false, code: 'busy', status: 409, reason: `일괄 비밀번호 변경이 지금 ${who}의 비밀번호를 바꾸는 중입니다 — 끝난 뒤 다시 누르세요.` };
   };
 }
+/** busyGate 의 what — 지정 · 구분 전체 계정 · 묶음 계정을 저장하면 계정이 바뀌는 서버. */
+export const CHANGING = '이 저장으로 계정이 바뀌는 서버';
 /** 등록부 setBmServerKeyRef 의 expectAddr 와 같은 글자(서버 칸 username 기준 — 등록부가 그렇게 비교한다). */
 const regAddrOf = (s) => addrKey(s.host, s.port, s.username);
 
 /** 서버 목록의 `refusedInherit` — 물려받기를 승인하면 쓰게 될 계정을 이 서버가 이미 거부했다(승인 때 이 서버로는 먼저 확인하지 않는다 — 화면이 고르기 전에 표시한다). 해당이 없으면 칸을 싣지 않는다. */
 function refusedNextOf(s, { accById, refusedIds }) {
   if (!refusedIds.has(s.id) || t(s.agent)) return {};
-  const ef = afterApprove(s, true); const a = ef.source === 'os' || ef.source === 'corp' ? accById.get(ef.accountId) : null;
-  return a && byPassword(a, ef) && refusedAt(s, a) ? { refusedInherit: true } : {};
+  const ef = REFS.effectiveAccountOf(approvedCopy(s, true), { shared: true });
+  return REFS.isInherited(ef.source) && refusesNext({ s, ef }, accById) ? { refusedInherit: true } : {};
 }
-function publicServer(s, { accById, keyById, byLogin, refusedIds }) {
+/**
+ * 한 쪽이 쓰는 계정을 말하는 칸들 — 전용 계정을 일부 기능에만 쓰는 서버는 두 번 부른다(전용 · 물려받은). 칸 이름이 같아 화면이 두 쪽을 같은 함수로 읽는다(web serverAccessText.js serverSides).
+ * @param {object} s 그 쪽의 서버 — 물려받은 쪽은 refs.serverForFeature 로 전용 계정을 뗀 사본
+ */
+function accountFields(s, { accById, keyById }) {
   const effKey = effectiveKeyId(s, accById);
   const key = effKey ? keyById.get(effKey) : null;
   const { acc, ea } = effAccount(s, accById);
-  const line = s.split && REFS.splitUse(s) === 'used' ? REFS.splitOfAccount(s, s.split.acct) : null;   // 이 서버만의 비밀번호로 붙는 서버
-  const inst = INS.installedOf(s.id);
+  const line = acc && s.split && REFS.splitUse(s) === 'used' ? REFS.splitOfAccount(s, acc.id) : null;   // 이 서버만의 비밀번호로 붙는다 — 그 줄이 이 쪽의 계정에 둔 것일 때만
   const placement = key ? REFS.keyPlacementIssue(key, s, 'conn-test') : null;
   return {
-    id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, vcenterId: t(s.vcenterId), agent: t(s.agent), enabled: s.enabled !== false,
     username: line?.login || usernameOf(s, acc), accountName: acc ? acc.name : '',
     refused: !!acc && refusedAt(s, acc) && sendsShared(s, acc.id),   // 이 공통 계정의 지금 비밀번호를 거부해 이 서버만 멈췄다(자기 비밀번호가 아직 공통 비밀번호와 같은 서버 · WinRM 으로 붙는 서버도)
     split: line ? (line.password && !line.issue ? 'own' : 'missing') : '',   // 공통 계정의 이름에 이 서버만의 비밀번호('own' · 값이 없거나 못 읽으면 'missing' — 붙지 않는다)
-    ...(line && acc && accountStopNow(acc.id, String(KS.accountSecretVersion(acc))) && lineIsShared(s, acc.id) ? { heldByAccount: true } : {}),   // 이 서버만의 비밀번호가 아직 공통 비밀번호와 같은 값이라 공통 계정의 정지로 함께 접속하지 않는다
-    accountMissing: !!ea.accountId && (ea.source === 'own' || ea.source === 'os' || ea.source === 'corp') && !acc,
+    ...(line && accountStopNow(acc.id, String(KS.accountSecretVersion(acc))) && lineIsShared(s, acc.id) ? { heldByAccount: true } : {}),   // 이 서버만의 비밀번호가 아직 공통 비밀번호와 같은 값이라 공통 계정의 정지로 함께 접속하지 않는다
+    accountMissing: !!ea.accountId && (ea.source === 'own' || REFS.isInherited(ea.source)) && !acc,
     keyMode: t(s.keyRef) ? 'pinned' : (effKey ? 'corp-default' : (s.osAuth === 'password' || s.password || s.vaultIssue || line || (acc && acc.password) ? 'password' : 'none')),
-    // v3.24 계층: os(서버 OS 종류) · source(own 따로 정함 · os/corp 물려받음 · none) · inherit(승인 상태) · pending(지정은 있는데 승인 없음/주소 바뀜) · mismatch(법인 단계 계정 OS 다름)
-    os: SERVER_OS.includes(s.os) ? s.os : '', source: ea.source, level: ea.level || '', pending: !!ea.pending, mismatch: !!ea.mismatch,
+    // v3.24 계층: source(own 따로 정함 · os/corp 물려받음 · none) · pending(지정은 있는데 승인 없음/주소 바뀜) · mismatch(법인 단계 계정 OS 다름)
+    source: ea.source, level: ea.level || '', pending: !!ea.pending, mismatch: !!ea.mismatch,
     via: ea.via === 'winrm' ? 'winrm' : 'ssh', viaPort: ea.via === 'winrm' ? (ea.port || null) : null,   // v3.25(3단계) — 물려받은 Windows 단계 지정의 접속 방식
-    inheritApproved: inheritActive(s), inheritStale: !!s.inherit && !inheritActive(s) && !t(s.agent), inheritAt: s.inherit?.at || null, inheritBy: s.inherit ? t(s.inherit.by, 64) : '',
     // 로그인 이름은 실제로 보내는 이름 — 이 서버만의 비밀번호는 그 비밀번호를 둘 때의 이름과 함께 간다. 공통 계정의 이름이 그 뒤 바뀌었으면 따로 싣는다(화면이 까닭을 말한다)
-    ownCred: hasOwnCred(s), accountId: acc ? acc.id : '', loginName: line?.login || (acc ? KS.loginNameOf(acc) : ''), ...(line?.login && acc && line.login !== KS.loginNameOf(acc) ? { accountLogin: KS.loginNameOf(acc) } : {}),
-    ...lineOtherOf(s, { accById, byLogin }), ...refusedNextOf(s, { accById, refusedIds }),
-    detectedOs: detectedOsOf(s),
+    accountId: acc ? acc.id : '', loginName: line?.login || (acc ? KS.loginNameOf(acc) : ''), ...(line?.login && line.login !== KS.loginNameOf(acc) ? { accountLogin: KS.loginNameOf(acc) } : {}),
     keyId: effKey || '', keyName: key ? key.name : '', keyFingerprint: key ? key.fingerprint : '', keyMissing: !!effKey && !key,
     keyStatus: key ? key.status : '', keyFeatures: key ? (Array.isArray(key.features) ? [...key.features] : null) : null, placementIssue: placement || '',
+    access: REFS.accessOf(s),   // 지금 붙을 수 있는가(구분 전체 계정까지 — 화면이 등록부 칸으로 짐작하면 ‘미설정’ 이라고 했다)
+  };
+}
+function publicServer(s, { accById, keyById, byLogin, refusedIds }) {
+  const mine = accountFields(s, { accById, keyById });
+  const inst = INS.installedOf(s.id);
+  return {
+    id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, vcenterId: t(s.vcenterId), agent: t(s.agent), enabled: s.enabled !== false,
+    ...mine,
+    // 전용 계정을 일부 기능에만 쓰는 서버 — 위의 칸은 전용 쪽이고, 그 밖의 기능이 쓰는 물려받은 쪽은 여기 따로 싣는다. 위의 칸만 싣던 판은 공통 계정의 ‘쓰는 서버’ · 다시 확인할 서버 · 거부한 서버에서 이 서버가 빠졌다(재현)
+    ...(isSplitOwn(s) && !t(s.agent) ? { sharedSide: accountFields(REFS.serverForFeature(s, '', { shared: true }), { accById, keyById }) } : {}),
+    // os(서버 OS 종류) · inherit(승인 상태)
+    os: SERVER_OS.includes(s.os) ? s.os : '',
+    inheritApproved: inheritActive(s), inheritStale: !!s.inherit && !inheritActive(s) && !t(s.agent), inheritAt: s.inherit?.at || null, inheritBy: s.inherit ? t(s.inherit.by, 64) : '',
+    ownCred: hasOwnCred(s),
+    ...lineOtherOf(s, { accById, byLogin }), ...refusedNextOf(s, { accById, refusedIds }),
+    detectedOs: detectedOsOf(s),
     hasPassword: !!s.password || !!s.vaultIssue, passwordPinned: s.osAuth === 'password',
     vaultIssue: s.vaultIssue || '',   // 키볼트: 저장된 비밀번호를 못 읽음(비밀 아닌 코드) — 접속하지 않는다
     // 화면이 키 고르기 때 그대로 돌려보낸다(낡은 화면에서 고른 키를 바뀐 접속처에 묶지 않게 — 점검 A-8).
     addr: regAddrOf(s),
     inheritKey: inheritKeyOf(s),   // v3.24 반증 F8: 승인 때 화면이 돌려보낸다(주소 · 포트 · OS · 법인 — 본 뒤 바뀌었으면 409)
     installed: inst ? { at: inst.at, by: inst.by, present: !inst.error, error: inst.error || '', count: inst.keys.length,
-      hasKey: !!(key && inst.keys.some((k) => k.fingerprint === key.fingerprint)), stale: inst.host !== s.host || inst.port !== (Number(s.port) || 22) } : null,
+      hasKey: !!(mine.keyFingerprint && inst.keys.some((k) => k.fingerprint === mine.keyFingerprint)), stale: inst.host !== s.host || inst.port !== (Number(s.port) || 22) } : null,
   };
 }
+/** 그 서버의 쪽들 — 화면 셈용(두 쪽 가운데 하나라도 해당하면 그 서버로 센다). */
+const sidesOf = (x) => (x.sharedSide ? [x, x.sharedSide] : [x]);
 
 /** 화면 한 번에 필요한 것(비밀 없음). 등록부 · 저장소를 못 읽으면 그 칸에 unreadable 표지(빈 목록을 지어내지 않는다). */
 export async function buildView({ now = Date.now() } = {}) {
@@ -184,7 +221,7 @@ export async function buildView({ now = Date.now() } = {}) {
   const keysRaw = storeErr ? [] : KS.listKeysRaw();
   const accRaw = storeErr ? [] : KS.listAccountsRaw();
   const keyById = new Map(keysRaw.map((k) => [k.id, k]));
-  const accById = new Map(accRaw.map((a) => [a.id, a]));
+  const accById = accountLookup(accRaw);
   const byLogin = Map.groupBy(accRaw.filter((a) => a.kind === 'os'), (a) => lc(KS.loginNameOf(a)));   // 서버마다 계정 전부를 돌지 않게
   const servers = regErr ? [] : listBmServersRaw(); const serverById = new Map(servers.map((s) => [s.id, s]));
   const usage = REFS.refUsage();
@@ -197,13 +234,14 @@ export async function buildView({ now = Date.now() } = {}) {
   const corpName = (id) => corps.find((c) => c.id === id)?.name || id || '전 법인';
   const splitN = new Map();   // 계정마다 — 그 이름에 자기 비밀번호를 쓰는 서버 수(공통 비밀번호를 바꿔도 바뀌지 않는다)
   // v3.24: ‘주소만’ 등록(계정 없음)도 싣는다 — 계층 지정을 물려받을 첫 후보다(표지 addrOnly · 기존 서버 표는 화면이 거른다).
-  const refusedIds = new Set([...accById.values()].flatMap((a) => (ST.listAccountRefused(a.id, KS.accountSecretVersion(a)) || []).map((x) => x.sid)));
+  const refusedIds = new Set(ST.refusedAccountIds().flatMap((id) => { const a = accById.get(id); return a ? (ST.listAccountRefused(id, KS.accountSecretVersion(a)) || []).map((x) => x.sid) : []; }));   // 구분 전체 계정도 든다
   const pubServers = servers.map((s) => ({ ...publicServer(s, { accById, keyById, byLogin, refusedIds }), ...(s.addrOnly ? { addrOnly: true } : {}), inboxPath: t(s.vcenterId) ? INB.inboxPathOf(s.vcenterId, s.name || s.host) : '' }));
-  for (const s of pubServers) if (s.split && s.accountId) splitN.set(s.accountId, (splitN.get(s.accountId) || 0) + 1);
+  for (const s of pubServers) for (const x of sidesOf(s)) if (x.split && x.accountId) splitN.set(x.accountId, (splitN.get(x.accountId) || 0) + 1);
   // 키 점검 ‘서버’ 칸 — 키를 쓰는데 폴더 · 기능 규칙 때문에 주기 수집이 막힌 서버, 법인이 없어 폴더 키를 못 쓰는 서버(엣지 위임 서버는 그 엣지가 본다).
-  const keyed = pubServers.filter((s) => s.keyId && !s.agent && !s.addrOnly);
+  const keyed = pubServers.filter((s) => sidesOf(s).some((x) => x.keyId) && !s.agent && !s.addrOnly);
+  const collects = (s, i) => { const own = serverById.get(s.id)?.ownFeatures; return Array.isArray(own) ? COLLECT.filter((f) => own.includes(f) === (i === 0)) : COLLECT; };   // 그 쪽이 맡은 수집 — 전용 계정을 명령에만 쓰는 서버의 전용 키에 수집 기능이 없는 것은 막힌 것이 아니다
   const serverSummary = regErr ? null : {
-    blocked: keyed.filter((s) => s.placementIssue || (Array.isArray(s.keyFeatures) && !COLLECT.some((f) => s.keyFeatures.includes(f)))).map((s) => s.name),
+    blocked: keyed.filter((s) => sidesOf(s).some((x, i) => { const need = collects(s, i); return x.keyId && (x.placementIssue || (Array.isArray(x.keyFeatures) && need.length && !need.some((f) => x.keyFeatures.includes(f)))); })).map((s) => s.name),
     noCorp: keyed.filter((s) => !s.vcenterId).map((s) => s.name),
   };
   const drift = storeErr ? null : checkKeyDrift({ now });
@@ -277,10 +315,10 @@ export async function chooseServerKey({ serverId, keyId, expectAddr = null, by =
 /** 되돌리지 못했으면 그 서버는 방금 거부한 계정에 남는다 — 멈춘 것이 없는 것처럼 끝내지 않는다. 남아 있는지는 등록부를 다시 읽어 정한다: 그 사이 서버를 지웠거나 주소를 바꿨으면 남아 있지 않다(그때는 되돌리지 못한 까닭을 말한다). */
 const stays = (sid, accId, test, uses, back) => (test.refusedHere && !uses && sendsShared(bmServerRawOf(sid), accId) ? ' 이 서버는 그 공통 계정에 남아 있어 접속하지 않습니다 — 계정을 다시 고르세요.' : back.reason ? ` 되돌리지 못한 까닭: ${back.reason}` : '');
 /** 저장된 항목으로 한 번 연결 시험(7b connTest 와 같은 본체) + 키 사용 기록. */
-async function testServer(s, { by = '', here = null } = {}) {
+async function testServer(s, { by = '', shared = false, here = null } = {}) {
   const { testSavedOs } = await import('../bmusage/onboard/connTest.js');
   // 키 · 공통 계정 사용 기록 + 로그인 거부면 계정 단위 정지는 testSavedOs 안에서 한 번(반증 F7 — 온보딩 연결 시험도 같은 본체).
-  return testSavedOs(s, { by, here, names: true });   // names — 이 파일의 화면은 모두 설정 소유자의 것이다(전 법인을 본다)
+  return testSavedOs(s, { by, shared, here, names: true });   // names — 이 파일의 화면은 모두 설정 소유자의 것이다(전 법인을 본다)
 }
 
 /**
@@ -292,7 +330,7 @@ export function serverKeyCandidates(serverId) {
   if (bmRegistryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못했습니다.' };
   const s = listBmServersRaw().find((x) => x.id === t(serverId, 64));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' };
-  const accById = new Map(KS.listAccountsRaw().map((a) => [a.id, a]));
+  const accById = accountLookup();
   const acc = t(s.credRef) ? accById.get(t(s.credRef)) : null;
   const inst = INS.installedOf(s.id);
   const instFps = inst && !inst.error && inst.host === s.host ? new Set(inst.keys.map((k) => k.fingerprint)) : null;
@@ -350,7 +388,7 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
     if (!auth.keyFingerprint && !auth.accountId) return null;
     return noteCredOutcome({ ...s, keyFingerprint: auth.keyFingerprint, keyName: auth.keyName, credAccountId: auth.accountId, credAccountName: auth.accountName, ...(auth.secretVersion != null ? { credVersion: auth.secretVersion } : {}) },
       { ok, rejected: !ok && kind === 'auth-rejected', code: kind, feature: 'conn-test', trigger: 'manual', by, started, passwordSent, loggedIn,
-        moved: !ok && REFS.leftAccount({ id: s.id, keyFingerprint: auth.keyFingerprint, credAccountId: auth.accountId }) });   // 읽는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
+        moved: !ok && REFS.leftAccount({ id: s.id, keyFingerprint: auth.keyFingerprint, credAccountId: auth.accountId, credSource: auth.source }) });   // 읽는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
   };
   let rec; let logged = false; let sent = false; const started = loginStart();
   try {
@@ -390,20 +428,20 @@ function folderTargetIssue(folderCorp, folderServer) {
 }
 
 /** 키 등록(폴더 · 허용 기능과 함께). 원문 판정 · 암호화 정책 · 봉인은 keyStore.addKey 그대로. */
-export function addKeyInFolder(body = {}, { by = '' } = {}) {
+export function addKeyInFolder(body = {}, { by = '', dryRun = false } = {}) {
   const fi = folderTargetIssue(body.folderCorp, body.folderServer);
   if (fi) return { ok: false, code: 'bad-folder', reason: fi };
   return KS.addKey({ name: body.name, privateKey: body.privateKey, passphrase: body.passphrase, rotateAt: body.rotateAt,
-    folderCorp: t(body.folderCorp, 128), folderServer: t(body.folderServer, 128), features: body.features === undefined ? [] : body.features }, { by });
+    folderCorp: t(body.folderCorp, 128), folderServer: t(body.folderServer, 128), features: body.features === undefined ? [] : body.features }, { by, dryRun });
 }
 
 /** 저장 항목 연결 시험(한 번). */
-export async function testSavedServer({ serverId, by = '' } = {}) {
+export async function testSavedServer({ serverId, by = '', shared = false } = {}) {
   if (bmRegistryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못했습니다.' };
   const s = listBmServersRaw().find((x) => x.id === t(serverId, 64));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' };
   if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 시험합니다.' };
-  return testServer(s, { by });
+  return testServer(s, { by, shared });
 }
 
 /**
@@ -416,16 +454,16 @@ export function setKeyPlacement({ keyId, folderCorp, folderServer, features } = 
   if (!k) return { ok: false, code: 'not-found', status: 404, reason: '키를 찾을 수 없습니다.' };
   const nextCorp = folderCorp !== undefined ? t(folderCorp, 128) : k.folderCorp;
   const nextServer = folderServer !== undefined ? t(folderServer, 128) : (folderCorp !== undefined ? '' : k.folderServer);
-  const accById = new Map(KS.listAccountsRaw().map((a) => [a.id, a]));
+  const accById = accountLookup();
   if (folderCorp !== undefined || folderServer !== undefined) {
     const fi = folderTargetIssue(nextCorp, nextServer); if (fi) return { ok: false, code: 'bad-folder', reason: fi };
     // 충돌 판정은 refs.placementConflicts 하나(키 회전과 같은 함수 — 판정을 두 벌 두지 않는다).
-    const conflicts = REFS.placementConflicts({ folderCorp: nextCorp, folderServer: nextServer }, { serversUsing: (s) => effectiveKeyId(s, accById) === k.id, accountsUsing: (a) => a.keyRef === k.id });
-    if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: 'OS 계정 등록부를 읽지 못해 이 키를 쓰는 서버를 모릅니다 — 폴더를 바꾸지 않았습니다.' };
+    const conflicts = REFS.placementConflicts({ folderCorp: nextCorp, folderServer: nextServer }, { serversUsing: (s) => usesKey(s, k.id, accById), accountsUsing: (a) => a.keyRef === k.id });
+    if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: 'OS 계정 등록부나 서버가 물려받는 계정을 읽지 못해 이 키를 쓰는 서버를 모릅니다 — 폴더를 바꾸지 않았습니다.' };
     if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `이 키를 쓰는 곳 ${conflicts.length}개가 새 폴더 밖이 됩니다 — 그 서버 · 공통 계정의 키를 먼저 바꾸세요(서버별 폴더 키는 공통 계정의 기본 키가 될 수 없습니다).`, conflicts: conflicts.slice(0, 50) };
   }
   // 기능을 바꾸면 그 키를 쓰는 서버 수를 함께 돌려준다(화면이 ‘그 서버들의 그 기능 수집이 멈춘다’ 고 말한다 — 점검 E-M2).
-  const affectedServers = features !== undefined && !bmRegistryLoadError() ? listBmServersRaw().filter((s) => effectiveKeyId(s, accById) === k.id).length : null;
+  const users = features !== undefined && !bmRegistryLoadError() ? listBmServersRaw().map((s) => usesKey(s, k.id, accById)) : null; const affectedServers = users && !users.includes(null) ? users.filter(Boolean).length : null;   // 모르는 서버가 있으면 수를 말하지 않는다
   const r = KS.updateKeyPlacement(k.id, {
     ...(folderCorp !== undefined ? { folderCorp: nextCorp } : {}), ...(folderServer !== undefined || folderCorp !== undefined ? { folderServer: nextServer } : {}),
     ...(features !== undefined ? { features } : {}),
@@ -489,7 +527,7 @@ export function discardInbox({ relPath, sha = '', by = '' } = {}) {
  */
 export function stopCorp(corp, { by = '', reason = '' } = {}) {
   const c = t(corp, 128);
-  const accById = new Map(KS.keyStoreLoadError() ? [] : KS.listAccountsRaw().map((a) => [a.id, a]));
+  const accById = accountLookup();
   const regErr = bmRegistryLoadError();
   const corpServers = regErr ? [] : listBmServersRaw().filter((s) => t(s.vcenterId) === c);
   const servers = corpServers.map((s) => ({ id: s.id, addr: addrKey(s.host, s.port, usernameOf(s, effAccount(s, accById).acc)) }));
@@ -589,6 +627,17 @@ export function _resetSshAccessServiceForTest() { if (_timer) { clearTimeout(_ti
 
 /* ── v3.24 서버 접속 — 계층 지정(법인 › OS 종류 › 서버) · 공통 계정 · 한 대 먼저 확인(설계 docs/design/server-access §4.4 · §4.6) ── */
 
+/** 그 계정으로 붙는 서버들(엣지가 수집하는 서버 제외). 전용 계정을 일부 기능에만 쓰는 서버는 물려받은 쪽도 본다. ef — 그 계정을 쓰는 쪽의 판정. */
+export function serversUsing(accountId, servers = listBmServersRaw()) {
+  const hit = (ef) => ef.accountId === accountId && (ef.source === 'own' || REFS.isInherited(ef.source));
+  const out = [];
+  for (const s of servers) {
+    if (t(s.agent)) continue;
+    const ef = REFS.accountSides(s).map((x) => x.ef).find(hit);
+    if (ef) out.push({ s, ef });
+  }
+  return out;
+}
 /** 수집이 알아낸 OS(메모리 — 제안용). 모르면 ''. */
 function detectedOsOf(s) { const k = osKindOf(s?.host); return k === 'linux' || k === 'windows' ? k : ''; }
 /** 계정 단위 정지 — 화면용(current = 지금 비밀번호 판의 정지인가 · 아니면 비밀번호를 바꿔 이미 풀린 기록). */
@@ -604,26 +653,66 @@ function refusedView(a, serverOf) {
   return { n: list.length, names: list.slice(0, 5).map((x) => x.name || x.addr), at: list[0].at };
 }
 const LEVEL_TEXT = Object.freeze({ all: '법인', linux: 'Linux', windows: 'Windows' });
-const storesIssue = (what) => {
+export const storesIssue = (what) => {
   if (KS.keyStoreLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: `SSH 키 저장소를 읽지 못해 ${what}` };
   if (bmRegistryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: `OS 계정 등록부를 읽지 못해 ${what}` };
   if (ST.stateLoadError()) return { ok: false, code: 'state-unreadable', status: 503, reason: `서버 접속 상태 파일을 읽지 못해 ${what}` };
   return null;
 };
 
-/** 이 서버가 지금 이 공통 계정으로 붙는가 — 아직 저장 · 승인하지 않은 계정을 먼저 확인해 보는 서버면 아니다. */
-const usesNow = (s, accId) => { const ea = REFS.effectiveAccountOf(s); return ea.accountId === accId && ['own', 'os', 'corp'].includes(ea.source); };
 /** 한 번 로그인해 보고 결과에 시작 번호(started)를 싣는다 — 거부보다 늦게 시작한 성공만 근거로 친다(accountTrust.js). 이 서버가 공통 계정을 거부한 기록은 넘는다: 사람이 이 서버를 골라 한 번 눌렀다. */
-async function loginOnce(s, o) { const started = loginStart(); return { ...(await tryLogin(s, o)), started }; }
+export async function loginOnce(s, o) { const started = loginStart(); return { ...(await tryLogin(s, o)), started }; }
+/** 저장하기 **전에** 통한 로그인(loginOnce 의 결과 r)을 저장한 뒤 그 계정의 근거로 적는다 — 다음에 한 서버가 거부하면 이 서버로 확인한다. 키로 통한 것은 비밀번호의 근거가 아니다. */
+export function noteAccountOk(s, accountId, r, via = '') {
+  const a = KS.accountById(accountId); const v = KS.accountSecretVersion(a);
+  if (a && v && r?.authKind === 'password') noteOk({ ...s, credAccountName: a.name }, a.id, String(v), r.started, via);
+}
 
-/** 지정 뒤 이 서버가 쓸 단계(시뮬레이션 — 화면의 ‘닿는 서버’ 와 같은 규칙: OS 단계 → 법인 단계(OS 계열이 같을 때)). */
-function levelAfter(s, corp, assignAfter, accById) {
-  if (t(s.vcenterId) !== corp || t(s.agent) || hasOwnCred(s)) return '';
-  if ((s.os === 'linux' || s.os === 'windows') && assignAfter[s.os]) return s.os;
-  const all = assignAfter.all;
-  if (!all) return '';
-  const a = accById.get(all.account);
-  return a && KS.accountFamily(a) === (s.os === 'windows' ? 'windows' : 'linux') ? 'all' : '';
+/**
+ * 대상 전용 계정을 저장하기 **전에** 로그인해 본 결과를 저장한 뒤에 적는다(키볼트) — 접속 때와 같은 해석(withResolvedAuth)의 지문으로 적어 ‘마지막 성공’ 이 이어지고,
+ *   앞선 비밀번호의 거부로 멈춰 있던 주기 수집은 자격 지문이 달라 스스로 풀린다(authGuard).
+ */
+export function noteOwnVerified(serverId, { by = '' } = {}) {
+  const s = listBmServersRaw().find((x) => x.id === t(serverId, 64)); if (!s) return { recorded: false };
+  const [r] = REFS.withResolvedAuth([{ ...s, inherit: undefined, ownFeatures: undefined }], { feature: 'conn-test' });
+  return noteCredUse(r, { ok: true, feature: 'conn-test', trigger: 'manual', by });
+}
+
+/**
+ * 바뀐 뒤 그 계정을 쓰게 되는 서버들 → 계정(+ 로그인 방식)마다 한 묶음. 저장 전에 **묶음마다 한 대씩** 로그인해 본다(지정 · 구분 전체 계정 · 구분 바꾸기 · 승인이 같은 규칙).
+ * @param {Array<{s:object, ef:object}>} list ef — 바뀐 뒤의 판정(refs.effectiveAccountOf 의 sim)
+ */
+export function probeGroups(list) {
+  const g = new Map();
+  for (const x of list) { const k = `${x.ef.accountId}|${REFS.authOf(x.s, x.ef)}|${x.ef.via || ''}|${x.ef.port || ''}`; if (!g.has(k)) g.set(k, []); g.get(k).push(x); }
+  return [...g.values()];
+}
+/**
+ * 한 묶음에서 먼저 로그인해 볼 서버 — 사람이 고른 서버, 없으면 이 서버만의 비밀번호가 잠드는 서버보다 다른 서버로 먼저.
+ *   그 계정을 **거부한 서버로는 저절로 확인하지 않는다**(누를 때마다 같은 서버에 거부될 비밀번호가 나갔다) — 그런 서버뿐이면 없다(stuckProbes 가 사람에게 묻는다).
+ */
+const pickProbe = (xs, vid, accById) => { const free = xs.filter((x) => !refusesNext(x, accById)); return xs.find((x) => x.s.id === vid) || free.find((x) => !leavesLine(x.s, accById.get(x.ef.accountId), x.ef)) || free[0]; };
+/** 고를 서버가 그 계정을 거부한 서버뿐인 묶음이 있으면 ‘먼저 확인할 서버를 고르세요’ 의 까닭과 후보(없으면 null). OTP 를 쓰기 전에 묻는다. @param {string} who 그 서버들을 부르는 이름 */
+export function stuckProbes(groups, vid, who) {
+  const accById = accountLookup(); const xs = groups.filter((g) => !pickProbe(g, vid, accById)).flat(); if (!xs.length) return null;
+  return { reason: `${who} 서버 ${xs.length}대는 모두 쓰게 될 공통 계정을 거부한 서버입니다(${xs.slice(0, 5).map((x) => x.s.name || x.s.host).join(' · ')}) — 서버 쪽을 고쳤으면 그중 한 대를 골라 먼저 로그인해 보세요.`, candidates: candidatesOf(xs) };
+}
+/**
+ * 한 묶음에서 고른 서버(pickProbe)로 한 번 로그인하고 결과를 적는다(사용 기록 · 거부의 판정 · 성공이면 확인 기록 + 그 판의 정지 풀기).
+ * @returns {Promise<{ok:boolean, server:string, account:string, r:object, tell:string}>} tell — 거부를 어떻게 처리했는지(실패 글 뒤에 붙인다 — outcome.outcomeText)
+ */
+export async function probeOne(xs, { accById, verifyServerId = '', by = '', why = '저장 전 확인 성공', mark = true } = {}) {
+  const { s, ef } = pickProbe(xs, t(verifyServerId, 64), accById) || xs[0];
+  const acc = accById.get(ef.accountId); const server = s.name || s.host;
+  if (!acc) return { ok: false, server, account: '', tell: '', r: { ok: false, kind: 'account-missing', reason: REFS.AUTH_ERROR['account-missing'] } };
+  const r = await loginOnce(s, { accountId: acc.id, auth: REFS.authOf(s, ef), via: ef.via || '', port: ef.port || null });
+  const n = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true });
+  if (r.ok && mark && (r.secretVersion || KS.isKvAccId(acc.id))) {
+    KS.markAccountVerified(acc.id, { serverName: server, secretVersion: r.secretVersion || '' });
+    if (r.secretVersion && n.latest) ST.clearAccountStop(acc.id, { by, accountName: acc.name, why, version: r.secretVersion });   // 2회차 Q3: 확인한 판의 정지만 · latest: 확인하는 사이 다른 서버가 거부해 걸린 정지는 풀지 않는다
+  }
+  return { ok: !!r.ok, server, account: acc.name, r, refusedHere: n.refusedHere === true, tell: r.ok ? '' : outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), acc.id) }) };
 }
 
 /**
@@ -632,16 +721,16 @@ function levelAfter(s, corp, assignAfter, accById) {
  *  · 이 지정을 지금 물려받게 되는 승인된 서버가 있으면 **그중 한 대(verifyServerId)로 먼저 로그인**해 본다 — 실패하면 저장하지 않는다.
  * @returns {Promise<object>} { ok, affected, verified? }
  */
-export async function setAssignment({ corp, level, accountId = '', auth = '', via = '', port = null, verifyServerId = '', by = '', dryRun = false } = {}) {
+export async function setAssignment({ corp, level, accountId = '', auth = '', via = '', port = null, verifyServerId = '', by = '', dryRun = false, still = () => null } = {}) {   // still — 저장 직전에 부른다: 부른 쪽이 본 것이 그 사이 바뀌었으면 거절
   const si = storesIssue('바꾸지 않았습니다'); if (si) return si;
   const c = t(corp, 128);
   if (!(await corpList()).some((x) => x.id === c)) return { ok: false, code: 'bad-corp', status: 404, reason: '그런 법인(vCenter)이 없습니다.' };
   if (!ST.ASSIGN_LEVELS.includes(level)) return { ok: false, code: 'bad-level', reason: '단계는 법인 · Linux · Windows 중 하나입니다.' };
   const aid = t(accountId, 32);
-  const accById = new Map(KS.listAccountsRaw().map((a) => [a.id, a]));
+  const accById = accountLookup();
   let acc = null;
   if (aid) {
-    acc = accById.get(aid);
+    acc = KS.isKvAccId(aid) ? null : accById.get(aid);   // 구분 전체 계정은 묶음에 지정하지 않는다(그 법인 × 구분에 걸린다)
     if (!acc || acc.kind !== 'os') return { ok: false, code: 'account-missing', status: 404, reason: 'OS 공통 계정을 찾을 수 없습니다.' };
     if (KS.isAccountTampered(acc.id)) return { ok: false, code: 'account-tampered', status: 409, reason: REFS.AUTH_ERROR['account-tampered'] };
     if (acc.corp && acc.corp !== c) return { ok: false, code: 'account-other-corp', status: 409, reason: '다른 법인의 공통 계정은 이 법인에 지정할 수 없습니다(전 법인 공용 계정 또는 이 법인 계정만).' };
@@ -653,43 +742,44 @@ export async function setAssignment({ corp, level, accountId = '', auth = '', vi
   const now = {};
   for (const lv of ST.ASSIGN_LEVELS) { const x = ST.assignFor(c, lv); if (x && !x.unreadable) now[lv] = x; }
   const after = { ...now };
-  if (acc) after[level] = { account: acc.id, auth: auth === 'password' ? 'password' : '' }; else delete after[level];
-  const servers = listBmServersRaw();
-  // 지금 물려받는(승인된) 서버 중 이 단계로 오가는 서버 — 바뀌는 서버
-  const affected = servers.filter((s) => inheritActive(s) && (levelAfter(s, c, now, accById) === level || levelAfter(s, c, after, accById) === level));
-  const willUse = affected.filter((s) => levelAfter(s, c, after, accById) === level);
-  // 확인할 계정 — 정하기면 그 계정. 점검 1회차 S2: 지우기면 위 단계(법인) 계정으로 옮겨 가는 서버가 있을 때 그 계정
-  //   (예전에는 지우기가 확인 없이 저장돼 그 계정을 한 번도 대 보지 않은 서버들로 다음 주기에 한꺼번에 비밀번호가 갔다 — 재현 r2).
-  let probe = acc ? { acc, auth, via: level === 'windows' ? via : '', port, servers: willUse } : null;
-  if (!acc) {
-    const movers = affected.filter((s) => { const lv = levelAfter(s, c, after, accById); return lv && lv !== level; });
-    const up = movers.length ? after[levelAfter(movers[0], c, after, accById)] : null;
-    const upAcc = up ? accById.get(up.account) : null;
-    if (upAcc) probe = { acc: upAcc, auth: up.auth || '', via: '', port: null, servers: movers.filter((s) => levelAfter(s, c, after, accById) === levelAfter(movers[0], c, after, accById)), moving: true };
-  }
-  const others = probe ? probe.servers.filter((s) => leavesLine(s, probe.acc, probe)) : []; const say = splitOtherOf(others);
-  if (probe) probe.servers = probe.servers.filter((s) => !usesOwnLine(s, probe.acc, probe));   // 이 서버만의 비밀번호로 붙을 서버로는 확인하지 않는다(그런 서버뿐이면 지금 쓰는 서버가 없는 것과 같다)
+  if (acc) after[level] = { account: acc.id, auth: auth === 'password' ? 'password' : '', via: level === 'windows' ? via : '', port }; else delete after[level];
+  // 지정을 바꾼 뒤 승인된 서버가 무엇을 쓰게 되는가 — 접속 판정과 같은 함수(sim). 단계를 따로 흉내 내면 사용자 구분 · 기본 구분처럼 새 단계가 생길 때 어긋난다.
+  const useOf = (s, levels) => { const ef = REFS.effectiveAccountOf(s, { shared: true, sim: { assign: { corp: c, levels } } }); return { s, ef, lv: REFS.isInherited(ef.source) ? ef.level : '' }; };
+  const rows = listBmServersRaw().filter((s) => t(s.vcenterId) === c && !t(s.agent) && inheritActive(s)).map((s) => ({ was: useOf(s, now), x: useOf(s, after) })).filter(({ was, x }) => was.lv === level || x.lv === level);
+  const willUse = rows.filter(({ x }) => x.lv === level).map(({ x }) => x);
+  // 다른 단계로 옮겨 가는 서버(지우기 · OS 계열이 다른 계정으로 바꾸기) — 점검 1회차 S2: 그 단계의 계정을 한 번도 대 보지 않은 서버들로 다음 주기에 한꺼번에 비밀번호가 가지 않게 여기서도 한 대씩 확인한다.
+  const movers = rows.filter(({ x }) => x.lv && x.lv !== level).map(({ x }) => x);
+  const probes = probeable([...willUse, ...movers]);   // 이 서버만의 비밀번호로 붙을 서버로는 확인하지 않는다(그런 서버뿐이면 지금 쓰는 서버가 없는 것과 같다)
+  const others = leaving([...willUse, ...movers]); const say = splitOtherOf(others);   // 옮기면 이 서버만의 비밀번호가 잠드는 서버 — 막지 않고 말하고, 후보에서 뒤로 보낸다
+  // 계정이 바뀌는 서버를 일괄 비밀번호 변경이 지금 바꾸는 중이면 하지 않는다(승인과 같은 규칙 — 접속하기 전과 쓰기 직전)
+  const changing = rows.filter(({ was, x }) => was.ef.accountId !== x.ef.accountId).map(({ x }) => x.s); const busy = await busyGate(); const b0 = busy(changing, CHANGING); if (b0) return b0;
+  const upText = [...new Set(movers.map((x) => `${x.lv === 'all' ? '위 단계' : '기본 구분'} 계정(${accById.get(x.ef.accountId)?.name || '—'})`))].join(' · ');
   let verified = null;
-  if (probe && probe.servers.length) {
-    const pa = probe.acc;
-    const target = probe.servers.find((s) => s.id === t(verifyServerId, 64));
-    if (!target) {
-      return { ok: false, code: 'need-verify', status: 409, candidates: candidatesOf(probe.servers, others, byPassword(probe.acc, probe) ? (s) => refusedAt(s, probe.acc) : undefined), ...say,
-        reason: probe.moving ? `이 지정을 지우면 서버 ${probe.servers.length}대가 위 단계 계정(${pa.name})으로 옮겨 갑니다 — 그중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).`
-          : `이 지정을 지금 물려받는 서버 ${probe.servers.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).` };
+  if (probes.length) {
+    const vid = t(verifyServerId, 64);
+    if (!probes.some((x) => x.s.id === vid)) {
+      const w = probeable(willUse); const list = w.length ? w : probeable(movers);
+      return { ok: false, code: 'need-verify', status: 409, candidates: candidatesOf(list, others), ...say,
+        reason: w.length ? `이 지정을 지금 물려받는 서버 ${w.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).`
+          : `이 지정을 ${acc ? '바꾸면' : '지우면'} 서버 ${movers.length}대가 ${upText}으로 옮겨 갑니다 — 그중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).` };
     }
+    const groups = probeGroups(probes); const stuck = stuckProbes(groups, vid, '이 지정으로 계정이 바뀌는'); if (stuck) return { ok: false, code: 'need-verify', status: 409, ...stuck, ...say };
     if (dryRun) return { ok: true, dry: true };
-    const r = await loginOnce(target, { accountId: pa.id, auth: probe.auth, via: probe.via, port: probe.port });
-    const n = await noteCredOutcome({ ...target, credAccountId: pa.id, credAccountName: pa.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-      { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: probe.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true });
-    if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${target.name || target.host} 에서 ${probe.moving ? `위 단계 계정(${pa.name})으로 ` : ''}확인하지 못해 지정을 ${probe.moving ? '지우지' : '저장하지'} 않았습니다 — ${r.reason || r.kind}${outcomeText(n, { names: true, ...hereOf(bmServerRawOf(target.id), pa.id) })}`, verified: { server: target.name || target.host, ok: false, kind: r.kind }, ...say };
-    verified = { server: target.name || target.host, ok: true, kind: r.kind, ...(probe.moving ? { account: pa.name } : {}) };
-    if (r.secretVersion) { KS.markAccountVerified(pa.id, { serverName: target.name || target.host, secretVersion: r.secretVersion }); if (n.latest) ST.clearAccountStop(pa.id, { by, accountName: pa.name, why: '계층 지정 저장 전 확인 성공', version: r.secretVersion }); }   // 2회차 Q3: 확인한 판의 정지만 · latest: 확인하는 사이 다른 서버가 거부해 걸린 정지는 풀지 않는다
+    const done = [];
+    for (const xs of groups.sort((a, b) => Number(b.some((x) => x.s.id === vid)) - Number(a.some((x) => x.s.id === vid)))) {
+      const p = await probeOne(xs, { accById, verifyServerId: vid, by, why: '계층 지정 저장 전 확인 성공' }); const moving = xs[0].lv !== level;
+      if (!p.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${p.server} 에서 ${moving ? `${xs[0].lv === 'all' ? '위 단계' : '기본 구분'} 계정(${p.account})으로 ` : ''}확인하지 못해 지정을 ${acc ? '저장하지' : '지우지'} 않았습니다 — ${p.r.reason || p.r.kind}${p.tell}`, verified: { server: p.server, ok: false, kind: p.r.kind }, ...say };
+      done.push({ server: p.server, ok: true, kind: p.r.kind, ...(moving ? { account: p.account } : {}) });
+    }
+    verified = { ...done[0], server: done.map((x) => x.server).join(' · ') };
   }
   if (dryRun) return { ok: true, dry: true };
+  const b1 = busy(changing, CHANGING); if (b1) return { ...b1, ...(verified ? { verified } : {}) };
+  if (verified && ST.ASSIGN_LEVELS.some((lv) => { const x = ST.assignFor(c, lv); return x?.unreadable || (x?.account || '') !== (now[lv]?.account || ''); })) return { ok: false, code: 'moved', status: 409, reason: '확인하는 사이 이 법인의 지정이 바뀌었습니다 — 바꾸지 않았습니다. 화면을 다시 읽으세요.', verified };
+  const mv = still(); if (mv) return { ...mv, ...(verified ? { verified } : {}) };
   const w = ST.setAssign(c, level, acc ? { account: acc.id, auth, via: level === 'windows' && via === 'winrm' ? 'winrm' : '', port: level === 'windows' && via === 'winrm' ? port : null } : null, { by });
   if (!w.ok) return w;
-  return { ok: true, affected: affected.length, willUse: willUse.length, ...(verified ? { verified } : {}), ...say };
+  return { ok: true, affected: rows.length, willUse: willUse.length, ...(verified ? { verified } : {}), ...say };
 }
 
 /**
@@ -700,12 +790,16 @@ export async function setAssignment({ corp, level, accountId = '', auth = '', vi
  *    하나라도 실패하면 아무것도 승인하지 않는다(반증 F6 — Linux · Windows 를 함께 고르면 둘째 계정이 확인 없이 승인됐다). 계정이 4개를 넘으면 나눠 승인하게 한다.
  */
 const APPROVE_MAX_ACCOUNTS = 4;
+/** 승인에 함께 적는 법인 — 구분 전체 계정은 승인할 때의 법인이 지금과 같아야 물려받는다(vCenter 를 다른 법인으로 옮기는 일은 OTP 없이 된다). */
+export const dcOf = datacenterOfServer;
+/** 무엇으로 붙게 되는가의 지문 — 계정 · 비밀번호 판 · 방식. 확인 로그인(길면 30초) 앞뒤를 견줘, 그 사이 바뀐 계정을 ‘확인했다’ 고 승인하지 않게. */
+export const useSig = (ef) => (REFS.isInherited(ef?.source) ? JSON.stringify([ef.source, ef.accountId, KS.accountSecretVersion(KS.accountById(ef.accountId)) || '', KS.accountById(ef.accountId)?.keyRef || '', ef.auth || '', ef.via || '', ef.port ?? null]) : `none:${ef?.issue || ''}`);
 export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = {}, clearOwn = false, verifyServerId = '', by = '', dryRun = false } = {}) {
   const si = storesIssue('승인하지 않았습니다'); if (si) return si;
   const list = [...new Set((Array.isArray(ids) ? ids : []).map((x) => t(x, 64)).filter(Boolean))].slice(0, 1000);
   if (!list.length) return { ok: false, code: 'no-servers', reason: '서버를 고르세요.' };
   const byId = new Map(listBmServersRaw().map((s) => [s.id, s]));
-  const accById = new Map(KS.listAccountsRaw().map((a) => [a.id, a]));
+  const accById = accountLookup();
   const targets = [];
   for (const id of list) {
     const s = byId.get(id);
@@ -715,43 +809,41 @@ export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = 
     if (typeof ea !== 'string' || ea !== regAddrOf(s)) return { ok: false, code: 'moved', status: 409, reason: `${s.name || s.host} 의 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.` };
     const ek = typeof expectKeys === 'object' && expectKeys ? expectKeys[id] : null;
     if (typeof ek !== 'string' || ek !== inheritKeyOf(s)) return { ok: false, code: 'moved', status: 409, reason: `${s.name || s.host} 의 OS 종류 · 법인이 화면과 다릅니다 — 화면을 다시 읽으세요.` };
-    if (!clearOwn && hasOwnCred(s)) return { ok: false, code: 'has-own', status: 409, reason: `${s.name || s.host} 는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 승인하세요.` };
-    targets.push({ s, ef: afterApprove(s, clearOwn) });
+    if (!clearOwn && hasOwnCred(s) && !isSplitOwn(s)) return { ok: false, code: 'has-own', status: 409, reason: `${s.name || s.host} 는 따로 정한 계정이 있습니다 — ‘물려받기로 되돌리기’ 로 승인하세요.` };
+    // 승인 뒤 쓸 계정(시뮬레이션 — 승인 칸만 세운 사본으로 같은 판정)
+    const sim = approvedCopy(s, clearOwn);
+    const ef = REFS.effectiveAccountOf(sim, { shared: true });
+    // 키볼트: 구분을 모르거나 저장소 · 법인 목록을 못 읽어 무엇을 쓰게 될지 모르면 승인하지 않는다(모름은 ‘계정 없음’ 이 아니다)
+    if (ef.issue || ef.unreadable) return { ok: false, code: ef.issue || 'state-unreadable', status: ef.issue?.endsWith('unreadable') || ef.unreadable ? 503 : 409, reason: `${s.name || s.host} — 승인하지 않았습니다. ${REFS.AUTH_ERROR[ef.issue || 'account-state-unreadable']}` };
+    // 확인 로그인의 방식은 **승인 뒤의 서버**로 정한다 — 되돌리기는 인증 고정(osAuth)도 떼므로, 떼기 전의 줄로 물으면 키로 붙게 될 서버에 공통 비밀번호를 보내고 그 결과로 승인했다
+    targets.push({ s: { ...s, osAuth: sim.osAuth }, ef, sim, sig: useSig(ef) });
   }
   const busy = await busyGate(); const b0 = busy(targets.map((x) => x.s)); if (b0) return b0;
-  const using = targets.filter((x) => x.ef.source === 'os' || x.ef.source === 'corp');
-  const others = using.filter((x) => leavesLine(x.s, accById.get(x.ef.accountId), x.ef)).map((x) => x.s); const say = splitOtherOf(others);
-  const probing = using.filter((x) => !usesOwnLine(x.s, accById.get(x.ef.accountId), x.ef));   // 먼저 확인할 수 있는 서버 — 그 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버는 뺀다
-  const groups = new Map();   // `${계정}|${로그인 방식}` → 그 계정을 쓰게 되는 서버들
-  for (const x of probing) { const k = `${x.ef.accountId}|${x.ef.auth || ''}|${x.ef.via || ''}|${x.ef.port || ''}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
-  if (groups.size > APPROVE_MAX_ACCOUNTS) return { ok: false, code: 'too-many-accounts', status: 409, reason: `고른 서버들이 쓰게 될 공통 계정이 ${groups.size}개입니다 — ${APPROVE_MAX_ACCOUNTS}개 이하로 나눠 승인하세요(계정마다 한 대씩 먼저 확인합니다).` };
-  const no = (x) => { const a = accById.get(x.ef.accountId); return !!a && byPassword(a, x.ef) && refusedAt(x.s, a); };   // 쓰게 될 계정을 이미 거부한 서버
+  const using = targets.filter((x) => REFS.isInherited(x.ef.source));
+  const others = leaving(using); const say = splitOtherOf(others);
+  const probing = probeable(using);   // 먼저 확인할 수 있는 서버 — 그 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버는 뺀다
+  const groups = probeGroups(probing);   // 계정(+ 로그인 방식)마다 그 계정을 쓰게 되는 서버들
+  if (groups.length > APPROVE_MAX_ACCOUNTS) return { ok: false, code: 'too-many-accounts', status: 409, reason: `고른 서버들이 쓰게 될 공통 계정이 ${groups.length}개입니다 — ${APPROVE_MAX_ACCOUNTS}개 이하로 나눠 승인하세요(계정마다 한 대씩 먼저 확인합니다).` };
   // 점검 2회차 W2-1(Chromium 재현): 고른 확인 서버가 승인으로 계정을 쓰게 되는 서버가 아니면 조용히 첫 대로 바꾸지 않는다 — 후보를 돌려준다(빈 값 = ‘고른 서버의 첫 대’)
   const vid = t(verifyServerId, 64);
   if (vid && probing.length && !probing.some((x) => x.s.id === vid)) {
-    return { ok: false, code: 'need-verify', status: 409, reason: `먼저 확인할 서버는 승인으로 공통 계정을 쓰게 되는 서버 ${probing.length}대 중에서 고르세요(계정마다 한 대).`, candidates: candidatesOf(probing.map((x) => x.s), others, (s) => probing.some((x) => x.s === s && no(x))), ...say };
+    return { ok: false, code: 'need-verify', status: 409, reason: `먼저 확인할 서버는 승인으로 공통 계정을 쓰게 되는 서버 ${probing.length}대 중에서 고르세요(계정마다 한 대).`, candidates: candidatesOf(probing, others), ...say };
   }
-  // 고르지 않았으면 — 그 계정을 거부한 서버로는 확인하지 않는다(누를 때마다 같은 서버에 거부될 비밀번호가 나갔다). 그런 서버뿐이면 사람이 고르게 한다(OTP 를 쓰기 전에).
-  const picks = [...groups.values()].map((xs) => xs.find((x) => x.s.id === vid) || xs.find((x) => !others.includes(x.s) && !no(x)) || xs.find((x) => !no(x)));   // 이 서버만의 비밀번호가 있던 서버보다 다른 서버로 먼저
-  if (picks.some((p) => !p)) {
-    const xs = [...groups.values()].filter((g, i) => !picks[i]).flat();
-    return { ok: false, code: 'need-verify', status: 409, reason: `고른 서버 ${xs.length}대는 모두 쓰게 될 공통 계정을 거부한 서버입니다(${xs.slice(0, 5).map((x) => x.s.name || x.s.host).join(' · ')}) — 서버 쪽을 고쳤으면 그중 한 대를 골라 먼저 로그인해 보세요.`, candidates: candidatesOf(xs.map((x) => x.s), others, () => true), ...say };
-  }
+  // 고르지 않은 묶음 — 그 계정을 거부한 서버로는 저절로 확인하지 않는다. 그런 서버뿐이면 사람이 고르게 한다(OTP 를 쓰기 전에).
+  const stuck = stuckProbes(groups, vid, '고른'); if (stuck) return { ok: false, code: 'need-verify', status: 409, ...stuck, ...say };
   if (dryRun) return { ok: true, dry: true };
   const verifiedAll = [];
-  for (const pick of picks) {
-    const acc = accById.get(pick.ef.accountId);
-    if (!acc) return { ok: false, code: 'account-missing', status: 409, reason: REFS.AUTH_ERROR['account-missing'] };
-    const r = await loginOnce(pick.s, { accountId: acc.id, auth: pick.ef.auth, via: pick.ef.via || '', port: pick.ef.port || null });
-    const n = await noteCredOutcome({ ...pick.s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-      { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: pick.ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true });
-    if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${pick.s.name || pick.s.host}(${acc.name}) 에서 확인하지 못해 아무것도 승인하지 않았습니다 — ${r.reason || r.kind}${outcomeText(n, { names: true, ...hereOf(bmServerRawOf(pick.s.id), acc.id) })}`, verified: { server: pick.s.name || pick.s.host, account: acc.name, ok: false, kind: r.kind }, verifiedAll, ...say };
-    verifiedAll.push({ server: pick.s.name || pick.s.host, account: acc.name, ok: true, kind: r.kind });
+  for (const xs of groups) {
+    const p = await probeOne(xs, { accById, verifyServerId, by, mark: false });
+    if (p.r.kind === 'account-missing') return { ok: false, code: 'account-missing', status: 409, reason: REFS.AUTH_ERROR['account-missing'] };
+    if (!p.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${p.server}(${p.account}) 에서 확인하지 못해 아무것도 승인하지 않았습니다 — ${p.r.reason || p.r.kind}${p.tell}`, verified: { server: p.server, account: p.account, ok: false, kind: p.r.kind }, verifiedAll, ...say };
+    verifiedAll.push({ server: p.server, account: p.account, ok: true, kind: p.r.kind });
   }
   const verified = verifiedAll.length ? { ...verifiedAll[0], server: verifiedAll.map((v) => v.server).join(' · ') } : null;
   const b1 = busy(targets.map((x) => x.s)); if (b1) return { ...b1, ...(verified ? { verified, verifiedAll } : {}) };   // 확인하는 사이 시작했다 — 한 대도 승인하지 않는다
+  if (verified && targets.some((x) => useSig(REFS.effectiveAccountOf({ ...x.sim, inherit: { key: inheritKeyOf(x.s), dc: dcOf(x.s) } }, { shared: true })) !== x.sig)) return { ok: false, code: 'moved', status: 409, reason: '확인하는 사이 계정이 바뀌었습니다 — 아무것도 승인하지 않았습니다. 화면을 다시 읽으세요.', verified, verifiedAll };
   // 점검 2회차 Q2: 승인 여러 대는 등록부 한 번 쓰기(서버마다 persist 하면 666대에 이벤트 루프 1.7~3.6초 정지 — 재현)
-  const w = setBmServersInherit(targets.map(({ s }) => ({ id: s.id, expectAddr: regAddrOf(s), expectKey: inheritKeyOf(s) })), { clearOwn: !!clearOwn, by });
+  const w = setBmServersInherit(targets.map(({ s }) => ({ id: s.id, expectAddr: regAddrOf(s), expectKey: inheritKeyOf(s), dc: dcOf(s) })), { clearOwn: !!clearOwn, by });
   if (!w.done.length && w.code) return { ok: false, code: w.code, status: w.status || 503, reason: w.reason, ...(verified ? { verified, verifiedAll } : {}) };
   const nameOf = new Map(targets.map(({ s }) => [s.id, s.name || s.host]));
   const done = w.done; const failed = w.failed.map((f) => ({ ...f, name: nameOf.get(f.id) || f.id }));
@@ -775,7 +867,7 @@ export async function chooseServerAccount({ serverId, accountId, expectAddr = nu
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' };
   if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다 — 계정은 그 엣지 포탈에서 고릅니다.' };
   if (typeof expectAddr !== 'string' || !expectAddr) return { ok: false, code: 'need-addr', status: 400, reason: '화면에서 본 서버 접속처가 없습니다 — 화면을 다시 읽은 뒤 고르세요.' };
-  const acc = KS.accountById(t(accountId, 32));
+  const acc = KS.isKvAccId(accountId) ? null : KS.accountById(t(accountId, 32));   // 구분 전체 계정은 서버에 직접 묶지 않는다(법인 × 구분으로만 걸린다)
   if (!acc || acc.kind !== 'os') return { ok: false, code: 'account-missing', status: 404, reason: 'OS 공통 계정을 찾을 수 없습니다.' };
   if (KS.isAccountTampered(acc.id)) return { ok: false, code: 'account-tampered', status: 409, reason: REFS.AUTH_ERROR['account-tampered'] };
   if (acc.corp && t(s.vcenterId) && acc.corp !== t(s.vcenterId)) return { ok: false, code: 'account-other-corp', status: 409, reason: '다른 법인의 공통 계정입니다.' };
@@ -812,19 +904,21 @@ export async function useSharedPassword({ serverId, expectAddr = null, by = '', 
   if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 되돌립니다.' };
   if (typeof expectAddr !== 'string' || !expectAddr) return { ok: false, code: 'need-addr', status: 400, reason: '화면에서 본 서버 접속처가 없습니다 — 화면을 다시 읽으세요.' };
   if (expectAddr !== regAddrOf(s)) return { ok: false, code: 'moved', status: 409, reason: '이 서버의 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.' };
-  const ea = REFS.effectiveAccountOf(s); const acc = KS.accountById(t(ea.accountId, 32));
-  if (!s.split || !acc || !REFS.splitOfAccount(s, acc.id)) return { ok: false, code: 'not-split', status: 409, reason: '이 서버는 지금 이 서버만의 비밀번호를 쓰지 않습니다 — 화면을 다시 읽으세요.' };
+  // 전용 계정을 일부 기능에만 쓰는 서버(키볼트)는 줄이 물려받은 쪽에 걸려 있을 수 있다 — 줄이 걸린 쪽의 계정으로 보고, 확인한 뒤에도 같은 쪽을 다시 본다
+  const side = REFS.accountSides(s).map(({ shared, ef }) => ({ shared, ea: ef, acc: KS.accountById(t(ef.accountId, 32)) })).find((x) => x.acc && REFS.splitOfAccount(s, x.acc.id));
+  if (!s.split || !side) return { ok: false, code: 'not-split', status: 409, reason: '이 서버는 지금 이 서버만의 비밀번호를 쓰지 않습니다 — 화면을 다시 읽으세요.' };
+  const { ea, acc } = side;
   const busy = await busyGate(); const b0 = busy([s]); if (b0) return b0;
   if (dryRun) return { ok: true, dry: true };
   const r = await loginOnce(s, { accountId: acc.id, auth: 'password', via: ea.via || '', port: ea.port || null });
   await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: '' },
-    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, moved: true });
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, moved: true });
   const test = { ok: !!r.ok, kind: r.kind, ...(r.reason ? { reason: r.reason } : {}) };
   if (!r.ok) return { ok: false, code: 'test-failed', status: 409, reason: `공통 비밀번호로 확인하지 못해 이 서버만의 비밀번호를 그대로 두었습니다 — ${r.reason || r.kind}`, test };
   const b1 = busy([s]); if (b1) return { ...b1, test };
   // 통한 것은 **그때의** 공통 비밀번호다 — 확인하는 사이 공통 계정의 비밀번호나 이 서버의 계정이 바뀌었으면, 지운 뒤 나가는 것은 그 서버가 받아들인 적 없는 값이다(로그인 이름을 바꾸면 비밀번호도 새 판이다).
   //   통한 판을 모르면(null) 같다고 치지 않는다 · 지워진 계정의 판은 빈 글자다. 여기서 지우기까지 await 를 두지 말 것(대조한 뒤 다시 바뀐다).
-  const nowS = bmServerRawOf(s.id); const nowEa = nowS ? REFS.effectiveAccountOf(nowS) : { source: 'none' };
+  const nowS = bmServerRawOf(s.id); const nowEa = nowS ? REFS.effectiveAccountOf(nowS, { shared: side.shared }) : { source: 'none' };
   const same = KS.accountSecretVersion(KS.accountById(acc.id)) === r.secretVersion && nowEa.source !== 'none' && nowEa.accountId === acc.id;
   if (nowS && !same) return { ok: false, code: 'changed', status: 409, reason: '확인하는 사이 공통 계정의 비밀번호나 이 서버의 계정이 바뀌었습니다 — 다시 누르세요.', test };
   const w = dropBmServerSplit(s.id, { expect: { acct: s.split.acct, at: s.split.at }, expectAddr });
@@ -862,6 +956,7 @@ export function setServersOs({ ids = [], os = '' } = {}) {
  */
 export async function saveAccountChecked({ input = {}, verifyServerId = '', by = '', dryRun = false } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
+  if (KS.isKvAccId(input.id)) return { ok: false, code: 'use-key-vault', status: 409, reason: '키볼트의 구분 전체 계정입니다 — 설정 › 보안 › 키볼트에서 고치세요.' };
   const dry = KS.saveAccount(input, { dryRun: true });
   if (!dry.ok) return dry;
   if (dry.next.kind !== 'os') return { ok: false, code: 'account-kind', reason: '서버 접속 화면은 OS 공통 계정만 다룹니다(iDRAC 계정은 베어메탈 사용률 › 계정에서).' };
@@ -877,13 +972,14 @@ export async function saveAccountChecked({ input = {}, verifyServerId = '', by =
     const famAfter = KS.accountFamily({ ...before, ...dry.next });
     const osOk = (s) => !(s.os === 'linux' || s.os === 'windows') || s.os === famAfter;
     //   이 계정의 이름에 자기 비밀번호를 쓰는 서버도 뺀다(새 공통 비밀번호는 그 서버의 비밀번호가 아니다 — 고르면 늘 거부돼 저장하지 못했다). 남는 서버가 없으면 쓰는 서버가 없는 것과 같다.
-    const servers = listBmServersRaw().filter((s) => !t(s.agent) && osOk(s) && !REFS.splitOfAccount(s, before.id) && REFS.effectiveAccountOf(s).accountId === before.id && (REFS.effectiveAccountOf(s).source === 'own' || inheritActive(s)));
+    const uses = serversUsing(before.id).filter(({ s }) => osOk(s) && !REFS.splitOfAccount(s, before.id)); const servers = uses.map(({ s }) => s);
+    const pinned = (x) => x.ef.source === 'own' && !!t(x.s.keyRef);   // 물려받은 쪽으로 이 계정을 쓰는 서버의 키는 전용 계정의 것이다
     if (servers.length) {
       const target = servers.find((s) => s.id === t(verifyServerId, 64));
-      if (!target) return { ok: false, code: 'need-verify', status: 409, reason: `이 계정을 쓰는 서버 ${servers.length}대 중 한 대를 골라 새 비밀번호로 먼저 로그인해 보세요(저장 전 확인).`, candidates: candidatesOf([...servers.filter((s) => !t(s.keyRef)), ...servers.filter((s) => t(s.keyRef))], [], (s) => sendsShared(s, before.id) && refusedAt(s, before)) };   // 키를 고정한 서버는 뒤로 — 공통 비밀번호를 평소에 쓰지 않아 맞는 새 비밀번호도 거부될 수 있다(K-R4V-1)
+      if (!target) return { ok: false, code: 'need-verify', status: 409, reason: `이 계정을 쓰는 서버 ${servers.length}대 중 한 대를 골라 새 비밀번호로 먼저 로그인해 보세요(저장 전 확인).`, candidates: candidatesOf([...uses.filter((x) => !pinned(x)), ...uses.filter(pinned)], []) };   // 키를 고정한 서버는 뒤로 — 공통 비밀번호를 평소에 쓰지 않아 맞는 새 비밀번호도 거부될 수 있다(K-R4V-1)
       if (dryRun) return { ok: true, dry: true };
       const probe = { ...before, ...dry.next, username: t(input.username ?? before.username, 128), os: dry.next.os, logon: dry.next.logon, domain: dry.next.domain, kind: 'os' };
-      const tef = REFS.effectiveAccountOf(target);   // v3.25(3단계): 그 서버가 WinRM 으로 붙으면 새 비밀번호 확인도 WinRM 으로
+      const tef = uses.find((x) => x.s === target).ef;   // v3.25(3단계): 그 서버가 WinRM 으로 붙으면 새 비밀번호 확인도 WinRM 으로
       const r = await loginOnce(target, { candidate: { username: KS.loginNameOf(probe), password: pw, corps: [before.corp, dry.next.corp] }, via: tef.via || '', port: tef.port || null });
       if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${target.name || target.host} 에서 새 비밀번호로 확인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, verified: { server: target.name || target.host, ok: false, kind: r.kind } };
       verified = { server: target.name || target.host, ok: true, on: target, started: r.started, via: tef.via || '' };
@@ -907,7 +1003,7 @@ export async function saveAccountChecked({ input = {}, verifyServerId = '', by =
  *   사람이 누르는 다른 길(연결 시험 · 지금 수집)은 SSH 로만 붙는다: SSH 가 없는 서버는 권한을 고쳐도 비밀번호를 다른 값으로 바꾸기 전에는 풀 길이 없었다(재현). 키로 통한 SSH 는 그 비밀번호가 통했다는 뜻이 아니므로 연결 시험이 WinRM 의 정지를 풀게 하지 않는다.
  *   공통 비밀번호를 확인한 것이 아니다 — 계정의 확인 기록 · 계정 정지는 건드리지 않는다. 자동 재시도 없음 · 거부되면 정지를 다시 적는다 · 닿지 못한 실패는 정지를 바꾸지 않는다.
  */
-async function verifyOwnLine(s0, acc, ea, { expectAddr = null } = {}) {
+async function verifyOwnLine(s0, acc, ea, { expectAddr = null, by = '' } = {}) {
   const no = (code, reason, more = {}) => ({ ok: false, code, status: 409, reason, ownPassword: true, ...more });
   if (typeof expectAddr !== 'string' || !expectAddr) return no('need-addr', '화면에서 본 서버 접속처가 없습니다 — 화면을 다시 읽으세요.', { status: 400 });
   const busy = await busyGate(); const { bmstorAuthStopFor, bmstorNoteManualAuth } = await import('../bmstor/poller.js'); const { isUnreadStop } = await import('../util/authGuard.js');
@@ -915,7 +1011,7 @@ async function verifyOwnLine(s0, acc, ea, { expectAddr = null } = {}) {
   const s = bmServerRawOf(s0.id);   // 모듈을 읽는 사이 바뀌었을 수 있다 — 여기서부터 보낼 때까지 이 값으로
   if (!s || expectAddr !== regAddrOf(s)) return no('moved', '이 서버의 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.');
   const b0 = busy([s]); if (b0) return { ...b0, ownPassword: true };
-  const [srv] = REFS.withResolvedAuth([s], { feature: 'conn-test', winrm: true, ignoreRefused: true });
+  const [srv] = REFS.withResolvedAuth([ea.source === 'own' ? s : REFS.serverForFeature(s, '', { shared: true })], { feature: 'conn-test', winrm: true, ignoreRefused: true });   // 전용 계정을 나눠 쓰는 서버는 물려받은 쪽으로 — 정지 자리도 그쪽 것이다
   if (srv.authErrorCode === 'account-stopped') return no('not-sent', '이 서버만의 비밀번호가 아직 공통 계정의 비밀번호와 같은 값이고, 그 공통 계정이 멈춰 있어 보내지 않았습니다 — 공통 비밀번호로 붙는 서버로 먼저 확인하거나, 서버 쪽을 고쳤다면 ‘정지 풀기’ 를 누른 뒤 다시 확인하세요.', { kind: srv.authErrorCode });
   if (srv.authErrorCode || !srv.credSplit || !srv.password) return no('not-sent', String(srv.authError || '이 서버만의 비밀번호로 붙지 않는 서버입니다 — 화면을 다시 읽으세요.').slice(0, 400), { kind: srv.authErrorCode || 'changed' });
   const was = stopOf(srv);
@@ -923,6 +1019,7 @@ async function verifyOwnLine(s0, acc, ea, { expectAddr = null } = {}) {
   const rejected = !r.ok && r.kind === 'auth-rejected';
   const rejoined = r.ok && noteLineOk(s, acc.id, r.started);
   bmstorNoteManualAuth(srv, { ok: !!r.ok, rejected, feature: 'conn-test' });   // 접속하는 사이 비밀번호가 바뀌었으면 기록하지 않는다(refs.guardCredOf isCurrent)
+  noteCredUse(srv, { ok: !!r.ok, rejected, code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by });   // 이 서버만의 비밀번호의 사용 기록(연결 시험과 같다 — 빠뜨리면 통한 뒤에도 키볼트가 ‘미확인’ 이다)
   const now = stopOf(srv);
   if (!r.ok) return no('verify-failed', `${r.reason || r.kind}${rejected && now ? ' 이 서버의 접속을 다시 멈췄습니다 — 서버 쪽을 고친 뒤 다시 확인하거나 비밀번호를 바꿔 넣으세요. 공통 계정은 멈추지 않았습니다.' : was ? ' 이 서버의 접속 정지는 그대로입니다.' : ''}`, { kind: r.kind });
   return { ok: true, server: s.name || s.host, ownPassword: true, resumed: !!was && !now, ...(rejoined ? { rejoined: true } : {}) };
@@ -936,20 +1033,20 @@ export async function verifyAccount({ accountId, serverId, expectAddr = null, by
   const s = listBmServersRaw().find((x) => x.id === t(serverId, 64));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' };
   if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다.' };
-  const ea = REFS.effectiveAccountOf(s);
-  if (!usesNow(s, acc.id)) return { ok: false, code: 'not-using', status: 409, reason: '이 서버는 이 계정을 쓰지 않습니다 — 이 계정을 쓰는 서버로 확인하세요.' };
-  const auth = ea.auth || (s.osAuth === 'password' ? 'password' : '');
-  if (ea.via === 'winrm' && usesOwnLine(s, acc, { auth, via: ea.via })) return verifyOwnLine(s, acc, ea, { expectAddr });
+  const ea = serversUsing(acc.id, [s])[0]?.ef;
+  if (!ea) return { ok: false, code: 'not-using', status: 409, reason: '이 서버는 이 계정을 쓰지 않습니다 — 이 계정을 쓰는 서버로 확인하세요.' };
+  const auth = REFS.authOf(s, ea);
+  if (ea.via === 'winrm' && usesOwnLine(s, acc, { auth, via: ea.via })) return verifyOwnLine(s, acc, ea, { expectAddr, by });
   if (usesOwnLine(s, acc, { auth, via: ea.via })) return { ok: false, code: 'own-password', status: 409, reason: '이 서버는 이 계정의 이름에 자기 비밀번호를 씁니다 — 공통 비밀번호로 붙는 서버로 확인하세요.' };
   const r = await loginOnce(s, { accountId: acc.id, auth, ignoreAccountStop: true, via: ea.via || '', port: ea.port || null });
   const wasRefused = refusedOf(acc).some((x) => x.sid === s.id);
   const noted = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true,
-      moved: !r.ok && REFS.leftAccount({ ...s, credAccountId: acc.id, keyFingerprint: r.keyFingerprint || '' }) });   // 로그인하는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true,
+      moved: !r.ok && REFS.leftAccount({ ...s, credAccountId: acc.id, keyFingerprint: r.keyFingerprint || '', anySide: true }) });   // 로그인하는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
   // 비밀번호로 로그인했고 **그 비밀번호의** 정지가 서 있을 때만 — 키로 붙었거나(비밀번호를 보내지 않았다) 옛 비밀번호의 정지면 그렇게 말하지 않는다(반증 p1-4 — 믿고 ‘정지 풀기’ 를 누르면 틀린 비밀번호가 다시 나간다)
   const viaKey = !!r.keyFingerprint || r.secretVersion == null; const v0 = viaKey ? KS.accountSecretVersion(acc) : r.secretVersion; const held = r.loggedIn && v0 != null ? accountStopNow(acc.id, String(v0)) : null; const stuck = !!held && !held.unreadable;
   if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${r.reason || r.kind}${outcomeText(noted, { names: true, ...hereOf(bmServerRawOf(s.id), acc.id) })}${!stuck ? '' : viaKey ? ' 키로 로그인했습니다 — 계정 정지는 비밀번호에 걸려 있어 그대로입니다. 이 계정의 비밀번호로 붙는 서버로 다시 확인하세요.' : ' 비밀번호는 통했지만 확인을 끝내지 못해 계정 정지는 그대로입니다 — 그 계정이 명령을 실행할 수 있게 고친 뒤 다시 확인하거나 ‘정지 풀기’ 를 누르세요.'}`, kind: r.kind };
-  if (r.secretVersion) KS.markAccountVerified(acc.id, { serverName: s.name || s.host, secretVersion: r.secretVersion });
+  if (r.secretVersion || KS.isKvAccId(acc.id)) KS.markAccountVerified(acc.id, { serverName: s.name || s.host, secretVersion: r.secretVersion || '' });
   // v3.31(점검 1회차 T2 — 재현): 정지는 **비밀번호 판**에 걸린다 — 키로 로그인한 성공은 그 비밀번호를 확인한 것이 아니다.
   //   지금 판의 정지가 있으면, 이 확인이 그 판의 비밀번호로 로그인했을 때만 푼다(키 서버로 눌러 풀면 다음 주기에 틀린 비밀번호가 다시 나갔다).
   const stop = ST.accountStopFor(acc.id);

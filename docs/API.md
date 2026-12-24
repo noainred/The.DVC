@@ -22,14 +22,14 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1876개** |
+| 엔드포인트 | **1930개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 184개 |
-| GET | 983개 |
-| POST | 613개 |
-| PUT | 182개 |
+| 라우트 파일 | 187개 |
+| GET | 1005개 |
+| POST | 637개 |
+| PUT | 185개 |
 | PATCH | 3개 |
-| DELETE | 95개 |
+| DELETE | 100개 |
 
 | 그룹 | 엔드포인트 | 설명 |
 |---|---:|---|
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1093 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1147 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -1059,33 +1059,55 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/release-notes/since` | — | [server/src/routes/api/searchNotes.js:45](../server/src/routes/api/searchNotes.js#L45) |
 | GET | `/search/inventory` | — | [server/src/routes/api/invSearch.js:53](../server/src/routes/api/invSearch.js#L53) |
 | POST | `/search/nl` | — | [server/src/routes/api/searchNotes.js:15](../server/src/routes/api/searchNotes.js#L15) |
-| GET | `/settings/key-vault` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/keyVault.js:14](../server/src/routes/api/keyVault.js#L14) |
-| GET | `/settings/ssh-access` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:45](../server/src/routes/api/sshAccess.js#L45) |
-| POST | `/settings/ssh-access/accounts` | 역할 `admin` · `requireSettingsOwner` · `textFields` · `pwVaultFirst` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:209](../server/src/routes/api/sshAccess.js#L209) |
-| DELETE | `/settings/ssh-access/accounts/:id/refused` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:231](../server/src/routes/api/sshAccess.js#L231) |
-| DELETE | `/settings/ssh-access/accounts/:id/stop` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:225](../server/src/routes/api/sshAccess.js#L225) |
-| POST | `/settings/ssh-access/accounts/:id/verify` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:218](../server/src/routes/api/sshAccess.js#L218) |
-| PUT | `/settings/ssh-access/assign` | 역할 `admin` · `requireSettingsOwner` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:156](../server/src/routes/api/sshAccess.js#L156) |
-| GET | `/settings/ssh-access/changes` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:241](../server/src/routes/api/sshAccess.js#L241) |
-| DELETE | `/settings/ssh-access/corps/:corp/stop` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:116](../server/src/routes/api/sshAccess.js#L116) |
-| POST | `/settings/ssh-access/corps/:corp/stop` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:110](../server/src/routes/api/sshAccess.js#L110) |
-| POST | `/settings/ssh-access/inbox/approve` | 역할 `admin` · `requireSettingsOwner` · `vaultFirst` · `reauth` | [server/src/routes/api/sshAccess.js:123](../server/src/routes/api/sshAccess.js#L123) |
-| POST | `/settings/ssh-access/inbox/discard` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:130](../server/src/routes/api/sshAccess.js#L130) |
-| POST | `/settings/ssh-access/keys` | 역할 `admin` · `requireSettingsOwner` · `vaultFirst` · `reauth` | [server/src/routes/api/sshAccess.js:67](../server/src/routes/api/sshAccess.js#L67) |
-| PUT | `/settings/ssh-access/keys/:id/placement` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:75](../server/src/routes/api/sshAccess.js#L75) |
-| POST | `/settings/ssh-access/reload-keystore` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:60](../server/src/routes/api/sshAccess.js#L60) |
-| POST | `/settings/ssh-access/reload-state` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:55](../server/src/routes/api/sshAccess.js#L55) |
-| POST | `/settings/ssh-access/scan` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:50](../server/src/routes/api/sshAccess.js#L50) |
-| POST | `/settings/ssh-access/servers/:id/account` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:176](../server/src/routes/api/sshAccess.js#L176) |
-| GET | `/settings/ssh-access/servers/:id/candidates` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:91](../server/src/routes/api/sshAccess.js#L91) |
-| DELETE | `/settings/ssh-access/servers/:id/inherit` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:170](../server/src/routes/api/sshAccess.js#L170) |
-| POST | `/settings/ssh-access/servers/:id/installed-keys` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:95](../server/src/routes/api/sshAccess.js#L95) |
-| POST | `/settings/ssh-access/servers/:id/key` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:84](../server/src/routes/api/sshAccess.js#L84) |
-| POST | `/settings/ssh-access/servers/:id/shared-password` | 역할 `admin` · `requireSettingsOwner` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:184](../server/src/routes/api/sshAccess.js#L184) |
-| POST | `/settings/ssh-access/servers/:id/test` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:103](../server/src/routes/api/sshAccess.js#L103) |
-| POST | `/settings/ssh-access/servers/inherit` | 역할 `admin` · `requireSettingsOwner` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:162](../server/src/routes/api/sshAccess.js#L162) |
-| POST | `/settings/ssh-access/servers/os` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:190](../server/src/routes/api/sshAccess.js#L190) |
-| GET | `/settings/ssh-access/usage` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:238](../server/src/routes/api/sshAccess.js#L238) |
+| GET | `/settings/key-vault` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:79](../server/src/routes/api/keyVault.js#L79) |
+| POST | `/settings/key-vault/accounts` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:109](../server/src/routes/api/keyVault.js#L109) |
+| DELETE | `/settings/key-vault/accounts/:id` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:112](../server/src/routes/api/keyVault.js#L112) |
+| GET | `/settings/key-vault/effect` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:82](../server/src/routes/api/keyVault.js#L82) |
+| GET | `/settings/key-vault/export` | 역할 `admin` · 권한 `data.csv` · `requireSettingsOwner` | [server/src/routes/api/keyVault.js:87](../server/src/routes/api/keyVault.js#L87) |
+| GET | `/settings/key-vault/groups` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:83](../server/src/routes/api/keyVault.js#L83) |
+| DELETE | `/settings/key-vault/groups/account` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:120](../server/src/routes/api/keyVault.js#L120) |
+| POST | `/settings/key-vault/groups/account` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:117](../server/src/routes/api/keyVault.js#L117) |
+| GET | `/settings/key-vault/history` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:86](../server/src/routes/api/keyVault.js#L86) |
+| POST | `/settings/key-vault/keys/read` | 역할 `admin` · `requireSettingsOwner` · `textFields` | [server/src/routes/api/keyVault.js:106](../server/src/routes/api/keyVault.js#L106) |
+| POST | `/settings/key-vault/kinds` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:141](../server/src/routes/api/keyVault.js#L141) |
+| POST | `/settings/key-vault/kinds-order` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:150](../server/src/routes/api/keyVault.js#L150) |
+| DELETE | `/settings/key-vault/kinds/:key` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:147](../server/src/routes/api/keyVault.js#L147) |
+| PUT | `/settings/key-vault/kinds/:key` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:144](../server/src/routes/api/keyVault.js#L144) |
+| POST | `/settings/key-vault/members` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:131](../server/src/routes/api/keyVault.js#L131) |
+| GET | `/settings/key-vault/orphans` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:84](../server/src/routes/api/keyVault.js#L84) |
+| POST | `/settings/key-vault/orphans/delete` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:136](../server/src/routes/api/keyVault.js#L136) |
+| GET | `/settings/key-vault/scope` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:80](../server/src/routes/api/keyVault.js#L80) |
+| DELETE | `/settings/key-vault/target` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:128](../server/src/routes/api/keyVault.js#L128) |
+| GET | `/settings/key-vault/target` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:81](../server/src/routes/api/keyVault.js#L81) |
+| PUT | `/settings/key-vault/target` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:125](../server/src/routes/api/keyVault.js#L125) |
+| POST | `/settings/key-vault/test` | 역할 `admin` · `requireSettingsOwner` · `textFields` | [server/src/routes/api/keyVault.js:97](../server/src/routes/api/keyVault.js#L97) |
+| GET | `/settings/key-vault/usage` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:85](../server/src/routes/api/keyVault.js#L85) |
+| GET | `/settings/ssh-access` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:53](../server/src/routes/api/sshAccess.js#L53) |
+| POST | `/settings/ssh-access/accounts` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `pwVaultFirst` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:217](../server/src/routes/api/sshAccess.js#L217) |
+| DELETE | `/settings/ssh-access/accounts/:id/refused` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:239](../server/src/routes/api/sshAccess.js#L239) |
+| DELETE | `/settings/ssh-access/accounts/:id/stop` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:233](../server/src/routes/api/sshAccess.js#L233) |
+| POST | `/settings/ssh-access/accounts/:id/verify` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:226](../server/src/routes/api/sshAccess.js#L226) |
+| PUT | `/settings/ssh-access/assign` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:164](../server/src/routes/api/sshAccess.js#L164) |
+| GET | `/settings/ssh-access/changes` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:249](../server/src/routes/api/sshAccess.js#L249) |
+| DELETE | `/settings/ssh-access/corps/:corp/stop` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:124](../server/src/routes/api/sshAccess.js#L124) |
+| POST | `/settings/ssh-access/corps/:corp/stop` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:118](../server/src/routes/api/sshAccess.js#L118) |
+| POST | `/settings/ssh-access/inbox/approve` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `vaultFirst` · `reauth` | [server/src/routes/api/sshAccess.js:131](../server/src/routes/api/sshAccess.js#L131) |
+| POST | `/settings/ssh-access/inbox/discard` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:138](../server/src/routes/api/sshAccess.js#L138) |
+| POST | `/settings/ssh-access/keys` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `vaultFirst` · `reauth` | [server/src/routes/api/sshAccess.js:75](../server/src/routes/api/sshAccess.js#L75) |
+| PUT | `/settings/ssh-access/keys/:id/placement` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:83](../server/src/routes/api/sshAccess.js#L83) |
+| POST | `/settings/ssh-access/reload-keystore` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:68](../server/src/routes/api/sshAccess.js#L68) |
+| POST | `/settings/ssh-access/reload-state` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:63](../server/src/routes/api/sshAccess.js#L63) |
+| POST | `/settings/ssh-access/scan` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:58](../server/src/routes/api/sshAccess.js#L58) |
+| POST | `/settings/ssh-access/servers/:id/account` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:184](../server/src/routes/api/sshAccess.js#L184) |
+| GET | `/settings/ssh-access/servers/:id/candidates` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:99](../server/src/routes/api/sshAccess.js#L99) |
+| DELETE | `/settings/ssh-access/servers/:id/inherit` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:178](../server/src/routes/api/sshAccess.js#L178) |
+| POST | `/settings/ssh-access/servers/:id/installed-keys` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:103](../server/src/routes/api/sshAccess.js#L103) |
+| POST | `/settings/ssh-access/servers/:id/key` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:92](../server/src/routes/api/sshAccess.js#L92) |
+| POST | `/settings/ssh-access/servers/:id/shared-password` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:192](../server/src/routes/api/sshAccess.js#L192) |
+| POST | `/settings/ssh-access/servers/:id/test` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:111](../server/src/routes/api/sshAccess.js#L111) |
+| POST | `/settings/ssh-access/servers/inherit` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:170](../server/src/routes/api/sshAccess.js#L170) |
+| POST | `/settings/ssh-access/servers/os` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `reauth` | [server/src/routes/api/sshAccess.js:198](../server/src/routes/api/sshAccess.js#L198) |
+| GET | `/settings/ssh-access/usage` | 역할 `admin` · `requireSettingsOwner` · `untrap` | [server/src/routes/api/sshAccess.js:246](../server/src/routes/api/sshAccess.js#L246) |
 | GET | `/summary` | — | [server/src/routes/api/inventory.js:177](../server/src/routes/api/inventory.js#L177) |
 | GET | `/summary/os-actual` | — | [server/src/routes/api/inventory.js:373](../server/src/routes/api/inventory.js#L373) |
 | POST | `/tool-usage` | — | [server/src/routes/api/inventory.js:777](../server/src/routes/api/inventory.js#L777) |
@@ -1176,6 +1198,14 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/bareos-backup/restore/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1431](../server/src/routes/api/bareosBackup.js#L1431) |
 | GET | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:596](../server/src/routes/api/bareosBackup.js#L596) |
 | PUT | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` · `textFields` | [server/src/routes/api/bareosBackup.js:645](../server/src/routes/api/bareosBackup.js#L645) |
+| GET | `/tools/bareos-backup/settings/accounts` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:240](../server/src/routes/api/bareosManage.js#L240) |
+| POST | `/tools/bareos-backup/settings/accounts/bulk` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:251](../server/src/routes/api/bareosManage.js#L251) |
+| GET | `/tools/bareos-backup/settings/corp` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:126](../server/src/routes/api/bareosManage.js#L126) |
+| GET | `/tools/bareos-backup/settings/corp/:directorId/config` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:145](../server/src/routes/api/bareosManage.js#L145) |
+| POST | `/tools/bareos-backup/settings/corp/:directorId/manage` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:172](../server/src/routes/api/bareosManage.js#L172) |
+| GET | `/tools/bareos-backup/settings/corp/:directorId/missing` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:212](../server/src/routes/api/bareosManage.js#L212) |
+| POST | `/tools/bareos-backup/settings/corp/:directorId/reregister` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:218](../server/src/routes/api/bareosManage.js#L218) |
+| POST | `/tools/bareos-backup/settings/corp/:directorId/scan` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:155](../server/src/routes/api/bareosManage.js#L155) |
 | POST | `/tools/bareos-backup/settings/directors` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:678](../server/src/routes/api/bareosBackup.js#L678) |
 | DELETE | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:718](../server/src/routes/api/bareosBackup.js#L718) |
 | PUT | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:698](../server/src/routes/api/bareosBackup.js#L698) |
@@ -1187,6 +1217,20 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bareos-backup/settings/directors/:directorId/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:788](../server/src/routes/api/bareosBackup.js#L788) |
 | GET | `/tools/bareos-backup/settings/directors/:directorId/suggest` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:797](../server/src/routes/api/bareosBackup.js#L797) |
 | POST | `/tools/bareos-backup/settings/directors/:directorId/test` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:737](../server/src/routes/api/bareosBackup.js#L737) |
+| GET | `/tools/bareos-backup/settings/install` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosInstall.js:87](../server/src/routes/api/bareosInstall.js#L87) |
+| DELETE | `/tools/bareos-backup/settings/install/bundle/:version` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:143](../server/src/routes/api/bareosInstall.js#L143) |
+| POST | `/tools/bareos-backup/settings/install/bundle/fetch` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:106](../server/src/routes/api/bareosInstall.js#L106) |
+| POST | `/tools/bareos-backup/settings/install/bundle/rescan` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:116](../server/src/routes/api/bareosInstall.js#L116) |
+| PUT | `/tools/bareos-backup/settings/install/bundle/source` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:125](../server/src/routes/api/bareosInstall.js#L125) |
+| GET | `/tools/bareos-backup/settings/install/jobs/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosInstall.js:199](../server/src/routes/api/bareosInstall.js#L199) |
+| POST | `/tools/bareos-backup/settings/install/jobs/:id/fd-ini` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:256](../server/src/routes/api/bareosInstall.js#L256) |
+| POST | `/tools/bareos-backup/settings/install/jobs/:id/fd-thumbprint` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:245](../server/src/routes/api/bareosInstall.js#L245) |
+| POST | `/tools/bareos-backup/settings/install/jobs/:id/retry` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:207](../server/src/routes/api/bareosInstall.js#L207) |
+| POST | `/tools/bareos-backup/settings/install/jobs/:id/rollback` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:231](../server/src/routes/api/bareosInstall.js#L231) |
+| POST | `/tools/bareos-backup/settings/install/jobs/:id/stop` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:219](../server/src/routes/api/bareosInstall.js#L219) |
+| POST | `/tools/bareos-backup/settings/install/link-target` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:157](../server/src/routes/api/bareosInstall.js#L157) |
+| POST | `/tools/bareos-backup/settings/install/precheck` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:175](../server/src/routes/api/bareosInstall.js#L175) |
+| POST | `/tools/bareos-backup/settings/install/start` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:187](../server/src/routes/api/bareosInstall.js#L187) |
 | GET | `/tools/bareos-backup/vm-candidates` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:936](../server/src/routes/api/bareosBackup.js#L936) |
 | GET | `/tools/bareos-detail` | 권한 `tools` | [server/src/routes/api/bareosViews.js:200](../server/src/routes/api/bareosViews.js#L200) |
 | GET | `/tools/bareos-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/bareosViews.js:231](../server/src/routes/api/bareosViews.js#L231) |
@@ -1211,24 +1255,24 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bm-folders/power-state` | 권한 `tools` | [server/src/routes/api/bmFolders.js:819](../server/src/routes/api/bmFolders.js#L819) |
 | GET | `/tools/bm-folders/search` | 권한 `tools` | [server/src/routes/api/bmFolders.js:602](../server/src/routes/api/bmFolders.js#L602) |
 | GET | `/tools/bm-folders/trend` | 권한 `tools` | [server/src/routes/api/bmFolders.js:1065](../server/src/routes/api/bmFolders.js#L1065) |
-| GET | `/tools/bm-storage` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:173](../server/src/routes/api/bmstor.js#L173) |
-| GET | `/tools/bm-storage/auth-choices` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/bmstor.js:642](../server/src/routes/api/bmstor.js#L642) |
-| POST | `/tools/bm-storage/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:797](../server/src/routes/api/bmstor.js#L797) |
-| GET | `/tools/bm-storage/compare` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:199](../server/src/routes/api/bmstor.js#L199) |
-| GET | `/tools/bm-storage/compare-set` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:432](../server/src/routes/api/bmstor.js#L432) |
-| GET | `/tools/bm-storage/export.csv` | 역할 `admin` · `csvPerm` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:683](../server/src/routes/api/bmstor.js#L683) |
-| GET | `/tools/bm-storage/history` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:398](../server/src/routes/api/bmstor.js#L398) |
-| POST | `/tools/bm-storage/import` | 역할 `admin` · `csvPerm` · `fullScopeOnly` · `textFields` | [server/src/routes/api/bmstor.js:708](../server/src/routes/api/bmstor.js#L708) |
-| GET | `/tools/bm-storage/io/series` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:258](../server/src/routes/api/bmstor.js#L258) |
-| GET | `/tools/bm-storage/sample.csv` | 역할 `admin` · `csvPerm` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:702](../server/src/routes/api/bmstor.js#L702) |
-| POST | `/tools/bm-storage/servers` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/bmstor.js:596](../server/src/routes/api/bmstor.js#L596) |
-| DELETE | `/tools/bm-storage/servers/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:664](../server/src/routes/api/bmstor.js#L664) |
-| PUT | `/tools/bm-storage/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:673](../server/src/routes/api/bmstor.js#L673) |
-| GET | `/tools/bm-usage` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1017](../server/src/routes/api/bmUsage.js#L1017) |
+| GET | `/tools/bm-storage` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:174](../server/src/routes/api/bmstor.js#L174) |
+| GET | `/tools/bm-storage/auth-choices` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/bmstor.js:644](../server/src/routes/api/bmstor.js#L644) |
+| POST | `/tools/bm-storage/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:799](../server/src/routes/api/bmstor.js#L799) |
+| GET | `/tools/bm-storage/compare` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:201](../server/src/routes/api/bmstor.js#L201) |
+| GET | `/tools/bm-storage/compare-set` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:434](../server/src/routes/api/bmstor.js#L434) |
+| GET | `/tools/bm-storage/export.csv` | 역할 `admin` · `csvPerm` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:685](../server/src/routes/api/bmstor.js#L685) |
+| GET | `/tools/bm-storage/history` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:400](../server/src/routes/api/bmstor.js#L400) |
+| POST | `/tools/bm-storage/import` | 역할 `admin` · `csvPerm` · `fullScopeOnly` · `textFields` | [server/src/routes/api/bmstor.js:710](../server/src/routes/api/bmstor.js#L710) |
+| GET | `/tools/bm-storage/io/series` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:260](../server/src/routes/api/bmstor.js#L260) |
+| GET | `/tools/bm-storage/sample.csv` | 역할 `admin` · `csvPerm` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:704](../server/src/routes/api/bmstor.js#L704) |
+| POST | `/tools/bm-storage/servers` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/bmstor.js:598](../server/src/routes/api/bmstor.js#L598) |
+| DELETE | `/tools/bm-storage/servers/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:666](../server/src/routes/api/bmstor.js#L666) |
+| PUT | `/tools/bm-storage/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bmstor.js:675](../server/src/routes/api/bmstor.js#L675) |
+| GET | `/tools/bm-usage` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1018](../server/src/routes/api/bmUsage.js#L1018) |
 | GET | `/tools/bm-usage/accounts` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:128](../server/src/routes/api/bmOnboard.js#L128) |
 | POST | `/tools/bm-usage/accounts` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` · `textFields` · `accountFirst` · `reauth` | [server/src/routes/api/bmOnboard.js:152](../server/src/routes/api/bmOnboard.js#L152) |
 | DELETE | `/tools/bm-usage/accounts/:id` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/bmOnboard.js:162](../server/src/routes/api/bmOnboard.js#L162) |
-| GET | `/tools/bm-usage/activity` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1285](../server/src/routes/api/bmUsage.js#L1285) |
+| GET | `/tools/bm-usage/activity` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1287](../server/src/routes/api/bmUsage.js#L1287) |
 | GET | `/tools/bm-usage/annotations` | 권한 `tools` | [server/src/routes/api/bmAnnotations.js:192](../server/src/routes/api/bmAnnotations.js#L192) |
 | POST | `/tools/bm-usage/annotations` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmAnnotations.js:196](../server/src/routes/api/bmAnnotations.js#L196) |
 | DELETE | `/tools/bm-usage/annotations/:id` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmAnnotations.js:198](../server/src/routes/api/bmAnnotations.js#L198) |
@@ -1236,20 +1280,20 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bm-usage/capacity` | 권한 `tools` | [server/src/routes/api/bmCapacity.js:112](../server/src/routes/api/bmCapacity.js#L112) |
 | GET | `/tools/bm-usage/capacity/:key` | 권한 `tools` | [server/src/routes/api/bmCapacity.js:113](../server/src/routes/api/bmCapacity.js#L113) |
 | POST | `/tools/bm-usage/capacity/recompute` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmCapacity.js:114](../server/src/routes/api/bmCapacity.js#L114) |
-| POST | `/tools/bm-usage/collect` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1256](../server/src/routes/api/bmUsage.js#L1256) |
+| POST | `/tools/bm-usage/collect` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1258](../server/src/routes/api/bmUsage.js#L1258) |
 | GET | `/tools/bm-usage/collect-health` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmCollectHealth.js:173](../server/src/routes/api/bmCollectHealth.js#L173) |
 | GET | `/tools/bm-usage/compare` | 권한 `tools` | [server/src/routes/api/bmCompare.js:267](../server/src/routes/api/bmCompare.js#L267) |
 | POST | `/tools/bm-usage/compare/focus` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmCompare.js:268](../server/src/routes/api/bmCompare.js#L268) |
 | GET | `/tools/bm-usage/compare/sets` | 권한 `tools` | [server/src/routes/api/bmCompare.js:269](../server/src/routes/api/bmCompare.js#L269) |
 | PUT | `/tools/bm-usage/compare/sets` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmCompare.js:270](../server/src/routes/api/bmCompare.js#L270) |
 | DELETE | `/tools/bm-usage/compare/sets/:id` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmCompare.js:271](../server/src/routes/api/bmCompare.js#L271) |
-| PUT | `/tools/bm-usage/distribute` | 역할 `admin` · `fleetOnly` · `distOwnerOnly` | [server/src/routes/api/bmUsage.js:1496](../server/src/routes/api/bmUsage.js#L1496) |
-| PUT | `/tools/bm-usage/distribute/edge` | 역할 `admin` · `fleetOnly` · `distOwnerOnly` | [server/src/routes/api/bmUsage.js:1526](../server/src/routes/api/bmUsage.js#L1526) |
-| GET | `/tools/bm-usage/edges` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1343](../server/src/routes/api/bmUsage.js#L1343) |
-| POST | `/tools/bm-usage/edges/pull` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1434](../server/src/routes/api/bmUsage.js#L1434) |
-| GET | `/tools/bm-usage/faults` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1156](../server/src/routes/api/bmUsage.js#L1156) |
+| PUT | `/tools/bm-usage/distribute` | 역할 `admin` · `fleetOnly` · `distOwnerOnly` | [server/src/routes/api/bmUsage.js:1498](../server/src/routes/api/bmUsage.js#L1498) |
+| PUT | `/tools/bm-usage/distribute/edge` | 역할 `admin` · `fleetOnly` · `distOwnerOnly` | [server/src/routes/api/bmUsage.js:1528](../server/src/routes/api/bmUsage.js#L1528) |
+| GET | `/tools/bm-usage/edges` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1345](../server/src/routes/api/bmUsage.js#L1345) |
+| POST | `/tools/bm-usage/edges/pull` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1436](../server/src/routes/api/bmUsage.js#L1436) |
+| GET | `/tools/bm-usage/faults` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1158](../server/src/routes/api/bmUsage.js#L1158) |
 | GET | `/tools/bm-usage/focus` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:301](../server/src/routes/api/bmPerfOps.js#L301) |
-| GET | `/tools/bm-usage/history` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1213](../server/src/routes/api/bmUsage.js#L1213) |
+| GET | `/tools/bm-usage/history` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1215](../server/src/routes/api/bmUsage.js#L1215) |
 | GET | `/tools/bm-usage/idle` | 권한 `tools` | [server/src/routes/api/bmIdle.js:173](../server/src/routes/api/bmIdle.js#L173) |
 | POST | `/tools/bm-usage/idle/recompute` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmIdle.js:177](../server/src/routes/api/bmIdle.js#L177) |
 | POST | `/tools/bm-usage/idle/review` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmIdle.js:174](../server/src/routes/api/bmIdle.js#L174) |
@@ -1276,32 +1320,35 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bm-usage/perf-rules` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:311](../server/src/routes/api/bmPerfOps.js#L311) |
 | PUT | `/tools/bm-usage/perf-rules` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` | [server/src/routes/api/bmPerfOps.js:312](../server/src/routes/api/bmPerfOps.js#L312) |
 | POST | `/tools/bm-usage/perf-rules/dry-run` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/bmPerfOps.js:313](../server/src/routes/api/bmPerfOps.js#L313) |
-| GET | `/tools/bm-usage/perf/:key` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1129](../server/src/routes/api/bmUsage.js#L1129) |
-| GET | `/tools/bm-usage/perf/:key/devices` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1133](../server/src/routes/api/bmUsage.js#L1133) |
-| GET | `/tools/bm-usage/perf/:key/faults` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1152](../server/src/routes/api/bmUsage.js#L1152) |
+| GET | `/tools/bm-usage/perf/:key` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1131](../server/src/routes/api/bmUsage.js#L1131) |
+| GET | `/tools/bm-usage/perf/:key/baseline` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:308](../server/src/routes/api/bmPerfOps.js#L308) |
+| GET | `/tools/bm-usage/perf/:key/changes` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:308](../server/src/routes/api/bmPerfOps.js#L308) |
+| GET | `/tools/bm-usage/perf/:key/compare` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:308](../server/src/routes/api/bmPerfOps.js#L308) |
+| GET | `/tools/bm-usage/perf/:key/devices` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1135](../server/src/routes/api/bmUsage.js#L1135) |
+| GET | `/tools/bm-usage/perf/:key/faults` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1154](../server/src/routes/api/bmUsage.js#L1154) |
 | GET | `/tools/bm-usage/perf/:key/focus` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:302](../server/src/routes/api/bmPerfOps.js#L302) |
 | POST | `/tools/bm-usage/perf/:key/focus` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmPerfOps.js:304](../server/src/routes/api/bmPerfOps.js#L304) |
 | GET | `/tools/bm-usage/perf/:key/focus/:id` | 권한 `tools` | [server/src/routes/api/bmPerfOps.js:303](../server/src/routes/api/bmPerfOps.js#L303) |
 | POST | `/tools/bm-usage/perf/:key/focus/:id/stop` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmPerfOps.js:305](../server/src/routes/api/bmPerfOps.js#L305) |
-| GET | `/tools/bm-usage/perf/:key/history` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1132](../server/src/routes/api/bmUsage.js#L1132) |
+| GET | `/tools/bm-usage/perf/:key/history` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1134](../server/src/routes/api/bmUsage.js#L1134) |
 | GET | `/tools/bm-usage/perf/:key/logs` | 권한 `tools` | [server/src/routes/api/bmLogs.js:155](../server/src/routes/api/bmLogs.js#L155) |
 | GET | `/tools/bm-usage/perf/:key/playbook` | 권한 `tools` | [server/src/routes/api/bmPlaybookSlo.js:199](../server/src/routes/api/bmPlaybookSlo.js#L199) |
-| GET | `/tools/bm-usage/perf/:key/ports` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1135](../server/src/routes/api/bmUsage.js#L1135) |
-| GET | `/tools/bm-usage/perf/:key/profile` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1147](../server/src/routes/api/bmUsage.js#L1147) |
+| GET | `/tools/bm-usage/perf/:key/ports` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1137](../server/src/routes/api/bmUsage.js#L1137) |
+| GET | `/tools/bm-usage/perf/:key/profile` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1149](../server/src/routes/api/bmUsage.js#L1149) |
 | GET | `/tools/bm-usage/perf/:key/slo` | 권한 `tools` | [server/src/routes/api/bmPlaybookSlo.js:200](../server/src/routes/api/bmPlaybookSlo.js#L200) |
-| POST | `/tools/bm-usage/perf/:key/snapshot` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1160](../server/src/routes/api/bmUsage.js#L1160) |
-| GET | `/tools/bm-usage/perf/:key/snapshots` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1168](../server/src/routes/api/bmUsage.js#L1168) |
-| GET | `/tools/bm-usage/perf/:key/snapshots/:id` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1169](../server/src/routes/api/bmUsage.js#L1169) |
+| POST | `/tools/bm-usage/perf/:key/snapshot` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1162](../server/src/routes/api/bmUsage.js#L1162) |
+| GET | `/tools/bm-usage/perf/:key/snapshots` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1170](../server/src/routes/api/bmUsage.js#L1170) |
+| GET | `/tools/bm-usage/perf/:key/snapshots/:id` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1171](../server/src/routes/api/bmUsage.js#L1171) |
 | GET | `/tools/bm-usage/perf/:key/top` | 권한 `tools` | [server/src/routes/api/bmTop.js:127](../server/src/routes/api/bmTop.js#L127) |
 | GET | `/tools/bm-usage/perf/:key/top/band` | 권한 `tools` | [server/src/routes/api/bmTop.js:128](../server/src/routes/api/bmTop.js#L128) |
-| GET | `/tools/bm-usage/perf/:key/tuning` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1146](../server/src/routes/api/bmUsage.js#L1146) |
+| GET | `/tools/bm-usage/perf/:key/tuning` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1148](../server/src/routes/api/bmUsage.js#L1148) |
 | GET | `/tools/bm-usage/playbooks` | 권한 `tools` | [server/src/routes/api/bmPlaybookSlo.js:198](../server/src/routes/api/bmPlaybookSlo.js#L198) |
-| DELETE | `/tools/bm-usage/port-map` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1210](../server/src/routes/api/bmUsage.js#L1210) |
-| PUT | `/tools/bm-usage/port-map` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1209](../server/src/routes/api/bmUsage.js#L1209) |
+| DELETE | `/tools/bm-usage/port-map` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1212](../server/src/routes/api/bmUsage.js#L1212) |
+| PUT | `/tools/bm-usage/port-map` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1211](../server/src/routes/api/bmUsage.js#L1211) |
 | GET | `/tools/bm-usage/power` | 권한 `tools` | [server/src/routes/api/bmPower.js:137](../server/src/routes/api/bmPower.js#L137) |
-| GET | `/tools/bm-usage/profiles` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1148](../server/src/routes/api/bmUsage.js#L1148) |
-| PUT | `/tools/bm-usage/purpose` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1149](../server/src/routes/api/bmUsage.js#L1149) |
-| PUT | `/tools/bm-usage/settings` | 역할 `admin` | [server/src/routes/api/bmUsage.js:1573](../server/src/routes/api/bmUsage.js#L1573) |
+| GET | `/tools/bm-usage/profiles` | 권한 `tools` | [server/src/routes/api/bmUsage.js:1150](../server/src/routes/api/bmUsage.js#L1150) |
+| PUT | `/tools/bm-usage/purpose` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmUsage.js:1151](../server/src/routes/api/bmUsage.js#L1151) |
+| PUT | `/tools/bm-usage/settings` | 역할 `admin` | [server/src/routes/api/bmUsage.js:1575](../server/src/routes/api/bmUsage.js#L1575) |
 | GET | `/tools/bm-usage/slo` | 권한 `tools` | [server/src/routes/api/bmPlaybookSlo.js:201](../server/src/routes/api/bmPlaybookSlo.js#L201) |
 | PUT | `/tools/bm-usage/slo` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` | [server/src/routes/api/bmPlaybookSlo.js:202](../server/src/routes/api/bmPlaybookSlo.js#L202) |
 | GET | `/tools/bm-usage/ssh-keys` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bmOnboard.js:82](../server/src/routes/api/bmOnboard.js#L82) |
@@ -1310,7 +1357,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | PUT | `/tools/bm-usage/ssh-keys/:id` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/bmOnboard.js:97](../server/src/routes/api/bmOnboard.js#L97) |
 | POST | `/tools/bm-usage/ssh-keys/:id/passphrase` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/bmOnboard.js:104](../server/src/routes/api/bmOnboard.js#L104) |
 | POST | `/tools/bm-usage/ssh-keys/rotate` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/bmOnboard.js:111](../server/src/routes/api/bmOnboard.js#L111) |
-| PUT | `/tools/bm-usage/tuning/overrides` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` | [server/src/routes/api/bmUsage.js:1150](../server/src/routes/api/bmUsage.js#L1150) |
+| PUT | `/tools/bm-usage/tuning/overrides` | 역할 `admin` · 권한 `tools` · `requireSettingsOwner` | [server/src/routes/api/bmUsage.js:1152](../server/src/routes/api/bmUsage.js#L1152) |
 | GET | `/tools/capacity` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:108](../server/src/routes/api/toolsCapacity.js#L108) |
 | GET | `/tools/capacity-forecast` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:1978](../server/src/routes/api/toolsCapacity.js#L1978) |
 | GET | `/tools/capacity/disk-history` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:1888](../server/src/routes/api/toolsCapacity.js#L1888) |
@@ -1342,6 +1389,13 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/curuser/settings` | 권한 `tools` | [server/src/routes/api/curUser.js:149](../server/src/routes/api/curUser.js#L149) |
 | PUT | `/tools/curuser/settings` | 역할 `admin` | [server/src/routes/api/curUser.js:191](../server/src/routes/api/curUser.js#L191) |
 | GET | `/tools/cvp` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:331](../server/src/routes/api/cvp.js#L331) |
+| GET | `/tools/cvp/bulk/servers/export.csv` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:74](../server/src/routes/api/cvpBulk.js#L74) |
+| GET | `/tools/cvp/bulk/servers/export.txt` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:90](../server/src/routes/api/cvpBulk.js#L90) |
+| POST | `/tools/cvp/bulk/servers/import` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:151](../server/src/routes/api/cvpBulk.js#L151) |
+| POST | `/tools/cvp/bulk/servers/import/test` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:112](../server/src/routes/api/cvpBulk.js#L112) |
+| GET | `/tools/cvp/bulk/servers/import/test/:id` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:140](../server/src/routes/api/cvpBulk.js#L140) |
+| GET | `/tools/cvp/bulk/servers/sample.csv` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:97](../server/src/routes/api/cvpBulk.js#L97) |
+| GET | `/tools/cvp/bulk/servers/sample.txt` | 역할 `admin` · 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvpBulk.js:102](../server/src/routes/api/cvpBulk.js#L102) |
 | GET | `/tools/cvp/cfgbak` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:157](../server/src/routes/api/cvpCfg.js#L157) |
 | POST | `/tools/cvp/cfgbak/base` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:233](../server/src/routes/api/cvpCfg.js#L233) |
 | POST | `/tools/cvp/cfgbak/collect` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:248](../server/src/routes/api/cvpCfg.js#L248) |
@@ -2056,21 +2110,23 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
-| `fullScopeOnly` | 420 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
+| `fullScopeOnly` | 449 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 277 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
-| `requireSettingsOwner` | 146 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
-| `textFields` | 134 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
+| `requireSettingsOwner` | 168 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
+| `textFields` | 148 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
 | `requireCentral` | 88 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
 | `fullRwOnly` | 62 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403. |
-| `reauth` | 47 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
+| `reauth` | 59 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
 | `pwSafe` | 40 | 핸들러 래퍼(v3.92 — `routes/admin/pwrotate.js`): 핸들러가 던진 오류를 응답으로 바꾼다(내부 오류의 원문은 싣지 않는다). **미들웨어가 아니라 핸들러를 감싼 것**이다 — 권한 판정은 앞의 `adminOnly` · `fleetOnly` · `requireSettingsOwner`(+ `requireOwnOtp`)가 한다. |
+| `fullWriteOnly` | 40 | **쓰기 범위도 무제한인 계정만**(v2.823 Bareos 설정 쓰기). 조회는 무제한이어도 수정 가능 vCenter(writeVcenters)가 지정된 계정은 403 — 전 법인 공용 쓰기라 쓰기 범위와 교집합할 수 없다. |
 | `csvPerm` | 39 | **CSV 가져오기/내보내기 권한**(`requirePerm('data.csv')` — v2.643). 관리자 이상만(super_admin 항상, admin 은 권한 설정에서 super_admin 이 끌 수 있다). operator·viewer 는 403. |
+| `untrap` | 38 | 본문 모양 정리(키볼트 — `routes/api/keyVault.js`): 글자로 바꾸는 자리를 속이는 칸(`toString` · `valueOf`)을 걷어낸다. 권한 게이트가 아니다. |
 | `demoBlockWrite` | 36 | **데모(손님) 계정 403**(v2.976 집중 모니터링 쓰기 — `isDemoGuest`). `noDemo` 와 같은 뜻 — 관리자 게이트 뒤에 붙는 쓰기 거절이고 권한을 넓히지 않는다. |
 | `fleetWideOnly` | 32 | **전체 범위 계정만**(v2.607 AUTHZ2607-03 — vCenter 등록·데이터 소스 전환·표시 순서). 범위 제한 계정은 403. |
 | `tokenFirst` | 25 | **수집 토큰 확인을 본문 해석보다 먼저** 한다(v2.741 — 토큰 없는 요청이 본문 파서·큰 본문 한도에 닿지 않게). 토큰이 없거나 틀리면 403, 수집 토큰 미설정이면 404. |
 | `requireOwnOtp` | 24 | **본인 OTP 재인증**(1회용·실패 잠금). 호스트 접근 제어 적용·확정처럼 되돌리기 어려운 동작에 붙는다. |
-| `fullWriteOnly` | 24 | **쓰기 범위도 무제한인 계정만**(v2.823 Bareos 설정 쓰기). 조회는 무제한이어도 수정 가능 vCenter(writeVcenters)가 지정된 계정은 403 — 전 법인 공용 쓰기라 쓰기 범위와 교집합할 수 없다. |
 | `guarded` | 19 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
+| `judgeFirst` | 16 | **판정 거절을 OTP 앞에서**(v3.24 서버 접속 반증 F9 — 6회차 A2 와 같은 규칙): 서비스를 `dryRun` 으로 한 번 돌려(로그인 · 쓰기 없음) 없는 계정 · OS 불일치 · 도메인 꼴 · 확인 대상 고르기(need-verify) · 낡은 화면(moved) 같은 거절이면 그대로 돌려준다. 통과면 OTP 뒤에서 같은 판정을 다시 한다. |
 | `requireSuperAdmin` | 15 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `fullReadWriteScopeOnlyWith` | 14 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다. |
 | `adminDetail` | 14 | **관리자 판본만**(v3.60 CVP 설정 백업 — `routes/api/cvpCfg.js`): `isAdminDetailUser`(역할 admin · 데모 계정 아님)가 아니면 403. 가린 설정 판이라도 규칙이 놓친 값이 있을 수 있어 관리자에게만 보인다. |
@@ -2078,6 +2134,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `fleetReadOnly` | 10 | **전체 범위 계정만**(v2.621 SEC-03 — 폴더 사용량 조회. 응답이 RMA 엣지 IP·호스트명·마운트 경로를 싣는다 · v2.622 SEC-03 — GPU 게스트 엣지 배포 설정·엣지 배포 사용자·수집 진단 조회). 범위 제한 계정은 403. |
 | `issueSettingsFleetOnly` | 10 | **전체 범위 계정만**(v2.871 — 이슈 설정: 자동 할당 규칙 · 알림 · 사람별 메일 주소. 전 법인 공용 설정이다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다. |
 | `fullScopeOnlyWith` | 10 | **전체 범위 계정만**(사유 문구를 받는 `fullScopeOnly` — v2.628 SEC2628-01 업그레이드 제어·SEC2628-05 리소스 적정성 진단 등). 범위 제한 계정은 403. |
+| `vaultRead` | 8 | 키볼트 조회 처리기(`routes/api/keyVault.js` — `vaultRead(이름, 함수)` 가 만드는 마지막 처리기 · 게이트가 아니다): 응답을 `no-store` 로 보내고, 실패하면 원문 대신 이름만 남긴다. |
 | `commenters` | 8 | **admin·operator 또는 권한 키 `issues.request`**(v2.881 위키 — 댓글 · 지켜보기. 데모 계정 제외 · 문서의 스페이스가 쓰기 범위 안이어야 한다 — 저장소 `addComment`). |
 | `authMiddleware` | 8 | 세션 토큰 검증(`resolveTokenUser`). 대부분의 `/api/*` 는 마운트에서 이미 걸리고, 여기 보이는 것은 **라우터가 따로 건** 경우다(`/api/auth` 안의 admin 라우트 등). |
 | `auditFullScope` | 7 | **전체 범위 계정만**(v2.932 점검 C1-04 — 감사 로그 `/admin/audit` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 — 본문에 `requiredOwner` 를 싣지 않는다(소유 계정 등록 안내가 틀린 조치가 되지 않게). |
@@ -2089,7 +2146,6 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `siteDetailOnly` | 4 | **관리자 판본만**(v3.103 결정 D4 — `isAdminDetailUser`): 데이터센터(랙 사이트) 이름은 랙 화면에서 가림을 거치는 글이라 데모 계정에는 원문을 주지 않는다(403). |
 | `express.raw` | 4 | 원시 바디 버퍼(업그레이드 번들 등). ⚠ 게이트가 아니다 — 인증을 이 앞에 두어 미인증 요청이 대용량 바디를 적재하지 못하게 한다. |
 | `noDemo` | 4 | **데모(손님) 계정 403**(7b 서버 등록 — `isDemoGuest`). 관리자 게이트 뒤에 붙는 쓰기 거절이고 권한을 넓히지 않는다. |
-| `judgeFirst` | 4 | **판정 거절을 OTP 앞에서**(v3.24 서버 접속 반증 F9 — 6회차 A2 와 같은 규칙): 서비스를 `dryRun` 으로 한 번 돌려(로그인 · 쓰기 없음) 없는 계정 · OS 불일치 · 도메인 꼴 · 확인 대상 고르기(need-verify) · 낡은 화면(moved) 같은 거절이면 그대로 돌려준다. 통과면 OTP 뒤에서 같은 판정을 다시 한다. |
 | `prefsWrite` | 4 | VM 목록 내보내기 내 저장값 쓰기(v2.798) — **데모 손님 403** · 저장 키는 인증된 계정 이름(본문 값 무시) · 손상 파일이면 503 · 감사 로그. |
 | `templateFleetOnly` | 4 | **전체 범위 계정만**(v2.889 — 위키 관리자 템플릿: 모든 스페이스의 새 문서 화면에 보이는 전 법인 공용 설정). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다. |
 | `requireEnrolled` | 4 | OTP **강제 등록 미완료 세션을 차단**한다(v2.206). 부트스트랩 admin 이 등록 전에 API 를 쓰지 못하게 하는 게이트로, 대부분의 `/api/*` 는 마운트에서 이미 걸린다 — 여기 보이는 것은 `/api/auth` 안의 admin 라우트처럼 **라우터가 따로 건** 경우다. |

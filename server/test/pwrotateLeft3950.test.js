@@ -54,7 +54,7 @@ async function verifyInLedger(op, campaign, key, account, value) {
 }
 const vm = (vc, n, o = {}) => ({ id: `${vc}:vm-${n}`, vcenterId: vc, name: `vm${n}`, guestOS: 'Rocky Linux 9 (64-bit)', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ...o });
 // OS 분기의 서버 등록부 쪽은 이 시험의 관심사가 아니다 — 빈 등록부로
-const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux' }, refs: { effectiveAccountOf: () => null }, saveAccountChecked: async () => ({ ok: true }) };
+const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux' }, refs: { accountSides: () => [] }, saveAccountChecked: async () => ({ ok: true }) };
 const NO_SCANS = { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) };
 const NO_GPU = { gpu: { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: {} }), saveGpuGuestSettings: () => {} }, agentGpu: { gpuGuestConfigLoadError: () => null, listAssignedGpuGuestAgents: () => [], getAssignedGpuGuest: () => null, setAssignedGpuGuest: () => {} } };
 

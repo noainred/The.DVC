@@ -37,7 +37,7 @@
 
 회귀: `server/test/serverAccess324.test.js` · 웹 `web/src/views/serverAccessText.test.js`.
 
-- **효력 계정은 `refs.effectiveAccountOf` 하나**(resolveOsAuth · 화면 · 법인 사용 중지 · 승인 전 확인이 같은 함수): 서버 자기 자격(credRef · keyRef · 비밀번호 — `registry.hasOwnCred`)이 있으면 ‘따로 정함’ ·
+- **효력 계정은 `refs.effectiveAccountOf` 하나**(대수 · 막힘 · 되맞춤은 두 쪽을 보는 `accountSides`): 서버 자기 자격(credRef · keyRef · 비밀번호 — `registry.hasOwnCred`)이 있으면 ‘따로 정함’ ·
   없으면 **승인된**(`registry.inheritActive`) 서버만 법인 › OS 종류 → 법인 순 가장 가까운 지정. OS 미지정 서버는 OS 단계를 건너뛴다 · **법인 단계 계정은 OS 계열이 같은 서버에만**(예전 계정 · 미지정 서버 = Linux).
 - **승인(`inherit.key`)은 주소 · 포트 · OS · 법인(`registry.inheritKeyOf`)에 묶인다** — 어느 쓰기 경로로든 넷 중 하나가 바뀌면 효력을 잃는다(요청 본문은 승인 칸을 세울 수 없다 — applyServerInput 이 모르는 칸).
   법인을 빼면 OTP 없는 서버 저장으로 다른 법인 계정 비밀번호가 간다(반증 F1 — 재현). **자기 자격이 생기는 쓰기(서버 저장 · 키 고르기)는 승인을 지운다**(남기면 OTP 없는 ‘떼기’ 로 되산다 — F5).

@@ -16,7 +16,7 @@ import { reqTimeoutMs } from '../agent/envTimeout.js';
 import { ioSampleSec, ioSampleCommand, ioResultFromExec } from './diskstats.js'; // v2.915: 디스크 I/O 표본(설계 bm-san-compare §4.1)
 
 /** 146회차: 접속 자격이 없어 붙지 않은 결과 문구(엣지에서도 같은 판 — refs 를 들이지 않는다: 등록부 ↔ 이 모듈 순환 import 를 만들지 않게). */
-export const NO_CRED_TEXT = '이 서버에 접속 자격(키 · 비밀번호)이 없어 접속하지 않았습니다(빈 비밀번호로 시도하지 않습니다) — 서버 등록에서 비밀번호를 넣거나 키 · 공통 계정을 정하세요.';
+export const NO_CRED_TEXT = '이 서버에 접속 자격(키 · 비밀번호)이 없어 접속하지 않았습니다(빈 비밀번호로 시도하지 않습니다) — 이 서버를 등록한 포탈의 설정 › 보안 › 키볼트(꺼져 있으면 서버 등록)에서 계정을 정하세요.';
 
 /** 마운트 경로 검증 — 절대경로 + 안전 문자만(공백/따옴표/셸 메타문자 거부 = 명령 주입 방어). */
 export const MOUNT_RE = /^\/[A-Za-z0-9._\/-]*$/;
@@ -132,7 +132,7 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
   const { mounts, errors } = sanitizeMounts(server.mounts);
   if (!mounts.length) return { ok: false, mounts: [], error: errors[0] || '측정할 마운트 포인트가 없습니다.' };
   // 7b: 키 · 공통 계정 참조를 해석하지 못했으면 접속하지 않는다(bmusage/onboard/refs.js withResolvedAuth — 빈 비밀번호로 시도해 계정을 잠그지 않게).
-  if (server.authError) return { ok: false, mounts: [], error: String(server.authError).slice(0, 300) };
+  if (server.authError) return { ok: false, mounts: [], error: String(server.authError).slice(0, 300), credCode: String(server.authErrorCode || 'cred').slice(0, 40) };   // credCode — 화면이 까닭을 가르는 표지만(정지 판정 · 사용 기록은 예전처럼 문구 · authErrorCode 를 본다)
   // 점검 2회차 Q1(b) · B1: 로그인 뒤 실패는 markLoggedIn(계정 탐침이 성공으로 본다 — 직렬 풀기 금지) · 비밀번호를 보낸 뒤 판정 모름은 markPasswordSent
   let logged = false; let pwSent = false;
   // 146회차(141 결정 D2): 비밀번호도 키도 없으면 접속하지 않는다 — 엣지 위임 잡(agent/bmstorWorker) · 중앙 PUSH(/api/collector/bmstor-collect)가 받은 서버도

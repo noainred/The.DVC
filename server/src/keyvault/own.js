@@ -45,10 +45,11 @@ export class KeyvaultError extends Error {
 }
 
 const NO_ORPHANS = Object.freeze({ n: 0, lost: 0 });
+const NO_OTHERS = Object.freeze({ opened: 0, lost: 0 });
 const isStr = (v) => typeof v === 'string' && v !== '';
 const KEY_CHECK_TEXT = 'keyvault-key-check-v1';
 /** 다시 만드는 길(화면 · 서버 로그 공용 문구) — 두 곳에 같은 값을 두는 기간에는 등록부가 원본이라 저장소를 치우면 다시 만들어진다. */
-export const REBUILD_GUIDE = '계속 읽지 못하면 keyvault.db 파일을 다른 곳으로 옮기세요 — 1분 안에 등록부의 값으로 저장소를 다시 만듭니다.';
+export const REBUILD_GUIDE = '계속 읽지 못하면 keyvault.db · keyvault.db-wal · keyvault.db-shm 을 함께(지우지 말고) 다른 곳으로 옮기세요 — 1분 안에 저장소를 새로 만듭니다. 서버마다의 비밀번호는 서버 등록부의 값으로 다시 채워집니다. 사용자 구분과 구분 전체 계정은 이 파일에만 있어, 따로 보관한 keyvault.db 가 없으면 다시 넣어야 합니다(지금 실행 중인 포탈이 읽어 둔 것은 다시 씁니다).';
 export const saltOf = (sealed) => String(sealed).split('$', 5)[4] || '';
 
 /* ── 열쇠 판정(accounts.js 와 함께 쓴다) ───────────────────────────── */
@@ -101,6 +102,13 @@ export function fileSealRefusal(name, what) {
   if (!isOtherKey({ check: 'other', ...sealedTally({ only: name }) })) return null;   // 확인 값이 없는 파일이다 — ‘하나라도 열리면’ 이 아니라 ‘많이 열리면’ 으로 본다(다른 키로 한 건 저장한 뒤에는 하나는 열린다)
   return { status: 503, code: 'key-changed', reason: `암호화 키가 ${what}(${name})의 비밀번호를 저장할 때의 키와 다릅니다 — 지금 키로 저장한 비밀번호는 원래 키를 되돌리면 열 수 없습니다. 원래 키(secrets-key 또는 SECRETS_KEY)를 되돌리고 재시작하거나, 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하세요.` };
 }
+/** 이 저장소의 봉인 값이 지금 키로 몇 개 열리는가 — 열쇠 판정은 저장소 **전체**로 한다(한 표만 보면, 못 푸는 비밀번호만 남은 저장소에 구분 계정 하나를 넣은 것이 확인 값을 지금 키로 바꿔 섞임 방지를 끈다). skip — 이미 메모리로 센 접두. */
+export function storeTally(db, skip = '') {
+  const n = { opened: 0, lost: 0 }; const add = (s) => { n[openStrict(s).ok ? 'opened' : 'lost'] += 1; };
+  for (const r of db.all('SELECT target, sealed FROM own_cred')) if (!skip || !r.target.startsWith(skip)) add(r.sealed);
+  for (const r of db.all('SELECT sealed FROM kv_acct')) add(r.sealed);
+  return n;
+}
 
 export function failOf(e) {
   const code = String(e?.code || 'write-failed').slice(0, 40);
@@ -116,8 +124,13 @@ export const REBUILD_CODES = new Set(['open-failed', 'read-failed']);
 export const openFail = (o) => ({ code: o.code, reason: o.state === 'unreadable' && REBUILD_CODES.has(o.code) ? `${o.reason} ${REBUILD_GUIDE}` : o.reason });
 /** 지운 대상 기억의 상한(등록부 상한 1,000대의 두 배 — 저장소를 오래 못 쓰는 동안에도 파일이 끝없이 늘지 않게). */
 const DROP_MAX = 2000;
+/** 새 비밀번호의 출처(호출부가 정한다) — 직접 입력 · 일괄 변경 · 가져오기. 옮김(moved) · 등록부에 맞춤(resync)은 settle 이 스스로 적는다. */
+const SRC = new Set(['set', 'rotate', 'import']);
 const isSqliteError = (e) => typeof e?.errcode === 'number' || String(e?.code || '') === 'ERR_SQLITE_ERROR';
 
+/* 전용 계정 저장소들(접두마다 마지막에 만든 것) — 구분 전체 계정의 저장이 그 판정을 함께 본다: 등록부에만 있는 못 푼 값은 저장소 표에 없어, 확인 값이 아직 없을 때 계정 하나를 넣으면 지금 키로 굳는다. */
+const vaults = new Map();
+export const ownOtherKey = () => [...vaults.values()].some((v) => v());
 /** @param {{prefix:string, what?:string, addrOf:(item:object)=>string, opened?:(item:object)=>boolean}} o  addrOf — 접속처 토큰(주소 · 포트 · 계정 · bindRule.addrKey 같은 정규화) · opened — 등록부가 이 값을 봉인에서 열었는가(평문이면 거짓 — 키의 근거가 아니다) */
 export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSeal = () => true }) {
   let mode = 'off';
@@ -125,6 +138,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
   let mem = new Map();         // 등록부 id → { value: string|null, src, movedAt, changedAt, addr, proof: 봉인을 실제로 연 값인가 }
   let pending = null;          // { code, reason } — 메모리에는 있고 디스크에는 아직 없음
   let base = null;             // unreadable 동안의 등록부 비밀번호(저장이 비밀을 바꾸는지 가른다)
+  let others = NO_OTHERS;      // 이 접두 밖의 봉인 값(다른 구분 · 구분 전체 계정) — 확인 값이 지금 키의 것이 아닐 때만 센다
   let check = 'none';          // 저장소의 키 확인 값(마지막으로 읽었을 때) — otherKey() 의 재료
   let tryAt = 0; let last = null;
   let gen = 0;                 // 메모리와 맞춰 둔 저장소 파일의 번호(db.js) — 다르면(사람이 파일을 옮김 · 바꿈) 다시 맞춘다
@@ -145,7 +159,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     // 정책을 못 읽음(잠금) — 새로 만들지 않는다. 이미 쓰던 저장소는 그대로 읽는다(열쇠가 있으면 열린다 · 새 값 봉인은 sealAlways 가 거절).
     return mode !== 'off' || dbFileState() === 'present' ? 'read' : 'off';
   }
-  function off() { mode = 'off'; issue = null; mem = new Map(); pending = null; base = null; check = 'none'; tryAt = 0; last = null; gen = 0; failAt = 0; broken = false; orphans = NO_ORPHANS; opened = new Map(); }   // known 은 남긴다 — 평문인 동안 지운 서버의 줄을 다시 켰을 때 지운다
+  function off() { mode = 'off'; issue = null; mem = new Map(); pending = null; base = null; check = 'none'; others = NO_OTHERS; tryAt = 0; last = null; gen = 0; failAt = 0; broken = false; orphans = NO_ORPHANS; opened = new Map(); }   // known 은 남긴다 — 평문인 동안 지운 서버의 줄을 다시 켰을 때 지운다
   const snapshot = (items) => new Map(items.map((s) => [String(s.id), s.password]));
   let learned = false;
   const learn = (items) => { for (const s of items) known.add(String(s.id)); learned = true; };
@@ -164,7 +178,8 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
   const lostCount = (m = mem) => { let c = 0; for (const r of m.values()) if (r.value === null) c += 1; return c; };
   const provedCount = (m) => { let c = 0; for (const r of m.values()) if (r.value !== null && r.proof) c += 1; return c; };
   // 등록부에 없는 줄도 따로 센다 — 등록부가 손상돼 빈 목록으로 시작한 채 키까지 다르면, 남아 있는 값이 안 열리는 것이 유일한 단서다(세지 않으면 새 서버의 비밀번호를 틀린 키로 받는다 — 재현)
-  const otherKey = (m = mem, k = orphans) => isOtherKey({ check, lost: lostCount(m), opened: provedCount(m), rest: { opened: k.n - k.lost, lost: k.lost } });
+  const otherKey = (m = mem, k = orphans) => isOtherKey({ check, lost: lostCount(m), opened: provedCount(m), rest: { opened: k.n - k.lost + others.opened, lost: k.lost + others.lost } });
+  const readCheck = (db) => { check = keyCheckOf(db); others = check === 'same' ? NO_OTHERS : storeTally(db, prefix); };
   /**
    * 사람이 지웠는데 저장소의 줄은 아직 지우지 못했을 수 있는 대상 — 등록부 파일에 **같은 쓰기로** 적어 둔다. 프로세스의 기억만 믿으면 저장소가 잠긴 · 못 읽는 · 평문인 동안 지우고
    *   재시작했거나 저장 도중 꺼졌을 때, 지운 서버의 비밀번호가 영영 남았다(재현). 저장소 파일이 없으면 지울 줄도 없다.
@@ -187,6 +202,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     if (mode === 'unreadable') return { status: 503, code: 'keyvault-unreadable', reason: `${issue?.reason || '키볼트 저장소를 읽지 못했습니다.'} ${NOT_SAVED}.` };
     if (want() !== 'on') return { status: 503, code: 'SECRETS_POLICY_UNAVAILABLE', reason: '자격증명 저장 방식(secrets-policy.json)을 읽지 못해 비밀번호를 저장하지 않았습니다 — 설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요.' };
     const k = keyIssue(); if (k) return k;
+    if (otherKey()) { const o = openVaultDb({ now }); if (o.ok) { try { readCheck(o.db); } catch { /* 앞서 읽은 것으로 */ } } }   // 못 푸는 구분 계정을 지웠을 수 있다
     if (otherKey()) return { status: 503, code: 'key-changed', reason: `${check === 'none' ? '저장된 비밀번호를 지금 암호화 키로 하나도 풀지 못했습니다(키가 바뀌었거나, 예전에 키를 잃은 뒤 남은 값입니다)' : '암호화 키가 저장된 비밀번호를 만들 때의 키와 다릅니다'} — 두 키의 값이 섞이지 않게 새 비밀번호를 저장하지 않았습니다. 원래 키(secrets-key 또는 SECRETS_KEY)를 되돌리고 재시작하거나, 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하세요.${check === 'none' ? ' 키는 맞는데 그 값만 깨진 것이면 그 서버를 지우고 다시 등록하세요.' : ''}` };
     const why = blocked(now, peek);
     return why ? { status: 503, code: 'keyvault-write-failed', reason: `${why} ${NOT_SAVED} — 잠시 뒤에 다시 하세요.` } : null;
@@ -251,14 +267,14 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     return { next, why, heal };
   }
   /** 저장할 때 있어야 할 것. fresh — 새 비밀번호가 있는 저장 · changed — 저장소에 쓸 것이 있는 저장(이름 · 주기만이면 거짓). */
-  function fromSave(items, now) {
+  function fromSave(items, now, src = 'set') {
     const next = new Map(); const why = new Map(); let fresh = false; let changed = false;
     for (const s of items) {
       const id = String(s.id); if (next.has(id) || why.has(id)) continue;
       const v = s.password; const cur = mem.get(id); const addr = addrOf(s);
       if (isStr(v)) {
         if (cur && cur.value === v) { next.set(id, cur.addr === addr ? cur : { ...cur, addr }); if (cur.addr !== addr) changed = true; continue; }
-        next.set(id, { value: v, src: 'set', movedAt: cur?.movedAt ?? null, changedAt: now, addr, proof: false }); why.set(id, cur ? 'changed' : 'set'); fresh = true; changed = true;
+        next.set(id, { value: v, src, movedAt: cur?.movedAt ?? null, changedAt: now, addr, proof: false }); why.set(id, cur ? 'changed' : 'set'); fresh = true; changed = true;
       } else if (v === null && cur) next.set(id, cur.addr === addr ? cur : { ...cur, value: null, addr });
       else why.set(id, '');   // 비밀번호 없음(비움) — 있던 것이면 아래에서 ‘바뀐 저장’ 이 된다
     }
@@ -305,7 +321,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
    */
   function settle(o, items, next, { now, why = null, rows = readRows(o.db), reseal = false, wait = true, before = null, inside = null }) {
     const db = o.db; const on = want() === 'on';
-    check = keyCheckOf(db);
+    readCheck(db);
     const plan = diff(rows, items, next, { why, reseal });
     const other = otherKey(next, plan.orphans);
     if (other) plan.set = [];   // 다른 키의 저장소에는 새로 쓰지 않는다(지금 연 값은 메모리에 있어 접속은 된다 · 키가 돌아오면 맞춘다)
@@ -321,7 +337,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
       }
     }
     // 확인 값은 봉인해 쓸 때 함께 적는다(= 마지막으로 쓴 키). 지금 키가 이 설치의 키로 판정됐는데 확인 값만 다르면 고쳐 적는다. 아무 값도 못 연 기동은 적지 않는다
-    const mark = on && !other && check !== 'same' && (plan.set.length > 0 || (check === 'other' && next.size > lost && !keyIssue()));
+    const mark = on && !other && check !== 'same' && (plan.set.length > 0 || (check === 'other' && (next.size > lost || others.opened > 0) && !keyIssue()));
     // 처음 맞춘 결과 — 옮긴 것이 있거나, 옮길 것이 없었을 때. 하나도 못 연 기동(잘못된 키)은 결과가 아니다
     const first = on && !hasFirst && (moved > 0 || lost === 0);
     const writes = plan.set.length + plan.del.length; const old = stale.size > 0;
@@ -386,7 +402,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     if (!o.ok && o.state === 'unreadable') return unreadable(o.code, o.reason);
     let rows = new Map();
     if (o.ok) {
-      try { rows = readRows(o.db); check = keyCheckOf(o.db); }
+      try { rows = readRows(o.db); readCheck(o.db); }
       catch { dropVaultDb(); return unreadable('read-failed', '키볼트 저장소(keyvault.db)를 읽지 못했습니다(손상 · 디스크 오류).'); }   // 손잡이를 놓는다 — 쥐고 있으면 파일을 옮겨도 옛 파일을 계속 읽는다
     }
     const r = fromLoad(items, rows, now); plainBase = null;
@@ -414,7 +430,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
    * @param {Array<{id:string, password:string|null}>} items 저장할 등록부 메모리
    * @param {{write:()=>void, keep:()=>(()=>void)}} file keep 은 지금 파일의 바이트를 잡아 두고 되돌리는 함수를 준다(커밋이 실패하면 부른다)
    */
-  function commit(items, { write, keep }, { now = Date.now() } = {}) {
+  function commit(items, { write, keep, src = 'set' }, { now = Date.now() } = {}) {
     if (mode === 'off') { write(); learn(items); outdate(items); return; }
     if (mode === 'unreadable') {
       const nextBase = snapshot(items);
@@ -422,7 +438,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
       for (const [id, v] of nextBase) if (isStr(v) && (base?.get(id) ?? '') !== v) throw refusalError(writeRefusal(now));
       write(); learn(items); base = nextBase; return;
     }
-    const { next, why, fresh, changed } = fromSave(items, now);
+    const { next, why, fresh, changed } = fromSave(items, now, SRC.has(src) ? src : 'set');
     if (!changed) { write(); mem = next; learn(items); return; }   // 비밀이 달라지지 않는 저장(이름 · 주기) — 저장소를 건드리지 않는다(미뤄 둔 것은 flush 가 옮긴다)
     if (fresh) { const r = writeRefusal(now); if (r) throw refusalError(r); }
     const accept = () => { mem = next; learn(items); };
@@ -481,11 +497,49 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     }
     return { mode, targets: items.length, held, lost, otherKey: otherKey(), keyCheck: check, orphans: { ...orphans }, pending: pending ? { ...pending } : null, issue: issue ? { ...issue } : null, first: firstMeta, last: last ? { ...last } : null, changes };
   }
+  /* ── 등록부에 없는 줄(고아 점검 E1) — 보이고, 사람이 고른 것만 지운다 ── */
+
+  const orphanRows = (db, items) => { const listed = new Set(items.map((s) => String(s.id))); return [...readRows(db)].filter(([id]) => !listed.has(id) && !known.has(id)); };
+  /** 등록부에 없는 줄의 목록(비밀 없음). null = 저장소를 읽지 못함(‘없음’ 이 아니다) · 꺼짐 · 아직 만든 적 없음은 []. @returns {Array<{id:string, addr:string, at:number|null, lost:boolean}>|null} */
+  function orphanList(items) {
+    if (mode === 'off') return [];
+    if (mode === 'unreadable') return null;
+    const o = openVaultDb(); if (!o.ok) return o.state === 'absent' ? [] : null;
+    try { return orphanRows(o.db, items).map(([id, r]) => ({ id, addr: r.addr, at: r.changedAt ?? r.movedAt ?? null, lost: r.value === null })); }
+    catch (e) { if (isCorruptError(e)) noteFail(e, Date.now()); return null; }
+  }
+  /**
+   * 사람이 고른 줄만 지운다. 지금 등록부에 있거나(그 사이 돌아옴) 이미 없는 줄은 건드리지 않고 건수로 말한다.
+   *   키가 다르다고 판정된 동안에는 지우지 않는다 — 못 여는 까닭이 키라서, 원래 키를 되돌리면 열릴 값이다(남은 줄이 그 판정의 근거이기도 하다). 키 분실을 선언하면(SECRETS_KEY_LOST) 지울 수 있다.
+   * @returns {{ok:true, removed:number, kept:number, left:{n:number, lost:number}}|{ok:false, code:string, reason:string, status:number}}
+   */
+  function dropOrphans(items, ids, { now = Date.now(), dryRun = false } = {}) {
+    const no = (code, reason, status) => ({ ok: false, code, reason, status });
+    if (mode !== 'on') return no(mode === 'off' ? 'keyvault-off' : 'keyvault-unreadable', mode === 'off' ? '키볼트를 쓰지 않는 저장 방식입니다.' : `${issue?.reason || '키볼트 저장소를 읽지 못했습니다.'} 지우지 않았습니다.`, mode === 'off' ? 409 : 503);
+    if (otherKey()) return no('key-changed', '암호화 키가 저장된 비밀번호를 만들 때의 키와 다릅니다 — 원래 키를 되돌리면 열릴 수 있는 값이라 지우지 않았습니다.', 409);
+    const o = openVaultDb({ now }); if (!o.ok) return no(o.state === 'absent' ? 'not-found' : 'keyvault-unreadable', o.state === 'absent' ? '지울 것이 없습니다.' : `${openFail(o).reason} 지우지 않았습니다.`, o.state === 'absent' ? 404 : 503);
+    const pick = new Set((Array.isArray(ids) ? ids : []).map(String));
+    try {
+      let removed = 0; const left = { ...NO_ORPHANS };
+      const run = () => {
+        removed = 0; Object.assign(left, NO_ORPHANS);
+        for (const [id, r] of orphanRows(o.db, items)) {
+          if (pick.has(id)) { removed += 1; if (!dryRun) { o.db.run('DELETE FROM own_cred WHERE target = ?', T(id)); note(o.db, id, 'purged', now); } } else { left.n += 1; if (r.value === null) left.lost += 1; }
+        }
+      };
+      if (dryRun) run(); else o.db.tx(run);
+      if (!removed) return no('not-found', '고른 줄이 이미 없거나 그 사이 서버가 등록부에 돌아왔습니다 — 화면을 다시 읽으세요.', 404);
+      if (!dryRun) orphans = left;
+      return { ok: true, removed, kept: pick.size - removed, left };
+    } catch (e) { if (isSqliteError(e)) noteFail(e, now); return no('keyvault-write-failed', `${failOf(e).reason} 지우지 않았습니다.`, 503); }
+  }
+
   /** 값 나이 재료(비밀 없음) — { changedAt, movedAt, src } 또는 null. */
   function ageOf(id) { const r = mode === 'on' ? mem.get(String(id)) : null; return r ? { changedAt: r.changedAt, movedAt: r.movedAt, src: r.src } : null; }
 
   /** 저장 방식이 평문이라고 **확인됐는가** — 못 읽은 것(잠금)은 평문이 아니다. */
   function plainConfirmed() { try { return secretsPolicyCached()?.mode === 'plain'; } catch { return false; } }
 
-  return { ensure, commit, take, status, ageOf, writeRefusal, plainConfirmed, dropList, goneBefore, modeNow: () => mode, _reset: () => { off(); known.clear(); stale.clear(); plainBase = null; learned = false; _wide = null; } };
+  vaults.set(prefix, () => mode === 'on' && otherKey());
+  return { ensure, commit, take, status, ageOf, orphanList, dropOrphans, writeRefusal, plainConfirmed, dropList, goneBefore, modeNow: () => mode, _reset: () => { off(); known.clear(); stale.clear(); plainBase = null; learned = false; _wide = null; } };
 }

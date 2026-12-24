@@ -80,7 +80,8 @@ export class OmeClient {
     return res.status === 204 ? null : res.json();
   }
 
-  async login() {
+  /** once — 비밀번호를 한 번만 보낸다: 세션 로그인이 거부되거나 판정이 없으면 Basic 으로 다시 보내지 않고 던진다(세션 주소가 없는 옛 판 404 · 405 · 501 만 Basic). */
+  async login({ once = false } = {}) {
     try {
       const res = await bmcFetch(`${this.base}/api/SessionService/Sessions`, {
         method: 'POST',
@@ -94,8 +95,13 @@ export class OmeClient {
         const j = await res.json().catch(() => ({}));
         this.sessionHref = j['@odata.id'] || (j.Id ? `/api/SessionService/Sessions('${j.Id}')` : null);
       }
+      else if (once && res.status !== 404 && res.status !== 405 && res.status !== 501) {
+        try { await res.body?.cancel?.(); } catch { /* */ }
+        throw Object.assign(new Error(res.status >= 500 || res.status === 429 ? `OME 세션 만들기 -> ${res.status} ${res.statusText}` : 'OME 인증 실패 (사용자/비밀번호 확인)'), { status: res.status });
+      }
       // If no token, fall through to Basic auth (this.token stays null).
-    } catch {
+    } catch (e) {
+      if (once) throw e;
       // Session endpoint unreachable/old — Basic auth fallback is used.
     }
   }
@@ -204,11 +210,11 @@ export async function fetchOmeDevices(entry) {
 }
 
 /** Quick connectivity test: login + device count + sample power. */
-export async function testOme(entry) {
+export async function testOme(entry, { once = false } = {}) {
   const c = new OmeClient(entry);
   const started = Date.now();
   // 고RTT 블립으로 '연결 실패' 오판되지 않도록 로그인은 1회 재시도.
-  await retryTransient(() => c.login());
+  await (once ? c.login({ once: true }) : retryTransient(() => c.login()));
   try {
     const devices = await c.listDevices();
     let sampleWatts = null;

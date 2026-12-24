@@ -19,7 +19,7 @@ import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { describeError } from '../util/errors.js';
 import { retryTransient } from '../util/resilientFetch.js';
-import { fetchPower, fetchInventory } from './redfish.js';
+import { fetchPower, fetchInventory, loginSingle } from './redfish.js';
 import { testOme } from './ome.js';
 import { expandIpList } from './iprange.js';
 import { bumpFleetRev } from '../insights/fleetRev.js';
@@ -732,11 +732,13 @@ export async function testServer(body) {
   const started = Date.now();
   try {
     if (entry.type === 'ome') {
-      const r = await testOme(normalized);
+      const r = await testOme(normalized, { once: body?.once === true });
       return { ok: true, ms: r.ms, devices: r.devices, auth: r.auth, watts: r.sampleWatts, type: 'ome' };
     }
     // 고RTT 블립으로 '연결 실패' 오판되지 않도록 전력 확인은 1회 재시도.
-    const r = await retryTransient(() => fetchPower(normalized));
+    // once(키볼트 ‘먼저 확인’ · 접속 시험): 비밀번호를 한 번만 보낸다 — 방식마다 한 번씩 보내는 보통 길은 틀린 비밀번호 하나로 장비의 실패를 두세 번 쌓는다(재현). 시한 초과에도 다시 보내지 않는다.
+    if (body?.once === true) await loginSingle(normalized);
+    const r = body?.once === true ? await fetchPower(normalized) : await retryTransient(() => fetchPower(normalized));
     let info = null;
     try { info = await fetchInventory(normalized); } catch { /* power test still succeeds */ }
     return { ok: true, ms: Date.now() - started, watts: r.watts, model: r.model, serviceTag: r.serviceTag, powerState: r.powerState, info };
