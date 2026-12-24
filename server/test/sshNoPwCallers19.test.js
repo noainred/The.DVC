@@ -347,3 +347,13 @@ test('21회차 R21-M1 — 결정의 범위는 둘째 대화다: 첫 대화 코�
   assert.equal(r.kind, 'auth-rejected');
   assert.match(r.reason, /2단계 인증은 지원하지 않습니다/, '21회차 R21-L6: 거부 글에 까닭이 실린다');
 });
+
+test('22회차 R22-L4(시험 공백 Z08 · Z15) — 연결 시험의 거부 글에 2단계 까닭이 실린다 · acct-held 사유 글에는 가운뎃점이 없다', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js');
+  reset('ki2');
+  const r = await testSavedOs({ id: 'o-z08', name: 'bm-z08', host: '127.0.0.1', port: PORT, username: 'root', password: 'Real#1', mounts: [] }, { by: 'own' });
+  assert.equal(r.ok, false);
+  assert.match(String(r.reason), /2단계 인증은 지원하지 않습니다/, `21회차 R21-L6 — 고정 글만 말하면 맞는 계정을 고치러 간다 · ${JSON.stringify(r).slice(0, 300)}`);
+  const C = await import('../src/pwrotate/classify.js');
+  assert.equal(C.REASONS['acct-held'].includes(' · '), false, '재검증 메모가 이 글로 떨어질 때 조각이 남지 않게(21회차 R21-L1)');
+});

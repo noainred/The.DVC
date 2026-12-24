@@ -117,7 +117,7 @@ test('M3 변경 — 바꾼 계정의 su 가 묻지 않으면 root 권한으로 �
   assert.match(C.REASONS['su-unasked-hash'], /해시/);
   s = m3Session({ hash: 'reject' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
-  assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason], ['verify-pending', 'pw-unasked'], '21회차 R21-L2: 해시 \'다름\' 은 근거로 쓰지 않는다(승격 줄이 값으로 읽힐 수 있다 — 되돌리기를 부르지 않음)');
+  assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason], ['verify-pending', 'su-unasked-hash-differ'], '21회차 R21-L2: 해시 \'다름\' 은 근거로 쓰지 않는다(되돌리기를 부르지 않음) · 22회차 R22-L2: 그 사실은 사유로 남긴다(\'모름\' 과 구별)');
   s = m3Session({ hash: 'unknown' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
   assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.unasked], ['verify-pending', 'pw-unasked', ['su:root']], '판정 못 하면 예전처럼');

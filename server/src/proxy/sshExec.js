@@ -172,14 +172,20 @@ const PW_PROMPT_RE = /password|passwd|암호|비밀번호/i;
 // 20회차(반증 R20-L4 — 재현): ① 영어 코드 낱말의 경계는 '글자 · 숫자 · 밑줄 · 하이픈이 아닌 것'(\b 는 하이픈을 경계로 봐 'code-runner' · 'svc-code-deploy' 계정 이름을 코드로 읽었다) ·
 //   ② 비밀번호 낱말에 붙은 코드 낱말('OTPpassword' · 'password_otp')은 코드다 · ③ 코드 낱말 더함 — 1회용 · 일회 용 · 보안카드 · SecurID · Challenge · 2factor.
 //   모두 앵커 · 고정 낱말의 선택지뿐(중첩 반복 없음 — 길이는 위에서 200자로 자른다).
-// 21회차(반증 R21-L4): 낱말 더함 — duo · rsa · sms · 2-factor · secondfactor · dynamic · 일회성 · 추가 인증 · 임시 · 경계 글자에 점 · 역슬래시 · 빗금 · 따옴표를 더함(mfa.svc · CORP\\otp · svc.token 은 이름이다)
-const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|one[ -]?time|oath|2fa|mfa|2[ -]?factor|two[ -]?factor|second[ -]?factor|authenticator|yubikey|securid|challenge|duo|rsa|sms|dynamic)';
-const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_.\\\\/'-])${CODE_CORE}(?=$|[^a-z0-9_.\\\\/'-]|[.](?![a-z0-9]))|코드|일회용|일회 ?용|일회성|1회 ?용|보안 ?카드|인증 ?번호|추가 ?인증|임시|2 ?차|이차|2 ?단계`, 'i');
+// 21회차(반증 R21-L4): 낱말 더함 — duo · sms · 2-factor · secondfactor · 일회성 · 추가 인증 · 이름 토막(점 · 역슬래시가 글자 사이에 든 것 — mfa.svc · CORP\\otp · token.example.com ·
+//   소유격 verify's)은 빼고 본다(비밀번호 낱말이 든 토막은 빼지 않는다 — 'Password.OTP').
+// 22회차(반증 R22-M1 — 재현 · 21회차 판이 만든 회귀): 21회차 판은 이름을 가리려고 **경계 글자**에 빗금 · 점 · 역슬래시 · 따옴표를 더해 'Password/OTP' · 'OTP/Password' ·
+//   'Password (MFA/OTP)' · 'Password.OTP' · "Enter 'otp' password" 를 비밀번호 프롬프트로 읽었다(코드 자리로 비밀번호가 나간다). 경계는 20회차 판(글자 · 숫자 · 밑줄 · 하이픈이 아닌 것)으로
+//   되돌리고, 이름은 토막째 뺀다. 낱말 rsa · dynamic · 임시 는 뺐다(R22-L1 — 'RSA key password' · 'Dynamic DNS password' · 임시 비밀번호 변경 프롬프트가 보통 말이다).
+const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|one[ -]?time|oath|2fa|mfa|2[ -]?factor|two[ -]?factor|second[ -]?factor|authenticator|yubikey|securid|challenge|duo|sms)';
+const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_-])${CODE_CORE}(?=$|[^a-z0-9_-])|코드|일회용|일회 ?용|일회성|1회 ?용|보안 ?카드|인증 ?번호|추가 ?인증|2 ?차|이차|2 ?단계`, 'i');
 const GLUED_CODE_RE = new RegExp(`(?:password|passwd)[_-]?${CODE_CORE}|${CODE_CORE}[_-]?(?:password|passwd)`, 'i');
+/** 이름 토막인가 — user@host · 점 · 역슬래시가 글자 사이에 든 것 · 소유격('s) — 비밀번호 낱말이 든 토막은 이름으로 보지 않는다. */
+const NAME_PIECE_RE = /@|[a-z0-9][.\\][a-z0-9]|^[\w.-]+'s\b/i;
 export function isPasswordPrompt(text) {
   const s = String(text ?? '').slice(0, 200);
   if (!PW_PROMPT_RE.test(s)) return false;
-  const bare = s.split(/\s/).filter((w) => !w.includes('@')).join(' ');   // user@host · user@REALM 토막은 이름이다
+  const bare = s.split(/\s/).filter((w) => !(NAME_PIECE_RE.test(w) && !PW_PROMPT_RE.test(w))).join(' ');   // 이름 토막은 빼고 본다
   return !CODE_WORD_RE.test(bare) && !GLUED_CODE_RE.test(bare);
 }
 /*

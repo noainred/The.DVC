@@ -176,7 +176,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (gone()) { unsure = { account: a, reason: 'timeout' }; break; }
 
       // 5) 검증(로그인 경로에 맞춰 — H5)
-      let v; let how = ''; let bySu = false; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
+      let v; let how = ''; let bySu = false; let hashDiffer = false; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
       try {
         if (session.viaManager) v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: true });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
         else if (self) { const r = await ch.open(t, a, newValue, { signal, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: true }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
@@ -199,12 +199,13 @@ export async function runTarget(ch, t, mode, hooks = {}) {
         const h = await session.verifyHash({ escalation: survey.escalation, loginPw, rootPw, account: a, value: newValue }).catch(() => 'unknown');
         //   21회차(반증 R21-L2): '다름' 은 근거로 쓰지 않는다 — 승격 명령이 승격 비밀번호 줄을 읽지 않으면(sudo 의 명령별 NOPASSWD 등 — 추정) 그 줄이 값으로 읽혀 맞는 값이 '다름' 이 되고
         //   되돌리기까지 부른다. '같음' 만 변경됨 · 그 밖은 예전처럼 검증 대기 · pw-unasked(사람이 확인).
-        if (h === 'ok') { v = 'ok'; how = 'su-unasked-hash'; }
+        if (h === 'ok') { v = 'ok'; how = 'su-unasked-hash'; } else if (h === 'reject') hashDiffer = true;   // 22회차 R22-L2: '다름' 사실은 사유로 남긴다(되돌리기는 부르지 않음)
       }
       if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);   // 해시로도 판정하지 못한 것만 메모(해시로 확인됐으면 사유 글이 그 사실을 말한다)
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
       let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : v === 'held' ? HELD_REASON : STOP_REASON[v] || 'network') : how;
+      if (hashDiffer && state === 'verify-pending') reason = 'su-unasked-hash-differ';
       // 변경 결과를 모르는데 확인도 시한에 끊겼다 — '변경함 · 검증 대기' 라고 하지 않는다(변경 보냄 · 결과 모름 — exec.js 의 시한 처리와 같은 답)
       if (ch1.unknown && gone()) { unsure = { account: a, reason: 'timeout' }; break; }
       if (state === 'changed') { if (self) { loginPw = newValue; session.rekey?.(newValue); } if (a === 'root' && rootPw) rootPw = newValue; }

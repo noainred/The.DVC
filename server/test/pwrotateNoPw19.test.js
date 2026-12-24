@@ -395,8 +395,11 @@ test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코�
     ['Password for code-runner: ', true], ['Password (svc-code-deploy): ', true],
     ['Password for svc_token: ', true], ['Password for token_svc: ', true], ["root's password: ", true], ['Password for user-otp-bot: ', true],
     // 21회차 R21-L4
-    ['Duo password: ', false], ['RSA password: ', false], ['SMS password: ', false], ['2-factor password: ', false], ['secondfactor password: ', false], ['일회성 비밀번호: ', false], ['추가 인증 비밀번호: ', false], ['임시 비밀번호: ', false], ['Dynamic password: ', false],
+    ['Duo password: ', false], ['SMS password: ', false], ['2-factor password: ', false], ['secondfactor password: ', false], ['일회성 비밀번호: ', false], ['추가 인증 비밀번호: ', false],
     ['Password for mfa.svc: ', true], ['Password for otp.admin: ', true], ['(svc.token) Password: ', true], ['Password for CORP\\otp: ', true], ['token.example.com password: ', true], ["verify's password: ", true], ['Enter OTP. Password: ', false],
+    // 22회차 R22-M1(21회차 판: 앞 여섯을 비밀번호로 답함 — 코드 자리로 비밀번호) · R22-L1(21회차 판: 뒤 셋에 답하지 않음)
+    ['Password/OTP: ', false], ['OTP/Password: ', false], ['Password (MFA/OTP): ', false], ['Passcode/Password: ', false], ['Password.OTP: ', false], ["Enter 'otp' password: ", false],
+    ['RSA key password: ', true], ['Dynamic DNS password: ', true], ['임시 비밀번호: ', true], ['Password for root.admin@corp: ', true], ['Password for svc\\backup: ', true],
   ];
   const bad = rows.filter(([p, want]) => SX.isPasswordPrompt(p) !== want).map(([p]) => JSON.stringify(p.slice(0, 50)));
   assert.deepEqual(bad, []);
