@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
 import { withDeadline, deadlineMs } from '../util/deadline.js';
 import { checkPeer, peerApproveWhere } from '../security/peerTrust.js';
+import { sendGate } from '../util/sendGuard.js';
 // v2.605(감사 TIM2605-04 — 재현): 'Number(env) || 기본값' 은 음수·2^31 초과를 통과시켜 setTimeout 이 1ms 가 됐다 —
 //   SSH_EXEC_TIMEOUT_MS=3000000000 이면 모든 SSH 수집(스토리지·SAN·PDU·베어메탈)의 exec 가 2ms 만에 '타임아웃' 이었다.
 //   [1초, 30분] 에 가둔다(빈 값·0·비숫자는 기본값).
@@ -227,7 +228,7 @@ function sshSecondFactorError(kind = 'partial') {
   return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
 }
 
-function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null, onKeySent = null }) {
+function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null, onKeySent = null, maySend = null }) {
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
@@ -242,6 +243,9 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     if (signal?.aborted) return reject(new Error('SSH 접속 취소(타임아웃)'));
     const conn = new SSHClient();
     const t0 = Date.now();
+    // maySend — 비밀번호 · k-i 답을 보내는 그 틱(키는 공개키를 내미는 틱)에 묻는다. 아니면 보내지 않고 **그 자리에서** 끝낸다 — 상대가 연결을 닫을 때까지 기다리면 시한까지 매달린다(재현). 인증 실패가 아니다(util/sendGuard.js)
+    const gate = sendGate(maySend); let held = null;
+    const go = () => { try { gate?.ask(); return true; } catch (e) { held = e; } say('비밀을 보내기 직전에 멈춤 — 부른 쪽의 판정이 바뀌었습니다', 'warn'); signal?.removeEventListener('abort', onAbort); reject(held); try { conn.end(); } catch { /* */ } return false; };
     let hk = null; // 호스트키 판정(S-01) — 거부면 error 를 호스트키 오류로 바꾼다
     say(`SSH 접속 시도 → ${host}:${port} 계정=${username || '(없음)'} 인증=${privateKey ? '개인키' : '비밀번호'}${_legacy ? ' [구형 알고리즘 포함 재시도]' : ''} (readyTimeout ${Math.round(readyTimeout / 1000)}s)`);
     // 취소(signal) — 호출자의 장비당 타임아웃이 접속 대기 중에 만료되면 접속 시도 자체를 끊는다.
@@ -259,6 +263,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     });
     conn.on('error', (e) => {
       signal?.removeEventListener('abort', onAbort);
+      if (held) return;   // 이미 끝냈다(go)
       // S-01: 호스트키 거부는 ssh2 가 'Host denied (verification failed)' 로만 말한다 — 원인(승인 대기·변경·거부)과
       //   조치(설정에서 승인)를 담은 오류로 바꾼다. 인증 실패로 읽히지 않게 code 가 따로 있다(머리말 ⚠⚠).
       if (hk && !hk.ok) {
@@ -273,7 +278,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       if (LEGACY_FALLBACK && LEGACY_ALGOS && !_legacy && NO_MATCH.test(e.message || '')) {
         say('알고리즘 협상 실패 → 구형 알고리즘(diffie-hellman-group1-sha1/ssh-dss/aes-cbc 등)까지 열어 1회 재시도합니다.', 'warn');
         try { conn.end(); } catch { /* */ }
-        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, onKeySent }).then(resolve, reject);
+        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, onKeySent, maySend }).then(resolve, reject);
         return;
       }
       if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
@@ -287,7 +292,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     conn.once('error', () => { settled = true; });
     conn.on('close', () => {
       if (trace) say(`SSH 연결 종료 +${Date.now() - t0}ms`, 'debug');
-      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? sshSecondFactorError(secondFactorRefused) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)')); }
+      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(held || (hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? sshSecondFactorError(secondFactorRefused) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)'))); }
     });
     if (trace) {
       conn.on('banner', (msg) => say(`서버 배너: ${String(msg).trim().slice(0, 300)}`));
@@ -313,6 +318,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       }
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
+      if (prompts.length && !go()) return;   // 답하지 않고 끊었다
       if ((password || singlePasswordAttempt) && prompts.length) notePwSent();
       finish(prompts.map(() => password || ''));
     });
@@ -325,16 +331,20 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     if (privateKey) {
       auth.privateKey = privateKey; if (passphrase) auth.passphrase = passphrase;
       // 19회차 PN-L8: 키 로그인도 ssh2 기본 처리기는 'none' 을 먼저 보낸다 — 서버가 none 을 받아 주면(빈 비밀번호 + PermitEmptyPasswords · 질문 없는 PAM) 키를 내지 않은 채
-      //   로그인된다(키가 맞는지 · 설치됐는지 근거가 아니다). `onKeySent` 를 준 호출부만 **같은 순서**(none → publickey — ssh2 기본 처리기의 목록 그대로 · 이 경로는
-      //   password · agent · hostbased · k-i 를 켜지 않는다)를 이 처리기로 돌리고, publickey 를 고르는 순간 알린다. 'none' 이 받아들여지면 처리기가 다시 불리지 않아 울리지 않는다.
-      //   주지 않은 호출부는 예전 그대로(ssh2 기본 처리기).
-      if (typeof onKeySent === 'function') {
-        const order = ['none', 'publickey']; let at = 0; let told = false;
-        auth.authHandler = () => {
-          if (at >= order.length) return false;
-          const m = order[at++];
-          if (m === 'publickey' && !told) { told = true; try { onKeySent(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } }
-          return m;
+      //   로그인된다(키가 맞는지 · 설치됐는지 근거가 아니다). `onKeySent` 를 준 호출부는 publickey 를 고르는 순간 알림을 받는다(ssh2 기본 처리기의 목록 그대로 — 이 경로는
+      //   password · agent · hostbased · k-i 를 켜지 않는다). 'none' 이 받아들여지면 처리기가 다시 불리지 않아 울리지 않는다.
+      //   병합(main v3.131.4 maySend): 같은 처리기 하나 — none → (서버가 publickey 를 받거나 목록이 없으면) 내밀기 직전에 부른 쪽의 판정(go) → 알림 → publickey.
+      //   둘 다 주지 않은 호출부는 예전 그대로(ssh2 기본 처리기).
+      if (typeof onKeySent === 'function' || maySend) {
+        let step = 0; let told = false;
+        auth.authHandler = (left) => {
+          step += 1;
+          if (step === 1) return 'none';
+          if (step === 2 && (!Array.isArray(left) || left.includes('publickey')) && go()) {
+            if (!told) { told = true; try { onKeySent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } }
+            return 'publickey';
+          }
+          return false;
         };
       }
     } else {
@@ -354,7 +364,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   ⓑ 2단계 인증(AuthenticationMethods password,keyboard-interactive) — 서버가 그 방식을 **부분 성공**(partial success)으로 받으면 아직 쓰지 않은 다음 방식으로 간다(방식마다 한 번).
       //      부분 성공은 비밀번호가 맞았다는 뜻이라 거부 로그온이 아니다. 완전한 실패 뒤에는 다음 방식으로 가지 않는다(로그인 한 번에 비밀번호 한 번 — v3.25 F1 그대로).
       //   ⓒ 비밀번호가 문자열이 아니면(undefined) password · keyboard-interactive 를 고르지 않는다 — ssh2 가 그 방식을 건너뛰는데 '보냄' 알림이 먼저 울렸다(지금 호출부는 모두 '' 로 넘겨 잠재).
-      if (singlePasswordAttempt) {
+      // 병합(main v3.131.4): maySend 를 준 호출부도 이 처리기를 쓴다 — password 를 고르기 직전에 부른 쪽의 판정(go) · k-i 는 답하기 직전(위 처리기).
+      if (singlePasswordAttempt || maySend) {
         let step = 0;
         const used = new Set();
         const hasPw = typeof password === 'string';
@@ -366,7 +377,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
           if (step > 2 && partial !== true) return false;   // 비밀번호(또는 k-i 답)가 완전히 거부됨 — 다른 방식으로 다시 보내지 않는다
           if (step === 2) say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
           else say(`부분 성공 — 서버가 다음 방식을 더 요구: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');
-          if (left.includes('password') && !used.has('password')) { used.add('password'); notePwSent(); return 'password'; }
+          if (left.includes('password') && !used.has('password')) { if (!go()) return false; used.add('password'); notePwSent(); return 'password'; }   // 병합(main v3.131.4): 보내기 직전에 부른 쪽의 판정
           if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); afterPartial = step > 2; return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기) · 17회차: 부분 성공 뒤면 비밀번호 프롬프트에만 답함
           return false;
         };

@@ -30,6 +30,8 @@ export const groupsOf = (ad, corp, base) => { const gs = ad.groups({ corp, base 
 const targetRev = (ref, mark) => revOf(A.targetPlace(ref), markOf(mark, A.metaSeen(A.targetPlace(ref))));
 /** 대상 전용 자리의 지금 회차 — 없는 대상 · 여기서 바꿀 수 없는 대상은 ''. */
 export function revOfTarget(ref) { const p = parseRef(ref); const x = p ? p.ad.seen(p.id) : null; return x ? targetRev(x.ref, x.mark) : ''; }
+/** 대상의 주소 · 계정만의 서명 — 회차(revOfTarget)와 달리 만료일 · 메모를 넣지 않는다: 붙어 보는 사이 메모만 고친 것으로 보내기를 멈추지 않게(재현 — 멈추고 ‘붙어 볼 대상이 없다’ 고 말했다). 없거나 못 읽으면 ''. */
+export function markOfTarget(ref) { const p = parseRef(ref); return (p && p.ad.seen(p.id)?.mark) || ''; }
 /** 저장했다 — 그 자리의 다음 rev 는 새것이다(같은 값을 다시 넣었어도). */
 export const renewTarget = (ref) => { const p = parseRef(ref); const x = p ? p.ad.seen(p.id) : null; if (x) renew(A.targetPlace(x.ref)); };
 export const renewGroup = (place) => { for (const os of ['', 'linux', 'windows']) renew(`${place}|${os}`); };

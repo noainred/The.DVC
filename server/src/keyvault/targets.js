@@ -9,7 +9,8 @@
  */
 import * as A from './accounts.js';
 import * as O from './ops.js';
-import { adapterOf, parseRef, invalidate, sigOfTarget, sigOfGroup, goneMetas, groupsOf, revOfTarget, renewTarget, renewGroup } from './view.js';
+import { adapterOf, parseRef, invalidate, sigOfTarget, sigOfGroup, goneMetas, groupsOf, revOfTarget, markOfTarget, renewTarget, renewGroup } from './view.js';
+import { SLIPPED } from './adapters/common.js';
 import { saveBmGroup, removeBmGroup, bmGroupHolds } from './groupOps.js';
 import { listDatacenters } from '../datacenter/store.js';
 
@@ -54,18 +55,18 @@ export async function removeTargetAccount({ ref, rev, expectAddr = null, by = ''
   const r = p.family === 'bm' ? await O.removeServerOwn({ serverId: p.id, expectAddr, by, dryRun, still: g.still }) : await p.ad.removeOwn({ id: p.id, expectAddr, by, dryRun });
   return dryRun ? r : turned(forgetMeta(r, A.targetPlace(ref), by), () => renewTarget(ref));
 }
-/** 저장하지 않고 이 계정으로 그 대상에 한 번 로그인만 한다(가져오기의 ‘한 대 먼저’). 통하면 {ok, verified, seen} — 여러 대를 저장한 뒤 seen() 을 불러 이 대상을 ‘확인됨’ 으로 적는다. */
-export async function probeTarget({ ref, expectAddr = null, input = {}, by = '' } = {}) {
+/** 저장하지 않고 이 계정으로 그 대상에 한 번 로그인만 한다(가져오기의 ‘한 대 먼저’). 통하면 {ok, verified, seen} — 여러 대를 저장한 뒤 seen() 을 불러 이 대상을 ‘확인됨’ 으로 적는다. maySend — 비밀을 보내기 바로 앞에서 묻는다: 아니라면 보내지 않고 withheld 로 끝난다(연결하는 사이 이 대상을 새로 가져왔을 때). */
+export async function probeTarget({ ref, expectAddr = null, input = {}, by = '', maySend = null } = {}) {
   const p = parseRef(ref); if (!p) return NO_REF(); const le = loadIssue(p.ad, '확인하지 않았습니다.'); if (le) return le;
-  return p.family === 'bm' ? O.saveServerOwn({ serverId: p.id, expectAddr, input, verify: true, by, probe: true }) : p.ad.saveOwn({ id: p.id, expectAddr, input, verify: true, by, probe: true });
+  return p.family === 'bm' ? O.saveServerOwn({ serverId: p.id, expectAddr, input, verify: true, by, probe: true, maySend }) : p.ad.saveOwn({ id: p.id, expectAddr, input, verify: true, by, probe: true, maySend });
 }
 /** 계정을 지웠으면 그 자리의 만료일 · 메모도 지운다(못 지워도 계정은 지워졌다 — 만료일은 값의 지문이 달라 보이지 않는다). */
 function forgetMeta(r, place, by) { if (r.ok && A.metaOf(place, '')) A.putMetas([{ place }], { by }); return r; }
-/** 저장된 자격으로 한 번(결과만). which — 'shared' 면 물려받은 계정(베어메탈의 나눠 쓰는 서버). */
-export async function testRef({ ref, which = '', by = '' } = {}) {
+/** 저장된 자격으로 한 번(결과만). which — 'shared' 면 물려받은 계정(베어메탈의 나눠 쓰는 서버). live — 이 값을 아직 보내도 되는가(가져오기의 접속 시험만 넘긴다: 저장된 값은 그대로여도 새 값이 대기로 들어왔을 수 있다). 붙기 전과 보내기 바로 앞에서 묻는다. 연결하는 사이 이 대상의 계정이 바뀌었으면 옛 비밀번호를 보내지 않고 끝낸다(slipped — 바로 저장한 대상을 시험하는 사이 새로 가져오면 옛 값이 나가고 새 값이 ‘거부됨’ 이 됐다 · 재현). */
+export async function testRef({ ref, which = '', by = '', live = () => true } = {}) {
   const p = parseRef(ref); if (!p) return NO_REF(); const le = loadIssue(p.ad, '시험하지 않았습니다.'); if (le) return le;
-  if (p.family === 'bm') return O.testTarget({ serverId: p.id, which, by });
-  return p.ad.test(p.id, { by });
+  const at = markOfTarget(ref); const maySend = () => live() && markOfTarget(ref) === at; if (!live()) return { ...SLIPPED, kind: SLIPPED.code };
+  const r = p.family === 'bm' ? await O.testTarget({ serverId: p.id, which, by, maySend }) : await p.ad.test(p.id, { by, maySend }); return r.withheld ? { ...SLIPPED, kind: SLIPPED.code } : r;
 }
 
 /* ── 묶음 ────────────────────────────────────────────────────── */
@@ -100,13 +101,13 @@ function pickGroup(g, groupId, seen, rev, { adding = false } = {}) {
   return { ok: true, hit, os, still: () => ((rowNow()?.rev || '') === at ? null : no('moved', '확인하는 사이 이 묶음의 계정이 바뀌었습니다 — 화면을 다시 읽으세요.')) };
 }
 const GROUP_MOVED = '그 사이 이 묶음의 계정이 바뀌었거나 지워졌습니다 — 화면을 다시 읽으세요.';
-/** still — 가져오기의 접속 시험이 넘긴다(기다리던 대기가 그대로인가). 이 자리의 회차 대조와 함께 저장 직전에 본다. */
-export async function saveGroupAccount({ corp = '', kind = '', groupId = '', acct, rev, input = {}, verifyServerId = '', by = '', dryRun = false, tryPending = false, still = () => null, skip = null, wait = false } = {}) {
+/** still — 가져오기의 접속 시험이 넘긴다(기다리던 대기가 그대로인가). 이 자리의 회차 대조와 함께 저장 직전에 본다. maySend — 비밀을 보내기 바로 앞에서 묻는다(probeTarget 과 같은 뜻). */
+export async function saveGroupAccount({ corp = '', kind = '', groupId = '', acct, rev, input = {}, verifyServerId = '', by = '', dryRun = false, tryPending = false, still = () => null, maySend = null, skip = null, wait = false } = {}) {
   const g = groupScope({ corp, kind }, '저장하지 않았습니다.'); if (!g.ok) return g;
   const id = t(groupId, 200); const p = pickGroup(g, id, acct, rev, { adding: true }); if (!p.ok) return p;
   const place = A.groupPlace(g.family, g.corp, g.base, id, p.os); const m = metaInput(input, place); if (!m.ok) return m;
   const ok = () => still() || p.still();
-  const r = g.family === 'bm' ? await saveBmGroup({ corp: g.corp, groupId: id, groupName: p.hit.group, base: g.base, acct, at: p.os, input, verifyId: verifyServerId, by, dryRun, tryPending, still: ok, skip }) : await g.ad.saveGroup({ groupId: id, base: g.base, input, verifyId: verifyServerId, by, dryRun, still: ok, skip, wait });
+  const r = g.family === 'bm' ? await saveBmGroup({ corp: g.corp, groupId: id, groupName: p.hit.group, base: g.base, acct, at: p.os, input, verifyId: verifyServerId, by, dryRun, tryPending, still: ok, maySend, skip }) : await g.ad.saveGroup({ groupId: id, base: g.base, input, verifyId: verifyServerId, by, dryRun, still: ok, maySend, skip, wait });
   return dryRun ? r : turned(await keepMeta(saidKept(r, input), m, place, () => sigOfGroup(g.ad, g.corp, g.base, id, r.account?.id), by), () => renewGroup(place));
 }
 /** 그 묶음에 지금 걸린 값이 이 값 그대로인가 — 접속 시험이 저장까지 마치고 대기를 못 지웠을 때 ‘이미 저장한 것’ 을 알아본다. **서버 안에서만** 쓴다(응답에 실으면 비밀번호를 맞혀 볼 수 있다). */

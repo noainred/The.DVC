@@ -16,8 +16,8 @@ import * as A from './accounts.js';
 import { createYielder } from '../util/timeSlice.js';
 import { invalidate, importRows, storedKeyOf } from './view.js';
 import { testRef } from './targets.js';
-import { SIG } from './adapters/common.js';
-import { isVague, TRIP, blockOf, isProven, missAtOf, nameOf, noteMiss, notePass, packKey } from './attemptKey.js';
+import { SIG, SLIPPED } from './adapters/common.js';
+import { isVague, TRIP, blockOf, isDead, isProven, missAtOf, nameOf, noteMiss, notePass, packKey } from './attemptKey.js';
 import { lastImport, releaseHold, replayHolds, holdTry, holdUse, isRefused, REJECTED } from './importApply.js';
 
 export { TRIP }; export const PARALLEL = 4; const KEEP = 500; const RECENT = 100;
@@ -63,8 +63,8 @@ async function pick({ now = Date.now() } = {}) {
   for (const [key, okAt] of okd) if (okAt) notePass(key, { now: okAt });   // 거부 뒤에 통한 것이 있으면(계정 화면의 접속 시험 · 주기 수집) 다시 보낼 수 있다
   const live = holds.filter(({ h }) => !isRefused(h)); await unlock([...live.map((x) => x.key), ...open.map((x) => x.key)], out.rows.rows);
   for (const { h, key } of live) if (_gone.has(h.id)) out.already.gone += sizeOf(h); else if (blockOf(key)) out.blocked.push({ who: h.who || '', n: sizeOf(h) }); else out.holds.push(h);
-  out.holds.sort((a, b) => b.createdAt - a.createdAt || (a.line || 0) - (b.line || 0)); const taken = new Set(); for (const h of out.holds) if (h.scope === 'many') for (const ref of A.holdRefs(h.id)) taken.add(ref); for (const ref of later) if (!taken.has(ref)) out.already.later += 1;
-  for (const x of open) if (taken.has(x.ref)) continue; else if (blockOf(x.key)) out.blocked.push({ who: x.who || '', n: 1 }); else out.targets.push(x);   // 새 값이 기다리는 대상에는 이번에 옛 값을 보내지 않는다(같은 대상이 두 번 세이고 두 번 나갔다)
+  out.holds.sort((a, b) => b.createdAt - a.createdAt || (a.line || 0) - (b.line || 0)); const taken = new Set(); for (const { h, key } of live) if (h.scope === 'many' && !_gone.has(h.id) && !isDead(key)) for (const ref of A.holdRefs(h.id)) taken.add(ref); for (const ref of later) if (!taken.has(ref)) out.already.later += 1;
+  for (const x of open) if (taken.has(x.ref)) continue; else if (blockOf(x.key)) out.blocked.push({ who: x.who || '', n: 1 }); else out.targets.push(x);   // 새 값이 기다리는 대상에는 이번에 옛 값을 보내지 않는다(같은 대상이 두 번 세이고 두 번 나갔다). 같은 계정이 막혀 이번에 보내지 않는 대기도 새 값이다 — 빼고 세던 판은 그 대상에 옛 값을 보냈다(재현). 거부돼 굳은 대기와, 다른 대기에서 이미 거부된 비밀번호(dead)를 든 대기는 아니다 — 다시 나가지 않을 값이라 저장된 값을 시험하지 못하게만 했다(재현)
   return out;
 }
 /** 대기 하나가 몇 건인가 — 같은 계정을 여러 대상에 넣는 것은 대상 수. */
@@ -97,7 +97,7 @@ export async function startTest({ by = '', onRelease = () => {}, onEnd = () => {
       const stuck = blockedN(p); const seen = [stuck ? `같은 계정이 거부돼 보내지 않는 것 ${stuck}건` : '', p.already.later ? `지금 vCenter 에 닿지 않는 것 ${p.already.later}건` : '', p.already.gone ? `대상이 모두 바뀐 것 ${p.already.gone}건` : '', p.already.rejected ? `이미 거부된 것 ${p.already.rejected}건` : '', p.already.ok ? `이미 확인된 것 ${p.already.ok}건` : ''].filter(Boolean).join(' · ');
       return { ok: false, code: 'nothing', reason: seen ? `지금 시험할 계정이 없습니다(${seen}).${stuck ? ' 막힌 계정은 그 계정을 받는 서버 한 대에 계정 화면에서 넣어 로그인이 확인되면 다시 보냅니다.' : ''}` : '시험할 계정이 없습니다 — 방금 가져온 계정만 여기서 한꺼번에 시험합니다. 다른 계정은 계정 화면에서 하나씩 시험하세요.', status: 409 };
     }
-    const job = { id: now, by, startedAt: now, endedAt: null, stop: false, total, done: 0, ...Object.fromEntries(COUNTS.map((k) => [k, 0])), tripped: new Set(), names: new Map(), miss: new Map(), bad: new Set(), busy: new Map(), results: [], recent: [], rejects: [], kept: 0, cut: 0, opening: 0,
+    const job = { id: now, by, startedAt: now, known: new Set(p.list.map((h) => h.id)), endedAt: null, stop: false, total, done: 0, ...Object.fromEntries(COUNTS.map((k) => [k, 0])), tripped: new Set(), names: new Map(), miss: new Map(), bad: new Set(), busy: new Map(), results: [], recent: [], rejects: [], kept: 0, cut: 0, opening: 0,
       queue: [...p.holds.map((h) => ({ hold: h, key: holdTry(h.id), who: h.who || '', name: A.holdName(h), place: `${h.corpName} · ${h.kindName}` })), ...p.targets.map((x) => ({ target: x }))] };
     _shown = { testable: shape(p), error: '', uses: new Map(p.list.map((h) => [h.id, holdUse(h.id, p.rows)])) }; _job = job;
     const finished = Promise.all(Array.from({ length: PARALLEL }, () => worker(job, { by, onRelease }))).then(() => {
@@ -154,6 +154,9 @@ function spread(job, it, r) {
   rest(job, it, 'held', kept - (r.proofKept ? 1 : 0), `저장하지 않았습니다 — ${r.keptWhy || '대상을 읽지 못했습니다'}. 대기에 남아 있어, 읽힌 뒤 다시 시험하면 이어서 저장합니다`);
   const took = n - saved - moved - kept; rest(job, it, 'skipped', moved - (moved ? lost : 0), '기다리는 동안 주소나 계정(허용 기능 포함)이 바뀌어 넣지 않았습니다'); return rest(job, it, 'skipped', took - (moved ? 0 : lost), '그 사이 새로 가져온 대상이라 이 값은 보내지 않았습니다');
 }
+/** 이 작업을 시작한 뒤 그 대상의 새 값이 대기로 들어왔는가. pick 은 시작할 때 한 번만 보므로, 줄에서 기다리거나 연결하는 사이에 들어온 것은 저장된 옛 값이 그대로 나갔다(재현 — 장비가 거부를 한 번 더 셌다). 시작할 때 있던 대기는 pick 이 이미 갈랐다(거부돼 굳은 대기의 대상은 저장된 값을 시험한다). */
+const newer = (job, ref) => (A.listHolds() || []).some((h) => h.scope === 'many' && !job.known.has(h.id) && A.holdRefs(h.id).has(ref));
+const NEWER = '접속 시험을 하는 사이 이 대상의 새 계정을 가져와 앞의 비밀번호는 보내지 않았습니다 — 다시 시험하면 새 계정으로 확인합니다';
 async function worker(job, ctx) {
   for (;;) {
     if (job.stop) return; const it = next(job); if (it === undefined && !job.opening) return; if (!it) { await new Promise((r) => { setTimeout(r, 50); }); continue; }
@@ -161,7 +164,7 @@ async function worker(job, ctx) {
     if (stop) { if (stop.kind === 'tripped') job.tripped.add(who); put(job, it, 'skipped', stop); if (it.hold) rest(job, it, 'skipped', sizeOf(it.hold) - 1, '같은 까닭으로 보내지도 저장하지도 않았습니다'); continue; }
     if (k) job.busy.set(k.key, (job.busy.get(k.key) || 0) + 1); const many = it.hold?.scope === 'many'; if (many) job.opening += 1; const sent = it.target ? { ref: it.target.ref, importId: it.target.importId, since: it.target.at } : { since: it.hold.createdAt };
     try {
-      const r = it.hold ? await _deps.releaseHold(it.hold.id, { by: ctx.by }) : await _deps.testRef({ ref: sent.ref, by: ctx.by }); const kind = r.kind || r.code || '';
+      const r = it.hold ? await _deps.releaseHold(it.hold.id, { by: ctx.by }) : await _deps.testRef({ ref: sent.ref, by: ctx.by, live: () => !newer(job, sent.ref) }); const kind = r.kind || r.code || '';
       if (it.hold && r.saved) { try { ctx.onRelease({ hold: it.hold, approved: r.approved || 0, rows: r.rows || 0, server: r.server || '', ok: r.ok, code: r.ok ? '' : kind, verified: !!r.verified, inheritLost: r.inheritLost || 0, note: String(r.note || '').slice(0, 100) }); } catch { /* 감사 실패가 시험을 멈추지 않는다 */ } }
       if (it.hold ? r.verified : r.ok) { notePass(k); if (local) job.names.delete(local); else if (k) job.miss.get(k.name)?.delete(k.realm); }
       if (r.ok && many && r.proofKept) put(job, it, 'held', { kind: 'unread', server: r.server, note: r.note, reason: `로그인은 통했지만 그 사이 대상을 읽지 못해 저장하지 않았습니다 — ${r.keptWhy || '대상을 읽지 못했습니다'}. 대기에 남아 있습니다` });
@@ -171,6 +174,7 @@ async function worker(job, ctx) {
         refuse(job, k, sent.since); if (local) job.names.set(local, (job.names.get(local) || 0) + 1); if (stopOf(job, it, k)?.kind === 'tripped') job.tripped.add(who);
         put(job, it, 'rejected', r); job.rejects.push({ ref: sent.ref || `${it.place} · ${it.name}`, who: whoOf(it) }); drop(sent.ref, sent.importId);
       } else if (it.hold) { if (r.refused) refuse(job, k, sent.since); else if (r.passwordSent) refuse(job, k, sent.since, false); if (many && r.code === 'moved') _gone.add(it.hold.id); put(job, it, kind === 'hold-gone' || r.code === 'not-found' ? 'skipped' : 'held', r.code === 'not-found' ? { kind: 'hold-gone', reason: '이 대기를 지웠거나 새로 가져왔습니다 — 보내지 않았습니다' } : r); }
+      else if (kind === SLIPPED.code) put(job, it, 'skipped', newer(job, sent.ref) ? { ...r, reason: NEWER } : r);   // 그 사이 그 대상이 바뀌어 보내지 않았다 — 새 값은 목록이나 대기에 따로 있다
       else if (r.later) put(job, it, 'unverified', { kind: 'later', reason: '지금 vCenter 에 닿지 않아 확인하지 못했습니다 — 닿으면 다시 시험할 수 있습니다' });   // 목록에 남긴다
       else { if (r.passwordSent) refuse(job, k, sent.since, false); put(job, it, ELSEWHERE.has(kind) ? 'edge' : 'failed', { ...r, reason: r.reason || kind }); if (ELSEWHERE.has(kind) || GONE.has(kind)) drop(sent.ref, sent.importId); }
       if (many) spread(job, it, r);

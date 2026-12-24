@@ -10,7 +10,7 @@ const DENY = Object.freeze({
   // 확인 로그인
   'verify-failed': '확인 로그인이 되지 않음', 'need-verify': '확인할 서버를 고르지 않음', 'cannot-verify': '확인 로그인을 할 수 없는 대상', 'usage-unknown': '이 계정을 쓰는 서버를 다 세지 못함', busy: '그 장비에 이미 접속하는 중', 'edge-delegated': '엣지가 수집하는 대상', 'edge-unknown': '담당 엣지를 알 수 없음', 'not-yet': '아직 지원하지 않는 자리', 'too-many-accounts': '한 번에 확인할 계정이 너무 많음', 'account-tampered': '저장된 계정이 바뀐 흔적',
   // 다시 물은 것 · 그 사이 바뀐 것
-  moved: '그 사이 값이 바뀜', changed: '그 사이 값이 바뀜', 'key-changed': '암호화 키가 바뀜', 'confirm-losing': '계정이 없어지는 대상이 있어 다시 물음', 'confirm-password': '비밀번호를 한 번 더 물음', 'no-change': '바꿀 것이 없음',
+  moved: '그 사이 값이 바뀜', changed: '그 사이 값이 바뀜', slipped: '붙어 보는 사이 대상이 바뀜', 'key-changed': '암호화 키가 바뀜', 'confirm-losing': '계정이 없어지는 대상이 있어 다시 물음', 'confirm-password': '비밀번호를 한 번 더 물음', 'no-change': '바꿀 것이 없음',
   // 넣은 것이 맞지 않음
   'need-secret': '비밀번호 · 키 · 토큰을 넣지 않음', 'need-account': '대신 쓸 계정이 없음', 'bad-username': '계정 이름이 맞지 않음', 'bad-domain': '도메인이 맞지 않음', 'bad-password': '비밀번호가 맞지 않는 형식', 'bad-token': '토큰이 맞지 않는 형식', 'bad-auth': '이 구분이 받지 않는 인증 방식', 'bad-auths': '인증 방식이 맞지 않음', 'bad-base': '바탕이 맞지 않음', 'bad-kind': '구분이 맞지 않음', 'bad-corp': '법인이 맞지 않음', 'bad-group': '묶음이 맞지 않음', 'bad-features': '허용 기능이 맞지 않음', 'bad-date': '만료일이 맞지 않음', 'bad-name': '이름이 맞지 않음', 'bad-key': '키 글자가 맞지 않음', 'bad-ref': '대상이 맞지 않음', 'sealed-input': '암호문을 값으로 넣음', 'reserved-key': '이미 쓰는 말', 'dup-name': '같은 이름이 있음', 'dup-key': '같은 키가 있음', expired: '만료일이 지남', 'base-fixed': '바탕은 바꿀 수 없음', 'kind-mismatch': '구분과 대상의 OS 가 다름', 'too-many': '한도를 넘음', 'not-default': '기본 구분만 되는 일', 'not-shared': '공통으로 쓸 수 없는 계정',
   'key-missing': 'SSH 키를 찾지 못함', 'key-folder': '묶음에 쓸 수 없는 폴더의 키', 'key-ephemeral': '암호화 키를 저장하지 못함',

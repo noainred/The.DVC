@@ -48,7 +48,9 @@ const tripped = (k) => { const m = k && mem.get(k.key); if (!m) return false; co
 /** 새 값이 온 뒤의 옛 값들 — 새 값의 거부와 합쳐 세 번이면 남은 옛 값도 보내지 않는다. */
 const spent = (k) => { const x = k && mem.get(k.key)?.get(k.realm); return !!x && x.live.size > 0 && !x.live.has(k.mac) && x.miss + x.late >= TRIP; };
 /** 이 계정으로는 더 보내지 않는가 — '' · 'tripped'(잇따라 거부됨) · 'dead'(새 값이 온 뒤에도 거부됐던 옛 비밀번호를 가진 대상). */
-export const blockOf = (k) => (!k ? '' : tripped(k) ? 'tripped' : mem.get(k.key)?.get(k.realm)?.dead.has(k.mac) ? 'dead' : spent(k) ? 'tripped' : '');
+export const blockOf = (k) => (!k ? '' : tripped(k) ? 'tripped' : isDead(k) ? 'dead' : spent(k) ? 'tripped' : '');
+/** 바로 이 비밀번호가 이미 거부됐는가 — blockOf 는 이름이 막힌 것(tripped)을 먼저 답하므로, 비밀번호만 물을 때는 이것으로. */
+export const isDead = (k) => !!k && mem.get(k.key)?.get(k.realm)?.dead.has(k.mac) === true;
 /** 센 것 가운데 거부인지 모르는 것(보냈는데 답이 없음)이 있는가 — 화면이 ‘거부’ 라고 단정하지 않게. */
 export const isVague = (k) => !!k && [...(mem.get(k.key)?.values() || [])].some((x) => x.vague);
 /** 이 계정의 마지막 거부(같은 realm) — 이보다 뒤의 로그인만 푸는 증거다. */

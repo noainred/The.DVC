@@ -24,11 +24,11 @@ import * as O from './ops.js';
 import * as K from './attemptKey.js';
 import { accountById } from '../bmusage/onboard/keyStore.js';
 import { createYielder } from '../util/timeSlice.js';
-import { adapterOf, rowsOf, invalidate, parseRef, goneMetas } from './view.js';
-import { renew } from './seen.js';
+import { adapterOf, rowsOf, invalidate, parseRef, goneMetas, markOfTarget } from './view.js';
+import { renew, markOf } from './seen.js';
 import { saveGroupAccount, groupHolds, probeTarget } from './targets.js';
 import { accountKey } from './adapters/bm.js';
-import { SIG, RAW, IDENT, HOLD_GONE, OTHERS_WAIT } from './adapters/common.js';
+import { SIG, RAW, IDENT, HOLD_GONE, SLIPPED, OTHERS_WAIT } from './adapters/common.js';
 import { planImport, sigDiff, sharedInput, featOf, sharedOf, groupSigOf, SHAPE } from './importPlan.js';
 
 const no = (code, reason, status = 409, extra = {}) => ({ ok: false, code, reason, status, ...extra });
@@ -173,10 +173,19 @@ const LOST_INHERIT = (n) => `물려받던 계정의 승인이 풀린 서버가 $
 
 /* ── 대기 → 저장(한 대 먼저) ─────────────────────────────────── */
 
-const save = (it, { by, verify = '', dryRun = false, tryPending = true, still = () => null, skip = null }) => {
-  if (it.scope === 'all') return O.saveKindAccount({ input: sharedInput(it), verifyServerId: verify, by, dryRun, tryPending, still, skip });
+/**
+ * maySend — 비밀을 보내기 바로 앞에서 묻는 것(util/sendGuard.js): 이 대기가 그대로이고, 저장할 자리의 값도 그대로이고(아니면 보내 봐야 저장하지 못한다), 붙어 보는 대상(verify)의 주소 · 계정이 그대로이며 다른 대기의 것이 되지 않았는가.
+ *   대기만 보던 판은 연결하는 사이 화면에서 그 자리의 계정을 바꾸거나 그 대상에 전용 계정을 가져와도 옛 값을 보냈다(재현 — 그 거부로 대기가 굳었다).
+ */
+const save = async (it, o) => {
+  const { still = () => null, verify = '', others = () => null } = o; const ref = verify && it.family === 'bm' ? `bm:${verify}` : verify; const at = ref ? markOfTarget(ref) : '';
+  const maySend = () => !still() && sameValue(it) && (!ref || (markOfTarget(ref) === at && !others()?.has(ref))); const r = await put(it, { ...o, still, maySend, skip: others() });
+  return !r.withheld || still() ? r : sameValue(it) ? { ...SLIPPED } : no('moved', '');
+};
+const put = (it, { by, verify = '', dryRun = false, tryPending = true, still, maySend, skip }) => {
+  if (it.scope === 'all') return O.saveKindAccount({ input: sharedInput(it), verifyServerId: verify, by, dryRun, tryPending, still, maySend, skip });
   const note = it.note || A.metaOf(it.place, '')?.note || ''; const input = { ...it.input, ...(it.expires || it.note ? { expires: it.expires ? new Date(it.expires).toISOString().slice(0, 10) : null, note } : {}) };
-  return saveGroupAccount({ corp: it.corp, kind: it.base, groupId: it.groupId, acct: it.seen?.acct || '', input, verifyServerId: verify, by, dryRun, tryPending, still, skip, wait: true });
+  return saveGroupAccount({ corp: it.corp, kind: it.base, groupId: it.groupId, acct: it.seen?.acct || '', input, verifyServerId: verify, by, dryRun, tryPending, still, maySend, skip, wait: true });
 };
 /** 다른 대기가 전용 계정을 기다리는 대상 — 거부되거나 닿지 않아 남아 있는 대기의 것도(지우기 전에는 그 대상은 예외다). */
 const othersOf = (id) => { const out = new Set(); for (const h of A.listHolds() || []) if (h.id !== id && h.scope === 'many') for (const ref of A.holdRefs(h.id)) out.add(ref); return out; };
@@ -211,6 +220,8 @@ const fresh = (id, xs, of) => { const m = _missed.get(id); return m ? [...xs.fil
 const miss = (id, x) => { const m = _missed.get(id) || new Set(); m.delete(String(x)); m.add(String(x)); _missed.set(id, m); if (_missed.size > 1000) _missed.delete(_missed.keys().next().value); };
 /** 지금은 확인할 수 없어 기다리는 것 — 거부도 실패도 아니다. */
 const WAITS = new Set(['need-verify', 'not-now', 'only-others', 'busy']);
+/** 후보를 고른 뒤 그 대상만 바뀌었다 — 보내기 직전에 멈춤 · 이제 이 계정의 대상이 아님 · 남은 것이 모두 다른 대기의 것. */
+const SKIPS = new Set([SLIPPED.code, 'need-verify', 'only-others']);
 /** 확인한 뒤에 넣기로 한 계정인데 붙어 볼 대상이 없어졌다 — 확인 없이 넣는 것은 사람이 다시 정한다. */
 const NO_NEAR = () => no('no-near', '가져온 뒤에 이 포탈이 붙어 볼 수 있는 대상이 없어졌습니다(꺼졌거나 엣지가 수집하거나 다시 가져온 대상입니다) — 확인하지 못해 저장하지 않았습니다. 그대로 넣으려면 이 대기를 지우고 남은 대상의 행만 다시 가져오세요.');
 /** 비밀번호를 보낸 뒤 답을 받지 못했다 — 거부였을 수 있어 이번에는 다른 대상에 보내지 않는다. */
@@ -232,10 +243,10 @@ const unmeta = (it, id) => {
  */
 export async function releaseHold(id, { by = '', login = true } = {}) {
   if (_refused.has(id) || A.listHolds()?.find((x) => x.id === id)?.rejected) return no('rejected', '거부된 계정은 다시 보내지 않습니다 — 이 대기를 지우고 파일을 고쳐 다시 가져오세요.');
-  await O.readyBusy(); const h = A.openHold(id); if (!h.ok) return h; let it = h.item; let server = ''; let saved = it.phase === 'approve'; let verified = _proved.has(id); const still = () => A.hasHold(id); const gone = () => (still() ? null : { ...HOLD_GONE }); const skip = it.scope === 'many' ? null : othersOf(id); let note = '';
+  await O.readyBusy(); const h = A.openHold(id); if (!h.ok) return h; let it = h.item; let server = ''; let saved = it.phase === 'approve'; let verified = _proved.has(id); const still = () => A.hasHold(id); const gone = () => (still() ? null : { ...HOLD_GONE }); const others = () => othersOf(id); let note = '';   // others — 물을 때마다 새로 센다: 앞의 대상에 붙어 보는 사이 다른 대상에 전용 계정을 가져왔을 수 있다(재현)
   /** 끝내지 못했다 — 대기에 까닭을 적는다. 거부를 못 적으면 메모리에 둔다(다시 누르면 같은 비밀번호를 또 보냈다 — 재현). */
   const stay = (r, on = '') => {
-    const kind = r.verified?.kind || r.kind || r.code || ''; const rejected = REJECTED.has(kind);
+    const kind = (r.verified?.ok ? '' : r.verified?.kind) || r.kind || r.code || ''; const rejected = REJECTED.has(kind);
     if (!still()) return { ok: false, saved, verified, refused: rejected, code: HOLD_GONE.code, kind: 'hold-gone', reason: saved ? '확인하는 사이 이 대기를 지웠거나 새로 가져왔습니다 — 계정은 저장돼 있고 남은 서버는 승인하지 않았습니다.' : HOLD_GONE.reason, server: on };
     const reason = String(unsure(r) && !saved ? `${on ? `${on} — ` : ''}${UNSURE}` : r.reason || r.kind || '저장하지 못했습니다.').slice(0, 300); const n = A.noteHold(id, { on, why: reason, rejected }); if (rejected && !n.ok) _refused.add(id);
     return { ok: false, saved, verified, code: r.code || '', kind, reason, server: on, ...(unsure(r) ? { passwordSent: true } : {}), ...(note ? { note } : {}) };
@@ -251,21 +262,24 @@ export async function releaseHold(id, { by = '', login = true } = {}) {
     if (mine) { saved = true; accountId = mine.id; note = unmeta(it, mine.id); }
     else {
       if (it.scope === 'group' && !sameValue(it)) return stay(turned(it, no('moved', '')));
-      const dry = await save(it, { by, dryRun: true, skip }); let r = null;
+      const dry = await save(it, { by, dryRun: true, others }); let r = null;
       if (dry.ok && it.check) return login ? stay(NO_NEAR()) : { ok: false, waiting: true };
-      if (dry.ok) r = await save(it, { by, still: gone, skip });
+      if (dry.ok) r = await save(it, { by, still: gone, others });
       else if (!login && WAITS.has(dry.code)) return { ok: false, waiting: true };
       else if (dry.code !== 'need-verify') return stay(turned(it, dry));
       else {
         // 승인을 기다리는 서버에는 가져올 때 있던 것 가운데 주소 · 법인 · 구분이 그대로인 것에만 보낸다(그 뒤에 등록했거나 주소를 바꾼 곳으로 비밀번호가 나가지 않게)
         const xs = dry.pendingOnly ? await sameServers(it, dry.candidates) : dry.candidates || [];
-        if (dry.pendingOnly && !xs.length) r = dry.others ? no('only-others', OTHERS_WAIT) : await save(it, { by, tryPending: false, still: gone, skip });
-        for (const c of fresh(id, xs, (x) => x.id).slice(0, TRIES)) { r = await save(it, { by, verify: c.id, still: gone, skip }); server = c.name; if (r.ok || r.code !== 'verify-failed' || REJECTED.has(r.verified?.kind)) break; miss(id, c.id); if (unsure(r)) break; }
+        if (dry.pendingOnly && !xs.length) r = dry.others ? no('only-others', OTHERS_WAIT) : await save(it, { by, tryPending: false, still: gone, others }); let tried = 0;
+        for (const c of fresh(id, xs, (x) => x.id).slice(0, LOOKS)) {
+          if (tried >= TRIES) break; const x = dry.pendingOnly && !(await sameServers(it, [c])).length ? SLIPPED : await save(it, { by, verify: c.id, still: gone, others }); if (SKIPS.has(x.code)) { r = r || { ...SLIPPED }; continue; }   // 그 사이 이 대상이 바뀌었다 — 보내지 않았으니 시도로 세지 않고 다음으로
+          r = x; tried += 1; server = c.name; if (r.ok || r.code !== 'verify-failed' || REJECTED.has(r.verified?.kind)) break; miss(id, c.id); if (unsure(r)) break;
+        }
       }
       if (!r?.ok) return stay(turned(it, r) || no('no-candidate', '먼저 붙어 볼 수 있는 대상이 없습니다.'), server);
       saved = true; verified = !!r.verified; server = r.verified?.server || ''; accountId = r.account?.id || ''; if (r.metaFailed || r.failedStores) note = String(r.note || '').slice(0, 300);
     }
-    const { todo, left } = it.family === 'bm' ? await pendingOf(it, accountId, skip) : { todo: [], left: 0 }; if (left) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish(mine ? { reason: SAME } : {});
+    const { todo, left } = it.family === 'bm' ? await pendingOf(it, accountId, others()) : { todo: [], left: 0 }; if (left) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish(mine ? { reason: SAME } : {});
     // 계정은 저장됐고 남은 것은 승인뿐이다 — 대기에서 비밀을 버린다
     it = { place: it.place, scope: it.scope, corp: it.corp, kind: it.kind, base: it.base, family: 'bm', servers: it.servers, accountId, phase: 'approve' }; const k = A.rewriteHold(id, it, { by });
     if (!k.ok) { if (!still()) return stay({}, server); if (verified) _proved.add(id); return { ok: false, saved: true, verified, server, code: k.code || 'hold-write', kind: 'hold-approve', reason: `계정은 저장했습니다 — 대기를 고쳐 적지 못해 서버 ${todo.length}대의 승인은 하지 않았습니다(${String(k.reason || '저장소 오류').slice(0, 160)}). 다시 시험하면 승인부터 이어집니다.` }; }
@@ -273,9 +287,14 @@ export async function releaseHold(id, { by = '', login = true } = {}) {
   }
   if (!login) return { ok: false, saved: true, waiting: true };
   if (!(it.scope === 'all' ? A.acctById(it.accountId) : accountById(it.accountId))) return finish({ reason: '그 사이 이 계정이 지워져 승인할 것이 없습니다 — 대기를 지웠습니다.' });
-  const { todo, left } = await pendingOf(it, it.accountId, othersOf(id)); if (left && !note.includes(LEFT(left))) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish({ reason: '승인할 서버가 없습니다(그 사이 승인됐거나 주소 · 법인 · 구분이 바뀌었습니다) — 대기를 지웠고, 이 계정이 맞는지는 확인하지 못했습니다.' });
-  const args = { ids: todo.map((x) => x[0]), expectAddrs: Object.fromEntries(todo.map((x) => [x[0], x[1]])), expectKeys: Object.fromEntries(todo.map((x) => [x[0], x[2]])), by, still: () => (still() ? null : { ...HOLD_GONE, reason: '확인하는 사이 이 승인이 취소됐습니다 — 아무것도 승인하지 않았습니다.' }) }; let r = null;
-  for (const x of fresh(id, todo, (y) => y[0]).slice(0, TRIES)) { r = await O.approveServers({ ...args, verifyServerId: x[0] }); server = r.verified?.server || x[3]; if (r.ok || r.code !== 'verify-failed' || REJECTED.has(r.verified?.kind)) break; miss(id, x[0]); if (unsure(r)) break; }
+  const { todo, left } = await pendingOf(it, it.accountId, others()); if (left && !note.includes(LEFT(left))) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish({ reason: '승인할 서버가 없습니다(그 사이 승인됐거나 주소 · 법인 · 구분이 바뀌었습니다) — 대기를 지웠고, 이 계정이 맞는지는 확인하지 못했습니다.' });
+  const args = { ids: todo.map((x) => x[0]), expectAddrs: Object.fromEntries(todo.map((x) => [x[0], x[1]])), expectKeys: Object.fromEntries(todo.map((x) => [x[0], x[2]])), by, still: () => (!still() ? { ...HOLD_GONE, reason: '확인하는 사이 이 승인이 취소됐습니다 — 아무것도 승인하지 않았습니다.' } : taken() ? { ...SLIPPED, withheld: false, reason: '확인하는 사이 승인할 서버에 전용 계정을 새로 가져왔습니다. 다시 시험하면 그 서버를 빼고 이어서 합니다.' } : null) }; let r = null;
+  const taken = () => { const o = others(); return todo.some((x) => o.has(`bm:${x[0]}`)); };   // 전용 계정을 기다리게 된 서버까지 승인하면 그 서버에 이 계정이 나간다
+  const valueOf = () => { const a = it.scope === 'all' ? A.acctById(it.accountId) : accountById(it.accountId); return a ? markOf(a.auth, a.username, a.domain, a.password, a.keyRef) : ''; }; const value = valueOf();
+  for (const x of fresh(id, todo, (y) => y[0]).slice(0, TRIES)) {
+    const ref = `bm:${x[0]}`; const at = markOfTarget(ref); r = await O.approveServers({ ...args, verifyServerId: x[0], maySend: () => still() && valueOf() === value && markOfTarget(ref) === at && !others().has(ref) }); if (r.withheld) { r = { ...SLIPPED }; break; }
+    server = r.verified?.server || x[3]; if (r.ok || r.code !== 'verify-failed' || REJECTED.has(r.verified?.kind)) break; miss(id, x[0]); if (unsure(r)) break;
+  }
   if (!r.ok) return stay({ ...r, ...(unsure(r) ? { verified: { kind: r.verified?.kind }, passwordSent: true } : {}), reason: `계정은 저장했지만 서버 ${todo.length}대의 승인은 하지 않았습니다 — ${unsure(r) ? UNSURE : r.reason}` }, server);
   verified = verified || !!r.verified; return finish({ approved: todo.length });
 }
@@ -315,11 +334,17 @@ async function releaseMany(id, it, { by, login, stay, still }) {
   if (near.length) {
     let last = null; let tried = 0; let looked = 0;   // 최근에 닿은 대상부터 — 같은 계정이면 어느 대상이 확인해도 같다
     for (const [r] of fresh(id, near.sort((a, b) => b[1].lastOkAt - a[1].lastOkAt), ([x]) => x.ref)) {
-      if (tried >= TRIES || looked >= LOOKS) break; looked += 1; const x = (await liveRows(id, { rows: [r] })).live[0]?.[1]; if (!still()) break; if (!x || !A.holdRefs(id).has(r.ref)) continue;   // 앞의 대상을 두드리는 사이 이 대상을 새로 가져왔거나 바꿨다 — 옛 값을 보내지 않는다
-      const v = await probeTarget({ ref: r.ref, expectAddr: x.expectAddr, input: inputOf(r, x), by }); if (v.ok || v.verified?.ok) { proof = { seen: v.seen, ref: r.ref }; server = r.name; break; }   // 로그인은 통했는데 그 사이 그 대상이 바뀐 것도 계정의 확인이다(그 대상에는 아래에서 넣지 않는다)
+      if (tried >= TRIES || looked >= LOOKS) break; looked += 1; let v = null;
+      for (let i = 0; i < 2; i += 1) {   // 보내기 직전에 멈췄으면 한 번 더 본다 — 이 대기가 바꿀 것과 무관한 칸만 바뀐 대상이면 그대로 붙어 볼 수 있다
+        const at = markOfTarget(r.ref); const x = (await liveRows(id, { rows: [r] })).live[0]?.[1]; v = null; if (!still() || !x || !A.holdRefs(id).has(r.ref)) break;   // 앞의 대상을 두드리는 사이 이 대상을 새로 가져왔거나 바꿨다 — 옛 값을 보내지 않는다
+        v = await probeTarget({ ref: r.ref, expectAddr: x.expectAddr, input: inputOf(r, x), by, maySend: () => A.holdRefs(id).has(r.ref) && markOfTarget(r.ref) === at }); if (!v.withheld) break;   // withheld — 연결하는 사이 이 대상을 새로 가져왔거나 바꿨다: 옛 값을 보내지 않고 끊었다
+      }
+      if (!still()) break; if (!v || v.withheld) continue;   // 보내지 않은 것은 시도로 세지 않는다
+      if (v.ok || v.verified?.ok) { proof = { seen: v.seen, ref: r.ref }; server = r.name; break; }   // 로그인은 통했는데 그 사이 그 대상이 바뀐 것도 계정의 확인이다(그 대상에는 아래에서 넣지 않는다)
       const kind = v.verified?.kind || v.kind || v.code || ''; last = [v, r.name]; if (REJECTED.has(kind)) return stay(v, r.name); if (ELSEWHERE.has(kind)) continue; tried += 1; miss(id, r.ref); if (unsure(v)) break;
     }
-    if (!proof) return halt(last?.[0] || no('no-candidate', '먼저 붙어 볼 수 있는 대상이 없습니다.'), last?.[1] || '');
+    if (!proof && !last) { s = await liveRows(id, it); bad = none(); return halt(bad || { ...SLIPPED }); }   // 붙어 볼 대상이 모두 그 사이 바뀌었다 — 그 까닭을 말한다
+    if (!proof) return halt(...last);
     s = await liveRows(id, it); bad = none(); if (bad) return halt(bad);
   }
   // 여기부터 저장이 끝날 때까지 await 를 넣지 말 것

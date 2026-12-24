@@ -8,6 +8,7 @@ import * as ST from './state.js';
 import { bmServerRawOf } from '../bmstor/registry.js';
 import { reqTimeoutMs } from '../util/envTimeout.js';
 import { accountById } from '../bmusage/onboard/keyStore.js';
+import { isWithheld } from '../util/sendGuard.js';
 /** 서버가 비밀번호를 묻지 않고 로그인을 받아 준 연결 시험 · 확인 로그인의 글(값 · 숫자 없음). */
 export const PW_UNASKED_REASON = '서버가 비밀번호를 묻지 않고 로그인을 받아 줬습니다(빈 비밀번호 허용이나 질문 없는 PAM) — 저장한 비밀번호가 맞는지 확인하지 못했습니다. sshd 와 PAM 설정을 확인하세요.';
 /** 19회차 PN-L8: 키 로그인인데 서버가 키를 받기 전에 로그인을 받아 줬다(none 수락) — 키가 맞는지 · 설치됐는지 확인하지 못했다. */
@@ -27,11 +28,13 @@ export const loginTimeoutMs = (env = process.env) => Math.min(120_000, Math.max(
  * 공통 계정 하나로 저장된 서버 주소에 **한 번** 로그인해 본다(한 대 먼저 확인 · 한 대로 다시 확인 · 거부를 확인하러 가는 로그인). 자동 재시도 없음(계정 잠금 방지).
  * 주소는 등록부 저장값 — 요청 주소를 받지 않는다(v2.480). 자격은 resolveOsAuth 하나로(법인 사용 중지 · 바꿔치기 · 폴더 · OS 계열을 같은 판정으로 본다).
  * @param {object} s  등록부 원본 서버
- * @param {{accountId:string, auth?:''|'password', ignoreAccountStop?:boolean, candidate?:{username:string, password?:string, keyRef?:string, privateKey?:string, passphrase?:string, corps?:string[]}|null}} o
+ * @param {{accountId:string, auth?:''|'password', ignoreAccountStop?:boolean, candidate?:{username:string, password?:string, keyRef?:string, privateKey?:string, passphrase?:string, corps?:string[]}|null, maySend?:(() => boolean)|null}} o
  * @returns {Promise<{ok:boolean, kind:string, reason?:string, notSent?:true}>} notSent — 자격 해석이 막아 **접속하지 않았다**(정지 · 사용 중지 · 키 없음 …). 접속한 것이 아니므로 사용 기록 · 확인 순서에 세지 않는다(outcome.js)
  *        candidate — 아직 저장하지 않은 자격으로 확인(계정 저장 전): 새 비밀번호, 저장된 키 하나(keyRef), 아직 저장하지 않은 새 키(privateKey) — 구분 전체 계정 · 대상 전용. corps = 그 계정의 법인(사용 중지 판정 — 141회차).
+ *        maySend — 비밀을 보내기 바로 앞에서 묻는다(연결하는 사이 바뀐 것을 본다 — util/sendGuard.js). 아니라면 보내지 않고 {notSent, withheld} 로 끝난다.
  */
-export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = false, candidate = null, via = '', port = null, helloMs = 0 } = {}) {
+export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = false, candidate = null, via = '', port = null, helloMs = 0, maySend = null } = {}) {
+  const held = { ok: false, notSent: true, withheld: true, kind: 'withheld', reason: '보내기 직전에 멈췄습니다 — 비밀번호를 보내지 않았습니다.' };
   let a;
   if (candidate) {
     // 법인 사용 중지는 저장 전 확인에도 본다(멈춰 둔 법인에 새 비밀번호를 보내지 않게).
@@ -63,9 +66,10 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     const { winrmRun, ntlmNameOf, WINRM_PORT, WINRM_CBT_REASON } = await import('../winrm/client.js');
     const { username, domain } = ntlmNameOf(a.username);
     try {
-      await winrmRun({ host: String(s.host), port: Number(port) || WINRM_PORT, username, domain, password: a.password, command: 'hostname', timeoutMs: Math.max(30_000, loginTimeoutMs()), onPasswordSent: reached, ...(ac ? { signal: ac.signal } : {}) });
+      await winrmRun({ host: String(s.host), port: Number(port) || WINRM_PORT, username, domain, password: a.password, command: 'hostname', timeoutMs: Math.max(30_000, loginTimeoutMs()), onPasswordSent: reached, maySend, ...(ac ? { signal: ac.signal } : {}) });
       return { ok: true, kind: 'ok', authKind: 'password', ms: Date.now() - t0, ...meta };
     } catch (e) {
+      if (isWithheld(e)) return { ...held, ...meta };
       const k = e?.kind || '';
       if (k === 'tls-peer' || k === 'cbt') return { ok: false, kind: 'tls', reason: k === 'cbt' ? WINRM_CBT_REASON : 'WinRM 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...meta };
       if (k === 'auth-rejected') return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지). WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다.${typeof e?.faultWhy === 'string' && e.faultWhy ? ` 서버 사유: ‘${e.faultWhy}’.` : ''}`, ...meta };
@@ -78,7 +82,7 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
   try {
     // ‘echo ok’ — Linux 셸 · Windows cmd · PowerShell 어디서나 같은 출력(uname 은 Windows 에 없다).
     let unproven = false;
-    await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; reached(); }, onKeySent: () => { keySent = true; }, ...(ac ? { signal: ac.signal } : {}) },   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
+    await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; reached(); }, onKeySent: () => { keySent = true; }, maySend, ...(ac ? { signal: ac.signal } : {}) },   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
       // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(none 수락 · 질문 없는 keyboard-interactive — loginMark.js): 명령은 돌리지 않는다(확인할 것이 없다)
       async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent, keySent }); return unproven ? null : exec('echo ok', 10_000); });
     // 그 로그인은 저장한 비밀번호가 맞다는 근거가 아니다 — 성공으로 돌려주면 거부 판정의 '다른 서버로 확인'(confirmLogin)이 틀린 공통 비밀번호를 맞다고 보고
@@ -91,6 +95,7 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     const msg = String(e?.message || e);
     // 실패에도 비밀번호 판 · 키 지문을 싣는다 — 로그인 거부면 호출부가 계정 단위 정지를 건다(outcome.js).
     const meta = { secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
+    if (isWithheld(e)) return { ...held, ...meta };
     if (isPeerRejectText(msg)) return { ok: false, kind: 'hostkey', reason: '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...meta };
     if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${e?.sshSecondFactor === true ? ` ${msg.slice(0, 200)}` : ''}`, ...meta };   // 21회차 R21-L6: 2단계 서버면 그 까닭
     return { ok: false, kind: 'connect', reason: `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`, ...meta, ...(logged ? { loggedIn: true } : sent ? { passwordSent: true } : {}) };

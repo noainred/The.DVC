@@ -682,14 +682,21 @@ test('결정1 끝에서 끝 — 확인을 보내지 못한 SSH 거부가 "계정
       assert.ok(!row.includes(GPU.SSH_HELD_TEXT), row);
     }
     const pend1 = B.filter((v) => SC.sshHeldKindOf(sshRec('nA', v.id, credOf(v))) === 'pending').length;
+    // 병합(main v3.131.3 표기 장부): 'OPS' 는 'ops' 와 같은 계정 키 · 다른 표기(도메인 없는 이름은 대소문자를 가린다 — spellOf) — 그 표기의 장부가 따로 센다.
+    //   그 표기의 장부가 문턱만큼 거부했으면(통한 적 없음) 확인 자리가 없다(두 장부가 모두 허락해야 보낸다 — 로그온이 덜 나가는 쪽) — 그때는 대기가 남고 확인도 나가지 않는다.
+    const O = ACCT._ownLedgerForTest({ username: 'OPS', password: 'pw' });
+    const noRoom = !!O && (O.cut != null || O.consec >= ACCT.ACCT_THRESHOLD);
+    const val1 = B.map((v) => sv.valByVm[moOf(v)] || 0);
     await quietly(() => GPU.pollGpuGuestOnce());
     const pend2 = B.filter((v) => SC.sshHeldKindOf(sshRec('nA', v.id, credOf(v))) === 'pending').length;
     const L = ACCT._ledgerOfForTest({ username: 'ops', password: 'pw' });
-    if (!L?.cut) assert.equal(pend2, 0, `${r}: 끊기지 않았으면 다음 폴에 모두 갈린다(대기 ${pend1} → ${pend2})`);
+    if (!L?.cut && !noRoom) assert.equal(pend2, 0, `${r}: 끊기지 않았으면 다음 폴에 모두 갈린다(대기 ${pend1} → ${pend2})`);
+    if (noRoom) assert.deepEqual(B.map((v) => sv.valByVm[moOf(v)] || 0), val1, `${r}: 그 표기의 장부에 자리가 없으면 확인을 보내지 않는다`);
     for (const v of B) assert.notEqual(SC.sshHeldKindOf(sshRec('nA', v.id, credOf(v))), 'confirmed');
-    seen.push([pend1, pend2, L?.cut?.kind ?? null]);
+    seen.push([pend1, pend2, L?.cut?.kind ?? null, noRoom]);
   }
   assert.ok(seen.some(([p1]) => p1 > 0), `대기가 생기는 차례가 있어야 시험이 뜻이 있다 — ${JSON.stringify(seen)}`);
+  // 병합 실측(차례 넷 모두): 'OPS' 표기의 장부가 문턱을 넘겨 자리가 없다 — 남은 대기는 확인 없이 남는다(로그온 0). 자리가 있을 때 갈리는 길은 위 '결정1 판정 대기' 시험(표기 하나)이 본다.
 });
 
 /* ══════════════════ 결정2 · C-1 — 통한 VM 은 멈춤에서 뺌 ══════════════════ */
