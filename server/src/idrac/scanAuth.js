@@ -187,7 +187,7 @@ export function makeScanAuthPolicy({ rangeId = '', username = '', password = '',
       }
       if (scanAuthGuard.peekAuthStop({ id: scanStopId(rangeId, ip), ...cred })) return 'scan';
       // 같은 계정으로 주 폴러가 이미 멈췄다 — 넘긴 자격증명이 기록과 다르면 peek 가 null(스캔 계정이 고쳐졌을 수 있다). 같은 주소의 줄이 둘이면 어느 줄에서 멈췄어도 같은 장비다.
-      if (byHost.get(String(ip).toLowerCase())?.some((s) => idracAuthStopFor({ id: s.id, ...credForEntry(s) }))) return 'registered';
+      if (byHost.get(String(ip).toLowerCase())?.some((s) => idracAuthStopFor({ id: s.id, host: s.host, ...credForEntry(s) }))) return 'registered';
       return null;
     },
     noteAuthFailed(ip, reason) {
@@ -195,7 +195,7 @@ export function makeScanAuthPolicy({ rangeId = '', username = '', password = '',
       const id = scanStopId(rangeId, ip);
       scanAuthGuard.markAuthStopped(id, { id, ...cred }, reason || '스캔 인증 실패', { defer: true });
     },
-    noteOk(ip) { if (!record) return; scanAuthGuard.clearAuthStop(scanStopId(rangeId, ip), { defer: true }); },
+    noteOk(ip) { if (!record) return; scanAuthGuard.clearAuthStop(scanStopId(rangeId, ip), { defer: true, dev: { id: scanStopId(rangeId, ip), ...cred } }); },
     flush() { scanAuthGuard.flush(); },
   };
 }

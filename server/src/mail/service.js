@@ -142,7 +142,7 @@ async function sendPortalMailNow({ kind, subject: rawSubject, html = '', text = 
     sentAt.push(at);
     while (sentAt.length && sentAt[0] < at - 3600_000) sentAt.shift();
     // 로그인이 통했다 — 정지 기록이 있으면 푼다(테스트 발송으로 고쳤는지 확인하는 경로).
-    if (cfg.smtp?.user && mailAuthGuard.clearAuthStop(SMTP_STOP_ID)) console.log('[mail] 발송 성공 — SMTP 인증 실패 정지를 풀었습니다');
+    if (cfg.smtp?.user && mailAuthGuard.clearAuthStop(SMTP_STOP_ID, { dev: smtpDev(cfg.smtp) })) console.log('[mail] 발송 성공 — SMTP 인증 실패 정지를 풀었습니다');
     remember({ at, kind, subject: String(subject || '').slice(0, 200), state: 'sent', note: `${res.accepted.length}명 수신`, to: res.accepted });
     logAudit({ user: by, action: '메일 발송', target: kindLabel(kind), detail: `${res.accepted.length}명 — ${String(subject || '').slice(0, 120)}` });
     return { ok: true, accepted: res.accepted, trace: res.trace || null, reply: res.text };

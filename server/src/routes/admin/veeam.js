@@ -166,7 +166,7 @@ export function registerVeeam(adminRouter) {
       const r = await withDeadline(90_000, (signal) => testVeeamServer(d, { signal }), 'Veeam 연결 시험 시한 초과');
       // v2.763(V5-I2): 저장된 자격증명으로 로그인이 됐으면 그 서버의 인증 실패 정지를 푼다(gpuGuest 연결 시험 v2.590 F2 와 같다 —
       //   AD 잠금만 풀었거나 같은 비밀번호면 credHash 가 그대로라 자동 재개되지 않고, 화면은 '정지' 만 계속 말했다).
-      const authStopCleared = r?.ok !== false && authGuard.clearAuthStop(d.id);
+      const authStopCleared = r?.ok !== false && authGuard.clearAuthStop(d.id, { dev: d });
       logAudit({ user: req.user?.username, action: 'Veeam 연결 시험', target: d.name, detail: `성공 · 작업 ${r.jobs != null ? `${r.jobs}개` : '수 모름'}${authStopCleared ? ' · 인증 실패 정지 해제' : ''}` });
       res.json({ ...r, ...(authStopCleared ? { authStopCleared: true } : {}) });
     } catch (e) {

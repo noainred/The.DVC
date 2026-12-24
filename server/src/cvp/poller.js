@@ -15,7 +15,8 @@
 import { config, clampIntervalMs } from '../config.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline } from '../util/deadline.js';
-import { createAuthGuard, authStopView } from '../util/authGuard.js';
+import { authStopLogText, authStopView, isMovedStop } from '../util/authGuard.js';
+import { cvpAuthGuard } from './authGuard.js';
 import { poolSettled } from '../util/pool.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { serversForThisNode, getServerWithSecret, registryLoadError } from './registry.js';
@@ -50,13 +51,14 @@ import { datacenterOfVcenter } from '../datacenter/store.js';
 import { pickEndpointMacs, noteVmHosts } from './endpoint.js';   // v2.935(C-③) EndpointLocation
 import { normMac } from './parse.js';
 
-export const cvpAuthGuard = createAuthGuard({ file: 'cvp-auth-stops.json' });
+export { cvpAuthGuard };
 import { PARTS_EVERY_MS } from './faults.js'; // v2.680: 장애 판정의 부품 신선도와 같은 값(한 벌)
 const warnLog = createChangeLogger({ windowMs: 10 * 60_000, maxKeys: 256 });
 
-/** 정지 판정용 자격증명 모양(평문은 지문 계산에만 — util/credFingerprint). 토큰 모드는 토큰이 '비밀번호' 다. */
+/** 정지 판정용 자격증명 모양(평문은 지문 계산에만 — util/credFingerprint). 토큰 모드는 토큰이 '비밀번호' 다. host 는 고치기 전 접속처의 사본을 가리는 데만 쓴다(authGuard.js). */
 export const credOf = (s) => ({
   id: s?.id,
+  host: s?.host,
   username: s?.authMode === 'password' ? String(s?.username || '') : '(token)',
   password: s?.authMode === 'password' ? String(s?.password || '') : String(s?.token || ''),
 });
@@ -167,6 +169,7 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
   const demo = isMockMode() && isDemoId(full.id);
   if (periodic && !demo) {
     const stop = cvpAuthGuard.authStopFor(credOf(full));
+    if (isMovedStop(stop)) return 'moved';   // 기다리는 사이 등록부에서 빠진 CVP — 멈춘 것이 아니다(상태를 되살리지 않는다)
     if (stop) {
       const prev = getStatus(full.id);
       putStatus(full.id, { ...(prev || {}), ok: false, name: full.name, authStopped: authStopView(stop), error: prev?.error || `인증 실패로 주기 수집을 멈췄습니다 — ${stop.reason}` });
@@ -197,7 +200,7 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       if (auth) {
         const rec = cvpAuthGuard.markAuthStopped(full.id, cvpResultDev(full), msg);
         authStopped = authStopView(rec);
-        console.warn(`[cvp] ${full.name || full.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 토큰·비밀번호를 고치면 자동 재개합니다`);
+        console.warn(`[cvp] ${full.name || full.id}: ${authStopLogText(rec, '토큰·비밀번호를')}`);
       } else if (warnLog(full.id, msg)) console.warn(`[cvp] ${full.name || full.id}: 수집 실패 — ${msg}`);
       const prev = getStatus(full.id);
       putStatus(full.id, { name: full.name, ok: false, collectedAt: prev?.collectedAt ?? null, lastAttemptAt: Date.now(), durationMs: Date.now() - t0,
@@ -366,7 +369,7 @@ export async function pollCvpOnce({ manual = false, only = null, demoOnly = fals
     const count = (v) => res.filter((x) => x.status === 'fulfilled' && x.value === v).length;
     const crashed = res.filter((x) => x.status === 'rejected');
     for (const c of crashed) console.warn(`[cvp] 수집 중 예외: ${c.reason?.message || c.reason}`);
-    _last = { at: Date.now(), trigger, total: servers.length, collected: count('ok'), failed: count('failed') + crashed.length, authStopped: count('stopped'), durationMs: Date.now() - t0, ...(demoScope ? { demoOnly: true, skippedNonDemo } : {}) };
+    _last = { at: Date.now(), trigger, total: servers.length, collected: count('ok'), failed: count('failed') + crashed.length, authStopped: count('stopped'), ...(count('moved') ? { movedSkipped: count('moved') } : {}), durationMs: Date.now() - t0, ...(demoScope ? { demoOnly: true, skippedNonDemo } : {}) };
     prunePerSettings(settings); // maybePrune 가 실패를 콘솔에 남긴다
     if (config.agent.centralUrl && servers.length) {
       import('./push.js').then((m) => m.pushCvpNow()).catch((e) => console.warn(`[cvp] 수집 뒤 push 실패: ${e.message}`));
@@ -378,8 +381,8 @@ export async function pollCvpOnce({ manual = false, only = null, demoOnly = fals
 /** 연결 테스트(저장하지 않는다). */
 export async function testServerConnection(server, { timeoutMs = 60_000 } = {}) {
   const r = await withDeadline(timeoutMs, (signal) => testCvp(server, { signal }), '테스트 시한 초과').catch((e) => ({ ok: false, reason: e.message }));
-  // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590). 저장하지 않은 후보 값의 성공은 저장된 값의 정지를 풀지 않는다(부르는 쪽이 id 를 비우고, 비우지 않아도 isCurrent 가 막는다).
-  if (r.ok && server?.id) cvpAuthGuard.clearAuthStop(server.id, { dev: cvpResultDev(server) });
+  // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590). 저장하지 않은 후보 값의 성공은 저장된 값의 정지를 풀지 않는다(clearByTest 가 둘을 견준다).
+  if (r.ok && server?.id) cvpAuthGuard.clearByTest(credOf(server), credOf(getServerWithSecret(server.id)));
   return r;
 }
 

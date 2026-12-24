@@ -306,7 +306,7 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
             try {
               checked++;
               const r = await runGuestScript(c, moref, creds, probeScript(probe, isWindows), { isWindows, timeoutMs: 20_000, managers: managers.get(vcId) || null });
-              if (isCfg) gpuAuthGuard.clearAuthStop(dev.id);
+              if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev });
               acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id });
               const hit = probeOutputMatch(r.stdout);
               if (hit.matched) matched.push({ ...v, evidence: hit.evidence });
@@ -317,7 +317,7 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
                 await acct.reject(g, vcId, e.message, v.id);
                 errors.push({ vm: v.name, error: `게스트 로그인 실패(계정 거부)${isCfg ? ' — 그 VM 은 계정을 고칠 때까지 주기 수집에서 건너뜁니다' : ''}` });
               } else {
-                if (guestLogonAccepted(e)) { if (isCfg) gpuAuthGuard.clearAuthStop(dev.id); acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id }); }
+                if (guestLogonAccepted(e)) { if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id }); }
                 errors.push({ vm: v.name, error: String(e.message).slice(0, 120) });
               }
             } finally {
