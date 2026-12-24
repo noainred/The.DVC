@@ -163,7 +163,7 @@ test('RECENT2620-04: 게이트 503 은 onReject 로 엣지별 거부 기록(busy
   for (const r of [r1, s1]) r.emit('close');
   // index.js 연결 — 엣지 계열만 기록하고 종류는 BUSY
   const idx = stripComments(read('index.js'));
-  // v3.130.1: 기록은 routes/central.js recordCentralGateReject 로 옮겼다(이름 · 경로 칸을 라우터 훅과 같은 규칙으로 — 실제 호출 시험은 dataFlowRecord31301 R6).
+  // v3.131.1: 기록은 routes/central.js recordCentralGateReject 로 옮겼다(이름 · 경로 칸을 라우터 훅과 같은 규칙으로 — 실제 호출 시험은 dataFlowRecord31311 R6).
   assert.match(idx, /onReject: \(req, \{ cls, who, status, len, reason \}\) => \{\s*if \(cls !== 'central'\) return;\s*recordCentralGateReject\(req, \{ who, status, len, reason \}\)/);
   assert.match(stripComments(read('routes/central.js')), /export function recordCentralGateReject[\s\S]{0,200}kind: REJECT_KIND\.BUSY/);
   resetRejects?.();

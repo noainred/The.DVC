@@ -41,7 +41,7 @@ function prune(now) {
 
 /**
  * Express 미들웨어. opts.skip(req)=true면 제한 제외(헬스/정적 등).
- * opts.onLimit(req, { status, retryAfterSec }) — 429 로 돌려보내기 **직전**에 한 번 부른다(v3.130.1 반증 2차 E3: 엣지 요청이 여기서 막혀도 어디에도 남지 않았다).
+ * opts.onLimit(req, { status, retryAfterSec }) — 429 로 돌려보내기 **직전**에 한 번 부른다(v3.131.1 반증 2차 E3: 엣지 요청이 여기서 막혀도 어디에도 남지 않았다).
  *   던져도 429 는 그대로 나간다. ⚠ 한도를 넘긴 요청마다 불린다 — 가벼운 일만(기록 한 줄). 본문은 아직 읽지 않았다.
  */
 export function rateLimit({ skip = null, onLimit = null } = {}) {

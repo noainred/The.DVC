@@ -17,7 +17,7 @@ import { usePolling } from '../../api.js';
 import { Loading, ErrorBox, Kpi } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
-import { sourceErrorsText } from './dataFlowText.js'; // v3.130.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
+import { sourceErrorsText } from './dataFlowText.js'; // v3.131.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
 import { layoutCommMap, arcPath, labelAnchor, placeEdgeLabels } from './commMapLayout.js';
 import { rejectKindLabel } from './invCheckText.js'; // v2.599: 거부 종류 코드 → 라벨(unknown-route 포함)
 import {
@@ -166,7 +166,7 @@ export default function CommMap() {
   const layout = useMemo(() => layoutCommMap(data, { size: SIZE }), [data]);
   const compact = width < 700;
   const fontEdge = compact ? 30 : 21; const fontRes = 15;
-  // 엣지 이름의 자리 — 이웃 이름이 겹치면 바깥 단으로 민다(v3.130.1 · 훅이라 조기 return 위에 둔다)
+  // 엣지 이름의 자리 — 이웃 이름이 겹치면 바깥 단으로 민다(v3.131.1 · 훅이라 조기 return 위에 둔다)
   const edgeLabels = useMemo(() => placeEdgeLabels(layout.edges, { fontSize: fontEdge, room: layout.rRes - layout.rEdge }), [layout, fontEdge]);
   const note = useMemo(() => headerNote(data, now), [data, now]);
 

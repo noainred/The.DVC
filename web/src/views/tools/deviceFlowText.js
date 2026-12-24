@@ -109,7 +109,7 @@ export function reasonText(code) {
 /** 판정할 기록이 없는 채널인가(상태 none 이거나 경로 0). */
 const channelEmpty = (c) => !c || c.state === 'none' || !c.routes;
 /**
- * 채널 상태 글자(표 칸). v3.130.1 반증 5차 R2(재현): 확인된 통신은 없지만 **판정에서 뺀 연결이 있는** 채널을 ‘기록 없음’ 이라 적었다 —
+ * 채널 상태 글자(표 칸). v3.131.1 반증 5차 R2(재현): 확인된 통신은 없지만 **판정에서 뺀 연결이 있는** 채널을 ‘기록 없음’ 이라 적었다 —
  *  그 이름으로 온 통신은 있었고 뺐을 뿐이다(통신 지도는 같은 상태를 ‘확인된 수신 없음’ 이라 한다 — `commMapText.pushStateLabel`).
  */
 export function channelStateLabel(c) {
@@ -119,7 +119,7 @@ export function channelStateLabel(c) {
 
 /** 채널 한 줄 설명. */
 export function channelText(c = {}, now = Date.now()) {
-  // v3.130.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 채널 상태에서 뺐다 — 뺀 수를 밝힌다.
+  // v3.131.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 채널 상태에서 뺐다 — 뺀 수를 밝힌다.
   const claimed = Number(c?.claimed) > 0 ? `이 엣지의 토큰으로 확인되지 않은 연결 ${Number(c.claimed)}개는 뺌` : '';
   if (channelEmpty(c)) {
     // 반증 5차 R2: 뺀 연결이 있으면 ‘이 방향 통신이 없었습니다’ 는 틀린 말이다 — 확인된 통신이 없다는 것과 뺀 수 · 볼 곳만 말한다(원인을 단정하지 않는다).

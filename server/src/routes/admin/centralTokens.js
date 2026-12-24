@@ -105,7 +105,7 @@ adminRouter.delete('/central/agent-tokens/:agent', adminOnly, fleetOnly, require
   const { agents, ...r } = revokeAgentToken(req.params.agent);
   if (r.ok) {
     logAudit({ user: req.user?.username, action: '엣지 개별 central 토큰 회수', target: req.params.agent, ip: req.ip || '' });
-    // v3.130.1: 그 이름의 '검증된 근거' 표지는 회수 함수(`revokeAgentToken`)가 내린다 — 여기서 따로 부르지 않는다(반증 3차 F2: 회수 경로가 둘이었다).
+    // v3.131.1: 그 이름의 '검증된 근거' 표지는 회수 함수(`revokeAgentToken`)가 내린다 — 여기서 따로 부르지 않는다(반증 3차 F2: 회수 경로가 둘이었다).
   }
   res.status(r.ok ? 200 : (r.status === 409 ? 409 : 400)).json(r);   // 87회차 ⓐ
 });

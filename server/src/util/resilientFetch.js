@@ -311,7 +311,7 @@ async function fetchFollowing(url, init, disp, timeoutMs) {
     }
     cur = next;
   }
-  // v3.130.1: 문구에는 host 만(위 차단 · 하향 문구와 같다) — 이 문구는 outboundStats 의 lastError 로 남아 데이터 흐름 지도 응답의 사유로 나간다.
+  // v3.131.1: 문구에는 host 만(위 차단 · 하향 문구와 같다) — 이 문구는 outboundStats 의 lastError 로 남아 데이터 흐름 지도 응답의 사유로 나간다.
   //   URL 전체를 실으면 경로 접두 · 쿼리(호출부가 무엇을 실을지 모른다)가 화면까지 간다.
   let hostOnly = '';
   try { hostOnly = new URL(String(url)).host; } catch { /* 해석 못 하는 URL — 주소를 싣지 않는다 */ }

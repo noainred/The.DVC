@@ -27,7 +27,7 @@ describe('commMapText', () => {
   it('spanText — 기간은 ‘N초 전’ 이 아니라 ‘N초’ · null 은 —', () => {
     expect(spanText(15_000)).toBe('15초'); expect(spanText(300_000)).toBe('5분'); expect(spanText(90_000)).toBe('1.5분'); expect(spanText(3_600_000)).toBe('1시간');
     expect(spanText(null)).toBe('—'); expect(spanText('')).toBe('—'); expect(spanText(0)).toBe('0초');
-    // v3.130.1: 단위는 반올림한 뒤의 값으로 가른다(‘60초’ · ‘60.0분’ · ‘24.0시간’ 이 나오지 않는다)
+    // v3.131.1: 단위는 반올림한 뒤의 값으로 가른다(‘60초’ · ‘60.0분’ · ‘24.0시간’ 이 나오지 않는다)
     expect(spanText(59_400)).toBe('59초'); expect(spanText(59_600)).toBe('1분'); expect(spanText(61_000)).toBe('1분'); expect(spanText(300_400)).toBe('5분');
     expect(spanText(3_570_000)).toBe('59.5분'); expect(spanText(3_599_000)).toBe('1시간'); expect(spanText(5_400_000)).toBe('1.5시간'); expect(spanText(86_399_000)).toBe('24시간');
   });
@@ -116,7 +116,7 @@ describe('pullAtRow', () => {
   });
 });
 
-// v3.130.1(반증 2차 E1): 서버는 개별 토큰으로 확인된 근거가 있으면 그것만으로 판정한다 — 화면은 ① 이 거부의 이름이 확인된 것인지 ② 판정에서 뺀 미검증 기록을 밝힌다.
+// v3.131.1(반증 2차 E1): 서버는 개별 토큰으로 확인된 근거가 있으면 그것만으로 판정한다 — 화면은 ① 이 거부의 이름이 확인된 것인지 ② 판정에서 뺀 미검증 기록을 밝힌다.
 describe('push 근거 문구', () => {
   it('rejectNameNote — 확인된 거부와 미검증 거부를 다르게 적는다(예전에는 늘 미검증이라고만 적었다)', () => {
     expect(rejectNameNote(null)).toBe('');

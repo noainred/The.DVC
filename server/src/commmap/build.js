@@ -176,7 +176,7 @@ export function buildCommMap(p = {}) {
   // ── 통계를 엣지 id 로 접는다(이름·id 어느 쪽으로 기록됐든) ──
   // v2.589: 한 엣지가 이름·id 두 행을 가질 수 있다(이름 변경 뒤). 행은 바이트 순으로 오므로 '첫 행' 을 쓰면
   //   몇 시간 전의 큰 행이 이겨 건강한 엣지가 '거부/낡음' 이 됐다 — **마지막 수신이 가장 늦은 행**을 쓴다.
-  // v3.130.1(반증 2차 E1): 행을 하나로 고르기 전에 **엣지별로 전부 모아** `pushEvidence` 가 근거를 고른다 — 개별 토큰으로 확인된 근거가 있으면
+  // v3.131.1(반증 2차 E1): 행을 하나로 고르기 전에 **엣지별로 전부 모아** `pushEvidence` 가 근거를 고른다 — 개별 토큰으로 확인된 근거가 있으면
   //   그것만으로(공유 토큰이 이름 · 대소문자만 다른 별칭을 주장한 행이 '가장 늦은 행' 이 되어 판정을 가져가지 못하게).
   const rowsBy = (rows) => {
     const m = new Map();
@@ -266,7 +266,7 @@ export function buildCommMap(p = {}) {
     if (pull.identityIssue && typeof pull.identityIssue === 'object' && !pull.identityIssue.reason) pull.identityIssue = null;
 
     // push(엣지 → 중앙)
-    // v3.130.1(반증 2차 E1): 판정 근거는 pushEvidence 하나 — 검증된 근거가 있으면 그것만(`ev.verified`), 없으면 예전처럼 가장 늦은 행.
+    // v3.131.1(반증 2차 E1): 판정 근거는 pushEvidence 하나 — 검증된 근거가 있으면 그것만(`ev.verified`), 없으면 예전처럼 가장 늦은 행.
     const ev = pushEvidence(ingestRowsById.get(id), rejectRowsById.get(id), { verifiedPull: verifiedPullIds.has(id) });
     const ing = ev.okAt != null ? ev.ing : null;
     const rej = ev.rej;

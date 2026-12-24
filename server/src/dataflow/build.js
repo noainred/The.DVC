@@ -66,7 +66,7 @@ export const CATS = Object.freeze([
  *  cpull 중앙이 엣지에서 가져옴           cpush 중앙이 엣지에 보냄(명령·번들)
  */
 export const KINDS = Object.freeze(['push', 'reply', 'pull', 'job', 'cpull', 'cpush']);
-// v3.130.1: `-jobs?` — `/disk-bad-job`(엣지가 점검 작업을 가져간다 · 단수)이 '설정·자료 가져감' 으로 분류됐다.
+// v3.131.1: `-jobs?` — `/disk-bad-job`(엣지가 점검 작업을 가져간다 · 단수)이 '설정·자료 가져감' 으로 분류됐다.
 const JOB_PATHS = /^\/(.*-jobs?|assignment|ip-scan-assignment|log-queries|rma-poll|rma-credential|veeam-run-ops|bareos-ops|onefs-ops|pwrotate-ops)$/;
 const REPLY_PATHS = /^\/(.*-result|.*-progress|svcmon-config-ack|result)$/;
 
@@ -170,7 +170,7 @@ export function buildDataFlow(p = {}) {
   };
 
   // ── 연결 기록 모으기 ── key = edgeId|routeId
-  // v3.130.1: 근거를 **검증된 것(v)** 과 **미검증(u)** 으로 나눠 든다 — 판정은 '검증된 근거가 하나라도 있으면 그것만으로, 없으면 미검증 근거로(이름 미검증 표시)'.
+  // v3.131.1: 근거를 **검증된 것(v)** 과 **미검증(u)** 으로 나눠 든다 — 판정은 '검증된 근거가 하나라도 있으면 그것만으로, 없으면 미검증 근거로(이름 미검증 표시)'.
   //   검증됨 = 개별 토큰으로 온 요청(이름 = 토큰의 이름) · 중앙이 등록부 주소로 건 호출. 미검증 = 공유 토큰이 주장한 이름.
   //   예전에는 ① 거부가 한 번이라도 있으면 그 연결이 끝까지 '이름 미검증' 이었고(검증된 엣지의 push 가 한 번 거부된 뒤 계속 성공해도)
   //   ② 공유 토큰으로 온 push 는 미검증 표시가 없었으며(pull 만 표시 — 비대칭) ③ 같은 이름을 쓴 공유 토큰 요청이 개별 토큰 엣지의 마지막 성공을 올려
@@ -183,7 +183,7 @@ export function buildDataFlow(p = {}) {
     const k = `${edge}|${route}`;
     let s = acc.get(k);
     // seen = 관측한 요청 수(성공 + 실패) — `count` 는 계측기마다 뜻이 다르다(POST 는 성공만 · GET 과 중앙 → 엣지는 실패 포함).
-    //   둘을 `count + failCount` 로 더하면 GET · 중앙 → 엣지의 실패를 두 번 센다(v3.130.1 — 인증 실패 묶음 건수가 2배였다). 합계는 seen 으로만 낸다.
+    //   둘을 `count + failCount` 로 더하면 GET · 중앙 → 엣지의 실패를 두 번 센다(v3.131.1 — 인증 실패 묶음 건수가 2배였다). 합계는 seen 으로만 낸다.
     if (!s) { s = { edge, route, v: ev0(), u: ev0(), count: 0, failCount: 0, seen: 0, bytes: 0, intervalMs: null, intervalMsV: null }; acc.set(k, s); }
     return s;
   };
@@ -210,7 +210,7 @@ export function buildDataFlow(p = {}) {
     for (const ep of row.byEndpoint || []) {
       const s = slot(e, ensureRoute('central', 'POST', t(ep.endpoint)));
       const at = N(ep.lastAt);
-      // 경로별 검증 시각(`lastVerifiedAt` — v3.130.1)을 싣지 않는 입력(구형 · 손으로 만든 입력)은 행 표지로 가른다(예전 동작).
+      // 경로별 검증 시각(`lastVerifiedAt` — v3.131.1)을 싣지 않는 입력(구형 · 손으로 만든 입력)은 행 표지로 가른다(예전 동작).
       const legacy = ep.lastVerifiedAt === undefined;
       if (legacy) note(s, rowV, at, 0);
       else { const vAt = N(ep.lastVerifiedAt); if (vAt) note(s, true, vAt, 0); if (at > vAt) note(s, false, at, 0); }
@@ -244,7 +244,7 @@ export function buildDataFlow(p = {}) {
     }
   }
   // 거부(POST): 건수는 에이전트 · 경로별 **누적**(`rows[].byEndpoint`)에서, 시각 · 사유는 경로별 마지막 거부(`rows[].lastByEndpoint` — v2.778)에서 읽는다.
-  //   v3.130.1: 예전에는 둘 다 최근 원문(`recent` — 전 에이전트가 나눠 쓰는 최근 KEEP 건)에서만 읽었다 — ① 건수가 KEEP 에서 멈췄고(60건이 50건)
+  //   v3.131.1: 예전에는 둘 다 최근 원문(`recent` — 전 에이전트가 나눠 쓰는 최근 KEEP 건)에서만 읽었다 — ① 건수가 KEEP 에서 멈췄고(60건이 50건)
   //   ② 한 엣지가 거부를 쏟아내면 다른 엣지의 거부 원문이 밀려나 그 엣지의 실패가 선에서 사라졌다. 최근 원문은 이제 보조다(사유의 종류 낱말 ·
   //   누적을 싣지 않는 입력). 경로를 가를 수 없는 건('(기타)' — 경로 종류 상한을 넘어 합쳐진 것)은 개수만 밝힌다(`rejectsWithoutTime`).
   //   거부의 검증 여부는 그 요청의 것(`verified`) — 개별 토큰으로 인증된 뒤 핸들러가 거부한 것만 검증됨이다.

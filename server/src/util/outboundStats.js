@@ -64,7 +64,7 @@ export function recordOutbound(url, { status = 0, bytes = 0, ms = 0, error = '',
   const u = split(url);
   if (!u || !u.tracked) return;
   const tg = String(tag ?? tagStore.getStore() ?? '').slice(0, 128);
-  // v3.130.1: 키에 메서드를 넣는다 — 같은 경로의 GET 과 POST(`/bm-usage/snapshot` · `/bm-usage/focus` · `/xfer-test`)가 한 행으로 합쳐져
+  // v3.131.1: 키에 메서드를 넣는다 — 같은 경로의 GET 과 POST(`/bm-usage/snapshot` · `/bm-usage/focus` · `/xfer-test`)가 한 행으로 합쳐져
   //   첫 호출의 메서드로 굳고, 다른 쪽 경로는 지도에 영원히 '기록 없음' 이었다(행의 method 는 만들 때 한 번만 적는다).
   const mth = String(method || 'GET').toUpperCase();
   const key = `${mth} ${u.base}${u.path}${tg ? `#${tg}` : ''}`;

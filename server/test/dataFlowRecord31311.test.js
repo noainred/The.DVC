@@ -1,5 +1,5 @@
 /**
- * 데이터 흐름 지도 — **기록 지점**과 **API 응답**(v3.130.1 점검 2차 · 독립 검토에서 재현한 것).
+ * 데이터 흐름 지도 — **기록 지점**과 **API 응답**(v3.131.1 점검 2차 · 독립 검토에서 재현한 것).
  * 기록 지점 네 곳(라우터 GET 훅 · POST 훅 · 본문 파서 오류 · 큰 본문 게이트)을 실제 라우터와 실제 HTTP 로 통과시킨다 —
  * 손으로 만든 입력으로는 '어느 글자가 키가 되는가' 를 볼 수 없다(결함이 전부 그 자리였다).
  *   R1 토큰 없는 깨진 본문이 가짜 엣지 '(unknown)' 과 요청자가 고른 경로를 지도에 만들었다
@@ -24,7 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { stripComments } from './_stripComments.js';
 
-const SHARED = 'shared-token-31301-0123456789abcdef';
+const SHARED = 'shared-token-31311-0123456789abcdef';
 process.env.CENTRAL_TOKEN = SHARED;
 process.env.DATA_SOURCE = 'live';
 process.env.AUTH_ENABLED = 'true';
@@ -812,7 +812,7 @@ const MAPS = ['/api/tools/data-flow', '/api/tools/comm-map', '/api/tools/device-
 test('A0 세 지도는 관리자 전용이다 — 전체 범위여도 운영자 · 조회 계정은 403(범위 검사와 따로 고정한다)', () => {
   // 예전 시험(dataFlow2587 ⑦)의 비관리자는 범위 계정이라 범위 게이트만으로도 403 이었다 — 관리자 게이트를 떼도 통과했다(반증 변이 M32 생존).
   //   지도에는 전 법인 엣지 이름 · 주소 · 인증 실패 기록이 실린다.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31301g-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31311g-'));
   try {
     const r = runChild(`${BOOT(dir, 'true')}
       const out = {};
@@ -828,7 +828,7 @@ test('A0 세 지도는 관리자 전용이다 — 전체 범위여도 운영자 
 });
 
 test('A1 등록부를 못 읽으면 세 지도가 그 사실을 싣는다 — 파일 조각 없이', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31301a-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31311a-'));
   try {
     // 손상된 등록부(자격증명 파일) — JSON.parse 오류 원문에는 오류 위치 앞뒤 글자가 실린다
     fs.writeFileSync(path.join(dir, 'collectors.json'), '{"collectors":[{"id":"gm1","url":"https://10.0.0.1:3000","token": SuperSecretToken123!');
@@ -852,7 +852,7 @@ test('A1 등록부를 못 읽으면 세 지도가 그 사실을 싣는다 — �
 
 test('A1b 세 지도의 라우트가 같은 근거를 받는다 — 확인된 pull 만 있는 엣지에 같은 이름의 공유 토큰 거부가 와도 어느 지도도 거부로 판정하지 않는다(반증 4차 변이 M37)', () => {
   // 순수 조립 시험(commMapEvidence ⑪)은 buildCommMap 에 pulls 를 직접 넘긴다 — **라우트가** 그 입력을 싣는지는 보지 않았다(3단 지도 라우트가 pulls 를 빼도 통과했다).
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31301m-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31311m-'));
   try {
     fs.writeFileSync(path.join(dir, 'collectors.json'), JSON.stringify({ collectors: [{ id: 'gm1', name: 'gm1', url: 'https://127.0.0.1:1', token: 't', enabled: true }] }));
     const r = runChild(`${BOOT(dir)}
@@ -879,7 +879,7 @@ test('A1b 세 지도의 라우트가 같은 근거를 받는다 — 확인된 pu
 });
 
 test('A2 계측이 바뀌면 화면의 조건부 요청(If-None-Match)이 TTL 뒤에 새 지도를 받는다 — 스냅샷 세대가 그대로여도', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31301b-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df31311b-'));
   try {
     fs.writeFileSync(path.join(dir, 'collectors.json'), JSON.stringify({ collectors: [{ id: 'gm1', name: 'GM1', url: 'https://127.0.0.1:1', token: 't', enabled: true }] }));
     const r = runChild(`${BOOT(dir)}

@@ -42,10 +42,10 @@ export function routePath(r) {
 export function sinceNote(data = {}, now = Date.now()) {
   const since = Number(data.since) || 0;
   // since = 중앙의 기록기가 시작된 시각(≈ 중앙이 시작된 시각 — server dataflow/build.js). **가장 오래된 기록의 시각이 아니다** — 기록이 하나도 없어도 값이 있다.
-  //   v3.130.1 점검 중에 이 문구를 ‘가장 오래된 기록 N 전’ 으로 바꿨다가 되돌렸다(반증 D5 — 연결 0개인 화면에 ‘가장 오래된 기록 3일 전’ 이 떴다).
+  //   v3.131.1 점검 중에 이 문구를 ‘가장 오래된 기록 N 전’ 으로 바꿨다가 되돌렸다(반증 D5 — 연결 0개인 화면에 ‘가장 오래된 기록 3일 전’ 이 떴다).
   const head = since ? `기록은 중앙이 시작된 뒤(${ageText(since, now)})부터만 있습니다` : '아직 기록이 없습니다';
   const parts = [`${head} — 그 전의 통신은 알 수 없고, 기록이 없는 경로는 **회색**이며 정상으로 칠하지 않습니다.`];
-  // v3.130.1: 서버가 경로별 누적 · 마지막 거부 시각으로 선에 올린다 — 남는 것은 경로를 가를 수 없는 건(경로 종류 상한을 넘어 합쳐진 것)과 시각이 없는 건이다.
+  // v3.131.1: 서버가 경로별 누적 · 마지막 거부 시각으로 선에 올린다 — 남는 것은 경로를 가를 수 없는 건(경로 종류 상한을 넘어 합쳐진 것)과 시각이 없는 건이다.
   if (Number(data.rejectsWithoutTime) > 0) parts.push(`거부 ${data.rejectsWithoutTime}건은 경로나 시각을 몰라 선에 넣지 않았습니다(개수만 압니다).`);
   if (data.unmapped?.length) parts.push(`**분류되지 않은 경로 ${data.unmapped.length}개**가 있습니다 — ‘분류 안 됨’ 종류에 모았습니다.`);
   if (data.undeclared?.length) parts.push(`지금 라우터에 없는 경로로 온 기록 ${data.undeclared.length}개(구버전 엣지일 수 있습니다)도 함께 그렸습니다.`);
@@ -66,7 +66,7 @@ export function unauthNote(data = {}, now = Date.now()) {
   if (!u || cnt <= 0) return '';
   const when = u.lastAt ? ` · 마지막 ${ageText(u.lastAt, now)}` : '';
   const routes = Array.isArray(u.routes) ? u.routes.length : 0;
-  // v3.130.1: 경로 종류 상한을 넘어 경로를 가르지 못한 건(otherCount)도 건수에 들어 있다 — 경로 수와 건수가 어긋나 보이지 않게 밝힌다.
+  // v3.131.1: 경로 종류 상한을 넘어 경로를 가르지 못한 건(otherCount)도 건수에 들어 있다 — 경로 수와 건수가 어긋나 보이지 않게 밝힌다.
   const other = Number(u.otherCount) > 0 ? ` · 그중 ${Number(u.otherCount)}건은 경로를 가르지 못함` : '';
   return `**인증에 실패한 요청 ${cnt}건**(경로 ${routes}개${other}${when})은 엣지로 그리지 않았습니다 — 토큰이 맞지 않아 보낸 쪽을 알 수 없습니다. 포탈 점검 › 토큰 점검에서 각 엣지의 토큰을 대조하세요.`;
 }
@@ -96,7 +96,7 @@ export function sharedMark(e = {}) {
 }
 
 /**
- * 연결에서 관측한 요청 수(성공 + 실패). 서버 `seen`(v3.130.1)을 쓰고, 없는 응답(구버전 · 손으로 만든 입력)은 `count` 로 내려간다.
+ * 연결에서 관측한 요청 수(성공 + 실패). 서버 `seen`(v3.131.1)을 쓰고, 없는 응답(구버전 · 손으로 만든 입력)은 `count` 로 내려간다.
  * ⚠ `count + failCount` 로 더하지 말 것 — `count` 는 방향마다 뜻이 다르다(엣지 push 는 성공만 · 엣지 요청과 중앙 → 엣지는 실패 포함).
  *   예전 표는 `count` 를 그대로 보여 **거부만 있는 push 연결이 ‘0’** 이었다(상태는 실패인데 횟수 0).
  */
@@ -121,7 +121,7 @@ export function linkText(l = {}, now = Date.now()) {
 
 /**
  * 연결의 이름 검증 표지(없으면 '').
- * v3.130.1(반증 D3): 개별 토큰으로 확인된 엣지에 붙은 미검증 연결(서버 `claimed`)은 그 엣지의 것인지 모른다 — 카드 상태 · 방향 요약 · 시각에서 뺐다는 사실까지 밝힌다.
+ * v3.131.1(반증 D3): 개별 토큰으로 확인된 엣지에 붙은 미검증 연결(서버 `claimed`)은 그 엣지의 것인지 모른다 — 카드 상태 · 방향 요약 · 시각에서 뺐다는 사실까지 밝힌다.
  */
 export function unverifiedText(l = {}) {
   if (l?.claimed) return '이름 미검증 · 이 엣지의 상태에서 제외';
@@ -149,7 +149,7 @@ export function unregisteredText(data = {}) {
 
 /**
  * 엣지 카드 배지.
- * v3.130.1: ① 등록부를 못 읽은 응답(registryUnreadable)에서는 전 엣지가 ‘등록부에 없음’(빨강)으로 보였다 — 그때는 등록 여부로 판정하지 않는다(아래 주석).
+ * v3.131.1: ① 등록부를 못 읽은 응답(registryUnreadable)에서는 전 엣지가 ‘등록부에 없음’(빨강)으로 보였다 — 그때는 등록 여부로 판정하지 않는다(아래 주석).
  *   ② 비활성 엣지의 실패가 ‘비활성’ 한 낱말에 가려졌다 — 실패 수를 함께 적는다(색은 그대로 — 꺼 둔 엣지다).
  */
 export function edgeBadge(e = {}, { registryUnreadable = false } = {}) {
@@ -208,7 +208,7 @@ export function innerItemText(it = {}, now = Date.now()) {
   const bits = [];
   if (v.running === true || v.inFlight === true || v.busy === true) bits.push('실행 중');
   if (at) bits.push(`마지막 ${ageText(at, now)}`);
-  // v3.130.1: 건수는 수(또는 숫자 글자)일 때만 — `failed: true`(불리언 표지) 를 ‘실패 1’ 로 읽었다(Number(true) === 1).
+  // v3.131.1: 건수는 수(또는 숫자 글자)일 때만 — `failed: true`(불리언 표지) 를 ‘실패 1’ 로 읽었다(Number(true) === 1).
   const failedN = [rec.failed, v.failed].map(numOrNull).find((x) => x != null && x > 0);
   if (failedN) bits.push(`실패 ${failedN}`);
   if (err) return { tone: 'bad', text: [...bits, String(err).slice(0, 160)].join(' · ') };
@@ -242,7 +242,7 @@ export function dirCellText(d = {}, now = Date.now()) {
   if (state === 'none' || !d.links) return { text: '—', short: '—', title: `이 방향으로 오간 기록이 없습니다(정상이라는 뜻이 아닙니다).${d.claimed ? ` 이 이름을 쓴 미검증 연결 ${d.claimed}개는 이 엣지의 토큰으로 확인되지 않아 넣지 않았습니다.` : ''}`, state: 'none' };
   const recent = d.okAt ? `가장 최근 성공 ${ageText(d.okAt, now)}` : '성공 기록 없음';
   const unv = d.worstUnverified ? ` · 그중 ${d.worstUnverified}개는 이름 미검증(요청이 주장한 이름)` : '';
-  // v3.130.1(반증 D3): 이 방향에서 뺀 연결(이 엣지의 토큰으로 확인되지 않은 것 — edgeDirections 의 claimed)이 있으면 어느 상태에서든 맨 뒤에 밝힌다.
+  // v3.131.1(반증 D3): 이 방향에서 뺀 연결(이 엣지의 토큰으로 확인되지 않은 것 — edgeDirections 의 claimed)이 있으면 어느 상태에서든 맨 뒤에 밝힌다.
   const clm = d.claimed ? ` · 이 엣지의 토큰으로 확인되지 않은 연결 ${d.claimed}개는 뺌` : '';
   if (state === 'fail') {
     const rs = Array.isArray(d.reasons) && d.reasons.length ? d.reasons : (d.reason ? [d.reason] : []);
@@ -283,7 +283,7 @@ export function shortEdgeLabels(names = [], max = 10) {
   };
   // 1) 앞부분이 겹치는 것만 뒷부분으로(v2.591).
   for (const g of dupGroups()) for (const i of g) out[i] = cut(i, max - 1);
-  // 2) v3.130.1: 그래도 겹치면(…-EDGE01 꼴 — 앞도 뒤도 같고 가운데가 다르다) ‘앞…뒤’ 로 가를 수 있는 가장 짧은 꼬리를 찾는다.
+  // 2) v3.131.1: 그래도 겹치면(…-EDGE01 꼴 — 앞도 뒤도 같고 가운데가 다르다) ‘앞…뒤’ 로 가를 수 있는 가장 짧은 꼬리를 찾는다.
   //    예전에는 여기서 원래 이름으로 돌아가 화면이 앞부분만 남겼고, 두 엣지가 같은 글자로 보였다(28곳 합성 화면 판독).
   for (const g of dupGroups()) {
     const others = new Set(out.filter((_, i) => !g.includes(i)));
@@ -323,7 +323,7 @@ export function legendLines(rules = {}) {
 }
 
 /**
- * ‘N% 정상’(v3.130.1) — 반올림으로 100 이 되면 실패 · 낡음이 있는데 ‘100% 정상’ 이었다(199/200). 전부 정상일 때만 100 이다.
+ * ‘N% 정상’(v3.131.1) — 반올림으로 100 이 되면 실패 · 낡음이 있는데 ‘100% 정상’ 이었다(199/200). 전부 정상일 때만 100 이다.
  * @returns {string} 기록이 없으면 ‘기록 없음’
  */
 export function okPctText(c = {}) {
@@ -334,7 +334,7 @@ export function okPctText(c = {}) {
 }
 
 /**
- * 방향 표의 ‘마지막 성공’ 칸(v3.130.1) — 상태가 낡음 · 실패이면 **그 상태인 연결의** 마지막 성공(여럿이면 가장 오래된 것 — worstOkAt)이다.
+ * 방향 표의 ‘마지막 성공’ 칸(v3.131.1) — 상태가 낡음 · 실패이면 **그 상태인 연결의** 마지막 성공(여럿이면 가장 오래된 것 — worstOkAt)이다.
  *   예전 표는 방향 전체의 가장 최근 성공(okAt)을 보여 ‘낡음’ 옆에 ‘30초 전’ 이 떴다(MAIN 카드는 v2.591 에 고쳤고 표만 남아 있었다).
  * @returns {number} 시각(ms) · 모르면 0
  */
@@ -353,7 +353,7 @@ export function namesCell(names = [], max = 4) {
 }
 
 /**
- * ‘원천을 읽지 못했습니다’ 배너 문구(세 지도 공용 — v3.130.1). 등록부를 못 읽은 경우는 서버가 문장을 만들어 준다(`code`) — 원천 이름을 앞에 또 붙이지 않고,
+ * ‘원천을 읽지 못했습니다’ 배너 문구(세 지도 공용 — v3.131.1). 등록부를 못 읽은 경우는 서버가 문장을 만들어 준다(`code`) — 원천 이름을 앞에 또 붙이지 않고,
  * 그때 지도에 생기는 오해(전 엣지가 ‘등록부에 없음’)를 한 줄로 밝힌다. 없으면 ''.
  */
 export function sourceErrorsText(list) {
@@ -365,7 +365,7 @@ export function sourceErrorsText(list) {
 }
 
 /**
- * 좁은 칸의 이름을 **앞 + 꼬리** 로 가른다(v3.130.1) — 화면이 앞쪽만 말줄임하고 꼬리는 그대로 둔다(가운데 말줄임).
+ * 좁은 칸의 이름을 **앞 + 꼬리** 로 가른다(v3.131.1) — 화면이 앞쪽만 말줄임하고 꼬리는 그대로 둔다(가운데 말줄임).
  * 엣지 이름은 뒤쪽이 구분자인 경우가 많다(…-EDGE01 · …-EDGE02 · 1공장 엣지 · 2공장 엣지). 글자 수로 미리 자르면 칸 폭(배지 길이에 따라 달라진다)을
  * 맞힐 수 없어 CSS 가 한 번 더 잘라 꼬리가 사라졌다(Chromium 실측: ‘…OCHANG-EDGE01’ 이 다시 잘렸다). 폭은 화면이, 꼬리 보존은 이 함수가 맡는다.
  * @returns {{head: string, tail: string}} 짧은 이름은 통째로 head
@@ -377,7 +377,7 @@ export function splitTail(name, tail = 6) {
 }
 
 /**
- * 방향 표의 ‘연결’ 칸(v3.130.1) — 연결 수와 **정상이 아닌 것만**. 예전 ‘12 (정상 12 · 낡음 0 · 실패 0)’ 은 두 방향에 190px 씩 써서
+ * 방향 표의 ‘연결’ 칸(v3.131.1) — 연결 수와 **정상이 아닌 것만**. 예전 ‘12 (정상 12 · 낡음 0 · 실패 0)’ 은 두 방향에 190px 씩 써서
  * 1440 화면에서 ‘실패 사유’ 열이 표 밖으로 밀렸다(Chromium 판독). 전부 정상이면 숫자만, 아니면 ‘12 (실패 11)’. 전체 내역은 title.
  * @returns {{text: string, title: string}} 기록이 없으면 ‘—’
  */

@@ -68,7 +68,7 @@ export default function DataFlow() {
   const { data, error, errorInfo } = usePolling('/tools/data-flow', {}, 15_000);
   const [sel, setSel] = useState(null);
   const [inner, setInner] = useState({}); // edgeId → { busy, res }
-  // v3.130.1: 지도 상자의 폭을 재서 배치에 넘긴다 — 메뉴를 편 1440 화면에서 MAIN 카드가 화면 밖이었다(dataFlowLayout.js geometry).
+  // v3.131.1: 지도 상자의 폭을 재서 배치에 넘긴다 — 메뉴를 편 1440 화면에서 MAIN 카드가 화면 밖이었다(dataFlowLayout.js geometry).
   //   ⚠ 상자는 데이터가 온 뒤에야 그려진다 — 마운트 1회 효과면 ref 가 null 이라 영영 재지 못한다(통신 지도 v2.584 와 같은 함정). 데이터 유무가 의존성이다.
   //   그리기 전에 한 번 재려고 layout 효과를 쓴다(기본 폭으로 한 번 그렸다가 줄어드는 깜빡임을 없앤다).
   const boxRef = useRef(null);
@@ -86,11 +86,11 @@ export default function DataFlow() {
   const lay = useMemo(() => (data ? layoutDataFlow(data, sel, { width: boxW > 0 ? boxW - GRAPH_PAD * 2 : undefined }) : null), [data, sel, boxW]);
   const routesById = useMemo(() => new Map((data?.routes || []).map((r) => [r.id, r])), [data]);
   const edgesById = useMemo(() => new Map((data?.edges || []).map((e) => [e.id, e])), [data]);
-  // v3.130.1: 고른 엣지 · 종류가 응답에서 사라지면 배치가 선택을 버린다(lay.sel) — 상태도 함께 버린다. 남겨 두면 그 엣지가 다시 나타난 조회에서
+  // v3.131.1: 고른 엣지 · 종류가 응답에서 사라지면 배치가 선택을 버린다(lay.sel) — 상태도 함께 버린다. 남겨 두면 그 엣지가 다시 나타난 조회에서
   //   사용자가 누르지 않았는데 선택이 되살아났다(선이 갑자기 흐려지고 상세가 열린다).
   useEffect(() => { if (sel && lay && !lay.sel) setSel(null); }, [sel, lay]);
 
-  // v3.130.1: 권한 거부(403)는 일시 오류가 아니다 — 폴링이 멈추므로(usePolling) 직전 값을 ‘최근 조회 실패’ 배너와 함께 계속 보여 주면
+  // v3.131.1: 권한 거부(403)는 일시 오류가 아니다 — 폴링이 멈추므로(usePolling) 직전 값을 ‘최근 조회 실패’ 배너와 함께 계속 보여 주면
   //   갱신되지 않는 지도가 살아 있는 화면처럼 남는다(전 법인 엣지 주소가 들어간 값이기도 하다). 권한 안내로 바꾼다.
   if (errorInfo) return <ErrorBox error={error} info={errorInfo} />;
   if (error && !data) return <ErrorBox error={error} />;
@@ -168,7 +168,7 @@ export default function DataFlow() {
               <path key={l.key} d={l.d} fill="none" stroke={STATE_COLOR[l.state]}
                 strokeWidth={l.state === 'fail' ? 1.5 : l.hot ? 1.3 : 0.8}
                 strokeOpacity={l.dim ? 0.05 : l.state === 'ok' ? 0.34 : 0.9}
-                // v3.130.1(반증 D3): 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 점선 — 카드 상태에서 뺀 선이 실선으로 카드에 닿으면 카드와 선이 서로 다른 말을 한다
+                // v3.131.1(반증 D3): 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 점선 — 카드 상태에서 뺀 선이 실선으로 카드에 닿으면 카드와 선이 서로 다른 말을 한다
                 strokeDasharray={l.claimed ? '4 3' : undefined} />
             ))}
             <rect x={G.busX} y={lay.bus.top} width={BUS_W} height={lay.bus.bottom - lay.bus.top} rx={3} fill="#1a1e26" stroke="#2c3240" />
@@ -213,14 +213,14 @@ export default function DataFlow() {
                 style={{ position: 'absolute', left: GRAPH_PAD + p.x, top: p.y, width: p.w, height: p.h, padding: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'stretch',
                   border: `1px solid ${on ? '#e0a43a' : '#232833'}`, background: '#151920', borderRadius: 5, textAlign: 'left', cursor: 'pointer', color: '#d7dbe3', overflow: 'hidden' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 9px', background: TONE_HEAD[b.tone], fontSize: 12, fontWeight: 600, color: '#f4f6f9' }}>
-                  {/* v3.130.1: 가운데 말줄임 — 앞부분이 같은 긴 이름(…-EDGE01 · …-EDGE02)이 뒤가 잘려 똑같이 보였다. 꼬리는 줄이지 않는다(전체 이름은 title). */}
+                  {/* v3.131.1: 가운데 말줄임 — 앞부분이 같은 긴 이름(…-EDGE01 · …-EDGE02)이 뒤가 잘려 똑같이 보였다. 꼬리는 줄이지 않는다(전체 이름은 title). */}
                   <span style={{ display: 'flex', minWidth: 0, flex: '0 1 auto' }}>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'pre', minWidth: 0 }}>{splitTail(e.name || e.id).head}</span>
                     <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>{splitTail(e.name || e.id).tail}</span>
                   </span>
                   {/* v2.601 WEB2601-02: 같은 주소를 쓰는 엣지 — 설명은 머리말에 한 번(sharedUrlNote) */}
                   {sharedMark(e) && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0, color: '#f0c46a' }} title={`같은 주소: ${e.sharedUrlWith.join(', ')}`}>{sharedMark(e)}</span>}
-                  {/* v3.130.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결 수 — 배지 · 시각 · 사용 경로에서 뺐다 */}
+                  {/* v3.131.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결 수 — 배지 · 시각 · 사용 경로에서 뺐다 */}
                   {cm && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0, color: '#f0c46a' }} title={cm.title}>{cm.text}</span>}
                   <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0 }}>{b.text}</span>
                 </div>
@@ -273,12 +273,12 @@ export default function DataFlow() {
         </div>
       </div>
 
-      {/* v3.130.1: 고르면 상세가 지도 **아래** 에 열린다 — 지도가 화면보다 길어 상세가 열린 줄 알 수 없었다. 화면을 대신 굴리지 않고(고른 선을 보는 중이다)
+      {/* v3.131.1: 고르면 상세가 지도 **아래** 에 열린다 — 지도가 화면보다 길어 상세가 열린 줄 알 수 없었다. 화면을 대신 굴리지 않고(고른 선을 보는 중이다)
           아래쪽에 붙는 바로 알린다. 상세까지 내려가면 바는 제자리(지도 바로 아래)에 놓인다. */}
       {cur && (
         <div style={{ position: 'sticky', bottom: 'calc(var(--statusbar-h, 0px) + 10px)', zIndex: 5, alignSelf: 'flex-start', maxWidth: '100%', boxSizing: 'border-box', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center',
           padding: '7px 12px', background: '#1b2130', border: '1px solid #e0a43a', borderRadius: 6, fontSize: 12.5, color: '#d7dbe3', boxShadow: '0 4px 14px rgba(0,0,0,.45)' }}>
-          {/* 알림 영역(role="status")은 글자만 — 버튼까지 넣으면 화면 낭독기가 고를 때마다 버튼 이름도 함께 읽는다(v3.130.1 반증의 접근성 관찰). */}
+          {/* 알림 영역(role="status")은 글자만 — 버튼까지 넣으면 화면 낭독기가 고를 때마다 버튼 이름도 함께 읽는다(v3.131.1 반증의 접근성 관찰). */}
           <span role="status" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>선택: <b>{selName}</b> — 상세는 지도 아래에 있습니다.</span>
           <button type="button" className="btn" onClick={showDetail}>상세 보기</button>
           <button type="button" className="btn" onClick={() => setSel(null)}>선택 해제</button>
@@ -318,7 +318,7 @@ export default function DataFlow() {
                     <td>{(data.cats || []).find((c) => c.id === r.cat)?.label || r.cat}</td>
                     <td style={{ fontFamily: MONO, fontSize: 11.5 }}>{routePath(r)}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{KIND_SHORT[r.kind]}</td>
-                    {/* v3.130.1: 상태는 심각도 순(다른 두 표와 같게 — 글자순이면 실패·정상·낡음) · 값이 없는 칸은 빈 값(‘—’ 는 항상 뒤 — 0 을 주면 오름차순 맨 앞에 섰다) */}
+                    {/* v3.131.1: 상태는 심각도 순(다른 두 표와 같게 — 글자순이면 실패·정상·낡음) · 값이 없는 칸은 빈 값(‘—’ 는 항상 뒤 — 0 을 주면 오름차순 맨 앞에 섰다) */}
                     <td data-sort={SEVERITY_SORT[l.state] ?? ''}><Dot state={l.state} />{STATE_LABEL[l.state]}</td>
                     <td data-sort={l.lastAt || ''}>{ageText(l.lastAt, now)}</td>
                     <td data-sort={l.intervalMs || ''}>{l.intervalMs ? spanText(l.intervalMs) : '—'}</td>
@@ -382,7 +382,7 @@ export default function DataFlow() {
             <thead><tr><th>경로</th><th>방향</th><th>상태</th><th>정상</th><th>낡음</th><th>실패·거부</th><th>쓴 엣지</th></tr></thead>
             <tbody>
               {(data.routes || []).filter((r) => r.cat === selCat.id).map((r) => {
-                // v3.130.1: 엣지가 많으면 이름 수십 개가 한 칸에 들어가 행이 여러 줄로 늘었다 — 앞 몇 곳 + ‘외 N곳’(전체는 title).
+                // v3.131.1: 엣지가 많으면 이름 수십 개가 한 칸에 들어가 행이 여러 줄로 늘었다 — 앞 몇 곳 + ‘외 N곳’(전체는 title).
                 const used = namesCell((data.links || []).filter((l) => l.route === r.id).map((l) => String(edgesById.get(l.edge)?.name || l.edge)));
                 return (
                   <tr key={r.id}>
@@ -457,7 +457,7 @@ function InnerStatus({ st, now, groupLabel }) {
   const groups = snap && Array.isArray(snap.status) ? groupStatus(snap.status, groupLabel) : [];
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {/* v3.130.1: 누를 때만 가져오는 값이라 **언제 가져온 것인지** 를 밝힌다 — 지도는 계속 갱신되는데 이 상자는 그때 값 그대로다. */}
+      {/* v3.131.1: 누를 때만 가져오는 값이라 **언제 가져온 것인지** 를 밝힌다 — 지도는 계속 갱신되는데 이 상자는 그때 값 그대로다. */}
       <div style={{ fontSize: 12.5, color: TONE_TEXT[head.tone === 'ok' ? 'ok' : 'bad'] }}><BoldText text={head.text} />{st.at ? <span className="muted"> · 이 화면에서 {ageText(st.at, now)} 가져온 값입니다(자동으로 갱신되지 않습니다)</span> : null}</div>
       {sum && <div style={{ fontSize: 12, color: '#aab1bf' }}><BoldText text={sum.text} /></div>}
       {groups.length > 0 && (

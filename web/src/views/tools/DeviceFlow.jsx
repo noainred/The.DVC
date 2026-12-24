@@ -9,7 +9,7 @@
  *    판정을 **그대로** 묶어 준다 — 이 화면은 새로 판정하지 않는다.
  *  · 배치는 `deviceFlowLayout.js`, 문구는 `deviceFlowText.js`(순수) — 이 파일은 조립만 한다.
  *  · 등록만 알고 판정하지 않은 묶음은 **회색**이고, 기록 없는 엣지 ↔ 메인 선은 **회색 점선**이다(정상이 아니다).
- *  · 그래프 폭은 상자를 재서 맞춘다(v3.130.1 — 메뉴를 편 1440 화면에서 메인 카드가 잘려 있었다). 그보다 좁은 화면에서는 **그 상자만** 가로로 스크롤하고
+ *  · 그래프 폭은 상자를 재서 맞춘다(v3.131.1 — 메뉴를 편 1440 화면에서 메인 카드가 잘려 있었다). 그보다 좁은 화면에서는 **그 상자만** 가로로 스크롤하고
  *    그 사실을 안내한다(페이지는 밀리지 않는다).
  */
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ import { usePolling } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
-import { sourceErrorsText } from './dataFlowText.js'; // v3.130.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
+import { sourceErrorsText } from './dataFlowText.js'; // v3.131.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
 import { layoutDeviceFlow, EDGE_W, HEAD_H } from './deviceFlowLayout.js';
 import {
   DEV_KIND_LABEL, DEV_KIND_SHORT, CHANNEL_LABEL, CHANNEL_ICON, CHANNEL_WORD, CH_STATE_LABEL, CH_STATE_COLOR,
@@ -54,7 +54,7 @@ function Chip({ g, pos, on, dim, onClick }) {
 export default function DeviceFlow() {
   const { data, error } = usePolling('/tools/device-flow', {}, 15_000);
   const [sel, setSel] = useState(null);
-  // v3.130.1: 지도 상자의 폭을 재서 배치에 넘긴다(데이터 흐름 지도와 같은 방식 — deviceFlowLayout.js geometry).
+  // v3.131.1: 지도 상자의 폭을 재서 배치에 넘긴다(데이터 흐름 지도와 같은 방식 — deviceFlowLayout.js geometry).
   //   ⚠ 상자는 데이터가 온 뒤에야 그려진다 — 마운트 1회 효과면 ref 가 null 이라 영영 재지 못한다. 데이터 유무가 의존성이다. 그리기 전에 재려고 layout 효과를 쓴다.
   const boxRef = useRef(null);
   const [boxW, setBoxW] = useState(0);

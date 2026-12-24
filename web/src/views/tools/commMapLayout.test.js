@@ -37,7 +37,7 @@ describe('layoutCommMap', () => {
     const L = layoutCommMap(data([{ id: 'a', name: 'A', state: 'ok', resources: res(LABEL_MAX + 1) }]));
     expect(L.labelsHidden).toBe(true); expect(L.outerCount).toBe(LABEL_MAX + 1);
   });
-  // v3.130.1 — 화면에서 본 결함: 직접 자원이 많고 자원이 적은 엣지가 이웃하면 엣지 노드가 한 자리에 겹쳐 아래 노드를 누를 수 없었다.
+  // v3.131.1 — 화면에서 본 결함: 직접 자원이 많고 자원이 적은 엣지가 이웃하면 엣지 노드가 한 자리에 겹쳐 아래 노드를 누를 수 없었다.
   it('이웃 엣지 노드는 서로 덮지 않는다 — 자원이 0개인 엣지들 옆에 직접 자원이 300개 있어도', () => {
     const edges = ['a', 'b', 'c'].map((id) => ({ id, name: id, state: 'ok', resources: {} }));
     const L = layoutCommMap(data(edges, res(300, 'pdu')), { size: 1000 });
@@ -105,7 +105,7 @@ describe('layoutCommMap', () => {
   });
 });
 
-// v3.130.1 — 화면에서 본 결함: 이웃한 엣지의 이름이 서로 덮였다(모든 이름이 노드에서 같은 거리).
+// v3.131.1 — 화면에서 본 결함: 이웃한 엣지의 이름이 서로 덮였다(모든 이름이 노드에서 같은 거리).
 describe('placeEdgeLabels', () => {
   const boxOf = (l, name, fs) => {
     const w = estTextWidth(name, fs);

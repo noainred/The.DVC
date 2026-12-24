@@ -42,7 +42,7 @@ export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, v
   a.lastAt = now; a.pushes++; a.wireBytes += wireBytes;
   if (verified) {
     a.verifiedPushes = (a.verifiedPushes || 0) + 1; // 개별 토큰으로 온 push — 데이터 흐름 지도가 '이름 검증됨' 을 가른다
-    // v3.130.1(반증 2차 E1): **검증된 push 끼리의** 이름 단위 간격 — 통신 지도의 신선 경계(간격 × 배수)가 쓴다. 위 `intervalMsEwma` 는 같은 이름을 쓴
+    // v3.131.1(반증 2차 E1): **검증된 push 끼리의** 이름 단위 간격 — 통신 지도의 신선 경계(간격 × 배수)가 쓴다. 위 `intervalMsEwma` 는 같은 이름을 쓴
     //   공유 토큰 push 도 섞는다(2시간 끊긴 엣지에 공유 토큰 한 건 → 간격 표본 7,200초 → 경계가 늘어 '정상' 으로 되돌아갔다 — 재현).
     if (a.lastVerifiedAt && now > a.lastVerifiedAt) a.intervalMsEwmaVerified = ewma(a.intervalMsEwmaVerified, now - a.lastVerifiedAt);
     a.lastVerifiedAt = now;
@@ -52,7 +52,7 @@ export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, v
     if (a.byEndpoint.size >= 200) return; // 경로 수 상한(라우터 선언 경로 수보다 넉넉하게) — 그 이상은 세지 않는다
     e = { endpoint: ep, count: 0, wireBytes: 0, firstAt: now, lastAt: 0, lastBytes: 0, intervalMsEwma: null, lastVerifiedAt: 0, intervalMsEwmaVerified: null }; a.byEndpoint.set(ep, e);
   }
-  // v3.130.1: 이 push 가 개별 토큰으로 검증됐을 때만 오르는 경로별 시각 — 같은 이름을 쓴 공유 토큰 push 가 검증된 연결의 '정상' 을 갱신하지 못하게(pullStats 와 같은 규칙).
+  // v3.131.1: 이 push 가 개별 토큰으로 검증됐을 때만 오르는 경로별 시각 — 같은 이름을 쓴 공유 토큰 push 가 검증된 연결의 '정상' 을 갱신하지 못하게(pullStats 와 같은 규칙).
   //   반증 D1: 검증된 push **끼리의 간격**도 따로 든다 — 아래 `intervalMsEwma` 는 공유 토큰 push 를 섞어, 검증된 근거로 판정하는 연결의 '낡음' 경계를
   //   공유 토큰 보유자가 움직일 수 있었다(재현 — 40건으로 1시간 주기 연결이 '낡음', 한 건으로 죽은 엣지가 '정상').
   if (verified) {

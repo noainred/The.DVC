@@ -5,7 +5,7 @@
  * 선은 ① 종류 카드 → 그 종류의 눈금(경로마다 1개) ② 눈금 → 그 경로를 쓴 엣지(**기록 있는 연결만**)
  * ③ 엣지 ↔ MAIN 두 가닥(v2.591 — **데이터가 가는 방향**. 사용자 선택).
  * 폭은 1440px 화면의 본문(약 1390px) 안에 들어가게 잡았다 — 넘치면 오른쪽 카드가 잘려 보인다(v2.587 판독).
- * ⚠ v3.130.1 정정: 위 ‘약 1390px’ 은 **메뉴를 접었을 때** 의 폭이다. 메뉴를 편 1440 화면의 본문은 1139px 이라(Chromium 실측) 기본 폭 1344 가
+ * ⚠ v3.131.1 정정: 위 ‘약 1390px’ 은 **메뉴를 접었을 때** 의 폭이다. 메뉴를 편 1440 화면의 본문은 1139px 이라(Chromium 실측) 기본 폭 1344 가
  *   넘쳐 **MAIN 카드가 화면 밖** 이었다(가로 막대는 지도 맨 아래 — 화면 밖). 그래서 가로 좌표를 `geometry(폭)` 이 계산한다: 카드 폭은 그대로 두고
  *   선 다발이 지나는 두 간격(종류 → 버스 · 버스 → 엣지)만 줄인다. `MIN_W` 보다 좁으면 줄이지 않고 가로로 민다(화면이 그 사실을 말한다).
  * 컴포넌트는 조립만 한다 — 좌표·선택 강조 판정을 여기서 테스트로 고정한다.
@@ -33,7 +33,7 @@ export const EDGE_COLS = 2;
 export const EDGE_W = 172;
 export const EDGE_H = 150;
 export const EDGE_GAP_X = 36;
-/** 엣지 행 사이 간격 — 왼쪽 열의 MAIN 두 가닥(가운데 ± PAIR)과 오른쪽 열로 가는 선 다발(가운데)이 함께 지난다(v3.130.1: 22 → 26). */
+/** 엣지 행 사이 간격 — 왼쪽 열의 MAIN 두 가닥(가운데 ± PAIR)과 오른쪽 열로 가는 선 다발(가운데)이 함께 지난다(v3.131.1: 22 → 26). */
 export const EDGE_GAP_Y = 26;
 /** 두 엣지 열 사이 통로 — 왼쪽 열 선이 내려가는 세로 길(아래 방향 선이 안쪽, 위 방향 선이 바깥쪽). */
 export const LANE_NEAR = EDGE_X + EDGE_W + 12;
@@ -46,7 +46,7 @@ export const MAIN_W = W - MAIN_X;
 export const MAIN_BASE_H = 390;
 export const MAIN_ROW_H = 18;
 export const MAIN_MIN_H = MAIN_BASE_H;
-/** 한 엣지의 위·아래 두 가닥 사이 간격(px) — 같은 높이에 겹치지 않게 벌린다(v3.130.1: 4 → 6 — 행 간격 가운데로 선 다발이 지난다). */
+/** 한 엣지의 위·아래 두 가닥 사이 간격(px) — 같은 높이에 겹치지 않게 벌린다(v3.131.1: 4 → 6 — 행 간격 가운데로 선 다발이 지난다). */
 const PAIR = 6;
 /** 배치를 줄일 수 있는 가장 좁은 폭 — 이보다 좁으면 선 다발 간격이 120px 아래로 내려가 곡선이 서 버린다(가로로 민다). */
 export const MIN_W = 1080;
@@ -55,7 +55,7 @@ const PORT_OUT = 14;
 const PORT_IN = 18;
 
 /**
- * 폭에 맞춘 가로 좌표(v3.130.1). 카드 폭은 고정이고, 줄어드는 것은 선 다발이 지나는 두 간격뿐이다(비율대로).
+ * 폭에 맞춘 가로 좌표(v3.131.1). 카드 폭은 고정이고, 줄어드는 것은 선 다발이 지나는 두 간격뿐이다(비율대로).
  * @param {number} [widthIn] 지도가 쓸 수 있는 폭(px). 없거나 수가 아니면 기본 폭(W).
  * @returns {{width, busX, edgeX, laneNear, laneFar, mainX, mainW, fits}} `fits` — 받은 폭 안에 들어가는가(false 면 가로로 밀어야 한다)
  */
@@ -94,7 +94,7 @@ export function edgeDirections(edgeId, links = [], routesById = new Map()) {
     const k = routesById.get(l.route)?.kind;
     const d = UP_KINDS.includes(k) ? out.up : DOWN_KINDS.includes(k) ? out.down : null;
     if (!d) continue;
-    // v3.130.1(반증 D3): 주장만 한 연결(서버 `claimed` — 개별 토큰으로 확인된 엣지에 붙은 미검증 연결)은 방향 상태 · 시각 · 사유에 넣지 않고 수만 센다.
+    // v3.131.1(반증 D3): 주장만 한 연결(서버 `claimed` — 개별 토큰으로 확인된 엣지에 붙은 미검증 연결)은 방향 상태 · 시각 · 사유에 넣지 않고 수만 센다.
     //   넣으면 공유 토큰 요청이 그 엣지의 MAIN 선을 빨갛게 만들고, 죽은 엣지의 ‘가장 최근 성공’ 을 방금으로 만든다.
     if (l.claimed) { d.claimed += 1; continue; }
     d.links += 1; d._l.push(l);
@@ -197,7 +197,7 @@ export function layoutDataFlow(data = {}, selIn = null, opts = {}) {
     const ep = edgePos.get(l.edge); const y1 = tickY.get(l.route);
     if (!ep || y1 == null) continue;
     const h = sel?.type === 'cat' ? routeCat.get(l.route) === sel.id : hot(null, l.edge);
-    // v3.130.1: 오른쪽 열로 가는 선은 **그 행 위 간격** 으로 들어가 카드 윗변에 닿는다. 예전에는 왼쪽 열 카드 **뒤로** 지나가
+    // v3.131.1: 오른쪽 열로 가는 선은 **그 행 위 간격** 으로 들어가 카드 윗변에 닿는다. 예전에는 왼쪽 열 카드 **뒤로** 지나가
     //   카드 사이에 짧은 토막만 보였고, 그 토막이 ‘왼쪽 엣지 → 오른쪽 엣지’ 연결처럼 읽혔다(Chromium 판독 — 엣지끼리는 통신하지 않는다).
     let d;
     if (ep.col === 0) d = cubic(g.busX + BUS_W, y1, ep.x, ep.y + 44, 0.42);

@@ -47,7 +47,7 @@ describe('deviceFlowLayout', () => {
     const l = layoutDeviceFlow({});
     expect(l.rows).toHaveLength(1); expect(l.height).toBeGreaterThan(0);
   });
-  // v3.130.1 — 화면에서 본 결함: 메뉴를 편 1440 화면(상자 1154px)에서 메인 카드가 오른쪽에서 잘려 있었다(폭 1344 고정).
+  // v3.131.1 — 화면에서 본 결함: 메뉴를 편 1440 화면(상자 1154px)에서 메인 카드가 오른쪽에서 잘려 있었다(폭 1344 고정).
   it('그래프 폭은 상자를 따라간다 — 메뉴를 편 1440 화면의 상자 안에 메인 카드까지 들어간다', () => {
     const box = 1154 - 24; // 상자 clientWidth(1440 화면 · 메뉴 편 상태 실측 1154) − 좌우 여백
     const l = layoutDeviceFlow(data, null, { width: box });
@@ -111,7 +111,7 @@ describe('deviceFlowText', () => {
   });
   it('채널 — 기록 없음은 정상이 아니다', () => {
     expect(channelText({ state: 'none' })).toMatch('정상이라는 뜻이 아닙니다');
-    // v3.130.1(반증 D3): 이 엣지의 토큰으로 확인되지 않은 연결은 채널 상태에서 뺐다 — 뺀 수를 밝힌다
+    // v3.131.1(반증 D3): 이 엣지의 토큰으로 확인되지 않은 연결은 채널 상태에서 뺐다 — 뺀 수를 밝힌다
     // 반증 5차 R2(재현): 뺀 연결만 있는 방향을 ‘기록 없음 — 이 방향 통신이 없었습니다’ 라고 했다(그 이름으로 온 통신은 있었다 — 뺐을 뿐). 통신 지도의 ‘확인된 수신 없음’ 과 같은 상태다.
     for (const c of [{ state: 'none', routes: 0, claimed: 2 }, { state: 'none', claimed: 2 }, { state: 'ok', routes: 0, claimed: 2 }]) {
       const txt = channelText(c);

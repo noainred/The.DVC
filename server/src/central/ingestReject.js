@@ -32,7 +32,7 @@ export const REJECT_KIND = Object.freeze({
   // v2.620(RECENT2620-04): 503 중앙 큰 본문 동시 해석 상한(util/bigJsonGate.js) — 게이트가 라우터 앞에서 응답해 예전에는 기록에
   //   남지 않았다. 엣지가 Retry-After 뒤 재시도하므로 '중앙 오류(server)' 와 조치가 다르다(기다리면 된다 · 계속되면 상한 조정).
   BUSY: 'busy',
-  // v3.130.1(반증 2차 E3): 429 전역 요청 제한(util/rateLimit.js — IP 당 창 한도). 본문 파서보다 앞에서 응답해 예전에는 기록에 남지 않았다.
+  // v3.131.1(반증 2차 E3): 429 전역 요청 제한(util/rateLimit.js — IP 당 창 한도). 본문 파서보다 앞에서 응답해 예전에는 기록에 남지 않았다.
   //   같은 NAT 뒤의 엣지 여럿이 한도를 나눠 쓰거나 엣지가 재시도 폭주에 빠졌을 때 난다 — '혼잡(503)' · '중앙 오류' 와 조치가 다르다.
   RATE: 'rate-limit',
   OTHER: 'other',
@@ -43,7 +43,7 @@ import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 �
 
 const MAX_AGENTS = envPositive(process.env.INGEST_REJECT_MAX_AGENTS, 500);
 // v2.583: 에이전트당 경로 종류 상한(인증 전 기록 — 위조 경로 폭주 방지).
-// v3.130.1: 32 → 128. 경로 칸은 이제 호출부 전부가 **선언 경로 또는 '(없는 경로)' 한 칸**으로 접어 넘긴다(routes/central.js centralRecordPath) — 요청자가 고른 글자가
+// v3.131.1: 32 → 128. 경로 칸은 이제 호출부 전부가 **선언 경로 또는 '(없는 경로)' 한 칸**으로 접어 넘긴다(routes/central.js centralRecordPath) — 요청자가 고른 글자가
 //   키가 되지 않으므로 종류 수는 선언 POST 경로 수 + 1 을 넘지 않는다. 32 는 그보다 작아, 토큰이 틀린 엣지 한 곳(push 경로 30여 개)의 거부가 '(기타)' 로 합쳐져
 //   데이터 흐름 지도에서 경로별 선으로 그려지지 못했다. 상한은 백스톱으로 남긴다(선언 경로가 128 을 넘으면 시험이 알린다).
 const MAX_ENDPOINTS = 128;
@@ -88,7 +88,7 @@ export function recordReject(agent, endpoint, { status = 0, kind = '', reason = 
   let a = byAgent.get(key);
   if (!a) {
     if (byAgent.size >= MAX_AGENTS) { // 백스톱: 위조 이름 폭주 대비 — 가장 오래된 항목 정리
-      // v3.130.1: 검증된(개별 토큰) 행과 고정 칸(인증 실패 묶음)은 밀어내지 않는다 — pullStats(v2.589) · ingestStats(v2.593)와 같은 규칙.
+      // v3.131.1: 검증된(개별 토큰) 행과 고정 칸(인증 실패 묶음)은 밀어내지 않는다 — pullStats(v2.589) · ingestStats(v2.593)와 같은 규칙.
       //   예전에는 공유 토큰 보유자가 이름 500개로 개별 토큰 엣지의 거부 기록을 밀어낼 수 있었다(84회차 '남긴 것 ③').
       let oldest = null;
       for (const [kk, vv] of byAgent) if (!vv.verified && !vv.pinned && (!oldest || vv.lastAt < oldest[1].lastAt)) oldest = [kk, vv];
@@ -99,7 +99,7 @@ export function recordReject(agent, endpoint, { status = 0, kind = '', reason = 
     if (byAgent.size < MAX_AGENTS) byAgent.set(key, a);
   }
   // 이 요청이 개별 토큰으로 검증됐는가(이름 = 토큰의 이름). 행의 표지는 한 번 켜지면 남는다 — 연결 단위 판정은 아래 경로별 `verified` 칸으로 한다.
-  // verifiedTotal — 검증된 거부만의 누계(v3.130.1 반증 2차 E1): 통신 지도가 검증된 근거로 판정할 때 '뺀 미검증 거부 수'(total − verifiedTotal)를 밝힌다.
+  // verifiedTotal — 검증된 거부만의 누계(v3.131.1 반증 2차 E1): 통신 지도가 검증된 근거로 판정할 때 '뺀 미검증 거부 수'(total − verifiedTotal)를 밝힌다.
   if (verified) { a.verified = true; a.verifiedTotal = (a.verifiedTotal || 0) + 1; }
   if (pinned) a.pinned = true;
   a.total++; a.lastAt = now; a.lastKind = k;
@@ -111,7 +111,7 @@ export function recordReject(agent, endpoint, { status = 0, kind = '', reason = 
   if (ep) a.byEndpoint.set(ep, (a.byEndpoint.get(ep) || 0) + 1);
   // v2.778: 경로별 마지막 거부(시각·상태·사유) — 에이전트 전체의 lastReason 은 다른 경로의 사유일 수 있다(실서버 GM1: Veeam 결과 거부 수 옆에
   //   /inventory 의 'direct vCenter' 사유가 붙었다). 경로 종류는 위 byEndpoint 와 같은 상한이다.
-  // v3.130.1: 그 경로의 **검증된** 마지막 거부를 따로 든다(`verified` 칸) — 데이터 흐름 지도가 '검증된 근거가 있으면 그것만으로 판정' 한다.
+  // v3.131.1: 그 경로의 **검증된** 마지막 거부를 따로 든다(`verified` 칸) — 데이터 흐름 지도가 '검증된 근거가 있으면 그것만으로 판정' 한다.
   //   공유 토큰이 주장한 이름의 거부가 개별 토큰 엣지의 선을 빨갛게 만들지 못하고, 검증된 거부 한 번이 그 선을 '이름 미검증' 으로 굳히지 않는다.
   if (ep) {
     const cur = { at: now, status: Number(status) || 0, kind: k, reason: cut(reason) };
@@ -163,7 +163,7 @@ export function rejectForVcenter(vcenterId) {
 }
 
 /**
- * 이 이름의 **검증 표지를 내린다**(v3.130.1 반증 2차 — 개별 토큰 회수 때 `central/verifiedEvidence.js` 가 부른다). 기록은 지우지 않는다:
+ * 이 이름의 **검증 표지를 내린다**(v3.131.1 반증 2차 — 개별 토큰 회수 때 `central/verifiedEvidence.js` 가 부른다). 기록은 지우지 않는다:
  *  토큰이 없어진 이름의 옛 '검증된' 기록으로 계속 판정하면, 그 뒤 공유 토큰으로 내려간 엣지가 멀쩡히 통신해도 '낡음' 으로 굳는다(재현).
  *  내린 뒤에는 그 이름의 기록 전체가 미검증 근거가 된다(축출 보호도 풀린다 — 고정 칸은 그대로).
  */

@@ -39,7 +39,7 @@ import { api } from './routes/api.js';
 import { authRouter } from './routes/auth.js';
 import { authMiddleware, requireEnrolled, requirePerm, warnIfNoOtpAdmin, resolveTokenUser } from './auth/auth.js';
 import { bigJsonGate, sessionBigBodyAllowed } from './util/bigJsonGate.js'; // v2.538: 인증 전 대용량 본문 파싱 차단 · v2.620(RECENT2620-03) 세션 큰 본문 사전 거름
-import { resolveCentralAuth, recordCentralBodyReject, recordCentralGateReject, recordCentralInputReject, recordCentralRateReject } from './routes/central.js';   // v2.538: 게이트가 토큰만 먼저 본다 · v3.130.1: 거부 기록의 이름 · 경로 칸은 라우터 훅과 같은 함수
+import { resolveCentralAuth, recordCentralBodyReject, recordCentralGateReject, recordCentralInputReject, recordCentralRateReject } from './routes/central.js';   // v2.538: 게이트가 토큰만 먼저 본다 · v3.131.1: 거부 기록의 이름 · 경로 칸은 라우터 훅과 같은 함수
 import { sameHostWsSources, withConnectSources, cspEnvNotes } from './util/csp.js';   // 보안 잔여 11-27 L13: 같은 출처 WS 만 · env 정책 기동 경고
 import { rolePermissionSet } from './auth/permissions.js';
 import { scopedVcenterIds } from './auth/scope.js';
@@ -359,7 +359,7 @@ app.use(rateLimit({ skip: (req) => {
   return p === '/api/health' || p === '/metrics' || p === '/dl' || p.startsWith('/dl/')
     || !p.startsWith('/api'); // 정적 자산/SPA는 제한 제외
 },
-// v3.130.1(반증 2차 E3): 요청 제한에 막힌 엣지 요청도 거부 기록에 남긴다 — 예전에는 429 가 본문 파서 · central 라우터보다 앞에서 끝나
+// v3.131.1(반증 2차 E3): 요청 제한에 막힌 엣지 요청도 거부 기록에 남긴다 — 예전에는 429 가 본문 파서 · central 라우터보다 앞에서 끝나
 //   데이터 흐름 지도에 '막혔다' 는 흔적이 없었다(연결이 시간이 지나 '낡음' 이 될 뿐 원인이 안 보였다). `/api/central` 아래인지는 함수가 가른다.
 onLimit: (req, info) => recordCentralRateReject(req, info) }));
 // Lightweight request logging for the log viewer (skip the log endpoint itself).
@@ -443,7 +443,7 @@ const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT |
   // v2.620(RECENT2620-04): 게이트 503 도 엣지별 거부 기록에 남긴다(이름은 개별 토큰이면 그 이름, 아니면 주장된 값 — 검증 안 됨).
   onReject: (req, { cls, who, status, len, reason }) => {
     if (cls !== 'central') return;
-    // v3.130.1: 이름 · 경로 칸은 라우터 훅과 같은 함수로(요청 원문 경로를 키로 쓰지 않는다 — `/inventory/x` · `/INVENTORY` 가 다른 칸이 됐다).
+    // v3.131.1: 이름 · 경로 칸은 라우터 훅과 같은 함수로(요청 원문 경로를 키로 쓰지 않는다 — `/inventory/x` · `/INVENTORY` 가 다른 칸이 됐다).
     recordCentralGateReject(req, { who, status, len, reason });
   },
 });
@@ -553,7 +553,7 @@ app.use(express.json({ limit: '1mb', verify: sealScanVerify }));
 // 보안 잔여 11-27 G2 후속 반증 S-3(재현): 비밀 칸(비밀번호 · 토큰 · 키)의 봉인 모양 값(enc$1$…)은 400 — 엣지 자기등록 collectorToken · 범위 admin guestPass 한 줄이
 //   평문 설치 전체의 비밀 저장을 멈췄다(_keyMissing). 전역 파서(+ 위 BIG_JSON) **바로 뒤 · 모든 /api 라우터 앞**이어야 한다 — verify 의 원문 사전 거름이 깨끗한 본문은
 //   순회하지 않는다. 제외 · 근거는 security/sealedInput.js(회귀 test/secResidual1127G2Input.test.js I4 가 이 위치를 고정).
-//   v3.130.1: 엣지 요청(/api/central)이 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못한다 — 거절을 거부 기록에 남긴다(데이터 흐름 지도 · 이름 · 경로 칸은 라우터 훅과 같은 규칙).
+//   v3.131.1: 엣지 요청(/api/central)이 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못한다 — 거절을 거부 기록에 남긴다(데이터 흐름 지도 · 이름 · 경로 칸은 라우터 훅과 같은 규칙).
 app.use(sealedInputGuard({ onReject: (req, info) => recordCentralInputReject(req, info) }));
 
 app.use('/api/central', centralRouter);                // token-gated agent<->central (no user auth)
@@ -644,7 +644,7 @@ app.use((err, req, res, _next) => {
   // 반증 D7: `/api/central` 아래 요청인지는 recordCentralBodyReject 가 가른다(express 마운트와 같은 접기 — 대소문자 · 절대형 요청줄). 여기서 글자로 가르지 말 것.
   if (clientFault) {
     try {
-      // v3.130.1(재현): 예전에는 인증 실패 요청을 '(unknown)' 이름 + **요청 원문 경로**로 적었다 — 토큰 없는 깨진 JSON 40건이 데이터 흐름 지도에
+      // v3.131.1(재현): 예전에는 인증 실패 요청을 '(unknown)' 이름 + **요청 원문 경로**로 적었다 — 토큰 없는 깨진 JSON 40건이 데이터 흐름 지도에
       //   가짜 엣지 '(unknown)' 과 요청자가 고른 글자의 빨간 경로 32개를 만들었다(라우터 훅은 v2.599 에 고쳤고 이 자리만 빠져 있었다).
       //   이름 · 경로 칸은 라우터 훅과 같은 함수로: 인증 실패 = 한 칸 · 경로 = 선언 경로 또는 '(없는 경로)' 한 칸.
       recordCentralBodyReject(req, { status, err });

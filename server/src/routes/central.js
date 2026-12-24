@@ -161,7 +161,7 @@ function foldedPaths(method) {
   return _folded[method];
 }
 /**
- * v3.130.1 — 계측 기록의 **경로 칸**. 기록 지점 네 곳(이 라우터의 GET 훅 · POST 훅 · index.js 전역 오류 처리기 · 큰 본문 게이트 onReject)이 이 함수 하나를 쓴다.
+ * v3.131.1 — 계측 기록의 **경로 칸**. 기록 지점 네 곳(이 라우터의 GET 훅 · POST 훅 · index.js 전역 오류 처리기 · 큰 본문 게이트 onReject)이 이 함수 하나를 쓴다.
  *  매칭된 라우트의 선언 경로(`req.route.path`)가 먼저이고, 없으면(본문 파서 · 게이트 · 라우터 미들웨어에서 끝난 요청) 요청 경로를 접어 선언 집합에서 찾는다.
  *  선언에 없으면 '' — 호출부가 버리거나(GET) `UNKNOWN_ROUTE_KEY` 한 칸으로 접는다(POST).
  *  ⚠ 요청 글자(`req.path` · `req.originalUrl`)를 그대로 키로 쓰지 말 것 — 예전 POST 훅은 `req.path` 를 써서 `/FLEET` · `/fleet/` 이 `/fleet` 과 다른 칸이 됐고
@@ -179,7 +179,7 @@ export function centralRecordPath(method, routePath, rawPath) {
   return foldedPaths(m).get(routeFold(raw)) || '';
 }
 /**
- * 기록에 쓰는 메서드(v3.130.1 반증 2차 E3) — express 는 **HEAD 를 GET 핸들러로** 보낸다(라우트가 그대로 실행된다 — 작업 인출이면 작업이 빠져나간다).
+ * 기록에 쓰는 메서드(v3.131.1 반증 2차 E3) — express 는 **HEAD 를 GET 핸들러로** 보낸다(라우트가 그대로 실행된다 — 작업 인출이면 작업이 빠져나간다).
  *  기록은 라우터가 실행한 것을 따른다: HEAD 는 GET 으로 적는다. 예전에는 훅이 `req.method === 'GET'` 만 봐 HEAD 는 성공도 실패도 어디에도 남지 않았다.
  *  그 밖의 메서드는 글자 그대로 대문자로(호출부가 GET · POST 만 받는다).
  */
@@ -195,7 +195,7 @@ const AUTH_MARK = new WeakMap();
 /** 이 인증의 개별 토큰이 지금도 살아 있는가(회수 · 회전되지 않았는가). 손으로 만든 인증 객체는 지문이 없어 false 다. */
 const authTokenLive = (auth) => agentTokenLive(AUTH_MARK.get(auth), auth?.agent);
 /**
- * v3.130.1 — 계측 기록의 **이름 칸**(위 네 곳 공용).
+ * v3.131.1 — 계측 기록의 **이름 칸**(위 네 곳 공용).
  *  · 인증 실패 → `PULL_UNAUTH_KEY` 한 칸. 주장한 이름은 버린다(v2.589 GET · v2.599 POST 규약 — 전역 오류 처리기는 이 규약에서 빠져 있어
  *    토큰 없는 깨진 본문이 가짜 엣지 '(unknown)' 을 지도에 만들었다).
  *  · 개별 토큰 → 토큰의 이름(verified). 요청이 주장한 이름은 보지 않는다(v2.591 PR-1).
@@ -288,7 +288,7 @@ function bodyRejectReason(status, err) {
   return `본문을 읽지 못했습니다(HTTP ${Number(status) || '?'})`;
 }
 /**
- * 라우터 **밖**에서 끝난 엣지 요청의 기록(v3.130.1 — index.js 에 인라인이던 두 곳을 옮겼다. 시험이 실제로 부른다).
+ * 라우터 **밖**에서 끝난 엣지 요청의 기록(v3.131.1 — index.js 에 인라인이던 두 곳을 옮겼다. 시험이 실제로 부른다).
  *  라우터 훅까지 오지 못한 요청이라 `req.centralAuth` · `req.route` 가 없다 — 토큰을 여기서 다시 풀고(사용 시각은 기록하지 않는다) 경로는 원문을 접어 찾는다.
  *  ⚠ `req.query` 를 쓰는 곳은 index.js 의 queryNormalizer 뒤다(배열 → 글자). 글자가 아닌 값은 strAgent 가 버린다.
  *  반증 D2: **기록하는 저장소는 메서드를 따른다** — 라우터 훅과 같은 규칙이다.
@@ -318,7 +318,7 @@ export function recordCentralBodyReject(req, { status, err } = {}) {
   recordOutsideRouter(req, '', req.method, { status, reason: bodyRejectReason(status, err), wireBytes: Number(req.get?.('content-length')) || 0 });
 }
 /**
- * 봉인 모양 입력 거절(security/sealedInput.js — 전역 파서 바로 뒤 · 이 라우터 앞)로 400 이 된 엣지 요청 — index.js sealedInputGuard onReject(v3.130.1).
+ * 봉인 모양 입력 거절(security/sealedInput.js — 전역 파서 바로 뒤 · 이 라우터 앞)로 400 이 된 엣지 요청 — index.js sealedInputGuard onReject(v3.131.1).
  *  본문 파서 오류(위)와 같은 자리의 빈칸이었다: 엣지 push 가 그 400 으로 막혀도 거부 기록에 남지 않아 지도는 그 연결을 예전 상태로 그렸다.
  *  본문은 파싱된 뒤라 공유 토큰의 주장 이름을 본문 agent 에서도 읽는다(라우터 POST 훅과 같은 순서 — 본문 → 헤더 → 쿼리). 칸 이름 · 값은 적지 않는다.
  */
@@ -334,7 +334,7 @@ export function recordCentralGateReject(req, { who, status, len, reason } = {}) 
   recordOutsideRouter(req, who, req?.method, { status, kind: REJECT_KIND.BUSY, reason, wireBytes: len });
 }
 /**
- * 전역 요청 제한(util/rateLimit.js)이 429 로 돌려보낸 엣지 요청 — index.js rateLimit onLimit(v3.130.1 반증 2차 E3).
+ * 전역 요청 제한(util/rateLimit.js)이 429 로 돌려보낸 엣지 요청 — index.js rateLimit onLimit(v3.131.1 반증 2차 E3).
  *  본문 파서보다 앞이라 본문을 읽지 않았다 — 공유 토큰의 주장 이름은 헤더 · 쿼리에서만 읽는다(본문에만 이름을 싣는 엣지는 '(unknown)' 칸).
  *  `/api/central` 아래가 아니면 아무것도 하지 않는다(centralRelPath). 기록은 칸 수 상한 안의 카운터 한 줄이다(폭주해도 메모리가 늘지 않는다).
  */
@@ -395,11 +395,11 @@ centralRouter.use((req, res, next) => {
         // v2.599(WEB2599-01): **인증에 실패한 요청의 이름은 믿지 않는다** — v2.589 GET 계측과 같은 규약. 예전에는 무토큰
         //   POST 의 주장 이름(body.agent·X-Agent-Name)마다 거부 기록이 생겨 데이터 흐름·3단 지도에 가짜 엣지(최대 500)가 그려졌다.
         //   인증 실패는 한 칸(PULL_UNAUTH_KEY)에만 센다 — 막힌 push 가 있었다는 사실은 남긴다.
-        // v3.130.1: 판정은 centralRecordAgent 하나. 공유 토큰의 주장 이름은 본문 → 헤더 → **쿼리** 순 — 헤더에 못 싣는 이름(한글 등)의 엣지는
+        // v3.131.1: 판정은 centralRecordAgent 하나. 공유 토큰의 주장 이름은 본문 → 헤더 → **쿼리** 순 — 헤더에 못 싣는 이름(한글 등)의 엣지는
         //   `?agent=` 로만 이름을 보낸다(agent/agentNameCarry.js). 예전에는 쿼리를 보지 않아 그런 엣지의 push 가 전부 '(unknown)' 한 칸에 합쳐졌다.
         const who = centralRecordAgent(auth, strAgent(req.body?.agent) || strAgent(req.get('X-Agent-Name')) || strAgent(req.query?.agent));
         const { agent, verified } = who;
-        // v3.130.1: 경로 칸은 매칭된 라우트의 선언 경로(위 centralRecordPath) — `req.path`(요청 글자)를 쓰지 않는다.
+        // v3.131.1: 경로 칸은 매칭된 라우트의 선언 경로(위 centralRecordPath) — `req.path`(요청 글자)를 쓰지 않는다.
         const ep = centralRecordPath('POST', req.route?.path, req.path);
         const wireBytes = Number(req.get('content-length')) || 0;
         if (res.statusCode >= 400) {
@@ -419,7 +419,7 @@ centralRouter.use((req, res, next) => {
             status: res.statusCode,
             kind: kindHint,
             reason: hint?.reason || (res.statusCode === 403 ? (req.centralAuth?.reason || '토큰 불일치') : ''),
-            // v3.130.1: **인증에 실패한 요청의 본문은 믿지 않는다** — 예전에는 토큰 없는 POST 한 건의 `vcenterId` 가 거부 원문에 실려
+            // v3.131.1: **인증에 실패한 요청의 본문은 믿지 않는다** — 예전에는 토큰 없는 POST 한 건의 `vcenterId` 가 거부 원문에 실려
             //   '포탈 점검 › 인벤토리 점검' 이 그 vCenter 를 '거부됨(장애)' 으로 판정했다(재현 — vCenter id 만 알면 됐다). 이름과 같은 규약이다.
             vcenterId: who.unauth ? '' : (hint?.vcenterId || String(req.body?.vcenterId || '')),
             wireBytes,

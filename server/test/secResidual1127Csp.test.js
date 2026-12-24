@@ -345,7 +345,7 @@ test('T6 [L4] 소스 스윕 — 기록(record) 인자를 주는 호출은 centra
       if (e.isDirectory()) { walk(p); continue; }
       if (!e.name.endsWith('.js')) continue;
       const t = stripComments(fs.readFileSync(p, 'utf8'));
-      // v3.130.1(반증 4차 H4): 인증 미들웨어는 이제 `resolveAgentToken`(이름 + 토큰 지문)을 부른다 — `resolveAgentByToken` 은 그 위의 얇은 포장이다. 셋 다 훑는다.
+      // v3.131.1(반증 4차 H4): 인증 미들웨어는 이제 `resolveAgentToken`(이름 + 토큰 지문)을 부른다 — `resolveAgentByToken` 은 그 위의 얇은 포장이다. 셋 다 훑는다.
       for (const name of ['resolveCentralAuth', 'resolveAgentByToken', 'resolveAgentToken']) {
         for (const c of callSites(t, name)) {
           const rel = path.relative(SRC, p).split(path.sep).join('/');
@@ -357,7 +357,7 @@ test('T6 [L4] 소스 스윕 — 기록(record) 인자를 주는 호출은 centra
   };
   walk(SRC);
   const idx = stripComments(readSrc('index.js'));
-  // v3.130.1: 오류 처리기 · 게이트 거부의 **기록**은 routes/central.js `recordOutsideRouter` 한 곳으로 옮겼다(이름 · 경로 칸 규칙을 라우터 훅과 같이 쓰려고).
+  // v3.131.1: 오류 처리기 · 게이트 거부의 **기록**은 routes/central.js `recordOutsideRouter` 한 곳으로 옮겼다(이름 · 경로 칸 규칙을 라우터 훅과 같이 쓰려고).
   //   index.js 에 남은 호출은 큰 본문 게이트의 본문 전 판정 하나이고, 옮겨 간 호출도 **인자 하나**(사용 시각을 기록하지 않는다)여야 한다 — 뜻은 그대로다.
   assert.equal(callSites(idx, 'resolveCentralAuth').length, 1, 'index.js 의 resolveCentralAuth 호출(게이트의 본문 전 판정) 수가 바뀌었다');
   const cen = stripComments(readSrc('routes/central.js'));

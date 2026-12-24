@@ -82,7 +82,7 @@ function importTextField(req, b) {
 }
 
 // 판정 + 응답 한 번(미들웨어 · 핸들러 공용). 거절해 응답했으면 true. 본문이 객체가 아니면(파싱 안 됨 · 다른 형식) 넘긴다.
-// onReject — 거절을 따로 적을 곳(index.js 가 준다: 엣지 push 가 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못해 데이터 흐름 지도에 아무것도 남지 않았다 — v3.130.1).
+// onReject — 거절을 따로 적을 곳(index.js 가 준다: 엣지 push 가 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못해 데이터 흐름 지도에 아무것도 남지 않았다 — v3.131.1).
 //   이 모듈은 라우터를 import 하지 않는다(의존 방향) · 기록이 던져도 응답은 나간다.
 function rejectWith(req, res, skipSet, onReject) {
   const b = req.body;

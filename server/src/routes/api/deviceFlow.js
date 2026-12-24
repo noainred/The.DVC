@@ -41,7 +41,7 @@ export function registerDeviceFlow(api) {
       const comm = buildCommMap({ ...cm.inputs, resMax: Infinity, directMax: Infinity });
       const flow = buildDataFlow(fm.inputs);
       let idracLocal = [];
-      // v3.130.1: 사유는 예외 원문이 아니라 요약(safeLoadText — 등록부 파일 조각을 싣지 않는다).
+      // v3.131.1: 사유는 예외 원문이 아니라 요약(safeLoadText — 등록부 파일 조각을 싣지 않는다).
       try { idracLocal = loadIdrac(); } catch (e) { sourceErrors.push({ source: 'idrac', error: safeLoadText(String(e?.message || e), 160) }); }
       let idracRemote = [];
       try { idracRemote = allRemoteServers(); } catch (e) { sourceErrors.push({ source: 'idrac-edge', error: safeLoadText(String(e?.message || e), 160) }); }

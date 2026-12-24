@@ -95,7 +95,7 @@ describe('dataFlowText', () => {
     expect(sinceNote({ since: Date.now() - 60_000 })).toMatch('정상으로 칠하지 않습니다');
     expect(sinceNote({ rejectsWithoutTime: 3 })).toMatch('거부 3건');
     expect(linkText({ state: 'fail', lastAt: Date.now(), reason: '토큰 불일치', unverified: true })).toMatch('이름 미검증');
-    // v3.130.1: 횟수는 관측한 요청 수(seen) — 거부만 있는 push 연결(count 0)이 ‘0회’ 로 빠지지 않는다 · 없으면 count
+    // v3.131.1: 횟수는 관측한 요청 수(seen) — 거부만 있는 push 연결(count 0)이 ‘0회’ 로 빠지지 않는다 · 없으면 count
     expect(linkText({ state: 'fail', lastAt: Date.now(), count: 0, failCount: 3, seen: 3 })).toMatch('3회');
     expect(linkText({ state: 'ok', lastAt: Date.now(), count: 5 })).toMatch('5회');
     expect(seenOf({ count: 4, failCount: 2, seen: 6 })).toBe(6);
@@ -338,10 +338,10 @@ describe('같은 주소 엣지 안내 (v2.601 WEB2601-02)', () => {
   });
 });
 
-// ── v3.130.1 점검 2차(독립 검토에서 재현한 것) ──────────────────────────────────────────────────────────
+// ── v3.131.1 점검 2차(독립 검토에서 재현한 것) ──────────────────────────────────────────────────────────
 const { okPctText, dirLastOkAt, namesCell, sourceErrorsText, unregisteredText } = await import('./dataFlowText.js');
 const { bytesText: bytesText2 } = await import('./commMapText.js');
-describe('v3.130.1 — 화면이 만들던 거짓', () => {
+describe('v3.131.1 — 화면이 만들던 거짓', () => {
   const now = 1_800_000_000_000;
   it('‘N% 정상’ 은 전부 정상일 때만 100 이다(반올림으로 실패가 가려지지 않는다)', () => {
     expect(okPctText({ ok: 200, stale: 0, fail: 0 })).toBe('100% 정상');
@@ -475,7 +475,7 @@ describe('v3.130.1 — 화면이 만들던 거짓', () => {
   });
 });
 
-// ── v3.130.1 배치: 폭에 맞춘 가로 좌표 · 오른쪽 열 선의 길 ────────────────────────────────────────────
+// ── v3.131.1 배치: 폭에 맞춘 가로 좌표 · 오른쪽 열 선의 길 ────────────────────────────────────────────
 const { geometry, MIN_W, EDGE_W: EW2, EDGE_H: EH2, EDGE_GAP_Y: EGY2, BUS_W: BW2, CAT_W: CW2, MAIN_W: MW2 } = await import('./dataFlowLayout.js');
 
 /** 경로 d(M · C · H · V · Q)를 점으로 푼다 — 곡선은 잘게 나눠 표본을 낸다(시험용). */
@@ -501,7 +501,7 @@ function samplePath(d) {
   return pts;
 }
 
-describe('v3.130.1 — 배치가 화면 폭을 따른다', () => {
+describe('v3.131.1 — 배치가 화면 폭을 따른다', () => {
   const many = (n) => {
     const routes = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, side: 'central', path: `/p${i}`, kind: i % 2 ? 'pull' : 'push', cat: i % 3 ? 'inv' : 'gpu', state: 'ok' }));
     const edges = Array.from({ length: n }, (_, i) => ({ id: `e${i}`, name: `edge-${i}`, registered: true, used: 12 }));
@@ -579,7 +579,7 @@ describe('v3.130.1 — 배치가 화면 폭을 따른다', () => {
 });
 
 const { splitTail } = await import('./dataFlowText.js');
-describe('v3.130.1 — 카드 이름의 가운데 말줄임', () => {
+describe('v3.131.1 — 카드 이름의 가운데 말줄임', () => {
   it('긴 이름은 꼬리를 따로 — 앞부분이 같은 이름이 꼬리로 갈린다', () => {
     const a = splitTail('ESS-KR-OCHANG-EDGE01'), b = splitTail('ESS-KR-OCHANG-EDGE02');
     expect(a).toEqual({ head: 'ESS-KR-OCHANG-', tail: 'EDGE01' });
@@ -601,7 +601,7 @@ describe('v3.130.1 — 카드 이름의 가운데 말줄임', () => {
   });
 });
 
-describe('v3.130.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데가 다르다)', () => {
+describe('v3.131.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데가 다르다)', () => {
   const NAMES = ['ESS-KR-OCHANG-EDGE01', 'ESS-KR-OCHANG-EDGE02', 'ESS-PL-WROCLAW-EDGE01', 'ESS-PL-WROCLAW-EDGE02', 'ESS-CN-NANJING-EDGE01', 'ESS-CN-NANJING-EDGE02',
     '폴란드 브로츠와프 1공장 엣지', '폴란드 브로츠와프 2공장 엣지', 'edge-id-karawang', 'edge-in-pune', 'edge-us-ohio', 'edge-us-tennessee', 'edge-us-arizona', 'edge-kr-seoul-hq'];
   for (const max of [9, 10, 14]) {
@@ -623,7 +623,7 @@ describe('v3.130.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데�
 });
 
 const { linkCountCell } = await import('./dataFlowText.js');
-describe('v3.130.1 — 방향 표의 연결 칸', () => {
+describe('v3.131.1 — 방향 표의 연결 칸', () => {
   it('전부 정상이면 숫자만, 아니면 정상이 아닌 것만 — 전체 내역은 title', () => {
     expect(linkCountCell({ links: 12, ok: 12, stale: 0, fail: 0 })).toEqual({ text: '12', title: '연결 12개 — 정상 12 · 낡음 0 · 실패 0' });
     expect(linkCountCell({ links: 12, ok: 1, stale: 0, fail: 11 }).text).toBe('12 (실패 11)');
@@ -637,11 +637,11 @@ describe('v3.130.1 — 방향 표의 연결 칸', () => {
   });
 });
 
-// ── v3.130.1 컴포넌트 배선(소스 대조) — 순수 함수만 고치고 화면이 옛 식을 그대로 쓰는 회귀를 막는다 ──────────
+// ── v3.131.1 컴포넌트 배선(소스 대조) — 순수 함수만 고치고 화면이 옛 식을 그대로 쓰는 회귀를 막는다 ──────────
 const fsMod = await import('node:fs');
 const { stripComments } = await import('../../test/_stripComments.js');
 const readSrc = (rel) => stripComments(fsMod.readFileSync(new URL(rel, import.meta.url), 'utf8'));
-describe('v3.130.1 — DataFlow.jsx 배선', () => {
+describe('v3.131.1 — DataFlow.jsx 배선', () => {
   const src = readSrc('./DataFlow.jsx');
   it('상태 열은 세 표 모두 심각도 순으로 정렬한다(글자순 금지)', () => {
     expect(src).not.toMatch(/data-sort=\{[a-z]\.state\}/);

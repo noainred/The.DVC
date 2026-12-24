@@ -41,7 +41,7 @@ export function recordPull(agent, endpoint, { status = 0, bytes = 0, verified = 
     if (byAgent.size >= MAX_AGENTS) {
       // 검증된 행은 밀어내지 않는다 — 공유 토큰 보유자가 이름을 바꿔 가며 불려도 개별 토큰 엣지의 기록은 남는다.
       let oldest = null;
-      // v3.130.1(반증 D6): 인증 실패 칸(PULL_UNAUTH_KEY)도 밀어내지 않는다 — 미검증 행이라 이름 폭주에 밀려나면 '막힌 pull 이 있었다' 는 사실이 지도에서 사라진다
+      // v3.131.1(반증 D6): 인증 실패 칸(PULL_UNAUTH_KEY)도 밀어내지 않는다 — 미검증 행이라 이름 폭주에 밀려나면 '막힌 pull 이 있었다' 는 사실이 지도에서 사라진다
       //   (거부 기록은 `pinned` 로 이미 지킨다 — ingestReject.js).
       for (const [k, v] of byAgent) if (!v.verified && k !== PULL_UNAUTH_KEY && (!oldest || v.lastAt < oldest[1].lastAt)) oldest = [k, v];
       if (!oldest) return;
@@ -69,11 +69,11 @@ export function recordPull(agent, endpoint, { status = 0, bytes = 0, verified = 
   e.count++; e.lastAt = now; e.lastStatus = Number(status) || 0; if (bytes !== null) e.lastBytes = Number(bytes) || 0;
   const ok = !!e.lastStatus && e.lastStatus < 400;
   if (ok) { e.okCount++; e.lastOkAt = now; } else { e.failCount++; e.lastFailAt = now; }
-  // v3.130.1: **이 요청이** 개별 토큰으로 검증됐을 때만 오르는 경로별 시각. `lastOkAt` · `lastFailAt` 은 같은 이름을 쓴 공유 토큰 요청도 올린다 —
+  // v3.131.1: **이 요청이** 개별 토큰으로 검증됐을 때만 오르는 경로별 시각. `lastOkAt` · `lastFailAt` 은 같은 이름을 쓴 공유 토큰 요청도 올린다 —
   //   행의 verified 표지와 합쳐 읽으면 공유 토큰 보유자가 죽은 엣지의 선을 '정상' 으로(또는 산 엣지의 선을 '실패' 로) 바꿀 수 있었다(위 v2.781 과 같은 유형).
   if (verified) {
     if (ok) e.lastVerifiedOkAt = now; else { e.lastVerifiedFailAt = now; e.lastVerifiedFailStatus = e.lastStatus; }
-    // v3.130.1(반증 D1): **검증된 요청끼리의** 간격을 따로 든다. 위 `intervalMsEwma` 는 같은 이름을 쓴 공유 토큰 요청도 섞는다 — 검증된 근거로 판정하는
+    // v3.131.1(반증 D1): **검증된 요청끼리의** 간격을 따로 든다. 위 `intervalMsEwma` 는 같은 이름을 쓴 공유 토큰 요청도 섞는다 — 검증된 근거로 판정하는
     //   연결의 '낡음' 경계(간격 × 배수)를 그 값으로 잡으면 공유 토큰 보유자가 요청 40건으로 1시간 주기 연결을 '낡음' 으로, 한 건으로 죽은 엣지를 '정상' 으로 바꿨다(재현).
     if (e.lastVerifiedAt && now > e.lastVerifiedAt) e.intervalMsEwmaVerified = ewma(e.intervalMsEwmaVerified, now - e.lastVerifiedAt);
     e.lastVerifiedAt = now;

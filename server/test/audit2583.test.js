@@ -13,7 +13,7 @@ test('#28 거부 기록은 인증 전 입력의 길이·종류에 상한을 둔�
   for (let i = 0; i < 500; i++) m.recordReject('edge-x', `/p${i}/${'z'.repeat(8_000)}`, { status: 400 });
   const row = m.rejectStats().rows.find((r) => r.agent === 'edge-x');
   const eps = Object.keys(row.byEndpoint);
-  assert.ok(eps.length <= m.REJECT_MAX_ENDPOINTS + 1, `경로 종류 ${eps.length}`); // v3.130.1: 상한 32 → 128(호출부가 선언 경로로 접어 넘긴다 — 상한은 백스톱)
+  assert.ok(eps.length <= m.REJECT_MAX_ENDPOINTS + 1, `경로 종류 ${eps.length}`); // v3.131.1: 상한 32 → 128(호출부가 선언 경로로 접어 넘긴다 — 상한은 백스톱)
   assert.ok(eps.includes('(기타)'), '넘친 경로는 (기타)로 합친다');
   assert.ok(eps.every((e) => e.length <= 128));
   // 합계는 보존된다(버리지 않고 합친다)
