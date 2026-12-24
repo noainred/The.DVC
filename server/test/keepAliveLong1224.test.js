@@ -51,6 +51,15 @@ test('② 서버 쪽 유휴 타이머만 길어진다 — 응답 머리말과 �
   for (const [name, o] of [['close', { act: (s) => s.close() }], ['unref', { act: (s) => s.unref() }], ['본문 미완', { rounds: 1, send: byHalf }]]) { const x = await idleOf(o); assert.ok(short(x), `${name} — ${x.idle}`); assert.equal(x.value, normal, name); }
 });
 
+test('②-2 본문보다 먼저 답한 요청은 본문이 다 온 때 늘린다 · 한꺼번에 끝낸 응답 가운데 본문을 덜 받은 연결은 늘리지 않는다', async () => {
+  const waits = []; const socks = {}; const s = http.createServer((q, r) => { socks[q.url] = q.socket; if (q.url === '/early') r.end('ok'); else waits.push(r); }); await new Promise((r) => { s.listen(0, '127.0.0.1', r); }); open.push(s);
+  const raw = (head) => { const c = net.connect(s.address().port, '127.0.0.1', () => c.write(head)); c.on('error', () => {}); after(() => c.destroy()); return c; }; const until = async (f) => { while (!f()) await new Promise((r) => { setTimeout(r, 5); }); };
+  const post = (url) => `POST ${url} HTTP/1.1\r\nhost: x\r\ncontent-length: 6\r\n\r\nabc`; const early = raw(post('/early')); await until(() => early.bytesRead > 0); assert.ok(socks['/early'].timeout < LONG_MS, '본문이 아직 다 오지 않았다');
+  early.write('def'); await until(() => socks['/early'].timeout >= LONG_MS);   // 늘어나지 않으면 파일 시한으로 실패한다
+  raw('GET /full HTTP/1.1\r\nhost: x\r\n\r\n'); await until(() => waits.length === 1); raw(post('/half')); await until(() => waits.length === 2); for (const r of waits) r.end('ok'); await new Promise((r) => { setImmediate(r); });
+  assert.ok(socks['/full'].timeout >= LONG_MS); assert.ok(socks['/half'].timeout < LONG_MS, `본문을 덜 받은 연결 ${socks['/half'].timeout}`);
+});
+
 test('③ 시험이 스스로 정한 시한은 건드리지 않는다 — 짧은 값 · 끔(0) · 같은 긴 값', async () => {
   for (const ms of [1, 0, 30_000, LONG_MS]) { const x = await idleOf({ ms, rounds: 1 }); assert.equal(x.value, ms); assert.ok(x.idle >= ms && x.idle < ms + 5_000, `${ms} — ${x.idle}`); }
 });
