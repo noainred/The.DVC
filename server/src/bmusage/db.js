@@ -613,6 +613,19 @@ export async function latestUsage({ json = false } = {}) {
 let _latestLiteSql = null;
 
 /**
+ * 서버 한 대의 최신 행에서 OS 수집 시각 · 상세 JSON 두 칸만(물리서버 상세 드로어의 커널 — 2026-12-25 시안 ⑰).
+ *   기본 키(agent, key) 한 행 조회 — 전량(`latestUsage({ json:true })`)을 읽어 고르지 않는다(드로어를 열 때마다 부른다).
+ * @returns {Promise<{os_at:number|null, detail_json:string|null}|null>} 행이 없거나 DB 를 못 열면 null
+ */
+export async function latestDetailOf({ agent = '', key = '' } = {}) {
+  const k = String(key || '');
+  if (!k) return null;
+  const db = await getDb();
+  if (!db) return null;
+  try { return db.prepare('SELECT os_at, detail_json FROM usage_latest WHERE agent = ? AND key = ?').get(String(agent || ''), k) || null; } catch { return null; }
+}
+
+/**
  * 8a단계 용량 예측(xfs · btrfs 동적 inode 판별) — 이 노드(agent) 최신값의 **key · tuning_json 두 열만** 키 순 조각(기본 200행)으로 읽는다.
  *   조각 사이 yieldFn(시간 기준 양보) — SELECT * 를 JSON 열까지 한 번에 동기로 읽지 않는다(반증 의심 항목). 기본 키(agent, key) 순서라 조각마다 인덱스로 이어 읽는다.
  */

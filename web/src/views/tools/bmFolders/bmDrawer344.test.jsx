@@ -68,17 +68,33 @@ describe('BmDrawer — 틀 · 머리 · 단추 줄 · 바닥 줄', () => {
     expect(text(alone)).not.toMatch(/목록 \d+\/\d+/);
   });
   it('머리 — 신호 배지 · 전원 · 법인 › 폴더 · 종류 · 모델 · 서비스 태그', async () => {
-    const t = text(await render({ r: row() }));
-    for (const s of ['부품 장애 1건', '전원 켜짐', 'KR2', 'KR2_Service › SBP › DP › Airflow', '베어메탈', 'PowerEdge R740xd', 'AAA1111']) expect(t).toContain(s);
+    const html = await render({ r: row() });
+    const t = text(html);
+    for (const s of ['부품 장애 1건', '켜짐', 'KR2', 'KR2_Service › SBP › DP › Airflow', '베어메탈', 'PowerEdge R740xd', 'AAA1111']) expect(t).toContain(s);
+    // 시안 ① — 경로 줄 맨 앞은 ‘켜짐’(예전 ‘전원 켜짐’) · 값이 있으면 위 배지 줄에 ‘전원 모름’ 이 없다
+    expect(html).toMatch(/<div class="vmh-crumb"><span class="badge green">켜짐<\/span>/);
+    expect(html).not.toContain('>전원 모름</span>');
+    const off = await render({ r: row({ powered: false }) });
+    expect(off).toMatch(/<div class="vmh-crumb"><span class="badge gray">꺼짐<\/span>/);
+  });
+  it('전원 모름(시안 A) — 경로 줄에 배지를 두지 않고 위 배지 줄에 회색 ‘전원 모름’ · 신호로 세지 않는다', async () => {
+    const html = await render({ r: row({ powered: null, faults: 0 }) });
+    expect(html).toMatch(/<div class="vmh-sig">(?:(?!<\/div>).)*<span class="vmh-badge gray" title="[^"]*신호가 아닙니다[^"]*">전원 모름<\/span><\/div>/);
+    expect(html).toMatch(/<div class="vmh-crumb"><span class="mono">KR2<\/span>|<div class="vmh-crumb">(?!<span class="badge)/);
+    expect(html).not.toMatch(/<div class="vmh-crumb"><span class="badge/);
+    // 신호가 하나도 없어도 배지 줄은 ‘전원 모름’ 하나로 선다(신호 수에는 없다 — 본문 ‘신호 0’)
+    expect(text(html)).toContain('신호 0');
   });
   it('단추 줄 — iDRAC 접속(같은 접속 상자) · 폴더 고르기 · 옮기기 · 폴더에서 빼기(손 등록만)', async () => {
     const html = await render({ r: row() });
-    expect(html).toMatch(/class="login-btn bmd-idc-btn"[^>]*>iDRAC 접속<\/button>/);
-    // 태그 이름을 글자로 이어 쓴다 — 소스 스윕(selectSort.test.js '날 select 금지')이 이 파일의 글자까지 센다
-    expect(html).toContain(`<${'select'} class="select bmd-sel" aria-label="옮길 폴더">`);
+    // 시안 ③ — 단추에 터미널 표지(>_ — 시안과 같은 두 획)
+    expect(html).toMatch(/class="login-btn bmd-idc-btn"[^>]*><svg [^>]*aria-hidden="true"[^>]*><path d="M4 17l6-5-6-5"><\/path><path d="M12 19h8"><\/path><\/svg>iDRAC 접속<\/button>/);
+    // 태그 이름을 글자로 이어 쓴다 — 소스 스윕(selectSort.test.js '날 select 금지')이 이 파일의 글자까지 센다 · 시안 ④ 고르기 전 표지 empty
+    expect(html).toContain(`<${'select'} class="select bmd-sel empty" aria-label="옮길 폴더">`);
     expect(html).toContain('<option value="KR2_Service\\SBP\\DP\\GPDB">KR2_Service › SBP › DP › GPDB</option>');
     expect(html).not.toContain('<option value="KR2_Service\\SBP\\DP\\Airflow">');   // 지금 폴더는 고를 대상이 아니다
-    expect(html).toMatch(/disabled="">옮기기<\/button>/);                              // 폴더를 고르기 전에는 잠겨 있다
+    expect(html).toMatch(/<button type="button" class="logout-btn bmd-btn" disabled="">옮기기<\/button>/);   // 폴더를 고르기 전에는 잠긴 회색(시안 ④)
+    expect(html).toMatch(/class="logout-btn bmd-btn"[^>]*>폴더에서 빼기<\/button>/);
     expect(html).toContain('>폴더에서 빼기</button>');
     const rule = await render({ r: row({ place: 'rule' }) });
     expect(rule).not.toContain('폴더에서 빼기');                                       // 규칙이 넣은 자리는 빼기가 없다(옛 패널과 같다)
@@ -89,6 +105,7 @@ describe('BmDrawer — 틀 · 머리 · 단추 줄 · 바닥 줄', () => {
   it('조회 전용 법인 · 법인 미지정은 폴더 단추 대신 안내 한 줄', async () => {
     const ro = await render({ r: row(), corps: [{ ...CORPS[0], writable: false }] });
     expect(ro).not.toContain('bmd-sel');
+    expect(ro).not.toContain('bmd-grow');   // 시안 ⑥ — 미는 칸이 없어 안내가 왼쪽에 붙는다
     expect(text(ro)).toContain('이 법인은 조회 전용입니다 — 폴더를 옮기거나 뺄 수 없습니다.');
     const noCorp = await render({ r: row({ corp: '', place: null, path: '' }) });
     expect(text(noCorp)).toContain('법인을 몰라 폴더에 넣을 수 없습니다.');
@@ -108,7 +125,8 @@ describe('BmDrawer — 틀 · 머리 · 단추 줄 · 바닥 줄', () => {
     for (const [href, label] of [['#/tools/bm-usage', '베어메탈 사용률(추이)'], ['#/tools/part-faults', '물리 부품 장애'], ['#/tools/fleet', '통합 서버 인벤토리'], ['#/tools/svc-inventory', '서비스 인벤토리']]) {
       expect(html).toContain(`<a href="${href}">${label}</a>`);
     }
-    expect(text(html)).toContain('Esc 닫기 · ↑↓ 이전/다음 서버');
+    expect(text(html)).toContain('Esc 닫기 · ↑↓ 이전/다음');
+    expect(text(html)).not.toContain('이전/다음 서버');   // 시안 ㉖
   });
   it('서버가 없으면 아무것도 그리지 않는다', async () => { expect(await render({ r: null })).toBe(''); });
 });
@@ -126,7 +144,7 @@ describe('DrawerSections — 한눈에 · 추이 · 신호 · 값 줄', () => {
     const t = text(html);
     expect(html).not.toContain('class="vmh-bar"');
     expect(t).not.toMatch(/— ?%|— ?W|— ?건/);
-    expect(t).toContain('값 없음 — 0건이 아닙니다');
+    expect(t).toContain('값 없음 — 0건이 아닙니다');   // 기능 상태를 모르면(faultsMeta 없음) 못 읽었다고 단정하지 않는다
     expect(t).toContain('전원 모름');
     // 값이 없는 것은 신호(봐야 할 것)로 올리지 않고 따로 밝힌다 — 정상으로도 세지 않는다(반증 A2)
     expect(t).toContain('신호 1 — 봐야 할 것');
@@ -146,7 +164,9 @@ describe('DrawerSections — 한눈에 · 추이 · 신호 · 값 줄', () => {
     const t = text(html);
     expect(html).toContain('class="vmh-dtile bmd-tile2"');
     expect(t).toContain('CPU · 메모리 사용률');
-    expect(t).toContain('32코어 · 512 GB — 사유를 누르면 자세히');
+    expect(t).toContain('32코어 · 512 GB — 누르면 자세한 사유');
+    // 시안 ⑨ — 값 칸에 ‘—’ · 사유는 테두리 칩(앞의 ‘—’ 를 두 번 그리지 않는다)
+    expect(html).toMatch(/<span class="lb">CPU · 메모리 사용률<\/span><span class="v" style="color:var\(--text-dim\)">—<\/span><span><span class="bmf-why"[^>]*><button [^>]*class="bmf-why-b chip"/);
     expect(t).toContain('신호 1 — 봐야 할 것');
     expect(t).toContain(`사용률 값 없음 — ${why.s}`);
     expect(t).toContain(why.l);
@@ -162,7 +182,36 @@ describe('DrawerSections — 한눈에 · 추이 · 신호 · 값 줄', () => {
   it('식별 · 배치 — 법인 · 종류 · 폴더(등록 방식) · 모델 · 태그 · 전원 · 받는 길 · OS · 호스트명', async () => {
     const t = text(await sections({ r: row(), hw: { d: { ok: true, kind: 'bm', via: 'remote', addr: '10.20.42.98', detail: DETAIL }, err: '' } }));
     for (const s of ['식별 · 배치', '법인 KR2', '종류 베어메탈', '폴더 KR2_Service › SBP › DP › Airflow 손 등록', '모델 PowerEdge R740xd', '서비스 태그 AAA1111', '전원 켜짐', '수집 서버 KR2',
-      'OS Red Hat Enterprise Linux Server 7.8', 'OS 호스트명 selsbpdps09']) expect(t).toContain(s);
+      'OS Red Hat Enterprise Linux Server 7.8', 'OS 호스트명 selsbpdps09', '부품 장애 1건']) expect(t).toContain(s);
+  });
+  it('식별 표 — 시안 ⑱ ⑲ ⑳: 호스트명 반 칸 · 장애가 있을 때만 ‘부품 장애 N건’(빨강) · 받는 길 이름은 굵은 글자', async () => {
+    const hw = { d: { ok: true, kind: 'bm', via: 'remote', addr: '10.20.42.98', detail: DETAIL }, err: '' };
+    const html = await sections({ r: row(), hw });
+    expect(html).toContain('<div><span>OS 호스트명</span><b class="mono">selsbpdps09</b></div>');
+    expect(html).toContain('<div><span>부품 장애</span><b style="color:#fca5a5">1건</b></div>');
+    expect(html).toMatch(/<span class="badge teal">수집 서버<\/span><span style="margin-left:6px">수집 서버 KR2<\/span>/);
+    for (const f of [0, null]) expect(await sections({ r: row({ faults: f }), hw })).not.toContain('<span>부품 장애</span><b');   // 0 · 못 읽음은 줄이 없다(타일이 말한다)
+  });
+  it('부품 장애 수가 없을 때 — 기능 상태로 가른다(못 읽음 · 값 없음) · 사유는 설명에', async () => {
+    const r = row({ faults: null });
+    const unread = await sections({ r, faultsMeta: { available: false, reason: 'unreadable' } });
+    expect(text(unread)).toContain('못 읽음 — 0건이 아닙니다');
+    expect(unread).toContain('title="부품 장애 DB 를 읽지 못해 장애 수를 모릅니다"');
+    for (const reason of ['off', 'no-db']) {
+      const h = await sections({ r, faultsMeta: { available: false, reason } });
+      expect(text(h)).toContain('값 없음 — 0건이 아닙니다');
+      expect(text(h)).not.toContain('못 읽음 — 0건');
+    }
+    expect(text(await sections({ r, faultsMeta: { available: true } }))).toContain('값 없음 — 0건이 아닙니다');
+  });
+  it('OS 줄 커널 — 시안 ⑰: OS(SSH) 수집 값이 있을 때만 ‘· Kernel …’ · 출처는 설명에 따로', async () => {
+    const det = (extra) => ({ d: { ok: true, kind: 'bm', via: 'remote', addr: '10.20.42.98', detail: DETAIL, ...extra }, err: '' });
+    const html = await sections({ r: row(), hw: det({ kernel: '3.10.0-1127.el7.x86_64', kernelAt: NOW - 3 * 60_000 }) });
+    expect(text(html)).toContain('OS Red Hat Enterprise Linux Server 7.8 · Kernel 3.10.0-1127.el7.x86_64');
+    expect(html).toContain('커널: 3.10.0-1127.el7.x86_64(OS(SSH) 수집 · 3분 전 읽음)');
+    expect(text(await sections({ r: row(), hw: det({}) }))).not.toContain('Kernel');
+    // 꼴이 아닌 값(서버를 거쳐도 한 번 더)은 그리지 않는다 — 지어내지 않고 자르지 않는다
+    expect(text(await sections({ r: row(), hw: det({ kernel: '3.10 <b>x</b>' }) }))).not.toContain('Kernel');
   });
 });
 
@@ -175,9 +224,28 @@ describe('DrawerSections — 추이', () => {
     expect(html).toMatch(/<svg viewBox="0 0 578 150" width="578" height="150"[^>]*role="img" aria-label="지난 24시간 CPU 마지막 35% · 메모리 마지막 60%">/);
     expect(t).toContain('CPU 35%');
     expect(t).toContain('메모리 60%');
-    expect(t).toContain('점 6개(구간 평균) · 옅은 띠는 못 읽은 구간(선을 잇지 않습니다)');
+    expect(t).toContain('점 6개 · 못 읽은 구간은 선을 잇지 않습니다');   // 시안 ⑬
     expect(html).toContain('<rect');
+    expect(html).toContain('fill="rgba(139,155,180,.10)"');
+    expect(html).toMatch(/<text [^>]*text-anchor="middle">못 읽음<\/text>/);   // 시안 ⑫ — 띠 안 글자
+    expect(html).toContain('class="bmf-lg ln"');
     expect(t).toContain('열 때 1회 조회 · 구간 평균');
+    expect(html).toMatch(/text-anchor="end">지금<\/text>/);   // 시안 ⑪ — 마지막 점이 지금이면 ‘지금’
+  });
+  it('범례 값은 타일과 같은 반올림(시안 ⑭) · 못 읽은 구간이 없으면 안내 글이 없다', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => ({ ts: NOW - (3 - i) * HOUR, cpu: 41.963, mem: 62.5 }));
+    const html = await sections({ r: row(), trend: { d: { ok: true, via: 'local', rows, why: '' }, err: '' } });
+    const t = text(html);
+    expect(t).toContain('CPU 42%');
+    expect(t).toContain('메모리 63%');
+    expect(t).not.toContain('41.963');
+    expect(html).toContain('aria-label="지난 24시간 CPU 마지막 42% · 메모리 마지막 63%"');
+    expect(t).not.toContain('못 읽은 구간');
+  });
+  it('그림이 없으면 머리 오른쪽 글을 빼고 안내는 테두리 상자 안에(시안 ⑮ ⑯)', async () => {
+    const html = await sections({ r: row(), trend: { d: { ok: true, rows: [], why: 'no-target' }, err: '' } });
+    expect(html).toMatch(/<div class="sh"><h3>CPU · 메모리 — 지난 24시간<\/h3><\/div><div class="bmd-cnote muted">베어메탈 사용률 수집 대상이 아닙니다/);
+    expect(text(html)).not.toContain('열 때 1회 조회');
   });
   it('엣지에서 받은 추이는 그렇게 밝힌다', async () => {
     const t = text(await sections({ r: row(), trend: { d: { ok: true, via: 'edge', rows: pts, why: '' }, err: '' } }));
@@ -216,10 +284,13 @@ describe('DrawerSections — iDRAC · 하드웨어', () => {
     expect(t).toMatch(/부품 목록 읽는 중…/);
   });
   it('엣지가 요약만 올린 서버 — 요약까지만 채우고 부품 목록 자리에 이유', async () => {
-    const t = text(await sections({ r: row({ src: 'edge', agent: 'edge-pl1' }), hw: { d: { ok: true, kind: 'bm', via: 'edge', summary: SUM, why: 'summary-only' }, err: '' } }));
+    const html = await sections({ r: row({ src: 'edge', agent: 'edge-pl1' }), hw: { d: { ok: true, kind: 'bm', via: 'edge', summary: SUM, why: 'summary-only' }, err: '' } });
+    const t = text(html);
     expect(t).toContain('3분 전 읽음 · 엣지 요약');
+    expect(t).toContain('하드웨어 요약 엣지 요약 · 3분 전 읽음');   // 시안 ㉔
     expect(t).toContain('2×16C');
     expect(t).toContain('엣지가 보낸 요약만 있습니다 — 엣지는 부품별 목록을 중앙으로 보내지 않습니다(부품별 목록은 그 엣지의 iDRAC 인벤토리 화면에서 봅니다).');
+    expect(html).toMatch(/<div class="bmd-band info">엣지가 보낸 요약만 있습니다/);   // 시안 ㉕ — 파란 안내 띠
     expect(t).toContain('iDRAC 모델 —');   // 받지 못한 값은 —
   });
   it('요약도 없으면 서버가 준 이유(원인을 단정하지 않는다)', async () => {
@@ -254,9 +325,13 @@ describe('DrawerSections — iDRAC · 하드웨어', () => {
     const noOs = await sections({ r: row({ hw: { ...SUM, os: null } }), hw: { d: { ok: true, kind: 'bm', via: 'remote', detail: { ...DETAIL, os: { name: '', ver: '', host: '' }, summary: { ...SUM, os: null, host: '' } } }, err: '' } });
     expect(noOs).toContain(`title="${OS_WHY.slice(0, 20)}`);
   });
-  it('주소를 모르면 — (관리자 판본이 아니거나 모름)', async () => {
-    const html = await sections({ r: row({ addr: undefined }), hw: { d: { ok: true, kind: 'bm', via: 'remote', detail: DETAIL }, err: '' } });
-    expect(html).toContain('title="관리 주소는 관리자 판본에서만 보입니다(또는 이 서버의 iDRAC 주소를 모릅니다)"');
+  it('주소를 모르면 — 까닭을 글자로(시안 ㉒): 관리자 판본이 아니면 ‘— 관리자 판본에서만’ · 관리자면 ‘모름’', async () => {
+    const hw = { d: { ok: true, kind: 'bm', via: 'remote', detail: DETAIL }, err: '' };
+    const viewer = await sections({ r: row({ addr: undefined }), hw });
+    expect(viewer).toContain('<span class="muted" title="관리 주소는 관리자 판본에서만 보입니다">— 관리자 판본에서만</span>');
+    const admin = await sections({ r: row({ addr: undefined }), hw, admin: true });
+    expect(admin).toContain('>모름</span>');
+    expect(admin).not.toContain('관리자 판본에서만');
   });
   it('ESXi 호스트 — 하드웨어 구역이 없고 추이 자리에 호스트 화면 안내(옛 패널과 같다)', async () => {
     const html = await render({ r: row({ kind: 'esxi', usrc: { cpu: 'vcenter', mem: 'vcenter' }, hw: undefined, addr: undefined }) });
@@ -278,6 +353,9 @@ describe('소스 스윕 — 틀 · 순서 · 훅 · 겹침', () => {
     expect(fs.existsSync(new URL('./HwPanel.jsx', import.meta.url))).toBe(false);
     // note = 쓰기 결과 알림 — 호출부의 카드는 가림막 뒤라(좁은 화면은 화면 밖) 드로어 안에도 보인다(반증 A6)
     expect(s).toMatch(/<BmDrawer r=\{panelRow\} rows=\{drawerRows\}[^>]*onClose=\{\(\) => setPanel\(''\)\} onMove=\{setPanel\} note=\{note\} admin=\{!!d\.admin\} gen=\{[^\n]*?\} onChanged=\{\(\) => load\(\)\}[^\n]*?\/>/);   // v3.50: 뒤에 healthRules 가 붙는다
+    // 시안 ⑧ — 목록 응답의 부품 장애 기능 상태를 드로어에 넘긴다(장애 수가 없을 때 ‘못 읽음’ · ‘값 없음’ 을 가른다)
+    expect(s).toMatch(/<BmDrawer [^\n]*faultsMeta=\{d\.faultsMeta \|\| null\} \/>/);
+    expect(read('./BmDrawer.jsx')).toMatch(/<DrawerSections [^\n]*admin=\{admin\} faultsMeta=\{faultsMeta\}/);
     // 표 행 · 맵 · 좁은 화면 카드 — 여는 곳은 setPanel 하나(설계 §5 결정 6)
     expect((s.match(/onPick=\{setPanel\}/g) || []).length).toBe(2);
     expect(s).toMatch(/onOpen=\{setPanel\}/);

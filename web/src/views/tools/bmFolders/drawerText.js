@@ -27,6 +27,54 @@ export function rowTone(r) {
 export const powerText = (r) => (r?.powered === true ? '켜짐' : r?.powered === false ? '꺼짐' : '모름');
 
 /**
+ * 머리 줄의 전원 배지(시안 ① — 경로 줄 맨 앞 ‘켜짐’ · ‘꺼짐’). 값이 없으면 null — 경로 줄에 두지 않고 위 배지 줄에 회색 ‘전원 모름’ 을 둔다
+ *   (시안 A). ⚠ 그 배지는 **신호가 아니다**(신호 수에 세지 않는다 — 반증 A2): 값이 없다는 사실만 말한다.
+ */
+export function crumbPower(r) {
+  if (r?.powered === true) return { text: '켜짐', tone: 'green' };
+  if (r?.powered === false) return { text: '꺼짐', tone: 'gray' };
+  return null;
+}
+
+/**
+ * 부품 장애 타일 아래 글자(시안 ⑧ · 사용자 결정 2026-12-25 ‘구분해서 표시’) — 장애 수가 없을 때만 쓴다(있으면 null).
+ *   서버의 장애 수는 **부품 장애 기능 상태 하나로** 비워진다(routes/api/svcInventory.js faultsOf — 행 종류와 무관): 기능 꺼짐(off) · 기록 없음(no-db)은
+ *   값이 **없는** 것이고, DB 를 읽지 못함(unreadable)만 **못 읽은** 것이다. 상태를 모르면(목록 응답에 faultsMeta 없음) 못 읽었다고 단정하지 않는다.
+ * @param meta 목록 응답의 faultsMeta({ available, reason })
+ */
+export function faultUnreadText(meta) {
+  return meta && meta.available === false && meta.reason === 'unreadable' ? '못 읽음 — 0건이 아닙니다' : '값 없음 — 0건이 아닙니다';
+}
+
+/** 식별 · 배치 표의 ‘부품 장애 N건’ 줄(시안 ⑱ — 전체 배치에만 있다: 장애가 있을 때만 · 빨강). 0 · 못 읽음은 줄을 만들지 않는다(타일이 말한다). */
+export function faultKv(r) {
+  const f = numOrNull(r?.faults);
+  return f != null && f > 0 ? { label: '부품 장애', value: `${f}건` } : null;
+}
+
+/** 백분율을 타일과 같은 반올림으로(범례 · 그림 설명 — 시안 ⑭ ‘CPU 37%’). 값이 없으면 단위 없이 ‘—’. */
+export const pctRound = (v) => { const n = numOrNull(v); return n == null ? '—' : `${Math.round(n)}%`; };
+
+/** 커널 글자 꼴(서버 · 엣지가 보낸 것을 한 번 더 — uname -r 꼴만 · 80자). 꼴이 아니면 ''(지어내지 않는다 · 잘라 쓰지 않는다). */
+const KERNEL_RE = /^[A-Za-z0-9._+-]{1,80}$/;
+export const kernelText = (k) => (typeof k === 'string' && KERNEL_RE.test(k.trim()) ? k.trim() : '');
+
+/**
+ * OS 줄(시안 ⑰ ‘Red Hat … 7.8 (Maipo) · Kernel 3.10.0-…’) — OS 이름은 iDRAC 인벤토리(iSM), 커널은 베어메탈 사용률의 OS(SSH) 수집(`uname -r`).
+ *   둘은 **다른 출처 · 다른 시각**이다 — 설명(title)에 따로 적는다. 커널이 없으면 OS 이름만(예전 그대로) · OS 이름이 없고 커널만 있으면 ‘— · Kernel …’.
+ * @param os      osText(...) 결과({ full })
+ * @param kernel  /hw 응답의 kernel(없으면 '')
+ * @param kernelAge 커널을 읽은 때의 나이 글자('3분 전' — 없으면 '')
+ */
+export function osLine(os, kernel = '', kernelAge = '') {
+  const k = kernelText(kernel);
+  const name = os?.full || '';
+  if (!k) return { text: name || '—', dim: !name, kernel: '', title: name || '' };
+  return { text: `${name || '—'} · Kernel ${k}`, dim: false, kernel: k,
+    title: `${name ? `OS: ${name}(iDRAC 인벤토리) · ` : 'OS 이름: iDRAC 이 보고하지 않음 · '}커널: ${k}(OS(SSH) 수집${kernelAge ? ` · ${kernelAge} 읽음` : ''})` };
+}
+
+/**
  * 상태 점의 설명 글자(title · aria-label) — 색이 뜻하는 것을 **그 서버의 사실로** 쓴다. 색 이름표('켜짐 · 장애 없음')를 그대로 쓰면
  *   전원 · 부품 장애 값이 없는 서버(엣지 수집 · ESXi 행 · 부품 장애 기능 꺼짐)에서 없는 사실을 말하게 된다(반증 A5).
  */
@@ -201,12 +249,31 @@ export function tickText(ts, withDate = false) {
   return `${withDate ? `${d.getMonth() + 1}/${d.getDate()} ` : ''}${pad2(d.getHours())}시`;
 }
 
+const sameDay = (a, b) => { const x = new Date(a); const y = new Date(b); return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate(); };
+const DAY_MS = 86_400_000;
+/**
+ * 눈금 글자(시안 ⑪ — ‘어제 18시 · 0시 · 6시 · 12시 · 지금’). 기준(ref = 오른쪽 끝)과 같은 날이면 ‘6시’, 하루 전이면 ‘어제 6시’,
+ *   더 전이면 날짜(‘11/25 6시’). 시각은 0 을 채우지 않는다(시안 글자 그대로). 브라우저 지역 시각.
+ */
+export function clockTickText(ts, ref, withDay = false) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const h = `${d.getHours()}시`;
+  if (!withDay || sameDay(ts, ref)) return h;
+  if (sameDay(ts, Number(ref) - DAY_MS)) return `어제 ${h}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${h}`;
+}
+/** ‘지금’ 이라 쓸 수 있는 오른쪽 끝의 늦음 — 마지막 점이 이보다 오래면 그 시각을 쓴다(수집이 멈춘 그림을 ‘지금’ 이라 하지 않는다). */
+export const TREND_NOW_SLACK_MS = 30 * 60_000;
+/** 눈금 글자 사이 최소 여백(px) — 이보다 가까우면 사이 눈금을 뺀다(글자 겹침). */
+const TICK_PAD_PX = 10;
+
 /**
  * 24시간 추이 그림 값 — rows [{ ts, cpu, mem }](서버가 240점으로 줄인 것). 못 읽은 점은 **선을 끊고**(0 으로 그리지 않는다),
  *   CPU · 메모리가 둘 다 없는 구간은 '못 읽음' 띠로 표시한다.
  * @returns {{ cpu:string, mem:string, gaps:{x:number,w:number}[], ticks:{x:number,text:string,anchor:string}[], lastCpu:number|null, lastMem:number|null, n:number }|null}
  */
-export function trendView(rows, { w = 560, top = 20, h = 110, fmt = tickText } = {}) {
+export function trendView(rows, { w = 560, top = 20, h = 110, now = Date.now(), narrow = false } = {}) {
   // 시각도 numOrNull 로(Number(null) · Number('') 은 0 = 1970년이 된다 — 반증 A13)
   const list = (Array.isArray(rows) ? rows : []).filter((p) => p && numOrNull(p.ts) > 0);
   if (!list.length) return null;
@@ -232,9 +299,46 @@ export function trendView(rows, { w = 560, top = 20, h = 110, fmt = tickText } =
     if (none) { if (start == null) start = lastOkX; } else { if (start != null && px - start > 0.5) gaps.push({ x: start, w: px - start }); start = null; lastOkX = px; }
   }
   if (start != null && w - start > 0.5) gaps.push({ x: start, w: w - start });
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f, i) => ({ x: f * w, text: fmt(t0 + f * span, i === 0), anchor: i === 0 ? 'start' : i === 4 ? 'end' : 'middle' }));
-  return { cpu: path('cpu'), mem: path('mem'), gaps, ticks, lastCpu: last('cpu'), lastMem: last('mem'), n: list.length, y0: y(0), y50: y(50), y100: y(100), w };
+  return { cpu: path('cpu'), mem: path('mem'), gaps, ticks: trendTicks(t0, t1, { w, now, narrow }), lastCpu: last('cpu'), lastMem: last('mem'), n: list.length, y0: y(0), y50: y(50), y100: y(100), w };
 }
+
+/**
+ * 가로축 눈금(시안 ⑪ — 1440 ‘어제 18시 · 0시 · 6시 · 12시 · 지금’ · 400 ‘어제 18시 · 6시 · 지금’).
+ *   왼쪽 끝 = 첫 점의 시(정시로 내림 — 예전 판본과 같은 내림) · 하루 전이면 ‘어제’, 더 전이면 날짜. 오른쪽 끝 = 마지막 점이 지금에서 30분 안이면
+ *   ‘지금’, 아니면 그 시각(수집이 멈춘 그림을 ‘지금’ 이라 하지 않는다). 사이 = 시계에 맞춘 6시간 눈금(0 · 6 · 12 · 18시 — 날을 붙이지 않는다) ·
+ *   좁은 폭은 가운데에 가장 가까운 하나. 글자 폭을 어림해 겹치는 사이 눈금은 뺀다. 예전 판본은 구간을 4등분한 임의 시각이었다(‘12/18 21시 · 03시 …’).
+ * @returns {{x:number, text:string, anchor:'start'|'middle'|'end'}[]}
+ */
+export function trendTicks(t0, t1, { w = 560, now = Date.now(), narrow = false } = {}) {
+  const a = Number(t0); const b = Number(t1);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return [];
+  const span = Math.max(1, b - a);
+  const x = (ts) => ((ts - a) / span) * w;
+  const HOUR = 3_600_000;
+  const nowN = Number(now);
+  const ref = Number.isFinite(nowN) ? nowN : b;
+  const fresh = Number.isFinite(nowN) && Math.abs(nowN - b) <= TREND_NOW_SLACK_MS;
+  const h0 = new Date(a); h0.setMinutes(0, 0, 0);
+  const start = { x: 0, text: clockTickText(h0.getTime(), ref, true), anchor: 'start' };
+  const end = { x: w, text: fresh ? '지금' : clockTickText(b, ref, true), anchor: 'end' };
+  // 사이 후보 — 첫 점 다음의 정시부터 시가 6 의 배수인 것(지역 시각 · 서머타임에도 시를 직접 본다)
+  const marks = [];
+  const m = new Date(a); m.setMinutes(0, 0, 0); m.setTime(m.getTime() + HOUR);
+  for (let i = 0; m.getTime() < b && i < 24 * 8; i += 1, m.setTime(m.getTime() + HOUR)) if (m.getHours() % 6 === 0) marks.push(m.getTime());
+  const mid = a + span / 2;
+  const pick = narrow && marks.length ? [marks.reduce((p, c) => (Math.abs(c - mid) < Math.abs(p - mid) ? c : p))] : marks;
+  const out = [start];
+  const ext = (t) => { const tw = tickTextWidth(t.text); return t.anchor === 'start' ? [t.x, t.x + tw] : t.anchor === 'end' ? [t.x - tw, t.x] : [t.x - tw / 2, t.x + tw / 2]; };
+  const clear = (t, o) => { const [l, r] = ext(t); const [ol, or] = ext(o); return r + TICK_PAD_PX <= ol || or + TICK_PAD_PX <= l; };
+  for (const ts of pick) {
+    const t = { x: x(ts), text: clockTickText(ts, ref, false), anchor: 'middle' };
+    if (clear(t, end) && out.every((o) => clear(t, o))) out.push(t);
+  }
+  out.push(end);
+  return out;
+}
+/** 눈금 글자 폭 어림(10px 글꼴 — 한글 10 · 그 밖 6). 겹침 판정에만 쓴다. */
+export const tickTextWidth = (s) => [...String(s || '')].reduce((n, ch) => n + (/[가-힣]/.test(ch) ? 10 : 6), 0);
 
 /** 표가 알려 준 보이는 순서(키 배열)로 행을 다시 놓는다 — 순서에 없는 행은 뺀다(상한으로 잘린 행). 순서를 모르면 rows 그대로. */
 export function orderRows(rows, order) {
