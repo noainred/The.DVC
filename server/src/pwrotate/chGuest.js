@@ -15,7 +15,7 @@ import { neverSent } from '../util/notSent.js';
 import { classifyLoginError } from './classify.js';
 import { probeScript, parseProbe, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
 import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, WIN_ACCOUNT_RE } from './windows.js';
-import { heldOf } from './acctHold.js';
+import { holdGate } from './acctHold.js';
 
 /** 기다리되 신호가 오면 바로 깬다(장비당 시한 — 남은 주기를 채우지 않는다). */
 const sleep = (ms, signal) => new Promise((r) => {
@@ -40,9 +40,12 @@ const NO_LOGON_FAULTS = new Set(['TaskInProgress', 'VAppTaskInProgress', 'Invali
 const beforeGuest = (e) => NO_LOGON_FAULTS.has(e?.fault) || e?.unsupported === true || neverSent(e)
   || (!e?.fault && /guest operations agent could not be contacted|attempted operation cannot be performed in the current state|session is not authenticated/i.test(String(e?.message || '').slice(0, 600)));
 /** 로그온 확인이 던진 오류 → 로그인 결과. 값이 나갔으면 onSecret 으로 알린다. 나가지 않은 채 까닭을 모르면 ‘닿지 못함’ 이다(값과 무관한 실패다). 시한에 끊긴 확인은 거부가 아니다. */
-function failed(e, asked, { signal, onSecret }) {
+function failed(e, asked, { signal, onSecret }, gate = null) {
   const sent = asked && !beforeGuest(e); if (sent) onSecret?.();
-  const l = signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds); return !sent && l === 'error' ? 'unreachable' : l;
+  const l = signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds);
+  // 19회차(R18-M1): 장부에 알리는 결과 — 보낸 값의 게스트 계정 거부(잠금 표지 포함)만 실패 로그온 · 보냈는데 판정 못 함은 결과 모름 · 보내지 않음
+  gate?.told(!sent ? 'none' : l === 'reject' || l === 'lockout' ? 'reject' : 'sent');
+  return !sent && l === 'error' ? 'unreachable' : l;
 }
 const rid = () => crypto.randomBytes(9).toString('hex');
 
@@ -112,21 +115,24 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     };
   }
 
-  const open = async (t, account, password, { signal, onSecret } = {}) => {
+  const open = async (t, account, password, { signal, onSecret, pass = null, afterSend = false } = {}) => {
     const isWindows = t.family === 'windows';
     if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error' };
     if (signal?.aborted) return { login: 'timeout' };
     // 17회차(사용자 결정 P-1 — acctHold.js): 로그인(ValidateCredentialsInGuest) 전에 OS 보안 게스트 계정 장부가 이 계정 키 · 이 vCenter 를 막았는지 본다 — 막혔으면 보내지 않는다.
     //   열린 뒤의 호출(시작 · 진행 확인 · 읽기 · 지우기)은 방금 이 VM 이 받아들인 같은 계정이라 다시 보지 않는다(변경 도중에 끊지 않는다).
-    const held = heldOf(account, password, { vcId: t.vcenterId });
-    if (held) return { login: 'held', held };
+    // 19회차(반증 R18-M1 — holdGate): 굳은 끊김도 식힘 뒤 실행(pass)마다 한 번 · 변경을 보낸 뒤 그 새 값의 확인(afterSend)은 막지 않는다 — 결과는 장부에 알린다(gate.told).
+    const gate = await holdGate(account, password, { vcId: t.vcenterId, pass, afterSend, signal });
+    if (gate.held) return { login: 'held', held: gate.held };
     const credsRef = { creds: { username: account, password } };
     let c; let managers = null; let asked = false;   // asked = 게스트 로그온을 물었다(그 앞의 실패 — vCenter 로그인 · 점검중 · 위임 · 관리자 조회 — 에서는 값이 나가지 않는다)
     try {
       ({ c } = await clientFor(t.vcenterId, signal));
       managers = await refsOf(c);
       await api.validateGuestCreds(c, t.moref, credsRef.creds, { ...(managers?.authManager ? { authManager: managers.authManager } : {}), onAsk: () => { asked = true; } }); onSecret?.();
-    } catch (e) { return { login: failed(e, asked, { signal, onSecret }) }; }
+      gate.told('ok');
+    } catch (e) { return { login: failed(e, asked, { signal, onSecret }, gate) }; }
+    finally { gate.told('none'); }   // 위에서 알리지 못한 길은 보내지 않음으로(한 번만 듣는다)
     const state = { flip: null };
     const ctx = { signal, managers };
     const sh = linuxShell(t, credsRef, state, ctx);
@@ -176,11 +182,14 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
      * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어
      * 모름(검증 대기)으로 돌려준다 — SSH · WinRM 통로와 같다. 예전에는 거부를 그대로 돌려 변경이 성공한 서버가 '확인 필요' 로 멈췄다.
      */
-    async validate(t, account, password, { signal, onSecret } = {}) {
+    async validate(t, account, password, { signal, onSecret, pass = null, afterSend = false } = {}) {
       if (signal?.aborted) return 'timeout'; let asked = false;
-      if (heldOf(account, password, { vcId: t.vcenterId })) return 'held';   // 17회차 P-1 — 장부가 막은 계정 키에는 확인도 보내지 않는다(onSecret 을 부르지 않는다 — 보내지 않았다)
-      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }, { onAsk: () => { asked = true; } }); onSecret?.(); return 'ok'; }
-      catch (e) { const k = failed(e, asked, { signal, onSecret }); return k === 'reject' ? 'unknown' : k; }
+      // 17회차 P-1 — 장부가 막은 계정 키에는 확인도 보내지 않는다(onSecret 을 부르지 않는다 — 보내지 않았다) · 19회차 — 열기와 같은 holdGate(실행마다 한 번 · afterSend · 결과 알림)
+      const gate = await holdGate(account, password, { vcId: t.vcenterId, pass, afterSend, signal });
+      if (gate.held) return 'held';
+      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }, { onAsk: () => { asked = true; } }); onSecret?.(); gate.told('ok'); return 'ok'; }
+      catch (e) { const k = failed(e, asked, { signal, onSecret }, gate); return k === 'reject' ? 'unknown' : k; }
+      finally { gate.told('none'); }
     },
   };
 }

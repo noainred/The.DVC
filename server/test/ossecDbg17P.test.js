@@ -120,7 +120,8 @@ test('P-1 게스트 통로 — 장부가 막은 계정 키에는 로그인(Valid
   // 장부는 도메인 표기(CORP\svcp)로 끊겼다 — pwrotate 의 계정은 이름만(ACCOUNT_RE) · 장부 키는 표기와 무관
   await cutHard({ username: 'CORP\\svcp', password: 'Right#P1' });
   const r1 = await g.open(gT(), 'svcp', 'Right#P1');
-  assert.deepEqual(r1, { login: 'held', held: { why: 'acct-cut', until: null } });
+  // 19회차(반증 R18-M1): 굳은 끊김도 식힘 안이면 막고 '한 번을 넣을 수 있는 시각'(until)을 싣는다(예전 null — 기다려도 풀리지 않음). 식힘 뒤 한 번은 ossecDbg19M1
+  assert.deepEqual([r1.login, r1.held?.why], ['held', 'acct-cut']); assert.ok(r1.held.until > Date.now() && r1.held.until <= Date.now() + ACCT.CRED_COOLDOWN_MS, JSON.stringify(r1));
   assert.equal(await g.validate(gT(), 'svcp', 'Right#P1'), 'held');
   assert.deepEqual(log, [], '로그인 · vCenter 접속 0(수정 전: validate|vm-1|svcp|ok — 끊긴 계정으로 그대로 로그온)');
   assert.equal(JSON.stringify(r1).includes('Right#P1'), false, '결과에 값이 없다');
@@ -153,7 +154,7 @@ test('P-1 SSH 통로 — 접속 전에 계정 단위 끊김 · 식힘을 본다(
   const log = []; const s = mkSsh(log);
   const t = { key: 'bm:s1', host: '10.9.9.9', port: 22, vcenterId: 'VC1', family: 'linux' };
   await cutHard({ username: 'root', password: 'Root#Old' });
-  assert.deepEqual(await s.open(t, 'root', 'Root#Old'), { login: 'held', held: { why: 'acct-cut', until: null } });
+  { const o = await s.open(t, 'root', 'Root#Old'); assert.deepEqual([o.login, o.held?.why], ['held', 'acct-cut']); assert.ok(o.held.until > Date.now(), '19회차: 식힘 안 — 한 번을 넣을 수 있는 시각'); }
   assert.equal(await s.validate(t, 'root', 'Root#Old'), 'held');
   assert.deepEqual(log, [], '접속 0(수정 전: ssh|10.9.9.9|root 두 번)');
   await coolSoft({ username: 'oper', password: 'Op#1' });
@@ -183,7 +184,7 @@ test('P-1 엔진 · 기존 값 찾기 — 막힌 후보는 보내지 않고 다�
     const r = await runTarget(mkGuest(vms, log), tt, mode, { onSent: (a) => { sent.push(a); } });
     assert.deepEqual([r.state, r.reason], ['unreachable', 'acct-held'], JSON.stringify(r));
     assert.deepEqual(r.attempts, [{ account: 'admin', fp: 'fpbbbbbbb2', result: 'reject' }], '시도 기록은 보낸 후보만(막힌 후보는 시도가 아니다)');
-    assert.deepEqual(r.held, { why: 'acct-cut', until: null });
+    assert.equal(r.held?.why, 'acct-cut'); assert.ok(r.held.until > Date.now(), '19회차: 식힘 안의 굳은 끊김 — 한 번을 넣을 수 있는 시각');
     assert.equal(r.survey.login, 'unknown', "'로그인 안 됨' 으로 단정하지 않는다(보내지 않은 후보가 남았다)");
     assert.deepEqual(log.filter((x) => x.startsWith('validate')), ['validate|vm-1|admin|reject']);
     assert.deepEqual(sent, [], '변경을 보내지 않았다');
@@ -215,7 +216,7 @@ test('P-1 엔진 · 검증 — 경유(로그인) 계정이 막혔으면 보내�
   const v = await verifyTarget(mkGuest(vms, log), gT({ verify: [{ account: 'root', value: 'New#R', direct: false }, { account: 'oper', value: 'New#O', direct: false }], via: { account: 'admin', value: 'Good#1' } }));
   assert.equal(v.state, 'verify-pending');
   assert.deepEqual(v.accounts.map((a) => [a.account, a.login, a.state]), [['root', 'held', 'verify-pending'], ['oper', 'held', 'verify-pending']]);
-  assert.deepEqual(v.held, { why: 'acct-cut', until: null }); assert.equal(v.via, undefined, '경유의 맞음 · 거부가 아니다(시도 기록에 남기지 않는다)');
+  assert.equal(v.held?.why, 'acct-cut'); assert.ok(v.held.until > Date.now(), '19회차: 식힘 안'); assert.equal(v.via, undefined, '경유의 맞음 · 거부가 아니다(시도 기록에 남기지 않는다)');
   assert.deepEqual(log, []);
   // 직접 확인하는 계정(새 값)의 키가 막혔다
   await cutHard({ username: 'admin', password: 'New#A' });
@@ -251,7 +252,7 @@ test('P-1 정제 — 엣지 회신의 held 칸은 아는 갈래 · 시각만(모
     { key: 'c', state: 'unreachable', reason: 'acct-held', held: { why: 'acct-cool', until: now + 3 * 86_400_000 } },
     { key: 'd', state: 'unreachable', reason: 'acct-held', held: { why: 'bogus' } },
   ], ['a', 'b', 'c', 'd']);
-  assert.deepEqual(m.get('a').held, { why: 'acct-cut', until: null }); assert.equal(m.get('a').reason, 'acct-held');
+  assert.deepEqual(m.get('a').held, { why: 'acct-cut', until: 5 }, '19회차: 굳은 끊김도 시각을 싣는다(하루 넘게 앞선 시각만 버림 — 다른 갈래와 같은 규칙)'); assert.equal(m.get('a').reason, 'acct-held');
   assert.equal(JSON.stringify([...m.values()]).includes('Secret#9'), false);
   assert.equal(m.get('b').held.until, Math.round(now + 60_000));
   assert.deepEqual(m.get('c').held, { why: 'acct-cool', until: null });
@@ -262,7 +263,10 @@ test('P-1 정제 — 엣지 회신의 held 칸은 아는 갈래 · 시각만(모
   assert.deepEqual([ch.state, ch.reason, ch.accounts[0].reason], ['verify-pending', 'acct-held', 'acct-held']);
   // 문구
   assert.ok(Object.hasOwn(C.REASONS, 'acct-held')); assert.equal(/[0-9`*]/.test(C.REASONS['acct-held']), false, '주기 · 상한 숫자 · 백틱 · 강조 표시 없음');
-  assert.match(H.heldNote({ why: 'acct-cut', until: null }), /기다려도 풀리지 않습니다/);
+  // 19회차(반증 R18-M1): '기다려도 풀리지 않습니다' 는 사실이 아니게 됐고 푸는 길이 없었다 — 갈래마다 푸는 길
+  assert.match(H.heldNote({ why: 'acct-cut', until: null }), /이 실행은 그 값으로 한 번만 시도합니다.*다음 실행이 한 번 더/);
+  assert.match(H.heldNote({ why: 'acct-cut', until: now + 60_000 }), /Z 뒤부터 실행마다 그 값으로 한 번 시도합니다\(통하면 풀림/);
+  assert.equal(/기다려도 풀리지 않/.test(H.heldNote({ why: 'acct-cut', until: null })), false);
   assert.match(H.heldNote({ why: 'acct-cool', until: now + 60_000 }), /식힘 중 — .*Z 뒤 풀림/);
   assert.match(H.heldNote({ why: 'vc-stop', until: now + 60_000 }), /이 vCenter 에서/);
   assert.equal(H.heldNote(null), ''); assert.equal(H.heldNote({ why: 'x' }), '');
@@ -326,7 +330,7 @@ test('P-1 러너 · 사전 점검 · 변경 — 장부가 막은 서버는 닿�
     await startW(op.id);
     r = row(op.id, t.key);
     assert.deepEqual([r.state, r.reason], ['unreachable', 'acct-held'], JSON.stringify(r));
-    assert.match(r.detail, /게스트 계정 장부: 그 계정이 끊겨 있음/);
+    assert.match(r.detail, /게스트 계정 장부: 그 계정\(이름 · 값\)이 끊겨 있음/);
     assert.equal(log.some((x) => x.includes('|admin|') && x.endsWith('|ok')), false);
     assert.equal(attN(t.key) - n0, log.filter((x) => x.startsWith('validate')).length);
     assert.equal(Object.values(phases(t.key)).includes('sent'), false, '보냄 표시가 남지 않는다(보내지 않았다)');
@@ -417,7 +421,7 @@ test('P-1 러너 · 검증 — 장부가 경유를 막은 서버는 검증 대�
     auths.length = 0; const n0 = attN(c.key);
     { const v = await R.startVerify(op2.id, { re: true }); await v.done; }
     const r = row(op2.id, c.key);
-    assert.equal(r.state, 'changed'); assert.match(r.detail, /^재검증 보류 .*Z — 게스트 계정 장부: 그 계정이 끊겨 있음/);
+    assert.equal(r.state, 'changed'); assert.match(r.detail, /^재검증 보류 .*Z — 게스트 계정 장부: 그 계정\(이름 · 값\)이 끊겨 있/);
     assert.equal(r.detail.includes(cur.value), false);
     assert.deepEqual(auths, []); assert.equal(attN(c.key), n0);
     await R.closeOp(op2.id);
@@ -429,12 +433,12 @@ test('P-1 모양 — acctHold.js 는 장부(acctGate)만 부른다(I/O · SSH �
   const SRC = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'pwrotate');
   const hold = stripComments(fs.readFileSync(path.join(SRC, 'acctHold.js'), 'utf8'));
   assert.deepEqual([...hold.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]), ['../ossec/acctGate.js']);
-  assert.equal(/withSsh|createAcctRun|\.reject\(|\.succeed\(|channelRejected|markAuthStopped/.test(hold), false, '장부를 읽고(acctBlockOf) 후보만 뺀다(forgetVm)');
+  assert.equal(/withSsh|createAcctRun|\.reject\(|\.succeed\(|channelRejected|markAuthStopped/.test(hold), false, '장부를 읽고 후보만 뺀다(forgetVm) — 19회차: 결과는 장부 밖 손잡이(acctOutsideTold)로만');
   const g = stripComments(fs.readFileSync(path.join(SRC, 'chGuest.js'), 'utf8'));
   const openAt = g.indexOf('const open = async');
-  assert.ok(g.indexOf('heldOf(', openAt) < g.indexOf('clientFor(t.vcenterId', openAt), '게스트 open: vCenter 접속 · 로그인보다 먼저');
+  assert.ok(g.indexOf('holdGate(', openAt) > openAt && g.indexOf('holdGate(', openAt) < g.indexOf('clientFor(t.vcenterId', openAt), '게스트 open: vCenter 접속 · 로그인보다 먼저(19회차 holdGate)');
   const s = stripComments(fs.readFileSync(path.join(SRC, 'chSsh.js'), 'utf8'));
-  assert.ok(s.indexOf('heldOf(') > 0 && s.indexOf('heldOf(') < s.indexOf('holdSsh({'), 'SSH open: 접속보다 먼저');
+  assert.ok(s.indexOf('holdGate(') > 0 && s.indexOf('holdGate(') < s.indexOf('holdSsh({'), 'SSH open: 접속보다 먼저(19회차 holdGate)');
 });
 
 /* ══════════════════ R16-M2 ① — 바뀐 VM 은 옛 키의 확인 후보에서 뺀다 ══════════════════ */

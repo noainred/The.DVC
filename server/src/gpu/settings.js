@@ -16,6 +16,7 @@ import { clampSetting } from '../util/clampSetting.js';
 import { secretProvided } from '../util/secretCarry.js'; // v2.611 LEFT2611-03: 계정명이 바뀌면 저장 비밀번호를 승계하지 않는다
 import { parseJsonObject } from '../util/jsonObject.js'; // v3.17.2: 객체가 아닌 JSON(수 · 글자 · 배열)은 깨진 JSON 과 같이 — 손상 보존 경로로
 import { fileUndoPoint } from '../util/fileUndo.js';
+import { acctKeyOf, forgetVm, forgetShared } from '../ossec/acctGate.js';   // 19회차(반증 R18-M2 ②): 저장 계정이 바뀐 VM · vCenter 를 옛 키의 확인 후보에서 뺀다(장부 메모리만)
 
 const FILE = path.join(config.configDir, 'gpu-guest.json');
 
@@ -217,6 +218,46 @@ export function gpuGuestNonDefaultPatch(copy) {
   return p;
 }
 
+/**
+ * 19회차(반증 R18-M2 ② — 손으로 바꾼 저장 계정): 바꾸기 전 · 뒤 설정에서 저장 계정(resolveVmCreds — 장부 키)이 바뀐 자리(순수 — 디스크 · 장부 없음).
+ *   vm     — VM 전용 칸이 있거나 있던 VM 에서 그 VM 의 계정이 바뀐 것(옛 계정: 전용 칸 · 없었으면 공용 계정 — Linux · Windows 둘 다 본다: 스냅샷 없이 OS 를 모른다).
+ *   shared — 공용 계정(Linux 'vc' · Windows 'vc-win')이 바뀐 vCenter(전용 칸 없는 VM 들 — VM id 를 모르니 그 vCenter · 그 출처의 후보로 뺀다) · keep: 전용 칸이 옛 공용 키와 같은 VM.
+ * 비밀번호를 돌려주지만 메모리에서만 쓴다(장부는 해시 키만 본다). @returns {{ vm: {vcId, vmId, creds}[], shared: {vcId, source, creds, keep: string[]}[] }}
+ */
+export function changedGuestKeys(before, after) {
+  const out = { vm: [], shared: [] };
+  const bv = before?.vcenters && typeof before.vcenters === 'object' ? before.vcenters : {};
+  const av = after?.vcenters && typeof after.vcenters === 'object' ? after.vcenters : {};
+  const key = (c) => (c?.username ? acctKeyOf(c) : '');
+  for (const id of new Set([...Object.keys(bv), ...Object.keys(av)])) {
+    const b = bv[id] && typeof bv[id] === 'object' ? bv[id] : {}; const a = av[id] && typeof av[id] === 'object' ? av[id] : {};
+    for (const [u, p, source] of [['username', 'password', 'vc'], ['winUsername', 'winPassword', 'vc-win']]) {
+      const old = b[u] ? { username: String(b[u]), password: String(b[p] ?? '') } : null;
+      if (!old || key(old) === key(a[u] ? { username: String(a[u]), password: String(a[p] ?? '') } : null)) continue;
+      const keep = Object.entries(a.vms && typeof a.vms === 'object' ? a.vms : {}).filter(([, c]) => c?.username && key({ username: c.username, password: c.password || '' }) === key(old)).map(([vmId]) => vmId);
+      out.shared.push({ vcId: id, source, creds: old, keep });
+    }
+    const vmIds = new Set([...Object.keys(b.vms && typeof b.vms === 'object' ? b.vms : {}), ...Object.keys(a.vms && typeof a.vms === 'object' ? a.vms : {})]);
+    for (const vmId of vmIds) {
+      const olds = [false, true].map((w) => resolveVmCreds({ vcenters: { [id]: b } }, id, vmId, w)).filter((c) => c?.username);
+      const news = new Set([false, true].map((w) => key(resolveVmCreds({ vcenters: { [id]: a } }, id, vmId, w))).filter(Boolean));
+      const seen = new Set();
+      for (const c of olds) { const k = key(c); if (news.has(k) || seen.has(k)) continue; seen.add(k); out.vm.push({ vcId: id, vmId, creds: { username: c.username, password: c.password } }); }
+    }
+  }
+  return out;
+}
+/** 19회차: 바뀐 저장 계정을 장부의 옛 키 확인 후보에서 뺀다(던지지 않는다 — 장부 정리 실패는 저장을 막지 않는다). @returns {number} 뺀 후보 수(키 · 자리마다) */
+function forgetChanged(before, after) {
+  let n = 0;
+  try {
+    const d = changedGuestKeys(before, after);
+    for (const x of d.vm) if (forgetVm(x.creds, x.vcId, x.vmId)) n += 1;
+    for (const x of d.shared) n += forgetShared(x.creds, x.vcId, x.source, x.keep);
+  } catch { /* 장부 정리 실패는 저장 결과에 영향 없음 */ }
+  return n;
+}
+
 /** Persist a partial update. vcenters는 병합하며, 빈 password는 기존 값을 유지한다. */
 export function saveGpuGuestSettings(partial, dropped = []) {
   const cur = readFile();
@@ -229,6 +270,8 @@ export function saveGpuGuestSettings(partial, dropped = []) {
   // 원자적 쓰기(v2.322): writeFileSync 는 'w'(선-truncate)라 쓰기 도중 종료 시 0바이트/부분 파일이
   // 남아 자격증명이 유실된다 — atomicWriteFileSync(임시파일+fsync+rename)로 교체.
   atomicWriteFileSync(FILE, sealedText(next), { mode: 0o600 });
+  // 19회차(반증 R18-M2 ②): 저장 계정이 바뀐 VM · vCenter 는 옛 키의 확인 후보에서 뺀다 — 화면 저장 · 키볼트 · pwrotate 저장 계정 갱신 어느 길이든(도구가 credsOf 를 넘기지 않아도)
+  forgetChanged(cur, next);
   return loadGpuGuestSettings();
 }
 
@@ -264,6 +307,7 @@ export function applyPulledGpuGuestSettings(pulled) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   atomicWriteFileSync(FILE, sealedText(next), { mode: 0o600 });
   _loadErr.ok();
+  forgetChanged(cur, next);   // 19회차(R18-M2 ②): 엣지 — 중앙 배포로 바뀐 저장 계정도 이 프로세스 장부의 옛 키 후보에서 뺀다
   // 38회차 R7(반증): 로컬 파일이 손상된 상태에서 적용하면 중앙 배포분만으로 다시 쓴다 — 엣지 로컬 전용 vCenter 계정은 보존본에만 남는다(중앙은 전부의 원본이 아니다).
   //   조용히 지나가지 않게 결과와 콘솔에 밝힌다.
   if (corruptBefore) console.warn('[gpu-guest] 로컬 gpu-guest.json 이 손상된 상태에서 중앙 배포분만으로 다시 썼습니다 — 이 엣지에만 있던 vCenter 계정은 손상 보존본(gpu-guest.json.corrupt.*)에서 다시 입력하세요.');

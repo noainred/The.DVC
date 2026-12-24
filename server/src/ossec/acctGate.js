@@ -81,6 +81,11 @@
  *     (도구가 넘기는 credsOf — 저장 계정 출처 'vm' · 'vc' · 'vc-win' 의 후보만 본다 · 손으로 넣은 계정 · 작업 계정의 후보는 그대로).
  *   · 읽기 전용 acctBlockOf — 장부 밖 도구(pwrotate)가 로그인 전에 그 계정 키의 끊김 · 식힘을 본다(장부에 넘기지는 않는다).
  *   · 기록 자리: 같은 자리(같은 이름 · 같은 출처)를 서로 다른 키가 쓰면 갈래 자리(|#2 …)를 키마다 가른다 — 번호는 쓴 차례(메모리) · id 에 비밀번호 파생 값 없음 · 읽기는 갈래 모두(같은 지문만 보인다).
+ * ── 19회차(반증 R18-M1 · R18-M2 — 메인 판단 '사람이 시작하는 실행은 장부의 수동 실행 규칙' · 시험 ossecDbg19M1 · ossecDbg19M2) ──
+ *   · 장부 밖 도구(pwrotate)의 로그인: acctOutsideTry → (보냈으면) acctOutsideTold. 굳은 끊김이라도 식힘이 지났으면 **실행(pass) 하나에 그 키로 한 번**(한 번에 하나만 날아감 —
+ *     다른 대상은 그 결과를 기다림) · 거부면 장부가 세고 다시 끊김(식힘 다시) · 그 실행의 나머지는 막음 · 통하면 끊김을 푼다(근거 없음 D · 계정 셈은 VM 의 일이라 잇는다 —
+ *     다음 도구 거부에서 바로 다시 끊긴다) · 변경을 보낸 뒤 그 새 값의 확인(afterSend)은 막지 않고 결과만 알린다. 그 밖의 로그인은 예전처럼 읽기만(acctBlockOf).
+ *   · 저장 계정이 바뀐 VM · vCenter(GPU 게스트 설정 저장)는 옛 키의 확인 후보에서 뺀다 — VM 은 forgetVm · 공용 계정은 forgetShared(그 vCenter · 그 출처의 후보).
  */
 import crypto from 'node:crypto';
 
@@ -107,6 +112,21 @@ export const VC_MAX = 1_024;
 export const DISTINCT_MAX = 16;
 /** 13회차 R13-L2: vCenter 마다 기억하는 기록 쓰기(가드 · 기록 이름공간) 상한 — 멈춤 · 판정 못 함 기록을 붙은 도구의 이름공간 모두에 쓴다. */
 export const WR_MAX = 16;
+/**
+ * 19회차(R18-M1): 장부 밖 시도 하나가 결과를 알리지 않은 채 이만큼 지나면 '보냈는데 결과 모름' 으로 본다(그 실행은 한 번을 쓴 것 · 다른 실행은 그 시각부터 식힘) —
+ * 기다리던 대상이 영영 묶이지 않게. 통로의 로그인 시한(SSH 접속 15초 · 게스트 확인 수십 초)보다 넉넉히.
+ */
+export const OUT_FLY_MS = 5 * 60_000;
+/** 19회차: 그 키의 한 번을 쓴 장부 밖 실행(pass)을 기억하는 수 — 넘으면 가장 오래된 것부터(끝난 실행). */
+export const OUT_PASSES_MAX = 64;
+/** 장부 밖 실행 표지(회차 id 꼴 — 비밀번호 파생 값을 담지 않는다 · 다른 꼴은 표지 없음으로 본다). */
+const OUT_PASS_RE = /^[\w.:|-]{1,160}$/;
+/** 그 실행이 그 키의 한 번을 썼다(상한 — 오래된 것부터 덜어냄). */
+function spendPass(o, pass, t) {
+  if (pass == null) return;
+  o.spent.delete(pass); o.spent.set(pass, t);
+  while (o.spent.size > OUT_PASSES_MAX) o.spent.delete(o.spent.keys().next().value);
+}
 /** 기록 쓰기 기억에 하나 더한다(가드 번호마다 하나 · 상한을 넘으면 가장 오래된 것부터). */
 function addWr(map, wr, creds) {
   if (!wr) return;
@@ -173,7 +193,8 @@ export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnRe
   const dVcs = (g) => { let n = 0; for (const b of g.D.values()) if (b.n > 0) n += 1; return n; };
   /** 근거 없음의 서로 다른 VM 수(vCenter 를 통틀어). */
   const dDistinct = (g) => { let n = 0; for (const b of g.D.values()) n += b.n; return n; };
-  const clearNegative = (g) => { g.D.clear(); g.consec = 0; g.cut = null; g.cap = null; };
+  // 19회차: 끊김이 지워지면 장부 밖 시도의 기억(한 번을 쓴 실행 · 날아가는 시도)도 지운다 — 기다리던 대상은 깨어 다시 본다(끊김 없음 → 예전 규칙)
+  const clearNegative = (g) => { g.D.clear(); g.consec = 0; g.cut = null; g.cap = null; if (g.out) { g.out.fly?.resolve(); g.out = null; } };
   /* 줄(vCenter 마다) — 닫히면 한 번에 하나. 세대(gen)로 늦은 놓기를 가른다. */
   const laneOf = (g, vcId) => { let l = g.lanes.get(vcId); if (!l) { l = { closed: false, gen: 0, busy: false, waiters: [], g, vcId }; g.lanes.set(vcId, l); } return l; };
   /**
@@ -432,6 +453,66 @@ export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnRe
         if ((g.good.get(k2) || []).some((y) => y.vmId === id)) { hit = true; dropGood(g, k2, (y) => y.vmId === id); }
       }
       return hit;
+    },
+    /**
+     * 19회차(R18-M2 ②): 그 vCenter 에서 그 출처(공용 'vc' · 'vc-win')로 통했던 후보를 뺀다 — 공용 저장 계정이 바뀌었다(그 VM 들은 이 키로 더는 로그온하지 않는다).
+     * keep — 그 vCenter 에서 VM 전용 칸이 이 키와 같은 VM(출처가 바뀌었을 뿐 값은 그대로)은 남긴다. @returns {number} 뺀 후보 수
+     */
+    forgetSource(g, vcId, source, keep = null) {
+      const list = g.good.get(vcId);
+      if (!list) return 0;
+      const gone = list.filter((y) => y.creds?.source === source && !(y.vmId != null && keep?.has(String(y.vmId))));
+      if (gone.length) dropGood(g, vcId, (y) => gone.includes(y));
+      return gone.length;
+    },
+    /**
+     * 19회차(R18-M1): 장부 밖 시도의 상태(없으면 만든다) — 시한이 지난 날아가는 시도는 '보냈는데 결과 모름' 으로 접는다(그 실행은 한 번을 씀 · 그 시각부터 식힘).
+     * @returns {{ at: number, spent: Map<string, number>, fly: null|{ id: number, at: number, pass: string|null, done: Promise<void>, resolve: () => void } }}
+     */
+    outOf(g, t = now()) {
+      if (!g.out) g.out = { at: -Infinity, spent: new Map(), fly: null };
+      const f = g.out.fly;
+      if (f && !(t - f.at < OUT_FLY_MS)) { g.out.fly = null; spendPass(g.out, f.pass, f.at); g.out.at = Math.max(g.out.at, f.at); f.resolve(); }
+      return g.out;
+    },
+    /** 19회차: 장부 밖 시도 하나가 날아간다(한 번에 하나 — 다른 대상은 done 을 기다린다). */
+    outClaim(g, t, pass) {
+      const o = book.outOf(g, t);
+      let resolve = () => {};
+      const done = new Promise((r) => { resolve = r; });
+      o.fly = { id: nextId(), at: t, pass, done, resolve };
+      return o.fly;
+    },
+    /**
+     * 19회차: 장부 밖 시도의 결과 — x = { kind: 'try'|'after', id, pass }.
+     *   'reject' 실패 로그온 — 장부가 센다(거부 세대 · 계정 셈) · 굳은 끊김이면 바로 다시 끊는다(그 시각부터 식힘 — 수동 실행이 식힘 뒤 거부 1 에서 다시 끊기는 것과 같다) · 그 실행은 한 번을 씀.
+     *   'sent'   보냈는데 판정 못 함(시한 · 끊김) — 세지 않되 그 실행은 한 번을 쓰고 그 시각부터 식힘(잠금 쪽으로 보수적).
+     *   'ok' · 'none' 여기서는 날아가는 표지만 거둔다(통함은 outsidePass · 보내지 않음은 다음 대상이 다시 본다).
+     */
+    outTold(g, x, verdict, t = now()) {
+      const o = g.out;
+      const f = x.kind === 'try' && o?.fly?.id === x.id ? o.fly : null;
+      if (f) o.fly = null;
+      if (verdict === 'reject') {
+        if (x.kind === 'try' && o) spendPass(o, x.pass, t);
+        g.rejGen += 1; g.consec += 1;
+        if (g.cut?.hard) trip(g, g.cut.kind, t, { hard: true, spent: !!g.cut.spent });
+      } else if (verdict === 'sent' && x.kind === 'try' && o) { spendPass(o, x.pass, t); o.at = Math.max(o.at, t); }
+      f?.resolve();
+    },
+    /**
+     * 19회차(R18-M1 — 메인 판단 '통하면 장부의 통함이 끊김을 푼다'): 장부 밖 도구가 그 키로 로그온해 받아들여졌다 — 끊김을 푼다.
+     *   근거 없음 D · 계정 셈 · cap 은 잇는다: 그것은 VM 들의 거부이고(물리 서버의 통함은 VM 의 근거가 아니다) 확인 후보 · anyOk 도 만들지 않는다 — 다음 도구 거부는 예전 셈 그대로
+     *   판정한다(어디서도 통하지 않음이면 거부 1 에서 다시 끊김). 결정이 걸려 있으면(확인 중 · 미룬 결정) 그 결정에 맡긴다.
+     * @returns {boolean} 풀었나(끊김이 없었으면 false)
+     */
+    outsidePass(g) {
+      if (!g.cut || g.state === 'confirming' || hasDue(g)) return false;
+      g.cut = null;
+      if (g.out) { g.out.fly?.resolve(); g.out = null; }
+      if (g.state === 'tripped') { g.state = 'open'; g.trip = null; }
+      pump(g);
+      return true;
     },
     /**
      * 확인 호출 하나의 결과를 장부에 — 'ok': 그 VM 의 vCenter 가 계정을 받아들였다(그 vCenter 의 셈을 지우고 줄을 엶 — 근거 시각(6시간)은 실제 통함만 잇는다 · 12회차 규칙) ·
@@ -1297,6 +1378,7 @@ export function forgetVm(creds, vcId, vmId) {
  *   'acct-cool' 계정 식힘 안(무른 끊김 · 메모리 식힘 — 끊긴 지 CRED_COOLDOWN_MS 안) · until 풀리는 시각
  *   'vc-stop'   vcId 를 줬고 그 vCenter 만 멈춘 지 식힘 안 · until 풀리는 시각
  * 관리자가 디스크 기록을 지운 뒤에도 메모리의 굳은 끊김은 장부에 붙는 도구가 그 vCenter 를 다시 볼 때(vanished)까지 남는다(잠금 쪽으로 보수적).
+ * 19회차: pwrotate 통로는 이것 대신 acctOutsideTry 를 쓴다(굳은 끊김에 실행마다 한 번 · 보낸 뒤 확인 — R18-M1). 이 함수는 '지금 굳은 끊김인가' 를 그대로 답한다(시험 · 진단).
  * @param {{username?: string, password?: string}} creds @param {{vcId?: string, now?: number}} [o] @returns {null|{why: 'acct-cut'|'acct-cool'|'vc-stop', until: number|null}}
  */
 export function acctBlockOf(creds, { vcId, now: t0 } = {}) {
@@ -1305,21 +1387,111 @@ export function acctBlockOf(creds, { vcId, now: t0 } = {}) {
     const k = acctKeyOf(creds);
     const t = Number.isFinite(t0) ? t0 : Date.now();
     const g = LEDGER.peek(k);
-    const cut = g?.cut || null;
-    if (cut?.hard) return { why: 'acct-cut', until: null };
-    let until = 0;
-    if (cut && t - cut.at < CRED_COOLDOWN_MS) until = cut.at + CRED_COOLDOWN_MS;
-    const ct = credTrips.get(k);
-    if (ct != null && t - ct < CRED_COOLDOWN_MS) until = Math.max(until, ct + CRED_COOLDOWN_MS);
-    if (until) return { why: 'acct-cool', until };
-    if (vcId == null || vcId === '') return null;
-    const v = g?.vcs.get(String(vcId));
-    let vu = 0;
-    if (v?.stopped && t - v.stopAt < CRED_COOLDOWN_MS) vu = v.stopAt + CRED_COOLDOWN_MS;
-    const vt = vcTrips.get(`${k}|${vcId}`);
-    if (vt != null && t - vt < CRED_COOLDOWN_MS) vu = Math.max(vu, vt + CRED_COOLDOWN_MS);
-    return vu ? { why: 'vc-stop', until: vu } : null;
+    if (g?.cut?.hard) return { why: 'acct-cut', until: null };
+    return coolOf(k, g, t, vcId);
   } catch { return null; }
+}
+/** acctBlockOf 의 식힘 갈래(굳은 끊김 밖 — 무른 끊김 · 메모리 식힘 · 그 vCenter 멈춤) — 장부 밖 시도(acctOutsideTry)도 같은 판정을 쓴다. */
+function coolOf(k, g, t, vcId) {
+  const cut = g?.cut || null;
+  let until = 0;
+  if (cut && t - cut.at < CRED_COOLDOWN_MS) until = cut.at + CRED_COOLDOWN_MS;
+  const ct = credTrips.get(k);
+  if (ct != null && t - ct < CRED_COOLDOWN_MS) until = Math.max(until, ct + CRED_COOLDOWN_MS);
+  if (until) return { why: 'acct-cool', until };
+  if (vcId == null || vcId === '') return null;
+  const v = g?.vcs.get(String(vcId));
+  let vu = 0;
+  if (v?.stopped && t - v.stopAt < CRED_COOLDOWN_MS) vu = v.stopAt + CRED_COOLDOWN_MS;
+  const vt = vcTrips.get(`${k}|${vcId}`);
+  if (vt != null && t - vt < CRED_COOLDOWN_MS) vu = Math.max(vu, vt + CRED_COOLDOWN_MS);
+  return vu ? { why: 'vc-stop', until: vu } : null;
+}
+
+/** 날아가는 장부 밖 시도의 결과를 기다린다 — 결과 · 신호(대상 시한) · 남은 시한 가운데 먼저 오는 것까지(던지지 않는다). */
+function waitFly(fly, signal, t) {
+  return new Promise((resolve) => {
+    let timer = null;
+    const done = () => { if (timer) clearTimeout(timer); signal?.removeEventListener?.('abort', done); resolve(); };
+    timer = setTimeout(done, Math.max(1, OUT_FLY_MS - Math.max(0, t - fly.at)));
+    timer.unref?.();
+    signal?.addEventListener?.('abort', done, { once: true });
+    fly.done.then(done, done);
+  });
+}
+
+/**
+ * 19회차(반증 R18-M1 — 메인 판단 '사람이 시작하는 실행은 장부의 수동 실행 규칙을 따른다' · acctGate 의 수동 실행 '식힘 뒤 누를 때마다 한 번'): 장부 밖 도구(pwrotate —
+ * 게스트 작업 · SSH 로그온)가 로그인 **전에** 묻는다. 장부 메모리만 · I/O 없음 · 장부를 만들지 않는다 · 던지지 않는다(오류면 막지 않음 — 17회차 heldOf 와 같다).
+ *   afterSend 참 — 그 값은 pwrotate 가 바로 그 대상 · 그 계정에 변경으로 보낸 새 값이다(원장 선기록 sent): 막지 않는다 · 결과는 알린다(ticket kind 'after').
+ *   굳은 끊김(acct-cut)이 아니면 예전 그대로(acctBlockOf — 막히면 { go:false, why, until } · 아니면 { go:true, ticket:null } — 결과를 알리지 않는다).
+ *   굳은 끊김이면:
+ *     · 끊긴 뒤(또는 그 키의 마지막 '보냈는데 결과 모름' 뒤) CRED_COOLDOWN_MS 안 → 막음 { why:'acct-cut', until: 한 번을 넣을 수 있는 시각 }
+ *     · 이 실행(pass)이 그 키의 한 번을 이미 썼다(거부 · 결과 모름) → 막음 { why:'acct-cut', until:null } — 그 실행의 나머지 대상은 보내지 않는다
+ *     · 다른 대상이 그 키로 시도 중 → 그 결과를 기다린 뒤 다시 본다(통하면 끊김이 풀려 예전 규칙 · 거부면 위 둘 · 신호가 오면 막음)
+ *     · 그 밖(식힘 · 그 vCenter 멈춤이 아니면) → 이 대상이 그 한 번 { go:true, ticket:{ kind:'try' } } — 결과를 반드시 acctOutsideTold 로 알린다.
+ *   pass 가 없으면(옛 엔진 · 표지 없음) 실행 경계를 모른다 — 한 번에 하나 · 거부(결과 모름)마다 그 시각부터 식힘만 남는다(실행 경계 대신 시간 경계 — 그 키 하나에 식힘마다 한 번).
+ * @param {{username?: string, password?: string}} creds
+ * @param {{ vcId?: string|null, pass?: string|null, afterSend?: boolean, signal?: AbortSignal|null, now?: () => number }} [o]
+ * @returns {Promise<{ go: true, ticket: null|{k: string, kind: 'try'|'after', id: number, pass: string|null} } | { go: false, why: 'acct-cut'|'acct-cool'|'vc-stop', until: number|null }>}
+ */
+export async function acctOutsideTry(creds, { vcId = null, pass = null, afterSend = false, signal = null, now: clock = null } = {}) {
+  const at = typeof clock === 'function' ? clock : () => Date.now();
+  try {
+    if (!creds?.username) return { go: true, ticket: null };
+    const k = acctKeyOf(creds);
+    if (afterSend === true) return { go: true, ticket: { k, kind: 'after', id: nextId(), pass: null } };
+    const p = typeof pass === 'string' && OUT_PASS_RE.test(pass) ? pass : null;
+    for (let i = 0; i < 4; i += 1) {
+      const t = at();
+      const g = LEDGER.peek(k);
+      if (!g?.cut?.hard) { const b = coolOf(k, g, t, vcId); return b ? { go: false, ...b } : { go: true, ticket: null }; }
+      const o = LEDGER.outOf(g, t);
+      if (p != null && o.spent.has(p)) return { go: false, why: 'acct-cut', until: null };   // 이 실행은 한 번을 썼다 — 식힘이 지나도 이 실행에는 없다
+      const from = Math.max(g.cut.at, o.at);
+      if (t - from < CRED_COOLDOWN_MS) return { go: false, why: 'acct-cut', until: from + CRED_COOLDOWN_MS };
+      if (o.fly) {
+        if (signal?.aborted || i === 3) return { go: false, why: 'acct-cut', until: null };
+        await waitFly(o.fly, signal, t);
+        continue;
+      }
+      const rest = coolOf(k, g, t, vcId);
+      if (rest) return { go: false, ...rest };
+      const fly = LEDGER.outClaim(g, t, p);
+      return { go: true, ticket: { k, kind: 'try', id: fly.id, pass: p } };
+    }
+    return { go: false, why: 'acct-cut', until: null };
+  } catch { return { go: true, ticket: null }; }
+}
+
+/**
+ * 19회차: 장부 밖 시도의 결과를 장부에 — verdict 'ok'(그 키로 로그온이 받아들여짐 — 끊김을 푼다 · 메모리 식힘도) · 'reject'(실패 로그온 — 장부가 센다 · 굳은 끊김이면 다시 끊김) ·
+ * 'sent'(보냈는데 판정 못 함) · 'none'(보내지 않음). 장부가 없으면 아무것도(만들지 않는다). 던지지 않는다. 디스크 정지 기록은 건드리지 않는다(그 도구의 기록 — 도구가 판단한다).
+ * @param {null|{k: string, kind: 'try'|'after', id: number, pass: string|null}} ticket @param {'ok'|'reject'|'sent'|'none'} verdict @param {{now?: number}} [o]
+ */
+export function acctOutsideTold(ticket, verdict, { now: t0 } = {}) {
+  try {
+    if (!ticket || typeof ticket.k !== 'string') return;
+    const t = Number.isFinite(t0) ? t0 : Date.now();
+    const g = LEDGER.peek(ticket.k);
+    if (!g) return;
+    LEDGER.outTold(g, ticket, verdict, t);
+    if (verdict === 'ok' && LEDGER.outsidePass(g)) credTrips.delete(ticket.k);
+  } catch { /* 장부 오류는 그 도구를 멈추지 않는다 */ }
+}
+
+/**
+ * 19회차(반증 R18-M2 ② — 저장 계정이 장부 밖에서 바뀜): 그 vCenter 에서 공용 저장 계정(출처 'vc' · 'vc-win')으로 통했던 확인 후보를 옛 키에서 뺀다 — 공용 계정 값이 바뀌면
+ * 그 vCenter 의 VM 들은 옛 키로 더는 로그온하지 않는다(낡은 후보로 확인하면 맞는 계정이 굳게 끊긴다). VM 전용 칸은 forgetVm. 장부 메모리만 · 던지지 않는다.
+ * @param {{username?: string, password?: string}} creds 바꾸기 **전** 공용 계정 @param {string} vcId @param {'vc'|'vc-win'} source @param {Iterable<string>} [keep] 그 키 그대로인 VM id(전용 칸)
+ * @returns {number} 뺀 후보 수
+ */
+export function forgetShared(creds, vcId, source, keep = []) {
+  try {
+    if (!creds?.username || vcId == null || vcId === '' || (source !== 'vc' && source !== 'vc-win')) return 0;
+    const g = LEDGER.peek(acctKeyOf(creds));
+    return g ? LEDGER.forgetSource(g, String(vcId), source, new Set([...keep].map(String))) : 0;
+  } catch { return 0; }
 }
 
 /**

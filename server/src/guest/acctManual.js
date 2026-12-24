@@ -15,6 +15,7 @@
 import { loadVcenterConfig } from '../config.js';
 import { VimSoapClient, validateGuestCreds } from '../gpu/guestops.js';
 import { gpuAuthGuard, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(두 수동 길의 설정 계정은 GPU 게스트 설정 — 같은 함수)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { createAcctRun, planAccounts, makeVcRelogin, guestCredsOf, shuffleTargets, acctKeyOf, ACCT_THRESHOLD, COOL_MIN, VC_REPEAT_MAX } from '../ossec/acctGate.js';
@@ -46,6 +47,7 @@ export function createManualAcctRun({ vcId, session, managers = null, concurrenc
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (vc) => new VimSoapClient(vc), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => (id === vcId ? managers : null) }),
     planned: planAccounts(targets.filter((t) => t?.creds).map((t) => ({ vcenterId: vcId, creds: t.creds })), (t) => t.creds),
     regIds,
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다(게스트 테스트 · 계정 추가)
     hooks: {
       onCut: (kind, id, k, o = {}) => { if (o.own !== false && id === vcId) out.cut.push({ vcenterId: id, kind }); },
       onVcStop: (id, k, o = {}) => { if (o.own !== false && id === vcId) out.vcStopped.push(id); },

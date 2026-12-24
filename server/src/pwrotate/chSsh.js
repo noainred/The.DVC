@@ -5,7 +5,7 @@
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
 import { classifyLoginError } from './classify.js';
 import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
-import { heldOf } from './acctHold.js';
+import { holdGate } from './acctHold.js';
 
 const READY_MS = 15_000;
 export const sshErrorKinds = Object.freeze({ isAuth: isSshAuthError, isHostKey: isSshHostKeyError });
@@ -21,37 +21,46 @@ function holdSsh(creds, _withSsh = withSsh) {
 }
 
 export function createSshChannel({ _withSsh = withSsh } = {}) {
-  const open = async (t, account, password, { signal, onSecret } = {}) => {
+  const open = async (t, account, password, { signal, onSecret, pass = null, afterSend = false } = {}) => {
     if (!ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
     // 17회차(사용자 결정 P-1 — acctHold.js): 접속 전에 OS 보안 게스트 계정 장부가 이 계정 키를 막았는지 본다(계정 단위만 — 물리 서버의 vcenterId 는 법인 표시라
     //   장부의 vCenter 멈춤(그 vCenter 의 VM 들이 거부)을 대지 않는다). 막혔으면 접속하지 않는다. 검증(validate)도 이 열기를 지난다.
-    const hold = heldOf(account, password);
-    if (hold) return { login: 'held', held: hold };
-    let held; let told = false;
-    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true, onPasswordSent: () => { told = true; onSecret?.(); } }, _withSsh); }
-    // 비밀번호를 한 번도 보내지 않았는데 인증이 실패했다 = 서버가 비밀번호 방식을 받지 않는다. 거부로 적으면 맞는 값이 ‘거부된 값’ 이 되어 설정을 되돌린 뒤에도 쓰지 않는다(재현)
-    // 비밀번호가 맞아도 다른 인증을 더 요구하면 접속 오류는 거부와 같은 글이다 — 거부로 적으면 맞는 값에 낡음 표지가 붙었다(재현)
-    catch (e) { const l = classifyLoginError(e, sshErrorKinds); return { login: l !== 'reject' ? l : e?.partialAuth === true ? 'more-auth' : told ? l : 'no-password' }; }
-    // 서버가 비밀번호를 받기 **전에** 로그인을 받아 줬다(none 수락 — 빈 비밀번호 계정 + PermitEmptyPasswords · 질문 없는 keyboard-interactive — PAM): 들어가기는 했지만
-    //   넣은 값이 맞다는 근거가 없다(sshExec 한 번만 모드 — onPasswordSent 가 울리지 않았다). 'ok' 로 돌려주던 판은 아무 후보나 '맞은 값' 이 되어 그 값으로 바꾸고
-    //   원장의 이전 값에 올렸고, 바꾼 뒤 확인 · 경유 열기 · validate 가 새 값을 보내지 않은 채 '검증됨' 이었다(재현 — pwrotateNoPw). 세션은 쓰지 않고 닫는다:
-    //   그런 PAM 은 su · sudo 도 묻지 않을 수 있어 세션 안의 판정도 근거가 못 되고, 값을 모르는 계정은 되돌릴 수도 없다(안전한 쪽 — 설계 README 'pwrotate SSH — 비밀번호 확인 없는 로그인').
-    if (!told) { await held.close().catch(() => {}); return { login: 'pw-unasked' }; }
-    const { sh } = held;
-    return {
-      login: 'ok',
-      session: {
-        persistent: true, family: 'linux',
-        probe: (accounts) => probeLinux(sh, accounts),
-        trySudo: (pw) => trySudo(sh, pw),
-        trySu: (a, pw) => trySu(sh, a, pw),
-        trySuDropped: (a, pw) => trySuDropped(sh, a, pw),
-        verifyHash: (p) => verifyHash(sh, p),   // 로그인할 수 없는 계정(nologin 셸)의 값 확인 — shadow 해시 대조(v3.94)
-        change: (p) => changeLinux(sh, p),
-        rekey() { /* 접속이 이미 열려 있다 */ },
-        close: () => held.close(),
-      },
-    };
+    // 19회차(반증 R18-M1 — holdGate): 굳은 끊김도 식힘 뒤 실행(pass)마다 한 번 · 변경을 보낸 뒤 그 새 값의 확인(afterSend)은 막지 않는다 — 결과는 장부에 알린다(gate.told).
+    const gate = await holdGate(account, password, { pass, afterSend, signal });
+    if (gate.held) return { login: 'held', held: gate.held };
+    try {
+      let held; let told = false;
+      try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true, onPasswordSent: () => { told = true; onSecret?.(); } }, _withSsh); }
+      // 비밀번호를 한 번도 보내지 않았는데 인증이 실패했다 = 서버가 비밀번호 방식을 받지 않는다. 거부로 적으면 맞는 값이 ‘거부된 값’ 이 되어 설정을 되돌린 뒤에도 쓰지 않는다(재현)
+      // 비밀번호가 맞아도 다른 인증을 더 요구하면 접속 오류는 거부와 같은 글이다 — 거부로 적으면 맞는 값에 낡음 표지가 붙었다(재현)
+      // 장부에 알리는 결과: 보낸 비밀번호의 거부(잠금 표지 포함)만 실패 로그온 · 보냈는데 다른 인증을 더 요구(more-auth — 값은 맞다)는 보내지 않음과 같이 · 그 밖에 보낸 뒤 끊김은 결과 모름
+      catch (e) {
+        const l = classifyLoginError(e, sshErrorKinds); const login = l !== 'reject' ? l : e?.partialAuth === true ? 'more-auth' : told ? l : 'no-password';
+        gate.told(!told || login === 'more-auth' ? 'none' : login === 'reject' || login === 'lockout' ? 'reject' : 'sent');
+        return { login };
+      }
+      // 서버가 비밀번호를 받기 **전에** 로그인을 받아 줬다(none 수락 — 빈 비밀번호 계정 + PermitEmptyPasswords · 질문 없는 keyboard-interactive — PAM): 들어가기는 했지만
+      //   넣은 값이 맞다는 근거가 없다(sshExec 한 번만 모드 — onPasswordSent 가 울리지 않았다). 'ok' 로 돌려주던 판은 아무 후보나 '맞은 값' 이 되어 그 값으로 바꾸고
+      //   원장의 이전 값에 올렸고, 바꾼 뒤 확인 · 경유 열기 · validate 가 새 값을 보내지 않은 채 '검증됨' 이었다(재현 — pwrotateNoPw). 세션은 쓰지 않고 닫는다:
+      //   그런 PAM 은 su · sudo 도 묻지 않을 수 있어 세션 안의 판정도 근거가 못 되고, 값을 모르는 계정은 되돌릴 수도 없다(안전한 쪽 — 설계 README 'pwrotate SSH — 비밀번호 확인 없는 로그인').
+      if (!told) { gate.told('none'); await held.close().catch(() => {}); return { login: 'pw-unasked' }; }
+      gate.told('ok');   // 보낸 비밀번호를 서버가 받아들였다
+      const { sh } = held;
+      return {
+        login: 'ok',
+        session: {
+          persistent: true, family: 'linux',
+          probe: (accounts) => probeLinux(sh, accounts),
+          trySudo: (pw) => trySudo(sh, pw),
+          trySu: (a, pw) => trySu(sh, a, pw),
+          trySuDropped: (a, pw) => trySuDropped(sh, a, pw),
+          verifyHash: (p) => verifyHash(sh, p),   // 로그인할 수 없는 계정(nologin 셸)의 값 확인 — shadow 해시 대조(v3.94)
+          change: (p) => changeLinux(sh, p),
+          rekey() { /* 접속이 이미 열려 있다 */ },
+          close: () => held.close(),
+        },
+      };
+    } finally { gate.told('none'); }   // 위에서 알리지 못한 길(뜻밖의 오류)은 보내지 않음으로 — 날아가는 표지를 남기지 않는다(한 번만 듣는다)
   };
   return {
     kind: 'ssh', errorKinds: sshErrorKinds, tellsSecret: true, open,

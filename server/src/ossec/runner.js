@@ -21,6 +21,7 @@ import { loadGpuGuestSettings, resolveVmCreds, gpuGuestSettingsLoadError } from 
 import { createAuthBreaker, runWithBreakerWarmup, isUnreadStop } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(GPU 게스트 수집 · 게스트 조사와 같은 함수 — 이 실행기도 같은 설정으로 계정을 푼다)
 import { isMockMode } from '../mock/demo/flags.js';
 import { normalizeConfig, selectTargets, scheduleDue, nextScheduledAt, RUN_VC_PARALLEL } from './config.js';
 import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
@@ -418,6 +419,7 @@ async function executeRun(run, targets, cfg, { now }) {
     reloginMax: CONFIRM_RELOGIN_MAX,
     canCall: () => !run.halt && stillBound(run),   // 5회차 R4-L3: 멈춘 회차 · 길이 바뀐 회차는 확인 호출을 보내지 않는다
     planned: planAccounts(targets, (t) => credsFor(cred, t)),
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다(낡은 후보로 맞는 계정을 굳게 끊지 않게)
     regIds,
     now,
     manual,   // 12회차: 식힘이 지난 굳은 끊김 — 주기는 건너뛰고(account) 수동은 한 번 시도(authGuard 규칙 3)
