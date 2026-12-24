@@ -464,6 +464,10 @@ test('계정이 끊겨 함께 식힌 표기는 계정이 다시 통하면 한 �
     clock.now += 40 * T; const y = coreRun(book, clock, opts({ manual: true })); await y.no(B, 'm4'); y.run.close(); const held = () => ACCT.spellingHeld(x.cr(B), clock.now); clock.now += 40 * T; assert.equal(held(), true, '전제 — 다시 시도까지 거부됐다');
     dead = false; const z = coreRun(book, clock, opts({ manual: true })); await z.ok(A, 'm5'); assert.equal(held(), own); z.run.close();
   }
+  // 제 판정이지만 확인이 답을 못 들은 무른 끊김(안에 있던 대상이 많아 거부 다섯) — 이것도 다른 표기가 통한다고 돌려받지 않는다
+  ACCT._resetAcctMemoryForTest(); const clock = { now: 100 * T }; let dead = false; const w = coreRun(new Map(), clock, { conc: 8, extra: { validate: async (sc, vm, c) => { if (dead && c.username === B) throw new Error('시간 초과'); return true; } } });
+  for (const u of [A, B]) for (const vc of ['X', 'Y']) await w.ok(u, `${vc}${u.length}`, vc); const bs = []; for (let i = 0; i < 5; i++) bs.push(await w.enter(B, `b${i}`)); const a = await w.enter(A, 'm1'); dead = true; for (const b of bs) await b.no(); await a.ok();
+  const cut = ACCT._ownLedgerForTest(w.cr(B)).cut; assert.deepEqual([cut?.hard, !!cut?.quiet], [false, false], '전제 — 제 판정의 무른 끊김'); dead = false; await w.ok(A, 'm2'); clock.now += 40 * T; assert.equal(ACCT.spellingHeld(w.cr(B), clock.now), true); w.run.close();
 });
 test('계정 확인에서 후보가 거부한 vCenter 는 다른 vCenter 의 후보가 통해도 그 vCenter 만 멈춘다(표기 하나)', { timeout: 30_000 }, async () => {
   ACCT._resetAcctMemoryForTest(); let flip = false; const checks = []; const x = coreRun(new Map(), { now: 100 * T }, { conc: 1, checks, bad: (u, vm) => flip && vm === 'y0' });
