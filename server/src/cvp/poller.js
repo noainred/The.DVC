@@ -19,7 +19,7 @@ import { authStopLogText, authStopView, isMovedStop } from '../util/authGuard.js
 import { cvpAuthGuard } from './authGuard.js';
 import { poolSettled } from '../util/pool.js';
 import { createChangeLogger } from '../util/logThrottle.js';
-import { serversForThisNode, getServerWithSecret } from './registry.js';
+import { serversForThisNode, getServerWithSecret, registryLoadError } from './registry.js';
 import { loadSettings, onSettingsChange, cvpSettingsLoadError, LIMITS as CVP_LIMITS } from './settings.js';
 import { collectCvp, testCvp } from './client.js';
 import { portDelta, cpuPctFromCounters } from './parse.js';
@@ -62,6 +62,11 @@ export const credOf = (s) => ({
   username: s?.authMode === 'password' ? String(s?.username || '') : '(token)',
   password: s?.authMode === 'password' ? String(s?.password || '') : String(s?.token || ''),
 });
+
+/** 이 결과를 낸 접속처 · 방식 · 계정 · 비밀이 지금 등록부의 것인가 — 못 읽으면 모르므로 아니다. */
+function isCurrentServer(s) { if (registryLoadError()) return false; const r = getServerWithSecret(s?.id); if (!r || String(r.host ?? '') !== String(s.host ?? '')) return false; const a = credOf(r); const b = credOf(s); return a.username === b.username && a.password === b.password; }
+/** 로그인 **결과**를 정지 기록에 적을 때 넘기는 대상 — 옛 값으로 시작한 주기가 늦게 끝나 새 값의 정지를 풀거나 덮지 않게(util/authGuard.js notMine · 재현). 읽기에는 credOf 만 있으면 된다. */
+export const cvpResultDev = (s) => ({ ...credOf(s), isCurrent: () => isCurrentServer(s) });
 
 let _timer = null;
 let _busy = false;
@@ -193,7 +198,7 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       const msg = e?.message || String(e);
       let authStopped = null;
       if (auth) {
-        const rec = cvpAuthGuard.markAuthStopped(full.id, credOf(full), msg);
+        const rec = cvpAuthGuard.markAuthStopped(full.id, cvpResultDev(full), msg);
         authStopped = authStopView(rec);
         console.warn(`[cvp] ${full.name || full.id}: ${authStopLogText(rec, '토큰·비밀번호를')}`);
       } else if (warnLog(full.id, msg)) console.warn(`[cvp] ${full.name || full.id}: 수집 실패 — ${msg}`);
@@ -209,10 +214,10 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       putStatus(full.id, { name: full.name, ok: false, collectedAt: prev?.collectedAt ?? null, lastAttemptAt: Date.now(), durationMs: Date.now() - t0,
         deviceCount: prev?.deviceCount ?? null, error: r.error, authStopped: null, usedPaths: r.usedPaths, missing: r.missing, seenFields: r.seenFields, truncated: r.truncated,
         ...(r.samples ? { samples: r.samples } : {}) }); // v2.640: 실패해도 원문 표본(오류 본문)은 진단 근거다
-      cvpAuthGuard.clearAuthStop(full.id, { dev: credOf(full) }); // 로그인은 됐다 — 자격증명 문제가 아니다
+      cvpAuthGuard.clearAuthStop(full.id, { dev: cvpResultDev(full) }); // 로그인은 됐다 — 자격증명 문제가 아니다
       return 'failed';
     }
-    cvpAuthGuard.clearAuthStop(full.id, { dev: credOf(full) });
+    cvpAuthGuard.clearAuthStop(full.id, { dev: cvpResultDev(full) });
     // v2.611(TIM2611-01): 부품을 **실제로 읽은 장비가 있을 때만** '부품 조회 시각' 을 올린다 — 예산·시한에 걸려 아무 장비도 못 읽은
     //   주기를 '읽었다' 로 적으면 다음 30분 동안 부품을 다시 보지 않고 화면은 partsRead 를 참으로 말한다.
     // v2.935 반증 L-8: 위치 조회를 멈춘 · 건너뛴 사유를 콘솔에도 남긴다(무음 금지 — 같은 사유는 warnLog 가 묶는다).
@@ -376,7 +381,7 @@ export async function pollCvpOnce({ manual = false, only = null, demoOnly = fals
 /** 연결 테스트(저장하지 않는다). */
 export async function testServerConnection(server, { timeoutMs = 60_000 } = {}) {
   const r = await withDeadline(timeoutMs, (signal) => testCvp(server, { signal }), '테스트 시한 초과').catch((e) => ({ ok: false, reason: e.message }));
-  // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590).
+  // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590). 저장하지 않은 후보 값의 성공은 저장된 값의 정지를 풀지 않는다(clearByTest 가 둘을 견준다).
   if (r.ok && server?.id) cvpAuthGuard.clearByTest(credOf(server), credOf(getServerWithSecret(server.id)));
   return r;
 }

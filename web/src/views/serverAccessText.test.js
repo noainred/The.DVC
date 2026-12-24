@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, accountRefusedText, serverRefused, verifiedText, passwordAgeText, assignableAccounts, serversOfNode, loginNamePreview, assignOf, rotateByInput } from './serverAccessText.js';
+import { accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, accountRefusedText, serverRefused, verifiedText, passwordAgeText, assignableAccounts, serversOfNode, loginNamePreview, assignOf, rotateByInput, sourceCounts, waitsHere, inheritsAccount, vaultLinkText, leafText } from './serverAccessText.js';
 
 const accounts = [
   { id: 'a_000000000001', name: 'kr-linux', corp: 'vcA', os: 'linux', family: 'linux' },
@@ -51,6 +51,36 @@ describe('서버 접속 — 계층 지정 화면 도우미(v3.24)', () => {
     expect(serverSourceText({ source: 'none', mismatch: true }).label).toBe('법인 계정 OS 다름');
     expect(serverSourceText({ source: 'none' })).toMatchObject({ label: '미설정', tone: 'bad' });
     expect(serverSourceText({ source: 'own', agent: 'edge-kr' }).label).toBe('엣지에서 정함');
+  });
+  // 키볼트 단계 2 점검(재현): 구분 전체 계정(mon)으로 실제 로그인하는 서버를 ‘미설정 — 접속하지 않습니다’ 라고 했고, 머리 숫자에서 그 서버들이 어느 칸에도 없었다
+  const srv = (source, code = '', x = {}) => ({ id: `${source}${code}`, source, access: { code, source, who: 'mon', name: '' }, ...x });
+  it('구분 전체 · 사용자 구분 계정으로 붙는 서버는 물려받음이다 · 모르는 출처는 ‘미설정’ 이 아니라 ‘모름’', () => {
+    expect(serverSourceText(srv('base'))).toMatchObject({ label: '구분 전체에서 물려받음', tone: 'ok' }); expect(serverSourceText(srv('kind'))).toMatchObject({ label: '사용자 구분에서 물려받음', tone: 'ok' });
+    expect(serverSourceText({ source: 'base' }).label).toBe('구분 전체에서 물려받음'); expect(serverSourceText({ source: 'someday' }).label).toBe('모름');
+    for (const s of ['own', 'os', 'corp', 'kind', 'base']) expect(serverSourceText(srv(s)).block).toBe(undefined);
+  });
+  it('계정은 정해져 있는데 지금 붙을 수 없으면 까닭을 함께 말한다 · 정하지 못한 까닭은 ‘미설정’ 이 아니다', () => {
+    expect(serverSourceText(srv('base', 'account-stopped'))).toMatchObject({ label: '구분 전체에서 물려받음', block: { chip: '정지', tone: 'bad' } });
+    expect(serverSourceText(srv('own', 'vault-value-lost')).block.chip).toBe('접속 안 함');
+    expect(serverSourceText(srv('none', 'kind-missing'))).toMatchObject({ label: '접속 안 함', tone: 'bad' }); expect(serverSourceText(srv('none', 'kind-missing')).title).toContain('구분이 키볼트에 없습니다');
+    expect(serverSourceText(srv('none', 'not-configured')).label).toBe('미설정'); expect(serverSourceText(srv('none', 'inherit-pending', { pending: true })).label).toBe('승인 대기'); expect(serverSourceText(srv('none', 'inherit-pending')).label).toBe('승인 대기');
+  });
+  it('이 화면은 기능을 정하지 않고 묻는다 — ‘쓸 수 있는 기능’ 의 코드로 막혔다고 하지 않는다 · 엣지 서버는 말하지 않는다', () => {
+    for (const code of ['account-feature', 'key-feature', 'kind-feature']) expect(serverSourceText(srv('base', code)).block).toBe(undefined);
+    expect(serverSourceText(srv('own', 'vault-value-lost', { agent: 'e1' }))).toMatchObject({ label: '엣지에서 정함' }); expect(serverSourceText(srv('own', 'vault-value-lost', { agent: 'e1' })).block).toBe(undefined);
+  });
+  it('머리 숫자 — 한 대는 한 칸 · 합이 전체 대수와 같다', () => {
+    const list = [srv('base'), srv('kind'), srv('os'), srv('corp', 'account-stopped'), srv('own'), srv('own', 'vault-value-lost'), srv('none', 'inherit-pending', { pending: true }), srv('none', 'not-configured'), srv('none', 'kind-missing'), srv('someday'), srv('own', '', { agent: 'e1' }), { source: 'none' }, { source: 'none', pending: true }];
+    const n = sourceCounts(list); expect(n).toEqual({ inherit: 4, own: 2, pending: 2, none: 2, other: 2, edge: 1, stuck: { inherit: 1, own: 1, part: 0 } });
+    expect(n.inherit + n.own + n.pending + n.none + n.other + n.edge).toBe(list.length); expect(sourceCounts(undefined).none).toBe(0);
+  });
+  it('트리 잎의 짧은 글 — 240px 에서 꺾이지 않게 · 예전 단계의 글은 그대로', () => {
+    expect([srv('base'), srv('kind', 'account-stopped'), srv('os'), srv('os', 'account-stopped'), srv('own', 'vault-value-lost'), srv('none', 'not-configured')].map(leafText)).toEqual(['구분 전체', '사용자 구분 · 정지', 'OS 종류에서 물려받음', 'OS 종류 · 정지', '따로 정함 · 접속 안 함', '미설정']);
+  });
+  it('이 단계의 승인 대기 · 이 계정을 물려받는 서버 · 키볼트 링크', () => {
+    expect([{ pending: true }, { pending: true, level: 'linux' }, { pending: true, level: 'all' }, { pending: true, level: 'base' }, { pending: true, level: 'kind' }, { level: 'linux' }, null].map(waitsHere)).toEqual([true, true, true, false, false, false, false]);
+    expect([srv('os', '', { accountId: 'a' }), srv('own', '', { accountId: 'a' }), srv('corp', '', { accountId: 'b' }), srv('os', '', { accountId: 'a', agent: 'e' })].map((s) => inheritsAccount(s, 'a'))).toEqual([true, false, false, false]);
+    expect([srv('base'), srv('kind', 'account-stopped'), srv('none', 'inherit-pending', { pending: true, level: 'base' }), srv('none', 'kind-missing'), srv('os'), srv('own'), srv('none', 'inherit-pending', { pending: true, level: 'linux' }), srv('base', '', { agent: 'e' })].map(vaultLinkText)).toEqual(['키볼트에서 보기', '키볼트에서 보기', '키볼트에서 승인', '키볼트에서 보기', '', '', '', '']);
   });
   it('정지 · 비밀번호 나이 — 모르는 값은 0 이 아니다', () => {
     expect(accountStopText(null)).toBeNull();

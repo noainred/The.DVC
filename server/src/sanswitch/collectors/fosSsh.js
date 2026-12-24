@@ -218,6 +218,7 @@ async function runSession(device, signal, { trace = null, verbose = false, budge
     host: device.host, port: Number(device.sshPort) || 22,
     username: device.username, password: device.password || '', signal,
     trace, verbose, // 연결 테스트 추적(v2.421) — 폴러는 넘기지 않는다(null)
+    singlePasswordAttempt: device.singlePasswordAttempt === true,   // 키볼트 ‘먼저 확인’ — 비밀번호를 한 번만(두 방식을 광고하는 스위치에 같은 값을 두 번 보내지 않게)
   };
   // v2.741(DEV-02): 예산 시계는 **접속 전**에 시작한다 — 장비 시한도 핸드셰이크를 포함해 세기 때문이다(cliSsh 와 같다).
   const budget = Number.isFinite(Number(budgetMs)) && Number(budgetMs) > 0 ? Number(budgetMs) : SESSION_BUDGET_MS;

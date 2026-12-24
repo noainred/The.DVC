@@ -17,10 +17,10 @@ import BoldText from '../components/boldText.jsx';
 import { toneVar } from './tools/toneVar.js';
 import { unitText } from './unitText.js';
 import {
-  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, INBOX_CODE_TEXT, EVENT_TEXT, USE_CODE_TEXT, UNUSUAL_TEXT,
+  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, INBOX_CODE_TEXT, EVENT_TEXT, USE_CODE_TEXT, UNUSUAL_TEXT, isNotSent,
   shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES, keyRestoredText, doneTone,
 } from './sshAccessText.js';
-import { refusalRisk } from './serverAccessText.js';
+import { SHARED_SIDE, accountUsers, keyUsers, sourceCounts, serverSides, sharedSideOf, refusalRisk, usersText } from './serverAccessText.js';
 import './sshAccess.css';
 import { errText, must, Chip, Otp, SayBar, FeaturePicker, featuresChosen } from './sshAccessParts.jsx';   // v3.24: 서버 접속 계층 화면과 함께 쓰는 조각
 import { HierTab, AccountsTab } from './ServerAccessHier.jsx';   // v3.24: 계정 계층(법인 › OS 종류 › 서버) · 공통 계정
@@ -56,19 +56,16 @@ export default function SshAccessSettings() {
   // v3.24: 서버 수 · 출처(물려받음 · 따로 정함 · 승인 대기 · 미설정) — 서버가 판정한 source 그대로 센다(엣지 위임 서버는 그 엣지가 정한다 — 따로 센다).
   const allSrv = v.servers || [];
   const central = allSrv.filter((s) => !s.agent);
-  const nInherit = central.filter((s) => s.source === 'os' || s.source === 'corp').length;
-  const nOwn = central.filter((s) => s.source === 'own').length;
-  const nPending = central.filter((s) => s.source === 'none' && s.pending).length;
-  const nNone = central.filter((s) => s.source === 'none' && !s.pending).length;
+  const n = sourceCounts(allSrv);   // 한 대는 한 칸 — 물려받음 · 따로 · 대기 · 미설정 · 정하지 못함 · 엣지의 합이 전체다
   const nStopped = (v.accounts || []).filter((a) => a.stop?.current).length;
-  const nRefused = allSrv.filter((s) => s.refused).length;   // 공통 계정을 거부해 그 서버만 멈춤 — 계정이 멈춘 것과 따로 센다
+  const nRefused = allSrv.filter((s) => serverSides(s).some((x) => x.refused)).length;   // 공통 계정을 거부해 그 서버만 멈춤 — 계정이 멈춘 것과 따로 센다
   const sum = v.check?.summary || {};
   const checkTone = sum.bad ? 'bad' : sum.warn ? 'warn' : sum.unknown ? 'muted' : 'ok';
   return (
     <div className="ssa ssa-page">
       <div className="ssa-head">
         <div className="ssa-title">
-          <p className="ssa-note"><BoldText text={'서버(Linux · Windows)에 붙는 계정을 **법인 › OS 종류 › 서버** 순으로 정합니다. 위 단계에 한 번 정하면 아래 서버가 **물려받고**, 서버에서 따로 정하면 그 서버만 다르게 씁니다. 비밀번호 · 개인키는 계정 쪽에만 있고 다시 보여 주지 않습니다. 지금 이 접속을 쓰는 기능은 베어메탈 사용률 · 베어메탈 스토리지입니다.'} /></p>
+          <p className="ssa-note"><BoldText text={'서버(Linux · Windows)에 붙는 계정을 **법인 › OS 종류 › 서버** 순으로 정합니다. 위 단계에 한 번 정하면 아래 서버가 **물려받고**, 서버에서 따로 정하면 그 서버만 다르게 씁니다. 비밀번호 · 개인키는 계정 쪽에만 있고 다시 보여 주지 않습니다. 이 접속을 쓰는 기능은 ‘쓰는 기능’ 탭에 있습니다.'} /></p>
         </div>
         <div className="ssa-acts"><button className="btn btn-sm" type="button" onClick={load} disabled={st.loading}>{st.loading ? '읽는 중…' : '다시 읽기'}</button></div>
       </div>
@@ -87,9 +84,9 @@ export default function SshAccessSettings() {
       )}
       <div className="ssa-kpis">
         <div className="ssa-kpi"><span className="ssa-sub">법인 · 서버</span><b>{(v.corps || []).length}곳 · {v.registryUnreadable ? '—' : `${allSrv.length}대`}</b>{allSrv.length !== central.length && <span className="ssa-sub">엣지가 정하는 서버 {allSrv.length - central.length}대 포함</span>}</div>
-        <div className="ssa-kpi"><span className="ssa-sub">물려받는 서버</span><b style={{ color: nInherit ? toneVar('ok') : undefined }}>{v.registryUnreadable ? '—' : `${nInherit}대`}</b></div>
-        <div className="ssa-kpi"><span className="ssa-sub">따로 정한 서버</span><b>{v.registryUnreadable ? '—' : `${nOwn}대`}</b></div>
-        <div className="ssa-kpi"><span className="ssa-sub">승인 대기 · 미설정</span><b style={{ color: nPending || nNone ? toneVar('warn') : undefined }}>{v.registryUnreadable ? '—' : `${nPending}대 · ${nNone}대`}</b></div>
+        <div className="ssa-kpi"><span className="ssa-sub">물려받는 서버</span><b style={{ color: n.inherit ? toneVar('ok') : undefined }}>{v.registryUnreadable ? '—' : `${n.inherit}대`}</b>{!v.registryUnreadable && n.stuck.inherit > 0 && <span className="ssa-sub" style={{ color: toneVar('bad') }}>지금 붙지 못함 {n.stuck.inherit}대</span>}</div>
+        <div className="ssa-kpi"><span className="ssa-sub">따로 정한 서버</span><b>{v.registryUnreadable ? '—' : `${n.own}대`}</b>{!v.registryUnreadable && n.stuck.own > 0 && <span className="ssa-sub" style={{ color: toneVar('bad') }}>지금 붙지 못함 {n.stuck.own}대</span>}{!v.registryUnreadable && n.stuck.part > 0 && <span className="ssa-sub" data-ssa-stuck-part="" style={{ color: toneVar('bad') }} title={`전용 계정은 접속합니다 — ${SHARED_SIDE}이 물려받은 계정으로 붙지 못합니다. 까닭은 ‘계정 계층’ 탭의 서버 표에 있습니다.`}>일부 기능이 붙지 못함 {n.stuck.part}대</span>}</div>
+        <div className="ssa-kpi"><span className="ssa-sub">승인 대기 · 미설정</span><b style={{ color: n.pending || n.none ? toneVar('warn') : undefined }}>{v.registryUnreadable ? '—' : `${n.pending}대 · ${n.none}대`}</b>{!v.registryUnreadable && n.other > 0 && <span className="ssa-sub" style={{ color: toneVar('bad') }}>계정을 정하지 못함 {n.other}대</span>}</div>
         <div className="ssa-kpi"><span className="ssa-sub">공통 계정 정지 · 활성 키</span><b style={{ color: nStopped ? toneVar('bad') : undefined }}>{v.storeUnreadable ? '—' : `${nStopped}개 · ${keyCount}개`}</b>{nRefused > 0 && <span className="ssa-sub" data-ssa-refused="" style={{ color: toneVar('warn') }}>공통 계정을 거부해 멈춘 서버 {nRefused.toLocaleString()}대</span>}</div>
         <div className="ssa-kpi"><span className="ssa-sub">키 점검</span><b style={{ color: toneVar(checkTone) }}>위험 {sum.bad || 0} · 확인 {sum.warn || 0}{sum.unknown ? ` · 모름 ${sum.unknown}` : ''}</b></div>
       </div>
@@ -156,11 +153,11 @@ export function ServersTab({ v, corpName, reload, say }) {
         {accounts.length ? (
           <STable minWidth={640} className="ssa-t">
             <thead><tr><th>이름</th><th>계정</th><th>기본 키</th><th>비밀번호</th><th className="right">쓰는 서버</th></tr></thead>
-            <tbody>{accounts.map((a) => (
+            <tbody>{accounts.map((a) => { const n = accountUsers(v.servers, a.id).length; return (
               <tr key={a.id}><td data-sort={a.name}><b>{a.name}</b>{!a.corp && <div className="ssa-sub">전 법인 공용</div>}</td><td><code>{a.username}</code></td>
                 <td data-sort={keyName(a.keyRef)}>{a.keyRef ? keyName(a.keyRef) || <Chip tone="bad">키 없음</Chip> : '—'}</td>
-                <td>{a.hasPassword ? '저장됨' : a.passwordLost ? '풀지 못함' : '—'}</td><td className="right" data-sort={a.servers ?? ''}>{a.servers ?? '—'}</td></tr>
-            ))}</tbody>
+                <td>{a.hasPassword ? '저장됨' : a.passwordLost ? '풀지 못함' : '—'}</td><td className="right" data-ssa-users="" data-sort={v.registryUnreadable ? '' : n}>{usersText(n, v)}</td></tr>
+            ); })}</tbody>
           </STable>
         ) : <p className="ssa-note">{corp ? '이 법인의 공통 계정이 없습니다.' : '미귀속 서버에는 법인 공통 계정이 없습니다.'}</p>}
         <p className="ssa-note">공통 계정 추가 · 수정은 ‘공통 계정’ 탭에서 합니다(베어메탈 사용률 › 서버 등록 › 법인 공통 계정과 같은 저장소).</p>
@@ -171,16 +168,17 @@ export function ServersTab({ v, corpName, reload, say }) {
           <thead><tr><th>서버</th><th>계정</th><th>쓰는 키</th><th>상태</th><th>서버에 들어 있는 키</th><th data-nosort>동작</th></tr></thead>
           <tbody>
             {servers.map((s) => {
-              const stt = serverStatus(s, { tampered: v.tampered, stop: !!stop || stateUnknown, rsaMinBits: v.rsaMinBits, accStopped: stopped.has(s.accountId) });
+              const sttOf = (x) => serverStatus(x, { tampered: v.tampered, stop: !!stop || stateUnknown, rsaMinBits: v.rsaMinBits, accStopped: stopped.has(x.accountId) });
+              const stt = sttOf(s); const part = sharedSideOf(s); const ptt = part && sttOf(part);   // 전용 계정을 일부 기능에만 쓰는 서버 — 나머지 기능이 쓰는 물려받은 계정의 상태를 둘째 줄에
               return (
                 <tr key={s.id}>
                   <td data-sort={s.name}><b>{s.name}</b><div className="ssa-sub"><code>{s.host}{s.port !== 22 ? `:${s.port}` : ''}</code>{s.agent ? ` · 엣지 ${s.agent}` : ''}</div></td>
-                  <td data-sort={s.username}>{s.accountMissing ? <Chip tone="bad">공통 계정 없음</Chip> : s.accountName ? `공통 ${s.accountName}` : '단독'}<div className="ssa-sub"><code>{s.username}</code></div></td>
+                  <td data-sort={s.username}>{s.accountMissing ? <Chip tone="bad">공통 계정 없음</Chip> : s.accountName ? <div className="ssa-part">공통 {s.accountName}</div> : '단독'}<div className="ssa-sub"><code>{s.username}</code></div></td>
                   <td data-sort={s.keyName || s.keyMode}>
                     {KEY_MODE_TEXT[s.keyMode] || s.keyMode}
                     {s.keyName && <div className="ssa-sub"><code>{s.keyName}</code></div>}
                   </td>
-                  <td data-sort={stt.label}><Chip tone={stt.tone} title={stt.title}>{stt.label}</Chip></td>
+                  <td data-sort={stt.label}><Chip tone={stt.tone} title={stt.title}>{stt.label}</Chip>{part && <div data-ssa-part="" style={{ marginTop: 4 }}><div className="ssa-sub ssa-part">{SHARED_SIDE}{part.accountName ? ` — ${part.accountName}` : ''}</div><Chip tone={ptt.tone} title={ptt.title}>{ptt.label}</Chip></div>}</td>
                   <td data-sort={s.installed?.at || 0}>
                     {s.installed ? (s.installed.error ? <span className="ssa-sub">{s.installed.error}</span>
                       : <span>{s.installed.count}줄{s.keyName ? (s.installed.hasKey ? ' · 쓰는 키 있음' : ' · 쓰는 키 없음') : ''}</span>) : <span className="ssa-sub">읽지 않음</span>}
@@ -346,7 +344,7 @@ async function copyText(text) {
   window.prompt('공개키 — 직접 복사하세요(Ctrl+C)', text);   // 그래도 못 했으면(권한 거부 등) 직접 복사하게 보여 준다(E-L10)
   return false;
 }
-function FoldersTab({ v, corpName, reload, say }) {
+export function FoldersTab({ v, corpName, reload, say }) {
   const tree = useMemo(() => folderTree(v), [v]);
   const [sel, setSel] = useState(() => tree.find((n) => n.kind === 'common' && tree.find((c) => c.id === `corp:${n.corp}`)?.count) || tree.find((n) => n.kind === 'common') || tree[0]);
   const node = tree.find((n) => n.id === sel?.id) || tree[0];
@@ -396,7 +394,7 @@ function FoldersTab({ v, corpName, reload, say }) {
                     {k.rotateDue && <Chip tone="warn">회전 예정일 지남</Chip>}</td>
                   <td data-sort={k.fingerprint}><code title={`${k.fingerprint}\n${k.publicKey}`}>{shortFp(k.fingerprint)}</code></td>
                   <td data-sort={featuresText(k.features, v.features)}>{k.features == null ? <Chip tone="warn">{featuresText(null, v.features)}</Chip> : k.features.length ? featuresText(k.features, v.features) : <Chip tone="bad">없음 — 어느 기능도 못 씀</Chip>}</td>
-                  <td data-sort={k.servers ?? ''}>서버 {k.servers ?? '—'}{k.accountsUsing ? ` · 공통 계정 ${k.accountsUsing}` : ''}<div className="ssa-sub">{v.usageLoadFailed ? '사용 기록을 읽지 못함' : k.lastUse ? `${dateTime(k.lastUse.lastAt)} · ${k.lastUse.server}` : '쓴 기록 없음'}</div></td>
+                  <td data-ssa-users="" data-sort={v.registryUnreadable ? '' : keyUsers(v.servers, k.id).length}>서버 {usersText(keyUsers(v.servers, k.id).length, v)}{k.accountsUsing ? ` · 공통 계정 ${k.accountsUsing}` : ''}<div className="ssa-sub">{v.usageLoadFailed ? '사용 기록을 읽지 못함' : k.lastUse ? `${dateTime(k.lastUse.lastAt)} · ${k.lastUse.server}` : '쓴 기록 없음'}</div></td>
                   <td data-nosort>
                     <div className="ssa-acts">
                       <button className="btn btn-sm" type="button" disabled={busy || k.status !== 'active'} onClick={() => setEdit({ key: k, folderCorp: k.folderCorp, folderServer: k.folderServer, features: k.features == null ? null : [...k.features], otp: '' })}>폴더 · 기능</button>
@@ -419,7 +417,7 @@ function FoldersTab({ v, corpName, reload, say }) {
               <option value="">공통</option>{(v.servers || []).filter((s) => s.vcenterId === edit.folderCorp).map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
             </Select></label>
             <div className="ssa-wide"><span className="ssa-sub">쓸 수 있는 기능</span><FeaturePicker catalog={v.features} value={edit.features} onChange={(f) => setEdit({ ...edit, features: f })} allowAll={edit.key.features == null} /></div>
-            {!featuresChosen(edit.features) && <p className="ssa-note" style={{ color: toneVar('warn') }}>기능을 하나 이상 고르세요 — 없으면 이 키로 어느 기능도 접속하지 않습니다(쓰는 서버 {unitText(edit.key.servers, '대')}의 수집이 멈춥니다).</p>}
+            {!featuresChosen(edit.features) && <p className="ssa-note" style={{ color: toneVar('warn') }}>기능을 하나 이상 고르세요 — 없으면 이 키로 어느 기능도 접속하지 않습니다(쓰는 서버 {usersText(keyUsers(v.servers, edit.key.id).length, v)}의 수집이 멈춥니다).</p>}
             <Otp value={edit.otp} onChange={(x) => setEdit({ ...edit, otp: x })} />
             <div className="ssa-acts">
               <button className="btn primary" type="button" disabled={busy || !featuresChosen(edit.features)} onClick={async () => {
@@ -516,7 +514,7 @@ function FeaturesTab({ v }) {
 }
 
 /* ── 키 보안(시안 ⑤) ───────────────────────────────────────────────── */
-function SecurityTab({ v, corpName, reload, say }) {
+export function SecurityTab({ v, corpName, reload, say }) {
   const [use, loadUse] = useLoad('/settings/ssh-access/usage?limit=100');
   const [chg, loadChg] = useLoad('/settings/ssh-access/changes?limit=200');
   const [stopF, setStopF] = useState({ corp: '', reason: '', otp: '' });
@@ -607,7 +605,7 @@ function SecurityTab({ v, corpName, reload, say }) {
             <tbody>{(use.resp.recent || []).map((e, i) => (
               <tr key={`${e.at}-${i}`}><td data-sort={e.at}>{dateTime(e.at)}</td><td data-sort={e.keyName}><code>{e.keyName || shortFp(e.fingerprint)}</code></td><td>{e.server}</td><td>{e.feature}</td>
                 <td>{e.by || (e.trigger === 'manual' ? '사람(수동)' : e.trigger === 'confirm' ? '거부 확인' : '주기')}</td>
-                <td data-sort={USE_CODE_TEXT[e.code] || e.code}><Chip tone={e.ok ? 'ok' : 'bad'}>{USE_CODE_TEXT[e.code] || e.code}</Chip>{e.unusual ? <Chip tone="warn">{UNUSUAL_TEXT[e.unusual] || e.unusual}</Chip> : null}</td></tr>
+                <td data-sort={USE_CODE_TEXT[e.code] || e.code}><Chip tone={e.ok ? 'ok' : isNotSent(e.code) ? 'warn' : 'bad'}>{USE_CODE_TEXT[e.code] || e.code}</Chip>{e.unusual ? <Chip tone="warn">{UNUSUAL_TEXT[e.unusual] || e.unusual}</Chip> : null}</td></tr>
             ))}{!(use.resp.recent || []).length && <tr><td colSpan={6} className="ssa-sub">기록이 없습니다.</td></tr>}</tbody>
           </STable>
         )}

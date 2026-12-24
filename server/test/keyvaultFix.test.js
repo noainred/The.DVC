@@ -95,7 +95,7 @@ test('잠금 — 한 번 기다린 뒤 30초 동안은 저장마다 다시 기�
 test('쓰다가 손상을 보면 — 파일을 옮기라고 말하고 · 옮기면 재시작 없이 풀린다(j)', () => {
   wipe(); let t = 1_800_000_000_000; const K = OWN.createOwnVault({ prefix: 'bm:', what: '시험', addrOf: () => 'h' }); const items = [{ id: 'a', password: 'A#1' }]; K.ensure(items, { now: t });
   failExec('BEGIN', 11); const file = { write: () => {}, keep: () => () => {} };
-  assert.throws(() => K.commit([{ id: 'a', password: 'A#2' }], file, { now: t }), (e) => /keyvault\.db 파일을 다른 곳으로 옮기세요/.test(e.message));
+  assert.throws(() => K.commit([{ id: 'a', password: 'A#2' }], file, { now: t }), (e) => /keyvault\.db · keyvault\.db-wal · keyvault\.db-shm 을 함께\(지우지 말고\) 다른 곳으로 옮기세요/.test(e.message));
   assert.equal(K.status(items).pending.code, 'db-corrupt'); assert.deepEqual(K.take(items[0]), { value: 'A#1' }, '이미 읽은 값으로는 접속이 이어진다');
   fs.renameSync(DB, path.join(tmp, 'moved.db')); t += 61_000; K.ensure(items, { now: t }); assert.equal(K.status(items).pending, null); assert.deepEqual(stored(), { a: 'A#1' });
 });

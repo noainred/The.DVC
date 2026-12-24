@@ -24,7 +24,7 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { config } from '../config.js';
 import { pushPerfNow } from './perfPush.js';
 import { recordActivity, latestEventByDevice } from './perfActivityLog.js';
-import { sanAuthGuard, isSanAuthError } from './poller.js'; // v2.590: 기본 수집과 **같은 장비 계정** — 같은 정지 기록
+import { sanAuthGuard, sanResultDev, isSanAuthError } from './poller.js'; // v2.590: 기본 수집과 **같은 장비 계정** — 같은 정지 기록
 import { isMockMode, demoOn } from '../mock/demo/flags.js';   // v2.708 데모(mock)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, sanDemoPortBps } from '../mock/demo/sanswitch.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
@@ -155,7 +155,7 @@ export async function pollPerfOnce({ force = false, demoOnly: demoGuestOnly = fa
       } catch (e) {
         failed++; errors.push(`${d.name || d.id}: ${e.message}`);
         if (isSanAuthError(e)) {
-          const rec = sanAuthGuard.markAuthStopped(full.id || d.id, full, e.message);
+          const rec = sanAuthGuard.markAuthStopped(full.id || d.id, sanResultDev(full), e.message);
           console.warn(`[sanswitch-perf] ${d.name || d.id}: ${authStopLogText(rec)}`);
         }
         // ⚠ 실패 이벤트의 수치는 null 이다 — 0 을 실으면 '포트 0개' 라는 거짓이 찍힌다(v2.516 규약).

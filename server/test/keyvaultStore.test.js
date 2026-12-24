@@ -221,3 +221,8 @@ test('G21 연 저장소의 번호(vaultGen) — 닫혔거나 파일이 바뀌면
   const st = fs.statSync; fs.statSync = (f, ...a) => { if (String(f) === DB) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return st(f, ...a); }; try { assert.equal(KDB.vaultGen(), g2, '확인하지 못한 것은 바뀐 것이 아니다'); } finally { fs.statSync = st; }
   KDB.dropVaultDb(); assert.equal(KDB.openVaultDb().ok, true); assert.ok(KDB.vaultGen() > g2); wipe();
 });
+
+test('‘포탈 DB’ 의 설명이 이 저장소의 표를 빠짐없이 말한다 — 백업에 들어가지 않는 표(구분 전체 계정 · 사용자 구분)를 숨기지 않는다', async () => {
+  const src = fs.readFileSync(new URL('../src/keyvault/db.js', import.meta.url), 'utf8'); const tables = [...src.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1]); assert.ok(tables.length >= 7, tables.join());
+  const { DB_GUIDE_DATA } = await import('../src/insights/dbGuideData.js'); const g = DB_GUIDE_DATA['keyvault.db']; const stores = g.stores.join('\n'); assert.deepEqual(tables.filter((t) => !stores.includes(`(${t})`)), []); assert.match(g.ifDeleted, /구분 전체 계정과 사용자가 만든 구분은 이 파일에만/); assert.match(g.cautions.join('\n'), /백업되지 않습니다/);
+});

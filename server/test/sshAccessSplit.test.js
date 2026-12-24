@@ -42,6 +42,12 @@ test('공통 비밀번호로 되돌리기 — 공통 비밀번호로 로그인�
   assert.equal((await SVC.useSharedPassword({ serverId: a, expectAddr: addrOf(raw(a)) })).code, 'not-split');
 });
 
+test('전용 계정을 일부 기능에만 쓰는 서버(키볼트) — 줄이 물려받은 쪽에 걸려 있어도 되돌린다: 보내는 것은 그 계정의 공통 비밀번호이고, 전용 계정과 그 기능은 그대로다', async () => {
+  const acc = acct(); const a = await add(null); const a1 = ST.setAssign('vcA', 'all', { account: acc.id }); assert.equal(a1.ok, true, JSON.stringify(a1)); const s0 = raw(a); const own = BM.setBmServerOwn(a, { username: 'svc', password: 'Own#Svc-1', features: ['server-cmd'] }, { expectAddr: addrOf(s0) }); assert.equal(own.ok, true, JSON.stringify(own));
+  const s1 = raw(a); const ap = BM.setBmServersInherit([{ id: a, expectAddr: addrOf(s1), expectKey: BM.inheritKeyOf(s1) }], { by: 'own' }); assert.equal(ap.done?.length, 1, JSON.stringify(ap)); split(a, acc, 'Own#Line-9'); assert.equal(auth(a), '전용 Own#Line-9', '전제 — 물려받은 쪽이 이 서버만의 비밀번호로 붙는다');
+  box.set(raw(a).host, SHARED); seen = []; const r = await SVC.useSharedPassword({ serverId: a, expectAddr: addrOf(raw(a)), by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); assert.deepEqual(seen, ['monitor 공통']); assert.equal(auth(a), `공통 ${SHARED}`); assert.deepEqual([raw(a).username, raw(a).ownFeatures], ['svc', ['server-cmd']]);
+});
+
 test('되돌리기 거절 — 없는 서버 · 화면에서 본 접속처가 없음/다름 · 엣지 담당 · 쓰이지 않는 줄 · 바꾸는 중: 접속하지 않고 까닭을 말한다', async () => {
   const acc = acct(); const a = await add(acc); split(a, acc, 'Own#Line-2'); const at = addrOf(raw(a)); seen = []; const code = async (o) => { const r = await SVC.useSharedPassword(o); assert.equal(r.ok, false); assert.ok(r.reason && !r.reason.includes('`')); return `${r.status} ${r.code}`; };
   assert.equal(await code({ serverId: 'none', expectAddr: at }), '404 not-found'); assert.equal(await code({ serverId: a }), '400 need-addr'); assert.equal(await code({ serverId: a, expectAddr: '10.9.9.9:22|root' }), '409 moved');

@@ -1,0 +1,49 @@
+/* 키볼트 › 가져오기(시안 docs/design/key-vault/Import.dc.html) — 표 · 폼은 kv-kinds.css 의 조각을 함께 쓴다 */
+.kv-i-steps { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); min-width: 0; }
+.kv-i-step { box-sizing: border-box; min-width: 0; display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); word-break: keep-all; }
+.kv-i-code { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-deep, var(--bg-soft)); font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; line-height: 1.7; overflow-x: auto; min-width: 0; }
+.kv-i-drop { display: grid; gap: 6px; justify-items: center; text-align: center; padding: 18px; border: 1px dashed var(--border-strong, var(--text-faint)); border-radius: 10px; background: var(--panel-deep, var(--bg-soft)); min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.kv-i-drop.on { border-color: var(--accent); background: var(--hover); }
+.kv-i-opts { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 1.6; }
+.kv-i-opts > label { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.kv-i-opts > label > input { margin-top: 4px; flex: none; }
+.kv-i-opts > label > span { min-width: 0; }
+.kv-i-opts > .ssa-feats { padding-left: 22px; }
+/* 칸 수 물음 — 표 위의 상자 하나(체크는 글의 첫 줄에 맞춘다) */
+.kv-i-shape { display: grid; gap: 6px; min-width: 0; word-break: keep-all; }
+.kv-i-shape > label { display: flex; gap: 8px; align-items: flex-start; min-width: 0; cursor: pointer; }
+.kv-i-shape > label > input { margin-top: 4px; flex: none; }
+.kv-i-shape > label > span { min-width: 0; }
+.kv-i-sum { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-width: 0; }
+.kv-i-sum > .ssa-note { flex: 1 1 320px; min-width: 0; }
+.kv-i-pick { padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; font: inherit; }
+.kv-i-pick .ssa-chip { margin: 0; }
+.kv-i-pick[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 행 머리(th scope=row) — 전역에는 tbody th 의 모양이 없다(브라우저 기본은 굵게 · 가운데) */
+.kv-i-rows tbody th, .kv-i-help tbody th, .kv-i-res tbody th { padding: 9px 8px; border-bottom: 1px solid rgba(36,48,73,.5); text-align: left; vertical-align: top; font-weight: 600; white-space: normal; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.kv-i-rows tbody tr:last-child th, .kv-i-help tbody tr:last-child th, .kv-i-res tbody tr:last-child th { border-bottom: 0; }
+.kv-i-rows tbody th .ssa-sub, .kv-i-res tbody th .ssa-sub { font-weight: 400; }
+.kv-i-rows tbody th { min-width: 120px; }
+/* 계정 — ‘Administrator’(13자)가 낱말 가운데서 끊기지 않는 폭. 더 긴 것은 점 · 빗금 · 골뱅이 뒤에서 먼저 줄이 바뀐다(kvParts Name) */
+.kv-i-rows td:nth-child(6), .kv-i-res td:nth-child(3) { overflow-wrap: anywhere; min-width: 114px; }
+.kv-i-rows td:nth-child(3) { min-width: 64px; }
+.kv-i-rows td:nth-child(7) { min-width: 88px; }
+.kv-i-rows td:last-child { min-width: 200px; }
+.kv-i-help tbody tr td { overflow-wrap: anywhere; }
+.kv-i-help tbody th { min-width: 76px; }
+.kv-i-res tbody th { min-width: 120px; }
+/* 결과 — 긴 사유의 칩은 줄이 바뀌어도 되지만 ‘닿지 않음’ · ‘아직 안 쓰임’ 은 한 줄에 든다 */
+.kv-i-res td:nth-child(4) { min-width: 112px; }
+.kv-i-res td .ssa-chip { white-space: normal; }
+.kv-i-ack { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+.kv-i-go { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; min-width: 0; }
+.kv-i-go .ssa-otp { flex: 0 1 160px; }
+.kv-i-ok { border-color: color-mix(in srgb, var(--green) 45%, var(--bg)); }
+.kv-i-warn { border-color: color-mix(in srgb, var(--amber) 55%, var(--bg)); }
+.kv-i-bad { border-color: color-mix(in srgb, var(--red) 60%, var(--bg)); }
+.kv-i-wide { grid-column: 1 / -1; min-width: 0; }
+.kv-i-holds { display: grid; gap: 8px; min-width: 0; }
+.kv-i-hold { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-width: 0; font-size: 12.5px; }
+.kv-i-hold > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.kv-i-hold .kv-k-under { display: block; }
+.kv-i-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

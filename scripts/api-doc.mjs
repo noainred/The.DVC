@@ -205,7 +205,22 @@ function aliasMap(text) {
   const re = /const\s+([A-Za-z_$][\w$]*)\s*=\s*(requireRole\([^)]*\)|requirePerm\([^)]*\)|\[[^\]]*\])\s*;/g;
   let x;
   while ((x = re.exec(text))) m.set(x[1], x[2].trim());
+  // 가드 묶음을 돌려주는 함수 — const ownerWrite = (texts, judge) => [adminOnly, requireSettingsOwner, …, reauth];  쓰는 쪽은 ...ownerWrite([...], fn) 이다
+  for (const f of text.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*\([^)]*\)\s*=>\s*(\[[^\]]*\])\s*;/g)) m.set(`${f[1]}()`, f[2].trim());
   return m;
+}
+/** 경로에 끼우는 이름 → 값들. const P = '/tools/bareos/install'; (`${P}/start` 로 적는 파일이 있다) · for (const mode of ['snooze', 'ack']) api.post(`…/${mode}`, …) */
+function pathConsts(text) {
+  const m = new Map([...text.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*'(\/[^']*)'\s*;/g)].map((x) => [x[1], [x[2]]]));
+  for (const x of text.matchAll(/for\s*\(const\s+([A-Za-z_$][\w$]*)\s+of\s+\[((?:\s*'[^']*'\s*,?)+)\]\)/g)) m.set(x[1], [...x[2].matchAll(/'([^']*)'/g)].map((y) => y[1]));
+  return m;
+}
+/** 라우트 첫 인자(글자 · 템플릿 · 상수) → 경로들. 풀지 못하면 빈 목록 — 부르는 쪽이 실패로 센다(조용히 빠뜨리면 있는 API 가 문서에 없다). */
+function pathsOf(arg, consts) {
+  const t = arg.trim(); const lit = /^'([^']*)'$/.exec(t); if (lit) return [lit[1]];
+  if (consts.has(t)) return consts.get(t);
+  const tpl = /^`([^`]*)`$/.exec(t); if (!tpl) return [];
+  return tpl[1].split(/\$\{([^}]*)\}/).reduce((out, part, i) => (i % 2 ? out.flatMap((o) => (consts.get(part.trim()) || []).map((v) => o + v)) : out.map((o) => o + part)), ['']);
 }
 
 /** 별칭을 한 단계씩 펼친다(배열 별칭이 별칭을 품는 경우가 있다). */
@@ -227,6 +242,10 @@ function resolveGuard(g, alias, depth = 0, imports = null) {
     ? v.slice(1, -1).split(',').flatMap((s) => resolveGuard(s, alias, depth + 1, imports))
     : [v]);
   if (alias.has(t)) return expand(alias.get(t));
+  const call = /^([A-Za-z_$][\w$]*)\(/.exec(t); if (call && alias.has(`${call[1]}()`)) return expand(alias.get(`${call[1]}()`));
+  // 다른 라우트 파일이 내보낸 묶음(ownerRead · ownerWrite) — 그 파일의 별칭으로 푼다(묶음 안의 이름은 그 파일의 것이다)
+  const from = imports?.get(call ? call[1] : t); const ff = from && [from, `${from}.js`].find((x) => fs.existsSync(x));
+  if (ff) { const own = aliasMap(read(ff)); const hit = own.get(call ? `${call[1]}()` : t); if (hit) return resolveGuard(hit, own, depth + 1, importMap(read(ff), ff)); }
   // ⚠ 같은 파일에 없으면 **import 를 따라간다** — `canEdit` 는 `svcmon/shared.js` 에 있다.
   if (imports && /^[A-Za-z_$][\w$]*$/.test(t)) {
     let f = imports.get(t);
@@ -290,7 +309,8 @@ function collect() {
     while ((u = useRe.exec(text))) routerGuards.push(...resolveGuard(u[1], alias, 0, imports));
 
     const routerNames = routerVarsOf(text);
-    const re = new RegExp(`\\b([A-Za-z_$][\\w$]*)\\.(${METHODS.join('|')})\\(\\s*'([^']*)'`, 'g');
+    const consts = pathConsts(text);
+    const re = new RegExp(`\\b([A-Za-z_$][\\w$]*)\\.(${METHODS.join('|')})\\(\\s*('[^']*'|\`[^\`]*\`|[A-Za-z_$][\\w$.]*(?=\\s*,))`, 'g');
     let m;
     while ((m = re.exec(text))) {
       /*
@@ -302,16 +322,17 @@ function collect() {
        */
       if (!routerNames.has(m[1])) continue;
       const line = text.slice(0, m.index).split('\n').length;
+      const subs = pathsOf(m[3], consts); if (!subs.length) { parseFailed.push(`${rel(file)}:${line} (경로 ${m[3].slice(0, 60)})`); continue; }
       if (!base) { unmappedFiles.add(rel(file)); continue; }
       const open = text.indexOf('(', m.index + m[1].length + 1);
       const { args, ok } = topLevelArgs(text, open);
       if (!ok) { parseFailed.push(`${rel(file)}:${line}`); continue; }
       const own = args.slice(1).filter((a) => !looksLikeHandler(a))
         .flatMap((a) => resolveGuard(a, alias, 0, imports));
-      routes.push({
+      for (const sub of subs) routes.push({
         method: m[2].toUpperCase(),
-        path: (base.prefix + m[3]).replace(/\/+$/, '') || base.prefix,
-        sub: m[3],
+        path: (base.prefix + sub).replace(/\/+$/, '') || base.prefix,
+        sub,
         mount: base.prefix,
         own,
         inherited: [...base.guards.flatMap((g) => resolveGuard(g, alias, 0, imports)), ...routerGuards],
@@ -349,6 +370,8 @@ const GROUP_NOTE = {
  *   그 사실을 밝히도록 생성 시 목록으로 남긴다(조용히 넘어가지 않는다).
  */
 const GUARD_NOTE = {
+  untrap: '본문 모양 정리(키볼트 — `routes/api/keyVault.js`): 글자로 바꾸는 자리를 속이는 칸(`toString` · `valueOf`)을 걷어낸다. 권한 게이트가 아니다.',
+  vaultRead: '키볼트 조회 처리기(`routes/api/keyVault.js` — `vaultRead(이름, 함수)` 가 만드는 마지막 처리기 · 게이트가 아니다): 응답을 `no-store` 로 보내고, 실패하면 원문 대신 이름만 남긴다.',
   SECFEED_READ_GATES: '보안 자료 꾸러미 조회 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 범위 전체 + 관리자 판본**(`adminOnly` · `fullScopeOnlyWith` · `isAdminDetailUser`). 상태에 사내 미러 주소 · 관리자 계정명 · 신뢰 키 ID 가 실려 데모 계정도 막는다(점검 A4-01 · `auth/demoGuest.js` READ_DENY 와 두 겹).',
   SECFEED_WRITE_GATES: '보안 자료 꾸러미 바꾸기 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 ∧ 쓰기 전체 + 관리자 판본** — 지금 확인 · 파일로 가져오기 · 앞 판으로 · 보류 풀기 · 설정 저장. 서명 검증을 약하게 하는 길은 없다(신뢰 키는 저장소 파일 하나).',
   importPrecheck: '보안 자료 꾸러미 가져오기 본문 사전 검사(v3.79 — `routes/admin/secfeed.js`): 게이트 **뒤에서만** 본문을 읽는다 — Content-Length 없음 **411** · 상한(8MiB + 1KiB) 초과 **413**(읽지 않음) · application/octet-stream 이 아니면 **415**. 본문은 보낸 바이트 그대로(inflate:false — 서명 대조).',

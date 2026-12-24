@@ -19,12 +19,14 @@ import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent, splitForPull } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { isKnownType, isImplementedType, normalizeCollectMethod } from './types.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.607 SEC2607-07
 import { pushAll } from '../util/pushAll.js';
 import { sanAuthGuard } from './authGuard.js';
 import { releaseMovedStops } from '../util/authGuard.js';
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = path.join(config.configDir, 'sanswitch-devices.json');
 const MAX_DEVICES = 300;
@@ -40,7 +42,7 @@ let _db = null;
  */
 // v2.613 PERSIST2613-04 · DEPS2613-04: 손상 보존본 판정(corruptOnlyReason)·로드 오류 상태·원소 필터·법인 축 판정은 util/registryCore.js 하나다
 //   (등록부 5벌이 같은 12줄을 복사해 들고 있었고 이미 갈라져 있었다 — 원소 null 하나에 listDevices 가 매 호출 TypeError).
-const loadErr = makeLoadError({ label: 'SAN 스위치 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'SAN 스위치 등록부', file: FILE, mustOpen: true });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 export function registryLoadError() { load(); return loadErr.get(); }
 
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
@@ -66,10 +68,12 @@ export function registryWriteRefusal() { load(); return loadErr.writeRefusal(WHA
 /** 결정(78 남긴 것 ①): 거절이면 던진다(status 409 · code 'registry-unreadable') — 던지는 저장 함수(saveDevice)의 규약에 맞춘다. */
 function assertWritable() { load(); loadErr.assertWritable(WHAT); }
 
+/** 비밀 칸 — 이어받아도 되는가는 접속처와 계정(sanAccessMoved 와 같은 생각). */
+function* secretSlots(d) { for (const x of Array.isArray(d?.devices) ? d.devices : []) if (x && typeof x === 'object') yield { id: String(x.id), same: `${x.host ?? ''}\n${x.username ?? ''}`.toLowerCase(), box: x, field: 'password' }; }
 function persist(devices = load().devices) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
   const before = _db?.devices;   // 쓰기 전 목록 — 호출부는 쓰기가 끝난 뒤에 메모리를 바꾼다
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ version: 1, devices }), null, 2), { mode: 0o600 });
+  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(keepLostSeals(FILE, { version: 1, devices }, secretSlots)), null, 2), { mode: 0o600 });
   loadErr.clear(); // v2.612 LEFT2612-01
   releaseMovedStops(sanAuthGuard, before, devices, sanAccessMoved);   // 접속처를 고친 스위치는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
@@ -276,4 +280,6 @@ export function setAgentMany(ids, agent) {
   return { changed, same, missing: [...want].filter((x) => !seen.has(x)) };
 }
 
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 다음 읽기가 파일에서 다시 읽는다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE); return () => { _db = null; file(); }; }
 export function _resetForTest() { _db = null; loadErr.clear(); }
