@@ -12,7 +12,7 @@ import * as SVC from '../sshaccess/service.js';
 import * as ST from '../sshaccess/state.js';
 import * as A from './accounts.js';
 import * as O from './ops.js';
-import { OTHERS_WAIT } from './adapters/common.js';
+import { OTHERS_WAIT, HELD_BACK } from './adapters/common.js';
 import { listBmServersRaw, inheritActive } from '../bmstor/registry.js';
 import { datacenterOfVcenter } from '../datacenter/store.js';
 
@@ -114,11 +114,11 @@ function judge(cur, { groupId, groupName, os, input }) {
 }
 
 /**
- * tryPending · still · skip — 가져오기의 ‘한 대 먼저’ 만 넘긴다(ops.saveKindAccount 와 같은 뜻).
+ * tryPending · still · maySend · skip — 가져오기의 ‘한 대 먼저’ 만 넘긴다(ops.saveKindAccount 와 같은 뜻).
  * @param {{corp:string, groupId:string, groupName?:string, base:string, input:object, verifyId?:string, by?:string, dryRun?:boolean, tryPending?:boolean, still?:() => (object|null)}} o
  * @returns {Promise<object>} { ok, created, account, effect:{uses, pending, note?}, verified? }
  */
-export async function saveBmGroup({ corp = '', groupId = '', groupName = '', base = '', acct = '', at = null, input = {}, verifyId = '', by = '', dryRun = false, tryPending = false, still = () => null, skip = null } = {}) {
+export async function saveBmGroup({ corp = '', groupId = '', groupName = '', base = '', acct = '', at = null, input = {}, verifyId = '', by = '', dryRun = false, tryPending = false, still = () => null, maySend = null, skip = null } = {}) {
   const si = SVC.storesIssue('저장하지 않았습니다'); if (si) return si;
   const g = scopeOf(corp, t(groupId, 128), base, acct, at); if (!g.ok) return g;
   const j = judge(g.cur, { groupId, groupName, os: g.os, input }); if (!j.ok) return j;
@@ -150,7 +150,7 @@ export async function saveBmGroup({ corp = '', groupId = '', groupName = '', bas
     const username = KS.loginNameOf({ kind: 'os', os: g.os, logon: j.auth === 'domain' ? 'ad' : g.os === 'windows' ? 'local' : '', username: j.login.username, domain: j.login.domain });
     const corps = [groupId, j.old?.corp || ''].filter(Boolean); const inGroup = [...r.willUse, ...r.waits].some((x) => x.s.id === target.s.id);
     const candidate = j.auth !== 'ssh-key' ? { username, password: j.pwNew ? input.password : j.old.password, corps } : j.fresh ? { username, privateKey: j.fresh.privateKey, passphrase: j.fresh.passphrase, corps } : { username, keyRef: j.keyRef, corps };
-    via = inGroup ? j.assign.via : target.ef.via || ''; const x = await SVC.loginOnce(target.s, { candidate, via, port: inGroup ? j.assign.port : target.ef.port || null }); login = x;
+    via = inGroup ? j.assign.via : target.ef.via || ''; const x = await SVC.loginOnce(target.s, { candidate, via, port: inGroup ? j.assign.port : target.ef.port || null, maySend }); login = x; if (x.withheld) return { ...HELD_BACK };
     if (!x.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${x.reason || x.kind}`, 409, { verified: O.failedLogin(label(target.s), x) });
     verified = { server: label(target.s), ok: true };
     const cur = groupAssign(groupId, base, acct, at);   // 로그인은 길면 30초다 — 그 사이 다른 사람이 고쳤으면 덮지 않는다

@@ -26,9 +26,9 @@ import { listAccountsRaw, keyStoreLoadError } from '../../bmusage/onboard/keySto
 import { isAuthFailureText, isPeerRejectText, isUnreadStop } from '../../util/authGuard.js';
 import { isSealed } from '../../security/secretVault.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { passwordInput, nameInput, secretGiven, sameUser } from '../ops.js';
+import { passwordInput, nameInput, secretGiven, sameUser, failedLogin } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, NO_CORP, SIG, RAW, IDENT, identOf, reachOf, OTHERS_WAIT } from './common.js';
+import { refOf, NO_CORP, SIG, RAW, IDENT, identOf, reachOf, OTHERS_WAIT, HELD_BACK } from './common.js';
 import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
@@ -329,17 +329,17 @@ const release = (s, c) => { try { releaseIdracAuthStop({ id: s.id, host: s.host,
 /** 오류 문구를 짧게 — 주소에 적힌 계정 · 방금 쓴 비밀번호가 섞여 나가지 않게. */
 const scrub = (v, secret) => { const s = String(v || '').slice(0, 2_000).replace(/\s+/g, ' ').replace(/\/\/[^\s/@]{1,400}@/g, '//'); return (secret ? s.split(secret).join('***') : s).slice(0, 160); };
 /** 그 장비에 한 번 로그인한다(저장하지 않는다). 전력 값이 없는 장비라도 로그인이 됐으면 성공이다. */
-async function login(s, c) {
+async function login(s, c, maySend = null) {
   const at = Date.now(); let r;
-  try { r = await testServer({ id: s.id, host: s.host, type: s.type, vendor: s.vendor, serviceTag: s.serviceTag, username: c.username, password: c.password, once: true }); } catch (e) { r = { ok: false, reason: String(e?.message || e) }; }
+  try { r = await testServer({ id: s.id, host: s.host, type: s.type, vendor: s.vendor, serviceTag: s.serviceTag, username: c.username, password: c.password, once: true }, { maySend }); } catch (e) { r = { ok: false, reason: String(e?.message || e) }; }
   const why = String(r?.reason || '');
-  if (r?.ok) return { ok: true, kind: 'ok', reason: '', at };
+  if (r?.ok) return { ok: true, kind: 'ok', reason: '', at }; if (r?.withheld) return { ok: false, kind: 'withheld', withheld: true, reason: why };
   if (isPeerRejectText(why, r?.code)) return { ok: false, kind: 'tls', reason: '장비의 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.' };
   if (why.startsWith('전력 정보를 찾을 수 없습니다')) return { ok: true, kind: 'ok', reason: '로그인은 됐습니다 — 이 장비는 전력 값을 주지 않습니다.', at };
   if (why.startsWith('섀시 Power 조회 실패')) return isAuthFailureText(why) ? { ok: false, kind: 'read-failed', reason: '로그인은 됐지만 이 계정의 권한으로 전력 값을 읽지 못했습니다.' } : { ok: true, kind: 'ok', reason: '로그인은 됐습니다 — 전력 값은 읽지 못했습니다.', at };
   if (isAuthFailureText(why)) return { ok: false, kind: 'auth-rejected', reason: '로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).' };
   const cause = scrub(why, c.password);
-  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${cause})` };
+  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${cause})`, ...(r?.passwordSent ? { passwordSent: true } : {}) };
 }
 /** 등록부 함수를 부르고 거절 · 던진 오류를 한 모양으로. 시스템 오류 원문(경로)은 싣지 않는다 — 등록부가 만든 한국어 까닭만. */
 function put(fn, what) {
@@ -369,7 +369,7 @@ function ownOf(id, expectAddr) {
 const sameEntry = (s) => { const x = loadRegistryShared().find((y) => y.id === s.id); return !!x && expectOf(x) === expectOf(s) && x.password === s.password ? x : null; };
 
 /** probe — 로그인만 해 보고 저장하지 않는다(가져오기의 ‘한 대 먼저’ — 통하면 부르는 쪽이 여러 대를 한 번에 저장하고 seen() 을 부른다). 네 바탕이 같다. */
-export async function saveOwn({ id = '', expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
+export async function saveOwn({ id = '', expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null, maySend = null } = {}) {
   void by; const g = ownOf(id, expectAddr); if (!g.ok) return g; const { s } = g; const ctx = ctxOf();
   const c = credInput(input, { username: t(s.username), password: s.password, lost: ctx.isLost(s) }); if (!c.ok) return c;
   const note = overwriteNote(s, ctx); const effect = { uses: 1, ...(note ? { note } : {}) };
@@ -378,7 +378,7 @@ export async function saveOwn({ id = '', expectAddr = null, input = {}, verify =
   if (verify !== false && block) return no('cannot-verify', `${block} — 확인을 끄고 저장하세요.`);
   if (dryRun) return { ok: true, dry: true, effect };
   let at = 0; if (verify !== false) {
-    const r = await login(s, c); if (!r.ok) return no('verify-failed', `${nameOf(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: nameOf(s), ok: false, kind: r.kind } });
+    const r = await login(s, c, maySend); if (r.withheld) return { ...HELD_BACK }; if (!r.ok) return no('verify-failed', `${nameOf(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(nameOf(s), r) });
     at = r.at; const verified = { server: nameOf(s), ok: true }; if (!sameEntry(s)) return no('moved', '확인하는 사이 이 장비가 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
     if (probe) return { ok: true, probed: true, verified, seen: () => { noteSeen(s, c, at); release(s, c); } };
     const mv = still(); if (mv) return { ...mv, verified };
@@ -435,7 +435,7 @@ const slotBody = (r, slot, c) => ({ id: r.id, datacenterId: r.datacenterId, ...(
 const deliverNote = (r) => (r.agent ? `엣지 ${r.agent} 가 맡은 대역입니다 — 새 계정은 다음 스캔 때 그 엣지로 실려 가고, 그때까지 엣지에 등록된 장비는 지금 값으로 붙습니다.${r.enabled ? '' : ' 이 대역의 스캔이 꺼져 있어 켜거나 직접 돌려야 실려 갑니다.'}` : r.enabled ? '' : '이 대역의 스캔은 꺼져 있습니다.');
 
 /** 묶음 계정 — 대역의 그 벌과, 지금 그 값을 쓰는 장비 항목(사본)을 함께 바꾼다. 붙을 수 있는 장비가 있으면 한 대에 먼저 로그인한다(끌 수 없다). */
-export async function saveGroup({ groupId = '', base = 'idrac', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, skip = null, wait = false } = {}) {
+export async function saveGroup({ groupId = '', base = 'idrac', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, maySend = null, skip = null, wait = false } = {}) {
   void by; const g = groupAt(groupId, base); if (!g.ok) return g; const { r, slot, ctx, gid } = g; const c = credInput(input, g.c); if (!c.ok) return c;
   const members = membersOf(gid, ctx); const far = r.agent ? edgeCount(r, slot, ctx) : 0; const deliver = deliverNote(r); const label = labelOf(r, slot);
   const effect = { uses: far === null ? null : members.length + far, ...(deliver ? { note: deliver } : {}) };
@@ -450,7 +450,7 @@ export async function saveGroup({ groupId = '', base = 'idrac', input = {}, veri
   const blind = pick ? '' : r.agent ? '이 포탈이 직접 붙을 수 있는 장비가 없어 확인하지 못했습니다.' : '이 대역의 계정을 쓰는 장비가 아직 없어 확인하지 못했습니다.';
   if (dryRun) return { ok: true, dry: true, effect, ...(blind ? { unverified: true } : {}) };
   let at = 0; let now = members; if (pick) {
-    const v = await login(pick, c); if (!v.ok) return no('verify-failed', `${nameOf(pick)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${v.reason}`, 409, { verified: { server: nameOf(pick), ok: false, kind: v.kind } });
+    const v = await login(pick, c, maySend); if (v.withheld) return { ...HELD_BACK }; if (!v.ok) return no('verify-failed', `${nameOf(pick)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${v.reason}`, 409, { verified: failedLogin(nameOf(pick), v) });
     // 확인하는 사이 대역이 바뀌었으면 덮지 않는다. 장비는 지금 다시 고른다(그 사이 자기 계정을 받은 장비를 덮지 않게).
     at = v.at; const g2 = groupAt(gid, base); if (!g2.ok || slotSig(g2.r, slot) !== slotSig(r, slot)) return no('moved', '확인하는 사이 이 대역이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.'); now = membersOf(gid, g2.ctx);
   }
@@ -480,11 +480,11 @@ export async function removeGroup({ groupId = '', base = 'idrac', by = '', dryRu
 }
 
 /** 저장된 값으로 한 번 로그인. 성공하면 같은 값으로 멈춰 있던 주기 수집을 풀고(그 값이 맞다는 증거다), 거부되면 정지로 적는다 — 적지 않으면 다음 주기가 같은 값을 한 번 더 보낸다. */
-export async function test(id, { by = '' } = {}) {
+export async function test(id, { by = '', maySend = null } = {}) {
   void by; const err = loadError(); if (err) return no(err.code, err.reason, 503); const key = bare(id); const list = loadRegistryShared(); const s = key ? list.find((x) => keyOf(x.id) === key) : null;
   if (!s) { const e = key ? edgeList(list).find((x) => edgeKeyOf(x) === key) : null; return e ? no('cannot-verify', `엣지 ${t(e.collectorId, 128)} 가 수집하는 장비라 이 포탈에서 붙어 볼 수 없습니다 — 그 엣지 포탈에서 시험하세요.`) : no('not-found', '장비를 찾을 수 없습니다.', 404); }
   const block = testBlock(s); if (block) return no('cannot-verify', `${block}.`);
   if (!s.password) return lostEntries(list)(s) ? no('secret-unreadable', '저장된 비밀번호를 열지 못했습니다 — 비밀번호를 다시 넣으세요.', 503) : no('no-account', '저장된 비밀번호가 없습니다.');
-  const r = await login(s, s); if (r.ok) { noteSeen(s, s, r.at); release(s, s); } else if (r.kind === 'auth-rejected') { try { noteIdracAuthStop(s, r.reason); } catch { /* 못 적어도 시험 결과는 그대로다 */ } }
-  return { ok: r.ok, kind: r.kind, reason: r.reason, account: t(s.username), who: t(s.username) };
+  const r = await login(s, s, maySend); if (r.withheld) return r; if (r.ok) { noteSeen(s, s, r.at); release(s, s); } else if (r.kind === 'auth-rejected') { try { noteIdracAuthStop(s, r.reason); } catch { /* 못 적어도 시험 결과는 그대로다 */ } }
+  return { ok: r.ok, kind: r.kind, reason: r.reason, account: t(s.username), who: t(s.username), ...(r.passwordSent ? { passwordSent: true } : {}) };
 }

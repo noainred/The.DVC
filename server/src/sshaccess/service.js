@@ -318,10 +318,10 @@ export async function chooseServerKey({ serverId, keyId, expectAddr = null, by =
 /** 되돌리지 못했으면 그 서버는 방금 거부한 계정에 남는다 — 멈춘 것이 없는 것처럼 끝내지 않는다. 남아 있는지는 등록부를 다시 읽어 정한다: 그 사이 서버를 지웠거나 주소를 바꿨으면 남아 있지 않다(그때는 되돌리지 못한 까닭을 말한다). */
 const stays = (sid, accId, test, uses, back) => (test.refusedHere && !uses && sendsShared(bmServerRawOf(sid), accId) ? ' 이 서버는 그 공통 계정에 남아 있어 접속하지 않습니다 — 계정을 다시 고르세요.' : back.reason ? ` 되돌리지 못한 까닭: ${back.reason}` : '');
 /** 저장된 항목으로 한 번 연결 시험(7b connTest 와 같은 본체) + 키 사용 기록. */
-async function testServer(s, { by = '', shared = false, here = null } = {}) {
+async function testServer(s, { by = '', shared = false, here = null, maySend = null } = {}) {
   const { testSavedOs } = await import('../bmusage/onboard/connTest.js');
   // 키 · 공통 계정 사용 기록 + 로그인 거부면 계정 단위 정지는 testSavedOs 안에서 한 번(반증 F7 — 온보딩 연결 시험도 같은 본체).
-  return testSavedOs(s, { by, shared, here, names: true });   // names — 이 파일의 화면은 모두 설정 소유자의 것이다(전 법인을 본다)
+  return testSavedOs(s, { by, shared, here, names: true, maySend });   // names — 이 파일의 화면은 모두 설정 소유자의 것이다(전 법인을 본다)
 }
 
 /**
@@ -439,12 +439,12 @@ export function addKeyInFolder(body = {}, { by = '', dryRun = false } = {}) {
 }
 
 /** 저장 항목 연결 시험(한 번). */
-export async function testSavedServer({ serverId, by = '', shared = false } = {}) {
+export async function testSavedServer({ serverId, by = '', shared = false, maySend = null } = {}) {
   if (bmRegistryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부를 읽지 못했습니다.' };
   const s = listBmServersRaw().find((x) => x.id === t(serverId, 64));
   if (!s) return { ok: false, code: 'not-found', status: 404, reason: '서버를 찾을 수 없습니다.' };
   if (t(s.agent)) return { ok: false, code: 'edge-delegated', status: 409, reason: '엣지가 수집하는 서버입니다 — 그 엣지 포탈에서 시험합니다.' };
-  return testServer(s, { by, shared });
+  return testServer(s, { by, shared, maySend });
 }
 
 /**
@@ -704,12 +704,12 @@ export function stuckProbes(groups, vid, who) {
  * 한 묶음에서 고른 서버(pickProbe)로 한 번 로그인하고 결과를 적는다(사용 기록 · 거부의 판정 · 성공이면 확인 기록 + 그 판의 정지 풀기).
  * @returns {Promise<{ok:boolean, server:string, account:string, r:object, tell:string}>} tell — 거부를 어떻게 처리했는지(실패 글 뒤에 붙인다 — outcome.outcomeText)
  */
-export async function probeOne(xs, { accById, verifyServerId = '', by = '', why = '저장 전 확인 성공', mark = true } = {}) {
+export async function probeOne(xs, { accById, verifyServerId = '', by = '', why = '저장 전 확인 성공', mark = true, maySend = null } = {}) {
   const { s, ef } = pickProbe(xs, t(verifyServerId, 64), accById) || xs[0];
   const acc = accById.get(ef.accountId); const server = s.name || s.host;
   if (!acc) return { ok: false, server, account: '', tell: '', r: { ok: false, kind: 'account-missing', reason: REFS.AUTH_ERROR['account-missing'] } };
   const split = () => { const x = bmServerRawOf(s.id); return !!x && !!REFS.splitOfAccount(x, acc.id) && !lineIsShared(x, acc.id); }; const had = split();   // 일괄 변경은 바꾸기 전에 공통 비밀번호와 같은 값의 줄을 먼저 둔다 — 그때의 거부는 공통 비밀번호가 틀린 것이다
-  const r = await loginOnce(s, { accountId: acc.id, auth: REFS.authOf(s, ef), via: ef.via || '', port: ef.port || null });
+  const r = await loginOnce(s, { accountId: acc.id, auth: REFS.authOf(s, ef), via: ef.via || '', port: ef.port || null, maySend }); if (r.withheld) return { ok: false, withheld: true, server, account: acc.name, r, tell: '' };   // 보내지 않았다 — 적을 것이 없다
   const moved = !r.ok && !had && split();   // 로그인하는 사이 일괄 변경이 이 서버만의 비밀번호를 두었다 — 그 거부로 공통 계정을 멈추지 않는다(아직 이 계정을 쓰지 않는 서버도 시험하므로 leftAccount 로 묻지 않는다)
   const n = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
     { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true, moved });
@@ -800,7 +800,7 @@ export const dcOf = datacenterOfServer;
 /** 무엇으로 붙게 되는가의 지문 — 계정 · 비밀번호 판 · 방식. 확인 로그인(길면 30초) 앞뒤를 견줘, 그 사이 바뀐 계정을 ‘확인했다’ 고 승인하지 않게. */
 export const useSig = (ef) => (REFS.isInherited(ef?.source) ? JSON.stringify([ef.source, ef.accountId, KS.accountSecretVersion(KS.accountById(ef.accountId)) || '', KS.accountById(ef.accountId)?.keyRef || '', ef.auth || '', ef.via || '', ef.port ?? null]) : `none:${ef?.issue || ''}`);
 /** still — 로그인하고 돌아와 승인을 적기 바로 앞에서 부른다: 거절할 까닭(그대로 답이 된다)이거나 null(키볼트 가져오기의 접속 시험만 넘긴다). */
-export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = {}, clearOwn = false, verifyServerId = '', by = '', dryRun = false, still = () => null } = {}) {
+export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = {}, clearOwn = false, verifyServerId = '', by = '', dryRun = false, still = () => null, maySend = null } = {}) {   // maySend — 가져오기만 넘긴다: 확인 로그인의 비밀을 보내기 바로 앞에서 묻는다(util/sendGuard.js)
   const si = storesIssue('승인하지 않았습니다'); if (si) return si;
   const list = [...new Set((Array.isArray(ids) ? ids : []).map((x) => t(x, 64)).filter(Boolean))].slice(0, 1000);
   if (!list.length) return { ok: false, code: 'no-servers', reason: '서버를 고르세요.' };
@@ -840,7 +840,7 @@ export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = 
   if (dryRun) return { ok: true, dry: true };
   const verifiedAll = [];
   for (const xs of groups) {
-    const p = await probeOne(xs, { accById, verifyServerId, by, mark: false });
+    const p = await probeOne(xs, { accById, verifyServerId, by, mark: false, maySend }); if (p.withheld) return { ok: false, code: 'slipped', status: 409, withheld: true, reason: p.r.reason };
     if (p.r.kind === 'account-missing') return { ok: false, code: 'account-missing', status: 409, reason: REFS.AUTH_ERROR['account-missing'] };
     if (!p.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${p.server}(${p.account}) 에서 확인하지 못해 아무것도 승인하지 않았습니다 — ${p.r.reason || p.r.kind}${p.tell}`, verified: { server: p.server, account: p.account, ok: false, kind: p.r.kind, ...(p.r.passwordSent ? { passwordSent: true } : {}) }, verifiedAll, ...say };
     verifiedAll.push({ server: p.server, account: p.account, ok: true, kind: p.r.kind });
