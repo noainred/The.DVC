@@ -183,7 +183,17 @@ export function resourceSummary(r, now = Date.now()) {
 
 /** 결정(56~75 남긴 것) 63 ③: 상태가 정상(ok)인데 한 방향(pull 또는 push) 기록이 없는(info 사유) 엣지 수. */
 export function oneWayNoRecordCount(edges) {
-  return (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'ok' && Array.isArray(e.reasons) && e.reasons.some((r) => r === 'pull-none' || r === 'push-none' || r === 'push-claimed-only')).length;
+  return (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'ok' && Array.isArray(e.reasons) && !e.reasons.includes('push-claimed-only') && e.reasons.some((r) => r === 'pull-none' || r === 'push-none')).length;
+}
+
+/**
+ * 정상 엣지 중 ‘확인된 수신 없음’(사유 push-claimed-only) 수 — **한 방향 기록 없음과 따로 센다**(반증 8차 G2 — 재현).
+ *  4차 수정(H1)이 이 사유를 ‘한 방향 기록 없음’ 에 넣어, 머리말이 그 엣지를 ‘한 방향 기록 없음 · 이상이 아닙니다’ 라고 했다 — 그 방향에 요청은 **왔고**
+ *  판정에서 뺐을 뿐이며(상세 · 카드는 ‘확인된 수신 없음’), 이상이 아니라고 단정할 수도 없다(엣지가 아직 공유 토큰으로 올리거나 다른 곳이 그 이름을 쓰는 경우).
+ *  ‘정상 N곳’ 의 수는 어느 쪽으로 세든 같다 — 확인되지 않은 요청이 그 수를 바꾸지 못한다는 4차의 불변식은 그대로다.
+ */
+export function claimedOnlyOkCount(edges) {
+  return (Array.isArray(edges) ? edges : []).filter((e) => e && e.state === 'ok' && Array.isArray(e.reasons) && e.reasons.includes('push-claimed-only')).length;
 }
 
 /**
@@ -237,10 +247,15 @@ export function headerNote(data, now = Date.now()) {
   else if (off && !active) text = `엣지 ${off}곳이 모두 비활성입니다 — 등록부에서 비활성으로 둔 엣지는 이 지도의 판정 대상이 아닙니다. 수집이 필요하면 설정 › 엣지·원격 › 수집 서버(원격)에서 활성으로 바꾸세요.`;
   else {
     // 결정(56~75 남긴 것) 63 ③: '정상' 엣지 중 한 방향 기록 없음(info — pull-none · push-none)은 정상과 따로 센다(판정은 그대로 — 이상 아님, 문구만).
+    //   반증 8차 G2: ‘확인된 수신 없음’(push-claimed-only)은 그 옆에 **따로** 센다 — 기록이 없는 것이 아니고, 이상이 아니라고 말하지도 않는다.
     const oneWay = oneWayNoRecordCount(data.edges);
-    text = oneWay
-      ? `${scope} — 정상 ${Math.max(0, (by.ok || 0) - oneWay)}곳 · 한 방향 기록 없음 ${oneWay}곳입니다(한 방향 기록 없음은 이상이 아닙니다 — 노드를 누르면 어느 방향인지 나옵니다 · 마지막 조회 ${ageText(data.at, now)}).`
-      : `${scope} 모두 pull·push 가 정상입니다(마지막 조회 ${ageText(data.at, now)}).`;
+    const claimed = claimedOnlyOkCount(data.edges);
+    if (oneWay || claimed) {
+      const counts = [`정상 ${Math.max(0, (by.ok || 0) - oneWay - claimed)}곳`, oneWay ? `한 방향 기록 없음 ${oneWay}곳` : '', claimed ? `확인된 수신 없음 ${claimed}곳` : ''].filter(Boolean).join(' · ');
+      const notes = [oneWay ? '한 방향 기록 없음은 이상이 아닙니다' : '', claimed ? '확인된 수신 없음은 그 엣지의 토큰으로 확인된 push 가 없고 같은 이름의 공유 토큰 요청은 판정에 넣지 않았다는 뜻입니다' : ''].filter(Boolean).join(' · ');
+      const hint = claimed ? '노드를 누르면 사유와 조치가 나옵니다' : '노드를 누르면 어느 방향인지 나옵니다';
+      text = `${scope} — ${counts}입니다(${notes} — ${hint} · 마지막 조회 ${ageText(data.at, now)}).`;
+    } else text = `${scope} 모두 pull·push 가 정상입니다(마지막 조회 ${ageText(data.at, now)}).`;
   }
   if (c.unassigned) text += ` 담당 엣지를 알 수 없는 자원 ${c.unassigned}개는 그래프에 붙이지 않고 아래 목록에 두었습니다.`;
   return { tone: by.fail ? 'red' : (by.warn || by.unknown) ? 'amber' : (off && !active) ? 'muted' : 'green', text };

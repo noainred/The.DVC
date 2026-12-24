@@ -1,10 +1,12 @@
 /** 통신 지도 문구 회귀 — ‘기록 없음’ 을 정상으로 칠하지 않는다 · 첫 조회는 입자 없음 · null 은 0 이 아니다. */
 import { describe, it, expect } from 'vitest';
 import {
-  STATE_LABEL, STATE_COLOR, REASON_TEXT, RES_STATE_LABEL, RES_STATE_COLOR, bytesText, spanText, headerNote, oneWayNoRecordCount, activityOf, edgeSummary, resourceSummary, LEGEND_NOTES, pullAtRow,
+  STATE_LABEL, STATE_COLOR, REASON_TEXT, RES_STATE_LABEL, RES_STATE_COLOR, bytesText, spanText, headerNote, oneWayNoRecordCount, claimedOnlyOkCount, activityOf, edgeSummary, resourceSummary, LEGEND_NOTES, pullAtRow,
   rejectNameNote, pushClaimedText, pushStateLabel, PUSH_LABEL, unknownMeta, unknownFillText, displayReasons,
 } from './commMapText.js';
 import fs from 'node:fs';
+import path from 'node:path';
+import { stripComments } from '../../test/_stripComments.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -77,6 +79,14 @@ describe('commMapText', () => {
     expect(d.text.startsWith('엣지 2곳이 모두 비활성입니다 — ')).toBe(true);
     expect(d.text).not.toMatch(/정상입니다|확인 불가/);
     expect(d.text).not.toMatch(/`/);
+    // 반증 8차(살아남은 변이): 문장 전체를 고정한다(‘판정 대상이 아닙니다’ 를 뒤집어도 통과했다) · 전부 비활성이어도 미배정 꼬리는 붙는다
+    expect(d.text).toBe('엣지 2곳이 모두 비활성입니다 — 등록부에서 비활성으로 둔 엣지는 이 지도의 판정 대상이 아닙니다. 수집이 필요하면 설정 › 엣지·원격 › 수집 서버(원격)에서 활성으로 바꾸세요.');
+    const dTail = headerNote({ at: NOW - 5000, counts: { edges: 2, unassigned: 3, byState: { disabled: 2 } } }, NOW);
+    expect(dTail.tone).toBe('muted');
+    expect(dTail.text.endsWith(' 담당 엣지를 알 수 없는 자원 3개는 그래프에 붙이지 않고 아래 목록에 두었습니다.')).toBe(true);
+    // 비활성이 섞여도 활성이 하나라도 정상이면 초록이다(회색은 **전부** 비활성일 때만) · 주기가 꺼진 중앙에서도 범위 글자는 같다
+    expect(headerNote({ at: NOW - 5000, counts: { edges: 2, byState: { ok: 1, disabled: 1 } } }, NOW).tone).toBe('green');
+    expect(headerNote({ at: NOW, hub: { pullIntervalMs: 0 }, counts: { edges: 2, byState: { disabled: 1, unknown: 1 } } }, NOW).text.startsWith('활성 엣지 1곳(비활성 1곳 제외) 전부 ‘확인 불가’ 입니다 — 중앙의 엣지 pull 주기가 꺼져 있어')).toBe(true);
     // 한 방향 기록 없음 갈래도 같은 범위 글자를 쓴다(비활성 1 은 ‘제외’ 로)
     const edges = [{ id: 'a', state: 'ok', reasons: [] }, { id: 'b', state: 'ok', reasons: ['push-none'] }, { id: 'e', state: 'disabled', reasons: ['disabled'] }];
     const w = headerNote({ at: NOW - 5000, edges, counts: { edges: 3, byState: { ok: 2, disabled: 1 } } }, NOW);
@@ -87,7 +97,7 @@ describe('commMapText', () => {
     // 비활성이 없으면 글자가 그대로다
     expect(headerNote({ at: NOW, hub: { pullIntervalMs: 60_000 }, counts: { edges: 3, byState: { unknown: 3 } } }, NOW).text.startsWith('엣지 3곳 전부 ‘확인 불가’ 입니다 — ')).toBe(true);
     // 1초 미만 주기는 ‘한 주기(0초)’ 라고 적지 않는다(닿지 않는 값의 방어 — 숫자 없이)
-    for (const ms of [1, 300, 999]) { expect(unknownFillText(ms)).toBe(unknownFillText(null)); expect(unknownFillText(ms)).not.toMatch(/0초/); }
+    for (const ms of [0.4, 1, 300, 999, 999.9]) { expect(unknownFillText(ms)).toBe(unknownFillText(null)); expect(unknownFillText(ms)).not.toMatch(/0초/); }
     expect(unknownFillText(1000)).toMatch('한 주기(1초) 안에');
   });
   it('결정(56~75) 63 ③ — 정상 중 한 방향 기록 없음(info)은 따로 센다 · 판정(색)은 그대로', () => {
@@ -238,10 +248,42 @@ describe('push 근거 문구', () => {
     expect(REASON_TEXT['push-claimed-only'].fix).toBe(REASON_TEXT['push-claimed-only-expected'].fix);
     expect(REASON_TEXT['push-claimed-only'].fix).toMatch(/설정 › 엣지 토큰 맞추기/);
     for (const k of ['push-claimed-only', 'push-claimed-only-expected']) expect(REASON_TEXT[k].title).not.toMatch(/수신 기록이 없습니다/);
-    // 정상 엣지의 '한 방향 기록 없음' 수는 검증되지 않은 요청으로 달라지지 않는다(사유만 바뀐다)
+    // 반증 8차 G2(재현): ‘확인된 수신 없음’ 은 ‘한 방향 기록 없음’ 에 넣지 않고 따로 센다 — 그 방향에 요청은 왔고(뺐을 뿐) ‘이상이 아닙니다’ 라고 말할 수 없다.
+    //   ‘정상 N곳’ 의 수는 확인되지 않은 요청으로 달라지지 않는다(4차의 불변식 — 글자가 ‘한 방향 기록 없음’ 에서 ‘확인된 수신 없음’ 으로 옮겨 갈 뿐).
     expect(oneWayNoRecordCount([{ id: 'a', state: 'ok', reasons: ['push-none'] }])).toBe(1);
-    expect(oneWayNoRecordCount([{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }])).toBe(1);
+    expect(oneWayNoRecordCount([{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }])).toBe(0);
+    expect(claimedOnlyOkCount([{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }])).toBe(1);
+    expect(claimedOnlyOkCount([{ id: 'a', state: 'ok', reasons: ['push-none'] }, { id: 'b', state: 'unknown', reasons: ['pull-none', 'push-claimed-only'] }])).toBe(0);
     expect(oneWayNoRecordCount([{ id: 'a', state: 'warn', reasons: ['push-claimed-only-expected'] }])).toBe(0);
+    expect(claimedOnlyOkCount([{ id: 'a', state: 'warn', reasons: ['push-claimed-only-expected'] }])).toBe(0);
+    expect(claimedOnlyOkCount(null)).toBe(0);
+    const NOW8 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const before = headerNote({ at: NOW8 - 5000, edges: [{ id: 'a', state: 'ok', reasons: ['push-none'] }, { id: 'b', state: 'ok', reasons: [] }], counts: { edges: 2, byState: { ok: 2 } } }, NOW8);
+    const after = headerNote({ at: NOW8 - 5000, edges: [{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }, { id: 'b', state: 'ok', reasons: [] }], counts: { edges: 2, byState: { ok: 2 } } }, NOW8);
+    expect(before.text).toBe('엣지 2곳 — 정상 1곳 · 한 방향 기록 없음 1곳입니다(한 방향 기록 없음은 이상이 아닙니다 — 노드를 누르면 어느 방향인지 나옵니다 · 마지막 조회 5초 전).');
+    expect(after.text).toBe('엣지 2곳 — 정상 1곳 · 확인된 수신 없음 1곳입니다(확인된 수신 없음은 그 엣지의 토큰으로 확인된 push 가 없고 같은 이름의 공유 토큰 요청은 판정에 넣지 않았다는 뜻입니다 — 노드를 누르면 사유와 조치가 나옵니다 · 마지막 조회 5초 전).');
+    expect(after.text).not.toMatch(/한 방향 기록 없음|이상이 아닙니다|모두 pull·push 가 정상/);
+    expect(after.tone).toBe('green');   // 판정(색)은 서버 상태 그대로 — 이 엣지의 상태는 정상(info 사유)이다
+    // 둘이 섞이면 둘 다 적고, 정상 수에서 둘 다 뺀다. 비활성이 있으면 범위 글자도 같이
+    const both = headerNote({ at: NOW8 - 5000, edges: [{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }, { id: 'b', state: 'ok', reasons: ['pull-none'] }, { id: 'c', state: 'ok', reasons: [] }, { id: 'd', state: 'disabled', reasons: ['disabled'] }], counts: { edges: 4, byState: { ok: 3, disabled: 1 } } }, NOW8);
+    expect(both.text).toBe('활성 엣지 3곳(비활성 1곳 제외) — 정상 1곳 · 한 방향 기록 없음 1곳 · 확인된 수신 없음 1곳입니다(한 방향 기록 없음은 이상이 아닙니다 · 확인된 수신 없음은 그 엣지의 토큰으로 확인된 push 가 없고 같은 이름의 공유 토큰 요청은 판정에 넣지 않았다는 뜻입니다 — 노드를 누르면 사유와 조치가 나옵니다 · 마지막 조회 5초 전).');
+  });
+  it('사유 push-claimed-only 를 읽는 웹 소스는 commMapText.js 의 정해진 자리뿐이다(반증 8차 G2 — 한 상태의 글자가 자리마다 달라지지 않게)', () => {
+    // 5차(R2 · R3)에 상세 · 카드 · 3단 지도의 글자를 맞췄는데 머리말 집계 한 곳이 빠져 ‘한 방향 기록 없음 · 이상이 아닙니다’ 로 남았다(8차 G2).
+    // 이 사유를 새로 읽는 자리가 생기면 여기서 걸린다 — 그 자리의 글자가 ‘확인된 수신 없음’ 과 맞는지 보고 수를 고칠 것.
+    const dir = path.dirname(new URL(import.meta.url).pathname);
+    const root = path.resolve(dir, '../..');
+    const hits = {};
+    const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, f.name);
+      if (f.isDirectory()) { walk(full); continue; }
+      if (!/\.(js|jsx)$/.test(f.name) || /\.test\.jsx?$/.test(f.name)) continue;
+      const n = (stripComments(fs.readFileSync(full, 'utf8')).match(/push-claimed-only/g) || []).length;
+      if (n) hits[path.relative(root, full)] = n;
+    } };
+    walk(root);
+    // REASON_TEXT 두 열쇠 · unknownMeta(두 사유) · oneWayNoRecordCount(제외) · claimedOnlyOkCount(셈) = 6
+    expect(hits).toEqual({ [path.join('views', 'tools', 'commMapText.js')]: 6 });
   });
   it('화면이 두 문구를 쓴다 — 고정 문구(늘 미검증)를 박아 두지 않는다', () => {
     const src = fs.readFileSync(new URL('./CommMap.jsx', import.meta.url), 'utf8');
