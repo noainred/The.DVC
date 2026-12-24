@@ -5,5 +5,7 @@
 import { authAddr, createAuthGuard } from '../util/authGuard.js';
 
 /** 접속처 — 주소 + 그 수집 방식이 붙는 포트(등록부 sanAccessMoved 와 같은 칸). */
-const placeOf = (d) => authAddr(d.host, d.collectMethod === 'rest' ? `rest:${Number(d.httpsPort) || 443}` : `ssh:${Number(d.sshPort) || 22}`);
-export const sanAuthGuard = createAuthGuard({ file: 'sanswitch-auth-stops.json', placeOf });
+const restPlace = (d) => authAddr(d.host, `rest:${Number(d.httpsPort) || 443}`);
+const sshPlace = (d) => authAddr(d.host, `ssh:${Number(d.sshPort) || 22}`);
+const placeOf = (d) => (d.collectMethod === 'rest' ? restPlace(d) : sshPlace(d));
+export const sanAuthGuard = createAuthGuard({ file: 'sanswitch-auth-stops.json', placeOf, kinOf: (d) => [restPlace(d), sshPlace(d)] });

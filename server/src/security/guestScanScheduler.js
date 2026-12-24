@@ -463,7 +463,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
               if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
             }
             breaker.ok(dev);
-            vmGuard.clearAuthStop(id);
+            vmGuard.clearAuthStop(id, { dev });   // 통한 자격 — 못 읽는 동안 그 비밀번호만 연다(OS 판별 · GPU 수집과 같다)
             // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
             acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id });
           } catch (e) {
@@ -474,7 +474,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
               await acct.reject(g, j.vcenterId, e.message, v.id);   // 서로 다른 VM 셈(12회차 R12-M1)
             } else {
               // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
-              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id }); }
+              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id, { dev }); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id }); }
               else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
               errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
             }

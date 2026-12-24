@@ -175,6 +175,16 @@ test('⑬-2 재시작 뒤 첫 확인 — 기록이 다른 접속처의 것이면
   G = boot(); assert.equal(G.authStopFor({ id: 'd1', username: 'root', password: PW }).attempts, 1, '접속처를 모르는 대상은 자격만 본다');
 });
 
+test('⑬-4 수집 방식만 다른 접속처 글자는 같은 곳이다 — 뺐다 다시 넣음 · 재시작 뒤 첫 확인에서 풀지 않고 파일의 글자를 맞춘다 · 주소가 다르면 푼다', async () => {
+  const { sanAuthGuard: G } = await import('../src/sanswitch/authGuard.js'); const F = G._fileForTest(); const sw = (host, collectMethod = 'ssh', extra = {}) => ({ ...at(host), sshPort: 22, httpsPort: 443, collectMethod, ...extra });
+  const a = sw('192.0.2.1'); const rest = sw('192.0.2.1', 'rest'); const start = () => { G._resetForTest(); G.markAuthStopped('d1', a, '거부'); }; const reboot = () => { G.flush(); const t = fs.readFileSync(F, 'utf8'); G._resetForTest(); fs.writeFileSync(F, t); };
+  for (const [why, next, stays] of [['방식만', rest, true], ['그대로', a, true], ['주소', sw('192.0.2.2'), false], ['방식 · 주소', sw('192.0.2.2', 'rest'), false], ['SSH 포트', sw('192.0.2.1', 'ssh', { sshPort: 2222 }), false]]) {
+    start(); releaseMovedStops(G, [a], [], hostMoved); releaseMovedStops(G, [], [next], hostMoved); assert.equal(G.authStopFor(next)?.attempts ?? null, stays ? 1 : null, `뺐다 다시 넣음 — ${why}`);
+    start(); reboot(); assert.equal(G.authStopFor(next)?.attempts ?? null, stays ? 1 : null, `재시작 뒤 첫 확인 — ${why}`);
+  }
+  start(); reboot(); G.authStopFor(rest); G.flush(); assert.equal(JSON.parse(fs.readFileSync(F, 'utf8')).d1.addrHash, short('192.0.2.1|rest:443'), '파일의 글자를 지금 방식으로 맞춘다 — 다음에 그 방식의 포트만 고쳐도 가를 수 있게'); G._resetForTest();
+});
+
 test('⑬-3 접속처 글자의 모양 — 바꾸면 업그레이드 때 멈춰 있던 대상이 모두 한 번씩 로그인한다(바꾸지 말 것)', async () => {
   const L = { username: 'u', password: PW, host: '192.0.2.1' }; const S = [
     ['../src/storage/authGuard.js', 'storageAuthGuard', { ...L, type: 'isilon' }, '192.0.2.1|ssh:22'], ['../src/storage/authGuard.js', 'storageAuthGuard', { ...L, type: 'isilon', collectMethod: 'ssh', sshPort: '2222' }, '192.0.2.1|ssh:2222'], ['../src/storage/authGuard.js', 'storageAuthGuard', { ...L, type: 'powerstore', sshPort: 22 }, '192.0.2.1|'], ['../src/storage/authGuard.js', 'storageAuthGuard', { ...L, type: 'vmax', collectMethod: 'ssh' }, '192.0.2.1|'],
@@ -305,6 +315,14 @@ const movedCase = (name, { guard, save, now, from, keep = [], to, loose = [], st
     // 재시작 뒤의 첫 확인에도(같은 파일을 읽는 새 가드 — 접속처 글자가 달라졌으면 기록도 함께 맞춰져 있어야 한다)
     guard.flush(); fs.copyFileSync(guard._fileForTest(), fileOf('mv-boot-auth-stops.json')); const G2 = createAuthGuard({ file: 'mv-boot-auth-stops.json', placeOf: guard._placeForTest }); assert.equal(G2.authStopFor(dev())?.attempts, 1, `${name} — ${JSON.stringify(k)} 뒤에 재시작해도`);
     save(id, from); assert.equal(stop()?.attempts, 1);
+    // 정지 기록 파일을 못 읽는 동안 고쳐도(파일의 기록은 옛 글자 그대로다 — 다른 접속처로 읽으면 거부된 비밀번호가 고친 대수만큼 나간다). 한 번 고침 · 고쳤다 되돌림 · 되돌렸다 다시 고침
+    const F = guard._fileForTest(); guard.flush(); const kept = fs.readFileSync(F); const boot = () => createAuthGuard({ file: 'mv-boot-auth-stops.json', placeOf: guard._placeForTest, kinOf: guard._kinForTest }).authStopFor(dev())?.attempts;
+    const blind = (steps, then) => { guard._resetForTest(); fs.rmSync(F, { force: true }); fs.mkdirSync(F); assert.ok(guard.unreadable(), '전제 — 못 읽는다'); for (const x of steps) save(id, { ...from, ...x }); fs.rmdirSync(F); fs.writeFileSync(F, kept); then(); guard._resetForTest(); fs.writeFileSync(F, kept); save(id, from); assert.equal(stop()?.attempts, 1); };
+    for (const path of [[k], [k, {}], [k, {}, k]]) blind(path, () => {
+      const say = `${name} — 못 읽는 동안 ${JSON.stringify(path)} 로 고친 뒤`; fs.writeFileSync(fileOf('mv-boot-auth-stops.json'), kept); assert.equal(boot(), 1, `${say} 읽히기 전에 재시작해도 멈춘 채다`);
+      shifted(31_000, () => { assert.equal(guard.unreadable(), null); assert.equal(stop()?.attempts, 1, `${say} 파일이 읽혀도 멈춘 채다`); }); guard.flush(); fs.copyFileSync(F, fileOf('mv-boot-auth-stops.json')); assert.equal(boot(), 1, `${say} 읽힌 뒤 재시작해도`);
+    });
+    for (const t of to) if (!loose.includes(t)) blind([k, { ...k, ...t }, t], () => shifted(31_000, () => { assert.equal(guard.unreadable(), null); assert.equal(stop(), null, `${name} — 못 읽는 동안 ${JSON.stringify(k)} 에 이어 접속처(${JSON.stringify(t)})를 고쳤으면 풀린다`); }));
   }
   for (const t of to) {
     guard._resetForTest(); save(id, from); mark(); const old = dev(); assert.ok(stop());

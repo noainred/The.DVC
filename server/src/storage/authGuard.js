@@ -29,7 +29,10 @@ import { normalizeCollectMethod } from './types.js';
 import { authAddr, createAuthGuard, credHashOf as sharedCredHashOf, isAuthFailureText } from '../util/authGuard.js';
 
 /** 접속처 — 등록부의 '접속처가 바뀌었다'(storageAccessMoved)와 같은 칸: 주소 + SSH 로 붙을 때의 포트. 등록부가 접속처를 고친 저장에서 푼다(registry.js persist). */
-export const storageAuthGuard = createAuthGuard({ file: 'storage-auth-stops.json', placeOf: (d) => authAddr(d.host, normalizeCollectMethod(String(d.type || '').trim(), String(d.collectMethod || '')) === 'ssh' ? `ssh:${Number(d.sshPort) || 22}` : '') });
+const sshPlace = (d) => authAddr(d.host, `ssh:${Number(d.sshPort) || 22}`);
+const apiPlace = (d) => authAddr(d.host, '');
+const isSsh = (d) => normalizeCollectMethod(String(d.type || '').trim(), String(d.collectMethod || '')) === 'ssh';
+export const storageAuthGuard = createAuthGuard({ file: 'storage-auth-stops.json', placeOf: (d) => (isSsh(d) ? sshPlace(d) : apiPlace(d)), kinOf: (d) => [sshPlace(d), apiPlace(d)] });
 
 /**
  * 스냅샷이 '인증 실패' 인가. 수집기들이 던지는 문구는

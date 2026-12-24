@@ -510,7 +510,7 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
     'storage/nodeLoadPoller.js': [1, 0], 'storage/poller.js': [1, 0], 'store.js': [1, 0], 'veeam/em/poller.js': [1, 0], 'veeam/poller.js': [1, 0],
   };
   const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p, out); else if (e.name.endsWith('.js')) out.push(p); } return out; };
-  const got = {};
+  const got = {}; const bare = {};
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f).split(path.sep).join('/');
     if (rel === 'util/authGuard.js') continue;
@@ -519,8 +519,12 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
     const calls = [...code.matchAll(/(?<![\w$])(?:[\w$.?]+\.)?clearAuthStop\(([^;\n]*)/g)].filter((m) => !/(?:function|const|let)\s+$/.test(code.slice(Math.max(0, m.index - 12), m.index)));
     if (!calls.length) continue;
     got[rel] = [calls.length, calls.filter((m) => /verified:\s*false/.test(m[1])).length];
+    const n = calls.filter((m) => !/verified:\s*false/.test(m[1]) && !/\bdev\b\s*[:,}]/.test(m[1])).length; if (n) bare[rel] = n;
   }
   assert.deepEqual(got, TABLE);
+  // v3.130.1: 성공 신호는 통한 자격({ dev })을 넘긴다 — 넘기지 않으면 못 읽는 동안 옛 비밀번호의 늦은 성공이, 그사이 고친(아무 데서도 통한 적 없는) 비밀번호를 열어 같은 계정의 대상 전부가 로그인한다(재현 — 게스트 조사 5대).
+  //   넘기지 않는 자리: 계정 장부(세대 규칙이 따로 본다) · Bareos 자동 설정(폴백) · 받은 것을 그대로 넘기는 둘(무리 가드 3 · 스토리지의 옛 이름).
+  assert.deepEqual(bare, { 'ossec/acctGate.js': 2, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 3, 'storage/authGuard.js': 1 });
 });
 
 /* ── ⑩ 보이게 하기 ──────────────────────────────────────────────────────── */
