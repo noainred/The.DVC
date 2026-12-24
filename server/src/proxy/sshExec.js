@@ -220,6 +220,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     }
     // password 대신 keyboard-interactive 만 허용하는 서버 지원(ssh2는 명시적으로 켜야 시도).
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
+    // ⚠ ‘또 물으면 답하지 않는다’ 로 바꾸지 말 것 — 틀린 비밀번호가 물은 수만큼 나가는 것을 알고 둔다. 두 단계로 묻는 서버(PAM 을 겹친 LDAP 등)와 구분할 길이 없다: 끊는 판을 세 번 만들었고 세 번 다 맞는 비밀번호가 막혔다(설계 key-vault §12 · 회귀 keyvaultImportAnswer K1~K3).
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)

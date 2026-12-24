@@ -34,7 +34,7 @@ import { pushAll } from '../util/pushAll.js';
 import { baseUrlOf } from './registry.js';
 import * as P from './parse.js';
 import * as L3P from './l3/parse.js';   // v3.62 ⑭ 경로 추적 — 인터페이스 IP · 경로 표 · ARP(추정 경로)
-import { guardSend, heldMark, isWithheld, sendGate } from '../util/sendGuard.js';
+import { guardSend, heldMark, isAnswer, isWithheld, secretLog, sendGate } from '../util/sendGuard.js';
 import { PARTS_EVERY_MS } from './faults.js';   // v3.41 반증 F5: VLAN · 채널 · MLAG 기억 시간 = 부품 주기 × 3
 
 // 2026-10-09 S-02: 서버별 `verifyTls`(등록 폼 체크박스)가 true 면 CA 체인만(엄격), 아니면(기본) CA 체인 또는 장비별 승인 지문
@@ -291,13 +291,14 @@ export function accessTokenFromSetCookie(values) {
  * 세션을 연다. 반환: { get(path) → {ok,status,text?,reason?}, logout(), base }.
  * @throws CvpAuthError 로그인 401/403
  */
-export async function openSession(server, { signal, leftMs = null, maySend = null } = {}) {
+export async function openSession(server, { signal, leftMs = null, maySend = null, log = null } = {}) {
   const b = baseUrlOf(server?.host);
   if (b.issue) throw new Error(b.issue);
   const base = b.base;
   const dispatcher = server.verifyTls === true ? dispVerify : dispNoVerify;
   // 비밀을 처음 싣는 요청에서만 묻는다(util/sendGuard.js) — 비밀번호는 로그인, 토큰은 첫 읽기. 한 번 나간 뒤에 끊으면 통했는지를 모르게 된다
-  const first = guardSend(dispatcher, sendGate(maySend, { first: true }));
+  //   log — 비밀번호를 보낸 뒤 답을 들었는지 적는다(시험만 넘긴다). 토큰은 잠기는 계정이 아니라 적지 않는다
+  const first = guardSend(dispatcher, sendGate(maySend, { first: true, onSent: server.authMode === 'password' ? log?.sent : null }));
   let headers = { Accept: 'application/json' };
   let loggedIn = false;
   if (server.authMode === 'password') {
@@ -309,6 +310,7 @@ export async function openSession(server, { signal, leftMs = null, maySend = nul
       });
     } catch (e) { throw new Error(`로그인 요청 실패: ${tlsPeerErrorOf(e)?.message || e?.cause?.code || e?.message || e}`, { cause: e }); } // S-02: 인증서 거부는 문구(지문·조치)를 살린다
     if (isRedirect(res.status)) { try { await res.body?.cancel?.(); } catch { /* */ } throw new Error(`로그인 ${redirectReason(res, base)}`); }
+    if (!res.ok && isAnswer(res.status)) log?.settled();   // 거부했거나 로그인 주소가 없다 — 토큰 없는 2xx 는 맞는지를 말하지 않는다
     if (res.status === 401 || res.status === 403) {
       try { await res.body?.cancel?.(); } catch { /* */ }
       throw new CvpAuthError(`인증 실패(${res.status}) — CVP 계정·비밀번호를 확인하세요`);
@@ -321,7 +323,7 @@ export async function openSession(server, { signal, leftMs = null, maySend = nul
     if (!tok) throw new Error('로그인 응답에 세션 토큰(access_token)이 없습니다 — CVP 버전별 로그인 방식이 다를 수 있습니다');
     if (!RE_HEADER.test(tok)) throw new Error('세션 토큰에 사용 불가 문자가 있습니다');
     headers = { ...headers, Cookie: `access_token=${tok}` };
-    loggedIn = true;
+    loggedIn = true; log?.settled();
   } else {
     const t = String(server.token || '').trim();
     if (!t) throw new CvpAuthError('인증 실패 — 서비스 계정 토큰이 없습니다');
@@ -945,13 +947,13 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
  *   `sample`(상태·오류 본문 앞부분)을 함께 돌려준다 — 등록 화면에서 '어떤 응답이 왔는가' 를 바로 보게(경로 후보를 좁힐 근거).
  */
 export async function testCvp(server, { signal, maySend = null } = {}) {
-  const t0 = Date.now();
+  const t0 = Date.now(); const log = secretLog();
   let last = null; // 마지막 응답 표본(성공·실패 무관) — 실패 사유 옆에 붙인다
   const sampleOf = (p, r) => (r.ok
     ? { path: p, status: r.status, ok: true, bytes: Buffer.byteLength(r.text), head: capStr(r.text, SAMPLE_HEAD_CHARS) }
     : { path: p, status: r.status, ok: false, bytes: Buffer.byteLength(r.head || ''), head: capStr(r.head || '', SAMPLE_HEAD_CHARS), reason: capStr(r.reason, 300) });
   try {
-    const sess = await openSession(server, { signal, maySend });
+    const sess = await openSession(server, { signal, maySend, log });
     try {
       let redirected = ''; let got = server.authMode === 'password';   // 토큰 방식은 로그인 단계가 없다 — 2xx 를 한 번이라도 받아야 ‘통했다’ 고 말할 수 있다
       for (const p of CANDIDATES.inventory) {
@@ -979,6 +981,6 @@ export async function testCvp(server, { signal, maySend = null } = {}) {
       return { ok: false, ms: Date.now() - t0, reason: redirected || (got ? '로그인은 됐지만 장비 인벤토리 경로를 읽지 못했습니다(후보 경로 전부 실패)' : `장비 인벤토리 경로를 읽지 못했습니다(후보 경로 전부 실패 · 마지막 응답 ${last?.status || '없음'}) — 토큰이 맞는지는 확인하지 못했습니다`), ...(last ? { sample: last } : {}) };
     } finally { await sess.logout(); }
   } catch (e) {
-    return { ok: false, ms: Date.now() - t0, reason: e?.message || String(e), authFailed: !!e?.authFailed, ...heldMark(e), ...(last ? { sample: last } : {}) };
+    return { ok: false, ms: Date.now() - t0, reason: e?.message || String(e), authFailed: !!e?.authFailed, ...log.mark(), ...heldMark(e), ...(last ? { sample: last } : {}) };
   }
 }
