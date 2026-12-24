@@ -70,7 +70,7 @@ vi.mock('../api.js', async (orig) => {
 });
 if (typeof globalThis.window === 'undefined') globalThis.window = { location: { hash: '' }, history: { replaceState() {} }, addEventListener() {}, removeEventListener() {}, confirm: () => true };
 const { HierTab, AccountsTab } = await import('./ServerAccessHier.jsx'); const { default: BmStorageTool } = await import('./tools/BmStorageTool.jsx'); const { default: BmOnboardPanel } = await import('./tools/BmOnboardPanel.jsx'); const { CsvImportModal } = await import('../components/CsvBulkModals.jsx');
-const { serverSplitText, splitFormNote, usesSharedPassword, verifiedText, SPLIT_MISSING_WHY } = await import('./serverAccessText.js'); const { serverStatus } = await import('./sshAccessText.js');
+const { serverSplitText, splitFormNote, usesSharedPassword, verifiedText, SPLIT_MISSING_WHY, accountUsers, sourceCounts, leafText, serverSides } = await import('./serverAccessText.js'); const { default: SshAccessSettings, SecurityTab, ServersTab, FoldersTab } = await import('./SshAccessSettings.jsx'); const { default: SecretsSettings } = await import('./SecretsSettings.jsx'); const { serverStatus } = await import('./sshAccessText.js');
 
 function mount(Comp, props = {}) {
   const rt = { Comp, props, slots: [], i: 0, out: null, pending: [], queued: false, renders: 0, dead: false };
@@ -190,13 +190,16 @@ describe('문구 도우미', () => {
 
 describe('베어메탈 스토리지 — 서버 폼', () => {
   const bm = { id: 'x', name: 'bm-1', host: '10.0.0.5', port: 22, username: 'monitor', agent: '', dispatch: 'poll', groups: [], mounts: ['/'], enabled: true, credRef: 'a1', hasPassword: false, split: { acct: 'a1', login: 'monitor', at: 1, state: 'ok' } };
-  const data = (over = {}) => ({ ok: true, total: { count: 1, size: 0, used: 0, avail: 0, pct: null }, groups: [], servers: [{ id: 'x', name: 'bm-1', host: '10.0.0.5', groups: [], mounts: [], agent: '', enabled: true }], config: [bm], settings: { intervalMinutes: 10 }, status: {}, agents: [], datacenters: [], keyvault: true, ...over });
+  const data = (over = {}) => ({ ok: true, total: { count: 1, size: 0, used: 0, avail: 0, pct: null }, groups: [], servers: [{ id: 'x', name: 'bm-1', host: '10.0.0.5', groups: [], mounts: [], agent: '', enabled: true }], config: [bm], settings: { intervalMinutes: 10 }, status: {}, agents: [], datacenters: [], keyvault: false, ...over });
   const form = async (d) => { H.api.fetchJson = async (p) => (p.includes('auth-choices') ? { ok: true, keys: [], accounts: [{ id: 'a1', name: '공용-모니터', username: 'monitor', selectable: true }, { id: 'a2', name: '새-모니터', username: 'monitor', selectable: true, splitOther: true }, { id: 'a3', name: '다른-이름', username: 'svc', selectable: true }] } : p === '/tools/bm-storage' ? d : { ok: true }); H.api.usePolling = () => ({ data: null });
     const rt = await open(BmStorageTool, {}); await click(buttons(rt, /^(수정|편집)$/)[0]); await new Promise((r) => setTimeout(r, 340)); await flush(); return rt; };
   it('안내가 비밀번호 칸 위에 있고, 주소를 바꾸면 폐기를 먼저 말한다 · 공통 계정만 쓰는 서버에는 없다', async () => {
     let rt = await form(data()); const head = attr(rt, 'data-bm-split'); expect(textOf(head[0])).toMatch(/^공통 계정 ‘공용-모니터’ 의 이름에 이 서버만의 비밀번호를 씁니다 — 아래 비밀번호 칸에/); const order = all(rt, (e) => e === head[0] || (e.type === 'input' && e.props.type === 'password')); expect(order[0]).toBe(head[0]); expect(attr(rt, 'data-bm-split-drop')).toHaveLength(0);
     all(rt, (e) => e.type === 'input' && e.props.value === '10.0.0.5')[0].props.onChange({ target: { value: '10.0.0.9' } }); await flush(); expect(textOf(attr(rt, 'data-bm-split-drop')[0])).toMatch(/이 서버만의 비밀번호를 지웁니다/); unmount(rt);
     rt = await form(data({ config: [{ ...bm, split: undefined }] })); expect(attr(rt, 'data-bm-split')).toHaveLength(0); unmount(rt);
+    // 키볼트가 켜진 포탈에는 비밀번호 칸이 없다 — 상태 한 줄이 이 서버만의 비밀번호라고 말하고, 주소를 바꾸면 계정을 지운다고 먼저 말한다
+    rt = await form(data({ keyvault: true, config: [{ ...bm, access: { source: 'own', split: true, who: 'monitor' } }] })); expect(attr(rt, 'data-bm-split')).toHaveLength(0); expect(all(rt, (e) => e.type === 'input' && e.props.type === 'password')).toHaveLength(0); expect(all(rt, (e) => typeof e.type === 'function' && e.props.notice && !e.props.compact).map((e) => e.props.notice.why).join(' ')).toContain('이 서버만의 비밀번호로');
+    all(rt, (e) => e.type === 'input' && e.props.value === '10.0.0.5')[0].props.onChange({ target: { value: '10.0.0.9' } }); await flush(); expect(textOf(rt.out)).toContain('이 서버에 정해 둔 계정(비밀번호 · 키 · 고른 계정 · 물려받기 승인)을 지웁니다'); unmount(rt);
   });
 
   it('로그인 이름이 같은 다른 공통 계정을 고르면 저장하기 전에 말한다(고르기 목록의 splitOther 를 그대로 따른다) · 저장은 막지 않는다', async () => {
@@ -218,6 +221,10 @@ describe('베어메탈 스토리지 — 서버 폼', () => {
     let rt = await form(data()); await typeIn(rt, hostBox, '10.0.0.9'); await typeIn(rt, (p) => p.autoComplete === 'one-time-code', '123456'); expect((await saveWith(rt, { ok: true })).otp).toBe('123456'); unmount(rt);
     rt = await form(data()); expect(otpBox(rt)).toHaveLength(0); const e = Object.assign(new Error('403'), { status: 403, body: { ok: false, needOtp: true, reason: '본인 OTP 가 필요합니다' } }); await saveWith(rt, e); expect(otpBox(rt)).toHaveLength(1); expect(textOf(rt.out)).toMatch(/본인 OTP 가 필요합니다/); expect('otpAsk' in (await saveWith(rt, { ok: true }))).toBe(false); unmount(rt);
     const u0 = H.user; H.user = { name: 'adm', role: 'admin', settingsOwnerTier: false }; try { rt = await form(data()); await typeIn(rt, hostBox, '10.0.0.9'); expect(otpBox(rt)).toHaveLength(0); unmount(rt); } finally { H.user = u0; }
+  });
+  it('키볼트가 켜진 포탈 — 저장 본문에 계정 칸이 하나도 없고, 묶인 서버의 주소를 바꿔도 OTP 칸을 미리 열지 않는다(서버가 요구하면 연다)', async () => {
+    const d = () => data({ keyvault: true, config: [{ ...bm, access: { source: 'own', split: true, who: 'monitor' } }] }); let rt = await form(d()); await typeIn(rt, (p) => p.value === 'bm-1', 'bm-2'); let b = await saveWith(rt, { ok: true }); expect(['username', 'password', 'keyRef', 'credRef', 'osAuth', 'passwordFor', 'auth', 'otp'].filter((k) => k in b)).toEqual([]); expect([b.id, b.name, b.host, b.port]).toEqual(['x', 'bm-2', '10.0.0.5', 22]); unmount(rt);
+    rt = await form(d()); await typeIn(rt, hostBox, '10.0.0.9'); expect(otpBox(rt)).toHaveLength(0); await saveWith(rt, Object.assign(new Error('403'), { status: 403, body: { ok: false, needOtp: true, reason: '본인 OTP 가 필요합니다' } })); expect(otpBox(rt)).toHaveLength(1); await typeIn(rt, (p) => p.autoComplete === 'one-time-code', '123456'); b = await saveWith(rt, { ok: true }); expect([b.otp, 'credRef' in b]).toEqual(['123456', false]); unmount(rt);
   });
   it('저장 · 삭제가 말한다 — 지운 이 서버만의 비밀번호 · 그대로 둔 비밀번호(note) · 삭제 확인 창과 삭제 뒤', async () => {
     let rt = await form(data()); await typeIn(rt, hostBox, '10.0.0.9'); await saveWith(rt, { ok: true, droppedSecrets: ['split'] }); expect(textOf(rt.out)).toMatch(/주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다/); expect(buttons(rt, /^저장$/)).toHaveLength(1); unmount(rt);
@@ -263,6 +270,63 @@ describe('서버 등록(CSV) · CSV 모달 — 이 서버만의 비밀번호', (
       const go = () => buttons(rt, /가져오기 실행/)[0]; const box = () => all(rt, (e) => e.type === 'input' && e.props.autoComplete === 'one-time-code'); expect(go().props.disabled).toBe(blocked); expect(box()).toHaveLength(blocked ? 1 : 0);
       if (blocked) { expect(go().props.title).toMatch(/본인 OTP/); box()[0].props.onChange({ target: { value: '  ' } }); await flush(); expect(go().props.disabled).toBe(true); box()[0].props.onChange({ target: { value: '123456' } }); await flush(); expect(go().props.disabled).toBe(false); }
       await click(go()); expect(posts.at(-1).otp).toBe(blocked ? '123456' : undefined); unmount(rt);
+    }
+  });
+});
+
+/* 한 서버에 계정 둘 — 전용 계정을 일부 기능에만 쓰면(서버 응답 `sharedSide`) 나머지 기능은 물려받은 계정으로 붙는다. 화면은 두 쪽을 따로 말한다. */
+describe('서버 접속 — 전용 계정을 일부 기능에만 쓰는 서버', () => {
+  const inh = (over = {}) => ({ source: 'corp', access: { source: 'corp' }, accountId: 'a1', accountName: '공용-모니터', loginName: 'monitor', keyMode: 'password', split: '', ...over });
+  const two = (id, side = {}, over = {}) => srv(id, { accountId: '', accountName: '', loginName: 'cmd', username: 'cmd', access: { source: 'own' }, sharedSide: inh(side), ...over });
+  it('서버 표 — 물려받은 쪽의 출처 · 계정 · 거부가 둘째 줄에 있고, 어느 쪽의 일인지 도움말이 먼저 말한다. 전용 계정만 있는 서버에는 둘째 줄이 없다', async () => {
+    const rt = await open(HierTab, props(view([two('1', { refused: { at: 1 } }), srv('2'), two('3', { source: 'none', access: { source: 'none', code: 'no-account' }, accountId: '', accountName: '' })])));
+    const part = attr(rt, 'data-sah-part'); expect(part.map((e) => e.props['data-sah-part'])).toEqual(['source', 'account', 'source']); expect(textOf(part[0])).toMatch(/^전용 계정을 쓰지 않는 기능법인/); expect(textOf(part[1])).toMatch(/^전용 계정을 쓰지 않는 기능공용-모니터monitor/);
+    expect([...walk(part[1])].filter((e) => e.props?.['data-sah-refused'] !== undefined)).toHaveLength(1); expect([...walk(part[1])].find((e) => /물려받은 계정의 상태입니다 — 전용 계정을 쓰는 기능과는 상관없습니다/.test(e.props?.title || ''))).toBeTruthy(); expect(attr(rt, 'data-sah-refused')).toHaveLength(1);
+    expect(textOf(part[2])).toBe('전용 계정을 쓰지 않는 기능물려받을 계정 없음'); unmount(rt);
+  });
+  it('물려받은 쪽이 이 서버만의 비밀번호를 쓰면 표지 · 설명 · 되돌리기가 있다', async () => {
+    const rt = await open(HierTab, props(view([two('1', { split: 'own' })]))); expect(attr(rt, 'data-sah-split').map((e) => e.props['data-sah-split'])).toEqual(['own']); expect(attr(rt, 'data-sah-split-note')).toHaveLength(1); await typeOtp(rt); await click(buttons(rt, /^공통 비밀번호로 되돌리기$/)[0]); expect(sent[0][0]).toBe('/settings/ssh-access/servers/1/shared-password'); unmount(rt);
+  });
+  it('공통 계정 탭 — 물려받은 쪽으로 이 계정을 쓰는 서버도 센다. 그 서버로 다시 확인할 수 있다', async () => {
+    const rt = await open(AccountsTab, props(view([two('1'), two('2', { refused: { at: 1 } }), srv('3', { accountId: 'zz' })]))); await click(buttons(rt, /^한 대로 다시 확인$/)[0]); const sel = all(rt, (e) => e.props?.value === '1' && e.type !== 'option' && e.props.onChange)[0]; expect(sel).toBeTruthy();
+    expect([...walk(sel)].filter((e) => e.type === 'option').map((e) => [e.props.value, textOf(e)])).toEqual([['1', 's-1 (전용 계정을 쓰지 않는 기능만)'], ['2', 's-2 (이 계정을 거부함)']]); unmount(rt);
+  });
+  it('서버 탭 — 상태 칸의 둘째 줄이 물려받은 쪽의 상태를 말한다', async () => {
+    const rt = await open(ServersTab, props(view([two('1', { refused: { at: 1 } }, { hasPassword: true }), srv('2')], { accounts: [acc()] }))); const part = attr(rt, 'data-ssa-part'); expect(part).toHaveLength(1); expect(textOf(part[0])).toMatch(/^전용 계정을 쓰지 않는 기능 — 공용-모니터/); expect(textOf(part[0])).toMatch(/거부/); unmount(rt);
+  });
+  it('머리 숫자 — 물려받은 쪽만 붙지 못하는 서버와 물려받은 쪽의 거부를 센다. 그런 서버가 없으면 말하지 않는다', async () => {
+    const head = async (servers) => { H.api.fetchJson = async () => ({ ok: true, ...view(servers), check: { summary: {}, items: [] } }); const rt = await open(SshAccessSettings, {}); const r = [attr(rt, 'data-ssa-stuck-part'), attr(rt, 'data-ssa-refused')].map((x) => x.map(textOf)); unmount(rt); return r; };
+    expect(await head([two('1', { refused: { at: 1 }, access: { source: 'corp', code: 'account-refused-here' } }), two('2')])).toEqual([[expect.stringMatching(/^일부 기능이 붙지 못함 1대$/)], [expect.stringMatching(/1대/)]]); expect(await head([two('2'), srv('3')])).toEqual([[], []]);
+  });
+  it('‘쓰는 서버’ 칸 — 응답의 servers(직접 고른 것만 센 수)가 아니라 두 쪽으로 센 수다 · 읽지 못한 서버가 있으면 전부라고 하지 않는다', async () => {
+    const lost = srv('9', { source: 'none', accountId: '', keyMode: 'none', inheritApproved: true, access: { source: 'none', code: 'kv-unreadable' } }); const k = { id: 'k1', name: 'key-1', status: 'active', algo: 'ed25519', folderCorp: 'vcA', features: ['bm-usage'], servers: 0 };
+    const cells = async (list, over = {}) => { const v = view(list, { accounts: [acc({ servers: 0 })], keys: [k], ...over }); const out = []; for (const T of [AccountsTab, ServersTab, FoldersTab]) { const rt = await open(T, props(v)); out.push(attr(rt, 'data-ssa-users').map((e) => /^(?:서버 )?(\d+대(?: 이상)?|모름|—)/.exec(textOf(e))?.[1]).join()); unmount(rt); } return out; };
+    const list = [two('1', { keyId: 'k1' }), srv('2', { keyId: 'k1' }), srv('3', { accountId: 'zz' }), srv('4', { agent: 'e', keyId: 'k1' })]; expect(await cells(list)).toEqual(['2대', '2대', '2대']); expect(await cells([...list, lost])).toEqual(['2대 이상', '2대 이상', '2대 이상']); expect(await cells([lost])).toEqual(['모름', '모름', '모름']);
+    expect(await cells([srv('3', { accountId: 'zz' }), { ...lost, inheritApproved: false }])).toEqual(['0대', '0대', '0대']); expect(await cells([], { registryUnreadable: true })).toEqual(['—', '—', '—']);
+    expect(await cells([{ ...lost, access: { source: 'none', code: 'account-state-unreadable' } }])).toEqual(['모름', '모름', '모름']);
+    const rt = await open(FoldersTab, props(view(list, { keys: [{ ...k, features: [] }] }))); await click(buttons(rt, /^폴더 · 기능/)[0]); expect(all(rt, (e) => e.type === 'p' && /어느 기능도 접속하지 않습니다/.test(textOf(e))).map(textOf)).toEqual([expect.stringMatching(/쓰는 서버 2대의 수집이 멈춥니다/)]); unmount(rt);
+  });
+  it('사용 기록 — 앞 판이 적은 ‘보내지 않은 확인’ 은 로그인 실패(붉은색)로 칠하지 않고, 영문 코드를 그대로 보이지 않는다', async () => {
+    const recent = ['ok', 'account-stopped', 'auth-rejected', 'timeout'].map((code, i) => ({ at: i + 1, server: `s-${i}`, keyName: 'k', feature: 'conn-test', trigger: 'manual', ok: code === 'ok', code }));
+    H.api.fetchJson = async (p) => (/usage/.test(p) ? { ok: true, recent, retainDays: 90 } : { ok: true, items: [] }); const rt = await open(SecurityTab, props(view([])));
+    const chips = all(rt, (e) => typeof e.type === 'function' && e.props.tone && /^(성공|보내지|로그인 실패|시한)/.test(textOf(e))); expect(chips.map((e) => [e.props.tone, textOf(e)])).toEqual([['ok', '성공'], ['warn', '보내지 않음(계정 정지)'], ['bad', '로그인 실패'], ['bad', '시한 넘음']]); unmount(rt);
+  });
+  it('쓰는 서버 · 머리 숫자 · 트리 잎 — 한 서버를 두 번 세지 않는다. 엣지 서버 · 이 계정을 쓰지 않는 서버는 빼고, 계정이 없으면 0대다', () => {
+    const bad = { source: 'corp', code: 'account-refused-here' }; const list = [two('1', { access: bad }), two('2'), srv('3', { access: { source: 'own' } }), srv('4', { agent: 'e', accountId: 'a1' }), srv('5', { source: 'corp', access: bad })];
+    expect(accountUsers(list, 'a1').map((s) => [s.id, !!s.partly])).toEqual([['1', true], ['2', true], ['3', false], ['5', false]]); expect(accountUsers(list, '')).toEqual([]); expect(sourceCounts(list)).toMatchObject({ own: 3, inherit: 1, edge: 1, stuck: { own: 0, inherit: 1, part: 1 } });
+    expect(leafText(list[0])).toMatch(/ · 일부 /); expect(leafText(list[1])).not.toMatch(/일부/); expect(serverSides(list[0])[1]).toMatchObject({ partly: true, vaultIssue: '', passwordPinned: false, sharedSide: null }); expect(serverSides(null)).toEqual([]);
+  });
+});
+
+describe('자격증명 저장 방식 — 평문으로 바꾸기 전에', () => {
+  const P = { policy: { mode: 'encrypted', level: 2, algorithm: '' }, files: [], keySource: 'file' }; const saveBtn = (rt) => all(rt, (e) => e.type === 'button' && e.props.onClick && /login-btn/.test(e.props.className || '')).at(-1);
+  const pickPlain = async (rt) => { const r = all(rt, (e) => e.props?.onChange && (e.props.value === 'plain' || (e.type === 'input' && e.props.type === 'radio')))[0]; (r.props.onChange)({ target: { value: 'plain' } }); await flush(); };
+  it('멈출 서버 수를 말한다 · 세는 동안에는 저장이 잠긴다 · 못 읽으면 모른다고 한다 · 없으면 말하지 않는다', async () => {
+    for (const [status, want] of [[{ bm: { kvUsers: 3 } }, /서버 \*\*3대의 접속이 멈춥니다/], [{ bm: { kvUsers: null } }, /몇 대인지는 읽지 못했습니다/], ['err', /몇 대인지는 읽지 못했습니다/], [{ bm: { kvUsers: 0 } }, null]]) {
+      let go; const asked = []; H.api.fetchJson = async (p) => { asked.push(p); if (p === '/admin/secrets/policy') return P; await new Promise((ok) => { go = ok; }); if (status === 'err') throw new Error('403'); return { status }; };
+      const rt = await open(SecretsSettings, {}); expect(attr(rt, 'data-sec-plain')).toHaveLength(0); expect(asked).toEqual(['/admin/secrets/policy']); await pickPlain(rt); const otp = all(rt, (e) => e.type === 'input' && e.props.onChange && 'maxLength' in e.props)[0]; otp.props.onChange({ target: { value: '123456' } }); await flush();
+      expect(textOf(attr(rt, 'data-sec-plain')[0])).toMatch(/세는 중/); expect(saveBtn(rt).props.disabled).toBe(true); go(); await flush(); expect(saveBtn(rt).props.disabled).toBe(false);
+      const box = attr(rt, 'data-sec-plain'); if (!want) expect(box).toHaveLength(0); else expect([...walk(box[0])].map((e) => e.props.text || '').join('')).toMatch(want); expect(asked).toEqual(['/admin/secrets/policy', '/settings/key-vault']); unmount(rt);
     }
   });
 });

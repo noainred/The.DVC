@@ -23,6 +23,7 @@ import { isMockMode, mockIdracPollTick } from '../mock/seed.js';
 import { onSnapshotRefreshed } from '../partfault/hooks.js'; // v2.548: 인벤토리 갱신 직후 파트 장애 판정/push 트리거
 import { createAuthGuard, isAuthFailureText, authStopView } from '../util/authGuard.js';
 import { idracAuthDev } from './authDev.js';
+import { idracResultDev } from './authResult.js';
 
 /**
  * iDRAC·OME 주기 수집의 **인증 실패 정지**(v2.590 — 감사 F1, 계정 잠금 경로).
@@ -67,6 +68,8 @@ export function releaseIdracAuthStop(entry) {
   if (!entry?.id || !authGuard.peekAuthStop(idracAuthDev(entry))) return false;
   return authGuard.clearAuthStop(entry.id);
 }
+/** 저장된 값으로 사람이 한 접속 시험이 거부됐다 — 주기 수집이 같은 값을 다시 보내지 않게 적는다. */
+export const noteIdracAuthStop = (entry, reason) => { if (entry?.id) authGuard.markAuthStopped(entry.id, idracResultDev(entry), reason); };
 
 /** 등록부 전체의 정지 기록(id → 보기용). 화면이 서버 행마다 '멈췄다' 를 말하게 한다. */
 export function idracAuthStops(registry = null) {
@@ -291,7 +294,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
     if (gone()) return;   // v3.128: 주기가 도는 사이 등록이 지워졌다(법인 관리 전환 포함) — 떠 둔 계정으로 로그인하지 않는다
     // v2.590: **주기 수집만** 인증 실패 정지 서버를 건너뛴다. 수동 '지금 폴' 은 사람이 1회 누르는 것이라
     // 잠금 위험이 없고, 비밀번호를 고친 뒤 확인할 길을 없애면 안 된다(authGuard 규칙 3).
-    const stopped = manual ? null : authGuard.authStopFor(idracAuthDev(s));
+    const stopped = manual ? null : authGuard.authStopFor(idracResultDev(s));   // 주기 시작 때 읽은 옛 값이 새 값의 정지를 지우지 않게(authResult.js)
     if (stopped) {
       authSkipped += 1;
       results.push({ id: s.id, name: s.name, type: s.type || 'idrac', authStopped: stopView(stopped) });
@@ -307,6 +310,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
           if (d.watts != null) { samples.push({ serverId: dbKey(s.id, d), watts: d.watts, ts: readAt }); measured++; }
         }
         setOmeDevices(s.id, devices, { usedMetricService });
+        authGuard.clearAuthStop(s.id, { dev: idracResultDev(s) });   // 인증이 통했다 — 예전에는 OME 만 풀지 않아, 수동 수집이 성공해도 멈춘 채였다
         results.push({ id: s.id, name: s.name, type: 'ome', devices: count, measured, metric: usedMetricService ? 'powermanager' : 'inventory' });
       } else {
         // v2.493: 전력 조회 실패가 **센서·인벤토리 수집을 막지 않게** 개별로 격리한다.
@@ -323,12 +327,12 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
         // v2.590: 자격증명 거부면 **이번 주기의 나머지(센서·인벤토리)도 시도하지 않고** 정지를 기록한다 —
         // 같은 계정이라 결과가 같고, 폴백 3단(Basic·Digest·세션)이 요청마다 실패 인증을 더한다.
         if (powerErr && isIdracAuthError(powerErr)) {
-          const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), describeError(powerErr).message);
+          const rec = authGuard.markAuthStopped(s.id, idracResultDev(s), describeError(powerErr).message);
           console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
           results.push({ id: s.id, name: s.name, type: 'idrac', watts: null, error: describeError(powerErr).message, authStopped: stopView(rec) });
           return;
         }
-        if (r) authGuard.clearAuthStop(s.id); // 인증이 통했다 — 정지 기록 해제
+        if (r) authGuard.clearAuthStop(s.id, { dev: idracResultDev(s) }); // 인증이 통했다 — 정지 기록 해제. 옛 값으로 시작한 주기가 새 값의 정지를 풀지 않는 것은 isCurrent 가 있어서다(authResult.js)
         // 온도센서 + CPU 사용량을 매 주기(1분) 수집해 시계열에 적재(차트용, 격리).
         // 시계열에는 팬을 {name,rpm}만 싣는다 — 파트 필드(model/partNumber)는 정적 정보라
         // 1440샘플 시계열에 반복 저장하면 메모리만 낭비(인벤토리 갱신 시에만 보관).
@@ -353,7 +357,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
           sensorErr = e;
           // 전력은 통했는데 센서만 자격증명 거부(권한 분리 계정 등) — 같은 계정의 반복이므로 정지한다.
           if (isIdracAuthError(e) && !r) {
-            const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), describeError(e).message);
+            const rec = authGuard.markAuthStopped(s.id, idracResultDev(s), describeError(e).message);
             console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
             // 인벤토리도 같은 계정이다 — 이번 주기에 더 로그인하지 않는다.
             results.push({ id: s.id, name: s.name, type: 'idrac', watts: null, error: describeError(e).message, authStopped: stopView(rec) });
@@ -413,7 +417,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
       const d = describeError(err);
       // OME(fetchOmeDevices)의 자격증명 거부도 같은 규칙으로 멈춘다(v2.590).
       if (isIdracAuthError(err)) {
-        const rec = authGuard.markAuthStopped(s.id, idracAuthDev(s), d.message);
+        const rec = authGuard.markAuthStopped(s.id, idracResultDev(s), d.message);
         console.warn(`[idrac] ${s.name || s.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
         results.push({ id: s.id, name: s.name, type: s.type || 'idrac', error: d.message, authStopped: stopView(rec) });
         return;

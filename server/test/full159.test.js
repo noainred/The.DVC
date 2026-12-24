@@ -274,7 +274,7 @@ test('159 — 서버 소스에서 exceljs 로 통합 문서를 로드하는 곳�
   assert.equal((formats.match(/\breader\.load\(/g) || []).length, 1, 'formats.js 안에서도 로드는 한 곳');
   assert.match(formats, /ignoreNodes:\s*\[\s*'dataValidations'\s*,\s*'cols'\s*\]/);
   const onboard = stripComments(fs.readFileSync(ONBOARD, 'utf8'));
-  assert.match(onboard, /loadXlsxValues\(buf\)/);
+  assert.match(onboard, /loadXlsxValues\(buf, \{ onlyFirst: true \}\)/);
   assert.doesNotMatch(onboard, /import\(\s*'exceljs'\s*\)/, '서버 등록 가져오기는 exceljs 를 직접 부르지 않는다');
 });
 

@@ -14,6 +14,13 @@ describe('bmOnboardText', () => {
     expect(T.applicable({ new: 0, update: 0 })).toBe(false);
     expect(T.applicable({ new: 0, update: 2 })).toBe(true);
   });
+  it('서버 폼 저장 본문 — 키볼트가 켜지면 계정 칸을 하나도 보내지 않고 묶는 저장이 아니다 · 꺼진 포탈은 이 서버만의 비밀번호를 가리켜 보내고 OTP 를 묻는다', () => {
+    const saved = { id: 's1', host: '10.0.0.5', port: 22, username: 'monitor', credRef: 'a_1', split: { acct: 'a_1' } }; const form = { id: 's1', name: 'x', host: '10.0.0.5', port: '22', username: 'old-name', password: 'pw', keyRef: 'k', credRef: 'a_1', osAuth: 'password', auth: 'acc:a_1', otpAsk: false, otp: '' };
+    const on = T.bmSaveBody(form, saved, { owner: true, keyvault: true }); expect(on).toEqual({ id: 's1', name: 'x', host: '10.0.0.5', port: 22 }); expect(T.bmSaveBody({ ...form, otp: '123456' }, saved, { owner: true, keyvault: true }).otp).toBe('123456'); expect(T.bmSaveBody({ ...form, otp: '123456' }, saved, { keyvault: true }).otp).toBe(undefined);
+    const off = T.bmSaveBody(form, saved, { owner: true }); expect(off).toMatchObject({ username: 'old-name', password: 'pw', passwordFor: 'split', credRef: 'a_1' }); expect(T.bmSaveBody({ ...form, auth: '' }, saved, { owner: true }).passwordFor).toBe(undefined);
+    // 주소를 옮기는 저장 — 꺼진 포탈은 공통 계정을 새 주소에 묶으므로 OTP · 켜진 포탈은 계정을 보내지 않으니 묻지 않는다(서버가 요구하면 그때 연다)
+    const moved = { ...form, host: '10.0.0.6', password: '' }; expect(T.bmFormNeedsOtp(moved, saved, { owner: true })).toBe(true); expect(T.bmFormNeedsOtp(moved, saved, { owner: true, keyvault: true })).toBe(false); expect(T.bmFormNeedsOtp({ ...moved, otpAsk: true }, saved, { owner: true, keyvault: true })).toBe(true); expect(T.bmFormNeedsOtp({ ...moved, otpAsk: true }, saved, { keyvault: true })).toBe(false);
+  });
   it('엣지 반영 — 인출 기록이 없으면 모름(반영됨 · 대기로 지어내지 않는다)', () => {
     expect(T.edgeSyncText({}).text).toMatch(/^모름/);
     expect(T.edgeSyncText({ pulledAt: 1, inSync: true }).text).toBe('반영됨');
@@ -45,6 +52,7 @@ describe('bmOnboardText', () => {
     expect(T.rowNote({ action: 'reject', reason: 'x' })).toBe('x');
     expect(T.rowNote({ action: 'new', warnings: [{ text: 'a' }, { text: 'b' }] })).toBe('a / b');
     expect(T.numOr(null)).toBe('—'); expect(T.numOr(0)).toBe('0');
+    expect([T.usersOr({ servers: 0 }), T.usersOr({ servers: null }), T.usersOr({ servers: 3, serversMore: true }), T.usersOr({ servers: 0, serversMore: true }), T.usersOr(null)]).toEqual(['0', '—', '3 이상', '모름', '—']);   // 읽지 못한 서버가 있으면 0 이라고 하지 않는다
     expect(T.shortFp('SHA256:abcdefghijklmnopqrstuvwxyz0123456789').length).toBeLessThan(30);
     expect(T.canManageKeys({ settingsOwnerTier: true }, true)).toBe(true);
     expect(T.canManageKeys({ settingsOwnerTier: false, isSettingsOwner: true }, true)).toBe(false);

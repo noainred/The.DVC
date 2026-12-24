@@ -3,6 +3,7 @@
  * 값이 없으면 단위를 붙이지 않는다(‘—’ · 루트 CLAUDE.md).
  */
 import { numOrNull } from '../../numOrNull.js';
+import { accessNotice, sourceLabel } from '../keyvault/credNotice.js';
 
 /** 실행 결과 코드 → 글(서버 readServer · servercmd 의 code 와 같은 열쇠). */
 export const CODE_TEXT = Object.freeze({
@@ -22,6 +23,7 @@ export const CRED_TEXT = Object.freeze({
   'server-auth-stopped': '이 서버 비밀번호 정지 — 사유는 칸에 마우스',
   // 난수 비밀번호 정책 대응 — 공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버(‘서버 명령 실행’ 을 쓸 수 있는가는 그 공통 계정의 기능을 그대로 따른다 — account-feature)
   'split-missing': '이 서버만의 비밀번호가 없음 — 설정 › 보안 › 서버 접속에서 공통 비밀번호로 되돌리거나 비밀번호를 다시 넣습니다', 'account-moved': '접속 계정 · 비밀번호가 막 바뀜 — 이번엔 보내지 않음(다시 실행하면 지금 것으로)',
+  'own-feature': '이 서버의 전용 계정은 ‘서버 명령 실행’ 에 쓰지 않고, 이 기능이 물려받을 계정도 없음',
 });
 
 /** 서버의 OS 로 프리셋을 돌릴 수 있나(미지정 = Linux 로 붙는다 — 코어와 같은 규칙). */
@@ -29,8 +31,8 @@ export const osOf = (s) => (s?.os === 'windows' ? 'windows' : 'linux');
 export const osText = (os) => (os === 'windows' ? 'Windows' : os === 'linux' ? 'Linux' : '미지정(Linux 로 붙음)');
 
 /**
- * 이 서버를 고를 수 있나 — 막히면 그 줄에 적을 이유. 접속 · 계정 판정은 서버가 다시 한다(여기는 미리 보이는 것만 — 계정의 ‘쓸 수 있는 기능’ 은 실행하면 접속 0회로 결과에 나온다).
- * @returns {null | {label:string, tone:string}}
+ * 이 서버를 고를 수 있나 — 막히면 그 줄에 적을 이유. 계정은 서버가 이 기능으로 판정한 access 를 본다(승인 대기 · 정지 · ‘쓸 수 있는 기능’ 까지). 실행할 때 서버가 다시 판정한다.
+ * @returns {null | {label:string, tone:string, notice?:object}} notice = 계정 때문이면 이유 · 키볼트 링크
  */
 export function pickIssue(s, preset) {
   if (!s) return { label: '서버 없음', tone: 'bad' };
@@ -38,8 +40,10 @@ export function pickIssue(s, preset) {
   if (!s.enabled) return { label: '수집 끔', tone: 'muted' };
   const a = s.account || {};
   if (a.unreadable) return { label: '상태 파일 못 읽음', tone: 'bad' };
-  if (a.pending) return { label: '승인 대기', tone: 'warn' };
-  if (a.source === 'none' || !a.source) return { label: '계정 없음', tone: 'muted' };
+  const no = accessNotice(a.access);
+  if (no) return { label: no.chip, tone: no.tone, notice: no };
+  if (!a.access && a.pending) return { label: '승인 대기', tone: 'warn' };
+  if (!a.access && (a.source === 'none' || !a.source)) return { label: '계정 없음', tone: 'muted' };
   if (preset && Array.isArray(preset.os) && !preset.os.includes(osOf(s))) return { label: `이 프리셋은 ${osOf(s) === 'windows' ? 'Windows' : 'Linux'} 에 없음`, tone: 'muted' };
   return null;
 }
@@ -48,11 +52,16 @@ export function pickIssue(s, preset) {
 export function sourceText(s) {
   const a = s?.account || {};
   const via = a.via === 'winrm' ? ' · WinRM' : '';
-  if (a.source === 'own') return `따로 정함${via}`;
-  if (a.source === 'os') return `OS 종류에서 물려받음${via}`;
-  if (a.source === 'corp') return `법인에서 물려받음${via}`;
-  if (a.pending) return '승인 대기';
-  return '—';
+  const known = sourceLabel(a.access ? a.access.source : a.source);
+  if (known) return `${known.label}${via}`;
+  return accessNotice(a.access)?.chip || (a.pending ? '승인 대기' : '—');
+}
+
+/** 결과 줄의 이유 — 계정 판정에서 막힌 것은 짧게. 구분 전체 · 사용자 구분의 계정은 키볼트에 있다(서버 접속 화면의 목록에는 없다). source = 그 서버의 계정이 오는 곳(서버 목록의 access). */
+export function failText(r, source = '') {
+  const t = r?.code === 'cred' ? CRED_TEXT[r.credCode] : '';
+  if (t && r.credCode === 'account-feature' && (source === 'kind' || source === 'base')) return '이 계정은 ‘서버 명령 실행’ 에 쓰지 않음 — 설정 › 보안 › 키볼트에서 계정의 쓸 수 있는 기능에 켭니다';
+  return t || r?.reason || CODE_TEXT[r?.code] || '—';
 }
 
 /** 값 → 한 줄(‘서비스 이름 chronyd’). 값 없는 프리셋은 빈 글. */

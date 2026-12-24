@@ -38,6 +38,8 @@ export const ACCOUNT_KIND_TEXT = Object.freeze({ os: 'OS(SSH)', idrac: 'iDRAC' }
 
 /** 모르는 수(null)는 '—'(0 으로 보이지 않는다). */
 export const numOr = (v) => (Number.isFinite(v) ? Number(v).toLocaleString() : '—');
+/** 키 · 공통 계정의 ‘쓰는 서버’ — 어느 계정으로 붙는지 읽지 못한 서버가 있으면(serversMore) 센 수가 전부가 아니다. */
+export const usersOr = (x) => (!x?.serversMore || !Number.isFinite(x.servers) ? numOr(x?.servers) : x.servers ? `${numOr(x.servers)} 이상` : '모름');
 
 /** 분석 요약 칩 — 서버 summary 그대로(경고는 신규 · 갱신 중 경고가 붙은 행 수). */
 export function summaryChips(s = {}) {
@@ -195,15 +197,17 @@ export function bindsOnSave(saved, body = {}) {
 }
 /**
  * 서버 폼 → 저장 본문. 화면만의 칸(auth · otp · otpAsk)은 빼고, 참조 칸과 OTP 는 설정 소유자 등급만 보낸다.
+ *   키볼트가 켜진 포탈은 계정 칸이 없다 — 계정 이름 · 비밀번호 · 참조를 하나도 보내지 않는다(창을 열어 둔 사이 키볼트에서 바꾼 값을 되돌리지 않게).
  *   비밀번호를 넣었고 폼의 인증이 ‘이 서버만의 비밀번호’ 의 공통 계정이면 `passwordFor: 'split'` — 편집 창이 ‘그 비밀번호가 바뀝니다’ 라고 말한 바로 그때만(serverAccessText.splitFormNote 의 head).
  */
-export function bmSaveBody(form, saved, { owner = false } = {}) {
+export function bmSaveBody(form, saved, { owner = false, keyvault = false } = {}) {
   const { auth, otp, otpAsk: _ask, ...base } = form;
+  if (keyvault) { for (const f of ['username', 'password', 'keyRef', 'credRef', 'osAuth']) delete base[f]; return { ...base, ...(owner && otp ? { otp } : {}), port: Number(form.port) || 22 }; }
   const toSplit = !!form.password && !!saved?.split?.acct && (auth || '') === `acc:${saved.split.acct}`;
   return { ...base, ...(owner ? { ...authBodyOf(auth, saved), ...(otp ? { otp } : {}) } : {}), ...(toSplit ? { passwordFor: 'split' } : {}), port: Number(form.port) || 22 };
 }
 /** 본인 OTP 칸을 보일 것인가 — 설정 소유자만 · 키볼트에 넣는 비밀번호 · 묶는 저장 · 서버가 OTP 를 요구한 저장(needOtp). */
-export const bmFormNeedsOtp = (form, saved, { owner = false, keyvault = false } = {}) => !!form && owner && ((keyvault && !!form.password) || form.otpAsk === true || bindsOnSave(saved || null, bmSaveBody(form, saved, { owner })));
+export const bmFormNeedsOtp = (form, saved, { owner = false, keyvault = false } = {}) => !!form && owner && ((keyvault && !!form.password) || form.otpAsk === true || bindsOnSave(saved || null, bmSaveBody(form, saved, { owner, keyvault })));
 /** 서버 삭제 확인 창 — 이 서버만의 비밀번호가 있으면 함께 지워진다고 말한다(다시 등록하면 공통 계정의 비밀번호로 접속하다 거부될 수 있다). */
 export function bmDeleteConfirmText(s, saved) {
   return `'${s.name}' (${s.host}) 서버를 목록에서 삭제할까요?${saved?.split ? '\n\n이 서버만의 비밀번호도 지워집니다 — 서버에 걸린 비밀번호는 바뀌지 않고, 포탈은 그 값을 다시 보여 주지 않습니다. 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣으세요(공통 계정의 비밀번호로 접속하면 거부될 수 있습니다).' : ''}`;

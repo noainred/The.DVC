@@ -70,13 +70,13 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const os = raw.os === 'windows' ? 'windows' : 'linux';
   const step = plan[os];
   if (!step || typeof step.command !== 'string' || !step.command) return { ok: false, code: 'no-plan', os, reason: `이 기능은 ${os === 'windows' ? 'Windows' : 'Linux'} 읽기 묶음이 없습니다.` };
-  // 접속 방식은 **계층 지정에서만** 정한다(effectiveAccountOf — 등록부 원본의 via 칸은 보지 않는다 · v3.25 3단계 반증 F9). 물려받은 Windows 단계 지정이 WinRM 일 때만(이 서버만의 비밀번호로 나뉜 서버도 지정은 그대로다).
-  const ef = effectiveAccountOf(raw);
-  const viaWinrm = os === 'windows' && (ef.source === 'os') && ef.via === 'winrm';
+  // 접속 방식은 effectiveAccountOf 하나가 정한다(등록부 원본의 via 칸은 보지 않는다 · v3.25 3단계 반증 F9): 물려받은 Windows 단계 지정 · 구분 전체 계정이 WinRM 일 때만(이 서버만의 비밀번호로 나뉜 서버도 지정은 그대로다).
+  const ef = effectiveAccountOf(raw, { feature });
+  const viaWinrm = os === 'windows' && ef.via === 'winrm';
   const [srv] = withResolvedAuth([raw], { feature, winrm: viaWinrm });
   const auth = { kind: srv.privateKey ? 'key' : 'password', account: t(srv.credAccountName || '', 64), source: t(srv.credSource || (srv.keyRef || srv.credRef ? 'own' : ''), 16) };
   // 계정이 없는 경우(승인이 풀림 · 승인했지만 지정 없음 — 점검 1회차 T3)는 ‘계정 없음’ 으로 — 판정에 막힌 것과 따로 보인다
-  if (srv.authErrorCode === 'not-configured' || srv.authErrorCode === 'no-account') return { ok: false, code: 'not-configured', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
+  if (['not-configured', 'no-account', 'own-feature', 'inherit-pending'].includes(srv.authErrorCode)) return { ok: false, code: 'not-configured', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
   if (srv.authErrorCode) return { ok: false, code: 'cred', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
   if (!srv.privateKey && !srv.password) return { ok: false, code: 'not-configured', os, auth, reason: '이 서버에 정한 계정이 없습니다(따로 정함 · 물려받기 승인 모두 없음) — 설정 › 보안 › 서버 접속에서 정하세요.' };
   // 시한은 탐침 대기 밖에서 연다(run 안) — 호출부 signal(일괄 취소)과 합친다. 시한이 오면 세션째 끊는다(withSsh signal).
@@ -125,7 +125,7 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   if (r.sameCredRejected) return { ok: false, code: 'same-cred-rejected', os, auth, reason: '같은 계정명 · 비밀번호로 이번 일괄에서 먼저 읽은 서버가 로그인을 거부했거나 판정을 시한 안에 받지 못해 이 서버에는 보내지 않았습니다(계정 잠금 방지).' };
   const unproven = wasPwUnproven(r);   // 비밀번호를 받기 전에 받아 준 로그인 — 정지를 풀지 않고 · 사용 기록도 '통함' 이 아니다
   if (ownPw && BG && !r.gated && !r.sameCredRejected && !unproven) BG.bmstorNoteManualAuth?.(srv, { ok: !!r.ok || r.loggedIn === true, rejected: r.authFailed === true, feature });
-  // 키 · 공통 계정 사용 기록(로그인 거부의 처리는 문이 이미 했다 — accountTrust 하나)
+  // 키 · 공통 계정 · 이 서버만의 비밀번호의 사용 기록(로그인 거부의 처리는 문이 이미 했다 — accountTrust 하나)
   noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, code: unproven ? 'pw-unasked' : r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
   const ms = Date.now() - (runAt || t0);
   const via = viaWinrm ? 'winrm' : 'ssh';

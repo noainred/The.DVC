@@ -184,7 +184,7 @@ const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼�
 const STORE_WHY = Object.freeze({ 'registry-unreadable': '읽지 못했습니다(손상 또는 권한 — 백업에서 되돌리세요)', 'keyvault-unreadable': '읽지 못했습니다(키볼트 화면의 안내를 따르세요)', 'registry-write-failed': '쓰지 못했습니다(디스크 여유와 파일 권한을 확인하세요)', 'keyvault-write-failed': '쓰지 못했습니다(그 엣지의 키볼트 화면이 까닭을 말합니다 — 디스크 여유, 파일 권한, 잠김, 저장소 손상)',
   SECRETS_KEY_MISSING: '암호화 키가 없어 쓸 수 없습니다(그 엣지의 SECRETS_KEY 또는 secrets-key 를 되돌리고 재시작하세요. 키를 정말 잃었으면 그 엣지를 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', 'key-ephemeral': '암호화 키가 디스크에 없어 쓸 수 없습니다(설정 폴더의 여유와 권한을 확인하고 재시작하세요)', 'key-changed': '암호화 키가 저장할 때의 키와 달라 쓸 수 없습니다(그 엣지의 원래 키를 되돌리고 재시작하세요. 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못해 쓸 수 없습니다(설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요)' });
 /** 이 서버만의 비밀번호를 두지 못한 까닭(where 'split') — 저장처의 까닭과 문장이 달라 따로 둔다. */
-const SPLIT_WHY = Object.freeze({ 'store-unreadable': '둘 수 없습니다(그 엣지의 공통 계정 저장소나 정지 기록을 읽지 못했습니다)', 'registry-unreadable': '둘 수 없습니다(그 엣지의 서버 등록부를 읽지 못했습니다)' });
+const SPLIT_WHY = Object.freeze({ 'store-unreadable': '둘 수 없습니다(그 엣지의 공통 계정 저장소 · 키볼트 저장소 · 법인 목록 · 정지 기록 가운데 하나를 읽지 못했습니다)', 'registry-unreadable': '둘 수 없습니다(그 엣지의 서버 등록부를 읽지 못했습니다)' });
 const own = (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : '');
 const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = r.where === 'split' ? own(SPLIT_WHY, r.why) || '두지 못했습니다(그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요)' : own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
 

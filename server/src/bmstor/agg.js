@@ -87,6 +87,7 @@ export function aggregate(servers, latest) {
       ...sums, usedPct: pct(sums.usedBytes, sums.availBytes),
       ok: !!r?.ok, error: r?.error || null, missing: r?.missing || [], at: r?.at || null,
       authStopped: r?.authStopped || null,   // v2.590: 인증 실패로 주기 수집이 멈췄다(화면이 말한다)
+      credCode: r && !r.ok ? String(r.credCode ?? r.authErrorCode ?? '') : '',   // 키볼트: 계정 때문에 접속하지 않은 까닭의 코드(화면이 문구를 뜯어 보지 않게)
       mounts: r?.mounts || [],
       io, ioError: r?.ok ? (io ? null : (r.ioError || (r.io === undefined ? 'edge-legacy' : null))) : null,
     };

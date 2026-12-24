@@ -6,6 +6,7 @@
  * 여기는 그 값을 글자로 바꾸고 트리를 묶기만 한다. 단, ‘이 단계에 지정을 바꾸면 무엇이 닿는가’ 미리 보기(nodeAccount)는 화면용 어림이다 —
  * 저장 때 서버가 같은 규칙으로 다시 세고(affected) 다르면 서버 값이 맞다.
  */
+import { accessNotice, credGroup, isInherited, sourceLabel } from './keyvault/credNotice.js';
 
 export const LEVELS = Object.freeze(['all', 'linux', 'windows']);
 export const LEVEL_LABEL = Object.freeze({ all: '법인', linux: 'Linux', windows: 'Windows' });
@@ -71,18 +72,89 @@ export function nodeAccount(node, assign, accById = new Map()) {
   return { state: 'empty' };
 }
 
-/** 서버의 계정 출처 → 글자 · 톤 · 설명(서버 응답 source · pending · inheritStale · mismatch · agent). */
+/** 이 서버의 계정이 오는 곳 — 서버 판정 access 가 있으면 그것, 없으면(옛 응답) source. */
+const sourceOf = (s) => s?.access?.source || s?.source || 'none';
+/**
+ * 서버가 계정을 쓰는 쪽들 — 보통 하나. 전용 계정을 일부 기능에만 쓰는 서버(응답의 `sharedSide`)는 둘이다: 전용 쪽(서버의 칸 그대로)과, 그 밖의 기능이 쓰는 물려받은 쪽(칸을 덮은 사본 — `partly`).
+ *   이 서버가 **그 계정을 쓰는가 · 거부했는가 · 멈췄는가** 는 두 쪽을 다 본다 — 전용 쪽만 보던 판은 공통 계정의 ‘쓰는 서버’ 가 0대이고 다시 확인할 서버도 없었다(재현).
+ */
+export const serverSides = (s) => (!s ? [] : s.sharedSide ? [s, { ...s, ...OWN_ONLY, ...s.sharedSide }] : [s]);
+/** 물려받은 쪽의 사본에 남기지 않는 칸 — 전용 계정의 일이다(전용 비밀번호를 못 읽은 것은 물려받은 쪽의 일이 아니다). */
+const OWN_ONLY = Object.freeze({ heldByAccount: false, accountLogin: undefined, vaultIssue: '', hasPassword: false, passwordPinned: false, ownCred: false, installed: null, sharedSide: null, partly: true });
+/** 물려받은 쪽(없으면 null). */
+export const sharedSideOf = (s) => serverSides(s)[1] || null;
+/** 그 쪽을 부르는 말 — 표의 둘째 줄 · 도움말이 함께 쓴다. */
+export const SHARED_SIDE = '전용 계정을 쓰지 않는 기능';
+/** 물려받은 쪽의 표지(상태 · 거부 · 정지)를 표에 낼 때 — 도움말에 어느 쪽의 일인지 먼저 말한다(서버가 통째로 멈춘 것으로 읽히지 않게). */
+export const onSide = (x, s) => (x && s?.partly ? { ...x, title: `${SHARED_SIDE}이 쓰는, 물려받은 계정의 상태입니다 — 전용 계정을 쓰는 기능과는 상관없습니다.${x.title ? ` ${x.title}` : ''}` } : x);
+/** 이 공통 계정을 쓰는 서버들 — 두 쪽 가운데 그 계정을 쓰는 쪽의 칸으로 준다(다시 확인 · 자기 비밀번호 표시가 그 쪽의 것이 되게). 서버의 serversUsing 과 같은 답이어야 한다. */
+export const accountUsers = (servers = [], id = '') => (id ? servers.flatMap((s) => { const x = s.agent ? null : serverSides(s).find((y) => y.accountId === id && (y.source === 'own' || isInherited(sourceOf(y)))); return x ? [x] : []; }) : []);
+/** 이 키로 붙는 서버들(두 쪽 가운데 하나라도) — 키를 직접 고정한 서버와, 그 키가 걸린 계정을 물려받은 서버. 엣지가 수집하는 서버는 그 엣지의 키로 붙어 세지 않는다. */
+export const keyUsers = (servers = [], id = '') => (id ? servers.filter((s) => !s.agent && serverSides(s).some((x) => x.keyId === id)) : []);
+const UNREAD = new Set(['account-state-unreadable', 'kv-unreadable', 'dc-unreadable']);
+/** ‘쓰는 서버 N대’ 의 글자 — 승인했는데 어느 계정으로 붙는지 읽지 못한 서버가 있으면 센 수는 전부가 아니다(‘0대’ 라고 하지 않는다). @param {{servers?:object[], registryUnreadable?:boolean}} v 화면 응답 */
+export function usersText(n, v) {
+  if (v?.registryUnreadable) return '—';
+  const unread = (v?.servers || []).some((s) => !s.agent && s.inheritApproved && serverSides(s).some((x) => sourceOf(x) === 'none' && UNREAD.has(x.access?.code)));
+  return unread ? (n ? `${n.toLocaleString()}대 이상` : '모름') : `${n.toLocaleString()}대`;
+}
+/**
+ * 정해진 계정으로 지금 붙을 수 없는 까닭(없으면 null). 이 화면은 기능을 정하지 않고 묻는다 — ‘쓸 수 있는 기능’ 에 걸린 코드는 어느 기능에서 막히는지를 말하지 않으므로 여기서는 막혔다고 하지 않는다(기능 화면이 말한다).
+ *   엣지가 수집하는 서버는 그 엣지가 정한다 — 말하지 않는다.
+ */
+export const serverBlock = (s) => (!s || s.agent || credGroup(s.access?.code) === 'feature' ? null : accessNotice(s.access));
+/** 물려받은 쪽만의 까닭 — 전용 계정은 두고 나머지 기능만 지금 붙지 못한다(없으면 null). 물려받을 계정이 없거나 승인 전인 것은 그렇게 정한 것이라 말하지 않는다. */
+export const sharedBlock = (s) => { const x = sharedSideOf(s); return x && !['none', 'pending'].includes(credGroup(x.access?.code)) ? serverBlock(x) : null; };
+const SOURCE_TITLE = Object.freeze({
+  own: '이 서버만의 계정 · 키 · 비밀번호 — 위 단계를 바꿔도 이 서버는 그대로입니다.', kind: '키볼트에서 이 서버의 사용자 구분에 정한 구분 전체 계정입니다.', base: '키볼트에서 법인 × 기본 구분에 정한 구분 전체 계정입니다 — 이 화면의 공통 계정 목록에는 없습니다.',
+});
+
+/** 서버의 계정 출처 → 글자 · 톤 · 설명(서버 응답 access · source · pending · inheritStale · mismatch · agent). block = 계정은 정해져 있는데 지금 붙을 수 없는 까닭(있을 때만). */
 export function serverSourceText(s) {
   if (!s) return { label: '—', tone: 'muted' };
   if (s.agent) return { label: '엣지에서 정함', tone: 'muted', title: '엣지가 수집하는 서버 — 계정은 그 엣지 포탈에서 정합니다.' };
-  if (s.source === 'own') return { label: '따로 정함', tone: 'warn', title: '이 서버만의 계정 · 키 · 비밀번호 — 위 단계를 바꿔도 이 서버는 그대로입니다.' };
-  if (s.source === 'os') return { label: 'OS 종류에서 물려받음', tone: 'ok' };
-  if (s.source === 'corp') return { label: '법인에서 물려받음', tone: 'ok' };
+  const from = sourceOf(s); const known = sourceLabel(from);
+  if (known) { const block = serverBlock(s); return { ...known, ...(Object.hasOwn(SOURCE_TITLE, from) ? { title: SOURCE_TITLE[from] } : {}), ...(block ? { block } : {}) }; }
   if (s.inheritStale) return { label: '승인 대기(주소 · OS 바뀜)', tone: 'warn', title: '승인 뒤 주소 · 포트 · OS 가 바뀌어 물려받지 않습니다 — 다시 승인하세요.' };
   if (s.pending) return { label: '승인 대기', tone: 'warn', title: '위 단계에 계정이 있지만 이 서버는 아직 물려받도록 승인되지 않았습니다(설정 소유자 + 본인 OTP).' };
   if (s.mismatch) return { label: '법인 계정 OS 다름', tone: 'muted', title: '법인 단계 계정의 OS 가 이 서버와 달라 닿지 않습니다 — OS 종류 단계에 계정을 정하세요.' };
+  const no = serverBlock(s);
+  if (no && credGroup(s.access.code) !== 'none') return { label: no.chip, tone: no.tone, title: no.why };   // 구분을 모름 · 저장소를 못 읽음 — ‘계정이 없다’ 가 아니다
+  if (s.partly) return { label: '물려받을 계정 없음', tone: 'muted', title: '전용 계정을 일부 기능에만 쓰는 서버인데 나머지 기능이 물려받을 계정이 없습니다 — 그 기능은 이 서버에 접속하지 않습니다.' };   // 그렇게 정할 수 있다(명령에만 전용 계정) — ‘미설정’ 이라고 붉게 칠하지 않는다
   return { label: '미설정', tone: 'bad', title: '어느 단계에도 계정이 없습니다 — 접속하지 않습니다.' };
 }
+/** 트리 잎의 짧은 글 — 240px 트리에서 두 줄로 꺾이지 않게 키볼트 계정 · 막힌 서버는 ‘…에서 물려받음’ 을 뺀다(온 글자는 title 과 아래 표에 있다). */
+export function leafText(s) {
+  const { label, block } = serverSourceText(s); const short = label.replace('에서 물려받음', ''); const part = block ? null : sharedBlock(s);
+  return block ? `${short} · ${block.chip}` : part ? `${short} · 일부 ${part.chip}` : ['kind', 'base'].includes(sourceOf(s)) ? short : label;
+}
+
+/**
+ * 머리 숫자 — 한 대는 한 칸에만 들어간다(합 = 전체). 엣지가 수집하는 서버는 edge.
+ * @returns {{inherit:number, own:number, pending:number, none:number, other:number, edge:number, stuck:{inherit:number, own:number, part:number}}} other = 계정을 정하지 못함(구분을 모름 · 저장소를 못 읽음) · stuck = 정해져 있지만 지금 붙지 못하는 수(위 두 칸 안에서) ·
+ *   part = 따로 정한 서버 가운데 전용 계정은 붙는데 물려받은 쪽만 붙지 못하는 수(전용 계정을 쓰지 않는 기능만 멈춤)
+ */
+export function sourceCounts(servers = []) {
+  const n = { inherit: 0, own: 0, pending: 0, none: 0, other: 0, edge: 0, stuck: { inherit: 0, own: 0, part: 0 } };
+  for (const s of servers || []) {
+    if (s.agent) { n.edge += 1; continue; }
+    const from = sourceOf(s); const at = isInherited(from) ? 'inherit' : from === 'own' ? 'own' : '';
+    if (at) { n[at] += 1; if (serverBlock(s)) n.stuck[at] += 1; else if (sharedBlock(s)) n.stuck.part += 1; continue; }
+    const g = credGroup(s.access?.code);
+    n[from !== 'none' ? 'other' : s.pending || g === 'pending' ? 'pending' : !g || g === 'none' ? 'none' : 'other'] += 1;
+  }
+  return n;
+}
+/** 이 서버의 계정을 키볼트에서 다루는가(사용자 구분 · 구분 전체 계정 — 이 화면의 목록에 없다) → 링크 글. 아니면 ''. */
+export function vaultLinkText(s) {
+  if (!s || s.agent) return '';
+  const code = s.access?.code || ''; const vault = [sourceOf(s), s.level].some((x) => x === 'kind' || x === 'base') || /^(?:kind|kv)-/.test(code);
+  return vault ? serverBlock(s)?.link || '키볼트에서 보기' : '';
+}
+/** 승인을 기다리는 계정이 이 화면의 단계(법인 · OS 종류)에 정한 것인가 — 키볼트의 구분 전체 계정을 기다리는 서버는 세지 않는다. 단계를 모르면(옛 응답) 예전처럼 센다. */
+export const waitsHere = (s) => serverSides(s).some((x) => !!x.pending && (!x.level || LEVELS.includes(x.level)));
+/** 이 공통 계정을 물려받아 쓰는 서버인가. */
+export const inheritsAccount = (s, id) => !!s && !s.agent && serverSides(s).some((x) => x.accountId === id && isInherited(sourceOf(x)));
 
 /* ── 이 서버만의 비밀번호(공통 계정의 이름으로 붙되 비밀번호만 서버마다 다른 서버 — 일괄 비밀번호 변경이 나눈 것) ── */
 /** 값이 없을 때의 까닭 — 지워진 것인지 못 읽은 것인지는 응답이 가르지 않으므로 단정하지 않는다. */
@@ -179,7 +251,7 @@ export function serverRefused(s, stopped = false) {
   if (!s?.refused) return null;
   const out = (title) => ({ label: '공통 계정을 거부함', tone: 'warn', title }); const only = s.via === 'winrm' && s.keyMode && s.keyMode !== 'password'; const again = '‘공통 계정’ 탭의 ‘한 대로 다시 확인’ 에서 이 서버를 고르세요.';
   if (stopped) return out('계정이 멈추기 전에 이 서버가 공통 계정의 로그인을 거부했습니다. 지금은 계정이 멈춰 있어 이 계정을 쓰는 다른 서버에도 접속하지 않습니다 — 정지를 풀어도 이 서버에는 ' + (only ? 'WinRM 으로는 ' : '') + '접속하지 않습니다.');
-  if (s.split === 'own') return out(`이 서버가 공통 계정의 로그인을 거부했는데, 이 서버에 넣은 비밀번호가 공통 비밀번호와 같아 이 서버에 ${only ? 'WinRM 으로는 ' : ''}접속하지 않습니다(계정 잠금 방지). 서버의 지금 비밀번호를 다시 넣거나, 서버 쪽을 고쳤다면 ${usesOwnWinrm(s) ? again : '‘법인 · 서버(키)’ 탭의 ‘연결 시험’ 을 누르세요.'}`);
+  if (s.split === 'own') return out(`이 서버가 공통 계정의 로그인을 거부했는데, 이 서버에 넣은 비밀번호가 공통 비밀번호와 같아 이 서버에 ${only ? 'WinRM 으로는 ' : ''}접속하지 않습니다(계정 잠금 방지). 서버의 지금 비밀번호를 다시 넣거나, 서버 쪽을 고쳤다면 ${usesOwnWinrm(s) ? again : s.partly ? '설정 › 보안 › 키볼트에서 이 서버의 물려받은 계정을 접속 시험하세요.' : '‘법인 · 서버(키)’ 탭의 ‘연결 시험’ 을 누르세요.'}`);
   return out(`이 서버가 공통 계정의 로그인을 거부해 이 서버에${only ? ' WinRM 으로는' : '만'} 접속하지 않습니다(계정 잠금 방지). 비밀번호가 다르면 이 서버에 따로 넣고, 서버 쪽을 고쳤다면 ${again}`);
 }
 /** ‘거부한 서버 다시 시도’ 를 누른 뒤의 말. 계정이 멈춰 있으면 다음 수집도 보내지 않는다. @returns {{text:string, tone:'ok'|'warn'}} */

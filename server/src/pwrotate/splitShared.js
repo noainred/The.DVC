@@ -24,7 +24,7 @@ const lc = (v) => String(v ?? '').trim().toLowerCase();
 
 /** 시작을 막는 까닭 — 어느 계정으로 붙는 서버인지 알 수 없을 때뿐이다. 코드는 엣지 회신에도 쓴다(edgeOps SPLIT_WHY). */
 export const SPLIT_HELD = Object.freeze({
-  'store-unreadable': '공통 계정 저장소나 정지 기록을 읽지 못해 어느 계정으로 붙는 서버인지 알 수 없습니다 — 설정 › 보안 › 서버 접속을 확인하세요.',
+  'store-unreadable': '공통 계정 저장소 · 키볼트 저장소 · 법인 목록 · 정지 기록 가운데 하나를 읽지 못해 어느 계정으로 붙는 서버인지 알 수 없습니다 — 설정 › 보안의 서버 접속 · 키볼트 화면을 확인하세요.',
   'registry-unreadable': '서버 등록부를 읽지 못했습니다.',
 });
 /** 비밀번호로 붙는 서버지만 지금 내줄 공통 비밀번호가 없다 — 미리 둘 값이 없으므로 새 값이 검증된 뒤에 줄을 만든다(나중에 옛 공통 비밀번호를 다시 넣어도 그 서버로 나가지 않게). */
@@ -42,16 +42,25 @@ export async function splitDeps() {
  */
 export function splitOf(sv, accounts, D) {
   if (!sv || String(sv.agent || '').trim()) return null;
+  return sideOf(sv, accounts, D) || (Array.isArray(sv.ownFeatures) ? sideOf(sv, accounts, D, true) : null);   // 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 나머지 기능이 쓰는 물려받은 계정도 본다
+}
+/** 이 서버가 지금 무엇으로 붙는가(접속이 쓰는 해석 하나 · 정지는 보지 않는다) — 보통 하나, 전용 계정을 일부 기능에만 쓰는 서버는 물려받은 계정도(걸린 계정이 있을 때). */
+function asksOf(sv, D) {
+  const ask = (shared) => D.REFS.resolveOsAuth(sv, { feature: 'conn-test', winrm: D.REFS.effectiveAccountOf(sv, { shared }).via === 'winrm', ignoreAccountStop: true, peek: true, shared });
+  const rest = D.REFS.accountSides(sv)[1];
+  return [ask(false), ...(rest && (rest.unread || rest.ef.source !== 'none') ? [ask(true)] : [])];
+}
+function sideOf(sv, accounts, D, shared = false) {
   const held = (at) => ({ state: 'held', code: 'store-unreadable', reason: SPLIT_HELD['store-unreadable'], account: '', acct: '', accountName: '', ...at });
-  const ef = D.REFS.effectiveAccountOf(sv);
-  if (ef.unreadable) return held();
+  const { ef, unread } = D.REFS.accountSides(sv)[shared ? 1 : 0];
+  if (unread) return held();   // 상태 파일뿐 아니라 키볼트 저장소 · 법인 목록도 — ‘공통 계정을 쓰지 않는 서버’ 로 보고 시작하던 판은 줄 없이 비밀번호를 바꿔, 파일이 돌아온 뒤 옛 공통 비밀번호가 나갔다(재현)
   if (!ef.accountId || ef.source === 'none' || D.REFS.splitOfAccount(sv, ef.accountId)) return null;
   if (D.KS.keyStoreLoadError()) return held({ acct: ef.accountId });
   const acc = D.KS.accountById(ef.accountId); if (!acc || acc.kind !== 'os' || acc.logon === 'ad') return null;   // 도메인 계정은 일괄 변경의 대상이 아니다
   const login = D.KS.loginNameOf(acc); const account = (accounts || []).find((a) => lc(a) === lc(login)); if (!account) return null;
   const at = { account, acct: acc.id, accountName: String(acc.name || ''), login };
   // 정지는 따로 본다(아래) · conn-test = 기능 제한을 보지 않는 쓰임(어느 기능이든 이 비밀번호를 쓰는 서버인가) · 법인 사용 중지(account-corp-stopped)는 비밀번호로 붙는 갈래에서만 나온다 — 재개하면 그 비밀번호가 나간다
-  const a = D.REFS.resolveOsAuth(sv, { feature: 'conn-test', winrm: ef.via === 'winrm', ignoreAccountStop: true, peek: true });
+  const a = D.REFS.resolveOsAuth(sv, { feature: 'conn-test', winrm: ef.via === 'winrm', ignoreAccountStop: true, peek: true, shared });
   if (!a.ok && a.code !== 'account-corp-stopped') return a.code === 'account-state-unreadable' || a.code === 'store-unreadable' ? held(at) : NO_SECRET.has(a.code) ? { state: 'later', ...at, password: '' } : null;
   if (a.ok && (a.authKind !== 'password' || a.accountId !== acc.id || a.secretVersion == null)) return null;   // 키로 붙거나, 공통 계정이 걸려 있지만 서버의 비밀번호로 붙는다
   const st = D.accountStopFor(acc.id, D.KS.accountSecretVersion(acc));
@@ -79,10 +88,14 @@ export async function sharedUse(rows, accountsOf, { match = 'key', other = null,
   const mine = mineOf(rows); if (!mine.length) return out;
   const D = await splitDeps(); if (D.BM.registryLoadError()) return { ...out, held: { 'registry-unreadable': mine.length }, heldN: mine.length };
   const find = bmFinder(nearBy(D, mine), match, await siteOf({ host: match === 'host' })); const accts = new Map(); const seen = new Set(); const kept = new Set(); const later = new Set(); const pause = createYielder();
-  /** 이 항목이 지금 이번에 바꿀 계정의 비밀번호로 붙는가 → { common 그 값이 공통 비밀번호인가 · account · value(비밀 — 견주는 데만) }, 아니면 null */
-  const uses = (sv, accounts) => { const a = D.REFS.resolveOsAuth(sv, { feature: 'conn-test', winrm: D.REFS.effectiveAccountOf(sv).via === 'winrm', ignoreAccountStop: true, peek: true }); const account = a.ok && a.authKind === 'password' ? accounts.find((n) => lc(n) === lc(a.username)) : null; return account ? { account, value: a.password, common: a.secretVersion != null || (!!sv.split && D.KS.accountById(sv.split.acct)?.password === sv.split.password) } : null; };
+  /** 이 항목이 지금 이번에 바꿀 계정의 비밀번호로 붙는 쪽마다(전용 · 물려받은) { common 그 값이 공통 비밀번호인가 · account · value(비밀 — 견주는 데만) } */
+  const uses = (sv, accounts) => asksOf(sv, D).flatMap((a) => {
+    const account = a.ok && a.authKind === 'password' ? accounts.find((n) => lc(n) === lc(a.username)) : null;
+    return account ? [{ account, value: a.password, common: a.secretVersion != null || (!!a.splitOf && D.KS.accountById(a.splitOf)?.password === a.password) }] : [];
+  });
   for (const r of mine) for (const sv of entriesOf(find, r)) {
-    await pause(); const why = find(r).unsure(sv); if (why && !kept.has(sv.id)) { const u = uses(sv, accountsOf(r.key)); if (u && holdsBack(why, u.common) && !(why === 'dc' && other && await other(r.key, u.account, u.value))) { kept.add(sv.id); if (r.sameIp === '?' && waits?.has(r.exec)) later.add(sv.id); } }
+    await pause(); const why = find(r).unsure(sv);
+    if (why && !kept.has(sv.id)) for (const u of uses(sv, accountsOf(r.key))) if (holdsBack(why, u.common) && !(why === 'dc' && other && await other(r.key, u.account, u.value))) { kept.add(sv.id); if (r.sameIp === '?' && waits?.has(r.exec)) later.add(sv.id); break; }
     if (seen.has(sv.id)) continue; const x = splitOf(sv, accountsOf(r.key), D); if (!x || x.state === 'later') continue; seen.add(sv.id);   // 같은 서버의 다른 대상(다른 통로)이 다른 계정을 바꿀 수 있어, 걸린 것만 본 것으로 친다
     if (x.state === 'held') { out.held[x.code] = (out.held[x.code] || 0) + 1; out.heldN += 1; continue; }
     out.n += 1; if (sv.enabled !== false && !x.halted) { if (x.stopped) out.stopped += 1; else if (x.refused) out.refusedN += 1; } accts.set(x.acct, x.accountName);
@@ -107,8 +120,7 @@ export async function elsewhereUse(rows, accountsOf) {
     const theirs = !!String(x.agent || '').trim(); if (seen.has(x.id) || r.key === `bm:${x.id}` || theirs === far(r) || otherCorp(r, x, site) || !sameServer(r, x, site)) continue;
     if (theirs) { seen.add(x.id); out.edgeSame += 1; continue; }
     if (!r.vcenterId || r.vcenterId !== x.vcenterId) continue;
-    const a = D.REFS.resolveOsAuth(x, { feature: 'conn-test', winrm: D.REFS.effectiveAccountOf(x).via === 'winrm', ignoreAccountStop: true, peek: true });
-    if (a.ok && (a.authKind !== 'password' || !accountsOf(r.key).some((n) => lc(n) === lc(a.username)))) continue;   // 키로 붙거나 다른 계정으로 붙는다 — 이번에 바꾸는 비밀번호를 쓰지 않는다
+    if (asksOf(x, D).every((a) => a.ok && (a.authKind !== 'password' || !accountsOf(r.key).some((n) => lc(n) === lc(a.username))))) continue;   // 키로 붙거나 다른 계정으로 붙는다 — 이번에 바꾸는 비밀번호를 쓰지 않는다
     seen.add(x.id); out.hubSame += 1;
   }
   return out;

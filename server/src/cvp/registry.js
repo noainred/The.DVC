@@ -16,8 +16,10 @@ import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { accessMoved, dropCarriedSecrets, secretProvided } from '../util/secretCarry.js';
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = () => path.join(config.configDir, 'cvp-servers.json');
 export const MAX_SERVERS = 64;
@@ -37,7 +39,7 @@ let _db = null;
  *   통째로 지운다. 다음 저장이 성공하면 풀린다(그때부터는 관리자가 다시 만든 목록이 진실이다).
  */
 // v2.613 PERSIST2613-04 · DEPS2613-04: 손상 보존본 판정(corruptOnlyReason)·로드 오류 상태·원소 필터·법인 축 판정은 util/registryCore.js 하나다.
-const loadErr = makeLoadError({ label: 'CVP 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'CVP 등록부', file: FILE, mustOpen: true });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 export function registryLoadError() { load(); return loadErr.get(); }
 
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
@@ -62,9 +64,11 @@ export function registryWriteRefusal() { load(); return loadErr.writeRefusal(WHA
 /** 결정(78 남긴 것 ①): 거절이면 던진다(status 409 · code 'registry-unreadable') — 던지는 저장 함수(saveServer)의 규약에 맞춘다. */
 function assertWritable() { load(); loadErr.assertWritable(WHAT); }
 
+/** 비밀 칸 — 이어받아도 되는가는 접속처 · 계정 · 인증 방식(saveServer 의 moved 와 같은 셋). 방식이 쓰지 않는 칸은 싣지 않는다(지운 것이다). */
+function* secretSlots(d) { for (const s of Array.isArray(d?.servers) ? d.servers : []) if (s && typeof s === 'object') yield { id: String(s.id), same: `${s.host ?? ''}\n${s.username ?? ''}\n${s.authMode ?? ''}`.toLowerCase(), box: s, field: s.authMode === 'password' ? 'password' : 'token', at: s.updatedAt }; }
 function persist(servers = load().servers) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
-  atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep({ version: 1, servers }), null, 2), { mode: 0o600 });
+  atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep(keepLostSeals(FILE(), { version: 1, servers }, secretSlots)), null, 2), { mode: 0o600 });
   loadErr.clear(); // v2.612 LEFT2612-01
 }
 
@@ -278,4 +282,6 @@ export function setAgentMany(ids, agent) {
   return { changed, same, missing: [...want].filter((x) => !seen.has(x)), conflict };
 }
 
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 다음 읽기가 파일에서 다시 읽는다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE()); return () => { _db = null; file(); }; }
 export function _resetForTest() { _db = null; loadErr.clear(); }

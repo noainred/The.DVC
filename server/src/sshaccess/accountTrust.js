@@ -18,7 +18,7 @@
  * 부르는 곳: accountGate(폴러 · 읽기 코어 · 집중 모니터링) · outcome.noteCredOutcome(문을 지나지 않는, 사람이 누른 로그인).
  */
 import { accountStopFor, setAccountStop, accountResumeEpoch, accountRefusedAt, setAccountRefused, clearAccountRefused, serverIdOf, addrOf } from './state.js';
-import { splitOfAccount, resolveOsAuth, leftAccount, effectiveAccountOf } from '../bmusage/onboard/refs.js';
+import { splitOfAccount, resolveOsAuth, leftAccount, authSides, accountSides } from '../bmusage/onboard/refs.js';
 import { noteKeyUse, accountUseFingerprint } from './usage.js';
 import { accountById, accountSecretVersion, loginNameOf } from '../bmusage/onboard/keyStore.js';
 import { bmServerRawOf, registryLoadError } from '../bmstor/registry.js';
@@ -71,8 +71,8 @@ export function lineIsShared(s, id) { const p = splitOfAccount(s, id); return !!
 /** 수집이 지금 이 공통 비밀번호를 이 서버에 보내는가(어느 통로로든 — ways 로 좁힌다: [false] = SSH 만 · 거부 기록과 정지는 보지 않는다) — 이 서버만의 비밀번호가 있어도 그 값이 아직 공통 비밀번호와 같으면 그렇다(refs.splitAuth 가 같은 규칙으로 멈춘다). */
 export function sendsShared(s, id, ways = [false, true]) {
   if (!s || s.enabled === false || String(s.agent || '').trim()) return false;
-  return ways.some((winrm) => { const a = resolveOsAuth(s, { feature: 'conn-test', peek: true, winrm, ignoreAccountStop: true, ignoreRefused: true });
-    return a.authKind === 'password' && (a.accountId === id ? a.secretVersion != null : a.splitOf === id && lineIsShared(s, id)); });
+  return authSides(s).some((shared) => ways.some((winrm) => { const a = resolveOsAuth(s, { feature: 'conn-test', peek: true, winrm, shared, ignoreAccountStop: true, ignoreRefused: true });
+    return a.authKind === 'password' && (a.accountId === id ? a.secretVersion != null : a.splitOf === id && lineIsShared(s, id)); }));
 }
 /** 차례에서 하나를 꺼낸다 — 맨 뒤, far 면 닿을 만한 서버들의 가운데(모두 닿지 않던 서버면 전체의 가운데). */
 const take = (r, list, far) => { if (!far) return list.pop(); const from = Math.max(0, list.findIndex((z) => !r.ok.get(z)?.miss)); return list.splice(from + ((list.length - from) >> 1), 1)[0]; };
@@ -96,7 +96,7 @@ function confirmerOf(id, v, r, look, far = false) {
     n += 1; const sid = take(r, look.list, far); const x = r.ok.get(sid); if (!x || look.seen.has(sid)) continue;   // 차례를 세운 뒤에 이 서버도 거부했다
     if (x.miss && !look.late.has(sid)) { look.late.add(sid); look.list.unshift(sid); continue; }   // 차례를 세운 뒤에 닿지 않는 것으로 드러났다(나가 있던 다른 접속이 알렸다) — 다시 세우지 않고 맨 뒤로 한 번만 미룬다
     look.seen.add(sid); if (look.rest?.(sid)) continue; const s = bmServerRawOf(sid);
-    if (!s || addrOf(s) !== x.addr || leftAccount({ id: sid, credAccountId: id })) { r.ok.delete(sid); continue; }   // 옛 근거다 — 다음 거부 때 다시 보지 않게 버린다
+    if (!s || addrOf(s) !== x.addr || leftAccount({ id: sid, credAccountId: id, anySide: true })) { r.ok.delete(sid); continue; }   // 옛 근거다 — 다음 거부 때 다시 보지 않게 버린다
     if (!look.addrs.has(x.addr) && askable(sid, id, v, x.via)) return [sid, x.via];
   }
 }
@@ -145,12 +145,17 @@ export function noteLineOk(srv, id, started = 0) {
  * 일괄 비밀번호 변경이 이 서버의 비밀번호를 바꾸고 그 값으로 로그인되는 것을 확인했다 — 그 값이 이 서버가 쓰는 공통 비밀번호면 그보다 **앞선** 로그인의 거부는 바꾸기 전의 일이다: 기록을 지우고, 아직 판정하는 중이거나 뒤늦게 돌아올 거부도 적히지 않게 한다(judgeRefusal — 남겨 두면 방금 맞춘 서버의 수집이 사람이 다시 누를 때까지 막힌다 — 재현).
  *   통한 근거(noteOk)로는 세지 않는다: VM 통로로 확인한 서버일 수 있어, 그 서버로 SSH 확인을 보내면 거부돼 계정이 멈출 수 있다. 계정 정지도 답 모름의 셈도 건드리지 않는다. 지운 뒤에는 그 서버에 한 번 나가고, 또 거부하면 같은 규칙으로 간다.
  *   수집을 껐거나 법인을 멈춘 서버도 지운다 — 다시 켰을 때 옛 거부로 막히지 않게(지우는 것만으로는 아무것도 나가지 않는다).
+ *   전용 계정을 일부 기능에만 쓰는 서버는 물려받은 쪽이 그 공통 계정이다 — 전용 쪽만 보던 판은 되맞춘 서버의 거부 기록을 남겨 그 서버의 수집이 계속 멈췄다(재현).
  * @param {string} account 확인한 계정 이름(같은 값을 쓰는 다른 계정의 확인이 아니어야 한다) @param {number} started 확인하는 로그인을 보내기 직전에 받은 번호(loginStart) — 그 뒤의 거부는 남긴다
  */
 export function noteValueOk(srv, account, value, started) {
-  const s = srv ? bmServerRawOf(serverIdOf(srv)) : null; const id = s ? effectiveAccountOf(s).accountId : ''; const acc = id ? accountById(id) : null; const low = (x) => String(x || '').trim().toLowerCase();
+  const s = srv ? bmServerRawOf(serverIdOf(srv)) : null; if (!s || !(started > 0)) return false;
+  const id = accountSides(s).map((x) => x.ef.accountId).find(Boolean); return !!id && valueOkOf(s, id, account, value, started);   // 공통 계정은 한 쪽에만 있다(전용 계정은 이 서버의 비밀번호 · 키 — 공통 계정을 직접 고르면 ownFeatures 가 없다)
+}
+function valueOkOf(s, id, account, value, started) {
+  const acc = accountById(id); const low = (x) => String(x || '').trim().toLowerCase();
   if (!acc?.password || acc.password !== value || low(lineIsShared(s, id) ? s.split.login : loginNameOf(acc)) !== low(account)) return false;
-  const v = String(accountSecretVersion(acc)); const sid = serverIdOf(s); const r = rec(id, v); const n = r.refused.has(sid); if (!(started > 0)) return false;
+  const v = String(accountSecretVersion(acc)); const sid = serverIdOf(s); const r = rec(id, v); const n = r.refused.has(sid);
   r.valued.set(sid, Math.max(started, r.valued.get(sid) || 0)); if (started < (r.late.get(sid) || 0)) return false;   // **보낸** 번호로 견준다 — 거부를 본 때로 견주던 판은 맞추기 전에 나간 로그인의 거부가 확인과 이 호출 사이에 돌아오면 남겼다(묶음은 열 대가 끝나야 부른다 — 재현)
   unrefuse(r, sid); if (!(accountRefusedAt(id, v, s)?.at > 0)) return n;
   return (clearAccountRefused(id, { sids: [sid], version: v, accountName: acc.name, why: `${nameOf(s).slice(0, 80)} 에서 일괄 변경이 이 비밀번호를 확인함` }).cleared || 0) > 0;
@@ -257,7 +262,7 @@ async function runConfirm(id, v, r, c, base) {
         return stopOf(id, v) ? { verdict: 'stop', stopped: true } : { verdict: 'here', by: nameOf(s) };   // 확인하는 사이 다른 까닭으로 멈췄다(답을 못 받은 로그인이 쌓임) — 멈추지 않았다고 말하지 않는다
       }
       if (x.kind !== 'auth-rejected' && !x.passwordSent) { noteMiss(s, id, v, via); missed = true; continue; }
-      if (leftAccount({ id: sid, credAccountId: id })) continue;   // 묻는 사이 그 서버의 비밀번호만 바뀌었으면(일괄 변경) 답이 아니다. 그 밖의 바뀜(수집을 끔 · 정지)은 받은 답을 바꾸지 않는다
+      if (leftAccount({ id: sid, credAccountId: id, anySide: true })) continue;   // 묻는 사이 그 서버의 비밀번호만 바뀌었으면(일괄 변경) 답이 아니다. 그 밖의 바뀜(수집을 끔 · 정지)은 받은 답을 바꾸지 않는다
       // 묻는 사이 처음 거부한 서버가 모두 다시 통했다 — 그 거부는 지난 일이고 남은 것은 물어본 서버의 일이다. 답이 없으면 그 서버만 쉬고, 거부면 **같은 확인 안에서** 그 서버의 거부를 다른 서버로 확인한다(방금 통한 서버가 답해 준다).
       //   확인을 끝내고 새로 판정하게 하던 판은 그 사이에 문에서 기다리던 접속이 같은 비밀번호로 먼저 나갔다(재현). 한 번 더 갈 때마다 거부했던 서버가 새로 통해야 하므로 끝이 있다.
       if (!c.servers.some((b) => serverIdOf(b) !== sid && r.refused.has(serverIdOf(b)))) {

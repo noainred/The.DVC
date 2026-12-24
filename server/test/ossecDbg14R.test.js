@@ -215,7 +215,7 @@ test('M2 스윕 — withSsh 호출부 표(한 번만 / 예외 · 사유) · 장�
   assert.deepEqual(bad, []);
   assert.deepEqual(got, Object.fromEntries(Object.entries(TABLE).map(([k, v]) => [k, v[0]])), '호출 수가 바뀌면 표를 다시 가를 것');
   // 장부를 쓰는 파일(일곱 도구 + 손잡이)은 직접 SSH 하지 않는다 — SSH 는 한 번만 파일(gpu/sshCollect.js)을 거친다
-  assert.deepEqual(ledgerFiles.sort(), ['gpu/poller.js', 'guest/accountService.js', 'guest/acctManual.js', 'inventory/osScanner.js', 'ossec/runner.js', 'pwrotate/acctHold.js', 'routes/admin/gpuGuest.js', 'search/deepSearch.js', 'security/guestScanScheduler.js'].sort());
+  assert.deepEqual(ledgerFiles.sort(), ['gpu/poller.js', 'guest/accountService.js', 'guest/acctManual.js', 'inventory/osScanner.js', 'keyvault/adapters/vm.js', 'ossec/runner.js', 'pwrotate/acctHold.js', 'routes/admin/gpuGuest.js', 'search/deepSearch.js', 'security/guestScanScheduler.js'].sort());
   for (const rel of ledgerFiles) assert.ok(!(rel in got), `${rel} 은 장부를 쓰면서 withSsh 를 직접 부른다`);
   const viaCollect = ['gpu/poller.js', 'routes/admin/gpuGuest.js'].filter((rel) => /collectVmGpuSsh|testVmGuestSsh/.test(stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'))));
   assert.deepEqual(viaCollect, ['gpu/poller.js', 'routes/admin/gpuGuest.js']);

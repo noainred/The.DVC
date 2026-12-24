@@ -26,6 +26,7 @@ import { makeSettingsLoadError } from '../util/settingsLoadError.js'; // v2.727(
 import { openProblem } from '../util/fileMissing.js';
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileRead.js';   // 103회차 F14: 읽기 오류 ≠ 손상
 import { parseJsonObject } from '../util/jsonObject.js'; // v3.17.2: 객체가 아닌 JSON(수 · 글자 · 배열)은 깨진 JSON 과 같이 — 손상 보존 경로로
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = path.join(config.configDir, 'central-agent-gpu-guest.json');
 
@@ -250,6 +251,12 @@ export function setAssignedGpuGuest(agent, partial, dropped = []) {
   try { persist(); } catch (e) { if (had) byAgent[k] = was; else delete byAgent[k]; throw e; }   // 파일에 못 썼으면 메모리도 앞의 것으로 — 남겨 두면 저장된 것으로 읽힌다(일괄 비밀번호 변경의 ‘저장하지 못한 서버’ 판정)
   resolveFoldOf(k); // v2.744(회귀 검토 GI-R2): 디스크 쓰기가 성공한 뒤에만(실패면 표지를 남긴다)
   return next;
+}
+
+/** 배포 사본을 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 파일과 메모리를 함께. 저장은 agent 의 항목을 통째로 바꾸므로 얕은 사본이면 된다. */
+export function assignedGpuGuestUndoPoint() {
+  const file = fileUndoPoint(FILE); const mem = { ...byAgent };
+  return () => { file(); for (const k of Object.keys(byAgent)) if (!Object.hasOwn(mem, k)) delete byAgent[k]; for (const k of Object.keys(mem)) byAgent[k] = mem[k]; };
 }
 
 /** 배포 설정이 지정된 agent 목록(요약). */

@@ -950,10 +950,10 @@ export async function testCvp(server, { signal } = {}) {
   try {
     const sess = await openSession(server, { signal });
     try {
-      let redirected = '';
+      let redirected = ''; let got = server.authMode === 'password';   // 토큰 방식은 로그인 단계가 없다 — 2xx 를 한 번이라도 받아야 ‘통했다’ 고 말할 수 있다
       for (const p of CANDIDATES.inventory) {
         const r = await sess.get(p);
-        last = sampleOf(p, r);
+        last = sampleOf(p, r); if (r.ok) got = true;
         if (!r.ok) {
           if ((r.status === 401 || r.status === 403) && server.authMode !== 'password') throw new CvpAuthError(`인증 실패(${r.status}) — 서비스 계정 토큰을 확인하세요`);
           if (r.redirect && !redirected) redirected = r.reason; // v2.612 SEC2612-02: 리다이렉트는 사유를 그대로 보인다
@@ -973,7 +973,7 @@ export async function testCvp(server, { signal } = {}) {
           return { ok: true, ms: Date.now() - t0, deviceCount: x.devices.length, usedPath: p, seenFields: x.keys, sample: last, cvpVersion };
         }
       }
-      return { ok: false, ms: Date.now() - t0, reason: redirected || '로그인은 됐지만 장비 인벤토리 경로를 읽지 못했습니다(후보 경로 전부 실패)', ...(last ? { sample: last } : {}) };
+      return { ok: false, ms: Date.now() - t0, reason: redirected || (got ? '로그인은 됐지만 장비 인벤토리 경로를 읽지 못했습니다(후보 경로 전부 실패)' : `장비 인벤토리 경로를 읽지 못했습니다(후보 경로 전부 실패 · 마지막 응답 ${last?.status || '없음'}) — 토큰이 맞는지는 확인하지 못했습니다`), ...(last ? { sample: last } : {}) };
     } finally { await sess.logout(); }
   } catch (e) {
     return { ok: false, ms: Date.now() - t0, reason: e?.message || String(e), authFailed: !!e?.authFailed, ...(last ? { sample: last } : {}) };

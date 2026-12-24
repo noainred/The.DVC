@@ -7,6 +7,7 @@ import { pwUnprovenLogin } from './loginMark.js';
 import * as ST from './state.js';
 import { bmServerRawOf } from '../bmstor/registry.js';
 import { reqTimeoutMs } from '../util/envTimeout.js';
+import { accountById } from '../bmusage/onboard/keyStore.js';
 /** 서버가 비밀번호를 묻지 않고 로그인을 받아 준 연결 시험 · 확인 로그인의 글(값 · 숫자 없음). */
 export const PW_UNASKED_REASON = '서버가 비밀번호를 묻지 않고 로그인을 받아 줬습니다(빈 비밀번호 허용이나 질문 없는 PAM) — 저장한 비밀번호가 맞는지 확인하지 못했습니다. sshd 와 PAM 설정을 확인하세요.';
 
@@ -22,8 +23,9 @@ export const loginTimeoutMs = (env = process.env) => Math.min(120_000, Math.max(
  * 공통 계정 하나로 저장된 서버 주소에 **한 번** 로그인해 본다(한 대 먼저 확인 · 한 대로 다시 확인 · 거부를 확인하러 가는 로그인). 자동 재시도 없음(계정 잠금 방지).
  * 주소는 등록부 저장값 — 요청 주소를 받지 않는다(v2.480). 자격은 resolveOsAuth 하나로(법인 사용 중지 · 바꿔치기 · 폴더 · OS 계열을 같은 판정으로 본다).
  * @param {object} s  등록부 원본 서버
- * @param {{accountId:string, auth?:''|'password', ignoreAccountStop?:boolean, candidate?:{username:string, password:string, corps?:string[]}|null}} o
- *        candidate — 아직 저장하지 않은 비밀번호로 확인(공통 계정 저장 전). 그때는 키를 쓰지 않는다. corps = 그 계정의 법인(사용 중지 판정 — 141회차).
+ * @param {{accountId:string, auth?:''|'password', ignoreAccountStop?:boolean, candidate?:{username:string, password?:string, keyRef?:string, privateKey?:string, passphrase?:string, corps?:string[]}|null}} o
+ * @returns {Promise<{ok:boolean, kind:string, reason?:string, notSent?:true}>} notSent — 자격 해석이 막아 **접속하지 않았다**(정지 · 사용 중지 · 키 없음 …). 접속한 것이 아니므로 사용 기록 · 확인 순서에 세지 않는다(outcome.js)
+ *        candidate — 아직 저장하지 않은 자격으로 확인(계정 저장 전): 새 비밀번호, 저장된 키 하나(keyRef), 아직 저장하지 않은 새 키(privateKey) — 구분 전체 계정 · 대상 전용. corps = 그 계정의 법인(사용 중지 판정 — 141회차).
  */
 export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = false, candidate = null, via = '', port = null, helloMs = 0 } = {}) {
   let a;
@@ -32,14 +34,19 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     //   141회차(재현 — 137 남긴 것 P2): **계정 법인**도 — 접속 때 판정(refs.resolveOsAuth stopIssue)은 서버 · 계정 법인을 함께 보는데 여기는 서버 법인만 봐서,
     //   법인 없는 서버가 자기 credRef 로 쓰는 다른 법인 계정의 새 비밀번호가 그 법인 사용 중지(긴급 조치) 중에도 나갔다.
     const si = ST.stopMatch({ corps: [t(s.vcenterId), ...(Array.isArray(candidate.corps) ? candidate.corps.map((c) => t(c, 128)) : [])].filter(Boolean), serverId: t(s.id), addr: '', serverCorp: t(s.vcenterId) });
-    if (si?.unreadable) return { ok: false, kind: 'state-unreadable', reason: REFS.AUTH_ERROR['account-state-unreadable'] };
-    if (si) return { ok: false, kind: 'corp-stopped', reason: REFS.AUTH_ERROR['account-corp-stopped'] };
-    a = { ok: true, username: candidate.username, password: candidate.password, authKind: 'password' };
+    if (si?.unreadable) return { ok: false, notSent: true, kind: 'state-unreadable', reason: REFS.AUTH_ERROR['account-state-unreadable'] };
+    if (si) return { ok: false, notSent: true, kind: 'corp-stopped', reason: REFS.AUTH_ERROR['account-corp-stopped'] };
+    if (candidate.keyRef) {   // 저장된 키 + 새 계정 이름 — 키의 폴더 · 상태 · 원문 대조는 같은 판정(resolveOsAuth)이 본다
+      a = REFS.resolveOsAuth({ ...s, keyRef: candidate.keyRef, credRef: '', username: candidate.username, osAuth: '', inherit: undefined, ownFeatures: undefined, password: '', vaultIssue: '' }, { feature: 'conn-test' });
+      if (!a.ok) return { ok: false, notSent: true, kind: a.code, reason: a.error };
+    } else if (candidate.privateKey) a = { ok: true, username: candidate.username, password: '', privateKey: candidate.privateKey, passphrase: candidate.passphrase || '', authKind: 'key' };
+    else a = { ok: true, username: candidate.username, password: candidate.password, authKind: 'password' };
   } else {
     // v3.25 3단계 반증 F4: WinRM 으로 확인하면 비밀번호로 해석한다(키 + 비밀번호 계정에서 키를 고르면 WinRM 확인이 늘 실패했다)
     a = REFS.resolveOsAuth({ ...s, keyRef: '', credRef: accountId, osAuth: auth === 'password' || via === 'winrm' ? 'password' : '', inherit: undefined, password: '', vaultIssue: '', split: undefined }, { feature: 'conn-test', ignoreAccountStop, ignoreRefused: true });   // split — 확인하는 것은 공통 비밀번호다(이 서버만의 비밀번호가 아니라)
-    if (!a.ok) return { ok: false, kind: a.code, reason: a.error };
-    if (a.authKind === 'none') return { ok: false, kind: 'no-secret', reason: '이 공통 계정에는 키 · 비밀번호가 없습니다.' };
+    if (!a.ok) return { ok: false, notSent: true, kind: a.code, reason: a.error };
+    // 비밀번호로만 붙게 정해진 자리인데 키만 있는 계정 — ‘키도 없다’ 고 말하면 멀쩡한 계정을 고치러 간다
+    if (a.authKind === 'none') return { ok: false, notSent: true, kind: 'no-secret', reason: auth === 'password' && accountById(accountId)?.keyRef ? '비밀번호로만 붙도록 정해져 있는데 이 공통 계정에는 비밀번호가 없습니다(키만 있음).' : '이 공통 계정에는 키 · 비밀번호가 없습니다.' };
   }
   const t0 = Date.now();
   // helloMs — 비밀번호를 보내기까지의 시한(확인 로그인만). 보낸 뒤에는 로그인 시한을 그대로 준다: 느린 서버의 답을 끊으면 ‘답 없음’ 이 되어 계정이 멈춘다.
@@ -48,7 +55,7 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
   // v3.25(3단계): Windows 단계 지정이 WinRM 이면 같은 확인을 WinRM HTTPS + NTLM 으로(비밀번호만 · 다시 시도 없음 · 인증서는 장비 신뢰 판정)
   if (via === 'winrm' && s.os === 'windows') {
     const meta = { secretVersion: a.secretVersion ?? null, keyFingerprint: '' };
-    if (!a.password) return { ok: false, kind: 'winrm-needs-password', reason: REFS.AUTH_ERROR['winrm-needs-password'], ...meta };
+    if (!a.password) return { ok: false, notSent: true, kind: 'winrm-needs-password', reason: REFS.AUTH_ERROR['winrm-needs-password'], ...meta };
     const { winrmRun, ntlmNameOf, WINRM_PORT, WINRM_CBT_REASON } = await import('../winrm/client.js');
     const { username, domain } = ntlmNameOf(a.username);
     try {
@@ -72,6 +79,8 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
       async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent }); return unproven ? null : exec('echo ok', 10_000); });
     // 그 로그인은 저장한 비밀번호가 맞다는 근거가 아니다 — 성공으로 돌려주면 거부 판정의 '다른 서버로 확인'(confirmLogin)이 틀린 공통 비밀번호를 맞다고 보고
     //   그 서버만 멈춰 남은 서버에 계속 보냈고, 연결 시험은 '연결 성공' 이었다. 닿지 못함 꼴로 돌려준다(거부도 '보낸 뒤 모름' 도 아니다 — outcome 은 noteMiss).
+    //   notSent 는 달지 않는다: 접속해 로그인까지 됐다(자격 해석이 막은 것이 아니다) — 사용 기록에 'pw-unasked' 로 남고 확인 순서에서는 뒤로 민다(noteMiss — 이 서버로는 비밀번호를 확인할 수 없다).
+    //   키 후보(keyRef · privateKey)는 a.privateKey 가 있어 이 판정이 켜지지 않는다(pwUnprovenLogin — withSsh 가 같은 칸으로 키 로그인을 고른다).
     if (unproven) return { ok: false, kind: 'pw-unasked', reason: PW_UNASKED_REASON, secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
     return { ok: true, kind: 'ok', authKind: a.authKind, ms: Date.now() - t0, secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
   } catch (e) {
@@ -87,8 +96,11 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
 /** 이 서버가 **지금** 이 통로(ssh · winrm)로 이 공통 계정의 이 비밀번호 판을 보내는가 — 보낸다면 그 해석 결과, 아니면 null(엣지 · 꺼 둠 · 지움 · 다른 계정 · 키 · 이 서버만의 비밀번호 · 사용 중지 · 이 서버가 거부함). 비밀은 부르는 쪽이 쓰지 않는다. */
 export function askable(sid, id, v, via = 'ssh') {
   const s = bmServerRawOf(sid); if (!s || s.enabled === false || t(s.agent)) return null;
-  const a = REFS.resolveOsAuth(s, { feature: 'conn-test', peek: true, winrm: via === 'winrm' });
-  return a.ok && a.accountId === id && a.authKind === 'password' && a.secretVersion != null && String(a.secretVersion) === String(v) && (via === 'winrm') === (a.via === 'winrm') ? { server: s, port: a.viaPort || null } : null;
+  for (const shared of REFS.authSides(s)) {
+    const a = REFS.resolveOsAuth(s, { feature: 'conn-test', peek: true, winrm: via === 'winrm', shared });
+    if (a.ok && a.accountId === id && a.authKind === 'password' && a.secretVersion != null && String(a.secretVersion) === String(v) && (via === 'winrm') === (a.via === 'winrm')) return { server: s, port: a.viaPort || null };
+  }
+  return null;
 }
 /** 확인하러 간 서버가 비밀번호를 받을 준비를 하기까지의 시한 — 왕복 1초인 곳의 SSH 도 여섯 왕복이면 닿는다. 넘으면 비밀번호를 보내지 않은 채 끊고 다음 서버로 간다. */
 export const HELLO_MS = 8_000;
@@ -96,7 +108,7 @@ export const HELLO_MS = 8_000;
 export const helloFor = (took = 0) => Math.max(HELLO_MS, Math.min(loginTimeoutMs(), Math.round(took * 1.5)));
 /** 거부를 본 뒤 이 서버로 확인한다 — 주소는 등록부, 비밀번호는 지금 저장된 공통 비밀번호. */
 export async function confirmLogin(sid, id, v, via = 'ssh', { took = 0 } = {}) {
-  const q = askable(sid, id, v, via); if (!q) return { ok: false, kind: 'not-askable' };
+  const q = askable(sid, id, v, via); if (!q) return { ok: false, notSent: true, kind: 'not-askable' };
   return loginOnce(q.server, { accountId: id, auth: 'password', via: via === 'winrm' ? 'winrm' : '', port: q.port, helloMs: helloFor(took) });
 }
 

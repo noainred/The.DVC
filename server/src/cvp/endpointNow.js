@@ -9,7 +9,7 @@ import { lookupEndpoints } from './endpoint.js';
 import * as db from './db.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { isDemoId, demoEndpoints } from '../mock/demo/cvp.js';
-import { cvpAuthGuard, credOf } from './poller.js';
+import { cvpAuthGuard, credOf, cvpResultDev } from './poller.js';
 
 export const EP_NOW_BUDGET_MS = 30_000;
 
@@ -33,7 +33,7 @@ export async function lookupEndpointsNow(cvpId, macs = [], { budgetMs = EP_NOW_B
       r = await lookupEndpoints(sess, list, { budgetMs, signal });
     } catch (e) {
       const reason = String(e?.message || e).slice(0, 200);
-      if (e?.authFailed) cvpAuthGuard.markAuthStopped(srv.id, credOf(srv), reason);
+      if (e?.authFailed) cvpAuthGuard.markAuthStopped(srv.id, cvpResultDev(srv), reason);
       // v2.935 반증 L-8: 로그인 실패도 MAC 마다 '오류' 로 남긴다 — 엣지 대행이면 push 로 중앙에 닿는다(예전에는 저장 없이 끝나 화면이 영원히 '아직 안 물음').
       const at = Date.now();
       try { await db.saveEndpoints(db.LOCAL_AGENT, srv.id, list.map((mac) => ({ mac, at, status: 'error', reason: `CVP 로그인 실패: ${reason}`, locations: [] }))); } catch { /* DB 못 씀 — 아래 사유로 보고 */ }

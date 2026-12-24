@@ -2739,6 +2739,9 @@ tr.row-sel > td { background: rgba(59, 130, 246, .10); }
 .bmst-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; font-size: 13px; }
 .bmst-form > label:not(.flex) { display: block; min-width: 0; }
 .bmst-form > label:not(.flex) > .input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.bmst-cred { grid-column: 1 / -1; min-width: 0; display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.bmst-next { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 8px; }
+.bmst-next > .kv-cred { flex: 1 1 320px; }
 .iss-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
 .iss-detail { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .iss-detail-main { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }

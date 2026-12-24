@@ -7,11 +7,12 @@
  * 저장 항목 연결 시험(한 번 · 짧은 시한). 결과에 비밀 · 출력 원문을 싣지 않는다(종류 · 짧은 문구만).
  * v3.24 반증 F7: 키 · 공통 계정 사용 기록과 **로그인 거부의 처리**(그 서버만 · 계정 전체)를 여기서 한 번 한다(sshaccess/outcome — 온보딩 연결 시험 라우트 · 서버 접속 화면이 같은 본체).
  * @param {{by?:string, names?:boolean, here?:{uses:boolean, off?:boolean}}} o  names · here — 거부를 말하는 글(outcome.outcomeText). here 를 주지 않으면 등록된 서버의 지금 형편대로 말한다(outcome.hereOf). names 는 설정 소유자의 화면만 켠다: 이 결과는 범위 계정의 응답에도 그대로 실린다
- * @returns {Promise<object>} { ok, kind, reason, … , refusedHere?, accountStopped? } — 공통 계정의 거부가 이 서버만의 일이었는지(다른 서버로 확인함) 계정을 멈췄는지
+ * @returns {Promise<object>} { ok, kind, reason, … , refusedHere?, accountStopped?, passwordSent?(names 일 때만) } — 공통 계정의 거부가 이 서버만의 일이었는지(다른 서버로 확인함) 계정을 멈췄는지
  */
-export async function testSavedOs(s0, { by = '', names = false, here = null } = {}) {
-  const { resolveOsAuth, leftAccount } = await import('./refs.js');
+export async function testSavedOs(raw, { by = '', shared = false, names = false, here = null } = {}) {
+  const { resolveOsAuth, leftAccount, serverForFeature } = await import('./refs.js');
   const { loginStart, noteLineOk } = await import('../../sshaccess/accountTrust.js');
+  const s0 = serverForFeature(raw, 'conn-test', { shared });   // shared — 전용 계정을 일부 기능에만 쓰는 서버의 물려받은 쪽을 시험한다
   const a = resolveOsAuth(s0, { feature: 'conn-test', ignoreRefused: true });   // v3.9.0: 사람이 누르는 연결 시험 — 허용 기능과 무관(폴더 · 사용 중지는 본다). 이 서버가 공통 계정을 거부한 기록은 넘는다 — 서버 쪽을 고친 뒤 확인하는 길이다(통하면 기록이 지워진다)
   if (!a.ok) return { ok: false, kind: 'auth-unresolved', reason: a.error };
   if (a.authKind === 'none') return { ok: false, kind: 'no-secret', reason: '인증 수단이 없습니다 — 키를 고르거나 비밀번호를 입력하세요.' };
@@ -22,10 +23,11 @@ export async function testSavedOs(s0, { by = '', names = false, here = null } = 
     bmstorNoteManualAuth({ ...s0, username: a.username, password: a.password }, { ok: true, feature: 'conn-test' });
     if (a.splitOf) noteLineOk(s0, a.splitOf, started);
   }
-  if (a.keyFingerprint || a.accountId) {
+  // 서버 전용 비밀번호로 붙는 사이 그 비밀번호가 바뀌었으면 적지 않는다 — 옛 값의 결과가 한 번도 보내지 않은 새 값의 ‘확인됨’ · ‘거부됨’ 이 된다(키볼트 가져오기 점검 AP-3 · 재현)
+  if (!await ownPasswordChanged(s0, a, shared)) {   // 키볼트 단계 2: 서버 전용 비밀번호의 시험도 적는다 — 빠뜨리면 시험에 성공한 뒤에도 화면이 ‘미확인’ 으로 남는다
     const { noteCredOutcome, outcomeText, hereOf } = await import('../../sshaccess/outcome.js');
-    const moved = !r.ok && leftAccount({ ...s0, keyFingerprint: a.keyFingerprint, credAccountId: a.accountId });   // 시험하는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
-    const n = await noteCredOutcome({ ...s0, keyFingerprint: a.keyFingerprint, keyName: a.keyName, credAccountId: a.accountId, credAccountName: a.accountName, ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) },
+    const moved = !r.ok && leftAccount({ ...s0, keyFingerprint: a.keyFingerprint, credAccountId: a.accountId, credSource: a.source });   // 시험하는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
+    const n = await noteCredOutcome({ ...s0, password: a.password || '', credSplit: !!a.splitOf, keyFingerprint: a.keyFingerprint, keyName: a.keyName, credAccountId: a.accountId, credAccountName: a.accountName, ...(a.secretVersion != null ? { credVersion: a.secretVersion } : {}) },
       { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.ok ? 'ok' : r.kind, feature: 'conn-test', trigger: 'manual', by, started, passwordSent: passwordSent === true, loggedIn: loggedIn === true, moved });
     const { bmServerRawOf } = await import('../../bmstor/registry.js');
     const say = (x) => outcomeText(x, { names, said: true, ...(here || hereOf(s0.id ? bmServerRawOf(s0.id) : s0, a.accountId)) });   // 다시 읽는다 — 확인하는 사이 일괄 변경이 이 서버만의 비밀번호를 두었을 수 있다
@@ -34,7 +36,15 @@ export async function testSavedOs(s0, { by = '', names = false, here = null } = 
     else if (moved && r.kind === 'auth-rejected') r = { ...r, reason: '로그인이 거부됐습니다. 그 사이 이 서버가 쓰는 계정이나 비밀번호가 바뀌어 기록하지 않았습니다 — 다시 눌러 보세요.' };
     else if (n.refusedHere || n.accountStopped) r = { ...r, ...(n.refusedHere ? { refusedHere: true } : { accountStopped: true }), reason: `공통 계정의 로그인이 거부됐습니다(다시 시도하지 않습니다).${say(n)}` };
   }
-  return r;
+  return names && passwordSent === true && !r.ok ? { ...r, passwordSent: true } : r;   // 보냈는데 답이 없었다 — 여러 대상을 차례로 시험하는 쪽(키볼트 가져오기)이 같은 값을 계속 보내지 않고 세 번에서 멈춘다. 설정 소유자의 화면에만
+}
+
+/** 붙는 사이 그 서버의 비밀번호가 바뀌었는가(공통 비밀번호는 계정의 판으로 따로 본다). 이 서버만의 비밀번호는 등록부의 그 서버 칸이 아니라 공통 계정 옆의 줄에 있어, 지금 다시 해석해 견준다 — 서버 칸과 견주던 판은 통한 시험을 ‘바뀌었다’ 고 보고 적지 않아 화면이 ‘미확인’ 에 머물렀다(재현). */
+async function ownPasswordChanged(s0, a, shared) {
+  if (a.keyFingerprint || a.authKind !== 'password' || !s0?.id || (a.accountId && !a.splitOf)) return false;
+  const { bmServerRawOf } = await import('../../bmstor/registry.js'); const now = bmServerRawOf(s0.id); if (!now) return false;
+  if (!a.splitOf) return typeof now.password === 'string' && (now.password !== a.password || String(now.username || '').trim() !== String(s0.username || '').trim());   // 이름만 바꾼 것도 보낸 적 없는 조합이다
+  const { resolveOsAuth, serverForFeature, isInherited } = await import('./refs.js'); const b = resolveOsAuth(serverForFeature(now, 'conn-test', { shared: shared || isInherited(a.source) }), { feature: 'conn-test', ignoreRefused: true, peek: true }); return !(b.ok && b.splitOf === a.splitOf && b.username === a.username && b.password === a.password);
 }
 
 async function testOnce(s0, a) {

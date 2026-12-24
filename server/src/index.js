@@ -167,6 +167,7 @@ import { startL3Push } from './cvp/l3/push.js';                     // CVP 경�
 import { startSanSwitchPerfPoller } from './sanswitch/perfPoller.js';    // 〃 포트 사용량(portperfshow) 수집(v2.411)
 import { startSanSwitchPerfPush } from './sanswitch/perfPush.js';        // 〃 엣지→중앙 포트 사용량 시계열 중계(v2.423)
 import { startRelayCheckPoller } from './relaycheck/poller.js';          // HAProxy 경로 점검(v2.429)
+import { startHoldPurge } from './keyvault/accounts.js';
 import { bmVaultStatus } from './bmstor/registry.js';             // 키볼트 — 기동 때 한 번(대상 전용 계정 이전)
 import { startBmstorPoller } from './bmstor/poller.js';           // 베어메탈 스토리지(SSH df, v2.340)
 import { startBmstorHistory } from './bmstor/historySampler.js';  // 〃 디스크 사용량 12시간 이력(v2.635) — 별도 DB, 장비 접속 없음
@@ -531,6 +532,8 @@ app.use('/api/admin/pwrotate/ledger/offsite-test', BIG_JSON);   // v3.92 — 포
 // 7b: 서버 등록 CSV/Excel(파일 4MB → base64 약 5.4MB — 전역 1MB 파서면 413). 세션 풀 · 관리자만(sessionBigBodyAllowed) · 본문 상한은 라우트가 다시 본다.
 app.use('/api/tools/bm-usage/onboard/analyze', BIG_JSON);
 app.use('/api/tools/bm-usage/onboard/apply', BIG_JSON);
+app.use('/api/settings/key-vault/import/preview', BIG_JSON);   // 키볼트 계정 가져오기(파일 4MB → base64 약 5.4MB) — 본문 상한은 라우트가 다시 본다
+app.use('/api/settings/key-vault/import/apply', BIG_JSON);
 app.use('/api/svcmon/targets/import', BIG_JSON);
 app.use('/api/svcmon/targets/hostmap/parse', BIG_JSON);
 // TRUST_PROXY(v2.428, 구성도 미스매치 #8): 중앙/엣지가 HAProxy·nginx 뒤에 있으면 홉 수(예 1)를 지정 — req.ip 가 X-Forwarded-For 의
@@ -740,6 +743,7 @@ const stagger = [
   startRackMaterialWatch, // 랙 실장도 가림 재료 흡수(2026-11-27) — 60초 틱 + 재진입 가드 · 원장 파일(rack.db)이 있을 때만 · 등록부만 읽는다(네트워크 왕복 0)
   startBmstorHistory, // 〃 12시간 이력(v2.635) — 60초 틱 + 재진입 가드, 슬롯당 1회(부분 합이면 새 수집마다 보강)
   startBmstorWorker, // 〃 폴링 위임 워커(v2.341) — CENTRAL_URL 미설정이면 자기기동 안 함
+  startHoldPurge,    // 키볼트 가져오기의 접속 시험 대기(단계 3) — 한 시간마다 시한(7일)이 지난 비밀번호를 지운다 · 지울 것이 없으면 파일에 손대지 않는다
   () => startGpuAllocHistory(() => store.get()), // GPU 할당율 일 단위 이력(v2.939) — 기동 2분 뒤 첫 회 · 1시간 · 재진입 가드 · vCenter 왕복 0
   startVmtrackPoller, // VM 수량 추이(v2.345) — 60초 틱, 슬롯(00/12시) 미기록 시에만 수집 + 재진입 가드
   startSnapHistPoller, // VM 별 스냅샷 이력(v3.26.0) — 60초 틱, 하루 1번(기본 3시 뒤) 미기록 vCenter 만 · 재진입 가드 · vCenter 왕복 없음

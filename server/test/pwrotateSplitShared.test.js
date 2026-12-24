@@ -18,6 +18,7 @@ const { config } = await import('../src/config.js');
 const O = await import('../src/pwrotate/ops.js'); const R = await import('../src/pwrotate/runner.js'); const X = await import('../src/pwrotate/exec.js'); const E = await import('../src/pwrotate/edgeOps.js'); const St = await import('../src/pwrotate/settings.js');
 const S = await import('../src/pwrotate/splitShared.js'); const C = await import('../src/pwrotate/credsync.js'); const SAN = await import('../src/pwrotate/sanitize.js'); const W = await import('../src/agent/pwrotateWorker.js');
 const { pwDb } = await import('../src/pwrotate/db.js'); const BM = await import('../src/bmstor/registry.js'); const KS = await import('../src/bmusage/onboard/keyStore.js'); const REFS = await import('../src/bmusage/onboard/refs.js'); const ST = await import('../src/sshaccess/state.js');
+const A = await import('../src/keyvault/accounts.js'); const DC = await import('../src/datacenter/store.js');
 const { store } = await import('../src/store.js'); const { addrKey } = await import('../src/bmusage/onboard/bindRule.js');
 store.snapshot = { ...store.get(), vcenters: [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'PL-WAW' }, { id: 'vcC', name: 'US-EAST' }] };
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
@@ -201,7 +202,7 @@ test('엣지 — 시작 승인을 못 받으면 나눈 것을 되돌린다 · �
   const REG = path.join(tmp, 'bm-storage.json'); const mv = fs.renameSync; fs.renameSync = (x, y) => { if (y === REG) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return mv(x, y); };
   try { p = edgeJob(['10.8.0.93']); const last = await asEdge(() => W.runPwRotateWorkerOnce()); assert.equal(last.notStarted, true); r = await p; assert.equal(r.notSent, true); assert.match(r.reason, /그 엣지의 공통 계정 서버에 이 서버만의 비밀번호를 두지 못했습니다/); assert.equal(box.get('10.8.0.93'), SHARED); same(raw(a), was); } finally { fs.renameSync = mv; }
   const sf = path.join(tmp, 'ssh-access-state.json'); const keep = fs.readFileSync(sf); fs.writeFileSync(sf, '{깨짐'); ST._resetSshAccessStateForTest();
-  try { p = edgeJob(['10.8.0.93']); await asEdge(() => W.runPwRotateWorkerOnce()); r = await p; assert.equal(r.notSent, true); assert.match(r.reason, /이 서버만의 비밀번호를 둘 수 없습니다\(그 엣지의 공통 계정 저장소나 정지 기록을 읽지 못했습니다/); assert.equal(box.get('10.8.0.93'), SHARED); } finally { fs.writeFileSync(sf, keep); ST._resetSshAccessStateForTest(); }
+  try { p = edgeJob(['10.8.0.93']); await asEdge(() => W.runPwRotateWorkerOnce()); r = await p; assert.equal(r.notSent, true); assert.match(r.reason, /이 서버만의 비밀번호를 둘 수 없습니다\(그 엣지의 [^)]*읽지 못했습니다/); assert.equal(box.get('10.8.0.93'), SHARED); } finally { fs.writeFileSync(sf, keep); ST._resetSshAccessStateForTest(); }
   p = edgeJob(['10.8.0.93']); assert.deepEqual(E.takeEdgeJobs('edge-a', { startAck: true }), []); r = await p; assert.equal(r.notSent, true); assert.match(r.reason, /판이 낮아.*최신판으로 올린 뒤/);
   p = edgeJob(['10.8.0.93'], { split: undefined }); assert.equal(E.takeEdgeJobs('edge-a', { startAck: true }).length, 1, '나누기를 켜지 않은 회차는 예전 그대로'); E._resetForTest();
 });
@@ -216,5 +217,40 @@ test('소스 — 이 서버만의 비밀번호를 두는 쓰기는 두 곳뿐이
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : [])); const files = walk(SRC).map((f) => [path.relative(SRC, f), fs.readFileSync(f, 'utf8')]);
   assert.deepEqual(files.filter(([, x]) => /\bputBmServerSplits\(/.test(x)).map(([f]) => f).sort(), ['bmstor/registry.js', 'pwrotate/credsync.js', 'pwrotate/splitShared.js']);
   const src = fs.readFileSync(path.join(SRC, 'pwrotate/splitShared.js'), 'utf8'); assert.doesNotMatch(src, /runBatch|connect\(|console\./);
-  assert.deepEqual(files.filter(([, x]) => /ownFeatures|ownVia|isSplitOwn|setBmServersOwn|ownFeatureBlocked|own-feature|splitAfter/.test(x)).map(([f]) => f), []);
+  assert.deepEqual(files.filter(([, x]) => /\b(?:ownVia|setBmServersOwn|applyOwn|ownNameOk|ownWinrmOf|ownFeatureBlocked|splitAfter)\b|two-accounts/.test(x)).map(([f]) => f), []);
+  // 서버당 줄은 하나 — 전용 계정을 일부 기능에만 쓰는 서버의 두 자리(전용 비밀번호 · 물려받은 계정 이름의 줄)를 펼치는 곳은 credsync 의 sidesOf 하나다
+  assert.deepEqual(files.filter(([f, x]) => f.startsWith('pwrotate/') && /\bsidesOf\b/.test(x)).map(([f]) => f), ['pwrotate/credsync.js']);
+});
+
+/* ── 키볼트 단계 2 와 만나는 자리 — 구분 전체 계정 · 사용자 구분 · 한 대상에 계정 둘 ─────────────────────────────── */
+assert.equal(DC.addDatacenter({ id: 'dcq', name: '한국' }).ok, true); assert.equal(DC.setVcenterDatacenter('vcC', 'dcq').ok, true);
+const kvAcct = (o = {}) => { const r = A.putAcct({ corp: 'dcq', kind: 'bm-linux', auth: 'password', username: 'monitor', domain: '', keyRef: '', via: '', port: null, features: null, expires: null, note: '', password: SHARED, ...o }, { by: 'own', pwChanged: true }); assert.equal(r.ok, true, r.reason); return r.account; };
+const approve = (id) => { const s = raw(id); assert.equal(BM.setBmServersInherit([{ id, expectAddr: addrOf(s), expectKey: BM.inheritKeyOf(s), dc: 'dcq' }], { by: 'own' }).done.length, 1); };
+const rowQ = (id) => row(id, { vcenterId: 'vcC', corp: 'vcC' });
+
+test('구분 전체 계정(키볼트)으로 붙는 서버도 나뉜다 — 사용자 구분에서 막아 둔 기능은 나눈 뒤에도 막혀 있다 · 바뀌지 않은 서버는 승인(법인 확인 포함)까지 되돌아와 다시 물려받는다', async () => {
+  const k = A.kindInput({ key: 'dbq', name: 'DB 서버', base: 'bm-linux' }, { create: true, features: ['bm-usage', 'bm-storage', 'server-cmd', 'server-info'] }); assert.equal(k.ok, true, k.reason); assert.equal(A.putKind({ ...k.next, features: ['bm-usage', 'server-cmd'] }).ok, true); const acc = kvAcct({ kind: 'dbq', features: ['bm-usage', 'bm-storage'] });
+  const [a, b] = [140, 141].map((n) => { const id = add(n, { os: 'linux', vcenterId: 'vcC' }); assert.equal(BM.setBmServersKind([{ id }], 'dbq').done.length, 1); approve(id); return id; }); const before = structuredClone(raw(b)); assert.deepEqual([auth(a).accountId, auth(a, 'bm-storage').code, auth(a, 'server-cmd').code], [acc.id, 'kind-feature', 'account-feature'], '전제');
+  how = (t) => (t.host.endsWith('.141') ? 'fail' : 'ok'); let r; try { r = await go(await ready('구분 전체', [rowQ(a), rowQ(b)])); } finally { how = () => 'ok'; } assert.equal(r.split, 2);
+  assert.equal(raw(a).split.password, box.get(raw(a).host)); assert.notEqual(raw(a).split.password, SHARED); assert.deepEqual([raw(a).split.acct, raw(a).password || '', raw(a).kind, BM.inheritActive(raw(a)), raw(a).inherit.dc], [acc.id, '', 'dbq', true, 'dcq'], '승인 · 구분 · 자기 비밀번호 칸은 그대로'); { const x = auth(a); assert.deepEqual([x.ok, x.password, x.splitOf, x.accountId ?? '', x.source], [true, raw(a).split.password, acc.id, '', 'kind']); }
+  assert.deepEqual([auth(a, 'bm-storage').code, auth(a, 'server-cmd').code], ['kind-feature', 'account-feature'], '나눈 뒤에 켜지면 안 된다');
+  same(raw(b), before, '바뀌지 않은 서버'); assert.equal(auth(b).accountId, acc.id); assert.equal(auth(b).password, SHARED); A.dropAcct(acc.id);
+});
+
+test('한 대상에 계정 둘(전용 계정은 일부 기능에만) — 물려받은 계정을 바꾸면 그 계정 이름의 줄에, 전용 계정을 바꾸면 전용 비밀번호에 적는다 · 이름이 같으면 두 자리 모두 · 공통 계정의 값과 쓸 수 있는 기능 목록 · 승인은 그대로', async () => {
+  const acc = kvAcct(); const two = (n, o = {}) => { const id = add(n, { os: 'linux', vcenterId: 'vcC' }); assert.equal(BM.setBmServerOwn(id, { username: 'svc', password: SHARED, features: ['server-cmd'], ...o }).ok, true); approve(id); return id; }; const ver = () => A.acctById(acc.id).password; const was = ver();
+  const id = two(142); assert.deepEqual([auth(id).username, auth(id, 'server-cmd').username], ['monitor', 'svc'], '전제'); const kept = (x) => [raw(x).ownFeatures, raw(x).inherit, BM.inheritActive(raw(x)), raw(x).username, raw(x).credRef || '']; const k0 = structuredClone(kept(id));
+  const use = async (x, names) => { const u = await S.sharedUse([rowQ(x)], () => names); return [u.n, u.heldN]; }; assert.deepEqual([await use(id, ['monitor']), await use(id, ['svc']), await use(id, ['root'])], [[1, 0], [0, 0], [0, 0]], '전용 계정만 바꾸면 나눌 것이 없다');
+  // ① 물려받은 계정(monitor)을 바꾼다 — 바꾸는 순간 줄이 있고 전용 비밀번호는 그대로다
+  const mid = []; onChange = () => mid.push([raw(id).split?.password, raw(id).split?.acct, raw(id).password]); let r; try { r = await go(await ready('물려받은 쪽', [rowQ(id)])); } finally { onChange = null; } assert.equal(r.split, 1); assert.deepEqual(mid, [[SHARED, acc.id, SHARED]]);
+  const nv = box.get(raw(id).host); assert.notEqual(nv, SHARED); assert.deepEqual([raw(id).split.password, raw(id).password, ver() === was], [nv, SHARED, true]); same(kept(id), k0); assert.equal(stateOf(r.op, id), 'changed');
+  assert.deepEqual([auth(id).password, auth(id).splitOf, auth(id, 'server-cmd').password, auth(id, 'server-cmd').splitOf ?? ''], [nv, acc.id, SHARED, '']);
+  // ② 전용 계정(svc)을 바꾼다 — 줄은 그대로다
+  await quiet(() => R.closeOp(r.op.id)); box.set(raw(id).host, SHARED); const r2 = await go(await ready('전용 쪽', [rowQ(id)], { accounts: { linuxLogin: ['svc'], winLogin: [], root: false } })); assert.equal(r2.split, 0); assert.equal(stateOf(r2.op, id), 'changed'); const nv2 = box.get(raw(id).host);
+  assert.deepEqual([raw(id).password, raw(id).split.password], [nv2, nv]); same(kept(id), k0); await quiet(() => R.closeOp(r2.op.id));
+  // ③ 두 계정의 이름이 같다 — 서버의 계정은 하나이므로 두 자리 모두 새 값이다(한쪽만 고치면 나머지 기능이 옛 비밀번호로 거부된다)
+  const same2 = two(143, { username: 'monitor' }); const r3 = await go(await ready('이름 같음', [rowQ(same2)])); assert.equal(r3.split, 1); const nv3 = box.get(raw(same2).host); assert.notEqual(nv3, SHARED); assert.deepEqual([raw(same2).password, raw(same2).split.password, raw(same2).ownFeatures], [nv3, nv3, ['server-cmd']]); await quiet(() => R.closeOp(r3.op.id));
+  // ④ 바뀌지 않은 서버의 줄은 지운다
+  const id4 = two(144); how = (t) => (t.host.endsWith('.144') ? 'fail' : 'ok'); try { const r4 = await go(await ready('바뀌지 않음', [rowQ(id4)])); assert.equal(r4.split, 1); await quiet(() => R.closeOp(r4.op.id)); } finally { how = () => 'ok'; } assert.equal(raw(id4).split, undefined); assert.equal(auth(id4).accountId, acc.id);
+  A.dropAcct(acc.id); assert.deepEqual(await use(id4, ['monitor']), [0, 0], '물려받을 계정이 없으면 나눌 것이 없다');
 });

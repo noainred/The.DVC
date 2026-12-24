@@ -73,10 +73,16 @@ function loadRaw() {
 }
 
 function save(next) {
+  const links = (c) => JSON.stringify([c.assign, c.datacenters.map((d) => d.id)]);
+  const moved = !!cache && links(cache) !== links(next);
   atomicWriteFileSync(FILE, JSON.stringify(next, null, 2));
   cache = next;
   cacheTok = fileTok();
+  if (moved) for (const fn of _onLinks) { try { fn(); } catch (e) { console.warn(`[datacenter] 법인 연결이 바뀐 것을 알리지 못했습니다(${String(e?.code || 'error').slice(0, 40)})`); } }
 }
+const _onLinks = new Set();
+/** vCenter → 법인 연결이 바뀐(옮김 · 떼어 냄 · 법인 삭제) **저장이 끝난 뒤** 부를 것을 건다 — 승인할 때의 법인을 적어 두는 곳(OS 계정 등록부)이 되돌림으로 옛 승인을 살리지 않게. */
+export function onCorpLinksChange(fn) { _onLinks.add(fn); return () => _onLinks.delete(fn); }
 
 /** 저장된 표시 순서로 정렬(순서에 없는 것은 원래 순서 유지하며 뒤로). */
 function applyOrder(list, order) {
@@ -155,6 +161,16 @@ export function getDatacenterAssign() {
 /** vCenterId의 소속 DataCenter id(없으면 ''). */
 export function datacenterOfVcenter(vcenterId) {
   return loadRaw().assign[norm(vcenterId)] || '';
+}
+
+/**
+ * 물리 서버가 속한 법인 — vCenter 를 정했고 그 vCenter 가 법인에 들어 있으면 그 법인, 아니면 서버 등록의 ‘법인’ 칸(`datacenterId` — 지금 목록에 있는 것만). 없으면 ''.
+ *   키볼트의 구분 전체 계정(법인 × 구분)이 어느 서버에 걸리는가를 이 함수 하나로 정한다(접속 판정 · 화면 · 승인). vCenter 가 먼저인 까닭: 묶음(vCenter)이 법인 아래에 있다 — 둘이 다르면 묶음과 법인이 어긋난다.
+ *   목록을 못 읽으면 '' 이므로 부르는 쪽이 `datacentersLoadError()` 로 ‘모름’ 과 가른다.
+ */
+export function datacenterOfServer(server) {
+  const cur = loadRaw();
+  return cur.assign[norm(server?.vcenterId)] || (norm(server?.datacenterId) ? resolvePickedDc(norm(server.datacenterId), cur.datacenters) || '' : '');
 }
 
 export function addDatacenter(body = {}) {

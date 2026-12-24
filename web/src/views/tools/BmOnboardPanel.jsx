@@ -17,7 +17,7 @@ import { keyRestoredText, doneTone } from '../sshAccessText.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText,
+  numOr, usersOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText,
   confirmRowsOf, applyNeedsOtp, unconfirmedText, edgeRemoveConfirmText, idracLostText,
 } from './bmOnboardText.js';
 import './bmOps.css';
@@ -92,7 +92,7 @@ function KeysSection({ manage, onChanged }) {
                 <td data-sort={k.fingerprint}><code title={`${k.fingerprint}\n${k.publicKey}`}>{shortFp(k.fingerprint)}</code></td>
                 <td data-sort={k.createdAt || 0}>{ymd(k.createdAt)}<div className="bmo-sub">{k.createdBy || '—'}</div></td>
                 <td data-sort={k.rotateAt || 0}>{ymd(k.rotateAt)}{k.rotateDue && <div><Chip tone="warn">예정일 지남</Chip></div>}</td>
-                <td className="right" data-sort={k.servers ?? ''}>{numOr(k.servers)}{k.accountsUsing ? <div className="bmo-sub">계정 {k.accountsUsing}</div> : null}</td>
+                <td className="right" data-sort={k.servers ?? ''}>{usersOr(k)}{k.accountsUsing ? <div className="bmo-sub">계정 {k.accountsUsing}</div> : null}</td>
                 <td data-sort={k.status}>{KEY_STATUS_TEXT[k.status] || k.status}</td>
                 {manage && <td data-nosort><button className="btn btn-sm" type="button" onClick={() => del(k)} disabled={busy}>삭제</button></td>}
               </tr>
@@ -180,7 +180,7 @@ function AccountsSection({ manage, vcenters, keysRev }) {
               <td data-sort={a.username}>{a.username}</td>
               <td data-sort={keyName(a.keyRef)}>{a.kind === 'os' ? keyName(a.keyRef) : '—'}</td>
               <td data-sort={a.hasPassword ? 1 : 0}>{a.hasPassword ? '저장됨' : '없음'}</td>
-              <td className="right" data-sort={a.servers ?? ''}>{numOr(a.servers)}</td>
+              <td className="right" data-sort={a.servers ?? ''}>{usersOr(a)}</td>
               {manage && <td data-nosort><div className="bmob-acts"><button className="btn btn-sm" type="button" onClick={() => setF({ ...blank, id: a.id, name: a.name, kind: a.kind, corp: a.corp, username: a.username, keyRef: a.keyRef })}>고치기</button><button className="btn btn-sm" type="button" onClick={() => del(a)}>삭제</button></div></td>}
             </tr>
           ))}
@@ -267,7 +267,7 @@ function ImportSection({ onApplied }) {
         <>
           <div className="bmob-chips">
             {summaryChips(an.resp.summary).map((c) => <button key={c.k} type="button" className={`bmob-chip bmob-${c.tone}${only === c.k ? ' on' : ''}`} onClick={() => setOnly(only === c.k ? '' : c.k)}>{c.text}</button>)}
-            <span className="bmo-sub">{an.resp.format === 'xlsx' ? 'Excel 첫 시트' : `CSV · ${an.resp.encoding}`} · {numOr(an.resp.summary.total)}행 · 엣지 {numOr(an.resp.summary.edge)} · 중앙 {numOr(an.resp.summary.central)}</span>
+            <span className="bmo-sub">{an.resp.format === 'xlsx' ? 'Excel 첫 시트(숨긴 시트 제외)' : `CSV · ${an.resp.encoding}`} · {numOr(an.resp.summary.total)}행 · 엣지 {numOr(an.resp.summary.edge)} · 중앙 {numOr(an.resp.summary.central)}</span>
           </div>
           {(an.resp.fileWarnings || []).map((w) => <p key={w} className="bmo-note" style={{ color: toneVar('warn') }}>{w}</p>)}
           <STable minWidth={1000} limit={500} className="bmo-t" style={{ fontSize: 12 }}>

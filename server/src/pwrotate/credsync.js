@@ -34,6 +34,7 @@ import * as L from './ledger.js';
 import { addrKey } from '../bmusage/onboard/bindRule.js';
 import { bmcFinder, bmFinder, bmKey, holdsBack, hostKey, sameAddr } from './storeEntry.js';
 import { siteOf } from './targets.js';
+import { isInherited } from '../keyvault/kinds.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -176,7 +177,7 @@ export function bmSharedReason(sv, inheritActive) { const c = bmSharedCode(sv, i
 export function ownEntryCode(sv, account, { inheritActive = () => false, defaultUser = '', shared = true, ownLogin = null, sharedLogin = null } = {}) {
   if (!sv) return 'not-found';
   const own = (ownLogin && ownLogin(sv)) || '';   // 자기 비밀번호로 붙는 서버의 로그인 이름 — 공통 계정이 걸려 있어도 그 비밀번호는 이 서버만의 것이다(아래 placeOf)
-  if (shared && !own && sharedLogin) { const l = sharedLogin(sv); if (l == null ? !!String(sv.credRef || '').trim() : lc(l) === lc(account)) { const c = bmSharedCode(sv, inheritActive); if (c) return c; } }
+  if (shared && !own && sharedLogin) { const l = sharedLogin(sv); if (l == null ? !!String(sv.credRef || '').trim() || inheritActive(sv) : lc(l) === lc(account)) { const c = bmSharedCode(sv, inheritActive); if (c) return c; } }
   if (lc(own || sv.username || defaultUser) !== lc(account)) return 'other-account';
   return shared && !own ? bmSharedCode(sv, inheritActive) : '';
 }
@@ -192,12 +193,24 @@ const placeOf = (REFS, KS) => (sv) => {
   if (!sv.vaultIssue && !(typeof sv.password === 'string' && sv.password !== '')) return null;
   try { if (REFS.ownPasswordUse(sv) !== 'used') return null; const l = REFS.onceLoginOf(sv); return l.ok ? { login: l.username, value: sv.password, issue: sv.vaultIssue || '' } : null; } catch { return null; }
 };
+/**
+ * 등록 항목 하나의 저장 자리들 — 보통은 그 항목 하나. 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 둘이다(전용 비밀번호 · 물려받은 계정의 이름에 둔 줄): 이름이 같으면 둘 다 그 서버의 같은 계정이라 함께 고친다.
+ *   물려받은 쪽은 이 계정으로 붙을 때만 낸다 — 늘 내면 전용 계정을 바꾼 서버마다 ‘물려받은 계정이라 건너뜀’ 이 남는다.
+ */
+const sidesOf = (REFS, inheritActive) => (sv, account = null) => {
+  if (!Array.isArray(sv?.ownFeatures)) return [sv];
+  const rest = REFS.serverForFeature(sv, '', { shared: true }); const ef = REFS.effectiveAccountOf(rest); const l = ef.accountId && !ef.pending ? REFS.onceLoginOf(rest) : null;
+  if (!(REFS.isUnread(ef) && inheritActive(sv)) && !(l?.ok && (account == null || lc(l.username) === lc(account)))) return [sv];
+  const { split: _line, inherit: _approval, ownFeatures: _some, ...own } = sv; return [own, rest];   // 전용 쪽은 ‘전용 계정만 있는 서버’ 로 본다 — 물려받은 쪽의 판정(나눌 것이 있는가)이 섞이지 않게
+};
+/** 저장 자리 하나의 번호 — 한 서버의 두 쪽은 따로다: 한쪽만 다시 적을 때 나머지 쪽을 가리려고 서버째 빼면 적어야 할 쪽까지 말없이 빠진다. */
+const sideId = (sv) => (sv.credShared ? `${sv.id}#shared` : String(sv.id));
 /** 서버 등록부 항목의 판정 묶음(중앙 · 엣지 공용) — ownEntryCode 에 그대로 넘긴다. place = 저장 자리(참조가 없는 서버는 서버 자기 비밀번호). */
 async function bmEntryOpts(R) {
   const REFS = await import('../bmusage/onboard/refs.js'); const KS = await import('../bmusage/onboard/keyStore.js'); const place = placeOf(REFS, KS);
   /** 지금 붙는 공통 계정의 이름 — '' 공통 계정이 아니다 · null 읽지 못했다 */
-  const sharedLogin = (sv) => { try { const ef = REFS.effectiveAccountOf(sv); if (ef.unreadable) return null; const a = ef.accountId && ef.source !== 'none' ? KS.accountById(ef.accountId) : null; return a ? KS.loginNameOf(a) : ef.accountId ? null : ''; } catch { return null; } };
-  return { inheritActive: R.inheritActive, defaultUser: 'root', sharedLogin, ownLogin: (sv) => place(sv)?.login || '', place: (sv) => place(sv) || { login: '', value: typeof sv.password === 'string' ? sv.password : '', issue: sv.vaultIssue || '' } };
+  const sharedLogin = (sv) => { try { const ef = REFS.effectiveAccountOf(sv); if (REFS.isUnread(ef)) return null; const a = ef.accountId && ef.source !== 'none' ? KS.accountById(ef.accountId) : null; return a ? KS.loginNameOf(a) : ef.accountId ? null : ''; } catch { return null; } };
+  return { sides: sidesOf(REFS, R.inheritActive), inheritActive: R.inheritActive, defaultUser: 'root', sharedLogin, ownLogin: (sv) => place(sv)?.login || '', place: (sv) => place(sv) || { login: '', value: typeof sv.password === 'string' ? sv.password : '', issue: sv.vaultIssue || '' } };
 }
 
 /** 대상 번호가 서버 등록부의 항목을 가리키는가 — VM 과 (중앙의) 따로 넣은 대상은 같은 주소의 등록 항목이 있을 때만 이 저장소를 쓴다. */
@@ -280,8 +293,9 @@ export async function storedUses(row, account) {
       if (c && !(row.family === 'windows' && c.source === 'vc') && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });   // v3.95: Windows VM 의 Linux 공용 계정은 쓰이지 않는 조합
     } else if (row.key.startsWith('bm:')) {
       const R = await import('../bmstor/registry.js'); const opt = await bmEntryOpts(R);
-      const sv = R.listBmServersRaw().find((x) => `bm:${x.id}` === row.key); const own = sv ? opt.ownLogin(sv) : '';
-      if (sv && lc(own || sv.username || 'root') === lc(account)) out.push({ where: 'bmstor', source: !own && bmSharedReason(sv, R.inheritActive) ? 'shared' : 'server' });
+      const entry = R.listBmServersRaw().find((x) => `bm:${x.id}` === row.key);
+      const hit = (entry ? opt.sides(entry, account) : []).map((sv) => ({ sv, own: opt.ownLogin(sv) })).filter(({ sv, own }) => lc(own || sv.username || 'root') === lc(account)).map(({ sv, own }) => (!own && bmSharedReason(sv, R.inheritActive) ? 'shared' : 'server'));
+      if (hit.length) out.push({ where: 'bmstor', source: hit.includes('server') ? 'server' : 'shared' });
     } else if (row.key.startsWith('idrac:')) {
       const { loadRegistry } = await import('../idrac/registry.js');
       const sv = loadRegistry().find((x) => `idrac:${x.id}` === row.key);
@@ -301,7 +315,7 @@ const guestUse = (resolve, settings, vcId, vmId, isWin, account) => { const c = 
  *   split = 나누는 회차 — 아직 공통 비밀번호로 붙는 서버도 **빈 자리**(shared · common = 지금 쓰는 공통 비밀번호)로 센다: 시작 전에는 곧 줄을 둘 서버고, 바꾼 뒤라면 새 값이 어디에도 없는 서버다(사람이 줄을 지웠다 ·
  *     줄이 없던 때의 등록부로 되돌렸다 · 줄을 모르는 이전 판이 등록부를 다시 썼다). common 이 이 서버가 지나온 값이면 재검증이 로그인을 확인하고 줄을 다시 둔다 — 두지 않으면 공통 비밀번호가 나가 그 계정을 쓰는 서버 전부가 멈춘다.
  *   loose = 주소만 같을 뿐 같은 서버인지 확실하지 않은 등록 항목(storeEntry.js unsureOf) — 바꾸기 전의 값이 아니면 다른 서버로 본다(unsaved.js judge). port = 그 까닭이 SSH 포트다(더 좁게 본다 — 저장을 확인한 뒤에는 손대지 않는다) ·
- *     hold = 그 가운데 일부러 새 값을 적지 않는 자리(storeEntry.js holdsBack · 같은 장비인지 모르는 iDRAC 줄) — ‘저장하지 못함’ 도 ‘돌아감’ 도 아니고 따로 센다(unsaved.js) · line = 공통 계정을 쓰는 서버의 ‘이 서버만의 비밀번호’ 줄이다(다른 서버면 지워야 한다 — 안내가 갈린다) · sid = 등록 번호(다시 저장이 손대지 않을 항목을 가린다).
+ *     hold = 그 가운데 일부러 새 값을 적지 않는 자리(storeEntry.js holdsBack · 같은 장비인지 모르는 iDRAC 줄) — ‘저장하지 못함’ 도 ‘돌아감’ 도 아니고 따로 센다(unsaved.js) · line = 공통 계정을 쓰는 서버의 ‘이 서버만의 비밀번호’ 줄이다(다른 서버면 지워야 한다 — 안내가 갈린다) · sid = 저장 자리의 번호(sideId — 다시 저장이 손대지 않을 자리를 가린다).
  *   accounts 가 null 이면 저장된 계정으로 본다. value 는 이 프로세스 안에서 견주는 데만 쓴다(응답 · 기록에 싣지 않는다).
  */
 export function storeView({ match = 'key', split = false } = {}) {
@@ -310,8 +324,8 @@ export function storeView({ match = 'key', split = false } = {}) {
   const bmPlaces = async (row, key, want) => {
     const reg = await bm(); if (reg.bad) return bmPrimary(key, match === 'host') ? want.map((account) => ({ where: 'bmstor', account: account || '', state: 'unreadable' })) : [];
     const out = []; const { main, rest, unsure } = reg.find(row);
-    for (const sv of main ? [main, ...rest] : rest) for (const a of want) {
-      const p = reg.opt.place(sv); const account = a ?? (p.login || sv.username || 'root'); const at = sv !== main || sameAddr('bm', row, sv); const why = unsure(sv); const more = { sid: String(sv.id), ...(why ? { loose: true } : {}), ...(why === 'port' ? { port: true } : {}), ...(p.line ? { line: true } : {}) }; const hold = (common) => (holdsBack(why, common) ? { hold: true } : {});
+    for (const entry of main ? [main, ...rest] : rest) for (const a of want) for (const sv of reg.opt.sides(entry, a)) {   // 같은 서버인가(unsure · at)는 등록 항목으로 묻는다 — 나눈 쪽은 사본이라 항목끼리 견주는 판정이 어긋난다
+      const p = reg.opt.place(sv); const account = a ?? (p.login || sv.username || 'root'); const at = entry !== main || sameAddr('bm', row, entry); const why = unsure(entry); const more = { sid: sideId(sv), ...(why ? { loose: true } : {}), ...(why === 'port' ? { port: true } : {}), ...(p.line ? { line: true } : {}) }; const hold = (common) => (holdsBack(why, common) ? { hold: true } : {});
       const c = reg.cut?.(sv, account); if (c) { if (at) out.push({ where: 'bmstor', account, state: 'unreadable', empty: true, shared: true, ...(c.password ? { common: c.password } : {}), ...more, ...hold(true) }); continue; }
       if (ownEntryCode(sv, account, reg.opt)) continue;
       if (!at) out.push({ where: 'bmstor', account, state: 'moved' });
@@ -473,8 +487,9 @@ async function syncBm(row, account, newValue, { match, over, hold, split, was, u
   const putLine = (sv, acct, login) => R.putBmServerSplits([{ sid: sv.id, acct, login, password: newValue, expectAddr: addrKey(sv.host, sv.port, sv.username) }]);
   const wrote = (r, code) => { if (r?.ok === false) fail('bmstor', r, code); else updated.push('bmstor'); };
   /** @returns {string} 적을 자리가 없는 까닭 — '' 면 여기서 처리했다(적음 · 이미 같음 · 덮지 않음 · 실패) */
-  const one = (sv) => {
-    const at = sv !== main || byHost || sameAddr('bm', row, sv); const c = at ? shared?.(sv, account) : null; const why = unsureOf(sv); const firm = !!why && why !== 'corp'; const unsure = !!why && !over; if (hold?.has(String(sv.id))) return '';
+  const one = (entry) => { const codes = opt.sides(entry, account).map((sv) => side(entry, sv)); return codes.every(Boolean) ? codes.find((c) => c !== 'other-account') || codes[0] : ''; };   // 두 쪽 다 적지 않았으면 바꾼 계정과 이름이 맞는 쪽의 까닭 — 전용 쪽의 것만 말하던 판은 물려받은 계정을 바꿔도 ‘이름이 다름’ 이라고 했다
+  const side = (entry, sv) => {   // 같은 서버인가(why · at)는 등록 항목으로 묻고, 무엇으로 붙는가는 그 쪽(sv)으로 본다 — 전용 · 물려받은 쪽이 같은 규칙을 탄다
+    const at = entry !== main || byHost || sameAddr('bm', row, entry); const c = at ? shared?.(sv, account) : null; const why = unsureOf(entry); const firm = !!why && why !== 'corp'; const unsure = !!why && !over; if (hold?.has(sideId(sv))) return '';
     const keep = (now) => { if (!over && !(why === 'dc' && was != null && now !== was)) skip('bmstor', 'same-host-unsure'); return ''; };   // 포트로 갈라졌을 수 있는 항목의 공통 비밀번호 · 복제본과 주소가 겹치거나 법인 묶음이 다르게 적힌 항목의 값 — 줄은 두고 값은 바꾸지 않는다(storeEntry.js holdsBack). 다시 저장(over)도 같다 · 법인이 다르고 값도 다르면 다른 서버다(말하지 않는다)
     if (c?.state === 'held') { if (unsure) skip('bmstor', 'same-host-unsure'); else fail('bmstor', c, 'split-failed'); return ''; }   // 어느 계정으로 붙는 서버인지 모른다
     if (c && holdsBack(why, true)) return keep(c.password);
@@ -487,7 +502,7 @@ async function syncBm(row, account, newValue, { match, over, hold, split, was, u
     if (!p.issue && p.value === newValue) { same.push('bmstor'); if (!p.line) idle(sv); }
     else if (taken(p.issue ? '' : p.value)) skip('bmstor', 'changed-meanwhile');
     else if (unsure && (p.issue || p.value !== was)) skip('bmstor', 'same-host-unsure');
-    else { const { split: _line, ...own } = sv; wrote(p.line ? putLine(sv, sv.split.acct, sv.split.login) : R.saveBmServer({ ...own, password: newValue })); if (!p.line) idle(sv); }
+    else { const { split: _line, ...own } = entry; wrote(p.line ? putLine(sv, sv.split.acct, sv.split.login) : R.saveBmServer({ ...own, password: newValue }, { src: 'rotate' })); if (!p.line) idle(sv); }   // 저장은 등록 항목 그대로(entry) — 판정용으로 덜어 낸 칸(승인 · 기능 목록)을 지우지 않는다
     return '';
   };
   // 지금 쓰이지 않는 줄(서버가 다른 계정 · 자기 비밀번호를 골랐다)도 이 서버 · 이 이름의 비밀번호다 — 원래 계정을 다시 골랐을 때 옛 값이 나가지 않게 함께 고친다(못 고쳐도 그 서버만의 일이라 말하지 않는다)
@@ -719,13 +734,19 @@ async function sharedPass(out, { db, kind, campaign, single, ownOp = null, by = 
       if (B.registryLoadError?.() || KS.keyStoreLoadError?.()) out.errors.push('registry-unreadable');
       else {
         const users = new Map();   // 공통 계정 id → 그 계정으로 접속하는 서버(중앙 등록부 · 엣지 위임 서버는 중앙 공통 계정을 쓰지 않는다)
+        let unsure = '';           // 어느 계정으로 붙는지 모르는 서버가 있다(키볼트 저장소 · 법인 목록 · 상태 파일을 못 읽음) — 그 서버가 쓸 수 있는 계정은 ‘쓰는 서버 전부 확인’ 을 말할 수 없다: 'kv' 구분 전체 계정만(묶음에 지정이 없는 서버) · 'all' 묶음 공통 계정도(사용자 구분 · 상태 파일)
         for (const s of B.listBmServersRaw()) {
           if (String(s.agent || '').trim()) continue;
-          const ea = REFS.effectiveAccountOf(s);
-          if (!ea?.accountId || !['own', 'os', 'corp'].includes(ea.source) || REFS.splitOfAccount?.(s, ea.accountId)) continue;   // 이 서버만의 비밀번호로 붙는 서버는 공통 비밀번호를 쓰지 않는다 — 세면 그 계정은 다시 갱신될 길이 없다
-          if (!users.has(ea.accountId)) users.set(ea.accountId, []);
-          users.get(ea.accountId).push(s);
+          // 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 물려받은 쪽의 계정도 쓰는 것이다(그 서버를 빼고 세면 확인하지 않은 값이 그 계정에 저장된다)
+          const sides = REFS.accountSides(s); for (const x of sides) if (x.unread) unsure = x.ef.unreadable || String(s.kind || '').trim() ? 'all' : unsure || 'kv';
+          for (const id of new Set(sides.map((x) => x.ef).filter((ea) => ea.accountId && (ea.source === 'own' || isInherited(ea.source))).map((ea) => ea.accountId))) {
+            if (REFS.splitOfAccount?.(s, id)) continue;   // 이 서버만의 비밀번호로 붙는 서버는 공통 비밀번호를 쓰지 않는다 — 세면 그 계정은 다시 갱신될 길이 없다
+            if (!users.has(id)) users.set(id, []);
+            users.get(id).push(s);
+          }
         }
+        // 말없이 넘어가던 판은 공통 계정이 옛 값으로 남고, 파일이 돌아온 뒤 첫 수집이 거부돼 그 계정 전체가 멈췄다(재현). 모르는 것과 무관한 계정은 그대로 갱신한다 — 남겨 두면 같은 일이 난다
+        if (unsure) { out.errors.push('registry-unreadable'); for (const id of [...users.keys()]) if (unsure === 'all' || KS.isKvAccId?.(id)) users.delete(id); }
         for (const [accId, list] of users) {
           const acc = KS.accountById(accId);
           if (!acc || acc.kind !== 'os' || !acc.password || acc.logon === 'ad') continue;   // 비밀번호가 없는(키) 계정 · 디렉터리 계정은 대상이 아니다
@@ -740,7 +761,7 @@ async function sharedPass(out, { db, kind, campaign, single, ownOp = null, by = 
           const fam = KS.accountFamily(acc);
           const probe = list.find((s) => !(s.os === 'linux' || s.os === 'windows') || s.os === fam);
           let r;
-          try { const save = D.saveAccountChecked || (await import('../sshaccess/service.js')).saveAccountChecked; r = await save({ input: { id: acc.id, password: value }, verifyServerId: probe?.id || '', by }); }
+          try { const save = D.saveAccountChecked || (KS.isKvAccId?.(acc.id) ? (await import('../keyvault/ops.js')).saveKindPassword : (await import('../sshaccess/service.js')).saveAccountChecked); r = await save({ input: { id: acc.id, password: value }, verifyServerId: probe?.id || '', by }); }
           catch { r = { ok: false }; }
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }

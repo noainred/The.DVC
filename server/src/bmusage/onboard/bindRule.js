@@ -41,15 +41,17 @@ export function entryTokens(s) {
   return { addr: addrKey(s.host, s.port, s.username), cred: String(s.credRef || ''), key: String(s.keyRef || ''), osAuth: s.osAuth === 'password' ? 'password' : '' };
 }
 
-/** 쓰기 본문(saveBmServer · applyBmServerBatch 입력) → id 토큰. 기본값은 applyServerInput 과 같다(port 빈 값 = 22 · username 없음 = root). */
-export function writeTokens(body = {}) {
+/** 쓰기 본문의 계정 이름 — 칸이 없으면 있던 이름(새 항목이면 root). 키볼트가 켜진 화면은 계정 칸이 없어 이름을 보내지 않는다: root 로 읽으면 계정이 바뀐 것이 되어 저장된 비밀번호를 버린다. */
+export const bodyUser = (body = {}, existing = null) => String(body.username ?? existing?.username ?? 'root').trim() || 'root';
+/** 쓰기 본문(saveBmServer · applyBmServerBatch 입력) → id 토큰. 기본값은 applyServerInput 과 같다(port 빈 값 = 22 · username 은 bodyUser). */
+export function writeTokens(body = {}, existing = null) {
   const ref = (v) => (v === undefined ? undefined : String(v || '').trim());
   return {
-    addr: addrKey(body.host, body.port === undefined || body.port === '' ? 22 : body.port, String(body.username ?? 'root').trim() || 'root'),
+    addr: addrKey(body.host, body.port === undefined || body.port === '' ? 22 : body.port, bodyUser(body, existing)),
     cred: ref(body.credRef), key: ref(body.keyRef),
     osAuth: body.osAuth === undefined ? undefined : (body.osAuth === 'password' ? 'password' : ''),
   };
 }
 
 /** 등록부 쓰기 한 건의 묶음 판정(choke point · bm-storage 라우트 · 온보딩 분석 사후 점검이 같은 입력으로 부른다). */
-export function bindOfWrite(existing, body = {}) { return bindDecision(entryTokens(existing), writeTokens(body)); }
+export function bindOfWrite(existing, body = {}) { return bindDecision(entryTokens(existing), writeTokens(body, existing)); }

@@ -537,7 +537,7 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
   const deps = (over = {}) => ({
     bmstor: { registryLoadError: () => null, listBmServersRaw: () => structuredClone(reg) },
     keyStore: { keyStoreLoadError: () => null, accountById: (id) => (accounts[id] ? { ...accounts[id] } : null), accountFamily: (a) => (a?.os === 'windows' ? 'windows' : 'linux') },
-    refs: { effectiveAccountOf: (s) => (s.credRef ? { source: 'own', accountId: s.credRef } : s.inherit ? { source: 'os', accountId: 'a_000000000002' } : { source: 'own' }) },
+    refs: { accountSides: (s) => [{ shared: false, unread: false, ef: s.credRef ? { source: 'own', accountId: s.credRef } : s.inherit ? { source: 'os', accountId: 'a_000000000002' } : { source: 'own' } }] },
     saveAccountChecked: async (a) => { saved.push(a); return { ok: true }; },
     ...over,
   });
