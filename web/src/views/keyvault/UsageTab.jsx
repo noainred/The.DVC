@@ -118,7 +118,7 @@ function History({ kv, rows, named }) {
               {list.map((x, i) => (
                 <tr key={`${x.at}-${i}`}><td data-sort={x.at || ''} className="kv-k-nowrap">{dateTime(x.at)}</td><td data-sort={x.who}>{x.who || <span className="ssa-sub">기록에 없음</span>}</td><td data-sort={x.what}>{x.raw ? <code>{x.what}</code> : x.what}</td>
                   <td data-sort={x.target}>{x.ref ? <button type="button" className="kv-k-link" onClick={() => { kv.openTarget(x.ref); kv.go('accounts'); }}>{x.target}</button> : x.target}</td>
-                  <td data-sort={x.unread ? '' : x.fail || '됨'}>{x.fail ? <span style={{ color: toneVar('bad') }}>안 됨 — {x.fail}</span> : x.unread ? '모름' : '됨'}</td></tr>
+                  <td data-sort={x.unread ? '' : x.res?.t || x.fail || '됨'}>{x.res ? <span style={x.res.tone === 'ok' ? undefined : { color: toneVar(x.res.tone) }}>{x.res.t}</span> : x.fail ? <span style={{ color: toneVar('bad') }}>안 됨 — {x.fail}</span> : x.unread ? '모름' : '됨'}</td></tr>
               ))}
               {!list.length && <tr><td colSpan={5} className="ssa-sub">{r.unreadable ? '모름 — 저장소의 이력을 읽지 못했고 감사 로그에도 없습니다.' : '바꾼 기록이 없습니다.'}</td></tr>}
             </tbody>

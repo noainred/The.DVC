@@ -22,14 +22,14 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1930개** |
+| 엔드포인트 | **1937개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 187개 |
-| GET | 1005개 |
-| POST | 637개 |
+| 라우트 파일 | 188개 |
+| GET | 1007개 |
+| POST | 641개 |
 | PUT | 185개 |
 | PATCH | 3개 |
-| DELETE | 100개 |
+| DELETE | 101개 |
 
 | 그룹 | 엔드포인트 | 설명 |
 |---|---:|---|
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1147 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1154 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -1068,6 +1068,13 @@ Prometheus/OTel 익스포터(선택 토큰).
 | DELETE | `/settings/key-vault/groups/account` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:120](../server/src/routes/api/keyVault.js#L120) |
 | POST | `/settings/key-vault/groups/account` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:117](../server/src/routes/api/keyVault.js#L117) |
 | GET | `/settings/key-vault/history` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVault.js:86](../server/src/routes/api/keyVault.js#L86) |
+| GET | `/settings/key-vault/import` | 역할 `admin` · `requireSettingsOwner` · `vaultRead` | [server/src/routes/api/keyVaultImport.js:51](../server/src/routes/api/keyVaultImport.js#L51) |
+| POST | `/settings/key-vault/import/apply` | 역할 `admin` · 권한 `data.csv` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVaultImport.js:71](../server/src/routes/api/keyVaultImport.js#L71) |
+| DELETE | `/settings/key-vault/import/holds/:id` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVaultImport.js:85](../server/src/routes/api/keyVaultImport.js#L85) |
+| POST | `/settings/key-vault/import/preview` | 역할 `admin` · 권한 `data.csv` · `requireSettingsOwner` · `textFields` | [server/src/routes/api/keyVaultImport.js:64](../server/src/routes/api/keyVaultImport.js#L64) |
+| GET | `/settings/key-vault/import/template` | 역할 `admin` · 권한 `data.csv` · `requireSettingsOwner` | [server/src/routes/api/keyVaultImport.js:56](../server/src/routes/api/keyVaultImport.js#L56) |
+| POST | `/settings/key-vault/import/test` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/keyVaultImport.js:78](../server/src/routes/api/keyVaultImport.js#L78) |
+| POST | `/settings/key-vault/import/test/stop` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/keyVaultImport.js:84](../server/src/routes/api/keyVaultImport.js#L84) |
 | POST | `/settings/key-vault/keys/read` | 역할 `admin` · `requireSettingsOwner` · `textFields` | [server/src/routes/api/keyVault.js:106](../server/src/routes/api/keyVault.js#L106) |
 | POST | `/settings/key-vault/kinds` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:141](../server/src/routes/api/keyVault.js#L141) |
 | POST | `/settings/key-vault/kinds-order` | 역할 `admin` · `requireSettingsOwner` · `untrap` · `textFields` · `judgeFirst` · `reauth` | [server/src/routes/api/keyVault.js:150](../server/src/routes/api/keyVault.js#L150) |
@@ -2112,21 +2119,21 @@ Prometheus/OTel 익스포터(선택 토큰).
 |---|---:|---|
 | `fullScopeOnly` | 449 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 277 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
-| `requireSettingsOwner` | 168 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
-| `textFields` | 148 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
+| `requireSettingsOwner` | 175 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
+| `textFields` | 151 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
 | `requireCentral` | 88 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
 | `fullRwOnly` | 62 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403. |
-| `reauth` | 59 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
+| `reauth` | 61 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
 | `pwSafe` | 40 | 핸들러 래퍼(v3.92 — `routes/admin/pwrotate.js`): 핸들러가 던진 오류를 응답으로 바꾼다(내부 오류의 원문은 싣지 않는다). **미들웨어가 아니라 핸들러를 감싼 것**이다 — 권한 판정은 앞의 `adminOnly` · `fleetOnly` · `requireSettingsOwner`(+ `requireOwnOtp`)가 한다. |
 | `fullWriteOnly` | 40 | **쓰기 범위도 무제한인 계정만**(v2.823 Bareos 설정 쓰기). 조회는 무제한이어도 수정 가능 vCenter(writeVcenters)가 지정된 계정은 403 — 전 법인 공용 쓰기라 쓰기 범위와 교집합할 수 없다. |
+| `untrap` | 40 | 본문 모양 정리(키볼트 — `routes/api/keyVault.js`): 글자로 바꾸는 자리를 속이는 칸(`toString` · `valueOf`)을 걷어낸다. 권한 게이트가 아니다. |
 | `csvPerm` | 39 | **CSV 가져오기/내보내기 권한**(`requirePerm('data.csv')` — v2.643). 관리자 이상만(super_admin 항상, admin 은 권한 설정에서 super_admin 이 끌 수 있다). operator·viewer 는 403. |
-| `untrap` | 38 | 본문 모양 정리(키볼트 — `routes/api/keyVault.js`): 글자로 바꾸는 자리를 속이는 칸(`toString` · `valueOf`)을 걷어낸다. 권한 게이트가 아니다. |
 | `demoBlockWrite` | 36 | **데모(손님) 계정 403**(v2.976 집중 모니터링 쓰기 — `isDemoGuest`). `noDemo` 와 같은 뜻 — 관리자 게이트 뒤에 붙는 쓰기 거절이고 권한을 넓히지 않는다. |
 | `fleetWideOnly` | 32 | **전체 범위 계정만**(v2.607 AUTHZ2607-03 — vCenter 등록·데이터 소스 전환·표시 순서). 범위 제한 계정은 403. |
 | `tokenFirst` | 25 | **수집 토큰 확인을 본문 해석보다 먼저** 한다(v2.741 — 토큰 없는 요청이 본문 파서·큰 본문 한도에 닿지 않게). 토큰이 없거나 틀리면 403, 수집 토큰 미설정이면 404. |
 | `requireOwnOtp` | 24 | **본인 OTP 재인증**(1회용·실패 잠금). 호스트 접근 제어 적용·확정처럼 되돌리기 어려운 동작에 붙는다. |
 | `guarded` | 19 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
-| `judgeFirst` | 16 | **판정 거절을 OTP 앞에서**(v3.24 서버 접속 반증 F9 — 6회차 A2 와 같은 규칙): 서비스를 `dryRun` 으로 한 번 돌려(로그인 · 쓰기 없음) 없는 계정 · OS 불일치 · 도메인 꼴 · 확인 대상 고르기(need-verify) · 낡은 화면(moved) 같은 거절이면 그대로 돌려준다. 통과면 OTP 뒤에서 같은 판정을 다시 한다. |
+| `judgeFirst` | 18 | **판정 거절을 OTP 앞에서**(v3.24 서버 접속 반증 F9 — 6회차 A2 와 같은 규칙): 서비스를 `dryRun` 으로 한 번 돌려(로그인 · 쓰기 없음) 없는 계정 · OS 불일치 · 도메인 꼴 · 확인 대상 고르기(need-verify) · 낡은 화면(moved) 같은 거절이면 그대로 돌려준다. 통과면 OTP 뒤에서 같은 판정을 다시 한다. |
 | `requireSuperAdmin` | 15 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `fullReadWriteScopeOnlyWith` | 14 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다. |
 | `adminDetail` | 14 | **관리자 판본만**(v3.60 CVP 설정 백업 — `routes/api/cvpCfg.js`): `isAdminDetailUser`(역할 admin · 데모 계정 아님)가 아니면 403. 가린 설정 판이라도 규칙이 놓친 값이 있을 수 있어 관리자에게만 보인다. |
@@ -2134,7 +2141,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `fleetReadOnly` | 10 | **전체 범위 계정만**(v2.621 SEC-03 — 폴더 사용량 조회. 응답이 RMA 엣지 IP·호스트명·마운트 경로를 싣는다 · v2.622 SEC-03 — GPU 게스트 엣지 배포 설정·엣지 배포 사용자·수집 진단 조회). 범위 제한 계정은 403. |
 | `issueSettingsFleetOnly` | 10 | **전체 범위 계정만**(v2.871 — 이슈 설정: 자동 할당 규칙 · 알림 · 사람별 메일 주소. 전 법인 공용 설정이다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다. |
 | `fullScopeOnlyWith` | 10 | **전체 범위 계정만**(사유 문구를 받는 `fullScopeOnly` — v2.628 SEC2628-01 업그레이드 제어·SEC2628-05 리소스 적정성 진단 등). 범위 제한 계정은 403. |
-| `vaultRead` | 8 | 키볼트 조회 처리기(`routes/api/keyVault.js` — `vaultRead(이름, 함수)` 가 만드는 마지막 처리기 · 게이트가 아니다): 응답을 `no-store` 로 보내고, 실패하면 원문 대신 이름만 남긴다. |
+| `vaultRead` | 9 | 키볼트 조회 처리기(`routes/api/keyVault.js` — `vaultRead(이름, 함수)` 가 만드는 마지막 처리기 · 게이트가 아니다): 응답을 `no-store` 로 보내고, 실패하면 원문 대신 이름만 남긴다. |
 | `commenters` | 8 | **admin·operator 또는 권한 키 `issues.request`**(v2.881 위키 — 댓글 · 지켜보기. 데모 계정 제외 · 문서의 스페이스가 쓰기 범위 안이어야 한다 — 저장소 `addComment`). |
 | `authMiddleware` | 8 | 세션 토큰 검증(`resolveTokenUser`). 대부분의 `/api/*` 는 마운트에서 이미 걸리고, 여기 보이는 것은 **라우터가 따로 건** 경우다(`/api/auth` 안의 admin 라우트 등). |
 | `auditFullScope` | 7 | **전체 범위 계정만**(v2.932 점검 C1-04 — 감사 로그 `/admin/audit` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 — 본문에 `requiredOwner` 를 싣지 않는다(소유 계정 등록 안내가 틀린 조치가 되지 않게). |

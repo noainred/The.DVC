@@ -22,7 +22,7 @@ import { listBmVaultOrphans, dropBmVaultOrphans } from '../../bmstor/registry.js
 import * as A from '../../keyvault/accounts.js';
 
 const adminOnly = requireRole('admin');
-const ownerRead = [adminOnly, requireSettingsOwner];
+export const ownerRead = [adminOnly, requireSettingsOwner];
 const t = (v, max = 256) => strOf(v, max).trim();
 const q1 = (v, max) => (typeof v === 'string' ? t(v, max) : '');
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -30,7 +30,7 @@ const bodyOf = (req) => (isObj(req.body) ? req.body : {});
 const who = (req) => req.user?.username || '';
 const numOf = (v) => (v === undefined || v === null || v === '' ? undefined : Number(v));
 
-function send(res, r) {
+export function send(res, r) {
   res.set('Cache-Control', 'no-store');
   if (r?.ok) return res.json(r);
   const { status, ...rest } = r || { reason: '알 수 없는 오류' };
@@ -39,8 +39,8 @@ function send(res, r) {
 /** 판정 → OTP. 던지면 500 이 아니라 공용 오류 처리로. */
 const judgeFirst = (fn) => async (req, res, next) => { try { const r = await fn(req); if (!r?.ok) return send(res, r); return next(); } catch (e) { return next(e); } };
 const untrap = (req, _res, next) => { stripCoercionTraps(req.body); next(); };   // 본문에 {toString:…} 을 넣으면 글자로 바꾸는 자리마다 500 이었다(재현)
-const ownerWrite = (texts, judge) => [adminOnly, requireSettingsOwner, untrap, textFields(...texts), judgeFirst(judge), reauth];
-const vaultRead = (what, fn) => async (req, res) => { try { send(res, await fn(req)); } catch (e) { console.warn(`[키볼트] ${what} 실패: ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); send(res, { ok: false, status: 500, reason: `${what}을(를) 읽지 못했습니다(서버 기록을 확인하세요).` }); } };
+export const ownerWrite = (texts, judge) => [adminOnly, requireSettingsOwner, untrap, textFields(...texts), judgeFirst(judge), reauth];
+export const vaultRead = (what, fn) => async (req, res) => { try { send(res, await fn(req)); } catch (e) { console.warn(`[키볼트] ${what} 실패: ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); send(res, { ok: false, status: 500, reason: `${what}을(를) 읽지 못했습니다(서버 기록을 확인하세요).` }); } };
 /** 되살린 키(이름) — 새 키로 저장했다고만 적으면 어느 키가 되살아났는지 남지 않는다. */
 const restoredOf = (r) => (r.keyRestored ? { keyRestored: r.keyRestored } : {});
 /** 저장 뒤 — 화면 캐시를 버리고 감사에 남긴다. before/after 는 비밀을 뗀 줄(auditChange 가 비밀 이름 칸을 한 번 더 가린다). */

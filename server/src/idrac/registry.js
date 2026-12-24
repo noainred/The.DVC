@@ -31,6 +31,7 @@ import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
 import { tagKey } from '../bmusage/commonTag.js'; // 화이트박스 공통 태그(‘To Be Filled By O.E.M.’)는 같은 장비라는 근거가 아니다
 import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 '/' 제거는 선형으로(정규식 /\/+$/ 는 O(n²))
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
@@ -176,6 +177,9 @@ function saveRegistry(list, { fresh = false } = {}) {
   // 레지스트리(서버 vcenterId·멤버십) 변경은 통합 인벤토리/전력 집계에 영향 → 플릿 캐시 무효화.
   bumpFleetRev();
 }
+
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js). 못 연 암호문까지 그대로 돌아온다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE); return () => { _regCache = null; file(); bumpFleetRev(); }; }
 
 /** Strip the password before returning an entry to the client. */
 export function redact(s) {

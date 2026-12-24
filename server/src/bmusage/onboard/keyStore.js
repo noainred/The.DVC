@@ -429,7 +429,7 @@ export const dateMs = (v) => {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : NaN;
   const s = t(v, 32);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) ? ms : NaN; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(s) ? ms : NaN; }   // 2027-06-31 은 다음 달 1일로 밀리지 않고 틀린 날짜다
   return NaN;
 };
 

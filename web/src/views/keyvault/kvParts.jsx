@@ -29,6 +29,8 @@ export function Seg({ items, value, onChange, label }) {
     </span>
   );
 }
+/** 거절된 쓰기 뒤의 OTP 칸 — 판정 거절(코드가 있고 OTP 문제가 아님)은 OTP 를 쓰지 않는다. 그대로 두면 고쳐서 바로 다시 보낼 수 있다. */
+export const otpAfter = (e, otp) => (e?.body?.code && !e.body.needOtp ? otp : '');
 /** 값이 저장돼 있다는 표시 — 값은 어디에도 나오지 않는다(D5). */
 export const Mask = () => <span className="kv-mask" aria-label="저장됨(값은 보이지 않습니다)">••••••</span>;
 /** 못 읽음 · 막힘 안내 띠. */

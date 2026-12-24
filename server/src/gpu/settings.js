@@ -15,6 +15,7 @@ import { atomicWriteFileSync, preserveCorrupt, fileWriteProblem } from '../util/
 import { clampSetting } from '../util/clampSetting.js';
 import { secretProvided } from '../util/secretCarry.js'; // v2.611 LEFT2611-03: 계정명이 바뀌면 저장 비밀번호를 승계하지 않는다
 import { parseJsonObject } from '../util/jsonObject.js'; // v3.17.2: 객체가 아닌 JSON(수 · 글자 · 배열)은 깨진 JSON 과 같이 — 손상 보존 경로로
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = path.join(config.configDir, 'gpu-guest.json');
 
@@ -68,6 +69,9 @@ export function gpuGuestEnabledLight() {
   _enabledMemo = { mtimeMs: st.mtimeMs, size: st.size, v };
   return v;
 }
+
+/** 이 파일을 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js). 이 모듈은 메모리 사본이 없다. */
+export const guestSettingsUndoPoint = () => fileUndoPoint(FILE);
 
 export function loadGpuGuestSettings() {
   const p = readFile();

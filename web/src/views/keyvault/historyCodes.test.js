@@ -6,7 +6,7 @@ import { failText } from './historyCodes.js';
 const SRC = new URL('../../../../server/src/', import.meta.url); const read = (p) => fs.readFileSync(new URL(p, SRC), 'utf8');
 describe('거절 까닭', () => {
   it('키볼트가 내는 거절 코드마다 글이 있다(코드 · 백틱 없이)', () => {
-    const files = ['keyvault/', 'keyvault/adapters/'].flatMap((d) => fs.readdirSync(new URL(d, SRC)).filter((f) => f.endsWith('.js')).map((f) => d + f)).concat('routes/api/keyVault.js');
+    const files = ['keyvault/', 'keyvault/adapters/'].flatMap((d) => fs.readdirSync(new URL(d, SRC)).filter((f) => f.endsWith('.js') && f !== 'importPlan.js').map((f) => d + f)).concat('routes/api/keyVault.js', 'routes/api/keyVaultImport.js');   // importPlan.js 는 행마다의 까닭 — 화면의 미리보기가 글을 그대로 받고 이력에는 남지 않는다
     const codes = new Set(files.flatMap((f) => [...read(f).matchAll(/\bno\((?:\d{3}, )?'([a-zA-Z_-]+)'|\bcode: '([a-zA-Z_-]+)'/g)].map((m) => m[1] || m[2]))); expect(codes.size).toBeGreaterThan(60); expect(codes.has('verify-failed') && codes.has('keyvault-unreadable') && codes.has('moved')).toBe(true);
     expect([...codes].filter((c) => failText(c) === c)).toEqual([]); for (const c of codes) expect(failText(c), c).toMatch(/^[^`]*[가-힣][^`]*$/);
   });

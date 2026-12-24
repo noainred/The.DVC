@@ -24,6 +24,7 @@ import { ssrfBlockReason } from '../collector/registry.js';
 import { isKnownType, isImplementedType, normalizeCollectMethod } from './types.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.607 SEC2607-07
 import { pushAll } from '../util/pushAll.js';
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = path.join(config.configDir, 'sanswitch-devices.json');
 const MAX_DEVICES = 300;
@@ -277,4 +278,6 @@ export function setAgentMany(ids, agent) {
   return { changed, same, missing: [...want].filter((x) => !seen.has(x)) };
 }
 
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 다음 읽기가 파일에서 다시 읽는다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE); return () => { _db = null; file(); }; }
 export function _resetForTest() { _db = null; loadErr.clear(); }

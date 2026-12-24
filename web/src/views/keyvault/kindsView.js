@@ -80,7 +80,7 @@ export function kindRows(view, order = null) {
     const b = k.base || k.key; const base = baseOf(view, b);
     return { n: i + 1, key: k.key, name: k.name, custom: !!k.custom, hidden: !!k.hidden, tag: k.custom ? ({ linux: 'Linux', windows: 'Windows' })[k.os] || '' : '', note: k.note || '',
       baseText: k.custom ? `${josa(base?.name || b, '을', '를')} 따름` : BASE_TEXT[b] || '—', auth: authsOf(k, view), uses: usesOf(k, view),
-      source: !k.custom ? SOURCE_TEXT[b] || '—' : k.usable === false ? '사람이 지정 — 아직 대상을 넣을 수 없음' : '사람이 지정(계정 탭에서 고르기 · 가져오기 파일의 구분 칸은 다음 릴리스)' };
+      source: !k.custom ? SOURCE_TEXT[b] || '—' : k.usable === false ? '사람이 지정 — 아직 대상을 넣을 수 없음' : '사람이 지정(계정 탭에서 고르기 · 가져오기 파일의 구분 칸)' };
   });
 }
 /** 한 칸 위 · 아래로(끝이면 그대로 — 같은 배열). */
@@ -280,29 +280,45 @@ const EVENT = Object.freeze({
   'acct-added': '구분 전체 계정 넣음', 'acct-changed': '구분 전체 계정 바꿈', 'acct-removed': '구분 전체 계정 지움',
   set: '대상 전용 비밀번호 넣음', changed: '대상 전용 비밀번호 바꿈', cleared: '대상 전용 비밀번호 지움', removed: '대상을 지워 비밀번호도 지움', moved: '등록부의 비밀번호를 옮겨 옴', resynced: '등록부의 비밀번호로 맞춤',
   'meta-changed': '만료일 · 메모 바꿈',
+  imported: '가져오기', 'hold-added': '가져온 계정이 접속 시험을 기다림', 'hold-applied': '기다리던 계정 저장', 'hold-removed': '기다리던 계정 지움', 'hold-expired': '기다리던 계정을 기한이 지나 지움',
 });
 /** 사건의 글 — ‘이 서버만의 비밀번호’ 의 사건이면 ‘대상 전용’ 이라 하지 않는다. */
 const eventText = (e) => { const x = EVENT[e.event]; if (!x || !String(e.target).endsWith(SPLIT)) return x || e.event; return x.includes('대상 전용 비밀번호') ? x.replace('대상 전용 비밀번호', SPLIT_TEXT) : `${x}(${SPLIT_TEXT})`; };
 const ACTION = Object.freeze({
   'kind.add': '구분 추가', 'kind.update': '구분 고치기', 'kind.delete': '구분 지우기', 'kind.arrange': '구분 순서 · 표시 바꾸기', 'account.add': '구분 전체 계정 넣기', 'account.update': '구분 전체 계정 고치기', 'account.delete': '구분 전체 계정 지우기',
   'group.account': '묶음 계정 저장', 'group.account-delete': '묶음 계정 지우기', 'target.account': '대상 전용 계정 저장', 'target.account-delete': '대상 전용 계정 지우기', 'orphans.delete': '목록에 없는 비밀번호 지우기', members: '대상의 구분 바꾸기 · 승인', export: '내보내기(값 제외)', test: '접속 시험',
+  'import-apply': '가져오기', 'import-template': '가져오기 양식 내려받기', 'import-test': '가져온 계정 접속 시험 시작', 'import-test-end': '가져온 계정 접속 시험 끝', 'import-test-stop': '가져온 계정 접속 시험 멈춤', 'import-release': '기다리던 계정 저장', 'import-hold-delete': '기다리던 계정 지움',
 });
 /** 같은 저장이 두 기록(키볼트 저장소 · 감사 로그)에 남는 것 — 저장소 쪽에 있으면 감사 줄은 겹쳐 보이지 않게 뺀다. */
 const TWIN = Object.freeze({
   'kind.add': ['kind-added'], 'kind.update': ['kind-changed'], 'kind.delete': ['kind-removed'], 'kind.arrange': ['kind-order', 'kind-renamed', 'kind-hidden', 'kind-shown'],
   'target.account': ['set', 'changed', 'cleared'], 'target.account-delete': ['cleared'],
+  'import-apply': ['imported'], 'import-release': ['hold-applied'], 'import-hold-delete': ['hold-removed'],
   'account.add': ['acct-added', 'acct-changed'], 'account.update': ['acct-added', 'acct-changed'], 'account.delete': ['acct-removed'],
 });
+/** 짝의 대상 글자가 서로 다른 것 — 사람과 시각만으로 짝을 찾는다. */
+const LOOSE = new Set(['kind.arrange']);
+/** 가져오기의 감사 줄은 어느 사건의 것인지 상세에 싣는다(가져오기 번호 · 대기의 자리) — 사람과 시각으로만 찾던 판은 2분 안에 이어 넣은 파일들이 모두 마지막 파일의 이름이 됐다(재현). */
+const twinOf = (a) => (a.act === 'import-apply' ? `import:${a.d.importId || ''}` : a.act.startsWith('import-') ? a.d.place || '' : a.ref || `${a.act.startsWith('kind.') ? 'kind' : 'acct'}:${a.target}`);
 const AUDIT_TARGET = 128;    // 감사 대상 글자의 상한(routes/api/keyVault.js) — 꽉 찬 것은 잘렸을 수 있어 대상으로 열지 않는다
+const BY_MAX = 64;           // 저장소가 적는 사람 이름의 상한(keyvault/db.js · accounts.js) — 감사 줄은 더 길 수 있다
 const TWIN_MS = 120_000;   // 저장소의 시각은 확인 접속 전 · 감사는 뒤에 찍힌다
 /** 감사 상세 — 길이 상한에 잘려 JSON 이 깨질 수 있다. 앞머리의 ok · code 만이라도 읽고, 그것도 안 되면 모른다고(거절을 ‘됨’ 으로 보이지 않게). */
 const detailOf = (s) => {
   try { const o = JSON.parse(s); return o && typeof o === 'object' ? o : { unread: true }; } catch { /* 아래 */ }
   const m = /^\{"ok":(true|false)(?:,"code":"([^"\\]{0,60})")?/.exec(String(s || '')); return m ? { ok: m[1] === 'true', code: m[2] || '' } : { unread: true };
 };
+/** 접속 시험이 끝난 줄 — 상세가 글이다(server/src/routes/api/keyVaultImport.js endDetail). 끝났다고 다 통한 것이 아니다: 셈을 그대로 보인다(0 인 것은 뺀다 · 확인됨은 0 이어도). */
+const testEnd = (s) => {
+  const m = /^(멈춤 · )?시험 (\d+)\/(\d+) · (확인됨 (\d+) · 거부됨 (\d+)[^—]*)/.exec(String(s || '')); if (!m) return { unread: true };
+  return { ok: true, res: { tone: Number(m[6]) ? 'bad' : Number(m[5]) === Number(m[3]) ? 'ok' : 'warn', t: [m[1] ? '멈춤' : '', ...m[4].trim().split(' · ').filter((x, i) => !i || !/ 0$/.test(x))].filter(Boolean).join(' · ') } };
+};
+/** 계정은 저장됐는데 뒤의 일이 남은 것 — ‘안 됨’ 이라고 하면 새 비밀번호가 저장되지 않은 줄 안다. */
+/** hold-write — 승인까지 끝났고 대기만 남음 · hold-approve — 대기를 고쳐 적지 못해 승인을 시작하지 못함(그 서버들은 아직 이 계정으로 접속하지 않는다). */
+const savedLeft = (code) => `저장됨 — ${code === 'hold-write' ? '대기를 정리하지 못함' : code === 'hold-approve' ? '대기를 고쳐 적지 못해 서버는 승인하지 않음' : code === 'hold-gone' ? '대기가 지워져 서버는 승인하지 않음' : `서버 승인은 남음${code ? `(${failText(code)})` : ''}`}`;
 /**
  * 두 기록을 한 줄 모양으로 — 값은 어디에도 없다(서버가 싣지 않고, 감사의 before/after 도 여기서 쓰지 않는다).
- * @returns {{at:number, who:string, what:string, raw:boolean, target:string, ref:string, fail:string, unread?:boolean}[]}  fail — 거절 · 실패면 그 까닭(historyCodes.js) · unread — 결과를 읽지 못함
+ * @returns {{at:number, who:string, what:string, raw:boolean, target:string, ref:string, fail:string, unread?:boolean}[]}  fail — 거절 · 실패면 그 까닭(historyCodes.js) · res — ‘됨’ 도 ‘안 됨’ 도 아닌 결과의 글과 색 · unread — 결과를 읽지 못함
  */
 export function historyRows(resp, { corpName = (x) => x, kindName = (x) => x, refName = () => '' } = {}) {
   const items = list(resp?.items); const audit = list(resp?.audit);
@@ -310,24 +326,26 @@ export function historyRows(resp, { corpName = (x) => x, kindName = (x) => x, re
   const gone = new Map(); for (const e of items) if (/^kind-(added|changed|removed)$/.test(e.event) && e.detail) { const k = String(e.target).slice(5); if (!gone.has(k)) gone.set(k, String(e.detail).slice(0, NAME_MAX)); }
   const kindOf = (k) => { const n = kindName(k); return n === k && gone.has(k) ? `${gone.get(k)}(${k})` : n; };
   const cell = (s) => { const i = s.indexOf('/'); return i < 0 ? s : `${corpName(s.slice(0, i))} › ${kindOf(s.slice(i + 1))}`; };
-  const where = (t) => { const s = String(t || ''); if (s === 'kind:*') return '구분 목록'; if (s.startsWith('kind:')) return kindOf(s.slice(5)); if (s.startsWith('acct:')) return cell(s.slice(5)); const g = /^([a-z]+)\|([^|]*)\|([^|]+)\|(.+)$/.exec(s); if (g) return `${cell(`${g[2]}/${g[3]}`)} › ${g[1] === 'bm' && g[4].endsWith('|all') ? g[4].slice(0, -4) : g[4]}`;   /* bm …|all — vCenter 의 법인 단계 자리(accounts.js groupPlace) */ return nameOf(unsplit(s)) || '—'; };
+  const packs = new Map(items.filter((e) => e.event === 'hold-added' && String(e.target).startsWith('m:') && e.detail).map((e) => [e.target, String(e.detail).slice(0, 160)]));   // 같은 계정을 여러 대상에 넣는 대기 — 이름은 넣을 때의 사건에 있다
+  const where = (t) => { const s = String(t || ''); if (s === 'kind:*') return '구분 목록'; if (s.startsWith('k:')) return cell(s.slice(2).replace('|', '/')); if (s.startsWith('m:')) return packs.get(s) || '여러 대상'; if (s.startsWith('import:')) return '파일'; if (s.startsWith('kind:')) return kindOf(s.slice(5)); if (s.startsWith('acct:')) return cell(s.slice(5)); const g = /^(?:g:)?([a-z]+)\|([^|]*)\|([^|]+)\|(.+)$/.exec(s); if (g) return `${cell(`${g[2]}/${g[3]}`)} › ${g[1] === 'bm' && g[4].endsWith('|all') ? g[4].slice(0, -4) : g[4]}`;   /* bm …|all — vCenter 의 법인 단계 자리(accounts.js groupPlace) */ return nameOf(unsplit(s)) || '—'; };
   const acts = audit.map((x) => {
     const target = String(x.target || '').slice(0, 400); const act = String(x.action || '').replace(/^key-vault\./, '');
-    return { act, target, user: x.user || '', at: auditTime(x.at), d: detailOf(x.detail), ref: act.startsWith('target.') && target.length < AUDIT_TARGET ? /(?:^|\s)([a-z]{2,8}:\S.*)$/.exec(target)?.[1] || '' : '' };
+    return { act, target, user: x.user || '', at: auditTime(x.at), d: act === 'import-test-end' ? testEnd(x.detail) : detailOf(x.detail), ref: act.startsWith('target.') && target.length < AUDIT_TARGET ? /(?:^|\s)([a-z]{2,8}:\S.*)$/.exec(target)?.[1] || '' : '' };
   });
   // 지금 목록에 없는 대상(지운 서버 · VM)은 감사 줄에 적힌 이름으로 — 그래도 모르면 표지 그대로
   const said = new Map(); for (const a of acts) { const n = a.ref ? a.target.slice(0, -a.ref.length).trim() : ''; if (n && !said.has(a.ref)) said.set(a.ref, n); }
   const nameOf = (ref) => refName(ref) || said.get(ref) || ref;
   // 대상 전용 비밀번호의 이력에는 누가 했는지가 없다(등록부가 스스로 적는다) — 짝이 되는 감사 줄의 사람으로 채운다
-  const same = (a, e) => a.d.ok !== false && !a.d.unread && TWIN[a.act]?.includes(e.event) && (!e.by && a.ref ? true : e.by === a.user) && Math.abs(e.ts - a.at) <= TWIN_MS
-    && (a.act === 'kind.arrange' || e.target === (a.ref || `${a.act.startsWith('kind.') ? 'kind' : 'acct'}:${a.target}`));
-  const refOf = (s) => (/^[a-z]{2,8}:/.test(s) && !/^(kind|acct):/.test(s) ? unsplit(s) : '');
-  const out = items.map((e) => ({ at: Number(e.ts) || 0, who: e.by || acts.find((a) => a.ref && same(a, e))?.user || '', what: [eventText(e), e.event === 'acct-changed' && e.detail === '키 회전' ? '키 회전' : ''].filter(Boolean).join(' — '), raw: !EVENT[e.event], target: where(e.target), ref: refOf(String(e.target || '')), fail: '' }));
+  const same = (a, e) => a.d.ok !== false && !a.d.unread && TWIN[a.act]?.includes(e.event) && (!e.by && a.ref ? true : e.by === a.user.slice(0, BY_MAX)) && Math.abs(e.ts - a.at) <= TWIN_MS
+    && (LOOSE.has(a.act) || e.target === twinOf(a));
+  const part = (e) => (e.event === 'hold-applied' && /^대상 \d+대 저장 · \d+대는 기다림$/.test(String(e.detail || '')) ? { res: { tone: 'warn', t: String(e.detail) } } : {});   // 목록을 받지 못한 대상은 아직 대기에 있다 — ‘됨’ 이라고 하지 않는다(accounts.js keepHold)
+  const refOf = (s) => (/^[a-z]{2,8}:/.test(s) && !/^(kind|acct|import):/.test(s) ? unsplit(s) : '');
+  const out = items.map((e) => ({ at: Number(e.ts) || 0, who: e.by || acts.find((a) => a.ref && same(a, e))?.user || '', what: [eventText(e), e.event === 'acct-changed' && e.detail === '키 회전' ? '키 회전' : ''].filter(Boolean).join(' — '), raw: !EVENT[e.event], target: (e.event === 'imported' && String(e.file || '')) || where(e.target), ref: refOf(String(e.target || '')), ...part(e), fail: '' }));
   for (const a of acts) {
     if (items.some((e) => same(a, e))) continue; const d = a.d; const cut = a.target.indexOf(' · ');
     const t = a.act.startsWith('account.') ? cell(a.target) : a.act.startsWith('group.') && cut > 0 ? `${cell(a.target.slice(0, cut))} › ${a.target.slice(cut + 3)}` : a.act.startsWith('kind.') && a.act !== 'kind.arrange' ? kindOf(a.target)
       : nameOf(a.ref || a.target);
-    out.push({ at: a.at, who: a.user, what: ACTION[a.act] || a.act, raw: !ACTION[a.act], target: t || '—', ref: a.ref, fail: d.ok === false ? failText(d.code || d.kind, { test: a.act === 'test' }) || '실패' : '', unread: !!d.unread });
+    out.push({ at: a.at, who: a.user, what: ACTION[a.act] || a.act, raw: !ACTION[a.act], target: t || '—', ref: a.ref, ...(d.res ? { res: d.res } : d.ok === false && d.saved ? { res: { tone: 'warn', t: savedLeft(d.code) } } : {}), fail: d.ok === false && !d.saved ? failText(d.code || d.kind, { test: a.act === 'test' }) || '실패' : '', unread: !!d.unread });
   }
   return out.sort((x, y) => y.at - x.at);
 }

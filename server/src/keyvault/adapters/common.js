@@ -23,8 +23,22 @@ export const DAY_MS = 86_400_000;
 export const IDLE_DAYS = 90;
 /** 줄이 갖는 자격의 지문(accounts.js credSig) — 열쇠가 기호라 JSON 응답에 실리지 않는다. 만료일이 지금 값의 것인지 견줄 때만 쓴다(view.js withMeta). */
 export const SIG = Symbol('credSig');
+/** 대상 항목에 든 값의 지문 — **단계와 상관없이**. iDRAC 만 있다: 항목이 대역 계정의 사본을 가져서, 대역의 비밀번호만 바뀌어도 항목은 그대로인데 줄이 ‘묶음’ 에서 ‘대상 전용’ 으로 바뀐다. 기다리던 가져오기가 그것을 대상의 변화로 읽지 않게. */
+export const RAW = Symbol('rawCredSig');
+/** 그 대상이 그대로 그 대상인가 — 이름 · 주소 · OS · 누가 수집하는가(계정은 넣지 않는다: 물려받는 계정이 바뀐 것은 대상의 변화가 아니다). 기다리던 가져오기가 저장하기 앞에서 견준다. 기호라 응답에 실리지 않는다. */
+export const IDENT = Symbol('ident');
+export const identOf = (...xs) => JSON.stringify(xs.map((x) => (x == null ? '' : String(x))));
+/**
+ * 줄의 닿음(reach) — 이 포탈이 그 대상에 붙어 볼 수 있는가. now = 지금 · later = 지금만 못 붙는다(vCenter 불통 · vCenter 로그인 정지) · never = 이 포탈은 붙지 못한다(엣지 수집 · 데모 · 꺼 둔 것 · 꺼진 VM · Tools 멈춤).
+ *   canTest 는 언제나 reach === 'now' 다. 셋을 가르지 않으면 vCenter 가 잠깐 끊긴 동안 확인하지 않은 계정을 저장해, 돌아온 뒤 주기 수집이 틀린 비밀번호를 대상마다 보낸다(재현).
+ */
+export const reachOf = (can, later = false) => { const reach = can ? 'now' : later ? 'later' : 'never'; return { reach, canTest: reach === 'now' }; };
 export const refOf = (family, id) => `${family}:${id}`;
 export const NO_CORP = '';
+/** 묶음 · 구분 전체 계정이 걸릴 대상이 모두 다른 대기(대상마다의 전용 계정)를 기다릴 때 — 그 대상에 묶음 계정을 보내면 예외로 둔 대상이 거부해 묶음 계정이 거부로 굳는다(재현). */
+export const OTHERS_WAIT = '이 계정을 쓸 대상이 모두 전용 계정을 기다리는 중이라 확인할 대상이 없습니다 — 그 대기를 끝내거나 지운 뒤 다시 시험하세요. 그때까지 이 계정은 쓰이지 않습니다.';
+/** 접속 시험이 로그인하는 사이 그 대기가 없어졌다 — 저장 함수에 넘기는 still() 의 답. */
+export const HOLD_GONE = Object.freeze({ ok: false, code: 'moved', status: 409, reason: '확인하는 사이 이 대기를 지웠거나 새로 가져왔습니다 — 저장하지 않았습니다.' });
 
 const zero = () => ({ total: 0, covered: 0, none: 0, pending: 0, unknown: 0, edge: 0, stopped: 0, unverified: 0 });
 /**

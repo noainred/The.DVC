@@ -18,8 +18,8 @@ import path from 'node:path';
 import { config, loadVcenterConfig } from '../../config.js';
 import { store } from '../../store.js';
 import { datacenterOfVcenter } from '../../datacenter/store.js';
-import { loadGpuGuestSettings, saveGpuGuestSettings, resolveVmCreds } from '../../gpu/settings.js';
-import { listAssignedGpuGuestAgents, getAssignedGpuGuest, setAssignedGpuGuest, gpuGuestConfigLoadError } from '../../central/agentGpuGuestConfig.js';
+import { loadGpuGuestSettings, guestSettingsUndoPoint, saveGpuGuestSettings, resolveVmCreds } from '../../gpu/settings.js';
+import { listAssignedGpuGuestAgents, getAssignedGpuGuest, setAssignedGpuGuest, assignedGpuGuestUndoPoint, gpuGuestConfigLoadError } from '../../central/agentGpuGuestConfig.js';
 import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestErrorKind, guestLogonAccepted } from '../../gpu/guestops.js';
 import { gpuAuthGuard, guestAccountStopDev, isGpuAuthError } from '../../gpu/sshCollect.js';
 import { isSystemVm, guestCredsOf, vmStopOf, peekAcctStop, acctStopKind } from '../../ossec/acctGate.js';
@@ -31,9 +31,10 @@ import { flushGuestCopies } from '../../pwrotate/credsync.js';
 import { isSealed, SEALED_INPUT_REASON } from '../../security/secretVault.js';
 import { listSettingsLoadErrors } from '../../util/settingsLoadError.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { passwordInput, nameInput, secretGiven, sameUser } from '../ops.js';
+import { passwordInput, nameInput, secretGiven, sameUser, failedLogin } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, SIG } from './common.js';
+import { refOf, SIG, IDENT, identOf, reachOf, OTHERS_WAIT } from './common.js';
+import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
 
@@ -129,28 +130,30 @@ function ctxOf({ fresh = false } = {}) {
       else { issue = 'edge'; issueText = '그 엣지 포탈이 자기 계정으로 붙습니다'; }
     }
     const vc = { id: key, name: t(s?.name || r?.name, 256) || key, site, agent: agent || eff?.agent || '', reg: r, held, eff, issue, issueText, corp: datacenterOfVcenter(key) || '', trusted: !!s && !BAD_STATUS.has(s.status) && s.stale !== true, off: s?.status === 'disabled' || r?.enabled === false };
-    vc.block = blockOf(vc, { snap, s, regOk }); vcs.set(key, vc);
+    const b = blockOf(vc, { snap, s, regOk }); vc.block = b.why; vc.later = b.later; vcs.set(key, vc);
     return vc;
   };
   for (const id of seen.keys()) vcOf(id);
-  return { snap, local, copies, vcOf, vcs, regIds: [...reg.keys()], stops: new Map() };
+  return { snap, local, copies, vcOf, vcs, regOk, regIds: [...reg.keys()], stops: new Map() };
 }
-/** 이 포탈이 그 vCenter 의 게스트에 직접 붙을 수 없는 까닭(없으면 ''). */
+/** 이 포탈이 그 vCenter 의 게스트에 직접 붙을 수 없는 까닭(없으면 '') — later 면 지금만 그렇다(닿으면 다시 붙어 볼 수 있다). */
 function blockOf(vc, { snap, s, regOk }) {
-  if (snap.source === 'mock') return '데모 데이터라 접속하지 않습니다';
-  if (vc.site) return '엣지가 수집하는 vCenter 라 이 포탈이 직접 붙지 않습니다';
-  if (!vc.reg) return regOk ? '등록된 vCenter 가 아닙니다' : 'vCenter 등록부를 읽지 못했습니다';
-  const skip = vcSkipOf(vc.reg); if (skip) return skip.reason;
-  if (vcAuthStopOf(vc.reg)) return 'vCenter 로그인이 멈춰 있습니다(vCenter 계정부터 확인하세요)';   // 덤으로 하는 로그인이라 vCenter 정지를 넘지 않는다(잠금)
-  if (!s || s.status === 'unreachable') return '지금 vCenter 에 닿지 않습니다';
-  return '';
+  const never = (why) => ({ why, later: false }); const later = (why) => ({ why, later: true });
+  if (snap.source === 'mock') return never('데모 데이터라 접속하지 않습니다');
+  if (vc.site) return never('엣지가 수집하는 vCenter 라 이 포탈이 직접 붙지 않습니다');
+  if (!vc.reg) return regOk ? never('등록된 vCenter 가 아닙니다') : later('vCenter 등록부를 읽지 못했습니다');
+  const skip = vcSkipOf(vc.reg); if (skip) return { why: skip.reason, later: skip.skipReason === 'maintenance' };
+  if (vcAuthStopOf(vc.reg)) return later('vCenter 로그인이 멈춰 있습니다(vCenter 계정부터 확인하세요)');   // 덤으로 하는 로그인이라 vCenter 정지를 넘지 않는다(잠금)
+  if (!s || s.status === 'unreachable') return later('지금 vCenter 에 닿지 않습니다');
+  return never('');
 }
-/** 그 VM 에 직접 확인할 수 없는 까닭(없으면 '') — Row.canTest · 저장 전 확인 · 접속 시험이 함께 쓴다. */
-function testBlock(vc, v) {
-  if (vc.block) return vc.block;
-  if (v.powerState !== 'POWERED_ON') return v.powerState ? '꺼진 VM 입니다' : 'VM 전원 상태를 모릅니다';
-  return v.toolsStatus === 'RUNNING' ? '' : 'VMware Tools 가 돌지 않습니다';
+/** 그 VM 에 직접 확인할 수 없는 까닭(없으면 '')과 지금만 그런가 — Row.reach · 저장 전 확인 · 접속 시험이 함께 쓴다. 꺼진 VM 은 언제 켜질지 이 포탈이 모른다(기다리지 않는다). */
+function blockAt(vc, v) {
+  if (vc.block) return { why: vc.block, later: vc.later };
+  if (v.powerState !== 'POWERED_ON') return v.powerState ? { why: '꺼진 VM 입니다', later: false } : { why: 'VM 전원 상태를 모릅니다', later: true };
+  return { why: v.toolsStatus === 'RUNNING' ? '' : 'VMware Tools 가 돌지 않습니다', later: false };
 }
+const testBlock = (vc, v) => blockAt(vc, v).why;
 
 /* ── 쓰이는 계정과 상태 ──────────────────────────────────────── */
 
@@ -205,17 +208,26 @@ function lineOf(ctx, vc, v, u) {
 /** 화면이 본 것과 지금이 같은가 — VM · OS 갈래 · 누가 수집하는가 · 지금 쓰이는 계정(수준 · 이름). IP 는 넣지 않는다(DHCP 로 바뀌어도 같은 VM 이다). */
 const expectOf = (vc, v, u) => [v.id, t(v.name), u.win ? 'windows' : 'linux', vc.site ? `edge:${lc(vc.agent)}` : 'direct', u.creds ? (u.own ? 'target' : 'group') : '', u.creds?.username || ''].join('|');
 function rowOf(ctx, v) {
-  const vc = ctx.vcOf(v.vcenterId); const u = useOf(vc, v); const base = kindOfWin(u.win);
+  const vc = ctx.vcOf(v.vcenterId); const u = useOf(vc, v); const base = kindOfWin(u.win); const b = blockAt(vc, v);
   return { ref: refOf(family, v.id), name: t(v.name) || String(v.id), addr: t(v.ipAddress || (Array.isArray(v.ipAddresses) ? v.ipAddresses[0] : ''), 64), os: osUnknown(v) ? '' : u.win ? 'windows' : 'linux', corp: vc.corp, groupId: groupIdOf(vc.id, u.win), group: vc.name, kind: base, base,
-    edge: vc.site ? vc.agent || '담당 엣지 모름' : '', expectAddr: expectOf(vc, v, u), canTest: !testBlock(vc, v), ...lineOf(ctx, vc, v, u), [SIG]: u.own ? credSig(credKey(u.creds)) : '' };
+    edge: vc.site ? vc.agent || '담당 엣지 모름' : '', expectAddr: expectOf(vc, v, u), ...reachOf(!b.why, b.later), ...lineOf(ctx, vc, v, u), [SIG]: u.own ? credSig(credKey(u.creds)) : '', [IDENT]: identOf(v.id, t(v.name), u.win ? 'windows' : 'linux', vc.site ? `edge:${lc(vc.agent)}` : 'direct') };
 }
 
-export async function rows() {
+/** only — 이 id 들만(가져오기의 대기 하나를 다시 볼 때 전 VM 의 줄을 만들지 않게). */
+export async function rows({ only = null } = {}) {
   if (loadError()) return [];
   const ctx = ctxOf(); const pause = createYielder(); const out = [];
-  for (const v of ctx.snap.vms || []) { if (isTarget(v)) out.push(rowOf(ctx, v)); await pause(); }
+  for (const v of ctx.snap.vms || []) { if (only && !only.has(String(v?.id))) continue; if (isTarget(v)) out.push(rowOf(ctx, v)); await pause(); }
   return out;
 }
+/** 목록에 없는 VM 가운데 정말 없어진 것이 아니라 그 vCenter 의 목록을 받지 못한 것 — id → 까닭. 못 받은 것을 없어진 것으로 읽으면 기다리던 계정을 버린다(재현). */
+export function missing(ids) {
+  const out = new Map(); if (loadError()) return out; const ctx = ctxOf();
+  for (const id of ids) { const vc = ctx.vcOf(String(id).slice(0, Math.max(0, String(id).lastIndexOf(':')))); if (vc.trusted || vc.off || (!vc.reg && ctx.regOk && !vc.site)) continue; out.set(String(id), `vCenter ‘${vc.name}’ 의 VM 목록을 아직 받지 못했습니다`); }
+  return out;
+}
+/** 그 VM 에 지금 쓰이는 자격(전용이든 공용이든)의 열쇠 — attemptKey 라 비밀이 없다. */
+export function storedKey(id) { if (loadError()) return null; const ctx = ctxOf(); const v = findVm(ctx, id); const u = v ? useOf(ctx.vcOf(v.vcenterId), v) : null; return u?.creds?.password ? attemptKey({ auth: 'password', username: u.creds.username, password: u.creds.password }) : null; }
 
 /** VM 목록을 아직 받지 못한 vCenter — 그 법인의 VM 칸을 ‘대상 없음’ 으로 읽지 않게 한다. 수집을 꺼 둔 vCenter 는 사람이 뺀 것이라 말하지 않는다. */
 export function gaps() {
@@ -314,7 +326,7 @@ async function loginOnce(vc, v, creds0, { cfg = null } = {}) {
       catch (e) {
         if (isGpuAuthError(e)) { if (isCfg) gpuAuthGuard.markAuthStopped(dev.id, dev, '게스트 로그인 실패 — 계정/비밀번호 확인'); await run.reject(g, vc.id, '게스트 로그인 실패', v.id); return { ok: false, kind: 'auth', reason: 'VM 이 로그인을 거부했습니다(계정 이름 · 비밀번호를 확인하세요)' }; }
         if (guestLogonAccepted(e)) passed();
-        const kind = e?.unsupported ? 'unsupported' : isTimeout(e) ? 'timeout' : guestErrorKind(e); return { ok: false, kind, reason: ERROR_TEXT[kind] || ERROR_TEXT.error };
+        const kind = e?.unsupported ? 'unsupported' : isTimeout(e) ? 'timeout' : guestErrorKind(e); return { ok: false, kind, reason: ERROR_TEXT[kind] || ERROR_TEXT.error, ...(kind === 'timeout' ? { passwordSent: true } : {}) };   // 게스트에 넘긴 뒤 답이 없다 — 거부였을 수 있다
       } finally { try { await run.end(g, vc.id); } catch (e) { console.warn(`[키볼트] 게스트 계정 상태를 정리하지 못했습니다: ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); } }
     } finally { release(); }
   } catch (e) { return { ok: false, kind: 'error', reason: isTimeout(e) ? ERROR_TEXT.timeout : ERROR_TEXT.error }; }
@@ -327,11 +339,11 @@ export async function test(id, { by = '' } = {}) {
   void by; const le = loadError(); if (le) return no(le.code, le.reason, 503);
   const ctx = ctxOf({ fresh: true }); const v = findVm(ctx, id); if (!v) return no('not-found', 'VM 을 찾을 수 없습니다.', 404);
   const vc = ctx.vcOf(v.vcenterId); if (vc.issue === 'unreadable') return no('settings-unreadable', vc.issueText, 503);
-  const block = testBlock(vc, v); if (block) return no('cannot-verify', `${block} — 접속을 확인할 수 없습니다.`);
+  const block = blockAt(vc, v); if (block.why) return no('cannot-verify', `${block.why} — 접속을 확인할 수 없습니다.`, 409, block.later ? { later: true } : {});
   const u = useOf(vc, v); if (!u.creds) return no('no-account', u.raw ? `${LINUX_ONLY} — 이 VM 에 쓰이는 계정이 없습니다.` : '이 VM 에 쓰이는 계정이 없습니다.');
   if (!u.creds.password && !u.bare) return no('cannot-verify', `${EMPTY_PW} — 비밀번호를 다시 넣으세요.`);
   const r = await loginOnce(vc, v, u.creds, { cfg: u.creds }); if (r.ok) noteProved(vc, v, u.win, u.creds, !u.own);
-  return { ok: r.ok, kind: r.kind, reason: r.reason, account: u.creds.username, who: u.creds.username };
+  return { ok: r.ok, kind: r.kind, reason: r.reason, account: u.creds.username, who: u.creds.username, ...(r.passwordSent ? { passwordSent: true } : {}) };
 }
 
 /* ── 저장 ────────────────────────────────────────────────────── */
@@ -406,9 +418,9 @@ const undoShared = (vc, win, stores) => { const was = new Map(stores.map((s) => 
 const storeNote = (stores) => { const e = stores.filter((s) => s.kind === 'edge'); return e.length ? `${e.map(where).join(' · ')} 의 배포 사본에${e.length < stores.length ? '도 같은 값을' : ''} 적습니다(다음 수신 때 반영)` : ''; };
 
 /** 대상 하나를 바꾸기 전 — 있는가 · 여기서 정하는가 · 화면이 본 그대로인가. */
-function openTarget(id, expectAddr, tail, dryRun) {
-  const w = openForWrite(tail, dryRun); if (!w.ok) return w; const { ctx } = w;
-  const v = findVm(ctx, id); if (!v) return no('not-found', 'VM 을 찾을 수 없습니다.', 404);
+function openTarget(id, expectAddr, tail, dryRun) { const w = openForWrite(tail, dryRun); return w.ok ? targetIn(w.ctx, findVm(w.ctx, id), expectAddr, tail) : w; }
+function targetIn(ctx, v, expectAddr, tail) {
+  if (!v) return no('not-found', 'VM 을 찾을 수 없습니다.', 404);
   const vc = ctx.vcOf(v.vcenterId); if (vc.issue) return issueNo(vc, tail);
   const u = useOf(vc, v); if (typeof expectAddr !== 'string' || expectAddr !== expectOf(vc, v, u)) return no('moved', MOVED);
   return { ok: true, ctx, v, vc, u, before: ownIn(vc.eff.settings, vc, v), stores: storesOf(ctx, vc), left: leftOf(vc).filter((x) => ownIn(x.settings, vc, v)) };
@@ -416,7 +428,7 @@ function openTarget(id, expectAddr, tail, dryRun) {
 /**
  * VM 전용 계정 저장. verify !== false 면 자격이 바뀔 때 저장 전에 그 VM 에 한 번 로그인하고, 실패하면 저장하지 않는다. 직접 붙을 수 없는 VM 은 까닭을 말하고 거절한다(끄면 ‘미확인’ 으로 저장).
  */
-export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, still = () => null } = {}) {
+export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
   void by; const tail = '저장하지 않았습니다.'; const g = openTarget(id, expectAddr, tail, dryRun); if (!g.ok) return g;
   const c = credInput(input || {}, { win: g.u.win, before: g.before }); if (!c.ok) return c;
   const name = t(g.v.name) || g.v.id; const check = c.changed && verify !== false; const block = check ? testBlock(g.vc, g.v) : '';
@@ -426,10 +438,11 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
   let verified = null; let at = g;
   if (check) {
     const r = await loginOnce(g.vc, g.v, { username: c.username, password: c.password }, { cfg: g.u.creds });
-    if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: name, ok: false, kind: r.kind } });
+    if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(name, r) });
     verified = { server: name, ok: true };
-    at = openTarget(id, expectAddr, tail, false); if (!at.ok) return at;   // 확인하는 사이 VM 이 사라졌거나 누가 고쳤으면 덮지 않는다
-    if (credKey(at.before) !== credKey(g.before)) return no('moved', '확인하는 사이 이 VM 의 계정이 바뀌었습니다 — 화면을 다시 읽으세요.');
+    at = openTarget(id, expectAddr, tail, false); if (!at.ok) return { ...at, verified };   // 확인하는 사이 VM 이 사라졌거나 누가 고쳤으면 덮지 않는다
+    if (credKey(at.before) !== credKey(g.before)) return no('moved', '확인하는 사이 이 VM 의 계정이 바뀌었습니다 — 화면을 다시 읽으세요.', 409, { verified });
+    if (probe) return { ok: true, probed: true, verified, seen: () => noteProved(at.vc, at.v, at.u.win, { username: c.username, password: c.password }, false) };
     const mv = still(); if (mv) return { ...mv, verified };
   }
   const want = credKey({ username: c.username, password: c.password }); const todo = at.stores.filter((s) => credKey(ownIn(s.settings, at.vc, at.v)) !== want);
@@ -437,6 +450,44 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
   if (!w.ok) return w;
   if (verified) noteProved(at.vc, at.v, at.u.win, { username: c.username, password: c.password }, false);
   return { ok: true, effect: { uses: 1, ...(about ? { note: about } : {}) }, stores: storeResult(at.stores, w), ...rest(w), ...(todo.length ? {} : { unchanged: true }), ...(verified ? { verified } : c.changed ? { unverified: true } : {}) };
+}
+/**
+ * 여러 VM 을 한 번에(키볼트 가져오기) — 판정은 saveOwn 과 같은 함수이고(먼저 로그인하지 않는다), 저장처마다 **한 번만** 쓴다(VM 8,000대 설정의 저장 한 번이 0.2~0.5초라 행마다 쓰면 몇십 분이다).
+ *   한 저장처에 못 쓰면 앞서 쓴 저장처를 되돌리고 거절한다 — 화면의 저장과 달리 ‘일부만’ 을 남기지 않는다(전부 넣거나 전부 안 넣거나).
+ * @returns {{ok:true, judge:(it:{id,expectAddr,input}) => object, commit:(items:object[]) => object}|object}
+ */
+export function bulk({ dryRun = true } = {}) {
+  const tail = '저장하지 않았습니다.'; const w = openForWrite(tail, dryRun); if (!w.ok) return w; const { ctx } = w; const byId = new Map(); const seals = new Map();
+  for (const v of ctx.snap.vms || []) if (isTarget(v)) byId.set(String(v.id), v);
+  const at = ({ id, expectAddr, input }) => {
+    const g = targetIn(ctx, byId.get(String(id)), expectAddr, tail); if (!g.ok) return g;
+    const c = credInput(input || {}, { win: g.u.win, before: g.before }); if (!c.ok) return c;
+    const kinds = [...new Set(g.stores.map((s) => s.kind))].join(); if (!seals.has(kinds)) seals.set(kinds, sealBlock(g.stores, tail)); const sb = c.changed ? seals.get(kinds) : null; return sb || { ok: true, g, c };
+  };
+  return { ok: true, judge: (it) => { const j = at(it); return j.ok ? { ok: true, note: leftNote(j.g.left) } : j; }, commit: (items) => commitMany(items, at) };
+}
+function commitMany(items, at) {
+  const todo = new Map();   // 저장처 → { s, put: {vcId: {vmId: 자격}} }
+  for (const it of items) {
+    const j = at(it); if (!j.ok) return { ...j, id: it.id }; const { g, c } = j; const want = credKey({ username: c.username, password: c.password });
+    for (const s of g.stores) {
+      if (credKey(ownIn(s.settings, g.vc, g.v)) === want) continue; const k = `${s.kind}|${s.agent}`; if (!todo.has(k)) todo.set(k, { s, put: {} });
+      (todo.get(k).put[g.vc.id] ||= {})[g.v.id] = { username: c.username, password: c.password };
+    }
+  }
+  const undos = [];
+  /** 되돌리지 못한 저장처의 이름을 돌려준다(left) — 파일 바이트가 예전과 같으면 되돌린 것이다(util/fileUndo.js). */
+  const undo = () => { let bad = ''; const left = []; for (const [name, f] of [...undos].reverse()) { try { f(); } catch (e) { bad = String(e?.code || e?.name || 'Error').slice(0, 40); left.push(name); } } forget(); return bad ? no('undo-failed', `게스트 계정 저장처를 되돌리지 못했습니다(${bad})`, 503, { left }) : { ok: true }; };
+  let at0 = null;
+  try {
+    const has = (kind) => [...todo.values()].some((x) => x.s.kind === kind);
+    if (has('local')) undos.push(['게스트 계정 설정(중앙)', guestSettingsUndoPoint()]); if (has('edge')) undos.push(['엣지 배포 계정', assignedGpuGuestUndoPoint()]);
+    for (const { s, put } of todo.values()) { at0 = s; const patch = { vcenters: Object.fromEntries(Object.entries(put).map(([vc, vms]) => [vc, { vms }])) }; if (s.kind === 'local') saveGpuGuestSettings(patch); else setAssignedGpuGuest(s.agent, patch); }
+  } catch (e) {
+    const code = String(e?.code || 'save-failed').slice(0, 60); const at1 = at0 ? where(at0) : '읽기'; console.warn(`[키볼트] 게스트 계정을 ${at1} 저장처에 쓰지 못했습니다: ${code}`); const u = undo();
+    return no(code === 'settings-unreadable' ? code : 'save-failed', `게스트 계정 저장처(${at1})에 쓰지 못${u.ok ? '해 저장하지 않았습니다' : '했습니다'}.`, 503, u.ok ? {} : { left: u.left });
+  }
+  forget(); return { ok: true, undo };
 }
 /** 이미 같은 값이던 저장처도 ‘같은 값을 담은 곳’ 이다 — 쓰지 못한 곳만 뺀다. */
 const storeResult = (stores, w) => stores.filter((s) => !(w.failedStores || []).includes(where(s))).map(labelOf);
@@ -465,14 +516,19 @@ function openGroup(groupId, base, tail, dryRun) {
 const slot = (win, username, password) => (win ? { winUsername: username, ...(password === undefined ? {} : { winPassword: password }) } : { username, ...(password === undefined ? {} : { password }) });
 const byName = (a, b) => t(a.name).localeCompare(t(b.name), 'ko', { numeric: true });
 /**
+ * skip · wait — 가져오기만 넘긴다: skip = 다른 대기가 기다리는 대상(확인할 후보에서 뺀다) · wait = 확인할 길이 나중에 생기면 확인 없이 저장하지 않는다.
  * vCenter 공용 계정 저장(OS 마다 하나). 자격이 바뀌고 직접 붙을 수 있는 VM 이 있으면 그중 한 대(verifyId)에 먼저 로그인한다 — 고르지 않았으면 후보를 돌려준다. 하나도 없으면 까닭과 함께 ‘미확인’ 으로 저장한다.
  */
-export async function saveGroup({ groupId, base = '', input = {}, verifyId = '', by = '', dryRun = false, still = () => null } = {}) {
+export async function saveGroup({ groupId, base = '', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, skip = null, wait = false } = {}) {
   void by; const tail = '저장하지 않았습니다.'; const g = openGroup(groupId, base, tail, dryRun); if (!g.ok) return g;
   const c = credInput(input || {}, { win: g.win, before: g.before }); if (!c.ok) return c;
   const about = say(g.own ? `VM 전용 계정이 있는 ${g.own}대는 그대로 자기 계정을 씁니다` : '', storeNote(g.stores), leftNote(g.left)); const effect = { uses: g.uses, ...(about ? { note: about } : {}) };
   const sb = c.changed ? sealBlock(g.stores, tail) : null; if (sb) return sb;
-  const able = c.changed ? g.users.filter((v) => !testBlock(g.vc, v)).sort(byName) : []; let pick = null;
+  const near = c.changed ? g.users.filter((v) => !testBlock(g.vc, v)).sort(byName) : []; const able = near.filter((v) => !skip?.has(refOf(family, v.id))); let pick = null;
+  if (wait && c.changed && !able.length) {
+    if (near.length) return no('only-others', OTHERS_WAIT, 409, { effect });
+    if (g.vc.later || (!g.vc.block && !g.vc.trusted) || g.users.some((v) => blockAt(g.vc, v).later)) return no('not-now', `${g.vc.block || 'VM 목록이나 전원 상태를 아직 받지 못했습니다'} — 닿으면 다시 시험하세요. 그때까지 이 계정은 쓰이지 않습니다.`, 409, { effect });
+  }
   if (able.length) {
     pick = able.find((v) => refOf(family, v.id) === String(verifyId || '')) || null;
     if (!pick) return no('need-verify', verifyId ? '고른 VM 은 이 계정을 쓰지 않거나 지금 붙을 수 없습니다 — 아래에서 다시 고르세요.' : `이 계정을 쓰는 VM 한 대를 골라 먼저 로그인해 보세요(${g.vc.name}).`, 409, { candidates: able.slice(0, CANDIDATES_MAX).map((v) => ({ id: refOf(family, v.id), name: t(v.name) || String(v.id) })), effect });
@@ -482,17 +538,19 @@ export async function saveGroup({ groupId, base = '', input = {}, verifyId = '',
   let verified = null; let at = g;
   if (pick) {
     const name = t(pick.name) || pick.id; const r = await loginOnce(g.vc, pick, { username: c.username, password: c.password }, { cfg: useOf(g.vc, pick).creds });
-    if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: name, ok: false, kind: r.kind } });
+    if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(name, r) });
     verified = { server: name, ok: true };
     at = openGroup(groupId, base, tail, false); if (!at.ok) return at;
     if (credKey(at.before) !== credKey(g.before)) return no('moved', '확인하는 사이 이 vCenter 의 공용 계정이 바뀌었습니다 — 화면을 다시 읽으세요.');
-    const mv = still(); if (mv) return { ...mv, verified };
   }
+  const mv = still(); if (mv) return { ...mv, ...(verified ? { verified } : {}) };
   const creds = { username: c.username, password: c.password }; const todo = at.stores.filter((s) => credKey(sharedIn(s.settings, at.vc, at.win)) !== credKey(creds));
   const w = todo.length ? commit(at.vc, todo, slot(at.win, c.username, c.password), undoShared(at.vc, at.win, todo), tail) : { ok: true }; if (!w.ok) return w;
   if (verified) noteProved(at.vc, pick, at.win, creds, true);
   return { ok: true, effect, stores: storeResult(at.stores, w), ...(todo.length ? {} : { unchanged: true }), ...(verified ? { verified } : c.changed ? { unverified: true } : {}), ...(blind || w.note ? { note: [blind, w.note].filter(Boolean).join(' ') } : {}), ...(w.failedStores ? { failedStores: w.failedStores } : {}) };
 }
+/** 그 vCenter 의 공용 계정이 모든 저장처에서 이 값 그대로인가(서버 안에서만 — targets.groupHolds). */
+export function groupHolds({ groupId, base = '', input = {} } = {}) { const g = openGroup(groupId, base, '', true); const want = credKey({ username: t(input.username), password: input.password }); return g.ok && input.password && g.stores.length && g.stores.every((s) => credKey(sharedIn(s.settings, g.vc, g.win)) === want) ? { id: '' } : null; }
 /** vCenter 공용 계정 지우기 — 이 계정을 쓰던 VM(losing)은 ‘계정 없음’ 이 된다. VM 전용 계정 · 다른 OS 의 공용 계정 · 수집 켜짐은 그대로다. */
 export async function removeGroup({ groupId, base = '', by = '', dryRun = false } = {}) {
   void by; const tail = '지우지 않았습니다.'; const g = openGroup(groupId, base, tail, dryRun); if (!g.ok) return g;

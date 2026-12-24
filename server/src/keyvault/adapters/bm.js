@@ -21,7 +21,8 @@ import { createYielder } from '../../util/timeSlice.js';
 import { bmKindOf } from '../kinds.js';
 import { ownSig, ownGone } from '../ops.js';
 import { SEEN, markOf } from '../seen.js';
-import { usageIndex, refOf, SIG } from './common.js';
+import { usageIndex, refOf, SIG, IDENT, identOf, reachOf } from './common.js';
+import { attemptKey } from '../attemptKey.js';
 import { store } from '../../store.js';
 
 export const family = 'bm';
@@ -101,7 +102,7 @@ function stateOf(s, r, { ix, fp, setAt, shared = false, via = '' }) {
 
 const ctxOf = () => ({ ix: usageIndex(usageRows()), accById: SVC.accountLookup() });
 const headOf = (s, names) => ({ ref: refOf('bm', s.id), name: s.name || s.host, addr: `${s.host}:${Number(s.port) || 22}`, os: s.os || '', corp: datacenterOfServer(s), groupId: t(s.vcenterId), group: names.get(t(s.vcenterId)) || t(s.vcenterId), ...kindOf(s), edge: t(s.agent), enabled: s.enabled !== false,
-  expectAddr: addrKey(s.host, s.port, s.username), expectKey: inheritKeyOf(s), canTest: !t(s.agent) });
+  expectAddr: addrKey(s.host, s.port, s.username), expectKey: inheritKeyOf(s), ...reachOf(!t(s.agent)), [IDENT]: identOf(s.id, s.name || s.host, String(s.host || '').trim().toLowerCase(), Number(s.port) || 22, s.os || '', t(s.agent).toLowerCase()) });
 const vcNames = () => new Map((store.get()?.vcenters || []).filter((v) => v?.id).map((v) => [String(v.id), String(v.name || v.id)]));
 function linesOf(s, names, ctx) {
   const head = headOf(s, names); const own = hasOwnCred(s);
@@ -138,10 +139,20 @@ export function groupChoices({ corp, base }) {
   return out;
 }
 
-export async function rows() {
+/** 공통 계정 하나의 열쇠 — attemptKey 라 비밀이 없다. */
+export const accountKey = (a) => (a ? attemptKey({ auth: a.auth || (a.logon === 'ad' ? 'domain' : a.keyRef ? 'ssh-key' : 'password'), username: a.username, domain: a.domain, password: a.password, keyRef: a.keyRef }) : null);
+/** 그 서버에 지금 쓰이는 자격의 열쇠 — 전용(서버에 적은 것 · 고른 공통 계정 · 키)이 먼저, 없으면 물려받는 계정. acct — 줄이 말한 계정(공통 계정 id). */
+export function storedKey(id, acct = '') {
+  if (loadError()) return null; const s = listBmServersRaw().find((x) => x.id === t(id, 64)); if (!s) return null;
+  if (!String(acct).startsWith('own:')) return accountKey(KS.accountById(String(acct) || t(s.credRef)));
+  return s.password ? attemptKey({ auth: 'password', username: t(s.username) || 'root', password: s.password }) : null;
+}
+
+/** only — 이 id 들만(가져오기의 대기 하나를 다시 볼 때). */
+export async function rows({ only = null } = {}) {
   if (loadError()) return [];
   const ctx = ctxOf(); const names = vcNames(); const pause = createYielder(); const out = [];
-  for (const s of listBmServersRaw()) { pushAll(out, linesOf(s, names, ctx)); await pause(); }
+  for (const s of listBmServersRaw()) { if (only && !only.has(String(s.id))) continue; pushAll(out, linesOf(s, names, ctx)); await pause(); }
   return out;
 }
 

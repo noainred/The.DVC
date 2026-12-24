@@ -19,6 +19,7 @@ import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
 import { keepLostSeals } from '../security/keepSealed.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { accessMoved, dropCarriedSecrets, secretProvided } from '../util/secretCarry.js';
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = () => path.join(config.configDir, 'cvp-servers.json');
 export const MAX_SERVERS = 64;
@@ -281,4 +282,6 @@ export function setAgentMany(ids, agent) {
   return { changed, same, missing: [...want].filter((x) => !seen.has(x)), conflict };
 }
 
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 다음 읽기가 파일에서 다시 읽는다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE()); return () => { _db = null; file(); }; }
 export function _resetForTest() { _db = null; loadErr.clear(); }

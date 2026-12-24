@@ -35,7 +35,7 @@ const SCHEMA = `
     addr TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS hist (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, target TEXT NOT NULL, event TEXT NOT NULL
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, target TEXT NOT NULL, event TEXT NOT NULL, by TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS idx_kv_hist_target ON hist (target, ts);
   CREATE TABLE IF NOT EXISTS kv_kind (
@@ -56,6 +56,14 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS kv_meta (
     place TEXT PRIMARY KEY, expires INTEGER, note TEXT NOT NULL DEFAULT '', sig TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS kv_hold (
+    id TEXT PRIMARY KEY, place TEXT NOT NULL UNIQUE, info TEXT NOT NULL, sealed TEXT NOT NULL, import_id TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', until INTEGER NOT NULL, tried_at INTEGER, tried_on TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '', rejected INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS kv_import (
+    id TEXT PRIMARY KEY, ts INTEGER NOT NULL, by TEXT NOT NULL DEFAULT '', file TEXT NOT NULL DEFAULT '', total INTEGER NOT NULL, kinds TEXT NOT NULL, counts TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_kv_import_ts ON kv_import (ts);
 `;
 
 const RETRY_MS = 60_000;
@@ -142,7 +150,7 @@ export function openVaultDb({ create = false, now = Date.now(), quiet = false } 
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort — openSqlite 가 이미 했다 */ }
     conn.exec(SCHEMA);
     _ident = identOf(fs.statSync(FILE()));
-    _db = wrap(conn); _gen += 1;
+    _db = wrap(conn); _gen += 1; _db.histBy = histBy(conn);
     if (st === 'absent') _db.checkpoint();
     lockRetry.ok(); _fail = null; _failAt = 0;
     return { ok: true, db: _db, gen: _gen };
@@ -156,6 +164,14 @@ export function openVaultDb({ create = false, now = Date.now(), quiet = false } 
     if (st !== 'absent' && !isCorruptError(e) && denied()) return done('open-denied', '키볼트 저장소(keyvault.db)를 열 권한이 없습니다 — 파일(-wal · -shm 포함)의 소유자 · 권한을 포탈을 돌리는 계정의 것으로 고치세요. 고치면 1분 안에 재시작 없이 이어집니다. 파일을 옮기거나 지우지 마세요.');
     return done('open-failed', st === 'absent' ? '키볼트 저장소를 만들지 못했습니다(디스크 여유 · 폴더 권한을 확인하세요).' : '키볼트 저장소(keyvault.db)를 읽지 못했습니다(손상 · 권한 · 디스크 오류).');
   }
+}
+
+/**
+ * hist 에 ‘누가’ 칸이 있는가 — 3.130 까지 만든 파일에는 없어 더한다(앞 판은 이 칸을 모르고 그대로 쓴다). 못 더하면(읽기 전용 · 잠금) 없는 채로 쓴다: 이력의 이름 하나 때문에 저장소를 못 연 것으로 만들지 않는다.
+ */
+function histBy(conn) {
+  const has = () => conn.prepare('PRAGMA table_info(hist)').all().some((c) => c.name === 'by');
+  try { if (has()) return true; conn.exec("ALTER TABLE hist ADD COLUMN by TEXT NOT NULL DEFAULT ''"); return has(); } catch { return false; }
 }
 
 /** 열 권한이 없는가 — 파일을 fs 로 열지 않는다(여닫기만 해도 이 프로세스의 SQLite 잠금이 풀린다). */

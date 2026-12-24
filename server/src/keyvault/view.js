@@ -11,6 +11,7 @@ import { BM_FEATURES, FEATURE_SETS, notYetText } from './ops.js';
 import { buildKeyVaultView } from './index.js';
 import * as KS from '../bmusage/onboard/keyStore.js';
 import { listDatacenters, datacentersLoadError, getDatacenterAssign } from '../datacenter/store.js';
+import { corpNames } from './corpNames.js';
 import { createYielder } from '../util/timeSlice.js';
 import { usageRows, accountUseFingerprint, ownUseFingerprint, keyUsageLoadFailed } from '../sshaccess/usage.js';
 import { accountStopFor, stateLoadError } from '../sshaccess/state.js';
@@ -38,13 +39,13 @@ export const adapterOf = (family) => ADAPTERS.find((a) => a.family === family) |
 /** ref(‘바탕:id’) → 어댑터와 id. 모양이 틀리거나 모르는 바탕이면 null. 읽기 · 바꾸기(targets.js)가 같은 함수를 쓴다. */
 export function parseRef(ref) { const m = /^([a-z]{2,8}):([^\s].{0,238})$/.exec(typeof ref === 'string' ? ref : ''); const ad = m ? adapterOf(m[1]) : null; return ad ? { family: m[1], id: m[2], ad } : null; }
 const CACHE_MS = 5_000;
-let _cache = null; let _gen = 0;
+let _cache = null; let _gen = 0; let _full = 0;
 export function invalidate() { _gen += 1; _cache = null; }
 
 /** 모든 바탕의 줄 — 하나가 실패해도 나머지는 보인다. @returns {Promise<{rows:object[], errors:Object<string,{code,reason}>}>} */
 async function allRows({ now = Date.now() } = {}) {
   if (_cache && now - _cache.at < CACHE_MS) return _cache.p;
-  const gen = _gen;
+  const gen = _gen; _full += 1;
   const p = Promise.all(ADAPTERS.map(async (a) => {
     const err = a.loadError(); if (err) return { family: a.family, err };
     // 등록부가 둘인 바탕(네트워크 장비 = CVP · SAN)은 한쪽만 못 읽을 수 있다 — 읽은 줄은 보이고 수는 ‘모름’ 으로 둔다(빠진 장비가 있는 수를 정상처럼 보이지 않는다)
@@ -54,6 +55,26 @@ async function allRows({ now = Date.now() } = {}) {
   const r = await p; if (gen !== _gen && _cache?.p === p) _cache = null;
   return r;
 }
+
+/** 가져오기의 판정이 쓰는 줄 — 화면의 캐시(5초)를 쓰지 않고 지금 것을 읽는다. */
+export function importRows() { invalidate(); return allRows({}); }
+/** 시험 전용 — 모든 바탕의 줄을 만든 횟수(대기 하나마다 전체를 만들면 VM 8,000대에서 한 번에 0.3초씩 쌓인다). */
+export const fullReads = () => _full;
+/**
+ * 이 대상들의 줄만 지금 것으로(캐시를 쓰지 않는다). 가져오기의 대기 하나를 풀 때 쓴다.
+ * @param {Iterable<string>} refs @returns {Promise<{rows:Map<string, object[]>, unread:Map<string, string>}>} unread — 없어진 것이 아니라 **못 읽은** 대상과 까닭(저장처를 못 읽음 · 그 vCenter 의 목록을 받지 못함)
+ */
+export async function rowsOf(refs) {
+  const by = new Map(); for (const ref of refs) { const p = parseRef(ref); if (!p) continue; const x = by.get(p.family) || { ad: p.ad, ids: new Set() }; x.ids.add(p.id); by.set(p.family, x); } const rows = new Map(); const unread = new Map();
+  for (const [family, { ad, ids }] of by) {
+    const lost = (why) => { for (const id of ids) if (!rows.has(`${family}:${id}`)) unread.set(`${family}:${id}`, why); }; const err = ad.loadError(); if (err) { lost(err.reason); continue; }
+    try { for (const r of await ad.rows({ only: ids })) { if (!ids.has(parseRef(r.ref)?.id)) continue; const xs = rows.get(r.ref); if (xs) xs.push(rowMeta(r)); else rows.set(r.ref, [rowMeta(r)]); } } catch (e) { console.warn(`[키볼트] ${family} 대상을 다시 읽지 못했습니다: ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); lost('목록을 만들지 못했습니다(서버 기록 확인).'); continue; }
+    const none = [...ids].filter((id) => !rows.has(`${family}:${id}`)); if (none.length && ad.missing) for (const [id, why] of ad.missing(none)) unread.set(`${family}:${id}`, why);
+  }
+  return { rows, unread };
+}
+/** 그 줄이 쓰는 자격의 열쇠(attemptKey — 비밀 없음) — ‘이 값이 어디선가 통했다’ 를 견줄 때만. */
+export const storedKeyOf = (r) => { const p = parseRef(r.ref); return p?.ad.storedKey ? p.ad.storedKey(p.id, r.acct) : null; };
 
 /** 아직 세지 못한 곳 — {corp, kinds:[기본 구분 키], why}[]. 하나가 실패하면 그 바탕은 말하지 않는다(목록 자체는 allRows 의 errors 가 말한다). */
 function gapsOf(errors) {
@@ -191,7 +212,7 @@ const unreadStores = () => [A.kvState().mode === 'unreadable' && '키볼트 저�
  *  묶음 줄은 화면(buildScope)과 같은 원천에서 만든다 — 대상 줄에서 모으면 쓰는 대상이 없는 묶음 계정이 빠진다. unread 가 있으면 파일을 내보내지 않는다(빠진 줄은 ‘계정 없음’ 으로 읽힌다). */
 export async function buildExport({ corp = null, kind = '' } = {}) {
   const { rows, errors } = await allRows({}); const unread = new Set(unreadStores()); const refuse = () => ({ head: EXPORT_HEAD, rows: [], errors, unread: [...unread], gaps: [] }); if (unread.size) return refuse();
-  const names = new Map(listDatacenters().map((d) => [String(d.id), String(d.name || d.id)])); const corpName = (c) => names.get(c) || c; const list = A.listKinds(); const kinds = new Map(list.map((k) => [k.key, k])); const accts = A.listAccts(); const out = [];
+  const named = corpNames(); const names = named.names; const corpName = (c) => (names.has(c) ? named.textOf(c) : c); const list = A.listKinds(); const kinds = new Map(list.map((k) => [k.key, k])); const accts = A.listAccts(); const out = [];
   const only = kind ? kinds.get(kind)?.base || kind : ''; const mine = (c, k, base) => (corp === null || c === corp) && (!kind || k === kind || base === kind);
   const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : ''); const user = (who) => { const m = /^(.*?)[\\](.*)$/.exec(who || ''); return m ? [m[2], m[1]] : [who || '', '']; };
   for (const a of accts) if (mine(a.corp, a.kind, kinds.get(a.kind)?.base || a.kind)) out.push([corpName(a.corp), a.kind, 'all', '', '', a.bad ? '' : a.auth, a.bad ? '' : a.username, a.bad ? '' : a.domain || '', '', (a.keyRef && KS.keyById(a.keyRef)?.name) || '', '', day(a.expires), (a.features || []).join(' '), a.bad ? '저장된 값을 풀지 못함' : a.note || '']);

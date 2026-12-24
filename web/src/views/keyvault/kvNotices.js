@@ -8,9 +8,9 @@
  */
 const STAYS = new Set(['bad', 'warn']); const sameAs = (m) => (x) => x.tone === m.tone && x.text === m.text;
 /** 알림 하나를 더한 목록 — 같은 말이 다시 오면 맨 뒤로 옮긴다(두 줄로 늘리지 않는다). */
-export function pushNotice(list, { id, text, tone = 'muted' } = {}) {
+export function pushNotice(list, { id, text, tone = 'muted', tag } = {}) {
   const cur = Array.isArray(list) ? list : []; if (!text) return cur;
-  const m = { id, text: String(text), tone }; return [...cur.filter((x) => STAYS.has(x.tone) && !sameAs(m)(x)), m];
+  const m = { id, text: String(text), tone, ...(tag ? { tag } : {}) }; return [...cur.filter((x) => STAYS.has(x.tone) && !sameAs(m)(x)), m];
 }
 export const dropNotice = (list, id) => (list || []).filter((x) => x.id !== id);
 /** 읽어 주는 방식 — 실패 · 주의는 바로 읽고(alert), 나머지는 하던 말이 끝난 뒤(status). */
@@ -21,11 +21,13 @@ function put(next) { if (next.length === list.length && next.every((x, i) => x =
 export const notices = () => list;
 /** 열린 화면이 지켜본다(useSyncExternalStore). 화면이 닫히면 이미 본 성공 · 안내만 치운다. */
 export function watchNotices(fn) { subs.add(fn); return () => { subs.delete(fn); if (!subs.size) put(list.filter((x) => STAYS.has(x.tone))); }; }
-/** 이 로그인의 say — 화면을 떠난 뒤에 불러도 남고, 로그아웃 · 계정 전환 뒤에 부르면 버린다. */
+/** 이 로그인의 say(글, 색, 표지) — 화면을 떠난 뒤에 불러도 남고, 로그아웃 · 계정 전환 뒤에 부르면 버린다. 표지 — 그 글이 시킨 일을 했을 때 치우려고(dropSaid). */
 export function noticeSayer() {
   const mine = login;
-  return (text, tone = 'muted') => { if (mine !== login || !text) return; seq += 1; const m = { id: seq, text: String(text), tone }; put(subs.size ? pushNotice(list, m) : [...list.filter((x) => !sameAs(m)(x)), m]); };
+  return (text, tone = 'muted', tag = '') => { if (mine !== login || !text) return; seq += 1; const m = { id: seq, text: String(text), tone, ...(tag ? { tag } : {}) }; put(subs.size ? pushNotice(list, m) : [...list.filter((x) => !sameAs(m)(x)), m]); };
 }
+/** 할 일을 말한 알림을 그 일을 한 뒤에 치운다(‘접속 시험을 돌리세요’ 가 시험이 끝난 뒤에도 남아 있었다). 실패 · 주의는 사람이 닫을 때까지 둔다. */
+export const dropSaid = (tag) => put(list.filter((x) => x.tag !== tag || STAYS.has(x.tone)));
 export const closeNotice = (id) => put(dropNotice(list, id));
 export function clearNotices() { login += 1; put([]); }
 

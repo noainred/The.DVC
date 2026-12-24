@@ -12,10 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../config.js';
-import { loadRegistryShared, registryLoadError, updateServer, importServers, testServer, isHpeEntry } from '../../idrac/registry.js';
+import { loadRegistryShared, registryLoadError, registryUndoPoint, updateServer, importServers, testServer, isHpeEntry } from '../../idrac/registry.js';
 import { listScanRanges, getScanRangeRaw, saveScanRanges, scanRangesLoadError, scanHoldText } from '../../idrac/scanRanges.js';
 import { scanSiteOf, hostIpNum } from '../../idrac/scanSite.js';
-import { getPollerStatus, pollNow, releaseIdracAuthStop } from '../../idrac/poller.js';
+import { getPollerStatus, pollNow, releaseIdracAuthStop, noteIdracAuthStop } from '../../idrac/poller.js';
 import { remoteServersResolved, hostVcByTag, withMappedVc, scanSiteIndex, withScanDatacenter } from '../../insights/analysisServers.js';
 import { resolveCollectorByName } from '../../collector/registry.js';
 import { hasCollectorServers, collectorServersDropped } from '../../collector/remoteInventory.js';
@@ -28,7 +28,8 @@ import { isSealed } from '../../security/secretVault.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { passwordInput, nameInput, secretGiven, sameUser } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, NO_CORP, SIG } from './common.js';
+import { refOf, NO_CORP, SIG, RAW, IDENT, identOf, reachOf, OTHERS_WAIT } from './common.js';
+import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
 
@@ -164,9 +165,10 @@ function groupOf(s, ctx) {
   return { ...at, same: usable(c) && !!s.password && c.username === t(s.username) && c.password === s.password };
 }
 const headOf = (s, ctx, g) => ({ ref: refOf(family, keyOf(s.id)), name: nameOf(s), addr: addrText(s.host), vendor: isOme(s) ? 'ome' : isHpeEntry(s) ? 'hpe' : 'dell', sub: VENDOR[isOme(s) ? 'ome' : isHpeEntry(s) ? 'hpe' : 'dell'], ...corpOf(s, ctx), group: g.group, groupId: g.gid, kind: 'idrac', base: 'idrac', os: '',
-  edge: '', enabled: s.enabled !== false, expectAddr: expectOf(s), canTest: !isDemo(s) });
+  edge: '', enabled: s.enabled !== false, expectAddr: expectOf(s), ...reachOf(!isDemo(s)), [IDENT]: identOf(keyOf(s.id), addrText(s.host), 'direct') });   // 이름은 넣지 않는다 — 스캔이 장비가 알려 준 이름으로 저절로 고친다
 function stateOf(s, ctx) {
   const stop = ctx.stops.get(String(s.id)); const seen = _seen.get(keyOf(s.id)); const lastOkAt = Math.max(ctx.polled.get(String(s.id)) || 0, seen && seen.fp === credMac(s) ? seen.at : 0);
+  // 함께 가져온 같은 계정을 다른 장비에서 먼저 확인하는 중이거나 그 장비가 거부했다 — 이 장비가 거부한 것이 아니다
   // 거부 뒤에 확인이 통했다 — 계정은 맞지만 정지는 그 값으로 푼다(network.js 와 같은 말)
   if (stop && !isUnreadStop(stop) && lastOkAt > (Number(stop.at) || 0) && Number(stop.at) > 0) return { state: 'stopped', why: '로그인은 되지만 주기 수집이 멈춰 있습니다 — ‘접속 시험’ 이 성공하면 다시 시작합니다', stoppedAt: Number(stop.at), lastOkAt };
   if (stop && !isUnreadStop(stop)) return { state: 'rejected', why: '장비가 로그인을 거부해 주기 수집이 멈췄습니다', stoppedAt: Number(stop.at) || null, lastOkAt };
@@ -178,22 +180,25 @@ function rowOf(s, ctx) {
   const g = groupOf(s, ctx); const head = headOf(s, ctx, g); const line = { level: 'target', who: t(s.username), acct: `idrac-own:${keyOf(s.id)}`, auth: 'password', keyName: '', features: null, lastOkAt: 0, setAt: null };
   if (!s.password) return ctx.isLost(s) ? { ...head, ...line, state: 'unknown', why: '저장된 비밀번호를 열지 못했습니다' } : { ...head, ...line, level: '', acct: '', auth: '', state: 'none', why: '계정 이름만 있고 비밀번호가 없습니다' };
   if (g.unread) return { ...head, ...line, level: '', acct: '', state: 'unknown', why: g.unread };
-  const st = stateOf(s, ctx); const differs = !g.same && usable(g.range?.[g.slot]);
-  return { ...head, ...line, ...(g.same ? { level: 'group', acct: `idrac-range:${g.gid}` } : {}), [SIG]: g.same ? '' : credSig(sigText(s)), ...st, why: st.why || (differs ? '대역 계정과 다름' : '') };
+  const st = stateOf(s, ctx); const differs = !g.same && usable(g.range?.[g.slot]); const raw = credSig(sigText(s));
+  return { ...head, ...line, ...(g.same ? { level: 'group', acct: `idrac-range:${g.gid}` } : {}), [SIG]: g.same ? '' : raw, [RAW]: raw, ...st, why: st.why || (differs ? '대역 계정과 다름' : '') };
 }
 function edgeRowOf(s, ctx) {
   const r = edgeRangeOf(s, ctx); const slot = edgeSlotOf(s); const vendor = isOme(s) ? 'ome' : s.vendor === 'hpe' || s.vendor === 'dell' ? s.vendor : '';   // 옛 엣지는 제조사를 보내지 않는다 — Dell 이라 단정하지 않는다
   return { ref: refOf(family, edgeKeyOf(s)), name: nameOf(s), addr: addrText(s.host), vendor, sub: VENDOR[vendor], ...corpOf(s, ctx), group: r ? labelOf(r, slot) : '', groupId: r ? gidOf(r.id, slot) : '', kind: 'idrac', base: 'idrac', os: '',
-    edge: t(s.collectorId, 128), enabled: true, expectAddr: expectOf(s), canTest: false, level: '', who: '', acct: '', auth: '', keyName: '', features: null, state: 'edge', why: EDGE_WHY, lastOkAt: 0, setAt: null };
+    edge: t(s.collectorId, 128), enabled: true, expectAddr: expectOf(s), ...reachOf(false), [IDENT]: identOf(edgeKeyOf(s), addrText(s.host), `edge:${t(s.collectorId, 128)}`), level: '', who: '', acct: '', auth: '', keyName: '', features: null, state: 'edge', why: EDGE_WHY, lastOkAt: 0, setAt: null };
 }
 
-export async function rows() {
+/** only — 이 id 들만(가져오기의 대기 하나를 다시 볼 때). */
+export async function rows({ only = null } = {}) {
   if (loadError()) return [];
   const ctx = ctxOf(); const pause = createYielder(); const out = [];
-  for (const s of ctx.list) { out.push(rowOf(s, ctx)); await pause(); }
-  for (const s of ctx.edges) { out.push(edgeRowOf(s, ctx)); await pause(); }
+  for (const s of ctx.list) { if (only && !only.has(keyOf(s.id))) continue; out.push(rowOf(s, ctx)); await pause(); }
+  for (const s of ctx.edges) { if (only && !only.has(edgeKeyOf(s))) continue; out.push(edgeRowOf(s, ctx)); await pause(); }
   return out;
 }
+/** 그 장비에 지금 저장된 자격의 열쇠 — attemptKey 라 비밀이 없다. */
+export function storedKey(id) { const key = bare(id); const s = key && !loadError() ? loadRegistryShared().find((x) => keyOf(x.id) === key) : null; return s?.password ? attemptKey({ auth: 'password', username: s.username, password: s.password }) : null; }
 
 /** 장비 목록을 아직 보내지 않은(또는 일부만 받은) 엣지의 대역 — 그 법인의 iDRAC 칸을 ‘대상 없음’ 이나 전체 수로 읽지 않게 한다. */
 export function gaps() {
@@ -298,7 +303,7 @@ export async function target(id) {
   if (!ctx.ranges && t(s.scanRangeId)) Object.assign(steps[1], { use: 'issue', state: 'unknown', why: '스캔 대역 목록을 읽지 못했습니다' });
   return { ...headPart(row), approved: true, split: false, lines: [row], steps, auths: ['password'], [SEEN]: seenMark(s), note: [s.password ? copyNote(s) : '', row.level === 'target' ? overwriteNote(s, ctx) : ''].filter(Boolean).join(' ') };
 }
-const HEAD = Object.freeze(['ref', 'name', 'addr', 'vendor', 'sub', 'corp', 'corpMissing', 'group', 'groupId', 'kind', 'base', 'os', 'edge', 'enabled', 'expectAddr', 'canTest']);
+const HEAD = Object.freeze(['ref', 'name', 'addr', 'vendor', 'sub', 'corp', 'corpMissing', 'group', 'groupId', 'kind', 'base', 'os', 'edge', 'enabled', 'expectAddr', 'reach', 'canTest']);
 const headPart = (row) => Object.fromEntries(HEAD.filter((k) => row[k] !== undefined).map((k) => [k, row[k]]));
 
 /* ── 입력 · 로그인 · 쓰기 ─────────────────────────────────────── */
@@ -363,7 +368,8 @@ function ownOf(id, expectAddr) {
 /** 확인하는 동안(로그인은 길면 수십 초) 그 항목이 그대로인가. */
 const sameEntry = (s) => { const x = loadRegistryShared().find((y) => y.id === s.id); return !!x && expectOf(x) === expectOf(s) && x.password === s.password ? x : null; };
 
-export async function saveOwn({ id = '', expectAddr = null, input = {}, verify = true, by = '', dryRun = false, still = () => null } = {}) {
+/** probe — 로그인만 해 보고 저장하지 않는다(가져오기의 ‘한 대 먼저’ — 통하면 부르는 쪽이 여러 대를 한 번에 저장하고 seen() 을 부른다). 네 바탕이 같다. */
+export async function saveOwn({ id = '', expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
   void by; const g = ownOf(id, expectAddr); if (!g.ok) return g; const { s } = g; const ctx = ctxOf();
   const c = credInput(input, { username: t(s.username), password: s.password, lost: ctx.isLost(s) }); if (!c.ok) return c;
   const note = overwriteNote(s, ctx); const effect = { uses: 1, ...(note ? { note } : {}) };
@@ -373,12 +379,35 @@ export async function saveOwn({ id = '', expectAddr = null, input = {}, verify =
   if (dryRun) return { ok: true, dry: true, effect };
   let at = 0; if (verify !== false) {
     const r = await login(s, c); if (!r.ok) return no('verify-failed', `${nameOf(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: nameOf(s), ok: false, kind: r.kind } });
-    at = r.at; if (!sameEntry(s)) return no('moved', '확인하는 사이 이 장비가 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.');
-    const mv = still(); if (mv) return { ...mv, verified: { server: nameOf(s), ok: true } };
+    at = r.at; const verified = { server: nameOf(s), ok: true }; if (!sameEntry(s)) return no('moved', '확인하는 사이 이 장비가 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
+    if (probe) return { ok: true, probed: true, verified, seen: () => { noteSeen(s, c, at); release(s, c); } };
+    const mv = still(); if (mv) return { ...mv, verified };
   }
   const w = put(() => updateServer(s.id, { username: c.username, password: c.password }), '등록부에 저장하지 못했습니다(서버 기록 확인).'); if (!w.ok) return w;
   if (at) { noteSeen(s, c, at); release(s, c); } poke();
   return { ok: true, effect, ...(at ? { verified: { server: nameOf(s), ok: true } } : { unverified: true }), ...(note ? { note } : {}) };
+}
+/** 여러 장비를 한 번에(키볼트 가져오기) — 판정은 saveOwn 과 같고(먼저 로그인하지 않는다) 등록부는 한 번만 쓴다. 한 대라도 등록부가 받지 않으면 되돌리고 거절한다.
+ *  수집은 done 에서 깨운다 — 뒤의 저장처(키볼트)가 실패해 되돌린 값이 먼저 나가지 않게. */
+export function bulk() {
+  const err = loadError(); if (err) return no(err.code, err.reason, 503); const ctx = ctxOf(); const byKey = new Map(ctx.list.map((s) => [keyOf(s.id), s])); let seal;
+  const at = ({ id, expectAddr, input }) => {
+    const s = byKey.get(bare(id)); if (!s) { const g = ownOf(id, expectAddr); return g.ok ? no('moved', MOVED) : g; } if (expectAddr !== expectOf(s)) return no('moved', MOVED);
+    const c = credInput(input, { username: t(s.username), password: s.password, lost: ctx.isLost(s) }); if (!c.ok) return c;
+    if (c.changed && seal === undefined) seal = sealIssue(REG_FILE); return (c.changed && seal) || { ok: true, s, c };
+  };
+  return {
+    ok: true, judge: (it) => { const j = at(it); return j.ok ? { ok: true, note: overwriteNote(j.s, ctx) } : j; },
+    commit: (items) => {
+      const list = []; for (const it of items) { const j = at(it); if (!j.ok) return { ...j, id: it.id }; if (j.c.changed) list.push({ id: j.s.id, username: j.c.username, password: j.c.password }); }
+      if (!list.length) return { ok: true, undo: () => ({ ok: true }), done: () => {} };
+      const point = put(() => ({ ok: true, back: registryUndoPoint() }), '등록부를 읽지 못해 저장하지 않았습니다(서버 기록 확인).'); if (!point.ok) return point;
+      const undo = () => { const u = put(() => { point.back(); return { ok: true }; }, '등록부를 되돌리지 못했습니다(서버 기록 확인).'); return u.ok ? u : { ...u, left: ['iDRAC 등록부'] }; };
+      const w = put(() => importServers(list, 'merge'), '등록부에 저장하지 못했습니다(서버 기록 확인).'); if (!w.ok) { const u = undo(); return { ...w, ...(u.ok ? {} : { left: u.left }) }; }
+      if (w.skipped?.length) { const x = w.skipped[0]; const u = undo(); return no('registry-refused', `등록부가 받지 않아 저장하지 않았습니다 — ${scrub(x.reason)}`, 409, { id: x.id, ...(u.ok ? {} : { left: u.left }) }); }
+      return { ok: true, undo, done: () => poke() };
+    },
+  };
 }
 /** 전용 계정 지우기 — 등록부는 계정 없는 항목을 받지 않는다. 이 장비가 나온 대역에 계정이 있으면 그 값을 넣어 묶음 계정을 쓰게 하고, 없으면 거절한다. */
 export async function removeOwn({ id = '', expectAddr = null, by = '', dryRun = false } = {}) {
@@ -406,13 +435,14 @@ const slotBody = (r, slot, c) => ({ id: r.id, datacenterId: r.datacenterId, ...(
 const deliverNote = (r) => (r.agent ? `엣지 ${r.agent} 가 맡은 대역입니다 — 새 계정은 다음 스캔 때 그 엣지로 실려 가고, 그때까지 엣지에 등록된 장비는 지금 값으로 붙습니다.${r.enabled ? '' : ' 이 대역의 스캔이 꺼져 있어 켜거나 직접 돌려야 실려 갑니다.'}` : r.enabled ? '' : '이 대역의 스캔은 꺼져 있습니다.');
 
 /** 묶음 계정 — 대역의 그 벌과, 지금 그 값을 쓰는 장비 항목(사본)을 함께 바꾼다. 붙을 수 있는 장비가 있으면 한 대에 먼저 로그인한다(끌 수 없다). */
-export async function saveGroup({ groupId = '', base = 'idrac', input = {}, verifyId = '', by = '', dryRun = false, still = () => null } = {}) {
+export async function saveGroup({ groupId = '', base = 'idrac', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, skip = null, wait = false } = {}) {
   void by; const g = groupAt(groupId, base); if (!g.ok) return g; const { r, slot, ctx, gid } = g; const c = credInput(input, g.c); if (!c.ok) return c;
   const members = membersOf(gid, ctx); const far = r.agent ? edgeCount(r, slot, ctx) : 0; const deliver = deliverNote(r); const label = labelOf(r, slot);
   const effect = { uses: far === null ? null : members.length + far, ...(deliver ? { note: deliver } : {}) };
   if (!c.changed) return { ok: true, ...(dryRun ? { dry: true } : {}), effect, unchanged: true };
   const si = sealIssue(RANGE_FILE, ...(members.length ? [REG_FILE] : [])); if (si) return si;
-  const able = members.filter((s) => !testBlock(s)); const pick = verifyId ? able.find((s) => keyOf(s.id) === bare(verifyId)) : null;
+  const near = members.filter((s) => !testBlock(s)); const able = near.filter((s) => !skip?.has(refOf(family, keyOf(s.id))));   // skip — 다른 대기가 기다리는 장비(가져오기만 넘긴다)
+  if (wait && near.length && !able.length) return no('only-others', OTHERS_WAIT, 409, { effect }); const pick = verifyId ? able.find((s) => keyOf(s.id) === bare(verifyId)) : null;
   if (able.length && !pick) {
     const sorted = [...able.filter((s) => stateOf(s, ctx).state === 'ok'), ...able.filter((s) => stateOf(s, ctx).state !== 'ok')];   // 지금 붙는 장비를 앞에
     return no('need-verify', verifyId ? '고른 장비는 이 대역의 계정을 쓰지 않습니다 — 아래에서 다시 고르세요.' : `‘${label}’ 의 계정을 쓰는 장비 ${able.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).`, 409, { candidates: sorted.slice(0, CANDIDATES_MAX).map((s) => ({ id: refOf(family, keyOf(s.id)), name: nameOf(s) })), effect });
@@ -423,8 +453,8 @@ export async function saveGroup({ groupId = '', base = 'idrac', input = {}, veri
     const v = await login(pick, c); if (!v.ok) return no('verify-failed', `${nameOf(pick)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${v.reason}`, 409, { verified: { server: nameOf(pick), ok: false, kind: v.kind } });
     // 확인하는 사이 대역이 바뀌었으면 덮지 않는다. 장비는 지금 다시 고른다(그 사이 자기 계정을 받은 장비를 덮지 않게).
     at = v.at; const g2 = groupAt(gid, base); if (!g2.ok || slotSig(g2.r, slot) !== slotSig(r, slot)) return no('moved', '확인하는 사이 이 대역이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.'); now = membersOf(gid, g2.ctx);
-    const mv = still(); if (mv) return { ...mv, verified: { server: nameOf(pick), ok: true } };
   }
+  const mv = still(); if (mv) return { ...mv, ...(at ? { verified: { server: nameOf(pick), ok: true } } : {}) };
   const w = put(() => saveScanRanges(slotBody(r, slot, c)), '스캔 대역에 저장하지 못했습니다(서버 기록 확인).'); if (!w.ok) return w;
   let kept = 0; if (now.length) {
     const m = put(() => importServers(now.map((s) => ({ id: s.id, username: c.username, password: c.password })), 'merge'), '장비 항목에 저장하지 못했습니다(서버 기록 확인).');
@@ -438,6 +468,8 @@ export async function saveGroup({ groupId = '', base = 'idrac', input = {}, veri
   const note = [blind, deliver, kept ? `장비 ${kept}대는 등록부가 받지 않아 지금 값 그대로입니다.` : ''].filter(Boolean).join(' ');
   return { ok: true, effect: { ...effect, uses: far === null ? null : changed + far }, changed, ...(at ? { verified: { server: nameOf(pick), ok: true } } : { unverified: true }), ...(note ? { note } : {}) };
 }
+/** 대역의 그 벌에 지금 든 값이 이 값 그대로인가(서버 안에서만 — targets.groupHolds). */
+export function groupHolds({ groupId, base = 'idrac', input = {} } = {}) { const g = groupAt(groupId, base); return g.ok && g.c?.username && g.c.password && g.c.username === t(input.username) && g.c.password === input.password ? { id: '' } : null; }
 /** 묶음 계정 지우기 — 대역의 그 벌만 비운다. 장비 항목은 사본을 갖고 있어 수집은 이어진다(그때부터 ‘장비 전용’ 이다). */
 export async function removeGroup({ groupId = '', base = 'idrac', by = '', dryRun = false } = {}) {
   void by; const g = groupAt(groupId, base); if (!g.ok) return g; const { r, slot, ctx, gid } = g; if (!g.c.username) return no('no-account', '이 대역에는 계정이 걸려 있지 않습니다.', 404);
@@ -447,12 +479,12 @@ export async function removeGroup({ groupId = '', base = 'idrac', by = '', dryRu
   const w = put(() => saveScanRanges(slotBody(r, slot, { username: '', password: '' })), '스캔 대역에 저장하지 못했습니다(서버 기록 확인).'); return w.ok ? { ok: true, effect } : w;
 }
 
-/** 저장된 값으로 한 번 로그인. 성공하면 같은 값으로 멈춰 있던 주기 수집을 푼다(그 값이 맞다는 증거다). */
+/** 저장된 값으로 한 번 로그인. 성공하면 같은 값으로 멈춰 있던 주기 수집을 풀고(그 값이 맞다는 증거다), 거부되면 정지로 적는다 — 적지 않으면 다음 주기가 같은 값을 한 번 더 보낸다. */
 export async function test(id, { by = '' } = {}) {
   void by; const err = loadError(); if (err) return no(err.code, err.reason, 503); const key = bare(id); const list = loadRegistryShared(); const s = key ? list.find((x) => keyOf(x.id) === key) : null;
   if (!s) { const e = key ? edgeList(list).find((x) => edgeKeyOf(x) === key) : null; return e ? no('cannot-verify', `엣지 ${t(e.collectorId, 128)} 가 수집하는 장비라 이 포탈에서 붙어 볼 수 없습니다 — 그 엣지 포탈에서 시험하세요.`) : no('not-found', '장비를 찾을 수 없습니다.', 404); }
   const block = testBlock(s); if (block) return no('cannot-verify', `${block}.`);
   if (!s.password) return lostEntries(list)(s) ? no('secret-unreadable', '저장된 비밀번호를 열지 못했습니다 — 비밀번호를 다시 넣으세요.', 503) : no('no-account', '저장된 비밀번호가 없습니다.');
-  const r = await login(s, s); if (r.ok) { noteSeen(s, s, r.at); release(s, s); }
+  const r = await login(s, s); if (r.ok) { noteSeen(s, s, r.at); release(s, s); } else if (r.kind === 'auth-rejected') { try { noteIdracAuthStop(s, r.reason); } catch { /* 못 적어도 시험 결과는 그대로다 */ } }
   return { ok: r.ok, kind: r.kind, reason: r.reason, account: t(s.username), who: t(s.username) };
 }

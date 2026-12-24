@@ -27,6 +27,9 @@ describe('화면을 떠난 뒤 온 답(webv-3)', () => {
     const r = await open(); const { say } = H.kv; H.unmount(r); say('가 저장했습니다', 'ok'); say('나 저장했습니다', 'ok'); say('다 실패', 'bad'); say('다 실패', 'bad'); const again = await open(); expect(band(again).map((x) => x[2])).toEqual(['가 저장했습니다', '나 저장했습니다', '다 실패']);
     H.kv.say('라 저장했습니다', 'ok'); await flush(); expect(band(again).map((x) => x[2])).toEqual(['다 실패', '라 저장했습니다']);
   });
+  it('할 일을 말한 알림은 그 일을 하면 치운다 — 주의(warn)와 다른 알림은 그대로', async () => {
+    const { dropSaid } = await import('./kvNotices.js'); const r = await open(); const { say } = H.kv; H.unmount(r); say('접속 시험을 돌리세요', 'ok', 'import-done'); say('승인이 풀렸습니다', 'warn', 'import-done'); say('저장했습니다', 'ok'); const again = await open(); dropSaid('import-done'); await flush(); expect(band(again).map((x) => x[2])).toEqual(['승인이 풀렸습니다', '저장했습니다']);
+  });
   it('이미 본 성공 · 안내는 다시 열 때 되살리지 않고, 닫지 않은 실패 · 주의는 남는다', async () => {
     const r = await open(); H.kv.say('실패', 'bad'); H.kv.say('주의', 'warn'); H.kv.say('저장했습니다', 'ok'); await flush(); expect(band(r)).toHaveLength(3); H.unmount(r); expect(band(await open()).map((x) => x[2])).toEqual(['실패', '주의']);
   });

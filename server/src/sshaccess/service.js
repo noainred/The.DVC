@@ -143,12 +143,15 @@ function lineOtherOf(s, { accById, byLogin }) {
  */
 export async function busyGate() {
   const { splitBusy } = await import('../pwrotate/splitShared.js');
-  return (servers, what = '') => {
+  return (_gate ||= (servers, what = '') => {
     const on = servers.filter((s) => splitBusy(s.id)); if (!on.length) return null;
     const who = !what && servers.length === 1 ? '이 서버' : `${what || '고른 서버'} 가운데 ${on.length}대(${on.slice(0, 5).map((s) => s.name || s.host).join(' · ')}${on.length > 5 ? ' …' : ''})`;
     return { ok: false, code: 'busy', status: 409, reason: `일괄 비밀번호 변경이 지금 ${who}의 비밀번호를 바꾸는 중입니다 — 끝난 뒤 다시 누르세요.` };
-  };
+ });
 }
+let _gate = null;
+/** 이미 읽어 둔 판정 — 판정과 쓰기 사이에 await 를 둘 수 없는 묶음 쓰기(키볼트 가져오기)가 쓴다. 먼저 busyGate 를 기다리지 않았으면 던진다(모르는 채로 쓰지 않는다). */
+export function busyLoaded() { if (!_gate) throw Object.assign(new Error('busyGate 를 먼저 부르세요'), { code: 'busy-gate' }); return _gate; }
 /** busyGate 의 what — 지정 · 구분 전체 계정 · 묶음 계정을 저장하면 계정이 바뀌는 서버. */
 export const CHANGING = '이 저장으로 계정이 바뀌는 서버';
 /** 등록부 setBmServerKeyRef 의 expectAddr 와 같은 글자(서버 칸 username 기준 — 등록부가 그렇게 비교한다). */
@@ -794,7 +797,8 @@ const APPROVE_MAX_ACCOUNTS = 4;
 export const dcOf = datacenterOfServer;
 /** 무엇으로 붙게 되는가의 지문 — 계정 · 비밀번호 판 · 방식. 확인 로그인(길면 30초) 앞뒤를 견줘, 그 사이 바뀐 계정을 ‘확인했다’ 고 승인하지 않게. */
 export const useSig = (ef) => (REFS.isInherited(ef?.source) ? JSON.stringify([ef.source, ef.accountId, KS.accountSecretVersion(KS.accountById(ef.accountId)) || '', KS.accountById(ef.accountId)?.keyRef || '', ef.auth || '', ef.via || '', ef.port ?? null]) : `none:${ef?.issue || ''}`);
-export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = {}, clearOwn = false, verifyServerId = '', by = '', dryRun = false } = {}) {
+/** still — 로그인하고 돌아와 승인을 적기 바로 앞에서 부른다: 거절할 까닭(그대로 답이 된다)이거나 null(키볼트 가져오기의 접속 시험만 넘긴다). */
+export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = {}, clearOwn = false, verifyServerId = '', by = '', dryRun = false, still = () => null } = {}) {
   const si = storesIssue('승인하지 않았습니다'); if (si) return si;
   const list = [...new Set((Array.isArray(ids) ? ids : []).map((x) => t(x, 64)).filter(Boolean))].slice(0, 1000);
   if (!list.length) return { ok: false, code: 'no-servers', reason: '서버를 고르세요.' };
@@ -836,12 +840,13 @@ export async function approveInherit({ ids = [], expectAddrs = {}, expectKeys = 
   for (const xs of groups) {
     const p = await probeOne(xs, { accById, verifyServerId, by, mark: false });
     if (p.r.kind === 'account-missing') return { ok: false, code: 'account-missing', status: 409, reason: REFS.AUTH_ERROR['account-missing'] };
-    if (!p.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${p.server}(${p.account}) 에서 확인하지 못해 아무것도 승인하지 않았습니다 — ${p.r.reason || p.r.kind}${p.tell}`, verified: { server: p.server, account: p.account, ok: false, kind: p.r.kind }, verifiedAll, ...say };
+    if (!p.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${p.server}(${p.account}) 에서 확인하지 못해 아무것도 승인하지 않았습니다 — ${p.r.reason || p.r.kind}${p.tell}`, verified: { server: p.server, account: p.account, ok: false, kind: p.r.kind, ...(p.r.passwordSent ? { passwordSent: true } : {}) }, verifiedAll, ...say };
     verifiedAll.push({ server: p.server, account: p.account, ok: true, kind: p.r.kind });
   }
   const verified = verifiedAll.length ? { ...verifiedAll[0], server: verifiedAll.map((v) => v.server).join(' · ') } : null;
   const b1 = busy(targets.map((x) => x.s)); if (b1) return { ...b1, ...(verified ? { verified, verifiedAll } : {}) };   // 확인하는 사이 시작했다 — 한 대도 승인하지 않는다
   if (verified && targets.some((x) => useSig(REFS.effectiveAccountOf({ ...x.sim, inherit: { key: inheritKeyOf(x.s), dc: dcOf(x.s) } }, { shared: true })) !== x.sig)) return { ok: false, code: 'moved', status: 409, reason: '확인하는 사이 계정이 바뀌었습니다 — 아무것도 승인하지 않았습니다. 화면을 다시 읽으세요.', verified, verifiedAll };
+  const mv = still(); if (mv) return { ...mv, ...(verified ? { verified, verifiedAll } : {}) };
   // 점검 2회차 Q2: 승인 여러 대는 등록부 한 번 쓰기(서버마다 persist 하면 666대에 이벤트 루프 1.7~3.6초 정지 — 재현)
   const w = setBmServersInherit(targets.map(({ s }) => ({ id: s.id, expectAddr: regAddrOf(s), expectKey: inheritKeyOf(s), dc: dcOf(s) })), { clearOwn: !!clearOwn, by });
   if (!w.done.length && w.code) return { ok: false, code: w.code, status: w.status || 503, reason: w.reason, ...(verified ? { verified, verifiedAll } : {}) };

@@ -21,6 +21,9 @@ const DENY = Object.freeze({
   'registry-unreadable': '등록부를 읽지 못함', 'registry-refused': '등록부가 받지 않음', 'settings-unreadable': '설정 파일을 읽지 못함', 'state-unreadable': '접속 상태 파일을 읽지 못함', 'scan-ranges-unreadable': '스캔 대역을 읽지 못함', 'dc-unreadable': '법인 목록을 읽지 못함', 'view-failed': '목록을 만들지 못함',
   // 등록부 · 키 저장소가 그대로 넘기는 것(bmstor/registry.js · onboard/keyStore.js · idrac/scanRanges.js)
   'registry-write-failed': '등록부에 쓰지 못함', 'write-failed': '파일에 쓰지 못함', 'store-changed-outside': '키 저장소 파일이 바뀜', 'secrets-undecryptable': '저장된 값을 열지 못함', 'has-own': '전용 계정이 있는 서버', 'need-password': '비밀번호를 넣지 않음', 'bad-logon': '로그인 방식이 맞지 않음', 'bad-os': 'OS 가 맞지 않음', 'bad-folder': '키 폴더가 맞지 않음', 'key-retired': '퇴역한 SSH 키', 'key-unreadable': 'SSH 키를 열지 못함', 'key-tampered': 'SSH 키가 바뀐 흔적', 'fingerprint-changed': 'SSH 키가 바뀜', 'corp-locked': '법인이 관리하는 대역', switching: '법인 관리로 바꾸는 중인 대역',
+  // 가져오기(importApply.js · importFile.js · importTest.js) — 행마다의 까닭(importPlan.js)은 이력에 남지 않는다
+  shape: '칸이 모자란 줄이 있어 다시 물음', nothing: '넣을 행이 없음', 'hold-lost': '기다리던 계정을 열지 못함', 'only-others': '다른 대기를 기다리는 대상뿐임', 'no-near': '붙어 볼 대상이 없어짐', rejected: '거부된 계정', 'no-candidate': '먼저 붙어 볼 대상이 없음', unreadable: '대상을 읽지 못함', 'not-now': '지금 닿지 않음', 'holds-unreadable': '기다리는 계정을 읽지 못함', 'not-running': '도는 시험이 없음', running: '이미 시험하는 중', 'undo-failed': '되돌리지 못한 곳이 있음',
+  'no-header': '머리글이 없는 파일', 'too-many-cols': '열이 너무 많은 파일', 'merged-header': '머리글이 병합된 파일', 'dup-header': '같은 머리글이 둘인 파일', 'missing-header': '필요한 머리글이 없는 파일', 'too-many-rows': '행이 너무 많은 파일', 'no-rows': '행이 없는 파일',
   'passwords-need-encryption': '암호화 저장이 꺼져 있음', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못함', SECRETS_KEY_MISSING: '암호화 키가 없음',
 });
 /** 거절 코드의 글 — test 는 접속 시험의 결과(계정 탭의 칩과 같은 말). */

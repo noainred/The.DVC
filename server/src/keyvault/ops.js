@@ -12,12 +12,14 @@ import * as REFS from '../bmusage/onboard/refs.js';
 import * as SVC from '../sshaccess/service.js';
 import * as ST from '../sshaccess/state.js';
 import * as A from './accounts.js';
-import { listBmServersRaw, registryLoadError, setBmServersKind, setBmServersInherit, setBmServerOwn, dropBmSplitsOfAccount, inheritActive, inheritKeyOf, hasOwnCred, isSplitOwn } from '../bmstor/registry.js';
+import { asActor } from './own.js';
+import { listBmServersRaw, registryLoadError, setBmServersKind, setBmServersInherit, setBmServerOwn, putBmServersOwn, dropBmSplitsOfAccount, inheritActive, inheritKeyOf, hasOwnCred, isSplitOwn } from '../bmstor/registry.js';
 import { addrKey } from '../bmusage/onboard/bindRule.js';
 import { listDatacenters, datacentersLoadError, datacenterOfVcenter, datacenterOfServer } from '../datacenter/store.js';
 import { parsePrivateKey } from '../bmusage/onboard/keyParse.js';
 import { isDefaultCred } from './defaultCreds.js';
 import { bmKindOf } from './kinds.js';
+import { OTHERS_WAIT } from './adapters/common.js';
 
 const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 const lc = (v) => t(v).toLowerCase();
@@ -37,6 +39,8 @@ export const notYetText = (k) => `‘${k.name}’ 은 아직 키볼트의 계정
 
 const regAddrOf = (s) => addrKey(s.host, s.port, s.username);
 const label = (s) => s.name || s.host;
+/** 저장 전 확인이 실패했다 — 응답의 verified 칸. passwordSent: 비밀번호를 보낸 뒤 답을 받지 못했다(거부였을 수 있다 — 가져오기의 ‘한 대 먼저’ 가 다른 대상으로 넘어가지 않는다). */
+export const failedLogin = (server, r) => ({ server, ok: false, kind: r.kind, ...(r.passwordSent ? { passwordSent: true } : {}) });
 export const secretGiven = (v) => typeof v === 'string' && v !== '' && v !== MASK;
 /** 비밀번호 · 토큰 칸을 비운 저장 — 저장된 값을 그대로 뒀다고 응답이 말한다(새 비밀번호를 넣은 줄 아는 사람에게 ‘저장했습니다’ 만 보이지 않게). */
 export const keptOf = (input) => (input?.auth === 'ssh-key' || secretGiven(input?.auth === 'token' ? input.token : input?.password) ? {} : { secretKept: true });
@@ -188,10 +192,21 @@ export function keepKey(fresh, by) {
 export const sayRestored = (r, fresh) => (!fresh?.restored ? r : !r.ok ? { ...r, keyRestored: fresh.restored, reason: `${r.reason || '저장하지 못했습니다.'} 다만 넣은 키는 이미 등록돼 있던 ‘${fresh.restored}’ 라 그 키는 되살아났습니다 — 그 키를 쓰는 서버는 다시 접속합니다.` } : { ...r, keyRestored: fresh.restored, note: [r.note, `넣은 키는 이미 등록돼 있던 키라 그 키를 되살렸습니다 — 이름은 ‘${fresh.restored}’ 그대로이고 입력한 이름은 쓰지 않았습니다.`].filter(Boolean).join(' ') });
 
 /**
- * 구분 전체 계정 저장. 승인된 서버에 곧바로 걸리면(새로 만들기 · 자격이 바뀜) 그중 한 대(verifyServerId)로 먼저 로그인한다 — 실패하면 저장하지 않는다.
- * @param {{input:{corp:string, kind:string, id?:string, updatedAt?:number, auth:string, username:string, domain?:string, password?:string, keyRef?:string, newKey?:object, features?:string[], expires?:string|null, note?:string, ackPassword?:boolean}, verifyServerId?:string, by?:string, dryRun?:boolean}} o
+ * 저장하기 전에 붙어 볼 서버 — 바로 쓰게 될 것이 먼저, 없으면 승인을 기다리는 것(pendingOnly). skip(가져오기만 넘긴다)에 든 서버는 다른 대기가 전용 계정을 기다리는 것이라 뺀다 — 예외로 둔 서버에 묶음 계정을 보내면 거부로 굳는다.
+ * @returns {{xs:object[], all:number, others:number, pendingOnly:boolean}} all — 빼기 전의 수(있었는데 xs 가 비면 확인할 곳이 없는 것이지 걸릴 곳이 없는 것이 아니다)
  */
-export async function saveKindAccount({ input = {}, verifyServerId = '', by = '', dryRun = false, now = Date.now() } = {}) {
+export function verifyList({ using, pending, skip = null }) {
+  const free = (xs) => (skip?.size ? xs.filter(({ s }) => !skip.has(`bm:${s.id}`)) : xs); const a = free(using); const b = a.length ? [] : free(pending); const all = using.length + pending.length;
+  return { xs: a.length ? a : b, all, others: using.length - a.length + (a.length ? 0 : pending.length - b.length), pendingOnly: !a.length && b.length > 0 };
+}
+/** 승인을 기다리는 서버의 후보 — 상한 없이 모두(가져오기가 가져올 때 있던 서버만 다시 고른다). 다른 계정에 묶인 이 서버만의 비밀번호를 쓰던 서버는 뒤로: 그 서버의 거부는 새 계정이 틀렸다는 뜻이 아니기 쉽다. */
+export function waitingOf(xs, next) { const on = new Set(SVC.leaving(xs, next).map((s) => s.id)); return [...xs.filter(({ s }) => !on.has(s.id)), ...xs.filter(({ s }) => on.has(s.id))].map(({ s }) => ({ id: s.id, name: label(s), ...(on.has(s.id) ? { splitOther: true } : {}) })); }
+/**
+ * 구분 전체 계정 저장. 승인된 서버에 곧바로 걸리면(새로 만들기 · 자격이 바뀜) 그중 한 대(verifyServerId)로 먼저 로그인한다 — 실패하면 저장하지 않는다.
+ * 가져오기의 ‘한 대 먼저’ 만 넘기는 둘 — tryPending: 바로 쓰게 될 서버가 없으면 **승인을 기다리는 서버**를 후보로 되묻는다(붙어 보기 전에 저장하지 않게) · still: 로그인하고 돌아와 저장하기 바로 앞에서 ‘아직 저장해도 되는가’.
+ * @param {{input:{corp:string, kind:string, id?:string, updatedAt?:number, auth:string, username:string, domain?:string, password?:string, keyRef?:string, newKey?:object, features?:string[], expires?:string|null, note?:string, ackPassword?:boolean}, verifyServerId?:string, by?:string, dryRun?:boolean, tryPending?:boolean, still?:() => (object|null)}} o
+ */
+export async function saveKindAccount({ input = {}, verifyServerId = '', by = '', dryRun = false, tryPending = false, still = () => null, skip = null, now = Date.now() } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
   const wi = A.kvWriteIssue({ secret: true, now }); if (wi) return wi;
   const j = judgeAcct(input, now); if (!j.ok) return j;
@@ -199,18 +214,21 @@ export async function saveKindAccount({ input = {}, verifyServerId = '', by = ''
   const e = effectOf(row.corp, row.kind, row, before);
   const changed = !old || pwNew || !!fresh || identOf(old, kind.os) !== identOf(row, kind.os);
   const next = { ...A.acctAsOs({ ...row, bad: undefined }), keyRef: row.keyRef || (fresh ? 'new' : '') }; const others = SVC.leaving(e.using, next); const say = SVC.splitOtherOf(others);   // 다른 계정에 묶인 이 서버만의 비밀번호가 잠드는 서버 — 막지 않고 말하고, 후보에서 뒤로
-  let target = null; const probing = SVC.probeable(e.using, next);   // 이 계정의 이름에 자기 비밀번호를 쓰는 서버로는 새 비밀번호를 확인할 수 없다
+  const probing = SVC.probeable(e.using, next);   // 이 계정의 이름에 자기 비밀번호를 쓰는 서버로는 새 비밀번호를 확인할 수 없다
   // 새 계정이면 서버들의 계정이 바뀐다 — 일괄 비밀번호 변경이 그 서버를 바꾸는 중이면 하지 않는다. 있던 계정의 값만 고치는 저장은 보지 않는다(그 회차가 닫히면서 부르는 saveKindPassword 도 이 길이다)
   const moving = before ? [] : e.using.map(({ s }) => s); const busy = await SVC.busyGate(); const b0 = busy(moving, SVC.CHANGING); if (b0) return b0;
-  if (changed && probing.length) {
-    target = probing.find(({ s }) => s.id === t(verifyServerId, 64)) || null;
-    if (!target) return no('need-verify', `이 계정을 바로 쓰게 되는 서버 ${probing.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).`, 409, { candidates: SVC.candidatesOf(probing, others), effect: countOf(e, probing), ...say });
+  let target = null; const v = verifyList({ using: probing, pending: tryPending ? SVC.probeable(e.pending, next) : [], skip });
+  if (changed && v.all) {
+    if (!v.xs.length) return no('only-others', OTHERS_WAIT, 409, { effect: countOf(e, probing), ...say });
+    target = v.xs.find(({ s }) => s.id === t(verifyServerId, 64)) || null;
+    if (!target) return no('need-verify', v.pendingOnly ? `이 계정을 물려받을 서버 ${v.xs.length}대가 승인을 기다립니다 — 한 대에 먼저 로그인해 본 뒤에 저장합니다.` : `이 계정을 바로 쓰게 되는 서버 ${v.xs.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).`, 409, { candidates: v.pendingOnly ? waitingOf(v.xs, next) : SVC.candidatesOf(v.xs, others), effect: countOf(e, probing), ...(v.pendingOnly ? { pendingOnly: true } : {}), ...(v.others ? { others: v.others } : {}), ...say });
+    if (v.pendingOnly) { const b = busy([target.s]); if (b) return b; }   // 승인을 기다리는 서버에 먼저 붙어 볼 때도 — 바꾸는 중인 서버의 거부는 이 계정이 틀렸다는 뜻이 아니다
   }
   if (dryRun) return { ok: true, dry: true, effect: countOf(e, probing), changed };
   let verified = null; let login = null;
   if (target) {
     const r = await SVC.loginOnce(target.s, { candidate: candidateOf(row, fresh), via: row.via, port: row.port }); login = r;
-    if (!r.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: { server: label(target.s), ok: false, kind: r.kind } });
+    if (!r.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: failedLogin(label(target.s), r) });
     verified = { server: label(target.s), ok: true };
     // 확인하는 사이 다른 사람이 고쳤으면 덮지 않는다(로그인은 길면 30초다)
     const cur = A.acctFor(row.corp, row.kind);
@@ -218,12 +236,20 @@ export async function saveKindAccount({ input = {}, verifyServerId = '', by = ''
   }
   const kk = A.kindByKey(row.kind); if (!kk || kk.unreadable || !kk.auths.includes(row.auth)) return no('moved', '확인하는 사이 이 구분이 바뀌었거나 지워졌습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, verified ? { verified } : {});
   const b1 = busy(moving, SVC.CHANGING); if (b1) return { ...b1, ...(verified ? { verified } : {}) };
+  const mv = still(); if (mv) return { ...mv, ...(verified ? { verified } : {}) };
   const k = keepKey(fresh, by); if (!k.ok) return k;
   const w = A.putAcct({ ...row, keyRef: k.id || row.keyRef }, { by, now, pwChanged: pwNew, verifiedOn: verified ? verified.server : '', keepVerified: !changed });
   if (!w.ok) { k.drop(); return sayRestored(w, fresh); }
   if (verified) SVC.noteAccountOk(target.s, w.account.id, login, row.via);   // 저장 전에 통한 로그인도 근거다 — 한 서버가 새 비밀번호를 거부하면 이 서버로 확인한다
   if (verified || !row.password) ST.clearAccountStop(w.account.id, { by, accountName: w.account.username, why: '새 자격 저장 전 확인 성공', ...(row.password ? { version: KS.accountSecretVersion(KS.accountById(w.account.id)) } : {}) });
   return sayRestored({ ok: true, account: w.account, created: w.created, effect: countOf(e, probing), ...(verified ? { verified } : {}), ...keptOf({ ...input, auth: row.auth }) }, fresh);
+}
+
+/** 그 자리에 지금 저장된 구분 전체 계정이 이 값 그대로인가 — 같으면 {id, updatedAt}, 아니면 null. **서버 안에서만** 쓴다(응답에 실으면 저장된 비밀번호를 맞혀 볼 수 있다). */
+export function kindHolds(input = {}) {
+  const a = A.acctFor(t(input.corp, 64), t(input.kind, 40)); if (!a || a.unreadable || a.bad || a.auth !== input.auth) return null; const os = A.kindByKey(a.kind)?.os || '';
+  const n = nameInput({ auth: a.auth, os, username: input.username, domain: input.domain }); if (!n.ok || !sameUser(a.username, n.username, os) || lc(a.domain) !== lc(n.domain)) return null;
+  return (a.auth === 'ssh-key' ? a.keyRef && a.keyRef === input.keyRef : a.password && a.password === input.password) ? { id: a.id, updatedAt: a.updatedAt } : null;
 }
 
 /** 비밀번호만 새 값으로(일괄 비밀번호 변경 pwrotate/credsync 가 부른다) — 화면의 저장과 같은 길 · 같은 규칙(한 대 먼저 로그인). 공백 · 기본값 경고는 묻지 않는다(장비에서 이미 바뀐 값이다). 만료일은 옛 값의 것이라 비운다(메모는 둔다). */
@@ -306,9 +332,33 @@ const serverOf = (id, expectAddr) => {
  * features — 배열이면 그 기능에만 쓰고 나머지는 물려받은 계정(한 대상에 계정 둘 — 시안 ②), null/생략이면 모든 기능.
  * 엣지가 수집하는 서버: 스토리지 수집 잡에 이 비밀번호가 실려 간다(D7 — 지금 방식) → 비밀번호 방식만 · 이 포탈은 확인하지 못한다. 막아 두면 그 서버의 비밀번호를 넣을 화면이 어디에도 없었다(재현).
  */
-export async function saveServerOwn({ serverId, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, still = () => null } = {}) {
+export async function saveServerOwn({ serverId, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
   const g = serverOf(serverId, expectAddr); if (!g.ok) return g; const { s } = g;
+  const j = judgeOwn(s, input); if (!j.ok) return j; const { username, features, fresh, keyRef, given, newIdent } = j;
+  if (t(s.agent) && verify !== false && newIdent) return no('cannot-verify', EDGE_CHECK);
+  const busy = await SVC.busyGate(); const b0 = busy([s]); if (b0) return b0;   // 일괄 비밀번호 변경이 지금 바꾸는 서버 — 곧 바뀔 비밀번호를 확인하고 저장하게 된다
+  if (dryRun) return { ok: true, dry: true };
+  let verified = null; const seen = ownSig(s);
+  if (verify !== false && newIdent) {
+    const r = await SVC.loginOnce(s, { candidate: fresh ? { username, privateKey: fresh.privateKey, passphrase: fresh.passphrase } : keyRef ? { username, keyRef } : { username, password: given ? input.password : s.password } });
+    if (!r.ok) return no('verify-failed', `${label(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: failedLogin(label(s), r) });
+    verified = { server: label(s), ok: true };
+    const cur = listBmServersRaw().find((x) => x.id === s.id); if (!cur || ownSig(cur) !== seen) return no('moved', '확인하는 사이 이 서버의 계정이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
+    if (probe) return { ok: true, probed: true, verified, seen: () => SVC.noteOwnVerified(s.id, { by }) };
+  }
+  const b1 = busy([s]) || still(); if (b1) return { ...b1, ...(verified ? { verified } : {}) };
+  const k = keepKey(fresh, by); if (!k.ok) return k; const wasOn = inheritActive(s);
+  const w = asActor(by, () => setBmServerOwn(s.id, { username, features, ...(j.auth === 'ssh-key' ? { keyRef: k.id || keyRef } : given ? { password: input.password } : {}) }, { expectAddr }));
+  if (!w.ok) { k.drop(); return sayRestored(w, fresh); }
+  const { undo, ...rest } = w; void undo; const now = listBmServersRaw().find((x) => x.id === s.id);
+  if (verified) SVC.noteOwnVerified(s.id, { by });
+  return sayRestored({ ...rest, ...(verified ? { verified } : {}), ...(wasOn && now && !inheritActive(now) ? { effect: { inheritLost: 1 } } : {}) }, fresh);
+}
+/** 바꾸는 중 판정을 미리 읽는다 — bulkOwn 은 판정과 쓰기 사이에 await 를 둘 수 없다. */
+export const readyBusy = () => SVC.busyGate();
+/** 전용 계정 한 대의 입력 판정(쓰지 않는다) — 화면의 저장과 가져오기가 함께 쓴다. */
+function judgeOwn(s, input, writeIssue = () => A.kvWriteIssue({ secret: true })) {
   const os = s.os === 'windows' ? 'windows' : 'linux'; const edge = t(s.agent); const auths = os === 'windows' ? ['password', 'domain'] : edge ? ['password'] : ['password', 'ssh-key'];
   const auth = t(input.auth, 16); if (!auths.includes(auth)) return no('bad-auth', edge && auth === 'ssh-key' ? '엣지가 수집하는 서버에는 비밀번호만 넣을 수 있습니다 — 키는 그 엣지 포탈에 등록합니다(키는 엣지로 보내지 않습니다).' : '이 서버가 받는 인증 방식이 아닙니다.', 400);
   const n = nameInput({ auth, os, username: input.username, domain: input.domain }); if (!n.ok) return n;
@@ -326,27 +376,32 @@ export async function saveServerOwn({ serverId, expectAddr = null, input = {}, v
     const sameName = sameUser(username, s.username || 'root', os); const same = sameName && !s.keyRef && !s.credRef && (s.password || s.password === null || s.vaultIssue);
     if (!given && !same) return no('need-secret', '비밀번호를 넣으세요(계정 이름이나 인증 방식이 바뀌면 다시 넣어야 합니다).', 400);
     if (!given && (s.password === null || s.vaultIssue)) return no('need-secret', '저장된 비밀번호를 풀지 못했습니다 — 새 비밀번호를 넣으세요.', 409);
-    if (given) { const wi = A.kvWriteIssue({ secret: true }); if (wi) return wi; }
+    if (given) { const wi = writeIssue(); if (wi) return wi; }
   }
-  const newIdent = given || !!fresh || !!keyRef || !sameUser(username, s.username || 'root', os);
-  if (edge && verify !== false && newIdent) return no('cannot-verify', EDGE_CHECK);
-  const busy = await SVC.busyGate(); const b0 = busy([s]); if (b0) return b0;   // 일괄 비밀번호 변경이 지금 바꾸는 서버 — 곧 바뀔 비밀번호를 확인하고 저장하게 된다
-  if (dryRun) return { ok: true, dry: true };
-  let verified = null; const seen = ownSig(s);
-  if (verify !== false && newIdent) {
-    const r = await SVC.loginOnce(s, { candidate: fresh ? { username, privateKey: fresh.privateKey, passphrase: fresh.passphrase } : keyRef ? { username, keyRef } : { username, password: given ? input.password : s.password } });
-    if (!r.ok) return no('verify-failed', `${label(s)} 에 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, 409, { verified: { server: label(s), ok: false, kind: r.kind } });
-    verified = { server: label(s), ok: true };
-    const cur = listBmServersRaw().find((x) => x.id === s.id); if (!cur || ownSig(cur) !== seen) return no('moved', '확인하는 사이 이 서버의 계정이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
-  }
-  const b1 = busy([s]) || still(); if (b1) return { ...b1, ...(verified ? { verified } : {}) };
-  const k = keepKey(fresh, by); if (!k.ok) return k;
-  const wasOn = inheritActive(s);
-  const w = setBmServerOwn(s.id, { username, features, ...(auth === 'ssh-key' ? { keyRef: k.id || keyRef } : given ? { password: input.password } : {}) }, { expectAddr });
-  if (!w.ok) { k.drop(); return sayRestored(w, fresh); }
-  const { undo, ...rest } = w; void undo; const now = listBmServersRaw().find((x) => x.id === s.id);
-  if (verified) SVC.noteOwnVerified(s.id, { by });
-  return sayRestored({ ...rest, ...(verified ? { verified } : {}), ...(wasOn && now && !inheritActive(now) ? { effect: { inheritLost: 1 } } : {}) }, fresh);
+  return { ok: true, auth, username, features, fresh, keyRef, given, newIdent: given || !!fresh || !!keyRef || !sameUser(username, s.username || 'root', os) };
+}
+/** 모든 기능에 쓰는 전용 계정이 생기면 그 서버의 승인이 풀린다(등록부 settleOwn) — 화면의 저장은 effect.inheritLost 로 말한다. 가져오기는 여러 대라 미리보기와 결과에 말한다. */
+export const LOSES = '물려받던 계정의 승인이 풀립니다(이 전용 계정을 지우면 다시 승인해야 그 계정으로 접속합니다)';
+/**
+ * 전용 계정 여러 대(가져오기) — 판정은 saveServerOwn 과 같고(먼저 로그인하지 않는다 — ‘미확인’ 으로 시작) 쓰기는 한 번이다. 새 키 본문은 받지 않는다(저장된 키의 id 만).
+ * @returns {{ok:true, judge:(it:{id,expectAddr,input}) => object, commit:(items:object[]) => object}|object} commit — 동기 · 한 대라도 거절되면 아무것도 바꾸지 않는다 · {ok, undo, lost: 승인이 풀린 서버 수} · judge 의 note — 저장하면 함께 일어나는 일
+ */
+export function bulkOwn() {   // 일괄 비밀번호 변경이 바꾸는 중인 서버에는 넣지 않는다 — 부르기 전에 readyBusy() 를 기다릴 것(아니면 던진다)
+  const si = storesIssue('저장하지 않았습니다'); if (si) return si; const busy = SVC.busyLoaded(); const byId = new Map(listBmServersRaw().map((s) => [s.id, s]));
+  let wi; const writeIssue = () => (wi === undefined ? (wi = A.kvWriteIssue({ secret: true })) : wi);   // 시험 쓰기(fsync)는 묶음에 한 번 — 행마다 하면 990대에서 포탈이 2~4초 멈췄다(실측)
+  const at = ({ id, expectAddr, input }) => {
+    const s = byId.get(t(id, 64)); if (!s) return no('not-found', '서버를 찾을 수 없습니다.', 404);
+    if (typeof expectAddr !== 'string' || expectAddr !== regAddrOf(s)) return no('moved', '서버 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.');
+    const j = judgeOwn(s, { ...input, newKey: undefined }, writeIssue); return j.ok ? busy([s]) || { ...j, s } : j;
+  };
+  return {
+    ok: true, judge: (it) => { const j = at(it); return j.ok ? { ok: true, ...(!j.features && inheritActive(j.s) ? { note: LOSES } : {}) } : j; },
+    commit: (items) => {
+      const list = []; for (const it of items) { const j = at(it); if (!j.ok) return { ...j, id: it.id }; list.push({ id: j.s.id, expectAddr: it.expectAddr, own: { username: j.username, features: j.features, ...(j.auth === 'ssh-key' ? { keyRef: j.keyRef } : j.given ? { password: it.input.password } : {}) } }); }
+      const had = list.filter((x) => inheritActive(byId.get(x.id))).map((x) => x.id); const w = putBmServersOwn(list, { src: 'import' }); if (!w.ok) return w;
+      const now = had.length ? new Map(listBmServersRaw().map((s) => [s.id, s])) : null; return { ok: true, undo: w.undo, lost: had.filter((id) => !inheritActive(now.get(id))).length };
+    },
+  };
 }
 /**
  * 전용 계정이 없어지면 이 서버는 무엇으로 붙나. row — 지우기 전의 줄(지운 뒤를 흉내 낸다) 또는 지운 뒤의 줄. 전용 계정을 저장할 때 승인이 풀리므로 물려받을 계정이 있어도 ‘승인 대기’ 일 수 있다 — 그것을 ‘계정 없음’ 이라고 말했다.
@@ -363,11 +418,11 @@ export function ownGone(row) {
 /** 대상 전용 계정 지우기 — 승인된 서버는 물려받은 계정으로 붙는다(전용 계정을 나눠 쓰던 서버는 이미 그 계정을 쓰고 있다). 승인이 없으면 ‘계정 없음’ 이 된다. */
 export async function removeServerOwn({ serverId, expectAddr = null, by = '', dryRun = false, still = () => null } = {}) {
   const si = storesIssue('지우지 않았습니다'); if (si) return si;
-  const busy = await SVC.busyGate(); const g = serverOf(serverId, expectAddr); if (!g.ok) return g; const { s } = g; void by;
+  const busy = await SVC.busyGate(); const g = serverOf(serverId, expectAddr); if (!g.ok) return g; const { s } = g;
   if (!hasOwnCred(s)) return no('no-own', '이 서버에는 전용 계정이 없습니다.', 404);
   const effect = ownGone(s); const b0 = busy([s]) || still(); if (b0) return b0;   // 지우면 물려받은 공통 비밀번호가 나간다 — 바꾸는 중이면 곧 거부되고, 그 거부가 공통 계정을 쓰는 서버 전부를 멈춘다
   if (dryRun) return { ok: true, dry: true, effect };
-  const w = setBmServerOwn(s.id, null, { expectAddr }); if (!w.ok) return w; const now = listBmServersRaw().find((x) => x.id === s.id);
+  const w = asActor(by, () => setBmServerOwn(s.id, null, { expectAddr })); if (!w.ok) return w; const now = listBmServersRaw().find((x) => x.id === s.id);
   return { ok: true, effect: now ? ownGone(now) : effect };
 }
 
@@ -480,4 +535,6 @@ export async function testTarget({ serverId, which = '', by = '' } = {}) {
   const p = await SVC.probeOne([{ s, ef }], { accById: SVC.accountLookup(), by, why: '접속 시험 성공' });
   return { ...p.r, ...(p.refusedHere ? { refusedHere: true } : {}), ...(p.tell ? { reason: `${p.r.reason || ''}${p.tell}` } : {}), account: p.account, who };
 }
+/** 서버 승인(가져오기의 ‘한 대 먼저’ 가 부른다) — ‘서버 접속’ 화면의 승인과 같은 함수: 계정마다 한 대 로그인한 뒤에만. */
+export const approveServers = (o) => SVC.approveInherit(o);
 export { bmKindOf };

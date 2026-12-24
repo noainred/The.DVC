@@ -14,14 +14,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../config.js';
 import * as CVP from '../../cvp/registry.js';
-import { cvpAuthGuard, credOf as cvpCredOf, testServerConnection } from '../../cvp/poller.js';
+import { cvpAuthGuard, credOf as cvpCredOf, cvpResultDev, testServerConnection } from '../../cvp/poller.js';
 import { getStatus } from '../../cvp/store.js';
 import { loadSettings as cvpSettings } from '../../cvp/settings.js';
 import { edgeCvpStatuses } from '../../central/cvpEdge.js';
 import { configPullMs as cvpPullMs } from '../../agent/cvpConfigPull.js';
 import { isDemoId } from '../../mock/demo/cvp.js';
 import * as SAN from '../../sanswitch/registry.js';
-import { sanAuthGuard, testDeviceConnection } from '../../sanswitch/poller.js';
+import { sanAuthGuard, sanResultDev, testDeviceConnection } from '../../sanswitch/poller.js';
 import { getSnapshot } from '../../sanswitch/store.js';
 import { edgeSanSwitchSnapshotFor } from '../../central/sanSwitchEdge.js';
 import { configPullMs as sanPullMs } from '../../agent/sanSwitchConfigPull.js';
@@ -33,7 +33,8 @@ import { createYielder } from '../../util/timeSlice.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { passwordInput, nameInput, secretGiven, sameUser } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, NO_CORP, SIG } from './common.js';
+import { refOf, NO_CORP, SIG, IDENT, identOf, reachOf } from './common.js';
+import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
 
@@ -55,9 +56,9 @@ const TOKEN_MAX = 8_192;
 const STORES = Object.freeze({
   cvp: Object.freeze({
     key: 'cvp', sub: 'CVP', what: 'CVP 서버', tool: 'CVP 네트워크 스위치', file: 'cvp-servers.json', auths: Object.freeze(['password', 'token']), guard: cvpAuthGuard,
-    loadError: () => CVP.registryLoadError(), ids: () => CVP.listServers().map((s) => s.id), raw: (id) => CVP.getServerWithSecret(id), isDemo: isDemoId, pullMs: cvpPullMs,
+    loadError: () => CVP.registryLoadError(), undoPoint: () => CVP.registryUndoPoint(), ids: () => CVP.listServers().map((s) => s.id), raw: (id) => CVP.getServerWithSecret(id), isDemo: isDemoId, pullMs: cvpPullMs,
     authOf: (d) => (d.authMode === 'password' ? 'password' : 'token'), secretOf: (d) => (d.authMode === 'password' ? d.password : d.token), userOf: (d) => (d.authMode === 'password' ? t(d.username) : ''),
-    credOf: cvpCredOf, addrOf: (d) => t(d.host),
+    credOf: cvpCredOf, resultOf: cvpResultDev, addrOf: (d) => t(d.host),
     issue: (body, d) => CVP.serverInputIssue(body, d), save: (body) => CVP.saveServer(body),
     /** 저장 입력 — 가려진 비밀(‘********’)은 이 등록부의 ‘주지 않음’ 신호다. */
     bodyOf: (d, p) => ({ ...CVP.getServer(d.id), authMode: p.auth, username: p.username, ...(p.given ? { [p.auth]: p.secret } : {}) }),
@@ -69,9 +70,9 @@ const STORES = Object.freeze({
   }),
   san: Object.freeze({
     key: 'san', sub: 'SAN 스위치', what: 'SAN 스위치', tool: 'SAN 스위치', file: 'sanswitch-devices.json', auths: Object.freeze(['password']), guard: sanAuthGuard,
-    loadError: () => SAN.registryLoadError(), ids: () => SAN.listDevices().map((d) => d.id), raw: (id) => SAN.getDeviceWithSecret(id), isDemo: isSanDemoId, pullMs: sanPullMs,
+    loadError: () => SAN.registryLoadError(), undoPoint: () => SAN.registryUndoPoint(), ids: () => SAN.listDevices().map((d) => d.id), raw: (id) => SAN.getDeviceWithSecret(id), isDemo: isSanDemoId, pullMs: sanPullMs,
     authOf: () => 'password', secretOf: (d) => d.password, userOf: (d) => t(d.username),
-    credOf: (d) => ({ id: d.id, username: d.username, password: d.password }), addrOf: (d) => `${t(d.host)}:${d.collectMethod === 'rest' ? Number(d.httpsPort) || 443 : Number(d.sshPort) || 22}`,
+    credOf: (d) => ({ id: d.id, username: d.username, password: d.password }), resultOf: sanResultDev, addrOf: (d) => `${t(d.host)}:${d.collectMethod === 'rest' ? Number(d.httpsPort) || 443 : Number(d.sshPort) || 22}`,
     issue: (body) => SAN.deviceInputIssue(body), save: (body) => SAN.saveDevice(body),
     /** 저장 입력 — 비밀번호를 유지하려면 칸이 없어야 한다(가린 값도 비밀번호로 저장된다). */
     bodyOf: (d, p) => { const { hasPassword, password, ...cur } = SAN.listDevices().find((x) => x.id === d.id) || {}; void hasPassword; void password; return { ...cur, username: p.username, ...(p.given ? { password: p.secret } : {}) }; },
@@ -223,24 +224,30 @@ function rowOf(st, d, ctx) {
   const s = stateOf(st, d, ctx); const has = s.state !== 'none';
   return {
     ref: refIn(st, d.id), name: t(d.name, 64) || t(d.host) || String(d.id), addr: st.addrOf(d), sub: st.sub, ...corpOf(d, ctx), group: '', groupId: '', kind: 'network', base: 'network',
-    edge: isDirect(d) ? '' : t(d.agent, 64), enabled: d.enabled !== false, expectAddr: expectOf(st, d), canTest: !blockWhy(st, d),
+    edge: isDirect(d) ? '' : t(d.agent, 64), enabled: d.enabled !== false, expectAddr: expectOf(st, d), ...reachOf(!blockWhy(st, d)), [IDENT]: identOf(okKey(st, d), t(d.name, 64), lc(st.addrOf(d)), lc(d.agent)),
     level: has ? 'target' : '', who: has ? st.userOf(d) : '', acct: has ? `net:${st.key}.${tailOf(d.id)}` : '', auth: has ? st.authOf(d) : '', keyName: '', features: null, setAt: null, ...s, [SIG]: st.secretOf(d) ? credSig(JSON.stringify([st.authOf(d), st.userOf(d), st.secretOf(d)])) : '',
   };
 }
 const unreadRow = (st) => ({
-  ref: refOf(family, `${st.key}.${UNREAD_TAIL}`), name: `${st.what} 등록부`, addr: '', sub: st.sub, corp: NO_CORP, group: '', groupId: '', kind: 'network', base: 'network', edge: '', enabled: true, expectAddr: '', canTest: false,
+  ref: refOf(family, `${st.key}.${UNREAD_TAIL}`), name: `${st.what} 등록부`, addr: '', sub: st.sub, corp: NO_CORP, group: '', groupId: '', kind: 'network', base: 'network', edge: '', enabled: true, expectAddr: '', ...reachOf(false),
   level: '', who: '', acct: '', auth: '', keyName: '', features: null, setAt: null, state: 'unknown', why: '등록부를 읽지 못해 몇 대인지 모릅니다', lastOkAt: 0,
 });
 
-export async function rows() {
-  const ctx = ctxOf(); const pause = createYielder(); const out = []; const live = new Set(); let whole = true;
+/** only — 이 id 들만(가져오기의 대기 하나를 다시 볼 때). 못 읽은 등록부의 줄은 그때도 싣는다. */
+export async function rows({ only = null } = {}) {
+  const ctx = ctxOf(); const pause = createYielder(); const out = []; const live = new Set(); let whole = !only;
   for (const st of ALL) {
     if (unreadOf(st)) { whole = false; out.push(unreadRow(st)); continue; }
-    for (const id of st.ids()) { const d = st.raw(id); if (!d) continue; live.add(okKey(st, d)); out.push(rowOf(st, d, ctx)); await pause(); }
+    for (const id of st.ids()) { if (only && !only.has(`${st.key}.${tailOf(id)}`)) continue; const d = st.raw(id); if (!d) continue; live.add(okKey(st, d)); out.push(rowOf(st, d, ctx)); await pause(); }
   }
   if (whole) for (const k of [..._okBy.keys()]) if (!live.has(k)) _okBy.delete(k);   // 지운 장비의 기억을 남기지 않는다
   return out;
 }
+
+/** 목록에 없는 장비 가운데 그 등록부를 읽지 못한 것 — id → 까닭(없어진 것이 아니다). */
+export function missing(ids) { const out = new Map(); for (const id of ids) { const st = STORES[String(id).slice(0, 3)]; const bad = st ? unreadOf(st) : null; if (bad) out.set(String(id), bad.reason); } return out; }
+/** 그 장비에 지금 저장된 자격의 열쇠 — attemptKey 라 비밀이 없다(토큰은 세지 않는다 — null). */
+export function storedKey(id) { const g = pick(id); return g.ok && g.st.secretOf(g.d) ? attemptKey({ auth: g.st.authOf(g.d), username: g.st.userOf(g.d), password: g.st.secretOf(g.d) }) : null; }
 
 const NO_GROUP = '네트워크 장비는 묶음 계정을 쓰지 않습니다 — 장비마다 자기 계정을 씁니다.';
 export const groups = () => [];
@@ -252,7 +259,7 @@ export async function target(id) {
   const { state, why } = row; const token = row.auth === 'token';
   const note = [edgeNote(st, d), token ? '토큰의 만료일은 CVP 가 알려 주지 않습니다 — CVP 의 서비스 계정 화면에서 보고 여기에 적어 두면 만료 전에 표시합니다.' : '', isCentralOwned(d) ? CENTRAL_OWNED : ''].filter(Boolean).join(' ');
   return {
-    ref: row.ref, name: row.name, addr: row.addr, sub: row.sub, corp: row.corp, ...(row.corpMissing ? { corpMissing: row.corpMissing } : {}), group: '', groupId: '', kind: row.kind, base: row.base, edge: row.edge, enabled: row.enabled, expectAddr: row.expectAddr, canTest: row.canTest,
+    ref: row.ref, name: row.name, addr: row.addr, sub: row.sub, corp: row.corp, ...(row.corpMissing ? { corpMissing: row.corpMissing } : {}), group: '', groupId: '', kind: row.kind, base: row.base, edge: row.edge, enabled: row.enabled, expectAddr: row.expectAddr, reach: row.reach, canTest: row.canTest,
     approved: true, split: false, lines: [row], auths: [...st.auths], [SEEN]: markOf(credText(st, d)), ...(note ? { note } : {}),
     steps: [
       { n: 1, level: 'target', label: '', who: row.who, acct: row.acct, auth: row.auth, keyName: '', features: null, use: has ? 'used' : 'none', state: has ? state : '', why },
@@ -320,7 +327,7 @@ const BUSY = () => no('busy', '이 장비에 이미 접속하고 있습니다 �
  * 장비의 계정 저장. verify !== false 면 저장 전에 새 자격으로 한 번 로그인한다 — 이 포탈이 붙지 않는 장비(엣지 수집 · 데모)는 확인을 끄지 않으면 거절한다.
  * 넣은 것이 지금과 같으면(비밀을 넣지 않고 이름도 같음) 쓰지 않는다.
  */
-export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, still = () => null } = {}) {
+export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
   void by;   // 감사는 라우트가 남긴다 — 두 등록부에는 ‘누가’ 칸이 없다
   const g = pick(id, expectAddr); if (!g.ok) return g; const { st, d } = g; const label = t(d.name, 64) || t(d.host);
   if (isCentralOwned(d)) return no('central-managed', CENTRAL_OWNED);
@@ -334,6 +341,7 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
     const r = await loginOnce(st, d, p); if (r.busy) return BUSY();
     if (!r.ok) return no('verify-failed', `${label} 에 이 ${p.auth === 'token' ? '토큰' : '계정'}으로 ${r.kind === 'read-failed' ? '확인하지' : '로그인하지'} 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: label, ok: false, kind: r.kind } });
     verifiedAt = Date.now();
+    if (probe) { const at = verifiedAt; return { ok: true, probed: true, verified: { server: label, ok: true }, seen: () => { const x = st.raw(d.id); if (x && st.secretOf(x) === p.secret) noteOk(st, x, at); } }; }
   }
   // 로그인하는 동안 지워지거나 옮겨졌을 수 있다 — 저장과 같은 틱에서 다시 보고, 그 사이 바뀐 다른 칸(메모 · 담당)은 지금 값을 싣는다
   const g2 = pick(id, expectAddr); if (!g2.ok) return g2; const verified = verifiedAt ? { verified: { server: label, ok: true } } : {};
@@ -342,6 +350,23 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
   const after = st.raw(g2.d.id); if (verifiedAt && after && st.secretOf(after) === p.secret) noteOk(st, after, verifiedAt);
   return { ok: true, effect: effectOf(st, g2.d, p), ...(verifiedAt ? verified : { unverified: true }) };
 }
+
+/** 여러 장비를 한 번에(키볼트 가져오기) — 판정은 saveOwn 과 같다. 등록부의 저장 함수가 한 대씩이라 차례로 쓰고, 하나라도 못 쓰면 앞서 쓴 것을 되돌린다(장비가 수십 대라 한 번에 묶지 않는다). */
+export function bulk() {
+  const at = ({ id, expectAddr, input }) => { const g = pick(id, expectAddr); if (!g.ok) return g; if (isCentralOwned(g.d)) return no('central-managed', CENTRAL_OWNED); const p = plan(g.st, g.d, input && typeof input === 'object' ? input : {}); return p.ok ? { ok: true, ...g, p } : p; };
+  return {
+    ok: true, judge: (it) => { const j = at(it); return j.ok ? { ok: true, note: effectOf(j.st, j.d, j.p).note || '' } : j; },
+    commit: (items) => {
+      const js = []; for (const it of items) { const j = at(it); if (!j.ok) return { ...j, id: it.id }; if (j.p.changed) js.push(j); } const undos = [];
+      /** 되돌리지 못한 등록부의 이름을 돌려준다(left) — 파일 바이트가 예전과 같으면 되돌린 것이다(util/fileUndo.js). */
+      const undo = () => { const left = []; let bad = null; for (const [st, f] of [...undos].reverse()) { const r = put1(f); if (!r.ok) { bad = r; left.push(`${st.what} 등록부`); } } return bad ? { ...bad, code: 'undo-failed', left, reason: bad.reason } : { ok: true }; };
+      for (const st of new Set(js.map((j) => j.st))) { const r = put1(() => { undos.push([st, st.undoPoint()]); }); if (!r.ok) return r; }
+      for (const j of js) { const r = put1(() => j.st.save(j.st.bodyOf(j.d, j.p))); if (!r.ok) { const u = undo(); return { ...r, id: j.d.id, ...(u.ok ? {} : { left: u.left }) }; } }
+      return { ok: true, undo };
+    },
+  };
+}
+const put1 = (fn) => { try { fn(); return { ok: true }; } catch (e) { return refused(e); } };
 
 /** 두 등록부 모두 계정 없는 장비를 받지 않는다 — 지우는 대신 바꾸거나, 그 도구에서 장비의 수집을 끈다. */
 export async function removeOwn({ id, expectAddr = null, by = '', dryRun = false } = {}) {
@@ -363,7 +388,8 @@ export async function test(id, { by = '' } = {}) {
   const p = { auth: st.authOf(d), username: st.userOf(d), secret: st.secretOf(d), given: false, stored: true };
   const issue = st.issue(st.bodyOf(d, p), d); if (issue) return no('cannot-verify', String(issue).slice(0, 300));   // 저장된 주소가 지금 규칙(SSRF)에 걸린다
   const r = await loginOnce(st, d, p); if (r.busy) return BUSY();
-  if (r.ok) noteOk(st, d, Date.now());
+  if (r.ok) noteOk(st, d, Date.now());   // 이 장비가 거부해서 선 정지는 그 도구가 푼다
+  else if (r.kind === 'auth-rejected') st.guard.markAuthStopped(d.id, st.resultOf(d), r.reason);   // 저장된 값이 거부됐다 — 다음 주기가 같은 값을 또 보내지 않게
   return { ok: r.ok, kind: r.kind, reason: r.reason, who: p.username };
 }
 

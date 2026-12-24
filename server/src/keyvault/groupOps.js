@@ -12,6 +12,7 @@ import * as SVC from '../sshaccess/service.js';
 import * as ST from '../sshaccess/state.js';
 import * as A from './accounts.js';
 import * as O from './ops.js';
+import { OTHERS_WAIT } from './adapters/common.js';
 import { listBmServersRaw, inheritActive } from '../bmstor/registry.js';
 import { datacenterOfVcenter } from '../datacenter/store.js';
 
@@ -41,11 +42,11 @@ function rowsOf(groupId, level, value) {
   const now = {}; for (const lv of ST.ASSIGN_LEVELS) { const x = ST.assignFor(groupId, lv); if (x && !x.unreadable) now[lv] = x; }
   const after = { ...now }; if (value) after[level] = value; else delete after[level];
   const ask = (s, levels) => REFS.effectiveAccountOf(s, { shared: true, sim: { assign: { corp: groupId, levels } } });
-  const out = { willUse: [], pending: 0, movers: [], losing: 0 };
+  const out = { willUse: [], pending: 0, waits: [], movers: [], losing: 0 };
   for (const s of listBmServersRaw()) {
     if (t(s.vcenterId) !== groupId || t(s.agent)) continue;
     const ef = ask(s, after); const hit = (e) => e.level === level;
-    if (hit(ef)) { if (REFS.isInherited(ef.source) && inheritActive(s)) out.willUse.push({ s, ef }); else if (ef.pending) out.pending += 1; continue; }
+    if (hit(ef)) { if (REFS.isInherited(ef.source) && inheritActive(s)) out.willUse.push({ s, ef }); else if (ef.pending) { out.pending += 1; out.waits.push({ s, ef }); } continue; }
     const was = ask(s, now); if (!hit(was) || !REFS.isInherited(was.source)) continue;
     if (REFS.isInherited(ef.source)) out.movers.push({ s, ef }); else out.losing += 1;
   }
@@ -113,10 +114,11 @@ function judge(cur, { groupId, groupName, os, input }) {
 }
 
 /**
- * @param {{corp:string, groupId:string, groupName?:string, base:string, input:object, verifyId?:string, by?:string, dryRun?:boolean}} o
+ * tryPending · still · skip — 가져오기의 ‘한 대 먼저’ 만 넘긴다(ops.saveKindAccount 와 같은 뜻).
+ * @param {{corp:string, groupId:string, groupName?:string, base:string, input:object, verifyId?:string, by?:string, dryRun?:boolean, tryPending?:boolean, still?:() => (object|null)}} o
  * @returns {Promise<object>} { ok, created, account, effect:{uses, pending, note?}, verified? }
  */
-export async function saveBmGroup({ corp = '', groupId = '', groupName = '', base = '', acct = '', at = null, input = {}, verifyId = '', by = '', dryRun = false, still = () => null } = {}) {
+export async function saveBmGroup({ corp = '', groupId = '', groupName = '', base = '', acct = '', at = null, input = {}, verifyId = '', by = '', dryRun = false, tryPending = false, still = () => null, skip = null } = {}) {
   const si = SVC.storesIssue('저장하지 않았습니다'); if (si) return si;
   const g = scopeOf(corp, t(groupId, 128), base, acct, at); if (!g.ok) return g;
   const j = judge(g.cur, { groupId, groupName, os: g.os, input }); if (!j.ok) return j;
@@ -133,21 +135,23 @@ export async function saveBmGroup({ corp = '', groupId = '', groupName = '', bas
   const probing = SVC.probeable(uses, next);   // 이 계정의 이름에 자기 비밀번호를 쓰는 서버로는 확인하지 않는다
   const effect = { uses: uses.length, pending: r.pending, ...(uses.length > probing.length ? { splitN: uses.length - probing.length } : {}), ...(othersText(others) ? { note: othersText(others) } : {}) };
   // 접속 방식을 바꾸면 이 묶음의 서버로 확인한다 — 다른 묶음의 서버는 그쪽 지정의 방식으로 붙어, 통해도 새 방식을 확인한 것이 아니다(그 결과로 ‘확인했습니다’ 라고 말했다)
-  const mine = new Set(r.willUse.map((x) => x.s.id)); const near = j.wayNew ? probing.filter((x) => mine.has(x.s.id)) : probing; const pool = near.length || j.credNew ? (near.length ? near : probing) : [];
-  if (j.wayNew && !near.length) effect.note = [effect.note, '새 접속 방식으로 붙어 볼 서버가 이 묶음에 없어 그 방식은 확인하지 못합니다.'].filter(Boolean).join(' ');
-  let target = null;
-  if (j.changed && pool.length) {
-    target = pool.find(({ s }) => s.id === t(verifyId, 64)) || null;
-    if (!target) return no('need-verify', `이 계정을 바로 쓰게 되는 서버 ${pool.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).${effect.note ? ` ${effect.note}` : ''}`, 409, { candidates: SVC.candidatesOf(pool, leavers), effect, ...say });
+  const mine = new Set(r.willUse.map((x) => x.s.id)); const near = j.wayNew ? probing.filter((x) => mine.has(x.s.id)) : probing; const pool = near.length || !j.credNew ? near : probing;
+  let target = null; const v = O.verifyList({ using: pool, pending: tryPending ? SVC.probeable(r.waits, next) : [], skip });
+  if (j.wayNew && !near.length && !v.pendingOnly) effect.note = [effect.note, '새 접속 방식으로 붙어 볼 서버가 이 묶음에 없어 그 방식은 확인하지 못합니다.'].filter(Boolean).join(' ');
+  if (j.changed && v.all) {
+    if (!v.xs.length) return no('only-others', OTHERS_WAIT, 409, { effect, ...say });
+    target = v.xs.find(({ s }) => s.id === t(verifyId, 64)) || null;
+    if (!target) return no('need-verify', v.pendingOnly ? `이 계정을 물려받을 서버 ${v.xs.length}대가 승인을 기다립니다 — 한 대에 먼저 로그인해 본 뒤에 저장합니다.` : `이 계정을 바로 쓰게 되는 서버 ${v.xs.length}대 중 한 대를 골라 먼저 로그인해 보세요(저장 전 확인).${effect.note ? ` ${effect.note}` : ''}`, 409, { candidates: v.pendingOnly ? O.waitingOf(v.xs, next) : SVC.candidatesOf(v.xs, leavers), effect, ...(v.pendingOnly ? { pendingOnly: true } : {}), ...(v.others ? { others: v.others } : {}), ...say });
+    if (v.pendingOnly) { const b = busy([target.s]); if (b) return b; }
   }
   if (dryRun) return { ok: true, dry: true, effect, changed: j.changed };
   let verified = null; let login = null; let via = '';
   if (target) {
     const username = KS.loginNameOf({ kind: 'os', os: g.os, logon: j.auth === 'domain' ? 'ad' : g.os === 'windows' ? 'local' : '', username: j.login.username, domain: j.login.domain });
-    const corps = [groupId, j.old?.corp || ''].filter(Boolean); const inGroup = r.willUse.some((x) => x.s.id === target.s.id);
+    const corps = [groupId, j.old?.corp || ''].filter(Boolean); const inGroup = [...r.willUse, ...r.waits].some((x) => x.s.id === target.s.id);
     const candidate = j.auth !== 'ssh-key' ? { username, password: j.pwNew ? input.password : j.old.password, corps } : j.fresh ? { username, privateKey: j.fresh.privateKey, passphrase: j.fresh.passphrase, corps } : { username, keyRef: j.keyRef, corps };
     via = inGroup ? j.assign.via : target.ef.via || ''; const x = await SVC.loginOnce(target.s, { candidate, via, port: inGroup ? j.assign.port : target.ef.port || null }); login = x;
-    if (!x.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${x.reason || x.kind}`, 409, { verified: { server: label(target.s), ok: false, kind: x.kind } });
+    if (!x.ok) return no('verify-failed', `${label(target.s)} 에서 이 계정으로 로그인하지 못해 저장하지 않았습니다 — ${x.reason || x.kind}`, 409, { verified: O.failedLogin(label(target.s), x) });
     verified = { server: label(target.s), ok: true };
     const cur = groupAssign(groupId, base, acct, at);   // 로그인은 길면 30초다 — 그 사이 다른 사람이 고쳤으면 덮지 않는다
     if (cur?.unreadable || (cur?.acc?.id || '') !== (j.old?.id || '') || (cur?.acc?.updatedAt ?? null) !== (j.old?.updatedAt ?? null)) return no('moved', '확인하는 사이 이 묶음의 계정이 바뀌었습니다 — 저장하지 않았습니다. 화면을 다시 읽으세요.', 409, { verified });
@@ -168,6 +172,14 @@ export async function saveBmGroup({ corp = '', groupId = '', groupName = '', bas
     ST.clearAccountStop(id, { by, accountName: w.account.name, why: '새 자격 저장 전 확인 성공', ...(v ? { version: v } : {}) });
   }
   return O.sayRestored({ ok: true, created: !j.old, account: { id, name: w.account.name, username: w.account.username, auth: j.auth, features: w.account.features ?? null }, effect, ...(verified ? { verified } : {}) }, j.fresh);
+}
+
+/** 그 묶음에 지금 걸린 계정이 이 값 그대로인가 — 같으면 {id}, 아니면 null. **서버 안에서만** 쓴다(ops.kindHolds 와 같다). */
+export function bmGroupHolds({ groupId = '', base = '', input = {} } = {}) {
+  const os = osOf(base); const cur = groupAssign(t(groupId, 128), base); const a = cur && !cur.unreadable ? cur.acc : null; if (!a || KS.isAccountTampered(a.id)) return null;
+  const auth = a.logon === 'ad' ? 'domain' : a.keyRef && cur.assign?.auth !== 'password' ? 'ssh-key' : 'password'; if (auth !== input.auth) return null;
+  const n = O.nameInput({ auth, os, username: input.username, domain: input.domain }); if (!n.ok || !O.sameUser(a.username, n.username, os) || lc(a.domain) !== lc(n.domain)) return null;
+  return (auth === 'ssh-key' ? a.keyRef === input.keyRef : a.password && a.password === input.password) ? { id: a.id } : null;
 }
 
 /**

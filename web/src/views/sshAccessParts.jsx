@@ -21,8 +21,8 @@ export function SayBar({ msg, onClose }) {
   if (!msg?.text) return null;
   return <div className="ssa-say" role="status" style={{ color: toneVar(msg.tone) }}><span>{msg.text}</span><button className="btn btn-sm" type="button" onClick={onClose}>닫기</button></div>;
 }
-export const Otp = ({ value, onChange }) => (
-  <label className="ssa-otp">본인 OTP <input className="input" inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} maxLength={8} autoComplete="one-time-code" /></label>
+export const Otp = ({ value, onChange, placeholder }) => (
+  <label className="ssa-otp">본인 OTP <input className="input" inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} maxLength={8} autoComplete="one-time-code" placeholder={placeholder} /></label>
 );
 /**
  * 쓸 수 있는 기능 고르기. allowAll: ‘제한 없음(예전 방식)’ 칸을 보인다(값 null). 예전 키 · 계정을 편집 폼에서 저장만 해도 기능이 비는 사고를 막는다(E-H3).

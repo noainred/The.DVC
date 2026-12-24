@@ -12,7 +12,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { toneVar } from '../tools/toneVar.js';
-import { Chip, Otp, Tag, Num, Warn, must } from './kvParts.jsx';
+import { Chip, Otp, Tag, Num, Warn, must, otpAfter } from './kvParts.jsx';
 import { useLive, useShown } from './AccountForm.jsx';
 import { settle } from './accountForm.js';
 import { AUTH, AUTH_ORDER, NOT_IN_BACKUP, num, unit } from './kvText.js';
@@ -59,8 +59,6 @@ const Checks = ({ items, value, onChange, label }) => (
     {items.map(([k, text, off = false, why = '']) => <label key={k} className={off ? 'kv-k-off' : ''} title={why || undefined}><input type="checkbox" disabled={off} checked={!off && value.includes(k)} onChange={() => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k])} /> {text}</label>)}
   </div>
 );
-/** 판정 거절(코드가 있고 OTP 문제가 아님)은 OTP 를 쓰지 않는다 — 그대로 두면 고쳐서 바로 다시 보낼 수 있다. */
-const otpAfter = (e, otp) => (e?.body?.code && !e.body.needOtp ? otp : '');
 
 /** 구분 추가 · 고치기 · 기본 구분의 이름(시안의 왼쪽 카드). */
 function KindForm({ kv, form, setForm, nameRef, reset, note, setNote, busy, run }) {

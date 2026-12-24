@@ -297,6 +297,10 @@ test('⑯-2 저장된 비밀번호의 맞음 · 틀림이 판정에 드러나지
   const saveGrp = (groupId) => (password) => VM.saveGroup({ groupId, base: 'vm-linux', input: { auth: 'password', username: 'svc', password }, dryRun: true });
   assert.equal((await ask(saveOwn(A), 'Own#1')).ok, true); assert.equal((await ask(saveOwn(off), 'Own#1')).code, 'cannot-verify'); assert.equal((await ask(saveOwn(off, { verify: false }), 'Own#1')).ok, true);
   assert.match((await ask(saveGrp('vcE|linux'), 'Edge#1')).note, /확인할 수 없습니다/); await ask(saveGrp('vcA|linux'), 'Grp#1'); assert.deepEqual([sv.vcLogin, sv.guest.length], [0, 0], '판정은 로그인하지 않는다');
+  // 가져오기의 미리보기(OTP 없음)도 — 행의 판정 · 까닭 · 건수가 글자까지 같다. 저장된 값과 같은지는 어디에서도 말하지 않는다
+  const { planImport, publicRow } = await import('../src/keyvault/importPlan.js'); const name = (id) => row(id).then((r) => r.name); const [nA, nOff] = [await name(A), await name(off)]; const corpOf = async (id) => (await row(id)).corp === 'dca' ? '한국' : '폴란드'; const [cA, cE] = [await corpOf(A), await corpOf('vcE:vm-3')]; const [gA, gE] = [(await row(A)).group, (await row('vcE:vm-3')).group];
+  const preview = (line) => async (password) => { const p = await planImport({ buf: Buffer.from(`corp,kind,scope,target,group,auth,username,password\n${line},${password}`), fileName: 'a.csv', options: { shared: true, overwrite: true } }); assert.equal(p.ok, true, p.reason); return { ok: p.rows[0].verdict !== 'skip', rows: p.rows.map(publicRow), counts: p.counts, kinds: p.kinds }; };
+  for (const [line, right] of [[`${cA},vm-linux,target,${nA},,password,root`, 'Own#1'], [`${cA},vm-linux,target,${nOff},,password,root`, 'Own#1'], [`${cE},vm-linux,group,,${gE},password,svc`, 'Edge#1'], [`${cA},vm-linux,group,,${gA},password,svc`, 'Grp#1']]) { const r = await ask(preview(line), right); assert.equal(r.ok, true, `${line} — ${r.rows[0].reason}`); assert.ok(!JSON.stringify(r).includes(right)); }
   // 저장 방식이 평문이라 막힌 때도 같은 답이다
   VAULT.saveSecretsPolicy({ mode: 'plain', level: 1 }); try { await ask(saveOwn(A), 'Own#1'); await ask(saveGrp('vcA|linux'), 'Grp#1'); } finally { VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); }
 });

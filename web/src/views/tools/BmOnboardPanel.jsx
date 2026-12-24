@@ -267,7 +267,7 @@ function ImportSection({ onApplied }) {
         <>
           <div className="bmob-chips">
             {summaryChips(an.resp.summary).map((c) => <button key={c.k} type="button" className={`bmob-chip bmob-${c.tone}${only === c.k ? ' on' : ''}`} onClick={() => setOnly(only === c.k ? '' : c.k)}>{c.text}</button>)}
-            <span className="bmo-sub">{an.resp.format === 'xlsx' ? 'Excel 첫 시트' : `CSV · ${an.resp.encoding}`} · {numOr(an.resp.summary.total)}행 · 엣지 {numOr(an.resp.summary.edge)} · 중앙 {numOr(an.resp.summary.central)}</span>
+            <span className="bmo-sub">{an.resp.format === 'xlsx' ? 'Excel 첫 시트(숨긴 시트 제외)' : `CSV · ${an.resp.encoding}`} · {numOr(an.resp.summary.total)}행 · 엣지 {numOr(an.resp.summary.edge)} · 중앙 {numOr(an.resp.summary.central)}</span>
           </div>
           {(an.resp.fileWarnings || []).map((w) => <p key={w} className="bmo-note" style={{ color: toneVar('warn') }}>{w}</p>)}
           <STable minWidth={1000} limit={500} className="bmo-t" style={{ fontSize: 12 }}>

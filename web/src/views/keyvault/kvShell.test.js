@@ -1,6 +1,6 @@
 // 키볼트 껍데기의 판정(kvShell.js) · 공용 문구(kvText.js 의 이름 끊기 · 못 푼 계정의 허용 기능).
 import { describe, it, expect } from 'vitest';
-import { accountsHash, cellForTarget, closesForm, coversTarget } from './kvShell.js';
+import { NO_JOB, accountsHash, cellForTarget, closesForm, coversTarget, jobNote } from './kvShell.js';
 import { dropNotice, noticeRole, pushNotice } from './kvNotices.js';
 import { NOT_IN_BACKUP, acctFeaturesText, breakParts, refFromHash } from './kvText.js';
 import { hashSegments } from '../../hooks/hashTab.js';
@@ -48,4 +48,14 @@ describe('공용 문구', () => {
     expect(acctFeaturesText({ features: null, featuresUnknown: true })).toBe('모름'); expect(acctFeaturesText({ features: null })).toBe('모든 기능'); expect(acctFeaturesText({ features: ['a'] }, [{ id: 'a', label: '사용률' }])).toBe('사용률');
   });
   it('백업에 들어가지 않는 것을 말한다', () => { expect(NOT_IN_BACKUP).toMatch(/구분 전체 계정은 포탈 백업에 들어가지 않습니다/); expect(NOT_IN_BACKUP).not.toContain('`'); });
+});
+
+describe('끝난 접속 시험이 지금 보이는 숫자에 들어 있는가(jobNote)', () => {
+  const end = (endedAt, id = 1) => ({ id, running: false, endedAt }); const run = { id: 1, running: true, endedAt: null };
+  it('키볼트를 읽은 때(서버 시각)보다 뒤에 끝났으면 다시 읽는다 — 같은 시험은 한 번만', () => {
+    const a = jobNote(NO_JOB, end(200), 100); expect([a.reload, a.next.running]).toEqual([true, false]); expect(jobNote(a.next, end(200), 100).reload).toBe(false); expect(jobNote(a.next, end(300, 2), 100).reload).toBe(true); expect(jobNote(NO_JOB, end(200), 201).reload).toBe(false); expect(jobNote(NO_JOB, end(200), 200).reload).toBe(true);
+  });
+  it('읽은 때를 모르면 한 번 읽는다 · 도는 동안에는 읽지 않는다 · 시험이 없으면 읽지 않는다', () => { expect(jobNote(NO_JOB, end(200), undefined).reload).toBe(true); expect(jobNote(NO_JOB, run, 100)).toEqual({ next: { running: true, asked: '' }, reload: false }); expect(jobNote(NO_JOB, null, 100).reload).toBe(false); expect(jobNote(NO_JOB, { id: 1, running: false, endedAt: null }, 100).reload).toBe(false); expect(jobNote(NO_JOB, { id: 1, running: false, endedAt: null }, undefined).reload).toBe(false); });
+  it('도는 것을 보고 있던 시험이 끝났으면 읽은 때와 상관없이 읽는다 — 서버 시계가 뒤로 가도 놓치지 않는다', () => { const a = jobNote(NO_JOB, run, 100); const b = jobNote(a.next, end(90), 100); expect(b.reload).toBe(true); expect(jobNote(b.next, end(90), 100).reload).toBe(false); });
+  it('돌던 시험이 사라졌으면(포탈이 다시 시작함) 한 번 읽는다', () => { const a = jobNote(jobNote(NO_JOB, run, 100).next, null, 100); expect(a.reload).toBe(true); expect(jobNote(a.next, null, 100).reload).toBe(false); });
 });

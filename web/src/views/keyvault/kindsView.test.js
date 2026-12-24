@@ -34,6 +34,7 @@ describe('구분 목록 표', () => {
     const v = view(); v.kinds[0].name = '리눅스 서버'; expect(row('db-linux', v).baseText).toBe('리눅스 서버를 따름');
   });
   it('베어메탈이 아닌 사용자 구분은 ‘아직 없음’ — 까닭은 서버의 말 그대로', () => {
+    expect(row('db-linux').source, '가져오기는 이 판에 있다 — ‘다음 릴리스’ 라고 하지 않는다').toBe('사람이 지정(계정 탭에서 고르기 · 가져오기 파일의 구분 칸)');
     expect(row('fw')).toMatchObject({ tag: '', baseText: '네트워크 장비를 따름', source: '사람이 지정 — 아직 대상을 넣을 수 없음', uses: { none: true, text: notYetText(FW) } });
   });
   it('기능 목록을 못 받았으면 비우지 않고 ‘모름’', () => { expect(row('bm-linux', view({ features: undefined })).uses.text).toBe('모름'); expect(row('bm-windows', view({ features: [] })).uses.text).toBe('모름'); });
@@ -174,7 +175,39 @@ describe('변경 이력', () => {
   it('묶음 계정 — 법인 › 구분 › 묶음', () => { expect(V.historyRows({ items: [], audit: [{ at: iso(0), user: 'own', action: 'key-vault.group.account', target: 'kr/bm-linux · vcA', detail: '{"ok":true}' }] }, names)[0]).toMatchObject({ what: '묶음 계정 저장', target: '한국 › 베어메탈 Linux › vcA', raw: false }); });
   it('서버가 남기는 감사 동작에 모두 우리말이 있다', () => {
     const src = fs.readFileSync(new URL('../../../../server/src/routes/api/keyVault.js', import.meta.url), 'utf8'); const acts = new Set(src.split('\n').flatMap((l) => (/audit|done\(|action:/i.test(l) ? [...l.matchAll(/'(?:key-vault\.)?((?:kind|account|group|target|orphans)\.[a-z-]+|members|export|test)'/g)].map((m) => m[1]) : [])));
+    const imp = fs.readFileSync(new URL('../../../../server/src/routes/api/keyVaultImport.js', import.meta.url), 'utf8'); for (const m of imp.matchAll(/\baudit\(req, '([a-z-]+)'|'key-vault\.(import-[a-z-]+)'/g)) acts.add(m[2] || `import-${m[1]}`); expect(acts.has('import-apply') && acts.has('import-test-end')).toBe(true);
     expect(acts.size).toBeGreaterThan(8); for (const a of acts) expect(V.historyRows({ audit: [{ action: `key-vault.${a}` }] })[0].raw, a).toBe(false);
+  });
+  it('저장소가 적는 사건에 모두 우리말이 있다', () => {
+    const src = ['accounts.js', 'own.js', 'importApply.js'].map((f) => fs.readFileSync(new URL(`../../../../server/src/keyvault/${f}`, import.meta.url), 'utf8')).join('\n'); const ev = new Set([...src.matchAll(/\bevent(?: = |: )(?:cur \? )?'([a-z-]+)'(?: : '([a-z-]+)')?/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean)); expect(ev.size).toBeGreaterThan(10); expect(ev.has('imported') && ev.has('hold-added') && ev.has('acct-added')).toBe(true);
+    for (const event of ev) expect(V.historyRows({ items: [{ ts: T, target: 'bm:7', event }] })[0].raw, event).toBe(false);
+  });
+  it('가져오기 — 파일 이름으로 한 줄 · 기다리는 계정은 자리의 이름으로 · 코드와 내부 표지를 보이지 않는다', () => {
+    const r = V.historyRows({ items: [{ ts: T + 60_000, target: 'm:ab12', event: 'hold-applied', by: 'own' }, { ts: T, target: 'import:im_1', event: 'imported', by: 'own', detail: '12행', file: '계정.xlsx' }, { ts: T - 1, target: 'm:ab12', event: 'hold-added', by: 'own', detail: '한국 · DB 서버 · kr-db-07 외 3대' }, { ts: T - 2, target: 'k:kr|db-linux', event: 'hold-added', by: 'own', detail: '' }, { ts: T - 3, target: 'g:bm|kr|bm-linux|vcA', event: 'hold-removed', by: 'own' }, { ts: T - 4, target: 'm:zz', event: 'hold-expired', by: '' }], audit: [
+      { at: iso(500), user: 'own', action: 'key-vault.import-apply', target: '계정.xlsx', detail: '{"ok":true,"importId":"im_1","saved":8}' }, { at: iso(61_000), user: 'own', action: 'key-vault.import-release', target: '한국 · DB 서버 · kr-db-07 외 3대', detail: '{"ok":true,"place":"m:ab12"}' }, { at: iso(70_000), user: 'own', action: 'key-vault.import-test-end', target: '4건', detail: '시험 4/4 · 확인됨 4 · 거부됨 0 · 접속 실패 0' }, { at: iso(900_000), user: 'own', action: 'key-vault.import-apply', target: 'b.csv', detail: '{"ok":false,"code":"shape"}' }] }, names);
+    expect(r.map((x) => [x.what, x.target, x.ref, x.fail, !!x.unread])).toEqual([['가져오기', 'b.csv', '', '칸이 모자란 줄이 있어 다시 물음', false], ['가져온 계정 접속 시험 끝', '4건', '', '', false], ['기다리던 계정 저장', '한국 · DB 서버 · kr-db-07 외 3대', '', '', false], ['가져오기', '계정.xlsx', '', '', false], ['가져온 계정이 접속 시험을 기다림', '한국 · DB 서버 · kr-db-07 외 3대', '', '', false], ['가져온 계정이 접속 시험을 기다림', '한국 › DB 서버', '', '', false], ['기다리던 계정 지움', '한국 › 베어메탈 Linux › vcA', '', '', false], ['기다리던 계정을 기한이 지나 지움', '여러 대상', '', '', false]]);
+  });
+  it('가져오기 — 2분 안에 이어 넣은 파일들이 저마다의 이름으로 한 줄씩 · 대기의 저장과 지움은 그 자리의 것끼리만 한 줄이 된다', () => {
+    const files = ['a.csv', 'b.csv', 'c.csv']; const items = files.map((file, i) => ({ ts: T + i * 10_000, target: `import:im_${i}`, event: 'imported', by: 'own', detail: '2행', file })).reverse(); const audit = files.map((file, i) => ({ at: iso(i * 10_000 + 200), user: 'own', action: 'key-vault.import-apply', target: file, detail: JSON.stringify({ ok: true, importId: `im_${i}`, saved: 2 }) }));
+    expect(V.historyRows({ items, audit }, names).map((x) => [x.what, x.target, x.who])).toEqual([['가져오기', 'c.csv', 'own'], ['가져오기', 'b.csv', 'own'], ['가져오기', 'a.csv', 'own']]);
+    expect(V.historyRows({ items: items.map(({ file: _f, ...e }) => e), audit }, names).map((x) => x.target)).toEqual(['파일', '파일', '파일']);   // 이름을 모르면 다른 파일의 이름을 붙이지 않는다
+    expect(V.historyRows({ items: items.slice(0, 1), audit }, names).map((x) => x.target), '사건이 300줄 상한에 밀려 감사 줄만 남은 파일도 제 줄로 보인다').toEqual(['c.csv', 'b.csv', 'a.csv']);
+    const rel = (place) => ({ at: iso(500), user: 'own', action: 'key-vault.import-release', target: 'X', detail: JSON.stringify({ ok: true, place }) }); const ev = [{ ts: T, target: 'k:kr|bm-linux', event: 'hold-applied', by: 'own' }]; expect(V.historyRows({ items: ev, audit: [rel('k:kr|bm-linux')] }, names)).toHaveLength(1); expect(V.historyRows({ items: ev, audit: [rel('k:kr|db-linux')] }, names)).toHaveLength(2);
+  });
+  it('저장은 됐고 뒤의 일이 남은 것 — ‘안 됨’ 이라고 하지 않는다', () => {
+    const f = (d) => V.historyRows({ audit: [{ at: iso(0), user: 'own', action: 'key-vault.import-release', target: '한국 · 베어메탈 Linux', detail: JSON.stringify(d) }] }, names)[0];
+    expect(f({ ok: false, code: 'auth-rejected', saved: true })).toMatchObject({ what: '기다리던 계정 저장', fail: '', unread: false, res: { tone: 'warn', t: '저장됨 — 서버 승인은 남음(로그인 실패)' } }); expect(f({ ok: false, code: 'hold-write', saved: true }).res.t).toBe('저장됨 — 대기를 정리하지 못함'); expect(f({ ok: false, code: 'hold-approve', saved: true }).res).toEqual({ tone: 'warn', t: '저장됨 — 대기를 고쳐 적지 못해 서버는 승인하지 않음' }); expect(f({ ok: false, code: 'hold-gone', saved: true }).res.t).toBe('저장됨 — 대기가 지워져 서버는 승인하지 않음'); expect(f({ ok: false, code: 'hold-lost' })).toMatchObject({ fail: '기다리던 계정을 열지 못함' }); expect(f({ ok: true }).res).toBe(undefined);
+  });
+  it('여러 대상 대기의 일부만 저장된 줄은 ‘됨’ 이 아니다 — 이름의 대상이 아직 기다리는 쪽일 수 있다', () => {
+    const f = (detail) => V.historyRows({ items: [{ ts: T, target: 'm:ab', event: 'hold-applied', by: 'own', detail }], audit: [{ at: iso(500), user: 'own', action: 'key-vault.import-release', target: 'X', detail: '{"ok":true,"place":"m:ab"}' }] }, names); expect(f('대상 1대 저장 · 1대는 기다림')).toMatchObject([{ what: '기다리던 계정 저장', fail: '', res: { tone: 'warn', t: '대상 1대 저장 · 1대는 기다림' } }]); expect(f('')[0].res).toBe(undefined); expect(f('다른 글')[0].res).toBe(undefined);
+  });
+  it('이름이 64자를 넘는 사람 — 저장소는 잘라 적고 감사 로그는 다 적는다. 그래도 한 줄이다', () => {
+    const who = `${'a'.repeat(70)}@example.com`; const f = (user) => V.historyRows({ items: [{ ts: T, target: 'bm:s1', event: 'set', by: who.slice(0, 64) }], audit: [{ at: iso(500), user, action: 'key-vault.target.account', target: 'kr-1 bm:s1', detail: '{"ok":true}' }] }, names); expect(f(who)).toHaveLength(1); expect(f('b'.repeat(80))).toHaveLength(2);
+  });
+  it('접속 시험 끝 — 모두 거부된 시험을 ‘됨’ 이라고 하지 않는다. 서버가 적는 글을 그대로 읽는다', async () => {
+    const { endDetail } = await import('../../../../server/src/routes/api/keyVaultImport.js'); const f = (o) => V.historyRows({ audit: [{ at: iso(0), user: 'own', action: 'key-vault.import-test-end', target: '3건', detail: endDetail({ done: 3, total: 3, ok: 0, rejected: 0, failed: 0, held: 0, skipped: 0, unverified: 0, edge: 0, rejects: [], ...o }) }] }, names)[0];
+    expect(f({ rejected: 3, rejects: [{ ref: 'bm:1', who: 'bad1' }] }).res).toEqual({ tone: 'bad', t: '확인됨 0 · 거부됨 3' }); expect(f({ ok: 3 }).res).toEqual({ tone: 'ok', t: '확인됨 3' }); expect(f({ ok: 1, held: 2 }).res).toEqual({ tone: 'warn', t: '확인됨 1 · 아직 안 쓰임 2' }); expect(f({ done: 1, ok: 1, stopped: true }).res).toEqual({ tone: 'warn', t: '멈춤 · 확인됨 1' });
+    expect(V.historyRows({ audit: [{ at: iso(0), user: 'own', action: 'key-vault.import-test-end', target: '3건', detail: '다른 글' }] }, names)[0]).toMatchObject({ unread: true });
   });
   it('이 서버만의 비밀번호 — 표지(~split)를 보이지 않고, 대상 전용이라 하지 않고, 그 서버로 열린다', () => {
     const ev = ['set', 'changed', 'cleared', 'removed', 'moved', 'resynced']; const r = V.historyRows({ items: ev.map((event, i) => ({ ts: T - i, target: 'bm:7~split', event, by: '' })), audit: [{ at: iso(1), user: 'own', action: 'key-vault.target.account', target: 'kr-db-07 bm:7', detail: '{"ok":true}' }] }, names);
@@ -209,7 +242,7 @@ describe('화면', () => {
     const C = (await import('./KindsTab.jsx')).default; const h = html(C, kvOf(view({ kinds: KINDS.map(base), state: { mode: 'unreadable', issue: { code: 'read-failed', reason: '저장소를 읽지 못했습니다.' } } })));
     expect(h).toContain('사용자 구분 없음’ 이 아닙니다'); expect(h).toMatch(/<button[^>]*disabled=""[^>]*>순서 바꾸기/); expect(h).toMatch(/<button[^>]*disabled=""[^>]*>구분 추가/); expect(h).toMatch(/<button[^>]*disabled=""[^>]*>추가</);
   });
-  it('가져오기 이력 — 다음 릴리스라고 말하고 누를 것을 두지 않는다', async () => { const C = (await import('./ImportsTab.jsx')).default; const h = html(C); expect(h).toContain('가져오기(CSV · Excel)는 다음 릴리스에서 켜집니다.'); expect(h).toContain('구분별 넣은 건수 · 건너뛴 건수'); expect(h).not.toMatch(/<button|<input/); });
+  it('가져오기 이력 — 읽기 전에는 읽는 중이라고 말하고, 가져오기 화면으로 가는 링크가 있다', async () => { const { setCurrentUser } = await import('../../api.js'); setCurrentUser({ role: 'admin', superAdmin: true }); const C = (await import('./ImportsTab.jsx')).default; const h = html(C, { kv: { rev: 0 } }); setCurrentUser(null); expect(h).toContain('읽는 중…'); expect(h).toContain('href="#/settings/key-vault/import"'); expect(h).toContain('대상 이름은 남기지 않습니다'); expect(h).not.toContain('아직 가져온 적이 없습니다'); });
 });
 
 describe('못 읽은 것 · 계정만 남은 구분', () => {

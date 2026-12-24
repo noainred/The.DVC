@@ -107,6 +107,7 @@ export function storeTally(db, skip = '') {
   const n = { opened: 0, lost: 0 }; const add = (s) => { n[openStrict(s).ok ? 'opened' : 'lost'] += 1; };
   for (const r of db.all('SELECT target, sealed FROM own_cred')) if (!skip || !r.target.startsWith(skip)) add(r.sealed);
   for (const r of db.all('SELECT sealed FROM kv_acct')) add(r.sealed);
+  for (const r of db.all('SELECT sealed FROM kv_hold')) add(r.sealed);
   return n;
 }
 
@@ -131,6 +132,10 @@ const isSqliteError = (e) => typeof e?.errcode === 'number' || String(e?.code ||
 /* 전용 계정 저장소들(접두마다 마지막에 만든 것) — 구분 전체 계정의 저장이 그 판정을 함께 본다: 등록부에만 있는 못 푼 값은 저장소 표에 없어, 확인 값이 아직 없을 때 계정 하나를 넣으면 지금 키로 굳는다. */
 const vaults = new Map();
 export const ownOtherKey = () => [...vaults.values()].some((v) => v());
+const BY_PERSON = new Set(['set', 'changed', 'cleared']); let _actor = '';
+/** 이 안에서 일어난 저장의 이력에 사람을 적는다. ⚠ fn 은 동기여야 한다 — 등록부의 저장은 한 틱에 끝나므로 다른 사람의 저장이 끼지 않는다. */
+export function asActor(by, fn) { const was = _actor; _actor = String(by || '').slice(0, 64); try { return fn(); } finally { _actor = was; } }
+
 /** @param {{prefix:string, what?:string, addrOf:(item:object)=>string, opened?:(item:object)=>boolean}} o  addrOf — 접속처 토큰(주소 · 포트 · 계정 · bindRule.addrKey 같은 정규화) · opened — 등록부가 이 값을 봉인에서 열었는가(평문이면 거짓 — 키의 근거가 아니다) */
 export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSeal = () => true }) {
   let mode = 'off';
@@ -266,15 +271,20 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     }
     return { next, why, heal };
   }
-  /** 저장할 때 있어야 할 것. fresh — 새 비밀번호가 있는 저장 · changed — 저장소에 쓸 것이 있는 저장(이름 · 주기만이면 거짓). */
-  function fromSave(items, now, src = 'set') {
+  /**
+   * 저장할 때 있어야 할 것. fresh — 새 비밀번호가 있는 저장 · changed — 저장소에 쓸 것이 있는 저장(이름 · 주기만이면 거짓).
+   * ages — 되돌리는 저장(id → ageOf 가 준 예전 것): 값을 넣은 때 · 옮긴 때 · 출처도 예전으로 돌려놓는다. 지금으로 적으면 되돌린 것뿐인데 ‘확인됨’ · ‘거부됨’ 이 모두 ‘미확인’ 이 됐다(재현).
+   */
+  function fromSave(items, now, src = 'set', ages = null) {
     const next = new Map(); const why = new Map(); let fresh = false; let changed = false;
     for (const s of items) {
       const id = String(s.id); if (next.has(id) || why.has(id)) continue;
       const v = s.password; const cur = mem.get(id); const addr = addrOf(s);
       if (isStr(v)) {
         if (cur && cur.value === v) { next.set(id, cur.addr === addr ? cur : { ...cur, addr }); if (cur.addr !== addr) changed = true; continue; }
-        next.set(id, { value: v, src, movedAt: cur?.movedAt ?? null, changedAt: now, addr, proof: false }); why.set(id, cur ? 'changed' : 'set'); fresh = true; changed = true;
+        next.set(id, { value: v, src, movedAt: cur?.movedAt ?? null, changedAt: now, ...(ages?.get(id) || {}), addr, proof: false }); why.set(id, cur ? 'changed' : 'set'); fresh = true; changed = true;
+      } else if (v === null && cur?.value != null && ages?.has(id)) {   // 못 풀던 값으로 되돌린다 — 그 사이 넣은 값이 저장소와 메모리에 남아 접속에 쓰이지 않게 줄을 지운다(원래 암호문은 등록부 파일에 있다)
+        next.set(id, { src, movedAt: null, changedAt: null, ...(ages.get(id) || {}), value: null, addr, proof: true, gone: true }); changed = true;
       } else if (v === null && cur) next.set(id, cur.addr === addr ? cur : { ...cur, value: null, addr });
       else why.set(id, '');   // 비밀번호 없음(비움) — 있던 것이면 아래에서 ‘바뀐 저장’ 이 된다
     }
@@ -289,7 +299,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     const again = reseal && new Set([...rows.values()].map((r) => saltOf(r.sealed))).size > SALT_CAP;
     for (const [id, rec] of want1) {
       const row = rows.get(id);
-      if (rec.value === null) continue;
+      if (rec.value === null) { if (rec.gone && row) plan.del.push({ id, event: 'cleared' }); continue; }
       if (row && row.value === rec.value && row.addr === rec.addr && !again && !stale.has(id)) continue;   // 낡았다고 적을 줄(stale)은 값이 같아도 다시 쓴다 — 아래에서 표지를 비우므로, 건너뛰면 빈 채 남아 되살릴 수 없었다(재현)
       plan.set.push({ id, rec, event: why?.get(id) || (!row ? 'moved' : row.value === rec.value ? '' : 'changed') });
     }
@@ -304,7 +314,8 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
 
   /* ── 쓰기(하나뿐인 길) ─────────────────────────────────────────── */
 
-  function note(db, id, event, now) { db.run('INSERT INTO hist (ts, target, event) VALUES (?, ?, ?)', now, T(id), event); }
+  /** 이력 한 줄. 누가 — 사람이 시킨 저장 안에서 일어난 것만(asActor). 옮겨 오거나 맞춘 것은 저장소가 스스로 한 일이다. */
+  function note(db, id, event, now) { if (db.histBy) db.run('INSERT INTO hist (ts, target, event, by) VALUES (?, ?, ?, ?)', now, T(id), event, BY_PERSON.has(event) ? _actor : ''); else db.run('INSERT INTO hist (ts, target, event) VALUES (?, ?, ?)', now, T(id), event); }
   function apply(db, plan, now) {
     for (const p of plan.set) {
       db.run('INSERT INTO own_cred (target, sealed, src, moved_at, changed_at, updated_at, addr) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(target) DO UPDATE SET sealed = excluded.sealed, src = excluded.src, moved_at = excluded.moved_at, changed_at = excluded.changed_at, updated_at = excluded.updated_at, addr = excluded.addr',
@@ -428,9 +439,9 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
   /**
    * 등록부 저장 한 번 — 비밀이 달라진 줄만 저장소에 쓰고, **같은 트랜잭션 안에서** 등록부 파일을 쓴다.
    * @param {Array<{id:string, password:string|null}>} items 저장할 등록부 메모리
-   * @param {{write:()=>void, keep:()=>(()=>void)}} file keep 은 지금 파일의 바이트를 잡아 두고 되돌리는 함수를 준다(커밋이 실패하면 부른다)
+   * @param {{write:()=>void, keep:()=>(()=>void), src?:string, ages?:Map}} file ages 는 되돌리는 저장만(fromSave) · keep 은 지금 파일의 바이트를 잡아 두고 되돌리는 함수를 준다(커밋이 실패하면 부른다)
    */
-  function commit(items, { write, keep, src = 'set' }, { now = Date.now() } = {}) {
+  function commit(items, { write, keep, src = 'set', ages = null }, { now = Date.now() } = {}) {
     if (mode === 'off') { write(); learn(items); outdate(items); return; }
     if (mode === 'unreadable') {
       const nextBase = snapshot(items);
@@ -438,7 +449,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
       for (const [id, v] of nextBase) if (isStr(v) && (base?.get(id) ?? '') !== v) throw refusalError(writeRefusal(now));
       write(); learn(items); base = nextBase; return;
     }
-    const { next, why, fresh, changed } = fromSave(items, now, SRC.has(src) ? src : 'set');
+    const { next, why, fresh, changed } = fromSave(items, now, SRC.has(src) ? src : 'set', ages);
     if (!changed) { write(); mem = next; learn(items); return; }   // 비밀이 달라지지 않는 저장(이름 · 주기) — 저장소를 건드리지 않는다(미뤄 둔 것은 flush 가 옮긴다)
     if (fresh) { const r = writeRefusal(now); if (r) throw refusalError(r); }
     const accept = () => { mem = next; learn(items); };

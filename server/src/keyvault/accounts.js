@@ -39,7 +39,7 @@ const byKey = (corp, kind) => `${corp}\u0000${kind}`;
 let loaded = false;              // 이 프로세스가 구분 · 계정을 한 번이라도 읽었는가
 let gen = 0;                     // 메모리와 맞는 저장소 파일의 번호(db.js) — 0 이면 다시 맞춰야 한다
 let kinds = new Map(); let prefs = new Map(); let accts = new Map(); let index = new Map();
-let metas = new Map(); let sigKey = null;   // 대상 전용 · 묶음 계정의 만료일 · 메모(아래 putMetas) · 그 값의 지문 열쇠 { key, sealed }(봉인해 meta 표에)
+let metas = new Map(); let holds = new Map(); let sigKey = null;   // 대상 전용 · 묶음 계정의 만료일 · 메모(아래 putMetas) · 그 값의 지문 열쇠 { key, sealed }(봉인해 meta 표에)
 let fail = null;                 // 읽지 못한 이유 { code, reason }
 let readFailAt = 0;              // 열리기는 하는데 읽다가 깨진 때 — 서버마다 다시 열어 보지 않게 잠시 쉰다
 let rewriteAt = 0;               // 새로 만들어진 저장소에 메모리를 다시 쓰지 못한 때
@@ -48,10 +48,10 @@ let sawUnreadable = false; let mayBeLost = false;   // 못 읽던 저장소가 �
 /** 저장소 폴더에 있어야 할 여유 — 계정 한 줄 · 이력 · -wal 의 새 쪽들. */
 const SPARE = 256 * 1024;
 
-function wipe() { loaded = false; gen = 0; kinds = new Map(); prefs = new Map(); accts = new Map(); index = new Map(); metas = new Map(); sigKey = null; fail = null; rewriteAt = 0; readFailAt = 0; }
+function wipe() { loaded = false; gen = 0; kinds = new Map(); prefs = new Map(); accts = new Map(); index = new Map(); metas = new Map(); holds = new Map(); sigKey = null; fail = null; rewriteAt = 0; readFailAt = 0; }
 export function _resetKvAccountsForTest() { wipe(); sawUnreadable = false; mayBeLost = false; }
 
-const hasAny = () => loaded && !!(kinds.size || prefs.size || accts.size || metas.size);
+const hasAny = () => loaded && !!(kinds.size || prefs.size || accts.size || metas.size || holds.size);
 function policyMode() { try { const m = secretsPolicyCached()?.mode; return m === 'plain' || m === 'encrypted' ? m : ''; } catch { return ''; } }
 
 /* ── 읽기 ─────────────────────────────────────────────────────── */
@@ -75,8 +75,9 @@ function readAll(db) {
   for (const r of db.all('SELECT * FROM kv_pref')) p.set(r.key, { name: r.name, ord: r.ord, hidden: !!r.hidden });
   for (const r of db.all('SELECT * FROM kv_acct')) a.set(r.id, openAcct(r));
   const m = new Map(); for (const r of db.all('SELECT * FROM kv_meta')) m.set(r.place, { place: r.place, expires: Number.isFinite(r.expires) ? r.expires : null, note: r.note, sig: r.sig, updatedAt: r.updated_at, updatedBy: r.updated_by });
+  const h = new Map(); for (const r of db.all('SELECT * FROM kv_hold')) h.set(r.id, { id: r.id, place: r.place, info: r.info, sealed: r.sealed, importId: r.import_id, createdAt: r.created_at, createdBy: r.created_by, until: r.until, triedAt: r.tried_at ?? null, triedOn: r.tried_on, why: r.why, rejected: !!r.rejected });
   const sealed = db.get('SELECT v FROM meta WHERE k = ?', 'sigKey')?.v || ''; const o = sealed ? sigKey?.sealed === sealed ? { ok: true, value: sigKey.key } : openStrict(sealed) : null;
-  return { k, p, a, m, s: o?.ok ? { key: o.value, sealed } : null };
+  return { k, p, a, m, h, s: o?.ok ? { key: o.value, sealed } : null };
 }
 /** 표지에 적어 둔 수보다 줄이 적은가 — 표만 사라졌거나 일부만 살린 파일이다. ‘계정 없음’ 으로 읽으면 다른 계정이 조용히 쓰인다(재현). 옛 표지(시각만)는 모른다. */
 function shortOf(db, { k, a }) {
@@ -84,8 +85,8 @@ function shortOf(db, { k, a }) {
   return !!m && (k.size < Number(m[1]) || a.size < Number(m[2]));
 }
 class RowsLost extends Error {}
-function take({ k, p, a, m, s }) {
-  kinds = k; prefs = p; accts = a; metas = m; sigKey = s; index = new Map([...a.values()].map((x) => [byKey(x.corp, x.kind), x]));
+function take({ k, p, a, m, h, s }) {
+  kinds = k; prefs = p; accts = a; metas = m; holds = h; sigKey = s; index = new Map([...a.values()].map((x) => [byKey(x.corp, x.kind), x]));
   loaded = true; fail = null; readFailAt = 0;
 }
 /** 봉인한 프로세스가 쌓였으면 지금 세션 키로 다시 봉인한다(열 때 salt 마다 scrypt 약 0.1초 — own.js 와 같은 규칙). 실패는 다음에. */
@@ -143,6 +144,7 @@ function putBack(o, now) {
       for (const [key, p] of prefs) o.db.run('INSERT OR REPLACE INTO kv_pref (key, name, ord, hidden) VALUES (?, ?, ?, ?)', key, p.name, p.ord ?? null, p.hidden ? 1 : 0);
       for (const a of accts.values()) insAcct(o.db, a, a.sealed);
       for (const x of metas.values()) insMeta(o.db, x); if (metas.size && sigKey) insSigKey(o.db, sigKey);
+      for (const x of holds.values()) insHold(o.db, x);
       mark(o.db, now, kinds.size, accts.size);
     }, { wait: false });
     o.db.checkpoint();
@@ -158,6 +160,7 @@ const insAcct = (db, a, sealed) => db.run('INSERT OR REPLACE INTO kv_acct (id, c
   a.id, a.corp, a.kind, assertSealed(sealed), a.note || '', a.pwSetAt ?? null, a.verifiedAt ?? null, a.verifiedOn || '', a.createdAt, a.createdBy || '', a.updatedAt, a.updatedBy || '', a.stop ? JSON.stringify(a.stop) : null);
 
 const insMeta = (db, x) => db.run('INSERT OR REPLACE INTO kv_meta (place, expires, note, sig, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)', x.place, x.expires ?? null, x.note || '', x.sig || '', x.updatedAt, x.updatedBy || '');
+const insHold = (db, x) => db.run('INSERT OR REPLACE INTO kv_hold (id, place, info, sealed, import_id, created_at, created_by, until, tried_at, tried_on, why, rejected) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', x.id, x.place, x.info, x.sealed, x.importId || '', x.createdAt, x.createdBy || '', x.until, x.triedAt ?? null, x.triedOn || '', x.why || '', x.rejected ? 1 : 0);
 const insSigKey = (db, s) => db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'sigKey', assertSealed(s.sealed));
 
 /** 화면용 상태(비밀 없음). stale — 메모리의 것으로 붙고 있다(저장은 막힘). */
@@ -409,15 +412,111 @@ export const metaSeen = (place) => { const x = metas.get(place); return x ? [x.e
 /** 여러 자리를 한 트랜잭션으로. 만료일도 메모도 비우면 줄을 지운다. live — 다 읽은 바탕의 지금 자리들(없어진 대상의 줄을 함께 지운다). */
 export function putMetas(list, { by = '', now = Date.now(), live = null } = {}) {
   const no = kvWriteIssue({ secret: true, now }); if (no) return no;
+  const p = metaPlan(list, { by, now, live }); return p.ok ? write(now, p.log, p.put, { secret: true }) : p;
+}
+function metaPlan(list, { by, now, live }) {
   const rows = list.map((x) => ({ place: t(x.place, 600), expires: x.expires ?? null, note: t(x.note, 200), sig: t(x.sig, 64), updatedAt: now, updatedBy: t(by, 64) })); const gone = live ? [...metas.keys()].filter((p) => live.gone(p)) : [];
   const plus = rows.filter((x) => (x.expires || x.note) && !metas.has(x.place)).length; if (metas.size - gone.length + plus > MAX_METAS) return { ok: false, status: 409, code: 'too-many', reason: `만료일 · 메모는 ${MAX_METAS.toLocaleString()}곳까지 적습니다.` };
   const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '없음'); const key = sigKey;
   const log = rows.filter((x) => { const c = metas.get(x.place); return (c?.expires ?? null) !== x.expires || (c?.note || '') !== x.note; }).map((x) => ({ target: x.place.slice(2), event: 'meta-changed', by, detail: `만료일 ${day(x.expires)}` }));
-  return write(now, log, (db) => {
+  return { ok: true, log, put: (db) => {
     if (key) insSigKey(db, key);
     for (const x of rows) if (x.expires || x.note) insMeta(db, x); else db.run('DELETE FROM kv_meta WHERE place = ?', x.place);
     for (const p of gone) db.run('DELETE FROM kv_meta WHERE place = ?', p);
+  } };
+}
+
+/* ── 가져오기 — 대기 계정 · 이력 ───────────────────────────────
+ * 여러 대상에 걸리는 행(구분 전체 · 묶음)은 가져오기가 바로 쓰지 않는다: 봉인해 **대기**(kv_hold)로 두고, 한 대에 먼저 붙어 보고 성공했을 때만 그 계정의 저장 함수가 쓴다(시안 ⑤). 대기는 접속에 쓰이지 않는다.
+ *   쓰이지 않는 비밀번호를 오래 두지 않는다 — HOLD_MS 가 지나면 지운다. 같은 자리에 새로 가져오면 갈아 끼운다(자리마다 하나 · **id 는 언제나 새것** — 이어 쓰면 도는 접속 시험의 옛 결과가 새 값에 적힌다: 재현).
+ *   대상 한 개짜리 행도 **같은 계정을 여러 대상에 쓰는 것**(도메인 계정 · 같은 계정의 네트워크 장비)은 대기 하나로 묶는다(info.refs = 그 대상들). 뒤의 가져오기가 같은 대상을 적으면 앞 대기에서 그 대상을 뺀다 — 한 대상을 두 대기가 기다리지 않는다.
+ *   이력(kv_import)에는 누가 · 언제 · 파일 이름 · 구분별 건수뿐이다(값 · 계정 이름 · 대상 이름 없음).
+ */
+export const HOLD_MS = 7 * 86_400_000; export const MAX_HOLDS = 500; const MAX_IMPORTS = 500;
+/** 화면에 싣는 대상 이름의 수 — 지우기를 묻는 창이 무엇을 지우는지 말할 만큼. */
+const HOLD_NAMES = 5;
+/** 대기에 든 대상의 목록(refs)은 싣지 않는다 — 수(n) · 첫 대상(first) · 앞의 이름 몇 개(names). 셋 다 **지금 남아 있는 대상**의 것이다. */
+const holdView = (h) => { const { refs, names, ...info } = parse(h.info) || {}; return { id: h.id, place: h.place, ...info, ...(Array.isArray(refs) ? { n: refs.length, names: (names || []).slice(0, HOLD_NAMES) } : {}), importId: h.importId, createdAt: h.createdAt, createdBy: h.createdBy, until: h.until, triedAt: h.triedAt, triedOn: h.triedOn, why: h.why, rejected: h.rejected }; };
+/** 대기 하나의 이름 — 대기 목록 · 시험 결과 줄 · 감사가 같은 말을 쓴다(‘대상 4대’ 만으로는 어느 것인지 몰랐다). h — holdView 의 모양. */
+export const holdName = (h) => (h.scope === 'group' ? `묶음 ‘${h.group}’` : h.scope !== 'many' ? '구분 전체' : !h.first ? `대상 ${h.n}대` : h.n > 1 ? `${h.first} 외 ${h.n - 1}대` : h.first);
+/** 남은 대상만으로 info 를 다시 — refs 와 names 는 나란하다. */
+const keepIn = (info, has) => { const at = info.refs.map((x, i) => (has(x) ? i : -1)).filter((i) => i >= 0); const names = at.map((i) => info.names?.[i] || ''); return { ...info, refs: at.map((i) => info.refs[i]), names, first: names[0] || (at[0] === 0 ? info.first : '') || '' }; };
+/** 대기 하나가 몇 건인가 — 같은 계정을 여러 대상에 넣는 것은 대상 수. 계정이 이미 저장된 것(승인만 남음)은 지워져도 잃는 것이 없다. */
+const lostOf = (h) => { const x = parse(h.info) || {}; return x.saved ? 0 : Array.isArray(x.refs) ? x.refs.length : 1; };
+/** 기한이 지나 지운 수를 그 가져오기의 이력에 더한다 — 적지 않으면 ‘기다리던 40건’ 이 어디로 갔는지 아무도 모른다. */
+function addExpired(db, xs) {
+  const n = new Map(); for (const h of xs) { const k = lostOf(h); if (h.importId && k) n.set(h.importId, (n.get(h.importId) || 0) + k); }
+  for (const [id, k] of n) { const r = db.get('SELECT counts FROM kv_import WHERE id = ?', id); const c = r ? parse(r.counts) || {} : null; if (c) db.run('UPDATE kv_import SET counts = ? WHERE id = ?', JSON.stringify({ ...c, expired: (Number(c.expired) || 0) + k }), id); }
+}
+/** 이 가져오기가 새로 쓸 수 있는 대기 자리 — 갈아 끼우는 것(같은 자리 · 대상을 모두 가져가는 것)과 시한이 지난 것은 비는 자리다. 미리보기 · 적용의 앞 판정 · 쓰기가 같은 함수를 쓴다. */
+export function holdRoom({ places = [], refs = [], now = Date.now() } = {}) {
+  sync(now); const at = new Set(places); const took = new Set(refs); let n = 0;
+  for (const h of holds.values()) { if (h.until <= now || at.has(h.place)) continue; const xs = took.size ? parse(h.info)?.refs : null; if (Array.isArray(xs) && xs.every((x) => took.has(x))) continue; n += 1; }
+  return Math.max(0, MAX_HOLDS - n);
+}
+export const HOLDS_FULL = (need, room) => `한 대 먼저 확인할 계정이 ${need.toLocaleString()}개인데 남은 자리는 ${room.toLocaleString()}개입니다(모두 ${MAX_HOLDS}개까지) — 접속 시험을 끝내거나 대기를 지운 뒤 나눠 올리세요. 저장하지 않았습니다.`;
+/** 여러 대상을 묶은 대기에 지금 남아 있는 대상들 — 봉인 안의 목록이 아니라 이것이 맞다(뒤의 가져오기가 뺀다). */
+export const holdRefs = (id) => { const x = parse(holds.get(t(id, 32))?.info)?.refs; return new Set(Array.isArray(x) ? x : []); };
+/** 대기 중인 계정(비밀 없음 · 시한이 지난 것은 빼고 센다 — 지우는 것은 purgeHolds). 저장소를 못 읽으면 null. */
+export function listHolds({ now = Date.now() } = {}) { return sync(now) === 'unreadable' ? null : [...holds.values()].filter((h) => h.until > now).sort((a, b) => a.createdAt - b.createdAt || a.place.localeCompare(b.place)).map(holdView); }
+/** 그 대기가 아직 있는가 — 지워졌거나(사람 · 시한) 같은 자리를 새로 가져왔으면 거짓. 로그인하고 돌아와 저장하기 바로 앞에서 본다. */
+export function hasHold(id, { now = Date.now() } = {}) { if (sync(now) === 'unreadable') return false; const h = holds.get(t(id, 32)); return !!h && h.until > now; }
+/** 대기 하나의 내용(비밀 포함 — 저장 함수에 넘길 때만). 봉인 안의 자리가 줄의 자리와 다르면 열지 않는다. */
+export function openHold(id, { now = Date.now() } = {}) {
+  sync(now); const h = holds.get(t(id, 32)); if (!h || h.until <= now) return { ok: false, status: 404, code: 'not-found', reason: '대기 중인 계정을 찾을 수 없습니다(시한이 지났거나 이미 처리됨).' };
+  const o = openStrict(h.sealed); const v = o.ok ? parse(o.value) : null; if (!v || v.place !== h.place) return { ok: false, status: 503, code: 'hold-lost', reason: '대기 중인 계정을 열지 못했습니다 — 지우고 다시 가져오세요.' };
+  return { ok: true, hold: holdView(h), item: v.item };
+}
+/** 가져오기 한 번의 키볼트 쪽 쓰기 — 만료일 · 메모 · 대기 · 이력을 한 트랜잭션으로. holds — {place, info, item}[] · refs — 이 가져오기가 다루는 대상 전부(앞 대기에서 뺀다) · record — {file, total, kinds, counts}. */
+export function putImport({ metas: list = [], holds: put = [], refs = [], record }, { by = '', now = Date.now(), live = null } = {}) {
+  const no = kvWriteIssue({ secret: true, now }); if (no) return no;
+  const m = metaPlan(list, { by, now, live }); if (!m.ok) return m; const id = `im_${crypto.randomBytes(6).toString('hex')}`; const late = [...holds.values()].filter((h) => h.until <= now); const old = late.map((h) => h.id); const took = new Set(refs); const cut = []; const gone = [];
+  if (took.size) for (const h of holds.values()) { if (h.until <= now) continue; const info = parse(h.info); if (!Array.isArray(info?.refs)) continue; const left = keepIn(info, (x) => !took.has(x)); if (left.refs.length === info.refs.length) continue; if (left.refs.length) cut.push([h.id, JSON.stringify(left)]); else { gone.push(h); old.push(h.id); } }
+  const room = holdRoom({ places: put.map((x) => x.place), refs, now }); if (put.length > room) return { ok: false, status: 409, code: 'too-many', reason: HOLDS_FULL(put.length, room) };
+  let rows; try { rows = put.map((x) => ({ id: `hd_${crypto.randomBytes(6).toString('hex')}`, place: x.place, info: JSON.stringify(x.info), sealed: assertSealed(sealAlways(JSON.stringify({ place: x.place, item: x.item }))), importId: id, createdAt: now, createdBy: t(by, 64), until: now + HOLD_MS })); } catch (e) { return { ok: false, status: 503, code: 'seal-failed', reason: `${failOf(e).reason} 저장하지 않았습니다.` }; }
+  const log = [...m.log, ...gone.map((h) => ({ target: h.place, event: 'hold-removed', by, detail: '새로 가져온 것으로 갈아 끼움' })), ...late.map((h) => ({ target: h.place, event: 'hold-expired', by: '', detail: '' })), ...rows.map((x) => { const h = holdView(x); return { target: x.place, event: 'hold-added', by, detail: h.scope === 'many' ? `${h.corpName} · ${h.kindName} · ${holdName(h)}` : '' }; }), { target: `import:${id}`, event: 'imported', by, detail: `${record.total}행` }];
+  const w = write(now, log, (db) => {
+    m.put(db); addExpired(db, late); for (const x of old) db.run('DELETE FROM kv_hold WHERE id = ?', x); for (const [x, info] of cut) db.run('UPDATE kv_hold SET info = ? WHERE id = ?', info, x); for (const x of rows) insHold(db, x);   /* 같은 자리의 옛 줄은 place UNIQUE 라 이 INSERT OR REPLACE 가 지운다 */
+    db.run('INSERT INTO kv_import (id, ts, by, file, total, kinds, counts) VALUES (?, ?, ?, ?, ?, ?, ?)', id, now, t(by, 64), t(record.file, 200), record.total, JSON.stringify(record.kinds), JSON.stringify(record.counts));
+    db.run('DELETE FROM kv_import WHERE id NOT IN (SELECT id FROM kv_import ORDER BY ts DESC, id DESC LIMIT ?)', MAX_IMPORTS);
   }, { secret: true });
+  return w.ok ? { ok: true, id, holds: rows.map((x) => x.id) } : w;
+}
+/** 이력의 ‘접속 시험을 기다린 계정’ 수를 고친다 — 한 번에 적을 때는 바로 저장될 것까지 센 수다(붙을 서버가 없는지는 저장해 봐야 안다). 못 고치면 수가 클 뿐이라 가져오기를 실패로 만들지 않는다. */
+export function noteImportHeld(id, held, { now = Date.now() } = {}) {
+  return write(now, [], (db) => { const r = db.get('SELECT counts FROM kv_import WHERE id = ?', t(id, 32)); if (r) db.run('UPDATE kv_import SET counts = ? WHERE id = ?', JSON.stringify({ ...(parse(r.counts) || {}), held }), t(id, 32)); });
+}
+/** 대기의 내용을 바꾼다(계정은 저장됐고 승인만 남았다 — 비밀을 버린다). 시한은 그대로. */
+export function rewriteHold(id, item, { by = '', now = Date.now() } = {}) {
+  const no = kvWriteIssue({ secret: true, now }); if (no) return no; const h = holds.get(t(id, 32)); if (!h) return { ok: false, status: 404, code: 'not-found', reason: '대기 중인 계정을 찾을 수 없습니다.' }; void by;
+  let sealed; try { sealed = assertSealed(sealAlways(JSON.stringify({ place: h.place, item }))); } catch (e) { return { ok: false, status: 503, code: 'seal-failed', reason: `${failOf(e).reason} 저장하지 않았습니다.` }; }
+  return write(now, [], (db) => db.run('UPDATE kv_hold SET sealed = ?, info = ? WHERE id = ?', sealed, JSON.stringify({ ...(parse(h.info) || {}), saved: true }), h.id), { secret: true });
+}
+/** 대기에 이 대상들만 남긴다(나머지는 저장이 끝났다) — 값은 봉인된 그대로. 목록을 받지 못한 대상을 버리지 않게(저장과 한 덩어리로 부른다). */
+export function keepHold(id, refs, { by = '', why = '', on = '', now = Date.now() } = {}) {
+  const no = kvWriteIssue({ now }); if (no) return no; const h = holds.get(t(id, 32)); const info = h ? parse(h.info) : null; if (!Array.isArray(info?.refs)) return { ok: false, status: 404, code: 'not-found', reason: '대기 중인 계정을 찾을 수 없습니다.' };
+  const has = new Set(refs); const next = keepIn(info, (x) => has.has(x));
+  return write(now, [{ target: h.place, event: 'hold-applied', by, detail: `대상 ${info.refs.length - next.refs.length}대 저장 · ${next.refs.length}대는 기다림` }], (db) => db.run('UPDATE kv_hold SET info = ?, tried_at = ?, tried_on = ?, why = ? WHERE id = ?', JSON.stringify(next), now, t(on, 128), t(why, 300), h.id));
+}
+/** 대기를 지운다(저장이 끝났거나 · 사람이 지웠거나). event — 이력에 적을 까닭. */
+export function dropHolds(ids, { by = '', now = Date.now(), event = 'hold-removed' } = {}) {
+  const no = kvWriteIssue({ now }); if (no) return no; const xs = ids.map((id) => holds.get(t(id, 32))).filter(Boolean); if (!xs.length) return { ok: true, n: 0 };
+  const w = write(now, xs.map((h) => ({ target: h.place, event, by })), (db) => { if (event === 'hold-expired') addExpired(db, xs); for (const h of xs) db.run('DELETE FROM kv_hold WHERE id = ?', h.id); }); return w.ok ? { ok: true, n: xs.length } : w;
+}
+/** 시한이 지난 대기를 지운다 — 쓰이지 않는 비밀번호를 남기지 않는다. 지울 것이 없으면 저장소에 손대지 않는다. */
+export function purgeHolds({ now = Date.now() } = {}) { sync(now); const xs = [...holds.values()].filter((h) => h.until <= now).map((h) => h.id); return xs.length ? dropHolds(xs, { now, event: 'hold-expired' }) : { ok: true, n: 0 }; }
+let _purge = null; let _purgeWhy = '';
+/** 한 시간마다 시한이 지난 대기를 지운다(화면을 아무도 열지 않아도) — 지울 것이 없으면 파일에 손대지 않는다. 못 지우면 같은 말은 한 번만 남기고 다음 틱에 다시 해 본다. */
+export function startHoldPurge({ everyMs = 3_600_000 } = {}) {
+  if (_purge) return; _purge = setInterval(() => { let why = ''; try { const r = purgeHolds(); if (r.ok && r.n) console.log(`[키볼트] 시한이 지난 접속 시험 대기 ${r.n}건을 지웠습니다.`); if (!r.ok) why = String(r.reason || r.code || '').slice(0, 160); } catch (e) { why = String(e?.code || e?.name || 'Error').slice(0, 60); } if (why && why !== _purgeWhy) console.warn(`[키볼트] 시한이 지난 접속 시험 대기를 지우지 못했습니다: ${why}`); _purgeWhy = why; }, everyMs); _purge.unref?.();
+}
+export function _stopHoldPurgeForTest() { clearInterval(_purge); _purge = null; _purgeWhy = ''; }
+/** 한 대에 붙어 보지 못한 까닭을 적는다(값 없음). 닿지 않은 것은 다시 해 볼 수 있고, 거부된 것(rejected)은 다시 보내지 않는다 — 지우고 고친 파일로 다시 가져온다. */
+export function noteHold(id, { on = '', why = '', rejected = false, now = Date.now() } = {}) { sync(now); const h = holds.get(t(id, 32)); return h ? write(now, [], (db) => db.run('UPDATE kv_hold SET tried_at = ?, tried_on = ?, why = ?, rejected = ? WHERE id = ?', now, t(on, 128), t(why, 300), rejected ? 1 : 0, h.id)) : { ok: false, status: 404, code: 'not-found' }; }
+/** 가져오기 이력 — 최근 것부터. expired — 기다리다 기한이 지나 지운 수(대상 수). 못 읽으면 null. */
+export function listImports({ limit = 100 } = {}) {
+  const mode = sync(); if (mode === 'off' || mode === 'absent') return []; const o = openVaultDb(); if (!o.ok) return null;
+  try { return o.db.all('SELECT * FROM kv_import ORDER BY ts DESC, id DESC LIMIT ?', Math.max(1, Math.min(MAX_IMPORTS, limit))).map((r) => { const { expired = 0, ...counts } = parse(r.counts) || {}; return { id: r.id, at: r.ts, by: r.by, file: r.file, total: r.total, kinds: parse(r.kinds) || [], counts, expired: Number(expired) || 0 }; }); } catch (e) { if (isCorruptError(e)) dropVaultDb(); return null; }
 }
 
 /**
@@ -438,14 +537,14 @@ export function removedAccts() {
   if (sync() !== 'on') return new Set(); const o = openVaultDb(); if (!o.ok) return new Set();
   try { return new Set(o.db.all("SELECT detail FROM kv_log WHERE event = 'acct-removed'").map((r) => String(r.detail))); } catch (e) { if (isCorruptError(e)) dropVaultDb(); return new Set(); }
 }
-/** 변경 이력(값 없음) — 최근 것부터. own(대상 전용 — hist)과 구분 · 구분 계정(kv_log)을 시각으로 합친다. 못 읽으면 null. */
+/** 변경 이력(값 없음) — 최근 것부터. file — 가져온 파일의 이름(그 사건의 것만). own(대상 전용 — hist)과 구분 · 구분 계정(kv_log)을 시각으로 합친다. 못 읽으면 null. */
 export function vaultHistory({ limit = 200 } = {}) {
   const mode = sync(); if (mode === 'off' || mode === 'absent') return [];
   const o = openVaultDb(); if (!o.ok) return null;
   const n = Math.max(1, Math.min(1000, limit));
   try {
-    const a = o.db.all('SELECT ts, target, event FROM hist ORDER BY id DESC LIMIT ?', n).map((r) => ({ ...r, by: '', detail: '' }));
-    const b = o.db.all('SELECT ts, target, event, by, detail FROM kv_log ORDER BY id DESC LIMIT ?', n);
+    const a = o.db.all(`SELECT ts, target, event, ${o.db.histBy ? 'by' : "'' AS by"} FROM hist ORDER BY id DESC LIMIT ?`, n).map((r) => ({ ...r, detail: '' }));
+    const b = o.db.all("SELECT l.ts, l.target, l.event, l.by, l.detail, i.file FROM kv_log l LEFT JOIN kv_import i ON l.event = 'imported' AND l.target = 'import:' || i.id ORDER BY l.id DESC LIMIT ?", n).map(({ file, ...r }) => (file ? { ...r, file } : r));
     return [...a, ...b].sort((x, y) => y.ts - x.ts).slice(0, n);
   } catch (e) { if (isCorruptError(e)) dropVaultDb(); return null; }
 }
