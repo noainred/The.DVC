@@ -193,11 +193,13 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       // 19회차 PN-M1: su 가 새 값을 묻지 않고 받아 줬다('pw-unasked' — linux.js trySu) — '검증됨' 이 아니다(검증 대기 · 사유 pw-unasked). 어느 길이 묻지 않았는지 메모에(값 없음)
       // 20회차(반증 R20-M3 — 재현 · 사용자 결정 2026-12-25 '해시 대조로 확인'): 변경은 root 권한으로 이미 나갔다 — 그 권한으로 shadow 해시를 새 값과 대조한다(nologin 계정과 같은 길 ·
-      //   PAM 에 값을 보내지 않는다 — 묻지 않는 su 와 무관한 근거). 19회차 판은 여기서 '검증 대기' 에 머물러 사람이 검증을 눌러도 풀 길이 없었다(저장 계정은 옛 값 그대로).
-      //   같으면 변경됨(사유 su-unasked-hash — 로그인 확인이 아님을 밝힌다) · 다르면 거부(되돌리기 규칙 그대로) · 판정 못 하면 예전처럼 검증 대기 · pw-unasked.
+      //   바꾼 값은 PAM 에 보내지 않는다 — 묻지 않는 su 와 무관한 근거 · 승격 방식이 sudo · su 면 승격 비밀번호는 그 승격에 나간다 — 21회차 R21-L7 정정). 19회차 판은 여기서 '검증 대기' 에 머물러 사람이 검증을 눌러도 풀 길이 없었다(저장 계정은 옛 값 그대로).
+      //   같으면 변경됨(사유 su-unasked-hash — 로그인 확인이 아님을 밝힌다) · 그 밖은 예전처럼 검증 대기 · pw-unasked.
       if (v === 'pw-unasked' && bySu && typeof session.verifyHash === 'function' && survey.escalation && survey.escalation !== 'none' && !gone()) {
         const h = await session.verifyHash({ escalation: survey.escalation, loginPw, rootPw, account: a, value: newValue }).catch(() => 'unknown');
-        if (h === 'ok') { v = 'ok'; how = 'su-unasked-hash'; } else if (h === 'reject') v = 'reject';
+        //   21회차(반증 R21-L2): '다름' 은 근거로 쓰지 않는다 — 승격 명령이 승격 비밀번호 줄을 읽지 않으면(sudo 의 명령별 NOPASSWD 등 — 추정) 그 줄이 값으로 읽혀 맞는 값이 '다름' 이 되고
+        //   되돌리기까지 부른다. '같음' 만 변경됨 · 그 밖은 예전처럼 검증 대기 · pw-unasked(사람이 확인).
+        if (h === 'ok') { v = 'ok'; how = 'su-unasked-hash'; }
       }
       if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);   // 해시로도 판정하지 못한 것만 메모(해시로 확인됐으면 사유 글이 그 사실을 말한다)
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
@@ -336,7 +338,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
       // 19회차 PN-M1: su 가 묻지 않고 받아 줬다 — 그 값은 인증에 쓰이지 않았다(값 줄이 표준 입력에 그대로 남음 · linux.js trySu): '검증됨' 이 아니고(검증 대기 · pw-unasked) 보낸 것도 아니다.
       //   해시 대조로 내려가지 않는다(nologin 계정이 아니다 — su 가 받아 줬다).
       //   20회차(R20-M3 · 사용자 결정 '해시 대조로 확인'): 그 뒤 root 권한이 있으면 shadow 해시로 대조한다(보낸 것으로 적지 않는다 — PAM 에 값이 가지 않는다 · 판정 못 하면 pw-unasked 그대로).
-      if (login === 'pw-unasked') { log.unmark(v); if (!gone()) login = await nologinCheck(s, v, { anyShell: true }) || login; }
+      if (login === 'pw-unasked') { log.unmark(v); if (!gone() && await nologinCheck(s, v, { anyShell: true }) === 'ok') login = 'ok'; }   // 21회차 R21-L2: '같음' 만 근거
       else if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
     } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
     return login;

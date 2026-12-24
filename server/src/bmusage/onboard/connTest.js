@@ -63,7 +63,7 @@ async function testOnce(s0, a) {
   } catch (e) {
     const msg = String(e?.message || e);
     if (isPeerRejectText(msg)) return { ok: false, kind: 'hostkey', authKind: a.authKind, reason: '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 장비 신뢰에서 지문을 확인 · 승인하세요(무음 신뢰 없음).' };
-    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', authKind: a.authKind, reason: '인증이 거부됐습니다 — 인증 정지 후보입니다(자동 재시도 없음 · 주기 수집은 이미 멈춰 있지 않으면 다음 거부에서 멈춥니다). 키 · 계정을 확인하세요.' };
+    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', authKind: a.authKind, reason: `인증이 거부됐습니다 — 인증 정지 후보입니다(자동 재시도 없음 · 주기 수집은 이미 멈춰 있지 않으면 다음 거부에서 멈춥니다). 키 · 계정을 확인하세요.${e?.sshSecondFactor === true ? ` ${msg.slice(0, 200)}` : ''}` };   // 21회차 R21-L6: 2단계 서버면 그 까닭
     return { ok: false, kind: 'connect', authKind: a.authKind, reason: `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 120)})`, ...(logged ? { loggedIn: true } : sent ? { passwordSent: true } : {}) };
   }
 }

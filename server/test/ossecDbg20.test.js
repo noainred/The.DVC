@@ -117,7 +117,7 @@ test('M3 변경 — 바꾼 계정의 su 가 묻지 않으면 root 권한으로 �
   assert.match(C.REASONS['su-unasked-hash'], /해시/);
   s = m3Session({ hash: 'reject' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
-  assert.equal(r.accounts?.[0]?.state, 'check', '해시가 다르면 거부(되돌리기 규칙)');
+  assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason], ['verify-pending', 'pw-unasked'], '21회차 R21-L2: 해시 \'다름\' 은 근거로 쓰지 않는다(승격 줄이 값으로 읽힐 수 있다 — 되돌리기를 부르지 않음)');
   s = m3Session({ hash: 'unknown' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
   assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.unasked], ['verify-pending', 'pw-unasked', ['su:root']], '판정 못 하면 예전처럼');
@@ -128,6 +128,9 @@ test('M3 검증 — 사람이 다시 누른 검증도 su 가 묻지 않으면 �
   const v = await E.verifyTarget({ ...s.ch, open: async () => ({ login: 'ok', session: s.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
   assert.equal(v.state, 'changed', `수정 전: verify-pending — ${JSON.stringify(v)}`);
   assert.deepEqual(v.unsent, ['root'], 'PAM 에 값이 가지 않았다');
+  const s3 = m3Session({ hash: 'reject' });
+  const v3 = await E.verifyTarget({ ...s3.ch, open: async () => ({ login: 'ok', session: s3.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
+  assert.equal(v3.state, 'verify-pending', '검증 길도 \'다름\' 은 근거가 아니다(21회차 R21-L2)');
   const s2 = m3Session({ hash: 'unknown' });
   const v2 = await E.verifyTarget({ ...s2.ch, open: async () => ({ login: 'ok', session: s2.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
   assert.equal(v2.state, 'verify-pending');
@@ -177,4 +180,83 @@ test('L2 — NUL 이 든 값은 su · 변경 명령에 넣지 않는다(PW_BAD_V
   }
   assert.equal(execs, 0, '수정 전: NUL 하나짜리는 셸에 나가 묻지 않는 su 에서 ok');
   assert.equal(await LX.trySu(sh, 'root', 'Ok#1'), 'ok', '보통 값은 그대로');
+});
+
+/* ── 21회차(반증 R21) ── */
+test('21회차 R21-L5(시험 공백 Y11 · Y12 · Y10) — 해시 대조에 승격 비밀번호가 맞게 들어간다 · su 길이 아닌 pw-unasked 에는 해시를 돌리지 않는다', async () => {
+  // 변경 길 — 승격 sudo(비밀번호 필요): loginPw = 로그인 계정의 지금 값
+  const seen = [];
+  const s = m3Session(); s.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'sudo', accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
+  s.session.trySudo = async (pw) => (pw === 'old' ? 'ok' : 'reject');
+  s.session.verifyHash = async (p) => { seen.push([p.account, p.escalation, p.loginPw === 'old', p.value === 'NewRoot#1']); return 'ok'; };
+  const r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
+  assert.equal(r.accounts?.[0]?.reason, 'su-unasked-hash', JSON.stringify(r));
+  assert.deepEqual(seen, [['root', 'sudo', true, true]], '승격 비밀번호는 로그인 값 · 대조 값은 새 값');
+  // 검증 길 — 경유 값이 승격 비밀번호
+  const seen2 = [];
+  const s2 = m3Session(); s2.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'none', accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
+  s2.session.trySudo = async (pw) => (pw === 'old' ? 'ok' : 'reject');
+  s2.session.verifyHash = async (p) => { seen2.push([p.escalation, p.loginPw === 'old', p.value === 'NewRoot#1']); return 'ok'; };
+  const v = await E.verifyTarget({ ...s2.ch, open: async () => ({ login: 'ok', session: s2.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
+  assert.equal(v.state, 'changed');
+  assert.deepEqual(seen2, [['sudo', true, true]]);
+  // 로그인 계정 자신의 새 값이 '묻지 않고 받아 줌'(통로 pw-unasked — su 길이 아님) — 해시를 돌리지 않는다(그 길은 로그인 확인이다)
+  const calls = [];
+  const s3 = m3Session(); s3.session.verifyHash = async () => { calls.push('verifyHash'); return 'ok'; };
+  const ch3 = { ...s3.ch, open: async (_t, a, v2) => (a === 'admin' && v2 === 'old' ? { login: 'ok', session: s3.session } : a === 'admin' ? { login: 'pw-unasked' } : { login: 'reject' }) };
+  const r3 = await E.runTarget(ch3, { ...M3T, want: { root: false, login: true }, plan: { admin: 'NewAdmin#1' } }, 'change', { onSent: async () => {} });
+  assert.deepEqual(calls, [], `su 길이 아니면 해시 대조를 하지 않는다 — ${JSON.stringify(r3)}`);
+  assert.equal(r3.accounts?.[0]?.state, 'verify-pending');
+});
+
+test('21회차 R21-M2 — 끊김 id 만 잇고 기록 자리는 새로: 관리자 해제 뒤의 장부 밖 거부가 버려지지 않는다(주기 실행은 건너뜀)', async () => {
+  ACCT._resetAcctMemoryForTest();
+  let NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000; const clock = () => NOW;
+  const book = new Map(); const hash = (d) => `${d?.username}\u0000${d?.password}`;
+  const guard = { markAuthStopped(id, dev, reason) { const p = book.get(id); const r = { since: p?.since ?? NOW, at: NOW, attempts: (p?.attempts || 0) + 1, reason, h: hash(dev) }; book.set(id, r); return r; }, clearAuthStop: (id) => book.delete(id), peekAuthStop(dev) { const r = book.get(dev.id); return r && r.h === hash(dev) ? r : null; }, authStopFor(dev) { return this.peekAuthStop(dev); }, unreadable: () => null };
+  const stopDev = (vc, x) => ({ id: `acct|${vc}|${x.username}`, username: x.username, password: x.password });
+  const authE = () => Object.assign(new Error('InvalidGuestLogin'), { authFailed: true, guestAuth: true });
+  const cr = { username: 'svc21', password: 'bad' };
+  const mk = (manual) => ACCT.createAcctRun({ concurrency: 1, guard, stopDev, manual, now: clock, validate: async () => { throw authE(); }, sessionOf: () => ({}) });
+  let logons = 0;
+  const tryOne = async (run, vc, vm, periodic = false) => {
+    if (periodic) { if (run.periodic(vc, cr).skip) return false; } else run.manualProbation?.(vc, cr);
+    const g = run.gateOf(cr); const rel = await run.acquire(g, vc);
+    try { if (run.blockedWhy(g, vc, cr)) return false; run.begin(g, vc, cr); try { logons += 1; await run.reject(g, vc, 'guest', vm); } finally { await run.end(g, vc); } return true; } finally { rel(); }
+  };
+  const R = mk(true); let i = 0; for (const vc of ['A', 'B', 'A', 'B', 'A', 'B']) await tryOne(R, vc, `vm${i++}`); R.close();
+  const base = logons;
+  NOW += 31 * 60_000; book.clear();   // 관리자 해제(정지 기록을 지움)
+  NOW += 60_000;
+  const r = await ACCT.acctOutsideTry(cr, { pass: `op-21:precheck:${NOW}`, now: clock });
+  assert.equal(r.go, true); ACCT.acctOutsideTold(r.ticket, 'reject', { now: NOW });
+  NOW += 31 * 60_000;
+  const P = mk(false); let j = 0; for (const vc of ['A', 'B', 'A', 'B', 'A', 'B']) await tryOne(P, vc, `pv${j++}`, true); P.close();
+  assert.equal(logons - base, 0, '해제 뒤의 새 거부는 근거다 — 주기 실행은 건너뜀(20회차 첫 판: 4 — 이어진 기록 자리가 해제로 읽혀 그 거부까지 버렸다)');
+});
+
+test('21회차 R21-L5(시험 공백 Y22 ~ Y24) — 실제 통로 셋(SSH open · 게스트 open · validate)이 주기 표지를 장부에 넘긴다', async () => {
+  ACCT._resetAcctMemoryForTest();
+  const at = Date.now() - ACCT.CRED_COOLDOWN_MS - 60_000;
+  const book = new Map();
+  const guard = { markAuthStopped(id, dev, reason) { const r = { since: at, at, attempts: 1, reason }; book.set(id, r); return r; }, clearAuthStop: (id) => book.delete(id), peekAuthStop: (dev) => book.get(dev.id) || null, authStopFor: (dev) => book.get(dev.id) || null, unreadable: () => null };
+  const cr = { username: 'chan21', password: 'Old#1' };
+  const run = ACCT.createAcctRun({ concurrency: 1, guard, stopDev: (vc, x) => ({ id: `acct|${vc}|${x.username}`, username: x.username, password: x.password }), now: () => at, sessionOf: () => ({}), validate: async () => { throw Object.assign(new Error('InvalidGuestLogin'), { guestAuth: true }); } });
+  for (const [vc, vm] of [['A', 'a1'], ['A', 'a2'], ['B', 'b1'], ['B', 'b2']]) {
+    const g = run.gateOf(cr); const rel = await run.acquire(g, vc);
+    try { if (run.blockedWhy(g, vc, cr)) continue; run.begin(g, vc, cr); try { await run.reject(g, vc, 'x', vm); } finally { await run.end(g, vc); } } finally { rel(); }
+  }
+  run.close();
+  const { createSshChannel } = await import('../src/pwrotate/chSsh.js');
+  const { createGuestChannel } = await import('../src/pwrotate/chGuest.js');
+  let sshCalls = 0; let guestCalls = 0;
+  const ssh = createSshChannel({ _withSsh: async () => { sshCalls += 1; throw new Error('닿으면 안 된다'); } });
+  const guest = createGuestChannel({ clientFor: async () => { guestCalls += 1; throw new Error('닿으면 안 된다'); }, _api: {}, pollMs: 1, runMs: 50 });
+  const tS = { key: 'bm:c21', host: '192.0.2.21', port: 22, family: 'linux' };
+  const tG = { key: 'vm:VC9:m21', family: 'linux', vcenterId: 'VC9', moref: 'm21' };
+  const o = { pass: 'op-c:verify:1', periodic: true };
+  assert.deepEqual((await ssh.open(tS, 'chan21', 'Old#1', o)).held?.why, 'acct-cut-auto', 'SSH open');
+  assert.deepEqual((await guest.open(tG, 'chan21', 'Old#1', o)).held?.why, 'acct-cut-auto', '게스트 open');
+  assert.equal(await guest.validate(tG, 'chan21', 'Old#1', o), 'held', '게스트 validate');
+  assert.deepEqual([sshCalls, guestCalls], [0, 0], '보내지 않았다');
 });

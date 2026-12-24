@@ -251,7 +251,7 @@ test('⑤ 엣지 회차 — 중앙이 묶음 args 에 표지를 싣고(비밀 �
   const pump = (async () => {
     while (!stop) {
       for (const job of E.takeEdgeJobs('e19')) {
-        argsSeen.push({ kind: job.kind, pass: job.args?.pass ?? null, secretHasPass: JSON.stringify(job.secretArgs || {}).includes(String(job.args?.pass || '\u0000')) });
+        argsSeen.push({ kind: job.kind, pass: job.args?.pass ?? null, periodic: job.args?.periodic === true, secretHasPass: JSON.stringify(job.secretArgs || {}).includes(String(job.args?.pass || '\u0000')) });
         const ch = recCh(servers, rec, { breakChange: job.kind === 'change' ? breakNext : false });
         const body = await W.runPwRotateJob(job, { _runBatch: (b, o) => X.runBatch(b, { ...o, _channels: ch }) });
         E.completeEdgeJob(job.id, 'e19', body);
@@ -278,6 +278,14 @@ test('⑤ 엣지 회차 — 중앙이 묶음 args 에 표지를 싣고(비밀 �
     const passes = new Set(rec.map((x) => x.pass));
     assert.deepEqual([...passes].sort(), [...new Set(argsSeen.map((a) => a.pass))].sort(), '통로가 본 표지 = 중앙이 실은 표지');
     assert.ok(ver.some((x) => x.account === 'admin' && x.afterSend), `엣지 첫 검증의 경유(보낸 예정 값) afterSend — ${JSON.stringify(ver)}(수정 전: false)`);
+    assert.equal(argsSeen.some((a) => a.periodic), false, '사람이 누른 묶음에는 주기 표시가 없다');
+    // 21회차 R21-L5(시험 공백 Y20 · Y21): 엣지가 도는 주기 재검증 — 중앙이 묶음 args 에 periodic 을 싣고 엣지 일꾼 → 실행기 → 엔진 → 통로까지 간다
+    assert.equal(row(op.id, rows[0].key).state, 'changed', JSON.stringify(row(op.id, rows[0].key)));
+    const n0 = argsSeen.length; const r0 = rec.length;
+    { const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done; }
+    const autoArgs = argsSeen.slice(n0); const autoRec = rec.slice(r0);
+    assert.ok(autoArgs.length >= 1 && autoArgs.every((a) => a.periodic), `엣지 묶음 args 의 periodic — ${JSON.stringify(autoArgs)}(수정 전: false)`);
+    assert.ok(autoRec.length >= 1 && autoRec.every((x) => x.periodic), `엣지 통로가 본 periodic — ${JSON.stringify(autoRec)}`);
     await R.closeOp(op.id, { cancel: true });
   } finally { stop = true; await pump; }
 });

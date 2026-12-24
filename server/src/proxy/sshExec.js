@@ -172,8 +172,9 @@ const PW_PROMPT_RE = /password|passwd|암호|비밀번호/i;
 // 20회차(반증 R20-L4 — 재현): ① 영어 코드 낱말의 경계는 '글자 · 숫자 · 밑줄 · 하이픈이 아닌 것'(\b 는 하이픈을 경계로 봐 'code-runner' · 'svc-code-deploy' 계정 이름을 코드로 읽었다) ·
 //   ② 비밀번호 낱말에 붙은 코드 낱말('OTPpassword' · 'password_otp')은 코드다 · ③ 코드 낱말 더함 — 1회용 · 일회 용 · 보안카드 · SecurID · Challenge · 2factor.
 //   모두 앵커 · 고정 낱말의 선택지뿐(중첩 반복 없음 — 길이는 위에서 200자로 자른다).
-const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|one[ -]?time|oath|2fa|mfa|2factor|two[ -]?factor|second[ -]factor|authenticator|yubikey|securid|challenge)';
-const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_-])${CODE_CORE}(?=$|[^a-z0-9_-])|코드|일회용|일회 ?용|1회 ?용|보안 ?카드|인증 ?번호|2 ?차|이차|2 ?단계`, 'i');
+// 21회차(반증 R21-L4): 낱말 더함 — duo · rsa · sms · 2-factor · secondfactor · dynamic · 일회성 · 추가 인증 · 임시 · 경계 글자에 점 · 역슬래시 · 빗금 · 따옴표를 더함(mfa.svc · CORP\\otp · svc.token 은 이름이다)
+const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|one[ -]?time|oath|2fa|mfa|2[ -]?factor|two[ -]?factor|second[ -]?factor|authenticator|yubikey|securid|challenge|duo|rsa|sms|dynamic)';
+const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_.\\\\/'-])${CODE_CORE}(?=$|[^a-z0-9_.\\\\/'-]|[.](?![a-z0-9]))|코드|일회용|일회 ?용|일회성|1회 ?용|보안 ?카드|인증 ?번호|추가 ?인증|임시|2 ?차|이차|2 ?단계`, 'i');
 const GLUED_CODE_RE = new RegExp(`(?:password|passwd)[_-]?${CODE_CORE}|${CODE_CORE}[_-]?(?:password|passwd)`, 'i');
 export function isPasswordPrompt(text) {
   const s = String(text ?? '').slice(0, 200);
@@ -182,18 +183,19 @@ export function isPasswordPrompt(text) {
   return !CODE_WORD_RE.test(bare) && !GLUED_CODE_RE.test(bare);
 }
 /*
- * 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인의 오류 셋 — 모두 **인증 실패 꼴**이다(level 'client-authentication' · 문구에 '인증 실패(authentication failed)' —
- *   isSshAuthError · isAuthFailureText 둘 다 참). 수집기 · 계정 탐침 · 연결 시험은 예전처럼 거부로 보고 주기 수집을 멈춘다(문구만 실려 가는 엣지 결과 · 글로 가르는 호출부도 같은 답).
- * 20회차(반증 R20-H1 — 재현 · 사용자 결정 2026-12-25 '이번엔 예전 꼴'): 19회차 판은 둘째 대화부터의 오류를 인증 실패 꼴이 아니게 만들어(level 없음 · 글에 인증 실패 낱말 없음)
- *   주기 수집기 넷(GPU 게스트 폴 · 스토리지 · 사용률 · GPU 물리)이 멈추지 않고 같은 비밀번호를 주기마다 다시 보냈다(GPU 폴 VM 6대 — 수정 전 3 · 0 · 0 · 0 → 6 · 6 · 6 · 6).
- *   '판정 모름' 은 표지 `pwVerdictUnknown` 으로만 싣는다 — 그 표지를 읽는 것은 비밀번호 일괄 변경(pwrotate chSsh — 보낸 뒤 판정 모름 'error')뿐이다.
+ * 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인의 오류 셋 — 셋 모두 level 'client-authentication'(isSshAuthError 참 · 17 · 19회차 그대로).
+ * 20회차(반증 R20-H1 — 재현 · 사용자 결정 2026-12-25 '이번엔 예전 꼴'): **둘째 대화부터**의 오류(비밀번호를 보냄)를 인증 실패 꼴로 — level 에 더해 문구에
+ *   '인증 실패(authentication failed)' 를 넣어 글로만 가르는 호출부(사용률 폴러 · 연결 시험 · 엣지 결과)도 거부로 본다. 19회차 판은 level 도 낱말도 없어
+ *   주기 수집기 넷이 멈추지 않고 같은 비밀번호를 주기마다 다시 보냈다(GPU 폴 VM 6대 — 수정 전 3 · 0 · 0 · 0 → 6 · 6 · 6 · 6).
+ *   '판정 모름' 은 표지 `pwVerdictUnknown` 으로만 — 그것을 읽는 것은 비밀번호 일괄 변경(pwrotate chSsh — 보낸 뒤 판정 모름 'error')뿐이다.
  *   대가(예전과 같음): 비밀번호가 맞았을 수도 있는 계정이 계정 장부에서 거부로 세어진다. 그 서버만 따로 멈추는 장치는 장부 재설계 회차에서 만든다.
- *   17회차 부분 성공 뒤의 오류(SSH_SECOND_FACTOR_TEXT)도 같은 까닭으로 문구에 같은 낱말을 넣었다(글로만 가르는 사용률 폴러 · 엣지 결과가 멈추지 않았다).
+ * 21회차(반증 R21-M1 — 재현): 결정의 범위는 둘째 대화다. 20회차 첫 판은 나머지 둘(첫 대화 — 비밀번호를 보내지 않음 · 부분 성공 — 비밀번호가 맞음)의 문구에도 같은 낱말을 넣어
+ *   글로 가르는 호출부가 그 둘을 '로그인 거부' 로 셌다(보내지 않은 서버 하나가 공통 계정 전체를 멈춤 · 연결 시험이 수정 전과 다름) — 두 문구를 19회차 그대로 되돌렸다.
  */
 /** 17회차(R16-L2): 부분 성공 뒤 서버가 일회용 코드 · 토큰을 요구 — 비밀번호는 받아들여졌다(표지 sshSecondFactor · partialAuth). */
-export const SSH_SECOND_FACTOR_TEXT = 'SSH 인증 실패(authentication failed) — 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)';
+export const SSH_SECOND_FACTOR_TEXT = 'SSH 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)';
 /** 19회차(사용자 결정 ③ — R18-L5 · PN-L6): 첫 요소 keyboard-interactive 의 첫 대화가 비밀번호와 함께 코드를 물었다 — 아무것도 보내지 않고 끝냈다(비밀번호를 보내지 않음). */
-export const SSH_FIRST_FACTOR_CODE_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호와 함께 일회용 코드 · 토큰을 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 2단계 인증은 지원하지 않습니다)';
+export const SSH_FIRST_FACTOR_CODE_TEXT = 'SSH 로그인에서 서버가 비밀번호와 함께 일회용 코드 · 토큰을 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 2단계 인증은 지원하지 않습니다)';
 /** 19회차(사용자 결정 ③): 첫 요소 keyboard-interactive 의 **둘째 대화부터** 비밀번호가 아닌 것을 물었다 — 비밀번호는 첫 대화에 보냈고 그 판정은 받지 못했다(PAM 은 비밀번호가 틀려도 다음 모듈의 코드를 묻는다). */
 export const SSH_LATER_FACTOR_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호 다음에 일회용 코드 · 토큰을 물어 답하지 않고 끝냈습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다 · 2단계 인증은 지원하지 않습니다)';
 //   병합(main v3.130 partialAuth): 부분 성공 뒤의 오류에는 'partialAuth' 표지도 단다(pwrotate chSsh 가 'more-auth' 로 가른다 · 비밀번호는 맞았다).
@@ -278,7 +280,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       // 19회차(사용자 결정 ③ — R18-L5 · PN-L6 재현: 첫 요소 k-i 가 'Verification code' 만 묻는 서버에 맞는 비밀번호를 코드 자리로 보냈고, 그 값이 '거부된 값' 으로 남았다):
       //   첫 요소 k-i 도 **한 대화에 프롬프트가 둘 이상이거나 둘째 대화부터**는 같은 판정을 한다. 첫 대화의 프롬프트 하나에는 예전처럼 비밀번호로 답한다
       //   (프롬프트 글이 낯선 장비 — 스토리지 · 스위치 — 의 로그인을 깨지 않는다 · 'Verification code' 하나만 묻는 서버는 여전히 비밀번호를 받는다 — 한계).
-      //   첫 대화에서 끝내면 아무것도 보내지 않았다(onPasswordSent 없음) · 둘째 대화부터면 비밀번호는 보냈고 판정은 모른다(표지 pwVerdictUnknown) — 둘 다 인증 실패 꼴(20회차 R20-H1 · 위 오류 셋의 머리말).
+      //   첫 대화에서 끝내면 아무것도 보내지 않았다(onPasswordSent 없음 · 문구는 19회차 그대로) · 둘째 대화부터면 비밀번호는 보냈고 판정은 모른다(표지 pwVerdictUnknown · 문구도 인증 실패 — 20회차 R20-H1 · 위 오류 셋의 머리말).
       const judge = singlePasswordAttempt && prompts.length > 0 && (afterPartial || prompts.length > 1 || kiAsked > 0);
       if (prompts.length) kiAsked += 1;
       if (judge && !prompts.every((p) => isPasswordPrompt(p?.prompt))) {

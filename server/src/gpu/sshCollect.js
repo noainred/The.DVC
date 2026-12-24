@@ -217,7 +217,7 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
       tlog(trace, `✗ ${ip}: ${lastErr}`);
     } catch (e) {
       if (e.gpuLost) throw pwMark(e, pwSent); // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다) · 17회차: 그 IP 의 표지
-      lastErr = cleanSshErr(e.message);
+      lastErr = e?.sshSecondFactor === true ? String(e.message || '').slice(0, 200) : cleanSshErr(e.message);   // 21회차 R21-L6: 2단계 설명을 고정 글로 지우지 않는다
       tlog(trace, `✗ ${ip}: ${lastErr}`);
       // 20회차(반증 R20-H1 · 사용자 결정 '이번엔 예전 꼴'): 비밀번호를 보낸 뒤 서버가 코드 · 토큰을 물어 끝낸 로그인(sshExec SSH_LATER_FACTOR_TEXT)도 인증 실패 꼴이다 —
       //   아래 자격증명 거부 길(다른 IP 로 가지 않음 · authFailed · 표지 sshSecondFactor)을 지난다. 19회차 판의 따로 길은 authFailed 가 없어 폴러가 멈추지 않았다(재현).

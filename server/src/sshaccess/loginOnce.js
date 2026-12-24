@@ -92,7 +92,7 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     // 실패에도 비밀번호 판 · 키 지문을 싣는다 — 로그인 거부면 호출부가 계정 단위 정지를 건다(outcome.js).
     const meta = { secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
     if (isPeerRejectText(msg)) return { ok: false, kind: 'hostkey', reason: '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...meta };
-    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', reason: '로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).', ...meta };
+    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${e?.sshSecondFactor === true ? ` ${msg.slice(0, 200)}` : ''}`, ...meta };   // 21회차 R21-L6: 2단계 서버면 그 까닭
     return { ok: false, kind: 'connect', reason: `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`, ...meta, ...(logged ? { loggedIn: true } : sent ? { passwordSent: true } : {}) };
   } finally { reached(); }
 }

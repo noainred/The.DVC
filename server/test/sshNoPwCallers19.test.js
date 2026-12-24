@@ -54,6 +54,15 @@ const handler = (c) => {
       if (x.method !== 'keyboard-interactive') return x.reject(['keyboard-interactive']);
       return x.prompt([{ prompt: 'Password: ', echo: false }], (a1) => { box.kiAnswers.push(a1?.[0] === box.pw ? '<비밀번호>' : '<다른 값>'); x.prompt([{ prompt: 'Verification code: ', echo: true }], (a2) => { box.kiAnswers.push(a2?.[0] === box.pw ? '<비밀번호>' : '<다른 값>'); x.reject(['keyboard-interactive']); }); });
     }
+    if (box.mode === 'kiboth') {   // 21회차: 첫 대화가 비밀번호와 코드를 함께 묻는다
+      if (x.method !== 'keyboard-interactive') return x.reject(['keyboard-interactive']);
+      return x.prompt([{ prompt: 'Password: ', echo: false }, { prompt: 'Verification code: ', echo: true }], (a) => { box.kiAnswers.push(...(a || []).map((v) => (v === box.pw ? '<비밀번호>' : '<다른 값>'))); x.reject(['keyboard-interactive']); });
+    }
+    if (box.mode === 'partial') {   // 21회차: AuthenticationMethods password,keyboard-interactive — 비밀번호가 맞으면 부분 성공 · 다음은 코드
+      if (x.method === 'password') return x.password === box.pw ? x.reject(['keyboard-interactive'], true) : x.reject(['password']);
+      if (x.method === 'keyboard-interactive') return x.prompt([{ prompt: 'Verification code: ', echo: true }], (a) => { box.kiAnswers.push(...(a || []).map((v) => (v === box.pw ? '<비밀번호>' : '<다른 값>'))); x.reject(['keyboard-interactive']); });
+      return x.reject(['password']);
+    }
     if (box.mode === 'key') {
       if (x.method !== 'publickey') return x.reject(['publickey']);
       if (Buffer.compare(Buffer.from(x.key.data), CLIENT_KEY.pubBlob) !== 0) return x.reject(['publickey']);
@@ -288,6 +297,7 @@ test('결정 ③ GPU 게스트 SSH 수집 — 비밀번호 뒤 코드를 물어 
   try { await collectVmGpuSsh({ name: 'vm-ki2', ipAddresses: [LAN_IP], ipAddress: LAN_IP }, { username: 'root', password: 'Real#1' }, { timeoutMs: 8000, port: LAN_PORT }); } catch (e) { err = e; }
   assert.equal(err?.sshSecondFactor, true, `수정 전 판은 IP 를 다 돈 뒤의 일반 실패 — ${err?.message}`);
   assert.equal(err?.authFailed, true, '계정 거부(예전 꼴 — 폴러가 그 VM 의 SSH 를 멈춘다 · 19회차 판은 undefined 라 폴마다 다시 보냈다)');
+  assert.match(String(err?.message), /2단계 인증은 지원하지 않습니다/, '21회차 R21-L6: 고정 글(계정/비번)로 지우지 않는다');
   assert.deepEqual(box.kiAnswers, ['<비밀번호>'], '코드 자리에 비밀번호를 보내지 않았다');
 });
 
@@ -318,4 +328,22 @@ test('20회차 R20-H1(사용자 결정 \'이번엔 예전 꼴\') — 비밀번�
   const u = await collectOsUsage({ host: '127.0.0.1', port: PORT, username: 'root', password: 'Real#1', mounts: ['/'] });
   assert.equal(u.ok, false);
   assert.equal(isSshAuthError({ message: String(u.error || '') }), true, `사용률 폴러는 글로 가른다(osLoginRejected) — ${u.error}`);
+});
+
+test('21회차 R21-M1 — 결정의 범위는 둘째 대화다: 첫 대화 코드(비밀번호를 보내지 않음) · 부분 성공(비밀번호는 맞음)은 한 번 로그인이 거부로 세지 않는다(19회차 그대로) · 둘째 대화만 거부', async () => {
+  const s = { id: 'm1-srv', host: '127.0.0.1', port: PORT };
+  reset('kiboth');
+  let r = await loginOnce(s, { candidate: { username: 'root', password: 'Real#1' } });
+  assert.notEqual(r.kind, 'auth-rejected', `20회차 첫 판: auth-rejected — 보내지 않은 서버 하나가 공통 계정 전체를 멈췄다 · ${JSON.stringify(r).slice(0, 200)}`);
+  assert.equal(r.passwordSent, undefined, '비밀번호를 보내지 않았다');
+  assert.deepEqual(box.kiAnswers, [], '두 자리 모두 답하지 않았다');
+  reset('partial');
+  r = await loginOnce(s, { candidate: { username: 'root', password: 'Real#1' } });
+  assert.notEqual(r.kind, 'auth-rejected', `20회차 첫 판: auth-rejected(수정 전은 connect · passwordSent) · ${JSON.stringify(r).slice(0, 200)}`);
+  assert.equal(r.passwordSent, true);
+  assert.deepEqual(box.kiAnswers, [], '코드 자리에 비밀번호를 보내지 않았다');
+  reset('ki2');
+  r = await loginOnce(s, { candidate: { username: 'root', password: 'Real#1' } });
+  assert.equal(r.kind, 'auth-rejected');
+  assert.match(r.reason, /2단계 인증은 지원하지 않습니다/, '21회차 R21-L6: 거부 글에 까닭이 실린다');
 });

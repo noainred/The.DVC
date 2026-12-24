@@ -351,7 +351,9 @@ test('결정 ③ sshExec — 첫 대화의 프롬프트 하나는 예전처럼 �
   const { isAuthFailureText } = await import('../src/util/authGuard.js');
   assert.equal(isAuthFailureText(r.err?.message), true, '문구도 인증 실패로 읽힌다(글로만 가르는 호출부 · 엣지 결과)');
   assert.equal(SX.isSshAuthError({ message: r.err?.message }), true, '글만 남아도(엣지 결과 · 사용률 폴러) 인증 실패');
-  for (const t of [SX.SSH_SECOND_FACTOR_TEXT, SX.SSH_FIRST_FACTOR_CODE_TEXT, SX.SSH_LATER_FACTOR_TEXT]) assert.equal(SX.isSshAuthError({ message: t }), true, t);
+  // 21회차(R21-M1): 문구에 인증 실패 낱말을 넣는 것은 둘째 대화뿐 — 첫 대화(보내지 않음) · 부분 성공(맞음)은 19회차 문구 그대로(글로 가르는 호출부가 거부로 세지 않게)
+  assert.equal(SX.isSshAuthError({ message: SX.SSH_LATER_FACTOR_TEXT }), true);
+  for (const t of [SX.SSH_SECOND_FACTOR_TEXT, SX.SSH_FIRST_FACTOR_CODE_TEXT]) { assert.equal(SX.isSshAuthError({ message: t }), false, t); assert.equal(isAuthFailureText(t), false, t); }
   // 안내만 있는 대화(프롬프트 0개)는 세지 않는다 — 안내 뒤의 비밀번호 프롬프트 하나는 첫 대화처럼 답한다 · 비밀번호 뒤의 안내도 그대로
   r = await kiOpen([[], ['Password: ']]);
   assert.deepEqual([r.ok, r.told], [true, 1], '안내 → 비밀번호');
@@ -392,6 +394,9 @@ test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코�
     ['1회용 비밀번호: ', false], ['일회 용 비밀번호: ', false], ['보안카드 비밀번호: ', false], ['OTPpassword: ', false], ['password_otp: ', false], ['SecurID Password: ', false], ['2factor password: ', false], ['Challenge password: ', false],
     ['Password for code-runner: ', true], ['Password (svc-code-deploy): ', true],
     ['Password for svc_token: ', true], ['Password for token_svc: ', true], ["root's password: ", true], ['Password for user-otp-bot: ', true],
+    // 21회차 R21-L4
+    ['Duo password: ', false], ['RSA password: ', false], ['SMS password: ', false], ['2-factor password: ', false], ['secondfactor password: ', false], ['일회성 비밀번호: ', false], ['추가 인증 비밀번호: ', false], ['임시 비밀번호: ', false], ['Dynamic password: ', false],
+    ['Password for mfa.svc: ', true], ['Password for otp.admin: ', true], ['(svc.token) Password: ', true], ['Password for CORP\\otp: ', true], ['token.example.com password: ', true], ["verify's password: ", true], ['Enter OTP. Password: ', false],
   ];
   const bad = rows.filter(([p, want]) => SX.isPasswordPrompt(p) !== want).map(([p]) => JSON.stringify(p.slice(0, 50)));
   assert.deepEqual(bad, []);

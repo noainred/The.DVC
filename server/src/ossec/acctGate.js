@@ -496,9 +496,10 @@ export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnRe
       if (verdict === 'reject') {
         if (x.kind === 'try' && o) spendPass(o, x.pass, t);
         g.rejGen += 1; g.consec += 1;
-        // 20회차(반증 R20-M2 — 재현): 같은 끊김을 다시 거는 것이다 — 끊김 id 와 기록 자리를 잇고 시각만 새로(trip 은 새 id 를 만든다). 새 id 면 붙어 있던 실행이 본 적 없는 끊김이 되어
+        // 20회차(반증 R20-M2 — 재현): 같은 끊김을 다시 거는 것이다 — 끊김 id 를 잇고 시각만 새로(trip 은 새 id 를 만든다). 새 id 면 붙어 있던 실행이 본 적 없는 끊김이 되어
         //   '끊김을 본 실행은 끝날 때까지 막힘'(blockedWhy 'tripped' · seenCuts)이 풀렸다 — 누르지 않은 수동 실행이 식힘마다 한 번 더 냈다. 새 수동 실행은 예전처럼 식힘 뒤 한 번.
-        if (g.cut?.hard) { const was = g.cut; trip(g, was.kind, t, { hard: true, spent: !!was.spent }); g.cut.id = was.id; g.cut.recorded = was.recorded; }
+        //   21회차(반증 R21-M2 — 재현): 기록 자리(recorded)는 잇지 않는다 — 이으면 관리자 해제(기록이 디스크에서 사라짐) 뒤에 들어온 이 거부까지 '해제됨' 으로 읽혀 버려졌다(vanished → dropCarried).
+        if (g.cut?.hard) { const was = g.cut; trip(g, was.kind, t, { hard: true, spent: !!was.spent }); g.cut.id = was.id; }
       } else if (verdict === 'sent' && x.kind === 'try' && o) { spendPass(o, x.pass, t); o.at = Math.max(o.at, t); }
       f?.resolve();
     },
