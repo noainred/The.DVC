@@ -257,6 +257,10 @@ describe('push 근거 문구', () => {
     expect(oneWayNoRecordCount([{ id: 'a', state: 'warn', reasons: ['push-claimed-only-expected'] }])).toBe(0);
     expect(claimedOnlyOkCount([{ id: 'a', state: 'warn', reasons: ['push-claimed-only-expected'] }])).toBe(0);
     expect(claimedOnlyOkCount(null)).toBe(0);
+    // 반증 9차(살아남은 변이 — 조립기가 내지 않는 꼴의 방어): 위임 자원 사유(-expected)는 주의라 정상 쪽으로 세지 않는다 · 수가 어긋난 입력에서도 ‘정상’ 이 음수가 되지 않는다
+    expect(claimedOnlyOkCount([{ id: 'a', state: 'ok', reasons: ['push-claimed-only-expected'] }])).toBe(0);
+    const skew = headerNote({ at: Date.UTC(2026, 0, 1), edges: [{ id: 'a', state: 'ok', reasons: ['push-none'] }, { id: 'b', state: 'ok', reasons: ['push-claimed-only'] }], counts: { edges: 2, byState: { ok: 1 } } }, Date.UTC(2026, 0, 1));
+    expect(skew.text).toMatch(/^엣지 2곳 — 정상 0곳 · 한 방향 기록 없음 1곳 · 확인된 수신 없음 1곳입니다/);
     const NOW8 = Date.UTC(2026, 0, 1, 0, 0, 0);
     const before = headerNote({ at: NOW8 - 5000, edges: [{ id: 'a', state: 'ok', reasons: ['push-none'] }, { id: 'b', state: 'ok', reasons: [] }], counts: { edges: 2, byState: { ok: 2 } } }, NOW8);
     const after = headerNote({ at: NOW8 - 5000, edges: [{ id: 'a', state: 'ok', reasons: ['push-claimed-only'] }, { id: 'b', state: 'ok', reasons: [] }], counts: { edges: 2, byState: { ok: 2 } } }, NOW8);
