@@ -334,12 +334,13 @@ async function login(s, c, maySend = null) {
   try { r = await testServer({ id: s.id, host: s.host, type: s.type, vendor: s.vendor, serviceTag: s.serviceTag, username: c.username, password: c.password, once: true }, { maySend }); } catch (e) { r = { ok: false, reason: String(e?.message || e) }; }
   const why = String(r?.reason || '');
   if (r?.ok) return { ok: true, kind: 'ok', reason: '', at }; if (r?.withheld) return { ok: false, kind: 'withheld', withheld: true, reason: why };
-  if (isPeerRejectText(why, r?.code)) return { ok: false, kind: 'tls', reason: '장비의 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.' };
+  const sent = r?.passwordSent ? { passwordSent: true } : {};   // 같은 장비가 다른 포트로 옮겨 준 뒤의 인증서 거부면 비밀번호는 이미 나갔다
+  if (isPeerRejectText(why, r?.code)) return { ok: false, kind: 'tls', reason: '장비의 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...sent };
   if (why.startsWith('전력 정보를 찾을 수 없습니다')) return { ok: true, kind: 'ok', reason: '로그인은 됐습니다 — 이 장비는 전력 값을 주지 않습니다.', at };
   if (why.startsWith('섀시 Power 조회 실패')) return isAuthFailureText(why) ? { ok: false, kind: 'read-failed', reason: '로그인은 됐지만 이 계정의 권한으로 전력 값을 읽지 못했습니다.' } : { ok: true, kind: 'ok', reason: '로그인은 됐습니다 — 전력 값은 읽지 못했습니다.', at };
   if (isAuthFailureText(why)) return { ok: false, kind: 'auth-rejected', reason: '로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).' };
   const cause = scrub(why, c.password);
-  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${cause})`, ...(r?.passwordSent ? { passwordSent: true } : {}) };
+  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${cause})`, ...sent };
 }
 /** 등록부 함수를 부르고 거절 · 던진 오류를 한 모양으로. 시스템 오류 원문(경로)은 싣지 않는다 — 등록부가 만든 한국어 까닭만. */
 function put(fn, what) {

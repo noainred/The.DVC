@@ -17,7 +17,7 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import * as fosSsh from './collectors/fosSsh.js';
 import * as fosRest from './collectors/fosRest.js';
 import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { authStopLogText, authStopView, isMovedStop } from '../util/authGuard.js';
+import { authStopLogText, authStopView, isAuthFailureText, isMovedStop } from '../util/authGuard.js';
 import { sanAuthGuard } from './authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { classifyFailure, makeTracer } from './testDiag.js';
@@ -27,7 +27,7 @@ import { DEMO_ONLY_REASON } from '../auth/demoGuest.js'; // v2.720(감사 B2-01)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
 import { setRateCadence, lastRateResult } from './rates.js';   // v2.742 DEV-06: 처리량 간격 상한을 주기에 맞춘다
 import { nextLoopTurn } from '../util/timeSlice.js';
-import { heldMark } from '../util/sendGuard.js';
+import { heldMark, secretLog } from '../util/sendGuard.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
 
 const CONCURRENCY = Math.max(1, Math.min(16, Number(process.env.SANSW_CONCURRENCY) || 4));
@@ -294,7 +294,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
   const say = (m, lv = 'info') => { tracer.push(m, lv); try { trace?.(m, lv); } catch { /* */ } };
   const rest = device.collectMethod === 'rest';
   const port = rest ? (Number(device.httpsPort) || 443) : (Number(device.sshPort) || 22);
-  let phase = 'dns';
+  let phase = 'dns'; const log = secretLog();   // 시한이면 withDeadline 이 오류를 바꿔 던진다 — 비밀번호를 보낸 뒤였는지는 오류가 아니라 이 기록으로 본다
   const done = (r) => {
     const cleared = r.ok === true && sanAuthGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 이 노드(중앙 · 위임이면 그 엣지)의 정지를 푼다
     if (cleared) say('저장된 비밀번호로 로그인됐으므로 인증 실패로 멈춘 주기 수집을 다시 시작합니다');
@@ -308,7 +308,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     if (!pre.ok) { phase = pre.phase; throw new Error(pre.reason); }
     phase = rest ? 'rest' : 'ssh-handshake';
     if (rest) {
-      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true, maySend }), '테스트 타임아웃');
+      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true, maySend, log }), '테스트 타임아웃');
       say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'}`);
       return done({ ok: true, snap: summary(snap), cliRaw: [], phase: 'done' });
     }
@@ -316,14 +316,14 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     // v2.741(감사 DEV-02 후속): 세션 예산은 테스트 시한보다 짧아야 한다 — 기본 예산(100초)이 테스트 시한(60초)보다 길면 예산 가드가
     //   발동하기 전에 시한이 먼저 던져 모은 출력이 통째로 버려진다. 남는 10초는 세션 정리·요약 몫이다.
     const budgetMs = Math.max(5_000, timeoutMs - 10_000);
-    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true, maySend }), '테스트 타임아웃');
+    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true, maySend, log }), '테스트 타임아웃');
     say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'} (${Date.now() - t0}ms)`);
     return done({ ok: true, snap: summary(snap), cliRaw: raw, phase: 'done' });
   } catch (e) {
     const reason = e.message || String(e);
     const c = classifyFailure(reason, phase, { agentDelegated: !!String(device.agent || '').trim(), ranOn });
     say(`실패(${c.phase}): ${reason}`, 'error');
-    return done({ ok: false, reason, phase: c.phase, hint: c.hint, ...heldMark(e) });
+    return done({ ok: false, reason, phase: c.phase, hint: c.hint, ...(isAuthFailureText(reason) ? {} : log.mark()), ...heldMark(e) });   // SSH 의 거부는 오류로만 온다
   }
 }
 

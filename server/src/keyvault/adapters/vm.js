@@ -34,7 +34,8 @@ import { createYielder } from '../../util/timeSlice.js';
 import { passwordInput, nameInput, secretGiven, sameUser, failedLogin } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
 import { refOf, SIG, IDENT, identOf, reachOf, OTHERS_WAIT, HELD_BACK } from './common.js';
-import { isWithheld, sendGate } from '../../util/sendGuard.js';
+import { isWithheld, secretLog, sendGate } from '../../util/sendGuard.js';
+import { neverSent } from '../../util/notSent.js';
 import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
@@ -305,6 +306,8 @@ export async function target(id) {
 
 const busy = new Set();
 const ERROR_TEXT = Object.freeze({ 'guest-perm': '게스트 작업 권한이 없습니다(vCenter 계정 또는 게스트 안의 권한)', tools: 'VMware Tools 가 응답하지 않습니다', 'vc-session': 'vCenter 세션이 끊겼습니다', timeout: '제한 시간 안에 응답이 없었습니다', unsupported: '이 vCenter 는 게스트 계정 확인을 받지 않습니다', error: '게스트 계정을 확인하지 못했습니다' });
+/** 게스트에 넘긴 뒤 답을 듣지 못한 것인가 — 붙은 뒤의 끊김 · vCenter 앞의 중계가 답한 것(오류 이름 없는 502 · 503 · 504 — vcenter/soapClient.js). vCenter 가 까닭을 말한 것 · 연결조차 서지 않은 것은 아니다. */
+const isCut = (e) => !e?.fault && !e?.authFailed && !neverSent(e) && guestErrorKind(e) === 'error' && !/^SOAP (?!408|429|50[234])\d/.test(String(e?.message || '').slice(0, 40));
 const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /timeout|timed out/i.test(String(e?.message || '').slice(0, 300));
 /**
  * 이 VM 에 이 계정으로 한 번 — 게스트에 아무것도 실행하지 않는다. 순서는 게스트 계정 추가(guest/accountService.js) · 게스트 테스트 라우트와 같다(포탈 전체 계정 장부 · 끊긴 계정은 식힘 안에 시도하지 않는다).
@@ -323,12 +326,13 @@ async function loginOnce(vc, v, creds0, { cfg = null, maySend = null } = {}) {
       const bw = run.blockedWhy(g, vc.id, creds); if (bw) return { ok: false, kind: 'blocked', reason: manualBlockedText(bw) };
       const dev = vmDev(vc, v, creds); const gen0 = run.begin(g, vc.id, creds);
       const passed = () => { run.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); };
-      try { await validateGuestCreds(c, moref, creds, { authManager: managers?.authManager || null, onAsk: () => sendGate(maySend)?.ask() }); passed(); return { ok: true, kind: 'ok', reason: '' }; }
+      const log = secretLog(); const gate = sendGate(maySend, { onSent: log.sent });
+      try { await validateGuestCreds(c, moref, creds, { authManager: managers?.authManager || null, onAsk: () => gate.ask() }); passed(); return { ok: true, kind: 'ok', reason: '' }; }
       catch (e) {
         if (isWithheld(e)) return { ok: false, kind: 'withheld', withheld: true, reason: e.message };
         if (isGpuAuthError(e)) { if (isCfg) gpuAuthGuard.markAuthStopped(dev.id, dev, '게스트 로그인 실패 — 계정/비밀번호 확인'); await run.reject(g, vc.id, '게스트 로그인 실패', v.id); return { ok: false, kind: 'auth', reason: 'VM 이 로그인을 거부했습니다(계정 이름 · 비밀번호를 확인하세요)' }; }
         if (guestLogonAccepted(e)) passed();
-        const kind = e?.unsupported ? 'unsupported' : isTimeout(e) ? 'timeout' : guestErrorKind(e); return { ok: false, kind, reason: ERROR_TEXT[kind] || ERROR_TEXT.error, ...(kind === 'timeout' ? { passwordSent: true } : {}) };   // 게스트에 넘긴 뒤 답이 없다 — 거부였을 수 있다
+        const kind = e?.unsupported ? 'unsupported' : isTimeout(e) ? 'timeout' : guestErrorKind(e); return { ok: false, kind, reason: ERROR_TEXT[kind] || ERROR_TEXT.error, ...(kind === 'timeout' || isCut(e) ? log.mark() : {}) };   // 게스트에 넘긴 뒤 답이 없다(시한 · 끊김) — 거부였을 수 있다
       } finally { try { await run.end(g, vc.id); } catch (e) { console.warn(`[키볼트] 게스트 계정 상태를 정리하지 못했습니다: ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); } }
     } finally { release(); }
   } catch (e) { return { ok: false, kind: 'error', reason: isTimeout(e) ? ERROR_TEXT.timeout : ERROR_TEXT.error }; }

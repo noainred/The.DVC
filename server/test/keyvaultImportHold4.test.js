@@ -28,7 +28,7 @@ test('ENG-1 정지를 묻는 자리(authStopFor)에 넘기는 iDRAC 대상은 �
 
 test('ENG-2 거부 대신 연결을 끊는 서버 — 대기 하나에 한 대만 나가고, 도메인 계정은 합쳐 세 번에서 멈춘다. 대기를 ‘거부됨’ 으로 적지는 않는다', async () => {
   reset(); H.cut = true; H.ok = () => false; for (let i = 0; i < 16; i += 1) mk(`s${i}`); for (let k = 0; k < 4; k += 1) { await apply(csv(...[0, 1, 2, 3].map((i) => own(`s${k * 4 + i}`, U, 'Wrong#1')))); await sleep(4); }
-  const j = await run(); whole(j); assert.equal(H.seen.length, 3, H.seen.join()); assert.deepEqual([j.rejected, j.held > 0, holds().some((h) => h.rejected)], [0, true, false], JSON.stringify(j)); assert.ok(j.results.some((x) => /비밀번호를 보낸 뒤 답을 받지 못했습니다 — 거부였을 수 있어 다른 대상에는 보내지 않았습니다/.test(x.reason)), JSON.stringify(j.results)); assert.ok(j.results.some((x) => /잇따라 거부되거나 답을 받지 못해 보내지 않았습니다/.test(x.reason)), '거부라고 단정하지 않는다');
+  const j = await run(); whole(j); assert.equal(H.seen.length, 3, H.seen.join()); assert.deepEqual([j.rejected, j.held > 0, holds().some((h) => h.rejected)], [0, true, false], JSON.stringify(j)); assert.ok(j.results.some((x) => /비밀번호를 보낸 뒤 맞는지 답을 받지 못했습니다 — 거부였을 수 있어 다른 대상에는 보내지 않았습니다/.test(x.reason)), JSON.stringify(j.results)); assert.ok(j.results.some((x) => /잇따라 거부되거나 답을 받지 못해 보내지 않았습니다/.test(x.reason)), '거부라고 단정하지 않는다');
   const s = await JOB.startTest({ by: 'own' }); assert.deepEqual([s.ok, H.seen.length], [false, 3], '다시 눌러도 더 나가지 않는다');
 });
 
@@ -121,7 +121,7 @@ test('P1 묶음 계정도 같다 — 확인하기로 한 묶음에서 켜진 VM 
 
 test('ENG-2 승인 단계도 같다 — 저장은 확인됐는데 승인하러 간 서버가 답 없이 끊으면 그 한 대에서 멈춘다', async () => {
   reset(); H.cut = true; H.ok = () => H.seen.length === 1; for (let i = 0; i < 4; i += 1) mk(`q${i}`, { vcenterId: 'vcK' }); await apply(csv(all('mon', 'All#1'))); const j = await run(); whole(j);
-  assert.equal(H.seen.length, 2, `저장할 때 한 번 · 승인할 때 한 번 — ${H.seen.join()}`); assert.equal(hold().rejected, false); assert.ok(j.results.some((x) => /승인은 하지 않았습니다 — 비밀번호를 보낸 뒤 답을 받지 못했습니다/.test(x.reason)), JSON.stringify(j.results));
+  assert.equal(H.seen.length, 2, `저장할 때 한 번 · 승인할 때 한 번 — ${H.seen.join()}`); assert.equal(hold().rejected, false); assert.ok(j.results.some((x) => /승인은 하지 않았습니다 — 비밀번호를 보낸 뒤 맞는지 답을 받지 못했습니다/.test(x.reason)), JSON.stringify(j.results));
 });
 
 test('다시 시작한 뒤 거부된 파일을 그대로 다시 올려도 거부의 기억이 이어진다 — 대기를 새것으로 바꾸기 전에 되짚는다', async () => {
