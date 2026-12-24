@@ -18,7 +18,7 @@ import { toneVar } from './tools/toneVar.js';
 import { unitText } from './unitText.js';
 import {
   LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, INBOX_CODE_TEXT, EVENT_TEXT, USE_CODE_TEXT, UNUSUAL_TEXT, isNotSent,
-  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES, keyRestoredText, doneTone,
+  shortFp, dateTime, ageDays, featuresText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName, serverStatus, auditTime, COLLECT_FEATURES, keyRestoredText, doneTone, PW_UNPROVEN_NOTE,   // 19회차 PN-L5: 설치된 키 읽기가 묻지 않고 받아 준 로그인이었다
 } from './sshAccessText.js';
 import { SHARED_SIDE, accountUsers, keyUsers, sourceCounts, serverSides, sharedSideOf, refusalRisk, usersText } from './serverAccessText.js';
 import './sshAccess.css';
@@ -243,9 +243,9 @@ function KeyPicker({ server, catalog, onClose, say }) {
     try {
       const r = must(await postJson(`/settings/ssh-access/servers/${encodeURIComponent(server.id)}/installed-keys`, once ? { oncePassword: once } : {}));
       readDone.current = true;
-      setNote({ text: `서버에 들어 있는 키 ${(r.keys || []).length}줄을 읽었습니다${r.error ? ` — ${r.error}` : ''}${r.truncated ? ` · ${r.truncated}줄은 상한을 넘어 읽지 않음` : ''}.`, tone: 'ok' });
+      setNote({ text: `서버에 들어 있는 키 ${(r.keys || []).length}줄을 읽었습니다${r.error ? ` — ${r.error}` : ''}${r.truncated ? ` · ${r.truncated}줄은 상한을 넘어 읽지 않음` : ''}.${r.pwUnproven ? ` ${PW_UNPROVEN_NOTE}` : ''}`, tone: r.pwUnproven ? 'warn' : 'ok' });
       load();
-    } catch (e) { if (e?.body?.code === 'auth-rejected') readDone.current = true; setNote({ text: errText(e), tone: 'bad' }); } finally { setOnce(''); setBusy(''); }   // 거부는 이 서버나 계정을 멈춘다 — 닫을 때 표를 다시 읽는다
+    } catch (e) { if (e?.body?.code === 'auth-rejected') readDone.current = true; setNote({ text: `${errText(e)}${e?.body?.pwUnproven ? ` ${PW_UNPROVEN_NOTE}` : ''}`, tone: 'bad' }); } finally { setOnce(''); setBusy(''); }   // 거부는 이 서버나 계정을 멈춘다 — 닫을 때 표를 다시 읽는다
   };
   const save = async () => {
     setBusy('save');

@@ -17,6 +17,7 @@ import BoldText from '../../components/boldText.jsx';
 import { authStopSummary, authStopSummaryUnreadOnly, authStopShort, isUnreadStop } from './storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
 import { droppedSecretNote } from '../droppedSecretText.js';
 import { splitFormNote } from '../serverAccessText.js';
+import { PW_UNPROVEN_NOTE, PW_UNPROVEN_CHIP, pwUnprovenStopTail } from '../sshAccessText.js';   // 19회차 PN-L5: 묻지 않고 받아 준 수집 — 읽기는 성공 · 정지는 그대로인 까닭
 import CredNotice from '../keyvault/CredNotice.jsx';   // 키볼트가 켜진 포탈 — 계정 입력 칸 대신 상태 · 이유 · 키볼트 링크(시안 2판 ②)
 import { credSummary, moveDropsText, rowCred, savedNotice, bmHref } from '../keyvault/credNotice.js';
 import { missingChoice } from '../idrac/scanRangeFormText.js'; // v2.630 WEB2630-03: 목록에 없는 저장값을 그대로 보인다
@@ -250,6 +251,7 @@ export default function BmStorageTool() {
         <div className="card" data-auth-stop-summary style={{ padding: 10, marginBottom: 12, fontSize: 13, borderColor: authStopSummaryUnreadOnly(servers.filter((s) => s.authStopped)) ? 'var(--amber)' : 'var(--red)' }}>
           <BoldText text={authNote} />
           <span className="muted"> 위의 지금 수집 버튼은 정지와 무관하게 1회 시도하고, 성공하면 정지가 풀립니다.</span>
+          {pwUnprovenStopTail(servers.filter((s) => s.authStopped)) && <span data-pw-unproven-tail=""><BoldText text={pwUnprovenStopTail(servers.filter((s) => s.authStopped))} /></span>}
         </div>
       )}
 
@@ -394,7 +396,7 @@ export default function BmStorageTool() {
                       <td style={{ textAlign: 'right' }} data-sort={s.ok ? s.totalBytes : ''}>{s.ok ? fmtBytes(s.totalBytes) : '—'}</td>
                       <td style={{ textAlign: 'right' }} data-sort={s.ok ? s.usedBytes : ''}>{s.ok ? fmtBytes(s.usedBytes) : '—'}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }} data-sort={s.ok ? s.availBytes : ''}>{s.ok ? fmtBytes(s.availBytes) : '—'}</td>
-                      <td data-sort={p ?? ''}>{s.ok ? pctCell(s.usedPct)
+                      <td data-sort={p ?? ''}>{s.ok ? <>{pctCell(s.usedPct)}{s.pwUnproven ? <> <span className="badge amber" data-pw-unproven="" style={{ fontSize: 11 }} title={PW_UNPROVEN_NOTE}>{PW_UNPROVEN_CHIP}{s.authStopped ? ' · 정지 그대로' : ''}</span></> : null}</>
                         : keyvault && credOf(s) ? <CredNotice compact notice={credOf(s)} href={bmHref(s.id)} />
                         : s.authStopped ? <span className="badge red" style={{ fontSize: 11 }} title={s.error || ''}>{authStopShort(s.authStopped)}{s.authStopped.attempts != null && !isUnreadStop(s.authStopped) ? ` · ${s.authStopped.attempts}회` : ''}</span>
                         : s.error ? <span style={{ color: 'var(--red)', fontSize: 11.5 }} title={s.error}>⚠ {s.error.slice(0, 40)}{s.error.length > 40 ? '…' : ''}</span>
