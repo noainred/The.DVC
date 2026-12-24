@@ -545,7 +545,7 @@ async function executeRun(run, targets, cfg, { now }) {
             cs = credsNow();
             const fresh = credsFor(cs, t);
             if (!fresh) { await noCreds(cs); return; }
-            if (acctKeyOf(fresh) === gate.k) { creds = fresh; break; }
+            if (acct.fits(gate, fresh)) { creds = fresh; break; }
             release(); creds = fresh; enter(creds); gate = acct.gateOf(creds); release = await acct.acquire(gate, vcId);
           }
           const stopId = `vm|${vcId}|${t.vmId}`;
@@ -716,7 +716,7 @@ export function runNote({ run, unfinished, broken, vcNames, now }) {
   // 5회차 R4-L8: 계정 판정으로 멈춘 것을 회차 노트에 — 화면의 대상 사유만으로는 vCenter 가 통째로 멈춘 것 · 회차가 끊긴 것이 보이지 않았다
   if (run.vcNoBasis?.size) {
     const names = [...run.vcNoBasis].slice(0, 3).map((id) => vcNames.get(id) || id).join(', ');
-    notes.push(`통한 VM 없이 게스트 계정 거부가 이어져 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
+    notes.push(`그 계정 이름으로 통한 VM 없이 게스트 계정 거부가 이어져 그 이름을 쓰는 대상만 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
   }
   // 10회차: 멈춘 지 30분 뒤 첫 주기 회차도 한 번 다시 시도한다(사용자 결정) — 앞부분('멈춘 지 30분 뒤 지금 점검')은 예전 글 그대로(시험 · 화면이 대조)
   if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(멈춘 지 30분 뒤 지금 점검으로 다시 확인 · 다음 주기 회차도 한 번 다시 시도)`);
