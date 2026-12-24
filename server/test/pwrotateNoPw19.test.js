@@ -342,12 +342,16 @@ test('결정 ③ sshExec — 첫 대화의 프롬프트 하나는 예전처럼 �
   // 한 대화에 둘 — 둘 다 비밀번호 프롬프트면 답한다(같은 값)
   r = await kiOpen([['Password: ', 'Password (again): ']]);
   assert.deepEqual([r.ok, r.told], [true, 1]);
-  // 둘째 대화가 코드를 묻는다 — 답하지 않고 끝낸다(비밀번호는 첫 대화에 나갔다 — 판정 모름 · 인증 실패 꼴이 아니다)
+  // 둘째 대화가 코드를 묻는다 — 답하지 않고 끝낸다(비밀번호는 첫 대화에 나갔다 — 판정 모름은 표지로만)
   r = await kiOpen([['Password: '], ['Verification code: ']]);
   assert.deepEqual([r.ok, r.told, r.got], [false, 1, ['<비밀번호>']], '수정 전: 코드 자리에도 비밀번호');
-  assert.deepEqual([r.err?.code, SX.isSshAuthError(r.err), r.err?.pwVerdictUnknown], ['SSH_SECOND_FACTOR_UNSURE', false, true]);
+  // 20회차(반증 R20-H1 · 사용자 결정 '이번엔 예전 꼴'): 인증 실패 꼴이다 — 수집기 · 계정 탐침이 예전처럼 거부로 보고 멈춘다(19회차 판: 아니어서 주기마다 다시 보냈다).
+  //   판정 모름은 표지(pwVerdictUnknown)로만 — 그것을 읽는 것은 pwrotate chSsh 뿐이다.
+  assert.deepEqual([r.err?.code, SX.isSshAuthError(r.err), r.err?.pwVerdictUnknown], ['SSH_SECOND_FACTOR_UNSURE', true, true]);
   const { isAuthFailureText } = await import('../src/util/authGuard.js');
-  assert.equal(isAuthFailureText(r.err?.message), false, '문구도 인증 실패로 읽히지 않는다(부르는 쪽이 거부로 세지 않게)');
+  assert.equal(isAuthFailureText(r.err?.message), true, '문구도 인증 실패로 읽힌다(글로만 가르는 호출부 · 엣지 결과)');
+  assert.equal(SX.isSshAuthError({ message: r.err?.message }), true, '글만 남아도(엣지 결과 · 사용률 폴러) 인증 실패');
+  for (const t of [SX.SSH_SECOND_FACTOR_TEXT, SX.SSH_FIRST_FACTOR_CODE_TEXT, SX.SSH_LATER_FACTOR_TEXT]) assert.equal(SX.isSshAuthError({ message: t }), true, t);
   // 안내만 있는 대화(프롬프트 0개)는 세지 않는다 — 안내 뒤의 비밀번호 프롬프트 하나는 첫 대화처럼 답한다 · 비밀번호 뒤의 안내도 그대로
   r = await kiOpen([[], ['Password: ']]);
   assert.deepEqual([r.ok, r.told], [true, 1], '안내 → 비밀번호');
@@ -384,6 +388,10 @@ test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코�
     // 더한 줄 — 흔한 꼴과 경계
     ['(root@host01) Password: ', true], ['암호: ', true], ['비밀번호: ', true], ['Password for codesvc@CORP.LOCAL: ', true], ['Enter PIN: ', false], ['Password (OTP): ', false], ['Token password: ', false],
     ['Password for OTP: ', false], ['2단계 인증 비밀번호: ', false], ['x'.repeat(5000), false], ['Password for otp@corp.local: ', true], ['(token@host) Password: ', true],
+    // 20회차 R20-L4(수정 전 판: 앞 여덟은 비밀번호로 답함 · 뒤 둘은 답하지 않음)
+    ['1회용 비밀번호: ', false], ['일회 용 비밀번호: ', false], ['보안카드 비밀번호: ', false], ['OTPpassword: ', false], ['password_otp: ', false], ['SecurID Password: ', false], ['2factor password: ', false], ['Challenge password: ', false],
+    ['Password for code-runner: ', true], ['Password (svc-code-deploy): ', true],
+    ['Password for svc_token: ', true], ['Password for token_svc: ', true], ["root's password: ", true], ['Password for user-otp-bot: ', true],
   ];
   const bad = rows.filter(([p, want]) => SX.isPasswordPrompt(p) !== want).map(([p]) => JSON.stringify(p.slice(0, 50)));
   assert.deepEqual(bad, []);

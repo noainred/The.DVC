@@ -330,7 +330,7 @@ test('P-1 러너 · 사전 점검 · 변경 — 장부가 막은 서버는 닿�
     await startW(op.id);
     r = row(op.id, t.key);
     assert.deepEqual([r.state, r.reason], ['unreachable', 'acct-held'], JSON.stringify(r));
-    assert.match(r.detail, /게스트 계정 장부: 그 계정\(이름 · 값\)이 끊겨 있음/);
+    assert.match(r.detail, /게스트 계정 장부: 그 계정\(이름과 값\)이 끊겨 있음/);
     assert.equal(log.some((x) => x.includes('|admin|') && x.endsWith('|ok')), false);
     assert.equal(attN(t.key) - n0, log.filter((x) => x.startsWith('validate')).length);
     assert.equal(Object.values(phases(t.key)).includes('sent'), false, '보냄 표시가 남지 않는다(보내지 않았다)');
@@ -421,7 +421,7 @@ test('P-1 러너 · 검증 — 장부가 경유를 막은 서버는 검증 대�
     auths.length = 0; const n0 = attN(c.key);
     { const v = await R.startVerify(op2.id, { re: true }); await v.done; }
     const r = row(op2.id, c.key);
-    assert.equal(r.state, 'changed'); assert.match(r.detail, /^재검증 보류 .*Z — 게스트 계정 장부: 그 계정\(이름 · 값\)이 끊겨 있/);
+    assert.equal(r.state, 'changed'); assert.match(r.detail, /^재검증 보류 .*Z — 게스트 계정 장부: 그 계정\(이름과 값\)이 끊겨 있/);
     assert.equal(r.detail.includes(cur.value), false);
     assert.deepEqual(auths, []); assert.equal(attN(c.key), n0);
     await R.closeOp(op2.id);

@@ -20,7 +20,8 @@ const T = 20_000;
 /** 스크립트에 넣는 파일 경로(코드가 정한 값 · 시험이 임시 파일을 넘긴다) — 셸 특수 문자가 없다. */
 const FILE_RE = /^[A-Za-z0-9_./-]{1,200}$/;
 const q = (a) => { if (!ACCOUNT_RE.test(String(a))) throw Object.assign(new Error('계정 이름 형식 오류'), { code: 'PW_BAD_ACCOUNT' }); return `'${a}'`; };
-const oneLine = (v) => { const s = String(v ?? ''); if (/[\r\n]/.test(s) || s === '') throw Object.assign(new Error('값에 줄바꿈이 있거나 비어 있습니다'), { code: 'PW_BAD_VALUE' }); return s; };
+// 20회차(반증 R20-L2 — 실제 su 로 재현): NUL 도 거른다 — NUL 하나짜리 값은 C 문자열로 빈 값이 되어 묻지 않는 su(빈 비밀번호 + nullok)가 '읽음' 표지로 'ok' 가 됐다
+const oneLine = (v) => { const s = String(v ?? ''); if (/[\r\n\0]/.test(s) || s === '') throw Object.assign(new Error('값에 줄바꿈 · NUL 이 있거나 비어 있습니다'), { code: 'PW_BAD_VALUE' }); return s; };
 const text = (r) => `${r?.stdout || ''}\n${r?.stderr || ''}`.slice(0, 4000);
 
 /** 읽기 전용 점검 스크립트(순수). */
@@ -92,7 +93,7 @@ export async function trySudo(sh, loginPw) {
  * 가르는 법: su 가 끝난 뒤 **같은 셸이 표준 입력을 한 줄 더 읽는다**. su(PAM 대화 — 터미널이 아니면 한 바이트씩 한 줄만 읽는다)가 비밀번호를 읽었으면 남은 입력이 없고(끝),
  *   읽지 않았으면 값 줄이 그대로 남는다 → `PWR su=read | unread` 한 줄만 내보낸다(값은 셸 변수에만 · 출력하지 않는다). 표준 입력은 예전 그대로 값 한 줄이다(표지 줄을 더하지 않는다 —
  *   한꺼번에 읽는 옛 PAM 이면 표지까지 비밀번호로 읽어 맞는 값을 거부로 만든다). 로캘 · 문구에 기대지 않고, su 를 한 번 더 하지 않는다(pam_faillock 셈이 늘지 않는다).
- *   버퍼로 읽는 대화(남은 입력까지 삼킴)는 '끝' 이라 '읽음' 이다 — 실제로 읽었다. 511자를 넘는 값은 PAM 이 앞부분만 읽어 '읽지 않음' 쪽(판정 못 함)이 된다 — 맞음 · 거부로 단정하지 않는다.
+ *   버퍼로 읽는 대화(남은 입력까지 삼킴)는 '끝' 이라 '읽음' 이다 — 실제로 읽었다. 511자를 넘는 값은 이 컨테이너(Linux-PAM 1.5.3)의 실제 su 가 줄 전체를 읽어 '읽음' 이다(20회차 R20-L3 실측 — 511 · 512 · 600자 모두 틀린 값이면 'reject' · 맞는 긴 값은 계정을 만들 수 없어 보지 못함 — 실기).
  * 'pw-unasked' = su 가 묻지 않고 받아 줬다(값의 판정이 아니다 — 맞은 값 · 시도 기록 · 이전 값 · 검증됨에 쓰지 않는다 · classify LOGIN).
  *   묻지 않은 채 실패한 su(터미널 요구 · 묻기 전 거절 — pam_access 등)는 'error' 다: 문구가 '인증 실패' 여도 그 값을 본 적이 없다(예전에는 맞는 값이 '거부' 로 적힐 수 있었다).
  *   표지를 받지 못했으면(시한 · 끊김) 끝 코드가 0 이어도 'error' — 확인하지 못한 것을 '맞음' 이라 하지 않는다.

@@ -281,13 +281,13 @@ test('PN-L8 수집기 — 키를 내지 않은 채 받아 준 키 로그인에�
   assert.equal(LM.wasPwUnproven(await collectOsUsage({ ...server })), false);
 });
 
-test('결정 ③ GPU 게스트 SSH 수집 — 비밀번호 뒤 코드를 물어 끝낸 로그인(판정 모름)은 다른 IP 로 넘어가지 않고 그 표지로 끝낸다 · 비밀번호는 한 번', { skip: !LAN_IP }, async () => {
+test('결정 ③ GPU 게스트 SSH 수집 — 비밀번호 뒤 코드를 물어 끝낸 로그인은 다른 IP 로 넘어가지 않고 계정 거부로 끝낸다(20회차 R20-H1 — 예전 꼴: 폴러가 멈춘다) · 비밀번호는 한 번', { skip: !LAN_IP }, async () => {
   const { collectVmGpuSsh } = await import('../src/gpu/sshCollect.js');
   reset('ki2');
   let err = null;
   try { await collectVmGpuSsh({ name: 'vm-ki2', ipAddresses: [LAN_IP], ipAddress: LAN_IP }, { username: 'root', password: 'Real#1' }, { timeoutMs: 8000, port: LAN_PORT }); } catch (e) { err = e; }
   assert.equal(err?.sshSecondFactor, true, `수정 전 판은 IP 를 다 돈 뒤의 일반 실패 — ${err?.message}`);
-  assert.equal(err?.authFailed, undefined, '계정 거부로 세지 않는다');
+  assert.equal(err?.authFailed, true, '계정 거부(예전 꼴 — 폴러가 그 VM 의 SSH 를 멈춘다 · 19회차 판은 undefined 라 폴마다 다시 보냈다)');
   assert.deepEqual(box.kiAnswers, ['<비밀번호>'], '코드 자리에 비밀번호를 보내지 않았다');
 });
 
@@ -301,4 +301,21 @@ test('PN-L8 진단 스냅샷(키) — 키를 내지 않은 채 받아 준 로그
   reset('key', { out: () => SNAP }); seen.length = 0;
   await runSnapshotLocal({ target: { ...target, key: 'snap19-k2' }, reason: '시험 사유', by: 'alice', settings: {} }, deps);
   assert.deepEqual([seen[0]?.ok, seen[0]?.loggedIn], [true, true], JSON.stringify(seen[0]));
+});
+
+test('20회차 R20-H1(사용자 결정 \'이번엔 예전 꼴\') — 비밀번호 뒤 코드를 묻는 서버: 한 번 로그인 · 스토리지 · 사용률 수집이 계정 거부(인증 실패 꼴)로 본다 — 주기 수집이 멈추고 다시 보내지 않는다 · 코드 자리에는 보내지 않는다', async () => {
+  const { collectServer } = await import('../src/bmstor/collect.js'); const { collectOsUsage } = await import('../src/bmusage/collectors/osSsh.js');
+  const { isSshAuthError } = await import('../src/proxy/sshExec.js');
+  const s = { id: 'h1-srv', host: '127.0.0.1', port: PORT };
+  reset('ki2');
+  const r = await loginOnce(s, { candidate: { username: 'root', password: 'Real#1' } });
+  assert.equal(r.kind, 'auth-rejected', `수정 전(19회차 판): connect · passwordSent — ${JSON.stringify(r).slice(0, 200)}`);
+  assert.deepEqual(box.kiAnswers, ['<비밀번호>'], '코드 자리에 비밀번호를 보내지 않았다(결정 ③ 그대로)');
+  reset('ki2');
+  const b = await collectServer({ id: 'bm-h1', host: '127.0.0.1', port: PORT, username: 'root', password: 'Real#1', mounts: ['/'] });
+  assert.deepEqual([b.ok, b.authFailed], [false, true], `스토리지 수집 — 폴러가 서버별 정지를 건다(19회차 판: authFailed 없음 · 주기마다 1) — ${JSON.stringify(b).slice(0, 200)}`);
+  reset('ki2');
+  const u = await collectOsUsage({ host: '127.0.0.1', port: PORT, username: 'root', password: 'Real#1', mounts: ['/'] });
+  assert.equal(u.ok, false);
+  assert.equal(isSshAuthError({ message: String(u.error || '') }), true, `사용률 폴러는 글로 가른다(osLoginRejected) — ${u.error}`);
 });

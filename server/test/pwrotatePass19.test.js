@@ -52,13 +52,13 @@ const PASS_RE = /^op-[0-9a-f]{16}:(precheck|change|verify):\d+$/;
 /** breakChange: true(첫 변경) · 계정 이름(그 계정의 변경) — 값은 바뀌었는데 결과를 못 받는다 · 그 뒤 su 확인은 판정 못 함. */
 function recCh(servers, rec, { gate = false, breakChange = false, noSu = false } = {}) {
   let broke = false;
-  const note = (kind, t, account, o, password) => { const x = { kind, key: t.key, account, pass: o?.pass ?? null, afterSend: o?.afterSend === true, isOld: password === OLD }; rec.push(x); return x; };   // 값은 적지 않는다 — OLD 인지만
+  const note = (kind, t, account, o, password) => { const x = { kind, key: t.key, account, pass: o?.pass ?? null, afterSend: o?.afterSend === true, periodic: o?.periodic === true, isOld: password === OLD }; rec.push(x); return x; };   // 값은 적지 않는다 — OLD 인지만
   const ch = {
     kind: 'ssh', errorKinds: {}, ...(noSu ? { validateNeedsLogin: true } : {}),   // noSu — 다른 계정의 확인을 통로 validate 로(열린 로그인을 쓰는 통로처럼)
     async open(t, account, password, o = {}) {
       const n = note('open', t, account, o, password);
       if (broke && breakChange === account) return { login: 'unreachable' };   // 로그인 계정의 변경 결과를 못 받은 뒤 — 바로 뒤의 확인도 닿지 못함
-      const g = gate ? await H.holdGate(account, password, { pass: o.pass, afterSend: o.afterSend, signal: o.signal }) : null;
+      const g = gate ? await H.holdGate(account, password, { pass: o.pass, afterSend: o.afterSend, periodic: o.periodic, signal: o.signal }) : null;
       if (g?.held) { n.held = g.held.why; return { login: 'held', held: g.held }; }
       const sv = servers.get(t.key);
       o.onSecret?.();
@@ -87,13 +87,14 @@ test('① ② 러너 회차 — 실행마다 표지 하나가 모든 열기 · �
   const op = await mkOp('pass19-연결', [b]);
   const rec = [];
   X._setChannelsForTest(() => recCh(servers, rec, { noSu: true }));   // su 없는 세션 — 다른 계정(root)의 변경 뒤 확인도 통로 validate 로 간다
-  let pre; let chg; let rev;
+  let pre; let chg; let rev; let revAuto;
   try {
     pre = await seg(rec, async () => { const p = await R.startPrecheck(op.id); await p.done; });
     assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
     chg = await seg(rec, () => startW(op.id));
     assert.equal(row(op.id, b.key).state, 'changed', JSON.stringify(row(op.id, b.key)));
     rev = await seg(rec, async () => { const v = await R.startVerify(op.id, { re: true }); await v.done; });
+    revAuto = await seg(rec, async () => { const v = await R.startVerify(op.id, { re: true, auto: true }); await v.done; });
     await R.closeOp(op.id);
   } finally { X._setChannelsForTest(null); }
   // 회차 둘 — 바꾼 결과를 못 받음 → 검증 대기 → 첫 검증
@@ -164,6 +165,9 @@ test('① ② 러너 회차 — 실행마다 표지 하나가 모든 열기 · �
   // ② afterSend — 사전 점검 · 재검증 · 기존 값 찾기(변경 실행의 처음 열기)에는 없다
   assert.deepEqual(pre.filter((x) => x.afterSend), [], '사전 점검(기존 값 찾기)에는 없다');
   assert.deepEqual(rev.filter((x) => x.afterSend), [], '재검증(원장 현재 값)에는 없다');
+  // 20회차 R20-L5(사용자 결정 '자동은 보내지 않음'): 주기 재검증(auto)만 periodic — 장부가 굳은 끊김 키로 보내지 않는다
+  assert.ok(revAuto.length > 0 && revAuto.every((x) => x.periodic && !x.afterSend), `주기 재검증은 periodic — ${JSON.stringify(revAuto)}(수정 전: false)`);
+  assert.equal([...pre, ...chg, ...rev].some((x) => x.periodic), false, '사람이 누른 실행에는 없다');
   assert.equal(chg[0].afterSend, false, `변경의 첫 열기는 기존 값 찾기 — ${JSON.stringify(chg[0])}`);
   assert.equal(chg2[0].afterSend, false);
   // 변경 뒤 확인(5단계 — 로그인 계정 자신의 열기)에만
@@ -205,6 +209,9 @@ test('③ 표지가 장부까지 — 굳은 끊김 키(식힘 지남)를 가진 
     assert.equal(rec.every((x) => x.pass === pass), true, '한 실행 · 한 표지');
     const pre = [row(op.id, a.key), row(op.id, c.key)];
     assert.equal(pre.some((r) => r.pre_reason === 'acct-held' || /게스트 계정 장부/.test(r.detail || '')), true, `held 가 대상 판정 · 메모에 남는다 — ${JSON.stringify(pre)}`);
+    // 20회차 R20-L1: 장부가 풀린 뒤 다시 점검하면 앞 판정의 장부 메모가 조각 없이 떨어진다(수정 전: 메모 안의 가운뎃점에서 쪼개져 조각이 남고 쌓였다)
+    const memoBefore = [row(op.id, a.key).detail || '', row(op.id, c.key).detail || ''];
+    assert.ok(memoBefore.some((d) => d.includes('게스트 계정 장부')), JSON.stringify(memoBefore));
     // 그 실행의 표지는 한 번을 썼다 — 식힘이 다시 지나도 같은 표지로는 열리지 않고, 다른 표지(다음 실행)는 식힘 뒤 열린다
     const later = Date.now() + 2 * ACCT.CRED_COOLDOWN_MS;
     const same = await ACCT.acctOutsideTry(cr, { pass, now: () => later });
@@ -212,6 +219,13 @@ test('③ 표지가 장부까지 — 굳은 끊김 키(식힘 지남)를 가진 
     const other = await ACCT.acctOutsideTry(cr, { pass: `${op.id}:precheck:1`, now: () => later });
     assert.equal(other.go, true, `다른 실행은 식힘 뒤 한 번 — ${JSON.stringify(other)}`);
     if (other.ticket) ACCT.acctOutsideTold(other.ticket, 'none', { now: later });
+    // 장부가 풀린 뒤(재시작 · 통함) 다시 점검 — 앞 판정의 장부 메모가 조각 없이 떨어진다(수정 전: '(이름 · 값)' · '(통하면 풀림 · 거부면 …)' 조각이 남아 쌓였다)
+    ACCT._resetAcctMemoryForTest();
+    { const p2 = await R.startPrecheck(op.id); await p2.done; }
+    for (const k of [a.key, c.key]) {
+      const d = row(op.id, k).detail || '';
+      assert.equal(/게스트 계정 장부|이름과 값|통하면 풀림|결과 모름|식힘이 지난 뒤/.test(d), false, `장부 메모 조각이 남지 않는다 — ${JSON.stringify(d)}`);
+    }
     await R.closeOp(op.id, { cancel: true });
   } finally { X._setChannelsForTest(null); }
 });

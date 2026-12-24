@@ -23,6 +23,8 @@ const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
  *  (서버 전체의 일로 보던 판은 root 만 막힌 서버에서 admin 을 시도하지 않고 멈췄고, 재검증은 뒤 계정을 확인하지 않은 채 ‘막힘’ 으로 적었다 — 모두 재현). */
 //  pw-unasked(서버가 비밀번호를 받기 전에 받아 줌 — chSsh.js)도 같다: 그 계정의 어느 후보로도 값을 확인할 수 없다 — 나머지 후보를 넣지 않고 · 시도 기록에 넣지 않고 · '맞은 값' 으로 쓰지 않는다.
 const SHUT = new Set(['no-password', 'more-auth', 'pw-unasked']);
+/** 20회차(R20-M1): 보내지 않은 more-auth(첫 대화가 코드를 함께 물음 — 통로 unsent) — 엔진 안의 표지(바깥으로 나가지 않는다 · 사유는 more-auth). */
+const UNSENT_MORE = 'more-auth:unsent';
 const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', 'no-password': 'no-password-login', 'more-auth': 'more-auth', 'pw-unasked': 'pw-unasked', error: 'network' };
 const RANK = ['reverted', 'check', 'sent', 'verify-pending', 'failed', 'changed'];
 const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
@@ -33,7 +35,7 @@ const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
  * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}],
  *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
  * @param {'precheck'|'change'} mode
- * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal, pass?:string|null}} [hooks] pass = 회차의 실행 한 번 표지(19회차 R18-M1 — 장부의 굳은 끊김은 식힘 뒤 실행마다 한 번 · 통로 `holdGate`).
+ * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal, pass?:string|null, periodic?:boolean}} [hooks] periodic = 사람이 누르지 않은 실행(주기 재검증 — 20회차 R20-L5: 장부의 굳은 끊김 키로 보내지 않음) pass = 회차의 실행 한 번 표지(19회차 R18-M1 — 장부의 굳은 끊김은 식힘 뒤 실행마다 한 번 · 통로 `holdGate`).
  *   변경 뒤 확인(5단계)은 통로에 `afterSend: true` 를 넘긴다 — 이 회차가 방금 그 대상 · 계정에 보낸 예정 값이다(장부가 막지 않고 결과만 센다 · 묶음 C 약속 fix-C 3절).
  */
 export async function runTarget(ch, t, mode, hooks = {}) {
@@ -59,9 +61,9 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
     if (shut.has(tr.account)) continue;   // 그 계정의 나머지 후보도 같은 답이다
     let r;
-    try { r = await ch.open(t, tr.account, tr.value, { signal, pass: hooks.pass }); }
+    try { r = await ch.open(t, tr.account, tr.value, { signal, pass: hooks.pass, periodic: hooks.periodic === true }); }
     catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
-    if (SHUT.has(r.login)) { shut.set(tr.account, r.login); if (r.login === 'pw-unasked') unasked.add(tr.account); continue; }
+    if (SHUT.has(r.login)) { shut.set(tr.account, r.login === 'more-auth' && r.unsent === true ? UNSENT_MORE : r.login); if (r.login === 'pw-unasked') unasked.add(tr.account); continue; }
     last = r.login;
     if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
     if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
@@ -75,7 +77,10 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   //   held 가 섞이면 acct-held(풀리는 시각 메모가 실린다). 그 계정이 묻지 않고 받아 줬다는 사실은 대상 메모로 남는다(unasked). 거부 · held 가 없을 때만 사유 pw-unasked(닿지 못함).
   //   (18 ~ 19회차 판은 pw-unasked 를 거부 · held 보다 앞세워 실제로 나간 거부가 상태에 보이지 않았고 차단기 셈에서도 빠졌다 — 재현 R19 C.)
   const shutWhy = [...shut.values()];
-  const why = shutWhy.includes('more-auth') ? 'more-auth' : rejects || held ? '' : shutWhy.includes('pw-unasked') ? 'pw-unasked' : shutWhy[0] || '';
+  //   20회차(반증 R20-M1 — 재현 · 사용자 결정 2026-12-25 '보내지 않은 것은 뒤로'): more-auth 를 앞세우는 근거는 '서버가 그 값이 맞다고 하면서 다른 인증을 더 요구'(보낸 뒤 부분 성공)다.
+  //   첫 대화가 비밀번호와 함께 코드를 물어 **보내지 않고** 끝낸 more-auth(통로 unsent)는 값 판정이 없다 — pw-unasked 와 같은 자리(거부 · held 뒤). 19회차 병합 판은 앞세워
+  //   실제로 나간 거부가 '닿지 못함 · more-auth' 에 가려 상태 · 차단기 셈 · held 메모에서 빠졌다.
+  const why = shutWhy.includes('more-auth') ? 'more-auth' : rejects || held ? '' : shutWhy.includes('pw-unasked') ? 'pw-unasked' : shutWhy.includes(UNSENT_MORE) ? 'more-auth' : shutWhy[0] || '';
   if (!session && why) return out('unreachable', STOP_REASON[why], { survey: { login: why } });
   // 보내지 않은 후보가 남았다(held) — 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다(닿지 못함 · 사유 acct-held — 다시 대기로 돌릴 수 있다)
   if (!session) return out(discoveryState({ rejects, last, held }), held ? HELD_REASON : t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects && !held ? 'reject' : 'unknown' } });
@@ -173,8 +178,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       // 5) 검증(로그인 경로에 맞춰 — H5)
       let v; let how = ''; let bySu = false; const loginNo = hooks.loginNo?.() || 0;   // 확인을 보내기 직전에 받은 번호 — 이 서버가 앞서 공통 계정을 거부한 기록이 지난 일인지 가른다(credsync.js rejoinShared). 확인한 프로세스 안에서만 뜻이 있다(엣지의 결과에서는 중앙의 정제가 뺀다)
       try {
-        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, afterSend: true });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
-        else if (self) { const r = await ch.open(t, a, newValue, { signal, pass: hooks.pass, afterSend: true }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
+        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: true });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
+        else if (self) { const r = await ch.open(t, a, newValue, { signal, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: true }); v = r.login; if (v === 'held') noteHeld(r); if (r.session) { await r.session.close?.().catch?.(() => {}); } }
         else if (t.family === 'linux' && probe.shells?.[a] === 'nologin' && typeof session.verifyHash === 'function') {
           // 로그인할 수 없는 계정(nologin · false 셸) — su 는 맞는 값이어도 실패한다(인증 뒤 셸이 곧바로 끝난다). 값은 shadow 해시 대조로 확인하고(root 권한 ·
           //   값은 표준 입력), 대조 도구가 없으면 '변경 명령 성공 + 이 명령이 해시를 바꿈' 을 근거로 삼는다 — 어느 쪽인지 사유에 남긴다(로그인 확인이 아니다).
@@ -184,10 +189,17 @@ export async function runTarget(ch, t, mode, hooks = {}) {
         }
         else if (t.family === 'linux' && probe.uid !== 0) { bySu = true; v = await session.trySu(a, newValue); }
         else if (t.family === 'linux' && session.trySuDropped) { bySu = true; v = await session.trySuDropped(a, newValue); }   // root 세션 — 권한을 내려서 확인
-        else v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, afterSend: true });
+        else v = await ch.validate(t, a, newValue, { signal, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: true });
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       // 19회차 PN-M1: su 가 새 값을 묻지 않고 받아 줬다('pw-unasked' — linux.js trySu) — '검증됨' 이 아니다(검증 대기 · 사유 pw-unasked). 어느 길이 묻지 않았는지 메모에(값 없음)
-      if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);
+      // 20회차(반증 R20-M3 — 재현 · 사용자 결정 2026-12-25 '해시 대조로 확인'): 변경은 root 권한으로 이미 나갔다 — 그 권한으로 shadow 해시를 새 값과 대조한다(nologin 계정과 같은 길 ·
+      //   PAM 에 값을 보내지 않는다 — 묻지 않는 su 와 무관한 근거). 19회차 판은 여기서 '검증 대기' 에 머물러 사람이 검증을 눌러도 풀 길이 없었다(저장 계정은 옛 값 그대로).
+      //   같으면 변경됨(사유 su-unasked-hash — 로그인 확인이 아님을 밝힌다) · 다르면 거부(되돌리기 규칙 그대로) · 판정 못 하면 예전처럼 검증 대기 · pw-unasked.
+      if (v === 'pw-unasked' && bySu && typeof session.verifyHash === 'function' && survey.escalation && survey.escalation !== 'none' && !gone()) {
+        const h = await session.verifyHash({ escalation: survey.escalation, loginPw, rootPw, account: a, value: newValue }).catch(() => 'unknown');
+        if (h === 'ok') { v = 'ok'; how = 'su-unasked-hash'; } else if (h === 'reject') v = 'reject';
+      }
+      if (v === 'pw-unasked') unasked.add(bySu ? `su:${a}` : a);   // 해시로도 판정하지 못한 것만 메모(해시로 확인됐으면 사유 글이 그 사실을 말한다)
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
       let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : v === 'held' ? HELD_REASON : STOP_REASON[v] || 'network') : how;
@@ -270,7 +282,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   //   'held'(17회차 P-1 — 장부가 막아 보내지 않음)는 보낸 것이 아니다(알리지 않는 통로라도).
   const ask = async (x, call, { auth = true } = {}) => {
     let said = false; let r;
-    try { r = await call({ signal, onSecret: () => { said = true; }, pass: hooks.pass, afterSend: x?.afterSend === true }); } catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
+    try { r = await call({ signal, onSecret: () => { said = true; }, pass: hooks.pass, periodic: hooks.periodic === true, afterSend: x?.afterSend === true }); } catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     if (typeof r === 'string') r = { login: r };
     noteHeld(r);
     if (auth && (said || r?.login === 'ok' || r?.login === 'reject' || (!tells && !['unreachable', 'hostkey', 'no-password', 'pw-unasked', 'held'].includes(r?.login)))) log.mark(x);   // pw-unasked — 비밀번호를 보내기 전에 들어갔다(보내지 않음)
@@ -286,10 +298,11 @@ export async function verifyTarget(ch, t, hooks = {}) {
    * 로그인할 수 없는 계정(nologin 셸)의 값 확인 — su 가 판정하지 못했을 때만. 경유 세션이 root 가 될 수 있으면 shadow 해시와 대조한다(linux.verifyHash).
    * 경유 계정의 값(t.via.value)은 방금 그 계정으로 로그인한 값이라 sudo 에 넣어도 거부가 나올 값이 아니다. su(root 비밀번호) 승격은 여기서 쓸 수 없다(값이 없다).
    */
-  const nologinCheck = async (s, v) => {
+  // anyShell — 20회차(R20-M3): su 가 묻지 않고 받아 준 계정은 셸과 무관하게 해시로 대조한다(그 su 는 근거가 아니다 · PAM 에 값을 보내지 않는 길)
+  const nologinCheck = async (s, v, { anyShell = false } = {}) => {
     if (typeof s.session.verifyHash !== 'function' || typeof s.session.probe !== 'function') return null;
     if (viaProbe === undefined) viaProbe = await s.session.probe([t.via.account, v.account]).catch(() => null);
-    if (!viaProbe || viaProbe.shells?.[v.account] !== 'nologin' || gone()) return null;
+    if (!viaProbe || (!anyShell && viaProbe.shells?.[v.account] !== 'nologin') || gone()) return null;
     let esc = viaProbe.escalation === 'root' || viaProbe.escalation === 'sudo-nopasswd' ? viaProbe.escalation : null;
     if (!esc && await s.session.trySudo(t.via.value).catch(() => 'error') === 'ok') esc = 'sudo';
     if (!esc || gone()) return null;
@@ -322,7 +335,8 @@ export async function verifyTarget(ch, t, hooks = {}) {
       login = t.via.account === 'root' ? await s.session.trySuDropped(v.account, v.value) : await s.session.trySu(v.account, v.value);
       // 19회차 PN-M1: su 가 묻지 않고 받아 줬다 — 그 값은 인증에 쓰이지 않았다(값 줄이 표준 입력에 그대로 남음 · linux.js trySu): '검증됨' 이 아니고(검증 대기 · pw-unasked) 보낸 것도 아니다.
       //   해시 대조로 내려가지 않는다(nologin 계정이 아니다 — su 가 받아 줬다).
-      if (login === 'pw-unasked') log.unmark(v);
+      //   20회차(R20-M3 · 사용자 결정 '해시 대조로 확인'): 그 뒤 root 권한이 있으면 shadow 해시로 대조한다(보낸 것으로 적지 않는다 — PAM 에 값이 가지 않는다 · 판정 못 하면 pw-unasked 그대로).
+      if (login === 'pw-unasked') { log.unmark(v); if (!gone()) login = await nologinCheck(s, v, { anyShell: true }) || login; }
       else if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
     } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
     return login;

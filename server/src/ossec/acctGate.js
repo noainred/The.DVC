@@ -496,7 +496,9 @@ export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnRe
       if (verdict === 'reject') {
         if (x.kind === 'try' && o) spendPass(o, x.pass, t);
         g.rejGen += 1; g.consec += 1;
-        if (g.cut?.hard) trip(g, g.cut.kind, t, { hard: true, spent: !!g.cut.spent });
+        // 20회차(반증 R20-M2 — 재현): 같은 끊김을 다시 거는 것이다 — 끊김 id 와 기록 자리를 잇고 시각만 새로(trip 은 새 id 를 만든다). 새 id 면 붙어 있던 실행이 본 적 없는 끊김이 되어
+        //   '끊김을 본 실행은 끝날 때까지 막힘'(blockedWhy 'tripped' · seenCuts)이 풀렸다 — 누르지 않은 수동 실행이 식힘마다 한 번 더 냈다. 새 수동 실행은 예전처럼 식힘 뒤 한 번.
+        if (g.cut?.hard) { const was = g.cut; trip(g, was.kind, t, { hard: true, spent: !!was.spent }); g.cut.id = was.id; g.cut.recorded = was.recorded; }
       } else if (verdict === 'sent' && x.kind === 'try' && o) { spendPass(o, x.pass, t); o.at = Math.max(o.at, t); }
       f?.resolve();
     },
@@ -1435,7 +1437,7 @@ function waitFly(fly, signal, t) {
  * @param {{ vcId?: string|null, pass?: string|null, afterSend?: boolean, signal?: AbortSignal|null, now?: () => number }} [o]
  * @returns {Promise<{ go: true, ticket: null|{k: string, kind: 'try'|'after', id: number, pass: string|null} } | { go: false, why: 'acct-cut'|'acct-cool'|'vc-stop', until: number|null }>}
  */
-export async function acctOutsideTry(creds, { vcId = null, pass = null, afterSend = false, signal = null, now: clock = null } = {}) {
+export async function acctOutsideTry(creds, { vcId = null, pass = null, afterSend = false, periodic = false, signal = null, now: clock = null } = {}) {
   const at = typeof clock === 'function' ? clock : () => Date.now();
   try {
     if (!creds?.username) return { go: true, ticket: null };
@@ -1446,6 +1448,8 @@ export async function acctOutsideTry(creds, { vcId = null, pass = null, afterSen
       const t = at();
       const g = LEDGER.peek(k);
       if (!g?.cut?.hard) { const b = coolOf(k, g, t, vcId); return b ? { go: false, ...b } : { go: true, ticket: null }; }
+      // 20회차(반증 R20-L5 · 사용자 결정 2026-12-25 '자동은 보내지 않음'): 사람이 누르지 않은 실행(주기 재검증)은 굳은 끊김 키로 보내지 않는다 — 장부 자신의 주기 규칙(굳은 끊김이면 0)과 같다
+      if (periodic === true) return { go: false, why: 'acct-cut-auto', until: null };
       const o = LEDGER.outOf(g, t);
       if (p != null && o.spent.has(p)) return { go: false, why: 'acct-cut', until: null };   // 이 실행은 한 번을 썼다 — 식힘이 지나도 이 실행에는 없다
       const from = Math.max(g.cut.at, o.at);
