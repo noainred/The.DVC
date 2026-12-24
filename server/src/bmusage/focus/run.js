@@ -18,7 +18,7 @@
 import crypto from 'node:crypto';
 import { withDeadline, isSshAuthError } from '../../proxy/sshExec.js';
 import { gateAccountLogin, FOCUS_FRESH_MS } from '../../sshaccess/accountGate.js';   // 점검 2회차 A1: 분마다 도는 세션도 같은 계정 탐침 문을 지난다
-import { markLoggedIn, markPasswordSent } from '../../sshaccess/loginMark.js';
+import { markLoggedIn, markPasswordSent, wasPwUnproven } from '../../sshaccess/loginMark.js';
 import { noteLogin } from '../../sshaccess/accountTrust.js';
 import { config } from '../../config.js';
 import { osMissOf, idracMissOf } from '../missReason.js';
@@ -387,10 +387,11 @@ async function tick(sess, idx) {
   const [os, idrac] = await Promise.all([
     // 점검 2회차 A1(재현 — 집중 세션 5개 · 비밀번호가 바뀐 뒤 같은 분에 틀린 비밀번호 5회): 공통 계정 비밀번호는 계정 탐침 문(accountGate)을 지난다 —
     //   폴러 · 코어와 같은 판정(탐침 하나 · 거부면 그 자리에서 정지 · 로그인 뒤 실패는 성공 · 보낸 뒤 판정 모름은 남은 서버에 보내지 않음). 대기는 전역 슬롯 밖.
-    osStop ? { ok: false, authStopped: osStop, error: 'OS(SSH) 계정이 인증 실패로 정지돼 이번 분은 접속하지 않았습니다' } : sess.hasOs ? gateAccountLogin(osHostNow, () => { let pwSent = false; let logged = false; return withSlot(() => withDeadline(FOCUS_DEADLINE_MS, (signal) => _D.collectOs(osHostNow, {
+    osStop ? { ok: false, authStopped: osStop, error: 'OS(SSH) 계정이 인증 실패로 정지돼 이번 분은 접속하지 않았습니다' } : sess.hasOs ? gateAccountLogin(osHostNow, (ah) => { let pwSent = false; let logged = false; return withSlot(() => withDeadline(FOCUS_DEADLINE_MS, (signal) => _D.collectOs(osHostNow, {
       signal, budgetMs: FOCUS_BUDGET_MS, partitionIo: !!st.partitionIo, blkqMax: st.blkqMax, peakWindowS: Math.min(FOCUS_PEAK_WINDOW_S, Number(st.peakWindowS ?? FOCUS_PEAK_WINDOW_S) || 0),
       // 83회차: 경량 스냅샷 안 시한 합(ps 2 · io 2+2 · 간격 2 · 이름 1 = 9초) + 여유 5초 ≤ 이 시한(산수 시험 bmTop8bBudget · rebut83) — ps 에도 시한을 붙여 12 → 15초.
       extraCommands: [{ name: 'snap', cmd: FOCUS_SNAPSHOT_COMMAND, timeoutMs: 15_000, maxBytes: 16 * 1024 }],
+      onUnproven: () => { ah?.unproven?.(); },   // 19회차 PN-L2: 묻지 않고 받아 준 로그인 — 계정 탐침 자리를 판정 없이 놓는다
       // 8b 반증 F10: 집중 모니터링은 프로세스 Top-N exec 을 돌리지 않는다(자체 스냅샷 ps 상위가 있다 · top 값은 저장하지 않는다 — 매 분 top 대기 · /proc 읽기를 더하지 않게).
       top: false,
       onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; noteLogin(osHostNow); },
@@ -407,7 +408,8 @@ async function tick(sess, idx) {
   const missIdrac = sess.hasIdrac ? idracMissOf(idrac) : 'no-path';
   // 인증 결과를 주기 수집과 같은 가드에 — 실패는 정지 · 성공은 해제.
   // 인증 결과는 이번 분에 실제로 쓴 자격 기준(세션 시작 때의 옛 자격이 아니라 — 반증 D9). 해석이 막은 분은 로그인하지 않았으므로 적지 않는다.
-  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok, errorText: missOs === 'auth' ? os.error : '', gated: true }).catch(() => {});
+  //   19회차 PN-L4: 서버가 비밀번호를 받기 전에 받아 준 로그인(osSsh 가 표지 — loginMark.js)은 그 비밀번호가 맞다는 근거가 아니다 — 서버별 인증 정지를 풀지 않는다(주기 폴러 poller.js 와 같은 가드).
+  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok && !wasPwUnproven(os), errorText: missOs === 'auth' ? os.error : '', gated: true }).catch(() => {});
   if (sess.hasIdrac && idrac && idrac.kind !== 'auth-stopped' && !idrac.busy) await _D.recordIdracAuth(tg, { ok: !!idrac.ok, kind: idrac.kind || '', errorText: idrac.error || '' }).catch(() => {});
 
   // 값 — 주기 수집과 같은 계산(buildUsage · buildPerfEntry). 누적 카운터 이전 표본은 이 세션 것(첫 분은 주기 수집의 마지막 표본 사본 — 주기 수집 상태는 건드리지 않는다).

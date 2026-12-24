@@ -70,7 +70,9 @@ export async function pollPhysicalOnce({ manual = false } = {}) {
         if (!(sv.gpuModels && sv.gpuModels.length)) {
           try { const det = await detectPhysicalGpu(sv.host, creds, { timeoutMs: s.timeoutMs, port: sv.port || 22 }); if (det.gpuModels.length) updatePhysical(sv.id, { gpuModels: det.gpuModels }); } catch { /* best effort */ }
         }
-        gpuAuthGuard.clearAuthStop(authDev.id, { dev: authDev });
+        // 19회차(병합 1312 남긴 것 1 — 같은 부류): 서버가 비밀번호를 받기 **전에** 받아 준 로그인(none 수락 · 질문 없는 PAM — sshCollect 의 sshPwSent 가 거짓)은 그 비밀번호가 맞다는 근거가 아니다 —
+        //   값은 그대로 싣되 서버별 인증 정지를 풀지 않는다(게스트 쪽 ssh| · vm| 와 같은 규칙 · 16회차).
+        if (r.sshPwSent === true) gpuAuthGuard.clearAuthStop(authDev.id, { dev: authDev });
         ok++;
       } catch (e) {
         // v2.590: 자격증명 거부면 이 서버의 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).

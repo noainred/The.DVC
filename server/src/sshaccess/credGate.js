@@ -61,7 +61,7 @@ export function credVerdict(r, rejected = defaultRejected, skip = null) {
 }
 
 const defaultHeld = (code) => ({ ok: false, sameCredRejected: code === 'same-cred-rejected', sameCredUnreached: code === 'same-cred-unreached', sameCredCode: code });
-const NO_HOOKS = Object.freeze({ loggedIn: () => {} });
+const NO_HOOKS = Object.freeze({ loggedIn: () => {}, unproven: () => {} });
 
 /**
  * 일괄 문 하나를 만든다.
@@ -72,6 +72,7 @@ const NO_HOOKS = Object.freeze({ loggedIn: () => {} });
  *   recheck — 탐침이 로그인된 뒤에도 확실한 거부를 보면 아직 안 간 서버를 멈춘다(폴러 — 사람이 고른 일괄은 끝까지 간다).
  * @returns {(key:string, run:(hooks:{loggedIn:()=>void})=>Promise<object>) => Promise<object>}
  *   run 은 실제 접속(시한은 run 안에서 연다 — 대기는 장비 시한 밖). 탐침이면 `hooks.loggedIn()` 을 로그인 순간에 부를 수 있다(부르지 않으면 run 이 끝날 때 판정).
+ *   비밀번호를 보내기 전에 로그인됐으면(묻지 않고 받아 줌) `hooks.unproven()` — 판정 없이 자리만 놓는다(19회차 PN-L2).
  */
 export function makeCredGate({ rejected = defaultRejected, skip = null, missMax = Infinity, held = defaultHeld, recheck = false } = {}) {
   const state = new Map();   // 열쇠 → { verdict:'ok'|'rejected'|null, inflight:Promise|null, misses:number }
@@ -93,7 +94,9 @@ export function makeCredGate({ rejected = defaultRejected, skip = null, missMax 
       let released = false;
       const release = () => { if (released) return; released = true; st.inflight = null; done(); };
       let early = false;
-      const hooks = Object.freeze({ loggedIn: () => { if (st.verdict == null) { st.verdict = 'ok'; early = true; } release(); } });
+      // 19회차 PN-L2(재현 — 같은 열쇠 8대가 모두 묻지 않고 받아 주면 401ms → 1,605ms · 동시 1): 탐침이 **비밀번호를 보내기 전에** 받아 들여졌다(묻지 않음 — 수집기가 로그인 순간
+      //   `unproven()` 을 부른다)면 판정은 세우지 않고(skip — 그 비밀번호의 판정이 아니다) 자리만 바로 놓는다. 다음 대기자가 곧 탐침이 된다 — 비밀번호가 나가는 탐침은 여전히 하나씩이다.
+      const hooks = Object.freeze({ loggedIn: () => { if (st.verdict == null) { st.verdict = 'ok'; early = true; } release(); }, unproven: () => { release(); } });
       let v = 'other';   // 던지면 모름(닿지 않음과 같이 센다 — 보수적)
       try { const r = await run(hooks); v = credVerdict(r, rejected, skip); return r; }
       finally {

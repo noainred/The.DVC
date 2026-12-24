@@ -394,10 +394,10 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
       { ok, rejected: !ok && kind === 'auth-rejected', code: kind, feature: 'conn-test', trigger: 'manual', by, started, passwordSent, loggedIn,
         moved: !ok && REFS.leftAccount({ id: s.id, keyFingerprint: auth.keyFingerprint, credAccountId: auth.accountId, credSource: auth.source }) });   // 읽는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
   };
-  let rec; let logged = false; let sent = false; let unproven = false; const started = loginStart();
+  let rec; let logged = false; let sent = false; let keySent = false; let unproven = false; const started = loginStart();   // keySent — 키를 실제로 냈다(19회차 PN-L8)
   try {
-    const out = await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: auth.username, password: auth.password || '', privateKey: auth.privateKey, passphrase: auth.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; } },
-      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: auth.privateKey, sent }); return exec(READ_COMMAND, 15_000); });
+    const out = await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: auth.username, password: auth.password || '', privateKey: auth.privateKey, passphrase: auth.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; }, onKeySent: () => { keySent = true; } },
+      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: auth.privateKey, sent, keySent }); return exec(READ_COMMAND, 15_000); });
     const p = parseReadOutput(out?.stdout || '');
     if (!p.ok) rec = { host: s.host, port: Number(s.port) || 22, username: auth.username, file: '~/.ssh/authorized_keys', keys: [], error: p.reason };
     else rec = { host: s.host, port: Number(s.port) || 22, username: auth.username, file: '~/.ssh/authorized_keys', keys: p.keys, truncated: p.truncated, error: p.present ? '' : '파일이 없습니다(키가 하나도 없음).', bad: p.bad };
@@ -406,8 +406,10 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
     const kind = isPeerRejectText(msg) ? 'hostkey' : !logged && isAuthFailureText(msg) ? 'auth-rejected' : 'connect';
     const reason = kind === 'hostkey' ? '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.'
       : kind === 'auth-rejected' ? '인증이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).' : `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`;
-    const n = await noteStoredUse(false, kind, { passwordSent: sent && !logged && kind === 'connect', loggedIn: logged });
-    return { ok: false, code: kind, status: 502, reason: `${reason}${outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), auth.accountId) })}` };
+    // 19회차 PN-L1(재현): 묻지 않고 받아 준 로그인 **뒤 명령이 실패한** 길도 '로그인 통함'(loggedIn → outcome noteOk — 그 서버의 거부 기록 · 성공 없이 이어진 답 없음 셈을 지움)이 아니다 —
+    //   성공 길(아래)과 같은 꼴(사용 기록 pw-unasked · 계정 판정은 닿지 못함 noteMiss)로 적는다.
+    const n = await noteStoredUse(false, unproven ? 'pw-unasked' : kind, { passwordSent: sent && !logged && kind === 'connect', loggedIn: logged && !unproven });
+    return { ok: false, code: kind, status: 502, reason: `${reason}${outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), auth.accountId) })}`, ...(unproven ? { pwUnproven: true } : {}) };
   }
   // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 읽은 키 목록은 사실이지만 저장한 비밀번호가 맞다는 근거가 아니다: 사용 기록 · 계정 판정에 '통함' 으로 넣지 않는다(닿지 못함 꼴 — outcome noteMiss)
   await noteStoredUse(!unproven, unproven ? 'pw-unasked' : 'ok');

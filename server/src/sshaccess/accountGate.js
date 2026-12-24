@@ -103,7 +103,8 @@ function addWaiting(key, rank, d) {
 
 /**
  * @param {object} srv  withResolvedAuth 결과(credAccountId · credVersion · credAccountName · name · host · id)
- * @param {() => Promise<object>} run  실제 접속(시한 포함) — 결과 객체를 돌려준다(던지면 'other' 로 본다)
+ * @param {(hooks?:{unproven:()=>void}) => Promise<object>} run  실제 접속(시한 포함) — 결과 객체를 돌려준다(던지면 'other' 로 본다). 탐침이면 hooks 를 받는다 —
+ *   비밀번호를 보내기 전에 로그인됐으면(묻지 않고 받아 줌) 그 순간 `hooks.unproven()` 을 부른다(판정 없이 탐침 자리를 놓는다 — 19회차 PN-L2 · 빠른 길에서는 hooks 가 없다)
  * @param {{ feature:string, rejected:(r:object)=>boolean, stopped:(code:string)=>object }} o
  *   stopped — 보내지 않았을 때 돌려줄 결과를 만든다(호출부 모양 — bm-storage `{ok:false, mounts:[] …}` · bm-usage `{ok:false …}`)
  */
@@ -175,10 +176,16 @@ export async function gateAccountLogin(srv, run, { feature = '', rejected, stopp
       const no = notNow(); if (no) return stopped(no);
       // 이 접속이 탐침이다 — 동기 구간에서 자리를 잡는다(다음 대기자가 같은 틱에 두 번째 탐침이 되지 않게).
       let done;
-      inflight.set(key, new Promise((r) => { done = r; }));
+      const mine = new Promise((r) => { done = r; });
+      inflight.set(key, mine);
       let verdict = 'other'; const started = loginStart();
+      // 19회차 PN-L2: 탐침이 비밀번호를 보내기 **전에** 받아 들여졌다(묻지 않음 — 수집기가 로그인 순간 부른다): 판정은 세우지 않고('skip' — verdictOf) 자리만 바로 놓는다 —
+      //   묻지 않는 서버끼리는 하나씩 줄 서지 않는다. 비밀번호가 나가는 탐침은 여전히 하나씩이다(다음 대기자가 탐침이 된다). 자리를 놓은 뒤 끝나면 남의 자리를 지우지 않는다.
+      let freed = false;
+      const free = () => { if (freed) return; freed = true; if (inflight.get(key) === mine) inflight.delete(key); done('skip'); };
+      const hooks = Object.freeze({ unproven: free });
       try {
-        const r = await run();
+        const r = await run(hooks);
         verdict = verdictOf(r, rejected, srv);
         return r;
       } finally {
@@ -192,7 +199,7 @@ export async function gateAccountLogin(srv, run, { feature = '', rejected, stopp
         if (verdict === 'other') noteMiss(srv, id, v, channel);
         noteServer(id, sid, verdict === 'sent' ? 'other' : verdict);   // 3회차 R3-1: ‘sent’ 서버도 순위를 내린다(다음 탐침은 최근에 붙은 서버부터)
         if (verdict === 'other') { const m = missRun.get(mkey); missRun.set(mkey, { n: (m && clock() - m.at >= 0 && clock() - m.at < PROBE_MISS_HOLD_MS ? m.n : 0) + 1, at: clock() }); } else if (verdict !== 'skip') missRun.delete(mkey);
-        inflight.delete(key);
+        if (inflight.get(key) === mine) inflight.delete(key);
         done(verdict);
       }
     }

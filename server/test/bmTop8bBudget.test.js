@@ -118,7 +118,7 @@ test('① 기계 산수 — 주 명령 · Top-N exec · 7a 로그 exec · 집중
   assert.ok(worstOf(SNAP.FOCUS_SNAPSHOT_COMMAND).worstS * 1000 + 5_000 <= snapTmo, '집중 스냅샷 안 대기 + 여유 ≤ 스냅샷 exec 시한');
   assert.ok(FOCUS.FOCUS_BUDGET_MS - 15_000 >= OS.CMD_TIMEOUT_MS && FOCUS.FOCUS_BUDGET_MS < FOCUS.FOCUS_DEADLINE_MS, '집중 예산 − READY ≥ 주 명령 시한 · 예산 < 집중 시한');
   // 폴러는 설정 top.on 을 넘긴다 · 수집기 기본값은 끔(호출부가 켜야 돈다)
-  assert.match(SRC('bmusage/collectors/osSsh.js'), /extraCommands = \[\], top = false(?:, onPasswordSent = null, onLoggedIn = null)? \} = \{\}\) \{/);
+  assert.match(SRC('bmusage/collectors/osSsh.js'), /extraCommands = \[\], top = false(?:, onPasswordSent = null, onLoggedIn = null(?:, onUnproven = null)?)? \} = \{\}\) \{/);
   assert.match(SRC('bmusage/poller.js'), /collectOne\(tg, \{[^}]*top: topOn \}\)/);
 });
 

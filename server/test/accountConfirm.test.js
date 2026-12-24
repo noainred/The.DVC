@@ -857,3 +857,79 @@ test('스토리지 수동 수집 — 비밀번호를 묻지 않고 받아 준 �
   assert.equal(BOX[0].seen, 0);
   for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id);
 });
+
+/* ── 19회차 반증(R19) 보강 — PN-L1 · 시험 공백 C8b · C15 · C20b ─────────────────────────── */
+test('PN-L1 설치된 키 읽기 — 묻지 않고 받아 준 로그인 **뒤 명령이 실패해도** 통함이 아니다: 성공 없이 이어진 답 없음 셈 · 사용 기록을 되돌리지 않는다(실패 결과에도 표지)', async () => {
+  const U = await import('../src/sshaccess/usage.js');
+  const s = boxStage(2); const [x, y] = s.ids; await s.all();
+  await s.hand(y, { passwordSent: true }); await s.hand(y, { passwordSent: true });
+  const v = s.ver(); const n0 = T.sentSoFar(s.acc, v); assert.equal(n0, 2, '시험 준비: 보낸 뒤 답 없음 둘');
+  BOX[0].none = true; BOX[0].mute = true;   // x: 비밀번호를 묻지 않고 받아 주고 · 명령 채널은 거절
+  const q = await SVC.readInstalledKeys({ serverId: x, by: 'own' });
+  assert.equal(T.sentSoFar(s.acc, v), n0, '수정 전: 0(묻지 않고 받아 준 로그인이 noteOk — 계정 정지의 근거를 지웠다)');
+  assert.deepEqual([q.ok, q.code, q.pwUnproven], [false, 'connect', true], JSON.stringify(q).slice(0, 300));
+  const row = U.keyUsageView({ fingerprint: U.accountUseFingerprint(s.acc) }).rows.find((r) => r.server === nameOf(x) && r.feature === 'conn-test');
+  assert.deepEqual([row?.lastOk, row?.lastCode], [false, 'pw-unasked'], JSON.stringify(row));
+  assert.equal(BOX[0].seen, 0, '비밀번호는 나가지 않았다');
+});
+
+test('C8b 서버 접속 코어 읽기 — 묻지 않고 받아 준 로그인 뒤 명령이 실패한 결과(예외 길)도 표지를 단다: 사용 기록은 pw-unasked(통함 · 실패가 아니다) · 응답에 표지', async () => {
+  const U = await import('../src/sshaccess/usage.js'); const RS = await import('../src/sshaccess/readServer.js');
+  const s = boxStage(1, { features: ['bm-usage', 'bm-storage', 'server-info'] }); const [x] = s.ids; await s.all(); BOX[0].none = true; BOX[0].mute = true;
+  const rd = await RS.readServer(x, { feature: 'bm-storage', plan: { linux: { command: 'echo ok', timeoutMs: 5_000 } }, by: 'own' });
+  assert.deepEqual([rd.ok, rd.code, rd.pwUnproven], [false, 'connect', true], JSON.stringify(rd).slice(0, 300));
+  const row = U.keyUsageView({ fingerprint: U.accountUseFingerprint(s.acc) }).rows.find((r) => r.server === nameOf(x) && r.feature === 'bm-storage');
+  assert.deepEqual([row?.lastOk, row?.lastCode], [false, 'pw-unasked'], `실패 길의 표지를 빼면 'fail' — ${JSON.stringify(row)}`);
+  assert.equal(BOX[0].seen, 0);
+  // PN-L5: 서버 정보(읽은 값 보관) 행에도 표지 — 화면이 '정지가 풀리지 않은 까닭' 을 말한다
+  BOX[0].mute = false; BOX[0].out = 'zzz\n';
+  const SI = await import('../src/serverinfo/service.js'); await SI.readMany([x], { by: 'own' });
+  const sr = (await import('../src/serverinfo/store.js')).getResult(x);
+  assert.equal(sr?.pwUnproven, true, JSON.stringify(sr).slice(0, 300));
+});
+
+test('C20b 연결 시험 — 묻지 않고 받아 준 로그인에는 명령을 돌리지 않는다(확인할 것이 없다 · 명령 0)', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js');
+  const s = boxStage(1); const [x] = s.ids; await s.all(); let execs = 0; BOX[0].onExec = () => { execs += 1; }; BOX[0].none = true;
+  const t = await testSavedOs(raw(x), { by: 'own', names: true });
+  assert.deepEqual([t.ok, t.kind, execs], [false, 'pw-unasked', 0], JSON.stringify(t).slice(0, 300));
+  BOX[0].none = false; execs = 0;
+  assert.deepEqual([(await testSavedOs(raw(x), { by: 'own', names: true })).ok, execs], [true, 1], '대조 — 비밀번호로 들어가면 명령 하나');
+});
+
+test('C15 스토리지 수동 수집 — 묻지 않고 받아 준 로그인으로 다른 접속 방식(WinRM 자리)의 정지도 풀지 않는다', async () => {
+  const P = await import('../src/bmstor/poller.js'); for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id); boxStage(0);
+  const w = BM.saveBmServer({ name: 'own-nopw-w', username: 'root', password: 'Own#Wrong-2', mounts: ['/'], enabled: true, vcenterId: 'vcA', host: BOX[0].host, port: BOX[0].port }); assert.equal(w.ok, true, JSON.stringify(w));
+  const sv = REFS.withResolvedAuth([raw(w.server?.id || BM.listBmServersRaw().at(-1).id)], { feature: 'bm-storage' })[0];
+  P.bmstorNoteManualAuth({ ...sv, via: 'winrm' }, { rejected: true, feature: 'bm-storage' });
+  assert.ok(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), '시험 준비: WinRM 자리의 정지');
+  BOX[0].none = true; BOX[0].out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000000 400000 600000 40% /\n';
+  await P.bmCollectNow('manual');
+  assert.equal(BOX[0].seen, 0);
+  assert.ok(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), '수정 전 판(가드 없음)이면 사람이 누른 수집이 통했다고 보고 풀었다');
+  // PN-L5: 그 행은 읽기 성공 + 표지 + 남은 정지(화면이 '정지 그대로' 와 까닭을 말한다) — 화면 행(aggregate)도 표지를 싣는다
+  const lr = P.getBmLatest().get(sv.id);
+  assert.deepEqual([lr?.ok, lr?.pwUnproven, !!lr?.authStopped], [true, true, true], JSON.stringify(lr).slice(0, 300));
+  const { aggregate } = await import('../src/bmstor/agg.js'); const ag = aggregate([raw(sv.id)], P.getBmLatest());
+  assert.equal((ag.perServer || ag.servers || []).find((z) => z.id === sv.id)?.pwUnproven, true);
+  BOX[0].none = false; BOX[0].pw = 'Own#Wrong-2';
+  await P.bmCollectNow('manual');
+  assert.equal(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), null, '대조 — 비밀번호로 들어가면 예전대로 푼다');
+  for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id);
+});
+
+test('PN-L8 키로 붙는 서버 — 서버가 키를 받기 전에 받아 주면(none) 코어 읽기 · 설치된 키 읽기는 표지 · 연결 시험은 성공이 아니다(키 문구)', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js'); const RS = await import('../src/sshaccess/readServer.js'); const { KEY_UNASKED_REASON } = await import('../src/sshaccess/loginOnce.js');
+  const s = boxStage(1); const [x] = s.ids; await s.all();
+  const pk = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+  const k = KS.addKey({ name: `k-nopw-${s.acc}`, privateKey: pk, corp: 'vcA' }, { by: 'own' }); assert.equal(k.ok, true, JSON.stringify(k));
+  assert.equal(BM.setBmServerKeyRef(x, k.key.id, { expectAddr: addrOf(raw(x)) }).ok, true);
+  BOX[0].none = true;
+  const rd = await RS.readServer(x, { feature: 'bm-storage', plan: { linux: { command: 'echo ok', timeoutMs: 5_000 } }, by: 'own' });
+  assert.deepEqual([rd.ok, rd.auth?.kind, rd.pwUnproven], [true, 'key', true], `수정 전: 표지 없음(키 사용 기록 ok) — ${JSON.stringify(rd).slice(0, 300)}`);
+  const q = await SVC.readInstalledKeys({ serverId: x, by: 'own' });
+  assert.equal(q.pwUnproven, true, JSON.stringify(q).slice(0, 300));
+  const t = await testSavedOs(raw(x), { by: 'own', names: true });
+  assert.deepEqual([t.ok, t.kind, t.reason], [false, 'pw-unasked', KEY_UNASKED_REASON], JSON.stringify(t).slice(0, 300));
+  BM.setBmServerKeyRef(x, '', { expectAddr: addrOf(raw(x)) });
+});
