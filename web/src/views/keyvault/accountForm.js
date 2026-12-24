@@ -28,19 +28,20 @@ export const formKey = (p = {}) => JSON.stringify([p.k ?? null, p.corp, p.kind, 
 
 /**
  * 이 법인의 자리에 계정을 걸 수 있는가를 정하는 사정(응답 view 에서).
- * gone — 지운 법인의 이름(구분 전체 계정만 남아 있다) · noCorps — 법인 목록을 읽지 못함 · noAccts — 구분 · 구분 전체 계정의 저장소를 읽지 못하는 까닭.
+ * gone — 지운 법인의 이름(구분 전체 계정만 남아 있다) · missing — 목록에 아예 없는 법인(폼을 열어 둔 사이 지웠거나, 이 화면이 읽은 뒤에 생겼다) · noCorps — 법인 목록을 읽지 못함 · noAccts — 구분 · 구분 전체 계정의 저장소를 읽지 못하는 까닭.
  */
 export function placeOf(view, corp = '') {
-  const c = (view?.corps || []).find((x) => x.id === corp); const bad = view?.acctsUnreadable || null;
-  return { corp, gone: c?.gone ? c.name || corp : '', noCorps: !!view?.corpsUnreadable, noAccts: bad ? bad.reason || '키볼트 저장소를 읽지 못했습니다.' : '' };
+  const xs = view?.corps || []; const c = xs.find((x) => x.id === corp); const bad = view?.acctsUnreadable || null;
+  return { corp, gone: c?.gone ? c.name || corp : '', missing: !!corp && !c && xs.length > 0 && !view?.corpsUnreadable, noCorps: !!view?.corpsUnreadable, noAccts: bad ? bad.reason || '키볼트 저장소를 읽지 못했습니다.' : '' };
 }
 /** 폼이 보일 법인 · 구분 — 대상을 읽었으면 서버가 준 그 대상의 것(target.corp · target.kind), 아니면 고른 것. 모르는 구분(지워진 사용자 구분)이면 고른 것 그대로. */
 export const seatOf = (f, t, known = () => true) => ({ corp: typeof t?.corp === 'string' ? t.corp : f.corp, kind: t?.kind && known(t.kind) ? t.kind : f.kind });
 /** 지금 이 범위에 저장할 수 없는 사정('' = 없음) — 추가와 고치기가 같은 판정이다. 지우기는 막지 않는다(서버가 정한다). */
-export function heldWhy(id, { kind = null, gone = '', noCorps = false, noAccts = '' } = {}) {
+export function heldWhy(id, { kind = null, gone = '', missing = false, noCorps = false, noAccts = '', edit = false } = {}) {
   if (id === 'kind' && noAccts) return `${noDot(noAccts)} — 읽을 수 있을 때까지 구분 전체 계정은 넣거나 고치지 않습니다.`;
   if (noCorps && (id !== 'target' || kind?.family === 'bm')) return '법인 목록을 읽지 못해 어느 법인의 계정인지 정할 수 없습니다 — 읽을 수 있을 때까지 저장하지 않습니다.';   // 법인에 넣지 않은 것이 아니다. 베어메탈은 서버가 대상 전용도 거절한다(ops.js storesIssue)
   if (gone && id !== 'target') return `‘${gone}’ 은 법인 목록에 없습니다 — 새 계정을 걸거나 고칠 수 없습니다. 남은 계정은 열어서 지울 수 있습니다.`;
+  if (missing && id !== 'target') return `이 법인은 지금 법인 목록에 없습니다 — 저장할 수 없습니다. ${edit ? '이 폼을 닫으세요.' : '다른 법인을 고르거나 화면을 다시 읽으세요.'}`;   // 고치는 폼은 법인을 바꿀 수 없다
   return '';
 }
 /** 이 범위를 고를 수 없는 까닭('' = 고를 수 있음). kind = view.kinds 의 한 줄 · 나머지는 placeOf 의 것. */
@@ -82,6 +83,14 @@ export function featureList({ kind = null, base = null, scope = 'kind', features
 }
 /** 처음 켜 둘 기능 — 여러 대에 걸리는 계정은 ‘직접 켜야’ 하는 것(서버 명령)을 뺀다. 대상 전용은 그 대상의 계정이므로 모두. */
 export const defaultFeatures = (list, scope) => (list || []).filter((f) => scope === 'target' || !f.explicit).map((f) => f.id);
+/**
+ * 지금 보이고 보내는 폼 — 사람이 **고르지 않은 것**은 값을 들고 있지 않고 지금 화면의 것으로 읽는다: 허용 기능(null — 그 자리가 처음 켜는 것. 한 번이라도 고르면 처음 값과 같아도 고른 것이다: ‘수집 전용’ 을 누른 계정이 나중에 넓어지지 않게) · 받지 않게 된 인증 방식(첫 것) · 없어진 묶음(고르지 않은 것).
+ * 처음 값을 폼에 담아 두었더니, 열어 둔 사이 · 다른 탭에 다녀온 사이 넓힌 구분의 새 기능이 꺼진 채 저장되거나 화면과 다르게 켜졌다(재현). list = featureList 의 것(null — 기능을 나누지 않는 구분) · groups = 읽은 묶음(못 읽었으면 배열이 아니다).
+ */
+export function nowForm(f, { auths = [], list = null, groups = null } = {}) {
+  const lost = !f.edit && f.scope === 'group' && !!f.groupId && Array.isArray(groups) && !groups.some((x) => x.groupId === f.groupId);
+  return { ...f, auth: auths.includes(f.auth) ? f.auth : auths[0] || '', features: !f.edit && f.features === null && list ? defaultFeatures(list, f.scope) : f.features, ...(lost ? { groupId: '' } : {}) };
+}
 
 const dayOf = (ms) => (Number.isFinite(ms) && ms > 0 ? dateOnly(ms) : '');
 const LEVEL_SCOPE = { kind: 'kind', base: 'kind', group: 'group', target: 'target' };
@@ -99,15 +108,14 @@ export function initialForm(prefill = {}, view = null, sel = null) {
   const corps = view?.corps || []; const corp = prefill.corp ?? a?.corp ?? sel?.corp ?? (corps.find((c) => !c.gone) || corps[0])?.id ?? '';
   const scope = prefill.scope || LEVEL_SCOPE[a?.level] || firstScope({ kind, ...placeOf(view, corp) }) || 'target';
   const base = kind ? find(kind.base) || kind : null; const auths = authsFor({ kind, base, scope });
-  const list = featureList({ kind, base, scope, features: view?.features || [] }); const all = defaultFeatures(list, 'target');
   return {
     corp, kind: kind?.key || '', scope, groupId: prefill.groupId || a?.groupId || '', ref: prefill.ref || '', name: prefill.name || a?.name || '',
     edit: !!a, id: scope === 'kind' ? a?.acct || '' : '', acct: scope === 'group' ? a?.acct || '' : '', groupOs: scope === 'group' && a ? a.os ?? null : null, updatedAt: a?.updatedAt ?? null, lost: !!a?.bad, was: a && !a.bad && !a.sharedName ? { auth: a.auth || '', username: userOf(a), domain: a.domain || domainOf(a), os: kind?.os || '' } : null,
     expectAddr: a ? prefill.expectAddr ?? null : null, rev: a ? prefill.rev ?? a.rev ?? '' : '',   // 이 칸들을 채운 그 응답의 표지 — 저장 · 지우기가 되돌려 보낸다(seenOf)
     auth: a?.auth && auths.includes(a.auth) ? a.auth : auths[0] || '', username: a ? userOf(a) : '', domain: a ? a.domain || domainOf(a) : '', ...SECRETS,
     keyMode: 'saved', keyRef: a?.keyRef || '', keyName: a?.keyName || '', newKeyName: '',
-    // 값을 풀지 못한 계정은 무엇을 허용했는지도 모른다 — 빈 채로 두고 사람이 고른다(빼고 보내면 서버가 기본 기능을 켠다: 화면에는 꺼져 보이는데 켜져 저장된다)
-    features: a ? (scope === 'kind' && (a.featuresUnknown || a.bad) ? [] : Array.isArray(a.features) ? [...a.features] : scope === 'target' ? all : null) : defaultFeatures(list, scope),
+    // 값을 풀지 못했거나 목록에서 찾지 못한 계정은 무엇을 허용했는지도 모른다 — 빈 채로 두고 사람이 고른다(빼고 보내면 서버가 기본 기능을 켠다: 화면에는 꺼져 보이는데 켜져 저장된다)
+    features: a ? (a.featuresUnknown || (scope === 'kind' && a.bad) ? [] : Array.isArray(a.features) ? [...a.features] : scope === 'target' ? defaultFeatures(featureList({ kind, base, scope, features: view?.features || [] }), scope) : null) : null,   // 새로 넣는 폼은 고르기 전까지 null(nowForm)
     expires: dayOf(a?.expires), note: a?.note || '', verify: true, verifyServerId: '', otp: '', wiped: false,
   };
 }
@@ -116,6 +124,7 @@ const TYPED = Object.freeze(['username', 'domain', 'password', 'token', 'private
 /**
  * 칸 하나를 바꾼 다음 값 — 법인 · 구분이 바뀌면 넣던 것을 모두 비우고 새로 시작한다(앞 법인의 비밀번호가 다른 법인의 계정으로 저장되지 않게 · wiped = 비운 것이 있다). 범위가 바뀌면 그에 딸린 것(고른 묶음 · 대상 · 먼저 확인할 대상 · 기능)을 새로 정한다.
  * 비밀번호 · 계정 이름이 바뀌면 ‘그대로 저장’ 의 확인도 새로 받는다.
+ * 범위는 **그 구분이 받지 않을 때만** 옮긴다. 법인 · 구분이 목록에서 없어졌거나 못 읽은 것은 지금 저장할 수 없는 까닭이지(formIssue 가 막는다) 사람이 고른 범위를 바꿀 까닭이 아니다 — 한국이 지워진 폼에서 구분을 먼저 고르면 ‘구분 전체’ 가 ‘대상 한 개’ 가 되고 법인을 골라도 돌아오지 않았다(재현).
  */
 export function changeForm(f, patch, view = null) {
   const x = { ...f, ...patch }; const has = (...ks) => ks.some((k) => k in patch && patch[k] !== f[k]);
@@ -123,12 +132,12 @@ export function changeForm(f, patch, view = null) {
   if (has('corp', 'kind', 'scope', 'groupId', 'ref')) x.verifyServerId = '';
   if (x.wiped && TYPED.some((k) => k in patch)) x.wiped = false;
   if (!has('corp', 'kind', 'scope')) return x;
-  const kinds = view?.kinds || []; const kind = kinds.find((k) => k.key === x.kind) || null; const base = kind ? kinds.find((k) => k.key === kind.base) || kind : null; const ctx = { kind, ...placeOf(view, x.corp) };
-  if (scopeWhy(x.scope, ctx)) x.scope = firstScope(ctx) || 'target';
+  const kinds = view?.kinds || []; const kind = kinds.find((k) => k.key === x.kind) || null; const base = kind ? kinds.find((k) => k.key === kind.base) || kind : null; const ctx = { kind, corp: x.corp };
+  if (kind && scopeWhy(x.scope, ctx)) { const { noCorps, noAccts } = placeOf(view, x.corp); x.scope = firstScope({ ...ctx, noCorps, noAccts }) || firstScope(ctx) || 'target'; }   // 옮길 곳은 지금 저장할 수 있는 범위 먼저(없으면 받는 범위)
   const auths = authsFor({ kind, base, scope: x.scope }); if (!auths.includes(x.auth)) x.auth = auths[0] || '';
-  if (has('corp', 'kind')) return { ...initialForm({ corp: x.corp, kind: x.kind, scope: x.scope }, view), auth: x.auth, wiped: f.wiped || TYPED.some((k) => !!String(f[k] ?? '').trim()) };
+  if (has('corp', 'kind')) return { ...initialForm({ corp: x.corp, kind: x.kind, scope: x.scope }, view), kind: x.kind, auth: x.auth, wiped: f.wiped || TYPED.some((k) => !!String(f[k] ?? '').trim()) };
   x.groupId = ''; x.ref = ''; x.name = '';
-  if (x.scope !== f.scope) x.features = defaultFeatures(featureList({ kind, base, scope: x.scope, features: view?.features || [] }), x.scope);
+  if (x.scope !== f.scope && !x.edit) x.features = null;
   return x;
 }
 /** 화면이 고른 칸(sel)과 폼의 자리가 다르면 말한다('' = 같다) — 표는 미국을 보이는데 저장은 폴란드에 가는 일이 없게. 대상을 이미 고른 폼은 대상 이름이 자리를 말한다. */
@@ -265,14 +274,14 @@ export function effectText({ scope, family = '', effect = null, loading = false,
 /** 만료일이 지났나 — 그날까지는 유효하다(서버 ops.js expiresInput 과 같은 셈). */
 export const isExpired = (day, now = Date.now()) => { const ms = Date.parse(`${day}T00:00:00Z`); return !!day && Number.isFinite(ms) && ms + DAY <= now; };
 
-/** 아직 보낼 수 없는 까닭 하나('' = 보낼 수 있다). place = placeOf(view, f.corp) · stale — 연 계정이 그 사이 바뀌었다(다시 열기 전에는 보내지 않는다). */
-export function formIssue(f, { kind = null, target = null, existing = '', writeIssue = '', features = null, place = {}, stale = false, now = Date.now() } = {}) {
+/** 아직 보낼 수 없는 까닭 하나('' = 보낼 수 있다). targetErr — 대상을 읽지 못한 까닭 · groups — 묶음 목록을 읽은 결과 { read, err }(새로 넣는 폼은 지금 그 묶음이 있는지 보고 나서 연다) · place = placeOf(view, f.corp) · stale — 연 계정이 그 사이 바뀌었다(다시 열기 전에는 보내지 않는다). */
+export function formIssue(f, { kind = null, target = null, targetErr = '', groups = null, existing = '', writeIssue = '', features = null, place = {}, stale = false, now = Date.now() } = {}) {
   if (!kind) return '구분을 고르세요.';
   if (stale) return '그 사이 바뀐 계정입니다 — 지금 값으로 다시 연 뒤 저장하세요.';
-  const sw = f.edit ? heldWhy(f.scope, { kind, ...place }) : scopeWhy(f.scope, { kind, ...place, corp: f.corp }); if (sw) return sw;
+  const sw = f.edit ? heldWhy(f.scope, { kind, ...place, edit: true }) : scopeWhy(f.scope, { kind, ...place, corp: f.corp }); if (sw) return sw;
   if (f.scope === 'kind') { if (writeIssue) return writeIssue; if (!f.edit && existing) return '이 법인 · 구분에는 이미 계정이 있습니다 — 그 계정을 고치세요.'; }
-  if (f.scope === 'group') { if (!f.groupId) return '묶음을 고르세요.'; if (!f.edit && existing) return '이 묶음에는 이미 계정이 있습니다 — 그 계정을 고치세요.'; }
-  if (f.scope === 'target') { if (!f.ref) return '대상을 고르세요.'; if (!target) return '대상을 읽는 중입니다.'; const tw = ownWhy(target); if (tw) return tw; }
+  if (f.scope === 'group') { if (!f.groupId) return '묶음을 고르세요.'; if (!f.edit && groups && !groups.read) return groups.err ? '묶음을 읽지 못했습니다 — 지금 그 묶음이 있는지 모릅니다.' : '묶음을 읽는 중입니다.'; if (!f.edit && existing) return '이 묶음에는 이미 계정이 있습니다 — 그 계정을 고치세요.'; }
+  if (f.scope === 'target') { if (!f.ref) return '대상을 고르세요.'; if (!target) return targetErr || '대상을 읽는 중입니다.'; const tw = ownWhy(target); if (tw) return tw; }
   if (!f.auth) return '인증 방식을 고르세요.';
   if (f.auth !== 'token' && !f.username.trim()) return '계정 이름을 입력하세요.';
   if (f.auth === 'domain') { const p = splitLogin(f.username); if (!p.domain && !f.domain.trim()) return '도메인을 입력하세요.'; if (p.domain && f.domain.trim() && f.domain.trim().toLowerCase() !== p.domain.toLowerCase()) return '계정 이름에 적은 도메인과 도메인 칸이 다릅니다.'; }
@@ -342,22 +351,21 @@ export function emptiedText(f) {
   const ys = xs.filter(Boolean); return ys.length ? `넣은 ${ys.join(' · ')} 칸은 비웠습니다 — 다시 저장하려면 새로 넣으세요.` : '';
 }
 const DROPS = Object.freeze([['auth', '인증 방식'], ['username', '계정'], ['domain', '도메인'], ['password', '비밀번호'], ['token', '토큰'], ['privateKey', '개인 키'], ['passphrase', '키 암호'], ['newKeyName', '키 이름'], ['keyRef', 'SSH 키'], ['features', '허용 기능'], ['expires', '만료일'], ['note', '메모']]);
-/** 목록에서 고른 것 — 적은 글이 아니라서 다른 탭에 다녀와도 되살린다. 자리(법인 · 구분 · 범위 · 묶음 · 대상)를 잃으면 사람이 비밀번호만 다시 적어 **다른 법인에** 저장한다(재현). */
-const PICKS = Object.freeze(['corp', 'kind', 'scope', 'groupId', 'ref', 'name', 'auth', 'features', 'keyMode', 'keyRef', 'keyName', 'verify']); const SEAT = Object.freeze(['corp', 'kind', 'scope']);
+/** 적은 글이 아닌 것 — 자리(법인 · 구분 · 범위 · 묶음 · 대상)와 목록에서 고른 것. 다른 탭에 다녀와도 그대로다. 자리를 잃으면 사람이 비밀번호만 다시 적어 **다른 법인에** 저장한다(재현). */
+const PICKS = Object.freeze(['corp', 'kind', 'scope', 'groupId', 'ref', 'name', 'auth', 'features', 'keyMode', 'keyRef', 'keyName', 'verify']);
 /** 사람이 고친 칸의 이름(값은 말하지 않는다) — first = 이 폼을 채운 처음 값. 고친 것이 없으면 ''. 새로 넣는 폼에서 고른 것은 되살리므로 세지 않는다(범위를 바꿔 저절로 달라진 허용 기능도). */
-export function typedNames(f, first) { const v = (x) => (Array.isArray(x) ? [...x].sort().join(' ') : x ?? ''); return DROPS.filter(([k]) => (f.edit || !PICKS.includes(k)) && v(f[k]) !== v(first?.[k])).map(([, name]) => name).join(' · '); }
+export function typedNames(f, first) { const v = (x) => (Array.isArray(x) ? `[${[...x].sort().join(' ')}]` : x ?? ''); return DROPS.filter(([k]) => (f.edit || !PICKS.includes(k)) && v(f[k]) !== v(first?.[k])).map(([, name]) => name).join(' · '); }
 /** 지금 값으로 다시 열면 사라지는 것. */
 export const dropsText = (f, first) => { const xs = typedNames(f, first); return xs ? `다시 열면 이 폼에서 고친 것(${xs})은 지워집니다.` : ''; };
 /**
- * 다른 탭에 다녀오는 폼 — **고른 것은 되살리고 적은 것은 남기지 않는다**(비밀번호가 든다 — 무엇이 비었는지 칸 이름만 말한다). 고치기 폼은 자리를 바꿀 수 없어 저장된 값으로 다시 연다.
- * leaving 이 떠날 때 적어 두고(sent — 저장을 보낸 채 떠났다: 다시 넣을 것이 없다), returned 가 돌아와 처음 값 f0 에 옮긴다. 그 사이 구분 · 법인이 없어져 자리를 되살리지 못했으면 그렇게 말한다.
+ * 다른 탭에 다녀온 폼은 **떠날 때의 폼에서 적은 글만 비운 것**이다 — 값(비밀번호가 든다)은 화면 밖에 남기지 않고 무엇이 비었는지 칸 이름만 말한다. 고치기 폼은 자리를 바꿀 수 없어 저장된 값으로 다시 연다.
+ * 자리를 다시 만들지 않는다: 그 사이 법인 · 구분 · 묶음이 없어졌거나 구분이 넓어진 것은 **열어 둔 폼에서도** 생기는 일이라 한 길(nowForm · placeOf · formIssue)이 말한다. 돌아올 때 따로 짐작해 고쳤더니, 고칠 때마다 다른 자리 · 다른 기능으로 바뀐 폼이 나왔다(재현 셋).
+ * sent — 저장을 보낸 채 떠났다(다시 넣을 것이 없다) · still — 돌아와 보인 칸 이름을 아직 읽고 있다(칸을 건드리지 않았다): 한 번 더 다녀와도 그 말을 잃지 않는다.
  */
-export const leaving = (key, f, first, sent = false) => ({ key, names: sent ? '' : typedNames(f, first), picks: f.edit ? null : Object.fromEntries(PICKS.map((k) => [k, f[k]])) });
-export function returned(left, key, f0, view = null) {
-  if (!left || left.key !== key) return { f: f0, text: '' };
-  const p = f0.edit ? null : left.picks; const at = p ? changeForm(changeForm(f0, { corp: p.corp, kind: p.kind }, view), { scope: p.scope }, view) : f0; const lost = !!p && SEAT.some((k) => at[k] !== p[k]);
-  const said = left.names ? `다른 탭에 다녀오는 사이 이 폼에 적던 것(${left.names})은 지워졌습니다 — 다시 넣으세요.` : '';
-  return { f: p && !lost ? { ...at, ...p } : at, text: lost ? [said, '고른 법인 · 구분 · 범위를 되살리지 못했습니다 — 저장할 곳을 다시 확인하세요.'].filter(Boolean).join(' ') : said };
+export const leaving = (key, f, first, sent = false, still = '') => ({ key, names: sent ? '' : typedNames(f, first) || still, picks: f.edit ? null : Object.fromEntries(PICKS.map((k) => [k, f[k]])) });
+export function returned(left, key, f0) {
+  if (!left || left.key !== key) return { f: f0, names: '', text: '' };
+  return { f: f0.edit ? f0 : { ...f0, ...left.picks }, names: left.names, text: left.names ? `다른 탭에 다녀오는 사이 이 폼에 적던 것(${left.names})은 지워졌습니다 — 다시 넣으세요.` : '' };
 }
 /** 연 계정의 지금 줄 — /scope 의 accounts 에서. 구분 전체는 법인 × 구분에 하나뿐이라 id 가 바뀌어도(지우고 새로 만듦) 그 자리의 것을 준다. 묶음은 같은 묶음에 OS 별로 둘일 수 있어 열쇠가 같은 것이 먼저다. 없으면 null(지워짐). */
 export function accountNow(accounts, f) {

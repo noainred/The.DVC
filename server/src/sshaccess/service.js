@@ -708,14 +708,16 @@ export async function probeOne(xs, { accById, verifyServerId = '', by = '', why 
   const { s, ef } = pickProbe(xs, t(verifyServerId, 64), accById) || xs[0];
   const acc = accById.get(ef.accountId); const server = s.name || s.host;
   if (!acc) return { ok: false, server, account: '', tell: '', r: { ok: false, kind: 'account-missing', reason: REFS.AUTH_ERROR['account-missing'] } };
+  const split = () => { const x = bmServerRawOf(s.id); return !!x && !!REFS.splitOfAccount(x, acc.id) && !lineIsShared(x, acc.id); }; const had = split();   // 일괄 변경은 바꾸기 전에 공통 비밀번호와 같은 값의 줄을 먼저 둔다 — 그때의 거부는 공통 비밀번호가 틀린 것이다
   const r = await loginOnce(s, { accountId: acc.id, auth: REFS.authOf(s, ef), via: ef.via || '', port: ef.port || null });
+  const moved = !r.ok && !had && split();   // 로그인하는 사이 일괄 변경이 이 서버만의 비밀번호를 두었다 — 그 거부로 공통 계정을 멈추지 않는다(아직 이 계정을 쓰지 않는 서버도 시험하므로 leftAccount 로 묻지 않는다)
   const n = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true });
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true, moved });
   if (r.ok && mark && (r.secretVersion || KS.isKvAccId(acc.id))) {
     KS.markAccountVerified(acc.id, { serverName: server, secretVersion: r.secretVersion || '' });
     if (r.secretVersion && n.latest) ST.clearAccountStop(acc.id, { by, accountName: acc.name, why, version: r.secretVersion });   // 2회차 Q3: 확인한 판의 정지만 · latest: 확인하는 사이 다른 서버가 거부해 걸린 정지는 풀지 않는다
   }
-  return { ok: !!r.ok, server, account: acc.name, r, refusedHere: n.refusedHere === true, tell: r.ok ? '' : outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), acc.id) }) };
+  return { ok: !!r.ok, server, account: acc.name, r, refusedHere: n.refusedHere === true, tell: r.ok ? '' : moved && r.kind === 'auth-rejected' ? ' 그 사이 일괄 변경이 이 서버의 비밀번호를 바꿔 이 거부는 세지 않았습니다 — 계정은 멈추지 않았습니다.' : outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), acc.id) }) };
 }
 
 /**
@@ -1016,7 +1018,7 @@ async function verifyOwnLine(s0, acc, ea, { expectAddr = null, by = '' } = {}) {
   const s = bmServerRawOf(s0.id);   // 모듈을 읽는 사이 바뀌었을 수 있다 — 여기서부터 보낼 때까지 이 값으로
   if (!s || expectAddr !== regAddrOf(s)) return no('moved', '이 서버의 주소 · 포트 · 계정이 화면과 다릅니다 — 화면을 다시 읽으세요.');
   const b0 = busy([s]); if (b0) return { ...b0, ownPassword: true };
-  const [srv] = REFS.withResolvedAuth([ea.source === 'own' ? s : REFS.serverForFeature(s, '', { shared: true })], { feature: 'conn-test', winrm: true, ignoreRefused: true });   // 전용 계정을 나눠 쓰는 서버는 물려받은 쪽으로 — 정지 자리도 그쪽 것이다
+  const see = (x) => REFS.withResolvedAuth([ea.source === 'own' ? x : REFS.serverForFeature(x, '', { shared: true })], { feature: 'conn-test', winrm: true, ignoreRefused: true })[0]; const srv = see(s);   // 전용 계정을 나눠 쓰는 서버는 물려받은 쪽으로 — 정지 자리도 그쪽 것이다
   if (srv.authErrorCode === 'account-stopped') return no('not-sent', '이 서버만의 비밀번호가 아직 공통 계정의 비밀번호와 같은 값이고, 그 공통 계정이 멈춰 있어 보내지 않았습니다 — 공통 비밀번호로 붙는 서버로 먼저 확인하거나, 서버 쪽을 고쳤다면 ‘정지 풀기’ 를 누른 뒤 다시 확인하세요.', { kind: srv.authErrorCode });
   if (srv.authErrorCode || !srv.credSplit || !srv.password) return no('not-sent', String(srv.authError || '이 서버만의 비밀번호로 붙지 않는 서버입니다 — 화면을 다시 읽으세요.').slice(0, 400), { kind: srv.authErrorCode || 'changed' });
   const was = stopOf(srv);
@@ -1024,7 +1026,8 @@ async function verifyOwnLine(s0, acc, ea, { expectAddr = null, by = '' } = {}) {
   const rejected = !r.ok && r.kind === 'auth-rejected';
   const rejoined = r.ok && noteLineOk(s, acc.id, r.started);
   bmstorNoteManualAuth(srv, { ok: !!r.ok, rejected, feature: 'conn-test' });   // 접속하는 사이 비밀번호가 바뀌었으면 기록하지 않는다(refs.guardCredOf isCurrent)
-  noteCredUse(srv, { ok: !!r.ok, rejected, code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by });   // 이 서버만의 비밀번호의 사용 기록(연결 시험과 같다 — 빠뜨리면 통한 뒤에도 키볼트가 ‘미확인’ 이다)
+  const raw = bmServerRawOf(s0.id); const cur = raw ? see(raw) : null;
+  if (cur && !!cur.credSplit === !!srv.credSplit && cur.username === srv.username && cur.password === srv.password) noteCredUse(srv, { ok: !!r.ok, rejected, code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by });   // 이 서버만의 비밀번호의 사용 기록(연결 시험과 같다 — 빠뜨리면 통한 뒤에도 키볼트가 ‘미확인’ 이다). 붙는 사이 바뀌었으면 적지 않는다: 옛 값의 결과가 보낸 적 없는 새 값의 ‘확인됨’ · ‘거부됨’ 이 됐다(재현 — SSH 는 connTest.ownPasswordChanged)
   const now = stopOf(srv);
   if (!r.ok) return no('verify-failed', `${r.reason || r.kind}${rejected && now ? ' 이 서버의 접속을 다시 멈췄습니다 — 서버 쪽을 고친 뒤 다시 확인하거나 비밀번호를 바꿔 넣으세요. 공통 계정은 멈추지 않았습니다.' : was ? ' 이 서버의 접속 정지는 그대로입니다.' : ''}`, { kind: r.kind });
   return { ok: true, server: s.name || s.host, ownPassword: true, resumed: !!was && !now, ...(rejoined ? { rejoined: true } : {}) };

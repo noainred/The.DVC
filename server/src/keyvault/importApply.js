@@ -29,7 +29,7 @@ import { renew } from './seen.js';
 import { saveGroupAccount, groupHolds, probeTarget } from './targets.js';
 import { accountKey } from './adapters/bm.js';
 import { SIG, RAW, IDENT, HOLD_GONE, OTHERS_WAIT } from './adapters/common.js';
-import { planImport, sigDiff, sharedInput, SHAPE } from './importPlan.js';
+import { planImport, sigDiff, sharedInput, featOf, sharedOf, groupSigOf, SHAPE } from './importPlan.js';
 
 const no = (code, reason, status = 409, extra = {}) => ({ ok: false, code, reason, status, ...extra });
 const NAME = Object.freeze({ bm: '베어메탈', vm: 'VM', idrac: 'iDRAC', network: '네트워크 장비' }); const ORDER = Object.freeze(['bm', 'vm', 'idrac', 'network']);
@@ -55,7 +55,6 @@ function remember(own, meta) {
 const bulkOf = (family) => (family === 'bm' ? O.bulkOwn() : adapterOf(family).bulk({ dryRun: false }));
 /** 한 대상의 줄들 → 지금의 형편. 나눠 쓰는 서버(줄이 둘)는 전용 줄이 그 대상의 것이다. 계정을 못 읽었으면 전용이 있는 것으로 본다 — 덮지 않게(importPlan.targetIndex 와 같은 규칙). features — 전용 계정이 지금 쓰는 기능(null 이면 전부). */
 const factOf = (xs) => { const own = xs.find((r) => r.level === 'target'); const x = own || xs[0]; const unread = !own && xs.some((r) => r.state === 'unknown'); return { ref: x.ref, edge: x.edge || '', reach: x.reach || (x.canTest === false ? 'never' : 'now'), ident: x[IDENT] || '', own: !!own || (unread && !x.level), sig: own?.[SIG] || '', features: Array.isArray(own?.features) && own.features.length ? [...own.features] : null, raw: x[RAW] || '', unread: unread || x.state === 'unknown', why: x.why || '', expectAddr: x.expectAddr, expectKey: x.expectKey || '', lastOkAt: Math.max(...xs.map((r) => Number(r.lastOkAt) || 0)) }; };
-const featOf = (x) => [...(x.features || [])].sort().join();
 const factsOf = async (refs) => { const { rows, unread } = await rowsOf(refs); return { now: new Map([...rows].map(([ref, xs]) => [ref, factOf(xs)])), unread }; };
 const infoOf = (r) => ({ scope: r.item.scope, corp: r.item.corp, corpName: r.corpName, kind: r.item.kind, kindName: r.kindName, base: r.item.base, family: r.item.family, groupId: r.item.g?.groupId || '', group: r.item.g?.group || '', who: r.who, auth: r.auth, line: r.line, n: r.n });
 
@@ -82,10 +81,11 @@ export async function applyImport({ buf, fileName = '', options = {}, ack = [], 
   const notes = []; const m = await keepMetas(own, by, sig).catch((e) => ({ ok: false, reason: `(${String(e?.code || e?.name || 'Error').slice(0, 40)})` })); if (!m.ok) notes.push(metaNote(m));
   if (w.lost) notes.push(LOST_INHERIT(w.lost));
   if (over) notes.push(`접속 시험 목록은 ${MAX_TARGETS.toLocaleString()}건까지라 앞서 가져온 ${over.toLocaleString()}건은 목록에서 뺐습니다 — 계정 화면에서 하나씩 시험하세요.`);
-  let direct = blind.length; let waitingApprove = 0; let atOnce = 0; const pause = createYielder();
+  let direct = blind.length; let waitingApprove = 0; let atOnce = 0; let stuck = 0; const pause = createYielder();
   for (const id of w.holds.slice(0, shared.length)) {   // 묶음 · 구분 전체만 — 걸릴 대상이 하나도 없으면 로그인할 것이 없어 바로 저장한다. 대상을 묶은 대기는 위에서 이미 갈랐다
-    const r = await releaseHold(id, { by, login: false }).catch((e) => { console.warn(`[키볼트] 가져온 계정을 저장하지 못했습니다(대기로 남음): ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); return { ok: false }; }); if (r.saved) { direct += 1; atOnce += 1; if (r.waiting) waitingApprove += 1; } await pause();
+    const r = await releaseHold(id, { by, login: false }).catch((e) => { console.warn(`[키볼트] 가져온 계정을 저장하지 못했습니다(대기로 남음): ${String(e?.code || e?.name || 'Error').slice(0, 60)}`); return { ok: false }; }); if (r.saved) { direct += 1; atOnce += 1; if (r.waiting || r.kind === 'hold-approve') waitingApprove += 1; if (r.kind === 'hold-write') stuck += 1; } await pause();
   }
+  if (stuck) notes.push(`${stuck.toLocaleString()}건은 계정을 저장했지만 대기를 정리하지 못해 ‘접속 시험을 기다리는 계정’ 에 남아 있습니다 — 가져오기 화면의 ⑤ 접속 시험을 돌리면 이어서 정리합니다.`);
   if (nFar.edge) notes.push(`${nFar.edge.toLocaleString()}건은 엣지가 수집하는 대상이라 접속 시험에서 빠집니다 — 그 엣지의 다음 수집이 확인합니다.`);
   if (nFar.off) notes.push(`${nFar.off.toLocaleString()}건은 꺼져 있거나 이 포탈이 직접 붙을 수 없는 대상이라 접속 시험에서 빠집니다.`);
   if (nFar.later) notes.push(`${nFar.later.toLocaleString()}건은 지금 vCenter 에 닿지 않아 접속 시험에서 보내지 않습니다 — 닿으면 시험할 수 있습니다.`);
@@ -127,7 +127,7 @@ export async function holdLimit(p, { now = Date.now() } = {}) {
 function packOf({ rows: xs, now }) {
   const place = `m:${crypto.randomBytes(8).toString('hex')}`; const names = (f, many) => { const s = new Set(xs.map(f)); return s.size === 1 ? [...s][0] : many(s.size); }; const r = xs[0];
   return { place, info: { scope: 'many', corp: '', corpName: names((x) => x.corpName, (k) => `법인 ${k}곳`), kind: '', kindName: names((x) => x.kindName, (k) => `구분 ${k}개`), base: '', family: '', groupId: '', group: '', who: r.who, auth: r.auth, line: r.line, first: r.name, refs: xs.map((x) => x.item.x.ref), names: xs.map((x) => String(x.name || '').slice(0, 128)) },
-    item: { place, scope: 'many', phase: 'save', check: xs.some((x) => x.first === 'check'), password: r.item.input.password, rows: xs.map(({ item: it, name, who, corpName, kindName }) => { const { password: _p, ...input } = it.input; const f = now.get(it.x.ref); return { ref: it.x.ref, family: it.family, place: it.place, ident: f.ident, sig: f.sig, raw: f.raw, own: f.own, input, keep: it.keep === true, feat: it.keep || it.family !== 'bm' ? null : featOf(f), expires: it.expires || null, note: it.note || '', name, who, corpName, kindName }; }) } };
+    item: { place, scope: 'many', phase: 'save', check: xs.some((x) => x.first === 'check'), password: r.item.input.password, rows: xs.map(({ item: it, name, who, corpName, kindName }) => { const { password: _p, ...input } = it.input; const f = now.get(it.x.ref); return { ref: it.x.ref, family: it.family, place: it.place, ident: f.ident, sig: f.sig, raw: f.raw, own: f.own, input, keep: it.keep === true, feat: it.keep || it.family !== 'bm' ? null : featOf(f.features), expires: it.expires || null, note: it.note || '', name, who, corpName, kindName }; }) } };
 }
 
 /** 대상 한 개짜리 행들을 바탕마다 묶음 쓰기 한 번으로 저장한다. ⚠ 동기 — await 를 넣지 말 것. xs — {family, ref, expectAddr, input, name, line?}[] · by — 이력에 적을 사람. @returns {{ok:true, back:()=>string[], done:()=>void, lost:number}|{ok:false, …, back}} back — 거꾸로 되돌리고 되돌리지 못한 저장처의 이름을 준다 · done — 그 대상들의 회차를 새로 내고(열려 있던 화면이 이 값을 덮지 않게 — seen.js) 수집을 깨운다(마지막 저장까지 끝난 뒤에) · lost — 물려받던 계정의 승인이 풀린 서버 수 */
@@ -157,7 +157,8 @@ function commit({ own, shared, packs, record, by, now }) {
 }
 const itemOf = ({ place, scope, corp, kind, base, family, input, expires, note, seen, servers, g }) => ({ place, scope, corp, kind, base, family, input, expires, note, seen: seen || null, servers: servers || [], groupId: g?.groupId || '', phase: 'save' });
 /** 묶음에 지금 걸린 값의 지문 — 대기하는 동안 다른 사람이 바꿨으면 덮지 않는다(VM 묶음의 계정 표지는 값이 바뀌어도 같다). */
-const groupSig = (it) => (it.scope === 'group' ? (adapterOf(it.family).groups({ corp: it.corp, base: it.base }) || []).find((x) => x.groupId === (it.g?.groupId || it.groupId))?.[SIG] || '' : '');
+const groupNow = (it) => (adapterOf(it.family).groups({ corp: it.corp, base: it.base }) || []).find((x) => x.groupId === (it.g?.groupId || it.groupId)) || null;
+const groupSig = (it) => (it.scope === 'group' ? groupSigOf(groupNow(it), it.family) : '');
 
 /** 대상 전용 계정의 만료일 · 메모 — 방금 저장한 값의 지문과 함께 한 트랜잭션. 메모 칸이 비었으면 있던 메모를 지우지 않는다. 없어진 대상의 자리를 치우려면 전 대상을 읽어야 해, 자리가 모자랄 때만 한다. */
 async function keepMetas(own, by, sig) {
@@ -181,6 +182,8 @@ const save = (it, { by, verify = '', dryRun = false, tryPending = true, still = 
 const othersOf = (id) => { const out = new Set(); for (const h of A.listHolds() || []) if (h.id !== id && h.scope === 'many') for (const ref of A.holdRefs(h.id)) out.add(ref); return out; };
 /** 가져온 뒤 그 자리가 바뀌었는데 지금 값이 이 대기의 값 그대로다 — 저장까지 마치고 대기를 못 고쳤던 것이다(값은 서버 안에서만 견준다). 승인 단계가 한 대에 다시 붙어 보므로 다른 사람이 같은 값을 넣은 경우에도 해가 없다. @returns {{id:string}|null} */
 function savedBefore(it) {
+  // 기능도 이 대기의 것이어야 한다 — 자격만 견주던 판은, 비밀번호가 같은 행을 기다리는 동안 사람이 기능을 고치면 저장하지 않고 ‘저장했습니다’ 라고 말했다(재현)
+  if (it.family === 'bm' && it.input.features && sharedOf((it.scope === 'group' ? groupNow(it) : A.acctFor(it.corp, it.kind))?.features) !== sharedOf(it.input.features)) return null;
   if (it.scope === 'group') return groupSig(it) === (it.sig || '') ? null : groupHolds({ corp: it.corp, kind: it.base, groupId: it.groupId, input: it.input });
   const x = O.kindHolds(sharedInput(it)); return x && !(x.id === it.seen?.id && Number(x.updatedAt) === Number(it.seen?.updatedAt)) ? x : null;
 }
@@ -193,7 +196,7 @@ export const replayHolds = () => K.replay(() => A.listHolds()?.map((h) => ({ key
 /** 그 자리의 값이 가져올 때 그대로인가. */
 const sameValue = (it) => { if (it.scope === 'group') return groupSig(it) === (it.sig || ''); const a = A.acctFor(it.corp, it.kind); return !a?.unreadable && (a?.id || '') === (it.seen?.id || '') && Number(a?.updatedAt || 0) === Number(it.seen?.updatedAt || 0); };
 /** 저장하려는 자리가 그 사이 바뀌었다 — 저장 함수의 말(‘화면을 다시 읽으세요’)은 화면을 보는 사람에게 하는 것이라, 대기에는 무엇을 하면 되는지로 적는다. 값이 바뀌었으면 덮지 않는다. */
-const turned = (it, r) => (r?.code !== 'moved' && r?.code !== 'exists' ? r : { ...r, reason: sameValue(it) ? '확인하는 사이 이 자리의 만료일 · 메모나 붙어 본 대상이 바뀌어 저장하지 않았습니다 — 접속 시험을 다시 누르면 이어서 합니다.' : `기다리는 동안 이 ${it.scope === 'group' ? '묶음의' : '구분 전체'} 계정이 바뀌었습니다(허용 기능이나 메모만 고쳤어도 같습니다) — 덮지 않았습니다. 이 대기를 지우고, 필요하면 다시 가져오세요.` });
+const turned = (it, r) => (r?.code !== 'moved' && r?.code !== 'exists' ? r : { ...r, reason: sameValue(it) ? '확인하는 사이 이 자리의 만료일 · 메모나 붙어 본 대상이 바뀌어 저장하지 않았습니다 — 접속 시험을 다시 누르면 이어서 합니다.' : `기다리는 동안 이 ${it.scope === 'group' ? '묶음의' : '구분 전체'} 계정이 바뀌었습니다${it.scope !== 'group' ? '(허용 기능이나 메모만 고쳤어도 같습니다)' : it.family === 'bm' ? '(허용 기능만 고쳤어도 같습니다)' : ''} — 덮지 않았습니다. 이 대기를 지우고, 필요하면 다시 가져오세요.` });
 /** 승인만 남은 대기의 형편 — 지금 이 계정을 쓰는 서버 수와 승인할 서버 수. rows — view 의 줄. 셀 수 없으면 null. */
 export function holdUse(id, { rows, errors }) {
   const h = A.openHold(id); if (!h.ok || h.item.phase !== 'approve' || errors.bm) return { using: null, left: null };
@@ -214,6 +217,13 @@ const NO_NEAR = () => no('no-near', '가져온 뒤에 이 포탈이 붙어 볼 �
 const unsure = (r) => r?.verified?.passwordSent === true || r?.passwordSent === true;
 const UNSURE = '비밀번호를 보낸 뒤 답을 받지 못했습니다 — 거부였을 수 있어 다른 대상에는 보내지 않았습니다. 다시 누르면 다른 한 대에 보냅니다.';
 const NO_LOGIN = '저장했습니다 — 지금 붙어 볼 대상이 없어 이 계정이 맞는지는 확인하지 못했습니다.';
+/** 기다리는 동안 이미 같은 값이 됐다(savedBefore) — 붙어 볼 대상이 있어도 로그인 없이 끝난다. ‘대상이 없어’ 라고 하면 틀린 까닭이다(재현). */
+const SAME = '같은 값이 이미 저장돼 있어 그대로 두었습니다 — 이번에는 로그인해 보지 않았습니다.';
+/** 그 길로 끝나면 파일의 만료일 · 메모는 들어가지 않는다 — 다른 사람이 정한 것을 덮지 않되, 사람이 파일에 적은 것을 말없이 버리지도 않는다(재현). 이미 같은 값이면 '' */
+const unmeta = (it, id) => {
+  const cur = it.scope === 'all' ? A.acctById(id) : A.metaOf(it.place, groupNow(it)?.[SIG] || ''); const day = (x) => (x ? new Date(x).toISOString().slice(0, 10) : ''); const ends = !!it.expires && day(it.expires) !== day(cur?.expires); const memo = !!it.note && it.note !== (cur?.note || '');
+  return ends || memo ? `파일의 ${ends && memo ? '만료일 · 메모는' : ends ? '만료일은' : '메모는'} 넣지 않았습니다 — 그 계정을 열어 적으세요.` : '';
+};
 
 /**
  * 대기 하나를 쓰이게 한다. login — false 면 로그인이 필요 없는 것만(걸릴 대상이 하나도 없는 계정).
@@ -238,7 +248,7 @@ export async function releaseHold(id, { by = '', login = true } = {}) {
   };
   if (it.phase === 'save') {
     let accountId = ''; const mine = savedBefore(it);
-    if (mine) { saved = true; accountId = mine.id; }
+    if (mine) { saved = true; accountId = mine.id; note = unmeta(it, mine.id); }
     else {
       if (it.scope === 'group' && !sameValue(it)) return stay(turned(it, no('moved', '')));
       const dry = await save(it, { by, dryRun: true, skip }); let r = null;
@@ -255,7 +265,7 @@ export async function releaseHold(id, { by = '', login = true } = {}) {
       if (!r?.ok) return stay(turned(it, r) || no('no-candidate', '먼저 붙어 볼 수 있는 대상이 없습니다.'), server);
       saved = true; verified = !!r.verified; server = r.verified?.server || ''; accountId = r.account?.id || ''; if (r.metaFailed || r.failedStores) note = String(r.note || '').slice(0, 300);
     }
-    const { todo, left } = it.family === 'bm' ? await pendingOf(it, accountId, skip) : { todo: [], left: 0 }; if (left) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish();
+    const { todo, left } = it.family === 'bm' ? await pendingOf(it, accountId, skip) : { todo: [], left: 0 }; if (left) note = [note, LEFT(left)].filter(Boolean).join(' '); if (!todo.length) return finish(mine ? { reason: SAME } : {});
     // 계정은 저장됐고 남은 것은 승인뿐이다 — 대기에서 비밀을 버린다
     it = { place: it.place, scope: it.scope, corp: it.corp, kind: it.kind, base: it.base, family: 'bm', servers: it.servers, accountId, phase: 'approve' }; const k = A.rewriteHold(id, it, { by });
     if (!k.ok) { if (!still()) return stay({}, server); if (verified) _proved.add(id); return { ok: false, saved: true, verified, server, code: k.code || 'hold-write', kind: 'hold-approve', reason: `계정은 저장했습니다 — 대기를 고쳐 적지 못해 서버 ${todo.length}대의 승인은 하지 않았습니다(${String(k.reason || '저장소 오류').slice(0, 160)}). 다시 시험하면 승인부터 이어집니다.` }; }
@@ -276,12 +286,12 @@ const ELSEWHERE = new Set(['edge-delegated', 'cannot-verify']);
 /**
  * 아직 이 대기의 것인 행(뒤의 가져오기가 빼지 않은 것)을 지금의 대상과 견준다 — {live: [행, 지금][], moved: 행[], unread: [행, 까닭][]}.
  *   live — 가져올 때 그 대상 그대로다. 전용 계정을 바꾸는 행이면 값의 지문까지 같아야 한다(기다리는 동안 사람이 넣은 계정을 덮지 않게). iDRAC 은 항목의 값(raw)이 같으면 대역 쪽이 바뀌어 단계만 달라진 것이다.
- *   moved — 없어졌거나 다른 것이 됐거나 그 사이 전용 계정이 바뀌었다. 파일이 기능을 정한 행(feat)은 그 사이 사람이 기능을 고친 것도 든다(사람이 끈 ‘서버 명령 실행’ 이 말없이 되살아났다 — 재현. 정하지 않은 행은 고친 기능 그대로 저장한다 — keep). unread — 저장처나 그 vCenter 의 목록을 못 읽어 모른다: 바뀐 것으로 읽지 않는다.
+ *   moved — 없어졌거나 다른 것이 됐거나 그 사이 전용 계정이 바뀌었다. 파일이 기능을 정한 행(feat)은 그 사이 사람이 기능을 고친 것도 든다(사람이 끈 ‘서버 명령 실행’ 이 말없이 되살아났다 — 재현. 파일이 정한 것과 똑같이 고쳤으면 되돌릴 것이 없으니 저장한다 · 정하지 않은 행은 고친 기능 그대로 저장한다 — keep). unread — 저장처나 그 vCenter 의 목록을 못 읽어 모른다: 바뀐 것으로 읽지 않는다.
  */
 async function liveRows(id, it) {
   const has = A.holdRefs(id); const rows = it.rows.filter((r) => has.has(r.ref)); const { now, unread } = await factsOf(rows.map((r) => r.ref)); const out = { live: [], moved: [], unread: [] };
   for (const r of rows) {
-    const x = now.get(r.ref); if (x && x.ident === r.ident && (typeof r.feat !== 'string' || r.feat === featOf(x)) && ((x.own === r.own && x.sig === r.sig) || (!!r.raw && x.raw === r.raw))) out.live.push([r, x]);
+    const x = now.get(r.ref); if (x && x.ident === r.ident && (typeof r.feat !== 'string' || [r.feat, featOf(r.input.features)].includes(featOf(x.features))) && ((x.own === r.own && x.sig === r.sig) || (!!r.raw && x.raw === r.raw))) out.live.push([r, x]);
     else if (x ? x.unread : unread.has(r.ref)) out.unread.push([r, (x ? x.why : unread.get(r.ref)) || '대상을 읽지 못했습니다']); else out.moved.push(r);
   }
   return out;
@@ -314,12 +324,12 @@ async function releaseMany(id, it, { by, login, stay, still }) {
   }
   // 여기부터 저장이 끝날 때까지 await 를 넣지 말 것
   if (!still()) return halt({}); const has = A.holdRefs(id); const n = has.size; const live = s.live.filter(([r]) => has.has(r.ref)); if (!live.length) return halt(no('moved', GONE)); const kept = s.unread.filter(([r]) => has.has(r.ref)); const keptWhy = kept.length ? whyOf(kept) : '';
-  const rows = live.map(([r]) => r); const w = writeOwn(live.map(([r, x]) => ({ family: r.family, ref: r.ref, expectAddr: x.expectAddr, input: inputOf(r, x), name: r.name })), by); if (!w.ok) return halt(w);
-  const d = kept.length ? A.keepHold(id, kept.map(([r]) => r.ref), { by, on: server, why: `${keptWhy} — 읽힌 뒤 다시 시험하면 이어서 저장합니다.` }) : A.dropHolds([id], { by, event: 'hold-applied' }); if (!d.ok) return halt(failed(d, { back: w.back }));
+  const rows = live.map(([r]) => r); const gone = n - rows.length - kept.length; const w = writeOwn(live.map(([r, x]) => ({ family: r.family, ref: r.ref, expectAddr: x.expectAddr, input: inputOf(r, x), name: r.name })), by); if (!w.ok) return halt(w);
+  const d = kept.length ? A.keepHold(id, kept.map(([r]) => r.ref), { by, on: server, moved: gone, why: `${keptWhy} — 읽힌 뒤 다시 시험하면 이어서 저장합니다.` }) : A.dropHolds([id], { by, event: 'hold-applied', saved: rows.length, moved: gone }); if (!d.ok) return halt(failed(d, { back: w.back }));
   if (!kept.length) _missed.delete(id); w.done(); const proved = !!proof && rows.some((r) => r.ref === proof.ref); if (proved) { try { proof.seen?.(); } catch { /* 확인 시각은 다음 수집이 적는다 */ } } invalidate();   // 저장한 행에 없으면 적지 않는다 — 그 대상에는 지금 다른 값이 있다
   _refused.delete(id); const own = live.map(([r, x]) => ({ name: r.name, who: r.who, corpName: r.corpName, kindName: r.kindName, item: { x: { ref: r.ref }, place: r.place, family: r.family, input: inputOf(r, x), expires: r.expires, note: r.note } })); const at = Date.now(); const batch = `${id}.${at}`;
   remember(own, { importId: batch, at, by }); const { sig, far } = await afterSave(batch, own); const m = await keepMetas(own, by, sig).catch((e) => ({ ok: false, reason: `(${String(e?.code || e?.name || 'Error').slice(0, 40)})` }));
-  if (proved) _last.targets = _last.targets.filter((x) => !(x.importId === batch && x.ref === proof.ref)); const gone = n - rows.length - kept.length;
+  if (proved) _last.targets = _last.targets.filter((x) => !(x.importId === batch && x.ref === proof.ref));
   const reason = [proof ? '' : NO_LOGIN, gone > 0 ? `기다리는 동안 주소나 계정(허용 기능 포함)이 바뀐 대상 ${gone}대에는 넣지 않았습니다.` : ''].filter(Boolean).join(' ');
   return { ok: true, saved: true, verified: !!proof, server, rows: rows.length, proved, proofKept: !!proof && kept.some(([r]) => r.ref === proof.ref), moved: gone, kept: kept.length, keptWhy, far: farOf(own.filter((r) => !proved || r.item.x.ref !== proof.ref), far), next: _last.targets.filter((x) => x.importId === batch && far.get(x.ref) !== 'later'), ...(reason ? { reason } : {}), ...(w.lost ? { inheritLost: w.lost } : {}), ...(w.lost || !m.ok ? { note: [w.lost ? LOST_INHERIT(w.lost) : '', m.ok ? '' : metaNote(m)].filter(Boolean).join(' ') } : {}) };
 }

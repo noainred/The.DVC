@@ -43,8 +43,8 @@ export async function testSavedOs(raw, { by = '', shared = false, names = false,
 async function ownPasswordChanged(s0, a, shared) {
   if (a.keyFingerprint || a.authKind !== 'password' || !s0?.id || (a.accountId && !a.splitOf)) return false;
   const { bmServerRawOf } = await import('../../bmstor/registry.js'); const now = bmServerRawOf(s0.id); if (!now) return false;
-  if (!a.splitOf) return typeof now.password === 'string' && now.password !== a.password;
-  const { resolveOsAuth, serverForFeature } = await import('./refs.js'); const b = resolveOsAuth(serverForFeature(now, 'conn-test', { shared }), { feature: 'conn-test', ignoreRefused: true, peek: true }); return !(b.ok && b.splitOf === a.splitOf && b.password === a.password);
+  if (!a.splitOf) return typeof now.password === 'string' && (now.password !== a.password || String(now.username || '').trim() !== String(s0.username || '').trim());   // 이름만 바꾼 것도 보낸 적 없는 조합이다
+  const { resolveOsAuth, serverForFeature, isInherited } = await import('./refs.js'); const b = resolveOsAuth(serverForFeature(now, 'conn-test', { shared: shared || isInherited(a.source) }), { feature: 'conn-test', ignoreRefused: true, peek: true }); return !(b.ok && b.splitOf === a.splitOf && b.username === a.username && b.password === a.password);
 }
 
 async function testOnce(s0, a) {

@@ -492,16 +492,18 @@ export function rewriteHold(id, item, { by = '', now = Date.now() } = {}) {
   let sealed; try { sealed = assertSealed(sealAlways(JSON.stringify({ place: h.place, item }))); } catch (e) { return { ok: false, status: 503, code: 'seal-failed', reason: `${failOf(e).reason} 저장하지 않았습니다.` }; }
   return write(now, [], (db) => db.run('UPDATE kv_hold SET sealed = ?, info = ? WHERE id = ?', sealed, JSON.stringify({ ...(parse(h.info) || {}), saved: true }), h.id), { secret: true });
 }
-/** 대기에 이 대상들만 남긴다(나머지는 저장이 끝났다) — 값은 봉인된 그대로. 목록을 받지 못한 대상을 버리지 않게(저장과 한 덩어리로 부른다). */
-export function keepHold(id, refs, { by = '', why = '', on = '', now = Date.now() } = {}) {
+/** 여러 대상을 묶은 대기를 저장한 줄 — 모두 저장했으면 ''(변경 이력은 ‘됨’). 화면은 이 글을 그대로 결과 칸에 적는다(kindsView.js part). */
+const partText = (n, moved, kept) => (moved || kept ? [`대상 ${n}대 저장`, moved ? `${moved}대는 바뀌거나 없어져 넣지 않음` : '', kept ? `${kept}대는 기다림` : ''].filter(Boolean).join(' · ') : '');
+/** 대기에 이 대상들만 남긴다(나머지는 저장이 끝났다 · moved — 그 가운데 그 사이 바뀌어 넣지 않은 수) — 값은 봉인된 그대로. 목록을 받지 못한 대상을 버리지 않게(저장과 한 덩어리로 부른다). */
+export function keepHold(id, refs, { by = '', why = '', on = '', moved = 0, now = Date.now() } = {}) {
   const no = kvWriteIssue({ now }); if (no) return no; const h = holds.get(t(id, 32)); const info = h ? parse(h.info) : null; if (!Array.isArray(info?.refs)) return { ok: false, status: 404, code: 'not-found', reason: '대기 중인 계정을 찾을 수 없습니다.' };
   const has = new Set(refs); const next = keepIn(info, (x) => has.has(x));
-  return write(now, [{ target: h.place, event: 'hold-applied', by, detail: `대상 ${info.refs.length - next.refs.length}대 저장 · ${next.refs.length}대는 기다림` }], (db) => db.run('UPDATE kv_hold SET info = ?, tried_at = ?, tried_on = ?, why = ? WHERE id = ?', JSON.stringify(next), now, t(on, 128), t(why, 300), h.id));
+  return write(now, [{ target: h.place, event: 'hold-applied', by, detail: partText(info.refs.length - next.refs.length - moved, moved, next.refs.length) }], (db) => db.run('UPDATE kv_hold SET info = ?, tried_at = ?, tried_on = ?, why = ? WHERE id = ?', JSON.stringify(next), now, t(on, 128), t(why, 300), h.id));
 }
 /** 대기를 지운다(저장이 끝났거나 · 사람이 지웠거나). event — 이력에 적을 까닭. */
-export function dropHolds(ids, { by = '', now = Date.now(), event = 'hold-removed' } = {}) {
+export function dropHolds(ids, { by = '', now = Date.now(), event = 'hold-removed', saved = 0, moved = 0 } = {}) {
   const no = kvWriteIssue({ now }); if (no) return no; const xs = ids.map((id) => holds.get(t(id, 32))).filter(Boolean); if (!xs.length) return { ok: true, n: 0 };
-  const w = write(now, xs.map((h) => ({ target: h.place, event, by })), (db) => { if (event === 'hold-expired') addExpired(db, xs); for (const h of xs) db.run('DELETE FROM kv_hold WHERE id = ?', h.id); }); return w.ok ? { ok: true, n: xs.length } : w;
+  const w = write(now, xs.map((h) => ({ target: h.place, event, by, detail: partText(saved, moved, 0) })), (db) => { if (event === 'hold-expired') addExpired(db, xs); for (const h of xs) db.run('DELETE FROM kv_hold WHERE id = ?', h.id); }); return w.ok ? { ok: true, n: xs.length } : w;
 }
 /** 시한이 지난 대기를 지운다 — 쓰이지 않는 비밀번호를 남기지 않는다. 지울 것이 없으면 저장소에 손대지 않는다. */
 export function purgeHolds({ now = Date.now() } = {}) { sync(now); const xs = [...holds.values()].filter((h) => h.until <= now).map((h) => h.id); return xs.length ? dropHolds(xs, { now, event: 'hold-expired' }) : { ok: true, n: 0 }; }

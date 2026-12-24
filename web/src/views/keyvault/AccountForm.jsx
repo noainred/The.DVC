@@ -17,7 +17,7 @@ import { Chip, FeaturePicker, Otp, Seg, errText, must } from './kvParts.jsx';
 import { num, unit } from './kvText.js';
 import { candidateText, splitOtherText } from '../sshAccessText.js';
 import {
-  AUTH_GUIDE, KEY_READ_PATH, KEY_TEXT_MAX, PATH, accountNow, authItems, authsFor, buildSave, changeForm, clearSecrets, deletePath, deletedText, domainText, dropsText, edgeNote, edgeServer, effectText, elsewhereText, emptiedText, featureList, formIssue, formKey, goneText, leaving, returned,
+  AUTH_GUIDE, KEY_READ_PATH, KEY_TEXT_MAX, PATH, accountNow, authItems, authsFor, buildSave, changeForm, clearSecrets, deletePath, deletedText, domainText, dropsText, edgeNote, edgeServer, effectText, elsewhereText, emptiedText, featureList, formIssue, formKey, goneText, leaving, nowForm, returned,
   heldWhy, initialForm, keepsSecret, keyChoices, keyIdByName, keyLooksWhole, keyReadText, keyTextIssue, noDot, ownWhy, placeOf, savedText, savedTone, scopeItems, seatOf, settle, spaceText, targetChoices, turnedText, verifyState, whereText,
 } from './accountForm.js';
 import { ownPrefill } from './targetView.js';
@@ -86,31 +86,31 @@ export default function AccountForm({ kv }) {
 
 function FormCard({ kv, prefill }) {
   const { view, rev } = kv; const live = useLive();
-  const key = formKey(prefill); const [back] = useState(() => returned(kv.left?.current, key, initialForm(prefill, view, kv.sel), view));   // 다른 탭에 다녀왔으면 고른 자리는 그대로다
+  const key = formKey(prefill); const [back] = useState(() => returned(kv.left?.current, key, initialForm(prefill, view, kv.sel)));   // 다른 탭에 다녀왔으면 고른 자리는 그대로다
   const [f, setF] = useState(back.f); const [first, setFirst] = useState(f);   // first — 이 폼을 채운 값(다시 열면 사라질 것을 말한다)
   const [step, setStep] = useState(null);          // 서버가 되물은 것 { step:'pick'|'ack'|'exists', … }
   const [turned, setStale] = useState(null);       // 연 계정이 그 사이 바뀌었다 { head, text, gone } — 지금 값으로 다시 열기 전에는 저장하지 않는다
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [del, setDel] = useState(false);
   const busyRef = useRef(false); const [left, setLeft] = useState(back.text);
-  const bye = useRef(null); bye.current = leaving(key, f, first, busy); useEffect(() => () => { if (kv.left) kv.left.current = bye.current; }, []);   // eslint-disable-line react-hooks/exhaustive-deps -- 이 폼은 열쇠가 바뀌면 새로 시작한다(key={formKey})
+  const bye = useRef(null); bye.current = leaving(key, f, first, busy, left ? back.names : ''); useEffect(() => () => { if (kv.left) kv.left.current = bye.current; }, []);   // eslint-disable-line react-hooks/exhaustive-deps -- 이 폼은 열쇠가 바뀌면 새로 시작한다(key={formKey})
   const set = (patch) => { setErr(''); setLeft(''); if (['corp', 'kind', 'scope', 'groupId', 'ref', 'password', 'username', 'domain', 'auth'].some((k) => k in patch)) setStep(null); setF((p) => changeForm(p, patch, view)); };
 
   const target = useLoad(f.scope === 'target' && f.ref ? `${PATH}/target` : '', { ref: f.ref }, rev); const { t, why: targetErr } = targetOf(target.data);
   const drops = dropsText(f, first); const off = turnedText(f, t); const stale = turned || (off ? { head: '', text: off } : null);   // 서버의 거절을 기다리지 않는다 — 다시 읽은 대상이 이 폼을 채운 것과 다르면 바로 말한다
   // 대상을 고른 폼의 법인 · 구분은 서버가 준 그 대상의 것이다(vCenter 에서 다시 짐작하지 않는다 — 등록 창에서 법인을 고른 서버도 있다)
   const { corp: corpId, kind: kindKey } = seatOf(f, t, (k) => !!kv.kindOf(k));
-  const kind = kv.kindOf(kindKey); const base = kind ? kv.kindOf(kind.base) || kind : null; const corp = kv.corpName(corpId); const place = placeOf(view, corpId); const held = heldWhy(f.scope, { kind, ...place });
+  const kind = kv.kindOf(kindKey); const base = kind ? kv.kindOf(kind.base) || kind : null; const place = placeOf(view, corpId); const nameOf = (id) => (placeOf(view, id).missing ? '목록에 없는 법인' : kv.corpName(id)); const corp = nameOf(corpId); const held = heldWhy(f.scope, { kind, ...place });
   const effect = useLoad(f.scope === 'kind' && kind?.usable && f.corp && !held ? `${PATH}/effect` : '', { corp: f.corp, kind: f.kind }, rev);
   const groups = useLoad(f.scope === 'group' && kind && f.corp && !held ? `${PATH}/groups` : '', { corp: f.corp, kind: f.kind }, rev); const group = (groups.data?.groups || []).find((g) => g.groupId === f.groupId) || null;
   const list = useMemo(() => featureList({ kind, base, scope: f.scope, features: view.features || [] }), [kind, base, f.scope, view.features]);
-  const auths = authsFor({ kind, base, scope: f.scope, target: t }); const auth = auths.includes(f.auth) ? f.auth : auths[0] || ''; const g = { ...f, auth };
+  const auths = authsFor({ kind, base, scope: f.scope, target: t }); const g = nowForm(f, { auths, list, groups: groups.data?.groups }); const { auth } = g; const unset = f.edit && first.features === null;   // 기능을 정하지 않은 옛 계정 — 모두 꺼진 것으로 보였다(하나를 켜면 나머지를 말없이 뺐다)
   const verify = verifyState({ scope: f.scope, target: t, verify: f.verify });
   const existing = f.edit ? '' : f.scope === 'kind' ? effect.data?.existing || '' : f.scope === 'group' && group?.has ? group.acct || group.groupId : '';
-  const issue = formIssue(g, { kind, target: t, existing, writeIssue: view.writeIssue?.reason || '', features: list, place, stale: !!stale });
+  const issue = formIssue(g, { kind, target: t, targetErr: target.err || targetErr, groups: { read: Array.isArray(groups.data?.groups), err: !groups.loading && !!(groups.err || groups.data) }, existing, writeIssue: view.writeIssue?.reason || '', features: list, place, stale: !!stale });
   const band = held && !step ? { head: '지금은 여기에 저장할 수 없습니다.', text: '' } : effectText({ scope: f.scope, family: kind?.family || '', effect: step?.effect || effect.data?.effect || null, loading: effect.loading || groups.loading, error: effect.err || groups.err || (groups.data?.groups === null ? groups.data.reason || '묶음을 읽지 못했습니다.' : ''), group, target: t, verify });
   const pickKey = useCallback((keyRef) => { const put = (p) => (p.keyRef ? p : { ...p, keyRef }); setF(put); setFirst(put); }, []);
   const own = !f.edit && (t?.lines || []).find((l) => l.level === 'target');
-  const where = whereText(f.scope, { corp, kind: kind?.name || '', group: group?.group || (f.edit && prefill.account?.group) || f.groupId, target: t?.name || f.name || f.ref }); const who = auth === 'token' ? '' : f.username.trim();
+  const where = whereText(f.scope, { corp, kind: kind?.name || '', group: group?.group || (f.edit && prefill.account?.group) || (g.groupId ? (groups.loading ? '(이름을 읽는 중)' : '(이름 모름)') : ''), target: t?.name || f.name || f.ref }); const who = auth === 'token' ? '' : f.username.trim();
   const closeMine = () => { if (live() || typeof prefill.k === 'number') kv.closeForm(prefill.k); };   // 떠난 뒤에는 이 폼의 수(k)를 알 때만 — 새로 연 폼을 닫지 않는다
   const moved = (text, head) => { setDel(false); setStep(null); setStale({ head, text }); };
 
@@ -147,7 +147,7 @@ function FormCard({ kv, prefill }) {
     } catch (e) { if (live()) setErr(errText(e)); } finally { busyRef.current = false; if (live()) setBusy(false); }
   };
 
-  const kinds = (view.kinds || []).filter((k) => !k.hidden || k.key === kindKey); const corps = view.corps || []; const items = scopeItems({ kind, ...place, edit: f.edit, scope: f.scope }); const away = elsewhereText(kv.sel, f, { corpName: kv.corpName, kindName: (k) => kv.kindOf(k)?.name || k });
+  const kinds = (view.kinds || []).filter((k) => !k.hidden || k.key === kindKey); const corps = view.corps || []; const items = scopeItems({ kind, ...place, edit: f.edit, scope: f.scope }); const away = elsewhereText(kv.sel, f, { corpName: nameOf, kindName: (k) => kv.kindOf(k)?.name || k });
   const offs = f.edit ? [] : [...new Set(items.filter((x) => x[2]).map((x) => x[3]))]; const note = domainText(g, auths); const secretHint = keepsSecret(g) ? '비우면 저장된 값 유지' : '';
   const canDelete = f.edit && !stale && (f.scope !== 'target' || (!!t && !ownWhy(t))); const waitPick = step?.step === 'pick' && !f.verifyServerId;
   const asked = step?.step === 'pick' || step?.step === 'ack' ? step : null; const askRef = useShown(asked, asked?.step === 'pick'); const errRef = useShown(err); const staleRef = useShown(stale?.text || '');
@@ -156,13 +156,13 @@ function FormCard({ kv, prefill }) {
       <h4>{f.edit ? '계정 고치기' : '계정 추가'}</h4>
       <Lock on={busy}><div className="kv-fgrid">
         <Field label="법인"><Select className="select" sort={false} value={corpId} disabled={f.edit || !!prefill.ref} onChange={(e) => set({ corp: e.target.value })}>{corps.some((c) => c.id === corpId) ? null : <option value={corpId}>{corp}</option>}{corps.map((c) => <option key={c.id} value={c.id} disabled={!!c.gone && c.id !== corpId}>{c.name}{c.gone ? ' — 새 계정을 걸 수 없음' : ''}</option>)}</Select></Field>
-        <Field label="구분"><Select className="select" sort={false} value={kindKey} disabled={f.edit || !!prefill.ref} onChange={(e) => set({ kind: e.target.value })}>{kinds.map((k) => <option key={k.key} value={k.key}>{k.name}{k.custom ? ' (사용자)' : ''}</option>)}</Select></Field>
+        <Field label="구분"><Select className="select" sort={false} value={kindKey} disabled={f.edit || !!prefill.ref} onChange={(e) => set({ kind: e.target.value })}>{kinds.some((k) => k.key === kindKey) ? null : <option value={kindKey}>{kindKey ? '목록에 없는 구분' : '구분을 고르세요'}</option>}{kinds.map((k) => <option key={k.key} value={k.key}>{k.name}{k.custom ? ' (사용자)' : ''}</option>)}</Select></Field>
         {f.wiped && <div className="kv-fl w"><Note tone="warn">법인이나 구분을 바꿔 넣던 값을 비웠습니다 — 새로 넣으세요.</Note></div>}
         <Block label="범위 — 어디까지 거나" wide>
           <Seg label="범위" items={items} value={f.scope} onChange={(scope) => set({ scope })} />
           {offs.map((x) => <Note key={x}>{x}</Note>)}
         </Block>
-        {f.scope === 'group' && <GroupPick f={f} load={groups} group={group} onPick={(groupId) => set({ groupId })} />}
+        {f.scope === 'group' && <GroupPick f={g} load={groups} group={group} onPick={(groupId) => set({ groupId })} />}
         {f.scope === 'target' && <TargetPick f={f} load={target} t={t} err={target.err || targetErr} fixed={f.edit || !!prefill.ref} rev={rev} onPick={(x) => set({ ref: x?.ref || '', name: x?.name || '' })} />}
         {own && <Note>이 대상에는 이미 전용 계정 ‘{own.who || '이름 모름'}’ 이 있습니다 — 저장하면 바꿉니다.</Note>}
         <Block label="인증 방식" hint="(이 구분이 받는 것만 켜집니다)" wide><Seg label="인증 방식" items={authItems(auths, t)} value={auth} onChange={(a) => set({ auth: a })} /></Block>
@@ -174,7 +174,7 @@ function FormCard({ kv, prefill }) {
         {(note || spaceText(f.password) || auth === 'domain') && <div className="kv-fl w">{note && <Note>{note}</Note>}{auth !== 'ssh-key' && auth !== 'token' && spaceText(f.password) && <Note tone="warn">{spaceText(f.password)}</Note>}{auth === 'domain' && <Note>도메인 계정은 여러 대에서 거부되면 계정이 잠길 수 있습니다.</Note>}</div>}
         {list && (
           <Block label="허용 기능" wide>
-            <FeaturePicker catalog={list} sets={view.featureSets} value={f.features || []} onChange={(features) => set({ features })} />
+            <FeaturePicker catalog={list} sets={view.featureSets} allowAll={unset} value={unset ? g.features : g.features || []} onChange={(features) => set({ features })} />
             {f.scope === 'target' && <Note>일부만 켜면 나머지 기능은 물려받은 계정을 씁니다(한 대상에 계정 둘).</Note>}
           </Block>
         )}

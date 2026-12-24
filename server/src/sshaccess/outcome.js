@@ -39,7 +39,7 @@ export function noteCredUse(srv, { ok = false, rejected = false, code = '', feat
  *   passwordSent — 비밀번호를 보냈는데 답을 받지 못했다. **넘겨야 한다**: 거부였을 수 있다 — 문을 지난 접속과 같은 셈에 들고 그 서버의 수집은 30분 쉰다(그 서버로는 확인하러 가지 않는다 · 성공 없이 쌓이면 확인하지 않고 멈춘다 — accountTrust.SENT_STOP_TOTAL).
  *   loggedIn — 실패했지만 로그인은 통했다(명령 채널 · WinRM 셸만 거절). 비밀번호는 맞다 — 그 서버의 거부 기록을 지우고 통한 것으로 센다(문을 지난 접속과 같게). 계정 정지를 푸는 것은 부르는 곳이 ok 일 때만 한다.
  *   moved — 그 서버가 접속하는 사이 이 계정에서 떨어져 나갔다(refs.leftAccount). 등록부의 자격으로 붙은 곳(연결 시험 · 설치된 키 읽기 · 스냅샷)이 넘긴다 — 계정을 멈추지 않는다.
- *     아직 쓰지 않는 계정을 먼저 확인하는 곳(서버 접속의 ‘한 대 먼저 확인’)은 넘기지 않는다: 그 거부는 그 계정의 비밀번호가 틀린 것이다.
+ *     아직 쓰지 않는 계정을 먼저 확인하는 곳(‘한 대 먼저 확인’ — service.probeOne)은 계정에서 떨어졌는지로 묻지 않고, 접속하는 사이 이 서버만의 **다른** 비밀번호가 생겼을 때만 넘긴다.
  * @returns {Promise<{recorded:boolean, counted?:boolean, latest?:boolean, accountStopped?:boolean, alreadyStopped?:boolean, refusedHere?:boolean, by?:string, unsure?:boolean, old?:boolean, held?:boolean, resting?:boolean, sentN?:number}>}
  *   counted · latest — 성공의 뜻(accountTrust.noteOk — 정지를 풀 근거는 latest 뿐) · accountStopped = 계정이 멈췄다(alreadyStopped — 이 로그인을 보내기 전부터 멈춰 있었다) · refusedHere = 그 서버만 멈췄다(by = 같은 비밀번호로 로그인된 다른 서버) · unsure = 비밀번호를 보낸 뒤 답을 받지 못했다(held · resting · sentN 은 unsureNow) · old = 지난 일이라 기록하지 않았다(그 사이 새 비밀번호를 저장했거나 그 서버가 다시 통했다)
  */

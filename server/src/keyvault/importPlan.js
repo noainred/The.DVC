@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import * as KS from '../bmusage/onboard/keyStore.js';
 import * as A from './accounts.js';
 import * as O from './ops.js';
+import { FEATURE_CATALOG } from '../sshaccess/service.js';
 import { adapterOf, importRows, parseRef } from './view.js';
 import { saveGroupAccount, groupChoices } from './targets.js';
 import { NO_CORP, SIG } from './adapters/common.js';
@@ -96,6 +97,23 @@ function catalog() {
   return { corpOf: corps.corpOf, corpName, kindOf: (v) => kinds.get(lc(v).trim()) || one(named, norm(v)), kindName: (key) => list.find((k) => k.key === key)?.name || key, keys, kvUnread: A.kvState().mode === 'unreadable', groups: new Map() };
 }
 /** 허용 기능 칸 → 기능 id. 기능 · 기능 묶음을 id 와 이름으로 받는다(쉼표 · 공백으로 나눔 — 이름에 빈칸이 있는 묶음은 쉼표로). */
+/** 전용 계정이 쓰는 기능의 표식 — 나누지 않은 것(null)과 전부를 적은 것은 같다(저장이 그렇게 맞춘다 — ops.js). 미리보기 → 적용(onto)과 기다림 → 저장(importApply.liveRows)이 이것 하나로 견준다. */
+export const featOf = (list) => { const xs = new Set(list || []); return !xs.size || O.BM_FEATURES.every((f) => xs.has(f.id)) ? '' : [...xs].sort().join(); };
+/** 기능의 이름 — 가져오기 파일에 적을 수 없는 기능(디스크 점검 설치 등)도 서버 접속 화면에서는 공통 계정에 켤 수 있다. 어느 목록에도 없는 것만 ‘모르는 기능’ 이다. */
+const NAMES = new Map([...FEATURE_CATALOG.map((f) => [f.id, f.label]), ...O.BM_FEATURES.map((f) => [f.id, f.short])]);
+const featNames = (list) => { const xs = new Set(list); const known = [...NAMES.keys()].filter((id) => xs.has(id)); if (known.length === xs.size && xs.size === O.BM_FEATURES.length && !featOf(list)) return '모든 기능'; return [...known.map((id) => NAMES.get(id)), ...(xs.size > known.length ? [`모르는 기능 ${xs.size - known.length}개`] : [])].join(' · ') || '없음'; };
+/**
+ * 여러 대에 걸리는 계정(묶음 · 구분 전체)의 허용 기능 표식 — 전용 계정과 뜻이 다르다(placement.featureBlocked): 정하지 않은 것(옛 공통 계정)은 ‘직접 켜야 하는 것’ 만 빼고 전부 · **빈 목록은 ‘어느 기능도 못 씀’**(전부로 보면 사람이 모두 끈 계정이 말없이 다시 켜진다 — 재현).
+ */
+const UNSET = Object.freeze(O.BM_FEATURES.filter((f) => !f.explicit).map((f) => f.id)); const sharedFeats = (list) => (Array.isArray(list) ? list : UNSET);
+export const sharedOf = (list) => [...new Set(sharedFeats(list))].sort().join() || '-';
+/** 묶음에 지금 걸린 계정의 표식 — 자격의 지문 + 허용 기능(베어메탈). 미리보기 → 적용과 기다림 → 저장(importApply)이 이것 하나로 견준다: 지문만 견주면 사람이 끈 ‘서버 명령 실행’ 이 여러 대에서 말없이 되살아났다(재현). */
+export const groupSigOf = (g, family) => (g ? `${g[SIG] || ''}${family === 'bm' ? `|${sharedOf(g.features)}` : ''}` : '');
+/** 있던 계정이 쓰는 기능까지 바꾸는 행 — 말하지 않으면 사람이 꺼 둔 기능이 다시 켜지는 것을 미리보기에서 알 수 없다. 여러 대에 걸리는 행은 기능을 적지 않았으면 있던 것을 잇는다. */
+export const featNote = ({ family, scope, x, g, seen, input }) => {
+  if (family !== 'bm' || (scope === 'target' ? !x : !input.features)) return []; const own = scope === 'target'; const all = (list) => (featOf(list) ? list : O.BM_FEATURES.map((f) => f.id));
+  const lost = scope === 'group' && !!g.featuresUnknown; const [was, next] = own ? [all(x.features), all(input.features)] : [sharedFeats(scope === 'group' ? g.features : seen?.features), input.features]; return !lost && sharedOf(was) === sharedOf(next) ? [] : [`허용 기능도 바꿉니다(${lost ? '모름' : featNames(was)} → ${featNames(next)})`];
+};
 const FEATURE_OF = new Map([...O.BM_FEATURES.flatMap((f) => [f.id, f.label, f.short].map((n) => [norm(n), [f.id]])), ...O.FEATURE_SETS.flatMap((s) => [s.id, s.label].map((n) => [norm(n), [...s.features]]))]);
 export function featuresOf(text) {
   const out = new Set(); let n = 0; let bad = null;   // n — 앞에서부터 센 이름의 순서(모르는 이름은 순서로만 말한다: 칸이 밀리면 비밀번호 조각이 든다)
@@ -161,7 +179,7 @@ function findGroup(r, kind, corp, D) {
   const k = `${corp}\n${kind.key}`; if (!D.groups.has(k)) { const c = groupChoices({ corp, kind: kind.key }); D.groups.set(k, { c, held: c.ok && c.groups.some((x) => x.has) ? adapterOf(kind.family).groups({ corp, base: kind.key }) || [] : [] }); } const { c, held } = D.groups.get(k); if (!c.ok) return no(c.code, c.reason);
   const g = lc(r.v.group).trim(); const xs = c.groups.filter((x) => lc(x.group).trim() === g || lc(x.groupId) === g); if (!xs.length) return no('bad-group', '이 법인에 group 칸에 적은 묶음이 없습니다 — 묶음(vCenter · 스캔 대역)의 이름을 확인해 주세요');
   if (xs.length > 1) return no('many-groups', `이름이 같은 묶음이 ${xs.length}개 있습니다 — 이름을 다르게 바꾼 뒤 다시 올려 주세요`);
-  const cur = xs[0].has ? held.find((x) => x.groupId === xs[0].groupId) : null; return { ok: true, g: { ...xs[0], acct: cur?.acct || xs[0].acct || '', os: cur ? cur.os ?? null : null }, sig: cur?.[SIG] || '' };
+  const cur = xs[0].has ? held.find((x) => x.groupId === xs[0].groupId) : null; return { ok: true, g: { ...xs[0], acct: cur?.acct || xs[0].acct || '', os: cur ? cur.os ?? null : null, features: cur?.features ?? null, ...(cur?.featuresUnknown ? { featuresUnknown: true } : {}) }, sig: groupSigOf(cur, kind.family) };
 }
 /** 칸이 밀렸을 수 있는 행인가 — 그런 행의 글자는 되돌리지 않는다(머리 주석). */
 const shady = (r, scopeOk) => { const f = r.flags; const auth = r.v.auth ? authIn(r) : ''; const filled = filledOf(r); return !!(f.extra || f.unnamed || f.control || f.merged || f.tooLong) || !scopeOk || (!!r.v.auth && !auth) || !filled.length || (!!auth && !filled.includes(VALUE_COL[auth])) || Object.values(r.v).some((x) => isSealed(x.trimStart())); };
@@ -246,7 +264,7 @@ async function judgeShared(row, opts, mine) {
   const { item } = row; const out = [...mine].filter(([, x]) => leaves(x)); const skip = new Set(out.map(([ref]) => ref)); const free = (r) => (r.code === 'only-others' && !out.some(([, x]) => x.first === 'check') ? { ...r, ok: true } : r);
   if (item.scope === 'all') {
     const cur = item.family === 'bm' ? A.acctFor(item.corp, item.kind) : null; if (cur?.unreadable) return no('kv-unreadable', '키볼트 저장소를 읽지 못했습니다'); if (cur && !opts.overwrite) return { same: true };
-    item.seen = cur ? { id: cur.id, updatedAt: cur.updatedAt } : null; const r = await O.saveKindAccount({ input: sharedInput(item), dryRun: true, tryPending: true, skip }); return settle(free(r), item);
+    item.seen = cur ? { id: cur.id, updatedAt: cur.updatedAt, features: cur.features ?? null } : null; const r = await O.saveKindAccount({ input: sharedInput(item), dryRun: true, tryPending: true, skip }); return settle(free(r), item);
   }
   if (item.g.has && !opts.overwrite) return { same: true }; item.seen = { acct: item.g.acct };
   return settle(free(await saveGroupAccount({ corp: item.corp, kind: item.kind, groupId: item.g.groupId, acct: item.g.acct, input: item.input, dryRun: true, tryPending: true, wait: true, skip })), item);
@@ -309,7 +327,7 @@ export async function planImport({ buf, fileName = '', options = {}, ack = [], n
     let j; if (shared) j = await judgeShared(row, opts, mine); else if (item.x.own && !opts.overwrite) j = { same: true }; else { const b = bulkOf(item.family); j = b.ok ? b.judge({ id: parseRef(item.x.ref).id, expectAddr: item.x.expectAddr, input: item.input }) : b; }
     if (j.code === 'bad-domain') row.who = HIDDEN;   // 도메인 칸의 글자가 도메인이 아니다 — 칸이 밀린 비밀번호일 수 있다
     if (j.same) { Object.assign(row, { verdict: 'same', code: 'exists', reason: SAME, item: undefined }); return; } if (!j.ok) return skip(j);
-    if (shared) { row.n = j.n; row.elsewhere = j.elsewhere; row.wait = j.direct ? 'direct' : 'check'; } if (shared ? item.seen?.id || item.g?.has : item.x.has) { row.replaces = true; row.notes.unshift(REPLACES); } if (j.note) row.notes.push(j.note);
+    if (shared) { row.n = j.n; row.elsewhere = j.elsewhere; row.wait = j.direct ? 'direct' : 'check'; } if (shared ? item.seen?.id || item.g?.has : item.x.has) { row.replaces = true; row.notes.unshift(REPLACES, ...featNote(item)); } if (j.note) row.notes.push(j.note);
     const own = shared && row.n ? Math.min(row.n, mine.size) : 0; const ask = asks(row, own); row.asks = ask.map((x) => x.code); row.reason = [...ask.map((x) => x.text), ...row.notes].join(' · ');
     if (ask.length && !acked.has(row.line)) row.verdict = 'confirm'; else if (ask.length) row.acked = true;
   };
@@ -325,10 +343,10 @@ export async function planImport({ buf, fileName = '', options = {}, ack = [], n
 
 /**
  * 미리보기와 적용이 같은 파일 · 같은 판정인가 — 이 프로세스의 난수 열쇠로 만든 표식이라 파일 내용을 알아볼 수 없다(포탈이 다시 시작하면 미리보기부터 다시). 체크한 행은 넣지 않는다.
- * 넣을 행(새로 넣음 · 확인 필요)은 **무엇 위에 넣는지**까지 담는다: 자리 · 접속처 · 지금 값의 지문 · 구분 전체 계정의 id 와 고친 때 · 묶음에 걸린 계정. 그대로 · 건너뜀 행의 것은 담지 않는다(상관없는 변경으로 거절하지 않게).
+ * 넣을 행(새로 넣음 · 확인 필요)은 **무엇 위에 넣는지**까지 담는다: 자리 · 접속처 · 지금 값의 지문 · 지금의 허용 기능(파일이 기능을 정한 행도 — 미리보기 뒤 사람이 끈 ‘서버 명령 실행’ 이 말없이 되살아났다 · 재현) · 구분 전체 계정의 id 와 고친 때 · 묶음에 걸린 계정. 그대로 · 건너뜀 행의 것은 담지 않는다(상관없는 변경으로 거절하지 않게).
  */
 const KEY = crypto.randomBytes(32); const mac = (x) => crypto.createHmac('sha256', KEY).update(x).digest('base64url').slice(0, 24);
-const onto = ({ item: it, sig }) => (it ? [it.place, it.x?.expectAddr || '', it.x?.expectKey || '', sig, it.seen?.id || '', it.seen?.updatedAt ?? '', it.seen?.acct || '', it.input.features || null] : null);
+const onto = ({ item: it, sig }) => (it ? [it.place, it.x?.expectAddr || '', it.x?.expectKey || '', sig, it.seen?.id || '', it.seen?.updatedAt ?? '', it.seen?.acct || '', it.input.features || null, it.x && it.family === 'bm' ? featOf(it.x.features) : null] : null);
 const sigOf = (buf, { shapeOk: _s, ...opts }, rows, shape) => `${mac(buf)}.${mac(JSON.stringify([opts, shape, rows.map((r) => [r.line, r.verdict === 'confirm' || r.acked ? 'ask' : r.verdict, r.code, r.asks || null, r.n, firstOf(r), onto(r)])]))}`;
 /** @returns {''|'file'|'plan'} 무엇이 다른가 */
 export function sigDiff(a, b) { const [f1 = '', p1 = ''] = String(a || '').split('.'); const [f2 = '', p2 = ''] = String(b || '').split('.'); return f1 !== f2 ? 'file' : p1 !== p2 ? 'plan' : ''; }

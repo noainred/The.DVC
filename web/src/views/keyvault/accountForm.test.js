@@ -20,6 +20,8 @@ const KINDS = [
 const VIEW = { kinds: KINDS, corps: [{ id: 'kr', name: '한국' }, { id: '', name: '법인에 넣지 않은 대상' }], features: FEATURES };
 const K = (key) => KINDS.find((k) => k.key === key);
 const ctxOf = (f, x = {}) => ({ kind: K(f.kind), features: F.featureList({ kind: K(f.kind), base: K(K(f.kind)?.base), scope: f.scope, features: FEATURES }), now: NOW, ...x });
+/** 지금 보이고 보내는 폼 — 화면이 하는 것과 같게(AccountForm.jsx). */
+const nowOf = (f, view = VIEW, x = {}) => { const k = view.kinds.find((y) => y.key === f.kind) || null; const base = k && view.kinds.find((y) => y.key === k.base); return F.nowForm(f, { auths: F.authsFor({ kind: k, base, scope: f.scope }), list: F.featureList({ kind: k, base, scope: f.scope, features: view.features }), ...x }); };
 const TARGET = { ref: 'bm:s1', name: 'kr-db-014', edge: '', canTest: true, expectAddr: 'a|22|root', auths: ['password', 'ssh-key'] };
 
 describe('범위 — 아직 쓰지 않는 구분 전체는 끄고 까닭을 말한다', () => {
@@ -59,7 +61,7 @@ describe('처음 값', () => {
   it('빈 추가 — 고른 칸(sel)의 법인 · 구분에서 시작하고 비밀 칸은 비어 있다', () => {
     const f = F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-windows' });
     expect(f).toMatchObject({ corp: 'kr', kind: 'bm-windows', scope: 'kind', auth: 'password', edit: false, id: '', username: '', password: '', token: '', privateKey: '', passphrase: '', otp: '', verify: true });
-    expect(f.features).toEqual(['bm-usage', 'bm-storage', 'server-info']);
+    expect(f.features, '고르기 전에는 값을 들지 않는다').toBeNull(); expect(nowOf(f).features).toEqual(['bm-usage', 'bm-storage', 'server-info']);
     expect(F.initialForm({}, VIEW, { corp: 'kr', kind: 'vm-linux' }).scope).toBe('group'); expect(F.initialForm({}, VIEW, { corp: 'kr', kind: 'network' }).scope).toBe('target');
   });
   it('고치기 — 이름 · 인증 · 기능 · 메모 · 만료일을 채우고 비밀번호 칸은 비운다', () => {
@@ -93,7 +95,7 @@ describe('칸 바꾸기', () => {
   it('구분을 바꾸면 범위 · 인증 · 기능을 새로 정하고 고른 대상 · 묶음 · 먼저 확인할 대상을 비운다', () => {
     const g = F.changeForm({ ...f0, auth: 'ssh-key' }, { kind: 'vm-linux' }, VIEW);
     expect(g).toMatchObject({ scope: 'group', auth: 'password', groupId: '', ref: '', name: '', verifyServerId: '' });
-    expect(F.changeForm(f0, { kind: 'k-db' }, VIEW).features).toEqual(['bm-usage', 'server-info']);
+    expect(nowOf(F.changeForm({ ...f0, features: ['server-cmd'] }, { kind: 'k-db' }, VIEW)).features).toEqual(['bm-usage', 'server-info']);
     expect(F.changeForm(f0, { corp: '' }, VIEW).scope).toBe('target');
   });
   it('비밀번호나 계정 이름을 바꾸면 ‘그대로 저장’ 확인이 풀린다 · 메모를 바꿔도 고른 것은 남는다', () => {
@@ -190,7 +192,7 @@ describe('보낼 수 없는 까닭', () => {
 });
 
 describe('보낼 본문', () => {
-  const f = { ...F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-linux' }), username: ' svc ', password: ' p w ', note: ' 메모 ', otp: ' 123456 ' };
+  const f = nowOf({ ...F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-linux' }), username: ' svc ', password: ' p w ', note: ' 메모 ', otp: ' 123456 ' });
   it('구분 전체 — 비밀번호는 다듬지 않는다 · 비어 있는 칸은 싣지 않는다', () => {
     const r = F.buildSave(f, { features: FEATURES }); expect(r).toMatchObject({ method: 'POST', path: '/settings/key-vault/accounts' });
     expect(r.body).toEqual({ corp: 'kr', kind: 'bm-linux', otp: '123456', auth: 'password', username: 'svc', password: ' p w ', features: ['bm-usage', 'bm-storage', 'server-info'], expires: null, note: '메모' });
@@ -430,11 +432,53 @@ describe('확인 로그인의 횟수 · 이름의 대소문자 — 서버와 같
 describe('다른 탭에 다녀온 폼 — 고른 것은 되살리고 적은 것은 이름만', () => {
   const edit = F.initialForm({ corp: 'kr', kind: 'bm-linux', account: { level: 'base', acct: 'kv_1', kind: 'bm-linux', who: 'svc', username: 'svc', auth: 'password', features: ['bm-usage'], updatedAt: 1 } }, VIEW);
   it('고치기 폼은 자리를 바꿀 수 없다 — 저장된 값으로 다시 열고, 고른 것(허용 기능)도 지워졌다고 말한다', () => {
-    const f = { ...edit, features: ['server-info'], note: 'm' }; const left = F.leaving('k', f, edit); expect(left).toEqual({ key: 'k', names: '허용 기능 · 메모', picks: null }); const r = F.returned(left, 'k', edit, VIEW); expect(r.f).toBe(edit); expect(r.text).toContain('(허용 기능 · 메모)은 지워졌습니다');
+    const f = { ...edit, features: ['server-info'], note: 'm' }; const left = F.leaving('k', f, edit); expect(left).toEqual({ key: 'k', names: '허용 기능 · 메모', picks: null }); const r = F.returned(left, 'k', edit); expect(r.f).toBe(edit); expect(r.text).toContain('(허용 기능 · 메모)은 지워졌습니다');
   });
   it('새로 넣는 폼 — 대상 · 묶음 · 인증 방식 · 고른 키는 되살리고, 적은 글은 어디에도 남기지 않는다', () => {
     const f0 = F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-linux' }); const f = { ...F.changeForm(f0, { scope: 'target' }, VIEW), ref: 'bm:s1', name: 'kr-1', auth: 'ssh-key', keyMode: 'new', newKeyName: 'Zz#Name', privateKey: 'Zz#Key', passphrase: 'Zz#Pass', username: 'Zz#User', note: 'Zz#Note', expires: '2027-01-01', otp: '123456' };
     const left = F.leaving('k', f, f0); expect(JSON.stringify(left)).not.toMatch(/Zz#|2027|123456/); expect(left.names).toBe('계정 · 개인 키 · 키 암호 · 키 이름 · 만료일 · 메모');
-    const r = F.returned(left, 'k', f0, VIEW); expect([r.f.scope, r.f.ref, r.f.name, r.f.auth, r.f.keyMode, r.f.privateKey, r.f.username, r.f.otp]).toEqual(['target', 'bm:s1', 'kr-1', 'ssh-key', 'new', '', '', '']); expect(F.returned(left, 'other', f0, VIEW)).toEqual({ f: f0, text: '' }); expect(F.leaving('k', f, f0, true).names).toBe('');
+    const r = F.returned(left, 'k', f0); expect([r.f.scope, r.f.ref, r.f.name, r.f.auth, r.f.keyMode, r.f.privateKey, r.f.username, r.f.otp]).toEqual(['target', 'bm:s1', 'kr-1', 'ssh-key', 'new', '', '', '']); expect(F.returned(left, 'other', f0)).toEqual({ f: f0, names: '', text: '' }); expect(F.leaving('k', f, f0, true).names).toBe('');
+  });
+  it('허용 기능은 사람이 바꾼 때만 값이다 — 그 사이 구분이 넓어지면, 열어 둔 폼도 다녀온 폼도 새 기능이 켜진 채다(화면과 보내는 것이 같다)', () => {
+    const feats = [{ id: 'bm-usage', key: 'bm-usage', label: '사용률' }, { id: 'bm-storage', key: 'bm-storage', label: '스토리지' }, { id: 'server-cmd', key: 'server-cmd', label: '명령', explicit: true }]; const view = (only) => ({ ...VIEW, features: feats, kinds: VIEW.kinds.map((k) => (k.key === 'bm-linux' ? { ...k, features: only } : k)) });
+    const was = view(['bm-usage', 'server-cmd']); const wide = view(null); const f0 = F.initialForm({}, was, { corp: 'kr', kind: 'bm-linux' }); const pick = (f, xs) => F.changeForm(f, { features: xs }, was); const back = (f) => F.returned(F.leaving('k', f, f0), 'k', F.initialForm({}, wide, { corp: 'kr', kind: 'bm-linux' })).f;
+    for (const [what, f, before, after] of [['손대지 않음', f0, ['bm-usage'], ['bm-usage', 'bm-storage']], ['껐다 켠 것은 고른 것 — 처음 값과 같아도 나중에 넓어지지 않는다', pick(pick(f0, []), ['bm-usage']), ['bm-usage'], ['bm-usage']], ['골랐다', pick(f0, ['bm-usage', 'server-cmd']), ['bm-usage', 'server-cmd'], ['bm-usage', 'server-cmd']], ['모두 껐다', pick(f0, []), [], []],
+      ['범위를 바꾸면 처음 값부터', F.changeForm(F.changeForm(pick(f0, ['server-cmd']), { scope: 'target' }, was), { scope: 'kind' }, was), ['bm-usage'], ['bm-usage', 'bm-storage']]]) {
+      expect(nowOf(f, was).features, what).toEqual(before); expect(nowOf(f, wide).features, `${what} · 열어 둔 채`).toEqual(after); expect(nowOf(back(f), wide).features, `${what} · 다녀옴`).toEqual(after); expect(nowOf(back(back(f)), wide).features, `${what} · 두 번`).toEqual(after); expect(F.buildSave(nowOf(back(f), wide), { features: feats }).body.features).toEqual(after);
+    }
+    const edit1 = { ...edit, features: ['bm-usage'] }; expect(nowOf(edit1, wide).features, '고치기는 저장된 것').toEqual(['bm-usage']); expect(nowOf({ ...edit, features: null }, wide).features, '정하지 않은 옛 계정은 그대로').toBeNull();
+    const vm = F.initialForm({}, VIEW, { corp: 'kr', kind: 'vm-linux' }); expect([nowOf(vm).features, 'features' in F.buildSave(nowOf(vm), { features: null }).body]).toEqual([null, false]);
+  });
+  it('자리는 떠날 때 그대로다 — 그 사이 없어진 법인 · 구분 · 묶음은 다른 것으로 바꾸지 않고 저장을 막고 말한다(열어 둔 폼과 같은 판정)', () => {
+    const view = { ...VIEW, corps: [{ id: 'pl', name: '폴란드' }, { id: 'kr', name: '한국' }] }; const f0 = F.initialForm({}, view, { corp: 'pl', kind: 'bm-linux' }); const f = { ...F.changeForm(f0, { corp: 'kr' }, view), username: 'svc' }; const back = (x) => F.returned(F.leaving('k', x, f0), 'k', f0);
+    const why = (x, v2, o = {}) => F.formIssue(nowOf({ ...x, username: 'a', password: 'b' }, v2, o), { kind: v2.kinds.find((k) => k.key === x.kind) || null, features: FEATURES, place: F.placeOf(v2, x.corp), now: NOW }); const NO = '이 법인은 지금 법인 목록에 없습니다';
+    expect(back(f).f).toMatchObject({ corp: 'kr', kind: 'bm-linux', scope: 'kind', username: '' }); expect(why(back(f).f, view)).toBe('');
+    for (const [corps, x, want] of [[view.corps.slice(0, 1), {}, NO], [[view.corps[0], { id: 'kr', name: '지운 법인(kr)', gone: true }], {}, '‘지운 법인(kr)’ 은 법인 목록에 없습니다'], [[], {}, ''], [[view.corps[0]], { corpsUnreadable: true }, '법인 목록을 읽지 못해'], [view.corps.slice(0, 1), { kinds: view.kinds.slice(1) }, '구분을 고르세요.']]) {
+      const v2 = { ...view, ...x, corps }; for (const y of [f, back(f).f, { ...f, scope: 'group', groupId: 'vc1' }]) { expect(y.corp).toBe('kr'); if (want) expect(why(y, v2)).toContain(want); else expect(why(y, v2)).toBe(''); }
+    }
+    expect([{}, { corpsUnreadable: true }].map((x) => F.placeOf({ ...view, ...x, corps: [view.corps[0]] }, 'kr').missing), '목록을 읽지 못했으면 없어졌다고 하지 않는다(화면의 이름도 이것을 본다)').toEqual([true, false]);
+    const t = { ...F.changeForm(f, { scope: 'target' }, view), ref: 'bm:s1', name: 'kr-1' }; expect(back(t).f).toMatchObject({ corp: 'kr', scope: 'target', ref: 'bm:s1', name: 'kr-1' }); expect([F.heldWhy('target', { kind: K('bm-linux'), ...F.placeOf({ ...view, corps: view.corps.slice(0, 1) }, 'kr') }), F.placeOf(view, '').missing], '대상 한 개는 법인을 보내지 않는다 — 막을 까닭이 없다').toEqual(['', false]);
+    const g = { ...f, scope: 'group', groupId: 'vc1' }; expect(nowOf(g, view, { groups: [{ groupId: 'vc2' }] }).groupId, '없어진 묶음은 고르지 않은 것').toBe(''); expect(why(g, view, { groups: [] })).toBe('묶음을 고르세요.'); for (const groups of [null, undefined, [{ groupId: 'vc1' }]]) expect(nowOf(g, view, { groups }).groupId, '못 읽었으면 없어졌다고 하지 않는다').toBe('vc1'); expect(nowOf({ ...g, edit: true }, view, { groups: [] }).groupId).toBe('vc1');
+  });
+  it('자리를 잃은 폼에서 칸을 고쳐도 고르지 않은 것은 그대로다 — 범위는 그 구분이 받지 않을 때만 옮기고, 없어진 구분 자리에 첫 구분을 넣지 않는다', () => {
+    const view = { ...VIEW, corps: [{ id: 'pl', name: '폴란드' }, { id: 'kr', name: '한국' }] }; const f = F.initialForm({}, view, { corp: 'kr', kind: 'bm-linux' }); const at = (x) => [x.corp, x.kind, x.scope];
+    for (const bad of [{ corps: view.corps.slice(0, 1) }, { corps: [view.corps[0], { id: 'kr', name: '지운 법인', gone: true }] }, { corpsUnreadable: true }, { acctsUnreadable: { reason: '못 읽음' } }]) {
+      const v2 = { ...view, ...bad }; for (const scope of ['kind', 'group', 'target']) { const x = F.changeForm({ ...f, scope }, { kind: 'bm-windows' }, v2); expect(at(x), JSON.stringify(bad)).toEqual(['kr', 'bm-windows', scope]); expect(at(F.changeForm(x, { corp: 'pl' }, v2))).toEqual(['pl', 'bm-windows', scope]); }
+    }
+    expect(at(F.changeForm({ ...f, scope: 'group' }, { kind: 'k-db' }, view)), '사용자 구분에는 묶음이 없다').toEqual(['kr', 'k-db', 'kind']); expect(at(F.changeForm(f, { corp: '' }, view))).toEqual(['', 'bm-linux', 'target']);
+    for (const [bad, want] of [[{}, 'group'], [{ corps: view.corps.slice(0, 1) }, 'group'], [{ corpsUnreadable: true }, 'target']]) expect(at(F.changeForm(f, { kind: 'vm-linux' }, { ...view, ...bad })), `옮길 때는 지금 저장할 수 있는 범위로 ${JSON.stringify(bad)}`).toEqual(['kr', 'vm-linux', want]);
+    expect(at(F.changeForm({ ...f, scope: 'group' }, { kind: 'k-db' }, { ...view, corpsUnreadable: true })), '저장할 수 있는 범위가 없으면 그 구분이 받는 범위').toEqual(['kr', 'k-db', 'kind']);
+    const v3 = { ...view, kinds: view.kinds.slice(1) }; const x = F.changeForm(f, { corp: 'pl' }, v3); expect(at(x), '없어진 구분은 그대로 — 사람이 고른다').toEqual(['pl', 'bm-linux', 'kind']); expect(F.formIssue(nowOf(x, v3), { kind: null })).toBe('구분을 고르세요.'); const y = F.changeForm(x, { kind: 'bm-windows' }, v3); expect([...at(y), y.auth]).toEqual(['pl', 'bm-windows', 'kind', 'password']);
+  });
+  it('저장이 막힌 까닭은 할 수 있는 일로 — 고치는 폼에는 법인을 고르라고 하지 않고, 대상을 못 읽었으면 읽는 중이라 하지 않고, 새 폼은 묶음 목록을 읽은 뒤에 연다', () => {
+    const place = F.placeOf({ ...VIEW, corps: [{ id: 'pl', name: '폴란드' }] }, 'kr'); const f = { ...F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-linux' }), scope: 'group', groupId: 'vc1', username: 'a', password: 'b', features: ['bm-usage'] }; const why = (x, o = {}) => F.formIssue({ ...f, ...x }, { kind: K('bm-linux'), features: FEATURES, ...o });
+    expect(why({ edit: true }, { place })).toBe('이 법인은 지금 법인 목록에 없습니다 — 저장할 수 없습니다. 이 폼을 닫으세요.'); expect(why({}, { place })).toContain('다른 법인을 고르거나');
+    expect([why({}, { groups: { read: false, err: false } }), why({}, { groups: { read: false, err: true } }), why({}, { groups: { read: true, err: false } }), why({ edit: true }, { groups: { read: false, err: true } })]).toEqual(['묶음을 읽는 중입니다.', '묶음을 읽지 못했습니다 — 지금 그 묶음이 있는지 모릅니다.', '', '']);
+    const t = { scope: 'target', ref: 'bm:s1' }; expect([why(t), why(t, { targetErr: '대상을 찾지 못했습니다' }), why(t, { target: TARGET })]).toEqual(['대상을 읽는 중입니다.', '대상을 찾지 못했습니다', '']);
+    expect(F.dropsText({ ...edit, features: [] }, { ...edit, features: null }), '‘제한 없음’ 을 푼 것도 고친 것이다').toContain('허용 기능');
+  });
+  it('돌아와 보인 안내는 칸을 건드리기 전에는 한 번 더 다녀와도 남는다', () => {
+    const f0 = F.initialForm({}, VIEW, { corp: 'kr', kind: 'bm-linux' }); const r = F.returned(F.leaving('k', { ...f0, username: 'svc' }, f0), 'k', f0); expect([r.names, r.text]).toEqual(['계정', '다른 탭에 다녀오는 사이 이 폼에 적던 것(계정)은 지워졌습니다 — 다시 넣으세요.']);
+    expect(F.returned(F.leaving('k', r.f, r.f, false, r.names), 'k', f0).text).toBe(r.text); expect(F.returned(F.leaving('k', r.f, r.f, false, ''), 'k', f0).text, '칸을 건드렸으면 읽은 것이다').toBe(''); expect(F.leaving('k', f0, f0, true, '계정').names, '저장을 보냈다').toBe('');
   });
 });

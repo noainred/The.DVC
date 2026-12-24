@@ -66,6 +66,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_kv_import_ts ON kv_import (ts);
 `;
 
+const TABLES = Object.freeze([...SCHEMA.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1])); const CORE = Object.freeze(['meta', 'own_cred', 'hist']);   // CORE — 3.123 부터 있던 표
 const RETRY_MS = 60_000;
 const BUSY_MS = 3000;   // 잠금을 기다리는 시한(동기) — 쓰기 한 번의 최악
 const lockRetry = createLockRetry();
@@ -99,24 +100,26 @@ function wrap(conn) {
   const cache = new Map();
   const q = (sql) => { let s = cache.get(sql); if (!s) { s = conn.prepare(sql); cache.set(sql, s); } return s; };
   let depth = 0;
-  return {
-    conn,
+  const lacks = (sql) => db.lacks.size > 0 && [...db.lacks].some((name) => new RegExp(`\\b${name}\\b`).test(sql));   // 아직 만들지 못한 표를 읽는다 — 빈 표와 같다(이 판이 처음 여는 앞 판의 파일)
+  const db = {
+    conn, lacks: new Set(), histBy: false, late: false,   // look 이 채운다
     /** 쓴 것을 본체 파일로 내린다(기다리지 않는다 · 실패해도 -wal 에 있다). WAL 은 본체가 4KB · 표 0개인 채 내용이 전부 -wal 에 남을 수 있어, 본체만 옮기거나 복사하면 다 잃는다(재현). */
     checkpoint() { try { conn.exec('PRAGMA busy_timeout=0;'); conn.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* 다음 쓰기 · 닫을 때 */ } finally { conn.exec(`PRAGMA busy_timeout=${BUSY_MS};`); } },
     run: (sql, ...a) => q(sql).run(...a),
-    get: (sql, ...a) => q(sql).get(...a),
-    all: (sql, ...a) => q(sql).all(...a),
+    get: (sql, ...a) => (lacks(sql) ? undefined : q(sql).get(...a)),
+    all: (sql, ...a) => (lacks(sql) ? [] : q(sql).all(...a)),
     /** 한 트랜잭션(중첩은 바깥에 합친다). 던지면 전부 되돌린다. wait:false 면 잠겨 있을 때 기다리지 않고 곧바로 던진다. */
     tx(fn, { wait = true } = {}) {
       if (depth > 0) return fn();
       if (!wait) conn.exec('PRAGMA busy_timeout=0;');   // 끝까지(COMMIT 포함) — WAL 을 못 쓰는 폴더에서는 BEGIN 이 되고 COMMIT 이 막힌다
       try {
-        conn.exec('BEGIN IMMEDIATE'); depth = 1;
-        try { const r = fn(); conn.exec('COMMIT'); return r; }
-        catch (e) { try { conn.exec('ROLLBACK'); } catch { /* 이미 되돌려짐 */ } throw e; }
+        conn.exec('BEGIN IMMEDIATE'); depth = 1; const late = db.late;
+        try { if (late) fit(db); const r = fn(); conn.exec('COMMIT'); return r; }
+        catch (e) { try { conn.exec('ROLLBACK'); } catch { /* 이미 되돌려짐 */ } if (late) { try { look(db); } catch { /* 손잡이가 못 쓰게 됐다 — 앞의 오류를 말한다 */ } } throw e; }   // 되돌리면 방금 만든 표 · 칸도 사라진다
       } finally { depth = 0; if (!wait) conn.exec(`PRAGMA busy_timeout=${BUSY_MS};`); }
     },
   };
+  return db;
 }
 
 const UNDO = new Error('probe');
@@ -148,9 +151,11 @@ export function openVaultDb({ create = false, now = Date.now(), quiet = false } 
     if (st === 'absent') setAsideSidecars(now);
     conn = openSqlite(new mod.DatabaseSync(FILE()), { busyMs: BUSY_MS });   // 0600(본체 · -wal · -shm) + busy_timeout + WAL
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort — openSqlite 가 이미 했다 */ }
-    conn.exec(SCHEMA);
+    const db = wrap(conn); look(db);
+    if (CORE.some((name) => db.lacks.has(name))) { conn.exec(SCHEMA); look(db); }   // 새 파일
+    if (db.late) { try { db.tx(() => {}, { wait: false }); } catch (e) { if (isCorruptError(e)) throw e; } }   // 앞 판의 파일 — 지금 못 맞추면 다음 쓰기가 맞춘다
     _ident = identOf(fs.statSync(FILE()));
-    _db = wrap(conn); _gen += 1; _db.histBy = histBy(conn);
+    _db = db; _gen += 1;
     if (st === 'absent') _db.checkpoint();
     lockRetry.ok(); _fail = null; _failAt = 0;
     return { ok: true, db: _db, gen: _gen };
@@ -167,11 +172,18 @@ export function openVaultDb({ create = false, now = Date.now(), quiet = false } 
 }
 
 /**
- * hist 에 ‘누가’ 칸이 있는가 — 3.130 까지 만든 파일에는 없어 더한다(앞 판은 이 칸을 모르고 그대로 쓴다). 못 더하면(읽기 전용 · 잠금) 없는 채로 쓴다: 이력의 이름 하나 때문에 저장소를 못 연 것으로 만들지 않는다.
+ * 앞 판이 만든 파일 — 이 판이 쓰는 표(3.130 까지는 CORE 셋뿐)와 hist 의 ‘누가’ 칸이 없다. 무엇이 없는지는 **읽어서** 알고(look), 만드는 것(fit)은 쓰기 트랜잭션 안에서만 한다:
+ * 여는 순간 다른 프로그램이 잠갔으면 기다리지 않고 없는 채로 연다(late) — 없는 표는 빈 표로 읽고, 다음 쓰기가 잠금을 얻은 뒤 먼저 맞춘다. 열 때 표를 만들었더니 이벤트 루프가 3초 멈춘 뒤 저장소를 못 연 것이 되어, 업그레이드한 포탈이 1분 동안 전용 비밀번호로 붙지 못했다(재현).
+ * 잠금이 아닌 까닭으로 못 맞추면(읽기 전용 · 디스크) 그것만 되돌리고 없는 채로 쓴다 — 이력의 이름 하나 때문에 저장을 거절하지 않는다. 앞 판은 더한 표와 칸을 모르고 그대로 쓴다.
  */
-function histBy(conn) {
-  const has = () => conn.prepare('PRAGMA table_info(hist)').all().some((c) => c.name === 'by');
-  try { if (has()) return true; conn.exec("ALTER TABLE hist ADD COLUMN by TEXT NOT NULL DEFAULT ''"); return has(); } catch { return false; }
+function look(db) {
+  const has = new Set(db.conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)); db.lacks = new Set(TABLES.filter((name) => !has.has(name)));
+  db.histBy = has.has('hist') && db.conn.prepare('PRAGMA table_info(hist)').all().some((c) => c.name === 'by'); db.late = db.lacks.size > 0 || !db.histBy;
+}
+function fit(db) {
+  const { conn } = db; conn.exec('SAVEPOINT fit');
+  try { conn.exec(SCHEMA); if (!db.histBy) conn.exec("ALTER TABLE hist ADD COLUMN by TEXT NOT NULL DEFAULT ''"); } catch (e) { if (isCorruptError(e)) throw e; conn.exec('ROLLBACK TO fit'); }
+  conn.exec('RELEASE fit'); look(db);
 }
 
 /** 열 권한이 없는가 — 파일을 fs 로 열지 않는다(여닫기만 해도 이 프로세스의 SQLite 잠금이 풀린다). */

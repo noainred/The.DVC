@@ -5,6 +5,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { KINDS } from '../../../../server/src/keyvault/kinds.js';
@@ -199,7 +201,7 @@ describe('변경 이력', () => {
     expect(f({ ok: false, code: 'auth-rejected', saved: true })).toMatchObject({ what: '기다리던 계정 저장', fail: '', unread: false, res: { tone: 'warn', t: '저장됨 — 서버 승인은 남음(로그인 실패)' } }); expect(f({ ok: false, code: 'hold-write', saved: true }).res.t).toBe('저장됨 — 대기를 정리하지 못함'); expect(f({ ok: false, code: 'hold-approve', saved: true }).res).toEqual({ tone: 'warn', t: '저장됨 — 대기를 고쳐 적지 못해 서버는 승인하지 않음' }); expect(f({ ok: false, code: 'hold-gone', saved: true }).res.t).toBe('저장됨 — 대기가 지워져 서버는 승인하지 않음'); expect(f({ ok: false, code: 'hold-lost' })).toMatchObject({ fail: '기다리던 계정을 열지 못함' }); expect(f({ ok: true }).res).toBe(undefined);
   });
   it('여러 대상 대기의 일부만 저장된 줄은 ‘됨’ 이 아니다 — 이름의 대상이 아직 기다리는 쪽일 수 있다', () => {
-    const f = (detail) => V.historyRows({ items: [{ ts: T, target: 'm:ab', event: 'hold-applied', by: 'own', detail }], audit: [{ at: iso(500), user: 'own', action: 'key-vault.import-release', target: 'X', detail: '{"ok":true,"place":"m:ab"}' }] }, names); expect(f('대상 1대 저장 · 1대는 기다림')).toMatchObject([{ what: '기다리던 계정 저장', fail: '', res: { tone: 'warn', t: '대상 1대 저장 · 1대는 기다림' } }]); expect(f('')[0].res).toBe(undefined); expect(f('다른 글')[0].res).toBe(undefined);
+    const f = (detail) => V.historyRows({ items: [{ ts: T, target: 'm:ab', event: 'hold-applied', by: 'own', detail }], audit: [{ at: iso(500), user: 'own', action: 'key-vault.import-release', target: 'X', detail: '{"ok":true,"place":"m:ab"}' }] }, names); expect(f('대상 1대 저장 · 1대는 기다림')).toMatchObject([{ what: '기다리던 계정 저장', fail: '', res: { tone: 'warn', t: '대상 1대 저장 · 1대는 기다림' } }]); for (const t of ['대상 2대 저장 · 1대는 바뀌거나 없어져 넣지 않음', '대상 1대 저장 · 1대는 바뀌거나 없어져 넣지 않음 · 1대는 기다림']) expect(f(t)[0].res).toEqual({ tone: 'warn', t }); for (const t of ['', '다른 글', '대상 2대 저장']) expect(f(t)[0].res).toBe(undefined); const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../server/src/keyvault/accounts.js'), 'utf8'); for (const w of ['대 저장`', '대는 바뀌거나 없어져 넣지 않음`', '대는 기다림`']) expect(src, '서버가 적는 글과 같은 말').toContain(w);
   });
   it('이름이 64자를 넘는 사람 — 저장소는 잘라 적고 감사 로그는 다 적는다. 그래도 한 줄이다', () => {
     const who = `${'a'.repeat(70)}@example.com`; const f = (user) => V.historyRows({ items: [{ ts: T, target: 'bm:s1', event: 'set', by: who.slice(0, 64) }], audit: [{ at: iso(500), user, action: 'key-vault.target.account', target: 'kr-1 bm:s1', detail: '{"ok":true}' }] }, names); expect(f(who)).toHaveLength(1); expect(f('b'.repeat(80))).toHaveLength(2);

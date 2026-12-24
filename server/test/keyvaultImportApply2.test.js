@@ -239,10 +239,11 @@ test('H4 승인을 기다리는 서버만 있는 구분 — 한 대에 붙어 �
 
 const pem = () => crypto.generateKeyPairSync('rsa', { modulusLength: 3072, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
 test('H5 로그인하지 않고 끝난 것은 확인됨이 아니다 — 걸릴 서버가 없어졌으면 저장하고 ‘확인하지 못함’ 으로 센다. 승인만 남은 계정은 적용 응답과 상태가 따로 말한다', async () => {
-  reset(); mk('q1', { vcenterId: 'vcK' }); await apply(csv(all('qmon', 'Q#1'))); BM.removeBmServer(raw('q1').id); let j = await run(); assert.deepEqual([j.ok, j.unverified, H.seen.length, A.acctFor('dcb', 'bm-linux')?.username], [0, 1, 0, 'qmon'], JSON.stringify(j)); assert.match(j.results[0].reason, /확인하지 못했습니다/);
+  reset(); mk('q1', { vcenterId: 'vcK' }); await apply(csv(all('qmon', 'Q#1'))); BM.removeBmServer(raw('q1').id); let j = await run(); assert.deepEqual([j.ok, j.unverified, H.seen.length, A.acctFor('dcb', 'bm-linux')?.username], [0, 1, 0, 'qmon'], JSON.stringify(j)); assert.match(j.results[0].reason, /붙어 볼 대상이 없어.+확인하지 못했습니다/);
   // 값이 그대로인 계정(같은 키)을 다시 올리면 저장은 바로 되고 승인만 남는다
   reset(); const key = KS.addKey({ name: 'kr-key', privateKey: pem() }, { by: 'own' }); assert.equal(key.ok, true, key.reason); const line = csv('한국,bm-linux,all,,,ssh-key,qmon,,,kr-key,,,,'); assert.deepEqual([(await apply(line)).direct, A.listHolds().length], [1, 0], '걸릴 서버가 하나도 없으면 바로 저장한다'); mk('q2', { vcenterId: 'vcK' });
-  const w = await apply(line); assert.deepEqual([w.direct, w.held, w.waitingApprove, hold().saved], [1, 0, 1, true], JSON.stringify(w)); assert.deepEqual(A.listImports({ limit: 2 }).map((x) => x.counts.held), [0, 0], '이력의 대기 수는 바로 저장한 것을 뺀 실제 대기 수'); const t = await JOB.testable(); assert.deepEqual([t.testable.holds, t.uses.get(hold().id)], [1, { using: 0, left: 1 }]);
+  const w = await apply(line); assert.deepEqual([w.direct, w.held, w.waitingApprove, hold().saved], [1, 0, 1, true], JSON.stringify(w));
+  const w2 = await sqlFail('UPDATE OF sealed ON kv_hold', () => apply(line)); assert.deepEqual([w2.direct, w2.held, w2.waitingApprove], [1, 0, 1], '대기를 고쳐 적지 못해도 승인이 남은 것은 말한다'); A.dropHolds([hold().id], { by: 'own' }); assert.equal((await apply(line)).waitingApprove, 1); assert.deepEqual(A.listImports({ limit: 2 }).map((x) => x.counts.held), [0, 0], '이력의 대기 수는 바로 저장한 것을 뺀 실제 대기 수'); const t = await JOB.testable(); assert.deepEqual([t.testable.holds, t.uses.get(hold().id)], [1, { using: 0, left: 1 }]);
   BM.removeBmServer(raw('q2').id); j = await run(); assert.deepEqual([j.ok, j.unverified, A.listHolds().length, H.seen.length], [0, 1, 0, 0]); assert.match(j.results[0].reason, /승인할 서버가 없습니다/);
 });
 

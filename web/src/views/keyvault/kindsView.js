@@ -338,7 +338,7 @@ export function historyRows(resp, { corpName = (x) => x, kindName = (x) => x, re
   // 대상 전용 비밀번호의 이력에는 누가 했는지가 없다(등록부가 스스로 적는다) — 짝이 되는 감사 줄의 사람으로 채운다
   const same = (a, e) => a.d.ok !== false && !a.d.unread && TWIN[a.act]?.includes(e.event) && (!e.by && a.ref ? true : e.by === a.user.slice(0, BY_MAX)) && Math.abs(e.ts - a.at) <= TWIN_MS
     && (LOOSE.has(a.act) || e.target === twinOf(a));
-  const part = (e) => (e.event === 'hold-applied' && /^대상 \d+대 저장 · \d+대는 기다림$/.test(String(e.detail || '')) ? { res: { tone: 'warn', t: String(e.detail) } } : {});   // 목록을 받지 못한 대상은 아직 대기에 있다 — ‘됨’ 이라고 하지 않는다(accounts.js keepHold)
+  const part = (e) => (e.event === 'hold-applied' && /^대상 \d+대 저장(?= · )( · \d+대는 바뀌거나 없어져 넣지 않음)?( · \d+대는 기다림)?$/.test(String(e.detail || '')) ? { res: { tone: 'warn', t: String(e.detail) } } : {});   // 목록을 받지 못한 대상은 아직 대기에 있고, 그 사이 바뀐 대상에는 넣지 않았다 — ‘됨’ 이라고 하지 않는다(accounts.js partText)
   const refOf = (s) => (/^[a-z]{2,8}:/.test(s) && !/^(kind|acct|import):/.test(s) ? unsplit(s) : '');
   const out = items.map((e) => ({ at: Number(e.ts) || 0, who: e.by || acts.find((a) => a.ref && same(a, e))?.user || '', what: [eventText(e), e.event === 'acct-changed' && e.detail === '키 회전' ? '키 회전' : ''].filter(Boolean).join(' — '), raw: !EVENT[e.event], target: (e.event === 'imported' && String(e.file || '')) || where(e.target), ref: refOf(String(e.target || '')), ...part(e), fail: '' }));
   for (const a of acts) {

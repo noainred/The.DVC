@@ -14,7 +14,7 @@ const call = async (method, p, body) => { const r = await fetch(`http://127.0.0.
 const NASTY = [{ toString: 1 }, { valueOf: 1, toString: null }, { a: 1 }, [], ['x'], [[{ toString: 1 }]], null, true, 123, '__proto__', 'x'.repeat(50_000), '\u0000', { length: 3, 0: 'x' }];
 
 test('쓰기 — 어느 칸에 무엇이 와도 500 이 아니고, 비밀은 응답에 없다', async () => {
-  K.clean(); const a = K.osAcc({ corp: 'vcA' }); const s = K.mk(); const s2 = K.mk(); const p = `/settings/ssh-access/servers/${s}`;
+  K.clean(); const a = K.osAcc({ corp: 'vcA' }); const lo = { host: '127.0.9.77', port: 1 }; const s = K.mk(lo); const s2 = K.mk({ ...lo, port: 2 }); const p = `/settings/ssh-access/servers/${s}`;
   const T = [
     ['PUT', '/settings/ssh-access/assign', () => ({ corp: 'vcA', level: 'linux', accountId: a, auth: '', via: '', port: null, verifyServerId: '' })],
     ['POST', '/settings/ssh-access/servers/inherit', () => ({ ids: [s], expectAddrs: { [s]: K.at(s) }, expectKeys: { [s]: BM.inheritKeyOf(K.raw(s)) }, clearOwn: false, verifyServerId: '' })],

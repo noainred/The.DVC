@@ -153,6 +153,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
   let failAt = 0;              // 저장소가 잠겨 쓰지 못한 때(BLOCK_MS) — 이 동안은 잠금을 기다리지 않는다
   let plainBase = null;        // 저장 방식이 평문인 동안의 등록부 비밀번호 — 그동안 바뀐 서버의 저장소 줄은 낡았다(outdate)
   const stale = new Set();       // 낡았지만 저장소에 아직 표시하지 못한 대상
+  const owed = new Map();        // id → 그 줄을 바꾼 사람. 저장소에 적을 때 지운다 — 잠겨 미룬 것을 뒤에 다른 사람의 저장이 함께 적으면 그 사람이 한 일로 남았다(재현)
   let broken = false;          // 잠금이 아닌 이유로 쓰지 못했다(읽기 전용 · 디스크 가득 …) — **실제로 다시 써질 때까지** ‘쓸 수 없음’ 이다
   const T = (id) => prefix + id;
 
@@ -164,7 +165,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     // 정책을 못 읽음(잠금) — 새로 만들지 않는다. 이미 쓰던 저장소는 그대로 읽는다(열쇠가 있으면 열린다 · 새 값 봉인은 sealAlways 가 거절).
     return mode !== 'off' || dbFileState() === 'present' ? 'read' : 'off';
   }
-  function off() { mode = 'off'; issue = null; mem = new Map(); pending = null; base = null; check = 'none'; others = NO_OTHERS; tryAt = 0; last = null; gen = 0; failAt = 0; broken = false; orphans = NO_ORPHANS; opened = new Map(); }   // known 은 남긴다 — 평문인 동안 지운 서버의 줄을 다시 켰을 때 지운다
+  function off() { owed.clear(); mode = 'off'; issue = null; mem = new Map(); pending = null; base = null; check = 'none'; others = NO_OTHERS; tryAt = 0; last = null; gen = 0; failAt = 0; broken = false; orphans = NO_ORPHANS; opened = new Map(); }   // known 은 남긴다 — 평문인 동안 지운 서버의 줄을 다시 켰을 때 지운다
   const snapshot = (items) => new Map(items.map((s) => [String(s.id), s.password]));
   let learned = false;
   const learn = (items) => { for (const s of items) known.add(String(s.id)); learned = true; };
@@ -314,8 +315,8 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
 
   /* ── 쓰기(하나뿐인 길) ─────────────────────────────────────────── */
 
-  /** 이력 한 줄. 누가 — 사람이 시킨 저장 안에서 일어난 것만(asActor). 옮겨 오거나 맞춘 것은 저장소가 스스로 한 일이다. */
-  function note(db, id, event, now) { if (db.histBy) db.run('INSERT INTO hist (ts, target, event, by) VALUES (?, ?, ?, ?)', now, T(id), event, BY_PERSON.has(event) ? _actor : ''); else db.run('INSERT INTO hist (ts, target, event) VALUES (?, ?, ?)', now, T(id), event); }
+  /** 이력 한 줄. 누가 — 사람이 시킨 저장이 바꾼 줄만(asActor → owed). 옮겨 오거나 맞춘 것은 저장소가 스스로 한 일이다. */
+  function note(db, id, event, now) { if (db.histBy) db.run('INSERT INTO hist (ts, target, event, by) VALUES (?, ?, ?, ?)', now, T(id), event, BY_PERSON.has(event) ? owed.get(id) || '' : ''); else db.run('INSERT INTO hist (ts, target, event) VALUES (?, ?, ?)', now, T(id), event); }
   function apply(db, plan, now) {
     for (const p of plan.set) {
       db.run('INSERT INTO own_cred (target, sealed, src, moved_at, changed_at, updated_at, addr) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(target) DO UPDATE SET sealed = excluded.sealed, src = excluded.src, moved_at = excluded.moved_at, changed_at = excluded.changed_at, updated_at = excluded.updated_at, addr = excluded.addr',
@@ -363,7 +364,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
       }, { wait });
       if (mark) check = 'same';
     }
-    stale.clear();
+    stale.clear(); owed.clear();
     const wrote = !!(writes || mark || first || old || inside); if (wrote) broken = false;
     orphans = plan.orphans; gen = o.gen; pending = null; failAt = 0;
     known.clear(); learn(items);   // 지운 대상의 줄은 방금 지웠다 — 더 기억하지 않는다
@@ -452,7 +453,8 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
     const { next, why, fresh, changed } = fromSave(items, now, SRC.has(src) ? src : 'set', ages);
     if (!changed) { write(); mem = next; learn(items); return; }   // 비밀이 달라지지 않는 저장(이름 · 주기) — 저장소를 건드리지 않는다(미뤄 둔 것은 flush 가 옮긴다)
     if (fresh) { const r = writeRefusal(now); if (r) throw refusalError(r); }
-    const accept = () => { mem = next; learn(items); };
+    const mine = [...new Set([...mem.keys(), ...next.keys()])].filter((id) => mem.get(id)?.value !== next.get(id)?.value); const was = mine.map((id) => [id, owed.get(id)]); for (const id of mine) owed.set(id, _actor);   // 이번 저장이 바꾼 줄만 — 밀려 있던 줄은 그때의 사람 그대로
+    const accept = () => { mem = next; learn(items); }; const disown = () => { for (const [id, v] of was) { if (v === undefined) owed.delete(id); else owed.set(id, v); } };   // 저장하지 않았으면 그 사람이 한 일도 아니다
     const o = openVaultDb({ create: want() === 'on', now });
     if (!o.ok) {
       // 아직 만든 적이 없으면(absent) 새 비밀번호도 등록부에 저장하고 계속 다시 시도한다 · 있는데 못 여는 것이면 새 비밀번호는 위(writeRefusal)에서 거절됐다
@@ -464,7 +466,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
       settle(o, items, next, { now, why, wait: !hurry(now), before: () => { undo = keep(); }, inside });
       accept();
     } catch (e) {
-      if (fileErr) throw fileErr;                          // 등록부 파일을 못 썼다 — 저장소는 되돌려졌다(예전과 같은 오류)
+      if (fileErr) { disown(); throw fileErr; }                          // 등록부 파일을 못 썼다 — 저장소는 되돌려졌다(예전과 같은 오류)
       const why1 = failOf(e);
       if (isSqliteError(e) || !fresh) noteFail(e, now);
       if (!fresh) { if (!wrote) write(); accept(); return; }   // 새 비밀번호가 없는 저장 — 등록부에만 쓰고 저장소에는 다음에 맞춘다
@@ -475,7 +477,7 @@ export function createOwnVault({ prefix, what = '계정', addrOf, opened: fromSe
           accept(); return;
         }
       }
-      throw e instanceof KeyvaultError ? e : new KeyvaultError('keyvault-write-failed', `${why1.reason} 저장하지 않았습니다.`);
+      disown(); throw e instanceof KeyvaultError ? e : new KeyvaultError('keyvault-write-failed', `${why1.reason} 저장하지 않았습니다.`);
     }
   }
 

@@ -120,7 +120,7 @@ export function groups({ corp, base }) {
       const x = assignFor(id, level); if (x?.unreadable) return null; if (!x) continue;
       const a = acc.get(x.account); if (level === 'all' && a && KS.accountFamily(a) !== os) continue;
       out.push({ groupId: id, group: name, os: level === 'all' ? '' : os, acct: x.account, who: a ? KS.loginNameOf(a) : '', name: a?.name || '', missing: !a, auth: a ? authOf(a, x.auth === 'password' ? { authKind: 'password' } : null) : '', keyName: a?.keyRef ? KS.keyById(a.keyRef)?.name || '' : '',
-        features: Array.isArray(a?.features) ? [...a.features] : null, setAt: a?.pwSetAt || (a?.keyRef ? KS.keyById(a.keyRef)?.createdAt || null : null), [SIG]: a ? A.credSig(sigText(a, null, '')) : '', [SEEN]: markOf(x, a && [a.id, a.username, a.domain, a.os, a.logon, a.keyRef, a.password ?? null, a.features ?? null, a.updatedAt]) });
+        features: Array.isArray(a?.features) ? [...a.features] : null, ...(a ? {} : { featuresUnknown: true }), setAt: a?.pwSetAt || (a?.keyRef ? KS.keyById(a.keyRef)?.createdAt || null : null), [SIG]: a ? A.credSig(sigText(a, null, '')) : '', [SEEN]: markOf(x, a && [a.id, a.username, a.domain, a.os, a.logon, a.keyRef, a.password ?? null, a.features ?? null, a.updatedAt]) });
     }
   }
   return out;

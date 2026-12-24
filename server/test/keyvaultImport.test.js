@@ -38,8 +38,8 @@ const apply = async (buf, options = {}, ack = [], over = {}) => { const p = awai
 const bytes = () => Object.fromEntries(['bm-storage.json', 'idrac.json', 'cvp-servers.json', 'gpu-guest.json'].map((f) => [f, fs.existsSync(at(f)) ? fs.readFileSync(at(f), 'latin1') : null]));
 const pem = () => crypto.generateKeyPairSync('rsa', { modulusLength: 3072, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
 mk('pl-app-203'); mk('pl-app-204'); mk('pl-win-018', { os: 'windows', username: 'Administrator' }); mk('kr-gpu-007', { vcenterId: 'vcK' }); mk('kr-db-014', { vcenterId: 'vcK' });
-for (const n of [114, 115]) { const r = REG.addServer({ id: `b${n}`, name: `pl-bmc-${n}`, host: `10.70.0.${n}`, username: 'root', password: `Bmc#Old${n}`, datacenterId: 'dca' }); assert.equal(r.ok, true, r.reason); }
-CVP.saveServer({ name: 'kr-cvp-01', host: '10.91.0.1', authMode: 'token', token: 'tok-old', agent: '', verifyTls: true, enabled: false, datacenterId: 'dcb' });
+for (const n of [114, 115]) { const r = REG.addServer({ id: `b${n}`, name: `pl-bmc-${n}`, host: `127.0.70.${n}`, username: 'root', password: `Bmc#Old${n}`, datacenterId: 'dca' }); assert.equal(r.ok, true, r.reason); }
+CVP.saveServer({ name: 'kr-cvp-01', host: '127.0.91.1', authMode: 'token', token: 'tok-old', agent: '', verifyTls: true, enabled: false, datacenterId: 'dcb' });
 const key = KS.addKey({ name: 'pl-collect-2026', privateKey: pem() }, { by: 'own' }); assert.equal(key.ok, true, key.reason);
 
 test('I1 판정 — 시안의 표에 있는 줄들이 그 판정 · 그 까닭으로 나온다', async () => {
