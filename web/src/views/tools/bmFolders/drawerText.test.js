@@ -1,8 +1,10 @@
 // v3.44 — 물리서버 상세 드로어 글자 · 배치(drawerText.js · 시안 docs/design/bm-drawer). 판정은 서버가 하고 여기는 그 값을 줄로 옮길 뿐이다:
 //   못 읽은 값은 0 이 아니다('—' · 단위 없음 · 정상에도 장애에도 넣지 않는다).
 import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import {
   rowTone, rowDotTitle, noUsage, powerText, bmSignalRows, bmUnknowns, noSignalText, neighborOfKey, freshNote, bmTiles, bmKvRows, specCells, partGroups, trendView, tickText, orderRows,
+  trendTicks, clockTickText, tickTextWidth, crumbPower, faultUnreadText, faultKv, pctRound, osLine, kernelText, trendBox,
   TMPKEY_NOTE, SIG_BADGE, SIG_DOT,
 } from './drawerText.js';
 import { whyOf } from './whyText.js';
@@ -319,7 +321,6 @@ describe('부품 목록', () => {
 });
 
 describe('24시간 추이 그림', () => {
-  const fmt = (ts, withDate) => `${withDate ? 'D ' : ''}${Math.round((ts - NOW) / HOUR)}h`;
   const pts = (vals) => vals.map(([cpu, mem], i) => ({ ts: NOW + i * HOUR, cpu, mem }));
   it('행이 없으면 null', () => {
     expect(trendView([])).toBeNull();
@@ -341,47 +342,258 @@ describe('24시간 추이 그림', () => {
     expect(tickText('x', true)).toBe('');
   });
   it('값은 0~100 을 세로로 · 마지막 값 · 점 개수', () => {
-    const v = trendView(pts([[0, 100], [50, 50], [100, 0]]), { w: 200, top: 10, h: 100, fmt });
+    const v = trendView(pts([[0, 100], [50, 50], [100, 0]]), { w: 200, top: 10, h: 100 });
     expect(v.cpu).toBe('M0.0,110.0 L100.0,60.0 L200.0,10.0');
     expect(v.mem).toBe('M0.0,10.0 L100.0,60.0 L200.0,110.0');
     expect(v).toMatchObject({ lastCpu: 100, lastMem: 0, n: 3, y0: 110, y50: 60, y100: 10, w: 200, gaps: [] });
   });
   it('못 읽은 점은 선을 끊는다(0 으로 그리지 않는다) · 둘 다 없는 구간은 띠', () => {
-    const v = trendView(pts([[10, 20], [null, null], [null, null], [30, 40], [50, 60]]), { w: 400, top: 0, h: 100, fmt });
+    const v = trendView(pts([[10, 20], [null, null], [null, null], [30, 40], [50, 60]]), { w: 400, top: 0, h: 100 });
     expect(v.cpu).toBe('M0.0,90.0 M300.0,70.0 L400.0,50.0');
     expect(v.gaps).toEqual([{ x: 0, w: 300 }]);   // 앞뒤 읽힌 점 사이 전체
     expect(v.lastCpu).toBe(50);
   });
   it('한쪽 지표만 없는 점은 그 선만 끊고 띠는 만들지 않는다', () => {
-    const v = trendView(pts([[10, 20], [null, 30], [30, 40]]), { w: 200, top: 0, h: 100, fmt });
+    const v = trendView(pts([[10, 20], [null, 30], [30, 40]]), { w: 200, top: 0, h: 100 });
     expect(v.cpu).toBe('M0.0,90.0 M200.0,70.0');
     expect(v.mem).toBe('M0.0,80.0 L100.0,70.0 L200.0,60.0');
     expect(v.gaps).toEqual([]);
   });
   it('처음 · 끝이 비어 있으면 가장자리까지 띠 · 마지막 값은 마지막으로 읽힌 값', () => {
-    const v = trendView(pts([[null, null], [10, 20], [null, null]]), { w: 200, top: 0, h: 100, fmt });
+    const v = trendView(pts([[null, null], [10, 20], [null, null]]), { w: 200, top: 0, h: 100 });
     expect(v.gaps).toEqual([{ x: 0, w: 100 }, { x: 100, w: 100 }]);
     expect(v.lastCpu).toBe(10); expect(v.lastMem).toBe(20);
   });
   it('전부 못 읽었으면 선이 없고 마지막 값은 null(— 로 쓴다)', () => {
-    const v = trendView(pts([[null, null], [null, null]]), { w: 200, top: 0, h: 100, fmt });
+    const v = trendView(pts([[null, null], [null, null]]), { w: 200, top: 0, h: 100 });
     expect(v.cpu).toBe(''); expect(v.mem).toBe(''); expect(v.lastCpu).toBeNull(); expect(v.lastMem).toBeNull();
     expect(v.gaps).toEqual([{ x: 0, w: 200 }]);
   });
   it('범위를 벗어난 값은 0~100 으로 자른다 · 빈 문자열은 값이 아니다', () => {
-    const v = trendView(pts([[150, -20], ['', ''], [50, 50]]), { w: 200, top: 0, h: 100, fmt });
+    const v = trendView(pts([[150, -20], ['', ''], [50, 50]]), { w: 200, top: 0, h: 100 });
     expect(v.cpu).toBe('M0.0,0.0 M200.0,50.0');
     expect(v.mem).toBe('M0.0,100.0 M200.0,50.0');
   });
-  it('눈금 5개 — 첫 눈금만 날짜를 붙이고 양 끝은 안쪽으로 맞춘다', () => {
-    const v = trendView(pts([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]), { w: 400, top: 0, h: 100, fmt });
-    expect(v.ticks.map((t) => t.text)).toEqual(['D 0h', '1h', '2h', '3h', '4h']);
-    expect(v.ticks.map((t) => t.x)).toEqual([0, 100, 200, 300, 400]);
-    expect(v.ticks.map((t) => t.anchor)).toEqual(['start', 'middle', 'middle', 'middle', 'end']);
+  it('trendView 는 눈금을 trendTicks 하나로 만든다(첫 점 ~ 마지막 점 · 같은 폭 · 같은 기준 시각)', () => {
+    const list = pts([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
+    const now = NOW + 4 * HOUR;
+    const v = trendView(list, { w: 400, top: 0, h: 100, now });
+    expect(v.ticks).toEqual(trendTicks(NOW, NOW + 4 * HOUR, { w: 400, now }));
+    expect(v.ticks.at(-1)).toEqual({ x: 400, text: '지금', anchor: 'end' });
+    expect(trendView(list, { w: 300, now, narrow: true }).ticks).toEqual(trendTicks(NOW, NOW + 4 * HOUR, { w: 300, now, narrow: true }));
   });
-  it('점이 하나뿐이어도 0 으로 나누지 않는다', () => {
-    const v = trendView(pts([[10, 20]]), { w: 200, top: 0, h: 100, fmt });
-    expect(v.cpu).toBe('M0.0,90.0');
+  it('점이 하나뿐이어도 0 으로 나누지 않는다 · 그 점은 오른쪽 끝(가장 새 값 자리)에 점으로 그린다', () => {
+    const v = trendView(pts([[10, 20]]), { w: 200, top: 0, h: 100 });
+    expect(v.cpu).toBe('M200.0,90.0');
+    expect(v.cpuDots).toEqual([{ x: 200, y: 90 }]);   // 재반증 문서-2: ‘M’ 하나뿐인 경로는 아무것도 그리지 않는다
+    expect(v.memDots).toEqual([{ x: 200, y: 80 }]);
     expect(v.n).toBe(1);
+  });
+  it('앞뒤가 모두 빠진 홀로 읽힌 점만 점으로(이어진 점 · 한쪽 이웃이 있는 점은 선)', () => {
+    const v = trendView(pts([[10, 20], [null, 25], [30, null], [null, null], [50, 60], [55, 65]]), { w: 500, top: 0, h: 100 });
+    expect(v.cpuDots).toEqual([{ x: 0, y: 90 }, { x: 200, y: 70 }]);
+    expect(v.memDots).toEqual([]);   // 20 · 25 는 이어져 있다(선), 60 · 65 도
+    expect(trendView(pts([[1, 1], [2, 2]]), { w: 100 }).cpuDots).toEqual([]);
+  });
+});
+
+describe('추이 가로축 눈금 — 시안 ⑪(시계에 맞춘 6시간 · 어제 · 지금)', () => {
+  // 지역 시각으로 만든 날짜(시험기의 시간대와 무관하게 같은 글자) — 시안의 ‘지금 18:20 · 24시간’
+  const now = new Date(2026, 11, 20, 18, 20).getTime();
+  const t0 = now - 24 * HOUR + 5 * 60_000; const t1 = now - 5 * 60_000;
+  const view = (a, b, o) => trendTicks(a, b, { now, ...o }).map((t) => [Math.round(t.x), t.text, t.anchor]);
+  it('넓은 폭 — 첫 점이 정시면 시안 1440 과 같은 다섯 글자(18시@0 · 0 · 6 · 12시 · 지금)', () => {
+    const a = new Date(2026, 11, 19, 18).getTime(); const b = new Date(2026, 11, 20, 18).getTime();
+    expect(view(a, b, { w: 538 })).toEqual([[0, '어제 18시', 'start'], [135, '0시', 'middle'], [269, '6시', 'middle'], [404, '12시', 'middle'], [538, '지금', 'end']]);
+  });
+  it('첫 점이 정시가 아니면 왼쪽 글자는 그 다음 정시를 **그 자리**에(반증 3 — 18:25 에 ‘18시’ 를 x=0 에 쓰지 않는다)', () => {
+    expect(view(t0, t1, { w: 538 })).toEqual([[13, '어제 19시', 'start'], [126, '0시', 'middle'], [261, '6시', 'middle'], [397, '12시', 'middle'], [538, '지금', 'end']]);
+    // 글자가 놓인 x 는 그 시각의 x 와 같다(왼쪽 · 사이 · 오래된 오른쪽 끝)
+    const span = t1 - t0; const xOf = (ts) => ((ts - t0) / span) * 538;
+    const tk = trendTicks(t0, t1, { w: 538, now });
+    expect(tk[0].x).toBeCloseTo(xOf(new Date(2026, 11, 19, 19).getTime()), 6);
+    expect(tk[1].x).toBeCloseTo(xOf(new Date(2026, 11, 20, 0).getTime()), 6);
+  });
+  it('좁은 폭 — 시안 400 과 같은 세 글자(가운데에 가장 가까운 정시 하나)', () => {
+    expect(view(t0, t1, { w: 308, narrow: true })).toEqual([[8, '어제 19시', 'start'], [150, '6시', 'middle'], [308, '지금', 'end']]);
+    const a = new Date(2026, 11, 19, 18).getTime(); const b = new Date(2026, 11, 20, 18).getTime();
+    expect(view(a, b, { w: 308, narrow: true })).toEqual([[0, '어제 18시', 'start'], [154, '6시', 'middle'], [308, '지금', 'end']]);   // 시안 Narrow
+  });
+  it('마지막 점이 지금에서 30분보다 오래면 ‘지금’ 이라 쓰지 않는다(그 시각)', () => {
+    // 오래된 끝은 마지막 점 이전 마지막 정시를 그 자리에(17:49 → 17시는 x=538 이 아니라 그 시각의 자리)
+    const b1 = now - 31 * 60_000;
+    const e = trendTicks(t0, b1, { w: 538, now }).at(-1);
+    expect([e.text, e.anchor]).toEqual(['17시', 'end']);
+    expect(e.x).toBeCloseTo(((new Date(2026, 11, 20, 17).getTime() - t0) / (b1 - t0)) * 538, 6);
+    expect(e.x).toBeLessThan(538);
+    expect(view(t0, now - 30 * 60_000, { w: 538 }).at(-1)).toEqual([538, '지금', 'end']);
+    expect(view(t0, t1 - 3 * HOUR, { w: 538 }).at(-1)[1]).toBe('15시');
+    // 정시가 없는 짧고 오래된 구간 — 정시를 지어내지 않고 마지막 점의 시각을 분까지 그 자리에(재반증 가-2: 글자가 하나도 없었다)
+    expect(trendTicks(now - 5 * 24 * HOUR + 10 * 60_000, now - 5 * 24 * HOUR + 30 * 60_000, { w: 538, now })).toEqual([{ x: 0, text: '12/15 18:30', anchor: 'start' }, { x: 538, text: '12/15 18:50', anchor: 'end' }]);
+    expect(trendTicks(now - 40 * 60_000, now - 35 * 60_000, { w: 538, now })).toEqual([{ x: 0, text: '17:40', anchor: 'start' }, { x: 538, text: '17:45', anchor: 'end' }]);
+    // 오래된 짧은 구간의 정시가 왼쪽 글자로 쓰였으면 마지막 점은 분까지 오른쪽 끝에(15:40 ~ 16:20 → 16시 · 16:20)
+    expect(trendTicks(new Date(2026, 11, 20, 15, 40).getTime(), new Date(2026, 11, 20, 16, 20).getTime(), { w: 538, now })).toEqual([{ x: 269, text: '16시', anchor: 'start' }, { x: 538, text: '16:20', anchor: 'end' }]);
+    // 정시가 없는 짧은 최신 구간 — 첫 점 분 시각 + ‘지금’
+    expect(trendTicks(now - 15 * 60_000, now, { w: 538, now })).toEqual([{ x: 0, text: '18:05', anchor: 'start' }, { x: 538, text: '지금', anchor: 'end' }]);
+    // 폭이 좁아 두 분 시각이 겹치면 끝 글자만
+    expect(trendTicks(now - 40 * 60_000, now - 35 * 60_000, { w: 60, now })).toEqual([{ x: 60, text: '17:45', anchor: 'end' }]);   // 30 + 10 + 30 > 60
+    // 점 하나(오래됨) · 점 하나(지금)
+    expect(trendTicks(now - 2 * HOUR - 7 * 60_000, now - 2 * HOUR - 7 * 60_000, { w: 538, now })).toEqual([{ x: 538, text: '16:13', anchor: 'end' }]);
+    expect(trendTicks(now, now, { w: 538, now })).toEqual([{ x: 538, text: '지금', anchor: 'end' }]);
+  });
+  it('어제보다 전이면 날짜 · 오늘이면 시만(사이 눈금에는 날을 붙이지 않는다)', () => {
+    const old = view(now - 5 * 24 * HOUR, now - 4 * 24 * HOUR, { w: 538 });
+    expect(old[0][1]).toBe('12/15 19시');
+    expect(old.at(-1)[1]).toBe('12/16 18시');
+    expect(old.slice(1, -1).map((x) => x[1])).toEqual(['0시', '6시', '12시']);
+    expect(view(now - 3 * HOUR, now, { w: 538 })[0][1]).toBe('16시');
+    // 분 시각 대체 글자도 같은 날 규칙(어제 · 날짜)
+    expect(trendTicks(new Date(2026, 11, 19, 22, 10).getTime(), new Date(2026, 11, 19, 22, 40).getTime(), { w: 538, now })).toEqual([{ x: 0, text: '어제 22:10', anchor: 'start' }, { x: 538, text: '어제 22:40', anchor: 'end' }]);
+    // 정시에 놓인 점 하나(오래됨) — 오른쪽 끝(점과 같은 자리)에 끝 맞춤
+    const h16 = new Date(2026, 11, 20, 16).getTime();
+    expect(trendTicks(h16, h16, { w: 538, now })).toEqual([{ x: 538, text: '16시', anchor: 'end' }]);
+  });
+  it('글자가 겹치는 사이 눈금은 뺀다(끝 글자 · 앞 글자와 여백 10px)', () => {
+    // 3시간 창(15:20~18:20) · 538px — 18시 눈금은 ‘지금’ 에서 60px · 겹치지 않아 남는다 / 120px 폭이면 겹쳐 빠진다
+    expect(view(now - 3 * HOUR, now, { w: 538 }).map((x) => x[1])).toEqual(['16시', '18시', '지금']);
+    expect(view(now - 3 * HOUR, now, { w: 120 }).map((x) => x[1])).toEqual(['16시', '지금']);
+    const all = trendTicks(t0, t1, { w: 200, now });
+    for (let i = 1; i < all.length; i += 1) {
+      const ext = (t) => { const w = tickTextWidth(t.text); return t.anchor === 'start' ? [t.x, t.x + w] : t.anchor === 'end' ? [t.x - w, t.x] : [t.x - w / 2, t.x + w / 2]; };
+      expect(ext(all[i - 1])[1] + 10).toBeLessThanOrEqual(ext(all[i])[0]);
+    }
+  });
+  it('왼쪽 글자와 끝 글자가 겹치면 끝 글자를 남긴다 · 오른쪽 반의 왼쪽 글자는 끝 맞춤(재반증 가-3)', () => {
+    // 18:20 ~ 19:02 · 지금 19:02 — ‘19시’(x≈512)와 ‘지금’ 이 겹친다 → ‘지금’
+    const n2 = new Date(2026, 11, 20, 19, 2).getTime();
+    expect(trendTicks(new Date(2026, 11, 20, 18, 20).getTime(), n2, { w: 538, now: n2 })).toEqual([{ x: 0, text: '18:20', anchor: 'start' }, { x: 538, text: '지금', anchor: 'end' }]);
+    // 15:10 ~ 16:00(오래됨) — 정시는 16시 하나, 오른쪽 끝에 끝 맞춤(시작 맞춤이면 오른쪽 여백을 넘는다)
+    expect(trendTicks(new Date(2026, 11, 20, 15, 10).getTime(), new Date(2026, 11, 20, 16).getTime(), { w: 538, now })).toEqual([{ x: 0, text: '15:10', anchor: 'start' }, { x: 538, text: '16시', anchor: 'end' }]);
+    // 넓은 구간의 왼쪽 글자는 그대로 시작 맞춤
+    expect(trendTicks(t0, t1, { w: 538, now })[0].anchor).toBe('start');
+  });
+  it('못 쓰는 시각 · 거꾸로 된 구간은 눈금 없음', () => {
+    expect(trendTicks(NaN, now, { w: 200, now })).toEqual([]);
+    expect(trendTicks(now, now - HOUR, { w: 200, now })).toEqual([]);
+  });
+  it('‘어제’ 는 달력 하루 전 — 서머타임 전환 다음 날(폴란드 시간대)에도(반증 2)', () => {
+    // 시험기의 시간대를 바꿀 수 없어 그 시간대로 node 를 따로 띄운다(이 모듈은 JSX 없는 ESM — 바로 import 된다)
+    const url = new URL('./drawerText.js', import.meta.url).href;
+    const js = `import { clockTickText } from ${JSON.stringify(url)};
+      const r = new Date(2026, 2, 30, 0, 30).getTime();
+      console.log(JSON.stringify([clockTickText(new Date(2026, 2, 29, 6).getTime(), r, true), clockTickText(new Date(2026, 2, 28, 23, 30).getTime(), r, true),
+        clockTickText(new Date(2026, 9, 24, 23).getTime(), new Date(2026, 9, 25, 23, 30).getTime(), true)]));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', js], { env: { ...process.env, TZ: 'Europe/Warsaw' }, encoding: 'utf8' });
+    expect(JSON.parse(out.trim())).toEqual(['어제 6시', '3/28 23시', '어제 23시']);
+  });
+  it('서머타임이 끝나는 날의 겹치는 1시간 — 왼쪽 글자가 그림 밖으로 · 끝 글자가 한 시간 앞 정시로 가지 않는다(재반증 가-1 · 폴란드 시간대)', () => {
+    const url = new URL('./drawerText.js', import.meta.url).href;
+    // 2026-10-25 03:00 CEST → 02:00 CET. UTC 01:30 = 두 번째 02:30(CET)
+    const js = `import { trendTicks } from ${JSON.stringify(url)};
+      const a = Date.UTC(2026, 9, 25, 1, 30), H = 3600000;
+      const b2 = Date.UTC(2026, 9, 25, 1, 40);
+      console.log(JSON.stringify([trendTicks(a, a + 3 * H, { w: 540, now: a + 3 * H }), trendTicks(b2 - 3 * H, b2, { w: 540, now: b2 + 10 * H }).at(-1)]));`;
+    const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', js], { env: { ...process.env, TZ: 'Europe/Warsaw' }, encoding: 'utf8' }).trim());
+    // 첫 정시 = 03:00 CET(UTC 02:00) — 첫 점 30분 뒤 → x = 540/6
+    expect(out[0]).toEqual([{ x: 90, text: '3시', anchor: 'start' }, { x: 540, text: '지금', anchor: 'end' }]);
+    // 마지막 점 두 번째 02:40 → 끝 글자는 두 번째 02:00(UTC 01:00 — 마지막 점 40분 전), 첫 번째 02:00(UTC 00:00)이 아니다
+    expect(out[1].text).toBe('2시');
+    expect(out[1].x).toBeCloseTo((140 / 180) * 540, 6);
+  });
+  it('clockTickText — 기준과 같은 날은 시만 · 하루 전은 어제 · 더 전은 날짜 · 시는 0 을 채우지 않는다', () => {
+    expect(clockTickText(new Date(2026, 11, 20, 6).getTime(), now, true)).toBe('6시');
+    expect(clockTickText(new Date(2026, 11, 19, 18).getTime(), now, true)).toBe('어제 18시');
+    expect(clockTickText(new Date(2026, 11, 19, 18).getTime(), now, false)).toBe('18시');
+    expect(clockTickText(new Date(2026, 11, 18, 3).getTime(), now, true)).toBe('12/18 3시');
+    expect(clockTickText(NaN, now, true)).toBe('');
+  });
+});
+
+describe('시안 대조 수정 — 글자 판정(전원 배지 · 장애 수 없음 · 커널 · 반올림)', () => {
+  it('crumbPower — 켜짐 green · 꺼짐 gray · 모름 null(경로 줄에 두지 않는다)', () => {
+    expect(crumbPower({ powered: true })).toEqual({ text: '켜짐', tone: 'green' });
+    expect(crumbPower({ powered: false })).toEqual({ text: '꺼짐', tone: 'gray' });
+    for (const v of [null, undefined, 'on', 1, 0]) expect(crumbPower({ powered: v })).toBeNull();
+    expect(crumbPower(null)).toBeNull();
+  });
+  it('faultUnreadText — DB 를 못 읽었을 때만 ‘못 읽음’ · 꺼짐 · 기록 없음 · 상태 모름은 ‘값 없음’', () => {
+    expect(faultUnreadText({ available: false, reason: 'unreadable' })).toBe('못 읽음 — 0건이 아닙니다');
+    for (const m of [{ available: false, reason: 'off' }, { available: false, reason: 'no-db' }, { available: true }, null, undefined, { reason: 'unreadable' }]) {
+      expect(faultUnreadText(m)).toBe('값 없음 — 0건이 아닙니다');
+    }
+  });
+  it('faultKv — 1건 이상일 때만 · 0 · 못 읽음 · 빈 글자는 줄 없음', () => {
+    expect(faultKv({ faults: 2 })).toEqual({ label: '부품 장애', value: '2건' });
+    for (const f of [0, null, undefined, '', 'x']) expect(faultKv({ faults: f })).toBeNull();
+  });
+  it('pctRound — 타일과 같은 반올림 · 값이 없으면 단위 없이 —', () => {
+    expect(pctRound(41.963)).toBe('42%');
+    expect(pctRound(0)).toBe('0%');
+    for (const v of [null, undefined, '']) expect(pctRound(v)).toBe('—');
+  });
+  it('osLine — 커널이 있을 때만 · Kernel … · 꼴이 아니면 버린다 · 출처는 설명에 따로', () => {
+    expect(osLine({ full: 'RHEL 7.8' })).toEqual({ text: 'RHEL 7.8', dim: false, kernel: '', title: 'RHEL 7.8' });
+    expect(osLine({ full: '' })).toEqual({ text: '—', dim: true, kernel: '', title: '' });
+    const k = osLine({ full: 'RHEL 7.8' }, '3.10.0-1127.el7.x86_64', '3분 전');
+    expect(k.text).toBe('RHEL 7.8 · Kernel 3.10.0-1127.el7.x86_64');
+    expect(k.title).toBe('OS: RHEL 7.8(iDRAC 인벤토리) · 커널: 3.10.0-1127.el7.x86_64(OS(SSH) 수집 · 3분 전 읽음)');
+    expect(osLine({ full: '' }, '5.14.0-1').text).toBe('— · Kernel 5.14.0-1');
+    expect(osLine({ full: '' }, '5.14.0-1').dim).toBe(false);
+    for (const bad of ['3.10 x', '<b>', 'a'.repeat(81), 42, null]) expect(osLine({ full: 'RHEL' }, bad).text).toBe('RHEL');
+    expect(kernelText('a'.repeat(80))).toBe('a'.repeat(80));
+  });
+});
+
+describe('trendBox — 추이 그림 틀(시안 Full 150 · Narrow 130)', () => {
+  it('480 미만은 좁은 화면: 높이 130 · 값 칸 90 · 띠 안 글자 없음(시안 Narrow 의 40px 띠)', () => {
+    const b = trendBox(348);
+    expect(b.narrow).toBe(true);
+    expect(b.H).toBe(130);
+    expect(b.h).toBe(90);
+    expect(b.gapLabel(40)).toBe(false);
+    expect(b.gapLabel(200)).toBe(false);
+  });
+  it('480 이상은 높이 150 · 값 칸 110 · 띠가 40px 이상일 때만 글자', () => {
+    const b = trendBox(578);
+    expect(b.narrow).toBe(false);
+    expect(b.H).toBe(150);
+    expect(b.h).toBe(110);
+    expect(b.gapLabel(40)).toBe(true);
+    expect(b.gapLabel(39.9)).toBe(false);
+    expect(trendBox(480).narrow).toBe(false);
+    expect(trendBox(479).narrow).toBe(true);
+  });
+  it('엣지 구간 평균은 폭과 무관하게 높이 110 · 위 10 · 값 칸 80(시안 B — 0% 선 90 · 눈금 106)', () => {
+    for (const W of [578, 348]) {
+      const b = trendBox(W, { edge: true });
+      expect([b.H, b.top, b.h, b.midTick]).toEqual([110, 10, 80, true]);
+      expect(b.narrow).toBe(W < 480);
+      expect(b.gapLabel(40)).toBe(W >= 480);
+    }
+    // 엣지가 아니면(없음 · 참 아닌 값) 예전 틀 그대로 — 위 20
+    expect([trendBox(578).H, trendBox(578).top, trendBox(578).midTick, trendBox(348).midTick]).toEqual([150, 20, false, true]);
+    expect([trendBox(578, { edge: 'edge' }).H, trendBox(348, { edge: 1 }).H]).toEqual([150, 130]);
+    const NOW2 = Date.UTC(2026, 11, 24, 12);
+    const rows = [{ ts: NOW2 - 3600_000, cpu: 0, mem: 100 }, { ts: NOW2, cpu: 0, mem: 100 }];
+    const b = trendBox(578, { edge: true });
+    const v = trendView(rows, { w: 538, top: b.top, h: b.h, now: NOW2 });
+    expect([v.y100, v.y50, v.y0]).toEqual([10, 50, 90]);
+  });
+  it('좁은 틀의 값 칸으로 그린 0% 선은 110 · 눈금은 그 아래(시안 Narrow y=110 · 126)', () => {
+    const NOW2 = Date.UTC(2026, 11, 24, 12);
+    const rows = [{ ts: NOW2 - 3600_000, cpu: 0, mem: 100 }, { ts: NOW2, cpu: 0, mem: 100 }];
+    const v = trendView(rows, { w: 308, h: trendBox(348).h, now: NOW2, narrow: true });
+    expect(v.y0).toBe(110);
+    expect(v.y100).toBe(20);
+  });
+});
+
+describe('bmTiles 메모리 글자 — 1024 GB 이상은 TB(시안 D ‘1 TB’)', () => {
+  it('1024 → 1 TB · 1536 → 1.5 TB · 그 아래는 받은 값 그대로', () => {
+    expect(bmTiles(row({ memGB: 1024 })).mem.sub).toBe('1 TB');
+    expect(bmTiles(row({ memGB: 1536 })).mem.sub).toBe('1.5 TB');
+    expect(bmTiles(row({ memGB: 1023 })).mem.sub).toBe('1023 GB');
+    expect(bmTiles(row({ memGB: 251.6 })).mem.sub).toBe('251.6 GB');
+    expect(bmTiles(row({ memGB: 1024, cores: 64 })).usage.cap).toBe('64코어 · 1 TB');
   });
 });

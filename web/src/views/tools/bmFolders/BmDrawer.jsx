@@ -15,6 +15,7 @@ import Select from '../../../components/Select.jsx';
 import EscClose from '../../../components/EscClose.jsx';
 import { StatusDot, SrcBadge, SrcChip, WhyTip } from './parts.jsx';
 import { pathText, opErrorText, ageText } from '../bmFoldersText.js';
+import { FAULT_REASON } from '../svcInventoryText.js';   // 장애 수를 모르는 까닭(꺼짐 · 기록 없음 · 못 읽음) — 표 머리 안내와 같은 글자
 import { SRC_COLOR } from './usageSrc.js';
 import { osText, hwWhyText, OS_WHY } from './hwText.js';
 import { IdracConnect } from './IdracConnect.jsx';
@@ -24,10 +25,10 @@ import { HealthSection, HwLogSection, CaseSection, AdvisorySection, LifeSection 
 import { ledText, LED_NOTE } from './opsText.js';
 import PowerSection from './PowerSection.jsx';   // v3.52 원격 전원 · 위치 LED(⑦ ⑥)
 import { useBoxWidth } from './useBoxWidth.js';
-import { unitText } from '../../unitText.js';
 import { usageTone, TONE_COLOR, TONE_TEXT } from '../../vms/vmHubText.js';
 import {
-  rowTone, rowDotTitle, noUsage, powerText, bmSignalRows, bmUnknowns, noSignalText, neighborOfKey, freshNote, bmTiles, bmKvRows, specCells, partGroups, trendView,
+  rowTone, rowDotTitle, noUsage, bmSignalRows, bmUnknowns, noSignalText, neighborOfKey, freshNote, bmTiles, bmKvRows, specCells, partGroups, trendView, trendBox,
+  crumbPower, faultUnreadText, faultKv, pctRound, osLine,
   SIG_BADGE, SIG_DOT,
 } from './drawerText.js';
 import '../../vms/vmHub.css';
@@ -79,7 +80,7 @@ const modalAbove = () => typeof document !== 'undefined' && !!document.querySele
  * @param note  호출부의 쓰기 결과 알림({ ok, warn, text }) — 호출부는 본문 위 카드에 그리는데 그 자리는 가림막 뒤다(좁은 화면은 화면 밖).
  *              드로어가 열린 뒤 · 서버를 넘긴 뒤에 **새로 온 것만** 단추 줄 아래에 보인다(반증 A6 — 실패가 드로어 안에서 보이지 않았다).
  */
-export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, onClose, onMove, note = null, admin = false, gen = '', onChanged = null, healthRules = null }) {
+export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, onClose, onMove, note = null, admin = false, gen = '', onChanged = null, healthRules = null, faultsMeta = null }) {
   const rootRef = useRef(null);
   const backRef = useRef(null);
   const bodyRef = useRef(null);
@@ -133,6 +134,16 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
   const nb = neighborOfKey(rows, r.key, lastIdx.current);
   if (nb.index >= 0) lastIdx.current = nb.index;
   const sigs = bmSignalRows(r);
+  // 경로 줄 항목(법인 › 폴더 · 종류 · 모델 · 서비스 태그) — 구분 글자는 렌더에서 앞 항목 뒤에 붙인다
+  const crumbItems = [
+    // 글자 칸은 넘치면 말줄임(.bmd-t) — 잘려도 읽을 수 있게 설명(title)을 단다(5차 반증: 법인 · 모델 글자에 없었다)
+    { k: 'corp', el: <b className="bmd-corp bmd-t" title={r.corp ? corpName(r.corp) : undefined}>{r.corp ? corpName(r.corp) : '(법인 미지정)'}</b> },
+    { k: 'path', el: <span className="bmd-t" title={r.place ? pathText(r.path) : undefined}>{r.place ? pathText(r.path) : '(미분류)'}</span> },
+    { k: 'kind', el: <span className="bmd-t">{isBm ? '베어메탈' : 'ESXi 호스트'}</span> },
+    r.model ? { k: 'model', el: <span className="bmd-t" title={r.model}>{r.model}</span> } : null,
+    !scoped && r.serviceTag ? { k: 'tag', el: <span className="bmd-t mono">{r.serviceTag}</span> } : null,
+  ].filter(Boolean);
+  const pw = crumbPower(r);   // 시안 ① — 경로 줄 ‘켜짐’ · ‘꺼짐’. 모르면 위 배지 줄에 회색 ‘전원 모름’(신호가 아니다 — 신호 수에 세지 않는다)
   const addr = hw.d?.addr || r.addr || '';
   const opNote = freshNote(note, seen.current.note);
   const move = (x) => { if (x) onMove(x.key); };
@@ -183,17 +194,18 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
             <button type="button" className="vmh-icon-btn" aria-label="다음 서버" title="다음 서버(↓)" disabled={!nb.next} onClick={() => move(nb.next)}>›</button>
             <button type="button" className="vmh-icon-btn" aria-label="닫기" title="닫기(Esc)" onClick={onClose}>×</button>
           </div>
-          {sigs.length > 0 && (
-            <div className="vmh-sig">{sigs.map((s) => <span key={s.kind} className={`vmh-badge ${SIG_BADGE[s.tone] || 'gray'}`} title={s.fact}>{s.badge}</span>)}</div>
-          )}
+          {sigs.length > 0 || !pw ? (
+            <div className="vmh-sig">
+              {sigs.map((s) => <span key={s.kind} className={`vmh-badge ${SIG_BADGE[s.tone] || 'gray'}`} title={s.fact}>{s.badge}</span>)}
+              {!pw ? <span className="vmh-badge gray" title="전원 상태 값이 없습니다 — 켜짐으로도 꺼짐으로도 세지 않습니다(신호가 아닙니다).">전원 모름</span> : null}
+            </div>
+          ) : null}
           <div className="vmh-crumb">
-            <span className={`badge ${r.powered === true ? 'green' : 'gray'}`}>전원 {powerText(r)}</span>
-            <b className="bmd-corp">{r.corp ? corpName(r.corp) : '(법인 미지정)'}</b>
-            {/* 구분 글자는 뒤 항목과 한 덩어리로 줄바꿈한다(줄 끝에 › · 만 남지 않게 — 1440 · 400 Chromium 판독) */}
-            <span className="bmd-seg"><span aria-hidden="true">›</span><span title={r.place ? pathText(r.path) : undefined}>{r.place ? pathText(r.path) : '(미분류)'}</span></span>
-            <span className="bmd-seg"><span aria-hidden="true">·</span><span>{isBm ? '베어메탈' : 'ESXi 호스트'}</span></span>
-            {r.model ? <span className="bmd-seg"><span aria-hidden="true">·</span><span>{r.model}</span></span> : null}
-            {!scoped && r.serviceTag ? <span className="bmd-seg"><span aria-hidden="true">·</span><span className="mono">{r.serviceTag}</span></span> : null}
+            {pw ? <span className={`badge ${pw.tone}`}>{pw.text}</span> : null}
+            {/* 구분 글자는 **앞 항목**과 한 덩어리 — 줄이 넘치면 시안 Narrow · D 처럼 ‘·’ 가 앞줄 끝에 남는다(다음 줄 앞에 오면 글머리표처럼 읽힌다 · 2026-12-25 사용자가 맡긴 결정) */}
+            {crumbItems.map((it, i) => (
+              <span key={it.k} className="bmd-seg">{it.el}{i < crumbItems.length - 1 ? <span className="bmd-sep" aria-hidden="true">{i === 0 ? '›' : '·'}</span> : null}</span>
+            ))}
             {nb.index >= 0 ? <span className="pos">목록 {nb.index + 1}/{nb.total}</span>
               : nb.gone ? <span className="pos" title="지금 보기의 목록에 이 서버가 없습니다(넣기 · 옮기기 · 빼기 뒤이거나 목록이 바뀌었습니다) — ‹ › 는 있던 자리의 앞뒤 서버로 갑니다">목록에서 빠짐</span> : null}
           </div>
@@ -202,20 +214,23 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
         <div className="vmh-acts bmd-acts">
           {/* key = 서버 — 넘기면 접속 상자 · 웹 SSH 창의 상태를 다음 서버가 물려받지 않는다(반증 A7) */}
           {isBm && addr && !scoped ? <IdracConnect key={r.key} addr={addr} name={r.name} corp={r.corp} button /> : null}
-          <span className="bmd-grow" />
           {writable && r.corp ? (
             <>
-              <Select className="select bmd-sel" value={to} onChange={(e) => setTo(e.target.value)} aria-label={r.place ? '옮길 폴더' : '넣을 폴더'}>
+              {/* 시안 ⑤ — 넓은 화면은 오른쪽으로 민다 · 좁은 화면(719px 이하)은 iDRAC 단추가 한 줄을 다 쓰고 아랫줄에 고르기 · 옮기기 · 빼기(CSS) */}
+              <span className="bmd-grow" />
+              <Select className={`select bmd-sel${to ? '' : ' empty'}`} value={to} onChange={(e) => setTo(e.target.value)} aria-label={r.place ? '옮길 폴더' : '넣을 폴더'}>
                 <option value="">{r.place ? '옮길 폴더…' : '넣을 폴더…'}</option>
                 {folders.map((p) => <option key={p} value={p}>{pathText(p)}</option>)}
               </Select>
-              <button type="button" className="login-btn bmd-btn" disabled={busy || !to} onClick={async () => {
+              {/* 시안 ④ — 폴더를 고르기 전에는 회색(잠김) · 고르면 주 단추 */}
+              <button type="button" className={`${to ? 'login-btn' : 'logout-btn'} bmd-btn`} disabled={busy || !to} onClick={async () => {
                 const ok = await op({ op: 'assign', corp: r.corp, path: to, keys: [r.key], moveExisting: true, createMissing: false }, `‘${r.name}’ 을(를) ‘${pathText(to)}’ 에 넣었습니다.`);
                 if (ok) setTo('');
               }}>{r.place ? '옮기기' : '넣기'}</button>
               {r.place === 'manual' ? <button type="button" className="logout-btn bmd-btn" disabled={busy} onClick={() => op({ op: 'unassign', keys: [r.key] }, `‘${r.name}’ 을(를) 폴더에서 뺐습니다.`)}>폴더에서 빼기</button> : null}
             </>
           ) : (
+            // 시안 ⑥ — 왼쪽 정렬(앞에 미는 칸을 두지 않는다)
             <span className="muted bmd-ro">{!r.corp ? '법인을 몰라 폴더에 넣을 수 없습니다.' : '이 법인은 조회 전용입니다 — 폴더를 옮기거나 뺄 수 없습니다.'}</span>
           )}
         </div>
@@ -223,7 +238,7 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
         {opNote ? <div className={`bmd-opnote${opNote.ok && !opNote.warn ? ' ok' : ' bad'}`} role={opNote.ok ? 'status' : 'alert'}>{opNote.text}</div> : null}
 
         <div className="vmh-db bmd-db" ref={bodyRef}>
-          <DrawerSections r={r} hw={hw} trend={trend} corpName={corpName} scoped={scoped} onClose={onClose}
+          <DrawerSections r={r} hw={hw} trend={trend} corpName={corpName} scoped={scoped} onClose={onClose} admin={admin} faultsMeta={faultsMeta}
             afterTrend={<PeerSection r={r} peer={peer} />}
             afterGlance={<HealthSection r={r} rules={healthRules} />}
             afterEnd={<><PowerSection key={`pw:${r.key}`} r={r} writable={writable} /><HwLogSection key={`hl:${r.key}`} r={r} /><CaseSection key={`cs:${r.key}`} r={r} /></>}
@@ -237,7 +252,7 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
           <a href="#/tools/part-faults" onClick={onClose}>물리 부품 장애</a>
           <a href="#/tools/fleet" onClick={onClose}>통합 서버 인벤토리</a>
           <a href="#/tools/svc-inventory" onClick={onClose}>서비스 인벤토리</a>
-          <span className="muted-key">Esc 닫기 · ↑↓ 이전/다음 서버</span>
+          <span className="muted-key">Esc 닫기 · ↑↓ 이전/다음</span>
         </nav>
       </aside>
     </>
@@ -249,7 +264,7 @@ export default function BmDrawer({ r, rows, corps, corpName, scoped, op, busy, o
  * @param hw     { d, err } — /tools/bm-folders/hw(읽는 중이면 d null · err '')
  * @param trend  { d, err } — /tools/bm-folders/trend
  */
-export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, afterTrend = null, afterIdent = null, afterSpec = null, afterGlance = null, afterEnd = null }) {
+export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, admin = false, faultsMeta = null, afterTrend = null, afterIdent = null, afterSpec = null, afterGlance = null, afterEnd = null }) {
   const isBm = r.kind === 'bm';
   const at = now ?? Date.now();   // 나이 글자의 기준 시각(시험이 넣어 볼 수 있게 — 기본은 지금)
   const sigs = bmSignalRows(r, at);
@@ -262,8 +277,14 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
   // 요약: 방금 받은 응답이 먼저 — 응답이 '인벤토리 없음' 이면 목록 행의 예전 요약을 내세우지 않는다(반증 A11: 위에는 값 · 아래에는 '위의 이유와 같다').
   //   응답을 받기 전 · 조회 실패일 때만 목록 행의 요약(같은 출처의 값)을 쓴다.
   const sum = d ? (det?.summary || d.summary || null) : (r.hw || null);
+  // 하드웨어 요약 머리의 출처 — 응답을 받았으면 응답의 길, 받기 전 · 실패면 목록 행의 길(엣지 서버인데 요약이 없거나 읽는 중일 때 ‘iDRAC 인벤토리’ 라 쓰지 않는다 — 반증 11)
+  const hwViaEdge = d ? d.via === 'edge' : r.hwVia === 'edge';
   const os = osText(det?.os || sum?.os);
+  // 시안 ⑰ — 커널은 베어메탈 사용률의 OS(SSH) 수집 값(/hw 응답 kernel · kernelAt). 이름(iDRAC)과 출처 · 시각이 달라 설명에 따로 적는다
+  const osRow = osLine(os, d?.kernel || '', d?.kernelAt ? ageText(d.kernelAt, at) : '');
   const osHost = det?.os?.host || sum?.host || '';
+  const fkv = faultKv(r);
+  const trendRows = isBm && !trend.err && trend.d && trend.d.rows?.length && trend.d.why !== 'none';
   const addr = d?.addr || r.addr || '';
   const cells = specCells(sum, det);
   const groups = partGroups(det);
@@ -279,13 +300,14 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
   return (
     <>
       <section className="vmh-sec" aria-label="한눈에">
-        <div className="sh"><h3>한눈에 · 지금 값</h3><span className="muted">못 읽은 값은 ‘—’ 와 사유</span></div>
+        <div className="sh"><h3>한눈에 · 지금 값</h3><span className="muted bmd-wide">못 읽은 값은 ‘—’ 와 사유</span></div>
         <div className="vmh-dtiles">
           {none && r.why?.code ? (
             <div className="vmh-dtile bmd-tile2">
               <span className="lb">CPU · 메모리 사용률</span>
-              <WhyTip key={r.key} why={r.why} what="CPU · 메모리 사용률" />
-              <span className="s wrap">{tiles.usage.cap} — 사유를 누르면 자세히</span>
+              <span className="v" style={{ color: 'var(--text-dim)' }}>—</span>
+              <span><WhyTip key={r.key} why={r.why} what="CPU · 메모리 사용률" chip /></span>
+              <span className="s wrap">{tiles.usage.cap} — 누르면 자세한 사유</span>
             </div>
           ) : (<>{usageTile('CPU', tiles.cpu)}{usageTile('메모리', tiles.mem)}</>)}
           <div className="vmh-dtile">
@@ -298,19 +320,23 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
             {tiles.fault.state === 'unread' ? <span className="v" style={{ color: 'var(--text-dim)' }}>—</span>
               : tiles.fault.state === 'bad' ? <span className="v" style={{ color: '#fca5a5' }}>{tiles.fault.n}<small>건</small></span>
                 : <span className="v bmd-vtext">없음</span>}
-            <span className="s wrap">{tiles.fault.state === 'unread' ? '값 없음 — 0건이 아닙니다' : tiles.fault.state === 'bad' ? <a href="#/tools/part-faults" onClick={onClose}>물리 부품 장애에서 보기</a> : '읽었고 0건'}</span>
+            {tiles.fault.state === 'bad'
+              ? <span className="s wrap bmd-flink"><a href="#/tools/part-faults" onClick={onClose}><span className="bmd-wide">물리 </span>부품 장애에서 보기</a></span>
+              : <span className="s wrap" title={tiles.fault.state === 'unread' && faultsMeta?.available === false ? FAULT_REASON[faultsMeta.reason] || undefined : undefined}>{tiles.fault.state === 'unread' ? faultUnreadText(faultsMeta) : '읽었고 0건'}</span>}
           </div>
         </div>
       </section>
 
       {afterGlance}
       <section className="vmh-sec" aria-label="24시간 추이">
-        <div className="sh"><h3>CPU · 메모리 — 지난 24시간</h3>{isBm ? <span className="muted">{trend.d?.via === 'edge' && trend.d.rows?.length ? '이 서버를 수집하는 엣지에서 받았습니다(구간 평균)' : '열 때 1회 조회 · 구간 평균'}</span> : null}</div>
+        {/* 시안 ⑯ — 머리 오른쪽 글은 그림이 있을 때만 · 좁은 화면에서는 뺀다 */}
+        <div className="sh"><h3>CPU · 메모리 — 지난 24시간</h3>{trendRows ? <span className="muted bmd-wide">{trend.d.via === 'edge' ? '이 서버를 수집하는 엣지에서 받았습니다(구간 평균)' : '열 때 1회 조회 · 구간 평균'}</span> : null}</div>
+        {/* 시안 ⑮ — 그림이 없을 때의 안내는 테두리 상자 안에(ESXi 는 시안 D 처럼 글자 한 줄) */}
         {!isBm ? <div className="muted bmd-note">{TREND_WHY.esxi}</div>
-          : trend.err ? <div className="bmd-note" style={{ color: 'var(--red)' }}>{trend.err}</div>
-            : !trend.d ? <div className="muted bmd-note">읽는 중…</div>
-              : !trend.d.rows?.length || trend.d.why === 'none' ? <div className="muted bmd-note">{TREND_WHY[trend.d.why] || TREND_WHY.none}{trend.d.reason ? ` — ${trend.d.reason}` : ''}</div>
-                : <TrendChart rows={trend.d.rows} />}
+          : trend.err ? <div className="bmd-cnote" style={{ color: 'var(--red)' }}>{trend.err}</div>
+            : !trend.d ? <div className="bmd-cnote muted">읽는 중…</div>
+              : !trendRows ? <div className="bmd-cnote muted">{TREND_WHY[trend.d.why] || TREND_WHY.none}{trend.d.reason ? ` — ${trend.d.reason}` : ''}</div>
+                : <TrendChart rows={trend.d.rows} now={at} edge={trend.d.via === 'edge'} />}
       </section>
       {afterTrend}
 
@@ -337,7 +363,7 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
             <div key={x.label} className={x.full ? 'full' : undefined}>
               <span>{x.label}</span>
               <b className={x.mono ? 'mono' : undefined} style={x.muted ? { color: 'var(--text-dim)' } : undefined}>
-                {x.src !== undefined ? (<><SrcBadge src={x.src} />{x.agent ? <span className="muted mono" style={{ fontSize: 11, marginLeft: 4 }}>{x.agent}</span> : null}</>) : x.value}
+                {x.src !== undefined ? (<><SrcBadge src={x.src} />{x.agent ? <span style={{ marginLeft: 6 }}>{x.agent}</span> : null}</>) : x.value}
                 {x.badge ? <span className={`badge ${x.badge === '손 등록' ? 'blue' : 'gray'}`} style={{ marginLeft: 6 }}>{x.badge}</span> : null}
                 {x.note ? <span className="bmd-kvnote">{x.note}</span> : null}
               </b>
@@ -346,10 +372,13 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
           {isBm ? (
             <div className="full">
               <span>OS</span>
-              <b title={os.full || (sum ? OS_WHY : undefined)} style={os.full ? undefined : { color: 'var(--text-dim)' }}>{os.full || '—'}</b>
+              <b title={osRow.title || (sum ? OS_WHY : undefined)} style={osRow.dim ? { color: 'var(--text-dim)' } : undefined}>{osRow.text}</b>
             </div>
           ) : null}
-          {isBm && osHost ? <div className="full"><span>OS 호스트명</span><b className="mono">{osHost}</b></div> : null}
+          {/* 시안 ⑲ ⑱ — OS 호스트명은 반 칸 · 옆 칸은 장애가 있을 때만 ‘부품 장애 N건’(빨강) */}
+          {isBm && osHost ? <div><span>OS 호스트명</span><b className="mono">{osHost}</b></div> : null}
+          {/* 좁은 화면(시안 Narrow)에는 이 줄이 없다 — 한눈에 타일과 같은 값이라 두 번 쓰지 않는다(반증 9) */}
+          {fkv ? <div className="bmd-wide"><span>{fkv.label}</span><b style={{ color: '#fca5a5' }}>{fkv.value}</b></div> : null}
         </div>
         {isBm && !os.full && sum ? <div className="muted bmd-note">{OS_WHY}</div> : null}
       </section>
@@ -359,12 +388,16 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
       {isBm ? (
         <>
           <section className="vmh-sec" aria-label="iDRAC · 관리">
-            <div className="sh"><h3>iDRAC · 관리</h3>{sum ? <span className="muted">인벤토리 {sum.at ? `${ageText(sum.at, at)} 읽음` : '—'}{d && VIA_TEXT[d.via] ? ` · ${VIA_TEXT[d.via]}` : ''}</span> : null}</div>
+            {/* 시안 ㉓ — 좁은 화면은 ‘인벤토리’ 를 뺀다(‘3분 전 읽음 · 수집 서버’) */}
+            <div className="sh"><h3>iDRAC · 관리</h3>{sum ? <span className="muted"><span className="bmd-wide">인벤토리 </span>{sum.at ? `${ageText(sum.at, at)} 읽음` : '—'}{d && VIA_TEXT[d.via] ? ` · ${VIA_TEXT[d.via]}` : ''}</span> : null}</div>
             <div className="vmh-kv">
               <div>
                 <span>iDRAC 주소</span>
+                {/* 시안 ㉒ — 주소가 없으면 그 까닭을 글자로: 관리자 판본이 아니면 ‘— 관리자 판본에서만’ · 관리자인데 없으면 ‘모름’ */}
                 <b>{addr ? (scoped ? <span className="mono">{addr}</span> : <IdracConnect key={r.key} addr={addr} name={r.name} corp={r.corp} />)
-                  : <span className="muted" title="관리 주소는 관리자 판본에서만 보입니다(또는 이 서버의 iDRAC 주소를 모릅니다)">—</span>}</b>
+                  : admin ? (d ? <span className="muted" title="이 서버의 iDRAC 주소를 모릅니다(등록부 · 인벤토리에 없음)">모름</span>
+                    : <span className="muted" title={hw.err ? '하드웨어 응답을 받지 못해 주소를 확인하지 못했습니다' : '읽는 중'}>—</span>)
+                    : <span className="muted" title="관리 주소는 관리자 판본에서만 보입니다">— 관리자 판본에서만</span>}</b>
               </div>
               <div><span>관리 NIC IPv4</span><b className="mono" style={det?.idrac?.ipv4 ? undefined : { color: 'var(--text-dim)' }}>{det?.idrac?.ipv4 || '—'}</b></div>
               <div><span>iDRAC 모델</span><b style={det?.idrac?.model ? undefined : { color: 'var(--text-dim)' }}>{det?.idrac?.model || '—'}</b></div>
@@ -377,7 +410,8 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
           </section>
 
           <section className="vmh-sec" aria-label="하드웨어 요약">
-            <div className="sh"><h3>하드웨어 요약</h3><span className="muted">iDRAC 인벤토리</span></div>
+            {/* 시안 ㉔ — 엣지 요약이면 ‘엣지 요약 · N분 전 읽음’ */}
+            <div className="sh"><h3>하드웨어 요약</h3><span className="muted">{hwViaEdge ? (sum?.at ? '엣지 요약 · ' + ageText(sum.at, at) + ' 읽음' : '엣지 요약') : 'iDRAC 인벤토리'}</span></div>
             {cells ? (
               <div className="bmd-spec">
                 {cells.map((c) => (
@@ -414,7 +448,8 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
               </div>
             ) : hw.err ? <div className="muted bmd-note">부품 목록을 받지 못했습니다.</div>
               : !d ? <div className="muted bmd-note">읽는 중…</div>
-                : <div className="muted bmd-note">{d.why === 'summary-only' ? HW_WHY['summary-only'] : '부품 목록이 없습니다 — 위 하드웨어 요약의 이유와 같습니다.'}</div>}
+                : d.why === 'summary-only' ? <div className="bmd-band info">{HW_WHY['summary-only']}</div>
+                  : <div className="muted bmd-note">부품 목록이 없습니다 — 위 하드웨어 요약의 이유와 같습니다.</div>}
           </section>
         </>
       ) : null}
@@ -423,32 +458,45 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
   );
 }
 
-/** 24시간 CPU · 메모리 추이 — 못 읽은 점은 선을 끊고(0 으로 그리지 않는다) 둘 다 없는 구간은 띠로 표시한다. 폭은 칸의 실제 폭. */
-function TrendChart({ rows }) {
+/**
+ * 24시간 CPU · 메모리 추이 — 못 읽은 점은 선을 끊고(0 으로 그리지 않는다) 둘 다 없는 구간은 띠로 표시한다. 폭은 칸의 실제 폭.
+ *   시안 ⑪ ⑫ ⑬ ⑭: 눈금은 시계에 맞춘 6시간(좁은 폭 12시간) · 띠 안 ‘못 읽음’ · 범례 한 줄(선 모양 표지 · 반올림 값) · 못 읽은 구간이 있을 때만 안내 글.
+ */
+function TrendChart({ rows, now, edge = false }) {
   const boxRef = useRef(null);
   const boxW = useBoxWidth(boxRef, 578);
   const W = Math.max(200, boxW);
-  const v = trendView(rows, { w: W - 40 });
+  const box = trendBox(W, { edge });   // 좁은 화면(400 폭 드로어의 그림 칸 ≈ 348) — 시안 Narrow 의 높이 130 · 눈금 3개 · 띠 글자 없음 · 짧은 안내 글 / 엣지 구간 평균 — 시안 B 의 높이 110
+  const { narrow, H } = box;
+  const v = trendView(rows, { w: W - 40, top: box.top, h: box.h, now, narrow: box.midTick });   // 눈금 고르기만(띠 글자 · 범례는 아래 narrow)
   if (!v) return null;
-  const H = 150;
   return (
     <div className="bmd-chart">
       <div ref={boxRef} style={{ minWidth: 0 }}>
         <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ display: 'block', maxWidth: '100%' }} role="img"
-          aria-label={`지난 24시간 CPU 마지막 ${unitText(v.lastCpu, '%')} · 메모리 마지막 ${unitText(v.lastMem, '%')}`}>
+          aria-label={`지난 24시간 CPU 마지막 ${pctRound(v.lastCpu)} · 메모리 마지막 ${pctRound(v.lastMem)}`}>
           {[[v.y100, '100%'], [v.y50, '50%'], [v.y0, '0%']].map(([y, t]) => (
             <g key={t}><line x1="0" x2={v.w} y1={y} y2={y} stroke={t === '0%' ? 'var(--border)' : 'var(--border-soft)'} strokeWidth="1" /><text x={v.w + 6} y={y + 3} fontSize="10" fill="var(--text-dim)">{t}</text></g>
           ))}
-          {v.gaps.map((g) => <rect key={g.x} x={g.x} y={v.y100} width={g.w} height={v.y0 - v.y100} fill="rgba(139,155,180,.12)" />)}
+          {v.gaps.map((g) => (
+            <g key={g.x}>
+              <rect x={g.x} y={v.y100} width={g.w} height={v.y0 - v.y100} fill="rgba(139,155,180,.10)" />
+              {/* 띠가 글자보다 넓을 때만 글자를 넣는다(좁은 띠에 글자가 넘쳐 선을 가리지 않게) */}
+              {box.gapLabel(g.w) ? <text x={g.x + g.w / 2} y={v.y100 + 14} fontSize="10" fill="var(--text-dim)" textAnchor="middle">못 읽음</text> : null}
+            </g>
+          ))}
           <path d={v.mem} fill="none" stroke="var(--accent-2)" strokeWidth="1.5" />
           <path d={v.cpu} fill="none" stroke="var(--accent)" strokeWidth="2" />
-          {v.ticks.map((t) => <text key={t.x} x={t.x} y={v.y0 + 16} fontSize="10" fill="var(--text-dim)" textAnchor={t.anchor}>{t.text}</text>)}
+          {/* 앞뒤가 빠진 홀로 읽힌 점(점 하나뿐인 추이 포함) — 경로로는 그려지지 않아 점으로 */}
+          {v.memDots.map((p, i) => <circle key={`m${i}`} cx={p.x} cy={p.y} r="1.75" fill="var(--accent-2)" />)}
+          {v.cpuDots.map((p, i) => <circle key={`c${i}`} cx={p.x} cy={p.y} r="2" fill="var(--accent)" />)}
+          {v.ticks.map((t) => <text key={`${t.x}:${t.text}`} x={t.x} y={v.y0 + 16} fontSize="10" fill="var(--text-dim)" textAnchor={t.anchor}>{t.text}</text>)}
         </svg>
       </div>
       <div className="flex wrap" style={{ gap: '4px 14px', fontSize: 11.5, marginTop: 2 }}>
-        <span className="bmf-lg"><i style={{ background: 'var(--accent)' }} />CPU {unitText(v.lastCpu, '%')}</span>
-        <span className="bmf-lg"><i style={{ background: 'var(--accent-2)' }} />메모리 {unitText(v.lastMem, '%')}</span>
-        <span className="muted">점 {v.n}개(구간 평균){v.gaps.length ? ' · 옅은 띠는 못 읽은 구간(선을 잇지 않습니다)' : ''}</span>
+        <span className="bmf-lg ln"><i style={{ background: 'var(--accent)' }} />CPU {pctRound(v.lastCpu)}</span>
+        <span className="bmf-lg ln"><i style={{ background: 'var(--accent-2)' }} />메모리 {pctRound(v.lastMem)}</span>
+        {v.gaps.length ? <span className="muted">{narrow ? '' : `점 ${v.n}개 · `}못 읽은 구간은 선을 잇지 않습니다</span> : null}
       </div>
     </div>
   );

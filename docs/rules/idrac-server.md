@@ -2499,3 +2499,19 @@ v3.54.0 으로, 그 뒤 또 다른 세션이 **v3.54.0(실제 설치 OS)** 을 �
   - **법인 관리 전환과 만나는 자리**(판 5-2 ~ 5-4 를 합치며 찾음): 엣지 스캔의 거부 수에서 자기 비밀번호로 등록된 장비의 것(`ownFailed`)은 빼고 본다 — 판정이 둘이다(`idracHandover.js judgeFirstScan` · `edgeIdracRanges.js directTarget`), 새 판정을 만들면 같이 뺀다. 중앙의 스캔 요청 회신도 그 수를 싣는다.
     중앙 직접 대역을 넘기면 중앙의 서버별 비밀번호를 지운다. 난수로 바꾼 서버는 엣지가 그 값을 모르면 아무도 수집하지 못하므로, 엣지가 **지금도** 수집하는 것(최근 20분의 센서)이 확인되지 않은 서버를 미리 보기가 이름으로 말한다(`randOnly` — 미리 본 것의 지문에도 든다). 막지는 않는다: 값은 일괄 변경의 기록에 남는다.
   - 일괄 등록(`bulkAddByIps`)은 난수로 바뀐 장비의 주소를 건너뛰고 `rotatedSkipped` 로 말한다. 회귀: `server/test/idracScanChanged.test.js` · `pwrotateSameThing.test.js`.
+
+## (v3.132.0) 물리서버 상세 드로어 — OS 줄 커널 · 부품 장애 ‘못 읽음/값 없음’(2026-12-25 시안 대조 수정)
+
+- **커널 출처는 베어메탈 사용률의 OS(SSH) 수집 하나**(사용자 결정 ‘OS SSH 수집 값’): `uname -r`(`parse/linuxHealth.js kern=`) → `usage.js detail.hfacts.kernel` → `health.js cells.uptime.kernel`.
+  iDRAC 인벤토리(iSM)의 OS 이름과 **출처 · 시각이 다르다** — 화면 설명(title)에 따로 적는다(`drawerText.js osLine`). 커널을 iDRAC 값으로 지어내지 않는다.
+- `/tools/bm-folders/hw` 의 `kernel` · `kernelAt` 은 `routes/api/bmFolders.js kernelFor` 하나: 대상 해석은 추이와 같은 `resolvePerfTarget`(법인 · 키 쌍 · 범위 · 가림 토큰) + `perfTargetFail`.
+  이 노드 서버는 **최신 행 한 줄**(`bmusage/db.js latestDetailOf` — 기본 키 조회, `latestUsage({json:true})` 전량 읽기 금지 · 드로어를 열 때마다 부른다),
+  엣지 서버는 중앙이 이미 받은 보관분(`rec.snap.perf[].detail.health` — 중앙 정제 `healthOf` full)에서만 — **엣지에 따로 묻지 않는다**(WAN 왕복 없음).
+  엣지 값이 64자(정제 `str(…, 64)` 상한)로 꽉 차면 잘렸을 수 있어 싣지 않는다 · 꼴(`^[A-Za-z0-9._+-]{1,80}$`)이 아니면 버린다(잘라 쓰지 않는다) · 실패는 커널만 비운다(하드웨어 응답을 막지 않는다).
+  `kernelAt` 은 OS 수집 시각(`os_at`)이 있을 때만(0 으로 채우지 않는다). 회귀 `server/test/bmDrawerKernel.test.js`(세 갈래 응답 소스 스윕 포함).
+  **법인 미지정 서버는 찾지 않는다**(반증 6 — 법인 조건 '' 은 ‘아무 법인’ 이라 다른 법인의 같은 키 서버 커널이 붙을 수 있다 · `/trend` 의 `m.corp &&` 와 같다).
+  대상 목록(`currentTargets` — 함대 분류, 대상 수에 비례 · 측정하지 않았다 — 처음 적은 ‘실측 17~20ms’ 는 근거 없는 수치였다)은 커널 찾기 전용으로 **15초 기억**(`ttlShared` — 진행 중 호출 공유 · 실패는 기억하지 않음 · 지우는 것은 시각뿐).
+  쓰기 · 전원 조작 · 추이 경로의 `D.targets` 는 그대로 매번 계산한다 — 기억을 그쪽으로 넓히지 말 것(15초 늦은 대상으로 장비에 명령이 갈 수 있다).
+- **부품 장애 수가 없을 때의 글자는 기능 상태로 가른다**(사용자 결정 ‘구분해서 표시’): 서버의 장애 수 null 은 `svcInventory.js faultsOf` — 부품 장애 기능 상태(`faultsMeta.reason`) 하나로만 생긴다
+  (행 종류와 무관 — ESXi 행도 서비스 태그로 센다). `unreadable` 만 ‘못 읽음 — 0건이 아닙니다’, `off` · `no-db` · 상태 모름은 ‘값 없음 — 0건이 아닙니다’(`drawerText.js faultUnreadText` — 목록 응답 `faultsMeta` 를 드로어에 넘긴다).
+  ⚠ 정정(2026-12-25): 시안 대조 보고에서 ‘값이 구조적으로 없는 행 = ESXi · 엣지 수집 서버’ 라고 했던 것은 틀렸다 — 위 기능 상태가 유일한 원인이다.
