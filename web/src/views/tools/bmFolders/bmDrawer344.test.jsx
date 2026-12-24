@@ -136,6 +136,7 @@ describe('DrawerSections — 한눈에 · 추이 · 신호 · 값 줄', () => {
     const html = await sections({ r: row() });
     const t = text(html);
     for (const s of ['한눈에 · 지금 값', 'CPU', '37 %', '32코어 · 2×16C', '메모리', '62 %', '512 GB', '전력', '462 W', '전원 켜짐', '부품 장애', '1 건', '물리 부품 장애에서 보기']) expect(t).toContain(s);
+    expect(html).toContain('<span class="s wrap bmd-flink"><a href="#/tools/part-faults">');   // 시안 ⑦ — 말줄임 대신 낱말 줄바꿈
     expect(html).toContain('class="bmf-sc os"');
     expect(html).toMatch(/class="vmh-bar"[^>]*><i style="width:37%/);
   });
@@ -187,8 +188,9 @@ describe('DrawerSections — 한눈에 · 추이 · 신호 · 값 줄', () => {
   it('식별 표 — 시안 ⑱ ⑲ ⑳: 호스트명 반 칸 · 장애가 있을 때만 ‘부품 장애 N건’(빨강) · 받는 길 이름은 굵은 글자', async () => {
     const hw = { d: { ok: true, kind: 'bm', via: 'remote', addr: '10.20.42.98', detail: DETAIL }, err: '' };
     const html = await sections({ r: row(), hw });
+    expect(html).toContain('<div class="bmd-wide"><span>부품 장애</span>');   // 반증 9 — 좁은 화면(시안 Narrow)에는 이 줄이 없다
     expect(html).toContain('<div><span>OS 호스트명</span><b class="mono">selsbpdps09</b></div>');
-    expect(html).toContain('<div><span>부품 장애</span><b style="color:#fca5a5">1건</b></div>');
+    expect(html).toContain('<div class="bmd-wide"><span>부품 장애</span><b style="color:#fca5a5">1건</b></div>');
     expect(html).toMatch(/<span class="badge teal">수집 서버<\/span><span style="margin-left:6px">수집 서버 KR2<\/span>/);
     for (const f of [0, null]) expect(await sections({ r: row({ faults: f }), hw })).not.toContain('<span>부품 장애</span><b');   // 0 · 못 읽음은 줄이 없다(타일이 말한다)
   });
@@ -232,6 +234,14 @@ describe('DrawerSections — 추이', () => {
     expect(t).toContain('열 때 1회 조회 · 구간 평균');
     expect(html).toMatch(/text-anchor="end">지금<\/text>/);   // 시안 ⑪ — 마지막 점이 지금이면 ‘지금’
   });
+  it('그림 틀(높이 · 값 칸 · 띠 글자)은 trendBox 하나에서 — 좁은 화면 130 은 서버 렌더(넓은 폭)로 볼 수 없어 소스로 고정', () => {
+    const src = read('./BmDrawer.jsx');
+    expect(src).toContain('const box = trendBox(W);');
+    expect(src).toContain('const { narrow, H } = box;');
+    expect(src).toContain('trendView(rows, { w: W - 40, h: box.h, now, narrow })');
+    expect(src).toContain('{box.gapLabel(g.w) ? <text');
+    expect(src).not.toMatch(/const H = 150/);
+  });
   it('범례 값은 타일과 같은 반올림(시안 ⑭) · 못 읽은 구간이 없으면 안내 글이 없다', async () => {
     const rows = Array.from({ length: 4 }, (_, i) => ({ ts: NOW - (3 - i) * HOUR, cpu: 41.963, mem: 62.5 }));
     const html = await sections({ r: row(), trend: { d: { ok: true, via: 'local', rows, why: '' }, err: '' } });
@@ -241,6 +251,14 @@ describe('DrawerSections — 추이', () => {
     expect(t).not.toContain('41.963');
     expect(html).toContain('aria-label="지난 24시간 CPU 마지막 42% · 메모리 마지막 63%"');
     expect(t).not.toContain('못 읽은 구간');
+  });
+  it('홀로 읽힌 점 · 점 하나뿐인 추이는 점(circle)으로 그린다 · 이어진 선에는 점이 없다(재반증 문서-2)', async () => {
+    const one = await sections({ r: row(), trend: { d: { ok: true, via: 'local', rows: [{ ts: NOW - 2 * HOUR - 7 * 60_000, cpu: 40, mem: 60 }], why: '' }, err: '' } });
+    expect((one.match(/<circle /g) || []).length).toBe(2);   // CPU · 메모리 하나씩
+    expect(one).toMatch(/<circle cx="[\d.]+" cy="[\d.]+" r="2" fill="var\(--accent\)"><\/circle>/);
+    const rows = Array.from({ length: 4 }, (_, i) => ({ ts: NOW - (3 - i) * HOUR, cpu: 41, mem: 62 }));
+    const line = await sections({ r: row(), trend: { d: { ok: true, via: 'local', rows, why: '' }, err: '' } });
+    expect(line).not.toContain('<circle ');
   });
   it('그림이 없으면 머리 오른쪽 글을 빼고 안내는 테두리 상자 안에(시안 ⑮ ⑯)', async () => {
     const html = await sections({ r: row(), trend: { d: { ok: true, rows: [], why: 'no-target' }, err: '' } });
@@ -332,6 +350,22 @@ describe('DrawerSections — iDRAC · 하드웨어', () => {
     const admin = await sections({ r: row({ addr: undefined }), hw, admin: true });
     expect(admin).toContain('>모름</span>');
     expect(admin).not.toContain('관리자 판본에서만');
+    // 반증 10: 응답을 받기 전 · 실패에는 ‘모름’(등록부 · 인벤토리에 없음)이라 단정하지 않는다
+    const loading = await sections({ r: row({ addr: undefined }), hw: { d: null, err: '' }, admin: true });
+    expect(loading).not.toContain('>모름</span>');
+    expect(loading).toContain('<span class="muted" title="읽는 중">—</span>');
+    const failed = await sections({ r: row({ addr: undefined }), hw: { d: null, err: '시간 초과' }, admin: true });
+    expect(failed).not.toContain('>모름</span>');
+    expect(failed).toContain('title="하드웨어 응답을 받지 못해 주소를 확인하지 못했습니다">—</span>');
+  });
+  it('하드웨어 요약 머리 — 엣지 서버면 요약이 없거나 읽는 중에도 ‘iDRAC 인벤토리’ 라 쓰지 않는다(반증 11)', async () => {
+    const none = text(await sections({ r: row({ src: 'edge', agent: 'edge-pl1', hw: null }), hw: { d: { ok: true, kind: 'bm', via: 'edge', why: 'edge-none' }, err: '' } }));
+    expect(none).toContain('하드웨어 요약 엣지 요약');
+    expect(none).not.toContain('하드웨어 요약 iDRAC 인벤토리');
+    const loading = text(await sections({ r: row({ src: 'edge', agent: 'edge-pl1', hwVia: 'edge' }), hw: { d: null, err: '' } }));
+    expect(loading).toContain('하드웨어 요약 엣지 요약');
+    const local = text(await sections({ r: row(), hw: { d: { ok: true, kind: 'bm', via: 'remote', detail: DETAIL }, err: '' } }));
+    expect(local).toContain('하드웨어 요약 iDRAC 인벤토리');
   });
   it('ESXi 호스트 — 하드웨어 구역이 없고 추이 자리에 호스트 화면 안내(옛 패널과 같다)', async () => {
     const html = await render({ r: row({ kind: 'esxi', usrc: { cpu: 'vcenter', mem: 'vcenter' }, hw: undefined, addr: undefined }) });
@@ -508,5 +542,37 @@ describe('소스 스윕 — 틀 · 순서 · 훅 · 겹침', () => {
     expect(btn('')).toBe('');
     expect(btn('javascript:alert(1)')).toBe('');
     expect(btn('10.20.42.98/../x')).toBe('');
+  });
+});
+
+describe('드로어 단추 · 고르기 칸 스타일(반증 1 · 4 · 5 · 13)', () => {
+  const css = raw('../../../styles.css');
+  it('드로어 단추 규칙은 단추 줄(.bmd-acts) 안에만 — .bmd-btn 을 쓰는 다른 화면의 높이 · 잠김 표시를 바꾸지 않는다', () => {
+    expect(css).toContain('.bmd-acts .bmd-btn, .bmd-acts .bmd-idc-btn { min-height: 34px;');
+    expect(css).not.toMatch(/^\.bmd-btn, \.bmd-idc-btn \{ min-height/m);
+    expect(css).not.toMatch(/^\.bmd-btn:disabled/m);
+    expect(css).not.toMatch(/^\s*\.bmd-btn, \.bmd-idc-btn \{ min-height: 44px; \}/m);
+    expect(css).toContain('.bmd-acts .bmd-btn, .bmd-acts .bmd-idc-btn { min-height: 44px; }');
+  });
+  it('옮기기는 잠김 · 주 단추 두 상태의 글자 크기 · 테두리가 같다(시안 .btn 12.5px · 1px)', () => {
+    expect(css).toMatch(/\.bmd-acts \.bmd-btn, \.bmd-acts \.bmd-idc-btn \{[^}]*font-size: 12\.5px; font-weight: 600;/);
+    expect(css).toContain('.bmd-acts .bmd-btn.login-btn, .bmd-acts .bmd-idc-btn { background: var(--accent); border: 1px solid var(--accent); color: #fff; }');
+    expect(css).toContain('.bmd-acts .bmd-btn.logout-btn { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }');
+  });
+  it('고르기 칸은 포커스 테두리가 보이고(공용 .select:focus 를 덮지 않게) 흐린 글자가 펼친 선택지에 번지지 않는다', () => {
+    const sel = css.indexOf('.vmh-acts > .bmd-sel { flex: 0 1 210px;');
+    const foc = css.indexOf('.vmh-acts > .bmd-sel:focus { border-color: var(--accent); }');
+    expect(sel).toBeGreaterThan(-1);
+    expect(foc).toBeGreaterThan(sel);   // 테두리 규칙보다 뒤(같은 명시도)
+    expect(css).toContain('.vmh-acts > .bmd-sel.empty option { color: var(--text); }');
+  });
+  it('좁은 화면에서 값 표의 .bmd-wide 칸도 숨는다(.vmh-kv > div 의 display:flex 보다 명시도가 높게)', () => {
+    expect(css).toContain('.vmh-kv > div.bmd-wide { display: none; }');
+  });
+  it('눌러지는 회색 단추(폴더에서 빼기)는 마우스를 올리면 테두리 accent — 단추 줄 규칙이 공용 hover 를 이기지 않게(재반증 라-1)', () => {
+    expect(css).toContain('.bmd-acts .bmd-btn.logout-btn:not(:disabled):hover { border-color: var(--accent); }');
+    const base = css.indexOf('.bmd-acts .bmd-btn.logout-btn { background: var(--panel-2);');
+    expect(css.indexOf('.bmd-acts .bmd-btn.logout-btn:not(:disabled):hover')).toBeGreaterThan(base);
+    expect(css).not.toContain('.bmd-acts .bmd-btn.logout-btn:disabled:hover');
   });
 });

@@ -3635,18 +3635,31 @@ table.bmf-t tr.bmf-picked td { background: rgba(59, 130, 246, .08); }
 /* margin: 0 — 공용 .login-btn 의 margin-top 4px 가 남아 옆 단추보다 2px 내려앉았다(이 단추는 span 안이라 .vmh-acts > .login-btn 규칙이 닿지 않는다 — 반증 B5) */
 .bmd-idc-btn { padding: 7px 14px; width: auto; margin: 0; white-space: nowrap; }
 /* 시안 대조 수정(2026-12-25 · 사용자 선택 — docs/design/bm-drawer pmd.css 의 .btn · .sel · .why · .band · .lg 값) */
-.bmd-btn, .bmd-idc-btn { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; }
-.bmd-idc-btn > svg { flex: none; }
-.bmd-btn.logout-btn { color: var(--text); }
-.bmd-btn:disabled { opacity: .45; cursor: default; }
+/* 범위는 드로어 단추 줄(.bmd-acts)만 — .bmd-btn 은 자산 원장 · 권고 · 이벤트 구독 · 원격 전원 · 부품 장애 상향 화면도 쓴다(반증 4: 공용 규칙이 그 화면 단추 높이 · 잠김 표시까지 바꿨다) */
+/* 시안 .btn 값 그대로(12.5px · 600 · 34px · 여백 0 12px · 테두리 1px) — 주 단추(iDRAC 접속 · 고른 뒤 옮기기)는 .btn.primary(단색 accent).
+   옮기기는 고르기 전(잠김 회색)과 뒤(주 단추)의 글자 크기 · 테두리가 같다(반증 5: 고르는 순간 단추 폭이 움직였다 — 12px/테두리 ↔ 14px/테두리 없음) */
+.bmd-acts .bmd-btn, .bmd-acts .bmd-idc-btn { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
+  padding: 0 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; }
+.bmd-acts .bmd-idc-btn > svg { flex: none; }
+.bmd-acts .bmd-btn.login-btn, .bmd-acts .bmd-idc-btn { background: var(--accent); border: 1px solid var(--accent); color: #fff; }
+.bmd-acts .bmd-btn.logout-btn { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+.bmd-acts .bmd-btn:disabled { opacity: .45; cursor: default; }
+/* 눌러지는 회색 단추(폴더에서 빼기)는 공용 .logout-btn:hover 처럼 테두리 accent — 위 규칙(명시도 0,3,0)이 공용 hover(0,2,0)를 이겨 반응이 없었다(재반증 라-1). 잠긴 단추는 그대로 */
+.bmd-acts .bmd-btn.logout-btn:not(:disabled):hover { border-color: var(--accent); }
 .vmh-acts > .bmd-sel { flex: 0 1 210px; width: 210px; height: 34px; min-height: 34px; padding: 0 30px 0 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12.5px; color: var(--text); box-sizing: border-box;
   -webkit-appearance: none; appearance: none; cursor: pointer;
   background: var(--panel-deep) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b9bb4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 12px 12px; }
+.vmh-acts > .bmd-sel:focus { border-color: var(--accent); }   /* 반증 1: 위 테두리 규칙이 공용 .select:focus 를 덮어 키보드 포커스가 보이지 않았다(.select 는 outline 없음) */
 .vmh-acts > .bmd-sel.empty { color: var(--text-dim); }
+.vmh-acts > .bmd-sel.empty option { color: var(--text); }   /* 반증 13: 흐린 글자가 펼친 선택지에 번지지 않게 */
 .vmh-acts > .bmd-ro { line-height: 34px; }
 .bmf-why-b.chip { gap: 5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-deep); color: var(--text); font-size: 11px; max-width: 100%; }
 .bmf-why-b.chip:hover, .bmf-why-b.chip:focus-visible { border-color: var(--accent); text-decoration: none; }
 .bmf-lg.ln > i { width: 10px; height: 3px; border-radius: 2px; }
+/* 시안 ⑦: 부품 장애 링크는 시안에서 한 줄 — 시안은 웹 글꼴(Noto Sans KR), 포탈은 시스템 글꼴이라 폭이 0.5px 넘쳐 말줄임(‘보…’)이 됐다(2026-12-25 Chromium 실측 —
+   칸 118.75 · 링크 119.28). 자간 -0.1px 로 같은 글자를 한 줄에(재촬영 실측 118px · 한 줄) · 그래도 넘치는 글꼴에서는 낱말 단위로 줄을 바꾼다(말줄임 금지).
+   추이 범례(⑬)의 400 폭 두 줄은 자간으로 풀리지 않아(재촬영 실측) 시안의 flex-wrap 그대로 둔다. */
+.bmd-db .vmh-dtile .s.bmd-flink { letter-spacing: -.1px; }
 .bmd-cnote { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 12px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
 .bmd-band { padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .bmd-band.info { background: rgba(59, 130, 246, .10); border: 1px solid rgba(59, 130, 246, .4); color: #dbeafe; }
@@ -3749,8 +3762,9 @@ table.bmf-t tr.bmf-picked td { background: rgba(59, 130, 246, .08); }
   .vmh-acts.bmd-acts > .bmf-idc { flex: 1 1 100%; }
   .vmh-acts.bmd-acts > .bmf-idc > .bmd-idc-btn { width: 100%; }
   .vmh-acts.bmd-acts > .bmd-grow { display: none; }
-  .bmd-btn, .bmd-idc-btn { min-height: 44px; }
+  .bmd-acts .bmd-btn, .bmd-acts .bmd-idc-btn { min-height: 44px; }
   .bmd-wide { display: none; }
+  .vmh-kv > div.bmd-wide { display: none; }   /* .vmh-kv > div 의 display:flex 가 위 규칙보다 명시도가 높다 */
   .bmd-spec { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bmd-spec > div { border-left: 0; border-top: 1px solid var(--border-soft); }
   .bmd-spec > div:nth-child(-n+2) { border-top: 0; }

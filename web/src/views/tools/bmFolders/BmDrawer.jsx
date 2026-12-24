@@ -27,7 +27,7 @@ import PowerSection from './PowerSection.jsx';   // v3.52 원격 전원 · 위�
 import { useBoxWidth } from './useBoxWidth.js';
 import { usageTone, TONE_COLOR, TONE_TEXT } from '../../vms/vmHubText.js';
 import {
-  rowTone, rowDotTitle, noUsage, bmSignalRows, bmUnknowns, noSignalText, neighborOfKey, freshNote, bmTiles, bmKvRows, specCells, partGroups, trendView,
+  rowTone, rowDotTitle, noUsage, bmSignalRows, bmUnknowns, noSignalText, neighborOfKey, freshNote, bmTiles, bmKvRows, specCells, partGroups, trendView, trendBox,
   crumbPower, faultUnreadText, faultKv, pctRound, osLine,
   SIG_BADGE, SIG_DOT,
 } from './drawerText.js';
@@ -270,6 +270,8 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
   // 요약: 방금 받은 응답이 먼저 — 응답이 '인벤토리 없음' 이면 목록 행의 예전 요약을 내세우지 않는다(반증 A11: 위에는 값 · 아래에는 '위의 이유와 같다').
   //   응답을 받기 전 · 조회 실패일 때만 목록 행의 요약(같은 출처의 값)을 쓴다.
   const sum = d ? (det?.summary || d.summary || null) : (r.hw || null);
+  // 하드웨어 요약 머리의 출처 — 응답을 받았으면 응답의 길, 받기 전 · 실패면 목록 행의 길(엣지 서버인데 요약이 없거나 읽는 중일 때 ‘iDRAC 인벤토리’ 라 쓰지 않는다 — 반증 11)
+  const hwViaEdge = d ? d.via === 'edge' : r.hwVia === 'edge';
   const os = osText(det?.os || sum?.os);
   // 시안 ⑰ — 커널은 베어메탈 사용률의 OS(SSH) 수집 값(/hw 응답 kernel · kernelAt). 이름(iDRAC)과 출처 · 시각이 달라 설명에 따로 적는다
   const osRow = osLine(os, d?.kernel || '', d?.kernelAt ? ageText(d.kernelAt, at) : '');
@@ -312,7 +314,7 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
               : tiles.fault.state === 'bad' ? <span className="v" style={{ color: '#fca5a5' }}>{tiles.fault.n}<small>건</small></span>
                 : <span className="v bmd-vtext">없음</span>}
             {tiles.fault.state === 'bad'
-              ? <span className="s"><a href="#/tools/part-faults" onClick={onClose}><span className="bmd-wide">물리 </span>부품 장애에서 보기</a></span>
+              ? <span className="s wrap bmd-flink"><a href="#/tools/part-faults" onClick={onClose}><span className="bmd-wide">물리 </span>부품 장애에서 보기</a></span>
               : <span className="s wrap" title={tiles.fault.state === 'unread' && faultsMeta?.available === false ? FAULT_REASON[faultsMeta.reason] || undefined : undefined}>{tiles.fault.state === 'unread' ? faultUnreadText(faultsMeta) : '읽었고 0건'}</span>}
           </div>
         </div>
@@ -368,7 +370,8 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
           ) : null}
           {/* 시안 ⑲ ⑱ — OS 호스트명은 반 칸 · 옆 칸은 장애가 있을 때만 ‘부품 장애 N건’(빨강) */}
           {isBm && osHost ? <div><span>OS 호스트명</span><b className="mono">{osHost}</b></div> : null}
-          {fkv ? <div><span>{fkv.label}</span><b style={{ color: '#fca5a5' }}>{fkv.value}</b></div> : null}
+          {/* 좁은 화면(시안 Narrow)에는 이 줄이 없다 — 한눈에 타일과 같은 값이라 두 번 쓰지 않는다(반증 9) */}
+          {fkv ? <div className="bmd-wide"><span>{fkv.label}</span><b style={{ color: '#fca5a5' }}>{fkv.value}</b></div> : null}
         </div>
         {isBm && !os.full && sum ? <div className="muted bmd-note">{OS_WHY}</div> : null}
       </section>
@@ -385,7 +388,8 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
                 <span>iDRAC 주소</span>
                 {/* 시안 ㉒ — 주소가 없으면 그 까닭을 글자로: 관리자 판본이 아니면 ‘— 관리자 판본에서만’ · 관리자인데 없으면 ‘모름’ */}
                 <b>{addr ? (scoped ? <span className="mono">{addr}</span> : <IdracConnect key={r.key} addr={addr} name={r.name} corp={r.corp} />)
-                  : admin ? <span className="muted" title="이 서버의 iDRAC 주소를 모릅니다(등록부 · 인벤토리에 없음)">모름</span>
+                  : admin ? (d ? <span className="muted" title="이 서버의 iDRAC 주소를 모릅니다(등록부 · 인벤토리에 없음)">모름</span>
+                    : <span className="muted" title={hw.err ? '하드웨어 응답을 받지 못해 주소를 확인하지 못했습니다' : '읽는 중'}>—</span>)
                     : <span className="muted" title="관리 주소는 관리자 판본에서만 보입니다">— 관리자 판본에서만</span>}</b>
               </div>
               <div><span>관리 NIC IPv4</span><b className="mono" style={det?.idrac?.ipv4 ? undefined : { color: 'var(--text-dim)' }}>{det?.idrac?.ipv4 || '—'}</b></div>
@@ -400,7 +404,7 @@ export function DrawerSections({ r, hw, trend, corpName, scoped, onClose, now, a
 
           <section className="vmh-sec" aria-label="하드웨어 요약">
             {/* 시안 ㉔ — 엣지 요약이면 ‘엣지 요약 · N분 전 읽음’ */}
-            <div className="sh"><h3>하드웨어 요약</h3><span className="muted">{d?.via === 'edge' && sum ? (sum.at ? '엣지 요약 · ' + ageText(sum.at, at) + ' 읽음' : '엣지 요약') : 'iDRAC 인벤토리'}</span></div>
+            <div className="sh"><h3>하드웨어 요약</h3><span className="muted">{hwViaEdge ? (sum?.at ? '엣지 요약 · ' + ageText(sum.at, at) + ' 읽음' : '엣지 요약') : 'iDRAC 인벤토리'}</span></div>
             {cells ? (
               <div className="bmd-spec">
                 {cells.map((c) => (
@@ -455,10 +459,10 @@ function TrendChart({ rows, now }) {
   const boxRef = useRef(null);
   const boxW = useBoxWidth(boxRef, 578);
   const W = Math.max(200, boxW);
-  const narrow = W < 480;   // 좁은 화면(400 폭 드로어의 그림 칸 ≈ 348) — 시안 Narrow 의 눈금 3개 · 짧은 안내 글
-  const v = trendView(rows, { w: W - 40, now, narrow });
+  const box = trendBox(W);   // 좁은 화면(400 폭 드로어의 그림 칸 ≈ 348) — 시안 Narrow 의 높이 130 · 눈금 3개 · 띠 글자 없음 · 짧은 안내 글
+  const { narrow, H } = box;
+  const v = trendView(rows, { w: W - 40, h: box.h, now, narrow });
   if (!v) return null;
-  const H = 150;
   return (
     <div className="bmd-chart">
       <div ref={boxRef} style={{ minWidth: 0 }}>
@@ -471,11 +475,14 @@ function TrendChart({ rows, now }) {
             <g key={g.x}>
               <rect x={g.x} y={v.y100} width={g.w} height={v.y0 - v.y100} fill="rgba(139,155,180,.10)" />
               {/* 띠가 글자보다 넓을 때만 글자를 넣는다(좁은 띠에 글자가 넘쳐 선을 가리지 않게) */}
-              {g.w >= 40 ? <text x={g.x + g.w / 2} y={v.y100 + 14} fontSize="10" fill="var(--text-dim)" textAnchor="middle">못 읽음</text> : null}
+              {box.gapLabel(g.w) ? <text x={g.x + g.w / 2} y={v.y100 + 14} fontSize="10" fill="var(--text-dim)" textAnchor="middle">못 읽음</text> : null}
             </g>
           ))}
           <path d={v.mem} fill="none" stroke="var(--accent-2)" strokeWidth="1.5" />
           <path d={v.cpu} fill="none" stroke="var(--accent)" strokeWidth="2" />
+          {/* 앞뒤가 빠진 홀로 읽힌 점(점 하나뿐인 추이 포함) — 경로로는 그려지지 않아 점으로 */}
+          {v.memDots.map((p, i) => <circle key={`m${i}`} cx={p.x} cy={p.y} r="1.75" fill="var(--accent-2)" />)}
+          {v.cpuDots.map((p, i) => <circle key={`c${i}`} cx={p.x} cy={p.y} r="2" fill="var(--accent)" />)}
           {v.ticks.map((t) => <text key={`${t.x}:${t.text}`} x={t.x} y={v.y0 + 16} fontSize="10" fill="var(--text-dim)" textAnchor={t.anchor}>{t.text}</text>)}
         </svg>
       </div>

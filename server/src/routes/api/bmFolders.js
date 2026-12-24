@@ -346,9 +346,11 @@ const parseDetail = (v) => { if (typeof v !== 'string' || !v) return null; try {
  * @returns {Promise<{kernel:string, at:number|null}|null>}
  */
 export async function kernelFor(req, m, { allowed, admin }) {
-  if (!m || m.kind !== 'bm' || !m.usageKey) return null;
+  // 법인 미지정 서버는 찾지 않는다 — 대상 해석의 법인 조건이 ''(아무 법인)이 되어 다른 법인의 같은 키 서버 커널을 붙일 수 있다(반증 6 · /trend 의 m.corp 조건과 같게)
+  if (!m || m.kind !== 'bm' || !m.usageKey || !m.corp) return null;
   const D = await trendDeps();
-  const found = await D.resolvePerfTarget(req, D.targets, { allowed, isAdmin: admin, key: m.usageKey, vcenterId: m.corp });
+  // 대상 목록은 짧게 기억한 것으로(반증 7 — 드로어를 열 · 넘길 때마다 함대 분류를 한 번 더 돌렸다). 시험 의존에는 readTargets 가 없어 D.targets 를 쓴다
+  const found = await D.resolvePerfTarget(req, D.readTargets || D.targets, { allowed, isAdmin: admin, key: m.usageKey, vcenterId: m.corp });
   if (!found || D.perfTargetFail(found)) return null;
   if (found.via === 'local') {
     const row = await D.latestDetail({ agent: found.agent, key: found.realKey });
@@ -360,6 +362,27 @@ export async function kernelFor(req, m, { allowed, admin }) {
   // 중앙 정제(healthOf)는 이 칸을 64자로 자른다 — 64자 꼭 찬 값은 잘렸을 수 있어 싣지 않는다(잘린 커널 이름을 보이지 않는다)
   return k && k.length < EDGE_KERNEL_CLIP ? { kernel: k, at: numOrNull(entry?.osAt) } : null;
 }
+/**
+ * 짧게 기억하는 비동기 값(진행 중인 호출 공유 · ttlMs 동안 같은 결과 · 실패는 기억하지 않는다).
+ *   세대: ttlMs 가 지나면 다음 호출이 새로 계산한다 — 지우는 것은 시각뿐(쓰기 경로가 없다).
+ */
+export function ttlShared(fn, ttlMs, nowFn = Date.now) {
+  let ent = null;
+  const get = () => {
+    const now = nowFn();
+    if (ent && now - ent.at < ttlMs) return ent.p;
+    const cur = { at: now, p: Promise.resolve().then(fn) };
+    ent = cur;
+    cur.p.catch(() => { if (ent === cur) ent = null; });
+    return cur.p;
+  };
+  get.reset = () => { ent = null; };
+  return get;
+}
+/** 커널 찾기 전용 대상 목록(currentTargets — 함대 분류) — 15초. 쓰기 · 전원 조작 경로는 그대로 매번 계산한다(D.targets). */
+const KERNEL_TARGETS_TTL_MS = 15_000;
+const _kernelTargets = ttlShared(async () => (await import('../../bmusage/poller.js')).currentTargets(), KERNEL_TARGETS_TTL_MS);
+export function _resetKernelTargetsForTest() { _kernelTargets.reset(); }
 /** 추이 의존(서버 비교와 같은 함수들 — 시험에서 갈아 끼운다). */
 let _trendDeps = null;
 export function _setTrendDepsForTest(d) { _trendDeps = d; _trendMemo.clear(); }   // 의존을 바꾸면 합친 결과도 비운다
@@ -371,6 +394,10 @@ async function trendDeps() {
     resolvePerfTarget: bu.resolvePerfTarget, perfTargetFail: bu.perfTargetFail,
     targets: {
       currentTargets: async () => (await import('../../bmusage/poller.js')).currentTargets(),
+      listEdgeBmUsage: async () => (await import('../../central/bmUsageEdgePull.js')).listEdgeBmUsage(),
+    },
+    readTargets: {
+      currentTargets: _kernelTargets,
       listEdgeBmUsage: async () => (await import('../../central/bmUsageEdgePull.js')).listEdgeBmUsage(),
     },
     localSeries: async (o) => (await import('../../bmusage/perfOpsView.js')).localPerfOps('compare-series', o),

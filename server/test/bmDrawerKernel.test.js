@@ -5,6 +5,7 @@ import './_isolateConfig.js';
 //   · 꼴이 아니면 버린다 · 엣지 64자(정제 상한)는 잘렸을 수 있어 싣지 않는다 · 실패가 하드웨어 응답을 막지 않는다 · 대상 해석은 추이와 같은 함수.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { stripComments } from './_stripComments.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,8 +120,9 @@ test('kernelFor — 대상이 아니면(해석 실패 · 모호 · 거절) null 
     assert.equal(await F.kernelFor({}, m, { allowed: null, admin: true }), null, 'perfTargetFail 이 거절하면 싣지 않는다');
     const calls = [];
     F._setTrendDepsForTest(depsOf({}, calls));
-    for (const x of [{ kind: 'esxi', usageKey: 'TAG1', corp: 'vc-a' }, { kind: 'bm', usageKey: '', corp: 'vc-a' }, null]) assert.equal(await F.kernelFor({}, x, { allowed: null, admin: true }), null);
-    assert.deepEqual(calls, [], '해석을 부르지 않는다');
+    for (const x of [{ kind: 'esxi', usageKey: 'TAG1', corp: 'vc-a' }, { kind: 'bm', usageKey: '', corp: 'vc-a' }, null,
+      { kind: 'bm', usageKey: 'TAG1', corp: '' }, { kind: 'bm', usageKey: 'TAG1' }]) assert.equal(await F.kernelFor({}, x, { allowed: null, admin: true }), null, JSON.stringify(x));
+    assert.deepEqual(calls, [], '해석을 부르지 않는다(법인 미지정 포함 — 반증 6: 법인 조건이 \'\' 이면 다른 법인의 같은 키 서버와 맞는다)');
   } finally { F._setTrendDepsForTest(null); }
 });
 
@@ -183,6 +185,44 @@ test('소스 스윕 — /hw 의 베어메탈 응답 세 갈래(상세 · 요약�
   for (const j of bmJsons) assert.match(j, /addr, \.\.\.kern,/, j);
   assert.match(body, /const kx = await kernelFor\(req, m, \{ allowed, admin \}\)\.catch\(\(\) => null\);/);
   const kf = src.slice(src.indexOf('export async function kernelFor'), src.indexOf('/** 추이 의존'));
-  assert.match(kf, /D\.resolvePerfTarget\(req, D\.targets, \{ allowed, isAdmin: admin, key: m\.usageKey, vcenterId: m\.corp \}\)/);
+  assert.match(kf, /D\.resolvePerfTarget\(req, D\.readTargets \|\| D\.targets, \{ allowed, isAdmin: admin, key: m\.usageKey, vcenterId: m\.corp \}\)/);
   assert.match(kf, /if \(!found \|\| D\.perfTargetFail\(found\)\) return null;/);
+});
+
+test('kernelFor — 대상 목록은 짧게 기억한 readTargets 로(있으면) · 없으면 targets(반증 7)', async () => {
+  try {
+    const seen = [];
+    const D = depsOf({ row: { os_at: 5, detail_json: JSON.stringify(detailWith(K)) } });
+    const inner = D.resolvePerfTarget;
+    D.resolvePerfTarget = async (req, tg, o) => { seen.push(tg); return inner(req, tg, o); };
+    D.readTargets = { tag: 'read' };
+    F._setTrendDepsForTest(D);
+    assert.equal((await F.kernelFor({}, { kind: 'bm', usageKey: 'TAG1', corp: 'vc-a' }, { allowed: null, admin: true }))?.kernel, K);
+    assert.equal(seen[0], D.readTargets);
+    delete D.readTargets;
+    await F.kernelFor({}, { kind: 'bm', usageKey: 'TAG1', corp: 'vc-a' }, { allowed: null, admin: true });
+    assert.equal(seen[1], D.targets);
+  } finally { F._setTrendDepsForTest(null); }
+});
+
+test('ttlShared — 진행 중인 호출 공유 · 시한 안 같은 결과 · 시한 뒤 새로 · 실패는 기억하지 않는다', async () => {
+  let n = 0; let clock = 1000; let fail = false;
+  const get = F.ttlShared(async () => { n += 1; if (fail) throw new Error('x'); return { n }; }, 15_000, () => clock);
+  const [a, b] = await Promise.all([get(), get()]);
+  assert.equal(n, 1); assert.equal(a, b, '동시 호출은 한 계산');
+  clock += 14_999; assert.equal(await get(), a); assert.equal(n, 1);
+  clock += 1; const c = await get(); assert.equal(n, 2); assert.notEqual(c, a, '시한이 지나면 새로');
+  clock += 20_000; fail = true;
+  await assert.rejects(get());
+  fail = false; const d = await get(); assert.equal(n, 4, '실패는 기억하지 않는다'); assert.equal(d.n, 4);
+  get.reset(); await get(); assert.equal(n, 5);
+});
+
+test('소스 — 실제 의존 묶음의 readTargets 는 15초 기억(currentTargets) · 쓰기 · 전원 경로의 targets 는 그대로', () => {
+  const src = stripComments(fs.readFileSync(new URL('../src/routes/api/bmFolders.js', import.meta.url), 'utf8'));
+  assert.match(src, /const KERNEL_TARGETS_TTL_MS = 15_000;/);
+  assert.match(src, /readTargets: \{\s*currentTargets: _kernelTargets,/);
+  assert.match(src, /targets: \{\s*currentTargets: async \(\) => \(await import\('\.\.\/\.\.\/bmusage\/poller\.js'\)\)\.currentTargets\(\),/);
+  assert.match(src, /D\.resolvePerfTarget\(req, D\.readTargets \|\| D\.targets, \{ allowed, isAdmin: admin, key: m\.usageKey, vcenterId: m\.corp \}\)/);
+  assert.match(src, /if \(!m \|\| m\.kind !== 'bm' \|\| !m\.usageKey \|\| !m\.corp\) return null;/);
 });

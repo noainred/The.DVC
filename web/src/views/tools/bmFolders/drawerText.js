@@ -76,7 +76,7 @@ export function osLine(os, kernel = '', kernelAge = '') {
 
 /**
  * 상태 점의 설명 글자(title · aria-label) — 색이 뜻하는 것을 **그 서버의 사실로** 쓴다. 색 이름표('켜짐 · 장애 없음')를 그대로 쓰면
- *   전원 · 부품 장애 값이 없는 서버(엣지 수집 · ESXi 행 · 부품 장애 기능 꺼짐)에서 없는 사실을 말하게 된다(반증 A5).
+ *   전원 · 부품 장애 값이 없는 서버(전원: ESXi 행 등 · 부품 장애: 기능 꺼짐 · 기록 없음 · DB 못 읽음 — faultUnreadText 참고)에서 없는 사실을 말하게 된다(반증 A5).
  */
 export function rowDotTitle(r) {
   const f = numOrNull(r?.faults);
@@ -164,7 +164,8 @@ export function bmTiles(r) {
   // 용량: 행 값(사용률 쪽) 먼저 · 없으면 같은 행의 iDRAC 요약(같은 화면의 '하드웨어 요약' 이 32코어인데 타일만 '모름' 이 되지 않게 — 반증 A14)
   const cores = numOrNull(r?.cores) ?? numOrNull(r?.hw?.cpu?.cores);
   const memGB = numOrNull(r?.memGB);
-  const memSub = memGB != null ? `${memGB} GB` : memText(r?.hw?.mem);
+  // 시안 D ‘1 TB’: 1024 GB 이상은 하드웨어 요약과 같은 글자 함수(memSizeText) — 그 아래는 받은 값 그대로(OS 가 보고한 251.6 GB 를 반올림하지 않는다)
+  const memSub = memGB != null ? (memGB >= 1024 ? memSizeText(memGB) : `${memGB} GB`) : memText(r?.hw?.mem);
   const spec = cpuText(r?.hw?.cpu);
   const faults = numOrNull(r?.faults);
   const capText = [cores != null ? `${cores}코어` : '', memSub].filter(Boolean).join(' · ');
@@ -260,8 +261,20 @@ export function clockTickText(ts, ref, withDay = false) {
   if (Number.isNaN(d.getTime())) return '';
   const h = `${d.getHours()}시`;
   if (!withDay || sameDay(ts, ref)) return h;
-  if (sameDay(ts, Number(ref) - DAY_MS)) return `어제 ${h}`;
+  // ‘어제’ = 달력 하루 전(지금 − 24시간이 아니다 — 서머타임 전환 다음 날에 그제를 어제로 · 어제를 날짜로 썼다: 반증 2 · 폴란드 시간대 재현)
+  const y = new Date(Number(ref)); y.setDate(y.getDate() - 1);
+  if (sameDay(ts, y.getTime())) return `어제 ${h}`;
   return `${d.getMonth() + 1}/${d.getDate()} ${h}`;
+}
+/** 분까지 쓴 시각(‘15:50’ · ‘어제 15:50’ · ‘12/21 15:50’) — 정시 눈금이 하나도 없는 짧고 오래된 추이의 마지막 점(재반증 가-2). 날 붙이는 규칙은 clockTickText 와 같다. */
+export function clockMinuteText(ts, ref) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (sameDay(ts, ref)) return hm;
+  const y = new Date(Number(ref)); y.setDate(y.getDate() - 1);
+  if (sameDay(ts, y.getTime())) return `어제 ${hm}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 /** ‘지금’ 이라 쓸 수 있는 오른쪽 끝의 늦음 — 마지막 점이 이보다 오래면 그 시각을 쓴다(수집이 멈춘 그림을 ‘지금’ 이라 하지 않는다). */
 export const TREND_NOW_SLACK_MS = 30 * 60_000;
@@ -273,13 +286,24 @@ const TICK_PAD_PX = 10;
  *   CPU · 메모리가 둘 다 없는 구간은 '못 읽음' 띠로 표시한다.
  * @returns {{ cpu:string, mem:string, gaps:{x:number,w:number}[], ticks:{x:number,text:string,anchor:string}[], lastCpu:number|null, lastMem:number|null, n:number }|null}
  */
+/**
+ * 추이 그림 틀(시안 Full 604×150 · Narrow 348×130) — 그림 칸 폭 W 로 좁은 화면을 가른다(480 미만).
+ *   좁은 화면: 높이 130(값 칸 90) · 눈금 3개 · 못 읽은 띠 안 글자 없음(시안 Narrow 의 40px 띠에는 글자가 없다).
+ *   넓은 화면: 높이 150(값 칸 110) · 띠가 40px 이상일 때만 ‘못 읽음’(좁은 띠에 넘치지 않게).
+ */
+export function trendBox(W) {
+  const w = Number.isFinite(Number(W)) ? Number(W) : 0;
+  const narrow = w < 480;
+  return { narrow, H: narrow ? 130 : 150, h: narrow ? 90 : 110, gapLabel: (gw) => !narrow && Number(gw) >= 40 };
+}
+
 export function trendView(rows, { w = 560, top = 20, h = 110, now = Date.now(), narrow = false } = {}) {
   // 시각도 numOrNull 로(Number(null) · Number('') 은 0 = 1970년이 된다 — 반증 A13)
   const list = (Array.isArray(rows) ? rows : []).filter((p) => p && numOrNull(p.ts) > 0);
   if (!list.length) return null;
   const t0 = Number(list[0].ts); const t1 = Number(list[list.length - 1].ts);
   const span = Math.max(1, t1 - t0);
-  const x = (ts) => ((Number(ts) - t0) / span) * w;
+  const x = (ts) => (t1 === t0 ? w : ((Number(ts) - t0) / span) * w);   // 점 하나는 오른쪽 끝(눈금과 같은 자리)
   const y = (v) => top + (1 - Math.max(0, Math.min(100, v)) / 100) * h;
   const path = (k) => {
     let s = ''; let pen = false;
@@ -290,6 +314,13 @@ export function trendView(rows, { w = 560, top = 20, h = 110, now = Date.now(), 
     }
     return s.trim();
   };
+  // 앞뒤가 모두 빠진 홀로 읽힌 점 — 경로가 ‘M’ 하나라 아무것도 그려지지 않았다(재반증 문서-2 — 점 하나뿐인 추이 포함). 그 자리에 점으로 그린다
+  const dots = (k) => list.flatMap((p, i) => {
+    const v = numOrNull(p[k]);
+    if (v == null) return [];
+    const prev = i > 0 ? numOrNull(list[i - 1][k]) : null; const next = i < list.length - 1 ? numOrNull(list[i + 1][k]) : null;
+    return prev == null && next == null ? [{ x: Number(x(p.ts).toFixed(1)), y: Number(y(v).toFixed(1)) }] : [];
+  });
   const last = (k) => { for (let i = list.length - 1; i >= 0; i -= 1) { const v = numOrNull(list[i][k]); if (v != null) return v; } return null; };
   // 둘 다 없는 점이 이어진 구간 — 앞뒤 읽힌 점 사이(끝이면 가장자리까지)를 띠로
   const gaps = []; let start = null; let lastOkX = 0;
@@ -299,42 +330,68 @@ export function trendView(rows, { w = 560, top = 20, h = 110, now = Date.now(), 
     if (none) { if (start == null) start = lastOkX; } else { if (start != null && px - start > 0.5) gaps.push({ x: start, w: px - start }); start = null; lastOkX = px; }
   }
   if (start != null && w - start > 0.5) gaps.push({ x: start, w: w - start });
-  return { cpu: path('cpu'), mem: path('mem'), gaps, ticks: trendTicks(t0, t1, { w, now, narrow }), lastCpu: last('cpu'), lastMem: last('mem'), n: list.length, y0: y(0), y50: y(50), y100: y(100), w };
+  return { cpu: path('cpu'), mem: path('mem'), cpuDots: dots('cpu'), memDots: dots('mem'), gaps, ticks: trendTicks(t0, t1, { w, now, narrow }), lastCpu: last('cpu'), lastMem: last('mem'), n: list.length, y0: y(0), y50: y(50), y100: y(100), w };
 }
 
 /**
  * 가로축 눈금(시안 ⑪ — 1440 ‘어제 18시 · 0시 · 6시 · 12시 · 지금’ · 400 ‘어제 18시 · 6시 · 지금’).
- *   왼쪽 끝 = 첫 점의 시(정시로 내림 — 예전 판본과 같은 내림) · 하루 전이면 ‘어제’, 더 전이면 날짜. 오른쪽 끝 = 마지막 점이 지금에서 30분 안이면
- *   ‘지금’, 아니면 그 시각(수집이 멈춘 그림을 ‘지금’ 이라 하지 않는다). 사이 = 시계에 맞춘 6시간 눈금(0 · 6 · 12 · 18시 — 날을 붙이지 않는다) ·
+ *   왼쪽 끝 = 첫 점 이후 첫 정시를 **그 자리**에(첫 점이 정시면 x=0) · 하루 전이면 ‘어제’, 더 전이면 날짜. 오른쪽 끝 = 마지막 점이 지금에서 30분 안이면
+ *   ‘지금’, 아니면 마지막 점 이전 마지막 정시를 그 자리에(수집이 멈춘 그림을 ‘지금’ 이라 하지 않는다). 글자가 놓인 x 는 늘 그 시각이다(반증 3). 사이 = 시계에 맞춘 6시간 눈금(0 · 6 · 12 · 18시 — 날을 붙이지 않는다) ·
  *   좁은 폭은 가운데에 가장 가까운 하나. 글자 폭을 어림해 겹치는 사이 눈금은 뺀다. 예전 판본은 구간을 4등분한 임의 시각이었다(‘12/18 21시 · 03시 …’).
+ *   왼쪽 글자가 오른쪽 반에 놓이면 끝 맞춤 · 끝 글자와 왼쪽 글자가 겹치면 끝 글자를 남긴다 · 정시가 하나도 없는 짧고 오래된 그림(점 하나 포함)은 마지막 점을 분까지(‘15:50’) ·
+ *   왼쪽 반에 글자가 없으면 첫 점을 분까지 x=0 에(겹치지 않을 때만).
  * @returns {{x:number, text:string, anchor:'start'|'middle'|'end'}[]}
  */
 export function trendTicks(t0, t1, { w = 560, now = Date.now(), narrow = false } = {}) {
   const a = Number(t0); const b = Number(t1);
   if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return [];
   const span = Math.max(1, b - a);
-  const x = (ts) => ((ts - a) / span) * w;
+  // 점이 하나뿐(구간 0)이면 그 점은 오른쪽 끝(가장 새 값 자리 — trendView 와 같다)
+  const x = (ts) => (b === a ? w : ((ts - a) / span) * w);
   const HOUR = 3_600_000;
   const nowN = Number(now);
   const ref = Number.isFinite(nowN) ? nowN : b;
   const fresh = Number.isFinite(nowN) && Math.abs(nowN - b) <= TREND_NOW_SLACK_MS;
-  const h0 = new Date(a); h0.setMinutes(0, 0, 0);
-  const start = { x: 0, text: clockTickText(h0.getTime(), ref, true), anchor: 'start' };
-  const end = { x: w, text: fresh ? '지금' : clockTickText(b, ref, true), anchor: 'end' };
-  // 사이 후보 — 첫 점 다음의 정시부터 시가 6 의 배수인 것(지역 시각 · 서머타임에도 시를 직접 본다)
+  // 끝 글자도 **그 시각이 놓인 자리**에(반증 3 — 첫 점 18:40 에 ‘어제 18시’ 를 x=0 에 쓰면 최대 59분 어긋나고 사이 눈금 간격이 고르지 않았다):
+  //   왼쪽 = 첫 점 이후 첫 정시(첫 점이 정시면 그 자리 x=0 — 시안과 같다) · 오른쪽(오래된 끝) = 마지막 점 이전 마지막 정시. 정시가 없으면(1시간 안 구간) 그 끝 글자를 쓰지 않는다.
+  const fl = (ts) => { const d = new Date(ts); d.setMinutes(0, 0, 0); return d.getTime(); };
+  // 서머타임이 끝나는 날의 겹치는 1시간: setMinutes 는 같은 지역 시각 둘 중 **앞의 것**으로 풀어 s0 가 첫 점보다 앞(그림 밖)이 되고,
+  //   e0 는 한 시간 앞의 정시가 된다(재반증 가-1 — Warsaw 두 번째 02:30 에서 x=-90). 절대 시각으로 한 시간씩 밀어 맞춘다(평소에는 한 번도 돌지 않는다).
+  let s0 = fl(a) === a ? a : fl(a) + HOUR;
+  while (s0 < a) s0 += HOUR;
+  let e0 = fl(b);
+  while (e0 + HOUR <= b) e0 += HOUR;
+  // 오른쪽 반에 놓인 왼쪽 글자는 끝 맞춤(짧은 창에서 x≈w 에 시작 맞춤이면 오른쪽 여백을 넘어 잘렸다 — 재반증 가-3 덧붙임)
+  const start = s0 <= b ? { x: x(s0), text: clockTickText(s0, ref, true), anchor: x(s0) > w / 2 ? 'end' : 'start' } : null;
+  const end = fresh ? { x: w, text: '지금', anchor: 'end' } : (e0 >= a && (!start || e0 > s0) ? { x: x(e0), text: clockTickText(e0, ref, true), anchor: 'end' } : null);
+  // 사이 후보 — 왼쪽 글자 다음 정시부터 시가 6 의 배수인 것(지역 시각 · 서머타임에도 시를 직접 본다) · 오래된 끝 글자의 정시보다 앞
   const marks = [];
-  const m = new Date(a); m.setMinutes(0, 0, 0); m.setTime(m.getTime() + HOUR);
-  for (let i = 0; m.getTime() < b && i < 24 * 8; i += 1, m.setTime(m.getTime() + HOUR)) if (m.getHours() % 6 === 0) marks.push(m.getTime());
+  const lim = end && !fresh ? e0 : b;
+  const m = new Date(s0 + HOUR);
+  for (let i = 0; m.getTime() < lim && i < 24 * 8; i += 1, m.setTime(m.getTime() + HOUR)) if (m.getHours() % 6 === 0) marks.push(m.getTime());
   const mid = a + span / 2;
   const pick = narrow && marks.length ? [marks.reduce((p, c) => (Math.abs(c - mid) < Math.abs(p - mid) ? c : p))] : marks;
-  const out = [start];
+  const out = start ? [start] : [];
   const ext = (t) => { const tw = tickTextWidth(t.text); return t.anchor === 'start' ? [t.x, t.x + tw] : t.anchor === 'end' ? [t.x - tw, t.x] : [t.x - tw / 2, t.x + tw / 2]; };
   const clear = (t, o) => { const [l, r] = ext(t); const [ol, or] = ext(o); return r + TICK_PAD_PX <= ol || or + TICK_PAD_PX <= l; };
   for (const ts of pick) {
     const t = { x: x(ts), text: clockTickText(ts, ref, false), anchor: 'middle' };
-    if (clear(t, end) && out.every((o) => clear(t, o))) out.push(t);
+    if ((!end || clear(t, end)) && out.every((o) => clear(t, o))) out.push(t);
   }
-  out.push(end);
+  // 끝 글자와 왼쪽 글자가 겹치면 **끝 글자를 남긴다** — ‘지금’ · 마지막 정시가 이 그림이 언제 값인지 알려 준다(재반증 가-3: 최신 그림에서 ‘지금’ 이 빠졌다)
+  if (end) { if (start && out.length === 1 && !clear(end, start)) out[0] = end; else out.push(end); }
+  // 정시가 하나도 없는 짧고 오래된 그림(점 하나 포함) — 마지막 점의 시각을 분까지 그 자리에(재반증 가-2: 글자가 하나도 없어 언제 값인지 알 수 없었다)
+  // 오래된 그림에 끝 글자가 없으면(정시가 없거나 그 정시가 왼쪽 글자로 쓰였다) 마지막 점의 시각을 분까지 오른쪽 끝에 — 언제 멈춘 값인지 보이게(3차 반증 참고: 15:40~16:20 → ‘16시’ 하나뿐).
+  //   다른 글자와 겹치면 넣지 않고, 글자가 하나도 없을 때는 늘 넣는다
+  if (!fresh && !end) {
+    const em = { x: w, text: clockMinuteText(b, ref), anchor: 'end' };
+    if (!out.length || out.every((o) => clear(em, o))) out.push(em);
+  }
+  // 왼쪽 반에 글자가 하나도 없으면(정시가 없는 짧은 구간 · 끝 글자에 밀린 왼쪽 글자) 첫 점의 시각을 분까지 x=0 에 — 짧은 구간이 폭 전체로 늘어나 그려져도 어디서 시작했는지 보이게(재촬영 E3: ‘19:40’ 하나뿐이었다)
+  if (b > a && !out.some((o) => o.x <= w / 2)) {
+    const st = { x: 0, text: clockMinuteText(a, ref), anchor: 'start' };
+    if (out.every((o) => clear(st, o))) out.unshift(st);
+  }
   return out;
 }
 /** 눈금 글자 폭 어림(10px 글꼴 — 한글 10 · 그 밖 6). 겹침 판정에만 쓴다. */
