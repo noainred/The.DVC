@@ -27,6 +27,7 @@ import { DEMO_ONLY_REASON } from '../auth/demoGuest.js'; // v2.720(감사 B2-01)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
 import { setRateCadence, lastRateResult } from './rates.js';   // v2.742 DEV-06: 처리량 간격 상한을 주기에 맞춘다
 import { nextLoopTurn } from '../util/timeSlice.js';
+import { heldMark } from '../util/sendGuard.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
 
 const CONCURRENCY = Math.max(1, Math.min(16, Number(process.env.SANSW_CONCURRENCY) || 4));
@@ -287,7 +288,7 @@ export async function collectDeviceNow(id, { demoOnly = false, flush = true } = 
  */
 // v2.770(점검 R5-E3-3): 테스트 수집은 `noRates` — 실장비 id(b.id)로 돌아도 처리량 기준값(rates._prev·_last)을 덮지 않는다.
 //   id 는 바꾸지 않는다 — 결과 매칭(testRuns·엣지 대행 sanswitch-test-result)은 run id 이고 device.id 를 쓰지 않는다. 임시 id 로 우회하면 _prev 에 테스트마다 항목이 쌓인다.
-export async function testDeviceConnection(device, { timeoutMs = 60_000, trace = null, verbose = false, ranOn = '중앙' } = {}) {
+export async function testDeviceConnection(device, { timeoutMs = 60_000, trace = null, verbose = false, ranOn = '중앙', maySend = null } = {}) {
   const t0 = Date.now();
   const tracer = makeTracer(t0);
   const say = (m, lv = 'info') => { tracer.push(m, lv); try { trace?.(m, lv); } catch { /* */ } };
@@ -307,7 +308,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     if (!pre.ok) { phase = pre.phase; throw new Error(pre.reason); }
     phase = rest ? 'rest' : 'ssh-handshake';
     if (rest) {
-      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true }), '테스트 타임아웃');
+      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true, maySend }), '테스트 타임아웃');
       say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'}`);
       return done({ ok: true, snap: summary(snap), cliRaw: [], phase: 'done' });
     }
@@ -315,14 +316,14 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     // v2.741(감사 DEV-02 후속): 세션 예산은 테스트 시한보다 짧아야 한다 — 기본 예산(100초)이 테스트 시한(60초)보다 길면 예산 가드가
     //   발동하기 전에 시한이 먼저 던져 모은 출력이 통째로 버려진다. 남는 10초는 세션 정리·요약 몫이다.
     const budgetMs = Math.max(5_000, timeoutMs - 10_000);
-    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true }), '테스트 타임아웃');
+    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true, maySend }), '테스트 타임아웃');
     say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'} (${Date.now() - t0}ms)`);
     return done({ ok: true, snap: summary(snap), cliRaw: raw, phase: 'done' });
   } catch (e) {
     const reason = e.message || String(e);
     const c = classifyFailure(reason, phase, { agentDelegated: !!String(device.agent || '').trim(), ranOn });
     say(`실패(${c.phase}): ${reason}`, 'error');
-    return done({ ok: false, reason, phase: c.phase, hint: c.hint });
+    return done({ ok: false, reason, phase: c.phase, hint: c.hint, ...heldMark(e) });
   }
 }
 

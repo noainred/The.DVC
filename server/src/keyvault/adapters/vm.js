@@ -33,7 +33,8 @@ import { listSettingsLoadErrors } from '../../util/settingsLoadError.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { passwordInput, nameInput, secretGiven, sameUser, failedLogin } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, SIG, IDENT, identOf, reachOf, OTHERS_WAIT } from './common.js';
+import { refOf, SIG, IDENT, identOf, reachOf, OTHERS_WAIT, HELD_BACK } from './common.js';
+import { isWithheld, sendGate } from '../../util/sendGuard.js';
 import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
@@ -310,7 +311,7 @@ const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError' 
  *   VM 단위 정지 기록은 **지금 저장돼 쓰이는 계정일 때만** 쓰고 지운다(아직 저장하지 않은 계정이 주기 수집의 기록을 바꾸지 않게).
  * @returns {Promise<{ok:boolean, kind:string, reason:string}>} 원격 오류의 원문은 싣지 않는다
  */
-async function loginOnce(vc, v, creds0, { cfg = null } = {}) {
+async function loginOnce(vc, v, creds0, { cfg = null, maySend = null } = {}) {
   if (busy.has(v.id)) return { ok: false, kind: 'busy', reason: '이 VM 은 지금 확인하고 있습니다 — 잠시 뒤 다시 하세요' };
   busy.add(v.id); const { creds, isCfg } = cfgOrInput(cfg, creds0, { typed: true }); const c = new VimSoapClient(vc.reg); let run = null;
   try {
@@ -322,8 +323,9 @@ async function loginOnce(vc, v, creds0, { cfg = null } = {}) {
       const bw = run.blockedWhy(g, vc.id, creds); if (bw) return { ok: false, kind: 'blocked', reason: manualBlockedText(bw) };
       const dev = vmDev(vc, v, creds); const gen0 = run.begin(g, vc.id, creds);
       const passed = () => { run.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); };
-      try { await validateGuestCreds(c, moref, creds, { authManager: managers?.authManager || null }); passed(); return { ok: true, kind: 'ok', reason: '' }; }
+      try { await validateGuestCreds(c, moref, creds, { authManager: managers?.authManager || null, onAsk: () => sendGate(maySend)?.ask() }); passed(); return { ok: true, kind: 'ok', reason: '' }; }
       catch (e) {
+        if (isWithheld(e)) return { ok: false, kind: 'withheld', withheld: true, reason: e.message };
         if (isGpuAuthError(e)) { if (isCfg) gpuAuthGuard.markAuthStopped(dev.id, dev, '게스트 로그인 실패 — 계정/비밀번호 확인'); await run.reject(g, vc.id, '게스트 로그인 실패', v.id); return { ok: false, kind: 'auth', reason: 'VM 이 로그인을 거부했습니다(계정 이름 · 비밀번호를 확인하세요)' }; }
         if (guestLogonAccepted(e)) passed();
         const kind = e?.unsupported ? 'unsupported' : isTimeout(e) ? 'timeout' : guestErrorKind(e); return { ok: false, kind, reason: ERROR_TEXT[kind] || ERROR_TEXT.error, ...(kind === 'timeout' ? { passwordSent: true } : {}) };   // 게스트에 넘긴 뒤 답이 없다 — 거부였을 수 있다
@@ -335,14 +337,14 @@ async function loginOnce(vc, v, creds0, { cfg = null } = {}) {
 /** 확인에 성공한 자격을 기억한다 — 이 VM · (공용 계정이면) 그 묶음. */
 const noteProved = (vc, v, win, creds, shared) => { prove(v.id, creds); if (shared) prove(groupIdOf(vc.id, win), creds, t(v.name)); };
 
-export async function test(id, { by = '' } = {}) {
+export async function test(id, { by = '', maySend = null } = {}) {
   void by; const le = loadError(); if (le) return no(le.code, le.reason, 503);
   const ctx = ctxOf({ fresh: true }); const v = findVm(ctx, id); if (!v) return no('not-found', 'VM 을 찾을 수 없습니다.', 404);
   const vc = ctx.vcOf(v.vcenterId); if (vc.issue === 'unreadable') return no('settings-unreadable', vc.issueText, 503);
   const block = blockAt(vc, v); if (block.why) return no('cannot-verify', `${block.why} — 접속을 확인할 수 없습니다.`, 409, block.later ? { later: true } : {});
   const u = useOf(vc, v); if (!u.creds) return no('no-account', u.raw ? `${LINUX_ONLY} — 이 VM 에 쓰이는 계정이 없습니다.` : '이 VM 에 쓰이는 계정이 없습니다.');
   if (!u.creds.password && !u.bare) return no('cannot-verify', `${EMPTY_PW} — 비밀번호를 다시 넣으세요.`);
-  const r = await loginOnce(vc, v, u.creds, { cfg: u.creds }); if (r.ok) noteProved(vc, v, u.win, u.creds, !u.own);
+  const r = await loginOnce(vc, v, u.creds, { cfg: u.creds, maySend }); if (r.withheld) return r; if (r.ok) noteProved(vc, v, u.win, u.creds, !u.own);
   return { ok: r.ok, kind: r.kind, reason: r.reason, account: u.creds.username, who: u.creds.username, ...(r.passwordSent ? { passwordSent: true } : {}) };
 }
 
@@ -428,7 +430,7 @@ function targetIn(ctx, v, expectAddr, tail) {
 /**
  * VM 전용 계정 저장. verify !== false 면 자격이 바뀔 때 저장 전에 그 VM 에 한 번 로그인하고, 실패하면 저장하지 않는다. 직접 붙을 수 없는 VM 은 까닭을 말하고 거절한다(끄면 ‘미확인’ 으로 저장).
  */
-export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
+export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null, maySend = null } = {}) {
   void by; const tail = '저장하지 않았습니다.'; const g = openTarget(id, expectAddr, tail, dryRun); if (!g.ok) return g;
   const c = credInput(input || {}, { win: g.u.win, before: g.before }); if (!c.ok) return c;
   const name = t(g.v.name) || g.v.id; const check = c.changed && verify !== false; const block = check ? testBlock(g.vc, g.v) : '';
@@ -437,7 +439,7 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
   const about = say(storeNote(g.stores), leftNote(g.left)); if (dryRun) return { ok: true, dry: true, effect: { uses: 1, ...(about ? { note: about } : {}) } };
   let verified = null; let at = g;
   if (check) {
-    const r = await loginOnce(g.vc, g.v, { username: c.username, password: c.password }, { cfg: g.u.creds });
+    const r = await loginOnce(g.vc, g.v, { username: c.username, password: c.password }, { cfg: g.u.creds, maySend }); if (r.withheld) return { ...HELD_BACK };
     if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(name, r) });
     verified = { server: name, ok: true };
     at = openTarget(id, expectAddr, tail, false); if (!at.ok) return { ...at, verified };   // 확인하는 사이 VM 이 사라졌거나 누가 고쳤으면 덮지 않는다
@@ -519,7 +521,7 @@ const byName = (a, b) => t(a.name).localeCompare(t(b.name), 'ko', { numeric: tru
  * skip · wait — 가져오기만 넘긴다: skip = 다른 대기가 기다리는 대상(확인할 후보에서 뺀다) · wait = 확인할 길이 나중에 생기면 확인 없이 저장하지 않는다.
  * vCenter 공용 계정 저장(OS 마다 하나). 자격이 바뀌고 직접 붙을 수 있는 VM 이 있으면 그중 한 대(verifyId)에 먼저 로그인한다 — 고르지 않았으면 후보를 돌려준다. 하나도 없으면 까닭과 함께 ‘미확인’ 으로 저장한다.
  */
-export async function saveGroup({ groupId, base = '', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, skip = null, wait = false } = {}) {
+export async function saveGroup({ groupId, base = '', input = {}, verifyId = '', by = '', dryRun = false, still = () => null, maySend = null, skip = null, wait = false } = {}) {
   void by; const tail = '저장하지 않았습니다.'; const g = openGroup(groupId, base, tail, dryRun); if (!g.ok) return g;
   const c = credInput(input || {}, { win: g.win, before: g.before }); if (!c.ok) return c;
   const about = say(g.own ? `VM 전용 계정이 있는 ${g.own}대는 그대로 자기 계정을 씁니다` : '', storeNote(g.stores), leftNote(g.left)); const effect = { uses: g.uses, ...(about ? { note: about } : {}) };
@@ -537,7 +539,7 @@ export async function saveGroup({ groupId, base = '', input = {}, verifyId = '',
   if (dryRun) return { ok: true, dry: true, effect, ...(why ? { unverified: true, note: `저장 전에 확인할 수 없습니다 — ${why}.` } : {}) };
   let verified = null; let at = g;
   if (pick) {
-    const name = t(pick.name) || pick.id; const r = await loginOnce(g.vc, pick, { username: c.username, password: c.password }, { cfg: useOf(g.vc, pick).creds });
+    const name = t(pick.name) || pick.id; const r = await loginOnce(g.vc, pick, { username: c.username, password: c.password }, { cfg: useOf(g.vc, pick).creds, maySend }); if (r.withheld) return { ...HELD_BACK };
     if (!r.ok) return no(r.kind === 'busy' ? 'busy' : 'verify-failed', `${name} 에 이 계정으로 확인하지 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(name, r) });
     verified = { server: name, ok: true };
     at = openGroup(groupId, base, tail, false); if (!at.ok) return at;

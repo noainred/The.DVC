@@ -23,6 +23,7 @@ import { retryTransient } from '../util/resilientFetch.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스
 // v2.612(SEC2612-03): 로그인 본문(비밀번호)·토큰 헤더가 교차 출처 리다이렉트를 따라가지 않게 — 같은 상대만 따른다.
 import { bmcFetch } from './redfish.js';
+import { guardSend, sendGate } from '../util/sendGuard.js';
 
 // 동시성 제한 실행기 — 고RTT OME에서 장치별 전력 조회를 직렬(N×RTT)이 아닌 병렬(캡)로.
 // v2.579(ARCH-01): 본문은 `util/pool.js poolSettled`(항목별 격리)와 같다 — 사본을 지우고 별칭만 남긴다.
@@ -55,6 +56,7 @@ export class OmeClient {
     this.password = entry.password;
     this.token = null;
     this.sessionHref = null;
+    this.gate = null;   // 비밀번호를 싣는 요청 앞에서 묻는 문(util/sendGuard.js) — Basic 이 한 번 통하면 뗀다
     this.basic = 'Basic ' + Buffer.from(`${entry.username}:${entry.password}`).toString('base64');
   }
 
@@ -73,22 +75,24 @@ export class OmeClient {
       headers: this.#headers(),
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(config.idrac.timeoutMs),
-      dispatcher,
+      dispatcher: this.token ? dispatcher : guardSend(dispatcher, this.gate),
     });
+    this.gate = null;
     if (res.status === 401) throw new Error('OME 인증 실패 (사용자/비밀번호 확인)');
     if (!res.ok) throw new Error(`OME ${pathname} -> ${res.status} ${res.statusText}`);
     return res.status === 204 ? null : res.json();
   }
 
   /** once — 비밀번호를 한 번만 보낸다: 세션 로그인이 거부되거나 판정이 없으면 Basic 으로 다시 보내지 않고 던진다(세션 주소가 없는 옛 판 404 · 405 · 501 만 Basic). */
-  async login({ once = false } = {}) {
+  async login({ once = false, maySend = null } = {}) {
+    this.gate = sendGate(maySend);
     try {
       const res = await bmcFetch(`${this.base}/api/SessionService/Sessions`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ UserName: this.username, Password: this.password, SessionType: 'API' }),
         signal: AbortSignal.timeout(config.idrac.timeoutMs),
-        dispatcher,
+        dispatcher: guardSend(dispatcher, this.gate),
       });
       if (res.ok) {
         this.token = res.headers.get('x-auth-token') || res.headers.get('X-Auth-Token');
@@ -210,11 +214,11 @@ export async function fetchOmeDevices(entry) {
 }
 
 /** Quick connectivity test: login + device count + sample power. */
-export async function testOme(entry, { once = false } = {}) {
+export async function testOme(entry, { once = false, maySend = null } = {}) {
   const c = new OmeClient(entry);
   const started = Date.now();
   // 고RTT 블립으로 '연결 실패' 오판되지 않도록 로그인은 1회 재시도.
-  await (once ? c.login({ once: true }) : retryTransient(() => c.login()));
+  await (once ? c.login({ once: true, maySend }) : retryTransient(() => c.login()));
   try {
     const devices = await c.listDevices();
     let sampleWatts = null;

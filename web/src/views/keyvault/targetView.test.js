@@ -70,6 +70,10 @@ describe('접속 시험 — 한 대씩 · 계정마다 한 번 · 거부되면 �
     const done = await V.runTests(V.testPlan([row({ ref: 'bm:1', name: 'a' }), row({ ref: 'bm:2', name: 'b' }), row({ ref: 'bm:3', acct: 'kv_3' }), row({ ref: 'bm:4', acct: 'kv_4' }), row({ ref: 'vm:5', name: 'v', level: 'group', acct: 'g' }), row({ ref: 'vm:6', level: 'group', acct: 'g' }), row({ ref: 'bm:7', acct: 'kv_7' })]), s.f);
     expect(s.sent).toEqual(['bm:1', 'bm:3', 'bm:4', 'vm:5', 'bm:7']); for (const i of [1, 5]) expect(done[i].result.reason).toBe('이 계정은 이미 정지돼 있어 보내지 않았습니다(계정 잠금 방지).'); expect(V.testSummary(done)).toMatchObject({ ok: 0, bad: 1, held: 6, unknown: 0, text: '접속됨 0 · 실패 1 · 보내지 않음 6' }); expect(V.testSummary(done.slice(0, 2)).tone).toBe('warn');
   });
+  it('붙어 보는 사이 대상이 바뀌어 보내지 않은 것(slipped) — 실패가 아니라 ‘보내지 않음’ 이고, 같은 계정의 뒤 대상은 이어 간다', async () => {
+    const s = sender({ 'bm:1': { ok: false, kind: 'slipped', code: 'slipped', reason: '바뀜' }, 'bm:2': ok }); const done = await V.runTests(V.testPlan([row({ ref: 'bm:1' }), row({ ref: 'bm:2' })]), s.f);
+    expect(s.sent).toEqual(['bm:1', 'bm:2']); expect(V.resultText(done[0].result)).toEqual({ tone: 'muted', chip: '보내지 않음', why: '바뀜' }); expect(V.testSummary(done)).toMatchObject({ ok: 1, bad: 0, held: 1 });
+  });
   it('응답을 못 받으면 거부였을 수도 있다 — 결과 모름으로 두고 그 계정을 멈춘다 · 접속만 못 한 것은 멈추지 않는다', async () => {
     const s = sender({ 'bm:1': { ok: true, connected: false, kind: 'connect', reason: '시한' }, 'bm:2': new Error('timeout'), 'bm:3': ok });
     const done = await V.runTests(V.testPlan([row({ ref: 'bm:1' }), row({ ref: 'bm:2' }), row({ ref: 'bm:3' })]), s.f); expect(s.sent).toEqual(['bm:1', 'bm:2']);

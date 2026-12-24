@@ -31,6 +31,7 @@ import { dedupNicPorts } from './nicPorts.js'; // v2.728: 같은 물리 포트(N
 import { partHealthRollup } from './invView.js'; // v2.731 A2-02: 하위 시스템 롤업 = 원소 partState(못 읽음을 OK 로, Critical 을 Warning 으로 접지 않는다)
 import { trustedRedirect } from '../util/resilientFetch.js'; // v2.612 SEC2612-03
 import { fetchMarked, markSent } from '../util/notSent.js';
+import { guardSend, sendGate } from '../util/sendGuard.js';
 import { ssrfBlockReason } from '../util/ssrfBlock.js'; // v2.612 SEC2612-03
 import { BIOS_KEYS } from './biosKeys.js'; // v2.973: 엣지 축약 인벤토리 · 중앙 수신 정제와 같은 목록
 import { lifePctOf } from './partLife.js';   // v3.51 부품 수명(⑧) — SSD 잔여 수명 판정 하나
@@ -304,9 +305,10 @@ async function rawGet(base, pathname, username, password, timeoutMs = config.idr
  *   ③ 알려 주지 않으면 Redfish 표준 로그인(세션 만들기) — 그 주소가 없는 장비(404 · 405 · 501)만 Basic. 통한 방식을 기억해 뒤따르는 읽기도 그 방식으로 간다.
  *   ⚠ 실제 장비가 무엇을 알려 주는지는 확인하지 못했다(가짜 장비로만). 거부(401 · 세션은 400 · 401 · 403)만 authFailed 이고, 바쁨(5xx · 429) · 닿지 않음은 거부로 말하지 않는다.
  */
-export async function loginSingle(entry) {
+export async function loginSingle(entry, { maySend = null } = {}) {
   const base = String(entry?.host || '').replace(/\/+$/, ''); const { username, password } = entry; const key = `${base}\0${username}\0${pwFingerprint(password)}`; const probe = '/redfish/v1/Chassis';
-  const send = (path, headers = {}, method = 'GET', body) => bmcFetch(`${base}${path}`, { method, headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body, signal: AbortSignal.timeout(config.idrac.timeoutMs), dispatcher });
+  const secret = guardSend(dispatcher, sendGate(maySend));   // 비밀을 실은 요청만 — 쓰기 직전에 아직 보내도 되는지 묻는다(util/sendGuard.js)
+  const send = (path, headers = {}, method = 'GET', body, via = dispatcher) => bmcFetch(`${base}${path}`, { method, headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body, signal: AbortSignal.timeout(config.idrac.timeoutMs), dispatcher: via });
   const drain = async (r) => { try { await r.body?.cancel?.(); } catch { /* */ } };
   const judge = (r, rejects) => {
     if (r.status >= 500 || r.status === 429) throw Object.assign(new Error(`iDRAC 로그인 단계 일시 오류(응답 ${r.status}) — 자격증명 거부로 보지 않는다`), { sessionTransient: true, status: r.status });
@@ -319,13 +321,13 @@ export async function loginSingle(entry) {
     const basic = r.status === 401 && /(?:^|,)\s*basic\b/i.test(www); challenge = r.status === 401 && !basic ? parseDigestChallenge(www) : null; how = basic ? 'basic' : challenge ? 'digest' : 'session';   // 둘 다 알려 주면 주기 수집이 먼저 쓰는 Basic
   }
   if (how === 'session') {
-    const r = await send('/redfish/v1/SessionService/Sessions', {}, 'POST', JSON.stringify({ UserName: username, Password: password }));
+    const r = await send('/redfish/v1/SessionService/Sessions', {}, 'POST', JSON.stringify({ UserName: username, Password: password }), secret);
     const token = r.headers.get('x-auth-token'); const location = r.headers.get('location') || ''; await drain(r); judge(r, [400, 401, 403]);
     if (r.ok && token) { touchAuthCache(key, { mode: 'session', token, location, base }); return; }
     if (r.ok || (r.status !== 404 && r.status !== 405 && r.status !== 501)) throw Object.assign(new Error(`iDRAC 세션을 만들지 못했습니다(응답 ${r.status})`), { status: r.status });
     how = 'basic';
   }
-  const r = await send(probe, { Authorization: how === 'digest' ? buildDigestHeader({ username, password, method: 'GET', uri: probe, challenge }) : basicHeader(username, password) });
+  const r = await send(probe, { Authorization: how === 'digest' ? buildDigestHeader({ username, password, method: 'GET', uri: probe, challenge }) : basicHeader(username, password) }, 'GET', undefined, secret);
   await drain(r); judge(r, [401]); if (r.status === 403) throw Object.assign(new Error(`Redfish ${probe} -> 403 ${r.statusText}`), { status: 403 });   // 같은 답을 들으려고 비밀번호를 한 번 더 싣지 않는다
   touchAuthCache(key, how === 'digest' ? { mode: 'digest', challenge } : { mode: 'basic' });
 }

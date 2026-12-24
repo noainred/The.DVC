@@ -31,9 +31,9 @@ import { credHashOf, isUnreadStop, isAuthFailureText, isPeerRejectText } from '.
 import { credFingerprintParts } from '../../util/credFingerprint.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { numOrNull } from '../../util/numOrNull.js';
-import { passwordInput, nameInput, secretGiven, sameUser } from '../ops.js';
+import { passwordInput, nameInput, secretGiven, sameUser, failedLogin } from '../ops.js';
 import { fileSealRefusal } from '../own.js';
-import { refOf, NO_CORP, SIG, IDENT, identOf, reachOf } from './common.js';
+import { refOf, NO_CORP, SIG, IDENT, identOf, reachOf, HELD_BACK } from './common.js';
 import { attemptKey } from '../attemptKey.js';
 import { credSig } from '../accounts.js';
 import { SEEN, markOf } from '../seen.js';
@@ -66,7 +66,7 @@ const STORES = Object.freeze({
     edgeLastOf: (d, ctx) => { const x = ctx.cvpEdge().get(`${d.id}\n${lc(d.agent)}`); return x ? { ...cvpLast(x), stop: x.authStopped || null, pushedAt: ms(x.pushedAt) } : null; },
     /** 엣지의 거부가 지금 자격의 것인가 — 거부한 때, 또는 엣지가 새 값을 받고도 남을 만큼 지난 보고인가. */
     edgeStopMine: (d, last, settled) => settled > 0 && (Math.max(ms(last.stop.at), ms(last.stop.since)) >= settled || last.pushedAt >= settled + ms(cvpSettings().intervalMs) + cvpSpan()),
-    login: async (d, p, { stored }) => cvpResult(await testServerConnection({ ...d, id: stored ? d.id : undefined, authMode: p.auth, username: p.username, password: undefined, token: undefined, [p.auth]: p.secret }), p.secret),
+    login: async (d, p, { stored, maySend }) => cvpResult(await testServerConnection({ ...d, id: stored ? d.id : undefined, authMode: p.auth, username: p.username, password: undefined, token: undefined, [p.auth]: p.secret }, { maySend }), p.secret),
   }),
   san: Object.freeze({
     key: 'san', sub: 'SAN 스위치', what: 'SAN 스위치', tool: 'SAN 스위치', file: 'sanswitch-devices.json', auths: Object.freeze(['password']), guard: sanAuthGuard,
@@ -80,7 +80,7 @@ const STORES = Object.freeze({
     edgeLastOf: (d) => { const x = edgeSanSwitchSnapshotFor(d.id); return x ? { ...sanLast(x), stop: x.extra?.authStopped || null, fp: x.extra?.credFp || null, pushedAt: ms(x.pushedAt) } : null; },
     /** SAN 은 엣지가 거부된 자격의 지문을 함께 올린다 — 그것과 지금 값을 견준다. */
     edgeStopMine: (d, last) => { const f = credFingerprintParts(d.username, d.password); return !!last.fp && last.fp.user === f.user && last.fp.len === f.len && last.fp.hash === f.hash; },
-    login: async (d, p) => sanResult(await testDeviceConnection({ ...SAN.normalizeDeviceInput(d), username: p.username, password: p.secret, singlePasswordAttempt: true }), p.secret),
+    login: async (d, p, { maySend }) => sanResult(await testDeviceConnection({ ...SAN.normalizeDeviceInput(d), username: p.username, password: p.secret, singlePasswordAttempt: true }, { maySend }), p.secret),
   }),
 });
 const ALL = Object.freeze(Object.values(STORES));
@@ -106,22 +106,24 @@ function sanLast(x) {
 
 const scrub = (v, secret) => { const s = String(v || '').replace(/\s+/g, ' '); return (typeof secret === 'string' && secret.length >= 4 ? s.split(secret).join('***') : s).slice(0, 160); };
 const REJECTED = Object.freeze({ ok: false, kind: 'auth-rejected', reason: '로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).' });
+const sentOf = (r) => (r?.passwordSent ? { passwordSent: true } : {});
+const WITHHELD = Object.freeze({ ok: false, kind: 'withheld', withheld: true, reason: '' });
 function cvpResult(r, secret) {
-  if (r?.ok) return { ok: true, kind: 'ok', reason: '' };
+  if (r?.ok) return { ok: true, kind: 'ok', reason: '' }; if (r?.withheld) return { ...WITHHELD };
   const why = String(r?.reason || '');
   if (isPeerRejectText(why)) return { ok: false, kind: 'tls', reason: 'CVP 의 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.' };
   if (r?.authFailed) return { ...REJECTED };
   if (why.startsWith('로그인은 됐지만')) return { ok: false, kind: 'read-failed', reason: scrub(why, secret) };
-  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(why, secret)})` };
+  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(why, secret)})`, ...sentOf(r) };
 }
 function sanResult(r, secret) {
-  if (r?.ok) return { ok: true, kind: 'ok', reason: '' };
+  if (r?.ok) return { ok: true, kind: 'ok', reason: '' }; if (r?.withheld) return { ...WITHHELD };
   const why = String(r?.reason || '');
   if (isPeerRejectText(why)) return { ok: false, kind: 'hostkey', reason: '스위치의 호스트키 · 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.' };
   const inside = /^switchshow: /.test(why);   // 로그인한 뒤 필수 명령이 실패했다 — 그 안의 ‘permission denied’ 는 계정 거부가 아니다
   if (!inside && isAuthFailureText(why)) return { ...REJECTED };   // phase ‘ssh-auth’ 만으로 가르지 않는다 — 인증 단계의 시한 초과도 같은 값이다
   if (inside || r?.phase === 'exec' || r?.phase === 'parse') return { ok: false, kind: 'read-failed', reason: `로그인은 됐지만 스위치 정보를 읽지 못했습니다(${scrub(why, secret)})` };
-  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(why, secret)})` };
+  return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(why, secret)})`, ...sentOf(r) };
 }
 
 /* ── 못 읽음 · 찾기 ──────────────────────────────────────────── */
@@ -316,10 +318,10 @@ function effectOf(st, d, p) {
 
 /** 같은 장비에 확인 접속을 겹치지 않는다 — 두 번 누른 저장이 틀린 비밀번호를 두 번 보내지 않게. */
 const _busy = new Set();
-async function loginOnce(st, d, p) {
+async function loginOnce(st, d, p, maySend = null) {
   const k = okKey(st, d); if (_busy.has(k)) return { ok: false, busy: true };
   _busy.add(k);
-  try { return await st.login(d, p, { stored: !!p.stored }); } catch (e) { return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(e?.message || e, p.secret)})` }; } finally { _busy.delete(k); }
+  try { return await st.login(d, p, { stored: !!p.stored, maySend }); } catch (e) { return { ok: false, kind: 'connect', reason: `접속하지 못했습니다(${scrub(e?.message || e, p.secret)})` }; } finally { _busy.delete(k); }
 }
 const BUSY = () => no('busy', '이 장비에 이미 접속하고 있습니다 — 끝난 뒤 다시 하세요.');
 
@@ -327,7 +329,7 @@ const BUSY = () => no('busy', '이 장비에 이미 접속하고 있습니다 �
  * 장비의 계정 저장. verify !== false 면 저장 전에 새 자격으로 한 번 로그인한다 — 이 포탈이 붙지 않는 장비(엣지 수집 · 데모)는 확인을 끄지 않으면 거절한다.
  * 넣은 것이 지금과 같으면(비밀을 넣지 않고 이름도 같음) 쓰지 않는다.
  */
-export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null } = {}) {
+export async function saveOwn({ id, expectAddr = null, input = {}, verify = true, by = '', dryRun = false, probe = false, still = () => null, maySend = null } = {}) {
   void by;   // 감사는 라우트가 남긴다 — 두 등록부에는 ‘누가’ 칸이 없다
   const g = pick(id, expectAddr); if (!g.ok) return g; const { st, d } = g; const label = t(d.name, 64) || t(d.host);
   if (isCentralOwned(d)) return no('central-managed', CENTRAL_OWNED);
@@ -338,8 +340,8 @@ export async function saveOwn({ id, expectAddr = null, input = {}, verify = true
   if (!p.changed) return { ok: true, unchanged: true, effect };
   let verifiedAt = 0; const was = credText(st, d);
   if (check) {
-    const r = await loginOnce(st, d, p); if (r.busy) return BUSY();
-    if (!r.ok) return no('verify-failed', `${label} 에 이 ${p.auth === 'token' ? '토큰' : '계정'}으로 ${r.kind === 'read-failed' ? '확인하지' : '로그인하지'} 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: { server: label, ok: false, kind: r.kind } });
+    const r = await loginOnce(st, d, p, maySend); if (r.busy) return BUSY(); if (r.withheld) return { ...HELD_BACK };
+    if (!r.ok) return no('verify-failed', `${label} 에 이 ${p.auth === 'token' ? '토큰' : '계정'}으로 ${r.kind === 'read-failed' ? '확인하지' : '로그인하지'} 못해 저장하지 않았습니다 — ${r.reason}`, 409, { verified: failedLogin(label, r) });
     verifiedAt = Date.now();
     if (probe) { const at = verifiedAt; return { ok: true, probed: true, verified: { server: label, ok: true }, seen: () => { const x = st.raw(d.id); if (x && st.secretOf(x) === p.secret) noteOk(st, x, at); } }; }
   }
@@ -381,16 +383,16 @@ export async function saveGroup() { return no('no-group', NO_GROUP); }
 export async function removeGroup() { return no('no-group', NO_GROUP); }
 
 /** 저장된 자격으로 한 번 — 저장된 주소에만 붙고, 거부돼도 다시 시도하지 않는다. */
-export async function test(id, { by = '' } = {}) {
+export async function test(id, { by = '', maySend = null } = {}) {
   void by;
   const g = pick(id); if (!g.ok) return g; const { st, d } = g;
   const block = blockWhy(st, d) || (st.secretOf(d) ? '' : lostSecret(st, d) ? '저장된 값을 풀지 못해 접속하지 않았습니다.' : '저장된 계정이 없습니다.'); if (block) return no('cannot-verify', block);
   const p = { auth: st.authOf(d), username: st.userOf(d), secret: st.secretOf(d), given: false, stored: true };
   const issue = st.issue(st.bodyOf(d, p), d); if (issue) return no('cannot-verify', String(issue).slice(0, 300));   // 저장된 주소가 지금 규칙(SSRF)에 걸린다
-  const r = await loginOnce(st, d, p); if (r.busy) return BUSY();
+  const r = await loginOnce(st, d, p, maySend); if (r.busy) return BUSY(); if (r.withheld) return r;
   if (r.ok) noteOk(st, d, Date.now());   // 이 장비가 거부해서 선 정지는 두 도구의 연결 시험이 푼다(저장된 접속처 · 자격 그대로 통했을 때 — authGuard clearByTest)
   else if (r.kind === 'auth-rejected') st.guard.markAuthStopped(d.id, st.resultOf(d), r.reason);   // 저장된 값이 거부됐다 — 다음 주기가 같은 값을 또 보내지 않게
-  return { ok: r.ok, kind: r.kind, reason: r.reason, who: p.username };
+  return { ok: r.ok, kind: r.kind, reason: r.reason, who: p.username, ...sentOf(r) };
 }
 
 /** 시험 전용. */
