@@ -145,7 +145,6 @@ export function isSshHostKeyError(err) {
   if (err.code === SSH_HOSTKEY_ERROR_CODE) return true;
   return String(err.message ?? err).includes(`[${SSH_HOSTKEY_ERROR_CODE}]`);
 }
-
 /**
  * 구형 장비 호환 알고리즘(v2.421). ssh2 기본 목록은 현대 알고리즘만 켜 두는데, 구형 Fabric OS/iDRAC 등은
  * diffie-hellman-group1-sha1 · ssh-dss · aes-cbc · hmac-sha1-96 만 제공하는 경우가 있어 "no matching key
@@ -162,12 +161,113 @@ const LEGACY_ALGOS = (() => {
 })();
 const NO_MATCH = /no matching (key exchange|host key|cipher|MAC|compression)|Handshake failed/i;
 
-function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null, maySend = null }) {
+/*
+ * 17회차(반증 R16-L2): keyboard-interactive 프롬프트가 **비밀번호를 묻는가** — 글이 비밀번호 낱말을 담고 일회용 코드 · 토큰 낱말을 담지 않을 때만(서버가 준 글자 — 길이를 먼저 자른다 ·
+ *   앵커 없는 반복 없음). 'Passcode' 는 비밀번호 낱말이 아니다(password 가 아님). 모르는 글(PIN 등)은 묻지 않는 것으로 본다(보내지 않는 쪽).
+ * 19회차(R18-L4 — 15개 표 중 7개 어긋남 · 재현): ① 'One-time password (OATH)' · 'One Time Password' · '2차 비밀번호' 는 코드다(비밀번호 낱말이 있어도) —
+ *   코드 낱말에 one-time · oath · 2차 · 2단계 · motp 등을 더했다. ② 프롬프트에 든 **계정 · 호스트 이름**의 code · token · otp 는 코드 낱말이 아니다 —
+ *   '@' 가 든 토막(user@host · user@REALM)은 빼고 보고, 영어 코드 낱말은 낱말 경계로 본다('svc_token' · 'decoder' · 'barcode01' 은 이름이다). 토막 나누기는 공백 한 번 쪼개기(선형).
+ *   'for <이름>' 의 이름은 빼지 않는다 — 'Password for OTP:' 같은 코드 프롬프트에 비밀번호를 보내게 된다(이름이 낱말 그대로 code · token 이면 보내지 않는 쪽 — 한계).
+ */
+const PW_PROMPT_RE = /password|passwd|암호|비밀번호/i;
+// 20회차(반증 R20-L4 — 재현): ① 영어 코드 낱말의 경계는 '글자 · 숫자 · 밑줄 · 하이픈이 아닌 것'(\b 는 하이픈을 경계로 봐 'code-runner' · 'svc-code-deploy' 계정 이름을 코드로 읽었다) ·
+//   ② 비밀번호 낱말에 붙은 코드 낱말('OTPpassword' · 'password_otp')은 코드다 · ③ 코드 낱말 더함 — 1회용 · 일회 용 · 보안카드 · SecurID · Challenge · 2factor.
+//   모두 앵커 · 고정 낱말의 선택지뿐(중첩 반복 없음 — 길이는 위에서 200자로 자른다).
+// 21회차(반증 R21-L4): 낱말 더함 — duo · sms · 2-factor · secondfactor · 일회성 · 추가 인증 · 이름 토막(점 · 역슬래시가 글자 사이에 든 것 — mfa.svc · CORP\\otp · token.example.com ·
+//   소유격 verify's)은 빼고 본다(비밀번호 낱말이 든 토막은 빼지 않는다 — 'Password.OTP').
+// 22회차(반증 R22-M1 — 재현 · 21회차 판이 만든 회귀): 21회차 판은 이름을 가리려고 **경계 글자**에 빗금 · 점 · 역슬래시 · 따옴표를 더해 'Password/OTP' · 'OTP/Password' ·
+//   'Password (MFA/OTP)' · 'Password.OTP' · "Enter 'otp' password" 를 비밀번호 프롬프트로 읽었다(코드 자리로 비밀번호가 나간다). 경계는 20회차 판(글자 · 숫자 · 밑줄 · 하이픈이 아닌 것)으로
+//   되돌리고, 이름은 토막째 뺀다. 낱말 rsa · dynamic · 임시 는 뺐다(R22-L1 — 'RSA key password' · 'Dynamic DNS password' · 임시 비밀번호 변경 프롬프트가 보통 말이다).
+const CODE_CORE = '(?:codes?|otp|[mth]otp|tokens?|passcode|verification|verify|one[ -]?time|oath|2fa|mfa|2[ -]?factor|two[ -]?factor|second[ -]?factor|authenticator|yubikey|securid|challenge|duo|sms)';
+const CODE_WORD_RE = new RegExp(`(?:^|[^a-z0-9_-])${CODE_CORE}(?=$|[^a-z0-9_-])|코드|일회용|일회 ?용|일회성|1회 ?용|보안 ?카드|인증 ?번호|추가 ?인증|2 ?차|이차|2 ?단계`, 'i');
+const GLUED_CODE_RE = new RegExp(`(?:password|passwd)[_-]?${CODE_CORE}|${CODE_CORE}[_-]?(?:password|passwd)`, 'i');
+/** 이름 토막인가 — user@host · 점 · 역슬래시가 글자 사이에 든 것 · 소유격('s) — 비밀번호 낱말이 든 토막은 이름으로 보지 않는다. */
+const NAME_PIECE_RE = /@|[a-z0-9][.\\][a-z0-9]/i;
+const POSSESSIVE_RE = /^\(?([\w.-]{1,64})'s\b/i;
+/*
+ * 23회차(반증 R23-L1 — 재현): 이름은 **이름이 올 자리**의 토막만 뺀다 — 맨 앞 토막 · 'for' 바로 뒤 · 괄호로 싸인 토막('@' 토막은 어디서든 이름).
+ *   22회차 판은 자리를 보지 않아 'Password and otp.code' · 'Password + OTP(v2.0)' · 'Password and OTP\\PIN' 같은 코드 프롬프트의 토막을 이름으로 빼 비밀번호로 답했다.
+ *   소유격은 밑말이 코드 낱말이 아닐 때만 이름이다("verify's" 는 이름일 수도 있지만 'otp's' 와 가르지 못한다 — 보내지 않는 쪽: 답하지 않음).
+ */
+const namePiece = (w, i, ws) => {
+  if (PW_PROMPT_RE.test(w)) return false;
+  if (w.includes('@')) return true;
+  const atName = i === 0 || /^for$/i.test(ws[i - 1] || '') || /^\(.*\)[:,]?$/.test(w);
+  if (!atName) return false;
+  if (NAME_PIECE_RE.test(w)) return true;
+  const m = POSSESSIVE_RE.exec(w);
+  return !!m && !CODE_WORD_RE.test(` ${m[1]} `);
+};
+/** 일회용 코드 · 토큰을 묻는 프롬프트인가(코드 낱말이 있다 — 이름 자리의 이름 토막은 빼고 본다). 비밀번호 낱말과 무관하다. */
+/** 26회차(반증 R26-L2): '비밀번호' 낱말은 앞 200자와 뒤 200자에서 찾는다 — 접힌 프롬프트(안내 + 줄바꿈 + 'Password:')의 묻는 말이 끝에 있다. 400자로 묶인다(선형). */
+const clip = (text) => { const s = String(text ?? ''); return s.length <= 400 ? s : `${s.slice(0, 200)} ${s.slice(-200)}`; };
+/**
+ * 27회차(반증 R27-L1 · L2 — 재현): 코드 낱말은 **자르지 않고** 1,000자까지 통째로 본다(26회차 판은 앞뒤 200자만 봐 가운데의 'verification code' 를 놓치고 비밀번호로 답했고,
+ *   자른 자리가 낱말을 쪼개 'en|code' 같은 조각을 코드 낱말로 읽었다). 1,000자를 넘으면 앞 500자 · 뒤 500자이고, 자른 끝에 걸친 토막은 버린다(조각을 낱말로 읽지 않게 · 선형 — 한 번 훑기).
+ */
+const isSpace = (c) => /\s/.test(c);   // 28회차(R28-L1): NBSP · 전각 공백도(/\s/ 와 같게)
+const codeText = (text) => {
+  const s = String(text ?? '');
+  if (s.length <= 1000) return s;
+  let i = 500; while (i > 0 && !isSpace(s[i - 1])) i -= 1;
+  let j = s.length - 500; while (j < s.length && !isSpace(s[j])) j += 1;
+  if (i === 0) i = 500;               // 28회차(R28-L1): 자를 곳(빈칸)이 없으면 버리지 않고 500자에서 자른다(앞 500자가 통째로 버려졌다)
+  if (j >= s.length) j = s.length - 500;
+  return `${s.slice(0, i)}\n${s.slice(j)}`;
+};
+export function isCodePrompt(text) {
+  const s = codeText(text);
+  const ws = s.split(/\s/);
+  const bare = ws.filter((w, i) => !namePiece(w, i, ws)).join(' ');   // 이름 자리의 이름 토막은 빼고 본다
+  return CODE_WORD_RE.test(bare) || GLUED_CODE_RE.test(bare);
+}
+export function isPasswordPrompt(text) {
+  return PW_PROMPT_RE.test(clip(text)) && !isCodePrompt(text);
+}
+/*
+ * 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인의 오류 셋 — 셋 모두 level 'client-authentication'(isSshAuthError 참 · 17 · 19회차 그대로).
+ * 20회차(반증 R20-H1 — 재현 · 사용자 결정 2026-12-25 '이번엔 예전 꼴'): **둘째 대화부터**의 오류(비밀번호를 보냄)를 인증 실패 꼴로 — level 에 더해 문구에
+ *   '인증 실패(authentication failed)' 를 넣어 글로만 가르는 호출부(사용률 폴러 · 연결 시험 · 엣지 결과)도 거부로 본다. 19회차 판은 level 도 낱말도 없어
+ *   주기 수집기 넷이 멈추지 않고 같은 비밀번호를 주기마다 다시 보냈다(GPU 폴 VM 6대 — 수정 전 3 · 0 · 0 · 0 → 6 · 6 · 6 · 6).
+ *   '판정 모름' 은 표지 `pwVerdictUnknown` 으로만 — 그것을 읽는 것은 비밀번호 일괄 변경(pwrotate chSsh — 보낸 뒤 판정 모름 'error')뿐이다.
+ *   대가(예전과 같음): 비밀번호가 맞았을 수도 있는 계정이 계정 장부에서 거부로 세어진다. 그 서버만 따로 멈추는 장치는 장부 재설계 회차에서 만든다.
+ * 21회차(반증 R21-M1 — 재현): 결정의 범위는 둘째 대화다. 20회차 첫 판은 나머지 둘(첫 대화 — 비밀번호를 보내지 않음 · 부분 성공 — 비밀번호가 맞음)의 문구에도 같은 낱말을 넣어
+ *   글로 가르는 호출부가 그 둘을 '로그인 거부' 로 셌다(보내지 않은 서버 하나가 공통 계정 전체를 멈춤 · 연결 시험이 수정 전과 다름) — 두 문구를 19회차 그대로 되돌렸다.
+ */
+/** 17회차(R16-L2): 부분 성공 뒤 서버가 일회용 코드 · 토큰을 요구 — 비밀번호는 받아들여졌다(표지 sshSecondFactor · partialAuth). */
+export const SSH_SECOND_FACTOR_TEXT = 'SSH 2단계 인증을 마치지 못함(비밀번호 뒤 서버가 일회용 코드 · 토큰을 요구 — 보내지 않았습니다)';
+/** 19회차(사용자 결정 ③ — R18-L5 · PN-L6): 첫 요소 keyboard-interactive 의 첫 대화가 비밀번호와 함께 코드를 물었다 — 아무것도 보내지 않고 끝냈다(비밀번호를 보내지 않음). */
+export const SSH_FIRST_FACTOR_CODE_TEXT = 'SSH 로그인에서 서버가 비밀번호와 함께 일회용 코드 · 토큰을 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 2단계 인증은 지원하지 않습니다)';
+/** 19회차(사용자 결정 ③): 첫 요소 keyboard-interactive 의 **둘째 대화부터** 비밀번호가 아닌 것을 물었다 — 비밀번호는 첫 대화에 보냈고 그 판정은 받지 못했다(PAM 은 비밀번호가 틀려도 다음 모듈의 코드를 묻는다). */
+export const SSH_LATER_FACTOR_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호 다음에 일회용 코드 · 토큰을 물어 답하지 않고 끝냈습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다 · 2단계 인증은 지원하지 않습니다)';
+/** 28회차(사용자 결정 '답 상한'): 서버가 비밀번호를 둘보다 많이 거듭 물어 셋째부터 답하지 않았다 — 비밀번호는 보냈다(판정 모름 · 인증 실패 꼴 — 둘째 대화 오류와 같은 꼴). */
+export const SSH_ASK_CAP_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호를 거듭 물어 한 로그인의 상한(비밀번호 두 번)을 넘는 물음에는 답하지 않고 끝냈습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다)';
+/** 29회차(R29-L1): 첫 대화가 비밀번호를 셋 이상 한꺼번에 물어 답하지 않았다 — 비밀번호를 보내지 않았다(문구에 인증 실패 낱말을 넣지 않는다 — 글로 가르는 호출부가 거부로 세지 않게). */
+export const SSH_ASK_CAP_FIRST_TEXT = 'SSH 로그인에서 서버가 한 번에 비밀번호를 셋 이상 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 한 로그인에 비밀번호는 두 번까지)';
+/** 31회차(R31-L1): 글은 '셋째부터' 가 아니라 '상한을 넘는 물음' — 한 대화에 둘을 물으면 둘째부터 막힌다. 30회차(R30-M1): 부분 성공(비밀번호는 받아들여졌다) 뒤 서버가 비밀번호를 거듭 물어 상한에서 끝냈다 — 인증 실패 꼴(글로 가르는 수집기가 주기 재전송을 멈추게) · partialAuth. */
+export const SSH_PARTIAL_CAP_TEXT = 'SSH 인증 실패(authentication failed) — 비밀번호는 받아들여졌으나 서버가 비밀번호를 거듭 물어 한 로그인의 상한(비밀번호 두 번)을 넘는 물음에는 답하지 않고 끝냈습니다(2단계 인증은 지원하지 않습니다)';
+/** 28회차: 한 접속에서 비밀번호로 답하는 수의 상한(password 방식 · k-i 프롬프트 하나하나). */
+export const PW_ANSWER_MAX = 2;
+//   병합(main v3.130 partialAuth): 부분 성공 뒤의 오류에는 'partialAuth' 표지도 단다(pwrotate chSsh 가 'more-auth' 로 가른다 · 비밀번호는 맞았다).
+function sshSecondFactorError(kind = 'partial') {
+  if (kind === 'cap') return Object.assign(new Error(SSH_ASK_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, pwVerdictUnknown: true });
+  if (kind === 'partialcap') return Object.assign(new Error(SSH_PARTIAL_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, partialAuth: true });
+  if (kind === 'capfirst') return Object.assign(new Error(SSH_ASK_CAP_FIRST_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });   // 보내지 않음 — 'first' 와 같은 꼴(문구에 인증 실패 낱말 없음 · 21회차 R21-M1)
+  if (kind === 'later') return Object.assign(new Error(SSH_LATER_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR_UNSURE', sshSecondFactor: true, pwVerdictUnknown: true });
+  if (kind === 'first') return Object.assign(new Error(SSH_FIRST_FACTOR_CODE_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
+  return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
+}
+
+function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null, onKeySent = null, maySend = null }) {
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
   let partialAuth = false;   // 서버가 ‘보낸 비밀번호는 맞다 · 다른 인증이 더 필요하다’ 고 답했다(RFC 4252 5.1 partial success — 2단계 인증). 한 번만 모드에서만 본다
   const notePwSent = () => { if (pwSentNoted) return; pwSentNoted = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } };
+  // 17회차(R16-L2): 부분 성공 뒤의 keyboard-interactive 인가(한 번만 처리기가 표지) · 비밀번호가 아닌 것을 물어 답하지 않고 끝냈나
+  let afterPartial = false;
+  let secondFactorRefused = '';   // '' | 'partial'(부분 성공 뒤) | 'first'(첫 대화 — 보내지 않음) | 'later'(둘째 대화부터 — 비밀번호는 보냄) | 'cap' · 'capfirst' · 'partialcap'(답 상한 — 28 · 29 · 30회차)
+  let kiAsked = 0; let emptyAnswered = 0; let pwAnswers = 0;   // pwAnswers — 28회차: 이 접속에서 비밀번호로 답한 수(password 방식 · k-i 프롬프트)   // emptyAnswered — 25회차 R25-L1: 판정한 대화에서 빈 프롬프트에 답한 수(한 번까지)                // 19회차(결정 ③): 이 접속에서 프롬프트가 하나 이상인 keyboard-interactive 대화 수(안내만 있는 대화는 세지 않는다)
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('SSH 접속 취소(타임아웃)'));
@@ -181,7 +281,16 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     // 취소(signal) — 호출자의 장비당 타임아웃이 접속 대기 중에 만료되면 접속 시도 자체를 끊는다.
     const onAbort = () => { try { conn.end(); } catch { /* */ } say('SSH 접속 취소(호출자 타임아웃)', 'error'); reject(new Error('SSH 접속 취소(타임아웃)')); };
     signal?.addEventListener('abort', onAbort, { once: true });
-    conn.on('ready', () => { signal?.removeEventListener('abort', onAbort); say(`SSH 세션 준비 완료(인증 성공) +${Date.now() - t0}ms`); resolve(conn); });
+    conn.on('ready', () => {
+      signal?.removeEventListener('abort', onAbort);
+      // 16회차(반증 R15-L5 ⓐ): 한 번만 모드(비밀번호 길)에서 서버가 비밀번호를 받기 **전에** 로그인을 받아 주면(none 수락 — 빈 비밀번호 허용 · 질문 없는 keyboard-interactive)
+      //   로그인은 되지만 저장한 비밀번호가 맞다는 근거는 없다 — onPasswordSent 가 울리지 않는다. 그 로그인을 '비밀번호가 통함'(계정 장부의 통함 · 계정 단위 정지 풀기 ·
+      //   비밀번호 일괄 변경의 '검증됨')으로 쓰는 호출부는 onPasswordSent 로 가른다(GPU 게스트 수집 · 게스트 테스트 — sshCollect sshPwSent · 비밀번호 일괄 변경 — pwrotate/chSsh.js 'pw-unasked' ·
+      //   서버 접속 · 베어메탈 사용률 · 스토리지 — sshaccess/loginMark.js pwUnprovenLogin · markPwUnproven). 접속 자체는 막지 않는다
+      //   (서버가 받아 준 접속의 읽기 결과는 사실이다 · 모든 것을 받아 주는 가짜 서버를 쓰는 시험과 장비 — 결정 밖 판단 · 보고서).
+      say(`SSH 세션 준비 완료(인증 성공${singlePasswordAttempt && !privateKey && !pwSentNoted ? ' — 비밀번호를 보내기 전에 서버가 받아 줌: 비밀번호 확인 아님' : ''}) +${Date.now() - t0}ms`);
+      resolve(conn);
+    });
     conn.on('error', (e) => {
       signal?.removeEventListener('abort', onAbort);
       if (held) return;   // 이미 끝냈다(go)
@@ -193,12 +302,13 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         try { conn.end(); } catch { /* */ }
         return reject(he);
       }
+      if (secondFactorRefused) { try { conn.end(); } catch { /* */ } return reject(sshSecondFactorError(secondFactorRefused)); }   // 17회차 R16-L2: 우리가 끝낸 2단계 — 끊김 오류로 바꾸지 않는다
       say(`SSH 오류: ${e.message}${e.level ? ` (level=${e.level})` : ''}${e.code ? ` code=${e.code}` : ''} +${Date.now() - t0}ms`, 'error');
       // 구형 알고리즘 폴백 — 협상 실패에만, 1회만.
       if (LEGACY_FALLBACK && LEGACY_ALGOS && !_legacy && NO_MATCH.test(e.message || '')) {
         say('알고리즘 협상 실패 → 구형 알고리즘(diffie-hellman-group1-sha1/ssh-dss/aes-cbc 등)까지 열어 1회 재시도합니다.', 'warn');
         try { conn.end(); } catch { /* */ }
-        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, maySend }).then(resolve, reject);
+        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, onKeySent, maySend }).then(resolve, reject);
         return;
       }
       if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
@@ -212,7 +322,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     conn.once('error', () => { settled = true; });
     conn.on('close', () => {
       if (trace) say(`SSH 연결 종료 +${Date.now() - t0}ms`, 'debug');
-      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(held || (hk && !hk.ok ? sshHostKeyError(hk) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)'))); }
+      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(held || (hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? sshSecondFactorError(secondFactorRefused) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)'))); }
     });
     if (trace) {
       conn.on('banner', (msg) => say(`서버 배너: ${String(msg).trim().slice(0, 300)}`));
@@ -220,12 +330,50 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     }
     // password 대신 keyboard-interactive 만 허용하는 서버 지원(ssh2는 명시적으로 켜야 시도).
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
-    // ⚠ ‘또 물으면 답하지 않는다’ 로 바꾸지 말 것 — 틀린 비밀번호가 물은 수만큼 나가는 것을 알고 둔다. 두 단계로 묻는 서버(PAM 을 겹친 LDAP 등)와 구분할 길이 없다: 끊는 판을 세 번 만들었고 세 번 다 맞는 비밀번호가 막혔다(설계 key-vault §12 · 회귀 keyvaultImportAnswer K1~K3).
+    // 28회차(사용자 결정 2026-12-25 '답 상한' — 반증 R28 구조 권고 2): 한 번만 모드 · maySend 의 한 접속에서 비밀번호로 답하는 수(password 방식 · k-i 프롬프트 하나하나)는 **둘까지** —
+    //   글 판정이 놓쳐도 새는 양이 정해진다. main v3.131.5 의 두 단계 서버(K1 ~ K3)는 둘이면 통과한다 · 셋 이상 묻는 장비는 막힌다(보내지 않는 쪽 · '거듭 물음').
+    // ⚠(main v3.131.5 — 위 상한 안에서) ‘또 물으면 답하지 않는다’ 로 바꾸지 말 것 — 틀린 비밀번호가 물은 수만큼 나가는 것을 알고 둔다. 두 단계로 묻는 서버(PAM 을 겹친 LDAP 등)와 구분할 길이 없다: 끊는 판을 세 번 만들었고 세 번 다 맞는 비밀번호가 막혔다(설계 key-vault §12 · 회귀 keyvaultImportAnswer K1~K3).
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
+      // 17회차(반증 R16-L2 — 재현 rv2 §V7: 맞는 비밀번호면 부분 성공 뒤 'Verification code' 자리에 같은 비밀번호를 보냈다 · OTP 실패 1 이 더해짐):
+      //   한 번만 모드에서 **부분 성공 뒤의** keyboard-interactive 는 프롬프트가 모두 비밀번호를 물을 때만 답한다. 일회용 코드 · 토큰 등을 물으면 보내지 않고 접속을 끝낸다
+      //   (결과는 예전과 같은 인증 실패 — 2단계를 마치지 못함 · 비밀번호는 이미 받아들여졌다). 첫 요소의 k-i(서버가 k-i 만 받음)는 예전 그대로.
+      // 19회차(사용자 결정 ③ — R18-L5 · PN-L6 재현: 첫 요소 k-i 가 'Verification code' 만 묻는 서버에 맞는 비밀번호를 코드 자리로 보냈고, 그 값이 '거부된 값' 으로 남았다):
+      //   첫 요소 k-i 도 **한 대화에 프롬프트가 둘 이상이거나 둘째 대화부터**는 같은 판정을 한다. 첫 대화의 프롬프트 하나에는 예전처럼 비밀번호로 답한다
+      //   (프롬프트 글이 낯선 장비 — 스토리지 · 스위치 — 의 로그인을 깨지 않는다 · 'Verification code' 하나만 묻는 서버는 여전히 비밀번호를 받는다 — 한계).
+      //   첫 대화에서 끝내면 아무것도 보내지 않았다(onPasswordSent 없음 · 문구는 19회차 그대로) · 둘째 대화부터면 비밀번호는 보냈고 판정은 모른다(표지 pwVerdictUnknown · 문구도 인증 실패 — 20회차 R20-H1 · 위 오류 셋의 머리말).
+      // 24회차(R24-L2): 인증 처리기를 켠 조건(한 번만 모드 · maySend)과 같은 조건으로 판정한다 — maySend 만 넘기는 호출부(SAN 스위치 연결 시험)가 부분 성공 뒤 코드 자리에 비밀번호를 보내지 않게
+      const judge = (singlePasswordAttempt || !!maySend) && prompts.length > 0 && (afterPartial || prompts.length > 1 || kiAsked > 0);
+      if (prompts.length) kiAsked += 1;
+      // 병합(main v3.131.5 — 또 묻는 서버 · 설계 key-vault §12 · 회귀 keyvaultImportAnswer K1 ~ K3): 두 단계로 묻는 서버(PAM 을 겹친 LDAP · 빈 프롬프트)는 글로 '다음 단계' 와
+      //   '틀렸으니 다시' 를 가를 수 없다 — 첫 요소 k-i 의 둘째 대화 · 여러 프롬프트는 **비밀번호 프롬프트이거나 빈 프롬프트**에만 답한다.
+      //   24회차(반증 R24-M1 — 실제 ssh2 서버로 재현 · 사용자 결정 2026-12-25 '좁게'): 병합 첫 판은 '코드 낱말이 있는 것만 답하지 않음' 이라 둘째 대화의 PIN · Response · Answer ·
+      //   'Press enter when approved' 자리와 한 대화의 [Username, Password] 이름 칸에도 비밀번호가 나갔다([Password][PIN][PIN][PIN] 이면 한 로그인에 넷). K1 ~ K3 에 필요한 것은 빈 프롬프트까지다.
+      //   대가: 둘째 대화에 낯선 안내 글을 묻는 장비는 막힌다('2단계 인증 서버' 로 보임 — 보내지 않는 쪽). 부분 성공 뒤는 17회차 그대로 비밀번호 프롬프트에만.
+      //   25회차(반증 R25-M1 — 재현): 제목(name) · 안내(instructions)도 본다 — 코드를 묻는 말이 안내에 있고 프롬프트가 비면(또는 'Password:') 비밀번호로 답했다.
+      //   R25-L1: 빈 프롬프트 답은 한 접속에 한 번만(K1 의 두 단계 서버는 한 번) — [Password][''][''][''] 이면 한 로그인에 넷 나갔다. 비밀번호 낱말이 든 되묻기는 main 이 알고 둔 그대로.
+      //   26회차(반증 R26-L1 · L3): 빈 프롬프트는 **프롬프트 수로** 센다(한 대화의 ['', '', ''] 도 한 번까지). 프롬프트 없는 대화의 안내는 볼 수 없다 —
+      //   ssh2 1.17 이 그런 대화에 스스로 빈 답을 보내고 이 이벤트를 내지 않는다(client.js — 실측: 안내 + 빈 프롬프트 다음 대화는 판정 재료가 없다 · 한계).
+      const empty = (p) => String(p?.prompt ?? '').trim() === '';
+      const emptyN = prompts.filter(empty).length;
+      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && empty(p) && emptyAnswered + emptyN <= 1);
+      // 27회차(R27-L2): 제목과 안내는 따로 판정한다(합쳐 자르면 제목이 길 때 안내 몫이 줄었다)
+      const refused = judge && (!prompts.every(answerable) || isCodePrompt(name) || isCodePrompt(instr));
+      const overCap = !refused && (singlePasswordAttempt || !!maySend) && pwAnswers + prompts.length > PW_ANSWER_MAX;   // 판정이 먼저(그 까닭이 더 정확하다)
+      if (refused || overCap) {
+        //   29회차(반증 R29-L1 · L2): 부분 성공 뒤면 상한이어도 'partial'(비밀번호는 받아들여졌다 — partialAuth · pwrotate more-auth) · 보내기 전 상한(첫 대화 프롬프트 셋 이상)은 그 까닭의 글('capfirst')
+        //   30회차(반증 R30-M1 — 재현): 부분 성공 뒤의 **상한**은 따로 한 갈래('partialcap') — 'partial' 의 글('코드를 요구 — 보내지 않음')은 인증 실패로 읽히지 않아
+        //   사용률 수집이 주기마다 password 1 + k-i 1 을 다시 보냈다(R20-H1 과 같은 종류). 글은 인증 실패 꼴 · 표지는 partialAuth(비밀번호는 받아들여졌다 — pwrotate more-auth) · 판정 모름 표지 없음
+        secondFactorRefused = afterPartial ? (overCap ? 'partialcap' : 'partial') : overCap ? (pwSentNoted ? 'cap' : 'capfirst') : pwSentNoted ? 'later' : 'first';
+        say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
+        try { conn.end(); } catch { /* */ }
+        return;
+      }
+      if (judge) emptyAnswered += emptyN;
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
       if (prompts.length && !go()) return;   // 답하지 않고 끊었다
       if ((password || singlePasswordAttempt) && prompts.length) notePwSent();
+      pwAnswers += prompts.length;
       finish(prompts.map(() => password || ''));
     });
     const auth = { host, port, username, readyTimeout, keepaliveInterval: 15000 };
@@ -234,8 +382,25 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       hk = r;
       if (r.ok && r.reason !== 'approved') say(`SSH 호스트키 ${r.algo} ${r.fp} — ${r.reason === 'observed-new' ? '처음 관찰(미승인 · 관찰 모드)' : '관찰 키(미승인 · 관찰 모드)'}`, 'warn');
     });
-    if (privateKey) { auth.privateKey = privateKey; if (passphrase) auth.passphrase = passphrase;
-      if (maySend) { let step = 0; auth.authHandler = (left) => { step += 1; return step === 1 ? 'none' : step === 2 && (!Array.isArray(left) || left.includes('publickey')) && go() ? 'publickey' : false; }; }
+    if (privateKey) {
+      auth.privateKey = privateKey; if (passphrase) auth.passphrase = passphrase;
+      // 19회차 PN-L8: 키 로그인도 ssh2 기본 처리기는 'none' 을 먼저 보낸다 — 서버가 none 을 받아 주면(빈 비밀번호 + PermitEmptyPasswords · 질문 없는 PAM) 키를 내지 않은 채
+      //   로그인된다(키가 맞는지 · 설치됐는지 근거가 아니다). `onKeySent` 를 준 호출부는 publickey 를 고르는 순간 알림을 받는다(ssh2 기본 처리기의 목록 그대로 — 이 경로는
+      //   password · agent · hostbased · k-i 를 켜지 않는다). 'none' 이 받아들여지면 처리기가 다시 불리지 않아 울리지 않는다.
+      //   병합(main v3.131.4 maySend): 같은 처리기 하나 — none → (서버가 publickey 를 받거나 목록이 없으면) 내밀기 직전에 부른 쪽의 판정(go) → 알림 → publickey.
+      //   둘 다 주지 않은 호출부는 예전 그대로(ssh2 기본 처리기).
+      if (typeof onKeySent === 'function' || maySend) {
+        let step = 0; let told = false;
+        auth.authHandler = (left) => {
+          step += 1;
+          if (step === 1) return 'none';
+          if (step === 2 && (!Array.isArray(left) || left.includes('publickey')) && go()) {
+            if (!told) { told = true; try { onKeySent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } }
+            return 'publickey';
+          }
+          return false;
+        };
+      }
     } else {
       auth.password = password; auth.tryKeyboard = true;
       // v3.25(서버 접속 반증 F1 — 재현): ssh2 의 기본 처리기는 서버가 허용한 방식을 보지 않고 password 가 거부되면 **같은 비밀번호로 keyboard-interactive 를
@@ -249,17 +414,25 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   password 가 있으면 password · 없고 keyboard-interactive 가 있으면 k-i · 둘 다 없으면 보내지 않고 끝낸다(오류는 같은 client-authentication).
       //   그래서 한 번만 모드의 onPasswordSent = '서버가 받는 방식으로 비밀번호를 실제로 보냄'(빈 비밀번호 포함 — 서버가 확인한다)이다.
       //   대가: 로그인마다 왕복 한 번(none) — v3.25 전의 ssh2 기본 처리기(none → password → k-i)와 같은 왕복 수다.
+      // 16회차(반증 R15-L5 — 가장자리 셋 · ⓐ 는 위 'ready'):
+      //   ⓑ 2단계 인증(AuthenticationMethods password,keyboard-interactive) — 서버가 그 방식을 **부분 성공**(partial success)으로 받으면 아직 쓰지 않은 다음 방식으로 간다(방식마다 한 번).
+      //      부분 성공은 비밀번호가 맞았다는 뜻이라 거부 로그온이 아니다. 완전한 실패 뒤에는 다음 방식으로 가지 않는다(로그인 한 번에 비밀번호 한 번 — v3.25 F1 그대로).
+      //   ⓒ 비밀번호가 문자열이 아니면(undefined) password · keyboard-interactive 를 고르지 않는다 — ssh2 가 그 방식을 건너뛰는데 '보냄' 알림이 먼저 울렸다(지금 호출부는 모두 '' 로 넘겨 잠재).
+      // 병합(main v3.131.4): maySend 를 준 호출부도 이 처리기를 쓴다 — password 를 고르기 직전에 부른 쪽의 판정(go) · k-i 는 답하기 직전(위 처리기).
       if (singlePasswordAttempt || maySend) {
         let step = 0;
+        const used = new Set();
+        const hasPw = typeof password === 'string';
         auth.authHandler = (left, partial) => {
           step += 1;
           if (partial === true) partialAuth = true;
           if (step === 1) return 'none';
-          if (step === 2 && Array.isArray(left)) {
-            say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
-            if (left.includes('password')) { if (!go()) return false; notePwSent(); return 'password'; }
-            if (left.includes('keyboard-interactive')) return 'keyboard-interactive';   // 프롬프트에 답할 때 notePwSent(위 처리기)
-          }
+          if (!Array.isArray(left) || !hasPw) return false;
+          if (step > 2 && partial !== true) return false;   // 비밀번호(또는 k-i 답)가 완전히 거부됨 — 다른 방식으로 다시 보내지 않는다
+          if (step === 2) say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
+          else say(`부분 성공 — 서버가 다음 방식을 더 요구: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');
+          if (left.includes('password') && !used.has('password')) { if (!go()) return false; used.add('password'); notePwSent(); pwAnswers += 1; return 'password'; }   // 병합(main v3.131.4): 보내기 직전에 부른 쪽의 판정
+          if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); afterPartial = step > 2; return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기) · 17회차: 부분 성공 뒤면 비밀번호 프롬프트에만 답함
           return false;
         };
       }

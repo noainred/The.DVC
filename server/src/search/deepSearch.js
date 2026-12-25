@@ -9,6 +9,7 @@ import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜
 import { VimSoapClient, runGuestScript, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(설정 계정은 GPU 게스트 설정 — 같은 함수 · 손으로 넣은 계정의 후보는 장부가 보지 않는다)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 // 13회차(사용자 결정 1 '심층 검색 · GPU 게스트 수집도 계정 장부에'): 같은 게스트 계정으로 로그온하는 도구라 포탈 전체 장부 · 정지 기록 · 대상 준비를 같이 쓴다
 import { createAcctRun, planAccounts, makeVcRelogin, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
@@ -16,6 +17,8 @@ import { ipToNum } from '../util/ipv4.js';
 import { poolRun } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { vcAuthStopOf, noteVcAuthFailure, authStopView } from '../vcenter/authStopGate.js';
+// 16회차(반증 R15-L2 = R14-L5): 손으로 넣은 계정의 대상 준비는 게스트 테스트 · 계정 추가와 같은 한 벌(Windows VM 에 Linux 공용 계정 금지 · 설정 계정과 같으면 설정 계정 규칙)
+import { typedCredsFor, vcStopWhyText } from '../guest/acctManual.js';
 
 /**
  * v2.629(감사 AUTHZ2629-01): 검색어 소문자화는 **루프 밖에서 1회**. 예전 `has()` 는 VM 마다·필드마다 검색어를 다시
@@ -179,11 +182,19 @@ export function _setProbeAcctClockForTest(fn = null) { acctClock = typeof fn ===
 let targetRandom = Math.random;
 /** 시험 전용. */
 export function _setProbeTargetRandomForTest(fn = null) { targetRandom = typeof fn === 'function' ? fn : Math.random; }
-/** 탐침이 쓸 게스트 계정 — 손으로 넣은 계정(출처 'input' — 제 기록 자리 · VM 단위 기록은 쓰지 않음) 또는 설정의 계정(Windows VM 에 Linux 공용 계정을 쓰지 않음 — 세 도구 공용 규칙). */
+/**
+ * 탐침이 쓸 게스트 계정 — 설정의 계정(Windows VM 에 Linux 공용 계정을 쓰지 않음 — 세 도구 공용 규칙) 또는 손으로 넣은 계정.
+ * 16회차(반증 R15-L2 = R14-L5): 손으로 넣은 계정도 설정 계정 규칙을 지난다(guest/acctManual.js typedCredsFor — 게스트 테스트 · 계정 추가와 같은 한 벌):
+ *   · 그 VM 의 설정 계정과 같은 계정(이름 · 비밀번호)이면 설정 계정 그대로(isCfg — VM 단위 기록을 보고 · 쓰고 · 지운다 — 세 도구와 같은 자리).
+ *   · 이 vCenter 의 Linux 공용 계정과 같은 계정이면 Windows VM 에는 쓰지 않는다(예전에는 OS 를 보지 않아 그 거부가 공용 계정 장부에 쌓였다 — 재현 §W).
+ *   · 그 밖은 출처 'input'(제 기록 자리 · VM 단위 기록은 쓰지 않음).
+ * @returns {{ creds: object|null, isCfg: boolean, why: string }}
+ */
 function probeCredsOf(gset, v, guestUser, guestPass) {
-  if (guestUser && guestPass) return { username: guestUser, password: guestPass, source: 'input' };
   const isWindows = /windows/i.test(v.guestOS || '');
-  return guestCredsOf(resolveVmCreds(gset, v.vcenterId, v.id, isWindows), isWindows);
+  const cfg = guestCredsOf(resolveVmCreds(gset, v.vcenterId, v.id, isWindows), isWindows);
+  if (!(guestUser && guestPass)) return { creds: cfg, isCfg: !!cfg, why: '' };
+  return typedCredsFor(cfg, { username: guestUser, password: guestPass }, { isWindows, vcShared: (gset?.vcenters || {})[v.vcenterId] || null });
 }
 
 /**
@@ -206,7 +217,8 @@ function probeCredsOf(gset, v, guestUser, guestPass) {
  *     식힘 뒤에는 수동이라 한 번 시도한다(거부면 다시 끊김). 그 vCenter 만 멈춤 · 통했던 VM 으로 확인 · 계정 단위 기록도 같다(세 도구의 주기 실행이 그 기록을 본다).
  *   · 대상 준비 공용: vSphere 시스템 VM(vCLS)은 빼고 · Windows VM 에 Linux 공용 계정을 쓰지 않고('게스트 계정 없음') · vCenter 안 차례를 섞는다.
  *   · VM 단위 정지 기록(`vm|<vCenter>|<VM>` — 세 도구 공용): 설정의 계정이 거부되면 남기고(주기 실행이 그 VM 을 건너뜀) · 통하면 지운다 · 이미 정지된 VM 은 건너뛴다
- *     (실행기 수동 전체 회차의 기본과 같다 — 같은 틀린 계정으로 그 VM 에 거부를 더 쌓지 않게). 손으로 넣은 계정은 VM 단위 기록을 쓰지도 지우지도 않는다(설정 계정의 기록을 덮지 않게).
+ *     (실행기 수동 전체 회차의 기본과 같다 — 같은 틀린 계정으로 그 VM 에 거부를 더 쌓지 않게). 손으로 넣은 계정은 VM 단위 기록을 쓰지도 지우지도 않는다(설정 계정의 기록을 덮지 않게 —
+ *     16회차: 그 VM 의 설정 계정과 같은 계정이면 설정 계정 그대로 · Linux 공용 계정과 같으면 Windows VM 에 쓰지 않음 — probeCredsOf).
  *   · 결과 `auth` — 건너뜀 · 거부 수(화면은 errors 의 사유 문장을 보여 준다 — 조용히 건너뛰지 않는다).
  */
 export async function guestProbe(candidates, probe, { guestUser = '', guestPass = '', maxVms = 100, concurrency = 4 } = {}) {
@@ -226,7 +238,8 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
   // 건너뜀 · 거부의 수(threshold · coolMin — 화면 글이 수를 박지 않게 · 계약 C10 과 같은 값)
   const auth = { vmAuthFailed: 0, vmStopped: 0, vmUnread: 0, acctSkipped: 0, vcSkipped: 0, coolSkipped: 0, coolUntil: null, cut: [], vcStopped: [], systemSkipped, threshold: ACCT_THRESHOLD, coolMin: COOL_MIN };
   const sessions = new Map(); const managers = new Map();
-  const credsOf = (v) => { try { return probeCredsOf(gset, v, guestUser, guestPass); } catch { return null; } };
+  const pickOf = (v) => { try { return probeCredsOf(gset, v, guestUser, guestPass); } catch { return { creds: null, isCfg: false, why: '' }; } };
+  const credsOf = (v) => pickOf(v).creds;
   const acct = createAcctRun({
     concurrency, guard: gpuAuthGuard, stopDev: guestAccountStopDev, manual: true, now: () => acctClock(),
     validate: (sc, moref, creds, o) => validateGuestCreds(sc, moref, creds, o),
@@ -235,8 +248,11 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
     // D5(계정 전체 끊김을 남길 vCenter)는 이 탐침이 실제로 로그인할 vCenter 만 — 위임 · 끔 · 점검중 · 미등록 vCenter 에는 기록을 남기지 않는다(OS 판별과 같다)
     planned: planAccounts([...byVc].filter(([id]) => { const x = cfgVcs.find((c) => c.id === id); return !!x && !directCollectSkipReason(x); }).flatMap(([vcenterId, vms]) => vms.map((v) => ({ vcenterId, v }))), (t) => credsOf(t.v)),
     regIds: cfgVcs.map((v) => v?.id).filter((x) => typeof x === 'string'),
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다
     hooks: {
-      onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) auth.cut.push({ vcenterId: vcId, kind }); },
+      // 16회차(반증 R14-L4 · G): 끊김을 낸 거부가 이 탐침의 후보 밖 vCenter(다른 실행 · 도구의 거부)에서 났으면 그 id 를 싣지 않는다 — 후보는 라우트가 요청자의 쓰기 범위로
+      //   거른 것이라 범위 계정 응답에 범위 밖 vCenter id 가 실렸다(재현 §S). 끊김 자체(이 탐침의 거부가 근거에 든 계정 끊김)는 kind 만 남긴다.
+      onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) auth.cut.push(byVc.has(vcId) ? { vcenterId: vcId, kind } : { kind }); },
       onVcStop: (vcId, k, o = {}) => { if (o.own !== false) auth.vcStopped.push(vcId); },
     },
   });
@@ -269,8 +285,9 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
         if (!managers.has(vcId)) managers.set(vcId, await guestManagerRefs(c));
         await poolRun(vms, concurrency, async (v) => {
           const isWindows = /windows/i.test(v.guestOS || '');
-          const creds = credsOf(v);
-          if (!creds || !creds.username) { skip.noCreds += 1; errors.push({ vm: v.name, error: isWindows && !input && resolveVmCreds(gset, vcId, v.id, true)?.source === 'vc' ? '게스트 계정 없음(Windows VM 에 Linux 공용 계정을 쓰지 않습니다)' : '게스트 계정 없음' }); return; }
+          const pick = pickOf(v);
+          const { creds, isCfg } = pick;
+          if (!creds || !creds.username) { skip.noCreds += 1; errors.push({ vm: v.name, error: pick.why ? `게스트 계정 없음 — ${pick.why}` : isWindows && !input && resolveVmCreds(gset, vcId, v.id, true)?.source === 'vc' ? '게스트 계정 없음(Windows VM 에 Linux 공용 계정을 쓰지 않습니다)' : '게스트 계정 없음' }); return; }
           acct.manualProbation(vcId, creds);   // 멈춰 있던 vCenter(근거 없음 · 판정 못 함 기록 · 30분 지남)는 첫 통함까지 하나씩(사용자 결정 2026-12-12 — 세 도구와 같은 규칙)
           const g = acct.gateOf(creds);
           const release = await acct.acquire(g, vcId);
@@ -283,24 +300,24 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
               return;
             }
             const dev = { id: `vm|${vcId}|${v.id}`, username: creds.username, password: creds.password };
-            if (!input) { const vs = vmStopOf(gpuAuthGuard, dev); if (vs) { if (vs.unread) skip.unread += 1; else skip.vm += 1; return; } }
+            if (isCfg) { const vs = vmStopOf(gpuAuthGuard, dev); if (vs) { if (vs.unread) skip.unread += 1; else skip.vm += 1; return; } }
             const moref = morefOf(v.id, v.vcenterId || vcId);
             const gen0 = acct.begin(g, vcId, creds);
             try {
               checked++;
               const r = await runGuestScript(c, moref, creds, probeScript(probe, isWindows), { isWindows, timeoutMs: 20_000, managers: managers.get(vcId) || null });
-              if (!input) gpuAuthGuard.clearAuthStop(dev.id, { dev });
+              if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev });
               acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id });
               const hit = probeOutputMatch(r.stdout);
               if (hit.matched) matched.push({ ...v, evidence: hit.evidence });
             } catch (e) {
               if (isGpuAuthError(e)) {
                 auth.vmAuthFailed += 1;
-                if (!input) gpuAuthGuard.markAuthStopped(dev.id, dev, e.message);
+                if (isCfg) gpuAuthGuard.markAuthStopped(dev.id, dev, e.message);
                 await acct.reject(g, vcId, e.message, v.id);
-                errors.push({ vm: v.name, error: `게스트 로그인 실패(계정 거부)${input ? '' : ' — 그 VM 은 계정을 고칠 때까지 주기 수집에서 건너뜁니다'}` });
+                errors.push({ vm: v.name, error: `게스트 로그인 실패(계정 거부)${isCfg ? ' — 그 VM 은 계정을 고칠 때까지 주기 수집에서 건너뜁니다' : ''}` });
               } else {
-                if (guestLogonAccepted(e)) { if (!input) gpuAuthGuard.clearAuthStop(dev.id, { dev }); acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id }); }
+                if (guestLogonAccepted(e)) { if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); acct.succeed(g, vcId, gen0, creds, { vcId, moref, creds, vmId: v.id }); }
                 errors.push({ vm: v.name, error: String(e.message).slice(0, 120) });
               }
             } finally {
@@ -313,7 +330,8 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
       auth.acctSkipped += skip.acct; auth.vcSkipped += skip.vc; auth.coolSkipped += skip.cool; auth.vmStopped += skip.vm; auth.vmUnread += skip.unread;
       // 건너뛴 것을 조용히 빼지 않는다 — vCenter 마다 사유 한 줄(VM 마다 줄을 늘어놓지 않게)
       if (skip.acct) errors.push({ vcenterId: vcId, error: `같은 게스트 계정의 거부가 이어져(계정 판정 문턱 ${ACCT_THRESHOLD}회 — 같은 계정을 쓰는 실행 · 도구가 함께 셈) 그 계정을 멈췄습니다 — VM ${skip.acct}대는 탐침하지 않았습니다(같은 틀린 비밀번호로 계속 로그인하면 계정이 잠깁니다)` });
-      if (skip.vc) errors.push({ vcenterId: vcId, error: `이 vCenter 에서 같은 게스트 계정이 서로 다른 VM ${ACCT_THRESHOLD}대 이상에서 거부돼 그 vCenter 만 멈췄습니다 — VM ${skip.vc}대는 탐침하지 않았습니다` });
+      // 17회차(반증 R16-L1): 멈춘 까닭은 세 수동 길과 같은 글(셈의 뜻대로 — 확인 호출 포함 · 되풀이 포함 거부 수 · 수는 장부 값)
+      if (skip.vc) errors.push({ vcenterId: vcId, error: `${vcStopWhyText()} 그 vCenter 만 멈췄습니다 — VM ${skip.vc}대는 탐침하지 않았습니다` });
       if (skip.cool) errors.push({ vcenterId: vcId, error: `같은 게스트 계정이 앞서 거부돼 멈춘 지 ${COOL_MIN}분이 안 되어 VM ${skip.cool}대는 탐침하지 않았습니다(같은 계정을 쓰는 다른 실행 · 도구가 멈췄을 수 있습니다)` });
       if (skip.vm) errors.push({ vcenterId: vcId, error: `그 VM 에서 이 계정이 거부된 기록이 있어 VM ${skip.vm}대는 탐침하지 않았습니다(계정을 고치면 기록이 풀립니다)` });
       if (skip.unread) errors.push({ vcenterId: vcId, error: `정지 기록 파일을 읽지 못해 VM ${skip.unread}대는 탐침하지 않았습니다 — 인증 실패가 확인된 것이 아닙니다` });

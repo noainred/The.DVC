@@ -5,18 +5,20 @@ import { loadMetricsSettings, saveMetricsSettings, METRICS_LIMITS, metricsSettin
 import { forceGpuUtilCollect, clearGpuUtilForce } from '../../vcenter/soapClient.js';
 import { metricsSamplerStatus, rescheduleMetricsSampler } from '../../metrics/sampler.js';
 import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, resolveVmCreds, resolveCollectMethod, gpuGuestSettingsLoadError } from '../../gpu/settings.js';
-import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT } from '../../gpu/poller.js';
+import { pwUnprovenLogin } from '../../sshaccess/loginMark.js';   // 19회차 C(덧붙임): 물리 서버 접속 시험 — 비밀번호를 보내지 않은 로그인은 연결 성공이 아니다(판정 코어 하나)
+import { PW_UNASKED_REASON } from '../../sshaccess/loginOnce.js';   // 〃 글(한 번 로그인의 연결 시험과 같은 글 — 복제하지 않는다)
+import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT, SSH_PENDING_TEXT } from '../../gpu/poller.js';
 import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
-import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev } from '../../gpu/sshCollect.js';
+import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection, sshHeldKindOf, markSshHeld } from '../../gpu/sshCollect.js';
 // 14회차(반증 R14-M3 · 사용자 결정): 게스트 테스트도 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 게스트 계정 추가와 같은 한 벌
 import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../../ossec/acctGate.js';
-import { createManualAcctRun, cfgOrInput, sharedCredsOf, shuffleManual, manualBlockedText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT } from '../../guest/acctManual.js';
+import { createManualAcctRun, cfgOrInput, typedCredsFor, sharedCredsOf, shuffleManual, manualBlockedText, sshLogonCounts, sshHeldHowText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, SSH_NOT_EVIDENCE_TEXT, SSH_FOREIGN_FAIL_TEXT, SSH_HELD_UNREAD_TEXT } from '../../guest/acctManual.js';
 import { listPhysical, addPhysical, updatePhysical, removePhysical, getPhysicalRaw, findPhysicalByHost, physicalHostIssue, physicalRegistryLoadErrorSummary, physicalWriteRefusal } from '../../gpu/physicalRegistry.js';
 import { getAllPhysicalGpu } from '../../gpu/physicalStore.js';
 import { physicalPollerStatus, pollPhysicalOnce, reschedulePhysicalPoller } from '../../gpu/physicalPoller.js';
 import { getGuestGpuVms } from '../../gpu/store.js';
-import { getAllGpuGuestDiag } from '../../central/gpuGuestDiag.js';
+import { getAllGpuGuestDiag, MAX_RESULTS as DIAG_RESULTS_CAP } from '../../central/gpuGuestDiag.js';
 import { getAssignedGpuGuest, setAssignedGpuGuest, listAssignedGpuGuestAgents, redactAssignedGpuGuest, gpuGuestFoldStatus, gpuGuestConfigLoadError, gpuGuestConfigWriteRefusal } from '../../central/agentGpuGuestConfig.js';
 import { upsertAgentUser, upsertAgentUsersBulk, removeAgentUser, listAgentUsers, listAgentUserAgents, GLOBAL_AGENT } from '../../central/agentUsers.js';
 import { loadVcenterConfig } from '../../config.js';
@@ -233,7 +235,8 @@ adminRouter.put('/gpu-guest/settings', adminOnly, (req, res) => {
 // GPU 게스트 수집 진단 — 어느 단계에서 막혔는지(선별 깔때기 + VM별 성공/실패·에러).
 // 중앙 본인이 직접 수집하면 local, agent들이 push한 건 agents 로 함께 반환.
 adminRouter.get('/gpu-guest/diag', adminOnly, fleetReadOnly, (_req, res) => {
-  res.json({ local: getGpuGuestDiag(), agents: getAllGpuGuestDiag() });
+  // 16회차(반증 W14-6 · R15-L3): 화면이 수를 박지 않게 — 결과 행 상한(폴러가 vCenter 당 싣는 행 · 중앙 정제도 같은 값)과 계정 식힘(분)을 함께 싣는다
+  res.json({ local: getGpuGuestDiag(), agents: getAllGpuGuestDiag(), resultsCap: DIAG_RESULTS_CAP, coolMin: COOL_MIN });
 });
 
 // 선택한 법인(vCenter)에서 GPU를 패스쓰루로 쓰는 VM 목록 — VM별 자격증명 설정용.
@@ -459,6 +462,9 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
   const seed = b.revealCreds ? [{ t: Date.now(), msg: `🔓 자격증명: id=${username} · pw=${maskPw(password)} · 포트=${port}` }] : [];
   try {
     const r = await testVmGuestSsh({ ipAddresses: [host] }, { username, password }, { timeoutMs: st.timeoutMs, port, trace: seed });
+    // 19회차 C(덧붙임 — 병합 담당이 찾음): 서버가 비밀번호를 묻지 않고 받아 준 로그인(none 수락 · 질문 없는 keyboard-interactive)은 '연결 성공' 이 아니다 —
+    //   그 비밀번호(저장 · 입력)가 맞는지 확인하지 못했다. 예전에는 '수집 OK' 로 답하고 저장 계정이면 인증 정지를 풀었다. 읽은 표본은 싣지 않고 시험 기록(trace)만 그대로.
+    if (r?.login && pwUnprovenLogin({ sent: r.pwSent === true })) return res.json({ ok: false, code: 'pw-unasked', host, port, login: false, read: false, pwUnasked: true, error: PW_UNASKED_REASON, trace: r.trace || seed });
     // v2.590(감사 F2): 저장된 자격증명(비밀번호 미입력)으로 성공했으면 그 서버의 인증 실패 정지를 푼다 — 원격에서
     //   잠금만 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동 재개되지 않는다.
     const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`, { dev: { id: `phys|${b.id}`, host, port, username, password } }));
@@ -509,7 +515,8 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
   const reqMethod = ['guestops', 'ssh', 'auto'].includes(req.body?.method) ? req.body.method : (s.collectMethod || 'guestops');
   // 건너뜀 · 거부 · 끊김의 수(심층 검색 응답 auth 와 같은 뜻 — 화면은 행마다의 사유를 보인다)
   const auth = { acctSkipped: 0, vmAuthFailed: 0, systemSkipped: 0, noCreds: 0, cut: [], vcStopped: [], threshold: ACCT_THRESHOLD, coolMin: COOL_MIN };
-  const skipRow = (it, error, msg, extra = {}) => ({ vmId: it.vmId, login: false, read: false, error, trace: [{ t: Date.now(), msg: `✗ 건너뜀 — ${msg || error}` }], ...extra });
+  // 16회차(반증 R15-L6): 계정 판정 · vCLS 로 건너뛴 행(acctSkipped — 실패가 아니다)의 실행 로그 줄은 '⏭' 로 — 화면이 실패 색(✗)으로 칠하지 않는다
+  const skipRow = (it, error, msg, extra = {}) => ({ vmId: it.vmId, login: false, read: false, error, trace: [{ t: Date.now(), msg: `${extra.acctSkipped === true ? '⏭' : '✗'} 건너뜀 — ${msg || error}` }], ...extra });
   let c;
   let acct = null;
   try {
@@ -562,7 +569,10 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
         results[i] = skipRow(it, noWhy || '계정 없음', noWhy || '사용할 계정 없음(공용/별도 계정 미설정)');
         return;
       }
-      const { creds, isCfg } = cfgOrInput(cfg, picked, { typed });
+      // 16회차(반증 R15-L2 = R14-L5): 손으로 넣은 계정이 이 vCenter 의 Linux 공용 계정과 같으면 Windows VM 에는 쓰지 않는다(설정 계정 규칙 — 그 거부가 공용 계정 장부에 쌓인다)
+      const tc = typed ? typedCredsFor(cfg, picked, { isWindows, vcShared }) : { ...cfgOrInput(cfg, picked, { typed }), why: '' };
+      if (!tc.creds) { auth.noCreds += 1; results[i] = skipRow(it, tc.why || '계정 없음', tc.why || '사용할 계정 없음'); return; }
+      const { creds, isCfg } = tc;
       // SSH 접속 고정 IP: 요청에 실린 선택값(it.ip, 저장 전 실시간 테스트) 우선, 없으면 저장된 vmIps.
       const preferIp = it.ip !== undefined ? String(it.ip || '').trim() : ((s.vcenters[vcenterId]?.vmIps || {})[it.vmId] || '');
       // v2.480(3차 감사 S5): 요청에 비밀번호를 직접 싣지 않은(공용/저장 자격증명) 테스트는 SSH 대상 IP 를 그 VM 의 알려진 IP 로만 —
@@ -576,13 +586,16 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
         const pin = pinnedIpCheck(v, preferIp);
         if (!pin.ok) { results[i] = { vmId: it.vmId, login: false, read: false, error: '요청 IP 가 이 VM 의 알려진 IP 가 아님', trace: [{ t: Date.now(), msg: `✗ 거부 — ${preferIp} 는 VM 의 알려진 IP(${pin.known.join(', ') || '없음'})가 아닙니다(저장 자격증명 보호)` }] }; return; }
       }
-      plan.push({ it, i, v, isWindows, creds, isCfg, preferIp });
+      // 16회차(반증 R15-L1): 손으로 넣은 비밀번호의 테스트는 위 핀 검사를 지나지 않는다(그 비밀번호는 요청자가 준 것 — 저장 자격증명 보호 대상이 아님 · v2.480 · 36회차).
+      //   다만 그 IP 가 이 VM 이 보고한 IP 가 아니면 SSH 로그인은 **이 VM 의 근거가 아니다** — 장부의 통함 · vm| · ssh| 기록에 쓰지 않는다(sshLogonCounts).
+      const sshPinOk = !preferIp || pinnedIpCheck(v, preferIp).ok;
+      plan.push({ it, i, v, isWindows, creds, isCfg, preferIp, sshPinOk });
     });
     // 2) 장부(수동 실행 하나) — 대상 차례는 섞는다(다른 도구와 같은 대상 준비)
     const managers = plan.length ? await guestManagerRefs(c) : null;
     const made = createManualAcctRun({ vcId: vcenterId, session: c, managers, concurrency: limit, targets: plan });
     acct = made.run;
-    await poolRun(shuffleManual(plan), limit, async ({ it, i, v, isWindows, creds, isCfg, preferIp }) => {
+    await poolRun(shuffleManual(plan), limit, async ({ it, i, v, isWindows, creds, isCfg, preferIp, sshPinOk }) => {
       const g = acct.gateOf(creds);
       acct.manualProbation(vcenterId, creds);   // 멈춰 있던 vCenter(soft 기록 · 30분 지남)는 첫 통함까지 하나씩 — 다른 도구와 같은 규칙
       const release = await acct.acquire(g, vcenterId);
@@ -601,26 +614,37 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
         const sshDev = gpuSshStopDev(vcenterId, it.vmId, creds);
         const gen0 = acct.begin(g, vcenterId, creds);
         let gAcc = false; let sAcc = false; let authFail = null; let sshAuthFail = false;
+        // 16회차(반증 R15-L1 · R15-L5 ⓐ): SSH 로그인이 이 VM 의 근거인가(그 VM 이 보고한 IP · 비밀번호를 보내 받아들여짐) — 아니면 sshWeak(응답 행에만 보이고 장부 · 기록에 쓰지 않음)
+        let sshWeak = false;
+        const tookSsh = (x) => { if (sshLogonCounts(x, { pinOk: sshPinOk })) sAcc = true; else sshWeak = true; };
         const ssh = (trace) => testVmGuestSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, trace, preferIp }).catch((e) => ({ login: false, read: false, error: e.message, trace: trace.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
         const guest = (trace) => testVmGuest(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts, trace }).catch((e) => ({ login: false, read: false, error: e.message, trace: trace.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
         try {
           let r;
           if (method === 'ssh') {
             r = await ssh(seed);
-            if (r.login) sAcc = true; else if (r.authFailed) { authFail = r.error; sshAuthFail = true; }
+            if (r.login) tookSsh(r); else if (r.authFailed) { authFail = r.error; sshAuthFail = true; }
           } else if (method === 'auto') {
             // 수집과 동일: VMware Tools 게스트작업 먼저 → 읽지 못하면 SSH 폴백. 단 계정 거부면 폴백하지 않는다(14회차 — 폴러 v2.590 F2).
             r = await guest(seed);
             if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
             if (!r.read && !authFail) {
-              // SSH 폴백 전용 기록(ssh| — 게스트 작업은 받아들였는데 SSH 만 거부)이 있으면 넘어가지 않는다 — 그 거부는 장부가 세지 않아(계정은 통함) 누를 때마다 쌓인다.
+              // SSH 폴백 전용 기록(ssh| — SSH 가 그 계정을 거부한 기록: 확인 통함 · 판정 대기 — 17회차)이 있으면 넘어가지 않는다 — 넘어가면 누를 때마다 SSH 실패 로그온이 쌓인다.
               //   SSH 로만 다시 확인하려면 방식 'ssh' 로 테스트한다(그때는 SSH 거부가 장부의 거부로 셈).
-              const sshHeld = isCfg && !!vmStopOf(gpuAuthGuard, sshDev, { grant: false });
-              if (sshHeld) r = { ...r, trace: (r.trace || seed).concat({ t: Date.now(), msg: `✗ SSH 로 넘어가지 않음 — ${SSH_HELD_TEXT}` }), error: `${r.error || '게스트작업 미수집'} / SSH: ${SSH_HELD_TEXT}` };
-              else {
+              const sh = isCfg ? vmStopOf(gpuAuthGuard, sshDev, { grant: false }) : null;
+              // 16회차(반증 R15-L4): 푸는 길을 함께 말한다(sshd 만 고치면 지문이 같아 기록이 남는다 — 방식 'SSH 직접' 테스트 성공 · Windows VM 은 그 길이 없음)
+              // 17회차(반증 R16-M1 · W16-2 — 사용자 결정 '다음 폴에서 확인만 보냄'): 그 기록이 확인 통함인지 판정 대기인지로 글을 고른다(sshCollect sshHeldKindOf — 폴러와 같은 판정).
+              //   이번 누름에서 게스트 작업이 계정을 받아들였으면(gAcc — 로그인은 됐고 읽지 못함) 계정이 맞다는 것은 이번 누름의 사실이라 확인 통함 글 · 기록을 못 읽으면 못 읽음 글 ·
+              //   판정을 모르는 꼴(null)은 '모름' 쪽(판정 대기 글 — 계정이 맞다고 단정하지 않는다).
+              if (sh) {
+                const kind = sh.unread ? 'unread' : gAcc ? 'confirmed' : sshHeldKindOf(sh.rec);
+                const why = kind === 'unread' ? SSH_HELD_UNREAD_TEXT
+                  : kind === 'confirmed' ? `${SSH_HELD_TEXT} — ${sshHeldHowText(isWindows)}` : `${SSH_PENDING_TEXT} — ${sshHeldHowText(isWindows, { pending: true })}`;
+                r = { ...r, sshHeld: true, trace: (r.trace || seed).concat({ t: Date.now(), msg: `✗ SSH 로 넘어가지 않음 — ${why}` }), error: `${r.error || '게스트작업 미수집'} / SSH: ${why}` };
+              } else {
                 const g1 = r;
                 const r2 = await ssh((g1?.trace || seed).concat({ t: Date.now(), msg: '게스트작업 미수집 → SSH로 폴백' }));
-                if (r2.login) sAcc = true; else if (r2.authFailed) { authFail = r2.error; sshAuthFail = true; }
+                if (r2.login) tookSsh(r2); else if (r2.authFailed) { authFail = r2.error; sshAuthFail = true; }
                 // 게스트 작업이 계정을 받아들였으면 그 사실을 지운 채 보이지 않는다(로그인 ✓ 는 어느 방식이든 받아들였을 때)
                 r = { ...r2, login: !!(r2.login || g1.login), ...(g1.login && !r2.read ? { error: `게스트작업: ${g1.error || '읽기 실패'} / SSH: ${r2.error || '읽기 실패'}` } : {}) };
               }
@@ -629,17 +653,37 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
             r = await guest(seed);
             if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
           }
-          const logonOk = gAcc || sAcc;
-          // 장부 — 받아들였으면 통함(확인 후보는 게스트 작업으로 받아들인 VM 만 — 폴러 R14-L2 와 같다) · 아니고 계정 거부면 거부
-          if (logonOk) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
-          else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           // VM 단위 기록 — 그 VM 의 주기 도구가 쓰는 계정일 때만(손으로 넣은 다른 계정이 설정 계정의 기록을 덮지 않게)
+          //   16회차(반증 R15-L1): 그 VM 이 보고한 IP 가 아닌 곳의 SSH 거부는 이 VM 의 거부가 아니다 — vm| · ssh| 기록에 쓰지 않는다(장부의 거부로는 셈 — 실제 실패 로그온)
+          const foreignFail = sshAuthFail && !sshPinOk;
+          // 16회차(사용자 결정 2 — 폴러와 같은 판정 하나 sshCollect confirmSshRejection): SSH 가 비밀번호를 받고 그 계정을 거부했는데 어느 방식도 받아들이지 않았으면
+          //   같은 VM 의 게스트 작업 확인으로 sshd 가 그 계정만 막는 경우와 계정이 틀린 경우를 가른다. 그 함수가 SSH 거부를 먼저 장부에 세고(상한 안에서만 확인을 보냄)
+          //   확인의 통함 · 거부도 장부에 넘긴다 — 아래에서 그 SSH 결과로 succeed · reject 를 다시 부르지 않는다. 다른 IP 의 거부(foreignFail)는 그 VM 의 확인 대상이 아니다.
+          let chk = null;
+          if (sshAuthFail && !gAcc && !sAcc && !foreignFail) {
+            chk = await confirmSshRejection(acct, g, { vcId: vcenterId, vmId: it.vmId, moref, creds, client: c, authManager: managers?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', msg: String(authFail || '게스트 계정 거부') });
+            // 결과 칸(error)에도 확인 결과를 붙인다 — 확인이 받아들인 행이 '계정/비번' 실패로만 보이지 않게(16회차 Rb2 보고 · 낮음)
+            // 17회차(반증 R16-M1): 확인을 보내지 못했으면(판정 대기 — 장부에 자리가 없음) 계정이 맞는지 모른다는 사실과 길을 붙인다(그 VM 의 비밀번호도 확인 — 계정은 맞다고 단정하지 않는다)
+            const pendHow = chk.verdict === 'skipped' ? ` — ${sshHeldHowText(isWindows, { pending: true })}` : '';
+            r = { ...r, error: `${r.error || 'SSH 인증 실패'} — ${chk.note}${pendHow}`, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}${pendHow}` }) };
+          }
+          const valOk = chk?.logonOk === true;
+          const logonOk = gAcc || sAcc || valOk;
+          // 장부 — 받아들였으면 통함(확인 후보는 게스트 작업으로 받아들인 VM 만 — 폴러 R14-L2 와 같다) · 아니고 계정 거부면 거부(확인을 거쳤으면 이미 셌다)
+          if (chk) { if (!valOk) auth.vmAuthFailed += 1; }
+          else if (gAcc || sAcc) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
+          else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           if (isCfg) {
             if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id, { dev: vmDev })) r.authStopCleared = true; }
-            else if (authFail) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
-            if (authFail && logonOk && sshAuthFail) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
+            else if (authFail && !foreignFail && (!chk || chk.record === 'vm')) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
+            // SSH 만 거부(게스트 작업은 받아들임 · 확인이 받아들임 · 확인을 보내지 않음) → SSH 전용 기록
+            //   17회차(R16-M1 이음매 — R-b 보고): 폴러와 같은 쓰기 손잡이 하나(sshCollect markSshHeld) — 확인 통함(게스트가 받아들임 · 확인 통함)과 판정 대기(확인을 보내지 못함)를 사유 머리로 가른다.
+            //   예전에는 표지 없이 써서 sshHeldKindOf 가 '판정 대기' 로 읽었다(확인 통함인데 화면이 '계정이 맞는지 모름').
+            if (authFail && sshAuthFail && !foreignFail && (logonOk || chk?.record === 'ssh')) markSshHeld(gpuAuthGuard, sshDev, String(authFail), logonOk ? 'confirmed' : (chk?.held || 'pending'));
             if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id, { dev: sshDev });
           }
+          if (sshWeak) r = { ...r, notEvidence: true, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_NOT_EVIDENCE_TEXT}` }) };
+          else if (foreignFail) r = { ...r, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_FOREIGN_FAIL_TEXT}` }) };
           if (r.authFailed !== undefined) delete r.authFailed;
           results[i] = { vmId: it.vmId, ...r, ...(authFail && !logonOk ? { authFailed: true } : {}) };
         } finally {

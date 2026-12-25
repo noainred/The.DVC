@@ -80,6 +80,7 @@ async function readOne(s, { by, credGate }) {
       reason: partial ? (p.hint === 'maybe-windows' ? '명령이 Windows 셸에서 돈 것 같습니다 — 서버 접속 › 계정 계층에서 이 서버의 OS 종류를 Windows 로 정하세요(저절로 바꾸지 않습니다).' : '출력이 끝까지 오지 않았거나 형식을 알아보지 못했습니다 — 읽은 칸만 보입니다.') : '',
       base: p.base, disks: p.disks, fs: p.fs };
   }
+  if (r.pwUnproven === true) row.pwUnproven = true;   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 로그인을 받아 줬다 — 읽은 값은 사실 · 인증 정지 · 계정 판정은 풀지 않았다(화면이 한 줄로 말한다)
   SI.putResult(s.id, row);
   return row;
 }

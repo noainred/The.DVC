@@ -23,6 +23,7 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: �
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { splitDirectCollectTargets, skippedCountsOf, directCollectSkipReason } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(OS 판별도 GPU 게스트 설정으로 계정을 푼다 — 같은 함수)
 import { authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 // 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun) —
 //   예전의 확인 없는 '연속 3회' 차단기가 쓴 계정 단위 기록이 OS 보안 주기 회차의 그 vCenter 전체를 무기한 멈췄다(반증 10회차 D2).
@@ -396,6 +397,7 @@ async function runOsScanNowInner(scopeVcId, manual) {
     sessionOf: (id) => sessions.get(id) || null, managersOf: (id) => managers.get(id) || null,
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (vc) => new VimSoapClient(vc), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => managers.get(id) || null }),
     planned, regIds, manual,
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다
     hooks: {
       // 12회차 R12-L1: breakerTripped 는 이 실행의 거부가 근거에 든 결정만(own) — 같은 계정을 쓰는 다른 실행이 낸 결정의 건너뜀은 식힘으로 센다(scanVcenter skipOf)
       onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind, at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''}) — 계정 단위 정지 기록(세 도구 공용)`); },

@@ -1845,6 +1845,137 @@ test('메인 결정 ③ — 회차 기록 칸이 없거나 false 면(옛 응답)
   api.handlers['GET /'] = () => { const b = base({}); b.overview.lastRun = { id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, planned: 100, done: 100, cut: false, skipped: {}, note: '' }; return { status: 200, body: b }; };
 });
 
+// ── 반증 14회차 W14-1 · W14-2 · W14-3 · W14-4(디버깅 16회차 수정) — 재현 A1 ~ A4(scratchpad dbg14/W/beh14.cjs)를 회귀 시험으로 ──────────────
+const agedText = (page) => page.locator('.oss > p.oss-dim', { hasText: '하루가 지나 선택을 내렸습니다' });
+test('W14-1(사용자 결정 16회차 — 하루 뒤 선택 내림) — 결과를 모르는 선택 POST 뒤 \'싣지 않습니다\' 화면을 하루 넘게 두고 누르면 싣지 않고 선택을 내린다 · 내린 글 · 다시 고르면 싣는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  liveServer(api);
+  await runBox(page).check(); await settle(page);
+  api.handlers['POST /run'] = () => 'abort';            // 응답을 잃음(서버에 닿았는지 모름)
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 1); await settle(page, 8);
+  check1(api.reqs.filter((e) => e.key === 'POST /run')[0].body.retryStopped === true, '첫 POST 에 선택이 실리지 않았습니다');
+  await page.clock.runFor(61_000); await settle(page, 8);   // 시한 — 마지막 읽기(목록에 내 표지 없음) → '보이지 않음'
+  await page.clock.runFor(2_000); await settle(page, 8);
+  const t1 = await pickText(page).innerText();
+  check1(/에는 싣지 않습니다/.test(t1) && /시작하지 않은 것으로 보입니다/.test(t1), `시한 뒤 글이 다릅니다('${t1.slice(0, 120)}')`);
+  await page.clock.fastForward(24 * 3_600_000 + 5_000); await settle(page, 4);   // 화면을 하루 넘게 그대로 둠(사건 없음 — 다시 그렸으면 내린 글, 아니면 그린 때의 글)
+  const before = await page.locator('.oss > p.oss-dim', { hasText: /정지 대상도 다시 시도 —|하루가 지나 선택을 내렸습니다/ }).first().innerText();
+  check1(/에는 싣지 않습니다|하루가 지나 선택을 내렸습니다/.test(before), `하루 뒤 누르기 전 글이 싣는다고 합니다('${before.slice(0, 120)}')`);
+  api.handlers['POST /run'] = (e) => ({ status: 202, body: { ok: true, started: true, runId: 'r9', planned: 1, skipped: {}, retryStopped: e.body?.retryStopped === true } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 8);
+  const body = api.reqs.filter((e) => e.key === 'POST /run')[1].body;
+  check1(body.retryStopped === undefined && typeof body.clientRef === 'string', `하루가 지났는데 누른 POST 가 정지 대상 다시 시도를 실었습니다(${JSON.stringify(body)} — W14-1)`);
+  await waitVisible(page, '.oss > p.oss-dim', { hasText: '하루가 지나 선택을 내렸습니다 — 필요하면 다시 고르세요' }, "하루가 지나 내린 글이 없습니다(사용자 결정 16회차의 글)");
+  check1(!(await runBox(page).isChecked()), '하루가 지났는데 체크가 고른 채입니다');
+  check1(!(await pickText(page).count()), '내린 뒤에도 고른 동안 글이 보입니다');
+  // 다시 고르면 내린 글은 없어지고 다음 전체 점검이 싣는다(사람의 새 판단)
+  api.handlers['GET /service'] = () => ({ status: 200, body: { ...svcBody(null, null), runner: { running: null, last: null, starting: false, recentRefs: [] } } });
+  await page.clock.runFor(30_000); await settle(page, 8);   // r9 회차 지켜보기가 끝나 잠금이 풀리게
+  await waitDisabled(page, ['.oss-head button', '지금 점검'], false, '회차가 끝났는데 지금 점검이 잠겨 있습니다');
+  await runBox(page).check(); await settle(page);
+  check1(!(await agedText(page).count()), '다시 골랐는데 내린 글이 남았습니다');
+  const t2 = await pickText(page).innerText();
+  check1(/누르는 다음 전체 ‘지금 점검’ 한 번만/.test(t2), `다시 고른 뒤 글이 다릅니다('${t2.slice(0, 120)}')`);
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 3); await settle(page, 8);
+  check1(api.reqs.filter((e) => e.key === 'POST /run')[2].body.retryStopped === true, '다시 고른 뒤 누른 POST 에 선택이 실리지 않았습니다');
+});
+test('W14-2 — 주기 설정 저장이 가는 동안 보낸 읽기(서버가 저장보다 먼저 처리 — 옛 값)가 모름 뒤에 닿아도 견주지 않는다 · 그 뒤에 보낸 다시 읽기가 \'저장돼 있습니다\' 로 바로잡는다', async ({ page, api }) => {
+  const cfg = settings(1).config;
+  api.handlers['GET /settings'] = () => ({ status: 200, body: { ...settings(cfg.rev), config: { ...cfg, schedule: { ...cfg.schedule } } } });
+  await tab(page, '설정 · 예외'); await api.waitCount('GET /settings', 1); await settle(page);
+  const conc = () => pane(page).locator('.oss-field', { hasText: 'vCenter 마다 동시에 점검' }).locator('input');
+  await conc().fill('3'); await settle(page);
+  const hp = api.hold('PUT /settings');
+  await pane(page).locator('button', { hasText: /^저장$/ }).first().click(); await hp.arrived;
+  const oldBody = { ...settings(cfg.rev), config: { ...cfg, schedule: { ...cfg.schedule } } };   // 저장보다 먼저 처리된 읽기의 값(동시에 점검 4 · 판 1)
+  const hg = api.hold('GET /settings');
+  await head(page, '다시 읽기').click(); await hg.arrived;
+  Object.assign(cfg, { concurrency: 3, rev: 2 });       // 그 뒤 서버가 저장을 적용
+  hp.reply('abort'); await settle(page, 8);            // 저장 응답은 잃음
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '저장됐는지 모릅니다' }, '결과 모름 글이 없습니다');
+  hg.reply(200, oldBody); await settle(page, 10);      // 먼저 보낸 읽기의 옛 값이 이제 닿음
+  const note1 = await pane(page).locator('.oss-msg').first().innerText();
+  check1(!/다릅니다 — 지금 서버 값/.test(note1) && /저장됐는지 모릅니다/.test(note1), `모름 응답보다 먼저 보낸 읽기로 견줬습니다('${note1.slice(0, 120)}' — W14-2)`);
+  check1(await visible(page, '.oss-pane:not([hidden]) .oss-dim', { hasText: '저장하지 않은 바꿈이 있습니다' }), '먼저 보낸 읽기가 닿았을 뿐인데 바꿈 표시가 사라졌습니다');
+  const g = api.count('GET /settings');
+  await head(page, '다시 읽기').click(); await api.waitCount('GET /settings', g + 1); await settle(page, 10);   // 모름 뒤에 보낸 읽기(서버 값 3 · 판 2)
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '다시 읽은 서버 값이 보낸 주기 점검 설정과 같습니다 — 저장돼 있습니다.' }, "모름 뒤에 보낸 다시 읽기가 '저장돼 있습니다' 로 바로잡지 않았습니다(W14-2)");
+  check1(!(await visible(page, '.oss-pane:not([hidden]) .oss-dim', { hasText: '저장하지 않은 바꿈이 있습니다' })), "서버에 저장됐는데 '저장하지 않은 바꿈이 있습니다' 가 남았습니다(W14-2)");
+  check1(await conc().inputValue() === '3', `칸 값이 서버 값이 아닙니다(${await conc().inputValue()})`);
+});
+test('W14-3 — 결과를 모르는 선택 POST 뒤 다시 누른(선택을 싣지 않은 — held) 요청의 모름 알림이 확인 글로 바뀌어도 \'이 요청에는 … 싣지 않았습니다\' 가 남는다', async ({ page, api }) => {
+  api.handlers['GET /'] = () => { const b = base({}); b.runner = { running: null, last: null, starting: false, recentRefs: [] }; return { status: 200, body: b }; };
+  api.handlers['GET /service'] = () => 'abort';
+  await api.waitCount('GET /', 1); await settle(page);
+  await runBox(page).check(); await settle(page);
+  api.handlers['POST /run'] = () => 'abort';            // 첫 POST — 서버에 닿지 않음
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 1); await settle(page, 8);
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 8);   // 다시 누름 — held(선택 없음) · 서버는 이 회차를 시작하고 응답만 잃음
+  const b2 = api.reqs.filter((e) => e.key === 'POST /run')[1].body;
+  check1(b2.retryStopped === undefined && typeof b2.clientRef === 'string', `다시 누른 POST 본문이 다릅니다(${JSON.stringify(b2)})`);
+  const m1 = await el(page, '.oss > .oss-msg').innerText();
+  check1(/이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다\(앞서 보낸 지금 점검이 그 선택을 실었는지 아직 모름\)/.test(m1), `held 요청의 모름 글에 꼬리가 없습니다('${m1}')`);
+  const r9 = { ...runOf('r9', 5), retryStopped: false, clientRef: b2.clientRef };
+  api.handlers['GET /service'] = () => ({ status: 200, body: { ...svcBody(r9, null), runner: { running: r9, last: null, starting: false, recentRefs: [refEntry(r9)] } } });
+  await head(page, '다시 읽기').click(); await settle(page, 10);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.' }, '그 표지의 회차가 보였는데 확인 글이 아닙니다');
+  const m2 = await el(page, '.oss > .oss-msg').innerText();
+  check1(m2 === '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).', `확인 글로 바뀌며 held 꼬리가 사라졌거나 다릅니다('${m2}' — W14-3)`);
+  check1(await runBox(page).isChecked(), '선택을 싣지 않은 회차로 선택이 풀렸습니다');
+});
+test('W14-4(메인 결정 16회차) — 보안 서비스 탭의 \'이 포탈이 마지막으로 돌린 회차\' 줄에도 그 회차의 \'정지 대상도 시도\'(전체 현황 줄과 같은 말) · 싣지 않은 회차 · 칸 없는 옛 응답은 표지 없음', async ({ page, api }) => {
+  const mk = (rs) => ({ id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, planned: 100, done: 100, ...(rs === undefined ? {} : { retryStopped: rs }), clientRef: null });
+  let last = mk(true);
+  api.handlers['GET /'] = () => { const b = base({}); b.runner = { running: null, last, starting: false, recentRefs: [] }; b.overview.lastRun = { ...last, cut: false, skipped: {}, note: '' }; return { status: 200, body: b }; };
+  api.handlers['GET /service'] = () => ({ status: 200, body: { ...svcBody(null, last), runner: { running: null, last, starting: false, recentRefs: [] } } });
+  await head(page, '다시 읽기').click(); await settle(page, 10);
+  const ov = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  await tab(page, '보안 서비스');
+  const line = () => el(page, 'p.oss-dim', { hasText: '이 포탈이 마지막으로 돌린 회차' }).innerText();
+  const l1 = await line();
+  check1(/ · 수동 · 정지 대상도 시도 · /.test(ov) && / · 수동 · 정지 대상도 시도 · 100 \/ 100대$/.test(l1), `보안 서비스 탭 줄에 표지가 없거나 전체 현황 줄과 다릅니다('${ov}' / '${l1}' — W14-4)`);
+  for (const rs of [false, undefined]) {
+    last = mk(rs);
+    await head(page, '다시 읽기').click(); await settle(page, 10);
+    const l2 = await line();
+    check1(!/정지 대상도 시도/.test(l2) && / · 수동 · 100 \/ 100대$/.test(l2), `retryStopped ${rs} 인데 표지가 붙었습니다('${l2}')`);
+  }
+});
+
+// ── 반증 16회차 W16-1(디버깅 17회차 수정) — 재현(scratchpad dbg16r/W/behW16.cjs 'W16-shot')을 회귀 시험으로 ──────────────
+test('W16-1 — 하루가 지나 선택을 내린 뒤 다시 읽기가 \'선택을 실은 내 회차\' 를 보이면 알림 · 내린 글이 그 사실과 \'한 번 더 시도\' 를 말한다(내림 · 체크는 그대로 — 사용자 결정 16회차)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const sv = liveServer(api, { lastRun: (x) => (x.last ? { id: x.last.id, trigger: 'manual', started: x.last.started, finished: x.last.finished, planned: 100, done: 100, cut: false, skipped: {}, note: '', retryStopped: true } : null) });
+  await runBox(page).check(); await settle(page);
+  api.handlers['POST /run'] = () => 'abort';            // 응답을 잃음
+  sv.cut = true;                                        // 그 뒤 읽기도 모두 끊김
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 1); await settle(page, 8);
+  const ref = api.reqs.filter((e) => e.key === 'POST /run')[0].body.clientRef;
+  check1(typeof ref === 'string' && api.reqs.filter((e) => e.key === 'POST /run')[0].body.retryStopped === true, '첫 POST 에 선택 · 표지가 실리지 않았습니다');
+  await page.clock.runFor(61_000); await settle(page, 8); await page.clock.runFor(2_000); await settle(page, 8);
+  await page.clock.fastForward(24 * 3_600_000 + 5_000); await settle(page, 4);   // 화면을 하루 넘게 둠
+  // 서버는 그 POST 로 선택을 실은 회차를 돌렸고(끝남 · 목록에 그 표지) 이제 읽힌다 — 사람의 다시 읽기
+  sv.cut = false;
+  const r9 = { ...runOf('r9', 100), retryStopped: true, clientRef: ref, finished: T0 + 600_000 };
+  sv.last = r9; sv.refs = [refEntry(r9)];
+  await head(page, '다시 읽기').click(); await settle(page, 12);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '정지 대상도 다시 시도를 실은 회차입니다' }, "하루 뒤 닿은 증거의 알림이 그 회차가 선택을 실었다는 사실을 말하지 않습니다(W16-1 — '시작한 것을 확인했습니다' 뿐)");
+  const m = await el(page, '.oss > .oss-msg').innerText();
+  check1(m === '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다).', `알림 글이 다릅니다('${m}')`);
+  const aged = await agedText(page).innerText();
+  check1(aged === '하루가 지나 선택을 내렸습니다 — 서버가 이 선택을 실은 회차를 보였습니다(앞서 보낸 지금 점검이 정지 대상도 시도하는 회차를 시작했습니다). 다시 고르면 다음 전체 ‘지금 점검’ 이 정지 대상을 한 번 더 시도합니다 — 계정을 고친 뒤에 고르세요', `내린 글이 그 회차를 말하지 않습니다('${aged}' — W16-1: '필요하면 다시 고르세요' 가 두 번째 시도를 권함)`);
+  check1(!(await runBox(page).isChecked()), '하루가 지났는데 체크가 고른 채입니다(내림은 사용자 결정 16회차 그대로)');
+  check1(!(await pickText(page).count()), '내린 뒤에도 고른 동안 글이 보입니다');
+  const line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(/ · 수동 · 정지 대상도 시도/.test(line), `전체 현황 마지막 회차 줄에 표지가 없습니다('${line}')`);
+  // 사람이 그 글을 읽고 다시 고르면 내린 글은 없어지고 다음 전체 점검이 싣는다(사람의 판단 — 자동으로 막지 않는다)
+  await runBox(page).check(); await settle(page);
+  check1(!(await agedText(page).count()), '다시 골랐는데 내린 글이 남았습니다');
+  api.handlers['POST /run'] = (e) => ({ status: 202, body: { ok: true, started: true, runId: 'r10', planned: 1, skipped: {}, retryStopped: e.body?.retryStopped === true, clientRef: e.body?.clientRef } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 8);
+  check1(api.reqs.filter((e) => e.key === 'POST /run')[1].body.retryStopped === true, '다시 고른 뒤 누른 POST 에 선택이 실리지 않았습니다');
+});
+
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
   const t0 = Date.now();

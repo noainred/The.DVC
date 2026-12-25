@@ -499,6 +499,10 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   // 14회차(반증 R14-M1 ② · M3 — 사용자 결정 '두 길도 장부에'): gpu/poller.js 1 → 2 — SSH 로 통하면 SSH 폴백 전용 기록(ssh|)을 지운다 ·
   //   routes/admin/gpuGuest.js 2 → 3 — 게스트 테스트가 그 VM 의 설정 계정으로 받아들여지면 vm| · SSH 로 통하면 ssh| 를 지운다 ·
   //   guest/accountService.js 0 → 2 — 게스트 계정 추가가 설정 계정으로 받아들여지면(스크립트가 돎 · 로그온 수락 뒤 오류) vm| 를 지운다(모두 성공 신호).
+  // 16회차(사용자 결정 2 — SSH 거부를 같은 VM 의 게스트 작업으로 확인): ossec/acctGate.js 2 → 3 — channelRejected 의 확인 호출(ValidateCredentialsInGuest)이 받아들이면
+  //   확인 통함과 같이 그 계정 · 그 vCenter 의 계정 기록을 지운다(성공 신호 — 게스트가 그 계정을 받아들였다).
+  // 17회차(R16-L6 — 갈래 자리를 놓는 지우기 하나로): ossec/acctGate.js 3 → 1 — 세 곳(깨끗한 통함 · vc-only 지우기 · 확인 통함)이 clearMine 하나를 부른다(모두 성공 신호 · 수는 같다) ·
+  //   gpu/poller.js 2 → 3 — 판정 대기(ssh| pending)가 게스트 작업 확인 · 수집의 거부로 갈리면 ssh| 를 지우고 vm| 로 바꾼다(성공 신호가 아닌 정리 — verified:false · 사용자 결정 1).
   // v3.131.1: 연결 시험이 푸는 자리(cvp/poller.js 3 → 2 · nsx/registry.js · vcenter/registry.js 1 → 0)는 clearByTest 로 옮겼다 — 표는 authStopMoved ㉔.
   // 키볼트 단계 2: keyvault/adapters/vm.js 1 — VM 의 저장 전 확인 · 접속 시험이 설정 계정으로 받아들여지면 그 VM 의 기록을 지운다(성공 신호).
   // 키볼트 단계 3: idrac/poller.js 2 → 3 — OME 수집 성공도 지운다(앞의 폴러는 OME 로 통해도 정지 기록이 남아 화면이 ‘멈춤’ 이라고 했다 — 성공 신호).
@@ -509,7 +513,7 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   const TABLE = {
     'agent/bareosConfigPull.js': [1, 1], 'agent/veeamConfigPull.js': [2, 2], 'bareos/autoSetup.js': [2, 1], 'bareos/edgeSetup.js': [1, 1], 'bareos/service.js': [2, 0],
     'bmstor/poller.js': [3, 1], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [2, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0], 'focusmon/bench/runner.js': [1, 0],
-    'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [2, 0], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [3, 0],
+    'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [3, 1], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [3, 0],
     'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'keyvault/adapters/vm.js': [1, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [1, 0], 'ossec/runner.js': [2, 0],
     'pdu/poller.js': [1, 0], 'hyperv/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [3, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
     'sanswitch/flowJobs.js': [1, 0], 'search/deepSearch.js': [2, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [6, 1], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
@@ -530,6 +534,7 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   assert.deepEqual(got, TABLE);
   // v3.131.1: 성공 신호는 통한 자격({ dev })을 넘긴다 — 넘기지 않으면 못 읽는 동안 옛 비밀번호의 늦은 성공이, 그사이 고친(아무 데서도 통한 적 없는) 비밀번호를 열어 같은 계정의 대상 전부가 로그인한다(재현 — 게스트 조사 5대).
   //   넘기지 않는 자리: 계정 장부(세대 규칙이 따로 본다) · Bareos 자동 설정(폴백) · 받은 것을 그대로 넘기는 둘(게스트 조사의 무리 가드 2 · 스토리지의 옛 이름).
+  //   계정 장부(ossec/acctGate.js)는 17회차(R16-L6)에 지우기 세 곳을 clearMine 하나로 모았고, 병합(main v3.131.3 표기 장부)에서 그 하나가 clearOne(by — 통한 표기)이 됐다.
   assert.deepEqual(bare, { 'ossec/acctGate.js': 1, 'bareos/autoSetup.js': 1, 'security/guestScanScheduler.js': 2, 'storage/authGuard.js': 1 });
 });
 

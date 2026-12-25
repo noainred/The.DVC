@@ -268,7 +268,10 @@ test('F-2 ci.yml — 의존성을 깐 job 안에서 설치 스크립트 시험�
   const body = [];
   for (const l of lines.slice(at + 1)) { if (l.trim() && !l.startsWith(' '.repeat(10))) break; body.push(l.slice(10)); }
   const d = tmp('ci');
-  const tap = (skipped) => `TAP version 13\nok 1 - a\n1..1\n# tests 1\n# pass 1\n# fail 0\n${skipped == null ? '' : `# skipped ${skipped}\n`}# todo 0\n`;
+  // 반증 16회차 I16-6: 관문은 건너뜀 0 에 더해 돈 시험 수 하한(min_pass)과 '파일 이름 줄 없음' 도 본다 — 가짜 TAP 의 통과 수는 기본으로 하한 이상
+  const minPass = Number(/\n {10}min_pass=(\d+)\n/.exec(step)?.[1]);
+  assert.ok(minPass > 12, `돈 시험 수 하한이 목록 파일 수보다 크다: ${minPass}`);
+  const tap = (skipped, pass = minPass, lines = 'ok 1 - a\n') => `TAP version 13\n${lines}1..1\n# tests ${pass}\n# pass ${pass}\n# fail 0\n${skipped == null ? '' : `# skipped ${skipped}\n`}# todo 0\n`;
   const runStep = (out, rc = 0) => {
     fs.writeFileSync(path.join(d, 'fake.tap'), out);
     const shim = `sudo() { cat "$FAKE_TAP"; return ${rc}; }`;
@@ -279,4 +282,11 @@ test('F-2 ci.yml — 의존성을 깐 job 안에서 설치 스크립트 시험�
   assert.equal(runStep(tap(10)), 1, '건너뜀 10 → 실패');
   assert.equal(runStep(tap(null)), 1, '# skipped 줄이 없으면 → 실패');
   assert.notEqual(runStep(tap(0), 1), 0, '시험이 실패(끝 코드 1)하면 tee 를 지나도 → 실패');
+  // 반증 16회차 I16-6 — 이름 거름으로 시험이 하나도 돌지 않은 꼴(node 22: 파일마다 'ok N - test/<파일>' 한 줄 · # pass = 파일 수 · # skipped 0)은 실패
+  const filtered = Array.from({ length: 12 }, (_, i) => `ok ${i + 1} - test/ossecDbg${i}I.test.js\n`).join('');
+  assert.equal(runStep(tap(0, 12, filtered)), 1, '모두 거른 꼴(# pass 12 = 파일 수) → 실패');
+  assert.equal(runStep(tap(0, minPass - 1)), 1, '하한보다 적게 돌았으면 → 실패');
+  assert.equal(runStep(tap(0, minPass + 40, `ok 1 - a\nok 2 - test/ossecDbg2R.test.js\n`)), 1, '시험이 남지 않은 파일이 하나라도 있으면(통과 수가 넉넉해도) → 실패');
+  assert.equal(runStep(tap(0, minPass, `ok 1 - a\n    ok 1 - test/x.test.js 를 이름에 쓴 하위 시험\n`)), 0, '들여 쓴 하위 시험 줄 · 이름 안의 글은 파일 줄이 아니다');
+  assert.equal(runStep(tap(0, null)), 1, '# pass 줄이 없으면 → 실패');
 });

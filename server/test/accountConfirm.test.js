@@ -61,11 +61,11 @@ const ssh2 = (await import('ssh2')).default;
 const hostKey = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
 async function sshd() {
   const box = { pw: PW, seen: 0, wrong: 0, down: false, hold: null }; const socks = new Set();
-  const srv = new ssh2.Server({ hostKeys: [hostKey] }, (c) => { c.on('authentication', (x) => { if (x.method !== 'password') { const no = () => x.reject(['password']); return box.slowHello ? void setTimeout(no, box.slowHello) : no(); } box.seen += 1; if (box.drop) return socks.forEach((k) => k.destroy()); const ok = x.password === box.pw; if (!ok) box.wrong += 1; const answer = () => (ok ? x.accept() : x.reject(['password'])); return box.hold ? box.hold.until.then(answer) : answer(); });
-    c.on('ready', () => c.on('session', (acc) => acc().on('exec', (a, no) => { box.onExec?.(); if (box.mute) return no(); const s = a(); s.write('ok\n'); s.exit(0); s.end(); }))); c.on('error', () => {}); });
+  const srv = new ssh2.Server({ hostKeys: [hostKey] }, (c) => { c.on('authentication', (x) => { if (box.none) return x.accept(); if (x.method !== 'password') { const no = () => x.reject(['password']); return box.slowHello ? void setTimeout(no, box.slowHello) : no(); } box.seen += 1; if (box.drop) return socks.forEach((k) => k.destroy()); const ok = x.password === box.pw; if (!ok) box.wrong += 1; const answer = () => (ok ? x.accept() : x.reject(['password'])); return box.hold ? box.hold.until.then(answer) : answer(); });
+    c.on('ready', () => c.on('session', (acc) => acc().on('exec', (a, no) => { box.onExec?.(); if (box.mute) return no(); const s = a(); s.write(box.out || 'ok\n'); s.exit(0); s.end(); }))); c.on('error', () => {}); });
   srv.on('connection', (s) => { if (box.down) return s.destroy(); socks.add(s); }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); after(() => { srv.close(); }); return Object.assign(box, { host: '127.0.0.1', port: srv.address().port });
 }
-const BOX = await Promise.all(Array.from({ length: 4 }, sshd)); const boxStage = (n = 4, over) => { for (const b of BOX) Object.assign(b, { pw: PW, seen: 0, wrong: 0, down: false, hold: null, mute: false, drop: false, slowHello: 0, onExec: null }); return stage(n, { host: (i) => ({ host: BOX[i].host, port: BOX[i].port }), over, real: true }); };
+const BOX = await Promise.all(Array.from({ length: 4 }, sshd)); const boxStage = (n = 4, over) => { for (const b of BOX) Object.assign(b, { pw: PW, seen: 0, wrong: 0, down: false, hold: null, mute: false, drop: false, slowHello: 0, onExec: null, none: false, out: '' }); return stage(n, { host: (i) => ({ host: BOX[i].host, port: BOX[i].port }), over, real: true }); };
 const wrongAll = () => BOX.reduce((n, b) => n + b.wrong, 0);
 const { loginTimeoutMs, maintNow } = await import('../src/sshaccess/loginOnce.js');
 
@@ -555,7 +555,7 @@ test('진단 스냅샷 — 답이 없으면 수집이 쉰다고 말하고, 다�
   const P = await import('../src/bmusage/poller.js'); const RUN = await import('../src/bmusage/snapshot/run.js'); const s = stage(2); await s.all(); const [a] = s.ids; const tg = { key: 'TAG-SNAP', name: 'snap', vcenterId: 'vcA', paths: ['os'], osHost: s.resolved(a, 'bm-usage') };
   const db = { snapshotStoreAvailable: async () => true, snapshotCountSince: async () => 0, snapshotPrune: async () => 0, snapshotInsert: async () => ({ ok: true }) }; let ready = 0;
   const run = (ssh) => { RUN._resetSnapshotForTest(); return RUN.runSnapshotLocal({ target: tg, reason: '느린 서버 확인', settings: { snapshot: {} } }, { db: async () => db, withSsh: async (o, fn) => { ready = o.readyTimeout; return ssh(o, fn); }, withDeadline: (_ms, fn) => fn(new AbortController().signal), authOutcome: async (t, o) => P.recordOsAuthOutcome(t, o), authStop: async () => null, idrac: async () => null }); };
-  const mute = async (o) => { o.onPasswordSent(); throw new Error('Timed out while waiting for handshake'); }; const denied = async (_o, fn) => fn({ exec: async () => { throw new Error('Unable to exec'); } }); const fine = async (_o, fn) => fn({ exec: async () => ({ stdout: '' }) });
+  const mute = async (o) => { o.onPasswordSent(); throw new Error('Timed out while waiting for handshake'); }; const denied = async (o, fn) => { o.onPasswordSent?.(); return fn({ exec: async () => { throw new Error('Unable to exec'); } }); }; const fine = async (o, fn) => { o.onPasswordSent?.(); return fn({ exec: async () => ({ stdout: '' }) }); };   // 비밀번호를 보낸 로그인을 흉내 낸다(알리지 않은 로그인은 비밀번호 판정이 아니다 — loginMark.js)
   for (const again of [denied, fine]) { const r = await run(mute); assert.equal(r.ok, false); assert.match(r.reason, /이 서버의 수집은 최대 30분 쉽니다/); assert.equal((await s.go(a)).gated, 'account-login-unknown'); const r2 = await run(again); assert.doesNotMatch(String(r2.reason || ''), /쉽니다/); assert.equal((await s.go(a)).ok, true); }
   assert.equal(ready, 15_000); const env = process.env.BMSTOR_SSH_TIMEOUT_MS; try { process.env.BMSTOR_SSH_TIMEOUT_MS = '30000'; await run(fine); assert.equal(ready, 30_000); } finally { if (env === undefined) delete process.env.BMSTOR_SSH_TIMEOUT_MS; else process.env.BMSTOR_SSH_TIMEOUT_MS = env; } assert.deepEqual([RUN.snapshotReadyMs({ BMSTOR_SSH_TIMEOUT_MS: '30000' }), RUN.snapshotReadyMs({ BMSTOR_SSH_TIMEOUT_MS: '60000' }), RUN.snapshotReadyMs({})], [30_000, RUN.SNAPSHOT_DEADLINE_MS - 5_000, 15_000]);
   // 문을 지난 로그인(집중 모니터링)의 성공은 여기서 세지 않는다 — 문이 이미 셌다
@@ -805,4 +805,131 @@ test('물어본 서버를 다시 확인할 때는 처음부터 고른다 — 방
 test('물어본 서버가 답이 없고 그것이 성공 없이 이어진 셋째면 — 처음 거부한 서버가 맞춰졌어도 계정을 멈춘다(셈의 끝은 그대로다)', async () => {
   const s = stage(6); await s.all(); const [a, b, c] = s.ids; const d = s.ids.at(-1); const x = gate(); s.answer.set(d, async () => { await x.until; return { ok: false, kind: 'timeout', passwordSent: true }; }); await s.hand(b, { passwordSent: true });
   s.pw.set(a, 'x'); const p = s.hand(a, { rejected: true }); while (!s.asked.length) await tick(); await s.hand(c, { passwordSent: true }); assert.equal(s.stop(), null); T.noteValueOk(raw(a), 'monitor', PW, T.loginStart()); x.open(); assert.equal((await p).accountStopped, true); assert.ok(s.stop());
+});
+
+test('비밀번호를 받기 전에 받아 주는 서버(none 수락)는 확인 근거가 아니다 — 거부를 본 뒤의 확인 · 연결 시험 · 설치된 키 읽기 · 한 대로 다시 확인이 그 서버를 통함으로 쓰지 않는다(sshaccess/loginMark.js)', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js');
+  // 연결 시험 · 설치된 키 읽기 — 성공이라고 하지 않거나(연결 시험) 표지를 단다(읽은 것은 사실)
+  { const s0 = boxStage(2); const [x, y] = s0.ids; await s0.all(); BOX[0].none = true; BOX[1].none = true;
+    const t = await testSavedOs(raw(x), { by: 'own', names: true });
+    assert.deepEqual([t.ok, t.kind], [false, 'pw-unasked'], `수정 전: ok(연결 성공) — ${JSON.stringify(t)}`);
+    assert.match(t.reason, /비밀번호를 묻지 않고/);
+    const q = await SVC.readInstalledKeys({ serverId: y, by: 'own' });
+    assert.equal(q.pwUnproven, true, JSON.stringify(q).slice(0, 300));
+    // 서버 접속 코어 읽기 — 읽은 것은 돌려주되 표지 · 사용 기록은 '통함' 이 아니다
+    const RS = await import('../src/sshaccess/readServer.js'); const U = await import('../src/sshaccess/usage.js');
+    const rd = await RS.readServer(x, { feature: 'bm-storage', plan: { linux: { command: 'echo ok', timeoutMs: 5_000 } }, by: 'own' });
+    assert.deepEqual([rd.ok, rd.pwUnproven], [true, true], JSON.stringify(rd).slice(0, 300));
+    const use = (id, feature) => U.keyUsageView({ fingerprint: U.accountUseFingerprint(s0.acc) }).rows.find((r) => r.server === nameOf(id) && r.feature === feature);
+    assert.deepEqual([use(x, 'bm-storage')?.lastOk, use(x, 'bm-storage')?.lastCode], [false, 'pw-unasked'], '수정 전: 통함(ok)');
+    assert.deepEqual([use(y, 'conn-test')?.lastOk, use(y, 'conn-test')?.lastCode], [false, 'pw-unasked'], '설치된 키 읽기 — 수정 전: 통함(ok)');
+    assert.equal(BOX[0].seen + BOX[1].seen, 0); }
+  const s = boxStage(3); const [a, b, c] = s.ids; await s.all(); now += 5 * MIN;
+  // 공통 비밀번호가 바깥에서 바뀌었다 — a 가 거부한다. 확인하러 갈 b · c 는 비밀번호를 묻지 않고 받아 준다(빈 비밀번호 허용 · 질문 없는 PAM)
+  BOX[1].none = true; BOX[2].none = true; s.pw.set(a, 'Rotated#Outside-9');
+  const r = await s.go(a); assert.equal(r.ok, false);
+  await wait(50);
+  assert.ok(s.stop(), '확인할 서버가 없으니 계정을 멈춘다(수정 전: b 가 \u2018통함\u2019 이 되어 a 만 멈추고 틀린 비밀번호가 남은 서버에 계속 나갔다)');
+  assert.equal(BOX[1].seen + BOX[2].seen, 0, '확인하러 간 서버에 비밀번호가 나가지 않았다(묻지 않았다)');
+  assert.ok(b && c);
+});
+
+test('스토리지 수동 수집 — 비밀번호를 묻지 않고 받아 준 서버의 서버별 인증 정지는 풀지 않는다(읽은 결과는 싣는다 · 비밀번호는 나가지 않았다)', async () => {
+  const P = await import('../src/bmstor/poller.js'); for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id); boxStage(0);
+  const w = BM.saveBmServer({ name: 'own-nopw', username: 'root', password: 'Own#Wrong-1', mounts: ['/'], enabled: true, vcenterId: 'vcA', host: BOX[0].host, port: BOX[0].port }); assert.equal(w.ok, true, JSON.stringify(w));
+  const sv = REFS.withResolvedAuth([raw(w.server?.id || BM.listBmServersRaw().at(-1).id)], { feature: 'bm-storage' })[0];
+  P.bmstorNoteManualAuth(sv, { rejected: true, feature: 'bm-storage' });
+  assert.ok(P.bmstorAuthStopFor(sv, 'bm-storage'), '시험 준비: 그 비밀번호의 정지');
+  BOX[0].none = true;
+  await P.bmCollectNow('manual');
+  assert.equal(BOX[0].seen, 0, '비밀번호를 보내지 않았다');
+  assert.ok(P.bmstorAuthStopFor(sv, 'bm-storage'), '정지가 그대로다(수정 전: 묻지 않고 받아 준 로그인으로 풀렸다)');
+  BOX[0].none = false; BOX[0].pw = 'Own#Wrong-1';
+  await P.bmCollectNow('manual');
+  assert.equal(P.bmstorAuthStopFor(sv, 'bm-storage'), null, '비밀번호로 들어가면 예전대로 풀린다');
+  for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id);
+  // 공통 계정 서버 — 수동 수집의 사용 기록도 '통함' 이 아니다
+  const U = await import('../src/sshaccess/usage.js'); const s1 = boxStage(1); const [z] = s1.ids; BOX[0].none = true;
+  BOX[0].out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000000 400000 600000 40% /\n';   // 읽기는 성공한다(df)
+  await P.bmCollectNow('manual');
+  const row = U.keyUsageView({ fingerprint: U.accountUseFingerprint(s1.acc) }).rows.find((r) => r.server === nameOf(z) && r.feature === 'bm-storage');
+  assert.deepEqual([row?.lastOk, row?.lastCode], [false, 'pw-unasked'], `수정 전: ok — ${JSON.stringify(row)}`);
+  assert.equal(BOX[0].seen, 0);
+  for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id);
+});
+
+/* ── 19회차 반증(R19) 보강 — PN-L1 · 시험 공백 C8b · C15 · C20b ─────────────────────────── */
+test('PN-L1 설치된 키 읽기 — 묻지 않고 받아 준 로그인 **뒤 명령이 실패해도** 통함이 아니다: 성공 없이 이어진 답 없음 셈 · 사용 기록을 되돌리지 않는다(실패 결과에도 표지)', async () => {
+  const U = await import('../src/sshaccess/usage.js');
+  const s = boxStage(2); const [x, y] = s.ids; await s.all();
+  await s.hand(y, { passwordSent: true }); await s.hand(y, { passwordSent: true });
+  const v = s.ver(); const n0 = T.sentSoFar(s.acc, v); assert.equal(n0, 2, '시험 준비: 보낸 뒤 답 없음 둘');
+  BOX[0].none = true; BOX[0].mute = true;   // x: 비밀번호를 묻지 않고 받아 주고 · 명령 채널은 거절
+  const q = await SVC.readInstalledKeys({ serverId: x, by: 'own' });
+  assert.equal(T.sentSoFar(s.acc, v), n0, '수정 전: 0(묻지 않고 받아 준 로그인이 noteOk — 계정 정지의 근거를 지웠다)');
+  assert.deepEqual([q.ok, q.code, q.pwUnproven], [false, 'connect', true], JSON.stringify(q).slice(0, 300));
+  const row = U.keyUsageView({ fingerprint: U.accountUseFingerprint(s.acc) }).rows.find((r) => r.server === nameOf(x) && r.feature === 'conn-test');
+  assert.deepEqual([row?.lastOk, row?.lastCode], [false, 'pw-unasked'], JSON.stringify(row));
+  assert.equal(BOX[0].seen, 0, '비밀번호는 나가지 않았다');
+});
+
+test('C8b 서버 접속 코어 읽기 — 묻지 않고 받아 준 로그인 뒤 명령이 실패한 결과(예외 길)도 표지를 단다: 사용 기록은 pw-unasked(통함 · 실패가 아니다) · 응답에 표지', async () => {
+  const U = await import('../src/sshaccess/usage.js'); const RS = await import('../src/sshaccess/readServer.js');
+  const s = boxStage(1, { features: ['bm-usage', 'bm-storage', 'server-info'] }); const [x] = s.ids; await s.all(); BOX[0].none = true; BOX[0].mute = true;
+  const rd = await RS.readServer(x, { feature: 'bm-storage', plan: { linux: { command: 'echo ok', timeoutMs: 5_000 } }, by: 'own' });
+  assert.deepEqual([rd.ok, rd.code, rd.pwUnproven], [false, 'connect', true], JSON.stringify(rd).slice(0, 300));
+  const row = U.keyUsageView({ fingerprint: U.accountUseFingerprint(s.acc) }).rows.find((r) => r.server === nameOf(x) && r.feature === 'bm-storage');
+  assert.deepEqual([row?.lastOk, row?.lastCode], [false, 'pw-unasked'], `실패 길의 표지를 빼면 'fail' — ${JSON.stringify(row)}`);
+  assert.equal(BOX[0].seen, 0);
+  // PN-L5: 서버 정보(읽은 값 보관) 행에도 표지 — 화면이 '정지가 풀리지 않은 까닭' 을 말한다
+  BOX[0].mute = false; BOX[0].out = 'zzz\n';
+  const SI = await import('../src/serverinfo/service.js'); await SI.readMany([x], { by: 'own' });
+  const sr = (await import('../src/serverinfo/store.js')).getResult(x);
+  assert.equal(sr?.pwUnproven, true, JSON.stringify(sr).slice(0, 300));
+});
+
+test('C20b 연결 시험 — 묻지 않고 받아 준 로그인에는 명령을 돌리지 않는다(확인할 것이 없다 · 명령 0)', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js');
+  const s = boxStage(1); const [x] = s.ids; await s.all(); let execs = 0; BOX[0].onExec = () => { execs += 1; }; BOX[0].none = true;
+  const t = await testSavedOs(raw(x), { by: 'own', names: true });
+  assert.deepEqual([t.ok, t.kind, execs], [false, 'pw-unasked', 0], JSON.stringify(t).slice(0, 300));
+  BOX[0].none = false; execs = 0;
+  assert.deepEqual([(await testSavedOs(raw(x), { by: 'own', names: true })).ok, execs], [true, 1], '대조 — 비밀번호로 들어가면 명령 하나');
+});
+
+test('C15 스토리지 수동 수집 — 묻지 않고 받아 준 로그인으로 다른 접속 방식(WinRM 자리)의 정지도 풀지 않는다', async () => {
+  const P = await import('../src/bmstor/poller.js'); for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id); boxStage(0);
+  const w = BM.saveBmServer({ name: 'own-nopw-w', username: 'root', password: 'Own#Wrong-2', mounts: ['/'], enabled: true, vcenterId: 'vcA', host: BOX[0].host, port: BOX[0].port }); assert.equal(w.ok, true, JSON.stringify(w));
+  const sv = REFS.withResolvedAuth([raw(w.server?.id || BM.listBmServersRaw().at(-1).id)], { feature: 'bm-storage' })[0];
+  P.bmstorNoteManualAuth({ ...sv, via: 'winrm' }, { rejected: true, feature: 'bm-storage' });
+  assert.ok(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), '시험 준비: WinRM 자리의 정지');
+  BOX[0].none = true; BOX[0].out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000000 400000 600000 40% /\n';
+  await P.bmCollectNow('manual');
+  assert.equal(BOX[0].seen, 0);
+  assert.ok(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), '수정 전 판(가드 없음)이면 사람이 누른 수집이 통했다고 보고 풀었다');
+  // PN-L5: 그 행은 읽기 성공 + 표지 + 남은 정지(화면이 '정지 그대로' 와 까닭을 말한다) — 화면 행(aggregate)도 표지를 싣는다
+  const lr = P.getBmLatest().get(sv.id);
+  assert.deepEqual([lr?.ok, lr?.pwUnproven, !!lr?.authStopped], [true, true, true], JSON.stringify(lr).slice(0, 300));
+  const { aggregate } = await import('../src/bmstor/agg.js'); const ag = aggregate([raw(sv.id)], P.getBmLatest());
+  assert.equal((ag.perServer || ag.servers || []).find((z) => z.id === sv.id)?.pwUnproven, true);
+  BOX[0].none = false; BOX[0].pw = 'Own#Wrong-2';
+  await P.bmCollectNow('manual');
+  assert.equal(P.bmstorAuthStopFor({ ...sv, via: 'winrm' }, 'bm-storage'), null, '대조 — 비밀번호로 들어가면 예전대로 푼다');
+  for (const x of BM.listBmServersRaw()) BM.removeBmServer(x.id);
+});
+
+test('PN-L8 키로 붙는 서버 — 서버가 키를 받기 전에 받아 주면(none) 코어 읽기 · 설치된 키 읽기는 표지 · 연결 시험은 성공이 아니다(키 문구)', async () => {
+  const { testSavedOs } = await import('../src/bmusage/onboard/connTest.js'); const RS = await import('../src/sshaccess/readServer.js'); const { KEY_UNASKED_REASON } = await import('../src/sshaccess/loginOnce.js');
+  const s = boxStage(1); const [x] = s.ids; await s.all();
+  const pk = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+  const k = KS.addKey({ name: `k-nopw-${s.acc}`, privateKey: pk, corp: 'vcA' }, { by: 'own' }); assert.equal(k.ok, true, JSON.stringify(k));
+  assert.equal(BM.setBmServerKeyRef(x, k.key.id, { expectAddr: addrOf(raw(x)) }).ok, true);
+  BOX[0].none = true;
+  const rd = await RS.readServer(x, { feature: 'bm-storage', plan: { linux: { command: 'echo ok', timeoutMs: 5_000 } }, by: 'own' });
+  assert.deepEqual([rd.ok, rd.auth?.kind, rd.pwUnproven], [true, 'key', true], `수정 전: 표지 없음(키 사용 기록 ok) — ${JSON.stringify(rd).slice(0, 300)}`);
+  const q = await SVC.readInstalledKeys({ serverId: x, by: 'own' });
+  assert.equal(q.pwUnproven, true, JSON.stringify(q).slice(0, 300));
+  const t = await testSavedOs(raw(x), { by: 'own', names: true });
+  assert.deepEqual([t.ok, t.kind, t.reason], [false, 'pw-unasked', KEY_UNASKED_REASON], JSON.stringify(t).slice(0, 300));
+  BM.setBmServerKeyRef(x, '', { expectAddr: addrOf(raw(x)) });
 });

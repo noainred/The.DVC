@@ -8,6 +8,7 @@ import { loadGpuGuestSettings } from './settings.js';
 import { getPhysicalRaw, loadPhysical, updatePhysical, physicalHostIssue } from './physicalRegistry.js';
 import { collectVmGpuSsh, detectPhysicalGpu, gpuAuthGuard, gpuStopView, isGpuAuthError } from './sshCollect.js';
 import { authStopLogText, authStopText, isMovedStop } from '../util/authGuard.js';
+import { pwUnprovenLogin } from '../sshaccess/loginMark.js';   // 19회차 C(덧붙임): 비밀번호를 보내지 않은 로그인은 그 비밀번호의 근거가 아니다(판정 코어 하나 — pwrotate · sshaccess · GPU 게스트와 같다)
 import { setPhysicalGpu, prunePhysicalGpu, physicalGpuCounts } from './physicalStore.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
@@ -70,7 +71,9 @@ export async function pollPhysicalOnce({ manual = false } = {}) {
         if (!(sv.gpuModels && sv.gpuModels.length)) {
           try { const det = await detectPhysicalGpu(sv.host, creds, { timeoutMs: s.timeoutMs, port: sv.port || 22 }); if (det.gpuModels.length) updatePhysical(sv.id, { gpuModels: det.gpuModels }); } catch { /* best effort */ }
         }
-        gpuAuthGuard.clearAuthStop(authDev.id, { dev: authDev });
+        // 19회차 C(덧붙임 — 병합 담당이 찾음): 서버가 비밀번호를 묻지 않고 받아 준 로그인(none 수락 · 질문 없는 keyboard-interactive — 한 번만 모드의 onPasswordSent 가 울리지 않음)은
+        //   읽은 값은 사실이지만 그 비밀번호가 맞다는 근거가 아니다 — 인증 정지를 풀지 않는다(예전에는 풀어, 주기 수집이 확인되지 않은 비밀번호로 다시 돌았다). 판정은 sshCollect 의 sshPwSent(그 IP 의 짝).
+        if (!pwUnprovenLogin({ privateKey: creds.privateKey || null, sent: r?.sshPwSent === true })) gpuAuthGuard.clearAuthStop(authDev.id, { dev: authDev });
         ok++;
       } catch (e) {
         // v2.590: 자격증명 거부면 이 서버의 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).

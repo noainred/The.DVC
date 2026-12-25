@@ -6,6 +6,7 @@
  *  · 계정 이름은 형식 검사 · 지문은 정해진 글자만. 값(비밀번호)이 들어올 자리는 없다 — 모르는 필드는 통째로 버린다.
  */
 import { STATES, REASONS, LOGIN, ESCALATIONS, SURVEY_CLASS } from './classify.js';
+import { cleanHeld } from './acctHold.js';
 
 const ACCT = /^(su:)?[A-Za-z0-9._@-]{1,40}$/;
 const FP = /^[A-Za-z0-9_-]{8,64}$/;   // ledger.fingerprint 의 모양(base64url 22자)
@@ -18,7 +19,7 @@ const reasonOf = (v) => (typeof v === 'string' && Object.prototype.hasOwnPropert
 const bool3 = (v) => (v === true ? true : v === false ? false : null);
 const ACCT_STATE = ['changed', 'check', 'verify-pending', 'reverted', 'failed', 'pending'];
 const LOCAL = ['local', 'directory', 'missing', 'unknown'];
-const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth'];
+const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth', 'pw-unasked'];   // 경유 열기의 판정 가운데 부르는 쪽이 쓰는 것(engine verifyTarget 의 viaOut — SHUT 포함)
 
 function cleanSurvey(sv) {
   if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;
@@ -53,19 +54,25 @@ export function sanitizeResults(mode, results, keys, { local = false } = {}) {
     const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
-      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noOf(a) })) : [];
+      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noOf(a), ...(a.hashDiffer === true ? { hashDiffer: true } : {}) })) : [];   // 23회차 R23-L2: 해시 '다름' 표지(참일 때만)
       // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && VIA_LOGIN.includes(r.via.login) ? { account: r.via.account, login: r.via.login } : null;
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ms });
+      // 17회차 P-1: 장부가 막아 보내지 않은 열기의 갈래(아는 갈래 · 시각 수만 — 메모는 중앙이 고정 문구로 만든다)
+      const held = cleanHeld(r.held);
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ...(held ? { held } : {}), ms });
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');
     // 모르는 상태: 점검이면 '닿지 못함'(미변경이 분명), 변경이면 '변경 보냄 · 결과 모름'(바뀌었을 수 있다고 본다)
     const state = oneOf(r.state, allowed, mode === 'precheck' ? 'unreachable' : 'sent');
     const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null, ...noOf(a) })) : [];
+    const held = cleanHeld(r.held);
+    // 19회차(사용자 결정 ②): 서버가 비밀번호를 묻지 않고 받아 준 계정 이름(엔진 unasked — 'su:<계정>' 포함) — 메모는 중앙이 고정 문구로 만든다(runner unaskedMemo · 이름만)
+    const unasked = Array.isArray(r.unasked) ? [...new Set(r.unasked.filter(isAcct))].slice(0, 8) : [];
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
+      ...(held ? { held } : {}), ...(unasked.length ? { unasked } : {}),
     });
   }
   return out;

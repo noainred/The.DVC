@@ -9,7 +9,7 @@
  */
 
 import { withSsh, withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY } from './guestops.js';
+import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY, validateGuestCreds } from './guestops.js';
 import { authAddr, createAuthGuard, authStopView } from '../util/authGuard.js';
 import { strictIpv4Num } from '../util/ipv4.js';
 import { ipBlockReason } from '../util/ssrfBlock.js';
@@ -39,6 +39,10 @@ export const guestAccountStopDev = (vcId, creds) => ({ id: `acct|${vcId}|${Strin
  * 같은 대상에서 게스트 작업(VMware Tools)이 계정을 받아들였는데 SSH 만 그 계정을 거부했을 때(sshd 의 AllowUsers · PAM 설정 등) 남긴다 —
  * 공용 VM 단위 기록(`vm|…`)을 남기면 OS 보안 점검 · OS 판별 · 게스트 조사의 주기가 맞는 계정의 VM 을 건너뛰고(반증 §B), 아무것도 남기지 않으면
  * 폴마다(1분) 그 VM 에 SSH 실패 로그온이 하나씩 쌓인다. 이 기록이 있는 동안 auto 수집은 그 VM 에서 SSH 로 넘어가지 않는다(계정 · 비밀번호를 고치면 지문이 바뀌어 풀림).
+ * 16회차(사용자 결정 2): SSH 가 비밀번호를 받고 거부했는데 같은 VM 의 게스트 작업 확인(ValidateCredentialsInGuest)이 받아들였거나 · 상한 때문에 확인을 보내지 않았을 때도
+ *   이 기록이다(게스트가 거부한 적이 없으니 공용 vm| 가 아니다) · 방식 'ssh' 의 폴도 이 기록이 있으면 그 VM 에서 SSH 를 보내지 않는다(푸는 길 — 방식 SSH 게스트 테스트 성공 · 지문 바뀜).
+ * 17회차(사용자 결정 1 · 반증 R16-M1): 두 뜻이 한 꼴이라 화면이 '확인을 보내지 못한' 기록까지 '계정은 맞다' 로 단정했다 — 사유 머리로 갈래를 단다(sshHeldReason ·
+ *   읽기는 sshHeldKindOf — 'confirmed' 확인 통함 · 'pending' 판정 대기). 판정 대기는 다음 폴이 SSH 없이 같은 VM 의 게스트 작업 확인 하나만 보낸다(confirmSshPending).
  */
 export const gpuSshStopDev = (vcId, vmId, creds) => ({ id: `ssh|${vcId}|${vmId}`, username: creds?.username, password: creds?.password });
 
@@ -149,8 +153,9 @@ export function guestIps(vm, preferIp = '') {
 /**
  * 14회차 R14-M1: sshd 가 비밀번호 로그인을 받지 않아(서버가 내민 방식에 password · keyboard-interactive 가 없음) 비밀번호를 보내지 않은 실패의 글 —
  * 계정 거부가 아니다(isGpuAuthError 의 낱말 · '인증 실패' 를 쓰지 않는다 — 글로 다시 읽혀 거부로 세지 않게).
+ * 16회차(반증 R15-L5 ⓓ): keyboard-interactive 를 내밀고도 프롬프트 0개로 거부하는 서버가 있다(내밀기는 했다) — 글은 '내밀지 않아' 가 아니라 '비밀번호를 묻지 않아' 다.
  */
-export const SSH_PW_REFUSED_TEXT = 'SSH 비밀번호 로그인을 받지 않음(서버가 비밀번호 · keyboard-interactive 방식을 내밀지 않아 비밀번호를 보내지 않았습니다 — 계정 거부가 아닙니다)';
+export const SSH_PW_REFUSED_TEXT = 'SSH 비밀번호 로그인을 받지 않음(서버가 비밀번호를 묻지 않아 비밀번호를 보내지 않았습니다 — 계정 거부가 아닙니다)';
 
 function cleanSshErr(m) {
   m = String(m || '');
@@ -174,6 +179,12 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
   if (!ips.length) { const e = new Error('게스트 IP 없음(VMware Tools가 IP 미보고) — SSH 수집 불가'); e.guestDiag = true; throw e; }
   let lastErr = '모든 IP 접속 실패';
   let connected = false;
+  // 16회차(R-b 부탁 ①): 서버가 받는 방식으로 비밀번호를 실제로 보냈고 그 서버가 받아들였나(개인키면 참).
+  // 17회차(반증 R16-L3): **그 IP 의 짝으로만** — 예전에는 '어느 IP 에서든 보냄'(anyPwSent)이라, 한 IP 는 비밀번호를 보낸 뒤 시한(판정 없음) · 다른 IP 는 none 을 받아 줘
+  //   접속됐으면 그 로그인이 '비밀번호를 받아들임'(장부의 깨끗한 통함 · vm| · ssh| 지우기)이 됐다. 이제 성공 · GPU 응답 없음 · 계정 거부는 그 IP 의 표지 ·
+  //   모든 IP 실패는 '같은 IP 에서 접속됨 + 보냄' 짝(connectedPw)이 있을 때만 참.
+  let connectedPw = false;
+  const pwMark = (x, sent) => { if (x && typeof x === 'object') x.sshPwSent = !!sent || !!creds.privateKey; return x; };
   for (const ip of ips) {
     tlog(trace, `SSH ${creds.username}@${ip}:${port} → nvidia-smi`);
     // 14회차 R14-M1: 서버가 받는 방식으로 비밀번호를 실제로 보냈나(sshExec 한 번만 모드 — 먼저 방식을 묻고 그 목록에 있을 때만 보낸다)
@@ -188,22 +199,28 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
         async (sh) => runNvsmi(sh, NVSMI, () => Math.min(timeoutMs, until - Date.now())),
       ), 'SSH 수집 시간 초과');
       connected = true;
+      if (pwSent) connectedPw = true;
+      // 16회차(사용자 결정 2 · R14-L3 · R15-L5 ⓐ): 장부의 통함 근거는 '접속됨(sshConnected) + 비밀번호(또는 개인키)를 서버가 받아들임(sshPwSent)' 이다(SSH 먼저 차례의 SSH 수락 · 결과 없는 로그인 포함).
+      //   서버가 비밀번호를 받기 전에 받아 준 로그인(none 수락 등 — onPasswordSent 가 울리지 않음)은 접속은 됐어도 계정 판정의 근거가 아니다(폴러 · 게스트 테스트가 sshPwSent 로 가른다).
+      if (!pwSent && !creds.privateKey) tlog(trace, `ℹ ${ip}: 서버가 비밀번호를 받기 전에 로그인을 받아 줌(none 수락 등) — 비밀번호 확인이 아니라 계정 판정 근거로 쓰지 않습니다`);
       const out = (r.out || '').trim();
       if (out) {
         const parsed = parseNvidiaSmiCsv(out);
         // v2.601(RECENT2601-04): 전 GPU 오류면 '파싱 실패' 가 아니라 'GPU 응답 없음' 이다 — 다른 IP 도 같은 게스트라 그대로 던진다.
         const lost = gpuLostError(parsed);
-        if (lost) { lost.sshConnected = true; throw lost; }
-        if (parsed && parsed.utilPct != null) { tlog(trace, `✓ SSH 수집 성공(${ip}) — GPU ${parsed.count}, 사용률 ${parsed.utilNA ? 'N/A(MIG 모드)' : parsed.utilPct + '%'}`); return parsed; }
+        if (lost) { lost.sshConnected = connected; throw pwMark(lost, pwSent); }
+        if (parsed && parsed.utilPct != null) { tlog(trace, `✓ SSH 수집 성공(${ip}) — GPU ${parsed.count}, 사용률 ${parsed.utilNA ? 'N/A(MIG 모드)' : parsed.utilPct + '%'}`); return pwMark(parsed, pwSent); }
         lastErr = `nvidia-smi 출력 파싱 실패: ${out.slice(0, 80)}`;
       } else {
         lastErr = (r.stderr || '').split('\n')[0] || 'nvidia-smi 출력 없음(드라이버 미설치 또는 nvidia-smi 경로 없음 — Windows는 nvidia-smi.exe 설치/PATH 확인)';
       }
       tlog(trace, `✗ ${ip}: ${lastErr}`);
     } catch (e) {
-      if (e.gpuLost) throw e; // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다)
-      lastErr = cleanSshErr(e.message);
+      if (e.gpuLost) throw pwMark(e, pwSent); // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다) · 17회차: 그 IP 의 표지
+      lastErr = e?.sshSecondFactor === true ? String(e.message || '').slice(0, 200) : cleanSshErr(e.message);   // 21회차 R21-L6: 2단계 설명을 고정 글로 지우지 않는다
       tlog(trace, `✗ ${ip}: ${lastErr}`);
+      // 20회차(반증 R20-H1 · 사용자 결정 '이번엔 예전 꼴'): 비밀번호를 보낸 뒤 서버가 코드 · 토큰을 물어 끝낸 로그인(sshExec SSH_LATER_FACTOR_TEXT)도 인증 실패 꼴이다 —
+      //   아래 자격증명 거부 길(다른 IP 로 가지 않음 · authFailed · 표지 sshSecondFactor)을 지난다. 19회차 판의 따로 길은 authFailed 가 없어 폴러가 멈추지 않았다(재현).
       // v2.590(감사 F2): 자격증명 거부면 **다른 IP 를 더 시도하지 않는다** — 같은 게스트의 같은 계정이라 결과가
       // 같고, IP 수만큼 실패 로그인이 곱해진다(계정 잠금 경로). 호출자가 `authFailed` 로 주기 수집을 멈춘다.
       // 14회차 R14-M1(반증 — 재현): `authFailed`(계정 거부 — 장부의 거부 · VM 단위 정지)는 **서버가 받는 방식으로 비밀번호를 보내 거부됐을 때만**(개인키면 그 키가 거부됨).
@@ -214,13 +231,108 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
         const err = new Error(judged ? `SSH 수집 실패: ${lastErr}` : `SSH 수집 실패: ${SSH_PW_REFUSED_TEXT}`);
         err.guestDiag = true; err.sshConnected = false;
         if (judged) err.authFailed = true; else err.sshPwRefused = true;
-        throw err;
+        if (e?.sshSecondFactor === true) err.sshSecondFactor = true;   // 17회차 R16-L2: 2단계를 마치지 못함(비밀번호는 받아들여졌다 — 표지만 · 판정은 예전과 같은 인증 실패)
+        throw pwMark(err, pwSent);
       }
     }
   }
   const e = new Error(`SSH 수집 실패: ${lastErr}`);
   e.guestDiag = true; e.sshConnected = connected;
-  throw e;
+  throw pwMark(e, connectedPw);
+}
+
+/**
+ * 16회차(사용자 결정 2 — 반증 15회차 남긴 것 #A · #B): **SSH 가 비밀번호를 받고 그 계정을 거부한 VM** 을 같은 VM 의 게스트 작업(ValidateCredentialsInGuest —
+ * guestops.validateGuestCreds · 사본 없음)으로 한 번 확인한다 — GPU 게스트 수집(poller)과 게스트 테스트(routes/admin/gpuGuest.js)가 함께 쓰는 판정 하나.
+ * sshd 가 그 계정만 막으면(AllowUsers · PermitRootLogin prohibit-password 등) 비밀번호가 맞아도 거부되므로, 그 SSH 거부만으로 계정 거부(장부 · 공용 vm| 기록)로 세지 않는다.
+ *
+ * 장부 상한 안에서 세는 법(acctGate channelRejected — 호출처는 이 SSH 거부를 장부에 따로 넘기지 않는다 · 'ok' 의 통함도 넘기지 않는다):
+ *   ① 그 SSH 거부를 먼저 장부의 거부로 센다(실패 로그온이다 — 상한 표 그대로 · 그 거부가 낸 끊김 · 멈춤도 그대로).
+ *   ② 확인 호출을 보내도 상한이 깨지지 않을 때만(장부가 열려 있고 · 결정이 걸려 있지 않고 · 안에 있는 대상이 모두 거부해도 계정 · 그 vCenter 가 문턱 안) 하나를 보낸다.
+ *   ③ 'ok' 면 그 VM 이 확인한 통함(그 vCenter 통함 · 확인 후보 · 계정 셈을 지움 — 확인 통함과 같은 뜻) · 'rejected' 면 장부의 거부 하나 더(그 확인 로그온 —
+ *      서로 다른 셈 자리) · 판정 못 함 · 보내지 않음이면 ①만.
+ * @param {object} acct  createAcctRun 의 손잡이(주기 · 수동 모두)
+ * @param {object} g     acct.gateOf(creds)
+ * @param {{ vcId: string, vmId: string, moref: string, creds: object, client: object, authManager?: string|null, toolsRunning?: boolean, msg?: string }} o
+ *   client — 그 vCenter 의 살아 있는 SOAP 세션(VimSoapClient) · toolsRunning 거짓이면 확인 호출을 보내지 않는다(ⓒ — 확인할 수 없음)
+ * @returns {Promise<{ verdict: 'ok'|'rejected'|'unknown'|'skipped', why?: string, record: 'vm'|'ssh', held: null|'confirmed'|'pending', logonOk: boolean, note: string }>}
+ *   record — 그 VM 에 남길 기록: 'vm'(공용 vm| — 게스트가 거부했거나 확인하지 못함 · 지금처럼) · 'ssh'(SSH 전용 ssh| — 게스트가 받아들였거나 확인을 보내지 않음) ·
+ *   held — 17회차(사용자 결정 1 · R16-M1): ssh| 기록의 갈래(sshHeldReason 으로 사유 머리를 단다) — 'confirmed'(확인 통함) · 'pending'(확인을 보내지 못함 — 판정 대기) · record 'vm' 이면 null ·
+ *   logonOk — 게스트가 받아들였다(vm| 를 지워도 된다 · 장부의 통함은 이미 넘겼다) · note — 결과 행에 덧붙일 한 줄
+ */
+export async function confirmSshRejection(acct, g, { vcId, vmId, moref, creds, client, authManager = null, toolsRunning = true, msg = '' } = {}) {
+  const r = await acct.channelRejected(g, vcId, creds, {
+    vmId, msg, good: { vcId, moref, creds, vmId },
+    rejectMsg: '게스트 로그인 실패(SSH 거부 뒤 게스트 작업 확인도 거부)',
+    check: guestCheckOf({ moref, creds, client, authManager, toolsRunning }),
+  });
+  return heldResult(r);
+}
+
+/** 확인 호출(같은 VM 의 ValidateCredentialsInGuest) — Tools 가 돌지 않거나 세션이 없으면 null(확인할 수 없음). */
+const guestCheckOf = ({ moref, creds, client, authManager = null, toolsRunning = true }) => (toolsRunning && client ? () => validateGuestCreds(client, moref, creds, authManager ? { authManager } : {}) : null);
+/** 장부 손잡이의 판정 → 기록 · 행 글. */
+function heldResult(r) {
+  const v = r?.verdict;
+  if (v === 'ok') return { ...r, record: 'ssh', held: 'confirmed', logonOk: true, note: '게스트 작업 확인으로는 계정을 받아들임 — sshd 의 허용 계정 · PAM 설정 확인' };
+  if (v === 'rejected') return { ...r, record: 'vm', held: null, logonOk: false, note: '게스트 작업 확인도 거부' };
+  if (v === 'skipped') return { ...r, record: 'ssh', held: 'pending', logonOk: false, note: '게스트 작업 확인은 아직 보내지 않음(같은 계정의 거부가 이어져 상한 안에서 멈춤 — 계정이 맞는지 아직 확인하지 못함 · 자리가 나면 다음 수집이 게스트 작업으로 한 번 확인)' };
+  return { ...r, verdict: 'unknown', record: 'vm', held: null, logonOk: false, note: '게스트 작업으로 확인하지 못함' };
+}
+
+/**
+ * 17회차(사용자 결정 1 · 반증 R16-M1): **판정 대기**(ssh| 의 'pending' — 앞선 폴이 SSH 거부를 장부에 셌지만 확인을 보내지 못함)인 VM — 이번에는 SSH 를 보내지 않고
+ * 같은 VM 의 게스트 작업 확인 하나만(장부 손잡이 checkPending — 자리가 있을 때만 · 확인의 거부는 장부의 거부 하나). 결과의 꼴은 confirmSshRejection 과 같다:
+ *   'ok' → record 'ssh' · held 'confirmed'(기록을 확인 통함으로 바꾼다) · 'rejected' → record 'vm'(vm| 로 바꾸고 ssh| 대기는 지운다) ·
+ *   'unknown'(Tools · 시한 · 확인할 수 없음) · 'skipped'(자리 없음) → record 'ssh' · held 'pending'(대기 그대로 — 이 함수만 'unknown' 도 대기로 둔다: SSH 를 다시 보내지 않으므로
+ *   vm| 로 바꿀 근거가 없다).
+ * @param {object} acct createAcctRun 손잡이 @param {object} g acct.gateOf(creds)
+ * @param {{ vcId: string, vmId: string, moref: string, creds: object, client: object, authManager?: string|null, toolsRunning?: boolean, gen?: number }} o gen — 그 대상 begin 의 세대
+ */
+export async function confirmSshPending(acct, g, { vcId, vmId, moref, creds, client, authManager = null, toolsRunning = true, gen } = {}) {
+  const check = guestCheckOf({ moref, creds, client, authManager, toolsRunning });
+  const r = check
+    ? await acct.checkPending(g, vcId, creds, { check, good: { vcId, moref, creds, vmId }, rejectMsg: '게스트 로그인 실패(SSH 거부 판정 대기 — 게스트 작업 확인도 거부)', gen })
+    : { verdict: 'unknown', why: 'no-check' };
+  const out = heldResult(r);
+  if (out.verdict !== 'unknown') return out;
+  return { ...out, record: 'ssh', held: 'pending', note: r.why === 'no-check' ? '게스트 작업 확인을 보낼 수 없음(VMware Tools 미동작 — 계정이 맞는지 아직 확인하지 못함)' : '게스트 작업으로 확인하지 못함(계정이 맞는지 아직 확인하지 못함 — 다음 수집이 다시 확인)' };
+}
+
+/*
+ * 17회차(사용자 결정 1 · 반증 R16-M1 — 묶음 사이 약속): ssh| 기록의 **갈래** — 사유 머리로 가른다(기록 꼴 { since, at, attempts, reason } 은 그대로 · id 도 그대로).
+ *   'confirmed' 게스트 작업(확인 · 수집)이 그 계정을 받아들였는데 SSH 만 거부(16회차까지의 ssh| 뜻 — sshd 의 허용 계정 · PAM 문제)
+ *   'pending'   SSH 가 거부했고 게스트 작업 확인을 아직 보내지 못함(계정이 맞는지 모름 — 다음 폴이 확인 하나만 보낸다)
+ *   머리가 없는 옛 기록(16회차 판 — 확인 통함 · 확인을 보내지 못함이 같은 꼴로 섞였다)은 'pending' 으로 읽는다(계정이 맞는지 모름 — 다음 폴의 확인이 갈래를 정한다 ·
+ *   14 · 15회차의 확인 통함 기록이면 그 확인은 받아들여져 실패 로그온이 없다).
+ */
+export const SSH_HELD_CONFIRMED_HEAD = 'SSH 거부 · 게스트 작업 확인 통함';
+export const SSH_HELD_PENDING_HEAD = 'SSH 거부 · 게스트 작업 확인 대기';
+/** ssh| 기록 사유(200자 — authGuard 가 자른다). held 'confirmed' | 'pending'. msg 에 이미 갈래 머리가 있으면 떼고 다시 단다(대기 → 확인 통함으로 바꿀 때 앞 사유를 그대로 넘겨도 된다). */
+export function sshHeldReason(held, msg) {
+  const head = held === 'confirmed' ? SSH_HELD_CONFIRMED_HEAD : SSH_HELD_PENDING_HEAD;
+  let m = String(msg || '').slice(0, 400);
+  for (const h of [SSH_HELD_CONFIRMED_HEAD, SSH_HELD_PENDING_HEAD]) if (m.startsWith(`${h} — `)) m = m.slice(h.length + 3);
+  return `${head} — ${(m || 'SSH 인증 실패').replace(/\s+/g, ' ').slice(0, 160)}`;
+}
+/**
+ * 17회차(약속 보강 — 메인): ssh| 쓰기 손잡이 하나 — 폴러와 게스트 테스트 라우트가 같은 꼴(sshHeldKindOf 가 읽는 머리)로 쓴다.
+ * kind 'confirmed'(게스트 작업 · 확인이 그 계정을 받아들였는데 SSH 만 거부) | 'pending'(확인을 보내지 못함) — 그 밖의 값은 'pending'(계정이 맞다고 단정하지 않는 쪽).
+ * @param {{markAuthStopped: Function}} guard 보통 gpuAuthGuard @param {{id: string, username?: string, password?: string}} dev gpuSshStopDev(…) @param {string} msg 사유(앞 머리가 있으면 갈아 끼움)
+ * @returns {object} guard.markAuthStopped 의 반환(정지 기록 { since, at, attempts, reason })
+ */
+export function markSshHeld(guard, dev, msg, kind) {
+  return guard.markAuthStopped(dev.id, dev, sshHeldReason(kind === 'confirmed' ? 'confirmed' : 'pending', msg));
+}
+/**
+ * ssh| 기록 하나의 갈래 — 'confirmed' | 'pending' | null(기록 없음 · 못 읽음 정지 · 시도 0 · 모르는 꼴).
+ * @param {null|{reason?: string, unread?: boolean, attempts?: number}} rec gpuAuthGuard.peekAuthStop(gpuSshStopDev(…)) 의 반환
+ */
+export function sshHeldKindOf(rec) {
+  if (!rec || typeof rec !== 'object' || rec.unread === true || rec.attempts === 0) return null;
+  const r = String(rec.reason ?? '');
+  if (r.startsWith(SSH_HELD_CONFIRMED_HEAD)) return 'confirmed';
+  return 'pending';
 }
 
 /**
@@ -291,15 +403,19 @@ export async function detectPhysicalGpu(host, creds, { timeoutMs = 20_000, port 
 
 /** SSH 로그인+읽기 테스트 — testVmGuest와 동일한 { login, read, error, sample, trace } 형태. */
 export async function testVmGuestSsh(vm, creds, { timeoutMs = 20_000, port = 22, trace = null, preferIp = '' } = {}) {
-  const out = { login: false, read: false, error: null, sample: null, trace: trace || [], via: 'ssh' };
+  // 16회차(R-b 부탁 ① · R15-L5 ⓐ): pwSent — 서버가 받는 방식으로 비밀번호를 실제로 보냈나(개인키면 참 · 비밀번호를 받기 전에 받아 준 로그인이면 거짓 — login 은 참일 수 있다).
+  //   게스트 테스트 라우트는 pwSent 가 거짓인 로그인을 그 VM 의 통함 근거로 세지 않는다(폴러와 같은 판정 — sshCollect '접속됨' · sshPwSent).
+  const out = { login: false, read: false, error: null, sample: null, trace: trace || [], via: 'ssh', pwSent: false };
   const tr = out.trace;
   try {
     const r = await collectVmGpuSsh(vm, creds, { timeoutMs, port, trace: tr, preferIp });
-    out.login = true; // 접속+명령 실행 성공 = 로그인 성공
+    out.pwSent = r?.sshPwSent === true;
+    out.login = true; // 접속+명령 실행 성공 = 로그인 성공(서버가 이 비밀번호 · 키를 받아들였다)
     if (r && r.utilPct != null) { out.read = true; out.sample = { gpus: r.count, utilPct: r.utilPct, utilNA: !!r.utilNA, memUsedPct: r.memUsedPct, migEnabled: r.migEnabled || 0 }; }
     else out.error = 'nvidia-smi 출력 없음';
   } catch (e) {
     out.error = e.message;
+    out.pwSent = e?.sshPwSent === true;
     out.login = !!e.sshConnected; // 접속은 됐으나 nvidia-smi 문제면 login=true로 구분
     // 14회차 R14-M3: 게스트 테스트도 계정 장부를 쓴다 — 계정 거부(비밀번호를 보내 거부됨)와 '비밀번호 로그인을 받지 않음'(보내지 않음)을 가른다
     if (e?.authFailed === true) out.authFailed = true;

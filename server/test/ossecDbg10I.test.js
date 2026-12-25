@@ -41,7 +41,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { nsDevMountLines, devState } from './_nsDev.js';
+import { nsRootBaseLines, devState } from './_nsDev.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OFF = path.join(ROOT, 'packaging/offline');
@@ -277,7 +277,7 @@ test('L13 — 교체 ④ 도중 TERM(셋째 rename 직전)이면 설치 폴더 �
   assert.ok(set > swap.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"') && set < swap.indexOf('mv -T -- ../app "../$VP_BAK_NAME"'), '복사가 끝난 뒤 · ④ 첫 rename 앞에서 건다');
   assert.ok(swap.indexOf('\nvp_trap_term_sigs vp_sig_stop   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 자식의 처리로 되돌린다');
   assert.doesNotMatch(swap, /\btrap (-|'vp_swap_trap)/, '신호 처리는 표 하나로만(vp_trap_term_sigs) — 낱낱의 trap 줄이 없다');
-  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 첫 신호의 꼴로 끝난다');
+  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 이 처리를 시작한 신호의 꼴로 끝난다(함께 쌓인 신호면 번호가 낮은 쪽 — 반증 14회차 I L14-5)');
 });
 
 /* ── L7 · L8 단위 렌더 ───────────────────────────────────────────────────────────────────────────────── */
@@ -554,18 +554,11 @@ RT="$(mktemp -d "$W/root.XXXX")"; mount -t tmpfs -o mode=0755 tmpfs "$RT"
 mkdir -p "$RT/usr" "$RT/dev" "$RT/w" "$RT/work" "$RT/proc" "$RT/tmp" "$RT/run" "$RT/opt" "$RT/srv" "$RT/data" "$RT/var/lib" "$RT/var/tmp" "$RT/hostnode" "$RT/shim" "$RT/root" "$RT/etc/systemd/system" "$RT/etc/sudoers.d"
 chmod 1777 "$RT/tmp" "$RT/var/tmp"
 : > "$RT/$MARK"
-# 호스트 /usr 는 읽기 전용 · /usr/local 은 tmpfs(콘솔 도구 · 방화벽 래퍼 자리) · node 폴더는 읽기 전용
-mount --bind /usr "$RT/usr"; mount -o remount,bind,ro "$RT/usr"
-mount -t tmpfs -o mode=0755 tmpfs "$RT/usr/local"; mkdir -p "$RT/usr/local/bin" "$RT/usr/local/libexec" "$RT/usr/local/sbin"
-mount --bind "$NODEDIR" "$RT/hostnode"; mount -o remount,bind,ro "$RT/hostnode"
-mount --bind "$W" "$RT/w"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+# 호스트 /usr 는 읽기 전용 · /usr/local 은 tmpfs(콘솔 도구 · 방화벽 래퍼 자리) · node 폴더는 읽기 전용 · /w(시험 폴더) · /proc · lib 폴더(읽기 전용)
 # /dev 는 통째로 묶지 않는다(반증 11회차 뒤 메인 — rbind 면 안쪽 스크립트의 rm · mv 가 호스트 /dev 를 바꾼다: 변이 실행 중 호스트 /dev/null 이
-# 보통 파일로 바뀌어 nobody 로 도는 다른 시험이 깨졌다). 쓰는 장치 다섯만 하나씩 묶고 읽기 전용으로 다시 단다(12회차 L-5 — chmod · chown 도 막는다) — 공용 헬퍼 _nsDev.js
-${nsDevMountLines()}
-for l in bin lib lib64 lib32 libx32 sbin; do
-  if [[ -L /$l ]]; then ln -s "$(readlink /$l)" "$RT/$l"
-  elif [[ -d /$l ]]; then mkdir -p "$RT/$l"; mount --bind "/$l" "$RT/$l"; mount -o remount,bind,ro "$RT/$l"; fi
-done
+# 보통 파일로 바뀌어 nobody 로 도는 다른 시험이 깨졌다). 쓰는 장치 다섯만 하나씩 묶고 읽기 전용으로 다시 단다(12회차 L-5 — chmod · chown 도 막는다).
+# 반증 16회차 I16-4: 묶기 줄은 공용 헬퍼(_nsDev.js nsRootBaseLines — 줄은 그대로 옮겼다)에만 둔다(저장소 스윕이 헬퍼 밖의 묶기 mount 를 모두 막는다)
+${nsRootBaseLines({ usrLocal: true, hostNode: true })}
 cp /etc/passwd /etc/group "$RT/etc/"
 if [[ -f /etc/nsswitch.conf ]]; then cp /etc/nsswitch.conf "$RT/etc/"; fi
 if [[ -d /etc/alternatives ]]; then cp -a /etc/alternatives "$RT/etc/"; fi   # /usr/bin/awk 등이 그쪽 링크인 배포판
@@ -621,6 +614,12 @@ step s02 ${INST('pkg2')}
 sed -i '/^vmware-portal-sec$/d' /work/active
 step s03 ${INST('pkg2')}
 printf 'vmware-portal\\nvmware-portal-sec\\n' > /work/active
+# 반증 16회차 I16-1: 로컬 수집 프로세스를 켠 중앙(local-collector.sh enable 이 만드는 꼴 — 폴더 0750 서비스 계정 · portal.env 0640 root:서비스 계정 · 표지 · 공유 토큰 · 봉인 키)
+install -d -m 0750 -o vmportal -g vmportal /etc/vmware-portal-collector
+printf 'LOCAL_COLLECTOR=1\\nEDGE_MODE=all\\nEDGE_TOKEN=tok-not-real\\nSECRETS_KEY=key-not-real\\n' > /etc/vmware-portal-collector/portal.env
+chown root:vmportal /etc/vmware-portal-collector/portal.env; chmod 0640 /etc/vmware-portal-collector/portal.env
+printf 'k' > /etc/vmware-portal-collector/secrets-key; printf '{"vcenters":[]}' > /etc/vmware-portal-collector/vcenters.json
+chown vmportal:vmportal /etc/vmware-portal-collector/secrets-key /etc/vmware-portal-collector/vcenters.json; chmod 0600 /etc/vmware-portal-collector/secrets-key /etc/vmware-portal-collector/vcenters.json
 step s04 ${UNINST('pkg2')}
 step s05 ${INST('pkg2')}
 mkdir -p /var/lib/vmware-portal-sec && echo db > /var/lib/vmware-portal-sec/ossec.db
@@ -672,6 +671,9 @@ step s07 ${INST('pkg2')}
   assert.ok(!has(o, 's04', /\/opt\/vmware-portal/), '설치 폴더(지난 작업 폴더 · 백업 포함)를 지운다');
   assert.ok(has(o, 's04', /\/etc\/vmware-portal\/portal\.env/), '설정은 남긴다');
   assert.ok(pw(o, 's04', 'vmportal-sec') && pw(o, 's04', 'vmportal'), '계정은 남긴다');
+  // 반증 16회차 I16-1 — 퍼지가 아니면 로컬 수집 프로세스 설정 폴더(공유 토큰 · 봉인 키)도 남기고, 남긴다고 알린다
+  assert.ok(has(o, 's04', /^-rw-r----- root:vmportal \/etc\/vmware-portal-collector\/portal\.env -> $/), '수집 폴더는 남긴다(퍼지 아님)');
+  assert.match(o('s04', 'out'), /==> 로컬 수집 프로세스 설정 유지: \/etc\/vmware-portal-collector {2}\(중앙 공유 토큰 · 봉인 키가 든다 — 완전 삭제는 --purge\)/);
   assert.ok(!has(o, 's04', /\/etc\/systemd\/system\/vmware-portal/));
   // s05 다시 설치
   assert.equal(o.rc('s05'), 0, o.all('s05'));
@@ -688,6 +690,15 @@ step s07 ${INST('pkg2')}
   assert.match(o('s06', 'out'), /남은 그룹 제거: vmportal$/m);
   assert.doesNotMatch(o('s06', 'out'), /이 설치가 만든 계정인지 알 수 없어/);
   assert.ok(!has(o, 's06', /\/var\/lib\/vmware-portal-sec/) && !has(o, 's06', /\/etc\/vmware-portal/));
+  // 반증 16회차 I16-1 — 퍼지는 로컬 수집 프로세스 설정 폴더(공유 토큰 · 봉인 키 · vCenter 자격증명)도 지운다 · 계정보다 먼저(소유 확인이 그 계정 uid 를 본다)
+  assert.ok(has(o, 's05', /^drwxr-x--- vmportal:vmportal \/etc\/vmware-portal-collector -> $/), '다시 설치해도 수집 폴더는 그대로(퍼지 앞)');
+  assert.ok(!has(o, 's06', /\/etc\/vmware-portal-collector/), '퍼지 뒤 수집 폴더가 없다');
+  assert.doesNotMatch(o('s06', 'sums'), /vmware-portal-collector/, '그 안의 비밀 파일도 없다');
+  {
+    const out = o('s06', 'out');
+    const at = out.indexOf('==> 로컬 수집 프로세스 설정 제거: /etc/vmware-portal-collector (중앙 공유 토큰 · 봉인 키 · 넘긴 vCenter 자격증명 포함)');
+    assert.ok(at > 0 && at < out.indexOf('남은 그룹 제거: vmportal\n'), `제거를 알리고 · 포탈 계정 정리보다 먼저:\n${out}`);
+  }
   // s07 purge 뒤 다시 설치 — '그룹만 남음' 갈래로 빠지지 않고 보안 단위를 깐다 · USERGROUPS_ENAB no 서버의 첫 설치(반증 11회차 L2)
   assert.equal(o.rc('s07'), 0, o.all('s07'));
   assert.match(o('s07', 'out'), /✅ 설치 완료/);
@@ -1115,13 +1126,16 @@ test('반증 11회차 L6 — 문서 · 주석이 동작과 같다(장치:inode �
   assert.match(doc, /처음 들어간 그 설치 폴더\(장치:inode — 경로 글자는 대조하지 않는다\)/);
   assert.match(doc, /`--purge` 로 이 설치가 만든 계정\(포탈 계정 · 보안 서비스 계정\)을 지운 뒤 같은 이름의 그룹이 남으면/);
   // 반증 12회차 I L-7: '잠금 파일은 root 소유 0600 이라 다른 계정은 열어 쥘 수 없다' 는 물려받기(L-3)를 빠뜨린 말이었다 — 새 구조의 문구는 ossecDbg12I '문서' 가 본다
-  assert.match(doc, /lslocks \| grep vmware-portal-install/);
+  // 반증 14회차 I L14-2: 예전 안내(lslocks | grep …)는 아무것도 보여 주지 않았다 — 잠금을 쥔 셸을 fd 표에서 찾는다(실제로 돌려 보는 시험은 ossecDbg12I '잠금 ②')
+  // 반증 16회차 I16-2: 그 명령도 root 셸에서만 맞았다(글롭을 부르는 셸이 펼침 · 오류를 숨김) — sudo · 따옴표 안의 -path(글 고정은 ossecDbg16I · 17I)
+  assert.match(doc, /멈췄을 때 잠금을 쥔 프로세스는 \*\*root 로\*\* `sudo find \/proc -ignore_readdir_race -mindepth 3 -maxdepth 3 -path '\/proc\/\[0-9\]\*\/fd\/\*' -lname '\/run\/vmware-portal-install\/install\.lock\*'`\n {2}로 본다/);
+  assert.doesNotMatch(doc, /lslocks \| grep/, '보여 주지 않는 안내를 남기지 않는다');
   assert.match(doc, /계정과 같은 이름의 그룹\*\*을 쓴다/);
   assert.match(doc, /손상된 꾸러미로 보고 \*\*아무것도 바꾸지 않고 멈춘다\*\*/);
   assert.doesNotMatch(INSTALL, /203\/EXEC 로 추정/, '실패 코드는 단정하지 않는다(WorkingDirectory · ReadWritePaths 가 먼저)');
   assert.match(INSTALL, /200\/CHDIR[\s\S]{0,80}226\/NAMESPACE/);
   assert.doesNotMatch(LIBTXT, /root 만 쓸 수 있는 \/run 의 잠금 파일을/);
-  assert.match(LIBTXT, /lslocks \| grep vmware-portal-install/, '못 잡았을 때 잠금을 쥔 프로세스를 찾는 법');
+  assert.match(LIBTXT, /잠금을 쥔 프로세스는 root 로 찾습니다 — sudo find \/proc -ignore_readdir_race -mindepth 3 -maxdepth 3 -path '\/proc\/\[0-9\]\*\/fd\/\*' -lname '\$f\*' — /, '못 잡았을 때 잠금을 쥔 프로세스를 찾는 법(반증 14회차 I L14-2 · 16회차 I16-2 — sudo · 따옴표 안의 -path · 오류를 숨기지 않음)');
   const ci = rd('.github/workflows/ci.yml');
   const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
   const step = ci.slice(a, ci.indexOf('\n      - ', a + 1));

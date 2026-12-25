@@ -229,12 +229,18 @@ vp_trap_term_sigs() {
 # vp_sig_stop <이름> <번호> — 자식(실제 설치 · 제거)이 표의 신호를 받았을 때(vp_install_lock 이 자식에 건다 · install.sh 교체 구간 밖).
 #   bash 는 그때 돌던 **전경 명령이 끝난 뒤에** 이 처리를 부른다 — 자식에게만 온 신호여도 그 명령(chown -R · restorecon -R · 제거의 rm -rf …)이 끝날 때까지
 #   자식이 살아 있고 잠금도 그대로다(반증 13회차 I L13-2: 예전에는 자식 셸만 바로 죽고 그 명령은 잠금 없이 고아로 돌았다 — 다음 실행이 겹칠 수 있었다).
-#   알리고 128+번호로 끝난다 — 부모가 같은 신호로 끝난다(vp_exit_like). 알리는 동안 온 신호는 버린다(':' — **첫 신호의 꼴로 끝난다**: 처리를 기본으로 되돌리면
-#   표준 오류가 끊긴 채(| tee 가 죽음 등)일 때 알림을 쓰다 SIGPIPE 로 죽어, 보낸 TERM 이 PIPE 로 바뀌었다 — 시험이 고정).
+#   알리고 128+번호로 끝난다 — 부모가 같은 신호로 끝난다(vp_exit_like). 이 처리가 시작한 뒤 온 신호는 버린다(':' — 처리를 기본으로 되돌리면 표준 오류가
+#   끊긴 채(| tee 가 죽음 등)일 때 알림을 쓰다 SIGPIPE 로 죽어, 보낸 TERM 이 PIPE 로 바뀌었다 — 시험이 고정). 그래서 **이 처리를 시작한 신호의 꼴로 끝나는데,
+#   그 신호가 먼저 보낸 신호라는 보장은 없다**(반증 14회차 I L14-5 — 예전 주석의 '첫 신호의 꼴' 은 틀렸다): 돌던 명령이 끝나기를 기다리는 동안 신호가 둘 이상 쌓이면
+#   온 차례는 남지 않고 **INT 가 있으면 INT, 없으면 번호가 가장 낮은 신호**의 처리가 먼저 돈다(반증 16회차 I16-3 — 16회차 글 '번호가 낮은 신호부터' 는 HUP(1) 과
+#   INT(2) 가 함께 쌓이면 틀렸다). bash 는 전경 명령을 기다리는 동안 INT 만 따로 받아 두었다가 그 명령이 끝나면 INT 처리를 먼저 부르고, 나머지 쌓인 처리는 번호 차례로 돈다
+#   (원인은 bash jobs.c wait_for 의 SIGINT 처리로 추정 — 소스는 확인하지 못했다). 재현(bash 5.2.21 · 손자가 exec 를 마친 뒤 자식에게만): 표의 신호 53개 순서쌍 2,756벌 전부 ·
+#   셋 205벌 · 간격 0 — 이 규칙과 어긋남 0(예: TERM 뒤 INT → INT · HUP 뒤 INT · INT 뒤 HUP → INT · TERM 뒤 HUP → HUP · USR1 · HUP · TERM → HUP).
+#   먼저 온 신호를 셸에서 알 길이 없어 동작이 아니라 글을 고쳤다(ossecDbg13I 가 규칙으로 고정 — HUP · INT 두 차례 포함).
 vp_sig_stop() {
   vp_trap_term_sigs ':'
   echo "✖ ${0##*/} 가 신호 $1 을 받아 멈췄습니다(그때 돌던 명령이 끝난 뒤 — 잠금은 그때까지 쥐었습니다). 끝까지 하지 않았습니다 — 무엇이 바뀌었는지 확인한 뒤 다시 실행하세요." >&2 || :
-  exit $(( 128 + $2 ))
+  exit "$(( 128 + $2 ))"   # 따옴표 — 처리가 불린 자리의 IFS 에 숫자가 있으면(local IFS=1 인 함수 안) 끝 코드가 쪼개져 exit 가 2 · 1 로 끝났다(반증 14회차 I 관찰)
 }
 # vp_exit_like <끝 코드> — 부모(잠금을 쥔 셸)가 자식의 끝 코드로 끝난다. 그 코드가 128+n 이고 n 이 코어를 남기지 않는 끝내는 신호(표 · KILL)면 표의 처리를 풀고
 #   **같은 신호로 스스로 끝난다** — 부르는 셸이 '신호로 끝남' 으로 본다(반증 13회차 I L13-5: 예전에는 부모의 trap 이 Ctrl-C 를 받아 130 으로 '정상 종료' 해,
@@ -344,7 +350,14 @@ vp_install_lock() {
   if ! flock -n "$VP_LOCK_FD"; then
     exec {VP_LOCK_FD}>&-
     echo "✖ 다른 install.sh 또는 uninstall.sh 가 지금 돌고 있습니다(잠금 $f) — 그 실행이 끝난 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2
-    echo "  (돌고 있는 것: ps -ef | grep -E 'install\\.sh|uninstall\\.sh' · 잠금을 쥔 프로세스: lslocks | grep vmware-portal-install)" >&2
+    # 반증 14회차 I L14-2: 예전 안내(lslocks | grep vmware-portal-install)는 아무것도 보여 주지 않았다 — 잠금은 바깥 명령 flock 이 걸어 커널이 그 flock 의 pid(곧 끝남)를
+    #   적고, lslocks 는 그 pid 의 fd 표로 경로를 찾다 못 찾아 '(unknown) … /…' 로만 낸다(util-linux 2.39 재현 · Rocky 9 의 2.37 도 같은 원리로 추정). 잠금 fd 를 쥔 것은
+    #   잡은 셸(부모)이라 fd 표(/proc/<pid>/fd)에서 그 파일을 가리키는 프로세스를 찾는다 — 끝의 * 는 폴더가 치워진 뒤의 ' (deleted)' 꼴까지 받는다(시험이 쥔 동안 실제로 돌려 본다).
+    #   반증 16회차 I16-2: 예전 안내 'find /proc/[0-9]*/fd -lname … 2>/dev/null' 은 root 셸에서만 맞았다 — 흔한 실행은 'sudo ./install.sh' 라 이 알림을 본 셸은 일반 계정이고,
+    #   그 셸에 붙이면 남의 /proc/<pid>/fd 를 읽지 못한 오류를 2>/dev/null 이 숨겨 0줄(쥔 실행이 없다고 읽힌다) · 문서의 'sudo find /proc/[0-9]*/fd …' 도 글롭을 부르는 계정의
+    #   셸이 펼쳐 /proc 가 hidepid 면 0줄이었다(재현). 이제 sudo 로 · 글롭은 따옴표 안의 -path 로(find 가 root 로 맞춰 본다 — 부르는 셸의 /proc 보기와 무관) · 오류는 숨기지 않는다
+    #   (-ignore_readdir_race 는 도중에 끝난 프로세스의 '없음' 만 숨긴다 — 권한 오류는 그대로 보인다). 0줄의 뜻도 함께 말한다.
+    echo "  (돌고 있는 것: ps -ef | grep -E 'install\\.sh|uninstall\\.sh' · 잠금을 쥔 프로세스는 root 로 찾습니다 — sudo find /proc -ignore_readdir_race -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname '$f*' — 나온 /proc/<pid>/fd/<n> 의 <pid> 가 잠금을 잡은 셸입니다(ps -fp <pid>) · sudo 없이 일반 계정으로 돌리면 남의 프로세스를 읽지 못해(Permission denied) 찾지 못합니다 · 권한 오류 없이 아무것도 나오지 않으면 잠금을 쥔 실행이 없습니다)" >&2
     return 1
   fi
   # ④ 부모는 자식이 끝날 때까지 기다린다(표의 신호를 받아도 — trap 은 자식이 끝난 뒤 돈다) · 자식이 신호로 끝났으면 같은 신호로 끝난다

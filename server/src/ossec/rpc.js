@@ -94,8 +94,88 @@ export function openBody(token, kind, sealed) {
   } catch { throw bad('unauthorized', '봉인을 풀지 못했습니다(키가 다르거나 바뀐 본문)'); }
 }
 
+/*
+ * 되보내기 표지 기억(seen — 부르는 쪽이 넘기는 Map: 표지 → 요청 시각)의 정리(반증 14회차 S14-1 · 16회차 S16R-1).
+ * 뜻: 2만(SEEN_HIGH)을 넘으면 **지금 지울 수 있는** 표지(now - ts > 5분 — SKEW_MS)를 요청 시각이 이른 것부터 지워 1만(SEEN_LOW)까지 줄인다.
+ * 지울 수 없는 표지(5분 안 · 미래 — 지금 시각 검사를 지날 수 있는 것)는 하나도 지우지 않는다 — 되보내기 거부가 그것에 기댄다.
+ * 그래서 정리 뒤 기억은 언제나 max(2만, 지금 지울 수 없는 표지 수) 이하다 — 예전 고리(Map 을 처음부터 훑음)와 같은 상한이고, 이 뜻을 지키는 정리 중 가장 작다.
+ * 차례는 요청 시각의 **최소 힙**(Map 마다 WeakMap 에 평행 배열 둘)이다 — 머리가 언제나 시각이 가장 이른 표지라, 머리를 지울 수 없으면 지울 것이 없다.
+ * 요청 하나의 일 = 넣기 하나 + 지운 수(+ 부르는 쪽이 고친 표지 버리기) — 하나에 O(log n)(n 이 10만이어도 17 단계) · 지운 수는 넣은 수를 넘지 않는다(분할 상환).
+ * Map 을 처음부터 훑는 정리로 되돌리지 말 것 — 예전 고리는 지울 것이 없으면 요청마다 Map 전체를 돌았고(7만 요청 뒤 요청당 3.7ms), '첫 새 표지에서 멈춤' 도
+ * V8 이 지운 칸을 건너뛰느라 크기에 비례한다(2만 19µs · 20만 54µs).
+ * 넣은 차례의 줄로도 되돌리지 말 것(16회차 판): 시계가 뒤로 돌면(NTP 계단 · 관리자 조정 — 같은 서버에서도) 차례가 시각과 어긋나, 지울 수 없는 머리(창 안 미래 ·
+ * 창 안 지난 표지)가 뒤의 지울 수 있는 표지를 막았다 — 10분 역행 · 초당 약 67건에서 기억 6만 · 30분 역행에서 8만(예전 고리 4만) · 막힌 뒤 한 요청에 4만 ~ 5만 7천 건 몰아 지움.
+ * 힙은 같은 장면에서 4만 · 한 요청 최대 2건이다(dbg17 S 재현).
+ * 되보내기: 지운 표지는 그 순간 now - ts > 5분이라 시각 검사가 거부한다. 그 뒤로도 거부되는 것은 **시계가 뒤로 돌지 않을 때뿐**이다 — 시계가 δ 만큼 뒤로 돌면 지울 때 나이가
+ * (5분, 5분 + δ] 이던 표지는 시각 검사를 다시 지나고 기억에도 없어 받아들여진다(δ = 0.128초 — ntpd 계단 문턱 — 여도 · 예전 고리와 같은 성질 · 16회차 반증 S16R-2).
+ * 나이가 5분에 가까운 표지를 지우는 것은 5분 안 요청이 1만을 넘을 때(초당 약 33건 이상이 5분 이어질 때)뿐이고, 그보다 낮으면 지우는 표지는 1만 번째보다 오래됐다.
+ * 이 길로 되보낼 줄을 얻을 수 있는 쪽은 이미 키를 가졌다: Linux 의 유닉스 소켓 흐름은 root 와 두 끝 프로세스의 계정(ptrace · 그 메모리)만 볼 수 있고 셋 다 토큰
+ * (0640 — 보안 계정 소유 · 포탈 그룹)을 읽는다 — 되보내기 없이도 새 요청을 봉인할 수 있다. Windows(데모 · 개발) 파이프를 먼저 차지한 쪽이 얻는 줄은 진짜 서비스가 받은 적 없는 줄이다
+ * (진짜 서비스는 그 이름을 듣지 못하고 끝난다 — service/main.js 'already-running') — 이 구멍과 무관하다. 그래서 동작은 바꾸지 않았다(지우는 조건에 여유를 두면 여유만큼의 역행만 막고 기억이 요청률 × 여유만큼 는다).
+ * 미리 든 표지: 그 Map 을 처음 볼 때 한 번 힙에 싣는다(O(n) · service/main.js 는 빈 Map 에서 시작). 값이 **유한한 수가 아니면** 싣지 않는다 — 지우지 않고 머리도 막지 않는다.
+ * 예전 고리는 now - t 로 견줘 수로 바뀌는 값(null · Date · '1000' · true · -Infinity)은 지웠고 NaN 이 되는 값('x' · undefined · {})과 Infinity 만 남겼다(16회차 반증 S16R-3).
+ * 운영 Map 에는 여기서 넣은 안전한 정수만 있어(parseRequest 가 Number.isSafeInteger 로 거름) 그런 값이 생기지 않는다.
+ * 힙의 값이 Map 의 지금 값과 다르면(부르는 쪽이 따로 고치거나 지운 표지) 그 칸은 지우지 않고 버린다 — 부르는 쪽이 Map 을 고치지 않으면 힙 크기 = 기억 크기.
+ */
+const SEEN_HIGH = 20_000;
+const SEEN_LOW = 10_000;
+const SEEN_HEAP = new WeakMap();   // seen Map → { k: [표지…], t: [요청 시각…] } — 최소 힙(t[0] 이 가장 이른 시각 · 부모 ≤ 자식)
+/** i 자리에 (k, t) 를 놓고 아래로 내린다 — 자식 중 이른 쪽이 t 보다 이르면 올린다. */
+function siftDown(h, i, k, t) {
+  const n = h.t.length;
+  for (;;) {
+    let c = 2 * i + 1;
+    if (c >= n) break;
+    if (c + 1 < n && h.t[c + 1] < h.t[c]) c += 1;
+    if (!(h.t[c] < t)) break;
+    h.k[i] = h.k[c]; h.t[i] = h.t[c]; i = c;
+  }
+  h.k[i] = k; h.t[i] = t;
+}
+function heapPush(h, k, t) {
+  let i = h.t.length; h.k.push(k); h.t.push(t);
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (!(t < h.t[p])) break;
+    h.k[i] = h.k[p]; h.t[i] = h.t[p]; i = p;
+  }
+  h.k[i] = k; h.t[i] = t;
+}
+/** 머리를 뺀다 — 끝 칸을 머리에 놓고 내린다. */
+function heapShift(h) {
+  const k = h.k.pop(); const t = h.t.pop();
+  if (h.t.length > 0) siftDown(h, 0, k, t);
+}
+function rememberNonce(seen, nonce, ts, now) {
+  let h = SEEN_HEAP.get(seen);
+  if (!h) {
+    h = { k: [], t: [] };
+    for (const [k, t] of seen) if (Number.isFinite(t)) { h.k.push(k); h.t.push(t); }   // 유한한 수가 아닌 값은 싣지 않는다(지우지 않음 — 위 머리말)
+    for (let i = (h.t.length >> 1) - 1; i >= 0; i--) siftDown(h, i, h.k[i], h.t[i]);   // 한 번에 힙으로(아래에서 위로 — O(n))
+    SEEN_HEAP.set(seen, h);
+  }
+  seen.set(nonce, ts); heapPush(h, nonce, ts);
+  if (seen.size <= SEEN_HIGH) return;
+  while (seen.size > SEEN_LOW && h.t.length > 0) {
+    const k = h.k[0]; const t = h.t[0];
+    if (seen.get(k) === t) {
+      if (!(now - t > SKEW_MS)) break;   // 가장 이른 표지를 지울 수 없으면 지울 것이 없다
+      seen.delete(k);
+    }
+    heapShift(h);
+  }
+}
+/** 시험용 — 그 Map 의 힙 상태(queued: 힙에 든 표지 · ordered: 모든 칸이 부모 시각 ≤ 자식 시각인가 — O(n)). 힙이 없으면 null. */
+export function _seenStatsForTest(seen) {
+  const h = SEEN_HEAP.get(seen);
+  if (!h) return null;
+  let ordered = h.k.length === h.t.length;
+  for (let i = 1; ordered && i < h.t.length; i++) if (h.t[(i - 1) >> 1] > h.t[i]) ordered = false;
+  return { queued: h.t.length, ordered };
+}
+
 /**
- * 요청 한 줄 검사(보안 서비스 쪽). 같은 표지를 다시 보낸 요청은 거부한다(seen — 부르는 쪽이 넘기는 Map: nonce → 시각).
+ * 요청 한 줄 검사(보안 서비스 쪽). 같은 표지를 다시 보낸 요청은 거부한다(seen — 부르는 쪽이 넘기는 Map: nonce → 시각 · 정리는 rememberNonce).
  * @returns {{ call:string, args:object, nonce:string, app:string }}
  */
 export function parseRequest(line, { token, now = Date.now(), seen = null }) {
@@ -114,8 +194,7 @@ export function parseRequest(line, { token, now = Date.now(), seen = null }) {
   if (!Number.isSafeInteger(b.ts) || Math.abs(now - b.ts) > SKEW_MS) throw badN('unauthorized', '요청 시각이 허용 폭 밖입니다');
   if (seen) {
     if (seen.has(b.nonce)) throw badN('unauthorized', '이미 받은 요청입니다(되보내기)');
-    seen.set(b.nonce, b.ts);
-    if (seen.size > 20_000) for (const [k, t] of seen) { if (now - t > SKEW_MS) seen.delete(k); if (seen.size <= 10_000) break; }
+    rememberNonce(seen, b.nonce, b.ts, now);
   }
   if (!CALLS.includes(b.call)) throw badN('unknown-call', `정해 두지 않은 호출입니다(${String(b.call).slice(0, 40)})`);
   const args = b.args == null ? {} : b.args;

@@ -65,7 +65,10 @@ export const REASONS = Object.freeze({
   network: '접속 실패',
   hostkey: '호스트 키 · 장비 인증서를 신뢰할 수 없음',
   'no-password-login': '서버가 비밀번호 로그인을 받지 않음(sshd 설정) — 비밀번호를 보내지 않았습니다',
-  'more-auth': '비밀번호는 맞지만 서버가 다른 인증을 더 요구함(2단계 인증) — 포탈은 비밀번호로만 들어갑니다',
+  'more-auth': '서버가 비밀번호 밖의 인증(2단계 인증 — 일회용 코드 · 토큰)을 요구함 — 포탈은 비밀번호로만 들어갑니다(비밀번호가 맞았는지는 서버가 비밀번호를 먼저 받아 준 경우에만 압니다)',
+  // SSH 서버가 비밀번호를 받기 **전에** 로그인을 받아 줬다(none 수락 · 질문 없는 keyboard-interactive) — 넣은 값이 맞다는 근거가 아니다(chSsh.js). 숫자 · 백틱을 박지 않는다
+  //   19회차 PN-M1: 세션 안의 su 가 비밀번호를 읽지 않고 받아 준 것(빈 비밀번호 + nullok · pam_wheel trust — linux.js trySu)도 같은 사유다
+  'pw-unasked': '서버가 비밀번호를 묻지 않고 로그인이나 su 를 받아 줌(빈 비밀번호 허용 · 질문 없는 PAM) — 값이 맞는지 확인할 수 없어 쓰지 않았습니다. sshd 와 PAM 설정을 확인하세요',
   lockout: '계정 잠금 표지',
   'vc-login': 'vCenter 로그인 실패',
   'edge-unknown': '법인 엣지가 가져간 뒤 결과를 보내지 않음',
@@ -76,9 +79,14 @@ export const REASONS = Object.freeze({
   'account-locked': '잠긴 계정 — 바꾸지 않음(바꾸면 잠금이 풀린다)',
   'nologin-hash': '로그인할 수 없는 계정(nologin 셸) — 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인',
   'nologin-changed': '로그인할 수 없는 계정(nologin 셸) — 값은 확인하지 못함 · 변경 명령 성공과 shadow 해시가 바뀐 것으로 판정',
+  'su-unasked-hash-differ': '그 계정으로의 su 가 비밀번호를 묻지 않아 shadow 해시로 대조했으나 새 값과 다름 — 바뀌지 않았거나 승격 확인이 어긋났을 수 있어 바꾼 것으로도 되돌릴 것으로도 보지 않았습니다. 서버에서 그 계정의 비밀번호를 확인하세요',
+  'su-unasked-hash': '그 계정으로의 su 가 비밀번호를 묻지 않아(빈 비밀번호 허용 · pam_wheel trust 등) 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인 — su 의 PAM 설정을 확인하세요',
   'edge-after-go': '법인 엣지가 시작 승인 뒤 시작하지 않았다고 알림 — 다음 변경 전에 검증하세요',   // v3.118 점검 한계11 — 승인이 나간 뒤라 '보내지 않음' 으로 단정하지 않는다
   // v3.118 3차 T3 — 검증의 경유(로그인) 값이 이 서버에서 거부된 적이 있어 인증을 보내지 않고 기다린다(고정 문구 · 주기 · 상한 숫자를 박지 않는다 · 자동으로 다시 넣지 않는다)
   'via-rejected': '로그인 계정의 값이 이 서버에서 거부되어 검증을 보내지 않고 기다림 — 그 계정의 값을 확인하세요 · 시도 창이 지난 뒤 검증을 누르면 한 번 다시 시도합니다',
+  // 17회차(사용자 결정 P-1 — acctHold.js): 게스트 작업 · SSH 로그온 전에 OS 보안 게스트 계정 장부가 그 계정(이름 · 값)을 끊었거나 식히는 중이면 보내지 않는다 —
+  //   시도가 아니다(시도 기록 · 거부 셈에 들지 않음 · '후보 불일치' 가 아니다). 숫자 · 백틱을 박지 않는다(풀리는 시각은 대상 메모에).
+  'acct-held': 'OS 보안 게스트 계정 장부가 그 계정(이름과 값)을 계정 잠금 방지로 멈춘 동안이라 로그인을 보내지 않음 — 시도로 세지 않았습니다, 끊긴 값은 식힘이 지난 뒤 실행마다 한 번 시도하고(통하면 풀림) 식힘, vCenter 멈춤은 시각이 지나면 풀립니다(갈래와 시각은 대상 메모), 그 뒤 다시 대기로 돌리거나 검증을 다시 돌리세요',
   'verify-reject': '새 값으로 인증 거부',
   'verify-unknown': '새 값을 확인하지 못함(맞는지 거부인지 가리지 못함) — 검증을 다시 돌리세요',   // v3.116 점검 C3: 예전에는 '접속 실패' 로 찍혔다
   'old-unknown': '이전 값을 몰라 되돌릴 수 없음',
@@ -90,8 +98,13 @@ export const REASONS = Object.freeze({
 });
 export const reasonText = (code) => REASONS[code] || '';
 
-/** 로그인 시도 결과(통로가 돌려주는 값). no-password = 서버가 비밀번호 방식을 받지 않아 보내지 않았다 · more-auth = 비밀번호는 맞다고 했는데 다른 인증을 더 요구한다(RFC 4252 의 partial success) — 둘 다 값이 틀렸다는 뜻이 아니다. */
-export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'no-password', 'more-auth', 'error']);
+/**
+ * 로그인 시도 결과(통로가 돌려주는 값). no-password = 서버가 비밀번호 방식을 받지 않아 보내지 않았다 · more-auth = 서버가 비밀번호 밖의 인증(2단계)을 요구한다 — 보낸 뒤 부분 성공(RFC 4252 partial success)이면 값은 맞았고, 첫 대화가 비밀번호와 함께 코드를 물어 보내지 않고 끝냈으면(19회차 결정 ③ · chSsh) 값의 판정이 없다 · 러너는 **보낸** more-auth 만 맞은 값으로 읽는다(runner settleReverifySent) — 둘 다 값이 틀렸다는 뜻이 아니다.
+ * 'held' = 보내지 않음(게스트 계정 장부가 그 계정 키를 막음 — 시도가 아니다 · 17회차 P-1).
+ * 'pw-unasked' = 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(SSH — 보내지 않았다) — 값이 맞다는 근거도 틀렸다는 근거도 아니다. 그 세션은 쓰지 않는다(chSsh.js).
+ *   세션 안의 su 가 비밀번호를 읽지 않고 받아 준 것도 같다(linux.js trySu — 19회차 PN-M1).
+ */
+export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'no-password', 'more-auth', 'pw-unasked', 'error', 'held']);
 
 /**
  * 통로 오류를 로그인 결과로 분류한다(순수 — 통로마다 판정 함수를 넘긴다).
@@ -117,8 +130,12 @@ export function verifyState(login) {
   return 'verify-pending';
 }
 
-/** 로그인 탐색이 끝난 뒤(한 번도 못 들어감) 상태. */
-export function discoveryState({ rejects = 0, last = '' } = {}) {
+/**
+ * 로그인 탐색이 끝난 뒤(한 번도 못 들어감) 상태.
+ * held = 장부가 막아 보내지 않은 후보 수(17회차 P-1) — 하나라도 있으면 '닿지 못함'(시도하지 않은 후보가 남았다 · 거부가 함께 있어도 '후보 불일치' 로 단정하지 않는다).
+ */
+export function discoveryState({ rejects = 0, last = '', held = 0 } = {}) {
+  if (held > 0) return 'unreachable';
   if (rejects > 0 && (last === 'reject' || last === 'budget' || last === 'no-candidate')) return 'mismatch';
   if (last === 'no-candidate' || last === 'budget') return 'mismatch';
   return 'unreachable';
