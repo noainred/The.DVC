@@ -97,14 +97,17 @@
 :is(.svp-sc, .svp-nar .svp-tabs)::-webkit-scrollbar { width: 10px; height: 10px; }
 :is(.svp-sc, .svp-nar .svp-tabs)::-webkit-scrollbar-thumb { background: #33466b; border-radius: 999px; border: 2px solid #0e1524; }
 :is(.svp-sc, .svp-nar .svp-tabs)::-webkit-scrollbar-track, .svp-sc::-webkit-scrollbar-corner { background: transparent; }
-.svp-ls { flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px; overflow-x: hidden; overscroll-behavior: contain; }
+/* position: relative — 줄 안의 숨긴 글(.svp-vh · absolute)이 이 스크롤 칸 안에 머물게 한다. 없으면 그 글이 더 바깥의 자리 잡은 칸을 기준으로 놓여(스크롤 칸이 자르지 못한다) 바깥 칸이 목록 높이만큼 넘치고,
+   키보드로 초점이 들어올 때 바깥 칸(.svp-left)이 통째로 밀린 채 돌아오지 않는다(3차 점검 — .svp-left 에 position 을 준 뒤 드러났다 · 그 전에는 문서가 넘쳤다) */
+.svp-ls { flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px; overflow-x: hidden; overscroll-behavior: contain; position: relative; }
 /* 줄의 단추가 초점을 받을 때 붙은 머리에 가리지 않게 — 여백은 줄 단추에 준다(--pt · --pb = 붙은 머리의 높이 · TreeBody List). 칸에 scroll-padding 을 주면 붙은 머리 자신이 그 여백 안이라 머리에 초점이 가기만 해도 목록이 움직인다 */
 .svp-ln:not(.gh) button { scroll-margin: var(--pt, 0px) 0 var(--pb, 0px); }
-/* 스크롤 칸의 초점 테두리 — 칸 자신의 테두리는 안쪽의 붙는 머리(z-index)에 위 · 아래 변이 가린다. 왼쪽 칸 전체에, 머리보다 위에 덧그린다 */
+/* 스크롤 칸의 초점 테두리 — 칸 자신의 테두리는 안쪽의 붙는 머리(z-index)에 위 · 아래 변이 가린다. 왼쪽 칸 전체에, 머리보다 위에 덧그린다.
+   box-shadow 가 아니라 border 로 그린다 — 고대비(강제 색) 모드는 box-shadow 를 지워 초점 표시가 아예 없어진다(칸의 outline 을 껐으므로) */
 @supports selector(:has(*)) {
   .svp-left { position: relative; }
   .svp .svp-left > .svp-ls:focus-visible { outline: none; }
-  .svp-left:has(> .svp-ls:focus-visible)::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; box-shadow: inset 0 0 0 2px #3b82f6; pointer-events: none; }
+  .svp-left:has(> .svp-ls:focus-visible)::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; border: 2px solid #3b82f6; pointer-events: none; }
 }
 .svp-ln { display: flex; min-width: 0; }
 .svp-ln > i { flex: 0 0 var(--st, 21px); position: relative; }

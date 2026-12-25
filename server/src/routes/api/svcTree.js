@@ -299,8 +299,10 @@ export function registerSvcTree(api) {
     const C = corpInput();
     await memoJson(req, res, 'svc-tree', async (snap) => {
       const { g, prep, rev, forest, allowed } = await stateOf(req.user, snap); const extra = parseExtra(req.query.extra); const cs = corpsOf(C, forest);
+      // initial = 첫 수집 전 — 골격(snap.initial)만이 아니라 **골격 게시 전의 빈 스냅샷**(기동 직후 · 기동 때부터 vCenter 등록부 읽기 오류로 수집 주기를 건너뛰는 중)도다(store.beforeFirstCollection — 정체성 판정).
+      //   골격만 보면 그 동안 화면이 'vCenter 0곳 · 서비스 0개 · 없습니다' 라고 한다 — 읽어서 0 이 아니다(v3.139 3차 점검 · 공개 API 는 v3.42.0 부터 이 판정을 쓴다)
       return {
-        ok: true, at: snap?.generatedAt || null, initial: snap?.initial === true, rev: pageRev(rev, cs), canSet: writerOk(req.user) && forest.list.some((x) => canWriteVc(req.user, snap, x.id)),
+        ok: true, at: snap?.generatedAt || null, initial: snap?.initial === true || store.beforeFirstCollection?.() === true, rev: pageRev(rev, cs), canSet: writerOk(req.user) && forest.list.some((x) => canWriteVc(req.user, snap, x.id)),
         ...treeView(forest, { extra, faultOf: prep.faultOf, lastOf: prep.lastOf }), svcs: servicesView(forest, cs, { extra, faultOf: prep.faultOf }), corps: corpsView(cs, { extra, faultOf: prep.faultOf, full: !allowed }), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unsaved: !!storeSaveError(), ...(g.bmBlocked ? { bmUnread: true } : {}) },
       };
     }, { extraKey: cacheKey(req, store.get(), C), genKey: `r${storeRev()}.i${sharedInputRev()}`, dropSuperseded: true });

@@ -15,8 +15,8 @@ import { CorpButton, CorpList } from './CorpPicker.jsx';
 import { NavTree, FoundList, paneHead } from './TreeBody.jsx';
 import { Detail, isLater } from './Detail.jsx';
 import { API, SETTINGS_HASH, VIEWS, viewOr, EXTRA_DEFS, parseExtras, shownExtras, indexTree, visibleRows, excludedText, failText, idOf, ancestorsOf } from './svcTreeText.js';
-import { corpLayout, carrySel, liveSel, closedAbove, findQuery, csvQuery, emptyText } from './svcTreeCorp.js';
-import { groupsOr, grpOr, navTo, foldOf, unfoldOf, pathKeyOf, isHeadKey, isStandIn, groupHeads, pickKey, svcView, targetOf, totalsOf, foundItems, pickText } from './svcTreeSplit.js';
+import { corpLayout, carrySel, liveSel, findQuery, csvQuery, emptyText } from './svcTreeCorp.js';
+import { groupsOr, grpOr, navTo, foldOf, unfoldOf, pathKeyOf, pathPlan, isStandIn, groupHeads, pickKey, svcView, targetOf, totalsOf, foundItems, pickText } from './svcTreeSplit.js';
 import { readPref, writePref, shellPx } from './prefs.js';
 
 const NARROW_AT = 860;   // 본문 폭이 이보다 좁으면 시안의 400px 배치(고르는 칸을 접는다)
@@ -106,18 +106,19 @@ export function Main({ title, nav, setNav }) {
 
   const [jump, setJump] = useState(NO_JUMP); const hop = useCallback((id, was) => setJump((j) => ({ id, n: j.n + 1, was })), []);   // 누른 머리와 그때 펴 있었는지 — 왼쪽 칸의 스크롤을 맞춘다(TreeBody jumpTop)
   const unfold = useCallback((id) => { const next = unfoldOf(groups, id); if (next !== groups) setGroups(next); }, [groups, setGroups]);
-  const onFold = useCallback((id) => { setGroups(foldOf(groups, id)); hop(id, groups.includes(id)); }, [groups, setGroups, hop]);
+  const onFold = useCallback((id) => { setGroups(foldOf(groups, id)); hop(id, groups.includes(id)); setNav((c) => navTo.arrow(c, id)); }, [groups, setGroups, hop, setNav]);
   // 고른 줄까지의 길을 편다(그 줄이 든 묶음 · 그 위의 줄들) — 길의 열쇠(pathKeyOf)가 nav.path 와 다를 때 **한 번만**. 그 뒤에 사람이 접은 것은 그대로 둔다
   //   nav.path 는 설정 화면과 같이 쓰는 nav 에 둔다 — 설정에 다녀와도(이 화면이 새로 그려져도) 접어 둔 묶음이 다시 펴지지 않는다. 사람이 고를 때마다 비운다(navTo): 머리를 거쳐 같은 줄을 다시 골라도 편다
-  //   **묶음은 사람이 줄을 고른 때(nav.path 가 비어 있다)만 편다** — 열쇠가 위 줄이 달라져 바뀐 것(법인 고르기 · 법인 목록을 잠깐 못 읽음 · vCenter 를 못 읽게 됨 · 폴더가 옮겨짐)이면 그 위의 줄만 펴고 접어 둔 묶음은 그대로 둔다
+  //   판정은 svcTreeSplit.js pathPlan 하나다(순수 함수 — 시험이 표로 본다). **묶음은 사람이 줄을 고른 때(nav.path 가 비어 있다)만 편다** — 열쇠가 위 줄이 달라져 바뀐 것(법인 고르기 · 법인 목록을 잠깐 못 읽음 ·
+  //   vCenter 를 못 읽게 됨 · 폴더가 옮겨짐)이면 **새로 생긴 위 줄만** 펴고(앞서도 위 줄이던 것은 사람이 접은 것이다) 접어 둔 묶음은 그대로 둔다. 고른 뒤 그 줄이 나타나기 전에 접은 묶음도 그대로다(onFold — navTo.arrow)
   //   머리를 고른 동안에는 열쇠만 적는다(펼 길이 없다 · 묶음은 머리를 누를 때 onHead 가 편다) — nav.path 가 빈 채 남으면 다음에 줄이 고른 것이 될 때 사람이 고른 것으로 잘못 안다
   //   머리가 고른 줄 대신 보이는 중(isStandIn — 자료를 받는 중 · 없어진 줄)에는 적지 않는다 — 그 줄이 나타날 때 펴야 한다
   //   찾는 동안에는 펴지 않는다: 이것저것 눌러 본 뒤 찾는 글을 지우면 마지막에 고른 줄의 길만 펴진다. 고르지 않고 지웠으면 아무것도 펴지 않는다
-  const [shown, setShown] = useState(0); const above = useMemo(() => (mode === 'corp' && sel && tree?.nodes.has(sel) ? ancestorsOf(tree, sel) : []), [mode, tree, sel]); const pathKey = isStandIn({ rowKey, ready: !!tree, by: mode, sel, svc }) ? '' : pathKeyOf({ word, rowKey, above });
+  const [shown, setShown] = useState(0); const above = useMemo(() => (mode === 'corp' && sel && tree?.nodes.has(sel) ? ancestorsOf(tree, sel) : []), [mode, tree, sel]); const pathKey = isStandIn({ rowKey, ready: !!tree, by: mode, grp: grpOr(nav.grp), sel, svc }) ? '' : pathKeyOf({ word, rowKey, above });
   useEffect(() => {
-    if (!pathKey || nav.path === pathKey) return; const row = !isHeadKey(rowKey); if (row && !nav.path) unfold(mode); const need = mode === 'corp' ? closedAbove(tree, sel, nav.opened) : [];
-    setNav((c) => ({ ...c, path: pathKey, opened: need.length ? new Set([...c.opened, ...need]) : c.opened })); if (row) setShown((n) => n + 1);
-  }, [pathKey, rowKey, nav.path, mode, tree, sel, nav.opened, setNav, unfold]);
+    const was = nav.path || ''; const plan = pathPlan({ path: was, key: pathKey, rowKey, above, opened: nav.opened }); if (!plan) return;
+    if (plan.unfold) unfold(mode); setNav((c) => navTo.path(c, { was, key: pathKey, open: plan.open })); if (plan.show) setShown((n) => n + 1);
+  }, [pathKey, rowKey, above, nav.path, nav.opened, mode, setNav, unfold]);
 
   // 누른 것이 화면에서 사라지면(표의 줄 · 막대 조각 · 경로 · 좁은 화면의 고르는 칸) 초점이 쪽 맨 앞으로 떨어진다 — 새 대상의 제목(좁은 화면은 경로 단추)으로 옮긴다. 다른 곳에 초점이 있으면 건드리지 않는다
   //   useEffect 여야 한다 — 펼친 목록(Pop.jsx)이 닫히며 연 단추로 초점을 돌려주는 정리가 먼저 돌고, 그때는 여기서 옮기지 않는다

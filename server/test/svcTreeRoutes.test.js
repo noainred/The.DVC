@@ -71,6 +71,16 @@ test('본 화면: 폴더 줄 · 합계 · 꺼진 몫 · 뺀 폴더는 줄도 합
   assert.equal((await call(DEV, { query: { vc: 'vc-a', k: 'f:g9' } })).statusCode, 404, '뺀 폴더는 본 화면의 장비로도 열리지 않는다');
   assert.deepEqual((await call(FIND, { query: { q: 'vc-a-srv-4' } })).body.hits, [], '찾기에도 나오지 않는다'); assert.equal(String((await call(CSV)).body).includes('vc-a-srv-4'), false, 'CSV 에도 없다');
 });
+test('본 화면: 첫 수집 전(initial) — 골격만이 아니라 골격 게시 전의 빈 스냅샷도(기동 직후 · 등록부를 못 읽어 수집을 건너뛰는 중). 화면이 0곳 · 0개라고 하지 않게', async () => {
+  reset(); assert.equal((await call(TREE)).body.initial, false, '첫 병합 뒤');
+  // 골격 게시 전 — 생성자의 빈 스냅샷에는 initial 표지가 없다(정체성으로 본다)
+  reset(); store.snapshot = prev; assert.equal(store.beforeFirstCollection(), true); assert.notEqual(prev.initial, true); let r = await call(TREE); assert.equal(r.statusCode, 200); assert.equal(r.body.initial, true); assert.deepEqual(r.body.vcs, []); assert.deepEqual(r.body.corps.list, []); assert.deepEqual(r.body.svcs.list, []);
+  // 골격(vCenter 목록만) — 전부터 initial
+  reset(); store.snapshot = { ...snapOf(), initial: true, vms: [] }; r = await call(TREE); assert.equal(r.body.initial, true); assert.equal(r.body.vcs.length, 3);
+  // 비어 있어도 병합한 스냅샷(등록 0대)은 첫 수집 전이 아니다 — 읽어서 0
+  reset(); store.snapshot = { ...prev, generatedAt: Date.now() + 1000 + (gen += 7) }; assert.equal(store.beforeFirstCollection(), false); r = await call(TREE); assert.equal(r.body.initial, false); assert.deepEqual(r.body.vcs, []);
+  reset();
+});
 test('장비: 하위 폴더 포함 · 물리 서버 먼저 · 보기 · 꺼진 VM · 추가 자료 · 범위 밖은 404', async () => {
   reset(); const key = await bmKey('kr-db-01'); assert.equal((await op({ op: 'bms.place', vc: 'vc-a', to: 'f:g2', keys: [key] })).body.result.moved, 1);
   let b = (await call(DEV, { query: { vc: 'vc-a', k: 'f:g1', extra: 'cpu,backup' } })).body;

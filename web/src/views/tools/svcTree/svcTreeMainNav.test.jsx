@@ -97,7 +97,7 @@ describe('한 트리 — 길 펴기: 사람이 고른 때 한 번, 접은 것은
     const r = await open(); await arrow(r, '서비스별 펴기'); await press(row(r, 'Commerce', 'sv')); await arrow(r, '서비스별 접기'); expect(stored()).toBe('corp'); expect(picked(r), '접힌 묶음 안의 줄은 표시가 없다').toEqual([]); expect(shown()).toEqual(['svc', 'Commerce']);
     click(r, 'VM 만'); await flush(); expect(heads(r).서비스별).toBe(false);
     await type(r, 'zz'); expect(lines(r)).toEqual([]); await type(r, ''); expect(heads(r).서비스별, '찾는 글을 넣었다 지움').toBe(false); expect(stored()).toBe('corp');
-    await away(r); await back(r); expect(shown()).toEqual(['svc', 'Commerce']); expect(heads(r).서비스별, '설정에 다녀옴').toBe(false); expect(stored()).toBe('corp'); expect(H.nav.path, '폈던 줄의 열쇠는 설정과 같이 쓰는 nav 에 남는다').toBe('s:commerce|');
+    await away(r); await back(r); expect(shown()).toEqual(['svc', 'Commerce']); expect(heads(r).서비스별, '설정에 다녀옴').toBe(false); expect(stored()).toBe('corp'); expect(H.nav.path, '폈던 줄의 열쇠는 설정과 같이 쓰는 nav 에 남는다').toBe('s:commerce');
     data = { ...DATA, rev: '2' }; await away(r); await back(r); expect(heads(r).서비스별, '다시 받은 자료').toBe(false);
   });
   it('설정에서 줄을 고르고 돌아오면 그 줄이 고른 줄이다 — 서비스를 보다 갔어도 · 법인별을 접어 두었어도', async () => {
@@ -123,6 +123,32 @@ describe('한 트리 — 길 펴기: 사람이 고른 때 한 번, 접은 것은
   it('오른쪽 칸에서 그 법인의 이 서비스로 가면(고른 서비스는 같다) 접어 둔 묶음을 편다 — 사람이 고른 것이다', async () => {
     const r = await open(); await arrow(r, '서비스별 펴기'); await press(row(r, 'Commerce', 'sv')); await arrow(r, '서비스별 접기'); H.detail.onGo({ corp: 'us' }); await flush(); expect(H.store.get('svcTree.corp')).toBe('us'); expect(shown()).toEqual(['svc', 'Commerce']); expect(heads(r).서비스별).toBe(true); expect(picked(r)).toEqual(['Commerce']);
   });
+  it('서비스를 고를 때는 법인 쪽의 위 줄을 펴지 않는다 — 법인 쪽에 고른 줄이 남아 있어도 접어 둔 법인 줄은 그대로', async () => {
+    const r = await open(); H.detail.onGo({ place: ['kr1', 'f:2'] }); await flush(); expect(H.nav.opened.has(C('kr'))).toBe(true); await arrow(r, 'KR 법인 접기'); expect(H.nav.opened.has(C('kr'))).toBe(false);
+    await arrow(r, '서비스별 펴기'); await press(row(r, 'Data', 'sv')); expect(picked(r)).toEqual(['Data']); expect(H.nav.sel, '법인 쪽에 고른 줄은 남아 있다').toBe(id('kr1', 'f:2')); expect(H.nav.opened.has(C('kr')), '서비스를 골랐다고 법인 줄을 다시 펴지 않는다').toBe(false);
+  });
+  it('사람이 접은 위 줄은 자료를 다시 받아 위 줄이 달라져도 그대로다 — 새로 생긴 위 줄만 편다(3차 점검: 법인 목록을 못 읽자 접어 둔 vCenter 줄이 펴졌다)', async () => {
+    const r = await open(); H.detail.onGo({ place: ['kr1', 'f:2'] }); await flush(); expect(picked(r)).toEqual(['Web']); await arrow(r, 'vcenter-kr1 접기'); expect(H.nav.opened.has(id('kr1', ''))).toBe(false); expect(picked(r)).toEqual([]);
+    data = { ...DATA, rev: '2', corps: { unread: true, list: [] } }; H.detail.onRev('2', DATA.at); await flush(); expect(H.detail.data.rev).toBe('2'); expect(heads(r)).toEqual({ 서비스별: false, vCenter별: true });
+    expect(H.nav.opened.has(id('kr1', '')), '법인 목록을 못 읽음 — 접어 둔 vCenter 줄은 그대로').toBe(false); expect(shown()).toEqual(['folder', 'Web']);
+    data = { ...DATA, rev: '3' }; H.detail.onRev('3', DATA.at); await flush(); expect(H.detail.data.rev).toBe('3'); expect(H.nav.opened.has(id('kr1', '')), '법인 목록이 돌아옴').toBe(false); expect(H.nav.opened.has(C('kr'))).toBe(true);
+    await press(row(r, 'KR 법인')); H.detail.onGo({ place: ['kr1', 'f:2'] }); await flush(); expect(picked(r), '사람이 다시 고르면 편다').toEqual(['Web']);
+  });
+  it('고른 줄이 나타나기 전에 접은 묶음은 그 줄이 나타나도 펴지 않는다 — 고른 뒤에 접은 것이 이긴다(3차 점검: 법인을 풀자 접어 둔 법인별이 펴지고 기억이 바뀌었다)', async () => {
+    const r = await open(); click(r, '법인 고르기: KR 법인'); await flush(); H.setNav((c) => P.navTo.row(c, id('us1', 'f:1'))); await flush(); expect(picked(r), '지금 범위에 없는 줄 — 머리가 대신').toEqual(['법인별']); expect(H.nav.path).toBe('');
+    await arrow(r, '법인별 접기'); expect(stored()).toBe(''); expect(H.nav.path, '길 펴기를 끝난 것으로').toBe(P.PATH_HELD);
+    click(r, '법인 고르기: 전체'); await flush(); expect(shown()).toEqual(['folder', 'Commerce']); expect(heads(r).법인별, '접은 채').toBe(false); expect(stored(), '기억도 그대로').toBe(''); expect(H.nav.path).not.toBe(P.PATH_HELD);
+    await arrow(r, '법인별 펴기'); expect(picked(r), '위 줄은 펴 두었다 — 묶음을 펴면 고른 줄이 보인다').toEqual(['Commerce']);
+    // 접지 않았으면 그 줄이 나타날 때 편다(대역 동안 '방금 골랐다' 가 남는다) · 다른 묶음의 화살표는 상관없다
+    H.unmount(r); H.store.set('svcTree.groups', ''); const r2 = await open(); click(r2, '법인 고르기: KR 법인'); await flush(); H.setNav((c) => P.navTo.row(c, id('us1', 'f:1'))); await flush(); await arrow(r2, '서비스별 펴기'); await arrow(r2, '서비스별 접기'); expect(H.nav.path, '다른 묶음을 접은 것은 상관없다').toBe('');
+    click(r2, '법인 고르기: 전체'); await flush(); expect(heads(r2).법인별).toBe(true); expect(picked(r2)).toEqual(['Commerce']);
+  });
+  it('찾아서 고른 서비스 — 그 사이 서비스 목록을 받지 못했다가 돌아와도 고른 서비스가 든 묶음을 편다(3차 점검: 법인 쪽이 대신 보이는 동안 열쇠를 적어 안 펴졌다)', async () => {
+    const r = await open(); await type(r, 'comm'); await press(row(r, 'Commerce', 'fr')); expect(shown()).toEqual(['svc', 'Commerce']);
+    const { svcs, ...rest } = DATA; expect(svcs).toBeDefined(); data = { ...rest, rev: '2' }; H.detail.onRev('2', DATA.at); await flush(); expect(H.detail.data.rev).toBe('2');
+    await type(r, ''); expect(heads(r), '서비스별 머리가 없다').toEqual({ 법인별: true }); expect(H.nav.path, '법인 쪽이 대신 보이는 동안에는 적지 않는다').toBe('');
+    data = { ...DATA, rev: '3' }; H.detail.onRev('3', DATA.at); await flush(); expect(H.detail.data.rev).toBe('3'); expect(heads(r).서비스별, '목록이 돌아옴').toBe(true); expect(picked(r)).toEqual(['Commerce']); expect(shown()).toEqual(['svc', 'Commerce']);
+  });
   it('고른 줄의 위 줄이 달라지면 새 위 줄을 편다 — 다른 사람이 폴더를 옮김: 자리에서 다시 받아도 · 설정에 다녀와도(반증 2026-12-26 — 고른 줄이 트리에 없었다) · 접어 둔 묶음은 그대로', async () => {
     const moved = (rev) => ({ ...DATA, rev, vcs: [V('kr1', 40, [F('f:1', '', 1, 'Commerce', 30), F('f:4', '', 1, 'Data', 6), F('f:2', 'f:4', 2, 'Web', 20)]), VCS[1], VCS[2]] });
     const r = await open(); H.detail.onGo({ place: ['kr1', 'f:2'] }); await flush(); expect(picked(r)).toEqual(['Web']); expect(H.nav.opened.has(id('kr1', 'f:4'))).toBe(false);
@@ -136,11 +162,11 @@ describe('한 트리 — 길 펴기: 사람이 고른 때 한 번, 접은 것은
     data = { ...DATA, rev: '2', vcs: [VCS[0], VCS[1], { ...VCS[2], state: 'unread', rows: [] }] }; H.detail.onRev('2', DATA.at); await flush(); expect(H.detail.data.rev).toBe('2'); expect(H.nav.sel).toBe(sel); expect(picked(r).length, '고른 줄이 트리에 하나').toBe(1); expect(marked(r)).toBe(1);
   });
   it('머리를 고른 채 서비스 목록을 받지 못해 법인 쪽으로 떨어져도(예전에 고른 줄이 다시 고른 줄이 된다) 접어 둔 묶음은 그대로다 — 사람이 고른 것이 아니다(점검 2026-12-26)', async () => {
-    const r = await open(); await press(row(r, 'KR 법인')); await press(row(r, '서비스별', 'gh')); expect(H.nav.path, '머리를 고른 동안에도 열쇠를 적는다').toBe('h:svc|'); await arrow(r, '법인별 접기'); expect(stored()).toBe('svc');
+    const r = await open(); await press(row(r, 'KR 법인')); await press(row(r, '서비스별', 'gh')); expect(H.nav.path, '머리를 고른 동안에도 열쇠를 적는다').toBe('h:svc'); await arrow(r, '법인별 접기'); expect(stored()).toBe('svc');
     const { svcs, ...rest } = DATA; expect(svcs).toBeDefined(); data = { ...rest, rev: '2' }; H.detail.onRev('2', DATA.at); await flush(); expect(H.detail.data.rev).toBe('2'); expect(shown()).toEqual(['corp', 'KR 법인']); expect(heads(r), '서비스별 머리는 없다 · 법인별은 접힌 채').toEqual({ 법인별: false }); expect(stored(), '기억도 그대로').toBe('svc');
   });
   it('처음(아무것도 고르지 않음)의 머리도 열쇠만 적고 펴지 않는다 — 기억한 접힘 그대로', async () => {
-    H.store.set('svcTree.groups', ''); const r = await open(); expect(H.nav.path).toBe('h:corp|'); expect(heads(r)).toEqual({ 서비스별: false, 법인별: false }); expect(stored()).toBe('');
+    H.store.set('svcTree.groups', ''); const r = await open(); expect(H.nav.path).toBe('h:corp'); expect(heads(r)).toEqual({ 서비스별: false, 법인별: false }); expect(stored()).toBe('');
   });
   it('길을 펼 때 앞서 펴 둔 다른 줄은 그대로 둔다', async () => {
     const r = await open(); await arrow(r, 'KR 법인 펴기'); expect(H.nav.opened.has(C('kr'))).toBe(true); H.detail.onGo({ place: ['us1', 'f:1'] }); await flush(); expect(shown()).toEqual(['folder', 'Commerce']); expect(H.nav.opened.has(C('kr')), '펴 둔 KR 법인').toBe(true);
@@ -176,7 +202,7 @@ describe('한 트리 — 찾기 · 서비스 목록을 받지 못했을 때', ()
 describe('한 트리 — 첫 수집 전', () => {
   it('첫 수집 전(응답의 initial)에는 0개 · 0곳이 아니라 — 와 까닭(읽은 값이 아니다)', async () => {
     data = { ...DATA, initial: true, vcs: [], corps: { list: [] }, svcs: { by: 'vc', list: [] } }; const r = await open(); await arrow(r, '서비스별 펴기'); const side = (name) => textOf(all(row(r, name, 'gh'), (n) => has(n, 'cx'))[0]);
-    expect([side('서비스별'), side('vCenter별')]).toEqual(['—', '—']); expect(all(r, (n) => has(n, 'svp-en')).map(textOf)).toEqual(['서비스를 알 수 없습니다 — 첫 수집 전', '아직 가져온 폴더가 없습니다']);
+    expect([side('서비스별'), side('vCenter별')]).toEqual(['—', '—']); expect(all(r, (n) => has(n, 'svp-en')).map(textOf)).toEqual(['서비스를 알 수 없습니다 — 첫 수집 전', 'vCenter 를 알 수 없습니다 — 첫 수집 전']); expect(H.detail.t.empty, '왼쪽 둘째 머리 아래 글 = 오른쪽 칸의 빈 글').toBe('vCenter 를 알 수 없습니다 — 첫 수집 전');
     expect(H.detail.t, '오른쪽 칸도 같은 말').toMatchObject({ kind: 'all', side: 'vCenter —', off: 'pending', unknown: true }); expect(all(r, (n) => n.type === 'span' || n.type === 'div').map(textOf).some((x) => x.includes('vCenter 0곳')), '위 머리글에도 0곳이 없다').toBe(false);
     await press(row(r, '서비스별', 'gh')); expect(H.detail.t).toMatchObject({ kind: 'svcAll', unknown: true, empty: '서비스를 알 수 없습니다 — 첫 수집 전', side: '서비스 — · vCenter —' });
   });
@@ -188,6 +214,13 @@ describe('한 트리 — 찾은 장비를 고르면 그 폴더의 서버 탭에�
     const r = await open(); await type(r, 'web'); await new Promise((ok) => setTimeout(ok, 400)); await flush(); expect(all(r, (n) => has(n, 'svp-gt')).map(textOf)).toEqual(['폴더 1', '장비 1']);
     await press(row(r, 'web-01', 'fr')); expect(shown()).toEqual(['folder', 'Web']); expect(H.detail.hit, '찾아서 고른 장비').toBe('vm-7'); expect(H.detail.picked).toEqual({ tab: 'dev', kind: '' });
     await press(row(r, 'Web', 'fr')); expect(H.detail.hit, '폴더를 고르면 장비 표시는 지운다').toBe(''); await type(r, ''); expect(picked(r)).toEqual(['Web']);
+  });
+  it('가리키던 장비는 다음에 무엇을 고르든 지운다 — 트리 줄 · 서비스 줄 · 머리(다른 폴더에서 엉뚱한 장비를 가리키지 않는다)', async () => {
+    H.api = { fetchJson: (url) => Promise.resolve(String(url).endsWith('/find') ? { n: 1, devs: [{ vc: 'kr1', k: 'f:2', key: 'vm-7', n: 'web-01', t: 'vm' }] } : data) }; const r = await open();
+    const find = async () => { await type(r, 'web'); await new Promise((ok) => setTimeout(ok, 400)); await flush(); await press(row(r, 'web-01', 'fr')); await type(r, ''); expect(H.detail.hit, '찾는 글을 지워도 가리키던 장비는 그대로').toBe('vm-7'); };
+    await find(); await press(row(r, 'US 법인')); expect(H.detail.hit, '트리 줄').toBe('');
+    await find(); if (!heads(r).서비스별) await arrow(r, '서비스별 펴기'); await press(row(r, 'Data', 'sv')); expect(H.detail.hit, '서비스 줄').toBe('');
+    await find(); await press(row(r, '법인별', 'gh')); expect(H.detail.hit, '머리').toBe('');
   });
 });
 
@@ -223,6 +256,16 @@ describe('ref 대역 — 스크롤 계산이 화면에 이어져 있다(머리�
   it('좁은 화면 — 머리의 글을 누르면 고르는 칸이 닫힌다(화살표는 닫지 않는다)', async () => {
     W = 380; const r = await open(); const pick = () => all(r, (n) => n.type === 'button' && has(n, 'svp-pick'))[0]; await press(pick()); expect(pick().props['aria-expanded']).toBe(true);
     await arrow(r, '서비스별 펴기'); expect(pick().props['aria-expanded'], '화살표는 접고 펴기만').toBe(true); await press(row(r, '서비스별', 'gh')); expect(pick().props['aria-expanded']).toBe(false);
+  });
+  it('좁은 화면 — 줄(법인 쪽 · 서비스)을 고르면 고르는 칸이 닫힌다', async () => {
+    W = 380; H.store.set('svcTree.groups', 'svc,corp'); const r = await open(); const pick = () => all(r, (n) => n.type === 'button' && has(n, 'svp-pick'))[0];
+    await press(pick()); expect(pick().props['aria-expanded']).toBe(true); await press(row(r, 'US 법인')); expect(pick().props['aria-expanded'], '법인 쪽 줄').toBe(false);
+    await press(pick()); expect(pick().props['aria-expanded']).toBe(true); await press(row(r, 'Data', 'sv')); expect(pick().props['aria-expanded'], '서비스 줄').toBe(false);
+  });
+  it('접어 둔 묶음 안의 같은 줄을 다시 고르면 펴고 그 줄이 보이게 맞춘다 — 고른 줄은 그대로라(rowKey 가 같다) 맞춤 신호를 따로 준다', async () => {
+    data = many(); const r = await open(); await arrow(r, '서비스별 펴기'); await press(row(r, 'S25', 'sv')); expect(ls.scrollTop, '화면 밖의 줄을 고르면 그 줄로').toBeGreaterThan(0);
+    await arrow(r, '서비스별 접기'); ls.scrollTop = 0; expect(lines(r)).not.toContain('S25'); H.detail.onGo({ svc: 's25' }); await flush();
+    expect(heads(r).서비스별).toBe(true); expect(picked(r)).toEqual(['S25']); expect(ls.scrollTop, '다시 고른 줄로').toBeGreaterThan(0);
   });
   it('고른 것이 머리면 그 묶음이 보이게 맞춘다 — 처음 그릴 때 · 좁은 화면에서 머리를 눌러 칸이 닫혔다가 다시 열 때(목록이 새로 그려진다). 접어 둔 묶음이면 그대로', async () => {
     H.store.set('svcTree.groups', 'svc,corp'); data = many(); const r = await open(); expect(picked(r)).toEqual(['법인별']); expect(ls.scrollTop, '법인 줄이 하나도 안 보였다').toBe(Y2 - 34); H.unmount(r);

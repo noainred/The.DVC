@@ -13,6 +13,10 @@ export const GROUPS = Object.freeze(['svc', 'corp']);
 export const groupsOr = (v) => (v == null ? ['corp'] : GROUPS.filter((k) => String(v).split(',').includes(k)));
 /** 고른 묶음 — 아는 것만. */
 export const grpOr = (v) => (v === 'svc' ? 'svc' : 'corp');
+/** 길 열쇠의 칸막이 — 줄 id 에 없는 글자다(idOf 는 \u0000 을 쓴다): 열쇠에서 줄과 그 위 줄들을 도로 읽는다(pathPlan). */
+export const PATH_SEP = '\u0001';
+/** nav.path 의 표지 — 고른 뒤 그 줄이 나타나기 전에 사람이 그 묶음의 화살표를 눌렀다(navTo.arrow). 진짜 열쇠(줄의 종류 글자 'h:' · 's:' · 'n:' 로 시작)와 겹치지 않고, 비어 있지 않다. */
+export const PATH_HELD = PATH_SEP;
 /**
  * 사람이 고른 것 → 탐색 상태(nav). head = 묶음 머리의 글(그 묶음의 전체 보기) · svc = 서비스 줄 · row = 법인 › vCenter › 폴더 줄.
  *   고른 줄은 트리에 하나다 — 고른 것이 든 묶음(grp)이 바뀐다. path 를 비우는 것은 '그 줄까지의 길을 다시 편다' 는 뜻이다(같은 줄을 다시 골라도 · 접어 둔 묶음 안이어도).
@@ -21,6 +25,10 @@ export const navTo = Object.freeze({
   head: (c, id) => ({ ...c, grp: grpOr(id), ...(grpOr(id) === 'svc' ? { svc: '' } : { sel: '' }), path: '' }),
   svc: (c, id) => ({ ...c, grp: 'svc', svc: id, path: '' }),
   row: (c, id) => ({ ...c, grp: 'corp', sel: id, path: '' }),
+  /** 길을 폈다고 적는다(pathPlan 의 결과) — was = 그 판정을 낼 때의 path. 그 사이에 사람이 다시 골랐으면(path 가 달라졌다) 건드리지 않는다: 옛 열쇠를 덮어쓰면 '방금 골랐다' 가 지워진다(다음 그리기가 새로 판정한다). */
+  path: (c, { was = '', key = '', open = [] }) => ((c.path || '') !== (was || '') ? c : { ...c, path: key, opened: open.length ? new Set([...c.opened, ...open]) : c.opened }),
+  /** 묶음의 화살표를 눌렀다(접든 펴든) — 고른 줄이 아직 나타나지 않은 채(path 가 비어 있다 — 대역 중)면 그 묶음의 길 펴기를 끝난 것으로 둔다: 고른 **뒤에** 사람이 정한 접힘이 이긴다(나중에 그 줄이 나타나도 묶음을 펴지 않는다). */
+  arrow: (c, id) => (!c.path && grpOr(c.grp) === id ? { ...c, path: PATH_HELD } : c),
 });
 /** 편 묶음 — 화살표(접기 ↔ 펴기). 순서는 늘 GROUPS · 다른 묶음은 그대로. */
 export const foldOf = (groups, id) => GROUPS.filter((k) => (k === id ? !groups.includes(k) : groups.includes(k)));
@@ -34,14 +42,30 @@ export const unfoldOf = (groups, id) => (groups.includes(id) || !GROUPS.includes
  *   위 줄을 그대로 넣는다(법인 · 묶는 꼴 같은 '위 줄이 달라지는 까닭' 이 아니라) — 법인 고르기 · 법인 목록을 못 읽음 말고도 위 줄은 달라진다:
  *   vCenter 를 못 읽게 되어 합쳐 있던 법인 줄이 '법인 › vCenter' 로 갈리거나, 다른 사람이 폴더를 옮긴 때. 까닭을 적으면 빠진 까닭에서 고른 줄이 트리에 보이지 않는다(v3.139 점검).
  */
-export const pathKeyOf = ({ word = '', rowKey = '', above = [] }) => (word || !rowKey ? '' : `${rowKey}|${above.join('>')}`);
+export const pathKeyOf = ({ word = '', rowKey = '', above = [] }) => (word || !rowKey ? '' : [rowKey, ...above].join(PATH_SEP));
+/**
+ * 길 펴기의 판정 — 고른 줄까지의 길(그 줄이 든 묶음 · 그 위의 줄들)을 **한 번** 편다. 상태는 nav.path 하나다:
+ *   '' = 사람이 방금 골랐다(navTo 가 비운다 — 아직 펴지 않았다) · PATH_HELD = 고른 뒤 그 줄이 나타나기 전에 사람이 그 묶음을 접었다 · 그 밖 = 마지막으로 편 길의 열쇠.
+ * @param {{ path?:string, key?:string, rowKey?:string, above?:string[], opened?:Set<string> }} o  key = 지금의 길 열쇠('' = 적지 않는다 — 찾는 중 · 대역 isStandIn)
+ * @returns {null | { unfold:boolean, open:string[], show:boolean }} null = 할 일 없음 · unfold = 그 줄이 든 묶음을 편다 · open = 펼 위 줄 · show = 고른 줄이 보이게 맞춘다
+ *   묶음은 사람이 방금 고른 때만 편다(열쇠가 위 줄이 달라져 바뀐 것이면 접어 둔 묶음은 그대로).
+ *   위 줄은 닫힌 것을 편다 — 다만 **같은 줄의 위 줄만 달라진 것**(법인 목록을 못 읽음 · 합친 줄이 갈림 · 폴더가 옮겨짐)이면 새로 생긴 위 줄만:
+ *   앞서도 위 줄이던 것이 닫혀 있으면 사람이 접은 것이다(v3.139 3차 점검 — 자료를 다시 받기만 해도 접어 둔 vCenter 줄이 펴졌다).
+ */
+export function pathPlan({ path = '', key = '', rowKey = '', above = [], opened = new Set() } = {}) {
+  if (!key || path === key) return null;
+  const row = !isHeadKey(rowKey); const [was, ...old] = path ? path.split(PATH_SEP) : ['']; const kept = path && was === rowKey ? new Set(old) : null;
+  return { unfold: row && !path, open: above.filter((id) => !opened.has(id) && !kept?.has(id)), show: row };
+}
 /** 고른 것이 묶음 머리인가(pickKey 의 'h:…') — 머리는 펼 길이 없다. */
 export const isHeadKey = (rowKey) => String(rowKey || '').startsWith('h:');
 /**
  * 머리가 고른 줄 **대신** 보이는 중인가 — 고른 줄 · 서비스(sel · svc)가 있는데 지금 트리에 없다(ready 아님 = 자료를 받는 중 · 없어진 줄 · 그 법인에 없는 서비스).
+ *   사람이 보려던 묶음(grp)과 지금 그리는 묶음(by)이 다를 때도 대역이다 — 서비스를 골랐는데 서비스 목록을 받지 못해 법인 쪽이 대신 보이는 동안(v3.139 3차 점검 — 거기서
+ *   법인 쪽 열쇠를 적으면 목록이 돌아와도 고른 서비스가 든 묶음이 펴지지 않았다).
  *   이때는 길 열쇠를 적지 않는다: 설정에서 줄을 고르고 돌아오면 자료를 받기 전의 첫 그리기에서 머리가 대신 보이는데, 거기서 열쇠를 적으면 '사람이 방금 골랐다'(nav.path 가 빔)가 지워져 그 줄이 나타나도 묶음을 펴지 않는다.
  */
-export const isStandIn = ({ rowKey = '', ready = false, by = 'corp', sel = '', svc = '' }) => isHeadKey(rowKey) && (!ready || !!(by === 'svc' ? svc : sel));
+export const isStandIn = ({ rowKey = '', ready = false, by = 'corp', grp = by, sel = '', svc = '' }) => grp !== by || (isHeadKey(rowKey) && (!ready || !!(by === 'svc' ? svc : sel)));
 const what = (view) => (view === 'bm' ? '물리 서버' : 'VM');
 const color3 = (i) => VC_COLORS[i % VC_COLORS.length];
 const cnt = (s, view, off) => countOf(statOf(s, { view, off }), view);
@@ -104,6 +128,11 @@ export function tilesOf({ s, view = 'all', off = true, bad = false, narrow = fal
 
 /** 묶음이 비었을 때의 글 — 왼쪽 머리 아래 · 오른쪽 표의 빈 자리가 같이 쓴다. */
 export const GROUP_EMPTY = Object.freeze({ svc: '이름이 같은 폴더를 모을 서비스가 없습니다', corp: '아직 가져온 폴더가 없습니다' });
+/** 첫 수집 전 — 서버 응답의 initial 이고 vCenter 목록이 아직 없다. 그때의 0 은 읽은 값이 아니다 — 왼쪽 둘째 머리(groupHeads) · 오른쪽 칸(targetOf) · 위 머리글(totalsOf)이 이 판정 하나와 이 글 하나를 읽는다. */
+export const firstWait = (lay, initial) => initial === true && !lay.vcs.length;
+export const WAIT_EMPTY = `vCenter 를 알 수 없습니다 — ${STATE_TEXT.pending}`;
+/** '몇 곳' — 첫 수집 전이면 '—'. 이 화면의 법인 · vCenter 수 글(왼쪽 머리 · 제목 옆글 · 위 머리글)은 모두 이것으로 적는다: 갈래마다 따로 적으면 한 갈래가 '0곳' 으로 남는다(3차 점검 — 전체 서비스의 '법인 0곳'). */
+const nPlaces = (wait, n) => (wait ? '—' : `${int(n)}곳`);
 // ───────── 서비스별 보기 ─────────
 /**
  * 서버의 svcs + 지금 고른 법인 → 서비스 목록. 한 법인을 고르면 그 법인의 줄(corps[])만 쓰고, 전체면 서비스의 합계(s)를 쓴다 — 어느 쪽도 더하지 않는다.
@@ -170,7 +199,7 @@ const offOf = (vcs) => { const bad = vcs.filter((v) => v.state !== 'ok'); return
 export function targetOf({ data, lay, tree, by = 'corp', sel = '', svcs = null, svc = '', view = 'all', off = true }) {
   const vcs = lay.vcs; const ex = excludedText(vcs); const real = lay.groups.filter((g) => !g.none).length; const kids = (ids) => kidsOf(tree, ids, view, off); const box = lay.cur || lay.only;
   // 첫 수집 전(서버 응답의 initial) — vCenter 목록이 아직 없다. 읽어서 0 이 아니다: 왼쪽 머리(groupHeads)와 같이 수는 '—', 합계는 '아직 수집한 값이 없음'(pending)으로 둔다
-  const wait = data?.initial === true && !vcs.length; const all = wait ? 'pending' : offOf(vcs); const vcN = wait ? '—' : `${int(vcs.length)}곳`;
+  const wait = firstWait(lay, data?.initial); const all = wait ? 'pending' : offOf(vcs); const vcN = nPlaces(wait, vcs.length); const corpN = nPlaces(wait, real);
   if (by === 'svc' && svcs) {
     const x = svcs.rows.find((r) => r.id === svc); const at = svcs.word;
     // 폴더가 여러 곳인 법인은 첫 폴더로 데려가지 않는다(나머지가 말없이 빠진다) — 막대 조각과 같이 그 법인의 이 서비스로
@@ -184,7 +213,7 @@ export function targetOf({ data, lay, tree, by = 'corp', sel = '', svcs = null, 
         side: `${svcs.cur ? svcs.cur.label : placesText(x, at)}에 있습니다 · 이름이 같은 폴더 ${int(n)}개를 모았습니다`, warn: x.lost && !x.off ? `${x.lost} — 합계에서 빠졌습니다` : '', where: placesText(x, at), kids: x.lines.map(lineKid), word: at, of: '서비스' };
     }
     return { key: `svcs|${svcs.cur?.id || ''}`, kind: 'svcAll', icon: 'layers', crumbIcon, name: '전체 서비스', crumbs: [], s: lay.total, off: all, bads: [], range: null, rest: svcs.rest, sub: svcs.cur ? '' : at,
-      side: `서비스 ${svcs.unknown ? '—' : `${int(svcs.rows.length)}개`} · ${svcs.cur ? svcs.cur.label : svcs.by === 'corp' ? `법인 ${int(real)}곳` : `vCenter ${vcN}`}`, warn: ex ? `${ex} — 합계에서 빠졌습니다` : '',
+      side: `서비스 ${svcs.unknown ? '—' : `${int(svcs.rows.length)}개`} · ${svcs.cur ? svcs.cur.label : svcs.by === 'corp' ? `법인 ${corpN}` : `vCenter ${vcN}`}`, warn: ex ? `${ex} — 합계에서 빠졌습니다` : '',
       kids: svcs.rows.map((r) => ({ id: r.id, n: r.n, s: r.s, off: r.off, color: r.color, lost: r.lost, short: r.short, corps: r.places, where: placesText(r, at), count: cnt(r.s, view, off), go: { svc: r.id } })), word: '서비스', of: '', unknown: !!svcs.unknown, empty: svcs.empty };
   }
   const corpT = (g, ids, crumbs) => ({ key: `c:${g.id}`, kind: 'corp', icon: 'corp', crumbIcon: 'corp', name: g.label, crumbs, s: g.s, off: g.off, bads: g.list.filter((v) => v.state !== 'ok'), range: { corp: g.id }, side: `vCenter ${int(g.n)}곳`, warn: g.off ? '' : g.lost, kids: kids(ids), word: 'vCenter', of: '법인' });
@@ -192,8 +221,8 @@ export function targetOf({ data, lay, tree, by = 'corp', sel = '', svcs = null, 
   if (!node) {
     if (box) return corpT(box, tree.roots, [{ t: box.label }]);
     const grouped = !!lay.tree;
-    return { key: 'all', kind: 'all', icon: '', name: grouped ? '전체 법인' : '전체 vCenter', crumbs: [], s: lay.total, off: all, bads: [], range: null, side: `${grouped ? `법인 ${int(real)}곳 · ` : ''}vCenter ${vcN}`, warn: ex ? `${ex} — 합계에서 빠졌습니다` : '', kids: kids(tree.roots), word: grouped ? '법인' : 'vCenter', of: '',
-      unknown: wait, empty: wait ? `vCenter 를 알 수 없습니다 — ${STATE_TEXT.pending}` : '' };
+    return { key: 'all', kind: 'all', icon: '', name: grouped ? '전체 법인' : '전체 vCenter', crumbs: [], s: lay.total, off: all, bads: [], range: null, side: `${grouped ? `법인 ${corpN} · ` : ''}vCenter ${vcN}`, warn: ex ? `${ex} — 합계에서 빠졌습니다` : '', kids: kids(tree.roots), word: grouped ? '법인' : 'vCenter', of: '',
+      unknown: wait, empty: wait ? WAIT_EMPTY : '' };
   }
   const path = [sel, ...ancestorsOf(tree, sel)].reverse().flatMap((id) => { const n = tree.nodes.get(id); return n.vcn && n.corp ? [{ t: n.n, go: { sel: id } }, { t: n.vcn, go: { sel: id } }] : [{ t: n.n, go: { sel: id } }]; });
   const merged = !!(node.corp && node.root); if (merged) path.pop();   // 합친 줄을 고르면 법인 이름까지만 — vCenter 이름은 제목 옆에 적는다
@@ -215,9 +244,9 @@ export const pickKey = ({ tree, by = 'corp', sel = '', svcs = null, svc = '' }) 
  *   initial = 첫 수집 전(서버 응답의 initial) — 그때의 0곳은 읽은 값이 아니다('—').
  */
 export function groupHeads(lay, svcs, { initial = false } = {}) {
-  const box = lay.cur; const real = lay.groups.filter((g) => !g.none).length; const n = lay.tree ? real : lay.vcs.length; const side = initial && !n ? '—' : `${int(n)}곳`;
-  const corp = box || lay.tree ? { id: 'corp', icon: 'corp', name: '법인별', side: box ? box.label : side, title: box ? `${box.label}의 vCenter · 폴더` : '법인 › vCenter › 폴더', empty: GROUP_EMPTY.corp }
-    : { id: 'corp', icon: 'net', name: 'vCenter별', side, title: 'vCenter › 폴더', empty: GROUP_EMPTY.corp };
+  const box = lay.cur; const real = lay.groups.filter((g) => !g.none).length; const n = lay.tree ? real : lay.vcs.length; const wait = firstWait(lay, initial); const side = nPlaces(wait, n); const empty = wait ? WAIT_EMPTY : GROUP_EMPTY.corp;   // 첫 수집 전에는 ‘가져온 폴더가 없다’ 고 하지 않는다 — 오른쪽 칸과 같은 글
+  const corp = box || lay.tree ? { id: 'corp', icon: 'corp', name: '법인별', side: box ? box.label : side, title: box ? `${box.label}의 vCenter · 폴더` : '법인 › vCenter › 폴더', empty }
+    : { id: 'corp', icon: 'net', name: 'vCenter별', side, title: 'vCenter › 폴더', empty };
   if (!svcs?.ready) return [corp];
   return [{ id: 'svc', icon: 'layers', name: '서비스별', side: svcs.unknown ? '—' : `${int(svcs.rows.length)}개`, title: svcs.unknown ? svcs.empty : '이름이 같은 폴더를 모은 서비스', empty: svcs.empty }, corp];
 }
@@ -229,7 +258,7 @@ export function pickText(t) {
 /** 위 줄의 합계 글(제목 옆) — [[수, 이름]…]. 읽은 곳이 하나도 없으면 '—'. */
 export function totalsOf(lay, { view, off, initial = false }) {
   const none = !lay.vcs.some((v) => v.state === 'ok'); const st = statOf(lay.total, { view, off }); const n = (v) => (none ? '—' : int(v)); const box = lay.cur || lay.only;
-  return { name: box ? box.label : '전체', nums: [...(view === 'bm' ? [] : [[n(st.vm), 'VM']]), ...(view === 'vm' ? [] : [[n(st.bm), '물리 서버']])], vcs: `vCenter ${initial && !lay.vcs.length ? '—' : `${int(lay.vcs.length)}곳`}` };
+  return { name: box ? box.label : '전체', nums: [...(view === 'bm' ? [] : [[n(st.vm), 'VM']]), ...(view === 'vm' ? [] : [[n(st.bm), '물리 서버']])], vcs: `vCenter ${nPlaces(firstWait(lay, initial), lay.vcs.length)}` };
 }
 
 // ───────── 비중 막대 ─────────
