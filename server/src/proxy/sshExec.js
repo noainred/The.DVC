@@ -313,12 +313,16 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   첫 요소 k-i 도 **한 대화에 프롬프트가 둘 이상이거나 둘째 대화부터**는 같은 판정을 한다. 첫 대화의 프롬프트 하나에는 예전처럼 비밀번호로 답한다
       //   (프롬프트 글이 낯선 장비 — 스토리지 · 스위치 — 의 로그인을 깨지 않는다 · 'Verification code' 하나만 묻는 서버는 여전히 비밀번호를 받는다 — 한계).
       //   첫 대화에서 끝내면 아무것도 보내지 않았다(onPasswordSent 없음 · 문구는 19회차 그대로) · 둘째 대화부터면 비밀번호는 보냈고 판정은 모른다(표지 pwVerdictUnknown · 문구도 인증 실패 — 20회차 R20-H1 · 위 오류 셋의 머리말).
-      const judge = singlePasswordAttempt && prompts.length > 0 && (afterPartial || prompts.length > 1 || kiAsked > 0);
+      // 24회차(R24-L2): 인증 처리기를 켠 조건(한 번만 모드 · maySend)과 같은 조건으로 판정한다 — maySend 만 넘기는 호출부(SAN 스위치 연결 시험)가 부분 성공 뒤 코드 자리에 비밀번호를 보내지 않게
+      const judge = (singlePasswordAttempt || !!maySend) && prompts.length > 0 && (afterPartial || prompts.length > 1 || kiAsked > 0);
       if (prompts.length) kiAsked += 1;
-      // 병합(main v3.131.5 — 또 묻는 서버 · 설계 key-vault §12 · 회귀 keyvaultImportAnswer K1 ~ K3): 두 단계로 묻는 서버(PAM 을 겹친 LDAP · 'Press enter' · 빈 프롬프트)는 글로 '다음 단계' 와
-      //   '틀렸으니 다시' 를 가를 수 없다 — 첫 요소 k-i 의 둘째 대화 · 여러 프롬프트는 **코드 낱말이 있는 프롬프트에만** 답하지 않는다(모르는 글은 답한다 — 맞는 비밀번호가 막히지 않게).
-      //   부분 성공 뒤(비밀번호는 이미 받아들여짐)는 17회차 그대로 비밀번호 프롬프트에만 답한다.
-      if (judge && (afterPartial ? !prompts.every((p) => isPasswordPrompt(p?.prompt)) : prompts.some((p) => isCodePrompt(p?.prompt)))) {
+      // 병합(main v3.131.5 — 또 묻는 서버 · 설계 key-vault §12 · 회귀 keyvaultImportAnswer K1 ~ K3): 두 단계로 묻는 서버(PAM 을 겹친 LDAP · 빈 프롬프트)는 글로 '다음 단계' 와
+      //   '틀렸으니 다시' 를 가를 수 없다 — 첫 요소 k-i 의 둘째 대화 · 여러 프롬프트는 **비밀번호 프롬프트이거나 빈 프롬프트**에만 답한다.
+      //   24회차(반증 R24-M1 — 실제 ssh2 서버로 재현 · 사용자 결정 2026-12-25 '좁게'): 병합 첫 판은 '코드 낱말이 있는 것만 답하지 않음' 이라 둘째 대화의 PIN · Response · Answer ·
+      //   'Press enter when approved' 자리와 한 대화의 [Username, Password] 이름 칸에도 비밀번호가 나갔다([Password][PIN][PIN][PIN] 이면 한 로그인에 넷). K1 ~ K3 에 필요한 것은 빈 프롬프트까지다.
+      //   대가: 둘째 대화에 낯선 안내 글을 묻는 장비는 막힌다('2단계 인증 서버' 로 보임 — 보내지 않는 쪽). 부분 성공 뒤는 17회차 그대로 비밀번호 프롬프트에만.
+      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && String(p?.prompt ?? '').trim() === '');
+      if (judge && !prompts.every(answerable)) {
         secondFactorRefused = afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }

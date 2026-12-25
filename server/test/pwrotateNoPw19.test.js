@@ -364,8 +364,11 @@ test('결정 ③ sshExec — 첫 대화의 프롬프트 하나는 예전처럼 �
   // 병합(main v3.131.5 — 또 묻는 서버): 둘째 대화의 **모르는 글**(빈 프롬프트 · 'Press enter' · PIN 등 코드 낱말이 없는 것)은 답한다 — 두 단계 서버와 가를 수 없다(맞는 비밀번호가 막히지 않게)
   r = await kiOpen([['Password: '], ['']]);
   assert.deepEqual([r.ok, r.told, r.got], [true, 1, ['<비밀번호>', '<비밀번호>']], '빈 프롬프트의 둘째 대화(19 ~ 23회차 판: 답하지 않고 끝냄)');
-  r = await kiOpen([['Password: ', 'Enter PIN: ']]);
-  assert.deepEqual([r.ok, r.told], [true, 1], '한 대화의 모르는 글도 답한다');
+  // 24회차(반증 R24-M1 · 사용자 결정 '좁게'): 그 밖의 모르는 글(PIN · Response · 안내 · 이름 칸)에는 답하지 않는다 — 병합 첫 판은 답했다(코드 낱말에만 거부)
+  for (const [rounds, sent] of [[[['Password: ', 'Enter PIN: ']], 0], [[['Username: ', 'Password: ']], 0], [[['Password: '], ['PIN: ']], 1], [[['Password: '], ['Enter your response: ']], 1], [[['Password: '], ['Push sent. Press enter when approved: ']], 1], [[['Password: '], ['PIN: '], ['PIN: '], ['PIN: ']], 1]]) {
+    r = await kiOpen(rounds);
+    assert.deepEqual([r.ok, r.told, r.got.length], [false, sent, sent], `${JSON.stringify(rounds)} — 병합 첫 판: 비밀번호를 그 자리에도 보냈다 · ${JSON.stringify(r.got)}`);
+  }
   // 둘째 대화가 비밀번호 프롬프트면 결정 그대로 답한다(같은 값 — 한계: 다시 묻는 장비에는 두 번 나간다)
   r = await kiOpen([['Password: '], ['Password: ']]);
   assert.deepEqual([r.ok, r.got], [true, ['<비밀번호>', '<비밀번호>']]);
