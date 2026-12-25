@@ -159,7 +159,7 @@ export default function VmDrawer({ vm, rows, onClose, onMove, days = null }) {
           </section>
 
           <section className="vmh-sec" aria-label="전원 상태">
-            <div className="sh"><h3>전원 상태</h3><span className="muted">누르면 구간별 기록이 열립니다</span></div>
+            <div className="sh"><h3>전원 상태</h3><span className="muted">누르면 날짜 · 전원 전환 기록이 열립니다</span></div>
             <PowerCard q={power} onOpen={() => setPowerView(true)} />
           </section>
 
