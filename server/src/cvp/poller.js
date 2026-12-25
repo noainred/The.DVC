@@ -383,6 +383,7 @@ export async function testServerConnection(server, { timeoutMs = 60_000, maySend
   const r = await withDeadline(timeoutMs, (signal) => testCvp(server, { signal, maySend }), '테스트 시한 초과').catch((e) => ({ ok: false, reason: e.message }));
   // 저장 비밀로 한 테스트가 성공하면 정지를 푼다(고쳤는지 확인할 길 — v2.590). 저장하지 않은 후보 값의 성공은 저장된 값의 정지를 풀지 않는다(clearByTest 가 둘을 견준다).
   if (r.ok && server?.id) cvpAuthGuard.clearByTest(credOf(server), credOf(getServerWithSecret(server.id)));
+  else if (server?.id) cvpAuthGuard.testFailed(credOf(server));
   return r;
 }
 

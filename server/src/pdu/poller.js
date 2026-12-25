@@ -125,6 +125,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, onTrace
   const testBudgetMs = Math.min(apcSsh.PDU_SESSION_BUDGET_MS, Math.max(1_000, timeoutMs - Math.min(10_000, Math.floor(timeoutMs / 6))));
   try {
     const snap = await withDeadline(timeoutMs, (signal) => apcSsh.collect(device, { signal, onTrace, budgetMs: testBudgetMs }), '테스트 타임아웃');
+    if (!snap.ok) authGuard.testFailed(device);
     const cleared = !!snap.ok && authGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 정지를 푼다
     return {
       ok: snap.ok, ms: Date.now() - t0, ...(cleared ? { authStopCleared: true } : {}),
@@ -138,6 +139,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, onTrace
       },
     };
   } catch (e) {
+    authGuard.testFailed(device);
     return { ok: false, ms: Date.now() - t0, reason: e.message || String(e) };
   }
 }

@@ -8,7 +8,7 @@
 import { config } from '../config.js';
 import { getDataSource } from '../runtime-settings.js';
 import { describeError } from '../util/errors.js';
-import { loadRegistry } from './registry.js';
+import { loadRegistry, noteNsxPlaces } from './registry.js';
 import { scopedNsxRollup } from './scope.js'; // v2.600: rollup 단일 소스(scope.js 는 import 가 없어 순환 없음)
 import { collectFromNsx } from './client.js';
 import { generateNsxSnapshot, generateNsxForManager } from './mock.js';
@@ -67,6 +67,7 @@ class NsxStore {
       return;
     }
 
+    noteNsxPlaces(managers);   // 파일을 손으로 고친 접속처(등록부 코드를 지나지 않은 변경)도 주기 시작에 알린다
     const now = Date.now();
     const globalMs = config.pollIntervalMs;
     const due = managers.filter((m) => {

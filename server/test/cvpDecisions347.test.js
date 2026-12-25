@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
 import { openRawDb } from './_rawDb.js';
+import { cpuRatio } from './_cpuRatio.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpdec347-'));
 process.env.CONFIG_DIR = tmp;
@@ -52,8 +53,9 @@ test('D-1 MAC 모양 포트 ID 가림 — 함수 · 포트 구성도 · 토폴�
   for (const v of ['Ethernet1', 'vmnic0', 'eth0', 'aa:bb:cc:dd:ee:ff:00', '10:00:00:00:c9:aa:bb:cc', '']) assert.equal(maskMacText(v), v, `${v} 는 MAC 이 아니다`);
   assert.equal(maskMacText('esx01 00:50:56:aa:bb:cc, sw2 Ethernet3'), 'esx01 (MAC 가림), sw2 Ethernet3');
   // ReDoS 회귀는 비율로(docs/rules/common.md) — 길이 10배에 시간이 100배가 되지 않는다
-  const t = (n) => { const s = 'a1:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 50; i++) maskMacText(s); return Number(process.hrtime.bigint() - t0); };
-  t(100); assert.ok(t(1300) < t(130) * 40, '선형');
+  //   2026-12-26: 예전 판은 50번 · 벽시계 · 한 번씩(작은 쪽 약 0.2ms)이라 전량 실행에서 큰 쪽만 선점되면 넘었다(12-23 · 12-24 세 번 · 단독 통과) → 비율 시험 틀(_cpuRatio.js).
+  const lin = cpuRatio(maskMacText, 'a1:'.repeat(160), 'a1:'.repeat(1280), 800);   // 큰 쪽 3,840자 — 함수가 자르는 4,000자 아래
+  assert.equal(maskMacText('a1:'.repeat(1280)).length, 3_840, '큰 쪽이 잘리면 8배가 아니다'); assert.equal(lin.over, false, `선형(8배 길이 — 제곱이면 약 64배): ${lin.text}`);
   if (!(await cdb.available())) return;
   const ts = Date.now() - 60_000;
   const pt = (name, desc = '') => ({ name, oper: 'up', admin: 'up', speedBps: 25e9, desc });

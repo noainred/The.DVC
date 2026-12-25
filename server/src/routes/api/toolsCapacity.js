@@ -535,7 +535,7 @@ api.post('/vms/usage', requirePerm('inv.vms'), textFields('days'), async (req, r
         // (dsBrowse.js·spark 와 같은 패턴. split 이면 moref 가 깨져 그 vCenter 전체가 조용히 빈다).
         const refOf = (v) => v.id.slice(String(v.vcenterId || '').length + 1);
         const r = await gate.run(vc, () => fetchVmsUsageBatch(vc, list.map(refOf), interval, { start, end }));
-        if (r.stopped || r.skip) { for (const v of list) usage[v.id] = null; return; } // 캐시하지 않는다(위 주석) · v2.744(VC-04) 건너뛴 vCenter 도
+        if (r.stopped || r.skip || r.moved) { for (const v of list) usage[v.id] = null; return; } // 캐시하지 않는다(위 주석) · v2.744(VC-04) 건너뛴 vCenter 도 · 도는 사이 고친 접속처의 옛 사본이 거부된 것도(다음 요청은 새 접속처로 묻는다)
         if (r.error) { for (const v of list) put(v.id, null); return; } // 이 vCenter 만 실패(권한·사이트 위임 수집 등) — 트리는 계속 그린다
         for (const v of list) put(v.id, r.value.usage.get(refOf(v)) || null);
       });
@@ -655,12 +655,12 @@ api.get('/tools/waste/export', csvPerm, requirePerm('tools'), async (req, res) =
     const files = []; let failed = 0; let n = 0;
     // v2.744(회귀 검토 GF-R1): 이 포탈이 로그인하지 않은 vCenter(직접 수집 대상 아님·인증 정지)의 VM 은 '조회 실패' 로 세지 않는다 —
     //   시트에는 사유를, 요약에는 개수를 나눠 적는다(notQueried 표지는 시트 '근거 리포트' 칸 문구를 '상한' 생략과 가르는 데 쓴다 — tools/wasteExport.js reportCells).
-    const notQueried = { skip: 0, authStopped: 0 };
+    const notQueried = { skip: 0, authStopped: 0, moved: 0 };
     for (const v of capped) {
       const r = results.get(v.id);
       if (r?.notQueried) {
         reports.set(v.id, { skipped: r.notQueried, notQueried: true });
-        if (r.authStopped) notQueried.authStopped++; else notQueried.skip++;
+        if (r.authStopped) notQueried.authStopped++; else if (r.moved) notQueried.moved++; else notQueried.skip++;
         continue;
       }
       if (!r || r.error) { reports.set(v.id, { error: r?.error || '알 수 없음' }); failed++; continue; }
@@ -671,8 +671,8 @@ api.get('/tools/waste/export', csvPerm, requirePerm('tools'), async (req, res) =
       // 막았다(리포트 1건이 SVG 3개 × 360점). 간격을 줄여 한 덩어리를 수십 ms 로 쪼갠다.
       if ((++n % 3) === 0) await yieldTurn();
     }
-    const nqTotal = notQueried.skip + notQueried.authStopped;
-    const nqNote = nqTotal ? ` · 조회하지 않음 ${nqTotal}건(${[notQueried.skip ? `직접 수집 대상 아님 ${notQueried.skip}` : '', notQueried.authStopped ? `인증 정지 ${notQueried.authStopped}` : ''].filter(Boolean).join(' · ')})` : '';
+    const nqTotal = notQueried.skip + notQueried.authStopped + notQueried.moved;
+    const nqNote = nqTotal ? ` · 조회하지 않음 ${nqTotal}건(${[notQueried.skip ? `직접 수집 대상 아님 ${notQueried.skip}` : '', notQueried.authStopped ? `인증 정지 ${notQueried.authStopped}` : '', notQueried.moved ? `주소를 방금 고침 ${notQueried.moved}` : ''].filter(Boolean).join(' · ')})` : '';
     const reportNote = `리포트 ${files.length}건 생성${failed ? ` · vCenter 조회 실패 ${failed}건` : ''}${nqNote}${targets.length > capped.length ? ` · 상한 초과로 생략 ${targets.length - capped.length}건(WASTE_EXPORT_MAX_REPORTS=${WASTE_EXPORT_MAX_REPORTS})` : ''}${snap.source === 'mock' ? ' · 데모(mock) 합성 데이터' : ''}`;
     const sheets = buildWasteSheets({ waste, offSince, reports, scopeLabel: vcId || 'all', cluster: group.cluster, folder: group.folder, days, full, generatedAt: t0, reportNote, nameFilter: q });
     const wb = await sheetsToWorkbook(sheets);
@@ -755,7 +755,7 @@ async function rightsizeReportsFor(snap, targets, days) {
     if (!vc) { for (const vm of list) out.set(vm.id, { error: 'vCenter 설정을 찾을 수 없습니다' }); return; }
     const r = await gate.run(vc, () => fetchVmsRightsizeBatch(vc, list.map(morefOf), interval, { start, end, chunkSize: WASTE_EXPORT_CHUNK }));
     if (r.skipped) {
-      const why = r.skip ? { notQueried: r.skip.reason, skipReason: r.skip.skipReason } : { notQueried: r.stopped.reason, authStopped: true };
+      const why = r.skip ? { notQueried: r.skip.reason, skipReason: r.skip.skipReason } : r.moved ? { notQueried: r.error.message, moved: true } : { notQueried: r.stopped.reason, authStopped: true };
       for (const vm of list) out.set(vm.id, why);
       return;
     }
