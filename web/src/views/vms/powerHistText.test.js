@@ -96,7 +96,7 @@ describe('달력', () => {
   it('지금 글 — 기록이 아직 없으면 0 이 아니라 아직 없음', () => {
     expect(currentText({ recordStart: null, current: null }, at(2026, 11, 26)).head).toBe('아직 기록 없음');
   });
-  it('monthBackfilled — 소급 기간과 겹치는 달만(월 제목 · 소급 — v3.133.0)', () => {
+  it('monthBackfilled — 소급 기간과 겹치는 달만(월 제목 · 소급 — v3.134.0)', () => {
     const now = at(2026, 12, 25, 11);
     const ms = monthsBack(now, 12);
     const bf = { from: at(2026, 5, 6), to: at(2026, 10, 11, 9) };
@@ -107,7 +107,7 @@ describe('달력', () => {
     expect(monthBackfilled(ms[0], { from: null, to: null }, now)).toBe(false);
     expect(monthBackfilled(ms[10], { from: at(2026, 5, 6), to: at(2026, 11, 1) }, now)).toBe(false);   // 끝이 그 달 첫날 0시면 겹치지 않는다
   });
-  it('transOnDay — 이벤트는 그 날만 · 관측 창 전환은 창이 걸친 날에도(v3.133.0)', () => {
+  it('transOnDay — 이벤트는 그 날만 · 관측 창 전환은 창이 걸친 날에도(v3.134.0)', () => {
     const d18 = [at(2026, 5, 18), at(2026, 5, 19)];
     const d19 = [at(2026, 5, 19), at(2026, 5, 20)];
     const win = { ts: at(2026, 5, 19), lo: at(2026, 5, 18, 12), exact: false };
@@ -119,7 +119,7 @@ describe('달력', () => {
     expect(transOnDay(ev, ...d19)).toBe(true);
     expect(transOnDay({ ts: at(2026, 5, 18, 9) }, ...d18)).toBe(true);
   });
-  it('좁은 화면의 한 달 — 고른 달 → 선택한 날의 달 → 최근 달(v3.133.0 · 시안 ④)', () => {
+  it('좁은 화면의 한 달 — 고른 달 → 선택한 날의 달 → 최근 달(v3.134.0 · 시안 ④)', () => {
     const now = at(2026, 11, 25, 16);
     const months = monthsBack(now, 12).map((m) => ({ ...m, ...monthCells(m, [], now) }));
     const last = months[11].start;

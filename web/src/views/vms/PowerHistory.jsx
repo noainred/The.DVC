@@ -156,7 +156,7 @@ export function PowerDetail({ vm, q, onBack, onClose }) {
     ['마지막 Power On', lastOn.main, lastOn.sub],
     ['마지막 Power Off', lastOff ? lastOff.main : '기록 없음', [lastOffSub(f, d.now), lastOff?.sub].filter(Boolean).join(' · ')],
     ['가장 길게 꺼짐', longestText(f.longestOffInRange), longestSub(f.longestOffInRange, '최근 12개월에 꺼진 구간이 없습니다')],
-    // 시안 ⑤ '꺼짐 N · 켜짐 M'(v3.133.0) — 방향별 건수가 없는 옛 응답이면 합계만
+    // 시안 ⑤ '꺼짐 N · 켜짐 M'(v3.134.0) — 방향별 건수가 없는 옛 응답이면 합계만
     ['전원 전환', d.transitionsTotalBy ? `꺼짐 ${d.transitionsTotalBy.off} · 켜짐 ${d.transitionsTotalBy.on}` : `${d.transitionsTotal ?? 0}회`,
       [d.transitionsTotalBy ? `모두 ${d.transitionsTotal ?? 0}회` : '', f.recordStart ? `기록 시작 ${stampText(f.recordStart).slice(0, 10)} 부터` : ''].filter(Boolean).join(' · ')],
     ['켜진 시간 합', durText(s.on || 0), `최근 12개월 · 판정된 시간의 ${pctText(onRatio(s))}`],

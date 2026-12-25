@@ -222,7 +222,7 @@ test('★ 실제 DB — #1 범위 안 전환 · 잘림 표시 · #6 계정 가�
   assert.equal((await D.watchOf('vf')).lastTs, NOW + 3 * HOUR, '되돌리지 않고 기다린다');
   // 방향별 건수는 실린 건수가 아니라 범위 안 전체
   assert.equal(recent.transitionsInRangeBy.on + recent.transitionsInRangeBy.off, recent.transitionsInRange);
-  // v3.133.0 드로어 상세 '꺼짐 N · 켜짐 M' — 기록된 기간 전체 기준(조회 범위와 무관 · 합 = transitionsTotal)
+  // v3.134.0 드로어 상세 '꺼짐 N · 켜짐 M' — 기록된 기간 전체 기준(조회 범위와 무관 · 합 = transitionsTotal)
   assert.equal(recent.transitionsTotalBy.on + recent.transitionsTotalBy.off, recent.transitionsTotal);
   assert.deepEqual(old.transitionsTotalBy, recent.transitionsTotalBy, '범위가 달라도 전체 건수는 같다');
   assert.ok(recent.transitionsTotalBy.off > 0 && recent.transitionsTotalBy.on > 0);
