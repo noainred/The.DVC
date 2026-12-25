@@ -30,6 +30,7 @@ import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx'
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
 import { whyBands, whyShort, WHY_DOT } from './bmFolders/whyText.js'; // v2.994: 값 없음 사유
 import { hwLines, hwSortKey, hwWhyText, osText, OS_WHY, HW_FAIL } from './bmFolders/hwText.js'; // v3.3.0: 하드웨어(iDRAC) 요약
+import { hostSegments } from './bmFolders/hostSegments.js';   // v3.136: 이름 칸 줄바꿈 자리(구분 글자 뒤 — 뒤보기 정규식 없이)
 import { IdracConnect } from './bmFolders/IdracConnect.jsx'; // v3.3.0: iDRAC 주소 접속(웹 · SSH)
 import {
   INTRO, PLACE_LABEL, MISSING_WHY, pctText, wattsText, pathText, lastSeg, parentOf, ageText,
@@ -343,7 +344,11 @@ export default function BmFolders() {
                 {!rows.length ? <div className="muted" style={{ padding: 16 }}>{baseRows.length ? '거르기 조건에 맞는 서버가 없습니다.' : sel.type === 'folder' ? '이 폴더에 등록된 서버가 없습니다 — ‘서버 찾아 등록’ 으로 넣습니다.' : '서버가 없습니다.'}</div> : narrow ? (
                   <NarrowList rows={rows.slice(0, ROW_LIMIT)} writable={writable} picked={picked} setPicked={setPicked} onOpen={setPanel} scoped={!!d.scoped} />
                 ) : (
-                  <STable className="table bmf-t" minWidth={720} limit={ROW_LIMIT} onOrder={setOrder}>
+                  /* v3.136(시안 대조 B1 — 세 번째 재발이라 구조로): 이 표는 칸이 **띄어쓰기에서만** 접힌다(bmf-main — 낱말은 끊지 않는다). 예전에는 모든 칸이 nowrap 이라
+                      표의 최소 폭 = 가장 긴 값들의 합이었다(실측 1440: 폴더 경로 3단이면 983 / 상자 807 → '전력' 이 가로 스크롤 뒤로). v3.3.0 · v3.50 은 열 하나씩 줄였고 데이터가 바뀌자 다시 넘쳤다.
+                      측정은 scripts/ui-fit/screenLayouts.cjs ①(CI ui-fit — 3단 폴더 · 엣지 받는 길 · 긴 OS 이름을 넣고 1440(사이드바 펼침 · 접음) · 1920 에서 넘치면 실패).
+                      한계: 1366 · 1280(사이드바 펼침)은 열 최소 폭 합(약 775~800)이 상자(733 · 647)보다 커서 아직 넘친다 — 시안 열을 빼야 맞는다(사용자 결정 사항). */
+                  <STable className="table bmf-t bmf-main" minWidth={720} limit={ROW_LIMIT} onOrder={setOrder}>
                     <thead>
                       <tr>
                         {writable ? <th data-nosort style={{ width: 30 }}><input type="checkbox" aria-label="보이는 서버 전체 선택" checked={rows.length > 0 && rows.every((r) => picked.has(r.key))} onChange={(e) => setPicked(e.target.checked ? new Set(rows.map((r) => r.key)) : new Set())} /></th> : null}
@@ -359,14 +364,14 @@ export default function BmFolders() {
                       {rows.map((r) => (
                         <tr key={r.key} data-rowid={r.key} className={picked.has(r.key) ? 'bmf-picked' : undefined} style={{ cursor: 'pointer' }} onClick={() => setPanel(r.key)}>
                           {writable ? <td data-nosort onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(r.key); else n.delete(r.key); return n; })} /></td> : null}
-                          <td data-sort={r.name}><span className="bmf-nm"><StatusDot tone={rowTone(r)} title={rowDotTitle(r)} />{r.name}{r.kind === 'esxi' ? <span className="badge gray" style={{ marginLeft: 4 }}>ESXi</span> : null}{r.tmpKey ? <TmpKeyBadge /> : null}</span>
+                          <td data-sort={r.name}><span className="bmf-nm"><HostName dot={<StatusDot tone={rowTone(r)} title={rowDotTitle(r)} />} name={r.name} />{r.kind === 'esxi' ? <span className="badge gray" style={{ marginLeft: 4 }}>ESXi</span> : null}{r.tmpKey ? <TmpKeyBadge /> : null}</span>
                             {r.hw ? <OsLine os={r.hw.os} /> : null}</td>
-                          {sel.type !== 'folder' || sub ? <td data-sort={r.place ? r.path : '￿'}>{r.place ? <span title={PLACE_LABEL[r.place]}>{pathText(r.path)}{r.place === 'rule' ? <span className="badge gray" style={{ marginLeft: 4 }}>규칙</span> : null}</span> : <span className="muted">(미분류)</span>}</td> : null}
+                          {sel.type !== 'folder' || sub ? <td data-sort={r.place ? r.path : '￿'}>{r.place ? <span className="bmf-path" title={PLACE_LABEL[r.place]}>{pathText(r.path)}{r.place === 'rule' ? <span className="badge gray" style={{ marginLeft: 4 }}>규칙</span> : null}</span> : <span className="muted">(미분류)</span>}</td> : null}
                           <td data-sort={r.model || ''}>{r.model || '—'}{!d.scoped && r.serviceTag ? <div className="mono muted" style={{ fontSize: 11 }}>{r.serviceTag}</div> : null}</td>
                           {/* v3.3.0: iDRAC 열 하나에 요약 세 줄 + 주소(1440px 실측 — 주소를 '받는 길' 에 두면 표가 97px 넓어져 '전력' 이 가로 스크롤 뒤로 숨었다) */}
                           <td data-sort={hwSortKey(r.hw) ?? ''}><HwCell r={r} />
                             {r.addr ? <div title="관리 주소(iDRAC) — 관리자 판본">{d.scoped ? <span className="muted mono" style={{ fontSize: 11 }}>{r.addr}</span> : <IdracConnect addr={r.addr} name={r.name} corp={r.corp} small />}</div> : null}</td>
-                          <td><SrcBadge src={r.src} />{r.agent ? <div className="muted mono" style={{ fontSize: 11 }}>{r.agent}</div> : null}</td>
+                          <td><SrcBadge src={r.src} />{r.agent ? <div className="muted mono bmf-agent" style={{ fontSize: 11 }} title={r.agent}>{r.agent}</div> : null}</td>
                           <td data-sort={r.faults ?? ''}>{r.faults == null ? <span className="muted">—</span> : r.faults > 0 ? <span className="badge red">{r.faults}건</span> : <span className="muted">없음</span>}<div className="bmf-hs-row">{/* v3.50 건강 점수 — 1440px 에 열을 더할 자리가 없어 이 칸 아래 줄에(Chromium 판독: 열을 더하면 전력 열이 밀려 잘렸다) */}{(() => { const h = healthCell(r.hs); return !h ? <span className="muted">—</span> : <span title={h.title} className="bmf-hs">{h.score == null ? <span className="muted">—</span> : <span className={`badge ${h.color}`}>{h.label}</span>}{h.unknown ? <span className="muted bmf-hs-u">못 읽음 {h.unknown}</span> : null}</span>; })()}</div></td>
                           <td data-sort={r.cpu ?? ''}><UsagePair cpu={r.cpu} mem={r.mem} usrc={r.usrc} why={r.why} /></td>
                           <td data-sort={r.watts ?? ''} style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{wattsText(r.watts)}</td>
@@ -850,6 +855,12 @@ function HwCell({ r }) {
   // 줄 안의 ' · ' 에서만 접힌다(값 하나 — '2×32C' · '16.3 TB' — 는 쪼개지 않는다): 1440px 에서 표가 영역보다 넓어져 '전력' 이 가로 스크롤 뒤로 숨지 않게(실측)
   const seg = (txt) => String(txt).split(' · ').map((x, i, a) => <React.Fragment key={i}><span className="seg">{x}</span>{i < a.length - 1 ? ' · ' : ''}</React.Fragment>);
   return <span className="bmf-hw" title="iDRAC 인벤토리 요약 — CPU · 메모리 / 디스크 / NIC · FC HBA"><span className="l">{seg(L.l1)}</span><span className="l muted">{seg(L.l2)}</span><span className="l muted">{seg(L.l3)}</span></span>;
+}
+/** 본 표 이름 칸 — 상태 점 + 호스트 이름. 이름은 구분 글자(. - _) 뒤에서만 줄을 바꾼다(<wbr> — 복사한 이름은 그대로 · 낱말 가운데는 끊지 않는다).
+ *  점과 이름은 한 줄 묶음(bmf-nm-k — 점이 이름에서 떨어지지 않음), 이름은 그 안에서 접힌다(bmf-nm-n).
+ *  v3.136 반증 M3: 이름을 통째로 nowrap 으로 묶은 첫 판은 'bm-ap-northeast-hanadb01'(24자) 하나로 1440 표가 다시 넘쳤다(817 / 807). */
+function HostName({ dot, name }) {
+  return <span className="bmf-nm-k">{dot}<span className="bmf-nm-n">{hostSegments(name).map((p, i) => <React.Fragment key={i}>{i ? <wbr /> : null}{p}</React.Fragment>)}</span></span>;
 }
 /** v3.3.0: 이름 아래 OS(iDRAC 보고) — 없으면 'OS —'(이유는 툴팁). */
 function OsLine({ os }) {
