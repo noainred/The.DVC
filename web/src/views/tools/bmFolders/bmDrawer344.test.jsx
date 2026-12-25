@@ -430,7 +430,7 @@ describe('소스 스윕 — 틀 · 순서 · 훅 · 겹침', () => {
   });
   it('‹ › 순서 = 표가 정렬한 순서(STable onOrder · 행의 data-rowid) · 표가 없으면 걸러진 행 순서', () => {
     const s = read('../BmFolders.jsx');
-    expect(s).toMatch(/<STable className="table bmf-t" minWidth=\{720\} limit=\{ROW_LIMIT\} onOrder=\{setOrder\}>/);
+    expect(s).toMatch(/<STable className="table bmf-t bmf-main" minWidth=\{720\} limit=\{ROW_LIMIT\} onOrder=\{setOrder\}>/);   // v3.136: 본 표 표지 bmf-main(띄어쓰기에서만 접힘 — layoutFix3133.test.js)
     expect(s).toMatch(/<tr key=\{r\.key\} data-rowid=\{r\.key\}/);
     expect(s).toMatch(/const tableShown = sel\.type !== 'all' && view !== 'map' && !narrow && rows\.length > 0;/);
     expect(s).toMatch(/tableShown \? orderRows\(rows, order\) : rows\.slice\(0, ROW_LIMIT\)/);

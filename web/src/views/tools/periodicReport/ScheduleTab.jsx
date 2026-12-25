@@ -105,7 +105,8 @@ export default function ScheduleTab({ status: given = null, isAdmin = hasRole('a
                 <div className="prr-note">지금: {scheduleLine(k, ks?.def)} · 다음 {nextText(ks)} · 마지막 {ks?.last ? `${kstText(ks.last.generatedAt)} ${statusText(ks.last.overall)}` : '없음'}</div>
                 {isAdmin && (
                   <div className="prr-bar">
-                    <button type="button" className="prr-btn" onClick={() => run(k, true)} disabled={!!busy || !!status?.busy}>{busy === `${k}:p` ? '만드는 중…' : '미리보기(보관 · 전달 안 함)'}</button>
+                    {/* v3.136(시안 대조 B1): 미리보기 결과를 받을 곳(onPreview)이 없으면 단추를 두지 않는다 — 서버가 만든 미리보기를 화면이 버리는 일이 다시 생기지 않게 */}
+                    {onPreview && <button type="button" className="prr-btn" onClick={() => run(k, true)} disabled={!!busy || !!status?.busy}>{busy === `${k}:p` ? '만드는 중…' : '미리보기(보관 · 전달 안 함)'}</button>}
                     <button type="button" className="prr-btn" onClick={() => run(k, false)} disabled={!!busy || !!status?.busy}>{busy === `${k}:r` ? '만드는 중…' : '지금 만들어 보내기'}</button>
                   </div>
                 )}

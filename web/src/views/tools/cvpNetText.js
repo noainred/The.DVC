@@ -89,7 +89,23 @@ export const FORECAST_NOTE = '최근 기록의 **직선 추세**입니다. 기�
 /* ── ⑮ GBIC 추세 ───────────────────────────────────────────────────────────────────────────────────────── */
 export function opticTrendText(r, { minDays, now = Date.now(), horizonDays } = {}) {
   if (r.state === 'alreadyFault') return '이미 장애 임계 이하';
-  if (r.state === 'already') return '이미 주의 임계 이하';
+  // v3.136(시안 대조 B18): 이미 주의 이하인 행은 장애 임계 도달 예상을 보인다(서버 faultState · faultEta — 같은 점으로 낸 장애 예측).
+  //   글은 시안 ⑮ 그대로 짧게('장애 임계까지 약 5주') — 날짜까지 붙인 첫 판은 1440 에서 표를 넘쳐 가장 위험한 행의 예상이 가로 스크롤 뒤로 잘렸다(반증 M1).
+  //   '이미 주의 임계 이하' 는 붉은 표지 색 · 요약 칸이 말하고, 임계 · 날짜는 칸 제목(opticTrendTitle)에 둔다.
+  //   기록 부족 · 끊김 · 장애 임계 없음(nolimit — 장비가 주의 임계만 줌) · 상태 없음(옛 서버)이면 예상을 지어내지 않고 예전 글 그대로.
+  if (r.state === 'already') {
+    const base = '이미 주의 임계 이하';
+    if (r.faultState === 'eta') { const d = daysFrom(r.faultEta, now); return d == null ? base : `장애 임계까지 ${relDaysText(d)}`; }
+    if (r.faultState === 'far') return `장애 임계까지 ${horizonText(horizonDays)} 넘게`;
+    if (r.faultState === 'flat') return '더 내려가지 않음';   // 붉은 표지가 '이미 주의 이하' 를 말한다 — 둘을 이은 첫 판은 이 칸 최소 폭을 251px 로 키워 표가 넘쳤다(⑥ 실측)
+    return base;
+  }
+  // v3.136(반증 2회차 L-f): 도달 예상도 시안 ⑮ 글 그대로 — '주의 임계까지 약 4주' · '장애 임계까지 약 2주'. 예전 '2027-01-13 무렵(약 19일)' 은
+  //   같은 칸의 이미 주의 이하 행('장애 임계까지 약 3주')과 단위가 섞였다. 날짜는 칸 제목(opticTrendTitle).
+  if (r.state === 'eta') {
+    const d = daysFrom(r.target === 'fault' ? r.faultEta : r.warnEta, now);
+    if (d != null) return `${r.target === 'fault' ? '장애' : '주의'} 임계까지 ${relDaysText(d)}`;
+  }
   // v3.47(5회차 A1-3 · A5-F1): 장비가 장애 임계(LowAlarm)만 준 광모듈은 장애 임계 도달로 예측한다(target 'fault')
   if (r.target === 'fault') {
     const t = forecastText({ ...r, eta: r.faultEta }, { minDays, now, horizonDays });
@@ -97,6 +113,30 @@ export function opticTrendText(r, { minDays, now = Date.now(), horizonDays } = {
   }
   const t = forecastText({ ...r, eta: r.warnEta }, { minDays, now, horizonDays });
   return r.state === 'flat' ? '내려가지 않음 — 예측 없음' : t;   // 광량은 '늘지 않음' 이 아니라 '내려가지 않음'(5회차 A5 관찰)
+}
+/** 예상 칸 정렬 값(작을수록 위험) — 이미 장애 이하 0 · 이미 주의 이하는 장애 임계 도달 날(1970 부터 센 날 · 다섯 자리) · 그 밖의 이미 주의 이하 1e6 ·
+ *  도달 예상 행은 도달 시각(ms · 열세 자리 — 늘 위의 값보다 크다) · 예상 없음 ''(맨 뒤). 반증 2회차 L-e: 이미 주의 이하 행이 모두 1 이라 '약 3일' 과 '약 12개월' 이 같은 값이었다. */
+export function opticTrendSortKey(x) {
+  if (x.state === 'alreadyFault') return 0;
+  if (x.state === 'already') return x.faultState === 'eta' && Number.isFinite(x.faultEta) ? 1 + Math.floor(x.faultEta / 86_400_000) : 1e6;
+  return (x.target === 'fault' ? x.faultEta : x.warnEta) ?? '';
+}
+/** 남은 날 → '약 N일 · 약 N주 · 약 N개월'(시안 ⑮ '장애 임계까지 약 5주') — 1일 미만은 '곧'(직선은 이미 닿았는데 마지막 값은 아직 위) */
+export const relDaysText = (d) => (d < 1 ? '곧' : d < 14 ? `약 ${d}일` : d < 60 ? `약 ${Math.round(d / 7)}주` : `약 ${Math.round(d / 30)}개월`);
+/** 이미 주의 이하인 행의 예상 칸 제목 — 임계 값 · 도달 날짜(글은 짧게 두고 근거는 여기). 그 밖의 행은 undefined(제목 없음). */
+export function opticTrendTitle(r, { horizonDays } = {}) {
+  if (r && r.state === 'eta') {   // 반증 2회차 L-f: 글은 '주의 임계까지 약 3주' — 임계 값 · 날짜는 여기
+    const fault = r.target === 'fault'; const eta = fault ? r.faultEta : r.warnEta;
+    return eta == null ? undefined : `지금 추세면 ${fault ? '장애' : '주의'} 임계(${dbmText(fault ? r.faultDbm : r.warnDbm)})에 ${dateText(eta)} 무렵 닿습니다`;
+  }
+  if (!r || r.state !== 'already') return undefined;
+  const head = `이미 주의 임계(${dbmText(r.warnDbm)}) 이하`;
+  if (r.faultState === 'eta') return `${head} — 지금 추세면 장애 임계(${dbmText(r.faultDbm)})에 ${dateText(r.faultEta)} 무렵 닿습니다`;
+  if (r.faultState === 'far') return `${head} — 장애 임계(${dbmText(r.faultDbm)})까지 ${horizonText(horizonDays)} 넘게`;
+  if (r.faultState === 'flat') return `${head} — 더 내려가지 않아 장애 임계 도달을 예상하지 않습니다`;
+  if (r.faultState === 'nolimit') return `${head} — 장비가 장애 임계를 주지 않아 도달을 예상하지 않습니다`;
+  if (r.faultState === 'short') return `${head} — 기록이 모자라 장애 임계 도달을 예상하지 않습니다`;
+  return head;
 }
 export const OPTIC_TREND_NOTE = '트랜시버마다 **링크가 올라온 날의 최저 수신 광량**을 쌓아 최근 직선 추세로 주의 임계 도달을 예상합니다. 하루 사이 크게 오르면(교체 · 청소) 그날부터 다시 봅니다. 링크 없는 날은 기록이 없습니다. 브레이크아웃 칸에서 레인 일부만 링크인 날도 기록하지 않습니다(칸 단위 값이 어느 레인 것인지 몰라서).';
 
