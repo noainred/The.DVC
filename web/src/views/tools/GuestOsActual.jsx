@@ -6,7 +6,7 @@ import { useTool } from './shared.jsx';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
 import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
-import { BreakText, NameText } from './realOsCells.jsx';
+import { BreakText, NameText, OsText } from './realOsCells.jsx';
 import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureUnreadText, natureCorruptText, natureFileIssueText, NATURE_EDGE_TEXT } from './guestOsActualText.js';
 import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
 
@@ -118,7 +118,8 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
                 </td>
                 <td style={{ ...WRAP_CELL, minWidth: 90 }}><NameText text={r.vcenterName || r.vcenterId || '—'} />{canPick && r.ro ? <div className="muted" style={{ fontSize: 11 }}>쓰기 범위 밖</div> : null}</td>
                 <td style={{ ...WRAP_NUM, minWidth: 130 }} data-sort={r.os ? `${r.os} ${versionSortKey(r.version ?? '')}` : ''}>
-                  {osCellText(r) ? <BreakText text={osCellText(r)} /> : <span className="muted">—</span>}
+                  {/* v3.133(시안 대조 B27): 이름은 낱말 단위 · 판만 마디(BreakText 에 이름까지 넣어 'Enterpr' ⏎ 'ise' 로 갈렸다) */}
+                  {osCellText(r) ? <OsText os={r.os} version={r.version} /> : <span className="muted">—</span>}
                   {observedText(r) && <div className="muted" style={{ fontSize: 11 }}>{observedText(r)}</div>}
                 </td>
                 <td className="mono" style={{ ...WRAP_NUM, minWidth: 190, fontSize: 12 }}>{kernelText(r) ? <BreakText text={kernelText(r)} mono /> : <span className="muted">—</span>}</td>

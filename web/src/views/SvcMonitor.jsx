@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useHashTab } from '../hooks/useHashTab.js';
 import { usePolling, postJson, putJson, delJson, fetchJson, getCurrentUser, downloadFile, canCsv } from '../api.js';
 // v2.731(A5-01): putJson·delJson 은 400·409 를 던지지 않고 본문을 돌려준다 — 성공 처리 전에 판정한다.
@@ -20,6 +20,7 @@ import { isFullScopeAdmin, isFullScopeEditor, isFullReadScopeAdmin } from './svc
 import { periodText, driftBannerText } from './svcmon/syncLogic.js';
 import { idsByFolder, folderCheck, toggleIds, selectionInfo } from './svcmon/easyRegister.js';   // v2.960 쉬운 등록 A(선택 모드 · 사용/중지)
 import TrialModal from './svcmon/TrialModal.jsx';
+import { fitMenu } from './svcmon/ctxMenuPos.js';   // v3.133: 우클릭 메뉴를 잰 크기로 화면 안에(시안 대조 B29)
 import './svcmon/techView.css';
 
 /**
@@ -171,6 +172,25 @@ export default function SvcMonitor() {
   const [subL2, setSubL2] = useState(false);   // '이 대상에 점검 추가' 열림
   const [subL3, setSubL3] = useState(-1);      // 열린 카테고리 인덱스
   const closeSubs = () => { setSubL2(false); setSubL3(-1); };
+  // v3.133(시안 대조 B29 — 재현): 메뉴 높이는 줄 수에 따라 약 410px 까지 늘어나는데 위치는 'innerHeight - 320' 으로만 보정해 아래가 화면 밖으로 나갔다.
+  //   그려진 메뉴를 그리기 전에 재서(useLayoutEffect) 화면 안에 놓는다 — 화면보다 크면 메뉴 안에서 스크롤(fitMenu). 조기 return 위(React #310).
+  const ctxRef = useRef(null);
+  const [ctxBox, setCtxBox] = useState(null);   // { w, h } — 지금 열린 메뉴를 잰 값
+  useLayoutEffect(() => {
+    const el = ctxRef.current;
+    if (!ctx || !(ctx.x > 0) || !el) { setCtxBox((b) => (b ? null : b)); return undefined; }
+    const measure = () => {
+      // 높이는 줄어든 상자(maxHeight)가 아니라 내용 전체 — scrollHeight(내용 + 안쪽 여백) + 테두리
+      const box = { w: el.offsetWidth, h: el.scrollHeight + (el.offsetHeight - el.clientHeight) };
+      setCtxBox((b) => (b && b.w === box.w && b.h === box.h ? b : box));   // 같은 크기면 상태를 바꾸지 않는다(다시 그리기 되풀이 없음)
+    };
+    measure();
+    // 메뉴 줄은 ctx 밖(하위 메뉴 펼침 · 권한 · 폴링 데이터)으로도 바뀐다 — 상자 크기가 바뀌면 다시 잰다(반증 L7: 의존 배열 없는 첫 판은 매 그리기마다 쟀다).
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ctx]);
   const subTimer = useRef(null);               // 메뉴 사이 이동 중 깜빡임 방지(닫기 지연)
   const holdOpen = (fn) => { if (subTimer.current) { clearTimeout(subTimer.current); subTimer.current = null; } fn(); };
   const delayClose = (fn) => {
@@ -849,7 +869,7 @@ export default function SvcMonitor() {
       )}
 
       {ctx && ctx.x > 0 && (
-        <div className="pc-ctx" style={{ left: Math.min(ctx.x, window.innerWidth - 260), top: Math.min(ctx.y, window.innerHeight - 320) }}
+        <div className="pc-ctx" ref={ctxRef} style={fitMenu({ x: ctx.x, y: ctx.y, w: ctxBox?.w, h: ctxBox?.h, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight })}
           onClick={(e) => e.stopPropagation()}>
           <div className="pc-ctx-head">{ctx.node === 'root' ? 'Root' : ctx.node}{ctx.targetId ? ' (대상)' : ''}</div>
           {canToggle && (() => {

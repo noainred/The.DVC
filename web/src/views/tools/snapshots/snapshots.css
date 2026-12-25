@@ -238,4 +238,11 @@ div:has(> table.snp-tbl) { container-type: inline-size; }
   .snp-yt { left: -46px; width: 40px; }
   .snp-xt.adv, .snp-xt.far { display: none; }   /* 좁은 화면: 72시간 · 1,000일 글자가 이웃 글자와 겹친다(선은 남긴다) */
   .snp-zone span { display: none; }
+  /* v3.133(시안 대조 B1 — SnapHolds400 · 재현): 표 위 탭은 세 칸 같은 폭 한 줄 · 높이 44px(시안 .tab{flex:1;min-height:44px}) — 예전엔 줄바꿈 세그먼트라
+     ‘보류 N’ 이 둘째 줄 왼쪽으로 떨어지고 단추 높이가 약 30px 였다. 긴 글(‘정리된 것 · 30일 127’)은 단추 안에서 띄어쓰기로 접는다. */
+  .snp-tabs { display: flex; flex-wrap: nowrap; width: 100%; margin-left: 0; }
+  .snp-tabs button { flex: 1 1 0; min-width: 0; min-height: 44px; white-space: normal; word-break: keep-all; line-height: 1.3; padding: 6px 8px; }
+  .snp-tabs button + button { border-left: 1px solid var(--border); }
+  /* v3.133(시안 대조 B2 — 재현): 보류 카드는 패널색(시안 .panel #141b2d) — 카드와 남은 기간 트랙이 둘 다 --panel-deep 이라 트랙이 안 보이고 채운 부분만 보였다(90일 비율이 읽히지 않음) */
+  .snp-hcard { background: var(--panel); }
 }

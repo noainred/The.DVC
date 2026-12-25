@@ -74,8 +74,15 @@ function trendRow(ctx, k, pts0) {
   // v3.42(2회차 A1-F9): 끊긴(stale) 행도 마지막으로 잰 값(lastRx)을 싣는다 — 장애 수준 Rx 로 링크가 끊긴 광모듈이 3일 뒤 '위험만 보기' 에서 사라졌다(화면이 lastRx 로 위험에 넣는다).
   let lastRx = null;
   for (let i = all.length - 1; i >= 0; i--) if (all[i][1] != null) { lastRx = all[i][1]; break; }
+  // v3.133(시안 대조 B18 — 재현): 이미 주의 임계 이하인 광모듈은 주의 예측이 'already' 로 끝나 기울기를 계산하지 않는다(trend.forecast) — 그래서 변화가 '—',
+  //   장애 임계 도달 예상은 응답(faultEta)에 있는데도 화면에 나오지 않았다(가장 위험한 행의 정보가 빠짐 — 시안 ⑮ 은 '장애 임계까지 약 N주').
+  //   이 행은 같은 점(points)으로 낸 장애 예측(ff)의 기울기 · 상태를 싣는다. 장애 예측이 기록 부족 · 끊김이면 기울기도 null 그대로(지어내지 않는다).
+  const slope = state === 'already' ? ff : main;
   rows.push({ agent, cvpId, key, hostname: n.hostname || key, corpName: n.corpName || '', intf, state, days: main.days, current: state === 'stale' ? null : main.current,
-    lastAt: all.length ? all[all.length - 1][0] : null, lastRx, perMonth: main.slopePerDay == null ? null : main.slopePerDay * 30, warnEta: faultOnly ? null : fw.eta, faultEta: ff.eta, resetAt,
+    lastAt: all.length ? all[all.length - 1][0] : null, lastRx, perMonth: slope.slopePerDay == null ? null : slope.slopePerDay * 30, warnEta: faultOnly ? null : fw.eta, faultEta: ff.eta, resetAt,
+    // 반증 M2: 장비가 주의 임계만 주면(faultDbm null) 장애 예측은 목표가 없어 'flat' 으로 끝난다 — '더 내려가지 않음' 이 아니라 '장애 임계 없음'(nolimit).
+    //   기울기(perMonth)는 실제로 잰 값이라 그대로 싣는다.
+    ...(state === 'already' ? { faultState: Number.isFinite(faultDbm) ? ff.state : 'nolimit' } : {}),
     basis: lim.basis, warnDbm, faultDbm, ...(faultOnly ? { target: 'fault' } : {}), _all: all });
 }
 function trendFinish(ctx) {
@@ -84,7 +91,8 @@ function trendFinish(ctx) {
   // 끊긴 행 중 마지막 값이 그 광모듈의 임계 이하인 것은 위험 행 바로 뒤(정렬 상한 TREND_ROWS_MAX 에 잘리지 않게)
   const low = (r) => (r.warnDbm != null ? r.warnDbm : r.faultDbm);
   const ord = (r) => (r.state === 'stale' && r.lastRx != null && low(r) != null && r.lastRx <= low(r) ? 2.5 : order[r.state]);
-  const etaOf = (r) => (r.target === 'fault' ? r.faultEta : r.warnEta) ?? Infinity;
+  // v3.133(B18): 이미 주의 이하인 행끼리는 장애 임계에 먼저 닿는 것이 앞 — 주의 예상(warnEta)은 이 행에 없다(늘 Infinity 라 지금 값 순이었다)
+  const etaOf = (r) => (r.target === 'fault' || r.state === 'already' ? r.faultEta : r.warnEta) ?? Infinity;
   rows.sort((a, b) => (ord(a) - ord(b)) || (etaOf(a) - etaOf(b)) || ((a.current ?? a.lastRx ?? 99) - (b.current ?? b.lastRx ?? 99)));
   // v3.42(A4-F2): 점 배열은 내보내는 행에만 만든다(1.5만 계열 전부에 90점을 만들어 한 덩어리 268ms · 응답 4.4MB 였다).
   const shown = rows.slice(0, TREND_ROWS_MAX).map(({ _all, ...r }) => ({ ...r, points: _all.filter((x) => x[0] >= from) }));

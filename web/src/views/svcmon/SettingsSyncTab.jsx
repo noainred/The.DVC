@@ -332,7 +332,8 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
             <input type="search" aria-label="이름·주소·종류 검색" placeholder="이름 · 주소 · 종류 · 법인 검색" value={q} onChange={(e) => setQ(e.target.value)} />
             <span className="muted" style={{ fontSize: 11.5, fontFamily: 'var(--mono)' }}>{`${shown.length} rows · 선택 ${picked.size}`}{data.truncated ? ` · 전체 ${data.total} 중 앞 ${rows.length}` : ''}</span>
             {canEdit && (
-              <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} disabled={!selectableShown.length} onClick={pickAll}>
+              /* v3.133(시안 대조 B40 — 재현 400px: 글이 길어 상자 밖으로 47px 넘쳤다 — .btn 은 nowrap) 좁으면 글이 띄어쓰기에서 접힌다(tv-pick-all) */
+              <button type="button" className="btn btn-sm tv-pick-all" style={{ marginLeft: 'auto' }} disabled={!selectableShown.length} onClick={pickAll}>
                 {/* 1회차 W8(재현): 표는 앞 ROW_LIMIT 행만 그린다 — 넘으면 '보이는' 이 아니라 '필터에 맞는' 행을 고른다고 밝힌다(미리보기 단계에서 다시 확인). */}
                 {allPicked ? (shown.length > ROW_LIMIT ? '필터에 맞는 행 선택 해제' : '보이는 행 선택 해제')
                   : (shown.length > ROW_LIMIT ? `필터에 맞는 등록 가능 행 선택(${Math.min(selectableShown.length, maxApply)} — 표에는 앞 ${ROW_LIMIT}행만 보입니다)` : `보이는 등록 가능 행 선택(${Math.min(selectableShown.length, maxApply)})`)}
@@ -449,7 +450,9 @@ export default function SettingsSyncTab({ canEdit = false, compact = false, onAp
             {preview && (
               <div style={{ overflowX: 'auto' }}>
                 {[...(preview.over || []), ...(preview.errors || []).map((e) => `${e.name || ''}: ${e.reason}`)].map((x, i) => <div key={i} className="svc-warn" style={{ marginBottom: 4 }}>{x}</div>)}
-                <STable className="tv-table" minWidth={820} limit={300}>
+                {/* v3.133(시안 대조 B35 — 재현 1440: 표 1029 / 상자 947 → '점검 위치' 가 가로 스크롤 뒤로). 칸이 nowrap 이라 최소 폭 = 가장 긴 값들의 합이었다 —
+                    띄어쓰기 · 하이픈 뒤 · 점검 표지 사이에서 접는다(tv-wrap — 낱말 가운데는 끊지 않는다). 최소 폭 640 은 400px 에서 표 안 가로 스크롤(정상). */}
+                <STable className="tv-table tv-wrap" minWidth={640} limit={300}>
                   <thead><tr><th>결과</th><th>이름</th><th>경로</th><th>호스트:포트</th><th>점검</th><th>점검 위치</th></tr></thead>
                   <tbody>
                     {preview.add.map((a) => (
