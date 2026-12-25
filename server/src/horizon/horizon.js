@@ -25,7 +25,7 @@ import { ssrfLookup } from '../util/ssrfLookup.js';   // v2.506: DNS 리바인�
 import { deviceTlsConnect, tlsModeInfo } from '../security/tlsTrust.js'; // 2026-10-09 S-02: CA 체인 또는 승인 지문 — AD 계정 전에 판정
 import { normRequestTimeoutMs, effectiveRequestTimeoutMs } from '../vcenter/soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분]
 import { horizonAuthGuard } from './authGuard.js';
-import { releaseMovedStops } from '../util/authGuard.js';
+import { placeWatch, releaseMovedStops } from '../util/authGuard.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 
 const FILE = path.join(config.configDir, 'horizon.json');
@@ -84,6 +84,8 @@ function saveHorizon(list, before) {
 }
 /** 접속처(주소 · 계정 · 도메인)가 바뀌었는가 — 저장 비밀을 버리는 판정(normalize)과 정지를 푸는 판정(saveHorizon)이 같은 하나다. */
 const hzAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username', 'domain']);
+/** 주기 시작에 방금 읽은 목록을 넘긴다 — 파일을 손으로 고친 접속처도 알린다(placeWatch). */
+export const noteHorizonPlaces = placeWatch(horizonAuthGuard, hzAccessMoved, ['host', 'username', 'domain']);
 
 export function redactHorizon(s) { const { password, ...rest } = s; return { ...rest, hasPassword: Boolean(password) }; }
 export function listHorizon() { return loadHorizon().map(redactHorizon); }
@@ -411,6 +413,7 @@ export async function testHorizon(body) {
     }
     return res;
   } catch (e) {
+    horizonAuthGuard.testFailed(entry);
     const d = describeError(e);
     return { ok: false, loginOk: e?.httpStatus ? false : null, reason: d.message, hint: d.hint, ms: Date.now() - started };
   }

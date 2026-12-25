@@ -12,6 +12,7 @@
 
 import { VimSoapClient } from '../vcenter/soapClient.js';
 import { onDemandLogin } from '../vcenter/dsBrowse.js';   // v2.743(감사 VC-03): 주문형 vCenter 로그인 문(판정은 collectTarget·authStopGate 하나)
+import { isVcAuthError } from '../vcenter/restClient.js';
 import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: 콜론 포함 vcenterId 안전(감사 B1)
 import { isSafeMoref } from './reconfig.js';   // 결정 74 ②: 추적 조회에 싣는 작업 id 는 MoRef 꼴만(XML 에 그대로 들어간다)
@@ -98,7 +99,7 @@ export function createProvisioner(vc) {
     if (!loginTry) {
       loginTry = onDemandLogin(client, vc, { allowAuthStopped: true })
         .then(() => { loggedIn = true; })
-        .catch((err) => { if (err?.status === 409) loginFatal = err; throw err; })
+        .catch((err) => { if (err?.status === 409 || isVcAuthError(err)) loginFatal = err; throw err; })   // 도는 사이 접속처를 고쳤으면 거부가 409 가 아니라 원문으로 온다(기록하지 않는 거부) — 그것도 남은 VM 이 되풀이하지 않는다
         .finally(() => { loginTry = null; });
     }
     await loginTry;

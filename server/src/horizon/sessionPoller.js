@@ -14,7 +14,7 @@
  * ⚠ 다만 실패 서버의 **직전 값을 합계에 넣지 않는다** — 그건 지금 값이 아니다. 대신 빠졌다는
  *   사실을 밝힌다(v2.520 `stale` 처리와 같은 판단).
  */
-import { loadHorizon, upsertHorizon } from './horizon.js';
+import { loadHorizon, noteHorizonPlaces, upsertHorizon } from './horizon.js';
 import { store } from '../store.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withJob } from '../perf/monitor.js';
@@ -178,6 +178,7 @@ export async function runHzSessionsNow(trigger = 'manual', { demoOnly = false } 
     // v2.721(감사 R1-03·S1-02): mock 모드에서는 거르지 않는다 — mockSessionResult 가 비-데모 서버를 로그인 없이 거부하므로
     //   막을 로그인이 없고, 거르면 아래 정리가 사람이 등록한 서버의 최신 행을 지우고 합계 추이에 부분 합(실패 0)을 적었다.
     //   거르는 것은 스냅샷이 아직 mock 이 아닐 때(실제 로그인이 날 수 있는 경우)뿐이고, 그때는 정리·합계 적재를 건너뛴다.
+    if (!mock) noteHorizonPlaces(loadHorizon());   // 파일을 손으로 고친 접속처(등록부 코드를 지나지 않은 변경)도 주기 시작에 알린다
     const allServers = targetServers(s);
     const filtered = demoOnly && !mock;
     const servers = filtered ? allServers.filter((x) => isDemoEntryId(x.id)) : allServers;

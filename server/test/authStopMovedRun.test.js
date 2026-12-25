@@ -27,14 +27,29 @@ const must = (r) => { assert.ok(r && r.ok !== false, JSON.stringify(r)); return 
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } });
 const srv = new ssh2.Server({ hostKeys: [privateKey] }, (c) => { c.on('error', () => {}); c.on('authentication', (ctx) => (ctx.method === 'none' ? ctx.reject(['password', 'keyboard-interactive']) : ctx.reject())); });
 await new Promise((r) => { srv.listen(0, '127.0.0.1', r); }); const PORT = srv.address().port;
+// 로그인을 받아 주는 장비 하나 — 문서용 주소의 2022 포트만 이리로 온다(아이실론 `isi status` 에 답한다)
+const okSrv = new ssh2.Server({ hostKeys: [privateKey] }, (c) => { c.on('error', () => {}); c.on('authentication', (ctx) => (ctx.method === 'password' && ctx.password === PW ? ctx.accept() : ctx.reject(['password']))); c.on('ready', () => c.on('session', (accept) => accept().on('exec', (acc, _no, info) => { const ch = acc(); ch.write(info.command === 'isi status' ? ISI_STATUS : ''); ch.exit(0); ch.end(); }))); });
+const ISI_STATUS = `Cluster Name: isi-demo
+Cluster Health:     [  OK ]
+Cluster Storage:  HDD                 SSD Storage
+Size:             100.0T (100.0T Raw) 0 (0 Raw)
+Used:             40.0T (40%)         0 (n/a)
+Avail:            60.0T (60%)         0 (n/a)
+
+                   Health  Throughput (bps)  HDD Storage      SSD Storage
+ID |IP Address     |DASR |  In   Out  Total| Used / Size     |Used / Size
+---+---------------+-----+-----+-----+-----+-----------------+-----------------
+  1|192.0.2.91     | OK  |  0  |  0  |  0  |40.0T/100.0T( 40%)|(No Storage SSDs)
+`;
+await new Promise((r) => { okSrv.listen(0, '127.0.0.1', r); }); const OK_PORT = okSrv.address().port;
 const tries = []; let onTry = () => {}; const real = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const o = (Array.isArray(args[0]) ? args[0][0] : args[0]) || {}; const host = String(o.host || args[1] || '');
   if (!/^(192\.0\.2|198\.51\.100|203\.0\.113)\./.test(host)) return real.apply(this, args);
   const at = `${host}:${o.port}`; tries.push(at); onTry(at);
-  return real.call(this, { host: '127.0.0.1', port: PORT });
+  return real.call(this, { host: '127.0.0.1', port: Number(o.port) === 2022 ? OK_PORT : PORT });
 };
-after(() => { net.Socket.prototype.connect = real; return new Promise((r) => { srv.close(r); }); });
+after(() => { net.Socket.prototype.connect = real; return Promise.all([srv, okSrv].map((x) => new Promise((r) => { x.close(r); }))); });
 /** fn 을 도는 동안 간 접속처(같은 곳은 한 번만). */
 const placesOf = async (fn, hook = () => {}) => { tries.length = 0; onTry = hook; const w = console.warn; const said = []; console.warn = (m) => said.push(String(m)); try { await fn(); } finally { console.warn = w; onTry = () => {}; } return { at: [...new Set(tries)], said: said.join('\n') }; };
 
@@ -76,6 +91,28 @@ test('②-2 SAN 스위치 — 기다리는 사이 지운 스위치는 로그인�
   const [a, b] = [75, 76].map((n) => { const r = must(R.saveDevice({ name: `s${n}`, type: 'brocade', host: `192.0.2.${n}`, sshPort: 22, ...base })); return r.id || r.device?.id || R.listDevices().at(-1).id; }); let gone = false; let last;
   const r = await placesOf(async () => { last = await P.pollSanSwitchOnce(); }, () => { if (!gone) { gone = true; R.deleteDevice(b); } }); assert.deepEqual(r.at, ['192.0.2.75:22']); const st = last?.at ? last : P.sanSwitchPollerStatus?.() || last; assert.deepEqual([st.authStopped, st.movedSkipped], [0, 1], JSON.stringify(st));
   assert.equal(G.peekAuthStop(R.getDeviceWithSecret(a))?.attempts, 1); let t; await placesOf(async () => { t = await P.testDeviceConnection(R.getDeviceWithSecret(a)); }); assert.equal(t.ok, false); assert.equal(t.authStopCleared, undefined); assert.ok(G.peekAuthStop(R.getDeviceWithSecret(a)), '거부된 시험'); R.deleteDevice(a);
+});
+
+test('②-5 스토리지 · SAN — 수집 방식을 바꿔 연결 테스트가 통한 뒤 그대로 저장하면 다음 주기부터 수집한다(화면이 부르는 라우트 그대로) · 시험하지 않았거나 실패했으면 그대로 멈춘다', async () => {
+  const express = (await import('express')).default; const { registerStorageMon } = await import('../src/routes/api/storageMon.js'); const R = await import('../src/storage/registry.js'); const { storageAuthGuard: G } = await import('../src/storage/authGuard.js'); const P = await import('../src/storage/poller.js');
+  const app = express(); app.use(express.json()); app.use((req, _res, next) => { req.user = { username: 'a', role: 'admin', scope: { all: true, vcenterIds: null } }; next(); }); const api = express.Router(); registerStorageMon(api); app.use('/api', api);
+  const web = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); }); const post = async (p, body) => { const r = await fetch(`http://127.0.0.1:${web.address().port}/api${p}`, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify(body) }); return { s: r.status, j: await r.json() }; };
+  const form = { type: 'isilon', name: 'iso', host: '192.0.2.91', username: 'admin', agent: '', collectMethod: 'api', sshPort: 2022 }; const ssh = { ...form, collectMethod: 'ssh' };
+  try {
+    for (const [why, tested, resumes] of [['시험하지 않고 저장', null, false], ['실패한 시험 뒤 저장', { ...ssh, sshPort: 22 }, false], ['통한 시험 뒤 저장', ssh, true]]) {
+      G._resetForTest(); const made = await post('/tools/storage/devices', { ...form, password: PW }); assert.equal(made.s, 201, JSON.stringify(made)); const { id } = made.j.device; const cur = () => R.getDeviceWithSecret(id);
+      G.markAuthStopped(id, cur(), 'HTTP 401'); assert.deepEqual((await placesOf(() => P.pollStorageOnce())).at, [], '전제 — 멈췄다');
+      // 수정 화면은 비밀번호 칸을 비워 보낸다(기존 유지)
+      if (tested) { let t; await placesOf(async () => { t = await post('/tools/storage/test', { ...tested, id, password: '' }); }); assert.equal(t.j.ok, resumes, JSON.stringify(t.j)); assert.equal(t.j.authStopCleared, undefined, '아직 저장하지 않았다'); assert.equal(G.peekAuthStop(cur())?.attempts, 1, '시험만으로는 저장된 값의 정지를 풀지 않는다'); }
+      const saved = await post('/tools/storage/devices', { ...ssh, id, password: '' }); assert.equal(saved.s, 201, JSON.stringify(saved)); assert.deepEqual([cur().collectMethod, cur().password], ['ssh', PW]);
+      const went = (await placesOf(() => P.pollStorageOnce())).at; assert.deepEqual(resumes ? went.filter((x) => x === '192.0.2.91:2022') : went, resumes ? ['192.0.2.91:2022'] : [], why); assert.equal(G.peekAuthStop(cur())?.attempts ?? null, resumes ? null : 1, why); R.deleteDevice(id);
+    }
+  } finally { await new Promise((r) => { web.close(r); web.closeAllConnections?.(); }); G._resetForTest(); }
+  // SAN — 연결 테스트가 쓰는 정규화(normalizeDeviceInput)와 등록부에 저장된 모양이 같은 값으로 읽힌다
+  const SW = await import('../src/sanswitch/registry.js'); const { sanAuthGuard: SG } = await import('../src/sanswitch/authGuard.js'); const f = { type: 'brocade', name: 'sw', host: '192.0.2.92', username: 'admin', agent: '', collectMethod: 'rest', httpsPort: '8443', sshPort: '' };
+  must(SW.saveDevice({ ...f, password: PW })); const { id } = SW.listDevices().at(-1); const cur = () => SW.getDeviceWithSecret(id); const to = { ...f, collectMethod: 'ssh' };
+  for (const [tested, stays] of [[false, true], [true, false]]) { SG._resetForTest(); must(SW.saveDevice({ ...f, id })); SG.markAuthStopped(id, cur(), 'HTTP 401'); if (tested) assert.equal(SG.clearByTest({ ...SW.normalizeDeviceInput(to), id, password: PW }, cur()), false); must(SW.saveDevice({ ...to, id })); assert.equal(cur().collectMethod === 'rest', false); assert.equal(!!SG.authStopFor(cur()), stays, `시험 ${tested}`); }
+  SW.deleteDevice(id); SG._resetForTest();
 });
 
 test('②-3 CVP — 기다리는 사이 지운 서버는 붙지 않고, 인증 정지로도 실패로도 세지 않는다', async () => {

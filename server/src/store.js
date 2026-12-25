@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
-import { config, loadVcenterConfig, vcenterConfigGeneration, secretsReady, clampIntervalMs } from './config.js';
+import { config, loadVcenterConfig, secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
 import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
-import { authStopLogText, authStopView, releaseMovedStops } from './util/authGuard.js';
+import { authStopLogText, authStopView, placeWatch } from './util/authGuard.js';
 import { vcAccessMoved } from './vcenter/registry.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
 import { capturePowerEvidence, settlePowerEvidence } from './health/powerEvidence.js'; // v3.74.1: 서비스 점검 '전력 수집' 행의 판정 증거(값보다 먼저 찍는다)
@@ -336,15 +336,11 @@ class Store {
   }
 
   /**
-   * 등록부의 저장 함수를 지나지 않고 목록이 바뀐 것(수집 전용 프로세스의 배정 · 파일을 손으로 고침)도 접속처를 고친 것으로 본다 — 원문이 바뀐 주기에 직전 목록과 견줘 정지를 한 번 푼다
-   *   (util/authGuard.js releaseMovedStops). 이 포탈의 저장이 이미 푼 것을 다시 불러도 두 번 풀리지 않는다(그 뒤의 기록은 지금 접속처의 것이다). 비밀은 들고 있지 않는다.
+   * 등록부의 저장 함수를 지나지 않고 목록이 바뀐 것(수집 전용 프로세스의 배정 · 파일을 손으로 고침)도 접속처를 고친 것으로 본다 — 주기마다 직전 목록과 견줘 정지를 한 번 푼다
+   *   (util/authGuard.js placeWatch). 이 포탈의 저장이 이미 푼 것을 다시 불러도 두 번 풀리지 않는다(그 뒤의 기록은 지금 접속처의 것이다). 비밀은 들고 있지 않는다.
    */
   _noteVcPlaces(vcenters) {
-    const gen = vcenterConfigGeneration();
-    if (this._vcPlaces?.gen === gen) return;
-    const list = vcenters.map(({ id, host, username }) => ({ id, host, username }));
-    if (this._vcPlaces) releaseMovedStops(vcAuthGuard, this._vcPlaces.list, list, vcAccessMoved);
-    this._vcPlaces = { gen, list };
+    (this._watchVcPlaces ||= placeWatch(vcAuthGuard, vcAccessMoved, ['host', 'username']))(vcenters);
   }
 
   async _refreshBody(collectAll = false) {

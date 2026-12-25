@@ -279,7 +279,9 @@ test('VERIFY-03 ⑥ 소유 계정 권한으로 확인하는 분기 — portal.en
   //   표지: BASH_ENV(비대화 bash 가 시작할 때 읽는다 — 읽은 계정을 남긴다) · root 전용 변수. 정책 · CONFIG_DIR 은 넘긴다.
   const benvMark = path.join(d, 'benv-marks'); writeFile(benvMark, '', 0o666);
   const benv = path.join(d, 'benv.sh'); writeFile(benv, `echo "$(id -u)" >> '${benvMark}'\n`, 0o644);
-  r = verify(PREFIX, sdir, CFG, pkg, man, 0, { ...env, BASH_ENV: benv, VP_T8_ROOT_ONLY: '1' });
+  //   SHLVL 을 못 박는다(2026-12-26): bash 는 표준 입력이 소켓이고(spawnSync 의 파이프가 소켓쌍이다) 맨 바깥 셸(SHLVL 이 없거나 0)이면 rshd 로 불린 것으로 보고
+  //   BASH_ENV 대신 ~/.bashrc 를 읽는다 — 셸 밖(백그라운드 실행기 · 서비스)에서 띄운 전량 실행에서만 아래 '대조' 가 실패했다(부하 탓이 아니다 · SHLVL 을 지우면 매번 재현).
+  r = verify(PREFIX, sdir, CFG, pkg, man, 0, { ...env, BASH_ENV: benv, VP_T8_ROOT_ONLY: '1', SHLVL: '1' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /VERIFY-OK policy=\[warn\]/, '소유 계정 portal.env 의 정책은 예전처럼 읽어 넘긴다');
   assert.match(r.stdout, /VERIFY-ENV rootOnly=false cfg=yes/, `옛 도구에 root 셸 변수를 넘기지 않는다(CONFIG_DIR 은 넘긴다): ${r.stdout}`);
