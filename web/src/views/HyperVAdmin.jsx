@@ -14,6 +14,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson, delJson } from '../api.js';
+import { backdropClose } from '../components/backdropClose.js';   // 누름 · 뗌이 모두 배경일 때만 닫는다(창 안에서 끌다 밖에서 떼면 닫히던 것 — 95회차 규약)
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import EscClose from '../components/EscClose.jsx';
 import { STable } from '../components/STable.jsx';
@@ -162,7 +163,7 @@ export default function HyperVAdmin() {
       </STable>
 
       {form && (
-        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+        <div className="modal-overlay" {...backdropClose(close, { disabled: modalBusy })}>
           <EscClose onClose={close} />
           <div className="modal card">
             <div className="flex between" style={{ marginBottom: 12 }}>

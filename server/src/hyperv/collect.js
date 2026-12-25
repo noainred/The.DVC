@@ -116,6 +116,7 @@ async function collectHost(reg, address, { signal, exec = null } = {}) {
       const r = await withSsh({
         host: address, port: Number(reg.sshPort) || 22, username: reg.username, password: reg.password || '',
         readyTimeout: READY_TIMEOUT_MS, signal,
+        singlePasswordAttempt: true,   // 비밀번호는 한 번만(password 가 거부되면 keyboard-interactive 로 같은 값을 또 보내지 않는다 — AD 잠금 횟수가 접속 한 번에 2씩 오른다: ossecDbg14R M2 스윕)
       }, async (ssh) => ({ out: await ssh.exec(HYPERV_COMMAND, HYPERV_EXEC_TIMEOUT_MS) }));
       return r.out;
     });

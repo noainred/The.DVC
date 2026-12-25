@@ -544,12 +544,12 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | PUT | `/host-access/draft` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/hostAccess.js:39](../server/src/routes/admin/hostAccess.js#L39) |
 | POST | `/host-access/plan` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/hostAccess.js:46](../server/src/routes/admin/hostAccess.js#L46) |
 | POST | `/host-access/revert` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/hostAccess.js:61](../server/src/routes/admin/hostAccess.js#L61) |
-| GET | `/hyperv` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:39](../server/src/routes/admin/hyperv.js#L39) |
-| POST | `/hyperv` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:55](../server/src/routes/admin/hyperv.js#L55) |
-| DELETE | `/hyperv/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:124](../server/src/routes/admin/hyperv.js#L124) |
-| POST | `/hyperv/:id/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:115](../server/src/routes/admin/hyperv.js#L115) |
-| POST | `/hyperv/collect-all` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:109](../server/src/routes/admin/hyperv.js#L109) |
-| POST | `/hyperv/test` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:80](../server/src/routes/admin/hyperv.js#L80) |
+| GET | `/hyperv` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:40](../server/src/routes/admin/hyperv.js#L40) |
+| POST | `/hyperv` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:56](../server/src/routes/admin/hyperv.js#L56) |
+| DELETE | `/hyperv/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:127](../server/src/routes/admin/hyperv.js#L127) |
+| POST | `/hyperv/:id/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:118](../server/src/routes/admin/hyperv.js#L118) |
+| POST | `/hyperv/collect-all` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:112](../server/src/routes/admin/hyperv.js#L112) |
+| POST | `/hyperv/test` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/hyperv.js:83](../server/src/routes/admin/hyperv.js#L83) |
 | GET | `/idrac` | 역할 `admin` | [server/src/routes/admin/idracCore.js:227](../server/src/routes/admin/idracCore.js#L227) |
 | POST | `/idrac` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/idracCore.js:289](../server/src/routes/admin/idracCore.js#L289) |
 | GET | `/idrac-edge-ranges` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/idracScan.js:420](../server/src/routes/admin/idracScan.js#L420) |

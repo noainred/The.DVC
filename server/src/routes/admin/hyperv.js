@@ -13,6 +13,7 @@
  */
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // 전 · 후 값(비밀번호는 값 없이 ‘(바뀜)’ 만 — v3.111 A2)
 import { adminOnly, fullScopeOnlyWith } from './shared.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
@@ -72,7 +73,9 @@ export function registerHypervAdmin(adminRouter) {
     const r = saveDevice(input);
     if (!r.ok) return res.status(r.status || 400).json(r);
     logAudit({ user: req.user?.username, action: body.id ? 'Hyper-V 등록 수정' : 'Hyper-V 등록', target: `${r.device.name}(${r.device.id})`,
-      detail: `법인 ${r.device.vcenterId} · 호스트 ${r.device.hosts.length}대 · ${r.device.agent ? `엣지 ${r.device.agent}` : '중앙 직접'}${r.droppedSecrets ? ' · 접속처 변경으로 저장 비밀번호 폐기' : ''}` });
+      detail: `법인 ${r.device.vcenterId} · 호스트 ${r.device.hosts.length}대 · ${r.device.agent ? `엣지 ${r.device.agent}` : '중앙 직접'}${r.droppedSecrets ? ' · 접속처 변경으로 저장 비밀번호 폐기' : ''}`,
+      // 전 · 후 값 — 등록부 공개 판본(hasPassword)끼리 견준다. 비밀번호만 바꾼 저장 · 접속처 변경으로 버린 비밀번호는 ‘(바뀜)’ 으로 더한다(값은 싣지 않는다).
+      ...withSecretChanges(auditChangeFields(prev, r.device, { omit: ['updatedAt'] }), secretProvided(body.password) ? { password: '1' } : {}, ['password'], r.droppedSecrets || []) });
     res.json(r);
   });
 
@@ -125,7 +128,7 @@ export function registerHypervAdmin(adminRouter) {
     const dev = listDevices().find((d) => d.id === req.params.id);
     const r = deleteDevice(req.params.id);
     if (!r.ok) return res.status(r.status || 404).json(r);   // 등록부 읽기 오류 중의 거절은 409(‘없는 등록’ 이 아니다)
-    logAudit({ user: req.user?.username, action: 'Hyper-V 등록 삭제', target: `${dev?.name || ''}(${req.params.id})` });
+    logAudit({ user: req.user?.username, action: 'Hyper-V 등록 삭제', target: `${dev?.name || ''}(${req.params.id})`, ...auditChangeFields(dev || null, null, { omit: ['updatedAt'] }) });
     res.json(r);
   });
 }
