@@ -199,14 +199,16 @@ const namePiece = (w, i, ws) => {
   return !!m && !CODE_WORD_RE.test(` ${m[1]} `);
 };
 /** 일회용 코드 · 토큰을 묻는 프롬프트인가(코드 낱말이 있다 — 이름 자리의 이름 토막은 빼고 본다). 비밀번호 낱말과 무관하다. */
+/** 26회차(반증 R26-L1 · L2): 긴 글은 앞 200자와 뒤 200자를 함께 본다 — 코드 요청이 긴 안내 뒤에 오거나(앞 200자 밖) 접힌 프롬프트(안내 + 줄바꿈 + 'Password:')의 묻는 말이 끝에 있다. 길이는 400자로 묶인다(선형). */
+const clip = (text) => { const s = String(text ?? ''); return s.length <= 400 ? s : `${s.slice(0, 200)} ${s.slice(-200)}`; };
 export function isCodePrompt(text) {
-  const s = String(text ?? '').slice(0, 200);
+  const s = clip(text);
   const ws = s.split(/\s/);
   const bare = ws.filter((w, i) => !namePiece(w, i, ws)).join(' ');   // 이름 자리의 이름 토막은 빼고 본다
   return CODE_WORD_RE.test(bare) || GLUED_CODE_RE.test(bare);
 }
 export function isPasswordPrompt(text) {
-  const s = String(text ?? '').slice(0, 200);
+  const s = clip(text);
   return PW_PROMPT_RE.test(s) && !isCodePrompt(s);
 }
 /*
@@ -323,15 +325,19 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   대가: 둘째 대화에 낯선 안내 글을 묻는 장비는 막힌다('2단계 인증 서버' 로 보임 — 보내지 않는 쪽). 부분 성공 뒤는 17회차 그대로 비밀번호 프롬프트에만.
       //   25회차(반증 R25-M1 — 재현): 제목(name) · 안내(instructions)도 본다 — 코드를 묻는 말이 안내에 있고 프롬프트가 비면(또는 'Password:') 비밀번호로 답했다.
       //   R25-L1: 빈 프롬프트 답은 한 접속에 한 번만(K1 의 두 단계 서버는 한 번) — [Password][''][''][''] 이면 한 로그인에 넷 나갔다. 비밀번호 낱말이 든 되묻기는 main 이 알고 둔 그대로.
+      //   26회차(반증 R26-L1 · L3): 빈 프롬프트는 **프롬프트 수로** 센다(한 대화의 ['', '', ''] 도 한 번까지). 프롬프트 없는 대화의 안내는 볼 수 없다 —
+      //   ssh2 1.17 이 그런 대화에 스스로 빈 답을 보내고 이 이벤트를 내지 않는다(client.js — 실측: 안내 + 빈 프롬프트 다음 대화는 판정 재료가 없다 · 한계).
       const empty = (p) => String(p?.prompt ?? '').trim() === '';
-      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && empty(p) && emptyAnswered < 1);
-      if (judge && (!prompts.every(answerable) || isCodePrompt(`${String(name ?? '').slice(0, 100)} ${String(instr ?? '').slice(0, 200)}`))) {
+      const emptyN = prompts.filter(empty).length;
+      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && empty(p) && emptyAnswered + emptyN <= 1);
+      const said = `${String(name ?? '').slice(0, 100)} ${clip(instr)}`;
+      if (judge && (!prompts.every(answerable) || isCodePrompt(said))) {
         secondFactorRefused = afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }
         return;
       }
-      if (judge && prompts.some(empty)) emptyAnswered += 1;
+      if (judge) emptyAnswered += emptyN;
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
       if (prompts.length && !go()) return;   // 답하지 않고 끊었다

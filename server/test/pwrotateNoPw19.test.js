@@ -418,6 +418,20 @@ test('25회차 R25-M1 · L1 · L3 — 제목 · 안내 글의 코드 낱말도 �
   assert.deepEqual([r.ok, r.got], [false, []], `maySend 만 — 부분 성공 뒤 코드 자리에 보내지 않는다 · ${JSON.stringify(r.got)}`);
 });
 
+test('26회차 R26-L1 · L2 · L3 — 긴 안내의 끝 · 프롬프트 없는 대화로 먼저 온 안내 · 접힌 긴 프롬프트 · 한 대화의 빈 프롬프트 여럿', async () => {
+  let r;
+  r = await kiOpen([['Password: '], { instr: `${'Welcome to the secure gateway. '.repeat(7)}Enter verification code`, ps: [''] }]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '안내 앞 200자 밖의 코드 요청(25회차 판: 답함)');
+  // 한계(실측): 프롬프트 없는 대화의 안내는 ssh2 가 스스로 답하고 이벤트를 내지 않아 판정 재료가 없다 — 그 뒤의 빈 프롬프트는 빈 프롬프트 규칙(한 번)대로 답한다
+  r = await kiOpen([['Password: '], { instr: 'Enter the code from your authenticator app.', ps: [] }, ['']]);
+  assert.deepEqual([r.ok, r.got.filter((x) => x).length], [true, 2], '프롬프트 없는 대화의 안내는 보이지 않는다(한계 — 문서)');
+  r = await kiOpen([['Password: '], [`${'Notice: authorized use only. '.repeat(8)}\nPassword: `]]);
+  assert.deepEqual([r.ok, r.got.length], [true, 2], '안내가 접힌 긴 프롬프트의 끝 Password(25회차 판: 막힘 — 보내지 않는 쪽)');
+  r = await kiOpen([['Password: '], ['', '', '']]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '한 대화의 빈 프롬프트 셋(25회차 판: 셋 다 답함)');
+  const t0 = process.hrtime.bigint(); for (let i = 0; i < 2000; i += 1) SX.isCodePrompt(`${'a '.repeat(50000)}otp`); assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 3000, '긴 입력도 400자로 묶인다');
+});
+
 test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코드 낱말(one-time · OATH · 2차 · MOTP …)은 거르고, 계정 · 호스트 이름 속 code · token · otp 는 이름으로 본다', () => {
   const rows = [
     ['Password: ', true], ['Verification code: ', false], ["One-time password (OATH) for `root': ", false], ['One Time Password: ', false], ['Enter your one-time password: ', false],

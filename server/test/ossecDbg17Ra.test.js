@@ -527,7 +527,8 @@ const twoStep = (prompt) => (ctx, st) => {
   return ctx.reject(['password']);
 };
 test('R16-L2 — 부분 성공 뒤 k-i 는 비밀번호를 묻는 프롬프트에만 답한다: OTP · Passcode · PIN 은 보내지 않고 인증 실패(SSH_SECOND_FACTOR) · Password 둘째 요소는 답함 · 첫 요소 k-i 는 그대로', async () => {
-  for (const [t, want] of [['Password: ', true], ['passwd:', true], ['비밀번호:', true], ['Verification code: ', false], ['Passcode or option (1-3): ', false], ['Password and OTP code:', false], ['Enter PIN: ', false], ['Token:', false], ['', false], [null, false], ['x'.repeat(5000) + 'password', false]]) {
+  // 26회차(반증 R26-L2): 긴 글은 앞 200자와 뒤 200자를 함께 본다(접힌 프롬프트 — 안내 + 줄바꿈 + 'Password:') · 가운데는 보지 않는다 — 길이는 400자로 묶인다(선형)
+  for (const [t, want] of [['Password: ', true], ['passwd:', true], ['비밀번호:', true], ['Verification code: ', false], ['Passcode or option (1-3): ', false], ['Password and OTP code:', false], ['Enter PIN: ', false], ['Token:', false], ['', false], [null, false], ['x'.repeat(5000) + 'password', true], ['password' + 'x'.repeat(5000), true], ['x'.repeat(2500) + 'password' + 'x'.repeat(2500), false]]) {
     assert.equal(SX.isPasswordPrompt(t), want, String(t).slice(0, 40));
   }
   for (const p of ['Verification code: ', 'Passcode or option (1-3): ', 'Enter PIN: ']) {
