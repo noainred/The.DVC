@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>서비스 인벤토리 — Hyper-V 구성원</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+h1,h2,h3,p{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mu{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.ok{background:rgba(34,197,94,.14);color:#86efac}.warn{background:rgba(245,158,11,.16);color:#fcd34d}.gray{background:rgba(139,155,180,.14);color:#aebbd0}.hv{background:rgba(34,211,238,.14);color:#67e8f9}.vc{background:rgba(59,130,246,.18);color:#93c5fd}.bm{background:rgba(168,85,247,.18);color:#d8b4fe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{text-align:left;font-size:11.5px;font-weight:600;color:#8b9bb4;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:10px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle}
+.t tbody th{background:transparent;color:#e6edf6;font-size:13px;white-space:normal}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.tr{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;min-width:0;font-size:12.5px}
+.tr.sel{background:rgba(59,130,246,.18);outline:1px solid rgba(59,130,246,.55)}
+.st{flex:1 1 150px;min-width:0;border:1px solid #243049;border-radius:10px;background:#0f1626;padding:9px 11px;display:flex;flex-direction:column;gap:3px}
+.st.off{opacity:.82;border-style:dashed}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+    <div style="flex: 1 1 320px; min-width: 0">
+      <p class="mu" style="font-size: 12px">도구 › 서비스 인벤토리</p>
+      <h1 style="font-size: 22px; font-weight: 800">KR1 › ERP</h1>
+      <p class="mu" style="font-size: 12.5px">구성원 54 — vCenter VM 41 · Hyper-V VM 9 · 베어메탈 4 · 영향 호스트 7</p>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <button class="btn on" type="button">전체 54</button>
+      <button class="btn" type="button">vCenter 41</button>
+      <button class="btn" type="button">Hyper-V 9</button>
+      <button class="btn" type="button">베어메탈 4</button>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+
+    <nav class="card" aria-label="법인과 서비스" style="flex: 1 1 230px; max-width: 280px; padding: 10px; display: flex; flex-direction: column; gap: 2px">
+      <div class="tr" style="font-weight: 700">KR1 <span class="mu mono" style="font-weight: 400; margin-left: auto">602</span></div>
+      <div class="tr sel" style="padding-left: 24px">ERP <span class="tag hv" style="margin-left: auto">HV 9</span><span class="mono">54</span></div>
+      <div class="tr" style="padding-left: 24px">MES <span class="tag hv" style="margin-left: auto">HV 14</span><span class="mono">88</span></div>
+      <div class="tr" style="padding-left: 24px">그룹웨어 <span class="mono" style="margin-left: auto">37</span></div>
+      <div class="tr" style="padding-left: 24px">파일 서버 <span class="tag hv" style="margin-left: auto">HV 22</span><span class="mono">29</span></div>
+      <div class="tr" style="padding-left: 24px; color: #fcd34d">미지정 <span class="tag warn" style="margin-left: auto">HV 17</span><span class="mono">63</span></div>
+      <div class="tr mu" style="padding-left: 24px; font-size: 12px">서비스 12개 더</div>
+      <div class="tr mu" style="font-weight: 700">PL1 <span class="mono" style="font-weight: 400; margin-left: auto">140</span></div>
+      <div class="tr mu" style="font-weight: 700">US-E <span class="mono" style="font-weight: 400; margin-left: auto">255</span></div>
+      <p class="mu" style="font-size: 11.5px; padding: 8px 10px 4px">Hyper-V VM 은 등록할 때 고른 법인 아래에 들어갑니다.</p>
+    </nav>
+
+    <div style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+
+      <div class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <h2 style="font-size: 13.5px; font-weight: 700">소속을 정하는 순서 — Hyper-V VM 에 걸리는 단계</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <div class="st"><b>1. 고정</b><span class="mu" style="font-size: 11.5px">사람이 정한 소속</span><span class="tag ok" style="align-self: flex-start">Hyper-V 적용</span></div>
+          <div class="st off"><b>2. vCenter 폴더 규칙</b><span class="mu" style="font-size: 11.5px">Hyper-V 에는 폴더가 없음</span><span class="tag gray" style="align-self: flex-start">건너뜀</span></div>
+          <div class="st off"><b>3. 스캔 엔트리 라벨</b><span class="mu" style="font-size: 11.5px">베어메탈 전용</span><span class="tag gray" style="align-self: flex-start">건너뜀</span></div>
+          <div class="st off"><b>4. vSphere 태그</b><span class="mu" style="font-size: 11.5px">Hyper-V 에는 태그가 없음</span><span class="tag gray" style="align-self: flex-start">건너뜀</span></div>
+          <div class="st"><b>5. 이름 규칙</b><span class="mu" style="font-size: 11.5px">접두 · 접미 · 포함</span><span class="tag ok" style="align-self: flex-start">Hyper-V 적용</span></div>
+        </div>
+        <p class="mu" style="font-size: 12px">순서와 판정 코드는 지금 그대로입니다. vCenter VM 과 베어메탈의 소속은 바뀌지 않습니다.</p>
+      </div>
+
+      <div class="card" style="overflow-x: auto">
+        <table class="t" style="min-width: 860px">
+          <thead>
+            <tr>
+              <th scope="col" style="width: 22%">이름</th>
+              <th scope="col" style="width: 12%">종류</th>
+              <th scope="col" style="width: 15%">플랫폼</th>
+              <th scope="col" style="width: 19%">소속 근거</th>
+              <th scope="col" style="width: 8%; text-align: right">vCPU</th>
+              <th scope="col" style="width: 9%; text-align: right">메모리</th>
+              <th scope="col" style="width: 8%; text-align: right">CPU</th>
+              <th scope="col" style="width: 7%">백업</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; border-bottom: 1px solid #1f2a40; font-weight: 600"><a href="Detail.dc.html">erp-db-kr1-02</a></th>
+              <td><span class="tag hv">Hyper-V VM</span></td><td>HVC-KR1</td><td>이름 규칙 — 접두 ‘erp-’</td>
+              <td class="mono" style="text-align: right">8</td><td class="mono" style="text-align: right">24 GB</td><td class="mono" style="text-align: right">61%</td><td class="mu">해당 없음</td>
+            </tr>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; border-bottom: 1px solid #1f2a40; font-weight: 600"><a href="Detail.dc.html">erp-app-kr1-01</a></th>
+              <td><span class="tag hv">Hyper-V VM</span></td><td>HVC-KR1</td><td>이름 규칙 — 접두 ‘erp-’</td>
+              <td class="mono" style="text-align: right">4</td><td class="mono" style="text-align: right">16 GB</td><td class="mono" style="text-align: right">22%</td><td class="mu">해당 없음</td>
+            </tr>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; border-bottom: 1px solid #1f2a40; font-weight: 600"><a href="Detail.dc.html">sap-router-kr1</a></th>
+              <td><span class="tag hv">Hyper-V VM</span></td><td>HVC-KR1</td><td>고정 — kim.admin</td>
+              <td class="mono" style="text-align: right">2</td><td class="mono" style="text-align: right">4 GB</td><td class="mono" style="text-align: right">6%</td><td class="mu">해당 없음</td>
+            </tr>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; border-bottom: 1px solid #1f2a40; font-weight: 600"><a href="#">erp-web-kr1-011</a></th>
+              <td><span class="tag vc">vCenter VM</span></td><td>VC-KR1</td><td>폴더 규칙 — /ERP/prod</td>
+              <td class="mono" style="text-align: right">4</td><td class="mono" style="text-align: right">16 GB</td><td class="mono" style="text-align: right">34%</td><td><span class="tag ok">어제</span></td>
+            </tr>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; border-bottom: 1px solid #1f2a40; font-weight: 600"><a href="#">erp-batch-kr1-03</a></th>
+              <td><span class="tag vc">vCenter VM</span></td><td>VC-KR1</td><td>태그 — service: ERP</td>
+              <td class="mono" style="text-align: right">8</td><td class="mono" style="text-align: right">32 GB</td><td class="mono" style="text-align: right">48%</td><td><span class="tag ok">어제</span></td>
+            </tr>
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 12px; font-weight: 600"><a href="#">erp-dbrac-kr1-a</a></th>
+              <td><span class="tag bm">베어메탈</span></td><td>iDRAC</td><td>스캔 엔트리 라벨 — ERP</td>
+              <td class="mono" style="text-align: right">64</td><td class="mono" style="text-align: right">512 GB</td><td class="mono" style="text-align: right">29%</td><td class="mu">해당 없음</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="mu" style="font-size: 12px">구성원 48행 더 있음 · 사용률 합계는 법인 사용률 화면과 같은 계산입니다(꺼진 VM 제외 · 못 읽은 값은 따로 셈)</p>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 12px">
+        <div class="card" style="flex: 1 1 340px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><h2 style="font-size: 13.5px; font-weight: 700; flex: 1 1 auto">미지정 묶음 — Hyper-V</h2><span class="tag warn">17대</span></div>
+          <p style="font-size: 12.5px">HVC-KR1 에서 어느 규칙에도 걸리지 않은 VM 입니다.</p>
+          <p class="mono mu" style="font-size: 11.5px">win-test-0412 · legacy-fs-kr1 · tmp-mig-07 · 그 밖 14대</p>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <button class="btn pri" type="button">서비스에 연결</button>
+            <button class="btn" type="button">이름 규칙 만들기</button>
+          </div>
+        </div>
+        <div class="card" style="flex: 1 1 340px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><h2 style="font-size: 13.5px; font-weight: 700; flex: 1 1 auto">영향 호스트 — Hyper-V</h2><span class="tag gray">구성원 아님</span></div>
+          <p style="font-size: 12.5px"><b>hv-kr1-02</b> — ERP VM 5대가 올라가 있습니다. 함께 떠받치는 서비스: MES · 파일 서버</p>
+          <p style="font-size: 12.5px"><b>hv-kr1-01</b> — ERP VM 4대</p>
+          <p class="mu" style="font-size: 12px">Hyper-V 호스트는 서비스 태그로 iDRAC 서버와 맞춰 가상화 호스트로 분류합니다. ESXi 호스트와 같은 취급이라 베어메탈 구성원으로 두 번 세지 않습니다.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":820}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

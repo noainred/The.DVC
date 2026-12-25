@@ -20,6 +20,8 @@ export const REASON_TEXT = Object.freeze({
   'placement-unknown': 'vSphere 위치를 따라가지 못함(vApp 안 VM 등) — 고정으로만 넣을 수 있습니다',
   'tags-unchecked': '태그를 읽지 못함(확인 안 됨) · 폴더 규칙 없음',
   'tag-unmapped': '태그 값에 맞는 서비스 없음',
+  // v3.133: Hyper-V VM 은 폴더 · 태그가 없다 — 이름 규칙에 맞지 않으면 고정으로만 넣는다
+  'hyperv-no-name-rule': 'Hyper-V VM — 맞는 이름 규칙 없음(폴더 · 태그가 없어 이름 규칙이나 고정으로 넣습니다)',
   'no-scan-entry': '스캔 엔트리 없음(수동 등록)',
   'scan-entry-unknown': '보고된 스캔 엔트리를 중앙 등록부에서 찾지 못함(엣지가 따로 만든 엔트리 등)',
   'scan-entries-unread': '스캔 대역(엔트리) 등록부를 읽지 못해 스캔 라벨을 확인하지 못함(확인 안 됨)',
@@ -65,6 +67,7 @@ export const GROUP_TITLE = Object.freeze({
   entry: (g) => `스캔 엔트리 ${g.entry?.range || `#${String(g.value).slice(0, 8)}`} — 라벨 없음`,
   scan: (g) => `스캔 라벨 ‘${g.value}’ — 서비스 없음`,
   placement: () => 'vSphere 위치 모름(vApp 안 VM 등)',
+  hyperv: () => 'Hyper-V VM — 맞는 이름 규칙 없음',
   manual: (g) => (g.value === 'old-source' ? '스캔 엔트리 id 를 보내지 않는 구버전 엣지·수집 서버 — 최신 버전으로 올리면 엔트리로 묶입니다'
     : g.value === 'unknown-entry' ? '중앙 등록부에 없는 스캔 엔트리(엣지가 따로 만든 엔트리 등)'
       : g.value === 'entries-unread' ? '스캔 대역(엔트리) 등록부를 읽지 못함 — 스캔 라벨을 확인하지 못했습니다(읽히면 다시 묶입니다)'
@@ -347,7 +350,7 @@ export function groupActions(g) {
   if (g.kind === 'tag') return { link: '연결', op: 'alias.add', aliasKind: 'tag' };
   if (g.kind === 'scan') return { link: '연결', op: 'alias.add', aliasKind: 'scan' };
   if (g.kind === 'entry') return { link: '연결', op: 'scan.label' };
-  if (g.kind === 'placement' || g.kind === 'manual') return { pinOnly: true };
+  if (g.kind === 'placement' || g.kind === 'manual' || g.kind === 'hyperv') return { pinOnly: true }; // Hyper-V 묶음은 연결할 폴더 · 태그가 없다
   return { none: true };
 }
 

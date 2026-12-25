@@ -57,6 +57,7 @@ const KeyVaultSettings = lazy(() => import('./KeyVaultSettings.jsx')); // 키볼
 import About from './About.jsx';
 import { copyText as copyToClipboard } from '../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 import HorizonAdmin from './HorizonAdmin.jsx'; // v2.685
+const HyperVAdmin = lazy(() => import('./HyperVAdmin.jsx')); // v3.133 Hyper-V 등록(법인별 클러스터 · 독립 호스트 — SSH 로 읽기만)
 const IsiduSettingsPage = lazy(() => import('./tools/IsiduSettingsPage.jsx')); // v2.740 아이실론 수집 대상 설정(슈퍼 관리자 전용)
 const GuestPartSettings = lazy(() => import('./tools/GuestPartSettings.jsx')); // v2.749 게스트 파티션 사용률 — 조회 주기·임계·무시 규칙·메일
 const VeeamSettings = lazy(() => import('./VeeamSettings.jsx')); // v2.751 Veeam 백업 서버(vCenter 별 · 중앙 또는 그 법인 엣지가 읽음)
@@ -75,6 +76,7 @@ const SUB = [
   { k: 'datacenter-admin', label: 'DataCenter(법인)', C: DatacenterAdmin, group: 'infra', desc: '법인을 만들고 vCenter · iDRAC 장비를 그 아래로 배정합니다. 화면 곳곳의 법인 필터 · 지도 배치 · 표시 순서가 이 정의를 따릅니다.' },
   { k: 'vcenter-admin', label: 'vCenter 등록·관리', C: VCenterAdmin, group: 'infra', desc: '수집할 vCenter 의 주소 · 계정 · 타임아웃 · 수집 켜기/끄기 · 지도 좌표를 등록하고 고칩니다.' },
   { k: 'vcenter-test', label: 'vCenter 연결 테스트', C: VCenterConnTest, group: 'infra', desc: '등록된 vCenter 로 TCP → TLS → API 로그인까지 차례로 시도해 어디서 막히는지 보여 줍니다.' },
+  { k: 'hyperv-admin', label: 'Hyper-V 등록·관리', C: HyperVAdmin, group: 'infra', desc: 'Windows Hyper-V 호스트 · 클러스터를 법인(vCenter)에 붙여 등록합니다 — SSH 로 호스트와 VM 목록을 읽어 Platform 과 서비스 인벤토리에 보여 줍니다(조회만).' },
   { k: 'nsx-admin', label: 'NSX 관리', C: NsxAdmin, group: 'infra', desc: 'NSX Manager 를 등록해 논리 스위치 · 라우터 · 방화벽 정보를 수집합니다.' },
   { k: 'horizon-admin', label: 'Horizon 연결 서버', C: HorizonAdmin, group: 'infra', desc: 'Horizon Connection Server 를 등록합니다 — 라이선스 만료 · 현재 사용자(VDI) · 앱 사용 현황이 함께 씁니다.' }, // v2.685: 라이선스 만료 도구 안에만 있던 등록을 설정에도
   { k: 'idrac-admin', label: 'iDRAC 서버 등록', C: IdracAdmin, group: 'infra', desc: 'Dell iDRAC 장비를 등록하거나 IP 대역 스캔으로 찾아 전력 · 온도 · 하드웨어 정보를 수집합니다.' },

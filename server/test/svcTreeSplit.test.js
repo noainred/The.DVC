@@ -88,7 +88,7 @@ test('VM 백업 합계 — 됨 + 모름 + 이어지지 않음 + 안 됨 = VM · 
 test('VM 백업 합계 — 템플릿 · vCLS 는 세지 않는다: 분모가 Backup › Summary 와 같고, 백업된 템플릿도 어느 수에 들지 않으며, 합친 줄 · 꺼진 VM 의 몫도 같다', async () => {
   const s = emptyStat(); const d = (bk, sys, on = true) => ({ kind: 'vm', on, off: !on, bk, sys });
   for (const [bk, sys, on] of [[{ v: true, b: true }, true, false], [{ v: null }, true, true], [{}, true, true], [{ v: false }, true, false], [{ v: true }, false, true], [{ v: false }, false, false]]) addVm(s, d(bk, sys, on));
-  assert.deepEqual(packStat(s, new Set()).k, [1, 1, 0, 0, 0, 0, 4]); assert.deepEqual(packStat(s, new Set()).ko, [0, 0, 0, 0, 0, 0, 2]); assert.equal(s.a.n, 6, 'VM 수에는 그대로 센다(결정 14)');
+  assert.deepEqual(packStat(s, new Set()).k, [1, 1, 0, 0, 0, 0, 4, 0]); assert.deepEqual(packStat(s, new Set()).ko, [0, 0, 0, 0, 0, 0, 2, 0]);   // 끝 칸 = Hyper-V VM(v3.136 — 백업을 대조하지 않아 분모에서 뺀다) assert.equal(s.a.n, 6, 'VM 수에는 그대로 센다(결정 14)');
   const sum = mergeStat(mergeStat(emptyStat(), s), s); assert.deepEqual([sum.a.kSys, sum.f.kSys, sum.a.kOk], [8, 4, 2]);
   const odd = [vm('vc-a', 1, 'g2'), vm('vc-a', 2, 'g2', { template: true, powerState: 'POWERED_OFF' }), vm('vc-a', 3, 'g2', { name: 'vCLS-4c4c4544-0001' }), vm('vc-a', 4, 'g2', { name: 'VCLS (1)', powerState: 'POWERED_OFF' }), vm('vc-a', 5, 'g3', { name: 'my-vcls' }), vm('vc-a', 6, 'g3', { template: 'true' }), vm('vc-c', 7, 'g1', { template: true })];
   reset({ vms: odd }); const t = await get(''); const n = (list) => vmScope(list).vms.length; const of = (x) => x.v[0] - x.k[6];

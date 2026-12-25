@@ -132,14 +132,14 @@ const ASIS = {
     'edge-vc-defaults.json',   // v3.109 엣지별 vCenter 자동 등록 기본값(법인 · 지역 · 자동 — 비밀 없음 · 관리자가 정한 값 · 법인 전환 3단계)
     'asset-mail.json'],   // v3.85 인프라 자산 주간 메일 설정(일정 · 담당자 주소 · 판본 — 비밀 없음 · 회차 기록은 asset-mail-state.json — 지금 것 유지)
   '등록부 · 자격증명 — 접속처와 비밀이 같은 판본으로 함께 돌아온다(복원의 목적 · 등록 · 수정이 본인 OTP 가 아니다)': [
-    'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json',
+    'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json', 'hyperv.json',
     'sanswitch-devices.json', 'storage-devices.json', 'veeam-servers.json', 'veeam-em.json', 'relay-topology.json', 'remote-access.json', 'mail.json', 'llm.json', 'bareos.json', 'nfs-mounts.json',
     'rma-agents.json', 'rma-settings.json', 'central-agent-users.json', 'central-agent-gpu-guest.json', 'focusmon-targets.json'],
   '사용자 데이터 — 글 · 이슈 · 표시(되돌리는 것이 복원의 목적)': [
     'board.json', 'notices.json', 'issues.json', 'issue-sprints.json', 'issue-filters.json', 'issue-inbox.json', 'wiki.json', 'wiki-user.json', 'attachments.json', 'backup-marks.json',
     'service-map-pins.json', 'bm-folders-assign.json', 'svc-tree.json', 'release-notes.json', 'bm-perf-annotations.json'],
   '수집 사본 · 캐시 — 다음 수집 · 엣지 push 가 덮는다(수집 · 수신 시각이 함께 실려 지금 값으로 읽히지 않는다)': [
-    'agent-results.json', 'central-agent-cvp.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json', 'central-agent-storage.json', 'central-fleet.json', 'central-pdu.json',
+    'agent-results.json', 'central-agent-cvp.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json', 'central-agent-storage.json', 'central-fleet.json', 'central-pdu.json', 'central-hyperv.json',
     'central-unsupported-servers.json', 'idrac-inventory.json', 'idrac-sensor-cache.json', 'os-inventory.json', 'sanswitch-latest.json', 'storage-latest.json', 'veeam-em-latest.json',
     'veeam-em-vms.json', 'veeam-latest.json', 'veeam-vc-accounts.json', 'veeam-portal-vms.json', 'bareos-policy.json', 'storage-nodeload-ring.json', 'storage-inspect-ring.json',
     'ipam-scan-agents.json', 'ipam-changes.json', 'maintenance-stats.json', 'focusmon-keys.json', 'active-sessions.json',
