@@ -241,7 +241,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
   // 17회차(R16-L2): 부분 성공 뒤의 keyboard-interactive 인가(한 번만 처리기가 표지) · 비밀번호가 아닌 것을 물어 답하지 않고 끝냈나
   let afterPartial = false;
   let secondFactorRefused = '';   // '' | 'partial'(부분 성공 뒤) | 'first'(첫 대화 — 보내지 않음) | 'later'(둘째 대화부터 — 비밀번호는 보냄)
-  let kiAsked = 0;                // 19회차(결정 ③): 이 접속에서 프롬프트가 하나 이상인 keyboard-interactive 대화 수(안내만 있는 대화는 세지 않는다)
+  let kiAsked = 0; let emptyAnswered = 0;   // emptyAnswered — 25회차 R25-L1: 판정한 대화에서 빈 프롬프트에 답한 수(한 번까지)                // 19회차(결정 ③): 이 접속에서 프롬프트가 하나 이상인 keyboard-interactive 대화 수(안내만 있는 대화는 세지 않는다)
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('SSH 접속 취소(타임아웃)'));
@@ -321,13 +321,17 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   24회차(반증 R24-M1 — 실제 ssh2 서버로 재현 · 사용자 결정 2026-12-25 '좁게'): 병합 첫 판은 '코드 낱말이 있는 것만 답하지 않음' 이라 둘째 대화의 PIN · Response · Answer ·
       //   'Press enter when approved' 자리와 한 대화의 [Username, Password] 이름 칸에도 비밀번호가 나갔다([Password][PIN][PIN][PIN] 이면 한 로그인에 넷). K1 ~ K3 에 필요한 것은 빈 프롬프트까지다.
       //   대가: 둘째 대화에 낯선 안내 글을 묻는 장비는 막힌다('2단계 인증 서버' 로 보임 — 보내지 않는 쪽). 부분 성공 뒤는 17회차 그대로 비밀번호 프롬프트에만.
-      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && String(p?.prompt ?? '').trim() === '');
-      if (judge && !prompts.every(answerable)) {
+      //   25회차(반증 R25-M1 — 재현): 제목(name) · 안내(instructions)도 본다 — 코드를 묻는 말이 안내에 있고 프롬프트가 비면(또는 'Password:') 비밀번호로 답했다.
+      //   R25-L1: 빈 프롬프트 답은 한 접속에 한 번만(K1 의 두 단계 서버는 한 번) — [Password][''][''][''] 이면 한 로그인에 넷 나갔다. 비밀번호 낱말이 든 되묻기는 main 이 알고 둔 그대로.
+      const empty = (p) => String(p?.prompt ?? '').trim() === '';
+      const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && empty(p) && emptyAnswered < 1);
+      if (judge && (!prompts.every(answerable) || isCodePrompt(`${String(name ?? '').slice(0, 100)} ${String(instr ?? '').slice(0, 200)}`))) {
         secondFactorRefused = afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }
         return;
       }
+      if (judge && prompts.some(empty)) emptyAnswered += 1;
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
       if (prompts.length && !go()) return;   // 답하지 않고 끊었다

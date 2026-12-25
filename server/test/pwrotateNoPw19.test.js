@@ -57,13 +57,17 @@ const onAuth = (x, setWho) => {
   const u = users.get(x.username); setWho(x.username); seen.push(`${x.username}|${x.method}`);
   if (!u) return x.reject(['password']);
   if (u.mode === 'none') return x.accept();
-  if (u.mode === 'ki') {
-    if (x.method !== 'keyboard-interactive') return x.reject(['keyboard-interactive']);
+  if (u.mode === 'ki' || u.mode === 'pki') {
+    // pki — 25회차: AuthenticationMethods password,keyboard-interactive(비밀번호가 맞으면 부분 성공 뒤 k-i) · 대화는 프롬프트 배열이거나 { title, instr, ps }(제목 · 안내 글)
+    if (u.mode === 'pki' && x.method === 'password') return x.password === u.pw ? x.reject(['keyboard-interactive'], true) : x.reject(['password']);
+    if (x.method !== 'keyboard-interactive') return x.reject([u.mode === 'pki' ? 'password' : 'keyboard-interactive']);
     const rounds = u.ki || []; let i = 0;
     const next = () => {
       if (i >= rounds.length) return u.kiAccept ? x.accept() : x.reject(['keyboard-interactive']);
-      const ps = rounds[i++].map((p) => ({ prompt: p, echo: false }));
-      return x.prompt(ps, (ans) => { kiGot.push((ans || []).map((a) => (a === u.pw ? '<비밀번호>' : a ? '<다른 값>' : '<빈 답>'))); next(); });
+      const r = rounds[i++]; const list = Array.isArray(r) ? r : r.ps;
+      const ps = list.map((p) => ({ prompt: p, echo: false }));
+      const done = (ans) => { kiGot.push((ans || []).map((a) => (a === u.pw ? '<비밀번호>' : a ? '<다른 값>' : '<빈 답>'))); next(); };
+      return Array.isArray(r) ? x.prompt(ps, done) : x.prompt(ps, r.title || '', r.instr || '', done);
     };
     return next();
   }
@@ -322,10 +326,10 @@ test('P13 — 검증 대기의 까닭은 경유 거부 > 장부 보류 > 묻지 
 
 /* ══════════════════ 결정 ③ — 첫 요소 keyboard-interactive 의 프롬프트 판정(sshExec 한 번만 모드) ══════════════════ */
 
-const kiOpen = async (rounds, { accept = true, pw = 'Real#1', password = 'Real#1' } = {}) => {
-  reset({ root: { mode: 'ki', ki: rounds, kiAccept: accept, pw } });
+const kiOpen = async (rounds, { accept = true, pw = 'Real#1', password = 'Real#1', mode = 'ki', single = true, maySend = undefined } = {}) => {
+  reset({ root: { mode, ki: rounds, kiAccept: accept, pw } });
   let told = 0; let err = null; let ok = false;
-  try { await SX.withSsh({ host: '127.0.0.1', port: PORT, username: 'root', password, readyTimeout: 8000, singlePasswordAttempt: true, onPasswordSent: () => { told += 1; } }, async () => { ok = true; return {}; }); } catch (e) { err = e; }
+  try { await SX.withSsh({ host: '127.0.0.1', port: PORT, username: 'root', password, readyTimeout: 8000, singlePasswordAttempt: single, ...(maySend ? { maySend } : {}), onPasswordSent: () => { told += 1; } }, async () => { ok = true; return {}; }); } catch (e) { err = e; }
   return { told, err, ok, got: kiGot.map((x) => x.join('+')) };
 };
 
@@ -388,6 +392,30 @@ test('결정 ③ chSsh · 엔진 — 코드를 함께 물은 첫 대화는 more-
   const t2 = await runTarget(ch, T({ tries: [{ account: 'root', fp: 'fprootREAL01', value: 'Real#1' }], want: { root: true, login: true } }), 'precheck');
   assert.equal(t2.attempts.some((x) => x.result === 'reject'), false, `거부로 적지 않는다 — ${JSON.stringify(t2.attempts)}`);
   assert.equal(t2.state, 'unreachable');
+});
+
+test('25회차 R25-M1 · L1 · L3 — 제목 · 안내 글의 코드 낱말도 본다 · 빈 프롬프트 답은 한 접속에 한 번 · 부분 성공 뒤 빈 프롬프트 · 공백만 · maySend 만 넘긴 호출부', async () => {
+  let r;
+  // M1: 안내 글에 코드를 묻는 말 + 빈 프롬프트(또는 'Password:') — 둘째 대화 · 여러 프롬프트에서 답하지 않는다(24회차 판: 비밀번호로 답함)
+  r = await kiOpen([['Password: '], { instr: 'Enter the code from your authenticator app.', ps: [''] }]);
+  assert.deepEqual([r.ok, r.told, r.got.length], [false, 1, 1], `안내의 코드 요청 — ${JSON.stringify(r.got)}`);
+  r = await kiOpen([['Password: '], { title: 'OTP', ps: [''] }]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '제목 OTP');
+  r = await kiOpen([['Password: '], { instr: 'Enter your one-time code', ps: ['Password: '] }]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '안내의 일회용 코드 + Password 프롬프트');
+  r = await kiOpen([['Password: '], { instr: 'Local authentication failed, trying LDAP.', ps: ['Password: '] }]);
+  assert.deepEqual([r.ok, r.got.length], [true, 2], '코드 낱말 없는 안내는 그대로(K1 의 두 단계 서버)');
+  // L1: 빈 프롬프트 답은 한 접속에 한 번(판정한 대화) — [Password][''][''][''] 이 비밀번호 넷이었다
+  r = await kiOpen([['Password: '], [''], [''], ['']]);
+  assert.deepEqual([r.ok, r.got.length], [false, 2], `빈 프롬프트 되묻기 — ${JSON.stringify(r.got)}(24회차 판: 넷)`);
+  r = await kiOpen([['Password: '], ['   ']], {});
+  assert.deepEqual([r.ok, r.got.length], [true, 2], '공백만인 프롬프트도 빈 것(L3 A2)');
+  // L3 A1: 부분 성공 뒤의 빈 프롬프트는 답하지 않는다(17회차 그대로 비밀번호 프롬프트만)
+  r = await kiOpen([['']], { mode: 'pki' });
+  assert.deepEqual([r.ok, r.got], [false, []], `부분 성공 뒤 빈 프롬프트 — ${JSON.stringify(r.got)}`);
+  // L3 A3: maySend 만 넘긴 호출부도 같은 판정(24회차 R24-L2 — 지금 닿는 호출부는 없다 · 안전장치)
+  r = await kiOpen([['Verification code: ']], { mode: 'pki', single: false, maySend: () => true });
+  assert.deepEqual([r.ok, r.got], [false, []], `maySend 만 — 부분 성공 뒤 코드 자리에 보내지 않는다 · ${JSON.stringify(r.got)}`);
 });
 
 test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코드 낱말(one-time · OATH · 2차 · MOTP …)은 거르고, 계정 · 호스트 이름 속 code · token · otp 는 이름으로 본다', () => {
