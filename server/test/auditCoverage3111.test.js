@@ -198,7 +198,7 @@ const NO_CHANGE_BASELINE = {
   'routes/admin/edgeMove.js': 1,
   'routes/admin/horizonAssign.js': 6,
   'routes/admin/hostAccess.js': 4,
-  'routes/admin/hyperv.js': 3,   // v3.135 접속 시험 · 지금 수집 · 전체 수집(바뀌는 레코드가 없는 실행) — 등록 · 수정 · 삭제는 전 · 후 값을 싣는다
+  'routes/admin/hyperv.js': 3,   // v3.136 접속 시험 · 지금 수집 · 전체 수집(바뀌는 레코드가 없는 실행) — 등록 · 수정 · 삭제는 전 · 후 값을 싣는다
   'routes/admin/idracCore.js': 2,
   'routes/admin/idracScan.js': 8,
   'routes/admin/localCollector.js': 1,

@@ -9,6 +9,7 @@ export const RECON_OPTIONS = Object.freeze([
   { k: 'scan', label: '스캔만(수동 확인)', count: 'scan' },
   { k: 'manual', label: '수동 등록', count: 'manual' },
   { k: 'conflict', label: '충돌', count: 'conflict' },
+  { k: 'dupsame', label: '중복(한 vCenter 안)', count: 'dupSameRows', conditional: true }, // v3.135: 현황 '중복' 칸(그 칸은 주소 수) — 고르기의 수는 다른 항목처럼 행 수
   { k: 'macalert', label: '충돌 의심 · MAC 변경', count: 'macAlert', conditional: true },
   { k: 'dnsbad', label: 'DNS 불일치', count: 'dnsBad', conditional: true },
   { k: 'reserved', label: '예약 만료 · 임박', count: 'reserved' },
@@ -31,4 +32,15 @@ export const ROW_OPTIONS = Object.freeze([
 export function reconLabel(opt, n) {
   const v = typeof n === 'number' && Number.isFinite(n) ? n : null;
   return v == null ? opt.label : `${opt.label} (${v.toLocaleString()})`;
+}
+
+/**
+ * IP 주소 탭 검색어 판정(소문자 term) — 목록 필터와 현황 머리줄 찾기(서비스 태그 창을 열지 말지)가 같은 판정을 쓴다(v3.135 재반증 R1 —
+ * 예전에는 머리줄이 칸 다섯만 보고 목록은 열 칸을 봐 label · 메모에만 있는 글자에도 '못 찾음' 창이 떴다).
+ */
+export function rowMatchesTerm(r, term) {
+  if (!term) return true;
+  if (String(r?.ip || '').includes(term)) return true;
+  for (const k of ['ownerName', 'hostName', 'netName', 'ipPurpose', 'requester', 'assigner', 'label', 'owner_', 'note']) if (String(r?.[k] || '').toLowerCase().includes(term)) return true;
+  return false;
 }

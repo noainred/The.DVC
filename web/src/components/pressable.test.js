@@ -23,7 +23,7 @@ describe('pressable', () => {
   });
   it('소스 계약 — 허브 vCenter 카드 · primitives Kpi 가 pressable 을 쓰고 포커스 CSS 가 있다(v3.19.0: KPI 카드 3장 · 법인별 비교 표는 걷어냈다)', () => {
     const vc = fs.readFileSync(new URL('../views/VCenters.jsx', import.meta.url), 'utf8');
-    expect((vc.match(/\{\.\.\.pressable\(/g) || []).length).toBe(2);   // vCenter 카드 + Hyper-V 카드(v3.135 — 키보드로도 열린다)
+    expect((vc.match(/\{\.\.\.pressable\(/g) || []).length).toBe(2);   // vCenter 카드 + Hyper-V 카드(v3.136 — 키보드로도 열린다)
     expect(vc).not.toMatch(/className="card (kpi|vc-card)"[^\n]*\sonClick=/);   // 카드는 onClick 직접 금지 — pressable 로
     const pr = fs.readFileSync(new URL('./primitives.jsx', import.meta.url), 'utf8');
     expect(pr).toMatch(/\{\.\.\.pressable\(onClick\)\}/); expect(pr).not.toMatch(/onKeyDown=\{onClick \?/);
