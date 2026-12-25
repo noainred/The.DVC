@@ -68,7 +68,7 @@ function runStep(value) {
     const r = spawnSync('bash', ['-e', script], { env, encoding: 'utf8', timeout: 20_000 });
     return { status: r.status, out: r.stdout + r.stderr, summary: fs.readFileSync(summary, 'utf8') };
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 }
 

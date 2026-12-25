@@ -239,6 +239,10 @@
   - `secfeed-bundle.yml`(매일 21:17 UTC = 06:17 KST · v3.79 · main 에만 있다)이 **예약 실행 0건 · 수동 실행 0건**이었다 — 기록 26건은 모두 pull_request(만들기만 · 게시하지 않음).
     릴리스 태그 `secfeed-bundle` 도 없었다(404). 게시 잡은 `github.ref == 'refs/heads/main'` 조건이라(예약 실행의 ref = 기본 브랜치) 옛 브랜치에 파일을 옮겨도 게시되지 않는다 —
     기본 브랜치를 main 으로 바꾸는 것 말고는 해결이 없다.
+    ⚠ **정정(같은 날 — 전환 뒤 실측)**: 릴리스가 없던 원인은 기본 브랜치만이 아니었다. 전환 뒤 main 수동 실행(run 51776015769)은 받기 잡 success · 서명 잡 failure —
+    비밀 `SECFEED_SIGNING_KEY` 가 비어 있고 신뢰 키 목록 `server/src/secfeed/secfeed-signing-keys.json` 의 `keys` 가 비어 있다(설계대로의 실패 — `docs/design/secfeed-bundle/README.md` §11 '사용자가 할 일').
+    기본 브랜치 전환은 **예약 실행을 되살릴 뿐**이고(받기 잡이 매일 출처 접속 · 형식을 확인), 게시는 §11(Environment `secfeed-publish` main 전용 규칙 → 전용 키 → 공개키 PR · 포탈 릴리스 → Environment 비밀)이 끝나야 된다.
+    §11 의 Environment 를 **먼저** 만들지 않고 게시 잡이 돌면 GitHub 가 같은 이름을 보호 규칙 없이 만든다 — 수동 실행 전에 §11 을 읽을 것(이번 실행이 그 순서를 어겼을 수 있다 · 그 Environment 의 첫 배포 기록이 이 실행이다).
   - 클라우드 세션은 기본 브랜치를 받아 시작한다 — 옛 코드 · 옛 CLAUDE.md 로 시작했다(v3.112 작업이 v2.914 판에서 시작했다가 main 으로 옮겼다).
     그 클론은 fetch 설정이 옛 브랜치 하나만 따라가 `git fetch origin main` 이 origin/main 을 갱신하지 않았다(`git config --get-all remote.origin.fetch`) —
     `git fetch origin +refs/heads/main:refs/remotes/origin/main` 으로 받는다(`.claude/skills/release/SKILL.md` 3절).
