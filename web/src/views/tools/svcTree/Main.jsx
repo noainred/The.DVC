@@ -108,6 +108,7 @@ export function Main({ title, nav, setNav }) {
   const unfold = useCallback((id) => { const next = unfoldOf(groups, id); if (next !== groups) setGroups(next); }, [groups, setGroups]);
   const onFold = useCallback((id) => { setGroups(foldOf(groups, id)); hop(id, groups.includes(id)); setNav((c) => navTo.arrow(c, id)); }, [groups, setGroups, hop, setNav]);
   // 고른 줄까지의 길을 편다(그 줄이 든 묶음 · 그 위의 줄들) — 묶음은 고른 그때 한 번, **위 줄 하나는 고른 뒤 한 번만**(nav.path 가 장부다). 그 뒤에 사람이 접은 것은 그대로 둔다
+  //   고른 줄이 보이게 맞추는 것(setShown)은 사람이 고른 뒤 그 줄이 처음 나타난 때만 — 자료가 바뀌어 밀려난 때는 목록이 '보고 있었을 때만' 맞춘다(TreeBody watchStep: gen = data · trail = nav.path)
   //   nav.path 는 설정 화면과 같이 쓰는 nav 에 둔다 — 설정에 다녀와도(이 화면이 새로 그려져도) 접어 둔 묶음이 다시 펴지지 않는다. 사람이 고를 때마다 비운다(navTo): 머리를 거쳐 같은 줄을 다시 골라도 편다
   //   판정은 svcTreeSplit.js pathPlan 하나다(순수 함수 — 시험이 표로 본다). **묶음은 사람이 줄을 고른 때(nav.path 가 비어 있다)만 편다** — 열쇠가 위 줄이 달라져 바뀐 것(법인 고르기 · 법인 목록을 잠깐 못 읽음 ·
   //   vCenter 를 못 읽게 됨 · 폴더가 옮겨짐)이면 **새로 생긴 위 줄만** 펴고(고른 뒤 한 번이라도 위 줄이던 것은 사람이 접은 것이다 — 없어졌다 돌아와도) 접어 둔 묶음은 그대로 둔다. 고른 뒤 그 줄이 나타나기 전에 접은 묶음도 그대로다(onFold — navTo.arrow)
@@ -178,7 +179,7 @@ export function Main({ title, nav, setNav }) {
     <div className="svp-pane svp-left">
       <div className="svp-ph"><span>{ph[0]}</span><span>{ph[1]}</span></div>
       {word ? <FoundList found={found} word={word} pick={rowKey} dev={dev} keep="" empty={empty} onPick={onFound} />
-        : <NavTree heads={heads} open={groups} svcs={svcs} rows={rows} pick={rowKey} view={view} off={off} scope={corp} keep={`${rowKey}|${shown}`} jump={jump} onHead={onHead} onFold={onFold} onSvc={onSvc} onSelect={onSelect} onToggle={onToggle} />}
+        : <NavTree heads={heads} open={groups} svcs={svcs} rows={rows} pick={rowKey} view={view} off={off} scope={corp} keep={`${rowKey}|${shown}`} jump={jump} gen={data} trail={nav.path || ''} onHead={onHead} onFold={onFold} onSvc={onSvc} onSelect={onSelect} onToggle={onToggle} />}
       {narrow ? <div className="svp-hint">줄을 누르면 닫히고 아래에 그 자원이 나옵니다</div> : null}
     </div>
   ) : null;

@@ -50,13 +50,31 @@ export function jumpTop({ items, tops, heights, pins, at, open, was = false, top
   const seen = Math.min(end, low) - Math.max(from, top + stick + HEIGHT.head);
   return seen >= Math.min(HEIGHT.row, end - from) ? null : want;
 }
+/** 그 줄이 칸에 온전히 보이는가 — y · b = 줄의 위 · 아래(목록 안의 자리) · top · h = 스크롤 자리와 칸의 높이 · hid = 붙은 머리가 가리는 높이 [위, 아래]. 고른 줄 맞춤(keep)과 '보고 있었는가'(watchStep)가 이 판정 하나를 쓴다. */
+export const rowSeen = ({ y, b, top, h, hid = FREE }) => !(y < top + 4 + hid[0] || b > top + h - 4 - hid[1]);
+/** 보고 있는가의 처음 값 — 아무것도 보고 있지 않다. */
+export const WATCH0 = Object.freeze({ on: false, gen: undefined, trail: undefined, there: false });
+/**
+ * 고른 줄을 사람이 **보고 있었는가** — 그릴 때마다(자리를 옮기는 효과들 뒤에) 한 번 판정한다. 자료가 바뀌어 그 줄이 밀려났을 때 '보고 있었으면 다시 보이게 · 딴 데를 보고 있었으면 그대로' 를 가른다.
+ *   w = 바로 앞 그리기의 { on(보고 있었다), gen, trail, there } · now = { there(그 줄이 목록에 있다 — 머리가 아니다), seen(지금 온전히 보인다 rowSeen), gen(자료의 정체), trail(길 장부 nav.path) }.
+ *   show = 지금 그 줄이 보이게 맞춘다: 보고 있었고 · 지금 안 보이고 · **이번 그리기가 사람이 접고 편 것이 아닐 때만**(길을 폈다 = trail 이 바뀌었다, 또는 자료가 바뀌었고 바로 앞에도 그 줄이 있었다).
+ *     사람이 위의 줄을 펴서 밀려난 것은 맞추지 않는다(그 사람은 편 줄을 보려는 것이다). 자료 탓에 숨었다가 **자료만으로** 돌아온 줄도 맞추지 않는다(그 사이 딴 데를 봤을 수 있다 — 숨은 동안의 스크롤은 사람 것인지 알 수 없다).
+ *   next.on = 줄이 있으면 지금 보이는가. 없으면: 자료(길) 탓에 숨었거나 앞에도 없었으면 앞의 값 그대로(길이 펴져 곧 돌아올 때 '보고 있었다' 를 알아야 한다) · 사람이 접어 숨겼으면 보고 있지 않다.
+ *   사람이 고르면(keep · scope 가 바뀐다) on 을 지운 뒤 이 판정을 낸다 — 고른 줄 맞춤은 keep 효과의 일이다(늘 맞춘다).
+ */
+export function watchStep(w, { there, seen, gen, trail }) {
+  const byTrail = w.trail !== trail; const byGen = w.gen !== gen;
+  const show = !!there && w.on && !seen && (byTrail || (byGen && w.there));
+  return { show, next: { on: there ? show || !!seen : byTrail || byGen || !w.there ? w.on : false, gen, trail, there: !!there } };
+}
 /**
  * 스크롤하는 목록 — items 의 줄마다 heights 의 높이. at = 고른 줄의 순번(없으면 -1) · keep 이 바뀌면 그 줄이 보이게 맞춘다(칸 안에서만 — 쪽은 움직이지 않는다 · 고른 것이 머리면 그 묶음이 보이게) · scope 가 바뀌면 다른 목록이라 맨 위부터.
  *   pins = 늘 그리는 줄의 순번(오름차순 — 붙는 머리) · under(순번) = 그 줄을 가릴 수 있는 붙은 머리의 높이 [위, 아래](줄 자신이 붙는 머리면 null — 늘 보인다).
  *   jump = { at(머리의 순번), n(누를 때마다 다른 수), open, was(누르기 전에 펴 있었는가) } — n 이 바뀌면 그 머리의 묶음에 맞춘다(jumpTop) · pad = 붙은 머리가 가리는 높이 [위, 아래] — 줄의 단추가 초점을 받을 때 브라우저가 그만큼 비켜 맞춘다(--pt · --pb → css 의 scroll-margin).
+ *   gen(자료의 정체) · trail(길 장부) = 자료가 바뀐 그리기를 사람이 접고 편 그리기와 가른다 — 고른 줄을 보고 있었으면 자료가 바뀌어도 계속 보이게 맞춘다(watchStep · 5차 점검).
  *   스크롤 여백(scroll-padding)을 칸에 주지 않는다 — 붙은 머리 자신이 그 여백 안에 있어, 머리에 초점이 가기만 해도 목록이 움직인다(v3.139 점검).
  */
-function List({ items, heights, at, keep, scope, label, step, empty, render, pins = NONE, under = null, jump = null, pad = null }) {
+function List({ items, heights, at, keep, scope, label, step, empty, render, pins = NONE, under = null, jump = null, pad = null, gen, trail }) {
   const ref = useRef(null); const [win, setWin] = useState({ top: 0, h: 800 }); const big = items.length > WINDOW; const tops = useMemo(() => rowTops(heights), [heights]);
   const measure = useCallback(() => {
     const el = ref.current; if (!el || !big) return;
@@ -67,15 +85,18 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
   const now = useRef(null); now.current = { at, items, tops, heights, under, pins, jump }; const was = useRef(scope); const jumped = useRef(jump?.n);
   // 누르는 순간의 자리 — 묶음을 접으면 목록이 줄어 scrollTop 이 먼저 잘리므로, 보던 줄을 지키려면 누르기 전의 것을 적어 둔다(키보드로 누른 것도 click 으로 온다)
   const before = useRef(null); const onPress = useCallback(() => { const el = ref.current; const n = now.current; if (el) before.current = { items: n.items, tops: n.tops, heights: n.heights, top: el.scrollTop }; }, []);
+  // 고른 줄의 자리와 지금 온전히 보이는가 — 줄이 목록에 없거나 붙는 머리면 null
+  const watch = useRef(WATCH0); const rowAt = useCallback(() => { const el = ref.current; const n = now.current; if (!el || n.at < 0) return null; const hid = n.under ? n.under(n.at) : FREE; if (!hid) return null; const y = n.tops[n.at] + PAD; return { y, seen: rowSeen({ y, b: y + n.heights[n.at], top: el.scrollTop, h: el.clientHeight, hid }) }; }, []);
   useLayoutEffect(() => {
+    watch.current = { ...watch.current, on: false };   // 사람이 골랐다(또는 범위를 바꿨다) — 앞의 줄을 보고 있었는지는 이제 뜻이 없다(아래 watchStep 이 새로 정한다)
     const el = ref.current; if (!el) return; if (was.current !== scope) { was.current = scope; el.scrollTop = 0; } const n = now.current; if (n.at < 0) return;
     const hid = n.under ? n.under(n.at) : FREE;
     if (!hid) {   // 고른 것이 붙는 머리다 — 머리는 늘 보이지만, 펴 있는 그 묶음의 줄이 하나도 안 보이면 묶음으로(② 와 같은 규칙). 좁은 화면에서는 머리를 누르면 칸이 닫혀 jump 를 쓸 목록이 없다 — 다시 열 때 여기서 맞춘다
       const to = n.items[n.at + 1] && !n.items[n.at + 1].head ? jumpTop({ items: n.items, tops: n.tops, heights: n.heights, pins: n.pins, at: n.at, open: true, was: true, top: el.scrollTop, h: el.clientHeight }) : null;
       if (to != null) el.scrollTop = to; return;
     }
-    const y = n.tops[n.at] + PAD; const b = y + n.heights[n.at];
-    if (y < el.scrollTop + 4 + hid[0] || b > el.scrollTop + el.clientHeight - 4 - hid[1]) el.scrollTop = Math.max(0, y - el.clientHeight / 2);
+    const y = n.tops[n.at] + PAD;
+    if (!rowSeen({ y, b: y + n.heights[n.at], top: el.scrollTop, h: el.clientHeight, hid })) el.scrollTop = Math.max(0, y - el.clientHeight / 2);
   }, [keep, scope]);
   const jn = jump?.n;
   useLayoutEffect(() => {   // 처음 그릴 때(찾는 글을 지워 돌아온 때 포함)는 옮기지 않는다 — 누른 때만
@@ -85,7 +106,13 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
   }, [jn]);
   // 보이는 구간은 그릴 때마다, **자리를 옮기는 위의 두 효과 뒤에** 잰다 — 옮긴 그 그리기 안에서 새 자리의 줄을 그린다(스크롤 이벤트를 기다리면 큰 목록이 한 프레임 빈다).
   // 옮기는 곳마다 따로 재게 했더니 한 곳(다른 목록으로 바뀌어 맨 위로)이 빠져 있었다 — 순서 하나로 지킨다(이 효과를 위로 올리지 말 것 · 시험이 같은 그리기 안에서 재는지 본다)
-  useLayoutEffect(() => { measure(); });
+  // 그 앞에서 '보고 있었는가' 를 판정한다(watchStep) — 자료가 바뀌어 보고 있던 고른 줄이 밀려났으면 여기서 다시 보이게 옮긴다(옮긴 것도 아래의 재기가 같은 그리기 안에서 잰다)
+  useLayoutEffect(() => {
+    const el = ref.current; if (el) { const r = rowAt(); const st = watchStep(watch.current, { there: !!r, seen: r?.seen, gen, trail }); if (st.show) el.scrollTop = Math.max(0, r.y - el.clientHeight / 2); watch.current = st.next; }
+    measure();
+  });
+  // 사람이 스크롤했다 — 고른 줄이 있으면 지금 보이는가로 고친다(없는 동안의 스크롤은 건드리지 않는다: 목록이 줄어 자리가 잘릴 때도 이 이벤트가 온다)
+  const onScroll = useCallback(() => { const r = rowAt(); if (r) watch.current = { ...watch.current, on: r.seen }; measure(); }, [rowAt, measure]);
   let body;
   if (big) {
     // 보이는 구간과 붙는 머리만 그리고, 그 사이는 같은 높이의 빈 칸으로 채운다 — 머리의 제자리가 그대로라 붙는 자리도 그대로다
@@ -94,7 +121,7 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
     for (const i of idx) { fill(i, tops[i] - tops[end]); body.push(render(items[i], i)); end = i + 1; } fill('end', tops[items.length] - tops[end]);
   } else body = items.map((x, i) => render(x, i));
   return (
-    <div ref={ref} className="svp-sc svp-ls" style={step || pad ? { ...(step ? { '--st': `${step}px` } : null), ...(pad ? { '--pt': `${pad[0]}px`, '--pb': `${pad[1]}px` } : null) } : undefined} tabIndex={0} role="region" aria-label={label} onScroll={measure} onClickCapture={onPress}>
+    <div ref={ref} className="svp-sc svp-ls" style={step || pad ? { ...(step ? { '--st': `${step}px` } : null), ...(pad ? { '--pt': `${pad[0]}px`, '--pb': `${pad[1]}px` } : null) } : undefined} tabIndex={0} role="region" aria-label={label} onScroll={onScroll} onClickCapture={onPress}>
       <div>{body}{items.length ? null : <div className="svp-no">{empty}</div>}</div>
     </div>
   );
@@ -162,7 +189,7 @@ export function navItems({ heads, open, svcs, rows }) {
 /** 줄(순번 i)을 가릴 수 있는 붙은 머리의 높이 [위, 아래] — 그 위의 머리들은 위에, 그 아래의 머리는 바닥에 붙는다. */
 export const underOf = (pins, i) => [pins.filter((p) => p < i).length * HEIGHT.head, pins.some((p) => p > i) ? HEIGHT.head : 0];
 /** 한 트리 — 서비스별 · 법인별 묶음. pick = 고른 줄의 열쇠(svcTreeSplit.js pickKey) · jump = { id(누른 머리), n, was(누르기 전에 펴 있었는가) } — 머리를 누를 때마다 스크롤을 맞춘다(jumpTop). */
-export function NavTree({ heads, open, svcs, rows, pick, view, off, scope, keep, jump = null, onHead, onFold, onSvc, onSelect, onToggle }) {
+export function NavTree({ heads, open, svcs, rows, pick, view, off, scope, keep, jump = null, gen, trail, onHead, onFold, onSvc, onSelect, onToggle }) {
   const { items, heights, pins } = useMemo(() => navItems({ heads, open, svcs, rows }), [heads, open, svcs, rows]); const depth = useMemo(() => rows.reduce((m, r) => Math.max(m, r.n.d), 0), [rows]);
   // 고른 줄을 가릴 수 있는 것 — 그 위의 머리들(위에 붙는다)과 그 아래의 머리(바닥에 붙는다)
   const under = useCallback((i) => (items[i].head ? null : underOf(pins, i)), [items, pins]);
@@ -170,7 +197,7 @@ export function NavTree({ heads, open, svcs, rows, pick, view, off, scope, keep,
   const to = useMemo(() => (jump?.id ? { at: items.findIndex((x) => x.key === `h:${jump.id}`), n: jump.n, open: open.includes(jump.id), was: !!jump.was } : null), [jump, items, open]);
   const pad = useMemo(() => [pins.length * HEIGHT.head + 4, pins.length > 1 ? HEIGHT.head + 4 : 0], [pins]);
   return (
-    <List items={items} heights={heights} pins={pins} under={under} jump={to} pad={pad} at={items.findIndex((x) => x.key === pick)} keep={keep} scope={scope} label="탐색" step={stepOf(depth)} empty="" render={(x) => (
+    <List items={items} heights={heights} pins={pins} under={under} jump={to} pad={pad} at={items.findIndex((x) => x.key === pick)} keep={keep} scope={scope} gen={gen} trail={trail} label="탐색" step={stepOf(depth)} empty="" render={(x) => (
       x.head ? <HeadRow key={x.key} h={x.head} nth={x.nth} open={x.open} sel={x.key === pick} onHead={onHead} onFold={onFold} />
         : x.svc ? <SvcRow key={x.key} r={x.svc} sel={x.key === pick} word={svcs.word} one={!!svcs.cur} view={view} off={off} onSvc={onSvc} />
           : x.row ? <TreeRow key={x.key} r={x.row} sel={x.key === pick} view={view} off={off} onSelect={onSelect} onToggle={onToggle} />

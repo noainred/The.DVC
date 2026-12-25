@@ -54,6 +54,8 @@ export const pathKeyOf = ({ word = '', rowKey = '', above = [] }) => (word || !r
  *   그 밖 = [고른 줄, ...**고른 뒤 한 번이라도 그 줄의 위 줄이던 것**](PATH_SEP 로 이음 — 이미 펴 준 위 줄의 장부).
  * @param {{ path?:string, key?:string, rowKey?:string, above?:string[], opened?:Set<string> }} o  key = 지금의 길 열쇠(pathKeyOf — 새 장부의 첫 꼴 [고른 줄, ...지금의 위 줄] · '' = 판정하지 않는다: 찾는 중 · 대역 isStandIn)
  * @returns {null | { unfold:boolean, open:string[], show:boolean, next:string }} null = 할 일 없음 · unfold = 그 줄이 든 묶음을 편다 · open = 펼 위 줄 · show = 고른 줄이 보이게 맞춘다 · next = 적을 nav.path
+ *   show 는 **사람이 고른 뒤 그 줄이 처음 나타난 때만**이다(늘 맞춘다). 같은 줄의 위 줄이 달라져 새 위 줄을 편 것이면 요청하지 않는다 — 그때는 사람이 그 줄을 보고 있었을 때만 맞춰야 하고,
+ *   그것은 목록이 안다(TreeBody watchStep — 장부(next)가 바뀌는 것이 그 신호다). 여기서 늘 맞추면 딴 데를 보던 사람이 고른 줄로 끌려간다(5차 점검).
  *   묶음은 사람이 방금 고른 때만 편다(위 줄이 달라져 다시 판정하는 것이면 접어 둔 묶음은 그대로).
  *   ★ **위 줄 하나는 고른 뒤 한 번만 편다** — 장부에 있는 위 줄이 닫혀 있으면 사람이 접은 것이다. 같은 줄의 위 줄만 달라질 때(법인 목록을 못 읽음 · 법인 고르기 · 합친 줄이 갈림 · 폴더가 옮겨짐)
  *   새로 생긴 위 줄만 편다. 장부는 **바로 앞의 위 줄이 아니라 고른 뒤 본 위 줄 전부**다: 위 줄이 [vCenter, 법인] → [vCenter] → [vCenter, 법인] 으로 오가면(법인을 골랐다 '전체 법인' 으로 ·
@@ -63,7 +65,7 @@ export function pathPlan({ path = '', key = '', rowKey = '', above = [], opened 
   if (!key) return null;
   const row = !isHeadKey(rowKey); const [was, ...old] = path ? path.split(PATH_SEP) : ['']; const same = !!path && was === rowKey; const seen = same ? new Set(old) : null;
   const fresh = above.filter((id) => !seen?.has(id)); if (same && !fresh.length) return null;
-  return { unfold: row && !path, open: fresh.filter((id) => !opened.has(id)), show: row, next: same ? [path, ...fresh].join(PATH_SEP) : key };
+  return { unfold: row && !path, open: fresh.filter((id) => !opened.has(id)), show: row && !same, next: same ? [path, ...fresh].join(PATH_SEP) : key };
 }
 /** 고른 것이 묶음 머리인가(pickKey 의 'h:…') — 머리는 펼 길이 없다. */
 export const isHeadKey = (rowKey) => String(rowKey || '').startsWith('h:');

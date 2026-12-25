@@ -273,6 +273,44 @@ describe('ref 대역 — 스크롤 계산이 화면에 이어져 있다(머리�
     // 바닥에 붙은 법인별을 접을 때 — 보던 서비스 줄이 그대로라 움직이지 않는다
     await arrow(r, '서비스별 펴기'); ls.scrollTop = 300; cap(r); await arrow(r, '법인별 접기'); expect(ls.scrollTop).toBe(300);
   });
+  // ── 자료가 바뀌어 고른 줄이 밀려났을 때(5차 점검) — 보고 있었으면 다시 보이게 · 딴 데를 보고 있었으면 그대로 · 사람이 접고 펴서 밀려난 것은 그대로
+  const tall = () => ({ ...DATA, vcs: [V('kr1', 40, [...VCS[0].rows, ...Array.from({ length: 12 }, (_, i) => F(`f:${i + 20}`, '', 1, `K${i}`, 1))]), VCS[1], VCS[2]] });
+  /** 사람이 스크롤했다 — 브라우저는 scroll 이벤트를 보낸다(대역은 scrollTop 을 써도 보내지 않는다). */
+  const scrollTo = (r, y) => { ls.scrollTop = y; all(r, (n) => n.type === 'div' && has(n, 'svp-ls'))[0].props.onScroll(); };
+  const lost = (rev) => ({ ...tall(), rev, corps: { unread: true, list: [] } }); const got = (rev) => ({ ...tall(), rev }); const feed = async (d) => { data = d; H.detail.onRev(d.rev, d.at); await flush(); expect(H.detail.data.rev).toBe(d.rev); };
+  it('보고 있던 고른 줄이 자료가 바뀌어 밀려나면 다시 보이게 맞춘다 — 위 줄이 줄어들기만 해도(5차 점검: 법인 목록을 못 읽자 접어 둔 법인의 vCenter 줄들이 위에 나타나 고른 줄이 화면 밖으로)', async () => {
+    data = tall(); const r = await open(); await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); await arrow(r, 'KR 법인 접기'); H.detail.onGo({ place: ['us1', 'f:1'] }); await flush(); expect(picked(r)).toEqual(['Commerce']); const top0 = ls.scrollTop;
+    expect(top0, '고른 줄이 맨 위에서 보인다').toBe(0);
+    await feed(lost('2')); expect(lines(r).length, 'vCenter 줄들이 위에 나타났다').toBeGreaterThan(15); expect(picked(r)).toEqual(['Commerce']); const y = 6 + 34 + 2 + 34 + 17 * 32; expect(ls.scrollTop, '고른 줄이 칸 가운데로(vCenter별 머리 아래 17줄 뒤)').toBe(y - 100);
+    await feed(got('3')); expect(picked(r)).toEqual(['Commerce']); expect(ls.scrollTop, '법인 목록이 돌아와 목록이 줄었다 — 그 줄을 따라 위로').toBe(40); expect(H.nav.opened.has(C('kr')), '접어 둔 법인 줄은 그대로').toBe(false);
+  });
+  it('딴 데를 보고 있으면 새 위 줄이 생겨도(법인 목록이 돌아옴) 고른 줄로 끌려가지 않는다 — 길은 펴 둔다', async () => {
+    data = tall(); const r = await open(); await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); await feed(lost('2')); H.detail.onGo({ place: ['us1', 'f:1'] }); await flush(); expect(picked(r)).toEqual(['Commerce']); expect(ls.scrollTop, '고른 줄로').toBe(520);
+    scrollTo(r, 0); await feed(got('3')); expect(picked(r), '새 법인 줄은 펴 둔다(길 펴기)').toEqual(['Commerce']); expect(ls.scrollTop, '보던 자리 그대로').toBe(0);
+    // 다시 그 줄을 보고 있으면(스크롤해 돌아옴) 자료가 바뀌어 밀려날 때 따라간다
+    scrollTo(r, 560); await feed(lost('4')); expect(ls.scrollTop, '법인 줄이 없어져 그 줄이 한 줄 위로(붙은 머리 밑으로) — 따라간다').toBe(520);
+  });
+  it('딴 데로 스크롤한 뒤에는 자료가 바뀌어도 옮기지 않는다 — 스크롤이 ‘보고 있는가’ 를 고친다(길이 그대로여도)', async () => {
+    data = tall(); const r = await open(); await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); H.detail.onGo({ place: ['us1', 'f:1'] }); await flush(); expect(picked(r)).toEqual(['Commerce']); const at = ls.scrollTop; expect(at).toBeGreaterThan(400);
+    await feed(got('2')); expect(ls.scrollTop, '보고 있었고 여전히 보인다 — 그대로').toBe(at);
+    scrollTo(r, 0); await feed(lost('3')); expect(ls.scrollTop, '맨 위를 보는 중 — 위 줄이 줄어 목록이 달라져도 그대로').toBe(0); await feed(got('4')); expect(ls.scrollTop).toBe(0);
+  });
+  it('사람이 위의 줄을 펴서 고른 줄이 밀려난 것은 맞추지 않는다 — 그 뒤 자료가 바뀌어도(보고 있지 않았다)', async () => {
+    data = tall(); const r = await open(); H.detail.onGo({ place: ['us1', 'f:1'] }); await flush(); expect(picked(r)).toEqual(['Commerce']); expect(ls.scrollTop).toBe(0);
+    await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); expect(lines(r).length).toBeGreaterThan(15); expect(ls.scrollTop, '편 줄을 보려는 것이다').toBe(0); await feed(got('2')); expect(ls.scrollTop, '밀려난 뒤로는 보고 있지 않았다').toBe(0);
+    // 사람이 다시 접어 그 줄이 보이게 됐다 — 이제 보고 있다: 자료가 밀어내면 따라간다
+    await arrow(r, 'KR 법인 접기'); expect(ls.scrollTop).toBe(0); await feed(lost('3')); expect(ls.scrollTop, '다시 보고 있었다').toBe(6 + 34 + 2 + 34 + 17 * 32 - 100);
+  });
+  it('스크롤이 ‘보고 있는가’ 를 고친다 — 다시 그리기 없이 자료가 바뀌어도 · 줄이 없는 동안의 스크롤은 건드리지 않는다(한 트리를 직접 그린다: 본 화면은 자료를 받기 전에 한 번 더 그려 이 틈이 가려진다)', async () => {
+    const B = await import('./TreeBody.jsx'); const heads = [{ id: 'svc', icon: 'layers', name: '서비스별', side: '', title: '', empty: '' }, { id: 'corp', icon: 'building', name: '법인별', side: '', title: '', empty: '' }]; const open1 = ['corp']; const no = () => {};
+    const mk = (n, k) => Array.from({ length: n }, (_, i) => ({ n: { id: `${k}${i}`, n: `${k}${i}`, d: 0 }, st: { vm: 1, bm: 0 }, kids: 0, open: false })); const mine = mk(1, 'me'); const yOf = (n) => 6 + 34 + 2 + 34 + n * 32;
+    const el = (rows, gen, trail = 't') => <B.NavTree heads={heads} open={open1} svcs={null} rows={rows} pick="n:me0" view="all" off scope="" keep="n:me0|0" gen={gen} trail={trail} onHead={no} onFold={no} onSvc={no} onSelect={no} onToggle={no} />;
+    const r = H.mount(el([...mk(20, 'x'), ...mine], 1)); roots.push(r); await flush(); expect(ls.scrollTop, '처음 — 고른 줄로').toBe(yOf(20) - 100);
+    scrollTo(r, 0); H.update(r, el([...mk(30, 'x'), ...mine], 2)); await flush(); expect(ls.scrollTop, '딴 데로 스크롤했다 — 자료가 바뀌어도 그대로').toBe(0);
+    scrollTo(r, yOf(30) - 100); H.update(r, el([...mk(40, 'x'), ...mine], 3)); await flush(); expect(ls.scrollTop, '돌아와 보고 있었다 — 따라간다').toBe(yOf(40) - 100);
+    // 자료 탓에 그 줄이 숨었다(목록이 줄어 scrollTop 이 잘리면 scroll 이벤트가 온다 — 사람이 한 것이 아니다) → 길을 펴서 돌아오면 맞춘다
+    H.update(r, el(mk(40, 'x'), 4)); await flush(); scrollTo(r, 300); H.update(r, el([...mk(40, 'x'), ...mine], 4, 't2')); await flush(); expect(ls.scrollTop, '숨기 전에 보고 있었다').toBe(yOf(40) - 100);
+  });
   it('고른 줄이 바닥에 붙은 머리에 가리면 비켜 맞춘다(under)', async () => { data = many(); const r = await open(); await arrow(r, '서비스별 펴기'); ls.scrollTop = 0; await press(row(r, 'S3', 'sv')); expect(ls.scrollTop).toBe(6 + 34 + 3 * 32 - 100); });
   it('좁은 화면 — 머리의 글을 누르면 고르는 칸이 닫힌다(화살표는 닫지 않는다)', async () => {
     W = 380; const r = await open(); const pick = () => all(r, (n) => n.type === 'button' && has(n, 'svp-pick'))[0]; await press(pick()); expect(pick().props['aria-expanded']).toBe(true);

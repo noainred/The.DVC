@@ -198,7 +198,7 @@ describe('찾은 것(결정 64 · 65)', () => {
     // 다른 줄의 장부가 적혀 있다(사람이 고른 것이 아니다 — 고른 줄이 없어졌다 돌아옴 · 묶는 꼴이 바뀜) — 묶음은 그대로, 위 줄은 닫힌 것 전부 · 장부는 새로
     expect(plan({ path: K('n:b', ['f1', 'vc', 'zz']) })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) }); expect(plan({ path: K('h:corp') })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) });
     // 같은 줄 — 위 줄만 달라졌다: 새로 생긴 위 줄만 편다. 장부에 있는 것이 닫혀 있으면 사람이 접은 것(3차 점검 — 자료를 다시 받기만 해도 접은 vCenter 줄이 펴졌다)
-    expect(plan({ path: K('n:a', ['f1', 'vc']), above: ['f1', 'vc', 'c:kr'] }), '법인 줄이 생김 — 접어 둔 vc 는 그대로').toEqual({ unfold: false, open: ['c:kr'], show: true, next: K('n:a', ['f1', 'vc', 'c:kr']) });
+    expect(plan({ path: K('n:a', ['f1', 'vc']), above: ['f1', 'vc', 'c:kr'] }), '법인 줄이 생김 — 접어 둔 vc 는 그대로 · 맞춤은 요청하지 않는다(보고 있었는지는 목록이 안다 — watchStep)').toEqual({ unfold: false, open: ['c:kr'], show: false, next: K('n:a', ['f1', 'vc', 'c:kr']) });
     expect(plan({ path: K('n:a', ['f9', 'vc']), above: ['f1', 'vc'] }), '폴더가 옮겨짐 — 옛 위 줄도 장부에 남는다').toMatchObject({ open: ['f1'], next: K('n:a', ['f9', 'vc', 'f1']) });
     expect(plan({ path: K('n:a', ['f1']), above: ['f1', 'vc'], opened: new Set(['vc']) }), '새 위 줄이 이미 펴 있다 — 펴지 않고 장부에만').toMatchObject({ open: [], next: K('n:a', ['f1', 'vc']) }); expect(plan({ path: K('n:ab', ['f1', 'vc']) }).open, '이름이 앞부분만 같은 다른 줄').toEqual(['f1', 'vc']);
     // ★ 위 줄이 없어졌다 돌아온다([f1, vc, 법인] → [f1, vc] → [f1, vc, 법인] — 법인을 골랐다 '전체 법인' 으로 · 법인 목록을 한 번 못 읽음): 없어진 동안 장부를 줄이지 않는다 —
@@ -210,6 +210,32 @@ describe('찾은 것(결정 64 · 65)', () => {
     // 머리 — 펼 길도 맞출 줄도 없다(장부만 적는다) · 서비스 줄 — 위 줄이 없다
     expect(P.pathPlan({ path: '', key: K('h:corp'), rowKey: 'h:corp' })).toEqual({ unfold: false, open: [], show: false, next: 'h:corp' }); expect(P.pathPlan({ path: '', key: K('s:web'), rowKey: 's:web' })).toEqual({ unfold: true, open: [], show: true, next: 's:web' });
     expect(P.pathPlan({ path: 'h:corp', key: K('h:corp'), rowKey: 'h:corp' }), '머리 — 두 번째는 할 일 없음').toBe(null);
+  });
+  it('고른 줄을 보고 있었는가(watchStep · rowSeen) — 자료가 바뀌어 밀려났을 때: 보고 있었으면 맞춘다 · 사람이 접고 편 것이면 그대로 · 숨은 동안은 기억한다(5차 점검)', async () => {
+    const B = await import('./TreeBody.jsx'); const S = B.watchStep; const W = (o) => ({ ...B.WATCH0, gen: 1, trail: 'a', there: true, ...o }); const N = (o) => ({ there: true, seen: true, gen: 1, trail: 'a', ...o });
+    // 온전히 보이는가 — 위 · 아래 4px 여유 + 붙은 머리가 가리는 높이
+    expect(B.rowSeen({ y: 4, b: 36, top: 0, h: 200 })).toBe(true); expect(B.rowSeen({ y: 3, b: 35, top: 0, h: 200 })).toBe(false); expect(B.rowSeen({ y: 164, b: 196, top: 0, h: 200 })).toBe(true); expect(B.rowSeen({ y: 165, b: 197, top: 0, h: 200 })).toBe(false);
+    expect(B.rowSeen({ y: 40, b: 72, top: 0, h: 200, hid: [36, 0] })).toBe(true); expect(B.rowSeen({ y: 39, b: 71, top: 0, h: 200, hid: [36, 0] })).toBe(false); expect(B.rowSeen({ y: 130, b: 162, top: 0, h: 200, hid: [0, 34] })).toBe(true); expect(B.rowSeen({ y: 131, b: 163, top: 0, h: 200, hid: [0, 34] })).toBe(false);
+    expect(B.rowSeen({ y: 540, b: 572, top: 500, h: 200 })).toBe(true); expect(B.rowSeen({ y: 440, b: 472, top: 500, h: 200 }), '위로 지나갔다').toBe(false);
+    // 처음 — 아무것도 보고 있지 않다. 줄이 보이면 보고 있는 것이 된다(맞추지는 않는다)
+    expect(S(B.WATCH0, N({}))).toEqual({ show: false, next: { on: true, gen: 1, trail: 'a', there: true } }); expect(S(B.WATCH0, N({ seen: false })).next.on).toBe(false); expect(S(B.WATCH0, N({ there: false, seen: undefined }))).toEqual({ show: false, next: { on: false, gen: 1, trail: 'a', there: false } });
+    // ① 보고 있었는데 자료가 바뀌어 안 보인다 — 맞춘다(맞춘 뒤에는 보고 있다)
+    expect(S(W({ on: true }), N({ seen: false, gen: 2 }))).toEqual({ show: true, next: { on: true, gen: 2, trail: 'a', there: true } }); expect(S(W({ on: true }), N({ seen: false, trail: 'a\u0001c' })).show, '길을 폈다').toBe(true);
+    expect(S(W({ on: true }), N({ gen: 2 })).show, '여전히 보인다').toBe(false); expect(S(W({ on: false }), N({ seen: false, gen: 2 })), '딴 데를 보고 있었다').toEqual({ show: false, next: { on: false, gen: 2, trail: 'a', there: true } });
+    // ② 사람이 접고 편 그리기(자료 · 길이 그대로) — 밀려나도 맞추지 않고, 이제 보고 있지 않다
+    expect(S(W({ on: true }), N({ seen: false }))).toEqual({ show: false, next: { on: false, gen: 1, trail: 'a', there: true } }); expect(S(W({ on: false }), N({})).next.on, '다시 보이게 됐다').toBe(true);
+    // ③ 줄이 목록에 없다 — 사람이 접어 숨겼으면 보고 있지 않다 · 자료(길) 탓이면 앞의 값을 지킨다 · 계속 없으면 그대로
+    expect(S(W({ on: true }), N({ there: false })).next, '사람이 접었다').toEqual({ on: false, gen: 1, trail: 'a', there: false }); expect(S(W({ on: true }), N({ there: false, gen: 2 })).next, '자료 탓').toEqual({ on: true, gen: 2, trail: 'a', there: false });
+    expect(S(W({ on: true, there: false }), N({ there: false })).next.on, '그 뒤 다른 것이 다시 그려져도').toBe(true); expect(S(W({ on: false, there: false }), N({ there: false, gen: 2 })).next.on).toBe(false);
+    // ④ 숨었다 돌아옴 — 길을 펴서 돌아왔으면(장부가 바뀐다) 맞춘다. 자료만으로 돌아왔으면 맞추지 않는다(숨은 동안 딴 데를 봤을 수 있다) · 사람이 펴서 돌아온 것도
+    const hid = S(W({ on: true }), N({ there: false, gen: 2 })).next; expect(S(hid, N({ seen: false, gen: 2, trail: 'a\u0001c' })).show, '길 펴기').toBe(true); expect(S(hid, N({ seen: false, gen: 3 })), '자료만').toEqual({ show: false, next: { on: false, gen: 3, trail: 'a', there: true } });
+    expect(S(hid, N({ seen: false, gen: 2 })).show, '사람이 폈다').toBe(false); expect(S(hid, N({ seen: true, gen: 2, trail: 'a\u0001c' })), '돌아왔는데 이미 보인다').toEqual({ show: false, next: { on: true, gen: 2, trail: 'a\u0001c', there: true } });
+    // 불변식 — 맞추는 것은 '보고 있었고 · 지금 안 보이고 · 자료나 길이 바뀐 그리기' 뿐이다. 받은 것을 고치지 않는다
+    let seed = 5; const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }; let shows = 0;
+    for (let k = 0; k < 4000; k += 1) { const w = Object.freeze({ on: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)], there: !!rnd(2) }); const now = { there: !!rnd(2), seen: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)] }; const o = S(w, now); if (o.show) shows += 1;
+      if (o.show) { expect(w.on && now.there && !now.seen && (w.gen !== now.gen || w.trail !== now.trail), JSON.stringify([w, now])).toBe(true); expect(o.next.on).toBe(true); }
+      if (w.gen === now.gen && w.trail === now.trail) expect(o.show, '사람이 접고 편 그리기').toBe(false); if (!w.on) expect(o.show).toBe(false); expect(o.next).toMatchObject({ gen: now.gen, trail: now.trail, there: now.there }); if (now.there && !o.show) expect(o.next.on).toBe(now.seen); }
+    expect(shows, '헛돌지 않았다').toBeGreaterThan(100);
   });
   it('길 펴기의 불변식 — 사람이 고른 뒤, 위 줄 하나를 저절로 펴는 것은 많아야 한 번이다(위 줄이 어떻게 오가든 · 사람이 무엇을 접든)', () => {
     // 무작위로 위 줄을 바꾸고(자료 재수신 · 법인 고르기 · 폴더 옮김) 사람이 접는다 — 판정과 적기를 Main 의 효과처럼 잇는다(할 일이 없을 때까지)
@@ -398,7 +424,9 @@ describe('한 트리 시안(docs/design/svc-inventory-tree · 2026-12-25 컨펌)
     // 초점 테두리는 border 로 — 고대비(강제 색) 모드가 box-shadow 를 지운다(칸의 outline 을 끈 자리라 초점 표시가 없어졌다 · 3차 점검)
     expect(stripComments(read('svcTreeSplit.css'))).toMatch(/\.svp-left:has\(> \.svp-ls:focus-visible\)::after \{[^}]*border: 2px solid #3b82f6;[^}]*pointer-events: none; \}/); expect(stripComments(read('svcTreeSplit.css'))).not.toMatch(/::after \{[^}]*box-shadow: inset 0 0 0 2px/);
     // 보이는 구간은 칠하기 전에(레이아웃 효과) · 자리를 옮기는 효과들 뒤에 잰다 — 시험 대역(_miniReact)은 useEffect 와 useLayoutEffect 를 구별하지 못해 이 한 줄은 소스로 본다(순서는 svcTreeMainNav 의 '같은 그리기' 시험이 본다)
-    expect(stripComments(read('TreeBody.jsx'))).toMatch(/\}, \[jn\]\);\s+useLayoutEffect\(\(\) => \{ measure\(\); \}\);\s+let body;/);
+    //   그 효과가 '보고 있었는가'(watchStep)로 자리를 옮긴 뒤에 잰다 — 의존 배열 없이(그릴 때마다) · 누른 머리 효과([jn]) 뒤에
+    expect(stripComments(read('TreeBody.jsx'))).toMatch(/\}, \[jn\]\);\s+useLayoutEffect\(\(\) => \{\s+const el = ref\.current; if \(el\) \{ const r = rowAt\(\); const st = watchStep\(watch\.current, \{ there: !!r, seen: r\?\.seen, gen, trail \}\); if \(st\.show\) el\.scrollTop = Math\.max\(0, r\.y - el\.clientHeight \/ 2\); watch\.current = st\.next; \}\s+measure\(\);\s+\}\);/);
+    expect(stripComments(read('TreeBody.jsx')), '사람이 고르면(keep · scope) 보고 있었는가를 지운다').toMatch(/useLayoutEffect\(\(\) => \{\s+watch\.current = \{ \.\.\.watch\.current, on: false \};/); expect(stripComments(read('Main.jsx'))).toMatch(/gen=\{data\} trail=\{nav\.path \|\| ''\}/);
     const gt = raw('MainFind.dc.html').match(/height: (\d+)px; padding: 9px 10px 4px; font-size: 11\.5px; line-height: (\d+)px/); expect(gt, '시안의 묶음 제목은 높이를 정해 둔다').not.toBe(null); const mine = decl(ours, '.svp-gt'); expect(mine.height).toBe(`${gt[1]}px`); expect(mine['line-height']).toBe(`${gt[2]}px`); expect(mine.padding).toBe('9px 10px 4px');
   });
   it('새 모양 이름은 이 파일의 다른 규칙과 겹치지 않는다 — 같은 이름의 규칙이 둘이면 뒤의 것이 앞의 것을 덮는다(실례: 수 알약이 이음 화면의 알약 이름과 겹쳐 글자가 11px 로 나왔다)', () => {
