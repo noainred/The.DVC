@@ -199,17 +199,28 @@ const namePiece = (w, i, ws) => {
   return !!m && !CODE_WORD_RE.test(` ${m[1]} `);
 };
 /** 일회용 코드 · 토큰을 묻는 프롬프트인가(코드 낱말이 있다 — 이름 자리의 이름 토막은 빼고 본다). 비밀번호 낱말과 무관하다. */
-/** 26회차(반증 R26-L1 · L2): 긴 글은 앞 200자와 뒤 200자를 함께 본다 — 코드 요청이 긴 안내 뒤에 오거나(앞 200자 밖) 접힌 프롬프트(안내 + 줄바꿈 + 'Password:')의 묻는 말이 끝에 있다. 길이는 400자로 묶인다(선형). */
+/** 26회차(반증 R26-L2): '비밀번호' 낱말은 앞 200자와 뒤 200자에서 찾는다 — 접힌 프롬프트(안내 + 줄바꿈 + 'Password:')의 묻는 말이 끝에 있다. 400자로 묶인다(선형). */
 const clip = (text) => { const s = String(text ?? ''); return s.length <= 400 ? s : `${s.slice(0, 200)} ${s.slice(-200)}`; };
+/**
+ * 27회차(반증 R27-L1 · L2 — 재현): 코드 낱말은 **자르지 않고** 1,000자까지 통째로 본다(26회차 판은 앞뒤 200자만 봐 가운데의 'verification code' 를 놓치고 비밀번호로 답했고,
+ *   자른 자리가 낱말을 쪼개 'en|code' 같은 조각을 코드 낱말로 읽었다). 1,000자를 넘으면 앞 500자 · 뒤 500자이고, 자른 끝에 걸친 토막은 버린다(조각을 낱말로 읽지 않게 · 선형 — 한 번 훑기).
+ */
+const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v';
+const codeText = (text) => {
+  const s = String(text ?? '');
+  if (s.length <= 1000) return s;
+  let i = 500; while (i > 0 && !isSpace(s[i - 1])) i -= 1;
+  let j = s.length - 500; while (j < s.length && !isSpace(s[j])) j += 1;
+  return `${s.slice(0, i)}\n${s.slice(j)}`;
+};
 export function isCodePrompt(text) {
-  const s = clip(text);
+  const s = codeText(text);
   const ws = s.split(/\s/);
   const bare = ws.filter((w, i) => !namePiece(w, i, ws)).join(' ');   // 이름 자리의 이름 토막은 빼고 본다
   return CODE_WORD_RE.test(bare) || GLUED_CODE_RE.test(bare);
 }
 export function isPasswordPrompt(text) {
-  const s = clip(text);
-  return PW_PROMPT_RE.test(s) && !isCodePrompt(s);
+  return PW_PROMPT_RE.test(clip(text)) && !isCodePrompt(text);
 }
 /*
  * 2단계(일회용 코드 · 토큰)를 마치지 못한 로그인의 오류 셋 — 셋 모두 level 'client-authentication'(isSshAuthError 참 · 17 · 19회차 그대로).
@@ -330,8 +341,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       const empty = (p) => String(p?.prompt ?? '').trim() === '';
       const emptyN = prompts.filter(empty).length;
       const answerable = (p) => isPasswordPrompt(p?.prompt) || (!afterPartial && empty(p) && emptyAnswered + emptyN <= 1);
-      const said = `${String(name ?? '').slice(0, 100)} ${clip(instr)}`;
-      if (judge && (!prompts.every(answerable) || isCodePrompt(said))) {
+      // 27회차(R27-L2): 제목과 안내는 따로 판정한다(합쳐 자르면 제목이 길 때 안내 몫이 줄었다)
+      if (judge && (!prompts.every(answerable) || isCodePrompt(name) || isCodePrompt(instr))) {
         secondFactorRefused = afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }

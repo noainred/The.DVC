@@ -429,7 +429,17 @@ test('26회차 R26-L1 · L2 · L3 — 긴 안내의 끝 · 프롬프트 없는 �
   assert.deepEqual([r.ok, r.got.length], [true, 2], '안내가 접힌 긴 프롬프트의 끝 Password(25회차 판: 막힘 — 보내지 않는 쪽)');
   r = await kiOpen([['Password: '], ['', '', '']]);
   assert.deepEqual([r.ok, r.got.length], [false, 1], '한 대화의 빈 프롬프트 셋(25회차 판: 셋 다 답함)');
-  const t0 = process.hrtime.bigint(); for (let i = 0; i < 2000; i += 1) SX.isCodePrompt(`${'a '.repeat(50000)}otp`); assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 3000, '긴 입력도 400자로 묶인다');
+  const t0 = process.hrtime.bigint(); for (let i = 0; i < 2000; i += 1) SX.isCodePrompt(`${'a '.repeat(50000)}otp`); assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 3000, '긴 입력도 1,000자로 묶인다');
+  // 27회차 R27-L1 · L2 · L3: 가운데의 코드 낱말(400자 넘는 글) · 자른 자리의 조각 · 판정한 대화의 빈 프롬프트 셈
+  r = await kiOpen([['Password: '], [`${'a'.repeat(243)} verification code ${'b'.repeat(243)}\nPassword: `]]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '가운데의 코드 낱말(26회차 판: 답함)');
+  assert.equal(SX.isCodePrompt(`${'x '.repeat(250)}encode ${'y '.repeat(247)}y`), false, "자른 자리가 'en|code' 를 쪼개도 조각을 낱말로 읽지 않는다(걸친 토막은 버린다)");
+  assert.equal(SX.isCodePrompt(`${'x '.repeat(400)}verification code ${'y '.repeat(400)}`), false, '1,000자 넘는 글의 한가운데는 보지 않는다(묶음 — 한계)');
+  assert.equal(SX.isCodePrompt(`${'x '.repeat(400)}verification code`), true, '끝 500자 안은 본다');
+  r = await kiOpen([['Password: '], ['Password: '], ['']]);
+  assert.deepEqual([r.ok, r.got.length], [true, 3], '빈 프롬프트가 없는 판정 대화는 빈 셈을 늘리지 않는다(변이 — 판정한 대화마다 +1)');
+  r = await kiOpen([['Password: '], { title: `${'T'.repeat(100)}`, instr: `${'z '.repeat(60)}enter the one-time code`, ps: [''] }]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '긴 제목 뒤의 안내도 본다(26회차 판: 합쳐 자르며 놓침)');
 });
 
 test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코드 낱말(one-time · OATH · 2차 · MOTP …)은 거르고, 계정 · 호스트 이름 속 code · token · otp 는 이름으로 본다', () => {
