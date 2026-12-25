@@ -218,24 +218,30 @@ describe('찾은 것(결정 64 · 65)', () => {
     expect(B.rowSeen({ y: 40, b: 72, top: 0, h: 200, hid: [36, 0] })).toBe(true); expect(B.rowSeen({ y: 39, b: 71, top: 0, h: 200, hid: [36, 0] })).toBe(false); expect(B.rowSeen({ y: 130, b: 162, top: 0, h: 200, hid: [0, 34] })).toBe(true); expect(B.rowSeen({ y: 131, b: 163, top: 0, h: 200, hid: [0, 34] })).toBe(false);
     expect(B.rowSeen({ y: 540, b: 572, top: 500, h: 200 })).toBe(true); expect(B.rowSeen({ y: 440, b: 472, top: 500, h: 200 }), '위로 지나갔다').toBe(false);
     // 처음 — 아무것도 보고 있지 않다. 줄이 보이면 보고 있는 것이 된다(맞추지는 않는다)
-    expect(S(B.WATCH0, N({}))).toEqual({ show: false, next: { on: true, gen: 1, trail: 'a', there: true } }); expect(S(B.WATCH0, N({ seen: false })).next.on).toBe(false); expect(S(B.WATCH0, N({ there: false, seen: undefined }))).toEqual({ show: false, next: { on: false, gen: 1, trail: 'a', there: false } });
+    expect(S(B.WATCH0, N({}))).toEqual({ show: false, next: { on: true, want: false, gen: 1, trail: 'a', there: true } }); expect(S(B.WATCH0, N({ seen: false })).next.on).toBe(false); expect(S(B.WATCH0, N({ there: false, seen: undefined }))).toEqual({ show: false, next: { on: false, want: false, gen: 1, trail: 'a', there: false } });
     // ① 보고 있었는데 자료가 바뀌어 안 보인다 — 맞춘다(맞춘 뒤에는 보고 있다)
-    expect(S(W({ on: true }), N({ seen: false, gen: 2 }))).toEqual({ show: true, next: { on: true, gen: 2, trail: 'a', there: true } }); expect(S(W({ on: true }), N({ seen: false, trail: 'a\u0001c' })).show, '길을 폈다').toBe(true);
-    expect(S(W({ on: true }), N({ gen: 2 })).show, '여전히 보인다').toBe(false); expect(S(W({ on: false }), N({ seen: false, gen: 2 })), '딴 데를 보고 있었다').toEqual({ show: false, next: { on: false, gen: 2, trail: 'a', there: true } });
+    expect(S(W({ on: true }), N({ seen: false, gen: 2 }))).toEqual({ show: true, next: { on: true, want: false, gen: 2, trail: 'a', there: true } }); expect(S(W({ on: true }), N({ seen: false, trail: 'a\u0001c' })).show, '길을 폈다').toBe(true);
+    expect(S(W({ on: true }), N({ gen: 2 })).show, '여전히 보인다').toBe(false); expect(S(W({ on: false }), N({ seen: false, gen: 2 })), '딴 데를 보고 있었다').toEqual({ show: false, next: { on: false, want: false, gen: 2, trail: 'a', there: true } });
     // ② 사람이 접고 편 그리기(자료 · 길이 그대로) — 밀려나도 맞추지 않고, 이제 보고 있지 않다
-    expect(S(W({ on: true }), N({ seen: false }))).toEqual({ show: false, next: { on: false, gen: 1, trail: 'a', there: true } }); expect(S(W({ on: false }), N({})).next.on, '다시 보이게 됐다').toBe(true);
+    expect(S(W({ on: true }), N({ seen: false }))).toEqual({ show: false, next: { on: false, want: false, gen: 1, trail: 'a', there: true } }); expect(S(W({ on: false }), N({})).next.on, '다시 보이게 됐다').toBe(true);
     // ③ 줄이 목록에 없다 — 사람이 접어 숨겼으면 보고 있지 않다 · 자료(길) 탓이면 앞의 값을 지킨다 · 계속 없으면 그대로
-    expect(S(W({ on: true }), N({ there: false })).next, '사람이 접었다').toEqual({ on: false, gen: 1, trail: 'a', there: false }); expect(S(W({ on: true }), N({ there: false, gen: 2 })).next, '자료 탓').toEqual({ on: true, gen: 2, trail: 'a', there: false });
+    expect(S(W({ on: true }), N({ there: false })).next, '사람이 접었다').toEqual({ on: false, want: false, gen: 1, trail: 'a', there: false }); expect(S(W({ on: true }), N({ there: false, gen: 2 })).next, '자료 탓').toEqual({ on: true, want: false, gen: 2, trail: 'a', there: false });
     expect(S(W({ on: true, there: false }), N({ there: false })).next.on, '그 뒤 다른 것이 다시 그려져도').toBe(true); expect(S(W({ on: false, there: false }), N({ there: false, gen: 2 })).next.on).toBe(false);
     // ④ 숨었다 돌아옴 — 길을 펴서 돌아왔으면(장부가 바뀐다) 맞춘다. 자료만으로 돌아왔으면 맞추지 않는다(숨은 동안 딴 데를 봤을 수 있다) · 사람이 펴서 돌아온 것도
-    const hid = S(W({ on: true }), N({ there: false, gen: 2 })).next; expect(S(hid, N({ seen: false, gen: 2, trail: 'a\u0001c' })).show, '길 펴기').toBe(true); expect(S(hid, N({ seen: false, gen: 3 })), '자료만').toEqual({ show: false, next: { on: false, gen: 3, trail: 'a', there: true } });
-    expect(S(hid, N({ seen: false, gen: 2 })).show, '사람이 폈다').toBe(false); expect(S(hid, N({ seen: true, gen: 2, trail: 'a\u0001c' })), '돌아왔는데 이미 보인다').toEqual({ show: false, next: { on: true, gen: 2, trail: 'a\u0001c', there: true } });
-    // 불변식 — 맞추는 것은 '보고 있었고 · 지금 안 보이고 · 자료나 길이 바뀐 그리기' 뿐이다. 받은 것을 고치지 않는다
-    let seed = 5; const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }; let shows = 0;
-    for (let k = 0; k < 4000; k += 1) { const w = Object.freeze({ on: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)], there: !!rnd(2) }); const now = { there: !!rnd(2), seen: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)] }; const o = S(w, now); if (o.show) shows += 1;
-      if (o.show) { expect(w.on && now.there && !now.seen && (w.gen !== now.gen || w.trail !== now.trail), JSON.stringify([w, now])).toBe(true); expect(o.next.on).toBe(true); }
-      if (w.gen === now.gen && w.trail === now.trail) expect(o.show, '사람이 접고 편 그리기').toBe(false); if (!w.on) expect(o.show).toBe(false); expect(o.next).toMatchObject({ gen: now.gen, trail: now.trail, there: now.there }); if (now.there && !o.show) expect(o.next.on).toBe(now.seen); }
-    expect(shows, '헛돌지 않았다').toBeGreaterThan(100);
+    const hid = S(W({ on: true }), N({ there: false, gen: 2 })).next; expect(S(hid, N({ seen: false, gen: 2, trail: 'a\u0001c' })).show, '길 펴기').toBe(true); expect(S(hid, N({ seen: false, gen: 3 })), '자료만').toEqual({ show: false, next: { on: false, want: false, gen: 3, trail: 'a', there: true } });
+    expect(S(hid, N({ seen: false, gen: 2 })).show, '사람이 폈다').toBe(false); expect(S(hid, N({ seen: true, gen: 2, trail: 'a\u0001c' })), '돌아왔는데 이미 보인다').toEqual({ show: false, next: { on: true, want: false, gen: 2, trail: 'a\u0001c', there: true } });
+    // ⑤ 갚지 못한 맞춤(want — 6차 점검) — 사람이 골랐을 때(범위를 바꿨을 때 · 새로 그렸을 때) 그 줄이 목록에 없었다. 길이 펴져 나타난 그리기에서 갚는다(보고 있지 않았어도) · 한 번만
+    const owe = W({ want: true, there: false }); expect(S(owe, N({ seen: false, trail: 'a\u0001c' })), '길이 펴져 나타났다').toEqual({ show: true, next: { on: true, want: false, gen: 1, trail: 'a\u0001c', there: true } });
+    expect(S(owe, N({ trail: 'a\u0001c' })), '나타났는데 이미 보인다').toEqual({ show: false, next: { on: true, want: false, gen: 1, trail: 'a\u0001c', there: true } });
+    expect(S(owe, N({ seen: false })), '사람이 펴서 나타났다 — 갚지 않고 지운다(편 줄을 보려는 것이다)').toEqual({ show: false, next: { on: false, want: false, gen: 1, trail: 'a', there: true } }); expect(S(owe, N({ seen: false, gen: 2 })), '자료만으로 나타났다').toEqual({ show: false, next: { on: false, want: false, gen: 2, trail: 'a', there: true } });
+    for (const now of [N({ there: false }), N({ there: false, gen: 2 }), N({ there: false, trail: 'b' })]) expect(S(owe, now), '줄이 없는 동안에는 그대로 둔다').toMatchObject({ show: false, next: { want: true, there: false } });
+    expect(S(S(owe, N({ there: false, gen: 2, trail: 'b' })).next, N({ seen: false, gen: 2, trail: 'c' })).show, '여러 그리기 뒤에 길이 펴져도 갚는다').toBe(true); expect(S(W({ want: false, there: false }), N({ seen: false, trail: 'b' })).show, '빚이 없으면 맞추지 않는다').toBe(false);
+    // 불변식 — 맞추는 것은 '(보고 있었거나 갚을 것이 있고) · 지금 안 보이고 · 자료나 길이 바뀐 그리기' 뿐이다 · 갚는 것은 길이 바뀐 그리기뿐. 받은 것을 고치지 않는다
+    let seed = 5; const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }; let shows = 0; let paid = 0;
+    for (let k = 0; k < 4000; k += 1) { const w = Object.freeze({ on: !!rnd(2), want: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)], there: !!rnd(2) }); const now = { there: !!rnd(2), seen: !!rnd(2), gen: rnd(2), trail: ['a', 'b'][rnd(2)] }; const o = S(w, now); if (o.show) shows += 1;
+      if (o.show) { expect((w.on || w.want) && now.there && !now.seen && (w.gen !== now.gen || w.trail !== now.trail), JSON.stringify([w, now])).toBe(true); expect(o.next.on).toBe(true); if (!w.on) { expect(w.trail !== now.trail, '갚는 것은 길이 바뀐 때만').toBe(true); paid += 1; } }
+      if (w.gen === now.gen && w.trail === now.trail) expect(o.show, '사람이 접고 편 그리기').toBe(false); if (!w.on && !w.want) expect(o.show).toBe(false); expect(o.next.want, '나타나면 지우고 · 없는 동안에는 그대로').toBe(now.there ? false : w.want); expect(o.next).toMatchObject({ gen: now.gen, trail: now.trail, there: now.there }); if (now.there && !o.show) expect(o.next.on).toBe(now.seen); }
+    expect(shows, '헛돌지 않았다').toBeGreaterThan(100); expect(paid, '갚은 것도 돌았다').toBeGreaterThan(30);
   });
   it('길 펴기의 불변식 — 사람이 고른 뒤, 위 줄 하나를 저절로 펴는 것은 많아야 한 번이다(위 줄이 어떻게 오가든 · 사람이 무엇을 접든)', () => {
     // 무작위로 위 줄을 바꾸고(자료 재수신 · 법인 고르기 · 폴더 옮김) 사람이 접는다 — 판정과 적기를 Main 의 효과처럼 잇는다(할 일이 없을 때까지)
@@ -426,7 +432,7 @@ describe('한 트리 시안(docs/design/svc-inventory-tree · 2026-12-25 컨펌)
     // 보이는 구간은 칠하기 전에(레이아웃 효과) · 자리를 옮기는 효과들 뒤에 잰다 — 시험 대역(_miniReact)은 useEffect 와 useLayoutEffect 를 구별하지 못해 이 한 줄은 소스로 본다(순서는 svcTreeMainNav 의 '같은 그리기' 시험이 본다)
     //   그 효과가 '보고 있었는가'(watchStep)로 자리를 옮긴 뒤에 잰다 — 의존 배열 없이(그릴 때마다) · 누른 머리 효과([jn]) 뒤에
     expect(stripComments(read('TreeBody.jsx'))).toMatch(/\}, \[jn\]\);\s+useLayoutEffect\(\(\) => \{\s+const el = ref\.current; if \(el\) \{ const r = rowAt\(\); const st = watchStep\(watch\.current, \{ there: !!r, seen: r\?\.seen, gen, trail \}\); if \(st\.show\) el\.scrollTop = Math\.max\(0, r\.y - el\.clientHeight \/ 2\); watch\.current = st\.next; \}\s+measure\(\);\s+\}\);/);
-    expect(stripComments(read('TreeBody.jsx')), '사람이 고르면(keep · scope) 보고 있었는가를 지운다').toMatch(/useLayoutEffect\(\(\) => \{\s+watch\.current = \{ \.\.\.watch\.current, on: false \};/); expect(stripComments(read('Main.jsx'))).toMatch(/gen=\{data\} trail=\{nav\.path \|\| ''\}/);
+    expect(stripComments(read('TreeBody.jsx')), '사람이 고르면(keep · scope) 보고 있었는가를 지우고 · 줄이 없으면 갚지 못한 맞춤을 적는다').toMatch(/useLayoutEffect\(\(\) => \{\s+watch\.current = \{ \.\.\.watch\.current, on: false, want: now\.current\.at < 0 \};/); expect(stripComments(read('Main.jsx'))).toMatch(/gen=\{data\} trail=\{nav\.path \|\| ''\}/);
     const gt = raw('MainFind.dc.html').match(/height: (\d+)px; padding: 9px 10px 4px; font-size: 11\.5px; line-height: (\d+)px/); expect(gt, '시안의 묶음 제목은 높이를 정해 둔다').not.toBe(null); const mine = decl(ours, '.svp-gt'); expect(mine.height).toBe(`${gt[1]}px`); expect(mine['line-height']).toBe(`${gt[2]}px`); expect(mine.padding).toBe('9px 10px 4px');
   });
   it('새 모양 이름은 이 파일의 다른 규칙과 겹치지 않는다 — 같은 이름의 규칙이 둘이면 뒤의 것이 앞의 것을 덮는다(실례: 수 알약이 이음 화면의 알약 이름과 겹쳐 글자가 11px 로 나왔다)', () => {

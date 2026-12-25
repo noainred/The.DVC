@@ -53,19 +53,22 @@ export function jumpTop({ items, tops, heights, pins, at, open, was = false, top
 /** 그 줄이 칸에 온전히 보이는가 — y · b = 줄의 위 · 아래(목록 안의 자리) · top · h = 스크롤 자리와 칸의 높이 · hid = 붙은 머리가 가리는 높이 [위, 아래]. 고른 줄 맞춤(keep)과 '보고 있었는가'(watchStep)가 이 판정 하나를 쓴다. */
 export const rowSeen = ({ y, b, top, h, hid = FREE }) => !(y < top + 4 + hid[0] || b > top + h - 4 - hid[1]);
 /** 보고 있는가의 처음 값 — 아무것도 보고 있지 않다. */
-export const WATCH0 = Object.freeze({ on: false, gen: undefined, trail: undefined, there: false });
+export const WATCH0 = Object.freeze({ on: false, want: false, gen: undefined, trail: undefined, there: false });
 /**
  * 고른 줄을 사람이 **보고 있었는가** — 그릴 때마다(자리를 옮기는 효과들 뒤에) 한 번 판정한다. 자료가 바뀌어 그 줄이 밀려났을 때 '보고 있었으면 다시 보이게 · 딴 데를 보고 있었으면 그대로' 를 가른다.
  *   w = 바로 앞 그리기의 { on(보고 있었다), gen, trail, there } · now = { there(그 줄이 목록에 있다 — 머리가 아니다), seen(지금 온전히 보인다 rowSeen), gen(자료의 정체), trail(길 장부 nav.path) }.
  *   show = 지금 그 줄이 보이게 맞춘다: 보고 있었고 · 지금 안 보이고 · **이번 그리기가 사람이 접고 편 것이 아닐 때만**(길을 폈다 = trail 이 바뀌었다, 또는 자료가 바뀌었고 바로 앞에도 그 줄이 있었다).
  *     사람이 위의 줄을 펴서 밀려난 것은 맞추지 않는다(그 사람은 편 줄을 보려는 것이다). 자료 탓에 숨었다가 **자료만으로** 돌아온 줄도 맞추지 않는다(그 사이 딴 데를 봤을 수 있다 — 숨은 동안의 스크롤은 사람 것인지 알 수 없다).
  *   next.on = 줄이 있으면 지금 보이는가. 없으면: 자료(길) 탓에 숨었거나 앞에도 없었으면 앞의 값 그대로(길이 펴져 곧 돌아올 때 '보고 있었다' 를 알아야 한다) · 사람이 접어 숨겼으면 보고 있지 않다.
- *   사람이 고르면(keep · scope 가 바뀐다) on 을 지운 뒤 이 판정을 낸다 — 고른 줄 맞춤은 keep 효과의 일이다(늘 맞춘다).
+ *   사람이 고르면(keep · scope 가 바뀐다 · 목록이 새로 그려진다) on 을 지운 뒤 이 판정을 낸다 — 고른 줄 맞춤은 keep 효과의 일이다(늘 맞춘다).
+ *   ★ want = **갚지 못한 맞춤**: keep 효과가 돌 때 그 줄이 아직 목록에 없었다(닫힌 위 줄 밑 — 한 법인만 보다 '전체 법인' 으로 · 설정 · 찾기에서 돌아옴). 길이 펴져(trail 이 바뀐다) 그 줄이 나타난 그리기에서 갚는다.
+ *     이것이 없으면 맞출 곳이 하나도 없다: keep 효과는 줄이 없어 그냥 끝나고, 길 펴기는 같은 줄이라 맞춤을 요청하지 않고(pathPlan.show), 보고 있던 것도 아니다(6차 점검 — 고른 줄이 화면 밖에 남았다).
+ *     길을 펴서가 아니라 사람이 펴서(또는 자료만으로) 나타난 것이면 갚지 않고 지운다 — 편 사람은 편 줄을 보려는 것이다. 줄이 없는 동안에는 그대로 둔다.
  */
 export function watchStep(w, { there, seen, gen, trail }) {
   const byTrail = w.trail !== trail; const byGen = w.gen !== gen;
-  const show = !!there && w.on && !seen && (byTrail || (byGen && w.there));
-  return { show, next: { on: there ? show || !!seen : byTrail || byGen || !w.there ? w.on : false, gen, trail, there: !!there } };
+  const show = !!there && !seen && ((w.want && byTrail) || (w.on && (byTrail || (byGen && w.there))));
+  return { show, next: { on: there ? show || !!seen : byTrail || byGen || !w.there ? w.on : false, want: there ? false : !!w.want, gen, trail, there: !!there } };
 }
 /**
  * 스크롤하는 목록 — items 의 줄마다 heights 의 높이. at = 고른 줄의 순번(없으면 -1) · keep 이 바뀌면 그 줄이 보이게 맞춘다(칸 안에서만 — 쪽은 움직이지 않는다 · 고른 것이 머리면 그 묶음이 보이게) · scope 가 바뀌면 다른 목록이라 맨 위부터.
@@ -88,7 +91,8 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
   // 고른 줄의 자리와 지금 온전히 보이는가 — 줄이 목록에 없거나 붙는 머리면 null
   const watch = useRef(WATCH0); const rowAt = useCallback(() => { const el = ref.current; const n = now.current; if (!el || n.at < 0) return null; const hid = n.under ? n.under(n.at) : FREE; if (!hid) return null; const y = n.tops[n.at] + PAD; return { y, seen: rowSeen({ y, b: y + n.heights[n.at], top: el.scrollTop, h: el.clientHeight, hid }) }; }, []);
   useLayoutEffect(() => {
-    watch.current = { ...watch.current, on: false };   // 사람이 골랐다(또는 범위를 바꿨다) — 앞의 줄을 보고 있었는지는 이제 뜻이 없다(아래 watchStep 이 새로 정한다)
+    // 사람이 골랐다(또는 범위를 바꿨다 · 목록이 새로 그려졌다) — 앞의 줄을 보고 있었는지는 이제 뜻이 없다(아래 watchStep 이 새로 정한다). 그 줄이 아직 목록에 없으면 맞춤을 갚지 못한 것으로 적어 둔다(want)
+    watch.current = { ...watch.current, on: false, want: now.current.at < 0 };
     const el = ref.current; if (!el) return; if (was.current !== scope) { was.current = scope; el.scrollTop = 0; } const n = now.current; if (n.at < 0) return;
     const hid = n.under ? n.under(n.at) : FREE;
     if (!hid) {   // 고른 것이 붙는 머리다 — 머리는 늘 보이지만, 펴 있는 그 묶음의 줄이 하나도 안 보이면 묶음으로(② 와 같은 규칙). 좁은 화면에서는 머리를 누르면 칸이 닫혀 jump 를 쓸 목록이 없다 — 다시 열 때 여기서 맞춘다

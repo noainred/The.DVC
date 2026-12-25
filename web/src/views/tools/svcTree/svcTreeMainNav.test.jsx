@@ -311,6 +311,37 @@ describe('ref 대역 — 스크롤 계산이 화면에 이어져 있다(머리�
     // 자료 탓에 그 줄이 숨었다(목록이 줄어 scrollTop 이 잘리면 scroll 이벤트가 온다 — 사람이 한 것이 아니다) → 길을 펴서 돌아오면 맞춘다
     H.update(r, el(mk(40, 'x'), 4)); await flush(); scrollTo(r, 300); H.update(r, el([...mk(40, 'x'), ...mine], 4, 't2')); await flush(); expect(ls.scrollTop, '숨기 전에 보고 있었다').toBe(yOf(40) - 100);
   });
+  /** 고른 줄의 제자리(목록 안) — 접힌 서비스별(34) + 법인별(틈 2 + 34) 아래의 몇 번째 줄인가로 센다. */
+  const yOfRow = (r, name) => { const i = lines(r).indexOf(name); expect(i, `${name} 이 목록에 있다`).toBeGreaterThan(1); return 6 + 34 + 2 + 34 + (i - 2) * 32; };
+  it('한 법인만 보며 고른 줄은 ‘전체 법인’ 으로 돌아와도 보인다 — 닫힌 새 위 줄(법인) 밑이라 그때는 목록에 없고, 길이 펴진 그리기에서 갚는다(6차 점검: 길만 펴지고 고른 줄이 화면 밖에 남았다)', async () => {
+    data = tall(); const r = await open(); click(r, '법인 고르기: KR 법인'); await flush(); await arrow(r, 'vcenter-kr1 펴기'); await press(row(r, 'K11')); expect(picked(r)).toEqual(['K11']);
+    click(r, '법인 고르기: 전체'); await flush(); expect(picked(r), '법인 줄이 펴져 고른 줄이 보인다').toEqual(['K11']); expect(H.nav.opened.has(C('kr'))).toBe(true); const y = yOfRow(r, 'K11'); expect(y, '맨 위에서는 안 보이는 자리다').toBeGreaterThan(200);
+    expect(ls.scrollTop, '고른 줄이 칸 가운데로').toBe(y - 100);
+    // 다시 오가면 법인 줄은 이미 펴져 있다(범위 효과가 바로 맞춘다) — 같은 자리
+    click(r, '법인 고르기: KR 법인'); await flush(); click(r, '법인 고르기: 전체'); await flush(); expect(ls.scrollTop).toBe(y - 100);
+  });
+  it('찾는 중에 ‘전체 법인’ 으로 바꾸고 찾는 글을 지워도 · 법인 목록을 못 읽는 중에 고르고 설정에 다녀오는 사이 목록이 돌아와도 고른 줄이 보인다(6차 점검 — 목록이 새로 그려질 때 그 줄이 닫힌 새 위 줄 밑이다)', async () => {
+    data = tall(); const r = await open(); click(r, '법인 고르기: KR 법인'); await flush(); await arrow(r, 'vcenter-kr1 펴기'); await press(row(r, 'K11')); await type(r, 'zz'); click(r, '법인 고르기: 전체'); await flush(); await type(r, '');
+    expect(picked(r)).toEqual(['K11']); expect(ls.scrollTop, '찾는 글을 지워 돌아왔다').toBe(yOfRow(r, 'K11') - 100);
+    for (const x of roots.splice(0)) H.unmount(x); H.store.clear();
+    data = lost('2'); const q = await open(); await arrow(q, 'vcenter-kr1 펴기'); await press(row(q, 'K11')); expect(picked(q)).toEqual(['K11']); await away(q); data = got('3'); await back(q);
+    expect(picked(q), '돌아온 법인 줄을 폈다').toEqual(['K11']); expect(ls.scrollTop, '설정에 다녀오는 사이 법인 목록이 돌아왔다').toBe(yOfRow(q, 'K11') - 100);
+  });
+  it('사람이 접어 둔 위 줄 밑의 고른 줄 — 범위를 오가도 펴지 않고, 사람이 펴서 나타난 것은 맞추지 않는다(편 줄을 보려는 것이다 · 뒤늦게 갚지도 않는다)', async () => {
+    data = tall(); const r = await open(); await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); await press(row(r, 'K11')); await arrow(r, 'KR 법인 접기'); expect(picked(r)).toEqual([]);
+    click(r, '법인 고르기: KR 법인'); await flush(); expect(picked(r), '그 법인만 — 법인 줄이 없어 보인다').toEqual(['K11']); click(r, '법인 고르기: 전체'); await flush(); expect(picked(r), '접어 둔 법인 줄은 그대로').toEqual([]); expect(ls.scrollTop).toBe(0);
+    await arrow(r, 'KR 법인 펴기'); expect(picked(r)).toEqual(['K11']); expect(ls.scrollTop, '사람이 폈다 — 그 자리 그대로').toBe(0); await feed(got('2')); expect(ls.scrollTop, '자료가 다시 와도(보고 있지 않았다)').toBe(0);
+  });
+  it('갚지 못한 맞춤 — 길이 펴져 나타난 그리기에서 한 번만 갚는다 · 줄이 없는 동안에는 잊지 않는다 · 사람이 펴서(자료만으로) 나타난 것은 갚지 않고 지운다(한 트리를 직접 그린다)', async () => {
+    const B = await import('./TreeBody.jsx'); const heads = [{ id: 'svc', icon: 'layers', name: '서비스별', side: '', title: '', empty: '' }, { id: 'corp', icon: 'building', name: '법인별', side: '', title: '', empty: '' }]; const open1 = ['corp']; const no = () => {};
+    const mk = (n, k) => Array.from({ length: n }, (_, i) => ({ n: { id: `${k}${i}`, n: `${k}${i}`, d: 0 }, st: { vm: 1, bm: 0 }, kids: 0, open: false })); const mine = mk(1, 'me'); const yOf = (n) => 6 + 34 + 2 + 34 + n * 32;
+    const el = (rows, gen, trail) => <B.NavTree heads={heads} open={open1} svcs={null} rows={rows} pick="n:me0" view="all" off scope="" keep="n:me0|0" gen={gen} trail={trail} onHead={no} onFold={no} onSvc={no} onSelect={no} onToggle={no} />;
+    const start = async () => { const r = H.mount(el(mk(20, 'x'), 1, 't')); roots.push(r); await flush(); expect(ls.scrollTop, '처음 — 고른 줄이 목록에 없다').toBe(0); return r; };
+    let r = await start(); H.update(r, el(mk(20, 'x'), 2, 't')); await flush(); H.update(r, el(mk(20, 'x'), 2, 't')); await flush(); H.update(r, el([...mk(20, 'x'), ...mine], 2, 't2')); await flush(); expect(ls.scrollTop, '그 사이 자료가 다시 오고 다른 것이 그려져도 — 길이 펴져 나타나면 갚는다').toBe(yOf(20) - 100);
+    scrollTo(r, 0); H.update(r, el([...mk(30, 'x'), ...mine], 2, 't3')); await flush(); expect(ls.scrollTop, '갚은 것은 한 번이다 — 딴 데를 보는 중 길이 또 바뀌어도 그대로').toBe(0);
+    r = await start(); H.update(r, el([...mk(20, 'x'), ...mine], 1, 't')); await flush(); expect(ls.scrollTop, '사람이 펴서 나타났다').toBe(0); H.update(r, el([...mk(21, 'x'), ...mine], 1, 't2')); await flush(); expect(ls.scrollTop, '지웠다 — 뒤늦게 갚지 않는다').toBe(0);
+    r = await start(); H.update(r, el([...mk(20, 'x'), ...mine], 2, 't')); await flush(); expect(ls.scrollTop, '자료만으로 나타났다').toBe(0); H.update(r, el([...mk(21, 'x'), ...mine], 2, 't2')); await flush(); expect(ls.scrollTop).toBe(0);
+  });
   it('고른 줄이 바닥에 붙은 머리에 가리면 비켜 맞춘다(under)', async () => { data = many(); const r = await open(); await arrow(r, '서비스별 펴기'); ls.scrollTop = 0; await press(row(r, 'S3', 'sv')); expect(ls.scrollTop).toBe(6 + 34 + 3 * 32 - 100); });
   it('좁은 화면 — 머리의 글을 누르면 고르는 칸이 닫힌다(화살표는 닫지 않는다)', async () => {
     W = 380; const r = await open(); const pick = () => all(r, (n) => n.type === 'button' && has(n, 'svp-pick'))[0]; await press(pick()); expect(pick().props['aria-expanded']).toBe(true);
