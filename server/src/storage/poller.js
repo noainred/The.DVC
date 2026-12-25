@@ -383,9 +383,11 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000 } = {}) 
       fn({ ...device, _signal: ac.signal, _test: true, _testTimeoutMs: effMs }, { signal: ac.signal }),   // v3.41.1: 바깥 시한을 알려 준다(Isilon SSH 가 예산을 그 안으로 잡는다)
       new Promise((_, reject) => ac.signal.addEventListener('abort', () => reject(new Error(`테스트 시간 초과(${Math.round(effMs / 1000)}초) — 방화벽/포트 또는 장비 응답 지연을 확인하세요.`)), { once: true })),
     ]);
+    if (!snap?.ok) storageAuthGuard.testFailed(device);
     const cleared = !!snap?.ok && storageAuthGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 정지를 푼다
     return { ...snap, ms: Date.now() - startedAt, ...(cleared ? { authStopCleared: true } : {}) };
   } catch (e) {
+    storageAuthGuard.testFailed(device);
     return { ok: false, error: e.message, sections: {}, ms: Date.now() - startedAt };
   } finally { clearTimeout(timer); }
 }

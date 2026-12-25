@@ -49,7 +49,7 @@ export function vcSkipOf(vc) {
 export const authStoppedReason = (attempts) =>
   `vCenter 인증 실패로 멈춰 있어 조회하지 않았습니다(실패 ${attempts}회). 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 다시 조회합니다.`;
 
-const view = (rec, reason) => ({ authStopped: true, ...guardStopView(rec), reason });
+const view = (rec, reason) => ({ authStopped: true, ...guardStopView(rec), reason, ...(isMovedStop(rec) ? { moved: true } : {}) });   // moved = 고치기 전 접속처의 사본이라 건너뜀(정지가 아니다 — authStopView 는 null)
 
 /** 이 vCenter 가 인증 정지 상태인가(읽기 전용). 정지면 표지 `{authStopped, since, at, attempts, reason}`, 아니면 null. */
 export function vcAuthStopOf(vc) {
@@ -132,7 +132,8 @@ export function respondVcError(res, vc, err, { prefix = '' } = {}) {
  *
  *   const gate = createVcAuthGate();
  *   const r = await gate.run(vc, () => fetchSomething(vc, ...));
- *   // r = { value } | { error } | { error, stopped } | { skipped: true, stopped } | { skipped: true, skip }
+ *   // r = { value } | { error } | { error, stopped } | { error, moved: true }(도는 사이 고친 접속처의 옛 사본이 거부됨 — 새 접속처의 결과가 아니니 캐시하지 말 것) | { skipped: true, stopped } | { skipped: true, skip }
+ *   //   | { skipped: true, error, moved: true }(고치기 전 접속처라 로그인하지 않았다 — 조회 실패도 인증 정지도 아니다)
  *   gate.stopped()  // { [vcId]: {since, at, attempts, reason} } — 응답 authStopped 로 싣는다
  *   gate.skippedVcenters()  // { [vcId]: {skipReason, reason} } — 응답 skippedVcenters 로 싣는다(v2.744 VC-04)
  *
@@ -149,6 +150,7 @@ export function createVcAuthGate() {
     try { return { value: await fn() }; } catch (error) {
       const info = noteVcAuthFailure(vc, error);
       if (info) s.stop = info;
+      else if (isVcAuthError(error)) { s.moved = error; return { error, moved: true }; }   // 도는 사이 접속처를 고쳤다 — 기록하지 않지만 이 요청이 쥔 옛 사본으로는 다시 로그인하지 않는다(VM 마다 거부가 되풀이됐다)
       return info ? { error, stopped: info } : { error };
     }
   };
@@ -158,9 +160,11 @@ export function createVcAuthGate() {
       let s = state.get(id);
       if (!s) {
         const skip = vcSkipOf(vc);
-        s = { skip, stop: skip ? null : vcAuthStopOf(vc), first: null };
+        const st = skip ? null : vcAuthStopOf(vc);
+        // 목록을 읽은 뒤 차례가 오기 전에 접속처를 고쳤다 — 옛 사본으로 로그인하지 않되 '인증 정지' 로 싣지 않는다(재현 — 멈추지 않은 vCenter 가 응답 authStopped 에 실렸다)
+        s = { skip, stop: st?.moved ? null : st, moved: st?.moved ? new Error(st.reason) : null, first: null };
         state.set(id, s);
-        if (!s.skip && !s.stop) {
+        if (!s.skip && !s.stop && !s.moved) {
           let release;
           s.first = new Promise((r) => { release = r; });
           try { return await attempt(vc, s, fn); } finally { release(); }
@@ -169,6 +173,7 @@ export function createVcAuthGate() {
       if (s.first) await s.first;
       if (s.skip) return { skipped: true, skip: s.skip };
       if (s.stop) return { skipped: true, stopped: s.stop };
+      if (s.moved) return { skipped: true, error: s.moved, moved: true };
       return attempt(vc, s, fn);
     },
     /** 이 요청에서 정지로 확인된 vCenter → 표지(이유 문장 포함). 없으면 빈 객체. */

@@ -296,6 +296,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
   const port = rest ? (Number(device.httpsPort) || 443) : (Number(device.sshPort) || 22);
   let phase = 'dns'; const log = secretLog();   // 시한이면 withDeadline 이 오류를 바꿔 던진다 — 비밀번호를 보낸 뒤였는지는 오류가 아니라 이 기록으로 본다
   const done = (r) => {
+    if (r.ok !== true) sanAuthGuard.testFailed(device);
     const cleared = r.ok === true && sanAuthGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 이 노드(중앙 · 위임이면 그 엣지)의 정지를 푼다
     if (cleared) say('저장된 비밀번호로 로그인됐으므로 인증 실패로 멈춘 주기 수집을 다시 시작합니다');
     return { ...r, ...(cleared ? { authStopCleared: true } : {}), ms: Date.now() - t0, trace: tracer.lines, traceDropped: tracer.dropped, ranOn, verbose };

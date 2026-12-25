@@ -2040,8 +2040,8 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/xfer-speed/run` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/xferSpeed.js:394](../server/src/routes/api/xferSpeed.js#L394) |
 | PUT | `/tools/xfer-speed/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/xferSpeed.js:419](../server/src/routes/api/xferSpeed.js#L419) |
 | GET | `/top` | — | [server/src/routes/api/inventory.js:685](../server/src/routes/api/inventory.js#L685) |
-| GET | `/ui-settings` | — | [server/src/routes/api/toolsInfo.js:378](../server/src/routes/api/toolsInfo.js#L378) |
-| PUT | `/ui-settings` | 역할 `admin/operator` | [server/src/routes/api/toolsInfo.js:380](../server/src/routes/api/toolsInfo.js#L380) |
+| GET | `/ui-settings` | — | [server/src/routes/api/toolsInfo.js:377](../server/src/routes/api/toolsInfo.js#L377) |
+| PUT | `/ui-settings` | 역할 `admin/operator` | [server/src/routes/api/toolsInfo.js:379](../server/src/routes/api/toolsInfo.js#L379) |
 | POST | `/usage/track` | — | [server/src/routes/api/usage.js:15](../server/src/routes/api/usage.js#L15) |
 | DELETE | `/user-menu` | — | [server/src/routes/api/userMenu.js:90](../server/src/routes/api/userMenu.js#L90) |
 | GET | `/user-menu` | — | [server/src/routes/api/userMenu.js:62](../server/src/routes/api/userMenu.js#L62) |

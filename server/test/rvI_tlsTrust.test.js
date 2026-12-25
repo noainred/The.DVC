@@ -48,6 +48,9 @@ function setBundle(text) {
   T.loadCaBundle({ force: true });
 }
 
+/** 지문 저장소를 빈 채로 — 메모리만 비우면(_resetPeerTrustForTest) 앞 시험이 적은 파일을 다시 읽는다. 앞 시험 가짜 장비의 포트를 OS 가 다시 주면 그 승인 · 거부 기록이 이 장비의 것이 된다(③ 의 거부로 ③-b 가 1회 실패 — 같은 포트 41671). */
+function freshPeers() { PT._resetPeerTrustForTest(); fs.rmSync(path.join(TMP, 'peer-trust.json'), { force: true }); }
+
 /** 가짜 HTTPS 장비 — 받은 요청(Authorization·본문)과 TLS 연결 수를 기록한다. */
 async function fakeDevice(certName, extra = {}) {
   const got = [];
@@ -89,7 +92,7 @@ async function post(connect, port, { host = '127.0.0.1' } = {}) {
 const mk = (subsystem, envRaw, envKey = 'RVI_TEST_TLS') => T.deviceTlsConnect({ subsystem, envKey, envRaw, tls: {} });
 
 test('① 사설 CA 번들로 서명된 인증서는 통과하고 자격증명이 도착한다 — 번들이 없으면 같은 인증서가 요청 전에 끊긴다', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   const dev = await fakeDevice('server-ok');
   try {
@@ -116,7 +119,7 @@ test('① 사설 CA 번들로 서명된 인증서는 통과하고 자격증명�
 });
 
 test('② 신뢰하지 않는 인증서 · 이름 불일치 · 만료 인증서는 자격증명 전송 전에 끊긴다(enforce)', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(pem('ca.crt').toString());
   for (const [name, chainCode] of [['self-a', 'DEPTH_ZERO_SELF_SIGNED_CERT'], ['server-wronghost', 'ERR_TLS_CERT_ALTNAME_INVALID'], ['server-expired', 'CERT_HAS_EXPIRED']]) {
@@ -139,7 +142,7 @@ test('② 신뢰하지 않는 인증서 · 이름 불일치 · 만료 인증서�
 });
 
 test('③ 지문 승인 뒤 통과 · 다른 지문(교체)은 다시 끊긴다 · 거부한 지문은 정책과 무관하게 끊긴다', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const dev = await fakeDevice('self-a');
@@ -168,7 +171,7 @@ test('③ 지문 승인 뒤 통과 · 다른 지문(교체)은 다시 끊긴다 
 });
 
 test('③-b observe 정책: 처음 본 장비는 기록 후 통과, 바뀐 지문은 끊긴다(전환 단계)', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'observe');
   setBundle(null);
   const dev = await fakeDevice('self-a');
@@ -187,7 +190,7 @@ test('③-b observe 정책: 처음 본 장비는 기록 후 통과, 바뀐 지�
 });
 
 test('④ strict(env=true) 는 승인 지문으로 대신하지 않는다 — CA 체인만', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const dev = await fakeDevice('self-a');
@@ -211,7 +214,7 @@ test('④ strict(env=true) 는 승인 지문으로 대신하지 않는다 — CA
 });
 
 test('④-b insecure(env=false) 는 그 수집기에만 예외다 — 다른 수집기·같은 장비의 검증은 그대로', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const dev = await fakeDevice('self-b');
@@ -237,7 +240,7 @@ test('④-b insecure(env=false) 는 그 수집기에만 예외다 — 다른 수
 });
 
 test('⑤ 거부 오류는 인증 실패로 읽히지 않는다 — authGuard 문구·util/errors.js·storage netError', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const { isAuthFailureText } = await import('../src/util/authGuard.js');
@@ -262,7 +265,7 @@ test('⑤ 거부 오류는 인증 실패로 읽히지 않는다 — authGuard �
 });
 
 test('⑥ TLS 세션 재개 연결도 지문 거부를 반영한다(재개는 인증서를 다시 보내지 않는다)', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const dev = await fakeDevice('self-a');
@@ -284,7 +287,7 @@ test('⑥ TLS 세션 재개 연결도 지문 거부를 반영한다(재개는 �
 });
 
 test('⑥-b 판정을 통과하지 못한 연결의 TLS 세션은 기억하지 않는다(TLS 1.2 — 세션이 핸드셰이크 중에 온다)', async () => {
-  PT._resetPeerTrustForTest();
+  freshPeers();
   PT.setPeerPolicy('tls', 'enforce');
   setBundle(null);
   const dev = await fakeDevice('self-a', { maxVersion: 'TLSv1.2' });

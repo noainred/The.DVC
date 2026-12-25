@@ -355,13 +355,12 @@ api.post('/vms/upgrade-tools', requireRole('admin', 'operator'), requirePerm('to
     if (!byVc.has(vcId)) byVc.set(vcId, []);
     byVc.get(vcId).push({ id, moref: morefOf(id, vcId) });
   }
-  const cfg = loadVcenterConfig().vcenters;
   // v2.743(감사 VC-03): 사람이 누른 쓰기 실행이다 — 주문형 로그인 문(dsBrowse.js onDemandLogin, allowAuthStopped)을 지난다.
   //   비활성·점검중·엣지 위임(site) vCenter 는 로그인하지 않고, 인증 정지 vCenter 는 1회 시도하며, 거부는 주 폴러와 같은 정지 기록에
   //   올라간다(게스트 계정 추가 accountService 와 같은 판단). 막힌 vCenter 는 `blocked` 로 사유를 밝힌다(VM 행의 error 와 함께).
   const blocked = [];
   for (const [vcId, list] of byVc) {
-    const vc = cfg.find((v) => v.id === vcId);
+    const vc = loadVcenterConfig().vcenters.find((v) => v.id === vcId);   // 차례가 온 순간의 것 — 앞 vCenter 의 VM 이 많으면 몇십 분 뒤다(시작 때 사본이면 그 사이 고친 주소를 두고 옛 주소로 로그인했다)
     if (!vc) { for (const x of list) results.push({ id: x.id, ok: false, error: 'vCenter 설정 없음' }); continue; }
     try {
       const r = await upgradeVmTools(vc, list.map((x) => x.moref), { login: (c) => onDemandLogin(c, vc, { allowAuthStopped: true }) });

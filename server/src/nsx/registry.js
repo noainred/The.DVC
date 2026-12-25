@@ -16,7 +16,7 @@ import { ensureNsxDial } from './proxy.js';
 import { describeError } from '../util/errors.js';
 import { retryTransient } from '../util/resilientFetch.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
-import { releaseMovedStops } from '../util/authGuard.js';
+import { placeWatch, releaseMovedStops } from '../util/authGuard.js';
 
 const FILE = path.join(config.configDir, 'nsx.json');
 import { normRequestTimeoutMs } from '../vcenter/soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분] (0 = 기본값)
@@ -70,6 +70,8 @@ function saveRegistry(list) {
 }
 /** 접속처(주소 · 계정)가 바뀌었는가 — 저장 비밀을 버리는 판정(normalize)과 정지를 푸는 판정(saveRegistry)이 같은 하나다. */
 const nsxAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username']);
+/** 주기 시작에 방금 읽은 목록을 넘긴다 — 파일을 손으로 고친 접속처도 알린다(placeWatch). */
+export const noteNsxPlaces = placeWatch(nsxAuthGuard, nsxAccessMoved, ['host', 'username']);
 
 export function redact(m) {
   const { password, ...rest } = m;

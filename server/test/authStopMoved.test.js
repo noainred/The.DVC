@@ -307,6 +307,211 @@ test('⑭-4 연결 시험이 정지를 푸는 때 — 시험에 쓴 접속처 ·
   U.clearByTest({ ...a, password: 'Other#77' }, a); assert.ok(U.authStopFor(mate)); assert.ok(U.authStopFor(a)); U.clearByTest(a, a); assert.equal([a, mate].filter((d) => !U.authStopFor(d)).length > 0, true, '저장값으로 통했다 — 다시 돈다'); fs.rmdirSync(F);
 });
 
+test('⑫-2 시한(10분)이 지난 뒤 온 옛 접속처의 거부 — 새 접속처를 멈추지 않고, 그 접속처를 쥔 사본만 멈춘다(버리지 않는다 — 되풀이해 로그인하지 않게)', () => {
+  const name = 'mv122-auth-stops.json'; const [a, b, c] = ['192.0.2.1', '192.0.2.2', '192.0.2.3'].map((h) => at(h)); const LATE = MOVED_HOLD_MS + 5_000;
+  const G = placeGuard(name); move(G, a, b);
+  shifted(LATE, () => {
+    assert.equal(G.authStopFor(a), null, '전제: 시한이 지났고 거부된 적이 없다 — 막지 않는다(보류에는 시한)');
+    const s = G.markAuthStopped('d1', a, '늦은 거부'); assert.deepEqual([s.attempts, AG.isMovedStop(s)], [1, true]); assert.match(s.reason, /^늦은 거부 — .*고치기 전 접속처가 거부했습니다$/); assert.match(AG.authStopLogText(s), /지금 접속처의 수집은 멈추지 않았습니다/);
+    assert.equal(fs.existsSync(fileOf(name)), false, '이 대상의 기록이 아니다(파일에 쓰지 않는다)'); assert.equal(G.authStopFor(b), null, '새 접속처는 그대로 돈다'); assert.equal(G.peekAuthStop(b), null);
+    for (const look of [G.authStopFor, G.peekAuthStop]) assert.equal(look.call(G, a)?.attempts, 1, '옛 접속처를 쥔 사본은 멈춘다'); assert.equal(AG.authStopView(G.authStopFor(a)), null, '이 대상은 멈추지 않았다 — 화면에 인증 정지로 싣지 않는다');
+    assert.equal(G.markAuthStopped('d1', a, '또').attempts, 2); assert.equal(G.authStopFor({ ...a, password: P2 }), null, '다른 비밀번호는 그 거부와 무관하다'); assert.equal(G.markAuthStopped('d1', { ...a, password: P2 }, '새 비밀번호').attempts, 1, '새로 센다');
+    // 새 접속처의 거부 · 성공과 섞이지 않는다.
+    assert.equal(AG.isMovedStop(G.markAuthStopped('d1', b, '새 주소의 거부')), false); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.2|22')); assert.equal(G.clearAuthStop('d1', { dev: b }), true); assert.equal(G.authStopFor({ ...a, password: P2 })?.attempts, 1, '새 주소가 통해도 옛 주소의 거부는 남는다');
+    assert.equal(G.clearAuthStop('d1', { dev: a }), false); assert.equal(G.authStopFor({ ...a, password: P2 })?.attempts, 1, '다른 자격의 성공'); G.clearAuthStop('d1', { dev: { ...a, password: P2 } }); assert.equal(G.authStopFor({ ...a, password: P2 }), null, '그 자격이 통했다');
+    G.markAuthStopped('d1', a, '거부'); G.clearAuthStop('d1'); assert.equal(G.authStopFor(a), null, '사람이 누른 해제는 옛 접속처의 칸도 비운다');
+    // 되돌리면 지금 접속처다 — 거부는 다시 이 대상의 기록이다. 다시 떠나면 처음부터 10분을 센다.
+    G.markAuthStopped('d1', a, '거부'); move(G, b, a); assert.equal(G.authStopFor(a), null, '되돌린 저장은 한 번 다시 확인한다(ⓐ)'); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '거부')), false); assert.equal(G.authStopFor(a).attempts, 1);
+    move(G, a, c); assert.equal(AG.isMovedStop(G.authStopFor(a)), true, '새 시한'); assert.equal(AG.isMovedStop(G.authStopFor(b)), true, 'b 도 방금 떠났다');
+  });
+  // 시한 안의 거부는 예전 그대로다(적지 않는다) · 상한: 대상 하나에 여덟 곳까지.
+  const H = placeGuard('mv123-auth-stops.json'); const hops = Array.from({ length: 11 }, (_, i) => at(`198.51.100.${i + 1}`)); for (let i = 1; i < hops.length; i += 1) move(H, hops[i - 1], hops[i]);
+  assert.deepEqual(hops.map((h) => AG.isMovedStop(H.authStopFor(h))), hops.map((_, i) => i >= 2 && i < 10), '가장 오래된 것부터 덜어낸다'); assert.equal(H.authStopFor(hops[10]), null);
+});
+
+test('⑫-3 시한 뒤의 거부 — 정지 기록 파일을 못 읽는 창에서는 예전처럼 이 대상의 기록으로 적어 같은 비밀번호의 나머지를 멈춘다', () => {
+  const name = 'mv124-auth-stops.json'; fs.mkdirSync(fileOf(name)); const G = placeGuard(name); const [a, b] = [at('192.0.2.1'), at('192.0.2.2')]; const other = at('192.0.2.9', { id: 'd9' }); move(G, a, b);   // 폴더라 읽기 오류
+  shifted(MOVED_HOLD_MS + 60_000, () => { assert.ok(G.unreadable(), '전제: 못 읽는다'); assert.equal(G.authStopFor(a), null, '탐침'); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '거부')), false); assert.ok(G.authStopFor(other), '같은 비밀번호의 다른 대상'); G.markAuthStopped('d1', a, '거부'); fs.rmdirSync(fileOf(name)); });
+  // 읽힌 뒤에는 그 접속처의 칸으로 간다 — 거부한 적 없는 지금 접속처는 창과 함께 풀리고(예전에는 계속 멈췄다), 옛 접속처의 사본은 멈춘 채다. 파일에도 남지 않는다.
+  shifted(MOVED_HOLD_MS + 2 * 60_000, () => { assert.equal(G.authStopFor(b), null); assert.equal(G.unreadable(), null, '전제: 읽혔다'); const s = G.authStopFor(a); assert.deepEqual([s?.attempts, AG.isMovedStop(s)], [2, true]); assert.equal(JSON.stringify(readRec(name, 'd1')), undefined); assert.equal(G.authStopFor(other), null); });
+});
+
+test('⑫-4 기록은 접속처마다 하나다 — 시한 뒤의 성공 · 뺐다가 다시 넣음 · 되돌아옴 · 등록부 코드를 지나지 않고 되돌림', () => {
+  const LATE = MOVED_HOLD_MS + 5_000; const name = 'mv125-auth-stops.json'; const [a, b] = [at('192.0.2.1'), at('192.0.2.2')]; const save = (G, x, y) => releaseMovedStops(G, x, y, hostMoved);
+  // 고치기 전 접속처의 성공은 시한 뒤에도 지금 접속처의 기록을 풀지 않는다(주 수집은 느린 대상을 기다렸다가 한꺼번에 성공을 적는다).
+  let G = placeGuard(name); move(G, a, b); G.markAuthStopped('d1', b, '새 주소의 거부'); shifted(LATE, () => { assert.equal(G.clearAuthStop('d1', { dev: a }), false); assert.equal(G.authStopFor(b).attempts, 1); });
+  // 저장이 접속처를 떠나면 그 기록은 칸으로 옮겨진다 — 시한 뒤에 차례가 온 옛 사본이 이미 거부한 곳에 다시 로그인하지 않는다. 옛 사본의 확인은 지금 접속처의 기록을 건드리지 않는다.
+  G = placeGuard('mv126-auth-stops.json'); G.markAuthStopped('d1', a, '거부'); move(G, a, b); move(G, a, b); assert.equal(G.authStopFor(b), null, '같은 앞뒤 목록으로 두 번 불린다(저장 · 주기의 견주기)'); shifted(LATE, () => { const s = G.authStopFor(a); assert.deepEqual([s?.attempts, AG.isMovedStop(s)], [1, true]); assert.equal(G.authStopFor({ ...a, password: P2 }), null); G.markAuthStopped('d1', b, '거부'); assert.equal(G.authStopFor({ ...a, password: P2 }), null); assert.equal(G.authStopFor(b).attempts, 1, '다른 자격의 옛 사본이 물어도 그대로다'); });
+  // 빠진 대상 — 시한 뒤의 거부는 이 대상의 기록이다(멈출 지금 접속처가 없다). 같은 접속처로 돌아오면 멈춘 채, 다른 접속처면 풀린다. 재시작해도 같다.
+  for (const [back, want] of [[a, 1], [b, null]]) { const N = `mv127${want}-auth-stops.json`; G = placeGuard(N); save(G, [a], []); shifted(LATE, () => { assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '늦은 거부')), false); assert.equal(readRec(N, 'd1').attempts, 1); save(G, [], [back]); assert.equal(G.authStopFor(back)?.attempts ?? null, want); assert.equal(placeGuard(N).authStopFor(back)?.attempts ?? null, want, '재시작'); }); }
+  // 빠졌다가 옛 접속처로 돌아왔다(고친 것이 아니다) — 그 접속처가 거부했던 기록이 되살아난다. 떠나 있던 접속처의 기록이 남아 있어도 같다. 자격이 다르면 아니다.
+  for (const mid of [() => {}, (g) => g.markAuthStopped('d1', b, '새 주소의 거부')]) for (const [back, want] of [[a, 1], [{ ...a, password: P2 }, null]]) {
+    const N = 'mv128-auth-stops.json'; fs.rmSync(fileOf(N), { force: true }); G = placeGuard(N); move(G, a, b);
+    shifted(LATE, () => { mid(G); G.markAuthStopped('d1', a, '늦은 거부'); save(G, [b], []); save(G, [], [back]); assert.equal(placeGuard(N).authStopFor(back)?.attempts ?? null, want, '재시작'); const s = G.authStopFor(back); assert.deepEqual([s?.attempts ?? null, AG.isMovedStop(s)], [want, false]); if (want) { assert.equal(readRec(N, 'd1').addrHash, short('192.0.2.1|22')); assert.equal(AG.isMovedStop(G.authStopFor(b)), true, 'b 는 방금 떠난 곳이다'); } });
+  }
+  // 푼 기록이 떠나는 접속처의 것이 아니면 그 칸으로 옮기지 않는다(거부한 적 없는 곳이 거부했다고 답하지 않게).
+  G = placeGuard('mv129-auth-stops.json'); G.markAuthStopped('d1', at('192.0.2.3'), '다른 곳의 거부'); move(G, a, b); assert.equal(G.authStopFor(b), null); shifted(LATE, () => assert.equal(G.authStopFor(a), null));
+  // 등록부 코드를 지나지 않고 되돌아온 접속처 — 저장된 값 그대로의 연결 시험이 통하면 옛 접속처로 보지 않고 푼다.
+  G = placeGuard('mv129b-auth-stops.json'); move(G, a, b); G.markAuthStopped('d1', b, '거부'); assert.equal(G.clearByTest({ ...a }, a), true); assert.equal(G.authStopFor(a), null); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '거부')), false);
+});
+
+test('⑫-5 파일을 주기마다 여는 도구의 지켜보기(placeWatch) — 손으로 고친 접속처도 다음 주기에 한 번 알린다 · 같은 목록 · 빈 목록은 견주지 않는다 · 비밀은 들고 있지 않는다', () => {
+  const name = 'mv130-auth-stops.json'; const G = placeGuard(name); const [a, b] = [at('192.0.2.1'), at('192.0.2.2')]; const calls = []; const W = AG.placeWatch({ placeSaved: (...x) => { calls.push(x); return G.placeSaved(...x); }, flush: () => G.flush() }, hostMoved, ['host', 'port']);
+  W([a]); assert.equal(calls.length, 0, '첫 주기 — 견줄 것이 없다'); G.markAuthStopped('d1', a, '거부'); W([a]); assert.equal(G.authStopFor(a).attempts, 1); W([b]); assert.equal(G.authStopFor(b), null, '손으로 고쳤다'); assert.equal(AG.isMovedStop(G.authStopFor(a)), true, '돌던 옛 사본');
+  shifted(MOVED_HOLD_MS + 1_000, () => assert.equal(G.authStopFor(a)?.attempts, 1, '떠난 접속처의 기록은 옮겨졌다(앞 목록에 비밀이 없어도)'));
+  G.markAuthStopped('d1', b, '거부'); for (const none of [[], null]) { W(none); assert.equal(G.authStopFor(b).attempts, 1, '못 읽은 목록을 뺀 것으로 보지 않는다'); } W([b]); assert.equal(G.authStopFor(b).attempts, 1, '빈 목록을 지나도 그대로다'); assert.ok(!JSON.stringify(calls).includes(PW));
+  // 화면에서 고친 뒤 파일을 손으로 되돌렸다 — 지금 접속처의 거부가 이 대상의 기록이 된다(전에는 메모리의 칸에만 적혀 다른 항목을 저장하면 잊었다).
+  W([a]); assert.equal(G.authStopFor(a), null); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '거부')), false); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.1|22')); releaseMovedStops(G, [a], [a, at('192.0.2.7', { id: 'd7' })], hostMoved); assert.equal(G.authStopFor(a).attempts, 1);
+});
+
+test('⑫-6 저장 앞의 표기 — 수집 방식만 바꾼 저장은 오래 지나도 같은 곳이다: 그 뒤 주소를 고치면 방식을 바꾸기 전 사본의 늦은 거부가 새 주소를 멈추지 않는다', async () => {
+  const { sanAccessMoved } = await import('../src/sanswitch/registry.js'); const { sanAuthGuard: G } = await import('../src/sanswitch/authGuard.js'); const sw = (extra = {}) => ({ ...at('192.0.2.1'), type: 'brocade', sshPort: 22, httpsPort: 443, collectMethod: 'ssh', ...extra });
+  const save = (from, to) => releaseMovedStops(G, [from], [to], sanAccessMoved); const [ssh, rest, moved] = [sw(), sw({ collectMethod: 'rest' }), sw({ collectMethod: 'rest', host: '192.0.2.2' })];
+  G._resetForTest(); save(ssh, rest); shifted(MOVED_HOLD_MS + 1_000, () => { save(rest, moved); const s = G.markAuthStopped('d1', ssh, '늦은 거부'); assert.equal(AG.isMovedStop(s), true); assert.equal(G.authStopFor(moved), null); });
+  shifted(2 * MOVED_HOLD_MS + 5_000, () => { assert.equal(AG.isMovedStop(G.markAuthStopped('d1', ssh, '더 늦은 거부')), true); assert.equal(G.authStopFor(moved), null); });
+  G._resetForTest(); save(ssh, rest); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(AG.isMovedStop(G.markAuthStopped('d1', ssh, '늦은 거부')), false, '주소가 그대로면 이 대상의 거부다'); assert.equal(G.authStopFor(rest).attempts, 1); }); G._resetForTest();
+  // 실제 폴러가 넘기는 대상(sanResultDev — isCurrent 는 주소 · 계정 · 비밀번호만 본다)으로도 같다: 포트를 고친 저장 · 시험이 통해 방식을 바꾼 저장 뒤, 옛 사본의 늦은 거부 · 성공은 고친 스위치를 건드리지 않는다.
+  const R = await import('../src/sanswitch/registry.js'); const { sanResultDev } = await import('../src/sanswitch/poller.js'); const seed = { type: 'brocade', name: 's1', host: '192.0.2.61', ...base, collectMethod: 'ssh', sshPort: 22, httpsPort: 443 };
+  for (const [why, to, prove] of [['포트', { sshPort: 2222 }, false], ['방식', { collectMethod: 'rest' }, true]]) for (const late of [0, MOVED_HOLD_MS + 1_000]) {
+    G._resetForTest(); const { id } = R.saveDevice(seed); const now = () => R.getDeviceWithSecret(id); const old = now(); if (prove) G.clearByTest({ ...old, ...to }, old); R.saveDevice({ ...seed, id, ...to, password: PW }); assert.equal(sanResultDev(old).isCurrent(), true, '전제');
+    shifted(late, () => { assert.equal(AG.isMovedStop(G.markAuthStopped(id, sanResultDev(old), '늦은 거부')), true, why); assert.equal(G.authStopFor(now()), null, why); G.markAuthStopped(id, sanResultDev(now()), '거부'); assert.equal(G.clearAuthStop(id, { dev: sanResultDev(old) }), false); assert.equal(G.authStopFor(now()).attempts, 1, why); }); R.deleteDevice(id);
+  }
+  G._resetForTest();
+});
+
+test('⑫-7 칸의 빈틈 — 뺐다가 다른 주소로 다시 넣음 · 시한 안의 거부 · 재시작 뒤의 기록 · 같은 id 가 둘이던 목록의 정리 · 손으로 뺐다가 되돌림', () => {
+  const LATE = MOVED_HOLD_MS + 5_000; const [a, b, z] = [at('192.0.2.1'), at('192.0.2.2'), at('192.0.2.9', { id: 'd9' })]; const save = (G, x, y) => releaseMovedStops(G, x, y, hostMoved); const seen = (s) => (s ? [s.attempts, AG.isMovedStop(s)] : null); let n = 0; let name = ''; const start = () => placeGuard((name = `mv131-${n += 1}-auth-stops.json`));
+  // 뺐다가 주소를 고쳐 다시 넣어도 고친 저장과 같다 — 푼 기록은 그것을 적은 접속처의 칸으로 간다.
+  let G = start(); G.markAuthStopped('d1', a, '거부'); save(G, [a], []); save(G, [], [b]); assert.equal(G.authStopFor(b), null); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor(a)), [1, true]));
+  // 시한 안의 거부도 그 칸에 적는다 — 시한이 지난 뒤 같은 사본이 거부된 비밀번호를 다시 보내지 않는다. 지금 접속처와 파일은 그대로다.
+  G = start(); move(G, a, b); assert.deepEqual(seen(G.markAuthStopped('d1', a, '거부')), [0, true]); assert.deepEqual(seen(G.authStopFor(a)), [0, true]); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor(a)), [1, true])); assert.equal(G.authStopFor(b), null); assert.ok(!fs.existsSync(fileOf(name)));
+  // 지웠다가 바로 다시 등록한 대상은 돌던 수집의 거부로 멈추지 않는다(빠진 동안 시한 안의 거부는 적지 않는다).
+  G = start(); move(G, b, a); save(G, [a], []); G.markAuthStopped('d1', a, '늦은 거부'); save(G, [], [a]); assert.equal(G.authStopFor(a), null);
+  // 고친 뒤에 뺐다 — 고치기 전 접속처의 거부는 그 칸에 남는다(저장이 옮긴 것 · 시한 안의 것 · 시한 뒤의 것). 빠질 때의 접속처만 시한 뒤에 보통 대상이다.
+  G = start(); G.markAuthStopped('d1', a, '거부'); move(G, a, b); save(G, [b], []); shifted(LATE, () => { assert.deepEqual(seen(G.authStopFor(a)), [1, true]); assert.equal(G.authStopFor(b), null); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', b, '거부')), false); });
+  G = start(); move(G, a, b); G.markAuthStopped('d1', a, '거부'); save(G, [b], []); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor(a)), [1, true]));
+  G = start(); move(G, a, b); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); save(G, [b], []); assert.deepEqual(seen(G.authStopFor(a)), [1, true]); G.markAuthStopped('d1', a, '또'); assert.deepEqual(seen(G.authStopFor(a)), [2, true]); });
+  // 빠졌던 대상이 다른 접속처로 돌아왔다 — 빠질 때의 접속처도 이제 옛 접속처다(늦은 거부가 돌아온 접속처를 멈추지 않는다).
+  G = start(); save(G, [a], []); shifted(LATE, () => { save(G, [], [b]); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '늦은 거부')), true); assert.equal(G.authStopFor(b), null); });
+  // 같은 떠남을 두 번 듣는다(저장 · 다음 주기의 견주기) — 시한은 처음부터 센다.
+  for (const to of [b, null]) { G = start(); const list = to ? [to] : []; save(G, [a], list); shifted(MOVED_HOLD_MS - 5_000, () => { assert.deepEqual(seen(G.authStopFor(a)), [0, true]); save(G, [a], list); }); shifted(LATE, () => assert.equal(G.authStopFor(a), null)); }
+  // 접속처를 적지 않은 기록은 바로 앞 접속처의 것으로 본다 — 더 옛 접속처의 칸으로 가지 않는다.
+  G = start(); move(G, at('192.0.2.7'), a); G.markAuthStopped('d1', { ...a, host: '' }, '거부'); move(G, a, b); shifted(LATE, () => { assert.deepEqual(seen(G.authStopFor(a)), [1, true]); assert.equal(G.authStopFor(at('192.0.2.7')), null); });
+  // 앞 접속처를 모르는 주기(고른 장비의 등록부를 못 읽음)를 지나도 고친 것이 아니다 — 접속처를 적지 않은 옛 판의 기록도 멈춘 채다. 그 사이 정말 고쳤으면(기록에 접속처가 있을 때) 풀고, 옛 접속처의 늦은 거부는 가린다.
+  for (const legacy of [true, false]) for (const [to, want] of [[a, [1, false]], [b, legacy ? [1, false] : null]]) {
+    G = start(); G.markAuthStopped('d1', legacy ? { ...a, host: '' } : a, '거부'); save(G, [a], [{ ...a, host: '' }]); save(G, [{ ...a, host: '' }], [to]); assert.deepEqual(seen(G.authStopFor(to)), want, JSON.stringify([legacy, to.host])); if (to === b) assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '늦은 거부')), true);
+  }
+  // 하나가 같은 id 둘이 됐다 — 표기가 바뀐 것인지 알 수 없다: 앞 글자의 늦은 거부는 어느 쪽도 멈추지 않는다.
+  G = start(); const a2 = { ...a, port: 2222 }; save(G, [a], [a2, b]); assert.equal(AG.isMovedStop(G.markAuthStopped('d1', a, '늦은 거부')), true); assert.equal(G.authStopFor(a2), null);
+  // 재시작해 파일에서 읽은 기록도 옮겨진다(넓은 지문은 모른다 — 앞 항목의 자격으로 안다).
+  G = start(); G.markAuthStopped('d1', a, '거부'); { const t = fs.readFileSync(fileOf(name)); start(); fs.writeFileSync(fileOf(name), t); G = placeGuard(name); } move(G, a, b); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor(a)), [1, true]));
+  // 옛 접속처의 사본도 지금 접속처가 거부한 그 비밀번호는 보내지 않는다(보기만 한다).
+  G = start(); move(G, a, b); G.markAuthStopped('d1', b, '새 주소의 거부'); shifted(LATE, () => { assert.deepEqual(seen(G.authStopFor(a)), [1, false]); assert.deepEqual(seen(G.authStopFor(b)), [1, false]); });
+  // 시한이 지난 뒤에 같은 떠남을 다시 들었다 — 떠난 때는 새로 세지만 그 접속처의 거부는 잊지 않는다.
+  G = start(); move(G, a, b); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); move(G, a, b); assert.deepEqual(seen(G.authStopFor(a)), [0, true]); }); shifted(2 * LATE + 5_000, () => assert.deepEqual(seen(G.authStopFor(a)), [1, true]));
+  // 정지 기록 파일을 못 읽는 동안 시한 뒤의 거부는 이 대상의 기록으로 적힌다 — 그 접속처로 돌아오면 칸의 오래된 기록(1회)으로 덮지 않는다. 그 전에 읽혔으면 칸의 것과 더해져 되살아난다.
+  name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); move(G, a, b); G.markAuthStopped('d1', a, '거부'); shifted(LATE, () => { for (let i = 0; i < 3; i++) G.markAuthStopped('d1', a, '거부'); save(G, [b], []); save(G, [], [a]); assert.ok(G.unreadable()); assert.deepEqual(seen(G.authStopFor(a)), [3, false]); fs.rmdirSync(fileOf(name)); });
+  name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); move(G, a, b); G.markAuthStopped('d1', a, '거부'); shifted(LATE, () => { for (let i = 0; i < 3; i++) G.markAuthStopped('d1', a, '거부'); fs.rmdirSync(fileOf(name)); });
+  shifted(LATE + 60_000, () => { save(G, [b], []); save(G, [], [a]); assert.equal(G.unreadable(), null, '전제 — 저장이 읽었다'); assert.deepEqual(seen(G.authStopFor(a)), [4, false]); assert.equal(readRec(name, 'd1').attempts, 4); });
+  // 빠질 때의 접속처는 읽힌 뒤에도 파일의 기록이다(멈출 지금 접속처가 없다).
+  name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); save(G, [a], []); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); fs.rmdirSync(fileOf(name)); });
+  shifted(LATE + 60_000, () => { assert.deepEqual(seen(G.authStopFor(a)), [1, false]); assert.equal(readRec(name, 'd1')?.attempts, 1); });
+  // 읽히는 바로 그 호출이 옛 사본의 것이어도 같다 — 물음 · 보기는 옛 접속처의 거부를 보고, 통한 것이면 그 칸을 비운다(칸을 먼저 보고 나중에 읽으면 빈 칸을 보거나, 비운 뒤에 다시 채웠다).
+  for (const how of ['authStopFor', 'peekAuthStop', 'clearAuthStop']) {
+    name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); move(G, a, b); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); fs.rmdirSync(fileOf(name)); });
+    shifted(LATE + 60_000, () => { if (how === 'clearAuthStop') { assert.equal(G.clearAuthStop('d1', { dev: a }), false); assert.equal(G.authStopFor(a), null, how); } else assert.deepEqual(seen(G[how](a)), [1, true], how); assert.equal(G.authStopFor(b), null, how); });
+  }
+  // 그 창에서 지금 접속처와 옛 접속처가 모두 거부했다(어느 쪽이 먼저든) — 지금 접속처의 거부를 덮지 않는다: 읽힌 뒤에도 둘 다 멈춘 채다. 같은 비밀번호의 나머지도 따라 멈춘다.
+  for (const order of [[b, a], [a, b]]) {
+    name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); move(G, a, b);
+    shifted(LATE, () => { assert.equal(G.authStopFor(b), null); for (const d of order) G.markAuthStopped('d1', d, '거부'); if (order[0] === b) { assert.deepEqual(seen(G.authStopFor(b)), [1, false]); assert.deepEqual(seen(G.authStopFor(a)), [1, true]); } assert.ok(G.authStopFor(z)); fs.rmdirSync(fileOf(name)); });
+    shifted(LATE + 60_000, () => { assert.deepEqual(seen(G.authStopFor(b)), [1, false], order[0].host); if (order[0] === b) assert.deepEqual(seen(G.authStopFor(a)), [1, true]); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.2|22')); });
+  }
+  { // 다른 비밀번호로 돌던 옛 사본의 거부여도 같다 — 그 비밀번호를 쓰는 나머지만 멈춘다.
+    name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); const b2 = { ...b, password: P2 }; move(G, a, b2);
+    shifted(LATE, () => { assert.equal(G.authStopFor(b2), null); G.markAuthStopped('d1', b2, '거부'); G.markAuthStopped('d1', a, '거부'); assert.deepEqual(seen(G.authStopFor(b2)), [1, false]); assert.ok(G.authStopFor(z)); fs.rmdirSync(fileOf(name)); });
+    shifted(LATE + 60_000, () => { assert.deepEqual(seen(G.authStopFor(b2)), [1, false]); assert.equal(G.authStopFor(z), null); });
+  }
+  // 읽힌 뒤의 첫 사건이 '고쳐서 되돌린 저장' 이면 그 접속처를 한 번 다시 확인한다(저장도 칸을 보기 전에 읽는다).
+  name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); move(G, a, b); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); fs.rmdirSync(fileOf(name)); });
+  shifted(LATE + 60_000, () => { move(G, b, a); assert.equal(G.authStopFor(a), null); });
+  // 되살릴 때 떠나는 접속처의 기록은 버리지 않고 그 칸으로 간다.
+  G = start(); G.markAuthStopped('d1', a, '거부'); move(G, a, b); G.markAuthStopped('d1', b, '거부'); G.markAuthStopped('d1', b, '거부'); save(G, [b], []); save(G, [], [a]); assert.deepEqual(seen(G.authStopFor(a)), [1, false]); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor(b)), [2, true]));
+  // 같은 id 가 둘인 목록으로 돌아와도 거부한 쪽의 기록이 되살아난다. 다른 쪽의 기록이 이미 있으면 그것을 둔다(기록은 대상마다 하나다).
+  G = start(); G.markAuthStopped('d1', a, '거부'); save(G, [a], [a, b]); save(G, [a, b], [b]); assert.equal(G.authStopFor(b), null); save(G, [b], [b, a]); assert.deepEqual(seen(G.authStopFor(a)), [1, false]); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.1|22'));
+  G = start(); G.markAuthStopped('d1', a, '거부'); save(G, [a], [a, b]); save(G, [a, b], [b]); for (let i = 0; i < 2; i++) G.markAuthStopped('d1', b, '거부'); save(G, [b], [b, a]); assert.equal(readRec(name, 'd1').attempts, 2); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.2|22'));
+  G = start(); G.markAuthStopped('d1', a, '거부'); move(G, a, b); G.markAuthStopped('d1', b, '거부'); save(G, [b], [a, b]); save(G, [a, b], [b]); assert.deepEqual(seen(G.authStopFor(b)), [1, false], '둘 가운데 뒤의 것이 거부한 기록도 지킨다');
+  // 못 읽는 창에서도 되살린다 — 주소를 모르던 주기 사이의 거부 · 정리한 목록의 거부. 같은 비밀번호의 나머지도 그 거부를 따른다.
+  for (const [why, steps] of [['주소를 모르던 주기', (g) => { assert.equal(g.authStopFor(a), null); save(g, [a], [{ ...a, host: '' }]); g.markAuthStopped('d1', a, '거부'); save(g, [{ ...a, host: '' }], [a]); }], ['정리한 목록', (g) => { save(g, [], [b, a]); assert.equal(g.authStopFor(a), null); g.markAuthStopped('d1', a, '거부'); save(g, [b, a], [b]); save(g, [b], []); save(g, [], [a]); }]]) {
+    name = `mv131-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); G = placeGuard(name); steps(G); assert.ok(G.unreadable(), why); assert.deepEqual(seen(G.authStopFor(a)), [1, false], why); assert.ok(G.authStopFor(z), `${why} — 나머지`);
+    shifted(LATE, () => assert.ok(G.authStopFor(z), `${why} — 거부된 지문이다(차례의 시한이 지나도 넘겨받지 않는다)`)); fs.rmdirSync(fileOf(name));
+  }
+  // 돌아온 접속처의 기록이 이미 파일에 있으면 그것을 둔다(칸의 것은 더 오래됐다).
+  G = start(); move(G, a, b); shifted(LATE, () => { G.markAuthStopped('d1', a, '거부'); save(G, [b], []); }); shifted(2 * LATE, () => { G.markAuthStopped('d1', b, '거부'); G.markAuthStopped('d1', b, '거부'); save(G, [], [b]); assert.deepEqual(seen(G.authStopFor(b)), [2, false]); });
+  // 같은 id 가 둘이던 목록을 하나로 정리했다 — 없어진 쪽은 표기가 아니라 다른 곳이다: 남은 쪽의 거부는 제 주소로 적히고(재시작해도 멈춘 채), 없어진 쪽의 늦은 거부는 남은 쪽을 멈추지 않는다.
+  G = start(); save(G, [], [a, b]); save(G, [a, b], [a, b]); G.markAuthStopped('d1', b, '거부'); assert.equal(readRec(name, 'd1').addrHash, short('192.0.2.2|22')); save(G, [a, b], [b]); assert.equal(G.authStopFor(b).attempts, 1); assert.equal(placeGuard(name).authStopFor(b)?.attempts, 1, '재시작');
+  G = start(); save(G, [a, b], [b]); assert.deepEqual(seen(G.markAuthStopped('d1', a, '늦은 거부')), [0, true]); assert.equal(G.authStopFor(b), null);
+  // 없어진 쪽이 거부했던 기록은 그 칸으로 간다(남은 쪽은 거부한 적이 없다).
+  G = start(); G.markAuthStopped('d1', a, '거부'); save(G, [a, b], [b]); assert.equal(G.authStopFor(b), null); assert.equal(G.markAuthStopped('d1', b, '거부').attempts, 1); shifted(LATE, () => assert.deepEqual(seen(G.authStopFor({ ...a })), [1, true]));
+  // 파일에서 손으로 뺐다가 되돌렸다 — 지켜보기도 자격을 견준다(비밀번호가 아니라 지문으로). 다른 비밀번호로 되돌렸으면 새로 확인한다.
+  for (const [back, want] of [[a, [1, false]], [{ ...a, password: P2 }, null]]) { G = start(); const W = AG.placeWatch(G, hostMoved, ['host', 'port']); W([a, z]); G.markAuthStopped('d1', a, '거부'); for (const list of [[b, z], [z], [back, z]]) W(list); assert.deepEqual(seen(G.authStopFor(back)), want); if (want) assert.equal(placeGuard(name).authStopFor(back)?.attempts, 1, '재시작'); }
+});
+
+test('⑫-8 못 읽는 창 — 확인 차례를 받은 옛 사본이 통하면 같은 비밀번호의 나머지가 바로 돈다 · 차례가 아닌 옛 사본 · 다른 자격의 성공은 아니다', () => {
+  const [a, b] = [at('192.0.2.1'), at('192.0.2.2')]; const mate = at('192.0.2.9', { id: 'd9' }); let n = 0; const start = () => { const name = `mv132-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); const G = placeGuard(name); move(G, a, b); return G; }; const ok = (G, d) => assert.equal(G.clearAuthStop('d1', { dev: d }), false);
+  shifted(MOVED_HOLD_MS + 60_000, () => {
+    let G = start(); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(G.authStopFor(a), null, '확인 차례'); assert.ok(G.authStopFor(mate), '기다린다'); ok(G, { ...a, password: P2 }); assert.ok(G.authStopFor(mate), '다른 자격'); ok(G, a); assert.equal(G.authStopFor(mate), null); });
+    G = start(); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(G.authStopFor(mate), null, '다른 대상의 차례'); ok(G, a); assert.ok(G.authStopFor(b), '차례가 아니었다'); });
+    // 차례를 지금 접속처의 사본이 받았다 — 옛 사본의 성공은 그 확인을 대신하지 않는다. 성공이 아닌 정리도 아니다.
+    G = start(); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(G.authStopFor(b), null, '지금 접속처의 차례'); ok(G, a); assert.ok(G.authStopFor(mate)); G.markAuthStopped('d1', b, '거부'); assert.ok(G.authStopFor(mate)); assert.equal(G.authStopFor(mate).attempts, 0); });
+    G = start(); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(G.authStopFor(a), null); assert.equal(G.clearAuthStop('d1', { dev: a, verified: false }), false); assert.ok(G.authStopFor(mate), '정리일 뿐이다'); ok(G, a); assert.equal(G.authStopFor(mate), null); });
+    G = start(); shifted(MOVED_HOLD_MS + 1_000, () => { assert.equal(G.authStopFor(a), null); assert.equal(G.authStopFor(b), null, '같은 대상이 이어 묻는다'); ok(G, a); assert.ok(G.authStopFor(mate), '마지막에 물은 사본의 결과를 본다'); assert.equal(G.clearAuthStop('d1', { dev: b }), false); assert.equal(G.authStopFor(mate), null); });
+  });
+  // 차례를 받은 뒤에 고쳤다 — 시한 안에 통해도 그 확인의 결과다. 화면이 보기만 한 것은 차례를 바꾸지 않고, 다른 대상에서 넘겨받은 차례도 같다.
+  shifted(MOVED_HOLD_MS + 60_000, () => {
+    const locked = () => { const f = `mv132-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(f)); return placeGuard(f); };
+    { const G = locked(); assert.equal(G.authStopFor(a), null); assert.ok(G.authStopFor(mate)); move(G, a, b); G.peekAuthStop(b); ok(G, a); assert.equal(G.authStopFor(mate), null, '보기만'); }
+    { const G = locked(); const third = at('192.0.2.8', { id: 'd8' }); assert.equal(G.authStopFor(mate), null); assert.ok(G.authStopFor(a)); shifted(2 * MOVED_HOLD_MS + 60_000, () => { assert.equal(G.authStopFor(a), null, '넘겨받았다'); move(G, a, b); ok(G, a); assert.equal(G.authStopFor(third), null, '넘겨받은 차례'); }); }
+    const name = `mv132-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name)); const G = placeGuard(name); assert.equal(G.authStopFor(a), null); assert.ok(G.authStopFor(mate)); move(G, a, b); ok(G, a); assert.equal(G.authStopFor(mate), null);
+    // 그 창에서 거부된 뒤에 고쳤다 — 고치기 전 접속처의 사본은 시한 뒤에도 그 비밀번호를 다시 보내지 않는다(지금 접속처의 확인 차례를 쓰지 않는다).
+    const name2 = `mv132-${n += 1}-auth-stops.json`; fs.mkdirSync(fileOf(name2)); const H = placeGuard(name2); assert.equal(H.authStopFor(a), null); H.markAuthStopped('d1', a, '거부'); move(H, a, b); shifted(MOVED_HOLD_MS + 1_000, () => { const s = H.authStopFor(a); assert.deepEqual([s?.attempts, AG.isMovedStop(s)], [1, true]); assert.equal(H.authStopFor(b), null, '지금 접속처에서 한 번 확인한다'); });
+  });
+});
+
+test('⑭-8 저장하기 전에 통한 연결 시험 — 그 값 그대로 저장하면 수집 방식 · 장비 종류만 바꿨어도 풀린다 · 시험하지 않았거나 다른 값으로 통했으면 그대로 멈춘다', async () => {
+  const { sanAccessMoved } = await import('../src/sanswitch/registry.js'); const { sanAuthGuard: G } = await import('../src/sanswitch/authGuard.js');
+  const sw = (extra = {}) => ({ ...at('192.0.2.1'), type: 'brocade', sshPort: 22, httpsPort: 443, collectMethod: 'ssh', ...extra });
+  const bad = sw({ collectMethod: 'rest', httpsPort: 8443 }); const good = sw(); const mark = (d) => G.markAuthStopped('d1', d, 'HTTP 401'); const on = (d) => G.authStopFor(d)?.attempts ?? null;
+  const save = (from, to) => releaseMovedStops(G, [from], [to], sanAccessMoved); const start = () => { G._resetForTest(); mark(bad); };
+  assert.equal(sanAccessMoved(bad, good), false, '전제 — 등록부는 방식만 바꾼 저장을 같은 곳으로 본다(저장 비밀번호를 그대로 쓴다)');
+  start(); save(bad, good); assert.equal(on(good), 1, '시험하지 않고 저장했다 — 거부된 비밀번호가 한 번 더 나가지 않는다');
+  // 틀린 포트에서 거부됨 → 방식까지 바꿔 시험이 통함 → 그대로 저장
+  start(); assert.equal(G.clearByTest({ ...good }, bad), false); assert.equal(on(bad), 1, '저장하기 전에는 그대로 멈춘다'); save(bad, { ...bad, name: '다른 장비를 저장해도 목록은 통째로 다시 쓰인다' }); assert.equal(on(bad), 1);
+  save(bad, good); assert.equal(on(good), null, '통한 값 그대로 저장했다'); assert.equal(on(bad), 0, '돌던 주기의 옛 사본은 건너뛴다'); mark(bad); assert.equal(on(good), null, '옛 방식의 늦은 거부는 적지 않는다');
+  mark(good); assert.equal(on(good), 1); save(bad, good); save(good, { ...good }); assert.equal(on(good), 1, '한 번뿐이다 — 저장한 뒤에 거부되면 다시 저장해도 풀리지 않는다');
+  // 통한 것과 다른 값으로 저장하면 풀지 않는다(지금 등록부의 값이 맞다는 증거가 아니다)
+  for (const [why, used] of [['다른 비밀번호', { ...good, password: 'Other#77' }], ['다른 포트', sw({ sshPort: 2222 })], ['다른 방식', sw({ collectMethod: 'rest', httpsPort: 443 })], ['다른 종류', sw({ type: 'other' })], ['다른 주소', sw({ host: '192.0.2.9' })], ['다른 장비', sw({ id: 'd2' })]]) {
+    start(); assert.equal(G.clearByTest(used, bad), false); save(bad, good); assert.equal(on(good), 1, why);
+  }
+  start(); G.clearByTest({ ...good }, bad); G.clearByTest(sw({ sshPort: 2222 }), bad); save(bad, good); assert.equal(on(good), 1, '마지막에 통한 시험 하나만 본다');
+  start(); G.clearByTest({ ...good }, bad); shifted(MOVED_HOLD_MS + 1_000, () => { save(bad, good); assert.equal(on(good), 1, '오래전 시험이다'); });
+  // 근거는 마지막 시험의 결과다 — 통한 뒤에 같은 값의 시험이 실패했으면(그 사이 장비의 비밀번호가 바뀜) 풀지 않는다. 다른 값의 실패는 상관없다.
+  for (const [failed, want] of [[{ ...good }, 1], [{ ...good, password: 'Other#77' }, null], [sw({ id: 'd2' }), null], [null, null]]) { start(); G.clearByTest({ ...good }, bad); G.testFailed(failed); assert.equal(on(bad), 1); save(bad, good); assert.equal(on(good), want); }
+  start(); G.clearByTest({ ...good }, bad); releaseMovedStops(G, [bad], [good, { ...good }], sanAccessMoved); assert.equal(on(good), 1, '같은 id 가 둘이다 — 어느 쪽인지 모른다');
+  // 비밀번호도 바꿔 통했으면 옛 비밀번호의 기록은 지우지 않는다 — 저장이 되돌려지면(키볼트의 여러 저장소 쓰기 실패) 거부된 옛 비밀번호가 다시 나간다.
+  { const fresh = sw({ collectMethod: 'rest', httpsPort: 8443, password: 'New#222' }); start(); G.clearByTest({ ...fresh }, bad); save(bad, fresh); save(fresh, bad); assert.equal(on(bad), 1, '되돌린 뒤'); start(); G.clearByTest({ ...fresh }, bad); save(bad, fresh); assert.equal(on(fresh), null, '새 비밀번호는 바로 수집한다'); }
+  // 통한 방식으로 저장했다가 원래 방식으로 되돌렸다 — 그 방식은 이미 거부됐다.
+  start(); G.clearByTest({ ...good }, bad); save(bad, good); assert.equal(on(good), null); save(good, bad); assert.equal(on(bad), 1, '거부된 비밀번호가 한 번 더 나가지 않는다'); save(bad, good); assert.equal(on(good), 1, '시험 없이 다시 바꿔도');
+  start(); G.clearByTest({ ...good }, bad); save(bad, good); G.clearByTest({ ...bad }, good); save(good, bad); assert.equal(on(bad), null, '원래 방식도 이제 통한다');
+  start(); G.clearByTest({ ...good }, bad); save(bad, good); save(good, { ...bad, password: 'New#222' }); assert.equal(on({ ...bad, password: 'New#222' }), null, '비밀번호를 고쳐 되돌렸다');
+  // 지금 등록부에 없는 대상의 시험(꺼 둔 엣지 위임 장비 · 등록하기 전)도 기억한다 — 켜서 그대로 저장하면 풀린다.
+  start(); assert.equal(G.clearByTest({ ...bad }, null), false); assert.equal(on(bad), 1, '시험만으로는 풀지 않는다'); releaseMovedStops(G, [], [bad], sanAccessMoved); assert.equal(on(bad), null); start(); G.clearByTest({ ...bad, password: 'Other#77' }, null); releaseMovedStops(G, [], [bad], sanAccessMoved); assert.equal(on(bad), 1, '다른 비밀번호');
+  // 장비 종류만 바꾼 고침도 같다(접속처 글자는 같다)
+  const kind = sw({ type: 'other' }); G._resetForTest(); mark(good); G.clearByTest({ ...kind }, good); save(good, kind); assert.equal(on(kind), null, '종류');
+  // 정지 기록 파일을 못 읽는 동안에는 저장으로 풀지 않는다(파일의 기록은 읽힌 뒤 그대로다) — 저장된 값으로 다시 시험하면 풀린다
+  const F = G._fileForTest(); G._resetForTest(); fs.mkdirSync(F); assert.equal(on(bad), null, '전제 — 확인 차례'); mark(bad); G.clearByTest({ ...good }, bad); { const { warn } = console; const said = []; console.warn = (m) => said.push(m); try { save(bad, good); } finally { console.warn = warn; } assert.deepEqual(said, []); } assert.equal(on(good), 1); assert.equal(G.clearByTest({ ...good }, good), true); assert.equal(on(good), null); fs.rmdirSync(F); G._resetForTest();
+});
+
 /* ── 도구마다: 실제 등록부에 저장하고, 그 도구가 실제로 넘기는 대상으로 본다 ── */
 const closedPort = () => new Promise((resolve, reject) => { const s = net.createServer(); s.on('error', reject); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const must = (r) => { assert.ok(r && r.ok !== false, JSON.stringify(r)); return r; };
@@ -488,13 +693,13 @@ test('㉓ 등록부의 저장을 거치지 않은 vCenter 목록의 변경(수�
   const put = (...list) => { fs.writeFileSync(F, JSON.stringify({ vcenters: list })); const { vcenters } = loadVcenterConfig(); store._noteVcPlaces(vcenters); return vcenters[0]; }; const vc = (host, o = {}) => ({ id: 'vc-raw', name: 'v', host, ...base, ...o });
   G._resetForTest(); let cur = put(vc('https://192.0.2.70')); G.markAuthStopped('vc-raw', cur, 'HTTP 401'); cur = put(vc('https://192.0.2.70', { name: '이름만' })); assert.equal(G.authStopFor(cur)?.attempts, 1); cur = put(vc('192.0.2.70/')); assert.equal(G.authStopFor(cur)?.attempts, 1, '표기만');
   const old = cur; cur = put(vc('https://192.0.2.71')); assert.equal(G.authStopFor(cur), null, '고친 접속처'); assert.equal(AG.isMovedStop(G.authStopFor(old)), true, '돌던 주기의 옛 사본'); G.markAuthStopped('vc-raw', cur, 'HTTP 401'); store._noteVcPlaces(loadVcenterConfig().vcenters); assert.equal(G.authStopFor(cur)?.attempts, 1, '바뀌지 않은 목록');
-  assert.ok(!JSON.stringify(store._vcPlaces).includes(PW), '비밀은 들고 있지 않는다'); fs.rmSync(F); loadVcenterConfig(); G._resetForTest();
+  fs.rmSync(F); loadVcenterConfig(); G._resetForTest();
 });
 
 test('㉔ 분류표 — 가드를 만드는 곳은 모두 접속처를 어떻게 다루는지 정해 여기 올린다 · 저장 때 푸는 등록부는 쓰기 함수에서 부른다', () => {
   const HOW = {
     // 등록부의 쓰기 함수가 releaseMovedStops 를 부른다(가드 자리 → 부르는 곳). 가드에는 옛 접속처의 사본을 가릴 placeOf 가 있다.
-    onWrite: { 'storage/authGuard.js': ['storage/registry.js'], 'sanswitch/authGuard.js': ['sanswitch/registry.js'], 'pdu/authGuard.js': ['pdu/registry.js'], 'hyperv/authGuard.js': ['hyperv/registry.js'], 'cvp/authGuard.js': ['cvp/registry.js'], 'vcenter/restClient.js': ['vcenter/registry.js', 'store.js'], 'nsx/client.js': ['nsx/registry.js'], 'horizon/authGuard.js': ['horizon/horizon.js'], 'isidu/authGuard.js': ['isidu/settings.js', 'isidu/collect.js'], 'gpu/sshCollect.js': ['gpu/physicalRegistry.js'] },
+    onWrite: { 'storage/authGuard.js': ['storage/registry.js'], 'sanswitch/authGuard.js': ['sanswitch/registry.js'], 'pdu/authGuard.js': ['pdu/registry.js'], 'hyperv/authGuard.js': ['hyperv/registry.js'], 'cvp/authGuard.js': ['cvp/registry.js'], 'vcenter/restClient.js': ['vcenter/registry.js'], 'nsx/client.js': ['nsx/registry.js'], 'horizon/authGuard.js': ['horizon/horizon.js'], 'isidu/authGuard.js': ['isidu/settings.js', 'isidu/collect.js'], 'gpu/sshCollect.js': ['gpu/physicalRegistry.js'] },
     byAddr: ['bmstor/poller.js', 'bmusage/poller.js', 'diskbad/scan.js', 'idrac/poller.js'],   // 대상에 addr 을 실어 비교로 가른다(iDRAC 등록부를 함께 쓴다)
     inUser: ['bareos/service.js', 'focusmon/collector.js', 'mail/service.js', 'net/monitor.js'],   // 신원 글자에 주소 · 포트가 들어 있다
     onSave: ['veeam/em/poller.js', 'veeam/poller.js'],   // 저장 라우트가 접속처가 바뀐 서버의 기록을 지운다(routes/admin/veeam.js · veeamEm.js · agent/veeamConfigPull.js)
@@ -505,10 +710,13 @@ test('㉔ 분류표 — 가드를 만드는 곳은 모두 접속처를 어떻게
   const made = [...code].filter(([, c]) => /createAuthGuard\(\{/.test(c)).map(([f]) => f).sort(); assert.deepEqual(made, [...Object.keys(HOW.onWrite), ...HOW.byAddr, ...HOW.inUser, ...HOW.onSave, ...HOW.byTarget].sort(), '새 가드는 접속처를 어떻게 다루는지 정해 이 표에 올린다');
   for (const f of made) assert.equal(/createAuthGuard\(\{[^\n]*placeOf/.test(code.get(f)), f in HOW.onWrite, `${f} — placeOf`);
   assert.deepEqual([...code].filter(([, c]) => /(?<!import \{[^}]*)\breleaseMovedStops\(/.test(c)).map(([f]) => f).sort(), Object.values(HOW.onWrite).flat().sort(), '저장 때 푸는 자리');
+  // 등록부 파일을 스스로 다시 읽는 도구는 읽은 자리에서 견준다(손으로 고친 접속처 — placeWatch).
+  assert.deepEqual([...code].filter(([, c]) => /\bplaceWatch\(/.test(c)).map(([f]) => f).sort(), ['horizon/horizon.js', 'isidu/poller.js', 'nsx/registry.js', 'store.js'], '파일을 주기마다 여는 도구');
   // 수집이 통해서 푸는 자리는 그 수집이 쓴 장비 사본을 넘긴다(고치기 전 접속처의 늦은 성공이 새 접속처의 기록을 풀지 않게). 연결 시험은 시험에 쓴 것과 지금 등록부의 것이 같을 때만 푼다(clearByTest — 아래 표).
   const SUCCESS = { 'store.js': 1, 'nsx/store.js': 1, 'sanswitch/poller.js': 1, 'sanswitch/flowJobs.js': 1, 'storage/poller.js': 1, 'storage/inspect/runner.js': 1, 'storage/nodeLoadPoller.js': 1, 'cvp/poller.js': 2, 'horizon/sessionPoller.js': 1, 'isidu/collect.js': 2, 'pdu/poller.js': 1, 'hyperv/poller.js': 1, 'gpu/physicalPoller.js': 1 };
   for (const [f, n] of Object.entries(SUCCESS)) assert.equal((code.get(f).match(/clearAuthStop\([^;\n]*\{ dev(?::[^}]*)? \}\)/g) || []).length, n, `${f} — 성공으로 푸는 자리`);
   const BY_TEST = ['cvp/poller.js', 'horizon/horizon.js', 'nsx/registry.js', 'pdu/poller.js', 'sanswitch/poller.js', 'storage/poller.js', 'vcenter/registry.js'];
   assert.deepEqual([...code].filter(([, c]) => /\.clearByTest\(/.test(c)).map(([f]) => f).sort(), BY_TEST, '연결 시험이 정지를 푸는 자리');
+  assert.deepEqual([...code].filter(([, c]) => /\.testFailed\(/.test(c)).map(([f]) => f).sort(), BY_TEST.filter((f) => !/^(nsx|vcenter)\//.test(f)), '실패를 알리는 자리 — vCenter · NSX 는 저장된 값 그대로의 시험만 알린다(기억할 것이 없다)');
   const addrs = [...code].filter(([f, c]) => /\baddr:\s*(?:authAddr|idracAddrKey)\(/.test(c)).map(([f]) => f).sort(); assert.deepEqual(addrs, ['bmusage/poller.js', 'idrac/authDev.js'], '확인마다 비교로 푸는 접속처(addr)는 iDRAC 등록부를 쓰는 네 도구만 싣는다 — 다른 도구가 실으면 확인과 기록이 어긋날 때마다 풀린다');
 });

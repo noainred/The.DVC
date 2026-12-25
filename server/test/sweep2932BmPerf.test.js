@@ -7,7 +7,10 @@
  *  ⑤ insertUsage 조각 적재: 한 번에 넣은 것과 모든 파일·표의 행이 같다 · 조각 사이에 양보한다 · 그 사이 읽는 쪽은 서버마다 ‘전부 아니면 전무’ 만 본다
  *  ⑥ 장치 목록 ord: 서버·종류마다 한 번 읽는 판본이 예전 SQL(행마다 SELECT 1 + MAX(ord)) 판본과 같은 ord 를 준다
  *  ⑦ 마이그레이션 청크 하나 안에서도 양보한다(예전에는 청크 사이에서만) · 끝까지 가면 1시간 표본 수가 예전 행 수와 같다
+ *  ⑤-b 체크포인트 워커가 쓰기 차례를 쥔 동안에는 조각 안에서도 기다린다(그 사이 부분 적재가 보일 수 있다) — 놓으면 끝나고 결과는 같다
  * 시간 수치는 단언하지 않는다(CI 에서 흔들린다) — 구조(끼어든 횟수 · 같은 결과)로 고정한다.
+ * ⚠ 이 파일은 WAL 체크포인트 워커를 끈다(⑤-b 만 켠다 · 2026-12-26): 끼어든 횟수와 ‘전부 아니면 전무’ 는 **코드가 스스로 양보하는 자리**를 재는 단언인데, v3.82 부터 쓰기는 BEGIN 앞에서
+ *   워커가 쥔 차례를 비동기로 기다린다(util/walCheckpointer.js walWriteTurn). 바쁜 전량 실행에서 워커 틱이 조각 도중에 걸리면 그 기다림이 양보로 세어져 ⑤ 가 가끔 실패했다(12-24 · 단독 통과).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'sw2932bm-'));
-process.env.CONFIG_DIR = DIR;
+process.env.CONFIG_DIR = DIR; process.env.SQLITE_WAL_WORKER = '0';
 test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000; const DAY = 86_400_000;
 // 기준 시각: 실제 시각에서 정시 경계로 떨어뜨린다(고정 epoch · Date.now() 직접 둘 다 금지 — common.md)
@@ -29,6 +32,7 @@ const { PERF_COL_NAMES, PEAK_COLS, DEVICE_COL_NAMES } = await import('../src/bmu
 const { dayKey, dayIndex, dayStartMs } = await import('../src/util/dayKey.js');
 const { numOrNull: n } = await import('../src/util/numOrNull.js');
 const { DatabaseSync } = await import('node:sqlite');
+const W = await import('../src/util/walCheckpointer.js');
 
 function useDir(dir) {
   db._resetForTest();
@@ -296,6 +300,33 @@ test('⑤ insertUsage 조각 — 한 번에 넣은 것과 모든 파일·표의 
   // 순수 조각기: 서버를 쪼개지 않고 처음 나온 순서 · 서버 안 순서를 지킨다
   const ch = db.chunkByServer([{ key: 'a', i: 1 }, { key: 'b' }, { key: 'a', i: 2 }], [{ key: 'a', d: 1 }, { key: 'c' }, { key: 'a', d: 2 }], [], 2);
   assert.deepEqual(ch.map((x) => [x.rows.map((y) => y.key + (y.i || '')), x.devices.map((y) => y.key + (y.d || ''))]), [[['a1', 'a2'], ['a1', 'a2']], [['b'], ['c']]]);
+});
+
+test('⑤-b 체크포인트 워커가 쓰기 차례를 쥔 동안 — 적재는 이벤트 루프를 막지 않고 기다리고(그 사이 원시만 있고 1일 롤업은 아직인 서버가 보일 수 있다) · 놓으면 끝나며 결과는 워커 없이 넣은 것과 같다', async () => {
+  const keys = Array.from({ length: 12 }, (_, i) => `S${i}`);
+  const H = Math.floor(Date.now() / HOUR) * HOUR - 2 * HOUR; const ts1 = H + 10 * 60_000; const ts2 = H + 15 * 60_000;
+  const cyc = (r, ts) => cycleData(r, keys, ts);
+  const put = (c) => db.insertUsage(c.rows, '', { devices: c.devices, mounts: c.mounts, chunkRows: 10 });
+  const plain = path.join(DIR, 'i5c'); useDir(plain); const r0 = rng(9); await put(cyc(r0, ts1)); await put(cyc(r0, ts2)); const want = dumpDir(plain);
+  const dir = path.join(DIR, 'i5d'); const day = dayKey(ts2); const seen = [];
+  delete process.env.SQLITE_WAL_WORKER;
+  try {
+    await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 60_000 });   // 워커 스스로는 이 시험 동안 차례를 잡지 않게(처음 틱만)
+    useDir(dir); const r = rng(9); await put(cyc(r, ts1));
+    const lock = await month.withPeriodFile('d1', month.periodKeyOf('d1', ts2), {}, (d) => W._walGateForTest(d));
+    assert.ok(lock, '전제: 1일 파일이 워커에 올라 있다');
+    for (const until = Date.now() + 10_000; Atomics.compareExchange(lock, 0, 0, 2) !== 0;) { assert.ok(Date.now() < until, '전제: 차례가 비어 있다'); await new Promise((x) => setTimeout(x, 5)); }   // 워커가 쥔 것처럼
+    let done = false; const p = put(cyc(r, ts2)).finally(() => { done = true; });
+    try {
+      for (let i = 0; i < 20; i += 1) await new Promise((x) => setImmediate(x));
+      assert.equal(done, false, '차례를 얻기 전에는 끝나지 않는다');
+      const raw = new DatabaseSync(path.join(dir, month.fileNameOf('raw', month.periodKeyOf('raw', ts2)))); const d1 = new DatabaseSync(path.join(dir, month.fileNameOf('d1', month.periodKeyOf('d1', ts2))));
+      try { for (const k of keys) seen.push([raw.prepare('SELECT COUNT(*) c FROM usage_history WHERE key=? AND ts=?').get(k, ts2).c, d1.prepare('SELECT samples FROM usage_daily WHERE key=? AND day=?').get(k, day)?.samples ?? 0]); } finally { raw.close(); d1.close(); }
+    } finally { Atomics.store(lock, 0, 0); Atomics.notify(lock, 0); }
+    await p;
+    assert.deepEqual(seen, keys.map((_, i) => (i < 2 ? [1, 1] : [0, 1])), '기다리는 동안: 첫 조각(2대)의 원시만 들어갔고 1일 롤업은 아직 · 나머지 서버는 시작 전');
+    const got = dumpDir(dir); assert.deepEqual(Object.keys(got), Object.keys(want)); for (const k of Object.keys(want)) assert.deepEqual(got[k], want[k], k);
+  } finally { process.env.SQLITE_WAL_WORKER = '0'; db._resetForTest(); await W._resetWalCheckpointerForTest(); }
 });
 
 /* ── ⑥ ─────────────────────────────────────────────────────────────── */

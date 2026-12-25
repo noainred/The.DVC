@@ -259,7 +259,7 @@ export async function guestProbe(candidates, probe, { guestUser = '', guestPass 
   try {
     for (const [vcId, list] of byVc) {
       const vms = shuffleTargets([...list], targetRandom);
-      const vc = cfgVcs.find((x) => x.id === vcId);
+      const vc = (loadVcenterConfig().vcenters || []).find((x) => x.id === vcId);   // 앞 vCenter 의 탐침이 길 수 있다 — 차례가 온 순간의 등록부로(고친 접속처로 붙고 · 그 사이 지운 vCenter 에는 로그인하지 않는다)
       if (!vc) { errors.push({ vcenterId: vcId, error: 'vCenter 설정 없음(live 필요)' }); continue; }
       const why = directCollectSkipReason(vc);
       if (why) {
