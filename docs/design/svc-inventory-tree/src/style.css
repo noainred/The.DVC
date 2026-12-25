@@ -1,142 +1,34 @@
-body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;-webkit-font-smoothing:antialiased}
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-a{color:#93c5fd}a:hover{color:#bfdbfe}
-button{font:inherit;color:inherit}
-b{font-weight:700}
-.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
-.shell{display:flex;background:radial-gradient(1200px 600px at 70% -10%,#16213a 0%,#0a0e17 55%)}
-.side{flex:none;width:236px;border-right:1px solid #1f2a40;padding:60px 8px 16px;display:flex;flex-direction:column;gap:2px;opacity:.55}
-.side span{display:flex;align-items:center;gap:12px;height:36px;padding:0 12px;border-radius:8px;color:#aebbd0;font-weight:600}
-.side span::before{content:"";width:16px;height:16px;border:1.6px solid #5d6b85;border-radius:4px;flex:none}
-.side span.on{background:rgba(34,211,238,.10);color:#fff;box-shadow:inset 3px 0 0 #22d3ee}
-.page{flex:1;min-width:0;display:flex;flex-direction:column}
-.top{height:44px;border-bottom:1px solid #1f2a40;display:flex;align-items:center;gap:10px;padding:0 20px;color:#8b9bb4;font-size:12px;opacity:.7}
-.top b{color:#e6edf6;font-size:13px}
-.content{padding:18px 24px 28px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.nar .content{padding:12px 10px 20px}
-.bc{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:#8b9bb4;font-size:13px}
-.bc b{color:#e6edf6}
-.vtag{margin-left:auto;padding:3px 10px;border-radius:999px;background:rgba(34,211,238,.12);color:#67e8f9;font-size:11px;font-weight:700}
-.card{background:linear-gradient(180deg,#141b2d,#111726);border:1px solid #243049;border-radius:12px;min-width:0;box-shadow:0 4px 24px rgba(0,0,0,.4)}
-.topc{padding:10px 14px;border-left:3px solid #22d3ee;display:flex;flex-direction:column;gap:6px}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
-.sp{flex:1}
-.tabs{display:flex;gap:4px;flex-wrap:wrap}
-.tab{padding:8px 14px;border-radius:8px;cursor:pointer;color:#8b9bb4;font-weight:600;border:1px solid transparent;background:none;font-size:13px;white-space:nowrap}
-.tab.on{color:#fff;background:#3b82f6;border-color:#3b82f6}
-.btn{padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;background:#1a2236;border:1px solid #243049;color:#aebbd0;white-space:nowrap}
-.btn.pri{background:linear-gradient(135deg,#3b82f6,#2563eb);border-color:#2563eb;color:#fff}
-.btn.danger{color:#f87171}
-.badge{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}
-.badge.green{background:rgba(34,197,94,.15);color:#4ade80}.badge.amber{background:rgba(245,158,11,.15);color:#fbbf24}.badge.red{background:rgba(239,68,68,.15);color:#f87171}
-.badge.gray{background:rgba(139,155,180,.15);color:#aebbd0}.badge.blue{background:rgba(59,130,246,.15);color:#60a5fa}.badge.purple{background:rgba(168,85,247,.15);color:#c084fc}.badge.teal{background:rgba(20,184,166,.16);color:#2dd4bf}
-.tier{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-size:10px;font-weight:700}
-.tier.t1{background:rgba(239,68,68,.18);color:#f87171}.tier.t2{background:rgba(245,158,11,.18);color:#fbbf24}.tier.t3{background:rgba(139,155,180,.18);color:#aebbd0}
-.lay{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;min-width:0}
-.pcol{flex:1 1 296px;min-width:0;display:flex;flex-direction:column;gap:8px}
-.lay.st{gap:20px 16px}.lay.st .pcol{flex:0 1 296px}
-.main{flex:999 1 540px;min-width:0;display:flex;flex-direction:column;gap:12px}
-.cap{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#8b9bb4;line-height:1.5;min-height:96px}
-.cap b{color:#e6edf6;font-size:13px}
-/* 트리 */
-.tree{padding:0}
-.th{display:flex;align-items:center;gap:8px;padding:11px 12px 9px}
-.th b{font-size:13px}
-.tq{padding:0 10px 8px;display:flex;flex-direction:column;gap:8px}
-.input{background:#0f1626;border:1px solid #243049;color:#e6edf6;padding:7px 10px;border-radius:8px;font-size:13px;outline:none;min-width:0;width:100%;font-family:inherit}
-.input::placeholder{color:#8b9bb4}
-.swrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#aebbd0;padding:0 2px}
-.sw{flex:none;width:32px;height:18px;border-radius:999px;border:1px solid #33415c;background:#1a2236;padding:1px;cursor:pointer;display:flex}
-.sw i{width:14px;height:14px;border-radius:50%;background:#8b9bb4;display:block}
-.sw.on{background:#3b82f6;border-color:#3b82f6;justify-content:flex-end}.sw.on i{background:#fff}
-.tb{padding:2px 6px 6px;border-top:1px solid #243049}
-.tn{display:flex;align-items:center;gap:7px;width:100%;min-height:31px;padding:0 6px 0 4px;border:0;border-radius:7px;background:none;text-align:left;cursor:pointer;color:#c9d4e3;font-size:13px;min-width:0}
-.nar .tn{min-height:40px}
-.tn:hover{background:rgba(59,130,246,.10)}
-.tn .gd{flex:none;align-self:stretch;background-image:repeating-linear-gradient(90deg,transparent 0 6px,#2b3955 6px 7px,transparent 7px 16px)}
-.tn .ct{flex:none;width:14px;height:14px;color:#8b9bb4;display:flex}.tn .ct svg{width:14px;height:14px}
-.tn .ic{flex:none;width:16px;height:16px;color:#8b9bb4;display:flex}.tn .ic svg{width:16px;height:16px}
-.tn .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tn .nm small{font-size:11px;color:#8b9bb4;font-weight:400}
-.tn .cnt{flex:none;min-width:30px;padding:1px 8px;border-radius:999px;background:rgba(139,155,180,.14);color:#aebbd0;font-size:11px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
-.tn .badge{flex:none;padding:1px 7px;font-size:10px}
-.tn .ctx{flex:none;font-size:11px;font-weight:600;color:#8b9bb4;padding-right:4px}
-.tn.grp{font-weight:700;color:#e6edf6;min-height:36px}
-.tn.grp .ic{color:#aebbd0}
-.tn.gap{margin-top:4px;box-shadow:0 -1px 0 #1f2a40}
-.tn.dim{color:#8b9bb4}
-.tn.todo .nm{color:#fbbf24}.tn.todo .ic{color:#f59e0b}.tn.todo .cnt{background:rgba(245,158,11,.18);color:#fcd34d}
-.tn.grp.todo .nm{color:#e6edf6}.tn.grp.todo .ic{color:#f59e0b}
-.tn.ok .nm{color:#8b9bb4}.tn.grp.ok .nm{color:#e6edf6}
-.tn.warn .nm{color:#fbbf24}.tn.warn .ic{color:#f59e0b}.tn.warn .cnt{background:rgba(245,158,11,.16);color:#fcd34d}
-.tn.grp.warn .nm{color:#e6edf6}.tn.grp.warn .ic{color:#aebbd0}
-.tn.ok .cnt{background:rgba(34,197,94,.14);color:#4ade80}
-.tn.on{background:rgba(59,130,246,.20);color:#fff;font-weight:700;box-shadow:inset 0 0 0 1px rgba(59,130,246,.55)}
-.tn.on .ic,.tn.on .ct{color:#93c5fd}.tn.on .cnt{background:rgba(59,130,246,.34);color:#dbeafe}.tn.on .nm{color:#fff}
-.tn.on.todo .cnt{background:rgba(245,158,11,.30);color:#fde68a}.tn.on.ok .cnt{background:rgba(34,197,94,.24);color:#86efac}
-.tf{padding:8px 12px;font-size:11px;color:#8b9bb4;border-top:1px solid #243049;line-height:1.5}
-.tempty{padding:10px 12px;font-size:12px;color:#8b9bb4}
-/* 본문 */
-.hd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #243049;min-width:0}
-.hd.nb{border-bottom:0}
-.sub{font-size:11px;color:#8b9bb4;white-space:normal}
-.hsub{font-size:12px;color:#8b9bb4}
-.cbs{display:flex;flex-wrap:wrap;align-items:center;font-size:13px;color:#c9d4e3;min-width:0}
-.cb + .cb::before{content:"›";color:#8b9bb4;margin:0 7px;font-weight:400}
-.cb.b{font-weight:700;color:#fff}.cb.amber{font-weight:700;color:#fbbf24}
-.cb.chip{margin-left:10px;padding:2px 9px;border-radius:999px;background:rgba(139,155,180,.15);color:#aebbd0;font-size:11px;font-weight:600}.cb.chip::before{display:none}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:12px}
-.kpi{padding:14px 16px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:7px;font-family:inherit}
-.kpi .l{color:#8b9bb4;font-size:12px;font-weight:600}.kpi .v{font-size:27px;font-weight:800;line-height:1;text-align:center;color:#e6edf6}.kpi .m{font-size:12px;color:#8b9bb4;line-height:1.4;word-break:keep-all}
-.kpi.sm .v{font-size:20px;line-height:27px;white-space:nowrap}
-.kpis.k3{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
-.kpi.act{box-shadow:0 0 0 2px rgba(59,130,246,.75),0 4px 24px rgba(0,0,0,.4);border-color:#3b82f6}
-.kpi.amber .v{color:#f59e0b}.kpi.red .v{color:#ef4444}.kpi.green .v{color:#22c55e}
-.tw{overflow-x:auto}
-.tw{scrollbar-width:thin;scrollbar-color:#33415c transparent}
-.input.fi{flex:1 1 220px;max-width:340px;width:auto}
-.ck{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#c9d4e3;min-height:28px}
-table.t{width:100%;min-width:680px;border-collapse:separate;border-spacing:0;overflow:clip;font-size:13px}
-table.t.sm{min-width:480px}
-.t th{text-align:left;padding:8px 8px;background:#1a2236;color:#8b9bb4;font-weight:600;font-size:11px;letter-spacing:.5px;white-space:nowrap;border-bottom:1px solid #243049}
-.t td{padding:7px 8px;border-bottom:1px solid rgba(36,48,73,.5);white-space:nowrap;vertical-align:middle}
-.t th:first-child,.t td:first-child{padding-left:14px}
-.t .sub{white-space:nowrap}
-.t tr.unrow td{background:rgba(245,158,11,.05)}
-.cl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.cl.nw{flex-wrap:nowrap}
-.lnk{border:0;background:none;padding:0;font-weight:700;color:#e6edf6;cursor:pointer;text-align:left}
-.lnk:hover{color:#93c5fd;text-decoration:underline}
-.brow{display:flex;align-items:center;gap:5px;font-size:12px;line-height:1.45}
-.brow .bl{width:28px}
-.bar{display:inline-block;width:36px;height:7px;border-radius:4px;background:#1a2236;overflow:hidden}
-.bar i{display:block;height:100%;background:#3b82f6}
-.bar.nb{display:none}
-.selx{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid #243049;border-radius:8px;background:#0f1626;color:#aebbd0;font-size:12px}
-.ft{padding:8px 14px;font-size:12px;color:#8b9bb4;line-height:1.5}
-.step{padding:8px 14px;border-bottom:1px solid rgba(36,48,73,.5);display:flex;flex-direction:column;gap:2px}
-.step span{font-size:12px;color:#8b9bb4}
-.lk{color:#93c5fd;font-size:12px;text-decoration:underline;cursor:pointer;white-space:nowrap}
-.meta{line-height:1.5}
-.hd.tr{padding-top:0}
-.selb{flex:1 1 200px;max-width:360px;min-width:0;display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;border:1px solid #243049;border-radius:8px;background:#0f1626;color:#e6edf6;text-align:left;cursor:pointer;font-size:13px}
-.selb span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.selb svg{flex:none;width:14px;height:14px;color:#8b9bb4}
-.nlist{margin:0 14px 10px;border:1px solid #33415c;border-radius:8px;background:#0f1626;max-height:420px;overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:#33415c transparent}
-.nopt{flex:none;min-height:36px;padding:0 12px;border:0;background:none;text-align:left;color:#c9d4e3;font-size:13px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nopt.on{background:#3b82f6;color:#fff;font-weight:700}
-.infoc{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 14px;font-size:12px;color:#aebbd0}
-.grpi{padding:10px 14px;border-bottom:1px solid rgba(36,48,73,.5);display:flex;flex-direction:column;gap:8px;background:rgba(26,34,54,.45)}
-.grpi b{font-size:13px}
-.selx.w{min-width:170px}
-.mems{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#aebbd0}
-.mems .mb::before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;background:#3b82f6;margin-right:5px}
-.mems.bm .mb::before{background:#f59e0b}
-.ft.lg{border-bottom:1px solid #243049}
-.t tr.gh th{text-align:center;border-left:1px solid #243049;color:#aebbd0}
-.t tr.gh th:first-child{border-left:0}
-table.t.mx td,table.t.mx th{padding-left:10px;padding-right:10px}
-table.t.mx td:nth-child(n+3){text-align:center}table.t.mx td:nth-child(n+3) .cl{justify-content:center}
-.tail{font-size:12px;color:#8b9bb4;padding:0 4px}
-.sti{font-size:13px;line-height:1.6;color:#c9d4e3;max-width:1100px}
+/* ── 한 트리(2판 · v3.132.0 기준) — 이 아래만 새로 더한 규칙이다. 위쪽은 컨펌된 시안(svc-inventory-vcenter-tree 의 Split*.dc.html)의 스타일 그대로.
+      줄은 납작하게 늘어놓고 깊이만큼 안내선 칸(i)을 둔다(구현의 .svp-ln 과 같은 방식). 묶음 바로 아래 단은 15px, 그 아래는 지금처럼 21px. ── */
+.ln{display:flex;min-width:0}
+.ln>i{flex:0 0 21px;position:relative}
+.ln>i.g0{flex-basis:15px}
+.ln>i::before{content:'';position:absolute;left:13px;top:0;bottom:0;border-left:1px solid #2a3a5c}
+.ln .r{flex:1 1 auto;min-width:0;padding:0 8px 0 4px}
+.r button.tw{background:none;border:0;padding:0;height:100%;align-items:center}
+.r button.tw:hover{color:#e6edf6}
+.r .hit{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;gap:6px;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;white-space:nowrap}
+.r.sv .hit{padding-left:6px;gap:8px}
+.r.sv .nm{font-weight:600}
+/* 개수 알약 — 오른쪽 수를 알약에 담는다. 읽지 못한 줄은 알약 없이 '—', 일부만 읽은 수는 점선 알약 */
+.r .pl{flex:none;box-sizing:border-box;min-width:28px;height:19px;line-height:17px;padding:0 7px;border-radius:999px;background:#17223b;border:1px solid #2a3a5c;color:#c8d6e8;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center}
+.r.sel .pl{background:rgba(59,130,246,.38);border-color:rgba(147,197,253,.7);color:#fff}
+.r .pl.pt{border-style:dashed;border-color:#8b9bb4}
+.r .ds{flex:none;padding:0 2px;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r .co{flex:none;color:#8b9bb4;font-size:12px;font-weight:400}
+.r .cx{flex:none;color:#8b9bb4;font-size:12px;font-weight:400;padding-right:2px}
+/* 묶음 머리 — 굵은 글 · 선 아이콘 · 오른쪽 옅은 글. 스크롤해도 위에 붙는다(둘째 머리는 아래로 벗어나면 바닥에 붙는다) */
+.ln.gh{position:sticky;z-index:2;background:#0e1524}
+/* 붙는 자리는 스크롤 칸의 안쪽 여백(6px)을 뺀 곳이 기준이라, 여백만큼 당겨 칸 가장자리에 붙인다(그러지 않으면 여백 틈으로 지나가는 줄이 비친다) */
+.ln.g1{top:-6px}
+.ln.g2{top:28px;bottom:-6px;margin-top:2px}
+.r.gh{height:34px;font-weight:700;color:#e6edf6}
+.r.gh .gi{color:#9fb0c9;display:inline-flex;flex:none}
+.r.gh.sel .gi{color:#fff}
+/* 시안 주석(분홍 점선) — 구현하지 않는다 */
+.mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
+/* 상태 그림 판 */
+.stg{display:grid;grid-template-columns:repeat(4,320px);gap:26px 40px;align-items:start}
+.stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:80px;margin-bottom:8px}
+.stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
+.stc em{font-style:normal;color:#f9a8d4}

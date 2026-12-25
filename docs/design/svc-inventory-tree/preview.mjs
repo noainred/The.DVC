@@ -1,51 +1,35 @@
-// 게시 전 미리 보기 — 같은 마크업(body.html)을 작은 틀 엔진으로 풀어 정적 HTML 로 만들고 Chromium 으로 찍는다(레이아웃 확인용 · 실제 런타임은 아니다).
+// 게시 전 미리 보기 — 보드마다 본문을 정적 HTML 로 풀어 Chromium 으로 찍는다(레이아웃 확인용 · 캔버스의 실제 런타임은 아니다).
+// 쓰는 법: node preview.mjs [이름 앞글자]      결과: pv/*.png (.gitignore)
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium } = createRequire('/opt/node22/lib/node_modules/playwright/package.json')('playwright');
 const D = new URL('.', import.meta.url).pathname;
-const { bodyHtml, cssSrc, component } = await import(D + 'src/tpl.mjs');
-const { BOARDS } = await import(D + 'src/build.mjs');
-const css = cssSrc(); const tpl = bodyHtml();
-const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-function parse(src) { // sc-for / sc-if 트리
-  const re = /<(\/?)(sc-for|sc-if)\b([^>]*)>/g; const root = { kids: [] }; const st = [root]; let last = 0; let m;
-  while ((m = re.exec(src))) { const top = st[st.length - 1]; if (m.index > last) top.kids.push(src.slice(last, m.index)); last = re.lastIndex;
-    if (m[1]) st.pop(); else { const a = {}; for (const x of m[3].matchAll(/([\w-]+)="([^"]*)"/g)) a[x[1]] = x[2]; const n = { tag: m[2], a, kids: [] }; top.kids.push(n); st.push(n); } }
-  if (last < src.length) root.kids.push(src.slice(last)); if (st.length !== 1) throw new Error('unbalanced sc-*'); return root;
-}
-const look = (path, sc) => { path = path.trim(); if (path === 'true') return true; if (path === 'false') return false; const [h, ...r] = path.split('.'); let v; for (let i = sc.length - 1; i >= 0; i--) if (h in sc[i]) { v = sc[i][h]; break; } for (const k of r) v = v == null ? undefined : v[k]; return v; };
-function text(s, sc) {
-  s = s.replace(/\s(on[A-Z]\w+)="\{\{[^}]+\}\}"/g, ''); // 이벤트 속성은 뺀다
-  return s.replace(/\{\{([^}]+)\}\}/g, (_, p) => { const v = look(p, sc); return v == null || v === false ? '' : esc(v); });
-}
-function run(n, sc) { let o = ''; for (const k of n.kids) { if (typeof k === 'string') o += text(k, sc); else if (k.tag === 'sc-if') { const v = look(k.a.value.replace(/[{}]/g, ''), sc); if (v && !(Array.isArray(v) && !v.length)) o += run(k, sc); } else { const l = look(k.a.list.replace(/[{}]/g, ''), sc) || []; l.forEach((it, i) => { o += run(k, [...sc, { [k.a.as]: it, $index: i }]); }); } } return o; }
-const tree = parse(tpl);
-const bd = (f) => BOARDS.find((b) => b.file === f);
-const mainA = bd('Main.dc.html'); const mainB = bd('OptionB.dc.html'); const nar = bd('NarrowA.dc.html'); const K = 'vc-ap-northeast';
-const A = (o = {}, props) => component({ ...mainA.init, ...o }, mainA.cfg, props);
-const B = (o = {}) => component({ ...mainB.init, ...o }, mainB.cfg);
-const N = (o = {}) => component({ ...nar.init, ...o }, nar.cfg);
+const { BOARDS, CSS, LINK, staticBody, DATA } = await import(D + 'src/build.mjs');
 const only = process.argv[2];
+const K = 'C/KR-Central 법인'; const V1 = K + '/vcenter-kr-central-01'; const F = V1 + '/20.Commerce'; const main = BOARDS.find((b) => b.file === 'Main.dc.html');
+const st = (sel, open) => ({ sel, open: { S: false, C: true, ...open } });
 const SHOTS = [
-  ...BOARDS.map((b) => ['board-' + b.file.replace('.dc.html', ''), b.w, component(b.init, b.cfg, { region: false })]),
-  ['a-global', 1440, A({ sel: 'g:0', open: { ...mainA.init.open, g: true } })], ['a-list', 1440, A({ sel: 'g', gtab: 'list' })], ['a-fold', 1440, A({ sel: 'g', mfold: true })], ['a-todo-all', 1440, A({ sel: 't' })],
-  ['a-nocorp', 1440, A({ sel: 'u:-' })], ['a-folder', 1440, A({ sel: 'f:' + K + ':업무' })], ['a-svc', 1440, A({ sel: 's:0' })], ['a-all', 1440, A({ sel: 'c' })], ['a-ro', 1440, A({ sel: 'c:vc-br-sao', open: { c: true, 'c:vc-br-sao': true } })],
-  ['a-orphan', 1440, A({ sel: 'c:vc-me-uae' })], ['a-find', 1440, A({ q: 'erp' })], ['a-mine', 1440, A({ mine: true })], ['a-region', 1440, A({}, { region: true })],
-  ['b-svc', 1440, B({ axis: 'svc', sel: 'g' })], ['b-svc-one', 1440, B({ axis: 'svc', sel: 'g:0' })], ['b-todo', 1440, B({ view: 'todo' })], ['b-un', 1440, B({ sel: 'u:' + K, view: 'todo' })], ['b-all', 1440, B({ sel: 'c' })],
-  ['na-matrix', 400, N({ sel: 'g' })], ['na-todo', 400, N({ sel: 't:' + K })], ['na-global', 400, N({ sel: 'g:0' })],
+  ...BOARDS.map((b) => ['board-' + b.file.replace('.dc.html', ''), b.w, b.h, staticBody(b)]),
+  // 눌러 보는 판의 다른 상태들 — 오른쪽 칸이 종류에 맞게 바뀌는지
+  ['x-svcAll', 1440, 900, staticBody(main, st('S', { S: true }))], ['x-corp', 1440, 900, staticBody(main, st(K, { [K]: true }))], ['x-unread', 1440, 900, staticBody(main, st('C/AP-Northeast 법인', { 'C/AP-Northeast 법인': true }))],
+  ['x-other', 1440, 900, staticBody(main, st('C/IN-West 법인/vcenter-in-west-02/20.Commerce', { 'C/EU-West 법인': true, 'C/EU-West 법인/20.Commerce': true, 'C/IN-West 법인': true, 'C/IN-West 법인/vcenter-in-west-02': true }))],
+  ['x-deep', 1440, 900, staticBody(main, st(F + '/Payment/Gateway', { S: true, [K]: true, [V1]: true, [F]: true, [F + '/Payment']: true, [V1 + '/10.Platform']: true }))],
+  ['x-allopen', 1440, 900, staticBody(main, st('C', Object.fromEntries([['S', true], ...DATA.corps.map((c) => ['C/' + c.n, true])])))],
 ].filter((x) => !only || x[0].startsWith(only));
-const FONT = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap';
 fs.mkdirSync(D + 'pv', { recursive: true });
-const br = await chromium.launch(); const rep = [];
-for (const [name, w, comp] of SHOTS) {
-  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="${FONT}"><style>${css}</style></head><body>${run(tree, [comp.renderVals()])}</body></html>`;
-  const pg = await br.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 }); const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
+const br = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }); const rep = [];
+for (const [name, w, h, body] of SHOTS) {
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8">${LINK}<style>${CSS}</style></head><body>${body}</body></html>`;
+  const pg = await br.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 }); const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   await pg.setContent(html, { waitUntil: 'networkidle' }).catch(() => {}); await pg.evaluate(() => document.fonts.ready);
-  const m = await pg.evaluate(() => { const de = document.documentElement; const left = [...document.body.innerHTML.matchAll(/\{\{[^}]*\}\}/g)].length;
-    const clipAll = [...document.querySelectorAll('.tn .nm')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim()); const clip = clipAll.slice(0, 6).concat(clipAll.length > 6 ? ['+' + (clipAll.length - 6)] : []);
-    const over = [...document.querySelectorAll('.card,.kpi,.hd,.tn,.tabs,.row,.cbs')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > de.clientWidth + 1; }).length;
-    return { h: de.scrollHeight, sw: de.scrollWidth, cw: de.clientWidth, left, clip, over, font: getComputedStyle(document.body).fontFamily.slice(0, 24), fontOk: document.fonts.check('13px Inter') }; });
+  const m = await pg.evaluate(() => {
+    const de = document.documentElement; const holes = [...document.body.innerHTML.matchAll(/\{\{[^}]*\}\}|<sc-/g)].length;
+    const clipAll = [...document.querySelectorAll('.ln .nm')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim() + ' ' + e.clientWidth + '/' + e.scrollWidth);
+    const out = [...document.querySelectorAll('.ln .r')].filter((e) => { const p = e.closest('.pane').getBoundingClientRect(); const r = e.getBoundingClientRect(); return r.right > p.right + 0.5; }).length;
+    const row = document.querySelector('.ln .r:not(.gh)'); const gh = document.querySelector('.ln .r.gh'); const pane = document.querySelector('.pane');
+    return { h: de.scrollHeight, sw: de.scrollWidth, cw: de.clientWidth, holes, clip: clipAll.slice(0, 5).concat(clipAll.length > 5 ? ['+' + (clipAll.length - 5)] : []), out, rows: document.querySelectorAll('.ln').length, rowH: row ? Math.round(row.getBoundingClientRect().height) : 0, ghH: gh ? Math.round(gh.getBoundingClientRect().height) : 0, paneW: pane ? Math.round(pane.getBoundingClientRect().width) : 0, sel: document.querySelectorAll('.ln .r.sel').length, inter: document.fonts.check('13px Inter') };
+  });
   await pg.screenshot({ path: `${D}pv/${name}.png`, fullPage: true }); await pg.close();
-  rep.push(`${name.padEnd(12)} w${w} h${m.h} sw${m.sw} holes${m.left} over${m.over} err${errs.length} inter${m.fontOk} clip${JSON.stringify(m.clip)}`);
+  rep.push(`${name.padEnd(18)} w${w} h${m.h} sw${m.sw} holes${m.holes} out${m.out} err${errs.length} rows${m.rows} rowH${m.rowH} ghH${m.ghH} paneW${m.paneW} sel${m.sel} inter${m.inter} clip${JSON.stringify(m.clip)}`);
 }
 await br.close(); console.log(rep.join('\n'));

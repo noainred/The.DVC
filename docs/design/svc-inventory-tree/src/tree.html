@@ -1,0 +1,23 @@
+<sc-for list="{{ rows }}" as="row" hint-placeholder-count="22">
+<div class="ln {{ row.lcls }}">
+<sc-for list="{{ row.gs }}" as="g" hint-placeholder-count="1"><i class="{{ g.c }}"></i></sc-for>
+<div class="r {{ row.cls }}" title="{{ row.title }}">
+<sc-if value="{{ row.hasTw }}" hint-placeholder-val="{{ true }}"><button type="button" class="tw" aria-label="{{ row.twl }}" onClick="{{ row.toggle }}"><sc-if value="{{ row.open }}" hint-placeholder-val="{{ false }}"><!--CHEV_DOWN--></sc-if><sc-if value="{{ row.shut }}" hint-placeholder-val="{{ true }}"><!--CHEV_RIGHT--></sc-if></button></sc-if>
+<sc-if value="{{ row.noTw }}" hint-placeholder-val="{{ false }}"><span class="tw"></span></sc-if>
+<button type="button" class="hit" onClick="{{ row.pick }}">
+<sc-if value="{{ row.sq }}" hint-placeholder-val="{{ true }}"><span class="sq" style="background: {{ row.color }}"></span></sc-if>
+<sc-if value="{{ row.iFolder }}" hint-placeholder-val="{{ false }}"><span class="fo"><!--I_FOLDER--></span></sc-if>
+<sc-if value="{{ row.iNet }}" hint-placeholder-val="{{ false }}"><span class="fo"><!--I_NET--></span></sc-if>
+<sc-if value="{{ row.iLayers }}" hint-placeholder-val="{{ false }}"><span class="gi"><!--I_LAYERS--></span></sc-if>
+<sc-if value="{{ row.iCorp }}" hint-placeholder-val="{{ false }}"><span class="gi"><!--I_CORP--></span></sc-if>
+<span class="nm">{{ row.name }}</span>
+<sc-if value="{{ row.warn }}" hint-placeholder-val="{{ false }}"><span class="w">{{ row.warn }}</span></sc-if>
+<sc-if value="{{ row.co }}" hint-placeholder-val="{{ false }}"><span class="co">{{ row.co }}</span></sc-if>
+<sc-if value="{{ row.ctx }}" hint-placeholder-val="{{ false }}"><span class="cx">{{ row.ctx }}</span></sc-if>
+<sc-if value="{{ row.pill }}" hint-placeholder-val="{{ true }}"><span class="pl">{{ row.pill }}</span></sc-if>
+<sc-if value="{{ row.part }}" hint-placeholder-val="{{ false }}"><span class="pl pt" title="일부를 읽지 못했습니다 — 그 몫은 이 수에 들어 있지 않습니다">{{ row.part }}</span></sc-if>
+<sc-if value="{{ row.dash }}" hint-placeholder-val="{{ false }}"><span class="ds">—</span></sc-if>
+</button>
+</div>
+</div>
+</sc-for>
