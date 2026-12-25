@@ -436,10 +436,37 @@ test('26회차 R26-L1 · L2 · L3 — 긴 안내의 끝 · 프롬프트 없는 �
   assert.equal(SX.isCodePrompt(`${'x '.repeat(250)}encode ${'y '.repeat(247)}y`), false, "자른 자리가 'en|code' 를 쪼개도 조각을 낱말로 읽지 않는다(걸친 토막은 버린다)");
   assert.equal(SX.isCodePrompt(`${'x '.repeat(400)}verification code ${'y '.repeat(400)}`), false, '1,000자 넘는 글의 한가운데는 보지 않는다(묶음 — 한계)');
   assert.equal(SX.isCodePrompt(`${'x '.repeat(400)}verification code`), true, '끝 500자 안은 본다');
+  // (27회차의 '판정한 대화마다 빈 셈 +1' 변이 시험 [Password][Password][''] 는 28회차 답 상한(둘)으로 셋째가 막혀 그 변이는 동치가 됐다 — 답 상한 시험이 대신한다)
   r = await kiOpen([['Password: '], ['Password: '], ['']]);
-  assert.deepEqual([r.ok, r.got.length], [true, 3], '빈 프롬프트가 없는 판정 대화는 빈 셈을 늘리지 않는다(변이 — 판정한 대화마다 +1)');
+  assert.deepEqual([r.ok, r.got.length], [false, 2], '답 상한 둘(28회차)');
   r = await kiOpen([['Password: '], { title: `${'T'.repeat(100)}`, instr: `${'z '.repeat(60)}enter the one-time code`, ps: [''] }]);
   assert.deepEqual([r.ok, r.got.length], [false, 1], '긴 제목 뒤의 안내도 본다(26회차 판: 합쳐 자르며 놓침)');
+});
+
+test('28회차(사용자 결정 \'답 상한\' · 반증 R28-L1 · L2) — 한 접속의 비밀번호 답은 둘까지 · 공백 판정 · 자를 곳 없는 글 · 제목 · 안내 따로 · 통째 상한', async () => {
+  let r;
+  r = await kiOpen([['Password: '], ['Password: '], ['Password: ']]);
+  assert.deepEqual([r.ok, r.got.length, r.err?.code, SX.isSshAuthError(r.err), r.err?.pwVerdictUnknown], [false, 2, 'SSH_ASK_CAP', true, true], `거듭 묻기 셋째(27회차 판: 셋 다 답함) · ${JSON.stringify(r.got)}`);
+  r = await kiOpen([['Password: ', 'Password (again): '], ['Password: ']]);
+  assert.deepEqual([r.ok, r.got.length], [false, 1], '한 대화 둘 + 다음 대화 하나');
+  r = await kiOpen([['Password: ', 'Password: ', 'Password: ']]);
+  assert.deepEqual([r.ok, r.got.length, r.told], [false, 0, 0], '첫 대화 셋 — 보내지 않고 끝냄');
+  r = await kiOpen([['Password: '], ['Password: ']]);
+  assert.deepEqual([r.ok, r.got.length], [true, 2], '둘은 그대로(K1 의 두 단계 서버)');
+  // R28-L2: 제목 · 안내 따로 — 안내 맨 앞의 이름 토막은 이름 자리다(이어 붙이면 둘째 토막이 되어 코드로 읽혔다)
+  r = await kiOpen([['Password: '], { title: 'Login', instr: 'otp.example.com requires your password', ps: ['Password: '] }]);
+  assert.deepEqual([r.ok, r.got.length], [true, 2], '안내의 맨 앞 이름 토막');
+  // R28-L1: NBSP · 전각 공백도 빈칸 · 빈칸 없는 긴 글은 500자에서 자른다(통째로 버리지 않음) · 앞 조각 끝의 걸친 토막 · 통째 상한 1,000
+  assert.equal(SX.isCodePrompt(`${'x\u00a0'.repeat(300)}verification code${'\u3000y'.repeat(300)}`), false, 'NBSP · 전각 공백도 빈칸(가운데는 묶음 밖)');
+  assert.equal(SX.isCodePrompt(`otp${'x'.repeat(1200)}`), false, '빈칸 없는 긴 글 — 앞 500자의 첫 토막(otpxxx…)은 낱말이 아니다');
+  assert.equal(SX.isCodePrompt(`verification code ${'x'.repeat(1200)}`), true, '빈칸 없는 뒤 조각이 있어도 앞 조각은 본다(28회차 전: 앞 500자가 통째로 버려짐)');
+  assert.equal(SX.isCodePrompt(`${'x '.repeat(248)}codeshare ${'y '.repeat(260)}`), false, "앞 조각 끝의 걸친 토막('code|share')을 낱말로 읽지 않는다");
+  assert.equal(SX.isCodePrompt(`${'a '.repeat(170)}otp${' b'.repeat(170)}`), true, '1,000자 안은 통째로(가운데의 코드 낱말)');
+  assert.equal(SX.isCodePrompt(`pre ${'x\u00a0'.repeat(240)}otp\u00a0${'x\u00a0'.repeat(20)}${'z '.repeat(400)}`), true, '앞 조각을 자르는 자리는 NBSP 도 빈칸(일반 빈칸만 보면 맨 앞까지 물러나 otp 를 버렸다)');
+  assert.equal(SX.isCodePrompt(`password_otp${'x'.repeat(1200)}`), true, '빈칸 없는 앞 조각은 500자에서 자른다(버리면 붙은 코드 낱말을 놓친다)');
+  // 부분 성공 뒤: password 방식 하나 + 한 대화의 비밀번호 둘 = 셋 — 상한(둘)
+  r = await kiOpen([['Password: ', 'Password: ']], { mode: 'pki' });
+  assert.deepEqual([r.ok, r.got], [false, []], `password 방식도 셈에 든다 — ${JSON.stringify(r.got)}`);
 });
 
 test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코드 낱말(one-time · OATH · 2차 · MOTP …)은 거르고, 계정 · 호스트 이름 속 code · token · otp 는 이름으로 본다', () => {
