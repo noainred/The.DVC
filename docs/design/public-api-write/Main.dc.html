@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>공개 API 쓰기 — 설계 개요</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:12px;background:#141b2d}
+.t th,.t td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid #243049;font-size:13.5px;line-height:21px}
+.t thead th{background:#0f1626;color:#c3cfe2;font-size:12.5px;font-weight:700}
+.t tbody th{font-weight:700;color:#e6edf6}
+.t tbody tr:last-child th,.t tbody tr:last-child td{border-bottom:0}
+.code{margin:0;padding:14px 16px;background:#0b1120;border:1px solid #243049;border-radius:10px;color:#dbe5f5;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</helmet>
+<div style="box-sizing: border-box; max-width: 1440px; margin: 0 auto; padding: 48px 56px 64px; color: #e6edf6; font-family: 'Inter','Noto Sans KR',sans-serif; font-size: 14px; line-height: 22px; display: flex; flex-direction: column; gap: 40px">
+
+<header style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<span style="border: 1px solid #f59e0b; color: #fbbf24; border-radius: 999px; padding: 2px 12px; font-size: 12.5px; font-weight: 700">시안 — 구현 전</span>
+<span style="border: 1px solid #33415c; color: #c3cfe2; border-radius: 999px; padding: 2px 12px; font-size: 12.5px; font-weight: 700">기준 main v3.139.0</span>
+<span style="border: 1px solid #33415c; color: #c3cfe2; border-radius: 999px; padding: 2px 12px; font-size: 12.5px; font-weight: 700">지금 /api/v1 = 조회 19개 · 쓰기 0개</span>
+</div>
+<h1 style="margin: 0; font-size: 34px; line-height: 44px; font-weight: 800">공개 API 쓰기 — 설계 시안</h1>
+<p style="margin: 0; max-width: 920px; color: #c3cfe2; font-size: 15.5px; line-height: 26px">외부 포탈이 연동 키로 <b style="color: #e6edf6">값을 바꾸는 요청</b>을 보낼 수 있게 할 때의 규칙입니다. 무엇을 열고, 무엇을 끝까지 닫아 두고, 키 하나가 인프라를 흔들지 못하게 어떤 문을 세우는지를 한 장에 담았습니다. 아래 <b style="color: #e6edf6">§6 의 여섯 가지</b>를 정해 주시면 그대로 구현합니다.</p>
+</header>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">1. 원칙 여섯</h2>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">① 쓰기는 따로 켠다</div><div style="color: #c3cfe2">키마다 ‘쓰기 동작’ 을 하나씩 고릅니다. 지금 있는 키와 조회 분류 8종은 그대로 조회 전용이고, 동작을 고르지 않은 키는 쓰기 경로 전부 403 입니다.</div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">② 켜는 것은 설정 소유자 + 본인 OTP</div><div style="color: #c3cfe2">쓰기 동작을 켜거나 늘리는 저장에만 OTP 를 묻습니다. 줄이기 · 폐기는 지금처럼 바로 됩니다(막는 쪽은 쉽게).</div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">③ 쓰기 범위는 조회 범위 안</div><div style="color: #c3cfe2">조회 밖 대상은 404, 조회는 되지만 쓰기 밖이면 403 — 포탈 계정과 같은 순서입니다. 전 법인에 걸리는 동작은 범위 없는 키만 합니다.</div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">④ 사람의 OTP 가 필요한 동작은 열지 않는다</div><div style="color: #c3cfe2">복원 · VM 생성 · 원격 명령 · 긴급중단은 포탈에서도 사람이 직접 확인합니다. 키가 그 확인을 대신할 수 없습니다.</div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">⑤ 인프라에 닿는 동작은 사람이 승인</div><div style="color: #c3cfe2">요청은 접수(202)만 되고, 포탈 관리자가 승인함에서 승인해야 실행됩니다. 승인 대기는 24시간 뒤 스스로 끝납니다(보류에는 시한).</div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><div style="font-weight: 800; font-size: 15.5px">⑥ 모든 쓰기 요청은 감사에 남는다</div><div style="color: #c3cfe2">거절된 요청도 남깁니다 — 키 이름 · 지문 · 출처 IP · 동작 · 대상 · 결과. 화면에서는 ③ 판의 ‘쓰기 기록’ 으로 봅니다.</div></div>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">2. 요청 한 건이 지나는 문</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px">
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">1 · 키 확인</div><div style="color: #c3cfe2; font-size: 13px">지금과 같다<br><span class="mono" style="color: #fca5a5">401</span> 없음 · 폐기 · 만료</div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">2 · 동작 허용</div><div style="color: #c3cfe2; font-size: 13px">키에 그 동작이 있는가<br><span class="mono" style="color: #fca5a5">403</span> action-denied</div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">3 · 범위</div><div style="color: #c3cfe2; font-size: 13px">조회 밖 <span class="mono" style="color: #fca5a5">404</span><br>쓰기 밖 <span class="mono" style="color: #fca5a5">403</span></div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">4 · 중복 방지</div><div style="color: #c3cfe2; font-size: 13px">Idempotency-Key 필수<br><span class="mono" style="color: #fca5a5">400</span> 없음 · <span class="mono" style="color: #fca5a5">409</span> 본문 다름</div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">5 · 사전 점검</div><div style="color: #c3cfe2; font-size: 13px">?dryRun=1 이면 여기서 끝<br><span class="mono" style="color: #6ee7b7">200</span> 판정만 · 바꾸지 않음</div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">6 · 실행 또는 접수</div><div style="color: #c3cfe2; font-size: 13px">바로 하는 동작 <span class="mono" style="color: #6ee7b7">200</span><br>승인 받는 동작 <span class="mono" style="color: #6ee7b7">202</span></div></div>
+<div style="align-self: center; color: #8b9bb4; font-weight: 800" aria-hidden="true">›</div>
+<div style="box-sizing: border-box; flex: 1 1 136px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px"><div style="font-weight: 800">7 · 감사 기록</div><div style="color: #c3cfe2; font-size: 13px">2 ~ 6 어디서 끝나든<br>한 줄씩 남는다</div></div>
+</div>
+<p style="margin: 0; color: #8b9bb4; font-size: 13px">같은 Idempotency-Key 로 같은 본문을 다시 보내면(24시간 안) 다시 실행하지 않고 처음 결과를 돌려줍니다 — 상대 포탈이 시간 초과 뒤 재전송해도 백업이 두 번 돌지 않습니다.</p>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">3. 열 동작 — 1차 제안 여섯</h2>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 1080px">
+<thead><tr>
+<th scope="col" style="width: 15%">동작</th>
+<th scope="col" style="width: 22%">공개 경로(안) — /api/v1 아래</th>
+<th scope="col" style="width: 24%">지금 내부 경로 · 게이트</th>
+<th scope="col" style="width: 10%">실행</th>
+<th scope="col" style="width: 29%">범위 · 조건</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row">알람 음소거 걸기</th><td><span class="mono">POST /actions/alarm-mutes</span></td><td><span class="mono">POST /api/alarm-mutes</span><br><span style="color: #8b9bb4">admin · operator + inv.alarms + 감사</span></td><td><span style="color: #6ee7b7; font-weight: 700">바로</span></td><td>쓰기 범위의 vCenter 규칙만. 전 법인 규칙(scope all)은 범위 없는 키만. 내부 음소거에는 지금 기한이 없습니다 — API 로 건 것은 기한 필수(§6-5)</td></tr>
+<tr><th scope="row">알람 음소거 풀기</th><td><span class="mono">DELETE /actions/alarm-mutes/{id}</span></td><td><span class="mono">DELETE /api/alarm-mutes/:id</span><br><span style="color: #8b9bb4">같은 게이트</span></td><td><span style="color: #6ee7b7; font-weight: 700">바로</span></td><td>그 키가 건 음소거만 풉니다(사람이 포탈에서 건 것은 건드리지 않음)</td></tr>
+<tr><th scope="row">이슈 등록</th><td><span class="mono">POST /actions/issues</span></td><td><span class="mono">POST /api/issues</span><br><span style="color: #8b9bb4">작성 권한(creators)</span></td><td><span style="color: #6ee7b7; font-weight: 700">바로</span></td><td>작성자는 ‘연동 키: 이름’ 으로 표시. 범위 축 · 본문 모양은 구현 전에 내부 경로와 대조(§7)</td></tr>
+<tr><th scope="row">Ping 지금 점검</th><td><span class="mono">POST /actions/ping-check</span></td><td><span class="mono">POST /api/ping/poll-now</span><br><span style="color: #8b9bb4">admin</span></td><td><span style="color: #6ee7b7; font-weight: 700">바로</span></td><td>범위 없는 키만 · 1분에 한 번(폴러 재진입 가드를 같이 씀)</td></tr>
+<tr><th scope="row">백업 지금 실행</th><td><span class="mono">POST /actions/backup-jobs/{id}/run</span></td><td><span class="mono">POST /api/tools/bareos-backup/jobs/:id/run</span><br><span style="color: #8b9bb4">admin</span></td><td><span style="color: #fbbf24; font-weight: 700">승인 뒤</span></td><td>이미 등록된 잡만(등록 · 삭제 · 취소는 열지 않음). 쓰기 범위의 vCenter 잡만. 실행은 지금처럼 법인 엣지가 로컬 Director 로 보냅니다</td></tr>
+<tr><th scope="row">VM 복제 지금 실행</th><td><span class="mono">POST /actions/vm-clone-jobs/{id}/run</span></td><td><span class="mono">POST /api/tools/vm-clone/jobs/:id/run</span><br><span style="color: #8b9bb4">admin</span></td><td><span style="color: #fbbf24; font-weight: 700">승인 뒤</span></td><td>이미 등록된 잡만. 쓰기 범위의 vCenter 잡만</td></tr>
+</tbody>
+</table>
+</div>
+<p style="margin: 0; color: #c3cfe2">함께 생기는 조회 둘: <span class="mono">GET /actions</span>(이 키가 쓸 수 있는 동작 — 자기점검) · <span class="mono">GET /actions/requests/{id}</span>(그 키가 낸 요청의 상태 — 접수 · 승인 · 거절 · 만료 · 끝남).</p>
+<p style="margin: 0; color: #8b9bb4; font-size: 13px">정정: 앞선 답변에서 ‘백업 실행 = POST …/bareos-backup/jobs’ 라고 적었지만 그 경로는 <b style="color: #c3cfe2">백업 대상 등록</b>입니다. 실행은 위 표의 …/jobs/:id/run 이고 VM 복제도 같습니다(2026-12-26 소스 확인).</p>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">4. 열지 않는 것</h2>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 900px">
+<thead><tr>
+<th scope="col" style="width: 26%">동작</th>
+<th scope="col" style="width: 30%">지금 게이트</th>
+<th scope="col" style="width: 44%">열지 않는 까닭</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row">백업 복원</th><td>admin + OTP 재인증</td><td>사람의 OTP 를 키가 대신할 수 없습니다(원칙 ④)</td></tr>
+<tr><th scope="row">VM 생성(프로비저닝)</th><td>admin</td><td>자원을 새로 만듭니다 — 잘못되면 되돌리는 데 사람이 필요합니다</td></tr>
+<tr><th scope="row">원격 명령 실행(RMA) · 서버 명령</th><td>admin + 전체 범위</td><td>임의 명령 실행 — 키 하나가 새면 서버가 넘어갑니다</td></tr>
+<tr><th scope="row">긴급중단</th><td>admin + 함대 전체</td><td>전 법인 수집이 멈춥니다</td></tr>
+<tr><th scope="row">백업 대상 등록 · 삭제 · 취소 · 정책</th><td>admin(일부 전체 범위)</td><td>구성을 바꿉니다 — 1차에서는 ‘이미 있는 잡을 돌린다’ 까지만</td></tr>
+<tr><th scope="row">설정 · 계정 · 권한 · 연동 키 · 업그레이드</th><td>설정 소유자 등급</td><td>포탈 자신을 바꿉니다 — 공개 API 로는 앞으로도 열지 않습니다</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">5. 요청 · 응답 모양(안)</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-weight: 700; color: #c3cfe2">바로 하는 동작 — 알람 음소거</div>
+<pre class="code">POST /api/v1/actions/alarm-mutes
+X-Api-Key: dvcapi_…
+Idempotency-Key: 6f1c…(상대가 만든 값 · 8~64자)
+
+{ "vcenterId": "vc-ap-northeast",
+  "entityType": "host",
+  "message": "Host memory usage",
+  "days": 3 }
+
+200 { "ok": true, "action": "alarm-mutes",
+      "result": { "id": "…", "until": 1798500000000 },
+      "meta": { "replayed": false } }</pre></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-weight: 700; color: #c3cfe2">승인 받는 동작 — 백업 지금 실행</div>
+<pre class="code">POST /api/v1/actions/backup-jobs/{id}/run
+X-Api-Key: dvcapi_…
+Idempotency-Key: a93e…
+
+202 { "ok": true, "action": "backup-jobs.run",
+      "request": { "id": "req_…", "state": "pending",
+                   "expiresAt": 1798586400000 },
+      "meta": { "note": "포탈 관리자의 승인을 기다립니다" } }
+
+GET /api/v1/actions/requests/req_…
+200 { "state": "pending | approved | rejected
+               | expired | done | failed", … }</pre></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-weight: 700; color: #c3cfe2">사전 점검 — 아무것도 바꾸지 않는다</div>
+<pre class="code">POST /api/v1/actions/backup-jobs/{id}/run?dryRun=1
+
+200 { "ok": true, "dryRun": true,
+      "wouldDo": "approval",
+      "target": { "vcenterId": "…", "job": "…" },
+      "checks": { "action": "ok", "scope": "ok",
+                  "target": "ok", "rate": "ok" } }</pre></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-weight: 700; color: #c3cfe2">새 오류 코드</div>
+<pre class="code">403 action-denied        키에 그 동작이 없다
+403 write-scope-denied   조회는 되지만 쓰기 범위 밖
+404 unknown-target       없는 대상 · 조회 범위 밖(구분 안 함)
+400 idempotency-required 헤더가 없다
+409 idempotency-conflict 같은 값에 다른 본문
+409 already-pending      같은 대상의 요청이 승인 대기 중
+429 rate-limited         쓰기 분당 상한(조회 상한과 따로)</pre></div>
+</div>
+<p style="margin: 0; color: #8b9bb4; font-size: 13px">봉투(ok · apiVersion · endpoint · generatedAt · meta)와 ‘못 읽은 값은 null’ 규약은 조회 API 와 같습니다. 본문 필드 이름은 구현 때 내부 경로와 대조해 확정합니다.</p>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">6. 정해 주실 것 여섯</h2>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 960px">
+<thead><tr>
+<th scope="col" style="width: 5%">번호</th>
+<th scope="col" style="width: 25%">결정</th>
+<th scope="col" style="width: 35%">권장</th>
+<th scope="col" style="width: 35%">다른 선택</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row">1</th><td>1차에 열 동작</td><td><b>§3 의 여섯</b> — 바로 넷 + 승인 뒤 둘</td><td>바로 하는 넷만 먼저(승인함 화면 없이 끝남 — 구현이 절반)</td></tr>
+<tr><th scope="row">2</th><td>백업 · 복제 실행의 방식</td><td><b>포탈에서 사람이 승인한 뒤 실행</b>(대기 24시간)</td><td>승인 없이 바로 실행 — 야간 자동화에는 편하지만 키가 새면 막을 문이 없습니다</td></tr>
+<tr><th scope="row">3</th><td>쓰기 키의 만료</td><td><b>필수 · 최대 90일</b>(조회 전용 키는 지금처럼 선택)</td><td>선택 — 무기한 쓰기 키 허용</td></tr>
+<tr><th scope="row">4</th><td>출처 IP 제한</td><td><b>쓰기 키는 필수</b>(주소 · 대역 목록 — 밖에서 오면 403)</td><td>선택 — 비우면 어디서든</td></tr>
+<tr><th scope="row">5</th><td>API 로 건 알람 음소거의 기한</td><td><b>필수 · 1 ~ 7일</b>(지나면 스스로 풀림)</td><td>기한 없음 — 포탈에서 건 음소거와 같게</td></tr>
+<tr><th scope="row">6</th><td>쓰기 분당 상한</td><td><b>기본 10 · 최대 60</b>(조회 상한 120 과 따로 셈)</td><td>조회 상한과 한 통으로</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 21px; line-height: 30px; font-weight: 800">7. 확인하지 못한 것</h2>
+<ul style="margin: 0; padding-left: 20px; color: #c3cfe2; display: flex; flex-direction: column; gap: 6px">
+<li>이슈 등록(<span class="mono">POST /api/issues</span>)의 본문 모양과 법인 범위 축 — 게이트 이름(creators)까지만 확인했습니다.</li>
+<li>백업 · 복제 실행을 승인한 뒤 법인 엣지가 실제로 시작하기까지의 지연 — 엣지가 작업을 받아 가는 주기에 달렸고, 재지 않았습니다.</li>
+<li>승인함을 둘 자리 — 시안은 ‘설정 › 연동 키’ 안의 탭으로 그렸습니다(③ 판). 알림(메일 · 포탈 배지)을 줄지는 정하지 않았습니다.</li>
+<li>이 API 를 쓸 외부 포탈이 아직 없습니다 — 조회 API 와 같은 한계입니다.</li>
+</ul>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3130}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
