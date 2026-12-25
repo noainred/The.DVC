@@ -436,7 +436,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
             : tab === 'hold' ? '보류한 VM 은 기한까지 정책 판정에서 뺍니다 — 여기서 한눈에 보고 풀 수 있습니다(VM 이 사라진 보류 포함)'
               : '제목을 누르면 정렬 · VM 이름을 누르면 스냅샷 줄기와 이력이 펼쳐집니다 · 왼쪽 칸으로 골라 정리 요청을 만듭니다'}</span>
           {(status?.available || holds) && (
-            <span className="rt snp-seg" role="group" aria-label="지금 있는 것 · 정리된 것 · 보류">
+            <span className="rt snp-seg snp-tabs" role="group" aria-label="지금 있는 것 · 정리된 것 · 보류">
               <button type="button" className={tab === 'now' ? 'on' : ''} aria-pressed={tab === 'now'} onClick={() => setTab('now')}>지금 있는 것 {scoped.length}</button>
               {status?.available && <button type="button" className={tab === 'gone' ? 'on' : ''} aria-pressed={tab === 'gone'} onClick={() => setTab('gone')}>정리된 것 · {GONE_FIXED_DAYS}일 {gRows.length}{hist?.goneMore ? '+' : ''}</button>}
               {holds && <button type="button" className={tab === 'hold' ? 'on' : ''} aria-pressed={tab === 'hold'} onClick={() => setTab('hold')}>보류 {holds.ok ? holdShown.length : '—'}</button>}

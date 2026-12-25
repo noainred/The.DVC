@@ -1129,6 +1129,10 @@ tbody tr:last-child td { border-bottom: none; }
 
 /* 성능점검 — 우클릭 컨텍스트 메뉴 / 로그 설정(핸드오프 토큰 계승) */
 .pc-ctx { position: fixed; z-index: 90; min-width: 230px; padding: 5px;
+  /* v3.136(시안 대조 B29): 화면보다 큰 메뉴는 메뉴 안에서 스크롤 — 위치 · 높이는 SvcMonitor 가 잰 크기로 정한다(svcmon/ctxMenuPos.js fitMenu) */
+  max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain;
+  /* 반증 2회차 L-a: 폭을 위치와 떼어 놓는다 — 줄어드는 폭(shrink-to-fit)이면 오른쪽 끝에서 left 가 바뀔 때마다 폭이 달라져 메뉴가 5프레임 동안 8px 씩 미끄러졌다 */
+  width: max-content; max-width: calc(100vw - 16px);
   background: var(--pc-panel, #0f1a2b); border: 1px solid var(--pc-line2, #1e3350); border-radius: 8px;
   box-shadow: 0 18px 44px rgba(0,0,0,.55); font-size: 12.5px; }
 .pc-ctx-head { font-family: var(--pc-mono, ui-monospace); font-size: 10px; letter-spacing: .08em;
@@ -1151,6 +1155,8 @@ tbody tr:last-child td { border-bottom: none; }
 /* 서브메뉴는 부모와 8px 겹치게 둔다 — 사이에 1px 틈이라도 있으면 커서가 그 틈을 지나며
    부모의 mouseleave 가 먼저 발생해 메뉴가 닫힌다(호버 경로 확보). */
 .pc-ctx-sub { position: absolute; left: calc(100% - 8px); top: -5px; }
+/* ⚠ v3.136 반증 L5: 지금 JSX 는 .pc-ctx-sub 를 쓰지 않는다. 다시 날개(absolute)로 붙이면 .pc-ctx 의 overflow-y: auto(화면보다 큰 메뉴 스크롤)에 잘린다 —
+   그때는 날개를 메뉴 밖 같은 층(position: fixed)에 따로 띄우고 fitMenu 로 놓을 것. */
 .pc-lrow { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 10px; }
 .pc-lrow > span { color: var(--pc-t4, #7b93ae); }
 .pc-seg { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -3563,6 +3569,24 @@ table.svi-gt thead .svi-stick { background: var(--panel-deep); }
 table.bmf-t thead th, table.bmf-t tbody td { padding: 7px 7px; }
 table.bmf-t tr.bmf-picked td { background: rgba(59, 130, 246, .08); }
 .bmf-nm { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+/* v3.136(시안 대조 B1 — 세 번째 재발 · 구조): 물리서버 폴더 본 표(bmf-main)는 칸이 띄어쓰기에서만 접힌다 — 낱말은 끊지 않는다(keep-all · anywhere 금지:
+   anywhere 는 최소 폭을 한 글자로 만들어 좁아질 때 '프론트엔/드' 처럼 낱말 가운데를 끊는다). 전역 'tbody td { nowrap }' 때문에 표 최소 폭 = 가장 긴 값들의 합이었다.
+   상태 점과 이름은 한 묶음(bmf-nm-k · 이름은 그 안에서 구분 글자 뒤에서만 접힘 — bmf-nm-n), 표지는 다음 줄로 · 폴더 경로는 상자 폭 상한 · 사용률 출처 표지 · 사유 글은 접힌다. 측정 scripts/ui-fit/screenLayouts.cjs ①. */
+table.bmf-main tbody td { white-space: normal; word-break: keep-all; overflow-wrap: normal; }
+table.bmf-main .bmf-nm { flex-wrap: wrap; row-gap: 2px; }
+.bmf-nm-k { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
+/* 반증 M3: 이름은 점과 한 묶음이되 그 안에서 구분 글자 뒤(<wbr> — HostName)에서 접힌다. 줄바꿈 자리가 없던 첫 판은 긴 호스트 이름 하나로 표가 넘쳤다(변이 실측 902 / 807).
+   Chromium 은 nowrap 안의 <wbr> 에서도 접는 것으로 보였지만(이 규칙만 되돌린 변이는 맞음) 그 동작에 기대지 않으려고 normal 로 둔다. */
+table.bmf-main .bmf-nm-n { white-space: normal; overflow-wrap: break-word; min-width: 0; max-width: 130px; }
+/* 반증 2회차 L-b: 구분 글자가 없는 긴 이름('BMHANADBPRODSEOULCLUSTERNODE0001' 32자)은 접을 자리가 없어 1440 표가 914 / 807 로 넘쳤다 —
+   이름 폭 상한 + break-word(상한보다 긴 한 낱말만 끊는다 · 최소 폭은 상한 이하). 130px = 대문자 16자 이름이 들어가는 폭(그 데이터에서 표 최소 770 / 807 실측) */
+@media (min-width: 1700px) { table.bmf-main .bmf-nm-n { max-width: 220px; } }
+/* 반증 M4: 폭 상한보다 긴 한 낱말 폴더 이름('PRODUCTION_ORACLE_RAC_CLUSTER_SEOUL01')은 상한에서 끊는다(break-word — 최소 폭은 바꾸지 않아 짧은 낱말은 그대로).
+   normal 이면 글이 칸 밖으로 나가 옆 칸('모델 · 서비스 태그')을 덮었다. 반증 L4: 넓은 화면(1700px~)은 상한을 넓혀 경로가 괜히 두 줄이 되지 않게. */
+table.bmf-main .bmf-path { display: inline-block; max-width: 170px; overflow-wrap: break-word; }
+@media (min-width: 1700px) { table.bmf-main .bmf-path { max-width: 260px; } }
+table.bmf-main .bmf-up { flex-wrap: wrap; row-gap: 4px; }
+table.bmf-main .bmf-why-b { white-space: normal; text-align: left; }
 .bmf-ub { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .bmf-ub-t { display: inline-block; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; flex: none; }
 .bmf-ub-t > span { display: block; height: 100%; border-radius: 3px; }
