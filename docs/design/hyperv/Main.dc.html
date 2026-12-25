@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Platform 목록 — vCenter 와 Hyper-V</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+h1,h2,h3,p{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mu{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.ok{background:rgba(34,197,94,.14);color:#86efac}.warn{background:rgba(245,158,11,.16);color:#fcd34d}.crit{background:rgba(239,68,68,.16);color:#fca5a5}.gray{background:rgba(139,155,180,.14);color:#aebbd0}.vc{background:rgba(59,130,246,.18);color:#93c5fd}.hv{background:rgba(34,211,238,.14);color:#67e8f9}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{text-align:left;font-size:11.5px;font-weight:600;color:#8b9bb4;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:11px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle}
+.t tbody th{background:transparent;color:#e6edf6;font-size:13px;white-space:normal}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.bar{display:block;height:6px;border-radius:3px;background:rgba(148,163,184,.15);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;border-radius:3px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+    <div style="flex: 1 1 320px; min-width: 0">
+      <h1 style="font-size: 22px; font-weight: 800">Platform</h1>
+      <p class="mu" style="font-size: 12.5px">가상화 플랫폼 31곳 · vCenter 28 · Hyper-V 3 — 법인마다 vCenter 와 Hyper-V 를 한 표에서 봅니다</p>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <button class="btn on" type="button">전체 31</button>
+      <button class="btn" type="button">vCenter 28</button>
+      <button class="btn" type="button">Hyper-V 3</button>
+    </div>
+    <a class="btn pri" href="Register.dc.html" style="text-decoration: none">Hyper-V 등록</a>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 12px">
+    <div class="card" style="flex: 1 1 220px; padding: 14px 16px">
+      <div class="mu" style="font-size: 12px">플랫폼</div>
+      <div class="mono" style="font-size: 26px; font-weight: 700">31</div>
+      <div style="font-size: 12px"><span class="tag vc">vCenter 28</span> <span class="tag hv">Hyper-V 3</span></div>
+    </div>
+    <div class="card" style="flex: 1 1 220px; padding: 14px 16px">
+      <div class="mu" style="font-size: 12px">호스트(읽은 것)</div>
+      <div class="mono" style="font-size: 26px; font-weight: 700">666</div>
+      <div class="mu" style="font-size: 12px">ESXi 658 · Hyper-V 8 · <span style="color: #fcd34d">못 읽음 1 은 따로</span></div>
+    </div>
+    <div class="card" style="flex: 1 1 220px; padding: 14px 16px">
+      <div class="mu" style="font-size: 12px">VM(읽은 것)</div>
+      <div class="mono" style="font-size: 26px; font-weight: 700">5,962</div>
+      <div class="mu" style="font-size: 12px">vCenter 5,850 · Hyper-V 112 · <span style="color: #fcd34d">부분 1곳 제외</span></div>
+    </div>
+    <div class="card" style="flex: 1 1 220px; padding: 14px 16px">
+      <div class="mu" style="font-size: 12px">확인이 필요한 곳</div>
+      <div class="mono" style="font-size: 26px; font-weight: 700; color: #fcd34d">1</div>
+      <div class="mu" style="font-size: 12px">HV-PL1 — 호스트 2대 중 1대를 읽지 못했습니다</div>
+    </div>
+  </div>
+
+  <div class="card" style="overflow-x: auto">
+    <table class="t" style="min-width: 1180px">
+      <thead>
+        <tr>
+          <th scope="col" style="width: 8%">종류</th>
+          <th scope="col" style="width: 16%">이름</th>
+          <th scope="col" style="width: 6%">법인</th>
+          <th scope="col" style="width: 13%">구성</th>
+          <th scope="col" style="width: 7%; text-align: right">호스트</th>
+          <th scope="col" style="width: 9%; text-align: right">VM 켜짐 / 전체</th>
+          <th scope="col" style="width: 9%">CPU</th>
+          <th scope="col" style="width: 9%">메모리</th>
+          <th scope="col" style="width: 8%">수집 경로</th>
+          <th scope="col" style="width: 8%">마지막 수집</th>
+          <th scope="col" style="width: 7%">상태</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="tag hv">Hyper-V</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; border-bottom: 1px solid #1f2a40; font-weight: 700"><a href="Detail.dc.html">HVC-KR1</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">hvc-kr1.corp.example</div></th>
+          <td>KR1</td>
+          <td>장애 조치 클러스터 · 노드 4</td>
+          <td class="mono" style="text-align: right">4</td>
+          <td class="mono" style="text-align: right">57 / 62</td>
+          <td><span class="mono">41%</span><span class="bar"><i style="width: 41%; background: #22c55e"></i></span></td>
+          <td><span class="mono">68%</span><span class="bar"><i style="width: 68%; background: #22c55e"></i></span></td>
+          <td>법인 엣지</td>
+          <td class="mu">2분 전</td>
+          <td><span class="tag ok">정상</span></td>
+        </tr>
+        <tr>
+          <td><span class="tag hv">Hyper-V</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; border-bottom: 1px solid #1f2a40; font-weight: 700"><a href="Detail.dc.html">HVC-USE</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">hvc-use.corp.example</div></th>
+          <td>US-E</td>
+          <td>장애 조치 클러스터 · 노드 3</td>
+          <td class="mono" style="text-align: right">3</td>
+          <td class="mono" style="text-align: right">38 / 41</td>
+          <td><span class="mono">33%</span><span class="bar"><i style="width: 33%; background: #22c55e"></i></span></td>
+          <td><span class="mono">59%</span><span class="bar"><i style="width: 59%; background: #22c55e"></i></span></td>
+          <td>법인 엣지</td>
+          <td class="mu">3분 전</td>
+          <td><span class="tag ok">정상</span></td>
+        </tr>
+        <tr>
+          <td><span class="tag hv">Hyper-V</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; border-bottom: 1px solid #1f2a40; font-weight: 700"><a href="States.dc.html">HV-PL1</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">hv-pl1-01 · hv-pl1-02</div></th>
+          <td>PL1</td>
+          <td>독립 호스트 2</td>
+          <td class="mono" style="text-align: right">1 <span class="mu">/ 2 읽음</span></td>
+          <td class="mono" style="text-align: right">9 <span class="mu">읽음</span></td>
+          <td class="mu">—</td>
+          <td class="mu">—</td>
+          <td>법인 엣지</td>
+          <td class="mu">4분 전</td>
+          <td><span class="tag warn">부분</span></td>
+        </tr>
+        <tr>
+          <td><span class="tag vc">vCenter</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; border-bottom: 1px solid #1f2a40; font-weight: 700"><a href="#">VC-KR1</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">vc-kr1.corp.example</div></th>
+          <td>KR1</td>
+          <td>클러스터 6</td>
+          <td class="mono" style="text-align: right">48</td>
+          <td class="mono" style="text-align: right">512 / 540</td>
+          <td><span class="mono">46%</span><span class="bar"><i style="width: 46%; background: #22c55e"></i></span></td>
+          <td><span class="mono">71%</span><span class="bar"><i style="width: 71%; background: #f59e0b"></i></span></td>
+          <td>중앙 직접</td>
+          <td class="mu">1분 전</td>
+          <td><span class="tag ok">정상</span></td>
+        </tr>
+        <tr>
+          <td><span class="tag vc">vCenter</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; border-bottom: 1px solid #1f2a40; font-weight: 700"><a href="#">VC-PL1</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">vc-pl1.corp.example</div></th>
+          <td>PL1</td>
+          <td>클러스터 2</td>
+          <td class="mono" style="text-align: right">14</td>
+          <td class="mono" style="text-align: right">118 / 126</td>
+          <td><span class="mono">38%</span><span class="bar"><i style="width: 38%; background: #22c55e"></i></span></td>
+          <td><span class="mono">64%</span><span class="bar"><i style="width: 64%; background: #22c55e"></i></span></td>
+          <td>법인 엣지</td>
+          <td class="mu">2분 전</td>
+          <td><span class="tag ok">정상</span></td>
+        </tr>
+        <tr>
+          <td><span class="tag vc">vCenter</span></td>
+          <th scope="row" style="text-align: left; padding: 11px 12px; font-weight: 700"><a href="#">VC-USE</a><div class="mono mu" style="font-size: 11.5px; font-weight: 400">vc-use.corp.example</div></th>
+          <td>US-E</td>
+          <td>클러스터 3</td>
+          <td class="mono" style="text-align: right">22</td>
+          <td class="mono" style="text-align: right">201 / 214</td>
+          <td><span class="mono">52%</span><span class="bar"><i style="width: 52%; background: #22c55e"></i></span></td>
+          <td><span class="mono">77%</span><span class="bar"><i style="width: 77%; background: #f59e0b"></i></span></td>
+          <td>법인 엣지</td>
+          <td class="mu">2분 전</td>
+          <td><span class="tag ok">정상</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="mu" style="font-size: 12px">표 제목을 누르면 정렬됩니다 · vCenter 25곳 더 있음 · HV-PL1 의 CPU · 메모리는 호스트 한 대를 읽지 못해 합계를 내지 않았습니다</p>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 12px">
+    <div class="card" style="flex: 1 1 340px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="font-size: 13.5px; font-weight: 700">Hyper-V 가 나오는 화면</h2>
+      <p style="font-size: 12.5px">이번: Platform 목록 · Hyper-V 상세 · 서비스 인벤토리</p>
+      <p class="mu" style="font-size: 12px">다음 후보: 가상화 서버(VM 목록) · 호스트 목록 · 법인 사용률 · 통합 검색. 권한 범위는 소속 법인을 그대로 따릅니다.</p>
+    </div>
+    <div class="card" style="flex: 1 1 340px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="font-size: 13.5px; font-weight: 700">Hyper-V 는 조회만 됩니다</h2>
+      <p style="font-size: 12.5px">전원 · 체크포인트 · 실시간 이동 같은 조작, 성능 이력 그래프, 알람은 이번 범위에 없습니다.</p>
+      <p class="mu" style="font-size: 12px">포탈은 Hyper-V 호스트에서 읽기 명령(Get-VM · Get-VMHost · Get-ClusterNode)만 실행합니다.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

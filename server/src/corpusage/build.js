@@ -49,7 +49,7 @@ export function emptyAgg() {
     dupSameBox: 0,
     // v2.629(A1-2629-03): 행 출처(src)로 센 서버 중 **일부 지표를 vCenter 값으로 채운** 수 — 출처가 섞였음을 밝힌다.
     filledCpu: 0, filledMem: 0,
-    src: { idrac: 0, os: 0, mixed: 0, vcenter: 0 },
+    src: { idrac: 0, os: 0, mixed: 0, vcenter: 0, hyperv: 0 },   // v3.133 hyperv = Hyper-V 호스트(Hyper-V 수집값)
     // 용량만 알고 사용률을 못 읽은 서버까지 포함한 '전체 설치 용량'(참고 — 합계 분모와 다르다)
     capCores: 0, capMemGB: 0,
   };
@@ -157,6 +157,10 @@ export function judgeServer({ role, row = null, host = null, now, freshMs, vcUnr
   // 가상화 호스트는 vCenter 값으로 채운다(사용자 선택) — 연결이 끊긴 호스트의 값은 쓰지 않는다(store.usageReadable 과 같은 기준).
   // v2.628(C2628-04 — 재현): **그 vCenter 가 지금 읽히는가** 도 본다. 점검중·수집 실패 이월·위임 push 낡음(sampler
   //   unreadVcenterReasons)이면 스냅샷의 호스트 값은 몇 시간 전 것이다 — 그것을 '지금 값' 으로 세지 않는다.
+  // v3.133: Hyper-V 호스트(host.usageSrc === 'hyperv')의 값은 vCenter 가 아니라 Hyper-V 수집에서 온다 — 그 법인 vCenter 가 안 읽혀도
+  //   이 값은 지금 값이다(hyperv/view.js hypervHostUsageMap 이 '지금 읽은 등록' 만 싣는다). 출처도 vcenter 로 적지 않는다.
+  const hv = host?.usageSrc === 'hyperv';
+  if (hv) vcUnread = null;
   const hostUsable = role === 'virt' && host && !vcUnread
     && host.connectionState !== 'DISCONNECTED' && host.connectionState !== 'NOT_RESPONDING';
   const hc = hostUsable ? pctOrNull(host.cpuUsagePct) : null;
@@ -171,7 +175,7 @@ export function judgeServer({ role, row = null, host = null, now, freshMs, vcUnr
     const srcBy = by ? { cpu: rowCpu == null && hc != null ? 'vcenter' : by.cpu, mem: rowMem == null && hm != null ? 'vcenter' : by.mem } : null;
     return { state: 'ok', cpuPct, memPct, src: srcOfRow(row), ...(srcBy ? { srcBy } : {}), at: rowAt, ...(filled.length ? { filledFromVcenter: filled } : {}), io: ioOfRow(row) };
   }
-  if (hc != null || hm != null) return { state: 'ok', cpuPct: hc, memPct: hm, src: 'vcenter', at: null };
+  if (hc != null || hm != null) return { state: 'ok', cpuPct: hc, memPct: hm, src: hv ? 'hyperv' : 'vcenter', at: null };
   if (hasRow) return { state: 'stale', cpuPct: null, memPct: null, src: srcOfRow(row), at: rowAt };
   // 연결은 됐는데 vCenter 가 읽히지 않는 호스트는 '못 읽음' 이 아니라 '오래됨' 이다(마지막 값이 있을 뿐 지금 값이 아니다).
   if (role === 'virt' && host && vcUnread && (pctOrNull(host.cpuUsagePct) != null || pctOrNull(host.memUsagePct) != null)) {

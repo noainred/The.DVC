@@ -494,7 +494,7 @@ test('㉓ 등록부의 저장을 거치지 않은 vCenter 목록의 변경(수�
 test('㉔ 분류표 — 가드를 만드는 곳은 모두 접속처를 어떻게 다루는지 정해 여기 올린다 · 저장 때 푸는 등록부는 쓰기 함수에서 부른다', () => {
   const HOW = {
     // 등록부의 쓰기 함수가 releaseMovedStops 를 부른다(가드 자리 → 부르는 곳). 가드에는 옛 접속처의 사본을 가릴 placeOf 가 있다.
-    onWrite: { 'storage/authGuard.js': ['storage/registry.js'], 'sanswitch/authGuard.js': ['sanswitch/registry.js'], 'pdu/authGuard.js': ['pdu/registry.js'], 'cvp/authGuard.js': ['cvp/registry.js'], 'vcenter/restClient.js': ['vcenter/registry.js', 'store.js'], 'nsx/client.js': ['nsx/registry.js'], 'horizon/authGuard.js': ['horizon/horizon.js'], 'isidu/authGuard.js': ['isidu/settings.js', 'isidu/collect.js'], 'gpu/sshCollect.js': ['gpu/physicalRegistry.js'] },
+    onWrite: { 'storage/authGuard.js': ['storage/registry.js'], 'sanswitch/authGuard.js': ['sanswitch/registry.js'], 'pdu/authGuard.js': ['pdu/registry.js'], 'hyperv/authGuard.js': ['hyperv/registry.js'], 'cvp/authGuard.js': ['cvp/registry.js'], 'vcenter/restClient.js': ['vcenter/registry.js', 'store.js'], 'nsx/client.js': ['nsx/registry.js'], 'horizon/authGuard.js': ['horizon/horizon.js'], 'isidu/authGuard.js': ['isidu/settings.js', 'isidu/collect.js'], 'gpu/sshCollect.js': ['gpu/physicalRegistry.js'] },
     byAddr: ['bmstor/poller.js', 'bmusage/poller.js', 'diskbad/scan.js', 'idrac/poller.js'],   // 대상에 addr 을 실어 비교로 가른다(iDRAC 등록부를 함께 쓴다)
     inUser: ['bareos/service.js', 'focusmon/collector.js', 'mail/service.js', 'net/monitor.js'],   // 신원 글자에 주소 · 포트가 들어 있다
     onSave: ['veeam/em/poller.js', 'veeam/poller.js'],   // 저장 라우트가 접속처가 바뀐 서버의 기록을 지운다(routes/admin/veeam.js · veeamEm.js · agent/veeamConfigPull.js)
@@ -506,7 +506,7 @@ test('㉔ 분류표 — 가드를 만드는 곳은 모두 접속처를 어떻게
   for (const f of made) assert.equal(/createAuthGuard\(\{[^\n]*placeOf/.test(code.get(f)), f in HOW.onWrite, `${f} — placeOf`);
   assert.deepEqual([...code].filter(([, c]) => /(?<!import \{[^}]*)\breleaseMovedStops\(/.test(c)).map(([f]) => f).sort(), Object.values(HOW.onWrite).flat().sort(), '저장 때 푸는 자리');
   // 수집이 통해서 푸는 자리는 그 수집이 쓴 장비 사본을 넘긴다(고치기 전 접속처의 늦은 성공이 새 접속처의 기록을 풀지 않게). 연결 시험은 시험에 쓴 것과 지금 등록부의 것이 같을 때만 푼다(clearByTest — 아래 표).
-  const SUCCESS = { 'store.js': 1, 'nsx/store.js': 1, 'sanswitch/poller.js': 1, 'sanswitch/flowJobs.js': 1, 'storage/poller.js': 1, 'storage/inspect/runner.js': 1, 'storage/nodeLoadPoller.js': 1, 'cvp/poller.js': 2, 'horizon/sessionPoller.js': 1, 'isidu/collect.js': 2, 'pdu/poller.js': 1, 'gpu/physicalPoller.js': 1 };
+  const SUCCESS = { 'store.js': 1, 'nsx/store.js': 1, 'sanswitch/poller.js': 1, 'sanswitch/flowJobs.js': 1, 'storage/poller.js': 1, 'storage/inspect/runner.js': 1, 'storage/nodeLoadPoller.js': 1, 'cvp/poller.js': 2, 'horizon/sessionPoller.js': 1, 'isidu/collect.js': 2, 'pdu/poller.js': 1, 'hyperv/poller.js': 1, 'gpu/physicalPoller.js': 1 };
   for (const [f, n] of Object.entries(SUCCESS)) assert.equal((code.get(f).match(/clearAuthStop\([^;\n]*\{ dev(?::[^}]*)? \}\)/g) || []).length, n, `${f} — 성공으로 푸는 자리`);
   const BY_TEST = ['cvp/poller.js', 'horizon/horizon.js', 'nsx/registry.js', 'pdu/poller.js', 'sanswitch/poller.js', 'storage/poller.js', 'vcenter/registry.js'];
   assert.deepEqual([...code].filter(([, c]) => /\.clearByTest\(/.test(c)).map(([f]) => f).sort(), BY_TEST, '연결 시험이 정지를 푸는 자리');

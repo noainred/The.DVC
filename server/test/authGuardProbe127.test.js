@@ -515,7 +515,7 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
     'bmstor/poller.js': [3, 1], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [2, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0], 'focusmon/bench/runner.js': [1, 0],
     'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [3, 1], 'guest/accountService.js': [2, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [3, 0],
     'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'keyvault/adapters/vm.js': [1, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [1, 0], 'ossec/runner.js': [2, 0],
-    'pdu/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [3, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
+    'pdu/poller.js': [1, 0], 'hyperv/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [3, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
     'sanswitch/flowJobs.js': [1, 0], 'search/deepSearch.js': [2, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [6, 1], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
     'storage/nodeLoadPoller.js': [1, 0], 'storage/poller.js': [1, 0], 'store.js': [1, 0], 'veeam/em/poller.js': [1, 0], 'veeam/poller.js': [1, 0],
   };

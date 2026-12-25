@@ -6507,4 +6507,85 @@ export const DB_GUIDE_DATA = {
       "server/src/storage/collectMail.js"
     ]
   },
+  "hyperv.json": {
+    "title": "Hyper-V 등록부",
+    "summary": "Windows Hyper-V(장애 조치 클러스터 또는 독립 호스트)를 포탈에 등록한 목록입니다. 등록마다 표시 이름, 소속 법인(vCenter id), 호스트 주소 목록, SSH 접속 계정과 비밀번호, 수집을 맡은 엣지가 들어 있습니다. 포탈은 이 목록의 호스트 주소마다 SSH 로 들어가 PowerShell 로 호스트와 VM 정보를 읽기만 합니다.",
+    "stores": [
+      "‘devices’ 배열 — 등록 하나당 한 항목입니다.",
+      "id(자동 발급) · name(표시 이름) · vcenterId(소속 법인) · kind(cluster 또는 standalone) · hosts(호스트 주소 목록 — 독립 호스트는 1개, 등록 하나에 최대 64개) · username · password(자격증명 저장 방식이 ‘암호화’ 면 봉인) · sshPort(기본 22) · agent(담당 엣지 이름 — 비어 있으면 중앙 직접) · enabled · note · updatedAt.",
+      "호스트 · VM 목록과 사용률은 이 파일에 없습니다(수집할 때마다 메모리에 두고, 엣지 수집분은 중앙의 ‘central-hyperv.json’ 에 보관)."
+    ],
+    "writer": "중앙(메인) 포탈에서는 설정 › 인프라 등록 › Hyper-V 등록·관리 화면의 등록 · 수정 · 삭제가 씁니다(관리자 · 전체 범위 계정, 감사 로그 기록). 엣지에서는 중앙이 내려 준 그 엣지 몫 목록으로 통째로 바꿔 씁니다(원자적 쓰기, 권한 0600).",
+    "usedBy": [
+      "설정 › 인프라 등록 › Hyper-V 등록·관리: 등록 목록 · 접속 시험 · 지금 수집",
+      "Hyper-V 폴러: 이 포탈이 수집할 등록을 고릅니다(중앙은 담당 엣지가 비어 있는 등록, 엣지는 담당이 자기 이름인 등록)",
+      "Platform 화면의 Hyper-V 카드 · 상세, 서비스 인벤토리의 Hyper-V VM 구성원(소속 법인 판정)",
+      "엣지 설정 배포: 중앙이 엣지 요청에 그 엣지 몫 등록을 내려 줍니다(수집 토큰 · 엣지 이름 확인)"
+    ],
+    "retention": "자동 정리가 없습니다. 관리자가 지울 때까지 남는 구성 데이터입니다.",
+    "growth": "등록 수와 호스트 주소 수에 비례하는 작은 파일입니다.",
+    "shrink": "줄일 필요가 없습니다.",
+    "ifDeleted": "실행 중에는 포탈이 목록을 메모리에 들고 있어 바로 사라지지 않고, 다음 저장 때 메모리의 목록으로 파일이 다시 만들어집니다. 파일이 없는 채로 포탈을 다시 시작하면 등록이 모두 사라져 Hyper-V 카드와 서비스 인벤토리의 Hyper-V VM 이 화면에서 빠지고, 다시 등록해야 합니다(비밀번호 포함). 손상되면 ‘hyperv.json.corrupt.<시각>’ 으로 보존하고, 복구하기 전에는 저장과 엣지 배포를 막습니다.",
+    "cautions": [
+      "Hyper-V 호스트의 관리 권한 계정 비밀번호가 들어 있습니다. 손으로 편집하거나 외부에 공유하지 마십시오.",
+      "호스트 주소를 더하거나 계정 · SSH 포트를 바꿔 저장하면 저장된 비밀번호를 물려주지 않습니다 — 다시 입력해야 합니다(주소를 빼기만 하거나 담당 엣지만 바꾸면 유지).",
+      "같은 호스트 주소는 두 등록에 넣을 수 없습니다(VM 이 두 번 세어집니다).",
+      "비밀번호가 틀려 SSH 인증이 거부되면 계정 잠금을 막으려고 그 등록의 주기 수집을 멈춥니다(‘hyperv-auth-stops.json’). 비밀번호를 고쳐 저장하면 다시 수집합니다.",
+      "엣지의 이 파일은 중앙 목록으로 통째로 교체되므로 엣지에서 손으로 바꾼 내용은 유지되지 않습니다."
+    ],
+    "settings": [
+      "설정 › 인프라 등록 › Hyper-V 등록·관리",
+      "설정 › 보안 › 자격증명 저장 방식",
+      "설정 › 보안 › 장비 신뢰(SSH 호스트 키)",
+      "HYPERV_POLL_MS",
+      "HYPERV_EXEC_TIMEOUT_MS",
+      "HYPERV_CONCURRENCY"
+    ],
+    "sources": [
+      "server/src/hyperv/registry.js",
+      "server/src/hyperv/poller.js",
+      "server/src/hyperv/collect.js",
+      "server/src/routes/admin/hyperv.js",
+      "server/src/routes/central.js",
+      "server/src/agent/hypervConfigPull.js",
+      "server/src/security/secretVault.js"
+    ]
+  },
+  "central-hyperv.json": {
+    "title": "엣지 Hyper-V 수집값 보관(중앙)",
+    "summary": "엣지(각 법인에 설치된 수집 서버 포탈)가 그 법인의 Hyper-V 호스트에서 읽어 보낸 호스트 · VM 목록을 중앙(메인) 포탈이 보관하는 파일입니다. 중앙이 다시 시작해도 엣지의 다음 보고를 기다리지 않고 바로 화면에 보여 주기 위해 둡니다.",
+    "stores": [
+      "‘edges’ 목록에 엣지마다: 엣지 이름, 받은 시각, 등록별 스냅샷(snapshots), 엣지 보고 상태(사유 · 등록 수 · 시각).",
+      "스냅샷: 등록 id · 이름 · 소속 법인, 읽었는지 여부와 사유, 수집 시각(중앙 수신 시각으로 자른 값)과 엣지 시계 원본, 클러스터 이름과 노드 목록.",
+      "호스트(최대 64대)마다 이름 · 접속 주소 · 시리얼 · 모델 · OS · 논리 프로세서 수 · 메모리 · CPU 사용률, VM(최대 4,000대)마다 VMId · 이름 · 상태 · vCPU · 메모리 · 디스크 · IP · 체크포인트 수. 계정 · 비밀번호는 없습니다."
+    ],
+    "writer": "엣지가 수집 주기(기본 5분 — 환경 변수 HYPERV_POLL_MS)를 마칠 때마다 중앙으로 보내고, 중앙이 그 엣지의 목록을 통째로 바꿔 씁니다. 받은 값은 아는 필드만 남기고 숫자를 정리한 뒤 저장하며, 그 엣지에 맡기지 않은 등록의 값은 버립니다.",
+    "usedBy": [
+      "Platform 화면의 Hyper-V 카드 · 상세(엣지에 맡긴 등록)",
+      "서비스 인벤토리의 Hyper-V VM 구성원",
+      "통합 서버 인벤토리의 가상화 호스트 분류(Hyper-V 호스트 시리얼)",
+      "설정 › Hyper-V 등록·관리의 엣지 보고 상태"
+    ],
+    "retention": "엣지마다 가장 최근 보고 하나만 둡니다. 30분(환경 변수 CENTRAL_HYPERV_STALE_MS)보다 오래 보고가 없으면 지우지 않고 ‘낡은 값’ 으로 표시합니다(사용률은 지금 값으로 보이지 않습니다).",
+    "growth": "엣지 수 × 엣지가 맡은 등록의 호스트 · VM 수에 비례합니다.",
+    "shrink": "최신 보고만 두므로 따로 줄일 필요가 없습니다.",
+    "ifDeleted": "포탈이 켜져 있는 동안에는 다음 보고 때 메모리의 내용으로 다시 써집니다. 포탈을 다시 시작한 뒤에는 각 엣지의 다음 보고(기본 5분)까지 엣지에 맡긴 Hyper-V 가 ‘수집 전’ 으로 보이고, 그동안 서비스 인벤토리의 그 VM 고정은 유령이 아니라 판정 보류로 남습니다. 손상되면 ‘central-hyperv.json.corrupt.<시각>’ 으로 보존하고 빈 상태로 시작합니다.",
+    "cautions": [
+      "중앙 포탈에만 생깁니다. 진짜 원천은 각 엣지의 수집이고, 이 파일은 중앙이 마지막으로 받은 값의 사본입니다.",
+      "상태 파일(포탈이 스스로 다시 쓰는 파일)이라 ‘설정 변경 시 자동 백업’ 감시에서는 빠집니다.",
+      "손으로 편집하지 마십시오. 다음 보고가 덮어씁니다."
+    ],
+    "settings": [
+      "설정 › 인프라 등록 › Hyper-V 등록·관리",
+      "환경 변수 HYPERV_POLL_MS(수집 · 보고 주기, 기본 5분), CENTRAL_HYPERV_STALE_MS(낡은 값으로 보는 시간, 기본 30분)"
+    ],
+    "sources": [
+      "server/src/central/hypervEdge.js",
+      "server/src/central/edgeRecord.js",
+      "server/src/routes/central.js",
+      "server/src/hyperv/push.js",
+      "server/src/hyperv/view.js",
+      "server/src/backup/service.js"
+    ]
+  },
 };

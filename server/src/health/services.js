@@ -47,6 +47,7 @@ import * as m_cvpCfgWorker from '../cvp/cfgbak/worker.js'; // v3.60 CVP 설정 �
 import * as m_cvpFlowWorker from '../cvp/flow/worker.js'; // v3.62 CVP 흐름(60초 틱)
 import * as m_cvpL3Push from '../cvp/l3/push.js'; // v3.62 CVP 경로 표 push(2분 틱)
 import * as m_pduPoller from '../pdu/poller.js';
+import * as m_hypervPoller from '../hyperv/poller.js'; // v3.133
 import * as m_curUserPoller from '../curuser/poller.js';
 import * as m_hzPoller from '../horizon/sessionPoller.js';
 import * as m_vmSeriesPoller from '../vmseries/poller.js';
@@ -117,6 +118,7 @@ const MODS = Object.freeze({
   '../cvp/flow/worker.js': m_cvpFlowWorker,
   '../cvp/l3/push.js': m_cvpL3Push,
   '../pdu/poller.js': m_pduPoller,
+  '../hyperv/poller.js': m_hypervPoller, // v3.133
   '../curuser/poller.js': m_curUserPoller,
   '../horizon/sessionPoller.js': m_hzPoller,
   '../vmseries/poller.js': m_vmSeriesPoller,

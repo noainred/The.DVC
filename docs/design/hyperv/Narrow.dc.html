@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Platform 목록 — 400px</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+h1,h2,p{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mu{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0;padding:12px 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.on,.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.ok{background:rgba(34,197,94,.14);color:#86efac}.warn{background:rgba(245,158,11,.16);color:#fcd34d}.vc{background:rgba(59,130,246,.18);color:#93c5fd}.hv{background:rgba(34,211,238,.14);color:#67e8f9}
+.hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hd b{flex:1 1 auto;min-width:0;font-size:14px}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:12.5px;margin-top:8px}
+</style>
+</helmet>
+<div style="padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+  <div>
+    <h1 style="font-size: 20px; font-weight: 800">Platform</h1>
+    <p class="mu" style="font-size: 12px">vCenter 28 · Hyper-V 3</p>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 6px">
+    <button class="btn on" type="button">전체 31</button>
+    <button class="btn" type="button">vCenter 28</button>
+    <button class="btn" type="button">Hyper-V 3</button>
+    <a class="btn pri" href="Register.dc.html" style="flex: 1 1 100%">Hyper-V 등록</a>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+    <div class="card"><div class="mu" style="font-size: 11.5px">호스트(읽은 것)</div><div class="mono" style="font-size: 20px; font-weight: 700">666</div><div style="font-size: 11.5px; color: #fcd34d">못 읽음 1 따로</div></div>
+    <div class="card"><div class="mu" style="font-size: 11.5px">VM(읽은 것)</div><div class="mono" style="font-size: 20px; font-weight: 700">5,962</div><div style="font-size: 11.5px; color: #fcd34d">부분 1곳 제외</div></div>
+  </div>
+
+  <div class="card">
+    <div class="hd"><b><a href="Detail.dc.html">HVC-KR1</a></b><span class="tag hv">Hyper-V</span><span class="tag ok">정상</span></div>
+    <p class="mu" style="font-size: 12px">KR1 · 장애 조치 클러스터 · 노드 4</p>
+    <div class="g"><span>호스트 <b class="mono">4</b></span><span>VM <b class="mono">57 / 62</b></span><span>CPU <b class="mono">41%</b></span><span>메모리 <b class="mono">68%</b></span><span class="mu">법인 엣지</span><span class="mu">2분 전</span></div>
+  </div>
+  <div class="card">
+    <div class="hd"><b><a href="Detail.dc.html">HVC-USE</a></b><span class="tag hv">Hyper-V</span><span class="tag ok">정상</span></div>
+    <p class="mu" style="font-size: 12px">US-E · 장애 조치 클러스터 · 노드 3</p>
+    <div class="g"><span>호스트 <b class="mono">3</b></span><span>VM <b class="mono">38 / 41</b></span><span>CPU <b class="mono">33%</b></span><span>메모리 <b class="mono">59%</b></span><span class="mu">법인 엣지</span><span class="mu">3분 전</span></div>
+  </div>
+  <div class="card">
+    <div class="hd"><b><a href="States.dc.html">HV-PL1</a></b><span class="tag hv">Hyper-V</span><span class="tag warn">부분</span></div>
+    <p class="mu" style="font-size: 12px">PL1 · 독립 호스트 2</p>
+    <div class="g"><span>호스트 <b class="mono">1</b> <span class="mu">/ 2 읽음</span></span><span>VM <b class="mono">9</b> <span class="mu">읽음</span></span><span>CPU <span class="mu">—</span></span><span>메모리 <span class="mu">—</span></span><span class="mu">법인 엣지</span><span class="mu">4분 전</span></div>
+  </div>
+  <div class="card">
+    <div class="hd"><b><a href="#">VC-KR1</a></b><span class="tag vc">vCenter</span><span class="tag ok">정상</span></div>
+    <p class="mu" style="font-size: 12px">KR1 · 클러스터 6</p>
+    <div class="g"><span>호스트 <b class="mono">48</b></span><span>VM <b class="mono">512 / 540</b></span><span>CPU <b class="mono">46%</b></span><span>메모리 <b class="mono">71%</b></span><span class="mu">중앙 직접</span><span class="mu">1분 전</span></div>
+  </div>
+  <div class="card">
+    <div class="hd"><b><a href="#">VC-PL1</a></b><span class="tag vc">vCenter</span><span class="tag ok">정상</span></div>
+    <p class="mu" style="font-size: 12px">PL1 · 클러스터 2</p>
+    <div class="g"><span>호스트 <b class="mono">14</b></span><span>VM <b class="mono">118 / 126</b></span><span>CPU <b class="mono">38%</b></span><span>메모리 <b class="mono">64%</b></span><span class="mu">법인 엣지</span><span class="mu">2분 전</span></div>
+  </div>
+  <p class="mu" style="font-size: 12px">vCenter 26곳 더 있음 · 좁은 화면에서는 표 대신 카드로 쌓입니다</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1100}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

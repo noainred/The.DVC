@@ -93,6 +93,7 @@ import { registerPortalCheck } from './api/portalCheck.js'; // 포탈 점검 ›
 import { registerCommMap } from './api/commMap.js'; // 통신 지도(중앙↔엣지 통신 시각화, v2.584)
 import { registerDataFlow } from './api/dataFlow.js'; // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
 import { registerDeviceFlow } from './api/deviceFlow.js'; // 3단 지도(장비 → 엣지 → 메인, v2.588)
+import { registerHyperv } from './api/hyperv.js';         // v3.133: Windows Hyper-V 조회(Platform 화면)
 import { registerPdu } from './api/pdu.js';               // PDU 정보(APC Rack PDU 2G, v2.424)
 import { registerSvcStatus } from './api/svcStatus.js'; // 포탈 서비스 상태 모니터링(등록부 → 주소:포트 TCP 감시 · v3.54)
 import { registerRack } from './api/rack.js';             // 랙 실장도(원장 · 조회 · 관리자 편집 · 엑셀 내보내기, 설계 docs/design/rack-elevation)
@@ -260,6 +261,7 @@ registerDeviceFlow(api);
 registerPdu(api);
 registerSvcStatus(api);
 registerRack(api);
+registerHyperv(api);
 registerSerialLookup(api);
 registerRma(api);
 registerPerfClient(api);
