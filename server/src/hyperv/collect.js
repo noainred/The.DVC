@@ -73,7 +73,8 @@ export function parseHostOutput(stdout, { address = '' } = {}) {
   if (typeof j.vmsError === 'string' || !Array.isArray(j.vms)) {
     return { ok: false, error: `VM 목록을 읽지 못했습니다 — ${capStr(typeof j.vmsError === 'string' ? j.vmsError : 'Get-VM 결과 없음', 200)}(Hyper-V PowerShell 모듈 · Hyper-V Administrators 권한 확인)` };
   }
-  const name = capStr(j.name, 128) || address;
+  // 이름을 못 읽었으면 빈 값이다 — 접속 주소로 채우지 않는다(이름 칸은 비관리자 판본 · 서비스 트리 · 가상화 호스트 목록에 그대로 실린다: 점검 2회차).
+  const name = capStr(j.name, 128);
   const rawVms = j.vms.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
   const vms = rawVms.slice(0, HV_VMS_MAX).map((m) => ({
     id: capStr(m.id, 64), name: capStr(m.name, 256), host: name, state: capStr(m.state, 32),

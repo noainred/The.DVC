@@ -351,6 +351,7 @@ test('⑨ 점검 반영: 낡은 인증 정지 표지 · 일부 실패 호스트�
   assert.deepEqual(view.hypervPseudoHosts().map((h) => h.name).sort(), ['HVA', 'HVB'], '한 주기 실패로 호스트가 분류에서 빠졌다(점검 M-3)');
   assert.deepEqual([...view.hypervHostUsageMap().keys()], ['vc1|hva'], '못 읽은 호스트의 사용률을 실었다');
   assert.ok(view.hypervHoldIds().has(c.id), '일부만 읽은 등록은 보류다');
+  assert.deepEqual([view.hypervTreeInput().rows.map((x) => x.vm.name), view.hypervTreeInput().unreadVcs], [['vm-HVA'], ['vc1']], '일부만 읽은 등록은 읽은 VM 만 싣고 따로 센다');
   // 실패가 이어져도 직전 식별값이 이어진다(last 의 last)
   await poller.collectNow(c.id, { exec: exec(true) });
   assert.deepEqual(view.hypervPseudoHosts().map((h) => h.name).sort(), ['HVA', 'HVB']);
@@ -368,6 +369,8 @@ test('⑨ 점검 반영: 낡은 인증 정지 표지 · 일부 실패 호스트�
   // 전부 실패 → 목록의 error 도 가린다
   await poller.collectNow(c.id, { exec: async (addr) => { throw new Error(`connect ECONNREFUSED ${addr}:22`); } });
   const row = call('/hyperv', viewer).items[0];
+  // 서비스 트리 입력: 낡은 등록의 VM 은 싣지 않고(그 vCenter 의 정상 합계에 낡은 값이 들지 않게) 그 법인을 '온전히 읽지 못함' 으로 따로 센다
+  assert.deepEqual([view.hypervTreeInput().rows.length, view.hypervTreeInput().unreadVcs], [0, ['vc1']], '낡은 등록의 VM 이 서비스 트리 합계에 들어간다');
   assert.equal(row.state, 'stale'); assert.ok(row.error && !row.error.includes('10.3.1.'), `목록 오류 문구에 주소가 실렸다: ${row.error}`);
 
   // 인증 정지 표지: 정지가 풀린 뒤의 다른 실패가 화면에 계속 '인증 정지' 로 남지 않는다(점검 M-1)
@@ -378,6 +381,12 @@ test('⑨ 점검 반영: 낡은 인증 정지 표지 · 일부 실패 호스트�
   assert.notEqual(again.skipped, true, '비밀번호를 고쳤는데 주기 수집이 건너뛰었다');
   assert.equal(view.listRow(view.hypervEntries()[0]).authStopped, false, '풀린 정지가 화면에 남았다');
 
+  // 인증 정지는 로그인이 통한 수집(사람이 누른 ‘지금 수집’)이 푼다 — 같은 비밀번호 그대로여도 다음 주기가 건너뛰지 않는다
+  await poller.collectNow(c.id, { exec: async () => { throw new Error('All configured authentication methods failed'); } });
+  assert.equal((await poller.collectNow(c.id, { periodic: true, exec: exec(false) })).skipped, true, '인증 정지된 등록에 주기 수집이 접속했다');
+  assert.equal((await poller.collectNow(c.id, { exec: exec(false) })).ok, true);
+  assert.equal((await poller.collectNow(c.id, { periodic: true, exec: exec(false) })).ok, true, '로그인이 통했는데 정지가 풀리지 않았다');
+
   // 등록에 없는 노드가 있는 등록은 ok 여도 보류(그 노드의 VM 을 못 봤다 — 점검 M-2)
   const nodesExec = async (addr) => ({ stdout: JSON.stringify({ ...JSON.parse(hostJson(addr === '10.3.1.1' ? 'HVA' : 'HVB', [])), cluster: 'CL', nodes: [{ name: 'HVA', state: 'Up' }, { name: 'HVB', state: 'Up' }, { name: 'HVZ', state: 'Up' }] }), stderr: '' });
   assert.equal((await poller.collectNow(c.id, { exec: nodesExec })).ok, true);
@@ -386,6 +395,18 @@ test('⑨ 점검 반영: 낡은 인증 정지 표지 · 일부 실패 호스트�
   assert.equal(view.hypervKeyHeld(view.hypervHoldIds(), `hv:${c.id}:abc`), true);
   assert.equal(view.hypervKeyHeld(new Set(['*']), 'hv:other:abc'), true, "'*' 는 전부 보류다");
   assert.equal(view.hypervKeyHeld(new Set(), `hv:${c.id}:abc`), false);
+
+  // VM 상한에서 잘린 등록도 ok 여도 보류다(잘린 VM 의 고정을 유령으로 풀지 않는다)
+  const { snapshots } = await import('../src/hyperv/snapStore.js');
+  assert.equal((await poller.collectNow(c.id, { exec: exec(false) })).ok, true); assert.equal(view.hypervHoldIds().has(c.id), false);
+  snapshots.set(c.id, { ...snapshots.get(c.id), vmsOmitted: 3 }); assert.ok(view.hypervHoldIds().has(c.id), 'VM 상한에서 잘렸는데 보류하지 않았다');
+  // 가상화 호스트 키: 호스트를 하나도 모르는 등록의 보류는 기동 뒤 30분까지만(보류에는 시한 — 영영 올리지 않는 엣지가 전 법인 베어메탈 유령 판정을 막지 않게)
+  const { fleetKeySources } = await import('../src/insights/fleetInventory.js');
+  const fresh = reg.saveDevice({ name: 'HV-NEW', vcenterId: 'vc1', kind: 'standalone', hosts: ['10.3.9.9'], username: 'u', password: 'p' }).device;
+  const heldNow = () => fleetKeySources({ vcenters: [], hosts: [] }).unreadable.some((u) => u.source === 'hyperv' && u.id === fresh.id);
+  const up = process.uptime;
+  try { process.uptime = () => 60; assert.equal(heldNow(), true, '수집 전 등록을 보류하지 않았다'); process.uptime = () => 31 * 60; assert.equal(heldNow(), false, '보류에 시한이 없다'); } finally { process.uptime = up; }
+  reg.deleteDevice(fresh.id);
 
   // 등록부를 못 읽으면 전부 보류('*') — 빈 목록을 '등록이 삭제됐다' 로 읽지 않는다(점검 I-2)
   fs.writeFileSync(path.join(tmp, 'hyperv.json'), '{ 손상');
@@ -404,6 +425,21 @@ test('⑨ 등록 검증: 잘못된 포트를 조용히 22 로 바꾸지 않는�
   assert.match(reg.deviceInputIssue({ ...base, sshPort: 0 }) || '', /SSH 포트/);
   assert.equal(reg.deviceInputIssue({ ...base, sshPort: '' }), null);
   assert.equal(reg.deviceInputIssue({ ...base, sshPort: '2222' }), null);
+  // 수신 라우트 — snapshots 가 목록이 아니면 400(빈 목록으로 읽어 그 엣지의 보관분을 지우지 않는다)
+  for (const f of fs.readdirSync(tmp)) if (f.startsWith('hyperv.json')) fs.rmSync(path.join(tmp, f), { recursive: true, force: true });   // 앞 테스트가 손상시킨 등록부 — 남으면 수신 라우트가 503 을 먼저 낸다
+  reg._resetForTest();
+  const { centralRouter } = await import('../src/routes/central.js');
+  const handler = centralRouter.stack.find((l) => l.route?.path === '/hyperv-data' && l.route.methods.post).route.stack.at(-1).handle;
+  for (const body of [{ agent: 'edge-pl' }, { agent: 'edge-pl', snapshots: 'x' }, { agent: 'edge-pl', snapshots: { 0: {} } }]) {
+    let status = 200; await handler({ body, centralAuth: { mode: 'agent', agent: 'edge-pl' }, query: {} }, { status(c) { status = c; return this; }, set() { return this; }, json() { return this; } });
+    assert.equal(status, 400, `목록이 아닌 본문을 받았다: ${JSON.stringify(body)}`);
+  }
+  // 단건 조회에는 인벤토리 기능 권한 게이트가 있다(호스트 시리얼 · VM 이름 · IP 가 실린다) — 목록은 요약뿐이라 없다
+  const stacks = {}; apiRoute.registerHyperv({ get: (p, ...h) => { stacks[p] = h.length; } });
+  assert.deepEqual([stacks['/hyperv'], stacks['/hyperv/:id']], [1, 3], '단건 조회의 권한 게이트(inv.hosts · inv.vms)가 빠졌다');
+  // 컴퓨터 이름을 못 읽었으면 이름은 빈 값이다 — 접속 주소를 이름 칸(비관리자 판본 · 서비스 트리에 실린다)에 넣지 않는다
+  const noName = collect.parseHostOutput(JSON.stringify({ ...JSON.parse(hostJson('X', [vmOn('n-1', 'vm-n')])), name: '' }), { address: '10.7.7.7' });
+  assert.equal(noName.ok, true); assert.ok(!JSON.stringify({ n: noName.host.name, v: noName.vms.map((v) => v.host) }).includes('10.7.7.7'), '이름 칸에 접속 주소가 들어갔다');
 });
 
 test('⑩ 서비스 트리: Hyper-V VM 은 등록의 법인(vCenter) 맨 위에 VM 장비로 들어가고 · 폴더(서비스)에 넣을 수 있으며 · 범위 밖에는 보이지 않고 · 못 읽은 등록의 기록은 없어졌다고 하지 않는다', async () => {
@@ -415,7 +451,8 @@ test('⑩ 서비스 트리: Hyper-V VM 은 등록의 법인(vCenter) 맨 위에 
   assert.equal(d.key, 'hv:hv-a:aaaa-1'); assert.equal(St.isVmKey(d.key), true, '서비스 트리 저장소가 Hyper-V VM 키를 받지 않는다(폴더에 넣을 수 없다)');
   assert.equal(d.kind, 'vm'); assert.equal(d.id, '', 'vCenter VM 상세 링크가 만들어진다'); assert.equal(d.cpu, 30); assert.equal(d.memPct, 50); assert.equal(d.ds, null);
   // 낡은 등록 · 꺼진 VM 의 사용률은 싣지 않는다(0 이 아니다)
-  assert.equal(F.hvDevice(regA, { id: 'x', name: 'x', powered: true, cpuPct: 30, memAssignedMB: 8192, memDemandMB: 4096 }, false).cpu, null);
+  const staleVm = F.hvDevice(regA, { id: 'x', name: 'x', powered: true, cpuPct: 30, memAssignedMB: 8192, memDemandMB: 4096 }, false);
+  assert.equal(staleVm.cpu, null); assert.deepEqual([staleVm.on, staleVm.off], [false, false], '지금 읽지 못한 등록의 VM 을 켜짐 · 꺼짐으로 단정했다(전원 상태는 모름이다)');
   const offVm = F.hvDevice(regA, { id: 'y', name: 'y', powered: false, cpuCount: 2, memAssignedMB: 0, memStartupMB: 4096 }, true);
   assert.equal(offVm.off, true); assert.equal(offVm.cpu, null); assert.equal(offVm.memMB, 4096, '꺼진 VM 의 메모리는 시작 메모리다(할당 0 을 0 MB 로 싣지 않는다)');
 
@@ -429,7 +466,8 @@ test('⑩ 서비스 트리: Hyper-V VM 은 등록의 법인(vCenter) 맨 위에 
   const kr = all.byId.get('vc1');
   assert.equal(all.total.a.n, 3, 'vCenter VM 1 + Hyper-V VM 2(법인 없는 등록의 VM 은 넣지 않는다)');
   assert.deepEqual((kr.at.get('')?.vms || []).map((x) => x.name), ['erp-hv-01'], 'Hyper-V VM 은 그 vCenter 의 맨 위에 놓인다');
-  assert.equal(kr.sum.a.kNone, 2, 'Hyper-V VM 은 백업 미연동으로 센다(백업 안 됨이 아니다)');
+  assert.deepEqual([kr.sum.a.kHv, kr.sum.a.kNone], [1, 1],   // Hyper-V VM 1 · 백업 자료가 없는 vCenter VM 1
+    'Hyper-V VM 은 백업 분모에서 뺀다(해당 없음 — 안 됨도 · 그 vCenter 가 백업과 이어지지 않았다는 말도 아니다)');
   // 범위 계정 — 다른 법인의 Hyper-V VM 은 줄도 수도 없다
   const mine = F.buildForest(p, data, { allowed: new Set(['vc1']) });
   assert.equal(mine.list.length, 1); assert.equal(mine.total.a.n, 2); assert.ok(!mine.placeOf.has('hv:hv-b:bbbb-1'), '범위 밖 Hyper-V VM 이 보인다');
@@ -444,6 +482,10 @@ test('⑩ 서비스 트리: Hyper-V VM 은 등록의 법인(vCenter) 맨 위에 
   const goneOf = (prep, data2) => F.changesOf(F.buildForest(prep, data2, {}).byId.get('vc1'), data2, prep, F.buildForest(prep, data2, {})).find((c) => c.key === 'hv:hv-a:gone')?.gone;
   assert.equal(goneOf(p, placed), 'sure');
   assert.equal(goneOf(prepOf(() => true), placed), 'maybe', '못 읽은 등록의 Hyper-V VM 기록을 없어진 장비로 단정했다');
+  // vCenter 가 VM 을 0대 준 주기 — Hyper-V VM 이 있다고 해서 그 vCenter 의 VM 기록을 '없어졌다' 고 단정하지 않는다
+  const p0 = F.prepare({ snap: { vcenters: vcs, vms: [] }, bms: [], vmKeyOf: keyOf, vmAliasKeys: () => [], now: 1_000_000_000, refreshMs: 60_000, hvVms: [hv(regA, 'AAAA-1', 'erp-hv-01')], hvHeld: () => false });
+  const d0 = { ...St.emptyStore(), vms: { 'iu:vc1:u1': { vc: 'vc1', folder: '', from: 'vc1', at: 7, name: 'esx-vm' } } }; const f0 = F.buildForest(p0, d0, {});
+  assert.equal(F.changesOf(f0.byId.get('vc1'), d0, p0, f0).find((c) => c.key === 'iu:vc1:u1')?.gone, 'maybe', 'Hyper-V VM 만 있는 주기에 vCenter VM 기록을 없어진 장비로 단정했다');
 });
 
 test('⑪ 등록부 읽기 오류는 손상이 아니다(원본을 덮지 않고 저장을 거절) · 접속처를 넓혀 저장하면 인증 정지가 한 번 풀리고 빼기만 하면 남는다', async () => {
@@ -481,4 +523,25 @@ test('⑪ 등록부 읽기 오류는 손상이 아니다(원본을 덮지 않고
   for (const f of fs.readdirSync(tmp)) if (f.startsWith('hyperv.json')) fs.rmSync(path.join(tmp, f), { recursive: true, force: true });
   fs.writeFileSync(FILE, good); reg._resetForTest(); assert.equal(reg.listDevices().length, 1); assert.equal(reg.registryLoadError(), null);
   fs.rmSync(FILE); reg._resetForTest(); G._resetForTest();
+});
+
+test('⑫ 관리 라우트: 손상된 등록부는 저장으로 다시 시작할 수 있고(보존본은 남는다) · 읽기 오류일 때만 저장을 잠근다', async (t) => {
+  const { registerHypervAdmin } = await import('../src/routes/admin/hyperv.js');
+  const h = {}; const grab = (m) => (p, ...fns) => { h[`${m} ${p}`] = fns.at(-1); };
+  registerHypervAdmin({ get: grab('GET'), post: grab('POST'), put: grab('PUT'), delete: grab('DELETE') });
+  const call = async (k, body = {}) => { let status = 200; let out = null; await h[k]({ body, params: {}, query: {}, user: { username: 'adm', role: 'admin' } }, { status(c) { status = c; return this; }, set() { return this; }, json(x) { out = x; return this; } }); return { status, out }; };
+  const FILE = path.join(tmp, 'hyperv.json'); const wipe = () => { for (const f of fs.readdirSync(tmp)) if (f.startsWith('hyperv.json')) fs.rmSync(path.join(tmp, f), { recursive: true, force: true }); };
+  const body = { name: 'HV-N', vcenterId: 'no-such-vc', kind: 'standalone', hosts: ['10.8.8.8'], username: 'u', password: 'p' };
+  // 손상 — 보존본으로 옮겨 뒀다. 저장은 등록부 검사를 지나 다음 검증(법인 선택)까지 간다 · 화면 잠금 표지는 없다
+  wipe(); fs.writeFileSync(FILE, '{ 손상'); reg._resetForTest();
+  const g1 = await call('GET /hyperv'); assert.ok(g1.out.registryError, '손상을 알리지 않는다'); assert.equal(g1.out.registryLocked, undefined, '손상인데 저장을 잠갔다(셸에서 파일을 손봐야만 풀린다)');
+  const p1 = await call('POST /hyperv', body); assert.equal(p1.status, 400, JSON.stringify(p1)); assert.match(p1.out.reason, /법인/);
+  assert.equal(fs.readdirSync(tmp).filter((f) => f.startsWith('hyperv.json.corrupt.')).length, 1, '손상 보존본이 없다');
+  // 읽기 오류 — 원본이 그대로 있다. 저장 거절(409) + 화면 잠금 표지
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return t.diagnostic('root — 읽기 오류 구간 건너뜀');
+  wipe(); fs.writeFileSync(FILE, JSON.stringify({ devices: [] })); fs.chmodSync(FILE, 0o000); reg._resetForTest();
+  try {
+    assert.equal((await call('GET /hyperv')).out.registryLocked, true);
+    const p2 = await call('POST /hyperv', body); assert.equal(p2.status, 409, JSON.stringify(p2)); assert.equal(p2.out.readError, true);
+  } finally { fs.chmodSync(FILE, 0o600); wipe(); reg._resetForTest(); }
 });

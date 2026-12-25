@@ -60,9 +60,10 @@ export default function HyperVAdmin() {
     ...(form.password ? { password: form.password } : {}),
   });
 
+  const mkey = form?.id || 'new';   // 모달 잠금 키 — 접속 시험(최장 10분) 중에 닫고 다른 등록을 열어도 그 등록의 단추가 잠기지 않게
   const save = async () => {
     const my = gen.current; const mine = () => gen.current === my;
-    busyOn('save'); setMsg(null);
+    const bk = `save:${mkey}`; busyOn(bk); setMsg(null);   // 잠금은 이 등록의 것(닫고 다른 등록을 열면 그 등록은 잠기지 않는다)
     try {
       const r = await postJson('/admin/hyperv', body());
       if (!r.ok) { if (mine()) setMsg({ ok: false, text: r.reason || '저장하지 못했습니다.' }); return; }
@@ -72,13 +73,13 @@ export default function HyperVAdmin() {
       // 저장 비밀번호가 폐기됐으면 창을 닫지 않는다 — 비밀번호를 다시 넣게
       if (dropped) { setForm((f) => ({ ...f, id: r.device.id, password: '', hasPassword: false })); setMsg({ ok: false, text: dropped }); return; }
       close(); setNote({ ok: true, text: `‘${r.device.name}’ 저장했습니다 — 다음 수집 주기에 반영됩니다.` });
-    } catch (e) { if (mine()) setMsg({ ok: false, text: failBody(e).reason }); else setNote({ ok: false, text: `저장 실패 — ${failBody(e).reason}` }); } finally { busyOff('save'); }
+    } catch (e) { if (mine()) setMsg({ ok: false, text: failBody(e).reason }); else setNote({ ok: false, text: `저장 실패 — ${failBody(e).reason}` }); } finally { busyOff(bk); }
   };
   const runTest = async () => {
     const my = gen.current; const put = (r) => { if (gen.current === my) setTest(r); };   // 닫았거나 다른 등록을 연 뒤에 온 결과는 버린다
-    busyOn('test'); setTest(null); setMsg(null);
+    const bk = `test:${mkey}`; busyOn(bk); setTest(null); setMsg(null);
     try { put(await postJson('/admin/hyperv/test', body(), { timeoutMs: 600_000 })); }
-    catch (e) { put(failBody(e)); } finally { busyOff('test'); }
+    catch (e) { put(failBody(e)); } finally { busyOff(bk); }
   };
   const collect = async (d) => {
     busyOn(`collect:${d.id}`); setNote(null);
@@ -104,7 +105,7 @@ export default function HyperVAdmin() {
 
   const collecting = [...busySet].some((k) => k.startsWith('collect:'));   // 한 등록이라도 수집 중이면 '전체 수집' 은 잠근다(서버도 같은 등록의 동시 수집을 거절한다)
   const rowBusy = (d) => busy('all') || busy(`collect:${d.id}`) || busy(`del:${d.id}`);
-  const modalBusy = busy('save') || busy('test');
+  const modalBusy = busy(`save:${mkey}`) || busy(`test:${mkey}`);
   // 저장된 법인 · 엣지가 지금 선택지에 없을 수 있다(vCenter 등록 해제 · 엣지 이름 변경) — 선택지에 없으면 화면은 첫 항목을 보이는데 저장 값은 그대로라 서로 달라진다. 그 값을 선택지로 더한다.
   const vcMissing = form && form.vcenterId && !(data.vcenters || []).some((v) => v.id === form.vcenterId);
   const agentMissing = form && form.agent && !(data.agents || []).includes(form.agent);
@@ -123,7 +124,7 @@ export default function HyperVAdmin() {
         </div>
       </div>
 
-      {data.registryError && <div className="card" style={{ marginBottom: 12, padding: '10px 14px', borderColor: 'var(--red)', fontSize: 13 }}>등록부를 읽지 못했습니다 — {data.registryError}. 복구하기 전에는 저장할 수 없습니다.</div>}
+      {data.registryError && <div className="card" style={{ marginBottom: 12, padding: '10px 14px', borderColor: 'var(--red)', fontSize: 13 }}>등록부를 읽지 못했습니다 — {data.registryError}. {data.registryLocked ? '파일을 읽을 수 있게 될 때까지 저장을 잠갔습니다(원본은 그대로 있습니다).' : '손상본은 따로 보존해 두었습니다 — 지금 저장하면 새 목록으로 시작합니다(보존본에서 되살리려면 저장하기 전에 서버에서 복구하세요).'}</div>}
       {note && <div className="card" style={{ marginBottom: 12, padding: '9px 14px', fontSize: 13, borderColor: note.ok ? 'var(--green)' : 'var(--red)' }}>{note.text}</div>}
 
       {/* 열은 6개로 — 종류 · 호스트 수는 이름 아래, 수집 주체는 법인 아래, 비밀번호 유무는 계정 아래, 마지막 수집은 상태 아래 줄에 적는다.
@@ -219,8 +220,8 @@ export default function HyperVAdmin() {
             )}
 
             <div className="flex gap" style={{ marginTop: 14, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button className="logout-btn" style={{ padding: '9px 14px' }} disabled={modalBusy} onClick={runTest} title="입력한 값으로 호스트마다 SSH 접속을 1회 시도합니다(저장하지 않습니다)">{busy('test') ? '시험 중…' : '접속 시험'}</button>
-              <button className="login-btn" style={{ flex: 'none', padding: '9px 18px' }} disabled={modalBusy || !!data.registryError} onClick={save}>{busy('save') ? '저장 중…' : '저장'}</button>
+              <button className="logout-btn" style={{ padding: '9px 14px' }} disabled={modalBusy} onClick={runTest} title="입력한 값으로 호스트마다 SSH 접속을 1회 시도합니다(저장하지 않습니다)">{busy(`test:${mkey}`) ? '시험 중…' : '접속 시험'}</button>
+              <button className="login-btn" style={{ flex: 'none', padding: '9px 18px' }} disabled={modalBusy || !!data.registryLocked} onClick={save}>{busy(`save:${mkey}`) ? '저장 중…' : '저장'}</button>
             </div>
           </div>
         </div>

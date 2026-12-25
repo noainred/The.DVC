@@ -19,7 +19,7 @@ import { knownAgentNames } from '../../central/knownAgents.js';
 import { pickAgent } from '../../cvp/formChoices.js';
 import { secretProvided } from '../../util/secretCarry.js';
 import { summarizeRegistryError } from '../../util/registryCore.js';
-import { listDevices, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, hypervAccessMoved, hostsOf, registryLoadError, HYPERV_HOSTS_MAX } from '../../hyperv/registry.js';
+import { listDevices, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, hypervAccessMoved, hostsOf, registryLoadError, registryWriteRefusal, HYPERV_HOSTS_MAX } from '../../hyperv/registry.js';
 import { collectNow, testRegistration, pollOnce, hypervPollerStatus } from '../../hyperv/poller.js';
 import { hypervEntries, listRow } from '../../hyperv/view.js';
 import { edgeHypervStatus } from '../../central/hypervEdge.js';
@@ -46,13 +46,16 @@ export function registerHypervAdmin(adminRouter) {
       poller: hypervPollerStatus(), edges: edgeHypervStatus(),
       // 로드 오류는 요약만(원문 = 손상된 자격증명 파일 조각)
       ...(regErr ? { registryError: summarizeRegistryError(regErr)?.text || '등록부를 읽지 못했습니다' } : {}),
+      // 읽기 오류(권한 · 디스크)는 원본이 그대로 있다 — 저장을 잠근다. 손상은 보존본으로 옮겨 뒀으므로 관리자 저장으로 새 목록을 시작할 수 있다(다른 등록부와 같은 규약 — util/registryCore.js).
+      ...(regErr?.readError ? { registryLocked: true } : {}),
     });
   });
 
   // 등록 · 수정(body.id 가 있으면 수정).
   adminRouter.post('/hyperv', adminOnly, fullScopeOnly, (req, res) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-    if (registryLoadError()) return res.status(503).json({ ok: false, reason: 'Hyper-V 등록부를 읽지 못했습니다 — 손상 보존본을 복구한 뒤 다시 저장하세요(지금 저장하면 기존 등록을 덮어씁니다).' });
+    const refused = registryWriteRefusal();   // 읽기 오류 중에만 거절(409) — 손상(보존본으로 옮김)은 이 저장이 새 목록을 시작한다
+    if (refused) return res.status(refused.status || 409).json(refused);
     const prev = body.id ? listDevices().find((d) => d.id === String(body.id)) : null;
     if (body.id && !prev) return res.status(404).json({ ok: false, reason: '없는 등록입니다.' });
     const vcenterId = String(body.vcenterId ?? prev?.vcenterId ?? '').trim();
@@ -83,7 +86,7 @@ export function registerHypervAdmin(adminRouter) {
       id: saved?.id || 'test', name: String(body.name ?? saved?.name ?? '접속 시험'), vcenterId: String(body.vcenterId ?? saved?.vcenterId ?? 'test'),
       kind: body.kind ?? saved?.kind ?? (hostsOf(body.hosts).length > 1 ? 'cluster' : 'standalone'),
       hosts: body.hosts !== undefined ? hostsOf(body.hosts) : hostsOf(saved?.hosts),
-      username: String(body.username ?? saved?.username ?? '').trim(), sshPort: Number(body.sshPort ?? saved?.sshPort ?? 22),
+      username: String(body.username ?? saved?.username ?? '').trim(), sshPort: Number((body.sshPort === '' ? null : body.sshPort) ?? saved?.sshPort ?? 22),   // 빈 포트 칸은 저장과 같이 기본값(Number('') 은 0 이다)
       password: secretProvided(body.password) ? String(body.password) : '',
     };
     // 엣지에 위임된 등록은 중앙이 직접 붙지 않는다(그 망에 닿지 않는 것이 보통이고, 닿더라도 수집 주체가 아니다).

@@ -7,6 +7,7 @@
  *  - **호스트 접속 주소는 관리자 판본에만**(`isAdminDetailUser` — `role === 'admin'` 직접 비교 금지). 계정명·비밀번호는 이 라우트에 없다(관리 라우트 전용).
  *  - 등록 · 수정 · 삭제 · 접속 시험 · 지금 수집은 `routes/admin/hyperv.js`(관리자 + 전체 범위).
  */
+import { requirePerm } from '../../auth/auth.js';
 import { store } from '../../store.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
@@ -24,7 +25,8 @@ export function registerHyperv(api) {
   });
 
   // 단건 — 호스트 · VM 목록 포함. 범위 밖 · 없는 id 는 같은 404.
-  api.get('/hyperv/:id', (req, res) => {
+  //   호스트 이름 · 시리얼 · VM 이름 · VM IP 가 실린다 — vSphere 인벤토리(routes/api/inventory.js)와 같은 기능 권한을 건다(역할에서 inv.* 를 뺀 현장).
+  api.get('/hyperv/:id', requirePerm('inv.hosts'), requirePerm('inv.vms'), (req, res) => {
     const allowed = scopedVcenterIds(req.user, store.get());
     const e = hypervEntries({ allowed }).find((x) => x.reg.id === req.params.id);
     if (!e) return res.status(404).json({ ok: false, reason: 'Hyper-V 등록을 찾을 수 없습니다.' });

@@ -68,7 +68,7 @@ export async function collectNow(id, { periodic = false, exec = null } = {}) {
       const prev = _snapshots.get(reg.id);
       const snap = keepStale(prev, emptySnapshot(reg, `인증 실패로 주기 수집을 멈췄습니다 — ${stop.reason}`), { authStopped: authStopView(stop) });
       _snapshots.set(reg.id, snap);
-      return { ok: false, skipped: true, authStopped: authStopView(stop), reason: '인증 실패로 주기 수집이 정지된 등록입니다(비밀번호를 고치면 자동 재개).' };
+      return { ok: false, skipped: true, authStopped: authStopView(stop), reason: '인증 실패로 주기 수집이 정지된 등록입니다(비밀번호를 고치면 자동 재개 · 거부한 호스트를 등록에서 뺐다면 ‘지금 수집’ 으로 확인하세요).' };
     }
   }
   if (_inFlight.has(reg.id)) return { ok: false, skipped: true, reason: '이 등록은 이미 수집 중입니다.' };

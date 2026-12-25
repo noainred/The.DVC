@@ -115,7 +115,7 @@ function XTd({ d, r, wait, fail, first, why }) {
   const no = (title, n) => <td className={`${n ? 'n ' : ''}dim${bl}`} title={title}>—</td>;
   if (d.k === 'backup') {
     if (r.t === 'bm') return no('백업은 VM 단위입니다'); const w = backupWhen(r.bkAt); if (w) return <td className={`${w.old ? 'y' : ''}${bl}`} title={w.title}>{w.text}</td>;
-    if (v === undefined) return no('해당 없음 — Bareos 를 쓰지 않는 법인'); return <td className={bl || undefined} title={BACKUP_MEMBER[v]?.title || BACKUP_UNKNOWN_TITLE}>{BACKUP_MEMBER[v]?.text || '모름'}</td>;
+    if (v === undefined) return no(r.hv ? '해당 없음 — Hyper-V VM 의 백업은 대조하지 않습니다' : '해당 없음 — Bareos 를 쓰지 않는 법인'); return <td className={bl || undefined} title={BACKUP_MEMBER[v]?.title || BACKUP_UNKNOWN_TITLE}>{BACKUP_MEMBER[v]?.text || '모름'}</td>;
   }
   if (d.k === 'faults') {
     const n = v == null ? null : numOrNull(typeof v === 'object' ? v.host : v); if (n == null) return no(why || (v == null ? '장애를 읽지 못했습니다' : '호스트의 장애를 읽지 못했습니다'), true);

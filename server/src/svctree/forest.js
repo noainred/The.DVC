@@ -55,7 +55,7 @@ export function vmDevice(vm, x) {
  *   · 백업: Veeam · Bareos 대조 대상이 아니다 — backup · bk 가 undefined 라 합계의 '미연동' 으로 세어진다(백업 안 됨이라고 하지 않는다).
  */
 export function hvDevice(reg, v, live) {
-  const vc = t(reg?.vcenterId); const on = v?.powered === true; const off = v?.powered === false;
+  const vc = t(reg?.vcenterId); const on = !!live && v?.powered === true; const off = !!live && v?.powered === false;   // 지금 읽지 못한 등록(낡은 값)의 전원 상태는 모름이다 — 며칠 전의 '켜짐' 을 지금 상태로 보이지 않는다
   const asg = numOrNull(v?.memAssignedMB); const dem = numOrNull(v?.memDemandMB);
   return {
     kind: 'vm', hv: true, key: `hv:${t(reg?.id)}:${lc(v?.id)}`, aliasKeys: [], vc, id: '', name: t(v?.name), os: '', on, off, sus: false, tpl: false, sys: false,
@@ -294,6 +294,6 @@ export function changesOf(x, data, prep, forest, { bmSure = true, allowed = null
 function vmSure(forest, prep, key, from) {
   // Hyper-V VM 의 기록(hv:) — 그 등록을 지금 온전히 읽었을 때만 '없어졌다' 고 한다(호스트 한 대가 꺼진 것 · 등록부를 못 읽은 것을 삭제로 읽지 않는다 — hyperv/view.js hypervHoldIds)
   if (key.startsWith('hv:')) return !!(from && forest.byId.get(from)) && prep.hvHeld?.(key) === false;
-  const o = from && forest.byId.get(from); if (!o || o.state !== 'ok' || !prep.vcs.get(from)?.vms.length) return false;
+  const o = from && forest.byId.get(from); if (!o || o.state !== 'ok' || !prep.vcs.get(from)?.vms.some((d) => !d.hv)) return false;   // Hyper-V VM 은 vCenter 가 준 것이 아니다 — 그것만 있는 주기를 'vCenter 가 VM 을 줬다' 로 읽지 않는다
   return !(key.startsWith('iu:') && prep.noUuid.has(from));
 }

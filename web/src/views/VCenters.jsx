@@ -310,6 +310,7 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
           );
         })}
         {/* Hyper-V 카드 — vCenter 카드와 같은 틀. 못 읽은 등록은 수량을 그리지 않고 이유를 말한다(0 이 아니다). */}
+        {hvP.error && !hvP.data && <div className="card" data-hv-unread style={{ padding: 14, fontSize: 13, color: 'var(--muted)', minWidth: 0 }}>Hyper-V 목록을 읽지 못했습니다 — 등록이 없다는 뜻이 아닙니다(잠시 뒤 다시 읽습니다).</div>}
         {hvShown.map((h) => {
           const st = hvState(h);
           const sm = h.summary || {};

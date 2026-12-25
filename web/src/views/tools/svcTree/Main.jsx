@@ -131,7 +131,7 @@ export function Main({ title, nav, setNav }) {
   };
 
   const sums = data ? totalsOf(lay, { view, off }) : null; const ex = data ? excludedText(lay.vcs) : ''; const missed = !!word && hits?.at === hitKey && !!hits.err;   // 장비 이름은 맞춰 보지 못했다 — '없다' 고 하지 않는다
-  const warns = data ? [lay.unread && '법인 묶음을 읽지 못해 vCenter 로만 보입니다', data.meta?.bmUnread && '물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다', data.meta?.unsaved && '마지막 변경을 파일에 저장하지 못했습니다', by === 'svc' && !svcs?.ready && '서비스 목록을 받지 못해 법인별로 보입니다'].filter(Boolean) : [];
+  const warns = data ? [lay.unread && '법인 묶음을 읽지 못해 vCenter 로만 보입니다', data.meta?.bmUnread && '물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다', data.meta?.hvUnread && `Hyper-V 등록 ${data.meta.hvUnread}곳을 지금 온전히 읽지 못했습니다 — 그 등록의 VM 은 일부 또는 전부 빠져 있습니다`, data.meta?.unsaved && '마지막 변경을 파일에 저장하지 못했습니다', by === 'svc' && !svcs?.ready && '서비스 목록을 받지 못해 법인별로 보입니다'].filter(Boolean) : [];
   const line1 = (
     <div className="svp-l1">
       <h1>{title}</h1>
