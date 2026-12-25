@@ -1,0 +1,38 @@
+/* ── 한 트리(2판 · v3.132.0 기준) — 이 아래만 새로 더한 규칙이다. 위쪽은 컨펌된 시안(svc-inventory-vcenter-tree 의 Split*.dc.html)의 스타일 그대로.
+      줄은 납작하게 늘어놓고 깊이만큼 안내선 칸(i)을 둔다(구현의 .svp-ln 과 같은 방식). 묶음 바로 아래 단은 15px, 그 아래는 지금처럼 21px. ── */
+.ln{display:flex;min-width:0}
+.ln>i{flex:0 0 21px;position:relative}
+.ln>i.g0{flex-basis:15px}
+.ln>i::before{content:'';position:absolute;left:13px;top:0;bottom:0;border-left:1px solid #2a3a5c}
+.ln .r{flex:1 1 auto;min-width:0;padding:0 8px 0 4px}
+.r button.tw{background:none;border:0;padding:0;height:100%;align-items:center}
+.r button.tw:hover{color:#e6edf6}
+.r .hit{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;gap:6px;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;white-space:nowrap}
+.r.sv .hit{padding-left:6px;gap:8px}
+.r.sv .nm{font-weight:600}
+/* 개수 알약 — 오른쪽 수를 알약에 담는다. 읽지 못한 줄은 알약 없이 '—', 일부만 읽은 수는 점선 알약 */
+.r .pl{flex:none;box-sizing:border-box;min-width:28px;height:19px;line-height:17px;padding:0 7px;border-radius:999px;background:#17223b;border:1px solid #2a3a5c;color:#c8d6e8;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center}
+.r.sel .pl{background:rgba(59,130,246,.38);border-color:rgba(147,197,253,.7);color:#fff}
+.r .pl.pt{border-style:dashed;border-color:#8b9bb4}
+.r .ds{flex:none;padding:0 2px;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r .co{flex:none;color:#8b9bb4;font-size:12px;font-weight:400}
+/* 머리 오른쪽의 옅은 글 — 한 법인만 볼 때는 법인 이름이라 길 수 있다: 이 글이 줄어들고(말줄임) 머리의 이름은 줄지 않는다(전체 이름은 줄의 마우스 글) */
+.r .cx{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#8b9bb4;font-size:12px;font-weight:400;padding-right:2px}
+.r.gh .nm{flex:none}
+/* 묶음 머리 — 굵은 글 · 선 아이콘 · 오른쪽 옅은 글. 스크롤해도 위에 붙는다(둘째 머리는 아래로 벗어나면 바닥에 붙는다) */
+.ln.gh{position:sticky;z-index:2;background:#0e1524}
+/* 붙는 자리는 스크롤 칸의 안쪽 여백(6px)을 뺀 곳이 기준이라, 여백만큼 당겨 칸 가장자리에 붙인다(그러지 않으면 여백 틈으로 지나가는 줄이 비친다) */
+.ln.g1{top:-6px}
+.ln.g2{top:28px;bottom:-6px;margin-top:2px}
+.r.gh{height:34px;font-weight:700;color:#e6edf6}
+.r.gh .gi{color:#9fb0c9;display:inline-flex;flex:none}
+.r.gh.sel .gi{color:#fff}
+/* 묶음이 비었을 때의 글 — 지금 화면의 빈 글(여백 14px 12px · 13px · #9fb0c9)과 같고, 줄 높이만 정해 둔다 */
+.en{box-sizing:border-box;height:46px;padding:14px 12px;color:#9fb0c9;font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 시안 주석(분홍 점선) — 구현하지 않는다 */
+.mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
+/* 상태 그림 판 */
+.stg{display:grid;grid-template-columns:repeat(5,338px);gap:26px 32px;align-items:start}
+.stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:98px;margin-bottom:8px}
+.stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
+.stc em{font-style:normal;color:#f9a8d4}

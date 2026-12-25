@@ -1,0 +1,3990 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>한 트리 — 왼쪽 트리 상태 열한 가지</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0a0e17}
+button{font-family:inherit;cursor:pointer;color:inherit}
+input{font-family:inherit}
+.bt{display:inline-flex;align-items:center;gap:6px;height:32px;box-sizing:border-box;padding:0 12px;background:transparent;color:#c8d6e8;border:1px solid #2c3b5a;border-radius:8px;font-size:13px;white-space:nowrap}
+.bt.k{background:#1a2236;color:#e6edf6;font-weight:600}
+.bt.cp{background:rgba(59,130,246,.14);border-color:#3b82f6;color:#e6edf6;font-weight:600}
+.seg{display:inline-flex;height:32px;box-sizing:border-box;border:1px solid #2c3b5a;border-radius:8px;overflow:hidden;font-size:13px}
+.seg span{display:inline-flex;align-items:center;padding:0 12px;color:#9fb0c9;white-space:nowrap}
+.seg .on{background:#2563eb;color:#fff;font-weight:600}
+.fi{display:flex;align-items:center;gap:7px;height:32px;box-sizing:border-box;padding:0 10px;border:1px solid #2c3b5a;border-radius:8px;color:#7a8aa6;font-size:13px;background:#0e1524;min-width:0}
+.pane{background:#0e1524;border:1px solid #1f2b45;border-radius:12px;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid #1b2740;font-size:12px;color:#9fb0c9;font-weight:600;flex:none}
+.sc{overflow-y:auto}
+.sc::-webkit-scrollbar{width:10px;height:10px}
+.sc::-webkit-scrollbar-thumb{background:#33466b;border-radius:999px;border:2px solid #0e1524}
+.r{display:flex;align-items:center;height:32px;gap:6px;padding:0 10px 0 4px;border-radius:7px;font-size:13px;white-space:nowrap;color:#dbe5f2}
+.r:hover{background:rgba(59,130,246,.07)}
+.r.sel{background:rgba(59,130,246,.2);box-shadow:inset 0 0 0 1px rgba(96,165,250,.55);color:#fff;font-weight:600}
+.r .tw{width:18px;display:inline-flex;justify-content:center;color:#8b9bb4;flex:none}
+.r .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .ct{flex:none;font-variant-numeric:tabular-nums;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r.cpr .nm{font-weight:600}
+.r .w{color:#fcd34d;font-size:11.5px;flex:none;font-weight:400}
+.sq{width:10px;height:10px;border-radius:3px;flex:none;margin:0 2px}
+.fo{color:#7f93b3;display:inline-flex;flex:none}
+.ch{margin-left:13px;padding-left:7px;border-left:1px solid #1b2740}
+.sm{min-width:0;padding:7px 12px;background:#131c30;border:1px solid #1f2b45;border-radius:10px;flex:1 1 0}
+.sm .l{font-size:11.5px;color:#9fb0c9}
+.sm .v{font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.25;white-space:nowrap}
+.sm .v span{font-size:12px;color:#9fb0c9;font-weight:500;margin-left:3px}
+.sm .v i{font-style:normal;font-size:11.5px;font-weight:400;color:#8b9bb4;margin-left:6px}
+.tab{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px;margin-right:18px;font-size:13.5px;color:#9fb0c9;border-bottom:2px solid transparent;box-sizing:border-box;white-space:nowrap}
+.tab.on{color:#fff;font-weight:600;border-bottom-color:#3b82f6}
+.tab i{font-style:normal;font-size:12px;color:#8b9bb4;font-weight:400}
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.t th{position:sticky;top:0;background:#0e1524;text-align:left;padding:8px 12px;border-bottom:1px solid #22304d;white-space:nowrap;font-weight:600;color:#9fb0c9;font-size:12px;z-index:1}
+.t td{padding:7px 12px;border-bottom:1px solid #18233a;white-space:nowrap;color:#dbe5f2;vertical-align:middle}
+.t .n{text-align:right;font-variant-numeric:tabular-nums}
+.t .u{color:#8b9bb4;font-size:12px}
+.t .dim{color:#7a8aa6}
+.t a{color:#7fb2ff;text-decoration:none}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.kd{display:inline-flex;align-items:center;gap:6px;color:#c8d6e8}
+.bar{display:flex;gap:2px}
+.bar span{height:22px;border-radius:4px;display:flex;align-items:center;padding:0 7px;box-sizing:border-box;font-size:12px;font-weight:700;color:#0a0e17;white-space:nowrap;min-width:0;overflow:hidden}
+.lg{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:#c8d6e8;margin-top:6px}
+.lg i{font-style:normal;color:#8b9bb4}
+.shb{display:flex;align-items:center;gap:10px}
+.shb .tr{flex:1 1 auto;height:8px;border-radius:999px;background:rgba(59,130,246,.14);overflow:hidden;display:block;min-width:60px}
+.shb .tr span{display:block;height:8px;border-radius:999px}
+.shb .pc{flex:0 0 34px;text-align:right;font-size:12px;color:#c8d6e8;font-variant-numeric:tabular-nums}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:12px;padding:12px 16px;font-size:13px;line-height:1.6}
+.fig{border:1px solid #2c3b5a;border-radius:14px;background:#0a0e17;overflow:hidden;position:relative}
+.cr{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#9fb0c9;min-width:0;white-space:nowrap;overflow:hidden}
+.cr b{color:#7fb2ff;font-weight:500}
+.dt{border-collapse:separate;border-spacing:0;overflow:clip;width:100%}
+.dt th,.dt td{padding:9px 10px;text-align:left;vertical-align:top;font-size:13px}
+.dt tbody td{border-top:1px solid #1f2a40;color:#c8d6e8}
+.dt thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600;white-space:nowrap}
+.u2{padding:1px 8px;border-radius:999px;background:rgba(59,130,246,.18);color:#93c5fd;font-size:11px;font-weight:600;white-space:nowrap}
+.m2{padding:1px 8px;border-radius:999px;background:rgba(245,181,68,.16);color:#f5b544;font-size:11px;font-weight:600;white-space:nowrap}
+.cd{background:#101829;border:1px solid #1f2b45;border-radius:14px;padding:16px 18px}
+.cd h2{margin:0 0 8px;font-size:15px}
+.cd ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:#c8d6e8;font-size:13px;line-height:1.5}
+/* ── 한 트리(2판 · v3.132.0 기준) — 이 아래만 새로 더한 규칙이다. 위쪽은 컨펌된 시안(svc-inventory-vcenter-tree 의 Split*.dc.html)의 스타일 그대로.
+      줄은 납작하게 늘어놓고 깊이만큼 안내선 칸(i)을 둔다(구현의 .svp-ln 과 같은 방식). 묶음 바로 아래 단은 15px, 그 아래는 지금처럼 21px. ── */
+.ln{display:flex;min-width:0}
+.ln>i{flex:0 0 21px;position:relative}
+.ln>i.g0{flex-basis:15px}
+.ln>i::before{content:'';position:absolute;left:13px;top:0;bottom:0;border-left:1px solid #2a3a5c}
+.ln .r{flex:1 1 auto;min-width:0;padding:0 8px 0 4px}
+.r button.tw{background:none;border:0;padding:0;height:100%;align-items:center}
+.r button.tw:hover{color:#e6edf6}
+.r .hit{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;gap:6px;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;white-space:nowrap}
+.r.sv .hit{padding-left:6px;gap:8px}
+.r.sv .nm{font-weight:600}
+/* 개수 알약 — 오른쪽 수를 알약에 담는다. 읽지 못한 줄은 알약 없이 '—', 일부만 읽은 수는 점선 알약 */
+.r .pl{flex:none;box-sizing:border-box;min-width:28px;height:19px;line-height:17px;padding:0 7px;border-radius:999px;background:#17223b;border:1px solid #2a3a5c;color:#c8d6e8;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center}
+.r.sel .pl{background:rgba(59,130,246,.38);border-color:rgba(147,197,253,.7);color:#fff}
+.r .pl.pt{border-style:dashed;border-color:#8b9bb4}
+.r .ds{flex:none;padding:0 2px;color:#9fb0c9;font-size:12.5px;font-weight:400}
+.r .co{flex:none;color:#8b9bb4;font-size:12px;font-weight:400}
+/* 머리 오른쪽의 옅은 글 — 한 법인만 볼 때는 법인 이름이라 길 수 있다: 이 글이 줄어들고(말줄임) 머리의 이름은 줄지 않는다(전체 이름은 줄의 마우스 글) */
+.r .cx{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#8b9bb4;font-size:12px;font-weight:400;padding-right:2px}
+.r.gh .nm{flex:none}
+/* 묶음 머리 — 굵은 글 · 선 아이콘 · 오른쪽 옅은 글. 스크롤해도 위에 붙는다(둘째 머리는 아래로 벗어나면 바닥에 붙는다) */
+.ln.gh{position:sticky;z-index:2;background:#0e1524}
+/* 붙는 자리는 스크롤 칸의 안쪽 여백(6px)을 뺀 곳이 기준이라, 여백만큼 당겨 칸 가장자리에 붙인다(그러지 않으면 여백 틈으로 지나가는 줄이 비친다) */
+.ln.g1{top:-6px}
+.ln.g2{top:28px;bottom:-6px;margin-top:2px}
+.r.gh{height:34px;font-weight:700;color:#e6edf6}
+.r.gh .gi{color:#9fb0c9;display:inline-flex;flex:none}
+.r.gh.sel .gi{color:#fff}
+/* 묶음이 비었을 때의 글 — 지금 화면의 빈 글(여백 14px 12px · 13px · #9fb0c9)과 같고, 줄 높이만 정해 둔다 */
+.en{box-sizing:border-box;height:46px;padding:14px 12px;color:#9fb0c9;font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 시안 주석(분홍 점선) — 구현하지 않는다 */
+.mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
+/* 상태 그림 판 */
+.stg{display:grid;grid-template-columns:repeat(5,338px);gap:26px 32px;align-items:start}
+.stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:98px;margin-bottom:8px}
+.stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
+.stc em{font-style:normal;color:#f9a8d4}
+</style>
+</helmet>
+<div style="box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; padding: 24px 20px 28px">
+<h1 style="margin: 0 0 4px; font-size: 19px; font-weight: 700; letter-spacing: -.015em">왼쪽 트리 — 상태 열한 가지</h1>
+<div style="font-size: 12.5px; color: #9fb0c9; margin-bottom: 18px">트리 칸(폭 336px)만 그렸습니다 · 이름과 수는 예시 · <span style="color: #f9a8d4">분홍 글 = 시안 주석(구현하지 않음)</span></div>
+<div class="stg"><div><div class="stc"><b>① 처음 들어온 모습</b>‘법인별’ 은 펴고 ‘서비스별’ 은 접어 둡니다. ‘법인별’ 머리를 고른 것으로 시작해 오른쪽에 전체 요약이 나옵니다(지금 처음 화면과 같은 내용).</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh sel" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-Central 법인">
+<button type="button" class="tw" aria-label="KR-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">KR-Central 법인</span>
+
+
+
+<span class="pl">736</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-West 법인 · vcenter-eu-west-01">
+<button type="button" class="tw" aria-label="EU-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">EU-West 법인</span>
+
+
+
+<span class="pl">357</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-Central 법인 · vcenter-eu-central-01">
+<button type="button" class="tw" aria-label="EU-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-Central 법인</span>
+
+
+
+<span class="pl">318</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="IN-West 법인">
+<button type="button" class="tw" aria-label="IN-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">IN-West 법인</span>
+
+
+
+<span class="pl">259</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-East 법인 · vcenter-us-east-01">
+<button type="button" class="tw" aria-label="US-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-East 법인</span>
+
+
+
+<span class="pl">256</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-South 법인 · vcenter-ap-south-01">
+<button type="button" class="tw" aria-label="AP-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">AP-South 법인</span>
+
+
+
+<span class="pl">203</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Northeast 법인">
+<button type="button" class="tw" aria-label="AP-Northeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Northeast 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CN-North 법인 · vcenter-cn-north-01">
+<button type="button" class="tw" aria-label="CN-North 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CN-North 법인</span>
+
+
+
+<span class="pl">166</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-South 법인 · vcenter-kr-south-01">
+<button type="button" class="tw" aria-label="KR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">KR-South 법인</span>
+
+
+
+<span class="pl">154</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Southeast 법인 · vcenter-ap-southeast-01">
+<button type="button" class="tw" aria-label="AP-Southeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Southeast 법인</span>
+
+
+
+<span class="pl">146</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-West 법인 · vcenter-us-west-01">
+<button type="button" class="tw" aria-label="US-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-West 법인</span>
+
+
+
+<span class="pl">142</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-Central 법인 · vcenter-us-central-01">
+<button type="button" class="tw" aria-label="US-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">US-Central 법인</span>
+
+
+
+<span class="pl">118</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="UK-South 법인 · vcenter-uk-south-01">
+<button type="button" class="tw" aria-label="UK-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">UK-South 법인</span>
+
+
+
+<span class="pl">97</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AU-East 법인 · vcenter-au-east-01">
+<button type="button" class="tw" aria-label="AU-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">AU-East 법인</span>
+
+
+
+<span class="pl">91</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="BR-South 법인 · vcenter-br-south-01">
+<button type="button" class="tw" aria-label="BR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">BR-South 법인</span>
+
+
+
+<span class="pl">83</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="PL-Central 법인 · vcenter-pl-central-01">
+<button type="button" class="tw" aria-label="PL-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">PL-Central 법인</span>
+
+
+
+<span class="pl">69</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CA-East 법인 · vcenter-ca-east-01">
+<button type="button" class="tw" aria-label="CA-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CA-East 법인</span>
+
+
+
+<span class="pl">64</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-South 법인 · vcenter-eu-south-01">
+<button type="button" class="tw" aria-label="EU-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-South 법인</span>
+
+
+
+<span class="pl">58</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="MX-Central 법인 · vcenter-mx-central-01">
+<button type="button" class="tw" aria-label="MX-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">MX-Central 법인</span>
+
+
+
+<span class="pl">47</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="법인 미지정">
+<button type="button" class="tw" aria-label="법인 미지정 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #64748b"></span>
+
+
+
+
+
+<span class="nm">법인 미지정</span>
+
+
+
+<span class="pl">53</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>② ‘서비스별’ 을 펴고 서비스를 고름</b>‘서비스별’ 아래는 지금의 서비스 목록 그대로(이름 · ‘법인 N’ · 수). 고른 줄은 지금처럼 파란 테두리, 알약도 파랗게.</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv sel" title="20.Commerce">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+<span class="co">법인 9</span>
+
+<span class="pl">1,214</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="10.Platform">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">10.Platform</span>
+
+<span class="co">법인 12</span>
+
+<span class="pl">842</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="30.Data">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">30.Data</span>
+
+<span class="co">법인 7</span>
+
+<span class="pl">655</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="40.Internal">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">40.Internal</span>
+
+<span class="co">법인 11</span>
+
+<span class="pl">511</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="90.Sandbox">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+<span class="co">법인 6</span>
+
+<span class="pl">204</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="50.Analytics">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">50.Analytics</span>
+
+<span class="co">법인 3</span>
+
+<span class="pl">97</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="60.Media">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">60.Media</span>
+
+<span class="co">법인 2</span>
+
+<span class="pl">79</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-Central 법인">
+<button type="button" class="tw" aria-label="KR-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">KR-Central 법인</span>
+
+
+
+<span class="pl">736</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-West 법인 · vcenter-eu-west-01">
+<button type="button" class="tw" aria-label="EU-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">EU-West 법인</span>
+
+
+
+<span class="pl">357</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-Central 법인 · vcenter-eu-central-01">
+<button type="button" class="tw" aria-label="EU-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-Central 법인</span>
+
+
+
+<span class="pl">318</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="IN-West 법인">
+<button type="button" class="tw" aria-label="IN-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">IN-West 법인</span>
+
+
+
+<span class="pl">259</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-East 법인 · vcenter-us-east-01">
+<button type="button" class="tw" aria-label="US-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-East 법인</span>
+
+
+
+<span class="pl">256</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-South 법인 · vcenter-ap-south-01">
+<button type="button" class="tw" aria-label="AP-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">AP-South 법인</span>
+
+
+
+<span class="pl">203</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Northeast 법인">
+<button type="button" class="tw" aria-label="AP-Northeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Northeast 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CN-North 법인 · vcenter-cn-north-01">
+<button type="button" class="tw" aria-label="CN-North 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CN-North 법인</span>
+
+
+
+<span class="pl">166</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-South 법인 · vcenter-kr-south-01">
+<button type="button" class="tw" aria-label="KR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">KR-South 법인</span>
+
+
+
+<span class="pl">154</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Southeast 법인 · vcenter-ap-southeast-01">
+<button type="button" class="tw" aria-label="AP-Southeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Southeast 법인</span>
+
+
+
+<span class="pl">146</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-West 법인 · vcenter-us-west-01">
+<button type="button" class="tw" aria-label="US-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-West 법인</span>
+
+
+
+<span class="pl">142</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-Central 법인 · vcenter-us-central-01">
+<button type="button" class="tw" aria-label="US-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">US-Central 법인</span>
+
+
+
+<span class="pl">118</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="UK-South 법인 · vcenter-uk-south-01">
+<button type="button" class="tw" aria-label="UK-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">UK-South 법인</span>
+
+
+
+<span class="pl">97</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AU-East 법인 · vcenter-au-east-01">
+<button type="button" class="tw" aria-label="AU-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">AU-East 법인</span>
+
+
+
+<span class="pl">91</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="BR-South 법인 · vcenter-br-south-01">
+<button type="button" class="tw" aria-label="BR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">BR-South 법인</span>
+
+
+
+<span class="pl">83</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="PL-Central 법인 · vcenter-pl-central-01">
+<button type="button" class="tw" aria-label="PL-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">PL-Central 법인</span>
+
+
+
+<span class="pl">69</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CA-East 법인 · vcenter-ca-east-01">
+<button type="button" class="tw" aria-label="CA-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CA-East 법인</span>
+
+
+
+<span class="pl">64</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-South 법인 · vcenter-eu-south-01">
+<button type="button" class="tw" aria-label="EU-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-South 법인</span>
+
+
+
+<span class="pl">58</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="MX-Central 법인 · vcenter-mx-central-01">
+<button type="button" class="tw" aria-label="MX-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">MX-Central 법인</span>
+
+
+
+<span class="pl">47</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="법인 미지정">
+<button type="button" class="tw" aria-label="법인 미지정 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #64748b"></span>
+
+
+
+
+
+<span class="nm">법인 미지정</span>
+
+
+
+<span class="pl">53</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>③ 둘 다 접은 모습</b>머리의 화살표는 접기 · 펴기만 합니다. 머리 글을 누르면 그 묶음의 전체 보기가 오른쪽에 나오고, 접혀 있었으면 펴집니다.</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh sel" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>④ 길게 내려 본 모습</b>머리 두 줄은 스크롤해도 위에 붙어 있습니다. 붙은 머리를 누르면 그 묶음의 전체 보기로 가고(지금의 ‘법인별 | 서비스별’ 단추가 하던 일), 묶음의 줄이 화면 밖이면 첫 줄로 스크롤합니다. 접어도 보던 줄은 되도록 제자리에 둡니다.</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="Order">
+<button type="button" class="tw" aria-label="Order 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Order</span>
+
+
+
+<span class="pl">52</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r  sel" title="Payment">
+<button type="button" class="tw" aria-label="Payment 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Payment</span>
+
+
+
+<span class="pl">38</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="Gateway">
+
+<span class="tw"></span>
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Gateway</span>
+
+
+
+<span class="pl">22</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="Ledger">
+
+<span class="tw"></span>
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Ledger</span>
+
+
+
+<span class="pl">16</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="Search">
+
+<span class="tw"></span>
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Search</span>
+
+
+
+<span class="pl">31</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="Batch">
+
+<span class="tw"></span>
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">Batch</span>
+
+
+
+<span class="pl">17</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="30.Data">
+<button type="button" class="tw" aria-label="30.Data 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">30.Data</span>
+
+
+
+<span class="pl">84</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="40.Internal">
+<button type="button" class="tw" aria-label="40.Internal 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">40.Internal</span>
+
+
+
+<span class="pl">57</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i><i class="g"></i>
+<div class="r " title="90.Sandbox">
+<button type="button" class="tw" aria-label="90.Sandbox 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+
+
+<span class="pl">33</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="vcenter-kr-central-02">
+<button type="button" class="tw" aria-label="vcenter-kr-central-02 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-02</span>
+
+
+
+<span class="pl">147</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="vcenter-kr-central-dr">
+<button type="button" class="tw" aria-label="vcenter-kr-central-dr 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-dr</span>
+
+
+
+<span class="pl">55</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-West 법인 · vcenter-eu-west-01">
+<button type="button" class="tw" aria-label="EU-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">EU-West 법인</span>
+
+
+
+<span class="pl">357</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-Central 법인 · vcenter-eu-central-01">
+<button type="button" class="tw" aria-label="EU-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-Central 법인</span>
+
+
+
+<span class="pl">318</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="IN-West 법인">
+<button type="button" class="tw" aria-label="IN-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">IN-West 법인</span>
+
+
+
+<span class="pl">259</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-East 법인 · vcenter-us-east-01">
+<button type="button" class="tw" aria-label="US-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-East 법인</span>
+
+
+
+<span class="pl">256</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-South 법인 · vcenter-ap-south-01">
+<button type="button" class="tw" aria-label="AP-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">AP-South 법인</span>
+
+
+
+<span class="pl">203</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Northeast 법인">
+<button type="button" class="tw" aria-label="AP-Northeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Northeast 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CN-North 법인 · vcenter-cn-north-01">
+<button type="button" class="tw" aria-label="CN-North 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CN-North 법인</span>
+
+
+
+<span class="pl">166</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-South 법인 · vcenter-kr-south-01">
+<button type="button" class="tw" aria-label="KR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">KR-South 법인</span>
+
+
+
+<span class="pl">154</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Southeast 법인 · vcenter-ap-southeast-01">
+<button type="button" class="tw" aria-label="AP-Southeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Southeast 법인</span>
+
+
+
+<span class="pl">146</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-West 법인 · vcenter-us-west-01">
+<button type="button" class="tw" aria-label="US-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-West 법인</span>
+
+
+
+<span class="pl">142</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-Central 법인 · vcenter-us-central-01">
+<button type="button" class="tw" aria-label="US-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">US-Central 법인</span>
+
+
+
+<span class="pl">118</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="UK-South 법인 · vcenter-uk-south-01">
+<button type="button" class="tw" aria-label="UK-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">UK-South 법인</span>
+
+
+
+<span class="pl">97</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AU-East 법인 · vcenter-au-east-01">
+<button type="button" class="tw" aria-label="AU-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">AU-East 법인</span>
+
+
+
+<span class="pl">91</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="BR-South 법인 · vcenter-br-south-01">
+<button type="button" class="tw" aria-label="BR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">BR-South 법인</span>
+
+
+
+<span class="pl">83</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="PL-Central 법인 · vcenter-pl-central-01">
+<button type="button" class="tw" aria-label="PL-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">PL-Central 법인</span>
+
+
+
+<span class="pl">69</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CA-East 법인 · vcenter-ca-east-01">
+<button type="button" class="tw" aria-label="CA-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CA-East 법인</span>
+
+
+
+<span class="pl">64</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-South 법인 · vcenter-eu-south-01">
+<button type="button" class="tw" aria-label="EU-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-South 법인</span>
+
+
+
+<span class="pl">58</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="MX-Central 법인 · vcenter-mx-central-01">
+<button type="button" class="tw" aria-label="MX-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">MX-Central 법인</span>
+
+
+
+<span class="pl">47</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="법인 미지정">
+<button type="button" class="tw" aria-label="법인 미지정 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #64748b"></span>
+
+
+
+
+
+<span class="nm">법인 미지정</span>
+
+
+
+<span class="pl">53</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>⑤ 법인 고르기로 한 법인만 볼 때</b>지금처럼 그 법인 것만 남습니다 — ‘서비스별’ 은 그 법인의 서비스(‘법인 N’ 글 없음), ‘법인별’ 은 그 법인의 vCenter · 폴더. 머리 오른쪽에 법인 이름.</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">5개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="10.Platform">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">10.Platform</span>
+
+
+
+<span class="pl">244</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="20.Commerce">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+
+
+<span class="pl">212</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="30.Data">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">30.Data</span>
+
+
+
+<span class="pl">146</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="40.Internal">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">40.Internal</span>
+
+
+
+<span class="pl">85</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="90.Sandbox">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+
+
+<span class="pl">49</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh sel" title="KR-Central 법인의 vCenter · 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">KR-Central 법인</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-01">
+<button type="button" class="tw" aria-label="vcenter-kr-central-01 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-01</span>
+
+
+
+<span class="pl">534</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="10.Platform">
+<button type="button" class="tw" aria-label="10.Platform 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">10.Platform</span>
+
+
+
+<span class="pl">148</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="20.Commerce">
+<button type="button" class="tw" aria-label="20.Commerce 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+
+
+<span class="pl">212</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="30.Data">
+<button type="button" class="tw" aria-label="30.Data 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">30.Data</span>
+
+
+
+<span class="pl">84</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="40.Internal">
+<button type="button" class="tw" aria-label="40.Internal 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">40.Internal</span>
+
+
+
+<span class="pl">57</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="90.Sandbox">
+<button type="button" class="tw" aria-label="90.Sandbox 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+
+
+<span class="pl">33</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-02">
+<button type="button" class="tw" aria-label="vcenter-kr-central-02 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-02</span>
+
+
+
+<span class="pl">147</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-dr">
+<button type="button" class="tw" aria-label="vcenter-kr-central-dr 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-dr</span>
+
+
+
+<span class="pl">55</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>⑥ 보기 = ‘물리 서버만’</b>지금처럼 수가 물리 서버 수로 바뀌고 칸 머리의 오른쪽 글이 ‘물리 서버’ 가 됩니다. 알약 모양은 같습니다.</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">물리 서버</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="20.Commerce">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+<span class="co">법인 9</span>
+
+<span class="pl">86</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="10.Platform">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">10.Platform</span>
+
+<span class="co">법인 12</span>
+
+<span class="pl">60</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="30.Data">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">30.Data</span>
+
+<span class="co">법인 7</span>
+
+<span class="pl">46</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="40.Internal">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">40.Internal</span>
+
+<span class="co">법인 11</span>
+
+<span class="pl">36</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="90.Sandbox">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+<span class="co">법인 6</span>
+
+<span class="pl">14</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="50.Analytics">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">50.Analytics</span>
+
+<span class="co">법인 3</span>
+
+<span class="pl">7</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="60.Media">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">60.Media</span>
+
+<span class="co">법인 2</span>
+
+<span class="pl">6</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh sel" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-Central 법인">
+<button type="button" class="tw" aria-label="KR-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">KR-Central 법인</span>
+
+
+
+<span class="pl">55</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-West 법인 · vcenter-eu-west-01">
+<button type="button" class="tw" aria-label="EU-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">EU-West 법인</span>
+
+
+
+<span class="pl">27</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-Central 법인 · vcenter-eu-central-01">
+<button type="button" class="tw" aria-label="EU-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-Central 법인</span>
+
+
+
+<span class="pl">24</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="IN-West 법인">
+<button type="button" class="tw" aria-label="IN-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">IN-West 법인</span>
+
+
+
+<span class="pl">19</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-East 법인 · vcenter-us-east-01">
+<button type="button" class="tw" aria-label="US-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-East 법인</span>
+
+
+
+<span class="pl">19</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-South 법인 · vcenter-ap-south-01">
+<button type="button" class="tw" aria-label="AP-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">AP-South 법인</span>
+
+
+
+<span class="pl">15</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Northeast 법인">
+<button type="button" class="tw" aria-label="AP-Northeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Northeast 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CN-North 법인 · vcenter-cn-north-01">
+<button type="button" class="tw" aria-label="CN-North 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CN-North 법인</span>
+
+
+
+<span class="pl">12</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-South 법인 · vcenter-kr-south-01">
+<button type="button" class="tw" aria-label="KR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">KR-South 법인</span>
+
+
+
+<span class="pl">11</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AP-Southeast 법인 · vcenter-ap-southeast-01">
+<button type="button" class="tw" aria-label="AP-Southeast 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Southeast 법인</span>
+
+
+
+<span class="pl">11</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-West 법인 · vcenter-us-west-01">
+<button type="button" class="tw" aria-label="US-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">US-West 법인</span>
+
+
+
+<span class="pl">11</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="US-Central 법인 · vcenter-us-central-01">
+<button type="button" class="tw" aria-label="US-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">US-Central 법인</span>
+
+
+
+<span class="pl">9</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="UK-South 법인 · vcenter-uk-south-01">
+<button type="button" class="tw" aria-label="UK-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">UK-South 법인</span>
+
+
+
+<span class="pl">7</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="AU-East 법인 · vcenter-au-east-01">
+<button type="button" class="tw" aria-label="AU-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">AU-East 법인</span>
+
+
+
+<span class="pl">7</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="BR-South 법인 · vcenter-br-south-01">
+<button type="button" class="tw" aria-label="BR-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">BR-South 법인</span>
+
+
+
+<span class="pl">6</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="PL-Central 법인 · vcenter-pl-central-01">
+<button type="button" class="tw" aria-label="PL-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">PL-Central 법인</span>
+
+
+
+<span class="pl">5</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CA-East 법인 · vcenter-ca-east-01">
+<button type="button" class="tw" aria-label="CA-East 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CA-East 법인</span>
+
+
+
+<span class="pl">5</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-South 법인 · vcenter-eu-south-01">
+<button type="button" class="tw" aria-label="EU-South 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">EU-South 법인</span>
+
+
+
+<span class="pl">4</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="MX-Central 법인 · vcenter-mx-central-01">
+<button type="button" class="tw" aria-label="MX-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">MX-Central 법인</span>
+
+
+
+<span class="pl">4</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="법인 미지정">
+<button type="button" class="tw" aria-label="법인 미지정 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #64748b"></span>
+
+
+
+
+
+<span class="nm">법인 미지정</span>
+
+
+
+<span class="pl">4</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>⑦ 읽지 못한 곳 · 일부만 읽은 수</b>읽지 못한 줄은 알약 없이 ‘—’ 와 노란 글(지금과 같음). 일부만 읽은 서비스의 수(지금은 점선 밑줄)는 점선 알약. <em>법인 네 곳만 추린 그림입니다.</em></div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">7개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="20.Commerce">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+<span class="co">법인 9</span>
+
+<span class="pl">1,214</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="10.Platform">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">10.Platform</span>
+
+<span class="co">법인 12</span>
+
+<span class="pl">842</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="30.Data">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">30.Data</span>
+
+<span class="co">법인 7</span>
+
+
+<span class="pl pt" title="법인 1곳 읽지 못함 — 그 몫은 이 수에 들어 있지 않습니다">655</span>
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="40.Internal">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">40.Internal</span>
+
+<span class="co">법인 11</span>
+
+<span class="pl">511</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="90.Sandbox">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+<span class="co">법인 6</span>
+
+<span class="pl">204</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="50.Analytics">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">50.Analytics</span>
+
+<span class="co">법인 3</span>
+
+<span class="pl">97</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="60.Media">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">60.Media</span>
+
+<span class="co">법인 2</span>
+
+<span class="pl">79</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">19곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-Central 법인">
+<button type="button" class="tw" aria-label="KR-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">KR-Central 법인</span>
+
+
+
+<span class="pl">736</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr sel" title="AP-Northeast 법인">
+<button type="button" class="tw" aria-label="AP-Northeast 법인 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">AP-Northeast 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="vcenter-ap-northeast-01">
+
+<span class="tw"></span>
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-ap-northeast-01</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="CN-North 법인 · vcenter-cn-north-01">
+<button type="button" class="tw" aria-label="CN-North 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">CN-North 법인</span>
+
+
+
+<span class="pl">166</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="법인 미지정">
+<button type="button" class="tw" aria-label="법인 미지정 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #64748b"></span>
+
+
+
+
+
+<span class="nm">법인 미지정</span>
+
+
+
+<span class="pl">53</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>⑧ 찾는 중 — 맨 위에 ‘서비스’ 묶음</b>찾은 것이 트리 자리에 나옵니다(지금과 같음). 지금은 폴더 · 장비만 찾습니다 — 서비스 이름도 함께 찾습니다(‘media’ 를 찾은 예).</div><div class="pane" style="height: 468px"><div class="ph"><span style="flex: 1 1 auto">찾은 것 6</span><span style="font-weight: 400; color: #8b9bb4">지우면 트리로 돌아갑니다</span></div><div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px"><div style="box-sizing: border-box; height: 30px; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: 600">서비스 1</div><div class="r sel" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">60.<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">Media</mark></span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">서비스 · 법인 2곳의 이름이 같은 폴더</span></span><span class="pl">79</span></div><div style="box-sizing: border-box; height: 30px; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: 600">폴더 2</div><div class="r" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">60.<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">Media</mark></span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">EU-West 법인 › vcenter-eu-west-01</span></span><span class="pl">46</span></div><div class="r" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">60.<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">Media</mark></span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">AP-South 법인 › vcenter-ap-south-01</span></span><span class="pl">33</span></div><div style="box-sizing: border-box; height: 30px; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: 600">장비 3</div><div class="r" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">euw-<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">media</mark>-enc-01</span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">EU-West 법인 › vcenter-eu-west-01 › 60.Media</span></span></div><div class="r" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">euw-<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">media</mark>-enc-02</span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">EU-West 법인 › vcenter-eu-west-01 › 60.Media</span></span></div><div class="r" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">aps-<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">media</mark>-cdn-01</span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">AP-South 법인 › vcenter-ap-south-01 › 60.Media</span></span></div></div></div></div>
+<div><div class="stc"><b>⑨ 법인 묶음이 없을 때</b>법인 목록을 읽지 못했거나 정하지 않았으면 vCenter 가 맨 위 줄입니다 — 둘째 머리는 ‘vCenter별’, 서비스의 ‘있는 곳’ 도 vCenter 수. 법인이 하나뿐인 포탈도 머리는 ‘vCenter별’ 입니다(서비스 줄은 지금처럼 ‘법인 1’).</div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">5개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="10.Platform">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">10.Platform</span>
+
+<span class="co">vCenter 4</span>
+
+<span class="pl">276</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="20.Commerce">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+<span class="co">vCenter 1</span>
+
+<span class="pl">212</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="30.Data">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #9887ef"></span>
+
+
+
+
+
+<span class="nm">30.Data</span>
+
+<span class="co">vCenter 3</span>
+
+<span class="pl">146</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="40.Internal">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">40.Internal</span>
+
+<span class="co">vCenter 2</span>
+
+<span class="pl">85</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r sv" title="90.Sandbox">
+
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+<span class="co">vCenter 3</span>
+
+<span class="pl">70</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln gh g2">
+
+<div class="r gh sel" title="vCenter › 폴더">
+<button type="button" class="tw" aria-label="vCenter별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+<span class="nm">vCenter별</span>
+
+
+<span class="cx">4곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-01">
+<button type="button" class="tw" aria-label="vcenter-kr-central-01 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-01</span>
+
+
+
+<span class="pl">534</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="10.Platform">
+<button type="button" class="tw" aria-label="10.Platform 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">10.Platform</span>
+
+
+
+<span class="pl">148</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="20.Commerce">
+<button type="button" class="tw" aria-label="20.Commerce 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">20.Commerce</span>
+
+
+
+<span class="pl">212</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="30.Data">
+<button type="button" class="tw" aria-label="30.Data 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">30.Data</span>
+
+
+
+<span class="pl">84</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="40.Internal">
+<button type="button" class="tw" aria-label="40.Internal 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">40.Internal</span>
+
+
+
+<span class="pl">57</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i><i class="g"></i>
+<div class="r " title="90.Sandbox">
+<button type="button" class="tw" aria-label="90.Sandbox 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+
+
+
+
+<span class="nm">90.Sandbox</span>
+
+
+
+<span class="pl">33</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-02">
+<button type="button" class="tw" aria-label="vcenter-kr-central-02 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-02</span>
+
+
+
+<span class="pl">147</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-kr-central-dr">
+<button type="button" class="tw" aria-label="vcenter-kr-central-dr 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-kr-central-dr</span>
+
+
+
+<span class="pl">55</span>
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r " title="vcenter-lab-01">
+<button type="button" class="tw" aria-label="vcenter-lab-01 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+<span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+
+
+
+<span class="nm">vcenter-lab-01</span>
+
+
+
+<span class="pl">53</span>
+
+
+</button>
+</div>
+</div>
+
+</div>
+</div></div>
+<div><div class="stc"><b>⑩ 가져온 것이 아직 없을 때</b>머리는 그대로 두고 그 아래에 지금 화면의 빈 글을 적습니다. 수는 읽어서 0 인 것이라 ‘0개’ · ‘0곳’ 입니다. <em>둘 다 편 그림입니다(처음에는 ‘서비스별’ 이 접혀 있습니다).</em></div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="이름이 같은 폴더를 모은 서비스">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">0개</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="en">이름이 같은 폴더를 모을 서비스가 없습니다</div>
+<div class="ln gh g2">
+
+<div class="r gh sel" title="vCenter › 폴더">
+<button type="button" class="tw" aria-label="vCenter별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+<span class="nm">vCenter별</span>
+
+
+<span class="cx">0곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="en">아직 가져온 폴더가 없습니다</div>
+</div>
+</div></div>
+<div><div class="stc"><b>⑪ 서비스를 알 수 없을 때</b>서비스가 하나도 없는데 값을 받지 못한 vCenter 가 있으면 ‘0개’ 가 아니라 ‘—’ 와 까닭(읽지 못함 · 첫 수집 전 · 수집 꺼짐 …)을 적습니다. 오른쪽 칸도 같은 말을 합니다. <em>둘 다 편 그림입니다.</em></div><div class="pane" style="height: 468px">
+<div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">VM</span></div>
+<div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
+
+<div class="ln gh g1">
+
+<div class="r gh" title="서비스를 알 수 없습니다 — vCenter 읽지 못함">
+<button type="button" class="tw" aria-label="서비스별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
+
+
+<span class="nm">서비스별</span>
+
+
+<span class="cx">—</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="en">서비스를 알 수 없습니다 — vCenter 읽지 못함</div>
+<div class="ln gh g2">
+
+<div class="r gh sel" title="법인 › vCenter › 폴더">
+<button type="button" class="tw" aria-label="법인별 접기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
+
+<button type="button" class="hit">
+
+
+
+
+<span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span>
+
+<span class="nm">법인별</span>
+
+
+<span class="cx">2곳</span>
+
+
+
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="KR-Central 법인">
+<button type="button" class="tw" aria-label="KR-Central 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #3b82f6"></span>
+
+
+
+
+
+<span class="nm">KR-Central 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+<div class="ln ">
+<i class="g0"></i>
+<div class="r cpr" title="EU-West 법인">
+<button type="button" class="tw" aria-label="EU-West 법인 펴기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m9 6 6 6-6 6"/></svg></button>
+
+<button type="button" class="hit">
+<span class="sq" style="background: #0d9488"></span>
+
+
+
+
+
+<span class="nm">EU-West 법인</span>
+<span class="w">읽지 못함</span>
+
+
+
+
+<span class="ds">—</span>
+</button>
+</div>
+</div>
+
+</div>
+</div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1860,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

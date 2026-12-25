@@ -81,7 +81,7 @@ function SumExtra({ d, r, busy, why }) {
 export function SubTable({ t, view, off, extras, narrow, tight, busy, data, tree, counts, countsWhy, faultWhy, onGo }) {
   const cols = useMemo(() => subColumns(t, { view, extras, narrow }), [t, view, extras, narrow]); const rows = useMemo(() => subRows(t, { view, off, counts }).map((r) => (r.k.at ? { ...r, at: placeOf(r.k.at, data, tree), place: placeOf(r.k.at, data, tree).text } : r)), [t, view, off, counts, data, tree]);
   const [list, sort, onSort] = useSorted(rows, subSort, cols.map((c) => c[0])); const mw = subMinWidth(t, { extras, narrow }); const [over, body] = useSnug(!tight && !mw, list, cols); const fit = (tight || over) && !mw;
-  if (!rows.length) return <div className="svp-em">{t.kind === 'svcAll' ? '이름이 같은 폴더를 모을 서비스가 없습니다' : `${t.word}${t.word === 'vCenter' ? ' 가' : '이'} 없습니다`}</div>;
+  if (!rows.length) return <div className="svp-em">{t.empty || `${t.word}${t.word === 'vCenter' ? ' 가' : '이'} 없습니다`}</div>;
   const gear = (r, g) => {
     const v = r[g]; const u = r[`${g}U`] || 0; const who = u > 0 ? `어느 ${g === 'st' ? '스토리지' : '네트워크 장비'}에 이어졌는지 알 수 없는 장비 ${int(u)}대` : '';
     if (v == null) return <No key={g} n title={r.k.off ? '읽지 못한 곳입니다' : issuesOf({ issue: counts?.[`${g}Issue`] }).join(' · ') || countsWhy || (counts ? who && `${who} — 이어진 것이 없다고 할 수 없습니다` : '세는 중입니다') || '알 수 없습니다'} />;

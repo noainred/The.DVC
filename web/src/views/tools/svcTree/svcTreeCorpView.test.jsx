@@ -1,5 +1,5 @@
 /**
- * 서비스 인벤토리 본 화면의 **그린 결과**(시안 docs/design/svc-inventory-vcenter-tree/Split*.dc.html · CorpPick — README 12 · 14 ~ 16절). 계산은 svcTreeSplit.test.js · svcTreeCorp.test.js 가 고정하고, 여기서는 그 값이 화면의 어느 칸에 어떤 글로 놓이는지 본다.
+ * 서비스 인벤토리 본 화면의 **그린 결과**(시안 docs/design/svc-inventory-vcenter-tree/Split*.dc.html · CorpPick — README 12 · 14 ~ 16절 · 왼쪽 칸은 docs/design/svc-inventory-tree — 한 트리). 계산은 svcTreeSplit.test.js · svcTreeCorp.test.js 가 고정하고, 여기서는 그 값이 화면의 어느 칸에 어떤 글로 놓이는지 본다.
  *   브라우저 없이 그린다(react-dom/server) — 누름 · 초점 · 스크롤 · 판 맞추기는 Chromium 으로 본다.
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -12,7 +12,8 @@ import * as T from './svcTreeText.js';
 import * as P from './svcTreeSplit.js';
 import { corpLayout, liveSel, carrySel, findQuery, csvQuery, emptyText } from './svcTreeCorp.js';
 import { CorpList, CorpButton } from './CorpPicker.jsx';
-import { TreeList, ServiceList, FoundList, HEIGHT, stepOf, rowTops, windowOf, paneHead } from './TreeBody.jsx';
+import { NavTree, FoundList, HEIGHT, stepOf, rowTops, windowOf, paneHead, navItems, jumpTop, anchorOf, underOf } from './TreeBody.jsx';
+const { GROUP_EMPTY } = P;
 import { Tiles, ShareBar, SubTable, DeviceTable, Crumbs, Title, Bad, Detail, isLater, isFresh } from './Detail.jsx';
 import { GearTab, GearSection, GearTable } from './Links.jsx';
 
@@ -71,31 +72,125 @@ describe('오른쪽 칸의 제목 · 요약 · 막대(결정 67 ~ 69)', () => {
   it('일부만 읽은 법인 — 읽은 곳의 합과 노란 글', () => { const d = make([['KR', [V('a', 4), V('b', 4, { state: 'unread' })]], ['US', [V('c', 4)]]]); const s = top(d, C('c0')); expect(text(s.title)).toBe('KR 법인 vCenter 2곳 · vCenter 2곳 중 1곳 읽지 못함'); expect(s.title).toContain('class="y"'); expect(text(s.tiles)).toMatch(/^VM 4 /); });
 });
 
-describe('왼쪽 칸(결정 48 · 63 ~ 66)', () => {
-  const list = (data, opened, o = {}) => { const { tree } = at(data); const rows = T.visibleRows(tree, { opened: new Set(opened), view: o.view || 'all' }); return html(TreeList, { rows, sel: '', view: 'all', off: true, scope: '', keep: '', empty: '', onSelect: no, onToggle: no, ...o }); };
-  const lines = (s) => s.split('<div class="svp-ln">').slice(1).map(text);
-  it('이름과 수 하나 — 합친 줄은 법인 이름 · 고른 줄만 aria-current · 펴는 단추에 이름과 상태', () => {
-    const s = list(DATA, [C('c0')], { sel: id('kr1', '') }); expect(lines(s)).toEqual(['KR 법인 60', 'vcenter-kr1 40', 'vcenter-kr2 20', 'US 법인 30', '법인 미지정 10']); expect(s.match(/aria-current="true"/g)).toHaveLength(1); expect(s).toContain('aria-label="KR 법인 접기" aria-expanded="true"'); expect(s).toContain('aria-label="vcenter-kr1 펴기" aria-expanded="false"'); expect(s).toContain('title="US 법인 · vcenter-us1"');
+/** 한 트리를 그린다 — o.open 편 묶음(없으면 처음 모습: 법인별만) · o.key 고른 줄의 열쇠 · o.pick 고른 법인. */
+const nav = (data, opened = [], o = {}) => { const x = at(data, '', { pick: o.pick }); const rows = T.visibleRows(x.tree, { opened: new Set(opened), view: o.view || 'all' }); return html(NavTree, { heads: P.groupHeads(x.lay, x.svcs), open: o.open || ['corp'], svcs: x.svcs, rows, pick: o.key || 'h:corp', view: o.view || 'all', off: true, scope: '', keep: '', onHead: no, onFold: no, onSvc: no, onSelect: no, onToggle: no }); };
+const lineOf = (s) => s.split(/<div class="svp-ln[^"]*">/).slice(1); const lines = (s) => lineOf(s).map(text); const svcLines = (s) => lineOf(s).filter((x) => x.includes('class="svp-r sv')).map(text);
+
+describe('왼쪽 칸 — 한 트리(시안 svc-inventory-tree · 결정 48 · 63 ~ 66)', () => {
+  it('이름과 수 하나(알약) — 합친 줄은 법인 이름 · 고른 줄만 aria-current · 펴는 단추에 이름과 상태', () => {
+    const s = nav(DATA, [C('c0')], { key: `n:${id('kr1', '')}` }); expect(lines(s)).toEqual(['법인별 2곳', 'KR 법인 60', 'vcenter-kr1 40', 'vcenter-kr2 20', 'US 법인 30', '법인 미지정 10']); expect(s.match(/aria-current="true"/g)).toHaveLength(1); expect(s).toContain('aria-label="KR 법인 접기" aria-expanded="true"'); expect(s).toContain('aria-label="vcenter-kr1 펴기" aria-expanded="false"'); expect(s).toContain('title="US 법인 · vcenter-us1"');
+    expect(s, '수는 알약').toContain('<span class="svp-vn">60</span>'); expect(s.match(/class="svp-r sel"/g), '고른 줄 하나만 파랗다').toHaveLength(1); expect(s).toContain('role="region" aria-label="탐색"');
   });
-  it("못 읽은 곳은 '—' 와 노란 글 — 법인 줄과 그 vCenter 줄 둘 다", () => { const d = make([['KR', [V('a', 4), V('b', 4, { state: 'unread' })]], ['AP', [V('c', 4, { state: 'unread' })]]]); expect(lines(list(d, [C('c0'), C('c1')]))).toEqual(['KR 법인 1곳 읽지 못함 4', 'vcenter-a 4', 'vcenter-b 읽지 못함 —', 'AP 법인 읽지 못함 —', 'vcenter-c 읽지 못함 —']); });
-  it('빈 목록에는 까닭을 적는다', () => { expect(text(list(make([]), [], { empty: '아직 가져온 폴더가 없습니다' }))).toBe('아직 가져온 폴더가 없습니다'); });
-  it('서비스 목록 — 있는 법인 수와 VM 수, 한 법인을 고른 동안에는 법인 수가 없다', () => {
-    const svc = (pick) => { const { svcs } = at(SVC, '', { svc: '', pick }); return html(ServiceList, { svcs, sel: 'web', view: 'all', off: true, scope: '', keep: '', empty: '', onSelect: no }); }; const row = (s) => s.split('<div class="svp-r').slice(1).map((x) => text(`<${x}`)); expect(row(svc(null))).toEqual(['Web 법인 2 60', 'DB 법인 1 35']); expect(row(svc('c0'))).toEqual(['Web 40', 'DB 35']); expect(svc(null)).toMatch(/svp-r sv sel/);
+  it('묶음 머리 아래의 줄은 첫 칸(g0) 하나에 깊이만큼의 칸 — 머리에는 칸이 없다', () => {
+    const cols = lineOf(nav(SVC, [C('c0'), id('kr1', '')], { open: ['svc', 'corp'] })).map((x) => [(x.match(/<i class="g0"/g) || []).length, (x.match(/<i aria-hidden="true">/g) || []).length]);
+    expect(cols).toEqual([[0, 0], [1, 0], [1, 0], [0, 0], [1, 0], [1, 1], [1, 2], [1, 1], [1, 0], [1, 0]]);
+  });
+  it("못 읽은 곳은 알약 없이 '—' 와 노란 글 — 법인 줄과 그 vCenter 줄 둘 다", () => { const d = make([['KR', [V('a', 4), V('b', 4, { state: 'unread' })]], ['AP', [V('c', 4, { state: 'unread' })]]]); const s = nav(d, [C('c0'), C('c1')]); expect(lines(s)).toEqual(['법인별 2곳', 'KR 법인 1곳 읽지 못함 4', 'vcenter-a 4', 'vcenter-b 읽지 못함 —', 'AP 법인 읽지 못함 —', 'vcenter-c 읽지 못함 —']); expect(s.match(/<span class="svp-ds">—<\/span>/g)).toHaveLength(3); expect(s.match(/class="svp-vn"/g)).toHaveLength(2); });
+  it('머리 — 첫 머리와 둘째 머리의 붙는 자리가 다르다 · 화살표에 이름과 상태 · 접은 묶음의 줄은 그리지 않는다', () => {
+    const s = nav(SVC, [], { open: ['corp'] }); expect(lines(s)).toEqual(['서비스별 2개', '법인별 2곳', 'KR 법인 60', 'US 법인 30', '법인 미지정 10']); expect(s).toContain('<div class="svp-ln gh g1"><div class="svp-r gh"'); expect(s).toContain('<div class="svp-ln gh g2"><div class="svp-r gh sel"');
+    expect(s).toContain('aria-label="서비스별 펴기" aria-expanded="false"'); expect(s).toContain('aria-label="법인별 접기" aria-expanded="true"'); expect(s).toMatch(/<button type="button" class="nm" aria-current="true" title="법인 › vCenter › 폴더">법인별<\/button><span class="cx">2곳<\/span>/);
+    expect(lines(nav(SVC, [], { open: [] })), '둘 다 접음').toEqual(['서비스별 2개', '법인별 2곳']); expect(lines(nav(SVC, [], { open: ['svc'], key: 'h:svc' }))).toEqual(['서비스별 2개', 'Web 법인 2 60', 'DB 법인 1 35', '법인별 2곳']);
+    const one = nav(DATA, []); expect(one, '머리가 하나뿐이면 그것이 첫 머리 자리에 붙는다').toContain('<div class="svp-ln gh g1"><div class="svp-r gh sel"'); expect(one).not.toContain('gh g2');
+  });
+  it('머리의 그림 — 서비스별 · 법인별 · vCenter별', () => { const pathOf = (s) => lineOf(s).filter((x) => x.includes('svp-r gh')).map((x) => x.match(/<span class="svp-gi"><svg[^>]*width="15" height="15"[^>]*stroke-width="1.8"[^>]*>(.*?)<\/svg>/)?.[1].slice(0, 22)); expect(pathOf(nav(SVC, []))).toEqual(['<path d="m12 3 9 5-9 5', '<path d="M4 21V5a2 2 0']); expect(pathOf(nav(make([['', [V('a', 1)]]]), []))).toEqual(['<rect x="3" y="4" widt']); });
+  it('빈 묶음에는 머리 아래에 까닭을 적는다 — 머리의 수는 읽어서 0', () => {
+    expect(text(nav(make([]), []))).toBe('vCenter별 0곳 아직 가져온 폴더가 없습니다'); const d = { ...make([]), svcs: { by: 'vc', list: [] } }; expect(text(nav(d, [], { open: ['svc', 'corp'] }))).toBe(`서비스별 0개 ${GROUP_EMPTY.svc} vCenter별 0곳 ${GROUP_EMPTY.corp}`); expect(nav(d, [], { open: ['svc', 'corp'] }).match(/class="svp-en"/g)).toHaveLength(2); expect(text(nav(d, [], { open: [] })), '접으면 글도 없다').toBe('서비스별 0개 vCenter별 0곳');
+  });
+  it('서비스 줄 — 있는 법인 수와 VM 수, 한 법인을 고른 동안에는 법인 수가 없다 · 머리 오른쪽에 그 법인의 이름', () => {
+    const both = { open: ['svc', 'corp'], key: 's:web' }; const s = nav(SVC, [], both); expect(svcLines(s)).toEqual(['Web 법인 2 60', 'DB 법인 1 35']); expect(s).toMatch(/svp-r sv sel/); expect(s.match(/aria-current="true"/g), '고른 줄은 트리에 하나').toHaveLength(1); expect(s).toContain('<span class="svp-co" title="법인 2곳에 있습니다">법인 2</span>');
+    const k = nav(SVC, [], { ...both, pick: 'c0' }); expect(svcLines(k)).toEqual(['Web 40', 'DB 35']); expect(lines(k).filter((x) => x.includes('별 '))).toEqual(['서비스별 2개', '법인별 KR 법인']); expect(k).not.toContain('svp-co');
+  });
+  it('줄 목록 — 머리의 순번(늘 그린다)과 줄마다의 높이', () => {
+    const x = at(SVC); const heads = P.groupHeads(x.lay, x.svcs); const rows = T.visibleRows(x.tree, { opened: new Set(), view: 'all' }); const n = navItems({ heads, open: ['svc', 'corp'], svcs: x.svcs, rows });
+    expect(n.items.map((i) => i.key)).toEqual(['h:svc', 's:web', 's:db', 'h:corp', `n:${C('c0')}`, `n:${id('us1', '')}`, `n:${C('*none')}`]); expect(n.pins).toEqual([0, 3]); expect(n.heights).toEqual([HEIGHT.head, HEIGHT.row, HEIGHT.row, HEIGHT.head + HEIGHT.gap, HEIGHT.row, HEIGHT.row, HEIGHT.row]);
+    const shut = navItems({ heads, open: [], svcs: x.svcs, rows }); expect([shut.items.map((i) => i.key), shut.pins]).toEqual([['h:svc', 'h:corp'], [0, 1]]); const none = navItems({ heads, open: ['svc', 'corp'], svcs: { ...x.svcs, rows: [] }, rows: [] }); expect(none.items.map((i) => i.key)).toEqual(['h:svc', 'e:svc', 'h:corp', 'e:corp']); expect(none.heights[1]).toBe(HEIGHT.note);
   });
   it('찾은 것 — 맞은 글을 표시하고 경로를 아래에 · 폴더를 모르는 장비는 그렇게 말한다', () => {
-    const { tree } = at(DATA); const found = P.foundItems(tree, 'plat', { n: 3, devs: [{ key: 'v', t: 'vm', n: 'platform-1', vc: 'kr1', k: 'f:1' }, { key: 'x', t: 'bm', n: 'plat-2', vc: 'zz', k: '' }] }); const s = html(FoundList, { found, word: 'plat', sel: '', dev: 'v', keep: '', empty: '', onPick: no });
+    const { tree } = at(DATA); const found = P.foundItems(tree, 'plat', { n: 3, devs: [{ key: 'v', t: 'vm', n: 'platform-1', vc: 'kr1', k: 'f:1' }, { key: 'x', t: 'bm', n: 'plat-2', vc: 'zz', k: '' }] }); const s = html(FoundList, { found, word: 'plat', pick: 'h:corp', dev: 'v', keep: '', empty: '', onPick: no });
     expect(s).toContain('A.<mark>Plat</mark>form'); expect(s).toContain('이 장비가 든 폴더를 찾지 못했습니다'); expect(text(s)).toContain('장비 3'); expect(text(s)).toContain('… 외 1대'); expect(s.match(/aria-current="true"/g), '고른 장비 한 줄만').toHaveLength(1); expect(s.slice(s.indexOf('aria-current="true"'))).toMatch(/^aria-current="true" title="platform-1/);
+    expect(s, '찾은 폴더의 수도 알약').toMatch(/<span class="svp-vn">\d+<\/span>/);
   });
-  it('머리글', () => { const { lay, svcs } = at(SVC); const p = (o) => paneHead({ by: 'corp', word: '', found: null, lay, svcs, view: 'all', ...o }); expect(p({})).toEqual(['법인 · vCenter · 폴더', 'VM']); expect(p({ view: 'bm' })[1]).toBe('물리 서버'); expect(p({ by: 'svc' })[0]).toBe('서비스 — 이름이 같은 폴더를 모음'); expect(p({ word: 'x', found: { items: [1], n: 7 } })).toEqual(['찾은 것 7', '지우면 폴더 구조로 돌아갑니다']); expect(p({ by: 'svc', word: 'x', found: { items: [] } })).toEqual(['찾은 것', '지우면 서비스 목록으로 돌아갑니다']); });
+  it('찾은 것 맨 위의 서비스 묶음 — 고른 서비스 한 줄만 표시 · 일부만 읽은 수는 점선 알약', () => {
+    const none = { id: '*none', label: '법인 미지정', none: true, s: st(9), at: [['lab', 'f:1']] }; const bad = { id: 'c1', label: 'US 법인', bad: true, st: 'pending', s: st(0), at: [['us1', 'f:1']] }; const d = { ...DATA, svcs: { by: 'corp', list: [{ id: 'plat', n: 'A.Platform', s: st(49), corps: [{ id: 'c0', label: 'KR 법인', s: st(40), at: [['kr1', 'f:1']] }, bad, none] }] } };
+    const { tree, svcs } = at(d); const found = P.foundItems(tree, 'plat', null, { svcs }); const f = (o) => html(FoundList, { found, word: 'plat', pick: 'h:corp', dev: '', keep: '', empty: '', onPick: no, ...o }); const s = f({ pick: 's:plat' });
+    expect(text(s)).toMatch(/^서비스 1 A\. Plat form 서비스 · 법인 2곳 · 법인 미지정의 이름이 같은 폴더 49 폴더 4 /); expect(s.match(/aria-current="true"/g)).toHaveLength(1); expect(s.match(/svp-r fr sel/g)).toHaveLength(1); expect(s).toMatch(/<span class="svp-vn pt" title="[^"]* — 그 몫은 이 수에 들어 있지 않습니다">49<\/span>/);
+    expect(f({ pick: `n:${id('kr1', 'f:1')}` }).match(/aria-current="true"/g), '폴더를 고르면 폴더 줄만').toHaveLength(1); expect(f({ pick: `n:${id('kr1', 'f:1')}` }).indexOf('svp-r fr sel')).toBeGreaterThan(s.indexOf('svp-r fr sel')); expect(f({}).match(/aria-current="true"/g), '머리를 고른 동안에는 표시가 없다').toBe(null);
+  });
+  it('머리글 — 무엇이 든 트리인지는 묶음 머리가 말한다', () => { const p = (o) => paneHead({ word: '', found: null, view: 'all', ...o }); expect(p({})).toEqual(['탐색', 'VM']); expect(p({ view: 'bm' })).toEqual(['탐색', '물리 서버']); expect(p({ word: 'x', found: { items: [1], n: 7 } })).toEqual(['찾은 것 7', '지우면 트리로 돌아갑니다']); expect(p({ word: 'x', found: { items: [] } })).toEqual(['찾은 것', '지우면 트리로 돌아갑니다']); });
+});
+
+describe('붙는 머리 — 누른 뒤의 스크롤 · 가리는 높이', () => {
+  // 서비스별(34) + 서비스 7줄 + 법인별(위 틈 2 + 34) + 법인 쪽 30줄 · 목록의 위 여백 6px
+  const K = (heights, pins, keys) => ({ heights, pins, tops: rowTops(heights), items: heights.map((_, i) => ({ key: keys[i], ...(pins.includes(i) ? { head: {} } : {}) })) });
+  const S = Array.from({ length: 7 }, (_, i) => `s${i}`); const N = Array.from({ length: 30 }, (_, i) => `n${i}`);
+  const both = K([34, ...Array(7).fill(32), 36, ...Array(30).fill(32)], [0, 8], ['h:svc', ...S, 'h:corp', ...N]); const y2 = 6 + 34 + 7 * 32 + 2;   // y2 = 둘째 머리의 제자리
+  const shut1 = K([34, 36, ...Array(30).fill(32)], [0, 1], ['h:svc', 'h:corp', ...N]); const shut2 = K([34, ...Array(7).fill(32), 36], [0, 8], ['h:svc', ...S, 'h:corp']);   // 서비스별을 접은 뒤 · 법인별을 접은 뒤
+  const J = (o, k = both) => jumpTop({ ...k, h: 400, was: true, ...o });
+  it('② 펴 있던 묶음의 글 — 그 묶음의 줄이 한 줄도 보이지 않을 때만 옮긴다(보던 자리를 잃지 않는다)', () => {
+    expect(J({ at: 0, open: true, top: 600 }), '법인 쪽을 깊이 내려가 있을 때의 서비스별 → 맨 위').toBe(0); expect(J({ at: 0, open: true, top: 0 }), '줄이 보이면 그대로').toBe(null); expect(J({ at: 0, open: true, top: 190 }), '서비스 줄이 아직 한 줄 보인다').toBe(null); expect(J({ at: 0, open: true, top: 240 }), '머리에 가려 한 줄도 안 보인다').toBe(0);
+    expect(J({ at: 8, open: true, top: 0, h: 200 }), '바닥에 붙은 법인별 → 첫 머리 바로 아래로').toBe(y2 - 34); expect(J({ at: 8, open: true, top: y2 - 34, h: 200 }), '옮긴 뒤에는 그대로').toBe(null); expect(J({ at: 8, open: true, top: 900 }), '그 묶음 안을 보고 있으면 그대로').toBe(null);
+    expect(J({ at: 8, open: true, top: 0, h: y2 + 34 + 31 }), '제자리에 있어도 아래로 한 줄이 안 보이면 옮긴다').toBe(y2 - 34); expect(J({ at: 8, open: true, top: 0, h: y2 + 34 + 32 })).toBe(null);
+    // 붙은 머리가 가리는 몫은 보이는 것으로 치지 않는다 — 위에 붙은 이 머리(34) · 그 위의 머리들 · 바닥에 붙은 다음 머리(34)
+    expect(J({ at: 0, open: true, top: 215 }), '남은 49px 중 34px 는 붙은 머리 밑').toBe(0); expect(J({ at: 0, open: true, top: 0, h: 100 }), '칸이 낮아 줄이 바닥의 머리 밑에만 있다').toBe(0); expect(J({ at: 0, open: true, top: 0, h: 106 })).toBe(null);
+    expect(J({ at: 8, open: true, top: 1190 }), '둘째 묶음은 머리 둘(68px) 밑').toBe(y2 - 34); expect(J({ at: 8, open: true, top: 1160 })).toBe(null);
+  });
+  it('① 방금 편 묶음 — 첫 줄이 온전히 보이지 않으면 처음부터 보이게(그 자리에 우연히 온 가운데 줄을 세지 않는다)', () => {
+    const O = (o, k = both) => J({ open: true, was: false, ...o }, k);
+    expect(O({ at: 0, top: 0 }), '첫 줄이 보인다').toBe(null); expect(O({ at: 0, top: 6 }), '머리가 막 제자리').toBe(null); expect(O({ at: 0, top: 7 }), '머리가 붙어 첫 줄이 1px 가렸다').toBe(0);
+    expect(O({ at: 0, top: 190 }), '펴 있던 묶음이라면 그대로였을 자리 — 편 순간에는 첫 줄로').toBe(0); expect(O({ at: 0, top: 600 }), '법인 쪽을 보다가 서비스별을 폈다').toBe(0);
+    expect(O({ at: 0, top: 0, h: 105 }), '칸이 낮아 첫 줄이 바닥의 머리에 걸린다').toBe(0); expect(O({ at: 0, top: 0, h: 106 })).toBe(null);
+    expect(O({ at: 8, top: 0, h: 200 }), '바닥에 붙은 법인별을 폈다').toBe(y2 - 34); expect(O({ at: 8, top: y2 - 34, h: 200 }), '머리가 제자리 · 첫 줄이 그 아래').toBe(null); expect(O({ at: 8, top: y2 - 33, h: 200 })).toBe(y2 - 34);
+    expect(O({ at: 8, top: 900 }), '묶음 가운데 — 편 순간에는 첫 줄로(②와 다르다)').toBe(y2 - 34); expect(O({ at: 8, top: 0, h: y2 + 34 + 31 }), '첫 줄이 칸 아래로 잘린다').toBe(y2 - 34); expect(O({ at: 8, top: 0, h: y2 + 34 + 32 })).toBe(null);
+    const note = K([34, 46, 36, 32], [0, 2], ['h:svc', 'e:svc', 'h:corp', 'n0']); expect(O({ at: 0, top: 0 }, note), '빈 글도 줄이다').toBe(null); expect(O({ at: 0, top: 30 }, note)).toBe(0);
+  });
+  it('③ 방금 접은 묶음 — 누르는 순간 보던 줄이 남아 있으면 그 줄을 제자리에, 사라졌으면 그 머리의 제자리로', () => {
+    const F = (o, k, top) => J({ open: false, was: true, ...o, before: top == null ? null : { ...both, top } }, k);
+    // 법인 쪽을 보다가 위에 붙은 '서비스별' 을 접는다 — 보던 줄은 그대로다(서비스 7줄 = 224px 만큼 당긴다). 잘린 scrollTop(지금 값)이 아니라 누르기 전의 자리로 센다
+    expect(anchorOf({ ...both, top: 513 })).toBe(17); expect(both.items[17].key).toBe('n8'); expect(F({ at: 0, top: 513 }, shut1, 513), '보던 줄 n8 이 같은 자리에').toBe(513 - 7 * 32); expect(F({ at: 0, top: 380 }, shut1, 900), '지금 값이 잘려 있어도').toBe(900 - 224);
+    expect(F({ at: 0, top: 289 }, shut1, 513), '이미 그 자리면 그대로').toBe(null);
+    // 접은 묶음의 줄을 보고 있었으면 그 줄은 사라졌다 — 머리의 제자리(첫 머리는 맨 위)
+    expect(anchorOf({ ...both, top: 100 })).toBe(3); expect(F({ at: 0, top: 100 }, shut1, 100)).toBe(0); expect(F({ at: 0, top: 0 }, shut1, 0)).toBe(0);
+    // 바닥에 붙은 '법인별' 을 접는다 — 보던 서비스 줄이 그대로라 움직이지 않는다 · 법인 쪽을 보다가 접었으면 그 머리의 제자리(브라우저가 끝에 맞춰 자른다)
+    expect(F({ at: 8, top: 0, h: 200 }, shut2, 0)).toBe(null); expect(F({ at: 8, top: 100, h: 200 }, shut2, 100)).toBe(null); expect(F({ at: 8, top: 60 }, shut2, 900)).toBe(y2 - 34);
+    expect(F({ at: 0, top: 513 }, shut1, null), '누른 자리를 모르면 그대로').toBe(null); expect(anchorOf({ ...K([34], [0], ['h:svc']), top: 0 }), '줄이 없다').toBe(-1);
+    // 위에 붙은 머리 밑에 가린 줄은 보던 줄이 아니다 — 아래 끝이 머리 밑으로 나온 첫 줄
+    expect(anchorOf({ ...both, top: 0 })).toBe(1); expect(anchorOf({ ...both, top: 37 }), 's0 이 머리 밑으로 1px 나와 있다').toBe(1); expect(anchorOf({ ...both, top: 38 }), 's0 은 머리에 다 가렸다').toBe(2); expect(anchorOf({ ...both, top: y2 - 34 }), '둘째 머리가 막 붙었다 — 그 아래 첫 줄').toBe(9);
+  });
+  it('머리가 하나뿐일 때 · 머리가 아닌 순번', () => { const one = K([34, ...Array(40).fill(32)], [0], ['h:corp', ...Array.from({ length: 40 }, (_, i) => `n${i}`)]); expect(J({ at: 0, open: true, top: 700 }, one), '묶음 안을 보고 있다').toBe(null); expect(J({ at: 0, open: true, was: false, top: 700 }, one), '방금 폈다').toBe(0); expect(J({ at: 0, open: false, top: 0, before: { ...one, top: 700 } }, K([34], [0], ['h:corp']))).toBe(0); expect(J({ at: 3, open: true, top: 700 })).toBe(null); expect(J({ at: -1, open: true, top: 0 })).toBe(null); });
+  it('줄을 가릴 수 있는 붙은 머리의 높이 — 위의 머리들은 위에, 아래의 머리는 바닥에', () => { expect(underOf([0, 8], 3)).toEqual([34, 34]); expect(underOf([0, 8], 12)).toEqual([68, 0]); expect(underOf([0], 5)).toEqual([34, 0]); expect(HEIGHT.head).toBe(34); });
+  it('키보드 초점이 붙은 머리 밑으로 들어가지 않게 — 여백은 줄의 단추에(칸에 주면 붙은 머리에 초점이 갈 때 목록이 움직인다) · 머리 수만큼 · 찾은 것 목록에는 없다', () => {
+    expect(nav(SVC, [])).toMatch(/class="svp-sc svp-ls" style="[^"]*--pt:72px;--pb:38px"/); expect(nav(DATA, []), '머리가 하나').toMatch(/--pt:38px;--pb:0px"/);
+    const found = P.foundItems(at(DATA).tree, 'plat', null, {}); expect(html(FoundList, { found, word: 'plat', pick: '', dev: '', keep: '', empty: '', onPick: no })).not.toContain('--pt');
+    const css = read('svcTreeSplit.css'); expect(css).toContain('\n.svp-ln:not(.gh) button { scroll-margin: var(--pt, 0px) 0 var(--pb, 0px); }'); expect(css.replace(/\/\*[\s\S]*?\*\//g, ''), '칸에는 여백을 주지 않는다').not.toMatch(/scroll-padding/); expect(read('TreeBody.jsx').replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '')).not.toMatch(/scrollPadding/);
+    // 스크롤 칸의 초점 테두리는 붙는 머리(z-index 2)보다 위에 — 왼쪽 칸 전체에 덧그린다
+    expect(css).toMatch(/\.svp-left:has\(> \.svp-ls:focus-visible\)::after \{[^}]*z-index: 3;[^}]*pointer-events: none; \}/); expect(css).toMatch(/\n\.svp-ln\.gh \{[^}]*z-index: 2;/); expect(css).toContain('@supports selector(:has(*))');
+  });
+  it('줄의 마우스 글은 줄 전체에 — 이름 밖(그림 · 수 · 옆글)에 올려도 나온다(시안의 줄 틀과 같다)', () => {
+    const s = nav(SVC, [], { open: ['svc', 'corp'] }); expect(s).toContain('<div class="svp-r gh" title="이름이 같은 폴더를 모은 서비스">'); expect(s).toContain('<div class="svp-r gh sel" title="법인 › vCenter › 폴더">'); expect(s).toContain('<div class="svp-r sv" title="Web">'); expect(s).toMatch(/<div class="svp-r cpr" title="KR 법인[^"]*">/);
+  });
+  it('오른쪽 표의 빈 글도 같은 판정을 읽는다 — 서비스를 알 수 없으면 없다고 하지 않는다(왼쪽은 — 인데 오른쪽은 0개 · 없습니다 였다 — 점검 2026-12-26)', () => {
+    const lost = { ...DATA, vcs: DATA.vcs.map((v) => ({ ...v, state: 'unread', rows: [] })), svcs: { by: 'corp', list: [] } }; const x = at(lost, '', { svc: '' }); expect(x.t.kind).toBe('svcAll');
+    const draw = (d) => html(SubTable, { t: at(d, '', { svc: '' }).t, view: 'all', off: true, extras: [], narrow: false, tight: false, busy: false, data: d, tree: at(d).tree, counts: null, countsWhy: '', faultWhy: '', onGo: no });
+    expect(draw(lost)).toBe('<div class="svp-em">서비스를 알 수 없습니다 — vCenter 읽지 못함</div>'); const zero = { ...DATA, svcs: { by: 'corp', list: [] } }; expect(draw(zero), '다 읽었는데 없으면 없다').toBe(`<div class="svp-em">${GROUP_EMPTY.svc}</div>`);
+    const none = make([]); expect(html(SubTable, { t: at(none).t, view: 'all', off: true, extras: [], narrow: false, tight: false, busy: false, data: none, tree: at(none).tree, counts: null, countsWhy: '', faultWhy: '', onGo: no }), '다른 대상의 빈 글은 그대로').toBe('<div class="svp-em">vCenter 가 없습니다</div>');
+  });
+  it('빈 묶음의 글은 머리가 정한다 — 서비스를 알 수 없을 때는 까닭', () => {
+    const lost = { ...DATA, vcs: DATA.vcs.map((v) => ({ ...v, state: 'unread', rows: [] })), svcs: { by: 'corp', list: [] } }; const s = nav(lost, [], { open: ['svc', 'corp'] }); expect(s).toContain('<div class="svp-en" title="서비스를 알 수 없습니다 — vCenter 읽지 못함">서비스를 알 수 없습니다 — vCenter 읽지 못함</div>'); expect(s).toMatch(/서비스별<\/button><span class="cx">—<\/span>/); expect(s).not.toContain('0개');
+  });
 });
 
 describe('줄이 아주 많을 때의 자리', () => {
-  it('높이는 모양 규칙과 같다', () => { const css = read('svcTreeSplit.css'); const px = (re) => Number(css.match(re)[1]); expect(HEIGHT).toEqual({ row: px(/\n\.svp-r \{[^}]*height: (\d+)px/), find: px(/\n\.svp-r\.fr \{ height: (\d+)px/), title: px(/\n\.svp-gt \{ height: (\d+)px/) }); expect(css, '목록의 위 여백 — 고른 줄을 맞출 때 더한다').toMatch(/\n\.svp-ls \{[^}]*padding: 6px /); expect(read('TreeBody.jsx')).toContain('n.tops[n.at] + 6'); });
+  it('높이는 모양 규칙과 같다', () => { const css = read('svcTreeSplit.css'); const px = (re) => Number(css.match(re)[1]); expect(HEIGHT).toEqual({ row: px(/\n\.svp-r \{[^}]*height: (\d+)px/), find: px(/\n\.svp-r\.fr \{ height: (\d+)px/), title: px(/\n\.svp-gt \{ height: (\d+)px/), head: px(/\n\.svp-r\.gh \{ height: (\d+)px/), gap: px(/\n\.svp-ln\.g2 \{[^}]*margin-top: (\d+)px/), note: px(/\n\.svp-en \{ box-sizing: border-box; height: (\d+)px/) }); expect(px(/\n\.svp-ln\.g2 \{ top: (\d+)px/), '둘째 머리가 붙는 자리 = 첫 머리의 높이 − 위 여백').toBe(HEIGHT.head - 6); expect(css).toMatch(/\n\.svp-ln\.g1 \{ top: -6px; \}/); expect(css).toMatch(/\n\.svp-ln\.g2 \{[^}]*bottom: -6px/); expect(css, '목록의 위 여백 — 고른 줄을 맞출 때 더한다').toMatch(/\n\.svp-ls \{[^}]*padding: 6px /); expect(read('TreeBody.jsx')).toContain('n.tops[n.at] + PAD'); });
   it('보이는 곳의 새 값은 갱신 함수 밖에서 한 번만 만든다 — 안에서 만들면 스크롤 직후에 펼 때 다시 그리기가 끝없이 되풀이되어 화면이 오류로 바뀐다(v3.122.0 까지의 결함 · 브라우저에서 재현)', () => {
     const calls = [...read('TreeBody.jsx').matchAll(/setWin\(\((\w+)\) => ([^;]*)\);/g)]; expect(calls).toHaveLength(1); expect(calls[0][2], '갱신 함수는 화면을 읽지도, 새 객체를 만들지도 않는다').not.toMatch(/[{}]|el\./); expect(calls[0][2]).toMatch(/\? w : next\)$/);
   });
   it('보이는 곳과 위아래 16줄 — 처음 · 가운데 · 끝을 넘어서도 빈 구간이 없다', () => { const tops = rowTops(new Array(500).fill(34)); expect(tops).toHaveLength(501); expect(tops.at(-1)).toBe(17000); expect(windowOf(tops, 0, 300)).toEqual([0, 25]); expect(windowOf(tops, 3400, 340)).toEqual([84, 127]); expect(windowOf(tops, 1e6, 300)).toEqual([484, 500]); expect(windowOf([0], 0, 300)).toEqual([0, 0]); expect(rowTops([30, 46, 32])).toEqual([0, 30, 76, 108]); expect(rowTops([])).toEqual([0]); });
-  it('수천 줄이어도 보이는 곳만 그린다', () => { const big = make([['KR', [V('a', 1, { rows: Array.from({ length: 3000 }, (_, i) => ({ k: `f:${i}`, p: '', d: 1, n: `F${i}`, s: st(1) })) })]], ['US', [V('b', 1)]]]); const { tree } = at(big); const rows = T.visibleRows(tree, { opened: new Set([id('a', '')]), view: 'all' }); expect(rows).toHaveLength(3002); const s = html(TreeList, { rows, sel: '', view: 'all', off: true, scope: '', keep: '', empty: '', onSelect: no, onToggle: no }); expect(s.match(/svp-ln/g).length).toBeLessThan(60); expect(s).toContain('padding-bottom:'); });
+  it('수천 줄이어도 보이는 곳만 그린다', () => { const big = make([['KR', [V('a', 1, { rows: Array.from({ length: 3000 }, (_, i) => ({ k: `f:${i}`, p: '', d: 1, n: `F${i}`, s: st(1) })) })]], ['US', [V('b', 1)]]]); const { tree } = at(big); const rows = T.visibleRows(tree, { opened: new Set([id('a', '')]), view: 'all' }); expect(rows).toHaveLength(3002); const s = html(NavTree, { heads: P.groupHeads(at(big).lay, null), open: ['corp'], svcs: null, rows, pick: 'h:corp', view: 'all', off: true, scope: '', keep: '', onHead: no, onFold: no, onSvc: no, onSelect: no, onToggle: no }); expect(s.match(/svp-ln/g).length).toBeLessThan(60); expect(s, '그리지 않은 줄의 자리는 같은 높이의 빈 칸으로').toMatch(/<div aria-hidden="true" style="height:(\d+)px"><\/div><\/div><\/div>$/); const drawn = s.match(/class="svp-ln"/g).length; expect(Number(s.match(/style="height:(\d+)px"><\/div><\/div><\/div>$/)[1])).toBe((3002 - drawn) * HEIGHT.row); });
+  it('보이는 곳 밖의 묶음 머리도 늘 그린다 — 붙어 있어야 한다(서비스가 수천 개여도 법인별 머리가 있다)', () => {
+    const many = { ...DATA, svcs: { by: 'corp', list: Array.from({ length: 3000 }, (_, i) => ({ id: `s${i}`, n: `S${i}`, s: st(1), corps: [{ id: 'c0', label: 'KR 법인', s: st(1), at: [['kr1', 'f:1']] }] })) } }; const s = nav(many, [], { open: ['svc', 'corp'] }); const all = lines(s);
+    expect(all[0]).toBe('서비스별 3,000개'); expect(all.filter((x) => x.startsWith('법인별 '))).toEqual(['법인별 2곳']); expect(all.length).toBeLessThan(60); const i = s.indexOf('<div class="svp-ln gh g2">'); expect(s.slice(0, i), '머리 앞의 빈 칸 = 그리지 않은 서비스 줄').toMatch(/<div aria-hidden="true" style="height:\d+px"><\/div>$/);
+    const gap = Number(s.slice(0, i).match(/style="height:(\d+)px"><\/div>$/)[1]); const svcDrawn = svcLines(s).length; expect(gap).toBe((3000 - svcDrawn) * HEIGHT.row); expect(all.at(-1), '머리 뒤는 다시 빈 칸').toBe('법인별 2곳');
+  });
   it('아주 깊은 폴더도 이름 자리가 남는다', () => { expect([0, 1, 6].map(stepOf)).toEqual([21, 21, 21]); for (const d of [7, 12, 30, 64]) expect(stepOf(d) * d).toBeLessThanOrEqual(Math.max(130, 2 * d)); expect(stepOf(64)).toBe(2); });
 });
 
@@ -122,8 +217,8 @@ describe('바로 아래 줄들의 표', () => {
     const a = tbl(SVC, '', { svc: 'web' }); expect(cells(a)[0]).toEqual(['KR 법인', 'vcenter-kr1 › A.Platform', '67%', '40', '0', '—', '—']); expect(a).toContain('세는 중입니다'); const b = tbl(SVC, '', { svc: 'web', counts: { st: { c0: 3, c1: 0 }, net: {}, netIssue: { reason: 'SAN 스위치를 읽지 못했습니다' } } }); expect(cells(b).map((c) => c.slice(5))).toEqual([['3 대', '—'], ['0 대', '—']]); expect(b).toContain('title="SAN 스위치를 읽지 못했습니다"');
     const c = tbl(SVC, '', { svc: 'web', counts: { st: { c0: 0, c1: 2 }, net: { c0: 0, c1: 0 }, stUnk: { c0: 5, c1: 1 }, netUnk: {} } }); expect(cells(c).map((r) => r.slice(5))).toEqual([['—', '0 대'], ['2 대', '0 대']]); expect(c).toContain('어느 스토리지에 이어졌는지 알 수 없는 장비 5대 — 이어진 것이 없다고 할 수 없습니다'); expect(c).toContain('어느 스토리지에 이어졌는지 알 수 없는 장비 1대의 몫은 이 수에 들어 있지 않습니다'); expect(c.match(/svp-pt/g), '다 세지 못한 수에만 점선').toHaveLength(1);
     const none = { id: '*none', label: '법인 미지정', none: true, s: st(9), at: [['lab', 'f:1']] }; const bad = { id: 'c1', label: 'US 법인', bad: true, st: 'pending', s: st(0), at: [['us1', 'f:1']] }; const d = { ...DATA, svcs: { by: 'corp', list: [{ id: 'web', n: 'Web', s: st(49), corps: [{ id: 'c0', label: 'KR 법인', s: st(40), at: [['kr1', 'f:1']] }, bad, none] }, { id: 'db', n: 'DB', s: st(9), corps: [none] }] } };
-    expect(cells(tbl(d, '', { svc: '' })).map((r) => r[1]), '법인 미지정뿐이면 0 곳이 아니다').toEqual(['2 곳', '미지정']); const l = html(ServiceList, { svcs: at(d, '', { svc: '' }).svcs, sel: '', view: 'all', off: true, scope: '', keep: '', empty: '', onSelect: no }); const rows = l.split('<div class="svp-r').slice(1).map((x) => text(`<${x}`)); expect(rows, '일부만 읽은 서비스 — 글을 적으면 이름이 잘린다. 수에 점선과 까닭만').toEqual(['Web 법인 2 49', 'DB 미지정 9']); expect(l.match(/svp-pt/g)).toHaveLength(1); expect(l).toMatch(/title="[^"]*1곳 [^"]* — 그 몫은 이 수에 들어 있지 않습니다"><span class="svp-pt"/);
-    const gone = { ...d, svcs: { by: 'corp', list: [{ id: 'web', n: 'Web', s: st(0), corps: [bad] }] } }; const g = html(ServiceList, { svcs: at(gone, '', { svc: '' }).svcs, sel: '', view: 'all', off: true, scope: '', keep: '', empty: '', onSelect: no }); expect(text(g), '하나도 못 읽었으면 글과 —').toContain(`Web ${T.STATE_TEXT.pending} 법인 1 —`); expect(g).not.toContain('svp-pt');
+    expect(cells(tbl(d, '', { svc: '' })).map((r) => r[1]), '법인 미지정뿐이면 0 곳이 아니다').toEqual(['2 곳', '미지정']); const l = nav(d, [], { open: ['svc'] }); expect(svcLines(l), '일부만 읽은 서비스 — 글을 적으면 이름이 잘린다. 수를 점선 알약으로 두고 까닭은 마우스 글에').toEqual(['Web 법인 2 49', 'DB 미지정 9']); expect(l.match(/svp-vn pt/g)).toHaveLength(1); expect(l).toMatch(/<span class="svp-vn pt" title="[^"]*1곳 [^"]* — 그 몫은 이 수에 들어 있지 않습니다">49<\/span>/);
+    const gone = { ...d, svcs: { by: 'corp', list: [{ id: 'web', n: 'Web', s: st(0), corps: [bad] }] } }; const g = nav(gone, [], { open: ['svc'] }); expect(svcLines(g), '하나도 못 읽었으면 글과 — (알약 없음)').toEqual([`Web ${T.STATE_TEXT.pending} 법인 1 —`]); expect(g).not.toContain('svp-vn pt'); expect(g).toContain('<span class="svp-ds">—</span>');
     const sv = tbl(d, '', { svc: '' }); expect(sv, '표의 줄에는 짧은 글, 긴 까닭은 마우스 글').toMatch(new RegExp(`<span class="y" title="[^"]*1곳[^"]*">일부 ${T.STATE_TEXT.pending}</span>`));
   });
   it('가진 답이 지금 것인가 — 대상 · 판이 같아도 트리가 더 나중 수집이면 다시 받는다 · 실패한 것은 늘 다시', () => {
