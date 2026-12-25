@@ -54,15 +54,19 @@ async function testOnce(s0, a, maySend = null) {
   const { withSsh } = await import('../../proxy/sshExec.js');
   const { isAuthFailureText, isPeerRejectText } = await import('../../util/authGuard.js'); const { loginTimeoutMs } = await import('../../sshaccess/loginOnce.js');
   const t0 = Date.now(); let sent = false; let logged = false;   // sent 이고 logged 가 아니면 비밀번호를 보낸 뒤 판정을 받지 못했다(passwordSent) — 거부였을 수 있다
+  const { pwUnprovenLogin } = await import('../../sshaccess/loginMark.js'); const { unaskedReason } = await import('../../sshaccess/loginOnce.js'); let unproven = false; let keySent = false;
   try {
-    const out = await withSsh({ host: String(s0.host), port: Number(s0.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; }, maySend },
-      async ({ exec }) => { logged = true; return exec('uname -s', 10_000); });
+    const out = await withSsh({ host: String(s0.host), port: Number(s0.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; }, onKeySent: () => { keySent = true; }, maySend },
+      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent, keySent }); return unproven ? null : exec('uname -s', 10_000); });
+    // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 연결 시험은 저장한 비밀번호를 확인하는 것이다: 성공이 아니다(정지를 풀지 않고 · 공통 계정 판정은 닿지 못함 — loginOnce 와 같은 꼴)
+    //   19회차 PN-L8: 키 로그인이 키를 내지 않은 채 된 것도 같다(키 사용 기록 · 키 확인의 근거가 아니다)
+    if (unproven) return { ok: false, kind: 'pw-unasked', authKind: a.authKind, reason: unaskedReason(a.privateKey) };
     const os = String(out?.stdout || '').trim().slice(0, 32);
     return { ok: true, kind: 'ok', authKind: a.authKind, os: /^[A-Za-z0-9_.-]{1,32}$/.test(os) ? os : '', ms: Date.now() - t0 };
   } catch (e) {
     const msg = String(e?.message || e); if (isWithheld(e)) return { ok: false, kind: 'withheld', withheld: true, reason: msg };
     if (isPeerRejectText(msg)) return { ok: false, kind: 'hostkey', authKind: a.authKind, reason: '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 장비 신뢰에서 지문을 확인 · 승인하세요(무음 신뢰 없음).' };
-    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', authKind: a.authKind, reason: '인증이 거부됐습니다 — 인증 정지 후보입니다(자동 재시도 없음 · 주기 수집은 이미 멈춰 있지 않으면 다음 거부에서 멈춥니다). 키 · 계정을 확인하세요.' };
+    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', authKind: a.authKind, reason: `인증이 거부됐습니다 — 인증 정지 후보입니다(자동 재시도 없음 · 주기 수집은 이미 멈춰 있지 않으면 다음 거부에서 멈춥니다). 키 · 계정을 확인하세요.${e?.sshSecondFactor === true ? ` ${msg.slice(0, 200)}` : ''}` };   // 21회차 R21-L6: 2단계 서버면 그 까닭
     return { ok: false, kind: 'connect', authKind: a.authKind, reason: `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 120)})`, ...(logged ? { loggedIn: true } : sent ? { passwordSent: true } : {}) };
   }
 }

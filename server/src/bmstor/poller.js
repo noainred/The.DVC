@@ -17,7 +17,7 @@ import { withResolvedAuth, guardCredOf, sameAuthCred, authCredOf, AUTH_ERROR } f
 import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
 import { noteCredUse } from '../sshaccess/outcome.js';
 import { noteLogin } from '../sshaccess/accountTrust.js';
-import { wasLoggedIn, markLoggedIn, markPasswordSent } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
+import { wasLoggedIn, markLoggedIn, markPasswordSent, wasPwUnproven } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { isAuthFailureText } from '../util/authGuard.js';
 import { collectMany, collectServer, collectDeadlineMs } from './collect.js';
 import { withDeadline } from '../util/deadline.js';   // 4회차 R4S-3: 중앙 수집 장비 시한
@@ -69,6 +69,8 @@ const slotDevOf = (s, feature) => { const dev = guardCredOf(s, feature); return 
 const sameStops = (dev) => (dev?.id ? slotsBeside(String(dev.id)).map((id) => ({ id, stop: authGuard.peekAuthStop({ ...dev, id }) })).filter((x) => x.stop && !isUnreadStop(x.stop)) : []);
 const otherStopOf = (dev) => sameStops(dev)[0]?.stop || null;
 const stopFor = (dev) => authGuard.authStopFor(dev) || otherStopOf(dev);
+/** 19회차 PN-L5: 묻지 않고 받아 준 로그인의 행에 실을 남은 정지(보기만 — authStopFor 는 자격이 다르면 기록을 푼다 · 여기서는 바꾸지 않는다). */
+const unprovenStop = (dev) => { try { const st = dev ? authGuard.peekAuthStop(dev) || otherStopOf(dev) : null; return st ? { authStopped: stopView(st) } : {}; } catch { return {}; } };
 /** 통한 뒤 다른 자리 풀기 — 자격이 같은 기록만. all 이면 같은 계정 쪽의 다른 접속 방식은 다른 자격의 기록도(풀기만 하고 ‘그 자격이 통했다’ 고 적지 않는다). */
 function clearOther(dev, all = false) {
   const same = sameStops(dev).map((x) => x.id); for (const id of same) authGuard.clearAuthStop(id, { dev, verified: true });
@@ -290,10 +292,11 @@ async function collectViaEdge(agent, servers) {
 const bmstorRejected = (r) => r?.authFailed === true;
 const gateHeld = (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
 // 점검 3회차 R3S-2 · 반증 F5: 두 번째 인자 onLoggedIn — 서버 단독 비밀번호 일괄 문(collect.js collectMany)의 탐침이면 로그인 순간에 대기자를 푼다
-const gatedCollect = (s, { onLoggedIn: gateLoggedIn = null } = {}) => gateAccountLogin(s, () => {
+//   19회차 PN-L2: onUnproven — 묻지 않고 받아 준 로그인이면 두 문(일괄 문 · 계정 탐침)의 탐침 자리를 판정 없이 바로 놓는다
+const gatedCollect = (s, { onLoggedIn: gateLoggedIn = null, onUnproven: gateUnproven = null } = {}) => gateAccountLogin(s, (ah) => {
   // 4회차 R4S-3: 장비 시한 안에서(탐침 대기는 시한 밖 — run 안에서 연다) · 시한이면 로그인 · 송신 표시를 잇는다(탐침 판정)
   let logged = false; let pwSent = false;
-  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; noteLogin(s); gateLoggedIn?.(); }, onPasswordSent: () => { pwSent = true; } }), '스토리지 수집 시한 초과')
+  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; noteLogin(s); gateLoggedIn?.(); }, onPasswordSent: () => { pwSent = true; }, onUnproven: () => { gateUnproven?.(); ah?.unproven?.(); } }), '스토리지 수집 시한 초과')
     .catch((e) => { const o = { ok: false, mounts: [], error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; });
 }, {
   feature: 'bm-storage',
@@ -382,14 +385,17 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     for (const r of [...centralResults, ...edgeResults.flat()]) {
       const srv = srvById.get(r.id);
       const dev = srv ? slotDevOf(srv, 'bm-storage') : srv;
-      if (dev && trigger === 'manual' && (r.ok || wasLoggedIn(r))) clearOther(dev, true);   // 사람이 누른 수집이 통했다 — 자격이 다른 접속 방식(WinRM)의 정지도 푼다
-      const row = noteAuth(dev, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });   // 자격은 주기 시작 때 읽은 것 — 그 사이 바뀐 자격의 기록은 두고 간다(guardCredOf)
+      const unproven = wasPwUnproven(r);   // 비밀번호를 받기 전에 받아 준 로그인 — 통함 · 거부의 근거가 아니다
+      if (dev && trigger === 'manual' && (r.ok || wasLoggedIn(r)) && !unproven) clearOther(dev, true);   // 사람이 누른 수집이 통했다 — 자격이 다른 접속 방식(WinRM)의 정지도 푼다
+      // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 그 비밀번호가 맞다는 근거가 아니다: 정지를 풀지도 걸지도 않는다(읽은 결과는 그대로 싣는다)
+      //   19회차 PN-L5: 그 행에 표지(pwUnproven)와 **남아 있는 정지**를 싣는다 — 읽기는 성공인데 서버별 정지가 왜 그대로인지 화면이 말한다(보기만 — 기록을 바꾸지 않는다 · peek)
+      const row = unproven ? { ...r, at, agent: srv?.agent || '', pwUnproven: true, ...unprovenStop(dev) } : noteAuth(dev, { ...r, at, agent: srv?.agent || '' }, { logged: wasLoggedIn(r) });   // 자격은 주기 시작 때 읽은 것 — 그 사이 바뀐 자격의 기록은 두고 간다(guardCredOf)
       latest.set(r.id, row);
       // v3.9.0: 중앙이 키로 접속한 결과만 적는다(엣지 PUSH 결과는 엣지 키 — 엣지가 자기 기록에 적는다).
       // 자격 해석이 막아 접속하지 않은 키는 적지 않는다(반증 D3 — 접속 0회를 ‘실패한 사용’ 으로 쌓지 않게).
       // v3.24: 공통 계정 비밀번호 접속도 기록 · 로그인 거부면 계정 단위 정지(sshaccess/outcome.js 하나).
       if (srv && !srv.authErrorCode && !r.authErrorCode && !r.sameCredRejected && !String(srv.agent || '').trim()) {
-        noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, feature: 'bm-storage', trigger });
+        noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, ...(unproven ? { code: 'pw-unasked' } : {}), feature: 'bm-storage', trigger });
       }
       ioEntries.push({ id: r.id, result: row, name: srv?.name || srv?.host || '' });
       if (r.ok) ok++; else errors++;

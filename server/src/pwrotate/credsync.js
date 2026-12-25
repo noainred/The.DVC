@@ -22,6 +22,7 @@
  *  · 정직한 한계: 포탈 **밖**에서 그 계정을 쓰는 곳(백업 · 모니터링 · 스크립트)은 찾지 못한다.
  */
 import { CREDSYNC_REASONS, isHeldCode } from './sanitize.js';
+import { forgetOldKeys } from './acctHold.js';
 import { noteRunStart, noteRunEnd, runningPwrotateWork } from './inflight.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -400,6 +401,10 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
       const now = localGuest(G); if (now.error) throw Object.assign(new Error('게스트 계정 설정을 읽지 못해 갱신하지 않았습니다'), { code: 'registry-unreadable' });   // 못 읽은 설정을 ‘저장한 곳 없음’ 으로 지나가지 않는다
       const any = guestUse(G.resolveVmCreds, now.settings, row.vcenterId, vmId, isWin, null); const c = any && lc(any.username) === lc(account) ? any : null; here = !!any;
       // v3.95: Windows VM 이 Linux 공용 계정(source 'vc')으로 풀린 것은 도구들이 쓰지 않는 조합이다(acctGate guestCredsOf) — 전용 항목을 만들면 그 계정이 그 VM 에 쓰이기 시작한다
+      // 17회차(반증 R16-M2 ① — 메인 결정): 이 VM 은 이제 옛 저장 계정(공용 · 옛 전용 값)으로 로그온하지 않는다 — 게스트 계정 장부(이 프로세스)의 옛 키 확인 후보에서 뺀다.
+      //   쓰기(모아 쓰기)를 기다리지 않고 지금 — 그 VM 의 값은 이미 바뀌었다(검증됨). 새 값과 같은 저장 값(두 번째 검증 · 'same')은 보지 않는다(forgetOldKeys).
+      //   병합(v3.130 저장 판정): 쓰기를 건너뛰는 갈래(그 사이 바뀜 · 봉인 키 바뀜)에서도 그 VM 은 그 저장 값을 거부한다 — 판정과 무관하게 뺀다.
+      if (c) forgetOldKeys([{ username: c.username, password: c.password }], row.vcenterId, vmId, newValue);
       if (c && c.password === newValue && !queued(LOCAL, row.vcenterId, vmId)) same.push('gpu-guest');
       else if (c && taken(c.password)) skip('gpu-guest', 'changed-meanwhile');
       else if (c && await sealRefusal('gpu-guest')) fail('gpu-guest', await sealRefusal('gpu-guest'), 'key-changed');
@@ -418,6 +423,7 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
             if (!copy?.vcenters?.[row.vcenterId]) continue;
             const c = guestUse(resolveVmCreds, copy, row.vcenterId, vmId, isWin, account);
             if (!c) continue;
+            forgetOldKeys([{ username: c.username, password: c.password }], row.vcenterId, vmId, newValue);   // 17회차 R16-M2 ① — 이 프로세스 장부에 그 사본의 키가 있으면(드묾)
             if (c.password === newValue && !queued(`edge:${lc(a.agent)}`, row.vcenterId, vmId)) { same.push('gpu-guest-edge'); continue; }
             if (taken(c.password)) { skip('gpu-guest-edge', 'changed-meanwhile'); continue; }
             const no = await sealRefusal('gpu-guest-edge'); if (no) { fail('gpu-guest-edge', no, 'key-changed'); continue; }
@@ -504,6 +510,30 @@ async function syncBm(row, account, newValue, { match, over, hold, split, was, u
   const code = main ? one(main) : ''; const codes = rest.map(one);
   if (primary && code && code !== 'other-account') skip('bmstor', code);
   if (primary && byHost && codes.every(Boolean)) skip('bmstor', codes[0]);
+}
+
+/**
+ * 17회차(반증 R16-M2 ① — '그 VM 의 그 계정 값이 바뀌었다고 확정할 때'): 검증된(changed) VM 계정을 게스트 계정 장부(**이 프로세스** — 묶음이 도는 노드)의
+ * 옛 키 확인 후보에서 뺀다. exec.js 가 묶음을 돈 뒤 부른다 — 저장 계정 자동 갱신이 꺼진 회차(저장 계정은 옛 값 그대로)와 법인 엣지의 묶음에서도 닿는다.
+ * 옛 키 = 그 VM 이 지금 풀리는 저장 계정(이름이 같을 때 — 도구들이 그 VM 에 쓰는 키) + 부르는 쪽이 아는 옛 후보 값(olds — 그 계정 이름만). 새 값과 같은 값은 보지 않는다.
+ * 던지지 않는다 · 값을 반환 · 로그에 싣지 않는다. @returns {Promise<number>} 후보에서 뺀 키 수
+ * @param {{key:string, vcenterId?:string, family?:string}} row @param {string} account 검증된 계정 @param {string} newValue 검증된 새 값
+ * @param {{olds?: Array<{username:string, password:string}>}} [o]
+ */
+export async function forgetRotatedVm(row, account, newValue, { olds = [] } = {}) {
+  try {
+    const key = String(row?.key || '');
+    if (!key.startsWith('vm:') || typeof account !== 'string' || !account || typeof newValue !== 'string' || !newValue) return 0;
+    const vmId = key.slice(3); const isWin = row.family === 'windows';
+    const list = (Array.isArray(olds) ? olds : []).filter((c) => c && lc(c.username) === lc(account));
+    try {
+      // 병합(main v3.130): 설정 읽기는 localGuest(설정 · 오류) — 못 읽었으면 저장 계정 키는 모른다(옛 후보 값으로만 뺀다) · 판정은 guestUse 하나
+      const G = await import('../gpu/settings.js'); const now = localGuest(G);
+      const c = now.error ? null : guestUse(G.resolveVmCreds, now.settings, row.vcenterId, vmId, isWin, account);
+      if (c) list.push({ username: c.username, password: c.password });
+    } catch { /* 저장 계정을 못 읽어도 옛 후보 값으로는 뺀다 */ }
+    return forgetOldKeys(list, row.vcenterId, vmId, newValue);
+  } catch { return 0; }
 }
 
 /* ── 법인 엣지: 자기 등록부 갱신(v3.94) ─────────────────────────────────── */

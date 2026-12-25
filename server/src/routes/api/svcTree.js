@@ -38,7 +38,7 @@ import { sharedGather, sharedInputRev, vmKeyOf, vmAliasKeys, pubKey, keyMask, ke
 import { hwLookupFactory } from './bmFolders.js';
 import { hostKeyOf } from '../../servicemap/build.js';
 import { MAX_DEPTH, namePath, overlayOf, depthOf, cmpName } from '../../svctree/build.js';
-import { prepareSteps, forestSteps, gearsUnder, physGpuIndex, changesOf, whereIs, deviceOf, deviceState, recordKeys, originOf, seesRec } from '../../svctree/forest.js';
+import { prepareSteps, hvDevice, forestSteps, gearsUnder, physGpuIndex, changesOf, whereIs, deviceOf, deviceState, recordKeys, originOf, seesRec } from '../../svctree/forest.js';
 import { parseExtra, treeView, settingsView, devicesUnder, inView, deviceRow, sortDevices, topOf, searchVms, searchGears, splitWords, statusOf } from '../../svctree/view.js';
 import { corpGroups, corpsView, devicesOfCorp, fileWord } from '../../svctree/corps.js';
 import { linesOf, servicesOf, servicesView, pickService, devicesOfService } from '../../svctree/services.js';
@@ -81,7 +81,17 @@ async function makePrep(snap, g) {
   const mgmt = new Map(); const gpuBox = new Set(); const hw = new Map();
   for (const m of bms) { const h = hwOf(m); if (h?.hw) hw.set(m.key, h.hw); const a = t(m.mgmtHost) || t(h?.mgmt); if (a) mgmt.set(m.key, a); if (Array.isArray(h?.inv?.gpus) && h.inv.gpus.length) gpuBox.add(m.key); }
   const gpuEvery = (() => { try { return Number(loadGpuGuestSettings().pollIntervalMs) || 0; } catch { return 0; } })();
+  // Hyper-V VM(v3.133) — 등록의 법인(vCenter) 맨 위에 VM 장비로 넣는다(forest.js hvDevice). 꺼 둔 등록은 싣지 않는다.
+  //   **지금 읽은 등록(ok · partial)의 VM 만** 싣는다 — 낡은 값(stale)을 그 vCenter 의 정상 합계에 넣지 않는다(루트 규칙 '오래됨 · 부분 합은 따로 센다').
+  //   온전히 읽지 못한 등록(보류 집합 hypervHoldIds 와 같은 판정 — 낡음 · 실패 · 수집 전 · 일부만 읽음 · 등록에 없는 노드 · VM 상한 초과)의 법인은 hvUnreadVcs 로 따로 세어 화면이 'VM 이 빠져 있다' 고 말한다(meta.hvUnread — 범위 안의 것만).
+  //   읽다가 실패하면 빈 목록 + 전부 보류다(hvHold '*') — 그 사이 Hyper-V VM 의 배치 기록을 '없어진 장비' 로 단정하지 않는다.
+  const hvVms = []; let hvHold = new Set(['*']); let hvKeyHeld = () => true; let hvUnreadVcs = [];
+  try {
+    const hv = await import('../../hyperv/view.js'); const inp = hv.hypervTreeInput(); hvHold = inp.hold; hvKeyHeld = hv.hypervKeyHeld; hvUnreadVcs = inp.unreadVcs;
+    for (const x of inp.rows) hvVms.push(hvDevice(x.reg, x.vm, true));
+  } catch (e) { hvVms.length = 0; hvHold = new Set(['*']); hvUnreadVcs = ['*']; console.warn('[svc-tree] Hyper-V VM 을 읽지 못했습니다:', e?.message); }
   const prep = await drainGeneratorSliced(prepareSteps({
+    hvVms, hvHeld: (key) => hvKeyHeld(hvHold, key),
     snap, bms, bmAll, uuidUnread: g.uuidUnreadCorps, bmHeld: new Set([...g.bmHeldKeys, ...bmAll.filter((m) => !m.corp).flatMap((m) => [m.key, ...(m.aliasKeys || [])])]), vmKeyOf, vmAliasKeys, backupOfVm: g.backupOfVm, bkOfVm: (vm) => actualBackup(veeamOf.get(t(vm.vcenterId)) || null, t(vm.id), g.bareosOfVm(vm)), hwOfBm: (m) => hw.get(m.key) || null, unread: g.unreadCorps, gpuOfVm: (vm) => guest.get(String(vm.id)),
     gpuOfBm: physGpuIndex(listOf(getAllPhysicalGpu), bms, (m) => osHost.get(m.key) || '', { staleMs: gpuEvery ? gpuEvery * 3 + 60_000 : Infinity }), hasGpuBm: (m) => gpuBox.has(m.key), refreshMs: config.contentionRefreshMs,
   }));
@@ -89,8 +99,10 @@ async function makePrep(snap, g) {
   if (store.get() === snap) for (const e of prep.vcs.values()) followVcenter(e.id, e.base);
   for (const e of prep.vcs.values()) if (!e.base.guid) e.base.lastGuid = lastGuidOf(e.id);
   const last = new Map(); for (const v of snap?.vcenters || []) { const at = Number(v?.staleSince); if (at > 0) last.set(t(v.id), at); }   // 읽지 못하는 동안 보이는 값이 언제 것인가(src/store.js — 마지막 정상 수집 · 엣지 보고 시각)
-  return Object.assign(prep, { osHost, mgmt, lastOf: (id) => last.get(id) || null, faultOf: (k) => { const h = g.hostByKey.get(k); return h ? h.faults ?? null : null; } });
+  return Object.assign(prep, { hvUnreadVcs, osHost, mgmt, lastOf: (id) => last.get(id) || null, faultOf: (k) => { const h = g.hostByKey.get(k); return h ? h.faults ?? null : null; } });
 }
+/** 온전히 읽지 못한 Hyper-V 등록 수 — 이 계정의 범위 안 법인 것만(범위 밖 등록의 상태를 알리지 않는다). '*' = Hyper-V 목록 자체를 못 읽었다. */
+const hvUnreadMeta = (prep, allowed) => { const list = prep.hvUnreadVcs || []; if (list.includes('*')) return { hvUnread: 1, hvUnreadAll: true }; const n = list.filter((id) => !allowed || allowed.has(id)).length; return n ? { hvUnread: n } : {}; };
 async function prepFor(snap) {
   const g = await sharedGather(snap); const now = Date.now();
   if (_prep.g !== g || now - _prep.at > PREP_MS) { const p = makePrep(snap, g); _prep = { g, at: now, p }; p.catch(() => { if (_prep.p === p) _prep = { g: null, at: 0, p: null }; }); }
@@ -303,7 +315,7 @@ export function registerSvcTree(api) {
       //   골격만 보면 그 동안 화면이 'vCenter 0곳 · 서비스 0개 · 없습니다' 라고 한다 — 읽어서 0 이 아니다(v3.139 3차 점검 · 공개 API 는 v3.42.0 부터 이 판정을 쓴다)
       return {
         ok: true, at: snap?.generatedAt || null, initial: snap?.initial === true || store.beforeFirstCollection?.() === true, rev: pageRev(rev, cs), canSet: writerOk(req.user) && forest.list.some((x) => canWriteVc(req.user, snap, x.id)),
-        ...treeView(forest, { extra, faultOf: prep.faultOf, lastOf: prep.lastOf }), svcs: servicesView(forest, cs, { extra, faultOf: prep.faultOf }), corps: corpsView(cs, { extra, faultOf: prep.faultOf, full: !allowed }), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unsaved: !!storeSaveError(), ...(g.bmBlocked ? { bmUnread: true } : {}) },
+        ...treeView(forest, { extra, faultOf: prep.faultOf, lastOf: prep.lastOf }), svcs: servicesView(forest, cs, { extra, faultOf: prep.faultOf }), corps: corpsView(cs, { extra, faultOf: prep.faultOf, full: !allowed }), meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unsaved: !!storeSaveError(), ...(g.bmBlocked ? { bmUnread: true } : {}), ...hvUnreadMeta(prep, allowed) },
       };
     }, { extraKey: cacheKey(req, store.get(), C), genKey: `r${storeRev()}.i${sharedInputRev()}`, dropSuperseded: true });
   });
@@ -452,7 +464,7 @@ export function registerSvcTree(api) {
       let total; let rows; let hits;
       if (vmKind) {
         const devs = [...corp.set].flatMap((id) => S.prep.vcs.get(id)?.vms || []); const r = searchVms(devs, tokens); hits = r.hits; total = r.rows.length;
-        rows = visibleOrder(r.rows, S.admin, S.hide, { nameOf: (y) => y.d.name, keyOf: (y) => y.d.key, always: true }).slice(0, LIMITS.searchRows).map(({ d, ip }) => ({ key: d.key, n: d.name, hn: d.hn, ip, ipN: d.ips.length, st: statusOf(d), vc: vcName(d.vc), at: at(d), ...(here(d) ? { here: true } : {}), ...(S.prep.dupVm.has(d.key) ? { dup: true } : {}) }));
+        rows = visibleOrder(r.rows, S.admin, S.hide, { nameOf: (y) => y.d.name, keyOf: (y) => y.d.key, always: true }).slice(0, LIMITS.searchRows).map(({ d, ip }) => ({ key: d.key, n: d.name, hn: d.hn, ip, ipN: d.ips.length, st: statusOf(d), vc: vcName(d.vc), at: at(d), ...(here(d) ? { here: true } : {}), ...(d.hv ? { hv: true } : {}), ...(S.prep.dupVm.has(d.key) ? { dup: true } : {}) }));
       } else {
         hits = new Set(); const by = S.prep.bmBy; const sipOf = (m) => S.prep.osHost.get(m.key) || ''; const adrOf = (m) => S.prep.mgmt.get(m.key) || '';
         const r = searchMembers(S.prep.bms.map((d) => (S.showAddr ? { ...d.m, mgmtHost: adrOf(d.m) } : d.m)), new Map(), { include: tokens, fields: { name: true, tag: true, model: true, addr: true, sip: true }, corps: corp.set, showAddr: S.showAddr, hideTag: S.hide, nameFn: (m) => maskName(m, S.admin, S.hide), sipOf, hits });

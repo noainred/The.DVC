@@ -93,6 +93,10 @@ describe('VM 백업 — 모르는 것을 안 됨으로 세지 않는다(결정 8
     expect(P.backupOf({ k: [0, 0, 0, 0, 0, 0, 4], ko: 0 }, true, 4)).toEqual({ ok: null, why: '템플릿 · vCLS 뿐이라 백업을 셀 VM 이 없습니다' }); expect(P.backupOf({ k: [0, 0, 0, 0, 0, 3, 2], ko: 0 }, true, 5)).toMatchObject({ ok: null, why: expect.stringContaining('이어지지 않아') });
     expect(P.backupOf({ k: [2, 2, 0, 0, 0, 0, 2], ko: 0 }, true, 4)).toMatchObject({ ok: 2, no: 0, vm: 2 }); expect(P.backupOf({ k: [1, 1, 0, 0, 0, 0], ko: 0 }, true, 4)).toMatchObject({ vm: 4, no: 3, sys: 0 });
   });
+  it('Hyper-V VM(k[7])은 백업 분모에서 뺀다 — 그것뿐인 폴더를 ‘이 vCenter 는 이어지지 않아’ 라고 하지 않는다', () => {
+    expect(P.backupOf({ k: [0, 0, 0, 0, 0, 0, 0, 2], ko: 0 }, true, 2)).toEqual({ ok: null, why: 'Hyper-V VM 의 백업은 대조하지 않습니다 — 백업을 셀 VM 이 없습니다' });
+    const m = P.backupOf({ k: [2, 2, 0, 0, 0, 0, 0, 2], ko: 0 }, true, 5); expect(m).toMatchObject({ ok: 2, no: 1, vm: 3, hv: 2 }); expect(m.title).toContain('Hyper-V VM 2대는 백업을 대조하지 않아 세지 않았습니다');
+  });
   it('하나도 판정하지 못했으면 — 와 까닭(이어지지 않음 · 못 읽음 · VM 없음 · 자료 없음)', () => { const w = (k, vm = 10) => P.backupOf({ k, ko: 0 }, true, vm); expect(w([0, 0, 0, 0, 0, 10])).toMatchObject({ ok: null, why: expect.stringContaining('이어지지 않아') }); expect(w([0, 0, 0, 0, 10, 0])).toMatchObject({ ok: null, why: expect.stringContaining('읽지 못해') }); expect(w([0, 0, 0, 0, 0, 0], 0).ok).toBe(null); expect(P.backupOf({}, true, 3).ok).toBe(null); expect(w([0, 0, 0, 0, 0, 0]), '모두 안 됨으로 확인됨은 0 이다').toMatchObject({ ok: 0, no: 10 }); });
   it('최근 백업 칸 — 오늘 · 어제는 시각까지, 그보다 오래면 며칠 전(노란 글) · 0 은 없음 · 모르면 null', () => {
     expect(P.backupWhen(ago(0, 2, 5), NOW)).toMatchObject({ text: '오늘 02:05', old: false }); expect(P.backupWhen(ago(1, 23, 0), NOW)).toMatchObject({ text: '어제 23:00', old: false, title: '2026-12-22 23:00' }); expect(P.backupWhen(ago(4, 1), NOW)).toMatchObject({ text: '4일 전', old: true }); expect(P.backupWhen(0, NOW)).toMatchObject({ text: '없음', old: true }); for (const x of [undefined, null, '', 'x', -1]) expect(P.backupWhen(x, NOW)).toBe(null);

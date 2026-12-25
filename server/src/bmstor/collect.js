@@ -7,7 +7,7 @@
  * df 는 없는 마운트가 섞여도 있는 것은 출력하고 exit≠0 — 있는 것은 살리고 없는 것만 오류 표기.
  */
 
-import { markLoggedIn, markPasswordSent, wasLoggedIn } from '../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1
+import { markLoggedIn, markPasswordSent, wasLoggedIn, markPwUnproven, wasPwUnproven, pwUnprovenLogin } from '../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
 import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder, PROBE_MISS_MAX, SAME_CRED_TEXT } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2 · 반증 F8: 세 경로(중앙 · 엣지 잡 · 중앙 PUSH)가 같은 일괄 문
 import { isPeerRejectText } from '../util/authGuard.js';
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
@@ -128,13 +128,13 @@ export function collectDeadlineMs(env = process.env) {
   const sec = ioSampleSec(env);
   return ready + execMs + (sec > 0 ? (sec + 20) * 1000 : 0) + 10_000;
 }
-export async function collectServer(server, { signal, onLoggedIn = null, onPasswordSent = null } = {}) {
+export async function collectServer(server, { signal, onLoggedIn = null, onPasswordSent = null, onUnproven = null } = {}) {
   const { mounts, errors } = sanitizeMounts(server.mounts);
   if (!mounts.length) return { ok: false, mounts: [], error: errors[0] || '측정할 마운트 포인트가 없습니다.' };
   // 7b: 키 · 공통 계정 참조를 해석하지 못했으면 접속하지 않는다(bmusage/onboard/refs.js withResolvedAuth — 빈 비밀번호로 시도해 계정을 잠그지 않게).
   if (server.authError) return { ok: false, mounts: [], error: String(server.authError).slice(0, 300), credCode: String(server.authErrorCode || 'cred').slice(0, 40) };   // credCode — 화면이 까닭을 가르는 표지만(정지 판정 · 사용 기록은 예전처럼 문구 · authErrorCode 를 본다)
   // 점검 2회차 Q1(b) · B1: 로그인 뒤 실패는 markLoggedIn(계정 탐침이 성공으로 본다 — 직렬 풀기 금지) · 비밀번호를 보낸 뒤 판정 모름은 markPasswordSent
-  let logged = false; let pwSent = false;
+  let logged = false; let pwSent = false; let keySent = false; let unproven = false;   // keySent — 키를 실제로 냈다(19회차 PN-L8) · unproven — 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js — 읽은 것은 그대로 · 비밀번호의 판정은 아니다)
   // 146회차(141 결정 D2): 비밀번호도 키도 없으면 접속하지 않는다 — 엣지 위임 잡(agent/bmstorWorker) · 중앙 PUSH(/api/collector/bmstor-collect)가 받은 서버도
   //   이 함수로 붙는다(옛 중앙이 빈 비밀번호를 실어 보내도 root + 빈 비밀번호로 로그인하지 않는다). 중앙 경로는 refs.withResolvedAuth 가 먼저 막는다(not-configured).
   if (!server.privateKey && !(typeof server.password === 'string' && server.password)) return { ok: false, mounts: [], error: NO_CRED_TEXT, authErrorCode: 'not-configured' };
@@ -146,9 +146,12 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
       readyTimeout: reqTimeoutMs(process.env.BMSTOR_SSH_TIMEOUT_MS, 15_000),   // v2.605 TIM2605-04: [1초, 10분]
       singlePasswordAttempt: true,   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
       onPasswordSent: () => { pwSent = true; try { onPasswordSent?.(); } catch { /* */ } },
+      onKeySent: () => { keySent = true; },
       ...(signal ? { signal } : {}),
     }, async ({ exec }) => {
-      logged = true; try { onLoggedIn?.(); } catch { /* */ }
+      logged = true; unproven = pwUnprovenLogin({ privateKey: server.privateKey, sent: pwSent, keySent });
+      if (!unproven) try { onLoggedIn?.(); } catch { /* */ }   // 일괄 문의 '로그인 순간 대기자 풀기' 는 비밀번호로 확인된 로그인만(묻지 않고 받아 준 로그인으로 같은 비밀번호를 풀어 보내지 않는다)
+      else try { onUnproven?.(); } catch { /* */ }   // 19회차 PN-L2: 묻지 않고 받아 준 로그인 — 판정 없이 탐침 자리만 놓는다(credGate · accountGate)
       const out = await exec(`df -P -k -- ${mounts.join(' ')}`);
       // v2.915: 같은 세션에서 디스크 I/O 표본(상수 명령 · 입력 없음). df 가 요청 마운트를 하나도 못 찾았으면 I/O 는 시도하지 않는다.
       //   시한 = 표본 간격 + 20초(명령 자체는 cat 넷 · sleep 하나). 0 이면 끔(df 만 — 예전 동작).
@@ -160,15 +163,17 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
     const { mounts: rows, missing } = parseDfOutput(r.out.stdout, mounts, r.out.stderr);
     if (!rows.length) {
       const err = (r.out.stderr || '').trim().split('\n')[0] || 'df 출력에서 요청 마운트를 찾지 못했습니다.';
-      return markLoggedIn({ ok: false, mounts: [], missing, error: err });
+      const o = markLoggedIn({ ok: false, mounts: [], missing, error: err });
+      return unproven ? markPwUnproven(o) : o;
     }
     const ioPart = r.sec > 0 ? ioResultFromExec(r.io) : { io: null, ioError: 'I/O 표본 꺼짐(BMSTOR_IO_SAMPLE_SEC=0)' };
-    return { ok: true, mounts: rows, missing, ...ioPart };
+    const ok = { ok: true, mounts: rows, missing, ...ioPart };
+    return unproven ? markPwUnproven(ok) : ok;
   } catch (e) {
     // v2.590(감사 F2): 자격증명 거부를 출처에서 못 박는다 — 폴러가 주기 수집을 멈출 수 있게. 엣지 폴링 위임은
     // 회신에서 이 플래그를 빼므로(agent/bmstorWorker.js 가 용량 필드만 싣는다) 폴러는 문구(ssh2 정식 문구)도 본다.
     const out = { ok: false, mounts: [], error: e.message, ...(!logged && isSshAuthError(e) ? { authFailed: true } : {}) };
-    if (logged) return markLoggedIn(out);
+    if (logged) return unproven ? markPwUnproven(markLoggedIn(out)) : markLoggedIn(out);
     return pwSent && !out.authFailed ? markPasswordSent(out) : out;
   }
 }
@@ -201,10 +206,11 @@ export async function collectMany(servers, { concurrency = envPositive(process.e
       const { s, i } = seq[idx++];
       let out;
       if (usesOwnPassword(s)) {
-        out = await credGate(credKey(s), (hooks) => collect(s, { onLoggedIn: hooks.loggedIn }));
+        out = await credGate(credKey(s), (hooks) => collect(s, { onLoggedIn: hooks.loggedIn, onUnproven: hooks.unproven }));
         order.note(s.id, out, bmRejected, bmPeerRefused);
       } else out = await collect(s);
-      results[i] = wasLoggedIn(out) ? markLoggedIn({ id: s.id, ...out }) : { id: s.id, ...out };   // 3회차 F4: 펼쳐도 로그인 표시를 잇는다   // v3.24: 폴러가 계정 탐침(sshaccess/accountGate)으로 감싼 함수를 넘긴다
+      const row = wasLoggedIn(out) ? markLoggedIn({ id: s.id, ...out }) : { id: s.id, ...out };
+      results[i] = wasPwUnproven(out) ? markPwUnproven(row) : row;   // 비밀번호를 받기 전에 받아 준 로그인 표시도 잇는다   // 3회차 F4: 펼쳐도 로그인 표시를 잇는다   // v3.24: 폴러가 계정 탐침(sshaccess/accountGate)으로 감싼 함수를 넘긴다
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, list.length)) }, worker));

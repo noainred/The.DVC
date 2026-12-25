@@ -13,6 +13,7 @@ import { scopeSaveSuffix } from '../scopeSaveText.js'; // v2.733(C5-01): 범위 
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { copyText as copyToClipboard } from '../../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
+import { testLogTone } from '../gpuGuestAcctText.js';   // 16회차(반증 R15-L6): 실행 로그 색 — 계정 판정 건너뜀은 실패 색이 아니다
 
 /** 클릭하면 정렬되는 테이블 헤더(오름/내림 토글 + 방향 화살표). */
 function SortTh({ k, sort, onSort, children }) {
@@ -167,10 +168,13 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
         const newLines = [];
         for (const x of res.results || []) {
           const nm = nameOf(x.vmId);
-          for (const e of x.trace || []) newLines.push({ t: e.t, line: `${fmtT(e.t)} [${nm}] ${e.msg}` });
+          // 16회차(반증 R15-L6): 계정 판정으로 건너뛴 행의 줄은 skip 표지(실패 색이 아니다 — 옛 서버의 '✗ 건너뜀' 줄도)
+          const skip = x.acctSkipped === true;
+          for (const e of x.trace || []) newLines.push({ t: e.t, line: `${fmtT(e.t)} [${nm}] ${e.msg}`, skip });
           // 14회차: 계정 판정(포탈 전체 장부)으로 건너뛴 VM 은 실패가 아니다 — 로그온하지 않았다는 사실과 사유를 그대로
-          const verdict = x.acctSkipped === true ? `⏭ 건너뜀(로그온하지 않음) — ${x.error || ''}` : x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
-          newLines.push({ t: x.trace?.[x.trace.length - 1]?.t || Date.now(), line: `${fmtT(Date.now())} [${nm}] = ${verdict}` });
+          const verdict = skip ? `⏭ 건너뜀(로그온하지 않음) — ${x.error || ''}` : x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
+          // 16회차(반증 R15-L1): 그 VM 이 보고한 IP 가 아닌 곳의 SSH 로그인은 이 VM 의 계정 판정 · 정지 기록에 쓰지 않았다(서버 notEvidence)
+          newLines.push({ t: x.trace?.[x.trace.length - 1]?.t || Date.now(), line: `${fmtT(Date.now())} [${nm}] = ${verdict}${x.notEvidence === true ? ' (이 VM 의 계정 판정 · 정지 기록에는 쓰지 않음)' : ''}`, skip });
         }
         appendLog(newLines);
       } catch (e) {
@@ -387,7 +391,7 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
               onClick={() => runTest(rows.filter((r) => selected.has(r.id)))}>✅ 선택 테스트 ({selected.size})</button>
             <button className="logout-btn" style={{ padding: '8px 14px' }} disabled={!!testProg || !!deployAgent} title={deployAgent ? '원격 엣지 배포 모드 — 테스트는 엣지에서 수행됩니다' : ''} onClick={() => runTest(shown)}>⚡ {osFilter === 'all' ? '모두' : osFilter} 테스트</button>
             {selected.size > 0 && <button className="tab" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => setSelected(new Set())}>선택 해제</button>}
-            <label className="flex gap" style={{ alignItems: 'center', fontSize: 12 }} title="테스트 수집 방식. SSH=게스트 IP로 직접 접속해 nvidia-smi(VMware Tools 게스트작업 인증이 막힐 때). auto=SSH 우선 실패 시 게스트작업.">
+            <label className="flex gap" style={{ alignItems: 'center', fontSize: 12 }} title="테스트 수집 방식. SSH=게스트 IP로 직접 접속해 nvidia-smi(VMware Tools 게스트작업 인증이 막힐 때). auto=게스트작업 먼저, 읽지 못하면 SSH 폴백(계정 거부면 폴백하지 않음 · SSH 거부 기록이 있는 VM 은 SSH 로 넘어가지 않음 — 확인 통함이면 sshd 를 고친 뒤 ‘SSH 직접’ 테스트가 성공하면 그 기록이 풀리고, 판정 대기면 그 VM 의 계정 · 비밀번호도 확인).">
               <span className="muted">방식</span>
               <Select sort={false} className="select" style={{ width: 120 }} value={testMethod} onChange={(e) => setTestMethod(e.target.value)}>
                 <option value="">설정값</option>
@@ -429,11 +433,10 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
                   background: '#0a0f1a', color: '#cbd5e1', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
                 }}>
                   {logLines.map((l, i) => {
-                    const ok = /✓|✅|성공|준비 완료/.test(l.line);
-                    const bad = /✗|❌|실패|타임아웃|오류|건너뜀/.test(l.line);
-                    const hdr = l.line.startsWith('━━━');
-                    const color = hdr ? '#7dd3fc' : ok ? '#86efac' : bad ? '#fca5a5' : l.line.includes('명령:') ? '#fcd34d' : '#cbd5e1';
-                    return <div key={i} style={{ color, fontWeight: hdr || l.line.includes('명령:') ? 600 : 400 }}>{l.line}</div>;
+                    // 16회차(반증 R15-L6): 색 갈래는 testLogTone 하나(계정 판정 건너뜀 · 안내 줄은 실패 색이 아니다)
+                    const tone = testLogTone(l.line, { skip: l.skip === true });
+                    const color = { hdr: '#7dd3fc', skip: '#94a3b8', info: '#93c5fd', ok: '#86efac', bad: '#fca5a5', cmd: '#fcd34d' }[tone] || '#cbd5e1';
+                    return <div key={i} data-tone={tone || undefined} style={{ color, fontWeight: tone === 'hdr' || tone === 'cmd' ? 600 : 400 }}>{l.line}</div>;
                   })}
                 </pre>
               )}
@@ -442,6 +445,9 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
           <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
             ※ <b>로그인</b>=게스트 계정 인증(명령 실행 안 함) · <b>읽기</b>=nvidia-smi로 GPU 사용률 실제 수집. 둘 다 ✅면 수집 준비 완료입니다.
             전원 Off/Tools 미동작 VM은 테스트 불가(수집 대상에서도 자동 제외).
+            {/* 16회차(반증 R15-L4): SSH 거부 기록(ssh|)을 푸는 길 · 17회차(반증 R16-M1 · W16-2): 그 기록은 확인 통함 · 판정 대기 두 갈래 — 대기는 계정이 맞는지 모른다 */}
+            {' '}SSH 로 넘어가지 않는다는 VM 은 두 갈래입니다 — <b>확인 통함</b>(게스트 작업은 계정을 받아들였는데 SSH 가 거부 — 계정은 맞음): sshd 설정(허용 계정 · PAM)을 고친 뒤 방식 <b>SSH 직접</b>으로 테스트해 성공하면 기록이 풀립니다 ·
+            {' '}<b>판정 대기</b>(SSH 가 거부했고 게스트 작업 확인을 아직 보내지 못함 — 계정이 맞는지 모름): 그 VM 의 계정 · 비밀번호도 확인하세요 — 다음 수집이 게스트 작업 확인 하나로 가립니다. Windows VM 은 계정 · 비밀번호를 바꿔야 풀립니다.
           </div>
         </>
       )}
@@ -460,6 +466,8 @@ function TestResult({ t }) {
       <span className={`badge ${t.login ? 'green' : 'red'}`}>로그인 {t.login ? '✓' : '✗'}</span>
       <span className={`badge ${t.read ? 'green' : (t.login ? 'amber' : 'gray')}`}>읽기 {t.read ? '✓' : '✗'}</span>
       {t.sample && <span className="muted">{t.sample.utilNA ? 'N/A(MIG)' : `${t.sample.utilPct}%`} · {t.sample.gpus}GPU</span>}
+      {/* 16회차(반증 R15-L1): 그 VM 이 보고한 IP 가 아닌 곳(또는 비밀번호 확인 없이 받아 준 서버)의 SSH 로그인 — 이 VM 의 계정 판정에 쓰지 않았다 */}
+      {t.notEvidence === true && <span className="muted" title="접속한 IP 가 이 VM 이 보고한 IP 가 아니거나 서버가 비밀번호 확인 없이 받아 줘, 이 VM 의 계정 판정 · 정지 기록에는 쓰지 않았습니다">· 이 VM 판정에 쓰지 않음</span>}
       {!t.read && t.error && <span className="muted" title={t.error}>({t.error})</span>}
     </span>
   );

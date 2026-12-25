@@ -91,18 +91,18 @@ export const lastText = (ms, now) => { const d = dayOf(ms, now); return d ? `마
 // ───────── VM 백업 ─────────
 export const BM_BACKUP_NOTE = '물리 서버의 백업 여부는 아직 알 수 없어 세지 않습니다';
 /**
- * 합계 한 벌의 k · ko([백업됨, Veeam, Bareos, 둘 다, 모름, 이어지지 않음, 세지 않은 것(템플릿 · vCLS)] — VM 수) → 요약의 'VM 백업' 칸과 표의 칸이 함께 쓰는 값. all = 지금 보기의 VM 수.
+ * 합계 한 벌의 k · ko([백업됨, Veeam, Bareos, 둘 다, 모름, 이어지지 않음, 세지 않은 것(템플릿 · vCLS), Hyper-V VM(대조하지 않음)] — VM 수) → 요약의 'VM 백업' 칸과 표의 칸이 함께 쓰는 값. all = 지금 보기의 VM 수.
  *   분모 vm = all − 세지 않은 것(Backup › Summary 와 같은 기준) · 안 됨 = vm − 백업됨 − 모름 − 이어지지 않음: 모르는 것을 '안 됨' 으로 세지 않는다. 하나도 판정하지 못했으면 ok = null('—' + why).
  */
 export function backupOf(s, off, all) {
   const k = s?.k; if (!Array.isArray(k)) return { ok: null, why: '백업 자료를 받지 못했습니다' };
-  const o = !off && Array.isArray(s.ko) ? s.ko : []; const [ok, veeam, bareos, both, unk, none, sys] = [0, 1, 2, 3, 4, 5, 6].map((i) => Math.max(0, (numOrNull(k[i]) ?? 0) - (numOrNull(o[i]) ?? 0)));
-  if (!(all > 0)) return { ok: null, why: 'VM 이 없습니다' }; const vm = all - sys;
-  if (!(vm > 0)) return { ok: null, why: '템플릿 · vCLS 뿐이라 백업을 셀 VM 이 없습니다' };
+  const o = !off && Array.isArray(s.ko) ? s.ko : []; const [ok, veeam, bareos, both, unk, none, sys, hv] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => Math.max(0, (numOrNull(k[i]) ?? 0) - (numOrNull(o[i]) ?? 0)));
+  if (!(all > 0)) return { ok: null, why: 'VM 이 없습니다' }; const vm = all - sys - hv;   // k[7] = Hyper-V VM(백업을 대조하지 않는다 — 분모에서 뺀다)
+  if (!(vm > 0)) return { ok: null, why: hv ? 'Hyper-V VM 의 백업은 대조하지 않습니다 — 백업을 셀 VM 이 없습니다' : '템플릿 · vCLS 뿐이라 백업을 셀 VM 이 없습니다' };
   if (none >= vm) return { ok: null, why: '이 vCenter 는 백업 솔루션(Veeam · Bareos)과 이어지지 않아 백업 여부를 알 수 없습니다' };
   const no = Math.max(0, vm - ok - unk - none); if (!ok && !no) return { ok: null, why: '백업 결과를 읽지 못해 백업 여부를 알 수 없습니다' };
-  const title = [both ? `두 솔루션 모두 ${int(both)}` : '', unk ? `백업되는지 모르는 VM ${int(unk)}대 — ‘안 됨’ 에 넣지 않았습니다` : '', none ? `백업 솔루션과 이어지지 않은 VM ${int(none)}대 — ‘안 됨’ 에 넣지 않았습니다` : '', sys ? `템플릿 · vCLS ${int(sys)}대는 백업 대상이 아니라 세지 않았습니다` : '', BM_BACKUP_NOTE].filter(Boolean).join('\n');
-  return { ok, veeam, bareos, both, unk, none, sys, no, vm, title };
+  const title = [both ? `두 솔루션 모두 ${int(both)}` : '', unk ? `백업되는지 모르는 VM ${int(unk)}대 — ‘안 됨’ 에 넣지 않았습니다` : '', none ? `백업 솔루션과 이어지지 않은 VM ${int(none)}대 — ‘안 됨’ 에 넣지 않았습니다` : '', sys ? `템플릿 · vCLS ${int(sys)}대는 백업 대상이 아니라 세지 않았습니다` : '', hv ? `Hyper-V VM ${int(hv)}대는 백업을 대조하지 않아 세지 않았습니다` : '', BM_BACKUP_NOTE].filter(Boolean).join('\n');
+  return { ok, veeam, bareos, both, unk, none, sys, hv, no, vm, title };
 }
 
 // ───────── 요약 칸 ─────────

@@ -3,6 +3,7 @@
 # Uninstall the VMware Global Monitoring Portal from a Rocky Linux 9 host.
 # Usage:  sudo ./uninstall.sh [--purge] [--prefix /opt/vmware-portal] [--user vmportal] [--force] [--allow-shared-parent]
 #         (--purge also removes config + user · --user 는 install.sh --user 로 설치했을 때 그 계정 · --prefix 는 install.sh --prefix 로 설치했을 때 같은 값)
+#         --purge 는 설정 폴더와 함께 로컬 수집 프로세스 설정 폴더(<설정 폴더>-collector — local-collector.sh 가 만든 것 · 중앙 공유 토큰 · 봉인 키가 든다)도 지운다(반증 16회차 I16-1).
 #
 # dbg10 I(반증 10회차 L2 · L4 · L5 · 사용자 결정 D1):
 #   · 아무것도 지우기 전에 --prefix 가 포탈 설치본인지 본다 — 아니면(경로를 잘못 줌) 서비스 · 단위 · sudoers · 설정 · 계정까지 아무것도 바꾸지 않고 멈춘다.
@@ -162,6 +163,47 @@ vp_note_sibling_backups() {
   return 0
 }
 
+# 로컬 수집 프로세스(v3.91 · local-collector.sh enable)의 설정 폴더 표지 — 중앙(server/src/localCollector/assign.js MARKER)이 '설치 스크립트가 만든 폴더' 로 보는 것과 같은 꼴.
+VP_COLLECTOR_MARK_RE='^[[:space:]]*LOCAL_COLLECTOR[[:space:]]*=[[:space:]]*["'"'"']?(1|true)["'"'"']?[[:space:]]*$'
+# vp_purge_collector_dir <폴더> <서비스 계정> — --purge 때 로컬 수집 프로세스 설정 폴더(<CONFIG_DIR>-collector)를 지운다(반증 16회차 I16-1).
+#   그 폴더에는 local-collector.sh 가 쓴 portal.env(중앙 공유 토큰 EDGE_TOKEN=CENTRAL_TOKEN · 봉인 키 SECRETS_KEY · 0640 root:서비스 계정)와 중앙이 맞춘 봉인 키 · 정책 파일
+#   (secrets-key · secrets-policy*.json) · 봉인한 vCenter 자격증명(vcenters.json), 그 프로세스(포탈 한 벌)가 만든 설정 · DB · initial-admin-password.txt 가 있다.
+#   예전 --purge 는 CONFIG_DIR 만 지워 이 비밀이 '설정 및 사용자 제거' 뒤에도 남았다(서비스 계정 · 그룹을 지운 뒤라 주인 없는 uid · 주인 없는 gid 의 그룹 읽기 —
+#   그 gid 를 나중에 받은 그룹이 읽는다). 설정 폴더와 같은 규칙으로 지우되, 이 설치가 만든 꼴일 때만(설치 폴더 · 계정과 같은 '만든 것만' 원칙):
+#   링크면 지우지 않는다(링크만 지우고 대상의 비밀을 남긴다 — 알림) · 폴더가 아니면 · 소유가 root 나 그 서비스 계정이 아니면 · portal.env 가 링크 아닌 일반 파일이 아니거나
+#   표지(LOCAL_COLLECTOR=1)가 없으면 지우지 않고 알린다(남은 비밀을 말한다). 위 폴더(/etc)는 root 만 바꿀 수 있어 확인과 지우기 사이에 그 이름을 바꿀 계정이 없다
+#   (서비스 계정은 폴더 안만 바꿀 수 있다 — GNU rm -r 은 안의 링크를 따라가지 않는다). 수집 단위는 위에서 이미 멈췄다(disable --now).
+vp_purge_collector_dir() {
+  local d="$1" u="$2" own uid
+  [[ -e "$d" || -L "$d" ]] || return 0
+  if [[ -L "$d" ]]; then
+    echo "⚠ 로컬 수집 프로세스 설정 자리($d)가 링크입니다(→ $(readlink -- "$d" 2>/dev/null || echo '?')) — 이 설치가 둔 것이 아니라 지우지 않았습니다. 링크 대상에 중앙 공유 토큰 · 봉인 키(portal.env · secrets-key)가 남아 있을 수 있습니다 — 확인한 뒤 직접 정리하세요."
+    return 0
+  fi
+  if [[ ! -d "$d" ]]; then echo "⚠ 로컬 수집 프로세스 설정 자리($d)가 폴더가 아닙니다 — 이 설치가 둔 것이 아니라 지우지 않았습니다. 확인한 뒤 직접 정리하세요."; return 0; fi
+  own="$(stat -c '%u' -- "$d" 2>/dev/null)" || own=""
+  uid="$(id -u "$u" 2>/dev/null || true)"
+  if [[ "$own" != 0 ]] && [[ -z "$uid" || "$own" != "$uid" ]]; then
+    echo "⚠ 로컬 수집 프로세스 설정 폴더($d)의 소유(uid ${own:-확인 못 함})가 root 나 서비스 계정 $u 이 아니라 이 설치가 만든 것인지 알 수 없어 지우지 않았습니다 — 그 안의 portal.env · secrets-key · vcenters.json 에 중앙 공유 토큰 · 봉인 키 · vCenter 자격증명이 있을 수 있습니다. 확인한 뒤 직접 지우세요(rm -rf -- $d)."
+    return 0
+  fi
+  if [[ -L "$d/portal.env" || ! -f "$d/portal.env" ]] || ! grep -Eq -- "$VP_COLLECTOR_MARK_RE" "$d/portal.env" 2>/dev/null; then
+    echo "⚠ $d 는 local-collector.sh 가 만든 로컬 수집 프로세스 설정 폴더인지 알 수 없어(portal.env 의 LOCAL_COLLECTOR=1 표지 없음) 지우지 않았습니다 — 그 안에 비밀(portal.env · secrets-key · vcenters.json)이 있으면 확인한 뒤 직접 지우세요(rm -rf -- $d)."
+    return 0
+  fi
+  if rm -rf -- "$d"; then echo "==> 로컬 수집 프로세스 설정 제거: $d (중앙 공유 토큰 · 봉인 키 · 넘긴 vCenter 자격증명 포함)"
+  else echo "⚠ 로컬 수집 프로세스 설정 폴더($d)의 일부를 지우지 못했습니다(위 오류) — 중앙 공유 토큰 · 봉인 키가 남았을 수 있습니다. 확인한 뒤 직접 지우세요."; fi
+  return 0
+}
+# vp_purge_config_dir <폴더> — --purge 의 설정 폴더 지우기. 링크면 지우지 않는다(링크만 지우고 대상의 설정 · 비밀을 남긴 채 '제거' 라 하게 된다 — 반증 16회차 I16-1 과 같은 규칙).
+vp_purge_config_dir() {
+  if [[ -L "$1" ]]; then
+    echo "⚠ 설정 자리($1)가 링크입니다(→ $(readlink -- "$1" 2>/dev/null || echo '?')) — 링크만 지우고 대상의 설정 · 비밀을 남기게 되므로 지우지 않았습니다. 확인한 뒤 직접 정리하세요."
+    return 0
+  fi
+  rm -rf -- "$1"
+}
+
 [[ $EUID -eq 0 ]] || { echo "root 권한으로 실행하세요 (sudo)." >&2; exit 1; }
 
 # 공용 판정 함수(vp_prefix_parent_ok · vp_enter_child · vp_install_lock · vp_root_tools_dir) — install.sh 와 같은 함수 하나(같은 꾸러미의 release-verify-lib.sh).
@@ -217,7 +259,7 @@ rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
 for u in $(systemctl list-units --all --plain --no-legend 'vmware-portal-rma@*' 2>/dev/null | awk '{print $1}'); do
   systemctl disable --now "$u" 2>/dev/null || true
 done
-systemctl disable --now vmware-portal-collector 2>/dev/null || true   # 2026-12-16 로컬 수집 프로세스(R3-B) — 설정 디렉터리(<CONFIG_DIR>-collector)는 CONFIG_DIR 과 같은 규칙으로 남긴다
+systemctl disable --now vmware-portal-collector 2>/dev/null || true   # 2026-12-16 로컬 수집 프로세스(R3-B) — 설정 디렉터리(<CONFIG_DIR>-collector)는 CONFIG_DIR 과 같은 규칙: --purge 가 아니면 남기고 --purge 면 지운다(아래 vp_purge_collector_dir · 반증 16회차 I16-1 — 예전 주석은 '같은 규칙' 이라 하고 퍼지에서도 남겼다)
 rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/systemd/system/vmware-portal-collector.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
 # 보안 잔여 11-27 M-5: 호스트 접근 제어의 firewall-cmd 인자 검사 래퍼(install.sh VP_FW_WRAPPER) — sudoers 를 먼저 지운 뒤(가리킬 것이 없는 순간이 없게).
 #   sudoers 파일과 같은 호스트 단위 하나라 같은 규칙이다(한 호스트에 여러 prefix 를 설치했으면 함께 지워진다).
@@ -321,13 +363,16 @@ fi
 
 if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
-  rm -rf "$CONFIG_DIR"
+  vp_purge_config_dir "$CONFIG_DIR"
+  # 반증 16회차 I16-1: 로컬 수집 프로세스 설정 폴더(중앙 공유 토큰 · 봉인 키)도 — 서비스 계정을 지우기 **전에**(소유 확인이 그 계정의 uid 를 본다)
+  vp_purge_collector_dir "${CONFIG_DIR}-collector" "$SERVICE_USER"
   vp_purge_marked_user "$SERVICE_USER" "$VP_PORTAL_MARK"
   # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
   rm -rf /var/lib/vmware-portal-sec
   vp_purge_sec_user
 else
   echo "==> 설정 유지: $CONFIG_DIR  (완전 삭제는 --purge)"
+  if [[ -e "${CONFIG_DIR}-collector" || -L "${CONFIG_DIR}-collector" ]]; then echo "==> 로컬 수집 프로세스 설정 유지: ${CONFIG_DIR}-collector  (중앙 공유 토큰 · 봉인 키가 든다 — 완전 삭제는 --purge)"; fi
 fi
 
 # firewalld 포트 허용(install.sh 가 --add-port 한 것)은 지우지 않는다 — 다른 서비스가 같은 포트를 쓸 수 있다.

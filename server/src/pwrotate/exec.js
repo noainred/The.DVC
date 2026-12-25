@@ -87,7 +87,7 @@ async function localChannels(signal) {
 
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
- * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object}} [o]
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object, pass?:string|null, periodic?:boolean}} [o] pass = 회차의 실행 한 번 표지(러너 background · 엣지 일꾼 args.pass — 19회차 R18-M1) · periodic = 주기 재검증(20회차 R20-L5)
  *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(던지면 그 대상에는 접속하지 않는다)
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
@@ -102,21 +102,45 @@ export async function runBatch(batch, o = {}) {
       if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
       if (mode === 'verify') {
         const log = sendLog(t); let r;
-        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart }), '대상 시한'); }
+        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true }), '대상 시한'); }
         catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
+        await forgetRotated(mode, t, r);   // 17회차 R16-M2 ①(병합 — v3.130 이 검증 갈래를 따로 떼어 이 줄이 빠졌었다): 검증된 VM 계정도 옛 키 후보에서 뺀다
         try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
         return r;
       }
       const sent = []; const attempts = [];
+      let r;
       try {
-        return await withDeadline(TARGET_MS[mode], async (signal) => {
+        r = await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
+          return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
         }, '대상 시한');
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
         return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
       }
+      await forgetRotated(mode, t, r);   // 대상 시한 밖에서(정리는 결과를 늦추지 않게 짧다 — 메모리 · 설정 기억 한 번)
+      return r;
     });
   } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
+}
+
+/**
+ * 17회차(반증 R16-M2 ① — 메인 결정): 이 노드(중앙 · 법인 엣지)의 게스트 계정 장부에서, 값이 바뀐 것이 **검증된** VM 계정을 옛 키 확인 후보에서 뺀다
+ * (credsync.forgetRotatedVm — 그 VM 의 저장 계정 키 + 이 묶음이 가진 그 계정의 옛 후보 값). 저장 계정 자동 갱신이 꺼져 있어도 · 엣지에서도 닿게 여기서 한다.
+ * 결과 모름 · 검증 대기 · 확인 필요 · 되돌림은 보지 않는다(값이 바뀌었는지 모른다 — 맞는 후보를 버리지 않는다). 던지지 않는다 · 값은 이 메모리에서만.
+ */
+async function forgetRotated(mode, t, r) {
+  try {
+    if (mode === 'precheck' || !t || typeof t.key !== 'string' || !t.key.startsWith('vm:') || !r || !Array.isArray(r.accounts)) return;
+    for (const a of r.accounts) {
+      if (!a || a.state !== 'changed' || typeof a.account !== 'string') continue;
+      const nv = mode === 'change' ? t.plan?.[a.account] : (Array.isArray(t.verify) ? t.verify.find((x) => x && x.account === a.account)?.value : null);
+      if (typeof nv !== 'string' || !nv) continue;
+      const olds = [...(Array.isArray(t.tries) ? t.tries : []).filter((x) => x && x.account === a.account).map((x) => ({ username: x.account, password: x.value })),
+        ...(a.account === 'root' && Array.isArray(t.rootTries) ? t.rootTries.map((x) => ({ username: 'root', password: x?.value })) : [])];
+      const { forgetRotatedVm } = await import('./credsync.js');
+      await forgetRotatedVm(t, a.account, nv, { olds });
+    }
+  } catch { /* 장부 정리 실패는 결과에 영향 없음 */ }
 }

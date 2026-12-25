@@ -193,6 +193,13 @@ describe('한 트리 — 찾기 · 서비스 목록을 받지 못했을 때', ()
     expect(heads(r)).toEqual({ 법인별: true }); expect(all(r, (n) => has(n, 'svp-notes')).map(textOf)).toEqual(['서비스 목록을 받지 못해 ‘서비스별’ 묶음을 보이지 않습니다']); expect(shown()).toEqual(['all', '전체 법인']); expect(picked(r)).toEqual(['법인별']); expect(H.detail.svcs).toBe(null);
     await type(r, 'comm'); expect(all(r, (n) => has(n, 'svp-gt')).map(textOf), '서비스는 찾지 않는다').toEqual(['폴더 3']);
   });
+  it('머리글 아래의 알림 — Hyper-V 등록을 읽지 못함(전부 · 일부) · 물리 서버 일부 · 저장 못 함은 한 트리에서도 그대로 보인다(main 의 v3.138 알림을 병합 때 잃지 않게)', async () => {
+    const notes = (r) => all(r, (n) => has(n, 'svp-notes')).map((n) => all(n, (x) => x.type === 'span').map(textOf))[0] || [];
+    data = { ...DATA, meta: { ...DATA.meta, hvUnreadAll: true, hvUnread: 1 } }; let r = await open(); expect(notes(r)).toEqual(['Hyper-V 등록 목록을 읽지 못했습니다 — Hyper-V VM 이 빠져 있습니다']);
+    data = { ...DATA, meta: { ...DATA.meta, hvUnread: 2, bmUnread: true, unsaved: true } }; r = await open();
+    expect(notes(r)).toEqual(['물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다', 'Hyper-V 등록 2곳을 지금 온전히 읽지 못했습니다 — 그 등록의 VM 은 일부 또는 전부 빠져 있습니다', '마지막 변경을 파일에 저장하지 못했습니다']);
+    data = DATA; r = await open(); expect(notes(r)).toEqual([]);
+  });
   it('서비스가 하나도 없는데 읽지 못한 vCenter 가 있으면 0개가 아니라 — 와 까닭', async () => {
     data = { ...DATA, vcs: VCS.map((v) => ({ ...v, state: 'unread', rows: [] })), svcs: { by: 'corp', list: [] } }; const r = await open(); await arrow(r, '서비스별 펴기');
     expect(textOf(all(row(r, '서비스별', 'gh'), (n) => has(n, 'cx'))[0])).toBe('—'); expect(all(r, (n) => has(n, 'svp-en')).map(textOf)).toEqual(['서비스를 알 수 없습니다 — vCenter 읽지 못함']);

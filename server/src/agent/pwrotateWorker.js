@@ -84,7 +84,8 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     });
     const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
     const C = args.credSync === true && job.kind === 'verify' && !_syncEdge ? await import('../pwrotate/credsync.js') : null; const seen = C ? await C.edgeStoredSeen(targets) : null;   // 로그인을 확인하기 전에 본 저장 값(지문)
-    const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });
+    // 19회차 R18-M1: 중앙 회차의 실행 한 번 표지(args — 비밀 아님) · 꼴이 아니면 통로 holdGate 가 없음으로 본다
+    const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4, pass: typeof args.pass === 'string' ? args.pass.slice(0, 160) : null, periodic: args.periodic === true });   // 20회차 R20-L5: 중앙의 주기 재검증 표시(비밀 아님)
     // 이 엣지 등록부의 저장 계정 갱신 — 검증된 계정만 · 이 묶음의 새 값으로(메모리) · 중앙이 켜 둔 회차만. 실패해도 결과 회신은 간다.
     let credsync = null;
     if (args.credSync === true && job.kind !== 'precheck') {

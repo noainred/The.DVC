@@ -84,7 +84,24 @@ export const USE_CODE_TEXT = Object.freeze({
   ...Object.fromEntries(Object.entries(NOT_SENT).map(([k, w]) => [k, `보내지 않음(${w})`])),
   ok: '성공', 'auth-rejected': '로그인 실패', 'auth-stopped': '인증 정지 중', fail: '실패', hostkey: '호스트키 미신뢰', tls: '인증서 미신뢰', connect: '접속 실패', timeout: '시한 넘음',
   'auth-unresolved': '자격 해석 실패', 'no-secret': '인증 수단 없음', gone: '서버 지워짐', 'corp-stopped': '법인 사용 중지 중', 'state-unreadable': '상태 파일 모름',
+  'pw-unasked': '확인 안 됨(묻지 않고 받아 줌)',   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 로그인을 받아 줬다 — 통함도 실패도 아니다
 });
+/**
+ * 19회차 PN-L5: 서버가 비밀번호(키)를 **묻지 않고** 로그인을 받아 준 결과의 한 줄(서버 `pwUnproven` 칸 — sshaccess/loginMark.js). 읽은 값은 사실이지만
+ *   저장한 비밀번호(키)가 맞다는 확인이 아니어서 인증 정지 · 계정 판정은 풀리지 않는다 — '읽기는 성공인데 정지가 그대로' 인 까닭. 숫자 · 백틱 없음.
+ */
+export const PW_UNPROVEN_NOTE = '서버가 비밀번호(키)를 묻지 않고 로그인을 받아 줬습니다 — 읽은 값은 그대로 보이지만 저장한 비밀번호(키)가 맞다는 확인이 아니어서 이 서버의 인증 정지와 계정 판정은 풀리지 않습니다. 빈 비밀번호 허용이나 질문 없는 PAM 이면 sshd 와 PAM 설정을 확인하세요.';
+export const PW_UNPROVEN_CHIP = '비밀번호 확인 안 됨';
+/**
+ * 정지 목록의 꼬리 한 문장 — 정지된 대상 가운데 마지막 수집이 묻지 않고 받아 준 로그인이었던 것(`pwUnproven`). '성공하면 정지가 풀립니다' 가 그 대상에는 맞지 않는 까닭을 말한다.
+ *   베어메탈 사용률(정지 목록 authStops) · 베어메탈 스토리지(서버 행)가 같은 글을 쓴다. 없으면 ''. 이름은 앞 넷(**강조** 만 · 백틱 없음).
+ */
+export function pwUnprovenStopTail(list = []) {
+  const u = (Array.isArray(list) ? list : []).filter((x) => x?.pwUnproven === true);
+  if (!u.length) return '';
+  const names = u.slice(0, 4).map((x) => String(x?.name ?? x?.key ?? '').trim()).filter(Boolean);
+  return ` 그중 ${u.length}대(${names.join(' · ')}${u.length > names.length ? ` 외 ${u.length - names.length}대` : ''})는 마지막 수집에서 서버가 **비밀번호를 묻지 않고 로그인을 받아 줘** 값은 읽었지만 비밀번호 확인이 아니어서 정지가 풀리지 않았습니다 — 빈 비밀번호 허용이나 질문 없는 PAM 이면 sshd 와 PAM 설정을 확인하세요.`;
+}
 export const UNUSUAL_TEXT = Object.freeze({ 'new-server': '처음 쓰인 서버', 'new-feature': '처음 쓰인 기능' });
 
 /** 지문 줄임(앞 12자 + … + 끝 4자). 없으면 '—'. */

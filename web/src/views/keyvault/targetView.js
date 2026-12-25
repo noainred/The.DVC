@@ -71,6 +71,7 @@ const RESULT = Object.freeze({
   auth: ['bad', '로그인 거부'], blocked: ['bad', '계정 정지'], busy: ['muted', '이미 확인 중'], vcenter: ['bad', 'vCenter 에 붙지 못함'], 'vc-session': ['bad', 'vCenter 에 붙지 못함'], tools: ['warn', 'VMware Tools 응답 없음'], 'guest-perm': ['warn', '게스트 작업 권한 없음'],
   timeout: ['warn', '응답 없음'], unsupported: ['muted', '지원하지 않음'], 'read-failed': ['warn', '로그인은 됨 — 읽지 못함'],
   'account-login-unknown': ['warn', '결과 모름'], unknown: ['warn', '결과 모름'], held: ['muted', '보내지 않음'], slipped: ['muted', '보내지 않음'], skipped: ['muted', '시험하지 않음'],
+  'pw-unasked': ['warn', '비밀번호 확인 안 됨'],   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 받아 줬다(까닭은 서버의 reason) — 접속 실패도 성공도 아니다
 });
 /** 접속 시험 한 번의 결과 → 칩과 까닭(E18 — 원인별로). 모르는 코드는 서버의 까닭을 그대로 보인다. */
 export function resultText(r) {

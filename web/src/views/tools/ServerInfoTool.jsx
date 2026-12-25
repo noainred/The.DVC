@@ -15,6 +15,7 @@ import { numOrNull } from '../../numOrNull.js';
 import { toneVar } from './toneVar.js';
 import CredNotice from '../keyvault/CredNotice.jsx';
 import { credOfRead, bmHref } from '../keyvault/credNotice.js';
+import { PW_UNPROVEN_NOTE, PW_UNPROVEN_CHIP } from '../sshAccessText.js';   // 19회차 PN-L5
 import '../sshAccess.css';
 
 const BASE_ROWS = [
@@ -43,6 +44,7 @@ function Detail({ s, onClose, keyvault = false }) {
         <button className="btn btn-sm" type="button" onClick={onClose}>닫기</button>
       </div>
       {why && <p className="ssa-note" style={{ color: toneVar(codeTone(r.code)) }}>{why}</p>}
+      {r?.pwUnproven === true && <p className="ssa-note" data-pw-unproven="" style={{ color: toneVar('warn') }}>{PW_UNPROVEN_NOTE}</p>}
       {keyvault && <CredNotice notice={note} href={bmHref(s.id)} />}
       {!src ? <p className="ssa-note">아직 읽은 값이 없습니다.</p> : (
         <>
@@ -182,7 +184,7 @@ export default function ServerInfoTool() {
                 <td data-sort={s.name}><b>{s.name}</b><div className="ssa-sub"><code>{s.host}{s.port !== 22 ? `:${s.port}` : ''}</code>{s.corp ? ` · ${s.corp}` : ''}</div></td>
                 <td data-sort={s.os}>{osText(s.os)}</td>
                 <td data-sort={st.label}><AccountCell s={s} st={st} keyvault={!!v.keyvault} />{!s.enabled && <div><Chip tone="warn">수집 꺼짐</Chip></div>}</td>
-                <td data-sort={r?.at || 0}>{s.reading ? <Chip tone="muted">읽는 중</Chip> : r ? <>{past ? <CredNotice compact notice={st.notice ? { ...past, link: '' } : past} href={bmHref(s.id)} /> : <Chip tone={codeTone(r.code)}>{CODE_TEXT[r.code] || r.code}</Chip>}<div className="ssa-sub">{fmtAgo(r.at)}</div></> : <span className="ssa-sub">—</span>}</td>
+                <td data-sort={r?.at || 0}>{s.reading ? <Chip tone="muted">읽는 중</Chip> : r ? <>{past ? <CredNotice compact notice={st.notice ? { ...past, link: '' } : past} href={bmHref(s.id)} /> : <Chip tone={codeTone(r.code)}>{CODE_TEXT[r.code] || r.code}</Chip>}{r.pwUnproven === true && <> <span title={PW_UNPROVEN_NOTE} data-pw-unproven=""><Chip tone="warn">{PW_UNPROVEN_CHIP}</Chip></span></>}<div className="ssa-sub">{fmtAgo(r.at)}</div></> : <span className="ssa-sub">—</span>}</td>
                 <td>{summaryText(r)}</td>
                 <td data-nosort>
                   <div className="ssa-acts sah-stack">

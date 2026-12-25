@@ -39,7 +39,9 @@ const MAN = await import('../src/guest/acctManual.js');
 const { addUsersToVms } = await import('../src/guest/accountService.js');
 const { registerGpuGuest } = await import('../src/routes/admin/gpuGuest.js');
 const { Router } = (await import('express')).default;
-const ssh2 = (await import('ssh2')).default; const { ed25519Key } = await import('./_sshKeyFixtures.js');
+const ssh2 = (await import('ssh2')).default;
+// 17회차: 열쇠는 저장소 고정물로(ssh2 가 스스로 만든 ed25519 열쇠의 약 0.3% 를 ssh2.Server 가 읽지 못해 파일이 드물게 적재 실패 — 16회차 W 반증 keyflake)
+const { ed25519Key } = await import('./_sshKeyFixtures.js');
 const { stripComments } = await import('./_stripComments.js');
 
 /* ── 가짜 vCenter(SOAP) — VM(moref)마다 bad(계정 거부) · nvOk(nvidia-smi 결과를 줌) · 호출을 센다 ── */
@@ -121,7 +123,7 @@ function world(vcs, vms, gset, { method = 'ssh' } = {}) {
   fs.writeFileSync(path.join(DIR, 'gpu-guest.json'), JSON.stringify({ enabled: true, collectMethod: method, sshPort: SSH_PORT, concurrency: 4, timeoutMs: 5000, vcenters: Object.fromEntries(vcs.map((vc) => [vc, { enabled: true, ...gset }])) }));
   store.snapshot = { ...(store.get() || {}), source: 'live', vcenters: vcs.map((id) => ({ id, name: id, status: 'connected' })), vms, hosts: vcs.map((vc) => ({ id: `${vc}:host-1`, name: `${vc}-h1`, vcenterId: vc, gpus: [{ mode: 'passthrough' }] })) };
 }
-const fresh = () => { gpuAuthGuard._resetForTest(); ACCT._resetAcctMemoryForTest(); svReset(); sdReset(); GPU._setGpuTargetRandomForTest(() => 0.5); MAN._setManualTargetRandomForTest(() => 0.5); };
+const fresh = () => { gpuAuthGuard._resetForTest(); ACCT._resetAcctMemoryForTest(); GPU._resetGpuSshHoldForTest(); svReset(); sdReset(); GPU._setGpuTargetRandomForTest(() => 0.5); MAN._setManualTargetRandomForTest(() => 0.5); };
 const kindAt = (vc, cr) => ACCT.acctStopKind(ACCT.peekAcctStop(gpuAuthGuard, guestAccountStopDev, vc, cr));
 const vmRec = (vc, vmId, cr) => gpuAuthGuard.peekAuthStop({ id: `vm|${vc}|${vmId}`, username: cr.username, password: cr.password });
 const sshRec = (vc, vmId, cr) => gpuAuthGuard.peekAuthStop(gpuSshStopDev(vc, vmId, cr));
@@ -178,7 +180,7 @@ test('M2 스윕 — withSsh 호출부 표(한 번만 / 예외 · 사유) · 장�
   const TABLE = {
     'gpu/sshCollect.js': [2, 'single'],              // GPU 게스트 수집 · 게스트 테스트(장부) · 물리 서버 탐지(장부는 아니지만 IP 대역 전체에 같은 계정 — 14회차에 함께 켬)
     'sshaccess/readServer.js': [1, 'single'], 'sshaccess/service.js': [1, 'single'], 'sshaccess/loginOnce.js': [1, 'single'],
-    'bmusage/collectors/osSsh.js': [1, 'single'], 'bmusage/onboard/connTest.js': [1, 'single'], 'bmusage/snapshot/run.js': [1, 'single'], 'bmstor/collect.js': [1, 'single'],
+    'bmusage/collectors/osSsh.js': [1, 'single'], 'bmusage/onboard/connTest.js': [1, 'single'], 'bmusage/snapshot/run.js': [1, 'single'], 'bmstor/collect.js': [1, 'single'], 'hyperv/collect.js': [1, 'single'],   // v3.136 Hyper-V — AD 도메인 계정(잠금)
     'agent/deploy.js': [5, DEVICE], 'isidu/collect.js': [3, DEVICE], 'llm/ollamaDeploy.js': [1, DEVICE], 'net/tcpdump.js': [2, DEVICE], 'pdu/collectors/apcSsh.js': [1, DEVICE],
     'proxy/deploy.js': [3, DEVICE], 'relaytopo/ops.js': [2, DEVICE], 'rma/deploy.js': [3, DEVICE], 'rma/exec.js': [1, DEVICE], 'routes/remote.js': [1, DEVICE],
     'sanswitch/collectors/fosSsh.js': [1, DEVICE], 'sanswitch/flowJobs.js': [1, DEVICE], 'sanswitch/perfPoller.js': [1, DEVICE],
@@ -213,7 +215,8 @@ test('M2 스윕 — withSsh 호출부 표(한 번만 / 예외 · 사유) · 장�
   assert.deepEqual(bad, []);
   assert.deepEqual(got, Object.fromEntries(Object.entries(TABLE).map(([k, v]) => [k, v[0]])), '호출 수가 바뀌면 표를 다시 가를 것');
   // 장부를 쓰는 파일(일곱 도구 + 손잡이)은 직접 SSH 하지 않는다 — SSH 는 한 번만 파일(gpu/sshCollect.js)을 거친다
-  assert.deepEqual(ledgerFiles.sort(), ['gpu/poller.js', 'guest/accountService.js', 'guest/acctManual.js', 'inventory/osScanner.js', 'keyvault/adapters/vm.js', 'ossec/runner.js', 'routes/admin/gpuGuest.js', 'search/deepSearch.js', 'security/guestScanScheduler.js'].sort());
+  //   19회차(R18-M2 ②): gpu/settings.js — 저장 계정이 바뀐 VM · vCenter 를 옛 키의 확인 후보에서 뺀다(forgetVm · forgetShared — 장부 메모리만 · SSH 없음)
+  assert.deepEqual(ledgerFiles.sort(), ['gpu/poller.js', 'gpu/settings.js', 'guest/accountService.js', 'guest/acctManual.js', 'inventory/osScanner.js', 'keyvault/adapters/vm.js', 'ossec/runner.js', 'pwrotate/acctHold.js', 'routes/admin/gpuGuest.js', 'search/deepSearch.js', 'security/guestScanScheduler.js'].sort());
   for (const rel of ledgerFiles) assert.ok(!(rel in got), `${rel} 은 장부를 쓰면서 withSsh 를 직접 부른다`);
   const viaCollect = ['gpu/poller.js', 'routes/admin/gpuGuest.js'].filter((rel) => /collectVmGpuSsh|testVmGuestSsh/.test(stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'))));
   assert.deepEqual(viaCollect, ['gpu/poller.js', 'routes/admin/gpuGuest.js']);
@@ -285,9 +288,15 @@ test('M1 ② auto · 게스트 작업은 계정을 받아들였는데(결과를 
   await quietly(() => GPU.pollGpuGuestOnce());
   assert.equal(sd.pwHits, 2, 'SSH 로 다시 보내지 않았다');
   for (const x of diagOf(vc).results) assert.ok(x.error.includes(GPU.SSH_HELD_TEXT), x.error);
-  // SSH 로 통하면(관리자가 sshd 쪽을 고침 · 방식 ssh) SSH 폴백 전용 기록을 지운다
+  // 16회차: ssh| 는 방식 'ssh' 의 폴에도 듣는다(결정 2 로 그 방식에서도 ssh| 를 남긴다 — 폴마다 SSH 실패 로그온이 쌓이지 않게) — 관리자가 sshd 쪽을 고쳐도 폴은 다시 가지 않는다
   sd.goodPw = cr.password; sd.nvOut = NV_CSV;
   world([vc], [...gvms, ...others], cr, { method: 'ssh' });
+  await quietly(() => GPU.pollGpuGuestOnce());
+  assert.equal(sd.pwHits, 2, '방식 ssh 의 폴도 ssh| 가 있는 VM 에는 SSH 로 가지 않는다');
+  assert.equal(diagOf(vc).collected || 0, 0);
+  for (const x of diagOf(vc).results) assert.ok(x.error.includes(GPU.SSH_HELD_TEXT), x.error);
+  // 푸는 길(글이 가리킴 — R15-L4): 방식 SSH 로 게스트 테스트가 성공하면 ssh| 를 지운다 → 그 뒤 폴은 SSH 로 수집
+  for (const v of gvms) { const t = await quietly(() => callTest({ vcenterId: vc, items: [{ vmId: v.id, useShared: true }], method: 'ssh' })); assert.equal(t.body.results[0].read, true); }
   await quietly(() => GPU.pollGpuGuestOnce());
   assert.equal(diagOf(vc).collected, 2);
   assert.deepEqual(gvms.map((v) => !!sshRec(vc, v.id, cr)), [false, false], 'SSH 로 통하면 ssh| 기록을 지운다');
@@ -303,21 +312,25 @@ test('M1 ② auto · 게스트 작업은 계정을 받아들였는데(결과를 
   assert.equal(sd.pwHits, hits + 2);
 });
 
-test('M1 ② 대조 — SSH 방식에서 SSH 가 비밀번호를 거부하면(어느 방식도 받아들이지 않음) 예전처럼 VM 단위 기록 · 장부의 거부 · 상한 4 = 실패 로그온 4(M2)', { skip: NO_IP }, async () => {
+test('M1 ② 대조 — SSH 방식에서 SSH 가 비밀번호를 거부하고 게스트도 그 계정을 거부하면(계정이 틀림) 장부의 거부 · 상한 4 = 실패 로그온 4(M2 · 16회차: 확인 호출 포함)', { skip: NO_IP }, async () => {
   fresh(); sdReset('pw', 'right-ad');
   const vcs = ['kA', 'kB'];
   const vms = vcs.flatMap((vc, k) => Array.from({ length: 6 }, (_, i) => gpuRow(vc, 400 + k * 10 + i)));
+  for (const v of vms) sv.bad.add(v.id.split(':')[1]);   // 16회차(결정 2): 게스트 작업 확인도 거부 — 계정이 틀렸다
   const cr = { username: 'svc-ad', password: 'wrong' };
   world(vcs, vms, cr, { method: 'ssh' });
   await quietly(() => GPU.pollGpuGuestOnce());
   const L = ACCT._ledgerOfForTest(cr);
   assert.equal(L.consec, 4); assert.equal(L.cut?.kind, 'nobasis');
-  assert.equal(sd.pwHits, 4, `sshd 에 닿은 틀린 비밀번호 = 장부가 센 거부(예전 8) — ${sd.seen.join(',')}`);
-  assert.equal(vms.filter((v) => vmRec(v.vcenterId, v.id, cr)).length, 4);
-  assert.equal(vms.filter((v) => sshRec(v.vcenterId, v.id, cr)).length, 0, 'SSH 폴백 전용 기록은 쓰지 않는다');
+  const valRej = sv.valRejByUser['svc-ad'] || 0;
+  assert.equal(sd.pwHits + valRej, 4, `실패 로그온(sshd 에 닿은 틀린 비밀번호 + 확인 호출 거부) = 장부가 센 거부(예전 8) — ${sd.seen.join(',')} · 확인 거부 ${valRej}`);
+  assert.equal(valRej, 1, '확인 호출은 상한 안에서 첫 거부에만');
+  // 게스트가 거부한 VM(확인 거부)은 공용 VM 기록 · 확인을 보내지 못한 SSH 거부는 SSH 전용 기록(게스트가 거부한 적이 없다)
+  assert.equal(vms.filter((v) => vmRec(v.vcenterId, v.id, cr)).length, 1);
+  assert.equal(vms.filter((v) => sshRec(v.vcenterId, v.id, cr)).length, sd.pwHits - 1);
 });
 
-test('L2 — SSH 로 받아들여진 VM 은 장부의 통함이되 확인 후보가 아니다(게스트 작업으로 통한 VM 만) · SSH 로그인 뒤 결과 없음은 그대로(L3 — 남긴 것)', { skip: NO_IP }, async () => {
+test('L2 — SSH 로 받아들여진 VM 은 장부의 통함이되 확인 후보가 아니다(게스트 작업으로 통한 VM 만) · 16회차: SSH 로그인 뒤 결과 없음도 통함(L3 — 결정 2 로 닫음)', { skip: NO_IP }, async () => {
   fresh(); sdReset('pw', 'right-3', NV_CSV);   // SSH 로 결과까지
   const cr = { username: 'root', password: 'right-3' };
   world(['lA'], [gpuRow('lA', 500)], cr, { method: 'ssh' });
@@ -333,12 +346,13 @@ test('L2 — SSH 로 받아들여진 VM 은 장부의 통함이되 확인 후보
   await quietly(() => GPU.pollGpuGuestOnce());
   L = ACCT._ledgerOfForTest(cr);
   assert.deepEqual((L.good.get('lA') || []).map((x) => x.vmId), ['lA:vm-510']);
-  // L3(남긴 것) — SSH 로그인은 통했는데 결과 없음: 장부는 통함도 거부도 아니다(예전 그대로)
+  // L3(16회차 — 사용자 결정 2 로 닫음) — SSH 로그인은 통했는데 결과 없음: 서버가 비밀번호를 받아들였다 → 장부의 통함(확인 후보는 아님)
   fresh(); sdReset('pw', 'right-3', '');
   world(['lA'], [gpuRow('lA', 520)], cr, { method: 'ssh' });
   await quietly(() => GPU.pollGpuGuestOnce());
   L = ACCT._ledgerOfForTest(cr);
-  assert.ok(!L || (!L.anyOk && !L.consec), JSON.stringify({ anyOk: L?.anyOk, consec: L?.consec }));
+  assert.equal(L?.anyOk, true, JSON.stringify({ anyOk: L?.anyOk, consec: L?.consec }));
+  assert.equal((L.good.get('lA') || []).length, 0);
   assert.equal(sd.logins, 1);
 });
 

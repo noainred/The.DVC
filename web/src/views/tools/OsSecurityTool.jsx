@@ -23,14 +23,14 @@ import {
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
-  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText, heldLine,
+  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText, heldLine, pickAgedText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
   syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome, pickRef,
-  schedCompare, schedSameAsSent,
+  schedSettle, schedSameAsSent,
 } from './osSecurityState.js';
-import { initWatch, reduce, timerPlan, runView, pickPending, pickHeld, runRetryOf } from './osSecurityWatch.js';
+import { initWatch, reduce, timerPlan, runView, pickPending, pickHeld, pickAt, runRetryOf } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
 import './osSecurity.css';
 
@@ -178,6 +178,9 @@ export default function OsSecurityTool() {
   // 마지막 회차에 '정지 대상도 다시 시도' 가 실렸나 — 보안 서비스의 회차 기록에는 그 칸이 없어 실행기 칸(running · last · recentRefs)에서 같은 id 로(사용자 결정 3 · 없으면 표지 없음)
   const lastRetry = runRetryOf(w, ov?.lastRun);
   const live = shownMsg(msg, w.notice, w.unk);  // 지금 점검 알림은 상태 기계의 notice · unk 가 살아 있을 때만(끝 · 오류 상자 · 바뀜이면 사라짐 · 모름은 확인되면 바뀜)
+  // '정지 대상도 다시 시도' 는 그리는 때의 시각으로 시간 상한을 건 값(P6 · 사용자 결정 16회차 — 하루가 지나면 선택을 내림). 누르면 보냄 사건이 누른 때의 시각으로 같은
+  // 규칙을 건다 — 그린 글이 '싣지 않습니다' · 내림이었으면 싣지 않는다(반증 14회차 W14-1: 하루 넘게 둔 화면에서 누르면 실렸다)
+  const pickNow = Date.now(); const pk = pickAt(w, pickNow);
   const place = msgPlace(live, { tab, targetSel });
   const downLine = downText(down);
   return (
@@ -191,12 +194,14 @@ export default function OsSecurityTool() {
           {/* 도는 중이면 지금 회차(진행 띠와 같은 말 — runStateText) · 끝난 회차는 '마지막 회차' + 대상 수(한 대상 재점검이 '전 대상 점검' 으로 읽히지 않게) */}
           {rt ? <span className="oss-dim">{rt.head}</span> : last && <span className="oss-dim">{last.label} {fmtTime(last.run.started)} · {triggerText(last.run.trigger)}{retryTail(lastRetry)}{last.tail}</span>}
           <button type="button" className="btn" onClick={reloadAll}>다시 읽기</button>
-          {canWrite && <label className="oss-check"><input type="checkbox" checked={w.pick.on} disabled={runLock} onChange={(e) => send({ type: 'pick', on: e.target.checked })} />정지 대상도 다시 시도</label>}
+          {canWrite && <label className="oss-check"><input type="checkbox" checked={pk.on} disabled={runLock} onChange={(e) => send({ type: 'pick', on: e.target.checked })} />정지 대상도 다시 시도</label>}
           {canWrite && <button type="button" className="btn primary" disabled={runLock} onClick={() => startRun()} title={down ? downLine : rt ? rt.title : runBusy ? '보내는 중입니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>{runBusy ? '보내는 중…' : '지금 점검'}</button>}
         </div>
       </div>
       {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
-      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), w.pick.lapsed, pickHeld(w, Date.now()))}</p>}
+      {canWrite && pk.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), pk.lapsed, pickHeld(w, pickNow))}</p>}
+      {/* 내린 표지의 회차가 선택을 실었다고 보였으면 그 사실과 '다시 고르면 한 번 더 시도' 를(반증 16회차 W16-1 — 내림 자체는 사용자 결정 16회차 그대로) */}
+      {canWrite && !pk.on && pk.aged && <p className="oss-dim">{pickAgedText(pk.agedCarried)}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (
@@ -512,7 +517,8 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
   const [ext, setExt] = useState(null);   // { id, reason, days }
   const [loading, setLoading] = useState(false);   // 새로 읽는 중 — 그동안 쓰기 버튼을 잠근다(숨긴 탭에서 돌아와 옛 판으로 409 — 반증 2회차 N2)
   const seq = useRef(0);
-  // 결과를 모르는 주기 설정 저장의 보낸 값 — 다음에 읽힌 설정과 견줘 '저장하지 않은 바꿈' · 모름 글을 바로잡는다(반증 13회차 W13-4 — 한 번 견주고 비운다)
+  // 결과를 모르는 주기 설정 저장 { req: 보낸 값, after: 그 모름 응답을 받은 때 마지막으로 보낸 읽기 번호 } — 그 **뒤에 보낸** 읽기와 견줘 '저장하지 않은 바꿈' · 모름 글을
+  // 바로잡는다(반증 13회차 W13-4 — 한 번 견주고 비운다 · 14회차 W14-2: 저장이 가는 동안 보낸 읽기(옛 값)로 견줘 '지금 서버 값' 을 틀리게 말하고 기억을 비웠다 — W13-2 처럼 보낸 차례로 가른다)
   const unknownSched = useRef(null);
   const schedNow = useRef(null); schedNow.current = sched;   // 읽기가 끝난 때의 칸(그 뒤에 더 고쳤나 — load 는 칸이 바뀌어도 다시 만들지 않는다)
   const load = useCallback(async () => {
@@ -523,10 +529,10 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
     setLoading(false);
     if (r.ok) {
       setS(r.j); setErr(null);
-      const sent = unknownSched.current; const cmp = schedCompare(sent, r.j?.config);
+      const u = unknownSched.current; const cmp = schedSettle(u, my, r.j?.config);
       if (cmp) {
         unknownSched.current = null;
-        const later = cmp === 'same' && editedRef.current && !schedSameAsSent(schedNow.current, sent);
+        const later = cmp === 'same' && editedRef.current && !schedSameAsSent(schedNow.current, u.req);
         if (cmp === 'same' && !later) { editedRef.current = false; setEdited(false); }
         setNote({ tone: cmp === 'same' ? 'ok' : 'warn', text: schedSettledText(cmp, { later, cfg: r.j.config, offsetMin: r.j.offsetMin }) });
       }
@@ -552,7 +558,7 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
         return true;
       }
       // 결과를 모르면 편집 · 폼을 두고(저장하지 않은 바꿈 표시도) 성공 글을 쓰지 않는다 — 다시 읽기로 확인(주기 설정이면 다음 읽기가 보낸 값과 견준다 — W13-4)
-      if (o === 'unknown' && schedule) unknownSched.current = req;
+      if (o === 'unknown' && schedule) unknownSched.current = { req, after: seq.current };
       setNote({ tone: o === 'unknown' ? 'warn' : 'bad', text: writeFailText(r, o, '저장됐는지') });
       if (r.status === 409) await load();
       return false;
@@ -741,7 +747,8 @@ function Service({ svc, svcFailed, svcAt, baseService, supervisor, down }) {
           <li><Tag tone="bad">못 막는 것</Tag> 점검 대상이 침해돼 출력을 지어내는 것 — 읽은 값은 대상에서 옵니다.</li>
         </ul>
       </section>
-      {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)}{runCountText(svc.runner.last)}</p>}
+      {/* 그 회차에 '정지 대상도 다시 시도' 가 실렸으면 같은 표지(13회차 사용자 결정 3 — 머리 · 전체 현황 줄과 같은 말 · 메인 결정 16회차 W14-4). 이 칸은 실행기 칸 그 자체다 */}
+      {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)}{retryTail(svc.runner.last.retryStopped)}{runCountText(svc.runner.last)}</p>}
     </div>
   );
 }
