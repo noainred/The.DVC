@@ -316,7 +316,7 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
           const sm = h.summary || {};
           const ago = agoShort(h.collectedAt);
           return (
-            <div className="card vc-card" key={`hv:${h.id}`} data-hv-card={h.state} onClick={() => setOpenId(hvRouteId(h.id))}>
+            <div className="card vc-card" key={`hv:${h.id}`} data-hv-card={h.state} {...pressable(() => setOpenId(hvRouteId(h.id)))}>
               <div className="vc-head">
                 <div>
                   <div className="vc-name">{h.name}</div>

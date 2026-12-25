@@ -98,7 +98,8 @@ export default function HyperVAdmin() {
   const remove = async (d) => {
     if (!window.confirm(`‘${d.name}’ 등록을 삭제합니다. 저장된 비밀번호도 함께 지워집니다. 계속할까요?`)) return;
     busyOn(`del:${d.id}`);
-    try { await delJson(`/admin/hyperv/${encodeURIComponent(d.id)}`); setNote({ ok: true, text: `‘${d.name}’ 삭제했습니다.` }); }
+    // 응답을 버리지 않는다 — 200 인데 ok:false 로 거절한 삭제를 ‘삭제했습니다’ 로 말하지 않는다(audit2727e E-01 유형)
+    try { const r = await delJson(`/admin/hyperv/${encodeURIComponent(d.id)}`); setNote(r?.ok === false ? { ok: false, text: r.reason || '삭제하지 못했습니다.' } : { ok: true, text: `‘${d.name}’ 삭제했습니다.` }); }
     catch (e) { setNote({ ok: false, text: `‘${d.name}’ 삭제 실패 — ${failBody(e).reason}` }); }
     finally { busyOff(`del:${d.id}`); load(); }
   };
@@ -124,7 +125,7 @@ export default function HyperVAdmin() {
         </div>
       </div>
 
-      {data.registryError && <div className="card" style={{ marginBottom: 12, padding: '10px 14px', borderColor: 'var(--red)', fontSize: 13 }}>등록부를 읽지 못했습니다 — {data.registryError}. {data.registryLocked ? '파일을 읽을 수 있게 될 때까지 저장을 잠갔습니다(원본은 그대로 있습니다).' : '손상본은 따로 보존해 두었습니다 — 지금 저장하면 새 목록으로 시작합니다(보존본에서 되살리려면 저장하기 전에 서버에서 복구하세요).'}</div>}
+      {data.registryError && <div className="card" style={{ marginBottom: 12, padding: '10px 14px', borderColor: 'var(--red)', fontSize: 13 }}>등록부를 읽지 못했습니다 — {data.registryError}. {data.registryLocked ? '파일을 읽을 수 있게 될 때까지 저장을 잠갔습니다(원본은 그대로 있습니다).' : '손상본은 따로 보존해 두었습니다 — 지금 저장하면 새 목록으로 시작합니다 — 새로 만든 등록은 id 가 달라 서비스 인벤토리에 넣어 둔 Hyper-V VM 의 자리가 이어지지 않습니다(이으려면 저장하기 전에 서버에서 보존본을 복구하세요).'}</div>}
       {note && <div className="card" style={{ marginBottom: 12, padding: '9px 14px', fontSize: 13, borderColor: note.ok ? 'var(--green)' : 'var(--red)' }}>{note.text}</div>}
 
       {/* 열은 6개로 — 종류 · 호스트 수는 이름 아래, 수집 주체는 법인 아래, 비밀번호 유무는 계정 아래, 마지막 수집은 상태 아래 줄에 적는다.

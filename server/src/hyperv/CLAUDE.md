@@ -1,4 +1,4 @@
-# Hyper-V 수집(`server/src/hyperv/`) 불변조건 — v3.133(릴리스 번호는 v3.134.0 — main 이 v3.133.0 을 먼저 냈다. 코드 · 테스트 표지는 v3.133 그대로)
+# Hyper-V 수집(`server/src/hyperv/`) 불변조건 — v3.133(릴리스 번호는 v3.135.0 — main 이 v3.133.0 · v3.134.0 을 먼저 냈다. 코드 · 테스트 표지는 v3.133 그대로)
 
 설계 · 시안과 달라진 곳은 `docs/design/hyperv/README.md` §8. 회귀 테스트 `server/test/hyperv3133.test.js`(15건 — 2026-12-25 점검 2회 반영).
 

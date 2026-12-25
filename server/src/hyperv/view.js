@@ -63,11 +63,12 @@ export function hypervHoldIds({ now = Date.now() } = {}) {
 /**
  * 서비스 트리에 실을 Hyper-V VM 과 '온전히 읽지 못한 등록' 의 법인(routes/api/svcTree.js makePrep 이 쓴다).
  *   rows 에는 **지금 읽은 등록(ok · partial)의 VM 만** 든다 — 낡은 값(stale)을 그 vCenter 의 정상 합계에 넣지 않는다(루트 규칙 '오래됨 · 부분 합은 따로 센다').
- *   unreadVcs 는 보류 집합에 든(= VM 목록을 온전히 모르는) 켜진 등록의 법인 — 화면이 'VM 이 일부 또는 전부 빠져 있다' 고 말하는 데 쓴다. 꺼 둔 등록은 둘 다 아니다.
+ *   unreadVcs 는 등록부를 못 읽었으면 '*' 하나, 그 밖에는 보류 집합에 든(= VM 목록을 온전히 모르는) 켜진 등록의 법인 — 화면이 'VM 이 일부 또는 전부 빠져 있다' 고 말하는 데 쓴다. 꺼 둔 등록은 둘 다 아니다.
  * @returns {{ hold: Set<string>, rows: Array<{ reg: object, vm: object }>, unreadVcs: string[] }}
  */
 export function hypervTreeInput({ now = Date.now() } = {}) {
   const hold = hypervHoldIds({ now }); const rows = []; const unreadVcs = [];
+  if (hold.has('*')) unreadVcs.push('*');   // 등록부를 못 읽었다 — 목록이 비어 아래 반복이 아무것도 세지 않는다(VM 이 전부 빠지는데 경고가 없던 것: 점검 3회차)
   for (const e of hypervEntries({ now })) {
     if (e.state === 'disabled') continue;
     if (hold.has(String(e.reg.id))) unreadVcs.push(String(e.reg.vcenterId || ''));

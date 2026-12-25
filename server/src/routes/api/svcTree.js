@@ -102,7 +102,7 @@ async function makePrep(snap, g) {
   return Object.assign(prep, { hvUnreadVcs, osHost, mgmt, lastOf: (id) => last.get(id) || null, faultOf: (k) => { const h = g.hostByKey.get(k); return h ? h.faults ?? null : null; } });
 }
 /** 온전히 읽지 못한 Hyper-V 등록 수 — 이 계정의 범위 안 법인 것만(범위 밖 등록의 상태를 알리지 않는다). '*' = Hyper-V 목록 자체를 못 읽었다. */
-const hvUnreadMeta = (prep, allowed) => { const n = (prep.hvUnreadVcs || []).filter((id) => id === '*' || !allowed || allowed.has(id)).length; return n ? { hvUnread: n } : {}; };
+const hvUnreadMeta = (prep, allowed) => { const list = prep.hvUnreadVcs || []; if (list.includes('*')) return { hvUnread: 1, hvUnreadAll: true }; const n = list.filter((id) => !allowed || allowed.has(id)).length; return n ? { hvUnread: n } : {}; };
 async function prepFor(snap) {
   const g = await sharedGather(snap); const now = Date.now();
   if (_prep.g !== g || now - _prep.at > PREP_MS) { const p = makePrep(snap, g); _prep = { g, at: now, p }; p.catch(() => { if (_prep.p === p) _prep = { g: null, at: 0, p: null }; }); }

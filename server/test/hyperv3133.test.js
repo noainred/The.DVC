@@ -414,6 +414,7 @@ test('⑨ 점검 반영: 낡은 인증 정지 표지 · 일부 실패 호스트�
   assert.equal(reg.listDevices().length, 0);
   assert.ok(reg.registryLoadError(), '손상된 등록부를 오류로 알리지 않는다');
   assert.ok(view.hypervHoldIds().has('*'), '등록부를 못 읽었는데 hv: 고정을 보류하지 않는다');
+  assert.deepEqual(view.hypervTreeInput().unreadVcs, ['*'], '등록부를 못 읽어 Hyper-V VM 이 전부 빠지는데 서비스 트리에 알리지 않는다');
   const q = build.buildInventory({ members: [], map: { corps: { vc1: { services: [{ id: 's1', name: 'ERP' }], folderRules: [], aliases: [], nameRules: [] } } }, pins: { [`hv:${c.id}:a1`]: { serviceId: 's1', corp: 'vc1' } }, hypervHold: view.hypervHoldIds() }).queues;
   assert.deepEqual(q.ghosts.map((g) => g.key), [], '등록부를 못 읽은 동안 hv: 고정이 유령이 됐다');
   assert.equal(q.ghostsHeld[0]?.held, 'hyperv-unread');
