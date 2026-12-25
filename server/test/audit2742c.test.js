@@ -55,6 +55,19 @@ const therm = (reading, at) => [
 ];
 const T_PAST = Date.now() - 120_000;
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 준비도 첫 시험 앞에서 한다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const hits = { isidu: 0, result: 0, p503: 0, p502: 0 };
+const fake = express();
+const drain = (req) => new Promise((r) => { req.on('data', () => {}); req.on('end', r); req.on('error', r); });
+fake.post('/api/central/isidu-data', async (req, res) => { hits.isidu += 1; await drain(req); res.status(503).json({ ok: false, dbUnavailable: true }); });
+fake.get('/api/central/edge-log-jobs', (_q, res) => res.json({ ok: true, job: { since: 0, level: '', limit: 5, withStatus: false } }));
+fake.post('/api/central/edge-log-result', async (req, res) => { hits.result += 1; await drain(req); res.status(503).json({ ok: false, reason: 'busy' }); });
+fake.post('/p503', async (req, res) => { hits.p503 += 1; await drain(req); res.status(503).json({ ok: false }); });
+fake.post('/p502', async (req, res) => { hits.p502 += 1; await drain(req); res.status(502).json({ ok: false }); });
+const fsrv = await new Promise((r) => { const s = fake.listen(0, '127.0.0.1', () => r(s)); });
+const FAKE = `http://127.0.0.1:${fsrv.address().port}`;
+test.after(() => fsrv.close());
+
 // ─── EDGE-01 ──────────────────────────────────────────────────────────────────
 
 test('EDGE-01(엣지): 커서 뒤로 바뀌지 않은 서버의 상세는 빼고 표지만 싣는다 — 잘못된 커서·쿼리 없음은 전량', async () => {
@@ -165,18 +178,6 @@ test('EDGE-01(중앙): 직전 값이 없는 표지는 비우고 커서를 버린
 });
 
 // ─── EDGE-03 ──────────────────────────────────────────────────────────────────
-
-const hits = { isidu: 0, result: 0, p503: 0, p502: 0 };
-const fake = express();
-const drain = (req) => new Promise((r) => { req.on('data', () => {}); req.on('end', r); req.on('error', r); });
-fake.post('/api/central/isidu-data', async (req, res) => { hits.isidu += 1; await drain(req); res.status(503).json({ ok: false, dbUnavailable: true }); });
-fake.get('/api/central/edge-log-jobs', (_q, res) => res.json({ ok: true, job: { since: 0, level: '', limit: 5, withStatus: false } }));
-fake.post('/api/central/edge-log-result', async (req, res) => { hits.result += 1; await drain(req); res.status(503).json({ ok: false, reason: 'busy' }); });
-fake.post('/p503', async (req, res) => { hits.p503 += 1; await drain(req); res.status(503).json({ ok: false }); });
-fake.post('/p502', async (req, res) => { hits.p502 += 1; await drain(req); res.status(502).json({ ok: false }); });
-const fsrv = await new Promise((r) => { const s = fake.listen(0, '127.0.0.1', () => r(s)); });
-const FAKE = `http://127.0.0.1:${fsrv.address().port}`;
-test.after(() => fsrv.close());
 
 async function asEdge(fn) {
   const { config } = await import('../src/config.js');

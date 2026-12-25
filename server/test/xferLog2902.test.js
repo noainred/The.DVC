@@ -85,7 +85,7 @@ test('①~⑥ 실제 api 라우터 — 창 전체 · 커서 쪽 넘김 · 실패
   });
   assert.equal(r.status, 0, r.stderr.slice(-2000));
   const o = JSON.parse(fs.readFileSync(path.join(dir, 'out.json'), 'utf8'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   const E = o.E;
   const DAY = 86_400_000;
 

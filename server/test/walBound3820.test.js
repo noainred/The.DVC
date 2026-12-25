@@ -26,7 +26,7 @@ const W = await import('../src/util/walCheckpointer.js');
 const { openSqlite } = await import('../src/util/sqliteOpen.js');
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'walbound-'));
-test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(async () => { await W._resetWalCheckpointerForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const until = async (fn, ms = 8_000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 const auto = (db) => Number(Object.values(db.prepare('PRAGMA wal_autocheckpoint').get())[0]);

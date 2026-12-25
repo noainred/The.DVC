@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
-import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
+import { config, loadVcenterConfig, vcenterConfigGeneration, secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
 import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
+import { authStopLogText, authStopView, releaseMovedStops } from './util/authGuard.js';
+import { vcAccessMoved } from './vcenter/registry.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
 import { capturePowerEvidence, settlePowerEvidence } from './health/powerEvidence.js'; // v3.74.1: 서비스 점검 '전력 수집' 행의 판정 증거(값보다 먼저 찍는다)
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js'; // v2.733(C2-02): 지표 샘플러와 같은 판정(순수 leaf — sampler 는 store 를 import 해 여기서 쓸 수 없다)
@@ -41,6 +43,7 @@ import { hostCfgStatus, syncVcConfigCaches } from './hostcfg/cache.js'; // v2.69
 import { contentionStatus } from './contention/cache.js'; // v2.706(C2·C3)
 import { dsCfgStatus } from './dscfg/collect.js'; // v2.700
 import { clusterCfgStatus } from './clustercfg/collect.js'; // v2.701
+import { followSnapshot } from './svctree/follow.js';
 import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 const ledgerWarnLog = createChangeLogger({ windowMs: 3_600_000, maxKeys: 4 }); // v2.603: 같은 동기화 실패 사유는 1시간에 1줄
 // 수집 실패 시 마지막 정상 수집(lastGood)을 이월해 서빙하는 최대 시간(v2.279). 이 창 안에서는
@@ -332,6 +335,18 @@ class Store {
     return undefined;
   }
 
+  /**
+   * 등록부의 저장 함수를 지나지 않고 목록이 바뀐 것(수집 전용 프로세스의 배정 · 파일을 손으로 고침)도 접속처를 고친 것으로 본다 — 원문이 바뀐 주기에 직전 목록과 견줘 정지를 한 번 푼다
+   *   (util/authGuard.js releaseMovedStops). 이 포탈의 저장이 이미 푼 것을 다시 불러도 두 번 풀리지 않는다(그 뒤의 기록은 지금 접속처의 것이다). 비밀은 들고 있지 않는다.
+   */
+  _noteVcPlaces(vcenters) {
+    const gen = vcenterConfigGeneration();
+    if (this._vcPlaces?.gen === gen) return;
+    const list = vcenters.map(({ id, host, username }) => ({ id, host, username }));
+    if (this._vcPlaces) releaseMovedStops(vcAuthGuard, this._vcPlaces.list, list, vcAccessMoved);
+    this._vcPlaces = { gen, list };
+  }
+
   async _refreshBody(collectAll = false) {
     try {
       // 긴급중단(2인 승인) 활성 시 모든 수집 정지 — 마지막 스냅샷은 그대로 유지.
@@ -350,6 +365,7 @@ class Store {
         this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
+        followSnapshot(this.snapshot);
         return;
       }
 
@@ -370,6 +386,7 @@ class Store {
       //   soapClient 가 아직 남은 옛 vCenter 의 같은 moref 구성·태그·경합 값을 새 스냅샷에 싣고, 그 값이 다음 수집까지(실패면
       //   lastGood 으로 더 오래) 지금 값처럼 서빙된다(오류 없이 틀린 값). 삭제된 vCenter 의 항목 정리도 여기서 함께 한다.
       syncVcConfigCaches(vcenters);
+      this._noteVcPlaces(vcenters);
       // v2.675: 첫 병합 전에는 등록부만으로 '첫 수집 중' 골격을 먼저 게시한다(publishSkeleton 머리말).
       if (!this._merged) this.publishSkeleton(vcenters, dataSource);
       const now = Date.now();
@@ -414,7 +431,7 @@ class Store {
           const prevC = this.vcCache.get(vc.id);
           carryVmGpu(r.value, prevC?.ok ? prevC.data : prevC?.lastGood);
           this.vcCache.set(vc.id, { ok: true, data: r.value, at: Date.now() });
-          vcAuthGuard.clearAuthStop(vc.id); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
+          vcAuthGuard.clearAuthStop(vc.id, { dev: vc }); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
         } else if (isWorkerFaultWithinGrace(r.reason)) {
           // 수집 작업자 장애(다시 뜨는 중 · 일 도중 끝남)로 이 주기를 수집하지 못했다 — **vCenter 의 장애가 아니다**(점검 P-D1). '연결 실패' 로 적으면 연결 불가 집계와
           //   'vCenter 수집 실패(위험)' 알림에 들어가 틀린 말이 된다. 직전 값을 두되 **'오래됨' 으로 표시한다**(workerFaultAt — 아래 병합이 stale · staleBy 를 싣는다):
@@ -437,7 +454,7 @@ class Store {
           // 조용히 멈추지 않는다 — 아래 병합 단계가 `authStopped` 를 vCenter 항목에 실어 화면이 말한다.
           if (isVcAuthError(r.reason)) {
             const rec = vcAuthGuard.markAuthStopped(vc.id, vc, d.message);
-            console.warn(`[collect] ${vc.id} (${vc.name}) 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
+            console.warn(`[collect] ${vc.id} (${vc.name}) ${authStopLogText(rec)}`);
           }
           // ⚠ 회귀 방지(v2.279): 실패 시 마지막 정상 데이터를 폐기하지 말고 lastGood 으로 이월한다.
           // 과거에는 {ok:false} 로 덮어써 그 vCenter 인벤토리가 스냅샷에서 통째로 사라졌고(호스트/VM
@@ -593,6 +610,7 @@ class Store {
       this._merged = true;
       try { snapCacheSweep(this.snapshot.generatedAt); } catch { /* 캐시 정리 실패는 수집에 영향 없음 */ } // v2.617: 옛 세대 응답 캐시가 옛 스냅샷을 붙잡지 않게
       this.syncLedger();
+      followSnapshot(this.snapshot);   // 서비스 트리(고친 기록이 있는 vCenter 만)가 vCenter 의 폴더 이름 · 자리를 따라간다 — 기다리지 않는다
       this.lastError = null;
     } catch (err) {
       this.lastError = err.message;
@@ -766,12 +784,6 @@ export function collectWithDeadline(vc, deadlineMs, collect = collectFromVCenter
   const work = Promise.resolve().then(() => collect(vc, { signal: ac.signal }));
   work.catch(() => {}); // 데드라인 뒤의 abort 거부가 unhandled 로 남지 않게
   return Promise.race([work, guard]).finally(() => clearTimeout(timer));
-}
-
-/** 정지 기록 → 화면·API 용(자격증명 해시는 싣지 않는다). */
-function authStopView(rec) {
-  if (!rec) return null;
-  return { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason };
 }
 
 // 목 스냅샷에서 vcId에 해당하는 사이트를 target에 복사. vc를 찾았으면 true(호출부가 폴백
@@ -1077,7 +1089,7 @@ function rollupsOf(snap, { scoped = false } = {}) {
   //   sites 의 tagInv 를 읽는 곳은 0건(웹 · 공개 API 투사 · /platform/summary · 엣지 · pyportal 전수 확인). 판정은 전부 원본 snap.vcenters[].tagInv 에서
   //   읽는다(태그 점검 · 서비스 인벤토리 · 검색 색인 · VM 내보내기 · 비용 · Veeam · 현장 점검) — 원본은 건드리지 않는다(v3.70.0 의 tagVms 만 빼기를 넓혔다).
   const sites = snap.vcenters.map((vc) => {
-    const { tagInv: _drop, ...rest } = vc;
+    const { tagInv: _drop, vmFolders: _drop2, ...rest } = vc;   // vmFolders(서비스 인벤토리 폴더 목록)도 같은 까닭으로 상시 폴링 응답에 싣지 않는다
     rest.metrics = vcMetrics.get(vc.id);
     return rest;
   });

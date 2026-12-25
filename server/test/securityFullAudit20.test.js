@@ -24,7 +24,7 @@ const tmp = tmpDir('secfa20-');
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, '../src');
 const sub = (setup, code) => {
@@ -34,7 +34,7 @@ const sub = (setup, code) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d, AUTH_ENABLED: 'true' }, encoding: 'utf8' });
     const line = r.stdout.trim().split('\n').pop();
     try { return JSON.parse(line); } catch { throw new Error(`${r.stdout}\n${r.stderr}`); }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 };
 
 let A, T, srv, base;

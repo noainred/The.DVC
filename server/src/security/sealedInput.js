@@ -58,15 +58,42 @@ function warnOnce(req, field) {
   console.warn(`[security] 봉인 모양 값 거절(400 ${SEALED_INPUT_CODE}) — ${req.method} ${normPath(req.path) || '(긴 경로)'} 칸 ${field} · 보낸 쪽 ${req.ip || '?'}${who ? ` · 주장한 이름 ${String(who).slice(0, 64)}` : ''}`);
 }
 
+/**
+ * 가져오기 본문(CSV · 붙여넣은 글 · 서비스 모니터의 content)은 글자 한 칸이라 비밀 칸 이름으로 보는 판정에 걸리지 않았다 — 평문 포탈에 그런 비밀번호 한 줄이 들어가면 재시작 뒤 비밀 저장이 모두 거절된다(재현 — iDRAC CSV).
+ *   내보내기 파일에는 봉인 값이 실리지 않으므로 이 글자가 있을 까닭이 없다. 칸을 나누기 전이라 어느 칸인지는 말하지 않는다.
+ * 라우트가 읽는 그대로 본다(재현 — 다섯 모양이 지나갔다): 따옴표로 쪼갠 칸(CSV 해석이 따옴표를 뗀다)과 제어 문자로 쪼갠 칸(util/bulkText.js clean 이 지운다)은 그 글자를 빼고 · 배열로 감싼 글은 라우트의 String() 처럼 이어서 · JSON 글은 앞 공백이 얼마든 풀어서.
+ *   그래서 원문 바이트의 사전 거름(clean)과 무관하게 본다 — 쪼갠 글자는 원문에 없다. 이 칸이 있는 요청에만 드는 비용이다.
+ */
+const asText = (v) => { if (typeof v === 'string') return v; if (!Array.isArray(v)) return ''; try { return String(v); } catch { return ''; } };
+const DROPPED = /["\u0000-\u001f\u007f]/g;   // eslint-disable-line no-control-regex -- 해석하면서 사라지는 글자
+function sealedText(v) {
+  const s = asText(v); if (!s) return false;
+  if (s.replace(DROPPED, '').includes('enc$1$')) return true;
+  const j = s.trimStart();   // 바이트 순서 표지(U+FEFF)도 공백으로 떼인다
+  if (j[0] !== '[' && j[0] !== '{') return false;
+  try { return !!sealedInputPath(JSON.parse(j), { acyclic: true }); } catch { return false; }
+}
+const PASTE_PATH = /\/import|\/agent-deploy\/bulk(?:\/|$)/;   // 붙여넣은 글을 줄마다 풀어 저장하는 라우트 — 대량 배포는 경로에 import 가 없어 지나갔다(재현)
+function importTextField(req, b) {
+  const paste = PASTE_PATH.test(normPath(req.path)); const hit = ['csv', ...(paste ? ['text', 'content'] : [])].find((k) => sealedText(b[k])); if (hit) return hit;
+  // 빈 칸을 채우는 공통값도 글처럼 해석된다 — 따옴표로 쪼갠 값 · 배열이 객체 판정을 지나 저장됐다(재현)
+  const d = paste && b.defaults && typeof b.defaults === 'object' ? b.defaults : null;
+  const k = d && Object.keys(d).find((x) => sealedText(d[x])); return k ? `defaults.${k}` : '';
+}
+
 // 판정 + 응답 한 번(미들웨어 · 핸들러 공용). 거절해 응답했으면 true. 본문이 객체가 아니면(파싱 안 됨 · 다른 형식) 넘긴다.
-function rejectWith(req, res, skipSet) {
-  if (req._vpSealScan === 'clean') return false;
+// onReject — 거절을 따로 적을 곳(index.js 가 준다: 엣지 push 가 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못해 데이터 흐름 지도에 아무것도 남지 않았다 — v3.131.1).
+//   이 모듈은 라우터를 import 하지 않는다(의존 방향) · 기록이 던져도 응답은 나간다.
+function rejectWith(req, res, skipSet, onReject) {
   const b = req.body;
   if (!b || typeof b !== 'object') return false;
+  const imp = importTextField(req, b);
+  if (!imp && req._vpSealScan === 'clean') return false;
   if (skipSet && skipSet.size && skipSet.has(normPath(req.path))) return false;
-  const field = sealedInputPath(b, { acyclic: true });   // req.body = 파서 출력(JSON.parse · qs — 나무만 만든다 · 순환 없음): 경로 위 집합 비용을 내지 않는다(G2 반증 4회차 U-1)
+  const field = imp || sealedInputPath(b, { acyclic: true });   // req.body = 파서 출력(JSON.parse · qs — 나무만 만든다 · 순환 없음): 경로 위 집합 비용을 내지 않는다(G2 반증 4회차 U-1)
   if (!field) return false;
   warnOnce(req, field);
+  if (onReject) { try { onReject(req, { status: 400, code: SEALED_INPUT_CODE, field }); } catch { /* 기록은 best-effort */ } }
   res.status(400).json({ ok: false, code: SEALED_INPUT_CODE, reason: SEALED_INPUT_REASON, error: SEALED_INPUT_REASON, field });
   return true;
 }
@@ -78,9 +105,10 @@ function rejectWith(req, res, skipSet) {
 export function rejectSealedInput(req, res) { return rejectWith(req, res, null); }
 
 /** 미들웨어(index.js 전역 배선). skip = 제외 경로(전체 경로 — 앱 단계 마운트 기준). */
-export function sealedInputGuard({ skip = SEALED_INPUT_SKIP } = {}) {
+export function sealedInputGuard({ skip = SEALED_INPUT_SKIP, onReject = null } = {}) {
   const skipSet = new Set(skip.map(normPath));
+  const cb = typeof onReject === 'function' ? onReject : null;
   return function sealedInputGuardMw(req, res, next) {
-    if (!rejectWith(req, res, skipSet)) next();
+    if (!rejectWith(req, res, skipSet, cb)) next();
   };
 }

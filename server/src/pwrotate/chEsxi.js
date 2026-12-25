@@ -9,6 +9,8 @@
  *  · 시한(v3.94): `clientFor(vcenterId, signal)` 이 그 대상의 시한에 묶인 클라이언트를 준다 — 시한이 지나면 진행 중인 호출(계정 변경 포함)이 실제로 끊긴다.
  *    변경 요청을 보내기 **전에** 시한이 지났으면 보내지 않고 미변경(`notStarted`), 보낸 뒤 끊겼으면 '결과 모름' 이다(바뀌었을 수 있다).
  */
+import { neverSent } from '../util/notSent.js';
+
 const ESX_ACCOUNT_RE = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 const HOST_REF_RE = /^host-[0-9]{1,12}$/;
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -24,7 +26,7 @@ function loginOf(e) {
 /**
  * @param {object} o
  * @param {(vcenterId:string, signal?:AbortSignal)=>Promise<{c:object}>} o.clientFor 로그인된 vCenter SOAP 클라이언트(signal — 그 대상의 시한)
- * @param {(t:object, account:string, password:string, signal?:AbortSignal)=>Promise<void>} o.directLogin 호스트 직접 로그인(성공하면 곧바로 로그아웃). 거부는 던진다.
+ * @param {(t:object, account:string, password:string, signal?:AbortSignal, onAsk?:()=>void)=>Promise<void>} o.directLogin 호스트 직접 로그인(성공하면 곧바로 로그아웃). 거부는 던진다. onAsk 는 비밀번호를 싣기 직전에 부른다.
  */
 export function createEsxiChannel({ clientFor, directLogin }) {
   const open = async (t, account, _password, { signal } = {}) => {
@@ -65,12 +67,16 @@ export function createEsxiChannel({ clientFor, directLogin }) {
     return { login: 'ok', session };
   };
   return {
-    kind: 'esxi', errorKinds: {}, open,
-    async validate(t, account, password, { signal } = {}) {
+    kind: 'esxi', errorKinds: {}, tellsSecret: true, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
+    async validate(t, account, password, { signal, onSecret } = {}) {
       if (typeof directLogin !== 'function' || !t.host) return 'unknown';
-      if (signal?.aborted) return 'timeout';
-      try { await directLogin(t, account, password, signal); return 'ok'; }
-      catch (e) { return signal?.aborted ? 'timeout' : loginOf(e); }   // 시한에 끊긴 확인은 거부가 아니다
+      if (signal?.aborted) return 'timeout'; let asked = false;
+      try { await directLogin(t, account, password, signal, () => { asked = true; }); onSecret?.(); return 'ok'; }
+      catch (e) {
+        // 비밀번호가 없는 앞 조회(서비스 정보)에서 끝났으면 보낸 것이 아니다 — hostd 재시작 중의 503 이 그 호스트를 주기 재검증에서 뺐다(재현)
+        const sent = asked && !neverSent(e); if (sent) onSecret?.();
+        const l = signal?.aborted ? 'timeout' : loginOf(e); return !sent && l === 'error' ? 'unreachable' : l;   // 시한에 끊긴 확인은 거부가 아니다
+      }
     },
   };
 }

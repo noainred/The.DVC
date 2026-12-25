@@ -402,5 +402,5 @@ test('자가진단: 실제 조회가 사실만 담고 비밀을 싣지 않는다
   assert.equal(summary.total, checks.length);
   // 비밀 값이 응답에 실리지 않는다(파일 내용을 읽지 않는다).
   assert.equal(JSON.stringify(checks).includes('secret-pw'), false);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

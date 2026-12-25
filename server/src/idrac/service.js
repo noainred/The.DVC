@@ -4,6 +4,7 @@
  * snapshot overlay.
  */
 
+import { linkedOldIds } from './historyLinks.js';
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { loadRegistry, loadRegistryShared, matchKeys } from './registry.js';
 import { getDb } from './db.js';
@@ -374,6 +375,7 @@ export async function purgeStalePower(opts = {}) {
   const remoteCleared = clearStaleRemote(activeCollectors);
   // 3) 전력 DB에서 보존 대상이 아닌 server_id 삭제.
   const active = new Set(idracIds); // 등록 iDRAC은 항상 보존
+  if (mode !== 'all') for (const id of linkedOldIds()) active.add(id);   // v3.128: 법인 관리로 바꾼 서버의 전환 전 이력(서비스 태그로 이어 본다)
   if (mode !== 'all') {
     for (const { entryId, device } of allOmeDevices()) active.add(dbKey(entryId, device)); // 잔여 활성 OME 디바이스 키
     for (const r of remotePowerEntries()) active.add(r.dbKey || `rmt:${r.host}`);            // 잔여 활성 원격 호스트 키(v2.605: 법인 축 키 포함)

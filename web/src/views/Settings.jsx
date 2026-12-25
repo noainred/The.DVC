@@ -53,6 +53,7 @@ import SecuritySelfCheck from './SecuritySelfCheck.jsx'; // 보안 자가진단(
 const Upgrade = lazy(() => import('./Upgrade.jsx'));
 const PeerTrustSettings = lazy(() => import('./PeerTrustSettings.jsx')); // 장비 신뢰(SSH 호스트키·TLS 인증서 승인) — 2026-10-09 검토 S-01·S-02
 const SshAccessSettings = lazy(() => import('./SshAccessSettings.jsx')); // v3.9.0 SSH 공용 접속(7b 키 저장소 위 — 법인 공통 · 서버별 키 · 키 폴더 · 키 보안)
+const KeyVaultSettings = lazy(() => import('./KeyVaultSettings.jsx')); // 키볼트(설계 docs/design/key-vault) — 단계 1: 옮긴 결과 · 상태
 import About from './About.jsx';
 import { copyText as copyToClipboard } from '../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 import HorizonAdmin from './HorizonAdmin.jsx'; // v2.685
@@ -126,6 +127,7 @@ const SUB = [
   { k: 'host-access', label: '호스트 접근 제어', C: HostAccessSettings, group: 'security', desc: '포탈 서버에 누가 들어올 수 있는지 — SSH 허용 목록 · 웹 포트 · OS 방화벽을 포탈에서 통제합니다.' },
   { k: 'peer-trust', label: '장비 신뢰(SSH 호스트키·TLS 인증서)', C: PeerTrustSettings, group: 'security', desc: '장비에 접속할 때 받은 SSH 호스트키 · TLS 인증서 지문을 승인 · 거부합니다.' },
   { k: 'ssh-access', label: '서버 접속(SSH · Windows)', C: SshAccessSettings, group: 'security', desc: '서버(Linux · Windows) 접속 계정을 법인 › OS 종류 › 서버 계층으로 정합니다 — 법인 공통 계정(Linux · Windows 로컬 · Windows AD) · 비밀번호 특별 관리(한 대 먼저 확인 · 계정 단위 정지) · SSH 키 · 키 폴더 · 키 보안. 여러 기능이 함께 쓰는 서버 접속을 한 곳에서 정합니다.' },
+  { k: 'key-vault', label: '키볼트', C: KeyVaultSettings, group: 'security', desc: '서버 · 장비의 접속 계정을 법인별 · 구분별로 한 곳에서 보고 넣습니다 — 구분은 직접 추가할 수 있습니다. 값은 저장하면 다시 보이지 않습니다.' },
   { k: 'security-self-check', label: '보안 자가진단', C: SecuritySelfCheck, group: 'security', desc: '지금 이 서버의 보안 상태를 다시 읽어 항목별로 보여 줍니다 — 로그인 정책 · OTP 등록 · 비밀 저장 등.' },
   // --- 알림·메일 ---
   { k: 'alerts', label: '알림', C: Alerts2, group: 'notify', desc: '임계 규칙과 알림 채널(Slack · Teams · 메일 · 웹훅)을 정하고 테스트 발송합니다. 일일 리포트 시각도 여기서.' },
@@ -258,7 +260,9 @@ export default function Settings({ initialSub }) {
   const flipFav = () => setFav((prev) => { const next = toggleFav(prev, cur.k); lsWrite(LS_FAV, next); return next; });
   const pick = (k) => { setSub(k); setQuery(''); setGradeFilter(null); };
   const copyLink = async () => {
-    setCopied(await copyToClipboard(`${window.location.origin}${window.location.pathname}#/settings/${cur.k}`));
+    // 하위 탭이 있는 화면(#/settings/key-vault/kinds …)은 지금 보고 있는 탭까지 — 주소가 이 화면의 것일 때만
+    const own = `#/settings/${cur.k}`; const now = window.location.hash.split('?')[0];
+    setCopied(await copyToClipboard(`${window.location.origin}${window.location.pathname}${now.startsWith(`${own}/`) ? now : own}`));
   };
   const byKey = (k) => visible.find((s) => s.k === k);
 

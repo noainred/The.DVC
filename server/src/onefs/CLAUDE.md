@@ -13,7 +13,7 @@
   라우트 순서: 입력 판정 → 변경용 계정 → 꺼진 장비 → 이름 재입력 → 진행 중(409) → 위험 작업 OTP → 실행 → 감사(비밀 칸 가림).
 - **읽기는 등록 계정, 변경은 `opAccount`(변경용 계정)만** — 없으면 409 `no-write-account`, 조회용으로 대신 바꾸지 않는다. 등록부는 `publicDevice` 로만 응답에 싣고,
   주소 · 변경용 계정 이름이 바뀌면 새 비밀번호를 주지 않는 한 변경용 비밀번호를 버린다(조회 계정 이름 · SSH 포트 변경은 무관).
-- **변경은 다시 보내지 않는다** — 보낸 뒤 시한 · 끊김은 `unknown`(결과 모름 — `exec.NOT_SENT_NET_CODES` 만 '보내지 않음'). 쓰기 시한은 `WRITE_TIMEOUT_MS`(기본 60초).
+- **변경은 다시 보내지 않는다** — 보낸 뒤 시한 · 끊김은 `unknown`(결과 모름 — `util/notSent.js NOT_SENT_NET_CODES` 만 '보내지 않음'). 쓰기 시한은 `WRITE_TIMEOUT_MS`(기본 60초).
   장비가 거절한 HTTP 상태는 `failEnvelope` 가 `http-<상태>`(웹 '거부')로 · 응답의 `timeline`(queuedAt · pickedAt · doneAt · via)은 실제 시각만(엣지가 가져가지 않았으면 pickedAt null).
   데모 합성(`demo.js`)도 같은 이름 만들기를 **409 로 거절**한다(실제 클러스터처럼 — 조용히 중복 행을 만들면 화면 시험이 거짓 성공을 본다).
 - **엣지 장비는 그 엣지가 실행한다**(`edgeOps.js` + `agent/onefsOpWorker.js` — bareos 대행과 같은 규칙): 작업에 장비 계정 없음 · 비밀 칸은 `secretArgs`(인출 즉시 지움) ·

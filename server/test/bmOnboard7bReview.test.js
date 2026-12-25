@@ -19,7 +19,7 @@ process.env.SETTINGS_OWNERS = 'own';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';      // 가짜 sshd(127.0.0.1)를 등록부가 받게 — 이 시험 전용
 process.env.SSH_HOSTKEY_POLICY = 'observe';    // 업그레이드 설치 기본(감사 H-1 의 성립 조건) — 이 정책에서도 권한 게이트가 막아야 한다
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
@@ -217,7 +217,7 @@ test('④ F5 · L-5 — 봉인을 못 푸는 동안(SECRETS_KEY 불일치) 키 �
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'ssh-keys.json'), 'utf8')).keys[0].privateKey, sealed, '봉인본이 그대로');
   const r3 = run(KA, `const k = KS.keyByName('prod-key'); console.log(JSON.stringify({ ok: KS.keyMaterial(k.id).ok }));`);
   assert.equal(r3.ok, true, '원래 키로 되돌리면 산다');
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑤ F6 · F7 · F8 · F9 · L-9 — 이동은 배포 목록 먼저(실패면 중앙 항목 그대로) · 엣지 중간 실패도 만든 항목 기록 · 손으로 둔 항목 안 덮음 · 수집 법인이 비면 적용 · 서명 기록 안 함', async () => {
@@ -524,8 +524,10 @@ test('⑫ r3 소스 스윕 — bindApproved 는 등록부(읽기) · bm-storage 
   const iSet = rt.indexOf('bindApproved: true'); const iGate = rt.indexOf('runGate(reauth, req)'); const iOwner = rt.indexOf('runGate(requireSettingsOwner, req)');
   assert.ok(iOwner > 0 && iGate > iOwner && iSet > iGate, '라우트는 소유자 게이트 → OTP 게이트 뒤에만 세운다');
   assert.equal(rt.match(/bindApproved: true/g).length, 1);
-  assert.match(rt, /const \{ otp, bindApproved: _clientApproval, \.\.\.rest \} = body;/, '클라이언트가 보낸 bindApproved 는 버린다');
-  assert.match(rt, /saveBmServer\(bind\.binds \? \{ \.\.\.rest, bindApproved: true \} : rest\)/);
+  assert.match(rt, /const \{ otp, bindApproved: _clientApproval, passwordFor, \.\.\.rest \} = body;/, '클라이언트가 보낸 bindApproved 는 버린다(어느 비밀번호인지 밝히는 passwordFor 도 본문에서 뗀다)');
+  assert.match(rt, /saveBmServer\(bind\.binds \? \{ \.\.\.rest, bindApproved: true \} : rest, \{ toSplit: passwordFor === 'split' \}\)/);
+  // 이 서버만의 비밀번호에 쓰는 표지는 편집 창의 저장 하나에서만 선다(CSV · 온보딩 · 일괄 변경의 저장에는 없다)
+  assert.deepEqual(has(/toSplit/).sort(), ['bmstor/registry.js', 'routes/api/bmstor.js']); assert.equal(rt.match(/toSplit/g).length, 1);
   const run = stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/onboardRun.js'), 'utf8'));
   assert.deepEqual(run.match(/bindApproved[^\n,]*/g), ['bindApproved: p.binds === true'], '온보딩 적용은 판정(plan.binds — 라우트가 소유자 + OTP 를 통과시킨 행)만');
   const ea = stripComments(fs.readFileSync(path.join(SRC, 'bmusage/onboard/edgeApply.js'), 'utf8'));

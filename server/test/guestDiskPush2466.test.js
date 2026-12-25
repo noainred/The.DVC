@@ -76,7 +76,7 @@ test('coverageByVcenter — vCenter별 데이터 유무·VM수·최신ts', async
   assert.equal(only.size, 1);
   assert.ok(!only.has('B'));
 
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('commitCollection — 빈 수집은 이전 latest 를 지우지 않는다(blip 방어)', async () => {
@@ -101,7 +101,7 @@ test('commitCollection — 빈 수집은 이전 latest 를 지우지 않는다(b
   assert.equal(latest.length, 1);
   assert.equal(latest[0].vmId, 'vc-e:vm-2', '비지 않은 수집은 vm_latest 를 정상 교체');
 
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('reclaimReport — 사용률 필터 미설정(null)이 목록을 비우지 않는다(v2.467 회귀)', async () => {
@@ -135,5 +135,5 @@ test('reclaimReport — 사용률 필터 미설정(null)이 목록을 비우지 
   const r0 = await svc.reclaimReport({ allowed: null, minReclaimGB: 0, maxRatioPct: 0, vcenterId: vc });
   assert.equal(r0.vmCount, 0, '명시적 0% 이하는 사용량>0 VM 을 정상 제외');
 
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

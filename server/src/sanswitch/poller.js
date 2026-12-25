@@ -17,7 +17,8 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import * as fosSsh from './collectors/fosSsh.js';
 import * as fosRest from './collectors/fosRest.js';
 import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { createAuthGuard, authStopView } from '../util/authGuard.js';
+import { authStopLogText, authStopView, isAuthFailureText, isMovedStop } from '../util/authGuard.js';
+import { sanAuthGuard } from './authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { classifyFailure, makeTracer } from './testDiag.js';
 import { precheckTarget } from './precheck.js';
@@ -26,6 +27,7 @@ import { DEMO_ONLY_REASON } from '../auth/demoGuest.js'; // v2.720(감사 B2-01)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
 import { setRateCadence, lastRateResult } from './rates.js';   // v2.742 DEV-06: 처리량 간격 상한을 주기에 맞춘다
 import { nextLoopTurn } from '../util/timeSlice.js';
+import { heldMark, secretLog } from '../util/sendGuard.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
 
 const CONCURRENCY = Math.max(1, Math.min(16, Number(process.env.SANSW_CONCURRENCY) || 4));
@@ -52,7 +54,11 @@ const _inFlight = new Map();
  * 연결 테스트)은 막지 않는다 · 자격증명 거부(ssh2 `client-authentication`, REST 로그인 401)만 멈춘다.
  * 정지 id 는 장비 id — 엣지는 자기 몫 장비·자기 정지 파일을 쓰므로 법인 사이에 충돌하지 않는다.
  */
-export const sanAuthGuard = createAuthGuard({ file: 'sanswitch-auth-stops.json' });
+export { sanAuthGuard };
+/** 이 결과를 낸 접속처 · 계정 · 비밀번호가 지금 등록부의 것인가 — 못 읽으면 모르므로 아니다. */
+function isCurrentDevice(d) { if (registryLoadError()) return false; const r = getDeviceWithSecret(d.id); return !!r && String(r.host ?? '') === String(d.host ?? '') && String(r.username ?? '') === String(d.username ?? '') && r.password === d.password; }
+/** 로그인 **결과**를 정지 기록에 적을 때 넘기는 대상 — 옛 값으로 시작한 주기가 늦게 끝나 새 값의 정지를 풀거나 덮지 않게(util/authGuard.js notMine · 재현). */
+export const sanResultDev = (d) => ({ ...d, isCurrent: () => isCurrentDevice(d) });
 /** v2.935(C-② 반증 L-11): 이 장비를 지금 수집 중인가 — 플로우 작업이 같은 스위치에 세션을 겹치지 않게 기다리는 데 쓴다. */
 export const isDeviceCollecting = (id) => _inFlight.has(String(id));
 
@@ -113,6 +119,7 @@ export function attachRateReason(snap, deviceId, startedAt) {
  *   주기 쪽은 실패가 아니라 `inFlightSkipped` 로 따로 센다(인증 정지 null 과 같은 취급 — 새 장애처럼 보이지 않게).
  */
 export const IN_FLIGHT_BUSY = Symbol('sanswitch-in-flight');
+const MOVED_SKIP = Symbol('sanswitch-moved-skip');   // 옛 접속처의 사본이라 건너뜀 — 인증 정지(null) · 실패로 세지 않는다
 
 /** v3.80: 데모 스냅샷 조립을 한 줄로 — 한 대 조립마다 이벤트 루프 한 바퀴(nextLoopTurn)를 넘긴다(위 collectOne 주석). */
 let _demoTurn = Promise.resolve();
@@ -130,6 +137,7 @@ async function collectOne(dev, { periodic = false } = {}) {
   if (periodic) {
     const full0 = getDeviceWithSecret(dev.id) || dev;
     const stop = sanAuthGuard.authStopFor(full0);
+    if (isMovedStop(stop)) return MOVED_SKIP;   // 기다리는 사이 등록부에서 빠진 장비 — 멈춘 것이 아니다(스냅샷을 되살리지 않는다)
     if (stop) { noteAuthStopped(full0, stop); return null; }
   }
   if (_inFlight.has(dev.id)) return IN_FLIGHT_BUSY; // v2.770 — 확인과 등록 사이에 await 가 없다(같은 틱)
@@ -174,11 +182,11 @@ async function collectOne(dev, { periodic = false } = {}) {
     attachRateReason(snap, full.id || dev.id, startedAt);
     // v2.590: 자격증명 거부면 주기 수집을 멈추고 그 사실을 스냅샷에 싣는다(조용히 멈추지 않는다).
     if (authErr) {
-      const rec = sanAuthGuard.markAuthStopped(full.id || dev.id, full, snap.error);
-      withAuthStopExtra(snap, full, rec);
-      console.warn(`[sanswitch] ${dev.name || dev.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
+      const rec = sanAuthGuard.markAuthStopped(full.id || dev.id, sanResultDev(full), snap.error);
+      if (!isMovedStop(rec)) withAuthStopExtra(snap, full, rec);
+      console.warn(`[sanswitch] ${dev.name || dev.id}: ${authStopLogText(rec)}`);
     } else if (snap.ok) {
-      sanAuthGuard.clearAuthStop(full.id || dev.id);
+      sanAuthGuard.clearAuthStop(full.id || dev.id, { dev: sanResultDev(full) });
     }
     putSnapshot(snap);
     // 작업 로그(v2.516) — 성공/실패 모두 1건. 출처는 이 노드 성격: 중앙(centralUrl 없음)이면
@@ -217,7 +225,7 @@ export async function pollSanSwitchOnce({ manual = false, demoOnly = false } = {
   if (_busy) return { ok: false, reason: '이전 수집 진행 중(겹침 방지)' };
   _busy = true;
   const t0 = Date.now();
-  let collected = 0; let failed = 0; let authStopped = 0;
+  let collected = 0; let failed = 0; let authStopped = 0; let movedSkipped = 0;
   try {
     // v2.708: mock 이면 데모 시드(비어 있을 때만), live 는 데모 장비(mock-san-*)를 건너뛴다 — 지어낸 주소로 접속하지 않게.
     if (isMockMode()) await ensureSanSwitchDemo().catch((e) => console.warn(`[sanswitch] 데모 시드 실패: ${e.message}`));
@@ -231,12 +239,13 @@ export async function pollSanSwitchOnce({ manual = false, demoOnly = false } = {
       const r = await collectOne(d, { periodic: !manual });
       if (r === null) authStopped++;
       else if (r === IN_FLIGHT_BUSY) inFlightIds.push(String(d.id));
+      else if (r === MOVED_SKIP) movedSkipped++;
       else if (r) collected++; else failed++;
     });
     const inFlightSkipped = inFlightIds.length;
     // 무음 금지 — 상태(inFlightSkipped)와 콘솔에 남긴다. 장비 id 만(주소·자격증명 없음), 앞 10개.
     if (inFlightSkipped) console.log(`[sanswitch] 이미 수집 중인 장비 ${inFlightSkipped}대는 이번 주기에서 건너뜀(실패 아님): ${inFlightIds.slice(0, 10).join(', ')}${inFlightSkipped > 10 ? ' …' : ''}`);
-    _last = { at: Date.now(), collected, failed, authStopped, ...(inFlightSkipped ? { inFlightSkipped } : {}), durationMs: Date.now() - t0, total: devices.length, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
+    _last = { at: Date.now(), collected, failed, authStopped, ...(inFlightSkipped ? { inFlightSkipped } : {}), ...(movedSkipped ? { movedSkipped } : {}), durationMs: Date.now() - t0, total: devices.length, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
     return { ok: true, ..._last };
   } finally {
     // v2.732(감사 B6-02): 장비마다 파일 전체를 다시 쓰지 않고 **주기 끝에 한 번** 쓴다(store.js 머리말). 실패는 store 가 콘솔·상태에 남긴다.
@@ -279,14 +288,18 @@ export async function collectDeviceNow(id, { demoOnly = false, flush = true } = 
  */
 // v2.770(점검 R5-E3-3): 테스트 수집은 `noRates` — 실장비 id(b.id)로 돌아도 처리량 기준값(rates._prev·_last)을 덮지 않는다.
 //   id 는 바꾸지 않는다 — 결과 매칭(testRuns·엣지 대행 sanswitch-test-result)은 run id 이고 device.id 를 쓰지 않는다. 임시 id 로 우회하면 _prev 에 테스트마다 항목이 쌓인다.
-export async function testDeviceConnection(device, { timeoutMs = 60_000, trace = null, verbose = false, ranOn = '중앙' } = {}) {
+export async function testDeviceConnection(device, { timeoutMs = 60_000, trace = null, verbose = false, ranOn = '중앙', maySend = null } = {}) {
   const t0 = Date.now();
   const tracer = makeTracer(t0);
   const say = (m, lv = 'info') => { tracer.push(m, lv); try { trace?.(m, lv); } catch { /* */ } };
   const rest = device.collectMethod === 'rest';
   const port = rest ? (Number(device.httpsPort) || 443) : (Number(device.sshPort) || 22);
-  let phase = 'dns';
-  const done = (r) => ({ ...r, ms: Date.now() - t0, trace: tracer.lines, traceDropped: tracer.dropped, ranOn, verbose });
+  let phase = 'dns'; const log = secretLog();   // 시한이면 withDeadline 이 오류를 바꿔 던진다 — 비밀번호를 보낸 뒤였는지는 오류가 아니라 이 기록으로 본다
+  const done = (r) => {
+    const cleared = r.ok === true && sanAuthGuard.clearByTest(device, getDeviceWithSecret(device.id));   // 저장된 접속처 · 자격 그대로 통했다 — 이 노드(중앙 · 위임이면 그 엣지)의 정지를 푼다
+    if (cleared) say('저장된 비밀번호로 로그인됐으므로 인증 실패로 멈춘 주기 수집을 다시 시작합니다');
+    return { ...r, ...(cleared ? { authStopCleared: true } : {}), ms: Date.now() - t0, trace: tracer.lines, traceDropped: tracer.dropped, ranOn, verbose };
+  };
   try {
     say(`연결 테스트 시작 — ${device.type}/${rest ? 'REST' : 'SSH'} ${device.host}:${port} 계정=${device.username || '(없음)'}${device.vfId ? ` VF=${device.vfId}` : ''} 실행 위치=${ranOn} 제한 ${Math.round(timeoutMs / 1000)}초${verbose ? ' [자세히: SSH 프로토콜 로그 포함]' : ''}`);
     if (device.type !== 'brocade') throw new Error(`수집기 미구현: ${device.type}`);
@@ -295,7 +308,7 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     if (!pre.ok) { phase = pre.phase; throw new Error(pre.reason); }
     phase = rest ? 'rest' : 'ssh-handshake';
     if (rest) {
-      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true }), '테스트 타임아웃');
+      const snap = await withDeadline(timeoutMs, (signal) => fosRest.collect(device, { signal, trace: say, noRates: true, maySend, log }), '테스트 타임아웃');
       say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'}`);
       return done({ ok: true, snap: summary(snap), cliRaw: [], phase: 'done' });
     }
@@ -303,14 +316,14 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000, trace =
     // v2.741(감사 DEV-02 후속): 세션 예산은 테스트 시한보다 짧아야 한다 — 기본 예산(100초)이 테스트 시한(60초)보다 길면 예산 가드가
     //   발동하기 전에 시한이 먼저 던져 모은 출력이 통째로 버려진다. 남는 10초는 세션 정리·요약 몫이다.
     const budgetMs = Math.max(5_000, timeoutMs - 10_000);
-    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true }), '테스트 타임아웃');
+    const { snap, raw } = await withDeadline(timeoutMs, (signal) => fosSsh.collect(device, { withRaw: true, signal, trace: wrapped, verbose, budgetMs, noRates: true, maySend, log }), '테스트 타임아웃');
     say(`완료 — 이름 ${snap.name || '—'} 모델 ${snap.model || '—'} FOS ${snap.fabricOs || '—'} 포트 ${snap.ports?.online ?? '—'}/${snap.ports?.licensed ?? '—'} (${Date.now() - t0}ms)`);
     return done({ ok: true, snap: summary(snap), cliRaw: raw, phase: 'done' });
   } catch (e) {
     const reason = e.message || String(e);
     const c = classifyFailure(reason, phase, { agentDelegated: !!String(device.agent || '').trim(), ranOn });
     say(`실패(${c.phase}): ${reason}`, 'error');
-    return done({ ok: false, reason, phase: c.phase, hint: c.hint });
+    return done({ ok: false, reason, phase: c.phase, hint: c.hint, ...(isAuthFailureText(reason) ? {} : log.mark()), ...heldMark(e) });   // SSH 의 거부는 오류로만 온다
   }
 }
 

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>키볼트 — CSV · Excel 가져오기</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./kv.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#60a5fa}a:hover{color:#93c5fd}
+</style>
+</helmet>
+<div class="pg" style="min-height: 3070px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
+
+  <div style="display: flex; flex-direction: column; gap: 4px; max-width: 1120px">
+    <div class="crumb">설정 › 보안 › 키볼트 › 가져오기</div>
+    <h1>계정 가져오기 — CSV · Excel</h1>
+    <p class="soft">법인 · 구분 · 인증 방식을 칸으로 적어 접속 계정을 한꺼번에 넣습니다. 올린 파일은 포탈 서버의 메모리에서만 읽고 디스크에 남기지 않습니다. 이 화면의 이름 · 숫자는 예시입니다.</p>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">1</span><h3>양식 받기</h3></div><p class="dim">빈 양식 또는 계정 없는 대상을 채운 양식(법인 · 구분을 골라서)</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">2</span><h3>파일 올리기</h3></div><p class="dim">.csv · .tsv · .xlsx(첫 시트)</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">3</span><h3>미리보기</h3></div><p class="dim">행마다 판정 — 아직 아무것도 저장하지 않음</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">4</span><h3>적용</h3></div><p class="dim">설정 소유자 등급 + 본인 OTP · 전부 넣거나 전부 안 넣거나</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">5</span><h3>접속 시험</h3></div><p class="dim">원할 때만 · 대상당 한 번 · 천천히</p></div>
+  </div>
+
+  <div class="sec">
+    <h2>① 양식</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+      <div style="flex: 0 1 170px; min-width: 0"><label class="lbl" for="t-corp">법인</label><select class="inp" id="t-corp"><option>폴란드</option></select></div>
+      <div style="flex: 0 1 190px; min-width: 0"><label class="lbl" for="t-kind">구분</label><select class="inp" id="t-kind"><option>VM Windows</option></select></div>
+      <button class="btn p" type="button">계정 없는 대상 61대를 채운 양식(Excel)</button>
+      <button class="btn" type="button">빈 양식(Excel)</button>
+      <button class="btn" type="button">빈 양식(CSV)</button>
+    </div>
+    <p class="dim">채운 양식은 법인 · 구분 · 대상이 이미 들어 있어 계정과 값만 적으면 됩니다. Excel 양식은 값 칸(비밀번호 · 토큰)을 <b>텍스트 서식</b>으로 만들어 내려 줍니다 — Excel 이 앞자리 0 을 지우거나 긴 숫자를 지수 표기로, 날짜처럼 생긴 글자를 날짜로 바꾸는 것을 막기 위해서입니다.</p>
+    <div class="tw">
+      <table class="t" style="min-width: 1280px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 10%">열 이름</th>
+            <th scope="col" style="width: 10%">한글 머리글</th>
+            <th scope="col" style="width: 10%">필수</th>
+            <th scope="col" style="width: 46%">뜻</th>
+            <th scope="col" style="width: 24%">예</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row" class="mono">corp</th><td>법인</td><td>필수</td><td>법인 이름. 계정은 이 법인 안에서만 쓰입니다.</td><td class="mono">폴란드</td></tr>
+          <tr><th scope="row" class="mono">kind</th><td>구분</td><td>필수</td><td>구분의 키 또는 이름. 사용자가 추가한 구분도 그대로 적습니다. 목록에 없는 값이면 그 행은 건너뜁니다(구분을 파일이 새로 만들지 않습니다).</td><td class="mono">vm-windows · DB 서버</td></tr>
+          <tr><th scope="row" class="mono">scope</th><td>범위</td><td>선택</td><td>all(구분 전체 — 기본 계정) · group(묶음) · target(대상 한 개). 비우면 target 칸이 있으면 target, 없으면 all 입니다.</td><td class="mono">all</td></tr>
+          <tr><th scope="row" class="mono">target</th><td>대상</td><td>범위가 target 일 때</td><td>등록된 이름 또는 주소. 베어메탈 · iDRAC · 네트워크 장비는 등록부의 이름 · 주소, VM 은 VM 이름입니다. 등록되지 않은 대상이면 건너뜁니다.</td><td class="mono">pl-app-203 · 198.51.100.203</td></tr>
+          <tr><th scope="row" class="mono">group</th><td>묶음</td><td>범위가 group 일 때</td><td>VM 은 vCenter(서비스) 이름, iDRAC 은 스캔 대역 이름. VM 이름이 여러 vCenter 에 겹치면 target 행에도 적어야 합니다.</td><td class="mono">vCenter B</td></tr>
+          <tr><th scope="row" class="mono">auth</th><td>인증 방식</td><td>선택</td><td>password · ssh-key · domain · token. 비우면 채워진 값 칸으로 알아봅니다. 그 구분이 받지 않는 방식이면 건너뜁니다.</td><td class="mono">password</td></tr>
+          <tr><th scope="row" class="mono">username</th><td>계정</td><td>token 이 아니면 필수</td><td>계정 이름.</td><td class="mono">svc_guest</td></tr>
+          <tr><th scope="row" class="mono">domain</th><td>도메인</td><td>domain 일 때</td><td>Windows 도메인. 계정 칸에 ‘도메인\계정’ 으로 적어도 됩니다.</td><td class="mono">CORP</td></tr>
+          <tr><th scope="row" class="mono">password</th><td>비밀번호</td><td>password · domain 일 때</td><td>앞뒤 공백도 값으로 봅니다(자르지 않음 — 미리보기에 ‘앞뒤 공백’ 표시).</td><td class="dim">(값)</td></tr>
+          <tr><th scope="row" class="mono">key</th><td>SSH 키</td><td>ssh-key 일 때</td><td>키볼트에 이미 저장된 SSH 키의 이름. <b>키 본문은 파일로 받지 않습니다</b> — 키는 화면이나 키 폴더로 먼저 넣습니다.</td><td class="mono">pl-collect-2026</td></tr>
+          <tr><th scope="row" class="mono">token</th><td>토큰</td><td>token 일 때</td><td>API 토큰. 만료일을 알면 expires 칸에 적습니다.</td><td class="dim">(값)</td></tr>
+          <tr><th scope="row" class="mono">expires</th><td>만료일</td><td>선택</td><td>토큰 · 계정의 만료일(연-월-일).</td><td class="mono">2027-03-01</td></tr>
+          <tr><th scope="row" class="mono">features</th><td>허용 기능</td><td>선택</td><td>이 계정을 쓸 기능 또는 기능 묶음 이름. 비우면 올릴 때 고른 기본값. 허용 기능을 나누지 않는 구분(VM · iDRAC · 네트워크 장비)에서는 읽지 않습니다.</td><td class="mono">bm-usage, bm-storage</td></tr>
+          <tr><th scope="row" class="mono">note</th><td>메모</td><td>선택</td><td>용도 · 담당.</td><td>DB 팀</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre class="code">corp,kind,scope,target,group,auth,username,domain,password,key,token,expires,features,note
+폴란드,vm-windows,all,,,password,svc_guest,,(값),,,,,Windows VM 기본 계정
+폴란드,bm-linux,target,pl-app-203,,ssh-key,monitor,,,pl-collect-2026,,,"bm-usage, bm-storage",
+폴란드,idrac,group,,대역 A,password,svc_bmc,,(값),,,,,
+한국,network,target,kr-cvp-01,,token,,,,,(값),2027-03-01,,CVP 서버
+한국,DB 서버,all,,,password,svc_db,,(값),,,,collect,</pre>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+    <div class="card sec">
+      <h2>② 파일 올리기</h2>
+      <div style="border: 1px dashed #3a4a6b; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; background: #0f1626">
+        <b>accounts-2026-12.xlsx</b>
+        <span class="dim">첫 시트 · 412행 · 14열 — 파일을 끌어 놓거나 눌러서 고릅니다</span>
+        <button class="btn" type="button">다른 파일 고르기</button>
+      </div>
+      <label class="soft" style="display: flex; align-items: flex-start; gap: 8px"><input type="checkbox" style="margin-top: 3px"> <span>이미 키볼트에 있는 계정의 값도 파일 값으로 바꿉니다 <span class="dim">(기본 꺼짐 — 꺼 두면 그 행은 ‘그대로’)</span></span></label>
+      <label class="soft" style="display: flex; align-items: flex-start; gap: 8px"><input type="checkbox" style="margin-top: 3px"> <span>구분 전체 · 묶음 행(여러 대상에 걸리는 계정)도 받습니다 <span class="dim">(기본 꺼짐 — 꺼 두면 대상 한 개짜리 행만)</span></span></label>
+      <p class="dim">상한: 파일 4MB · 5,000행 · 한 칸 1,024자 · 64열(지금 서버 온보딩 가져오기와 같은 값). 옛 형식 .xls 는 받지 않습니다. CSV 글자 인코딩은 UTF-8 · UTF-16 · EUC-KR 을 알아봅니다.</p>
+    </div>
+    <div class="card sec">
+      <h2>파일이 지나는 길</h2>
+      <ul class="ul">
+        <li><i></i><span>브라우저 → 포탈(HTTPS) → 메모리에서 해석. 파일도 해석한 값도 디스크 · 로그 · 감사 기록에 쓰지 않습니다.</span></li>
+        <li><i></i><span>미리보기 응답에는 값이 없습니다. 값 칸은 ‘있음 · 없음 · 앞뒤 공백 · 숫자 칸’ 만 돌아옵니다.</span></li>
+        <li><i></i><span>미리보기와 적용 사이에 서버는 값을 들고 있지 않습니다. 적용을 누르면 브라우저가 같은 파일을 다시 보내고, 서버는 미리보기 때와 같은 파일인지 확인합니다.</span></li>
+        <li><i></i><span>적용은 한 번의 저장으로 묶습니다. 중간에 실패하면 한 건도 들어가지 않습니다.</span></li>
+        <li><i></i><span>가져오기 이력에는 누가 · 언제 · 파일 이름 · 구분별 건수만 남습니다.</span></li>
+      </ul>
+      <div class="note w"><b>막지 못하는 것</b> — 비밀번호가 평문으로 적힌 파일은 올린 사람의 PC 에 그대로 남습니다. 포탈은 그 파일을 지울 수 없습니다. 적용이 끝나면 파일을 지우고, 메일 · 메신저로 주고받지 않는 것은 운영 규칙으로 지켜야 합니다.</div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>③ 미리보기 — 아직 저장하지 않았습니다</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="chip c-ok">새로 넣음 366</span>
+      <span class="chip c-mut">그대로 18</span>
+      <span class="chip c-part">확인 필요 6</span>
+      <span class="chip c-no">건너뜀 22</span>
+      <span class="dim">합 412행 · 구분별: 베어메탈 Linux 204 · VM Windows 62 · iDRAC 131 · 네트워크 장비 3 · DB 서버 12 · 건너뛴 행만 CSV 로 내려받기(값 제외)</span>
+    </div>
+    <div class="tw">
+      <table class="t" style="min-width: 1340px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 4%">행</th>
+            <th scope="col" style="width: 7%">법인</th>
+            <th scope="col" style="width: 10%">구분</th>
+            <th scope="col" style="width: 13%">범위 · 대상</th>
+            <th scope="col" style="width: 9%">인증 방식</th>
+            <th scope="col" style="width: 10%">계정</th>
+            <th scope="col" style="width: 9%">값</th>
+            <th scope="col" style="width: 10%">판정</th>
+            <th scope="col" style="width: 28%">사유</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>2</td><td>폴란드</td><td>VM Windows</td><th scope="row">구분 전체 <span class="chip c-part">61대</span></th><td>비밀번호</td><td class="mono">svc_guest</td><td>있음</td><td><span class="chip c-part">확인 필요</span></td><td>이 한 줄이 대상 61대에 걸립니다 — 맞으면 체크해서 넣기. 적용 뒤 한 대 먼저 확인합니다</td></tr>
+          <tr><td>3</td><td>폴란드</td><td>베어메탈 Linux</td><th scope="row">pl-app-203</th><td>SSH 키</td><td class="mono">monitor</td><td>키 ‘pl-collect-2026’</td><td><span class="chip c-ok">새로 넣음</span></td><td class="dim">—</td></tr>
+          <tr><td>4</td><td>폴란드</td><td>iDRAC</td><th scope="row">묶음 ‘대역 A’ <span class="chip c-part">65대</span></th><td>비밀번호</td><td class="mono">svc_bmc</td><td>있음</td><td><span class="chip c-part">확인 필요</span></td><td>이 한 줄이 대상 65대에 걸립니다</td></tr>
+          <tr><td>5</td><td>한국</td><td>네트워크 장비</td><th scope="row">kr-cvp-01</th><td>API 토큰</td><td class="dim">—</td><td>있음 · 만료 2027-03-01</td><td><span class="chip c-ok">새로 넣음</span></td><td class="dim">—</td></tr>
+          <tr><td>6</td><td>독일</td><td>iDRAC</td><th scope="row">de-bmc-114</th><td>비밀번호</td><td class="mono">root</td><td>숫자 칸</td><td><span class="chip c-no">건너뜀</span></td><td>Excel 숫자 칸 — 앞자리 0 이 사라졌거나 지수 표기로 바뀌었을 수 있어 받지 않습니다. 텍스트 칸으로 바꿔 주세요</td></tr>
+          <tr><td>7</td><td>독일</td><td>iDRAC</td><th scope="row">de-bmc-115</th><td>비밀번호</td><td class="mono">root</td><td>있음</td><td><span class="chip c-part">확인 필요</span></td><td>제조사 기본값과 같은 계정 · 비밀번호 조합입니다 — 넣을 수는 있지만 바꾸기를 권합니다</td></tr>
+          <tr><td>8</td><td>폴란드</td><td>베어메탈 Windows</td><th scope="row">pl-win-018</th><td>SSH 키</td><td class="mono">Administrator</td><td>키 ‘pl-collect-2026’</td><td><span class="chip c-no">건너뜀</span></td><td>이 구분은 SSH 키를 받지 않습니다(WinRM) — 비밀번호 또는 도메인 계정으로</td></tr>
+          <tr><td>9</td><td>한국</td><td class="mono">storage</td><th scope="row">kr-unity-01</th><td>비밀번호</td><td class="mono">monitor</td><td>있음</td><td><span class="chip c-no">건너뜀</span></td><td>구분 ‘storage’ 가 목록에 없습니다 — 설정 › 키볼트 › 구분 관리에서 먼저 추가</td></tr>
+          <tr><td>10</td><td>폴란드</td><td>VM Linux</td><th scope="row">pl-web-07</th><td>비밀번호</td><td class="mono">ops</td><td>있음</td><td><span class="chip c-no">건너뜀</span></td><td>이름이 같은 VM 이 vCenter 두 곳에 있습니다 — group 칸에 vCenter 이름을 적어 주세요</td></tr>
+          <tr><td>11</td><td>한국</td><td>DB 서버</td><th scope="row">kr-db-014</th><td>비밀번호</td><td class="mono">svc_db</td><td>있음</td><td><span class="chip c-mut">그대로</span></td><td>이미 있는 계정 — ‘값도 바꿉니다’ 가 꺼져 있음</td></tr>
+          <tr><td>12</td><td>한국</td><td>베어메탈 Linux</td><th scope="row">kr-gpu-007</th><td>비밀번호</td><td class="mono">svc_gpu</td><td>있음 · 앞뒤 공백</td><td><span class="chip c-part">확인 필요</span></td><td>비밀번호 끝에 공백이 있습니다 — 맞으면 체크해서 넣기</td></tr>
+          <tr><td>13</td><td>미국 동부</td><td>베어메탈 Windows</td><th scope="row">us-win-040</th><td>도메인 계정</td><td class="mono">CORP\svc_inv</td><td>없음</td><td><span class="chip c-no">건너뜀</span></td><td>이 인증 방식에 필요한 값 칸(비밀번호)이 비어 있음</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>Excel · CSV 가 값을 바꾸는 경우 — 미리보기가 잡는 것</h2>
+    <div class="tw">
+      <table class="t" style="min-width: 1180px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 20%">일어나는 일</th>
+            <th scope="col" style="width: 22%">예</th>
+            <th scope="col" style="width: 34%">키볼트가 하는 일</th>
+            <th scope="col" style="width: 24%">근거</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">앞자리 0 이 사라짐 · 긴 숫자가 지수 표기로</th><td>‘00123’ 이 123 으로 · 16자리 숫자가 4.11E+15 로</td><td>값 칸이 Excel 숫자 서식이면 받지 않고 사유를 보입니다. 양식은 값 칸을 텍스트 서식으로 내려 줍니다.</td><td class="dim">Microsoft 지원 문서 ‘앞에 오는 0 과 큰 수 유지’</td></tr>
+          <tr><th scope="row">날짜처럼 생긴 글자가 날짜로</th><td>‘12-16’ 이 12월 16일로</td><td>값 칸이 날짜 서식이면 받지 않습니다.</td><td class="dim">Microsoft 지원 문서 ‘자동 데이터 변환 설정’</td></tr>
+          <tr><th scope="row">수식으로 읽히는 첫 글자</th><td>값이 = + - @ 로 시작</td><td>가져올 때는 글자 그대로 받습니다(수식을 계산하지 않음). 포탈이 내보내는 파일(값 제외)에는 이런 칸이 수식으로 열리지 않게 처리합니다.</td><td class="dim">OWASP ‘CSV Injection’ · CWE-1236</td></tr>
+          <tr><th scope="row">글자 인코딩</th><td>한글 Excel 이 저장한 CSV 가 EUC-KR</td><td>UTF-8(서명 포함) · UTF-16 · EUC-KR 을 알아봅니다. 어느 것도 아니면 파일을 받지 않습니다.</td><td class="dim">지금 서버 온보딩 가져오기의 규칙(<span class="mono">importParse.js</span>)</td></tr>
+          <tr><th scope="row">복사하며 붙는 공백 · 줄바꿈</th><td>값 끝의 공백 한 칸</td><td>자르지 않고 ‘앞뒤 공백’ 으로 표시해 사람이 고르게 합니다.</td><td class="dim">비밀번호에 공백이 실제로 쓰일 수 있음</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="dim">Excel 의 ‘숫자 칸 · 날짜 칸’ 을 지금 공용 읽기 함수로 가려낼 수 있는지는 구현 때 확인합니다. 안 되면 만들기 전에 다시 여쭙니다.</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+    <div class="card hi sec">
+      <h2>④ 적용</h2>
+      <p class="soft">새로 넣음 366건을 키볼트에 저장합니다. 건너뜀 22건 · 그대로 18건은 바뀌지 않습니다. 확인 필요 6건은 체크한 것만 들어갑니다.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+        <div style="flex: 0 1 160px; min-width: 0"><label class="lbl" for="i-otp">본인 OTP</label><input class="inp" id="i-otp" type="text" inputmode="numeric" placeholder="6자리"></div>
+        <button class="btn p" type="button">366건 적용</button>
+        <button class="btn" type="button">취소</button>
+      </div>
+      <p class="dim">자격증명 저장 방식이 ‘암호화’ 가 아니면 이 버튼은 열리지 않고, 설정 › 보안 › 자격증명 저장 방식으로 가는 안내가 나옵니다.</p>
+    </div>
+    <div class="card sec">
+      <h2>⑤ 적용 뒤 — 접속 시험(원할 때만)</h2>
+      <p class="soft">들어간 계정은 ‘미확인’ 으로 시작합니다. 다음 주기 수집이 성공하면 저절로 ‘확인됨’ 이 됩니다. 바로 확인하려면 시험을 돌립니다.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+        <button class="btn" type="button">미확인 366건 접속 시험</button>
+        <span class="dim">진행 0 / 366</span>
+      </div>
+      <ul class="ul">
+        <li><i></i><span>대상당 로그인 한 번 · 동시에 몇 대씩만. 거부된 계정은 멈추고 다시 넣지 않습니다.</span></li>
+        <li><i></i><span>여러 대상에 걸리는 계정(구분 전체 · 묶음)은 한 대에 먼저 붙어 보고, 성공했을 때만 나머지에 쓰이기 시작합니다.</span></li>
+        <li><i></i><span>같은 계정 이름이 여러 대상에서 잇따라 거부되면 남은 대상에는 보내지 않고 멈춥니다(도메인 계정 잠금 방지).</span></li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3070}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

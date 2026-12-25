@@ -35,6 +35,9 @@
   배선 `sealedInput.js`(전역 JSON 파서 바로 뒤 한 번 + `verify: sealScanVerify` 원문 사전 거름 · 자기 파서 라우터는 핸들러 첫 문장 `rejectSealedInput` — 수집기 /idrac-scan · 게이트 목록에 넣지 않는다: API 문서 생성기가 읽는다) · 제외 `SEALED_INPUT_SKIP`(login · vCenter JSON 가져오기)만.
   키 없음 · 정책 잠금 문구는 봉인 값이 든 파일 이름(`evidenceFile`)과 `FORGED_SEAL_GUIDE` 를 싣는다. 회귀 `test/secResidual1127G2Input.test.js`.
 
+- **저장 방식 저장(암호화) · 일괄 전환은 메모리 임시 키면 503 `key-ephemeral`**(`assertKeyDurable`) · 일괄 전환은 못 푼 암호문을 그대로 두고 나머지만 봉인한다(하나 때문에 그 파일의 나머지가 평문으로 남았다) · 키 분실 확정은 `keyLostConfirmed` 하나 ·
+  `sealedTally` = 설치의 봉인 값이 지금 키로 몇 개 열리는가(부작용 없음 — 키볼트의 열쇠 판정 근거). 회귀 `test/keyvaultJudge.test.js`.
+
 # 연결 테스트의 '지문을 등록하시겠습니까?' 제안(`tlsTrust.js tlsApprovalOffer` — v3.112 사용자 요청) — 되돌리지 말 것
 
 - 제안은 **구조로** 싣는다(`tlsPeer` — 대상 · 지문 · 사유 · `approvable` · `why`). 화면은 오류 문구를 파싱하지 않는다 — 화면 폭에서 잘린 지문을 승인하면 안 된다.
@@ -44,3 +47,15 @@
   지문이 **바뀐** 경우(changed)는 화면이 확인 체크 상자를 받아야 '예' 가 열린다 · 사이트 위임 vCenter 는 `siteCollect` 표지로 '이 포탈 접속에만' 을 말한다(승인 저장소는 포탈마다 따로).
 - 응답 직전 라우트가 `scopeTlsOffer(result, req.user)` 로 승인 API 게이트(adminOnly + fleetOnly — POST 는 `isFullReadWriteScope`)와 **같은 판정**을 한다 — 조회 범위만 보는 사본 금지(v2.733 함정).
   등록은 장비 신뢰 화면과 같은 승인 API(`confirmVerified:true` · 감사 · 추가 승인)이고, 연결 테스트 자체는 아무것도 승인하지 않는다. 회귀 `test/tlsApproveOffer3112.test.js`(실제 자체서명 HTTPS · 서버 변이 13건 · 웹 `web/src/views/tlsApprove3112.test.jsx` 변이 17건).
+
+# 지금 키로 못 연 암호문 — 저장이 지우지 않는다(`keepSealed.js` · v3.123)
+
+- 못 연 값은 메모리에서 빈 값이고 등록부는 파일을 통째로 다시 쓴다. 그래서 키가 바뀐 엣지에서 한 대를 저장하자 나머지 69대의 암호문이 빈 값이 됐고 원래 키를 되돌려도 살아나지 않았다(재현 — 3.122 까지).
+  iDRAC 등록부 · 스캔 대역 · 게스트 설정 · 엣지 배포 사본의 쓰기는 모두 `keepLostSeals(파일, 내용, slots)` 을 거친다. **빼지 말 것** — ‘키가 바뀌었는가’ 를 판정해 막는 길만으로는 다른 키로 저장된 값이 많아지면 뚫린다.
+- 남기는 조건은 넷 모두다: 새 내용의 그 칸이 비었음 · 항목 id · 접속처와 계정이 글자까지 같음 · 지금 키로 못 엶. 위치나 이름으로 짐작해 되돌려 쓰지 말 것(21 · 22회차 반증 — 엉뚱한 항목에 옛 비밀을 붙였다).
+  사람이 바꾸거나 지운 것 · 비밀번호 없는 계정 · `SECRETS_KEY_LOST=true` 는 남기지 않는다. 메모리에는 넣지 않는다(봉인문을 비밀번호로 쓴다).
+- 못 연 값은 프로세스가 기억한다(`secretVault.js lostSeals` — 인증 실패만). 빼면 값마다 salt 가 다른 옛 봉인이 많은 설치에서 저장마다 전부 다시 유도한다(2,100개에 약 80초 멈춤 — 재현). 옛 파일을 못 읽으면(ENOENT 말고) 던진다 — 덮으면 암호문을 잃는다.
+  전체 교체(`importServers` replace)는 남기지 않는다 · 옛 파일에 같은 항목의 사본이 둘일 수 있는 등록부(엣지 배포 사본)는 slots 가 **로더와 같은 함수로 먼저 합쳐서** 낸다 — 칸마다 따로 고르면 로더와 다른 값이 남는다(재현).
+  그 확인이 저장 뒤가 아니라 **장비를 바꾸기 전에** 나야 한다: `registryCore.writeRefusal`(이 함수를 쓰는 등록부만 — `makeLoadError({ mustOpen: true })`)과 `fileWriteProblem` 이 지금 읽히는지도 본다(로더는 수정 시각만 보고 캐시를 써서 권한만 바뀐 것을 모른다 — 재현).
+  새 등록부가 `keepLostSeals` 를 쓰면 `mustOpen` 도 준다(시험이 둘을 대조). **나머지 등록부에는 주지 않는다** — 전부에 걸었더니 저장이 거절될 줄 모르는 길이 깨졌다(재현 — Director 비밀번호를 바꾼 뒤 저장 거절 · 예약 백업이 표시 없이 멈춤).
+- 비밀을 담는 새 칸은 이름이 `SECRET_FIELDS` 에 있어야 봉인된다(정확히 같은 이름) — `winPassword` 가 빠져 있어 ‘암호화’ 포탈에서도 평문이었다. 회귀 `test/keepSealed.test.js`.

@@ -5,7 +5,7 @@
  *   **글자 그대로** 옮겼다. 등록은 central.js 가 원래 자리에서 `registerOpsRoutes(centralRouter)` 로 부른다 — 라우트 순서 · 미들웨어 · 응답이 같다
  *   (회귀 `test/centralSplit2954.test.js` 가 등록 순서 · 개수 · 순환 없음을 고정한다 — 분할 때 라우트 본문은 원문 비교로 0 차이). 공용 판정(requireCentral · 503 응답 등)은 central.js 의 것을 그대로 쓴다.
  */
-import { ackBmstorJob, bmstorAgentOfReq, bmstorJobKnown, lateBmstorResult, takeBmstorJobs } from '../../bmstor/jobs.js';
+import { ackBmstorJob, bmstorAgentOfReq, bmstorJobKnown, bmstorSentServers, lateBmstorResult, takeBmstorJobs } from '../../bmstor/jobs.js';
 import { applyBmstorResults } from '../../bmstor/poller.js';
 import { setAgentConfig } from '../../central/agentConfig.js';
 import { getEffectiveUsers, registryLoadError as agentUsersLoadError } from '../../central/agentUsers.js';
@@ -240,6 +240,8 @@ export function registerOpsRoutes(centralRouter, deps) {
   /**
    * 관리자 비밀번호 일괄 변경 — 법인 엣지 위임(v3.92 · pwrotate/edgeOps.js · 틀은 위 bareos-ops 와 같다). **개별 토큰 전용**:
    *  · GET  /pwrotate-ops    — 자기 몫 묶음 인출(한 번에 하나). 기존 후보 값 · 새 값은 **이 응답 한 번에만** 싣고 중앙 메모리에서 지운다(no-store).
+   *  · POST /pwrotate-start  — 시작 확인(v3.118). 인출 때 `?startAck=1` 을 붙인 엣지는 이 응답의 `go: true` 를 받은 뒤에만 실행한다(묶음마다 한 번 · 거절은 409).
+   *      표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작). 응답에는 값이 없다(남은 실행 시한뿐).
    *  · POST /pwrotate-result — 회신(그 묶음의 대상 엣지만). 내용은 부른 쪽(pwrotate/runner.js)이 sanitize.js 로 정제한다 — 값이 들어올 자리가 없다.
    * 키는 req.centralAuth.agent 만(요청의 agent 값으로 고르지 않는다).
    */
@@ -251,7 +253,18 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
     const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent) });
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1', split: req.query.split === '1' }) });
+  });
+  // Body: { id } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다).
+  centralRouter.post('/pwrotate-start', requireCentral({ notFound: { ok: false } }), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+    res.set('Cache-Control', 'no-store');
+    const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
+    if (!id) return res.status(400).json({ ok: false, go: false, reason: 'id 가 필요합니다(글자).' });
+    const { startEdgeJob } = await import('../../pwrotate/edgeOps.js');
+    const r = startEdgeJob(id, req.centralAuth.agent);
+    if (!r.ok) return res.status(r.status || 409).json({ ok: false, go: false, reason: r.reason, ...codeOf503(r) });
+    res.json({ ok: true, go: true, ttlMs: r.ttlMs });
   });
   // Body: { id, result }
   centralRouter.post('/pwrotate-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {
@@ -428,7 +441,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     // 서버 id 를 끼워 넣어 그 서버의 latest 용량 수치를 위조하는 것을 차단(잡 소유권 = 서버 소유권).
     const owned = new Set((ackd.serverIds || []).map(String));
     const results = (Array.isArray(b.results) ? b.results : []).filter((r) => r && owned.has(String(r.id)));
-    applyBmstorResults(ackd.agent, results);
+    applyBmstorResults(ackd.agent, results, { sent: bmstorSentServers(String(b.reqId)) });
     res.json({ ok: true, ...(ackd.late ? { late: true } : {}) });
   });
 

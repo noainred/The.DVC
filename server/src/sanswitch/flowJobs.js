@@ -29,7 +29,7 @@ import { withDeadline } from '../util/deadline.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { CMD_TIMEOUT_MS } from './collectors/fosSsh.js';
 import { buildFlowCommands, flowOutputIssue, parseFlowShow, parseFlowList, OUT_MAX, FLOW_NAME_RE, FLOW_PREFIX, vfPrefixOf } from './flowCmd.js';
-import { sanAuthGuard, isSanAuthError, isDeviceCollecting } from './poller.js';
+import { sanAuthGuard, sanResultDev, isSanAuthError, isDeviceCollecting } from './poller.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { isSanDemoId } from '../mock/demo/sanswitch.js';
 import { demoTargetKBps } from '../mock/demo/storpath.js';
@@ -189,10 +189,10 @@ export async function runFlowCommands(device, cmds, { onTrace = null } = {}) {
   } catch (e) {
     const reason = String(e?.message || e).slice(0, 500);
     const authFailed = !loggedIn && isSanAuthError(e);
-    if (authFailed) { try { sanAuthGuard.markAuthStopped(device.id, device, reason); } catch { /* 기록 실패는 사유로만 */ } }
+    if (authFailed) { try { sanAuthGuard.markAuthStopped(device.id, sanResultDev(device), reason); } catch { /* 기록 실패는 사유로만 */ } }
     return { ok: false, outputs, reason, ...(inFlight ? { inFlight } : {}), ...(authFailed ? { authFailed: true } : {}) };
   }
-  if (loggedIn) { try { sanAuthGuard.clearAuthStop(device.id); } catch { /* */ } }
+  if (loggedIn) { try { sanAuthGuard.clearAuthStop(device.id, { dev: sanResultDev(device) }); } catch { /* */ } }
   return { ok: outputs.length > 0 && outputs.every((o) => o.ok), outputs };
 }
 

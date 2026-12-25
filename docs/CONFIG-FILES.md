@@ -1,9 +1,9 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **382개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **384개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
-- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-19)
+- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-24)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 `scripts/config-doc.mjs` 의 `NOTES` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(`atomicWriteFileSync`) · **손상보존** = 읽기 실패 시 원본을 `.corrupt.<ts>` 로 보존 · **0600** = 소유자만 읽기
 
@@ -127,7 +127,7 @@
 | `curuser-activity.json` | 설정 | 수집 작업 로그(최근 N건 링버퍼 · 재생성 가능한 캐시) — util/activityLog.js | ✅ |  | ✅ | curuser/activityLog.js |
 | `curuser-settings.json` | 설정 | '현재 사용자' 수집 설정(v2.520). | ✅ | ✅ | ✅ | curuser/settings.js |
 | `curuser.db` | DB | '현재 사용자' 전용 시계열 DB(v2.520). |  |  | ✅ | curuser/db.js |
-| `cvp-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | cvp/poller.js |
+| `cvp-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | cvp/authGuard.js |
 | `cvp-cfgbak-key.json` | 설정 | 설정 백업 비밀 줄 지문(HMAC) 키(v3.60 — 사용자 결정 2026-11-29 '중앙이 내려 줌'). | ✅ |  | ✅ | cvp/cfgbak/key.js |
 | `cvp-cfgbak.db` | DB | CVP 설정 백업 저장소(v3.60). 파일: <dbDir|configDir>/cvp-cfgbak.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/cfgbak/store.js |
 | `cvp-cfgbak.json` | 설정 | CVP 설정 백업 설정(v3.60). 파일: CONFIG_DIR/cvp-cfgbak.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/cfgbak/settings.js |
@@ -148,7 +148,6 @@
 | `download` | 디렉터리 | iDRAC-scan collector agent auto-deploy. The central portal pushes its offline |  |  | ✅ | agent/deploy.js |
 | `edge-audit` | 디렉터리 | 엣지 작업 기록 중앙 수집 — 중앙 쪽 저장소(결정 D11 · D12 · 제안서 4판 '법인 포탈 작업 기록(전수) … 중앙으로 모음'). | ✅ | ✅ | ✅ | central/edgeAudit.js |
 | `edge-vc-defaults.json` | 설정 | 엣지별 'vCenter 자동 등록 기본값'(v3.109 — vCenter 법인 전환 3단계 · 시안 docs/design/corp-federation-vcenter 결정 V1 추천 | ✅ | ✅ | ✅ | central/edgeVcDefaults.js |
-| `edge-vc-registry.json` | 설정 | 엣지(법인 포탈)가 올린 **vCenter 등록 요약**의 중앙 보관 + 중앙 등록부와의 대조(v3.107.0 — | ✅ | ✅ | ✅ | central/edgeVcRegistry.js |
 | `emergency-stop.json` | 설정 | 긴급중단(Emergency Stop) — 2인 승인(관리자 2명 OTP)으로만 켜고/끄는 전역 수집 정지 스위치. | ✅ |  | ✅ | security/emergencyStop.js |
 | `finops.json` | 설정 | FinOps — 전력 수집(iDRAC/OME/원격) 데이터를 kWh·전기요금·CO2로 환산해 vCenter/지역별로 | ✅ | ✅ |  | insights/finops.js |
 | `fleet-assign.json` | 설정 | 통합 서버 인벤토리 — 베어메탈/물리 서버의 '소속 법인(vCenter)' 수동 등록 저장. | ✅ | ✅ |  | insights/fleetAssign.js |
@@ -158,7 +157,7 @@
 | `focusmon.db` | DB | 집중 모니터링 기록 DB(`focusmon.db` — 30일 보관 · v2.976 · 사용자 결정 2026-11-11 ‘뒤로 30일 · DB 에 저장 · 프로세스 목록도’). |  |  | ✅ | focusmon/db.js |
 | `gpu-alloc.db` | DB | GPU 할당율 **일 단위 이력**(v2.939 개선 7 · gpu-alloc.db). |  |  | ✅ | config.js, gpu/allocHistory.js |
 | `gpu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | gpu/sshCollect.js |
-| `gpu-guest.json` | 설정 | GPU 게스트 수집 설정 — 어떤 법인(vCenter)의 패스쓰루 GPU VM을 게스트 OS 계정으로 | ✅ | ✅ | ✅ | gpu/settings.js |
+| `gpu-guest.json` | 설정 | GPU 게스트 수집 설정 — 어떤 법인(vCenter)의 패스쓰루 GPU VM을 게스트 OS 계정으로 | ✅ | ✅ | ✅ | gpu/settings.js, pwrotate/credsync.js |
 | `gpu-physical.json` | 설정 | 물리(베어메탈) GPU 서버 등록부 — 가상화하지 않은 서버를 IP+계정으로 등록해 SSH(nvidia-smi)로 | ✅ | ✅ | ✅ | gpu/physicalRegistry.js |
 | `guest-disk.db` | DB | 게스트 디스크 회수 리포트 시계열 DB(v2.459). |  |  | ✅ | guestdisk/db.js |
 | `guest-disk.json` | 설정 | 게스트 디스크 회수 리포트 설정 (`guest-disk.json`, v2.459). | ✅ | ✅ | ✅ | guestdisk/settings.js |
@@ -166,7 +165,7 @@
 | `guest-scans.json` | 설정 | 게스트 조사 스케줄러 — 사용자가 지정한 주기로 게스트 OS를 조사해 기록·저장한다. | ✅ |  | ✅ | security/guestScanScheduler.js |
 | `guestpart-mail-state.json` | 설정 | 게스트 파티션 사용률 메일 발송·일정·기록(v2.749). 규칙은 아이실론 디렉터리 사용량과 같은 코어를 쓴다 | ✅ | ✅ | ✅ | guestpart/notify.js |
 | `guestscan-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | security/guestScanScheduler.js |
-| `horizon-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | horizon/sessionPoller.js |
+| `horizon-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | horizon/authGuard.js |
 | `horizon-session-activity.json` | 설정 | 수집 작업 로그(최근 N건 링버퍼 · 재생성 가능한 캐시) — util/activityLog.js | ✅ |  | ✅ | horizon/sessionActivityLog.js |
 | `horizon-sessions.db` | DB | Horizon 실시간 사용자 전용 DB(v2.525). |  |  | ✅ | horizon/sessionDb.js |
 | `horizon-sessions.json` | 설정 | Horizon 실시간 사용자 수집 설정(v2.525). | ✅ | ✅ | ✅ | horizon/sessionSettings.js |
@@ -174,6 +173,7 @@
 | `host-access.json` | 설정 | 호스트 접근 제어 설정(`host-access.json`, v2.485). | ✅ | ✅ | ✅ | hostaccess/settings.js |
 | `host-temp.db` | DB | 지표 시계열(온도·GPU·데이터스토어·포탈 메모리) — 이름과 달리 범용 DB |  |  |  | config.js |
 | `idrac-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | idrac/poller.js |
+| `idrac-history-links.json` | 설정 | 중앙이 직접 수집하던 서버의 이력을 법인 관리로 바꾼 뒤에도 **서비스 태그로 이어** 본다(v3.128.0 — iDRAC 법인 전환 5-4 · 전환 절차 나 3단계). | ✅ |  | ✅ | idrac/historyLinks.js |
 | `idrac-inventory.json` | 설정 | Cache of the latest hardware/firmware inventory collected per iDRAC server. | ✅ |  | ✅ | idrac/invCache.js |
 | `idrac-power.db` | DB | 서버 소비전력 시계열 + 시간당 롤업(power_hourly) |  |  |  | config.js |
 | `idrac-scan-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | idrac/scanAuth.js |
@@ -181,7 +181,7 @@
 | `idrac-scan-ranges.json` | 설정 | 법인(DataCenter)별 iDRAC 스캔 대역 저장소 — 각 법인에 귀속된 iDRAC IP 대역과 그 대역 스캔에 | ✅ | ✅ | ✅ | idrac/scanRanges.js |
 | `idrac-scan-settings.json` | 설정 | iDRAC 자동 발견 폴러 — vCenter별로 저장된 IP 대역을 주기적으로 스캔해 Dell iDRAC을 | ✅ | ✅ | ✅ | idrac/scanPoller.js |
 | `idrac-sensor-cache.json` | 설정 | iDRAC 센서 상세 캐시(v2.659) — 서버별 ① Thermal 상세(매 폴 주기, 인메모리) ② Sensors 컬렉션(인벤토리 주기, 파일 보관). | ✅ |  | ✅ | idrac/sensorDetailCache.js |
-| `idrac.json` | 설정 | iDRAC 등록부 — 전력·온도·인벤토리를 수집하는 Dell·HPE 서버 목록(v2.628 에 bmusage/poller.js 가 손상 여부만 확인하도록 읽는다) | ✅ | ✅ | ✅ | bmusage/poller.js, idrac/registry.js |
+| `idrac.json` | 설정 | iDRAC 등록부 — 전력·온도·인벤토리를 수집하는 Dell·HPE 서버 목록(v2.628 에 bmusage/poller.js 가 손상 여부만 확인하도록 읽는다) | ✅ | ✅ | ✅ | bmusage/poller.js, idrac/registry.js 외 1 |
 | `inbox` | 디렉터리 | 보관 파일 · 색인(디스크). CONFIG_DIR/inv-archive/ 아래: | ✅ | ✅ | ✅ | invarchive/store.js |
 | `index.json` | 설정 | 보관 파일 · 색인(디스크). CONFIG_DIR/inv-archive/ 아래: | ✅ | ✅ | ✅ | invarchive/store.js |
 | `initial-admin-password.txt` | 텍스트 | 최초 기동 시 생성된 관리자 임시 비밀번호 | ✅ | ✅ | ✅ | auth/auth.js, security/selfCheck.js |
@@ -205,7 +205,7 @@
 | `ipam-vcenter-ranges.json` | 설정 | vCenter별 IP 스캔 대역 저장소 — 각 vCenter(법인/사이트)에 귀속된 스캔 대역을 저장하고, | ✅ | ✅ | ✅ | ipam/rangeStore.js, ipam/vcRangeMigrate.js |
 | `ipam.db` | DB | IPAM IP 관리대장(외부 프로그램이 직접 읽는 공유 파일) |  |  |  | (외부/설치 스크립트) |
 | `ipscan-agent-state.json` | 설정 | 엣지 IP 스캔 워커의 마지막 스캔 시각(상태, v2.741 — 재시작 뒤에도 주기를 이어 센다) | ✅ | ✅ | ✅ | agent/ipScanWorker.js |
-| `isidu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | isidu/collect.js |
+| `isidu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | isidu/authGuard.js |
 | `isidu-digest-state.json` | 설정 | 아이실론 디렉터리 사용량 **종합 메일** 발송·일정·기록(v2.742). 규칙은 `digestRules.js`(순수), 본문은 `mailHtml.js`. | ✅ | ✅ | ✅ | isidu/digest.js |
 | `isidu-edge-targets.json` | 설정 | 엣지가 받은 아이실론 디렉터리 사용량 대상 사본(상태, v2.736) | ✅ | ✅ | ✅ | isidu/settings.js |
 | `isidu-mail-state.json` | 설정 | 아이실론 디렉터리 사용량 결과 메일 기록(상태, v2.738) | ✅ | ✅ | ✅ | isidu/notify.js |
@@ -222,6 +222,7 @@
 | `issue-sprints.json` | 설정 | 이슈 스프린트(v2.882 — 이름 · 기간(포탈 날짜) · 목표 · 상태 예정/진행 중/끝남. 비밀 없음) | ✅ | ✅ | ✅ | issues/sprints.js |
 | `issue-templates.json` | 설정 | 이슈 관리자 템플릿(v2.907 — 이름 · 유형 · 우선순위 · 라벨 · 컴포넌트 · 설명, 30개. 비밀 없음) | ✅ | ✅ | ✅ | issues/templates.js |
 | `issues.json` | 설정 | 이슈 트래커 이슈·댓글·이력(v2.864 — 로그인 사용자가 쓰는 사용자 데이터. 비밀 없음) | ✅ | ✅ | ✅ | issues/store.js |
+| `keyvault.db` | DB | 키볼트의 저장소(`<dbDir|configDir>/keyvault.db`, node:sqlite). 설계 docs/design/key-vault/README.md §4 · D2. |  |  | ✅ | keyvault/db.js |
 | `link-check.db` | DB | 통신 점검 로그 **3단 DB**(v2.552). 파일: `<dbDir>/link-check.db` |  |  | ✅ | linkcheck/db.js |
 | `linkcheck-settings.json` | 설정 | 통신 점검 설정(v2.552). 파일: `CONFIG_DIR/linkcheck-settings.json` | ✅ | ✅ | ✅ | linkcheck/settings.js |
 | `llm.json` | 설정 | Local LLM (Ollama) settings for natural-language search. Stored in | ✅ | ✅ | ✅ | llm/config.js |
@@ -257,7 +258,7 @@
 | `partfault-escalation-state.json` | 설정 | 부품 장애 알림 단계 올리기 진행 기록(v3.51 — 장애마다 보낸 단계 · 확인한 사람 · 시각. 상태 파일) | ✅ | ✅ |  | partfault/escalation.js |
 | `partfault-escalation.json` | 설정 | 부품 장애 알림 단계 올리기 · 당직 설정(v3.51 — 정책 · 단계 분 · 받는 메일 주소 · 요일별 당직 이름 · 메일. 기본 꺼짐. 비밀 없음) | ✅ | ✅ |  | partfault/escalation.js |
 | `partfault-settings.json` | 설정 | 파트 장애 기능 스위치(v2.548 F3). | ✅ | ✅ | ✅ | partfault/settings.js |
-| `pdu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | pdu/poller.js |
+| `pdu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | pdu/authGuard.js |
 | `pdu-devices.json` | 설정 | PDU(APC Rack PDU 2G) 장비 등록 — `CONFIG_DIR/pdu-devices.json`(0600). | ✅ | ✅ | ✅ | pdu/registry.js |
 | `pdu-intervals.json` | 설정 | PDU 수집 주기(사용자 요구: '수집 시간은 설정에서 지정'). | ✅ | ✅ | ✅ | pdu/intervals.js |
 | `pdu-thresholds.json` | 설정 | PDU 임계치 판정 + 알림 연동(v2.425). | ✅ | ✅ | ✅ | pdu/thresholds.js |
@@ -302,7 +303,7 @@
 | `san-storage-report-state.json` | 설정 | 월간 SAN 스토리지 성능 점검 보고서 **발송 러너**(v2.950 · 설계 §12.2-8). 보고서 자체는 storagePerfReport.js(순수). | ✅ | ✅ | ✅ | sanswitch/storagePerfReportMail.js |
 | `san-storage-report.json` | 설정 | 월간 SAN 스토리지 성능 점검 보고서 **발송 러너**(v2.950 · 설계 §12.2-8). 보고서 자체는 storagePerfReport.js(순수). | ✅ | ✅ | ✅ | sanswitch/storagePerfReportMail.js |
 | `sanswitch-activity.json` | 설정 | 수집 작업 로그(최근 N건 링버퍼 · 재생성 가능한 캐시) — util/activityLog.js | ✅ |  | ✅ | sanswitch/activityLog.js |
-| `sanswitch-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | sanswitch/poller.js |
+| `sanswitch-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | sanswitch/authGuard.js |
 | `sanswitch-devices.json` | 설정 | SAN 스위치 등록부(v2.410). | ✅ | ✅ | ✅ | sanswitch/registry.js |
 | `sanswitch-err-baseline.json` | 설정 | 포트 에러 카운터 **월 기준선**(v2.519). | ✅ | ✅ | ✅ | sanswitch/errBaseline.js |
 | `sanswitch-latest.json` | 설정 | 이 노드가 수집한 최신 스냅샷 보관(v2.410, storage/store.js 와 동일 철학). | ✅ |  | ✅ | sanswitch/store.js |
@@ -349,6 +350,7 @@
 | `storage-usage-mail.json` | 설정 | 스토리지 사용량 예약 메일 설정(v2.789 — 켜기·요일·시각·받는 사람·표 단위. 비밀 없음, 주소는 담는다) | ✅ | ✅ | ✅ | storage/usageMail.js |
 | `svc-status-settings.json` | 설정 | 포탈 서비스 상태 모니터링 설정(v3.54 — 측정 켜짐 · 주기 · 시한 · 끊김/지연 기준 · 보관 · 종류 · 알림 · 측정 제외) | ✅ | ✅ | ✅ | svcstatus/settings.js |
 | `svc-status.db` | DB | 포탈 서비스 상태 모니터링 측정 저장소(v3.54). 파일: `svc-status.db`(dbDir 또는 configDir). |  |  | ✅ | svcstatus/db.js |
+| `svc-tree.json` | 설정 | 서비스 트리에서 사람이 고친 것의 저장소(CONFIG_DIR/svc-tree.json 하나 · 비밀 없음). 설계: docs/design/svc-inventory-vcenter-tree/README | ✅ | ✅ |  | svctree/store.js |
 | `svcmon-alert.json` | 설정 | Monitoring **점검 실패 알림 설정**(v2.915) — `CONFIG_DIR/svcmon-alert.json`. | ✅ | ✅ |  | svcmon/alertSettings.js |
 | `svcmon-batches.json` | 설정 | 성능점검 대량 등록/가져오기 **이력 원장**(+ 롤백) — `CONFIG_DIR/svcmon-batches.json`. | ✅ | ✅ |  | svcmon/batches.js |
 | `svcmon-log.json` | 설정 | 성능점검 로그 설정 — CSV 적재/분할/보관 정책. `CONFIG_DIR/svcmon-log.json`. | ✅ | ✅ |  | svcmon/logsettings.js |

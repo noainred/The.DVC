@@ -162,7 +162,7 @@ test('87 ⓐ agentUsers: 기동 때 읽기 오류 — 원본 유지 · 503 표�
   assert.deepEqual(corruptFiles(dir, 'central-agent-users.json'), []);
 });
 
-test('87 ⓐ assignments: 읽기 오류 — 원본 유지 · 바꾸기 가져오기까지 거절 · 503 표지 · 읽히면 풀림 / 결과 파일은 덮지 않고 합친다', () => {
+test('87 ⓐ assignments: 읽기 오류 — 원본 유지 · 삭제까지 거절 · 503 표지 · 읽히면 풀림 / 결과 파일은 덮지 않고 합친다', () => {
   const dir = tmpDir('rebut87-assign-');
   const F = path.join(dir, 'agent-assignments.json');
   const R = path.join(dir, 'agent-results.json');
@@ -175,7 +175,7 @@ test('87 ⓐ assignments: 읽기 오류 — 원본 유지 · 바꾸기 가져오
     out.list = A.listAssignments().length;
     out.err = A.assignmentsLoadError();
     out.add = A.addAssignment({ agent: 'edge-b', ips: '10.1.0.1', username: 'u', password: 'p' });
-    out.rep = A.importAssignments([{ agent: 'edge-c', ips: '10.2.0.1', username: 'u', password: 'p' }], 'replace');
+    out.rep = A.removeAssignment('edge-a');
     A.setResult('edge-new', { scanned: 1, foundCount: 0, found: [] });
     await new Promise((r) => setTimeout(r, 3_300));   // 결과 디바운스(3초) — 읽기 오류 중에는 쓰지 않는다
     out.resultFileSame = realRead(${JSON.stringify(R)}, 'utf8') === ${JSON.stringify(origR)};
@@ -189,7 +189,7 @@ test('87 ⓐ assignments: 읽기 오류 — 원본 유지 · 바꾸기 가져오
   assert.equal(out.list, 0);
   assert.ok(out.err && out.err.readError === true, JSON.stringify(out.err));
   assert.equal(out.add.ok, false); assert.equal(out.add.readError, true);
-  assert.equal(out.rep.ok, false, '읽기 오류 중에는 바꾸기(목록 전체)도 원본을 덮지 않는다'); assert.equal(out.rep.readError, true);
+  assert.equal(out.rep.ok, false, '읽기 오류 중에는 삭제도 원본을 덮지 않는다'); assert.equal(out.rep.readError, true);
   assert.equal(out.listAfter, 1); assert.equal(out.errAfter, null);
   assert.equal(realRead(F, 'utf8'), orig, '배정 원본 그대로');
   assert.deepEqual(corruptFiles(dir, 'agent-assignments.json'), []);

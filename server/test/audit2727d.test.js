@@ -135,12 +135,12 @@ test('D-01: 손상된 iDRAC 스캔 배정·GPU 게스트 배포 파일 → pull 
   }
   // 관리자 저장 → 풀린다(배정된 엣지는 200 assigned:true, 배정 없는 엣지는 200 assigned:false)
   //   전체 점검 18회차 B-3: iDRAC 스캔 배정은 한 엣지 추가 · 수정 · 삭제로는 풀리지 않는다(다른 엣지 배정이 빠져 위임 스캔이 멈췄다) —
-  //   목록 전체를 다시 정하는 바꾸기 가져오기(또는 서비스 점검 확정 · 보존본 복구)로만 푼다. GPU 게스트 배포는 예전 그대로(엣지가 로컬 값을 유지 — 파괴적이지 않다).
+  //   서비스 점검의 기본값 확정(또는 보존본 복구)으로만 푼다(바꾸기 가져오기는 v3.128 에 닫음). GPU 게스트 배포는 예전 그대로(엣지가 로컬 값을 유지 — 파괴적이지 않다).
   const asg = await import('../src/central/assignments.js');
   const gpu = await import('../src/central/agentGpuGuestConfig.js');
   const one = { agent: 'edge-a', ips: '10.0.0.1', username: 'root', password: 'pw-a' };
   assert.equal(asg.addAssignment(one).code, 'registry-unreadable');
-  assert.equal(asg.importAssignments([one], 'replace').ok, true);
+  assert.equal(util.confirmSettingsDefault('agent-assignments.json').ok, true); assert.equal(asg.addAssignment(one).ok, true);
   gpu.setAssignedGpuGuest('edge-a', { enabled: true });
   assert.equal(asg.assignmentsLoadError(), null); assert.equal(gpu.gpuGuestConfigLoadError(), null);
   const a = await (await cget('/assignment?agent=edge-a')).json();
@@ -330,5 +330,5 @@ test('B-05: CLI 계정 도구 — 생성·로그인 방식·OTP 등록·비밀�
   assert.doesNotMatch(raw, /Passw0rd-audit1|NewPassw0rd-2/, '비밀번호가 감사 파일에 있다');
   assert.ok(!raw.includes(secret), 'OTP 키가 감사 파일에 있다');
   assert.ok(!raw.includes('otpauth'), 'otpauth URL 이 감사 파일에 있다');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

@@ -106,12 +106,22 @@ export function noteAuth(fp, ok, now) {
 }
 
 /**
+ * 무엇을 설치하나 — 디스크 점검(기본) · 디스크 속도 측정(bench/runner.js BENCH_KIT). 계정 · 권한 확인 · 시한 · 인증 정지 · 파일 올림/지움은 이 파일 하나를 같이 쓴다.
+ */
+export const AUDIT_KIT = Object.freeze({
+  text: ({ dir, oldDirs }) => installScript({ dir, oldDirs }),
+  versionOk: (expect) => !(/^[0-9a-f]{64}$/.test(expect?.program || '') && expect.program !== programSha()),
+  check: (t, { keys, connect, expect, dir }) => auditOnce(t, { mode: 'check', keys, connect, expect: { program: expect?.program, cands: [dir] }, deadlineMs: 60_000 }),
+  demoReady: (t, dir) => demoAuditOutput(t.id, 'check', dir).ready,
+});
+
+/**
  * 한 서버 설치.
  * @param {{id, name, host, port, username, demo?}} t  집중 모니터링 대상(username = 수집 계정)
  * @param {{keys, connect?, expect:{program, dir, oldDirs, pick, edge}, credOf?, onPhase?, timeoutMs?, now?}} o
  * @returns {Promise<object>}  { mode:'install', ok, kind, error, install:{code, fail, step, rc, acct, key, src, dir, nopy, oldRm, oldKeep, priv, cred}, ready, dir, ms }
  */
-export async function installOnce(t, { keys, connect = withSsh, expect = {}, credOf = installCredFor, onPhase = () => {}, timeoutMs = INSTALL_TIMEOUT_MS, now = () => Date.now() } = {}) {
+export async function installOnce(t, { keys, connect = withSsh, expect = {}, credOf = installCredFor, onPhase = () => {}, timeoutMs = INSTALL_TIMEOUT_MS, now = () => Date.now(), kit = AUDIT_KIT } = {}) {
   const t0 = now();
   const dir = typeof expect?.dir === 'string' ? expect.dir : '';
   const oldDirs = (Array.isArray(expect?.oldDirs) ? expect.oldDirs : []).slice(0, 3).map((x) => (x == null ? '' : x)).filter((x) => typeof x === 'string' && !dirIssue(x));
@@ -119,11 +129,11 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
     install: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, dir, nopy: false, oldRm: 0, oldKeep: 0, oldKeepWhy: null, priv: null, cred: null, touched: 'no', ...extra } });
   if (dirIssue(dir)) return res('bad-dir');
   if (!ACCT_RE.test(String(t?.username || ''))) return res('bad-acct');
-  if (/^[0-9a-f]{64}$/.test(expect?.program || '') && expect.program !== programSha()) return res('version');
+  if (!kit.versionOk(expect)) return res('version');
   if (t.demo || isDemoTarget(t.id)) {
     try { onPhase('설치'); } catch { /* */ }
     // 데모 — 장비에 닿지 않는다. 준비 확인은 실데이터와 같은 길(그 디렉터리의 준비 줄)을 탄다.
-    return { ...res('ok', { step: 7, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', touched: 'files' }), ready: demoAuditOutput(t.id, 'check', dir).ready, dir };
+    return { ...res('ok', { step: 7, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', touched: 'files' }), ready: kit.demoReady(t, dir), dir };
   }
   // 엣지: 법인 = 그 엣지 스냅샷의 vCenter 들(installExec 의 edgeVcs — 중앙이 보낸 값이 아니다 · JSON 으로는 함수를 실을 수 없다)
   const corpVcs = expect?.edge ? (typeof expect.edgeVcs === 'function' ? expect.edgeVcs() : []) : (Array.isArray(expect?.corpVcs) ? expect.corpVcs : []);
@@ -140,7 +150,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   let step = 1; let priv = null; let parsed = null; let execTimedOut = false; let execBegun = false;
   try {
     let text;
-    try { text = installScript({ dir, oldDirs }); } catch { return res('bad-dir', who); }
+    try { text = kit.text({ dir, oldDirs }); } catch { return res('bad-dir', who); }
     onPhase('접속');
     await connect({ host: t.host, port: t.port, username: cred.auth.username, privateKey: cred.auth.privateKey, passphrase: cred.auth.passphrase || undefined, readyTimeout: READY_TIMEOUT_MS, signal: ctl.signal }, async (api) => {
       step = 2; onPhase('권한 확인');
@@ -181,7 +191,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: parsed ? stepOf(parsed) : 3, fail: parsed?.fail || null, rc: parsed?.rc ?? null, nopy: !!parsed?.nopy, priv, touched: parsed ? touchedOf(parsed) : (execBegun ? 'cut' : 'no'), ...who });
   // ⑥ 수집 계정으로 준비 확인(설치한 디렉터리 하나) — 키 로그인이 거부되면 '설치함 · 확인 못 함'
   onPhase('준비 확인');
-  const ck = await auditOnce(t, { mode: 'check', keys, connect, expect: { program: expect?.program, cands: [dir] }, deadlineMs: 60_000 }).catch(() => null);
+  const ck = await kit.check(t, { keys, connect, expect, dir }).catch(() => null);
   // 통합 반증 5차 new-1: 남긴 파일이 어느 옛 위치의 것인가(그 위치의 프로그램 · 실행 파일 경로와 같은 줄) — 중앙이 디렉터리마다 잊거나 남김 표지를 단다
   const oldKeepDirs = oldDirs.filter((d) => { const P = pathsFor(d); return !!P && (parsed.keepPaths.includes(P.program) || parsed.keepPaths.includes(P.wrapper)); });
   const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, oldKeepDirs, priv, touched: 'files', ...who };

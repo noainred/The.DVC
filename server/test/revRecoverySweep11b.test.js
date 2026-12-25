@@ -67,6 +67,7 @@ const TABLE = {
   // 11c S11c-2: 첫 적재의 읽기 오류가 손상처럼 굳었다(다시 읽는 조건 = mtime 변경뿐) → 30초마다 다시 읽고 회복하면 세대 꼬리(r<n>) · 세대 함수가 적재를 먼저 한다
   'servicemap/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
   'bmfolders/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
+  'svctree/store.js': { how: 'bump', evidence: ['svcTreeCore.test.js', 'storeRev'] },   // 회복하면 세대 꼬리(r<n>) · 세대 함수가 적재를 먼저 한다
   // 11c N11c-1: storeRevision 이 적재하지 않아 폴러 색인이 회복을 다른 경로의 적재까지 보지 못했다 → 적재를 먼저 한다
   'svcmon/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRevision'] },
   // 11c: 엣지 push 의 '바뀐 것' 세대 — 다시 읽어 합쳐도 세대 그대로였다(한 시간 전체 전송까지 회복분을 보내지 않음) → 합치면 올리고 · 세대 함수가 미룬 읽기를 먼저 한다
@@ -74,6 +75,8 @@ const TABLE = {
   // 읽기 오류 표지는 서비스 맵 저장소의 것을 503 본문에 옮겨 싣는 것이다(11c 화면 안내). sharedInputRev 는 입력 다시 읽기 횟수(파일이 아니다) ·
   //   응답 열쇠의 저장소 조각은 서비스 맵 storeRev(bump — 위 행)다.
   'routes/api/svcInventory.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'storeRev', 'servicemap/store.js'] },
+  // v3.123: vaultGen — 연 키볼트 파일의 번호(응답 캐시 열쇠가 아니라 own.js 가 ‘내가 맞춰 둔 그 파일인가’ 를 묻는 값). 읽지 못하면 손잡이를 놓아 0 이 되고, 다시 열면 언제나 새 번호다.
+  'keyvault/db.js': { how: 'bump', evidence: ['keyvaultStore.test.js', 'vaultGen'] },
   'svcmon/trial.js': { how: 'not-gen', evidence: null },
   'invarchive/service.js': { how: 'not-gen', evidence: null },   // v3.86 settingsRev(s) — 인자로 받은 설정의 판 표지(assetmail 과 같은 모양 · 모듈 상태 없음)
   'assetmail/service.js': { how: 'not-gen', evidence: null },   // settingsRev(s) — 인자로 받은 설정의 판 표지(해시 · 모듈 상태 없음). 회복 뒤에는 저장된 판을 다시 읽어 표지가 바뀐다   // latestGeneration(rows) — 점검 결과 행에서 마지막 회차를 고르는 순수 함수

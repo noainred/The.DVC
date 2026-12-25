@@ -16,6 +16,7 @@
  * 복사해 시작하면 이 방어가 빠진다.
  */
 
+import { createRequire } from 'node:module';
 import { sanitizeVmDns } from '../central/vmDnsSanitize.js';
 import { sanitizeVmCfg, sanitizeVmDev } from '../vmcfg/parse.js';   // v2.697(B10)
 import { sanitizeVmGos } from '../inventory/guestDetail.js';   // v3.54(실제 OS 1단계)
@@ -28,6 +29,7 @@ import { sanitizeVmPerfc, sanitizeHostPerfc } from '../contention/parse.js'; // 
 import { sanitizeHostSpath } from '../storpath/parse.js'; // v2.935(C-①) ESXi 경로 카운터
 import { sanitizeClusterCfgList } from '../clustercfg/parse.js';   // v2.701
 import { sanitizeTagInv } from '../tags/parse.js';   // v2.703
+import { sanitizeVmFolders, FOLDER_REF_RE } from '../vcenter/vmFolders.js';   // 서비스 인벤토리: VM 폴더 목록
 import { trimTrailingSlashes, COLLECTOR_URL_MAX } from '../util/trimSlashes.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): registryUnreadable 503 사유는 요약(원문 없음)
 import { inRetryWindow } from '../util/jsonFileRead.js';
@@ -41,7 +43,7 @@ import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 �
 import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
 import { tokenMatches } from '../util/secureCompare.js';
-import { resolveAgentByToken, hasAnyAgentToken, listAgentTokens, agentTokensLoadError, noteAgentClaim } from '../central/agentTokens.js';
+import { resolveAgentToken, hasAnyAgentToken, listAgentTokens, agentTokensLoadError, noteAgentClaim, agentTokenLive } from '../central/agentTokens.js';
 import { setInventory, getInventory, listInventory } from '../central/inventory.js';
 import { noteAgentIdentity, noteVcenterOwner } from '../central/agentIdentity.js';
 import { isMockVcenter } from '../mock/generator.js';
@@ -49,7 +51,8 @@ import { setEdgeFleet, holdEdgeFleet } from '../central/fleet.js';
 import { setGuestGpu, withGpuTrust, mbOrNull, tempOrNull } from '../gpu/store.js';
 import { setGpuGuestDiag } from '../central/gpuGuestDiag.js';
 import { takePingJobs, setPingResults } from '../central/pingJobs.js';
-import { takeIdracScanJobs, applyIdracScanResult, setIdracScanProgress, agentOfReq, noteIdracScanBusyPoll } from '../central/idracScanJobs.js';
+import { dropRangeScanJobs, takeIdracScanJobs, applyIdracScanResult, setIdracScanProgress, agentOfReq, noteIdracScanBusyPoll } from '../central/idracScanJobs.js';
+import { takeRangeScanRequests, noteRangeScanPoll, noteRangeScanRun, applyRangeScanReply } from '../central/idracScanRequests.js';   // v3.127
 import { pullNow as pullCollectorsNow } from '../collector/puller.js';
 import { upsertCollectorFromAgent, ssrfBlockReasonResolved, verifyDerivedCollectorUrl } from '../collector/registry.js';
 import { selfRegisterDerivedUrl } from '../collector/transportPolicy.js'; // 2026-10-09 검토 S-09
@@ -84,7 +87,10 @@ import { load as loadGuestDiskSettings } from '../guestdisk/settings.js';
 import { sanitizeGuestDiskVms, splitVmsByOwner } from '../guestdisk/analyze.js';
 import { namespaceShadows, inVcNamespace } from '../util/vcNamespace.js';   // 반증 19회차 E1' — 인벤토리 원소 id 네임스페이스(최장 프리픽스 코어 하나)
 import { brokerFetch as credentialBrokerFetch } from '../security/credentialStore.js';
-import { logAudit } from '../audit.js';
+import { logAudit, logAuditMany } from '../audit.js';
+import { resetRangeOwner } from '../central/idracRangeOwner.js';   // v3.127
+import { rangeSiteNames } from '../central/idracRangeSites.js';
+import { auditChangeFields } from '../auditChange.js';
 import { takeBmstorJobs, ackBmstorJob, bmstorAgentOfReq, lateBmstorResult, bmstorJobKnown } from '../bmstor/jobs.js';
 import { applyBmstorResults } from '../bmstor/poller.js';
 import { recordCapture } from '../net/captureHistory.js';
@@ -138,6 +144,205 @@ function declaredPostPaths() {
 }
 /** 라우터에 없는 경로로 온 거부의 경로 칸(한 칸) — 경로 문자열은 요청자가 고른 값이라 키로 쓰지 않는다. */
 export const UNKNOWN_ROUTE_KEY = '(없는 경로)';
+const _folded = { GET: null, POST: null };
+/**
+ * 기록용 경로 접기 — **express 기본 라우팅이 같은 라우트로 보는 꼴만** 같게 접는다: 소문자 · 끝 슬래시 **하나**(실측: `/fleet/` · `/FLEET` 은 매칭, `/fleet//` · `/fleet/.` 은 404).
+ *  ⚠ 보안 대조용 `normPath`(끝 슬래시 전부 · `/.` 까지 접는다 — 더 넓게 잡는 쪽이 안전하다)와 일부러 다르다. 기록에 그 넓은 접기를 쓰면 라우터가 받지 않은
+ *    변형의 404 가 선언 경로의 거부(‘수신 꺼짐’)로 적힌다 — 그런 요청은 없는 경로다.
+ */
+const routeFold = (p) => { const s = (typeof p === 'string' ? p : '').toLowerCase(); return s.length > 1 && s.endsWith('/') ? s.slice(0, -1) : s; };
+/** 선언 경로를 접은 꼴(routeFold) → 선언 경로. */
+function foldedPaths(method) {
+  if (!_folded[method]) {
+    const m = new Map();
+    for (const p of (method === 'GET' ? declaredGetPaths() : declaredPostPaths())) if (!m.has(routeFold(p))) m.set(routeFold(p), p);
+    _folded[method] = m;
+  }
+  return _folded[method];
+}
+/**
+ * v3.131.1 — 계측 기록의 **경로 칸**. 기록 지점 네 곳(이 라우터의 GET 훅 · POST 훅 · index.js 전역 오류 처리기 · 큰 본문 게이트 onReject)이 이 함수 하나를 쓴다.
+ *  매칭된 라우트의 선언 경로(`req.route.path`)가 먼저이고, 없으면(본문 파서 · 게이트 · 라우터 미들웨어에서 끝난 요청) 요청 경로를 접어 선언 집합에서 찾는다.
+ *  선언에 없으면 '' — 호출부가 버리거나(GET) `UNKNOWN_ROUTE_KEY` 한 칸으로 접는다(POST).
+ *  ⚠ 요청 글자(`req.path` · `req.originalUrl`)를 그대로 키로 쓰지 말 것 — 예전 POST 훅은 `req.path` 를 써서 `/FLEET` · `/fleet/` 이 `/fleet` 과 다른 칸이 됐고
+ *    (정상 수신이 '라우터에 없는 경로 · 분류 안 됨' 으로 그려졌다 — 칸 수 상한도 선언 경로 수가 아니라 이름 500 × 경로 200 으로 열렸다),
+ *    전역 오류 처리기는 요청 원문 경로를 써서 **토큰 없는 요청이 고른 글자**가 관리자 지도의 경로 이름이 됐다(가짜 경로 32개 · 재현).
+ */
+export function centralRecordPath(method, routePath, rawPath) {
+  const m = String(method || '').toUpperCase();
+  if (m !== 'GET' && m !== 'POST') return '';
+  // 반증 D4: 매칭된 라우트의 경로도 **이 라우터의 선언 집합에 있을 때만** 쓴다. 이 라우터를 그냥 지나간 요청(없는 경로)은 뒤의 앱 라우트가 받고,
+  //   그때 `req.route.path` 는 그 라우트의 것이다(index.js SPA 폴백 `app.get('*')` → '*'). 예전에는 글자이기만 하면 믿어 'central:GET *' 라는
+  //   경로가 지도에 올랐다(재현 — 없는 경로는 GET 이면 세지 않고 POST 면 한 칸으로 접는다는 규칙이 여기서 샜다).
+  if (typeof routePath === 'string' && (m === 'GET' ? declaredGetPaths() : declaredPostPaths()).has(routePath)) return routePath;
+  const raw = typeof rawPath === 'string' ? rawPath.slice(0, 256) : ''; // 길이를 먼저 자른다(인증 전 입력)
+  return foldedPaths(m).get(routeFold(raw)) || '';
+}
+/**
+ * 기록에 쓰는 메서드(v3.131.1 반증 2차 E3) — express 는 **HEAD 를 GET 핸들러로** 보낸다(라우트가 그대로 실행된다 — 작업 인출이면 작업이 빠져나간다).
+ *  기록은 라우터가 실행한 것을 따른다: HEAD 는 GET 으로 적는다. 예전에는 훅이 `req.method === 'GET'` 만 봐 HEAD 는 성공도 실패도 어디에도 남지 않았다.
+ *  그 밖의 메서드는 글자 그대로 대문자로(호출부가 GET · POST 만 받는다).
+ */
+export function centralRecordMethod(method) {
+  const m = typeof method === 'string' ? method.toUpperCase() : '';
+  return m === 'HEAD' ? 'GET' : m;
+}
+/**
+ * 인증 객체 → 그 요청을 인증한 개별 토큰의 지문(`resolveAgentToken().mark`). 객체의 칸으로 싣지 않는다 — `req.centralAuth` 는 라우트 여러 곳이 읽고
+ *  넘기는 값이라, 지문이 응답 · 로그로 새지 않게 밖에 둔다(요청이 끝나면 함께 사라진다).
+ */
+const AUTH_MARK = new WeakMap();
+/** 이 인증의 개별 토큰이 지금도 살아 있는가(회수 · 회전되지 않았는가). 손으로 만든 인증 객체는 지문이 없어 false 다. */
+const authTokenLive = (auth) => agentTokenLive(AUTH_MARK.get(auth), auth?.agent);
+/**
+ * v3.131.1 — 계측 기록의 **이름 칸**(위 네 곳 공용).
+ *  · 인증 실패 → `PULL_UNAUTH_KEY` 한 칸. 주장한 이름은 버린다(v2.589 GET · v2.599 POST 규약 — 전역 오류 처리기는 이 규약에서 빠져 있어
+ *    토큰 없는 깨진 본문이 가짜 엣지 '(unknown)' 을 지도에 만들었다).
+ *  · 개별 토큰 → 토큰의 이름(verified). 요청이 주장한 이름은 보지 않는다(v2.591 PR-1).
+ *    반증 3 · 4차: verified 는 **기록하는 지금, 이 요청을 인증한 그 토큰이 살아 있을 때만** — 훅은 응답 끝에서 적고 `req.centralAuth` 는 요청 시작 때의 것이라,
+ *    그 사이 회수된 토큰의 요청이 회수 때 내린 검증 표지를 되살렸다(`central/verifiedEvidence.js` 의 불변). 이름으로 묻지 않는다 — 회전(같은 이름 재발급)에 걸친
+ *    옛 토큰 요청이 새 토큰의 근거가 된다(4차 H4). 이름 칸은 그대로다(요청은 그 이름의 것이었다).
+ *  · 공유 토큰 → 주장한 이름(64자) 또는 '(unknown)' — 미검증.
+ * @param {(auth:object)=>boolean} [live] 이 인증의 토큰이 지금도 살아 있는가(시험용 주입 — 기본 `authTokenLive`: `resolveCentralAuth` 가 만든 객체만 true 가 될 수 있다)
+ * @returns {{agent:string, verified:boolean, unauth:boolean}}
+ */
+export function centralRecordAgent(auth, claimed, live = authTokenLive) {
+  if (!auth?.ok) return { agent: PULL_UNAUTH_KEY, verified: false, unauth: true };
+  if (auth.mode === 'agent') { const a = strAgent(String(auth.agent ?? '')); return { agent: a || '(unknown)', verified: !!a && live(auth) === true, unauth: false }; }
+  // 반증 2차 E4: 공유 토큰이 **집계 칸의 이름**을 주장하면 '(unknown)' 으로 — 예전에는 `(인증 실패)` 를 주장한 인증된 요청이 인증 실패 묶음에 섞였고
+  //   (지도의 '인증 실패 N건' 이 인증된 요청으로 불었다) 그 칸은 축출에서 보호돼(D6) 재시작 전까지 남았다.
+  const name = strAgent(claimed);
+  return { agent: name && name !== PULL_UNAUTH_KEY ? name : '(unknown)', verified: false, unauth: false };
+}
+const CENTRAL_MOUNT = '/api/central';
+/** express 가 마운트를 맞추는 식과 같은 머리 판정(`app.use('/api/central', …)` — 대소문자를 가리지 않고 뒤가 '/' 이거나 끝). 고정 길이 · 앵커 — 선형. */
+const MOUNT_HEAD = /^\/api\/central(?:\/|$)/i;
+/**
+ * express 가 요청줄의 경로를 읽는 함수(parseurl — express 의 의존성). **express 자리에서** 찾는다: 다른 판본이 따로 깔려도 express 가 실제로 쓰는 것을 쓴다
+ *  (`util/xlsxChart.js` 가 exceljs 의 의존성을 찾는 방식과 같다). 절대형 요청줄에만 쓴다 — 원점형은 아래 두 걸음이 차등 시험으로 고정돼 있다.
+ */
+const expressParseUrl = createRequire(createRequire(import.meta.url).resolve('express'))('parseurl');
+/** 이 라우터의 기록 훅(아래 `centralRouter.use` — GET · POST 를 응답 끝에서 적는다)을 지나간 요청의 표지. */
+const HOOKED = Symbol('centralRecordHooked');
+/**
+ * `/api/central` 아래 요청이면 그 뒤의 경로(쿼리 제외), 아니면 null — 라우터 밖(본문 파서 · 게이트)에서 centralRecordPath 에 넘길 값.
+ *  express 의 마운트 매칭과 같은 접기다: 대소문자를 가리지 않고(`/API/CENTRAL/…` 도 이 라우터로 간다), 절대형 요청줄(`POST http://host/api/central/…`)은
+ *  경로만 본다. 반증 D7: 예전 판정(`originalUrl.startsWith('/api/central/')`)은 둘 다 놓쳐 그 꼴의 깨진 본문 400 이 어디에도 남지 않았다.
+ *  정규식 없이 선형으로 자른다(인증 전 입력).
+ */
+export function centralRelPath(originalUrl) {
+  const full = typeof originalUrl === 'string' ? originalUrl : '';
+  const origin = full[0] === '/';
+  // 절대형 요청줄(`POST http://host/api/central/…`)은 scheme://authority 를 **원문에서** 떼고 그 뒤 512자를 본다. 반증 4차 H6: 512자를 먼저 잘라,
+  //   authority 가 길면(약 490자부터) 라우터는 그 요청을 받는데 여기서는 마운트를 못 찾아 깨진 본문 400 이 어느 칸에도 안 남았다(재현). 훑는 길이는 Node 의 요청 머리 상한까지다.
+  let from = 0;
+  if (!origin) {
+    // 반증 5차 R1(재현): 절대형 요청줄은 **express 가 경로를 읽는 바로 그 함수로** 먼저 읽는다(`expressParseUrl`). 예전에는 authority 를 손으로 훑어
+    //   ('://' 뒤 첫 '/' 가 경로의 시작) `http://x;y/api/central/fleet` · `x%41` · `x'y` · 글자 포트(`x:abc`)를 `/fleet` 로 읽었다 — express(Node `url.parse`)는
+    //   그 글자에서 host 를 끊고 나머지를 경로로 봐 이 라우터로 보내지 않는데(404), 그 요청줄의 깨진 본문 400 이 선언 경로의 거부로 적혔다.
+    //   규칙을 옮겨 적지 않는다(4차까지의 교훈) — 같은 함수가 읽은 경로가 마운트 아래일 때만 이 라우터의 요청이다. 못 읽는 요청줄(던짐)은 express 도 어디에도 보내지 않는다.
+    let seen;
+    try { seen = expressParseUrl({ url: full })?.pathname; } catch { return null; }
+    if (typeof seen !== 'string' || !MOUNT_HEAD.test(seen)) return null;
+    // 여기까지 왔으면 authority 는 '://' 와 그 뒤 첫 '/' 사이다(쿼리 · '#' 속의 '/' 였다면 위에서 경로가 마운트 아래가 아니었다 — 반증 3차 F4 의 꼴들).
+    const i = full.indexOf('://');
+    const j = i < 0 ? -1 : full.indexOf('/', i + 3);
+    if (j < 0) return null;
+    from = j;
+  }
+  let s = full.slice(from, from + 512);
+  // 경로는 '?' 또는 '#' 가운데 먼저 나오는 데서 끝난다 — express(parseurl)의 pathname 과 같다. 반증 2차 E3: '?' 만 잘라 `/inventory#x` 가
+  //   라우터 안에서는 `/inventory` 로 매칭되는데 라우터 밖 기록에서는 없는 경로가 됐다(GET 은 안 세고 POST 는 '(없는 경로)' 칸으로).
+  //   반증 3차 F4: **먼저** 자른다 — 절대형 요청줄의 authority 를 떼는 일을 먼저 하면 `http://x?/api/central/pdu-data` 의 쿼리 속 '/' 를 경로로 읽었다
+  //   (express 에게 그 요청의 경로는 '/' 다 — 이 라우터의 요청이 아닌데 `/pdu-data` 거부로 적혔다).
+  let end = s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0x3f || c === 0x23) { end = i; break; } }
+  if (end < s.length) s = s.slice(0, end);
+  // 아래는 express 가 마운트를 지나 안쪽 라우터에 경로를 넘기는 **두 걸음**을 그대로 옮긴 것이다(추론이 아니라 실측 — 시험이 진짜 express 에 같은 요청줄을 보내 대조한다).
+  //  ① 요청줄이 '/' 로 시작하지 않거나 '#' 이 들어 있으면 parseurl 이 Node 의 url.parse 로 넘기고, 그 파서는 경로의 역슬래시를 '/' 로 읽는다(반증 3차 F4).
+  //     (parseurl 은 공백류 · U+00A0 · U+FEFF 에서도 그 길로 가지만 Node 의 HTTP 파서가 그런 요청줄을 400 으로 막아 여기까지 오지 않는다 — 실측. 그래서 조건에 넣지 않았다.)
+  //  ② 마운트는 그 경로로 맞추되 **원문을** 글자 수만큼 잘라(원점형이면 앞에 '/' 가 없을 때 붙여) 안쪽에 다시 준다. 마운트 뒤가 '//' 이거나 '/' 로 끝나면 '/' 하나까지 떼어 낸다
+  //     (`/api/central//fleet` 은 `/fleet` 이다 — 주소를 이어 붙이다 '/' 가 겹친 엣지가 실제로 보낼 수 있는 꼴. 예전에는 '(없는 경로)' 로 적었다).
+  //  ⚠ 한계(실제 서버에서 재현): index.js 가 **경로를 붙여 건** 미들웨어(`app.use('/api/central/<큰 본문 경로>', BIG_JSON)`)를 지난 요청은 express 가 주소를 되돌릴 때
+  //    그 앞부분의 역슬래시가 '/' 로 바뀐다 — `/api/central\fleet#x` 는 맨 마운트에서는 `//fleet`(404)인데 실제 서버에서는 `/fleet` 핸들러로 간다. 여기서는 맨 마운트를 따른다:
+  //    그런 요청줄(역슬래시 + '#')의 깨진 본문은 그 엣지의 '(없는 경로)' 칸에 적힌다. 정상 클라이언트는 역슬래시 · '#' 을 요청줄에 싣지 않는다(주소 정규화).
+  const slow = full[0] !== '/' || full.indexOf('#') > 0;
+  const conv = (x) => (slow && x.indexOf('\\') >= 0 ? x.split('\\').join('/') : x);
+  const M = CENTRAL_MOUNT.length;
+  const head = conv(s.slice(0, M + 2));
+  if (head.slice(0, M).toLowerCase() !== CENTRAL_MOUNT) return null;
+  if (head.length > M && head[M] !== '/') return null;              // /api/centralx 는 다른 경로다
+  const cut = head[M] === '/' && (head.length === M + 1 || head[M + 1] === '/') ? M + 1 : M;   // 마운트가 떼어 내는 글자 수
+  const rest = s.slice(cut);
+  if (!rest) return '/';
+  // 앞에 '/' 를 붙이는 것은 원점형 요청줄뿐이다 — 절대형은 `scheme://authority` 뒤에 그대로 이어 붙여 다시 읽으므로 `http://h/api/central\fleet` 은 `/fleet` 이다(실측).
+  return conv(rest[0] === '/' || !origin ? rest : `/${rest}`);
+}
+/** 본문 파서 오류의 사유 낱말(body-parser `err.type`). 반증 D7: 예전에는 415(문자 집합 · 압축 형식)도 'JSON 을 읽지 못했습니다' 였다. */
+function bodyRejectReason(status, err) {
+  const type = typeof err?.type === 'string' ? err.type : '';
+  if (type === 'entity.too.large') return `본문이 중앙 한도(${err?.limit ?? '?'} 바이트)를 넘었습니다`;
+  if (type === 'entity.parse.failed') return '본문 JSON 을 읽지 못했습니다';
+  if (type === 'charset.unsupported' || type === 'encoding.unsupported') return '본문의 문자 집합 · 압축 형식을 중앙이 받지 않습니다';
+  if (type === 'request.aborted') return '본문 전송이 중간에 끊겼습니다';
+  return `본문을 읽지 못했습니다(HTTP ${Number(status) || '?'})`;
+}
+/**
+ * 라우터 **밖**에서 끝난 엣지 요청의 기록(v3.131.1 — index.js 에 인라인이던 두 곳을 옮겼다. 시험이 실제로 부른다).
+ *  라우터 훅까지 오지 못한 요청이라 `req.centralAuth` · `req.route` 가 없다 — 토큰을 여기서 다시 풀고(사용 시각은 기록하지 않는다) 경로는 원문을 접어 찾는다.
+ *  ⚠ `req.query` 를 쓰는 곳은 index.js 의 queryNormalizer 뒤다(배열 → 글자). 글자가 아닌 값은 strAgent 가 버린다.
+ *  반증 D2: **기록하는 저장소는 메서드를 따른다** — 라우터 훅과 같은 규칙이다.
+ *   · POST → 거부 기록(선언 POST 경로, 없으면 한 칸).
+ *   · GET  → 요청 기록(pullStats)의 실패. 선언 GET 경로일 때만(없는 경로의 GET 은 훅도 세지 않는다).
+ *   · 그 밖(PUT · DELETE · PATCH · OPTIONS …) → 기록하지 않는다. 이 라우터에 그런 메서드의 경로가 없다.
+ *   예전에는 메서드를 가리지 않고 거부 기록(POST 저장소)에 적어, 본문이 깨진 GET 이 **'POST /<GET 경로>' 라는 없는 경로 35개**를 지도에 만들었고
+ *   (공유 토큰이면 그 가짜 실패가 엣지 카드에 붙었다 — 재현) 다른 메서드는 'POST (없는 경로)' 로 적혔다.
+ */
+function recordOutsideRouter(req, claimed, method, extra) {
+  // 이 라우터의 기록 훅을 지나간 요청은 훅이 응답 끝에서 적는다 — 여기서 또 적으면 두 번이다(핸들러가 4xx 오류를 던져 전역 오류 처리기로 온 경우).
+  if (req[HOOKED]) return;
+  const rel = centralRelPath(req.originalUrl);
+  if (rel == null) return;                  // /api/central 아래 요청이 아니다
+  const m = centralRecordMethod(method);
+  if (m !== 'GET' && m !== 'POST') return;
+  const id = centralRecordAgent(resolveCentralAuth(req), strAgent(claimed) || strAgent(req.get?.('X-Agent-Name')) || strAgent(req.query?.agent));
+  const ep = centralRecordPath(m, null, rel);
+  if (m === 'GET') { if (ep) recordPull(id.agent, ep, { status: extra.status, bytes: 0, verified: id.verified }); return; }
+  recordReject(id.agent, ep || UNKNOWN_ROUTE_KEY, { ...extra, verified: id.verified, pinned: id.unauth });
+}
+/**
+ * 본문 파서(express.json)가 4xx 로 끊은 엣지 요청 — index.js 전역 오류 처리기. v2.591 PR-6.
+ *  `/api/central` 아래 요청인지는 이 함수가 가른다(centralRelPath) — 호출부가 글자 비교로 가르지 말 것.
+ */
+export function recordCentralBodyReject(req, { status, err } = {}) {
+  recordOutsideRouter(req, '', req.method, { status, reason: bodyRejectReason(status, err), wireBytes: Number(req.get?.('content-length')) || 0 });
+}
+/**
+ * 봉인 모양 입력 거절(security/sealedInput.js — 전역 파서 바로 뒤 · 이 라우터 앞)로 400 이 된 엣지 요청 — index.js sealedInputGuard onReject(v3.131.1).
+ *  본문 파서 오류(위)와 같은 자리의 빈칸이었다: 엣지 push 가 그 400 으로 막혀도 거부 기록에 남지 않아 지도는 그 연결을 예전 상태로 그렸다.
+ *  본문은 파싱된 뒤라 공유 토큰의 주장 이름을 본문 agent 에서도 읽는다(라우터 POST 훅과 같은 순서 — 본문 → 헤더 → 쿼리). 칸 이름 · 값은 적지 않는다.
+ */
+export function recordCentralInputReject(req, { status } = {}) {
+  recordOutsideRouter(req, req.body?.agent, req.method, {
+    status, kind: REJECT_KIND.BAD, reason: '비밀 칸에 봉인된 값 모양의 글자가 있어 받지 않았습니다', wireBytes: Number(req.get?.('content-length')) || 0,
+  });
+}
+/** 큰 본문 게이트가 503 으로 돌려보낸 엣지 요청 — index.js BIG_JSON onReject. v2.620. */
+export function recordCentralGateReject(req, { who, status, len, reason } = {}) {
+  // 반증 2차 E2: 메서드는 **요청의 것** — 예전에는 'POST' 를 박아 PUT · GET · DELETE 로 온 큰 본문의 503 이 'POST /inventory 실패' 로 적혔다
+  //   (위 '기록하는 저장소는 메서드를 따른다' 규칙에서 이 한 곳만 빠져 있었다). GET 은 선언 GET 경로일 때만, 그 밖 메서드는 적지 않는다.
+  recordOutsideRouter(req, who, req?.method, { status, kind: REJECT_KIND.BUSY, reason, wireBytes: len });
+}
+/**
+ * 전역 요청 제한(util/rateLimit.js)이 429 로 돌려보낸 엣지 요청 — index.js rateLimit onLimit(v3.131.1 반증 2차 E3).
+ *  본문 파서보다 앞이라 본문을 읽지 않았다 — 공유 토큰의 주장 이름은 헤더 · 쿼리에서만 읽는다(본문에만 이름을 싣는 엣지는 '(unknown)' 칸).
+ *  `/api/central` 아래가 아니면 아무것도 하지 않는다(centralRelPath). 기록은 칸 수 상한 안의 카운터 한 줄이다(폭주해도 메모리가 늘지 않는다).
+ */
+export function recordCentralRateReject(req, { status } = {}) {
+  recordOutsideRouter(req, '', req?.method, {
+    status, kind: REJECT_KIND.RATE, reason: '요청이 너무 많아 중앙이 잠시 받지 않았습니다(요청 제한)', wireBytes: Number(req?.get?.('content-length')) || 0,
+  });
+}
 // v2.574 BUG-03: express 4 는 async 핸들러의 throw 를 잡지 않아 그 요청이 **응답 없이
 // 매달린다**(소켓 fd 가 잡힌다). 라우트를 등록하기 **전에** 감싸 전역 에러 핸들러로 보낸다.
 // ⚠ 라우트 등록보다 아래로 옮기지 말 것 — 그 뒤에 등록된 것만 보호된다.
@@ -157,25 +362,25 @@ centralRouter.use((req, _res, next) => {
 // 수신 트래픽 진단 — 에이전트→중앙 POST의 와이어 바이트(Content-Length)·페이로드 요약을 에이전트·
 // 엔드포인트별로 집계한다(특정 에이전트가 무엇을 얼마나 보내는지 화면에서 확인). 응답 완료 시 1회 기록.
 centralRouter.use((req, res, next) => {
+  req[HOOKED] = true; // 이 훅이 적는 요청 — 라우터 밖 기록(recordOutsideRouter)이 같은 요청을 또 적지 않게
   // v2.587 — 엣지가 **가져가는**(GET) 요청도 기록한다(데이터 흐름 지도). 예전에는 POST 만 세어
   //   설정 pull·작업 인출이 언제·누가 가져갔는지 중앙에 남지 않았다. 키는 매칭된 라우트의 선언 경로
   //   (`req.route.path`) — 매칭되지 않은 요청은 세지 않는다(없는 경로로 키를 불리지 못하게).
-  if (req.method === 'GET') {
+  if (centralRecordMethod(req.method) === 'GET') { // HEAD 포함 — express 가 GET 핸들러로 보낸다(centralRecordMethod)
     res.on('finish', () => {
       try {
         // 인증에서 막힌 요청은 라우트 매칭 전에 끝나 req.route 가 없다 — 그래도 **선언된 경로면** 실패로 센다
         // (막힌 pull 이 안 보이면 '안 가져갔다' 와 '막혔다' 가 구분되지 않는다).
-        const ep = req.route?.path || (declaredGetPaths().has(req.path) ? req.path : '');
+        const ep = centralRecordPath('GET', req.route?.path, req.path);
         if (!ep) return;
         const auth = req.centralAuth;
         // v2.589 — **인증에 실패한 요청의 이름은 믿지 않는다.** 예전에는 토큰 없이 ?agent=<실제 엣지> 만
         //   보내도 그 실패가 실제 엣지의 기록에 합쳐져(개별 토큰 엣지면 '검증됨' 행에) 지도에 거짓 장애가
         //   떴고, 이름 500개로 LRU 가 실제 기록을 밀어냈다(감사 3축이 독립 재현). 인증 실패는 이름을
         //   버리고 **한 칸**(PULL_UNAUTH_KEY)에만 센다 — 막힌 pull 이 있었다는 사실은 남긴다.
-        const agent = auth?.ok
-          ? (String(auth.agent || req.query?.agent || req.get('X-Agent-Name') || '').trim() || '(unknown)')
-          : PULL_UNAUTH_KEY;
-        recordPull(agent, ep, { status: res.statusCode, bytes: Number(res.get('content-length')) || 0, verified: !!auth?.ok && auth.mode === 'agent' });
+        const who = centralRecordAgent(auth, strAgent(req.query?.agent) || strAgent(req.get('X-Agent-Name')));
+        // 반증 3차 F5: HEAD 의 Content-Length 는 '같은 GET 이라면 보냈을' 크기다 — 보낸 본문이 없으므로 크기 칸은 건드리지 않는다(bytes: null).
+        recordPull(who.agent, ep, { status: res.statusCode, bytes: req.method === 'HEAD' ? null : (Number(res.get('content-length')) || 0), verified: who.verified });
       } catch { /* 진단은 best-effort */ }
     });
   }
@@ -187,13 +392,15 @@ centralRouter.use((req, res, next) => {
         //   ② 본문 agent 에 길이 상한이 없어 5MB 문자열 30개로 중앙 RSS 가 179→726MB, 데이터 흐름 지도가 10초 멈춘 뒤 500 이었다.
         //   공유 토큰이면 주장된 이름을 쓰되 64자로 자르고 verified:false 로 남긴다(형제 ingestReject·pullStats 와 같은 상한).
         const auth = req.centralAuth;
-        const verified = !!auth?.ok && auth.mode === 'agent';
         // v2.599(WEB2599-01): **인증에 실패한 요청의 이름은 믿지 않는다** — v2.589 GET 계측과 같은 규약. 예전에는 무토큰
         //   POST 의 주장 이름(body.agent·X-Agent-Name)마다 거부 기록이 생겨 데이터 흐름·3단 지도에 가짜 엣지(최대 500)가 그려졌다.
         //   인증 실패는 한 칸(PULL_UNAUTH_KEY)에만 센다 — 막힌 push 가 있었다는 사실은 남긴다.
-        const agent = auth && !auth.ok
-          ? PULL_UNAUTH_KEY
-          : (verified ? String(auth.agent || '').trim().slice(0, 64) : (strAgent(req.body?.agent) || strAgent(req.get('X-Agent-Name')))) || '(unknown)';
+        // v3.131.1: 판정은 centralRecordAgent 하나. 공유 토큰의 주장 이름은 본문 → 헤더 → **쿼리** 순 — 헤더에 못 싣는 이름(한글 등)의 엣지는
+        //   `?agent=` 로만 이름을 보낸다(agent/agentNameCarry.js). 예전에는 쿼리를 보지 않아 그런 엣지의 push 가 전부 '(unknown)' 한 칸에 합쳐졌다.
+        const who = centralRecordAgent(auth, strAgent(req.body?.agent) || strAgent(req.get('X-Agent-Name')) || strAgent(req.query?.agent));
+        const { agent, verified } = who;
+        // v3.131.1: 경로 칸은 매칭된 라우트의 선언 경로(위 centralRecordPath) — `req.path`(요청 글자)를 쓰지 않는다.
+        const ep = centralRecordPath('POST', req.route?.path, req.path);
         const wireBytes = Number(req.get('content-length')) || 0;
         if (res.statusCode >= 400) {
           // v2.570 — 거부는 **수신 집계에서 빼되 따로 기록**한다. 예전에는 여기서 그냥 return 해
@@ -204,28 +411,31 @@ centralRouter.use((req, res, next) => {
           const hint = res.locals?.ingestReject;
           // v2.599(WEB2599-04): 라우터에 없는 경로(req.route 없음 · 선언 목록에도 없음)는 '수신 꺼짐' 이 아니다 — 종류를
           //   따로 두고(unknown-route) 경로는 한 칸으로 접는다. 선언된 경로의 404 만 중앙 수신 비활성으로 본다.
-          const declared = !!req.route || declaredPostPaths().has(req.path);
+          const declared = !!ep;
           const kindHint = hint?.kind
             || (!declared ? REJECT_KIND.UNKNOWN_ROUTE
               : res.statusCode === 404 ? (centralEnabled() ? REJECT_KIND.OTHER : REJECT_KIND.DISABLED) : '');
-          recordReject(agent, declared ? req.path : UNKNOWN_ROUTE_KEY, {
+          recordReject(agent, ep || UNKNOWN_ROUTE_KEY, {
             status: res.statusCode,
             kind: kindHint,
             reason: hint?.reason || (res.statusCode === 403 ? (req.centralAuth?.reason || '토큰 불일치') : ''),
-            vcenterId: hint?.vcenterId || String(req.body?.vcenterId || ''),
+            // v3.131.1: **인증에 실패한 요청의 본문은 믿지 않는다** — 예전에는 토큰 없는 POST 한 건의 `vcenterId` 가 거부 원문에 실려
+            //   '포탈 점검 › 인벤토리 점검' 이 그 vCenter 를 '거부됨(장애)' 으로 판정했다(재현 — vCenter id 만 알면 됐다). 이름과 같은 규약이다.
+            vcenterId: who.unauth ? '' : (hint?.vcenterId || String(req.body?.vcenterId || '')),
             wireBytes,
+            verified, pinned: who.unauth,
           });
           return;
         }
         if (!wireBytes && agent === '(unknown)') return;
         // 인벤토리 push는 페이로드 규모(vCenter·호스트·VM 수)도 함께 기록 → '왜 큰지' 바로 파악.
         const b = req.body || {};
-        const summary = res.locals?.ingestSummary || (req.path === '/inventory'
+        const summary = res.locals?.ingestSummary || (ep === '/inventory'
           ? { vcenterId: capStr(b.vcenterId, 128), hosts: (b.hosts || []).length, vms: (b.vms || []).length,
               datastores: (b.datastores || []).length, networks: (b.networks || []).length, alarms: (b.alarms || []).length,
               gzip: (req.get('content-encoding') || '').includes('gzip') }
           : null);
-        recordIngest(agent, req.path, { wireBytes, summary, verified });
+        recordIngest(agent, ep || UNKNOWN_ROUTE_KEY, { wireBytes, summary, verified });
         // 무압축 대형 인벤토리 push 경고 승격(v2.344, #12) — 진단 표에만 보이던 '무압축(구버전
         // 엣지 추정)'을 알림 채널로. 연속 임계는 추적기가, 재발화 억제는 warned 래치+notify
         // 전역 억제 창이 담당. 알림 실패가 수신 경로를 막지 않게 catch.
@@ -278,8 +488,8 @@ export function getCentralAuthStats() {
  */
 export function resolveCentralAuth(req, opts) {
   const t = req.get('X-Central-Token') || (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const bound = resolveAgentByToken(t, { record: opts?.record === true });
-  if (bound) return { ok: true, mode: 'agent', agent: bound };
+  const hit = resolveAgentToken(t, { record: opts?.record === true });
+  if (hit) { const auth = { ok: true, mode: 'agent', agent: hit.agent }; AUTH_MARK.set(auth, hit.mark); return auth; }
   if (config.central.token && tokenMatches(t, config.central.token)) {
     if (REQUIRE_AGENT_TOKEN) return { ok: false, reason: '공유 CENTRAL_TOKEN은 비활성입니다(CENTRAL_REQUIRE_AGENT_TOKEN=true) — 이 엣지의 개별 토큰을 사용하세요.' };
     return { ok: true, mode: 'shared', agent: null };
@@ -761,6 +971,73 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
   }
 });
 
+// v3.125(5-2): 넘겨받은 대역의 저장 회신 — 개별 토큰 엣지만(공유 토큰은 이름이 인증되지 않는다).
+centralRouter.post('/idrac-range-handover-result', requireCentral(), async (req, res) => {
+  if (req.centralAuth.mode !== 'agent') return res.status(403).json({ ok: false, code: 'need-agent-token', reason: '넘겨받은 대역의 회신은 개별 토큰 엣지만 보낼 수 있습니다.' });
+  if (!Array.isArray(req.body?.results)) return res.status(400).json({ ok: false, reason: 'results(배열)가 필요합니다.' });
+  try {
+    const name = req.centralAuth.agent;
+    const [{ ackHandovers }, { listEdgeIdracRanges }] = await Promise.all([import('../central/idracCorp.js'), import('../central/edgeIdracRanges.js')]);
+    const intervalMs = listEdgeIdracRanges().find((x) => x.agent.toLowerCase() === String(name).toLowerCase())?.intervalMs ?? null;
+    const r = ackHandovers(name, req.body.results, { intervalMs });
+    if (!r.ok) return res.status(r.code === 'registry-unreadable' ? 503 : 500).json({ ok: false, code: r.code, reason: r.reason });
+    for (const a of r.accepted) logAudit({ user: `edge:${name}`, action: a.ok ? 'iDRAC 대역 넘겨주기 — 엣지 저장함' : 'iDRAC 대역 넘겨주기 실패', target: a.name, detail: a.ok ? (a.existing ? `엣지에 같은 대역이 이미 있어 엣지 계정을 그대로 씀${a.filled ? ` · 비어 있던 계정 ${a.filled}개를 채움` : ''}` : '엣지가 저장함 — 첫 스캔을 기다림') : a.reason, ip: req.ip || '', ...auditChangeFields({ 넘겨주기: '보냄' }, { 넘겨주기: a.ok ? '엣지 저장함' : '실패' }) });
+    res.json({ ok: true, accepted: r.accepted.length, ignored: r.ignored });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.name || 'error').slice(0, 80)}` });
+  }
+});
+
+// v3.124(iDRAC 법인 전환 5-1 — docs/design/corp-federation-idrac): 엣지 iDRAC 스캔 대역 요약(비밀 · 계정 없음). 보관만 한다 — 중앙 스캔 대역 · 스캔 동작은 바꾸지 않는다.
+//   공유 토큰 요약은 따로 받아 '승인 대기 — 개별 토큰 필요' 로만 보인다(vCenter V4 와 같은 규칙).
+centralRouter.post('/idrac-range-report', requireCentral(), async (req, res) => {
+  const isAgent = req.centralAuth.mode === 'agent';
+  const name = isAgent ? req.centralAuth.agent : requestedAgent(req);
+  if (!isAgent && !name) return res.status(400).json({ ok: false, code: 'need-agent', reason: '공유 토큰은 엣지 이름(agent)을 함께 보내야 합니다 — 개별 토큰을 발급하면 이름이 인증됩니다.' });
+  try {
+    const { ingestEdgeIdracRanges } = await import('../central/edgeIdracRanges.js');
+    const r = ingestEdgeIdracRanges(name, req.body, Date.now(), { shared: !isAgent });
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
+    if (!isAgent) return res.json({ ...r, needAgentToken: true });
+    // v3.125(5-2 전환 절차 가): 요약이 새로 왔으면 ① 엣지 첫 스캔이 확인된 대역을 법인 관리로 마치고 법인 관리 항목을 요약에 맞춘다 ② 대기 중인 넘겨주기를 이 응답에 한 번 싣는다.
+    //   반영 실패는 수신을 실패로 만들지 않는다(다음 요약 때 다시 본다). ⚠ handover 에는 계정이 들어 있다 — 로그 · 기록에 싣지 말 것.
+    let corp = null; let handover = []; let centralView = null;
+    if (!r.stale) {
+      try {
+        const { syncRangesFromEdge, takeHandovers, autoAddRanges, rangeCentralView } = await import('../central/idracCorp.js');
+        const s = syncRangesFromEdge(name);
+        corp = s.ok ? { finished: s.finished.length, changed: s.changed.length } : { failed: s.code || 'error' };
+        if (!s.ok) console.warn(`[idrac-corp] ${name} 요약 반영 실패: ${String(s.reason || s.code).slice(0, 160)}`);
+        for (const f of s.finished) {
+          // 아직 엣지가 가져가지 않은 중앙 스캔 작업(계정이 실려 있다)은 거둔다 — 법인 관리 대역에는 계정을 내려보내지 않는다.
+          dropRangeScanJobs(f.id);
+          logAudit({ user: f.by || `edge:${name}`, action: 'iDRAC 대역 법인 관리로 전환 완료', target: f.name, detail: `담당 엣지 ${f.agent} · 엣지 스캔 발견 ${f.found}대 · 중앙 계정 ${f.accounts}개 · 비밀번호 ${f.passwords}개 지움`, ip: req.ip || '', ...auditChangeFields({ 관리주체: '중앙', 중앙비밀번호: f.passwords }, { 관리주체: '법인', 중앙비밀번호: 0 }) });
+        }
+        for (const c of s.changed) {
+          const { lastRun: _l, ...patch } = c.patch;
+          if (Object.keys(patch).length) logAudit({ user: `edge:${name}`, action: '법인 관리 iDRAC 대역 엣지 요약 반영', target: c.name, detail: Object.keys(patch).join(' · '), ip: req.ip || '', ...auditChangeFields(Object.fromEntries(Object.keys(patch).map((k) => [k, c.before[k]])), patch) });
+        }
+        // v3.127(5-3): 법인이 하나로 정해진 엣지의 새 대역은 바로 법인 관리로 — 아니면 '승인 대기' 로 남는다.
+        const a = autoAddRanges(name);
+        if (!a.ok) { corp.addFailed = a.code || 'error'; console.warn(`[idrac-corp] ${name} 새 대역 등록 실패: ${String(a.reason || a.code).slice(0, 160)}`); }
+        if (a.added.length || a.moved?.length) {
+          corp.added = a.added.length; resetRangeOwner();
+          logAuditMany([...a.added.map((x) => ({ user: `edge:${name}`, action: 'iDRAC 대역 법인 관리로 등록(엣지에 정해 둔 법인)', target: x.name, detail: `담당 엣지 ${x.agent} · 대역 ${x.ranges}개`, ip: req.ip || '', ...auditChangeFields({ 관리주체: '' }, { 관리주체: '법인', 법인: x.datacenterId }) })),
+            ...(a.moved || []).map((x) => ({ user: `edge:${name}`, action: '법인 관리 iDRAC 대역의 법인 바뀜(엣지에 정해 둔 법인)', target: x.name, detail: `${x.from} → ${x.to}`, ip: req.ip || '', ...auditChangeFields({ 법인: x.from }, { 법인: x.to }) }))]);
+        }
+        if (req.body?.handover === 1) handover = takeHandovers(name);
+        if (a.left) { corp.left = a.left; console.warn(`[idrac-corp] ${name} 새 대역 ${a.left}개는 중앙 대역 상한 때문에 등록하지 못했습니다`); }
+        if (req.body?.scanReq === 1) noteRangeScanRun(name, typeof req.body.scanRun === 'string' ? req.body.scanRun : '');
+        if (req.body?.scanReq === 1) centralView = rangeCentralView(name, { siteOf: await rangeSiteNames() });
+      } catch (e) { corp = { failed: 'error' }; console.warn(`[idrac-corp] 요약 반영 오류: ${String(e?.code || e?.name || 'error').slice(0, 80)}`); }
+    }
+    res.json({ ...r, ...(corp ? { corp } : {}), ...(handover.length ? { handover } : {}), ...(centralView ? { centralView } : {}) });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
+  }
+});
+
 centralRouter.post('/capacity-report', requireCentral(), async (req, res) => {
   if (req.centralAuth.mode !== 'agent') {
     return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 리소스인지 신뢰할 수 없습니다).' });
@@ -859,7 +1136,9 @@ const INV_TEXT_KEYS = ['id', 'name', 'host', 'cluster', 'datacenter', 'type', 'v
 // v2.887: instanceUuid(서비스 인벤토리 VM 키)도 글자만 — 엣지가 객체를 보내면 null(읽지 못함).
 // v2.901(점검 E8 — 정정): 예전 주석의 '길이는 아래 문자열 상한이 자른다' 는 사실이 아니었다(이 정제에는 문자열 길이 상한이 없다).
 //   instanceUuid 는 키가 되므로 모양(INSTANCE_UUID_RE — 글자 · 숫자 · '_' · '-' 64자 이내)이 아니면 null(읽지 못함)로 버린다. 빈 값은 그대로(없음).
-const INV_STR_ONLY_KEYS = ['mgmtIp', 'vcDcPath', 'folderPath', 'instanceUuid'];
+const INV_STR_ONLY_KEYS = ['mgmtIp', 'vcDcPath', 'folderPath', 'instanceUuid', 'folderRef'];
+/** VM 위치 글자(데이터센터 · 폴더 길)의 상한 — 폴더 이름 80자 × 64단계보다 짧은 4,096자. 넘으면 자르지 않고 null(다른 폴더로 읽히는 잘린 길을 만들지 않는다). */
+const INV_PATH_MAX = 4_096;
 export const INSTANCE_UUID_RE = /^[\w-]{1,64}$/;
 /**
  * 롤업·화면이 수로 계산하는 인벤토리 필드(v2.605 CEN2605-01) — 호스트·VM·DS·네트워크의 수치 필드 합집합.
@@ -1053,6 +1332,8 @@ export function sanitizeInventoryList(list, vcId, max, dropped, { ownIds = false
       if (v != null && typeof v !== 'string') { o[k] = null; dropped.coerced += 1; }
     }
     if (typeof o.instanceUuid === 'string' && o.instanceUuid !== '' && !INSTANCE_UUID_RE.test(o.instanceUuid)) { o.instanceUuid = null; dropped.coerced += 1; }   // v2.901 E8
+    for (const k of ['vcDcPath', 'folderPath']) if (typeof o[k] === 'string' && o[k].length > INV_PATH_MAX) { o[k] = null; dropped.coerced += 1; }
+    if (typeof o.folderRef === 'string' && !FOLDER_REF_RE.test(o.folderRef)) { o.folderRef = null; dropped.coerced += 1; }   // 서비스 인벤토리: VM 폴더 ref(moref 꼴만)
     // v2.605(CEN2605-01): 수치 필드도 좁힌다 — '32' 같은 글자가 오면 store 롤업의 `+=` 가 문자열 연결이 되어 **전 함대**
     //   KPI(global·byRegion)가 오류 없이 틀린다(cpuCores '3232'). 숫자 글자는 수로, 그 밖(객체·'abc')은 null(읽지 못함).
     for (const k of INV_NUM_KEYS) {
@@ -1198,6 +1479,12 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
     const cc = sanitizeClusterCfgList(vcenter.clusterCfg);
     if (cc.dropped) dropped.coerced += cc.dropped;
     vcenter.clusterCfg = cc.value;
+  }
+  // 서비스 인벤토리(vCenter 폴더 그대로): VM 폴더 목록 — 아는 키만 · ref 모양 · 상한 · 뿌리에서 이어진 것만. 모양이 아니면 null(모름 — VM 경로로 만든다).
+  if (Object.hasOwn(vcenter, 'vmFolders')) {
+    const vf = sanitizeVmFolders(vcenter.vmFolders);
+    if (vf.dropped) dropped.coerced += vf.dropped;
+    vcenter.vmFolders = vf.value;
   }
   // v2.703(A15): 태그·사용자 지정 속성 — 아는 필드만·상한·VM 참조 형식(예약어 거부). 객체가 아니면 null(미수집).
   if (Object.hasOwn(vcenter, 'tagInv')) {
@@ -1779,10 +2066,23 @@ function edgeNameRegistered(name) {
 centralRouter.get('/idrac-scan-jobs', requireCentral(), (req, res) => {
   // v2.604(감사 TIM2604-04): 개별 토큰이면 토큰 이름을 먼저 쓴다(바인딩 검사와 같은 이름). 공유 토큰만 ?agent= 를 쓴다.
   const who = req.centralAuth?.mode === 'agent' && req.centralAuth.agent ? req.centralAuth.agent : req.query.agent;
+  const own = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : '';   // v3.127: '지금 스캔' 요청(대역 번호만)은 개별 토큰 엣지에만
   // v2.622(감사 RECENT-03·EDGE-02): ?busy=1 = 엣지가 스캔 잠금 중이라 잡을 받을 수 없다 — 폴 시각만 갱신하고 잡은 주지 않는다.
   //   busyAck 로 '이 중앙은 busy 를 이해한다' 를 알린다(엣지는 health-probe 버전으로 먼저 확인한 뒤에만 이 폴을 보낸다).
-  if (String(req.query.busy || '') === '1') { noteIdracScanBusyPoll(who); return res.json({ ok: true, jobs: [], busyAck: true }); }
-  res.json({ ok: true, jobs: takeIdracScanJobs(who) });
+  const busyPoll = String(req.query.busy || '') === '1';
+  if (own) noteRangeScanPoll(own, { busy: busyPoll, run: req.query.scanRun });
+  if (busyPoll) { noteIdracScanBusyPoll(who); return res.json({ ok: true, jobs: [], busyAck: true }); }
+  const jobs = takeIdracScanJobs(who);
+  const rangeScans = own && !jobs.length ? takeRangeScanRequests(own) : [];   // 작업을 함께 주면 엣지가 바빠 요청을 버린다 — 다음에 준다
+  res.json({ ok: true, jobs, ...(rangeScans.length ? { rangeScans } : {}) });
+});
+
+// v3.127(iDRAC 법인 전환 5-3): '지금 스캔' 요청의 엣지 회신(시작 · 끝 · 스캔 중 · 거절) — 개별 토큰 엣지만.
+centralRouter.post('/idrac-range-scan-result', requireCentral(), (req, res) => {
+  if (req.centralAuth.mode !== 'agent') return res.status(403).json({ ok: false, code: 'need-agent-token', reason: '스캔 요청의 회신은 개별 토큰 엣지만 보낼 수 있습니다.' });
+  const r = applyRangeScanReply(req.centralAuth.agent, req.body);
+  if (!r.ok) return res.status(r.code === 'unknown' ? 410 : 400).json({ ok: false, code: r.code, reason: r.reason });
+  res.json({ ok: true });
 });
 
 // 위임 iDRAC 스캔: 에이전트가 스캔 진행률(중간)을 보고. Body: { reqId, scanned, total }

@@ -14,9 +14,9 @@
   호스트키는 `withSsh` 의 장비 신뢰(peerTrust) 판정을 그대로 따른다 — 거부되면 자동 승인하지 않고 60초마다 다시 확인만 한다(화면 ‘호스트키 승인 필요’).
   리눅스가 아니면 수집하지 않는다(`unsupported-os`).
 - **대상 주소는 엄격한 IPv4 + 정적 SSRF 가드**(`registry.js` — `strictIpv4Num` 은 number|false|null 이라 `typeof === 'number'` 로 판정). `agent` 는 아는 엣지 이름만.
-- **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한 `FOCUSMON_MAX_STREAMS`(기본 40) · 루프 수명 6시간 뒤 다시 연다 ·
+- **장비당 세션 하나 · 긴 스트림**(`proxy/sshExec.js execStream`) — 노드 상한은 env `FOCUSMON_MAX_STREAMS` 를 넣은 노드만 · 루프 수명 6시간 뒤 다시 연다 ·
   SSH 핸드셰이크 시한 `READY_TIMEOUT_MS` · 무출력 감시 `idleLimitMs`. 느린 서버 하나가 다른 서버를 막지 않는다(서버마다 독립 수집기).
-- **한도는 `store.js` 상수 하나**(수집 3개 · 수집당 20대 · 동시 40대 · 계속 수집 20대 · 잠깐 보기 15분 · 연장 120분) — 화면은 응답 `limits` 를 읽는다(숫자를 박지 않는다).
+- **수집 건수 · 대수 상한 없음(v3.118.0)** — 되살리지 말 것(원문 문서). 시한은 `store.js`(잠깐 보기 15분 · 연장 120분 — 화면은 `limits`).
   잠깐 보기는 보는 화면이 없으면(심박 60초 · 시작 90초 유예) 끝난다. 계속 수집은 보는 화면이 없으면 10초 주기로 낮춘다.
 - **계산 코어는 `rates.js` 하나**(iostat -x -m 13열 · 본딩 속도: 802.3ad/balance = 올라온 구성원 합 · active-backup = 쓰는 구성원).
   끝난 요청 0건이면 await 류는 null('—' — iostat 은 0.00 으로 찍는다) · 걸린 요청만 있고 %util ≥ 99.5 면 `stuck`(‘응답 없음’). 못 읽은 값은 0 이 아니다.
@@ -56,7 +56,7 @@
 - **묶음 C(v3.83.0 · 표지 3590 · 상세 `focusmon.md`)**: 제거 · 되돌리기는 설치 · 준비와 **같은 문** · 포탈이 놓은 그대로인 것 · 표지(GECOS) 계정만 ·
   제거 대상은 `uninstallTargetOf` 하나 · **그룹 쓰기 권한은 막기만 · 같은 기계 = 등록부 주소 + 노드**(`groupWriteIssue` · `aliasIndex` 문당 1회 ·
   `gate` · 줄이는 쓰기는 소유자 등급만) — VM · 호스트 이름(`machineFor`)은 권한에 쓰지 말 것(디스크 점검 전용).
-- **디스크 점검(v3.11.0)** — 이 폴더의 **유일한 sudo 예외**(사용자 승인: 고정 설치 + sudoers 한 줄) · 상세 `docs/rules/focusmon.md` · 설계 §20 · 회귀 `focusMonAudit3110`. **되돌리면 안 되는 것**:
+- **디스크 점검(v3.11.0)** — **sudo 예외**(고정 설치 + sudoers 한 줄 · 둘째는 `bench/CLAUDE.md`) · 상세 `docs/rules/focusmon.md` · 설계 §20 · 회귀 `focusMonAudit3110`. **되돌리면 안 되는 것**:
   ① 받은 프로그램 `audit/rhel_disk_audit.py` 는 **한 바이트도 고치지 않는다**(sha256 = 판본) — 덧붙일 일은 감싸는 실행 파일 `WRAPPER_TEXT` 에.
   ② 원격 명령은 **검사를 지난 설치 디렉터리의 함수**(`readyCommandFor` 일반 계정 · `sudo -n -l` 허용 여부만 · `runCommandFor` sudoers 와 같은 인자 없는 한 줄) — 기본 경로는 예전 상수와 **바이트까지 같다**(시험 고정).
      root 로 돌 코드는 **자동 설치(v3.17.0) · 접속 준비(v3.18.0) 때 한 번씩만** — 그 기능을 직접 켠 키 · 포탈이 만든 파일(값은 파일 안) · 명령 값은 수집 계정 이름 · 난수 파일 이름뿐. 그 밖에 셸을 sudo 로 열지 않는다.

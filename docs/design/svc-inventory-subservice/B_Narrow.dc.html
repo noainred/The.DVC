@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>B안 — 좁은 화면 400px</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.cardn{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.cardn .h{display:flex;gap:6px;align-items:center}
+.cardn .d{font-size:12px;color:#8b9bb4}
+.t1{padding:1px 8px;border-radius:999px;background:rgba(239,68,68,.18);color:#fca5a5;font-size:12px;white-space:nowrap}
+.t2{padding:1px 8px;border-radius:999px;background:rgba(245,158,11,.18);color:#fcd34d;font-size:12px;white-space:nowrap}
+.chip{padding:6px 10px;border-radius:999px;background:rgba(139,155,180,.18);color:#c8d6e8;border:0;font-size:12px;white-space:nowrap}
+.kpi{flex:1 1 0;min-width:0;background:#141b2d;border:1px solid #243049;border-radius:10px;padding:8px 10px}
+.bt{flex:1 1 0;padding:8px 6px;background:transparent;color:#7fb2ff;border:1px solid #243049;border-radius:8px;font-size:13px;white-space:nowrap}
+</style>
+</helmet>
+<div style="min-height: 1370px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 20px 16px 32px">
+<div style="max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<h1 style="margin: 0; font-size: 19px; font-weight: 700; flex: 1 1 auto; min-width: 0">서비스 인벤토리</h1>
+<button type="button" style="padding: 7px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">새로고침 ▾</button>
+<button type="button" style="padding: 7px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 8px; font-size: 13px">설정</button>
+</div>
+<div style="font-size: 12px; color: #8b9bb4">VM 과 베어메탈을 서비스 단위로 · <a href="#">읽는 법</a> · <a href="#">CSV</a></div>
+
+<div role="group" aria-label="보는 방식" style="display: flex; background: #0f1626; border: 1px solid #243049; border-radius: 9px; padding: 3px">
+<button type="button" style="flex: 1 1 0; padding: 8px 6px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">서비스별(전 법인)</button>
+<button type="button" aria-pressed="true" style="flex: 1 1 0; padding: 8px 6px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600">법인별</button>
+</div>
+
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #8b9bb4; display: flex; gap: 6px; align-items: center">법인 · 폴더 <span class="an">1</span></span>
+<select style="width: 100%; box-sizing: border-box; padding: 9px 10px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 14px"><option>ap-south-01 › 업무 (66)</option></select></label>
+
+<div style="display: flex; gap: 8px">
+<div class="kpi"><div style="font-size: 11px; color: #8b9bb4">서비스</div><div style="font-size: 20px; font-weight: 700">2</div></div>
+<div class="kpi"><div style="font-size: 11px; color: #8b9bb4">구성원</div><div style="font-size: 20px; font-weight: 700">66</div></div>
+<div class="kpi"><div style="font-size: 11px; color: #8b9bb4">정리할 것</div><div style="font-size: 20px; font-weight: 700; color: #f5b544">3</div></div>
+</div>
+
+<div role="tablist" style="display: flex; gap: 6px">
+<button type="button" role="tab" aria-selected="true" style="flex: 1 1 0; padding: 9px 6px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">서비스 2</button>
+<button type="button" role="tab" aria-selected="false" style="flex: 1 1 0; padding: 9px 6px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 8px; font-size: 13px">정리할 것 <b style="color: #f5b544">3</b></button>
+</div>
+
+<div style="display: flex; gap: 6px">
+<input type="search" aria-label="서비스 찾기" placeholder="서비스 · 담당자 찾기" style="flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 9px 10px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">
+<button type="button" style="padding: 9px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600; white-space: nowrap">＋ 서비스</button>
+</div>
+
+<div class="cardn" style="border-color: #3b82f6">
+<div class="h"><b style="flex: 1 1 auto; min-width: 0">ERP</b><button type="button" aria-expanded="true" class="chip">묶음 · 하위 3 ▾</button><span class="an">2</span><span class="t1">등급 1</span></div>
+<div class="d">업무 · 경영지원 IT</div>
+<div style="font-size: 13px">VM 32 · BM 5 · 호스트 8 · CPU 36% · 메모리 54%</div>
+<div class="d">장애 <span style="color: #fca5a5">1</span> · 백업 실패 0 · 하위 3개의 합</div>
+<div style="display: flex; gap: 6px; margin-top: 6px">
+<button type="button" class="bt">구성원 37</button>
+<button type="button" class="bt">편집</button>
+<button type="button" class="bt">＋ 하위</button>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px; margin-left: 10px; padding-left: 10px; border-left: 2px solid #243049">
+<div class="cardn" style="background: #111a2c">
+<div class="h"><b style="flex: 1 1 auto; min-width: 0">ERP 공통</b><span class="an">3</span><span class="t1">등급 1</span></div>
+<div class="d">경영지원 IT</div>
+<div style="font-size: 13px">VM 10 · 호스트 4 · CPU 33% · 메모리 52%</div>
+<div class="d">장애 0 · 백업 실패 0 · 태그 10</div>
+</div>
+<div class="cardn" style="background: #111a2c">
+<div class="h"><b style="flex: 1 1 auto; min-width: 0">ERP 앱</b><span class="t1">등급 1</span></div>
+<div class="d">경영지원 IT</div>
+<div style="font-size: 13px">VM 22 · BM 2 · 호스트 8 · CPU 38% · 메모리 55%</div>
+<div class="d">장애 0 · 백업 실패 0 · 폴더 규칙 22 · 이름 규칙 2</div>
+</div>
+<div class="cardn" style="background: #111a2c">
+<div class="h"><b style="flex: 1 1 auto; min-width: 0">ERP DB</b><span class="t1">등급 1</span></div>
+<div class="d">데이터팀</div>
+<div style="font-size: 13px">BM 3 · 호스트 0 · CPU 31% · 메모리 49%</div>
+<div class="d">장애 <span style="color: #fca5a5">1</span> · 백업 실패 0 · 이름 규칙 3</div>
+</div>
+</div>
+
+<div class="cardn">
+<div class="h"><b style="flex: 1 1 auto; min-width: 0">데이터 플랫폼</b><span class="t2">등급 2</span></div>
+<div class="d">업무 · 데이터팀</div>
+<div style="font-size: 13px">VM 23 · BM 6 · 호스트 8 · CPU 43% · 메모리 64%</div>
+<div class="d">장애 0 · 백업 실패 0 · 폴더 규칙 23 · 이름 규칙 6</div>
+</div>
+
+<div class="anbox" style="padding: 10px 12px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>고르기 상자는 지금 그대로</b> — 법인 · 폴더까지. 이름표도 바뀌지 않습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>묶음 카드</b> — ‘묶음 · 하위 3’ 칩을 누르면 카드 바로 아래에 하위 카드가 펼쳐집니다. 수는 하위의 합 하나이고, 소속 근거 자리에는 ‘하위 3개의 합’ 이라고 적습니다. 고른 카드의 단추 줄에 ‘＋ 하위’ 가 하나 더 붙고, 묶음에는 고정할 수 없으므로 ‘구성원 37’ 은 하위의 합 목록을 엽니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>하위 카드</b> — 왼쪽 선 + 들여쓰기 + 옅은 바탕. 줄 구성은 지금 카드와 같고 둘째 줄에서 폴더가 빠집니다(상위와 같으므로). 누르면 지금처럼 [구성원 N][편집] 이 열립니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span>전체 화면 판은 B안 2와 같은 내용입니다 — 묶음 판에는 ‘한 대씩 고정’ 이 없고 ‘하위 서비스’ 절이 있습니다.</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1370}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

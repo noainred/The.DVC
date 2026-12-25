@@ -322,6 +322,67 @@ async function trendOnce(key, fn, now = Date.now()) {
   while (_trendMemo.size > TREND_MAX) drop(_trendMemo.keys().next().value);
   return ent.p;
 }
+/**
+ * 2026-12-25(시안 ⑰ · 사용자 결정 ‘OS SSH 수집 값’) — 드로어 OS 줄의 커널. 출처는 베어메탈 사용률의 OS(SSH) 수집이 읽은 `uname -r`
+ *   (parse/linuxHealth.js kern= → usage.js detail.hfacts.kernel → cycleOps 점검 칸 health.cells.uptime.kernel).
+ *   · 이 노드 서버: 최신 행 한 줄(기본 키 조회) — 점검 칸 → 이번 주기 사실 순.
+ *   · 엣지 서버: 중앙이 이미 받아 둔 보관분(엣지 봉투의 성능 항목 detail.health — 중앙 정제 healthOf full)에서만. 엣지가 올리지 않았으면
+ *     (구버전 · 봉투 상한으로 상세를 뺌 · 그 서버 OS 수집 없음) **비운다** — 지어내지 않고 엣지에 따로 묻지 않는다.
+ *   글자는 커널 꼴(`uname -r` — 80자)만. 꼴이 아니면 버린다(잘라 쓰지 않는다).
+ * @returns {string} 커널 글자 또는 ''
+ */
+const KERNEL_RE = /^[A-Za-z0-9._+-]{1,80}$/;
+const EDGE_KERNEL_CLIP = 64;   // central/bmPerfSanitize.js healthOf 의 글자 칸 상한(str(…, 64))
+export function kernelFromDetail(det) {
+  if (!det || typeof det !== 'object') return '';
+  for (const v of [det.health?.cells?.uptime?.kernel, det.hfacts?.kernel]) {
+    if (typeof v === 'string' && KERNEL_RE.test(v)) return v;
+  }
+  return '';
+}
+const parseDetail = (v) => { if (typeof v !== 'string' || !v) return null; try { const o = JSON.parse(v); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
+/**
+ * 그 서버의 커널 · 읽은 시각 — 해석(법인, 키)은 추이와 같은 함수 하나(resolvePerfTarget · 범위 · 가림 토큰). 실패 · 대상 아님은 null(드로어는 커널 없이 그린다).
+ * @returns {Promise<{kernel:string, at:number|null}|null>}
+ */
+export async function kernelFor(req, m, { allowed, admin }) {
+  // 법인 미지정 서버는 찾지 않는다 — 대상 해석의 법인 조건이 ''(아무 법인)이 되어 다른 법인의 같은 키 서버 커널을 붙일 수 있다(반증 6 · /trend 의 m.corp 조건과 같게)
+  if (!m || m.kind !== 'bm' || !m.usageKey || !m.corp) return null;
+  const D = await trendDeps();
+  // 대상 목록은 짧게 기억한 것으로(반증 7 — 드로어를 열 · 넘길 때마다 함대 분류를 한 번 더 돌렸다). 시험 의존에는 readTargets 가 없어 D.targets 를 쓴다
+  const found = await D.resolvePerfTarget(req, D.readTargets || D.targets, { allowed, isAdmin: admin, key: m.usageKey, vcenterId: m.corp });
+  if (!found || D.perfTargetFail(found)) return null;
+  if (found.via === 'local') {
+    const row = await D.latestDetail({ agent: found.agent, key: found.realKey });
+    const k = kernelFromDetail(parseDetail(row?.detail_json));
+    return k ? { kernel: k, at: numOrNull(row?.os_at) } : null;
+  }
+  const entry = (Array.isArray(found.rec?.snap?.perf) ? found.rec.snap.perf : []).find((p) => p && t(p.key) === found.realKey) || null;
+  const k = kernelFromDetail(entry?.detail);
+  // 중앙 정제(healthOf)는 이 칸을 64자로 자른다 — 64자 꼭 찬 값은 잘렸을 수 있어 싣지 않는다(잘린 커널 이름을 보이지 않는다)
+  return k && k.length < EDGE_KERNEL_CLIP ? { kernel: k, at: numOrNull(entry?.osAt) } : null;
+}
+/**
+ * 짧게 기억하는 비동기 값(진행 중인 호출 공유 · ttlMs 동안 같은 결과 · 실패는 기억하지 않는다).
+ *   세대: ttlMs 가 지나면 다음 호출이 새로 계산한다 — 지우는 것은 시각뿐(쓰기 경로가 없다).
+ */
+export function ttlShared(fn, ttlMs, nowFn = Date.now) {
+  let ent = null;
+  const get = () => {
+    const now = nowFn();
+    if (ent && now - ent.at < ttlMs) return ent.p;
+    const cur = { at: now, p: Promise.resolve().then(fn) };
+    ent = cur;
+    cur.p.catch(() => { if (ent === cur) ent = null; });
+    return cur.p;
+  };
+  get.reset = () => { ent = null; };
+  return get;
+}
+/** 커널 찾기 전용 대상 목록(currentTargets — 함대 분류) — 15초. 쓰기 · 전원 조작 경로는 그대로 매번 계산한다(D.targets). */
+const KERNEL_TARGETS_TTL_MS = 15_000;
+const _kernelTargets = ttlShared(async () => (await import('../../bmusage/poller.js')).currentTargets(), KERNEL_TARGETS_TTL_MS);
+export function _resetKernelTargetsForTest() { _kernelTargets.reset(); }
 /** 추이 의존(서버 비교와 같은 함수들 — 시험에서 갈아 끼운다). */
 let _trendDeps = null;
 export function _setTrendDepsForTest(d) { _trendDeps = d; _trendMemo.clear(); }   // 의존을 바꾸면 합친 결과도 비운다
@@ -335,7 +396,13 @@ async function trendDeps() {
       currentTargets: async () => (await import('../../bmusage/poller.js')).currentTargets(),
       listEdgeBmUsage: async () => (await import('../../central/bmUsageEdgePull.js')).listEdgeBmUsage(),
     },
+    readTargets: {
+      currentTargets: _kernelTargets,
+      listEdgeBmUsage: async () => (await import('../../central/bmUsageEdgePull.js')).listEdgeBmUsage(),
+    },
     localSeries: async (o) => (await import('../../bmusage/perfOpsView.js')).localPerfOps('compare-series', o),
+    // 2026-12-25 시안 ⑰ — 이 노드 서버의 최신 행 한 줄(OS 수집 시각 · 상세 JSON — 커널). 엣지 서버는 보관분의 성능 항목에서 읽는다(WAN 왕복 없음)
+    latestDetail: async (o) => (await import('../../bmusage/db.js')).latestDetailOf(o),
     edgeSeries: async (agent, o) => (await import('../../central/bmComparePull.js')).pullEdgeCompareSeries(agent, o),
     // v3.48 같은 묶음 대비 — 이 노드 서버 여러 대 · 엣지마다 요청 1개(서버마다 WAN 을 왕복하지 않는다)
     localPeer: async (o) => (await import('../../bmusage/peerAvg.js')).peerAvgFor(o),
@@ -646,16 +713,19 @@ export function registerBmFolders(api) {
       res.set('Cache-Control', 'no-store');
       if (m.kind !== 'bm') return res.json({ ok: true, kind: m.kind, why: 'esxi' });
       const hx = (await hwLookupFactory())(m) || { inv: null, hw: null, mgmt: '', via: '' };
+      // 시안 ⑰ 커널(OS(SSH) 수집 값) — 못 구하면 싣지 않는다(드로어는 OS 이름만 그린다). 실패가 하드웨어 응답을 막지 않는다
+      const kx = await kernelFor(req, m, { allowed, admin }).catch(() => null);
+      const kern = kx ? { kernel: kx.kernel, ...(kx.at ? { kernelAt: kx.at } : {}) } : {};
       const mgmt = t(m.mgmtHost) || t(hx.mgmt);
       const addr = admin && mgmt ? (hide ? stripTag(mgmt, m.serviceTag) : mgmt) : undefined;
       if (hx.inv) {
         const d = hwDetailOf(hx.inv, { admin: admin && !hide });
         const os = { ...d.os, host: admin && d.os.host ? (hide ? stripTag(d.os.host, m.serviceTag) : d.os.host) : '' };
-        return res.json({ ok: true, kind: 'bm', via: hx.via, addr, detail: { ...d, summary: hwView(d.summary, admin, hide, m.serviceTag), os } });
+        return res.json({ ok: true, kind: 'bm', via: hx.via, addr, ...kern, detail: { ...d, summary: hwView(d.summary, admin, hide, m.serviceTag), os } });
       }
-      if (hx.hw) return res.json({ ok: true, kind: 'bm', via: hx.via, addr, summary: hwView(hx.hw, admin, hide, m.serviceTag), why: 'summary-only', ...(hx.led ? { led: hx.led } : {}) });
+      if (hx.hw) return res.json({ ok: true, kind: 'bm', via: hx.via, addr, ...kern, summary: hwView(hx.hw, admin, hide, m.serviceTag), why: 'summary-only', ...(hx.led ? { led: hx.led } : {}) });
       // 요약이 없어도 엣지가 실은 LED 상태는 싣는다(반증 A15 — 같은 인벤토리에서 오므로 드물다)
-      return res.json({ ok: true, kind: 'bm', via: hx.via, addr, why: hx.via === 'edge' ? 'edge-none' : 'no-inv', ...(hx.led ? { led: hx.led } : {}) });
+      return res.json({ ok: true, kind: 'bm', via: hx.via, addr, ...kern, why: hx.via === 'edge' ? 'edge-none' : 'no-inv', ...(hx.led ? { led: hx.led } : {}) });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
   });
 
@@ -1381,7 +1451,7 @@ export function registerBmFolders(api) {
           }
           // 서비스 인벤토리의 물리서버 폴더 규칙도 함께 옮긴다 — 아무것도 쓰기 전에 옮길 수 있는지 먼저 본다(2차 반증 2: 바뀐 경로에 다른 규칙이 있으면 옮기던 규칙을 버리고도 '옮겼다' 고 했다)
           const pre = svcRulePlan(corp, p.value, swap);
-          if (pre.collide.length) return res.status(409).json({ ok: false, reason: `서비스 인벤토리의 물리서버 폴더 규칙 ‘${pre.collide.slice(0, 3).join(', ')}’ 이(가) 이미 있어 이름을 바꾸면 규칙이 겹칩니다 — 서비스 인벤토리 › 설정 › 소속 규칙에서 먼저 정리하십시오.` });
+          if (pre.collide.length) return res.status(409).json({ ok: false, reason: `접어 둔 앞 서비스 인벤토리의 물리서버 폴더 규칙 ‘${pre.collide.slice(0, 3).join(', ')}’ 이(가) 이미 있어 이름을 바꾸면 규칙이 겹칩니다 — 다른 이름을 적어 주십시오.` });
           if (pre.n && !userToolAllowed(user, 'svc-inventory')) return res.status(403).json({ ok: false, error: 'forbidden', reason: `이 폴더를 가리키는 서비스 인벤토리 규칙 ${pre.n}개도 바뀌어야 하는데 서비스 인벤토리 도구 접근이 없습니다 — 관리자에게 요청하십시오.` });
           if (pre.unreadable) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '서비스 인벤토리 저장소를 읽지 못해 그 규칙을 함께 옮길 수 없습니다 — 이름을 바꾸면 서비스 소속이 풀릴 수 있어 막았습니다.' });
           const r1 = mutateMain((d) => {

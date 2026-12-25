@@ -86,7 +86,7 @@ test('② CONFIG_DIR 이 이미 있으면 건드리지 않는다(현장 · CI ·
     assert.equal(r.d, mine);
     assert.equal(r.mark, null);
     assert.equal(fs.existsSync(mine), true, '남이 정한 폴더는 지우지 않는다');
-  } finally { fs.rmSync(mine, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mine, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('② config.js 는 미리 불러오기가 잡은 폴더를 설정 폴더로 쓴다(실제 server/config 가 아니다)', () => {
@@ -112,7 +112,7 @@ test('③ 시험 실행기는 시험 파일마다 자식 프로세스에서 미�
       assert.ok(d.startsWith(path.join(os.tmpdir(), `dvc-test-cfg-${process.getuid()}`, '')), d);
       assert.equal(fs.existsSync(d), false, '자식이 끝나면 지워진다');
     }
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('④ 죽은 시험 프로세스(시한 초과 · Ctrl-C)가 남긴 폴더는 다음 실행이 지운다 — 살아 있는 프로세스 · 최근 폴더는 두고', () => {
@@ -131,7 +131,7 @@ test('④ 죽은 시험 프로세스(시한 초과 · Ctrl-C)가 남긴 폴더�
     assert.equal(fs.existsSync(dead), false, '죽은 pid · 오래된 폴더는 지운다');
     assert.equal(fs.existsSync(fresh), true, '최근 폴더는 둔다');
     assert.equal(fs.existsSync(alive), true, '살아 있는 pid 의 폴더는 둔다');
-  } finally { for (const d of [dead, fresh, alive]) fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { for (const d of [dead, fresh, alive]) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('④ 시험 실행기가 자식을 시한 초과로 죽여도 다음 실행에서 지워진다(실제 실행기)', (t) => {
@@ -150,7 +150,7 @@ test('hang', async () => { fs.writeFileSync(process.env.CONFIG_DIR + '/pid', Str
     const old = (Date.now() - 20 * 60_000) / 1000; fs.utimesSync(boxOf, old, old);
     child({}, `console.log(JSON.stringify({ d: process.env.CONFIG_DIR }));`);
     assert.equal(fs.existsSync(boxOf), false, `죽은 자식이 남긴 상자(${boxOf})를 다음 실행이 지운다`);
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑤ 상위 폴더가 심링크면 따라가지 않는다 — 청소가 가리키는 곳의 하위를 지우지 않고, 예전처럼 /tmp 에 바로 만든다(2026-11-26 점검 2회차 재현)', () => {
@@ -165,7 +165,7 @@ test('⑤ 상위 폴더가 심링크면 따라가지 않는다 — 청소가 가
     assert.equal(fs.existsSync(keep), true, '심링크를 따라가 남의 폴더를 지우면 안 된다');
     assert.ok(r.d.startsWith(path.join(tmp, 'dvc-test-cfg-')) && !r.d.startsWith(path.join(tmp, `dvc-test-cfg-${process.getuid()}`, '')), `예전처럼 /tmp 에 바로: ${r.d}`);
     assert.equal(fs.readdirSync(victim).length, 1, '가리키는 곳에 새 폴더를 만들지 않는다');
-  } finally { fs.rmSync(box, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(box, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑤ 상위 폴더를 다른 계정이 만들어 쓸 수 없어도 시험이 멈추지 않는다(예전처럼 /tmp 에 바로)', { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 ? 'root 로 돌 때만(다른 계정으로 자식을 띄운다)' : false }, () => {
@@ -181,7 +181,7 @@ test('⑤ 상위 폴더를 다른 계정이 만들어 쓸 수 없어도 시험�
       { env, encoding: 'utf8', timeout: 30_000, uid: 65534, gid: 65534 });
     const d = JSON.parse(out.trim().split('\n').pop()).d;
     assert.ok(d.startsWith(path.join(tmp, 'dvc-test-cfg-')) && !d.startsWith(path.join(tmp, 'dvc-test-cfg-65534', '')), `남의 폴더가 아니라 /tmp 에 바로: ${d}`);
-  } finally { fs.rmSync(box, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(box, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑥ 웹 vitest 전역 준비도 같은 규칙 — 계정별 상위 폴더 · 정리 · 죽은 실행이 남긴 폴더는 다음 실행이 지운다(Ctrl-C · KILL 로 정리가 돌지 않던 것)', () => {
@@ -206,13 +206,13 @@ test('⑥ 웹 vitest 전역 준비도 같은 규칙 — 계정별 상위 폴더 
       `const m = await import(${JSON.stringify(pathToFileURL(SETUP).href)}); console.log(String(m.default()) + '|' + process.env.CONFIG_DIR);`],
     { env: { ...env, CONFIG_DIR: '/nonexistent-keep' }, encoding: 'utf8' }).trim();
     assert.equal(keep, 'undefined|/nonexistent-keep');
-  } finally { fs.rmSync(dead, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dead, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── ⑦ 기본 설정 폴더에 쓴 시험을 잡는다(2026-11-28) ─────────────────────────────────────────────────────────── */
-// 실제 실행기로 돌린다: 임시 폴더에 격리 파일 셋(_isolateConfig · _tmpRoot · _stripComments)의 **사본**과 시험 파일을 두고 `node --test --import ./_isolateConfig.js`.
+// 실제 실행기로 돌린다: 임시 폴더에 격리 파일 넷(_isolateConfig · _tmpRoot · _stripComments · _keepAlive)의 **사본**과 시험 파일을 두고 `node --test --import ./_isolateConfig.js`.
 //   사본인 이유 — 선언은 시험 파일 **옆의** './_isolateConfig.js' 를 부르는 줄이다(미리 불러오기와 같은 모듈이어야 한 번만 평가된다).
-const HELPERS = ['_isolateConfig.js', '_tmpRoot.js', '_stripComments.js'];
+const HELPERS = ['_isolateConfig.js', '_tmpRoot.js', '_stripComments.js', '_keepAlive.js'];
 /** @returns {{status:number|null, out:string, left:string[]}} left = 끝난 뒤 임시 폴더에 남은 이름(사본 · 시험 파일 포함) */
 function runGuard(files, { preload = true, env: extra = {}, runner = ['--test', '--test-reporter=spec'] } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-isolate-guard-'));
@@ -226,7 +226,7 @@ function runGuard(files, { preload = true, env: extra = {}, runner = ['--test', 
     const r = spawnSync(process.execPath, [...runner, ...(preload ? ['--import', './_isolateConfig.js'] : []), ...names],
       { cwd: tmp, env, encoding: 'utf8', timeout: 60_000 });
     return { status: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}`, left: fs.readdirSync(tmp).sort() };
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 const HEAD = `import { test } from 'node:test'; import fs from 'node:fs';\n`;
 const DECL = `import './_isolateConfig.js';\n`;
@@ -367,7 +367,7 @@ test('⑦ CONFIG_DIR 이 이미 있으면(현장 · CI · 상위 셸) 검사하�
     assert.equal(r.status, 0, r.out);
     assert.deepEqual(flagged(r.out), []);
     assert.equal(fs.existsSync(path.join(mine, 'x.json')), true, '정해 준 폴더에 쓴다');
-  } finally { fs.rmSync(mine, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(mine, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑦ declaresIsolation — 주석을 뺀 소스의 첫 모듈 요청(import · export … from)만 본다', async () => {

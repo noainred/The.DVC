@@ -84,7 +84,7 @@ test('쓰기 워커: 대량 적재 결과가 인라인 적재와 동일하다', 
   } finally {
     await worker.terminate();
     db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -110,6 +110,6 @@ test('쓰기 워커: 스키마가 없으면 실패를 보고하고 죽지 않는
     else assert.ok(outcome.err instanceof Error);
   } finally {
     await worker.terminate();
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });

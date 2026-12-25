@@ -55,3 +55,13 @@ export function acceptNotes(picked, accepts, kindLabel = {}, { toCentral = false
   else if (kinds.has('cvp') && accepts.cvp?.state === 'unknown-version') out.push(`${kindLabel.cvp || 'CVP'}: ${accepts.cvp.reason}`);
   return out;
 }
+
+/** 결정 D7 — 지난 이관 표: 작업 기록 action 을 결과 말로(서버 edgeMove.js 의 세 action 과 같은 이름). */
+export function historyResultText(action) {
+  const a = String(action || '');
+  if (a === '담당 엣지 이관 실패') return '실패';
+  if (a === '담당 엣지 이관 건너뜀') return '건너뜀';
+  if (a === '담당 엣지 이관') return '옮김';
+  return a || '—';
+}
+

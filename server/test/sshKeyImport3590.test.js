@@ -30,7 +30,7 @@ const NB = { uid: idOf(['-u', 'nobody']) || 65534, gid: idOf(['-g', 'nobody']) |
 const ORIG_TMP = process.env.DVC_TEST_ORIG_TMPDIR || os.tmpdir();
 const base = fs.mkdtempSync(path.join(ORIG_TMP, 'sshkeyimp3590-'));
 fs.chmodSync(base, 0o755);
-after(() => fs.rmSync(base, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } process.once('exit', () => { try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* 종료 중 */ } }); });   // 격리 상자 밖 — 종료 때 한 번 더
 let seq = 0;
 const freshDir = (tag) => { const d = path.join(base, `${tag}-${++seq}`); fs.mkdirSync(d, { recursive: true }); fs.chmodSync(d, 0o755); return d; };
 const keygen = (file, pass = '') => { execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', pass, '-C', 'someone@host', '-f', file]); return execFileSync('ssh-keygen', ['-l', '-E', 'sha256', '-f', file], { encoding: 'utf8' }).split(' ')[1]; };

@@ -12,6 +12,7 @@
  * startAdaptiveTimer(주기를 상수로 굳히지 않는다 — 설정 변경이 재시작 없이 먹어야 한다).
  */
 import { envPositive, ENV_INT_MAX } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
+import { authStopLogText, isMovedStop } from '../util/authGuard.js';
 import { withSsh, withDeadline } from '../proxy/sshExec.js';
 import { probeCommands } from './collectors/fosSsh.js';
 import { devicesForThisNode, getDeviceWithSecret } from './registry.js';
@@ -23,7 +24,7 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { config } from '../config.js';
 import { pushPerfNow } from './perfPush.js';
 import { recordActivity, latestEventByDevice } from './perfActivityLog.js';
-import { sanAuthGuard, isSanAuthError } from './poller.js'; // v2.590: 기본 수집과 **같은 장비 계정** — 같은 정지 기록
+import { sanAuthGuard, sanResultDev, isSanAuthError } from './poller.js'; // v2.590: 기본 수집과 **같은 장비 계정** — 같은 정지 기록
 import { isMockMode, demoOn } from '../mock/demo/flags.js';   // v2.708 데모(mock)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, sanDemoPortBps } from '../mock/demo/sanswitch.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
@@ -139,7 +140,8 @@ export async function pollPerfOnce({ force = false, demoOnly: demoGuestOnly = fa
       // 기본 수집 폴러와 같은 정지 기록이다 — 그쪽이 멈췄으면 여기서도 같은 계정으로 로그인하지 않는다.
       // 작업 로그에는 남기지 않는다(정지 중에는 이벤트가 아니다). 정지 사실은 기본 수집 스냅샷이 말한다.
       const full = getDeviceWithSecret(d.id) || d;
-      if (!force && full.collectMethod !== 'rest' && sanAuthGuard.authStopFor(full)) { authStopped++; return; }
+      const stop = !force && full.collectMethod !== 'rest' ? sanAuthGuard.authStopFor(full) : null;
+      if (stop) { if (!isMovedStop(stop)) authStopped++; return; }   // 옛 접속처의 사본(기다리는 사이 등록부에서 빠진 장비)은 멈춘 것이 아니다
       const t = Date.now();
       _inFlight.set(String(d.id), { id: d.id, name: d.name || d.id, host: d.host || '', startedAt: t });
       try {
@@ -153,8 +155,8 @@ export async function pollPerfOnce({ force = false, demoOnly: demoGuestOnly = fa
       } catch (e) {
         failed++; errors.push(`${d.name || d.id}: ${e.message}`);
         if (isSanAuthError(e)) {
-          const rec = sanAuthGuard.markAuthStopped(full.id || d.id, full, e.message);
-          console.warn(`[sanswitch-perf] ${d.name || d.id}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
+          const rec = sanAuthGuard.markAuthStopped(full.id || d.id, sanResultDev(full), e.message);
+          console.warn(`[sanswitch-perf] ${d.name || d.id}: ${authStopLogText(rec)}`);
         }
         // ⚠ 실패 이벤트의 수치는 null 이다 — 0 을 실으면 '포트 0개' 라는 거짓이 찍힌다(v2.516 규약).
         recordActivity({

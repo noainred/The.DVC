@@ -251,6 +251,7 @@ const NO_CHANGE_BASELINE = {
   'routes/api/edgeLog.js': 1,
   'routes/api/focusMon.js': 26,
   'routes/api/focusMonAudit.js': 8,
+  'routes/api/focusMonBench.js': 5,
   'routes/api/horizonSessions.js': 3,
   'routes/api/hostExport.js': 1,
   'routes/api/hostHygiene.js': 1,

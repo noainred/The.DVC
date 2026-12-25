@@ -54,7 +54,7 @@ async function verifyInLedger(op, campaign, key, account, value) {
 }
 const vm = (vc, n, o = {}) => ({ id: `${vc}:vm-${n}`, vcenterId: vc, name: `vm${n}`, guestOS: 'Rocky Linux 9 (64-bit)', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ...o });
 // OS 분기의 서버 등록부 쪽은 이 시험의 관심사가 아니다 — 빈 등록부로
-const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux' }, refs: { effectiveAccountOf: () => null }, saveAccountChecked: async () => ({ ok: true }) };
+const OS_BASE = { bmstor: { registryLoadError: () => null, listBmServersRaw: () => [] }, keyStore: { keyStoreLoadError: () => null, accountById: () => null, accountFamily: () => 'linux' }, refs: { accountSides: () => [] }, saveAccountChecked: async () => ({ ok: true }) };
 const NO_SCANS = { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) };
 const NO_GPU = { gpu: { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: {} }), saveGpuGuestSettings: () => {} }, agentGpu: { gpuGuestConfigLoadError: () => null, listAssignedGpuGuestAgents: () => [], getAssignedGpuGuest: () => null, setAssignedGpuGuest: () => {} } };
 
@@ -89,7 +89,7 @@ test('게스트 공용 계정 — 그 vCenter 에서 그 계정을 쓰는 VM 이
   assert.deepEqual(r.guestShared, { updated: 2, stale: 2, failed: 0 });
   assert.deepEqual(r.errors, [], '이 회차가 건드리지 않은 vCenter(vcD — 스냅샷에 VM 없음)는 확인 못 함으로 세지 않는다');
   assert.deepEqual(saved, [['central', { vcenters: { vcA: { winPassword: NEW } } }], ['edge-c', { vcenters: { vcC: { password: NEW } } }]], '계정 이름은 보내지 않는다(바뀌면 저장소가 비밀번호를 버린다) · 엣지 위임 vCenter 는 배포 사본에');
-  assert.match(C.sharedSyncNote(r), /게스트 공용 계정 — 갱신 2 · 낡음 2/);
+  assert.match(C.sharedSyncNote(r), /게스트 공용 계정 — 갱신 2 · 건너뜀 2/);
   assert.equal(JSON.stringify(r).includes(NEW), false, '요약에 값이 없다');
   // 꺼진 VM 까지 검증되면 Linux 공용도 갱신 — 공용과 이름 · 값이 같아진 VM 전용 항목은 지운다(비밀번호 없는 계정 표지 · 다른 계정 항목은 그대로)
   saved.length = 0;
@@ -127,6 +127,7 @@ test('게스트 공용 계정 — 검증 직후 VM 전용 항목 만들기: Wind
   G.saveGpuGuestSettings({ vcenters: { vcW: { winUsername: 'Administrator', winPassword: 'Old#W' } } });
   r = await C.syncStored(win, 'Administrator', 'New#W');
   assert.deepEqual(r.updated, ['gpu-guest']);
+  C.flushGuestCopies();   // v3.116(B1): 자기 설정도 모아서 쓴다 — 비운 뒤에 파일에 있다
   assert.equal(G.loadGpuGuestSettings().vcenters.vcW.vms['vcW:vm-1'].password, 'New#W');
 });
 
@@ -145,7 +146,7 @@ test('게스트 조사 작업 계정 — 작업의 vCenter · OS 쪽 VM 이 전�
   let r = await C.syncSharedForOp(op.id, { _deps: deps() });
   assert.deepEqual(r.guestScans, { updated: 1, stale: 2, failed: 0 });
   assert.deepEqual(set, [['j1', 'root', NEW]]);
-  assert.match(C.sharedSyncNote(r), /게스트 조사 작업 계정 — 갱신 1 · 낡음 2/);
+  assert.match(C.sharedSyncNote(r), /게스트 조사 작업 계정 — 갱신 1 · 건너뜀 2/);
   r = await C.syncSharedForOp(op.id, { _deps: deps({ setGuestScanPassword: () => ({ ok: false, code: 'other-account' }) }) });
   assert.deepEqual(r.guestScans, { updated: 0, stale: 3, failed: 1 });
   r = await C.syncSharedForOp(op.id, { _deps: deps({ guestScansUndecryptable: () => 2 }) });
@@ -188,7 +189,7 @@ test('iDRAC 공통 계정 — 사본을 둔 장비(지금 등록부에 있는 De
   // a1: d1 · d2 검증(HPE · OME · 지워진 id 는 세지 않는다) → 갱신 · a2: d4 미검증 → 낡음 · a3: 장비 계정이 다르다 → 이 값으로 검증된 장비가 없다(세지 않는다 — 스캔 대역과 같은 규칙) · a4: OS 계정 — 이 길로 쓰지 않는다 · a5: 남은 사본 없음
   assert.deepEqual(r.idracAccounts, { updated: 1, stale: 1, failed: 0 });
   assert.deepEqual(saved, [[{ id: 'a1', password: NEW }, { by: 'alice' }]]);
-  assert.match(C.sharedSyncNote(r), /iDRAC 공통 계정 — 갱신 1 · 낡음 1/); assert.equal(JSON.stringify(r).includes(NEW), false);
+  assert.match(C.sharedSyncNote(r), /iDRAC 공통 계정 — 갱신 1 · 건너뜀 1/); assert.equal(JSON.stringify(r).includes(NEW), false);
   r = await C.syncSharedForOp(op.id, { _deps: deps({ saveAccount: () => ({ ok: true, droppedSecrets: ['password'] }) }) });
   assert.deepEqual(r.idracAccounts, { updated: 0, stale: 2, failed: 1 }, '저장소가 비밀번호를 버렸다고 답하면 갱신이 아니다');
   r = await C.syncSharedForOp(op.id, { _deps: deps({ keyStoreLoadError: () => ({ reason: 'x' }) }) });

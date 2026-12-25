@@ -280,7 +280,7 @@ test('④ /api/health 에 runtime 이 실린다 — 불일치 주입 → admin �
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', AUTH_ENABLED: 'true' }, encoding: 'utf8', cwd: SERVER, timeout: 120_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, r.stderr.slice(-1500));
   const o = JSON.parse(r.stdout.split('@@')[1]);
   assert.equal(o.before.state, 'unchecked', '기동 진입점이 안 돌렸으면 unchecked');

@@ -126,7 +126,7 @@ test('라우트 — admin 200 · 범위 계정 403 · 토큰·비밀번호 없�
   assert.equal(r.body.edges[0].id, 'gm1');
   assert.ok(r.body.main.groups.some((g) => g.kind === 'vcenter' && g.total > 0), '목 vCenter 는 메인 직접');
   assert.ok(Array.isArray(r.body.cats) && r.body.cats.length > 0);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('웹 문구 키가 서버 코드와 1:1', () => {

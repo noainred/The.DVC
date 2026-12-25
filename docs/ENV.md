@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **811개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **813개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-19)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-24)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -108,7 +108,7 @@
 | `BMUSAGE_MONTH_MAX_OPEN` | `24` |  | bmusage/monthStore.js |
 | `BMUSAGE_REPAIR_BUDGET_MS` | `1000` |  | bmusage/monthStore.js |
 | `BMUSAGE_SESSION_BUDGET_MS` | `50000` |  | bmusage/collectors/osSsh.js |
-| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js |
+| `BMUSAGE_SSH_TIMEOUT_MS` | `15000` |  | bmusage/collectors/osSsh.js, sshaccess/loginOnce.js |
 | `BOARD_MAX_BYTES` |  |  | bulletin/store.js |
 | `CAPACITY_DB_PATH` |  |  | config.js |
 | `CAPACITY_MON_ENABLED` | `기본 적용('false' 로 끄기)` |  | config.js |
@@ -174,7 +174,7 @@
 | `DS_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `DS_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `EDGE_MODE` | `''` | ✅ | config.js |
-| `FOCUSMON_MAX_STREAMS` | `40` |  | focusmon/runner.js |
+| `FOCUSMON_MAX_STREAMS` | `0` |  | focusmon/runner.js |
 | `GPU_ALLOC_DB_PATH` |  |  | config.js |
 | `GUESTDISK_CONCURRENCY` | `4` |  | guestdisk/poller.js |
 | `GUESTDISK_DB_PATH` |  |  | guestdisk/db.js |
@@ -381,7 +381,7 @@
 | `BMSTOR_IO_RAW_DAYS` | `3` |  | bmstor/ioDb.js |
 | `BMSTOR_IO_SAMPLE_SEC` |  |  | bmstor/diskstats.js |
 | `BMSTOR_PUSH_TIMEOUT_MS` | `180000` |  | bmstor/poller.js |
-| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js |
+| `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js, sshaccess/loginOnce.js |
 | `SSH_EXEC_TIMEOUT_MS` | `60000` |  | bmstor/collect.js, proxy/sshExec.js |
 
 ## 보안 (18)
@@ -402,7 +402,7 @@
 | `OTP_LOCKOUT_MS` | `600000` |  | security/loginRateLimit.js |
 | `OTP_MAX_FAILS` | `5` |  | security/loginRateLimit.js |
 | `OTP_RATELIMIT_DISABLED` | `기본 아님('true' 일 때만 적용)` |  | security/loginRateLimit.js |
-| `SECRETS_KEY_LOST` | `기본 아님('true' 일 때만 적용)` |  | security/guestScanScheduler.js, security/secretVault.js |
+| `SECRETS_KEY_LOST` | `기본 아님('true' 일 때만 적용)` |  | security/secretVault.js |
 | `SETTINGS_OWNERS` | `''` | ✅ | security/securitySettings.js |
 | `SSH_HOSTKEY_POLICY` | `미지정 — peer-trust.json 정책(새 설치 enforce · 기존 현장 observe)` |  | security/peerTrust.js |
 | `TLS_PEER_POLICY` | `미지정 — peer-trust.json 정책(새 설치 enforce · 기존 현장 observe)` |  | security/peerTrust.js |
@@ -508,7 +508,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (65)
+## 엣지 에이전트 (66)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -557,6 +557,7 @@
 | `CURUSER_LOCAL` | `''` |  | agent/curUserConfigPull.js, curuser/settings.js |
 | `CVP_CONFIG_PULL_MS` | `300000` |  | agent/cvpConfigPull.js |
 | `EDGE_ADVERTISE_URL` | `''` | ✅ | agent/selfRegister.js |
+| `IDRAC_RANGE_PUSH_INTERVAL_MS` | `300000` |  | agent/idracRangePush.js |
 | `ISIDU_CONFIG_PULL_MS` | `300000` |  | agent/isiduConfigPull.js |
 | `LASTGOOD_HOLD_MS` | `21600000` |  | agent/inventoryPush.js, central/inventory.js 외 2 |
 | `OSSCAN_LOCAL` | `''` |  | agent/osScanConfigPull.js |
@@ -705,7 +706,7 @@
 | `RELAYTOPO_CONCURRENCY` | `4` | ✅ | relaytopo/ops.js |
 | `RELAYTOPO_SSH_TIMEOUT_MS` | `45000` | ✅ | relaytopo/ops.js |
 
-## 중앙(위임 수집) (61)
+## 중앙(위임 수집) (62)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -761,6 +762,7 @@
 | `PORTAL_ENV_FILE` |  |  | central/token.js |
 | `PORTALCHECK_PULL_STALE_MS` | `1800000` |  | central/tokenCheckPull.js |
 | `PORTALCHECK_PULL_TIMEOUT_MS` | `20000` |  | central/tokenCheckPull.js |
+| `STORAGE_EDGE_NUDGE_TIMEOUT_MS` | `45000` |  | central/storageRemote.js |
 | `SVCMON_EDGE_MAX_AGENTS` | `64` |  | central/svcmonEdge.js |
 | `SVCMON_EDGE_MAX_ROWS` | `20000` |  | central/svcmonEdge.js |
 | `SVCMON_EDGE_META_ALERT_HOLD_MS` | `180000` |  | central/svcmonEdge.js |
@@ -1000,4 +1002,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 811
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 813

@@ -18,11 +18,13 @@
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
-import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
+import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent, splitForPull } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { isKnownType, isImplementedType, normalizeCollectMethod } from './types.js';
 import { duplicateIssue } from './duplicate.js';
+import { storageAuthGuard } from './authGuard.js';
+import { releaseMovedStops } from '../util/authGuard.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.607 SEC2607-07
 import { sampleCapableOf } from './collectors/arrayPerf.js';   // v3.46.0 5분 표본 대상 판정 하나(SSH Unity 포함)
 
@@ -69,9 +71,16 @@ function assertWritable() { load(); loadErr.assertWritable(WHAT); }
 
 function persist(devices = load().devices) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
+  const before = _db?.devices;   // 쓰기 전 목록 — 호출부는 쓰기가 끝난 뒤에 메모리를 바꾼다
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ version: 1, devices }), null, 2), { mode: 0o600 });
   loadErr.clear(); // v2.612 LEFT2612-01
+  // 접속처를 고친 장비는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면') — 저장 · CSV 가져오기 · 엣지의 설정 받기가 모두 여기를 지난다.
+  const moved = releaseMovedStops(storageAuthGuard, before, devices, storageAccessMoved);
+  if (moved.length) for (const fn of _onMoved) { try { fn(moved); } catch (e) { console.warn(`[storage] 접속처 변경 알림 처리 실패: ${e?.message || e}`); } }
 }
+const _onMoved = new Set();
+/** 장비의 접속처를 고친 · 장비가 새로 나타난 저장을 듣는다 — 등록부의 장비 주소로 붙는 다른 수집기(아이실론 디렉터리 조사)가 제 정지 기록을 푼다. fn([{ id, prev: 앞 항목들(새로 나타났으면 빈 배열), next }]) · 끄는 함수를 돌려준다. */
+export function onStorageDeviceMoved(fn) { _onMoved.add(fn); return () => _onMoved.delete(fn); }
 
 /** 목록 — 비밀번호는 절대 반환하지 않는다(hasPassword 불리언만). UI/집계 공용. */
 export function listDevices() {
@@ -129,7 +138,7 @@ export function storageAccessMoved(existing, input = {}) {
   if (!existing) return false;
   const type = String(input.type || existing.type || '').trim();
   const sshPortIn = Math.max(1, Math.min(65535, Math.floor(Number(input.sshPort)) || 22));
-  const bothSsh = existing.collectMethod === 'ssh' && normalizeCollectMethod(type, String(input.collectMethod || '')) === 'ssh';
+  const bothSsh = normalizeCollectMethod(String(existing.type || '').trim(), String(existing.collectMethod || '')) === 'ssh' && normalizeCollectMethod(type, String(input.collectMethod || '')) === 'ssh';
   return accessMoved(
     { host: existing.host, username: existing.username || '', port: bothSsh ? (existing.sshPort || 22) : '' },
     { host: String(input.host || '').trim(), username: String(input.username || '').trim(), port: bothSsh ? sshPortIn : '' }, ['host', 'username', 'port']);
@@ -252,9 +261,7 @@ export function devicesForAgent(agentName) {
  */
 export function applyPulledDevices(list) {
   const db = load();
-  const mine = String(config.agent.name || '').toLowerCase();
-  const keep = db.devices.filter((d) => String(d.agent || '').toLowerCase() !== mine); // 남의 것/로컬은 보존
-  const before = new Set(db.devices.filter((d) => String(d.agent || '').toLowerCase() === mine).map((d) => String(d.id)));
+  const { keep, mine: before } = splitForPull(db.devices, list, config.agent.name); // 남의 것/로컬은 보존(받은 id 는 빼고 — 같은 id 가 둘이 되지 않게)
   const all = [...keep, ...(list || []).map((d) => ({ ...d, pulled: true }))];
   persist(all); db.devices = all;   // 쓰기 성공 뒤에만
   // v2.596(감사 EF-3 — 재현): 이 엣지에서 빠진 장비(삭제·다른 엣지로 이동)의 id 를 돌려준다 — 호출부가 로컬 스냅샷을 지워야

@@ -37,25 +37,11 @@ describe('A3-01 ① 업그레이드 설정 — 토큰 폐기 안내', () => {
   });
 });
 
-describe('A3-01 ② 에이전트 작업(위임 IP 스캔 할당) — 비밀번호 폐기 안내', () => {
-  it('수정 저장이 비밀번호를 폐기하면 창을 닫지 않고 안내를 보인다', () => {
+describe('옛 엣지별 IP 배정(v3.128 — 새 배정 · 수정 · CSV 가져오기를 닫음)', () => {
+  it('화면이 닫힌 경로를 부르지 않고, 남은 배정은 대역으로 옮긴다', () => {
     const s = src('AgentScans.jsx');
-    expect(s).toMatch(/import \{ droppedSecretNote, passwordDroppedLines \} from '\.\/droppedSecretText\.js'/);
-    expect(s).toMatch(/const note = r\.ok \? droppedSecretNote\(r\) : ''/);
-    // 폐기가 있으면 close() 를 부르는 갈래보다 먼저 안내 갈래가 온다.
-    const i = s.indexOf('if (r.ok && note)');
-    const j = s.indexOf('else if (r.ok) { await load(); close(); }');
-    expect(i).toBeGreaterThan(-1);
-    expect(j).toBeGreaterThan(i);
-    expect(s).toMatch(/\(비우면 유지 — IP 대역·계정을 바꾸면 폐기\)/);
-  });
-  it('CSV 가져오기가 비밀번호를 폐기하면 창을 닫지 않고 줄마다 보인다', () => {
-    const s = src('AgentScans.jsx');
-    expect(s).toMatch(/const dropped = r\.ok \? passwordDroppedLines\(r\) : \[\]/);
-    expect(s).toMatch(/if \(!dropped\.length\) \{ setCsvOpen\(false\); setCsvText\(''\); \}/);
-    expect(s).toMatch(/importMsg\.dropped\.map\(/);
-    const lines = passwordDroppedLines({ ok: true, passwordDropped: [{ name: 'edge-1', reason: '대역이 바뀌어 폐기했습니다.' }] });
-    expect(lines).toEqual(['edge-1 — 대역이 바뀌어 폐기했습니다.']);
+    expect(s).not.toMatch(/assignments\/import|putJson|type="password"/);
+    expect(s).toMatch(/\/admin\/assignments\/fold/);
   });
 });
 

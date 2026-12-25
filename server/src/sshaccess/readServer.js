@@ -19,8 +19,9 @@ import { withResolvedAuth, effectiveAccountOf, AUTH_ERROR } from '../bmusage/onb
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
 import { withDeadline } from '../util/deadline.js';
 import { gateAccountLogin } from './accountGate.js';
-import { winrmRun, WINRM_PORT } from '../winrm/client.js';   // v3.25(3단계) — Windows 단계 지정이 WinRM 일 때
-import { noteCredOutcome } from './outcome.js';
+import { noteLogin } from './accountTrust.js';
+import { winrmRun, ntlmNameOf, WINRM_PORT, WINRM_CBT_REASON } from '../winrm/client.js';   // v3.25(3단계) — Windows 단계 지정이 WinRM 일 때
+import { noteCredUse } from './outcome.js';
 import { authStopText } from '../util/authGuard.js';
 // 점검 3회차 R3S-2: 일괄 문 · 열쇠는 무의존 leaf 하나(credGate.js) — 두 폴러(bm-storage · bm-usage)가 주기마다 같은 문을 쓴다. 예전 이름으로도 내보낸다(batch.js · 시험).
 import { makeCredGate, credKey } from './credGate.js';
@@ -28,7 +29,7 @@ export { makeCredGate, credKey };
 /*
  * 점검 2회차 C1(재현 — 폴러 1회 정지 뒤 서버 명령 3번 → 틀린 비밀번호 +3): 서버 단독 비밀번호(공통 계정 · 키 아님)는 일괄 문(한 일괄 동안)만 지났다 —
  *   설계 §4.2 ④ ‘서버 정지’ 검사가 없어 누를 때마다 같은 틀린 비밀번호가 나갔다. 이제 같은 등록부 서버의 **스토리지 수집 인증 정지**(bmstor-auth-stops — 하나)를
- *   접속 전에 보고, 이 코어가 본 거부 · 성공도 거기에 적는다(폴러와 같은 기록 — 비밀번호를 고치거나 ‘지금 수집’ 이 성공하면 풀린다).
+ *   접속 전에 보고, 이 코어가 본 거부 · 성공도 거기에 적는다(폴러와 같은 기록 — 비밀번호를 고치거나, SSH 는 ‘연결 시험’ · ‘지금 수집’ · WinRM 은 ‘한 대로 다시 확인’ 이 통하면 풀린다).
  */
 async function bmstorGuard() { try { return await import('../bmstor/poller.js'); } catch { return null; } }
 
@@ -42,18 +43,10 @@ export const READ_CODES = Object.freeze(['ok', 'not-found', 'registry-unreadable
   'hostkey', 'tls', 'timeout', 'exec-timeout', 'exec-truncated', 'connect', 'no-plan']);
 
 /**
- * 인증서는 믿었지만(TLS 판정 통과) 그 서명 알고리즘으로 채널 바인딩 해시를 정할 수 없어 AUTHENTICATE 를 보내지 않은 경우(`cbt` — RFC 5929 4.1 · Ed25519 · RSASSA-PSS 등).
- *   장비 신뢰 승인으로는 풀리지 않는다 — ‘승인하세요’ 로 안내하면 이미 승인한 사람이 같은 곳을 맴돈다(136회차).
+ * 이 서버만의 비밀번호로 WinRM 에 붙는 서버의 정지를 푸는 길 — 연결 시험은 SSH 로 붙어 이 정지를 풀지 못하고, ‘지금 수집’ 은 SSH 가 있는 서버에서만 통한다(안내한 대로 해도 풀리지 않았다 — 재현).
+ *   service.verifyAccount 가 그 서버를 고르면 이 서버만의 비밀번호로 WinRM 에 한 번 로그인해 본다.
  */
-export const WINRM_CBT_REASON = 'WinRM 서버 인증서의 서명 알고리즘(Ed25519 · RSASSA-PSS 등)으로는 채널 바인딩 값을 정할 수 없어 비밀번호를 보내지 않았습니다 — 장비 신뢰 승인으로는 풀리지 않습니다. WinRM 인증서를 RSA · ECDSA(SHA-256 계열) 서명 인증서로 바꾸세요.';
-
-/** NTLM 에 보낼 계정명 · 도메인(로그인 이름 하나에서 — keyStore.loginNameOf 의 두 꼴): DOMAIN\user → (user, DOMAIN) · user@dom → (user@dom, '') · 로컬 → (user, ''). */
-export function ntlmNameOf(loginName) {
-  const s = t(loginName, 300);
-  const i = s.indexOf('\\');
-  if (i > 0) return { username: s.slice(i + 1), domain: s.slice(0, i) };
-  return { username: s, domain: '' };
-}
+const WINRM_OWN_RESUME = '설정 › 보안 › 서버 접속 › 공통 계정의 ‘한 대로 다시 확인’ 에서 이 서버를 골라 로그인되면 풀립니다.';
 
 /*
  * 일괄 문(서버 단독 비밀번호 — 반증 F2): 같은 계정명 · 비밀번호(해시)로 가는 일괄 안의 접속은 첫 결과를 본 뒤에 — 본체는 credGate.js(판정 credVerdict 하나 ·
@@ -76,13 +69,13 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const os = raw.os === 'windows' ? 'windows' : 'linux';
   const step = plan[os];
   if (!step || typeof step.command !== 'string' || !step.command) return { ok: false, code: 'no-plan', os, reason: `이 기능은 ${os === 'windows' ? 'Windows' : 'Linux'} 읽기 묶음이 없습니다.` };
-  // 접속 방식은 **계층 지정에서만** 정한다(effectiveAccountOf — 등록부 원본의 via 칸은 보지 않는다 · v3.25 3단계 반증 F9). 물려받은 Windows 단계 지정이 WinRM 일 때만.
-  const ef = effectiveAccountOf(raw);
-  const viaWinrm = os === 'windows' && (ef.source === 'os') && ef.via === 'winrm';
+  // 접속 방식은 effectiveAccountOf 하나가 정한다(등록부 원본의 via 칸은 보지 않는다 · v3.25 3단계 반증 F9): 물려받은 Windows 단계 지정 · 구분 전체 계정이 WinRM 일 때만(이 서버만의 비밀번호로 나뉜 서버도 지정은 그대로다).
+  const ef = effectiveAccountOf(raw, { feature });
+  const viaWinrm = os === 'windows' && ef.via === 'winrm';
   const [srv] = withResolvedAuth([raw], { feature, winrm: viaWinrm });
   const auth = { kind: srv.privateKey ? 'key' : 'password', account: t(srv.credAccountName || '', 64), source: t(srv.credSource || (srv.keyRef || srv.credRef ? 'own' : ''), 16) };
   // 계정이 없는 경우(승인이 풀림 · 승인했지만 지정 없음 — 점검 1회차 T3)는 ‘계정 없음’ 으로 — 판정에 막힌 것과 따로 보인다
-  if (srv.authErrorCode === 'not-configured' || srv.authErrorCode === 'no-account') return { ok: false, code: 'not-configured', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
+  if (['not-configured', 'no-account', 'own-feature', 'inherit-pending'].includes(srv.authErrorCode)) return { ok: false, code: 'not-configured', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
   if (srv.authErrorCode) return { ok: false, code: 'cred', credCode: srv.authErrorCode, reason: String(srv.authError || '').slice(0, 300), os, auth };
   if (!srv.privateKey && !srv.password) return { ok: false, code: 'not-configured', os, auth, reason: '이 서버에 정한 계정이 없습니다(따로 정함 · 물려받기 승인 모두 없음) — 설정 › 보안 › 서버 접속에서 정하세요.' };
   // 시한은 탐침 대기 밖에서 연다(run 안) — 호출부 signal(일괄 취소)과 합친다. 시한이 오면 세션째 끊는다(withSsh signal).
@@ -92,7 +85,7 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
     let logged = false; let pwSent = false;
     return withDeadline(deadlineMs, (sig) => withSsh({ host: String(srv.host), port: Number(srv.port) || 22, username: srv.username || 'root', password: srv.password || '',
       privateKey: srv.privateKey, passphrase: srv.passphrase, readyTimeout: READ_LOGIN_TIMEOUT_MS, singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; }, signal: signal ? AbortSignal.any([sig, signal]) : sig },
-    async ({ exec }) => { logged = true; return { out: await exec(step.command, step.timeoutMs, { partial: true, maxBytes: step.maxBytes }) }; })
+    async ({ exec }) => { logged = true; noteLogin(srv); return { out: await exec(step.command, step.timeoutMs, { partial: true, maxBytes: step.maxBytes }) }; })
       // 로그인에 성공하면 명령이 시한 · 상한에 걸려도 ok(탐침 판정 — 비밀번호는 맞았다)
       .then((x) => ({ ok: true, out: x.out }))
       .catch((e) => ({ ok: false, error: String(e?.message || e), hostkey: isSshHostKeyError(e), notConnected: isSshHostKeyError(e), authFailed: !logged && isSshAuthError(e), timeout: sig.aborted || !!signal?.aborted, loggedIn: logged, passwordSent: pwSent && !logged })), '서버 읽기 시한 초과')
@@ -118,9 +111,9 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const ownPw = !viaAccount && !srv.privateKey && !srv.keyFingerprint && !!srv.password;
   const BG = ownPw ? await bmstorGuard() : null;
   if (ownPw) {
-    const stop = BG?.bmstorAuthStopFor?.(srv) || null;
+    const stop = BG?.bmstorAuthStopFor?.(srv, feature || undefined) || null;
     // 3회차 F5: 정지 기록 파일을 못 읽는 동안의 정지는 그 사유 그대로(authStopText — 소비처가 ‘거부’ 문장을 지어내지 않는다 · 127회차 규칙)
-    if (stop) return { ok: false, code: 'cred', credCode: 'server-auth-stopped', os, auth, reason: authStopText(stop, (x) => `이 서버의 비밀번호는 앞서 로그인이 거부돼 멈춰 있습니다(${Number(x.attempts) > 0 ? `${x.attempts}회 · ` : ''}계정 잠금 방지 — 보내지 않았습니다). 비밀번호를 고치거나(서버 쪽을 되돌렸다면) 베어메탈 스토리지에서 ‘지금 수집’ 이 성공하면 풀립니다.`) };
+    if (stop) return { ok: false, code: 'cred', credCode: 'server-auth-stopped', os, auth, reason: authStopText(stop, (x) => `이 서버의 비밀번호는 앞서 로그인이 거부돼 멈춰 있습니다(${Number(x.attempts) > 0 ? `${x.attempts}회 · ` : ''}계정 잠금 방지 — 보내지 않았습니다). ${viaWinrm ? `비밀번호를 바꿔 넣거나, 서버 쪽을 고쳤다면 ${WINRM_OWN_RESUME}` : '비밀번호를 고치거나(서버 쪽을 되돌렸다면) 서버 접속의 ‘연결 시험’ 이나 베어메탈 스토리지의 ‘지금 수집’ 이 성공하면 풀립니다.'}`) };
   }
   const gated = viaAccount
     ? () => gateAccountLogin(srv, doRun, { feature, channel: viaWinrm ? 'winrm' : 'ssh', rejected: (x) => x?.authFailed === true, stopped: (code) => ({ ok: false, gated: code }) })
@@ -129,13 +122,13 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   if (r.gated) return { ok: false, code: 'cred', credCode: r.gated, os, auth, reason: AUTH_ERROR[r.gated] || AUTH_ERROR['account-stopped'] };
   if (r.sameCredRejected) return { ok: false, code: 'same-cred-rejected', os, auth, reason: '같은 계정명 · 비밀번호로 이번 일괄에서 먼저 읽은 서버가 로그인을 거부했거나 판정을 시한 안에 받지 못해 이 서버에는 보내지 않았습니다(계정 잠금 방지).' };
   if (ownPw && BG && !r.gated && !r.sameCredRejected) BG.bmstorNoteManualAuth?.(srv, { ok: !!r.ok || r.loggedIn === true, rejected: r.authFailed === true, feature });
-  // 키 · 공통 계정 사용 기록 + 로그인 거부면 계정 단위 정지(outcome 하나 — 접속 단계 판정만)
-  if (srv.keyFingerprint || srv.credAccountId) noteCredOutcome(srv, { ok: !!r.ok, rejected: r.authFailed === true, code: r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
+  // 키 · 공통 계정 · 이 서버만의 비밀번호의 사용 기록(로그인 거부의 처리는 문이 이미 했다 — accountTrust 하나)
+  noteCredUse(srv, { ok: !!r.ok, rejected: r.authFailed === true, code: r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
   const ms = Date.now() - (runAt || t0);
   const via = viaWinrm ? 'winrm' : 'ssh';
   if (!r.ok) {
     const code = r.authFailed ? 'auth-rejected' : r.hostkey ? 'hostkey' : r.tls ? 'tls' : r.tooLarge ? 'exec-truncated' : r.timeout ? 'timeout' : 'connect';
-    const reason = code === 'auth-rejected' ? `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${viaWinrm ? ` WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다 — 권한을 확인한 뒤 ‘한 대로 다시 확인’ 으로 정지를 푸세요.${r.faultWhy ? ` 서버 사유: ‘${r.faultWhy}’.` : ''}` : ''}`
+    const reason = code === 'auth-rejected' ? `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${viaWinrm ? ` WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다 — ${ownPw ? `권한을 고친 뒤 ${WINRM_OWN_RESUME}` : '권한을 확인한 뒤 ‘한 대로 다시 확인’ 으로 정지를 푸세요.'}${r.faultWhy ? ` 서버 사유: ‘${r.faultWhy}’.` : ''}` : ''}`
       : code === 'hostkey' ? '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.'
         : code === 'tls' ? (r.cbt ? WINRM_CBT_REASON : 'WinRM 인증서를 신뢰하지 않아 끊었습니다(비밀번호를 보내지 않았습니다) — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.')
           : code === 'exec-truncated' ? '출력이 상한을 넘었습니다(WinRM 은 받은 칸을 돌려주지 않습니다).'

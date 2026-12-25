@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>들어가는 곳 — 데이터 흐름 지도 머리줄</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+html,body{margin:0;background:#0a0e17}
+.en{box-sizing:border-box;min-height:100vh;padding:18px 22px;background:#0a0e17;color:#e6edf6;font:13px/1.5 'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+.en *{box-sizing:border-box}
+.en h1{margin:0;font-size:16px;font-weight:700}
+.en-top{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:12px}
+.en-tab{padding:5px 12px;border:1px solid #253049;border-radius:6px;background:#111827;color:#8b9bb4}
+.en-bar{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;min-width:0;padding:10px 14px;border:1px solid #1f242e;border-radius:6px;background:#0d0f13;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#8a93a6}
+.en-bar b{color:#d7dbe3}
+.en-bar .t{color:#d7dbe3;font-weight:600}
+.en-grow{flex:1 1 0}
+.en-btn{padding:5px 12px;border:1px solid #3b82f6;border-radius:6px;background:#132446;color:#e6edf6;font:inherit;font-weight:700;cursor:pointer}
+.en-note{margin:10px 0 0;color:#aab1bf;font-size:12.5px;line-height:1.6}
+.en-note b{color:#e6edf6}
+.en-map{margin-top:12px;padding:22px;border:1px dashed #33405a;border-radius:6px;color:#8b9bb4;text-align:center}
+</style>
+</helmet>
+<div class="en">
+<div class="en-top"><span class="en-tab">← 특수 기능</span><h1>데이터 흐름 지도</h1></div>
+<div class="en-bar">
+<span class="t">데이터 흐름 지도</span>
+<span>경로 <b>124</b></span><span>데이터 종류 <b>11</b></span><span>엣지 <b>29</b></span><span>관측된 연결 <b>1,597</b></span><span>기록 없는 경로 <b>62</b></span><span>선택 <b>없음</b></span>
+<span class="en-grow"></span>
+<span>조회 8초 전</span>
+<button type="button" class="en-btn">관제판으로 보기</button>
+</div>
+<p class="en-note">더하는 것은 머리줄 오른쪽의 <b>‘관제판으로 보기’</b> 버튼 하나입니다. 누르면 수집 흐름 관제가 전체 화면으로 열리고, <b>닫기 (Esc)</b> 로 이 지도에 돌아옵니다. 주소는 <b>‘#/tools/data-flow/live’</b> 를 제안합니다(새 도구 키를 만들지 않고 이 도구의 하위 보기로 둡니다 — 권한은 이 지도와 같습니다).</p>
+<div class="en-map">이 아래의 지도 · 표는 지금 화면 그대로입니다 — 이번 시안에서 바꾸지 않습니다. 위 숫자는 예시 값입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":300}}'>
+class Component extends DCLogic {
+  renderVals() { return { }; }
+}
+</script>
+</body>
+</html>

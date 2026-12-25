@@ -1,0 +1,114 @@
+/* 스토리지 · 네트워크 장비 직접 넣기 — 시안 docs/design/svc-inventory-vcenter-tree SplitSetGear2 · SplitSetGearHand · SplitSetGearAdd(1440) · 같은 이름의 Narrow(400)의 값 그대로. 이름은 svsg- 로 시작한다. */
+
+/* 고른 폴더 칸의 목록 */
+.svsg-lis { display: flex; flex-direction: column; gap: 6px; min-width: 0; container-type: inline-size; }
+.svsg-li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 3px 0; font-size: 13px; flex: none; min-width: 0; }
+.svsg-li > .a { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.svsg-li > .b { flex: 1 1 140px; }
+.svsg-li.hand > .a { flex: 1 1 228px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }   /* 228 = 160 + ‘고치기’ 단추(58) + 틈(10) — 모델 칸이 위아래 줄과 맞는다 */
+@container (min-width: 440px) {   /* 옆 메뉴가 있어 시안보다 좁을 때도 단추가 다음 줄로 떨어지지 않게 — 모자라는 폭을 두 칸이 똑같이 줄인다(228 × 140 = 140 × 228) */
+  .svsg-li.hand { flex-wrap: nowrap; }
+  .svsg-li.hand > .a { flex-shrink: 140; }
+  .svsg-li.hand > .b { flex-shrink: 228; }
+}
+.svs-nar .svsg-li > .a, .svs-nar .svsg-li.hand > .a { flex: 1 1 120px; }   /* 360px 화면에서도 단추 둘이 이름 옆에 남는다 */
+.svs-nar .svsg-li.hand > .a { display: block; }
+
+/* 창 */
+.svs-ov.svsg-ov { background: rgba(5, 8, 14, .66); }
+.sva.svsg { max-width: 960px; }   /* 적는 칸이 든 창은 960(SplitSetGearHand). 920 으로 그린 SplitSetGearAdd 는 적는 칸이 생기기 전의 창이다 */
+.svsg-h { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 0; flex: none; }
+.svsg-h > .ic { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #18233a; color: #bfdbfe; flex: none; }
+.svsg-sc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px 0; flex: none; }
+.svsg-sc > .s { flex: 1 1 240px; }
+.svsg-hint { padding: 7px 20px 0; flex: none; }
+.svsg-body { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.svsg-body::-webkit-scrollbar { width: 10px; height: 10px; }
+.svsg-body::-webkit-scrollbar-thumb { background: #33466b; border-radius: 999px; border: 2px solid #0f1728; }
+.svsg-body::-webkit-scrollbar-track { background: transparent; }
+.svsg-body > * { flex: none; }
+.svsg-body:focus-visible { outline: 2px solid #3b82f6; outline-offset: -2px; }
+.svsg-cnt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 12px 20px 2px; font-size: 13.5px; flex: none; }
+.svsg-cnt b { font-weight: 700; }
+.svsg-cnt b > span { color: #9fb0c9; }
+.svsg-none { padding: 14px 20px 0; font-size: 13.5px; line-height: 1.5; }
+.svsg-none > b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.svsg-none > .s { padding-top: 4px; }
+.svsg .svsg-body > .sva-list { flex: 0 1 auto; max-height: 300px; }   /* 시안의 가장 긴 표가 일곱 줄 — 넘으면 표 안에서만 스크롤 */
+.svsg table.sva-t thead th { box-sizing: content-box; }   /* 시안의 칸 폭은 안쪽 기준이다 */
+.sva.svsg .sva-t td.nm { max-width: 340px; }
+.svsg .svsg-body input[type="checkbox"] { appearance: none; -webkit-appearance: none; box-sizing: border-box; border: 1px solid #5b6f94; border-radius: 4px; background: transparent center / 10px 10px no-repeat; cursor: pointer; }
+.svsg .svsg-body input[type="checkbox"]:checked { background-color: #3b82f6; border-color: #3b82f6; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E"); }
+.svsg .svsg-body input[type="checkbox"]:disabled { background-color: #33415c; cursor: default; }
+.svsg .svsg-body input[type="checkbox"]:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.svsg-nm { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.svsg-nm > .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.svsg-bs { display: inline-flex; align-items: center; gap: 6px; }
+.svsg-p { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.svsg-p.sure { background: rgba(59, 130, 246, .18); color: #93c5fd; }
+.svsg-p.guess { background: rgba(245, 181, 68, .16); color: #f5b544; }
+.svsg-p.hand { background: rgba(139, 155, 180, .18); color: #c8d6e8; }
+.svsg .sva-nb.out { margin-bottom: 10px; }
+
+/* 등록 안 된 장비 적어 넣기 */
+.svsg-hw { padding: 12px 20px 14px; }
+.svsg-hb { border: 1px dashed #3a5a8f; background: rgba(59, 130, 246, .06); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.svsg-ht { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.svsg-ht > button { display: inline-flex; align-items: center; gap: 10px; background: none; border: 0; padding: 0; margin: 0; color: #e6edf6; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; min-width: 0; }
+.svsg-ht > .s { flex: 1 1 260px; }
+.svsg-fs { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.svsg-r { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
+.svsg-f { flex: 0 0 250px; min-width: 0; }
+.svsg-f.wide, .svsg-f.memo { flex: 1 1 0; }
+.svsg-fs.one .svsg-r { flex-direction: column; align-items: stretch; gap: 10px; }
+.svsg-fs.one .svsg-f { flex: none; }
+.svsg-f .svs-er { margin-top: 5px; }
+.svsg-l { font-size: 12px; color: #9fb0c9; font-weight: 600; display: flex; gap: 6px; align-items: baseline; margin-bottom: 5px; white-space: nowrap; }
+.svsg-l i { font-style: normal; font-weight: 400; font-size: 11.5px; color: #8b9bb4; }
+.svsg-l i.must { color: #fcd34d; }
+.svsg-ps { display: flex; flex-wrap: wrap; gap: 6px; }
+.svsg-pi { position: relative; display: inline-flex; align-items: center; height: 30px; box-sizing: border-box; padding: 0 11px; border: 1px solid #2c3b5a; border-radius: 999px; font-size: 12.5px; color: #c8d6e8; white-space: nowrap; cursor: pointer; }
+.svsg-pi:hover:not(.off) { border-color: #4b6191; }
+.svsg-pi.on { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+.svsg-pi.off { opacity: .5; cursor: not-allowed; }
+.svsg-pi:focus-within:has(:focus-visible) { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.svsg-law { display: flex; gap: 6px; align-items: flex-start; }
+.svsg-law > svg { margin-top: 3px; }
+.svsg-law > span { min-width: 0; }
+.sva.svsg .svs-in, .svsg-ed .svs-in { padding: 7px 10px; font-size: 13px; }
+.svsg .svs-in::placeholder, .svsg-ed .svs-in::placeholder { color: #6f7f9c; }
+
+/* 아래 줄 */
+.svsg-ft { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 14px 20px 16px; border-top: 1px solid #1c2842; flex: none; }
+.svsg-ft > .s { flex: 1 1 320px; }
+.svsg-ft > .s > b { color: #e6edf6; font-weight: 600; }
+.sva.svsg .svsg-ft .svs-b { padding: 7px 13px; font-size: 13px; }
+
+/* ‘고치기’ 창 */
+.svs-w.svsg-ed .scr { max-height: none; padding: 2px; margin: 0 -2px; }
+
+@media (max-width: 640px) {
+  .svs-ov.svsg-ov { padding: 8px; place-items: stretch; }
+  .sva.svsg { max-width: none; height: 100%; max-height: 100%; border-radius: 14px; }
+  .svsg-h { padding: 14px 14px 0; }
+  .svsg-sc { flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 14px 0; flex-wrap: nowrap; }
+  .svsg-sc > .s { flex: none; max-width: 100%; }
+  .svsg .sva-q { margin: 10px 14px 0; }
+  .svsg-hint { padding: 6px 14px 0; }
+  .svsg-body { flex: 1 1 0; padding: 0 14px; }
+  .svsg-cnt { padding: 10px 14px 2px; }
+  .svsg-body > .svsg-cnt { padding: 10px 0 2px; }
+  .svsg-none { padding: 12px 0 0; }
+  .svsg .svsg-body > .sva-msg { padding: 12px 0 0; }
+  .svsg .svsg-body > .sva-nb { margin: 10px 0 0; }
+  .svsg .sva-nb.out { margin: 0 14px 10px; }
+  .svsg .sva-it .i2 { font-size: 12.5px; }
+  .svsg .sva-it .i1 .svsg-nm { gap: 6px; }
+  .svsg-hw { padding: 12px 0; }
+  .svsg-ft { padding: 10px 14px 12px; }
+  .svsg-ft > .s { flex: 1 1 100%; }
+  .svsg-ft > .s:empty { display: none; }
+  .sva.svsg .svsg-ft .svs-b { flex: 1 1 0; padding: 10px; }
+  .sva.svsg .svsg-ft .svs-b.p { flex: 1.7 1 0; }
+  .svs-ov > .svsg-ed { align-self: center; }
+}

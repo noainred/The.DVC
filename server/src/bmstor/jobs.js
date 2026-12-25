@@ -94,6 +94,9 @@ export function takeBmstorJobs(agent, now = Date.now()) {
   return out;
 }
 
+/** 그 잡에 실어 보낸 서버들(주소 · 계정 · 비밀번호 그대로 — 회신이 **지금** 등록부의 자격에 대한 것인지 가르는 데만 쓴다). 모르는 잡이면 null. */
+export function bmstorSentServers(reqId) { return jobs.get(String(reqId || ''))?.servers || null; }
+
 /** reqId 소유 에이전트(결과 위조 주입 방지용 소유권 판정). */
 export function bmstorAgentOfReq(reqId) { return jobs.get(String(reqId || ''))?.agent || ''; }
 

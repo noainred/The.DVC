@@ -1,0 +1,25 @@
+/* 서비스 인벤토리 — 본 화면과 설정 화면이 함께 쓰는 밑바탕(시안 docs/design/svc-inventory-vcenter-tree). 이름은 전부 svt- 로 시작한다(전역 표 · 버튼 규칙과 섞이지 않게).
+   본 화면은 svcTreeSplit.css(svp-), 설정 화면은 svcSet.css(svs-) · svcSetGear.css 에 있다. 색 · 크기를 바꾸려면 시안을 먼저 바꾸고 컨펌을 받는다. */
+.svt { color: #e6edf6; font-size: 14px; width: 100%; max-width: 1344px; margin: 0 auto; min-width: 0; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+.svt-hb, .svt-crumb button { font-family: inherit; cursor: pointer; }
+.svt :is(button, a, input, [tabindex="0"]):focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.svt :is(input[type="search"], input[type="text"]):focus-visible { outline-offset: -2px; }
+.svt-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 머리(설정 화면) */
+.svt-crumb { font-size: 12px; color: #8b9bb4; }
+.svt-crumb button, .svt-crumb a { background: none; border: 0; padding: 0; font-size: 12px; color: #8b9bb4; text-decoration: none; }
+.svt-crumb button:hover, .svt-crumb a:hover { color: #c8d6e8; text-decoration: underline; }
+.svt h1 { margin: 3px 0 0; font-size: 22px; font-weight: 700; letter-spacing: -.015em; }
+
+/* 칸 제목의 정렬 단추(icons.jsx SortBtn) · 스크롤 막대 · 못 읽음 표시 */
+.svt-hb { background: none; border: 0; padding: 0; font-size: 12px; font-weight: 600; color: #9fb0c9; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.svt-hb svg { opacity: .75; }
+.svt-hb.on { color: #e6edf6; }
+.svt-hb.on svg { opacity: 1; }
+.svt-hb.on .off { opacity: .25; }
+.svt-sc { overflow: auto; }
+.svt-sc::-webkit-scrollbar { width: 10px; height: 10px; }
+.svt-sc::-webkit-scrollbar-thumb { background: #33466b; border-radius: 999px; border: 2px solid #0a0e17; }
+.svt-sc::-webkit-scrollbar-track, .svt-sc::-webkit-scrollbar-corner { background: transparent; }
+.svt-un { font-size: 12px; font-weight: 600; color: #fcd34d; flex: none; }

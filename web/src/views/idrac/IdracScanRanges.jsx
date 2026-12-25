@@ -2,8 +2,12 @@
 // props 계약(순수 이동 — 시그니처 불변): { data, vcenters, datacenters, agents, busy, form, setForm,
 //   msg, setMsg, onNew, onEdit, onSave, onDelete, onScan, onReload }
 // 주기 저장(saveInterval)·스캔 중지(stopScan)는 이 컴포넌트가 자체 소유(원본과 동일) — putJson/postJson 직접 사용.
-import React, { useState } from 'react';
-import { putJson, postJson, canCsv } from '../../api.js';
+import React, { useEffect, useState } from 'react';
+import { putJson, postJson, fetchJson, canCsv } from '../../api.js';
+import RangePlacePanel from './RangePlacePanel.jsx';
+import { requireChanged } from '../changeResult.js';
+import { rangeStatusOf, overlapText, scanRequestText, scanRequestBlock, centralPlaceText, rangesText, lastScanText } from './edgeRangeText.js';
+import { sitesOfCorp, deviceSiteSaveText } from '../deviceSiteText.js';
 import { blankOr } from '../blankOr.js';
 // CSV 일괄 관리(v2.339) — 검증 드라이런 → 덮어쓰기 확인 → 실행. 공용 모달(수집 서버 CSV UX).
 import { CsvExportModal, CsvImportModal } from '../../components/CsvBulkModals.jsx';
@@ -11,6 +15,9 @@ import { STable } from '../../components/STable.jsx';
 import { describeScanRun, scanLastRunSummary, scanFormCredsState } from './scanRunText.js';
 import { missingChoice, choiceLoadNote } from './scanRangeFormText.js'; // v2.629 WEB2629-02
 import { changeFailText } from '../changeResult.js'; // v2.732 B5-03: 400 본문을 '저장됨' 으로 읽지 않는다
+
+/** v3.125: 법인 관리 대역의 잠금 사유(서버는 409 corp-locked). */
+const CORP_LOCK = '법인 관리 대역입니다 — 대역 · 계정은 법인 포탈(엣지)에서 고칩니다. 중앙에서 다시 관리하려면 위 법인 대역 대조에서 중앙 관리로 되돌리세요.';
 
 /** 주기 스캔 간격 상한(시간) — 서버 PUT /admin/idrac/scan-ranges/interval 의 0~720 과 같은 값(서버가 집행한다). */
 export const IDRAC_SCAN_INTERVAL_MAX_H = 720;
@@ -42,7 +49,7 @@ export function scanRangesLoadErrorText(d) {
   return `${why} — 아래 목록은 비어 보여도 대역이 없다는 뜻이 아닙니다(읽기 오류 동안 저장 · 삭제 · 가져오기는 거절됩니다).`;
 }
 
-export function IdracScanRanges({ loadError = null, choiceErrors = null, data, vcenters, datacenters = [], agents, busy, form, setForm, msg, setMsg, onNew, onEdit, onSave, onDelete, onScan, onReload }) {
+export function IdracScanRanges({ loadError = null, choiceErrors = null, data, vcenters, datacenters = [], agents, busy, form, setForm, msg, setMsg, onNew, onEdit, onSave, onDelete, onScan, onReload, cmp = null, onCmpReload }) {
   const st = data?.status || {};
   const prog = st.progress;
   const dcName = (id) => (datacenters.find((d) => d.id === id)?.name || id);
@@ -52,15 +59,48 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
   // 컬럼 정렬 — 헤더 클릭으로 asc/desc 토글. 기본은 법인명 오름차순.
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const SORT_VAL = {
-    name: (e) => String(dcName(e.datacenterId) || '').toLowerCase(),
+    name: (e) => (e.pending ? '' : String(dcName(e.datacenterId) || '').toLowerCase()),
+    owner: (e) => (e.managedBy === 'corp' || e.pending ? 1 : 0),
+    site: (e) => (isEdge ? centralPlaceText(viewOf.get(e.id), !!centralView) : siteName(e.id)).toLowerCase(),
+    state: (e) => rangeStatusOf(e.pending || rowOf.get(e.id), cmp?.labels)?.text || '',
     service: (e) => String(e.service || '').toLowerCase(),
-    ranges: (e) => (e.ranges || []).length,
+    ranges: (e) => e.rangeCount ?? (e.ranges || []).length,
     username: (e) => String(e.username || '').toLowerCase(),
     agent: (e) => String(e.agent || '').toLowerCase(), // 빈 값(직접)이 맨 앞/뒤
     enabled: (e) => (e.enabled ? 1 : 0),
     lastRun: (e) => e.lastRun?.at || 0,
   };
-  const list = [...(data?.ranges || [])].sort((a, b) => {
+  // v3.127(iDRAC 법인 전환 5-3): 대조 응답으로 관리 주체 · 데이터센터 · 등록 상태를 붙이고, 엣지만 가진 대역(승인 대기)도 같은 표에 보인다.
+  const isEdge = !!cmp?.isEdge;
+  const showCorp = !!cmp && !isEdge;   // 대조를 볼 수 없는 계정(403)이면 그 칸들은 그리지 않는다
+  const rowOf = new Map((cmp?.rows || []).filter((r) => r.central).map((r) => [r.central.id, r]));
+  const centralView = isEdge && Array.isArray(cmp.edgePush?.last?.centralView) ? cmp.edgePush.last.centralView : null;
+  const viewOf = new Map((centralView || []).map((v) => [v.id, v]));
+  const pending = showCorp ? cmp.rows.filter((r) => r.state === 'edge-only' || r.state === 'need-token').map((r) => ({ id: r.key, pending: r, datacenterId: '', service: r.edge[0].service, ranges: r.edge[0].ranges, rangeCount: r.edge[0].rangeCount, agent: r.edge[0].agent, enabled: r.edge[0].enabled, lastRun: r.edge[0].last })) : [];
+  const [place, setPlace] = useState(null);       // 승인 · 법인 고침 창의 대조 행
+  const [corpMsg, setCorpMsg] = useState(null);   // { ok, text }
+  const [rowBusy, setRowBusy] = useState('');     // 지금 바꾸는 항목 하나만 잠근다
+  const [confirmGone, setConfirmGone] = useState('');
+  const rowAct = (id, p, ok) => { setRowBusy(id); setCorpMsg(null);
+    return p.then((r) => { if (!r || r.ok !== true) throw new Error(r?.reason || '바꾸지 못했습니다.'); setCorpMsg({ ok: true, text: ok(r) }); onReload?.(); onCmpReload?.(); })
+      .catch((e) => setCorpMsg({ ok: false, text: e?.message || String(e) })).finally(() => setRowBusy('')); };
+  const saveSite = (e, siteId) => rowAct(e.id, (async () => { const r = requireChanged(await putJson('/admin/datacenters/device-site-assign', { entries: [{ kind: 'idracrange', id: e.id, siteId }] })); if (!r.changed) throw new Error(deviceSiteSaveText(r)); return r; })(), () => '데이터센터를 저장했습니다.');
+  const askScan = (e) => rowAct(e.id, postJson('/admin/idrac-edge-ranges/scan', { id: e.id }), () => '담당 엣지에 스캔을 요청했습니다 — 대역 번호만 보내고 계정은 엣지 것을 씁니다.');
+  const removeGone = (e) => rowAct(e.id, postJson('/admin/idrac-edge-ranges/remove-deleted', { id: e.id }), (r) => { setConfirmGone(''); return `${r.removed.name} 항목을 지웠습니다 — 찾은 서버와 이력은 그대로입니다.`; });
+  // 요청이 진행 중일 때만 그 상태를 짧게 본다(끝나면 대조와 목록을 다시 읽는다).
+  const [reqs, setReqs] = useState(null);
+  useEffect(() => { if (!cmp?.reloadFailed) setReqs(null); }, [cmp]);
+  const reqOf = (id) => reqs?.[id] || rowOf.get(id)?.scanRequest || null;
+  const asking = [...rowOf.values()].some((r) => r.scanRequest?.active);
+  useEffect(() => {
+    if (!asking) return undefined;
+    let live = true;
+    const iv = setInterval(() => { fetchJson('/admin/idrac-edge-ranges/scan-requests').then((d) => { if (!live) return; setReqs(d.requests || {}); if (!Object.values(d.requests || {}).some((q) => q.active)) { clearInterval(iv); onReload?.(); onCmpReload?.(); } }).catch(() => {}); }, 4_000);
+    return () => { live = false; clearInterval(iv); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking, cmp]);
+  const siteName = (id) => rowOf.get(id)?.site?.name || '';
+  const list = [...pending, ...(data?.ranges || [])].sort((a, b) => {
     const f = SORT_VAL[sort.key] || SORT_VAL.name;
     const x = f(a); const y = f(b);
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
@@ -186,9 +226,9 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
         해당 <b>법인 DB로 자동 등록</b>합니다(vCenter와 독립). <b>HPE iLO 계정</b>을 함께 넣으면 같은 스캔이 <b>HPE 서버도 찾아 등록</b>합니다 —
         인증 없이 벤더를 먼저 판별하고 그 벤더 계정으로만 로그인합니다. iLO 계정이 없어도 '최근 결과' 에 <b>HPE 대수</b>는 표시됩니다. 형식: CIDR(10.0.0.0/24)·범위(10.0.0.1-50)·단일 IP, 한 줄에 하나.
         등록 모드는 기본 <b>병합</b>(기존 유지+추가/갱신)이며, 스캔이 일시적으로 0건이면 기존 등록을 지우지 않습니다.
-        중앙이 못 닿는 사설망은 <b>스캔 수행 Agent</b>를 지정해 현장 에이전트가 대행합니다.
+        {' '}{isEdge ? '스캔은 늘 이 엣지가 합니다.' : <>중앙이 못 닿는 사설망은 <b>스캔 수행 Agent</b>를 지정해 현장 에이전트가 대행합니다.
         <b> 스캔 방식</b>은 <b>에이전트 폴링</b>(엣지가 중앙으로 폴링해 잡 인출 — 엣지에 CENTRAL_URL/토큰 필요)과
-        <b> 중앙→엣지 직접(PUSH)</b>(중앙이 등록된 수집 서버 URL로 엣지에 직접 스캔 전송 — 엣지 폴링 설정 없이도 동작) 중 선택합니다.
+        <b> 중앙→엣지 직접(PUSH)</b>(중앙이 등록된 수집 서버 URL로 엣지에 직접 스캔 전송 — 엣지 폴링 설정 없이도 동작) 중 선택합니다.</>}
         {datacenters.length === 0 && !choiceErrors?.datacenters && <span style={{ color: 'var(--amber)' }}> · ⚠ 먼저 <b>설정 › DataCenter(법인)</b>에서 법인을 1개 이상 정의하세요.</span>}
       </div>
 
@@ -267,7 +307,8 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
                 onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, iloPassword: v })); }}
                 placeholder={form.iloHasPassword ? '•••• (유지)' : ''} />
             </div>
-            <div style={{ flex: '1 1 160px' }}>
+            {/* v3.127: 법인 포탈(엣지)에서는 늘 그 엣지가 스캔한다 — 다른 주체가 저장된 옛 항목만 고칠 수 있게 보인다. */}
+            {!(isEdge && (!form.agent || form.agent === '__local__')) && <div style={{ flex: '1 1 160px' }}>
               <label className="muted" style={{ fontSize: 11.5 }}>스캔 수행 Agent</label>
               <Select sort={false} className="input" style={{ width: '100%', padding: '8px 10px' }} value={form.agent} onChange={(e) => setForm({ ...form, agent: e.target.value })}>
                 <option value="__local__">이 포탈에서 직접</option>
@@ -287,7 +328,7 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
                   </>);
                 })()}
               </Select>
-            </div>
+            </div>}
             {form.agent && form.agent !== '__local__' && (
               <div style={{ flex: '1 1 200px' }}>
                 <label className="muted" style={{ fontSize: 11.5 }}>스캔 방식</label>
@@ -317,35 +358,74 @@ export function IdracScanRanges({ loadError = null, choiceErrors = null, data, v
         </div>
       )}
 
-      <div className="table-wrap">
-        <STable minWidth={960}>
+      {corpMsg && <div role="status" style={{ marginBottom: 8, fontSize: 12.5, color: corpMsg.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{corpMsg.text}</div>}
+      {cmp?.reloadFailed && <div role="status" style={{ marginBottom: 8, fontSize: 12.5, color: 'var(--amber)' }}>법인 대조를 다시 읽지 못했습니다 — 등록 상태 · 데이터센터는 앞서 읽은 값입니다.</div>}
+      {place && <RangePlacePanel key={place.key} row={place} sites={cmp?.sitesUnreadable ? null : cmp?.sites} datacenters={datacenters} onClose={() => setPlace(null)} onDone={(text) => { setPlace(null); setCorpMsg({ ok: true, text }); onReload?.(); onCmpReload?.(); }} />}
+      <div className="table-wrap idr-ranges">
+        <STable minWidth={showCorp ? 1040 : 900}>
           <thead><tr>
-            <Th k="name">법인(DataCenter)</Th><Th k="service">서비스</Th><Th k="ranges">대역</Th><Th k="username">계정</Th><Th k="agent">스캔 주체</Th><Th k="enabled">주기</Th><Th k="lastRun">최근 결과</Th><th className="right">작업</th>
+            <Th k="name">법인(DataCenter)</Th><Th k="service">서비스</Th><Th k="ranges">대역</Th><Th k="username">계정</Th>
+            {showCorp && <Th k="owner">관리 주체</Th>}{!isEdge && <Th k="agent">스캔 주체</Th>}
+            {showCorp && <Th k="site">데이터센터</Th>}{showCorp && <Th k="state">등록 상태</Th>}{isEdge && <Th k="site">중앙이 정한 법인 · 데이터센터</Th>}
+            <Th k="enabled">주기</Th><Th k="lastRun">최근 결과</Th><th className="right idr-act">작업</th>
           </tr></thead>
           <tbody>
-            {list.length === 0 && !loadError && <tr><td colSpan={8} className="center muted" style={{ padding: 24 }}>저장된 스캔 대역이 없습니다. “+ 대역 추가”로 등록하세요.</td></tr>}
-            {list.map((e) => (
-              <tr key={e.id || e.datacenterId} style={{ opacity: e.enabled ? 1 : 0.55 }}>
-                <td><b>{dcName(e.datacenterId)}</b>{dcName(e.datacenterId) !== e.datacenterId && <span className="muted" style={{ fontSize: 11 }}> ({e.datacenterId})</span>}</td>
-                <td>{e.service ? <span className="muted">{e.service}</span> : <span className="muted" style={{ opacity: 0.5 }}>—</span>}</td>
-                <td className="muted" title={(e.ranges || []).join('\n')}>{(e.ranges || []).length}개</td>
-                <td className="muted">{e.username || '—'}{(e.username && !e.hasPassword) ? <span style={{ color: 'var(--amber)' }} title="iDRAC 비밀번호 미설정 — Dell 스캔 불가"> ⚠</span> : ''}
-                  {e.iloUsername ? <div style={{ fontSize: 11 }} title="HPE iLO 계정 — 같은 스캔에서 HPE 서버도 찾습니다">iLO {e.iloUsername}{e.iloHasPassword ? '' : <span style={{ color: 'var(--amber)' }} title="iLO 비밀번호 미설정 — HPE 는 판별만 하고 등록하지 않음"> ⚠</span>}</div> : null}</td>
-                <td>{e.agent ? <>
-                  <span className="badge" style={{ background: 'rgba(167,139,250,.2)', color: '#a78bfa' }}>{e.agent}</span>
-                  {e.dispatch === 'push'
-                    ? <span className="badge" style={{ marginLeft: 4, background: 'rgba(34,197,94,.18)', color: '#4ade80' }} title="중앙이 엣지로 직접 스캔 전송(엣지 폴링 불필요)">PUSH</span>
-                    : <span className="badge" style={{ marginLeft: 4, background: 'rgba(96,165,250,.15)', color: '#93c5fd' }} title="엣지가 중앙으로 폴링해 잡 인출">폴링</span>}
-                </> : <span className="muted">직접</span>}</td>
-                <td>{e.enabled ? <span className="badge green">포함</span> : <span className="badge gray">제외</span>}</td>
-                <td style={{ fontSize: 12, whiteSpace: 'normal', minWidth: 240 }}>{fmtRun(e.lastRun)}</td>
-                <td className="right">
-                  <button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy || st.running} onClick={() => onScan(e)} title="이 서비스 대역만 지금 스캔">스캔</button>
-                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12 }} disabled={busy} onClick={() => onEdit(e)}>수정</button>
-                  {' '}<button className="logout-btn" style={{ padding: '5px 9px', fontSize: 12, color: 'var(--red)' }} disabled={busy} onClick={() => onDelete(e)}>삭제</button>
-                </td>
-              </tr>
-            ))}
+            {list.length === 0 && !loadError && <tr><td colSpan={11} className="center muted" style={{ padding: 24 }}>저장된 스캔 대역이 없습니다. “+ 대역 추가”로 등록하세요.</td></tr>}
+            {list.map((e) => {
+              const corp = e.managedBy === 'corp'; const row = e.pending || rowOf.get(e.id) || null;
+              const stt = rangeStatusOf(row, cmp?.labels); const over = overlapText(row); const q = scanRequestText(corp ? reqOf(e.id) : null);
+              const gone = corp && row && (row.state === 'corp-deleted' || row.flags.includes('no-summary'));
+              const block = corp ? scanRequestBlock(row && { ...row, scanRequest: reqOf(e.id) }, e.enabled) : '';
+              const small = { padding: '5px 9px', fontSize: 12 };
+              return (
+                <tr key={e.id || e.datacenterId} className={e.enabled ? '' : 'idr-off'}>
+                  <td style={{ whiteSpace: 'normal', minWidth: 110 }}>{e.pending ? <span className="muted">법인 미정</span> : <><b>{dcName(e.datacenterId)}</b>{dcName(e.datacenterId) !== e.datacenterId && <span className="muted" style={{ fontSize: 11 }}> ({e.datacenterId})</span>}</>}</td>
+                  <td style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>{e.service ? <span className="muted">{e.service}</span> : <span className="muted" style={{ opacity: 0.5 }}>—</span>}</td>
+                  <td className="muted" title={(e.ranges || []).join('\n')}>{e.pending ? rangesText(e.ranges, 1, e.rangeCount) : `${(e.ranges || []).length}개`}</td>
+                  <td className="muted">{corp || e.pending ? <span title="계정과 비밀번호는 법인 포탈(엣지)에만 있습니다">법인 보관</span> : e.username || '—'}{(e.username && !e.hasPassword) ? <span style={{ color: 'var(--amber)' }} title="iDRAC 비밀번호 미설정 — Dell 스캔 불가"> ⚠</span> : ''}
+                    {e.iloUsername ? <div style={{ fontSize: 11 }} title="HPE iLO 계정 — 같은 스캔에서 HPE 서버도 찾습니다">iLO {e.iloUsername}{e.iloHasPassword ? '' : <span style={{ color: 'var(--amber)' }} title="iLO 비밀번호 미설정 — HPE 는 판별만 하고 등록하지 않음"> ⚠</span>}</div> : null}</td>
+                  {showCorp && <td><span className={`badge ${corp || e.pending ? 'green' : 'gray'}`} title={corp || e.pending ? '대역 · 계정 · 스캔의 주인이 법인 포탈(엣지)입니다' : '대역과 계정을 중앙이 갖고 있습니다'}>{corp || e.pending ? '법인' : '중앙'}</span></td>}
+                  {!isEdge && <td style={{ whiteSpace: 'normal' }}>{corp || e.pending ? <>
+                    {!showCorp && <><span className="badge green" title="이 대역은 법인 포탈(엣지)이 자기 주기로 스캔합니다 — 중앙은 스캔하지 않습니다">법인 관리</span>{' '}</>}
+                    <span className="badge" style={{ background: 'rgba(167,139,250,.2)', color: '#a78bfa' }}>{corp ? e.corpAgent : e.agent}</span>
+                  </> : e.agent ? <>
+                    <span className="badge" style={{ background: 'rgba(167,139,250,.2)', color: '#a78bfa' }}>{e.agent}</span>{' '}
+                    {e.dispatch === 'push'
+                      ? <span className="badge" style={{ background: 'rgba(34,197,94,.18)', color: '#4ade80' }} title="중앙이 엣지로 직접 스캔 전송(엣지 폴링 불필요)">PUSH</span>
+                      : <span className="badge" style={{ background: 'rgba(96,165,250,.15)', color: '#93c5fd' }} title="엣지가 중앙으로 폴링해 잡 인출">폴링</span>}
+                  </> : <span className="muted">직접</span>}</td>}
+                  {showCorp && <td style={{ minWidth: 100, maxWidth: 150 }}>{e.pending ? <span className="muted">—</span> : cmp.sitesUnreadable ? <span style={{ fontSize: 12, color: 'var(--amber)' }}>못 읽음</span> : <>
+                    <Select className="input" style={{ width: '100%', minWidth: 100, padding: '5px 6px', fontSize: 12 }} value={row?.site?.id || ''} disabled={!row || rowBusy === e.id} aria-label={`${dcName(e.datacenterId)} ${e.service || ''} 데이터센터`} onChange={(ev) => saveSite(e, ev.target.value)}>
+                      <option value="">(미지정)</option>
+                      {sitesOfCorp(cmp.sites, e.datacenterId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </Select>
+                    {row?.siteStale && <div style={{ fontSize: 11, color: 'var(--amber)' }}>저장된 연결이 풀림 — 다시 고르세요</div>}
+                  </>}</td>}
+                  {showCorp && <td style={{ whiteSpace: 'normal', minWidth: 118 }}>{stt ? <span className={`badge ${stt.color}`} style={{ whiteSpace: 'normal' }}>{stt.text}</span> : <span className="muted">—</span>}
+                    {over && <div style={{ fontSize: 11, marginTop: 3, color: 'var(--red)' }}>{over}</div>}</td>}
+                  {isEdge && <td style={{ whiteSpace: 'normal', minWidth: 160 }} className="muted">{centralPlaceText(viewOf.get(e.id), !!centralView)}</td>}
+                  <td>{e.enabled ? <span className="badge green">포함</span> : <span className="badge gray">제외</span>}</td>
+                  <td style={{ fontSize: 12, whiteSpace: 'normal', minWidth: 200 }}>{e.pending ? <span className="muted">{lastScanText(e.lastRun)}</span> : fmtRun(e.lastRun)}
+                    {q && <div style={{ fontSize: 11, marginTop: 3, color: `var(--${q.tone === 'blue' ? 'accent' : q.tone})` }}>{q.text}</div>}</td>
+                  <td className="right idr-act"><span className="flex gap" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4 }}>
+                    {e.pending ? (e.pending.state === 'edge-only'
+                      ? <button className="login-btn" style={{ ...small, flex: 'none' }} disabled={!e.pending.approvable} title={e.pending.approvable ? '법인과 데이터센터를 정해 승인합니다' : '스캔할 주소가 없는 대역입니다'} onClick={() => setPlace(e.pending)}>승인</button>
+                      : <span className="muted" style={{ fontSize: 11, whiteSpace: 'normal' }}>개별 토큰을 먼저 발급하세요</span>)
+                      : corp && showCorp ? <>
+                        {!gone && <button className="logout-btn" style={small} disabled={!!block || rowBusy === e.id} title={block || '담당 엣지에 이 대역을 지금 스캔하라고 요청합니다 — 대역 번호만 보내고 계정은 엣지 것을 씁니다'} onClick={() => askScan(e)}>스캔 요청</button>}
+                        {row && !gone && row.central.placeBy !== 'preset' && row.edge.length > 0 && <button className="logout-btn" style={small} disabled={rowBusy === e.id} title="이 대역의 법인을 고칩니다. 대역 · 계정은 법인 포탈에서 고칩니다" onClick={() => setPlace(row)}>법인 고침</button>}
+                        {gone && (confirmGone === e.id
+                          ? <><button className="logout-btn" style={{ ...small, color: 'var(--red)' }} disabled={rowBusy === e.id} onClick={() => removeGone(e)}>지우기 확인</button><button className="logout-btn" style={small} onClick={() => setConfirmGone('')}>그대로 둠</button></>
+                          : <button className="logout-btn" style={{ ...small, color: 'var(--red)' }} title="중앙 항목만 지웁니다 — 이 대역에서 찾은 서버와 이력은 그대로이고, 서버의 법인은 엣지가 붙인 값으로 돌아갑니다" onClick={() => setConfirmGone(e.id)}>확인하고 지움</button>)}
+                      </> : <>
+                        <button className="logout-btn" style={small} disabled={busy || st.running || corp} onClick={() => onScan(e)} title={corp ? CORP_LOCK : '이 서비스 대역만 지금 스캔'}>스캔</button>
+                        <button className="logout-btn" style={small} disabled={busy || corp} title={corp ? CORP_LOCK : (e.handover && e.handover.state !== 'failed' ? '전환 중인 대역입니다 — 고쳐서 저장하면 전환이 취소됩니다' : undefined)} onClick={() => onEdit(e)}>수정</button>
+                        <button className="logout-btn" style={{ ...small, color: 'var(--red)' }} disabled={busy || corp} title={corp ? CORP_LOCK : undefined} onClick={() => onDelete(e)}>삭제</button>
+                      </>}
+                  </span></td>
+                </tr>
+              );
+            })}
           </tbody>
         </STable>
       </div>

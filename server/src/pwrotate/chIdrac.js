@@ -12,6 +12,7 @@
  *    둘 중 하나면 'lockout'(멈춤 — 시도 기록에 넣지 않는다 · 검증이면 '검증 대기'). 다른 곳에서 걸어 둔 차단을 문구 없이 401 로만 답하는 장비는 가르지 못한다(남은 한계).
  */
 import { bmcFetch } from '../idrac/redfish.js';
+import { neverSent } from '../util/notSent.js';
 
 const T_MS = 20_000;
 const MAX_ACCOUNTS = 32;
@@ -30,7 +31,9 @@ export function lockSign(r) {
   return /locked|lockout|blocked|penalty|too many/i.test(text);
 }
 
-const baseOf = (t) => { let b = String(t.host || '').trim(); if (!/^https?:\/\//.test(b)) b = `https://${b}`; return b.replace(/\/$/, ''); };
+const baseOf = (t) => { let b = String(t.host || '').trim().slice(0, 2048); if (!/^https?:\/\//i.test(b)) b = `https://${b}`; return b.replace(/\/$/, ''); };
+/** 평문(http://)으로 등록된 대상인가 — 이 통로는 후보 값(Basic) · 새 값(PATCH 본문)을 TLS 로만 보낸다(v3.116 점검 C2: 예전에는 등록값의 스킴을 그대로 썼다). */
+export const isPlainHttp = (t) => !/^https:\/\//i.test(baseOf(t));
 const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`, 'utf8').toString('base64')}`;
 const sig = (signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(T_MS)]) : AbortSignal.timeout(T_MS));
 
@@ -42,6 +45,7 @@ function loginOf(e) {
 
 export function createIdracChannel({ _fetch = bmcFetch } = {}) {
   const call = async (t, auth, method, path, body, signal, extra = {}) => {
+    if (isPlainHttp(t)) throw Object.assign(new Error('평문 주소로는 보내지 않습니다'), { code: 'PW_PLAIN_HTTP' });   // 이중 방어 — open 이 먼저 막는다
     const res = await _fetch(`${baseOf(t)}${path}`, {
       method, signal: sig(signal),
       headers: { Authorization: auth, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra },
@@ -61,12 +65,14 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
     return lockSign(r) || n >= BLOCK_AFTER ? 'lockout' : 'reject';
   };
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onSecret } = {}) => {
     if (!DEV_ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
+    if (isPlainHttp(t)) return { login: 'error' };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)
     const cred = { auth: basic(account, password) };
     let list;
-    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); }
-    catch (e) { return { login: loginOf(e) }; }
+    // 요청마다 비밀번호를 싣는다 — 연결이 되지 않은 것이 분명한 오류가 아니면 보낸 것이다(거부하면서 끊는 장비가 있다)
+    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); onSecret?.(); }
+    catch (e) { if (!neverSent(e)) onSecret?.(); return { login: loginOf(e) }; }
     if (list.status === 401) return { login: on401(t, list) };
     if (lockSign(list)) return { login: 'lockout' };
     if (list.status !== 200 || !Array.isArray(list.json?.Members)) return { login: 'error' };
@@ -115,7 +121,7 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
   };
 
   return {
-    kind: 'idrac', errorKinds: {}, open,
+    kind: 'idrac', errorKinds: {}, tellsSecret: true, open,
     async validate(t, account, password, o) { const r = await open(t, account, password, o); return r.login; },
   };
 }

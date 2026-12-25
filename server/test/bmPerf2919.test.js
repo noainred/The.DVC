@@ -27,7 +27,7 @@ const PREV_CFG = process.env.CONFIG_DIR;
 process.env.CONFIG_DIR = CFG;
 test.after(() => {
   if (PREV_CFG === undefined) delete process.env.CONFIG_DIR; else process.env.CONFIG_DIR = PREV_CFG;
-  fs.rmSync(CFG, { recursive: true, force: true });
+  try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const SRC_DIR = path.join(import.meta.dirname, '../src');
@@ -424,7 +424,7 @@ test('⑨ 실제 라우터 — /api/tools/bm-usage/perf/:key 없는 키는 범�
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, CONFIG_DIR: dir, AUTH_ENABLED: 'false' }, encoding: 'utf8', cwd: path.resolve(SRC_DIR, '..'), timeout: 180_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, r.stderr.slice(-1500));
   const o = JSON.parse(r.stdout.split('\n').find((l) => l.startsWith('@@')).slice(2));
   for (const k of ['scoped', 'full']) {

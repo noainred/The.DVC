@@ -6,21 +6,23 @@ import { STable } from '../../../components/STable.jsx';
 import { Modal } from '../../../components/Modal.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { LEDGER_PHASE, fmtTs, ledgerTone } from './pwText.js';
+import { LEDGER_PHASE, fmtTs, histLabel, ledgerTone } from './pwText.js';
 import { saveBlob } from '../../../util/saveBlob.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값', dropped: '버린 예정 값' };
-const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'viewed-dropped': '버린 예정 값 열람', 'reverify-reject': '재검증에서 현재 값이 거부됨' };
 const DROPPED = ['manual-unchanged', 'reverted', 'unchanged', 'closed'];
 
 const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/json' }), name);
 
-function RevealModal({ row, status, onClose }) {
+// 열람 창의 첫 칸 — 값이 있는 첫 칸(현재 → 이전 → 변경 예정). 예전에는 늘 '현재 값' 이라, 현재 값이 없는 줄은 열기 버튼이 잠긴 채 열렸다.
+const firstWhich = (row) => (row.hasCurrent ? 'cur' : row.hasPrevious ? 'prev' : row.hasPlan ? 'plan' : 'cur');
+
+function RevealModal({ row, status, opNames, onClose }) {
   const [otp, setOtp] = useState('');
-  const [which, setWhich] = useState('cur');
-  const whichRef = useRef('cur');
+  const [which, setWhich] = useState(() => firstWhich(row));
+  const whichRef = useRef(which);
   const [value, setValue] = useState(null);
   const [left, setLeft] = useState(0);
   const [hist, setHist] = useState(null);
@@ -86,7 +88,7 @@ function RevealModal({ row, status, onClose }) {
           {hist == null ? <div className="muted">읽는 중…</div> : hist.error ? <div className="error-box">{hist.error}</div> : !hist.length ? <div className="muted">이력이 없습니다.</div> : (
             <STable minWidth={420} limit={100}>
               <thead><tr><th>시각</th><th>일</th><th>누가</th><th>회차</th></tr></thead>
-              <tbody>{hist.map((h) => <tr key={h.id}><td data-sort={h.ts}>{fmtTs(h.ts)}</td><td>{HIST_EVENT[h.event] || h.event}</td><td>{h.by || '—'}</td><td style={{ overflowWrap: 'anywhere' }}>{h.opId || '—'}</td></tr>)}</tbody>
+              <tbody>{hist.map((h) => <tr key={h.id}><td data-sort={h.ts}>{fmtTs(h.ts)}</td><td title={h.event}>{histLabel(h.event)}</td><td>{h.by || '—'}</td><td style={{ overflowWrap: 'anywhere' }} title={h.opId || ''}>{h.opId ? (opNames?.get(h.opId) || h.opId) : '—'}</td></tr>)}</tbody>
             </STable>
           )}
         </div>
@@ -142,6 +144,7 @@ export default function PwLedger({ status }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={err} />
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         <Kpi label="전체(서버 · 계정)" value={rows.length.toLocaleString()} onClick={() => setPhase('')} on={!phase} />
         <Kpi label="검증됨" value={n('verified').toLocaleString()} tone="green" onClick={() => setPhase(phase === 'verified' ? '' : 'verified')} on={phase === 'verified'} />
@@ -163,7 +166,7 @@ export default function PwLedger({ status }) {
             {facets.shown.map((r) => (
               <tr key={`${r.key}|${r.account}`}>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.name || r.key}</td><td>{r.ip || '—'}</td><td>{r.corpName || r.corp || '—'}</td><td>{labels.kind[r.kind] || r.kind || '—'}</td><td>{r.account}</td>
-                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge>{r.stale ? <span title="재검증에서 원장의 현재 값이 거부됐습니다 — 변경 뒤 값이 다시 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다."> <Badge tone="red">재검증 거부</Badge></span> : null}</td>
+                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge>{r.stale ? <span title="재검증에서 원장의 현재 값이 거부됐습니다 — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다."> <Badge tone="red">재검증 거부</Badge></span> : null}</td>
                 <td>{r.hasCurrent ? '있음' : '—'}</td><td>{r.hasPrevious ? '있음' : '—'}</td><td>{r.hasPlan ? `있음${names.get(r.planOp) ? ` · ${names.get(r.planOp)}` : ''}` : '—'}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.campaign || '—'}</td>
                 <td data-sort={r.changedAt ?? ''}>{fmtTs(r.changedAt)}</td><td data-sort={r.verifiedAt ?? ''}>{fmtTs(r.verifiedAt)}</td>
@@ -198,7 +201,7 @@ export default function PwLedger({ status }) {
         </div>
       </div>
       <ActMsg msg={act.msg} />
-      {open ? <RevealModal row={open} status={status} onClose={() => setOpen(null)} /> : null}
+      {open ? <RevealModal row={open} status={status} opNames={names} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }

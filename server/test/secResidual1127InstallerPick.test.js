@@ -84,10 +84,10 @@ test('웹에서 바꾼 패키지 저장 경로(패키지 받기가 쓰는 곳)�
     const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-out-'));
     const outside = put(OUT, inst('3.0.0'), 0);
     assert.equal(dep.resolveInstaller(outside), null);
-    fs.rmSync(OUT, { recursive: true, force: true });
+    try { fs.rmSync(OUT, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   } finally {
     ps.savePackageSettings({ dir: '' });
-    fs.rmSync(WEB, { recursive: true, force: true });
+    try { fs.rmSync(WEB, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -191,7 +191,7 @@ test('반증 3회차 nit(5 · 7) — 자동 선택도 실경로로 판단: 이�
     assert.equal(pickName(), inst(N1), '링크 이름(중앙 판)이 아니라 실파일 판(낮음)으로 줄을 세운다');
   } finally {
     clear(PKG);
-    fs.rmSync(OUT, { recursive: true, force: true });
+    try { fs.rmSync(OUT, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -206,7 +206,7 @@ test('반증 3회차 nit(7) — 별칭이 먼저 훑여도 돌려주는 경로�
     assert.equal(dep.installerInfo().name, inst(CUR));
   } finally {
     ps.savePackageSettings({ dir: '' });
-    fs.rmSync(WEB, { recursive: true, force: true });
+    try { fs.rmSync(WEB, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
     clear(PKG);
   }
 });
@@ -427,7 +427,7 @@ test('대량 배포 — 낮은 판으로 진행한 행은 행마다 감사 기�
   bulk._resetForTest();
 });
 
-test.after(() => { fs.rmSync(PKG, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(PKG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // 반증 4회차 nit(3 — 변이 재현): 관련 시험 116건이 아래 세 변이를 모두 통과했다 — 각 변이를 죽이는 입력을 고정한다.
 test('반증 4회차 nit(3) ① — 설치 패키지 이름의 디렉터리는 고르지 않는다(realInstaller 의 일반 파일 확인)', () => {
@@ -541,7 +541,7 @@ test('반증 5회차 nit(N4) — 지정 경로를 쓸 수 없으면 \'경로를 
     assert.match(dep.INSTALLER_RULE_TEXT, /링크 이름과 실파일이 모두/);
   } finally {
     clear(PKG);
-    fs.rmSync(OUT, { recursive: true, force: true });
+    try { fs.rmSync(OUT, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

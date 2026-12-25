@@ -277,7 +277,7 @@ test('R3-2 내려간 길의 실행 줄 — 없으면 만든다 · 우리 것이 
         }
         if (kind.startsWith('남의 것')) assert.equal(fs.statSync(dir).mode & 0o777, 0o777, '남의 폴더를 바꾸지 않는다');
         if (kind === '링크') assert.deepEqual(fs.readdirSync(`${dir}-side`), []);
-      } finally { for (const p of [dir, `${dir}-side`]) fs.rmSync(p, { recursive: true, force: true }); }
+      } finally { for (const p of [dir, `${dir}-side`]) try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
   }
 });
@@ -297,7 +297,7 @@ test('R3-3 먼저 만드는 길 — 0777 폴더 안에 cmd.out 이 폴더 · 바
         assert.equal(lstatKind(o.out), 'file'); assert.equal(fs.readFileSync(o.out, 'utf8'), 'REAL\n');
         if (kind === 'linkFile') assert.equal(fs.readFileSync(outside, 'utf8'), 'OUTSIDE', '링크 너머 파일은 그대로');
         if (kind === 'linkDir') assert.equal(fs.readFileSync(path.join(outside, 'keep'), 'utf8'), 'OUTSIDE', '링크 너머 폴더는 그대로');
-      } finally { for (const p of [dir, outside]) fs.rmSync(p, { recursive: true, force: true }); }
+      } finally { for (const p of [dir, outside]) try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
   }
 });
@@ -358,7 +358,7 @@ test('R3-2 MakeDirectory 가 게스트에서는 됐는데 응답이 끊김 — �
     assert.match(g.proc().inner, /\{ \[ -d \S+ \] && \[ ! -L \S+ \] && \[ -O \S+ \] && chmod 700 \S+ && rm -rf -- \S+ \S+; \} \|\| mkdir -m 700 /);
     assert.equal(g.log.dirDeletes.length, 1, '우리 것임이 확인된 폴더를 지운다');
     assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith('portal-out-')), [], '게스트에 폴더가 남지 않는다');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('R3-4 막힘은 기본으로 던진다(outputBlocked · guestDiag) — blockedAsResult 만 결과로 받는다', { skip: process.platform !== 'linux', timeout: 30_000 }, async () => {
@@ -375,7 +375,7 @@ test('R3-4 막힘은 기본으로 던진다(outputBlocked · guestDiag) — bloc
     for (const f of ['security/guestLoginScan.js', 'security/guestNetScan.js', 'inventory/osDetect.js', 'search/deepSearch.js']) {
       assert.doesNotMatch(fs.readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8'), /blockedAsResult/, `${f} 는 던지는 기본을 쓴다`);
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('GA12 내려간 길 — 시한 초과여도 돌고 있는 것을 봤으면(우리 폴더) 지운다', { skip: process.platform !== 'linux', timeout: 30_000 }, async () => {
@@ -385,7 +385,7 @@ test('GA12 내려간 길 — 시한 초과여도 돌고 있는 것을 봤으면(
     const r = await quietly(() => GOPS.runGuestScript(g.c, 'vm-1', { username: 'u', password: 'p' }, 'echo ran\n', { timeoutMs: 600, pollMs: 50 }));
     assert.equal(r.ended, false);
     assert.equal(g.log.dirDeletes.length, 1, '실행 중을 봤으면 그 폴더는 우리 것 — 지운다');
-  } finally { await sleep(50); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { await sleep(50); try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ═════════ R3-5 — faillock(실제 sh) ═════════ */
@@ -397,7 +397,7 @@ function runLinux({ files: fsx = {}, replace = {} } = {}) {
   for (const [rel, body] of Object.entries(fsx)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return r.stdout;
 }
 test('R3-5 faillock — 수인 마지막 deny 줄(빈 값 · 이름만 · 틀린 값 줄은 앞의 값을 유지) · PAM 줄의 conf= · PAM 파일끼리 다르면 느슨한 쪽', { skip: process.platform !== 'linux' }, () => {

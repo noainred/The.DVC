@@ -83,6 +83,7 @@ sudo vmware-portal-otp admin --disable
 root 소유 래퍼 `sudo vmware-portal-otp` 가 `portal.env` 의 `SECRETS_KEY` 를 환경으로 넘깁니다(이 래퍼는 `install.sh` 가 만들므로 업그레이드만 받은 설치는
 새 패키지의 `install.sh` 를 다시 실행해야 키를 넘깁니다). 도구가 '키가 포탈과 같은지 확인하지 못했다' 고 거절하면 키 위치를 확인하고,
 키를 정말 잃었으면 `portal.env` 에 `SECRETS_KEY_LOST=true` 를 넣고 한 번 재시작한 뒤(옛 키로 봉인한 장비 비밀번호는 다시 입력) 재등록하고, 끝나면 그 줄을 지웁니다.
+그 줄을 지우기 **전에** iDRAC 등록 · 스캔 대역 · GPU 게스트 수집과 그 엣지 배포 화면도 각각 한 번 저장합니다 — 저장하지 않은 파일에 옛 키의 값이 남으면 비밀번호 일괄 변경이 다시 막힙니다.
 
 ### 1-4. 긴급 해제 — `OTP_ROLE_ENFORCE=false`
 

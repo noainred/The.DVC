@@ -11,9 +11,9 @@
  */
 import { compareVcRegistries, listEdgeVcRegistry, edgeVcRegistryLoadError } from './edgeVcRegistry.js';
 import { collectorDirState } from '../localCollector/assign.js';
-import { getDatacenterAssign, listDatacenters } from '../datacenter/store.js';
+import { getDatacenterAssign, listDatacenters, datacentersLoadError } from '../datacenter/store.js';
 import { listEdgeVcDefaults, edgeVcDefaultsLoadError } from './edgeVcDefaults.js';
-import { loadCollectors } from '../collector/registry.js';
+import { loadCollectors, registryLoadError } from '../collector/registry.js';
 // 수집 서버의 사용자 매칭은 insights/analysisServers.js collectorDcMaps().manual 과 같은 판정(resolvePickedDc 하나) — 그 모듈은 store.js 를 import 해
 //   store.js → vcPrep.js 와 순환이 생기므로(arch2579 ②-b) 판정 함수만 직접 쓴다.
 import { resolvePickedDc } from '../collector/datacenterMatch.js';
@@ -36,7 +36,7 @@ export function localCollectorAgent() { try { const st = collectorDirState(); re
 export function corpMaps() {
   const corpOf = new Map(); const edgeCorp = new Map();
   const add = (agent, dc) => { const a = lc(agent); const d = lc(dc); if (!a || !d) return; if (!edgeCorp.has(a)) edgeCorp.set(a, new Set()); edgeCorp.get(a).add(d); };
-  try { for (const [k, v] of Object.entries(getDatacenterAssign() || {})) if (v) corpOf.set(String(k).trim(), lc(v)); } catch { return { corpOf: new Map(), edgeCorp: new Map() }; }
+  try { for (const [k, v] of Object.entries(getDatacenterAssign() || {})) if (v) corpOf.set(String(k).trim(), lc(v)); } catch { return { corpOf: new Map(), edgeCorp: new Map(), edgeCorpUnread: true }; }
   try { if (!edgeVcDefaultsLoadError()) for (const d of listEdgeVcDefaults()) if (d && d.agent) add(d.agent, d.datacenterId); } catch { /* 이 원천만 빈다 */ }
   try {
     // 반증 3차-1: 관리자가 정한 매칭(manual)만 — '이름 맞춤'(map)은 엣지 자기등록 본문의 datacenter 값으로 채워져 엣지가 스스로 법인을 얻었다.
@@ -53,7 +53,9 @@ export function corpMaps() {
       if (nameCount.get(lc(c.name)) === 1) add(c.name, dc);
     }
   } catch { /* 이 원천만 빈다 */ }
-  return { corpOf, edgeCorp };
+  // v3.127 반증 2차-2: '정해 둔 법인이 없다' 와 '못 읽었다' 는 다르다 — iDRAC 대역은 없으면 승인 대기 · 법인 미지정으로 가르므로 못 읽음을 따로 말한다.
+  let edgeCorpUnread = false; try { edgeCorpUnread = !!(edgeVcDefaultsLoadError() || registryLoadError() || datacentersLoadError()); } catch { edgeCorpUnread = true; }
+  return { corpOf, edgeCorp, edgeCorpUnread };
 }
 
 /**

@@ -1,6 +1,6 @@
 // 결정 D4 2단계: 장비 → 데이터센터(물리) 연결 카드(DeviceSiteCard.jsx)의 순수 판정 · 문구. 시험은 deviceSiteText.test.js.
 
-export const DEVICE_KIND_LABEL = Object.freeze({ storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU' });
+export const DEVICE_KIND_LABEL = Object.freeze({ storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU', idracrange: 'iDRAC 스캔 대역' });
 
 /** 그 법인의 사이트(대소문자 무시 — 서버 sameCorp 와 같은 기준). 법인이 없으면 빈 목록. */
 export function sitesOfCorp(sites, corp) {
@@ -54,4 +54,18 @@ export function sitesByCorp(sites) {
  */
 export function dirtyEntries(dirty, data) {
   return Object.entries(dirty || {}).filter(([k, v]) => (data?.siteAssign?.[k] || '') !== v || (!v && data?.stale?.[k] != null));
+}
+
+/**
+ * 발견 D5: 등록 폼 — 장비 저장이 끝난 뒤 고른 데이터센터를 저장한다. siteId null(손대지 않음)이면 부르지 않는다.
+ * @param {(url:string, body:object)=>Promise<object>} put putJson
+ * @returns {Promise<string>} 사용자가 볼 문구('' = 부르지 않음 · 잘 됨) — 실패 · 건너뜀만 말한다
+ */
+export async function saveDeviceSiteAfter(put, kind, id, siteId) {
+  if (siteId == null || !id) return '';
+  const r = await put('/admin/datacenters/device-site-assign', { entries: [{ kind, id: String(id), siteId: String(siteId) }] })
+    .catch((e) => ({ ok: false, reason: e?.message || '저장 실패' }));
+  // 잘 됐으면(바뀜 · 같은 값) 말하지 않는다 — 문구가 나오면 사용자가 봐야 할 것(실패 · 건너뜀)이다. 장비 저장은 이미 끝났다.
+  if (r && r.ok && !(r.unknownDevice || r.unknownSite || r.noCorp || r.corpMismatch || r.malformed)) return '';
+  return `장비는 저장했습니다. 데이터센터 연결은 — ${deviceSiteSaveText(r)}`;
 }

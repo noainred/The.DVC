@@ -53,7 +53,7 @@ test('M-1(22회차 반증 반영) — env 가 빠진 재시작: 키를 만들지
       r.loadRegistry(); const up = r.updateVcenter('vc-b', { name: 'B3', host: 'https://10.0.0.2', username: 'u', password: 'NewPw-3!' });
       console.log(JSON.stringify({ ok: up.ok }));`, { SECRETS_KEY_LOST: 'true' });
     assert.equal(lost.ok, true); assert.ok(fs.existsSync(path.join(d, 'secrets-key')), 'SECRETS_KEY_LOST 면 새 키');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('M-1 · D-9 — 평문 설치의 이름에 enc$1$ 글자가 있어도 봉인 흔적으로 보지 않는다(암호화 켜기가 막히지 않음)', () => {
@@ -64,7 +64,7 @@ test('M-1 · D-9 — 평문 설치의 이름에 enc$1$ 글자가 있어도 봉�
       let ok = true; try { v.saveSecretsPolicy({ mode: 'encrypted', level: 2 }); } catch (e) { ok = e.code || e.message; }
       console.log(JSON.stringify({ ok, key: (await import('node:fs')).existsSync(${JSON.stringify(path.join(d, 'secrets-key'))}) }));`);
     assert.equal(out.ok, true, JSON.stringify(out)); assert.equal(out.key, true);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('M-2 — 비밀 칸이 아닌 곳의 봉인 문자열은 열지 않는다', () => {
@@ -78,7 +78,7 @@ test('M-2 — 비밀 칸이 아닌 곳의 봉인 문자열은 열지 않는다',
     assert.equal(out.sealed, true);
     assert.equal(out.name, true, 'name 칸은 열지 않는다'); assert.equal(out.note, true); assert.equal(out.arr, true);
     assert.equal(out.pw, 'S3cr3t-Victim!', '비밀 칸은 그대로 연다');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 const CRED = path.join(HERE, '../src/security/credentialStore.js');
@@ -93,7 +93,7 @@ test('L-1 — 계정 저장이 실패하면(S-07 잠금) 메모리에도 들어�
       console.log(JSON.stringify({ err: !!err, n: c.listCredentials ? c.listCredentials().length : null }));`);
     assert.equal(out.err, true, '잠금이면 저장 실패(전제)');
     if (out.n != null) assert.equal(out.n, 0, '메모리 목록에도 없다(수정 전: 들어가 브로커가 내줬다)');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const src = fs.readFileSync(CRED, 'utf8');
   assert.match(src, /const next = existing \? db\.items\.map\(\(x\) => \(x === existing \? rec : x\)\) : \[\.\.\.db\.items, rec\];\n  persist\(next\);\n  db\.items = next;/);
 });
@@ -111,7 +111,7 @@ test('L-2 · L-3 — 게스트 조사: 계정 · vCenter 가 바뀌면 비밀번
       console.log(JSON.stringify({ moved: raw[0].guestPass, same: raw2[0].guestPass }));`);
     assert.equal(out.moved, '', 'vCenter · 계정이 바뀌면 승계하지 않는다(수정 전: Dom-Pass-1)');
     assert.equal(out.same, 'P2', '같은 계정 · 같은 대상의 빈 칸은 기존 유지');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const src = fs.readFileSync(GSCAN, 'utf8');
   assert.match(src, /writeList\(next\);   \/\/ 21회차 L-3: 실패면 던진다\(메모리 불변\)\n  cache = next;/);
 });
@@ -178,5 +178,5 @@ test('22회차 반증 D-1 · D-10 · D-11 · D-12 — 공백 경로 인자 · �
     assert.equal(out.need, null); assert.equal(out.same, true);
     assert.equal(out.otherSid, false, '다른 세션은 기억을 쓰지 못한다'); assert.equal(out.otherPurpose, false, '다른 동작도');
     assert.equal(out.selfTrim, true, '앞뒤 공백 인자도 본인');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

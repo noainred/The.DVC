@@ -34,7 +34,7 @@ before(async () => {
   E = await import('../src/central/bmUsageEdgePull.js');
   PH = await import('../src/bmusage/maint/partfaultHold.js');
 });
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const loc = (ms) => S.fmtLocal('Asia/Seoul', ms).replace(' ', 'T');
 const sched = () => ({ kind: 'once', start: loc(T0 - 30 * MIN), end: loc(T0 + 20 * HOUR) });
 

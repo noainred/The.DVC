@@ -19,7 +19,7 @@ process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.SSH_HOSTKEY_POLICY = 'observe';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const VAULT = await import('../src/security/secretVault.js');
 VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 });
@@ -77,7 +77,7 @@ test('② 잠든 승인은 OTP 없는 되돌리기로 되살지 않는다 — �
   assert.equal(BM.inheritActive(byId(s.id)), false, '되돌려도 승인은 살아나지 않는다');
   assert.ok(byId(s.id).inherit, '표지는 남는다(화면 ‘승인 대기(…바뀜)’)');
   const r = resolved(s);
-  assert.notEqual(r.password, 'B-pw'); assert.equal(r.authErrorCode, 'not-configured');
+  assert.notEqual(r.password, 'B-pw'); assert.equal(r.authErrorCode, 'inherit-pending', '걸린 계정은 있고 승인이 죽었다 — ‘계정 없음’ 이 아니다');
   const n0 = SSHD.st.seen.length;
   await collectServer(r);
   assert.equal(SSHD.st.seen.length, n0, 'B 의 비밀번호도 빈 비밀번호도 보내지 않는다');

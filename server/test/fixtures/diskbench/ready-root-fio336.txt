@@ -1,0 +1,54 @@
+##BR 1
+##BR os Linux
+##BR py 3.13.18
+##BR fio fio-3.36
+##BR file /usr/local/sbin/dvc-disk-bench d73c7f4887c1b37861168de48385aeffe3ca6a91fa16f9a215266d134f38c0c6 0:0:755
+##BR file /usr/local/libexec/dvc/dvc_disk_bench.py 924c2bf70256bb699455212c191a4bbae0a4581e31388b8d5d736acaa0300362 0:0:644
+##BR dir /usr/local/libexec/dvc 0:0:755
+##BR dir /usr/local/libexec 0:0:755
+##BR dir /usr/local/sbin 0:0:755
+##BR dir /usr/local 0:0:755
+##BR sudo quick ok
+##BR sudo read ok
+##BR sudo write ok
+##BR running no
+##BR conf ok
+##BR wsize 1
+##BR wdir /srv/bench ok vda 270553174016 62405324800
+##BR left /srv/bench 0
+NAME="zram0" MODEL="" SIZE="0" ROTA="0" TRAN=""
+NAME="vda" MODEL="" SIZE="274877906944" ROTA="1" TRAN="virtio"
+NAME="vdb" MODEL="" SIZE="10432512" ROTA="1" TRAN="virtio"
+NAME="vdc" MODEL="" SIZE="359460864" ROTA="1" TRAN="virtio"
+NAME="vdd" MODEL="" SIZE="55595008" ROTA="1" TRAN="virtio"
+NAME="vde" MODEL="" SIZE="925696" ROTA="1" TRAN="virtio"
+NAME="vdf" MODEL="" SIZE="9326592" ROTA="1" TRAN="virtio"
+NAME="vdg" MODEL="" SIZE="10432512" ROTA="1" TRAN="virtio"
+NAME="vdh" MODEL="" SIZE="10432512" ROTA="1" TRAN="virtio"
+##BR disk vda 
+##BR disk vdb small
+##BR disk vdc small
+##BR disk vdd small
+##BR disk vde small
+##BR disk vdf small
+##BR disk vdg small
+##BR disk vdh small
+##BR osdisk vda
+##BR busy loop0 0
+##BR busy vda 0
+##BR busy loop3 0
+##BR busy vdd 0
+##BR busy loop4 0
+##BR busy vdg 0
+##BR busy loop7 0
+##BR busy loop2 0
+##BR busy vdc 0
+##BR busy zram0 0
+##BR busy vdf 0
+##BR busy loop6 0
+##BR busy vdh 0
+##BR busy loop1 0
+##BR busy vdb 0
+##BR busy vde 0
+##BR busy loop5 0
+##BR end

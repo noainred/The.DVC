@@ -24,6 +24,7 @@ import MapView from './bmFolders/MapView.jsx';
 import EdgeView from './bmFolders/EdgeView.jsx'; // v2.996: 엣지 포탈 화면
 import { canMove, moveTargets, movedPath, followSel, moveNote } from './bmFolders/folderMove.js'; // v2.997: 폴더 옮기기
 import { useNarrowScreen } from '../../components/useNarrowScreen.js';
+import { FAULT_REASON } from './svcInventoryText.js';   // 장애를 모르는 까닭(꺼짐 · 기록 없음 · 못 읽음)
 import { storeUnreadNote } from '../loadErrorText.js';   // 화면 반증 11c: 읽기 오류면 손상 · 초기화 안내를 하지 않는다
 import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx';
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
@@ -207,7 +208,7 @@ export default function BmFolders() {
           {d.at ? `서버 목록 읽은 시각 ${new Date(d.at).toLocaleTimeString()}. ` : ''}
           {d.scoped ? '범위가 지정된 계정이라 자기 법인 서버만 보이고 서비스 태그 · 엣지 이름은 싣지 않습니다. ' : ''}
           {d.settings?.autoRules ? `자동 규칙이 켜져 있습니다(규칙 ${(d.rules || []).length}개 — 손 등록이 먼저). ` : `자동 규칙은 꺼져 있습니다${(d.rules || []).length ? `(저장된 규칙 ${d.rules.length}개는 적용되지 않음)` : ''}. `}
-          {d.faultsMeta && d.faultsMeta.available === false ? '부품 장애를 읽지 못해 장애 칸은 ‘—’ 입니다. ' : ''}
+          {d.faultsMeta && d.faultsMeta.available === false ? `${FAULT_REASON[d.faultsMeta.reason] || FAULT_REASON.unreadable} — 장애 칸은 ‘—’ 입니다. ` : ''}
           {!d.canWrite ? '조회 전용 계정입니다.' : ''}
         </div>
       </div>
@@ -274,7 +275,7 @@ export default function BmFolders() {
               <div className="card" style={{ minWidth: 0 }}>
                 <div className="flex wrap gap" style={{ padding: '10px 14px', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
                   <Crumb sel={sel} corpName={corpName} />
-                  {svcLink ? <a className="badge blue" href="#/tools/svc-inventory" title={`서비스 인벤토리의 물리서버 폴더 규칙 ‘${pathText(svcLink.prefix)}’ → 이 폴더 서버는 그 서비스의 구성원입니다(고정 · 판정 순서에 따라 다를 수 있음)`} style={{ textDecoration: 'none' }}>서비스: {svcLink.service}</a> : null}
+                  {svcLink ? <span className="badge blue" title={`접어 둔 앞 서비스 인벤토리의 물리서버 폴더 규칙 ‘${pathText(svcLink.prefix)}’ → 이 폴더 서버는 그 서비스의 구성원입니다(고정 · 판정 순서에 따라 다를 수 있음)`}>서비스: {svcLink.service}</span> : null}
                   <span style={{ flex: 1 }} />
                   {writable && sel.type === 'folder' ? (
                     <>
@@ -400,7 +401,7 @@ export default function BmFolders() {
           )}
         </div>
       </div>
-      {panelRow ? <BmDrawer r={panelRow} rows={drawerRows} corps={corps} corpName={corpName} scoped={!!d.scoped} op={op} busy={busy} onClose={() => setPanel('')} onMove={setPanel} note={note} admin={!!d.admin} gen={`${d.rev ?? ''}:${d.at ?? ''}`} onChanged={() => load()}  healthRules={d.check?.health?.rules ? { ...d.check.health.rules, min: d.check.health.min || null } : null} /> : null}
+      {panelRow ? <BmDrawer r={panelRow} rows={drawerRows} corps={corps} corpName={corpName} scoped={!!d.scoped} op={op} busy={busy} onClose={() => setPanel('')} onMove={setPanel} note={note} admin={!!d.admin} gen={`${d.rev ?? ''}:${d.at ?? ''}`} onChanged={() => load()}  healthRules={d.check?.health?.rules ? { ...d.check.health.rules, min: d.check.health.min || null } : null} faultsMeta={d.faultsMeta || null} /> : null}
       {ledger ? <AssetLedger meta={d.check?.assets} onClose={() => setLedger(false)} onChanged={() => load()} /> : null}
       {advLedger ? <AdvisoryLedger meta={d.check?.advisories} models={[...new Set((d.servers || []).filter((x) => x.kind === 'bm' && x.model).map((x) => String(x.model)))].slice(0, 500)} onClose={() => setAdvLedger(false)} onChanged={() => load()} /> : null}
       {powerCfg ? <RemotePowerSettings onClose={() => setPowerCfg(false)} /> : null}
@@ -549,7 +550,7 @@ function FolderForms({ form, setForm, fv, setFv, sel, op, busy, corps, corpName,
           폴더 ‘{pathText(sel.path)}’ 와(과) 하위 폴더를 지웁니다. 손 등록한 서버 <b>{folderN}</b>대는 지워지지 않고 <b>(미분류)</b>로 돌아갑니다
           {extra ? ` · 목록에 없는 등록(보류 · 없어짐 · 옛 키) ${extra}개는 함께 지워집니다` : ''}
           {ruleN ? ` · 자동 규칙으로 들어온 ${ruleN}대는 그 규칙(이 법인 규칙)과 함께 빠집니다 — 전 법인 규칙이 이 경로를 가리키면 폴더가 다시 생길 수 있습니다` : ''}.
-          {svcRuleN ? ` 서비스 인벤토리의 물리서버 폴더 규칙 ${svcRuleN}개가 이 경로를 가리킵니다 — 그 규칙은 지우지 않으니 서비스 인벤토리 › 설정 › 소속 규칙에서 정리하십시오.` : ''}
+          {svcRuleN ? ` 접어 둔 앞 서비스 인벤토리의 물리서버 폴더 규칙 ${svcRuleN}개가 이 경로를 가리킵니다 — 그 규칙은 지우지 않으며, 지금의 서비스 인벤토리 화면에는 영향이 없습니다.` : ''}
         </span>
         <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy} onClick={async () => {
           const r = await op({ op: 'folder.remove', corp: sel.corp, path: sel.path, expect: regs }, (x) => removeNote(pathText(sel.path), x));

@@ -2,6 +2,8 @@
  * sshAccessText.js — 설정 › 보안 › 서버 접속(SSH · Windows) 화면의 문구 · 표시 도우미(순수 — React · api.js 를 import 하지 않는다: vitest node 환경).
  * 판정(이 서버에 이 키를 쓸 수 있는가 · 키 점검 등급)은 서버가 한다 — 여기는 서버가 준 값을 글자로 바꾸고 목록을 묶기만 한다.
  */
+import { credGroup } from './keyvault/credNotice.js';
+import { onSide, serverBlock, serverSourceText, serverSplitText, serverRefused } from './serverAccessText.js';
 
 /** 키 점검 등급 → 글자 · 톤. 'unknown' 은 회색(정상도 장애도 아님). */
 export const LEVEL_TEXT = Object.freeze({ bad: '위험', warn: '확인', ok: '정상', unknown: '모름' });
@@ -62,11 +64,25 @@ export const EVENT_TEXT = Object.freeze({
   'assign-clear': '계층 지정 지움',
   'account-stopped': '공통 계정 정지(로그인 거부 · 판정 시한)',
   'account-resumed': '공통 계정 정지 풀림',
+  'account-refused': '공통 계정 거부(계정은 멈추지 않음)',
+  'account-refused-cleared': '공통 계정 거부 기록 지움',
 });
 
 /** 사용 기록 결과 code → 글자. */
+/** 접속하지 않은 까닭(서버 refs.AUTH_ERROR 의 코드 · loginOnce 의 notSent) — 지금은 기록하지 않지만 앞 판이 적은 줄이 남아 있다. 로그인 실패가 아니다(빠진 코드가 있으면 시험이 실패한다). */
+const NOT_SENT = Object.freeze({
+  'account-stopped': '계정 정지', 'account-refused-here': '이 서버가 거부해 멈춤', 'account-probe-unreached': '이번에는 쉼', 'account-login-unknown': '이번에는 쉼', 'same-cred-rejected': '이번에는 쉼', 'same-cred-unreached': '이번에는 쉼', 'account-moved': '계정이 바뀜',
+  'account-corp-stopped': '법인 사용 중지', 'account-state-unreadable': '상태 파일 모름', 'store-unreadable': '키 저장소 모름', 'vault-unreadable': '키볼트 모름', 'kv-unreadable': '키볼트 모름', 'dc-unreadable': '법인 목록 모름',
+  'key-missing': '키 없음', 'key-unreadable': '키를 풀지 못함', 'key-parse': '키를 풀지 못함', 'key-retired': '퇴역 키', 'key-tampered': '키가 포탈 밖에서 바뀜', 'key-folder': '키 폴더 밖', 'key-feature': '키의 기능 밖', 'edge-no-key': '엣지가 수집',
+  'account-missing': '계정 없음', 'account-kind': 'OS 계정 아님', 'account-tampered': '계정이 포탈 밖에서 바뀜', 'account-feature': '계정의 기능 밖', 'account-os': 'OS 다름', 'account-other-corp': '다른 법인 계정', 'account-no-secret': '비밀번호 · 키 없음', 'account-secret-lost': '비밀번호를 풀지 못함', 'kv-account-lost': '계정을 풀지 못함',
+  'winrm-needs-password': 'WinRM 은 비밀번호만', 'split-missing': '이 서버만의 비밀번호 없음', 'vault-value-lost': '비밀번호를 풀지 못함', 'not-configured': '계정 없음', 'no-account': '계정 없음', 'inherit-pending': '승인 대기', 'kind-unapproved': '승인 대기', 'own-feature': '전용 계정의 기능 밖',
+  'kind-missing': '구분 없음', 'kind-off': '키볼트 꺼짐', 'kind-mismatch': '구분과 OS 다름', 'kind-feature': '구분의 기능 밖', 'kind-auth': '구분의 인증 방식 밖',
+});
+/** 기록의 결과 코드가 ‘접속하지 않음’ 인가 — 로그인 실패(붉은색)로 칠하지 않는다. */
+export const isNotSent = (code) => Object.hasOwn(NOT_SENT, code) || ['corp-stopped', 'state-unreadable', 'no-secret', 'auth-unresolved', 'auth-stopped'].includes(code);
 export const USE_CODE_TEXT = Object.freeze({
-  ok: '성공', 'auth-rejected': '로그인 실패', 'auth-stopped': '인증 정지 중', fail: '실패', hostkey: '호스트키 미신뢰', connect: '접속 실패',
+  ...Object.fromEntries(Object.entries(NOT_SENT).map(([k, w]) => [k, `보내지 않음(${w})`])),
+  ok: '성공', 'auth-rejected': '로그인 실패', 'auth-stopped': '인증 정지 중', fail: '실패', hostkey: '호스트키 미신뢰', tls: '인증서 미신뢰', connect: '접속 실패', timeout: '시한 넘음',
   'auth-unresolved': '자격 해석 실패', 'no-secret': '인증 수단 없음', gone: '서버 지워짐', 'corp-stopped': '법인 사용 중지 중', 'state-unreadable': '상태 파일 모름',
 });
 export const UNUSUAL_TEXT = Object.freeze({ 'new-server': '처음 쓰인 서버', 'new-feature': '처음 쓰인 기능' });
@@ -162,20 +178,65 @@ export function sortedCheck(items) {
   return [...(Array.isArray(items) ? items : [])].sort((a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level));
 }
 
+/**
+ * 서버 표의 ‘이 서버만의 비밀번호’ 표지 — 그 비밀번호는 나눌 때의 로그인 이름과 함께 나간다. 공통 계정의 이름을 그 뒤에 바꿨으면(서버가 `accountLogin` = 공통 계정의 지금 이름을 준다) 도움말이 두 이름을 말한다.
+ */
+export function splitLabelOf(s) {
+  const x = serverSplitText(s);
+  if (!x || s.split !== 'own' || !s.accountLogin) return x;
+  return { ...x, title: `비밀번호를 나눌 때의 이름(${s.loginName})으로 로그인하고, 비밀번호는 이 서버만의 것을 씁니다 — 공통 계정의 지금 이름은 ${s.accountLogin} 입니다. 공통 계정의 이름이나 비밀번호를 바꿔도 이 서버는 그대로이고, 쓸 수 있는 기능과 법인 사용 중지는 공통 계정을 따릅니다.` };
+}
+/**
+ * 계정을 바꾸거나 승인하기 전의 경고 — 서버의 `splitOther: { n, names(상한) }`(다른 공통 계정에 묶인 이 서버만의 비밀번호가 있고 로그인 이름이 같은 서버). 없으면 빈 글자.
+ */
+export function splitOtherText(x) {
+  const n = Number(x?.n) || 0; if (n < 1) return '';
+  const names = Array.isArray(x.names) ? x.names : []; const rest = n - names.length;
+  return `이 서버만의 비밀번호가 있는 ${n.toLocaleString()}대는 새 공통 비밀번호로 붙지 못할 수 있습니다${names.length ? `(${names.join(' · ')}${rest > 0 ? ` 외 ${rest.toLocaleString()}대` : ''})` : ''}. 그 비밀번호는 다른 공통 계정에 묶여 있어 이 계정으로는 쓰이지 않습니다. 로그인을 거부한 서버는 그 서버만 멈춥니다. 확인하러 간 다른 서버도 거부하거나 확인할 서버가 없으면 이 계정을 쓰는 서버의 수집이 모두 멈춥니다.`;
+}
+/** 먼저 확인할 서버의 후보 이름 — 위에 든 서버면 표시한다. refused — 거부한 것이 무엇인가(새 비밀번호를 넣는 폼에서는 지금까지의 비밀번호다). */
+export const candidateText = (c, refused = '이 계정을 거부함') => { const why = [c?.splitOther && '이 서버만의 비밀번호 있음', c?.refused && refused].filter(Boolean).join(' · '); return `${c?.name || ''}${why ? ` — ${why}` : ''}`; };
+
 /** 주기 수집 기능 — 서버 표가 ‘이 키는 수집에 허용되지 않음’ 을 가를 때 본다(서버 FEATURE_CATALOG 의 수집 기능 id). */
 export const COLLECT_FEATURES = Object.freeze(['bm-usage', 'bm-storage']);
 
 /**
- * 서버 표 ‘상태’ 칸 — 실제로 접속을 막는 사유를 먼저(서버가 준 값 그대로 · 화면이 폴더 · 기능을 새로 판정하지 않는다).
+ * 그 공통 계정이 멈춰 있어 이 서버에 접속하지 않는가(서버 표 둘이 함께 쓴다 — 한쪽에만 있던 판은 계정 계층의 표가 멈춘 서버를 정상처럼 보였다) — 아니면 null.
+ *   엣지에 맡긴 서버에는 이 포탈이 붙지 않는다(정지와 상관없다) · 이 서버만의 비밀번호로 붙는 서버는 공통 계정의 정지와 상관없다(부르는 쪽이 먼저 가른다) — 그 값이 아직 공통 비밀번호와 같으면 함께 멈춘다(서버의 `heldByAccount`) · WinRM 으로 붙는 서버는 계정에 기본 키가 있어도 WinRM 에는 비밀번호가 나간다.
+ */
+export function accountStopped(s) {
+  if (!s?.accountId || s.agent) return null;
+  const why = s.heldByAccount ? '이 서버에 넣은 비밀번호가 아직 공통 비밀번호와 같아, 공통 계정과 함께 멈춰 있습니다(계정 잠금 방지)' : ''; const go = '‘공통 계정’ 탭에서 까닭을 보고 푸세요.';
+  if (s.keyMode === 'password') return { label: '공통 계정 정지 중', tone: 'bad', title: `${why || '이 서버가 쓰는 공통 계정이 멈춰 있어 접속하지 않습니다(계정 잠금 방지)'} — ${go}` };
+  if (s.via === 'winrm') return { label: '키 · WinRM 정지 중', tone: 'warn', title: why ? `${why} — 멈춘 것은 WinRM 접속이고, SSH 키로 하는 수집은 이 정지와 상관없습니다. ${go}` : `공통 계정이 멈춰 있어 WinRM 으로는 접속하지 않습니다(계정 잠금 방지) — SSH 키로 하는 수집은 이 정지와 상관없습니다. ${go}` };
+  return null;   // 키로만 붙는 서버 — 비밀번호의 정지와 상관없다
+}
+
+/**
+ * 서버 표 ‘상태’ 칸 — 실제로 접속을 막는 사유를 먼저(서버가 준 값 그대로 · 화면이 폴더 · 기능을 새로 판정하지 않는다). accStopped — 그 공통 계정이 멈춰 있다.
+ *   전용 계정을 일부 기능에만 쓰는 서버는 쪽마다 한 번씩 부른다(serverAccessText.js serverSides).
  * @returns {{label:string, tone:'ok'|'warn'|'bad'|'muted', title?:string}}
  */
-export function serverStatus(s, { tampered = [], stop = false } = {}) {
+export function serverStatus(s, o = {}) {
+  if (s.partly && s.source === 'none' && !['broken', 'stopped'].includes(credGroup(s.access?.code))) return serverSourceText(s);   // 물려받을 계정이 없거나 승인 전이다 — ‘인증 수단 없음’ 이 아니라 그렇게 정한 것이다
+  return onSide(statusOf(s, o), s);
+}
+function statusOf(s, { tampered = [], stop = false, accStopped = false } = {}) {
   if (s.accountMissing) return { label: '공통 계정 없음', tone: 'bad' };
   if (s.keyMissing) return { label: '키 없음(삭제됨)', tone: 'bad' };
   if (stop && (s.keyMode === 'pinned' || s.keyMode === 'corp-default')) return { label: '키 사용 중지', tone: 'bad', title: '법인 키 사용 중지 — 이 노드는 이 서버에 키로 접속하지 않습니다.' };
   if (s.keyId && (tampered || []).includes(s.keyId)) return { label: '키가 포탈 밖에서 바뀜', tone: 'bad' };
   if (s.placementIssue) return { label: ISSUE_TEXT[s.placementIssue] || s.placementIssue, tone: 'bad' };
   if (s.keyStatus === 'retired') return { label: '퇴역 키', tone: 'bad' };
+  if (s.refused) return serverRefused(s, accStopped);
+  const cut = accStopped ? accountStopped(s) : null; if (cut && s.heldByAccount) return cut;
+  const own = splitLabelOf(s);   // 이 서버만의 비밀번호로 붙는 서버 — 공통 계정의 비밀번호와 다르다(값이 없으면 접속하지 않는다)
+  if (own?.tone === 'bad') return { label: own.label, tone: own.tone, title: own.title };
+  if (s.keyMode === 'password' && s.vaultIssue) return { label: '비밀번호를 못 읽음', tone: 'bad', title: '키볼트에서 이 서버의 비밀번호를 읽지 못해 접속하지 않습니다 — 설정 › 보안 › 키볼트를 확인하세요.' };
+  const no = serverBlock(s);   // 서버의 판정(정지 · 승인 대기 · 풀지 못함 …) — 붙지 못하는 서버의 칸이 ‘비밀번호’ · ‘인증 수단 없음’ 이었다
+  if (no && credGroup(s.access.code) !== 'none') return { label: no.chip, tone: no.tone, title: no.why };
+  if (own) return { label: own.label, tone: 'warn', title: own.title };
+  if (cut) return cut;
   if (s.keyMode === 'none') return { label: '인증 수단 없음', tone: 'bad' };
   if (s.keyMode === 'password') return { label: '비밀번호', tone: 'warn' };
   if (Array.isArray(s.keyFeatures) && !COLLECT_FEATURES.some((f) => s.keyFeatures.includes(f))) return { label: '수집 기능 미허용', tone: 'warn', title: '이 키의 ‘쓸 수 있는 기능’ 에 베어메탈 사용률 · 스토리지가 없습니다 — 주기 수집이 이 키로 접속하지 않습니다.' };
@@ -193,4 +254,12 @@ export function suggestKeyName(item) {
   const base = `${String(item?.corp || '').slice(0, 20)}-${String(item?.server || 'common').slice(0, 24)}-${String(item?.file || 'key').slice(0, 16)}`;
   const s = base.replace(/[^A-Za-z0-9가-힣._-]/g, '-').replace(/^[^A-Za-z0-9가-힣]+/, '').replace(/-{2,}/g, '-').slice(0, 64);
   return s || 'imported-key';
+}
+
+/** 저장에 성공한 결과 문구의 색 — 따로 할 일(⚠)을 함께 말하면 초록으로 두지 않는다(퇴역한 키라 접속에 쓰지 않는다는 말이 초록이었다). */
+export const doneTone = (text) => (String(text || '').includes('⚠') ? 'warn' : 'ok');
+/** 이미 있던 키의 개인키를 다시 채운 결과 — 입력한 이름 · 폴더 · 기능은 쓰지 않았다고 말한다(서버가 같은 지문을 알아본 것). */
+export function keyRestoredText(key) {
+  const done = `같은 키가 ‘${key?.name || '이름 없음'}’ 으로 이미 있어, 풀지 못하던 개인키만 다시 채웠습니다 — 이름 · 폴더 · 쓸 수 있는 기능은 전에 정한 그대로입니다.`;
+  return key?.status === 'retired' ? `${done} ⚠ 이 키는 퇴역한 키라 접속에 쓰지 않습니다 — 그 서버에 지금 쓰는 키를 지정하거나 새 키를 만들어 등록하세요.` : done;
 }

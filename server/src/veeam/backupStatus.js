@@ -55,6 +55,22 @@ const DAY = 86_400_000;
 export const resultOf = (ve) => String(ve?.lr || ve?.lastResult || '');
 
 /**
+ * Veeam 대조를 안다고 볼 수 있는가 — 판정 하나(Backup 화면 backupRow · 서비스 트리 veeamActualOf). known = 대조가 있다 · absentUnknown = 대조에 없는 VM 이 '없음' 이 아니라 모름이다.
+ *   vcnt = veeamCount 결과 · match = matchToVcenter 결과(쓸 수 있는 결과가 없으면 null).
+ */
+export function veeamKnowledge({ linked, vcnt = null, match = null }) {
+  const known = !!(linked && vcnt && isFin(vcnt.n) && match);
+  // v2.782(점검 K4 B-B3): 서버가 여러 대일 때 한 대라도 첫 수집 전(waiting)이거나 한 번도 성공하지 못했으면(failedNoLast) 그 서버가 맡은 VM 은
+  //   대조 결과에 없다 — 대조에 없는 VM 의 '없음' 은 확정이 아니라 모름이다(나눔도 모름). 맞은 VM 의 수·결과는 사실(하한)이라 그대로 둔다.
+  //   ⚠ 오래된(stale) 서버·실패했지만 마지막 성공이 있는 서버는 넣지 않는다 — 마지막 결과의 VM 목록이 있다.
+  //   결정(76~105 남긴 것 · 2026-11-20) A9: 수집 목록이 상한에서 잘린 결과로 대조했으면(veeamCount truncated) 잘린 쪽의 VM 도 대조에 없다 — 같은 '모름'
+  //   (백업 실행 계획 runStatusOf 와 같은 판단 · '없음' 을 미백업 · 백업 필요 공백(needGap) 같은 장애 쪽 판정에 넣지 않는다).
+  const truncated = known && vcnt.truncated === true;
+  const serversMissing = known && ((Number(vcnt.failedNoLast) || 0) > 0 || (Number(vcnt.waiting) || 0) > 0);
+  return { known, truncated, serversMissing, absentUnknown: serversMissing || truncated };
+}
+
+/**
  * vCenter 한 곳의 행.
  * @param {object} p
  * @param {Array} p.vms               그 vCenter 의 VM(인벤토리)
@@ -69,15 +85,7 @@ export const resultOf = (ve) => String(ve?.lr || ve?.lastResult || '');
  */
 export function backupRow({ vms, linked, vcnt = null, match = null, sc = null, ev = null, runningStale = false, noInventory = false, now = Date.now() }) {
   const list = Array.isArray(vms) ? vms : [];
-  const veeamKnown = !!(linked && vcnt && isFin(vcnt.n) && match);
-  // v2.782(점검 K4 B-B3): 서버가 여러 대일 때 한 대라도 첫 수집 전(waiting)이거나 한 번도 성공하지 못했으면(failedNoLast) 그 서버가 맡은 VM 은
-  //   대조 결과에 없다 — 대조에 없는 VM 의 '없음' 은 확정이 아니라 모름이다(나눔도 모름). 맞은 VM 의 수·결과는 사실(하한)이라 그대로 둔다.
-  //   ⚠ 오래된(stale) 서버·실패했지만 마지막 성공이 있는 서버는 넣지 않는다 — 마지막 결과의 VM 목록이 있다.
-  //   결정(76~105 남긴 것 · 2026-11-20) A9: 수집 목록이 상한에서 잘린 결과로 대조했으면(veeamCount truncated) 잘린 쪽의 VM 도 대조에 없다 — 같은 '모름'
-  //   (백업 실행 계획 runStatusOf 와 같은 판단 · '없음' 을 미백업 · 백업 필요 공백(needGap) 같은 장애 쪽 판정에 넣지 않는다).
-  const truncated = veeamKnown && vcnt.truncated === true;
-  const serversMissing = veeamKnown && ((Number(vcnt.failedNoLast) || 0) > 0 || (Number(vcnt.waiting) || 0) > 0);
-  const absentUnknown = serversMissing || truncated;
+  const { known: veeamKnown, truncated, serversMissing, absentUnknown } = veeamKnowledge({ linked, vcnt, match });
   const snapKnown = !!(sc && isFin(sc.n));
   const known = new Set(list.map((v) => v.id));
   // v2.780: 매칭은 vCenter 전체로 한 결과를 받는다(캐시·별칭 학습을 범위와 무관하게) — 여기서 지금 범위의 VM 만 센다.

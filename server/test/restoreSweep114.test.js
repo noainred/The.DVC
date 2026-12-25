@@ -137,13 +137,14 @@ const ASIS = {
     'rma-agents.json', 'rma-settings.json', 'central-agent-users.json', 'central-agent-gpu-guest.json', 'focusmon-targets.json'],
   '사용자 데이터 — 글 · 이슈 · 표시(되돌리는 것이 복원의 목적)': [
     'board.json', 'notices.json', 'issues.json', 'issue-sprints.json', 'issue-filters.json', 'issue-inbox.json', 'wiki.json', 'wiki-user.json', 'attachments.json', 'backup-marks.json',
-    'service-map-pins.json', 'bm-folders-assign.json', 'release-notes.json', 'bm-perf-annotations.json'],
+    'service-map-pins.json', 'bm-folders-assign.json', 'svc-tree.json', 'release-notes.json', 'bm-perf-annotations.json'],
   '수집 사본 · 캐시 — 다음 수집 · 엣지 push 가 덮는다(수집 · 수신 시각이 함께 실려 지금 값으로 읽히지 않는다)': [
     'agent-results.json', 'central-agent-cvp.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json', 'central-agent-storage.json', 'central-fleet.json', 'central-pdu.json',
     'central-unsupported-servers.json', 'idrac-inventory.json', 'idrac-sensor-cache.json', 'os-inventory.json', 'sanswitch-latest.json', 'storage-latest.json', 'veeam-em-latest.json',
     'veeam-em-vms.json', 'veeam-latest.json', 'veeam-vc-accounts.json', 'veeam-portal-vms.json', 'bareos-policy.json', 'storage-nodeload-ring.json', 'storage-inspect-ring.json',
     'ipam-scan-agents.json', 'ipam-changes.json', 'maintenance-stats.json', 'focusmon-keys.json', 'active-sessions.json',
     'edge-vc-registry.json',   // v3.107 엣지 vCenter 등록 요약(비밀 없음 · 엣지가 5분마다 다시 올린다 — 법인 전환 1단계 대조용)
+    'edge-idrac-ranges.json',   // v3.124 엣지 iDRAC 스캔 대역 요약(비밀 없음 · 엣지가 5분마다 다시 올린다 — 법인 대역 대조용)
     'server-info.json'],   // v3.25 서버 정보 — 마지막 읽은 값(누르면 다시 읽는다 · 비밀 없음)
   '엣지가 받은 중앙 사본 — 다음 pull 이 덮는다': ['bareos-edge-directors.json', 'bm-folders-central.json', 'bmusage-central.json', 'isidu-edge-targets.json', 'maintenance-windows-deployed.json'],
   '작업 로그 · 이력 · 사용 집계 — 표시용(판정 · 실행에 쓰지 않는다)': [
@@ -260,7 +261,7 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
 test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 config 를 싣지 않는 leaf 다', () => {
   const importsOf = (rel) => [...fs.readFileSync(path.join(SRC, rel), 'utf8').matchAll(/^import\s[^;]*?from\s+'([^']+)'|^import\s+'([^']+)'/gm)].map((x) => x[1] || x[2]);
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')),
-    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);
+    ['../util/atomicWrite.js', './keyStoreNow.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);
   // v3.76.0: 엣지 토큰 병합의 '인증한 이름' 판정 — 아무것도 싣지 않는다(시드 이름 판정은 부르는 쪽이 넘긴다)
   assert.deepEqual(importsOf('central/agentClaims.js'), []);
   // v3.60: CVP 설정 백업 가림 낱말 맞춤 — restoreRule → core(순수 · node: 만)
@@ -273,6 +274,9 @@ test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 conf
   assert.deepEqual(importsOf('rma/signing.js').filter((s) => !s.startsWith('node:')), [], 'rma/signing.js 가 다른 모듈을 싣습니다 — 예약 복원이 config 보다 먼저 돌지 못합니다');
   assert.deepEqual(importsOf('bareos/groupRetention.js'), ['./names.js']);
   assert.deepEqual(importsOf('bareos/names.js'), []);
+  // 건너 싣는 것까지 전부(지금 SSH 키 저장소를 읽는 keyStoreNow 는 util/registryCore 를 거친다) — 어느 길로도 config 에 닿지 않는다
+  const seen = new Set(); const walk = (rel) => { if (seen.has(rel)) return; seen.add(rel); for (const i of importsOf(rel)) if (i.startsWith('.')) walk(path.posix.join(path.posix.dirname(rel), i)); }; walk('backup/stagedRestore.js');
+  assert.ok(seen.has('util/registryCore.js') && seen.has('backup/keyStoreNow.js'), '전제'); assert.deepEqual([...seen].filter((f) => /^config(\/|\.js)|(^|\/)config\.js$/.test(f)), []);
 });
 
 /* ══ ② 회귀 ═════════════════════════════════════════════════════════════════════════════════ */
@@ -332,6 +336,9 @@ test('F3 인증 실패 정지는 복원으로 풀리지 않는다(실제 authGua
   assert.deepEqual(m({ b: rec('h2') }, {}), { b: rec('h2') }, '백업에만 있는 정지 — 남긴다(더 닫는 쪽)');
   assert.deepEqual(m({ a: rec('h1', 1) }, { a: rec('h1', 7) }), { a: rec('h1', 7) }, '같은 자격 — 지금 기록(더 늦은 시도 수)');
   assert.deepEqual(m({ a: rec('old') }, { a: rec('new') }), { a: rec('old') }, '다른 자격 — 함께 복원되는 등록부의 자격에 맞는 백업 기록');
+  const at = (addrHash) => ({ ...rec('h1'), ...(addrHash ? { addrHash } : {}) });   // 키볼트 단계 1: 접속처 지문
+  assert.deepEqual([m({ a: at('A') }, { a: at('B') }).a.addrHash, m({ a: at('A') }, { a: { ...at('A'), attempts: 7 } }).a.attempts], ['A', 7], '자격이 같아도 접속처가 다르면 백업 기록(함께 복원되는 등록부의 주소)');
+  assert.deepEqual([m({ a: at('') }, { a: at('B') }).a.addrHash, m({ a: at('A') }, { a: at('') }).a.addrHash], [undefined, undefined], '지금 기록에 접속처가 있는데 백업 기록에 없으면(예전 판의 백업) 백업 기록 · 지금 기록이 예전 것이면 자격만 본다');
   assert.equal(SR.reconcileAuthStopsText('{}', J({ a: rec('h1'), b: rec('h2') })).keptStops, 2);
   assert.equal(SR.reconcileAuthStopsText(J({ a: rec('h1') }), null).text, J({ a: rec('h1') }), '지금 파일 없음 — 백업 그대로');
   assert.equal(SR.reconcileAuthStopsText(J({ a: rec('h1') }), '[1]').text, J({ a: rec('h1') }), '지금 파일이 객체가 아님 — 백업 그대로');

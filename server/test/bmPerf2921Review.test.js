@@ -13,7 +13,7 @@ import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2921rv-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC_DIR = path.join(import.meta.dirname, '../src');
 const HOUR = 3_600_000; const DAY = 86_400_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR;
@@ -60,7 +60,7 @@ test('D1 실제 라우터 — port-map PUT/DELETE: 조회 무제한+쓰기 제�
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, CONFIG_DIR: dir, AUTH_ENABLED: 'false', DATA_SOURCE: '' }, encoding: 'utf8', cwd: path.resolve(SRC_DIR, '..'), timeout: 180_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, r.stderr.slice(-2000));
   const o = JSON.parse(r.stdout.split('\n').find((l) => l.startsWith('@@')).slice(2));
   // 조회 무제한 + 쓰기 vcA 만: vcB 서버는 보이므로 404 가 아니라 403(쓰기 밖) — 31140f2a 는 여기서 200 이었다
@@ -240,7 +240,7 @@ test('D2 — 타이머는 실행 뒤 재무장(간격 = 실행 + 주기): 1,000�
 });
 
 /* ── D7 ─────────────────────────────────────────────────────────────── */
-test('D7 — hostMatch 36표본(반증 h1): 거짓 음성 0 · 거짓 양성은 예전부터 있던 1건(2자 이름 — matchUplinks 단서가 아니다)뿐 · 업링크 결과', async () => {
+test('D7 — hostMatch 36표본(반증 h1): 거짓 음성 0 · 거짓 양성 0 · 업링크 결과', async () => {
   const M = await import('../src/cvp/hostMatch.js');
   const cases = [
     ['esx01', 'esx01 vmnic0', true], ['esx01', 'esx010 vmnic0', false], ['esx01', 'ESX01-vmnic1', true], ['esx01', 'to esx01b', false],
@@ -256,12 +256,12 @@ test('D7 — hostMatch 36표본(반증 h1): 거짓 음성 0 · 거짓 양성은 
   assert.equal(cases.length, 36);
   const fp = []; const fn = [];
   for (const [h, d, exp] of cases) {
-    const got = M.descHasName(d, h.toLowerCase().split('.')[0]);
+    const got = M.descHasName(d, M.hostMatchTerms({ name: h }).names[0]);   // 실제로 쓰는 단서(이름이 주소면 통째로 — 2026-12-23)
     if (got && !exp) fp.push(`${h}|${d}`); if (!got && exp) fn.push(`${h}|${d}`);
   }
   assert.deepEqual(fn, [], '거짓 음성 0');
-  assert.deepEqual(fp, ['10.0.0.1|10.0.0.10'], '남은 거짓 양성은 2자 이름 \'10\' 하나 — hostMatchTerms 가 3자 미만 이름을 단서로 쓰지 않아 업링크 매칭에는 닿지 않는다');
-  assert.deepEqual(M.hostMatchTerms({ name: '10.0.0.1' }).names, [], '2자 짧은 이름은 단서가 아니다');
+  assert.deepEqual(fp, [], '거짓 양성 0 — 남아 있던 1건(주소 이름을 첫 옥텟 10 으로 줄인 것)은 hostMatchAddr3126 에서 고쳤다');
+  assert.deepEqual(M.hostMatchTerms({ name: 'db.corp.local' }).names, [], '2자 짧은 이름은 단서가 아니다');
   // 가상화 호스트(v2.920 경로) — 뒤 연장(-b)·앞 연장은 잡지 않고, 연결어·역할 접미사는 잡는다
   const host = { name: 'kr-esx-01.corp.local', nics: [{ device: 'vmnic0', mac: '00:50:56:aa:bb:01' }, { device: 'vmnic1', mac: '' }] };
   const ports = [{ port: 'Et1', desc: 'kr-esx-01 vmnic0' }, { port: 'Et2', desc: 'kr-esx-01-b vmnic0' }, { port: 'Et3', desc: 'kr-esx-010 vmnic1' }, { port: 'Et4', desc: 'uplink kr esx 01' }, { port: 'Et5', desc: 'to-kr-esx-01' }];

@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { pwDb } from './db.js';
 import { openStrict } from './vault.js';
+import { createYielder } from '../util/timeSlice.js';
 
 const N = 1 << 15; const R = 8; const P = 1;
 export const BUNDLE_KIND = 'the-dvc-pwrotate-ledger';
@@ -59,7 +60,12 @@ export async function exportLedger(passphrase, { by = '' } = {}) {
   const db = await pwDb();
   const rows = []; let unreadable = 0;
   const open = (v) => { if (!v) return null; const o = openStrict(v); if (!o.ok) { unreadable += 1; return null; } return o.value; };
+  // v3.116(점검 B2 — 실측): 2만 행을 한 덩어리로 풀면 타이머가 0.4초 못 돌았고, 원장을 봉인한 프로세스 수(salt)만큼 `scryptSync`(건당 약 90ms)가 **이어서** 돌았다
+  //   (프로세스 20개가 봉인한 100행 = 1.7초 통막힘). 행 사이에서 시간 기준으로 양보한다 — salt 하나의 키 유도(동기)는 그대로지만 사이사이 다른 요청이 돈다.
+  //   목록은 한 문장으로 먼저 읽은 한 시점의 것이다(양보하는 사이 바뀐 행은 다음 사본에).
+  const pause = createYielder();
   for (const r of db.all('SELECT key, account, name, ip, corp, kind, cur, prev, plan, phase, campaign, changed_at, verified_at FROM ledger ORDER BY corp, name')) {
+    await pause();
     rows.push({ key: r.key, account: r.account, name: r.name || '', ip: r.ip || '', corp: r.corp || '', kind: r.kind || '', phase: r.phase, campaign: r.campaign || '', changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, current: open(r.cur), previous: open(r.prev), planned: open(r.plan) });
   }
   const text = await sealBundle({ exportedAt: Date.now(), by: String(by).slice(0, 64), count: rows.length, unreadable, rows }, passphrase);

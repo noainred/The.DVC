@@ -25,8 +25,8 @@ const bool = (v, dflt = true) => {
   return !['false', '0', 'no', 'n', 'off', '비활성', 'disabled', '아니오'].includes(s);
 };
 
-/** 서버 목록 → CSV. includeSecrets 를 쓰려면 호출부가 소유자 게이트 + 감사로그를 책임진다. */
-export function bmServersToCsv(servers, { includeSecrets = false } = {}) {
+/** 서버 목록 → CSV. includeSecrets 를 쓰려면 호출부가 소유자 게이트 + 감사로그를 책임진다. notes — 파일 끝의 안내 줄(‘#’ 으로 시작 — 가져오기가 건너뛴다). */
+export function bmServersToCsv(servers, { includeSecrets = false, notes = [] } = {}) {
   const lines = [csvLine(CSV_COLUMNS)];
   for (const s of servers || []) {
     lines.push(csvLine([
@@ -40,6 +40,7 @@ export function bmServersToCsv(servers, { includeSecrets = false } = {}) {
       includeSecrets ? (s.password || '') : '',
     ]));
   }
+  for (const t of notes) lines.push(csvLine([`# ${t}`, ...CSV_COLUMNS.slice(1).map(() => '')]));
   return CSV_BOM + lines.join('\r\n') + '\r\n';
 }
 
@@ -100,7 +101,7 @@ export function parseBmServersCsv(text) {
       mounts: cell(cells, col.mounts).split(/[;\n]/).map((s) => s.trim()).filter(Boolean),
       enabled: bool(cell(cells, col.enabled)),
       password: cell(cells, col.password, { trim: false }),
-      _hasPassword: col.password >= 0 && cell(cells, col.password, { trim: false }) !== '',
+      _hasPassword: col.password >= 0 && !['', '********'].includes(cell(cells, col.password, { trim: false })),   // 가림표는 저장하지 않는다(applyServerInput) — 비밀번호 행으로 세면 OTP 만 쓰고 저장되지 않는다
     });
   });
   return { rows: out };

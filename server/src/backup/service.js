@@ -15,6 +15,7 @@ import { config, currentVersion } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { createYielder } from '../util/timeSlice.js';
 import { redactEnvSecrets, mergeRedactedEnv, pinHostSecurityEnv } from '../util/envRedact.js';
+import { keyStoreNow } from './keyStoreNow.js';
 import { KEY_FILE_NAME, redactKeyStoreText, mergeRedactedKeyStore } from '../bmusage/onboard/keyBundle.js'; // 7b: 번들의 SSH 키 저장소 가림 · 복원 병합 // v2.538: 번들의 .env 에서 키·토큰 제거
 import { getAllAgentConfigs } from '../central/agentConfig.js';
 import { isRegisteredStateFile } from '../util/stateFiles.js'; // v2.613 PERSIST2613-01·08: 헬퍼가 만든 상태 파일은 스스로 등록한다
@@ -72,7 +73,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   'storage-collect-mail-state.json', // v3.90.0 스토리지 수집 실패 메일 — 장비별 연속 실패 · 알린 커서(registerStateFile 과 이중 안전망)
   'secfeed-state.json', // v3.79 보안 자료 꾸러미 — 지금 · 앞 판 · 보류 목록 · 마지막 확인(registerStateFile 과 이중 안전망)
   'diskbad-cursors.json', 'diskbad-auth-stops.json', // v3.8.0 디스크 배드 섹터 — 서버별 마지막 읽은 로그 항목 · 인증 실패 정지(registerStateFile 과 이중 안전망)
-  'focusmon-sessions.json', 'focusmon-keys.json', 'focusmon-auth-stops.json', 'focusmon-audit.json', 'focusmon-alert-state.json', // v2.976 집중 모니터링 계속 수집 정의 · 엣지 공개키 기록 · 인증 정지 · v3.11.0 디스크 점검 작업 · 준비 상태(registerStateFile 과 이중 안전망)
+  'focusmon-sessions.json', 'focusmon-keys.json', 'focusmon-auth-stops.json', 'focusmon-audit.json', 'focusmon-bench.json', 'focusmon-alert-state.json', // v2.976 집중 모니터링 계속 수집 정의 · 엣지 공개키 기록 · 인증 정지 · v3.11.0 디스크 점검 작업 · 준비 상태(registerStateFile 과 이중 안전망)
   'storage-inspect-runs.json', 'storage-inspect-ring.json', 'storage-inspect-state.json', // v2.965 PowerScale 점검 이력 · 엣지 미전송 고리 · 회차 기록(registerStateFile 과 이중 안전망)
   'audit-push-cursor.json', // v3.106 엣지 작업 기록 중앙 보내기 커서(agent/auditPush.js — 1분마다 쓴다 · registerStateFile 과 이중 안전망)
   'issue-notify-state.json', // v2.871 이슈 기한 알림 기록(issues/notify.js — registerStateFile 과 이중 안전망)
@@ -83,6 +84,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   'central-agent-storage.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json',
   'central-agent-gpu-guest.json', 'central-unsupported-servers.json', 'agent-results.json',
   'edge-vc-registry.json', // v3.107 엣지 vCenter 등록 요약(엣지 push 마다 수신 시각이 바뀐다 — 법인 전환 1단계)
+  'edge-idrac-ranges.json', // v3.124 엣지 iDRAC 스캔 대역 요약(엣지가 5분마다 다시 올린다 — 법인 전환 5-1)
   'active-sessions.json', 'sanswitch-perf-push.json', 'ipam-scan-history.json', 'ipam-scan-results.json',
   'bmusage-central.json', // v2.627: 엣지가 받은 중앙 배포 사본(상태 — 원본은 중앙의 bmusage-settings.json)
   // v2.613 PERSIST2613-01(재현): v2.608 CVP 의 상태 파일 2개가 빠져 있었다 — 중앙은 CVP 엣지 push 마다, 엣지는 표본이 있는 push(5분)
@@ -182,6 +184,11 @@ export const MIXED_EXTRA_RUN_FIELDS = new Map([
     const FLOW_RUN = new Set(['counters', 'prevCounters', 'prevAt', 'active', 'rawSample']);   // v2.940 rawSample(못 읽은 출력 원문)도 실행 값
     return { flows: Array.isArray(obj.flows) ? obj.flows.map((f) => (f && typeof f === 'object' ? Object.fromEntries(Object.entries(f).filter(([k]) => !FLOW_RUN.has(k))) : f)) : obj.flows };
   }],
+  // v3.125: 법인 관리 전환의 진행 상태(handover) — 단계마다 change 백업이 생기지 않게. 법인 관리 표지(managedBy)는 설정이라 남긴다.
+  ['idrac-scan-ranges.json', (obj) => {
+    if (!obj || typeof obj !== 'object' || !obj.entries || typeof obj.entries !== 'object') return obj;
+    return { ...obj, entries: Object.fromEntries(Object.entries(obj.entries).map(([k, e]) => { if (!e || typeof e !== 'object') return [k, e]; const { handover: _h, ...rest } = e; return [k, rest]; })) };
+  }],
   ['bareos-groups.json', (obj) => {
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.groups)) return obj;
     const GROUP_RUN = new Set(['sending', 'missed', 'fires']);   // v2.831 fires = 실행 이력(실행 상태) · lastPrune 은 last* 로 빠진다
@@ -231,6 +238,8 @@ export const CHANGE_WATCH_EXCLUDE = new Set(['board.json', 'notices.json', 'back
   'svcmon-trial.json',
   // v2.984 물리서버 폴더 등록(서버를 폴더에 넣고 옮길 때마다 바뀐다 — service-map-pins.json 과 같은 이유. 폴더 구조 bm-folders.json 은 설정이라 감시 대상). 번들에는 들어간다.
   'bm-folders-assign.json',
+  // 서비스 트리(폴더 이름 · 자리 · 뺌 · 넣은 장비 — 화면에서 한 번 누를 때마다 바뀐다 · 위와 같은 이유). 번들에는 들어간다.
+  'svc-tree.json',
   // v2.996 엣지의 중앙 물리서버 폴더 사본(10분마다 받는 읽기 전용 사본 — 설정 변경 아님). 번들에는 들어간다.
   'bm-folders-central.json']); // v2.889 첨부 목록(올릴 때마다 바뀐다 — 본체는 백업에 넣지 않는다)
 // 서비스 인벤토리 고정(한 대씩 고정·검토·유령 정리 때마다 바뀐다 — 5차 검토 R1: 고정 한 번이 '설정 변경' 백업 939KB 를 만들었다. 서비스·규칙(service-map.json)은 설정이라 감시 대상 그대로)
@@ -617,13 +626,12 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     }
     // 7b: 번들의 SSH 키 저장소는 개인키 · 비밀번호가 가려져 있다 — 지금 파일의 같은 키(지문) · 같은 계정(id)으로 되살리고, 못 살리는 키는 뺀다.
     if (base === KEY_FILE_NAME) {
-      let cur = ''; let curErr = '';
-      try { cur = fs.readFileSync(path.join(CONFIG_DIR, base), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') curErr = String(e?.code || 'read-error').slice(0, 32); }
-      // 79회차 반증(재현): 지금 파일의 **읽기 오류**(EACCES · EIO)를 '없음' 으로 보고 합쳐, 번들의 키(개인키가 가려진)를 전부 빼고 지금 봉인본(유일한 사본) 자리에 빈 저장소를 예약했다.
-      //   읽기 오류면 이 파일은 복원하지 않는다(지금 파일 그대로) — 권한 · 디스크를 바로잡은 뒤 다시 복원하면 된다.
-      if (curErr) { failed.push({ file: base, reason: `지금 SSH 키 저장소를 읽지 못해(${curErr}) 복원하지 않았습니다 — 번들에는 개인키가 없어 지금 파일(봉인본 — 유일한 사본)과 합쳐야 합니다. 파일 권한 · 소유자 · 디스크를 확인한 뒤 다시 복원하세요.` }); continue; }
-      const m = mergeRedactedKeyStore(String(content0), cur);   // 저장된 값(봉인 그대로)을 옮겨 붙인다 — 복호 · 재봉인 없음
-      content = m.text;
+      // 79회차 반증(재현): 읽기 오류(EACCES · EIO)를 '없음' 으로 보고 합치면 개인키가 가려진 키만 남은 파일이 지금 봉인본(유일한 사본) 자리에 예약됐다 — 손상 · 보존본만 남은 상태도 같다(판정 keyStoreNow 하나 · 적용할 때도 같은 함수).
+      const { text: cur, issue } = keyStoreNow(CONFIG_DIR);
+      if (issue) { failed.push({ file: base, reason: issue }); continue; }
+      // 여기서 합치는 것은 안내(되살리지 못할 것 · 남길 것)를 위해서다 — **예약에는 번들의 가림 표지를 그대로** 싣고, 실제로 합치는 것은 적용할 때 한 번이다(stagedRestore reconcileForApply).
+      //   합친 결과를 실으면 예약할 때의 비밀번호가 번들의 값처럼 굳어, 재시작 전에 사람이 바꾼 비밀번호를 옛 값으로 되돌렸다(재현 — 옛 비밀번호가 다시 나가 거부됐다).
+      const m = mergeRedactedKeyStore(String(content0), cur);
       envDropped.push(...m.dropped.slice(0, 64).map((d) => `${base}:${d}`));   // 되살리지 못한 키 · 계정 비밀(.env 키를 못 살렸을 때와 같은 칸)
       keysKept.push(...(m.kept || []).slice(0, 64));   // 7b 반증 F13: 백업 뒤 등록한 키 · 계정은 지우지 않고 남겼다(번들에 개인키가 없어 되살릴 수 없으므로)
     }
@@ -655,6 +663,7 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     const pv = reconcileAgentTokensText(toStage['central-agent-tokens.json'], cur);
     if (pv.revived.length) warnings.push({ file: 'central-agent-tokens.json', reason: `재시작 때 백업에만 있는 엣지 토큰 ${pv.revived.length}개(${pv.revived.slice(0, 10).join(', ')}${pv.revived.length > 10 ? ' …' : ''})가 되살아납니다 — 같은 엣지의 현재 토큰은 유지됩니다. 백업 이후 폐기한 토큰이면 재시작 뒤 다시 폐기하세요.` });
   }
+  if (toStage[KEY_FILE_NAME] != null) warnings.push({ file: KEY_FILE_NAME, reason: '재시작 때 그 시점의 SSH 키 · 공통 계정과 합칩니다(백업에는 개인키 · 비밀번호가 없습니다). 그 전에 키나 계정을 지우거나 계정의 로그인 이름을 바꾸면 그 항목의 개인키 · 비밀번호는 되살리지 못합니다.' });
   if (toStage['users.json'] != null) warnings.push({ file: 'users.json', reason: '재시작 때 모든 계정의 세션 버전을 올립니다 — 백업 이후 폐기한 세션이 되살아나지 않게 모든 사용자가 다시 로그인해야 합니다.' });
   // 보안 잔여 11-27 M3(반증 S-5): 봉인된 OTP 키는 그 키(secrets-key · SECRETS_KEY — 번들 밖)로만 열린다. 다른 호스트 · 다른 키로 복원하면 재시작 뒤 그 계정은
   //   OTP 로 로그인하지 못한다(관리자 전원이면 웹 관리자 접근 불가 — 콘솔 도구로만 복구). 막지 않고 지금 알린다(판정은 부작용 없음 — 키를 만들지 않는다).

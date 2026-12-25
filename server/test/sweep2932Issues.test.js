@@ -64,7 +64,7 @@ function run(body, { env = {} } = {}) {
     env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', AUTH_ENABLED: 'true', ...env },
     encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: 180_000, maxBuffer: 64 * 1024 * 1024,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   const line = (r.stdout || '').split('\n').find((l) => l.startsWith('@@'));
   if (!line) throw new Error(`스크립트 실패(code ${r.status}): ${(r.stderr || '').slice(-3000)}`);
   return JSON.parse(line.slice(2));

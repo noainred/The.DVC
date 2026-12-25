@@ -55,6 +55,9 @@ const BOBJ = { data: [
   { id: 'b3', name: 'other', type: 'VM', platformName: 'VMware', objectId: 'vm-101', path: 'vc99.corp.local\\DC\\other', restorePointsCount: 3 },
 ] };
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const B = await import('../src/veeam/bulk.js');
+
 test('parse: 작업 includes 두 모양 · 백업 객체 · 컨테이너는 세기만 · 실행 중 작업의 task', () => {
   const r = P.buildServerResult({
     jobs: JOBS, states: STATES, backupObjects: BOBJ,
@@ -445,7 +448,6 @@ test('배지 라우트: 범위 밖 vCenter 404 · 등록 없음 configured:false
 });
 
 /* ═══════════════ 대량 등록(CSV·자유텍스트) ═══════════════ */
-const B = await import('../src/veeam/bulk.js');
 const VCS = [{ id: 'vc-az', name: 'vcenter-az-01' }, { id: 'vc-pl', name: 'vcenter-pl-01' }, { id: 'vc-dup1', name: 'same' }, { id: 'vc-dup2', name: 'same' }];
 
 test('대량: CSV·자유텍스트 파싱 · vCenter 는 id 또는 이름(;) · 동명·모르는 vCenter 는 사유', () => {

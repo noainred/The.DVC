@@ -126,6 +126,7 @@ const ALLOW = [
   ['server/src/focusmon/registry.js', ["return { ok: false, code: 'registry-unreadable', reason: '집중 모니터링 등록부(focusmon-targets.json)를 읽지 못해 저장하지 않았습니다 — 손상 보존본을 확인하세요.'"]],   // e.readError 갈래 뒤
   ['server/src/bmusage/poller.js', ["const why = existed ? '손상본 보존'"]],
   ['server/src/routes/api/bmFolders.js', ["const r = resetCorrupt(); audit('bm-folders', `손상본 보존:"]], ['server/src/routes/api/svcInventory.js', ["const r = resetCorrupt(); audit('service-map', `손상본 보존:"]],
+  ['server/src/routes/api/svcTree.js', ["const r = resetCorrupt(); audit('svc-tree.json', `손상본 보존:"]],   // 읽기 오류면 위 갈래(409)에서 끝난다
   ['server/src/sanswitch/storagePerfNotifyStore.js', ['console.warn(`[san-storage-notify]', '손상본 보존 · 알림 중지']],
   ['server/src/sanswitch/storagePerfReportMail.js', ['console.warn(`[san-storage-report]', '손상본 보존 · 정기 발송 중지']],
   ['server/src/storage/usageMail.js', ['console.warn(`[storage-usage-mail]', '손상본 보존 — 저장·정기 발송 중지']],

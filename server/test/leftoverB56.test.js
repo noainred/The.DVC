@@ -18,7 +18,7 @@ import { stripComments } from './_stripComments.js';
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lb56-'));
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'false';
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = (p) => stripComments(fs.readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8'));
 const NOW = Date.UTC(2026, 10, 17, 1, 23);
 
@@ -109,7 +109,11 @@ test('S1: Director 조회 실패 · 인증 정지 법인의 Bareos 결과는 Bac
   const v = SRC('routes/api/veeam.js');
   // 보안 잔여 11-27 화면 반증 6회차 S6-1: 설정을 못 읽으면(setUnread) 까닭을 따로 — Director 조회 실패로 말하지 않고 결과는 같이 모름
   // 보안 잔여 11-27 화면 반증 9회차 N9-1: 원장 못 읽음(regUnread)도 dirFail 에서 뺀다(까닭을 원장으로 말한다) — 'unset 은 빼지 않는다' 는 그대로
-  assert.match(v, /const dirFail = !setUnread && !regUnread && !!dirInfo && !dirInfo\.resultsKnown && \(dirInfo\.state === 'auth' \|\| dirInfo\.state === 'error'\);/, "unset 은 빼지 않는다(방식 bareos VM 의 '미등록' 은 아는 사실)");
+  // v3.126: 판정을 vmView.js directorFailed 로 뺐다(서비스 트리의 VM 백업과 같은 판정) — 소스 글자 대신 동작을 본다
+  assert.match(v, /const dirFail = !setUnread && !regUnread && bareosDirectorFailed\(dirInfo\);/);
+  const { directorFailed } = await import('../src/bareos/vmView.js');
+  assert.deepEqual(['auth', 'error', 'unset', 'pending', 'ok'].map((state) => directorFailed({ resultsKnown: false, state })), [true, true, false, false, false], "unset 은 빼지 않는다(방식 bareos VM 의 '미등록' 은 아는 사실)");
+  assert.deepEqual([directorFailed({ resultsKnown: true, state: 'error' }), directorFailed(null)], [false, false]);
   assert.match(v, /const ledger = bareosStatesOf\(vc\.id\);[^\n]*\n\s*const bareos = dirFail \|\| setUnread \? null : ledger;/);
   assert.match(v, /if \(partialPoll && b && b\.run\) return \{ \.\.\.row, b: null \};/, '반증 G1: Summary 도 잘린 조회의 진행 중 VM 은 모름');
   assert.match(v, /if \(vr\.ledger\) pushAll\(rows, bareosRows\(vr\.ledger,/, '반증 F1: 오류 목록은 Director 조회 실패여도 원장의 지난 실패를 낸다');

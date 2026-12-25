@@ -23,7 +23,7 @@ const code = (p) => stripComments(fs.readFileSync(path.join(ROOT, 'src', p), 'ut
 const web = (p) => stripComments(fs.readFileSync(path.join(WEB, p), 'utf8'));
 
 const J = await import('../src/diskbad/jobs.js');
-after(() => { try { J._resetJobsForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { J._resetJobsForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('N3 — 저장 못 한 수: 이 묶음에서 저장된 서버는 빼고 · 같은 서버는 한 번만', () => {
   const u = {};

@@ -23,7 +23,7 @@ const W = await import('../src/util/walCheckpointer.js');
 const { openSqlite } = await import('../src/util/sqliteOpen.js');
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'walck-'));
-test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(async () => { await W._resetWalCheckpointerForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const until = async (fn, ms = 5_000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 const auto = (db) => Number(Object.values(db.prepare('PRAGMA wal_autocheckpoint').get())[0]);
@@ -169,8 +169,10 @@ test('⑧ 다 옮긴 WAL 의 다시 시작은 워커가 한다 — 주 연결의
   if (!sqlite) return t.skip('node:sqlite 없음');
   await W._resetWalCheckpointerForTest({ tickMs: 50, gapMs: 0 });
   const file = path.join(DIR, 'e.db');
+  // 준비 쓰기(표 · user_version)는 워커에 맡기기 전에 끝낸다. 맡긴 뒤 차례 없이 쓰면 그 순간 워커의 다시 시작(BEGIN IMMEDIATE)이 겹쳐 restartMiss 가 1 이 된다
+  //   (느린 러너의 간헐 실패 — 2026-12-23 CI. 차례 없는 쓰기를 150ms 쥐게 하면 25/25 재현). 이렇게 열면 주 연결의 쓰기는 아래처럼 모두 차례 안이라 0 이 확정이다.
+  const prep = await openDb('e.db', {}); prep.exec('PRAGMA user_version=42'); prep.close();
   const db = await openDb('e.db', { walWorker: true });
-  db.exec('PRAGMA user_version=42');
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
   for (let round = 0; round < 3; round++) {
     const done = await W.walWriteTurn(db);

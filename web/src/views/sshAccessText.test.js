@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   shortFp, dateTime, ageDays, featuresText, legacyPickText, folderTree, keysInFolder, inboxInFolder, sortedCheck, suggestKeyName,
-  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, serverStatus, auditTime,
+  LEVEL_TEXT, LEVEL_TONE, KEY_MODE_TEXT, ISSUE_TEXT, serverStatus, auditTime, doneTone, keyRestoredText,
 } from './sshAccessText.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -70,6 +70,7 @@ describe('SSH 공용 접속 — 서버 상태 칸(접속을 막는 사유 먼저
     expect(serverStatus({ ...base, keyMissing: true }).tone).toBe('bad');
     expect(serverStatus(base, { stop: true }).label).toBe('키 사용 중지');
     expect(serverStatus({ keyMode: 'password' }, { stop: true }).label).toBe('비밀번호');
+    expect(serverStatus({ keyMode: 'password', vaultIssue: 'vault-unreadable' })).toMatchObject({ label: '비밀번호를 못 읽음', tone: 'bad' });
     expect(serverStatus(base, { tampered: ['k1'] }).tone).toBe('bad');
     expect(serverStatus({ ...base, placementIssue: 'key-folder' }).tone).toBe('bad');
     expect(serverStatus({ ...base, keyStatus: 'retired' }).label).toBe('퇴역 키');
@@ -77,6 +78,11 @@ describe('SSH 공용 접속 — 서버 상태 칸(접속을 막는 사유 먼저
     expect(serverStatus({ ...base, keyFeatures: [] }).tone).toBe('warn');
     expect(serverStatus({ ...base, keyFeatures: null })).toEqual({ label: '키', tone: 'ok' });
     expect(serverStatus(base)).toEqual({ label: '키', tone: 'ok' });
+  });
+  it('붙지 못하는 서버를 ‘비밀번호’ 라고만 하지 않는다 — 서버 판정(access)', () => {
+    const pw = (code, x = {}) => serverStatus({ keyMode: 'password', source: 'base', access: { code, source: 'base', who: 'mon', name: '' }, ...x });
+    expect(pw('account-stopped')).toMatchObject({ label: '정지', tone: 'bad' }); expect(pw('')).toEqual({ label: '비밀번호', tone: 'warn' }); expect(pw('account-feature').label).toBe('비밀번호'); expect(pw('account-stopped', { agent: 'e1' }).label).toBe('비밀번호');
+    expect(serverStatus({ keyMode: 'none', source: 'none', access: { code: 'inherit-pending', source: 'none' } }).label).toBe('승인 대기'); expect(serverStatus({ keyMode: 'none', source: 'none', access: { code: 'not-configured', source: 'none' } }).label).toBe('인증 수단 없음');
   });
   it('감사 시각 — ISO(UTC) 를 ms 로 · 못 읽으면 0', () => {
     expect(auditTime('2026-11-14T08:27:00.000Z')).toBe(Date.UTC(2026, 10, 14, 8, 27));
@@ -119,5 +125,14 @@ describe('SSH 공용 접속 화면 — 규약', () => {
     const st = fs.readFileSync(path.join(HERE, 'Settings.jsx'), 'utf8');
     // v3.24(서버 접속 D7 — 사용자 결정 ‘기본값’): 이름만 ‘서버 접속(SSH · Windows)’ 으로 — 설정 키 ssh-access · 묶음은 그대로.
     expect(st).toMatch(/\{ k: 'ssh-access', label: '서버 접속\(SSH · Windows\)', C: SshAccessSettings, group: 'security'/);
+  });
+  it('풀지 못하던 키를 다시 등록하면 — 새로 만든 것이 아니라 되살린 것이고, 입력한 이름 · 폴더는 쓰지 않았다고 말한다(두 등록 화면 모두)', () => {
+    expect(keyRestoredText({ name: 'k-old' })).toMatch(/‘k-old’ 으로 이미 있어.*개인키만 다시 채웠습니다.*전에 정한 그대로/); expect(keyRestoredText(null)).toMatch(/이름 없음/);
+    expect([doneTone(keyRestoredText({ name: 'k', status: 'active' })), doneTone(keyRestoredText({ name: 'k', status: 'retired' })), doneTone('등록했습니다')]).toEqual(['ok', 'warn', 'ok']);
+    expect(keyRestoredText({ name: 'k-old', status: 'active' })).not.toMatch(/퇴역/); expect(keyRestoredText({ name: 'k-old', status: 'retired' })).toMatch(/전에 정한 그대로입니다\. ⚠ 이 키는 퇴역한 키라 접속에 쓰지 않습니다/);
+    for (const f of ['SshAccessSettings.jsx', 'tools/BmOnboardPanel.jsx']) { const src = fs.readFileSync(path.join(HERE, f), 'utf8'); expect(src).toMatch(/restored \? keyRestoredText\(/); expect(src).toMatch(/doneTone\(text\)/); }   // 할 일(⚠)이 있는 결과를 초록으로 두지 않는다
+  });
+  it('공통 계정 표 — 기본 키가 있는 계정도 비밀번호를 풀지 못하면 그렇게 보인다(‘저장하지 않음’ 이 아니다)', () => {
+    expect(fs.readFileSync(path.join(HERE, 'ServerAccessHier.jsx'), 'utf8')).toMatch(/\{a\.passwordLost && <div[^>]*>비밀번호를 풀지 못함<\/div>\}\s*\{!a\.passwordLost && \(a\.hasPassword/);
   });
 });

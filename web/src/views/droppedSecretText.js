@@ -33,10 +33,15 @@ export function droppedSecretKeys(r) {
   return [...new Set([...top, ...dev].filter((x) => typeof x === 'string' && x))];
 }
 
-/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). */
+const SPLIT_DROPPED = '주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다. 그 비밀번호로 접속하던 서버면 새 비밀번호를 넣거나 설정 › 보안 › 서버 접속에서 다시 정할 때까지 수집하지 않습니다.';
+
+/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). 이 서버만의 비밀번호(split)는 따로 말한다 — 접속처의 비밀번호와 되돌리는 길이 다르다. */
 export function droppedSecretNote(r) {
-  const keys = droppedSecretKeys(r);
-  if (!keys.length) return '';
+  const all = droppedSecretKeys(r); const keys = all.filter((k) => k !== 'split'); const split = all.length > keys.length;
+  if (!keys.length) return split ? `저장했습니다 — ${SPLIT_DROPPED}` : '';
+  return split ? `${keysNote(r, keys)} ${SPLIT_DROPPED}` : keysNote(r, keys);
+}
+function keysNote(r, keys) {
   // 서버가 준 사유(폐기한 키에 해당하는 것만) — 도구마다 폐기 조건이 달라 화면이 지어내지 않는다.
   const reasons = (Array.isArray(r.skipped) ? r.skipped : [])
     .filter((x) => x && typeof x === 'object' && keys.includes(x.field) && typeof x.reason === 'string' && x.reason)
@@ -68,4 +73,13 @@ export function relaySecretsWillDropText(r) {
   const list = r && Array.isArray(r.secretsDropped) ? r.secretsDropped.filter((x) => typeof x === 'string' && x) : [];
   if (!list.length) return '';
   return `저장하면 접속처(주소 · 경로)가 바뀌어 저장된 SSH 비밀번호·키가 폐기되는 곳 ${list.length}개: ${list.join(', ')} — 저장 뒤 다시 입력하세요`;
+}
+
+/**
+ * 키볼트 단계 1: CSV 가져오기에서 **실제로 저장될** 비밀번호 행 수 — 0 이면 본인 OTP 를 묻지 않는다(서버 적용과 같은 셈 — routes/api/bmstor.js 의 ownerOtpRows: 오류 행 · 상한 밖 제외).
+ *   덮어쓰는 행은 ‘덮어쓰기 허용’ 을 켰을 때만 저장된다. 예전 미리보기는 비밀번호 칸이 찬 행을 모두 세어 저장되지 않을 때도 OTP 가 필요하다고 했다.
+ */
+export function ownerOtpRowsOf(check, allowOverwrite) {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0); const p = check?.ownerOtpRows;
+  return n(p?.add) + (allowOverwrite === true ? n(p?.overwrite) : 0);
 }

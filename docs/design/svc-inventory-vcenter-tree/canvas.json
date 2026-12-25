@@ -1,0 +1,507 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Add.dc.html": {
+      "expand": "fill",
+      "h": 2665,
+      "title": "7. 설정 — 찾아서 넣기(물리 서버 · VM · 같은 법인만)",
+      "w": 1457,
+      "x": 7023,
+      "y": 4032
+    },
+    "CorpCases.dc.html": {
+      "expand": "fill",
+      "h": 2804,
+      "page": "corp",
+      "title": "C3. 법인 미지정 · 합친 줄 · 그 밖의 상태",
+      "w": 1440,
+      "x": 3040,
+      "y": 2528
+    },
+    "CorpMain.dc.html": {
+      "expand": "fill",
+      "h": 1968,
+      "page": "corp",
+      "title": "C0. 개요 · 결정 표",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "CorpNarrow.dc.html": {
+      "expand": "fill",
+      "h": 4052,
+      "page": "corp",
+      "title": "C4. 본 화면 400px",
+      "w": 400,
+      "x": 4560,
+      "y": 2528
+    },
+    "CorpPick.dc.html": {
+      "expand": "fill",
+      "h": 2184,
+      "page": "corp",
+      "title": "C2. 법인 고르기 — 목록 · 고른 뒤",
+      "w": 1440,
+      "x": 1520,
+      "y": 2528
+    },
+    "CorpTree.dc.html": {
+      "expand": "fill",
+      "h": 1957,
+      "page": "corp",
+      "title": "C1. 본 화면 — 법인으로 묶은 트리",
+      "w": 1440,
+      "x": 0,
+      "y": 2528
+    },
+    "DirA.dc.html": {
+      "expand": "fill",
+      "h": 1310,
+      "page": "look",
+      "title": "방향 1 — 관제판(조밀 · 가는 선 · 고정폭 숫자)",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "DirB.dc.html": {
+      "expand": "fill",
+      "h": 1900,
+      "page": "look",
+      "title": "방향 2 — 비중 막대(큰 숫자 · 상위에서 차지하는 비중)",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "DirC.dc.html": {
+      "expand": "fill",
+      "h": 2110,
+      "page": "look",
+      "title": "방향 3 — 카드(여유 · 요약 카드 · 알약 숫자)",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Extra.dc.html": {
+      "expand": "fill",
+      "h": 2562,
+      "title": "6. 추가 자료 — 사용량 · 백업 켜기",
+      "w": 1440,
+      "x": 5520,
+      "y": 4020
+    },
+    "Main.dc.html": {
+      "expand": "fill",
+      "h": 3460,
+      "title": "개요 · 결정 표",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Narrow.dc.html": {
+      "expand": "fill",
+      "h": 1926,
+      "title": "4. 본 화면 400px",
+      "w": 400,
+      "x": 4560,
+      "y": 4020
+    },
+    "Settings.dc.html": {
+      "expand": "fill",
+      "h": 1873,
+      "title": "3. 설정 — 폴더 정리 · 빼기 · 물리 서버 · VM 넣기",
+      "w": 1440,
+      "x": 3040,
+      "y": 4020
+    },
+    "SettingsNarrow.dc.html": {
+      "expand": "fill",
+      "h": 1960,
+      "title": "5. 설정 400px",
+      "w": 400,
+      "x": 5040,
+      "y": 4020
+    },
+    "SplitAll.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "처음 들어온 화면 (1440×900)",
+      "w": 1440,
+      "x": 0,
+      "y": 1040
+    },
+    "SplitFolder.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "폴더를 고른 화면 (1440×900)",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "SplitNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px",
+      "w": 400,
+      "x": 1560,
+      "y": 0
+    },
+    "SplitNarrowTree.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — 폴더 칸을 펼친 화면",
+      "w": 400,
+      "x": 2040,
+      "y": 0
+    },
+    "Tree.dc.html": {
+      "expand": "fill",
+      "h": 1330,
+      "title": "1. 본 화면 — 트리 칸은 스크롤, 고른 서비스는 아래 고정",
+      "w": 1440,
+      "x": 0,
+      "y": 4020
+    },
+    "View.dc.html": {
+      "expand": "fill",
+      "h": 1296,
+      "title": "2. 보기 옵션 — VM 만 · 물리 서버만",
+      "w": 1440,
+      "x": 1520,
+      "y": 4020
+    },
+    "SplitSub.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘하위 폴더’ 탭을 연 화면",
+      "w": 1440,
+      "x": 0,
+      "y": 2080
+    },
+    "SplitExtra.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "추가 자료를 켠 화면",
+      "w": 1440,
+      "x": 0,
+      "y": 3120
+    },
+    "SplitCorp.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "한 법인을 고른 화면",
+      "w": 1440,
+      "x": 1560,
+      "y": 960
+    },
+    "SplitUnread.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "읽지 못한 법인을 고른 화면",
+      "w": 1440,
+      "x": 1560,
+      "y": 2000
+    },
+    "SplitFind.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "찾는 중",
+      "w": 1440,
+      "x": 1560,
+      "y": 3040
+    },
+    "SplitSvcAll.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "서비스별 보기 — 전체 서비스",
+      "w": 1440,
+      "x": 3120,
+      "y": 0
+    },
+    "SplitSvc.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "서비스별 보기 — 한 서비스를 전체 법인에서",
+      "w": 1440,
+      "x": 3120,
+      "y": 1040
+    },
+    "SplitUnified.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "통합 탭 — 서버 · 스토리지 · 네트워크",
+      "w": 1440,
+      "x": 3120,
+      "y": 2080
+    },
+    "SplitStorage.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘스토리지’ 탭을 연 화면",
+      "w": 1440,
+      "x": 4680,
+      "y": 0
+    },
+    "SplitNetwork.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘네트워크’ 탭을 연 화면",
+      "w": 1440,
+      "x": 4680,
+      "y": 1040
+    },
+    "SplitSvcNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — 서비스별 보기",
+      "w": 400,
+      "x": 2520,
+      "y": 0
+    },
+    "SplitSetGear.dc.html": {
+      "expand": "fill",
+      "h": 1121,
+      "page": "split",
+      "title": "설정 — 스토리지 · 네트워크 장비 직접 넣기",
+      "w": 1440,
+      "x": 4680,
+      "y": 2080
+    },
+    "SplitSetGearAdd.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "설정 — ‘스토리지 넣기’ 창",
+      "w": 1440,
+      "x": 6240,
+      "y": 2080
+    },
+    "SplitSetGearNarrow.dc.html": {
+      "expand": "fill",
+      "h": 1878,
+      "page": "split",
+      "title": "설정 400px",
+      "w": 400,
+      "x": 6240,
+      "y": 0
+    },
+    "SplitSetGearAddNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — ‘네트워크 장비 넣기’ 창",
+      "w": 400,
+      "x": 6720,
+      "y": 0
+    },
+    "SplitSetGear2.dc.html": {
+      "expand": "fill",
+      "h": 1206,
+      "page": "split",
+      "title": "설정 — 등록 안 된 장비를 적어 넣은 뒤",
+      "w": 1440,
+      "x": 7800,
+      "y": 0
+    },
+    "SplitSetGearHand.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "설정 — ‘네트워크 장비 넣기’ 창 · 등록 안 된 장비 적어 넣기",
+      "w": 1440,
+      "x": 7800,
+      "y": 1320
+    },
+    "SplitNetwork2.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "split",
+      "title": "‘네트워크’ 탭 — 적어 넣은 L4 스위치",
+      "w": 1440,
+      "x": 7800,
+      "y": 2340
+    },
+    "SplitSetGearHandNarrow.dc.html": {
+      "expand": "fill",
+      "h": 816,
+      "page": "split",
+      "title": "400px — ‘스토리지 넣기’ 창 · 적어 넣기",
+      "w": 400,
+      "x": 7200,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-21T23:42:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "page": "split",
+    "view": "canvas"
+  },
+  "noteOrder": [
+    "t1",
+    "nRead",
+    "nAsk",
+    "tLook",
+    "nLook",
+    "nNew",
+    "cRead",
+    "cAsk",
+    "cRow"
+  ],
+  "notes": {
+    "cAsk": {
+      "fill": "pink",
+      "page": "corp",
+      "size": 24,
+      "text": "2판입니다. 컨펌 완료입니다(2026-12-23 “2판 컨펌 구현 시작”).\n\n정하신 것 둘(그림 C3)\n\n가) 법인에 넣지 않은 vCenter 는 ‘법인 미지정’ 으로 모읍니다.\n\n나) vCenter 가 하나뿐인 법인은 한 줄로 합칩니다.\n\n결정 표의 ‘제안’ 11줄도 함께 컨펌하셨습니다.\n\n이 시안 그대로 구현합니다.",
+      "w": 420,
+      "x": 1520,
+      "y": 760
+    },
+    "cRead": {
+      "fill": "blue",
+      "page": "corp",
+      "size": 24,
+      "text": "읽는 순서\n\n1) 개요 · 결정 표(왼쪽)\n2) 아래 줄의 그림 4장\n\n분홍 점선 · 번호는 설명용 주석입니다. 구현하지 않습니다.\n\n이름 · 수치는 모두 예시입니다(실제 서버 · 폴더 이름은 쓰지 않았습니다).\n\n컨펌하신 화면 1 ~ 7 은 첫 쪽(시안 2판)에 그대로 있습니다.",
+      "w": 420,
+      "x": 1520,
+      "y": 0
+    },
+    "cRow": {
+      "kind": "title1",
+      "maxW": 4960,
+      "page": "corp",
+      "text": "법인별로 나눠 보기 — 본 화면 · 법인 고르기 · 그 밖의 상태 · 400px",
+      "w": 240,
+      "x": 0,
+      "y": 2128
+    },
+    "nAsk": {
+      "fill": "pink",
+      "size": 24,
+      "text": "컨펌 전입니다.\n\n결정 표에서 ‘제가 정한 것’ 31줄은 바꾸라고 하시면 바꿉니다. 컨펌하신 뒤에는 이 시안 그대로 구현합니다.",
+      "w": 420,
+      "x": 1520,
+      "y": 760
+    },
+    "nLook": {
+      "fill": "blue",
+      "page": "look",
+      "size": 24,
+      "text": "내용은 세 장이 같습니다(트리 · 합계 · 고른 서비스). 모양만 다릅니다.\n\n1 관제판 — 한 화면에 가장 많이 보입니다. 가는 선 · 고정폭 숫자.\n\n2 비중 막대 — 자원이 어디에 몰렸는지 막대로 보입니다.\n\n3 카드 — 여유 있고 읽기 쉽습니다. 줄이 높아 한 화면에 덜 들어갑니다.\n\n2026-12-22 방향 2 로 정하셨습니다. 이 쪽은 고르기 전 비교용 그림입니다 — 방향 2 그림도 고르기 전 모습이라 트리가 길게 그려져 있습니다. 지금 모습은 첫 쪽의 화면 1 입니다.\n\n이름 · 수치는 모두 예시입니다.",
+      "w": 460,
+      "x": -540,
+      "y": 0
+    },
+    "nNew": {
+      "size": 24,
+      "text": "2판에서 바뀐 것\n\n1) 모양 — 고르신 방향 2(비중 막대)로 여섯 화면 모두.\n\n2) 폴더 · 서버가 많을 때 — 트리는 자기 칸 안에서만 스크롤되고, ‘고른 서비스’ 칸은 화면 아래에 붙어 밀려 내려가지 않습니다(화면 1 · 4).\n\n3) 장비 표 — VM 과 물리 서버를 한 표로(‘종류’ 칸 · 물리 서버 먼저). 제가 정한 것이라 바꿀 수 있습니다(결정 31).\n\n4) 결정 표에 27 ~ 34 가 새로 생겼습니다.\n\n5) 새로 더한 것 — 찾아서 넣기(화면 7). 물리 서버는 iDRAC 주소 · 호스트 이름 · 서비스 IP 로, VM 은 이름 · 호스트 이름 · IP 로 찾아서 넣습니다. 그 폴더가 속한 법인의 장비만 나옵니다. 결정 표 35 ~ 42.",
+      "w": 460,
+      "x": 2020,
+      "y": 0
+    },
+    "nRead": {
+      "fill": "blue",
+      "size": 24,
+      "text": "읽는 순서\n\n1) 개요 · 결정 표(왼쪽)\n2) 아래 줄의 화면 7장\n\n분홍 점선 · 번호는 설명용 주석입니다. 구현하지 않습니다.\n\n이름 · 수치는 모두 예시입니다(실제 서버 · 폴더 이름은 쓰지 않았습니다).\n\n1판 그림은 저장소 기록에 남아 있습니다.",
+      "w": 420,
+      "x": 1520,
+      "y": 0
+    },
+    "t1": {
+      "kind": "title1",
+      "maxW": 8000,
+      "text": "화면 7장 — 본 화면 · 보기 옵션 · 설정 · 400px · 추가 자료 · 찾아서 넣기 (방향 2 · 비중 막대)",
+      "w": 240,
+      "x": 0,
+      "y": 3620
+    },
+    "tLook": {
+      "kind": "title1",
+      "maxW": 4480,
+      "page": "look",
+      "text": "본 화면 모양 방향 3가지 — 방향 2(비중 막대)로 정했습니다",
+      "w": 240,
+      "x": 0,
+      "y": -330
+    }
+  },
+  "order": [
+    "DirA.dc.html",
+    "DirB.dc.html",
+    "DirC.dc.html",
+    "Main.dc.html",
+    "Tree.dc.html",
+    "View.dc.html",
+    "Settings.dc.html",
+    "Narrow.dc.html",
+    "SettingsNarrow.dc.html",
+    "Extra.dc.html",
+    "Add.dc.html",
+    "CorpMain.dc.html",
+    "CorpTree.dc.html",
+    "CorpPick.dc.html",
+    "CorpCases.dc.html",
+    "CorpNarrow.dc.html",
+    "SplitFolder.dc.html",
+    "SplitAll.dc.html",
+    "SplitNarrow.dc.html",
+    "SplitNarrowTree.dc.html",
+    "SplitSub.dc.html",
+    "SplitExtra.dc.html",
+    "SplitCorp.dc.html",
+    "SplitUnread.dc.html",
+    "SplitFind.dc.html",
+    "SplitSvcAll.dc.html",
+    "SplitSvc.dc.html",
+    "SplitUnified.dc.html",
+    "SplitStorage.dc.html",
+    "SplitNetwork.dc.html",
+    "SplitSvcNarrow.dc.html",
+    "SplitSetGear.dc.html",
+    "SplitSetGearAdd.dc.html",
+    "SplitSetGearNarrow.dc.html",
+    "SplitSetGearAddNarrow.dc.html",
+    "SplitSetGear2.dc.html",
+    "SplitSetGearHand.dc.html",
+    "SplitNetwork2.dc.html",
+    "SplitSetGearHandNarrow.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "base",
+      "name": "시안 2판 — 방향 2(비중 막대)"
+    },
+    {
+      "id": "look",
+      "name": "모양 방향 3가지(방향 2 로 정함)"
+    },
+    {
+      "id": "corp",
+      "name": "법인별 보기 — 2판(컨펌 완료)"
+    },
+    {
+      "id": "split",
+      "name": "좌우로 나눈 화면 — 컨펌 완료"
+    }
+  ],
+  "title": "서비스 인벤토리 — vCenter 폴더 그대로"
+}

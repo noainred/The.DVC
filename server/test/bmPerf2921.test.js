@@ -10,7 +10,7 @@ import { stripComments } from './_stripComments.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = (rel) => stripComments(fs.readFileSync(path.join(import.meta.dirname, '../src', rel), 'utf8'));
 const HOUR = 3_600_000; const DAY = 86_400_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR;
@@ -354,7 +354,7 @@ test('폴러: 보존 틱이 시간 단위 파일도 지운다(꺼져 있어도 �
   assert.ok(P.bmUsageStatus().lastPrune?.files?.deleted?.includes(oldName), JSON.stringify(P.bmUsageStatus().lastPrune));
   assert.deepEqual(P.osStoreOpts({ partitionIo: true, blkqMax: 9, peakWindowS: 4, peakSampler: false, peakSamplerSha256: '' }), { partitionIo: true, blkqMax: 9, peakWindowS: 4, sampler: false, samplerSha: '' });
   const src = SRC('bmusage/poller.js');
-  assert.match(src, /collectOsUsage\(target\.osHost, \{ signal, budgetMs: OS_BUDGET\.effective, \.\.\.osStoreOpts\(storeOf\(\), peakPlan\)(?:, \.\.\.\(logExtra \? \{ extraCommands: \[logExtra\] \} : \{\}\))?(?:, top)?(?:, onPasswordSent: \(\) => \{ pwSent = true; \}, onLoggedIn: \(\) => \{ logged = true;(?: gateHooks\?\.loggedIn\?\.\(\);)? \})? \}\)/);   // v2.922: 주기 예산 결정을 함께 · 7a: 로그 읽기 exec
+  assert.match(src, /collectOsUsage\(target\.osHost, \{ signal, budgetMs: OS_BUDGET\.effective, \.\.\.osStoreOpts\(storeOf\(\), peakPlan\)(?:, \.\.\.\(logExtra \? \{ extraCommands: \[logExtra\] \} : \{\}\))?(?:, top)?(?:, onPasswordSent: \(\) => \{ pwSent = true; \}, onLoggedIn: \(\) => \{ logged = true;(?: noteLogin\(target\.osHost\);)?(?: gateHooks\?\.loggedIn\?\.\(\);)? \})? \}\)/);   // v2.922: 주기 예산 결정을 함께 · 7a: 로그 읽기 exec
   assert.match(src, /insertUsage\(rows, config\.agent\?\.name \|\| '', \{ devices, mounts \}\)/);
   assert.match(src, /deviceMax: storeOf\(\)\.deviceMax/);
   assert.match(src, /ensureMonthMigration\(\)/);

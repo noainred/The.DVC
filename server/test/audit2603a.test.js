@@ -67,7 +67,7 @@ before(async () => {
   AGENT_TOKEN_G = issueAgentToken('edgeG').token;
   AGENT_TOKEN_S = issueAgentToken('edgeS').token;
 });
-after(() => { srv?.close(); fs.rmSync(CFG, { recursive: true, force: true }); }); // v3.18.8: 임시 설정 폴더도 지운다
+after(() => { srv?.close(); try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }); // v3.18.8: 임시 설정 폴더도 지운다
 
 const post = (p, body, { token = TOKEN, headers = {} } = {}) => fetch(`${base}${p}`, {
   method: 'POST',
@@ -183,7 +183,7 @@ test('CEN2603-03 — 원장 행이 14만이어도 buildIpamRows 가 RangeError �
   } finally {
     // v3.18.8: 이 폴더(약 42MB — 14만 행 원장)를 지우지 않아 전량 실행마다 /tmp 에 쌓였다(컨테이너에서 1,636개 · 8.7GB 실측 — 디스크 여유가 5% 아래로
     //   내려가 focusmon 기록기가 '여유 부족' 으로 멈추고 focusMonHistory3130 이 실패했다).
-    fs.rmSync(cfg, { recursive: true, force: true });
+    try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
   assert.match(out.stdout, /ROWS=140000/, `${out.stdout}\n${out.stderr}`);
 });

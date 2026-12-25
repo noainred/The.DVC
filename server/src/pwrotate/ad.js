@@ -82,9 +82,36 @@ export function computerOf(attrs = {}) {
   const has = (k) => one(k) != null && String(one(k)) !== '';
   return {
     name, dns: s(one('dNSHostName'), 255).toLowerCase().replace(/[^a-z0-9.-]/g, ''), os: s(one('operatingSystem'), 80).replace(/[^\w .()-]/g, ''), lastLogon: fileTimeMs(one('lastLogonTimestamp')),
-    disabled: Number.isFinite(uac) ? (uac & 0x2) !== 0 : null, dc: Number.isFinite(uac) ? (uac & 0x2000) !== 0 : null,
-    laps: has('ms-Mcs-AdmPwdExpirationTime') || has('msLAPS-PasswordExpirationTime'),
+    // dc: 쓰기 가능 DC(SERVER_TRUST_ACCOUNT 0x2000) + 읽기 전용 DC(PARTIAL_SECRETS_ACCOUNT 0x4000000 — v3.116: RODC 가 '아님' 으로 나왔다)
+    disabled: Number.isFinite(uac) ? (uac & 0x2) !== 0 : null, dc: Number.isFinite(uac) ? (uac & 0x2000) !== 0 || (uac & 0x4000000) !== 0 : null,
+    // laps: 속성이 **보이면** true, 안 보이면 null(모름) — '없음' 과 '읽기 권한 없음' 을 LDAP 응답으로는 가를 수 없다(v3.116 점검 C6: false 로 단정해 LAPS 제외가 한 대도 걸리지 않았다).
+    //   '없음'(false)은 그 법인 목록에서 한 대라도 속성이 보였을 때만 말한다 — lapsResolved(목록 단위 · syncCorp).
+    laps: has('ms-Mcs-AdmPwdExpirationTime') || has('msLAPS-PasswordExpirationTime') ? true : null,
   };
+}
+
+/**
+ * 목록 단위의 LAPS 판정(순수 · 정제된 목록 — laps: 1|0|null): 한 대라도 속성이 보였으면(읽기 계정이 그 속성을 읽을 수 있다) 안 보인 서버는 '없음'(0),
+ * 한 대도 안 보였으면 전부 모름(null — 권한이 없는지 LAPS 를 안 쓰는지 알 수 없다). 옛 판 엣지가 보낸 false 도 같은 규칙으로 다시 읽는다.
+ */
+export function lapsResolved(list) {
+  const any = list.some((c) => c.laps === 1);
+  return list.map((c) => ({ ...c, laps: c.laps === 1 ? 1 : any ? 0 : null }));
+}
+
+/**
+ * 검색 참조(searchReference)가 **하위 도메인**을 가리키는가(순수) — 그 도메인의 컴퓨터는 이 목록에 없다(v3.116 점검 C10).
+ * DomainDnsZones · ForestDnsZones(애플리케이션 파티션) · CN=Configuration · CN=Schema 참조는 컴퓨터 계정이 사는 곳이 아니라 세지 않는다.
+ * 해석하지 못한 참조는 센다(모르면 '끝까지 읽음' 이라고 하지 않는다).
+ */
+export function isDomainReferral(uri) {
+  const u = String(uri ?? '').slice(0, 600);
+  const m = /^ldaps?:\/\/[^/]{0,255}\/([^?]{0,300})/i.exec(u);
+  if (!m) return true;
+  let dn = m[1]; try { dn = decodeURIComponent(dn); } catch { /* 원문으로 본다 */ }
+  dn = dn.trim().toLowerCase();
+  if (!dn.startsWith('dc=')) return false;                                   // CN=Configuration · CN=Schema 등
+  return !/^dc=(domaindnszones|forestdnszones)\s*,/.test(dn);
 }
 
 /**
@@ -94,12 +121,14 @@ export function computerOf(attrs = {}) {
  * @param {{url:string, baseDn:string, bindDn:string, caPem?:string}} cfg · @param {string} password
  */
 export async function fetchComputers(cfg, password, { _ldap = null, signal = null, deadlineMs = AD_FETCH_MS } = {}) {
+  // v3.116 점검 C9: 저장(normalizeLink)만 스킴을 봤다 — 이 함수도 스스로 본다(엣지는 중앙이 준 주소를 그대로 받는다). 평문 LDAP 로 읽기 계정 비밀번호를 보내지 않는다.
+  if (!/^ldaps:\/\//i.test(String(cfg?.url ?? '').slice(0, 16))) return { ok: false, reason: 'AD 주소가 ldaps:// 가 아닙니다 — 암호화 연결로만 읽습니다' };
   const ldap = _ldap || (await import('ldapjs')).default;
   const { parseCaBundle } = await import('../auth/ad.js');
   const tlsOptions = { rejectUnauthorized: true };
   if (cfg.caPem) { const ca = parseCaBundle(cfg.caPem); if (ca.error) return { ok: false, reason: '사설 CA 를 읽지 못했습니다' }; if (ca.certs?.length) tlsOptions.ca = ca.certs; }
   const client = ldap.createClient({ url: cfg.url, timeout: T_MS, connectTimeout: 15_000, tlsOptions, reconnect: false });
-  const computers = []; let complete = false; let unreadable = 0;
+  const computers = []; let complete = false; let unreadable = 0; let referrals = 0;
   // 전체 시한 — 연결 · 로그인 · 검색 단계마다 '끊김' 과 경주시킨다(ldapjs 의 timeout 은 요청 하나의 시한이라 페이지가 이어지는 동안은 끝이 없다)
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), Math.max(1_000, Number(deadlineMs) || AD_FETCH_MS)); timer.unref?.();
@@ -125,11 +154,16 @@ export async function fetchComputers(cfg, password, { _ldap = null, signal = nul
           const c = computerOf(attrs);
           if (c) computers.push(c); else unreadable += 1;
         });
+        // 하위 도메인 참조 — 따라가지 않는다(읽기 계정을 다른 서버로 보내지 않는다). 센 만큼 '끝까지 읽음' 이 아니다.
+        res.on('searchReference', (ref) => {
+          const uris = ref?.pojo?.uris || ref?.uris || [];
+          if (!Array.isArray(uris) || !uris.length || uris.slice(0, 16).some(isDomainReferral)) referrals += 1;
+        });
         res.on('error', (e) => reject(Object.assign(e, { stage: 'search' })));
         res.on('end', (r) => { complete = (r?.status ?? 0) === 0 && computers.length < AD_MAX; resolve(); });
       });
     }));
-    return { ok: true, complete: complete && unreadable === 0, computers, unreadable };
+    return { ok: true, complete: complete && unreadable === 0 && referrals === 0, computers, unreadable, referrals };
   } catch (e) {
     const auth = e?.stage === 'bind' && (/InvalidCredentials/i.test(String(e?.name || '')) || Number(e?.code) === 49);
     const reason = auth ? '읽기 전용 계정 인증이 거부되었습니다(다시 시도하지 않습니다 — 계정 · 비밀번호를 확인하세요)' : e?.stage === 'deadline' ? '시한 안에 목록을 다 읽지 못해 끊었습니다(이전 목록은 그대로 둡니다)' : e?.stage === 'connect' ? 'AD 서버에 연결하지 못했습니다(주소 · 인증서 · 방화벽)' : e?.stage === 'bind' ? 'AD 로그인 단계에서 실패했습니다' : '컴퓨터 목록을 읽는 중 끊겼습니다';
@@ -182,11 +216,14 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
     db.run('UPDATE ad_links SET last_at = ?, last_ok = 0, last_reason = ?, complete = 0 WHERE corp = ?', ts, String(r.reason || '실패').slice(0, 200), id);   // 이전 목록은 지우지 않는다 — 다만 '끝까지 읽음' 이 아니다
     return { ok: false, reason: String(r.reason || '실패').slice(0, 200) };
   }
-  const { list, dropped } = sanitizeComputersCounted(r.computers);
+  const cleaned = sanitizeComputersCounted(r.computers);
+  const dropped = cleaned.dropped;
+  const list = lapsResolved(cleaned.list);   // LAPS '없음' 은 목록에서 한 대라도 속성이 보였을 때만(아니면 모름)
+  const referrals = Number.isInteger(r.referrals) && r.referrals > 0 ? Math.min(r.referrals, 1_000_000) : 0;
   // 이름을 못 읽은 항목(읽은 쪽이 센 것 + 정제가 버린 것)이 있으면 '끝까지 읽음' 이 아니다 — 그 컴퓨터가 어느 서버인지 몰라 '미가입' 을 단정할 수 없다(v3.94)
   const unreadable = (Number.isInteger(r.unreadable) && r.unreadable > 0 ? Math.min(r.unreadable, 1_000_000) : 0) + dropped;
-  const complete = r.complete === true && unreadable === 0;
-  const why = complete ? '' : unreadable ? `이름을 읽지 못한 항목이 ${unreadable}개 있습니다 — 가입 여부는 모름으로 둡니다` : '목록을 끝까지 읽지 못했습니다 — 가입 여부는 모름으로 둡니다';
+  const complete = r.complete === true && unreadable === 0 && referrals === 0;
+  const why = complete ? '' : referrals ? `하위 도메인 참조가 ${referrals}개 있습니다(그 도메인의 컴퓨터는 읽지 않았습니다) — 가입 여부는 모름으로 둡니다` : unreadable ? `이름을 읽지 못한 항목이 ${unreadable}개 있습니다 — 가입 여부는 모름으로 둡니다` : '목록을 끝까지 읽지 못했습니다 — 가입 여부는 모름으로 둡니다';
   db.tx(() => {
     db.run('DELETE FROM ad_computers WHERE corp = ?', id);
     for (const c of list) db.run('INSERT INTO ad_computers (corp, name, dns, os, last_logon, disabled, dc, laps) VALUES (?,?,?,?,?,?,?,?)', id, c.name, c.dns, c.os, c.lastLogon, c.disabled, c.dc, c.laps);

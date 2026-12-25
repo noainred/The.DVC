@@ -26,6 +26,7 @@ import { pushAll } from '../../util/pushAll.js';
 import { reqTimeoutMs } from '../../agent/envTimeout.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError, listDevices } from '../registry.js';
 import { authStopFor, markAuthStopped, clearAuthStop } from '../authGuard.js';
+import { isMovedStop } from '../../util/authGuard.js';
 import { runSampleExclusive, IN_FLIGHT_BUSY, useDemoSynth } from '../poller.js';
 import { localSnapshots } from '../store.js';
 import { getAny as isiGetAny } from '../collectors/isilon.js';
@@ -201,7 +202,8 @@ async function collectRest(full, signal, base, errors, now) {
  * @param {object} dev 등록부 장비(비밀 없음 판)
  */
 export async function inspectDevice(dev, { now = Date.now() } = {}) {
-  if (authStopFor(dev)) return { skipped: 'auth' };
+  const stop = authStopFor(getDeviceWithSecret(dev.id) || dev);
+  if (stop) return { skipped: isMovedStop(stop) ? 'moved' : 'auth' };   // 차례가 온 순간의 등록부로 묻는다(storage/poller.js collectOne 과 같다)
   const r = await runSampleExclusive(dev, async () => {
     const full = getDeviceWithSecret(dev.id) || dev;
     const t0 = Date.now();
@@ -217,7 +219,7 @@ export async function inspectDevice(dev, { now = Date.now() } = {}) {
     }
     if (auth) { markAuthStopped(dev.id, full, fatal || '인증 실패'); return { ok: false, error: fatal || '인증 실패', auth: true }; }
     if (fatal) errors.push({ step: 'session', error: fatal });
-    if (!auth && !fatal && method !== 'demo') clearAuthStop(dev.id);
+    if (!auth && !fatal && method !== 'demo') clearAuthStop(dev.id, { dev: full });
     const run = { at: t0, ms: Date.now() - t0, method, facts: base.facts, why: base.why, errors, ...(fatal ? { partial: true } : {}) };
     const saved = recordRun(dev.id, run);
     if (isEdge() || _ringForce) ringPush(dev.id, saved.run || run);
@@ -301,17 +303,18 @@ export async function runInspectOnce({ ids = null, reason = 'manual' } = {}) {
     const devs = want ? targets.filter((d) => want.has(String(d.id))) : targets;
     // 정리 기준은 '등록부에 있는 아이실론 전부'(중앙) · '내 몫'(엣지) — 중앙에서 이 노드 몫(중앙 직접 장비)만 넘기면 엣지 위임 장비의 이력이 지워진다(반증 F9 검토 중 확인).
     if (!registryLoadError()) pruneRuns(new Set((isEdge() ? targets : listDevices().filter((d) => d && d.type === 'isilon')).map((d) => String(d.id))));
-    let ok = 0; let fail = 0; let authStopped = 0; let busySkipped = 0; let partial = 0; const errors = [];
+    let ok = 0; let fail = 0; let authStopped = 0; let movedSkipped = 0; let busySkipped = 0; let partial = 0; const errors = [];
     await poolRun(devs, 2, async (d) => {
       _current = String(d.id);
       let r;
       try { r = await inspectDevice(d); } catch (e) { r = { ok: false, error: capErr(e) }; }
       if (r?.skipped === 'auth') authStopped += 1;
+      else if (r?.skipped === 'moved') movedSkipped += 1;   // 기다리는 사이 등록부에서 빠진 장비 — 멈춘 것도 실패도 아니다
       else if (r?.skipped === 'in-flight') busySkipped += 1;
       else if (r?.ok) { ok += 1; if (r.partial) partial += 1; }
       else { fail += 1; if (errors.length < 5) errors.push({ id: String(d.id), error: r?.error || '알 수 없는 오류', ...(r?.auth ? { auth: true } : {}) }); }
     });
-    _last = { at: Date.now(), startedAt, ms: Date.now() - startedAt, reason, targets: devs.length, ok, failed: fail, partial, authStopped, busySkipped, errors, ring: ringStatus() };
+    _last = { at: Date.now(), startedAt, ms: Date.now() - startedAt, reason, targets: devs.length, ok, failed: fail, partial, authStopped, busySkipped, ...(movedSkipped ? { movedSkipped } : {}), errors, ring: ringStatus() };
     if (fail) console.warn(`[storage-inspect] 점검 실패 ${fail}대/${devs.length}: ${errors.map((e) => `${e.id}: ${e.error}`).join(' · ')}`);
     else console.log(`[storage-inspect] 점검 ${ok}대 완료(${reason}${partial ? ` · 일부만 ${partial}` : ''}${busySkipped ? ` · 수집 중이라 건너뜀 ${busySkipped}` : ''}${authStopped ? ` · 인증 정지 ${authStopped}` : ''})`);
     if (isEdge() && ok && _afterEdgeRun) { try { Promise.resolve(_afterEdgeRun()).catch((e) => console.warn(`[storage-inspect] 점검 뒤 push 실패: ${capErr(e)}`)); } catch (e) { console.warn(`[storage-inspect] 점검 뒤 push 실패: ${capErr(e)}`); } }

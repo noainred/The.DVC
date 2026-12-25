@@ -14,7 +14,7 @@ import path from 'node:path';
 import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb105b-'));
-after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'false';   // G1 라우트 시험(adminOnly 통과)

@@ -32,8 +32,8 @@ const LE = await import('../src/central/linkCheckEdge.js');
 const { buildIncidents } = await import('../src/insights/incidents.js');
 
 after(() => {
-  fs.rmSync(DIR, { recursive: true, force: true });
-  fs.rmSync(SRCDB, { recursive: true, force: true });
+  try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  try { fs.rmSync(SRCDB, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const SETTINGS = path.join(DIR, 'linkcheck-settings.json');
@@ -186,7 +186,7 @@ async function runMigration(targetDir) {
     const p = spawnSync('bash', [r.scriptPath], { input: 'yes\n', encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 60_000 });
     const chowns = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
     return { status: p.status, out: `${p.stdout}\n${p.stderr}`, chowns, script: fs.readFileSync(r.scriptPath, 'utf8') };
-  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(bin, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 function seedSource() {
@@ -238,7 +238,7 @@ test('E1-6 ② 별도 볼륨으로 이전 — 대상 디렉터리는 700, 복사
     assert.ok(!r.chowns.some((l) => l.includes('other.txt')), '복사하지 않은 파일은 넘기지 않는다');
     assert.ok(r.chowns.some((l) => !/(^|\s)-R(\s|$)/.test(l) && l.endsWith(` ${dst}`)), '대상 디렉터리 자체는 비재귀 chown');
     assert.ok(r.chowns.some((l) => l.endsWith(path.join(dst, 'host-temp.db'))));
-  } finally { fs.rmSync(dst, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dst, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('E1-6 ③ 생성 스크립트 — 대상 전체 chown -R·*.db* 일괄 chmod 가 없다', async () => {

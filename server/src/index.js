@@ -39,9 +39,8 @@ import { api } from './routes/api.js';
 import { authRouter } from './routes/auth.js';
 import { authMiddleware, requireEnrolled, requirePerm, warnIfNoOtpAdmin, resolveTokenUser } from './auth/auth.js';
 import { bigJsonGate, sessionBigBodyAllowed } from './util/bigJsonGate.js'; // v2.538: 인증 전 대용량 본문 파싱 차단 · v2.620(RECENT2620-03) 세션 큰 본문 사전 거름
-import { resolveCentralAuth } from './routes/central.js';   // v2.538: 게이트가 토큰만 먼저 본다
+import { resolveCentralAuth, recordCentralBodyReject, recordCentralGateReject, recordCentralInputReject, recordCentralRateReject } from './routes/central.js';   // v2.538: 게이트가 토큰만 먼저 본다 · v3.131.1: 거부 기록의 이름 · 경로 칸은 라우터 훅과 같은 함수
 import { sameHostWsSources, withConnectSources, cspEnvNotes } from './util/csp.js';   // 보안 잔여 11-27 L13: 같은 출처 WS 만 · env 정책 기동 경고
-import { recordReject, REJECT_KIND } from './central/ingestReject.js';
 import { rolePermissionSet } from './auth/permissions.js';
 import { scopedVcenterIds } from './auth/scope.js';
 import { pruneMockInventory } from './central/inventory.js';
@@ -104,6 +103,7 @@ import { capacityRouter } from './routes/capacity.js';
 import { startCapacitySampler } from './capacity/sampler.js';
 import { startCapacityPush } from './agent/capacityPush.js';
 import { startAuditPush } from './agent/auditPush.js';   // 결정 D11 · D12: 엣지 작업 기록 → 중앙
+import { startIdracRangePush } from './agent/idracRangePush.js';   // v3.124 iDRAC 법인 전환 5-1: 엣지 스캔 대역 요약 → 중앙(비밀 없음)
 import { startVcRegistryPush } from './agent/vcRegistryPush.js';   // v3.107 vCenter 법인 전환 1단계: 엣지 vCenter 등록 요약 → 중앙(비밀 없음)
 import { startSvcmonPoller } from './svcmon/poller.js';
 import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
@@ -166,6 +166,8 @@ import { startL3Push } from './cvp/l3/push.js';                     // CVP 경�
 import { startSanSwitchPerfPoller } from './sanswitch/perfPoller.js';    // 〃 포트 사용량(portperfshow) 수집(v2.411)
 import { startSanSwitchPerfPush } from './sanswitch/perfPush.js';        // 〃 엣지→중앙 포트 사용량 시계열 중계(v2.423)
 import { startRelayCheckPoller } from './relaycheck/poller.js';          // HAProxy 경로 점검(v2.429)
+import { startHoldPurge } from './keyvault/accounts.js';
+import { bmVaultStatus } from './bmstor/registry.js';             // 키볼트 — 기동 때 한 번(대상 전용 계정 이전)
 import { startBmstorPoller } from './bmstor/poller.js';           // 베어메탈 스토리지(SSH df, v2.340)
 import { startBmstorHistory } from './bmstor/historySampler.js';  // 〃 디스크 사용량 12시간 이력(v2.635) — 별도 DB, 장비 접속 없음
 import { startBmstorWorker } from './agent/bmstorWorker.js';       // 〃 폴링 위임 워커(엣지, v2.341)
@@ -356,7 +358,10 @@ app.use(rateLimit({ skip: (req) => {
   const p = String(req.path || '').toLowerCase();
   return p === '/api/health' || p === '/metrics' || p === '/dl' || p.startsWith('/dl/')
     || !p.startsWith('/api'); // 정적 자산/SPA는 제한 제외
-} }));
+},
+// v3.131.1(반증 2차 E3): 요청 제한에 막힌 엣지 요청도 거부 기록에 남긴다 — 예전에는 429 가 본문 파서 · central 라우터보다 앞에서 끝나
+//   데이터 흐름 지도에 '막혔다' 는 흔적이 없었다(연결이 시간이 지나 '낡음' 이 될 뿐 원인이 안 보였다). `/api/central` 아래인지는 함수가 가른다.
+onLimit: (req, info) => recordCentralRateReject(req, info) }));
 // Lightweight request logging for the log viewer (skip the log endpoint itself).
 // ⚠ 위치: **본문 파서(express.json) 앞**이다(v2.498). 뒤에 두면 본문 수신 시간과 최대 16MB 동기
 // JSON.parse 가 계측에서 빠져, 고RTT 사이트에서 수 MB 를 올리는 위임 push 가 '빠른 라우트' 로
@@ -438,9 +443,8 @@ const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT |
   // v2.620(RECENT2620-04): 게이트 503 도 엣지별 거부 기록에 남긴다(이름은 개별 토큰이면 그 이름, 아니면 주장된 값 — 검증 안 됨).
   onReject: (req, { cls, who, status, len, reason }) => {
     if (cls !== 'central') return;
-    recordReject(who || '(unknown)', String(req.originalUrl || '').split('?')[0].slice('/api/central'.length) || '/', {
-      status, kind: REJECT_KIND.BUSY, reason, wireBytes: len,
-    });
+    // v3.131.1: 이름 · 경로 칸은 라우터 훅과 같은 함수로(요청 원문 경로를 키로 쓰지 않는다 — `/inventory/x` · `/INVENTORY` 가 다른 칸이 됐다).
+    recordCentralGateReject(req, { who, status, len, reason });
   },
 });
 app.use('/api/central/inventory', BIG_JSON);
@@ -529,6 +533,8 @@ app.use('/api/admin/pwrotate/ledger/offsite-test', BIG_JSON);   // v3.92 — 포
 // 7b: 서버 등록 CSV/Excel(파일 4MB → base64 약 5.4MB — 전역 1MB 파서면 413). 세션 풀 · 관리자만(sessionBigBodyAllowed) · 본문 상한은 라우트가 다시 본다.
 app.use('/api/tools/bm-usage/onboard/analyze', BIG_JSON);
 app.use('/api/tools/bm-usage/onboard/apply', BIG_JSON);
+app.use('/api/settings/key-vault/import/preview', BIG_JSON);   // 키볼트 계정 가져오기(파일 4MB → base64 약 5.4MB) — 본문 상한은 라우트가 다시 본다
+app.use('/api/settings/key-vault/import/apply', BIG_JSON);
 app.use('/api/svcmon/targets/import', BIG_JSON);
 app.use('/api/svcmon/targets/hostmap/parse', BIG_JSON);
 // TRUST_PROXY(v2.428, 구성도 미스매치 #8): 중앙/엣지가 HAProxy·nginx 뒤에 있으면 홉 수(예 1)를 지정 — req.ip 가 X-Forwarded-For 의
@@ -547,7 +553,8 @@ app.use(express.json({ limit: '1mb', verify: sealScanVerify }));
 // 보안 잔여 11-27 G2 후속 반증 S-3(재현): 비밀 칸(비밀번호 · 토큰 · 키)의 봉인 모양 값(enc$1$…)은 400 — 엣지 자기등록 collectorToken · 범위 admin guestPass 한 줄이
 //   평문 설치 전체의 비밀 저장을 멈췄다(_keyMissing). 전역 파서(+ 위 BIG_JSON) **바로 뒤 · 모든 /api 라우터 앞**이어야 한다 — verify 의 원문 사전 거름이 깨끗한 본문은
 //   순회하지 않는다. 제외 · 근거는 security/sealedInput.js(회귀 test/secResidual1127G2Input.test.js I4 가 이 위치를 고정).
-app.use(sealedInputGuard());
+//   v3.131.1: 엣지 요청(/api/central)이 여기서 막히면 중앙 라우터의 기록 훅까지 가지 못한다 — 거절을 거부 기록에 남긴다(데이터 흐름 지도 · 이름 · 경로 칸은 라우터 훅과 같은 규칙).
+app.use(sealedInputGuard({ onReject: (req, info) => recordCentralInputReject(req, info) }));
 
 app.use('/api/central', centralRouter);                // token-gated agent<->central (no user auth)
 /*
@@ -634,15 +641,13 @@ app.use((err, req, res, _next) => {
   // v2.591(3차 감사 PR-6): 엣지 push 가 **본문 파서 단계**에서 거부되면(413 한도 초과·400 깨진 JSON) 중앙 라우터의 수신 훅까지
   //   가지 못해 거부 기록(ingestReject)에 **아무것도 남지 않았다** — 데이터 흐름 지도·인벤토리 점검이 그 경로를 계속 '정상' 으로
   //   말했다. 여기서 토큰으로 이름을 가리고(개별 토큰이면 그 이름, 아니면 주장된 이름 — 검증 안 됨) 기록한다.
-  if (clientFault && String(req.originalUrl || '').startsWith('/api/central/')) {
+  // 반증 D7: `/api/central` 아래 요청인지는 recordCentralBodyReject 가 가른다(express 마운트와 같은 접기 — 대소문자 · 절대형 요청줄). 여기서 글자로 가르지 말 것.
+  if (clientFault) {
     try {
-      const auth = resolveCentralAuth(req);
-      const claimed = String(req.get('X-Agent-Name') || req.query?.agent || '').trim();
-      const name = auth?.ok && auth.mode === 'agent' ? auth.agent : (auth?.ok ? claimed : '');
-      recordReject(name || '(unknown)', String(req.originalUrl).split('?')[0].slice('/api/central'.length) || '/', {
-        status, reason: err?.type === 'entity.too.large' ? `본문이 중앙 한도(${err?.limit ?? '?'} 바이트)를 넘었습니다` : '본문 JSON 을 읽지 못했습니다',
-        wireBytes: Number(req.get('content-length')) || 0,
-      });
+      // v3.131.1(재현): 예전에는 인증 실패 요청을 '(unknown)' 이름 + **요청 원문 경로**로 적었다 — 토큰 없는 깨진 JSON 40건이 데이터 흐름 지도에
+      //   가짜 엣지 '(unknown)' 과 요청자가 고른 글자의 빨간 경로 32개를 만들었다(라우터 훅은 v2.599 에 고쳤고 이 자리만 빠져 있었다).
+      //   이름 · 경로 칸은 라우터 훅과 같은 함수로: 인증 실패 = 한 칸 · 경로 = 선언 경로 또는 '(없는 경로)' 한 칸.
+      recordCentralBodyReject(req, { status, err });
     } catch { /* 진단은 best-effort */ }
   }
   if (res.headersSent) return res.destroy?.();
@@ -699,7 +704,7 @@ const stagger = [
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
   startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
-  startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
+  startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush, startIdracRangePush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.
   // 둘 다 재진입 가드가 있고, 조건(CENTRAL_URL·토큰) 미충족이면 스스로 기동하지 않는다.
   startSvcmonPush, startSvcmonConfigPull, startSvcmonSilenceWatch,
@@ -738,6 +743,7 @@ const stagger = [
   startRackMaterialWatch, // 랙 실장도 가림 재료 흡수(2026-11-27) — 60초 틱 + 재진입 가드 · 원장 파일(rack.db)이 있을 때만 · 등록부만 읽는다(네트워크 왕복 0)
   startBmstorHistory, // 〃 12시간 이력(v2.635) — 60초 틱 + 재진입 가드, 슬롯당 1회(부분 합이면 새 수집마다 보강)
   startBmstorWorker, // 〃 폴링 위임 워커(v2.341) — CENTRAL_URL 미설정이면 자기기동 안 함
+  startHoldPurge,    // 키볼트 가져오기의 접속 시험 대기(단계 3) — 한 시간마다 시한(7일)이 지난 비밀번호를 지운다 · 지울 것이 없으면 파일에 손대지 않는다
   () => startGpuAllocHistory(() => store.get()), // GPU 할당율 일 단위 이력(v2.939) — 기동 2분 뒤 첫 회 · 1시간 · 재진입 가드 · vCenter 왕복 0
   startVmtrackPoller, // VM 수량 추이(v2.345) — 60초 틱, 슬롯(00/12시) 미기록 시에만 수집 + 재진입 가드
   startSnapHistPoller, // VM 별 스냅샷 이력(v3.26.0) — 60초 틱, 하루 1번(기본 3시 뒤) 미기록 vCenter 만 · 재진입 가드 · vCenter 왕복 없음
@@ -868,6 +874,8 @@ server.listen(() => {
   // v2.443: 차단이 들어오기 전에 저장된 목(가짜) 인벤토리를 1회 정리한다 — 업그레이드만 해도
   // 중앙 화면에서 데모 사이트('east us' 등)가 사라진다(사용자 신고).
   try { pruneMockInventory(); } catch { /* 정리 실패가 기동을 막지 않게 */ }
+  // 키볼트: 저장 방식이 ‘암호화’ 면 베어메탈 서버의 비밀번호를 기동 때 옮긴다(첫 수집 · 첫 화면을 기다리지 않게 · 이미 옮겼으면 등록부와 맞는지만 본다).
+  try { bmVaultStatus(); } catch { /* 이전 실패가 기동을 막지 않게 — 상태는 설정 › 보안 › 키볼트가 말한다 */ }
 });
 startMappingExpiry(); // remove ephemeral quick-connect mappings 1 day after last use
 

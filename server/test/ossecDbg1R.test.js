@@ -92,7 +92,7 @@ function runLinux({ files = {}, bin = {}, replace = {} } = {}) {
   for (const [rel, body] of Object.entries(files)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return r.stdout;
 }
 

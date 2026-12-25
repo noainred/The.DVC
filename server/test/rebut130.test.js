@@ -81,6 +81,9 @@ const base = async () => {
 };
 const get = async (p) => { const r = await fetch(`${await base()}/api/admin${p}`); return { status: r.status, body: await r.json().catch(() => null) }; };
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const alerts = await import('../src/alerts.js');
+
 /* ── R1 ─────────────────────────────────────────────────────────────────── */
 test('R1 설정 › vCenter 목록(실제 라우트)은 못 읽는 창에서 탐침을 받아 가지 않는다 — 직접 수집 vCenter 가 그 지문의 탐침을 받는다 · 못 읽음 표지를 떨구지 않는다', () => quiet(async () => {
   const RC = await import('../src/vcenter/restClient.js');
@@ -218,7 +221,6 @@ test('R3 거부를 분류하지 못하는 수집기(결과 없음)의 산수 —
 }));
 
 /* ── R4 ─────────────────────────────────────────────────────────────────── */
-const alerts = await import('../src/alerts.js');
 const hostOf = (vc) => ({ id: `${vc}-h1`, name: 'esx1', vcenterId: vc, cluster: 'cl1', connectionState: 'CONNECTED', cpuCores: 10, cpuTotalMhz: 20000, memTotalMB: 102400 });
 const vmsOf = (vc, n = 10) => Array.from({ length: n }, (_, i) => ({ id: `${vc}-vm${i}`, vcenterId: vc, cluster: 'cl1', powerState: 'POWERED_ON', cpuCount: 8, memMB: 20480 }));
 const A_CFG = { cooldownMin: 60, channels: {}, rules: { ramOvercommitPct: { enabled: true, threshold: 120 }, vcpuPerCore: { enabled: true, threshold: 5 } } };

@@ -23,7 +23,8 @@ import { config } from '../../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../../util/atomicWrite.js';
 import { makeLoadError, filterObjectElements } from '../../util/registryCore.js';
 import { makeJsonFileReader, readJsonFile } from '../../util/jsonFileLoad.js';
-import { openSecretsDeep, sealSecretsDeep, decryptFailureCount, loadSecretsPolicy } from '../../security/secretVault.js';
+import { openSecretsDeep, sealSecretsDeep, decryptFailureCount, loadSecretsPolicy, keyLostConfirmed } from '../../security/secretVault.js';
+import { KV_ACC_ID_RE, acctById, acctAsOs, markAcctVerified } from '../../keyvault/accounts.js';   // 키볼트 단계 2: 구분 전체 계정
 import { parsePrivateKey, PASSPHRASE_MAX } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
 
@@ -36,7 +37,8 @@ export const MAX_ACCOUNTS = 500;
 export const NAME_RE = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣._-]{0,63}$/;
 /** CSV 에서 다른 뜻으로 쓰는 낱말 — 키 · 계정 이름으로 쓰지 않는다. */
 export const RESERVED_NAMES = Object.freeze(['password', 'none', 'individual', '개별', '비밀번호', 'auto']);
-const USERNAME_BAD = /[\s'"`;|&<>$\\]/;
+// eslint-disable-next-line no-control-regex -- 제어 문자(NUL · ESC · DEL …)를 막는 것이 목적이다: \s 는 탭 · 줄바꿈만 잡는다. 명령 줄 · 로그 · 표에 그대로 실리면 글자가 사라지거나 줄이 갈린다
+export const USERNAME_BAD = /[\s\u0000-\u001f\u007f'"`;|&<>$\\]/;
 /**
  * v3.24(서버 접속 공용 모듈 — 설계 docs/design/server-access §4.3 · §4.6): OS 공통 계정의 OS 와 Windows 로그인 종류.
  *  · os: '' = 예전 계정(Linux 로 본다 — 지금까지 OS 공통 계정은 전부 Linux SSH 였다) · 'linux' · 'windows'.
@@ -45,7 +47,7 @@ const USERNAME_BAD = /[\s'"`;|&<>$\\]/;
  */
 export const ACCOUNT_OS = Object.freeze(['linux', 'windows']);
 export const WIN_LOGON = Object.freeze(['local', 'ad']);
-const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$/;
+export const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$/;
 /** 계정의 OS 계열 — 예전 계정('')은 Linux(판정 하나 — refs · 화면 · 계층 지정이 같은 함수). */
 export const accountFamily = (a) => (a && a.os === 'windows' ? 'windows' : 'linux');
 /**
@@ -133,6 +135,9 @@ function normAccount(a) {
     id, name: t(a.name, 64), kind: a.kind === 'idrac' ? 'idrac' : 'os', corp: t(a.corp, 128),
     username: t(a.username, 128), keyRef: a.kind === 'idrac' ? '' : t(a.keyRef, 32),
     password: typeof a.password === 'string' ? a.password : '',
+    // 저장된 비밀번호를 풀지 못했다는 표지 — 열면 '' 이라 ‘비밀번호 없음’ 과 구별되지 않는다(accountPasswordLost). 키 분실을 확정하고 다른 항목을 저장하면 암호문은 비지만 표지는 파일에 남는다 —
+    //   빼면 재시작 뒤 ‘키만 있는 계정’ 으로 읽혀 서버 비밀번호가 이 계정 이름으로 나간다.
+    ...(a.pwLost === true && !a.password ? { pwLost: true } : {}),
     createdBy: t(a.createdBy, 64), createdAt: Number(a.createdAt) > 0 ? Number(a.createdAt) : 0,
     updatedAt: Number(a.updatedAt) > 0 ? Number(a.updatedAt) : 0,
     // iDRAC 공통 계정은 적용 때 비밀번호가 iDRAC 항목에 **복사**된다 — 그 항목 id 를 남겨 사용처로 센다(7b 반증 F15).
@@ -182,7 +187,10 @@ function load() {
   if (r.kind === 'ok') {
     const j = r.value;
     const failBefore = decryptFailureCount();
-    const opened = openSecretsDeep({ keys: Array.isArray(j?.keys) ? j.keys : [], accounts: Array.isArray(j?.accounts) ? j.accounts : [] });
+    const accs = Array.isArray(j?.accounts) ? j.accounts : [];
+    const had = accs.map((a) => typeof a?.password === 'string' && !!a.password);   // 여는 것은 제자리에서 바꾼다 — 먼저 적어 둔다
+    const opened = openSecretsDeep({ keys: Array.isArray(j?.keys) ? j.keys : [], accounts: accs });
+    accs.forEach((a, i) => { if (had[i] && !a.password) a.pwLost = true; });
     undecryptable = Math.max(0, decryptFailureCount() - failBefore);
     cache = {
       keys: filterObjectElements(opened.keys).list.map(normKey).filter(Boolean),
@@ -206,7 +214,8 @@ const unreadable = () => {
   load();   // ⚠ 로드를 먼저 — 첫 호출이 쓰기면 오류 상태가 아직 없다(손상 파일을 빈 저장소로 덮어쓰던 결함 · ⑦ 이 잡았다)
   const e = loadErr.get();
   if (e) return { ok: false, code: 'registry-unreadable', status: 503, ...(e.readError ? { readError: true } : {}), reason: keyStoreUnreadableReason(e, '바꾸지 않았습니다') };
-  if (undecryptable) return { ok: false, code: 'secrets-undecryptable', status: 503, reason: `봉인을 풀지 못한 비밀 ${undecryptable}개가 있어(자격증명 비밀키 불일치 의심) 키 저장소를 바꾸지 않았습니다 — 봉인본을 지우지 않기 위해서입니다(이 파일은 백업에 개인키가 없습니다). 원래 비밀키로 되돌린 뒤 다시 시도하세요.` };
+  // 키를 정말 잃었다고 확정했으면(SECRETS_KEY_LOST=true) 막지 않는다 — 되살릴 암호문이 없는데 막으면 공통 계정 · 키를 다시 넣을 길이 없었다(재현 · 게스트 조사 작업과 같은 판정). 못 푼 값은 비운 채 저장된다.
+  if (undecryptable && !keyLostConfirmed()) return { ok: false, code: 'secrets-undecryptable', status: 503, reason: `봉인을 풀지 못한 비밀 ${undecryptable}개가 있어(자격증명 비밀키 불일치 의심) 키 저장소를 바꾸지 않았습니다 — 봉인본을 지우지 않기 위해서입니다(이 파일은 백업에 개인키가 없습니다). 원래 비밀키로 되돌린 뒤 다시 시도하세요(키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작한 뒤 다시 넣으세요).` };
   return null;
 };
 
@@ -232,7 +241,7 @@ function commit(next) {
     return { ok: false, code: 'write-failed', status: 500, reason: `SSH 키 저장소를 쓰지 못했습니다(${String(e?.code || e?.message || e).slice(0, 80)}).` };
   }
   cache = next;
-  loadErr.clear();
+  loadErr.clear(); undecryptable = 0;   // 못 푼 값이 있으면 위(unreadable)에서 거절된다(키 분실 확정이면 비운 채 썼다) — 여기까지 왔으면 파일은 지금 메모리 그대로다
   return { ok: true };
 }
 const draft = () => { const d = load(); return { keys: d.keys.map((k) => ({ ...k })), accounts: d.accounts.map((a) => ({ ...a })) }; };
@@ -256,7 +265,7 @@ export function publicKeyView(k, { usage = null, now = Date.now() } = {}) {
 export function publicAccountView(a, { usage = null, now = Date.now() } = {}) {
   return {
     id: a.id, name: a.name, kind: a.kind, corp: a.corp, username: a.username, keyRef: a.keyRef,
-    hasPassword: !!a.password, createdBy: a.createdBy, createdAt: a.createdAt || null, updatedAt: a.updatedAt || null,
+    hasPassword: !!a.password, ...(a.pwLost ? { passwordLost: true } : {}), createdBy: a.createdBy, createdAt: a.createdAt || null, updatedAt: a.updatedAt || null,
     servers: usage && typeof usage === 'object' ? usage.servers : null,
     // v3.24(서버 접속): OS · Windows 로그인 종류 · 로그인 이름 · 허용 기능 · 비밀번호 나이 · 교체 예정일 · 한 대 확인(비밀 없음)
     ...(a.kind === 'os' ? {
@@ -290,7 +299,15 @@ export function listKeysRaw() { return load().keys.map((k) => ({ ...k })); }
 export function listAccountsRaw() { return load().accounts.map((a) => ({ ...a })); }
 export function keyById(id) { const k = load().keys.find((x) => x.id === t(id, 32)); return k ? { ...k } : null; }
 export function keyByName(name) { const n = lc(name); const k = n ? load().keys.find((x) => lc(x.name) === n) : null; return k ? { ...k } : null; }
-export function accountById(id) { const a = load().accounts.find((x) => x.id === t(id, 32)); return a ? { ...a } : null; }
+/** 이 계정에 저장된 비밀번호가 있는데 풀지 못했는가(암호화 키 불일치) — ‘비밀번호 없는 계정’ 과 가른다. 새 비밀번호를 넣거나 지우면(저장 성공) 풀린다. */
+export function accountPasswordLost(id) {
+  if (isKvAccId(id)) return acctById(id)?.bad === 'lost';
+  return load().accounts.some((a) => a.id === t(id, 32) && a.pwLost === true);
+}
+/** 키볼트의 구분 전체 계정 id(`kv_`)인가 — 공통 계정(`a_`)과 저장소가 다르고 꼴은 같다(keyvault/accounts.js acctAsOs). */
+export const isKvAccId = (id) => KV_ACC_ID_RE.test(t(id, 32));
+/** 계정 하나(비밀 포함). 구분 전체 계정도 같은 꼴로 준다 — 접속 판정 · 정지 · 확인 접속이 한 벌의 코드로 다룬다. */
+export function accountById(id) { if (isKvAccId(id)) return acctAsOs(acctById(id)); const a = load().accounts.find((x) => x.id === t(id, 32)); return a ? { ...a } : null; }
 /** kind · 이름으로 계정(대소문자 무시). */
 export function accountByName(kind, name) {
   const n = lc(name); const kd = kind === 'idrac' ? 'idrac' : 'os';
@@ -328,7 +345,7 @@ export function tamperedKeyIds() { return [..._tampered]; }
 /** 포탈 밖에서 바뀐 공통 계정(계정명 · 법인 · 기본 키 · 비밀번호) — 그 계정으로는 접속하지 않는다(반증 D4). */
 const _tamperedAcc = new Set();
 export function tamperedAccountIds() { return [..._tamperedAcc]; }
-export function isAccountTampered(id) { return _tamperedAcc.has(t(id, 32)); }
+export function isAccountTampered(id) { if (isKvAccId(id)) return acctById(id)?.bad === 'tampered'; return _tamperedAcc.has(t(id, 32)); }
 /** 공개키 칸이 지문과 맞는가(화면 ‘공개키 복사’ 가 authorized_keys 배포에 쓰인다 — 공개키만 바꾸면 남의 키를 배포하게 된다 · 반증 D4). */
 function publicKeyMatches(k) {
   const b64 = String(k.publicKey || '').trim().split(/\s+/)[1] || '';
@@ -408,11 +425,11 @@ function nameIssue(name) {
   if (RESERVED_NAMES.includes(name.toLowerCase())) return `‘${name}’ 은 CSV 에서 다른 뜻으로 쓰는 낱말이라 이름으로 쓸 수 없습니다.`;
   return null;
 }
-const dateMs = (v) => {
+export const dateMs = (v) => {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : NaN;
   const s = t(v, 32);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) ? ms : NaN; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(s) ? ms : NaN; }   // 2027-06-31 은 다음 달 1일로 밀리지 않고 틀린 날짜다
   return NaN;
 };
 
@@ -420,9 +437,11 @@ const dateMs = (v) => {
 
 /**
  * 키 등록. 원문을 직접 판정해 종류 · 비트 · 지문 · 공개키를 만든다.
- * @returns {{ok:true, key:object} | {ok:false, code:string, reason:string, status?:number}}
+ * 같은 키(지문)가 이미 있는데 그 개인키를 **풀지 못하는** 상태(암호화 키를 잃은 뒤)면 새로 만들지 않고 그 항목의 개인키 · passphrase 만 채운다 — id · 이름 · 폴더 · 허용 기능 · 상태 · 참조는 그대로
+ *   (안내는 ‘새로 등록하세요’ 인데 dup-key 로 거절돼, 그 키로 붙는 서버를 되살릴 길이 없었다 — 재현). 이때 restored:true — 화면이 ‘입력한 이름 · 폴더는 쓰지 않았다’ 고 말한다.
+ * @returns {{ok:true, key:object, restored?:true} | {ok:false, code:string, reason:string, status?:number}}
  */
-export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
+export function addKey(body = {}, { by = '', now = Date.now(), dryRun = false } = {}) {
   const u = unreadable(); if (u) return u;
   const vi = keyVaultIssue(); if (vi) return vi;
   const name = t(body.name, 80);
@@ -434,6 +453,13 @@ export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
   const p = parsePrivateKey(typeof body.privateKey === 'string' ? body.privateKey : '', pass);
   if (!p.ok) return { ok: false, code: p.code, reason: p.reason };
   const d = draft();
+  const lost = d.keys.find((k) => k.fingerprint === p.fingerprint && !k.privateKey);
+  if (lost) {
+    if (dryRun) return { ok: true, dryRun: true, restored: true, key: publicKeyView(lost, { now }) };   // 판정은 쓰지 않는다 — 본인 확인 전에 키가 저장되고 이어지는 저장은 dup-key 로 끝났다(재현)
+    lost.privateKey = body.privateKey; lost.passphrase = pass;
+    const c = commit(d); if (!c.ok) return c;
+    return { ok: true, key: publicKeyView(lost, { now }), restored: true };
+  }
   if (d.keys.length >= MAX_KEYS) return { ok: false, code: 'too-many', reason: `키는 ${MAX_KEYS}개까지입니다 — 쓰지 않는 키를 지우세요.` };
   if (d.keys.some((k) => lc(k.name) === name.toLowerCase())) return { ok: false, code: 'dup-name', reason: `같은 이름의 키가 있습니다(‘${name}’).` };
   const same = d.keys.find((k) => k.fingerprint === p.fingerprint);
@@ -445,6 +471,7 @@ export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
     createdBy: t(by, 64), createdAt: now, rotateAt, status: 'active', retiredAt: null,
     folderCorp: fo.corp, folderServer: fo.server, features: body.features === undefined ? null : normFeatures(body.features),
   };
+  if (dryRun) return { ok: true, dryRun: true, key: publicKeyView(key, { now }) };   // 라우트가 OTP 앞에서 묻는다(쓰지 않는다)
   d.keys.push(key);
   const c = commit(d); if (!c.ok) return c;
   return { ok: true, key: publicKeyView(key, { now }) };
@@ -616,6 +643,7 @@ export function saveAccount(body = {}, { by = '', now = Date.now(), dryRun = fal
   // 비밀번호를 **넣었으면**(같은 값이어도) 새 판이다 — AD 잠금을 푼 뒤 같은 비밀번호를 다시 넣어 계정 단위 정지를 푸는 길(판 = pwSetAt).
   const pwChanged = (provided && kind === 'os') || password !== (existing?.password || '');
   Object.assign(acc, { name, kind, corp, username, keyRef, password, updatedAt: now });
+  if (password || moved || body.clearPassword === true) delete acc.pwLost;   // 새로 넣음 · 다른 계정이 됨 · 지움 — 더는 ‘못 푼 비밀번호’ 가 아니다
   if (kind !== 'idrac') acc.copies = [];
   if (kind === 'os') {
     // 비밀번호가 바뀌면 나이 · 한 대 확인 기록을 새로 센다(확인은 호출부가 저장 뒤 markAccountVerified 로 — 확인하지 않은 비밀번호를 ‘확인됨’ 으로 두지 않게).
@@ -656,6 +684,7 @@ export function accountSecretVersion(a) {
  *   그 사이 비밀번호가 바뀌었으면 기록하지 않는다(다른 비밀번호를 ‘확인됨’ 으로 두지 않게).
  */
 export function markAccountVerified(id, { serverName = '', secretVersion = '', now = Date.now() } = {}) {
+  if (isKvAccId(id)) return markAcctVerified(id, { serverName, secretVersion, now });   // 구분 전체 계정(키볼트)
   const u = unreadable(); if (u) return u;
   const d = draft();
   const a = d.accounts.find((x) => x.id === t(id, 32));

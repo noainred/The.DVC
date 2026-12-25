@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { droppedSecretKeys, droppedSecretNote, passwordDroppedLines, relaySecretsDroppedText, relaySecretsWillDropText } from './droppedSecretText.js';
+import { droppedSecretKeys, droppedSecretNote, passwordDroppedLines, relaySecretsDroppedText, relaySecretsWillDropText, ownerOtpRowsOf } from './droppedSecretText.js';
 
 describe('droppedSecretText (WEB2607-03 · LEFT2607-07)', () => {
   it('droppedSecrets 가 있으면 다시 입력하라고 말한다', () => {
@@ -7,6 +7,10 @@ describe('droppedSecretText (WEB2607-03 · LEFT2607-07)', () => {
     expect(droppedSecretKeys(r)).toEqual(['password']);
     expect(droppedSecretNote(r)).toMatch(/비밀번호을\(를\) 폐기했습니다/);
     expect(droppedSecretNote(r)).toMatch(/다시 입력/);
+  });
+  it('이 서버만의 비밀번호(split)는 따로 말한다 — 접속처의 비밀번호 문장에 섞지 않는다', () => {
+    const only = droppedSecretNote({ ok: true, droppedSecrets: ['split'] }); expect(only).toMatch(/^저장했습니다 — 주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다/); expect(only).toMatch(/그 비밀번호로 접속하던 서버면.*수집하지 않습니다/); expect(only).not.toMatch(/split|폐기/);
+    const both = droppedSecretNote({ ok: true, droppedSecrets: ['password', 'split'] }); expect(both).toMatch(/저장된 비밀번호을\(를\) 폐기했습니다.*이 서버만의 비밀번호를 지웠습니다/); expect(droppedSecretNote({ ok: true, droppedSecrets: [] })).toBe('');
   });
   it('장비 객체 안(r.device.droppedSecrets — 스토리지·SAN)도 본다', () => {
     expect(droppedSecretKeys({ ok: true, device: { id: 'd1', droppedSecrets: ['password'] } })).toEqual(['password']);
@@ -58,5 +62,12 @@ describe('WEB2612-05 iLO 비밀번호 라벨 · 서버 사유 우선', () => {
     });
     expect(t).toMatch(/iLO 계정이 바뀌어/);
     expect(t).not.toMatch(/무관/);
+  });
+});
+
+describe('ownerOtpRowsOf — 가져오기에서 본인 OTP 가 필요한 행 수', () => {
+  it('덮어쓰는 행은 덮어쓰기를 허용했을 때만 · 없으면 0', () => {
+    expect(ownerOtpRowsOf({ ownerOtpRows: { add: 0, overwrite: 2 } }, false)).toBe(0); expect(ownerOtpRowsOf({ ownerOtpRows: { add: 0, overwrite: 2 } }, true)).toBe(2);
+    expect(ownerOtpRowsOf({ ownerOtpRows: { add: 3, overwrite: 2 } }, false)).toBe(3); expect(ownerOtpRowsOf({}, true)).toBe(0); expect(ownerOtpRowsOf(null, true)).toBe(0);
   });
 });

@@ -7,7 +7,7 @@ import { fetchJson, postJson, putJson, delJson, canCsv, getCurrentUser } from '.
 import { unreadMarkOf, registryEmptyText } from '../settingsUnread.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록을 ‘등록 없음’ 으로 보이지 않는다
 import { RegistryUnreadBanner } from '../SettingsUnreadBanner.jsx';
 import { requireChanged } from '../changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
-import { canManageKeys, authChoiceOf, authBodyOf, HOSTKEY_OBSERVE_NOTE, authChoicesView, authChoicesNote } from './bmOnboardText.js'; // 7b: 인증(키 · 공통 계정) 드롭다운 — 설정 소유자 등급만
+import { canManageKeys, authChoiceOf, bmSaveBody, bmFormNeedsOtp, bmDeleteConfirmText, HOSTKEY_OBSERVE_NOTE, authChoicesView, authChoicesNote } from './bmOnboardText.js'; // 7b: 인증(키 · 공통 계정) 드롭다운 — 설정 소유자 등급만
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import EscClose from '../../components/EscClose.jsx';
 import { CsvExportModal, CsvImportModal } from '../../components/CsvBulkModals.jsx'; // CSV 일괄 관리(v2.341)
@@ -16,6 +16,9 @@ import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
 import { authStopSummary, authStopSummaryUnreadOnly, authStopShort, isUnreadStop } from './storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
 import { droppedSecretNote } from '../droppedSecretText.js';
+import { splitFormNote } from '../serverAccessText.js';
+import CredNotice from '../keyvault/CredNotice.jsx';   // 키볼트가 켜진 포탈 — 계정 입력 칸 대신 상태 · 이유 · 키볼트 링크(시안 2판 ②)
+import { credSummary, moveDropsText, rowCred, savedNotice, bmHref } from '../keyvault/credNotice.js';
 import { missingChoice } from '../idrac/scanRangeFormText.js'; // v2.630 WEB2630-03: 목록에 없는 저장값을 그대로 보인다
 import BmStorHistoryPanel from './BmStorHistoryPanel.jsx'; // v2.635: 디스크 사용량 12시간 이력 차트(v2.688: 세 보기)
 import {
@@ -48,6 +51,9 @@ const SORTS = [{ key: 'pct', label: '사용률 높은 순' }, { key: 'avail', la
 const EMPTY = { id: '', name: '', host: '', port: 22, username: 'root', password: '', agent: '', dispatch: 'poll', groups: '', datacenterId: '', mounts: '/', enabled: true };
 const VIEWS = [{ k: 'status', label: '현황' }, { k: 'compare', label: 'SAN 비교' }, { k: 'set', label: '비교 세트' }];
 
+// 등록 창의 법인 칸 — 키볼트가 구분 전체 계정(법인 × 구분)을 거는 법인도 이 값이다(서버 datacenter/store.js datacenterOfServer).
+const CORP_VAULT_NOTE = '키볼트의 구분 전체 계정도 이 법인의 것이 걸립니다. vCenter 가 법인에 들어 있는 서버는 그 법인이 먼저이고, 비워 두면 vCenter 의 법인만 봅니다.';
+
 export default function BmStorageTool() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -57,7 +63,7 @@ export default function BmStorageTool() {
   // 6회차 B4: 이 서버에 쓸 수 있는 키 · 공통 계정만(서버 판정 — 저장과 같은 함수). 서버별 폴더 키는 이름으로 맞추므로 이름 · 주소가 바뀌면 다시 묻는다(짧게 기다렸다가 ·
   //   늦게 온 이전 응답은 버린다). 상시 폴링 없음.
   const authSeq = useRef(0);
-  const authQ = owner && form ? `id=${encodeURIComponent(form.id || '')}&name=${encodeURIComponent(form.name || '')}&host=${encodeURIComponent(form.host || '')}` : '';
+  const authQ = owner && form && !data?.keyvault ? `id=${encodeURIComponent(form.id || '')}&name=${encodeURIComponent(form.name || '')}&host=${encodeURIComponent(form.host || '')}` : '';
   useEffect(() => {
     if (!authQ) { setAuthOpts(authChoicesView({ ok: true })); return undefined; }   // 폼을 닫으면 비운다(다음 서버에 앞 서버의 목록이 잠시 보이지 않게)
     const my = ++authSeq.current;
@@ -68,6 +74,7 @@ export default function BmStorageTool() {
   }, [authQ]);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [kvNext, setKvNext] = useState(null);   // 키볼트: 방금 저장한 서버에 계정이 없다 — 넣으러 가는 줄 { id, name, dropped }
   const [ivEdit, setIvEdit] = useState(null); // 주기 편집값(분) | null
   const [csvModal, setCsvModal] = useState(null); // 'export' | 'import' | null — CSV 일괄 관리(v2.341)
   // v2.688(시안 'BM Storage v2'): 7일 이력(추이 카드가 받은 것) · 추이 보기 요청 · 그룹 필터 · 정렬 · 검색 · 그룹 카드 펼침
@@ -89,7 +96,7 @@ export default function BmStorageTool() {
 
   if (error && !data) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
-  const { total, groups, servers, config: cfgs, settings, status, agents, datacenters = [] } = data;
+  const { total, groups, servers, config: cfgs, settings, status, agents, datacenters = [], keyvault = false } = data;
   const subTabs = (
     <div className="bmc-subtabs" role="tablist">
       {VIEWS.map((v) => (
@@ -101,23 +108,25 @@ export default function BmStorageTool() {
   if (view === 'compare') return <div className="bm2">{subTabs}<BmSanCompare /></div>;
   if (view === 'set') return <div className="bm2">{subTabs}<BmCompareSet /></div>;
   const cfgOf = (id) => (cfgs || []).find((c) => c.id === id);
+  const splitNote = splitFormNote(form?.id ? cfgOf(form.id) : null, form, { accounts: authOpts.accounts });   // 공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버인가(키볼트가 켜진 포탈은 아래 ‘접속 계정’ 이 말한다)
 
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
       // 7b: 인증 참조(키 · 공통 계정)는 설정 소유자 등급만 보내고(서버가 다시 막는다), 묶음이 바뀌면 본인 OTP 를 함께 보낸다.
-      const { auth, otp, ...base } = form;
-      const extra = owner ? { ...authBodyOf(auth, cfgOf(form.id)), ...(otp ? { otp } : {}) } : {};
-      const r = await postJson('/tools/bm-storage/servers', { ...base, ...extra, port: Number(form.port) || 22 });
+      // 키볼트: 계정은 키볼트에서만 바꾼다 — 이 창은 계정 이름 · 비밀번호 · 인증 참조를 보내지 않는다(bmSaveBody · 창을 열어 둔 사이 키볼트에서 바꾼 값을 되돌리지 않게).
+      const r = await postJson('/tools/bm-storage/servers', bmSaveBody(form, cfgOf(form.id), { owner, keyvault }));
       const dropNote = r.ok ? droppedSecretNote(r) : ''; // v2.607 WEB2607-03: 주소·포트·계정 변경으로 저장 비밀번호 폐기 — 폼 유지
-      if (r.ok && dropNote) { setForm((f) => ({ ...f, password: '' })); refresh(); setMsg(dropNote); }
-      else if (r.ok) { setForm(null); refresh(); }
+      const moved = !!moveDropsText(cfgOf(form.id), form);
+      if (r.ok && keyvault && (dropNote || moved || !form.id)) { setForm(null); refresh(); setKvNext({ id: r.server?.id || form.id, name: r.server?.name || form.name || form.host, dropped: !!form.id }); }
+      else if (r.ok && dropNote) { setForm((f) => ({ ...f, password: '' })); refresh(); setMsg(dropNote); }
+      else if (r.ok) { setForm(null); refresh(); if (r.note) setMsg(r.note); }
       else setMsg(r.reason);
-    } catch (e) { setMsg(e?.body?.reason || e.message); setForm((f) => (f ? { ...f, otp: '' } : f)); } finally { setBusy(false); }
+    } catch (e) { setMsg(e?.body?.reason || e.message); setForm((f) => (f ? { ...f, otp: '', ...(e?.body?.needOtp ? { otpAsk: true } : {}) } : f)); } finally { setBusy(false); }
   };
   const del = async (s) => {
-    if (!window.confirm(`'${s.name}' (${s.host}) 서버를 목록에서 삭제할까요?`)) return;
-    try { requireChanged(await delJson(`/tools/bm-storage/servers/${encodeURIComponent(s.id)}`)); refresh(); }
+    if (!window.confirm(bmDeleteConfirmText(s, cfgOf(s.id)))) return;
+    try { const r = requireChanged(await delJson(`/tools/bm-storage/servers/${encodeURIComponent(s.id)}`)); refresh(); if (r?.note) setMsg(r.note); }
     catch (e) { setMsg(e.message); }
   };
   const collectNow = async () => {
@@ -167,6 +176,8 @@ export default function BmStorageTool() {
   }), sortBy);
   const warnCount = listed.filter((s) => s.ok && s.usedPct != null && s.usedPct >= WARN_PCT).length;
   const showTrend = (key) => setTrendReq({ mode: 'group', key, n: Date.now() });
+  // 키볼트: 계정 때문에 접속하지 않는 서버 — 표에 이유와 링크. 표와 서버 창이 같은 판정(credNotice.js rowCred — 서버의 access 가 먼저)을 쓴다.
+  const credOf = (s) => rowCred(s, cfgOf(s.id));
   const authNote = authStopSummary(servers.filter((s) => s.authStopped), { unit: '대', what: '베어메탈 서버' });
 
   return (
@@ -203,7 +214,8 @@ export default function BmStorageTool() {
       </div>
       {canCsv() && csvModal === 'export' && (
         <CsvExportModal title="베어메탈 스토리지 서버 CSV 내보내기" exportPath="/tools/bm-storage/export.csv"
-          secretsLabel="비밀번호 포함(SSH 계정)"
+          secretsLabel="비밀번호 포함(SSH 계정)" noSecretsNote={keyvault ? '비밀번호는 키볼트에 있고 다시 꺼내지 않습니다 — 비밀번호 칸 없이 내려받습니다.' : ''}
+          secretsNote={(cfgs || []).some((c) => c.split) ? '공통 계정의 이름에 이 서버만의 비밀번호를 쓰는 서버의 그 비밀번호는 파일에 넣지 않습니다 — 몇 대인지는 파일 끝의 안내 줄에 적습니다.' : ''}
           description={<>등록 서버(이름·호스트·포트·계정·그룹·엣지·방식·마운트·활성)를 CSV 로 내려받습니다. 마운트 여러 개는 한 셀에 세미콜론(;) 구분. 기본은 <b>비밀번호 제외</b>이며, 가져오기에서 비우면 기존 값이 유지됩니다.</>}
           onClose={() => setCsvModal(null)} />
       )}
@@ -224,6 +236,12 @@ export default function BmStorageTool() {
           onClose={() => setCsvModal(null)} onDone={() => { setCsvModal(null); refresh(); }} />
       )}
       {msg && <div className="muted" style={{ fontSize: 12.5, marginBottom: 8, color: '#93c5fd' }}>{msg}</div>}
+      {kvNext && (
+        <div className="bmst-next">
+          <CredNotice notice={savedNotice(kvNext, cfgOf(kvNext.id)?.access)} href={bmHref(kvNext.id)} />
+          <button type="button" className="tab" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setKvNext(null)}>닫기</button>
+        </div>
+      )}
       <RegistryUnreadBanner le={unreadMarkOf(data)} what="베어메탈 스토리지 서버 등록부" />
       {error && <div className="muted" style={{ fontSize: 12, marginBottom: 8, color: 'var(--amber)' }}>⚠ 일시 조회 오류: {String(error?.message || error)}</div>}
 
@@ -377,6 +395,7 @@ export default function BmStorageTool() {
                       <td style={{ textAlign: 'right' }} data-sort={s.ok ? s.usedBytes : ''}>{s.ok ? fmtBytes(s.usedBytes) : '—'}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }} data-sort={s.ok ? s.availBytes : ''}>{s.ok ? fmtBytes(s.availBytes) : '—'}</td>
                       <td data-sort={p ?? ''}>{s.ok ? pctCell(s.usedPct)
+                        : keyvault && credOf(s) ? <CredNotice compact notice={credOf(s)} href={bmHref(s.id)} />
                         : s.authStopped ? <span className="badge red" style={{ fontSize: 11 }} title={s.error || ''}>{authStopShort(s.authStopped)}{s.authStopped.attempts != null && !isUnreadStop(s.authStopped) ? ` · ${s.authStopped.attempts}회` : ''}</span>
                         : s.error ? <span style={{ color: 'var(--red)', fontSize: 11.5 }} title={s.error}>⚠ {s.error.slice(0, 40)}{s.error.length > 40 ? '…' : ''}</span>
                           : <span className="muted" style={{ fontSize: 12 }}>수집 대기</span>}</td>
@@ -401,16 +420,18 @@ export default function BmStorageTool() {
           <EscClose onClose={() => { if (!busy) setForm(null); }} />
           <div className="modal card" style={{ maxWidth: 620 }}>
             <h3 style={{ marginTop: 0 }}>{form.id ? `서버 수정 — ${form.name || form.host}` : '서버 추가'}</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 13 }}>
+            <div className="bmst-form">
               <label>이름<input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="표시 이름(비우면 host)" /></label>
               <label>그룹 <span className="muted" style={{ fontSize: 11 }}>(최대 3개 — 쉼표/세미콜론 구분)</span>
                 <input className="input" value={form.groups} onChange={(e) => setForm({ ...form, groups: e.target.value })}
                   placeholder="예: WA-백업, 전사-아카이브" title={`기존 그룹: ${groups.filter((g) => g.name !== '(그룹 없음)').map((g) => g.name).join(', ') || '(없음)'}`} /></label>
               <label>호스트(IP/FQDN) *<input className="input" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="192.168.10.5" /></label>
               <label>SSH 포트<input className="input" type="number" min={1} max={65535} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} /></label>
-              <label>계정<input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
-              <label>비밀번호<input className="input" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={form.id ? '비우면 기존 유지' : ''} autoComplete="new-password" /></label>
-              {owner && (
+              {!keyvault && splitNote.head && <p className="muted" data-bm-split={cfgOf(form.id)?.split?.state || ''} style={{ fontSize: 12, margin: 0, gridColumn: '1 / -1', lineHeight: 1.6, minWidth: 0, overflowWrap: 'anywhere', color: splitNote.tone === 'warn' ? 'var(--amber)' : undefined }}>{splitNote.head}</p>}
+              {keyvault && <div className="bmst-cred"><b>접속 계정</b><CredNotice notice={credSummary(cfgOf(form.id), servers.find((s) => s.id === form.id))} href={bmHref(form.id)} /></div>}
+              {!keyvault && <label>계정<input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>}
+              {!keyvault && <label>비밀번호<input className="input" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={form.id ? '비우면 기존 유지' : ''} autoComplete="new-password" /></label>}
+              {owner && !keyvault && (
                 <label>인증(SSH 키 · 공통 계정) <span className="muted" style={{ fontSize: 11 }}>(설정 소유자 — 묶음을 바꾸면 본인 OTP)</span>
                   <Select sort={false} className="input" value={form.auth || ''} onChange={(e) => setForm({ ...form, auth: e.target.value })}>
                     <option value="">개별 비밀번호(위 칸)</option>
@@ -420,7 +441,7 @@ export default function BmStorageTool() {
                   {authChoicesNote(authOpts) && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{authChoicesNote(authOpts)}</span>}
                 </label>
               )}
-              {owner && (form.auth || '') !== authChoiceOf(cfgOf(form.id)) && (form.auth || '') && (
+              {bmFormNeedsOtp(form, cfgOf(form.id), { owner, keyvault }) && (
                 <label>본인 OTP<input className="input" inputMode="numeric" maxLength={8} value={form.otp || ''} onChange={(e) => setForm({ ...form, otp: e.target.value })} autoComplete="one-time-code" /></label>
               )}
               {owner && <p className="muted" style={{ fontSize: 11, margin: 0, gridColumn: '1 / -1' }}>{HOSTKEY_OBSERVE_NOTE}</p>}
@@ -438,6 +459,7 @@ export default function BmStorageTool() {
                   {(() => { const m = missingChoice(datacenters.map((d) => d.id), form.datacenterId); return m ? <option value={m.value}>{m.label}</option> : null; })()}
                   {datacenters.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </Select>
+                {keyvault && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4, whiteSpace: 'normal' }}>{CORP_VAULT_NOTE}</span>}
               </label>
               {form.agent
                 ? <label>전달 방식 <span className="muted" style={{ fontSize: 11 }}>(iDRAC 스캔과 동일)</span>
@@ -456,6 +478,8 @@ export default function BmStorageTool() {
               <textarea className="input" style={{ width: '100%', minHeight: 80, fontFamily: 'ui-monospace, monospace', fontSize: 12.5, marginTop: 4 }}
                 value={form.mounts} onChange={(e) => setForm({ ...form, mounts: e.target.value })} placeholder={'/\n/data'} />
             </label>
+            {!keyvault && splitNote.drop && <div data-bm-split-drop="" style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{splitNote.drop}</div>}
+            {keyvault && moveDropsText(cfgOf(form.id), form) && <div style={{ color: 'var(--amber)', fontSize: 12.5, marginTop: 8, lineHeight: 1.6 }}>{moveDropsText(cfgOf(form.id), form)}</div>}
             {msg && <div style={{ color: 'var(--red)', fontSize: 12.5, marginTop: 6 }}>⚠ {msg}</div>}
             <div className="flex gap" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
               <button className="tab" style={{ padding: '8px 16px' }} disabled={busy} onClick={() => setForm(null)}>취소</button>

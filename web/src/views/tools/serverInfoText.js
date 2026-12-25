@@ -2,6 +2,7 @@
  * serverInfoText.js — 서버 정보 화면 문구(순수 · 시험 serverInfoText.test.js). 값이 없으면 단위를 붙이지 않는다(‘—’ · 루트 CLAUDE.md).
  */
 import { numOrNull } from '../../numOrNull.js';
+import { accessNotice, accountText, sourceLabel } from '../keyvault/credNotice.js';
 import { sizeText } from '../veeamBadge.js';   // 바이트 → TB 까지(util/fmt fmtBytes 는 GB 에서 멈춘다 — 디스크 크기에 TB 가 필요)
 
 /** 못 읽은 이유 → 짧은 글. */
@@ -38,14 +39,17 @@ export function shownOf(r) {
   return null;
 }
 
-/** 계정이 오는 곳(서버 접속 화면과 같은 말). */
+/**
+ * 계정이 오는 곳(서버 접속 화면과 같은 말) — 서버 판정 access 가 있으면 그것이 먼저다(이 기능으로 지금 붙을 수 있는가). 없으면(옛 응답) source · pending.
+ * @returns {{label:string, tone:string, title?:string, account?:string, notice?:object}} notice = 지금 읽을 수 없는 까닭 · account = 칩 아래 작은 글. 계정이 정해져 있지 않으면 칩이 곧 까닭이다.
+ */
 export function sourceText(s) {
   if (s?.agent) return { label: '엣지가 읽음', tone: 'muted' };
   const a = s?.account || {};
   if (a.unreadable) return { label: '상태 파일 못 읽음', tone: 'bad' };
-  if (a.source === 'own') return { label: '따로 정함', tone: 'warn' };
-  if (a.source === 'os') return { label: 'OS 종류에서 물려받음', tone: 'ok' };
-  if (a.source === 'corp') return { label: '법인에서 물려받음', tone: 'ok' };
+  const known = sourceLabel(a.access ? a.access.source : a.source); const notice = accessNotice(a.access); const account = accountText(a.access);
+  if (known) return { ...known, ...(account ? { account } : {}), ...(notice ? { notice } : {}) };
+  if (notice) return { label: notice.chip, tone: notice.tone, title: notice.why, notice };
   if (a.pending) return { label: '승인 대기', tone: 'warn' };
   return { label: '미설정', tone: 'muted' };
 }

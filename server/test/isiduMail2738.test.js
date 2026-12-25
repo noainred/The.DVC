@@ -199,6 +199,12 @@ test('⑤ 변화 없으면 생략 — 첫 결과는 보내고, 반올림 범위 
   assert.match(s.st.mails.at(-1).data, /상위 폴더 1개 크기 변화/, '무엇이 바뀌었는지 본문이 말한다');
 });
 
+test('⑤ 실패 알림 — 조사하는 사이 접속처를 고쳐 끝내지 못한 조사는 보내지 않고, 다음 진짜 실패의 알림을 막지 않는다', async () => {
+  const s = await setup(); const db = await import('../src/isidu/db.js'); const N = await import('../src/isidu/notify.js'); const at = T0 + 2.5 * 86_400_000;
+  const before = s.st.mails.length; const f = await db.insertScan({ ...failRec('tg1', at), kind: 'moved', error: '등록부에서 접속처를 고쳤습니다' });
+  assert.equal((await N.notifyScanStored({ targetId: 'tg1', scanId: f.id, ok: false, ts: at })).state, 'moved'); assert.equal(s.st.mails.length, before); assert.match(N.isiduMailStateOf('tg1').reason, /접속처를 고쳐/);
+});   // 바로 아래 시험이 tg1 의 진짜 실패가 'sent' 인지(간격에 걸리지 않는지) 본다
+
 test('⑤ 실패 알림 — 고른 대상만, 6시간에 한 번 · 데모 대상·수신자 없는 대상은 보내지 않는다', async () => {
   const s = await setup();
   const db = await import('../src/isidu/db.js');

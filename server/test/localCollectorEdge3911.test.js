@@ -391,4 +391,4 @@ test('enable 통째 실행 — 엣지: 여러 꼴의 CENTRAL_URL 모두 거절�
   }
 });
 
-test('정리', () => { fs.rmSync(root, { recursive: true, force: true }); });
+test('정리', () => { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });

@@ -25,7 +25,7 @@ registerCentralIpam(router);
 app.use('/api/admin', router);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${srv.address().port}/api/admin`;
-after(() => { srv.close(); fs.rmSync(CFG, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const row = (ip, vc) => ({ ip, vcenterId: vc, vcenterName: vc, ownerType: 'vm', ownerName: `vm-${ip}`, powerState: 'POWERED_ON' });
 

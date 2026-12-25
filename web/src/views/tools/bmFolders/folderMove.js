@@ -43,6 +43,6 @@ export function moveNote(from, to, r = {}) {
   const n = Number(r.moved) || 0; const rules = Number(r.rules) || 0; const svc = Number(r.svcRules) || 0;
   const extra = [n ? `등록 ${n}대` : '', rules ? `규칙 ${rules}개` : '', svc ? `서비스 인벤토리 규칙 ${svc}개` : ''].filter(Boolean).join(' · ');
   const text = `‘${from.split('\\').join(' › ')}’ 을(를) ‘${to.split('\\').join(' › ')}’ 로 옮겼습니다${extra ? `(${extra} 함께)` : ''}.`;
-  if (r.svcRulesNotMoved) return { ok: false, warn: true, text: `${text} 다만 서비스 인벤토리의 물리서버 폴더 규칙을 옮기지 못했습니다(${String(r.svcRulesNotMoved).slice(0, 120)}) — 서비스 인벤토리 › 설정 › 소속 규칙에서 경로를 고치십시오.` };
+  if (r.svcRulesNotMoved) return { ok: false, warn: true, text: `${text} 다만 접어 둔 앞 서비스 인벤토리의 물리서버 폴더 규칙을 옮기지 못했습니다(${String(r.svcRulesNotMoved).slice(0, 120)}) — 지금의 서비스 인벤토리 화면에는 영향이 없습니다.` };
   return { ok: true, text };
 }

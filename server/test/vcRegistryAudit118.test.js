@@ -450,7 +450,7 @@ test('기동 때부터 못 읽음: 빈 목록이지만 표지가 선다 · 원�
     assert.deepEqual(out.store.last, ['vc-1']);
     assert.equal(out.store.sameSnapshot, true, '빈 스냅샷으로 바꾸지 않는다');
     assert.deepEqual(out.fleet, { skipped: true, vcRegistryUnreadable: true, fetched: 0, lastErr: true }, 'fleetPush 는 베어메탈 목록을 보내지 않는다');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── 스윕 ──────────────────────────────────────────────────────────────────────────────── */

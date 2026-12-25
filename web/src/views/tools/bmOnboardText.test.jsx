@@ -3,6 +3,7 @@
  * base64 는 큰 파일도 조각으로 · 키 관리 버튼은 소유자 등급만 · 화면 문구에 백틱 없음.
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import * as T from './bmOnboardText.js';
 
 describe('bmOnboardText', () => {
@@ -12,6 +13,13 @@ describe('bmOnboardText', () => {
     expect(T.summaryChips({}).every((x) => x.text.endsWith('—'))).toBe(true);
     expect(T.applicable({ new: 0, update: 0 })).toBe(false);
     expect(T.applicable({ new: 0, update: 2 })).toBe(true);
+  });
+  it('서버 폼 저장 본문 — 키볼트가 켜지면 계정 칸을 하나도 보내지 않고 묶는 저장이 아니다 · 꺼진 포탈은 이 서버만의 비밀번호를 가리켜 보내고 OTP 를 묻는다', () => {
+    const saved = { id: 's1', host: '10.0.0.5', port: 22, username: 'monitor', credRef: 'a_1', split: { acct: 'a_1' } }; const form = { id: 's1', name: 'x', host: '10.0.0.5', port: '22', username: 'old-name', password: 'pw', keyRef: 'k', credRef: 'a_1', osAuth: 'password', auth: 'acc:a_1', otpAsk: false, otp: '' };
+    const on = T.bmSaveBody(form, saved, { owner: true, keyvault: true }); expect(on).toEqual({ id: 's1', name: 'x', host: '10.0.0.5', port: 22 }); expect(T.bmSaveBody({ ...form, otp: '123456' }, saved, { owner: true, keyvault: true }).otp).toBe('123456'); expect(T.bmSaveBody({ ...form, otp: '123456' }, saved, { keyvault: true }).otp).toBe(undefined);
+    const off = T.bmSaveBody(form, saved, { owner: true }); expect(off).toMatchObject({ username: 'old-name', password: 'pw', passwordFor: 'split', credRef: 'a_1' }); expect(T.bmSaveBody({ ...form, auth: '' }, saved, { owner: true }).passwordFor).toBe(undefined);
+    // 주소를 옮기는 저장 — 꺼진 포탈은 공통 계정을 새 주소에 묶으므로 OTP · 켜진 포탈은 계정을 보내지 않으니 묻지 않는다(서버가 요구하면 그때 연다)
+    const moved = { ...form, host: '10.0.0.6', password: '' }; expect(T.bmFormNeedsOtp(moved, saved, { owner: true })).toBe(true); expect(T.bmFormNeedsOtp(moved, saved, { owner: true, keyvault: true })).toBe(false); expect(T.bmFormNeedsOtp({ ...moved, otpAsk: true }, saved, { owner: true, keyvault: true })).toBe(true); expect(T.bmFormNeedsOtp({ ...moved, otpAsk: true }, saved, { keyvault: true })).toBe(false);
   });
   it('엣지 반영 — 인출 기록이 없으면 모름(반영됨 · 대기로 지어내지 않는다)', () => {
     expect(T.edgeSyncText({}).text).toMatch(/^모름/);
@@ -44,6 +52,7 @@ describe('bmOnboardText', () => {
     expect(T.rowNote({ action: 'reject', reason: 'x' })).toBe('x');
     expect(T.rowNote({ action: 'new', warnings: [{ text: 'a' }, { text: 'b' }] })).toBe('a / b');
     expect(T.numOr(null)).toBe('—'); expect(T.numOr(0)).toBe('0');
+    expect([T.usersOr({ servers: 0 }), T.usersOr({ servers: null }), T.usersOr({ servers: 3, serversMore: true }), T.usersOr({ servers: 0, serversMore: true }), T.usersOr(null)]).toEqual(['0', '—', '3 이상', '모름', '—']);   // 읽지 못한 서버가 있으면 0 이라고 하지 않는다
     expect(T.shortFp('SHA256:abcdefghijklmnopqrstuvwxyz0123456789').length).toBeLessThan(30);
     expect(T.canManageKeys({ settingsOwnerTier: true }, true)).toBe(true);
     expect(T.canManageKeys({ settingsOwnerTier: false, isSettingsOwner: true }, true)).toBe(false);
@@ -88,5 +97,18 @@ describe('bmOnboardText', () => {
     expect([bad.keys.length, bad.accounts.length, bad.error]).toEqual([0, 0, true]);
     expect(T.authChoicesNote(bad)).toMatch(/읽지 못했습니다/);
     for (const t of [T.authChoicesNote(v), T.authChoicesNote(bad)]) expect(t.includes('`')).toBe(false);
+  });
+  it('확인하지 않아 건너뛴 행 — 그 행에 기존 등록을 내준 행이 함께 빠졌을 때만 그렇게 덧붙인다 · 없으면 빈 글', () => {
+    const rows = [{ line: 2, name: 'web-01-old', reason: 'x' }, { line: 3, name: 'web-01', reason: 'y', gave: true }];
+    expect(T.unconfirmedText({ applied: { unconfirmed: 2 }, unconfirmedRows: rows })).toMatch(/^확인하지 않아 건너뛴 행 2개\(2행 web-01-old, 3행 web-01\) — .*확인한 뒤 적용하세요\. 그 행에 기존 등록을 내준 행도 함께 건너뜁니다\.$/);
+    expect(T.unconfirmedText({ applied: { unconfirmed: 1 }, unconfirmedRows: rows.slice(0, 1) })).toMatch(/확인한 뒤 적용하세요\.$/); expect(T.unconfirmedText({ applied: {} })).toBe('');
+  });
+  it('덮은 · 지운 iDRAC 비밀번호 수 — 있을 때만 말한다(0 · 모름 · 옛 엣지는 빈 글) · 적용 결과와 엣지 배포 목록이 같은 글을 쓴다', () => {
+    for (const x of [undefined, null, {}, { replaced: 0, dropped: 0 }, { replaced: null, dropped: null }, { replaced: 'x' }]) expect(T.idracLostText(x)).toBe('');
+    expect(T.idracLostText({ replaced: 1234, dropped: 0 })).toBe(' · 일괄 변경으로 바꾼 iDRAC 비밀번호를 공통 계정의 값으로 바꿈 1,234');
+    expect(T.idracLostText({ replaced: null, dropped: 2 })).toBe(' · 저장된 iDRAC 비밀번호를 지움 2(다시 넣을 때까지 수집하지 못합니다)');
+    expect(T.idracLostText({ replaced: 1, dropped: 2 })).toMatch(/바꿈 1 · 저장된 .* 지움 2/);
+    const src = fs.readFileSync(new URL('./BmOnboardPanel.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/idracLostText\(\{ replaced: a\.idracReplaced, dropped: a\.idracDropped \}\)/); expect(src).toMatch(/idracLostText\(a\.appliedIdrac\)/);
   });
 });

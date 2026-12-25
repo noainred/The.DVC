@@ -37,11 +37,12 @@
   연속 3 → 통한 VM 으로 `ValidateCredentialsInGuest` 확인(닫힌 세션은 다시 로그인 · 멈춘 회차 안 함) · 정지 · 확인은 안에 딴 대상 없을 때(`end`)·
   통한 적 없는 vCenter 는 3에서 그곳만 정지(6회차: 문턱 5 되돌림) — 그곳에서 통하면 지움 · 수동도 30분 식힘(R14) · 사유 `vc-nobasis` · 판정 못 함은 `acct-unconfirmed` · 어디서도 안 통하면 합 4(둘 이상) → 끊음 ·
   거부 뒤 '통함' 은 계정 기록 안 지움(rejGen) · 식힘 30분(디스크 · 노트) · 수동 전체는 VM 정지 대상을 건너뜀(`vm-stopped` — `retryStopped` 일 때만 맨 뒤 · 사용자 결정).
-- **세 도구 한 판정 코어**(10회차 D2): 실행기 · OS 판별 · 게스트 조사는 `acctGate.createAcctRun` 하나(복제 금지 · 같은 기록 뜻) · soft 기록(vc-only · unconfirmed)은 30분 뒤 첫 주기가 한 번 다시(추가 거부 ≤ 3) ·
+- **일곱 도구 한 판정 코어**(10 · 14회차): `acctGate.createAcctRun` 하나(복제 금지 · 같은 기록 뜻) · soft 기록(vc-only · unconfirmed)은 30분 뒤 첫 주기가 한 번 다시(추가 거부 ≤ 3) ·
   자동 재시도 예외는 그것과 세션 끊긴 vCenter 의 다시 로그인 한 번(D4)뿐 · 계정 전체 끊김은 돌 예정 vCenter 전부(D5) · 기록 id 에 비밀번호 파생 값 금지.
-  12회차(결정): 계정 키마다 프로세스에 장부 하나(LEDGER — 세 도구 · 모든 실행) · 실행은 손잡이(실행 문 · 세션 공급자 · close) · vCenter 멈춤은 서로 다른 VM 수 ·
+  12회차(결정): 계정 키마다 프로세스에 장부 하나(LEDGER — 모든 실행) · 실행은 손잡이(실행 문 · 세션 공급자 · close) · vCenter 멈춤은 서로 다른 VM 수 ·
   계정 판정은 거부 로그온마다 · 거부 상한 포탈 전체 4(+ 확인 ≤ 2 · 결정 '4 유지') · 대상 준비 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) — 상세 `docs/rules/ossec.md`.
-  13회차: 확인 후보는 통함 뒤 거부 없는 VM · 거부 뒤 장부 안 수 불변(cap) · 끊김 동안 장부 문 1 · 도구 일곱이 한 장부(14회차 · ossec.md).
+  13회차: 확인 후보는 통함 뒤 거부 없는 VM · 끊김 동안 장부 문 1.
+  **표기**(12-24): 표기가 둘 이상이면 계정 장부 위에 **표기마다 같은 장부**(`own`) — 둘 다 허락해야 시도 · 칸으로 나누지 말 것.
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때 + 도는 동안 60초마다(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`) · 끊긴 회차(`runs.cut` — 재시작 · 업그레이드 · `halted`)는 같은 슬롯을 한 번 더(최대 두 번).

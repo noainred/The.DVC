@@ -25,7 +25,6 @@ process.env.CONFIG_DIR = TMP;
 process.env.TEMP_DB_PATH = path.join(TMP, 'host-temp.db');
 process.env.DATA_SOURCE = 'live';   // OS 스캔은 live 경로(runOsScanNowInner)를 탄다 — 로그인 대상이 없도록 스냅샷을 직접 꾸민다
 const TMP_DIRS = [TMP];
-after(() => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
 
 const H = 3_600_000;
 const NOW = Math.floor(1_800_000_000_000 / H) * H - 30 * 60_000;
@@ -358,6 +357,7 @@ test('LEFT-05·DB-05 ④ /tools/waste/export 는 비동기판을 쓰고(주석 �
 
 const { hygieneFindings, analyzeVmHygiene, snapshotPolicySummary, HYGIENE_CODES } = await import('../src/vmhygiene/analyze.js');
 const { DEFAULTS } = await import('../src/vmhygiene/settings.js');
+after(() => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
 const S = { ...DEFAULTS, notify: { ...DEFAULTS.notify } };
 
 test('RECENT-03·VC-09 ① 유령 스냅샷 후보 — vCenter 가 통합 필요로 표시한 VM 만 주의(warn), 이름 규칙만이면 참고(info) · 근거를 싣는다 · 빼지 않는다', () => {

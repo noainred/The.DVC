@@ -64,7 +64,7 @@ async function mk({ startedAt = NOW, wrap = null } = {}) {
   const fail = (t) => { const runId = `r${++runSeq}`; h.run({ phase: 'begin', id: runId, trigger: 'manual', actor: 'admin', planned: 1 }); return h.ingest({ runId, target: t, failure: { code: 'tools' } }); };
   const q = (view, params, scope = null, detail = true) => h.query({ view, scope: { vcenters: scope }, detail, params });
   const cfg = (req) => { const c = h.config({ op: 'set', actor: 'admin', req: { rev, ...req } }); rev = c.rev; return c; };
-  const close = () => { try { db.close(); } catch { /* */ } fs.rmSync(d, { recursive: true, force: true }); };
+  const close = () => { try { db.close(); } catch { /* */ } try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
   return { d, db, h, clock, T, ingest, ingestRaw, fail, q, cfg, close };
 }
 /** 읽은 '항목 JSON 행' 수를 세는 db 감쌈(조회가 어떤 행을 읽었는지). */
@@ -187,7 +187,7 @@ test('S2-3 진입 판정 폴백 코어(isEntryArgv) — 확장자 없이 불러�
     assert.equal(SVC.isEntryArgv(path.join(d, 'main')), false);
     fs.rmSync(path.join(d, 'main'));
     assert.equal(SVC.isEntryArgv(path.join(d, 'main')), true, '링크 + 확장자 없음');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   // 실제 프로세스 — 확장자 없이 띄워도 소켓이 생기고 끝나지 않는다(예전: 출력 없이 끝 코드 0)
   const d2 = tmp();
   const cfgDir = path.join(d2, 'cfg');
@@ -201,7 +201,7 @@ test('S2-3 진입 판정 폴백 코어(isEntryArgv) — 확장자 없이 불러�
   } finally {
     const gone = new Promise((r) => { if (exitCode != null) r(); else child.once('exit', r); });
     child.kill('SIGTERM'); await gone;
-    fs.rmSync(d2, { recursive: true, force: true });
+    try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -270,7 +270,7 @@ test('S2-5 Node 의 server.close() 는 연결이 열려 있어도 부른 순간 
   try {
     assert.equal(fs.existsSync(p), false, 'close() 직후 소켓 파일이 없어야 함(이 Node 판의 동작이 바뀌면 main.js 의 끝 처리를 다시 볼 것)');
     assert.equal(cb, false, '연결이 열려 있어 콜백은 아직');
-  } finally { cl.destroy(); for (const c of conns) c.destroy(); await closed; fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { cl.destroy(); for (const c of conns) c.destroy(); await closed; try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   // 서비스 소스 — 소켓 경로를 지우는 곳은 남은 소켓 치우기(clearStaleSocket) 하나뿐
   const src = fs.readFileSync(path.join(SERVER, 'src', 'ossec', 'service', 'main.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   assert.equal([...src.matchAll(/unlinkSync\(/g)].length, 1, '소켓 지우기는 clearStaleSocket 하나');
@@ -292,7 +292,7 @@ test('S2-5 옛 서비스가 연결을 붙든 채 닫히는 동안 새 서비스�
     assert.ok(fs.existsSync(B.socketPath), '새 서비스의 소켓이 남아야 함');
     const r = await RPC.callService({ socketPath: B.socketPath, token: RPC.readToken(dir), call: 'health', args: {} });
     assert.equal(typeof r.uptimeMs, 'number');
-  } finally { await B.close(); fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { await B.close(); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── S2-6 · S2-9(H16 · X18 · H49 · X9 · X1) 범위 밖 · 뺀 대상 목록 ───────────────────────────────────── */
@@ -438,7 +438,7 @@ test('S2-8 실제 소켓 — 봉인을 푼 뒤의 검사 오류는 요청 표지
     assert.deepEqual([forged.ok, forged.error?.code, forged.nonce], [false, 'unauthorized', '']);
     const badNonce = await rawCall(svc.socketPath, token, { call: 'health', args: {}, nonce: 'xyz', ts: Date.now() });
     assert.deepEqual([badNonce.ok, badNonce.error?.code, badNonce.nonce], [false, 'bad-frame', '']);
-  } finally { await svc.close(); fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { await svc.close(); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── S2-9 살아남은 변이를 잡는 시험 ──────────────────────────────────────────────────────────────── */

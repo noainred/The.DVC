@@ -10,39 +10,73 @@
  *  · 응답에 값(비밀번호)을 싣지 않는다 — 지문도 응답에는 싣지 않는다(내부 대조용).
  */
 import crypto from 'node:crypto';
-import { pwDb, jparse } from './db.js';
+import { pwDb, jparse, opError, opRow } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
 import { fingerprint, attemptState, currentValue } from './ledger.js';
-import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
+import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT, splitOn } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
 import { TERMINAL, STATES, summarize } from './classify.js';
 import { loadSettings, LIMITS } from './settings.js';
 import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
+import { unsavedView, unsavedSummary, withNotes } from './unsaved.js';
+import { sameIpOf } from './storeEntry.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
+/**
+ * 포탈에 **공통 계정 저장처가 있는** 회차 종류(v3.118 2차 R4) — 닫을 때의 갱신 · 작전 단위 다시 판정(`credsync`)이 보는 종류와 같다(ESXi 는 저장하는 곳이 없다 · 시험이 credsync 소스와 대조한다).
+ *   화면은 `opView().sharedStore` 로만 '공통 계정 다시 판정…' 을 연다(종류 이름을 화면에 박지 않는다).
+ */
+export const SHARED_STORE_KINDS = Object.freeze(['os', 'idrac']);
+/**
+ * 그 가운데 **작전 단위 다시 판정(`credsync.rejudgeShared`)으로 실제 갱신될 수 있는** 종류(v3.118 3차 F5) — 다시 판정은 '닫는 회차' 가 없어 로그인 확인 없이 쓰는 저장처를
+ *   전부 건너뛴다(`credsync` 의 `blindOk` — iDRAC 스캔 대역 · iDRAC 공통 계정 · 게스트 공용 값). 로그인 확인을 거쳐 쓰는 저장처(OS 공통 계정 — `saveAccountChecked`)가 있는 종류만 여기 든다.
+ *   iDRAC 회차에 '다시 판정…' 단추를 보이면 눌러도 늘 '건너뜀' 이다 — 화면은 `opView().sharedRejudge` 로만 단추를 연다(시험이 credsync 소스의 판정과 대조한다).
+ */
+export const REJUDGE_KINDS = Object.freeze(['os']);
 export const MAX_CANDS = 5;
 export const MAX_TARGETS = 20_000;
 export const APPROVAL_TTL_MS = 30 * 60_000;
 const ACTIVE = "('idle','running','paused')";
 const now = () => Date.now();
 const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
-const opError = (status, reason, extra = {}) => Object.assign(new Error(reason), { status, expose: true, ...extra });
-export { opError };
+export { opError, opRow };
 
 /* ── 만들기 ─────────────────────────────────────────────────────────────── */
 
-function normalizeScope(input = {}, kind) {
-  const arr = (v, max, re) => (Array.isArray(v) ? [...new Set(v.map((x) => s(x, 300)).filter((x) => x && (!re || re.test(x))))].slice(0, max) : []);
+/**
+ * 범위 정제. **지정하지 않은 칸(없음 · undefined · null)만 '전체'** 다 — 칸이 왔는데 형이 틀리거나 일부가 정제에서 떨어지면 거절한다(v3.116 점검 D1).
+ * 예전에는 그런 칸이 말없이 빈 목록이 되어 '범위 없음 = 전 대상' 으로 회차가 만들어졌다(고른 서버 목록의 형이 틀리면 전 대상 회차).
+ *  · 목록 칸(vcenterIds · kinds · keys): 배열이어야 하고, 항목은 전부 빈칸 아닌 글자 · 형식 · 상한 안이어야 한다(하나라도 떨어지면 400 — 일부만으로 만들지 않는다).
+ *    빈 배열은 vcenterIds · kinds 에서는 '가리지 않음'(화면이 그렇게 보낸다), **keys 에서는 '고른 서버 없음' 이라 거절**한다.
+ *  · kinds 는 OS 회차에서만(다른 종류의 회차에 값이 오면 거절) · ad 는 any · joined · unjoined · folder 는 { vcenterId, path } 글자.
+ */
+const KEY_RE = /^[A-Za-z]{1,8}:[^\s]{1,280}$/;
+function normalizeScope(input, kind) {
+  const bad = (what) => opError(400, `범위의 ${what} 값이 올바르지 않습니다 — 회차를 만들지 않았습니다(범위를 다시 고르세요)`, { code: 'bad-scope' });
+  if (input == null) input = {};
+  if (typeof input !== 'object' || Array.isArray(input)) throw bad('형식');
+  const given = (v) => v !== undefined && v !== null;
+  const arr = (v, what, max, ok) => {
+    if (!given(v)) return [];
+    if (!Array.isArray(v) || v.length > max) throw bad(what);
+    for (const x of v) if (typeof x !== 'string' || !x.trim() || x.length > 300 || (ok && !ok(x.trim()))) throw bad(what);
+    return [...new Set(v.map((x) => x.trim()))];
+  };
+  if (given(input.keys) && Array.isArray(input.keys) && !input.keys.length) throw opError(400, '고른 서버가 없습니다 — 회차를 만들지 않았습니다', { code: 'bad-scope' });
+  if (kind !== 'os' && given(input.kinds) && (!Array.isArray(input.kinds) || input.kinds.length)) throw bad('서버 종류(kinds — OS 회차에서만 씁니다)');
+  if (given(input.ad) && !['any', 'joined', 'unjoined'].includes(input.ad)) throw bad('AD 가입 여부(ad)');
   const scope = {
-    vcenterIds: arr(input.vcenterIds, 200),
-    kinds: kind === 'os' ? arr(input.kinds, 4).filter((k) => OS_KINDS.includes(k)) : [],
-    keys: arr(input.keys, MAX_TARGETS, /^[A-Za-z]{1,8}:[^\s]{1,280}$/),
+    vcenterIds: arr(input.vcenterIds, '법인(vcenterIds)', 200),
+    kinds: kind === 'os' ? arr(input.kinds, '서버 종류(kinds)', 4, (k) => OS_KINDS.includes(k)) : [],
+    keys: arr(input.keys, '서버 목록(keys)', MAX_TARGETS, (k) => KEY_RE.test(k)),
     ad: input.ad === 'joined' || input.ad === 'unjoined' ? input.ad : 'any',
     folder: null,
   };
-  if (input.folder && typeof input.folder === 'object' && typeof input.folder.path === 'string' && input.folder.vcenterId) {
-    scope.folder = { vcenterId: s(input.folder.vcenterId, 128), path: String(input.folder.path).slice(0, 1024) };
+  if (given(input.folder)) {
+    const f = input.folder;
+    if (typeof f !== 'object' || Array.isArray(f) || typeof f.path !== 'string' || f.path.length > 1024 || typeof f.vcenterId !== 'string' || !f.vcenterId.trim() || f.vcenterId.length > 128) throw bad('폴더(folder)');
+    scope.folder = { vcenterId: f.vcenterId.trim(), path: f.path };
   }
   return scope;
 }
@@ -51,21 +85,53 @@ function normalizeScope(input = {}, kind) {
  * 회차 만들기. 대상 목록을 지금의 인벤토리로 굳히고(이후 인벤토리가 바뀌어도 이 회차의 대상은 그대로), 후보 값을 봉인해 둔다.
  * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra}, candidates:[string], pilotCount }
  */
-export async function createOp(input = {}, { by = '', _targets = null } = {}) {
-  const kind = OP_KINDS.includes(input.kind) ? input.kind : null;
+/**
+ * 회차 만들기 본문의 **형식 검사**(순수 — 대상 목록 · 설정 · 금고 · DB 를 읽지 않는다. v3.118). 틀리면 400 을 던지고, 맞으면 정리한 값을 돌려준다.
+ *   판정은 이 함수 **하나**다: 라우트가 OTP 확인 앞에서 부르고(`PRE_OTP` — 형식이 틀린 요청에 1회용 OTP 를 쓰지 않게), `createOp` 도 첫 줄에서 같은 함수를 부른다
+ *   (예전에는 같은 검사가 라우트와 createOp 에 두 벌 있었다 — 시험이 같은 입력으로 대조했지만 한쪽만 고치면 어긋났다). 값(후보)은 문구에 싣지 않는다.
+ * @returns {{kind:string, campaign:string, method:string, rule:object|null, accounts:object, candidates:string[]}} accounts = 본문의 계정 묶음(정리 전) · candidates = 빈 칸을 뺀 후보
+ */
+export function createOpFormat(input = {}) {
+  const b = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  // 글자 칸에 배열 · 객체가 오면 글자로 바꿔 받지 않는다(v3.116 점검 D12 — `String(['a'])` 는 'a' 다)
+  for (const [k, label] of [['campaign', '작전 이름'], ['title', '제목'], ['kind', '회차 종류'], ['method', '새 비밀번호 방식'], ['singleScope', '단일 비밀번호 범위']]) {
+    if (b[k] != null && typeof b[k] !== 'string') throw opError(400, `${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+  }
+  const kind = OP_KINDS.includes(b.kind) ? b.kind : null;
   if (!kind) throw opError(400, '회차 종류(os · esxi · idrac)를 고르지 않았습니다');
-  const campaign = s(input.campaign, 80);
+  const campaign = s(b.campaign, 80);
   if (!/^[^\s][^\r\n\t]{1,79}$/.test(campaign)) throw opError(400, '작전 이름은 2~80자여야 합니다');
-  const method = METHODS.includes(input.method) ? input.method : null;
+  const method = METHODS.includes(b.method) ? b.method : null;
   if (!method) throw opError(400, '새 비밀번호 방식을 고르지 않았습니다');
+  // 공통 계정으로 붙는 서버를 전용 비밀번호로 나눈다(splitShared.js) — 단일 비밀번호는 나누지 않는다(닫을 때 공통 계정의 값을 그대로 갱신한다). 말없이 무시하지 않는다
+  if (b.splitShared != null && typeof b.splitShared !== 'boolean') throw opError(400, '공통 계정 나누기(splitShared) 칸의 형식이 올바르지 않습니다', { code: 'bad-input' });
+  if (b.splitShared === true && method === 'single') throw opError(400, SPLIT_SINGLE_TEXT, { code: 'bad-input' });
   let rule = null;
-  if (method === 'compose') { const n = normalizeRule(input.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
+  if (method === 'compose') { const n = normalizeRule(b.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
+  const a = b.accounts && typeof b.accounts === 'object' ? b.accounts : {};
+  // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
+  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
+  // 후보는 말없이 빼지 않는다(v3.116 점검 D12 — 256자 넘는 후보 · 줄바꿈이 든 후보가 조용히 빠져, 사람은 넣었다고 아는 값이 시도되지 않았다). 빈 칸만 건너뛴다. 문구에 값은 싣지 않는다.
+  if (b.candidates != null && !Array.isArray(b.candidates)) throw opError(400, '기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
+  if (Array.isArray(b.candidates) && b.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
+  const candidates = [];
+  for (const [i, c] of (b.candidates || []).entries()) {
+    if (c === '' || c == null) continue;
+    if (typeof c !== 'string') throw opError(400, `기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+    if (c.length > 256) throw opError(400, `기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    if (/[\r\n\0]/.test(c)) throw opError(400, `기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    candidates.push(c);
+  }
+  return { kind, campaign, method, rule, accounts: a, candidates, splitShared: b.splitShared === true };
+}
+export const SPLIT_SINGLE_TEXT = '단일 비밀번호 회차는 공통 계정을 나누지 않습니다 — 모든 서버가 같은 새 값이면 회차를 닫을 때 공통 계정의 값이 갱신됩니다';
+
+export async function createOp(input = {}, { by = '', _targets = null } = {}) {
+  // 형식(글자 칸 · 종류 · 작전 이름 · 방식 · 규칙 · 디렉터리 계정 꼴 · 후보)은 `createOpFormat` 하나 — 라우트의 OTP 앞 검사와 같은 함수다
+  const { kind, campaign, method, rule, accounts: a, candidates: rawCands, splitShared } = createOpFormat(input);
   const singleScope = method === 'single' ? (SINGLE_SCOPES.includes(input.singleScope) ? input.singleScope : 'corp') : null;
 
   const settings = loadSettings();
-  const a = input.accounts && typeof input.accounts === 'object' ? input.accounts : {};
-  // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
-  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
   const list = (v, re, d) => { const r = Array.isArray(v) ? [...new Set(v.map((x) => s(x, 40)).filter((x) => re.test(x)))].slice(0, LIMITS.accounts) : []; return r.length ? r : [...d]; };
   const accounts = {
     linuxLogin: list(a.linuxLogin, ACCOUNT_RE, settings.linuxLogin), winLogin: list(a.winLogin, WIN_ACCOUNT_RE, settings.winLogin),
@@ -73,9 +139,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     extra: Array.isArray(a.extra) ? [...new Set(a.extra.map((x) => s(x, 40)).filter((x) => ACCOUNT_RE.test(x) || WIN_ACCOUNT_RE.test(x)))].slice(0, LIMITS.accounts) : [],
     device: ACCOUNT_RE.test(s(a.device, 40)) ? s(a.device, 40) : 'root',
   };
-  const rawCands = (Array.isArray(input.candidates) ? input.candidates : []).filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 256 && !/[\r\n\0]/.test(c));
-  if (Array.isArray(input.candidates) && input.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
-  const scope = normalizeScope(input.scope || {}, kind);
+  const scope = normalizeScope(input.scope, kind);
   let pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
 
   const loaded = _targets || await loadTargets(kind);
@@ -92,7 +156,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   const db = await pwDb();
   const id = `op-${crypto.randomBytes(8).toString('hex')}`;
   const ts = now();
-  const cfg = { scope, method, rule, singleScope, accounts, pilotCount, settings, secretFp: null, plannedAt: null, reverifyAt: null, reverifiedAt: null };
+  const cfg = { scope, method, rule, singleScope, accounts, pilotCount, splitShared, settings, secretFp: null, plannedAt: null, reverifyAt: null, reverifiedAt: null };
   db.tx(() => {
     db.run('INSERT INTO ops (id, campaign, kind, scope, title, status, phase, wave, cfg, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
       id, campaign, kind, scope.folder ? 'folder' : 'fleet', s(input.title, 120), 'idle', 'created', -1, JSON.stringify(cfg), s(by, 64), ts, ts);
@@ -103,17 +167,17 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     let seq = 0;
     for (const r of rows) {
       let state = 'pending'; let reason = ''; let detail = null;
-      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; if (r.dupOf) detail = s(`같은 주소로 먼저 등록된 서버가 있습니다(${s(r.dupName, 80) || r.dupOf}) — 그 서버 쪽에서 바꿉니다`, 300); }
+      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; if (r.dupOf) detail = s(r.dupStuck ? `${r.dupClash ? '같은 주소로' : '같은 장비로'} 등록된 ‘${s(r.dupName, 80) || r.dupOf}’ 의 실행 위치를 정하지 못해 함께 뺐습니다 — 담당 엣지를 확인하세요` : r.dupClash ? `같은 주소로 등록된 iDRAC 이 있습니다(${s(r.dupName, 80) || r.dupOf}) — 서비스 태그나 법인이 서로 다르거나 적혀 있지 않아 같은 장비인지 알 수 없습니다. 등록을 확인하세요` : `같은 주소로 먼저 등록된 서버가 있습니다(${s(r.dupName, 80) || r.dupOf}) — 그 서버 쪽에서 바꿉니다`, 300); }
       else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
       else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
       else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family)) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
-      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '' };
+      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, ...(r.sshPort ? { sshPort: r.sshPort } : {}), ...(r.key.startsWith('vm:') && r.sameIp !== '?' ? { sameIp: r.sameIp || '' } : {}), hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', twin: twinView(r.twin) };   // twin — 같은 서버의 다른 통로(v3.118 · 칸은 항상 있다: 짝이 없으면 null — 실행기가 '칸 없음 = 옛 회차' 와 구별한다)
       db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason, detail);
     }
   });
-  return { id, targets: rows.length, candidates: cands.length };
+  return { id, targets: rows.length, candidates: cands.length, splits: splitOn({ kind, cfg }) };   // splits — 실제로 나누는 회차인가(감사 문구가 읽는다)
 }
 
 /* ── 같은 작전에서 이미 끝난 서버 ───────────────────────────────────────── */
@@ -177,16 +241,25 @@ function campaignDoneKeys(db, campaign, accounts) {
 
 /* ── 조회(값 없음) ───────────────────────────────────────────────────────── */
 
-export async function opRow(id) {
-  const db = await pwDb();
-  const r = db.get('SELECT * FROM ops WHERE id = ?', String(id || ''));
-  if (!r) throw opError(404, '없는 회차입니다');
-  return { ...r, cfg: jparse(r.cfg, {}), approvals: jparse(r.approvals, null) };
-}
-
 /** 화면에 보이는 상태 — 사전 점검에서 걸린 서버(불일치 · 닿지 못함 · 제외)는 '대기' 가 아니라 그 상태로 보인다(시도 전과 시도 후를 섞지 않는다). */
 export const effState = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state);
 const effReason = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? (t.pre_reason || '') : (t.reason || ''));
+
+/**
+ * 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 값 없음): `{ key, name } | null`. 대상 목록(`views.targetsWithStatus`) · 회차 대상(`publicTarget`)이 `twin` 을 화면에 싣기 전에
+ * 이 꼴로만 추린다(모르는 칸을 그대로 넘기지 않는다). 칸이 없거나 꼴이 다르면 null — 화면은 아무것도 보이지 않는다.
+ */
+export function twinView(t) {
+  if (!t || typeof t !== 'object' || typeof t.key !== 'string' || !t.key) return null;
+  return { key: t.key.slice(0, 300), name: typeof t.name === 'string' ? t.name.slice(0, 200) : '' };
+}
+
+/**
+ * '다른 통로에서 이미 변경됨' 메모의 **배지 재료**(v3.118 4차 — 표시만 · 값 없음): `{ hint: true } | null`. 뜻은 하나다 — 이 대상의 불일치에 실행기가 그 메모를 붙였다
+ * (대상 행의 `hint` 칸 — 실행기 `runner.twinHints` 가 쓴다). 화면은 이 칸으로만 배지를 단다(메모 문구를 파싱하지 않는다).
+ */
+export const TWIN_HINT_MARK = 'twin';
+export const twinMemoOf = (hint) => (hint === TWIN_HINT_MARK ? { hint: true } : null);
 
 export function publicTarget(t) {
   const ref = jparse(t.ref, {});
@@ -195,13 +268,19 @@ export function publicTarget(t) {
     ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
     prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
     folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
+    twin: twinView(ref.twin),   // 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 없으면 null)
+    twinMemo: twinMemoOf(t.hint),   // '다른 통로에서 변경됨' 배지 재료(메모만 — 문구를 파싱하지 않는다)
     startedAt: t.started_at ?? null, sentAt: t.sent_at ?? null, doneAt: t.done_at ?? null, ms: t.ms ?? null,
   };
 }
 
+/** 포탈에 저장하지 못한 서버(대상 번호 → 판정) — 볼 때마다 지금 등록부와 견준다(짧게 기억). 못 견줬으면 null. */
+const unsavedNow = (op) => unsavedView(op).catch((e) => { console.warn(`[pwrotate] 저장 계정 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); return null; });
+const UNSAVED_UNKNOWN = Object.freeze({ left: null, text: '바뀐 비밀번호가 포탈에 저장됐는지 확인하지 못했습니다(내부 오류).' });
+
 export async function listOpTargets(id, { limit = MAX_TARGETS } = {}) {
-  const db = await pwDb();
-  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map(publicTarget);
+  const db = await pwDb(); const un = await unsavedNow(await opRow(id));
+  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map((t) => publicTarget(un ? { ...t, detail: withNotes(t.detail, un.get(t.key)) } : t));
 }
 
 export async function opView(id) {
@@ -218,20 +297,60 @@ export async function opView(id) {
   const waves = op.cfg.settings?.waves || [100];
   const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
+  const un = await unsavedNow(op);
   return {
-    id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
+    id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
     cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
+    splits: splitOn(op),   // 이 회차가 공통 계정 서버를 나누는가 — 화면은 이 값만 읽는다(cfg.splitShared 는 ‘켜 두었는가’ 일 뿐이다)
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
     waveCount: waves.length + 1, lastWave: waves.length,
     candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,
     plannedValues: planned,
     prechecked: rows.filter((r) => r.pre_at != null).length,
     summary: summarize(eff),
+    unsaved: un ? unsavedSummary(un) : UNSAVED_UNKNOWN,   // 장비는 바뀌었는데 포탈 · 법인 엣지에 적지 못한 서버(수와 고정 문구 — 이름 · 값 없음)
     // 법인별 단계(v3.94) — `wave` 는 '마지막으로 시작한 단계' 라 법인을 골라 시작하면 작아진다. 화면의 '지금 단계' 는 이 값들로 그린다.
     stages: stage.stages,
     corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows), stage: stage.byCorp.get(c.corp) || null })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
-    approval: op.approvals ? { wave: op.approvals.wave, requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null } : null,
+    // count · corps — 승인 상자가 요청한 대수와 **요청한 범위 그대로의** 다음 단계(wave-preview)를 보이는 데 쓴다
+    approval: op.approvals ? { wave: op.approvals.wave, count: op.approvals.count ?? null, corps: Array.isArray(op.approvals.corps) ? op.approvals.corps : [], requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null, splitOnBy: op.approvals.splitOnBy || '', splitOnAt: op.approvals.splitOnAt ?? null } : null,   // splitOn* = 승인 뒤 이어 하면서 나누기를 켠 사람 · 시각
+  };
+}
+
+/** 닫기 · 취소 뒤에 '결과 모름 · 확인 필요' 로 남는 대상 상태(`runner.closeOp` 의 attentionLeft 와 같은 집합 — 시험이 소스와 대조한다). */
+export const CLOSE_LEFT_STATES = Object.freeze(['sent', 'check', 'verify-pending', 'reverted']);
+/**
+ * 확인 창이 그 집합을 **두 줄로 나눠** 보인다(시안 ⑪ — 사용자 결정 '5줄'). 둘의 합집합 = CLOSE_LEFT_STATES(시험이 고정 — 한쪽에만 넣으면 수가 어긋난다).
+ *  · 결과 모름 = 변경을 보냈으나 결과를 받지 못함(sent) · 변경했으나 검증을 끝내지 못함(verify-pending) — 새 값이 들어갔는지 모른다
+ *  · 확인 필요 = 변경했으나 새 값으로 인증이 거부됨(check) · 그래서 되돌림(reverted) — 검증 실패
+ */
+export const CLOSE_UNKNOWN_STATES = Object.freeze(['sent', 'verify-pending']);
+export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
+/**
+ * 회차를 닫거나 취소하면 무엇이 일어나는지(v3.118 — 확인 창이 보이는 수 · 값 없음 · 아무것도 바꾸지 않는다).
+ *  · total = 이 회차의 대상 수 · changed = '변경 · 검증됨' 서버 수(원장에 현재 값으로 남는다) · sentChanges = 변경을 보낸 적이 있는 서버 수(취소 창 — 시작 전 회차면 0)
+ *  · dropValues / dropServers = 거둘 예정 값 수 · 그 서버 수(`runner.closeOp` 이 거두는 것과 같은 조건 — 이 회차가 만든 값 가운데 아직 '변경 예정' 인 것)
+ *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
+ *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
+ */
+export async function closePreview(id) {
+  const op = await opRow(id);
+  const db = await pwDb();
+  const closed = op.status === 'done' || op.status === 'cancelled';
+  const one = (sql, ...a) => db.get(sql, ...a).n;
+  const inStates = (list) => one(`SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN (${list.map(() => '?').join(',')})`, op.id, ...list);
+  return {
+    id: op.id, status: op.status, closed, started: op.wave >= 0,
+    total: one('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ?', op.id),
+    changed: inStates(['changed']),
+    sentChanges: one('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND sent_at IS NOT NULL', op.id),
+    dropValues: closed ? 0 : one("SELECT COUNT(*) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    dropServers: closed ? 0 : one("SELECT COUNT(DISTINCT key) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    attentionLeft: inStates(CLOSE_LEFT_STATES),
+    unknownLeft: inStates(CLOSE_UNKNOWN_STATES),
+    checkLeft: inStates(CLOSE_CHECK_STATES),
+    candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
 }
 
@@ -320,7 +439,7 @@ export function pickTries({ accounts = [], values = [], st, limit, combo = null,
 export async function buildTargetInput(op, t, cands) {
   const ref = jparse(t.ref, {});
   const set = op.cfg.settings; const acc = op.cfg.accounts;
-  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
+  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost, sshPort: ref.sshPort, sameIp: sameIpOf(t.key, ref) };
   if (op.kind === 'esxi') return { ...base, tries: [{ account: acc.device, fp: '', value: '' }], want: { extra: [] }, opts: { revert: false } };
   const accounts = op.kind === 'idrac' ? [ref.account || acc.device] : ref.family === 'windows' ? acc.winLogin : acc.linuxLogin;
   const values = [];
@@ -441,10 +560,14 @@ export function pilotCap(total, twoPerson) {
   return Math.min(LIMITS.pilotMax, Math.max(LIMITS.pilotFloor, Math.ceil((Math.max(0, Number(total) || 0) * LIMITS.pilotSharePct) / 100)));
 }
 
-/** 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 수 · 방식)에 묶는다. 그 사이 대상이 달라지면 승인이 무효다. */
+/**
+ * 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 · 방식 · **공통 계정 나누기**)에 묶는다. 그 사이 하나라도 달라지면 승인이 무효다.
+ *   견주는 것은 **승인할 때 한 번**이다: 승인된 단계가 멈춘 뒤 이어 할 때는 다시 묻지 않는다(대상이 줄어 표지는 어차피 달라진다). 그때 나누기를 새로 켜면 승인자가 본 것과 달라지므로 승인 기록에 누가 · 언제 켰는지 남긴다(runner.js startWaveInner).
+ *   나누기는 켰을 때만 한 칸을 더한다 — 이 칸이 없던 판이 만들어 둔 승인 요청이 업그레이드만으로 무효가 되지 않게.
+ */
 export function approvalDigest(op, wave, keys) {
   const h = crypto.createHash('sha256');
-  h.update(JSON.stringify([op.id, op.campaign, wave, op.cfg.method, [...keys].sort()]));
+  h.update(JSON.stringify([op.id, op.campaign, wave, op.cfg.method, [...keys].sort(), ...(splitOn(op) ? ['split'] : [])]));
   return h.digest('hex').slice(0, 32);
 }
 

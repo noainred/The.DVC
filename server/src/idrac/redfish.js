@@ -30,6 +30,8 @@ import { parseThermalTemp, parseThermalFan, parseRedfishSensor } from './sensorD
 import { dedupNicPorts } from './nicPorts.js'; // v2.728: 같은 물리 포트(NetworkPorts·Ports 두 URL) 중복 제거
 import { partHealthRollup } from './invView.js'; // v2.731 A2-02: 하위 시스템 롤업 = 원소 partState(못 읽음을 OK 로, Critical 을 Warning 으로 접지 않는다)
 import { trustedRedirect } from '../util/resilientFetch.js'; // v2.612 SEC2612-03
+import { fetchMarked, markSent } from '../util/notSent.js';
+import { NO_ADDR, guardSend, isAnswer, sendGate } from '../util/sendGuard.js';
 import { ssrfBlockReason } from '../util/ssrfBlock.js'; // v2.612 SEC2612-03
 import { BIOS_KEYS } from './biosKeys.js'; // v2.973: 엣지 축약 인벤토리 · 중앙 수신 정제와 같은 목록
 import { lifePctOf } from './partLife.js';   // v3.51 부품 수명(⑧) — SSD 잔여 수명 판정 하나
@@ -88,10 +90,11 @@ export async function bmcFetch(url, init = {}) {
   let cur = String(url);
   let opts = { ...init, dispatcher: init.dispatcher || dispatcher };
   const originHost = (() => { try { return new URL(cur).hostname.toLowerCase(); } catch { return ''; } })();
+  let dropped = false;   // 옮기면서 본문(로그인의 비밀번호)을 떼었다 — 그 뒤의 401 은 비밀번호를 본 답이 아니다
   for (let hop = 0; ; hop++) {
-    const res = await fetch(cur, { ...opts, redirect: 'manual' });
+    const res = await fetchMarked(cur, { ...opts, redirect: 'manual' }).catch((e) => { throw hop ? markSent(e) : e; });   // 앞 걸음의 요청은 이미 나갔다(util/notSent.js)
     const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
-    if (!loc) return res;
+    if (!loc) return dropped ? Object.defineProperty(res, 'bodyDropped', { value: true }) : res;
     try { await res.body?.cancel?.(); } catch { /* 본문 없음 */ }
     let next;
     try { next = new URL(loc, cur).href; } catch { throw new Error(`BMC 리다이렉트 주소를 읽지 못했습니다(${res.status})`); }
@@ -106,7 +109,7 @@ export async function bmcFetch(url, init = {}) {
     // 303 과 'POST → 301/302' 는 표준대로 GET(본문 없음)으로 바꾼다.
     const m = String(opts.method || 'GET').toUpperCase();
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && m !== 'GET' && m !== 'HEAD')) {
-      opts = { ...opts, method: 'GET', body: undefined };
+      dropped = dropped || opts.body !== undefined; opts = { ...opts, method: 'GET', body: undefined };
       if (opts.headers && typeof opts.headers === 'object' && !(opts.headers instanceof Headers)) {
         const { 'Content-Type': _ct, ...rest } = opts.headers; opts.headers = rest;
       }
@@ -295,6 +298,42 @@ async function rawGet(base, pathname, username, password, timeoutMs = config.idr
   // 세션 POST 가 5xx·429(세션 상한·BMC 바쁨)면 자격증명을 판정할 근거가 없다 — 일시 오류.
   if (sess.status >= 500 || sess.status === 429) throw transient(`세션 POST 응답 ${sess.status}`);
   return res; // 세 방식 모두 실패 — 401(자격증명/권한/잠금)
+}
+
+/**
+ * 비밀번호를 **한 번만** 보내는 로그인(키볼트의 ‘먼저 확인’ · 접속 시험). rawGet 의 차례(Basic → Digest → 세션)는 방식마다 한 번씩 보내, 틀린 비밀번호 하나로 장비의 실패를 두세 번 쌓는다(가짜 장비로 셈).
+ *   어느 방식으로 보낼지는 **비밀번호 없이** 정한다: ① 이 장비에서 전에 통한 방식(AUTH_CACHE — 다른 계정으로 통한 것이어도 된다) ② 인증 없는 요청에 장비가 알려 주는 방식(WWW-Authenticate)
+ *   ③ 알려 주지 않으면 Redfish 표준 로그인(세션 만들기) — 그 주소가 없는 장비(404 · 405 · 501)만 Basic. 통한 방식을 기억해 뒤따르는 읽기도 그 방식으로 간다.
+ *   ⚠ 실제 장비가 무엇을 알려 주는지는 확인하지 못했다(가짜 장비로만). 거부(401 · 세션은 400 · 401 · 403)만 authFailed 이고, 바쁨(5xx · 429) · 닿지 않음은 거부로 말하지 않는다.
+ */
+export async function loginSingle(entry, { maySend = null, log = null } = {}) {
+  const base = String(entry?.host || '').replace(/\/+$/, ''); const { username, password } = entry; const key = `${base}\0${username}\0${pwFingerprint(password)}`; const probe = '/redfish/v1/Chassis';
+  const secret = guardSend(dispatcher, sendGate(maySend, { onSent: log?.sent }));   // 비밀을 실은 요청만 — 쓰기 직전에 아직 보내도 되는지 묻고, 실었다고 적는다(util/sendGuard.js)
+  const send = (path, headers = {}, method = 'GET', body, via = dispatcher) => bmcFetch(`${base}${path}`, { method, headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body, signal: AbortSignal.timeout(config.idrac.timeoutMs), dispatcher: via });
+  const drain = async (r) => { try { await r.body?.cancel?.(); } catch { /* */ } };
+  const judge = (r, rejects) => {
+    if (r.status >= 500 || r.status === 429) throw Object.assign(new Error(`iDRAC 로그인 단계 일시 오류(응답 ${r.status}) — 자격증명 거부로 보지 않는다`), { sessionTransient: true, status: r.status });
+    if (rejects.includes(r.status)) log?.settled();
+    if (rejects.includes(r.status)) throw Object.assign(new Error('iDRAC 인증 실패(401) — 사용자/비밀번호 확인'), { authFailed: true, status: 401 });
+  };
+  let how = ''; for (const [k, v] of AUTH_CACHE) if (k.startsWith(`${base}\0`) && v?.mode) how = v.mode;   // 뒤에 있을수록 최근에 쓴 것(LRU)
+  let challenge = null;
+  if (how !== 'basic' && how !== 'session') {
+    const r = await send(probe); const www = String(r.headers.get('www-authenticate') || '').slice(0, 2048); await drain(r);
+    const basic = r.status === 401 && /(?:^|,)\s*basic\b/i.test(www); challenge = r.status === 401 && !basic ? parseDigestChallenge(www) : null; how = basic ? 'basic' : challenge ? 'digest' : 'session';   // 둘 다 알려 주면 주기 수집이 먼저 쓰는 Basic
+  }
+  if (how === 'session') {
+    const r = await send('/redfish/v1/SessionService/Sessions', {}, 'POST', JSON.stringify({ UserName: username, Password: password }), secret);
+    const token = r.headers.get('x-auth-token'); const location = r.headers.get('location') || ''; await drain(r); const none = NO_ADDR.includes(r.status);
+    if (r.bodyDropped && !none) throw Object.assign(new Error(`iDRAC 이 세션 만들기를 다른 주소로 옮겼습니다(그 주소의 응답 ${r.status}) — 비밀번호가 맞는지는 듣지 못했습니다`), { status: r.status });
+    if (!none) judge(r, [400, 401, 403]);
+    if (r.ok && token) { log?.settled(); touchAuthCache(key, { mode: 'session', token, location, base }); return; }
+    if (!none) throw Object.assign(new Error(`iDRAC 세션을 만들지 못했습니다(응답 ${r.status})`), { status: r.status });
+    log?.settled(); how = 'basic';
+  }
+  const r = await send(probe, { Authorization: how === 'digest' ? buildDigestHeader({ username, password, method: 'GET', uri: probe, challenge }) : basicHeader(username, password) }, 'GET', undefined, secret);
+  await drain(r); judge(r, [401]); if (isAnswer(r.status)) log?.settled(); if (!r.ok && r.status !== 404) throw Object.assign(new Error(`Redfish ${probe} -> ${r.status} ${r.statusText}`), { status: r.status });   // 같은 답을 들으려고 비밀번호를 한 번 더 싣지 않는다
+  touchAuthCache(key, how === 'digest' ? { mode: 'digest', challenge } : { mode: 'basic' });
 }
 
 async function get(base, pathname, username, password, { signal = null } = {}) {
@@ -544,6 +583,8 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
 
   // 2) System identity (with auth). rawGet이 Basic → Digest → 세션 토큰 순으로 자동 시도한다.
   let model = '', manufacturer = '', serviceTag = '', hostName = '', authHint = '';
+  // 로그인이 통한 것을 본 적이 있는가 — 무응답 · 끊김 · 5xx 는 ‘통과’ 도 ‘거부’ 도 아니다. 예전에는 통과로 읽혀, 대역 계정이 맞지 않는 장비의 저장된 계정까지 대역 계정으로 덮었다(재현).
+  let loginOk = false;
   try {
     const sres = await rawGet(base, '/redfish/v1/Systems', username, password, timeoutMs);
     if (sres.status === 401 && sres.basicAuthBodyCapped) {
@@ -567,6 +608,7 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
       return { ok: true, isIdrac: dell, dell, authFailed: true, authHint, credSet, ...vendorFields() };
     }
     if (sres.ok) {
+      loginOk = true;
       const sroot = JSON.parse(await readTextCapped(sres, PROBE_SYSTEMS_MAX_BYTES, 'Systems'));   // v2.606: 상한(1MB)
       const first = firstMember(sroot);
       if (first) {
@@ -590,7 +632,7 @@ export async function probeIdrac(host, username, password, timeoutMs = 3000, { c
   const vend2 = (vend.vendor === 'unknown' && (manufacturer || model)) ? classifyBmcVendor({ root, manufacturer, model }) : vend;
   if (vend2.vendor === 'dell') dell = true;
   return {
-    ok: true, isIdrac: dell, dell, authFailed: false, model, manufacturer, serviceTag, hostName, credSet,
+    ok: true, isIdrac: dell, dell, authFailed: false, ...(loginOk ? {} : { loginUnknown: true }), model, manufacturer, serviceTag, hostName, credSet,
     redfish: vend2.redfish, vendor: dell ? 'dell' : vend2.vendor, vendorLabel: dell ? 'Dell' : vend2.label, vendorEvidence: vend2.evidence, product: vend2.product,
   };
 }

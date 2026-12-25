@@ -35,7 +35,8 @@ const fifos = [];
 after(() => {
   // 기준판 실행이 FIFO 열기에서 매달린 채 남았으면 쓰는 쪽을 한 번 열어 풀어 준다(남은 프로세스를 두지 않는다)
   for (const f of fifos) { try { const fd = fs.openSync(f, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); fs.closeSync(fd); } catch { /* 없음 */ } }
-  fs.rmSync(base, { recursive: true, force: true });
+  try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  process.once('exit', () => { try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* 종료 중 */ } });   // 격리 상자 밖이라 상자째 지우기가 닿지 않는다 — 종료 때 한 번 더
 });
 const mkfifo = (p) => { const r = spawnSync('mkfifo', [p]); assert.equal(r.status, 0, `mkfifo ${p}`); fifos.push(p); };
 

@@ -11,7 +11,7 @@ import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921cvp-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('드롭 열: v2.920 모양의 port 표에 ALTER 로 더한다(기존 행 보존 · 새 열 null · 멱등)', async () => {
   const { DatabaseSync } = await import('node:sqlite');

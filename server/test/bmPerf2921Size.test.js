@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'bm2921size-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('행 크기 실측(1,000대 × 1주기 · 성능 열·피크 채움 · 장치 5개/대) — 원시·1시간·1일·장치', async () => {
   const db = await import('../src/bmusage/db.js');

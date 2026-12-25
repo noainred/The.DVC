@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TMP_DIRS = [];
-after(() => { for (const d of TMP_DIRS) fs.rmSync(d, { recursive: true, force: true }); });
+after(() => { for (const d of TMP_DIRS) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const mkCfg = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'main-fix-115-')); TMP_DIRS.push(d); return d; };
 
 /** 새 프로세스에서 getDataSource() · dataSourceUnread() · 저장 거절을 읽는다. env.DATA_SOURCE 를 주지 않으면 지운다(기본값 경로). */

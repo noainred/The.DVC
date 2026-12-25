@@ -13,7 +13,7 @@ test('atomicWriteFileSync: 내용이 온전히 기록되고 임시파일이 남�
   assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { a: 1 });
   const leftovers = fs.readdirSync(dir).filter((n) => n.startsWith('.x.json.tmp'));
   assert.equal(leftovers.length, 0);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('snapMemo: 오래된 key 계산 완료가 더 새로운 key의 in-flight 항목을 덮어쓰지 않음', async () => {

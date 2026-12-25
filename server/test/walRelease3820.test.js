@@ -47,7 +47,7 @@ const { openSqlite } = await import('../src/util/sqliteOpen.js');
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'walrel-'));
 process.env.VMPERF_DB_DIR = path.join(DIR, 'vmperf');
-test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(async () => { await W._resetWalCheckpointerForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const until = async (fn, ms = 5_000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 const src = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));

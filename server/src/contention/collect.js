@@ -59,8 +59,8 @@ export async function refreshContention(c, vcId, { vms = [], hostRefs = [], now 
     const h = resolveIds(map, HOST_COUNTERS);
     const cpuOf = new Map(vms.map((x) => [x.ref, x.numCpu]));
     const vmMetrics = [
-      ...['ready', 'costop', 'latency'].filter((k) => v.ids[k]).map((k) => ({ id: v.ids[k], instance: '' })),
-      ...['read', 'write'].filter((k) => v.ids[k]).map((k) => ({ id: v.ids[k], instance: '*' })),
+      ...['ready', 'costop', 'latency', ...(v.ids.diskRd && v.ids.diskWr ? [] : ['diskUse']), 'netUse'].filter((k) => v.ids[k]).map((k) => ({ id: v.ids[k], instance: '' })),
+      ...['read', 'write', ...(v.ids.diskRd && v.ids.diskWr ? ['diskRd', 'diskWr'] : [])].filter((k) => v.ids[k]).map((k) => ({ id: v.ids[k], instance: '*' })),
     ];
     const hostMetrics = [
       ...(h.ids.diskMax ? [{ id: h.ids.diskMax, instance: '' }] : []),

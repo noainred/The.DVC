@@ -17,7 +17,7 @@ import { getAllPhysicalGpu } from '../../gpu/physicalStore.js';
 import { physicalPollerStatus, pollPhysicalOnce, reschedulePhysicalPoller } from '../../gpu/physicalPoller.js';
 import { getGuestGpuVms } from '../../gpu/store.js';
 import { getAllGpuGuestDiag } from '../../central/gpuGuestDiag.js';
-import { getAssignedGpuGuest, setAssignedGpuGuest, listAssignedGpuGuestAgents, redactAssignedGpuGuest, gpuGuestFoldStatus, gpuGuestConfigLoadError } from '../../central/agentGpuGuestConfig.js';
+import { getAssignedGpuGuest, setAssignedGpuGuest, listAssignedGpuGuestAgents, redactAssignedGpuGuest, gpuGuestFoldStatus, gpuGuestConfigLoadError, gpuGuestConfigWriteRefusal } from '../../central/agentGpuGuestConfig.js';
 import { upsertAgentUser, upsertAgentUsersBulk, removeAgentUser, listAgentUsers, listAgentUserAgents, GLOBAL_AGENT } from '../../central/agentUsers.js';
 import { loadVcenterConfig } from '../../config.js';
 import { expandIpList } from '../../idrac/iprange.js';
@@ -30,6 +30,7 @@ import { strictIpv4Num } from '../../util/ipv4.js';
 import { ipBlockReason } from '../../util/ssrfBlock.js';
 import { codeOf503 } from '../../util/persistent503.js';
 import { accessMoved } from '../../util/secretCarry.js';   // 98회차: 연결 시험의 비밀 승계 판정 — 저장 경로(gpu/settings.js carriedPw)와 같은 판정
+import { unreadMark } from '../settingsUnreadMark.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
@@ -291,15 +292,15 @@ adminRouter.get('/gpu-guest/deploy/agents', adminOnly, fleetReadOnly, (_req, res
 });
 // 특정 엣지 앞 배포 설정 조회(비밀번호 가림).
 adminRouter.get('/gpu-guest/deploy/:agent', adminOnly, fleetReadOnly, (req, res) => {
-  res.json(redactAssignedGpuGuest(req.params.agent));
+  res.json({ ...redactAssignedGpuGuest(req.params.agent), ...unreadMark(gpuGuestConfigWriteRefusal()) });   // 못 읽는 동안의 빈 값을 ‘배포 안 됨’ 으로 읽고 저장하면, 읽히게 된 뒤 배포해 둔 설정을 덮는다
 });
 // 특정 엣지 앞 배포 설정 저장(병합). 엣지가 다음 pull 주기에 가져가 적용.
 adminRouter.put('/gpu-guest/deploy/:agent', adminOnly, fleetOnly, (req, res) => {
   const agent = String(req.params.agent || '').trim();
   if (!agent) return res.status(400).json({ ok: false, reason: 'agent 필요' });
   // 103회차 F14: 배포 파일을 읽지 못한 동안(읽기 오류 — 원본 그대로)은 저장하지 않는다 — 사유를 화면까지(전역 오류 처리기는 사유를 싣지 않는다).
-  const le = gpuGuestConfigLoadError();
-  if (le?.readError) return res.status(409).json({ ok: false, code: 'settings-unreadable', readError: true, reason: String(le.reason || '').slice(0, 300) });
+  const wr = gpuGuestConfigWriteRefusal();
+  if (wr) return res.status(wr.status).json(wr);
   const droppedSecrets = [];   // v2.612 RECENT2612-05: 로컬 PUT 과 같이 폐기한 비밀을 밝힌다
   setAssignedGpuGuest(agent, req.body || {}, droppedSecrets);
   res.json({ ok: true, ...redactAssignedGpuGuest(agent), ...(droppedSecrets.length ? { droppedSecrets: [...new Set(droppedSecrets)] } : {}) });
@@ -460,7 +461,7 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
     const r = await testVmGuestSsh({ ipAddresses: [host] }, { username, password }, { timeoutMs: st.timeoutMs, port, trace: seed });
     // v2.590(감사 F2): 저장된 자격증명(비밀번호 미입력)으로 성공했으면 그 서버의 인증 실패 정지를 푼다 — 원격에서
     //   잠금만 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동 재개되지 않는다.
-    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`));
+    const authStopCleared = !!(b.id && !b.password && r && r.read && gpuAuthGuard.clearAuthStop(`phys|${b.id}`, { dev: { id: `phys|${b.id}`, host, port, username, password } }));
     res.json({ ok: true, host, port, ...r, ...(authStopCleared ? { authStopCleared } : {}) });
   } catch (e) { res.json({ ok: false, host, port, login: false, read: false, error: e.message, trace: seed }); }
 });
@@ -634,10 +635,10 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
           else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           // VM 단위 기록 — 그 VM 의 주기 도구가 쓰는 계정일 때만(손으로 넣은 다른 계정이 설정 계정의 기록을 덮지 않게)
           if (isCfg) {
-            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
+            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id, { dev: vmDev })) r.authStopCleared = true; }
             else if (authFail) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
             if (authFail && logonOk && sshAuthFail) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
-            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
+            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id, { dev: sshDev });
           }
           if (r.authFailed !== undefined) delete r.authFailed;
           results[i] = { vmId: it.vmId, ...r, ...(authFail && !logonOk ? { authFailed: true } : {}) };

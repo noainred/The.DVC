@@ -33,7 +33,6 @@ process.env.COLLECTOR_TOKEN = 'coltok-2736'; // ⑨ — 같은 프로세스가 �
 const GIB = 1024 ** 3;
 const ROOT = '/ifs/data/workspace/users';
 const closers = [];
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 
 const P = await import('../src/isidu/parse.js');
 const S = await import('../src/isidu/settings.js');
@@ -98,6 +97,7 @@ test('① 경로 판정 — /ifs 아래 절대 경로만, 작은따옴표·$·�
 /* ═══════════════════════════ ② 설정 ═══════════════════════════ */
 
 const { pickAgent, pickDatacenter } = await import('../src/cvp/formChoices.js');
+after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const ctxWith = (devices, agents = ['edge-a']) => ({ devices, agents, dcs: [{ id: 'dc-1', name: '법인1' }], pickAgent, pickDatacenter, ssrfBlockReason: () => null });
 
 test('② 설정 — 아이실론이 아닌 장비·목록에 없는 엣지·등록부 없이 계정 인증·빈 숫자 칸(이전 값 유지)', () => {

@@ -273,16 +273,16 @@ test('3 같은 통로 · 같은 실행 위치 · 같은 주소 · 같은 포트�
     { id: 'e5', corp: 'vc1', kind: 'bm-windows', name: 'win-again', host: '10.1.1.9' },                    // b3 과 같은 서버(WinRM)
     { id: 'e6', corp: 'vc1', kind: 'bm-linux', name: 'ssh-on-win-ip', host: '10.1.1.9', port: 22 },        // 같은 주소지만 통로가 다르다(SSH ↔ WinRM)
     { id: 'e8', corp: 'vc1', kind: 'bm-linux', name: 'ssh-on-winrm-port', host: '10.1.1.9', port: 5986 },  // 주소 · 포트까지 같아도 통로가 다르면 제외하지 않는다
-    { id: 'e7', corp: 'vc1', kind: 'bm-linux', name: 'zero-pad', host: '10.001.1.005', port: 22 },         // b1 의 다른 표기
+    { id: 'e7', corp: 'vc1', kind: 'bm-linux', name: 'zero-pad', host: '10.001.1.005', port: 22 },         // 앞자리 0 — 이름 풀이가 8진수로 읽어 다른 서버일 수 있다(010 은 8). 합치지 않는다
   ];
   const rows = T.composeTargets({ kind: 'os', vms, vcenters: [{ id: 'vc1', name: 'A' }, { id: 'vc2', name: 'B' }], execMap, bm, extra, winrmPort: 5986 });
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
   assert.equal(by['vm:vc1:vm-10'].channel, 'guest', 'VM 은 통로가 달라 제외 대상이 아니다');
   assert.equal(by['bm:b1'].channel, 'ssh'); assert.equal(by['bm:b2'].channel, 'ssh'); assert.equal(by['bm:b3'].channel, 'winrm');
-  for (const [k, of] of [['x:e1', 'bm:b1'], ['x:e3', 'bm:b2'], ['x:e5', 'bm:b3'], ['x:e7', 'bm:b1']]) {
+  for (const [k, of] of [['x:e1', 'bm:b1'], ['x:e3', 'bm:b2'], ['x:e5', 'bm:b3']]) {
     assert.equal(by[k].channel, 'none', k); assert.equal(by[k].noChannel, 'duplicate-address', k); assert.equal(by[k].dupOf, of, k);
   }
-  for (const k of ['x:e2', 'x:e4', 'x:e6', 'x:e8']) { assert.equal(by[k].channel, 'ssh', k); assert.equal(by[k].dupOf, undefined, k); }
+  for (const k of ['x:e2', 'x:e4', 'x:e6', 'x:e7', 'x:e8']) { assert.equal(by[k].channel, 'ssh', k); assert.equal(by[k].dupOf, undefined, k); }
   assert.ok(C.REASONS['duplicate-address'], '사유 문구가 있다');
   assert.equal(T.normHost(' [FE80::1] '), 'fe80::1'); assert.equal(T.normHost('Host.'), 'host'); assert.equal(T.normHost(''), '');
   // iDRAC 등록부의 같은 주소
@@ -436,7 +436,7 @@ test('6 이전 값을 봉인하지 못했거나 다른 키로 봉인했으면 �
   // (가) 도는 중에 키가 바뀜 — 값은 남기되 다른 키로 봉인됐다는 흔적
   const r1 = childRun(dir, commit(['x:s1', 'x:s2']), { SECRETS_KEY: KB });
   assert.deepEqual(r1.c, { ok: true, prevIssue: 'other-key', hasPrevious: true });
-  assert.deepEqual(r1.m, { ok: true, prevIssue: 'other-key', hasCurrent: true });
+  assert.deepEqual(r1.m, { ok: true, prevIssue: 'other-key', hasCurrent: true, replacedCurrent: false });
   assert.deepEqual(r1.h.slice(-2), ['prev-other-key', 'verified'], '흔적은 본 사건보다 먼저 — 계정의 마지막 이력은 verified 그대로');
   assert.deepEqual(r1.hm.slice(-2), ['prev-other-key', 'check']);
   assert.deepEqual(r1.rows, [['x:s1', 'verified', true, true], ['x:s2', 'check', true, false]]);

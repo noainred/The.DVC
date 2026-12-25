@@ -58,6 +58,9 @@ async function openDb() {
       CREATE TABLE IF NOT EXISTS fm_audit (id TEXT PRIMARY KEY, target TEXT NOT NULL, at INTEGER NOT NULL, ended INTEGER, node TEXT, by TEXT, outcome TEXT, rc INTEGER, ver TEXT, summary TEXT, ready TEXT, report BLOB);
       CREATE INDEX IF NOT EXISTS idx_fm_audit_target_at ON fm_audit(target, at);
       CREATE INDEX IF NOT EXISTS idx_fm_audit_at ON fm_audit(at);
+      CREATE TABLE IF NOT EXISTS fm_bench (id TEXT PRIMARY KEY, target TEXT NOT NULL, at INTEGER NOT NULL, ended INTEGER, node TEXT, by TEXT, profile TEXT, outcome TEXT, tool TEXT, ep TEXT, summary TEXT, ready TEXT, report BLOB);
+      CREATE INDEX IF NOT EXISTS idx_fm_bench_target_at ON fm_bench(target, at);
+      CREATE INDEX IF NOT EXISTS idx_fm_bench_at ON fm_bench(at);
       CREATE TABLE IF NOT EXISTS fm_sum1 (target TEXT NOT NULL, minute INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (target, minute));
       CREATE INDEX IF NOT EXISTS idx_fm_sum1_minute ON fm_sum1(minute);
       CREATE TABLE IF NOT EXISTS fm_sum60 (target TEXT NOT NULL, hour INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (target, hour));
@@ -259,7 +262,7 @@ export async function writeRun(run) {
   const db = await getDb();
   if (!db) return false;
   db.prepare('INSERT OR REPLACE INTO fm_run (id, started, ended, by, mode, interval, targets) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(String(run.id), run.started, run.ended ?? null, String(run.by || '').slice(0, 64), String(run.mode || ''), run.interval | 0, JSON.stringify((run.targets || []).slice(0, 40)));
+    .run(String(run.id), run.started, run.ended ?? null, String(run.by || '').slice(0, 64), String(run.mode || ''), run.interval | 0, JSON.stringify(run.targets || []));
   return true;
 }
 export async function listRuns(sinceTs, limit = 200) {
@@ -436,7 +439,7 @@ export async function writeAudit(a, now = Date.now()) {
 export async function pruneAuditBlobs(olderThan, limit = 50) {
   const db = await getDb();
   if (!db) return 0;
-  try { return db.prepare('UPDATE fm_audit SET report = NULL WHERE rowid IN (SELECT rowid FROM fm_audit WHERE report IS NOT NULL AND at < ? LIMIT ?)').run(olderThan, limit).changes; } catch { return 0; }
+  try { return ['fm_audit', 'fm_bench'].reduce((n, t) => n + Number(db.prepare(`UPDATE ${t} SET report = NULL WHERE rowid IN (SELECT rowid FROM ${t} WHERE report IS NOT NULL AND at < ? LIMIT ?)`).run(olderThan, limit).changes), 0); } catch { return 0; }
 }
 /** 한 대상의 회차(최근부터 · 원문 없이). */
 export async function listAudits(target, limit = AUDIT_KEEP) {
@@ -458,6 +461,45 @@ export async function readAudit(id) {
   if (!r) return null;
   let ready = []; try { ready = JSON.parse(r.ready || '[]'); } catch { ready = []; }
   return { ...auditRow(r), ready: Array.isArray(ready) ? ready : [], report: r.report ? Buffer.from(r.report) : null };
+}
+
+/* ── 디스크 속도 측정(fm_bench) — 대상마다 최근 BENCH_KEEP 회 · BENCH_KEEP_DAYS 일 ── */
+export const BENCH_KEEP = 20;
+export const BENCH_KEEP_DAYS = 365;
+const BENCH_COLS = 'id, target, at, ended, node, by, profile, outcome, tool, ep, summary';
+const benchRow = (r) => { if (!r) return null; let summary = null; try { summary = JSON.parse(r.summary || 'null'); } catch { summary = null; } return { id: r.id, target: r.target, at: r.at, ended: r.ended, node: r.node, by: r.by, profile: r.profile, outcome: r.outcome, tool: r.tool, ep: r.ep, summary }; };
+export async function writeBench(b, now = Date.now()) {
+  const db = await getDb();
+  if (!db) return false;
+  try {
+    db.exec('BEGIN');
+    db.prepare('INSERT OR REPLACE INTO fm_bench (id, target, at, ended, node, by, profile, outcome, tool, ep, summary, ready, report) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(String(b.id), String(b.target), b.at, b.ended ?? null, String(b.node || ''), String(b.by || '').slice(0, 64), String(b.profile || ''), String(b.outcome || ''), String(b.tool || ''), String(b.ep || ''), JSON.stringify(b.summary ?? null), JSON.stringify(b.ready ?? []), b.report ?? null);
+    db.prepare('DELETE FROM fm_bench WHERE target = ? AND id NOT IN (SELECT id FROM fm_bench WHERE target = ? ORDER BY at DESC LIMIT ?)').run(String(b.target), String(b.target), BENCH_KEEP);
+    db.prepare('DELETE FROM fm_bench WHERE rowid IN (SELECT rowid FROM fm_bench WHERE at < ? LIMIT 200)').run(now - BENCH_KEEP_DAYS * 86_400_000);
+    db.exec('COMMIT');
+    return true;
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* */ }
+    console.warn('[focusmon-db] 디스크 속도 측정 결과를 쓰지 못했습니다:', String(e?.message || e).slice(0, 200));
+    return false;
+  }
+}
+/** 한 대상의 회차(최근부터 · 원문 없이). DB 를 못 열면 null. */
+export async function listBenches(target, limit = BENCH_KEEP) {
+  const db = await getDb();
+  return db ? db.prepare(`SELECT ${BENCH_COLS} FROM fm_bench WHERE target = ? ORDER BY at DESC LIMIT ?`).all(String(target), Math.max(1, Math.min(50, limit | 0))).map(benchRow) : null;
+}
+export async function readBench(id) {
+  const db = await getDb();
+  if (!db) return null;
+  const r = db.prepare('SELECT * FROM fm_bench WHERE id = ?').get(String(id));
+  return r ? { ...benchRow(r), report: r.report ? Buffer.from(r.report) : null } : null;
+}
+/** 구간에 걸친 측정(차트 띠). */
+export async function benchSpans(target, from, to) {
+  const db = await getDb();
+  return db ? db.prepare('SELECT id, at, ended, profile FROM fm_bench WHERE target = ? AND at <= ? AND at >= ? ORDER BY at LIMIT 50').all(String(target), to, from - 3600_000).filter((r) => (r.ended ?? r.at) >= from) : null;
 }
 
 export function _planForTest(sql) { return _db ? _db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(0, 1).map((r) => r.detail).join(' | ') : ''; }

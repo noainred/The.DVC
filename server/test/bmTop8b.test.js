@@ -63,7 +63,7 @@ test('① 파서 — top 경로 · 권한 없는 I/O · 접두 없는 줄 · 꺼
 test('② 실제 셸 + 가짜 top — 둘째 프레임만 · COMMAND(인자) 미출력 · 대안 경로', async (t) => {
   if (!SHELLS.length || !HAS_PROC) return t.skip('셸 · /proc 없음');
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bmtop-bin-'));
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   // 프레임 1(부팅 이후 평균 — 버려야 한다)은 PID 1 이 99% · 프레임 2 는 이 테스트 프로세스가 77%. COMMAND 칸에 인자 · 비밀(toprc 명령줄 모드 흉내).
   const self = process.pid;
   const frame = (pid, v) => [
@@ -166,7 +166,7 @@ test('⑤ readTopOutput — 위조 표지 줄 · 빈 출력 · 잘린 줄', () =
 test('⑥ 반증 S3 — 공백 든 열이 PID · S · %CPU 앞이면 머리글을 받지 않는다(→ /proc 대안) · 열 순서만 바뀐 머리글은 읽는다', async (t) => {
   if (!SHELLS.length || !HAS_PROC) return t.skip('셸 · /proc 없음');
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bmtop-s3-'));
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const self = process.pid;
   const head = ['top - 10:00:00 up 1 day,  1 user,  load average: 1.00, 1.00, 1.00', 'Tasks: 2 total,   1 running,   1 sleeping,   0 stopped,   0 zombie', ''];
   const write = (frame2) => fs.writeFileSync(path.join(bin, 'top'), `#!/bin/sh

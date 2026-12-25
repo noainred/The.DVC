@@ -545,7 +545,7 @@ async function executeRun(run, targets, cfg, { now }) {
             cs = credsNow();
             const fresh = credsFor(cs, t);
             if (!fresh) { await noCreds(cs); return; }
-            if (acctKeyOf(fresh) === gate.k) { creds = fresh; break; }
+            if (acct.fits(gate, fresh)) { creds = fresh; break; }
             release(); creds = fresh; enter(creds); gate = acct.gateOf(creds); release = await acct.acquire(gate, vcId);
           }
           const stopId = `vm|${vcId}|${t.vmId}`;
@@ -607,7 +607,7 @@ async function executeRun(run, targets, cfg, { now }) {
               } else {
                 r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX, blockedAsResult: true, managers: mg });
               }
-              gpuAuthGuard.clearAuthStop(stopId);   // 이 VM 에서는 통했다
+              gpuAuthGuard.clearAuthStop(stopId, { dev });   // 이 VM 에서는 통했다
               breaker.ok(bdev);                     // 워밍업 끝(첫 성공)
               acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds, vmId: t.vmId });   // 계정 단위 '통함'은 세대 규칙대로(acctGate)
               // 점검 R2: 출력 파일 자리를 다른 계정이 먼저 차지했다 — 스크립트는 돌지 않았고 포탈은 그 파일을 읽지 않았다
@@ -634,7 +634,7 @@ async function executeRun(run, targets, cfg, { now }) {
                 if (STOP_RUN(e)) throw e;
                 // 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(올리기 전송 실패 · 시작 뒤 실패 등 — guestops logonAccepted)는 계정이 통한 것이다 — 통함으로 넘긴다
                 //   (다시 시도 중인 vCenter 의 한 번에 하나 · 계정 문이 그런 오류만으로 끝까지 닫혀 있던 것 — 반증 11회차 재현 G). 대상의 결과는 그 오류 그대로.
-                if (guestLogonAccepted(e)) { gpuAuthGuard.clearAuthStop(stopId); breaker.ok(bdev); acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds, vmId: t.vmId }); }
+                if (guestLogonAccepted(e)) { gpuAuthGuard.clearAuthStop(stopId, { dev }); breaker.ok(bdev); acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds, vmId: t.vmId }); }
                 else breaker.neutral();
                 const kind = guestErrorKind(e);
                 // D4: 세션 끊김 — 이 대상에 결과를 넣지 않고(지난 결과 유지) 그 vCenter 에 한 번 다시 로그인(이 대상을 다시 돌리지는 않는다)
@@ -716,7 +716,7 @@ export function runNote({ run, unfinished, broken, vcNames, now }) {
   // 5회차 R4-L8: 계정 판정으로 멈춘 것을 회차 노트에 — 화면의 대상 사유만으로는 vCenter 가 통째로 멈춘 것 · 회차가 끊긴 것이 보이지 않았다
   if (run.vcNoBasis?.size) {
     const names = [...run.vcNoBasis].slice(0, 3).map((id) => vcNames.get(id) || id).join(', ');
-    notes.push(`통한 VM 없이 게스트 계정 거부가 이어져 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
+    notes.push(`그 계정 이름으로 통한 VM 없이 게스트 계정 거부가 이어져 그 이름을 쓰는 대상만 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
   }
   // 10회차: 멈춘 지 30분 뒤 첫 주기 회차도 한 번 다시 시도한다(사용자 결정) — 앞부분('멈춘 지 30분 뒤 지금 점검')은 예전 글 그대로(시험 · 화면이 대조)
   if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(멈춘 지 30분 뒤 지금 점검으로 다시 확인 · 다음 주기 회차도 한 번 다시 시도)`);

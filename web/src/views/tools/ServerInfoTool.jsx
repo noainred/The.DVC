@@ -13,6 +13,8 @@ import { cellText, bytesText, kbText, CODE_TEXT, codeTone, sourceText, summaryTe
 import { Chip } from '../sshAccessParts.jsx';   // 서버 접속 화면과 같은 칩(같은 CSS)
 import { numOrNull } from '../../numOrNull.js';
 import { toneVar } from './toneVar.js';
+import CredNotice from '../keyvault/CredNotice.jsx';
+import { credOfRead, bmHref } from '../keyvault/credNotice.js';
 import '../sshAccess.css';
 
 const BASE_ROWS = [
@@ -20,13 +22,18 @@ const BASE_ROWS = [
   ['cpuModel', 'CPU'], ['cpuSockets', '소켓'], ['cpuCores', '코어'], ['cpuThreads', '스레드'], ['memBytes', '메모리', bytesText], ['swapBytes', '스왑', bytesText],
 ];
 
-function Detail({ s, onClose }) {
+function Detail({ s, onClose, keyvault = false }) {
   const ref = useRef(null);
   // 상세는 표 아래에 열린다 — 누른 뒤 그 자리로 옮겨 보인다(화면 확인: 표가 길면 열린 줄 모르고 지나쳤다)
   useEffect(() => { ref.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }, [s.id]);
   const r = s.result;
   const sh = shownOf(r);
   const src = sh?.src || null;
+  // 안내 줄이 지난 읽기의 까닭과 같은 것을 말하면 한 번만(안내 줄이 어느 화면에서 고칠지까지 말한다)
+  const now = keyvault ? sourceText(s).notice || null : null; const note = now || (keyvault ? credOfRead(r, s.account?.access) : null);
+  const same = !!note && !!r && (note.why === r.reason || (!!now && (r.credCode || r.code) === s.account?.access?.code));
+  const tail = sh?.kind === 'last' ? `아래는 ${fmtTime(r.lastOk.at)} 에 읽은 지난 값입니다(지금 값이 아닙니다).` : sh?.kind === 'partial' ? '아래는 이번에 받은 칸만입니다(못 받은 칸은 ‘—’).' : '';
+  const why = r && !r.ok ? [same ? '' : r.reason || CODE_TEXT[r.code], tail].filter(Boolean).join(' — ') : '';
   return (
     <section className="ssa-sec" aria-label={`${s.name} 서버 정보`} ref={ref}>
       <div className="ssa-acts">
@@ -35,7 +42,8 @@ function Detail({ s, onClose }) {
         {src?.at && <span className="ssa-sub">읽음 {fmtTime(src.at)}{src.auth?.account ? ` · 계정 ${src.auth.account}` : ''}{src.via ? ` · ${src.via.toUpperCase()}` : ''}{src.demo ? ' · 데모 값' : ''}</span>}
         <button className="btn btn-sm" type="button" onClick={onClose}>닫기</button>
       </div>
-      {r && !r.ok && <p className="ssa-note" style={{ color: toneVar(codeTone(r.code)) }}>{r.reason || CODE_TEXT[r.code]}{sh?.kind === 'last' ? ` — 아래는 ${fmtTime(r.lastOk.at)} 에 읽은 지난 값입니다(지금 값이 아닙니다).` : (sh?.kind === 'partial' ? ' — 아래는 이번에 받은 칸만입니다(못 받은 칸은 ‘—’).' : '')}</p>}
+      {why && <p className="ssa-note" style={{ color: toneVar(codeTone(r.code)) }}>{why}</p>}
+      {keyvault && <CredNotice notice={note} href={bmHref(s.id)} />}
       {!src ? <p className="ssa-note">아직 읽은 값이 없습니다.</p> : (
         <>
           <dl className="sah-dl">
@@ -76,6 +84,18 @@ function Detail({ s, onClose }) {
         </>
       )}
     </section>
+  );
+}
+
+/** ‘계정이 오는 곳’ 칸 — 출처 칩 · 어느 계정 · 지금 읽을 수 없으면 까닭(키볼트를 쓰면 링크까지). 계정이 정해지지 않은 줄은 까닭 칩이 곧 출처라 한 번만 보인다. */
+function AccountCell({ s, st, keyvault }) {
+  const n = st.notice; const same = !!n && st.label === n.chip; const link = !!n && keyvault;
+  return (
+    <>
+      {!(link && same) && <Chip tone={st.tone} title={st.title}>{st.label}</Chip>}
+      {st.account && <div className="ssa-sub">{st.account}</div>}
+      {link ? <div><CredNotice compact notice={n} href={bmHref(s.id)} /></div> : n && !same && <div><Chip tone={n.tone} title={n.why}>{n.chip}</Chip></div>}
+    </>
   );
 }
 
@@ -133,7 +153,7 @@ export default function ServerInfoTool() {
       <div className="ssa-head">
         <div className="ssa-title">
           <h3>서버 정보</h3>
-          <p className="ssa-note">등록된 서버의 OS · 하드웨어 · CPU · 메모리 · 디스크 · 파일시스템을 <b>누를 때만</b> 읽습니다(읽기 전용 명령 · 설정을 바꾸지 않음 · sudo 를 쓰지 않음 — 권한이 필요한 칸은 ‘못 읽음 · 권한’). 계정은 설정 › 보안 › 서버 접속(SSH · Windows)에서 정합니다.</p>
+          <p className="ssa-note">등록된 서버의 OS · 하드웨어 · CPU · 메모리 · 디스크 · 파일시스템을 <b>누를 때만</b> 읽습니다(읽기 전용 명령 · 설정을 바꾸지 않음 · sudo 를 쓰지 않음 — 권한이 필요한 칸은 ‘못 읽음 · 권한’). 계정은 {v.keyvault ? '설정 › 보안 › 키볼트 · 서버 접속(SSH · Windows)' : '설정 › 보안 › 서버 접속(SSH · Windows)'}에서 정합니다.</p>
         </div>
         <button className="btn btn-sm" type="button" onClick={load}>다시 읽기(화면)</button>
       </div>
@@ -155,14 +175,14 @@ export default function ServerInfoTool() {
         <tbody>
           {servers.map((s) => {
             const st = sourceText(s);
-            const r = s.result;
+            const r = s.result; const past = v.keyvault ? credOfRead(r, s.account?.access) : null;
             return (
               <tr key={s.id}>
                 <td data-nosort>{s.agent || !s.enabled ? null : <input type="checkbox" aria-label={`${s.name} 고르기`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />}</td>
                 <td data-sort={s.name}><b>{s.name}</b><div className="ssa-sub"><code>{s.host}{s.port !== 22 ? `:${s.port}` : ''}</code>{s.corp ? ` · ${s.corp}` : ''}</div></td>
                 <td data-sort={s.os}>{osText(s.os)}</td>
-                <td data-sort={st.label}><Chip tone={st.tone}>{st.label}</Chip>{!s.enabled && <div><Chip tone="warn">수집 꺼짐</Chip></div>}</td>
-                <td data-sort={r?.at || 0}>{s.reading ? <Chip tone="muted">읽는 중</Chip> : r ? <><Chip tone={codeTone(r.code)}>{CODE_TEXT[r.code] || r.code}</Chip><div className="ssa-sub">{fmtAgo(r.at)}</div></> : <span className="ssa-sub">—</span>}</td>
+                <td data-sort={st.label}><AccountCell s={s} st={st} keyvault={!!v.keyvault} />{!s.enabled && <div><Chip tone="warn">수집 꺼짐</Chip></div>}</td>
+                <td data-sort={r?.at || 0}>{s.reading ? <Chip tone="muted">읽는 중</Chip> : r ? <>{past ? <CredNotice compact notice={st.notice ? { ...past, link: '' } : past} href={bmHref(s.id)} /> : <Chip tone={codeTone(r.code)}>{CODE_TEXT[r.code] || r.code}</Chip>}<div className="ssa-sub">{fmtAgo(r.at)}</div></> : <span className="ssa-sub">—</span>}</td>
                 <td>{summaryText(r)}</td>
                 <td data-nosort>
                   <div className="ssa-acts sah-stack">
@@ -176,7 +196,7 @@ export default function ServerInfoTool() {
           {!servers.length && <tr><td colSpan={7} className="ssa-sub">등록된 서버가 없습니다 — 베어메탈 스토리지 · 서버 등록(온보딩)에서 서버를 등록합니다.</td></tr>}
         </tbody>
       </STable>
-      {cur && <Detail s={cur} onClose={() => setOpen('')} />}
+      {cur && <Detail keyvault={!!v.keyvault} s={cur} onClose={() => setOpen('')} />}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { loadRegistry as loadIdracRegistry } from '../idrac/registry.js';
 import { getInventory as getIdracInventory } from '../idrac/invCache.js';
 import { loadCollectors } from '../collector/registry.js';
 import { allRemoteServers, dedupRemoteServers } from '../collector/remoteInventory.js';
+import { rangeCorpOf } from '../central/idracRangeOwner.js';
 import { matchDatacenterId, resolvePickedDc } from '../collector/datacenterMatch.js';
 import { serverInScope } from './analysisScope.js';
 import { listDatacenters, getDatacenterAssign, ensureDatacenter } from '../datacenter/store.js';
@@ -107,7 +108,15 @@ function remoteServersResolvedAll() {
   const { map: m, manual } = collectorDcMaps();
   // v2.972: 사용자가 이 수집 서버를 법인에 매칭했으면 그 수집 서버가 보고한 서버는 모두 그 법인이다(법인 · vCenter · 수집 서버 1:1:1) —
   //   엣지가 자기 목록으로 붙인 법인 id(중앙 목록에 없을 수 있다)보다 먼저. 매칭이 없으면 예전대로 엣지 태그 → 이름 맞춤.
-  return allRemoteServers().map((s) => ({ ...s, datacenterId: manual.get(String(s.collectorId)) || s.datacenterId || m.get(String(s.collectorId)) || '' }));
+  // v3.127(iDRAC 법인 전환 5-3 · I3): 엣지 자기 대역으로 찾은 서버는 중앙이 정한 **대역의 법인**이 먼저다. 승인 대기 대역이면 법인 미지정(이름 맞춤 · 스캔 대역으로도 채우지 않는다).
+  return allRemoteServers().map((s) => {
+    const byRange = s.scanRangeId ? rangeCorpOf(s.collectorId, s.scanRangeId) : undefined;
+    if (byRange !== undefined) return { ...s, datacenterId: byRange, dcSource: byRange ? 'range-owner' : 'range-pending' };
+    return remoteDcOf(s, manual, m);
+  });
+}
+function remoteDcOf(s, manual, m) {
+  return ({ ...s, datacenterId: manual.get(String(s.collectorId)) || s.datacenterId || m.get(String(s.collectorId)) || '' });
 }
 export function remoteServersResolved() {
   // 같은 엣지를 둘 이상의 수집서버(대소문자만 다른 'nj'·'NJ' 등)가 pull하면 동일 물리 서버가
@@ -169,10 +178,12 @@ export function scanSiteIndex() {
   const lower = new Map([...byCollector].map(([k, v]) => [String(k).toLowerCase(), v]));
   const names = new Map(loadCollectors().map((c) => [String(c.name || '').toLowerCase(), byCollector.get(String(c.id)) || '']));
   const agentDc = (a) => byCollector.get(a) || lower.get(String(a).toLowerCase()) || names.get(String(a).toLowerCase()) || '';
-  return buildScanSiteIndex(entries, { agentDc });
+  // v3.127: 법인 관리 대역의 법인은 중앙이 그 대역에 정한 값이다(엣지 이름으로 짐작한 법인보다 먼저).
+  //   엣지가 스스로 등록한 대역(corpNew)은 이 짐작에 쓰지 않는다 — 사설 주소는 법인마다 겹쳐, 중앙에 등록한 다른 서버의 법인을 바꾸거나 지웠다. 그 엣지가 찾은 서버의 법인은 대역 번호로 이미 정해진다.
+  return buildScanSiteIndex(entries.filter((e) => !e.corpNew).map((e) => (e.managedBy === 'corp' ? { ...e, agent: '' } : e)), { agentDc });
 }
 export function withScanDatacenter(s, idx, assign = null) {
-  if (!s || String(s.datacenterId || '').trim()) return s;
+  if (!s || String(s.datacenterId || '').trim() || s.dcSource === 'range-pending') return s;
   const effVc = String(s.vcenterId || s.mappedVcenterId || '').trim();
   const a = assign || getDatacenterAssign();
   if (effVc && a && Object.hasOwn(a, effVc) && a[effVc]) return s;   // 자기 키만(24회차 R24S-2 — 'constructor' 꼴 vCenter id 가 Object 의 함수로 '할당 있음' 이 됐다)

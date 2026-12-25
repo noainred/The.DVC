@@ -94,7 +94,7 @@ test('실제 셸(dash · bash) + 가짜 장비 명령 — 줄마다 접두 · �
     date: 'echo 0305',
     dnf: "printf 'ID     | Command line                       | Date and time    | Action(s)      | Altered\\n-------------------------------------------\\n   214 | install kernel --setopt=p=SECRET   | 2026-11-05 22:05 | Install        |   12\\n'",
   });
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   for (const sh of SHELLS) {
     const out = run(sh, OS.linuxCommand([]), bin);
     const shaped = OS.shapeLinux(out, []);
@@ -121,7 +121,7 @@ test('실제 셸(dash · bash) + 가짜 장비 명령 — 줄마다 접두 · �
   }
   // chronyc 실패 = missing(값을 지어내지 않는다) · chronyc 없음 = absent · dmesg 실패 = failed(rc)
   const bin2 = fakeBin({ chronyc: 'echo "506 Cannot talk to daemon" >&2; exit 1', dmesg: 'echo "dmesg: read kernel buffer failed: Operation not permitted" >&2; exit 1', 'needs-restarting': 'sleep 20', date: 'echo 0905' });
-  t.after(() => fs.rmSync(bin2, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin2, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const out2 = run(SHELLS[0], OS.linuxCommand([]), bin2);
   const s2 = OS.shapeLinux(out2, []);
   assert.equal(s2.perf.chrony.missing, true, 'chronyc 실패 → missing');
@@ -130,12 +130,12 @@ test('실제 셸(dash · bash) + 가짜 장비 명령 — 줄마다 접두 · �
   // L1: 종료 1 이지만 표지가 없으면(dnf 오류 · 비root · rpmdb 잠금) ‘재부팅 필요’ 를 지어내지 않는다 · 0 이어도 표지가 있어야 ‘불필요’
   const bin3 = fakeBin({ 'needs-restarting': "echo 'Error: rpmdb open failed' >&2; exit 1", date: 'echo 1500' });
   const bin4 = fakeBin({ 'needs-restarting': "printf 'No core libraries or services have been updated since boot-up.\\nReboot should not be necessary.\\n'; exit 0", date: 'echo 2109' });
-  t.after(() => { fs.rmSync(bin3, { recursive: true, force: true }); fs.rmSync(bin4, { recursive: true, force: true }); });
+  t.after(() => { try { fs.rmSync(bin3, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(bin4, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   assert.equal(OS.shapeLinux(run(SHELLS[0], OS.linuxCommand([]), bin3), []).perf.changes.value.needsRestart, null, '종료 1 + 표지 없음 → 확인 불가');
   assert.equal(OS.shapeLinux(run(SHELLS[0], OS.linuxCommand([]), bin4), []).perf.changes.value.needsRestart, false, '‘should not be necessary’ → 불필요');
   // 하루 네 번 창 밖이고 방금 부팅 · rpmdb 최근 변경이 아니면 실행하지 않는다(skip — 직전 값을 이어 쓴다). 장비 조건은 이 장비에서 직접 계산해 기대값을 정한다.
   const bin5 = fakeBin({ 'needs-restarting': "printf 'Reboot is required\\n'; exit 1", date: 'echo 1234' });
-  t.after(() => fs.rmSync(bin5, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin5, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const rpmAge = (min) => ['/var/lib/rpm/rpmdb.sqlite', '/var/lib/rpm/Packages'].some((f) => { try { return Date.now() - fs.statSync(f).mtimeMs < min * 60_000; } catch { return false; } });
   const recentRpm = rpmAge(H.NR_AFTER_RPM_MIN);
   const dnfTurn = rpmAge(H.DNF_RECENT_MIN) && (() => { try { execFileSync('/bin/sh', ['-c', 'command -v dnf'], { stdio: 'ignore' }); return true; } catch { return false; } })();

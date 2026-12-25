@@ -18,7 +18,7 @@ process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const VC_FILE = path.join(tmp, 'ipam-vcenter-ranges.json');
 const NOTE_FILE = path.join(tmp, 'ipam-subnet-notes.json');
 // 앞 프로세스가 손상을 보존본으로 옮긴 뒤 다시 시작한 상태 — 원본은 없고 보존본만 있다(모듈이 처음 읽기 전에 놓는다)

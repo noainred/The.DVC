@@ -209,7 +209,7 @@ test('반증 E — 찾기가 조각 도중 시간 경계를 넘어도 먼저 본
     const bf = runIt('backfill');
     // 호출 사이에 넘어간 분(B)은 이 조각의 범위 밖이라 **모든** 대상에 똑같이 남는다 — 먼저 본 대상만 빠뜨리지 않는다(다음 조각 · 다음 기동이 본다)
     assert.ok(bf.left.length === 0 || bf.left.length === 6, `대상마다 범위가 같다(${JSON.stringify(bf.left)})`);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('반증 B — 할 일이 상한이면 찾기는 버리지 않고 기다린다 · 기록기가 적지 못한 할 일은 자리가 나면 이 프로세스 안에서 다시 찾는다', async () => {
@@ -390,7 +390,7 @@ test('빈 DB 에서 시작 · DB 를 못 연 기동 — 요약이 없으면 찾�
     const u = runIt(notDir, '3');
     assert.equal(u.avail, false, 'DB 를 못 열었다(시험 전제)');
     assert.deepEqual({ n: u.n, b: u.b, seedDone: u.seedDone, pending: u.pending }, { n: null, b: null, seedDone: false, pending: true });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const r = stripComments(fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8'));
   assert.match(r, /if \(seedPending\(\)\) \{ if \(\(await seedDirty\(\)\) != null\) busy = true; \}\s*if \(!bf\.done\) \{ if \(\(await backfillSlice\(\)\) != null\) busy = true; \}/, '타이머: 못 열었으면 바쁘다고 치지 않는다');
 });

@@ -41,7 +41,7 @@ const PKG = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeed379svc-'));
 const SFDIR = path.join(PKG, 'secfeed');
 STORE._setSecfeedDirForTest(SFDIR);
 _setOssecSyncForTest({ mode: () => ({ mode: 'off', reason: 'off' }), call: async () => { throw new Error('보안 서비스에 닿으면 안 된다'); } });
-after(() => { fs.rmSync(PKG, { recursive: true, force: true }); _setSecfeedTrustForTest(null); });
+after(() => { try { fs.rmSync(PKG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } _setSecfeedTrustForTest(null); });
 const STATE = path.join(config.configDir, 'secfeed-state.json');
 const DAY = 86_400_000;
 // 서비스 판정에 주입하는 고정 시각(순수 판정 주입 — docs/rules/common.md '고정 시각이어도 된다'). 표본의 서명 시각(AT)보다 하루 뒤.
@@ -571,7 +571,7 @@ test('⑭ 반증 1회차 — 보관 기준(guard)이 상태 파일을 잃거나 
     const ut = loadTrust({ repoFile: repo, hostFile: host, rootOwnedOnly: false });
     assert.equal(ut.byId.get(K.keyId)?.revoked, true, '꾸러미 키는 업그레이드에서 회수된 키'); assert.equal(ut.byId.get(R.keyId)?.revoked, false);
     assert.equal(ut.sources.secfeed.excluded, 1);
-  } finally { _setSecfeedKeysFileForTest(null); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { _setSecfeedKeysFileForTest(null); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   // F6 — 설정 손상 뒤 재시작(손상본은 보존본으로 옮겨져 '없음')해도 주기 확인은 꺼진 채 · 저장하면 돌아온다
   const SF = path.join(config.configDir, 'secfeed-settings.json');
   fs.writeFileSync(SF, '{ broken'); SET._resetSecfeedSettingsForTest();
@@ -663,7 +663,7 @@ test('⑮ 반증 2회차 — 보관 기준의 실패 모드(보류 목록 · 못
   try {
     const ut = loadTrust({ repoFile: repo, hostFile: path.join(tmp, 'none.conf'), rootOwnedOnly: false });
     assert.equal(ut.byId.size, 0); assert.equal(trustUnconfigured(ut, { hostPresent: false }), true);
-  } finally { _setSecfeedKeysFileForTest(null); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { _setSecfeedKeysFileForTest(null); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑯ 반증 3회차 — 기동 때 올린 판과 앞 판으로 · 손상 보관 기준을 다른 경로보다 먼저 보존 · 못 읽음 콘솔 · 목록 칸 관대 읽기', async () => {

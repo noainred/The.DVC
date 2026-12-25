@@ -52,7 +52,7 @@ function verifyAuth({ neg, chal, auth, accounts, certDer }) {
   return 'ok';
 }
 const b64 = (s) => Buffer.from(s).toString('base64');
-export async function fakeWinrm({ cert = 'server-ok', accounts = { 'corp\\svc': 'Right-1' }, stdout = 'hello from windows\r\n', exitCode = 0, receiveTimeouts = 0, hugeOutput = 0, dropAfterCreate = false, neverDone = false, rejectAfterAuth = false, closeAfterChallenge = false, gatewayOnAuth = 0, faultOnCreate = false, handler = null, gatewaySoap11 = false, createWeird = false } = {}) {
+export async function fakeWinrm({ cert = 'server-ok', accounts = { 'corp\\svc': 'Right-1' }, stdout = 'hello from windows\r\n', exitCode = 0, receiveTimeouts = 0, hugeOutput = 0, dropAfterCreate = false, neverDone = false, rejectAfterAuth = false, closeAfterChallenge = false, gatewayOnAuth = 0, faultOnCreate = false, handler = null, gatewaySoap11 = false, createWeird = false, authDelayMs = 0 } = {}) {
   const st = { conns: 0, auths: [], authHeaders: 0, requests: [], receiveTimeouts: 0, commands: [], sends: [] };
   const certDer = new crypto.X509Certificate(pem(`${cert}.crt`)).raw;
   const srv = https.createServer({ key: pem(`${cert}.key`), cert: pem(`${cert}.crt`) }, (req, res) => {
@@ -70,6 +70,7 @@ export async function fakeWinrm({ cert = 'server-ok', accounts = { 'corp\\svc': 
           sock.neg = m; sock.chal = challengeMsg(crypto.randomBytes(8));
           res.writeHead(401, { 'www-authenticate': `Negotiate ${sock.chal.toString('base64')}`, ...(closeAfterChallenge ? { connection: 'close' } : {}) }); return res.end();
         }
+        if (authDelayMs && !req.waited) { req.waited = true; return setTimeout(() => req.emit('end'), authDelayMs); }   // 비밀번호를 받은 뒤 늦게 답한다
         // 3회차 W3-2: 비밀번호를 검증하지 않는 앞단(게이트웨이)이 AUTHENTICATE 요청에 맨 5xx 를 준다
         if (gatewayOnAuth) { st.auths.push('not-verified'); res.writeHead(gatewayOnAuth, { 'content-type': 'text/html' }); return res.end('<html>Bad Gateway</html>'); }
         // 4회차 R4W-4: 검증하지 않는 앞단이 SOAP 1.1 Fault 로 503

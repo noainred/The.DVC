@@ -13,11 +13,14 @@ import Select from '../components/Select.jsx';
 import BoldText from '../components/boldText.jsx';
 import { toneVar } from './tools/toneVar.js';
 import { errText, must, Chip, Otp, FeaturePicker, featuresChosen } from './sshAccessParts.jsx';
-import { KEY_MODE_TEXT, dateTime, featuresText } from './sshAccessText.js';
+import { KEY_MODE_TEXT, dateTime, featuresText, splitLabelOf, splitOtherText, candidateText, accountStopped } from './sshAccessText.js';
 import {
-  LEVEL_LABEL, OS_LABEL, accountKindText, buildHierTree, nodeAccount, serverSourceText, accountStopText, passwordAgeText,
-  assignableAccounts, serversOfNode, loginNamePreview, familyOf, rotateByInput,
+  LEVEL_LABEL, OS_LABEL, accountKindText, buildHierTree, nodeAccount, serverSourceText, leafText, accountStopText, passwordAgeText,
+  assignableAccounts, serversOfNode, loginNamePreview, familyOf, rotateByInput, usesSharedPassword, usesOwnWinrm, verifyTargets, verifyNote, verifiedText, vaultLinkText, waitsHere, inheritsAccount, accountRefusedText, serverRefused, retriedText, refusalRisk, approvedUncheckedText, sendsPassword,
+  SHARED_SIDE, accountUsers, onSide, serverSides, sharedSideOf, usersText,
 } from './serverAccessText.js';
+import { bmHref } from './keyvault/credNotice.js';
+import './keyvault/kv.css';   // 키볼트 링크(.kv-cred-go)
 
 const AUTH_TEXT = Object.freeze({ '': '키 우선(키가 없으면 비밀번호)', password: '비밀번호 고정' });
 const STATE_CHIP = Object.freeze({ set: ['정함', 'ok'], inherit: ['물려받음', 'muted'], empty: ['비움', 'muted'], unknown: ['모름', 'bad'] });
@@ -41,7 +44,11 @@ export function HierTab({ v, corpName, reload, say }) {
   // 3회차 R3-W2 · W3(Chromium 재현): 확인 서버 · 후보는 그것을 받은 흐름(지정 · 지우기 · 승인) 하나에만 — 예전에는 한 벌이라 ‘취소’ 뒤 ‘지우기’ 가 숨은 확인 서버로 나가
   //   (죽은 서버면 verify-failed 반복 · 살아 있으면 사람이 고르지 않은 서버로 로그인) 승인 막대에 다른 흐름의 후보가 남았다.
   const [verifyFor, setVerifyFor] = useState('');
-  const clearVerify = () => { setVerifyCands(null); setVerifyId(''); setVerifyFor(''); };
+  const [verifyOther, setVerifyOther] = useState(null);   // 그 응답의 splitOther(새 공통 비밀번호로 붙지 못할 수 있는 서버) — 저장하기 전에 말한다
+  const clearVerify = () => { setVerifyCands(null); setVerifyOther(null); setVerifyId(''); setVerifyFor(''); };
+  const otherFor = (flow) => (verifyFor === flow ? splitOtherText(verifyOther) : '');
+  // 계정 · 로그인 방식 · 접속 방식을 바꾸면 앞 계정으로 받은 후보와 경고는 버린다 — 남겨 두면 새 계정의 경고를 보기 전에 저장된다
+  const changeEdit = (more) => { setEdit({ ...edit, ...more }); clearVerify(); };
   const vidFor = (flow) => (verifyFor === flow ? verifyId : '');
   const [osPick, setOsPick] = useState('detected');
   const [own, setOwn] = useState(null);         // { server, accountId }
@@ -57,6 +64,7 @@ export function HierTab({ v, corpName, reload, say }) {
   const choosable = level ? assignableAccounts(accounts, node.corp, level) : [];
   const path = node.kind === 'corp' ? corpName(node.corp) : `${corpName(node.corp)} › ${OS_LABEL[node.os]}`;
 
+  const upFits = !!allNa.account && familyOf(allNa.account) === (node.os === 'windows' ? 'windows' : 'linux');   // 이 OS 단계를 지우면 법인 단계 계정으로 가는가(서버의 levelAfter 와 같은 가름)
   const run = async (label, fn, flow = '') => {
     if (!otpOk(otp)) { say('본인 OTP(6자리)를 넣으세요 — 바꾸는 동작마다 새 번호가 필요합니다.', 'warn'); return; }
     setBusy(label);
@@ -64,10 +72,12 @@ export function HierTab({ v, corpName, reload, say }) {
     let keepOtp = false;
     try { await fn(otp.trim()); } catch (e) {
       const body = e?.body || {};
-      if (body.code === 'need-verify' && Array.isArray(body.candidates)) { setVerifyCands(body.candidates); setVerifyId(body.candidates[0]?.id || ''); setVerifyFor(flow); keepOtp = true; }
-      say(errText(e), keepOtp ? 'warn' : 'bad');
+      if (body.code === 'need-verify' && Array.isArray(body.candidates)) { setVerifyCands(body.candidates); setVerifyOther(body.splitOther || null); setVerifyId(body.candidates[0]?.id || ''); setVerifyFor(flow); keepOtp = true; }
+      say(errText(e), keepOtp ? 'warn' : 'bad'); if (['verify-failed', 'test-failed'].includes(body.code)) { if (flow && flow !== 'approve' && verifyFor === flow) clearVerify(); reload(); }   // 거부했으면 그 서버 · 계정의 멈춤이 바뀌었다 — 후보도 다시 받는다(방금 거부한 서버가 골라진 채 남지 않게 · 다시 누르면 서버가 OTP 를 쓰기 전에 준다). 그 동작의 후보만 — 따로 정하기가 실패해도 승인에 골라 둔 서버는 그대로다. 승인은 비우지 않는다: 빈 값이 ‘고른 서버의 첫 대’ 라 사람이 고르지 않은 서버로 바로 로그인한다
     } finally { setBusy(''); if (!keepOtp) setOtp(''); }
   };
+  /** 저장된 뒤의 말 — 붙지 못할 수 있는 서버가 있으면 함께 말하고 초록으로 두지 않는다. */
+  const sayDone = (text, r) => { const w = splitOtherText(r.splitOther); say(w ? `${text} ${w}` : text, w ? 'warn' : 'ok'); };
   const toggle = (id) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleAll = () => setPicked((p) => (central.every((s) => p.has(s.id)) ? new Set() : new Set(central.map((s) => s.id))));
   const pickNode = (id) => { setSel(id); setPicked(new Set()); setEdit(null); setOwn(null); clearVerify(); };   // 2회차 L5: 고른 확인 서버가 다음 동작에 실려 가지 않게
@@ -78,8 +88,8 @@ export function HierTab({ v, corpName, reload, say }) {
     const body = { corp: node.corp, level, accountId: clear ? '' : (edit?.accountId || ''), auth: clear ? '' : (edit?.auth || ''), verifyServerId: vidFor(clear ? 'clear' : 'assign'), otp: code,
       ...(winrm ? { via: 'winrm', port: Number(edit.port) || 5986 } : {}) };
     const r = must(await putJson('/settings/ssh-access/assign', body));
-    say(clear ? `${path} 단계의 지정을 지웠습니다 — 물려받던 서버 ${r.affected}대는 위 단계 또는 미설정으로 갑니다${r.verified ? `(${r.verified.server} 에서 위 단계 계정 ${r.verified.account || ''} 먼저 확인함)` : ''}.`
-      : `${path} 단계에 계정을 정했습니다 — 지금 물려받는 서버 ${r.willUse}대${r.verified ? ` · ${r.verified.server} 에서 먼저 확인함` : ''}.`, 'ok');
+    sayDone(clear ? `${path} 단계의 지정을 지웠습니다 — 물려받던 서버 ${r.affected}대는 위 단계 또는 미설정으로 갑니다${r.verified ? `(${r.verified.server} 에서 위 단계 계정 ${r.verified.account || ''} 먼저 확인함)` : ''}.`
+      : `${path} 단계에 계정을 정했습니다 — 지금 물려받는 서버 ${r.willUse}대${r.verified ? ` · ${r.verified.server} 에서 먼저 확인함` : ''}.`, r);
     setEdit(null); clearVerify(); reload();
   }, clear ? 'clear' : 'assign');
   const approve = (clearOwn) => run(clearOwn ? 'reset' : 'approve', async (code) => {
@@ -87,7 +97,7 @@ export function HierTab({ v, corpName, reload, say }) {
     const expectAddrs = Object.fromEntries(pickedList.map((s) => [s.id, s.addr]));
     const expectKeys = Object.fromEntries(pickedList.map((s) => [s.id, s.inheritKey]));   // 본 뒤 OS · 법인이 바뀌었으면 서버가 409
     const r = must(await postJson('/settings/ssh-access/servers/inherit', { ids, expectAddrs, expectKeys, clearOwn, verifyServerId: vidFor('approve'), otp: code }));
-    say(`${r.approved}대를 ${clearOwn ? '물려받기로 되돌렸습니다' : '물려받도록 승인했습니다'}${r.verified ? ` — ${r.verified.server} 에서 먼저 확인함` : ' — 지금 닿는 계정이 없어 확인하지 않았습니다(위 단계에 계정을 정하면 물려받습니다)'}.`, 'ok');
+    sayDone(`${r.approved}대를 ${clearOwn ? '물려받기로 되돌렸습니다' : '물려받도록 승인했습니다'}${r.verified ? ` — ${r.verified.server} 에서 먼저 확인함` : approvedUncheckedText(r)}.`, r);
     setPicked(new Set()); clearVerify(); reload();
   }, 'approve');
   const revoke = (s) => run(`revoke:${s.id}`, async (code) => {
@@ -104,12 +114,24 @@ export function HierTab({ v, corpName, reload, say }) {
     say(`${own.server.name} — 따로 정한 계정으로 접속됨(${r.test?.authKind === 'key' ? '키' : '비밀번호'}).`, 'ok'); setOwn(null); reload();
   });
 
+  // 이 서버만의 비밀번호를 지우고 공통 계정의 비밀번호로 — 서버가 지우기 **전에** 공통 비밀번호로 한 번 로그인해 보고, 통했을 때만 지운다(실패하면 그대로 두고 까닭을 준다 · 다시 시도하지 않는다).
+  const backToShared = (s) => run(`shared:${s.id}`, async (code) => {
+    must(await postJson(`/settings/ssh-access/servers/${encodeURIComponent(s.id)}/shared-password`, { expectAddr: s.addr, otp: code }));
+    say(`${s.name} — 공통 계정 ${s.accountName || ''} 의 비밀번호로 로그인되는 것을 확인하고, 이 서버만의 비밀번호를 지웠습니다.`, 'ok'); reload();
+  });
+
   const curAcc = na.account;
-  const curStop = curAcc ? accountStopText(curAcc.stop) : null;
+  const curStop = curAcc ? accountStopText(curAcc.stop) : null; const curRefused = accountRefusedText(curAcc?.refused, !!curAcc?.stop?.current);
   // 점검 2회차 W2-1(Chromium 재현): 확인 대상을 화면이 지어내지 않는다 — 지정 폼은 서버가 준 후보(409 need-verify)만, 승인 막대는 고른 서버만
   //   (예전: 이미 승인된 서버가 목록에 나와 고른 값이 서버에서 버려지고 다른 서버로 확인했다).
   const verifyChoices = verifyFor === 'assign' && verifyCands ? verifyCands : [];
-  const approveChoices = verifyFor === 'approve' && verifyCands ? verifyCands : pickedList.map((s) => ({ id: s.id, name: s.name }));
+  const approveChoices = verifyFor === 'approve' && verifyCands ? verifyCands : pickedList.map((s) => ({ id: s.id, name: s.name, splitOther: !!s.lineOther?.inherit, refused: !!s.refusedInherit })).sort((a, b) => (a.refused - b.refused) || (a.splitOther - b.splitOther));
+  // 승인은 확인 서버를 고르지 않아도 바로 나가므로(409 를 거치지 않는다) 누르기 전에 서버 목록의 판정(lineOther)으로 말한다
+  const pickedOther = pickedList.filter((s) => s.lineOther?.inherit);
+  const pickedPlain = pickedList.filter((s) => !s.lineOther?.inherit && !s.refusedInherit).length;   // 서버가 고르지 않은 값을 고르는 순서와 같다 — 거부한 서버로는 확인하지 않고, 이 서버만의 비밀번호가 있는 서버는 뒤로
+  const approveOther = splitOtherText({ n: pickedOther.length, names: pickedOther.slice(0, 10).map((s) => s.name) });
+  const ownOther = !!own && !!own.accountId && (own.server.lineOther?.pick || []).includes(own.accountId);
+  const splits = list.flatMap(serverSides).filter(splitLabelOf);
   return (
     <div className="ssa-main">
     <div className="ssa-split">
@@ -134,7 +156,7 @@ export function HierTab({ v, corpName, reload, say }) {
                     </button>
                     {sel === k.id && k.leaves.map((s) => {
                       const st = serverSourceText(s);
-                      return <span key={s.id} className="ssa-node d2 sah-leaf" title={st.title}><span className="ssa-node-l">{s.name}</span><span className="ssa-sub" style={{ color: toneVar(st.tone) }}>{st.label}</span></span>;
+                      return <span key={s.id} className="ssa-node d2 sah-leaf" title={[st.label, st.block?.why || st.title].filter(Boolean).join(' — ')}><span className="ssa-node-l">{s.name}</span><span className="ssa-sub" style={{ color: toneVar((st.block || st).tone) }}>{leafText(s)}</span></span>;
                     })}
                     {sel === k.id && k.more > 0 && <span className="ssa-node d2 ssa-sub">외 {k.more}대 — 아래 표</span>}
                   </React.Fragment>
@@ -156,14 +178,14 @@ export function HierTab({ v, corpName, reload, say }) {
 
         {level ? (
           <section className="ssa-sec">
-            <div className="ssa-acts"><h4>이 단계의 계정</h4>{!stateUnknown && <Chip tone={STATE_CHIP[na.state][1]}>{STATE_CHIP[na.state][0]}</Chip>}{curStop && <Chip tone={curStop.tone} title={curStop.title}>{curStop.label}</Chip>}</div>
+            <div className="ssa-acts"><h4>이 단계의 계정</h4>{!stateUnknown && <Chip tone={STATE_CHIP[na.state][1]}>{STATE_CHIP[na.state][0]}</Chip>}{curStop && <Chip tone={curStop.tone} title={curStop.title}>{curStop.label}</Chip>}{curRefused && <Chip tone={curRefused.tone} title={`${curRefused.names} — ${curRefused.title}`}>{curRefused.label}</Chip>}</div>
             {curAcc ? (
               <dl className="sah-dl">
                 <dt>계정</dt><dd><b>{curAcc.name}</b> · {accountKindText(curAcc)} · <code>{curAcc.loginName || curAcc.username}</code>{na.state === 'inherit' && <span className="ssa-sub"> — 법인 단계에서 물려받음</span>}</dd>
                 {level === 'windows' && <><dt>접속 방식</dt><dd>{na.assign?.via === 'winrm' ? `WinRM HTTPS · 포트 ${na.assign.port || 5986}(NTLM — 인증서는 장비 신뢰에서 승인)` : 'SSH(OpenSSH Server)'}</dd></>}
                 <dt>로그인</dt><dd>{AUTH_TEXT[na.assign?.auth || '']}{curAcc.keyRef ? ` · 기본 키 ${(v.keys || []).find((k) => k.id === curAcc.keyRef)?.name || '없음'}` : ''}</dd>
                 <dt>비밀번호</dt><dd>{passwordAgeText(curAcc)}</dd>
-                <dt>닿는 서버</dt><dd>{central.filter((s) => s.accountId === curAcc.id && (s.source === 'os' || s.source === 'corp')).length}대 물려받음 · 승인 대기 {central.filter((s) => s.pending).length}대</dd>
+                <dt>닿는 서버</dt><dd>{central.filter((s) => inheritsAccount(s, curAcc.id)).length}대 물려받음 · 승인 대기 {central.filter(waitsHere).length}대</dd>
               </dl>
             ) : <p className="ssa-note">{na.blockedByOs ? '법인 단계 계정의 OS 가 달라 이 단계에는 닿지 않습니다 — 여기에 계정을 정하세요.' : (node.kind === 'corp' ? '이 법인 단계에는 계정이 없습니다. OS 마다 계정이 다르면 비워 두고 OS 종류 단계에 정합니다.' : '이 단계와 위 단계 모두 계정이 없습니다 — 이 아래 서버는 따로 정한 서버만 접속합니다.')}</p>}
             {!edit ? (
@@ -172,24 +194,27 @@ export function HierTab({ v, corpName, reload, say }) {
                 {na.state === 'set' && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => saveAssign(true)}>{busy === 'assign' ? '지우는 중…' : (node.kind === 'corp' ? '지우기' : '위에서 물려받기(지우기)')}</button>}
                 {na.state === 'set' && verifyFor === 'clear' && verifyCands && verifyCands.length > 0 && (
                   // 점검 1회차 S2: 지우면 위 단계 계정으로 옮겨 가는 서버가 있으면 서버가 그중 한 대를 먼저 확인하게 한다(409 need-verify + candidates)
-                  <label className="ssa-field">먼저 확인할 서버 <Select sort={false} className="select select-sm" value={vidFor('clear')} onChange={(e) => { setVerifyId(e.target.value); setVerifyFor('clear'); }}>
+                  <label className="ssa-field sah-inline">먼저 확인할 서버 <Select sort={false} className="select select-sm" value={vidFor('clear')} onChange={(e) => { setVerifyId(e.target.value); setVerifyFor('clear'); }}>
                     <option value="">고르세요</option>
-                    {verifyCands.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {verifyCands.map((s) => <option key={s.id} value={s.id}>{candidateText(s)}</option>)}
                   </Select></label>
                 )}
                 {na.state === 'set' && <Otp value={otp} onChange={setOtp} />}
+                {na.state === 'set' && node.kind !== 'corp' && !upFits && <p className="ssa-note" data-sah-risk="clear-none">지우면 이 단계에서 물려받던 서버는 쓸 계정이 없어 접속하지 않습니다 — {allNa.account ? '법인 단계 계정은 OS 가 달라 닿지 않습니다' : '법인 단계에 계정이 없습니다'}(먼저 로그인해 보지 않습니다).</p>}
+                {na.state === 'set' && node.kind !== 'corp' && upFits && sendsPassword(allNa.account, { auth: allNa.assign?.auth }) && <p className="ssa-note" data-sah-risk="clear">지우면 물려받던 서버가 법인 단계 계정({allNa.account.name})으로 갑니다. 옮겨 가는 서버가 있으면 그중 한 대로 먼저 로그인해 보고, 실패하면 지우지 않습니다. {refusalRisk('그 계정')}</p>}
+                {na.state === 'set' && otherFor('clear') && <p className="ssa-note" data-sah-split-other="clear" style={{ color: toneVar('warn') }}>{otherFor('clear')}</p>}
               </div>
             ) : (
               <div className="ssa-form">
-                <label className="ssa-field">계정 <Select sort={false} className="select select-sm" value={edit.accountId} onChange={(e) => setEdit({ ...edit, accountId: e.target.value })}>
+                <label className="ssa-field">계정 <Select sort={false} className="select select-sm" value={edit.accountId} onChange={(e) => changeEdit({ accountId: e.target.value })}>
                   <option value="">고르세요</option>
                   {choosable.map((a) => <option key={a.id} value={a.id}>{a.name} — {accountKindText(a)} · {a.loginName || a.username}{a.corp ? '' : ' (전 법인)'}</option>)}
                 </Select></label>
-                <label className="ssa-field">로그인 방식 <Select sort={false} className="select select-sm" value={edit.auth} onChange={(e) => setEdit({ ...edit, auth: e.target.value })}>
+                <label className="ssa-field">로그인 방식 <Select sort={false} className="select select-sm" value={edit.auth} onChange={(e) => changeEdit({ auth: e.target.value })}>
                   {Object.entries(AUTH_TEXT).map(([k, t]) => <option key={k || 'key'} value={k}>{t}</option>)}
                 </Select></label>
                 {level === 'windows' && (
-                  <label className="ssa-field">접속 방식 <Select sort={false} className="select select-sm" value={edit.via || ''} onChange={(e) => setEdit({ ...edit, via: e.target.value })}>
+                  <label className="ssa-field">접속 방식 <Select sort={false} className="select select-sm" value={edit.via || ''} onChange={(e) => changeEdit({ via: e.target.value })}>
                     <option value="">SSH</option><option value="winrm">WinRM HTTPS</option>
                   </Select></label>
                 )}
@@ -200,15 +225,16 @@ export function HierTab({ v, corpName, reload, say }) {
                 {verifyChoices.length > 0 && (
                   <label className="ssa-field">먼저 확인할 서버 <Select sort={false} className="select select-sm" value={vidFor('assign')} onChange={(e) => { setVerifyId(e.target.value); setVerifyFor('assign'); }}>
                     <option value="">고르세요</option>
-                    {verifyChoices.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {verifyChoices.map((s) => <option key={s.id} value={s.id}>{candidateText(s)}</option>)}
                   </Select></label>
                 )}
+                {otherFor('assign') && <p className="ssa-note" data-sah-split-other="assign" style={{ color: toneVar('warn') }}>{otherFor('assign')}</p>}
                 <Otp value={otp} onChange={setOtp} />
                 <div className="ssa-acts">
                   <button className="btn btn-sm primary" type="button" disabled={!edit.accountId || !!busy} onClick={() => saveAssign(false)}>{busy === 'assign' ? '확인 · 저장 중…' : '확인하고 저장'}</button>
                   <button className="btn btn-sm" type="button" onClick={() => { setEdit(null); clearVerify(); }}>취소</button>
                 </div>
-                <p className="ssa-note">{level === 'all' ? '법인 단계 계정은 그 계정과 OS 계열이 같은 서버에만 닿습니다(OS 미지정 서버는 Linux 로 봅니다).' : `${LEVEL_LABEL[level]} 계정만 고를 수 있습니다.`} 지금 물려받는 서버가 있으면 그중 한 대로 먼저 로그인해 보고, 실패하면 저장하지 않습니다(다시 시도하지 않습니다).</p>
+                <p className="ssa-note">{level === 'all' ? '법인 단계 계정은 그 계정과 OS 계열이 같은 서버에만 닿습니다(OS 미지정 서버는 Linux 로 봅니다).' : `${LEVEL_LABEL[level]} 계정만 고를 수 있습니다.`} 지금 물려받는 서버가 있으면 그중 한 대로 먼저 로그인해 보고, 실패하면 저장하지 않습니다(다시 시도하지 않습니다).{edit.accountId && !sendsPassword(accById.get(edit.accountId), { auth: edit.auth, via: level === 'windows' ? edit.via : '' }) ? '' : ` ${refusalRisk('고른 계정')}`}</p>
               </div>
             )}
           </section>
@@ -244,12 +270,14 @@ export function HierTab({ v, corpName, reload, say }) {
             </div>
             {approveChoices.length > 0 && !edit && (
               <label className="ssa-field sah-inline">먼저 확인할 서버 <Select sort={false} className="select select-sm" value={vidFor('approve')} onChange={(e) => { if (verifyFor !== 'approve') setVerifyCands(null); setVerifyId(e.target.value); setVerifyFor('approve'); }}>
-                <option value="">고른 서버의 첫 대</option>
-                {approveChoices.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <option value="">{pickedPlain && pickedPlain < pickedList.length ? '거부 · 자기 비밀번호 표시가 없는 첫 서버' : '고른 서버의 첫 대'}</option>
+                {approveChoices.map((s) => <option key={s.id} value={s.id}>{candidateText(s)}</option>)}
               </Select></label>
             )}
+            {approveOther && <p className="ssa-note" data-sah-split-other="approve" style={{ color: toneVar('warn') }}>물려받기를 승인하면, {approveOther}</p>}
             <Otp value={otp} onChange={setOtp} />
-            <p className="ssa-note"><BoldText text={'승인 = 위 단계 계정을 이 서버에 묶는 일이라 **설정 소유자 + 본인 OTP** 가 필요합니다. 승인으로 쓰게 되는 계정마다 서버 한 대에서 먼저 로그인해 보고, 실패하면 아무것도 승인하지 않습니다. 승인 뒤 주소 · 포트 · OS · 법인이 바뀌거나 서버에 따로 계정을 정하면 승인은 저절로 풀립니다.'} /></p>
+            <p className="ssa-note"><BoldText text={'승인 = 위 단계 계정을 이 서버에 묶는 일이라 **설정 소유자 + 본인 OTP** 가 필요합니다. 승인으로 쓰게 되는 계정마다 서버 한 대에서 먼저 로그인해 보고, 실패하면 아무것도 승인하지 않습니다. ' + refusalRisk('그 계정') + ' 승인 뒤 주소 · 포트 · OS · 법인이 바뀌거나 서버에 따로 계정을 정하면 승인은 저절로 풀립니다.'} /></p>
+            {splits.length > 0 && <p className="ssa-note" data-sah-split-note="">‘이 서버만의 비밀번호’ 는 공통 계정의 이름으로 로그인하되 비밀번호만 서버마다 다른 서버입니다(일괄 비밀번호 변경에서 나눈 서버). ‘공통 비밀번호로 되돌리기’ 는 공통 계정의 비밀번호로 한 번 로그인해 보고, 통했을 때만 이 서버만의 비밀번호를 지웁니다(본인 OTP · 실패하면 그대로 두고 다시 시도하지 않습니다).{splits.some((s) => s.split === 'own' && s.accountLogin) ? ' 로그인 이름은 비밀번호를 나눌 때의 것입니다 — 공통 계정의 이름을 그 뒤에 바꿨어도 그 서버는 나눌 때의 이름으로 로그인합니다.' : ''}</p>}
           </div>
           <STable minWidth={760} className="ssa-t sah-t" limit={200}>
             <thead><tr>
@@ -258,20 +286,21 @@ export function HierTab({ v, corpName, reload, say }) {
             </tr></thead>
             <tbody>
               {list.map((s) => {
-                const st = serverSourceText(s);
+                const st = serverSourceText(s); const go = vaultLinkText(s); const part = sharedSideOf(s); const pt = part && serverSourceText(part); const offOf = (x) => !!accById.get(x.accountId)?.stop?.current; const spSide = [s, part].find((x) => x && splitLabelOf(x));
                 return (
                   <tr key={s.id}>
                     <td data-nosort>{s.agent ? null : <input type="checkbox" aria-label={`${s.name} 고르기`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />}</td>
                     <td data-sort={s.name}><b>{s.name}</b><div className="ssa-sub"><code>{s.host}{s.port !== 22 ? `:${s.port}` : ''}</code>{s.agent ? ` · 엣지 ${s.agent}` : ''}{s.addrOnly ? ' · 주소만 등록' : ''}</div></td>
                     <td data-sort={s.os || ''}>{s.os ? OS_LABEL[s.os] : <span className="ssa-sub">미지정</span>}{!s.os && s.detectedOs && <div className="ssa-sub">수집: {OS_LABEL[s.detectedOs]}</div>}{s.os && s.detectedOs && s.detectedOs !== s.os && <div className="ssa-sub" style={{ color: toneVar('warn') }}>수집과 다름({OS_LABEL[s.detectedOs]})</div>}</td>
-                    <td data-sort={st.label}><Chip tone={st.tone} title={st.title}>{st.label}</Chip>{s.inheritApproved && s.inheritAt && <div className="ssa-sub">승인 {dateTime(s.inheritAt)}{s.inheritBy ? ` · ${s.inheritBy}` : ''}</div>}</td>
-                    <td data-sort={s.accountName || ''}>{s.accountMissing ? <Chip tone="bad">계정 없음</Chip> : s.accountName ? <><b>{s.accountName}</b><div className="ssa-sub"><code>{s.loginName || s.username}</code></div></> : <span className="ssa-sub">—</span>}
-                      <div className="ssa-sub">{s.via === 'winrm' ? `WinRM HTTPS:${s.viaPort || 5986} · 비밀번호` : <>{KEY_MODE_TEXT[s.keyMode] || s.keyMode}{s.keyName && <> · <code>{s.keyName}</code></>}</>}</div></td>
+                    <td data-sort={st.label}><Chip tone={st.tone} title={st.title}>{st.label}</Chip>{st.block && <div><Chip tone={st.block.tone} title={st.block.why}>{st.block.chip}</Chip></div>}{go && <div className="ssa-sub"><a className="kv-cred-go" href={bmHref(s.id)}>{go}</a></div>}{s.inheritApproved && s.inheritAt && <div className="ssa-sub">승인 {dateTime(s.inheritAt)}{s.inheritBy ? ` · ${s.inheritBy}` : ''}</div>}
+                      {part && <div data-sah-part="source" style={{ marginTop: 4 }}><div className="ssa-sub">{SHARED_SIDE}</div><Chip tone={pt.tone} title={onSide(pt, part).title}>{pt.label}</Chip>{pt.block && <div><Chip tone={pt.block.tone} title={pt.block.why}>{pt.block.chip}</Chip></div>}</div>}</td>
+                    <td data-sort={s.accountName || part?.accountName || ''}>{accountUse(s, offOf(s))}{part && part.source !== 'none' && <div data-sah-part="account" style={{ marginTop: 4 }}><div className="ssa-sub">{SHARED_SIDE}</div>{accountUse(part, offOf(part))}</div>}</td>
                     <td data-nosort>
                       {s.agent ? <span className="ssa-sub">그 엣지에서</span> : (
                         <div className="ssa-acts sah-stack">
                           <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => setOwn({ server: s, accountId: s.source === 'own' ? s.accountId : '' })}>따로 정하기</button>
                           {s.inheritApproved && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => revoke(s)}>{busy === `revoke:${s.id}` ? '거두는 중…' : '승인 거두기'}</button>}
+                          {spSide && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => backToShared(spSide)}>{busy === `shared:${s.id}` ? '확인 중…' : '공통 비밀번호로 되돌리기'}</button>}
                         </div>
                       )}
                     </td>
@@ -288,16 +317,31 @@ export function HierTab({ v, corpName, reload, say }) {
                 <option value="">고르세요</option>
                 {accounts.filter((a) => (!a.corp || a.corp === (own.server.vcenterId || '')) && (!own.server.os || familyOf(a) === own.server.os)).map((a) => <option key={a.id} value={a.id}>{a.name} — {accountKindText(a)} · {a.loginName || a.username}</option>)}
               </Select></label>
+              {ownOther && <p className="ssa-note" data-sah-split-other="own" style={{ color: toneVar('warn') }}>이 서버에는 이 서버만의 비밀번호가 있습니다 — 고른 계정의 공통 비밀번호로 붙지 못할 수 있습니다. 그 비밀번호는 다른 공통 계정에 묶여 있어 고른 계정으로는 쓰이지 않습니다. 로그인이 거부되면 이 서버의 설정은 되돌립니다. 확인하러 간 다른 서버도 거부하거나 확인할 서버가 없으면 고른 계정을 쓰는 서버의 수집이 모두 멈춥니다.</p>}
               <Otp value={otp} onChange={setOtp} />
               <div className="ssa-acts">
                 <button className="btn btn-sm primary" type="button" disabled={!own.accountId || !!busy} onClick={saveOwn}>{busy === 'own' ? '접속 확인 중…' : '접속해 보고 저장'}</button>
                 <button className="btn btn-sm" type="button" onClick={() => setOwn(null)}>취소</button>
               </div>
-              <p className="ssa-note">이 서버만 고른 계정을 씁니다(위 단계를 바꿔도 그대로). 한 번 접속해 보고 실패하면 이전 설정으로 되돌립니다. 키를 이름으로 고정하려면 ‘법인 · 서버(키)’ 탭의 키 고르기를 씁니다.</p>
+              <p className="ssa-note">이 서버만 고른 계정을 씁니다(위 단계를 바꿔도 그대로). 한 번 접속해 보고 실패하면 이전 설정으로 되돌립니다.{ownOther || (own.accountId && !sendsPassword(accById.get(own.accountId))) ? '' : ` ${refusalRisk('고른 계정')}`}{usesSharedPassword(own.server) ? '' : ' 지금 계정을 그대로 골라도 이 서버만의 비밀번호를 계속 씁니다 — 공통 비밀번호로 바꾸려면 ‘공통 비밀번호로 되돌리기’ 를 누르세요.'} 키를 이름으로 고정하려면 ‘법인 · 서버(키)’ 탭의 키 고르기를 씁니다.</p>
             </div>
           )}
         </section>
     </div>
+  );
+}
+
+/** 서버 표의 ‘쓰는 계정 · 로그인’ 칸 — 한 쪽의 것(전용 계정을 일부 기능에만 쓰는 서버는 두 번 그린다). off = 그 공통 계정이 멈춰 있다. */
+function accountUse(s, off) {
+  const sp = splitLabelOf(s); const no = onSide(serverRefused(s, off), s); const cut = off && !no && !serverSourceText(s).block && (!sp || s.heldByAccount) ? onSide(accountStopped(s), s) : null;
+  return (
+    <>
+      {s.accountMissing ? <Chip tone="bad">계정 없음</Chip> : s.accountName ? <><b>{s.accountName}</b><div className="ssa-sub"><code>{s.loginName || s.username}</code></div></> : <span className="ssa-sub">—</span>}
+      <div className="ssa-sub">{s.via === 'winrm' ? `WinRM HTTPS:${s.viaPort || 5986} · 비밀번호` : <>{KEY_MODE_TEXT[s.keyMode] || s.keyMode}{s.keyName && <> · <code>{s.keyName}</code></>}</>}</div>
+      {no && <div data-sah-refused=""><Chip tone={no.tone} title={no.title}>{no.label}</Chip></div>}
+      {cut && <div data-sah-stopped=""><Chip tone={cut.tone} title={cut.title}>{cut.label}</Chip></div>}
+      {sp && <div data-sah-split={s.split}><Chip tone={sp.tone} title={sp.title}>{sp.label}</Chip>{sp.why && <div className="ssa-sub" style={{ whiteSpace: 'normal' }}>{sp.why}</div>}</div>}
+    </>
   );
 }
 
@@ -308,10 +352,12 @@ export function AccountsTab({ v, corpName, reload, say }) {
   const accounts = v.accounts || [];
   const servers = v.servers || [];
   const [form, setForm] = useState(null);       // blankAcc 모양 + verifyId · cands
-  const [ver, setVer] = useState(null);         // { account, serverId }
+  const [ver, setVer] = useState(null);         // { accountId, serverId } — 계정은 그릴 때마다 목록에서 찾는다(정지 · 거부는 다시 읽으면 바뀐다)
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState('');
-  const usersOf = (a) => servers.filter((s) => !s.agent && s.accountId === a.id && (s.source === 'own' || s.source === 'os' || s.source === 'corp'));
+  const usersOf = (a) => accountUsers(servers, a.id);
+  const verAcc = ver ? accounts.find((a) => a.id === ver.accountId) || null : null;
+  const checkable = (a) => usersOf(a).filter(usesSharedPassword);   // 자기 비밀번호를 쓰는 서버로는 공통 비밀번호가 맞는지 확인할 수 없다(서버도 후보에서 뺀다)
   const activeKeys = (v.keys || []).filter((k) => k.status === 'active' && !k.folderServer);
   const run = async (label, fn) => {
     if (!otpOk(otp)) { say('본인 OTP(6자리)를 넣으세요 — 바꾸는 동작마다 새 번호가 필요합니다.', 'warn'); return; }
@@ -320,7 +366,7 @@ export function AccountsTab({ v, corpName, reload, say }) {
     try { await fn(otp.trim()); } catch (e) {
       const body = e?.body || {};
       if (body.code === 'need-verify' && Array.isArray(body.candidates) && form) { setForm((f) => ({ ...f, cands: body.candidates, verifyId: body.candidates[0]?.id || '' })); keepOtp = true; }
-      say(errText(e), keepOtp ? 'warn' : 'bad');
+      say(errText(e), keepOtp ? 'warn' : 'bad'); if (['verify-failed', 'test-failed'].includes(body.code)) reload();   // 거부했으면 그 서버 · 계정의 멈춤이 바뀌었다
     } finally { setBusy(''); if (!keepOtp) setOtp(''); }
   };
   const save = () => run('save', async (code) => {
@@ -332,16 +378,22 @@ export function AccountsTab({ v, corpName, reload, say }) {
     setForm(null); reload();
   });
   const verify = () => run('verify', async (code) => {
-    const r = must(await postJson(`/settings/ssh-access/accounts/${encodeURIComponent(ver.account.id)}/verify`, { serverId: ver.serverId, otp: code }));
-    say(`${ver.account.name} — ${r.server} 에서 로그인됨${r.resumed ? ' · 계정 정지를 풀었습니다' : ''}.${r.keptStop ? ` ${r.reason}` : ''}`, r.keptStop ? 'warn' : 'ok'); setVer(null); reload();
+    const s = usersOf(verAcc).find((x) => x.id === ver.serverId);
+    // 이 서버만의 비밀번호로 확인하면 화면이 본 접속처를 함께 보낸다(그 비밀번호를 그 사이 바뀐 주소로 보내지 않게 — 서버가 대조한다)
+    const r = must(await postJson(`/settings/ssh-access/accounts/${encodeURIComponent(verAcc.id)}/verify`, { serverId: ver.serverId, ...(usesOwnWinrm(s) ? { expectAddr: s.addr } : {}), otp: code }));
+    say(verifiedText(r, verAcc.name), r.keptStop ? 'warn' : 'ok'); setVer(null); reload();
   });
   const resume = (a) => run(`resume:${a.id}`, async (code) => {
     must(await delJson(`/settings/ssh-access/accounts/${encodeURIComponent(a.id)}/stop?otp=${encodeURIComponent(code)}`));
     say(`${a.name} — 계정 정지를 풀었습니다(다음 수집부터 이 계정으로 접속합니다).`, 'ok'); reload();
   });
+  const retryRefused = (a) => run(`refused:${a.id}`, async (code) => {
+    const r = must(await delJson(`/settings/ssh-access/accounts/${encodeURIComponent(a.id)}/refused?otp=${encodeURIComponent(code)}`));
+    const done = retriedText(a.name, r.cleared, r.stopped ?? !!a.stop?.current); say(done.text, done.tone); reload();
+  });
   const edit = (a) => setForm({ ...blankAcc, id: a.id, name: a.name, corp: a.corp || '', os: a.os === 'windows' ? 'windows' : 'linux', logon: a.logon || 'local', domain: a.domain || '',
     username: a.username, keyRef: a.keyRef || '', rotateBy: rotateByInput(a.rotateBy), features: a.features ?? null, hadPassword: !!a.hasPassword });
-  const usersOfForm = form?.id ? usersOf({ id: form.id }) : [];
+  const usersOfForm = form?.id ? checkable({ id: form.id }) : [];
   return (
     <div className="ssa-main">
       <div className="ssa-acts">
@@ -349,26 +401,28 @@ export function AccountsTab({ v, corpName, reload, say }) {
         <span className="ssa-sub">비밀번호 · 개인키는 저장한 뒤 다시 보여 주지 않습니다. 새 비밀번호는 자격증명 저장 방식이 ‘암호화’ 일 때만 받습니다.</span>
       </div>
       {v.policyMode && v.policyMode !== 'encrypted' && <p className="ssa-banner" style={{ color: toneVar('warn') }}>자격증명 저장 방식이 암호화가 아니어서 새 공통 비밀번호를 받지 않습니다(키 · 이름 · 허용 기능만 바꿀 수 있습니다).</p>}
-      <STable minWidth={860} className="ssa-t sah-t">
+      <STable minWidth={860} className="ssa-t sah-t sah-acc">
         <thead><tr><th>이름</th><th>종류 · 로그인 이름</th><th>법인</th><th>로그인 · 비밀번호</th><th>쓸 수 있는 기능</th><th>쓰는 서버 · 확인</th><th data-nosort>동작</th></tr></thead>
         <tbody>
           {accounts.map((a) => {
-            const stp = accountStopText(a.stop);
-            const n = usersOf(a).length;
+            const stp = accountStopText(a.stop); const ref = accountRefusedText(a.refused, !!a.stop?.current);
+            const n = usersOf(a).length; const can = verifyTargets(usersOf(a));
             return (
               <tr key={a.id}>
-                <td data-sort={a.name}><b>{a.name}</b>{stp && <div><Chip tone={stp.tone} title={stp.title}>{stp.label}</Chip></div>}{stp && a.stop?.current && <div className="ssa-sub">{a.stop.server} · {dateTime(a.stop.at)}</div>}</td>
+                <td data-sort={a.name}><b>{a.name}</b>{stp && <div><Chip tone={stp.tone} title={stp.title}>{stp.label}</Chip></div>}{stp && a.stop?.current && <div className="ssa-sub">{a.stop.server} · {dateTime(a.stop.at)}</div>}{ref && <div data-sah-refused=""><Chip tone={ref.tone} title={ref.title}>{ref.label}</Chip><div className="ssa-sub" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{ref.names}</div></div>}</td>
                 <td data-sort={accountKindText(a)}>{accountKindText(a)}<div className="ssa-sub"><code>{a.loginName || a.username}</code></div></td>
                 <td data-sort={a.corp || ''}>{a.corp ? corpName(a.corp) : <span className="ssa-sub">전 법인</span>}</td>
-                <td data-sort={a.pwAgeDays ?? ''}>{a.keyRef ? `키 ${(v.keys || []).find((k) => k.id === a.keyRef)?.name || '(없음)'}` : (a.hasPassword ? '비밀번호' : '—')}
-                  {(a.hasPassword || a.pwSetAt) && <div className="ssa-sub" style={{ color: a.rotateDue ? toneVar('warn') : undefined }}>{passwordAgeText(a)}</div>}</td>
+                <td data-sort={a.pwAgeDays ?? ''}>{a.keyRef ? `키 ${(v.keys || []).find((k) => k.id === a.keyRef)?.name || '(없음)'}` : (a.hasPassword ? '비밀번호' : a.passwordLost ? '' : '—')}
+                  {a.passwordLost && <div style={{ color: toneVar('warn') }}>비밀번호를 풀지 못함</div>}
+                  {!a.passwordLost && (a.hasPassword || a.pwSetAt) && <div className="ssa-sub" style={{ color: a.rotateDue ? toneVar('warn') : undefined }}>{passwordAgeText(a)}</div>}</td>
                 <td data-sort={a.features == null ? '' : a.features.length}>{a.features == null ? <span className="ssa-sub">{featuresText(null, v.features)}</span> : featuresText(a.features, v.features)}</td>
-                <td data-sort={n}>{n}대{a.verifiedAt ? <div className="ssa-sub">확인 {a.verifiedOn} · {dateTime(a.verifiedAt)}</div> : <div className="ssa-sub">{a.hasPassword ? '확인 안 함' : ''}</div>}</td>
+                <td data-ssa-users="" data-sort={n}>{usersText(n, v)}{a.splitN > 0 && <div className="ssa-sub" data-sah-splitn="">{Number(a.splitN).toLocaleString()}대는 자기 비밀번호</div>}{a.verifiedAt ? <div className="ssa-sub">확인 {a.verifiedOn} · {dateTime(a.verifiedAt)}</div> : <div className="ssa-sub">{a.hasPassword ? '확인 안 함' : ''}</div>}</td>
                 <td data-nosort>
                   <div className="ssa-acts sah-stack">
                     <button className="btn btn-sm" type="button" onClick={() => edit(a)}>수정</button>
-                    <button className="btn btn-sm" type="button" disabled={!n} onClick={() => setVer({ account: a, serverId: usersOf(a)[0]?.id || '' })}>한 대로 다시 확인</button>
+                    <button className="btn btn-sm" type="button" disabled={!can.length} title={n && !can.length ? '이 계정을 쓰는 서버가 모두 자기 비밀번호를 써서, 공통 비밀번호를 확인할 서버가 없습니다.' : undefined} onClick={() => setVer({ accountId: a.id, serverId: (can.find((s) => usesSharedPassword(s) && !s.refused) || can[0])?.id || '' })}>한 대로 다시 확인</button>
                     {a.stop?.current && <button className="btn btn-sm" type="button" disabled={!!busy} onClick={() => resume(a)}>{busy === `resume:${a.id}` ? '푸는 중…' : '정지 풀기'}</button>}
+                    {ref && <button className="btn btn-sm" type="button" disabled={!!busy} title={a.stop?.current ? '거부한 기록을 지웁니다 — 계정이 멈춰 있어 정지를 풀기 전에는 접속하지 않습니다.' : '거부한 기록을 지웁니다 — 다음 수집이 이 서버들에 다시 로그인해 봅니다.'} onClick={() => retryRefused(a)}>{busy === `refused:${a.id}` ? '지우는 중…' : '거부한 서버 다시 시도'}</button>}
                   </div>
                 </td>
               </tr>
@@ -377,20 +431,20 @@ export function AccountsTab({ v, corpName, reload, say }) {
           {!accounts.length && <tr><td colSpan={7} className="ssa-sub">OS 공통 계정이 없습니다 — ‘공통 계정 추가’ 로 만듭니다.</td></tr>}
         </tbody>
       </STable>
-      {accounts.some((a) => a.stop?.current) && <Otp value={otp} onChange={setOtp} />}
+      {accounts.some((a) => a.stop?.current || a.refused) && <Otp value={otp} onChange={setOtp} />}
 
-      {ver && (
+      {verAcc && (
         <div className="ssa-form">
-          <b>{ver.account.name} — 한 대로 다시 확인</b>
+          <b>{verAcc.name} — 한 대로 다시 확인</b>
           <label className="ssa-field">서버 <Select sort={false} className="select select-sm" value={ver.serverId} onChange={(e) => setVer({ ...ver, serverId: e.target.value })}>
-            {usersOf(ver.account).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {verifyTargets(usersOf(verAcc)).map((s) => <option key={s.id} value={s.id}>{usesOwnWinrm(s) ? `${s.name} (이 서버만의 비밀번호)` : s.refused ? `${s.name} (이 계정을 거부함)` : s.partly ? `${s.name} (전용 계정을 쓰지 않는 기능만)` : s.name}</option>)}
           </Select></label>
           <Otp value={otp} onChange={setOtp} />
           <div className="ssa-acts">
             <button className="btn btn-sm primary" type="button" disabled={!ver.serverId || !!busy} onClick={verify}>{busy === 'verify' ? '확인 중…' : '한 번 로그인해 보기'}</button>
             <button className="btn btn-sm" type="button" onClick={() => setVer(null)}>닫기</button>
           </div>
-          <p className="ssa-note">지금 저장된 자격으로 한 번만 로그인합니다(실패해도 다시 시도하지 않습니다). 성공하면 계정 정지를 풀고 확인 기록을 남깁니다.</p>
+          <p className="ssa-note" data-sah-verify="">{verifyNote(usersOf(verAcc).find((s) => s.id === ver.serverId), { stopped: !!verAcc.stop?.current, accKey: !!verAcc.keyRef })}</p>
         </div>
       )}
 
@@ -425,7 +479,7 @@ export function AccountsTab({ v, corpName, reload, say }) {
           {(form.cands || []).length > 0 && form.password && (
             <label className="ssa-field">먼저 확인할 서버 <Select sort={false} className="select select-sm" value={form.verifyId || ''} onChange={(e) => setForm({ ...form, verifyId: e.target.value })}>
               <option value="">고르세요</option>
-              {(form.cands || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}   {/* 3회차 R3-W5: 서버가 준 후보만(409 need-verify) */}
+              {(form.cands || []).map((s) => <option key={s.id} value={s.id}>{candidateText(s, '지금까지의 비밀번호를 거부함')}</option>)}   {/* 3회차 R3-W5: 서버가 준 후보만(409 need-verify) */}
             </Select></label>
           )}
           <Otp value={otp} onChange={setOtp} />

@@ -12,7 +12,7 @@ process.env.TEMP_DB_PATH = path.join(DIR, 'host-temp.db');
 process.env.IDRAC_DB_PATH = path.join(DIR, 'idrac-power.db');
 process.env.AUTH_ENABLED = 'false';
 process.env.DATA_SOURCE = 'mock';
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));   // v2.744: 실행마다 약 66MB 를 /tmp 에 남겼다
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });   // v2.744: 실행마다 약 66MB 를 /tmp 에 남겼다
 
 const { hostShortName, buildHostMatchIndex, matchHostForServer } = await import('../src/idrac/hostMatch.js');
 const { kindOf, HOST_CPU_METRIC } = await import('../src/routes/admin/idracTrend.js');

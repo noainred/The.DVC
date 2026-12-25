@@ -29,7 +29,7 @@ const S = await import('../src/diskbad/summary.js');
 const VD = await import('../src/diskbad/verdict.js');
 const SC = await import('../src/diskbad/scan.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const ID0 = 'Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1';
 const ID2 = 'Disk.Bay.2:Enclosure.Internal.0-1:RAID.Integrated.1-1';
@@ -279,7 +279,7 @@ test('⑨ 소스 계약 — 인벤토리가 같은 응답에서 링크를 받음
   assert.match(inv, /metricsPath: typeof drive\.Metrics\?\.\['@odata\.id'\] === 'string'/);
   const sc = code('diskbad/scan.js');
   assert.equal((sc.match(/await readPast\(s, \{/g) || []).length, 2, '로그를 읽은 점검 · 권한 없음/오류 점검 둘 다');
-  assert.match(sc, /authGuard\.markAuthStopped\(s\.id, s/);
+  assert.match(sc, /authGuard\.markAuthStopped\(s\.id, idracResultDev\(s\)/);
   // 로그를 못 읽은 점검에서 디스크 값 · SEL 을 읽는 조건은 아래 F5 테스트가 고정한다(403 · 404 만).
   assert.ok(SC.VALS_TIMEOUT_MS + SC.SEL_TIMEOUT_MS < SC.SERVER_TIMEOUT_MS(), '덧붙인 두 시한의 합은 로그 읽기 시한보다 짧다');
   // 장비 설정을 바꾸는 요청을 보내지 않는다(GET 만).

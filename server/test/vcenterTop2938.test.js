@@ -79,8 +79,8 @@ test('② 실제 라우터 — 모르는 키·거대 값은 저장되지 않고 
     const body = {
       agent: 'edge2938', vcenterId: vcId, source: 'live', generatedAt: new Date().toISOString(),
       vcenter: { id: vcId, name: 'Site 2938', status: 'connected', version: '8.0.3', build: '24305161', instanceUuid: 'u-1', alarmsUnknown: false,
-        location: { city: 'Warsaw', country: 'PL', region: 'EU', lat: 52.2, lon: 21 }, secretBlob: 'z'.repeat(200_000), credentials: { password: 'leak' } },
-      hosts: [{ id: `${vcId}:host-1`, vcenterId: vcId, name: 'esx1', connectionState: 'CONNECTED' }], vms: [], datastores: [], networks: [], alarms: [],
+        location: { city: 'Warsaw', country: 'PL', region: 'EU', lat: 52.2, lon: 21 }, vmFolders: { roots: [{ ref: 'group-v1', dc: 'DC-A' }], list: [{ ref: 'group-v2', parent: 'group-v1', name: 'A.Platform', evil: { a: 1 } }] }, secretBlob: 'z'.repeat(200_000), credentials: { password: 'leak' } },
+      hosts: [{ id: `${vcId}:host-1`, vcenterId: vcId, name: 'esx1', connectionState: 'CONNECTED' }], vms: [{ id: `${vcId}:vm-1`, vcenterId: vcId, name: 'vm1', powerState: 'POWERED_ON', folderRef: 'group-v2', folderPath: '/A.Platform', vcDcPath: 'DC-A' }, { id: `${vcId}:vm-2`, vcenterId: vcId, name: 'vm2', powerState: 'POWERED_ON', folderPath: `/${'x'.repeat(5_000)}` }], datastores: [], networks: [], alarms: [],
     };
     const res = await fetch(`http://127.0.0.1:${srv.address().port}/api/central/inventory`, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { 'x-central-token': token } : {}) }, body: JSON.stringify(body),
@@ -95,6 +95,9 @@ test('② 실제 라우터 — 모르는 키·거대 값은 저장되지 않고 
     const v = saved.data?.vcenter || saved.vcenter;
     assert.equal(v.secretBlob, undefined); assert.equal(v.credentials, undefined);
     assert.equal(v.version, '8.0.3'); assert.equal(v.instanceUuid, 'u-1'); assert.equal(v.location.city, 'Warsaw'); assert.equal(v.id, vcId);
+    // VM 폴더 목록은 앞에서 정제한 그대로 저장된다(표에 없어 통째로 버려지면 엣지 법인의 서비스 트리가 VM 경로로 만든 것으로만 보인다 — 빈 폴더가 사라진다)
+    assert.deepEqual(v.vmFolders, { roots: [{ ref: 'group-v1', dc: 'DC-A' }], list: [{ ref: 'group-v2', parent: 'group-v1', name: 'A.Platform' }] });
+    const vms = saved.data?.vms || saved.vms; assert.deepEqual(vms.map((x) => [x.folderRef ?? null, x.folderPath]), [['group-v2', '/A.Platform'], [null, null]]);
   } finally { srv.close(); }
 });
 

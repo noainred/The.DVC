@@ -89,6 +89,7 @@ export const TABS = Object.freeze([
   { key: 'procs', label: '프로세스' },
   { key: 'load', label: '수집 부하' },
   { key: 'audit', label: '디스크 점검' }, // v3.11.0 배드 섹터 점검 프로그램(시안 ⑰)
+  { key: 'bench', label: '디스크 속도 측정' },
   { key: 'alerts', label: '알림' }, // v3.16.0 ⑯ 지속 시간 알림 · OOM · 자동 조절(시안 Alerts)
   { key: 'targets', label: '대상 · 키' },
 ]);
@@ -490,15 +491,6 @@ export function groupSummary(rows = []) {
   const avg = vals.length ? vals.reduce((a, x) => a + x.sum.cpu, 0) / vals.length : null;
   const top = vals.reduce((a, x) => (a == null || x.sum.cpu > a.sum.cpu ? x : a), null);
   return { n: rows.length, valued: vals.length, avg, top: top ? { name: top.t?.name ?? top.id, cpu: top.sum.cpu } : null };
-}
-/** 그룹 단위 시작 — 수집 하나의 상한(max)을 넘으면 앞 max 대로 시작하고 나머지를 알린다(시안 ⑫ 컨펌 ② 기본값). */
-export function groupStartPlan(ids = [], max = 20) {
-  const list = [...new Set(ids)];
-  return { start: list.slice(0, max), rest: list.slice(max) };
-}
-export function groupStartText(name, plan, max) {
-  if (!plan.rest.length) return '';
-  return `${groupLabel(name)} ${plan.start.length + plan.rest.length}대 가운데 앞 ${max}대로 시작합니다(수집 하나는 ${max}대까지) — 나머지 ${plan.rest.length}대는 ‘진행 중인 수집에 더하기’ 나 새 수집으로 넣으세요.`;
 }
 /**
  * 자동 묶기 제안(시안 ⑫ 컨펌 ③) — **그룹 없음** 서버만 · 이미 그룹이 있는 서버는 건드리지 않는다. 둘 이상 묶이는 것만 제안한다.

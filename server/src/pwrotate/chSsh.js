@@ -20,11 +20,13 @@ function holdSsh(creds, _withSsh = withSsh) {
 }
 
 export function createSshChannel({ _withSsh = withSsh } = {}) {
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onSecret } = {}) => {
     if (!ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
-    let held;
-    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true }, _withSsh); }
-    catch (e) { return { login: classifyLoginError(e, sshErrorKinds) }; }
+    let held; let told = false;
+    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true, onPasswordSent: () => { told = true; onSecret?.(); } }, _withSsh); }
+    // 비밀번호를 한 번도 보내지 않았는데 인증이 실패했다 = 서버가 비밀번호 방식을 받지 않는다. 거부로 적으면 맞는 값이 ‘거부된 값’ 이 되어 설정을 되돌린 뒤에도 쓰지 않는다(재현)
+    // 비밀번호가 맞아도 다른 인증을 더 요구하면 접속 오류는 거부와 같은 글이다 — 거부로 적으면 맞는 값에 낡음 표지가 붙었다(재현)
+    catch (e) { const l = classifyLoginError(e, sshErrorKinds); return { login: l !== 'reject' ? l : e?.partialAuth === true ? 'more-auth' : told ? l : 'no-password' }; }
     const { sh } = held;
     return {
       login: 'ok',
@@ -42,7 +44,7 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
     };
   };
   return {
-    kind: 'ssh', errorKinds: sshErrorKinds, open,
+    kind: 'ssh', errorKinds: sshErrorKinds, tellsSecret: true, open,
     /** 새 접속으로 확인. 거부는 '값이 틀림' 일 수도 '그 계정의 SSH 로그인이 막힘' 일 수도 있어 모름으로 돌려준다(검증 대기 — H5). */
     async validate(t, account, password, o) {
       const r = await open(t, account, password, o);

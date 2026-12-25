@@ -1,6 +1,6 @@
 /**
  * pwrotate/tick.js — 변경 뒤 재검증(안정성 9번) 시각 확인. 중앙에서만 · 10분마다 · 이 기능을 한 번도 쓰지 않은 설치본(DB 파일 없음)에서는 아무것도 하지 않는다.
- * 틱 한 번은 회차 목록 한 문장(최근 50건)만 읽는다 — 재검증 시각이 된 회차가 있을 때만 접속이 나간다(한 번에 한 회차).
+ * 틱 한 번은 회차 목록 한 문장(재검증 시각이 된 회차 — 오래된 것부터 상한까지)만 읽는다 — 재검증 시각이 된 회차가 있을 때만 접속이 나간다(한 번에 한 회차).
  */
 import { fileMissing } from '../util/fileMissing.js';
 import { config } from '../config.js';
@@ -16,6 +16,8 @@ export async function pwRotateTickOnce() {
   running = true;
   try { const { tick } = await import('./runner.js'); await tick(); }
   catch (e) { console.warn(`[pwrotate] 재검증 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
+  try { const { noteTargetsDaily } = await import('./policyView.js'); await noteTargetsDaily(); }   // 하루 한 번 — 새로 보인 서버의 날짜(정책 준수 현황)
+  catch (e) { console.warn(`[pwrotate] 대상 목록 기록 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
   finally { running = false; }
 }
 

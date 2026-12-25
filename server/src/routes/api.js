@@ -66,6 +66,8 @@ import { registerBmCollectHealth } from './api/bmCollectHealth.js'; // 6단계 �
 import { registerBmAnnotations } from './api/bmAnnotations.js'; // 6단계 — 운영 주석(중앙 저장)
 import { registerBmOnboard } from './api/bmOnboard.js'; // 7b단계 — SSH 키 저장소 · 공통 계정 · 서버 등록(온보딩) · 누락 점검
 import { registerSshAccess } from './api/sshAccess.js'; // v3.9.0 설정 › 보안 › SSH 공용 접속(7b 키 저장소 위 — 폴더 · 서버별 키 · 키 보안)
+import { registerKeyVault } from './api/keyVault.js'; // 설정 › 보안 › 키볼트(단계 1 — 상태 조회)
+import { registerKeyVaultImport } from './api/keyVaultImport.js'; // 키볼트 › 가져오기(단계 3 — CSV · Excel)
 import { registerBmMaint } from './api/bmMaint.js'; // 8a단계 — 정비 창 · 알림 억제
 import { registerBmCapacity } from './api/bmCapacity.js'; // 8a단계 — 용량 소진 예측
 import { registerBmTop } from './api/bmTop.js'; // 8b단계 — 프로세스 Top-N
@@ -77,6 +79,7 @@ import { registerBmLogs } from './api/bmLogs.js'; // 7a단계 리눅스 성능 �
 import { registerServerSensors } from './api/serverSensors.js'; // 서버 온도 › 센서 상세(v2.659)
 import { registerCorpUsage } from './api/corpUsage.js'; // 법인별 서버 사용량(전체·물리·가상화, v2.625)
 import { registerSvcInventory } from './api/svcInventory.js'; // 서비스 인벤토리(VM + 베어메탈 · 법인 › 폴더 › 서비스 · 전역 카탈로그, v2.887)
+import { registerSvcTree } from './api/svcTree.js'; // 서비스 인벤토리 '서비스 트리'(vCenter 폴더 그대로 + 포탈에서 고친 것)
 import { registerBmFolders } from './api/bmFolders.js'; // 물리서버 폴더(베어메탈을 법인 › 폴더로 등록 · 찾아 일괄 등록, v2.984)
 import { registerLinkCheck } from './api/linkCheck.js'; // 통신 점검(중앙↔엣지·vCenter·엣지↔엣지, v2.552)
 import { registerXferSpeed } from './api/xferSpeed.js'; // 법인 간 전송 속도(중앙↔엣지 10MB 왕복, v2.735)
@@ -227,6 +230,8 @@ registerBmCollectHealth(api);
 registerBmAnnotations(api);
 registerBmOnboard(api);
 registerSshAccess(api);
+registerKeyVault(api);
+registerKeyVaultImport(api);
 registerBmMaint(api);
 registerBmCapacity(api);
 registerBmTop(api);
@@ -237,6 +242,7 @@ registerBmPlaybookSlo(api);
 registerBmLogs(api);
 registerCorpUsage(api);
 registerSvcInventory(api);
+registerSvcTree(api);
 registerBmFolders(api);
 registerServerSensors(api);
 registerLinkCheck(api);

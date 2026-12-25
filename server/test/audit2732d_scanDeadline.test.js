@@ -22,7 +22,7 @@ after(() => {
   // 워커를 SIGKILL 하면 그 자식(가짜 ping = sleep)은 고아로 남는다 — 테스트가 직접 정리한다.
   // 로그의 PID 는 이미 끝나 다른 테스트 파일의 프로세스에 재사용됐을 수 있어, 이 파일이 띄운 sleep 인지 확인한 뒤에만 죽인다(v3.8.1).
   killOwned();
-  fs.rmSync(TMP, { recursive: true, force: true });
+  try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('① fallbackAllowed — 데드라인 표지 오류만 폴백하지 않는다', () => {

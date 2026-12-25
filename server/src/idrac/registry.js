@@ -10,14 +10,16 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isIP } from 'node:net';
 import { config } from '../config.js';
 import { ssrfBlockReason } from '../collector/registry.js'; // v2.537: 등록 시 SSRF 정적 가드
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, fileWriteProblem } from '../util/atomicWrite.js';
 import { makeLoadError, autoWriteRefusal, manualRemoteWriteRefusal } from '../util/registryCore.js'; // v2.743(감사 EDGE-01): 형제 등록부와 같은 로드 오류 판정(corruptOnlyReason 포함) · v2.744(EDGE-03) 자동 저장 거절
+import { keepLostSeals } from '../security/keepSealed.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { describeError } from '../util/errors.js';
 import { retryTransient } from '../util/resilientFetch.js';
-import { fetchPower, fetchInventory } from './redfish.js';
+import { fetchPower, fetchInventory, loginSingle } from './redfish.js';
 import { testOme } from './ome.js';
 import { expandIpList } from './iprange.js';
 import { bumpFleetRev } from '../insights/fleetRev.js';
@@ -27,12 +29,21 @@ import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
+import { tagKey } from '../bmusage/commonTag.js'; // 화이트박스 공통 태그(‘To Be Filled By O.E.M.’)는 같은 장비라는 근거가 아니다
 import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 '/' 제거는 선형으로(정규식 /\/+$/ 는 O(n²))
+import { fileUndoPoint } from '../util/fileUndo.js';
+import { heldMark, secretLog } from '../util/sendGuard.js';
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
+/** 등록이 지워진 때 — 도는 중인 수집 주기가 떠 둔 목록으로 지운 서버에 다시 로그인하지 않게(지운 계정이다). 최근 1시간만 기억한다. */
+const _removedAt = new Map();
+export function removedSince(id, ts) { return (_removedAt.get(String(id)) ?? 0) >= ts; }
 function dropDerivedCaches(ids) {
+  const now = Date.now();
+  for (const [k, at] of _removedAt) if (now - at > 3_600_000 || at > now) _removedAt.delete(k);
   for (const id of ids) {
+    _removedAt.set(String(id), now);
     try { removeInventory(id); } catch { /* best effort */ }
     try { removeSensorDetail(id); } catch { /* best effort */ }
     try { clearSensorSeries(id); } catch { /* best effort */ }
@@ -92,7 +103,7 @@ let _regCache = null; // { mtimeMs, size, servers }
  *   옮겨지므로 다음 pull·재시작 뒤에도 계속 0대였다 — 그래서 '원본 없이 보존본만 남은' 경우(corruptOnlyReason)도 못 읽은 것으로 본다.
  *   풀리는 때: 저장이 성공했을 때(saveRegistry) · 다시 나타난 파일을 정상으로 읽었을 때(사람이 보존본을 되돌린 경우).
  */
-const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE, mustOpen: true });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 /** @returns {null|{at:number, reason:string}} 못 읽었으면 사유. 판정 비용: 파일이 있으면 loadRegistry 캐시, 없으면 설정 폴더 목록 1회. */
 export function registryLoadError() {
   loadRegistry();
@@ -148,10 +159,16 @@ function _loadFrozen() {
 }
 /** 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(409) 또는 null — 로드를 먼저 한다. 손상(보존본)은 예전처럼 관리자 저장을 막지 않는다. */
 export function registryWriteRefusal() { loadRegistry(); return loadErr.writeRefusal(WHAT); }
+/** 지금 이 파일에 쓸 수 없는 이유(없으면 null) — 파일 크기만큼 실제로 써 본다. 일괄 비밀번호 변경이 장비를 바꾸기 전에 묻는다(바꾼 뒤에 알면 수집이 옛 비밀번호로 거부된다). */
+export function registryFileRefusal() { const r = registryWriteRefusal(); if (r) return r; const c = fileWriteProblem(FILE); return c ? { status: 503, code: 'registry-write-failed', reason: `iDRAC 등록부 파일(idrac.json)을 쓸 수 없습니다(${c}) — 디스크 여유와 파일 권한을 확인하세요.` } : null; }
 
-function saveRegistry(list) {
+/** 비밀 칸 — 이어받아도 되는가는 주소와 계정(위 normalize 의 접속처 판정과 같다). */
+function* secretSlots(d) { for (const s of Array.isArray(d?.servers) ? d.servers : []) if (s && typeof s === 'object') yield { id: String(s.id), same: `${s.host ?? ''}\n${s.username ?? ''}`.toLowerCase(), box: s, field: 'password' }; }
+
+/** fresh: 옛 목록을 물려받지 않는 저장(전체 교체) — 못 연 암호문도 남기지 않는다. 남기면 원래 키를 되돌렸을 때 교체로 지운 비밀번호가 되살아난다. */
+function saveRegistry(list, { fresh = false } = {}) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 보존본도 없이 덮지 않는다(던진다)
-  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ servers: list }), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인
+  atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(fresh ? { servers: list } : keepLostSeals(FILE, { servers: list }, secretSlots)), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인 · 지금 키로 못 연 값의 암호문은 그대로 둔다
   loadErr.clear(); // v2.743(EDGE-01): 저장이 성공하면 그때부터는 관리자가 다시 만든 목록이 진실이다(형제 등록부와 같다)
   // 방금 쓴 내용으로 캐시 즉시 동기화(다음 읽기의 재파싱 회피). 실패 시 캐시 무효화가 안전.
   try {
@@ -161,6 +178,9 @@ function saveRegistry(list) {
   // 레지스트리(서버 vcenterId·멤버십) 변경은 통합 인벤토리/전력 집계에 영향 → 플릿 캐시 무효화.
   bumpFleetRev();
 }
+
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js). 못 연 암호문까지 그대로 돌아온다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE); return () => { _regCache = null; file(); bumpFleetRev(); }; }
 
 /** Strip the password before returning an entry to the client. */
 export function redact(s) {
@@ -185,10 +205,57 @@ export function matchKeys(entry) {
   return [...keys];
 }
 
-/** Validate + normalize an incoming server payload. Returns [entry, error]. */
+/* ── 비밀번호의 출처 ─────────────────────────────────────────────────────
+ * 일괄 비밀번호 변경이 바꾼 iDRAC 은 서버마다 다른 비밀번호를 쓴다. 그런데 서버 등록(CSV · 엣지 배포) · 일괄 등록 · 대역 스캔은 **여러 대가 함께 쓰는 값**(공통 계정 · 대역 계정)을 들고 와서,
+ *   같은 장비를 다시 만나면 그 장비만의 값을 공통 값으로 덮었다(수집 정지 · 원장과 등록부의 값이 갈림). 그래서 그 변경이 쓴 항목에 표지(pwBy:'rotate')를 남긴다 — 비밀이 아니고, 화면 응답에도 실린다.
+ *  · 표지는 **서버 안의 호출이 옵션으로만** 붙인다(본문의 pwBy 는 읽지 않는다 — 사람 · 엣지가 보낸 값으로 붙거나 떨어지지 않게).
+ *  · 비밀번호를 다른 값으로 바꾸거나 접속처(주소 · 계정)가 바뀌면 떨어진다. 비밀번호를 주지 않았거나 같은 값이면 남는다.
+ *  · 3.123 이하는 이 칸을 모른다 — 그 판으로 되돌려 등록부를 한 번 저장하면 표지가 사라진다(값은 그대로). 중앙은 원장으로 다시 채운다(pwrotate/idracLink.js).
+ */
+export const PW_BY_ROTATE = 'rotate';
+/** 스킴 · 기본 포트 · 대소문자 차이를 걷은 접속처(`주소` 또는 `주소:포트`). 못 읽으면 ''. */
+export function endpointKey(host) {
+  const h = String(host || '').trim().slice(0, HOST_MAX_LEN);
+  if (!h) return '';
+  try { const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`); const a = u.hostname.replace(/^\[|\]$/g, '').toLowerCase(); return a && u.port ? `${a}:${u.port}` : a; }
+  catch { return ''; }
+}
+/**
+ * **이름(DNS)으로 등록한** 기본 포트의 iDRAC 이면 이름 칸(hostNames)에 적힌 주소들, 아니면 null(주소로 등록 · 다른 포트 · OME).
+ *   스캔은 주소로만 장비를 만나므로 이런 줄은 접속처로 찾을 수 없다. 주소로 등록한 줄의 이름 칸은 서버 OS 의 주소이거나 옛 주소일 수 있어 보지 않는다.
+ *   이름으로 등록한 줄도 그럴 수 있으므로, 이 주소만으로는 **로그인을 건너뛰거나 새 줄을 만들지 않는 데까지만** 쓴다(계정을 고치는 데는 서비스 태그가 필요하다 — registerScanned).
+ */
+export function namedHostIps(s) {
+  const a = s?.type === 'ome' ? '' : endpointKey(s?.host);
+  return !a || a.includes(':') || isIP(a) ? null : (Array.isArray(s.hostNames) ? s.hostNames : []).map((h) => String(h).trim().toLowerCase()).filter((h) => isIP(h));
+}
+/** 계정 이름 대조(같은 계정인가) — 등록부 · 원장 · 스캔 계정이 대소문자만 달리 적힌 경우를 같은 계정으로 본다. */
+const sameUser = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+/**
+ * 공통 값(공통 계정 · 대역 계정 · 일괄 등록)이 들어왔을 때 저장된 비밀번호를 **그대로 두어야** 하는 항목인가 — 일괄 변경이 바꾼 값이고, 같은 장비 · 같은 계정이다.
+ *   저장된 값을 지금 열지 못해 비어 보여도 표지가 있으면 둔다(‘값이 없다’ 가 아니다). 주소나 계정이 바뀐 행은 사람이 그 장비의 접속 정보를 새로 정한 것이라 해당하지 않는다.
+ *   서버 등록의 분석(경고)과 적용이 같은 이 함수를 쓴다.
+ * @param {object|null} existing 등록 항목 · @param {{host?:string, username?:string}} want 들어온 행(비우면 바꾸지 않는다는 뜻)
+ */
+export function keepsRotatedPassword(existing, { host = '', username = '' } = {}) {
+  if (!existing || existing.pwBy !== PW_BY_ROTATE) return false;
+  if (host && endpointKey(host) !== endpointKey(existing.host)) return false;
+  return !username || sameUser(username, existing.username);
+}
+
+/** 비밀번호를 새로 주지 않고 이 접속처로 고치면 저장된 비밀번호가 버려지는가(접속처가 바뀌면 잇지 않는다 — util/secretCarry.js). host 는 정규화한 값(idracInputIssue). 저장(normalize)과 서버 등록의 분석이 함께 쓴다 — 따로 판정하면 ‘그대로 둡니다’ 라고 말하고 지운다(재현). */
+export const dropsSavedPassword = (existing, { host, username } = {}) => !!existing && accessMoved(existing, { host, username }, ['host', 'username']);
+/** 적은 host 가 저장된 접속처를 다르게 적은 것뿐인가(기본 포트를 적음 · 끝 빗금 · 스킴을 적지 않음 — 그때는 저장된 스킴으로 읽는다). 스킴 · 포트 · 경로가 다르면 다른 접속처다. */
+export function sameHostAs(existing, host) {
+  const has = String(existing?.host || '').trim().slice(0, HOST_MAX_LEN); const want = String(host || '').trim().slice(0, HOST_MAX_LEN); if (!has || !want) return false;
+  const of = (h) => { try { const u = new URL(/^https?:\/\//i.test(h) ? h : `${/^http:/i.test(has) ? 'http' : 'https'}://${h}`); return trimTrailingSlashes(u.href); } catch { return ''; } };
+  const a = of(has); return !!a && a === of(want);
+}
+
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
 export const HOST_MAX_LEN = 2048;
-function normalize(body, existing = null) {
+/** Validate + normalize an incoming server payload. Returns [entry, error]. pwBy: 비밀번호의 출처(위 ‘비밀번호의 출처’ — 서버 안의 호출만 준다). */
+function normalize(body, existing = null, { pwBy = '' } = {}) {
   const e = existing ? { ...existing } : {};
   const id = String(body.id ?? e.id ?? '').trim();
   const name = String(body.name ?? e.name ?? '').trim();
@@ -257,8 +324,11 @@ function normalize(body, existing = null) {
   // 버린 키는 호출부가 `droppedSecrets` 로 받아 '비밀번호를 다시 입력하세요' 를 안내한다.
   // v2.770(점검 R5-E4-02): 비교는 **정규화한 값**으로 한다 — 예전에는 원문 body.host('10.0.0.5')를 저장값('https://10.0.0.5')과 비교해
   //   같은 주소를 스킴 없이 보낸 병합 가져오기·수정이 '이동' 으로 판정돼 비밀번호가 지워졌다. 스킴은 여전히 비교한다(http↔https 는 이동).
-  const droppedSecrets = existing && accessMoved(existing, { host, username }, ['host', 'username'])
-    ? dropCarriedSecrets(entry, body, ['password']) : [];
+  const moved = dropsSavedPassword(existing, { host, username });
+  const droppedSecrets = moved ? dropCarriedSecrets(entry, body, ['password']) : [];
+  // 비밀번호의 출처 — 새로 준 값이면 준 쪽이 말한 출처, 아니면 저장된 값이 그대로 남은 때만 이어받는다(접속처가 바뀌었거나 다른 값이 들어왔으면 떨어진다)
+  if (pwBy === PW_BY_ROTATE && body.password) entry.pwBy = PW_BY_ROTATE;
+  else if (e.pwBy === PW_BY_ROTATE && entry.password === (e.password || '') && !moved) entry.pwBy = PW_BY_ROTATE;
   return [entry, null, droppedSecrets];
 }
 
@@ -282,16 +352,28 @@ export function addServer(body) {
   return { ok: true, server: redact(entry) };
 }
 
-export function updateServer(id, body) {
+/** pwBy: 이 비밀번호를 누가 정했는가(PW_BY_ROTATE = 일괄 비밀번호 변경) — 서버 안의 호출만 준다. 라우트는 본문만 넘긴다(그러면 사람이 넣은 값이다). */
+export function updateServer(id, body, { pwBy = '' } = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): '없는 서버' 보다 먼저
   const list = loadRegistry();
   const idx = list.findIndex((s) => s.id === id);
   if (idx === -1) return { ok: false, reason: `없는 서버: ${id}` };
-  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx]);
+  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx], { pwBy });
   if (err) return { ok: false, reason: err };
   list[idx] = entry;
   saveRegistry(list);
   return { ok: true, server: redact(entry), droppedSecrets };
+}
+
+/** 저장된 값이 일괄 변경의 값과 같다고 확인된 항목에 표지를 채운다(한 번에 쓴다 — 표지를 모르던 판이 바꾼 항목). 값은 건드리지 않는다. 채운 수를 돌려준다. */
+export function markRotated(ids = []) {
+  if (registryWriteRefusal()) return 0;
+  const want = new Set((Array.isArray(ids) ? ids : []).map(String));
+  if (!loadRegistryShared().some((x) => want.has(String(x.id)) && x.type !== 'ome' && x.pwBy !== PW_BY_ROTATE)) return 0;
+  const list = loadRegistry(); let n = 0;
+  for (const x of list) if (want.has(String(x.id)) && x.type !== 'ome' && x.pwBy !== PW_BY_ROTATE) { x.pwBy = PW_BY_ROTATE; n += 1; }
+  saveRegistry(list);
+  return n;
 }
 
 /** 7b(감사 L-6): 여러 항목을 **한 번** 원자적으로 지운다(id 마다 쓰지 않는다). 등록부를 못 읽었으면 쓰지 않는다. 지운 id 목록. */
@@ -319,8 +401,10 @@ export function removeServer(id) {
 /**
  * Import a list of servers. `mode` 'merge' (default) upserts by id; 'replace'
  * swaps the whole registry. Returns { ok, mode, added, updated, skipped[], total }.
+ * scopeVc · scopeDc: 교체할 vCenter · 법인을 호출부가 정한다('' = 아무것도 지우지 않는다). 주지 않으면 들어온 항목에 적힌 것 — 스캔 등록은 사람이 정한 소속을 항목에 남기므로, 그것으로 정하면 스캔하지 않은 법인까지 교체한다.
+ * rotatedIds: 비밀번호의 출처 표지(위 ‘비밀번호의 출처’)를 이어받을 항목.
  */
-export function importServers(incoming, mode = 'merge', { replaceScope = null } = {}) {
+export function importServers(incoming, mode = 'merge', { replaceScope = null, scopeVc = null, scopeDc = null, rotatedIds = null } = {}) {
   if (!Array.isArray(incoming)) return { ok: false, reason: 'servers 배열을 찾을 수 없습니다.' };
   // 93회차 F2: 등록부 읽기 오류면 먼저 409 결과로 — 예전에는 saveRegistry 의 마지막 방어선(assertWritable)이 던져
   //   가져오기 · 일괄 등록 · 스캔 등록 · 온보딩이 사유 없는 'bad request'(전역 오류 처리기)나 예외를 받았다(addServer 와 같은 순서).
@@ -340,7 +424,7 @@ export function importServers(incoming, mode = 'merge', { replaceScope = null } 
   const droppedSecrets = [];
   for (const raw of incoming) {
     const base = mode === 'replace' ? null : existing.find((s) => s.id === raw?.id);
-    const [entry, err, dropped] = normalize(raw || {}, base);
+    const [entry, err, dropped] = normalize(raw || {}, base, rotatedIds?.has(String(raw?.id)) ? { pwBy: PW_BY_ROTATE } : {});
     if (err) { skipped.push({ id: raw?.id || '(id 없음)', reason: err }); continue; }
     if (Array.isArray(dropped) && dropped.length) droppedSecrets.push({ id: entry.id, keys: dropped });
     valid.push(entry);
@@ -350,12 +434,12 @@ export function importServers(incoming, mode = 'merge', { replaceScope = null } 
   else if (mode === 'replace-vcenter') {
     // 삭제 대상 vCenter는 '유효한 incoming'이 실제 존재하는 vCenter로 한정한다.
     // (검증 실패로 0건이 된 vCenter의 기존 데이터를 통째로 지우는 사고 방지)
-    const vcs = new Set(valid.map((e) => String(e.vcenterId || '').trim()).filter(Boolean));
+    const vcs = new Set((scopeVc != null && valid.length ? [scopeVc] : valid.map((e) => String(e.vcenterId || '').trim())).filter(Boolean));
     result = vcs.size ? existing.filter((s) => !vcs.has(String(s.vcenterId || '').trim())) : [...existing];
   } else if (mode === 'replace-datacenter') {
     // incoming에 등장한 법인(DataCenter)의 기존 항목만 삭제 후 교체(다른 법인은 유지).
     // 유효 incoming이 0건이면 기존을 지우지 않음(블립으로 인한 대량 삭제 방지).
-    const dcs = new Set(valid.map((e) => String(e.datacenterId || '').trim()).filter(Boolean));
+    const dcs = new Set((scopeDc != null && valid.length ? [scopeDc] : valid.map((e) => String(e.datacenterId || '').trim())).filter(Boolean));
     // v2.742(감사 DEV-01): replaceScope(스캔 등록 경로가 준다)가 있으면 그 법인 안에서도 **범위 안 항목만** 지운다 —
     //   같은 법인의 다른 스캔 엔트리 등록·수동 등록을 남긴다. 없으면(직접 가져오기) 예전처럼 법인 전체를 교체한다.
     const scoped = typeof replaceScope === 'function';
@@ -373,7 +457,7 @@ export function importServers(incoming, mode = 'merge', { replaceScope = null } 
     const idx = result.findIndex((s) => s.id === entry.id);
     if (idx >= 0) { result[idx] = entry; updated++; } else { result.push(entry); added++; }
   }
-  saveRegistry(result);
+  saveRegistry(result, { fresh: mode === 'replace' });
   // replace 계열로 밀려난(교체로 사라진) 서버의 파생 캐시도 정리 — removeServer/deleteServers와 동일.
   const keptIds = new Set(result.map((s) => s.id));
   const droppedIds = existing.filter((s) => !keptIds.has(s.id)).map((s) => s.id);
@@ -406,26 +490,29 @@ export function bulkAddByIps(body) {
 
   const prefix = String(body.namePrefix || '').trim();
   const vcenterId = String(body.vcenterId || '').trim();
-  const servers = ips.map((ip) => ({
-    id: ip,
-    name: prefix ? `${prefix}${ip}` : ip,
-    host: ip,
-    username,
-    password,
-    hostNames: [ip],
-    vcenterId,
-    enabled: true,
-  }));
-  const result = importServers(servers, body.mode === 'replace' ? 'replace' : 'merge');
-  return { ...result, expanded: ips.length, ipErrors: errors, truncated };
+  // 여러 대에 같은 값을 넣는 등록이다 — 일괄 변경이 바꾼 서버의 비밀번호는 덮지 않고 몇 대인지 말한다(그 서버만 바꾸려면 그 서버의 수정 화면에서). ‘전체 교체’ 는 목록을 새로 만드는 것이라 해당하지 않는다.
+  const replaceAll = body.mode === 'replace';
+  const rotated = new Map(); const byName = new Map();
+  if (!replaceAll) for (const s of loadRegistryShared()) if (keepsRotatedPassword(s, { username })) { rotated.set(endpointKey(s.host), s); for (const ip of namedHostIps(s) || []) byName.set(ip, s); }   // 이름(DNS)으로 등록한 장비는 이름 칸의 주소로 알아본다(스캔과 같은 규칙 — 새 줄을 만들지 않는 데까지만 쓴다)
+  let rotatedKept = 0; const rotatedSkipped = []; const servers = [];
+  for (const ip of ips) {
+    const at = rotated.get(ip); const keep = at || byName.get(ip); if (keep) rotatedKept += 1;
+    if (keep && !(at && String(keep.id) === ip)) { if (rotatedSkipped.length < 200) rotatedSkipped.push({ ip, id: String(keep.id) }); continue; }   // 다른 이름으로 등록된 같은 장비 — 공통 값으로 둘째 줄을 만들면 그 줄이 주기마다 거부된다
+    servers.push({ id: ip, name: prefix ? `${prefix}${ip}` : ip, ...(keep ? { host: keep.host, username: keep.username } : { host: ip, username, password }), hostNames: [ip], vcenterId, enabled: true });
+  }
+  const result = importServers(servers, replaceAll ? 'replace' : 'merge');
+  return { ...result, expanded: ips.length, ipErrors: errors, truncated, ...(rotatedKept ? { rotatedKept } : {}), ...(rotatedSkipped.length ? { rotatedSkipped, rotatedReason: '일괄 변경이 비밀번호를 바꾼 장비로 이미 등록돼 있어 새로 등록하지 않았습니다' } : {}) };
 }
 
 /**
  * Register iDRACs discovered by a range scan. Each found item carries identity
  * (ip, serviceTag, hostName, model); the shared username/password are applied
  * to all. hostNames includes the discovered hostname + IP for auto-matching.
+ * scanStart: 스캔이 시작될 때의 저장값 지문(scanAuth.js scanStartOf — `changed(entry, ip)`). 그때와 지금 저장값이 다르면 **스캔하는 사이 바뀐 장비**다: 로그인된 것은 바뀌기 전의 일이라
+ *   ‘저장값이 틀렸다’ 는 근거가 아니므로 저장된 계정 · 표지를 그대로 두고 overwrote 에 넣지 않는다(changedDuringScan 으로 센다). 주지 않으면(앞선 스캔을 모르는 등록) 이 판정이 없다.
+ * overwrote: 같은 계정의 **다른 저장 비밀번호**를 이번 스캔의 값으로 바꾼 장비 [{ id, ip, username }](값 없음) — 호출부가 일괄 변경 원장에 ‘그 값은 더 이상 맞지 않는다’ 를 표시한다(pwrotate/idracLink.js).
  */
-export function registerScanned(found, username, password, mode = 'merge', vcenterId = '', datacenterId = '', { ilo = null, scanRangeId = '', scanRanges = null, auto = false, manualRemote = null } = {}) {
+export function registerScanned(found, username, password, mode = 'merge', vcenterId = '', datacenterId = '', { ilo = null, scanRangeId = '', scanRanges = null, auto = false, manualRemote = null, keepAddrs = null, scanStart = null } = {}) {
   if (!Array.isArray(found) || !found.length) return { ok: false, reason: '등록할 iDRAC가 없습니다.' };
   // v2.744(감사 EDGE-03 — 재현): **사람이 아닌 경로**(엣지 현지 스캔·할당 스캐너·주기 스캔 — 호출부가 auto:true 를 준다)는
   //   등록부를 읽지 못한 상태에서 저장하지 않는다. 손상된 빈 목록 위에 발견분만 저장하면 saveRegistry 가 '읽지 못함' 표지를 지워
@@ -453,27 +540,69 @@ export function registerScanned(found, username, password, mode = 'merge', vcent
   const vc = String(vcenterId || '').trim();
   const dc = String(datacenterId || '').trim();
   const rid = cleanScanRangeId(scanRangeId);
-  const servers = usable.map((f) => ({
-    id: f.ip,
-    // 표시 이름은 hostname으로 통일한다: iDRAC이 보고한 HostName이 있으면 그걸 쓰고,
-    // 없으면 IP(주소)로 대체한다. 서비스태그는 이름으로 쓰지 않는다(서비스태그 열에만 표시).
-    // 과거엔 hostName 없으면 serviceTag를 이름으로 써서 '어떤 건 이름=태그'로 뒤섞였다.
-    name: f.hostName || f.ip,
-    host: f.ip,
-    username: credOf(f)[0],
-    password: credOf(f)[1],
-    vendor: f.vendor === 'hpe' ? 'hpe' : '',
-    serviceTag: f.serviceTag || '',
-    hostNames: [f.hostName, f.ip].filter(Boolean),
-    vcenterId: vc,
-    datacenterId: dc, // 법인(DataCenter) 스캔으로 발견 → 그 법인에 귀속(법인 DB)
-    // v2.742(감사 DEV-01): 어느 스캔 엔트리가 등록했는지 — 교체(replace-datacenter)가 그 엔트리의 등록만 지우게 한다.
-    ...(rid ? { scanRangeId: rid } : {}),
-    enabled: true,
-  }));
+  // 이미 등록된 장비는 **주소로** 찾는다 — id 로만 찾으면 이름을 붙여 등록한 장비(id ≠ 주소)에 둘째 줄이 생기고, 그 줄이 대역 비밀번호로 따로 수집됐다.
+  //   id 가 이 주소여도 접속처가 다른 곳이면(사람이 주소를 고친 항목 · OME · 다른 포트) 다른 장비다 — 덮지 않고 새 id 로 등록한다.
+  //   이름(DNS)으로 등록한 장비는 주소로 찾을 수 없다 — 서비스 태그가 둘 다 있고 같을 때만 그 줄에 잇는다(둘째 줄 방지). 로그인을 보지 못한 발견은 태그도 모르므로 이름 칸의 주소가 맞으면 새 줄을 만들지 않는다(그 줄도 바꾸지 않는다).
+  const { byId, byAddr, byTag, byNameIp } = indexByAddress(loadRegistryShared());
+  const linked = new Map();   // 이름으로 등록한 줄 → 이번 스캔이 이미 이은 근거('seen' 로그인을 못 봄 · 'login'). 한 줄에 두 주소가 걸려도 로그인된 결과를 되돌리지 않는다
+  const namedFor = (f, ip) => {
+    const tag = tagKey(f.serviceTag); const hit = tag ? byTag.get(tag) : null; if (hit || f.loginUnknown !== true) return hit || null;
+    return (byNameIp.get(ip) || []).find((s) => !tag || !tagKey(s.serviceTag)) || null;
+  };
+  const freeId = (ip) => { let id = ip; for (let i = 1; byId.has(id); i += 1) id = i === 1 ? `scan-${ip}` : `scan-${ip}-${i}`; return id; };
+  let keptCreds = 0; let changedDuringScan = 0; const overwrote = []; const marked = new Set();
+  const servers = usable.map((f) => {
+    const [user, pass] = credOf(f);
+    const ip = String(f.ip).toLowerCase(); const direct = byAddr.get(ip) || null; const named = direct ? null : namedFor(f, ip);
+    const cur = direct || named; const own = !!named || (!!cur && String(cur.id) !== f.ip);   // own = 사람이 이름을 붙여 등록한 항목
+    if (named) {
+      const id = String(named.id); const before = linked.get(id); const unknown = f.loginUnknown === true;
+      if (before && (unknown || before === 'login')) return null;   // 이미 이은 줄이다
+      linked.set(id, unknown ? 'seen' : 'login');
+      if (unknown) { keptCreds++; if (named.pwBy === PW_BY_ROTATE) marked.add(id); return { ...named }; }
+    }
+    const fresh = {
+      id: cur ? cur.id : freeId(f.ip),
+      // 표시 이름은 hostname으로 통일한다: iDRAC이 보고한 HostName이 있으면 그걸 쓰고,
+      // 없으면 IP(주소)로 대체한다. 서비스태그는 이름으로 쓰지 않는다(서비스태그 열에만 표시).
+      // 과거엔 hostName 없으면 serviceTag를 이름으로 써서 '어떤 건 이름=태그'로 뒤섞였다.
+      name: f.hostName || f.ip,
+      host: f.ip,
+      username: user,
+      password: pass,
+      vendor: f.vendor === 'hpe' ? 'hpe' : '',
+      serviceTag: f.serviceTag || '',
+      hostNames: [f.hostName, f.ip].filter(Boolean),
+      vcenterId: vc,
+      datacenterId: dc, // 법인(DataCenter) 스캔으로 발견 → 그 법인에 귀속(법인 DB)
+      // v2.742(감사 DEV-01): 어느 스캔 엔트리가 등록했는지 — 교체(replace-datacenter)가 그 엔트리의 등록만 지우게 한다.
+      ...(rid ? { scanRangeId: rid } : {}),
+      enabled: true,
+    };
+    if (!cur) return fresh;
+    // 스캔이 모르는 것(사람이 정한 vCenter · 사용 여부)은 지키고, 스캔이 말하지 않은 법인은 지우지 않는다 — 주기 스캔은 vCenter 를 늘 빈 값으로 넘겨 매 주기 수동 지정이 지워졌다(재현).
+    const place = { vcenterId: vc || cur.vcenterId || '', datacenterId: own ? cur.datacenterId || dc : dc || cur.datacenterId || '', enabled: cur.enabled !== false };
+    // 로그인이 통했는지 보지 못한 발견(scan.js loginUnknown — 무응답 · 끊김 · 5xx)은 이미 등록된 장비의 계정 · 이름 · 서비스태그를 바꾸지 않는다: 대역 계정이 그 장비의 계정이라는 근거가 없다
+    //   (서버마다 다른 비밀번호로 바꾼 iDRAC 이 한 번 늦게 답했다고 대역 공통 비밀번호로 덮였다 — 재현). 그래도 ‘발견됨’ 이므로 교체(replace)에서 지우지 않는다. 처음 보는 장비는 지금처럼 대역 계정으로 등록한다.
+    if (f.loginUnknown === true) { keptCreds++; if (cur.pwBy === PW_BY_ROTATE) marked.add(String(cur.id)); return { ...cur, ...place, ...(rid && !own ? { scanRangeId: rid } : {}) }; }
+    // 로그인됐다 — 같은 계정이면 저장된 값이 틀린 것이라(계정 하나에 비밀번호는 하나다) 새 값으로 바꾼다. **다른 계정**이면 저장된 값이 틀렸다는 근거가 아니다: 사람이 정한 항목과
+    //   일괄 변경이 바꾼 항목은 저장된 계정을 그대로 둔다(스캔이 등록한 항목은 예전처럼 대역 계정을 따른다).
+    const same = sameUser(cur.username, user); const changed = !(same && cur.password === pass) && scanStart?.changed(cur, ip) === true; if (changed) changedDuringScan++;
+    const keep = changed || (!same && !!cur.username && (own || cur.pwBy === PW_BY_ROTATE));
+    if (keep) keptCreds++;
+    else if (same && cur.password && cur.password !== pass) overwrote.push({ id: cur.id, ip: f.ip, username: cur.username });
+    if (cur.pwBy === PW_BY_ROTATE && (keep || cur.password === pass)) marked.add(String(cur.id));
+    const cred = keep ? { username: cur.username, password: cur.password } : { username: same ? cur.username : user, password: pass };
+    if (own) return { ...cur, ...place, ...cred, serviceTag: cur.serviceTag || fresh.serviceTag, vendor: cur.vendor || fresh.vendor, hostNames: [...(cur.hostNames || []), ...fresh.hostNames] };
+    return { ...fresh, host: cur.host, ...place, ...cred };
+  }).filter(Boolean);
+  if (changedDuringScan) console.warn(`[idrac-scan] 스캔하는 사이 등록된 접속 정보가 바뀐 iDRAC ${changedDuringScan}대 — 이번 스캔의 계정으로 덮지 않고 지금 저장된 계정을 그대로 두었습니다.`);
   // v2.742(감사 DEV-01): 스캔 등록의 replace-datacenter 는 **언제나** 범위를 준다 — 엔트리 id·대역을 모르는 호출(구버전 중앙의 잡 등)이면
   //   범위가 비어 아무것도 지우지 않는다(= 병합). 법인 전체 교체로 떨어지지 않게 한다.
-  const r = importServers(servers, mode, mode === 'replace-datacenter' ? { replaceScope: makeScanReplaceScope({ scanRangeId: rid, ranges: scanRanges }) } : {});
+  // keepAddrs: 이번 스캔이 **일부러 로그인하지 않은** 등록 장비(대역과 다른 자기 비밀번호 — scanAuth.js own-password)의 주소. 발견 목록에 없는 것이 ‘없는 장비’ 라는 뜻이 아니므로 교체가 지우지 않는다 —
+  //   지우면 다음 주기가 그 장비를 대역 비밀번호로 다시 등록한다.
+  const inScope = mode === 'replace-datacenter' ? makeScanReplaceScope({ scanRangeId: rid, ranges: scanRanges }) : null;
+  const r = importServers(servers, mode, { scopeVc: vc, scopeDc: dc, rotatedIds: marked, ...(inScope ? { replaceScope: (s) => inScope(s) && !keepAddrs?.has(endpointKey(s.host)) } : {}) });
   // v2.770(점검 R5-E4-01): 교체가 지운 등록(자격증명·인벤토리·센서 이력 포함)을 감사 로그·콘솔에 남긴다 — 일반 무응답 1회로도 지워지므로
   //   (폐기 서버 정리가 replace 의 목적이라 강등하지 않는다) 사람이 나중에 '무엇이 왜 사라졌는지' 를 찾을 수 있어야 한다.
   if (r.ok && (r.removed || 0) > 0) {
@@ -482,7 +611,24 @@ export function registerScanned(found, username, password, mode = 'merge', vcent
     console.warn(`[idrac-scan] ${dc || '(법인 없음)'}: 법인 교체(replace-datacenter)로 이번 스캔에서 발견되지 않은 등록 ${r.removed}대를 지웠습니다 — ${list}`);
     logAudit({ user: manualRemote ? 'idrac-scan(관리자 위임 등록)' : (auto ? 'idrac-scan(자동)' : 'idrac-scan'), action: 'idrac.scan.replace.removed', target: `${dc}${rid ? ` · 대역 ${rid}` : ''}`, detail: `발견되지 않아 지운 등록 ${r.removed}대: ${list}` });
   }
-  return skippedNoCreds ? { ...r, skippedNoCreds } : r;
+  return { ...r, ...(skippedNoCreds ? { skippedNoCreds } : {}), ...(keptCreds ? { keptCreds } : {}), ...(changedDuringScan ? { changedDuringScan } : {}), ...(r.ok && overwrote.length ? { overwrote } : {}) };
+}
+
+/**
+ * 등록부 → 주소로 찾는 색인(스캔이 보는 주소 = 기본 포트의 iDRAC). 같은 주소가 여럿이면 일괄 변경이 바꾼 항목 → id 가 주소인 항목(스캔이 만든 줄) → 먼저 나온 항목 순이다.
+ *   byTag · byNameIp 는 이름(DNS)으로 등록한 항목만이다(namedHostIps) — 주소로 등록한 장비가 다른 주소에서 같은 태그로 나오면 주소가 바뀐 것이라 예전처럼 새 줄로 둔다(이으면 죽은 주소를 계속 수집한다).
+ * @returns {{byId: Map<string, object>, byAddr: Map<string, object>, byTag: Map<string, object>, byNameIp: Map<string, object[]>}}
+ */
+function indexByAddress(list) {
+  const byId = new Map(); const byAddr = new Map(); const byTag = new Map(); const byNameIp = new Map(); const rank = (s, a) => (s.pwBy === PW_BY_ROTATE ? 2 : 0) + (String(s.id) === a ? 1 : 0);
+  for (const s of list) {
+    byId.set(String(s.id), s); const a = s.type === 'ome' ? '' : endpointKey(s.host);
+    if (a && (!byAddr.has(a) || rank(s, a) > rank(byAddr.get(a), a))) byAddr.set(a, s);
+    const ips = namedHostIps(s); if (!ips) continue;
+    const tag = tagKey(s.serviceTag); if (tag && (!byTag.has(tag) || rank(s, a) > rank(byTag.get(tag), a))) byTag.set(tag, s);
+    for (const ip of ips) { const l = byNameIp.get(ip); if (l) l.push(s); else byNameIp.set(ip, [s]); }
+  }
+  return { byId, byAddr, byTag, byNameIp };
 }
 
 /**
@@ -567,7 +713,7 @@ const CARRY_MOVED_REASON = '접속 주소나 계정이 저장값과 달라 저�
 /** 저장(normalize)과 같은 host 꼴 — 스킴 없으면 https · 끝 / 제거(비교용). 길이를 먼저 자른다(외부 입력 정규식). */
 const testHostKey = (h) => { let t = String(h ?? '').trim().slice(0, 2048); if (!/^https?:\/\//.test(t)) t = `https://${t}`; while (t.endsWith('/')) t = t.slice(0, -1); return t; };
 /** Test connectivity + read current power for a server (uses stored pw if blank). */
-export async function testServer(body) {
+export async function testServer(body, { maySend = null } = {}) {
   let entry = body;
   if (!entry.password && entry.id) {
     const saved = loadRegistry().find((s) => s.id === entry.id);
@@ -588,20 +734,22 @@ export async function testServer(body) {
   // 전체 점검 33회차 F1(재현): 등록(normalize)과 같은 SSRF 정적 가드 — 예전에는 연결 테스트만 루프백 · 링크로컬 · 우회 표기를 그대로 찔렀다
   //   (IP 리터럴은 dispatcher 의 ssrfLookup 을 타지 않는다). 저장 비밀을 물려받는 테스트는 host 가 저장값이라 등록 때 이미 지났다.
   { const ssrf = ssrfBlockReason(normalized.host); if (ssrf) return { ok: false, reason: `host 거부: ${ssrf}` }; }
-  const started = Date.now();
+  const started = Date.now(); const log = body?.once === true ? secretLog() : null;
   try {
     if (entry.type === 'ome') {
-      const r = await testOme(normalized);
+      const r = await testOme(normalized, { once: body?.once === true, maySend, log });
       return { ok: true, ms: r.ms, devices: r.devices, auth: r.auth, watts: r.sampleWatts, type: 'ome' };
     }
     // 고RTT 블립으로 '연결 실패' 오판되지 않도록 전력 확인은 1회 재시도.
-    const r = await retryTransient(() => fetchPower(normalized));
+    // once(키볼트 ‘먼저 확인’ · 접속 시험): 비밀번호를 한 번만 보낸다 — 방식마다 한 번씩 보내는 보통 길은 틀린 비밀번호 하나로 장비의 실패를 두세 번 쌓는다(재현). 시한 초과에도 다시 보내지 않는다.
+    if (body?.once === true) await loginSingle(normalized, { maySend, log });
+    const r = body?.once === true ? await fetchPower(normalized) : await retryTransient(() => fetchPower(normalized));
     let info = null;
     try { info = await fetchInventory(normalized); } catch { /* power test still succeeds */ }
     return { ok: true, ms: Date.now() - started, watts: r.watts, model: r.model, serviceTag: r.serviceTag, powerState: r.powerState, info };
   } catch (err) {
     const d = describeError(err);
-    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started };
+    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started, ...log?.mark(), ...heldMark(err) };
   }
 }
 

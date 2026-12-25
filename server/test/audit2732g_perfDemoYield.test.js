@@ -24,7 +24,7 @@ const reg = await import('../src/sanswitch/registry.js');
 const perfPoller = await import('../src/sanswitch/perfPoller.js');
 const perfAct = await import('../src/sanswitch/perfActivityLog.js');
 
-test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('B6-06: 데모 장비 N대 수집 중 다른 매크로태스크가 장비 수만큼 돈다 · 작업 로그는 N건 전부', async () => {
   const devs = demo.sanDemoDevices(demo.planSanDemo(generateSnapshot()));

@@ -189,7 +189,7 @@ test('⑦ 라우트 — admin 200 · 범위 계정 403 · 응답에 토큰 없�
   assert.ok(r.body.routes.length >= 58);
   assert.deepEqual(r.body.unmapped, []);
   assert.equal(r.body.edges[0].origin, 'https://127.0.0.1:1');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('웹 문구·색 키가 서버 코드와 1:1(한쪽만 늘면 화면이 코드를 그대로 보여준다)', async () => {

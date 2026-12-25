@@ -235,7 +235,7 @@ test('R1 실제 권한(root 로 돌 때만): 설정 폴더 탐색 권한을 잃�
     assert.deepEqual(out.cfg, { file: true, n: 2, readError: 'EACCES' });
     assert.equal(out.reg, 2);
     assert.equal(out.lastKept, true);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── R2 · R3 · R6 — 기동 때부터 못 읽음(새 프로세스) ─────────────────────────────────────────────────── */
@@ -280,7 +280,7 @@ test('R2 · R3 · R6 기동 때부터 못 읽음: 아래 후보(예제 템플릿
     // 등록부에서 지운 vCenter 의 대상은 예전처럼 정리된다(정상 경로는 그대로)
     fs.writeFileSync(file, JSON.stringify({ vcenters: [vc('vc-1')] }));
     assert.deepEqual(child('ping-boot-ok', dir).afterBoot, ['vcport_vc-1_443|250|false', 'vcport_vc-1_902|-|true']);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── R4 NSX ─────────────────────────────────────────────────────────────────────────────── */

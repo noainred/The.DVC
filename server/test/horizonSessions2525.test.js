@@ -391,7 +391,7 @@ test('DB: 적재 → 최신 조회 → 추이 조회 → prune 스로틀', async
   assert.equal((await db.pruneHzSessions(180, { every: 12 })).skipped, true);
   // 파일 권한 0600
   assert.equal(fs.statSync(process.env.HZSESS_DB_PATH).mode & 0o777, 0o600);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   delete process.env.HZSESS_DB_PATH;
 });
 
