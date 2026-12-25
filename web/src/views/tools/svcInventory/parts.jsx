@@ -112,8 +112,8 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
               <tr key={m.key}>
                 {selectable ? <td><input type="checkbox" checked={!!selected?.has(m.key)} onChange={(e) => onSelect?.(m.key, e.target.checked)} aria-label={`${m.name} 선택`} /></td> : null}
                 <td data-sort={m.name} title={`키 ${m.key}`} style={compact ? WRAP_CELL : undefined}>
-                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: compact ? 'normal' : 'nowrap', flexWrap: compact ? 'wrap' : undefined }}>{powerDot(m.powered)}<span className={`badge ${m.kind === 'vm' ? 'blue' : 'amber'}`}>{m.kind === 'vm' ? 'VM' : 'BM'}</span><b>{m.name}</b></span>
-                  <div className="svcinv-sub" style={compact ? WRAP_SUB : undefined}>{m.kind === 'vm' ? (m.folderPath == null ? '위치 모름' : m.folderPath) : (m.serviceTag ? `서비스태그 ${m.serviceTag}` : (m.source || ''))}</div>
+                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: compact ? 'normal' : 'nowrap', flexWrap: compact ? 'wrap' : undefined }}>{powerDot(m.powered)}<span className={`badge ${m.kind === 'vm' ? 'blue' : 'amber'}`}>{m.platform === 'hyperv' ? 'Hyper-V' : m.kind === 'vm' ? 'VM' : 'BM'}</span><b>{m.name}</b></span>
+                  <div className="svcinv-sub" style={compact ? WRAP_SUB : undefined}>{m.platform === 'hyperv' ? 'Hyper-V VM(폴더 없음)' : m.kind === 'vm' ? (m.folderPath == null ? '위치 모름' : m.folderPath) : (m.serviceTag ? `서비스태그 ${m.serviceTag}` : (m.source || ''))}</div>
                   {compact && m.kind === 'vm' && (m.host || m.ip) ? <div className="svcinv-sub" style={{ ...WRAP_SUB, fontFamily: 'var(--mono)' }}>{[m.host, m.ip].filter(Boolean).join(' · ')}</div> : null}
                   {compact ? <div style={{ marginTop: 2 }}>{memberSrc(m)}</div> : null}
                 </td>
@@ -133,7 +133,7 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
       {d && hosts.length ? (
         <div className={compact ? 'svi-mp' : 'card'} style={{ minWidth: 0 }}>
           <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-            <b>영향 호스트(파생)</b><span className="muted" style={{ fontSize: 12 }}>{hosts.length}대 · 이 VM 들이 올라간 ESXi 호스트와 그 호스트가 함께 떠받치는 서비스</span>
+            <b>영향 호스트(파생)</b><span className="muted" style={{ fontSize: 12 }}>{hosts.length}대 · 이 VM 들이 올라간 가상화 호스트(ESXi · Hyper-V)와 그 호스트가 함께 떠받치는 서비스</span>
           </div>
           <STable className="table svcinv-t" minWidth={compact ? 330 : 680 + (corpName ? 80 : 0)}>
             <thead><tr><th>호스트</th>{corpName ? <th>법인</th> : null}<th>이 목록 VM</th>{compact ? null : <><th>CPU</th><th>메모리</th></>}<th>부품 장애</th><th>함께 떠받치는 서비스</th></tr></thead>

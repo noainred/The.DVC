@@ -38,7 +38,7 @@ import { sharedGather, sharedInputRev, vmKeyOf, vmAliasKeys, pubKey, keyMask, ke
 import { hwLookupFactory } from './bmFolders.js';
 import { hostKeyOf } from '../../servicemap/build.js';
 import { MAX_DEPTH, namePath, overlayOf, depthOf, cmpName } from '../../svctree/build.js';
-import { prepareSteps, forestSteps, gearsUnder, physGpuIndex, changesOf, whereIs, deviceOf, deviceState, recordKeys, originOf, seesRec } from '../../svctree/forest.js';
+import { prepareSteps, hvDevice, forestSteps, gearsUnder, physGpuIndex, changesOf, whereIs, deviceOf, deviceState, recordKeys, originOf, seesRec } from '../../svctree/forest.js';
 import { parseExtra, treeView, settingsView, devicesUnder, inView, deviceRow, sortDevices, topOf, searchVms, searchGears, splitWords, statusOf } from '../../svctree/view.js';
 import { corpGroups, corpsView, devicesOfCorp, fileWord } from '../../svctree/corps.js';
 import { linesOf, servicesOf, servicesView, pickService, devicesOfService } from '../../svctree/services.js';
@@ -81,7 +81,15 @@ async function makePrep(snap, g) {
   const mgmt = new Map(); const gpuBox = new Set(); const hw = new Map();
   for (const m of bms) { const h = hwOf(m); if (h?.hw) hw.set(m.key, h.hw); const a = t(m.mgmtHost) || t(h?.mgmt); if (a) mgmt.set(m.key, a); if (Array.isArray(h?.inv?.gpus) && h.inv.gpus.length) gpuBox.add(m.key); }
   const gpuEvery = (() => { try { return Number(loadGpuGuestSettings().pollIntervalMs) || 0; } catch { return 0; } })();
+  // Hyper-V VM(v3.133) — 등록의 법인(vCenter) 맨 위에 VM 장비로 넣는다(forest.js hvDevice). 꺼 둔 등록은 싣지 않는다.
+  //   읽다가 실패하면 빈 목록 + 전부 보류다(hvHold '*') — 그 사이 Hyper-V VM 의 배치 기록을 '없어진 장비' 로 단정하지 않는다.
+  const hvVms = []; let hvHold = new Set(['*']); let hvKeyHeld = () => true;
+  try {
+    const hv = await import('../../hyperv/view.js'); hvHold = hv.hypervHoldIds(); hvKeyHeld = hv.hypervKeyHeld;
+    for (const e of hv.hypervEntries()) { if (e.state === 'disabled') continue; const live = hv.isLiveState(e.state); for (const v of e.snap?.vms || []) hvVms.push(hvDevice(e.reg, v, live)); }
+  } catch (e) { hvVms.length = 0; hvHold = new Set(['*']); console.warn('[svc-tree] Hyper-V VM 을 읽지 못했습니다:', e?.message); }
   const prep = await drainGeneratorSliced(prepareSteps({
+    hvVms, hvHeld: (key) => hvKeyHeld(hvHold, key),
     snap, bms, bmAll, uuidUnread: g.uuidUnreadCorps, bmHeld: new Set([...g.bmHeldKeys, ...bmAll.filter((m) => !m.corp).flatMap((m) => [m.key, ...(m.aliasKeys || [])])]), vmKeyOf, vmAliasKeys, backupOfVm: g.backupOfVm, bkOfVm: (vm) => actualBackup(veeamOf.get(t(vm.vcenterId)) || null, t(vm.id), g.bareosOfVm(vm)), hwOfBm: (m) => hw.get(m.key) || null, unread: g.unreadCorps, gpuOfVm: (vm) => guest.get(String(vm.id)),
     gpuOfBm: physGpuIndex(listOf(getAllPhysicalGpu), bms, (m) => osHost.get(m.key) || '', { staleMs: gpuEvery ? gpuEvery * 3 + 60_000 : Infinity }), hasGpuBm: (m) => gpuBox.has(m.key), refreshMs: config.contentionRefreshMs,
   }));
@@ -450,7 +458,7 @@ export function registerSvcTree(api) {
       let total; let rows; let hits;
       if (vmKind) {
         const devs = [...corp.set].flatMap((id) => S.prep.vcs.get(id)?.vms || []); const r = searchVms(devs, tokens); hits = r.hits; total = r.rows.length;
-        rows = visibleOrder(r.rows, S.admin, S.hide, { nameOf: (y) => y.d.name, keyOf: (y) => y.d.key, always: true }).slice(0, LIMITS.searchRows).map(({ d, ip }) => ({ key: d.key, n: d.name, hn: d.hn, ip, ipN: d.ips.length, st: statusOf(d), vc: vcName(d.vc), at: at(d), ...(here(d) ? { here: true } : {}), ...(S.prep.dupVm.has(d.key) ? { dup: true } : {}) }));
+        rows = visibleOrder(r.rows, S.admin, S.hide, { nameOf: (y) => y.d.name, keyOf: (y) => y.d.key, always: true }).slice(0, LIMITS.searchRows).map(({ d, ip }) => ({ key: d.key, n: d.name, hn: d.hn, ip, ipN: d.ips.length, st: statusOf(d), vc: vcName(d.vc), at: at(d), ...(here(d) ? { here: true } : {}), ...(d.hv ? { hv: true } : {}), ...(S.prep.dupVm.has(d.key) ? { dup: true } : {}) }));
       } else {
         hits = new Set(); const by = S.prep.bmBy; const sipOf = (m) => S.prep.osHost.get(m.key) || ''; const adrOf = (m) => S.prep.mgmt.get(m.key) || '';
         const r = searchMembers(S.prep.bms.map((d) => (S.showAddr ? { ...d.m, mgmtHost: adrOf(d.m) } : d.m)), new Map(), { include: tokens, fields: { name: true, tag: true, model: true, addr: true, sip: true }, corps: corp.set, showAddr: S.showAddr, hideTag: S.hide, nameFn: (m) => maskName(m, S.admin, S.hide), sipOf, hits });

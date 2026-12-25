@@ -46,6 +46,25 @@ export function vmDevice(vm, x) {
     ds: dsOf(vm.dev),
   };
 }
+/**
+ * Hyper-V VM 한 대(v3.133) — hyperv/view.js hypervEntries 의 등록(reg) · 스냅샷 VM(v) → VM 장비. vCenter VM 과 같은 칸을 쓰되:
+ *   · 키 = hv:<등록 id>:<VMId 소문자>(서비스 인벤토리 구성원 키와 같다 — hyperv/CLAUDE.md) · vc = 등록의 법인(vCenter id — 범위 · 합계 · 상태가 그 vCenter 를 따른다).
+ *   · vCenter 폴더가 없다 — 그 vCenter 의 맨 위에 놓이고(prepareSteps 가 home = '' 로 둔다), 서비스(폴더)에는 사람이 옮겨 넣는다('VM 찾아 넣기' · 옮기기 — 배치 기록 data.vms).
+ *   · id = ''(vCenter 의 VM 이 아니다 — 화면이 VM 상세 링크를 만들지 않는다) · ds = null(데이터스토어를 모른다 — 저장소 이음은 '구성을 못 읽은 VM' 으로 센다).
+ *   · 사용률은 **지금 읽은 등록(live)** 의 켜진 VM 만. 낡은 값은 사용률로 싣지 않는다(못 읽은 값은 0 이 아니다). 메모리 사용률 = 수요 ÷ 할당(둘 다 읽었을 때만 · 100 상한).
+ *   · 백업: Veeam · Bareos 대조 대상이 아니다 — backup · bk 가 undefined 라 합계의 '미연동' 으로 세어진다(백업 안 됨이라고 하지 않는다).
+ */
+export function hvDevice(reg, v, live) {
+  const vc = t(reg?.vcenterId); const on = v?.powered === true; const off = v?.powered === false;
+  const asg = numOrNull(v?.memAssignedMB); const dem = numOrNull(v?.memDemandMB);
+  return {
+    kind: 'vm', hv: true, key: `hv:${t(reg?.id)}:${lc(v?.id)}`, aliasKeys: [], vc, id: '', name: t(v?.name), os: '', on, off, sus: false, tpl: false, sys: false,
+    host: t(v?.host), hostKey: t(v?.host) ? `${vc}|${lc(v.host)}` : '',
+    vcpu: some(v?.cpuCount), memMB: some(on ? asg ?? v?.memStartupMB : v?.memStartupMB ?? asg), usedGB: numOrNull(v?.diskUsedGB), diskGB: numOrNull(v?.diskGB),
+    cpu: on && live ? pct(v?.cpuPct) : null, memPct: on && live && dem != null && dem >= 0 && asg > 0 ? Math.min(100, Math.round((dem / asg) * 1000) / 10) : null, io: null, net: null,
+    hasGpu: false, gpu: null, backup: undefined, bk: undefined, ips: (Array.isArray(v?.ips) ? v.ips : []).map(t).filter(isIp).slice(0, 32), hn: '', ds: null,
+  };
+}
 /** 물리 서버의 운영체제 글 — 이름에 판이 들어 있거나 Windows(판 글자가 빌드 번호)면 이름만. 웹 bmFolders/hwText.js osText 와 같은 판정(짧게 줄이지는 않는다). */
 export const osWord = (os) => { const name = t(os?.name); const ver = t(os?.ver); return (ver && !/^(?:microsoft )?windows/i.test(name) && !name.includes(ver) ? `${name} ${ver}` : name).trim().slice(0, 160); };
 /** 물리 서버 한 대(gather 의 bm 구성원). x: { gpuPct(undefined = 모름), hasGpu, hw(iDRAC 하드웨어 요약 — idrac/hwSummary.js · 없으면 운영체제 · 디스크를 모른다) } */
@@ -79,7 +98,7 @@ export const prepare = (o) => drainGenerator(prepareSteps(o));
 export const buildForest = (p, data, o) => drainGenerator(forestSteps(p, data, o));
 
 /** 스냅샷 + 입력 한 벌에 한 번만 만드는 것 — 장비 목록 · vCenter 폴더 바탕. */
-export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Set(), bmHeld = null, vmKeyOf, vmAliasKeys, backupOfVm = () => undefined, bkOfVm = () => undefined, hwOfBm = () => null, unread = new Set(), gpuOfVm = () => undefined, gpuOfBm = new Map(), hasGpuBm = () => false, now = Date.now(), refreshMs }) {
+export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Set(), bmHeld = null, hvVms = [], hvHeld = () => true, vmKeyOf, vmAliasKeys, backupOfVm = () => undefined, bkOfVm = () => undefined, hwOfBm = () => null, unread = new Set(), gpuOfVm = () => undefined, gpuOfBm = new Map(), hasGpuBm = () => false, now = Date.now(), refreshMs }) {
   const perfStaleMs = staleAfterMs(refreshMs);
   const vcs = new Map();
   for (const v of snap?.vcenters || []) { const id = t(v?.id); if (id && !vcs.has(id)) vcs.set(id, { vc: v, id, name: t(v.name) || id, raw: [], vms: [] }); }
@@ -96,6 +115,8 @@ export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Se
     e.vms.forEach((d, i) => { d.home = e.base.keyOfVm(e.raw[i]); if (d.key.startsWith('vm:')) noUuid.add(e.id); if (vmBy.has(d.key)) dupVm.add(d.key); else vmBy.set(d.key, d); for (const a of d.aliasKeys) vmAlias.set(a, d); });
     delete e.raw;
   }
+  // Hyper-V VM(hvDevice) — 등록의 법인(vCenter) 맨 위에 놓는다. 그 vCenter 가 스냅샷에 없으면 넣지 않는다(법인 없는 Hyper-V 는 없다 — 설계 기본값 ③).
+  for (const d of hvVms) { const e = vcs.get(d.vc); if (!e || !d.key || vmBy.has(d.key)) continue; d.home = ''; e.vms.push(d); vmBy.set(d.key, d); }
   // 물리 서버의 별칭 키(태그를 읽기 전의 키)는 이름에서 만든 값이라 다른 vCenter 의 같은 이름 호스트와 겹친다 — 같은 vCenter 안에서 한 서버만 주장할 때만 쓰고(판정은 bmfolders/build.js 하나 ·
   //   vCenter 를 모르는 서버는 어느 쪽일 수도 있으니 모두와 겹친 것으로 본다), 기록의 원래 vCenter(from)가 그 서버의 vCenter 일 때만 그 서버의 기록이다(deviceOf)
   const crowd = new Map(); for (const m of bmAll) { const vc = t(m.corp); const l = crowd.get(vc); if (l) l.push(m); else crowd.set(vc, [m]); }
@@ -107,7 +128,7 @@ export function* prepareSteps({ snap, bms = [], bmAll = bms, uuidUnread = new Se
     return bmDevice({ ...m, aliasKeys }, { gpuPct: gpuOfBm.has(m.key) ? gpuOfBm.get(m.key) : undefined, hasGpu: hasGpuBm(m), hw: hwOfBm(m) });
   });
   const bmAlias = new Map(); for (const d of bmList) for (const a of d.aliasKeys) bmAlias.set(`${d.vc}|${a}`, d);
-  return { vcs, vmBy, vmAlias, dupVm, bms: bmList, bmBy: new Map(bmList.map((d) => [d.key, d])), bmAlias, noUuid, bmHeld: held };
+  return { vcs, hvHeld, vmBy, vmAlias, dupVm, bms: bmList, bmBy: new Map(bmList.map((d) => [d.key, d])), bmAlias, noUuid, bmHeld: held };
 }
 
 /**
@@ -271,6 +292,8 @@ export function changesOf(x, data, prep, forest, { bmSure = true, allowed = null
 }
 /** 그 VM 이 정말 없어졌다고 말할 수 있는가 — **그 VM 의** vCenter 를 다 읽었고, 그 수집이 모든 VM 의 식별값(instanceUuid)을 준 때만. */
 function vmSure(forest, prep, key, from) {
+  // Hyper-V VM 의 기록(hv:) — 그 등록을 지금 온전히 읽었을 때만 '없어졌다' 고 한다(호스트 한 대가 꺼진 것 · 등록부를 못 읽은 것을 삭제로 읽지 않는다 — hyperv/view.js hypervHoldIds)
+  if (key.startsWith('hv:')) return !!(from && forest.byId.get(from)) && prep.hvHeld?.(key) === false;
   const o = from && forest.byId.get(from); if (!o || o.state !== 'ok' || !prep.vcs.get(from)?.vms.length) return false;
   return !(key.startsWith('iu:') && prep.noUuid.has(from));
 }

@@ -128,7 +128,7 @@ const DeviceRow = React.memo(function DeviceRow({ r, vc, cols, extras, got, fail
   const bm = r.t === 'bm'; const s = runState(r, { faultsOn }); const parts = { mem: memParts(r.mem), disk: gbParts(r.disk) };
   const cell = ([k]) => {
     if (k === 'n') return <td key={k} className="nm" title={r.n}>{bm || !r.id ? r.n : <VmLink name={r.n} vcenterId={r.vc || vc} vmId={r.id} className="svp-a" />}</td>;
-    if (k === 't') return <td key={k}><span className="svp-kd"><Ic n={bm ? 'server2' : 'vm2'} w={1.8} />{bm ? (narrow ? '물리' : '물리 서버') : 'VM'}</span></td>;
+    if (k === 't') return <td key={k}><span className="svp-kd"><Ic n={bm ? 'server2' : 'vm2'} w={1.8} />{bm ? (narrow ? '물리' : '물리 서버') : r.hv && !narrow ? 'Hyper-V VM' : 'VM'}</span></td>;   // r.hv = Hyper-V VM(vCenter 의 VM 이 아니다 — 이름에 VM 상세 링크가 없다: r.id 가 빈 값)
     if (k === 'st') return <td key={k}><span className={`svp-dot${s.color ? '' : ' no'}`} style={s.color ? { background: s.color } : undefined} />{s.text}{s.bad ? <span className="rd"> {s.bad}</span> : null}</td>;
     if (k === 'cn') return <td key={k} className="cut" title={[r.cn, r.vn].filter(Boolean).join(' · ') || undefined}>{r.cn || r.vn || '—'}</td>;
     if (k === 'vcpu') return r.vcpu == null ? <No key={k} n /> : <td key={k} className="n" title={bm ? '물리 서버의 코어 수' : undefined}>{int(r.vcpu)}</td>;

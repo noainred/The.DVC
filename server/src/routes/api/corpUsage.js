@@ -129,6 +129,8 @@ export function registerCorpUsage(api) {
       const registry = (() => { try { return loadRegistry(); } catch { return []; } })();
       const remoteServers = (() => { try { return allRemoteServers(); } catch { return []; } })();
       const hostByKey = new Map((snap?.hosts || []).map((h) => [`${t(h.vcenterId)}|${t(h.name).toLowerCase()}`, h]));
+      // v3.133: Hyper-V 호스트의 지금 사용률(ESXi 의 vCenter 값과 같은 자리). 같은 키의 ESXi 호스트가 있으면 그쪽을 둔다(덮지 않는다).
+      try { const { hypervHostUsageMap } = await import('../../hyperv/view.js'); for (const [k, v] of hypervHostUsageMap()) if (!hostByKey.has(k)) hostByKey.set(k, v); } catch (e) { sourceErrors.push(`Hyper-V: ${String(e?.message || e).slice(0, 160)}`); }
       const s = loadBmUsageSettings();
       // 신선도: 수집 주기의 3배, 최소 30분 — 한두 주기 빠진 것은 '지금 값' 으로 본다(주기 숫자를 박지 않는다).
       const freshMs = freshOf(s.intervalMs);

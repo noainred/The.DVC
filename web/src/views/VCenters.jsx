@@ -9,6 +9,9 @@ import { pressable } from '../components/pressable.js';   // v3.10.19: 누르는
 import { Loading, ErrorBox, StateBadge, usageColor } from '../components/ui.jsx';
 // v2.596(감사 PERFWEB-04): 상세는 recharts 를 쓴다 — 목록 화면이 그 청크를 받지 않게 상세를 열 때만 받는다.
 const VCenterDetail = lazy(() => import('./VCenterDetail.jsx'));
+// Windows Hyper-V — vCenter 카드 격자 끝에 카드로 놓고, 상세는 같은 주소 틀(#/vcenters/hv:<등록 id>)로 연다. 상세는 열 때만 받는다.
+const HyperVDetail = lazy(() => import('./HyperVDetail.jsx'));
+import { hvState, hvMatches, hvRouteId, hvIdOfRoute, kindLabel, collectorText, agoShort, numText } from './hypervText.js';
 // v2.671: VM 이름 검색 결과를 누르면 여는 상세 — 목록 화면이 그 청크를 받지 않게 열 때만 받는다.
 const EntityDetail = lazy(() => import('../components/EntityDetail.jsx').then((m) => ({ default: m.EntityDetail })));
 import { vcCardState, storageBarInfo, staleSinceText } from './vcCardText.js';   // v2.915: 바로가기 칩(vcQuickDot)은 허브(PlatformHub)가 그린다
@@ -166,6 +169,9 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
   //   v2.759: 서버는 전용 DB 에서 바로 답한다(응답 캐시 60초) — 고정 60초. 업그레이드 직후 '준비 중' 인 vCenter 도 1분 안에 채워진다.
   //   ⚠ 주기를 상태에 따라 바꾸지 말 것 — usePolling 은 주기가 바뀌면 데이터를 비우고 다시 묻는다('준비 중' ↔ 주기 전환이 무한 재요청이 됐다).
   const backupP = usePolling(openId ? null : '/veeam/backup-counts', {}, 60_000);
+  // Hyper-V 등록 요약(카드용 — 서버 메모리 조회라 가볍다). 실패해도 vCenter 카드는 그대로 그린다(등록이 없는 설치본이 대부분이다).
+  //   상세를 연 동안은 멈춘다(상세가 자기 것을 읽는다).
+  const hvP = usePolling(openId ? null : '/hyperv', {}, 60_000);
   const backupBy = backupP.data?.byVc || null;
   // v2.763(V5-I1): 받은 값이 있는데 최근 갱신이 실패했다 — 칸은 그리되 '최근 갱신 실패' 표지(backupCell refreshError).
   const backupRefreshErr = backupP.data && backupP.error ? String(backupP.error) : '';
@@ -190,6 +196,9 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
   if (error && !data) return <ErrorBox message={error} />;
 
   const sites = data || [];
+  // 'hv:<id>' 는 Hyper-V 상세 — vCenter id 와 겹치지 않는 접두라 vCenter 목록에서 찾지 않는다(범위 밖 · 없는 id 는 상세가 404 를 말한다).
+  const hvOpenId = hvIdOfRoute(openId);
+  if (hvOpenId) return <Suspense fallback={<Loading />}><HyperVDetail id={hvOpenId} corpNameOf={(vcId) => vcNameOf(sites, vcId)} onBack={() => setOpenId(null)} /></Suspense>;
   const openSite = sites.find((s) => s.id === openId);
   // v2.915: 상세에 ‹ 이전 · 다음 › vCenter(목록 순서) — 브레드크럼 줄에서 법인을 옮겨 다닌다(시안 ⑤)
   // v2.926: key — 같은 페이지에서 해시로 **다른 vCenter 의 개체**로 건너뛰면 상세가 그대로 남아 옛 vCenter 의 개체 id(obj)로 새 목록을 찾다 '이 VM 이 없습니다' 가 떴다
@@ -205,6 +214,14 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
   const chipKeywords = keywordsOf(chipQuery);
   const byQuery = keywords.length === 0 ? inScope : inScope.filter((s) => vcMatches(s, keywords));
   const shown = filterChipSites(byQuery, chipQuery, vcSel);
+  // Hyper-V 카드 — 법인(vCenter)이 허브 범위 안인 등록만. 검색 글자는 이름 · 클러스터 · 법인 이름에서 찾고(hvMatches),
+  //   바로가기 찾기 글자는 vCenter 카드와 같은 뜻으로(글자에 맞거나, 고른 법인의 것이면 남는다 — filterChipSites).
+  const inScopeIds = new Set(inScope.map((x) => x.id));
+  const hvShown = (Array.isArray(hvP.data?.items) ? hvP.data.items : []).filter((h) => {
+    if (!inScopeIds.has(h.vcenterId)) return false;
+    const corp = vcNameOf(sites, h.vcenterId);
+    return hvMatches(h, keywords, corp) && (chipKeywords.length === 0 || vcSel.includes(h.vcenterId) || hvMatches(h, chipKeywords, corp));
+  });
   // v2.732(그룹 i3) vcCountMeta(연결됨 수 + 낡은 값)는 v2.915 부터 허브의 엔티티 탭이 서버 요약으로 말한다(이 파일의 export 는 테스트 · 다른 화면이 쓴다).
   // v3.19.0: 요약 3장(VM 백업 · VM 증가 · 스토리지 증가)과 그 합계 계산(다빈치/IRS 분류 · countableTotals · backupTotals · Bareos 합)은 걷어냈다 — 값은 Backup 현황 · VM 수량 추이 · 스토리지 증가 도구에 있다.
   const kpiScope = scopeLabel(scope, inScope);   // VM 이름 검색 제목의 범위 글자
@@ -217,12 +234,12 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
       <VmNameSearch term={vmSearchTerm(query)} sites={sites} scope={{ region: regSel, vcenterIds: vcSel }} scopeText={vmSearchScopeText(kpiScope)} />
 
       {/* v3.19.0: 빈 결과의 원인을 가른다 — 공용 검색(q)이 이미 0곳이면 이 안내, q 로는 남았는데 바로가기 찾기 글자가 지웠으면 아래 안내(엉뚱한 칸을 탓하지 않는다). */}
-      {keywords.length > 0 && byQuery.length === 0 && (
+      {keywords.length > 0 && byQuery.length === 0 && hvShown.length === 0 && (
         <div className="card" style={{ padding: '18px 16px', color: 'var(--text-dim)' }}>
           "{query}" 와 일치하는 vCenter가 없습니다 — vCenter 는 이름·id·도시·국가·리전·버전에서, VM 은 위 표에서 이름으로 찾습니다.
         </div>
       )}
-      {chipKeywords.length > 0 && shown.length === 0 && byQuery.length > 0 && (
+      {chipKeywords.length > 0 && shown.length === 0 && byQuery.length > 0 && hvShown.length === 0 && (
         <div className="card" style={{ padding: '18px 16px', color: 'var(--text-dim)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <span style={{ minWidth: 0 }}>찾는 글자 ‘{chipQuery.trim()}’ 에 맞는 법인이 없습니다 — 바로가기의 찾기 글자는 이름 · id · 도시 · 국가 · 리전 · 버전에서 찾습니다.</span>
           <button type="button" className="tab" style={{ flex: 'none', padding: '4px 10px', fontSize: 12 }} onClick={() => onChipQuery('')}>찾기 지우기</button>
@@ -288,6 +305,44 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
               <div className="vc-foot">
                 <span className="muted">v{s.version || '—'}{s.build ? ` · build ${s.build}` : ''}</span>
                 <span className="muted">{s.id} →</span>
+              </div>
+            </div>
+          );
+        })}
+        {/* Hyper-V 카드 — vCenter 카드와 같은 틀. 못 읽은 등록은 수량을 그리지 않고 이유를 말한다(0 이 아니다). */}
+        {hvShown.map((h) => {
+          const st = hvState(h);
+          const sm = h.summary || {};
+          const ago = agoShort(h.collectedAt);
+          return (
+            <div className="card vc-card" key={`hv:${h.id}`} data-hv-card={h.state} onClick={() => setOpenId(hvRouteId(h.id))}>
+              <div className="vc-head">
+                <div>
+                  <div className="vc-name">{h.name}</div>
+                  <div className="vc-loc">{kindLabel(h.kind)}{h.cluster && h.cluster.toLowerCase() !== String(h.name || '').toLowerCase() ? ` · ${h.cluster}` : ''} · 법인 {vcNameOf(sites, h.vcenterId)}</div>
+                </div>
+                <div className="flex gap" style={{ alignItems: 'center', flexShrink: 0 }}>
+                  <span className="badge blue">Hyper-V</span>
+                  <span className={`badge ${st.tone}`} style={{ whiteSpace: 'nowrap' }}>{st.label}</span>
+                </div>
+              </div>
+              {st.text && <div className="muted" style={{ fontSize: 12, margin: '6px 0', color: st.showMetrics ? 'var(--amber)' : undefined }}><BoldText text={st.text} /></div>}
+              {!st.showMetrics ? (
+                st.error ? <div className="diag-err-msg" style={{ fontSize: 12 }}>{st.error}</div> : null
+              ) : (
+                <>
+                  <div className="vc-counts">
+                    <div className="vc-count"><b>{numText(sm.hostsOk)}{sm.hostsFailed ? <small style={{ fontSize: 12, fontWeight: 400, color: 'var(--text-dim)' }}> / {sm.hosts}</small> : null}</b><span>호스트</span></div>
+                    <div className="vc-count"><b>{numText(sm.vms)}</b><span>VM ({numText(sm.vmsOn)} on)</span></div>
+                    <div className="vc-count"><b>{numText(sm.vcpu)}</b><span>vCPU</span></div>
+                  </div>
+                  <Bar label="CPU" pct={st.live ? (sm.cpuPct ?? null) : null} detail={sm.lp != null ? `논리 프로세서 ${sm.lp}` : undefined} />
+                  <Bar label="메모리" pct={st.live ? (sm.memPct ?? null) : null} detail={st.live ? fmtMem(sm.memUsedGB, sm.memTotalGB) : (sm.memTotalGB != null ? `전체 ${sm.memTotalGB} GB` : undefined)} />
+                </>
+              )}
+              <div className="vc-foot">
+                <span className="muted">{collectorText(h)}{ago ? ` · 수집 ${ago}` : ''}</span>
+                <span className="muted">상세 →</span>
               </div>
             </div>
           );

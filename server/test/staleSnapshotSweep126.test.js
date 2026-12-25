@@ -352,6 +352,7 @@ const TABLE = {
   'search/deepSearch.js': ['display', ''],
   'search/inventoryIndex.js': ['display', ''],
   'store.js': ['shared', '롤업 · 전력 적재(vcSkip)'],
+  'hyperv/view.js': ['own', 'v3.133 Hyper-V 수집값(vCenter 스냅샷이 아니다) — 지금 읽은 등록(isLiveState: ok · partial)의 호스트만 사용률을 싣고 낡은 등록 · 못 읽은 호스트는 싣지 않는다(법인별 서버 사용량에서 못 읽음)'],
   'svctree/forest.js': ['own', '호출자(routes/api/svcTree.js)가 넘긴 unread · hold 로 그 vCenter 의 사용률을 모름으로 두고 전체 합계에서 뺀다(nUnread 로 따로 센다)'],
   'svctree/links.js': ['shared', '데이터스토어의 사용률 · 접근 불가 표시는 공용 판정(unreadVcenterReasons)의 vCenter 이면 비운다 — 용량은 마지막으로 읽은 구성값으로 둔다'],
   'vcenter/vmExport.js': ['shared', '130 R5 — inventoryNotCurrent: 상태 invAt(읽은 시각 · 모르면 null) · invNotCurrent · 내보내기 메타'],
