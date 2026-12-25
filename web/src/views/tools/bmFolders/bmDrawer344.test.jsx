@@ -247,10 +247,13 @@ describe('DrawerSections — 추이', () => {
     expect(edge).toMatch(/<text x="538" y="106"[^>]*text-anchor="end">지금<\/text>/);
     expect(text(edge)).toContain('이 서버를 수집하는 엣지에서 받았습니다(구간 평균)');
     // 시안 B 눈금 — 넓은 폭에서도 가운데 하나(‘어제 18시 · 6시 · 지금’) · 로컬은 6시간마다
-    const day = Array.from({ length: 25 }, (_, i) => ({ ts: NOW - (24 - i) * HOUR, cpu: 30, mem: 60 }));
+    //   눈금 수는 '지금' 의 지역 시가 6 의 배수인지에 따라 달라진다(시가 6n+2 · 6n+3 이면 사이 눈금이 하나 더 — 시각에 따라 실패했다).
+    //   기준 시각을 실제 시각에서 **지역 시가 6 의 배수인 마지막 정시**로 떨어뜨려 고정한다(시안 ⑪ 의 ‘어제 18시 · 0시 · 6시 · 12시 · 지금’ 꼴)
+    let NOW6 = NOW; while (new Date(NOW6).getHours() % 6 !== 0) NOW6 -= HOUR;
+    const day = Array.from({ length: 25 }, (_, i) => ({ ts: NOW6 - (24 - i) * HOUR, cpu: 30, mem: 60 }));
     const ticksOf = (h, y) => (h.match(new RegExp(`<text x="[^"]*" y="${y}"`, 'g')) || []).length;
-    const e24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'edge', rows: day, why: '' }, err: '' } });
-    const l24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'local', rows: day, why: '' }, err: '' } });
+    const e24 = await sections({ now: NOW6, r: row(), trend: { d: { ok: true, hours: 24, via: 'edge', rows: day, why: '' }, err: '' } });
+    const l24 = await sections({ now: NOW6, r: row(), trend: { d: { ok: true, hours: 24, via: 'local', rows: day, why: '' }, err: '' } });
     expect(ticksOf(e24, 106)).toBe(3);
     expect(ticksOf(l24, 146)).toBe(5);
     expect(t).toContain('CPU 35%');
