@@ -10,6 +10,7 @@ import { useLatest } from '../../../hooks/useLatest.js';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
 import { Ic, FolderIc2 } from './icons.jsx';
 import { API, MAIN_HASH, idOf, int, ancestorsOf, pathOf, failText } from './svcTreeText.js';
+import { navTo } from './svcTreeSplit.js';
 import { focusTo, nameBox, nameMoved, nameStart, indexSettings, filterSettings, settingRows, tagsOf, countHidden, hiddenAbove, upName, whereLabel, hideText, removeText, changeLine, doneText, undoAgain, failToast, closedText, olderRev, nextRev, lagging, apart, shutToast, vcStateText, q, josa } from './svcSetText.js';
 import { AskDlg, MoveDlg, PickVmDlg } from './SetDialogs.jsx';
 import { AddDlg } from './AddDlg.jsx';
@@ -195,7 +196,8 @@ export function Settings({ onBack, title, nav, setNav }) {
   const nodeRef = useRef(''); nodeRef.current = nodeId;
 
   const oneRef = useRef(false); oneRef.current = one;
-  const onSelect = useCallback((id) => { setBad(null); setNav((c) => ({ ...c, sel: id })); if (oneRef.current) requestAnimationFrame(() => cardRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }, [setNav]);
+  // 고르기는 본 화면과 같은 규칙(navTo) — 여기서 고른 줄이 본 화면으로 돌아갔을 때의 고른 줄이다(서비스를 보다 왔어도 · 접혀 있으면 그 줄까지 편다)
+  const onSelect = useCallback((id) => { setBad(null); setNav((c) => navTo.row(c, id)); if (oneRef.current) requestAnimationFrame(() => cardRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }, [setNav]);
   const onToggle = useCallback((id) => setNav((c) => { const n = new Set(c.opened); if (n.has(id)) n.delete(id); else n.add(id); return { ...c, opened: n }; }), [setNav]);
   const openUp = (ids) => setNav((c) => ({ ...c, opened: new Set([...c.opened, ...ids]) }));
   const closeToast = useCallback(() => setToast(null), []);

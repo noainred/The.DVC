@@ -2,12 +2,13 @@
  * 아주 작은 훅 실행기(node 환경 · DOM 없음) — 부품이 여럿인 화면을 실제로 눌러 보고, 떠난 뒤(언마운트) 온 답이 어디로 가는지 시험한다. 레이아웃은 Chromium 몫이다.
  * 쓰는 법: `const H = await vi.hoisted(async () => (await import('<…>/test/_miniReact.js')).makeMini()); vi.mock('react', async (orig) => H.mockReact(await orig()));` 뒤에 화면을 import 한다.
  * key 가 바뀐 부품은 새로 만들어지고(상태를 버린다) fieldset disabled 안의 단추는 잠긴 것으로 본다.
+ * ref 는 보통 비어 있다. `H.setDom((type, props) => 대역)` 을 주면 ref 가 붙은 태그에 그 대역을 넣는다 — 스크롤 자리(scrollTop) · 칸의 폭처럼 화면을 읽고 쓰는 코드를 시험할 때(끝나면 `H.setDom(null)`).
  */
 const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 const isEl = (n) => !!n && typeof n === 'object' && '$$typeof' in n && 'props' in n;
 
 export function makeMini() {
-  let cur = null;
+  let cur = null; let dom = null;
   const slot = (init) => { const c = cur; const i = c.i; c.i += 1; if (!(i in c.slots)) c.slots[i] = init(); return [c, c.slots[i]]; };
   const schedule = (root) => { if (root.queued || root.dead) return; root.queued = true; queueMicrotask(() => { root.queued = false; render(root); }); };
   const hooks = {
@@ -28,7 +29,7 @@ export function makeMini() {
     if (!isEl(node)) return null; let { type } = node; const { props } = node; const at = `${path}/${node.key != null ? `k:${node.key}` : ''}`;
     if (type?.type) type = type.type;   // memo
     if (typeof type === 'symbol' || type?._context) return walk(root, props.children, at, locked);
-    if (typeof type === 'string') { const off = locked || (type === 'fieldset' && !!props.disabled); return { type, props, locked: off || !!props.disabled, kids: walk(root, props.children, `${at}<${type}>`, off) }; }
+    if (typeof type === 'string') { const off = locked || (type === 'fieldset' && !!props.disabled); const ref = node.ref ?? props.ref; if (dom && ref && typeof ref === 'object' && !ref.current) ref.current = dom(type, props); return { type, props, locked: off || !!props.disabled, kids: walk(root, props.children, `${at}<${type}>`, off) }; }
     const fn = type?.render ? (p) => type.render(p, node.ref ?? null) : type; const id = `${at}{${type.name || 'c'}}`;
     let c = root.at.get(id); if (!c || c.type !== type) { if (c) drop(c); c = { root, type, path: id, slots: [], i: 0, dead: false }; root.at.set(id, c); }
     root.seen.add(id); c.i = 0; const was = cur; cur = c; let out; try { out = fn(props); } finally { cur = was; } return walk(root, out, id, locked);
@@ -44,6 +45,7 @@ export function makeMini() {
     mount(el) { const root = { el, at: new Map(), seen: null, effects: [], out: null, renders: 0, queued: false, dead: false }; render(root); return root; },
     update(root, el) { root.el = el; render(root); },
     unmount(root) { root.dead = true; for (const c of root.at.values()) drop(c); root.at.clear(); },
+    setDom(fn) { dom = fn; },
   };
 }
 const flat = (n) => (n == null ? [] : Array.isArray(n) ? n.flatMap(flat) : typeof n === 'string' ? [n] : [n, ...flat(n.kids)]);

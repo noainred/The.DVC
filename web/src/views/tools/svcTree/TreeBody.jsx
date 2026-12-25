@@ -22,27 +22,70 @@ export function windowOf(tops, top, h, more = 16) {
   return [Math.max(0, idx(top) - more), Math.min(n, idx(top + h) + 1 + more)];
 }
 
-const NONE = Object.freeze([]); const FREE = Object.freeze([0, 0]);
+const NONE = Object.freeze([]); const FREE = Object.freeze([0, 0]); const PAD = 6;   // PAD = 목록의 위 여백(.svp-ls)
+/** 누르는 순간 붙은 머리 바로 아래에 보이던 첫 줄(머리가 아닌 것)의 순번 — 그 줄의 아래 끝이 위에 붙은 머리들 밑으로 나와 있다. 없으면 -1. */
+export function anchorOf({ items, tops, heights, top }) {
+  let cover = 0;
+  for (let i = 0; i < items.length; i += 1) { if (items[i].head) cover += HEIGHT.head; else if (PAD + tops[i] + heights[i] - top > cover) return i; }
+  return -1;
+}
 /**
- * 스크롤하는 목록 — items 의 줄마다 heights 의 높이. at = 고른 줄의 순번(없으면 -1) · keep 이 바뀌면 그 줄이 보이게 맞춘다(칸 안에서만 — 쪽은 움직이지 않는다) · scope 가 바뀌면 다른 목록이라 맨 위부터.
- *   pins = 늘 그리는 줄의 순번(오름차순 — 붙는 머리) · under(순번) = 그 줄을 가릴 수 있는 붙은 머리의 높이 [위, 아래](줄 자신이 붙는 머리면 null — 늘 보인다).
+ * 묶음 머리를 누른 뒤(글 · 화살표)의 스크롤 자리 — 옮길 까닭이 없으면 null. 머리는 늘 붙어 보이지만 그 묶음의 줄은 화면 밖일 수 있다(법인 쪽을 깊이 내려가 있을 때의 '서비스별' · 바닥에 붙은 '법인별').
+ *   ① 방금 폈다(open · was 아님): 그 묶음의 **첫 줄**이 온전히 보이지 않으면 머리가 제자리(위의 머리들 바로 아래)에 오게 — 편 것이 처음부터 보인다(그 자리에 우연히 온 가운데 줄이 아니라).
+ *   ② 펴 있던 묶음의 글을 눌렀다(open · was): 그 묶음의 줄이 한 줄도 보이지 않을 때만 ① 의 자리로 — 보고 있는 묶음의 머리를 눌렀다고 보던 자리를 잃지 않는다.
+ *   ③ 방금 접었다: 누르는 순간 보던 줄(before — anchorOf)이 남아 있으면 그 줄이 **같은 자리**에 있게(위의 묶음이 접혀 줄어든 만큼 뺀다), 사라졌으면(접은 묶음의 줄) 그 머리의 제자리로.
+ *   at = 머리의 순번(pins 의 하나) · top · h = 지금 스크롤 자리와 칸의 높이 · before = 누르는 순간의 { items, tops, heights, top }(접을 때만 쓴다 — 접으면 목록이 줄어 scrollTop 이 먼저 잘린다).
  */
-function List({ items, heights, at, keep, scope, label, step, empty, render, pins = NONE, under = null }) {
+export function jumpTop({ items, tops, heights, pins, at, open, was = false, top, h, before = null }) {
+  const nth = pins.indexOf(at); if (nth < 0) return null;
+  const stick = nth * HEIGHT.head; const y = PAD + tops[at] + heights[at] - HEIGHT.head; const want = nth ? Math.max(0, y - stick) : 0;   // y = 머리의 제자리(위 틈 아래)
+  const next = nth + 1 < pins.length; const low = top + h - (next ? HEIGHT.head : 0);   // low = 바닥에 붙는 머리의 위
+  if (!open) {
+    if (!before) return null; const a = anchorOf(before); if (a < 0) return null;
+    const key = before.items[a].key; const j = items.findIndex((x) => x.key === key); if (j < 0) return want;
+    const to = Math.max(0, tops[j] - before.tops[a] + before.top); return to === top ? null : to;
+  }
+  const from = y + HEIGHT.head; const end = PAD + tops[next ? pins[nth + 1] : heights.length];   // [from, end) = 그 묶음의 줄
+  if (!was) return y - top >= stick && from + Math.min(heights[at + 1] ?? 0, end - from) <= low ? null : want;
+  const seen = Math.min(end, low) - Math.max(from, top + stick + HEIGHT.head);
+  return seen >= Math.min(HEIGHT.row, end - from) ? null : want;
+}
+/**
+ * 스크롤하는 목록 — items 의 줄마다 heights 의 높이. at = 고른 줄의 순번(없으면 -1) · keep 이 바뀌면 그 줄이 보이게 맞춘다(칸 안에서만 — 쪽은 움직이지 않는다 · 고른 것이 머리면 그 묶음이 보이게) · scope 가 바뀌면 다른 목록이라 맨 위부터.
+ *   pins = 늘 그리는 줄의 순번(오름차순 — 붙는 머리) · under(순번) = 그 줄을 가릴 수 있는 붙은 머리의 높이 [위, 아래](줄 자신이 붙는 머리면 null — 늘 보인다).
+ *   jump = { at(머리의 순번), n(누를 때마다 다른 수), open, was(누르기 전에 펴 있었는가) } — n 이 바뀌면 그 머리의 묶음에 맞춘다(jumpTop) · pad = 붙은 머리가 가리는 높이 [위, 아래] — 줄의 단추가 초점을 받을 때 브라우저가 그만큼 비켜 맞춘다(--pt · --pb → css 의 scroll-margin).
+ *   스크롤 여백(scroll-padding)을 칸에 주지 않는다 — 붙은 머리 자신이 그 여백 안에 있어, 머리에 초점이 가기만 해도 목록이 움직인다(v3.139 점검).
+ */
+function List({ items, heights, at, keep, scope, label, step, empty, render, pins = NONE, under = null, jump = null, pad = null }) {
   const ref = useRef(null); const [win, setWin] = useState({ top: 0, h: 800 }); const big = items.length > WINDOW; const tops = useMemo(() => rowTops(heights), [heights]);
   const measure = useCallback(() => {
     const el = ref.current; if (!el || !big) return;
     // 새 값은 여기서 한 번만 만든다 — 갱신 함수 안에서 만들면, 스크롤(늦게 처리되는 갱신)이 밀려 있는 동안 펴기(먼저 처리되는 갱신)를 할 때 React 가 갱신을 처음부터 다시 셈할 때마다 다른 값이 되어 그리기 → 재기가 끝없이 되풀이된다(화면이 오류로 바뀐다)
     const next = { top: el.scrollTop, h: el.clientHeight }; setWin((w) => (Math.abs(w.top - next.top) < HEIGHT.row * 4 && w.h === next.h ? w : next));
   }, [big]);
-  useLayoutEffect(() => { measure(); });
   useEffect(() => { const el = ref.current; if (!el || typeof ResizeObserver === 'undefined') return undefined; const ro = new ResizeObserver(measure); ro.observe(el); return () => ro.disconnect(); }, [measure]);
-  const now = useRef(null); now.current = { at, tops, heights, under }; const was = useRef(scope);
+  const now = useRef(null); now.current = { at, items, tops, heights, under, pins, jump }; const was = useRef(scope); const jumped = useRef(jump?.n);
+  // 누르는 순간의 자리 — 묶음을 접으면 목록이 줄어 scrollTop 이 먼저 잘리므로, 보던 줄을 지키려면 누르기 전의 것을 적어 둔다(키보드로 누른 것도 click 으로 온다)
+  const before = useRef(null); const onPress = useCallback(() => { const el = ref.current; const n = now.current; if (el) before.current = { items: n.items, tops: n.tops, heights: n.heights, top: el.scrollTop }; }, []);
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return; if (was.current !== scope) { was.current = scope; el.scrollTop = 0; } const n = now.current; if (n.at < 0) return;
-    const hid = n.under ? n.under(n.at) : FREE; if (!hid) return;
-    const y = n.tops[n.at] + 6; const b = y + n.heights[n.at];   // 6 = 목록의 위 여백
+    const hid = n.under ? n.under(n.at) : FREE;
+    if (!hid) {   // 고른 것이 붙는 머리다 — 머리는 늘 보이지만, 펴 있는 그 묶음의 줄이 하나도 안 보이면 묶음으로(② 와 같은 규칙). 좁은 화면에서는 머리를 누르면 칸이 닫혀 jump 를 쓸 목록이 없다 — 다시 열 때 여기서 맞춘다
+      const to = n.items[n.at + 1] && !n.items[n.at + 1].head ? jumpTop({ items: n.items, tops: n.tops, heights: n.heights, pins: n.pins, at: n.at, open: true, was: true, top: el.scrollTop, h: el.clientHeight }) : null;
+      if (to != null) el.scrollTop = to; return;
+    }
+    const y = n.tops[n.at] + PAD; const b = y + n.heights[n.at];
     if (y < el.scrollTop + 4 + hid[0] || b > el.scrollTop + el.clientHeight - 4 - hid[1]) el.scrollTop = Math.max(0, y - el.clientHeight / 2);
   }, [keep, scope]);
+  const jn = jump?.n;
+  useLayoutEffect(() => {   // 처음 그릴 때(찾는 글을 지워 돌아온 때 포함)는 옮기지 않는다 — 누른 때만
+    const el = ref.current; const n = now.current; if (!el || !n.jump || jumped.current === n.jump.n) return; jumped.current = n.jump.n;
+    const to = jumpTop({ items: n.items, tops: n.tops, heights: n.heights, pins: n.pins, at: n.jump.at, open: n.jump.open, was: n.jump.was, top: el.scrollTop, h: el.clientHeight, before: before.current });
+    if (to != null) el.scrollTop = to;
+  }, [jn]);
+  // 보이는 구간은 그릴 때마다, **자리를 옮기는 위의 두 효과 뒤에** 잰다 — 옮긴 그 그리기 안에서 새 자리의 줄을 그린다(스크롤 이벤트를 기다리면 큰 목록이 한 프레임 빈다).
+  // 옮기는 곳마다 따로 재게 했더니 한 곳(다른 목록으로 바뀌어 맨 위로)이 빠져 있었다 — 순서 하나로 지킨다(이 효과를 위로 올리지 말 것 · 시험이 같은 그리기 안에서 재는지 본다)
+  useLayoutEffect(() => { measure(); });
   let body;
   if (big) {
     // 보이는 구간과 붙는 머리만 그리고, 그 사이는 같은 높이의 빈 칸으로 채운다 — 머리의 제자리가 그대로라 붙는 자리도 그대로다
@@ -51,7 +94,7 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
     for (const i of idx) { fill(i, tops[i] - tops[end]); body.push(render(items[i], i)); end = i + 1; } fill('end', tops[items.length] - tops[end]);
   } else body = items.map((x, i) => render(x, i));
   return (
-    <div ref={ref} className="svp-sc svp-ls" style={step ? { '--st': `${step}px` } : undefined} tabIndex={0} role="region" aria-label={label} onScroll={measure}>
+    <div ref={ref} className="svp-sc svp-ls" style={step || pad ? { ...(step ? { '--st': `${step}px` } : null), ...(pad ? { '--pt': `${pad[0]}px`, '--pb': `${pad[1]}px` } : null) } : undefined} tabIndex={0} role="region" aria-label={label} onScroll={measure} onClickCapture={onPress}>
       <div>{body}{items.length ? null : <div className="svp-no">{empty}</div>}</div>
     </div>
   );
@@ -65,7 +108,7 @@ const TreeRow = React.memo(function TreeRow({ r, sel, view, off, onSelect, onTog
   return (
     <div className="svp-ln">
       <i className="g0" aria-hidden="true" />{Array.from({ length: n.d }, (_, i) => <i key={i} aria-hidden="true" />)}
-      <div className={`svp-r${cp ? ' cpr' : ''}${sel ? ' sel' : ''}`} onClick={() => onSelect(n.id)}>
+      <div className={`svp-r${cp ? ' cpr' : ''}${sel ? ' sel' : ''}`} title={rowTitle(n, view)} onClick={() => onSelect(n.id)}>
         {r.kids > 0 ? <button type="button" className="tw" aria-label={`${n.n} ${r.open ? '접기' : '펴기'}`} aria-expanded={r.open} onClick={(e) => { e.stopPropagation(); onToggle(n.id); }}><Ic n={r.open ? 'chev' : 'chevR'} s={12} w={2.4} /></button> : <span className="tw" />}
         {cp ? <span className="svp-sq" aria-hidden="true" style={{ background: n.color }} /> : <span className="svp-fo"><Ic n={n.root ? 'net' : 'folderL'} w={1.8} /></span>}
         <button type="button" className="nm" aria-current={sel ? 'true' : undefined} title={rowTitle(n, view)}>{n.n}{n.dc ? <span className="u">{n.dc}</span> : null}{n.lv ? <span className="svp-vh"> · {n.lv}단계</span> : null}</button>
@@ -79,7 +122,7 @@ const SvcRow = React.memo(function SvcRow({ r, sel, word, one, view, off, onSvc 
   return (
     <div className="svp-ln">
       <i className="g0" aria-hidden="true" />
-      <div className={`svp-r sv${sel ? ' sel' : ''}`} onClick={() => onSvc(r.id)}>
+      <div className={`svp-r sv${sel ? ' sel' : ''}`} title={r.n} onClick={() => onSvc(r.id)}>
         <span className="svp-sq" aria-hidden="true" style={{ background: r.color }} />
         <button type="button" className="nm" aria-current={sel ? 'true' : undefined} title={r.n}>{r.n}</button>
         {r.off && r.lost ? <span className="w" title={r.lost}>{r.lost}</span> : null}
@@ -93,7 +136,7 @@ const SvcRow = React.memo(function SvcRow({ r, sel, word, one, view, off, onSvc 
 function HeadRow({ h, nth, open, sel, onHead, onFold }) {
   return (
     <div className={`svp-ln gh g${nth}`}>
-      <div className={`svp-r gh${sel ? ' sel' : ''}`} onClick={() => onHead(h.id)}>
+      <div className={`svp-r gh${sel ? ' sel' : ''}`} title={h.title} onClick={() => onHead(h.id)}>
         <button type="button" className="tw" aria-label={`${h.name} ${open ? '접기' : '펴기'}`} aria-expanded={open} onClick={(e) => { e.stopPropagation(); onFold(h.id); }}><Ic n={open ? 'chev' : 'chevR'} s={12} w={2.4} /></button>
         <span className="svp-gi"><Ic n={h.icon} s={15} w={1.8} /></span>
         <button type="button" className="nm" aria-current={sel ? 'true' : undefined} title={h.title}>{h.name}</button>
@@ -103,8 +146,6 @@ function HeadRow({ h, nth, open, sel, onHead, onFold }) {
   );
 }
 
-/** 묶음이 비었을 때 그 머리 아래에 적는 글. */
-export const GROUP_EMPTY = Object.freeze({ svc: '이름이 같은 폴더를 모을 서비스가 없습니다', corp: '아직 가져온 폴더가 없습니다' });
 /**
  * 한 트리에 그릴 줄 — 머리(head) · 서비스 줄(svc) · 트리 줄(row) · 빈 글(note). heads = groupHeads() · open = 편 묶음의 id 들 · rows = visibleRows.
  *   key 는 고른 줄을 가리키는 열쇠(pickKey)와 같은 꼴이다. pins = 머리의 순번(늘 그린다).
@@ -114,17 +155,22 @@ export function navItems({ heads, open, svcs, rows }) {
   for (const h of heads) {
     const on = open.includes(h.id); pins.push(items.length); items.push({ key: `h:${h.id}`, head: h, open: on, nth: pins.length }); heights.push(HEIGHT.head + (pins.length > 1 ? HEIGHT.gap : 0)); if (!on) continue;
     const list = h.id === 'svc' ? (svcs?.rows || []).map((r) => ({ key: `s:${r.id}`, svc: r })) : rows.map((r) => ({ key: `n:${r.n.id}`, row: r }));
-    if (list.length) for (const x of list) { items.push(x); heights.push(HEIGHT.row); } else { items.push({ key: `e:${h.id}`, note: GROUP_EMPTY[h.id] }); heights.push(HEIGHT.note); }
+    if (list.length) for (const x of list) { items.push(x); heights.push(HEIGHT.row); } else { items.push({ key: `e:${h.id}`, note: h.empty }); heights.push(HEIGHT.note); }
   }
   return { items, heights, pins };
 }
-/** 한 트리 — 서비스별 · 법인별 묶음. pick = 고른 줄의 열쇠(svcTreeSplit.js pickKey). */
-export function NavTree({ heads, open, svcs, rows, pick, view, off, scope, keep, onHead, onFold, onSvc, onSelect, onToggle }) {
+/** 줄(순번 i)을 가릴 수 있는 붙은 머리의 높이 [위, 아래] — 그 위의 머리들은 위에, 그 아래의 머리는 바닥에 붙는다. */
+export const underOf = (pins, i) => [pins.filter((p) => p < i).length * HEIGHT.head, pins.some((p) => p > i) ? HEIGHT.head : 0];
+/** 한 트리 — 서비스별 · 법인별 묶음. pick = 고른 줄의 열쇠(svcTreeSplit.js pickKey) · jump = { id(누른 머리), n, was(누르기 전에 펴 있었는가) } — 머리를 누를 때마다 스크롤을 맞춘다(jumpTop). */
+export function NavTree({ heads, open, svcs, rows, pick, view, off, scope, keep, jump = null, onHead, onFold, onSvc, onSelect, onToggle }) {
   const { items, heights, pins } = useMemo(() => navItems({ heads, open, svcs, rows }), [heads, open, svcs, rows]); const depth = useMemo(() => rows.reduce((m, r) => Math.max(m, r.n.d), 0), [rows]);
   // 고른 줄을 가릴 수 있는 것 — 그 위의 머리들(위에 붙는다)과 그 아래의 머리(바닥에 붙는다)
-  const under = useCallback((i) => (items[i].head ? null : [pins.filter((p) => p < i).length * HEIGHT.head, pins.some((p) => p > i) ? HEIGHT.head : 0]), [items, pins]);
+  const under = useCallback((i) => (items[i].head ? null : underOf(pins, i)), [items, pins]);
+  // 누른 머리(jump.id)의 순번과 지금 펴 있는지 · 붙은 머리가 줄을 가리는 높이(머리 둘이 다 위에 붙었을 때 · 둘째가 바닥에 붙었을 때 — 초점 테두리 몫 4px 더)
+  const to = useMemo(() => (jump?.id ? { at: items.findIndex((x) => x.key === `h:${jump.id}`), n: jump.n, open: open.includes(jump.id), was: !!jump.was } : null), [jump, items, open]);
+  const pad = useMemo(() => [pins.length * HEIGHT.head + 4, pins.length > 1 ? HEIGHT.head + 4 : 0], [pins]);
   return (
-    <List items={items} heights={heights} pins={pins} under={under} at={items.findIndex((x) => x.key === pick)} keep={keep} scope={scope} label="탐색" step={stepOf(depth)} empty="" render={(x) => (
+    <List items={items} heights={heights} pins={pins} under={under} jump={to} pad={pad} at={items.findIndex((x) => x.key === pick)} keep={keep} scope={scope} label="탐색" step={stepOf(depth)} empty="" render={(x) => (
       x.head ? <HeadRow key={x.key} h={x.head} nth={x.nth} open={x.open} sel={x.key === pick} onHead={onHead} onFold={onFold} />
         : x.svc ? <SvcRow key={x.key} r={x.svc} sel={x.key === pick} word={svcs.word} one={!!svcs.cur} view={view} off={off} onSvc={onSvc} />
           : x.row ? <TreeRow key={x.key} r={x.row} sel={x.key === pick} view={view} off={off} onSelect={onSelect} onToggle={onToggle} />

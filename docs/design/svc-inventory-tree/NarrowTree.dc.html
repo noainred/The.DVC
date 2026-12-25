@@ -93,7 +93,9 @@ input{font-family:inherit}
 .r .pl.pt{border-style:dashed;border-color:#8b9bb4}
 .r .ds{flex:none;padding:0 2px;color:#9fb0c9;font-size:12.5px;font-weight:400}
 .r .co{flex:none;color:#8b9bb4;font-size:12px;font-weight:400}
-.r .cx{flex:none;color:#8b9bb4;font-size:12px;font-weight:400;padding-right:2px}
+/* 머리 오른쪽의 옅은 글 — 한 법인만 볼 때는 법인 이름이라 길 수 있다: 이 글이 줄어들고(말줄임) 머리의 이름은 줄지 않는다(전체 이름은 줄의 마우스 글) */
+.r .cx{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#8b9bb4;font-size:12px;font-weight:400;padding-right:2px}
+.r.gh .nm{flex:none}
 /* 묶음 머리 — 굵은 글 · 선 아이콘 · 오른쪽 옅은 글. 스크롤해도 위에 붙는다(둘째 머리는 아래로 벗어나면 바닥에 붙는다) */
 .ln.gh{position:sticky;z-index:2;background:#0e1524}
 /* 붙는 자리는 스크롤 칸의 안쪽 여백(6px)을 뺀 곳이 기준이라, 여백만큼 당겨 칸 가장자리에 붙인다(그러지 않으면 여백 틈으로 지나가는 줄이 비친다) */
@@ -108,7 +110,7 @@ input{font-family:inherit}
 .mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
 /* 상태 그림 판 */
 .stg{display:grid;grid-template-columns:repeat(5,338px);gap:26px 32px;align-items:start}
-.stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:80px;margin-bottom:8px}
+.stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:98px;margin-bottom:8px}
 .stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
 .stc em{font-style:normal;color:#f9a8d4}
 </style>

@@ -171,11 +171,12 @@ function still(refName, left) { const P = split(noSeg(R[refName].body)); return 
 function foundLeft() {   // 찾는 중 — 찾은 줄은 컨펌된 시안 그대로, 머리 글과 수의 모양(알약)만 바뀐다
   let l = split(R.SplitFind.body).left; const was = '지우면 폴더 구조로 돌아갑니다'; if (!l.includes(was) || !l.includes('class="ct"')) throw new Error('찾는 중 시안의 왼쪽 칸이 예상과 다르다');
   const wide = 'class="pane" style="flex: 0 0 320px"'; if (!l.includes(wide)) throw new Error('찾는 중 시안의 칸 폭이 예상과 다르다');
-  return l.replace(wide, `class="pane" style="flex: 0 0 ${PANE_W}px"`).replace(was, '지우면 트리로 돌아갑니다').replace(/<span class="ct">([^<]+)<\/span>/g, '<span class="pl">$1</span>');
+  const gt = '<div style="padding: 9px 10px 4px; font-size: 11.5px; color: #8b9bb4; font-weight: '; if (l.split(gt).length < 3) throw new Error('찾는 중 시안의 묶음 제목이 예상과 다르다');   // 묶음 제목의 높이를 정해 둔다(30px — 지금 화면의 .svp-gt 와 같다. 글꼴에 따라 달라지지 않게)
+  return l.replace(wide, `class="pane" style="flex: 0 0 ${PANE_W}px"`).replace(was, '지우면 트리로 돌아갑니다').replace(/<span class="ct">([^<]+)<\/span>/g, '<span class="pl">$1</span>').split(gt).join('<div style="box-sizing: border-box; height: 30px; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: ');
 }
 function narrowTree() { const b = noSeg(R.SplitNarrowTree.body); const P = split(b, false); return { body: P.pre + staticLeft(ST.folder, {}, 'narrow') + P.post, script: EMPTY }; }
 
-/* 상태 그림 — 트리 칸만 열 가지 */
+/* 상태 그림 — 트리 칸만 열한 가지 */
 function statesBoard() {
   const panel = (no, title, text, pane) => `<div><div class="stc"><b>${no} ${title}</b>${text}</div>${pane}</div>`;
   const P = (st, cfg, data) => staticLeft(st, cfg, 'panel', data);
@@ -187,7 +188,7 @@ function statesBoard() {
   // ⑧ 찾는 중 — 서비스도 찾는다(제안)
   const mk = (t) => t.replace(/media/i, (m) => `<mark style="background: rgba(252,211,77,.28); color: inherit; border-radius: 3px">${m}</mark>`);
   const fr = (icon, name, path, pill, sel) => `<div class="r${sel ? ' sel' : ''}" style="height: 46px; padding-left: 10px; gap: 9px"><span class="fo">${icon}</span><span class="nm" style="line-height: 1.3"><span style="display: block; overflow: hidden; text-overflow: ellipsis">${mk(name)}</span><span style="display: block; font-size: 11.5px; color: #8b9bb4; font-weight: 400; overflow: hidden; text-overflow: ellipsis">${path}</span></span>${pill ? `<span class="pl">${pill}</span>` : ''}</div>`;
-  const gt = (t, dim) => `<div style="padding: 9px 10px 4px; font-size: 11.5px; color: #8b9bb4; font-weight: ${dim ? 400 : 600}">${t}</div>`;
+  const gt = (t, dim) => `<div style="box-sizing: border-box; height: 30px; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: ${dim ? 400 : 600}">${t}</div>`;   // 높이 30px — 지금 화면의 묶음 제목(.svp-gt)과 같다(글꼴에 따라 달라지지 않게)
   const mediaAt = (corp) => String(DATA.corps.find((c) => c.n === corp).ch.find((f) => f.n === '60.Media').vm);
   const found = `<div class="pane" style="height: 468px"><div class="ph"><span style="flex: 1 1 auto">찾은 것 6</span><span style="font-weight: 400; color: #8b9bb4">지우면 트리로 돌아갑니다</span></div><div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">`
     + gt('서비스 1') + fr(IC.I_LAYERS.replace('width="15" height="15"', 'width="14" height="14"'), '60.Media', '서비스 · 법인 2곳의 이름이 같은 폴더', '79', true)
@@ -202,20 +203,26 @@ function statesBoard() {
   const none = P({ sel: 'C', open: { S: true, C: true } }, { flat: true }, { corps: [], svcs: [], corpSvcs: {}, nCorp: 0 }); const g2 = '<div class="ln gh g2">'; const tail = '\n</div>\n</div>';
   if (none.split(g2).length !== 2 || !none.endsWith(tail)) throw new Error('빈 상태의 틀이 예상과 다르다');
   const en = (t) => `<div class="en">${t}</div>\n`; const blank = none.slice(0, -tail.length).replace(g2, en('이름이 같은 폴더를 모을 서비스가 없습니다') + g2) + '\n' + en('아직 가져온 폴더가 없습니다').trimEnd() + tail;
+  // ⑪ 서비스를 아직 알 수 없을 때 — 서비스는 vCenter 의 1단계 폴더에서 나온다. 하나도 없는데 값을 받지 못한 vCenter 가 있으면 ‘0개 · 없습니다’ 가 아니라 ‘—’ 와 까닭이다
+  const lostCorp = (n, color) => ({ n, color, kind: 'corp', off: true, warn: '읽지 못함', vm: 0, bm: 0, ch: [{ n: 'vcenter-' + n.split(' ')[0].toLowerCase() + '-01', kind: 'vc', off: true, warn: '읽지 못함', vm: 0, bm: 0 }] });
+  const unk0 = P({ sel: 'C', open: { S: true, C: true } }, {}, { corps: [lostCorp('KR-Central 법인', '#3b82f6'), lostCorp('EU-West 법인', '#0d9488')], svcs: [], corpSvcs: {}, nCorp: 2 });
+  if (unk0.split('>0개<').length !== 2 || unk0.split(g2).length !== 2) throw new Error('서비스를 알 수 없는 상태의 틀이 예상과 다르다');
+  const unk = unk0.replace('>0개<', '>—<').replace('title="이름이 같은 폴더를 모은 서비스"', 'title="서비스를 알 수 없습니다 — vCenter 읽지 못함"').replace(g2, en('서비스를 알 수 없습니다 — vCenter 읽지 못함') + g2);
   const cells = [
     panel('①', '처음 들어온 모습', '‘법인별’ 은 펴고 ‘서비스별’ 은 접어 둡니다. ‘법인별’ 머리를 고른 것으로 시작해 오른쪽에 전체 요약이 나옵니다(지금 처음 화면과 같은 내용).', P(ST.first)),
     panel('②', '‘서비스별’ 을 펴고 서비스를 고름', '‘서비스별’ 아래는 지금의 서비스 목록 그대로(이름 · ‘법인 N’ · 수). 고른 줄은 지금처럼 파란 테두리, 알약도 파랗게.', P(ST.svc)),
     panel('③', '둘 다 접은 모습', '머리의 화살표는 접기 · 펴기만 합니다. 머리 글을 누르면 그 묶음의 전체 보기가 오른쪽에 나오고, 접혀 있었으면 펴집니다.', P({ sel: 'C', open: { S: false, C: false } })),
-    panel('④', '길게 내려 본 모습', '머리 두 줄은 스크롤해도 위에 붙어 있습니다. 붙은 머리를 누르면 그 묶음의 전체 보기로 갑니다(지금의 ‘법인별 | 서비스별’ 단추가 하던 일).', stuck),
+    panel('④', '길게 내려 본 모습', '머리 두 줄은 스크롤해도 위에 붙어 있습니다. 붙은 머리를 누르면 그 묶음의 전체 보기로 가고(지금의 ‘법인별 | 서비스별’ 단추가 하던 일), 묶음의 줄이 화면 밖이면 첫 줄로 스크롤합니다. 접어도 보던 줄은 제자리입니다.', stuck),
     panel('⑤', '법인 고르기로 한 법인만 볼 때', '지금처럼 그 법인 것만 남습니다 — ‘서비스별’ 은 그 법인의 서비스(‘법인 N’ 글 없음), ‘법인별’ 은 그 법인의 vCenter · 폴더. 머리 오른쪽에 법인 이름.', P({ sel: 'C', open: { S: true, C: true, 'C/vcenter-kr-central-01': true } }, { corp: 'KR-Central 법인' })),
     panel('⑥', '보기 = ‘물리 서버만’', '지금처럼 수가 물리 서버 수로 바뀌고 칸 머리의 오른쪽 글이 ‘물리 서버’ 가 됩니다. 알약 모양은 같습니다.', P({ sel: 'C', open: { S: true, C: true } }, { view: 'bm' })),
     panel('⑦', '읽지 못한 곳 · 일부만 읽은 수', '읽지 못한 줄은 알약 없이 ‘—’ 와 노란 글(지금과 같음). 일부만 읽은 서비스의 수(지금은 점선 밑줄)는 점선 알약. <em>법인 네 곳만 추린 그림입니다.</em>', P({ sel: 'C/AP-Northeast 법인', open: { S: true, C: true, 'C/AP-Northeast 법인': true } }, {}, d7)),
     panel('⑧', '찾는 중 — 맨 위에 ‘서비스’ 묶음', '찾은 것이 트리 자리에 나옵니다(지금과 같음). 지금은 폴더 · 장비만 찾습니다 — 서비스 이름도 함께 찾습니다(‘media’ 를 찾은 예).', found),
-    panel('⑨', '법인 묶음이 없을 때', '법인 목록을 읽지 못했거나 법인을 정하지 않은 포탈은 지금처럼 vCenter 가 맨 위 줄입니다. 둘째 머리는 ‘vCenter별’, 서비스의 ‘있는 곳’ 도 vCenter 로 셉니다.', P({ sel: 'C', open: { S: true, C: true, 'C/vcenter-kr-central-01': true } }, { flat: true }, d9)),
+    panel('⑨', '법인 묶음이 없을 때', '법인 목록을 읽지 못했거나 정하지 않았으면 vCenter 가 맨 위 줄입니다 — 둘째 머리는 ‘vCenter별’, 서비스의 ‘있는 곳’ 도 vCenter 수. 법인이 하나뿐인 포탈도 머리는 ‘vCenter별’ 입니다(서비스 줄은 지금처럼 ‘법인 1’).', P({ sel: 'C', open: { S: true, C: true, 'C/vcenter-kr-central-01': true } }, { flat: true }, d9)),
     panel('⑩', '가져온 것이 아직 없을 때', '머리는 그대로 두고 그 아래에 지금 화면의 빈 글을 적습니다. 수는 읽어서 0 인 것이라 ‘0개’ · ‘0곳’ 입니다. <em>둘 다 편 그림입니다(처음에는 ‘서비스별’ 이 접혀 있습니다).</em>', blank),
+    panel('⑪', '서비스를 알 수 없을 때', '서비스가 하나도 없는데 값을 받지 못한 vCenter 가 있으면 ‘0개’ 가 아니라 ‘—’ 와 까닭(읽지 못함 · 첫 수집 전 · 수집 꺼짐 …)을 적습니다. 오른쪽 칸도 같은 말을 합니다. <em>둘 다 편 그림입니다.</em>', unk),
   ];
   const body = `<div style="box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: ${WRAP_FONT}; font-size: 14px; -webkit-font-smoothing: antialiased; padding: 24px 20px 28px">
-<h1 style="margin: 0 0 4px; font-size: 19px; font-weight: 700; letter-spacing: -.015em">왼쪽 트리 — 상태 열 가지</h1>
+<h1 style="margin: 0 0 4px; font-size: 19px; font-weight: 700; letter-spacing: -.015em">왼쪽 트리 — 상태 열한 가지</h1>
 <div style="font-size: 12.5px; color: #9fb0c9; margin-bottom: 18px">트리 칸(폭 ${PANE_W}px)만 그렸습니다 · 이름과 수는 예시 · <span style="color: #f9a8d4">분홍 글 = 시안 주석(구현하지 않음)</span></div>
 <div class="stg">${cells.join('\n')}</div>
 </div>`;
@@ -227,7 +234,7 @@ export const BOARDS = [
   { file: 'MainFirst.dc.html', title: '한 트리 — 처음 들어온 화면 (1440 · 눌러 보기)', w: 1440, h: 900, live: true, make: () => live('SplitAll', ST.first) },
   { file: 'MainSvc.dc.html', title: '한 트리 — 서비스를 고른 화면 (1440 · 눌러 보기)', w: 1440, h: 900, live: true, make: () => live('SplitSvc', ST.svc) },
   { file: 'MainFind.dc.html', title: '한 트리 — 찾는 중 (1440)', w: 1440, h: 900, make: () => still('SplitFind', foundLeft()) },
-  { file: 'States.dc.html', title: '한 트리 — 왼쪽 트리 상태 열 가지', w: 1860, h: 1260, make: statesBoard },
+  { file: 'States.dc.html', title: '한 트리 — 왼쪽 트리 상태 열한 가지', w: 1860, h: 1900, make: statesBoard },
   { file: 'Narrow.dc.html', title: '한 트리 400px — 트리 칸을 접은 화면', w: 400, h: 816, make: () => ({ body: noSeg(R.SplitNarrow.body), script: EMPTY }) },
   { file: 'NarrowTree.dc.html', title: '한 트리 400px — 트리 칸을 편 화면', w: 400, h: 816, make: narrowTree },
 ];
