@@ -14,8 +14,10 @@
  *  ① **기록이 없는 연결은 그리지 않는다** — '정상' 으로 칠하지 않는다. 경로 자체에 기록이 하나도 없으면 그 경로는
  *     `none`(회색)이다. 이 계측은 전부 인메모리라 **중앙 재시작 직후에는 전부 none** 이고, 화면이 `since` 로 밝힌다.
  *  ② 마지막 실패가 마지막 성공보다 **뒤**면 `fail`. 앞이면 이미 회복된 과거 기록이다(v2.570 거부 순서 규약).
- *  ③ 낡음 경계 = `max(그 연결의 관측 간격 × STALE_FACTOR, STALE_MIN_MS)`. 숫자를 박으면 주기가 긴 경로
- *     (스토리지 1시간·용량 보고)가 영원히 낡음이 된다(v2.584 통신 지도와 같은 판단).
+ *  ③ 낡음 경계 = `max(그 경로의 **선언 주기** × STALE_FACTOR, STALE_MIN_MS)` — 주기는 `cadence.js` 표 하나가 갖는다(중앙 설정이 정하는 주기는
+ *     `p.settingPeriod` 로 받는다). 한 번만 온 연결도 이 경계로 판정한다. **주기를 선언하지 않은 경로는 `skip`(판정 안 함)** 이다 — 정상에도
+ *     낡음에도 넣지 않고 따로 센다. 예전에는 관측 간격으로 판정해, 간격을 모르는(한 번만 온) 연결이 10분 뒤 전부 '낡음' 으로 쌓였다(사용자 결정 2026-12-25).
+ *     ⚠ 실패(②)는 주기와 무관하다 — 판정 안 함이 실패를 숨기지 않는다.
  *  ④ 이름을 증명하지 못한 기록(공유 토큰 pull · 거부된 push)은 `unverified` 를 싣는다 — 화면이 그 사실을 말한다.
  *  ⑤ 등록부에 없는 이름도 노드를 만든다(`registered:false`). 지우면 '누가 보냈는지 모르는 요청' 이 사라진다.
  *
@@ -24,6 +26,7 @@
  */
 
 import { PULL_UNAUTH_KEY } from '../central/pullStats.js';
+import { cadenceKind, periodFor } from './cadence.js';
 
 /**
  * v2.600 WEB2600-04: 인증에 실패한 요청을 모은 **집계 칸**(`PULL_UNAUTH_KEY`, v2.589·v2.599)의 내부 id.
@@ -59,6 +62,22 @@ export const CATS = Object.freeze([
   { id: 'ops', label: '운영 작업', test: /^central:\/(capture-(jobs|result)|rma-(poll|result|credential)|log-quer(ies|y-result)|edge-log-(jobs|result)|result|vm-clone-(sync|report)|veeam-run-(ops|result)|bareos-(config|ops|op-result)|onefs-(ops|op-result)|pwrotate-(ops|start|result))$|^collector:\/edge-log$/ },
   { id: 'reg', label: '등록·설정', test: /^central:\/(register-collector|agent-config|health-probe)$|^collector:\/(token-check|upgrade|set-password|central-token)$/ },
 ]);
+
+/**
+ * 관제판(‘수집 흐름 관제’ — 시안 `docs/design/collect-flow-live/`)의 묶음 여섯. 데이터 종류(CATS)를 접은 것이고 새 분류가 아니다 —
+ *   종류가 늘면 여기에도 넣어야 한다(시험이 대조한다). 분류되지 않은 경로(`other`)는 마지막 묶음에 두고 그 수를 함께 밝힌다(버리지 않는다).
+ */
+export const BOARD_GROUPS = Object.freeze([
+  { id: 'vc', name: 'vCenter 인벤토리', short: 'vCenter', cats: Object.freeze(['inv']) },
+  { id: 'server', name: '서버 · GPU · 전력', short: '서버', cats: Object.freeze(['idrac', 'gpu', 'power']) },
+  { id: 'storage', name: '스토리지', short: '스토리지', cats: Object.freeze(['storage']) },
+  { id: 'switch', name: 'SAN · 네트워크 스위치', short: '스위치', cats: Object.freeze(['san']) },
+  { id: 'ops', name: '운영 작업 · Veeam 백업', short: '운영', cats: Object.freeze(['ops', 'backup']) },
+  { id: 'watch', name: '감시 · 사용자 · 등록', short: '감시', cats: Object.freeze(['watch', 'users', 'reg', 'other']) },
+]);
+const GROUP_OF_CAT = new Map(BOARD_GROUPS.flatMap((g) => g.cats.map((c) => [c, g.id])));
+/** 종류 → 묶음 id. 모르는 종류는 마지막 묶음(‘분류 안 됨’ 과 같은 자리). */
+export function groupOfCat(cat) { return GROUP_OF_CAT.get(cat) || BOARD_GROUPS[BOARD_GROUPS.length - 1].id; }
 
 /**
  * 방향 — 조치가 다른 것만 나눈다.
@@ -98,12 +117,25 @@ export function baseOf(url) {
   try { const u = new URL(t(url)); return `${u.origin}${u.pathname.replace(/\/+$/, '')}`; } catch { return ''; }
 }
 
-/** 한 연결의 상태(규칙 ①~③). okAt/failAt 이 둘 다 없으면 null(연결 없음). */
-export function linkState({ okAt = 0, failAt = 0, intervalMs = null, now = Date.now() } = {}) {
+/** 선언 주기 → 낡음 한도(ms). 주기가 없으면 null(판정하지 않는다). */
+export function boundOf(periodMs) {
+  return typeof periodMs === 'number' && Number.isFinite(periodMs) && periodMs > 0 ? Math.max(periodMs * STALE_FACTOR, STALE_MIN_MS) : null;
+}
+
+/** 상태의 심각도 순(앞이 나쁘다) — 묶음의 색 · 카드의 '나쁜 순' 이 이 순서를 쓴다. */
+export const LINK_STATES = Object.freeze(['fail', 'stale', 'ok', 'skip']);
+
+/** 한 연결의 상태(규칙 ①~③). okAt/failAt 이 둘 다 없으면 null(연결 없음). boundMs 가 없으면 낡음을 묻지 않는다('skip' — 판정 안 함). */
+export function linkState({ okAt = 0, failAt = 0, boundMs = null, now = Date.now() } = {}) {
   if (!okAt && !failAt) return null;
   if (failAt > okAt) return 'fail';
-  const bound = Math.max(STALE_MIN_MS, intervalMs ? intervalMs * STALE_FACTOR : 0);
-  return now - okAt > bound ? 'stale' : 'ok';
+  if (!(boundMs > 0)) return 'skip';
+  return now - okAt > boundMs ? 'stale' : 'ok';
+}
+/** 상태별 수에서 묶음 하나의 상태(가장 나쁜 것) — 셀 것이 없으면 'none'. */
+export function worstOf(s = {}) {
+  for (const k of LINK_STATES) if (s[k] > 0) return k;
+  return 'none';
 }
 
 /**
@@ -111,8 +143,10 @@ export function linkState({ okAt = 0, failAt = 0, intervalMs = null, now = Date.
  * @param p.collectors 수집 서버 등록부
  * @param p.ingest    getIngestStats()   (엣지 → 중앙 POST 성공)
  * @param p.pulls     pullStats()        (엣지 → 중앙 GET)
+ * @param p.registryUnreadable 등록부를 못 읽었는가 — 그때는 '등록 안 됨' 을 알 수 없어 중앙 당김을 선언대로 판정한다
  * @param p.rejects   rejectStats()      (거부된 POST — 이름 미검증)
  * @param p.outbound  outboundStats()    (이 노드 → 다른 포탈)
+ * @param p.settingPeriod (setting, edge, agent = 기록에 온 엣지 이름) => 수 | null | undefined — 중앙 설정이 정한 주기(cadence.js periodFor 의 약속). 없으면 선언된 기본 주기.
  */
 export function buildDataFlow(p = {}) {
   const now = Number(p.now) || Date.now();
@@ -127,7 +161,8 @@ export function buildDataFlow(p = {}) {
     const id = `${side}:${method} ${path}`;
     if (seenRoute.has(id)) continue;
     seenRoute.add(id);
-    routes.push({ id, side, method, path, kind: kindOf(side, method, path), cat: catOf(side, path) });
+    const cat = catOf(side, path);
+    routes.push({ id, side, method, path, kind: kindOf(side, method, path), cat, group: groupOfCat(cat), cadence: cadenceKind(id) });
   }
   const routeBy = new Map(routes.map((r) => [r.id, r]));
   const rid = (side, method, path) => `${side}:${String(method).toUpperCase()} ${path}`;
@@ -176,8 +211,8 @@ export function buildDataFlow(p = {}) {
   //   예전에는 ① 거부가 한 번이라도 있으면 그 연결이 끝까지 '이름 미검증' 이었고(검증된 엣지의 push 가 한 번 거부된 뒤 계속 성공해도)
   //   ② 공유 토큰으로 온 push 는 미검증 표시가 없었으며(pull 만 표시 — 비대칭) ③ 같은 이름을 쓴 공유 토큰 요청이 개별 토큰 엣지의 마지막 성공을 올려
   //   죽은 엣지의 선이 '정상' 으로 그려졌다(재현). 횟수(count · failCount · seen) · 크기는 나누지 않는다(계측기가 합쳐 센다).
-  //   **간격은 나눈다**(반증 D1): 검증된 근거로 판정하는 연결의 '낡음' 경계는 검증된 요청끼리의 간격(intervalMsV)으로만 잡는다 — 합친 간격을 쓰면
-  //   공유 토큰 보유자가 요청 수로 그 경계를 움직인다(40건으로 1시간 주기 연결이 '낡음' · 한 건으로 죽은 엣지가 '정상' — 재현).
+  //   **간격은 나눈다**: 화면의 '간격' 칸도 판정에 쓴 근거와 같은 쪽의 값을 적는다(검증된 연결 옆에 공유 토큰 요청이 섞인 간격을 적지 않게).
+  //   간격으로 '낡음' 을 판정하던 때의 결함(반증 D1 — 공유 토큰 요청 수로 경계를 움직임)은 선언 주기 판정(cadence.js)으로 바뀌면서 사라졌다.
   const acc = new Map();
   const ev0 = () => ({ okAt: 0, failAt: 0, reason: '' });
   const slot = (edge, route) => {
@@ -185,7 +220,7 @@ export function buildDataFlow(p = {}) {
     let s = acc.get(k);
     // seen = 관측한 요청 수(성공 + 실패) — `count` 는 계측기마다 뜻이 다르다(POST 는 성공만 · GET 과 중앙 → 엣지는 실패 포함).
     //   둘을 `count + failCount` 로 더하면 GET · 중앙 → 엣지의 실패를 두 번 센다(v3.131.1 — 인증 실패 묶음 건수가 2배였다). 합계는 seen 으로만 낸다.
-    if (!s) { s = { edge, route, v: ev0(), u: ev0(), count: 0, failCount: 0, seen: 0, bytes: 0, intervalMs: null, intervalMsV: null }; acc.set(k, s); }
+    if (!s) { s = { edge, route, agent: '', v: ev0(), u: ev0(), count: 0, failCount: 0, seen: 0, bytes: 0, intervalMs: null, intervalMsV: null }; acc.set(k, s); }
     return s;
   };
   /** 근거 한 건 — 실패 사유는 그 실패 시각에 묶어 둔다(판정이 실패일 때만 내보낸다). */
@@ -199,7 +234,8 @@ export function buildDataFlow(p = {}) {
   const ensureRoute = (side, method, path) => {
     const id = rid(side, method, path);
     if (routeBy.has(id)) return id;
-    const r = { id, side, method: String(method).toUpperCase(), path, kind: kindOf(side, method, path), cat: catOf(side, path), undeclared: true };
+    const cat = catOf(side, path);
+    const r = { id, side, method: String(method).toUpperCase(), path, kind: kindOf(side, method, path), cat, group: groupOfCat(cat), cadence: cadenceKind(id), undeclared: true };
     routes.push(r); routeBy.set(id, r); extra.push(id);
     return id;
   };
@@ -210,6 +246,7 @@ export function buildDataFlow(p = {}) {
     const e = edgeOf(row.agent, { verified: rowV });
     for (const ep of row.byEndpoint || []) {
       const s = slot(e, ensureRoute('central', 'POST', t(ep.endpoint)));
+      if (rowV || !s.agent) s.agent = t(row.agent);
       const at = N(ep.lastAt);
       // 경로별 검증 시각(`lastVerifiedAt` — v3.131.1)을 싣지 않는 입력(구형 · 손으로 만든 입력)은 행 표지로 가른다(예전 동작).
       const legacy = ep.lastVerifiedAt === undefined;
@@ -227,6 +264,7 @@ export function buildDataFlow(p = {}) {
     const e = edgeOf(row.agent, { verified: !!row.verified });
     for (const ep of row.byEndpoint || []) {
       const s = slot(e, ensureRoute('central', 'GET', t(ep.endpoint)));
+      if (row.verified || !s.agent) s.agent = t(row.agent);
       const okAt = N(ep.lastOkAt), failAt = N(ep.lastFailAt);
       const why = `HTTP ${N(ep.lastStatus)}`; // 마지막 요청의 상태 — 마지막이 실패일 때만 그 실패의 사유다(판정이 실패일 때만 내보낸다)
       const legacy = ep.lastVerifiedOkAt === undefined && ep.lastVerifiedFailAt === undefined;
@@ -308,6 +346,14 @@ export function buildDataFlow(p = {}) {
   }
 
   // ── 판정 ──
+  // 중앙 → 엣지 정기 당김은 **켜져 있는 등록 엣지에만** 간다(`collector/pullTarget.js`) — 꺼 둔 엣지 · 등록을 지운 주소의 마지막 당김은 다시 오지 않는 것이
+  //   정상이라 '낡음' 이 아니다(판정 안 함). 마지막이 실패면 그대로 실패다. 엣지가 스스로 보내는 경로는 등록부의 켬 · 끔과 무관해 그대로 판정한다.
+  //   등록부를 못 읽었으면 '등록 안 됨' 을 알 수 없다 — 이때는 선언대로 판정한다.
+  const notPulled = (s) => {
+    if (routeBy.get(s.route)?.side !== 'collector') return false;
+    const e = edges.get(s.edge);
+    return !!e && (e.enabled === false || (e.registered === false && !p.registryUnreadable));
+  };
   const links = [];
   const unauthRows = [];
   for (const s of acc.values()) {
@@ -320,11 +366,14 @@ export function buildDataFlow(p = {}) {
     }
     const hasV = !!(s.v.okAt || s.v.failAt);
     const ev = hasV ? s.v : s.u; // 검증된 근거가 있으면 그것만으로 판정한다
-    const intervalMs = hasV ? s.intervalMsV : s.intervalMs; // 판정에 쓴 근거와 같은 쪽의 간격(반증 D1) — 화면의 '간격' 칸도 이 값이다
-    const state = linkState({ okAt: ev.okAt, failAt: ev.failAt, intervalMs, now });
+    // 관측 간격은 이제 **판정에 쓰지 않는다**(규칙 ③ — 선언 주기로 판정한다). 화면의 '간격' 칸에만 쓴다: 판정에 쓴 근거와 같은 쪽의 간격(반증 D1).
+    const intervalMs = hasV ? s.intervalMsV : s.intervalMs;
+    const periodMs = notPulled(s) ? null : periodFor(s.route, edges.get(s.edge) || null, p.settingPeriod, s.agent);
+    const boundMs = boundOf(periodMs);
+    const state = linkState({ okAt: ev.okAt, failAt: ev.failAt, boundMs, now });
     if (!state) continue;
     links.push({ edge: s.edge, route: s.route, okAt: ev.okAt, failAt: ev.failAt, count: s.count, failCount: s.failCount, seen: s.seen,
-      bytes: s.bytes, intervalMs,
+      bytes: s.bytes, intervalMs, periodMs, boundMs,
       // 사유는 **지금 실패일 때만** — 예전에는 거부 사유가 뒤의 성공 뒤에도 남아 '정상' 연결 옆에 실렸다(GET 은 실패일 때만 실었다 — 방향마다 달랐다).
       reason: state === 'fail' ? ev.reason : '',
       unverified: !hasV, state, lastAt: Math.max(ev.okAt, ev.failAt) });
@@ -349,45 +398,58 @@ export function buildDataFlow(p = {}) {
   for (const l of links) if (!l.unverified && routeBy.get(l.route)?.side === 'central') tokenEdges.add(l.edge);
   for (const l of links) if (l.unverified && tokenEdges.has(l.edge)) l.claimed = true;
 
-  const zero = () => ({ ok: 0, stale: 0, fail: 0 });
+  const zero = () => ({ ok: 0, stale: 0, fail: 0, skip: 0 });
   const routeState = new Map(routes.map((r) => [r.id, zero()]));
   const edgeState = new Map([...edges.keys()].map((k) => [k, { ...zero(), used: 0, lastAt: 0, claimed: 0, claimedFail: 0 }]));
+  // 엣지 × 묶음 — 관제판 목록의 여섯 칸. 엣지 합계와 같은 규칙으로 주장만 한 연결(claimed)을 뺀다(칸과 카드가 다른 말을 하지 않게).
+  const edgeGroups = new Map([...edges.keys()].map((k) => [k, Object.fromEntries(BOARD_GROUPS.map((g) => [g.id, zero()]))]));
   for (const l of links) {
     routeState.get(l.route)[l.state]++;
     const es = edgeState.get(l.edge);
     if (l.claimed) { es.claimed++; if (l.state === 'fail') es.claimedFail++; continue; }
     es[l.state]++; es.used++; es.lastAt = Math.max(es.lastAt, l.lastAt);
+    edgeGroups.get(l.edge)[routeBy.get(l.route).group][l.state]++;
   }
   const routesOut = routes.map((r) => {
     const s = routeState.get(r.id);
-    const any = s.ok + s.stale + s.fail;
-    return { ...r, ...s, state: !any ? 'none' : s.fail ? 'fail' : s.stale ? 'stale' : 'ok' };
+    return { ...r, ...s, state: worstOf(s) }; // 연결이 없으면 none · 전부 판정하지 않는 연결이면 skip(정상이라 하지 않는다)
   });
+  const sumStates = (rs) => Object.fromEntries(LINK_STATES.map((k) => [k, rs.reduce((a, r) => a + r[k], 0)]));
   const catDefs = [...CATS.map((c) => ({ id: c.id, label: c.label }))];
   if (routesOut.some((r) => r.cat === 'other')) catDefs.push({ id: 'other', label: '분류 안 됨' });
   const cats = catDefs.map((c) => {
     const rs = routesOut.filter((r) => r.cat === c.id);
     return { ...c, routes: rs.length,
-      ok: rs.reduce((a, r) => a + r.ok, 0), stale: rs.reduce((a, r) => a + r.stale, 0), fail: rs.reduce((a, r) => a + r.fail, 0),
-      none: rs.filter((r) => r.state === 'none').length };
+      ...sumStates(rs), none: rs.filter((r) => r.state === 'none').length };
   }).filter((c) => c.routes > 0);
+  // 관제판 카드 — 묶음마다 경로 수(거는 쪽별) · 상태별 연결 수 · 속한 종류. 종류가 하나도 없는 묶음도 남긴다(카드 자리가 사라지지 않게).
+  const groups = BOARD_GROUPS.map((g) => {
+    const rs = routesOut.filter((r) => r.group === g.id);
+    return { id: g.id, name: g.name, short: g.short, routes: rs.length,
+      edgeSide: rs.filter((r) => r.side === 'central').length, centralSide: rs.filter((r) => r.side === 'collector').length,
+      cats: g.cats.map((id) => cats.find((c) => c.id === id)).filter(Boolean).map((c) => ({ id: c.id, label: c.label, routes: c.routes })),
+      ...sumStates(rs), none: rs.filter((r) => r.state === 'none').length };
+  });
   const order = new Map(catDefs.map((c, i) => [c.id, i]));
   routesOut.sort((a, b) => (order.get(a.cat) - order.get(b.cat)) || (KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)) || (a.path < b.path ? -1 : 1));
 
-  const edgesOut = [...edges.values()].map((e) => ({ ...e, ...edgeState.get(e.id) }))
+  const withState = (byGroup) => Object.fromEntries(Object.entries(byGroup).map(([id, s]) => [id, { state: worstOf(s), ...s }]));
+  const edgesOut = [...edges.values()].map((e) => ({ ...e, ...edgeState.get(e.id), groups: withState(edgeGroups.get(e.id)) }))
     .sort((a, b) => (Number(b.registered) - Number(a.registered)) || (a.name < b.name ? -1 : 1));
 
   const recent = [...links].sort((a, b) => b.lastAt - a.lastAt).slice(0, RECENT_MAX);
-  const totals = links.reduce((a, l) => { a[l.state]++; return a; }, { ok: 0, stale: 0, fail: 0 });
+  const totals = links.reduce((a, l) => { a[l.state]++; return a; }, zero());
   totals.links = links.length;
   totals.routesNone = routesOut.filter((r) => r.state === 'none').length;
   totals.routes = routesOut.length;
 
   const sinceVals = [p.ingestSince, p.pulls?.since, p.outbound?.since].map(Number).filter((v) => v > 0);
   return {
-    routes: routesOut, cats, edges: edgesOut, links, recent, totals, unauth,
+    routes: routesOut, cats, groups, edges: edgesOut, links, recent, totals, unauth,
     unmapped: routesOut.filter((r) => r.cat === 'other').map((r) => r.id),
     undeclared: extra,
+    // 라우터에는 있는데 주기 선언표(cadence.js)에 없는 경로 — 판정하지 않는다. 비어 있음을 시험이 고정한다(라우터에 없는 경로의 기록은 `undeclared` 가 밝힌다).
+    uncadenced: routesOut.filter((r) => r.cadence === null && !r.undeclared).map((r) => r.id),
     // v2.601(WEB2601-02): 같은 주소를 쓰는 엣지 여럿에 걸려 어느 엣지에도 붙이지 않은 중앙 → 엣지 기록.
     sharedUrl: [...ambiguous.values()].map((a) => ({ origin: originOf(a.base), edges: a.edges, routes: [...a.routes].sort(), count: a.count })),
     rejectsWithoutTime: Math.max(0, (p.rejects?.rows || []).reduce((a, r) => a + (Number(r.total) || 0), 0) - rejectsPlaced),

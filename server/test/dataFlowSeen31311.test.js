@@ -254,37 +254,34 @@ const BASE = Math.floor(Date.now() / H) * H + 7 * M;
 const flowAt = (now) => buildDataFlow({ now, routes: ROUTES, collectors: COLLECTORS,
   ingest: getIngestStats(), pulls: pullStats(), rejects: rejectStats(), outbound: outboundStats() });
 
-test('⑪ 낡음 경계의 간격 — 검증된 연결은 검증된 요청끼리의 간격으로만 판정한다(공유 토큰 요청 수로 움직이지 않는다)', () => {
+test('⑪ 낡음 경계는 선언 주기에서만 온다 — 요청 수 · 관측 간격으로 움직이지 않고, 화면의 간격은 판정에 쓴 근거와 같은 쪽이다', () => {
+  // v3.131.1(반증 D1)은 '검증된 연결은 검증된 요청끼리의 간격으로만' 이었다. 이제 경계가 선언 주기라 **어떤 요청으로도** 움직이지 않는다 —
+  //   공유 토큰 보유자가 요청 수로 낡음을 만들거나 지우는 길이 없다는 것은 그대로 지켜야 한다(①②). 관측 간격은 표시용으로 남았고, 갈라 재는 규칙도 그대로다(②-2 · ③).
   for (const kind of ['GET', 'POST']) {
     const path = kind === 'GET' ? '/storage-config' : '/inventory';
+    const bound = kind === 'GET' ? 15 * M : 10 * M; // 5분 주기 × 3 · 1분 주기는 하한
     const rec = (verified, now) => (kind === 'GET' ? recordPull('gm1', path, { status: 200, verified, now }) : recordIngest('gm1', path, { wireBytes: 10, verified, now }));
-    // ① 1시간 주기로 성공하는 검증된 연결 — 공유 토큰이 같은 이름으로 1초마다 40건
+    // ① 1시간 간격으로만 온 연결 — 관측 간격이 길어도 경계는 늘지 않는다(간격이 벌어진 것 자체가 끊김일 수 있다)
     reset();
     let t = BASE - 4 * H;
     for (let i = 0; i < 4; i++) { rec(true, t); if (i < 3) t += H; }
-    t += 20 * M;
-    assert.equal(linkOf(flowAt(t), 'gm1', kind, path).state, 'ok', `${kind} 전제: 마지막 검증 성공 20분 뒤`);
+    let l = linkOf(flowAt(t + bound), 'gm1', kind, path);
+    assert.equal(l.boundMs, bound); assert.equal(l.state, 'ok', `${kind}: 한도까지는 정상`);
+    assert.equal(l.intervalMs, H, `${kind}: 화면의 간격은 관측값이다`);
+    assert.equal(linkOf(flowAt(t + bound + 1), 'gm1', kind, path).state, 'stale', `${kind}: 관측 간격(1시간)이 한도를 늘리지 않는다`);
+    // ② 그 뒤 공유 토큰이 같은 이름으로 40건 — 경계도 상태도 그대로다
+    t += bound + 1;
     for (let i = 0; i < 40; i++) { rec(false, t); t += 1000; }
-    let l = linkOf(flowAt(t), 'gm1', kind, path);
-    assert.equal(l.state, 'ok', `${kind}: 공유 토큰 요청 40건이 검증된 1시간 주기 연결을 ‘낡음’ 으로 만들면 안 된다`);
-    assert.equal(l.unverified, false);
-    assert.equal(l.intervalMs, H, `${kind}: 화면의 간격도 판정에 쓴(검증된) 간격이다`);
-    // ② 1분 주기였던 검증된 엣지가 죽었다 — 15분 뒤 공유 토큰 한 건
-    reset();
-    t = BASE - H;
-    for (let i = 0; i < 10; i++) { rec(true, t); if (i < 9) t += M; }
-    t += 15 * M;
-    assert.equal(linkOf(flowAt(t), 'gm1', kind, path).state, 'stale', `${kind} 전제: 1분 주기 연결이 15분째 조용하면 낡음`);
-    rec(false, t); t += 1000;
     l = linkOf(flowAt(t), 'gm1', kind, path);
-    assert.equal(l.state, 'stale', `${kind}: 공유 토큰 요청 한 건이 죽은 엣지의 선을 ‘정상’ 으로 되돌리면 안 된다`);
-    assert.equal(l.intervalMs, M);
+    assert.equal(l.state, 'stale', `${kind}: 공유 토큰 요청이 죽은 엣지의 선을 ‘정상’ 으로 되돌리면 안 된다`);
+    assert.equal(l.unverified, false); assert.equal(l.boundMs, bound);
+    assert.equal(l.intervalMs, H, `${kind}: 화면의 간격도 판정에 쓴(검증된) 쪽이다`);
     // ②-2 검증된 요청 사이에 공유 토큰 요청이 끼어도 검증된 간격은 검증된 요청끼리 잰다(직전 요청과의 간격이 아니다)
     reset();
     t = BASE - 3 * H;
     rec(true, t); rec(false, t + H - M); rec(true, t + H); rec(false, t + 2 * H - M); rec(true, t + 2 * H);
     assert.equal(linkOf(flowAt(t + 2 * H + M), 'gm1', kind, path).intervalMs, H, `${kind}: 끼어든 공유 토큰 요청이 검증된 간격을 1분으로 만들면 안 된다`);
-    // ③ 검증된 기록이 없는 연결은 예전대로 합친 간격으로 판정한다(공유 토큰만 쓰는 설치)
+    // ③ 검증된 기록이 없는 연결은 합친 간격을 보인다(공유 토큰만 쓰는 설치)
     reset();
     t = BASE - H;
     for (let i = 0; i < 5; i++) { rec(false, t); if (i < 4) t += 30 * M / 5; }
@@ -296,7 +293,7 @@ test('⑪ 낡음 경계의 간격 — 검증된 연결은 검증된 요청끼리
 
 test('⑪-2 검증된 요청이 한 건뿐인 연결 — 간격은 ‘모름’ 이다(공유 토큰 요청끼리의 간격을 빌려 오지 않는다)', () => {
   // 반증 2차(살아남은 변이 N04 · N05): 검증된 요청 1건 뒤 엣지가 죽고, 공유 토큰이 같은 이름으로 1시간 간격 2건을 보냈다.
-  //   검증된 간격은 표본이 없어 null → 낡음 경계는 바닥(10분)이어야 한다. 합친 간격(약 1시간)을 빌리면 경계가 3시간이 되어 죽은 엣지가 ‘정상’ 이다.
+  //   검증된 간격은 표본이 없어 null 이다 — 합친 간격(약 1시간)을 빌려 화면에 적지 않는다. 낡음 경계는 선언 주기라 이 값과 무관하다(⑪).
   for (const kind of ['GET', 'POST']) {
     const path = kind === 'GET' ? '/storage-config' : '/inventory';
     const rec = (verified, now) => (kind === 'GET' ? recordPull('gm1', path, { status: 200, verified, now }) : recordIngest('gm1', path, { wireBytes: 10, verified, now }));
@@ -307,8 +304,8 @@ test('⑪-2 검증된 요청이 한 건뿐인 연결 — 간격은 ‘모름’ 
     assert.equal(l.unverified, false, `${kind}: 검증된 근거로 판정한다`);
     assert.equal(l.okAt, t0);
     assert.equal(l.intervalMs, null, `${kind}: 검증된 요청이 한 건이면 간격을 모른다`);
-    assert.equal(l.state, 'stale', `${kind}: 150분 전 한 건뿐인 검증된 연결은 낡음(합친 간격을 빌리면 ‘정상’ 이 된다)`);
-    // 전제: 기록기의 합친 간격은 실제로 약 1시간이다(이 값을 쓰면 경계 안이다)
+    assert.equal(l.state, 'stale', `${kind}: 150분 전 한 건뿐인 검증된 연결은 낡음(한 번만 온 연결도 선언 한도로 판정한다)`);
+    // 전제: 기록기의 합친 간격은 실제로 약 1시간이다
     const ep = (kind === 'GET' ? pullStats().rows[0].byEndpoint[0].intervalMs : Math.round(getIngestStats().rows[0].byEndpoint[0].intervalMsEwma));
     assert.equal(ep, H);
   }

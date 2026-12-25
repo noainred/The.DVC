@@ -27,6 +27,8 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 export function maskFlowInputsForDemoGuest(inp = {}, { isDemoCollector = () => false, isDemoAgent = () => false, isDemoItem = () => false, isDemoOrigin = () => false } = {}) {
   const out = { ...inp };
   const masked = {};
+  // 사람이 저장한 주기 · 켜짐(설정 API 는 데모 계정에 403)이 한도 숫자로 비치지 않게 — 데모 판본은 경로마다의 기본 선언 주기로 판정한다(v3.138.0 5축 점검).
+  if ('settingPeriod' in inp) out.settingPeriod = null;
   const keep = (key, list, pred) => {
     const src = arr(list);
     const kept = src.filter((x) => { try { return !!pred(x); } catch { return false; } });

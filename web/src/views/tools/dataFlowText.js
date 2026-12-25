@@ -275,7 +275,7 @@ export function shortEdgeLabels(names = [], max = 10) {
     const head = max - 1 - m;
     return `${c.slice(0, head).join('')}…${m ? c.slice(-m).join('') : ''}`;
   };
-  const out = chars.map((_, i) => cut(i, 0));
+  const full = chars.map((c) => c.join('')), out = chars.map((_, i) => cut(i, 0));
   const dupGroups = () => {
     const m = new Map();
     out.forEach((l, i) => { if (!m.has(l)) m.set(l, []); m.get(l).push(i); });
@@ -285,16 +285,30 @@ export function shortEdgeLabels(names = [], max = 10) {
   for (const g of dupGroups()) for (const i of g) out[i] = cut(i, max - 1);
   // 2) v3.131.1: 그래도 겹치면(…-EDGE01 꼴 — 앞도 뒤도 같고 가운데가 다르다) ‘앞…뒤’ 로 가를 수 있는 가장 짧은 꼬리를 찾는다.
   //    예전에는 여기서 원래 이름으로 돌아가 화면이 앞부분만 남겼고, 두 엣지가 같은 글자로 보였다(28곳 합성 화면 판독).
-  for (const g of dupGroups()) {
-    const others = new Set(out.filter((_, i) => !g.includes(i)));
-    let done = false;
-    for (let m = 1; m <= max - 2 && !done; m++) {
-      const cand = g.map((i) => cut(i, m));
-      if (new Set(cand).size === g.length && cand.every((l) => !others.has(l))) { g.forEach((i, k) => { out[i] = cand[k]; }); done = true; }
+  //    ⚠ 2) · 3) 모두 남긴 글자가 **그 이름 하나만** 가리켜야 한다 — 이름표끼리만 다르면 되는 것으로 두었더니 자르는 자리를 한 칸씩 밀어 ‘PL01-Wr…r’ ‘PL01-W…er’,
+  //      ‘…Line01-…’ ‘…-Line01…’ 로 갈랐고, 네 동이 글자는 다른데 어느 동인지 알 수 없었다(v3.138.0 반증).
+  const only = (g, hits) => g.every((i) => full.every((n, j) => j === i || !hits(n, chars[i])));
+  /** 묶음 g 가운데 who 를 가른다 — 모두 한 이름만 가리키는 자리를 찾으면 out 을 쓰고 true. */
+  const split = (who, g) => {
+    for (let m = 1; m <= max - 2; m++) {
+      if (only(who, (n, c) => n.startsWith(c.slice(0, max - 1 - m).join('')) && n.endsWith(c.slice(-m).join('')))) { for (const i of who) out[i] = cut(i, m); return true; }
     }
-    // 3) 어떻게 잘라도 못 가르면 원래 이름(말줄임은 화면이 한다) — 지어낸 구분을 만들지 않는다.
-    if (!done) for (const i of g) out[i] = chars[i].join('');
-  }
+    // 3) v3.138.0: 앞도 뒤도 길게 같고 가운데 번호만 다르면(‘EDGE-Illinois 07 미국 일리노이 물류센터’) ‘…가운데…’ — 처음 갈리는 글자가 든 낱말부터 남긴다.
+    //    여기 온 묶음은 뒤 max-1 글자가 모두 같으므로 갈리는 자리(p)는 늘 그보다 앞이다 — 창이 이름 끝에 닿지 않는다.
+    const first = chars[g[0]], w = max - 2;
+    let p = 0; while (p < first.length && g.every((i) => chars[i][p] === first[p])) p++;
+    let t = p; while (t > 1 && /[\p{L}\p{N}]/u.test(first[t - 1])) t--;
+    const starts = []; // 낱말 처음 → 더 왼쪽(다른 묶음에도 있을 때) → 오른쪽(낱말이 창보다 길 때 — 갈리는 끝자리가 다 들도록)
+    for (let s = t; s >= 1; s--) starts.push(s);
+    for (let s = t + 1; s <= p; s++) starts.push(s);
+    for (const s of starts) {
+      const mid = (c) => c.slice(s, s + w).join('');
+      if (only(who, (n, c) => n.includes(mid(c)))) { for (const i of who) out[i] = `…${mid(chars[i])}…`; return true; }
+    }
+    return false;
+  };
+  // 4) 묶음째 같은 모양으로 가르고, 안 되면 이름마다 따로(하나 때문에 묶음 전체가 같은 글자로 돌아가지 않게). 그래도 못 가른 이름만 원래 이름(말줄임은 화면이 한다) — 지어낸 구분을 만들지 않는다.
+  for (const g of dupGroups()) if (!split(g, g)) for (const i of g) if (!split([i], g)) out[i] = full[i];
   return out;
 }
 

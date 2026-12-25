@@ -833,8 +833,11 @@ test('A1 등록부를 못 읽으면 세 지도가 그 사실을 싣는다 — �
     // 손상된 등록부(자격증명 파일) — JSON.parse 오류 원문에는 오류 위치 앞뒤 글자가 실린다
     fs.writeFileSync(path.join(dir, 'collectors.json'), '{"collectors":[{"id":"gm1","url":"https://10.0.0.1:3000","token": SuperSecretToken123!');
     const r = runChild(`${BOOT(dir)}
+      const { recordOutbound } = await import('../src/util/outboundStats.js');
+      const { config } = await import('../src/config.js'); config.collector.pullIntervalMs = 60000; // 이 시험의 부팅은 당김을 꺼 둔다(꺼짐이면 판정하지 않는 것이 맞다)
+      recordOutbound('https://10.9.9.9:3000/api/collector/export', { status: 200, bytes: 10 });
       const out = {};
-      for (const p of ${JSON.stringify(MAPS)}) { const x = await get(p); out[p] = { status: x.status, sourceErrors: x.body?.sourceErrors, flag: x.body?.registryUnreadable, leak: /SuperSecre|Token123/.test(x.text) }; }
+      for (const p of ${JSON.stringify(MAPS)}) { const x = await get(p); out[p] = { status: x.status, state: (x.body?.links || []).find((l) => l.route.endsWith('GET /export'))?.state, sourceErrors: x.body?.sourceErrors, flag: x.body?.registryUnreadable, leak: /SuperSecre|Token123/.test(x.text) }; }
       console.log(JSON.stringify(out)); srv.close(); process.exit(0);
     `);
     for (const p of MAPS) {
@@ -845,6 +848,7 @@ test('A1 등록부를 못 읽으면 세 지도가 그 사실을 싣는다 — �
       assert.equal(e[0].code, 'registry-unreadable');
       assert.match(e[0].error, /수집 서버 등록부를 읽지 못했습니다 — JSON 형식 오류/);
       assert.equal(x.flag, true, `${p}: registryUnreadable`);
+      if (p.endsWith('/data-flow')) assert.equal(x.state, 'ok', '등록 여부를 모르는 주소의 당김을 ‘등록을 지운 엣지’ 로 보고 판정에서 빼지 않는다');
       assert.equal(x.leak, false, `${p}: 응답에 등록부 파일 조각이 실렸다`);
     }
   } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }

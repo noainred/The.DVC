@@ -52,6 +52,21 @@ test('②③ 채널 — 기록 없음은 none, 실패 > 낡음 > 정상', () => 
   assert.deepEqual(ch.down.cats, ['storage']);
 });
 
+test('③-2 채널 — 주기를 판정하지 않는 연결만 있으면 skip 이고 ok 로 칠하지 않는다', () => {
+  const routes = [{ id: 'a', kind: 'cpush', cat: 'ops' }, { id: 'b', kind: 'cpush', cat: 'ops' }, { id: 'c', kind: 'push', cat: 'inv' }];
+  const L = (route, state) => ({ edge: 'e', route, state, okAt: 5, failAt: 0, count: 1, seen: 1 });
+  const st = (links) => channelsOf('e', { routes, links });
+  assert.equal(st([L('a', 'skip'), L('b', 'skip')]).cpush.state, 'skip', '요청할 때만 가는 경로뿐 — 정상이라 단정하지 않는다');
+  assert.equal(st([L('a', 'skip'), L('b', 'ok')]).cpush.state, 'ok');
+  assert.equal(st([L('a', 'skip'), L('b', 'stale')]).cpush.state, 'stale');
+  assert.equal(st([L('a', 'skip'), L('b', 'fail')]).cpush.state, 'fail');
+  assert.equal(st([L('a', 'skip')]).cpush.skipRoutes, 1);
+  // 선 색(가장 나쁜 채널): 정상 채널이 있으면 ok · 판정 안 함뿐이면 skip · 기록이 없으면 none
+  assert.equal(worstChannel(st([L('a', 'skip'), L('c', 'ok')])), 'ok');
+  assert.equal(worstChannel(st([L('a', 'skip')])), 'skip');
+  assert.equal(worstChannel(st([])), 'none');
+});
+
 test('조립 — 엣지 장비 묶음·메인 직접·iDRAC·미귀속·등록부 밖 엣지', () => {
   const comm = buildCommMap({
     now: NOW,

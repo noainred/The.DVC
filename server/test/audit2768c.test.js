@@ -162,7 +162,7 @@ test('① R3-C2-2 순수 가림 — 입력 키가 없으면 건드리지 않고,
   const { maskFlowInputsForDemoGuest, maskIdracForDemoGuest, maxMasked } = await import('../src/commmap/demoMask.js');
   const preds = { isDemoCollector: (c) => /^mock-/.test(c.id), isDemoAgent: (n) => /^mock-/.test(n), isDemoItem: (x) => /^mock-/.test(x?.id || ''), isDemoOrigin: (u) => /\.demo\.invalid/.test(u) };
   const { inputs, masked } = maskFlowInputsForDemoGuest({
-    collectors: [{ id: 'mock-A' }, { id: 'real' }],
+    collectors: [{ id: 'mock-A' }, { id: 'real' }], settingPeriod: () => 47 * 60_000,
     pulls: { rows: [{ agent: '(인증 실패)' }, { agent: 'mock-A' }], since: 1 },
     latestLinks: [{ link_id: 'central->edge|central|real' }, { link_id: 'central->edge|central|mock-A' }],
     outbound: { rows: [{ base: 'https://a.demo.invalid:4000' }, { base: 'https://10.0.0.1:4000' }, { tag: 'mock-A', base: 'https://x' }] },
@@ -172,6 +172,7 @@ test('① R3-C2-2 순수 가림 — 입력 키가 없으면 건드리지 않고,
   assert.deepEqual(inputs.latestLinks.map((r) => r.link_id), ['central->edge|central|mock-A']);
   assert.equal(inputs.outbound.rows.length, 2);
   assert.equal('vcenters' in inputs, false);
+  assert.equal(inputs.settingPeriod, null, '관리자가 저장한 주기가 한도 숫자로 비치지 않는다(v3.138.0) — 기본 선언 주기로 판정한다');
   assert.deepEqual(masked, { collectors: 1, pulls: 1, outbound: 1 });
   const im = maskIdracForDemoGuest([{ id: 'x' }], [{ collectorId: 'mock-A' }, { collectorId: 'real' }], preds);
   assert.equal(im.idracLocal.length, 0); assert.equal(im.idracRemote.length, 1);

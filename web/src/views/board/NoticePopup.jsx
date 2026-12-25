@@ -43,7 +43,7 @@ export default function NoticePopup({ username = '' }) {
 
   return (
     <div className="modal-overlay notice-popup-overlay" role="dialog" aria-modal="true" aria-label="공지사항">
-      <EscClose onClose={close} />
+      <EscClose onClose={close} level={2} />
       <div className="modal card notice-popup" style={{ borderTop: `4px solid ${tone}` }}>
         <div className="flex between" style={{ gap: 8, alignItems: 'flex-start' }}>
           <div style={{ minWidth: 0 }}>
