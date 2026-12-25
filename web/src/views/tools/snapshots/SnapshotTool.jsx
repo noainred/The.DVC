@@ -3,7 +3,7 @@
  *
  * 1단계(v3.26.0): 법인 카드 · 나이 × 크기 그림 · 신호 · 빠른 보기 · 묶어 보기(법인 · 클러스터 · 나이) · 줄기 펼침 · 정리 요청 글 · 고르기 · CSV ·
  *   주소에 보기 · 고른 법인을 싣는다(‘오래된 스냅샷’ 카드의 ‘모두 보기’ 가 `#/tools/snapshots/old/<vCenter id>` 로 연다).
- * 2단계(v3.27.0): VM 별 스냅샷 이력 DB 로 — 추이(크기 · VM 수 · 기준 넘긴 VM 수 × 7 · 30 · 90일) · 법인 카드 30일 그림 · 7일 변화 열과 신호 ·
+ * 2단계(v3.27.0): VM 별 스냅샷 이력 DB 로 — 추이(크기 · VM 수 · 기준 넘긴 VM 수 × 7 · 30 · 90일 — v3.133.0 에 시안대로 7 · 30 · 기록 시작부터) · 법인 카드 30일 그림 · 7일 변화 열과 신호 ·
  *   지난 7일 숫자 · 줄 펼침의 VM 이력 · ‘정리된 것’ 탭. 빠진 날(그 vCenter 를 못 읽은 날)은 선을 끊는다 — 0 으로 잇지 않는다.
  * 3단계(v3.28.0): 만든 계정(스냅샷 이벤트 31일 — 계정 이름은 관리자 판본만) · 묶어 보기 ‘만든 계정’ · 보류(관리자 — 기한 1~90일 · 사유 필수,
  *   판정은 서버 hygieneFindings 하나라 카드 · VM 구성 점검 · 알림에도 같이 빠진다).
@@ -26,7 +26,7 @@ import { vcHash } from '../../vcd/vcdRoute.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdResyncMarkAll, holdDataWaits, holdStaleAfter, holdRefreshAfter, holdBlockText, HOLD_RECHECK_MS, holdChip, holdChipCls, holdWrite, holdFailNote,
+  changeMap, changeKey, clearedSince, TREND_PERIODS, GONE_FIXED_DAYS, trendDays, clearedByCorp, adviseShorter, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdResyncMarkAll, holdDataWaits, holdStaleAfter, holdRefreshAfter, holdBlockText, HOLD_RECHECK_MS, holdChip, holdChipCls, holdWrite, holdFailNote,
 } from './snapText.js';
 import HoldList, { HoldNote } from './HoldList.jsx';
 import './snapshots.css';
@@ -54,7 +54,6 @@ function Spark({ values, cls = '', label, color = '#3b82f6', marks = [] }) {
   );
 }
 const TREND_METRICS = [['gb', '크기'], ['vms', 'VM 수'], ['over', '기준 넘긴 VM 수']];
-const TREND_PERIODS = [7, 30, 90];
 
 function exportCsv(rows) {
   const csv = [CSV_HEAD.map(csvCell).join(','), ...rows.map((r) => csvRow(r).map(csvCell).join(','))].join('\n');
@@ -76,7 +75,8 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const [req, setReq] = useState('');
   const [msg, setMsg] = useState('');
   const [state, setState] = useState(() => (initial ? { loading: false, data: initial, at: null } : { loading: true }));
-  const [hist, setHist] = useState(initialHist);
+  const [hist, setHist] = useState(initialHist);       // 30일 고정(법인 카드 그림 · 정리된 것 · 지난 7일 · 상태) — 시안 ⑪
+  const [tHist, setTHist] = useState(null);            // 추이 기간이 30일이 아닐 때만 따로 받는다(v3.133.0 — 추이 기간은 추이에만)
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState(initialTab);
   const [tm, setTm] = useState('gb');
@@ -98,6 +98,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const [hre, setHre] = useState(0);                 // r3770m M1: 보류 파일을 못 읽는 동안 보류 목록만 다시 확인하는 번호(스냅샷 목록 · 이력은 다시 받지 않는다)
   const seq = useRef(0);
   const hseq = useRef(0);
+  const tseq = useRef(0);
 
   const params = useMemo(() => (scope ? { vcenterId: scope } : vcPick.length ? { vcenterIds: vcPick.map((id) => encodeURIComponent(id)).join(',') } : {}), [scope, vcPick]);
   const pkey = JSON.stringify(params);
@@ -109,14 +110,25 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
       .catch((e) => { if (my === seq.current) { setState((s) => ({ loading: false, data: s.data, error: e.message })); setResync((s) => holdResyncDone(s, 'data', my)); } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pkey, tick]);
-  // 이력은 기간(tp)이 바뀔 때만 다시 받는다 — 하루 1번 쌓이는 값이라 폴링하지 않는다
+  // 이력은 들어올 때 · 다시 받기 · 범위를 바꿀 때만 — 하루 1번 쌓이는 값이라 폴링하지 않는다. 30일 고정(시안 ⑪ — 카드 그림 · 정리된 것은 추이 기간을 따르지 않는다)
   useEffect(() => {
     const my = ++hseq.current;
-    fetchJson('/tools/snapshots/history', { ...params, days: tp })
+    fetchJson('/tools/snapshots/history', { ...params, days: GONE_FIXED_DAYS })
       .then((d) => { if (my === hseq.current) setHist(d); })
       .catch(() => { if (my === hseq.current) setHist({ ok: false }); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pkey, tick, tp]);
+  }, [pkey, tick]);
+  // 추이 기간(7일 · 기록 시작부터)은 추이만 따로 받는다 — 30일이면 위 값을 그대로 쓴다. ‘기록 시작부터’ 는 기록 시작일을 안 뒤에(모르면 받지 않는다)
+  const tDays = trendDays(tp, hist?.status);
+  useEffect(() => {
+    const my = ++tseq.current;
+    if (tDays == null || tDays === GONE_FIXED_DAYS) { setTHist(null); return; }
+    setTHist({ loading: true });
+    fetchJson('/tools/snapshots/history', { ...params, days: tDays })
+      .then((d) => { if (my === tseq.current) setTHist(d); })
+      .catch((e) => { if (my === tseq.current) setTHist({ ok: false, error: e.message }); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pkey, tick, tDays]);
   // 만든 계정 — 들어올 때 한 번(서버가 5분 담아 둔다). 실패해도 화면은 그대로(‘모름’).
   useEffect(() => {
     let live = true;
@@ -174,14 +186,15 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const sigDefs = signalDefs(th).filter(([k]) => k !== 'grow' || ago7);
   const scoped = useMemo(() => (corp ? items.filter((x) => x.corpId === corp) : items), [items, corp]);
   const ql = q.trim().toLowerCase();
+  const whoOf = useMemo(() => (x) => creators?.byVm?.[`${x.vcenterId}\n${x.id}`]?.user || null, [creators]);
   const shown = useMemo(() => sortItems(scoped
     .filter((x) => matchKey(x, view, change))
     .filter((x) => !band || x.band === band)
-    .filter((x) => !ql || [x.name, x.corpName, x.vcName, x.cluster, x.host, x.oldestDesc, ...(x.names || []), ...((x.tree || []).map((n) => n.name))]
-      .some((s) => s && String(s).toLowerCase().includes(ql))), sort.key, sort.dir, change), [scoped, view, band, ql, sort, change]);
+    // v3.133.0(시안 ⑪): 만든 계정으로도 찾는다 — 계정 이름은 관리자 판본에만 오므로(서버가 가린다) 그 밖에는 찾을 값이 없다
+    .filter((x) => !ql || [x.name, x.corpName, x.vcName, x.cluster, x.host, x.oldestDesc, whoOf(x), ...(x.names || []), ...((x.tree || []).map((n) => n.name))]
+      .some((s) => s && String(s).toLowerCase().includes(ql))), sort.key, sort.dir, change), [scoped, view, band, ql, sort, change, whoOf]);
   const sum = summaryOf(scoped);
   const cards = useMemo(() => corpCards(items, data?.corps), [items, data]);
-  const whoOf = useMemo(() => (x) => creators?.byVm?.[`${x.vcenterId}\n${x.id}`]?.user || null, [creators]);
   const groups = useMemo(() => groupItems(shown, group, labels, whoOf), [shown, group, labels, whoOf]);
   const selItems = items.filter((x) => sel[`${x.vcenterId}\n${x.id}`]);
   const allOn = shown.length > 0 && shown.every((x) => sel[`${x.vcenterId}\n${x.id}`]);
@@ -253,6 +266,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const status = hist?.status;
   const canHyg = toolAllowed('vm-hygiene');
   const isAdmin = hasRole('admin');
+  const canWho = !!(creators?.ok && !creators.userMasked);   // 계정 이름을 받은 판본(관리자) — 묶어 보기 · 찾기의 ‘만든 계정’
   // r3770l L1c: 보류 파일을 못 읽었으면(보류 목록 받기가 알린 표지) VM 줄의 보류 단추 · 창도 잠근다 — 서버가 503 으로 거절하는 것을 누르게 두지 않는다
   const holdsBlock = holdBlockText({ unreadable: !!holds?.unreadable });
   const staleVc =new Set((data?.corps || []).flatMap((c) => (c.vcenters || []).filter((v) => v.stale).map((v) => v.id)));
@@ -262,9 +276,15 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const gRows = goneRows(hist?.gone, (id) => vcCorp.get(String(id)) || id, numOrNull(th.snapAgeDays))
     .filter((r) => !corp || (data?.corps || []).find((c) => c.id === corp)?.vcenters?.some((v) => v.id === r.vcenterId));
   const gSum = goneSummary(gRows);
-  const trend = trendOf(hist, corp, tm);   // 그림 · 설명이 같은 줄(143회차)
+  const trendHist = tDays === GONE_FIXED_DAYS ? hist : tHist?.ok ? tHist : null;   // 따로 받는 중이면 그리지 않는다(30일 값을 다른 기간 이름으로 보이지 않게)
+  const trend = trendOf(trendHist, corp, tm);   // 그림 · 설명이 같은 줄(143회차)
   const tText = (v) => (v == null ? '—' : tm === 'gb' ? gbText(v) : `${Math.round(v).toLocaleString('en-US')}대`);
-  const tCap = trendCaption(trend, tp, tText);
+  const tCap = !trendHist ? [tDays == null ? '기록 시작일을 몰라 기간을 정하지 못했습니다' : tHist?.loading ? '추이를 받는 중…' : `추이를 받지 못했습니다${tHist?.error ? `(${tHist.error})` : ''}`, '']
+    : trendCaption(trend, tDays, tText);
+  const tLabel = (TREND_PERIODS.find(([k]) => k === tp) || [, `${tp}일`])[1];
+  // 법인 카드의 ‘30일 정리 n건’(시안 ⑪ §4) — 정리된 것 탭과 같은 30일 목록 · 이력을 못 쓰면 말하지 않는다
+  const vcCorpId = new Map((data?.corps || []).flatMap((c) => (c.vcenters || []).map((v) => [String(v.id), c.id])));
+  const clearedCorp = status?.available ? clearedByCorp(hist?.gone, (id) => vcCorpId.get(id) ?? null, !!hist?.goneMore) : null;
   // 법인 카드 그림 — 값 · 뺀 날(아래 띠) 위치(147회차: REST 수집 vCenter 도 빼고 더한다 — 그날을 그림에 표시)
   const cardSpark = new Map(cards.filter((c) => hist?.byCorp?.[c.id]).map((c) => { const v = seriesValues(hist.byCorp[c.id], 'gb'); return [c.id, { values: v, marks: excludedMarks(hist.byCorp[c.id], v) }]; }));
   const cardMarked = [...cardSpark.values()].some((x) => x.marks.length);
@@ -294,8 +314,9 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
           {canHyg && <a href="#/tools/vm-hygiene">‘VM 구성 점검’ 설정에서 바꿉니다 →</a>}
         </div>
         <div className="snp-rule"><span className="t">VMware 권고(참고선)</span>
-          <span>한 스냅샷은 <b>{th.adviseHours ?? 72}시간</b> 안에 · 줄기는 <b>2~{th.adviseChain ?? 3}개</b> · 스냅샷은 백업이 아님</span>
-          <span className="snp-note">판정이 아니라 참고로만 보입니다(Broadcom KB 318825).</span>
+          {/* v3.133.0(시안 ⑪): 시안 문구로 — 출처 표기(KB 번호)는 원문을 대조하지 못해 화면에 싣지 않는다(docs/design/snapshots §3 · §7) */}
+          <span>한 스냅샷은 <b>{th.adviseHours ?? 72}시간</b> 안에 · 줄기는 <b>2~{th.adviseChain ?? 3}개</b>(최대 32개) · 스냅샷은 백업이 아님</span>
+          <span className="snp-note">{adviseShorter(th) ? '사내 기준보다 짧습니다 — ' : ''}판정이 아니라 참고로만 보입니다.</span>
         </div>
         <div className="snp-rule"><span className="t">알림</span>
           <span>{th.notify ? (th.notify.enabled ? <>매일 <b>{th.notify.hour}시</b> 기준을 넘긴 VM 목록을 알림 — <b>켜짐</b></> : <>알림 <b>꺼짐</b></>) : '알림 설정을 받지 못했습니다'}</span>
@@ -326,7 +347,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
         </div>
       </div>
 
-      <div className="snp-sec"><h3>법인별</h3><span className="hint">카드를 누르면 그 법인만 봅니다 · 막대 = 나이 구간{hist?.byCorp ? ` · 아래 그림 = 스냅샷 크기 ${tp}일 추이(빗금 = 빠진 날${cardMarked ? ' · 아래 띠 = 일부 vCenter 를 빼고 더한 날' : ''})` : ''}</span></div>
+      <div className="snp-sec"><h3>법인별</h3><span className="hint">카드를 누르면 그 법인만 봅니다 · 막대 = 나이 구간{hist?.byCorp ? ` · 아래 그림 = 스냅샷 크기 ${GONE_FIXED_DAYS}일 추이(빗금 = 빠진 날${cardMarked ? ' · 아래 띠 = 일부 vCenter 를 빼고 더한 날' : ''})` : ''}</span></div>
       <div className="snp-cards" role="group" aria-label="법인별 요약">
         {cards.map((c) => (
           <button key={c.id} type="button" className={`snp-cc${corp === c.id ? ' on' : ''}`} aria-pressed={corp === c.id} onClick={() => { setCorp(corp === c.id ? '' : c.id); setOpen(''); }}
@@ -334,8 +355,8 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
             <span className="cn"><span>{c.name}</span><em className={c.over ? '' : 'none'}>{c.over ? `넘김 ${c.over}` : c.blind ? '못 읽음' : '넘김 없음'}</em></span>
             <span className="tx a">{c.blind ? '—' : <>{c.n}대 · {gbText(c.gb.gb)}{c.over ? ` · 정리하면 ${gbText(c.overGb.gb)}` : ''}</>}</span>
             <span className="snp-gbar" style={{ background: bandGradient(c.items) }} aria-hidden="true" />
-            {cardSpark.has(c.id) && <Spark values={cardSpark.get(c.id).values} marks={cardSpark.get(c.id).marks} label={`${c.name} 스냅샷 크기 ${tp}일 추이`} />}
-            <span className="tx f">{corpFootText(c)}</span>
+            {cardSpark.has(c.id) && <Spark values={cardSpark.get(c.id).values} marks={cardSpark.get(c.id).marks} label={`${c.name} 스냅샷 크기 ${GONE_FIXED_DAYS}일 추이`} />}
+            <span className="tx f">{corpFootText(c, clearedCorp ? (clearedCorp.get(c.id) || { n: 0, more: !!hist?.goneMore }) : null).split(' · ').map((seg, j) => <React.Fragment key={j}>{j ? ' · ' : ''}<span className="seg">{seg}</span></React.Fragment>)}</span>
           </button>
         ))}
       </div>
@@ -383,12 +404,12 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
         <section className="snp-panel" aria-label="추이와 신호">
           {status?.available && (
             <>
-              <div className="snp-ph"><h3>추이</h3><span className="hint">{corp ? `${corpName} 법인` : '고른 범위'} · 스냅샷 이력에서 읽습니다</span></div>
+              <div className="snp-ph"><h3>추이</h3><span className="hint">{corp ? `${corpName} 법인` : '고른 범위'} · 스냅샷 이력에서 읽습니다{tp === 'all' && status?.started ? ` · 기록 시작 ${status.started}부터${tDays != null ? ` ${tDays.toLocaleString('en-US')}일` : ''}` : ''}</span></div>
               <div className="snp-flt">
                 <span className="snp-seg" role="group" aria-label="무엇을 볼지">{TREND_METRICS.map(([k, label]) => <button key={k} type="button" className={tm === k ? 'on' : ''} aria-pressed={tm === k} onClick={() => setTm(k)}>{label}</button>)}</span>
-                <span className="snp-seg" role="group" aria-label="기간">{TREND_PERIODS.map((d) => <button key={d} type="button" className={tp === d ? 'on' : ''} aria-pressed={tp === d} onClick={() => setTp(d)}>{d}일</button>)}</span>
+                <span className="snp-seg" role="group" aria-label="기간">{TREND_PERIODS.map(([d, label]) => <button key={d} type="button" className={tp === d ? 'on' : ''} aria-pressed={tp === d} onClick={() => setTp(d)}>{label}</button>)}</span>
               </div>
-              <Spark cls="w" values={trend.values} marks={trend.excludedIdx} label={`${TREND_METRICS.find((m) => m[0] === tm)[1]} ${tp}일 추이`} />
+              <Spark cls="w" values={trend.values} marks={trend.excludedIdx} label={`${TREND_METRICS.find((m) => m[0] === tm)[1]} ${tLabel}${tDays != null && typeof tp !== 'number' ? `(${tDays}일)` : ''} 추이`} />
               {/* 147회차(143 결정 D1): 뺀 사유는 그 날들에 실제로 있던 것만(점검중 · 비활성 · REST 수집 — snapText.excludedWhyText) · 뺀 날은 그림 아래 띠 */}
               {/* 149회차: 설명 두 줄은 snapText.trendCaption 하나(처음 · 마지막이 일부를 뺀 합이면 그 값에 · 합이 없는 날의 사유를 빠짐없이) */}
               <div className="snp-tcap"><span>{tCap[0]}</span><span>{tCap[1]}</span></div>
@@ -415,9 +436,9 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
             : tab === 'hold' ? '보류한 VM 은 기한까지 정책 판정에서 뺍니다 — 여기서 한눈에 보고 풀 수 있습니다(VM 이 사라진 보류 포함)'
               : '제목을 누르면 정렬 · VM 이름을 누르면 스냅샷 줄기와 이력이 펼쳐집니다 · 왼쪽 칸으로 골라 정리 요청을 만듭니다'}</span>
           {(status?.available || holds) && (
-            <span className="rt snp-seg" role="group" aria-label="지금 있는 것 · 정리된 것 · 보류">
+            <span className="rt snp-seg snp-tabs" role="group" aria-label="지금 있는 것 · 정리된 것 · 보류">
               <button type="button" className={tab === 'now' ? 'on' : ''} aria-pressed={tab === 'now'} onClick={() => setTab('now')}>지금 있는 것 {scoped.length}</button>
-              {status?.available && <button type="button" className={tab === 'gone' ? 'on' : ''} aria-pressed={tab === 'gone'} onClick={() => setTab('gone')}>정리된 것 · {tp}일 {gRows.length}{hist?.goneMore ? '+' : ''}</button>}
+              {status?.available && <button type="button" className={tab === 'gone' ? 'on' : ''} aria-pressed={tab === 'gone'} onClick={() => setTab('gone')}>정리된 것 · {GONE_FIXED_DAYS}일 {gRows.length}{hist?.goneMore ? '+' : ''}</button>}
               {holds && <button type="button" className={tab === 'hold' ? 'on' : ''} aria-pressed={tab === 'hold'} onClick={() => setTab('hold')}>보류 {holds.ok ? holdShown.length : '—'}</button>}
             </span>
           )}
@@ -428,7 +449,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
             {offNotes.map((n) => <HoldNote key={n.key} text={n.text} label={n.label} onClear={() => holdNote(n.key, null)} />)}
           </div>
         )}
-        {tab === 'gone' ? <GoneList rows={gRows} sum={gSum} more={!!hist?.goneMore} ageDays={numOrNull(th.snapAgeDays)} tp={tp} />
+        {tab === 'gone' ? <GoneList rows={gRows} sum={gSum} more={!!hist?.goneMore} ageDays={numOrNull(th.snapAgeDays)} tp={GONE_FIXED_DAYS} creators={creators} />
           : tab === 'hold' ? (holds?.ok
             ? <HoldList rows={holdShown} isAdmin={isAdmin} unreadable={!!holds.unreadable} daysMax={numOrNull(holds.daysMax) ?? 90} max={numOrNull(holds.max)} total={numOrNull(holds.total)}
               ExtendForm={HoldForm} notes={holdNotes} onNote={holdNote} busy={holdBusy} onRun={runHold} resync={resync} onChanged={(m) => { flash(m); setTick((t) => t + 1); }} />
@@ -440,12 +461,12 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
               {label}<b>{scoped.filter((x) => matchKey(x, k, change)).length}</b>
             </button>
           ))}
-          <input className="snp-find" type="search" aria-label="VM · 법인 · 클러스터 · 호스트 · 스냅샷 이름으로 찾기" placeholder="VM · 법인 · 클러스터 · 스냅샷 이름" value={q} onChange={(e) => { setQ(e.target.value); setOpen(''); }} />
+          <input className="snp-find" type="search" aria-label={`VM · 법인 · 클러스터 · 호스트 · 스냅샷 이름${canWho ? ' · 만든 계정' : ''}으로 찾기`} placeholder={`VM · 법인 · 클러스터 · 스냅샷 이름${canWho ? ' · 만든 계정' : ''}`} value={q} onChange={(e) => { setQ(e.target.value); setOpen(''); }} />
         </div>
         <div className="snp-flt">
           <span className="lb">묶어 보기</span>
           <span className="snp-seg" role="group" aria-label="묶어 보기">
-            {GROUPS.filter(([k]) => k !== 'who' || (creators?.ok && !creators.userMasked)).map(([k, label]) => (
+            {GROUPS.filter(([k]) => k !== 'who' || canWho).map(([k, label]) => (
               <button key={k} type="button" className={group === k ? 'on' : ''} aria-pressed={group === k} onClick={() => { setGroup(k); setClosed({}); if (req.startsWith('g:')) setReq(''); }}>{label}</button>
             ))}
           </span>
@@ -639,18 +660,21 @@ function VmHistRow({ h }) {
 }
 
 /** ‘정리된 것’ 탭 — 없어진 스냅샷(기간 안). 스냅샷 하나하나의 크기는 수집하지 않아 회수 크기는 말하지 않는다. */
-function GoneList({ rows, sum, more, ageDays, tp }) {
+function GoneList({ rows, sum, more, ageDays, tp, creators }) {
   return (
     <>
       <div className="snp-note">‘없어진 날’ 은 없어진 것을 처음 본 날입니다 — 실제로 지운 때는 마지막으로 본 날과 그 사이입니다(하루 1번 기록). 스냅샷 하나하나의 크기는 수집하지 않아 회수한 크기는 적지 않습니다.</div>
       <STable className="snp-tbl" minWidth={980}>
-        <thead><tr><th>VM</th><th>법인</th><th>스냅샷</th><th>만든 날</th><th>없어진 날</th><th className="r">있었던 기간</th><th>표시</th></tr></thead>
+        <thead><tr><th>VM</th><th>법인</th><th>스냅샷 · 만든 계정</th><th>만든 날</th><th>없어진 날</th><th className="r">있었던 기간</th><th>표시</th></tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={`${r.vcenterId}\n${r.vmId}\n${r.name}\n${i}`}>
               <td><b>{r.vmName || r.vmId}</b></td>
               <td>{r.corpName}</td>
-              <td>{r.name || '(이름 없음)'}</td>
+              <td data-sort={r.name || ''}>{r.name || '(이름 없음)'}
+                {/* v3.133.0(시안 ⑪ ‘없어진 스냅샷 · 만든 계정’): 그 VM 에 최근 31일 안 스냅샷을 만든 계정(VM 단위 — 그 스냅샷을 만든 계정이 아닐 수 있다) */}
+                {creators?.ok && <span className="snp-sub wrap" title="이 VM 에 최근 31일 안에 스냅샷을 만든 계정(백업 도구 계정 제외) — 이 스냅샷을 만든 계정이 아닐 수 있습니다">
+                  {goneWhoText(creators, r)}</span>}</td>
               <td data-sort={numOrNull(r.createTs) ?? ''}>{numOrNull(r.createTs) != null ? dateText(r.createTs) : <span className="snp-note">모름(처음 본 날 {dateText(r.firstSeen)})</span>}</td>
               <td data-sort={r.goneAt}>{dateText(r.lastSeen)} ~ {dateText(r.goneAt)}</td>
               <td className="r snp-mono" data-sort={r.lived ?? ''}>{r.lived == null ? '—' : `${r.lived.toLocaleString('en-US')}일${r.fromCreate ? '' : ' 이상'}`}</td>
@@ -673,6 +697,12 @@ function GoneList({ rows, sum, more, ageDays, tp }) {
 }
 
 /** 만든 계정 칸 글자 — 계정 이름은 관리자 판본만(그 밖에는 ‘숨김’), 위임 법인은 모름. */
+/** ‘정리된 것’ 줄의 만든 계정 — VM 이 없어진 줄은 인벤토리에 그 VM 이 없어 이름으로 잇지 못한다(‘31일 안 기록 없음’ 으로 단정하지 않는다). */
+export function goneWhoText(c, r) {
+  if (r.reason === 'vm') return '만든 계정 — VM 이 없어져 모름';
+  return creatorText(c, { vcenterId: r.vcenterId, id: r.vmId });
+}
+
 export function creatorText(c, x) {
   const st = c.vcenters?.[x.vcenterId];
   const some = CREATOR_SOME.has(st);

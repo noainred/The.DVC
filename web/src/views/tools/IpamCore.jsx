@@ -14,7 +14,9 @@ import { ScanStatusModal } from './IpamScanStatus.jsx';
 import { IPAM_DEFAULT_PAGE, IPAM_HASH_KEYS, IPAM_PAGE_ALIASES, ipamPage, pageDeniedNote, tabGroups, tabOfPage } from './ipamPages.js'; // v2.636 IP관리 서브메뉴
 import { dirtyKeys, dirtyPages, onDraftChange } from './ipamDraft.js';
 import { IpamScanLog } from './IpamScanLog.jsx';
-import { IpamHome } from './IpamHome.jsx'; // v3.4.0 재설계 묶음 가 — 현황 탭
+import { IpamHome, FreeFinder } from './IpamHome.jsx';
+import { dbCountText } from './ipamDbInfoText.js'; // v3.135: 공유 DB 줄(설정 › IPMS 설정 위) // v3.4.0 재설계 묶음 가 — 현황 탭
+import { addrCounts, isDupSame } from './ipamHomeCorp.js'; // v3.135 현황 시안 ① 복원
 import { SubnetList, SubnetMap, SubnetPurposeEdit, SubnetHead, SubnetViewSeg, SubnetMapLegend, SubnetAddrPanel, FreeAddrCard, LedgerPreview } from './IpamSubnets.jsx'; // v3.4.0 — 대역 목록 · 주소 맵 · v3.5.0 대역 용도 · v3.113 시안 ② 나머지(머리 · 패널 · 빈 주소 · 미리 보기)
 import { mapCounts, reserveTarget } from './ipamHomeText.js';
 import { IpamExportModal } from './IpamExportModal.jsx'; // v3.5.0 — 엑셀 내보내기 창
@@ -22,7 +24,7 @@ import { IpamServerModal } from './IpamServerModal.jsx'; // v3.6.0 — 서버 �
 import { IpamHostNames } from './IpamHostNames.jsx'; // v3.6.0 — 호스트명 대조
 import { IpamScanSchedule } from './IpamScanSchedule.jsx'; // v3.7.0 — 주기 스캔 일정
 import { IpamReport } from './IpamReport.jsx'; // v3.7.0 — 정기 보고
-import { RECON_OPTIONS, ROW_OPTIONS, reconLabel } from './ipamFilterText.js'; // v3.4.0 — 필터 한 줄
+import { RECON_OPTIONS, ROW_OPTIONS, reconLabel, rowMatchesTerm } from './ipamFilterText.js'; // v3.4.0 — 필터 한 줄
 import { IpamChanges } from './IpamChanges.jsx'; // v3.1.0 IP 변화
 import { IpamCsv } from './IpamCsv.jsx';
 import { reservedUntilText } from './ipamReserveText.js';
@@ -118,9 +120,10 @@ export function IpamStandalone({ defaultScope = '' } = {}) {
 }
 
 /** 머리줄(시안 공통): 제목 · 범위 · 대장 기준 시각 · 내보내기 · + IP 등록·예약. 제목의 옛 이름(센터별 IP 관리대장)과 이모지는 시안대로 뺐다. */
-function IpamHeader({ scope, onScope, vcList, ledgerAt, canManage, onExport, onRegister }) {
+function IpamHeader({ scope, onScope, vcList, ledgerAt, canManage, onExport, onRegister, home = false, onSearch = null, onFindFree = null }) {
+  const [q, setQ] = useState('');
   return (
-    <div className="ipam-head">
+    <div className={`ipam-head${home ? ' home' : ''}`}>
       <h1 className="ipam-title">IP 관리</h1>
       <label className="flex gap" style={{ alignItems: 'center', fontSize: 13 }}>
         <span className="muted">범위</span>
@@ -129,9 +132,20 @@ function IpamHeader({ scope, onScope, vcList, ledgerAt, canManage, onExport, onR
           {(vcList || []).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
         </Select>
       </label>
-      {/* 대장 갱신 시각 = 공유 원장(ipam.db) 마지막 쓰기(/admin/ipam/db-info — 관리자만 받는다). 못 받았으면 지어내지 않고 비운다. */}
-      <span className="muted ipam-head-meta">{ledgerAt ? <>대장 갱신 <span className="mono">{fmtDt(ledgerAt)}</span></> : null}</span>
-      {onExport && <button type="button" className="logout-btn" style={{ padding: '6px 12px' }} onClick={onExport} title="요약 · 대역 목록 · 대장 · 조치 필요 · 안내 시트를 골라 엑셀로">내보내기</button>}
+      {/* v3.135(시안 ① 현황 머리줄): 현황 탭에서는 큰 찾기 칸 + '빈 IP 찾기' — 찾기는 IP 주소 탭을 그 검색어로 연다(대장 목록 검색과 같은 판정 ·
+          서비스 태그는 대장 행의 서비스 태그 칸으로 찾는다). 다른 탭은 시안 ② ~ ⑦ 대로 대장 갱신 시각 · 내보내기. */}
+      {home ? (
+        <form className="ipam-head-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim() && onSearch) onSearch(q.trim()); }}>
+          <input className="input" type="search" aria-label="IP 주소 · 이름 · 대역 · 서비스 태그로 찾기" placeholder="IP 주소 · 이름 · 대역 · 서비스 태그로 찾기"
+            value={q} onChange={(e) => setQ(e.target.value)} />
+        </form>
+      ) : (
+        /* 대장 갱신 시각 = 공유 원장(ipam.db) 마지막 쓰기(/admin/ipam/db-info — 관리자만 받는다). 못 받았으면 지어내지 않고 비운다. */
+        <span className="muted ipam-head-meta">{ledgerAt ? <>대장 갱신 <span className="mono">{fmtDt(ledgerAt)}</span></> : null}</span>
+      )}
+      {home && <button type="button" className="logout-btn" style={{ padding: '6px 12px' }} disabled={!onFindFree} onClick={onFindFree || undefined}
+        title={onFindFree ? '빈 주소가 있는 대역을 골라 그 대역의 빈 주소로' : '대역 목록을 받는 중입니다'}>빈 IP 찾기</button>}
+      {!home && onExport && <button type="button" className="logout-btn" style={{ padding: '6px 12px' }} onClick={onExport} title="요약 · 대역 목록 · 대장 · 조치 필요 · 안내 시트를 골라 엑셀로">내보내기</button>}
       {canManage && <button type="button" className="login-btn" style={{ flex: 'none', padding: '6px 12px' }} disabled={!onRegister} onClick={onRegister || undefined}
         title={onRegister ? '수동으로 IP를 등록하거나 한 대역을 일괄 관리(예약 등)' : '대장을 받는 중입니다 — 받은 뒤에 열 수 있습니다(편집 창이 vCenter 목록을 씁니다)'}>+ IP 등록 · 예약</button>}
     </div>
@@ -167,9 +181,13 @@ function Ipam({ scope, onScope, vcList = null }) {
   const [sheet, setSheet] = useState(null);
   // v2.612 WEB2612-01: 조회 실패를 '서브넷 0개'·빈 시트로 삼키지 않는다 — 못 읽음은 없음이 아니다.
   const [subnetsErr, setSubnetsErr] = useState('');
+  const [subnetsReady, setSubnetsReady] = useState(false); // v3.135(반증 D6): 첫 대역 목록이 오기 전의 [] 를 '대역 0개' 로 그리지 않게
+  const [tagKey, setTagKey] = useState(''); // v3.135(반증 D5): 머리줄 찾기에 서비스 태그를 넣으면 서버 보기 창(서비스 태그 색인)을 연다
   const [sheetErr, setSheetErr] = useState('');
   const [stFilter, setStFilter] = useState(''); // '' = 전체 | used | multihomed | duplicate | empty
   const [rangeMode, setRangeMode] = useState('map'); // v3.113 시안 ②: 대역 보기 — 'map'(주소 맵 · 고른 주소 · 빈 주소 · 미리 보기) | 'table'(대장 표)
+  const [freeOpen, setFreeOpen] = useState(false); // v3.135: 현황 머리줄 '빈 IP 찾기' 창
+  const [listPreset, setListPreset] = useState({ n: 0, chip: 'all', corp: null }); // v3.135: 현황에서 대역 탭을 열 때의 첫 칩 · 법인 거르기(n 이 바뀌면 목록을 새로)
   const [selAddr, setSelAddr] = useState(''); // v3.113: 맵에서 고른 주소(대역을 바꾸면 비운다 — 아래 effect)
   const [reconFilter, setReconFilter] = useState(''); // '' | vcenter | scan | both | manual | managed
   const [editOv, setEditOv] = useState(null);
@@ -201,6 +219,7 @@ function Ipam({ scope, onScope, vcList = null }) {
     if (gen !== subnetGen.current) return;
     setSubnetsErr('');
     setSubnets(r.subnets || []);
+    setSubnetsReady(true);
     const pick = firstBase(r.subnets, wantBase);
     if (pick) pickBase(pick, vc);
   };
@@ -228,7 +247,7 @@ function Ipam({ scope, onScope, vcList = null }) {
     let active = true;   // v2.596(감사 WS-3): 늦게 온 이전 범위 응답이 pickBase 로 새 시트를 덮지 않게
     const gen = ++subnetGen.current; // v2.603: openSheets 와 같은 세대 — 둘 중 나중 요청만 목록을 쓴다
     const q = scope ? `?vcenterId=${encodeURIComponent(scope)}` : '';
-    fetchJson(`/tools/ipam/subnets${q}`).then((r) => { if (!active || gen !== subnetGen.current) return; setSubnetsErr(''); setSubnets(r.subnets || []); if (view === 'sheet' && r.subnets?.[0]) pickBase(firstBase(r.subnets), scope); }).catch((e) => { if (active && gen === subnetGen.current) setSubnetsErr(e?.message || String(e)); });
+    fetchJson(`/tools/ipam/subnets${q}`).then((r) => { if (!active || gen !== subnetGen.current) return; setSubnetsErr(''); setSubnets(r.subnets || []); setSubnetsReady(true); if (view === 'sheet' && r.subnets?.[0]) pickBase(firstBase(r.subnets), scope); }).catch((e) => { if (active && gen === subnetGen.current) { setSubnetsErr(e?.message || String(e)); setSubnetsReady(true); } });
     return () => { active = false; };
     // eslint-disable-next-line
   }, [scope]);
@@ -254,6 +273,8 @@ function Ipam({ scope, onScope, vcList = null }) {
     c.macAlert = (data?.rows || []).filter(hasMacAlert).length; // v3.1.0: 충돌 의심 · 최근 MAC 변경
     c.dns = dnsSummary(data?.rows || []); // v3.2.0: 역DNS 이름의 정방향 확인(일치 · 불일치 · 확인 못 함)
     c.dnsBad = c.dns.other + c.dns.none;
+    c.dupSameRows = (data?.rows || []).filter(isDupSame).length; // v3.135(반증): IP 주소 탭 고르기의 수는 다른 항목처럼 행 수(현황 칸은 주소 수)
+    Object.assign(c, addrCounts(data?.rows || [])); // v3.135: 현황 칸의 주소 단위 수(충돌 · 한 vCenter 안 중복 · 예약) — 조치 필요 목록과 같은 판정
     return c;
   }, [data]);
   const subnetNote = subnets.find((x) => x.base === base) || null; // v3.5.0: 고른 대역의 용도 · 설명(대역 목록 응답에 실린다)
@@ -269,8 +290,9 @@ function Ipam({ scope, onScope, vcList = null }) {
     if (reconFilter === 'vnic' && !isUnregisteredVirtual(r)) return false; // v2.999
     if (reconFilter === 'macalert' && !hasMacAlert(r)) return false; // v3.1.0
     if (reconFilter === 'dnsbad' && !hasDnsMismatch(r)) return false; // v3.2.0
-    if (reconFilter && !['managed', 'unmanaged', 'reserved', 'noname', 'vnic', 'macalert', 'dnsbad'].includes(reconFilter) && r.reconcile !== reconFilter) return false;
-    if (term && !(r.ip.includes(term) || (r.ownerName || '').toLowerCase().includes(term) || (r.hostName || '').toLowerCase().includes(term) || (r.netName || '').toLowerCase().includes(term) || (r.ipPurpose || '').toLowerCase().includes(term) || (r.requester || '').toLowerCase().includes(term) || (r.assigner || '').toLowerCase().includes(term) || (r.label || '').toLowerCase().includes(term) || (r.owner_ || '').toLowerCase().includes(term) || (r.note || '').toLowerCase().includes(term))) return false;
+    if (reconFilter === 'dupsame' && !isDupSame(r)) return false; // v3.135: 현황 '중복' 칸 — 한 vCenter 안에서 겹친 주소(충돌 주소는 '충돌' 로)
+    if (reconFilter && !['managed', 'unmanaged', 'reserved', 'noname', 'vnic', 'macalert', 'dnsbad', 'dupsame'].includes(reconFilter) && r.reconcile !== reconFilter) return false;
+    if (term && !rowMatchesTerm(r, term)) return false; // v3.135: 판정 하나(ipamFilterText) — 머리줄 찾기도 같은 함수
     return true;
   }), [data, term, rowFilter, reconFilter]);
 
@@ -342,7 +364,20 @@ function Ipam({ scope, onScope, vcList = null }) {
   return (
     <>
       <IpamHeader scope={scope} onScope={onScope} vcList={vcList} ledgerAt={db?.updatedAt || null} canManage={canManage}
-        onExport={canCsv() ? () => setExportOpen(true) : null} onRegister={data ? () => setEditOv({ ip: '', __new: true }) : null} />
+        onExport={canCsv() ? () => setExportOpen(true) : null} onRegister={data ? () => setEditOv({ ip: '', __new: true }) : null}
+        home={view === 'home'} onSearch={(t) => {
+          // v3.135(반증 D5): 대역 글자(10.20.30.0/24 · 10.20.30.0)는 목록 검색이 IP 글자로 찾으니 앞 세 마디로 · 서비스 태그(영숫자 5~12자 · 숫자만은 아님)는
+          //   대장 행에 그 칸이 없어 서버 보기 창(서비스 태그 색인 — 관리자 판본만 태그를 싣는다)을 함께 연다. 찾지 못하면 그 창이 이유를 말한다.
+          const band = t.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.0(?:\/24)?$/);
+          const term = band ? `${band[1]}.` : t;
+          // 재반증 R1: 창은 ① 대장을 받은 뒤 ② 관리자(비관리자 판본은 서비스 태그를 싣지 않아 늘 '못 찾음' 이 된다) ③ 목록 검색과 같은 판정으로 걸리는 행이 없을 때만 연다.
+          const hit = (data?.rows || []).some((r) => rowMatchesTerm(r, t.toLowerCase()));
+          if (data && hasRole('admin') && !hit && /^(?=.*[A-Za-z])[A-Za-z0-9]{5,12}$/.test(t)) setTagKey(`st:${t.toUpperCase()}`);
+          setReconFilter(''); setRowFilter(''); setQ(term); setView('list');
+        }}
+        onFindFree={!subnetsErr && subnets.length ? () => setFreeOpen(true) : null} />
+      {tagKey && <IpamServerModal serverKey={tagKey} onClose={() => setTagKey('')} />}
+      {freeOpen && <FreeFinder subnets={subnets} onClose={() => setFreeOpen(false)} onPick={(b) => { setFreeOpen(false); setListPreset((p) => ({ n: p.n + 1, chip: 'all', corp: null })); openSheets(undefined, b); }} />}
       {refreshing && <div className="muted" style={{ fontSize: 12, margin: '-6px 0 8px' }}>대장을 다시 읽는 중입니다 — 아래 값은 직전에 받은 것입니다.</div>}
       {error && data && <div className="banner warn" style={{ marginBottom: 8 }}>대장을 다시 읽지 못했습니다 — 아래 값은 직전에 받은 것입니다: {error}</div>}
       {/* v3.4.0(재설계 묶음 가): 위 탭 5개 + 그 탭의 보기 줄. 페이지 키 · 주소(#/ipam/<키>)는 그대로이고 탭은 묶음일 뿐이다(ipamPages.tabGroups).
@@ -365,7 +400,8 @@ function Ipam({ scope, onScope, vcList = null }) {
                 </button>
               ))}
             </nav>
-            {cur && cur.pages.length > 1 && (
+            {/* v3.135(시안 ①): 현황 탭에는 보기 줄이 없다 — 추천 기능 30선은 점검 항목 칩으로 연다(그 화면에 있을 때만 이 줄로 돌아온다). */}
+            {cur && cur.pages.length > 1 && !(curTab === 'home' && view === 'home') && (
               <div className="ipam-subtabs" role="group" aria-label={`${cur.label} 보기`}>
                 {cur.pages.map((pg) => (
                   <button key={pg.k} type="button" className={`tab${view === pg.k ? ' active' : ''}`} title={pg.title} aria-current={view === pg.k ? 'page' : undefined} onClick={() => go(pg.k)}>
@@ -378,15 +414,27 @@ function Ipam({ scope, onScope, vcList = null }) {
         );
       })()}
       {denied ? <div className="banner warn" role="status" style={{ marginBottom: 8 }}>{denied}</div>
-      : view === 'home' ? <IpamHome data={data} error={error} recon={recon} subnets={subnetsErr ? null : subnets} subnetsErr={subnetsErr} db={db} access={access}
-          onGo={go} onFilter={goFiltered} onPickSubnet={(b) => openSheets(undefined, b)} onPickVcenter={(id) => { onScope?.(id); openSheets(id); }} />
+      : view === 'home' ? <IpamHome data={data} error={error} recon={recon} subnets={subnetsErr || !subnetsReady ? null : subnets} subnetsErr={subnetsErr} access={access} scope={scope}
+          onGo={go} onFilter={goFiltered} onPickSubnet={(b) => { setListPreset((p) => ({ n: p.n + 1, chip: 'all', corp: null })); openSheets(undefined, b); }}
+          onSheetChip={(chip) => { setListPreset((p) => ({ n: p.n + 1, chip, corp: null })); openSheets(); }}
+          onPickCorp={(c) => { setListPreset((p) => ({ n: p.n + 1, chip: 'all', corp: { name: c.name, vcenterIds: c.vcenterIds, bases: c.bases } })); openSheets(); }} />
       : view === 'scan' ? <IpScanSettings asPage onSaved={() => setReload((n) => n + 1)} />
       : view === 'schedule' ? <IpamScanSchedule />
       : view === 'status' ? <ScanStatusModal asPage />
       : view === 'log' ? <IpamScanLog />
       : view === 'changes' ? <IpamChanges />
       : view === 'names' ? <IpamHostNames />
-      : view === 'ipms' ? <IpmsSettings asPage access={access} />
+      : view === 'ipms' ? (
+        <>
+          {db && (
+            <div className="muted" style={{ fontSize: 12, margin: '0 0 10px', lineHeight: 1.7, overflowWrap: 'anywhere' }}>
+              타 프로그램 공유용 DB: <code>{db.path}</code> ({db.kind === 'sqlite' ? 'SQLite · 테이블 ip_records' : 'NDJSON'})
+              {' · '}갱신 {fmtDt(db.updatedAt)} · 레코드 {dbCountText(db)} · 수집 주기마다 자동 갱신됩니다.
+            </div>
+          )}
+          <IpmsSettings asPage access={access} />
+        </>
+      )
       : view === 'report' ? <IpamReport />
       : view === 'csv' ? <IpamCsv scope={scope} access={access} canManage={canManage} onGoto={go} onApplied={() => setReload((n) => n + 1)} />
       : view === 'netmap' ? (
@@ -397,7 +445,8 @@ function Ipam({ scope, onScope, vcList = null }) {
         <IpamInsights scope={scope} />
       ) : view === 'sheet' ? (
         <div className="ipam-range">
-          <SubnetList subnets={subnets} base={base} err={subnetsErr} onPick={(b) => pickBase(b)} />
+          <SubnetList key={listPreset.n} subnets={subnets} base={base} err={subnetsErr} onPick={(b) => pickBase(b)}
+            initialChip={listPreset.chip} corp={listPreset.corp} onClearCorp={() => setListPreset((p) => ({ n: p.n + 1, chip: 'all', corp: null }))} />
           <div className="ipam-range-main">
           {sheetErr && (
             <div className="banner warn" style={{ marginBottom: 8 }}>서브넷 대장({base})을 읽지 못했습니다: {sheetErr}</div>
@@ -586,12 +635,7 @@ function Ipam({ scope, onScope, vcList = null }) {
             footer={rows.length > IPAM_ROW_LIMIT ? `${rows.length.toLocaleString()}행 중 ${IPAM_ROW_LIMIT.toLocaleString()}행만 표시합니다 — 검색·필터로 좁히면 나머지도 보입니다(정렬은 전체 기준).` : null} />
         </>
       )}
-      {db && (view === 'list' || view === 'sheet' || view === 'home') && (
-        <div className="muted" style={{ fontSize: 12, marginTop: 10, lineHeight: 1.7, overflowWrap: 'anywhere' }}>
-          타 프로그램 공유용 DB: <code>{db.path}</code> ({db.kind === 'sqlite' ? 'SQLite · 테이블 ip_records' : 'NDJSON'})
-          {' · '}갱신 {fmtDt(db.updatedAt)} · 수집 주기마다 자동 갱신됩니다.
-        </div>
-      )}
+      {/* v3.135(사용자 결정 2026-12-25 '설정 탭으로 옮김'): 시안 ① ~ ③ 에 없는 줄이라 현황 · 대역 · IP 주소 탭에서 빼고 설정 › IPMS 설정 위로 옮겼다. */}
       {sel && <IpOwnerDetail row={sel} onClose={() => setSel(null)} />}
       {editMemo && <MemoEditor init={editMemo} onClose={() => setEditMemo(null)} onSaved={() => { setEditMemo(null); pickBase(base); }} />}
       {editOv && data && <OverrideEditor row={editOv} vcenters={data.byVcenter} tzOffsetMin={data.tzOffsetMin} onClose={() => setEditOv(null)} onSaved={() => { setEditOv(null); setReload((n) => n + 1); if (view === 'sheet' && base) openSheets(undefined, base); /* v3.113(반증 1): 대역 탭의 맵 · 머리 숫자 · 빈 주소 · 목록 n/254 도 다시 */ }} />}
