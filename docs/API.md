@@ -1931,15 +1931,15 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/svc-inventory/op` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/svcInventory.js:1117](../server/src/routes/api/svcInventory.js#L1117) |
 | GET | `/tools/svc-inventory/queues` | 권한 `tools` | [server/src/routes/api/svcInventory.js:990](../server/src/routes/api/svcInventory.js#L990) |
 | GET | `/tools/svc-inventory/tree` | 권한 `tools` | [server/src/routes/api/svcTree.js:309](../server/src/routes/api/svcTree.js#L309) |
-| GET | `/tools/svc-inventory/tree.csv` | 권한 `tools`, `data.csv` | [server/src/routes/api/svcTree.js:382](../server/src/routes/api/svcTree.js#L382) |
-| GET | `/tools/svc-inventory/tree/devices` | 권한 `tools` | [server/src/routes/api/svcTree.js:321](../server/src/routes/api/svcTree.js#L321) |
-| GET | `/tools/svc-inventory/tree/find` | 권한 `tools` | [server/src/routes/api/svcTree.js:368](../server/src/routes/api/svcTree.js#L368) |
-| GET | `/tools/svc-inventory/tree/links` | 권한 `tools` | [server/src/routes/api/svcTree.js:341](../server/src/routes/api/svcTree.js#L341) |
-| GET | `/tools/svc-inventory/tree/links/counts` | 권한 `tools` | [server/src/routes/api/svcTree.js:349](../server/src/routes/api/svcTree.js#L349) |
-| POST | `/tools/svc-inventory/tree/op` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/svcTree.js:481](../server/src/routes/api/svcTree.js#L481) |
-| GET | `/tools/svc-inventory/tree/own` | 권한 `tools` | [server/src/routes/api/svcTree.js:427](../server/src/routes/api/svcTree.js#L427) |
-| GET | `/tools/svc-inventory/tree/search` | 권한 `tools` | [server/src/routes/api/svcTree.js:440](../server/src/routes/api/svcTree.js#L440) |
-| GET | `/tools/svc-inventory/tree/settings` | 권한 `tools` | [server/src/routes/api/svcTree.js:411](../server/src/routes/api/svcTree.js#L411) |
+| GET | `/tools/svc-inventory/tree.csv` | 권한 `tools`, `data.csv` | [server/src/routes/api/svcTree.js:386](../server/src/routes/api/svcTree.js#L386) |
+| GET | `/tools/svc-inventory/tree/devices` | 권한 `tools` | [server/src/routes/api/svcTree.js:325](../server/src/routes/api/svcTree.js#L325) |
+| GET | `/tools/svc-inventory/tree/find` | 권한 `tools` | [server/src/routes/api/svcTree.js:372](../server/src/routes/api/svcTree.js#L372) |
+| GET | `/tools/svc-inventory/tree/links` | 권한 `tools` | [server/src/routes/api/svcTree.js:345](../server/src/routes/api/svcTree.js#L345) |
+| GET | `/tools/svc-inventory/tree/links/counts` | 권한 `tools` | [server/src/routes/api/svcTree.js:353](../server/src/routes/api/svcTree.js#L353) |
+| POST | `/tools/svc-inventory/tree/op` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/svcTree.js:485](../server/src/routes/api/svcTree.js#L485) |
+| GET | `/tools/svc-inventory/tree/own` | 권한 `tools` | [server/src/routes/api/svcTree.js:431](../server/src/routes/api/svcTree.js#L431) |
+| GET | `/tools/svc-inventory/tree/search` | 권한 `tools` | [server/src/routes/api/svcTree.js:444](../server/src/routes/api/svcTree.js#L444) |
+| GET | `/tools/svc-inventory/tree/settings` | 권한 `tools` | [server/src/routes/api/svcTree.js:415](../server/src/routes/api/svcTree.js#L415) |
 | GET | `/tools/svc-status` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/svcStatus.js:59](../server/src/routes/api/svcStatus.js#L59) |
 | POST | `/tools/svc-status/exclude` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/svcStatus.js:134](../server/src/routes/api/svcStatus.js#L134) |
 | POST | `/tools/svc-status/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/svcStatus.js:148](../server/src/routes/api/svcStatus.js#L148) |

@@ -79,6 +79,10 @@ test('본 화면: 첫 수집 전(initial) — 골격만이 아니라 골격 게�
   reset(); store.snapshot = { ...snapOf(), initial: true, vms: [] }; r = await call(TREE); assert.equal(r.body.initial, true); assert.equal(r.body.vcs.length, 3);
   // 비어 있어도 병합한 스냅샷(등록 0대)은 첫 수집 전이 아니다 — 읽어서 0
   reset(); store.snapshot = { ...prev, generatedAt: Date.now() + 1000 + (gen += 7) }; assert.equal(store.beforeFirstCollection(), false); r = await call(TREE); assert.equal(r.body.initial, false); assert.deepEqual(r.body.vcs, []);
+  // 표지는 응답을 만든 **그 스냅샷**의 것이다 — 계산을 기다리는 사이 첫 병합이 끝나도(스냅샷이 바뀌어도) '빈 목록 + initial:false' 가 나가지 않는다
+  reset(); store.snapshot = prev; const pending = call(TREE); store.snapshot = snapOf(); r = await pending; assert.ok((r.body.initial === true && r.body.vcs.length === 0) || (r.body.initial === false && r.body.vcs.length === 3), `initial ${r.body.initial} · vcs ${r.body.vcs.length}`);
+  const src = fs.readFileSync(new URL('../src/routes/api/svcTree.js', import.meta.url), 'utf8'); const at = src.indexOf("async (snap) => {", src.indexOf("api.get('/tools/svc-inventory/tree'"));
+  assert.match(src.slice(at, src.indexOf('await stateOf', at)), /const first = snap\?\.initial === true \|\| \(store\.get\(\) === snap && store\.beforeFirstCollection\?\.\(\) === true\);/, '첫 await 앞에서 읽는다'); assert.match(src.slice(at), /initial: first, rev:/);
   reset();
 });
 test('장비: 하위 폴더 포함 · 물리 서버 먼저 · 보기 · 꺼진 VM · 추가 자료 · 범위 밖은 404', async () => {
