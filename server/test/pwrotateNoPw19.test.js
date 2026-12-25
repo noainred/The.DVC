@@ -470,6 +470,9 @@ test('28회차(사용자 결정 \'답 상한\' · 반증 R28-L1 · L2) — 한 �
   r = await kiOpen([['Password: ', 'Password: ']], { mode: 'pki' });
   assert.deepEqual([r.ok, r.got], [false, []], `password 방식도 셈에 든다 — ${JSON.stringify(r.got)}`);
   assert.deepEqual([r.err?.partialAuth, r.err?.pwVerdictUnknown], [true, undefined], '29회차 R29-L2: 부분 성공 뒤 상한은 비밀번호가 받아들여진 사실을 지킨다(pwrotate more-auth)');
+  // 30회차 R30-M1: 그 오류는 인증 실패로 읽혀야 한다(사용률 · 한 번 로그인 수집기가 글로 가른다 — 아니면 주기마다 password 1 + k-i 1)
+  r = await kiOpen([['Password: '], ['Password: ']], { mode: 'pki' });
+  assert.deepEqual([r.ok, r.got.length, r.err?.message, SX.isSshAuthError({ message: r.err?.message }), r.err?.partialAuth, r.err?.pwVerdictUnknown], [false, 1, SX.SSH_PARTIAL_CAP_TEXT, true, true, undefined], `부분 성공 + 비밀번호 두 번(R30-M1 장면) · ${JSON.stringify(r.got)}`);
   // R29-L3: maySend 만 넘긴 호출부에도 상한
   r = await kiOpen([['Password: '], ['Password: '], ['Password: ']], { single: false, maySend: () => true });
   assert.deepEqual([r.ok, r.got.length], [false, 2], 'maySend 만 — 상한 둘');
