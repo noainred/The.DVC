@@ -154,6 +154,8 @@ import { runZeroCapacityPurge } from './storage/zeroCapacityPurge.js'; // 0 바�
 import { startSanSwitchPoller } from './sanswitch/poller.js';    // SAN 스위치 수집(Brocade FOS, v2.410)
 import { startPduPoller } from './pdu/poller.js';                 // PDU 수집(APC Rack PDU 2G, v2.424)
 import { startPduPush } from './pdu/push.js';                     // 엣지→중앙 PDU 스냅샷 push(v2.424)
+import { startHypervPoller } from './hyperv/poller.js';           // v3.133: Windows Hyper-V 수집(SSH + PowerShell, 조회 전용)
+import { startHypervConfigPull } from './agent/hypervConfigPull.js'; // v3.133: 중앙→엣지 Hyper-V 등록 pull(push 는 수집 주기 끝에 폴러가 한다)
 import { startPduConfigPull } from './agent/pduConfigPull.js';    // 중앙→엣지 PDU 배포 pull(v2.424)
 import { startSanSwitchPush } from './sanswitch/push.js';        // 〃 엣지→중앙 push
 import { startSanSwitchConfigPull } from './agent/sanSwitchConfigPull.js'; // 〃 중앙→엣지 배포 pull
@@ -476,6 +478,7 @@ app.use('/api/central/bmstor-result', BIG_JSON);
 app.use('/api/central/svcmon-report', BIG_JSON);
 app.use('/api/central/vm-clone-report', BIG_JSON); // VM 백업 위임 보고(v2.793) — 위임 잡 200개 × 이력 30·원장 30 이면 1mb 기본을 넘을 수 있다(413 = 조용한 소실)
 app.use('/api/central/pdu-data', BIG_JSON);
+app.use('/api/central/hyperv-data', BIG_JSON); // v3.133: Hyper-V 스냅샷(등록마다 VM 목록 — 기본 본문 상한을 넘는다)
 // v2.517: SAN 스위치 push 가 **전체 포트**로 바뀌었다(`sanswitch/push.js` 머리말 — gzip 실측 근거).
 // 엣지는 700KB 청크 + gzip 으로 보내지만 express.json 의 limit 은 **해제 후 길이**라 기본 1MB 로는
 // 포트 수가 많은 디렉터 1대가 단독 청크로 413 이 될 수 있다(413 = 그 법인 데이터의 조용한 전량 소실).
@@ -730,6 +733,7 @@ const stagger = [
   startStoragePerfNotify, // SAN 스토리지 성능 알림(v2.950) — 포트 사용량 수집 주기(하한 5분)마다 점검 → 전이만 알림(첫 틱은 기준) · 재진입 가드 · 엣지는 기동하지 않음
   startInspectScheduler, // PowerScale 주간 점검(v2.965) — 매주 정한 요일 · 시각 · 중앙 직접은 바로 · 위임은 엣지 요청 큐 · 놓친 회차는 기록만 · 엣지는 기동하지 않음
   startStoragePerfReport, // SAN 스토리지 성능 월간 보고서(v2.950) — 1분 틱 · 매달 정한 날 · 시각 · 놓친 회차는 기록만 · 엣지는 기동하지 않음
+  startHypervPoller, startHypervConfigPull, // v3.133 Hyper-V — 같은 규약(재진입 가드 + 적응형 타이머 · push 는 주기 끝)
   startPduPoller, startPduPush, startPduConfigPull, // PDU(v2.424) — 동일 규약(자동 센서 탐지 + 재진입 가드 + 적응형 타이머)
   startCvpPoller, startCvpPush, startCvpConfigPull, // CVP(v2.608) — 기본 꺼짐 · push/pull 은 CENTRAL_URL 미설정이면 자기기동 안 함
   startCfgBackupWorker, startCfgMail, // CVP 설정 백업(v3.60) — 2분 틱(받을 때인지만 본다) · 재진입 가드 · 메일은 중앙만

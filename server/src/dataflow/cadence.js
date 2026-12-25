@@ -51,6 +51,8 @@ export const CADENCE = Object.freeze({
   'central:POST /gpu-guest-data': every(MIN, 'agent/gpuGuestPush.js gpuGuestPushIntervalMs', { env: 'AGENT_INVENTORY_INTERVAL_MS' }),
   'central:POST /idrac-range-report': every(5 * MIN, 'agent/idracRangePush.js INTERVAL_MS', { env: 'IDRAC_RANGE_PUSH_INTERVAL_MS' }),
   'central:POST /pdu-data': every(5 * MIN, 'pdu/intervals.js pushMs', { setting: 'pdu.push', env: 'PDU_PUSH_MS' }),
+  // 수집 한 주기가 끝난 직후에 올린다(등록이 0건이어도) — 호스트를 차례로 읽으므로 느린 호스트가 많은 법인은 그 시간만큼 늦게 온다
+  'central:POST /hyperv-data': every(5 * MIN, 'hyperv/poller.js POLL_MS', { env: 'HYPERV_POLL_MS' }),
   'central:POST /isidu-data': every(10 * MIN, 'isidu/push.js pushMs', { env: 'ISIDU_PUSH_MS' }),
   'central:POST /storage-data': every(5 * MIN, 'storage/intervals.js pushMs', { setting: 'storage.push', env: 'STORAGE_PUSH_MS' }),
   // 설정 백업이 꺼져 있거나 CVP 가 0대여도 1시간마다 상태를 보낸다(틱 2분)
@@ -85,6 +87,7 @@ export const CADENCE = Object.freeze({
   'central:GET /gpu-guest-config': every(MIN, 'agent/gpuGuestConfigPull.js intervalMs', { env: 'AGENT_INVENTORY_INTERVAL_MS' }),
   'central:GET /pdu-config': every(5 * MIN, 'pdu/intervals.js configPullMs', { setting: 'pdu.configPull', env: 'PDU_CONFIG_PULL_MS' }),
   'central:GET /isidu-config': every(5 * MIN, 'agent/isiduConfigPull.js configPullMs', { env: 'ISIDU_CONFIG_PULL_MS' }),
+  'central:GET /hyperv-config': every(5 * MIN, 'agent/hypervConfigPull.js PULL_MS'),
   'central:GET /storage-config': every(5 * MIN, 'storage/intervals.js configPullMs', { setting: 'storage.configPull', env: 'STORAGE_CONFIG_PULL_MS' }),
   'central:GET /cvp-config': every(5 * MIN, 'agent/cvpConfigPull.js configPullMs', { env: 'CVP_CONFIG_PULL_MS' }),
   'central:GET /sanswitch-config': every(5 * MIN, 'agent/sanSwitchConfigPull.js configPullMs', { env: 'SANSW_CONFIG_PULL_MS' }),

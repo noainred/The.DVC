@@ -21,7 +21,7 @@ export const TAB_KEYS = Object.freeze(['overview', 'summary', 'vcenters', 'svcmo
 
 /** 웹 Settings.jsx SUB 의 k(순서 무관). */
 export const SETTINGS_KEYS = Object.freeze([
-  'datacenter-admin', 'vcenter-admin', 'vcenter-test', 'nsx-admin', 'horizon-admin', 'idrac-admin', 'idrac-scan-log',
+  'datacenter-admin', 'vcenter-admin', 'vcenter-test', 'hyperv-admin', 'nsx-admin', 'horizon-admin', 'idrac-admin', 'idrac-scan-log',
   'veeam', 'bareos', 'backup', 'nfs-mounts',
   'collect-workers', 'metrics', 'storage-intervals', 'power-off-check', 'vmseries', 'sansw-perf', 'isilon-dirusage', 'guest-partition', 'dir-usage',
   'gpu-collect', 'gpu-guest', 'gpu-guest-diag', 'guest-account',

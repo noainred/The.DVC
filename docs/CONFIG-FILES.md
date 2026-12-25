@@ -1,9 +1,9 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **384개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **387개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
-- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-24)
+- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-25)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 `scripts/config-doc.mjs` 의 `NOTES` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(`atomicWriteFileSync`) · **손상보존** = 읽기 실패 시 원본을 `.corrupt.<ts>` 로 보존 · **0600** = 소유자만 읽기
 
@@ -114,6 +114,7 @@
 | `central-agent-tokens.json` | 설정 | 엣지 에이전트별 개별 토큰 | ✅ | ✅ | ✅ | backup/service.js, central/agentTokens.js |
 | `central-agent-users.json` | 설정 | 중앙에서 지정하는 'agent(엣지)별 배포 사용자' 저장소. | ✅ | ✅ | ✅ | central/agentUsers.js |
 | `central-fleet.json` | 설정 | 엣지 베어메탈 집계 — 중앙(OC2) 측 캐시. | ✅ |  | ✅ | central/fleet.js |
+| `central-hyperv.json` | 설정 | 엣지가 올린 Hyper-V 스냅샷 보관(v3.133 — central/pduEdge.js 와 같은 규약). |  | ✅ |  | central/hypervEdge.js |
 | `central-inventory.json` | 설정 | 위임 사이트가 push 한 인벤토리 캐시 | ✅ | ✅ | ✅ | central/inventory.js |
 | `central-pdu.json` | 설정 | 엣지가 push 한 PDU 스냅샷의 중앙 보관소(v2.424). |  | ✅ |  | central/pduEdge.js |
 | `central-svcmon-assign.json` | 설정 | 성능점검 배정 — 중앙이 관리하는 '어느 엣지가 어느 대상을 점검하는가'. | ✅ | ✅ |  | central/svcmonAssign.js |
@@ -172,6 +173,8 @@
 | `horizon.json` | 설정 | Horizon Connection Server 연동 — 등록부 · 공용 로그인 세션 · 연결 테스트 · 라이선스 만료일 조회. | ✅ | ✅ | ✅ | horizon/horizon.js |
 | `host-access.json` | 설정 | 호스트 접근 제어 설정(`host-access.json`, v2.485). | ✅ | ✅ | ✅ | hostaccess/settings.js |
 | `host-temp.db` | DB | 지표 시계열(온도·GPU·데이터스토어·포탈 메모리) — 이름과 달리 범용 DB |  |  |  | config.js |
+| `hyperv-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | hyperv/authGuard.js |
+| `hyperv.json` | 설정 | Windows Hyper-V 등록부(v3.133) — `CONFIG_DIR/hyperv.json`(0600). | ✅ |  | ✅ | hyperv/registry.js |
 | `idrac-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | idrac/poller.js |
 | `idrac-history-links.json` | 설정 | 중앙이 직접 수집하던 서버의 이력을 법인 관리로 바꾼 뒤에도 **서비스 태그로 이어** 본다(v3.128.0 — iDRAC 법인 전환 5-4 · 전환 절차 나 3단계). | ✅ |  | ✅ | idrac/historyLinks.js |
 | `idrac-inventory.json` | 설정 | Cache of the latest hardware/firmware inventory collected per iDRAC server. | ✅ |  | ✅ | idrac/invCache.js |

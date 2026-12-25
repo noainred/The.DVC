@@ -160,6 +160,7 @@ const PURPOSES = {
   // ── v2.613 PERSIST2613-02: 신규 기능의 설정·등록부 JSON(화면에서 편집 — 백업 대상).
   'storage-devices.json': '스토리지 장비 등록부(호스트·계정·수집 방식·담당 엣지 — 비밀번호 봉인)',
   'sanswitch-devices.json': 'SAN 스위치 등록부(호스트·계정·담당 엣지 — 비밀번호 봉인)',
+  'hyperv.json': 'Windows Hyper-V 등록부(클러스터·독립 호스트 — 호스트 주소·SSH 계정·소속 법인·담당 엣지 — 비밀번호 봉인, v3.133)',
   'pdu-devices.json': 'PDU 등록부(호스트·SSH CLI 계정·담당 엣지 — 비밀 봉인)',
   'cvp-servers.json': 'Arista CloudVision(CVP) 서버 등록부(주소·토큰/계정·담당 엣지 — 비밀 봉인, v2.608)',
   'veeam-servers.json': 'Veeam Backup & Replication 서버 등록부(주소·계정·연결 vCenter·담당 엣지 — 비밀번호 봉인, v2.751)',
@@ -209,6 +210,7 @@ const PURPOSES = {
   'central-agent-config.json': '엣지가 push 한 자기 설정 사본(중앙 백업 번들에 포함 — 비밀은 엣지가 REDACTED 로 보낸다)',
   'central-fleet.json': '엣지가 push 한 베어메탈(fleet) 집계 캐시(TTL 30분)',
   'central-pdu.json': '엣지가 push 한 PDU 스냅샷 캐시',
+  'central-hyperv.json': '엣지가 push 한 Hyper-V 스냅샷(호스트·VM 목록) 보관 — 보고가 끊겨도 지우지 않고 낡은 값으로 표시(v3.133)',
   'central-agent-storage.json': '엣지가 push 한 스토리지 장비 스냅샷 캐시',
   'central-agent-sanswitch.json': '엣지가 push 한 SAN 스위치 스냅샷 캐시',
   'central-agent-sanswitch-perf.json': '엣지가 push 한 SAN 스위치 포트 사용량 상태(엣지별 마지막 push·표본 수)',

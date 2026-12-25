@@ -248,6 +248,9 @@ server/config/bareos-jobs.json
 server/config/bareos-auth-stops.json
 server/config/bareos-mail-state.json
 server/config/pdu-auth-stops.json
+server/config/hyperv.json
+server/config/hyperv-auth-stops.json
+server/config/central-hyperv.json
 server/config/gpu-auth-stops.json
 server/config/bmstor-auth-stops.json
 server/config/storage-growth-settings.json

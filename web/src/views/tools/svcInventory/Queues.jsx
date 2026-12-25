@@ -312,8 +312,9 @@ function DanglingCard({ q, writableOf, op, busy, corpName }) {
 
 const HELD_SHORT = { 'corp-unread': '법인 vCenter 를 지금 못 읽음', 'bm-source-unread': '베어메탈 출처를 못 읽음', 'bm-collector-listed': '수집 서버가 보고 중 — 분류 목록에서만 빠짐', 'uuid-unread': 'VM 식별 키(instanceUuid)를 못 읽음',
   'snapshot-initial': '포탈 기동 직후 — 첫 수집 전', 'corp-pending': '법인 vCenter 첫 수집 대기', 'corp-disabled': '법인 vCenter 수집 꺼짐', 'corp-no-vms': '법인 VM 이 한 대도 없음',
-  'uuid-partial': '일부 VM 의 식별 키(instanceUuid)를 못 읽음' };
+  'uuid-partial': '일부 VM 의 식별 키(instanceUuid)를 못 읽음', 'hyperv-unread': 'Hyper-V 를 지금 못 읽음' };
 const HELD_TEXT = {
+  'hyperv-unread': '이 VM 이 속한 Hyper-V 등록을 지금 읽지 못했습니다(수집 실패 · 일부 호스트만 읽음 · 낡은 값 · 수집 끔) — VM 이 정말 없어졌는지 모릅니다. 온전히 읽히면 판정합니다',
   'snapshot-initial': '포탈이 막 기동해 아직 어느 vCenter 도 수집하지 않았습니다 — 첫 수집이 끝나면 판정합니다',
   'corp-pending': '이 법인 vCenter 를 아직 한 번도 수집하지 않았습니다(기동 직후·사이트 에이전트 수집 대기) — 수집되면 판정합니다',
   'corp-disabled': '이 법인 vCenter 수집이 꺼져 있어 이 키의 서버가 정말 없는지 모릅니다 — 수집을 켜면 판정합니다(필요 없는 고정이면 행의 ‘고정 지우기’ 로 한 건씩 지웁니다)',

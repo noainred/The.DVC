@@ -278,6 +278,8 @@
 
 ## 13. 구현 기록 (v3.138.0 · 2026-12-25)
 
+경로 수는 시안 때 124개였고 v3.137.0 의 Hyper-V 가 둘(‘/hyperv-data’ · ‘/hyperv-config’ — 둘 다 5분 주기)을 더해 지금은 126개다. 화면은 응답의 수를 쓰므로 눈금 · 묶음 수가 따라 바뀐다.
+
 **어디에**: 서버 `server/src/dataflow/{cadence,build}.js` · `server/src/routes/api/{dataFlow,flowCadence}.js` · 화면 `web/src/views/tools/collectFlow/`(판정 `boardModel` · 넘김 `boardPlay` · 좌표 `boardGeom` ·
 상자 재기 `boardFit` · 글자 `boardView` · 빛 `flowLight` · 화면 `CollectFlowBoard.jsx` · `collectFlow.css`) · 들어가는 곳 `DataFlow.jsx` ‘관제판으로 보기’ → `#/tools/data-flow/live`. 새 API · 새 도구 키 · 새 폴링은 없다.
 
