@@ -613,7 +613,7 @@ describe('v3.131.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데�
       x.forEach((v, i) => { const [h, t = ''] = v.split('…'); expect(NAMES[i].startsWith(h)).toBe(true); expect(NAMES[i].endsWith(t)).toBe(true); });
     });
   }
-  it('앞도 뒤도 길게 같고 가운데 번호만 다르면 ‘…가운데…’ — 번호가 든 낱말부터 남긴다(v3.137.0)', () => {
+  it('앞도 뒤도 길게 같고 가운데 번호만 다르면 ‘…가운데…’ — 번호가 든 낱말부터 남긴다(v3.138.0)', () => {
     const N = Array.from({ length: 28 }, (_, i) => `EDGE-Illinois-Will ${String(i).padStart(2, '0')} 미국 일리노이 물류센터`);
     for (const max of [4, 6, 9, 14, 20, 30]) { const x = shortEdgeLabels([...N, 'EDGE-B'], max); expect(new Set(x).size).toBe(29); x.slice(0, 28).forEach((v, i) => { expect(Array.from(v).length).toBeLessThanOrEqual(max); expect(v).toContain(String(i).padStart(2, '0')); expect(N[i]).toContain(v.replace(/^…|…$/g, '')); }); }
     expect(shortEdgeLabels(N, 9)[7]).toBe('…07 미국 일…'); expect(shortEdgeLabels(N, 3)).toEqual(N); // 두 자리도 못 남기는 칸에서는 지어내지 않고 원래 이름

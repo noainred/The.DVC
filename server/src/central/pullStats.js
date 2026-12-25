@@ -75,7 +75,7 @@ export function recordPull(agent, endpoint, { status = 0, bytes = 0, verified = 
     if (ok) e.lastVerifiedOkAt = now; else { e.lastVerifiedFailAt = now; e.lastVerifiedFailStatus = e.lastStatus; }
     // v3.131.1(반증 D1): **검증된 요청끼리의** 간격을 따로 든다. 위 `intervalMsEwma` 는 같은 이름을 쓴 공유 토큰 요청도 섞는다 — 검증된 근거로 판정하는
     //   연결의 '낡음' 경계(간격 × 배수)를 그 값으로 잡으면 공유 토큰 보유자가 요청 40건으로 1시간 주기 연결을 '낡음' 으로, 한 건으로 죽은 엣지를 '정상' 으로 바꿨다(재현).
-    //   v3.137.0 부터 '낡음' 은 선언 주기(`dataflow/cadence.js`)로 판정한다 — 간격은 화면의 '간격' 칸에만 쓴다.
+    //   v3.138.0 부터 '낡음' 은 선언 주기(`dataflow/cadence.js`)로 판정한다 — 간격은 화면의 '간격' 칸에만 쓴다.
     if (e.lastVerifiedAt && now > e.lastVerifiedAt) e.intervalMsEwmaVerified = ewma(e.intervalMsEwmaVerified, now - e.lastVerifiedAt);
     e.lastVerifiedAt = now;
   }

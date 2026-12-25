@@ -1902,7 +1902,7 @@ export const EDGE_CONFIG_HOLD_MS = EDGE_CONFIG_HOLD_MAX_MS;
 function edgeVcenterSet(agentLower) { return edgeVcenterSets().get(agentLower) || new Set(); }
 /**
  * 모든 엣지의 vCenter 집합(엣지 이름 소문자 → Set) — 파일 · 캐시를 **한 번만** 훑는다. 엣지마다 물어야 하는 곳(데이터 흐름 지도의 주기 — flowCadence.js)이
- *   엣지 수만큼 등록부를 다시 읽지 않게 한다(v3.137.0 5축 점검: 엣지 56곳이면 파일 읽기 227번). 이름 없는 칸('')은 캐시 소유만 담는다.
+ *   엣지 수만큼 등록부를 다시 읽지 않게 한다(v3.138.0 5축 점검: 엣지 56곳이면 파일 읽기 227번). 이름 없는 칸('')은 캐시 소유만 담는다.
  */
 export function edgeVcenterSets() {
   const out = new Map();

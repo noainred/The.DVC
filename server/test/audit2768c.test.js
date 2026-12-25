@@ -172,7 +172,7 @@ test('① R3-C2-2 순수 가림 — 입력 키가 없으면 건드리지 않고,
   assert.deepEqual(inputs.latestLinks.map((r) => r.link_id), ['central->edge|central|mock-A']);
   assert.equal(inputs.outbound.rows.length, 2);
   assert.equal('vcenters' in inputs, false);
-  assert.equal(inputs.settingPeriod, null, '관리자가 저장한 주기가 한도 숫자로 비치지 않는다(v3.137.0) — 기본 선언 주기로 판정한다');
+  assert.equal(inputs.settingPeriod, null, '관리자가 저장한 주기가 한도 숫자로 비치지 않는다(v3.138.0) — 기본 선언 주기로 판정한다');
   assert.deepEqual(masked, { collectors: 1, pulls: 1, outbound: 1 });
   const im = maskIdracForDemoGuest([{ id: 'x' }], [{ collectorId: 'mock-A' }, { collectorId: 'real' }], preds);
   assert.equal(im.idracLocal.length, 0); assert.equal(im.idracRemote.length, 1);

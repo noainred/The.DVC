@@ -3,7 +3,7 @@
  *
  * 중앙이 응답 머리줄에 찍는 `X-Server-Time`(`server/src/util/serverTime.js`) 하나로만 잰다.
  * 본문의 generatedAt 으로 재면 **묵은 응답**(서버 캐시 · 늦게 온 응답)과 **어긋난 시계**를 구분할 수 없고(첫 응답이 5분 묵었는데 ‘조회 2초 전’),
- * 표준 `Date` 는 앞단(nginx 등)이 자기 시계로 바꾼다 — 둘 다 v3.137.0 반증이 재현했다.
+ * 표준 `Date` 는 앞단(nginx 등)이 자기 시계로 바꾼다 — 둘 다 v3.138.0 반증이 재현했다.
  */
 import { numOrNull } from './numOrNull.js';
 

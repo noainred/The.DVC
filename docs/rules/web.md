@@ -1212,7 +1212,7 @@
 ⑦ **웹 소스에 정규식 뒤보기((?<= · (?<!) 금지** — 빌드 대상(safari14)이라 esbuild 가 리터럴을 `new RegExp` 로 바꿔, 옛 Safari(16.4 미만)에서는 묶음 읽기가 아니라 **그리는 순간** 오류가 나 화면 영역이 통째로 오류 상자가 된다
    (물리서버 폴더 이름 칸 첫 판 — 반증 2회차 N1). syncLogic.js 에 같은 규칙이 있었지만 시험이 없어 다시 들어왔다 → `web/src/noLookbehind3133.test.js` 가 웹 소스 전체를 훑는다.
 
-## 전체 화면 덮개 — 초점 · 층 · 시계 (v3.137.0 — 수집 흐름 관제)
+## 전체 화면 덮개 — 초점 · 층 · 시계 (v3.138.0 — 수집 흐름 관제)
 
 수집 흐름 관제(`#/tools/data-flow/live` · `views/tools/collectFlow/`)를 만들며 5축 점검 · 브라우저 실측에서 나온 것. 화면을 다 덮는 판을 새로 만들 때 같은 것을 먼저 본다. 시안 · 구현 기록은 `docs/design/collect-flow-live/README.md`.
 ① **`aria-modal` 은 Tab 을 막지 않는다** — 덮개 뒤의 보이지 않는 ‘로그아웃’ 이 초점을 받고 Enter 로 눌렸다. 덮개에 `components/focusTrap.js useLayerFocus(ref)` 하나를 단다(열 때 받기 · 닫을 때 돌려주기 · 잠기거나 사라지거나 가려진 단추에서 떨어진 초점 되쥐기 · Tab 돌리기).

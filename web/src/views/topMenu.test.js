@@ -205,7 +205,7 @@ describe('화면 배선(소스)', () => {
     expect(app).toMatch(/setTimeout\(load, retryDelayMs\(fails\)\)/);
     expect(app).toMatch(/menuState=\{menuState\} onRetry=\{retryMenu\}/);
     // v2.727(E-06): 서랍이 열리면 본문 스크롤을 잠그고 닫히면 복원한다
-    expect(app).toMatch(/const unlock = lockScroll\(\);\s*return \(\) => \{ window\.removeEventListener\('keydown', onKey\); unlock\(\); \};/); // v3.137.0: 잠금은 components/scrollLock.js 하나(겹쳐 잠가도 풀린다)
+    expect(app).toMatch(/const unlock = lockScroll\(\);\s*return \(\) => \{ window\.removeEventListener\('keydown', onKey\); unlock\(\); \};/); // v3.138.0: 잠금은 components/scrollLock.js 하나(겹쳐 잠가도 풀린다)
     const sb = stripComments(read('./sidebar/Sidebar.jsx'));
     expect(sb).toMatch(/querySelector\('\.sb-nav \.sb-item'\)/);
     expect(sb).toMatch(/el\.focus\(\)/);

@@ -286,14 +286,14 @@ export function shortEdgeLabels(names = [], max = 10) {
   // 2) v3.131.1: 그래도 겹치면(…-EDGE01 꼴 — 앞도 뒤도 같고 가운데가 다르다) ‘앞…뒤’ 로 가를 수 있는 가장 짧은 꼬리를 찾는다.
   //    예전에는 여기서 원래 이름으로 돌아가 화면이 앞부분만 남겼고, 두 엣지가 같은 글자로 보였다(28곳 합성 화면 판독).
   //    ⚠ 2) · 3) 모두 남긴 글자가 **그 이름 하나만** 가리켜야 한다 — 이름표끼리만 다르면 되는 것으로 두었더니 자르는 자리를 한 칸씩 밀어 ‘PL01-Wr…r’ ‘PL01-W…er’,
-  //      ‘…Line01-…’ ‘…-Line01…’ 로 갈랐고, 네 동이 글자는 다른데 어느 동인지 알 수 없었다(v3.137.0 반증).
+  //      ‘…Line01-…’ ‘…-Line01…’ 로 갈랐고, 네 동이 글자는 다른데 어느 동인지 알 수 없었다(v3.138.0 반증).
   const only = (g, hits) => g.every((i) => full.every((n, j) => j === i || !hits(n, chars[i])));
   /** 묶음 g 가운데 who 를 가른다 — 모두 한 이름만 가리키는 자리를 찾으면 out 을 쓰고 true. */
   const split = (who, g) => {
     for (let m = 1; m <= max - 2; m++) {
       if (only(who, (n, c) => n.startsWith(c.slice(0, max - 1 - m).join('')) && n.endsWith(c.slice(-m).join('')))) { for (const i of who) out[i] = cut(i, m); return true; }
     }
-    // 3) v3.137.0: 앞도 뒤도 길게 같고 가운데 번호만 다르면(‘EDGE-Illinois 07 미국 일리노이 물류센터’) ‘…가운데…’ — 처음 갈리는 글자가 든 낱말부터 남긴다.
+    // 3) v3.138.0: 앞도 뒤도 길게 같고 가운데 번호만 다르면(‘EDGE-Illinois 07 미국 일리노이 물류센터’) ‘…가운데…’ — 처음 갈리는 글자가 든 낱말부터 남긴다.
     //    여기 온 묶음은 뒤 max-1 글자가 모두 같으므로 갈리는 자리(p)는 늘 그보다 앞이다 — 창이 이름 끝에 닿지 않는다.
     const first = chars[g[0]], w = max - 2;
     let p = 0; while (p < first.length && g.every((i) => chars[i][p] === first[p])) p++;

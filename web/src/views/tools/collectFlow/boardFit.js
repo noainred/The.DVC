@@ -25,7 +25,7 @@ function textWidth(text, font) {
 const fontOf = (el) => { const cs = getComputedStyle(el); return `${cs.fontSize} ${cs.fontFamily}`; }; // 비추는 줄은 굵다 — 굵기에 따라 이름이 바뀌지 않게 보통 굵기로 잰다
 /**
  * 칸의 실제 폭(px · 소수까지). offsetWidth 는 정수로 반올림된다 — 141.94px 칸을 142 로 읽고 1px 을 봐주었더니 142.70px 로 줄인 이름이 들어가는 것으로 나왔고,
- * 화면의 말줄임이 구분되는 끝 글자를 다시 잘라 28곳이 같은 글자가 됐다(v3.137.0 반증). 이것도 확대(transform)의 영향을 받지 않는다.
+ * 화면의 말줄임이 구분되는 끝 글자를 다시 잘라 28곳이 같은 글자가 됐다(v3.138.0 반증). 이것도 확대(transform)의 영향을 받지 않는다.
  */
 const widthOf = (el) => parseFloat(getComputedStyle(el).width) || 0;
 const MIN_CHARS = 4;
@@ -33,7 +33,7 @@ const count = (s) => Array.from(s).length;
 
 /**
  * 칸에 들어가는 가장 긴 이름표의 글자 수. 글자 수 × 평균 폭으로 어림하지 않는다 — 영문 뒤에 한글이 오는 이름은 남긴 뒷부분이 평균보다 넓어 칸을 넘고, 화면의 말줄임이
- * 구분되는 끝 글자를 다시 잘라 28곳이 두 가지 글자로 보였다(v3.137.0 반증). 실제로 줄인 글자를 재며 반씩 좁혀 간다 — 돌려주는 값은 **재 본 값**이다.
+ * 구분되는 끝 글자를 다시 잘라 28곳이 두 가지 글자로 보였다(v3.138.0 반증). 실제로 줄인 글자를 재며 반씩 좁혀 간다 — 돌려주는 값은 **재 본 값**이다.
  */
 function longestFit(full, chars, make, fits) {
   let lo = MIN_CHARS, hi = chars - 1;

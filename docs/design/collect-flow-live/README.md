@@ -1,6 +1,6 @@
 # 설계: 특수 기능 › 수집 흐름 관제 — 엣지 ↔ 중앙 통신을 한 화면에서 지켜보는 관제판
 
-작성 2026-12-23 · 3판 2026-12-24 (조사 · 경로 수는 v3.127.0 에서 · 코드 인용은 **v3.131.2**(코드 주석의 표지는 v3.131.1 · 이 시안과 같은 PR 에 실린 데이터 흐름 지도 점검 수정분) 기준 · 브랜치 `claude/dreamy-hopper-8guujl`) · 상태 **구현 — v3.137.0**(2026-12-25 사용자 “구현해줘” · 8절의 12가지 결정은 ‘시안이 고른 것’ 으로 확정 · 구현 기록은 13절) · 시안 캔버스: https://claude.ai/artifact/NfuDUG7dVo4CD5MxJpodt7
+작성 2026-12-23 · 3판 2026-12-24 (조사 · 경로 수는 v3.127.0 에서 · 코드 인용은 **v3.131.2**(코드 주석의 표지는 v3.131.1 · 이 시안과 같은 PR 에 실린 데이터 흐름 지도 점검 수정분) 기준 · 브랜치 `claude/dreamy-hopper-8guujl`) · 상태 **구현 — v3.138.0**(2026-12-25 사용자 “구현해줘” · 8절의 12가지 결정은 ‘시안이 고른 것’ 으로 확정 · 구현 기록은 13절) · 시안 캔버스: https://claude.ai/artifact/NfuDUG7dVo4CD5MxJpodt7
 (아트보드 9장 — 이 폴더의 `*.dc.html` · `canvas.json` 이 같은 내용의 레퍼런스다. **경로 124개와 그 묶음(지도 종류 11종)만 실제 선언값**이고,
 엣지 이름(`Edge-<도시>`) · 건수 · 시각 · 크기 · 실패 예시는 전부 **예시 값**이다 — 화면에도 '시안 · 예시 값' 표지를 달았다.
 도시 이름은 `server/src/mock/` 에 이미 있는 값에서 골랐고 실제 법인 이름은 쓰지 않았다. 28 은 운영 규모(`CLAUDE.md` '운영 환경')에서 가져온 예시다.)
@@ -276,7 +276,7 @@
 3. 검증: 시안과 나란히 대조(1440 · 400) · Chromium 직접 판독 · 변이 검증 · 반증 · 데모 모드(엣지 5곳) · 실제 PC 에서 글꼴과 CPU.
 4. **컨펌한 시안과 다르게 만들 이유가 생기면 구현 전에 묻는다**(임의 변경 · 누락 금지).
 
-## 13. 구현 기록 (v3.137.0 · 2026-12-25)
+## 13. 구현 기록 (v3.138.0 · 2026-12-25)
 
 **어디에**: 서버 `server/src/dataflow/{cadence,build}.js` · `server/src/routes/api/{dataFlow,flowCadence}.js` · 화면 `web/src/views/tools/collectFlow/`(판정 `boardModel` · 넘김 `boardPlay` · 좌표 `boardGeom` ·
 상자 재기 `boardFit` · 글자 `boardView` · 빛 `flowLight` · 화면 `CollectFlowBoard.jsx` · `collectFlow.css`) · 들어가는 곳 `DataFlow.jsx` ‘관제판으로 보기’ → `#/tools/data-flow/live`. 새 API · 새 도구 키 · 새 폴링은 없다.
