@@ -20,6 +20,7 @@ import { buildDeviceFlow, ITEM_MAX } from '../../devflow/build.js';
 import { gatherCommInputs, DEMO_FLOW_PREDS, demoFlowKey } from './commMap.js';
 import { maskFlowInputsForDemoGuest, maskIdracForDemoGuest, mergeMasked, maxMasked } from '../../commmap/demoMask.js';
 import { gatherFlowInputs } from './dataFlow.js';
+import { pushCadenceErrors } from './flowCadence.js';
 import { registryUnreadableIn, INSTRUMENT_TTL_MS, instrumentGen } from './flowShared.js';
 import { safeLoadText } from '../../util/atomicWrite.js';
 import { loadRegistry as loadIdrac } from '../../idrac/registry.js';
@@ -40,6 +41,7 @@ export function registerDeviceFlow(api) {
       const fm = demo ? maskFlowInputsForDemoGuest(flowIn, DEMO_FLOW_PREDS) : { inputs: flowIn, masked: null };
       const comm = buildCommMap({ ...cm.inputs, resMax: Infinity, directMax: Infinity });
       const flow = buildDataFlow(fm.inputs);
+      pushCadenceErrors(fm.inputs.settingPeriod, sourceErrors);
       let idracLocal = [];
       // v3.131.1: 사유는 예외 원문이 아니라 요약(safeLoadText — 등록부 파일 조각을 싣지 않는다).
       try { idracLocal = loadIdrac(); } catch (e) { sourceErrors.push({ source: 'idrac', error: safeLoadText(String(e?.message || e), 160) }); }

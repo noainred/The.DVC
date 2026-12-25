@@ -8,6 +8,7 @@ const isEl = (n) => !!n && typeof n === 'object' && '$$typeof' in n && 'props' i
 
 export function makeMini() {
   let cur = null;
+  let host = null; // (태그, props) => 가짜 요소 — 정하면 화면 요소의 ref 에 넣는다(상자를 재는 화면 · 캔버스). 없으면 ref 는 비어 있다.
   const slot = (init) => { const c = cur; const i = c.i; c.i += 1; if (!(i in c.slots)) c.slots[i] = init(); return [c, c.slots[i]]; };
   const schedule = (root) => { if (root.queued || root.dead) return; root.queued = true; queueMicrotask(() => { root.queued = false; render(root); }); };
   const hooks = {
@@ -28,7 +29,7 @@ export function makeMini() {
     if (!isEl(node)) return null; let { type } = node; const { props } = node; const at = `${path}/${node.key != null ? `k:${node.key}` : ''}`;
     if (type?.type) type = type.type;   // memo
     if (typeof type === 'symbol' || type?._context) return walk(root, props.children, at, locked);
-    if (typeof type === 'string') { const off = locked || (type === 'fieldset' && !!props.disabled); return { type, props, locked: off || !!props.disabled, kids: walk(root, props.children, `${at}<${type}>`, off) }; }
+    if (typeof type === 'string') { if (host && node.ref && typeof node.ref === 'object') node.ref.current ??= host(type, props); const off = locked || (type === 'fieldset' && !!props.disabled); return { type, props, locked: off || !!props.disabled, kids: walk(root, props.children, `${at}<${type}>`, off) }; }
     const fn = type?.render ? (p) => type.render(p, node.ref ?? null) : type; const id = `${at}{${type.name || 'c'}}`;
     let c = root.at.get(id); if (!c || c.type !== type) { if (c) drop(c); c = { root, type, path: id, slots: [], i: 0, dead: false }; root.at.set(id, c); }
     root.seen.add(id); c.i = 0; const was = cur; cur = c; let out; try { out = fn(props); } finally { cur = was; } return walk(root, out, id, locked);
@@ -41,6 +42,7 @@ export function makeMini() {
   const names = Object.keys(hooks);
   return {
     mockReact(real) { const base = real.default || real; const mine = Object.fromEntries(names.map((n) => [n, (...a) => (cur ? hooks[n](...a) : base[n](...a))])); return { ...real, ...mine, default: { ...base, ...mine } }; },
+    setHost(fn) { host = fn; },
     mount(el) { const root = { el, at: new Map(), seen: null, effects: [], out: null, renders: 0, queued: false, dead: false }; render(root); return root; },
     update(root, el) { root.el = el; render(root); },
     unmount(root) { root.dead = true; for (const c of root.at.values()) drop(c); root.at.clear(); },

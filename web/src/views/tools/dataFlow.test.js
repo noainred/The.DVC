@@ -613,6 +613,39 @@ describe('v3.131.1 — 짧은 이름: 앞도 뒤도 겹치는 이름(가운데�
       x.forEach((v, i) => { const [h, t = ''] = v.split('…'); expect(NAMES[i].startsWith(h)).toBe(true); expect(NAMES[i].endsWith(t)).toBe(true); });
     });
   }
+  it('앞도 뒤도 길게 같고 가운데 번호만 다르면 ‘…가운데…’ — 번호가 든 낱말부터 남긴다(v3.137.0)', () => {
+    const N = Array.from({ length: 28 }, (_, i) => `EDGE-Illinois-Will ${String(i).padStart(2, '0')} 미국 일리노이 물류센터`);
+    for (const max of [4, 6, 9, 14, 20, 30]) { const x = shortEdgeLabels([...N, 'EDGE-B'], max); expect(new Set(x).size).toBe(29); x.slice(0, 28).forEach((v, i) => { expect(Array.from(v).length).toBeLessThanOrEqual(max); expect(v).toContain(String(i).padStart(2, '0')); expect(N[i]).toContain(v.replace(/^…|…$/g, '')); }); }
+    expect(shortEdgeLabels(N, 9)[7]).toBe('…07 미국 일…'); expect(shortEdgeLabels(N, 3)).toEqual(N); // 두 자리도 못 남기는 칸에서는 지어내지 않고 원래 이름
+  });
+  it('가운데로 남긴 글자가 다른 이름에도 있으면 그 이름과 갈리는 글자까지 왼쪽을 더 남긴다', () => {
+    const A = [1, 2, 3].map((i) => `SITE-AAA 0${i} 미국 일리노이 물류센터`), B = [1, 2, 3].map((i) => `SITE-AAA-X 0${i} 미국 일리노이 물류창고`), x = shortEdgeLabels([...A, ...B], 9);
+    expect(x.slice(0, 3)).toEqual(['…A 01 미국…', '…A 02 미국…', '…A 03 미국…']); expect(x.slice(3)).toEqual(['…X 01 미국…', '…X 02 미국…', '…X 03 미국…']);
+  });
+  it('낱말이 창보다 길면 갈리는 끝자리가 다 들어올 때까지 오른쪽으로 옮긴다', () => {
+    const N = Array.from({ length: 28 }, (_, i) => `EDGEPOLANDWROCLAW${String(i).padStart(2, '0')}DATACENTERPRIMARY`); for (const max of [4, 9]) { const x = shortEdgeLabels(N, max); expect(new Set(x).size).toBe(28); x.forEach((v, i) => { expect(v).toContain(String(i).padStart(2, '0')); expect(v).toHaveLength(max); }); }
+  });
+  it('번호가 둘인 이름 — 두 번호가 다 들어올 때만 가운데를 남긴다(하나만 남기고 창을 밀어 글자만 다르게 만들지 않는다)', () => {
+    const z = (i) => String(i).padStart(2, '0'), N = Array.from({ length: 28 }, (_, i) => `KR-Ochang-Line${z(1 + i % 7)}-Bldg${z(1 + Math.floor(i / 7))}-Server`);
+    for (let max = 4; max <= 28; max++) shortEdgeLabels(N, max).forEach((v, i) => { const mid = /^…(.+)…$/.exec(v)?.[1]; if (mid) expect(N.filter((n) => n.includes(mid))).toEqual([N[i]]); else if (v !== N[i]) { const [a, b] = v.split('…'); expect(N[i].startsWith(a) && N[i].endsWith(b)).toBe(true); } });
+    expect(shortEdgeLabels(N, 9)).toEqual(N); expect(shortEdgeLabels(N, 15)[8]).toBe('…Line02-Bldg02…');
+  });
+  it('묶음에 못 가르는 이름이 하나 있어도 나머지는 가른다 — 하나 때문에 모두 같은 글자로 돌아가지 않는다', () => {
+    // A1 은 어느 가운데 토막도 마지막 이름에 들어 있고 앞 · 뒤는 A2 · A3 와 같다
+    expect(shortEdgeLabels(['EX-Site-A1-Datacenter', 'EX-Site-A2-Datacenter', 'EX-Site-A3-Datacenter', 'Old EX-Site-A1-Datacenter'], 9)).toEqual(['EX-Site-A1-Datacenter', '…A2-Data…', '…A3-Data…', 'Old EX-S…']);
+    // 이름마다 따로 가를 때도 ‘앞…뒤’ 를 먼저 본다(CC 만 앞이 다르다)
+    expect(shortEdgeLabels(['AA-Site-1-Datacenter', 'AA-Site-2-Datacenter', 'CC-Site-1-Datacenter', 'CC-Site-9-Office'], 9)).toEqual(['AA-Site-1-Datacenter', 'AA-Site-2-Datacenter', 'CC-Site…r', '…9-Office']);
+    // 묶음째 갈리면 같은 모양으로 — BB 는 ‘BB-Site…r’ 로도 갈리지만 옆 이름과 자리를 맞춘다
+    expect(shortEdgeLabels(['AA-Site-1-Datacenter', 'AA-Site-1-Officer', 'BB-Site-1-Datacenter', 'BB-Site-1-Lab'], 9)).toEqual(['AA-Si…ter', '…-Officer', 'BB-Si…ter', '…te-1-Lab']);
+  });
+  it('줄인 이름표가 가리키는 이름은 하나뿐이다 — 앞 번호와 가운데 번호가 함께 바뀌는 이름 여섯 규칙 · 못 가르면 원래 이름', () => {
+    const z = (i) => String(i).padStart(2, '0'), RULES = [(a, b) => `PL${z(a)}-Wroclaw-Bldg${z(b)}-Server`, (a, b) => `KR-Ochang-Line${z(a)}-Bldg${z(b)}-Server`, (a, b) => `${a}공장 오창 데이터센터 ${b}동 엣지 서버`, (a, b) => `EX-${['MI', 'HG', 'WA', 'TJ'][a - 1]}-Datacenter-${b}-Collector`, (a, b) => `EX-WROCLAW-DC${a}-VC${b}-EDGE01`, (a, b) => `E${z(a)}-poland-wroclaw-${z(b)}`];
+    // 이름표의 조각(…로 나눈 글자)을 차례로 품은 이름
+    const means = (lab, name) => { if (lab === name) return true; const ps = lab.split('…'); if (!name.startsWith(ps[0]) || !name.endsWith(ps.at(-1))) return false; let at = 0; return ps.every((q) => { const i = name.indexOf(q, at); at = i + q.length; return i >= 0; }); };
+    let cut = 0;
+    for (const f of RULES) for (const max of [9, 12, 14, 16, 20]) { const N = []; for (let a = 1; a <= 4; a++) for (let b = 1; b <= 4; b++) N.push(f(a, b)); shortEdgeLabels(N, max).forEach((v, i) => { if (v === N[i]) return; cut += 1; expect([v, N.filter((n) => means(v, n))]).toEqual([v, [N[i]]]); }); }
+    expect(cut).toBeGreaterThan(200); // 모두 포기해서 통과하는 것이 아니다
+  });
   it('같은 이름 둘은 어떤 자르기로도 못 가른다 — 원래 이름 그대로(지어내지 않는다)', () => {
     expect(shortEdgeLabels(['SITE-AAAAAAAA-EDGE01', 'SITE-AAAAAAAA-EDGE01', 'short'], 9)).toEqual(['SITE-AAAAAAAA-EDGE01', 'SITE-AAAAAAAA-EDGE01', 'short']);
   });

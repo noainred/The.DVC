@@ -22,7 +22,7 @@ test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); 
 const DIR = tmpDir('df2587-');
 process.env.CONFIG_DIR = DIR;
 
-const { buildDataFlow, linkState, kindOf, catOf, CATS, STALE_MIN_MS, STALE_FACTOR } = await import('../src/dataflow/build.js');
+const { buildDataFlow, linkState, boundOf, kindOf, catOf, CATS, STALE_MIN_MS, STALE_FACTOR } = await import('../src/dataflow/build.js');
 const { declaredRoutes } = await import('../src/routes/api/dataFlow.js');
 const { recordPull, pullStats, resetPullStats, PULL_UNAUTH_KEY } = await import('../src/central/pullStats.js');
 const { recordOutbound, outboundStats, resetOutboundStats } = await import('../src/util/outboundStats.js');
@@ -72,17 +72,23 @@ test('② 기록 없는 연결은 만들지 않고 경로는 none', () => {
 });
 
 test('③ 실패가 성공보다 뒤일 때만 fail', () => {
+  assert.equal(linkState({ okAt: NOW - 1000, failAt: NOW - 500, boundMs: STALE_MIN_MS, now: NOW }), 'fail');
+  assert.equal(linkState({ okAt: NOW - 500, failAt: NOW - 1000, boundMs: STALE_MIN_MS, now: NOW }), 'ok');
+  // 주기를 모르는 연결도 실패는 실패다 — '판정 안 함' 이 실패를 숨기지 않는다
   assert.equal(linkState({ okAt: NOW - 1000, failAt: NOW - 500, now: NOW }), 'fail');
-  assert.equal(linkState({ okAt: NOW - 500, failAt: NOW - 1000, now: NOW }), 'ok');
 });
 
-test('④ 낡음 경계는 관측 간격 × 계수, 하한 있음', () => {
+test('④ 낡음 경계는 선언 주기 × 계수, 하한 있음 · 주기가 없으면 판정 안 함', () => {
+  assert.equal(boundOf(HOUR), STALE_FACTOR * HOUR);
+  assert.equal(boundOf(60_000), STALE_MIN_MS, '짧은 주기는 하한');
+  for (const v of [null, undefined, 0, -1, NaN, Infinity, '60000']) assert.equal(boundOf(v), null, `주기가 아닌 값 ${v}`);
   // 1시간 주기 경로가 20분 전 → 정상(숫자 하나였다면 낡음이 됐다)
-  assert.equal(linkState({ okAt: NOW - 20 * 60_000, intervalMs: HOUR, now: NOW }), 'ok');
-  assert.equal(linkState({ okAt: NOW - (STALE_FACTOR * HOUR + 60_000), intervalMs: HOUR, now: NOW }), 'stale');
-  // 간격을 모르면 하한
-  assert.equal(linkState({ okAt: NOW - STALE_MIN_MS + 1000, now: NOW }), 'ok');
-  assert.equal(linkState({ okAt: NOW - STALE_MIN_MS - 1000, now: NOW }), 'stale');
+  assert.equal(linkState({ okAt: NOW - 20 * 60_000, boundMs: boundOf(HOUR), now: NOW }), 'ok');
+  assert.equal(linkState({ okAt: NOW - STALE_FACTOR * HOUR, boundMs: boundOf(HOUR), now: NOW }), 'ok', '한도와 같으면 아직 정상');
+  assert.equal(linkState({ okAt: NOW - (STALE_FACTOR * HOUR + 1), boundMs: boundOf(HOUR), now: NOW }), 'stale');
+  // 주기를 모르면 낡음을 묻지 않는다(예전에는 하한 10분으로 낡음이 됐다)
+  assert.equal(linkState({ okAt: NOW - 1000, now: NOW }), 'skip');
+  assert.equal(linkState({ okAt: NOW - 30 * 24 * HOUR, now: NOW }), 'skip');
 });
 
 test('⑤ 증명 못 한 이름은 unverified · 등록부 밖 이름은 노드로 남긴다', () => {

@@ -12,6 +12,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { can, toolAllowed, fetchJson } from '../api.js';
+import EscClose from './EscClose.jsx';
 import { TOOLS } from '../views/specialToolsList.js';
 import { visibleTools, lockReasonOf } from '../views/toolVisibility.js'; // v2.613 CATALOG2613-07: 잠금 사유도 같은 모듈
 import { search, flatten, catsOfFrom } from './palette.js';
@@ -180,13 +181,14 @@ export default function Palette({ onClose, onPick, isAdmin, username = '', tools
 
   // Tab 은 종류 칩을 돈다(시안 ⑤ⓘ) — 개수가 있는 종류만.
   const chipCycle = useMemo(() => [null, ...kindsMeta.filter((k) => !k.locked && (counts[k.key] || 0) > 0).map((k) => k.key)], [kindsMeta, counts]);
+  /** ESC 한 번에 한 겹 — 고른 종류 → 접두 → 팔레트. */
+  const stepBack = () => { if (kindSel) setKindSel(null); else if (pre.prefix) setQ(pre.rest); else onClose(); };
   const onKey = (e) => {
     if (e.nativeEvent?.isComposing || e.keyCode === 229) return; // v2.932(점검 C1-05): 한글 조합 확정 Enter · Tab · Esc 를 선택 · 칩 순환 · 닫기로 먹지 않는다(MentionBox · Wiki 와 같은 판정)
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (kindSel) { setKindSel(null); return; }
-      if (pre.prefix) { setQ(pre.rest); return; }
-      onClose(); return;
+      e.stopPropagation(); // 팔레트가 떠 있는 동안의 ESC 는 팔레트 것이다 — 뒤에 열린 창(EscClose)까지 함께 닫히지 않게
+      stepBack(); return;
     }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCur((i) => Math.min(flat.length - 1, i + 1)); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); setCur((i) => Math.max(0, i - 1)); return; }
@@ -215,6 +217,7 @@ export default function Palette({ onClose, onPick, isAdmin, username = '', tools
 
   return (
     <div className="v4-palette-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <EscClose onClose={stepBack} level={1} />{/* 초점이 입력칸 밖(칩 · 빈 곳)에 있을 때 — 없으면 뒤의 창이 닫힌다 */}
       <div className="v4-palette inv-pal" role="dialog" aria-label="장비 · 기능 찾기">
         <div className="v4-palette-in">
           <span className="v3-mono" aria-hidden="true">⌕</span>

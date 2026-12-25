@@ -10,6 +10,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { noteServerVersion, UPGRADE_TITLE } from './upgradeNotice.js';
 import { useUpgradeVersions, useSinceNotes, RefreshIcon } from './components/UpgradeNotice.jsx';
 import SessionExpiryGuard from './components/SessionExpiryGuard.jsx';
+import { lockScroll } from './components/scrollLock.js';
 import { createActivityPinger, sendActivity, serverLogout, ACTIVITY_EVENTS } from './sessionActivity.js'; // 2026-10-09 검토 S-05 — 서버 로그아웃·활동 신호
 import { createUsageTracker, sendUsage, POLL_MS as USAGE_POLL_MS } from './usageTracker.js'; // v2.913 기능 사용 추적(설정 › 사용자 › 기능 사용 현황)
 import GlobalProgress from './components/GlobalProgress.jsx'; // 3초 넘는 대기의 진행상태(v2.501)
@@ -452,9 +453,8 @@ function Portal({ user, onLogout }) {
     const onKey = (e) => { if (e.key === 'Escape') setDrawerOpen(false); };
     window.addEventListener('keydown', onKey);
     // v2.727(E-06): 서랍이 열린 동안 본문 스크롤을 잠근다(닫히거나 언마운트되면 복원). 첫 항목 포커스는 Sidebar 가 한다.
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; };
+    const unlock = lockScroll();
+    return () => { window.removeEventListener('keydown', onKey); unlock(); };
   }, [drawerOpen]);
   const toggleRail = () => { const next = sbMode === 'rail' ? 'open' : 'rail'; setRailPref(next); writeRailPref(next); };
   // 헤더·상태바의 실제 높이 → 사이드바 sticky 위치·높이(CSS 변수). 좁은 폭에서 헤더가 두 줄이 되면 값이 바뀐다(숫자를 박지 않는다).

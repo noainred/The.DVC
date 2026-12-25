@@ -3,6 +3,7 @@
 import { startReq, endReq, reportStall, loadPerfClientConfig, ridOf, pollServerStatus } from './perfClient.js';
 import { useEffect, useRef, useState } from 'react';
 import { saveBlob } from './util/saveBlob.js';
+import { noteServerTime } from './serverClock.js';
 
 const BASE = '/api';
 export const TOKEN_KEY = 'vmportal.token';
@@ -319,6 +320,7 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
     const sent = {};
     try {
       res = await fetch(url, { headers: authHeaders(ridHeader(perfId), sent), signal: withTimeout(signal, timeoutMs) });
+      noteServerTime(res);
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;                 // 사용자가 취소(언마운트) → 재시도 안 함
@@ -569,6 +571,7 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
         signal: withTimeout(signal, timeoutMs),
         cache: 'no-store', // 브라우저 캐시 대신 우리가 ETag/304를 직접 구동(결정적)
       });
+      noteServerTime(res);
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;

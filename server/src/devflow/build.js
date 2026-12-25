@@ -16,7 +16,8 @@
  *  ① 장비 상태는 **받은 그대로**다. iDRAC·스토리지·SAN·PDU 는 이 화면이 장비별 수집 성패를 판정하지 않으므로
  *     `registered`(등록됨 — 판정 안 함)이고 묶음 색은 **중립**이다. 초록으로 칠하지 않는다.
  *  ② 엣지 ↔ 메인 채널은 기록이 있는 경로만 센다. 기록이 없으면 `none`(회색)이지 정상이 아니다.
- *  ③ 채널 상태: 하나라도 실패면 fail → 낡음이 있으면 stale → 성공 기록이 있으면 ok → 아니면 none.
+ *  ③ 채널 상태: 하나라도 실패면 fail → 낡음이 있으면 stale → 정상으로 판정된 경로가 있으면 ok → 기록은 있으나 전부 주기를 판정하지 않는
+ *     경로(요청할 때만 가는 것)면 skip(판정 안 함) → 기록이 없으면 none. 판정하지 않은 것을 ok 로 칠하지 않는다.
  *  ④ 등록부에 없는 엣지 이름(데이터 흐름 기록에만 있는 것)도 노드를 만들고 `registered:false` 로 밝힌다.
  *  ⑤ 어느 엣지에도 붙일 수 없는 장비는 지어낸 노드에 붙이지 않고 `unassigned` 로 모은다.
  *  ⑥ 목록 상한으로 자른 개수는 `omitted` 로 밝힌다(개수 집계는 자르기 **전** 전량 기준).
@@ -31,7 +32,7 @@ export const CHANNEL_OF = Object.freeze({ push: 'up', reply: 'up', pull: 'down',
 /** 장비 상태 — 통신 지도 RES_STATES 와 같은 집합(+ 순서가 곧 심각도). */
 export const ITEM_STATES = Object.freeze(['fail', 'stale', 'pending', 'ok', 'maintenance', 'registered', 'disabled']);
 export const GROUP_TONES = Object.freeze(['fail', 'warn', 'ok', 'neutral']);
-export const CHANNEL_STATES = Object.freeze(['fail', 'stale', 'ok', 'none']);
+export const CHANNEL_STATES = Object.freeze(['fail', 'stale', 'ok', 'skip', 'none']);
 
 const t = (v) => (v == null ? '' : String(v).trim());
 const rank = (s) => { const i = ITEM_STATES.indexOf(s); return i < 0 ? ITEM_STATES.length : i; };
@@ -62,7 +63,7 @@ function idracItem(s, remote) {
 /** 한 엣지의 데이터 흐름 연결을 채널 4개로 접는다. */
 export function channelsOf(edgeId, flow = {}) {
   const routeById = new Map((flow.routes || []).map((r) => [r.id, r]));
-  const out = Object.fromEntries(CHANNELS.map((c) => [c, { state: 'none', routes: 0, failRoutes: 0, staleRoutes: 0, count: 0, failCount: 0, seen: 0, bytes: 0, lastOkAt: 0, lastFailAt: 0, unverified: false, claimed: 0, cats: [] }]));
+  const out = Object.fromEntries(CHANNELS.map((c) => [c, { state: 'none', routes: 0, failRoutes: 0, staleRoutes: 0, skipRoutes: 0, count: 0, failCount: 0, seen: 0, bytes: 0, lastOkAt: 0, lastFailAt: 0, unverified: false, claimed: 0, cats: [] }]));
   for (const l of flow.links || []) {
     if (l.edge !== edgeId) continue;
     const r = routeById.get(l.route); const ch = CHANNEL_OF[r?.kind]; if (!ch) continue;
@@ -73,14 +74,14 @@ export function channelsOf(edgeId, flow = {}) {
     c.routes += 1; c.count += num(l.count) || 0; c.failCount += num(l.failCount) || 0; c.bytes += num(l.bytes) || 0;
     // v3.131.1: seen = 관측한 요청 수(성공 + 실패 — dataflow/build.js). 화면의 '횟수' 는 이 값이다 — count 는 방향마다 뜻이 달라(push 는 성공만) 더할 수 없다.
     c.seen += num(l.seen) ?? num(l.count) ?? 0;
-    if (l.state === 'fail') c.failRoutes += 1; else if (l.state === 'stale') c.staleRoutes += 1;
+    if (l.state === 'fail') c.failRoutes += 1; else if (l.state === 'stale') c.staleRoutes += 1; else if (l.state === 'skip') c.skipRoutes += 1;
     if ((num(l.okAt) || 0) > c.lastOkAt) c.lastOkAt = l.okAt;
     if ((num(l.failAt) || 0) > c.lastFailAt) c.lastFailAt = l.failAt;
     if (l.unverified) c.unverified = true;
     if (r?.cat && !c.cats.includes(r.cat)) c.cats.push(r.cat);
   }
   for (const c of Object.values(out)) {
-    c.state = c.failRoutes ? 'fail' : c.staleRoutes ? 'stale' : c.routes ? 'ok' : 'none'; // ③
+    c.state = c.failRoutes ? 'fail' : c.staleRoutes ? 'stale' : c.routes > c.skipRoutes ? 'ok' : c.routes ? 'skip' : 'none'; // ③
     c.lastOkAt = c.lastOkAt || null; c.lastFailAt = c.lastFailAt || null;
   }
   return out;

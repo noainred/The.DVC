@@ -1899,18 +1899,25 @@ export const EDGE_CONFIG_HOLD_MS = EDGE_CONFIG_HOLD_MAX_MS;
  *   remoteAgent, 대소문자 무시). 예전에는 캐시 소유만 봐서 소유권 해제(v2.599 owner API)·손상 캐시로 빈 채 기동한 직후
  *   엣지 pull 이 '대상 0' 을 200 으로 받아 그 주기 수집을 멈췄다. 등록부를 못 읽으면 캐시 소유만 쓴다.
  */
-function edgeVcenterSet(agentLower) {
+function edgeVcenterSet(agentLower) { return edgeVcenterSets().get(agentLower) || new Set(); }
+/**
+ * 모든 엣지의 vCenter 집합(엣지 이름 소문자 → Set) — 파일 · 캐시를 **한 번만** 훑는다. 엣지마다 물어야 하는 곳(데이터 흐름 지도의 주기 — flowCadence.js)이
+ *   엣지 수만큼 등록부를 다시 읽지 않게 한다(v3.137.0 5축 점검: 엣지 56곳이면 파일 읽기 227번). 이름 없는 칸('')은 캐시 소유만 담는다.
+ */
+export function edgeVcenterSets() {
+  const out = new Map();
+  const add = (agentLower, id) => { if (!out.has(agentLower)) out.set(agentLower, new Set()); out.get(agentLower).add(String(id)); };
   // v3.110(반증 1 · 5): 중앙 직접 수집(direct) vCenter 의 남은 소유는 빼고 센다 — 전환 취소 · 표지 떨어짐 · 되돌림 뒤 curuser · vmseries 설정이 그 엣지로 나갔다.
   const modes = vcCollectModes();
-  const mine = new Set(listInventory().filter((e) => String(e.agent || '').toLowerCase() === agentLower && modes?.get(String(e.vcenterId)) !== 'direct').map((e) => String(e.vcenterId)));
-  if (!agentLower) return mine;
+  for (const e of listInventory()) if (modes?.get(String(e.vcenterId)) !== 'direct') add(String(e.agent || '').toLowerCase(), e.vcenterId);
   try {
     for (const v of loadVcenterConfig().vcenters || []) {
       if (!v || v.id == null || (v.collectMode || 'direct') !== 'site') continue;
-      if (String(v.remoteAgent || '').trim().toLowerCase() === agentLower) mine.add(String(v.id));
+      const who = String(v.remoteAgent || '').trim().toLowerCase();
+      if (who) add(who, v.id);
     }
   } catch { /* 등록부를 못 읽으면 캐시 소유만 */ }
-  return mine;
+  return out;
 }
 
 // '현재 사용자' 설정 배포(v2.520) — 엣지가 주기적으로 GET. 이 엣지가 소유한 vCenter 항목만 내려준다.

@@ -126,6 +126,7 @@ describe('WEB2613-09 폴링은 usePolling — RemoteCommand·PduTool 의 수제 
     ['views/tools/DirUsageReport.jsx', '후속'], ['views/tools/RelayCheckTool.jsx', '후속'],
     ['views/tools/FocusMonTool.jsx', '1초 시계(잠깐 보기 남은 시간 표시 — 네트워크 아님). 조회는 세대 번호 · 403/404 정지 · 이전 응답 유지가 필요해 setTimeout 자가 예약(usePoll)'],
     ['views/tools/IsilonOnefsTool.jsx', '60초 시계(ConnTag — 연결 태그의 낡음 재판정 · 네트워크 아님 · v3.114.0 반증 재확인: 화면 시계가 연 시각에 멈췄다). 조회 폴링 아님'],
+    ['views/tools/collectFlow/CollectFlowBoard.jsx', '1초 시계(경과 글자)와 차례 넘김(비추는 연결) — 둘 다 네트워크 아님. 조회는 뒤에 있는 지도(DataFlow.jsx)의 usePolling 하나이고 관제판은 그 응답을 받아 그린다'],
   ]);
   it('views/tools/** 의 setInterval( 은 후속 목록 안에만 있다', () => {
     const bad = hitsOf(/\bsetInterval\(/).filter((h) => h.file.startsWith('views/tools/') && !FOLLOW_UP.has(h.file)).map((h) => `${h.file}:${h.line}`);

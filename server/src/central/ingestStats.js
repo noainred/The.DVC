@@ -55,11 +55,12 @@ export function recordIngest(agent, endpoint, { wireBytes = 0, summary = null, v
   // v3.131.1: 이 push 가 개별 토큰으로 검증됐을 때만 오르는 경로별 시각 — 같은 이름을 쓴 공유 토큰 push 가 검증된 연결의 '정상' 을 갱신하지 못하게(pullStats 와 같은 규칙).
   //   반증 D1: 검증된 push **끼리의 간격**도 따로 든다 — 아래 `intervalMsEwma` 는 공유 토큰 push 를 섞어, 검증된 근거로 판정하는 연결의 '낡음' 경계를
   //   공유 토큰 보유자가 움직일 수 있었다(재현 — 40건으로 1시간 주기 연결이 '낡음', 한 건으로 죽은 엣지가 '정상').
+  //   v3.137.0 부터 '낡음' 은 간격이 아니라 선언 주기(`dataflow/cadence.js`)로 판정한다 — 이 두 간격은 화면의 '간격' 칸에만 쓴다.
   if (verified) {
     if (e.lastVerifiedAt && now > e.lastVerifiedAt) e.intervalMsEwmaVerified = ewma(e.intervalMsEwmaVerified, now - e.lastVerifiedAt);
     e.lastVerifiedAt = now;
   }
-  // v2.587 — 경로별 간격(데이터 흐름 지도의 '낡음' 경계). 에이전트 전체 간격은 경로가 섞여 짧게 나온다.
+  // v2.587 — 경로별 간격(데이터 흐름 지도의 '간격' 칸). 에이전트 전체 간격은 경로가 섞여 짧게 나온다.
   if (e.lastAt && now > e.lastAt) e.intervalMsEwma = ewma(e.intervalMsEwma, now - e.lastAt);
   e.count++; e.wireBytes += wireBytes; e.lastAt = now; e.lastBytes = wireBytes;
   if (summary) a.last = { at: now, endpoint: ep, wireBytes, ...summary };

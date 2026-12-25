@@ -33,6 +33,7 @@ import { startLogAnalysis } from './loganalysis/index.js'; // v2.583: 설정 ›
 // v2.498: 서버 성능 측정 — 요청 지연·진행 중 요청 추적(설정 › 서버 성능 측정). 계측 실패는 서비스에 영향 없음.
 import { beginRequest, endRequest, pruneHangLog } from './perf/monitor.js';
 import { sanitizeRid, newRid } from './perf/requestId.js';
+import { stampServerTime } from './util/serverTime.js';
 import { routeKeyOf } from './perf/stats.js';
 import { store } from './store.js';
 import { api } from './routes/api.js';
@@ -381,7 +382,7 @@ app.use((req, res, next) => {
   // v2.583: 요청 ID — 브라우저가 보낸 X-Request-Id(형식 검사) 또는 서버가 만든 값. 로딩 화면·느린 요청·
   // 라이브 로그가 같은 ID 를 싣는다(perf/requestId.js). 응답 헤더로도 돌려준다.
   const rid = isApi ? (sanitizeRid(req.get('x-request-id')) || newRid()) : '';
-  if (rid) { req.reqId = rid; try { res.setHeader('X-Request-Id', rid); } catch { /* 헤더 이미 전송 */ } }
+  if (rid) { req.reqId = rid; stampServerTime(res); try { res.setHeader('X-Request-Id', rid); } catch { /* 헤더 이미 전송 */ } }
   const perfId = isApi ? beginRequest({ method: req.method, path: url, rid, userOf: () => req.user?.username || '' }) : null;
   let settled = false;
   const settle = (aborted) => {

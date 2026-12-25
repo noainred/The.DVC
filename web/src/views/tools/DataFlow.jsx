@@ -19,6 +19,8 @@ import { usePolling, postJson } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import BoldText from '../../components/boldText.jsx';
+import { buildHash, tabFromHash } from '../../hooks/hashTab.js';
+import CollectFlowBoard from './collectFlow/CollectFlowBoard.jsx';
 import { layoutDataFlow, BUS_W } from './dataFlowLayout.js';
 import {
   STATE_LABEL, STATE_COLOR, STATE_DOT, KIND_LABEL, KIND_SHORT, CAT_COLOR, TONE_HEAD,
@@ -40,6 +42,39 @@ const RECENT_SHOWN = 14;
 const GRAPH_PAD = 12;
 /** 상세 상자로 굴릴 때 셸 머리에 가리지 않게 — 높이는 셸이 재서 주는 값(--topbar-h · 숫자를 박지 않는다). */
 const DETAIL_ANCHOR = Object.freeze({ scrollMarginTop: 'calc(var(--topbar-h, 0px) + 12px)' });
+
+/** 조회 주기 — 관제판의 ‘조회 주기 안에 관측된 연결’ 도 이 값으로 가른다. */
+const POLL_MS = 15_000;
+/** 관제판(수집 흐름 관제) 주소 `#/tools/data-flow/live` — 열고 닫힘은 주소 하나로 정한다(새로고침 · 북마크 · 뒤로가기가 그대로 된다). */
+const HASH_BASE = Object.freeze(['tools', 'data-flow']);
+/** 뒤로 가기로 닫는 중 — 이 시각(performance.now)까지 다시 닫지 않는다. 주소가 바뀌면 0. */
+const CLOSE_GAP_MS = 1000;
+let closing = 0;
+const isLiveHash = () => tabFromHash(window.location.hash, HASH_BASE, ['live']) === 'live';
+
+function useLiveBoard() {
+  const [live, setLive] = useState(isLiveHash);
+  useEffect(() => {
+    const on = () => { closing = 0; setLive(isLiveHash()); };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return live;
+}
+/** 지도에서 연 자리에는 표를 남긴다(그 칸에만 실린다 — 새로고침해도 남고, 주소를 직접 연 자리에는 없다). */
+const openBoard = () => { window.location.hash = buildHash(HASH_BASE, 'live'); window.history.replaceState({ ...window.history.state, flowLive: true }, ''); };
+/**
+ * 닫기 — 지도에서 열었으면 그 앞(지도)으로 돌아가고, 주소로 바로 들어왔으면 주소를 바꿔 끼운다.
+ * 어느 쪽도 새 자리를 쌓지 않는다: 쌓으면 닫은 뒤 ‘뒤로’ 를 눌렀을 때 관제판이 다시 열린다.
+ */
+const closeBoard = () => {
+  if (!window.history.state?.flowLive) { window.location.replace(`#/${HASH_BASE.join('/')}`); return; }
+  // 뒤로 가기는 바로 끝나지 않는다 — 그 틈에 닫기가 또 오면(더블클릭 · 잇단 Esc) 한 칸 더 가 지도를 지나친다. 주소가 바뀌면 풀고, 오지 않는 이동은 시한으로 버린다.
+  if (performance.now() < closing) return;
+  closing = performance.now() + CLOSE_GAP_MS;
+  window.history.back();
+};
+
 
 function Dot({ state, dashed }) {
   return <i aria-hidden="true" style={{ display: 'inline-block', width: 7, height: 7, flexShrink: 0, borderRadius: '50%', marginRight: 4, boxSizing: 'border-box',
@@ -65,7 +100,8 @@ function Bar({ ok = 0, stale = 0, fail = 0, total = 0, h = 6 }) {
 }
 
 export default function DataFlow() {
-  const { data, error, errorInfo } = usePolling('/tools/data-flow', {}, 15_000);
+  const { data, error, errorInfo } = usePolling('/tools/data-flow', {}, POLL_MS);
+  const live = useLiveBoard();
   const [sel, setSel] = useState(null);
   const [inner, setInner] = useState({}); // edgeId → { busy, res }
   // v3.131.1: 지도 상자의 폭을 재서 배치에 넘긴다 — 메뉴를 편 1440 화면에서 MAIN 카드가 화면 밖이었다(dataFlowLayout.js geometry).
@@ -131,6 +167,7 @@ export default function DataFlow() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      {live && <CollectFlowBoard data={data} lost={!!error} pollMs={POLL_MS} onClose={closeBoard} />}
       {error && <div className="banner warn">최근 조회가 실패했습니다 — 아래는 직전 값입니다. ({String(error.message || error)})</div>}
 
       <div style={{ ...PANEL, display: 'flex', flexWrap: 'wrap', gap: '6px 20px', alignItems: 'center', fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>
@@ -143,6 +180,7 @@ export default function DataFlow() {
         <span>선택 <b style={{ color: '#e0a43a' }}>{selEdge ? selEdge.name : selCat ? selCat.label : selMain ? '메인' : '없음'}</b></span>
         <span style={{ flexGrow: 1 }} />
         <span>조회 {ageText(data.generatedAt, now)}</span>
+        <button type="button" onClick={openBoard} style={{ padding: '5px 12px', border: '1px solid #3b82f6', borderRadius: 6, background: '#132446', color: '#e6edf6', font: 'inherit', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>관제판으로 보기</button>
       </div>
       <div style={{ fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}><BoldText text={sinceNote(data, now)} /></div>
       {srcErr && <div className="banner warn">원천을 읽지 못했습니다: {srcErr}</div>}

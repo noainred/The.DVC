@@ -40,27 +40,29 @@ export function _resetEdgeSeedForTest() { _seedTried = false; _lastTick = 0; }
 /* ───────────────────────── 인메모리 통계 틱 ───────────────────────── */
 
 // 엣지가 중앙에 올리는(push) 경로 · 가져가는(pull) 경로 · 중앙이 엣지에서 당기는(cpull) 경로 — 실제 라우터 선언 이름이다.
-const PUSH_EPS = [
+//  ⚠ `every`(분)는 **실제 엣지의 주기를 넘기지 않는다**(1분보다 촘촘한 것은 1) — 데이터 흐름 판정이 선언한 주기의 3배(하한 10분)로 낡음을 가르므로
+//    (dataflow/cadence.js) 더 뜸하게 넣으면 데모 포탈이 거짓 ‘낡음’ 을 보인다(/storage-data 가 60분이라 한 시간 중 45분이 낡음이었다). 시험이 선언표와 대조한다.
+export const PUSH_EPS = [
   { ep: '/inventory', every: 1, bytes: 180_000, needVc: true },
   { ep: '/guest-disk', every: 10, bytes: 42_000, needVc: true },
-  { ep: '/fleet', every: 5, bytes: 9_000 },
+  { ep: '/fleet', every: 1, bytes: 9_000 },
   { ep: '/link-check', every: 5, bytes: 3_500 },
   { ep: '/svc-status', every: 1, bytes: 1_200 },   // v3.54 포탈 서비스 상태 — 담당 대상 TCP 측정
-  { ep: '/svcmon-report', every: 2, bytes: 6_000 },
-  { ep: '/part-faults', every: 15, bytes: 2_200 },
-  { ep: '/storage-data', every: 60, bytes: 24_000 },
+  { ep: '/svcmon-report', every: 1, bytes: 6_000 },
+  { ep: '/part-faults', every: 10, bytes: 2_200 },
+  { ep: '/storage-data', every: 5, bytes: 24_000 },
   { ep: '/sanswitch-data', every: 5, bytes: 11_000 },
   { ep: '/pdu-data', every: 5, bytes: 4_000 },
-  { ep: '/gpu-guest-data', every: 5, bytes: 7_500 },
+  { ep: '/gpu-guest-data', every: 1, bytes: 7_500 },
 ];
-const PULL_EPS = [
+export const PULL_EPS = [
   { ep: '/storage-config', every: 5 }, { ep: '/sanswitch-config', every: 5 }, { ep: '/pdu-config', every: 5 },
-  { ep: '/svcmon-config', every: 2 }, { ep: '/link-check-config', every: 5 }, { ep: '/svc-status-config', every: 1 }, { ep: '/gpu-guest-config', every: 10 },
-  { ep: '/partfault-config', every: 10 }, { ep: '/users-config', every: 10 }, { ep: '/health-probe', every: 30 },
+  { ep: '/svcmon-config', every: 2 }, { ep: '/link-check-config', every: 5 }, { ep: '/svc-status-config', every: 1 }, { ep: '/gpu-guest-config', every: 1 },
+  { ep: '/partfault-config', every: 10 }, { ep: '/users-config', every: 1 }, { ep: '/health-probe', every: 30 },
   { ep: '/edge-log-jobs', every: 1 }, { ep: '/ping-jobs', every: 1 }, { ep: '/capture-jobs', every: 1 },
-  { ep: '/idrac-scan-jobs', every: 2 }, { ep: '/log-queries', every: 1 },
+  { ep: '/idrac-scan-jobs', every: 1 }, { ep: '/log-queries', every: 1 },
 ];
-const CPULL_EPS = [{ path: '/api/collector/export', every: 1, bytes: 260_000 }];
+export const CPULL_EPS = [{ path: '/api/collector/export', every: 1, bytes: 260_000 }];
 
 let _lastTick = 0;
 let _tickN = 0;

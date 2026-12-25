@@ -247,7 +247,9 @@ describe('DrawerSections — 추이', () => {
     expect(edge).toMatch(/<text x="538" y="106"[^>]*text-anchor="end">지금<\/text>/);
     expect(text(edge)).toContain('이 서버를 수집하는 엣지에서 받았습니다(구간 평균)');
     // 시안 B 눈금 — 넓은 폭에서도 가운데 하나(‘어제 18시 · 6시 · 지금’) · 로컬은 6시간마다
-    const day = Array.from({ length: 25 }, (_, i) => ({ ts: NOW - (24 - i) * HOUR, cpu: 30, mem: 60 }));
+    //   끝을 6의 배수 시에 맞춘다 — 실제 시각으로 두면 끝이 6의 배수 + 2시(UTC 2 · 8 · 14 · 20시)일 때 사이 눈금이 넷이라(화면은 맞다) CI 가 그 시간대에만 깨졌다
+    const END = NOW - (new Date(NOW).getHours() % 6) * HOUR;
+    const day = Array.from({ length: 25 }, (_, i) => ({ ts: END - (24 - i) * HOUR, cpu: 30, mem: 60 }));
     const ticksOf = (h, y) => (h.match(new RegExp(`<text x="[^"]*" y="${y}"`, 'g')) || []).length;
     const e24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'edge', rows: day, why: '' }, err: '' } });
     const l24 = await sections({ r: row(), trend: { d: { ok: true, hours: 24, via: 'local', rows: day, why: '' }, err: '' } });
