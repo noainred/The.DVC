@@ -4356,3 +4356,46 @@ thead th[data-nosort] { cursor: default; }
   .idr-ranges th.idr-act, .idr-ranges td.idr-act { position: sticky; right: 0; z-index: 1; background: var(--panel); box-shadow: -1px 0 0 var(--border); }
   .idr-ranges thead th.idr-act { background: var(--panel-deep); }
 }
+
+/* v3.135 — IP 관리 현황 시안 ① 복원(시안 충실도 점검 2026-12-19): 줄 비율 5:7 · 7:5 · 사용 중 / 예약·DHCP / 빈 주소 범례 3칸 · 확인할 것 6칸 한 줄 ·
+   조치 필요 목록 · 법인별 · 빈 IP 찾기 · 현황 머리줄 찾기 칸. 색은 시안 값(파랑 5단의 #2f4f96 · 바탕 #243049 계열은 --border). */
+@media (min-width: 1100px) {
+  .ipam-home-row.r57 { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .ipam-home-row.r75 { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+}
+.ipam-split .rd { background: #2f4f96; color: #fff; }
+.ipam-split-lg3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ipam-split-lg3 > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ipam-split-lg3 .lb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.ipam-split-lg3 .lb i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.ipam-split-lg3 i.used { background: #4783f0; } .ipam-split-lg3 i.rd { background: #2f4f96; } .ipam-split-lg3 i.free { background: var(--border); }
+.ipam-split-lg3 b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ipam-split-lg3 .muted { font-size: 11.5px; overflow-wrap: anywhere; }
+.ipam-home-foot { font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: auto; }
+.ipam-home-foot b { color: var(--text); }
+@media (min-width: 1100px) { .ipam-checks.six { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.ipam-checks.six .ipam-check .v { font-size: 34px; line-height: 1; }
+.ipam-chk-row .ipam-chip:disabled { opacity: .6; cursor: default; }
+.ipam-act-list { display: flex; flex-direction: column; margin: 0 -18px; }
+.ipam-act { display: grid; grid-template-columns: 78px 120px minmax(0, 1fr) 84px; gap: 12px; align-items: center; padding: 10px 18px; border: 0; border-top: 1px solid var(--border-soft); background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ipam-act:hover { background: var(--hover); }
+.ipam-act .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ipam-act-t { min-width: 0; overflow-wrap: anywhere; }
+.ipam-act-n { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: rgba(239, 68, 68, .18); color: #fca5a5; font-size: 11.5px; font-weight: 700; }
+.ipam-corp-row { cursor: pointer; }
+.ipam-corp-row:hover td { background: var(--hover); }
+.ipam-head.home .ipam-head-search { flex: 1 1 320px; min-width: 0; display: flex; }
+.ipam-head.home .ipam-head-search .input { width: 100%; }
+.ipam-free-list { display: flex; flex-direction: column; max-height: 52vh; overflow: auto; border: 1px solid var(--border-soft); border-radius: 8px; }
+.ipam-free-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) 60px; gap: 10px; align-items: center; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border-soft); background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ipam-free-row:hover { background: var(--hover); }
+.ipam-free-row .mono { font-family: var(--mono); }
+.ipam-free-row .r { text-align: right; }
+@media (max-width: 560px) {
+  .ipam-split-lg3 { grid-template-columns: minmax(0, 1fr); }
+  .ipam-act { grid-template-columns: 70px minmax(0, 1fr); }
+  .ipam-act .ipam-act-t, .ipam-act .r { grid-column: 1 / -1; }
+  /* IP 변화 줄 — 112px · 140px 고정 칸이 좁은 화면에서 설명 칸을 글자 몇 개 폭으로 눌렀다(400px 에서 세로로 늘어짐 — 감사 2026-12-19 부수 결함) */
+  .ipam-ev { grid-template-columns: auto minmax(0, 1fr); }
+  .ipam-ev > :nth-child(3) { grid-column: 1 / -1; }
+}
