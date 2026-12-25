@@ -554,6 +554,7 @@
   - 쓰기 `PUT /tools/snapshots/holds` = 관리자(`requireRole('admin')`) · 조회 범위 밖 404 → 쓰기 범위 밖 403 · 감사 `snapshot.hold`. 조회는 범위 안 보류만 · 건 계정(by)은 관리자 판본만. 화면 응답(`/tools/snapshots`)에는 by 를 싣지 않고 캐시 열쇠에 보류 세대(`holdsGeneration`)를 넣는다.
   - **만든 계정**(`snaphist/creators.js`): 스냅샷 이벤트 DB(31일)에서 VM **이름**으로 잇는 VM 단위 ‘최근 생성 계정’ — 같은 이름 VM 은 잇지 않음 · 백업 도구 계정 제외 · 엣지 위임(site) vCenter 는 'site'(모름) · 상한까지 읽으면 'truncated'. 계정 이름은 관리자 판본만(`user:null` + `userMasked` — vcInfo 작업 사용자와 같은 규칙) · 캐시 열쇠에 관리자 여부.
 - **v3.30.4 — ‘만든 계정에서 뺄 백업 계정’(`vm-hygiene.json` `creatorExclude`)**(사용자 ‘나머지 작업 모두 진행’ · 고른 방식 ‘관리자 목록 추가’). 회귀 `server/test/snapCreatorExclude3304.test.js` · 웹 `snapshots/snapCreatorExclude3304.test.jsx`.
+- **v3.133.0 — 스냅샷 화면을 확정 시안 ⑪ 대로(시안 대조 1~6번)**: 추이 기간 7 · 30 · 기록 시작부터 · **추이 기간은 추이에만**(카드 그림 · 정리된 것 · 지난 7일은 30일 고정 응답 — 기간을 하나로 묶지 말 것) · 정리된 것의 만든 계정(VM 이 없어진 줄은 ‘모름’) · 카드 ‘30일 정리 n건’(VM 없어짐 제외 · 잘리면 ‘이상’) · 만든 계정으로 찾기(관리자 판본만) · 권고 칸에 **확인하지 못한 출처(KB 번호)를 싣지 않는다**. 회귀 `snapshots/snapDesign3133.test.jsx` · `snapPeriod3133.test.jsx`. 상세 `docs/design/snapshots/README.md` §9 끝.
   - 왜 사람이 적나: Bareos 플러그인 vCenter 계정은 Bareos FD 의 INI 에만 있다(`bareos/autoSetup.js fdIniText` — 포탈은 vcuser 를 저장하지 않는다) · Rubrik · Commvault 는 포탈이 모른다.
   - **Veeam 계정 목록(`veeam/snapEvents.js`)에 섞지 않는다** — 거기 넣으면 Veeam 스냅샷 판정(임시 스냅샷 · 학습)이 바뀐다. 이 목록은 ‘만든 계정’ 표시에서만 빼고 스냅샷 판정은 그대로다.
   - 맞춤은 Veeam 계정과 같은 규칙(`creators.js listedMatcher` → `makeVeeamAccountMatcher` 의 'account' 만 — 'veeam' 이름 규칙은 끼지 않는다). 뺀 이벤트 수 `listed` · 적은 개수 `excludeCount` 를 응답에 싣고 화면이 밝힌다.

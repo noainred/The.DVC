@@ -23,6 +23,7 @@
 - 경합(동시 요청) 시험은 순서를 `setTimeout` 짧은 대기에 맡기지 말고 주입 지점에서 붙잡아 차례를 정한다
 - 시험 · 반증 작업 교훈(보안 잔여 11-27) — 셸 · JS 두 벌은 대조 · 환경 변이는 has 까지 · 재현은 시험으로 흡수 · 공격 중 기존 정상 사용자 시험 · 축소 비율 · 생성 문서 설명은 생성기에서
 - 시험이 따로 여는 SQLite 연결은 `test/_rawDb.js` 로 연다(busy_timeout 먼저 · 쓰기 트랜잭션은 BEGIN IMMEDIATE) — `rawDbBusySweep` 이 시험 소스 전체를 본다
+- GitHub 기본 브랜치는 `main` 이어야 한다 — 예약 실행(`schedule`)은 기본 브랜치에 있는 워크플로 판본으로만 돈다 · CI 가 아니면 경고한다
 
 ## 본문
 
@@ -232,6 +233,25 @@
   - 허용 목록에는 **잠금 자체를 시험하는 연결**(잠금을 쥐는 쪽 · 일부러 기다리지 않는 쪽)만 사유와 함께 둔다. 더는 걸리지 않는 항목은 그 시험이 실패시킨다(죽은 예외).
   - 자식 프로세스 · 워커에 넘기는 글 안의 연결은 헬퍼를 부르지 못하면 연 직후 `PRAGMA busy_timeout = 5000` 을 먼저 건다(스윕이 같은 규칙으로 본다).
   - 판정기는 거친 정적 분석이다 — 연결을 모듈 함수에 넘겨 그 함수가 쓰는 것 · 모듈이 돌려준 연결로 직접 쓰는 것은 보지 못한다(한계는 그 시험 머리 주석).
+
+- **GitHub 기본 브랜치는 `main` 이어야 한다 — 예약 실행(`schedule`)은 기본 브랜치에 있는 워크플로 파일 판본으로만 돈다**(2026-12-25 사용자 결정 '추천안 A'):
+  기본 브랜치가 v2.914(2026-11-06)에서 멈춘 옛 개발 브랜치 `claude/vmware-global-monitoring-portal-nrnpnt` 였던 동안 생긴 일(2026-12-25 실측 — main 은 v3.132.0):
+  - `secfeed-bundle.yml`(매일 21:17 UTC = 06:17 KST · v3.79 · main 에만 있다)이 **예약 실행 0건 · 수동 실행 0건**이었다 — 기록 26건은 모두 pull_request(만들기만 · 게시하지 않음).
+    릴리스 태그 `secfeed-bundle` 도 없었다(404). 게시 잡은 `github.ref == 'refs/heads/main'` 조건이라(예약 실행의 ref = 기본 브랜치) 옛 브랜치에 파일을 옮겨도 게시되지 않는다 —
+    기본 브랜치를 main 으로 바꾸는 것 말고는 해결이 없다.
+    ⚠ **정정(같은 날 — 전환 뒤 실측)**: 릴리스가 없던 원인은 기본 브랜치만이 아니었다. 전환 뒤 main 수동 실행(run 51776015769)은 받기 잡 success · 서명 잡 failure —
+    비밀 `SECFEED_SIGNING_KEY` 가 비어 있고 신뢰 키 목록 `server/src/secfeed/secfeed-signing-keys.json` 의 `keys` 가 비어 있다(설계대로의 실패 — `docs/design/secfeed-bundle/README.md` §11 '사용자가 할 일').
+    기본 브랜치 전환은 **예약 실행을 되살릴 뿐**이고(받기 잡이 매일 출처 접속 · 형식을 확인), 게시는 §11(Environment `secfeed-publish` main 전용 규칙 → 전용 키 → 공개키 PR · 포탈 릴리스 → Environment 비밀)이 끝나야 된다.
+    §11 의 Environment 를 **먼저** 만들지 않고 게시 잡이 돌면 GitHub 가 같은 이름을 보호 규칙 없이 만든다 — 수동 실행 전에 §11 을 읽을 것(이번 실행이 그 순서를 어겼을 수 있다 · 그 Environment 의 첫 배포 기록이 이 실행이다).
+  - 클라우드 세션은 기본 브랜치를 받아 시작한다 — 옛 코드 · 옛 CLAUDE.md 로 시작했다(v3.112 작업이 v2.914 판에서 시작했다가 main 으로 옮겼다).
+    그 클론은 fetch 설정이 옛 브랜치 하나만 따라가 `git fetch origin main` 이 origin/main 을 갱신하지 않았다(`git config --get-all remote.origin.fetch`) —
+    `git fetch origin +refs/heads/main:refs/remotes/origin/main` 으로 받는다(`.claude/skills/release/SKILL.md` 3절).
+  - 코드 · 설치 · 업그레이드는 그 브랜치 이름을 쓰지 않는다(이름이 나오는 곳은 문서 5곳 — 현재 규칙 2곳(루트 CLAUDE.md · 릴리스 스킬)은 고쳤고 그때의 기록 3곳은 기록으로 둔다).
+    자동 업그레이드는 릴리스 `downloads` 의 `versions.json` 을 읽는다.
+  - `ci.yml` 의 'GitHub 기본 브랜치 확인' 단계가 기본 브랜치가 main 이 아니면 **경고**한다 — 실패로 두면 전환 전까지 모든 PR 이 막힌다.
+    값을 못 읽으면 경고가 아니라 notice 다('못 읽은 값' 을 main 으로도 · 틀림으로도 치지 않는다). 시험 `server/test/defaultBranchGuard.test.js` 가 단계 · 문서를 고정한다.
+  - 새 `schedule` 워크플로는 기본 브랜치(main)에 머지된 뒤에야 돈다 — PR 단계에서는 예약 실행을 확인할 수 없다.
+    머지 뒤 첫 예정 시각이 지나면 `gh api 'repos/<o>/<r>/actions/workflows/<파일>/runs?event=schedule'` 로 첫 실행을 확인한다.
 
 ## 원래 루트 「프로젝트」 절의 작업·테스트 메모
 
