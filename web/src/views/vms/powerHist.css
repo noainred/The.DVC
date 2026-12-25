@@ -68,15 +68,29 @@
 .pwh-blank { height: 36px; }
 .pwh-dayline { height: 30px; border-radius: 6px; border: 1px solid var(--border-soft); }
 .pwh-axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-dim); margin-top: 4px; }
+.pwh-h4 { font-size: 12px; font-weight: 700; color: var(--text-dim); margin-bottom: 4px; }
+/* 월 고르기(시안 ④) — 좁은 화면 전용. 넓은 화면은 12개월을 격자로 다 보여 주므로 숨긴다. */
+.pwh-mpick { display: none; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 12px 14px 0; }
+.pwh-mpick button { display: flex; flex-direction: column; gap: 4px; align-items: stretch; padding: 6px 4px 5px; border-radius: 6px; border: 1px solid var(--border-soft);
+  background: var(--panel-2); color: var(--text-dim); font: inherit; font-size: 11.5px; cursor: pointer; min-width: 0; }
+.pwh-mpick button > span { text-align: center; white-space: nowrap; }
+.pwh-mpick button > i { display: block; height: 5px; border-radius: 2px; border: 1px solid transparent; box-sizing: border-box; }
+.pwh-mpick button > i.none { border: 1px dashed var(--border); }
+.pwh-mpick button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); font-weight: 700; }
 .pwh-split { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .pwh-split > * { min-width: 0; }
 @media (max-width: 719px) {
   .pwh-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .pwh-tile .v { font-size: 17px; }
   .pwh-months { grid-template-columns: minmax(0, 1fr); }
+  .pwh-mpick { display: grid; }
+  .pwh-months > .off { display: none; }   /* 고른 한 달만(시안 ④) */
   .pwh-d { height: 42px; font-size: 11.5px; }
   .pwh-blank { height: 42px; }
   .pwh-rows > div { grid-template-columns: 112px minmax(0, 1fr); }
+  /* 구간 · 전환 줄은 점 칸 12px 그대로 — 위 112px 가 같은 무게로 뒤에 와서 점만 112px 칸에 들어가고 글이 밀렸다(v3.40.0 부터 · v3.133.0 화면 점검) */
+  .pwh-spans > div { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .pwh-trans > div { grid-template-columns: 12px minmax(0, 1fr); }
   .pwh-mstrip { gap: 2px; }
   .pwh-mstrip em { font-size: 9px; }
 }

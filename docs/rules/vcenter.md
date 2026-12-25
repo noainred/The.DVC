@@ -751,6 +751,7 @@
     ⑨ 한 관측 안 중복 VM id 는 첫 것만 · 처음 보는 VM 은 첫 관측이면 기록 시작(src watch), 관측 중이면 목록에 나타남(src appear — Power On 이 아니다).
     ⑩ 화면: 오차는 전환마다 실제 창 폭 · 개체 보기 탭 `key={vm.id}` · 달력은 요청 기준 시각(q.base) · 이전 12개월 창의 기본 선택 날은 범위 끝(포함 안 함) 1ms 앞.
     회귀 `server/test/vmPower3420.test.js` · `web/src/views/vms/powerHistText.test.js`. 남긴 것: 위임 vCenter 의 관측 시각은 데이터 시각이 아니라 관측 시각(엣지 수집 지연만큼 창이 밀림 — 추정 · 재현 안 함).
+  - v3.133.0 시안 대조 맞춤(설계 README §8): 좁은 화면(≤719px) 달력은 **한 달만**(`pickedMonthStart` — 고른 달 → 선택한 날의 달 → 최근 달 · 창 밖의 고른 달은 무시) — 12개월을 세로로 다시 쌓지 말 것 · 드로어 상세 '꺼짐 N · 켜짐 M' 은 응답 `transitionsTotalBy`(기록 전체 — 범위 안 건수 `transitionsInRangeBy` 와 섞지 말 것) · 소급한 달 제목 `· 소급` 은 `monthBackfilled`(응답 `facts.backfill` 기간 — 조각 src 로 보지 말 것: 이어진 조각 때문에 다음 달까지 붙었다) · '이 날의 전원 전환' 은 `transOnDay`(관측 창이 걸친 날 포함) · 미디어 쿼리에서 `.pwh-rows > div` 를 바꾸면 `.pwh-spans`·`.pwh-trans` 를 그 뒤에 다시 적을 것(400px 점 칸 112px 결함).
 
 ### (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고 수집 · 수집 점검(설계 `docs/design/real-os/README.md`)
 
