@@ -189,33 +189,58 @@ describe('찾은 것(결정 64 · 65)', () => {
     const { tree } = at(); const up = T.ancestorsOf(tree, id('kr1', 'f:2')); expect(up).toEqual([id('kr1', 'f:1'), id('kr1', ''), C('kr')]); const open = (opened, o = {}) => P.pathPlan({ path: '', key: 'k', rowKey: 'n:x', above: up, opened: new Set(opened), ...o })?.open;
     expect(open([])).toEqual(up); expect(open([C('kr'), id('us1', '')])).toEqual([id('kr1', 'f:1'), id('kr1', '')]); expect(open(up)).toEqual([]); expect(open([], { above: [] })).toEqual([]);
   });
-  it('길 펴기의 판정(pathPlan) — 한 번만 · 묶음은 방금 고른 때만 · 같은 줄의 위 줄이 달라지면 새 위 줄만 · 접은 뒤에는 묶음을 펴지 않는다', () => {
+  it('길 펴기의 판정(pathPlan) — 묶음은 방금 고른 때만 · 위 줄 하나는 고른 뒤 한 번만(장부 = 고른 뒤 본 위 줄 전부) · 접은 뒤에는 묶음을 펴지 않는다', () => {
     const K = (rowKey, above = []) => P.pathKeyOf({ rowKey, above }); const plan = (o) => P.pathPlan({ rowKey: 'n:a', above: ['f1', 'vc'], opened: new Set(), ...o, key: o.key ?? K(o.rowKey ?? 'n:a', o.above ?? ['f1', 'vc']) });
-    // 할 일 없음 — 열쇠가 없다(찾는 중 · 대역) · 이미 편 길
+    // 할 일 없음 — 열쇠가 없다(찾는 중 · 대역) · 같은 줄이고 새 위 줄이 없다
     expect(P.pathPlan()).toBe(null); expect(plan({ key: '' })).toBe(null); expect(plan({ path: K('n:a', ['f1', 'vc']) })).toBe(null);
-    // 방금 골랐다(path 가 빔) — 묶음 · 닫힌 위 줄 전부 · 보이게 맞춤
-    expect(plan({ path: '' })).toEqual({ unfold: true, open: ['f1', 'vc'], show: true }); expect(plan({ path: '', opened: new Set(['vc']) }).open).toEqual(['f1']);
-    // 다른 줄의 열쇠가 적혀 있다(사람이 고른 것이 아니다 — 고른 줄이 없어졌다 돌아옴 · 묶는 꼴이 바뀜) — 묶음은 그대로, 위 줄은 닫힌 것 전부
-    expect(plan({ path: K('n:b', ['f1', 'vc']) })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true }); expect(plan({ path: K('h:corp') })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true });
-    // 같은 줄 — 위 줄만 달라졌다: 새로 생긴 위 줄만 편다. 앞서도 위 줄이던 것이 닫혀 있으면 사람이 접은 것(3차 점검 — 자료를 다시 받기만 해도 접은 vCenter 줄이 펴졌다)
-    expect(plan({ path: K('n:a', ['f1', 'vc']), above: ['f1', 'vc', 'c:kr'] }), '법인 줄이 생김 — 접어 둔 vc 는 그대로').toEqual({ unfold: false, open: ['c:kr'], show: true });
-    expect(plan({ path: K('n:a', ['f1', 'vc', 'c:kr']), above: ['f1', 'vc'] }).open, '법인 줄이 없어짐 — 새 위 줄이 없다').toEqual([]); expect(plan({ path: K('n:a', ['f9', 'vc']), above: ['f1', 'vc'] }).open, '폴더가 옮겨짐').toEqual(['f1']);
-    expect(plan({ path: K('n:a', ['f1']), above: ['f1', 'vc'], opened: new Set(['vc']) }).open, '새 위 줄이 이미 펴 있다').toEqual([]); expect(plan({ path: K('n:ab', ['f1', 'vc']) }).open, '이름이 앞부분만 같은 다른 줄').toEqual(['f1', 'vc']);
-    // 고른 뒤 그 줄이 나타나기 전에 사람이 묶음을 접었다(PATH_HELD) — 묶음을 펴지 않는다. 위 줄은 편다(접은 묶음 안이라 보이지 않는다)
-    expect(plan({ path: P.PATH_HELD })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true }); expect(P.PATH_HELD).not.toBe(''); expect([K('h:corp'), K('s:web'), K('n:a', ['x'])]).not.toContain(P.PATH_HELD);
-    // 머리 — 펼 길도 맞출 줄도 없다(열쇠만 적는다) · 서비스 줄 — 위 줄이 없다
-    expect(P.pathPlan({ path: '', key: K('h:corp'), rowKey: 'h:corp' })).toEqual({ unfold: false, open: [], show: false }); expect(P.pathPlan({ path: '', key: K('s:web'), rowKey: 's:web' })).toEqual({ unfold: true, open: [], show: true });
+    // 방금 골랐다(path 가 빔) — 묶음 · 닫힌 위 줄 전부 · 보이게 맞춤. 장부(next)에는 펴 있던 위 줄도 적는다(이미 다뤘다)
+    expect(plan({ path: '' })).toEqual({ unfold: true, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) }); expect(plan({ path: '', opened: new Set(['vc']) })).toMatchObject({ open: ['f1'], next: K('n:a', ['f1', 'vc']) });
+    // 다른 줄의 장부가 적혀 있다(사람이 고른 것이 아니다 — 고른 줄이 없어졌다 돌아옴 · 묶는 꼴이 바뀜) — 묶음은 그대로, 위 줄은 닫힌 것 전부 · 장부는 새로
+    expect(plan({ path: K('n:b', ['f1', 'vc', 'zz']) })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) }); expect(plan({ path: K('h:corp') })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) });
+    // 같은 줄 — 위 줄만 달라졌다: 새로 생긴 위 줄만 편다. 장부에 있는 것이 닫혀 있으면 사람이 접은 것(3차 점검 — 자료를 다시 받기만 해도 접은 vCenter 줄이 펴졌다)
+    expect(plan({ path: K('n:a', ['f1', 'vc']), above: ['f1', 'vc', 'c:kr'] }), '법인 줄이 생김 — 접어 둔 vc 는 그대로').toEqual({ unfold: false, open: ['c:kr'], show: true, next: K('n:a', ['f1', 'vc', 'c:kr']) });
+    expect(plan({ path: K('n:a', ['f9', 'vc']), above: ['f1', 'vc'] }), '폴더가 옮겨짐 — 옛 위 줄도 장부에 남는다').toMatchObject({ open: ['f1'], next: K('n:a', ['f9', 'vc', 'f1']) });
+    expect(plan({ path: K('n:a', ['f1']), above: ['f1', 'vc'], opened: new Set(['vc']) }), '새 위 줄이 이미 펴 있다 — 펴지 않고 장부에만').toMatchObject({ open: [], next: K('n:a', ['f1', 'vc']) }); expect(plan({ path: K('n:ab', ['f1', 'vc']) }).open, '이름이 앞부분만 같은 다른 줄').toEqual(['f1', 'vc']);
+    // ★ 위 줄이 없어졌다 돌아온다([f1, vc, 법인] → [f1, vc] → [f1, vc, 법인] — 법인을 골랐다 '전체 법인' 으로 · 법인 목록을 한 번 못 읽음): 없어진 동안 장부를 줄이지 않는다 —
+    //   돌아온 법인 줄은 새 위 줄이 아니다. 접어 두었으면 그대로다(4차 점검 — 바로 앞의 위 줄만 기억하던 판은 다시 폈다)
+    expect(plan({ path: K('n:a', ['f1', 'vc', 'c:kr']), above: ['f1', 'vc'] }), '법인 줄이 없어짐 — 할 일도 없고 장부도 그대로').toBe(null);
+    expect(plan({ path: K('n:a', ['f1', 'vc', 'c:kr']), above: ['f1', 'vc', 'c:kr'] }), '법인 줄이 돌아옴 — 접어 둔 채').toBe(null);
+    // 고른 뒤 그 줄이 나타나기 전에 사람이 묶음의 화살표를 눌렀다(PATH_HELD) — 묶음을 펴지 않는다. 위 줄은 편다(접은 묶음 안이라 보이지 않는다)
+    expect(plan({ path: P.PATH_HELD })).toEqual({ unfold: false, open: ['f1', 'vc'], show: true, next: K('n:a', ['f1', 'vc']) }); expect(P.PATH_HELD).not.toBe(''); expect([K('h:corp'), K('s:web'), K('n:a', ['x'])]).not.toContain(P.PATH_HELD);
+    // 머리 — 펼 길도 맞출 줄도 없다(장부만 적는다) · 서비스 줄 — 위 줄이 없다
+    expect(P.pathPlan({ path: '', key: K('h:corp'), rowKey: 'h:corp' })).toEqual({ unfold: false, open: [], show: false, next: 'h:corp' }); expect(P.pathPlan({ path: '', key: K('s:web'), rowKey: 's:web' })).toEqual({ unfold: true, open: [], show: true, next: 's:web' });
+    expect(P.pathPlan({ path: 'h:corp', key: K('h:corp'), rowKey: 'h:corp' }), '머리 — 두 번째는 할 일 없음').toBe(null);
   });
-  it('길 펴기 효과는 판정 때 본 path 를 그대로 넘긴다 — 적는 순간의 값(c.path)을 넘기면 ‘그 사이 다시 골랐다’ 를 가릴 수 없다(소스 단언 — 시험 도구는 갱신을 바로 반영해 그 틈을 만들지 못한다)', () => {
-    const m = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Main.jsx'), 'utf8')); expect(m).toMatch(/const was = nav\.path \|\| ''; const plan = pathPlan\(\{ path: was, key: pathKey, rowKey, above, opened: nav\.opened \}\); if \(!plan\) return;/);
-    expect(m).toMatch(/setNav\(\(c\) => navTo\.path\(c, \{ was, key: pathKey, open: plan\.open \}\)\)/); expect(m).toMatch(/setNav\(\(c\) => navTo\.arrow\(c, id\)\)/);
+  it('길 펴기의 불변식 — 사람이 고른 뒤, 위 줄 하나를 저절로 펴는 것은 많아야 한 번이다(위 줄이 어떻게 오가든 · 사람이 무엇을 접든)', () => {
+    // 무작위로 위 줄을 바꾸고(자료 재수신 · 법인 고르기 · 폴더 옮김) 사람이 접는다 — 판정과 적기를 Main 의 효과처럼 잇는다(할 일이 없을 때까지)
+    let seed = 20261226; const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };   // mulberry32 — 곱을 Math.imul 로(그냥 곱하면 2^53 을 넘어 아래 비트가 죽는다: rnd(2) 가 늘 0)
+    const U = ['f1', 'f2', 'vc', 'c:kr', 'c:us']; let folds = 0; let back = 0;
+    for (let round = 0; round < 60; round += 1) {
+      let nav = { sel: 'a', grp: 'corp', path: '', opened: new Set() }; const auto = new Map(); let unfolds = 0; const gone = new Set();
+      for (let step = 0; step < 40; step += 1) {
+        const above = U.filter(() => rnd(3) > 0); const key = P.pathKeyOf({ rowKey: 'n:a', above }); above.forEach((id) => { if (gone.has(id) && !nav.opened.has(id)) back += 1; }); U.forEach((id) => (above.includes(id) ? gone.delete(id) : auto.has(id) && gone.add(id)));
+        for (let k = 0; k < 4; k += 1) { const was = nav.path || ''; const plan = P.pathPlan({ path: was, key, rowKey: 'n:a', above, opened: nav.opened }); if (!plan) break; expect(k, '두 번 안에 가라앉는다').toBeLessThan(2); if (plan.unfold) unfolds += 1; plan.open.forEach((id) => auto.set(id, (auto.get(id) || 0) + 1)); nav = P.navTo.path(nav, { was: { path: was, grp: nav.grp, sel: nav.sel, svc: nav.svc }, key: plan.next, open: plan.open }); }
+        expect(above.every((id) => nav.path.split(P.PATH_SEP).includes(id)), '지금의 위 줄은 모두 장부에 있다').toBe(true);
+        if (rnd(2)) { const open = [...nav.opened]; if (open.length) { const next = new Set(nav.opened); next.delete(open[rnd(open.length)]); nav = { ...nav, opened: next }; folds += 1; } }   // 사람이 하나를 접는다
+      }
+      expect([...auto.values()].every((n) => n === 1), `저절로 편 횟수 ${JSON.stringify([...auto])}`).toBe(true); expect(unfolds, '묶음은 고른 그때 한 번').toBe(1);
+    }
+    expect(folds, '헛돌지 않았다 — 사람이 접은 횟수(불변식이 지켜지면 위 줄마다 한 번씩이 끝이다: 60회 × 5)').toBe(300); expect(back, '헛돌지 않았다 — 없어졌던 위 줄이 접힌 채 돌아온 횟수').toBeGreaterThan(1000);
+  });
+  it('길 펴기 효과는 판정 때 본 것(path · 고른 것)을 그대로 넘긴다 — 적는 순간의 값(c)을 넘기면 ‘그 사이 다시 골랐다’ 를 가릴 수 없다(소스 단언 — 시험 도구는 갱신을 바로 반영해 그 틈을 만들지 못한다)', () => {
+    const m = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Main.jsx'), 'utf8')); expect(m).toMatch(/const was = \{ path: nav\.path \|\| '', grp: nav\.grp, sel: nav\.sel, svc: nav\.svc \}; const plan = pathPlan\(\{ path: was\.path, key: pathKey, rowKey, above, opened: nav\.opened \}\); if \(!plan\) return;/);
+    expect(m).toMatch(/setNav\(\(c\) => navTo\.path\(c, \{ was, key: plan\.next, open: plan\.open \}\)\)/); expect(m).toMatch(/setNav\(\(c\) => navTo\.arrow\(c, id\)\)/);
   });
   it('길을 폈다고 적기(navTo.path) · 묶음의 화살표(navTo.arrow) — 그 사이에 사람이 다시 골랐으면 적지 않는다 · 고른 줄이 나타나기 전에 접은 묶음은 끝난 것으로', () => {
-    const c = { sel: 'a', grp: 'corp', path: '', opened: new Set(['x']) }; const n = P.navTo.path(c, { was: '', key: 'k1', open: ['y'] }); expect(n).toMatchObject({ sel: 'a', path: 'k1' }); expect([...n.opened]).toEqual(['x', 'y']); expect(c.opened.has('y'), '받은 것을 고치지 않는다').toBe(false);
-    expect(P.navTo.path(c, { was: '', key: 'k1' }).opened, '펼 것이 없으면 그대로').toBe(c.opened); expect(P.navTo.path({ sel: 'a', opened: c.opened }, { was: '', key: 'k1' }).path, '처음(path 가 없다)').toBe('k1');
-    // 판정을 낸 뒤에 사람이 다시 골랐다(path 가 달라졌다) — 옛 열쇠를 덮어쓰지 않는다('방금 골랐다' 가 지워지면 접힌 묶음이 펴지지 않는다)
-    const again = { ...c, path: '' }; expect(P.navTo.path(again, { was: 'k0', key: 'k1', open: ['y'] }), '받은 그대로').toBe(again); const done = { ...c, path: 'k1' }; expect(P.navTo.path(done, { was: '', key: 'k1' }), '두 번 돌아도 한 번').toBe(done);
-    // 접기 — 대역 중(path 가 빔)에 그 줄이 든 묶음을 접으면 표지를 적는다. 다른 묶음 · 이미 편 길은 그대로
+    const c = { sel: 'a', grp: 'corp', path: '', opened: new Set(['x']) }; const W = (o) => ({ path: o.path || '', grp: o.grp, sel: o.sel, svc: o.svc }); const n = P.navTo.path(c, { was: W(c), key: 'k1', open: ['y'] }); expect(n).toMatchObject({ sel: 'a', path: 'k1' }); expect([...n.opened]).toEqual(['x', 'y']); expect(c.opened.has('y'), '받은 것을 고치지 않는다').toBe(false);
+    expect(P.navTo.path(c, { was: W(c), key: 'k1' }).opened, '펼 것이 없으면 그대로').toBe(c.opened); const bare = { sel: 'a', opened: c.opened }; expect(P.navTo.path(bare, { was: W(bare), key: 'k1' }).path, '처음(path · grp 가 없다)').toBe('k1');
+    // 판정을 낸 뒤에 사람이 다시 골랐다(path 가 달라졌다) — 옛 장부를 덮어쓰지 않는다('방금 골랐다' 가 지워지면 접힌 묶음이 펴지지 않는다)
+    const again = { ...c, path: '' }; expect(P.navTo.path(again, { was: { ...W(c), path: 'k0' }, key: 'k1', open: ['y'] }), '받은 그대로').toBe(again); const done = { ...c, path: 'k1' }; expect(P.navTo.path(done, { was: W(c), key: 'k1' }), '두 번 돌아도 한 번').toBe(done);
+    // ★ path 는 그대로('')인데 고른 것이 달라졌다 — 대역이던 줄이 나타나 적으려는 사이 사람이 다른 것을 골랐다(4차 점검: path 만 견줘 옛 줄의 장부를 새로 고른 것 위에 적었다)
+    for (const [name, next] of [['서비스를 고름', P.navTo.svc(c, 'x')], ['다른 줄을 고름', P.navTo.row(c, 'b')], ['머리를 고름', P.navTo.head(c, 'corp')], ['서비스별 머리', P.navTo.head(c, 'svc')]]) { expect(next.path, name).toBe(''); expect(P.navTo.path(next, { was: W(c), key: 'kA', open: ['y'] }), name).toBe(next); }
+    const sameAgain = P.navTo.row(c, 'a'); expect(P.navTo.path(sameAgain, { was: W(c), key: 'kA' }).path, '같은 줄을 다시 골랐으면 그 줄의 장부다 — 적는다').toBe('kA');
+    const s0 = P.navTo.svc(c, 'x'); expect(P.navTo.path(P.navTo.svc(s0, 'y'), { was: W(s0), key: 's:x' }).path, '다른 서비스').toBe(''); expect(P.navTo.path(s0, { was: W(s0), key: 's:x' }).path).toBe('s:x');
+    // 접기 — 대역 중(path 가 빔)에 그 줄이 든 묶음의 화살표를 누르면 표지를 적는다. 다른 묶음 · 이미 편 길은 그대로
     expect(P.navTo.arrow(c, 'corp')).toMatchObject({ sel: 'a', path: P.PATH_HELD }); expect(P.navTo.arrow(c, 'svc'), '다른 묶음').toBe(c); expect(P.navTo.arrow(done, 'corp'), '이미 폈다').toBe(done);
     expect(P.navTo.arrow({ ...c, grp: 'svc' }, 'svc').path).toBe(P.PATH_HELD); expect(P.navTo.arrow({ sel: '', opened: new Set() }, 'corp').path, '묶음을 정한 적이 없으면 법인 쪽').toBe(P.PATH_HELD);
   });

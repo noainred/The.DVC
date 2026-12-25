@@ -21,12 +21,17 @@ export const PATH_HELD = PATH_SEP;
  * 사람이 고른 것 → 탐색 상태(nav). head = 묶음 머리의 글(그 묶음의 전체 보기) · svc = 서비스 줄 · row = 법인 › vCenter › 폴더 줄.
  *   고른 줄은 트리에 하나다 — 고른 것이 든 묶음(grp)이 바뀐다. path 를 비우는 것은 '그 줄까지의 길을 다시 편다' 는 뜻이다(같은 줄을 다시 골라도 · 접어 둔 묶음 안이어도).
  */
+const samePick = (a, b) => (a.path || '') === (b.path || '') && grpOr(a.grp) === grpOr(b.grp) && (a.sel || '') === (b.sel || '') && (a.svc || '') === (b.svc || '');
 export const navTo = Object.freeze({
   head: (c, id) => ({ ...c, grp: grpOr(id), ...(grpOr(id) === 'svc' ? { svc: '' } : { sel: '' }), path: '' }),
   svc: (c, id) => ({ ...c, grp: 'svc', svc: id, path: '' }),
   row: (c, id) => ({ ...c, grp: 'corp', sel: id, path: '' }),
-  /** 길을 폈다고 적는다(pathPlan 의 결과) — was = 그 판정을 낼 때의 path. 그 사이에 사람이 다시 골랐으면(path 가 달라졌다) 건드리지 않는다: 옛 열쇠를 덮어쓰면 '방금 골랐다' 가 지워진다(다음 그리기가 새로 판정한다). */
-  path: (c, { was = '', key = '', open = [] }) => ((c.path || '') !== (was || '') ? c : { ...c, path: key, opened: open.length ? new Set([...c.opened, ...open]) : c.opened }),
+  /**
+   * 길을 폈다고 적는다(pathPlan 의 결과 — key = plan.next) — was = 그 판정을 낼 때 본 것({ path, grp, sel, svc }). 그 사이에 사람이 다시 골랐으면 건드리지 않는다:
+   *   옛 장부를 덮어쓰면 '방금 골랐다' 가 지워진다(다음 그리기가 새로 판정한다). path 만 견주면 모자라다 — 대역이던 줄(path '')이 나타나 적으려는 사이
+   *   사람이 다른 것을 골라도 path 는 여전히 '' 다(4차 점검 — 그 줄의 장부가 새로 고른 것 위에 적혀 그 묶음이 펴지지 않는다). 고른 것(묶음 · 줄 · 서비스)도 견준다.
+   */
+  path: (c, { was = {}, key = '', open = [] }) => (!samePick(c, was) ? c : { ...c, path: key, opened: open.length ? new Set([...c.opened, ...open]) : c.opened }),
   /** 묶음의 화살표를 눌렀다(접든 펴든) — 고른 줄이 아직 나타나지 않은 채(path 가 비어 있다 — 대역 중)면 그 묶음의 길 펴기를 끝난 것으로 둔다: 고른 **뒤에** 사람이 정한 접힘이 이긴다(나중에 그 줄이 나타나도 묶음을 펴지 않는다). */
   arrow: (c, id) => (!c.path && grpOr(c.grp) === id ? { ...c, path: PATH_HELD } : c),
 });
@@ -45,17 +50,20 @@ export const unfoldOf = (groups, id) => (groups.includes(id) || !GROUPS.includes
 export const pathKeyOf = ({ word = '', rowKey = '', above = [] }) => (word || !rowKey ? '' : [rowKey, ...above].join(PATH_SEP));
 /**
  * 길 펴기의 판정 — 고른 줄까지의 길(그 줄이 든 묶음 · 그 위의 줄들)을 **한 번** 편다. 상태는 nav.path 하나다:
- *   '' = 사람이 방금 골랐다(navTo 가 비운다 — 아직 펴지 않았다) · PATH_HELD = 고른 뒤 그 줄이 나타나기 전에 사람이 그 묶음을 접었다 · 그 밖 = 마지막으로 편 길의 열쇠.
- * @param {{ path?:string, key?:string, rowKey?:string, above?:string[], opened?:Set<string> }} o  key = 지금의 길 열쇠('' = 적지 않는다 — 찾는 중 · 대역 isStandIn)
- * @returns {null | { unfold:boolean, open:string[], show:boolean }} null = 할 일 없음 · unfold = 그 줄이 든 묶음을 편다 · open = 펼 위 줄 · show = 고른 줄이 보이게 맞춘다
- *   묶음은 사람이 방금 고른 때만 편다(열쇠가 위 줄이 달라져 바뀐 것이면 접어 둔 묶음은 그대로).
- *   위 줄은 닫힌 것을 편다 — 다만 **같은 줄의 위 줄만 달라진 것**(법인 목록을 못 읽음 · 합친 줄이 갈림 · 폴더가 옮겨짐)이면 새로 생긴 위 줄만:
- *   앞서도 위 줄이던 것이 닫혀 있으면 사람이 접은 것이다(v3.139 3차 점검 — 자료를 다시 받기만 해도 접어 둔 vCenter 줄이 펴졌다).
+ *   '' = 사람이 방금 골랐다(navTo 가 비운다 — 아직 펴지 않았다) · PATH_HELD = 고른 뒤 그 줄이 나타나기 전에 사람이 그 묶음의 화살표를 눌렀다 ·
+ *   그 밖 = [고른 줄, ...**고른 뒤 한 번이라도 그 줄의 위 줄이던 것**](PATH_SEP 로 이음 — 이미 펴 준 위 줄의 장부).
+ * @param {{ path?:string, key?:string, rowKey?:string, above?:string[], opened?:Set<string> }} o  key = 지금의 길 열쇠(pathKeyOf — 새 장부의 첫 꼴 [고른 줄, ...지금의 위 줄] · '' = 판정하지 않는다: 찾는 중 · 대역 isStandIn)
+ * @returns {null | { unfold:boolean, open:string[], show:boolean, next:string }} null = 할 일 없음 · unfold = 그 줄이 든 묶음을 편다 · open = 펼 위 줄 · show = 고른 줄이 보이게 맞춘다 · next = 적을 nav.path
+ *   묶음은 사람이 방금 고른 때만 편다(위 줄이 달라져 다시 판정하는 것이면 접어 둔 묶음은 그대로).
+ *   ★ **위 줄 하나는 고른 뒤 한 번만 편다** — 장부에 있는 위 줄이 닫혀 있으면 사람이 접은 것이다. 같은 줄의 위 줄만 달라질 때(법인 목록을 못 읽음 · 법인 고르기 · 합친 줄이 갈림 · 폴더가 옮겨짐)
+ *   새로 생긴 위 줄만 편다. 장부는 **바로 앞의 위 줄이 아니라 고른 뒤 본 위 줄 전부**다: 위 줄이 [vCenter, 법인] → [vCenter] → [vCenter, 법인] 으로 오가면(법인을 골랐다 '전체 법인' 으로 ·
+ *   법인 목록을 한 번 못 읽음) 바로 앞만 기억하는 판은 접어 둔 법인 줄을 '새 위 줄' 로 알고 다시 폈다(v3.139 3차 · 4차 점검).
  */
 export function pathPlan({ path = '', key = '', rowKey = '', above = [], opened = new Set() } = {}) {
-  if (!key || path === key) return null;
-  const row = !isHeadKey(rowKey); const [was, ...old] = path ? path.split(PATH_SEP) : ['']; const kept = path && was === rowKey ? new Set(old) : null;
-  return { unfold: row && !path, open: above.filter((id) => !opened.has(id) && !kept?.has(id)), show: row };
+  if (!key) return null;
+  const row = !isHeadKey(rowKey); const [was, ...old] = path ? path.split(PATH_SEP) : ['']; const same = !!path && was === rowKey; const seen = same ? new Set(old) : null;
+  const fresh = above.filter((id) => !seen?.has(id)); if (same && !fresh.length) return null;
+  return { unfold: row && !path, open: fresh.filter((id) => !opened.has(id)), show: row, next: same ? [path, ...fresh].join(PATH_SEP) : key };
 }
 /** 고른 것이 묶음 머리인가(pickKey 의 'h:…') — 머리는 펼 길이 없다. */
 export const isHeadKey = (rowKey) => String(rowKey || '').startsWith('h:');
