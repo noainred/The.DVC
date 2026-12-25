@@ -89,7 +89,7 @@ export const FORECAST_NOTE = '최근 기록의 **직선 추세**입니다. 기�
 /* ── ⑮ GBIC 추세 ───────────────────────────────────────────────────────────────────────────────────────── */
 export function opticTrendText(r, { minDays, now = Date.now(), horizonDays } = {}) {
   if (r.state === 'alreadyFault') return '이미 장애 임계 이하';
-  // v3.133(시안 대조 B18): 이미 주의 이하인 행은 장애 임계 도달 예상을 보인다(서버 faultState · faultEta — 같은 점으로 낸 장애 예측).
+  // v3.136(시안 대조 B18): 이미 주의 이하인 행은 장애 임계 도달 예상을 보인다(서버 faultState · faultEta — 같은 점으로 낸 장애 예측).
   //   글은 시안 ⑮ 그대로 짧게('장애 임계까지 약 5주') — 날짜까지 붙인 첫 판은 1440 에서 표를 넘쳐 가장 위험한 행의 예상이 가로 스크롤 뒤로 잘렸다(반증 M1).
   //   '이미 주의 임계 이하' 는 붉은 표지 색 · 요약 칸이 말하고, 임계 · 날짜는 칸 제목(opticTrendTitle)에 둔다.
   //   기록 부족 · 끊김 · 장애 임계 없음(nolimit — 장비가 주의 임계만 줌) · 상태 없음(옛 서버)이면 예상을 지어내지 않고 예전 글 그대로.
@@ -100,7 +100,7 @@ export function opticTrendText(r, { minDays, now = Date.now(), horizonDays } = {
     if (r.faultState === 'flat') return '더 내려가지 않음';   // 붉은 표지가 '이미 주의 이하' 를 말한다 — 둘을 이은 첫 판은 이 칸 최소 폭을 251px 로 키워 표가 넘쳤다(⑥ 실측)
     return base;
   }
-  // v3.133(반증 2회차 L-f): 도달 예상도 시안 ⑮ 글 그대로 — '주의 임계까지 약 4주' · '장애 임계까지 약 2주'. 예전 '2027-01-13 무렵(약 19일)' 은
+  // v3.136(반증 2회차 L-f): 도달 예상도 시안 ⑮ 글 그대로 — '주의 임계까지 약 4주' · '장애 임계까지 약 2주'. 예전 '2027-01-13 무렵(약 19일)' 은
   //   같은 칸의 이미 주의 이하 행('장애 임계까지 약 3주')과 단위가 섞였다. 날짜는 칸 제목(opticTrendTitle).
   if (r.state === 'eta') {
     const d = daysFrom(r.target === 'fault' ? r.faultEta : r.warnEta, now);

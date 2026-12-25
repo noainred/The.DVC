@@ -1,4 +1,4 @@
-// v3.133 — 시안 대조 결함 B18(CVP › 광신호 › 추세): 이미 주의 임계 이하인 광모듈의 예상 칸이 '이미 주의 임계 이하' 로 끝나
+// v3.136 — 시안 대조 결함 B18(CVP › 광신호 › 추세): 이미 주의 임계 이하인 광모듈의 예상 칸이 '이미 주의 임계 이하' 로 끝나
 // 장애 임계 도달 예상(서버 faultEta)이 보이지 않았다. 서버가 같은 점으로 낸 장애 예측의 상태(faultState)를 싣고, 화면 글이 그것을 붙인다.
 // 서버 쪽은 server/test/cvpOpticAlready3133.test.js.
 import { describe, it, expect } from 'vitest';

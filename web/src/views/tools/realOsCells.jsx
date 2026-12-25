@@ -24,7 +24,7 @@ export function NameText({ text }) {
 }
 
 /** 실제 OS 이름 + 판 — 이름(낱말)은 공백 · 구분 글자 뒤에서만 접고(NameText) 판만 BreakText 로 마디를 묶는다.
- *  v3.133(시안 대조 B27 — 재현): 이름까지 BreakText 에 넣어 'SUSE Linux Enterprise' 가 'Enterpr' ⏎ 'ise' 로 갈렸다(BreakText 는 숫자 8자 폭마다 끊는다 — 판 전용).
+ *  v3.136(시안 대조 B27 — 재현): 이름까지 BreakText 에 넣어 'SUSE Linux Enterprise' 가 'Enterpr' ⏎ 'ise' 로 갈렸다(BreakText 는 숫자 8자 폭마다 끊는다 — 판 전용).
  *  칸은 WRAP_NUM(break-word — 최소 폭에 들지 않음)이라 낱말은 칸보다 길 때만 끊긴다. 이름이 없으면 null(부르는 쪽이 '—'). */
 export function OsText({ os, version }) {
   const name = typeof os === 'string' ? os : '';

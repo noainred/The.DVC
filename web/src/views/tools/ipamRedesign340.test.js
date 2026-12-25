@@ -54,10 +54,15 @@ describe('현황 계산', () => {
   });
   it("확인할 것 — 대장을 못 받았으면 0 이 아니라 null, 0 은 '없음'", () => {
     expect(checkCards(null, null).every((c) => c.n === null)).toBe(true);
-    const cs = checkCards({ duplicateIps: 0, multiHomed: 5 }, { conflict: 2, macAlert: 0, reserved: 1, dnsBad: 0 });
+    // v3.135(시안 ①): 충돌 · 중복 · 예약은 주소 수(addrCounts) · 여섯째 칸은 '스캔 보고 늦음'(일정을 못 받으면 null — 관리자 아님)
+    const cs = checkCards({ duplicateIps: 3, multiHomed: 5 }, { conflict: 4, conflictIps: 2, dupSame: 0, macAlert: 0, reservedIps: 1, reservedExpired: 1, reservedSoon: 0, dnsBad: 0 });
     expect(checkBadge(cs.find((c) => c.k === 'conflict'))).toMatchObject({ label: '심각' });
+    expect(cs.find((c) => c.k === 'conflict').n).toBe(2);
     expect(checkBadge(cs.find((c) => c.k === 'duplicate'))).toMatchObject({ label: '없음' });
-    expect(cs.find((c) => c.k === 'multihomed').label).toBe('복수IP');
+    expect(cs.find((c) => c.k === 'reserved').sub).toBe('만료 1 · 임박 0');
+    expect(cs.map((c) => c.k)).toEqual(['conflict', 'duplicate', 'macalert', 'reserved', 'dnsbad', 'scanlate']);
+    expect(cs.find((c) => c.k === 'scanlate').n).toBe(null);
+    expect(checkCards({}, {}, { late: ['edge-pl1'], off: 1, ok: 3, total: 5, none: 0 }).find((c) => c.k === 'scanlate')).toMatchObject({ n: 1, sub: 'edge-pl1 · 꺼짐 1곳은 따로' });
     expect(checkBadge({ n: null })).toBe(null);
   });
   it('확인할 것의 필터 키는 IP 주소 탭의 고르기 항목에 전부 있다(누르면 빈 화면이 되지 않게)', () => {

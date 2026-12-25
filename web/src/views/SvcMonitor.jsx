@@ -20,7 +20,7 @@ import { isFullScopeAdmin, isFullScopeEditor, isFullReadScopeAdmin } from './svc
 import { periodText, driftBannerText } from './svcmon/syncLogic.js';
 import { idsByFolder, folderCheck, toggleIds, selectionInfo } from './svcmon/easyRegister.js';   // v2.960 쉬운 등록 A(선택 모드 · 사용/중지)
 import TrialModal from './svcmon/TrialModal.jsx';
-import { fitMenu } from './svcmon/ctxMenuPos.js';   // v3.133: 우클릭 메뉴를 잰 크기로 화면 안에(시안 대조 B29)
+import { fitMenu } from './svcmon/ctxMenuPos.js';   // v3.136: 우클릭 메뉴를 잰 크기로 화면 안에(시안 대조 B29)
 import './svcmon/techView.css';
 
 /**
@@ -172,7 +172,7 @@ export default function SvcMonitor() {
   const [subL2, setSubL2] = useState(false);   // '이 대상에 점검 추가' 열림
   const [subL3, setSubL3] = useState(-1);      // 열린 카테고리 인덱스
   const closeSubs = () => { setSubL2(false); setSubL3(-1); };
-  // v3.133(시안 대조 B29 — 재현): 메뉴 높이는 줄 수에 따라 약 410px 까지 늘어나는데 위치는 'innerHeight - 320' 으로만 보정해 아래가 화면 밖으로 나갔다.
+  // v3.136(시안 대조 B29 — 재현): 메뉴 높이는 줄 수에 따라 약 410px 까지 늘어나는데 위치는 'innerHeight - 320' 으로만 보정해 아래가 화면 밖으로 나갔다.
   //   그려진 메뉴를 그리기 전에 재서(useLayoutEffect) 화면 안에 놓는다 — 화면보다 크면 메뉴 안에서 스크롤(fitMenu). 조기 return 위(React #310).
   const ctxRef = useRef(null);
   const [ctxBox, setCtxBox] = useState(null);   // { w, h } — 지금 열린 메뉴를 잰 값

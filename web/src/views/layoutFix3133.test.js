@@ -1,4 +1,4 @@
-// v3.133 — 시안 대조(2026-12-25) 화면 배치 결함의 구조 고정(소스 대조). 실제 배치는 jsdom 이 재지 못해 CI 'ui-fit' 의
+// v3.136 — 시안 대조(2026-12-25) 화면 배치 결함의 구조 고정(소스 대조). 실제 배치는 jsdom 이 재지 못해 CI 'ui-fit' 의
 // scripts/ui-fit/screenLayouts.cjs 가 Chromium 으로 잰다(수정 전 판 92개 중 28개 틀림 — A/B). 이 시험은 그 규칙을 지우거나 되돌리면 로컬 npm test 에서도 깨지게 한다.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';

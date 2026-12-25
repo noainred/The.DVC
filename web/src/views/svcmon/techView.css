@@ -56,10 +56,10 @@
 .tv-table { width: 100%; }
 .tv-table td, .tv-table th { font-size: 12px; vertical-align: middle; }
 .tv-table td.mono { font-family: var(--mono); font-size: 11.5px; }
-/* v3.133(시안 대조 B35): 설정 연동 미리보기 표 — 칸을 띄어쓰기 · 하이픈 뒤 · 점검 표지(.tv-chk) 사이에서만 접는다(keep-all · anywhere 금지 — 낱말 가운데를 끊지 않는다).
+/* v3.136(시안 대조 B35): 설정 연동 미리보기 표 — 칸을 띄어쓰기 · 하이픈 뒤 · 점검 표지(.tv-chk) 사이에서만 접는다(keep-all · anywhere 금지 — 낱말 가운데를 끊지 않는다).
    전역 'tbody td { nowrap }' 이면 표 최소 폭 = 가장 긴 값들의 합이라 1440 모달에서 마지막 열이 가로 스크롤 뒤로 갔다. 표지(.tv-pill · .tv-chk)는 각자 nowrap 이라 한 덩어리. */
 .tv-table.tv-wrap tbody td { white-space: normal; word-break: keep-all; overflow-wrap: normal; }
-/* v3.133(시안 대조 B40): 목록 머리의 선택 단추 — 좁은 화면에서 긴 글이 상자 밖으로 넘치지 않게 접는다(.btn 은 nowrap). 트리 체크박스(.tv-pick)와 이름을 나눴다(반증 L3) */
+/* v3.136(시안 대조 B40): 목록 머리의 선택 단추 — 좁은 화면에서 긴 글이 상자 밖으로 넘치지 않게 접는다(.btn 은 nowrap). 트리 체크박스(.tv-pick)와 이름을 나눴다(반증 L3) */
 .tv-list-head .tv-pick-all { white-space: normal; text-align: left; max-width: 100%; min-width: 0; }
 .tv-ev { display: grid; grid-template-columns: 74px 84px minmax(0, 1fr); gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--border-soft); font-size: 12px; align-items: center; }
 .tv-ev:last-child { border-bottom: 0; }

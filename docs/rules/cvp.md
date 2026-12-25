@@ -501,7 +501,7 @@
     시험 `cvpFlowNameMask388.test.js`(라우트를 실제로 돈다 · 변이 11/11).
   - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
   - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
-- **v3.133 GBIC 추세 — 이미 주의 임계 아래인 행('already')에도 장애 임계 도달 예상 · 30일 변화**(시안 대조 B18 · `docs/design/cvp-network-features` ⑮): 예전에는 'already' 면 예측 기울기가 null 이라 두 칸이 비었다.
+- **v3.136 GBIC 추세 — 이미 주의 임계 아래인 행('already')에도 장애 임계 도달 예상 · 30일 변화**(시안 대조 B18 · `docs/design/cvp-network-features` ⑮): 예전에는 'already' 면 예측 기울기가 null 이라 두 칸이 비었다.
   `opticstrend.trendRow` 가 'already' 행의 기울기 · 도달 예상을 **같은 점으로 계산한 장애 임계 예측(ff)** 에서 가져오고(`faultState` — eta · far · flat · short), 정렬(`trendFinish etaOf`)도 그 행은 `faultEta` 로 본다.
   점이 부족하면(short) 30일 변화 · 예상 모두 null — 0 이 아니다(numOrNull 규칙). 'already' 가 아닌 행은 응답 모양이 그대로다(faultState 없음).
   장비가 주의 임계만 준 광모듈(faultDbm null)은 장애 예측이 목표 없이 'flat' 으로 끝난다 — `faultState: 'nolimit'`(반증 M2: 첫 판은 내려가는 중인데 '더 내려가지 않음' 이라고 썼다 · 기울기는 잰 값 그대로).

@@ -1,5 +1,5 @@
 /**
- * test/cvpOpticAlready3133.test.js — v3.133 시안 대조 결함 B18(CVP › 광신호 › 추세 · docs/design/cvp-network-features ⑮).
+ * test/cvpOpticAlready3133.test.js — v3.136 시안 대조 결함 B18(CVP › 광신호 › 추세 · docs/design/cvp-network-features ⑮).
  *
  * 재현: 이미 주의 임계 이하인 광모듈은 주의 예측(trend.forecast)이 'already' 로 끝나 기울기를 계산하지 않는다 — 행의 perMonth 가 null 이라 변화 칸이 '—',
  *   장애 임계 도달 예상(faultEta)은 응답에 있었지만 화면 글(cvpNetText.opticTrendText)이 'already' 에서 바로 끝나 보이지 않았다. 가장 위험한 행의 정보가 빠졌다.

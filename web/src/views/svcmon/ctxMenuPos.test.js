@@ -1,4 +1,4 @@
-// v3.133 — 시안 대조 결함 B29(Monitoring 트리 우클릭 메뉴): 메뉴 높이 약 410px 인데 위치를 'innerHeight - 320' 으로만 보정해
+// v3.136 — 시안 대조 결함 B29(Monitoring 트리 우클릭 메뉴): 메뉴 높이 약 410px 인데 위치를 'innerHeight - 320' 으로만 보정해
 // 1440×900 에서 아래 약 90px 가 화면 밖(고정 위치라 스크롤로도 못 닿음 — '폴더 이름 변경 · 폴더 삭제' 를 누를 수 없었다).
 // 고정: 잰 메뉴 크기로 화면 안에 놓는다 · 화면보다 크면 위 여백에 붙이고 maxHeight 로 줄인다 · 화면이 SvcMonitor 에서 이 함수를 쓴다(소스 대조).
 import { describe, it, expect } from 'vitest';

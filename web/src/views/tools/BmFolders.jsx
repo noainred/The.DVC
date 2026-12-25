@@ -30,7 +30,7 @@ import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx'
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
 import { whyBands, whyShort, WHY_DOT } from './bmFolders/whyText.js'; // v2.994: 값 없음 사유
 import { hwLines, hwSortKey, hwWhyText, osText, OS_WHY, HW_FAIL } from './bmFolders/hwText.js'; // v3.3.0: 하드웨어(iDRAC) 요약
-import { hostSegments } from './bmFolders/hostSegments.js';   // v3.133: 이름 칸 줄바꿈 자리(구분 글자 뒤 — 뒤보기 정규식 없이)
+import { hostSegments } from './bmFolders/hostSegments.js';   // v3.136: 이름 칸 줄바꿈 자리(구분 글자 뒤 — 뒤보기 정규식 없이)
 import { IdracConnect } from './bmFolders/IdracConnect.jsx'; // v3.3.0: iDRAC 주소 접속(웹 · SSH)
 import {
   INTRO, PLACE_LABEL, MISSING_WHY, pctText, wattsText, pathText, lastSeg, parentOf, ageText,
@@ -344,7 +344,7 @@ export default function BmFolders() {
                 {!rows.length ? <div className="muted" style={{ padding: 16 }}>{baseRows.length ? '거르기 조건에 맞는 서버가 없습니다.' : sel.type === 'folder' ? '이 폴더에 등록된 서버가 없습니다 — ‘서버 찾아 등록’ 으로 넣습니다.' : '서버가 없습니다.'}</div> : narrow ? (
                   <NarrowList rows={rows.slice(0, ROW_LIMIT)} writable={writable} picked={picked} setPicked={setPicked} onOpen={setPanel} scoped={!!d.scoped} />
                 ) : (
-                  /* v3.133(시안 대조 B1 — 세 번째 재발이라 구조로): 이 표는 칸이 **띄어쓰기에서만** 접힌다(bmf-main — 낱말은 끊지 않는다). 예전에는 모든 칸이 nowrap 이라
+                  /* v3.136(시안 대조 B1 — 세 번째 재발이라 구조로): 이 표는 칸이 **띄어쓰기에서만** 접힌다(bmf-main — 낱말은 끊지 않는다). 예전에는 모든 칸이 nowrap 이라
                       표의 최소 폭 = 가장 긴 값들의 합이었다(실측 1440: 폴더 경로 3단이면 983 / 상자 807 → '전력' 이 가로 스크롤 뒤로). v3.3.0 · v3.50 은 열 하나씩 줄였고 데이터가 바뀌자 다시 넘쳤다.
                       측정은 scripts/ui-fit/screenLayouts.cjs ①(CI ui-fit — 3단 폴더 · 엣지 받는 길 · 긴 OS 이름을 넣고 1440(사이드바 펼침 · 접음) · 1920 에서 넘치면 실패).
                       한계: 1366 · 1280(사이드바 펼침)은 열 최소 폭 합(약 775~800)이 상자(733 · 647)보다 커서 아직 넘친다 — 시안 열을 빼야 맞는다(사용자 결정 사항). */
@@ -858,7 +858,7 @@ function HwCell({ r }) {
 }
 /** 본 표 이름 칸 — 상태 점 + 호스트 이름. 이름은 구분 글자(. - _) 뒤에서만 줄을 바꾼다(<wbr> — 복사한 이름은 그대로 · 낱말 가운데는 끊지 않는다).
  *  점과 이름은 한 줄 묶음(bmf-nm-k — 점이 이름에서 떨어지지 않음), 이름은 그 안에서 접힌다(bmf-nm-n).
- *  v3.133 반증 M3: 이름을 통째로 nowrap 으로 묶은 첫 판은 'bm-ap-northeast-hanadb01'(24자) 하나로 1440 표가 다시 넘쳤다(817 / 807). */
+ *  v3.136 반증 M3: 이름을 통째로 nowrap 으로 묶은 첫 판은 'bm-ap-northeast-hanadb01'(24자) 하나로 1440 표가 다시 넘쳤다(817 / 807). */
 function HostName({ dot, name }) {
   return <span className="bmf-nm-k">{dot}<span className="bmf-nm-n">{hostSegments(name).map((p, i) => <React.Fragment key={i}>{i ? <wbr /> : null}{p}</React.Fragment>)}</span></span>;
 }

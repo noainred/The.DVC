@@ -1428,6 +1428,6 @@
   `/idrac/host-power`(vmMetrics.js maskHostPower) · CVP 쪽 `/hosts/:id/net-uplinks` · `/vms/:id/endpoint-locations` 는 `docs/rules/cvp.md` v3.65.
 - 웹: MAC 칸 글자는 `web/src/nicMacText.js nicMacCell` 하나('(가림)' · 제목 'MAC 은 관리자에게만 보입니다') — 호스트 상세 NIC 표 · VM 상세 어댑터 표(`objTabs.vmNicRows` 가 macHidden 을 넘긴다) · VM 네트워크 위치(행 열쇠는 MAC 이 없으면 어댑터 이름 + 순번).
 - 회귀 `server/test/macMask365.test.js` ④ ⑤ · 웹 `nicMacText.test.js`. 남은 곳: 내보내기(hostExport · VM 엑셀) · IP관리 · IP 스캔 · VM DNS 도구 · 서버 분석 화면 — 사용자 결정 범위 밖.
-- **v3.133 스냅샷 보류 400px**(시안 대조 · `docs/design/snapshot-holds` SnapHolds400): 표 위 탭 세 칸(지금 있는 것 · 정리된 것 · 보류)이 좁은 화면에서 '보류 N' 만 둘째 줄로 떨어졌고(31px),
+- **v3.136 스냅샷 보류 400px**(시안 대조 · `docs/design/snapshot-holds` SnapHolds400): 표 위 탭 세 칸(지금 있는 것 · 정리된 것 · 보류)이 좁은 화면에서 '보류 N' 만 둘째 줄로 떨어졌고(31px),
   보류 카드 배경이 남은 기간 트랙과 같은 `--panel-deep` 이라 트랙이 보이지 않았다. 720px 이하에서 `.snp-tabs` = 같은 폭 한 줄 · 44px · 카드는 `--panel`(시안 #141b2d) — 측정 `scripts/ui-fit/screenLayouts.cjs` ④.
 

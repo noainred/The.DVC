@@ -1,4 +1,4 @@
-// v3.133 — 시안 대조 결함 B27(Guest OS › 실제 설치 OS VM 목록): OS 칸이 이름까지 BreakText 에 넣어 'SUSE Linux Enterprise' 가
+// v3.136 — 시안 대조 결함 B27(Guest OS › 실제 설치 OS VM 목록): OS 칸이 이름까지 BreakText 에 넣어 'SUSE Linux Enterprise' 가
 // 'Enterpr' ⏎ 'ise' 로 갈렸다(BreakText 는 숫자 8자 폭마다 <wbr> — 판 전용). 이름은 공백 · 구분 글자 뒤에서만, 판만 마디로.
 import React from 'react';
 import { describe, it, expect } from 'vitest';

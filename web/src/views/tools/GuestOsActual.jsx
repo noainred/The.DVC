@@ -118,7 +118,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
                 </td>
                 <td style={{ ...WRAP_CELL, minWidth: 90 }}><NameText text={r.vcenterName || r.vcenterId || '—'} />{canPick && r.ro ? <div className="muted" style={{ fontSize: 11 }}>쓰기 범위 밖</div> : null}</td>
                 <td style={{ ...WRAP_NUM, minWidth: 130 }} data-sort={r.os ? `${r.os} ${versionSortKey(r.version ?? '')}` : ''}>
-                  {/* v3.133(시안 대조 B27): 이름은 낱말 단위 · 판만 마디(BreakText 에 이름까지 넣어 'Enterpr' ⏎ 'ise' 로 갈렸다) */}
+                  {/* v3.136(시안 대조 B27): 이름은 낱말 단위 · 판만 마디(BreakText 에 이름까지 넣어 'Enterpr' ⏎ 'ise' 로 갈렸다) */}
                   {osCellText(r) ? <OsText os={r.os} version={r.version} /> : <span className="muted">—</span>}
                   {observedText(r) && <div className="muted" style={{ fontSize: 11 }}>{observedText(r)}</div>}
                 </td>
