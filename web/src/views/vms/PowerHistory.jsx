@@ -11,7 +11,7 @@ import { useOnce } from '../vcd/useOnce.js';
 import { vcHash } from '../vcd/vcdRoute.js';
 import {
   STATE_LABEL, durText, durRangeText, stampText, dayKey, whenText, srcText, clipSegs, sumsOf, onRatio, pctText, dayBarStyle, ratioBarStyle,
-  monthsBack, monthCells, sumsText, factText, currentText, selectedDayKey, windowOf, lastOffSub, lastOnSub,
+  monthsBack, monthCells, sumsText, factText, currentText, selectedDayKey, windowOf, lastOffSub, lastOnSub, pickedMonthStart, monthBackfilled, transOnDay,
 } from './powerHistText.js';
 import './powerHist.css';
 
@@ -156,7 +156,9 @@ export function PowerDetail({ vm, q, onBack, onClose }) {
     ['마지막 Power On', lastOn.main, lastOn.sub],
     ['마지막 Power Off', lastOff ? lastOff.main : '기록 없음', [lastOffSub(f, d.now), lastOff?.sub].filter(Boolean).join(' · ')],
     ['가장 길게 꺼짐', longestText(f.longestOffInRange), longestSub(f.longestOffInRange, '최근 12개월에 꺼진 구간이 없습니다')],
-    ['전원 전환', `${d.transitionsTotal ?? 0}회`, f.recordStart ? `기록 시작 ${stampText(f.recordStart).slice(0, 10)} 부터` : ''],
+    // 시안 ⑤ '꺼짐 N · 켜짐 M'(v3.134.0) — 방향별 건수가 없는 옛 응답이면 합계만
+    ['전원 전환', d.transitionsTotalBy ? `꺼짐 ${d.transitionsTotalBy.off} · 켜짐 ${d.transitionsTotalBy.on}` : `${d.transitionsTotal ?? 0}회`,
+      [d.transitionsTotalBy ? `모두 ${d.transitionsTotal ?? 0}회` : '', f.recordStart ? `기록 시작 ${stampText(f.recordStart).slice(0, 10)} 부터` : ''].filter(Boolean).join(' · ')],
     ['켜진 시간 합', durText(s.on || 0), `최근 12개월 · 판정된 시간의 ${pctText(onRatio(s))}`],
     ['꺼진 시간 합', durText(s.off || 0), onRatio(s) == null ? '' : `판정된 시간의 ${pctText(1 - onRatio(s))}`],
     ['판정하지 못한 시간', (s.est || 0) + (s.unk || 0) ? durText((s.est || 0) + (s.unk || 0)) : '없음', (s.est || 0) + (s.unk || 0) ? `경계 불확실 ${durText(s.est || 0)} · 기록 없음 ${durText(s.unk || 0)} — 비율에서 뺐습니다` : ''],
@@ -212,6 +214,7 @@ export function PowerDetail({ vm, q, onBack, onClose }) {
 export function PowerCalendarTab({ vm }) {
   const [offset, setOffset] = useState(0);
   const [sel, setSel] = useState(null);
+  const [pick, setPick] = useState(null);   // 좁은 화면에서 고른 달(시안 ④ '월 고르기') — null 이면 선택한 날의 달
   const q = usePowerHistory(vm?.id, !!vm, offset);
   const d = q.data;
   const months = useMemo(() => (d && d.available !== false ? monthsBack(q.base, 12, offset).map((m) => ({ ...m, ...monthCells(m, d.segments || [], d.now) })) : []), [d, offset, q.base]);
@@ -224,15 +227,17 @@ export function PowerCalendarTab({ vm }) {
   const inRangeTotal = d.transitionsInRange ?? inRange.length;
   const selKey = selectedDayKey(sel, inRange, d);
   const day = months.flatMap((m) => m.days).find((x) => x.key === selKey) || null;
-  const dayTrans = (d.transitions || []).filter((t) => dayKey(t.ts) === selKey).slice().reverse();
+  const shownMonth = pickedMonthStart(months, pick, selKey);
+  const pickDay = (k) => { setSel(k); setPick(null); };   // 날을 고르면 좁은 화면의 달도 그 날의 달로
+  const dayTrans = (d.transitions || []).filter((t) => (day ? transOnDay(t, day.start, day.end) : dayKey(t.ts) === selKey)).slice().reverse();
   const cur = currentText(f, d.now);
   const label = `${stampText(months[0]?.start).slice(0, 7)} ~ ${stampText(months[months.length - 1]?.start).slice(0, 7)}`;
   return (
     <div className="pwh" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="pwh-bar">
-        <button type="button" className="tab" style={{ flex: 'none', padding: '6px 12px' }} aria-label="이전 12개월" onClick={() => { setOffset((o) => o + 12); setSel(null); }}>‹</button>
+        <button type="button" className="tab" style={{ flex: 'none', padding: '6px 12px' }} aria-label="이전 12개월" onClick={() => { setOffset((o) => o + 12); setSel(null); setPick(null); }}>‹</button>
         <b className="tabular">{label}</b>
-        <button type="button" className="tab" style={{ flex: 'none', padding: '6px 12px' }} aria-label="다음 12개월" disabled={offset === 0} onClick={() => { setOffset((o) => Math.max(0, o - 12)); setSel(null); }}>›</button>
+        <button type="button" className="tab" style={{ flex: 'none', padding: '6px 12px' }} aria-label="다음 12개월" disabled={offset === 0} onClick={() => { setOffset((o) => Math.max(0, o - 12)); setSel(null); setPick(null); }}>›</button>
         <span className="muted" style={{ fontSize: 12 }}>{`${offset ? '' : '최근 12개월 · '}기준 ${stampText(d.now)}`}</span>
         <span style={{ flex: 1 }} />
         <PowerLegend withNone />
@@ -249,19 +254,30 @@ export function PowerCalendarTab({ vm }) {
 
       <section className="card" style={{ padding: 0 }} aria-label="전원 달력">
         <div className="vcd-card-h"><b style={{ fontSize: 13.5 }}>전원 달력</b><span className="muted" style={{ fontSize: 11.5 }}>날짜 칸의 가로 = 그 날 0시 → 24시 · 숫자가 밝은 날 = 전원이 바뀐 날 · 누르면 아래에 그 날의 기록</span></div>
+        {/* 좁은 화면(≤719px)에서만 보인다 — 12개월을 세로로 다 쌓지 않고 한 달만(시안 ④). 넓은 화면은 CSS 로 숨김. */}
+        <div className="pwh-mpick" role="group" aria-label="월 고르기">
+          {months.map((m) => {
+            const st = ratioBarStyle(m.sums);
+            return (
+              <button key={m.start} type="button" aria-pressed={m.start === shownMonth} aria-label={`${m.title} — ${sumsText(m.sums)}`} onClick={() => setPick(m.start)}>
+                <span>{`${m.m}월`}</span><i className={st ? undefined : 'none'} style={st || undefined} />
+              </button>
+            );
+          })}
+        </div>
         <div className="pwh-months">
           {months.map((m) => {
             const known = onRatio(m.sums);
             const sub = (m.sums.on + m.sums.off + m.sums.est + m.sums.unk) ? `켜짐 ${pctText(known)}${m.sums.off ? ` · 꺼짐 ${durText(m.sums.off)}` : ''}` : '기록 전';
             return (
-              <div key={m.start} style={{ minWidth: 0 }}>
-                <div className="pwh-mh"><b>{m.title}</b><span title={sumsText(m.sums)}>{sub}</span></div>
+              <div key={m.start} className={m.start === shownMonth ? 'on' : 'off'} style={{ minWidth: 0 }}>
+                <div className="pwh-mh"><b>{monthBackfilled(m, f.backfill, d.now) ? `${m.title} · 소급` : m.title}</b><span title={sumsText(m.sums)}>{sub}</span></div>
                 <div className="pwh-wk" aria-hidden="true">{['일', '월', '화', '수', '목', '금', '토'].map((w) => <i key={w}>{w}</i>)}</div>
                 <div className="pwh-wk">
                   {Array.from({ length: m.blanks }, (_, i) => <span key={`b${i}`} className="pwh-blank" />)}
                   {m.days.map((x) => (
                     <button key={x.key} type="button" className={`pwh-d${x.changed ? ' chg' : ''}`} disabled={x.future || x.none}
-                      aria-pressed={x.key === selKey} aria-label={x.aria} title={x.aria} onClick={() => setSel(x.key)}>
+                      aria-pressed={x.key === selKey} aria-label={x.aria} title={x.aria} onClick={() => pickDay(x.key)}>
                       <span>{x.n}</span>
                       <span className="bar" style={dayBarStyle(x.parts, x.start, x.end) || undefined} />
                     </button>
@@ -292,8 +308,11 @@ export function PowerCalendarTab({ vm }) {
                 ))}
               </div>
               {dayTrans.length > 0 && (
-                <div className="pwh-rows pwh-spans pwh-trans" style={{ marginTop: 10 }}>
+                <div style={{ marginTop: 12 }}>
+                <div className="pwh-h4">이 날의 전원 전환</div>
+                <div className="pwh-rows pwh-spans pwh-trans">
                   {dayTrans.map((t) => { const x = transitionRow(t, d.precision); return <div key={`${t.ts}-${t.to}`}><span className="pwh-dot" style={{ background: DOT[t.to] }} /><b>{`${x.to}으로 바뀜 · ${x.when}`}</b><small>{`직전 ${x.prev} · ${x.by}`}</small></div>; })}
+                </div>
                 </div>
               )}
             </div>
@@ -310,7 +329,7 @@ export function PowerCalendarTab({ vm }) {
                   const x = transitionRow(t, d.precision);
                   return (
                     <tr key={`${t.ts}-${t.to}`}>
-                      <td data-sort={String(t.ts).padStart(15, '0')}><button type="button" className="linklike" style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', font: 'inherit' }} onClick={() => setSel(dayKey(t.ts))}>{x.when}</button></td>
+                      <td data-sort={String(t.ts).padStart(15, '0')}><button type="button" className="linklike" style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', font: 'inherit' }} onClick={() => pickDay(dayKey(t.ts))}>{x.when}</button></td>
                       <td><span className="pwh-dot" style={{ background: DOT[t.to] }} aria-hidden="true" /> {`${t.prevState === 'on' ? '켜짐' : '꺼짐'} → ${x.to}`}</td>
                       <td data-sort={String(t.prevMs).padStart(15, '0')}>{x.prev}</td>
                       <td className="muted" style={{ overflowWrap: 'anywhere' }}>{x.by}</td>

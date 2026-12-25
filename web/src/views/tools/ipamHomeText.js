@@ -78,16 +78,22 @@ export function pctText(pct) {
  * recon 은 IpamCore 의 집계(useMemo), data 는 /tools/ipam 응답. 못 받았으면 n 은 null.
  * @returns {Array<{k:string,label:string,n:number|null,sev:'crit'|'warn'|'info',sub:string,go:{recon?:string,row?:string}}>}
  */
-export function checkCards(data, recon) {
+export function checkCards(data, recon, sched = null, schedNote = '') {
   const has = !!(data && recon);
   const n = (v) => (has ? (num(v) ?? 0) : null);
+  // v3.135(시안 ① — 칸 6개를 한 줄 · 여섯째 칸은 '스캔 보고 늦음'): 충돌 · 중복 · 예약은 **주소** 수(ipamHomeCorp.addrCounts — 조치 필요 목록과 같은 수).
+  //   예전에는 충돌을 행(vCenter 마다 한 행 — 주소 하나가 2 · 3)으로, 중복을 충돌 주소까지 포함한 주소 수로 세어 '한 vCenter 안에서 겹침' 이라는 설명과 달랐다.
+  //   '복수IP' 칸은 시안에 없다(IP 주소 탭 분류 고르기에 그대로 있다).
+  const late = sched ? sched.late.length : null;
   return [
-    { k: 'conflict', label: '충돌', n: n(recon?.conflict), sev: 'crit', sub: '다른 vCenter 와 같은 주소', go: { recon: 'conflict' } },
-    { k: 'duplicate', label: '중복', n: n(data?.duplicateIps), sev: 'crit', sub: '한 vCenter 안에서 겹침', go: { row: 'duplicate' } },
+    { k: 'conflict', label: '충돌', n: n(recon?.conflictIps), sev: 'crit', sub: '다른 vCenter 와 같은 주소', go: { recon: 'conflict' } },
+    { k: 'duplicate', label: '중복', n: n(recon?.dupSame), sev: 'crit', sub: '한 vCenter 안에서 겹침', go: { recon: 'dupsame' } },
     { k: 'macalert', label: '충돌 의심 · MAC 변경', n: n(recon?.macAlert), sev: 'crit', sub: 'VM 주소에 다른 MAC 이 응답', go: { recon: 'macalert' } },
-    { k: 'reserved', label: '예약 만료 · 임박', n: n(recon?.reserved), sev: 'warn', sub: '정리할 예약', go: { recon: 'reserved' } },
-    { k: 'dnsbad', label: 'DNS 불일치', n: n(recon?.dnsBad), sev: 'warn', sub: '역DNS 이름이 이 IP 를 가리키지 않음', go: { recon: 'dnsbad' } },
-    { k: 'multihomed', label: '복수IP', n: n(data?.multiHomed), sev: 'info', sub: '장비 한 대가 주소를 둘 이상', go: { row: 'multihomed' } },
+    { k: 'reserved', label: '예약 만료 · 임박', n: n(recon?.reservedIps), sev: 'warn', sub: has ? `만료 ${(num(recon?.reservedExpired) ?? 0).toLocaleString()} · 임박 ${(num(recon?.reservedSoon) ?? 0).toLocaleString()}` : '정리할 예약', go: { recon: 'reserved' } },
+    { k: 'dnsbad', label: 'DNS 불일치', n: n(recon?.dnsBad), sev: 'warn', sub: has && recon?.dns ? `다른 IP ${(num(recon.dns.other) ?? 0).toLocaleString()} · 정방향 없음 ${(num(recon.dns.none) ?? 0).toLocaleString()}` : '역DNS 이름이 이 IP 를 가리키지 않음', go: { recon: 'dnsbad' } },
+    { k: 'scanlate', label: '스캔 보고 늦음', n: late, sev: 'warn',
+      sub: sched ? [late ? sched.late.slice(0, 1).map((a) => (a === '__local__' ? '이 포탈' : a)).join('') + (late > 1 ? ` 외 ${late - 1}` : '') : '', sched.off ? `꺼짐 ${sched.off}곳은 따로` : ''].filter(Boolean).join(' · ') || '주기의 2배 넘게 완료 보고가 없는 에이전트'
+        : schedNote === 'err' ? '스캔 일정을 읽지 못했습니다(늦은 곳이 없다는 뜻이 아닙니다)' : schedNote === 'denied' ? '스캔 일정은 관리자 · 전체 범위 계정만 봅니다' : '스캔 일정을 읽는 중…', go: { page: 'schedule' } },
   ];
 }
 

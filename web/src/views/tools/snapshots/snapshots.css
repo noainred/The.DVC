@@ -231,6 +231,7 @@ div:has(> table.snp-tbl) { container-type: inline-size; }
   .snp-cc .tx.a { grid-column: 1; grid-row: 2; }
   .snp-cc .snp-gbar { grid-column: 2; grid-row: 2; }
   .snp-cc .tx.f { grid-column: 1; grid-row: 3; }
+  .snp-cc .tx.f .seg { white-space: nowrap; }   /* v3.133.0: ‘30일 정리 13건’ 이 쪼개지지 않게 — ‘ · ’ 에서만 줄을 바꾼다 */
   .snp-cc .snp-spark { grid-column: 2; grid-row: 3; height: 18px; border-radius: 4px; }
   .snp-hkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .snp-plot { margin-left: 46px; margin-right: 8px; height: 240px; }
