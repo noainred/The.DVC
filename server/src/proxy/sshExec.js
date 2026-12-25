@@ -242,11 +242,14 @@ export const SSH_FIRST_FACTOR_CODE_TEXT = 'SSH 로그인에서 서버가 비밀�
 export const SSH_LATER_FACTOR_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호 다음에 일회용 코드 · 토큰을 물어 답하지 않고 끝냈습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다 · 2단계 인증은 지원하지 않습니다)';
 /** 28회차(사용자 결정 '답 상한'): 서버가 비밀번호를 둘보다 많이 거듭 물어 셋째부터 답하지 않았다 — 비밀번호는 보냈다(판정 모름 · 인증 실패 꼴 — 둘째 대화 오류와 같은 꼴). */
 export const SSH_ASK_CAP_TEXT = 'SSH 인증 실패(authentication failed) — 서버가 비밀번호를 거듭 물어 세 번째부터 답하지 않았습니다(비밀번호는 보냈습니다 — 맞았는지는 모릅니다 · 한 로그인에 비밀번호는 두 번까지)';
+/** 29회차(R29-L1): 첫 대화가 비밀번호를 셋 이상 한꺼번에 물어 답하지 않았다 — 비밀번호를 보내지 않았다(문구에 인증 실패 낱말을 넣지 않는다 — 글로 가르는 호출부가 거부로 세지 않게). */
+export const SSH_ASK_CAP_FIRST_TEXT = 'SSH 로그인에서 서버가 한 번에 비밀번호를 셋 이상 물어 답하지 않았습니다(비밀번호를 보내지 않았습니다 — 한 로그인에 비밀번호는 두 번까지)';
 /** 28회차: 한 접속에서 비밀번호로 답하는 수의 상한(password 방식 · k-i 프롬프트 하나하나). */
 export const PW_ANSWER_MAX = 2;
 //   병합(main v3.130 partialAuth): 부분 성공 뒤의 오류에는 'partialAuth' 표지도 단다(pwrotate chSsh 가 'more-auth' 로 가른다 · 비밀번호는 맞았다).
 function sshSecondFactorError(kind = 'partial') {
   if (kind === 'cap') return Object.assign(new Error(SSH_ASK_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, pwVerdictUnknown: true });
+  if (kind === 'capfirst') return Object.assign(new Error(SSH_ASK_CAP_FIRST_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });   // 보내지 않음 — 'first' 와 같은 꼴(문구에 인증 실패 낱말 없음 · 21회차 R21-M1)
   if (kind === 'later') return Object.assign(new Error(SSH_LATER_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR_UNSURE', sshSecondFactor: true, pwVerdictUnknown: true });
   if (kind === 'first') return Object.assign(new Error(SSH_FIRST_FACTOR_CODE_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
   return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
@@ -354,7 +357,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       const refused = judge && (!prompts.every(answerable) || isCodePrompt(name) || isCodePrompt(instr));
       const overCap = !refused && (singlePasswordAttempt || !!maySend) && pwAnswers + prompts.length > PW_ANSWER_MAX;   // 판정이 먼저(그 까닭이 더 정확하다)
       if (refused || overCap) {
-        secondFactorRefused = overCap && pwSentNoted ? 'cap' : afterPartial ? 'partial' : pwSentNoted ? 'later' : 'first';
+        //   29회차(반증 R29-L1 · L2): 부분 성공 뒤면 상한이어도 'partial'(비밀번호는 받아들여졌다 — partialAuth · pwrotate more-auth) · 보내기 전 상한(첫 대화 프롬프트 셋 이상)은 그 까닭의 글('capfirst')
+        secondFactorRefused = afterPartial ? 'partial' : overCap ? (pwSentNoted ? 'cap' : 'capfirst') : pwSentNoted ? 'later' : 'first';
         say(`${afterPartial ? '부분 성공 뒤' : pwSentNoted ? '비밀번호를 보낸 뒤' : '첫 대화에서'} 서버가 비밀번호가 아닌 것(일회용 코드 · 토큰 등)을 물어 답하지 않고 끝냅니다 — 2단계 인증은 지원하지 않습니다`, 'warn');
         try { conn.end(); } catch { /* */ }
         return;

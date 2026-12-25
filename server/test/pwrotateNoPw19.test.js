@@ -451,6 +451,8 @@ test('28회차(사용자 결정 \'답 상한\' · 반증 R28-L1 · L2) — 한 �
   assert.deepEqual([r.ok, r.got.length], [false, 1], '한 대화 둘 + 다음 대화 하나');
   r = await kiOpen([['Password: ', 'Password: ', 'Password: ']]);
   assert.deepEqual([r.ok, r.got.length, r.told], [false, 0, 0], '첫 대화 셋 — 보내지 않고 끝냄');
+  assert.equal(r.err?.message, SX.SSH_ASK_CAP_FIRST_TEXT, "29회차 R29-L1: 까닭의 글(28회차 판: '코드를 물어')");
+  assert.equal(SX.isSshAuthError({ message: r.err?.message }), false, '보내지 않았다 — 글로 가르는 호출부가 거부로 세지 않는다');
   r = await kiOpen([['Password: '], ['Password: ']]);
   assert.deepEqual([r.ok, r.got.length], [true, 2], '둘은 그대로(K1 의 두 단계 서버)');
   // R28-L2: 제목 · 안내 따로 — 안내 맨 앞의 이름 토막은 이름 자리다(이어 붙이면 둘째 토막이 되어 코드로 읽혔다)
@@ -467,6 +469,12 @@ test('28회차(사용자 결정 \'답 상한\' · 반증 R28-L1 · L2) — 한 �
   // 부분 성공 뒤: password 방식 하나 + 한 대화의 비밀번호 둘 = 셋 — 상한(둘)
   r = await kiOpen([['Password: ', 'Password: ']], { mode: 'pki' });
   assert.deepEqual([r.ok, r.got], [false, []], `password 방식도 셈에 든다 — ${JSON.stringify(r.got)}`);
+  assert.deepEqual([r.err?.partialAuth, r.err?.pwVerdictUnknown], [true, undefined], '29회차 R29-L2: 부분 성공 뒤 상한은 비밀번호가 받아들여진 사실을 지킨다(pwrotate more-auth)');
+  // R29-L3: maySend 만 넘긴 호출부에도 상한
+  r = await kiOpen([['Password: '], ['Password: '], ['Password: ']], { single: false, maySend: () => true });
+  assert.deepEqual([r.ok, r.got.length], [false, 2], 'maySend 만 — 상한 둘');
+  assert.equal(SX.isCodePrompt(`${'a '.repeat(195)}otp ${'b '.repeat(205)}`), true, '1,000자 안은 통째로 — 810자 · 390 자리의 코드 낱말(반증 반례)');
+  assert.equal(SX.isCodePrompt(`${'x '.repeat(195)}${'a'.repeat(60)}/otp/${'a'.repeat(85)} ${'y '.repeat(180)}`), true, '1,000자 안은 자르지 않는다 — 앞 · 뒤 자르는 자리에 함께 걸친 긴 토막의 코드 낱말(자르면 토막째 버려진다)');
 });
 
 test('R18-L4 — isPasswordPrompt 표(수정 전 15개 중 7개 어긋남): 코드 낱말(one-time · OATH · 2차 · MOTP …)은 거르고, 계정 · 호스트 이름 속 code · token · otp 는 이름으로 본다', () => {
