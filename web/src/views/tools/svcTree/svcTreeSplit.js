@@ -7,8 +7,12 @@ import { numOrNull } from '../../../numOrNull.js';
 import { VC_COLORS, STATE_TEXT, int, gbParts, memParts, partTitle, partsText, statOf, countOf, sumOf, shareOf, excludedText, whereText, idOf, ancestorsOf, descendants, searchTree, deviceSortValue, stateOf } from './svcTreeText.js';
 import { CORP_GRAY } from './svcTreeCorp.js';
 
-export const BYS = Object.freeze([['corp', '법인별'], ['svc', '서비스별']]);
-export const byOr = (v) => (v === 'svc' ? 'svc' : 'corp');
+/** 왼쪽 트리의 묶음(시안 docs/design/svc-inventory-tree — 2026-12-25 컨펌) — 위에서부터 서비스별 · 법인별. 옛 판의 '보는 기준' 단추를 대신한다. */
+export const GROUPS = Object.freeze(['svc', 'corp']);
+/** 기억해 둔 '편 묶음' — 기억이 없으면 법인별만 편다(처음 모습). 빈 글은 '둘 다 접음' 이다. 모르는 값은 버린다. */
+export const groupsOr = (v) => (v == null ? ['corp'] : GROUPS.filter((k) => String(v).split(',').includes(k)));
+/** 고른 묶음 — 아는 것만. */
+export const grpOr = (v) => (v === 'svc' ? 'svc' : 'corp');
 const what = (view) => (view === 'bm' ? '물리 서버' : 'VM');
 const color3 = (i) => VC_COLORS[i % VC_COLORS.length];
 const cnt = (s, view, off) => countOf(statOf(s, { view, off }), view);
@@ -126,7 +130,7 @@ const kidsOf = (tree, ids, view, off) => {
 const offOf = (vcs) => { const bad = vcs.filter((v) => v.state !== 'ok'); return !vcs.length || bad.length < vcs.length ? '' : oneState(bad.map((v) => v.state)); };
 
 /**
- * 지금 오른쪽에 그릴 대상. by = 보는 기준 · sel = 고른 줄의 id · svc = 고른 서비스의 id · svcs = svcView().
+ * 지금 오른쪽에 그릴 대상. by = 고른 것이 있는 묶음('svc' 서비스별 · 'corp' 법인별 — 한 트리의 어느 쪽인가) · sel = 고른 줄의 id · svc = 고른 서비스의 id · svcs = svcView().
  *   고른 것이 없으면 전체(kind 'all' · 'svcAll' — 장비 요청 없음) 또는 고른 법인('corp' — 그 법인의 vCenter 표가 먼저).
  */
 export function targetOf({ data, lay, tree, by = 'corp', sel = '', svcs = null, svc = '', view = 'all', off = true }) {
@@ -161,6 +165,22 @@ export function targetOf({ data, lay, tree, by = 'corp', sel = '', svcs = null, 
   const deep = descendants(tree, sel); const side = [merged ? node.vcn : '', ids.length ? `하위 폴더 ${int(ids.length)}개 포함` : ''].filter(Boolean).join(' · ');
   return { key: `n:${sel}`, kind: node.root ? 'vc' : 'folder', icon: merged ? 'corp' : node.root ? 'net' : 'folderL', crumbIcon: tree.grouped || box ? 'corp' : 'net', name: node.n, crumbs, s: node.s, off: node.off, bads: node.off ? lay.vcs.filter((v) => v.vc === node.vc) : [], range: merged ? { corp: node.corp.id } : { vc: node.vc, k: node.k },
     side, ...(deep > ids.length ? { sideTitle: `그 아래까지 모두 ${int(deep)}개` } : {}), notes: vcNotes(node.root, view), warn: '', kids: kids(ids), vcn: node.vcn, word: '하위 폴더', of: node.root && !merged ? 'vCenter ' : merged ? '법인' : '서비스', vc: node.vc };
+}
+/**
+ * 왼쪽 트리에서 고른 줄의 열쇠 — 오른쪽의 대상(targetOf)과 같은 규칙이다: 고른 서비스 · 줄이 지금 없으면 그 묶음의 머리(전체 보기)를 고른 것이다.
+ *   'h:svc' · 'h:corp' 머리 · 's:<서비스 id>' · 'n:<줄 id>' — TreeBody.jsx navItems 의 key 와 같은 꼴.
+ */
+export const pickKey = ({ tree, by = 'corp', sel = '', svcs = null, svc = '' }) => (by === 'svc' && svcs ? (svcs.rows.some((r) => r.id === svc) ? `s:${svc}` : 'h:svc') : tree?.nodes.has(sel) ? `n:${sel}` : 'h:corp');
+/**
+ * 묶음 머리 — [{ id, icon, name, side(오른쪽 옅은 글), title }]. 위에서부터 서비스별 · 법인별.
+ *   법인 묶음이 없는 포탈(법인을 정하지 않았거나 법인 목록을 읽지 못함)은 둘째 머리가 'vCenter별' 이다 — 맨 위 줄이 vCenter 다. 한 법인만 볼 때(고른 법인 · 법인이 하나뿐)는 오른쪽에 그 법인의 이름.
+ *   서비스 목록을 받지 못했으면 서비스별 머리는 없다(본 화면이 그 사실을 따로 알린다) — 0개라고 적지 않는다.
+ */
+export function groupHeads(lay, svcs) {
+  const box = lay.cur || lay.only; const real = lay.groups.filter((g) => !g.none).length;
+  const corp = box || lay.tree ? { id: 'corp', icon: 'corp', name: '법인별', side: box ? box.label : `${int(real)}곳`, title: box ? `${box.label}의 vCenter · 폴더` : '법인 › vCenter › 폴더' }
+    : { id: 'corp', icon: 'net', name: 'vCenter별', side: `${int(lay.vcs.length)}곳`, title: 'vCenter › 폴더' };
+  return [...(svcs?.ready ? [{ id: 'svc', icon: 'layers', name: '서비스별', side: `${int(svcs.rows.length)}개`, title: '이름이 같은 폴더를 모은 서비스' }] : []), corp];
 }
 /** 좁은 화면의 경로 단추(시안 SplitNarrow · SplitSvcNarrow) — { icon, pre(옅은 글 — 바로 위까지만), name(굵게), side(옅은 글) }. */
 export function pickText(t) {
@@ -238,17 +258,21 @@ export const badEmpty = (t) => BAD_EMPTY[t.off] || BAD_EMPTY.unread;
 
 // ───────── 찾는 중의 왼쪽 칸 ─────────
 /**
- * 찾은 것 — 폴더(이름이 맞는 vCenter · 폴더 — 트리에서) 다음에 장비(서버가 찾은 것 · 이름 순 앞의 일부). 줄: { h: 묶음 제목 } | { id, icon, n, path, ct?, dev? } | { more: '… 외 N대' }.
- *   n = 찾은 것 전체 수(장비는 서버가 센 수 — 아직이면 null).
+ * 찾은 것 — 서비스(이름이 맞는 서비스 — 서비스별 묶음에서) · 폴더(이름이 맞는 vCenter · 폴더 — 트리에서) · 장비(서버가 찾은 것 · 이름 순 앞의 일부) 순.
+ *   줄: { h: 묶음 제목 } | { svc, icon, n, path, ct, part? } | { id, icon, n, path, ct?, dev? } | { more: '… 외 N대' }. n = 찾은 것 전체 수(장비는 서버가 센 수 — 아직이면 null).
+ *   서비스는 서비스별 묶음에 보이는 것 그대로 찾는다(svcs = svcView() — 목록을 받지 못했으면 찾지 않는다). 수 · 못 읽음 표시도 그 줄과 같다.
  */
-export function foundItems(tree, word, res, { view = 'all', off = true, prefix = '' } = {}) {
+export function foundItems(tree, word, res, { view = 'all', off = true, prefix = '', svcs = null } = {}) {
   const pathTo = (id, self) => { const ids = [...(self ? [id] : []), ...ancestorsOf(tree, id)].reverse(); return [prefix, ...ids.flatMap((x) => { const n = tree.nodes.get(x); return n?.vcn ? [n.n, n.vcn] : [n?.n || '']; })].filter(Boolean).join(' › '); };
-  const folders = searchTree(tree, word, { view, off }); const items = [];
+  const folders = searchTree(tree, word, { view, off }); const items = []; const w = String(word || '').trim().toLowerCase();
+  const hit = svcs?.ready && w ? svcs.rows.filter((r) => String(r.n || '').toLowerCase().includes(w)) : [];
+  if (hit.length) items.push({ h: `서비스 ${int(hit.length)}` });
+  for (const r of hit) items.push({ svc: r.id, icon: 'layers', n: r.n, path: `서비스 · ${svcs.cur ? svcs.cur.label : placesText(r, svcs.word)}의 이름이 같은 폴더`, ct: r.off ? '—' : int(cnt(r.s, view, off)), ...(r.lost && !r.off ? { part: `${r.lost} — 그 몫은 이 수에 들어 있지 않습니다` } : {}) });
   if (folders.length) items.push({ h: `폴더 ${int(folders.length)}` });
   for (const n of folders) items.push({ id: n.id, icon: n.root ? 'net' : 'folderL', n: n.vcn || n.n, path: n.vcn ? n.n : pathTo(n.id), ct: n.off ? '—' : int(cnt(n.s, view, off)) });
   const devs = res?.devs || []; const all = Math.max(devs.length, numOrNull(res?.n) ?? 0);
   if (devs.length) { items.push({ h: `장비 ${int(all)}` }); for (const d of devs) { const id = idOf(d.vc, d.k); items.push({ id, dev: d.key, icon: d.t === 'bm' ? 'server2' : 'vm2', n: d.n, path: tree.nodes.has(id) ? pathTo(id, true) : '' }); } if (all > devs.length) items.push({ more: `… 외 ${int(all - devs.length)}대` }); }
-  return { items, n: folders.length + (res ? all : 0), folders: folders.length };
+  return { items, n: hit.length + folders.length + (res ? all : 0), folders: folders.length, svcs: hit.length };
 }
 
 // ───────── 장비 표 ─────────

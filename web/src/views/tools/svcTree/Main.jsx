@@ -1,6 +1,7 @@
 /**
- * 서비스 인벤토리 본 화면 — 시안 docs/design/svc-inventory-vcenter-tree 의 Split*.dc.html(14 ~ 16절 · 2026-12-23 컨펌). 보기만 한다(고치는 일은 설정 화면).
- *   위 두 줄(제목 · 합계 / 보는 기준 · 법인 · 찾기 · 보기 · 추가 자료) 아래를 좌우로 나눈다: 왼쪽은 고르는 칸(TreeBody.jsx), 오른쪽은 고른 것(Detail.jsx). 좁은 화면은 고르는 칸을 경로 단추로 접고 편다.
+ * 서비스 인벤토리 본 화면 — 시안 docs/design/svc-inventory-vcenter-tree 의 Split*.dc.html(14 ~ 16절 · 2026-12-23 컨펌) + 왼쪽 칸은 docs/design/svc-inventory-tree(한 트리 · 2026-12-25 컨펌). 보기만 한다(고치는 일은 설정 화면).
+ *   위 두 줄(제목 · 합계 / 법인 · 찾기 · 보기 · 추가 자료) 아래를 좌우로 나눈다: 왼쪽은 고르는 칸(TreeBody.jsx — 서비스별 · 법인별 묶음이 든 한 트리), 오른쪽은 고른 것(Detail.jsx). 좁은 화면은 고르는 칸을 경로 단추로 접고 편다.
+ *   무엇을 골랐는가 = nav 의 grp(묶음 — 'svc' · 'corp') + svc(서비스) · sel(줄). 다른 묶음의 줄을 고르면 앞의 것은 풀린다(고른 줄은 트리에 하나).
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './svcTreeSplit.css';
@@ -10,11 +11,11 @@ import { Loading, ErrorBox } from '../../../components/ui.jsx';
 import { Ic } from './icons.jsx';
 import { usePop } from './Pop.jsx';
 import { CorpButton, CorpList } from './CorpPicker.jsx';
-import { TreeList, ServiceList, FoundList, paneHead } from './TreeBody.jsx';
+import { NavTree, FoundList, paneHead } from './TreeBody.jsx';
 import { Detail, isLater } from './Detail.jsx';
 import { API, SETTINGS_HASH, VIEWS, viewOr, EXTRA_DEFS, parseExtras, shownExtras, indexTree, visibleRows, excludedText, failText, idOf } from './svcTreeText.js';
 import { corpLayout, carrySel, liveSel, closedAbove, findQuery, csvQuery, emptyText } from './svcTreeCorp.js';
-import { BYS, byOr, svcView, targetOf, totalsOf, foundItems, pickText } from './svcTreeSplit.js';
+import { GROUPS, groupsOr, grpOr, groupHeads, pickKey, svcView, targetOf, totalsOf, foundItems, pickText } from './svcTreeSplit.js';
 import { readPref, writePref, shellPx } from './prefs.js';
 
 const NARROW_AT = 860;   // 본문 폭이 이보다 좁으면 시안의 400px 배치(고르는 칸을 접는다)
@@ -60,7 +61,7 @@ function useFrameSize(rootRef) {
 }
 
 export function Main({ title, nav, setNav }) {
-  const [view, setView] = useStored('view', viewOr); const [extraOn, setExtraOn] = useStored('extra', parseExtras); const [by, setBy] = useStored('by', byOr);
+  const [view, setView] = useStored('view', viewOr); const [extraOn, setExtraOn] = useStored('extra', parseExtras); const [groups, setGroups] = useStored('groups', groupsOr);   // groups: 편 묶음(처음에는 법인별만)
   const [pick, setPick] = useStored('corp', (v) => v || null);   // 고른 법인 — 지금 목록에 없으면 전체로 보이되 기억은 지우지 않는다(목록을 잠깐 못 읽은 것일 수 있다)
   const [off, setOff] = useState(true); const [pop, setPop] = useState(''); const [open, setOpen] = useState(false);   // pop: 'x' 추가 자료 · 'c' 법인 고르기 · open: 좁은 화면의 고르는 칸
   const [q, setQ] = useState(''); const [hits, setHits] = useState(null); const [tab, setTab] = useState(null); const [dev, setDev] = useState('');   // tab: 사람이 고른 탭 · dev: 찾아서 고른 장비의 키
@@ -90,22 +91,25 @@ export function Main({ title, nav, setNav }) {
   }, [word, view, off, corp, hitKey, nonce, runFind]);
 
   const tree = useMemo(() => (data ? indexTree({ vcs: lay.vcs }, lay.tree) : null), [data, lay]); const svcs = useMemo(() => (data ? svcView(data, lay, { view, off }) : null), [data, lay, view, off]);
-  const mode = by === 'svc' && svcs?.ready ? 'svc' : 'corp'; const extras = useMemo(() => shownExtras(extraOn, view), [extraOn, view]);
+  const mode = grpOr(nav.grp) === 'svc' && svcs?.ready ? 'svc' : 'corp'; const extras = useMemo(() => shownExtras(extraOn, view), [extraOn, view]); const heads = useMemo(() => (data ? groupHeads(lay, svcs) : []), [data, lay, svcs]);
   const sel = liveSel(tree, nav.sel); const svc = nav.svc || '';
   const t = useMemo(() => (tree ? targetOf({ data, lay, tree, by: mode, sel, svcs, svc, view, off }) : null), [data, lay, tree, mode, sel, svcs, svc, view, off]);
-  const rows = useMemo(() => (tree && mode === 'corp' && !word ? visibleRows(tree, { opened: nav.opened, view, off }) : []), [tree, mode, word, nav.opened, view, off]);
-  const found = useMemo(() => (tree && word ? foundItems(tree, word, hits?.at === hitKey ? hits.res : null, { view, off, prefix: lay.cur?.label || '' }) : null), [tree, word, hits, hitKey, view, off, lay]);
+  const rowKey = useMemo(() => pickKey({ tree, by: mode, sel, svcs, svc }), [tree, mode, sel, svcs, svc]);
+  const rows = useMemo(() => (tree && !word ? visibleRows(tree, { opened: nav.opened, view, off }) : []), [tree, word, nav.opened, view, off]);
+  const found = useMemo(() => (tree && word ? foundItems(tree, word, hits?.at === hitKey ? hits.res : null, { view, off, prefix: lay.cur?.label || '', svcs }) : null), [tree, word, hits, hitKey, view, off, lay, svcs]);
 
   // 판 맞추기 — 장비 · 이음의 판이 트리와 다르거나 더 새 수집의 것이면 트리를 다시 받는다(위의 합계와 아래의 표가 서로 다른 때의 것이 되지 않게). 맞으면 처음부터 센다
   const busyRef = useRef(busy); busyRef.current = busy; const revRef = useRef(''); revRef.current = data?.rev || ''; const atRef = useRef(''); atRef.current = data?.at || ''; const tries = useRef(0); const tKey = t?.key; useEffect(() => { tries.current = 0; }, [tKey]);
   const onRev = useCallback((rev, at) => { if (busyRef.current) return; if (rev === revRef.current && !isLater(at, atRef.current)) { tries.current = 0; return; } if (tries.current >= RETRY) return; tries.current += 1; setNonce((n) => n + 1); }, []);
 
-  // 고른 줄까지의 길을 편다 — 고른 것 · 보는 기준 · 법인이 바뀌었을 때 **한 번만**(그 뒤에 사람이 접은 것은 그대로 둔다). 찾는 동안에는 펴지 않는다: 이것저것 눌러 본 뒤 찾는 글을 지우면 마지막에 고른 줄의 길만 펴진다
-  const [shown, setShown] = useState(0); const pathKey = mode === 'corp' && !word && tree?.nodes.has(sel) ? `${sel}|${corp}|${tree.grouped}` : ''; const opened = useRef('');
+  const unfold = useCallback((id) => { if (!groups.includes(id)) setGroups(GROUPS.filter((k) => k === id || groups.includes(k))); }, [groups, setGroups]);
+  const onFold = useCallback((id) => setGroups(GROUPS.filter((k) => (k === id ? !groups.includes(k) : groups.includes(k)))), [groups, setGroups]);
+  // 고른 줄까지의 길을 편다(그 줄이 든 묶음 · 그 위의 줄들) — 고른 것 · 법인이 바뀌었을 때 **한 번만**(그 뒤에 사람이 접은 것은 그대로 둔다). 찾는 동안에는 펴지 않는다: 이것저것 눌러 본 뒤 찾는 글을 지우면 마지막에 고른 줄의 길만 펴진다
+  const [shown, setShown] = useState(0); const pathKey = word || rowKey.startsWith('h:') ? '' : `${rowKey}|${corp}|${tree?.grouped}`; const opened = useRef('');
   useEffect(() => {
-    if (!pathKey) { if (word || mode !== 'corp') opened.current = ''; return; } if (opened.current === pathKey) return; opened.current = pathKey;
-    const need = closedAbove(tree, sel, nav.opened); if (need.length) { const next = new Set([...nav.opened, ...need]); setNav((c) => ({ ...c, opened: next })); } setShown((n) => n + 1);
-  }, [pathKey, word, mode, tree, sel, nav.opened, setNav]);
+    if (!pathKey) { if (word) opened.current = ''; return; } if (opened.current === pathKey) return; opened.current = pathKey; unfold(mode);
+    if (mode === 'corp') { const need = closedAbove(tree, sel, nav.opened); if (need.length) { const next = new Set([...nav.opened, ...need]); setNav((c) => ({ ...c, opened: next })); } } setShown((n) => n + 1);
+  }, [pathKey, word, mode, tree, sel, nav.opened, setNav, unfold]);
 
   // 누른 것이 화면에서 사라지면(표의 줄 · 막대 조각 · 경로 · 좁은 화면의 고르는 칸) 초점이 쪽 맨 앞으로 떨어진다 — 새 대상의 제목(좁은 화면은 경로 단추)으로 옮긴다. 다른 곳에 초점이 있으면 건드리지 않는다
   //   useEffect 여야 한다 — 펼친 목록(Pop.jsx)이 닫히며 연 단추로 초점을 돌려주는 정리가 먼저 돌고, 그때는 여기서 옮기지 않는다
@@ -113,15 +117,16 @@ export function Main({ title, nav, setNav }) {
   useEffect(() => { const was = seen.current; const now = tKey ? `${tKey}|${open ? 1 : 0}` : ''; seen.current = now; if (!was || !now || was === now || (document.activeElement && document.activeElement !== document.body)) return; rootRef.current?.querySelector(narrow ? '.svp-pick' : '.svp-hd h2')?.focus({ preventScroll: true }); }, [tKey, open, narrow]);
 
   const onToggle = useCallback((id) => setNav((c) => { const n = new Set(c.opened); if (n.has(id)) n.delete(id); else n.add(id); return { ...c, opened: n }; }), [setNav]);
-  const onSelect = useCallback((id) => { setDev(''); setOpen(false); setNav((c) => ({ ...c, sel: id })); }, [setNav]); const onSvc = useCallback((id) => { setDev(''); setOpen(false); setNav((c) => ({ ...c, svc: id })); }, [setNav]);
+  const onSelect = useCallback((id) => { setDev(''); setOpen(false); setNav((c) => ({ ...c, grp: 'corp', sel: id })); }, [setNav]); const onSvc = useCallback((id) => { setDev(''); setOpen(false); setNav((c) => ({ ...c, grp: 'svc', svc: id })); }, [setNav]);
+  /** 묶음 머리의 글 — 그 묶음의 전체 보기(서비스별 = 전체 서비스 · 법인별 = 전체 요약 또는 고른 법인). 접혀 있었으면 편다. */
+  const onHead = useCallback((id) => { setDev(''); setOpen(false); unfold(id); setNav((c) => ({ ...c, grp: id, ...(id === 'svc' ? { svc: '' } : { sel: '' }) })); }, [setNav, unfold]);
   const onPick = useCallback((g) => { setPop(''); setDev(''); setPick(g ? g.id : null); setNav((c) => ({ ...c, sel: carrySel(liveSel(tree, c.sel), g) })); }, [setPick, setNav, tree]);
-  const onBy = useCallback((k) => { setDev(''); setQ(''); setBy(k); }, [setBy]);
-  const onFound = useCallback((x) => { setDev(x.dev || ''); setOpen(false); if (by !== 'corp') setBy('corp'); if (x.dev) setTab({ tab: 'dev', kind: '' }); setNav((c) => ({ ...c, sel: x.id })); }, [by, setBy, setNav]);
-  /** 오른쪽 칸에서 누른 것 — { sel } 줄 · { svc } 서비스 · { corp } 그 법인의 이 서비스 · { place: [vCenter, 폴더] } 법인별로 바꿔 그 폴더로. */
+  const onFound = useCallback((x) => { setDev(x.dev || ''); setOpen(false); if (x.svc != null) { setNav((c) => ({ ...c, grp: 'svc', svc: x.svc })); return; } if (x.dev) setTab({ tab: 'dev', kind: '' }); setNav((c) => ({ ...c, grp: 'corp', sel: x.id })); }, [setNav]);
+  /** 오른쪽 칸에서 누른 것 — { sel } 줄 · { svc } 서비스 · { corp } 그 법인의 이 서비스 · { place: [vCenter, 폴더] } 법인별 묶음의 그 폴더로(길을 펴서 고른다). */
   const onGo = useCallback((go) => {
-    if (!go) return; setDev(''); if (go.corp) { setPick(go.corp); return; } if (go.svc != null) { setNav((c) => ({ ...c, svc: go.svc })); return; }
-    if (go.place) { setBy('corp'); setQ(''); setNav((c) => ({ ...c, sel: idOf(go.place[0], go.place[1]) })); return; } if (go.sel != null) setNav((c) => ({ ...c, sel: go.sel }));
-  }, [setPick, setNav, setBy]);
+    if (!go) return; setDev(''); if (go.corp) { setPick(go.corp); return; } if (go.svc != null) { setNav((c) => ({ ...c, grp: 'svc', svc: go.svc })); return; }
+    if (go.place) { setQ(''); setNav((c) => ({ ...c, grp: 'corp', sel: idOf(go.place[0], go.place[1]) })); return; } if (go.sel != null) setNav((c) => ({ ...c, grp: 'corp', sel: go.sel }));
+  }, [setPick, setNav]);
   const changeExtras = useCallback((on) => { setExtraOn(on); setAsk((a) => (on.every((k) => a.includes(k)) ? a : EXTRA_DEFS.map((d) => d.k).filter((k) => a.includes(k) || on.includes(k)))); }, [setExtraOn]);
   const closePop = useCallback(() => setPop(''), []); useEffect(() => { if (!lay.grouped) setPop((p) => (p === 'c' ? '' : p)); }, [lay.grouped]);   // 묶음이 사라지면(목록을 잠깐 못 읽음) 닫는다 — 돌아왔을 때 저절로 열리지 않게
   const type = (v) => { setQ(v.slice(0, 200)); if (narrow && v.trim()) setOpen(true); };
@@ -131,7 +136,7 @@ export function Main({ title, nav, setNav }) {
   };
 
   const sums = data ? totalsOf(lay, { view, off }) : null; const ex = data ? excludedText(lay.vcs) : ''; const missed = !!word && hits?.at === hitKey && !!hits.err;   // 장비 이름은 맞춰 보지 못했다 — '없다' 고 하지 않는다
-  const warns = data ? [lay.unread && '법인 묶음을 읽지 못해 vCenter 로만 보입니다', data.meta?.bmUnread && '물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다', data.meta?.unsaved && '마지막 변경을 파일에 저장하지 못했습니다', by === 'svc' && !svcs?.ready && '서비스 목록을 받지 못해 법인별로 보입니다'].filter(Boolean) : [];
+  const warns = data ? [lay.unread && '법인 묶음을 읽지 못해 vCenter 로만 보입니다', data.meta?.bmUnread && '물리 서버 목록을 일부 읽지 못했습니다 — 물리 서버 수가 실제보다 적을 수 있습니다', data.meta?.unsaved && '마지막 변경을 파일에 저장하지 못했습니다', svcs && !svcs.ready && '서비스 목록을 받지 못해 ‘서비스별’ 묶음을 보이지 않습니다'].filter(Boolean) : [];
   const line1 = (
     <div className="svp-l1">
       <h1>{title}</h1>
@@ -149,7 +154,6 @@ export function Main({ title, nav, setNav }) {
   const offBox = view === 'bm' ? null : <Check on={off} onChange={setOff}>{narrow ? '꺼진 VM' : '꺼진 VM 포함'}</Check>;
   const line2 = (
     <div className="svp-l2">
-      <span className="svp-seg by" role="tablist" aria-label="보는 기준">{BYS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={by === k} className={by === k ? 'on' : undefined} onClick={() => onBy(k)}>{label}</button>)}</span>
       <CorpButton lay={lay} open={pop === 'c'} onOpen={(v) => setPop(v ? 'c' : '')} onPick={onPick} />
       {narrow ? null : <>{find}<span className="svp-sp" /></>}
       <span className="svp-seg" role="group" aria-label="보기">{VIEWS.map(([k, label]) => <button key={k} type="button" aria-pressed={view === k} aria-label={label} className={view === k ? 'on' : undefined} onClick={() => setView(k)}>{narrow ? { all: '모두', vm: 'VM', bm: '물리' }[k] : label}</button>)}</span>
@@ -159,14 +163,13 @@ export function Main({ title, nav, setNav }) {
       {pop === 'c' && lay.grouped ? <CorpList data={data} lay={lay} view={view} off={off} narrow={narrow} onPick={onPick} onClose={closePop} /> : null}
     </div>
   );
-  const searching = !!word && hits?.at !== hitKey; const heads = data ? paneHead({ by: mode, word, found, lay, svcs, view }) : ['', ''];
-  const empty = word ? (searching ? '찾는 중…' : emptyText(word, lay.cur?.label, missed)) : mode === 'svc' ? '이름이 같은 폴더를 모을 서비스가 없습니다' : '아직 가져온 폴더가 없습니다';
+  const searching = !!word && hits?.at !== hitKey; const ph = data ? paneHead({ word, found, view }) : ['', ''];
+  const empty = word ? (searching ? '찾는 중…' : emptyText(word, lay.cur?.label, missed)) : '';
   const left = data ? (
     <div className="svp-pane svp-left">
-      <div className="svp-ph"><span>{heads[0]}</span><span>{heads[1]}</span></div>
-      {word ? <FoundList found={found} word={word} sel={sel} dev={dev} keep="" empty={empty} onPick={onFound} />
-        : mode === 'svc' ? <ServiceList svcs={svcs} sel={svc} view={view} off={off} scope={corp} keep={svc} empty={empty} onSelect={onSvc} />
-          : <TreeList rows={rows} sel={sel} view={view} off={off} scope={corp} keep={`${sel}|${shown}`} empty={empty} onSelect={onSelect} onToggle={onToggle} />}
+      <div className="svp-ph"><span>{ph[0]}</span><span>{ph[1]}</span></div>
+      {word ? <FoundList found={found} word={word} pick={rowKey} dev={dev} keep="" empty={empty} onPick={onFound} />
+        : <NavTree heads={heads} open={groups} svcs={svcs} rows={rows} pick={rowKey} view={view} off={off} scope={corp} keep={`${rowKey}|${shown}`} onHead={onHead} onFold={onFold} onSvc={onSvc} onSelect={onSelect} onToggle={onToggle} />}
       {narrow ? <div className="svp-hint">줄을 누르면 닫히고 아래에 그 자원이 나옵니다</div> : null}
     </div>
   ) : null;

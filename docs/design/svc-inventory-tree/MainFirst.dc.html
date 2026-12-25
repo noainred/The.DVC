@@ -102,10 +102,12 @@ input{font-family:inherit}
 .r.gh{height:34px;font-weight:700;color:#e6edf6}
 .r.gh .gi{color:#9fb0c9;display:inline-flex;flex:none}
 .r.gh.sel .gi{color:#fff}
+/* 묶음이 비었을 때의 글 — 지금 화면의 빈 글(여백 14px 12px · 13px · #9fb0c9)과 같고, 줄 높이만 정해 둔다 */
+.en{box-sizing:border-box;height:46px;padding:14px 12px;color:#9fb0c9;font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 시안 주석(분홍 점선) — 구현하지 않는다 */
 .mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
 /* 상태 그림 판 */
-.stg{display:grid;grid-template-columns:repeat(4,320px);gap:26px 40px;align-items:start}
+.stg{display:grid;grid-template-columns:repeat(5,338px);gap:26px 32px;align-items:start}
 .stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:80px;margin-bottom:8px}
 .stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
 .stc em{font-style:normal;color:#f9a8d4}
@@ -125,7 +127,7 @@ input{font-family:inherit}
 <span style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: #c8d6e8; white-space: nowrap"><span style="width: 16px; height: 16px; border-radius: 4px; background: #2563eb; display: inline-flex; align-items: center; justify-content: center; color: #fff"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m5 12 5 5 9-10"/></svg></span>꺼진 VM 포함</span>
 <button type="button" class="bt"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg> 추가 자료 <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m6 9 6 6 6-6"/></svg></button>
 
-</div><div style="display: flex; gap: 12px; flex: 1 1 0; min-height: 0"><div class="pane" style="flex: 0 0 320px">
+</div><div style="display: flex; gap: 12px; flex: 1 1 0; min-height: 0"><div class="pane" style="flex: 0 0 336px">
 <div class="ph"><span style="flex: 1 1 auto">탐색</span><span style="font-weight: 400; color: #8b9bb4">{{ unit }}</span></div>
 <div class="sc" style="flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px">
 <sc-for list="{{ rows }}" as="row" hint-placeholder-count="22">
@@ -140,12 +142,13 @@ input{font-family:inherit}
 <sc-if value="{{ row.iNet }}" hint-placeholder-val="{{ false }}"><span class="fo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span></sc-if>
 <sc-if value="{{ row.iLayers }}" hint-placeholder-val="{{ false }}"><span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span></sc-if>
 <sc-if value="{{ row.iCorp }}" hint-placeholder-val="{{ false }}"><span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></span></sc-if>
+<sc-if value="{{ row.iNetH }}" hint-placeholder-val="{{ false }}"><span class="gi"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span></sc-if>
 <span class="nm">{{ row.name }}</span>
 <sc-if value="{{ row.warn }}" hint-placeholder-val="{{ false }}"><span class="w">{{ row.warn }}</span></sc-if>
 <sc-if value="{{ row.co }}" hint-placeholder-val="{{ false }}"><span class="co">{{ row.co }}</span></sc-if>
 <sc-if value="{{ row.ctx }}" hint-placeholder-val="{{ false }}"><span class="cx">{{ row.ctx }}</span></sc-if>
 <sc-if value="{{ row.pill }}" hint-placeholder-val="{{ true }}"><span class="pl">{{ row.pill }}</span></sc-if>
-<sc-if value="{{ row.part }}" hint-placeholder-val="{{ false }}"><span class="pl pt" title="일부를 읽지 못했습니다 — 그 몫은 이 수에 들어 있지 않습니다">{{ row.part }}</span></sc-if>
+<sc-if value="{{ row.part }}" hint-placeholder-val="{{ false }}"><span class="pl pt" title="법인 1곳 읽지 못함 — 그 몫은 이 수에 들어 있지 않습니다">{{ row.part }}</span></sc-if>
 <sc-if value="{{ row.dash }}" hint-placeholder-val="{{ false }}"><span class="ds">—</span></sc-if>
 </button>
 </div>
@@ -201,12 +204,12 @@ class Component extends DCLogic {
 
   rows() {
     const D = this.db(); const S = this.state; const out = [];
-    const head = (id, name, ctx, icon) => out.push({ id, lcls: id === 'S' ? 'gh g1' : 'gh g2', gs: [], cls: 'gh' + (S.sel === id ? ' sel' : ''), title: id === 'S' ? '이름이 같은 폴더를 전 법인에서 모은 서비스' : D.one ? D.one + ' 의 vCenter · 폴더' : '법인 › vCenter › 폴더',
-      hasTw: true, noTw: false, open: !!S.open[id], shut: !S.open[id], twl: name + (S.open[id] ? ' 접기' : ' 펴기'), sq: false, color: '', iFolder: false, iNet: false, iLayers: icon === 'layers', iCorp: icon === 'corp',
+    const head = (id, name, ctx, icon) => out.push({ id, lcls: id === 'S' ? 'gh g1' : 'gh g2', gs: [], cls: 'gh' + (S.sel === id ? ' sel' : ''), title: id === 'S' ? '이름이 같은 폴더를 모은 서비스' : D.one ? D.one + '의 vCenter · 폴더' : this.cfg().flat ? 'vCenter › 폴더' : '법인 › vCenter › 폴더',
+      hasTw: true, noTw: false, open: !!S.open[id], shut: !S.open[id], twl: name + (S.open[id] ? ' 접기' : ' 펴기'), sq: false, color: '', iFolder: false, iNet: false, iLayers: icon === 'layers', iCorp: icon === 'corp', iNetH: icon === 'net',
       name, warn: '', co: '', ctx, pill: '', part: false, dash: false, pick: () => this.pick(id), toggle: () => this.toggle(id) });
     head('S', '서비스별', D.nSvc + '개', 'layers');
     if (S.open.S) for (const id of D.kids.get('S') || []) { const n = D.nodes.get(id); out.push(this.row(n, 1, false)); }
-    head('C', '법인별', D.one ? D.one : D.nCorp + '곳', 'corp');
+    if (this.cfg().flat) head('C', 'vCenter별', D.nCorp + '곳', 'net'); else head('C', '법인별', D.one ? D.one : D.nCorp + '곳', 'corp');
     if (S.open.C) { const walk = (p, d) => { for (const id of D.kids.get(p) || []) { const n = D.nodes.get(id); const k = (D.kids.get(id) || []).length; out.push(this.row(n, d, k > 0)); if (k && S.open[id]) walk(id, d + 1); } }; walk('C', 1); }
     return out;
   }
@@ -216,8 +219,8 @@ class Component extends DCLogic {
     const gs = []; for (let i = 0; i < d; i++) gs.push({ c: i === 0 ? 'g0' : 'g' });
     return { id: n.id, lcls: '', gs, cls: (corp ? 'cpr' : svc ? 'sv' : '') + (sel ? ' sel' : ''), title: n.vcn ? n.n + ' · ' + n.vcn : n.n,
       hasTw: hasKids, noTw: !hasKids && !svc, open: hasKids && !!S.open[n.id], shut: hasKids && !S.open[n.id], twl: n.n + (S.open[n.id] ? ' 접기' : ' 펴기'),
-      sq: corp || svc, color: n.color || '#64748b', iFolder: n.kind === 'fo', iNet: n.kind === 'vc', iLayers: false, iCorp: false,
-      name: n.n, warn: n.warn, co: svc && n.places ? '법인 ' + n.places : '', ctx: '', pill: n.off || n.part ? '' : this.int(c), part: !n.off && n.part ? this.int(c) : '', dash: n.off,
+      sq: corp || svc, color: n.color || '#64748b', iFolder: n.kind === 'fo', iNet: n.kind === 'vc', iLayers: false, iCorp: false, iNetH: false,
+      name: n.n, warn: n.warn, co: svc && n.places ? (this.cfg().flat ? 'vCenter ' : '법인 ') + n.places : '', ctx: '', pill: n.off || n.part ? '' : this.int(c), part: !n.off && n.part ? this.int(c) : '', dash: n.off,
       pick: () => this.pick(n.id), toggle: () => this.toggle(n.id) };
   }
 

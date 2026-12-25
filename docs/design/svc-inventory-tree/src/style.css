@@ -25,10 +25,12 @@
 .r.gh{height:34px;font-weight:700;color:#e6edf6}
 .r.gh .gi{color:#9fb0c9;display:inline-flex;flex:none}
 .r.gh.sel .gi{color:#fff}
+/* 묶음이 비었을 때의 글 — 지금 화면의 빈 글(여백 14px 12px · 13px · #9fb0c9)과 같고, 줄 높이만 정해 둔다 */
+.en{box-sizing:border-box;height:46px;padding:14px 12px;color:#9fb0c9;font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 시안 주석(분홍 점선) — 구현하지 않는다 */
 .mk{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
 /* 상태 그림 판 */
-.stg{display:grid;grid-template-columns:repeat(4,320px);gap:26px 40px;align-items:start}
+.stg{display:grid;grid-template-columns:repeat(5,338px);gap:26px 32px;align-items:start}
 .stc{font-size:12.5px;color:#9fb0c9;line-height:1.5;height:80px;margin-bottom:8px}
 .stc b{display:block;color:#e6edf6;font-size:13.5px;margin-bottom:2px}
 .stc em{font-style:normal;color:#f9a8d4}

@@ -1,4 +1,5 @@
 /* 서비스 인벤토리 본 화면(좌우로 나눈 화면) — 시안 docs/design/svc-inventory-vcenter-tree 의 Split*.dc.html 값 그대로(2026-12-23 컨펌 · 결정 61 ~ 98).
+   왼쪽 칸(한 트리 · 묶음 머리 · 알약 · 칸 폭)은 시안 docs/design/svc-inventory-tree 의 값 그대로(2026-12-25 컨펌 — src/style.css).
    이름은 전부 svp- 로 시작한다(설정 화면 svs- · 공용 svt- 와 섞이지 않게). 색 · 크기를 바꾸려면 시안을 먼저 바꾸고 컨펌을 받는다. */
 .svt.svp { color: #e6edf6; font-size: 14px; width: 100%; max-width: none; margin: 0; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
 .svp button { font-family: inherit; cursor: pointer; line-height: normal; }
@@ -88,7 +89,7 @@
 .svt.svp { min-height: max-content; }   /* 낮은 창 — 좌우 칸은 440px, 표 칸은 150px(제목과 세 줄)까지만 줄고 그 밑은 쪽이 스크롤한다 */
 .svp-two > .svp-pane { min-height: 440px; }
 .svp-pane { background: #0e1524; border: 1px solid #1f2b45; border-radius: 12px; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; }
-.svp-left { flex: 0 0 322px; }
+.svp-left { flex: 0 0 338px; }   /* 안쪽 폭 336px(테두리 2px) */
 .svp-ph { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #1b2740; font-size: 12px; color: #9fb0c9; font-weight: 600; flex: none; white-space: nowrap; }
 .svp-ph > span:first-child { flex: 1 1 auto; }
 .svp-ph > span + span { font-weight: 400; color: #8b9bb4; }
@@ -99,23 +100,32 @@
 .svp-ls { flex: 1 1 0; min-height: 0; padding: 6px 4px 6px 6px; overflow-x: hidden; overscroll-behavior: contain; }
 .svp-ln { display: flex; min-width: 0; }
 .svp-ln > i { flex: 0 0 var(--st, 21px); position: relative; }
-.svp-ln > i::before { content: ''; position: absolute; left: min(13px, calc(var(--st, 21px) - 4px)); top: 0; bottom: 0; border-left: 1px solid #1b2740; }
+.svp-ln > i.g0 { flex-basis: 15px; }   /* 묶음 머리 아래의 첫 칸 — 선이 머리의 화살표 바로 밑에 온다 */
+.svp-ln > i::before { content: ''; position: absolute; left: min(13px, calc(var(--st, 21px) - 4px)); top: 0; bottom: 0; border-left: 1px solid #2a3a5c; }
+.svp-ln > i.g0::before { left: 13px; }
 .svp-r { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; height: 32px; gap: 6px; padding: 0 10px 0 4px; border-radius: 7px; font-size: 13px; white-space: nowrap; color: #dbe5f2; box-sizing: border-box; cursor: pointer; }
+.svp-ln .svp-r { padding: 0 8px 0 4px; }
 .svp-r:hover { background: rgba(59, 130, 246, .07); }
 .svp-r.sel { background: rgba(59, 130, 246, .2); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .55); color: #fff; font-weight: 600; }
 .svp-r .tw { width: 18px; height: 26px; display: inline-flex; align-items: center; justify-content: center; color: #8b9bb4; flex: none; background: none; border: 0; padding: 0; }
+.svp-r button.tw { height: 100%; }
+.svp-r button.tw:hover { color: #e6edf6; }
 .svp-r .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; padding: 0; font: inherit; font-weight: inherit; color: inherit; text-align: left; white-space: nowrap; }
-.svp-r .ct { flex: none; font-variant-numeric: tabular-nums; color: #9fb0c9; font-size: 12.5px; font-weight: 400; }
+/* 줄의 수 — 알약. 읽지 못한 줄은 알약 없이 '—', 일부만 읽은 수는 점선 */
+.svp-vn { flex: none; box-sizing: border-box; min-width: 28px; height: 19px; line-height: 17px; padding: 0 7px; border-radius: 999px; background: #17223b; border: 1px solid #2a3a5c; color: #c8d6e8; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: center; }
+.svp-r.sel .svp-vn { background: rgba(59, 130, 246, .38); border-color: rgba(147, 197, 253, .7); color: #fff; }
+.svp-r .svp-vn.pt { border-style: dashed; border-color: #8b9bb4; }
+.svp-ds { flex: none; padding: 0 2px; color: #9fb0c9; font-size: 12.5px; font-weight: 400; }
+.svp-co { flex: none; color: #8b9bb4; font-size: 12px; font-weight: 400; }
+.svp-r .cx { flex: none; color: #8b9bb4; font-size: 12px; font-weight: 400; padding-right: 2px; }
 .svp-r .w { color: #fcd34d; font-size: 11.5px; flex: none; font-weight: 400; }
 .svp-r.sv .w { flex: 1000 1 12px; max-width: max-content; min-width: 12px; overflow: hidden; text-overflow: ellipsis; }
 .svp-r .u { color: #8b9bb4; font-size: 11.5px; font-weight: 400; margin-left: 6px; }
 .svp-r.cpr .nm { font-weight: 600; }
 .svp-sq { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 2px; }
 .svp-fo { color: #7f93b3; display: inline-flex; flex: none; }
-.svp-r.sv { padding-left: 10px; gap: 8px; }
+.svp-ln .svp-r.sv { padding-left: 10px; gap: 8px; }
 .svp-r.sv .nm { font-weight: 600; }
-.svp-r.sv .ct.co { color: #8b9bb4; }
-.svp-r.sv .ct:last-child { min-width: 44px; text-align: right; }
 .svp-r.fr { height: 46px; padding-left: 10px; gap: 9px; }
 .svp-r.fr .nm { line-height: 1.3; }
 .svp-r.fr .nm > span { display: block; overflow: hidden; text-overflow: ellipsis; }
@@ -124,6 +134,16 @@
 .svp-gt { height: 30px; box-sizing: border-box; padding: 9px 10px 4px; font-size: 11.5px; line-height: 17px; color: #8b9bb4; font-weight: 600; }
 .svp-gt.m { font-weight: 400; }
 .svp-no { padding: 14px 12px; color: #9fb0c9; font-size: 13px; }
+/* 묶음이 비었을 때 그 머리 아래의 글 — 위의 빈 글과 같은 모양, 높이만 정해 둔다(자리를 계산으로 안다) */
+.svp-en { box-sizing: border-box; height: 46px; padding: 14px 12px; color: #9fb0c9; font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 묶음 머리 — 굵은 글 · 선 그림 · 오른쪽 옅은 글. 스크롤해도 위에 붙는다(둘째 머리는 아래로 벗어나면 바닥에 붙는다).
+   붙는 자리는 스크롤 칸의 안쪽 여백(6px)을 뺀 곳이 기준이라, 여백만큼 당겨 칸 가장자리에 붙인다(그러지 않으면 여백 틈으로 지나가는 줄이 비친다) */
+.svp-ln.gh { position: sticky; z-index: 2; background: #0e1524; }
+.svp-ln.g1 { top: -6px; }
+.svp-ln.g2 { top: 28px; bottom: -6px; margin-top: 2px; }
+.svp-r.gh { height: 34px; font-weight: 700; color: #e6edf6; }
+.svp-gi { color: #9fb0c9; display: inline-flex; flex: none; }
+.svp-r.gh.sel .svp-gi { color: #fff; }
 
 /* 오른쪽 칸 */
 .svp-det { flex: 1 1 0; padding: 14px 16px 0; gap: 11px; }
@@ -265,7 +285,6 @@ table.svp-t.fit tbody td:is(.nm, .cut, .pl), .svp-tight table.svp-t.fit tbody td
 .svp-nar .svp-l2 { gap: 6px; padding-bottom: 8px; }
 .svp-nar .svp-l2 .svp-bt { padding: 0 9px; }
 .svp-nar .svp-l2 .svp-bt.x { padding: 0 8px; }
-.svp-nar .svp-seg.by button { padding: 0 9px; }
 .svp-nar .svp-l3 { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; min-width: 0; }
 .svp-nar .svp-l3 .svp-fi { flex: 1 1 auto; }
 .svp-nar .svp-l3 .svp-ck { gap: 6px; font-size: 12.5px; }

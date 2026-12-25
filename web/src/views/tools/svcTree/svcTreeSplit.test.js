@@ -186,15 +186,57 @@ describe('찾은 것(결정 64 · 65)', () => {
 describe('위 줄 · 좁은 화면의 경로 단추', () => {
   it('합계 글 — 보기에 맞는 수만 · 읽은 곳이 없으면 —', () => { const s = (o, view, d) => P.totalsOf(at(o, d).lay, { view, off: true }); expect(s({}, 'all')).toEqual({ name: '전체', nums: [['75', 'VM'], ['0', '물리 서버']], vcs: 'vCenter 4곳' }); expect(s({ pick: 'kr' }, 'vm')).toEqual({ name: 'KR 법인', nums: [['50', 'VM']], vcs: 'vCenter 2곳' }); expect(s({}, 'all', { ...DATA, vcs: DATA.vcs.map((v) => ({ ...v, state: 'unread' })) }).nums[0][0]).toBe('—'); });
   it('경로 단추 — 바로 위까지만 옅게, 이름은 굵게', () => { const p = (o) => { const x = P.pickText(at(o).t); return [x.pre, x.name, x.side]; }; expect(p({})).toEqual(['', '전체 법인', ' · 법인 3곳 · vCenter 4곳']); expect(p({ sel: id('kr1', 'f:1') })).toEqual(['… › vcenter-kr1 › ', 'Commerce', '']); expect(p({ by: 'svc', svc: 'commerce' })).toEqual(['전체 서비스 › ', 'Commerce', ' · 법인 2곳']); expect(p({ sel: id('us1', '') })).toEqual(['', 'US 법인', ' · vcenter-us1']); });
-  it('기억해 둔 보는 기준은 아는 것만', () => { expect([P.byOr('svc'), P.byOr('corp'), P.byOr(null), P.byOr('constructor')]).toEqual(['svc', 'corp', 'corp', 'corp']); });
+  it('기억해 둔 편 묶음은 아는 것만 — 기억이 없으면 법인별만 편다(처음 모습) · 빈 글은 둘 다 접음 · 옛 보는 기준 값은 쓰지 않는다', () => {
+    expect([P.groupsOr(null), P.groupsOr(undefined), P.groupsOr(''), P.groupsOr('corp,svc'), P.groupsOr('svc'), P.groupsOr('constructor,corp,corp')]).toEqual([['corp'], ['corp'], [], ['svc', 'corp'], ['svc'], ['corp']]);
+    expect([P.grpOr('svc'), P.grpOr('corp'), P.grpOr(undefined), P.grpOr('constructor')]).toEqual(['svc', 'corp', 'corp', 'corp']); expect(P.byOr, '보는 기준 단추는 없앴다').toBe(undefined); expect(P.BYS).toBe(undefined);
+  });
+});
+
+describe('한 트리 — 묶음 머리 · 고른 줄 · 찾기의 서비스(시안 svc-inventory-tree · 2026-12-25 컨펌)', () => {
+  const heads = (o, data) => { const a = at(o, data); return P.groupHeads(a.lay, a.svcs).map((h) => [h.id, h.name, h.side, h.icon]); };
+  it('머리 둘 — 서비스별(서비스 수) · 법인별(법인 수 — 법인 미지정은 세지 않는다)', () => {
+    expect(heads()).toEqual([['svc', '서비스별', '2개', 'layers'], ['corp', '법인별', '3곳', 'corp']]);
+    const none = { ...DATA, corps: { list: [...DATA.corps.list.slice(0, 2), { id: '*none', name: '', label: '법인 미지정', none: true, vcs: ['ap1'], s: st(0) }] } }; expect(heads({}, none)[1]).toEqual(['corp', '법인별', '2곳', 'corp']);
+    const a = at(); expect(P.groupHeads(a.lay, a.svcs).map((h) => h.title)).toEqual(['이름이 같은 폴더를 모은 서비스', '법인 › vCenter › 폴더']);
+  });
+  it('한 법인만 볼 때 — 머리 오른쪽에 그 법인의 이름 · 서비스는 그 법인의 것만 센다', () => {
+    expect(heads({ pick: 'us' })).toEqual([['svc', '서비스별', '1개', 'layers'], ['corp', '법인별', 'US 법인', 'corp']]); const a = at({ pick: 'kr' }); expect(P.groupHeads(a.lay, a.svcs)[1].title).toBe('KR 법인의 vCenter · 폴더');
+    const only = { ...DATA, corps: { list: [{ id: 'kr', name: 'KR', label: 'KR 법인', vcs: ['kr1', 'kr2', 'us1', 'ap1'], s: st(75) }] } }; expect(heads({}, only)[1], '법인이 하나뿐인 포탈').toEqual(['corp', '법인별', 'KR 법인', 'corp']);
+  });
+  it('법인 묶음이 없으면 둘째 머리는 vCenter별 — vCenter 수', () => {
+    const flat = { ...DATA, corps: { list: [] }, svcs: { ...DATA.svcs, by: 'vc' } }; expect(heads({}, flat)).toEqual([['svc', '서비스별', '2개', 'layers'], ['corp', 'vCenter별', '4곳', 'net']]); const a = at({}, flat); expect(P.groupHeads(a.lay, a.svcs)[1].title).toBe('vCenter › 폴더');
+    const noneOnly = { ...DATA, corps: { list: [{ id: '*none', name: '', label: '법인 미지정', none: true, vcs: ['kr1', 'kr2', 'us1', 'ap1'], s: st(75) }] } }; expect(heads({}, noneOnly)[1], '법인 미지정뿐이어도 법인 묶음이 아니다').toEqual(['corp', 'vCenter별', '4곳', 'net']);
+    expect(heads({}, { ...DATA, vcs: [], corps: { list: [] }, svcs: { by: 'vc', list: [] } }), '가져온 것이 없으면 읽어서 0').toEqual([['svc', '서비스별', '0개', 'layers'], ['corp', 'vCenter별', '0곳', 'net']]);
+  });
+  it('서비스 목록을 받지 못했으면 서비스별 머리가 없다 — 0개라고 적지 않는다', () => { const d = { ...DATA }; delete d.svcs; expect(heads({}, d)).toEqual([['corp', '법인별', '3곳', 'corp']]); expect(heads({}, { ...DATA, svcs: { by: 'corp' } })).toHaveLength(1); });
+  it('고른 줄의 열쇠 — 오른쪽 대상과 같은 규칙: 고른 서비스 · 줄이 없으면 그 묶음의 머리', () => {
+    const k = (o, data) => { const a = at(o, data); return [P.pickKey({ tree: a.tree, svcs: a.svcs, by: 'corp', ...o }), a.t.kind]; };
+    expect(k({})).toEqual(['h:corp', 'all']); expect(k({ pick: 'kr' })).toEqual(['h:corp', 'corp']); expect(k({ sel: C('kr') })).toEqual([`n:${C('kr')}`, 'corp']); expect(k({ sel: id('kr1', 'f:2') })).toEqual([`n:${id('kr1', 'f:2')}`, 'folder']); expect(k({ sel: id('kr1', '없음') }), '없어진 줄').toEqual(['h:corp', 'all']);
+    expect(k({ by: 'svc' })).toEqual(['h:svc', 'svcAll']); expect(k({ by: 'svc', svc: 'commerce' })).toEqual(['s:commerce', 'svc']); expect(k({ by: 'svc', svc: '없음' }), '없어진 서비스').toEqual(['h:svc', 'svcAll']); expect(k({ by: 'svc', svc: 'commerce', sel: id('kr1', 'f:2') }), '서비스를 고른 동안 앞서 고른 줄은 풀려 있다').toEqual(['s:commerce', 'svc']);
+    expect(k({ sel: id('kr1', 'f:2'), svc: 'commerce' }), '줄을 고른 동안 앞서 고른 서비스는 풀려 있다').toEqual([`n:${id('kr1', 'f:2')}`, 'folder']); expect(P.pickKey({ tree: null }), '트리를 받기 전').toBe('h:corp');
+    const a = at(); expect(P.pickKey({ tree: a.tree, svcs: null, by: 'svc', svc: 'commerce' }), '서비스 목록이 없으면 법인별 묶음').toBe('h:corp'); expect(P.targetOf({ data: DATA, lay: a.lay, tree: a.tree, svcs: null, by: 'svc', svc: 'commerce' }).kind).toBe('all');
+  });
+  it('찾은 것 맨 위에 서비스 묶음 — 줄의 수 · 못 읽음 표시는 서비스 줄과 같다', () => {
+    const { tree, svcs } = at(); const f = P.foundItems(tree, 'COMM', null, { svcs }); expect(f.items.map((x) => x.h || [x.svc ?? x.id, x.icon, x.n, x.path, x.ct])).toEqual(['서비스 1', ['commerce', 'layers', 'Commerce', '서비스 · 법인 2곳의 이름이 같은 폴더', '65'], '폴더 3', [id('kr1', 'f:1'), 'folderL', 'Commerce', 'KR 법인 › vcenter-kr1', '30'], [id('kr2', 'f:9'), 'folderL', 'Commerce', 'KR 법인 › vcenter-kr2', '10'], [id('us1', 'f:1'), 'folderL', 'Commerce', 'US 법인 › vcenter-us1', '25']]);
+    expect(f).toMatchObject({ n: 4, folders: 3, svcs: 1 }); expect(P.foundItems(tree, 'comm', { n: 2, devs: [] }, { svcs }).n, '서비스 + 폴더 + 장비').toBe(6);
+    const d = P.foundItems(tree, 'data', null, { svcs }).items[1]; expect(d).toMatchObject({ svc: 'data', ct: '6', part: '법인 1곳 읽지 못함 — 그 몫은 이 수에 들어 있지 않습니다' }); expect(f.items[1].part).toBe(undefined);
+    const one = at({ pick: 'kr' }); expect(P.foundItems(one.tree, 'comm', null, { svcs: one.svcs }).items[1]).toMatchObject({ path: '서비스 · KR 법인의 이름이 같은 폴더', ct: '40' });
+    expect(P.foundItems(tree, 'comm', null).items[0], '서비스 목록 없이 부르면 지금처럼 폴더부터').toEqual({ h: '폴더 3' }); expect(P.foundItems(tree, 'comm', null, { svcs: { ...svcs, ready: false } }).svcs).toBe(0); expect(P.foundItems(tree, '   ', null, { svcs }).items).toEqual([]);
+  });
+  it('찾은 서비스의 있는 곳 — 법인 미지정 · vCenter(법인 묶음이 없을 때) · 하나도 읽지 못한 서비스는 —', () => {
+    const none = { id: '*none', label: '법인 미지정', s: st(9), at: [['kr2', 'f:9']], none: true }; const d = { ...DATA, corps: { list: [...DATA.corps.list.slice(0, 2), { id: '*none', name: '', label: '법인 미지정', none: true, vcs: ['ap1'], s: st(0) }] }, svcs: { by: 'corp', list: [{ id: 'lab', n: 'Lab', s: st(9), corps: [none] }, { id: 'lab2', n: 'Lab2', s: st(12), corps: [{ id: 'kr', label: 'KR 법인', s: st(3), at: [['kr1', 'f:1']] }, none] }] } };
+    const a = at({}, d); expect(P.foundItems(a.tree, 'lab', null, { svcs: a.svcs }).items.filter((x) => x.svc).map((x) => x.path)).toEqual(['서비스 · 법인 1곳 · 법인 미지정의 이름이 같은 폴더', '서비스 · 법인 미지정의 이름이 같은 폴더']);
+    const flat = { ...DATA, corps: { list: [] }, svcs: { by: 'vc', list: [{ id: 'commerce', n: 'Commerce', s: st(65), corps: [{ id: 'vc:kr1', label: 'vcenter-kr1', s: st(30), at: [['kr1', 'f:1']] }, { id: 'vc:us1', label: 'vcenter-us1', s: st(25), at: [['us1', 'f:1']] }] }] } }; const b = at({}, flat); expect(P.foundItems(b.tree, 'comm', null, { svcs: b.svcs }).items[1].path).toBe('서비스 · vCenter 2곳의 이름이 같은 폴더');
+    const gone = { ...DATA, svcs: { by: 'corp', list: [{ id: 'x', n: 'Xdata', s: st(0), corps: [{ id: 'ap', label: 'AP 법인', s: st(0), at: [['ap1', 'f:1']], bad: true }] }] } }; const c = at({}, gone); expect(P.foundItems(c.tree, 'xdata', null, { svcs: c.svcs }).items[1]).toMatchObject({ ct: '—' }); expect(P.foundItems(c.tree, 'xdata', null, { svcs: c.svcs }).items[1].part).toBe(undefined);
+  });
 });
 
 describe('시안의 글 · 값과 같다', () => {
   const here = path.dirname(fileURLToPath(import.meta.url)); const dir = path.resolve(here, '../../../../../docs/design/svc-inventory-vcenter-tree'); const raw = (n) => fs.readFileSync(path.join(dir, `${n}.dc.html`), 'utf8'); const board = (n) => raw(n).replace(/<[^>]*>/g, '').replace(/\s+/g, ' '); const read = (f) => fs.readFileSync(path.join(here, f), 'utf8');
   const src = ['Main.jsx', 'Detail.jsx', 'Links.jsx', 'TreeBody.jsx', 'CorpPicker.jsx', 'svcTreeSplit.js', 'svcTreeCorp.js', 'svcTreeText.js'].map(read).join('\n');
   it.each([
-    ['SplitAll', ['법인별', '서비스별', '폴더 · 장비 이름 찾기', '꺼진 VM 포함', '추가 자료', '법인 · vCenter · 폴더', '올라간 호스트']], ['SplitFolder', ['물리 서버 먼저 · ', '제목을 누르면 정렬', '운영체제']], ['SplitFind', ['지우면 폴더 구조로 돌아갑니다', '찾은 것']],
-    ['SplitSvcAll', ['서비스 — 이름이 같은 폴더를 모음', '있는 ', '전체에서 차지하는 비중']], ['SplitSvc', ['개를 모았습니다', '이 서비스에서 차지하는 비중', '있는 곳']], ['SplitUnread', ['합계와 장비를 알 수 없어 ‘—’ 로 둡니다.', '전체 합계에서도 빠져 있습니다.', '읽지 못해 보여 줄 장비가 없습니다', '마지막으로 읽은 때 ']],
+    ['SplitAll', ['법인별', '서비스별', '폴더 · 장비 이름 찾기', '꺼진 VM 포함', '추가 자료', '올라간 호스트']], ['SplitFolder', ['물리 서버 먼저 · ', '제목을 누르면 정렬', '운영체제']], ['SplitFind', ['찾은 것']],
+    ['SplitSvcAll', ['있는 ', '전체에서 차지하는 비중']], ['SplitSvc', ['개를 모았습니다', '이 서비스에서 차지하는 비중', '있는 곳']], ['SplitUnread', ['합계와 장비를 알 수 없어 ‘—’ 로 둡니다.', '전체 합계에서도 빠져 있습니다.', '읽지 못해 보여 줄 장비가 없습니다', '마지막으로 읽은 때 ']],
     ['SplitUnified', ['서버 · 스토리지 · 네트워크를 한 화면에', '모두 보기 ›', 'VM 이 쓰는 데이터스토어', ' · VM 이 많은 순']], ['SplitStorage', ['스토리지 장비', '직접 넣기 · 빼기는 설정에서 ›', '이어진 근거', 'SAN 조닝 · 스토리지 하나', 'SAN 조닝 · 스토리지 여럿', '전체 용량']], ['SplitNetwork2', ['네트워크 장비', '이어진 서버', '확정 · 후보 · 직접 넣음을 나눠 보입니다', '직접 맞춘 포트', 'HBA WWN 로그인', '포트 설명에 서버 이름']],
     ['SplitExtra', ['CPU 사용률', '메모리 사용률', '최근 백업', '옆으로 밀어 봅니다']], ['SplitNarrowTree', ['줄을 누르면 닫히고 아래에 그 자원이 나옵니다']],
   ])('%s', (name, list) => { const b = board(name); for (const t of list) { expect(b, `시안 ${name}: ${t}`).toContain(t); expect(src, `화면: ${t}`).toContain(t); } });
@@ -206,4 +248,35 @@ describe('시안의 글 · 값과 같다', () => {
   it('막대의 글 · 안내 글', () => { expect(board('SplitAll')).toContain(P.barLabel(at().t, 'all')); expect(board('SplitFolder')).toContain(P.barLabel(at({ sel: id('kr1', 'f:1') }).t, 'all')); expect(board('SplitCorp')).toContain(P.barLabel(at({ sel: C('kr') }).t, 'all')); expect(board('SplitSvc')).toContain(P.barLabel(at({ by: 'svc', svc: 'commerce' }).t, 'all')); expect(board('SplitSvcAll')).toContain(P.barLabel(at({ by: 'svc' }).t, 'all')); expect(board('SplitStorage')).toContain(P.hostNote(at({ sel: id('kr1', 'f:1') }).t)); });
   it('막대의 마우스 글 — 많은 열둘 다음의 나머지', () => { expect(raw('SplitAll')).toMatch(/title="나머지 — VM [\d,]+대\(\d+%\)"/); expect(src).toContain("n: '나머지'"); });
   it('세 색과 법인 미지정의 회색 · 대문자 변환 없음 · 쓰는 호출 없음', () => { for (const c of [...T.VC_COLORS, CORP_GRAY]) expect(raw('SplitAll')).toContain(c); const css = read('svcTreeSplit.css') + read('svcTree.css'); expect(css).not.toMatch(/text-transform/); for (const m of read('svcTree.css').matchAll(/^\.([a-z]+)/gm)) expect(m[1]).toBe('svt'); expect(src).not.toMatch(/sendJson|postJson|putJson|deleteJson/); });
+});
+
+describe('한 트리 시안(docs/design/svc-inventory-tree · 2026-12-25 컨펌)의 글 · 값과 같다', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url)); const dir = path.resolve(here, '../../../../../docs/design/svc-inventory-tree'); const raw = (f) => fs.readFileSync(path.join(dir, f), 'utf8'); const board = (n) => raw(`${n}.dc.html`).replace(/<[^>]*>/g, '').replace(/\s+/g, ' '); const read = (f) => fs.readFileSync(path.join(here, f), 'utf8');
+  const src = ['Main.jsx', 'TreeBody.jsx', 'svcTreeSplit.js'].map(read).join('\n'); const ours = read('svcTreeSplit.css'); const theirs = raw('src/style.css');
+  /** 규칙 하나의 선언 — { 속성: 값 }. 띄어쓰기만 다른 것은 같은 값이다. 규칙이 없으면 null */
+  const decl = (css, sel) => { const m = css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&').replace(/ /g, ' ?')} ?\\{([^}]*)\\}`)); return m ? Object.fromEntries(m[1].split(';').map((x) => x.trim()).filter(Boolean).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim(), x.slice(i + 1).trim().replace(/,\s+/g, ',').replace(/\s+/g, ' ')]; })) : null; };
+  it.each([
+    ['.r .pl', '.svp-vn'], ['.r.sel .pl', '.svp-r.sel .svp-vn'], ['.r .pl.pt', '.svp-r .svp-vn.pt'], ['.r .ds', '.svp-ds'], ['.r .co', '.svp-co'], ['.r .cx', '.svp-r .cx'], ['.ln.gh', '.svp-ln.gh'], ['.ln.g1', '.svp-ln.g1'], ['.ln.g2', '.svp-ln.g2'],
+    ['.r.gh', '.svp-r.gh'], ['.r.gh .gi', '.svp-gi'], ['.r.gh.sel .gi', '.svp-r.gh.sel .svp-gi'], ['.en', '.svp-en'], ['.ln>i.g0', '.svp-ln > i.g0'], ['.r button.tw:hover', '.svp-r button.tw:hover'],
+  ])('모양 — 시안 %s = 화면 %s', (a, b) => { const want = decl(theirs, a); expect(want, `시안에 ${a} 가 있다`).not.toBe(null); expect(Object.keys(want).length).toBeGreaterThan(0); expect(decl(ours, b), `화면 ${b}`).toEqual(want); });
+  it('모양 — 줄의 여백 · 안내선 색 · 서비스 줄의 들여쓰기 · 칸 폭', () => {
+    expect(decl(ours, '.svp-ln .svp-r').padding).toBe(decl(theirs, '.ln .r').padding); expect(decl(ours, '.svp-ln > i::before')['border-left']).toBe(decl(theirs, '.ln>i::before')['border-left']); expect(decl(ours, '.svp-ln > i.g0::before').left).toBe(decl(theirs, '.ln>i::before').left);
+    // 시안은 줄 안에 누르는 칸(.hit)을 하나 더 두었다 — 줄의 왼쪽 여백 4px + 그 칸의 여백 = 화면의 줄 여백
+    const hit = decl(theirs, '.r.sv .hit'); const sv = decl(ours, '.svp-ln .svp-r.sv'); expect(parseInt(sv['padding-left'], 10)).toBe(4 + parseInt(hit['padding-left'], 10)); expect(sv.gap).toBe(hit.gap);
+    const w = Number(raw('src/build.mjs').match(/export const PANE_W = (\d+);/)[1]); expect(w).toBe(336); expect(decl(ours, '.svp-left').flex, '안쪽 폭 + 테두리 2px').toBe(`0 0 ${w + 2}px`); expect(ours).not.toMatch(/\.svp-seg\.by/);
+  });
+  it.each([
+    ['Main', ['탐색', '서비스별', '법인별', '폴더 · 장비 이름 찾기']], ['MainFind', ['찾은 것', '지우면 트리로 돌아갑니다']], ['NarrowTree', ['탐색', '줄을 누르면 닫히고 아래에 그 자원이 나옵니다']],
+    ['States', ['vCenter별', '이름이 같은 폴더를 모을 서비스가 없습니다', '아직 가져온 폴더가 없습니다', '의 이름이 같은 폴더', '물리 서버']],
+  ])('글 — %s', (name, list) => { const b = board(name); for (const t of list) { expect(b, `시안 ${name}: ${t}`).toContain(t); expect(src, `화면: ${t}`).toContain(t); } });
+  it('글 — 머리와 알약의 마우스 글 · 찾은 서비스의 아래 글', () => {
+    const st8 = raw('States.dc.html'); for (const t of ['title="이름이 같은 폴더를 모은 서비스"', 'title="법인 › vCenter › 폴더"', 'title="vCenter › 폴더"', '법인의 vCenter · 폴더"', ' — 그 몫은 이 수에 들어 있지 않습니다"']) expect(st8, t).toContain(t);
+    for (const t of ['이름이 같은 폴더를 모은 서비스', '법인 › vCenter › 폴더', 'vCenter › 폴더', '의 vCenter · 폴더', ' — 그 몫은 이 수에 들어 있지 않습니다']) expect(src, t).toContain(t);
+    const a = at(); const f = P.foundItems(a.tree, 'comm', null, { svcs: a.svcs }).items[1].path; expect(board('States'), '찾은 서비스의 아래 글은 시안의 꼴 그대로').toContain(f); expect(board('States')).toContain('서비스 1');
+  });
+  it('새 모양 이름은 이 파일의 다른 규칙과 겹치지 않는다 — 같은 이름의 규칙이 둘이면 뒤의 것이 앞의 것을 덮는다(실례: 수 알약이 이음 화면의 알약 이름과 겹쳐 글자가 11px 로 나왔다)', () => {
+    for (const n of ['svp-vn', 'svp-ds', 'svp-co', 'svp-en', 'svp-gi']) expect(ours.match(new RegExp(`(?:^|\n)\\.${n} \\{`, 'g')), n).toHaveLength(1);
+    const others = fs.readdirSync(here).filter((f) => /\.jsx$/.test(f) && !/test|TreeBody/.test(f)).map(read).join('\n'); for (const n of ['svp-vn', 'svp-ds', 'svp-co', 'svp-en', 'svp-gi']) expect(others, `${n} 은 왼쪽 칸만 쓴다`).not.toMatch(new RegExp(`${n}(?![\\w-])`));
+  });
+  it('보는 기준 단추는 본 화면에 없다 — 머리 둘이 그 일을 한다', () => { const m = read('Main.jsx'); expect(m).not.toMatch(/svp-seg by|보는 기준|useStored\('by'|setBy|onBy/); expect(m).toContain("useStored('groups', groupsOr)"); expect(board('Main')).not.toContain('보는 기준'); for (const k of ['onHead', 'onFold', 'onSvc', 'onSelect', 'onToggle']) expect(m).toContain(`${k}={${k}}`); });
 });

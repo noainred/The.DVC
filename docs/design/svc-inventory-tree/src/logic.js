@@ -27,12 +27,12 @@ class Component extends DCLogic {
 
   rows() {
     const D = this.db(); const S = this.state; const out = [];
-    const head = (id, name, ctx, icon) => out.push({ id, lcls: id === 'S' ? 'gh g1' : 'gh g2', gs: [], cls: 'gh' + (S.sel === id ? ' sel' : ''), title: id === 'S' ? '이름이 같은 폴더를 전 법인에서 모은 서비스' : D.one ? D.one + ' 의 vCenter · 폴더' : '법인 › vCenter › 폴더',
-      hasTw: true, noTw: false, open: !!S.open[id], shut: !S.open[id], twl: name + (S.open[id] ? ' 접기' : ' 펴기'), sq: false, color: '', iFolder: false, iNet: false, iLayers: icon === 'layers', iCorp: icon === 'corp',
+    const head = (id, name, ctx, icon) => out.push({ id, lcls: id === 'S' ? 'gh g1' : 'gh g2', gs: [], cls: 'gh' + (S.sel === id ? ' sel' : ''), title: id === 'S' ? '이름이 같은 폴더를 모은 서비스' : D.one ? D.one + '의 vCenter · 폴더' : this.cfg().flat ? 'vCenter › 폴더' : '법인 › vCenter › 폴더',
+      hasTw: true, noTw: false, open: !!S.open[id], shut: !S.open[id], twl: name + (S.open[id] ? ' 접기' : ' 펴기'), sq: false, color: '', iFolder: false, iNet: false, iLayers: icon === 'layers', iCorp: icon === 'corp', iNetH: icon === 'net',
       name, warn: '', co: '', ctx, pill: '', part: false, dash: false, pick: () => this.pick(id), toggle: () => this.toggle(id) });
     head('S', '서비스별', D.nSvc + '개', 'layers');
     if (S.open.S) for (const id of D.kids.get('S') || []) { const n = D.nodes.get(id); out.push(this.row(n, 1, false)); }
-    head('C', '법인별', D.one ? D.one : D.nCorp + '곳', 'corp');
+    if (this.cfg().flat) head('C', 'vCenter별', D.nCorp + '곳', 'net'); else head('C', '법인별', D.one ? D.one : D.nCorp + '곳', 'corp');
     if (S.open.C) { const walk = (p, d) => { for (const id of D.kids.get(p) || []) { const n = D.nodes.get(id); const k = (D.kids.get(id) || []).length; out.push(this.row(n, d, k > 0)); if (k && S.open[id]) walk(id, d + 1); } }; walk('C', 1); }
     return out;
   }
@@ -42,8 +42,8 @@ class Component extends DCLogic {
     const gs = []; for (let i = 0; i < d; i++) gs.push({ c: i === 0 ? 'g0' : 'g' });
     return { id: n.id, lcls: '', gs, cls: (corp ? 'cpr' : svc ? 'sv' : '') + (sel ? ' sel' : ''), title: n.vcn ? n.n + ' · ' + n.vcn : n.n,
       hasTw: hasKids, noTw: !hasKids && !svc, open: hasKids && !!S.open[n.id], shut: hasKids && !S.open[n.id], twl: n.n + (S.open[n.id] ? ' 접기' : ' 펴기'),
-      sq: corp || svc, color: n.color || '#64748b', iFolder: n.kind === 'fo', iNet: n.kind === 'vc', iLayers: false, iCorp: false,
-      name: n.n, warn: n.warn, co: svc && n.places ? '법인 ' + n.places : '', ctx: '', pill: n.off || n.part ? '' : this.int(c), part: !n.off && n.part ? this.int(c) : '', dash: n.off,
+      sq: corp || svc, color: n.color || '#64748b', iFolder: n.kind === 'fo', iNet: n.kind === 'vc', iLayers: false, iCorp: false, iNetH: false,
+      name: n.n, warn: n.warn, co: svc && n.places ? (this.cfg().flat ? 'vCenter ' : '법인 ') + n.places : '', ctx: '', pill: n.off || n.part ? '' : this.int(c), part: !n.off && n.part ? this.int(c) : '', dash: n.off,
       pick: () => this.pick(n.id), toggle: () => this.toggle(n.id) };
   }
 
