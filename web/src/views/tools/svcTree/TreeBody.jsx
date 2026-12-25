@@ -63,12 +63,14 @@ export const WATCH0 = Object.freeze({ on: false, want: false, gen: undefined, tr
  *   사람이 고르면(keep · scope 가 바뀐다 · 목록이 새로 그려진다) on 을 지운 뒤 이 판정을 낸다 — 고른 줄 맞춤은 keep 효과의 일이다(늘 맞춘다).
  *   ★ want = **갚지 못한 맞춤**: keep 효과가 돌 때 그 줄이 아직 목록에 없었다(닫힌 위 줄 밑 — 한 법인만 보다 '전체 법인' 으로 · 설정 · 찾기에서 돌아옴). 길이 펴져(trail 이 바뀐다) 그 줄이 나타난 그리기에서 갚는다.
  *     이것이 없으면 맞출 곳이 하나도 없다: keep 효과는 줄이 없어 그냥 끝나고, 길 펴기는 같은 줄이라 맞춤을 요청하지 않고(pathPlan.show), 보고 있던 것도 아니다(6차 점검 — 고른 줄이 화면 밖에 남았다).
- *     길을 펴서가 아니라 사람이 펴서(또는 자료만으로) 나타난 것이면 갚지 않고 지운다 — 편 사람은 편 줄을 보려는 것이다. 줄이 없는 동안에는 그대로 둔다.
+ *     길을 펴서가 아니라 사람이 펴서(또는 자료만으로) 나타난 것이면 갚지 않고 지운다 — 편 사람은 편 줄을 보려는 것이다.
+ *     want = { gen } — **그때의 자료에서만 유효하다**: 줄이 없는 채 자료가 바뀌면 지운다. 갚을 길 펴기는 사람이 조작한 바로 뒤(같은 자료)에 온다 — 사람이 접어 둔 위 줄 밑이라 펴지지 않은 빚이 남아 있다가,
+ *     한참 뒤 다른 사람이 폴더를 옮겨(새 위 줄 → 장부가 바뀐다) 딴 데를 보던 사람을 끌어가면 안 된다(7차 점검). 같은 자료 안에서는 그대로 둔다(큰 목록의 보이는 구간 재기가 사이에 끼어 다시 그려도).
  */
 export function watchStep(w, { there, seen, gen, trail }) {
   const byTrail = w.trail !== trail; const byGen = w.gen !== gen;
-  const show = !!there && !seen && ((w.want && byTrail) || (w.on && (byTrail || (byGen && w.there))));
-  return { show, next: { on: there ? show || !!seen : byTrail || byGen || !w.there ? w.on : false, want: there ? false : !!w.want, gen, trail, there: !!there } };
+  const show = !!there && !seen && ((!!w.want && byTrail) || (w.on && (byTrail || (byGen && w.there))));
+  return { show, next: { on: there ? show || !!seen : byTrail || byGen || !w.there ? w.on : false, want: !there && w.want && w.want.gen === gen ? w.want : false, gen, trail, there: !!there } };
 }
 /**
  * 스크롤하는 목록 — items 의 줄마다 heights 의 높이. at = 고른 줄의 순번(없으면 -1) · keep 이 바뀌면 그 줄이 보이게 맞춘다(칸 안에서만 — 쪽은 움직이지 않는다 · 고른 것이 머리면 그 묶음이 보이게) · scope 가 바뀌면 다른 목록이라 맨 위부터.
@@ -85,14 +87,14 @@ function List({ items, heights, at, keep, scope, label, step, empty, render, pin
     const next = { top: el.scrollTop, h: el.clientHeight }; setWin((w) => (Math.abs(w.top - next.top) < HEIGHT.row * 4 && w.h === next.h ? w : next));
   }, [big]);
   useEffect(() => { const el = ref.current; if (!el || typeof ResizeObserver === 'undefined') return undefined; const ro = new ResizeObserver(measure); ro.observe(el); return () => ro.disconnect(); }, [measure]);
-  const now = useRef(null); now.current = { at, items, tops, heights, under, pins, jump }; const was = useRef(scope); const jumped = useRef(jump?.n);
+  const now = useRef(null); now.current = { at, items, tops, heights, under, pins, jump, gen }; const was = useRef(scope); const jumped = useRef(jump?.n);
   // 누르는 순간의 자리 — 묶음을 접으면 목록이 줄어 scrollTop 이 먼저 잘리므로, 보던 줄을 지키려면 누르기 전의 것을 적어 둔다(키보드로 누른 것도 click 으로 온다)
   const before = useRef(null); const onPress = useCallback(() => { const el = ref.current; const n = now.current; if (el) before.current = { items: n.items, tops: n.tops, heights: n.heights, top: el.scrollTop }; }, []);
   // 고른 줄의 자리와 지금 온전히 보이는가 — 줄이 목록에 없거나 붙는 머리면 null
   const watch = useRef(WATCH0); const rowAt = useCallback(() => { const el = ref.current; const n = now.current; if (!el || n.at < 0) return null; const hid = n.under ? n.under(n.at) : FREE; if (!hid) return null; const y = n.tops[n.at] + PAD; return { y, seen: rowSeen({ y, b: y + n.heights[n.at], top: el.scrollTop, h: el.clientHeight, hid }) }; }, []);
   useLayoutEffect(() => {
-    // 사람이 골랐다(또는 범위를 바꿨다 · 목록이 새로 그려졌다) — 앞의 줄을 보고 있었는지는 이제 뜻이 없다(아래 watchStep 이 새로 정한다). 그 줄이 아직 목록에 없으면 맞춤을 갚지 못한 것으로 적어 둔다(want)
-    watch.current = { ...watch.current, on: false, want: now.current.at < 0 };
+    // 사람이 골랐다(또는 범위를 바꿨다 · 목록이 새로 그려졌다) — 앞의 줄을 보고 있었는지는 이제 뜻이 없다(아래 watchStep 이 새로 정한다). 그 줄이 아직 목록에 없으면 맞춤을 갚지 못한 것으로 적어 둔다(want — 지금의 자료에서만 유효하다)
+    watch.current = { ...watch.current, on: false, want: now.current.at < 0 ? { gen: now.current.gen } : false };
     const el = ref.current; if (!el) return; if (was.current !== scope) { was.current = scope; el.scrollTop = 0; } const n = now.current; if (n.at < 0) return;
     const hid = n.under ? n.under(n.at) : FREE;
     if (!hid) {   // 고른 것이 붙는 머리다 — 머리는 늘 보이지만, 펴 있는 그 묶음의 줄이 하나도 안 보이면 묶음으로(② 와 같은 규칙). 좁은 화면에서는 머리를 누르면 칸이 닫혀 jump 를 쓸 목록이 없다 — 다시 열 때 여기서 맞춘다

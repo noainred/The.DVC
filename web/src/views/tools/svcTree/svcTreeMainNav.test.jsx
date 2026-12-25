@@ -332,13 +332,20 @@ describe('ref 대역 — 스크롤 계산이 화면에 이어져 있다(머리�
     click(r, '법인 고르기: KR 법인'); await flush(); expect(picked(r), '그 법인만 — 법인 줄이 없어 보인다').toEqual(['K11']); click(r, '법인 고르기: 전체'); await flush(); expect(picked(r), '접어 둔 법인 줄은 그대로').toEqual([]); expect(ls.scrollTop).toBe(0);
     await arrow(r, 'KR 법인 펴기'); expect(picked(r)).toEqual(['K11']); expect(ls.scrollTop, '사람이 폈다 — 그 자리 그대로').toBe(0); await feed(got('2')); expect(ls.scrollTop, '자료가 다시 와도(보고 있지 않았다)').toBe(0);
   });
+  it('접어 둔 위 줄 밑의 못 맞춘 것은 한참 뒤 폴더가 옮겨져 나타나도 갚지 않는다 — 딴 데를 보던 사람을 끌어가지 않는다(7차 점검: 빚이 줄이 없는 동안 계속 남아 새 위 줄이 생기는 날 갚았다)', async () => {
+    const moved = (rev) => { const d = tall(); return { ...d, rev, vcs: [{ ...d.vcs[0], rows: d.vcs[0].rows.map((x) => (x.k === 'f:2' ? { ...x, p: 'f:4' } : x)) }, d.vcs[1], d.vcs[2]] }; };
+    data = tall(); const r = await open(); await arrow(r, 'KR 법인 펴기'); await arrow(r, 'vcenter-kr1 펴기'); await arrow(r, 'Commerce 펴기'); await press(row(r, 'Web')); expect(picked(r)).toEqual(['Web']); await arrow(r, 'Commerce 접기'); expect(picked(r)).toEqual([]);
+    click(r, '법인 고르기: KR 법인'); await flush(); click(r, '법인 고르기: 전체'); await flush(); expect(picked(r), '접어 둔 위 폴더 밑이다 — 못 맞췄다').toEqual([]); expect(ls.scrollTop).toBe(0);
+    await feed(moved('2')); expect(picked(r), '다른 사람이 폴더를 옮겼다 — 새 위 줄을 펴 고른 줄이 보인다(길 펴기)').toEqual(['Web']); expect(yOfRow(r, 'Web'), '맨 위에서는 안 보이는 자리다').toBeGreaterThan(200 - 36); expect(ls.scrollTop, '보던 자리 그대로').toBe(0);
+  });
   it('갚지 못한 맞춤 — 길이 펴져 나타난 그리기에서 한 번만 갚는다 · 줄이 없는 동안에는 잊지 않는다 · 사람이 펴서(자료만으로) 나타난 것은 갚지 않고 지운다(한 트리를 직접 그린다)', async () => {
     const B = await import('./TreeBody.jsx'); const heads = [{ id: 'svc', icon: 'layers', name: '서비스별', side: '', title: '', empty: '' }, { id: 'corp', icon: 'building', name: '법인별', side: '', title: '', empty: '' }]; const open1 = ['corp']; const no = () => {};
     const mk = (n, k) => Array.from({ length: n }, (_, i) => ({ n: { id: `${k}${i}`, n: `${k}${i}`, d: 0 }, st: { vm: 1, bm: 0 }, kids: 0, open: false })); const mine = mk(1, 'me'); const yOf = (n) => 6 + 34 + 2 + 34 + n * 32;
     const el = (rows, gen, trail) => <B.NavTree heads={heads} open={open1} svcs={null} rows={rows} pick="n:me0" view="all" off scope="" keep="n:me0|0" gen={gen} trail={trail} onHead={no} onFold={no} onSvc={no} onSelect={no} onToggle={no} />;
     const start = async () => { const r = H.mount(el(mk(20, 'x'), 1, 't')); roots.push(r); await flush(); expect(ls.scrollTop, '처음 — 고른 줄이 목록에 없다').toBe(0); return r; };
-    let r = await start(); H.update(r, el(mk(20, 'x'), 2, 't')); await flush(); H.update(r, el(mk(20, 'x'), 2, 't')); await flush(); H.update(r, el([...mk(20, 'x'), ...mine], 2, 't2')); await flush(); expect(ls.scrollTop, '그 사이 자료가 다시 오고 다른 것이 그려져도 — 길이 펴져 나타나면 갚는다').toBe(yOf(20) - 100);
-    scrollTo(r, 0); H.update(r, el([...mk(30, 'x'), ...mine], 2, 't3')); await flush(); expect(ls.scrollTop, '갚은 것은 한 번이다 — 딴 데를 보는 중 길이 또 바뀌어도 그대로').toBe(0);
+    let r = await start(); H.update(r, el(mk(20, 'x'), 1, 't')); await flush(); H.update(r, el(mk(20, 'x'), 1, 't')); await flush(); H.update(r, el([...mk(20, 'x'), ...mine], 1, 't2')); await flush(); expect(ls.scrollTop, '그 사이 다른 것이 다시 그려져도 — 길이 펴져 나타나면 갚는다').toBe(yOf(20) - 100);
+    scrollTo(r, 0); H.update(r, el([...mk(30, 'x'), ...mine], 1, 't3')); await flush(); expect(ls.scrollTop, '갚은 것은 한 번이다 — 딴 데를 보는 중 길이 또 바뀌어도 그대로').toBe(0);
+    r = await start(); H.update(r, el(mk(20, 'x'), 2, 't')); await flush(); H.update(r, el([...mk(20, 'x'), ...mine], 2, 't2')); await flush(); expect(ls.scrollTop, '줄이 없는 채 자료가 바뀌었다 — 빚은 그때의 자료에서만 유효하다(뒤늦게 길이 펴져도 갚지 않는다)').toBe(0);
     r = await start(); H.update(r, el([...mk(20, 'x'), ...mine], 1, 't')); await flush(); expect(ls.scrollTop, '사람이 펴서 나타났다').toBe(0); H.update(r, el([...mk(21, 'x'), ...mine], 1, 't2')); await flush(); expect(ls.scrollTop, '지웠다 — 뒤늦게 갚지 않는다').toBe(0);
     r = await start(); H.update(r, el([...mk(20, 'x'), ...mine], 2, 't')); await flush(); expect(ls.scrollTop, '자료만으로 나타났다').toBe(0); H.update(r, el([...mk(21, 'x'), ...mine], 2, 't2')); await flush(); expect(ls.scrollTop).toBe(0);
   });
