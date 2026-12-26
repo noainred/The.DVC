@@ -12,7 +12,7 @@
  * null" 이라서, 소비자가 가장 자주 틀리는 지점이 그것이다(0 으로 읽으면 거짓이 된다).
  */
 
-import { ENDPOINTS, GROUPS, GROUP_BY_KEY } from './allowlist.js';
+import { ENDPOINTS, GROUPS, GROUP_BY_KEY, ACTIONS, actionAllowed } from './allowlist.js';
 
 /** 이 API 가 소비자에게 반드시 알려야 하는 정직성 규약 — 문서 맨 앞에 넣는다. */
 export const CONTRACT_NOTES = Object.freeze([
@@ -56,11 +56,50 @@ function dataSchemaFor(ep) {
   return isList ? { type: 'array', items: obj } : obj;
 }
 
+const WRITE_TAG = '쓰기 동작';
+/** 쓰기 요청의 규약 — 소비자가 틀리면 같은 일이 두 번 일어나는 것부터. */
+export const WRITE_NOTES = Object.freeze([
+  '모든 쓰기 요청에 `Idempotency-Key` 헤더(8~64자)가 필요합니다. 같은 값 · 같은 내용은 24시간 동안 **한 번만** 실행되고 첫 결과가 `meta.replayed: true` 로 다시 옵니다. 내용이 다르면 409 입니다.',
+  '`?dryRun=1` 을 붙이면 실행하지 않고 판정만 줍니다(`wouldDo` — execute · approval · replay · refuse).',
+  '`approval` 동작은 **202 접수**만 됩니다 — 포탈 관리자가 승인해야 실행되고, 24시간 안에 답이 없으면 만료됩니다(실행하지 않음). 상태는 `GET /actions/requests/{id}` 로 봅니다(`resultUnknown: true` 는 실패가 아니라 결과를 아직 모른다는 뜻이고, 늦은 보고가 오면 바뀝니다).',
+  '이슈 등록의 `result.persist` 는 디스크 저장이 아직 확인되지 않았다는 표시입니다(있을 때만 옵니다 — pending · failed). 포탈이 저장을 다시 시도합니다.',
+  '키에 등록된 출처 IP 밖에서 온 쓰기 요청은 403 `source-ip-denied` 입니다.',
+  '500 과 409 `idempotency-unknown` 은 **실행됐을 수 있습니다** — 결과를 확인하기 전에 새 값으로 다시 보내지 마세요.',
+]);
+const jsonErr = (description) => ({ description, content: { 'application/json': { schema: ERROR_SCHEMA } } });
+const WRITE_RESPONSES = Object.freeze({
+  400: jsonErr('본문 · 쿼리 형식 오류(bad-body · bad-query) 또는 Idempotency-Key 없음(idempotency-required).'),
+  401: COMMON_RESPONSES[401],
+  403: jsonErr('출처 IP 밖(source-ip-denied) · 이 키에 없는 동작(action-denied) · 쓰기 범위 밖(write-scope-denied).'),
+  404: jsonErr('대상을 찾을 수 없음(unknown-target) — 없는 대상과 조회 범위 밖을 구분하지 않습니다.'),
+  409: jsonErr('같은 값을 다른 요청에 씀(idempotency-conflict) · 앞선 요청의 결과를 모름(idempotency-unknown) · 승인 대기 중(already-pending) · 이미 도는 중(already-running) · 지금 실행할 수 없음(not-runnable · busy · limit · conflict).'),
+  429: jsonErr('쓰기 분당 상한 초과(rate-limited) 또는 너무 잦은 점검(too-soon). `Retry-After` 초 뒤 재시도.'),
+  503: jsonErr('쓰기 요청 저장소 · 원장을 열 수 없음(unavailable) — 실행하지 않았습니다.'),
+});
+function actionOperation(a) {
+  const id = /\{id\}/.test(a.path);
+  return {
+    summary: a.label, tags: [WRITE_TAG], operationId: a.name.replace(/[^a-zA-Z0-9]+/g, '_'),
+    description: `${a.desc}. ${a.mode === 'approval' ? '접수(202)만 되고 포탈 관리자가 승인해야 실행됩니다.' : '바로 실행합니다(200).'}`,
+    parameters: [
+      ...(id ? [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] : []),
+      { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 64 } },
+      { name: 'dryRun', in: 'query', required: false, description: '1 이면 판정만', schema: { type: 'string', enum: ['1'] } },
+    ],
+    ...(Object.keys(a.body).length ? { requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: [...a.required], properties: Object.fromEntries(Object.entries(a.body).map(([k, d]) => [k, { description: d, ...(k === 'days' ? { type: 'integer', minimum: 1, maximum: 7 } : {}) }])) } } } } } : {}),
+    responses: { [a.mode === 'approval' ? 202 : 200]: { description: a.mode === 'approval' ? '접수 — request.id 로 상태를 봅니다.' : '실행 — result 가 결과입니다.' }, ...WRITE_RESPONSES },
+  };
+}
+const requestOperation = () => ({
+  summary: '승인 요청의 상태', tags: [WRITE_TAG], operationId: 'actions_requests_id', description: '이 키가 보낸 요청만. state: pending · approved · rejected · expired · done · failed. approved 인데 resultUnknown 이 true 면 실행을 보냈지만 결과를 모르는 것입니다(실패가 아닙니다).',
+  parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: '성공' }, 401: COMMON_RESPONSES[401], 404: WRITE_RESPONSES[404], 503: WRITE_RESPONSES[503] },
+});
+
 /**
- * @param {{groups?:string[], baseUrl?:string}} opt
+ * @param {{groups?:string[], baseUrl?:string, key?:object|null}} opt  key — 쓰기 동작 판정용(없으면 쓰기 경로를 싣지 않는다)
  * @returns {object} OpenAPI 3.1 문서
  */
-export function buildOpenApi({ groups = [], baseUrl = '/api/v1' } = {}) {
+export function buildOpenApi({ groups = [], baseUrl = '/api/v1', key = null } = {}) {
   const mine = new Set(groups);
   const visible = ENDPOINTS.filter((e) => mine.has(e.group));
 
@@ -104,17 +143,21 @@ export function buildOpenApi({ groups = [], baseUrl = '/api/v1' } = {}) {
     };
   }
 
+  const acts = key ? ACTIONS.filter((a) => actionAllowed(key, a.key).ok) : [];
+  for (const a of acts) (paths[a.path] ||= {})[a.method.toLowerCase()] = actionOperation(a);
+  if (acts.length) paths['/actions/requests/{id}'] = { get: requestOperation() };
+
   return {
     openapi: '3.1.0',
     info: {
-      title: 'VMware Global Monitoring Portal — 공개 조회 API',
+      title: acts.length ? 'VMware Global Monitoring Portal — 공개 API(조회 · 선언된 쓰기 동작)' : 'VMware Global Monitoring Portal — 공개 조회 API',
       version: '1.0.0',
       description: [
-        '다른 포탈이 이 포탈의 **조회 데이터**를 읽는 API 입니다. 조회 전용이고, 관리자가 키마다',
-        '허용한 분류만 나갑니다(거부 기본값).',
+        `다른 포탈이 이 포탈의 **조회 데이터**를 읽는 API 입니다. 관리자가 키마다 허용한 분류만 나갑니다(거부 기본값).${acts.length ? ' 이 키는 아래 쓰기 동작도 할 수 있습니다.' : ' 이 키는 조회 전용입니다.'}`,
         '',
         '## 반드시 알아야 하는 것',
         ...CONTRACT_NOTES.map((n) => `- ${n}`),
+        ...(acts.length ? ['', '## 쓰기', ...WRITE_NOTES.map((n) => `- ${n}`)] : []),
         '',
         '## 인증',
         '`X-Api-Key: dvcapi_...` 헤더를 넣으세요. `Authorization: Bearer dvcapi_...` 도 됩니다.',
@@ -122,7 +165,7 @@ export function buildOpenApi({ groups = [], baseUrl = '/api/v1' } = {}) {
       ].join('\n'),
     },
     servers: [{ url: baseUrl }],
-    tags: GROUPS.filter((g) => mine.has(g.key)).map((g) => ({ name: g.label, description: g.desc })),
+    tags: [...GROUPS.filter((g) => mine.has(g.key)).map((g) => ({ name: g.label, description: g.desc })), ...(acts.length ? [{ name: WRITE_TAG, description: '값을 바꾸는 요청 — 키마다 고른 동작만.' }] : [])],
     components: {
       securitySchemes: {
         ApiKeyHeader: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },

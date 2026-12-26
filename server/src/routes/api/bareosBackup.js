@@ -19,7 +19,7 @@ import {
   CORRUPT_CONFIRM_CODE,   // 화면 반증 7회차 S7-1 — 손상 설정 위 저장은 명시 확정만
 } from '../../bareos/settings.js';
 import {
-  listJobs, jobDigests, getJob, patchJob, deleteJob, markPending, addRestore, registryLoadError, jobVmIds, MAX_JOBS, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, clearPending, applyRunRow, applyRestoreRow, registryRev, inBatch, markCancelReq, runUnknownHeld, RUN_UNKNOWN_HOLD_MS,
+  listJobs, jobDigests, getJob, patchJob, deleteJob, addRestore, registryLoadError, jobVmIds, MAX_JOBS, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, clearPending, applyRunRow, applyRestoreRow, registryRev, inBatch, markCancelReq,
 } from '../../bareos/registry.js';
 import { cancelInfo, cancelGate, CANCEL_WAIT_MS } from '../../bareos/cancelState.js';
 import { parseBanner } from '../../bareos/director.js';
@@ -29,7 +29,7 @@ import {
   onDirector, relayToEdge, isDemoActive, effectiveSettings, eligibility, createBackupTarget, createBackupTargets, bareosAuthGuard, clearAuthStopIfSame, isEdgeNode, settingsUnreadableError,
 } from '../../bareos/service.js';
 import { pendingView, relayLimits, RESTORES_DEADLINE_MS, LOGS_DEADLINE_MS } from '../../bareos/edgeOps.js';
-import { lateRunJob, lateRestores, lateRestoreOne } from '../../bareos/lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번)
+import { lateRestores, lateRestoreOne } from '../../bareos/lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번)
 import { LOGS_MAX } from '../../bareos/ops.js';
 import { compareFirstErrors } from '../../bareos/logFirstError.js';
 import { noteSetupStart, noteSetupEnd, noteRestoreBatchStart, noteRestoreBatchEnd } from '../../bareos/inflight.js';
@@ -50,7 +50,7 @@ import { osFields } from '../../inventory/osKind.js';
 import { vmGpuMark } from '../../gpu/vgpuProfile.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
-import { normLevel } from '../../bareos/names.js';
+import { bareosErrReply, modeMismatch, startBackupNow } from '../../bareos/runNow.js';   // '지금 실행' 코어 · 오류 표
 import { authStopView } from '../../util/authGuard.js';
 import { isDemoGuest, isAdminDetailUser, demoAccountView, demoMailTextView } from '../../auth/demoGuest.js';
 import { bareosSetupOtpRequired } from '../../security/securitySettings.js';
@@ -124,13 +124,7 @@ export const orphanOf = (job) => !job.demo && !isDemoActive() && !settingsUnread
 
 /** 오류 → HTTP 상태(사람이 읽는 사유는 그대로). v2.830: 백업 그룹 라우트(bareosGroups.js)도 같은 표를 쓴다. */
 export function sendBareosErr(res, e) { return sendErr(res, e); }
-function sendErr(res, e) {
-  const code = e?.code || '';
-  if (code === 'demo-only') return res.status(403).json({ ok: false, code, demoGuest: true, reason: String(e?.message || e) });
-  const status = code === 'invalid' ? 400 : code === 'not-found' ? 404 : code === 'not-configured' || code === 'busy' || code === 'conflict' || code === 'edge-relay' ? 409 : code === 'unavailable' || code === 'not-sent' || code === 'settings-unreadable' ? 503 : code === 'unknown' ? 504
-    : ['auth', 'pam', 'tls', 'connect', 'blocked', 'timeout', 'protocol', 'closed', 'too-large', 'jsonrpc', 'auth-stopped'].includes(code) ? 502 : 500;
-  res.status(status).json({ ok: false, code: code || 'error', reason: String(e?.message || e).slice(0, 600) });
-}
+function sendErr(res, e) { const r = bareosErrReply(e); res.status(r.status).json(r.body); }   // 표는 bareos/runNow.js 하나
 
 // v2.842: 본인 OTP 재확인을 설정으로 끈 채 실행한 자동 설정 쓰기 단계는 감사에 그 사실을 붙인다(setupGate 가 req.bareosOtpOff 를 단다).
 //   반증 F5: 앞에 붙인다 — 감사 detail 은 1000자에서 잘리고(auditClip) 엣지 회신의 파일 목록은 길 수 있다
@@ -344,15 +338,6 @@ function jobFor(req, res, { write = true } = {}) {
   return job;
 }
 
-/**
- * v2.822(검토 I8 — 확인): 데모 대상(demo:true)은 데모 Director 에만, 실제 대상은 실제 Director 에만 있다 — 섞어 보내지 않는다.
- */
-function modeMismatch(job) {
-  const demo = isDemoActive();
-  if (job.demo && !demo) return '데모 대상입니다 — 실제 Director 에는 이 잡이 없습니다(지우기만 할 수 있습니다).';
-  if (!job.demo && demo) return '실제 Director 의 대상입니다 — 지금은 데모 Director 를 쓰는 중이라 실행할 수 없습니다.';
-  return '';
-}
 
 /** Director 마다 한 번에 하나(연결 시험 · 자동 설정) — 다른 법인 Director 의 작업은 막지 않는다. */
 const _testBusy = new Set();
@@ -1018,28 +1003,10 @@ api.post('/tools/bareos-backup/jobs/bulk', adminOnly, textFields('vcenterId'), a
 /** 지금 실행 — body { level? }. 같은 대상이 실행 중이면 409. */
 api.post('/tools/bareos-backup/jobs/:id/run', adminOnly, async (req, res) => {
   const found = jobFor(req, res); if (!found) return;
-  await oneAtATime(found, res, () => runRoute(req, res, getJob(found.id) || found));
+  // 판정 · 실행 · 감사는 bareos/runNow.js 하나(연동 키 승인 실행과 같은 함수)
+  const r = await startBackupNow(found, { level: req.body?.level, by: req.user?.username, ip: req.ip || '' });
+  res.status(r.status).json(r.body);
 });
-async function runRoute(req, res, job) {
-  const mm = modeMismatch(job); if (mm) return res.status(409).json({ ok: false, reason: mm });
-  if (job.pending?.jobid) return res.status(409).json({ ok: false, reason: `이미 실행 중입니다(jobid ${job.pending.jobid}).` });
-  if (runUnknownHeld(job)) return res.status(409).json({ ok: false, code: 'held', reason: `직전 실행 요청의 결과를 모릅니다(Director 가 받았을 수 있습니다) — 같은 백업이 두 번 돌지 않게 ${Math.round(RUN_UNKNOWN_HOLD_MS / 60_000)}분 동안 다시 보내지 않습니다. Director 에서 실행 여부를 확인하세요(실행이 원장에 보이면 먼저 풀립니다).` });
-  if (!job.enabled) return res.status(409).json({ ok: false, reason: '비활성 대상입니다 — 먼저 활성화하세요.' });
-  const level = normLevel(req.body?.level || job.level);
-  try {
-    // v2.938(제안 6번): 엣지 대행이 시한으로 '결과 모름' 이 된 뒤 회신이 늦게 오면 그 jobid 를 원장에 넣는다(lateReplies.js)
-    const jobid = await onDirector(jobDir(job), 'runJob', { job: job.bareosJob, level }, { onLate: lateRunJob(job.id, { level, by: req.user?.username, trigger: 'manual' }) });
-    markPending(job.id, { jobid, level, by: req.user?.username, trigger: 'manual' });
-    audit(req, 'Bareos 백업 실행', `${job.vcenterId}/${job.vmName}`, `jobid ${jobid} · ${level}`);
-    res.status(202).json({ ok: true, jobid });
-  } catch (e) {
-    // 전체 점검 3회차(B-3): 보낸 뒤 끊김 · 엣지 대행 결과 모름은 '실패' 가 아니다 — 원장에 결과 모름 표지(시한부 재요청 막기)를 남기고 504
-    const unknown = !!e?.unknown || e?.code === 'unknown';
-    patchJob(job.id, { lastError: { at: Date.now(), message: String(e?.message || e).slice(0, 300), ...(unknown ? { unknown: true } : {}) } });
-    audit(req, 'Bareos 백업 실행', `${job.vcenterId}/${job.vmName}`, `${unknown ? '결과 모름' : '실패'} — ${String(e?.message || e).slice(0, 160)}`);
-    sendErr(res, unknown ? Object.assign(new Error(String(e?.message || e)), { code: 'unknown' }) : e);
-  }
-}
 
 /** 실행 중 취소 — 포탈이 시작한 실행(pending) 또는 그 대상의 실행 중 jobid(body.jobid — 잡 이름이 맞을 때만). */
 api.post('/tools/bareos-backup/jobs/:id/cancel', adminOnly, async (req, res) => {

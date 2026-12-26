@@ -9,7 +9,7 @@ import { vmSumsOf, vmAllocOf, newVmSum, vmSumAdd } from '../../vcenter/vmSums.js
 import { clusterCountOf } from '../../clustercfg/analyze.js'; // v2.743 LEFT-07 — 클러스터 개수(묶음 키)
 const pctOrNullR = (u, t) => (t > 0 ? Math.round((u / t) * 100) : null);
 import { browseDatastore, onDemandErrorFields } from '../../vcenter/dsBrowse.js';
-import { listMutes, addMute, removeMute, muteCreateIssue, muteDeleteIssue, visibleMutes } from '../../alarm-mutes.js';
+import { listMutes, addMute, removeMute, muteCreateIssue, muteDeleteIssue, visibleMutes, muteViews } from '../../alarm-mutes.js';
 import { auditMiddleware } from '../../audit.js'; // v2.478(감사 S15): 알람 음소거는 무기록이었다
 import { recordToolUse, getTopTools } from '../../tool-usage.js';
 import { memoJson, applyFilters, sortBy, scopeKey, osFamily, vcenterPickOf, vcenterPickKey } from './shared.js';
@@ -745,7 +745,7 @@ api.get('/alarms', invAlarms, (req, res) => memoJson(req, res, 'inv:alarms', (sn
 // requirePerm 으로 치환되며 다시 열린 회귀다 — server/CLAUDE.md '상태변경 라우트 RBAC' 불변조건.
 // 역할 게이트 + 쓰기 범위(muteCreateIssue/muteDeleteIssue)를 함께 건다.
 api.get('/alarm-mutes', invAlarms, (req, res) => {
-  res.json({ mutes: visibleMutes(listMutes(), writeScopedVcenterIds(req.user, store.get())) });
+  res.json({ mutes: muteViews(visibleMutes(listMutes(), writeScopedVcenterIds(req.user, store.get())), isAdminReq(req)) });
 });
 api.post('/alarm-mutes', requireRole('admin', 'operator'), requirePerm('inv.alarms'), auditMiddleware, (req, res) => {
   const body = req.body || {};

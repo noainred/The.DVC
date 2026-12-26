@@ -544,30 +544,49 @@ export function reconcileSecretsPolicyText(backupText, currentText) {
  *   다시 'ok' 로 통과했다(전 함대 조회 자격증명 — 엣지 토큰 reconcileAgentTokensText · users.json tokenVersion 과 같은 종류).
  *   규칙: 키마다 백업 판본을 쓰되 ① 지금 파일에서 폐기된 키는 폐기 그대로(revokedAt · revokedBy) ② 지금 파일에 없는 키(= 백업 이후 폐기하고 지운 키 —
  *   산 키는 지울 수 없다, publicapi/keys.js deleteApiKey)는 되살리지 않는다 ③ 백업 이후 발급한 키(지금에만 있음)는 남긴다.
- *   지금 파일이 없거나 깨졌으면(새 서버 재해 복구) 백업 그대로. 읽기 오류면 reconcileForApply 가 던진다(이 파일만 적용하지 않는다).
- * @returns {{ text:string, keptRevoked:number, dropped:number, currentUnreadable:boolean }}
+ *   ④ **쓰기 축은 복원으로 켜지거나 넓어지지 않는다** — 쓰기를 켜거나 늘리는 저장은 본인 OTP 를 묻는데 복원은 묻지 않는다(장비 신뢰 · 장비 조작 스위치와 같은 규칙).
+ *     지금 쓰기가 켜진 키는 쓰기 칸 · 조회 범위 · 만료를 지금 값으로, 꺼진 키는 꺼진 그대로 둔다. 지금 파일이 없거나 깨졌으면 백업 키의 쓰기 칸을 비운다(조회는 그대로 — 다시 켜려면 OTP).
+ *   지금 파일이 없거나 깨졌으면(새 서버 재해 복구) 조회 축은 백업 그대로. 읽기 오류면 reconcileForApply 가 던진다(이 파일만 적용하지 않는다).
+ * @returns {{ text:string, keptRevoked:number, dropped:number, currentUnreadable:boolean, writeStripped:number, writeKept:number }}  writeStripped — 백업에서 켜져 있던 쓰기를 끈 키 수
  */
+const API_KEY_WRITE_FIELDS = ['writeActions', 'writeVcenters', 'writeRpm', 'sourceIps'];
+const apiKeyWriteOn = (k) => Array.isArray(k?.writeActions) && k.writeActions.length > 0;
+function withWriteOf(k, now) {
+  const out = { ...k };
+  for (const f of API_KEY_WRITE_FIELDS) delete out[f];
+  if (!apiKeyWriteOn(now)) return out;
+  for (const f of [...API_KEY_WRITE_FIELDS, 'vcenters', 'expiresAt']) { if (now[f] === undefined) delete out[f]; else out[f] = now[f]; }
+  return out;
+}
 export function reconcileApiKeysText(backupText, currentText) {
   const b = parseJson(backupText);
-  if (!b || !Array.isArray(b.keys)) return { text: String(backupText), keptRevoked: 0, dropped: 0, currentUnreadable: false };
+  if (!b || !Array.isArray(b.keys)) return { text: String(backupText), keptRevoked: 0, dropped: 0, currentUnreadable: false, writeStripped: 0, writeKept: 0 };
   const cur = parseJson(currentText);
   const curList = Array.isArray(cur?.keys) ? cur.keys.filter((k) => k && typeof k === 'object' && k.id != null) : null;
-  if (!curList) return { text: String(backupText), keptRevoked: 0, dropped: 0, currentUnreadable: true };
+  if (!curList) {
+    const on = b.keys.filter(apiKeyWriteOn).length;
+    return { text: on ? JSON.stringify({ ...b, keys: b.keys.map((k) => (apiKeyWriteOn(k) ? withWriteOf(k, null) : k)) }, null, 2) : String(backupText), keptRevoked: 0, dropped: 0, currentUnreadable: true, writeStripped: on, writeKept: 0 };
+  }
   const curById = new Map(curList.map((k) => [String(k.id), k]));
   const seen = new Set();
   const keys = [];
-  let keptRevoked = 0; let dropped = 0;
-  for (const k of b.keys) {
-    if (!k || typeof k !== 'object' || k.id == null) continue;
-    const id = String(k.id);
+  let keptRevoked = 0; let dropped = 0; let writeStripped = 0; let writeKept = 0;
+  for (const bk of b.keys) {
+    if (!bk || typeof bk !== 'object' || bk.id == null) continue;
+    const id = String(bk.id);
     const now = curById.get(id);
     if (!now) { dropped += 1; continue; }
+    if (seen.has(id)) continue;   // 같은 id 는 한 번 — 둘째 줄이 지금 키의 쓰기를 한 번 더 물려받지 않게
     seen.add(id);
+    // 키의 비밀(해시 · 지문)은 언제나 지금 값 — id 는 그대로인데 해시가 다른 백업(조작된 파일)이 지금 키의 권한을 다른 평문에 주지 않게
+    const own = { ...bk, ...(now.hash != null ? { hash: now.hash } : {}), ...(now.fp != null ? { fp: now.fp } : {}) };
+    const k = apiKeyWriteOn(bk) || apiKeyWriteOn(now) ? withWriteOf(own, now) : own;
+    if (apiKeyWriteOn(now)) writeKept += 1; else if (apiKeyWriteOn(bk)) writeStripped += 1;
     if (now.revokedAt && !k.revokedAt) { keys.push({ ...k, revokedAt: now.revokedAt, revokedBy: now.revokedBy || '' }); keptRevoked += 1; }
     else keys.push(k);
   }
   for (const k of curList) if (!seen.has(String(k.id))) keys.push(k);
-  return { text: JSON.stringify({ ...b, keys }, null, 2), keptRevoked, dropped, currentUnreadable: false };
+  return { text: JSON.stringify({ ...b, keys }, null, 2), keptRevoked, dropped, currentUnreadable: false, writeStripped, writeKept };
 }
 
 /**
@@ -754,8 +773,11 @@ export function reconcileForApply(name, content, configDir) {
       cur = null;
     }
     const r = reconcileApiKeysText(content, cur);
-    const out = { content: r.text, info: { apiKeysKeptRevoked: r.keptRevoked, apiKeysDropped: r.dropped } };
-    if (r.keptRevoked || r.dropped) out.warning = { file: name, reason: `백업 이후 폐기한 연동 키 ${r.keptRevoked}개는 폐기 그대로 두고, 폐기하고 지운 키 ${r.dropped}개는 되살리지 않았습니다 — 복원은 키 폐기를 되돌리지 않습니다(필요하면 새로 발급하세요).` };
+    const out = { content: r.text, info: { apiKeysKeptRevoked: r.keptRevoked, apiKeysDropped: r.dropped, apiKeysWriteStripped: r.writeStripped } };
+    const parts = [];
+    if (r.keptRevoked || r.dropped) parts.push(`백업 이후 폐기한 연동 키 ${r.keptRevoked}개는 폐기 그대로 두고, 폐기하고 지운 키 ${r.dropped}개는 되살리지 않았습니다 — 복원은 키 폐기를 되돌리지 않습니다(필요하면 새로 발급하세요).`);
+    if (r.writeStripped) parts.push(`연동 키 ${r.writeStripped}개의 쓰기 동작은 꺼진 채로 되돌렸습니다 — 쓰기를 켜는 저장은 본인 OTP 를 묻지만 복원은 묻지 않습니다(설정 › 연동 키에서 다시 켜세요).`);
+    if (parts.length) out.warning = { file: name, reason: parts.join(' ') };
     return out;
   }
   if (name === 'auth.json') {   // 88회차 F6

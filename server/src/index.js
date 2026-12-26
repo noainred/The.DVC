@@ -119,6 +119,7 @@ import { closeCsvLog, closeCsvLogAsync } from './svcmon/csvlog.js';
 import { flushStore as flushSvcmonStore } from './svcmon/store.js';
 import { closePool as closeSvcmonPool } from './svcmon/pool.js';
 import { startPingMonitor, stopPingMonitor } from './ping/monitor.js';
+import { startActionWatch } from './publicapi/actionRun.js';
 import { startLoginMonitor } from './security/loginMonitor.js';
 import { startGuestScanScheduler } from './security/guestScanScheduler.js';
 import { startOssecScheduler } from './ossec/runner.js';   // v3.78 OS 보안 점검 주기(기본 꺼짐 — 보안 서비스의 설정을 5분마다 본다)
@@ -706,6 +707,7 @@ const stagger = [
   startIdracPoller, startIdracScanPoller, startNsxPoller, startAlertEngine, startMetricsSampler, startGpuGuestPoller, startPhysicalGpuPoller,
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
   startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
+  startActionWatch, // 공개 API 쓰기 — 승인된 실행의 결과 따라가기 · 만료 · 정리(1분 틱)
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
   startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush, startIdracRangePush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.

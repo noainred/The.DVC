@@ -124,7 +124,7 @@ const SUB = [
   { k: 'session-security', label: '세션 보안', C: SessionSecurity, group: 'security', desc: '세션 만료 · 단일 세션 강제 · 로그인 실패 잠금 · 로그인 방식(OTP) · 설정 소유자를 정합니다.' },
   { k: 'secrets', label: '자격증명 저장 방식', C: SecretsSettings, group: 'security', desc: '장비 비밀번호를 평문으로 둘지 암호화(봉인)할지 정하고 전환을 실행합니다.' },
   // 외부 포탈이 상시 조회하는 자격증명이라 '자격증명 저장 방식' 과 같은 묶음(보안)에 둔다.
-  { k: 'api-keys', label: '연동 키(외부 포탈 조회 API)', C: ApiKeys, group: 'security', desc: '다른 포탈이 이 포탈의 데이터를 읽는 전용 API 키를 발급 · 폐기합니다 — 분류 · vCenter 범위 · 만료.' },
+  { k: 'api-keys', label: '연동 키(외부 포탈 API)', C: ApiKeys, group: 'security', desc: '다른 포탈이 이 포탈의 데이터를 읽는 전용 API 키를 발급 · 폐기합니다 — 분류 · vCenter 범위 · 만료 · 쓰기 동작과 승인 대기.' },
   { k: 'anomaly', label: '이상동작 탐지', C: AnomalyDetection, group: 'security', desc: '사용량 · 이벤트의 이상 패턴을 찾을 임계와 대상 vCenter 를 정합니다.' },
   { k: 'host-access', label: '호스트 접근 제어', C: HostAccessSettings, group: 'security', desc: '포탈 서버에 누가 들어올 수 있는지 — SSH 허용 목록 · 웹 포트 · OS 방화벽을 포탈에서 통제합니다.' },
   { k: 'peer-trust', label: '장비 신뢰(SSH 호스트키·TLS 인증서)', C: PeerTrustSettings, group: 'security', desc: '장비에 접속할 때 받은 SSH 호스트키 · TLS 인증서 지문을 승인 · 거부합니다.' },

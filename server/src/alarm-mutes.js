@@ -3,12 +3,16 @@
  * entity type + a message template (digits normalized to '#') so e.g. clicking
  * "Datastore usage at 97%" mutes all "Datastore usage at NN%". Optionally scoped
  * to one vCenter. Stored in CONFIG_DIR/alarm-mutes.json.
+ *
+ * 연동 키(공개 API 쓰기 — publicapi/actionRun.js)가 건 규칙은 `until`(기한 — 지나면 스스로 풀린다)과 `keyId` · `by` 를 갖고 **따로 된 줄**이다:
+ *   사람이 건 같은 규칙과 합치지 않는다 — 합치면 키의 1일짜리 요청이 사람이 건 기한 없는 규칙을 끝내거나, 사람이 푼 규칙이 키의 것까지 지웠다.
  */
 
 import fs from 'node:fs';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from './util/atomicWrite.js';
 import { makeJsonFileReader } from './util/jsonFileRead.js';   // 103회차 F13: 읽기 오류 ≠ 손상
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { config } from './config.js';
 
 const FILE = path.join(config.configDir, 'alarm-mutes.json');
@@ -80,6 +84,31 @@ export function addMute(body) {
   return { ok: true, mute };
 }
 
+/** 키 하나가 동시에 걸어 둘 수 있는 규칙 수 — 규칙은 매 수집마다 전 알람과 대조되고 파일을 통째로 쓴다. */
+export const KEY_MUTE_MAX = 200;
+const DAY = 86_400_000;
+const alive = (m, now = Date.now()) => m.until == null || now < m.until;
+
+/**
+ * 연동 키가 거는 기한 있는 규칙. 같은 키가 같은 규칙을 다시 걸면 기한만 새로 잡는다.
+ * @param {{entityType:string, message:string, vcenterId:string, days:number, keyId:string, by:string}} m  vcenterId '' = 전 vCenter(호출부가 자격을 판정했다)
+ * @returns {{ok:boolean, mute?:object, renewed?:boolean, status?:number, code?:string, reason?:string}}
+ */
+export function addKeyMute({ entityType, message, vcenterId, days, keyId, by, dryRun = false }, now = Date.now()) {
+  const list = loadMutes();
+  if (_readErr) return refusal();
+  const template = alarmTemplate(message);
+  const id = `mute_${createHash('sha256').update(JSON.stringify([keyId, entityType, template, vcenterId])).digest('hex').slice(0, 24)}`;
+  const next = list.filter((m) => alive(m, now) && m.id !== id);
+  const renewed = list.some((m) => m.id === id && alive(m, now));
+  if (next.filter((m) => m.keyId === keyId).length >= KEY_MUTE_MAX) return { ok: false, status: 409, code: 'limit', reason: `이 키가 걸어 둔 음소거가 ${KEY_MUTE_MAX}개입니다 — 쓰지 않는 것을 풀어야 더 걸 수 있습니다.` };
+  const mute = { id, entityType, template, sample: message, vcenterId, createdAt: now, until: now + days * DAY, keyId, by };
+  if (dryRun) return { ok: true, mute, renewed };
+  next.push(mute);
+  save(next);
+  return { ok: true, mute, renewed };
+}
+
 export function removeMute(id) {
   const list = loadMutes();
   if (_readErr) return refusal();   // 103회차 F13
@@ -89,8 +118,9 @@ export function removeMute(id) {
   return { ok: true };
 }
 
-export function listMutes() {
-  return loadMutes();
+/** 지금 살아 있는 규칙(기한이 지난 것은 없는 것이다 — 파일에서는 다음 저장 때 빠진다). */
+export function listMutes(now = Date.now()) {
+  return loadMutes().filter((m) => alive(m, now));
 }
 
 /* ── 범위(scope) 판정 — 순수. 라우트가 auth/scope.js 의 Set(제한 없으면 null)을 넘긴다. ──
@@ -126,8 +156,15 @@ export function visibleMutes(mutes = [], allowed = null) {
   return mutes.filter((m) => !m.vcenterId || allowed.has(m.vcenterId));
 }
 
+/**
+ * 응답 모양 — 연동 키의 내부 id 는 싣지 않고(화면은 '키가 걸었는가' 만 쓴다) 키 이름은 관리자에게만. 이 목록은 viewer · 데모 계정도 읽는데 키 목록은 관리자 전용이다.
+ */
+export function muteViews(mutes, admin = false) {
+  return mutes.map(({ keyId, by, ...m }) => (keyId ? { ...m, viaKey: true, ...(admin && by ? { by } : {}) } : m));
+}
+
 /** Does any rule mute this alarm? */
-export function isMuted(alarm, mutes = loadMutes()) {
+export function isMuted(alarm, mutes = listMutes()) {
   if (!mutes.length) return false;
   const tpl = alarmTemplate(alarm.message);
   return mutes.some((m) =>
@@ -138,7 +175,7 @@ export function isMuted(alarm, mutes = loadMutes()) {
 
 /** Remove muted alarms from a list. */
 export function applyMutes(alarms) {
-  const mutes = loadMutes();
+  const mutes = listMutes();   // 기한이 지난 규칙은 없는 것이다 — loadMutes() 를 쓰면 화면 목록에 없는 규칙이 알람을 계속 가린다
   if (!mutes.length) return alarms;
   return alarms.filter((a) => !isMuted(a, mutes));
 }

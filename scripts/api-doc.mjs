@@ -348,7 +348,7 @@ function collect() {
 
 /** 마운트 접두별 설명 — 문서의 '뜻' 은 여기 한 곳에만 손으로 적는다. */
 const GROUP_NOTE = {
-  '/api/v1': '**외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md).',
+  '/api/v1': '**외부 포탈용 공개 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증한다. 기본은 조회 전용이고 키마다 고른 쓰기 동작(`/api/v1/actions/*` — `publicapi/allowlist.js` ACTIONS)만 열린다. 상세는 [API-PUBLIC.md](API-PUBLIC.md).',
   '/api/collector': '엣지(수집 서버)가 **자기 데이터를 내주는** 경로. 수집 토큰(`X-Collector-Token`) 게이트이고 사용자 세션을 타지 않는다.',
   '/api/central': '엣지 → 중앙 **push·pull** 경로. 개별/공유 중앙 토큰 게이트이며 라우터 미들웨어가 토큰↔agent 일치를 강제한다.',
   '/api/auth': '로그인·OTP·`/me`. **로그인 전** 호출되므로 `requireEnrolled` 를 타지 않는다(내부 admin 라우트는 스스로 게이트한다).',
@@ -444,6 +444,7 @@ const GUARD_NOTE = {
   'express.json': '본문 파서(대용량 JSON 한도). ⚠ 게이트가 아니다 — 이 자리에 있는 이유는 **인증보다 먼저 파싱하지 않기 위해** 라우트 단위로 붙였기 때문이다(`util/bigJsonGate.js` 규약).',
   'express.raw': '원시 바디 버퍼(업그레이드 번들 등). ⚠ 게이트가 아니다 — 인증을 이 앞에 두어 미인증 요청이 대용량 바디를 적재하지 못하게 한다.',
   pwSafe: '핸들러 래퍼(v3.92 — `routes/admin/pwrotate.js`): 핸들러가 던진 오류를 응답으로 바꾼다(내부 오류의 원문은 싣지 않는다). **미들웨어가 아니라 핸들러를 감싼 것**이다 — 권한 판정은 앞의 `adminOnly` · `fleetOnly` · `requireSettingsOwner`(+ `requireOwnOtp`)가 한다.',
+  door: '공개 API 쓰기 동작의 문(`routes/publicApiActions.js`) — 출처 IP · 허용 동작 · 본문 · 쓰기 범위 · 중복 방지를 차례로 보고 실행하거나 승인 요청으로 접수한다. 미들웨어가 아니라 핸들러를 만드는 함수다.',
   guarded: '공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다.',
   authMiddleware: '세션 토큰 검증(`resolveTokenUser`). 대부분의 `/api/*` 는 마운트에서 이미 걸리고, 여기 보이는 것은 **라우터가 따로 건** 경우다(`/api/auth` 안의 admin 라우트 등).',
   auditMiddleware: '상태변경 감사 로그 기록.',

@@ -22,7 +22,7 @@
  *   lastRun: { at, ok, detail, ms } | null,
  *   // v2.793(VM 백업 센터) — 아래는 모두 선택 필드다(이전 판 파일을 그대로 읽는다).
  *   verifyAfter: bool,                              // 백업 직후 사본 검증(데이터스토어 대상만 — vmclone/vsOps.js verifyClone)
- *   history: [{ at, kind, ok, detail, ms, trigger?, skipped?, phases? }],   // 최근 HISTORY_MAX 회(백업·검증·복구)
+ *   history: [{ at, kind, ok, detail, ms, trigger?, skipped?, phases?, runId? }],   // 최근 HISTORY_MAX 회(백업·검증·복구)
  *   clones[].bytes · clones[].verify{at,ok,detail}, // 사본 크기(커밋 바이트 — 못 읽으면 없음) · 마지막 검증 결과
  *   origin: 'central',                              // 엣지 전용 — 중앙이 위임한 잡(applyDelegatedJobs 만 만들고 고친다)
  * }
@@ -336,7 +336,7 @@ export const RECOVER_GIVE_UP_MS = 6 * 3_600_000;   // 클론 태스크 시한(4�
 export const RESUME_LIMIT = 2;
 export const RESUME_EXPIRE_MS = 48 * 3_600_000;
 
-const RUN_STR_KEYS = ['trigger', 'vmRef', 'snapName', 'snapRef', 'cloneName', 'destDir', 'phase', 'lastError'];
+const RUN_STR_KEYS = ['trigger', 'runId', 'vmRef', 'snapName', 'snapRef', 'cloneName', 'destDir', 'phase', 'lastError'];
 const RUN_NUM_KEYS = ['at', 'resumes', 'detectedAt', 'tries', 'nextAt'];
 function cleanRunning(rec) {
   const out = {};
@@ -495,7 +495,7 @@ function pushHistory(j, entry) {
  * 실행 결과 반영(runner 전용) — clones 원장 갱신 + lastRun + 이력(v2.793).
  * `lastRun` 은 **백업 실행**만 뜻한다(스케줄 도래 판정 isDue 가 이 값을 본다 — 검증·복구 기록이 바꾸면 안 된다).
  */
-export function recordRun(id, { ok, detail, ms, addClone = null, removeCloneRefs = [], skipped = '', authStopped = null, trigger = '', phases = null, history = true, historyAt = null, demo = false }) {
+export function recordRun(id, { ok, detail, ms, addClone = null, removeCloneRefs = [], skipped = '', authStopped = null, trigger = '', phases = null, history = true, historyAt = null, demo = false, runId = '' }) {
   const db = load();
   const j = db.jobs.find((x) => x.id === id);
   if (!j) return;
@@ -509,7 +509,7 @@ export function recordRun(id, { ok, detail, ms, addClone = null, removeCloneRefs
     const ph = cleanPhases(phases);
     // historyAt: 데모 시드 전용(과거 실행을 그 시각으로 남긴다) — lastRun.at(스케줄 판정)은 언제나 지금이다.
     pushHistory(j, { at: Number(historyAt) > 0 ? Number(historyAt) : j.lastRun.at, kind: 'backup', ok: j.lastRun.ok, detail: j.lastRun.detail.slice(0, 300), ms: j.lastRun.ms,
-      ...(trigger ? { trigger: String(trigger).slice(0, 20) } : {}), ...(skipped ? { skipped: j.lastRun.skipped } : {}), ...(ph.length ? { phases: ph } : {}), ...(j.lastRun.demo ? { demo: true } : {}) });
+      ...(trigger ? { trigger: String(trigger).slice(0, 20) } : {}), ...(skipped ? { skipped: j.lastRun.skipped } : {}), ...(ph.length ? { phases: ph } : {}), ...(j.lastRun.demo ? { demo: true } : {}), ...(runId ? { runId: String(runId).slice(0, 60) } : {}) });
   } else if (Array.isArray(j.history) && j.history.length && j.history[j.history.length - 1].kind === 'backup') {
     const last = j.history[j.history.length - 1];
     last.detail = j.lastRun.detail.slice(0, 300); last.ok = j.lastRun.ok;

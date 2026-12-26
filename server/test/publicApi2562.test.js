@@ -83,15 +83,18 @@ function runLive(script) {
 
 /* ── ① 조회 전용 — 상태변경을 열지 않는다 ────────────────────────────────── */
 
-test('공개 API 는 전부 GET 이다 — 상태변경 라우트를 선언조차 하지 않는다', () => {
-  const src = stripComments(read('routes/publicApi.js'));
-  const bad = src.match(/\bv1\s*\.\s*(post|put|patch|delete)\s*\(/gi) || [];
-  assert.deepEqual(bad, [], `공개 라우터에 상태변경이 있습니다: ${bad.join(', ')}`);
-  // 카탈로그 선언도 GET 뿐이어야 한다 — 선언과 라우터가 갈라지면 문서가 거짓이 된다.
-  const al = stripComments(read('publicapi/allowlist.js'));
-  const methods = [...al.matchAll(/method:\s*'([A-Z]+)'/g)].map((m) => m[1]);
-  assert.ok(methods.length >= 8, `엔드포인트 선언을 찾지 못했습니다(${methods.length}개)`);
-  assert.deepEqual([...new Set(methods)], ['GET'], `GET 이 아닌 선언: ${[...new Set(methods)].join(',')}`);
+test('조회 라우터에는 상태변경이 없다 — 쓰기는 선언된 동작(ACTIONS)만, 문 하나(publicApiActions.js)로 등록한다', async () => {
+  const re = /\bv1\s*\.\s*(post|put|patch|delete)\s*\(/gi;
+  const bad = stripComments(read('routes/publicApi.js')).match(re) || [];
+  assert.deepEqual(bad, [], `조회 라우터에 상태변경이 있습니다: ${bad.join(', ')}`);
+  // 쓰기 경로는 전부 door() 로 감싼다 — 감싸지 않은 쓰기 경로가 생기면 그 경로만 문이 없다(등록된 경로 1:1 대조는 publicApiWrite.test.js)
+  const w = stripComments(read('routes/publicApiActions.js'));
+  assert.equal((w.match(re) || []).length, 6);
+  assert.equal((w.match(/v1\.(post|delete)\('[^']+', door\(ACTION_BY_KEY[^\n]*\)\);/g) || []).length, 6);
+  // 조회 카탈로그 선언은 GET 뿐이어야 한다 — 선언과 라우터가 갈라지면 문서가 거짓이 된다.
+  const { ENDPOINTS } = await import('../src/publicapi/allowlist.js');
+  assert.ok(ENDPOINTS.length >= 8);
+  assert.deepEqual([...new Set(ENDPOINTS.map((e) => e.method))], ['GET']);
 });
 
 /* ── ② 거부 기본값 — 분류를 켜지 않은 키는 아무것도 못 본다 ──────────────── */
