@@ -1,0 +1,1024 @@
+diff --git a/web/src/views/tools/DataFlow.jsx b/web/src/views/tools/DataFlow.jsx
+index 981caab08..6ceeda83e 100644
+--- a/web/src/views/tools/DataFlow.jsx
++++ b/web/src/views/tools/DataFlow.jsx
+@@ -22,20 +22,18 @@ import BoldText from '../../components/boldText.jsx';
+ import { buildHash, tabFromHash } from '../../hooks/hashTab.js';
+ import CollectFlowBoard from './collectFlow/CollectFlowBoard.jsx';
+ import { layoutDataFlow, BUS_W } from './dataFlowLayout.js';
++import { HUD, MONO, NUM, NUMB, VAL, NVAL, PANEL, CAP, LINE_OP, StateGlyph } from './flowHudKit.jsx';
+ import {
+-  STATE_LABEL, STATE_COLOR, STATE_DOT, KIND_LABEL, KIND_SHORT, CAT_COLOR, TONE_HEAD,
++  STATE_LABEL, STATE_COLOR, STATE_DOT, SKIP_HINT, cadenceCell, routeCadenceText, KIND_LABEL, KIND_SHORT, TONE_HEAD, TONE_INK,
+   routePath, sinceNote, sharedMark, linkText, edgeBadge, edgeLasts, innerItemText, legendLines, ageText, spanText, bytesText,
+   DIR_LABEL, DIR_ARROW, DIR_KINDS_TEXT, dirCellText, dirSumText, shortEdgeLabels, seenOf,
+   okPctText, dirLastOkAt, namesCell, sourceErrorsText, unregisteredText, splitTail, linkCountCell, claimedMark, unverifiedText,
+ } from './dataFlowText.js';
+ import { fetchResultText, statusSummary, groupStatus } from './edgeLogText.js';
+ 
+-const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+-const PANEL = { background: '#13161c', border: '1px solid #1f242e', borderRadius: 6, padding: '10px 12px', minWidth: 0 };
+-const CAP = { fontFamily: MONO, fontSize: 10, color: '#6b7384', letterSpacing: '0.08em', marginBottom: 6 };
+-const TONE_TEXT = { ok: '#aab1bf', bad: '#f08a8d', warn: '#e0a43a', muted: '#8a93a6' };
++const TONE_TEXT = { ok: '#a9c6dc', bad: '#ff5c72', warn: '#ffb454', muted: '#86a9c4' };
+ /** 상태 열 정렬 — 심각도 순(실패 먼저). 기록 없음은 빈 값이라 방향과 무관하게 뒤로 간다(STable 규칙). */
+-const SEVERITY_SORT = Object.freeze({ fail: 0, stale: 1, ok: 2, none: '' });
++const SEVERITY_SORT = Object.freeze({ fail: 0, stale: 1, ok: 2, skip: 3, none: '' });
+ /** ‘최근 관측’ 에 보이는 줄 수 — 넘으면 몇 건이 더 있는지 밝힌다(조용히 자르지 않는다). */
+ const RECENT_SHOWN = 14;
+ /** 지도 상자의 좌우 안쪽 여백(px). */
+@@ -76,25 +74,28 @@ const closeBoard = () => {
+ };
+ 
+ 
++/** 상태 기호 — 판정 안 함 = 빈 고리 · 기록 없음 = 점선 고리 · 낡음 = 세모 · 실패 = 마름모(색이 아니라 모양으로 가른다). */
+ function Dot({ state, dashed }) {
+-  return <i aria-hidden="true" style={{ display: 'inline-block', width: 7, height: 7, flexShrink: 0, borderRadius: '50%', marginRight: 4, boxSizing: 'border-box',
+-    background: dashed ? 'transparent' : STATE_DOT[state], border: dashed ? '1px dashed #5b6272' : 'none' }} />;
++  return <StateGlyph state={dashed ? 'none' : state} />;
+ }
++/** 막대의 ‘판정 안 함’ 칸 — 빗금(색 칸과 달리 판정이 없다는 뜻). */
++const SKIP_HATCH = `repeating-linear-gradient(135deg, ${STATE_DOT.skip} 0 1.5px, transparent 1.5px 4px)`;
+ 
+ /** 방향 칸 — 점 + 짧은 글자, 긴 설명은 title. */
+ function DirCell({ d, now }) {
+   const x = dirCellText(d, now);
+-  return <span title={x.title} style={{ display: 'flex', alignItems: 'center', minWidth: 0, whiteSpace: 'nowrap', color: x.state === 'fail' ? '#f08a8d' : undefined }}>
++  return <span title={x.title} style={{ display: 'flex', alignItems: 'center', minWidth: 0, whiteSpace: 'nowrap', color: x.state === 'fail' ? '#ff5c72' : undefined }}>
+     <Dot state={x.state} dashed={x.state === 'none'} /><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.short}</span>
+   </span>;
+ }
+ 
+-function Bar({ ok = 0, stale = 0, fail = 0, total = 0, h = 6 }) {
+-  const n = Math.max(total, ok + stale + fail, 1);
++function Bar({ ok = 0, stale = 0, fail = 0, skip = 0, total = 0, h = 6 }) {
++  const n = Math.max(total, ok + stale + fail + skip, 1);
+   const w = (v) => `${(v / n) * 100}%`;
+   return (
+-    <div style={{ height: h, background: '#232833', borderRadius: 2, overflow: 'hidden', display: 'flex', flexGrow: 1, minWidth: 0 }}>
+-      <span style={{ width: w(ok), background: STATE_DOT.ok }} /><span style={{ width: w(stale), background: STATE_DOT.stale }} /><span style={{ width: w(fail), background: STATE_DOT.fail }} />
++    <div style={{ height: h, background: 'rgba(73,191,255,.16)', borderRadius: 2, overflow: 'hidden', display: 'flex', flexGrow: 1, minWidth: 0 }}>
++      <span style={{ width: w(ok), background: STATE_DOT.ok, opacity: 0.78 }} /><span style={{ width: w(stale), background: STATE_DOT.stale }} /><span style={{ width: w(fail), background: STATE_DOT.fail }} />
++      <span style={{ width: w(skip), background: SKIP_HATCH }} />
+     </div>
+   );
+ }
+@@ -166,28 +167,28 @@ export default function DataFlow() {
+   }
+ 
+   return (
+-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
++    <div className="fhud" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+       {live && <CollectFlowBoard data={data} lost={!!error} pollMs={POLL_MS} onClose={closeBoard} />}
+       {error && <div className="banner warn">최근 조회가 실패했습니다 — 아래는 직전 값입니다. ({String(error.message || error)})</div>}
+ 
+-      <div style={{ ...PANEL, display: 'flex', flexWrap: 'wrap', gap: '6px 20px', alignItems: 'center', fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>
+-        <span style={{ color: '#d7dbe3', fontWeight: 600 }}>데이터 흐름 지도</span>
+-        <span>경로 <b style={{ color: '#d7dbe3' }}>{tot.routes}</b></span>
+-        <span>데이터 종류 <b style={{ color: '#d7dbe3' }}>{(data.cats || []).length}</b></span>
+-        <span>엣지 <b style={{ color: '#d7dbe3' }}>{(data.edges || []).length}</b></span>
+-        <span>관측된 연결 <b style={{ color: '#d7dbe3' }}>{tot.links}</b></span>
+-        <span>기록 없는 경로 <b style={{ color: '#d7dbe3' }}>{tot.routesNone}</b></span>
+-        <span>선택 <b style={{ color: '#e0a43a' }}>{selEdge ? selEdge.name : selCat ? selCat.label : selMain ? '메인' : '없음'}</b></span>
++      <div className="fh-panel" style={{ ...PANEL, display: 'flex', flexWrap: 'wrap', gap: '6px 20px', alignItems: 'center', fontSize: 12, color: '#86a9c4' }}>
++        <span className="fh-title">데이터 흐름 지도</span>
++        <span>경로 <b style={NUMB}>{tot.routes}</b></span>
++        <span>데이터 종류 <b style={NUMB}>{(data.cats || []).length}</b></span>
++        <span>엣지 <b style={NUMB}>{(data.edges || []).length}</b></span>
++        <span>관측된 연결 <b style={NUMB}>{tot.links}</b></span>
++        <span>기록 없는 경로 <b style={NUMB}>{tot.routesNone}</b></span>
++        <span>선택 <b style={{ color: HUD.line, marginLeft: 3 }}>{selEdge ? selEdge.name : selCat ? selCat.label : selMain ? '메인' : '없음'}</b></span>
+         <span style={{ flexGrow: 1 }} />
+         <span>조회 {ageText(data.generatedAt, now)}</span>
+-        <button type="button" onClick={openBoard} style={{ padding: '5px 12px', border: '1px solid #3b82f6', borderRadius: 6, background: '#132446', color: '#e6edf6', font: 'inherit', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>관제판으로 보기</button>
++        <button type="button" onClick={openBoard} className="fh-btn on">관제판으로 보기</button>
+       </div>
+-      <div style={{ fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}><BoldText text={sinceNote(data, now)} /></div>
++      <div style={{ fontSize: 12.5, color: '#a9c6dc', lineHeight: 1.6 }}><BoldText text={sinceNote(data, now)} /></div>
+       {srcErr && <div className="banner warn">원천을 읽지 못했습니다: {srcErr}</div>}
+ 
+       {clipped && <div className="muted" style={{ fontSize: 12 }}>화면이 좁아 지도의 오른쪽(엣지 일부 · MAIN 카드)이 가려져 있습니다 — 지도를 가로로 밀어 보세요.</div>}
+ 
+-      <div ref={boxRef} style={{ overflowX: 'auto', background: '#0d0f13', border: '1px solid #1f242e', borderRadius: 6 }}>
++      <div ref={boxRef} style={{ overflowX: 'auto', background: 'rgba(2,10,20,.35)', border: '1px solid rgba(73,191,255,.2)', borderRadius: 2 }}>
+         <div style={{ position: 'relative', width: G.width + GRAPH_PAD * 2, height: lay.height, padding: `0 ${GRAPH_PAD}px`, boxSizing: 'border-box', margin: '0 auto' }}>
+           <svg width={G.width} height={lay.height} style={{ position: 'absolute', left: GRAPH_PAD, top: 0 }} aria-hidden="true">
+             <defs>
+@@ -199,27 +200,27 @@ export default function DataFlow() {
+               )))}
+             </defs>
+             {lay.inLines.map((l) => (
+-              <path key={l.key} d={l.d} fill="none" stroke={l.state === 'none' ? STATE_COLOR.none : CAT_COLOR[l.cat] || '#6b7384'}
+-                strokeWidth={l.hot ? 1.6 : 1.1} strokeOpacity={l.dim ? 0.07 : 0.7} strokeDasharray={l.state === 'none' ? '3 3' : undefined} />
++              <path key={l.key} d={l.d} fill="none" stroke={STATE_COLOR[l.state] || STATE_COLOR.ok}
++                strokeWidth={l.hot ? 1.6 : 1} strokeOpacity={l.dim ? 0.06 : l.state === 'none' ? 0.32 : LINE_OP[l.state] ?? LINE_OP.ok} strokeDasharray={l.state === 'none' ? '3 4' : l.state === 'skip' ? '1 3' : undefined} />
+             ))}
+             {lay.outLines.map((l) => (
+               <path key={l.key} d={l.d} fill="none" stroke={STATE_COLOR[l.state]}
+-                strokeWidth={l.state === 'fail' ? 1.5 : l.hot ? 1.3 : 0.8}
+-                strokeOpacity={l.dim ? 0.05 : l.state === 'ok' ? 0.34 : 0.9}
++                strokeWidth={l.state === 'fail' ? 1.5 : l.hot ? 1.3 : l.state === 'skip' ? 1 : 0.8}
++                strokeOpacity={l.dim ? 0.05 : l.state === 'ok' ? 0.3 : l.state === 'skip' ? 0.6 : 0.95}
+                 // v3.131.1(반증 D3): 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 점선 — 카드 상태에서 뺀 선이 실선으로 카드에 닿으면 카드와 선이 서로 다른 말을 한다
+-                strokeDasharray={l.claimed ? '4 3' : undefined} />
++                strokeDasharray={l.claimed ? '4 3' : l.state === 'skip' ? '1 3' : undefined} />
+             ))}
+-            <rect x={G.busX} y={lay.bus.top} width={BUS_W} height={lay.bus.bottom - lay.bus.top} rx={3} fill="#1a1e26" stroke="#2c3240" />
++            <rect x={G.busX} y={lay.bus.top} width={BUS_W} height={lay.bus.bottom - lay.bus.top} rx={1} fill="rgba(73,191,255,.07)" stroke="rgba(73,191,255,.4)" />
+             {lay.ticks.map((t) => (
+-              <rect key={t.id} x={G.busX + BUS_W + 1} y={t.y - 1} width={6} height={2} fill={t.state === 'none' ? STATE_COLOR.none : CAT_COLOR[t.cat] || '#6b7384'}>
++              <rect key={t.id} x={G.busX + BUS_W + 1} y={t.y - 1} width={6} height={2} fill={t.state === 'none' ? HUD.tick : STATE_DOT[t.state]}>
+                 <title>{routePath(routesById.get(t.id))} · {KIND_LABEL[routesById.get(t.id)?.kind]} · {STATE_LABEL[t.state]}</title>
+               </rect>
+             ))}
+-            <text x={G.busX + BUS_W / 2} y={lay.height - 10} fill="#6b7384" fontSize={9} fontFamily={MONO} textAnchor="middle">포탈 경로 버스 · 눈금 1개 = 경로 1개</text>
++            <text x={G.busX + BUS_W / 2} y={lay.height - 10} fill="#7399b8" fontSize={10.5} textAnchor="middle">포탈 경로 버스 · 눈금 1개 = 경로 1개</text>
+             {lay.mainLines.map((m) => (
+               <path key={m.key} d={m.d} fill="none" stroke={STATE_DOT[m.state]} strokeLinejoin="round"
+                 strokeWidth={m.hot ? 2 : 1.5} strokeOpacity={m.dim ? 0.12 : 0.95}
+-                strokeDasharray={m.state === 'none' ? '3 3' : undefined} markerEnd={`url(#df-mk-${m.state}${m.dim ? '-dim' : ''})`} />
++                strokeDasharray={m.state === 'none' ? '3 3' : m.state === 'skip' ? '1 3' : undefined} markerEnd={`url(#df-mk-${m.state}${m.dim ? '-dim' : ''})`} />
+             ))}
+           </svg>
+ 
+@@ -229,12 +230,13 @@ export default function DataFlow() {
+               <button type="button" key={c.id} onClick={() => toggle('cat', c.id)} aria-pressed={on}
+                 title={`${c.label} — 경로 ${c.routes}개 · 클릭하면 이 종류의 선만 강조`}
+                 style={{ position: 'absolute', left: GRAPH_PAD + p.x, top: p.y, width: p.w, height: p.h, padding: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'stretch',
+-                  border: `1px solid ${on ? CAT_COLOR[c.id] : '#232833'}`, background: '#151920', borderRadius: 5, textAlign: 'left', cursor: 'pointer', color: '#d7dbe3', overflow: 'hidden' }}>
+-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 8px', background: CAT_COLOR[c.id] || '#55606f', fontSize: 11.5, fontWeight: 600, color: '#f4f6f9' }}>
+-                  <span>{c.label}</span><span style={{ fontFamily: MONO, fontWeight: 500 }}>{c.routes}경로</span>
++                  border: `1px solid ${on ? HUD.line : 'rgba(73,191,255,.22)'}`, background: 'rgba(7,24,42,.86)', borderRadius: 2, textAlign: 'left', cursor: 'pointer', color: '#d6efff', overflow: 'hidden' }}>
++                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 8px 4px', borderBottom: '1px solid rgba(73,191,255,.16)', fontSize: 12, fontWeight: 500, color: '#eef9ff' }}>
++                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</span><span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 400, color: HUD.dim, whiteSpace: 'nowrap' }}><b style={{ ...NUMB, fontSize: 14 }}>{c.routes}</b>경로</span>
+                 </div>
+-                <div style={{ display: 'flex', gap: 10, padding: '5px 8px 6px', fontFamily: MONO, fontSize: 10, color: '#8a93a6' }}>
++                <div style={{ display: 'flex', gap: 10, padding: '5px 8px 6px', fontFamily: NUM, fontSize: 13, fontWeight: 500, lineHeight: '15px', color: HUD.val }}>
+                   <span><Dot state="ok" />{c.ok}</span><span><Dot state="stale" />{c.stale}</span><span><Dot state="fail" />{c.fail}</span>
++                  <span title={`판정 안 함 — ${SKIP_HINT}`}><Dot state="skip" />{c.skip ?? 0}</span>
+                   <span title="기록이 한 번도 없는 경로 수"><Dot state="none" dashed />{c.none}</span>
+                 </div>
+               </button>
+@@ -249,25 +251,26 @@ export default function DataFlow() {
+               <button type="button" key={e.id} onClick={() => toggle('edge', e.id)} aria-pressed={on}
+                 title={`${e.name}${e.origin ? ` — ${e.origin}` : ''} · 클릭하면 이 엣지의 선만 강조하고 아래에 상세`}
+                 style={{ position: 'absolute', left: GRAPH_PAD + p.x, top: p.y, width: p.w, height: p.h, padding: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'stretch',
+-                  border: `1px solid ${on ? '#e0a43a' : '#232833'}`, background: '#151920', borderRadius: 5, textAlign: 'left', cursor: 'pointer', color: '#d7dbe3', overflow: 'hidden' }}>
+-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 9px', background: TONE_HEAD[b.tone], fontSize: 12, fontWeight: 600, color: '#f4f6f9' }}>
++                  border: `1px solid ${on ? HUD.line : 'rgba(73,191,255,.22)'}`, background: 'rgba(7,24,42,.86)', borderRadius: 2, textAlign: 'left', cursor: 'pointer', color: '#d6efff', overflow: 'hidden' }}>
++                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 9px', background: TONE_HEAD[b.tone], borderBottom: '1px solid rgba(73,191,255,.16)', fontSize: 12, fontWeight: 500, color: '#eef9ff' }}>
+                   {/* v3.131.1: 가운데 말줄임 — 앞부분이 같은 긴 이름(…-EDGE01 · …-EDGE02)이 뒤가 잘려 똑같이 보였다. 꼬리는 줄이지 않는다(전체 이름은 title). */}
+                   <span style={{ display: 'flex', minWidth: 0, flex: '0 1 auto' }}>
+                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'pre', minWidth: 0 }}>{splitTail(e.name || e.id).head}</span>
+                     <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>{splitTail(e.name || e.id).tail}</span>
+                   </span>
+                   {/* v2.601 WEB2601-02: 같은 주소를 쓰는 엣지 — 설명은 머리말에 한 번(sharedUrlNote) */}
+-                  {sharedMark(e) && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0, color: '#f0c46a' }} title={`같은 주소: ${e.sharedUrlWith.join(', ')}`}>{sharedMark(e)}</span>}
++                  {sharedMark(e) && <span style={{ fontSize: 10.5, fontWeight: 500, flexShrink: 0, color: HUD.skip }} title={`같은 주소: ${e.sharedUrlWith.join(', ')}`}>{sharedMark(e)}</span>}
+                   {/* v3.131.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결 수 — 배지 · 시각 · 사용 경로에서 뺐다 */}
+-                  {cm && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0, color: '#f0c46a' }} title={cm.title}>{cm.text}</span>}
+-                  <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, flexShrink: 0 }}>{b.text}</span>
++                  {cm && <span style={{ fontSize: 10.5, fontWeight: 500, flexShrink: 0, color: HUD.skip }} title={cm.title}>{cm.text}</span>}
++                  <span style={{ fontSize: 10.5, fontWeight: 500, flexShrink: 0, whiteSpace: 'nowrap', lineHeight: '15px', padding: '0 5px', borderRadius: 2, color: TONE_INK[b.tone], border: `1px solid ${TONE_INK[b.tone]}` }}>{b.text}</span>
+                 </div>
+-                <div style={{ padding: '6px 9px 8px', display: 'flex', flexDirection: 'column', gap: 4, fontFamily: MONO, fontSize: 10.5, color: '#8a93a6' }}>
+-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>↑ 올림</span><span style={{ color: '#c9ced8' }}>{last.up ? ageText(last.up, now) : '—'}</span></div>
+-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>↓ 가져감</span><span style={{ color: '#c9ced8' }}>{last.down ? ageText(last.down, now) : '—'}</span></div>
+-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>⇄ 중앙 호출</span><span style={{ color: '#c9ced8' }}>{last.central ? ageText(last.central, now) : '—'}</span></div>
+-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>사용 경로</span><span style={{ color: '#c9ced8' }}>{e.used} / {tot.routes}</span></div>
+-                  <Bar ok={e.ok} stale={e.stale} fail={e.fail} total={e.used} h={4} />
++                <div style={{ padding: '6px 9px 8px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, lineHeight: '15px', color: '#86a9c4' }}>
++                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>↑ 올림</span><span style={VAL}>{last.up ? ageText(last.up, now) : '—'}</span></div>
++                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>↓ 가져감</span><span style={VAL}>{last.down ? ageText(last.down, now) : '—'}</span></div>
++                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>⇄ 중앙 호출</span><span style={VAL}>{last.central ? ageText(last.central, now) : '—'}</span></div>
++                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>사용 경로</span><span style={NVAL}>{e.used} / {tot.routes}</span></div>
++                  {e.skip > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }} title={SKIP_HINT}><span><Dot state="skip" />판정 안 함</span><span style={NVAL}>{e.skip}</span></div>}
++                  <span title={`정상 ${e.ok || 0} · 낡음 ${e.stale || 0} · 실패 ${e.fail || 0} · 판정 안 함 ${e.skip || 0}`} style={{ display: 'flex' }}><Bar ok={e.ok} stale={e.stale} fail={e.fail} skip={e.skip} total={e.used} h={4} /></span>
+                 </div>
+               </button>
+             );
+@@ -276,26 +279,26 @@ export default function DataFlow() {
+           <button type="button" onClick={() => toggle('main', 'main')} aria-pressed={selMain} aria-label={mainAria}
+             title="MAIN(중앙 포탈) — 클릭하면 엣지 ↔ 메인 선만 강조하고 아래에 엣지별 방향 상태"
+             style={{ position: 'absolute', left: GRAPH_PAD + lay.main.x, top: lay.main.y, width: lay.main.w, height: lay.main.h, padding: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'stretch',
+-              border: `1px solid ${selMain ? '#5fd4c4' : '#2b4f4b'}`, background: '#12181b', borderRadius: 6, textAlign: 'left', cursor: 'pointer', color: '#d7dbe3', overflow: 'hidden' }}>
+-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '6px 10px', background: '#1f5a54', fontSize: 12.5, fontWeight: 600, color: '#f4f6f9' }}>
+-              <span style={{ whiteSpace: 'nowrap' }}>MAIN · 중앙 포탈</span>
+-              <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 500, whiteSpace: 'nowrap' }}>엣지 {ms.rows.length}</span>
++              border: `1px solid ${selMain ? HUD.line : 'rgba(73,191,255,.4)'}`, background: 'rgba(7,24,42,.86)', borderRadius: 2, textAlign: 'left', cursor: 'pointer', color: '#d6efff', overflow: 'hidden' }}>
++            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'rgba(73,191,255,.12)', borderBottom: '1px solid rgba(73,191,255,.3)', fontSize: 12.5, fontWeight: 500, color: '#eef9ff' }}>
++              <span style={{ whiteSpace: 'nowrap', letterSpacing: '.08em' }}>MAIN · 중앙 포탈</span>
++              <span style={{ fontSize: 10.5, fontWeight: 400, color: HUD.dim, whiteSpace: 'nowrap' }}>엣지<b style={{ ...NUMB, fontSize: 14 }}>{ms.rows.length}</b></span>
+             </div>
+-            <div style={{ padding: '9px 10px 10px', display: 'flex', flexDirection: 'column', gap: 9, fontFamily: MONO, fontSize: 10.5, color: '#8a93a6', flexGrow: 1, minHeight: 0 }}>
++            <div style={{ padding: '9px 10px 10px', display: 'flex', flexDirection: 'column', gap: 9, fontSize: 11, color: '#86a9c4', flexGrow: 1, minHeight: 0 }}>
+               {['up', 'down'].map((dir) => (
+                 <div key={dir} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+-                  <span style={{ color: '#c9ced8' }}>{DIR_ARROW[dir]} {DIR_LABEL[dir]}</span>
+-                  <span style={{ fontFamily: "'IBM Plex Sans KR', sans-serif", lineHeight: 1.4 }}>{DIR_KINDS_TEXT[dir]}</span>
++                  <span style={{ color: HUD.val, fontSize: 12.5 }}>{DIR_ARROW[dir]} {DIR_LABEL[dir]}</span>
++                  <span style={{ lineHeight: 1.4 }}>{DIR_KINDS_TEXT[dir]}</span>
+                   <span title="그 방향 선이 이 색인 엣지 수">{dirSumText(dir === 'up' ? ms.upSum : ms.downSum)}</span>
+                 </div>
+               ))}
+-              <div style={{ borderTop: '1px solid #232833', paddingTop: 7, display: 'flex', flexDirection: 'column', gap: 4, minHeight: 0, overflow: 'hidden' }}>
+-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 42px 42px', gap: 4, color: '#6b7384', fontSize: 9.5 }}>
++              <div style={{ borderTop: '1px solid rgba(73,191,255,.16)', paddingTop: 7, display: 'flex', flexDirection: 'column', gap: 4, minHeight: 0, overflow: 'hidden' }}>
++                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 42px 42px', gap: 4, color: '#7399b8', fontSize: 10.5 }}>
+                   <span>엣지</span><span title="엣지 → 메인 마지막 성공 뒤 지난 시간">↑ 경과</span><span title="메인 → 엣지 마지막 성공 뒤 지난 시간">↓ 경과</span>
+                 </div>
+-                {ms.rows.length === 0 && <span style={{ fontFamily: "'IBM Plex Sans KR', sans-serif" }}>엣지가 없습니다.</span>}
++                {ms.rows.length === 0 && <span>엣지가 없습니다.</span>}
+                 {ms.rows.map((r, i) => (
+-                  <div key={r.edge} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 42px 42px', gap: 4, alignItems: 'center', color: '#aab1bf', minWidth: 0 }}>
++                  <div key={r.edge} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 42px 42px', gap: 4, alignItems: 'center', color: '#a9c6dc', minWidth: 0 }}>
+                     <span title={r.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mainLabels[i]}</span>
+                     <DirCell d={r.up} now={now} />
+                     <DirCell d={r.down} now={now} />
+@@ -303,8 +306,8 @@ export default function DataFlow() {
+                 ))}
+               </div>
+               <div style={{ flexGrow: 1 }} />
+-              <div style={{ borderTop: '1px solid #232833', paddingTop: 7, fontFamily: "'IBM Plex Sans KR', sans-serif", lineHeight: 1.5, color: '#6b7384' }}>
+-                화살표는 데이터가 가는 방향입니다. 선 색은 그 방향 연결 중 가장 나쁜 상태이고, 기록이 없으면 회색 점선입니다.
++              <div style={{ borderTop: '1px solid rgba(73,191,255,.16)', paddingTop: 7, lineHeight: 1.5, color: '#7399b8' }}>
++                화살표는 데이터가 가는 방향입니다. 선 색은 그 방향에서 판정한 연결 중 가장 나쁜 상태입니다. 판정한 연결이 없으면 회색 잔점선, 기록이 없으면 회색 점선입니다.
+               </div>
+             </div>
+           </button>
+@@ -315,7 +318,7 @@ export default function DataFlow() {
+           아래쪽에 붙는 바로 알린다. 상세까지 내려가면 바는 제자리(지도 바로 아래)에 놓인다. */}
+       {cur && (
+         <div style={{ position: 'sticky', bottom: 'calc(var(--statusbar-h, 0px) + 10px)', zIndex: 5, alignSelf: 'flex-start', maxWidth: '100%', boxSizing: 'border-box', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center',
+-          padding: '7px 12px', background: '#1b2130', border: '1px solid #e0a43a', borderRadius: 6, fontSize: 12.5, color: '#d7dbe3', boxShadow: '0 4px 14px rgba(0,0,0,.45)' }}>
++          padding: '7px 12px', background: '#0a2138', border: `1px solid ${HUD.line}`, borderRadius: 2, fontSize: 12.5, color: '#d6efff', boxShadow: '0 4px 14px rgba(0,0,0,.45)' }}>
+           {/* 알림 영역(role="status")은 글자만 — 버튼까지 넣으면 화면 낭독기가 고를 때마다 버튼 이름도 함께 읽는다(v3.131.1 반증의 접근성 관찰). */}
+           <span role="status" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>선택: <b>{selName}</b> — 상세는 지도 아래에 있습니다.</span>
+           <button type="button" className="btn" onClick={showDetail}>상세 보기</button>
+@@ -323,10 +326,10 @@ export default function DataFlow() {
+         </div>
+       )}
+       {selEdge && (
+-        <div ref={detailRef} style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div ref={detailRef} className="fh-panel" style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>{selEdge.name}</b>
+-            <span style={{ fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>{selEdge.origin || '주소 없음'}</span>
++            <span style={{ fontFamily: MONO, fontSize: 11, color: '#86a9c4' }}>{selEdge.origin || '주소 없음'}</span>
+             {!selEdge.registered && <span className={`badge ${data.registryUnreadable ? 'amber' : 'red'}`}>{noReg}{selEdge.unverifiedOnly ? ' · 이름 미검증' : ''}</span>}
+             <span style={{ flexGrow: 1 }} />
+             <button type="button" className="btn" disabled={!selEdge.registered || inner[selEdge.id]?.busy} onClick={() => fetchInner(selEdge)}
+@@ -336,8 +339,8 @@ export default function DataFlow() {
+             <button type="button" className="btn" onClick={() => setSel(null)}>선택 해제</button>
+           </div>
+           {mainRowOf.get(selEdge.id) && (
+-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 18px', fontSize: 12, color: '#aab1bf' }}>
+-              <span style={{ color: '#8a93a6' }}>메인 연결</span>
++            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 18px', fontSize: 12, color: '#a9c6dc' }}>
++              <span style={{ color: '#86a9c4' }}>메인 연결</span>
+               {['up', 'down'].map((dir) => {
+                 const d = mainRowOf.get(selEdge.id)[dir]; const x = dirCellText(d, now);
+                 // title 이 상태 낱말로 시작한다(dirCellText) — 앞에 STATE_LABEL 을 또 붙이면 '정상 · 정상' 이 된다.
+@@ -346,8 +349,8 @@ export default function DataFlow() {
+             </div>
+           )}
+           <InnerStatus st={inner[selEdge.id]} now={now} groupLabel={data.innerGroupLabel || {}} />
+-          <STable minWidth={900}>
+-            <thead><tr><th>데이터 종류</th><th>경로</th><th>방향</th><th>상태</th><th>마지막</th><th>간격</th><th>횟수</th><th>최근 크기</th><th>사유·표시</th></tr></thead>
++          <STable minWidth={990}>
++            <thead><tr><th>데이터 종류</th><th>경로</th><th>방향</th><th>상태</th><th title="그 연결을 판정한 주기 — 주기가 없으면 판정하지 않습니다">주기</th><th>마지막</th><th title="관측한 요청 사이 간격">간격</th><th>횟수</th><th>최근 크기</th><th>사유·표시</th></tr></thead>
+             <tbody>
+               {(data.links || []).filter((l) => l.edge === selEdge.id).map((l) => {
+                 const r = routesById.get(l.route) || {};
+@@ -357,7 +360,8 @@ export default function DataFlow() {
+                     <td style={{ fontFamily: MONO, fontSize: 11.5 }}>{routePath(r)}</td>
+                     <td style={{ whiteSpace: 'nowrap' }}>{KIND_SHORT[r.kind]}</td>
+                     {/* v3.131.1: 상태는 심각도 순(다른 두 표와 같게 — 글자순이면 실패·정상·낡음) · 값이 없는 칸은 빈 값(‘—’ 는 항상 뒤 — 0 을 주면 오름차순 맨 앞에 섰다) */}
+-                    <td data-sort={SEVERITY_SORT[l.state] ?? ''}><Dot state={l.state} />{STATE_LABEL[l.state]}</td>
++                    <td data-sort={SEVERITY_SORT[l.state] ?? ''} title={l.state === 'skip' ? SKIP_HINT : undefined} style={{ whiteSpace: 'nowrap' }}><Dot state={l.state} />{STATE_LABEL[l.state]}</td>
++                    <td data-sort={cadenceCell(l, r).sort} title={cadenceCell(l, r).title} style={{ whiteSpace: 'nowrap', color: l.state === 'skip' ? '#86a9c4' : undefined }}>{cadenceCell(l, r).text}</td>
+                     <td data-sort={l.lastAt || ''}>{ageText(l.lastAt, now)}</td>
+                     <td data-sort={l.intervalMs || ''}>{l.intervalMs ? spanText(l.intervalMs) : '—'}</td>
+                     <td className="right" data-sort={seenOf(l) ?? ''}>{seenOf(l) ?? '—'}</td>
+@@ -373,7 +377,7 @@ export default function DataFlow() {
+       )}
+ 
+       {selMain && (
+-        <div ref={detailRef} style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div ref={detailRef} className="fh-panel" style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>MAIN · 중앙 포탈</b><span className="muted">엣지 {ms.rows.length}곳과의 두 방향</span>
+             <span style={{ flexGrow: 1 }} />
+@@ -381,8 +385,8 @@ export default function DataFlow() {
+             <button type="button" className="btn" onClick={() => { window.location.hash = '#/tools/comm-map'; }} title="중앙 ↔ 엣지 통신 판정(사유·조치)">통신 지도 열기</button>
+             <button type="button" className="btn" onClick={() => setSel(null)}>선택 해제</button>
+           </div>
+-          <div style={{ fontSize: 12, color: '#8a93a6', lineHeight: 1.6 }}>
+-            <BoldText text={`**${DIR_LABEL.up}** = ${DIR_KINDS_TEXT.up} · **${DIR_LABEL.down}** = ${DIR_KINDS_TEXT.down}. 상태는 그 방향 연결 중 가장 나쁜 것이고, 연결 수는 그 방향으로 기록이 있는 경로 수입니다. 메인이 직접 수집하는 장비(담당 엣지 없음)는 포탈 사이 통신이 아니라 이 지도에 없습니다 — 3단 지도에서 봅니다.`} />
++          <div style={{ fontSize: 12, color: '#86a9c4', lineHeight: 1.6 }}>
++            <BoldText text={`**${DIR_LABEL.up}** = ${DIR_KINDS_TEXT.up} · **${DIR_LABEL.down}** = ${DIR_KINDS_TEXT.down}. 상태는 그 방향에서 판정한 연결 중 가장 나쁜 것이고(주기가 없는 경로뿐이면 ‘판정 안 함’), 연결 수는 그 방향으로 기록이 있는 경로 수입니다. 메인이 직접 수집하는 장비(담당 엣지 없음)는 포탈 사이 통신이 아니라 이 지도에 없습니다 — 3단 지도에서 봅니다.`} />
+           </div>
+           <STable minWidth={980}>
+             <thead><tr><th>엣지</th><th>{DIR_ARROW.up} 상태</th><th>{DIR_ARROW.up} 연결</th><th title="그 방향에서 가장 나쁜 상태인 연결의 마지막 성공(여럿이면 가장 오래된 것)">{DIR_ARROW.up} 마지막 성공</th><th>{DIR_ARROW.down} 상태</th><th>{DIR_ARROW.down} 연결</th><th title="그 방향에서 가장 나쁜 상태인 연결의 마지막 성공(여럿이면 가장 오래된 것)">{DIR_ARROW.down} 마지막 성공</th><th style={{ minWidth: 220 }}>실패 사유</th></tr></thead>
+@@ -411,13 +415,13 @@ export default function DataFlow() {
+       )}
+ 
+       {selCat && (
+-        <div ref={detailRef} style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div ref={detailRef} className="fh-panel" style={{ ...PANEL, ...DETAIL_ANCHOR, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>{selCat.label}</b><span className="muted">경로 {selCat.routes}개</span>
+             <span style={{ flexGrow: 1 }} /><button type="button" className="btn" onClick={() => setSel(null)}>선택 해제</button>
+           </div>
+-          <STable minWidth={760}>
+-            <thead><tr><th>경로</th><th>방향</th><th>상태</th><th>정상</th><th>낡음</th><th>실패·거부</th><th>쓴 엣지</th></tr></thead>
++          <STable minWidth={900}>
++            <thead><tr><th>경로</th><th>방향</th><th title="정기 = 주기대로 오는 경로 · 요청할 때만 = 주기가 없어 판정하지 않는 경로">주기</th><th>상태</th><th>정상</th><th>낡음</th><th>실패·거부</th><th>판정 안 함</th><th>쓴 엣지</th></tr></thead>
+             <tbody>
+               {(data.routes || []).filter((r) => r.cat === selCat.id).map((r) => {
+                 // v3.131.1: 엣지가 많으면 이름 수십 개가 한 칸에 들어가 행이 여러 줄로 늘었다 — 앞 몇 곳 + ‘외 N곳’(전체는 title).
+@@ -426,8 +430,9 @@ export default function DataFlow() {
+                   <tr key={r.id}>
+                     <td style={{ fontFamily: MONO, fontSize: 11.5 }}>{routePath(r)}{r.undeclared ? ' (라우터에 없음)' : ''}</td>
+                     <td title={KIND_LABEL[r.kind]}>{KIND_SHORT[r.kind]}</td>
+-                    <td data-sort={SEVERITY_SORT[r.state] ?? ''}><Dot state={r.state} dashed={r.state === 'none'} />{STATE_LABEL[r.state]}</td>
+-                    <td className="right">{r.ok}</td><td className="right">{r.stale}</td><td className="right">{r.fail}</td>
++                    <td style={{ whiteSpace: 'nowrap', color: r.cadence === 'ondemand' ? '#86a9c4' : undefined }}>{routeCadenceText(r)}</td>
++                    <td data-sort={SEVERITY_SORT[r.state] ?? ''} title={r.state === 'skip' ? SKIP_HINT : undefined} style={{ whiteSpace: 'nowrap' }}><Dot state={r.state} dashed={r.state === 'none'} />{STATE_LABEL[r.state]}</td>
++                    <td className="right">{r.ok}</td><td className="right">{r.stale}</td><td className="right">{r.fail}</td><td className="right">{r.skip ?? 0}</td>
+                     <td style={{ whiteSpace: 'normal' }} title={used.title || undefined}>{used.text}</td>
+                   </tr>
+                 );
+@@ -438,46 +443,47 @@ export default function DataFlow() {
+       )}
+ 
+       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 12 }}>
+-        <div style={PANEL}>
+-          <div style={CAP}>최근 관측(연결마다 마지막 1건)</div>
++        <div className="fh-panel" style={PANEL}>
++          <div className="fh-cap" style={CAP}>최근 관측(연결마다 마지막 1건)</div>
+           {recentAll.length === 0 && <div className="muted" style={{ fontSize: 12 }}>기록이 아직 없습니다.</div>}
+           {recentAll.slice(0, RECENT_SHOWN).map((l) => {
+             const r = routesById.get(l.route) || {};
+             return (
+               <div key={`${l.edge}|${l.route}`} title={linkText(l, now)}
+-                style={{ display: 'flex', gap: 8, fontFamily: MONO, fontSize: 10.5, lineHeight: '17px', color: l.state === 'fail' ? '#f08a8d' : l.state === 'stale' ? '#e0a43a' : '#aab1bf', minWidth: 0 }}>
+-                <span style={{ width: 62, flexShrink: 0, color: '#6b7384' }}>{ageText(l.lastAt, now)}</span>
++                style={{ display: 'flex', gap: 8, fontSize: 11, lineHeight: '19px', color: l.state === 'fail' ? '#ff5c72' : l.state === 'stale' ? '#ffb454' : '#a9c6dc', minWidth: 0 }}>
++                <span style={{ width: 62, flexShrink: 0, color: '#7399b8' }}>{ageText(l.lastAt, now)}</span>
+                 <span style={{ width: 92, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{edgesById.get(l.edge)?.name || l.edge}</span>
+                 <span style={{ width: 80, flexShrink: 0, whiteSpace: 'nowrap' }}>{KIND_SHORT[r.kind]}</span>
+-                <span style={{ flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.path}{l.state === 'fail' && l.reason ? ` · ${l.reason}` : ''}</span>
++                <span style={{ flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: MONO, fontSize: 10.5 }}>{r.path}{l.state === 'fail' && l.reason ? ` · ${l.reason}` : ''}</span>
+               </div>
+             );
+           })}
+           {recentAll.length > RECENT_SHOWN && <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>최근 {RECENT_SHOWN}건만 보입니다(서버가 준 최근 관측 {recentAll.length}건 중) — 나머지는 엣지를 골라 표에서 봅니다.</div>}
+         </div>
+-        <div style={PANEL}>
+-          <div style={CAP}>데이터 종류별 연결 상태</div>
++        <div className="fh-panel" style={PANEL}>
++          <div className="fh-cap" style={CAP}>데이터 종류별 연결 상태</div>
+           {(data.cats || []).map((c) => {
+             return (
+-              <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: '#aab1bf', marginBottom: 6 }}>
++              <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: '#a9c6dc', marginBottom: 6 }}>
+                 <span style={{ width: 96, flexShrink: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{c.label}</span>
+-                <Bar ok={c.ok} stale={c.stale} fail={c.fail} h={8} />
+-                <span style={{ width: 86, flexShrink: 0, textAlign: 'right', fontFamily: MONO, fontSize: 10.5, color: '#8a93a6' }}>{okPctText(c)}</span>
++                <span title={`정상 ${c.ok || 0} · 낡음 ${c.stale || 0} · 실패 ${c.fail || 0} · 판정 안 함 ${c.skip || 0}`} style={{ display: 'flex', flexGrow: 1, minWidth: 0 }}><Bar ok={c.ok} stale={c.stale} fail={c.fail} skip={c.skip} h={8} /></span>
++                <span style={{ width: 86, flexShrink: 0, textAlign: 'right', fontSize: 10.5, color: '#86a9c4' }}>{okPctText(c)}</span>
+               </div>
+             );
+           })}
+         </div>
+-        <div style={{ ...PANEL, fontFamily: MONO, fontSize: 11.5 }}>
+-          <div style={CAP}>집계(연결 = 엣지 × 경로)</div>
+-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '5px 16px', color: '#8a93a6' }}>
+-            <span>정상</span><span style={{ color: STATE_DOT.ok, textAlign: 'right' }}>{tot.ok}</span>
+-            <span>낡음</span><span style={{ color: STATE_DOT.stale, textAlign: 'right' }}>{tot.stale}</span>
+-            <span>실패·거부</span><span style={{ color: STATE_DOT.fail, textAlign: 'right' }}>{tot.fail}</span>
+-            <span>관측된 연결</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.links}</span>
+-            <span>기록 없는 경로</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.routesNone} / {tot.routes}</span>
++        <div className="fh-panel" style={{ ...PANEL, fontSize: 12 }}>
++          <div className="fh-cap" style={CAP}>집계(연결 = 엣지 × 경로)</div>
++          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '5px 16px', color: '#86a9c4' }}>
++            <span>정상</span><span style={{ color: STATE_DOT.ok, textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.ok}</span>
++            <span>낡음</span><span style={{ color: STATE_DOT.stale, textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.stale}</span>
++            <span>실패·거부</span><span style={{ color: STATE_DOT.fail, textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.fail}</span>
++            <span title={SKIP_HINT}>판정 안 함</span><span style={{ color: '#c9e4f5', textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.skip ?? '—'}</span>
++            <span>관측된 연결</span><span style={{ color: '#d6efff', textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.links}</span>
++            <span>기록 없는 경로</span><span style={{ color: '#d6efff', textAlign: 'right', fontFamily: NUM, fontSize: 15, fontWeight: 600, lineHeight: '17px' }}>{tot.routesNone} / {tot.routes}</span>
+           </div>
+-          <ul style={{ margin: '10px 0 0', paddingLeft: 16, fontFamily: 'inherit', color: '#8a93a6', fontSize: 11.5, lineHeight: 1.55 }}>
+-            {legendLines(data.rules).map((s) => <li key={s} style={{ fontFamily: "'IBM Plex Sans KR', sans-serif" }}><BoldText text={s} /></li>)}
++          <ul style={{ margin: '10px 0 0', paddingLeft: 16, fontFamily: 'inherit', color: '#86a9c4', fontSize: 11.5, lineHeight: 1.55 }}>
++            {legendLines(data.rules).map((s) => <li key={s}><BoldText text={s} /></li>)}
+           </ul>
+         </div>
+       </div>
+@@ -497,17 +503,17 @@ function InnerStatus({ st, now, groupLabel }) {
+     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+       {/* v3.131.1: 누를 때만 가져오는 값이라 **언제 가져온 것인지** 를 밝힌다 — 지도는 계속 갱신되는데 이 상자는 그때 값 그대로다. */}
+       <div style={{ fontSize: 12.5, color: TONE_TEXT[head.tone === 'ok' ? 'ok' : 'bad'] }}><BoldText text={head.text} />{st.at ? <span className="muted"> · 이 화면에서 {ageText(st.at, now)} 가져온 값입니다(자동으로 갱신되지 않습니다)</span> : null}</div>
+-      {sum && <div style={{ fontSize: 12, color: '#aab1bf' }}><BoldText text={sum.text} /></div>}
++      {sum && <div style={{ fontSize: 12, color: '#a9c6dc' }}><BoldText text={sum.text} /></div>}
+       {groups.length > 0 && (
+         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: 10 }}>
+           {groups.map((g) => (
+-            <div key={g.group} style={{ border: '1px solid #232833', borderRadius: 5, padding: '6px 8px', minWidth: 0 }}>
++            <div key={g.group} style={{ border: '1px solid rgba(73,191,255,.16)', borderRadius: 2, padding: '6px 8px', minWidth: 0 }}>
+               <div style={{ fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>{g.label} <span className="muted">{g.items.length}{g.failed ? ` · 확인 못 함 ${g.failed}` : ''}</span></div>
+               {g.items.map((it) => {
+                 const x = innerItemText(it, now);
+                 return (
+                   <div key={it.key} style={{ display: 'flex', gap: 8, fontSize: 11, lineHeight: '17px', minWidth: 0 }}>
+-                    <span style={{ width: 132, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#c9ced8' }} title={it.key}>{it.label || it.key}</span>
++                    <span style={{ width: 132, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#c9e4f5' }} title={it.key}>{it.label || it.key}</span>
+                     <span style={{ flexGrow: 1, minWidth: 0, color: TONE_TEXT[x.tone], overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={x.text}>{x.text}</span>
+                   </div>
+                 );
+diff --git a/web/src/views/tools/DeviceFlow.jsx b/web/src/views/tools/DeviceFlow.jsx
+index be13ead21..035a547d8 100644
+--- a/web/src/views/tools/DeviceFlow.jsx
++++ b/web/src/views/tools/DeviceFlow.jsx
+@@ -20,19 +20,16 @@ import BoldText from '../../components/boldText.jsx';
+ import { sourceErrorsText } from './dataFlowText.js'; // v3.131.1: 세 지도 공용 — 등록부를 못 읽은 경우의 문구
+ import { layoutDeviceFlow, EDGE_W, HEAD_H } from './deviceFlowLayout.js';
+ import {
+-  DEV_KIND_LABEL, DEV_KIND_SHORT, CHANNEL_LABEL, CHANNEL_ICON, CHANNEL_WORD, CH_STATE_LABEL, CH_STATE_COLOR,
++  DEV_KIND_LABEL, DEV_KIND_SHORT, CHANNEL_LABEL, CHANNEL_ICON, CHANNEL_WORD, CH_STATE_LABEL, CH_STATE_COLOR, CH_STATE_ORDER,
+   ITEM_STATE_LABEL, ITEM_STATE_COLOR, TONE_LABEL, TONE_COLOR, UNASSIGNED_REASON,
+   EDGE_STATE_LABEL, EDGE_STATE_COLOR,
+-  groupTitle, countsText, groupNote, itemExtra, channelText, channelStateLabel, headerNote, reasonText, displayReasons, noEdgesNote, LEGEND, ageText, spanText, bytesText, sharedMark,
+-} from './deviceFlowText.js';
++  groupTitle, countsText, groupNote, itemExtra, channelText, channelStateLabel, headerNote, reasonText, displayReasons, noEdgesNote, LEGEND, ageText, spanText, bytesText, sharedMark, routeNote, EDGE_STATE_GLYPH, ITEM_STATE_GLYPH, TONE_GLYPH } from './deviceFlowText.js';
++import { HUD, MONO, NUM, NUMB, VAL, RVAL, PANEL, CAP, LINE_OP, StateGlyph } from './flowHudKit.jsx';
+ 
+-const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+ const GRAPH_PAD = 12; // 그래프 상자의 좌우 안쪽 여백
+-const PANEL = { background: '#13161c', border: '1px solid #1f242e', borderRadius: 6, padding: '10px 12px', minWidth: 0 };
+-const CAP = { fontFamily: MONO, fontSize: 10, color: '#6b7384', letterSpacing: '0.08em', marginBottom: 6 };
+ const CHANNELS = ['up', 'down', 'cpull', 'cpush'];
+ const CARD = { position: 'absolute', padding: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'stretch',
+-  background: '#151920', borderRadius: 5, textAlign: 'left', cursor: 'pointer', color: '#d7dbe3', overflow: 'hidden' };
++  background: 'rgba(7,24,42,.86)', borderRadius: 2, textAlign: 'left', cursor: 'pointer', color: '#d6efff', overflow: 'hidden' };
+ 
+ function Chip({ g, pos, on, dim, onClick }) {
+   const c = g.counts || {};
+@@ -41,11 +38,11 @@ function Chip({ g, pos, on, dim, onClick }) {
+     <button type="button" onClick={onClick} aria-pressed={on}
+       title={`${groupTitle(g)} — ${TONE_LABEL[g.tone]} · ${countsText(g)} · 클릭하면 아래에 목록`}
+       style={{ ...CARD, left: GRAPH_PAD + pos.x, top: pos.y, width: pos.w, height: pos.h, opacity: dim ? 0.35 : 1,
+-        border: `1px solid ${on ? '#e0a43a' : '#232833'}`, borderTop: `3px solid ${TONE_COLOR[g.tone]}` }}>
+-      <span style={{ padding: '3px 7px 0', fontSize: 10.5, color: '#8a93a6', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{DEV_KIND_SHORT[g.kind] || g.kind}</span>
+-      <span style={{ padding: '0 7px', display: 'flex', alignItems: 'baseline', gap: 5, fontFamily: MONO, whiteSpace: 'nowrap' }}>
+-        <b style={{ fontSize: 15 }}>{g.total}</b>
+-        {bad > 0 && <span style={{ fontSize: 10, color: TONE_COLOR[g.tone] }}>!{bad}</span>}
++        border: `1px solid ${on ? HUD.line : 'rgba(73,191,255,.22)'}`, borderTop: `2px solid ${g.tone === 'ok' ? 'rgba(73,191,255,.5)' : TONE_COLOR[g.tone]}` }}>
++      <span style={{ padding: '3px 7px 0', fontSize: 10.5, color: '#86a9c4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{DEV_KIND_SHORT[g.kind] || g.kind}</span>
++      <span style={{ padding: '0 7px', display: 'flex', alignItems: 'baseline', gap: 5, fontFamily: NUM, whiteSpace: 'nowrap' }}>
++        <b style={{ fontSize: 17, lineHeight: '19px' }}>{g.total}</b>
++        {bad > 0 && <span style={{ fontSize: 13, fontWeight: 600, color: TONE_COLOR[g.tone] }}><StateGlyph state={TONE_GLYPH[g.tone]} size={8} style={{ marginRight: 2 }} />{bad}</span>}
+       </span>
+     </button>
+   );
+@@ -88,44 +85,44 @@ export default function DeviceFlow() {
+   const selGroupOwner = sel?.type === 'group' ? (sel.where === 'main' ? '메인(중앙 직접)' : sel.where === 'unassigned' ? '붙일 곳 없음' : edgesById.get(sel.edgeId)?.name || sel.edgeId) : '';
+ 
+   return (
+-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
++    <div className="fhud" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+       {error && <div className="banner warn">최근 조회가 실패했습니다 — 아래는 직전 값입니다. ({String(error.message || error)})</div>}
+ 
+-      <div style={{ ...PANEL, display: 'flex', flexWrap: 'wrap', gap: '6px 20px', alignItems: 'center', fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>
+-        <span style={{ color: '#d7dbe3', fontWeight: 600 }}>3단 지도 · 장비 → 엣지 → 메인</span>
+-        <span>엣지 <b style={{ color: '#d7dbe3' }}>{tot.edges}</b></span>
+-        <span>장비 <b style={{ color: '#d7dbe3' }}>{tot.devices}</b></span>
+-        <span>엣지 경유 <b style={{ color: '#d7dbe3' }}>{tot.edgeDevices}</b></span>
+-        <span>메인 직접 <b style={{ color: '#d7dbe3' }}>{tot.mainDevices}</b></span>
+-        <span>붙일 곳 없음 <b style={{ color: tot.unassignedDevices ? '#e0a43a' : '#d7dbe3' }}>{tot.unassignedDevices}</b></span>
+-        <span>엣지 ↔ 메인 {['fail', 'stale', 'ok', 'none'].map((s) => (
+-          <span key={s} style={{ marginLeft: 6 }} title={CH_STATE_LABEL[s]}><i aria-hidden="true" style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', marginRight: 3, background: CH_STATE_COLOR[s] }} />{tot.byLine?.[s] || 0}</span>
++      <div className="fh-panel" style={{ ...PANEL, display: 'flex', flexWrap: 'wrap', gap: '6px 20px', alignItems: 'center', fontSize: 12, color: '#86a9c4' }}>
++        <span className="fh-title">3단 지도 · 장비 → 엣지 → 메인</span>
++        <span>엣지 <b style={NUMB}>{tot.edges}</b></span>
++        <span>장비 <b style={NUMB}>{tot.devices}</b></span>
++        <span>엣지 경유 <b style={NUMB}>{tot.edgeDevices}</b></span>
++        <span>메인 직접 <b style={NUMB}>{tot.mainDevices}</b></span>
++        <span>붙일 곳 없음 <b style={{ ...NUMB, color: tot.unassignedDevices ? HUD.stale : HUD.ink }}>{tot.unassignedDevices}</b></span>
++        <span>엣지 ↔ 메인 {CH_STATE_ORDER.map((s) => (
++          <span key={s} style={{ marginLeft: 8, whiteSpace: 'nowrap' }} title={CH_STATE_LABEL[s]}><StateGlyph state={s} style={{ marginRight: 3 }} /><b style={{ ...NUMB, marginLeft: 0 }}>{tot.byLine?.[s] || 0}</b></span>
+         ))}</span>
+         <span style={{ flexGrow: 1 }} />
+         <span>조회 {ageText(data.generatedAt, now)}</span>
+       </div>
+-      <div style={{ fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}><BoldText text={headerNote(data, now)} /></div>
++      <div style={{ fontSize: 12.5, color: '#a9c6dc', lineHeight: 1.6 }}><BoldText text={headerNote(data, now)} /></div>
+       {sourceErrorsText(data.sourceErrors) && <div className="banner warn">원천을 읽지 못했습니다: {sourceErrorsText(data.sourceErrors)}</div>}
+ 
+       {boxW > 0 && boxW < lay.width + GRAPH_PAD * 2 && <div className="muted" style={{ fontSize: 12 }}>화면이 좁아 지도의 오른쪽(엣지 일부 · 메인 카드)이 가려져 있습니다 — 지도를 가로로 밀어 보세요.</div>}
+-      <div ref={boxRef} style={{ overflowX: 'auto', background: '#0d0f13', border: '1px solid #1f242e', borderRadius: 6 }}>
++      <div ref={boxRef} style={{ overflowX: 'auto', background: 'rgba(2,10,20,.35)', border: '1px solid rgba(73,191,255,.2)', borderRadius: 2 }}>
+         <div style={{ position: 'relative', width: lay.width + GRAPH_PAD * 2, height: lay.height, padding: `0 ${GRAPH_PAD}px`, boxSizing: 'border-box' }}>
+           <svg width={lay.width} height={lay.height} style={{ position: 'absolute', left: GRAPH_PAD, top: 0 }} aria-hidden="true">
+-            <text x={0} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">① 장비(종류별 묶음)</text>
+-            <text x={lay.cols.edge} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">② 엣지</text>
+-            <text x={lay.cols.main} y={HEAD_H - 8} fill="#6b7384" fontSize={10} fontFamily={MONO} letterSpacing="0.08em">③ 메인(중앙)</text>
++            <text x={0} y={HEAD_H - 8} fill="#86a9c4" fontSize={11} letterSpacing="0.14em">① 장비(종류별 묶음)</text>
++            <text x={lay.cols.edge} y={HEAD_H - 8} fill="#86a9c4" fontSize={11} letterSpacing="0.14em">② 엣지</text>
++            <text x={lay.cols.main} y={HEAD_H - 8} fill="#86a9c4" fontSize={11} letterSpacing="0.14em">③ 메인(중앙)</text>
+             {lay.rows.map((r) => (
+               <g key={r.key} opacity={r.dim ? 0.15 : 1}>
+-                {r.inLine && <path d={r.inLine.d} fill="none" stroke={TONE_COLOR[r.inLine.tone] || '#5b6272'} strokeWidth={1.4} strokeOpacity={0.8} />}
+-                {r.outLine && <path d={r.outLine.d} fill="none" stroke={CH_STATE_COLOR[r.outLine.state]} strokeWidth={r.outLine.state === 'fail' ? 2.2 : 1.6}
+-                  strokeDasharray={r.outLine.dashed ? '4 4' : undefined} strokeOpacity={r.outLine.dashed ? 0.8 : 0.9} />}
++                {r.inLine && <path d={r.inLine.d} fill="none" stroke={r.inLine.tone === 'ok' ? HUD.line : TONE_COLOR[r.inLine.tone] || HUD.none} strokeWidth={r.inLine.tone === 'fail' ? 1.8 : 1.2} strokeOpacity={r.inLine.tone === 'ok' ? LINE_OP.ok : r.inLine.tone === 'neutral' ? 0.6 : 0.95} strokeDasharray={r.inLine.tone === 'neutral' ? '1 3' : undefined} />}
++                {r.outLine && <path d={r.outLine.d} fill="none" stroke={r.outLine.state === 'ok' ? HUD.line : CH_STATE_COLOR[r.outLine.state]} strokeWidth={r.outLine.state === 'fail' ? 2 : 1.3}
++                  strokeDasharray={r.outLine.dashed ? '4 4' : r.outLine.state === 'skip' ? '1.5 4' : undefined} strokeOpacity={r.outLine.dashed ? 0.7 : LINE_OP[r.outLine.state] ?? 0.9} />}
+                 {r.kind === 'direct' && (
+-                  <text x={lay.cols.edge + EDGE_W / 2} y={r.cy - 6} fill="#6b7384" fontSize={10} fontFamily={MONO} textAnchor="middle">
++                  <text x={lay.cols.edge + EDGE_W / 2} y={r.cy - 6} fill="#7399b8" fontSize={10.5} textAnchor="middle">
+                     {r.chips.length ? '엣지를 거치지 않음 · 메인이 직접 수집' : '메인이 직접 수집하는 장비 없음'}
+                   </text>
+                 )}
+                 {r.kind === 'edge' && !r.chips.length && (
+-                  <text x={0} y={r.cy + 4} fill="#4a5163" fontSize={10.5} fontFamily={MONO}>이 엣지에 붙은 장비 없음</text>
++                  <text x={0} y={r.cy + 4} fill="#7890ab" fontSize={10.5}>이 엣지에 붙은 장비 없음</text>
+                 )}
+               </g>
+             ))}
+@@ -143,24 +140,24 @@ export default function DeviceFlow() {
+               <button type="button" key={r.key} onClick={() => toggle({ type: 'edge', id: e.id })} aria-pressed={on}
+                 title={`${e.name}${e.origin ? ` — ${e.origin}` : ''} · 클릭하면 아래에 방향별 통신`}
+                 style={{ ...CARD, left: GRAPH_PAD + r.edge.x, top: r.edge.y, width: r.edge.w, height: r.edge.h, opacity: r.dim ? 0.35 : 1,
+-                  border: `1px solid ${on ? '#e0a43a' : '#232833'}`, borderLeft: `3px solid ${EDGE_STATE_COLOR[e.state] || '#5b6272'}` }}>
++                  border: `1px solid ${on ? HUD.line : 'rgba(73,191,255,.22)'}`, borderLeft: `2px solid ${e.state === 'ok' ? 'rgba(73,191,255,.5)' : EDGE_STATE_COLOR[e.state] || HUD.none}` }}>
+                 <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '5px 9px 2px' }}>
+-                  <b style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{e.name}</b>
++                  <b style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{e.name}</b>
+                   {/* v2.601 WEB2601-02: 같은 주소를 쓰는 엣지 — 설명은 머리말에 한 번(headerNote) */}
+-                  {sharedMark(e) && <span style={{ fontFamily: MONO, fontSize: 10, flexShrink: 0, color: '#f0c46a' }} title={`같은 주소: ${e.sharedUrlWith.join(', ')}`}>{sharedMark(e)}</span>}
+-                  <span style={{ fontFamily: MONO, fontSize: 10, flexShrink: 0, color: e.registered ? EDGE_STATE_COLOR[e.state] : '#f08a8d' }}>
+-                    {e.registered ? EDGE_STATE_LABEL[e.state] || e.state : '등록부에 없음'}
++                  {sharedMark(e) && <span style={{ fontSize: 10.5, flexShrink: 0, color: HUD.skip }} title={`같은 주소: ${e.sharedUrlWith.join(', ')}`}>{sharedMark(e)}</span>}
++                  <span style={{ fontSize: 10.5, flexShrink: 0, whiteSpace: 'nowrap', color: e.registered ? EDGE_STATE_COLOR[e.state] : HUD.fail }}>
++                    <StateGlyph state={e.registered ? EDGE_STATE_GLYPH[e.state] || 'none' : 'fail'} size={8} style={{ marginRight: 3 }} />{e.registered ? EDGE_STATE_LABEL[e.state] || e.state : '등록부에 없음'}
+                   </span>
+                 </span>
+-                <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 9px 0', fontFamily: MONO, fontSize: 10.5 }}>
++                <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 9px 0', fontSize: 10.5 }}>
+                   {CHANNELS.map((k) => (
+                     <span key={k} title={`${CHANNEL_LABEL[k]} — ${channelText(e.channels?.[k], now)}`}
+-                      style={{ color: CH_STATE_COLOR[e.channels?.[k]?.state || 'none'], whiteSpace: 'nowrap' }}>
++                      style={{ color: (e.channels?.[k]?.state || 'none') === 'ok' ? HUD.mid : CH_STATE_COLOR[e.channels?.[k]?.state || 'none'], whiteSpace: 'nowrap', textDecoration: e.channels?.[k]?.state === 'skip' ? 'underline dotted' : undefined, textUnderlineOffset: 3 }}>
+                       <b style={{ fontSize: 13 }}>{CHANNEL_ICON[k]}</b>{CHANNEL_WORD[k]}
+                     </span>
+                   ))}
+                   <span style={{ flexGrow: 1 }} />
+-                  <span style={{ fontSize: 10, color: '#8a93a6', whiteSpace: 'nowrap' }}>장비 {e.deviceTotal}</span>
++                  <span style={{ fontSize: 10.5, color: '#86a9c4', whiteSpace: 'nowrap' }}>장비<b style={{ ...NUMB, fontSize: 14 }}>{e.deviceTotal}</b></span>
+                 </span>
+               </button>
+             );
+@@ -168,7 +165,7 @@ export default function DeviceFlow() {
+ 
+           {lay.emptyEdges && (
+             <div role="note" style={{ position: 'absolute', left: GRAPH_PAD + lay.emptyEdges.x, top: lay.emptyEdges.y, width: lay.emptyEdges.w, minHeight: lay.emptyEdges.h,
+-              boxSizing: 'border-box', padding: '8px 10px', border: '1px dashed #2c3240', borderRadius: 6, fontSize: 11.5, lineHeight: 1.55, color: '#aab1bf' }}>
++              boxSizing: 'border-box', padding: '8px 10px', border: '1px dashed rgba(73,191,255,.4)', borderRadius: 2, fontSize: 11.5, lineHeight: 1.55, color: '#a9c6dc' }}>
+               <BoldText text={noEdgesNote(data)} />
+             </div>
+           )}
+@@ -176,23 +173,23 @@ export default function DeviceFlow() {
+           <button type="button" onClick={() => toggle({ type: 'main' })} aria-pressed={sel?.type === 'main'}
+             title="메인(중앙) — 클릭하면 아래에 종류별 합계"
+             style={{ ...CARD, left: GRAPH_PAD + lay.main.x, top: lay.main.y, width: lay.main.w, height: lay.main.h,
+-              border: `1px solid ${sel?.type === 'main' ? '#e0a43a' : '#2c3240'}`, background: '#161b24' }}>
+-            <span style={{ padding: '10px 14px 4px', fontSize: 15, fontWeight: 700 }}>메인 포탈</span>
+-            <span style={{ padding: '0 14px', fontFamily: MONO, fontSize: 10.5, color: '#8a93a6' }}>
++              border: `1px solid ${sel?.type === 'main' ? HUD.line : 'rgba(73,191,255,.4)'}` }}>
++            <span style={{ padding: '9px 14px 6px', background: 'rgba(73,191,255,.12)', borderBottom: '1px solid rgba(73,191,255,.3)', fontSize: 14, fontWeight: 500, letterSpacing: '.08em', color: '#eef9ff' }}>메인 포탈</span>
++            <span style={{ padding: '6px 14px 0', fontSize: 10.5, color: '#86a9c4' }}>
+               {data.main?.version ? `v${data.main.version}` : '버전 미상'}{data.main?.agentName ? ` · ${data.main.agentName}` : ''}
+             </span>
+-            <span style={{ padding: '12px 14px 0', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '5px 10px', fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>
+-              <span>장비 합계</span><b style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.devices}</b>
+-              <span>엣지 경유</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.edgeDevices}</span>
+-              <span>메인 직접</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.mainDevices}</span>
+-              <span>엣지</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.edges}</span>
+-              <span>엣지 pull 주기</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{data.main?.pullerEnabled ? spanText(data.main.pullIntervalMs) : '꺼짐'}</span>
++            <span style={{ padding: '12px 14px 0', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '5px 10px', fontSize: 11, color: '#86a9c4' }}>
++              <span>장비 합계</span><b style={{ ...RVAL, fontSize: 15, fontWeight: 600, color: HUD.ink }}>{tot.devices}</b>
++              <span>엣지 경유</span><span style={RVAL}>{tot.edgeDevices}</span>
++              <span>메인 직접</span><span style={RVAL}>{tot.mainDevices}</span>
++              <span>엣지</span><span style={RVAL}>{tot.edges}</span>
++              <span>엣지 pull 주기</span><span style={{ ...VAL, textAlign: 'right' }}>{data.main?.pullerEnabled ? spanText(data.main.pullIntervalMs) : '꺼짐'}</span>
+             </span>
+-            <span style={{ padding: '12px 14px 0', ...CAP }}>엣지 ↔ 메인 선</span>
+-            <span style={{ padding: '0 14px', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '4px 10px', fontFamily: MONO, fontSize: 11 }}>
+-              {['fail', 'stale', 'ok', 'none'].map((s) => (
++            <span style={{ padding: '12px 14px 4px', ...CAP, fontSize: 11 }}>엣지 ↔ 메인 선</span>
++            <span style={{ padding: '0 14px', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '4px 10px', fontSize: 11 }}>
++              {CH_STATE_ORDER.map((s) => (
+                 <React.Fragment key={s}>
+-                  <span style={{ color: CH_STATE_COLOR[s] }}>{CH_STATE_LABEL[s]}</span><span style={{ color: '#d7dbe3', textAlign: 'right' }}>{tot.byLine?.[s] || 0}</span>
++                  <span style={{ color: s === 'ok' ? HUD.mid : CH_STATE_COLOR[s], whiteSpace: 'nowrap' }}><StateGlyph state={s} />{CH_STATE_LABEL[s]}</span><span style={RVAL}>{tot.byLine?.[s] || 0}</span>
+                 </React.Fragment>
+               ))}
+             </span>
+@@ -201,15 +198,15 @@ export default function DeviceFlow() {
+       </div>
+ 
+       {selGroup && (
+-        <div style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div className="fh-panel" style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>{selGroupOwner} · {groupTitle(selGroup)}</b>
+-            <span style={{ fontFamily: MONO, fontSize: 11, color: TONE_COLOR[selGroup.tone] }}>{TONE_LABEL[selGroup.tone]}</span>
++            <span style={{ fontSize: 11.5, whiteSpace: 'nowrap', color: TONE_COLOR[selGroup.tone] }}><StateGlyph state={TONE_GLYPH[selGroup.tone]} />{TONE_LABEL[selGroup.tone]}</span>
+             <span className="muted" style={{ fontSize: 12 }}>{countsText(selGroup)}</span>
+             <span style={{ flexGrow: 1 }} />
+             <button type="button" className="btn" onClick={() => setSel(null)}>닫기</button>
+           </div>
+-          <div style={{ fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}><BoldText text={groupNote(selGroup, sel.where, now)} /></div>
++          <div style={{ fontSize: 12.5, color: '#a9c6dc', lineHeight: 1.6 }}><BoldText text={groupNote(selGroup, sel.where, now)} /></div>
+           <STable minWidth={720}>
+             <thead><tr><th>이름</th><th>상태</th><th>부가 정보</th>{sel.where === 'unassigned' && <th>담당으로 적힌 엣지</th>}<th>식별자</th></tr></thead>
+             <tbody>
+@@ -217,7 +214,7 @@ export default function DeviceFlow() {
+                 <tr key={`${it.id}|${it.name}`}>
+                   <td style={{ whiteSpace: 'normal' }}>{it.name}</td>
+                   <td data-sort={it.state} style={{ whiteSpace: 'nowrap' }}>
+-                    <i aria-hidden="true" style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', marginRight: 5, background: ITEM_STATE_COLOR[it.state] || '#6b7384' }} />
++                    <StateGlyph state={ITEM_STATE_GLYPH[it.state] || 'none'} color={ITEM_STATE_COLOR[it.state]} />
+                     {ITEM_STATE_LABEL[it.state] || it.state}
+                   </td>
+                   <td style={{ whiteSpace: 'normal' }}>{itemExtra(it) || '—'}</td>
+@@ -231,10 +228,10 @@ export default function DeviceFlow() {
+       )}
+ 
+       {selEdge && (
+-        <div style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div className="fh-panel" style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>{selEdge.name}</b>
+-            <span style={{ fontFamily: MONO, fontSize: 11, color: '#8a93a6' }}>{selEdge.origin || '주소 없음'}{selEdge.version ? ` · v${selEdge.version}` : ''}</span>
++            <span style={{ fontFamily: MONO, fontSize: 11, color: '#86a9c4' }}>{selEdge.origin || '주소 없음'}{selEdge.version ? ` · v${selEdge.version}` : ''}</span>
+             {!selEdge.registered && <span className="badge red">등록부에 없음{selEdge.unverifiedOnly ? ' · 이름 미검증' : ''}</span>}
+             <span style={{ flexGrow: 1 }} />
+             <button type="button" className="btn" onClick={() => { window.location.hash = '#/tools/data-flow'; }}>데이터 흐름 지도</button>
+@@ -242,7 +239,7 @@ export default function DeviceFlow() {
+             <button type="button" className="btn" onClick={() => setSel(null)}>닫기</button>
+           </div>
+           {selEdge.reasons?.length > 0 && (
+-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: '#aab1bf', lineHeight: 1.6 }}>
++            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: '#a9c6dc', lineHeight: 1.6 }}>
+               {displayReasons(selEdge.reasons).map((c) => <li key={c}><BoldText text={reasonText(c)} /></li>)}
+             </ul>
+           )}
+@@ -254,8 +251,8 @@ export default function DeviceFlow() {
+                 return (
+                   <tr key={k}>
+                     <td style={{ whiteSpace: 'nowrap' }}>{CHANNEL_ICON[k]} {CHANNEL_LABEL[k]}</td>
+-                    <td data-sort={c.state} style={{ whiteSpace: 'nowrap', color: CH_STATE_COLOR[c.state || 'none'] }}>{channelStateLabel(c)}</td>
+-                    <td className="right">{c.routes || 0}{c.failRoutes ? ` (실패 ${c.failRoutes})` : ''}</td>
++                    <td data-sort={c.state} style={{ whiteSpace: 'nowrap', color: (c.state || 'none') === 'ok' ? undefined : CH_STATE_COLOR[c.state || 'none'] }}><StateGlyph state={c.state || 'none'} />{channelStateLabel(c)}</td>
++                    <td className="right">{c.routes || 0}{routeNote(c)}</td>
+                     <td data-sort={c.lastOkAt || 0}>{c.lastOkAt ? ageText(c.lastOkAt, now) : '—'}</td>
+                     <td data-sort={c.lastFailAt || 0}>{c.lastFailAt ? ageText(c.lastFailAt, now) : '—'}</td>
+                     <td className="right">{c.seen ?? c.count ?? 0}</td>
+@@ -273,7 +270,7 @@ export default function DeviceFlow() {
+       )}
+ 
+       {sel?.type === 'main' && (
+-        <div style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
++        <div className="fh-panel" style={{ ...PANEL, display: 'flex', flexDirection: 'column', gap: 10 }}>
+           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+             <b style={{ fontSize: 14 }}>종류별 장비 분포</b><span style={{ flexGrow: 1 }} />
+             <button type="button" className="btn" onClick={() => setSel(null)}>닫기</button>
+@@ -294,8 +291,8 @@ export default function DeviceFlow() {
+       )}
+ 
+       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 12 }}>
+-        <div style={PANEL}>
+-          <div style={CAP}>어느 엣지에도 붙일 수 없는 장비</div>
++        <div className="fh-panel" style={PANEL}>
++          <div className="fh-cap" style={CAP}>어느 엣지에도 붙일 수 없는 장비</div>
+           {(data.unassigned || []).length === 0 && <div className="muted" style={{ fontSize: 12 }}>없습니다.</div>}
+           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+             {(data.unassigned || []).map((g) => {
+@@ -303,14 +300,14 @@ export default function DeviceFlow() {
+               const on = same(sel, next);
+               return (
+                 <button type="button" key={g.kind} className="btn" onClick={() => toggle(next)} aria-pressed={on}
+-                  style={{ borderColor: on ? '#e0a43a' : undefined }}>{groupTitle(g)}</button>
++                  style={{ borderColor: on ? HUD.line : undefined, background: on ? 'rgba(73,191,255,.16)' : undefined }}>{groupTitle(g)}</button>
+               );
+             })}
+           </div>
+         </div>
+-        <div style={PANEL}>
+-          <div style={CAP}>읽는 법</div>
+-          <ul style={{ margin: 0, paddingLeft: 16, color: '#8a93a6', fontSize: 11.5, lineHeight: 1.55 }}>
++        <div className="fh-panel" style={PANEL}>
++          <div className="fh-cap" style={CAP}>읽는 법</div>
++          <ul style={{ margin: 0, paddingLeft: 16, color: '#86a9c4', fontSize: 11.5, lineHeight: 1.55 }}>
+             {LEGEND.map((s) => <li key={s}><BoldText text={s} /></li>)}
+           </ul>
+         </div>
+diff --git a/web/src/views/tools/dataFlowLayout.js b/web/src/views/tools/dataFlowLayout.js
+index 093d7289f..0abfb8c50 100644
+--- a/web/src/views/tools/dataFlowLayout.js
++++ b/web/src/views/tools/dataFlowLayout.js
+@@ -73,8 +73,9 @@ export function geometry(widthIn) {
+ export const UP_KINDS = Object.freeze(['push', 'reply', 'cpull']);
+ export const DOWN_KINDS = Object.freeze(['pull', 'job', 'cpush']);
+ 
+-const RANK = { none: 0, ok: 1, stale: 2, fail: 3 };
+-const STATES = ['ok', 'stale', 'fail'];
++// skip(판정 안 함)은 기록이 있다는 점에서 none 보다 위, 판정한 어느 상태보다 아래다 — 판정한 연결이 하나라도 있으면 그 상태가 방향의 상태다.
++const RANK = { none: 0, skip: 1, ok: 2, stale: 3, fail: 4 };
++const STATES = ['ok', 'stale', 'fail', 'skip'];
+ 
+ const cubic = (x1, y1, x2, y2, bend = 0.5) => {
+   const mx = x1 + (x2 - x1) * bend;
+@@ -87,7 +88,7 @@ const cubic = (x1, y1, x2, y2, bend = 0.5) => {
+  * ⚠ 방향에 기록된 연결이 하나도 없으면 state 는 'none' 이다(0 건을 '정상' 으로 읽지 않는다).
+  */
+ export function edgeDirections(edgeId, links = [], routesById = new Map()) {
+-  const blank = () => ({ state: 'none', ok: 0, stale: 0, fail: 0, links: 0, okAt: 0, lastAt: 0, failAt: 0, reason: '', reasons: [], worstOkAt: 0, worstUnverified: 0, claimed: 0, _l: [] });
++  const blank = () => ({ state: 'none', ok: 0, stale: 0, fail: 0, skip: 0, links: 0, okAt: 0, lastAt: 0, failAt: 0, reason: '', reasons: [], worstOkAt: 0, worstUnverified: 0, claimed: 0, _l: [] });
+   const out = { up: blank(), down: blank() };
+   for (const l of links) {
+     if (l.edge !== edgeId) continue;
+@@ -126,7 +127,7 @@ export function edgeDirections(edgeId, links = [], routesById = new Map()) {
+ /** MAIN 카드용 — 엣지별 방향 요약 + 방향별 합계(엣지 수 기준: 그 방향 선이 어떤 색인 엣지가 몇 곳인가). */
+ export function mainSummary(data = {}) {
+   const routesById = new Map((data.routes || []).map((r) => [r.id, r]));
+-  const sum = () => ({ ok: 0, stale: 0, fail: 0, none: 0 });
++  const sum = () => ({ ok: 0, stale: 0, fail: 0, skip: 0, none: 0 });
+   const upSum = sum(), downSum = sum();
+   const rows = (data.edges || []).map((e) => {
+     const d = edgeDirections(e.id, data.links || [], routesById);
+diff --git a/web/src/views/tools/dataFlowText.js b/web/src/views/tools/dataFlowText.js
+index 2dfdb29a8..1602c9c12 100644
+--- a/web/src/views/tools/dataFlowText.js
++++ b/web/src/views/tools/dataFlowText.js
+@@ -10,9 +10,11 @@ import { numOrNull } from '../../numOrNull.js';
+ 
+ export { ageText, spanText, bytesText };
+ 
+-export const STATE_LABEL = Object.freeze({ ok: '정상', stale: '낡음', fail: '실패·거부', none: '기록 없음' });
+-export const STATE_COLOR = Object.freeze({ ok: '#d7dbe3', stale: '#e0a43a', fail: '#e5484d', none: '#5b6272' });
+-export const STATE_DOT = Object.freeze({ ok: '#3fb6a8', stale: '#e0a43a', fail: '#e5484d', none: '#5b6272' });
++export const STATE_LABEL = Object.freeze({ ok: '정상', stale: '낡음', fail: '실패·거부', skip: '판정 안 함', none: '기록 없음' });
++export const STATE_COLOR = Object.freeze({ ok: '#49bfff', stale: '#ffb454', fail: '#ff5c72', skip: '#9aabc4', none: '#7890ab' });
++export const STATE_DOT = Object.freeze({ ok: '#3fe8c8', stale: '#ffb454', fail: '#ff5c72', skip: '#9aabc4', none: '#7890ab' });
++/** 판정 안 함 = 주기가 없어 낡았는지 묻지 않은 연결. 한 줄 설명(여러 곳의 title 이 같은 말을 쓴다). */
++export const SKIP_HINT = '주기가 없는 경로라 낡았는지 판정하지 않았습니다(마지막 요청은 실패가 아닙니다)';
+ 
+ /** 방향(서버 KINDS 와 1:1). */
+ export const KIND_LABEL = Object.freeze({
+@@ -160,9 +162,13 @@ export function edgeBadge(e = {}, { registryUnreadable = false } = {}) {
+   if (!e.used) return { text: '기록 없음', tone: 'muted' };
+   if (e.fail) return { text: `실패 ${e.fail}`, tone: 'bad' };
+   if (e.stale) return { text: `낡음 ${e.stale}`, tone: 'warn' };
++  // 판정한 연결이 하나도 없으면(전부 주기 없는 경로) 초록 ‘정상’ 이 아니다 — 판정하지 않았다고 말한다.
++  if (!(Number(e.ok) > 0) && Number(e.skip) > 0) return { text: '판정 안 함', tone: 'muted' };
+   return { text: '정상', tone: 'ok' };
+ }
+-export const TONE_HEAD = Object.freeze({ bad: '#8f2f33', warn: '#7c5a1c', ok: '#23484a', muted: '#3a4150' });
++export const TONE_HEAD = Object.freeze({ bad: 'rgba(255,92,114,.18)', warn: 'rgba(255,180,84,.16)', ok: 'rgba(73,191,255,.09)', muted: 'rgba(73,191,255,.05)' });
++/** 배지 글자 · 테두리 색 */
++export const TONE_INK = Object.freeze({ bad: '#ff5c72', warn: '#ffb454', ok: '#3fe8c8', muted: '#9aabc4' });
+ 
+ /** 엣지 한 곳에서 마지막 push / pull / 중앙 호출 시각. */
+ export function edgeLasts(edgeId, links = [], routesById = new Map()) {
+@@ -238,7 +244,7 @@ export const DIR_KINDS_TEXT = Object.freeze({
+  */
+ export function dirCellText(d = {}, now = Date.now()) {
+   const state = d.state || 'none';
+-  const counts = `정상 ${d.ok || 0} · 낡음 ${d.stale || 0} · 실패 ${d.fail || 0}`;
++  const counts = `정상 ${d.ok || 0} · 낡음 ${d.stale || 0} · 실패 ${d.fail || 0}${d.skip ? ` · 판정 안 함 ${d.skip}` : ''}`;
+   if (state === 'none' || !d.links) return { text: '—', short: '—', title: `이 방향으로 오간 기록이 없습니다(정상이라는 뜻이 아닙니다).${d.claimed ? ` 이 이름을 쓴 미검증 연결 ${d.claimed}개는 이 엣지의 토큰으로 확인되지 않아 넣지 않았습니다.` : ''}`, state: 'none' };
+   const recent = d.okAt ? `가장 최근 성공 ${ageText(d.okAt, now)}` : '성공 기록 없음';
+   const unv = d.worstUnverified ? ` · 그중 ${d.worstUnverified}개는 이름 미검증(요청이 주장한 이름)` : '';
+@@ -257,6 +263,7 @@ export function dirCellText(d = {}, now = Date.now()) {
+   }
+   const at = d.okAt || d.lastAt;
+   const text = at ? ageText(at, now) : '—';
++  if (state === 'skip') return { text, short: text.replace(/\s*전$/, ''), title: `판정 안 함 — 이 방향에는 주기가 있는 경로의 기록이 없어 낡았는지 판정하지 않았습니다 · ${recent} · 연결 ${d.links}개(${counts})${clm}`, state };
+   // short — MAIN 카드의 좁은 칸용(열 머리가 '경과' 라 '전' 을 뺀다: '12초 전' → '12초').
+   return { text, short: text.replace(/\s*전$/, ''), title: `${STATE_LABEL[state] || state} · ${recent} · 연결 ${d.links}개(${counts})${clm}`, state };
+ }
+@@ -314,11 +321,12 @@ export function shortEdgeLabels(names = [], max = 10) {
+ 
+ /** MAIN 카드 합계 한 줄(엣지 수 기준). */
+ export function dirSumText(s = {}) {
+-  return `정상 ${s.ok || 0} · 낡음 ${s.stale || 0} · 실패 ${s.fail || 0} · 없음 ${s.none || 0}`;
++  return `정상 ${s.ok || 0} · 낡음 ${s.stale || 0} · 실패 ${s.fail || 0}${s.skip ? ` · 판정 안 함 ${s.skip}` : ''} · 없음 ${s.none || 0}`;
+ }
+ 
+ export const LEGEND = Object.freeze([
+-  '선은 **기록이 있는 연결만** 그립니다. 굵은 빨간 선은 마지막 실패가 마지막 성공보다 뒤인 연결, 주황은 관측 간격의 {factor}배(하한 {min})를 넘겨 새 기록이 없는 연결입니다.',
++  '선은 **기록이 있는 연결만** 그립니다. 굵은 빨간 선은 마지막 실패가 마지막 성공보다 뒤인 연결, 주황은 그 경로의 **주기**의 {factor}배(하한 {min})를 넘겨 새 기록이 없는 연결입니다.',
++  '**판정 안 함**(회색 잔점선 · 빈 고리 · 빗금 칸)은 주기가 없는 경로의 연결입니다. 화면에서 요청하거나 작업이 있을 때만 가는 경로, 지금은 정기로 오지 않는 경로는 언제 와야 하는지 알 수 없어 낡았는지 묻지 않습니다 — 정상에도 낡음에도 넣지 않고 따로 셉니다. 마지막 요청이 실패면 주기와 무관하게 빨강입니다.',
+   '가운데 버스의 눈금 하나가 경로 하나입니다. 회색 눈금은 중앙이 기록을 한 번도 받지 못한 경로입니다 — 쓰지 않는 기능일 수도, 막혀 있을 수도 있습니다.',
+   '공유 토큰으로 온 요청의 엣지 이름은 요청이 주장한 값이라 **검증되지 않았습니다**. 개별 토큰으로 확인된 기록이 있는 연결은 그 기록만으로 판정하고, 없는 연결은 ‘이름 미검증’ 으로 표시합니다. 개별 토큰으로 확인된 엣지에 붙은 미검증 연결은 점선으로 그리고, 그 엣지의 카드 상태에 넣지 않은 채 ‘미검증 N’ 으로 수만 밝힙니다.',
+   '엣지 **안의** 수집 상태는 엣지를 고른 뒤 아래 상세의 ‘내부 수집 가져오기’ 버튼을 누를 때만 그 엣지에서 가져옵니다.',
+@@ -343,7 +351,7 @@ export function legendLines(rules = {}) {
+ export function okPctText(c = {}) {
+   const ok = Number(c.ok) || 0;
+   const n = ok + (Number(c.stale) || 0) + (Number(c.fail) || 0);
+-  if (!n) return '기록 없음';
++  if (!n) return Number(c.skip) > 0 ? '판정 안 함' : '기록 없음';
+   return `${ok === n ? 100 : Math.min(99, Math.floor((ok / n) * 100))}% 정상`;
+ }
+ 
+@@ -399,5 +407,21 @@ export function linkCountCell(d = {}) {
+   const n = Number(d.links) || 0;
+   if (!n) return { text: '—', title: '' };
+   const bad = [[d.fail, '실패'], [d.stale, '낡음']].filter(([v]) => Number(v) > 0).map(([v, k]) => `${k} ${v}`);
+-  return { text: bad.length ? `${n} (${bad.join(' · ')})` : String(n), title: `연결 ${n}개 — 정상 ${d.ok || 0} · 낡음 ${d.stale || 0} · 실패 ${d.fail || 0}` };
++  return { text: bad.length ? `${n} (${bad.join(' · ')})` : String(n), title: `연결 ${n}개 — 정상 ${d.ok || 0} · 낡음 ${d.stale || 0} · 실패 ${d.fail || 0}${d.skip ? ` · 판정 안 함 ${d.skip}` : ''}` };
++}
++
++/**
++ * 표의 ‘주기’ 칸 — 그 연결을 판정한 주기와 한도. 주기가 없으면 왜 없는지(경로 성격)만 말한다(원인을 단정하지 않는다).
++ * @returns {{text: string, title: string, sort: number|string}}
++ */
++export function cadenceCell(l = {}, r = {}) {
++  const p = numOrNull(l.periodMs), b = numOrNull(l.boundMs);
++  if (p != null && p > 0) return { text: spanText(p), title: `이 주기로 오는 경로입니다${b != null ? ` — ${spanText(b)} 넘게 새 기록이 없으면 낡음` : ''}`, sort: p };
++  if (r.cadence === 'ondemand') return { text: '요청할 때만', title: '화면에서 요청하거나 작업이 있을 때만 가는 경로입니다 — 언제 와야 하는지 알 수 없어 낡았는지 판정하지 않습니다', sort: '' };
++  if (r.cadence === 'periodic') return { text: '지금은 정기 아님', title: '주기가 중앙 설정에 달린 경로인데, 지금 설정으로는 이 엣지에서 정기로 오지 않습니다(기능이 꺼져 있거나 이 엣지가 대상이 아닐 수 있습니다)', sort: '' };
++  return { text: '—', title: '주기를 알 수 없는 경로입니다', sort: '' };
++}
++/** 경로 표의 ‘주기’ 칸(연결이 아니라 경로 기준) — 정기인지 요청형인지만. */
++export function routeCadenceText(r = {}) {
++  return r.cadence === 'periodic' ? '정기' : r.cadence === 'ondemand' ? '요청할 때만' : '—';
+ }
+diff --git a/web/src/views/tools/deviceFlowText.js b/web/src/views/tools/deviceFlowText.js
+index 7f1c07790..fb94d108b 100644
+--- a/web/src/views/tools/deviceFlowText.js
++++ b/web/src/views/tools/deviceFlowText.js
+@@ -5,11 +5,14 @@
+  * (v2.553 규약). 키 집합은 서버 테스트(`devFlow2588.test.js`)가 대조한다 — 한쪽만 늘면 화면이 코드를 그대로 보여준다.
+  * ⚠ 문구에 백틱 금지(BoldText 는 **강조** 만 해석한다).
+  */
+-import { ageText, spanText, bytesText, STATE_LABEL as EDGE_STATE_LABEL, STATE_COLOR as EDGE_STATE_COLOR, REASON_TEXT, displayReasons } from './commMapText.js';
++import { ageText, spanText, bytesText, STATE_LABEL as EDGE_STATE_LABEL, REASON_TEXT, displayReasons } from './commMapText.js';
+ import { unauthNote, sharedUrlNote, sharedMark } from './dataFlowText.js';
+ export { sharedMark };
+ 
+-export { ageText, displayReasons, spanText, bytesText, EDGE_STATE_LABEL, EDGE_STATE_COLOR, REASON_TEXT };
++export { ageText, displayReasons, spanText, bytesText, EDGE_STATE_LABEL, REASON_TEXT };
++/** 엣지 상태 색(통신 지도의 판정과 같은 낱말) + 기호 */
++export const EDGE_STATE_COLOR = Object.freeze({ ok: '#3fe8c8', warn: '#ffb454', fail: '#ff5c72', disabled: '#7890ab', unknown: '#9aabc4' });
++export const EDGE_STATE_GLYPH = Object.freeze({ ok: 'ok', warn: 'stale', fail: 'fail', disabled: 'none', unknown: 'skip' });
+ 
+ export const DEV_KIND_LABEL = Object.freeze({ vcenter: 'vCenter', idrac: 'iDRAC 서버', storage: '스토리지', sanswitch: 'SAN 스위치', pdu: 'PDU' });
+ export const DEV_KIND_SHORT = Object.freeze({ vcenter: 'vCenter', idrac: 'iDRAC', storage: '스토리지', sanswitch: 'SAN', pdu: 'PDU' });
+@@ -25,8 +28,10 @@ export const CHANNEL_ICON = Object.freeze({ up: '↑', down: '↓', cpull: '⇠'
+ /** 엣지 카드에 붙는 짧은 낱말(카드 폭 260px 안에 넷이 들어가야 한다). */
+ export const CHANNEL_WORD = Object.freeze({ up: '올림', down: '가져감', cpull: '당김', cpush: '보냄' });
+ 
+-export const CH_STATE_LABEL = Object.freeze({ fail: '실패·거부', stale: '낡음', ok: '정상', none: '기록 없음' });
+-export const CH_STATE_COLOR = Object.freeze({ fail: '#e5484d', stale: '#e0a43a', ok: '#3fb6a8', none: '#4a5163' });
++export const CH_STATE_LABEL = Object.freeze({ fail: '실패·거부', stale: '낡음', ok: '정상', skip: '판정 안 함', none: '기록 없음' });
++/** 화면이 상태를 늘어놓는 순서(서버 CHANNEL_STATES 와 같다). */
++export const CH_STATE_ORDER = Object.freeze(['fail', 'stale', 'ok', 'skip', 'none']);
++export const CH_STATE_COLOR = Object.freeze({ fail: '#ff5c72', stale: '#ffb454', ok: '#3fe8c8', skip: '#9aabc4', none: '#7890ab' });
+ 
+ /** 장비 상태(서버 ITEM_STATES 와 1:1). */
+ export const ITEM_STATE_LABEL = Object.freeze({
+@@ -34,13 +39,15 @@ export const ITEM_STATE_LABEL = Object.freeze({
+   maintenance: '점검 중', registered: '등록됨(판정 안 함)', disabled: '비활성',
+ });
+ export const ITEM_STATE_COLOR = Object.freeze({
+-  fail: '#e5484d', stale: '#e0a43a', pending: '#e0a43a', ok: '#3fb6a8',
+-  maintenance: '#7c8aa8', registered: '#6b7384', disabled: '#3a4150',
++  fail: '#ff5c72', stale: '#ffb454', pending: '#ffb454', ok: '#3fe8c8',
++  maintenance: '#9aabc4', registered: '#9aabc4', disabled: '#7890ab',
+ });
++export const ITEM_STATE_GLYPH = Object.freeze({ fail: 'fail', stale: 'stale', pending: 'stale', ok: 'ok', maintenance: 'skip', registered: 'skip', disabled: 'none' });
+ 
+ /** 묶음 색조(서버 GROUP_TONES 와 1:1). neutral = 등록만 알고 판정하지 않은 묶음 — 초록이 아니다. */
+ export const TONE_LABEL = Object.freeze({ fail: '실패 있음', warn: '주의', ok: '정상', neutral: '등록만 확인(판정 안 함)' });
+-export const TONE_COLOR = Object.freeze({ fail: '#e5484d', warn: '#e0a43a', ok: '#3fb6a8', neutral: '#5b6272' });
++export const TONE_COLOR = Object.freeze({ fail: '#ff5c72', warn: '#ffb454', ok: '#3fe8c8', neutral: '#9aabc4' });
++export const TONE_GLYPH = Object.freeze({ fail: 'fail', warn: 'stale', ok: 'ok', neutral: 'skip' });
+ 
+ export const UNASSIGNED_REASON = Object.freeze({
+   'agent-unknown': '담당 엣지 이름이 수집 서버 등록부에 없습니다',
+@@ -117,6 +124,14 @@ export function channelStateLabel(c) {
+   return CH_STATE_LABEL[c.state] || CH_STATE_LABEL.none;
+ }
+ 
++/** 채널 표 ‘경로’ 칸의 덧말 — 실패 · 판정 안 함 경로 수를 한 괄호에 묶는다(둘 다 없으면 빈 문자열). */
++export function routeNote(c = {}) {
++  const bits = [];
++  if (Number(c?.failRoutes) > 0) bits.push(`실패 ${Number(c.failRoutes)}`);
++  if (Number(c?.skipRoutes) > 0 && c.state !== 'skip') bits.push(`판정 안 함 ${Number(c.skipRoutes)}`);
++  return bits.length ? ` (${bits.join(' · ')})` : '';
++}
++
+ /** 채널 한 줄 설명. */
+ export function channelText(c = {}, now = Date.now()) {
+   // v3.131.1(반증 D3): 이 이름을 주장했지만 이 엣지의 토큰으로 확인되지 않은 연결(claimed)은 채널 상태에서 뺐다 — 뺀 수를 밝힌다.
+@@ -127,8 +142,10 @@ export function channelText(c = {}, now = Date.now()) {
+     return '기록 없음 — 중앙이 시작된 뒤 이 방향 통신이 없었습니다(정상이라는 뜻이 아닙니다).';
+   }
+   const bits = [`${CH_STATE_LABEL[c.state]} · 경로 ${c.routes}개`];
++  if (c.state === 'skip') bits.push('주기가 없는 경로뿐이라 낡았는지 판정하지 않았습니다');
+   if (c.failRoutes) bits.push(`실패 ${c.failRoutes}`);
+   if (c.staleRoutes) bits.push(`낡음 ${c.staleRoutes}`);
++  if (c.skipRoutes && c.state !== 'skip') bits.push(`판정 안 함 ${c.skipRoutes}`);
+   bits.push(`마지막 성공 ${c.lastOkAt ? ageText(c.lastOkAt, now) : '없음'}`);
+   if (c.lastFailAt) bits.push(`마지막 실패 ${ageText(c.lastFailAt, now)}`);
+   if (c.unverified) bits.push('이름 미검증');
+@@ -167,7 +184,7 @@ export function noEdgesNote(data = {}) {
+ 
+ export const LEGEND = Object.freeze([
+   '왼쪽 **장비 묶음**은 종류별 개수입니다. 누르면 아래에 그 장비 목록이 펼쳐집니다. 회색 묶음은 등록만 확인한 것이지 정상이라는 뜻이 아닙니다.',
+-  '가운데 **엣지**와 오른쪽 **메인** 사이의 선 하나에는 방향 넷(↑ 올림 · ↓ 가져감 · ⇠ 메인이 가져옴 · ⇢ 메인이 보냄)이 접혀 있습니다. 선 색은 **기록이 있는 방향** 중 가장 나쁜 상태이고(기록 없는 방향은 선 색에 넣지 않습니다), 엣지 카드의 화살표 넷이 방향별 색입니다.',
++  '가운데 **엣지**와 오른쪽 **메인** 사이의 선 하나에는 방향 넷(↑ 올림 · ↓ 가져감 · ⇠ 메인이 가져옴 · ⇢ 메인이 보냄)이 접혀 있습니다. 선 색은 **기록이 있는 방향** 중 가장 나쁜 상태이고(기록 없는 방향은 선 색에 넣지 않습니다 · 주기가 없는 경로뿐인 방향은 **판정 안 함** — 회색 잔점선 · 밑점줄 글자), 엣지 카드의 화살표 넷이 방향별 색입니다.',
+   '엣지 카드 오른쪽 위 글자는 통신 지도의 **엣지 판정**(pull·push 수신 기준)이고, 선 색은 **경로별 기록** 기준입니다 — 축이 달라 서로 다를 수 있습니다(예: 수신은 오는데 일부 경로가 거부되는 엣지).',
+   '맨 위 줄은 엣지를 거치지 않고 **메인이 직접** 수집하는 장비입니다.',
+   '경로별 상세는 데이터 흐름 지도, 엣지 연결 사유는 통신 지도에서 봅니다 — 이 화면은 두 지도의 판정을 그대로 묶어 보여 줄 뿐 새로 판정하지 않습니다.',
+diff --git a/web/src/views/tools/flowHud.css b/web/src/views/tools/flowHud.css
+new file mode 100644
+index 000000000..4cd6db385
+--- /dev/null
++++ b/web/src/views/tools/flowHud.css
+@@ -0,0 +1,30 @@
++/* 수집 흐름 화면(데이터 흐름 지도 · 3단 지도)의 홀로그램 HUD 모습 — 색은 상태에만 쓴다(정상은 물러나고 문제만 색이 바뀐다). */
++.fhud { position: relative; isolation: isolate; color: #d6efff; }
++/* 폭을 줄이지 않는다(지도 배치의 최소 폭이 지금 화면 폭에 맞춰져 있다) — 테두리 · 여백 없이 빛만 깐다. */
++.fhud::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
++  background-image: radial-gradient(rgba(73, 191, 255, .10) 1px, transparent 1.3px), radial-gradient(ellipse 62% 520px at 50% 300px, rgba(13, 62, 104, .5) 0%, rgba(6, 26, 48, .28) 55%, transparent 100%);
++  background-size: 28px 28px, 100% 100%; }
++.fhud button { font-family: inherit; }
++.fhud, .fhud * { scrollbar-width: thin; scrollbar-color: rgba(73, 191, 255, .45) rgba(73, 191, 255, .06); }
++.fhud .fh-panel { position: relative; }
++.fhud .fh-panel::before, .fhud .fh-panel::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; }
++.fhud .fh-panel::before { left: -1px; top: -1px; border-left: 2px solid #49bfff; border-top: 2px solid #49bfff; }
++.fhud .fh-panel::after { right: -1px; bottom: -1px; border-right: 2px solid rgba(73, 191, 255, .55); border-bottom: 2px solid rgba(73, 191, 255, .55); }
++.fhud .fh-title { color: #eef9ff; font-size: 15px; font-weight: 500; letter-spacing: .16em; white-space: nowrap; }
++.fhud .fh-cap { position: relative; padding-bottom: 7px; margin-bottom: 9px; border-bottom: 1px solid rgba(73, 191, 255, .14); }
++.fhud .fh-cap::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 30px; height: 1px; background: #49bfff; box-shadow: 0 0 8px #49bfff; }
++.fhud .fh-btn, .fhud .btn { font: inherit; font-size: 12px; font-weight: 500; padding: 5px 12px; border: 1px solid rgba(73, 191, 255, .38); border-radius: 2px; background: rgba(73, 191, 255, .06); color: #d6efff; cursor: pointer; white-space: nowrap; }
++.fhud .fh-btn.on { border-color: #49bfff; background: rgba(73, 191, 255, .16); box-shadow: 0 0 12px rgba(73, 191, 255, .25) inset; }
++.fhud .btn:hover:not(:disabled), .fhud .fh-btn:hover { background: rgba(73, 191, 255, .14); border-color: #49bfff; }
++.fhud .btn:disabled { opacity: 1; color: #7399b8; border-color: rgba(73, 191, 255, .16); background: transparent; cursor: not-allowed; }
++.fhud .fh-btn:focus-visible, .fhud .btn:focus-visible, .fhud button:focus-visible { outline: 2px solid #49bfff; outline-offset: 2px; }
++.fhud .banner.warn { margin: 0; border: 1px solid rgba(255, 180, 84, .5); border-left-width: 1px; border-radius: 2px; background: linear-gradient(90deg, rgba(255, 180, 84, .13), rgba(255, 180, 84, .03)); color: #ffe2b8; }
++.fhud .muted { color: #86a9c4; }
++.fhud .badge { border-radius: 2px; font-weight: 500; }
++.fhud .badge.red { background: rgba(255, 92, 114, .14); color: #ff5c72; }
++.fhud .badge.amber { background: rgba(255, 180, 84, .14); color: #ffb454; }
++.fhud table { font-size: 12.5px; }
++.fhud thead th { background: transparent; color: #86a9c4; font-weight: 500; letter-spacing: .04em; border-bottom: 1px solid rgba(73, 191, 255, .32); }
++.fhud tbody td { padding: 8px 12px; border-bottom: 1px solid rgba(73, 191, 255, .09); color: #d6efff; }
++.fhud tbody tr:hover { background: rgba(73, 191, 255, .06); }
++.fhud b { font-weight: 600; }
+diff --git a/web/src/views/tools/flowHudKit.jsx b/web/src/views/tools/flowHudKit.jsx
+new file mode 100644
+index 000000000..981f8bc22
+--- /dev/null
++++ b/web/src/views/tools/flowHudKit.jsx
+@@ -0,0 +1,33 @@
++/**
++ * 수집 흐름 화면(데이터 흐름 지도 · 3단 지도)이 함께 쓰는 HUD 모습 — 색 · 글꼴 · 상태 기호.
++ * 색은 상태에만 쓴다: 정상은 물러나고(선은 옅은 하늘색) 문제만 색이 바뀐다. 상태는 색만으로 가르지 않는다(기호 모양이 다르다).
++ */
++import React from 'react';
++import './flowHud.css';
++
++export const HUD = Object.freeze({
++  ink: '#d6efff', hi: '#eef9ff', val: '#c9e4f5', mid: '#a9c6dc', dim: '#86a9c4', faint: '#7399b8', line: '#49bfff',
++  ok: '#3fe8c8', stale: '#ffb454', fail: '#ff5c72', skip: '#9aabc4', none: '#7890ab', tick: '#51667f',
++});
++export const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
++export const NUM = "'Rajdhani', 'Noto Sans KR', sans-serif";
++export const NUMB = Object.freeze({ color: HUD.ink, fontFamily: NUM, fontSize: 15, fontWeight: 600, marginLeft: 3 });
++/** 값 글자 — 글이 섞인 값(‘16초 전’)은 본문 글꼴 그대로, 숫자만인 값은 숫자 글꼴 */
++export const VAL = Object.freeze({ color: HUD.val, fontSize: 11.5 });
++export const NVAL = Object.freeze({ color: HUD.val, fontFamily: NUM, fontSize: 14, fontWeight: 500, lineHeight: '15px' });
++export const RVAL = Object.freeze({ ...NVAL, textAlign: 'right' });
++export const PANEL = Object.freeze({ background: 'rgba(73,191,255,.04)', border: '1px solid rgba(73,191,255,.2)', borderRadius: 2, padding: '12px 14px', minWidth: 0 });
++export const CAP = Object.freeze({ fontSize: 12, fontWeight: 500, color: '#c9ebff', letterSpacing: '0.16em' });
++/** 선의 진하기 — 정상은 옅게 물러난다 */
++export const LINE_OP = Object.freeze({ ok: 0.42, stale: 0.95, fail: 0.95, skip: 0.6, none: 0.6 });
++
++/** 상태 기호 — 정상 ● · 낡음 ▲ · 실패 ◆ · 판정 안 함 ○ · 기록 없음 ◌(점선 고리) */
++export function StateGlyph({ state, color, size = 9, style }) {
++  const c = color || HUD[state] || HUD.none;
++  const shape = state === 'stale' ? <path d="M4.5 0.9L8.6 8H0.4Z" fill={c} />
++    : state === 'fail' ? <path d="M4.5 0.2L8.8 4.5L4.5 8.8L0.2 4.5Z" fill={c} />
++      : state === 'skip' ? <circle cx="4.5" cy="4.5" r="3.2" fill="none" stroke={c} strokeWidth="1.4" />
++        : state === 'ok' ? <circle cx="4.5" cy="4.5" r="3.6" fill={c} />
++          : <circle cx="4.5" cy="4.5" r="3.2" fill="none" stroke={c} strokeWidth="1.1" strokeDasharray="2 2" />;
++  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 9 9" style={{ flexShrink: 0, marginRight: 4, verticalAlign: '-1px', ...style }}>{shape}</svg>;
++}

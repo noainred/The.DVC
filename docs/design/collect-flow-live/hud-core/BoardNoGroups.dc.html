@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관제판 — 응답에 묶음 정보가 없음</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+KR:wght@300;400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:#02060c}
+.hud{position:relative;box-sizing:border-box;overflow:hidden;color:#d6efff;font-family:"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-weight:400;font-size:12px;line-height:1.45;
+ background:radial-gradient(ellipse 72% 64% at 50% 50%,#0a2138 0%,#051222 46%,#02070e 100%)}
+.hud *{box-sizing:border-box}
+.hud.grid::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(73,191,255,.11) 1px,transparent 1.3px);background-size:28px 28px;pointer-events:none;
+ -webkit-mask-image:radial-gradient(ellipse 85% 85% at 50% 50%,#000 25%,transparent 100%);mask-image:radial-gradient(ellipse 85% 85% at 50% 50%,#000 25%,transparent 100%)}
+.hud svg text{font-family:inherit}
+.hud .num,.hud svg .num{font-family:"Rajdhani","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums}
+.hud .mono,.hud svg .mono{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.hud .gi{flex:none;display:block}
+.hd-svg{position:absolute;left:0;top:0;display:block}
+.hd-top{position:absolute;left:28px;right:28px;top:16px;height:46px;display:flex;align-items:center;gap:14px;border-bottom:1px solid rgba(73,191,255,.14)}
+.hd-top::after{content:"";position:absolute;left:0;bottom:-1px;width:120px;height:1px;background:#49bfff;box-shadow:0 0 10px #49bfff}
+.hd-mark{width:26px;height:26px;flex:none}
+.hd-ttl{font-size:19px;font-weight:500;letter-spacing:.2em;color:#eef9ff;white-space:nowrap}
+.hd-sub{font-size:12px;color:#86a9c4;letter-spacing:.03em;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hd-sub b{font-family:"Rajdhani";font-weight:600;font-size:15px;color:#d6efff;margin:0 1px 0 3px}
+.hd-sp{flex:1;min-width:0}
+.hd-clock{font-size:11.5px;color:#86a9c4;white-space:nowrap;display:flex;align-items:baseline;gap:8px}
+.hd-clock b{font-family:"Rajdhani";font-size:22px;font-weight:500;color:#d6efff;letter-spacing:.08em}
+.hd-clock.lost b{color:#ffb454} .hd-clock.lost{color:#ffb454}
+.hd-btns{display:flex;gap:6px;flex-wrap:wrap}
+.hd-btn{font:inherit;margin:0;cursor:pointer;height:28px;min-width:32px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid rgba(73,191,255,.34);border-radius:2px;background:rgba(73,191,255,.06);color:#d6efff;font-size:11.5px;white-space:nowrap}
+.hd-btn.on{border-color:#49bfff;background:rgba(73,191,255,.16);box-shadow:0 0 12px rgba(73,191,255,.25) inset}
+.hd-btn[disabled]{cursor:default;color:#7399b8;border-color:rgba(73,191,255,.16);background:transparent}
+.hd-btn[disabled][aria-label]{opacity:.38}
+.hd-pn{position:absolute}
+.hd-h{display:flex;align-items:baseline;gap:8px;font-size:12px;font-weight:500;letter-spacing:.18em;color:#c9ebff;padding-bottom:7px;border-bottom:1px solid rgba(73,191,255,.14);position:relative;margin-bottom:8px;white-space:nowrap}
+.hd-h::after{content:"";position:absolute;left:0;bottom:-1px;width:30px;height:1px;background:#49bfff;box-shadow:0 0 8px #49bfff}
+.hd-h small{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:.02em;color:#7399b8}
+.hd-h small b{font-family:"Rajdhani";font-size:15px;font-weight:600;color:#d6efff}
+.fail-c{color:#ff5c72} .stale-c{color:#ffb454} .skip-c{color:#9aabc4} .none-c{color:#7890ab} .ok-c{color:#3fe8c8}
+.lg{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:11px;color:#86a9c4}
+.lg span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.band{display:flex;align-items:center;gap:9px;padding:0 12px;min-height:24px;border:1px solid rgba(255,180,84,.5);border-radius:2px;background:linear-gradient(90deg,rgba(255,180,84,.13),rgba(255,180,84,.03));font-size:12px;color:#ffe2b8;line-height:1.5}
+.band svg{flex:none}
+@keyframes hd-flow{to{stroke-dashoffset:-56}}
+@keyframes hd-spin{to{transform:rotate(360deg)}}
+@keyframes hd-pulse{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes hd-run{from{offset-distance:0%}to{offset-distance:100%}}
+@media (prefers-reduced-motion:reduce){.hud *{animation:none!important}}
+
+.stage{position:absolute;width:976px;height:744px}
+.fl{stroke-dasharray:3 25;animation:hd-flow 1.6s linear infinite}
+.sweep{position:absolute;width:600px;height:600px;border-radius:50%;
+ -webkit-mask-image:radial-gradient(circle,transparent 210px,#000 214px);mask-image:radial-gradient(circle,transparent 210px,#000 214px);animation:hd-spin 16s linear infinite;pointer-events:none}
+.run{position:absolute;left:0;top:0;width:7px;height:7px;margin:-3.5px;border-radius:50%;background:#fff;box-shadow:0 0 10px 3px rgba(191,234,255,.9);offset-distance:58%;animation:hd-run 1.15s linear infinite}
+.el{position:absolute;display:flex;align-items:baseline;gap:6px;height:18px;line-height:18px;white-space:nowrap;min-width:0}
+.el.l{justify-content:flex-end}
+.el-n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.el-s{flex:none;font-size:10.5px}
+.el-t{flex:none;font-size:10.5px;line-height:13px;padding:0 4px;border:1px solid rgba(154,171,196,.5);border-radius:2px;color:#9aabc4;align-self:center}
+
+.at{display:flex;gap:9px;padding:7px 6px 8px 0;border-bottom:1px solid rgba(73,191,255,.08);border-left:2px solid transparent;padding-left:6px;margin-left:-8px}
+.at.on{border-left-color:#49bfff;background:linear-gradient(90deg,rgba(73,191,255,.12),rgba(73,191,255,0))}
+.at .gi{margin-top:3px}
+.at-b{min-width:0;flex:1}
+.at-1{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#eef9ff}
+.at-1 b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.at-1 span{font-size:11px;margin-left:auto;white-space:nowrap}
+.at-2{font-size:11px;color:#d6efff;opacity:.86;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-3{font-size:11px;color:#86a9c4}
+.at-pin{font-size:10.5px;color:#49bfff;border:1px solid rgba(73,191,255,.5);border-radius:2px;padding:0 4px;margin-left:0!important}
+.ft{font-size:11px;color:#86a9c4;line-height:1.55;margin-top:7px}
+.ft p{margin:0 0 3px}
+.empty{font-size:12px;color:#86a9c4;line-height:1.6;padding:6px 0 4px}
+.gr{display:grid;grid-template-columns:50px minmax(0,1fr) 46px 74px;column-gap:8px;align-items:center;height:25px;font-size:12px}
+.gr.h{height:18px;font-size:10.5px;color:#7399b8;letter-spacing:.02em}
+.gr-n{color:#d6efff;white-space:nowrap}
+.gr-b{display:flex;height:5px;background:rgba(73,191,255,.10);gap:1px}
+.gr-b i{display:block;height:5px}
+.gr-b .hx{background:repeating-linear-gradient(135deg,#9aabc4 0 1.5px,transparent 1.5px 4px)}
+.gr-r{font-size:12.5px;color:#86a9c4;text-align:right;white-space:nowrap}
+.gr-c{font-size:15px;font-weight:500;text-align:right;color:#d6efff;white-space:nowrap}
+.gr-c em{font-style:normal;font-size:12px}
+.tt{display:grid;grid-template-columns:1fr 1fr;gap:9px 14px;margin-bottom:20px}
+.tt div{display:flex;flex-direction:column;border-left:1px solid rgba(73,191,255,.2);padding-left:10px}
+.tt .k{font-size:11px;color:#86a9c4;letter-spacing:.06em;display:flex;align-items:center;gap:6px}
+.tt .v{font-size:30px;font-weight:500;line-height:1.05;color:#fff}
+.tt .big{grid-column:1 / 3} .tt .big .v{font-size:46px;color:#3fe8c8}
+.sn{display:grid;grid-template-columns:1fr 1fr;gap:3px 14px;margin:8px 0 20px;font-size:11px;color:#86a9c4}
+.sn span{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+.sn b{font-family:"Rajdhani";font-size:14px;font-weight:600;color:#d6efff}
+.sb{display:flex;height:4px;gap:2px}
+.sb i{display:block;height:4px;background:#49bfff}
+.rc{display:grid;grid-template-columns:12px 52px minmax(0,1fr) auto;column-gap:6px;align-items:center;height:22px;font-size:11px;white-space:nowrap;border-left:2px solid transparent;padding-left:6px;margin-left:-8px}
+.rc.on{border-left-color:#49bfff;background:linear-gradient(90deg,rgba(73,191,255,.12),rgba(73,191,255,0))}
+.rc .t{color:#7399b8;font-size:10.5px}
+.rc .e{color:#d6efff;overflow:hidden;text-overflow:ellipsis}
+.rc .p{color:#86a9c4;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;text-align:right;max-width:98px}
+.rc.bad .e,.rc.bad .p{color:#ff5c72}
+.spot{display:flex;align-items:center;gap:12px;padding:0 14px;height:38px;border:1px solid rgba(73,191,255,.45);border-radius:2px;background:linear-gradient(90deg,rgba(73,191,255,.12),rgba(73,191,255,.03));min-width:0}
+.spot.fail{border-color:rgba(255,92,114,.45);background:linear-gradient(90deg,rgba(255,92,114,.12),rgba(255,92,114,.03))}
+.spot.stale{border-color:rgba(255,180,84,.45);background:linear-gradient(90deg,rgba(255,180,84,.12),rgba(255,180,84,.03))}
+.spot-k{font-size:10.5px;letter-spacing:.16em;color:#86a9c4;white-space:nowrap}
+.spot-v{font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;display:flex;align-items:center;gap:7px}
+.spot-v .mono{font-size:12px;opacity:.85;overflow:hidden;text-overflow:ellipsis}
+.spot-n{font-size:11.5px;white-space:nowrap;margin-left:auto}
+.spot.stk{display:block;height:auto;padding:9px 12px 10px}
+.spot.stk .spot-k{display:flex;margin-bottom:5px}
+.spot.stk .spot-n{margin:3px 0 0;white-space:normal}
+.spot-c{font-size:11px;color:#7399b8;text-align:center;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.nw{padding:12px 14px 22px}
+.nw-top{display:flex;align-items:center;gap:10px;padding-bottom:9px;border-bottom:1px solid rgba(73,191,255,.14);position:relative}
+.nw-top::after{content:"";position:absolute;left:0;bottom:-1px;width:80px;height:1px;background:#49bfff;box-shadow:0 0 10px #49bfff}
+.nw-top .hd-ttl{font-size:16px;letter-spacing:.14em}
+.nw-sub{font-size:11.5px;color:#86a9c4;margin:8px 0 6px;line-height:1.55}
+.nw-sub b{font-family:"Rajdhani";font-weight:600;font-size:14px;color:#d6efff;margin:0 1px 0 3px}
+.nw-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.nw-bar .hd-clock b{font-size:19px}
+.nw .band{margin-bottom:6px;padding:5px 10px;align-items:flex-start}
+.nw .band svg{margin-top:3px}
+.nw-stage{position:relative;margin:0 auto;overflow:hidden}
+.nw-sec{margin-top:22px;min-width:0}
+.nw-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px}
+.er{display:flex;align-items:center;gap:7px;height:24px;font-size:12px;min-width:0;border-bottom:1px solid rgba(73,191,255,.06)}
+.er-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d6efff}
+.er-p{margin-left:auto;flex:none;display:flex}
+.er-s{flex:none;width:58px;text-align:right;font-size:10.5px;white-space:nowrap}
+.nt{margin:60px auto 0;max-width:620px;border:1px solid rgba(73,191,255,.3);border-radius:2px;background:rgba(73,191,255,.05);padding:26px 30px;text-align:center}
+.nt h2{margin:0 0 10px;font-size:17px;font-weight:500;color:#eef9ff}
+.nt p{margin:0 0 16px;font-size:12.5px;color:#86a9c4;line-height:1.7}
+</style>
+</helmet>
+<div class="hud grid" style="width:1600px;height:900px;">
+<div class="hd-top"><svg class="hd-mark" viewBox="-13 -13 26 26" aria-hidden="true"><circle r="11" fill="none" stroke="#49bfff" stroke-width="1" opacity=".5"/><path d="M-7.1 -8.4A11 11 0 0 1 10.3 -3.8" fill="none" stroke="#49bfff" stroke-width="2"/><path d="M6.1 3.5A7 7 0 0 1 -6.1 -3.5" fill="none" stroke="#49bfff" stroke-width="1.4" opacity=".8"/><circle r="2.6" fill="#49bfff"/></svg><div class="hd-ttl">수집 흐름 관제</div><div class="hd-sub">엣지<b>28</b>곳 · 선언한 경로<b>126</b>개 · 기록 시작 3시간 12분 전</div><div class="hd-sp"></div><div class="hd-clock">조회<b>14:32:08</b>12초 전</div><div class="hd-btns"><button type="button" class="hd-btn" aria-label="이전 연결" disabled><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M8 1L2 5l6 4z" fill="currentColor"/></svg></button><button type="button" class="hd-btn" disabled>자동 넘김 꺼짐</button><button type="button" class="hd-btn" aria-label="다음 연결" disabled><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1l6 4-6 4z" fill="currentColor"/></svg></button><button type="button" class="hd-btn"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4"/></svg>닫기</button></div></div><div class="nt" style="margin-top:300px"><h2>관제판을 그릴 수 없습니다</h2><p>중앙 응답에 묶음 정보가 없습니다 — 중앙 포탈이 이 화면보다 옛 판일 수 있습니다.<br>연결 자체는 데이터 흐름 지도에서 그대로 볼 수 있습니다.</p><button type="button" class="hd-btn on">데이터 흐름 지도로 돌아가기</button></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
