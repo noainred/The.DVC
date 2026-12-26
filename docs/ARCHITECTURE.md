@@ -79,10 +79,10 @@
 | `agent/` | 64 | 10,493 | `agent/envTimeout.js` (27) | 호환 재수출(v2.613 DEPS2613-01) — 본체는 `util/envTimeout.js` 로 옮겼다. |
 | `assetmail/` | 6 | 2,607 | `assetmail/build.js` (2) | assetmail/build.js — 법인(DataCenter) 하나의 엑셀 파일들을 만든다(인프라 자산 주간 메일). |
 | `attach/` | 1 | 333 | `attach/store.js` (3) | attach/store.js — 위키 문서 · 이슈 첨부 파일(v2.889 · 시안 ⑨⑩ '첨부' · C-4). |
-| `auth/` | 16 | 4,870 | `auth/scope.js` (119) | 사용자 데이터 범위(scope) 해석 — "이 사용자가 볼 수 있는 vCenter"를 계산한다. |
+| `auth/` | 16 | 4,870 | `auth/scope.js` (120) | 사용자 데이터 범위(scope) 해석 — "이 사용자가 볼 수 있는 vCenter"를 계산한다. |
 | `availability/` | 1 | 205 | `availability/analyze.js` (2) | availability/analyze.js — 특수 기능 'VM 가용성(SLA)'(도구 키 `vm-availability`, v2.707 — C6) 판정(순수). |
-| `backup/` | 6 | 2,013 | `backup/settings.js` (4) | 백업 설정 + 스케줄러 + 변경 감시. |
-| `bareos/` | 58 | 15,584 | `bareos/settings.js` (14) | bareos/settings.js — Bareos 연동 설정(v2.820 · v2.823 법인별 Director). 파일: CONFIG_DIR/bareos.json (0600 · 원자적 쓰기 · 비밀 봉인). |
+| `backup/` | 6 | 2,035 | `backup/settings.js` (4) | 백업 설정 + 스케줄러 + 변경 감시. |
+| `bareos/` | 59 | 15,664 | `bareos/settings.js` (15) | bareos/settings.js — Bareos 연동 설정(v2.820 · v2.823 법인별 Director). 파일: CONFIG_DIR/bareos.json (0600 · 원자적 쓰기 · 비밀 봉인). |
 | `bmcheck/` | 9 | 1,281 | `bmcheck/fw.js` (3) | bmcheck/fw.js — 물리서버 **펌웨어 기준선 대조**의 판정 코어(v3.45 · 설계 docs/design/bm-feature-proposals ②). 순수 — 파일 · 네트워크 없음. |
 | `bmfolders/` | 7 | 1,053 | `bmfolders/build.js` (4) | bmfolders/build.js — 물리서버 폴더 판정 · 집계(순수 — DB · 네트워크 · 저장소를 읽지 않는다. v2.984). |
 | `bmstor/` | 16 | 3,864 | `bmstor/registry.js` (31) | bmstor/registry.js — 베어메탈 스토리지 서버 목록 + 설정(v2.340). |
@@ -120,13 +120,13 @@
 | `hostcfg/` | 6 | 1,180 | `hostcfg/cache.js` (5) | 호스트 구성 캐시(v2.699) — vCenter 별 · 호스트 moref 별. 인메모리(재시작하면 비고 몇 주기에 걸쳐 다시 찬다 — |
 | `hyperv/` | 8 | 961 | `hyperv/view.js` (6) | hyperv/view.js — Hyper-V 등록 × 스냅샷을 합친 **한 가지 조회**(v3.133). 화면 라우트 · 서비스 인벤토리 · 가상화 호스트 분류가 모두 이 함수를 쓴다 |
 | `idrac/` | 52 | 11,306 | `idrac/registry.js` (44) | iDRAC registry — the managed list of Dell servers whose power draw we collect |
-| `insights/` | 29 | 12,001 | `insights/analysisServers.js` (22) | 서버 분석 공용 — iDRAC 등록부(중앙) + 위임 법인의 원격 인벤토리 병합·법인 귀속·필터(v2.579 에 |
+| `insights/` | 29 | 12,031 | `insights/analysisServers.js` (22) | 서버 분석 공용 — iDRAC 등록부(중앙) + 위임 법인의 원격 인벤토리 병합·법인 귀속·필터(v2.579 에 |
 | `intro/` | 5 | 1,967 | `intro/support.js` (0) | GENERATED from dc-runtime/src/*.ts — do not edit. Rebuild with `cd dc-runtime && bun run build`. |
 | `invarchive/` | 6 | 1,435 | `invarchive/service.js` (4) | invarchive/service.js — 인벤토리 보관(설정 · 60초 틱 · 일 세대 · 보존 · 엣지가 올린 실시간 칸 받기 · 상태). 규칙은 rules.js(순수), 파일은 store.js. |
 | `inventory/` | 25 | 6,638 | `inventory/osScanner.js` (6) | 실제 OS 인벤토리 스캐너 — 주기적으로 'DB에 없는(또는 오래된) VM'을 찾아 게스트에서 실제 OS를 읽어 저장. |
 | `ipam/` | 49 | 9,580 | `ipam/scanStore.js` (14) | IP 스캔 설정(에이전트별) + 결과 저장소. |
 | `isidu/` | 22 | 4,895 | `isidu/digestRules.js` (11) | isidu/digestRules.js — 아이실론 디렉터리 사용량 **종합 메일**의 순수 규칙(v2.742). 파일·타이머·메일 발송 없음. |
-| `issues/` | 17 | 5,073 | `issues/store.js` (7) | issues/store.js — 이슈 트래커 저장소(v2.864). 포탈 공용 이슈(장애·작업·요청·개선)를 등록하고 담당자에게 할당해 끝날 때까지 추적한다. |
+| `issues/` | 17 | 5,074 | `issues/store.js` (8) | issues/store.js — 이슈 트래커 저장소(v2.864). 포탈 공용 이슈(장애·작업·요청·개선)를 등록하고 담당자에게 할당해 끝날 때까지 추적한다. |
 | `keyvault/` | 23 | 5,523 | `keyvault/index.js` (1) | keyvault/index.js — 키볼트의 화면용 상태(설정 › 보안 › 키볼트 · **비밀 없음**). 설계 docs/design/key-vault. |
 | `linkcheck/` | 12 | 3,078 | `linkcheck/settings.js` (6) | linkcheck/settings.js — 통신 점검 설정(v2.552). 파일: `CONFIG_DIR/linkcheck-settings.json` |
 | `llm/` | 6 | 831 | `llm/config.js` (4) | Local LLM (Ollama) settings for natural-language search. Stored in |
@@ -148,18 +148,18 @@
 | `perf/` | 10 | 1,827 | `perf/monitor.js` (14) | perf/monitor.js — 서버 성능 측정기(v2.498). 요청 지연·이벤트 루프 정체·진행 중 요청을 **상시 O(1)** |
 | `periodic/` | 16 | 4,770 | `periodic/providers.js` (3) | periodic/providers.js — 라우트 안에만 있는 조립(백업 Summary · 미보호 VM · VM DNS)을 정기 점검 리더가 **그대로** 쓰게 하는 등록부. |
 | `ping/` | 5 | 1,425 | `ping/store.js` (5) | Ping 모니터링 대상 레지스트리 — CONFIG_DIR/ping-targets.json. |
-| `portalcheck/` | 8 | 2,658 | `portalcheck/archScan.js` (2) | portalcheck/archScan.js — 특수 기능 › 포탈 점검 › **아키텍처 점검**(v2.614) 판정 코어. |
+| `portalcheck/` | 8 | 2,660 | `portalcheck/archScan.js` (2) | portalcheck/archScan.js — 특수 기능 › 포탈 점검 › **아키텍처 점검**(v2.614) 판정 코어. |
 | `power/` | 1 | 181 | `power/total.js` (3) | power/total.js — 전체 소비 전력 합산(v2.664, **순수 모듈** — 테스트로 고정). |
 | `provision/` | 7 | 1,460 | `provision/jobs.js` (2) | VM provisioning job engine. Holds deployment jobs in memory and runs them |
 | `proxy/` | 14 | 3,771 | `proxy/sshExec.js` (55) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
-| `publicapi/` | 5 | 941 | `publicapi/time.js` (7) | 공개 API 의 **시각 표기 단일 소유자** (v2.562) — 순수 모듈. |
+| `publicapi/` | 7 | 1,737 | `publicapi/time.js` (7) | 공개 API 의 **시각 표기 단일 소유자** (v2.562) — 순수 모듈. |
 | `pwrotate/` | 34 | 8,982 | `pwrotate/idracLink.js` (4) | pwrotate/idracLink.js — 일괄 변경 **원장**과 **iDRAC 등록부**(idrac/registry.js)를 잇는 자리. 값은 이 프로세스 안에서 견주기만 한다(응답 · 로그 · 이력에 싣지 않는다). |
 | `rack/` | 8 | 4,038 | `rack/db.js` (5) | rack/db.js — 랙 실장도 **원장**(중앙 한 곳 · 2026-11-20 사용자 결정 '원장 위치는 중앙에 한곳'). |
 | `relaycheck/` | 5 | 568 | `relaycheck/poller.js` (5) | relaycheck/poller.js — HAProxy 경로 주기 점검(v2.429). CLAUDE.md 폴러 규약: 재진입 가드 + 동시 점검 제한 + 대상당 타임아웃 + |
 | `relaytopo/` | 4 | 795 | `relaytopo/store.js` (4) | relaytopo/store.js — 중계 토폴로지(Main – Edge DVC – IRS) 저장(v2.431, 사용자 요구 '첨부한 표처럼 Main-Edge1-Edge2 구조의 |
 | `reports/` | 8 | 1,050 | `reports/compliance.js` (7) | 버전/패치 준수 리포트 — VMware Tools 상태·VM 하드웨어 버전·ESXi 버전 분포를 스냅샷만으로 |
 | `rma/` | 14 | 2,919 | `rma/jobs.js` (8) | RMA 원격 명령 잡 큐(중앙, 인메모리) — claim→ack 2단계 확인응답(captureJobs.js 패턴 이식) |
-| `routes/` | 208 | 68,369 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
+| `routes/` | 209 | 68,648 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
 | `sanswitch/` | 52 | 11,904 | `sanswitch/registry.js` (15) | sanswitch/registry.js — SAN 스위치 등록부(v2.410). |
 | `search/` | 4 | 1,068 | `search/deepSearch.js` (3) | 심층 검색 — 다조건으로 VM을 검색한다. 1차는 스냅샷 기반(즉시): 게이트웨이·IP/서브넷·OS·전원· |
 | `secfeed/` | 6 | 1,792 | `secfeed/service.js` (3) | secfeed/service.js — 포탈(중앙)의 보안 자료 꾸러미 **받기 · 가져오기 · 앞 판으로 · 보류 · 상태**(v3.79 · 설계 docs/design/secfeed-bundle/README.md §4-4). |
@@ -188,7 +188,7 @@
 | `veeam/` | 51 | 9,838 | `veeam/backupStatus.js` (12) | veeam/backupStatus.js — '백업' 메뉴(백업 서머리 · 백업 세부내용, v2.779 — 사용자 요청 "1개 vcenter 를 선택하면 VM 백업 전체 현황 · |
 | `vmcfg/` | 3 | 604 | `vmcfg/cache.js` (5) | VM 구성 속성 캐시(B10, v2.697) — vCenter 별 · VM moref 별. 인메모리(재시작하면 비고 몇 주기에 걸쳐 다시 찬다 — |
 | `vmchanges/` | 2 | 337 | `vmchanges/eventDetail.js` (11) | VM 이동 이력(A7)·구성 변경(A8) — 이벤트 본문에서 화면이 쓰는 몇 필드만 뽑는다(v2.702, 순수). |
-| `vmclone/` | 15 | 3,495 | `vmclone/store.js` (7) | vmclone/store.js — VM 복제(백업식) 잡 저장소(v2.299). |
+| `vmclone/` | 16 | 3,568 | `vmclone/store.js` (8) | vmclone/store.js — VM 복제(백업식) 잡 저장소(v2.299). |
 | `vmdns/` | 5 | 1,319 | `vmdns/poller.js` (3) | vmdns/poller.js — VM DNS 서버 설정 **변경 이력** 적재(v2.696). 10분마다 인벤토리 스냅샷만 읽는다 — vCenter·게스트 왕복 0. |
 | `vmhygiene/` | 4 | 610 | `vmhygiene/analyze.js` (7) | vmhygiene/analyze.js — 특수 기능 'VM 구성 점검'(도구 키 `vm-hygiene`, v2.698) 판정(순수). |
 | `vmlife/` | 1 | 88 | `vmlife/analyze.js` (1) | vmlife/analyze.js — 특수 기능 'VM 생성·삭제 이력'(도구 키 `vm-lifecycle`, v2.706 — C5) 판정(순수). |
@@ -199,7 +199,7 @@
 | `winrm/` | 3 | 580 | `winrm/client.js` (3) | winrm/client.js — WinRM HTTPS(5986) + NTLMv2 로 PowerShell 하나를 돌리고 출력을 받는다(서버 접속 3단계 · 설계 docs/design/server-access ④). |
 | `xferspeed/` | 7 | 2,006 | `xferspeed/schedule.js` (7) | xferspeed/schedule.js — 전송 속도 측정의 **실행 일정**(순수 — 파일·타이머 없음, v2.735). |
 
-디렉터리 122개 · 파일 1938개 · 464,368줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
+디렉터리 122개 · 파일 1943개 · 465,651줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
 <!-- arch-doc:modules:end -->
 
 ### 3-3. 라우트 그룹 → 게이트

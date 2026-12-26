@@ -1,3 +1,4 @@
+import { muteUntilText } from './apikeys/writeText.js';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { usePolling, fetchJson, postJson, delJson, hasRole } from '../api.js';
 import { DataTable, SeverityBadge, Loading, ErrorBox, EntityDetail, Modal } from '../components/ui.jsx';
@@ -128,13 +129,14 @@ export default function Alarms({ filters }) {
               : mutes.length === 0 ? <div className="muted" style={{ padding: 12 }}>무시 규칙이 없습니다.</div> : (
             <div className="table-wrap">
               <STable>
-                <thead><tr><th>대상유형</th><th>메시지 패턴</th><th>범위</th><th className="right">해제</th></tr></thead>
+                <thead><tr><th>대상유형</th><th>메시지 패턴</th><th>범위</th><th>기한</th><th className="right">해제</th></tr></thead>
                 <tbody>
                   {mutes.map((m) => (
                     <tr key={m.id}>
                       <td><span className="badge gray">{m.entityType || '전체'}</span></td>
                       <td><b>{m.template}</b><div className="muted" style={{ fontSize: 11 }}>예: {m.sample}</div></td>
                       <td className="muted">{m.vcenterId || '전체'}</td>
+                      <td className="muted" data-sort={m.until ?? ''}>{muteUntilText(m)}{m.viaKey ? <div style={{ fontSize: 11 }}>{m.by || '연동 키'}</div> : null}</td>
                       <td className="right">{canManage && <button className="tab" style={{ color: 'var(--red)' }} onClick={async () => { setMuteErr(null); try { requireChanged(await delJson(`/alarm-mutes/${encodeURIComponent(m.id)}`)); loadMutes(); } catch (e) { setMuteErr(e.message); } }}>해제</button>}</td>
                     </tr>
                   ))}

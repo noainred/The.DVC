@@ -1,0 +1,54 @@
+/* 연동 키 — 쓰기 동작 · 승인 대기 · 쓰기 기록(시안 docs/design/public-api-write/). 색은 전역 토큰을 쓰고, 토큰에 없는 시안 색만 여기 둔다. */
+.ak { --ak-line: #33415c; --ak-soft: #c3cfe2; display: flex; flex-direction: column; gap: 20px; min-width: 0; font-size: 14px; line-height: 22px; }
+.ak h2 { margin: 0; font-size: 16.5px; font-weight: 800; }
+.ak .mono { font-family: var(--mono); font-size: 12.5px; }
+.ak-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ak-card.write { border-color: var(--amber); gap: 16px; }
+.ak-two { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; min-width: 0; }
+.ak-main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.ak-side { flex: 1 1 320px; }
+.ak-two > *, .ak-main > * { min-width: 0; }
+.ak-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.ak-lab { color: var(--ak-soft); font-size: 13px; font-weight: 700; padding: 0; }
+.ak-dim { color: var(--text-dim); font-size: 13px; }
+.ak-soft { color: var(--ak-soft); font-size: 13.5px; }
+.ak fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; min-width: 0; }
+.ak-in { width: 100%; min-width: 0; min-height: 44px; background: var(--panel-deep); border: 1px solid var(--ak-line); border-radius: 8px; color: var(--text); padding: 8px 12px; font: inherit; color-scheme: dark; }
+.ak-in.mono { font-family: var(--mono); font-size: 12.5px; }
+.ak-in:disabled { opacity: .6; }
+.ak-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ak-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 14px; align-items: end; }
+.ak-row { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; min-width: 0; }
+.ak-row.line { border-bottom: 1px solid var(--border); }
+.ak-row.off { cursor: not-allowed; opacity: .6; }
+.ak-row input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+.ak-row > span.txt { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.ak-tag { flex: none; border: 1px solid; border-radius: 999px; padding: 1px 10px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.ak-scroll { max-height: 264px; overflow: auto; color-scheme: dark; }
+.ak-sw { min-height: 44px; min-width: 132px; border-radius: 999px; border: 1px solid #475569; background: #1e293b; color: #fff; font: inherit; font-weight: 800; padding: 0 18px; cursor: pointer; }
+.ak-sw.on { background: #b45309; border-color: var(--amber); }
+.ak-box { background: var(--panel-deep); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; min-width: 0; }
+.ak-box.off { border-style: dashed; border-color: var(--ak-line); color: var(--ak-soft); }
+.ak-note { border: 1px solid; border-radius: 10px; padding: 12px 14px; font-size: 13.5px; }
+.ak-note.warn { border-color: var(--amber); color: #fde68a; }
+.ak-note.bad { border-color: #f87171; color: #fecaca; }
+.ak-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.ak-btn { min-height: 44px; border-radius: 8px; border: 1px solid var(--ak-line); background: var(--panel); color: var(--text); font: inherit; font-weight: 700; padding: 0 18px; cursor: pointer; }
+.ak-btn.pri { border-color: #2563eb; background: #2563eb; color: #fff; font-weight: 800; padding: 0 22px; }
+.ak-btn.sm { padding: 0 14px; white-space: nowrap; flex: none; }
+.ak-btn:disabled { opacity: .5; cursor: not-allowed; }
+.ak-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.ak-tabs button { min-height: 44px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-deep); color: var(--ak-soft); font: inherit; font-weight: 700; padding: 0 16px; cursor: pointer; }
+.ak-tabs button.on { border-color: #2563eb; background: #2563eb; color: #fff; font-weight: 800; }
+.ak-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.ak-kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.ak-kpi b { display: block; font-size: 28px; line-height: 38px; font-weight: 800; }
+.ak-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ak-sec h2 { font-size: 17px; }
+.ak-t { border-collapse: separate; border-spacing: 0; overflow: clip; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.ak-t th, .ak-t td { text-align: left; vertical-align: top; padding: 11px 10px; border-bottom: 1px solid var(--border); font-size: 13.5px; line-height: 21px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.ak-t thead th { background: var(--panel-deep); color: var(--ak-soft); font-size: 12.5px; font-weight: 700; }
+.ak-t tbody th { font-weight: 400; color: var(--text); }
+.ak-t tbody tr:last-child th, .ak-t tbody tr:last-child td { border-bottom: 0; }
+.ak-ok { color: #6ee7b7; } .ak-warn { color: #fbbf24; } .ak-bad { color: #fca5a5; } .ak-muted { color: var(--ak-soft); }
+.ak-res { font-weight: 700; }

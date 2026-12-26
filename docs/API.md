@@ -22,14 +22,14 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1948개** |
+| 엔드포인트 | **1959개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 190개 |
-| GET | 1012개 |
-| POST | 646개 |
+| 라우트 파일 | 191개 |
+| GET | 1015개 |
+| POST | 653개 |
 | PUT | 185개 |
 | PATCH | 3개 |
-| DELETE | 102개 |
+| DELETE | 103개 |
 
 | 그룹 | 엔드포인트 | 설명 |
 |---|---:|---|
@@ -41,11 +41,11 @@
 | [`/api/upgrade`](#apiupgrade) | 10 | 자동 업그레이드 제어(번들 수신·적용). |
 | [`/api/remote`](#apiremote) | 20 | 원격 접속(HAProxy/SSH/RDP 중계). |
 | [`/api/svcmon`](#apisvcmon) | 70 | 성능점검(서비스 모니터링). 마운트에서 `requirePerm('svcmon')` — v2.506 에 추가된 게이트다. |
-| [`/api/admin`](#apiadmin) | 491 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
+| [`/api/admin`](#apiadmin) | 494 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
 | [`/api/auth`](#apiauth) | 11 | 로그인·OTP·`/me`. **로그인 전** 호출되므로 `requireEnrolled` 를 타지 않는다(내부 admin 라우트는 스스로 게이트한다). |
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
-| [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
+| [`/api/v1`](#apiv1) | 29 | **외부 포탈용 공개 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증한다. 기본은 조회 전용이고 키마다 고른 쓰기 동작(`/api/v1/actions/*` — `publicapi/allowlist.js` ACTIONS)만 열린다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
 | [`/api`](#api) | 1157 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
@@ -401,11 +401,14 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/alerts/test` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/opsSettings.js:242](../server/src/routes/admin/opsSettings.js#L242) |
 | GET | `/anomaly` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:277](../server/src/routes/admin/opsSettings.js#L277) |
 | PUT | `/anomaly` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:278](../server/src/routes/admin/opsSettings.js#L278) |
-| GET | `/api-keys` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/apiKeys.js:35](../server/src/routes/admin/apiKeys.js#L35) |
-| POST | `/api-keys` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/apiKeys.js:69](../server/src/routes/admin/apiKeys.js#L69) |
-| DELETE | `/api-keys/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:106](../server/src/routes/admin/apiKeys.js#L106) |
-| PATCH | `/api-keys/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:87](../server/src/routes/admin/apiKeys.js#L87) |
-| POST | `/api-keys/:id/revoke` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:98](../server/src/routes/admin/apiKeys.js#L98) |
+| GET | `/api-keys` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/apiKeys.js:47](../server/src/routes/admin/apiKeys.js#L47) |
+| POST | `/api-keys` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/apiKeys.js:83](../server/src/routes/admin/apiKeys.js#L83) |
+| DELETE | `/api-keys/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:130](../server/src/routes/admin/apiKeys.js#L130) |
+| PATCH | `/api-keys/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:106](../server/src/routes/admin/apiKeys.js#L106) |
+| POST | `/api-keys/:id/revoke` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/apiKeys.js:122](../server/src/routes/admin/apiKeys.js#L122) |
+| GET | `/api-keys/requests` | 역할 `admin` | [server/src/routes/admin/apiKeys.js:142](../server/src/routes/admin/apiKeys.js#L142) |
+| POST | `/api-keys/requests/:id/approve` | 역할 `admin` | [server/src/routes/admin/apiKeys.js:173](../server/src/routes/admin/apiKeys.js#L173) |
+| POST | `/api-keys/requests/:id/reject` | 역할 `admin` | [server/src/routes/admin/apiKeys.js:181](../server/src/routes/admin/apiKeys.js#L181) |
 | GET | `/assignments` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/horizonAssign.js:200](../server/src/routes/admin/horizonAssign.js#L200) |
 | POST | `/assignments` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/horizonAssign.js:227](../server/src/routes/admin/horizonAssign.js#L227) |
 | DELETE | `/assignments/:agent` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/horizonAssign.js:245](../server/src/routes/admin/horizonAssign.js#L245) |
@@ -919,31 +922,39 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 ## `/api/v1`
 
-**외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md).
+**외부 포탈용 공개 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증한다. 기본은 조회 전용이고 키마다 고른 쓰기 동작(`/api/v1/actions/*` — `publicapi/allowlist.js` ACTIONS)만 열린다. 상세는 [API-PUBLIC.md](API-PUBLIC.md).
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
-| GET | `/` | — | [server/src/routes/publicApi.js:218](../server/src/routes/publicApi.js#L218) |
-| GET | `/backup/summary` | `guarded` | [server/src/routes/publicApi.js:783](../server/src/routes/publicApi.js#L783) |
-| GET | `/capacity/datastores` | `guarded` | [server/src/routes/publicApi.js:383](../server/src/routes/publicApi.js#L383) |
-| GET | `/capacity/storage` | `guarded` | [server/src/routes/publicApi.js:399](../server/src/routes/publicApi.js#L399) |
-| GET | `/capacity/storage-growth` | `guarded` | [server/src/routes/publicApi.js:521](../server/src/routes/publicApi.js#L521) |
-| GET | `/compliance/licenses` | `guarded` | [server/src/routes/publicApi.js:757](../server/src/routes/publicApi.js#L757) |
-| GET | `/compliance/snapshots` | `guarded` | [server/src/routes/publicApi.js:769](../server/src/routes/publicApi.js#L769) |
-| GET | `/faults/alarms` | `guarded` | [server/src/routes/publicApi.js:568](../server/src/routes/publicApi.js#L568) |
-| GET | `/faults/parts` | `guarded` | [server/src/routes/publicApi.js:595](../server/src/routes/publicApi.js#L595) |
-| GET | `/inventory/collection` | `guarded` | [server/src/routes/publicApi.js:347](../server/src/routes/publicApi.js#L347) |
-| GET | `/inventory/summary` | `guarded` | [server/src/routes/publicApi.js:260](../server/src/routes/publicApi.js#L260) |
-| GET | `/inventory/vcenters` | `guarded` | [server/src/routes/publicApi.js:321](../server/src/routes/publicApi.js#L321) |
-| GET | `/objects/clusters` | `guarded` | [server/src/routes/publicApi.js:744](../server/src/routes/publicApi.js#L744) |
-| GET | `/objects/hosts` | `guarded` | [server/src/routes/publicApi.js:710](../server/src/routes/publicApi.js#L710) |
-| GET | `/objects/networks` | `guarded` | [server/src/routes/publicApi.js:734](../server/src/routes/publicApi.js#L734) |
-| GET | `/objects/vms` | `guarded` | [server/src/routes/publicApi.js:722](../server/src/routes/publicApi.js#L722) |
-| GET | `/openapi.json` | — | [server/src/routes/publicApi.js:240](../server/src/routes/publicApi.js#L240) |
-| GET | `/resources/gpu` | `guarded` | [server/src/routes/publicApi.js:801](../server/src/routes/publicApi.js#L801) |
-| GET | `/resources/power` | `guarded` | [server/src/routes/publicApi.js:795](../server/src/routes/publicApi.js#L795) |
-| GET | `/san-storage/arrays` | `guarded` | [server/src/routes/publicApi.js:636](../server/src/routes/publicApi.js#L636) |
-| GET | `/san-storage/check` | `guarded` | [server/src/routes/publicApi.js:652](../server/src/routes/publicApi.js#L652) |
+| GET | `/` | — | [server/src/routes/publicApi.js:220](../server/src/routes/publicApi.js#L220) |
+| GET | `/actions` | — | [server/src/routes/publicApiActions.js:216](../server/src/routes/publicApiActions.js#L216) |
+| POST | `/actions/alarm-mutes` | `door` | [server/src/routes/publicApiActions.js:232](../server/src/routes/publicApiActions.js#L232) |
+| DELETE | `/actions/alarm-mutes/:id` | `door` | [server/src/routes/publicApiActions.js:233](../server/src/routes/publicApiActions.js#L233) |
+| POST | `/actions/backup-jobs/:id/run` | `door` | [server/src/routes/publicApiActions.js:236](../server/src/routes/publicApiActions.js#L236) |
+| POST | `/actions/issues` | `door` | [server/src/routes/publicApiActions.js:234](../server/src/routes/publicApiActions.js#L234) |
+| POST | `/actions/ping-check` | `door` | [server/src/routes/publicApiActions.js:235](../server/src/routes/publicApiActions.js#L235) |
+| GET | `/actions/requests/:id` | — | [server/src/routes/publicApiActions.js:224](../server/src/routes/publicApiActions.js#L224) |
+| POST | `/actions/vm-clone-jobs/:id/run` | `door` | [server/src/routes/publicApiActions.js:237](../server/src/routes/publicApiActions.js#L237) |
+| GET | `/backup/summary` | `guarded` | [server/src/routes/publicApi.js:786](../server/src/routes/publicApi.js#L786) |
+| GET | `/capacity/datastores` | `guarded` | [server/src/routes/publicApi.js:386](../server/src/routes/publicApi.js#L386) |
+| GET | `/capacity/storage` | `guarded` | [server/src/routes/publicApi.js:402](../server/src/routes/publicApi.js#L402) |
+| GET | `/capacity/storage-growth` | `guarded` | [server/src/routes/publicApi.js:524](../server/src/routes/publicApi.js#L524) |
+| GET | `/compliance/licenses` | `guarded` | [server/src/routes/publicApi.js:760](../server/src/routes/publicApi.js#L760) |
+| GET | `/compliance/snapshots` | `guarded` | [server/src/routes/publicApi.js:772](../server/src/routes/publicApi.js#L772) |
+| GET | `/faults/alarms` | `guarded` | [server/src/routes/publicApi.js:571](../server/src/routes/publicApi.js#L571) |
+| GET | `/faults/parts` | `guarded` | [server/src/routes/publicApi.js:598](../server/src/routes/publicApi.js#L598) |
+| GET | `/inventory/collection` | `guarded` | [server/src/routes/publicApi.js:350](../server/src/routes/publicApi.js#L350) |
+| GET | `/inventory/summary` | `guarded` | [server/src/routes/publicApi.js:263](../server/src/routes/publicApi.js#L263) |
+| GET | `/inventory/vcenters` | `guarded` | [server/src/routes/publicApi.js:324](../server/src/routes/publicApi.js#L324) |
+| GET | `/objects/clusters` | `guarded` | [server/src/routes/publicApi.js:747](../server/src/routes/publicApi.js#L747) |
+| GET | `/objects/hosts` | `guarded` | [server/src/routes/publicApi.js:713](../server/src/routes/publicApi.js#L713) |
+| GET | `/objects/networks` | `guarded` | [server/src/routes/publicApi.js:737](../server/src/routes/publicApi.js#L737) |
+| GET | `/objects/vms` | `guarded` | [server/src/routes/publicApi.js:725](../server/src/routes/publicApi.js#L725) |
+| GET | `/openapi.json` | — | [server/src/routes/publicApi.js:243](../server/src/routes/publicApi.js#L243) |
+| GET | `/resources/gpu` | `guarded` | [server/src/routes/publicApi.js:804](../server/src/routes/publicApi.js#L804) |
+| GET | `/resources/power` | `guarded` | [server/src/routes/publicApi.js:798](../server/src/routes/publicApi.js#L798) |
+| GET | `/san-storage/arrays` | `guarded` | [server/src/routes/publicApi.js:639](../server/src/routes/publicApi.js#L639) |
+| GET | `/san-storage/check` | `guarded` | [server/src/routes/publicApi.js:655](../server/src/routes/publicApi.js#L655) |
 
 ## `/api`
 
@@ -1167,17 +1178,17 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/backup-summary/schedule` | 권한 `tools` | [server/src/routes/api/veeam.js:1427](../server/src/routes/api/veeam.js#L1427) |
 | GET | `/tools/backup-summary/stale` | 권한 `tools` | [server/src/routes/api/veeam.js:1411](../server/src/routes/api/veeam.js#L1411) |
 | GET | `/tools/backup-summary/stale.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1489](../server/src/routes/api/veeam.js#L1489) |
-| GET | `/tools/bareos-backup` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:496](../server/src/routes/api/bareosBackup.js#L496) |
-| GET | `/tools/bareos-backup/badges` | 권한 `tools` | [server/src/routes/api/bareosBackup.js:1894](../server/src/routes/api/bareosBackup.js#L1894) |
-| GET | `/tools/bareos-backup/digest` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:1852](../server/src/routes/api/bareosBackup.js#L1852) |
-| PUT | `/tools/bareos-backup/digest` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1856](../server/src/routes/api/bareosBackup.js#L1856) |
-| POST | `/tools/bareos-backup/digest/send` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1866](../server/src/routes/api/bareosBackup.js#L1866) |
-| GET | `/tools/bareos-backup/dr/check` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1529](../server/src/routes/api/bareosBackup.js#L1529) |
-| GET | `/tools/bareos-backup/dr/runs` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1635](../server/src/routes/api/bareosBackup.js#L1635) |
-| POST | `/tools/bareos-backup/dr/runs` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1619](../server/src/routes/api/bareosBackup.js#L1619) |
-| POST | `/tools/bareos-backup/dr/runs/:id/resume` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1665](../server/src/routes/api/bareosBackup.js#L1665) |
-| POST | `/tools/bareos-backup/dr/runs/:id/stop` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1657](../server/src/routes/api/bareosBackup.js#L1657) |
-| POST | `/tools/bareos-backup/dr/runs/check` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1611](../server/src/routes/api/bareosBackup.js#L1611) |
+| GET | `/tools/bareos-backup` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:481](../server/src/routes/api/bareosBackup.js#L481) |
+| GET | `/tools/bareos-backup/badges` | 권한 `tools` | [server/src/routes/api/bareosBackup.js:1861](../server/src/routes/api/bareosBackup.js#L1861) |
+| GET | `/tools/bareos-backup/digest` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:1819](../server/src/routes/api/bareosBackup.js#L1819) |
+| PUT | `/tools/bareos-backup/digest` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1823](../server/src/routes/api/bareosBackup.js#L1823) |
+| POST | `/tools/bareos-backup/digest/send` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1833](../server/src/routes/api/bareosBackup.js#L1833) |
+| GET | `/tools/bareos-backup/dr/check` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1496](../server/src/routes/api/bareosBackup.js#L1496) |
+| GET | `/tools/bareos-backup/dr/runs` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1602](../server/src/routes/api/bareosBackup.js#L1602) |
+| POST | `/tools/bareos-backup/dr/runs` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1586](../server/src/routes/api/bareosBackup.js#L1586) |
+| POST | `/tools/bareos-backup/dr/runs/:id/resume` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1632](../server/src/routes/api/bareosBackup.js#L1632) |
+| POST | `/tools/bareos-backup/dr/runs/:id/stop` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1624](../server/src/routes/api/bareosBackup.js#L1624) |
+| POST | `/tools/bareos-backup/dr/runs/check` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1578](../server/src/routes/api/bareosBackup.js#L1578) |
 | POST | `/tools/bareos-backup/groups` | 역할 `admin` · `textFields` | [server/src/routes/api/bareosGroups.js:284](../server/src/routes/api/bareosGroups.js#L284) |
 | DELETE | `/tools/bareos-backup/groups/:id` | 역할 `admin` | [server/src/routes/api/bareosGroups.js:341](../server/src/routes/api/bareosGroups.js#L341) |
 | PUT | `/tools/bareos-backup/groups/:id` | 역할 `admin` | [server/src/routes/api/bareosGroups.js:305](../server/src/routes/api/bareosGroups.js#L305) |
@@ -1186,35 +1197,35 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/bareos-backup/groups/:id/run` | 역할 `admin` | [server/src/routes/api/bareosGroups.js:396](../server/src/routes/api/bareosGroups.js#L396) |
 | GET | `/tools/bareos-backup/groups/options` | 역할 `admin` | [server/src/routes/api/bareosGroups.js:267](../server/src/routes/api/bareosGroups.js#L267) |
 | GET | `/tools/bareos-backup/groups/tree` | 역할 `admin` | [server/src/routes/api/bareosGroups.js:184](../server/src/routes/api/bareosGroups.js#L184) |
-| GET | `/tools/bareos-backup/health` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1695](../server/src/routes/api/bareosBackup.js#L1695) |
-| POST | `/tools/bareos-backup/health/:vcenterId/thumb-accept` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1740](../server/src/routes/api/bareosBackup.js#L1740) |
-| POST | `/tools/bareos-backup/health/run` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1708](../server/src/routes/api/bareosBackup.js#L1708) |
-| GET | `/tools/bareos-backup/health/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:1753](../server/src/routes/api/bareosBackup.js#L1753) |
-| PUT | `/tools/bareos-backup/health/settings` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1758](../server/src/routes/api/bareosBackup.js#L1758) |
-| POST | `/tools/bareos-backup/jobs` | 역할 `admin` · `textFields` | [server/src/routes/api/bareosBackup.js:967](../server/src/routes/api/bareosBackup.js#L967) |
-| DELETE | `/tools/bareos-backup/jobs/:id` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1115](../server/src/routes/api/bareosBackup.js#L1115) |
-| PATCH | `/tools/bareos-backup/jobs/:id` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1093](../server/src/routes/api/bareosBackup.js#L1093) |
-| POST | `/tools/bareos-backup/jobs/:id/cancel` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1045](../server/src/routes/api/bareosBackup.js#L1045) |
-| GET | `/tools/bareos-backup/jobs/:id/history` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1154](../server/src/routes/api/bareosBackup.js#L1154) |
-| GET | `/tools/bareos-backup/jobs/:id/log` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1160](../server/src/routes/api/bareosBackup.js#L1160) |
-| POST | `/tools/bareos-backup/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1202](../server/src/routes/api/bareosBackup.js#L1202) |
-| GET | `/tools/bareos-backup/jobs/:id/restore-points` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1186](../server/src/routes/api/bareosBackup.js#L1186) |
-| POST | `/tools/bareos-backup/jobs/:id/run` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1019](../server/src/routes/api/bareosBackup.js#L1019) |
-| POST | `/tools/bareos-backup/jobs/bulk` | 역할 `admin` · `textFields` | [server/src/routes/api/bareosBackup.js:987](../server/src/routes/api/bareosBackup.js#L987) |
+| GET | `/tools/bareos-backup/health` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1662](../server/src/routes/api/bareosBackup.js#L1662) |
+| POST | `/tools/bareos-backup/health/:vcenterId/thumb-accept` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1707](../server/src/routes/api/bareosBackup.js#L1707) |
+| POST | `/tools/bareos-backup/health/run` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1675](../server/src/routes/api/bareosBackup.js#L1675) |
+| GET | `/tools/bareos-backup/health/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:1720](../server/src/routes/api/bareosBackup.js#L1720) |
+| PUT | `/tools/bareos-backup/health/settings` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1725](../server/src/routes/api/bareosBackup.js#L1725) |
+| POST | `/tools/bareos-backup/jobs` | 역할 `admin` · `textFields` | [server/src/routes/api/bareosBackup.js:952](../server/src/routes/api/bareosBackup.js#L952) |
+| DELETE | `/tools/bareos-backup/jobs/:id` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1082](../server/src/routes/api/bareosBackup.js#L1082) |
+| PATCH | `/tools/bareos-backup/jobs/:id` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1060](../server/src/routes/api/bareosBackup.js#L1060) |
+| POST | `/tools/bareos-backup/jobs/:id/cancel` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1012](../server/src/routes/api/bareosBackup.js#L1012) |
+| GET | `/tools/bareos-backup/jobs/:id/history` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1121](../server/src/routes/api/bareosBackup.js#L1121) |
+| GET | `/tools/bareos-backup/jobs/:id/log` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1127](../server/src/routes/api/bareosBackup.js#L1127) |
+| POST | `/tools/bareos-backup/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1169](../server/src/routes/api/bareosBackup.js#L1169) |
+| GET | `/tools/bareos-backup/jobs/:id/restore-points` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1153](../server/src/routes/api/bareosBackup.js#L1153) |
+| POST | `/tools/bareos-backup/jobs/:id/run` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1004](../server/src/routes/api/bareosBackup.js#L1004) |
+| POST | `/tools/bareos-backup/jobs/bulk` | 역할 `admin` · `textFields` | [server/src/routes/api/bareosBackup.js:972](../server/src/routes/api/bareosBackup.js#L972) |
 | GET | `/tools/bareos-backup/live` | 역할 `admin` | [server/src/routes/api/bareosLive.js:228](../server/src/routes/api/bareosLive.js#L228) |
-| POST | `/tools/bareos-backup/logs/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1327](../server/src/routes/api/bareosBackup.js#L1327) |
+| POST | `/tools/bareos-backup/logs/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1294](../server/src/routes/api/bareosBackup.js#L1294) |
 | POST | `/tools/bareos-backup/policy/collect` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bareosPolicy.js:122](../server/src/routes/api/bareosPolicy.js#L122) |
 | GET | `/tools/bareos-backup/policy/volumes` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/bareosPolicy.js:92](../server/src/routes/api/bareosPolicy.js#L92) |
-| POST | `/tools/bareos-backup/poll` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1876](../server/src/routes/api/bareosBackup.js#L1876) |
-| GET | `/tools/bareos-backup/rehearsal` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1772](../server/src/routes/api/bareosBackup.js#L1772) |
-| PUT | `/tools/bareos-backup/rehearsal` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1812](../server/src/routes/api/bareosBackup.js#L1812) |
-| POST | `/tools/bareos-backup/rehearsal/run` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1825](../server/src/routes/api/bareosBackup.js#L1825) |
-| POST | `/tools/bareos-backup/restore-check/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1420](../server/src/routes/api/bareosBackup.js#L1420) |
-| GET | `/tools/bareos-backup/restore-folders` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1278](../server/src/routes/api/bareosBackup.js#L1278) |
-| POST | `/tools/bareos-backup/restore-points/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1285](../server/src/routes/api/bareosBackup.js#L1285) |
-| POST | `/tools/bareos-backup/restore/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1431](../server/src/routes/api/bareosBackup.js#L1431) |
-| GET | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:596](../server/src/routes/api/bareosBackup.js#L596) |
-| PUT | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` · `textFields` | [server/src/routes/api/bareosBackup.js:645](../server/src/routes/api/bareosBackup.js#L645) |
+| POST | `/tools/bareos-backup/poll` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1843](../server/src/routes/api/bareosBackup.js#L1843) |
+| GET | `/tools/bareos-backup/rehearsal` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1739](../server/src/routes/api/bareosBackup.js#L1739) |
+| PUT | `/tools/bareos-backup/rehearsal` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1779](../server/src/routes/api/bareosBackup.js#L1779) |
+| POST | `/tools/bareos-backup/rehearsal/run` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:1792](../server/src/routes/api/bareosBackup.js#L1792) |
+| POST | `/tools/bareos-backup/restore-check/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1387](../server/src/routes/api/bareosBackup.js#L1387) |
+| GET | `/tools/bareos-backup/restore-folders` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1245](../server/src/routes/api/bareosBackup.js#L1245) |
+| POST | `/tools/bareos-backup/restore-points/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1252](../server/src/routes/api/bareosBackup.js#L1252) |
+| POST | `/tools/bareos-backup/restore/bulk` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:1398](../server/src/routes/api/bareosBackup.js#L1398) |
+| GET | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:581](../server/src/routes/api/bareosBackup.js#L581) |
+| PUT | `/tools/bareos-backup/settings` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` · `textFields` | [server/src/routes/api/bareosBackup.js:630](../server/src/routes/api/bareosBackup.js#L630) |
 | GET | `/tools/bareos-backup/settings/accounts` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:240](../server/src/routes/api/bareosManage.js#L240) |
 | POST | `/tools/bareos-backup/settings/accounts/bulk` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:251](../server/src/routes/api/bareosManage.js#L251) |
 | GET | `/tools/bareos-backup/settings/corp` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:126](../server/src/routes/api/bareosManage.js#L126) |
@@ -1223,17 +1234,17 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/bareos-backup/settings/corp/:directorId/missing` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosManage.js:212](../server/src/routes/api/bareosManage.js#L212) |
 | POST | `/tools/bareos-backup/settings/corp/:directorId/reregister` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:218](../server/src/routes/api/bareosManage.js#L218) |
 | POST | `/tools/bareos-backup/settings/corp/:directorId/scan` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosManage.js:155](../server/src/routes/api/bareosManage.js#L155) |
-| POST | `/tools/bareos-backup/settings/directors` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:678](../server/src/routes/api/bareosBackup.js#L678) |
-| DELETE | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:718](../server/src/routes/api/bareosBackup.js#L718) |
-| PUT | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:698](../server/src/routes/api/bareosBackup.js#L698) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/director` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:873](../server/src/routes/api/bareosBackup.js#L873) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:906](../server/src/routes/api/bareosBackup.js#L906) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd-plugin` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:892](../server/src/routes/api/bareosBackup.js#L892) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd-thumbprint` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:921](../server/src/routes/api/bareosBackup.js#L921) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/preflight` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:858](../server/src/routes/api/bareosBackup.js#L858) |
-| GET | `/tools/bareos-backup/settings/directors/:directorId/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:788](../server/src/routes/api/bareosBackup.js#L788) |
-| GET | `/tools/bareos-backup/settings/directors/:directorId/suggest` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:797](../server/src/routes/api/bareosBackup.js#L797) |
-| POST | `/tools/bareos-backup/settings/directors/:directorId/test` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:737](../server/src/routes/api/bareosBackup.js#L737) |
+| POST | `/tools/bareos-backup/settings/directors` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:663](../server/src/routes/api/bareosBackup.js#L663) |
+| DELETE | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:703](../server/src/routes/api/bareosBackup.js#L703) |
+| PUT | `/tools/bareos-backup/settings/directors/:directorId` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:683](../server/src/routes/api/bareosBackup.js#L683) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/director` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:858](../server/src/routes/api/bareosBackup.js#L858) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:891](../server/src/routes/api/bareosBackup.js#L891) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd-plugin` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:877](../server/src/routes/api/bareosBackup.js#L877) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/fd-thumbprint` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:906](../server/src/routes/api/bareosBackup.js#L906) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/auto-setup/preflight` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosBackup.js:843](../server/src/routes/api/bareosBackup.js#L843) |
+| GET | `/tools/bareos-backup/settings/directors/:directorId/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:773](../server/src/routes/api/bareosBackup.js#L773) |
+| GET | `/tools/bareos-backup/settings/directors/:directorId/suggest` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:782](../server/src/routes/api/bareosBackup.js#L782) |
+| POST | `/tools/bareos-backup/settings/directors/:directorId/test` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosBackup.js:722](../server/src/routes/api/bareosBackup.js#L722) |
 | GET | `/tools/bareos-backup/settings/install` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/bareosInstall.js:87](../server/src/routes/api/bareosInstall.js#L87) |
 | DELETE | `/tools/bareos-backup/settings/install/bundle/:version` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:143](../server/src/routes/api/bareosInstall.js#L143) |
 | POST | `/tools/bareos-backup/settings/install/bundle/fetch` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:106](../server/src/routes/api/bareosInstall.js#L106) |
@@ -1248,7 +1259,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/bareos-backup/settings/install/link-target` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:157](../server/src/routes/api/bareosInstall.js#L157) |
 | POST | `/tools/bareos-backup/settings/install/precheck` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:175](../server/src/routes/api/bareosInstall.js#L175) |
 | POST | `/tools/bareos-backup/settings/install/start` | 역할 `admin` · `fullScopeOnly` · `fullWriteOnly` | [server/src/routes/api/bareosInstall.js:187](../server/src/routes/api/bareosInstall.js#L187) |
-| GET | `/tools/bareos-backup/vm-candidates` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:936](../server/src/routes/api/bareosBackup.js#L936) |
+| GET | `/tools/bareos-backup/vm-candidates` | 역할 `admin` | [server/src/routes/api/bareosBackup.js:921](../server/src/routes/api/bareosBackup.js#L921) |
 | GET | `/tools/bareos-detail` | 권한 `tools` | [server/src/routes/api/bareosViews.js:200](../server/src/routes/api/bareosViews.js#L200) |
 | GET | `/tools/bareos-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/bareosViews.js:231](../server/src/routes/api/bareosViews.js#L231) |
 | GET | `/tools/bareos-summary` | 권한 `tools` | [server/src/routes/api/bareosViews.js:193](../server/src/routes/api/bareosViews.js#L193) |
@@ -1959,17 +1970,17 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/vm-changes.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/vmChanges.js:107](../server/src/routes/api/vmChanges.js#L107) |
 | GET | `/tools/vm-changes/of` | 권한 `tools` | [server/src/routes/api/vmChanges.js:84](../server/src/routes/api/vmChanges.js#L84) |
 | GET | `/tools/vm-clone` | 역할 `admin` | [server/src/routes/api/vmClone.js:130](../server/src/routes/api/vmClone.js#L130) |
-| GET | `/tools/vm-clone/badges` | 권한 `tools` | [server/src/routes/api/vmClone.js:413](../server/src/routes/api/vmClone.js#L413) |
-| PUT | `/tools/vm-clone/corps/mounts` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:363](../server/src/routes/api/vmClone.js#L363) |
+| GET | `/tools/vm-clone/badges` | 권한 `tools` | [server/src/routes/api/vmClone.js:400](../server/src/routes/api/vmClone.js#L400) |
+| PUT | `/tools/vm-clone/corps/mounts` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:350](../server/src/routes/api/vmClone.js#L350) |
 | POST | `/tools/vm-clone/jobs` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:193](../server/src/routes/api/vmClone.js#L193) |
 | DELETE | `/tools/vm-clone/jobs/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:265](../server/src/routes/api/vmClone.js#L265) |
-| POST | `/tools/vm-clone/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/vmClone.js:314](../server/src/routes/api/vmClone.js#L314) |
+| POST | `/tools/vm-clone/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/vmClone.js:301](../server/src/routes/api/vmClone.js#L301) |
 | POST | `/tools/vm-clone/jobs/:id/run` | 역할 `admin` | [server/src/routes/api/vmClone.js:279](../server/src/routes/api/vmClone.js#L279) |
-| POST | `/tools/vm-clone/jobs/:id/verify` | 역할 `admin` | [server/src/routes/api/vmClone.js:300](../server/src/routes/api/vmClone.js#L300) |
-| POST | `/tools/vm-clone/nfs-datastores` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:330](../server/src/routes/api/vmClone.js#L330) |
-| DELETE | `/tools/vm-clone/nfs-datastores/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:399](../server/src/routes/api/vmClone.js#L399) |
-| POST | `/tools/vm-clone/nfs-datastores/:id/attach` | 역할 `admin` | [server/src/routes/api/vmClone.js:347](../server/src/routes/api/vmClone.js#L347) |
-| POST | `/tools/vm-clone/nfs-datastores/:id/detach` | 역할 `admin` | [server/src/routes/api/vmClone.js:383](../server/src/routes/api/vmClone.js#L383) |
+| POST | `/tools/vm-clone/jobs/:id/verify` | 역할 `admin` | [server/src/routes/api/vmClone.js:287](../server/src/routes/api/vmClone.js#L287) |
+| POST | `/tools/vm-clone/nfs-datastores` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:317](../server/src/routes/api/vmClone.js#L317) |
+| DELETE | `/tools/vm-clone/nfs-datastores/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:386](../server/src/routes/api/vmClone.js#L386) |
+| POST | `/tools/vm-clone/nfs-datastores/:id/attach` | 역할 `admin` | [server/src/routes/api/vmClone.js:334](../server/src/routes/api/vmClone.js#L334) |
+| POST | `/tools/vm-clone/nfs-datastores/:id/detach` | 역할 `admin` | [server/src/routes/api/vmClone.js:370](../server/src/routes/api/vmClone.js#L370) |
 | GET | `/tools/vm-dns` | 권한 `tools` | [server/src/routes/api/vmDns.js:131](../server/src/routes/api/vmDns.js#L131) |
 | GET | `/tools/vm-dns.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/vmDns.js:226](../server/src/routes/api/vmDns.js#L226) |
 | GET | `/tools/vm-dns/changes` | 권한 `tools` | [server/src/routes/api/vmDns.js:171](../server/src/routes/api/vmDns.js#L171) |
@@ -2157,6 +2168,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `authMiddleware` | 8 | 세션 토큰 검증(`resolveTokenUser`). 대부분의 `/api/*` 는 마운트에서 이미 걸리고, 여기 보이는 것은 **라우터가 따로 건** 경우다(`/api/auth` 안의 admin 라우트 등). |
 | `auditFullScope` | 7 | **전체 범위 계정만**(v2.932 점검 C1-04 — 감사 로그 `/admin/audit` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 — 본문에 `requiredOwner` 를 싣지 않는다(소유 계정 등록 안내가 틀린 조치가 되지 않게). |
 | `fullWrite` | 7 | **조회 · 쓰기 모두 전체 범위**(v3.60 CVP 설정 백업 쓰기 — `fullReadWriteScopeOnlyWith`): 조회 범위나 쓰기 범위(writeVcenters)가 지정된 계정은 403 — 전 법인 공용 설정 · 기준 판 · 지금 받기. |
+| `door` | 6 | 공개 API 쓰기 동작의 문(`routes/publicApiActions.js`) — 출처 IP · 허용 동작 · 본문 · 쓰기 범위 · 중복 방지를 차례로 보고 실행하거나 승인 요청으로 접수한다. 미들웨어가 아니라 핸들러를 만드는 함수다. |
 | `scanCfgWritable` | 5 | IP 스캔 설정 · 대역 · 에이전트 정리를 쓰기 전에 **스캔 설정 파일을 읽지 못한 동안(읽기 오류 — 원본 그대로)이면 409**(사유 포함 — 원본을 기본값 위의 변경으로 덮지 않게 · 103회차). |
 | `listOrText` | 5 | 줄 목록 칸 모양 검사(163회차 — `util/coercionTrap.js`): 글자 또는 배열만 받고, 배열이 아닌 객체면 **400**(code `not-text`). 권한 게이트가 아니다. |
 | `SECFEED_WRITE_GATES` | 5 | 보안 자료 꾸러미 바꾸기 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 ∧ 쓰기 전체 + 관리자 판본** — 지금 확인 · 파일로 가져오기 · 앞 판으로 · 보류 풀기 · 설정 저장. 서명 검증을 약하게 하는 길은 없다(신뢰 키는 저장소 파일 하나). |

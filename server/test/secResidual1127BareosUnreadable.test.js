@@ -325,6 +325,7 @@ test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라�
     'bareos/manage/service.js': '법인별 설정 — 관문 라우트(bareosManage)에서만 부른다',
     'bareos/policy.js': '정책 수집 — 틱은 Director 0개면 먼저 돌아간다(지우기 분기에 닿지 않음) · 요약 함수는 부르는 쪽이 준 설정만 쓴다(veeam.js 는 readableSettings)',
     'bareos/rehearsal.js': '복원 검증 — 틱은 빈 설정이면 돌 Director 가 없다 · 수동 실행은 관문 라우트',
+    'publicapi/actionRun.js': '연동 키 승인 — jobDirectorId 는 실행 정의 지문에만 쓴다 · 못 읽는 동안은 bareos/runNow.js runBlock 이 막는다(접수 503 · 승인 안 함 — publicApiWrite 가 고정)',
     'routes/api/portalCheck.js': '포탈 점검 — 관리자 판본은 health.mappedVcenterIds(못 읽음 = null → 모름) · 합성(synth = 데모 계정 || 데모 모드)일 때만 effectiveSettings — 데모 계정은 못 읽어도 빈 매핑(12개 밖 행 \'매핑되지 않았습니다\')인데 읽힐 때도 같은 빈 매핑이라 새 오판은 아니다(7회차 N7-5 정정)',
   };
   const found = new Map();

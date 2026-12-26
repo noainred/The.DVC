@@ -115,7 +115,7 @@ const MACHINE_MOUNTS = {
   collectorRouter: '엣지가 중앙의 수집 토큰으로 받는 명령 — 상태를 바꾸는 명령은 핸들러가 직접 남긴다(아래 수집기 시험이 경로마다 고정) · 거부는 logCollectorDeny',
   bmEventsRouter: '장비(iDRAC) 이벤트 수신 — 경로의 비밀로 받는 기계 신호(사람의 작업 아님)',
   centralRouter: '엣지 ↔ 중앙 개별 토큰 통신 — 엣지 보고 · 회신(사람의 작업은 엣지 쪽 감사와 중앙 관리자 라우트가 남긴다)',
-  publicApiRouter: '공개 조회 API(v1) — 쓰기 경로 0(아래 시험이 고정)',
+  publicApiRouter: '공개 API(v1) — 연동 키(사람 계정 아님)로 부른다. 쓰기 여섯은 publicApiActions.js 의 문(door)이 거절까지 직접 남긴다(v3.140 — 아래 시험이 경로와 문을 고정)',
   dlSourceRouter: '업그레이드 번들 공개 내려받기 — 쓰기 경로 0 · 사용자 데이터가 아님',
   metricsExportRouter: 'Prometheus 익스포터 — 쓰기 경로 0',
 };
@@ -150,7 +150,15 @@ test('A3 — 라우터 스택 순회: 감사 없는 마운트의 쓰기 경로�
   }
   assert.ok(writes.api.length > 300, `api 쓰기 경로 수 ${writes.api.length}`);
   assert.deepEqual(writes.capacityRouter, [], '/api/capacity 는 쓰기가 없어 민감 조회 판만 단다 — 쓰기가 생기면 auditMiddleware 로 바꿀 것');
-  assert.deepEqual(writes.publicApiRouter, []);
+  // v3.140: 연동 키의 쓰기 — 경로마다 문(door — 어디서 끝나든 logAudit 한 줄)을 지나는 것만. 동작 · 거절이 실제로 남는지는 publicApiWrite 시험이 본다.
+  const { ACTIONS } = await import(path.join(SRC, 'publicapi/allowlist.js'));
+  assert.deepEqual(writes.publicApiRouter, ['POST /actions/alarm-mutes', 'DELETE /actions/alarm-mutes/:id', 'POST /actions/issues', 'POST /actions/ping-check', 'POST /actions/backup-jobs/:id/run', 'POST /actions/vm-clone-jobs/:id/run']);
+  assert.deepEqual(writes.publicApiRouter, ACTIONS.map((a) => `${a.method} ${a.path.replace('{id}', ':id')}`));
+  const pub = (await import(path.join(SRC, 'routes/publicApi.js'))).default;
+  const gates = [];
+  const walk = (stack) => { for (const l of stack || []) { if (l.route) { if (!l.route.methods.get) gates.push(l.route.stack.at(-1).handle.gate?.kind || `문 없음 ${l.route.path}`); } else if (Array.isArray(l.handle?.stack)) walk(l.handle.stack); } };
+  walk(pub.stack);
+  assert.deepEqual(gates, ACTIONS.map(() => 'publicAction'));
   assert.deepEqual(writes.dlSourceRouter, []);
   assert.deepEqual(writes.metricsExportRouter, []);
   assert.deepEqual(writes.bmEventsRouter, ['POST /in/:secret']);
@@ -291,7 +299,7 @@ const NO_CHANGE_BASELINE = {
   'routes/api/veeam.js': 8,
   'routes/api/vmAvailability.js': 1,
   'routes/api/vmChanges.js': 1,
-  'routes/api/vmClone.js': 11,
+  'routes/api/vmClone.js': 9,   // v3.140: '지금 실행' 두 줄은 vmclone/runNow.js 로 옮겼다(이 스캔 밖)
   'routes/api/vmDns.js': 3,
   'routes/api/vmExport.js': 2,
   'routes/api/vmHygiene.js': 3,

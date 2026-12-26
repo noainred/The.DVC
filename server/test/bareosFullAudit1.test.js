@@ -113,13 +113,14 @@ test('③ B-3 — runUnknownHeld: 결과 모름 뒤 10분 동안 막고 · 그 �
 });
 
 test('③ B-3 — 라우트 소스: 결과 모름은 표지 · 감사 결과 모름 · 504 · 다시 누르면 409', () => {
-  const src = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/routes/api/bareosBackup.js'), 'utf8');
-  const i = src.indexOf('async function runRoute(req, res, job) {');
+  const src = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/bareos/runNow.js'), 'utf8');   // v3.140: '지금 실행' 은 여기 하나(화면 · 연동 키 승인)
+  const i = src.indexOf('export async function startBackupNow(found,');
+  assert.ok(i > 0); assert.match(src, /if \(runUnknownHeld\(job\)\) return \{ key: 'held', status: 409/);
   const body = src.slice(i, src.indexOf('\n}\n', i));
-  assert.match(body, /if \(runUnknownHeld\(job\)\) return res\.status\(409\)/);
+  assert.match(body, /const no = runBlock\(job\);\n\s+if \(no\) return \{ status: no\.status/);
   assert.match(body, /lastError: \{ at: Date\.now\(\), message: [^\n]*\.\.\.\(unknown \? \{ unknown: true \} : \{\}\) \}/);
   assert.match(body, /\$\{unknown \? '결과 모름' : '실패'\}/);
-  assert.ok(body.indexOf('runUnknownHeld(job)') < body.indexOf("onDirector(jobDir(job), 'runJob'"), '보내기 전에 막는다');
+  assert.ok(body.indexOf('runBlock(job)') > 0 && body.indexOf('runBlock(job)') < body.indexOf("onDirector(jobDirectorId(job, effectiveSettings()), 'runJob'"), '보내기 전에 막는다');
 });
 
 // ── 전체 점검 5회차(R-1) — 결과 모름 막기는 단건 · 그룹 실행이 서로 본다 ──

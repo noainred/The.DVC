@@ -145,7 +145,7 @@
 | [2026-08-29-opus.MD](2026-08-29-opus.MD) | 소스 버그 감사 — 2026-08-29 (Opus) |
 | [2026-08-29-sonnet.md](2026-08-29-sonnet.md) | 2026-08-29 소스 전체 버그 감사 (Sonnet) |
 | [AIRGAP-LLM-SETUP-GUIDE.md](AIRGAP-LLM-SETUP-GUIDE.md) | 에어갭 LLM 서버 구축 가이드 — Rocky Linux 9 + NVIDIA A40(24GB vGPU) + Ollama + Qwen |
-| [API-PUBLIC.md](API-PUBLIC.md) | 공개 조회 API (`/api/v1`) — 외부 포탈 연동 가이드 |
+| [API-PUBLIC.md](API-PUBLIC.md) | 공개 API (`/api/v1`) — 외부 포탈 연동 가이드 |
 | [API.md](API.md) | API 레퍼런스 (전 엔드포인트) |
 | [ARCH-CHECK.md](ARCH-CHECK.md) | 아키텍처 점검(특수 기능 › 포탈 점검) — 판정 계약 (v2.614) |
 | [ARCH-HEAVY-JOB-ISOLATION.md](ARCH-HEAVY-JOB-ISOLATION.md) | 대용량 작업 격리 아키텍처 — vCenter 수집 프로세스 분리 vs worker_threads |
