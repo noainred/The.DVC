@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지도 맛보기 — 데이터 흐름 지도에 같은 말씨를 입힌 조각</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+KR:wght@300;400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:#02060c}
+.hud{position:relative;box-sizing:border-box;overflow:hidden;color:#d6efff;font-family:"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-weight:400;font-size:12px;line-height:1.45;
+ background:radial-gradient(ellipse 72% 64% at 50% 50%,#0a2138 0%,#051222 46%,#02070e 100%)}
+.hud *{box-sizing:border-box}
+.hud::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(73,191,255,.11) 1px,transparent 1.3px);background-size:28px 28px;pointer-events:none;
+ -webkit-mask-image:radial-gradient(ellipse 85% 85% at 50% 50%,#000 25%,transparent 100%);mask-image:radial-gradient(ellipse 85% 85% at 50% 50%,#000 25%,transparent 100%)}
+.hud svg text{font-family:inherit}
+.hud .num,.hud svg .num{font-family:"Rajdhani","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums}
+.hud .mono,.hud svg .mono{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.hud .gi{flex:none;display:block}
+.hd-svg{position:absolute;left:0;top:0;display:block}
+.hd-top{position:absolute;left:28px;right:28px;top:16px;height:46px;display:flex;align-items:center;gap:14px;border-bottom:1px solid rgba(73,191,255,.14)}
+.hd-top::after{content:"";position:absolute;left:0;bottom:-1px;width:120px;height:1px;background:#49bfff;box-shadow:0 0 10px #49bfff}
+.hd-mark{width:26px;height:26px;flex:none}
+.hd-ttl{font-size:19px;font-weight:500;letter-spacing:.2em;color:#eef9ff;white-space:nowrap}
+.hd-sub{font-size:12px;color:#86a9c4;letter-spacing:.03em;white-space:nowrap}
+.hd-sub b{font-family:"Rajdhani";font-weight:600;font-size:15px;color:#d6efff;margin:0 1px 0 3px}
+.hd-sp{flex:1;min-width:0}
+.hd-clock{font-size:11.5px;color:#86a9c4;white-space:nowrap;display:flex;align-items:baseline;gap:8px}
+.hd-clock b{font-family:"Rajdhani";font-size:22px;font-weight:500;color:#d6efff;letter-spacing:.08em}
+.hd-btns{display:flex;gap:6px}
+.hd-btn{font:inherit;margin:0;cursor:pointer;height:28px;min-width:32px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid rgba(73,191,255,.34);border-radius:2px;background:rgba(73,191,255,.06);color:#d6efff;font-size:11.5px;white-space:nowrap}
+.hd-btn.on{border-color:#49bfff;background:rgba(73,191,255,.16);box-shadow:0 0 12px rgba(73,191,255,.25) inset}
+.hd-pn{position:absolute}
+.hd-h{display:flex;align-items:baseline;gap:8px;font-size:12px;font-weight:500;letter-spacing:.18em;color:#c9ebff;padding-bottom:7px;border-bottom:1px solid rgba(73,191,255,.14);position:relative;margin-bottom:8px;white-space:nowrap}
+.hd-h::after{content:"";position:absolute;left:0;bottom:-1px;width:30px;height:1px;background:#49bfff;box-shadow:0 0 8px #49bfff}
+.hd-h small{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:.02em;color:#7399b8}
+.hd-h small b{font-family:"Rajdhani";font-size:15px;font-weight:600;color:#d6efff}
+.at{display:flex;gap:9px;padding:7px 0 8px;border-bottom:1px solid rgba(73,191,255,.08)}
+.at .gi{margin-top:3px}
+.at-b{min-width:0;flex:1}
+.at-1{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#eef9ff}
+.at-1 span{font-size:11px;margin-left:auto;white-space:nowrap}
+.at-2{font-size:11px;color:#d6efff;opacity:.86;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-3{font-size:11px;color:#86a9c4}
+.fail-c{color:#ff5c72} .stale-c{color:#ffb454} .skip-c{color:#9aabc4} .none-c{color:#7890ab} .ok-c{color:#3fe8c8}
+.rc{display:grid;grid-template-columns:14px 56px minmax(0,1fr) minmax(0,104px);column-gap:7px;align-items:center;height:22px;font-size:11px;white-space:nowrap}
+.rc .t{color:#7399b8;font-size:10.5px}
+.rc .e{color:#d6efff;overflow:hidden;text-overflow:ellipsis}
+.rc .p{color:#86a9c4;font-size:10px;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.rc .z{color:#86a9c4;font-size:10.5px;text-align:right}
+.rc2{display:grid;grid-template-columns:14px 58px minmax(0,104px) minmax(0,1fr) 50px;column-gap:8px;align-items:center;height:23px;font-size:11.5px;white-space:nowrap}
+.rc2 .t{color:#7399b8;font-size:10.5px} .rc2 .e{color:#d6efff;overflow:hidden;text-overflow:ellipsis} .rc2 .p{color:#86a9c4;font-size:10.5px;overflow:hidden;text-overflow:ellipsis} .rc2 .z{color:#86a9c4;font-size:10.5px;text-align:right}
+.rc.bad .e,.rc2.bad .e,.rc.bad .p,.rc2.bad .p{color:#ff5c72}
+.lg{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:11px;color:#86a9c4}
+.lg span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.spot{position:absolute;display:flex;align-items:center;gap:12px;padding:9px 14px;border:1px solid rgba(255,92,114,.45);border-radius:2px;background:linear-gradient(90deg,rgba(255,92,114,.12),rgba(255,92,114,.03));min-width:0}
+.spot-k{font-size:10.5px;letter-spacing:.16em;color:#86a9c4;white-space:nowrap}
+.spot-v{font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.spot-v .mono{font-size:12px}
+.spot-n{font-size:11.5px;color:#ff5c72;white-space:nowrap;margin-left:auto}
+@keyframes hd-flow{to{stroke-dashoffset:-56}}
+@keyframes hd-flow2{to{stroke-dashoffset:-120}}
+@keyframes hd-spin{to{transform:rotate(360deg)}}
+@keyframes hd-pulse{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes hd-sweep{0%{transform:translateX(-30%);opacity:0}15%{opacity:.9}100%{transform:translateX(330%);opacity:0}}
+@media (prefers-reduced-motion:reduce){.hud *{animation:none!important}}
+
+.fl{stroke-dasharray:4 30;animation:hd-flow2 2.2s linear infinite}
+.t-top{position:absolute;left:28px;right:28px;top:16px;height:44px;display:flex;align-items:center;gap:14px;border-bottom:1px solid rgba(73,191,255,.14)}
+.t-top::after{content:"";position:absolute;left:0;bottom:-1px;width:120px;height:1px;background:#49bfff;box-shadow:0 0 10px #49bfff}
+.fr{position:absolute;border:1px solid rgba(73,191,255,.24);background:linear-gradient(180deg,rgba(13,40,66,.55),rgba(6,20,36,.55))}
+.fr::before{content:"";position:absolute;left:-1px;top:-1px;width:14px;height:14px;border-left:2px solid #49bfff;border-top:2px solid #49bfff}
+.fr::after{content:"";position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border-right:1px solid #49bfff;border-bottom:1px solid #49bfff}
+.chip{left:28px;width:240px;height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 14px}
+.chip .nm{font-size:13px;color:#e6f6ff;display:flex;flex-direction:column;line-height:1.3;letter-spacing:.06em} .chip .nm small{font-size:10px;color:#7399b8;letter-spacing:0}
+.cn{display:flex;align-items:center;gap:3px;font-size:14px} .cn b{font-weight:500;margin-right:6px;color:#d6efff}
+.card{left:420px;width:320px;height:74px;padding:9px 16px 0 16px}
+.card.bad{border-color:rgba(255,92,114,.7);background:linear-gradient(180deg,rgba(80,20,34,.45),rgba(20,10,20,.5))} .card.bad::before,.card.bad::after{border-color:#ff5c72}
+.c1{display:flex;align-items:center;gap:8px;font-size:13.5px;color:#eef9ff} .c1 b{font-weight:500;letter-spacing:.02em}
+.bd{margin-left:auto;font-size:10.5px;border:1px solid;border-radius:2px;padding:0 7px;line-height:17px;white-space:nowrap}
+.bar{display:flex;gap:1px;height:5px;margin:9px 0 7px;background:rgba(73,191,255,.10)} .bar i{display:block;height:5px} .bar .hx{background:repeating-linear-gradient(135deg,#9aabc4 0 1.5px,transparent 1.5px 4px)}
+.c3{font-size:11px;color:#86a9c4;display:flex;gap:4px;white-space:nowrap} .c3 b{font-size:13px;font-weight:500;color:#d6efff} .c3 .ago{margin-left:auto;color:#7399b8}
+.main{left:900px;top:110px;width:264px;height:296px;padding:14px 16px}
+.main h4{margin:0 0 4px;font-size:15px;font-weight:500;letter-spacing:.3em;color:#fff}
+.main .sub{font-size:11px;color:#86a9c4;margin-bottom:10px}
+.mr{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:center;height:52px;font-size:12px;border-top:1px solid rgba(73,191,255,.10);white-space:nowrap} .mr em{font-style:normal;font-size:11px}
+.tbl{position:absolute;left:28px;right:28px;top:470px}
+.th,.tr{display:grid;grid-template-columns:116px 150px minmax(0,1fr) 110px 80px 190px;column-gap:14px;align-items:center;white-space:nowrap}
+.th{height:28px;font-size:11px;letter-spacing:.14em;color:#86a9c4;border-bottom:1px solid rgba(73,191,255,.3)}
+.tr{height:32px;font-size:12px;border-bottom:1px solid rgba(73,191,255,.08)} .tr .st{display:flex;align-items:center;gap:7px} .tr .rt{font-size:11.5px;color:#d6efff;overflow:hidden;text-overflow:ellipsis} .tr .r{text-align:right;color:#86a9c4} .tr .nt{color:#86a9c4;font-size:11px}
+.tr.bad{background:linear-gradient(90deg,rgba(255,92,114,.14),transparent 70%)}
+.th .r{text-align:right}
+</style>
+</helmet>
+<div class="hud" style="width:1192px;height:700px">
+<svg class="hd-svg" width="1192" height="700" viewBox="0 0 1192 700" fill="none"><defs><filter id="gl" x="-60%" y="-200%" width="220%" height="500%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><path d="M344 119V389" stroke="#49bfff" stroke-opacity=".35"/><path d="M268 119H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="119" r="2" fill="#49bfff"/><path d="M268 173H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="173" r="2" fill="#49bfff"/><path d="M268 227H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="227" r="2" fill="#49bfff"/><path d="M268 281H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="281" r="2" fill="#49bfff"/><path d="M268 335H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="335" r="2" fill="#49bfff"/><path d="M268 389H344" stroke="#49bfff" stroke-opacity=".35"/><circle cx="344" cy="389" r="2" fill="#49bfff"/><path d="M344 129H420" stroke="#3fe8c8" stroke-opacity=".7"/><path d="M740 129C810 129 830 208 900 208" stroke="#3fe8c8" stroke-opacity=".7"/><path class="fl" d="M740 129C810 129 830 208 900 208" stroke="#d8fff6" stroke-width="1.6"/><path d="M893 204L900 208L893 212" stroke="#3fe8c8"/><path d="M344 215H420" stroke="#ff5c72" stroke-width="1.8" filter="url(#gl)"/><path d="M740 215C810 215 830 260 900 260" stroke="#ff5c72" stroke-width="1.8" filter="url(#gl)"/><path d="M893 256L900 260L893 264" stroke="#ff5c72"/><path d="M344 301H420" stroke="#9aabc4" stroke-dasharray="1 4"/><path d="M740 301C810 301 830 312 900 312" stroke="#9aabc4" stroke-dasharray="1 4"/><path d="M893 308L900 312L893 316" stroke="#9aabc4"/><path d="M344 387H420" stroke="#7890ab" stroke-dasharray="4 5" stroke-opacity=".8"/><path d="M740 387C810 387 830 364 900 364" stroke="#7890ab" stroke-dasharray="4 5" stroke-opacity=".8"/><path d="M893 360L900 364L893 368" stroke="#7890ab"/></svg>
+<div class="t-top"><svg class="hd-mark" viewBox="-13 -13 26 26" aria-hidden="true"><circle r="11" fill="none" stroke="#49bfff" stroke-width="1" opacity=".5"/><path d="M-7.1 -8.4A11 11 0 0 1 10.3 -3.8" fill="none" stroke="#49bfff" stroke-width="2"/><path d="M6.1 3.5A7 7 0 0 1 -6.1 -3.5" fill="none" stroke="#49bfff" stroke-width="1.4" opacity=".8"/><circle r="2.6" fill="#49bfff"/></svg><div class="hd-ttl" style="font-size:17px">데이터 흐름 지도</div><div class="hd-sub">엣지<b>28</b>곳 · 연결<b>740</b>개</div><div class="hd-sp"></div><div class="hd-btns"><button type="button" class="hd-btn on">관제판으로 보기</button><button type="button" class="hd-btn">새로 고침</button></div></div>
+<div class="fr chip" style="top:96px"><span class="nm">vCenter<small>경로 13</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">103</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num fail-c">1</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">0</b></span></div><div class="fr chip" style="top:150px"><span class="nm">서버<small>경로 41</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">123</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num stale-c">1</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">0</b></span></div><div class="fr chip" style="top:204px"><span class="nm">스토리지<small>경로 10</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">43</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num stale-c">1</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">0</b></span></div><div class="fr chip" style="top:258px"><span class="nm">스위치<small>경로 10</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">48</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">0</b></span></div><div class="fr chip" style="top:312px"><span class="nm">운영<small>경로 25</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">78</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">27</b></span></div><div class="fr chip" style="top:366px"><span class="nm">감시<small>경로 27</small></span><span class="cn"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.4" fill="#3fe8c8"/></svg><b class="num">234</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.1L3.9 2.9H-3.9Z" fill="#ffb454"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.4L4.4 0L0 4.4L-4.4 0Z" fill="#ff5c72"/></svg><b class="num">0</b><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="2.7" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b class="num">81</b></span></div><div class="fr card" style="top:92px"><div class="c1"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="5" fill="#3fe8c8"/></svg><b>Edge-Seoul</b><span class="bd" style="color:#3fe8c8;border-color:#3fe8c8">정상</span></div>
+<div class="bar"><i style="width:0px;background:#ff5c72"></i><i style="width:0px;background:#ffb454"></i><i style="width:245px;background:#3fe8c8"></i><i class="hx" style="width:39px"></i></div>
+<div class="c3">연결 <b class="num">29</b> · 정상 <b class="num">25</b> · 판정 안 함 <b class="num">4</b><span class="ago">1초 전</span></div></div><div class="fr card bad" style="top:178px"><div class="c1"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z" fill="#ff5c72"/></svg><b>Edge-Warsaw</b><span class="bd" style="color:#ff5c72;border-color:#ff5c72">실패 1</span></div>
+<div class="bar"><i style="width:10px;background:#ff5c72"></i><i style="width:0px;background:#ffb454"></i><i style="width:235px;background:#3fe8c8"></i><i class="hx" style="width:39px"></i></div>
+<div class="c3">연결 <b class="num">29</b> · 정상 <b class="num">24</b> · <span class="fail-c">실패 <b class="num">1</b></span> · 판정 안 함 <b class="num">4</b><span class="ago">5초 전</span></div></div><div class="fr card" style="top:264px"><div class="c1"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="4.3" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><b>Edge-Dubai</b><span class="bd" style="color:#9aabc4;border-color:#9aabc4">판정 안 함</span></div>
+<div class="bar"><i style="width:0px;background:#ff5c72"></i><i style="width:0px;background:#ffb454"></i><i style="width:0px;background:#3fe8c8"></i><i class="hx" style="width:284px"></i></div>
+<div class="c3">연결 <b class="num">4</b> · 정상 <b class="num">0</b> · 판정 안 함 <b class="num">4</b><span class="ago">4분 전</span></div></div><div class="fr card" style="top:350px"><div class="c1"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="4.3" fill="none" stroke="#7890ab" stroke-width="1.2" stroke-dasharray="2 2"/></svg><b>Edge-Dublin</b><span class="bd" style="color:#7890ab;border-color:#7890ab">기록 없음</span></div>
+<div class="bar"><i style="width:0px;background:#ff5c72"></i><i style="width:0px;background:#ffb454"></i><i style="width:0px;background:#3fe8c8"></i><i class="hx" style="width:0px"></i></div>
+<div class="c3">기록이 없습니다<span class="ago">—</span></div></div>
+<div class="fr main"><h4>MAIN</h4><div class="sub">엣지에서 들어오는 선 · 선 모양 = 그 방향의 상태</div><div class="mr"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="4" fill="#3fe8c8"/></svg><span>Edge-Seoul</span><em style="color:#86a9c4">1초 전</em></div><div class="mr"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -5.2L5.2 0L0 5.2L-5.2 0Z" fill="#ff5c72"/></svg><span>Edge-Warsaw</span><em style="color:#ff5c72">실패 1</em></div><div class="mr"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.3" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg><span>Edge-Dubai</span><em style="color:#9aabc4">판정 안 함</em></div><div class="mr"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.3" fill="none" stroke="#7890ab" stroke-width="1.2" stroke-dasharray="2 2"/></svg><span>Edge-Dublin</span><em style="color:#7890ab">기록 없음</em></div></div>
+<div class="tbl"><div class="hd-h" style="margin-bottom:0">연결<small>제목을 누르면 정렬</small></div>
+<div class="th"><span>상태 ▾</span><span>엣지</span><span>경로</span><span>주기</span><span class="r">마지막</span><span>비고</span></div><div class="tr bad"><span class="st fail-c"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -5.2L5.2 0L0 5.2L-5.2 0Z" fill="#ff5c72"/></svg>실패</span><span>Edge-Warsaw</span><span class="mono rt">GET /api/collector/export</span><span>주기 1분</span><span class="r">12초 전</span><span class="nt">HTTP 504 · 연속 3회</span></div><div class="tr"><span class="st stale-c"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -4.8L4.6 3.4H-4.6Z" fill="#ffb454"/></svg>낡음</span><span>Edge-São Paulo</span><span class="mono rt">POST /api/agent/storage-data</span><span>주기 5분</span><span class="r">47분 전</span><span class="nt">한도 15분을 넘김</span></div><div class="tr"><span class="st ok-c"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="4" fill="#3fe8c8"/></svg>정상</span><span>Edge-Seoul</span><span class="mono rt">POST /api/agent/fleet</span><span>주기 1분</span><span class="r">1초 전</span><span class="nt"></span></div><div class="tr"><span class="st skip-c"><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.3" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg>판정 안 함</span><span>Edge-Dubai</span><span class="mono rt">POST /api/agent/part-faults</span><span>지금은 정기 아님</span><span class="r">4분 전</span><span class="nt">낡았는지 묻지 않음</span></div>
+<div style="margin-top:12px"><div class="lg"><span><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="4.5" fill="#3fe8c8"/></svg>정상</span><span><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -5.4L5.2 3.8H-5.2Z" fill="#ffb454"/></svg>낡음</span><span><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0 -5.9L5.9 0L0 5.9L-5.9 0Z" fill="#ff5c72"/></svg>실패</span><span><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.8" fill="none" stroke="#9aabc4" stroke-width="1.5"/></svg>판정 안 함</span><span><svg class="gi" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><circle cx="0" cy="0" r="3.8" fill="none" stroke="#7890ab" stroke-width="1.2" stroke-dasharray="2 2"/></svg>기록 없음</span></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1192,"height":700}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
