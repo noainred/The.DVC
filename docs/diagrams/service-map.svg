@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1410" height="1070" viewBox="0 0 1410 1070" role="img" aria-labelledby="t d" font-family="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR','Noto Sans CJK KR',sans-serif">
+<title id="t">서비스 구성도</title><desc id="d">포탈 화면의 요청이 로그인 확인을 거쳐 라우터로 들어가고, 라우터는 메모리 스냅샷과 각 모듈의 저장값을 읽거나 운영 작업을 실행한다. 수집 모듈은 vCenter, iDRAC, 스토리지, 서버 OS에서 값을 읽고, 엣지는 결과를 중앙으로 보낸다.</desc>
+<!-- scripts/arch-diagram.mjs 가 만든 파일 — 직접 고치지 말 것 -->
+<style>.g,.n rect,.n circle{stroke-width:1.2}.gl{font-size:15px;font-weight:600}
+.n rect,.n circle{filter:drop-shadow(0 2px 2px rgba(60,30,110,.2))}
+.n text{fill:#1d1630}.t{font-size:15.5px;font-weight:600}.s{font:12px ui-monospace,Menlo,Consolas,"Apple SD Gothic Neo","Malgun Gothic",monospace;opacity:.78}
+.e path{fill:none;stroke:#856ca6;stroke-width:1.8}.d path{stroke-dasharray:5 4}marker path{fill:#856ca6}
+.e text{font-size:13.5px;font-weight:500;fill:#1d1630;paint-order:stroke;stroke-width:12px;stroke-linejoin:round;text-anchor:middle}</style>
+<rect width="100%" height="100%" fill="#f0e7fd"/>
+<defs><marker id="m-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><linearGradient id="m-blue" x2="0" y2="1"><stop style="stop-color:#eef2ff"/><stop offset="1" style="stop-color:#cfd9f7"/></linearGradient><linearGradient id="m-peach" x2="0" y2="1"><stop style="stop-color:#fdf4ee"/><stop offset="1" style="stop-color:#efdbcc"/></linearGradient><linearGradient id="m-green" x2="0" y2="1"><stop style="stop-color:#edf6f2"/><stop offset="1" style="stop-color:#cfe2da"/></linearGradient><linearGradient id="m-sky" x2="0" y2="1"><stop style="stop-color:#ecf7fc"/><stop offset="1" style="stop-color:#cbe2ee"/></linearGradient><linearGradient id="m-pink" x2="0" y2="1"><stop style="stop-color:#fdeef3"/><stop offset="1" style="stop-color:#f2d2dd"/></linearGradient><linearGradient id="m-ext" x2="0" y2="1"><stop style="stop-color:#e3dcff"/><stop offset="1" style="stop-color:#cdc3f6"/></linearGradient></defs>
+<rect class="g" x="20" y="20" width="592" height="226" rx="16" style="fill:#d9e2fc;stroke:#9db0ea"/><text class="gl" x="36" y="46" style="fill:#3d56a8">포탈 화면</text>
+<rect class="g" x="690" y="20" width="650" height="216" rx="16" style="fill:#f6e7da;stroke:#d9b295"/><text class="gl" x="706" y="46" style="fill:#8f5a2c">API · 인증</text>
+<rect class="g" x="20" y="350" width="835" height="410" rx="16" style="fill:#d8e8e1;stroke:#9dc2b3"/><text class="gl" x="136" y="376" style="fill:#2c6b54">인벤토리 · 모니터링</text>
+<rect class="g" x="880" y="350" width="221" height="410" rx="16" style="fill:#d3e8f3;stroke:#94c1d8"/><text class="gl" x="896" y="376" style="fill:#22627f">엣지 연계</text>
+<rect class="g" x="1135" y="350" width="243" height="605" rx="16" style="fill:#f8dae4;stroke:#dfa3b8"/><text class="gl" x="1151" y="376" style="fill:#98304f">운영 작업</text>
+<g class="e" data-a="op" data-b="app"><path d="M126,135L195,135" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="app" data-b="views"><path d="M355,126L389,126Q398,126 398,117L398,94Q398,85 407,85L440,85" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="app" data-b="tools"><path d="M355,144L389,144Q398,144 398,153L398,172Q398,181 407,181L440,181" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="views" data-b="api"><path d="M592,85L712,85" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="tools" data-b="api"><path d="M592,181L773,181Q782,181 782,172L782,120" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="app" data-b="con"><path d="M275,164L275,217Q275,226 284,226L871,226Q880,226 880,217L880,190Q880,181 889,181L910,181" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="con"><path d="M1210,120L1210,172Q1210,181 1201,181L1090,181" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="api" data-b="auth"><path d="M852,91L940,91" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="auth" data-b="routes"><path d="M1070,91L1190,91" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="ins"><path d="M1235,120L1235,257Q1235,266 1226,266L89,266Q80,266 80,275L80,395" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="store"><path d="M1260,120L1260,285Q1260,294 1251,294L434,294Q425,294 425,303L425,395" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="dev"><path d="M1285,120L1285,313Q1285,322 1276,322L749,322Q740,322 740,331L740,395" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="upg"><path d="M1315,91L1353,91Q1362,91 1362,100L1362,415Q1362,424 1353,424L1340,424" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="clone"><path d="M1315,91L1353,91Q1362,91 1362,100L1362,625Q1362,634 1353,634L1340,634" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="bar"><path d="M1315,91L1353,91Q1362,91 1362,100L1362,820Q1362,829 1353,829L1340,829" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="vee"><path d="M1315,91L1353,91Q1362,91 1362,100L1362,900Q1362,909 1353,909L1340,909" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="routes" data-b="sec"><path d="M1315,91L1353,91Q1362,91 1362,100L1362,520Q1362,529 1353,529L1340,529" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="ins" data-b="store"><path d="M190,415L290,415" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="ins" data-b="met"><path d="M115,453L115,535" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="met" data-b="store"><path d="M190,564L213,564Q222,564 222,555L222,447Q222,438 231,438L290,438" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="met" data-b="idrac"><path d="M115,593L115,675" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="store" data-b="idrac"><path d="M305,453L305,483Q305,492 296,492L269,492Q260,492 260,501L260,683Q260,692 251,692L190,692" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="store" data-b="ipam"><path d="M360,453L360,535" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="alerts" data-b="store"><path d="M520,535L520,453" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="store" data-b="vc"><path d="M455,453L455,639Q455,648 464,648L661,648Q670,648 670,657L670,675" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="logs" data-b="vc"><path d="M725,593L725,675" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="srv" data-b="idrac"><path d="M290,718L190,718" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="store" data-b="cen"><path d="M546,453L546,491Q546,500 555,500L859,500Q868,500 868,509L868,695Q868,704 877,704L893,704" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="col" data-b="edge"><path d="M991,453L991,535" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="edge" data-b="cen"><path d="M944,593L944,675" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="cen" data-b="edge"><path d="M1042,675L1042,593" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="upg" data-b="col"><path d="M1150,424L1089,424" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="upg" data-b="sec"><path d="M1245,453L1245,500" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="bar" data-b="clone"><path d="M1290,800L1290,663" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="bar"><path d="M1089,704L1196,704Q1205,704 1205,713L1205,800" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="clone" data-b="vc"><path d="M1150,634L1123,634Q1114,634 1114,643L1114,771Q1114,780 1105,780L754,780Q745,780 745,771L745,733" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="sec" data-b="vc"><path d="M1150,529L1123,529Q1114,529 1114,538L1114,771Q1114,780 1105,780L754,780Q745,780 745,771L745,733" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="idrac" data-b="xi"><path d="M115,733L115,850" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="vc" data-b="xv"><path d="M675,733L675,850" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="dev" data-b="xs"><path d="M812,453L812,850" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="bar" data-b="xb"><path d="M1150,829L1085,829" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="vee" data-b="xr"><path d="M1150,909L1085,909" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="srv" data-b="xo"><path d="M375,733L375,1010Q375,1019 384,1019L1150,1019" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="sec" data-b="xo"><path d="M1340,546L1384,546Q1393,546 1393,555L1393,1010Q1393,1019 1384,1019L1340,1019" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="op" data-b="app"><text x="157" y="140" style="stroke:#d9e2fc">접속</text></g>
+<g class="e" data-a="app" data-b="views"><text x="398" y="111" style="stroke:#d9e2fc">모니터링</text></g>
+<g class="e" data-a="app" data-b="tools"><text x="398" y="169" style="stroke:#d9e2fc">특수 기능</text></g>
+<g class="e" data-a="views" data-b="api"><text x="651" y="90" style="stroke:#f0e7fd">데이터 조회</text></g>
+<g class="e" data-a="tools" data-b="api"><text x="651" y="186" style="stroke:#f0e7fd">조회·작업</text></g>
+<g class="e" data-a="app" data-b="con"><text x="651" y="231" style="stroke:#f0e7fd">WebSocket</text></g>
+<g class="e" data-a="routes" data-b="con"><text x="1150" y="186" style="stroke:#f6e7da">티켓 발급</text></g>
+<g class="e" data-a="api" data-b="auth"><text x="892" y="96" style="stroke:#f6e7da">/api 호출</text></g>
+<g class="e" data-a="auth" data-b="routes"><text x="1126" y="96" style="stroke:#f6e7da">세션·OTP 통과</text></g>
+<g class="e" data-a="routes" data-b="ins"><text x="300" y="271" style="stroke:#f0e7fd">분석 요청</text></g>
+<g class="e" data-a="routes" data-b="store"><text x="560" y="299" style="stroke:#f0e7fd">스냅샷 조회</text></g>
+<g class="e" data-a="routes" data-b="dev"><text x="900" y="327" style="stroke:#f0e7fd">저장값 조회</text></g>
+<g class="e" data-a="routes" data-b="sec"><text x="1362" y="299" style="stroke:#f0e7fd">작업 실행</text></g>
+<g class="e" data-a="ins" data-b="store"><text x="237" y="420" style="stroke:#d8e8e1">참조</text></g>
+<g class="e" data-a="ins" data-b="met"><text x="115" y="497" style="stroke:#d8e8e1">추세 조회</text></g>
+<g class="e" data-a="met" data-b="store"><text x="217" y="525" style="stroke:#d8e8e1">표본 수집</text></g>
+<g class="e" data-a="met" data-b="idrac"><text x="115" y="637" style="stroke:#d8e8e1">서버 온도 표본</text></g>
+<g class="e" data-a="store" data-b="idrac"><text x="260" y="637" style="stroke:#d8e8e1">전력 반영</text></g>
+<g class="e" data-a="store" data-b="ipam"><text x="368" y="510" style="stroke:#d8e8e1">IP 대장 생성</text></g>
+<g class="e" data-a="alerts" data-b="store"><text x="520" y="502" style="stroke:#d8e8e1">판정</text></g>
+<g class="e" data-a="store" data-b="vc"><text x="560" y="653" style="stroke:#d8e8e1">30초마다 수집</text></g>
+<g class="e" data-a="logs" data-b="vc"><text x="728" y="630" style="stroke:#d8e8e1">이벤트 수집</text></g>
+<g class="e" data-a="srv" data-b="idrac"><text x="240" y="723" style="stroke:#d8e8e1">사용률</text></g>
+<g class="e" data-a="store" data-b="cen"><text x="700" y="505" style="stroke:#d8e8e1">위임 VC 병합</text></g>
+<g class="e" data-a="col" data-b="edge"><text x="991" y="497" style="stroke:#d3e8f3">60초 pull·번들</text></g>
+<g class="e" data-a="edge" data-b="cen"><text x="944" y="628" style="stroke:#d3e8f3">결과 push</text><text x="944" y="646" style="stroke:#d3e8f3">잡 인출</text></g>
+<g class="e" data-a="cen" data-b="edge"><text x="1042" y="637" style="stroke:#d3e8f3">조회·명령</text></g>
+<g class="e" data-a="upg" data-b="col"><text x="1120" y="429" style="stroke:#f0e7fd">번들</text></g>
+<g class="e" data-a="upg" data-b="sec"><text x="1245" y="479" style="stroke:#f8dae4">작업 끝까지 대기</text></g>
+<g class="e" data-a="bar" data-b="clone"><text x="1290" y="755" style="stroke:#f8dae4">복원 마무리</text></g>
+<g class="e" data-a="cen" data-b="bar"><text x="1190" y="709" style="stroke:#f8dae4">위임 작업 큐</text></g>
+<g class="e" data-a="clone" data-b="vc"><text x="985" y="785" style="stroke:#f0e7fd">스냅샷·게스트 명령</text></g>
+<g class="e" data-a="idrac" data-b="xi"><text x="115" y="811" style="stroke:#f0e7fd">HTTPS 443</text></g>
+<g class="e" data-a="vc" data-b="xv"><text x="660" y="820" style="stroke:#f0e7fd">SOAP 우선·REST</text></g>
+<g class="e" data-a="dev" data-b="xs"><text x="822" y="820" style="stroke:#f0e7fd">REST·SSH</text></g>
+<g class="e" data-a="bar" data-b="xb"><text x="1120" y="834" style="stroke:#f0e7fd">9101</text></g>
+<g class="e" data-a="vee" data-b="xr"><text x="1120" y="914" style="stroke:#f0e7fd">9419</text></g>
+<g class="e" data-a="srv" data-b="xo"><text x="720" y="1024" style="stroke:#f0e7fd">사용률·성능 SSH</text></g>
+<g class="n" data-id="op"><circle cx="84" cy="135" r="42" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="84" y="140" text-anchor="middle">운영자</text></g>
+<g class="n" data-id="app"><rect x="195" y="106" width="160" height="58" rx="10" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="208" y="131">포탈 셸</text><text class="s" x="208" y="150">App.jsx</text></g>
+<g class="n" data-id="views"><rect x="440" y="56" width="152" height="58" rx="10" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="453" y="81">모니터링 화면</text><text class="s" x="453" y="100">views/·console/</text></g>
+<g class="n" data-id="tools"><rect x="440" y="152" width="152" height="58" rx="10" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="453" y="177">특수 기능 화면</text><text class="s" x="453" y="196">views/tools/</text></g>
+<g class="n" data-id="api"><rect x="712" y="62" width="140" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="725" y="87">API 클라이언트</text><text class="s" x="725" y="106">web/src/api.js</text></g>
+<g class="n" data-id="auth"><rect x="940" y="62" width="130" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="953" y="87">인증 · 권한</text><text class="s" x="953" y="106">auth/</text></g>
+<g class="n" data-id="routes"><rect x="1190" y="62" width="125" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="1203" y="87">API 라우터</text><text class="s" x="1203" y="106">routes/</text></g>
+<g class="n" data-id="con"><rect x="910" y="152" width="180" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="923" y="177">원격 콘솔 중계</text><text class="s" x="923" y="196">proxy/sshGateway.js</text></g>
+<g class="n" data-id="ins"><rect x="40" y="395" width="150" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="53" y="420">분석 · 예측</text><text class="s" x="53" y="439">insights/</text></g>
+<g class="n" data-id="store"><rect x="290" y="395" width="270" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="303" y="420">공유 인벤토리 저장소</text><text class="s" x="303" y="439">store.js (메모리 스냅샷)</text></g>
+<g class="n" data-id="dev"><rect x="640" y="395" width="200" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="653" y="420">스토리지·SAN·CVP·PDU</text><text class="s" x="653" y="439">storage/·sanswitch/ 등</text></g>
+<g class="n" data-id="met"><rect x="40" y="535" width="150" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="53" y="560">지표 시계열</text><text class="s" x="53" y="579">metrics/</text></g>
+<g class="n" data-id="ipam"><rect x="290" y="535" width="140" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="303" y="560">IP 관리</text><text class="s" x="303" y="579">ipam/</text></g>
+<g class="n" data-id="alerts"><rect x="480" y="535" width="142" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="493" y="560">알림 · 메일</text><text class="s" x="493" y="579">alerts.js·mail/</text></g>
+<g class="n" data-id="logs"><rect x="642" y="535" width="130" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="655" y="560">이벤트 로그</text><text class="s" x="655" y="579">logs/</text></g>
+<g class="n" data-id="idrac"><rect x="40" y="675" width="150" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="53" y="700">서버 하드웨어</text><text class="s" x="53" y="719">idrac/</text></g>
+<g class="n" data-id="srv"><rect x="290" y="675" width="175" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="303" y="700">서버 OS 수집</text><text class="s" x="303" y="719">bmusage/·focusmon/</text></g>
+<g class="n" data-id="vc"><rect x="642" y="675" width="130" height="58" rx="10" style="fill:url(#m-green);stroke:#9dc2b3"/><text class="t" x="655" y="700">vCenter 연결</text><text class="s" x="655" y="719">vcenter/</text></g>
+<g class="n" data-id="col"><rect x="893" y="395" width="196" height="58" rx="10" style="fill:url(#m-sky);stroke:#94c1d8"/><text class="t" x="906" y="420">엣지 등록 · 호출</text><text class="s" x="906" y="439">collector/</text></g>
+<g class="n" data-id="edge"><rect x="893" y="535" width="196" height="58" rx="10" style="fill:url(#m-sky);stroke:#94c1d8"/><text class="t" x="906" y="560">엣지 포탈</text><text class="s" x="906" y="579">agent/ (다른 서버)</text></g>
+<g class="n" data-id="cen"><rect x="893" y="675" width="196" height="58" rx="10" style="fill:url(#m-sky);stroke:#94c1d8"/><text class="t" x="906" y="700">중앙 수신 · 잡 큐</text><text class="s" x="906" y="719">central/·routes/central</text></g>
+<g class="n" data-id="upg"><rect x="1150" y="395" width="190" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1163" y="420">업그레이드</text><text class="s" x="1163" y="439">upgrade/</text></g>
+<g class="n" data-id="sec"><rect x="1150" y="500" width="190" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1163" y="525">비밀번호 · OS 보안</text><text class="s" x="1163" y="544">pwrotate/·ossec/</text></g>
+<g class="n" data-id="clone"><rect x="1150" y="605" width="190" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1163" y="630">VM 백업 · 복제</text><text class="s" x="1163" y="649">vmclone/</text></g>
+<g class="n" data-id="bar"><rect x="1150" y="800" width="190" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1163" y="825">Bareos 백업</text><text class="s" x="1163" y="844">bareos/</text></g>
+<g class="n" data-id="vee"><rect x="1150" y="880" width="190" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1163" y="905">Veeam 연동</text><text class="s" x="1163" y="924">veeam/</text></g>
+<g class="n" data-id="xi"><rect x="40" y="850" width="150" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="53" y="875">iDRAC · OME</text><text class="s" x="53" y="894">전력·온도·부품</text></g>
+<g class="n" data-id="xv"><rect x="560" y="850" width="165" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="573" y="875">vCenter · ESXi</text><text class="s" x="573" y="894">인벤토리·이벤트</text></g>
+<g class="n" data-id="xs"><rect x="745" y="850" width="155" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="758" y="875">스토리지·스위치</text><text class="s" x="758" y="894">용량·포트·전력</text></g>
+<g class="n" data-id="xb"><rect x="925" y="800" width="160" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="938" y="825">Bareos 서버</text><text class="s" x="938" y="844">Director·FD·SD</text></g>
+<g class="n" data-id="xr"><rect x="925" y="880" width="160" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="938" y="905">Veeam B&amp;R</text><text class="s" x="938" y="924">백업 상태·실행</text></g>
+<g class="n" data-id="xo"><rect x="1150" y="990" width="190" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="1163" y="1015">서버 OS</text><text class="s" x="1163" y="1034">SSH 22·WinRM 5986</text></g>
+</svg>
