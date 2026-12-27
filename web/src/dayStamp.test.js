@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dayStamp } from './dayStamp.js';
+import { dateOnly, dayStamp } from './dayStamp.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 function walk(dir, out = []) {
@@ -24,6 +24,11 @@ describe('dayStamp', () => {
     expect(dayStamp(NaN)).toBe('');
     expect(dayStamp('abc')).toBe('');
     expect(dayStamp(new Date('x'))).toBe('');
+  });
+  it('날짜만 담은 값(UTC 자정)은 어느 시간대에서나 그 날짜다 — 만료일을 고치기로 열어 저장할 때 하루씩 당겨지지 않는다', () => {
+    const was = process.env.TZ; const ms = Date.parse('2027-01-02T00:00:00Z');
+    try { for (const tz of ['America/Los_Angeles', 'Asia/Seoul', 'UTC', 'Pacific/Kiritimati']) { process.env.TZ = tz; expect(`${tz} ${dateOnly(ms)}`).toBe(`${tz} 2027-01-02`); } } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+    expect([dateOnly(null), dateOnly(NaN), dateOnly(9e15)]).toEqual(['', '', '']);
   });
   it('스윕 — 뷰·컴포넌트에 new Date().toISOString().slice(0, 10) 이 남아 있지 않다', () => {
     const bad = [];

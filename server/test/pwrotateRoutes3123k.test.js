@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateRoutes3123k.test.js — v3.123: 승인 · 단계 시작 · 회차 조회가 라우트의 응답과 감사까지 이어지는지(핸들러를 실제로 부른다). 가짜 통로만 쓴다(`_pwBox.js` — 서버에 접속하지 않는다).
+ * pwrotateRoutes3123k.test.js — v3.141: 승인 · 단계 시작 · 회차 조회가 라우트의 응답과 감사까지 이어지는지(핸들러를 실제로 부른다). 가짜 통로만 쓴다(`_pwBox.js` — 서버에 접속하지 않는다).
  * 게이트(관리자 · 소유자 · 본인 OTP)는 부르지 않는다 — 그 시험은 `pwrotateNext3118d` 에 있다. 요청자의 자격(`ownerReady`)은 실제 계정 · 소유자 목록으로 본다.
  */
 import { test, after } from 'node:test';

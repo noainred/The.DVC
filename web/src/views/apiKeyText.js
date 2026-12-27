@@ -28,7 +28,8 @@ export function keyState(k, now = Date.now()) {
   if (!k) return 'no-groups';
   if (k.revokedAt) return 'revoked';
   if (k.expiresAt != null && now > k.expiresAt) return 'expired';
-  if (!(k.groups || []).length) return 'no-groups';
+  // 쓰기만 켠 키(조회 분류 없음)도 쓰이는 키다 — 서버 verifyApiKey 가 받는다
+  if (!(k.groups || []).length && !(k.writeActions || []).length) return 'no-groups';
   return 'live';
 }
 
@@ -115,8 +116,8 @@ export const DIRECTION_NOTE = '이 키는 **고른 분류만** 조회할 수 있
 export const ONCE_NOTE = '이 값은 **지금 한 번만** 보입니다 — 서버는 해시만 보관합니다. '
   + '옮겨 적은 뒤 창을 닫으세요. 잃으면 **재발급**해야 합니다(같은 값은 복구할 수 없습니다).';
 
-/** 조회 전용임을 밝힌다 — 상대 포탈이 쓰기를 기대하지 않게. */
-export const READONLY_NOTE = '이 API 는 **조회 전용**입니다. 이 키로는 어떤 값도 바꿀 수 없습니다.';
+/** 기본이 조회 전용임을 밝힌다 — 상대 포탈이 쓰기를 기대하지 않게. */
+export const READONLY_NOTE = '키는 기본이 **조회 전용**입니다. ‘쓰기 동작’ 을 켠 키만 고른 동작을 보낼 수 있고, 백업 · 복제 실행은 포탈에서 승인해야 돕니다.';
 
 /**
  * 범위 지정 키가 못 쓰는 엔드포인트를 **미리** 말한다.

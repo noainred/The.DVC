@@ -10,8 +10,8 @@ import { requireRole, requirePerm } from '../../auth/auth.js'; // v2.479(감사 
 import { scopedVcenterIds, inUserWriteScope, inUserScope } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { listJobs, saveJob, deleteJob, jobVmIds, getJob, isDelegatedJob, HISTORY_MAX } from '../../vmclone/store.js';
-import { enqueueRun } from '../../vmclone/runner.js';
+import { listJobs, saveJob, deleteJob, jobVmIds, getJob, HISTORY_MAX } from '../../vmclone/store.js';
+import { startCloneNow } from '../../vmclone/runNow.js';
 import { schedulerStatus } from '../../vmclone/scheduler.js';
 import { listMounts } from '../../system/nfsMounts.js';
 import { isAdminReq } from '../../auth/addressMask.js';
@@ -279,21 +279,8 @@ api.delete('/tools/vm-clone/jobs/:id', adminOnly, (req, res) => {
 api.post('/tools/vm-clone/jobs/:id/run', adminOnly, (req, res) => {
   const target = listJobs().find((j) => j.id === req.params.id);
   if (cloneJobDenied(req, res, target)) return;
-  // v2.767(R2-B3-9): 꺼진 잡은 runner 가 실행하지 않고 바로 끝낸다 — 큐 등록(202)이라고 답하지 않는다.
-  if (!target.enabled) return res.status(409).json({ ok: false, reason: '꺼진 잡은 실행하지 않습니다 — 잡을 켠 뒤 실행하세요.' });
-  if (!isDelegatedJob(target)) {
-    const tg = targetsNow().targets.get(String(target.vcenterId));
-    if (tg && tg.where !== 'local') {
-      if (pendingOpFor(target.id, 'run')) return res.status(409).json({ ok: false, reason: '이미 담당 엣지로 보낸 실행이 있습니다.' });
-      const op = dispatchOp(res, { kind: 'run', job: target, vcenterId: target.vcenterId, by: req.user?.username });
-      if (!op) return;
-      logAudit({ user: req.user?.username, action: 'VM 복제 수동 실행', target: `${target.vcenterId}/${target.vmName}`, detail: `담당 엣지 ${op.agent} 로 보냄` });
-      return res.status(202).json({ ok: true, where: 'edge', agent: op.agent, opId: op.id });
-    }
-  }
-  const r = enqueueRun(req.params.id, 'manual');
-  logAudit({ user: req.user?.username, action: 'VM 복제 수동 실행', target: req.params.id, detail: r.queued ? '큐 등록' : r.reason });
-  res.status(r.queued ? 202 : 409).json({ ok: r.queued, reason: r.reason });
+  const r = startCloneNow(target, { by: req.user?.username });   // 판정 · 실행 · 감사는 vmclone/runNow.js 하나(연동 키 승인 실행과 같은 함수)
+  res.status(r.status).json(r.body);
 });
 
 /** 복원 지점 검증 — body: { ref } */

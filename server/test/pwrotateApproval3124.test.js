@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateApproval3124.test.js — v3.124: 3차 반증이 찾은 승인 판정과 '다시 대기로' 의 결함.
+ * pwrotateApproval3124.test.js — v3.141: 3차 반증이 찾은 승인 판정과 '다시 대기로' 의 결함.
  *   ① 등록한 서버의 분모는 물을 때마다 센다  ② 전부 합친 상한  ③ 다시 등록한 vCenter 와 그 VM 을 등록한 줄  ④ 법인 이름이 객체의 기본 속성 이름  ⑤ 한 주소 뒤의 여러 서버
  *   ⑥ 아직 점검하지 않은 서버도 남은 서버다  ⑦ 정책이 거절한 계정이 사라진 서버  ⑧ 중앙과 엣지가 맡은 같은 사설 주소  ⑨ 함께 열리는 때가 없는 허용 시간의 안내
  * 가짜 통로만 쓴다(`_pwBox.js` · 데이터 소스 live — 서버에 접속하지 않는다). 절대 시간 단언 없음.
@@ -208,12 +208,15 @@ test('⑧ 중앙이 실행하는 물리 서버와 엣지가 맡은 다른 법인
 test('⑨ 허용 시간이 함께 열리는 때가 없을 때 무엇을 하면 풀리는지 사실대로 말한다 — 회차만 새로 만들면 되는가 · 설정을 고친 뒤 새로 만들어야 하는가', async () => {
   const at = (h) => { const d = new Date(Date.now() + h * 3_600_000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }; const win = (a, b, tzByCorp = {}) => ({ enabled: true, start: at(a), end: at(b), tz: 'UTC', tzByCorp });
   const live2 = (window) => B.St.saveSettings({ ...B.St.loadSettings(), window }); const why = async (id) => { try { await R.startWave(id, { by: 'alice' }); return ''; } catch (e) { assert.equal(e.code, 'outside-window'); return e.message; } };
-  const out = async (id) => { const { n, all, never, neverNow } = (await preview(id)).outside; return [n, all, never, neverNow]; };
+  const out = async (id) => { const { n, all, never, neverNow, neverThen } = (await preview(id)).outside; return [n, all, never, neverNow, neverThen]; };
   // 만든 뒤 설정의 창을 겹치지 않게 옮겼다 — 새로 만들면 지금 설정의 창만 지키면 된다
-  await fresh({ twoPerson: false, waves: [100], window: win(-2, 2) }); const v = vms('i1', 2); const id = await ready('옮긴 창', v); await live2(win(6, 8)); assert.deepEqual(await out(id), [2, true, true, undefined]); assert.match(await why(id), /함께 열리는 때가 없습니다.*되돌리거나, 회차를 닫고 새로 만드세요$/); await R.closeOp(id);
+  await fresh({ twoPerson: false, waves: [100], window: win(-2, 2) }); const v = vms('i1', 2); const id = await ready('옮긴 창', v); await live2(win(6, 8)); assert.deepEqual(await out(id), [2, true, true, undefined, undefined]); assert.match(await why(id), /함께 열리는 때가 없습니다.*되돌리거나, 회차를 닫고 새로 만드세요$/); await R.closeOp(id);
   await live2(win(-1, 1)); const id2 = await ready('새로 만든 회차', v); const w = await wave(id2); assert.deepEqual([w.started, w.outside], [2, 0]);
   // 주소가 같은 다른 법인과 창이 겹치지 않는다(시차 12시간) — 설정을 고치지 않으면 새로 만들어도 그대로다
   await fresh({ twoPerson: false, waves: [100], window: win(-2, 2, { 'i-far': 'Etc/GMT-12' }) }); const far = vms('i-far', 1, { ip: '10.86.0.5' }); const p = phys('i2', 1, 'i-kr', { ip: '10.86.0.5' }); const all = [...far, ...p]; let id3 = await ready('겹친 주소', all, p);
-  assert.deepEqual(await out(id3), [1, true, true, true]); assert.match(await why(id3), /함께 열리는 때가 없습니다\(직접 등록한 서버는 주소가 같은 목록 서버의 법인도 허용 시간이어야 합니다\) — 설정의 허용 시간을 고친 뒤 회차를 새로 만드세요$/);
-  await live2({ ...win(-2, 2, { 'i-far': 'Etc/GMT-12' }), enabled: false }); assert.deepEqual(await out(id3), [1, true, true, undefined], '설정을 고쳤으면 이제 새로 만들기만 하면 된다'); await R.closeOp(id3); id3 = await ready('고친 뒤', all, p); assert.equal((await preview(id3)).outside, null); await wave(id3); assert.equal(st(id3, p[0])[0], 'changed');
+  assert.deepEqual(await out(id3), [1, true, true, true, undefined]); assert.match(await why(id3), /함께 열리는 때가 없습니다\(직접 등록한 서버는 주소가 같은 목록 서버의 법인도 허용 시간이어야 합니다\) — 설정의 허용 시간을 고친 뒤 회차를 새로 만드세요$/);
+  await live2({ ...win(-2, 2, { 'i-far': 'Etc/GMT-12' }), enabled: false }); assert.deepEqual(await out(id3), [1, true, true, undefined, true], '설정을 고쳤으면 이제 새로 만들기만 하면 된다'); assert.equal(await why(id3), '회차를 만들 때의 허용 시간으로는 이 서버들에 함께 열리는 때가 없습니다 — 이 회차로는 바꿀 수 없습니다. 회차를 닫고 새로 만드세요', '되돌리면 처음의 막힌 상태다 — 되돌리라고 하지 않는다'); await R.closeOp(id3); id3 = await ready('고친 뒤', all, p); assert.equal((await preview(id3)).outside, null); await wave(id3); assert.equal(st(id3, p[0])[0], 'changed');
+  // 기다리면 열리는 서버가 하나라도 섞여 있으면 '열리는 때가 없다' 고 하지 않는다 — 두 갈래의 안내도 싣지 않는다
+  await fresh({ twoPerson: false, waves: [100], window: win(-2, 2, { 'i-far': 'Etc/GMT-12', 'i-6': 'Etc/GMT-6' }) }); const far2 = vms('i-far', 1, { ip: '10.86.0.6' }); const p2 = phys('i3', 1, 'i-kr', { ip: '10.86.0.6' }); const wait = vms('i-6', 1); const id4 = await ready('섞인 창', [...far2, ...p2, ...wait], [...p2, ...wait]);
+  assert.deepEqual(await out(id4), [2, true, false, undefined, undefined]);
 });

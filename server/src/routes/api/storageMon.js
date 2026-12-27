@@ -263,6 +263,7 @@ api.post('/tools/storage/test', adminOnly, fullScopeOnly, textFields('type'), as
   res.json({
     ok: !!snap.ok,
     ms: snap.ms,
+    ...(snap.authStopCleared ? { authStopCleared: true } : {}),
     error: snap.error || '',
     name: snap.name || '',
     version: snap.version || '',
@@ -722,7 +723,7 @@ api.post('/tools/storage/devices/import/test', csvPerm, adminOnly, fullScopeOnly
         const full = prev ? getDeviceWithSecret(prev.id) : null;
         if (!full?.password) return { ok: false, reason: '비밀번호가 없습니다 — 신규 등록이면 password 열에 비밀번호를 적으세요.' };
         if (storageAccessMoved(full, input)) return { ok: false, reason: '계정 · SSH 포트가 저장된 값과 달라 저장 비밀번호로 시험하지 않습니다 — password 열에 비밀번호를 적으세요.' };   // 23회차 S-1
-        input.password = full.password;
+        input.password = full.password; input.id = full.id;   // 저장값 그대로의 시험 — 통하면 그 장비의 인증 정지를 푼다(clearByTest)
       }
       try {
         const r = await testDeviceConnection(input, { timeoutMs: 60_000 });

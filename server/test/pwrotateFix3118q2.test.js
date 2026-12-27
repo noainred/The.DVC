@@ -77,7 +77,7 @@ test('Q1 화면 배선 — 확인 창을 여는 순간 그 회차를 고정하�
   assert.match(parent, /const pin = \(id\) => setSel\(id\);/);
   // v3.118 3차 F1: 응답 때는 선택을 바꾸지 않는다(창을 열 때의 고정으로 충분 — 요청 중 다른 회차를 고른 사람을 끌고 가지 않는다)
   assert.match(parent, /const setNote = \(id, note\) => setNotes\(\(p\) => \(\{ \.\.\.p, \[id\]: note \}\)\);/);
-  assert.match(parent, /<OpPanel key=\{cur\} id=\{cur\} status=\{status\} closeNote=\{notes\[cur\] \|\| null\} onPin=\{pin\} onNote=\{setNote\} reread=\{reread\} \/>/);   // reread = 동작 뒤 위 목록을 한 번 다시 읽는 길(v3.123 2차 E-21)
+  assert.match(parent, /<OpPanel key=\{cur\} id=\{cur\} status=\{status\} closeNote=\{notes\[cur\] \|\| null\} onPin=\{pin\} onNote=\{setNote\} reread=\{reread\} \/>/);   // reread = 동작 뒤 위 목록을 한 번 다시 읽는 길(v3.141 2차 E-21)
   // 상자는 결과 문구를 자기 state 로 갖지 않는다(새로 만들어지면 사라진다) — 부모로 올린다
   assert.equal(/useState\([^)]*\);\s*\/\/[^\n]*closeNote|\[closeNote, setCloseNote\] = useState/.test(run), false);
   assert.match(panel, /const setCloseNote = \(note\) => onNote\?\.\(id, note\);/);
@@ -192,14 +192,14 @@ test('Q7 감사 상세 — 단독 소유자 표지가 앞(300자 절단에 표�
   assert.ok(RT.settingsAuditDetail(head, St.changedKeysText, a, b).startsWith(`${head} · 바뀐 칸 `));
   // 승인 요청 · 승인 감사도 같은 함수(약화 사유는 따로 넘긴다 — 3차 F6)
   const r = src('routes', 'admin', 'pwrotate.js');
-  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, joined, r\.pending\.weak\.map/);   // joined = 앞 요청과 합친 칸 이름(v3.123 YE-4 · 없으면 빈 글자)
+  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, joined, r\.pending\.weak\.map/);   // joined = 앞 요청과 합친 칸 이름(v3.141 YE-4 · 없으면 빈 글자)
   assert.match(r, /settingsAuditDetail\(`요청 \$\{String\(r\.requestedBy\)\.slice\(0, 64\)\}[^)]*`, S\.changedKeysText, before, r\.settings, '', r\.weak\.map/);
   assert.equal(/S\.changedKeysText\(/.test(r), false, '라우트가 칸 목록을 직접 이어 붙이지 않는다');
 });
 
 test('Q7 핸들러 — 단독 소유자의 약화 저장 감사: 표지가 바뀐 칸보다 앞에 온다', async () => {
   const cur = St.loadSettings();
-  const res = await call('put /pwrotate/settings', { body: { settings: { twoPerson: !cur.twoPerson ? cur.twoPerson : false, revert: false, perAccountTries: cur.perAccountTries + 1, batchSize: cur.batchSize - 1 } } });   // 묶음 크기 기본값은 상한(10)이다 — 범위 밖 값은 400(v3.123)
+  const res = await call('put /pwrotate/settings', { body: { settings: { twoPerson: !cur.twoPerson ? cur.twoPerson : false, revert: false, perAccountTries: cur.perAccountTries + 1, batchSize: cur.batchSize - 1 } } });   // 묶음 크기 기본값은 상한(10)이다 — 범위 밖 값은 400(v3.141)
   assert.equal(res.code, 200); assert.equal(res.body.applied, true); assert.equal(res.body.soleOwner, true);
   const line = auditLines().at(-1);
   assert.match(line.action, /단독 소유자/);

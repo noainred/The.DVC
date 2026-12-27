@@ -7,6 +7,8 @@
  *  ④ node 의 샤드 나눔이 실제로 전부를 한 번씩 덮는다 — 임시 폴더에 작은 시험 파일을 만들어 샤드마다 돈 파일을 모아 본다.
  *  ⑤ (12-15) 릴리스 워크플로도 같은 모양이다 — 한 잡에서 `npm test` 를 통째로 돌리다 90분 잡 시한에 빌드가 못 들어갔다(run 49444696256).
  *     시험 3분할 잡이 build-and-publish 의 needs 에 있어야 '시험을 통과한 커밋만 게시' 가 유지되고, 서명 사전 점검은 시험보다 먼저 돈다.
+ *  ⑥ (반증 16회차 I16-5) 샤드는 러너 일반 계정이라 root 일 때만 도는 시험은 건너뛴다 — 그런 시험이 든 파일은 server-and-web 의 root 단계 목록에 있어야 어디선가 돈다.
+ *     목록(ci.yml) = ossecDbg16I 의 ROOT_FILES(정리 규칙 대조) · 파일이 모두 있고 샤드 글롭(test/*.test.js)에도 든다(일반 계정 부분은 샤드에서 돈다).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,4 +121,20 @@ test('⑤ release.yml — 시험 3분할 잡이 게시 잡의 needs 에 있고, 
   // 게시 잡은 점검을 다시 하지 않고 앞 잡의 결과를 읽는다(release-preflight.outputs.signed)
   assert.doesNotMatch(build, /release-sign\.mjs --check/);
   assert.match(build, /needs\.release-preflight\.outputs\.signed/);
+});
+
+test('⑥ root 단계 목록 — ci.yml 의 root 단계 파일 = ossecDbg16I ROOT_FILES · 모두 있고 샤드 글롭에도 든다 · OS 보안 root 전용 e2e(ossecDbg2R) 포함', () => {
+  const ci = read('.github/workflows/ci.yml');   // 주석을 지우지 않은 원문(단계 이름 · 명령 한 줄)
+  const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
+  assert.ok(a > 0, 'root 단계가 있다');
+  assert.ok(jobBody('server-and-web').includes('- name: 설치 스크립트 시험 — root 로'), 'server-and-web job 안');
+  const line = /sudo env "PATH=\$PATH" node --test [^\n]*/.exec(ci.slice(a, ci.indexOf('\n      - ', a + 1)))?.[0] || '';
+  const list = [...line.matchAll(/ test\/([A-Za-z0-9]+)\.test\.js(?= |$)/g)].map((m) => m[1]);
+  const t16 = read('server/test/ossecDbg16I.test.js');
+  const rootFiles = JSON.parse((/const ROOT_FILES = (\[[^\]]*\]);/.exec(t16)?.[1] || '[]').replace(/'/g, '"'));
+  assert.deepEqual([...list].sort(), [...rootFiles].sort(), `ci.yml root 단계 ${list} ↔ ossecDbg16I ROOT_FILES ${rootFiles}`);
+  assert.ok(list.includes('ossecDbg2R'), 'OS 보안 root 전용 e2e(출력 폴더 선점 · 위조 경쟁)');
+  const script = JSON.parse(read('server/package.json')).scripts.test;
+  assert.match(script, /test\/\*\.test\.js/, '샤드 글롭');
+  for (const f of list) assert.ok(fs.existsSync(path.join(ROOT, 'server', 'test', `${f}.test.js`)), f);
 });

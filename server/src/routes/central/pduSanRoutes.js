@@ -1,5 +1,5 @@
 /**
- * routes/central/pduSanRoutes.js — PDU · SAN 스위치 · 원격 명령(RMA) 위임
+ * routes/central/pduSanRoutes.js — PDU · Hyper-V · SAN 스위치 · 원격 명령(RMA) 위임
  *
  * v2.954(개선 검토 4번 — 사용자 선택 '동작 그대로 영역별 파일 이동'): routes/central.js(2,966줄)에서 이 영역의 엣지 수신 · 설정 인출 라우트를
  *   **글자 그대로** 옮겼다. 등록은 central.js 가 원래 자리에서 `registerPduSanRoutes(centralRouter)` 로 부른다 — 라우트 순서 · 미들웨어 · 응답이 같다
@@ -97,6 +97,59 @@ export function registerPduSanRoutes(centralRouter, deps) {
     const r = saveEdgePdu(agent, snapshots);
     if (r?.refused) return res.status(429).json({ ok: false, refused: true, reason: r.reason });
     // ⚠ 예전에는 결과 객체 전체를 saved 에 담았다({ok,count}). 하위호환으로 그 모양을 유지하고 뺀 개수를 옆에 싣는다.
+    res.json({ ok: true, saved: r, ...(edgeDropSummary(withNotOwned(r, notOwned))) });
+  });
+
+  // ── Hyper-V 위임 — PDU 위임과 같은 규약 ─────────────────────────────────────────
+  // GET /api/central/hyperv-config?agent=<이름> — 이 엣지 몫 Hyper-V 등록(자격증명 포함: 엣지가 호스트에 SSH 로그인해야 한다).
+  // 토큰↔agent 대조는 central.js 의 `centralRouter.use` 미들웨어가 한다. 등록부를 못 읽었으면 빈 목록이 아니라 503(엣지는 직전 목록 유지).
+  centralRouter.get('/hyperv-config', requireCentral(), async (req, res) => {
+    const agent = String(req.query.agent || req.get('X-Agent-Name') || '').trim();
+    if (!agent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    const { devicesForAgent, registryLoadError: hvRegErr } = await import('../../hyperv/registry.js');
+    if (registryUnreadable(res, hvRegErr, 'Hyper-V')) return;
+    res.json({ ok: true, agent, devices: devicesForAgent(agent) });
+  });
+
+  // POST /api/central/hyperv-data — 엣지 수집 스냅샷 수신. 저장 키는 **인증된 agent**(개별 토큰 바인딩)만, 미위임 id 는 드롭.
+  //   본문 정제(아는 필드만 · 수치는 수로)는 central/hypervEdge.js → hyperv/shape.js normSnapshot.
+  centralRouter.post('/hyperv-data', requireCentral(), async (req, res) => {
+    const agent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!agent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    const { saveEdgeHyperv, saveEdgeHypervStatus } = await import('../../central/hypervEdge.js');
+    if (req.body?.statusOnly === true) {
+      return res.json({ ok: true, saved: 0, statusOnly: true, recorded: saveEdgeHypervStatus(agent, req.body?.status) });
+    }
+    if (await receiveRegistryUnreadable(res, '../hyperv/registry.js', 'Hyper-V')) return;   // 경로는 routes/ 기준(central.js 가 푼다)
+    // 목록이 아닌 본문은 받지 않는다 — 빈 목록으로 읽으면 그 엣지의 보관분을 통째로 비운다(0건 보고는 빈 배열로 온다)
+    if (!Array.isArray(req.body?.snapshots)) return res.status(400).json({ ok: false, reason: 'snapshots 배열이 필요합니다.' });
+    let snapshots = req.body.snapshots;
+    let notOwned = 0;
+    const now = Date.now();
+    // 엣지 시각은 수신 시각으로 자르고 원본은 edgeCollectedAt 으로 따로. ⚠ 실패 스냅샷은 collectedAt 이 없다(null) —
+    //   stampEdgeCollectedAt 은 없는 값을 '지금' 으로 채우므로, 없던 것은 다시 null 로 돌린다('못 읽음' 이 '방금 읽음' 이 되지 않게).
+    snapshots = snapshots.map((s) => {
+      const t = stampEdgeCollectedAt(s, now);
+      if (!t || typeof t !== 'object' || Array.isArray(t)) return t;
+      if (!(numOrNull(s.collectedAt) > 0)) t.collectedAt = null;
+      const f = numOrNull(t.failedAt); if (f != null) t.failedAt = Math.min(f, now);
+      return t;
+    });
+    {
+      const r = await onlyDelegated(snapshots, (x) => x.id, '../hyperv/registry.js');
+      snapshots = r.list; notOwned += r.denied;
+      if (r.denied) console.warn(`[central] hyperv-data: ${String(agent).slice(0, 64)} 중앙 직접 수집 등록 ${r.denied}건 거절`);
+    }
+    if (req.centralAuth.mode === 'agent') {
+      const { devicesForAgent } = await import('../../hyperv/registry.js');
+      const owned = new Set(devicesForAgent(agent).map((d) => d.id));
+      const before = snapshots.length;
+      snapshots = snapshots.filter((s) => s && owned.has(s.id));
+      notOwned += before - snapshots.length;
+      if (before - snapshots.length) console.warn(`[central] hyperv-data: ${agent} 미위임 id ${before - snapshots.length}건 드롭(위조 방지)`);
+    }
+    const r = saveEdgeHyperv(agent, snapshots);
+    if (r?.refused) return res.status(429).json({ ok: false, refused: true, reason: r.reason });
     res.json({ ok: true, saved: r, ...(edgeDropSummary(withNotOwned(r, notOwned))) });
   });
 

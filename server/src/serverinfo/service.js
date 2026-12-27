@@ -9,8 +9,8 @@
  *  · 엣지가 수집하는 서버는 중앙에서 읽지 않는다(그 엣지 포탈의 같은 화면 — 비밀은 법인 밖으로 나가지 않는다).
  *  · 데모(mock) 서버(mock- id)는 합성 값(데모 화면이 비지 않게) — 사람이 등록한 서버는 mock 모드에서도 실제로 읽는다(bm-storage 와 같은 규칙).
  */
-import { listBmServersRaw, registryLoadError } from '../bmstor/registry.js';
-import { effectiveAccountOf } from '../bmusage/onboard/refs.js';
+import { listBmServersRaw, registryLoadError, bmVaultOn } from '../bmstor/registry.js';
+import { effectiveAccountOf, accessOf } from '../bmusage/onboard/refs.js';
 import { readServer } from '../sshaccess/readServer.js';
 import { createServerBatch } from '../sshaccess/batch.js';   // v3.30 — 일괄 틀은 서버 명령 실행과 같이 쓴다
 import { SERVER_INFO_PLAN, parseFor } from './profiles.js';
@@ -33,16 +33,16 @@ export function buildView() {
   const servers = listBmServersRaw();
   SI.pruneTo(servers.map((s) => s.id));
   const rows = servers.map((s) => {
-    const ef = effectiveAccountOf(s);
+    const ef = effectiveAccountOf(s, { feature: 'server-info' });   // 읽기가 쓰는 쪽(servercmd 와 같은 규칙)
     const r = SI.getResult(s.id) || demoResultOf(s);
     return {
       id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, corp: t(s.vcenterId, 128), os: s.os === 'windows' ? 'windows' : (s.os === 'linux' ? 'linux' : ''),
       agent: t(s.agent, 64), enabled: s.enabled !== false, demo: isDemoId(s.id), reading: BATCH.has(s.id),
-      account: { source: ef.source, pending: !!ef.pending, unreadable: !!ef.unreadable },
+      account: { source: ef.source, pending: !!ef.pending, unreadable: !!ef.unreadable, access: accessOf(s, 'server-info') },
       result: r || null,
     };
   });
-  return { ok: true, servers: rows, limits: { batch: READ_BATCH_MAX, concurrency: READ_CONCURRENCY }, storeError: SI.storeLoadError() || '',
+  return { ok: true, servers: rows, limits: { batch: READ_BATCH_MAX, concurrency: READ_CONCURRENCY }, storeError: SI.storeLoadError() || '', keyvault: bmVaultOn(),   // 계정 문제인 줄에 키볼트로 가는 링크를 단다
     job: BATCH.view() };
 }
 
@@ -80,6 +80,7 @@ async function readOne(s, { by, credGate }) {
       reason: partial ? (p.hint === 'maybe-windows' ? '명령이 Windows 셸에서 돈 것 같습니다 — 서버 접속 › 계정 계층에서 이 서버의 OS 종류를 Windows 로 정하세요(저절로 바꾸지 않습니다).' : '출력이 끝까지 오지 않았거나 형식을 알아보지 못했습니다 — 읽은 칸만 보입니다.') : '',
       base: p.base, disks: p.disks, fs: p.fs };
   }
+  if (r.pwUnproven === true) row.pwUnproven = true;   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 로그인을 받아 줬다 — 읽은 값은 사실 · 인증 정지 · 계정 판정은 풀지 않았다(화면이 한 줄로 말한다)
   SI.putResult(s.id, row);
   return row;
 }

@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123d.test.js — v3.123 점검(2026-12-22 '버그 수정') 메인 묶음 D: **결과의 확정**(outcome.js) · 결과를 모르는 서버의 검증 · 닫힌 회차 · 보내기 전 값 기록 · 단계 넘김.
+ * pwrotateHunt3123d.test.js — v3.141 점검(2026-12-22 '버그 수정') 메인 묶음 D: **결과의 확정**(outcome.js) · 결과를 모르는 서버의 검증 · 닫힌 회차 · 보내기 전 값 기록 · 단계 넘김.
  * 가짜 통로 · 가짜 엣지만 쓴다(서버에 접속하지 않는다 — `_pwBox.js`). 절대 시간 단언 없음.
  */
 import { test } from 'node:test';

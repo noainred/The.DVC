@@ -1,10 +1,12 @@
 // 베어메탈 스토리지(v2.340, 사용자 요구) — 서버 SSH(df)로 로컬 디스크 마운트 용량을 주기 수집해
 // 서버/그룹/전체 합산(총·사용·가용)을 보여준다. 전부 adminOnly(SSH 자격증명·호스트 구성).
-import { requireRole } from '../../auth/auth.js';
+import { requireRole, getUser } from '../../auth/auth.js';
+import { config } from '../../config.js';
 import { logAudit } from '../../audit.js';
-import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, bmServerRoomIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, registryFileFailure, MAX_BM_SERVERS } from '../../bmstor/registry.js';
+import { listBmServers, listBmServersRaw, saveBmServer, removeBmServer, getBmSettings, saveBmSettings, bmServerInputIssue, bmServerRoomIssue, registryWriteRefusal, registryLoadError, bmVaultOn, bmVaultWriteRefusal, registryFileFailure, MAX_BM_SERVERS, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
 import { registryMark } from '../settingsUnreadMark.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록은 '등록 없음' 이 아니다
 import { KeyvaultError } from '../../keyvault/own.js';
+import { accessOf, splitUse } from '../../bmusage/onboard/refs.js';
 import { getBmLatest, bmCollectNow, bmPollerStatus } from '../../bmstor/poller.js';
 import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js'; // v2.720(감사 R1-03) · 보안 잔여 11-27 L7(데모 판본)
 import { aggregate } from '../../bmstor/agg.js';
@@ -90,6 +92,22 @@ const fullScopeOnly = fullScopeOnlyWith('베어메탈 스토리지는 vCenter �
 /** 키볼트 단계 1 — 이 저장이 서버 비밀번호를 넣거나 바꾸는가(빈 값 · 가림 표시는 ‘그대로 둠’ — registry.applyServerInput 과 같은 규칙). */
 const bmSetsPassword = (b) => b.password !== undefined && b.password !== null && String(b.password) !== '' && b.password !== '********';
 const KEYVAULT_OWNER_ONLY = '서버 비밀번호는 키볼트에 저장됩니다 — 넣거나 바꾸는 저장은 설정 소유자(전체 범위)가 본인 OTP 로만 할 수 있습니다. 비밀번호 칸을 비우고 저장하거나 소유자에게 맡기세요.';
+/** 이 서버만의 비밀번호(등록부 splits) — 편집 창이 그것을 바꾸겠다고 밝힌 저장(본문 passwordFor: 'split')만 줄에 쓴다. 밝히지 않은 비밀번호(옛 화면 · CSV)는 서버 칸에만 남으므로 말해 준다. */
+const SPLIT_KEPT = '넣은 비밀번호는 서버 칸에만 저장했습니다 — 이 서버에는 이 서버만의 비밀번호가 따로 있고 그 비밀번호는 바꾸지 않았습니다. 바꾸려면 화면을 새로 고친 뒤 서버 편집 창에서 넣으세요.';
+const SPLIT_REMOVED = '이 서버만의 비밀번호도 함께 지웠습니다 — 같은 서버를 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣거나 비밀번호 일괄 변경의 재검증을 먼저 하세요(공통 비밀번호로 접속하면 거부될 수 있습니다).';
+const splitKeptCsvNote = (n, done) => `이 서버만의 비밀번호로 접속하는 서버 ${n}대 — 파일의 비밀번호는 서버 칸에만 저장${done ? '했고' : '하고'} 접속에는 쓰지 않습니다. 바꾸려면 서버 편집 창에서 넣으세요.`;
+/** 물려받는 서버에 비밀번호를 넣으면 그 서버 자신의 자격이 되어 물려받기 승인이 지워진다(registry.hasOwnCred) — 편집 창은 저장하기 전에 말하는데 CSV 는 말하지 않았다. lines — 그 가운데 이 서버만의 비밀번호로 접속하던 대수(줄은 남지만 쓰이지 않는다). */
+const inheritLostCsvNote = (n, lines, done) => `위 단계에서 물려받${done ? '던' : '는'} 서버 ${n}대 — 파일의 비밀번호를 ${done ? '넣어 이제' : '넣으면'} 물려받지 않고 서버에 적은 계정과 그 비밀번호로 접속합니다.${lines ? ` 그 가운데 ${lines}대가 쓰던 이 서버만의 비밀번호는 지우지 않지만 접속에는 쓰지 않습니다.` : ''} 다시 물려받게 하려면 설정 › 보안 › 서버 접속의 ‘물려받기로 되돌리기’ 를 쓰세요.`;
+/** 이 서버만의 비밀번호가 **다른 공통 계정**에 묶여 있고 로그인 이름이 이 계정과 같은가 — 이 계정으로 바꾸면 그 비밀번호는 잠들고 이 계정의 공통 비밀번호가 나가 거부될 수 있다. 말하는 데만 쓴다(옮기는 것은 정상 작업이다). 판정은 refs.splitOfOther · 키로 붙으면 아니다(placement.effectiveKeyOf). */
+const splitOtherOf = async () => {
+  const [REFS, KS, PL] = await Promise.all(['refs', 'keyStore', 'placement'].map((m) => import(`../../bmusage/onboard/${m}.js`)));
+  return (s, accId, osAuth = s?.osAuth) => !!s?.split && REFS.splitOfOther(s, KS.accountById(accId)) && !PL.effectiveKeyOf({ key: '', cred: accId, osAuth: osAuth === 'password' ? 'password' : '' }, { keyById: KS.keyById, accountById: KS.accountById });
+};
+const SPLIT_OTHER = '이 서버에는 다른 공통 계정에 묶인 이 서버만의 비밀번호가 있습니다 — 고른 공통 계정의 비밀번호로는 붙지 못할 수 있습니다. 서버의 비밀번호를 고른 계정의 것으로 맞춘 것이 아니면 원래 공통 계정으로 되돌리세요.';
+const usesSplit = (s) => !!s?.split && splitUse(s) === 'used';
+/** 본인 OTP 로 확인해야 하는데 코드를 보내지 않았는가 — 검증을 부르지 않는다(빈 코드도 실패로 세어 다섯 번이면 잠겼다 — 재현). 화면은 needOtp 를 받으면 칸을 연다. 인증이 꺼진 설치 · OTP 를 등록하지 않은 소유자는 reauth 가 판정한다. */
+const otpAsked = (req) => config.auth.enabled && !!getUser(req.user?.username || '')?.totpEnabled;
+const otpBlank = (req) => otpAsked(req) && !String(req.body?.otp ?? '').trim();
 /** 키볼트가 저장을 거절했거나 등록부 파일을 못 쓴 오류 → 응답(그 밖의 오류는 null — 예전 처리 그대로). 문구에 값이 없다. 파일 오류는 까닭 없는 500 이었다(재현 — 디스크 가득). */
 const vaultFailure = (e) => {
   if (e instanceof KeyvaultError) return { status: e.status, body: { ok: false, code: e.code, reason: e.message } };
@@ -159,11 +177,12 @@ export function registerBmStorage(api) {
     // v2.743 AUTHZ-01: 관리 주소·SSH 계정은 관리자 상세(데모 계정 제외)에게만 — 형제 스토리지·SAN 목록과 같은 maskDeviceAddress.
     //   오류 문구 속 주소도 같은 목록으로 가린다(v2.599 '형제 경로가 우회로' 규약). 가린 사실은 addressHidden.
     const full = isAdminReq(req);
+    const access = new Map(listBmServersRaw().map((s) => [String(s.id), accessOf(s, 'bm-storage')]));   // 지금 붙을 수 있는가 — 구분 전체 계정까지 본 판정(계정 이름은 관리자 상세에게만)
     const hosts = full ? [] : servers.map((x) => x?.host).filter(Boolean);
     const rows = full ? perServer : perServer.map((r) => ({ ...maskDeviceAddress(r), error: r.error ? scrubHosts(r.error, hosts) : r.error }));
     res.json({
       ok: true, total, groups, servers: rows,
-      config: full ? servers : servers.map(maskDeviceAddress), // 편집 폼용 원본(마운트 목록 포함, 비밀번호는 hasPassword 만)
+      config: (full ? servers : servers.map(maskDeviceAddress)).map((s) => { const a = access.get(String(s.id)); return a ? { ...s, access: full ? a : { code: a.code, source: a.source } } : s; }), // 편집 폼용 원본(마운트 목록 포함, 비밀번호는 hasPassword 만)
       ...(full ? {} : { addressHidden: true }),
       settings: getBmSettings(), status: bmPollerStatus(),
       keyvault: bmVaultOn(),   // 화면: 비밀번호를 넣는 저장에 OTP 칸을 열고 ‘비밀번호 포함’ 내려받기를 감춘다
@@ -576,7 +595,7 @@ export function registerBmStorage(api) {
   });
 
   // 서버 추가/수정 — body { id?, name, host, port, username, password?, agent, groups(최대 3개), mounts, enabled }
-  api.post('/tools/bm-storage/servers', adminOnly, fullScopeOnly, textFields('id', 'name', 'host', 'username', 'vcenterId', 'password'), async (req, res) => {
+  api.post('/tools/bm-storage/servers', adminOnly, fullScopeOnly, textFields('id', 'name', 'host', 'username', 'vcenterId', 'password', 'passwordFor'), async (req, res) => {
     // 7b 메인 결정(감사 H-1 · 반증 F1 · Q4): SSH 키 · 공통 계정을 이 주소에 **묶는(바꾸는)** 저장은 그 비밀을 관리하는 등급과 같다 —
     //   설정 소유자 등급 + 본인 OTP(마지막). 존재 · 퇴역 · 종류도 여기서 본다(형식만 보던 것). 참조를 떼는 것(빈 값)은 묶음이 아니다.
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
@@ -584,6 +603,9 @@ export function registerBmStorage(api) {
     if (bind.error) return res.status(bind.status || 400).json({ ok: false, code: bind.code, reason: bind.error });
     // 키볼트(설계 docs/design/key-vault D4): 서버 비밀번호를 넣거나 바꾸는 저장도 같은 두 게이트다. 평문 저장 방식 포탈은 키볼트를 쓰지 않는다 — 예전 그대로(D10).
     const setsPw = bmVaultOn() && bmSetsPassword(body);
+    // 일괄 변경이 이 서버의 비밀번호를 바꾸는 몇 초 사이에 공통 계정 · 키를 묶으면 곧 거부될 비밀번호가 나간다(서버 접속의 고르기는 막는데 여기는 받았다 — 재현). 회차 자신의 저장도 saveBmServer 를 쓰므로 막는 곳은 이 라우트다.
+    const { splitBusy } = await import('../../pwrotate/splitShared.js');
+    const busy = () => (bind.binds && body.id && splitBusy(body.id) ? { ok: false, code: 'busy', reason: '일괄 비밀번호 변경이 지금 이 서버의 비밀번호를 바꾸는 중입니다 — 끝난 뒤 다시 저장하세요.' } : null);
     if (bind.binds || setsPw) {
       const { runGate } = await import('./bmOnboard.js');
       const { reauth } = await import('./reauth.js');
@@ -593,17 +615,24 @@ export function registerBmStorage(api) {
         const no = registryWriteRefusal() || bmVaultWriteRefusal(); if (no) return res.status(no.status || 409).json({ ok: false, code: no.code, reason: no.reason });
         const bad = bmServerInputIssue(body) || bmServerRoomIssue(body); if (bad) return res.status(400).json({ ok: false, reason: bad });
       }
+      if (busy()) return res.status(409).json(busy());   // 1회용 OTP 를 쓰기 전에
+      if (otpBlank(req)) return res.status(403).json({ ok: false, needOtp: true, reason: `${bind.binds ? '공통 계정 · SSH 키를 서버 주소에 묶는 저장(주소 · 포트 · 계정 이름을 바꾸는 저장 포함)' : '서버 비밀번호를 넣는 저장'}은 본인 OTP 가 필요합니다 — OTP 6자리를 입력하고 다시 저장하세요.` });
       const g2 = await runGate(reauth, req);
       if (!g2.ok) return res.status(g2.status).json(g2.body);
     }
     // 7b r3(R-N1): bindApproved 는 **위 두 게이트를 통과했을 때만** 이 라우트가 세운다 — 클라이언트가 보낸 값은 버린다(등록부 choke point 가 이 칸만 본다).
-    const { otp, bindApproved: _clientApproval, ...rest } = body; void otp; void _clientApproval;
+    //   passwordFor 는 권한이 아니라 뜻이다(어느 비밀번호를 바꾸는가) — 게이트는 위의 setsPw 그대로. 본문에서 떼어 둘째 인자로만 넘긴다.
+    const { otp, bindApproved: _clientApproval, passwordFor, ...rest } = body; void otp; void _clientApproval;
+    const leavesLine = bind.binds && body.id ? await splitOtherOf() : null; const was = leavesLine ? listBmServersRaw().find((x) => x.id === body.id) || null : null;
+    if (busy()) return res.status(409).json(busy());   // OTP 를 확인하는 사이에 회차가 시작됐을 수 있다 — 여기서 저장까지 await 가 없다
     let r;
-    try { r = saveBmServer(bind.binds ? { ...rest, bindApproved: true } : rest); }
+    try { r = saveBmServer(bind.binds ? { ...rest, bindApproved: true } : rest, { toSplit: passwordFor === 'split' }); }
     catch (e) { const f = vaultFailure(e); if (!f) throw e; return res.status(f.status).json(f.body); }
     if (r.ok && bind.binds) logAudit({ user: req.user?.username, action: '베어메탈 서버 인증 참조 묶음', target: r.server?.host || '', detail: JSON.stringify({ keyRef: rest.keyRef || '', credRef: rest.credRef || '', osAuth: rest.osAuth || '' }).slice(0, 200), ip: req.ip || '' });
-    if (r.ok) logAudit({ user: req.user?.username, action: '베어메탈 스토리지 서버 저장', target: r.server?.host || '', detail: `mounts ${(r.server?.mounts || []).length}개${r.server?.agent ? ` · 엣지 ${r.server.agent}` : ''}${bmSetsPassword(rest) ? ' · 비밀번호 바꿈(값 미기재)' : ''}`, ip: req.ip || '' });
-    res.status(r.ok ? 200 : (r.status || 400)).json(r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
+    if (r.ok) logAudit({ user: req.user?.username, action: '베어메탈 스토리지 서버 저장', target: r.server?.host || '', detail: `mounts ${(r.server?.mounts || []).length}개${r.server?.agent ? ` · 엣지 ${r.server.agent}` : ''}${bmSetsPassword(rest) ? (r.splitSaved ? ' · 이 서버만의 비밀번호 바꿈(값 미기재)' : ' · 비밀번호 바꿈(값 미기재)') : ''}${r.splitKept ? ' · 이 서버만의 비밀번호는 그대로' : ''}${r.droppedSecrets?.includes('split') ? ' · 주소가 바뀌어 이 서버만의 비밀번호 지움' : ''}`, ip: req.ip || '' });
+    const now = r.ok && was ? listBmServersRaw().find((x) => x.id === was.id) : null; const splitOther = !!now?.credRef && !now.keyRef && now.credRef !== was.credRef && leavesLine(was, now.credRef, now.osAuth);
+    const notes = [r.ok && r.splitKept ? SPLIT_KEPT : '', splitOther ? SPLIT_OTHER : ''].filter(Boolean);
+    res.status(r.ok ? 200 : (r.status || 400)).json(notes.length ? { ...r, ...(splitOther ? { splitOther: true } : {}), note: notes.join(' ') } : r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
   });
 
   /*
@@ -618,7 +647,7 @@ export function registerBmStorage(api) {
     const id = String(req.query.id || '').slice(0, 64);
     const ex = id ? listBmServersRaw().find((x) => x.id === id) || null : null;
     const base = { ...(ex ? { id: ex.id } : {}), name: String(req.query.name || '').slice(0, 128), host: String(req.query.host || '').slice(0, 256) };
-    const keys = []; const accounts = [];
+    const keys = []; const accounts = []; const leavesLine = await splitOtherOf();
     for (const k of KS.listKeysRaw()) {
       if (k.status !== 'active') continue;
       const pi = await bmPlacementIssue({ ...base, keyRef: k.id, credRef: '' }, ex);
@@ -627,16 +656,18 @@ export function registerBmStorage(api) {
     for (const a of KS.listAccountsRaw()) {
       if (a.kind !== 'os') continue;
       const pi = await bmPlacementIssue({ ...base, credRef: a.id, keyRef: '' }, ex);
-      accounts.push({ id: a.id, name: a.name, username: a.username, selectable: !pi, issue: pi?.code || '', current: !!ex && String(ex.credRef || '') === a.id && !ex.keyRef });
+      const current = !!ex && String(ex.credRef || '') === a.id && !ex.keyRef;
+      accounts.push({ id: a.id, name: a.name, username: a.username, selectable: !pi, issue: pi?.code || '', current, ...(!current && leavesLine(ex, a.id) ? { splitOther: true } : {}) });
     }
     res.set('Cache-Control', 'no-store');
     res.json({ ok: true, corpless: !String(ex?.vcenterId || ''), keys, accounts });
   });
 
   api.delete('/tools/bm-storage/servers/:id', adminOnly, fullScopeOnly, (req, res) => {
-    let r;
+    let r; const had = !!listBmServers().find((s) => String(s.id) === String(req.params.id))?.split;   // 이 서버만의 비밀번호는 서버와 함께 지워진다 — 그 값은 다른 곳(공통 계정)에 없다
     try { r = removeBmServer(req.params.id); } catch (e) { const f = vaultFailure(e); if (!f) throw e; return res.status(f.status).json(f.body); }
-    if (r.ok) logAudit({ user: req.user?.username, action: '베어메탈 스토리지 서버 삭제', target: req.params.id, ip: req.ip || '' });
+    if (r.ok) logAudit({ user: req.user?.username, action: '베어메탈 스토리지 서버 삭제', target: req.params.id, ...(had ? { detail: '이 서버만의 비밀번호도 지움' } : {}), ip: req.ip || '' });
+    if (r.ok && had) r = { ...r, splitRemoved: true, note: SPLIT_REMOVED };
     res.status(r.ok ? 200 : (r.status || 404)).json(r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
   });
 
@@ -651,20 +682,23 @@ export function registerBmStorage(api) {
   /* ── 서버 CSV 일괄 관리(v2.341, 사용자 요구 — 다수 서버 등록). 수집 서버 CSV(v2.338)와 동일 골격:
    * 기본 export 는 비밀번호 제외(?secrets=1 은 설정 소유자 + 감사로그), 가져오기는 드라이런 →
    * 덮어쓰기(overwrite=true 명시) 2단계. agent 는 등록된 수집 서버(원격) 이름만 허용. ── */
-  api.get('/tools/bm-storage/export.csv', csvPerm, adminOnly, fullScopeOnly, (req, res) => {
+  api.get('/tools/bm-storage/export.csv', csvPerm, adminOnly, fullScopeOnly, (req, res, next) => {
     const withPw = String(req.query.secrets || '') === '1';
-    const send = () => {
+    const send = async () => {
       // 키볼트(재컨펌 2026-12-22): 저장한 비밀번호는 다시 꺼내지 않는다 — 평문 저장 방식 포탈만 예전 그대로
       if (withPw && bmVaultOn()) return res.status(409).json({ ok: false, code: 'keyvault-no-export', reason: '비밀번호는 키볼트에 있고 다시 꺼내지 않습니다 — 비밀번호 칸 없이 내려받으세요.' });
       const list = withPw ? listBmServersRaw() : listBmServers();
-      const csv = bmServersToCsv(list, { includeSecrets: withPw });
-      logAudit({ user: req.user?.username, action: withPw ? '베어메탈 스토리지 CSV 내보내기(비밀번호 포함)' : '베어메탈 스토리지 CSV 내보내기', detail: `${list.length}대`, ip: req.ip || '' });
+      // 비밀번호 포함 파일(평문 포탈) — 이 서버만의 비밀번호는 싣지 않는다. 말하지 않으면 이 파일로 옮긴 포탈에서 그 서버들이 옛 비밀번호로 접속한다.
+      const own = withPw ? list.filter(usesSplit).length : 0;
+      const csv = bmServersToCsv(list, { includeSecrets: withPw, notes: own ? [`이 서버만의 비밀번호로 접속하는 서버 ${own}대 — 그 비밀번호는 이 파일에 없습니다(password 칸은 접속에 쓰지 않는 서버 칸의 값입니다). 이 파일로 다른 포탈에 등록하면 수집을 켜기 전에 그 비밀번호를 서버 편집 창에서 넣으세요(값은 비밀번호 일괄 변경의 원장에서 봅니다).`] : [] });
+      logAudit({ user: req.user?.username, action: withPw ? '베어메탈 스토리지 CSV 내보내기(비밀번호 포함)' : '베어메탈 스토리지 CSV 내보내기', detail: `${list.length}대${own ? ` · 이 서버만의 비밀번호 ${own}대는 뺌` : ''}`, ip: req.ip || '' });
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="bm-storage-servers${withPw ? '-with-passwords' : ''}.csv"`);
       res.send(csv);
     };
-    if (withPw) return requireSettingsOwner(req, res, send);
-    send();
+    const run = () => send().catch(next);
+    if (withPw) return requireSettingsOwner(req, res, run);
+    run();
   });
 
   api.get('/tools/bm-storage/sample.csv', csvPerm, adminOnly, fullScopeOnly, (_req, res) => {
@@ -711,7 +745,17 @@ export function registerBmStorage(api) {
         if (row._hasPassword) pwPlan[has ? 'overwrite' : 'add'] += 1;
       }
     }
-    if (req.body?.dryRun) return res.json({ ok: true, dryRun: true, report, summary, total: rows.length, ...(pwPlan.add || pwPlan.overwrite ? { ownerOtpRows: pwPlan } : {}) });
+    // 이 서버만의 비밀번호로 접속하는 서버의 비밀번호 행 — 파일의 값은 서버 칸에만 남는다(계정 이름이 그 비밀번호의 로그인과 같아도). 대수를 미리보기와 결과에 말한다.
+    const byId = new Map(all.map((s) => [String(s.id), s]));
+    const keepsSplit = (id) => { const s = byId.get(String(id)); return !!s?.split && s.credRef === s.split.acct && usesSplit(s); };   // 물려받는 서버(자기 지정이 없음)에 넣은 비밀번호는 서버 자신의 것으로 쓰인다 — 여기에 들지 않는다
+    // 지금 위 단계에서 물려받는 서버(자기 비밀번호가 있으면 이미 물려받지 않는다) — 저장하기 전 상태로 가른다
+    const inheriting = new Set(listBmServersRaw().filter((s) => inheritActive(s) && !hasOwnCred(s)).map((s) => String(s.id)));
+    const lostNote = (ids, done) => inheritLostCsvNote(ids.size, [...ids].filter((id) => usesSplit(byId.get(id))).length, done);
+    if (req.body?.dryRun) {
+      const pwIds = rows.filter((r) => r._hasPassword && verdictByLine.get(r._line)?.action !== 'error').map((r) => existingId(r.host, r.port, r.username)).filter(Boolean).map(String);
+      const kept = new Set(pwIds.filter(keepsSplit)).size; const lost = new Set(pwIds.filter((id) => inheriting.has(id)));
+      return res.json({ ok: true, dryRun: true, report, summary, total: rows.length, ...(pwPlan.add || pwPlan.overwrite ? { ownerOtpRows: pwPlan, ...(otpAsked(req) ? {} : { ownOtp: false }) } : {}), ...(kept ? { splitKept: kept } : {}), ...(lost.size ? { inheritLost: lost.size } : {}), ...(kept || lost.size ? { notes: [kept ? splitKeptCsvNote(kept, false) : '', lost.size ? lostNote(lost, false) : ''].filter(Boolean) } : {}) });
+    }
     const allowOverwrite = req.body?.overwrite === true;
     const pwWrites = pwPlan.add + (allowOverwrite ? pwPlan.overwrite : 0);
     if (pwWrites) {
@@ -720,11 +764,12 @@ export function registerBmStorage(api) {
       const g1 = await runGate(requireSettingsOwner, req);
       if (!g1.ok) return res.status(g1.status).json({ ...g1.body, reason: KEYVAULT_OWNER_ONLY });
       const no = registryWriteRefusal() || bmVaultWriteRefusal(); if (no) return res.status(no.status || 409).json({ ok: false, code: no.code, reason: no.reason });
+      if (otpBlank(req)) return res.status(403).json({ ok: false, needOtp: true, reason: '서버 비밀번호를 넣는 저장은 본인 OTP 가 필요합니다 — OTP 6자리를 입력하고 다시 가져오세요.' });
       const g2 = await runGate(reauth, req);
       if (!g2.ok) return res.status(g2.status).json(g2.body);
     }
 
-    let added = 0, overwritten = 0; const failed = []; const skipped = []; let stopped = '';
+    let added = 0, overwritten = 0; const failed = []; const skipped = []; let stopped = ''; const keptIds = new Set(); const lostIds = new Set();
     try { for (const row of rows) {
       const verdict = verdictByLine.get(row._line);
       if (verdict?.action === 'error') { failed.push({ line: verdict.line, host: row.host, reason: verdict.reason }); continue; }
@@ -737,17 +782,17 @@ export function registerBmStorage(api) {
       if (row._hasPassword) input.password = row.password; // 비우면 기존 유지(saveBmServer 규칙)
       if (stopped) { failed.push({ line: row._line, host: row.host, reason: stopped }); continue; }
       let r;
-      try { r = saveBmServer(input); } catch (e) {
+      try { r = saveBmServer(input, { src: 'import' }); } catch (e) {
         const f = vaultFailure(e); if (!f) throw e; r = f.body;
         if (r.code === 'registry-write-failed') stopped = '앞 행에서 서버 등록부 파일을 쓰지 못해 저장하지 않았습니다.';   // 같은 까닭으로 남은 행을 하나씩 다시 써 보지 않는다
       }
-      if (r.ok) { if (id) overwritten++; else added++; }
+      if (r.ok) { if (id) overwritten++; else added++; if (r.splitKept && keepsSplit(id)) keptIds.add(String(id)); if (row._hasPassword && inheriting.has(String(id))) lostIds.add(String(id)); }
       else failed.push({ line: row._line, host: row.host, reason: r.reason });
     } } finally {   // 중간에 던져도 이미 바뀐 건수와 손대지 못한 행을 남긴다(재현 — 앞 행만 바뀐 채 500 · 감사는 ‘실패 0’)
       const left = rows.length - added - overwritten - skipped.length - failed.length;
-      logAudit({ user: req.user?.username, action: '베어메탈 스토리지 CSV 가져오기', detail: `추가 ${added}·덮어쓰기 ${overwritten}·건너뜀 ${skipped.length}·실패 ${failed.length}${left > 0 ? ` · 처리하지 못한 행 ${left}` : ''}${pwRows ? ` · 비밀번호가 든 행 ${pwRows}` : ''}`, ip: req.ip || '' });
+      logAudit({ user: req.user?.username, action: '베어메탈 스토리지 CSV 가져오기', detail: `추가 ${added}·덮어쓰기 ${overwritten}·건너뜀 ${skipped.length}·실패 ${failed.length}${left > 0 ? ` · 처리하지 못한 행 ${left}` : ''}${pwRows ? ` · 비밀번호가 든 행 ${pwRows}` : ''}${keptIds.size ? ` · 이 서버만의 비밀번호는 그대로 둔 서버 ${keptIds.size}` : ''}${lostIds.size ? ` · 물려받지 않게 된 서버 ${lostIds.size}` : ''}`, ip: req.ip || '' });
     }
-    res.json({ ok: true, added, overwritten, skipped, failed, total: rows.length });
+    res.json({ ok: true, added, overwritten, skipped, failed, total: rows.length, ...(keptIds.size ? { splitKept: keptIds.size } : {}), ...(lostIds.size ? { inheritLost: lostIds.size } : {}), ...(keptIds.size || lostIds.size ? { notes: [keptIds.size ? splitKeptCsvNote(keptIds.size, true) : '', lostIds.size ? lostNote(lostIds, true) : ''].filter(Boolean) } : {}) });
   });
 
   // 지금 수집 — 진행 중이면 skipped(재진입 가드 공유, net/monitor.runMonitorNow 패턴).

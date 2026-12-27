@@ -11,7 +11,7 @@ import { VimSoapClient, addGuestUser, guestManagerRefs, guestLogonAccepted } fro
 import { gpuAuthGuard, isGpuAuthError } from '../gpu/sshCollect.js';
 // 14회차(반증 R14-M3 · 사용자 결정 '두 길도 장부에'): 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 GPU 게스트 테스트와 같은 한 벌
 import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
-import { createManualAcctRun, cfgOrInput, shuffleManual, manualBlockedText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, STOP_UNREAD_TEXT } from './acctManual.js';
+import { createManualAcctRun, typedCredsFor, shuffleManual, manualBlockedText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, STOP_UNREAD_TEXT } from './acctManual.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { onDemandVcBlock, onDemandBlockError, onDemandLoginError } from '../vcenter/dsBrowse.js';   // v2.742(VC-03): 주문형 vCenter 로그인 문
 import { vcAuthStopOf } from '../vcenter/authStopGate.js';
@@ -70,9 +70,11 @@ export async function addUsersToVms({ vcenterId, vmIds = [], username, password,
       const isWindows = /windows/i.test(v.guestOS || '');
       // 게스트 인증 계정: 요청값 우선, 없으면 GPU 게스트 설정의 vCenter(OS별)/VM 계정 — Windows VM 에 Linux 공용 계정을 쓰지 않는다(guestCredsOf).
       const cfg = guestCredsOf(resolveVmCreds(gset, vcenterId, vmId, isWindows), isWindows);
-      const { creds, isCfg } = input ? cfgOrInput(cfg, { username: guestUser, password: guestPass }, { typed: true }) : { creds: cfg, isCfg: !!cfg };
+      // 16회차(반증 R15-L2 = R14-L5): 입력한 계정이 이 vCenter 의 Linux 공용 계정과 같으면 Windows VM 에는 쓰지 않는다(설정 계정 규칙 — typedCredsFor)
+      const tc = input ? typedCredsFor(cfg, { username: guestUser, password: guestPass }, { isWindows, vcShared: (gset.vcenters || {})[vcenterId] || null }) : { creds: cfg, isCfg: !!cfg, why: '' };
+      const { creds, isCfg } = tc;
       if (!creds || !creds.username) {
-        results[at] = { vmId, name, ok: false, error: resolveVmCreds(gset, vcenterId, vmId, isWindows)?.username ? `${NO_LINUX_ON_WINDOWS} — 또는 root 계정 입력` : '게스트 인증 계정 없음(root 계정 입력 또는 GPU 게스트 설정)' };
+        results[at] = { vmId, name, ok: false, error: tc.why || (resolveVmCreds(gset, vcenterId, vmId, isWindows)?.username ? `${NO_LINUX_ON_WINDOWS} — 또는 root 계정 입력` : '게스트 인증 계정 없음(root 계정 입력 또는 GPU 게스트 설정)') };
         continue;
       }
       if (isCfg) {
@@ -104,7 +106,7 @@ export async function addUsersToVms({ vcenterId, vmIds = [], username, password,
           const r = await addGuestUser(c, moref, creds, { username, password, sudo, nopasswd, isWindows, dlHosts });
           // 스크립트가 돌았다 = 게스트가 계정을 받아들였다(장부의 통함 — 확인 후보)
           acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId });
-          if (isCfg) gpuAuthGuard.clearAuthStop(dev.id);
+          if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev });
           results[at] = { vmId, name, ok: r.ok, exitCode: r.exitCode, stdout: r.stdout, error: r.ok ? null : (r.stderr || `exitCode=${r.exitCode}`) };
         } catch (e) {
           if (isGpuAuthError(e)) {
@@ -113,7 +115,7 @@ export async function addUsersToVms({ vcenterId, vmIds = [], username, password,
             await acct.reject(g, vcenterId, e.message, vmId);
             results[at] = { vmId, name, ok: false, authFailed: true, error: `게스트 로그인 실패(게스트 인증 계정 거부)${isCfg ? ' — 그 VM 은 계정을 고칠 때까지 주기 수집에서 건너뜁니다' : ''}` };
           } else {
-            if (guestLogonAccepted(e)) { acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id); }
+            if (guestLogonAccepted(e)) { acct.succeed(g, vcenterId, gen0, creds, { vcId: vcenterId, moref, creds, vmId }); if (isCfg) gpuAuthGuard.clearAuthStop(dev.id, { dev }); }
             results[at] = { vmId, name, ok: false, error: e.guestDiag ? e.message : String(e.message).slice(0, 200) };
           }
         } finally {

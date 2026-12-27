@@ -231,12 +231,20 @@ install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화
   · 곧바로 멈추려면 터미널의 Ctrl-C 처럼 **프로세스 그룹 전체에** 보낸다 — `ps -eo pid,pgid,args | grep -E 'install\.sh|uninstall\.sh'` 로 PGID 를 보고 `kill -TERM -- -<PGID>`(잡은 셸 · 자식 ·
     그때 돌던 명령이 함께 받는다). 신호로 멈춘 실행은 `✖ … 신호 <이름> 을 받아 멈췄습니다` 를 알리고, 잡은 셸도 **같은 신호로 끝난다**(셸의 끝 코드 128+n — install.sh 를
     차례로 부르는 스크립트도 Ctrl-C 에 함께 멈춘다. 코어를 남기는 신호(QUIT · SEGV 등)는 다시 보내지 않고 128+n 으로 끝난다).
+    돌던 명령이 끝나기를 기다리는 동안 신호가 둘 이상 왔으면 먼저 보낸 신호가 아니라 **INT(Ctrl-C)가 있으면 INT, 없으면 번호가 가장 낮은 신호**의 이름으로 알리고 그 신호로
+    끝난다(bash 는 기다리는 동안 INT 만 따로 받아 두었다가 명령이 끝나면 먼저 처리하고, 나머지 쌓인 처리는 번호 차례로 돌린다 — bash 5.2 에서 신호 쌍 전부로 확인 · Rocky 9 의
+    bash 5.1 도 같다고 추정. 예: 자식에게 TERM 을 보냈는데 멈추지 않아 Ctrl-C 를 누르면 INT · HUP 뒤 Ctrl-C 도 INT · TERM 뒤 HUP 이면 HUP). 알리기 시작한 뒤 온 신호는 버린다.
   · 막지 못하는 것: 잡은 셸에게 보낸 SIGKILL(과 C 라이브러리가 예약한 실시간 신호 32 · 33) — 그때는 자식이 잠금 없이 끝까지 돈다(root 만 보낼 수 있다).
   잠금 폴더 · 파일은 첫 실행 때 생기고 남는다(빈 파일 · 재부팅 때 사라짐 — 지우지 않는다: 도는 실행이 있을 때 지우면 다음 실행이 새 파일을 잡아 둘이 함께 돌 수 있다).
   확인에서 멈춘 실행(위 길 · 단위 링크 · 계정 등 — 잠금 아래에서 본다)의 '아무것도 바꾸지 않았습니다' 는 이 잠금 자리를 뺀 말이다.
   옛 판(v3.87.4)의 잠금 자리 `/run/vmware-portal-install.lock` 은 쓰지 않는다(열지도 지우지도 않는다 — 남아 있으면 그대로 둔다). 그래서 그 판과 이 판의 install.sh · uninstall.sh 를
   같은 순간에 함께 돌리면 서로 막지 않는다 — 두 판을 겹쳐 돌리지 않는다.
-  멈췄을 때 잠금을 쥔 프로세스는 `lslocks | grep vmware-portal-install` 로 본다.
+  멈췄을 때 잠금을 쥔 프로세스는 **root 로** `sudo find /proc -ignore_readdir_race -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname '/run/vmware-portal-install/install.lock*'`
+  로 본다 — 나온 `/proc/<pid>/fd/<n>` 의 `<pid>` 가 잠금을 잡은 셸이다(`ps -fp <pid>` · 그 자식이 실제 설치 · 제거). `/proc/[0-9]*/fd/*` 는 따옴표 안이라 부르는 셸이 펼치지 않고
+  find 가 root 로 맞춰 본다 — 일반 계정 셸의 `/proc` 보기(`hidepid` 로 단 서버면 남의 pid 가 보이지 않는다)와 무관하다(반증 16회차 I16-2: 예전 안내 `sudo find /proc/[0-9]*/fd …`
+  는 글롭을 부르는 셸이 펼쳐 hidepid 서버에서 0줄이었고, 알림의 sudo 없는 꼴은 일반 계정 셸에서 권한 오류를 `2>/dev/null` 이 숨겨 0줄이었다). 오류는 숨기지 않는다 —
+  sudo 없이 돌리면 `Permission denied` 가 보이고 찾지 못한다. 권한 오류 없이 아무것도 나오지 않으면 잠금을 쥔 실행이 없다. `lslocks` 로는 보이지 않는다 — 잠금을 건 것은 곧 끝나는 `flock` 명령이라 lslocks 가
+  그 pid 를 `(unknown)` · 경로 `/...` 로만 낸다(util-linux 2.39 확인 · Rocky 9 의 2.37 도 같은 원리로 추정).
 - `--prefix` 로 `/home` · `/root` · `/run/user` · `/tmp` · `/var/tmp` 아래(링크로 그곳을 가리키는 경로 포함)는 받지 않는다 — 포탈 · 보안 서비스 단위의
   `ProtectHome=true` · `PrivateTmp=true` 가 그 폴더를 단위 안에서 비워 node 를 실행하지 못한다(systemd.exec 문서 근거 · 실기 확인 전).
 - 서비스 단위 파일은 같은 폴더의 임시 파일에 쓴 뒤 이름을 바꿔 놓는다(쓰다 실패하면 이전 단위가 그대로). 단위 자리가 링크(`systemctl mask` · `systemctl link`)면
@@ -330,7 +338,7 @@ sudo rm -rf /opt/vmware-portal/app.bak.*    # 정상 동작 확인 후
 
 ```bash
 sudo ./uninstall.sh            # 앱/런타임/서비스 제거 (설정 유지)
-sudo ./uninstall.sh --purge    # 설정과 사용자까지 완전 제거
+sudo ./uninstall.sh --purge    # 설정과 사용자까지 완전 제거(로컬 수집 프로세스 설정 폴더 /etc/vmware-portal-collector 포함)
 sudo ./uninstall.sh --purge --user ops_portal   # 설치 때 --user 로 바꾼 계정이면 같은 이름을 준다
 sudo ./uninstall.sh --prefix /data/vmware-portal   # 설치 때 --prefix 를 바꿨으면 같은 값을 준다
 ```
@@ -346,6 +354,10 @@ sudo ./uninstall.sh --prefix /data/vmware-portal   # 설치 때 --prefix 를 바
 - 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 멈춘다(install.sh 와 같은 판정 · 진행하려면 `--allow-shared-parent`).
   설치 폴더는 위 폴더로 들어가 그 이름으로 자리를 고정한 뒤 그 자리에서 설치본인지 다시 보고 지운다.
 - 콘솔 도구 링크 넷(`vmware-portal-otp` · `-users` · `-verify` · `-keys`)과 root 소유 도구 폴더, 그 도구 폴더의 빈 위 폴더를 지운다.
+- `--purge` 는 로컬 수집 프로세스 설정 폴더(`/etc/vmware-portal-collector` — `local-collector.sh enable` 이 만든 것)도 지운다(반증 16회차 I16-1 — 예전에는 남았다).
+  그 폴더에는 중앙 공유 토큰(`EDGE_TOKEN` = 중앙 `CENTRAL_TOKEN`) · 봉인 키(`SECRETS_KEY` · `secrets-key`) · 넘긴 vCenter 자격증명(봉인한 `vcenters.json`)이 든다.
+  이 설치가 만든 꼴일 때만 지운다 — 링크 · 폴더 아님 · 소유가 root 나 서비스 계정이 아님 · `portal.env` 에 `LOCAL_COLLECTOR=1` 표지 없음이면 지우지 않고 ⚠ 로 알린다(그때는 확인한 뒤 직접 지운다).
+  설정 폴더(`/etc/vmware-portal`)도 링크면 지우지 않고 알린다(링크만 지우고 대상의 설정 · 비밀을 남기지 않게). `--purge` 가 아니면 두 폴더 모두 남긴다.
 - `--purge` 로 이 설치가 만든 계정(포탈 계정 · 보안 서비스 계정)을 지운 뒤 같은 이름의 그룹이 남으면(`USERGROUPS_ENAB no` 인 서버) 지운 계정의 기본 그룹이고 구성원 · 그 그룹을 쓰는 다른 계정이 없을 때만 지운다.
 - install.sh 가 단위 파일을 쓰다 끊겨 남긴 임시 파일(`/etc/systemd/system/.vmware-portal*.service.vp-tmp.XXXXXX`)도 지운다(다음 install.sh 도 단위를 쓰기 전에 지운다 · 지운 것을 알린다).
   그 꼴(`.vp-tmp.` + 영숫자 6자)만 지운다 — 관리자의 숨김 사본(`.vmware-portal.service.backup` · `.rpmnew` 등)은 건드리지 않는다. 지난 판의 꼴(`.vmware-portal.service.XXXXXX`)은

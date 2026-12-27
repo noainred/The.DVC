@@ -1,6 +1,6 @@
 // 키볼트 화면 문구(순수) — 못 읽은 수를 0 으로 보이지 않는가 · 상태마다 다른 말을 하는가.
 import { describe, it, expect } from 'vitest';
-import { vaultHeadline, vaultKpis, vaultScopeText, lostTodo, firstMoveText, orphanText, kindRow } from './keyVaultText.js';
+import { vaultHeadline, plainSwitchText, vaultKpis, vaultScopeText, lostTodo, firstMoveText, orphanText, kindRow, lostStoreText } from './keyVaultText.js';
 
 const on = (over = {}) => ({ policy: 'encrypted', bm: { mode: 'on', targets: 5, held: 3, lost: [], lostTotal: 0, shadowed: 1, pending: null, otherKey: false, ...over }, kinds: [{ key: 'bm-linux', name: '베어메탈 Linux', store: 'vault', counts: { targets: 5, own: 3, shared: 1, waiting: 0, edge: 0, none: 1, unread: 0, osUnknown: 2 } }, { key: 'vm-linux', name: 'VM Linux', store: 'legacy', counts: null }] });
 
@@ -130,4 +130,46 @@ describe('키볼트 문구 — 변이 검증 보강', () => {
   it('저장소를 못 읽는 중(—)에는 못 푼 수가 실려 와도 빨갛게 하지 않는다', () => {
     const k = vaultKpis({ policy: 'encrypted', bm: { mode: 'unreadable', lost: [], lostTotal: 1, lostUnused: 1, lostBlocked: 2 }, kinds: [] })[1]; expect(k).toMatchObject({ n: '—', sub: '', tone: '' });
   });
+});
+
+describe('구분 · 구분 전체 계정 때문에 못 붙는 서버(status.bm.blockedVault)', () => {
+  const head = (blockedVault, over = {}, top = {}) => vaultHeadline({ ...on({ blockedVault, ...over }), ...top });
+  it('하나라도 있으면 초록이 아니고, 원인마다 할 일을 말한다 — SSH 키 저장소를 보라고 하지 않는다', () => {
+    const kind = head({ n: 3, kindMissing: 3, noAccount: 0 }); expect(kind).toMatchObject({ tone: 'warn', title: '접속하지 못하는 서버가 있음', link: { href: '#/settings/key-vault/kinds' } });
+    expect(kind.text).toMatch(/구분이 키볼트에 없는 서버 3대는 접속하지 않습니다.*같은 키로 구분을 다시 만들거나/); expect(kind.text).not.toMatch(/SSH 키|서버 접속에서|걸린 계정이 없는/);
+    const none = head({ n: 2, kindMissing: 0, noAccount: 2 }); expect(none.tone).toBe('warn'); expect(none.text).toMatch(/걸린 계정이 없는 서버 2대.*계정을 다시 넣으세요/); expect(none.text).not.toMatch(/구분이 키볼트에 없는|SSH 키/); expect(none.link).toBeUndefined();
+    const other = head({ n: 4, kindMissing: 0, noAccount: 0 }); expect(other.text).toMatch(/읽지 못했거나 쓸 수 없는 서버 4대/); expect(other.text).not.toMatch(/다시 만들거나|다시 넣으세요/);   // 원인을 모르면 할 일을 단정하지 않는다
+  });
+  it('나머지 수는 확실한 만큼만 — 구분 없음에는 승인 전 서버도 들어 있어 전체보다 클 수 있다', () => {
+    expect(head({ n: 9, kindMissing: 3, noAccount: 2 }).text).toMatch(/쓸 수 없는 서버 4대/); const over = head({ n: 0, kindMissing: 5, noAccount: 0 }); expect(over.tone).toBe('warn'); expect(over.text).toMatch(/없는 서버 5대/); expect(over.text).not.toMatch(/쓸 수 없는 서버/);
+    for (const x of [undefined, null, {}, { n: 0, kindMissing: 0, noAccount: 0 }, { n: null }]) expect(head(x).tone).toBe('ok');
+  });
+  it('SSH 키 · 공통 계정 쪽과 겹쳐도 둘 다 말한다 · 다른 고장이 위에 있어도 빠지지 않는다', () => {
+    const both = head({ n: 1, kindMissing: 0, noAccount: 1 }, { blockedAuth: 2 }); expect(both.text).toMatch(/공통 계정으로 붙는 서버 2대/); expect(both.text).toMatch(/걸린 계정이 없는 서버 1대/); expect(both.link.href).toBe('#/settings/ssh-access');
+    const bv = { n: 1, kindMissing: 1, noAccount: 0 }; const said = /구분이 키볼트에 없는 서버 1대/;
+    expect(head(bv, { writeIssue: { reason: '디스크가 가득 찼습니다.' } })).toMatchObject({ tone: 'bad', text: expect.stringMatching(said) }); expect(head(bv, { pending: { reason: '디스크' } }).text).toMatch(said); expect(head(bv, {}, { policy: 'unavailable' }).text).toMatch(said); expect(head(bv, { mode: 'off' }, { policy: 'unavailable' }).text).toMatch(said);
+  });
+  it('평문 — 저장한 계정은 지워진 것이 아니라 쓰지 않을 뿐이다. ‘걸린 계정이 없으니 다시 넣으세요’ 라고 하지 않는다(그대로 하면 거절된다)', () => {
+    const h = (blockedVault, over = {}) => vaultHeadline({ policy: 'plain', bm: { mode: 'off', blockedVault, ...over } }); const x = h({ n: 3, kindMissing: 0, noAccount: 2 }, { blockedPart: { auth: 0, vault: 1 } });
+    expect(x.tone).toBe('warn'); expect(x.text).toMatch(/평문인 동안에는 .*서버 \*\*3대는 접속하지 않습니다\*\*.*지우지 않았고, 저장 방식을 암호화로 바꾸면 다시 씁니다\. 그 가운데 1대는 전용 계정을 일부 기능에만/); expect(x.text).not.toMatch(/다시 넣으세요|걸린 계정이 없는|`/);
+    expect(h({ n: 0, kindMissing: 0, noAccount: 0 }).tone).toBe('muted'); expect(h({ n: 0, kindMissing: 0, noAccount: 0 }).text).not.toMatch(/접속하지 않습니다/);
+  });
+  it('일부 기능만 막힌 수 — 서버가 통째로 멈춘 것으로 읽히지 않게 덧붙인다. 없거나 모르면 말하지 않는다', () => {
+    const none = { n: 2, kindMissing: 0, noAccount: 2 }; const part = /그 가운데 (\d)대는 전용 계정을 일부 기능에만 쓰는 서버라, 전용 계정을 쓰지 않는 기능만 접속하지 못합니다/; expect(head(none, { blockedPart: { auth: 0, vault: 2 } }).text.match(part)?.[1]).toBe('2'); expect(head({ n: 0, kindMissing: 0, noAccount: 0 }, { blockedAuth: 2, blockedPart: { auth: 1, vault: 0 } }).text.match(part)?.[1]).toBe('1');
+    for (const blockedPart of [undefined, null, {}, { auth: 0, vault: 0 }, { vault: null }]) expect(head(none, { blockedPart }).text).not.toMatch(part);
+  });
+  it('평문으로 바꾸기 전 — 멈출 서버가 없으면 말하지 않고, 수를 모르면 모른다고 한다', () => {
+    expect(plainSwitchText({ bm: { kvUsers: 0 } })).toBe(''); expect(plainSwitchText({ bm: { kvUsers: 1200 } })).toMatch(/\*\*1,200대의 접속이 멈춥니다\*\*/); for (const x of [null, undefined, {}, { bm: {} }, { bm: { kvUsers: null } }, { bm: { kvUsers: '3' } }]) expect(plainSwitchText(x)).toMatch(/몇 대인지는 읽지 못했습니다/);
+  });
+  it('숫자 칸도 ‘모두 풀 수 있습니다’ 라고 하지 않는다', () => {
+    const ok = vaultKpis(on()).map((k) => k.sub).join('|'); expect(ok).toContain('모두 풀 수 있습니다');
+    const all = vaultKpis(on({ blockedVault: { n: 2, kindMissing: 0, noAccount: 2 } })); expect(all.map((k) => k.sub).join('|')).toMatch(/2대는 구분이나 구분 전체 계정 때문에 접속하지 않습니다/); expect(all.map((k) => k.sub).join('|')).not.toContain('모두 풀 수 있습니다'); expect(all.some((k) => k.tone === 'warn')).toBe(true);
+  });
+});
+describe('백업에 들어가지 않는 것 · 정상일 때의 말', () => {
+  it('저장소가 새로 만들어졌을 때 · 못 읽을 때 — 포탈 백업으로는 돌아오지 않는다고 말한다', () => {
+    const t = lostStoreText({ mayBeLost: true }); expect(t).toMatch(/사라졌을 수 있습니다/); expect(t).toMatch(/포탈 백업에 들어가지 않습니다 — 포탈 백업을 되돌려도 돌아오지 않습니다/); expect(t).not.toContain('`'); expect(lostStoreText({ mayBeLost: false })).toBe(''); expect(lostStoreText(null)).toBe('');
+    expect(vaultHeadline({ policy: 'encrypted', bm: { mode: 'unreadable', issue: { reason: '읽지 못했습니다.' } } }).text).toMatch(/포탈 백업에 들어가지 않습니다/);
+  });
+  it('정상 — 시안의 칸 그대로 ‘암호화 · 값을 저장할 수 있습니다’ 와 흐린 설명', () => { expect(vaultHeadline(on())).toEqual({ tone: 'ok', title: '암호화', strong: '값을 저장할 수 있습니다', text: '평문 방식이면 저장 · 가져오기가 막힙니다' }); });
 });

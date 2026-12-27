@@ -38,7 +38,10 @@ scripts/release.sh <version> "<제목>" --pyportal "<pyportal 한줄 요약>"
 
 ## 3) 커밋·PR
 - **자기 세션이 바꾼 파일만 선별 스테이징**한다(다중 창 동시작업 — 낯선 변경은 제외·보고).
-- 개발 브랜치(`claude/vmware-global-monitoring-portal-nrnpnt`)에 커밋·push → PR 생성/갱신 → main 머지.
+- **최신 main 에서 새로 만든 작업 브랜치**(`claude/<주제>-<번호>`)에 커밋·push → PR 생성/갱신 → main 머지.
+  옛 개발 브랜치 `claude/vmware-global-monitoring-portal-nrnpnt` 는 v2.914(2026-11-06)에서 멈췄다 — 그 위에서 작업하지 않는다.
+  클라우드 세션이 그 브랜치로 시작했으면(GitHub 기본 브랜치가 아직 그것이면) `git fetch origin +refs/heads/main:refs/remotes/origin/main` 뒤 main 에서 브랜치를 만든다
+  (그 클론은 fetch 설정이 기본 브랜치 하나만 따라갈 수 있어 `git fetch origin main` 으로는 origin/main 이 갱신되지 않았다 — 2026-12-20 · 12-25 실측, `git config --get-all remote.origin.fetch`). 근거 · 예약 실행 영향은 `docs/rules/common.md` '기본 브랜치는 main'.
 - ⚠ **push 뒤 그 커밋의 CI 기록이 보이지 않으면 PR 의 `mergeable` 부터 본다**(`gh api repos/<o>/<r>/pulls/<n> --jq '.mergeable_state'` — `dirty` 면 충돌):
   main 이 앞서 충돌이 나면 `pull_request` CI 가 **아예 돌지 않는다**(실패가 아니라 기록이 없음). 2026-12-08 PR #1222 — 다른 세션이 v3.86.1 · v3.86.2 를
   내는 동안 push 4번(약 1시간)이 CI 없이 지나갔다(같은 세션 12-04 에도 20분). main 을 병합한 뒤에야 CI 가 다시 돈다.

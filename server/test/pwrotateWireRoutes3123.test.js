@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateWireRoutes3123.test.js — v3.123: 버린 예정 값 고르기 · 사본에 실은 버린 값의 수 · 무효가 된 설정 승인 요청이 라우트의 응답과 감사까지 이어지는지(핸들러를 실제로 부른다).
+ * pwrotateWireRoutes3123.test.js — v3.141: 버린 예정 값 고르기 · 사본에 실은 버린 값의 수 · 무효가 된 설정 승인 요청이 라우트의 응답과 감사까지 이어지는지(핸들러를 실제로 부른다).
  * 게이트(관리자 · 소유자 · 본인 OTP)는 부르지 않는다 — 그 시험은 `pwrotateNext3118d` 에 있다. 서버에 접속하지 않는다.
  */
 import { test } from 'node:test';

@@ -14,7 +14,7 @@ import { stripComments } from './_stripComments.js';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwfix118y-'));
 process.env.CONFIG_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
-process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, '..', 'src');
 const WEB = path.join(HERE, '..', '..', 'web', 'src', 'views', 'tools', 'pwrotate');
@@ -235,7 +235,7 @@ test('Y10 형식 검사는 ops.js 한 벌 — 라우트는 그것을 부르기�
   assert.throws(() => O.createOpFormat({ ...OP_BODY, campaign: '' }), (e) => e.status === 400);
   assert.throws(() => O.createOpFormat({ ...OP_BODY, kind: 'nope' }), (e) => e.status === 400);
   const ok = O.createOpFormat({ ...OP_BODY });
-  assert.deepEqual(Object.keys(ok).sort(), ['accounts', 'campaign', 'candidates', 'kind', 'method', 'pilotCount', 'requestId', 'rule', 'scope', 'singleScope', 'title']);
+  assert.deepEqual(Object.keys(ok).sort(), ['accounts', 'campaign', 'candidates', 'kind', 'method', 'pilotCount', 'requestId', 'rule', 'scope', 'singleScope', 'splitShared', 'title']);
   const r = routeSrc();
   const wrap = r.slice(r.indexOf('async function createOpFormat('), r.indexOf('async function createOpFormat(') + 400);
   assert.match(wrap, /O\.createOpFormat\(b\)/);
@@ -292,7 +292,7 @@ test('Y1 설정 — 허용 시간 창 상자는 전체 폭 · 표는 시안 ⑩ 
   const tb = s.slice(s.indexOf('<STable minWidth={760}>'), s.indexOf('</STable>', s.indexOf('<STable minWidth={760}>')));
   const heads = [...tb.matchAll(/<th[^>]*>([^<{]+)</g)].map((m) => m[1].trim());
   assert.deepEqual(heads, ['법인', '시간대(IANA 이름)', '지금 현지 시각', '지금 창', '삭제']);
-  for (const txt of ['창 안', '변경을 보냄', '창 밖', '보내지 않음', '모르는 시간대 이름']) assert.ok(s.includes(txt), txt);   // v3.123(F-13): 시안의 '기다림' 은 사실과 달랐다 — 창 밖 서버는 그 단계에서 빠지고 자동으로 이어지지 않는다
+  for (const txt of ['창 안', '변경을 보냄', '창 밖', '보내지 않음', '모르는 시간대 이름']) assert.ok(s.includes(txt), txt);   // v3.141(F-13): 시안의 '기다림' 은 사실과 달랐다 — 창 밖 서버는 그 단계에서 빠지고 자동으로 이어지지 않는다
   assert.match(s, /보호를 약하게 하는 변경으로 봅니다/, '약화 안내는 그대로');
   assert.equal(/<select|<table|<datalist/.test(s), false);
 });

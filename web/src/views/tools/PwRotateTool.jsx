@@ -13,6 +13,7 @@ import PwRun from './pwrotate/PwRun.jsx';
 import PwNew from './pwrotate/PwNew.jsx';
 import PwFolder from './pwrotate/PwFolder.jsx';
 import PwTargets from './pwrotate/PwTargets.jsx';
+import PwPolicy from './pwrotate/PwPolicy.jsx';
 import PwLedger from './pwrotate/PwLedger.jsx';
 import PwSurvey from './pwrotate/PwSurvey.jsx';
 import PwAd from './pwrotate/PwAd.jsx';
@@ -27,14 +28,14 @@ const STALE_AFTER = STATUS_MS + 10_000;
 
 export default function PwRotateTool() {
   const [tab, setTab] = useHashTab({ base: ['tools', 'pwrotate'], valid: PW_TABS.map((t) => t[0]), fallback: 'run' });
-  // 상태는 15초마다 읽고, 동작이 성공하면 한 번 더 읽는다(`reread` — v3.123 2차 E-21 재현: 닫은 회차가 위 목록에는 최대 15초 ‘쉬는 중’ 이었다). 읽는 길은 이 주기 조회 하나다 —
+  // 상태는 15초마다 읽고, 동작이 성공하면 한 번 더 읽는다(`reread` — v3.141 2차 E-21 재현: 닫은 회차가 위 목록에는 최대 15초 ‘쉬는 중’ 이었다). 읽는 길은 이 주기 조회 하나다 —
   //   따로 읽어 덮으면 어느 쪽이 새것인지 갈린다. 물음을 바꿔 다시 읽는 동안은 앞의 값을 그대로 보인다(비우면 탭이 새로 만들어져 적던 것이 사라진다).
   const [again, setAgain] = useState(0);
   const reread = useCallback(() => setAgain((n) => n + 1), []);
   const { data, error, loading } = usePolling('/admin/pwrotate/status', again ? { again } : {}, STATUS_MS);
   const kept = useRef(null); if (data) kept.current = data;
   const status = data || kept.current;
-  // 앞의 값이 남아 있어도 읽기가 이어서 실패하면 말한다(v3.123 3차 YE-7 재현: 여덟 번 실패해도 아무 말이 없어, 낡은 회차 목록 · 승인 요청이 지금 것처럼 보였다). 훅은 몇 번째 실패인지 주지 않고,
+  // 앞의 값이 남아 있어도 읽기가 이어서 실패하면 말한다(v3.141 3차 YE-7 재현: 여덟 번 실패해도 아무 말이 없어, 낡은 회차 목록 · 승인 요청이 지금 것처럼 보였다). 훅은 몇 번째 실패인지 주지 않고,
   //   같은 글로 또 실패하면 다시 그리지도 않는다 — 첫 실패부터의 시간으로 센다. 다시 읽는 동안(값도 오류도 없다)은 앞의 판정 그대로다: 동작을 누를 때마다 처음부터 세면 끝내 말하지 못한다
   const bad = useRef(''); if (data || error) bad.current = error || '';
   const failing = !!bad.current;
@@ -48,11 +49,11 @@ export default function PwRotateTool() {
   const [openOp, setOpenOp] = useState('');     // 새 회차를 만든 뒤 진행 탭에서 바로 열 회차
   // 진행 탭의 '고른 회차' 와 닫기 · 취소 · 다시 판정의 결과 문구는 **여기(도구)** 에 둔다(v3.118 3차 F2) — 진행 탭 안에 두면 원장 등 다른 탭을 다녀올 때 PwRun 이 새로 만들어져
   //   고른 회차가 기본 선택으로 돌아가고 결과 문구가 사라졌다. 도구를 떠나면(다른 도구로) 함께 사라진다.
-  //   고른 회차는 주소에도 싣는다(v3.123 F-29 — `#/tools/pwrotate/run/<회차 id>`): 새로고침해도 보던 회차가 남고, 승인할 사람에게 그 주소로 알릴 수 있다.
+  //   고른 회차는 주소에도 싣는다(v3.141 F-29 — `#/tools/pwrotate/run/<회차 id>`): 새로고침해도 보던 회차가 남고, 승인할 사람에게 그 주소로 알릴 수 있다.
   const [runSel, setRunSel] = useState(() => hashOp(window.location.hash));
   const [runNotes, setRunNotes] = useState({});   // { [회차 id]: { ok, text, top? } } — top 은 회차 상자 **위**의 한 줄(만든 직후의 결과 · 회차가 옮겨졌다는 말)
   const at = useRef({ tab, runSel }); at.current = { tab, runSel };   // 늦게 온 응답 · 주소 변화가 '지금' 보는 화면을 알게
-  // 새 회차 폼의 표지 — 폼은 그 탭에 들어올 때마다 새로 만들어진다. 들고 날 때마다 늘려, 만들기의 응답이 왔을 때 **누른 그 폼**이 아직 화면에 있는지 견준다(v3.123 2차 E-6)
+  // 새 회차 폼의 표지 — 폼은 그 탭에 들어올 때마다 새로 만들어진다. 들고 날 때마다 늘려, 만들기의 응답이 왔을 때 **누른 그 폼**이 아직 화면에 있는지 견준다(v3.141 2차 E-6)
   const form = useRef({ on: false, no: 0 });
   if (form.current.on !== (tab === 'new')) form.current = { on: tab === 'new', no: form.current.no + 1 };
   const [late, setLate] = useState(null);       // 다른 화면을 보는 사이 끝난 만들기의 결과 { id, ok, text } — 탭 · 회차를 옮기면 거둔다(결과는 그 회차 상자 위에도 남는다)
@@ -82,7 +83,7 @@ export default function PwRotateTool() {
   const go = (k) => setTab(k);
   const startNew = (p) => { setPreset(p); go('new'); };
   // 회차를 만든 뒤 — 결과 한 줄(note)은 그 회차 상자 위에 남긴다. 만들기는 오래 걸릴 수 있다: 그 사이 다른 탭으로 옮겼거나 **다른 폼을 새로 연** 사람의 화면은 바꾸지 않고 알림 한 줄만 보인다
-  //   (v3.123 — F-2 와 같은 부류 · 2차 E-6 재현: 탭만 보면 새 폼도 '새 회차' 라, 두 번째 폼을 적는 중에 회차 화면으로 넘어가고 고른 서버가 사라졌다).
+  //   (v3.141 — F-2 와 같은 부류 · 2차 E-6 재현: 탭만 보면 새 폼도 '새 회차' 라, 두 번째 폼을 적는 중에 회차 화면으로 넘어가고 고른 서버가 사라졌다).
   //   이 함수는 그려질 때의 폼 번호와 범위를 들고 있다 — 만들기를 누른 폼은 자기 때의 것을 부른다.
   const mine = form.current.no;
   const onCreated = (id, note) => {
@@ -97,7 +98,7 @@ export default function PwRotateTool() {
   };
   const lateOp = late ? (status.ops || []).find((o) => o.id === late.id) : null;
   const common = { status, go, reread };
-  // 한글은 낱말 단위로 줄을 바꾸고, 칸보다 긴 글자(영문 코드 · 이름)만 끊는다(v3.123 2차 E-14 재현: ‘있/는지만’). 물려받는 속성이라 여덟 탭과 그 안의 확인 · 열람 창까지 이어진다.
+  // 한글은 낱말 단위로 줄을 바꾸고, 칸보다 긴 글자(영문 코드 · 이름)만 끊는다(v3.141 2차 E-14 재현: ‘있/는지만’). 물려받는 속성이라 여덟 탭과 그 안의 확인 · 열람 창까지 이어진다.
   // 뿌리에는 anywhere 를 쓰지 않는다 — 칸의 최소 폭까지 줄여 긴 법인 이름 옆의 대수(16)가 두 줄로 꺾였다(400px 실측). 최소 폭을 줄여야 하는 표 칸은 그 칸이 스스로 적는다
   return (
     <div data-pwrotate="" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'break-word' }}>
@@ -124,6 +125,7 @@ export default function PwRotateTool() {
       {tab === 'new' && <PwNew {...common} preset={preset} onClearPreset={() => setPreset(null)} onCreated={onCreated} />}
       {tab === 'folder' && <PwFolder {...common} onNew={startNew} />}
       {tab === 'targets' && <PwTargets {...common} onNew={startNew} />}
+      {tab === 'policy' && <PwPolicy {...common} onNew={startNew} />}
       {tab === 'ledger' && <PwLedger {...common} />}
       {tab === 'survey' && <PwSurvey {...common} />}
       {tab === 'ad' && <PwAd {...common} />}

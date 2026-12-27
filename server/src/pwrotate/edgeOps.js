@@ -19,13 +19,13 @@
  *                                  └─ START_MS 안에 시작 신호 없음 · 멈춤 · 허용 시간 지남 ─▶ notSent(대기로 복귀 — 엣지는 승인 없이는 실행하지 않는다)
  *    유실 위치별 결과(시험이 고정 — `pwrotateNext3118c` · `pwrotateHunt3123e`):
  *      인출 응답 유실   → 엣지는 묶음을 모른다 · 중앙은 START_MS 뒤 notSent(예전에는 회신 시한 뒤 '결과 모름')
- *      시작 요청 유실   → 엣지가 같은 표로 두 번까지 더 묻는다(v3.123). 닿으면 승인받아 실행한다 · 끝내 닿지 않으면 실행하지 않고 비밀을 버린다 — 중앙은 START_MS 뒤(또는 엣지의 '시작 안 함' 회신으로 곧바로) notSent
- *      승인 응답 유실   → 중앙은 '시작함' 으로 안다 · 엣지가 같은 표로 다시 물으면 **같은 승인**을 받아 실행한다(v3.123 — 아래 '표').
+ *      시작 요청 유실   → 엣지가 같은 표로 두 번까지 더 묻는다(v3.141). 닿으면 승인받아 실행한다 · 끝내 닿지 않으면 실행하지 않고 비밀을 버린다 — 중앙은 START_MS 뒤(또는 엣지의 '시작 안 함' 회신으로 곧바로) notSent
+ *      승인 응답 유실   → 중앙은 '시작함' 으로 안다 · 엣지가 같은 표로 다시 물으면 **같은 승인**을 받아 실행한다(v3.141 — 아래 '표').
  *                         다시 물은 것까지 다 유실되면 엣지는 실행하지 않는다 → 엣지의 '시작 안 함' 회신이 닿으면 닫는다: 점검 · 검증 · AD 는 notSent,
  *                         **변경 묶음은 notSent + `afterGo`**(부른 쪽이 '결과 모름' 으로 남긴다 — 아래). 그 회신도 유실되면 회신 시한 뒤 '결과 모름'
  *                         (실제로는 아무것도 보내지 않았지만 중앙은 알 수 없다 — 다시 보내지 않고 검증이 확정한다. 지금과 같은 안전 방향)
- *      결과 회신 유실   → 엣지가 간격을 두고 회신 시한 조금 전까지 다시 보낸다(v3.123 — **회신만**, 실행은 한 번). 그래도 닿지 않으면 회신 시한 뒤 '결과 모름'(묶음을 다시 보내지 않는다)
- *    **승인은 서로 다른 표에는 한 번만**(v3.123 — E10): 엣지는 시작 요청에 묶음마다 새로 만든 무작위 표(nonce)를 싣고, 중앙은 승인할 때 그 표를 기억한다. **같은 표**가 다시 오면
+ *      결과 회신 유실   → 엣지가 간격을 두고 회신 시한 조금 전까지 다시 보낸다(v3.141 — **회신만**, 실행은 한 번). 그래도 닿지 않으면 회신 시한 뒤 '결과 모름'(묶음을 다시 보내지 않는다)
+ *    **승인은 서로 다른 표에는 한 번만**(v3.141 — E10): 엣지는 시작 요청에 묶음마다 새로 만든 무작위 표(nonce)를 싣고, 중앙은 승인할 때 그 표를 기억한다. **같은 표**가 다시 오면
  *      (프록시가 요청을 두 번 전달 · 승인 응답 유실 뒤의 재시도) 같은 승인을 다시 준다 — 싣는 것은 **남은** 시한뿐이고(처음 승인 때부터 센다 · 회신 시한을 다시 걸지 않는다),
  *      '보냄' 표시(`beforeStart`)를 다시 부르지 않고, 비밀을 다시 싣지 않는다. 표를 아는 것은 그 묶음을 인출한 프로세스 하나이고 그 프로세스는 승인을 한 번 읽으면 더 묻지 않으므로
  *      실행은 어떤 경우에도 한 번이다. 표가 없거나(옛 엣지) 꼴이 다르거나 다른 표면 예전처럼 거절(409)한다. 예전에는 두 번째 요청이 늘 409 라, 요청이 두 번 전달되기만 해도
@@ -37,6 +37,8 @@
  *    판본 혼재: 표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작 · 승인 단계 없음) · 옛 중앙은 `needStart` 를 싣지 않으므로 새 엣지도 예전 방식으로 실행한다.
  *    산수(시험이 고정): 엣지 인출 시한 + 엣지 시작 요청 시한 < START_MS ≤ min(PICKUP_MS, SECRET_TTL_MS) · START_MS + 가장 긴 묶음 회신 시한 + PICKUP_MS ≤ HOLD_MAX_MS.
  *    적용 범위: 큐의 네 종류 전부(precheck · change · verify · ad) — 점검 · 검증도 시도 예산을 쓰고 AD 조회는 읽기 계정 비밀번호를 싣는다.
+ *  · **공통 계정 나누기를 아는 엣지에게만**(`split` — pwrotate/splitShared.js): 서버마다 다른 값을 넣는 변경 묶음은 엣지가 바꾸기 전에 자기 등록부의 공통 계정 서버마다 이 서버만의 비밀번호를 둬야 한다. 인출 때 `split=1` 을 붙이지 않은
+ *    옛 엣지에는 그 묶음을 내주지 않고 닫는다(notSent) — 내주면 그 법인의 다음 수집이 옛 공통 비밀번호로 거부되고, 같은 계정을 쓰는 서버 전부의 수집이 멈춘다.
  *  · **'보냄' 표시는 실행이 시작되는 그 순간에**(v3.118 점검 한계13 — `beforeStart`): 부른 쪽(runner)이 준 **동기** 함수를 실행이 시작되는 두 곳에서만 부른다 —
  *    시작 확인 묶음은 **승인을 내주기 직전**(`startEdgeJob`), 옛 엣지(표지 없는 인출)는 **인출해 내주기 직전**(`takeEdgeJobs`). 같은 틱 안에서 `표시 → 상태 바꿈 → 승인/비밀 반환` 순서다.
  *    표시가 던지면 **승인하지 않고 · 비밀을 내주지 않고** '보내지 않음' 으로 닫는다. 그래서 '승인은 나갔는데 표시가 없다' 는 상태는 없고, 반대(표시는 됐는데 승인 응답이 유실)는
@@ -44,15 +46,16 @@
  *    새로 실행을 시작시키는 곳을 더하면 반드시 `markStart` 를 먼저 지나게 할 것.
  *  · **승인 뒤의 '시작 안 함' 회신**(v3.118 점검 한계11): 승인을 내준(dispatched) 변경 묶음에 엣지가 '시작하지 않았다' 고 알리면 닫기는 하되 `afterGo: true` 를 싣는다 —
  *    승인이 이미 나갔으므로 부른 쪽은 '보내지 않음(대기)' 으로 되돌리지 않고 '결과 모름' 으로 남겨 검증이 확정하게 한다. 승인 전(taken)의 회신은 예전 그대로다(`afterGo` 없음).
- *  · **중앙 주소가 평문 http 인 엣지에는 내주지 않는다**(v3.123 — E7): 묶음에는 기존 후보 값 · 새 값이 실린다. 엣지가 인출 때 자기 회선을 알리고(`tls` — 루프백이 아닌 http 면 false),
+ *  · **중앙 주소가 평문 http 인 엣지에는 내주지 않는다**(v3.141 — E7): 묶음에는 기존 후보 값 · 새 값이 실린다. 엣지가 인출 때 자기 회선을 알리고(`tls` — 루프백이 아닌 http 면 false),
  *    false 면 그 엣지의 줄 선 묶음을 모두 notSent 로 닫는다(비밀은 한 글자도 나가지 않는다). 예외는 중앙의 환경 변수 `PWROTATE_HTTP_ALLOW`(엣지 이름 · `*`)뿐이다.
  *    표지를 보내지 않는 옛 엣지는 **모름(null)** — 예전처럼 내준다(보호된 것으로 세지 않는다 · `edgeInfoView` 에 모름으로 보인다). 엣지의 말이므로 회선을 바꿔치는 공격은 막지 못한다(TLS 검증의 몫).
- *  · **데모와는 주고받지 않는다**(v3.123 반증 D-13 — demoMode.js): 데모 회차의 묶음은 넣지 않는다(엣지는 그 값으로 실제 서버를 바꾼다). 데모로 도는 엣지에는 내주지 않는다(그 엣지의 통로는
+ *  · **데모와는 주고받지 않는다**(v3.141 반증 D-13 — demoMode.js): 데모 회차의 묶음은 넣지 않는다(엣지는 그 값으로 실제 서버를 바꾼다). 데모로 도는 엣지에는 내주지 않는다(그 엣지의 통로는
  *    가짜라 서버에 접속하지 않은 '성공' 이 돌아온다) — 엣지가 인출 때 알리는 `demo` 로 가른다. 알리지 않는 옛 엣지(v3.92 ~ v3.122)는 **가려내지 못한다**(예전처럼 내준다 — 엣지도 함께 올릴 것).
- *  · **회신이 오지 않아 닫힌 묶음**에는 종류와 무관하게 `lost: true` 를 싣는다(v3.123). `unknown`(결과 모름)은 예전처럼 변경 묶음에만.
+ *  · **회신이 오지 않아 닫힌 묶음**에는 종류와 무관하게 `lost: true` 를 싣는다(v3.141). `unknown`(결과 모름)은 예전처럼 변경 묶음에만.
  */
 import crypto from 'node:crypto';
-import { batchBudgetMs, demoChannelsInUse } from './exec.js';
+import { batchBudgetMs } from './budget.js';
+import { demoChannelsInUse } from './demoMode.js';
 import { sanitizeEdgeCredSync } from './sanitize.js';
 import { capTrim } from '../util/capStr.js';
 
@@ -76,7 +79,7 @@ const lc = (v) => String(v ?? '').trim().toLowerCase();
 /** 시작 요청의 표(nonce) 꼴 — 다르면 '표 없음' 이다(기억하지 않는다 → 두 번째 요청은 거절). */
 const START_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 /*
- * 엣지의 마지막 인출 · 거절(v3.123 — 메모리 전용). '가져가지 않았습니다' 의 사유와 상태 화면에만 쓴다 — 지난 인출의 사정으로 묶음을 막거나 내주지 않는다(판정은 그 인출의 표지로).
+ * 엣지의 마지막 인출 · 거절(v3.141 — 메모리 전용). '가져가지 않았습니다' 의 사유와 상태 화면에만 쓴다 — 지난 인출의 사정으로 묶음을 막거나 내주지 않는다(판정은 그 인출의 표지로).
  *   두 표를 따로 둔다: 거절된 이름은 공유 토큰을 가진 쪽이 **주장한 값**이라, 한 표에 두면 지어낸 이름이 실제 인출 기록을 밀어낼 수 있다.
  */
 const INFO_KEEP = 200;
@@ -108,7 +111,7 @@ function agoText(ms) {
   return s < 172_800 ? `${Math.floor(s / 3_600)}시간 전` : `${Math.floor(s / 86_400)}일 전`;
 }
 /**
- * '가져가지 않았습니다' 뒤에 붙는 사유 — 중앙이 아는 것만 말한다(v3.123 — E11). 예전에는 꺼짐 · 옛 판본 · 토큰 없음 셋으로 단정해, 켜져 있고 앞 작업을 붙잡고 있는 엣지나 프록시가 이 경로를
+ * '가져가지 않았습니다' 뒤에 붙는 사유 — 중앙이 아는 것만 말한다(v3.141 — E11). 예전에는 꺼짐 · 옛 판본 · 토큰 없음 셋으로 단정해, 켜져 있고 앞 작업을 붙잡고 있는 엣지나 프록시가 이 경로를
  *   막은 엣지에서도 토큰을 다시 발급하게 했다. 시한이 찬 그때 계산한다(묶음을 넣은 뒤에 인출 · 거절이 있었을 수 있다).
  */
 function notTakenWhy(agent) {
@@ -179,6 +182,8 @@ function markStart(job) {
 }
 const MARK_FAILED_TEXT = '보냄 표시를 기록하지 못해 시작하지 않았습니다 — 서버에는 아무것도 보내지 않았습니다.';
 
+const SPLIT_OLD_TEXT = (a) => `법인 엣지 ‘${a}’ 의 판이 낮아 공통 계정으로 붙는 서버에 이 서버만의 비밀번호를 두지 못합니다 — 그 엣지를 최신판으로 올린 뒤 다시 시작하세요. 서버에는 아무것도 보내지 않았습니다.`;
+
 /** 중앙 주소가 평문 http 인 엣지에도 내주기로 한 곳(운영자의 예외 — 중앙 환경 변수 · 부를 때마다 읽는다). 엣지 이름을 쉼표로 · `*` 는 전체 · 대소문자 무시. */
 function httpAllowed(agent) {
   const names = String(process.env.PWROTATE_HTTP_ALLOW ?? '').slice(0, 8_192).split(',').map(lc).filter(Boolean);
@@ -190,9 +195,9 @@ const demoEdgeText = (agent) => `법인 엣지 ‘${agent}’ 가 데모 모드(
 
 /**
  * 이 엣지 몫을 꺼낸다 — 한 번에 하나. 이미 가져가 돌리는 묶음이 있으면 주지 않는다.
- * @param {{startAck?:boolean, tls?:boolean|null, enc?:boolean|null}} [o] 엣지가 인출에 실은 자기 사정 — tls: 중앙까지의 회선이 보호되는가 · enc: 비밀 저장 방식이 암호화인가(false 면 credsync.js 가 그 엣지의 저장 계정을 갱신하지 않는다) · null 은 모름
+ * @param {{startAck?:boolean, tls?:boolean|null, enc?:boolean|null, demo?:boolean|null, split?:boolean}} [o] 엣지가 인출에 실은 자기 사정 — tls: 중앙까지의 회선이 보호되는가 · enc: 비밀 저장 방식이 암호화인가(false 면 credsync.js 가 그 엣지의 저장 계정을 갱신하지 않는다) · null 은 모름
  */
-export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = null, demo = null } = {}) {
+export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = null, demo = null, split = false } = {}) {
   const me = lc(agentName);
   if (!me) return [];
   remember(_claims, me, { agent: String(agentName).trim(), at: Date.now(), tls: flagOf(tls), enc: flagOf(enc), demo: flagOf(demo) });
@@ -211,6 +216,7 @@ export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = nu
     let why = null;
     if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
     if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
+    if (j.kind === 'change' && j.args?.split === true && split !== true) { finish(j, { ok: false, notSent: true, reason: SPLIT_OLD_TEXT(j.agent) }); continue; }
     // 옛 엣지(표지 없는 인출)는 인출이 곧 시작이다 — 비밀을 내주기 **전에** '보냄' 을 기록한다. 기록하지 못하면 내주지 않는다.
     if (startAck !== true && !markStart(j)) { finish(j, { ok: false, notSent: true, reason: MARK_FAILED_TEXT }); continue; }
     job = j; break;
@@ -237,7 +243,7 @@ export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = nu
   return [{ id: job.id, kind: job.kind, args, ttlMs: ms - MARGIN_MS, concurrency: job.concurrency, ...(needStart ? { needStart: true, startMs: START_MS } : {}), ...(secret ? { secretArgs: secret } : {}) }];
 }
 
-/** 회신 시한을 건다(실행이 시작된 때부터). 변경 묶음이 회신하지 않으면 '결과 모름' — 다시 보내지 않는다. `lost` = 회신이 오지 않았다(종류와 무관 · v3.123). */
+/** 회신 시한을 건다(실행이 시작된 때부터). 변경 묶음이 회신하지 않으면 '결과 모름' — 다시 보내지 않는다. `lost` = 회신이 오지 않았다(종류와 무관 · v3.141). */
 function armResult(job, ms) {
   clearTimeout(job.timer);
   const mutating = job.kind === 'change';
@@ -250,18 +256,20 @@ function armResult(job, ms) {
 /** 엣지가 시작하지 않은 까닭 코드 — 바꾼 비밀번호를 자기 등록부 · 키볼트에 저장할 수 없다(엣지 워커와 공용). */
 export const STORE_REFUSED = 'store-refused';
 /** 그 까닭의 안내(중앙의 고정 문구 — 엣지는 저장처와 사유 **코드**만 보낸다). 모르는 코드 · 옛 엣지는 저장처를 가리지 않는 안내로. */
-const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을' });
+const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을', split: '공통 계정 서버에 이 서버만의 비밀번호를' });
 const STORE_WHY = Object.freeze({ 'registry-unreadable': '읽지 못했습니다(손상 또는 권한 — 백업에서 되돌리세요)', 'keyvault-unreadable': '읽지 못했습니다(키볼트 화면의 안내를 따르세요)', 'registry-write-failed': '쓰지 못했습니다(디스크 여유와 파일 권한을 확인하세요)', 'keyvault-write-failed': '쓰지 못했습니다(그 엣지의 키볼트 화면이 까닭을 말합니다 — 디스크 여유, 파일 권한, 잠김, 저장소 손상)',
   SECRETS_KEY_MISSING: '암호화 키가 없어 쓸 수 없습니다(그 엣지의 SECRETS_KEY 또는 secrets-key 를 되돌리고 재시작하세요. 키를 정말 잃었으면 그 엣지를 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', 'key-ephemeral': '암호화 키가 디스크에 없어 쓸 수 없습니다(설정 폴더의 여유와 권한을 확인하고 재시작하세요)', 'key-changed': '암호화 키가 저장할 때의 키와 달라 쓸 수 없습니다(그 엣지의 원래 키를 되돌리고 재시작하세요. 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못해 쓸 수 없습니다(설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요)',
   'edge-plain': '평문으로 저장하고 있어 새 비밀번호를 적지 않습니다(그 엣지 포탈의 설정 › 보안 › 자격증명 저장 방식을 암호화로 바꾸세요)' });
+/** 이 서버만의 비밀번호를 두지 못한 까닭(where 'split') — 저장처의 까닭과 문장이 달라 따로 둔다. */
+const SPLIT_WHY = Object.freeze({ 'store-unreadable': '둘 수 없습니다(그 엣지의 공통 계정 저장소 · 키볼트 저장소 · 법인 목록 · 정지 기록 가운데 하나를 읽지 못했습니다)', 'registry-unreadable': '둘 수 없습니다(그 엣지의 서버 등록부를 읽지 못했습니다)' });
 const own = (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : '');
-const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
+const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = r.where === 'split' ? own(SPLIT_WHY, r.why) || '두지 못했습니다(그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요)' : own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
 
 /**
  * 엣지의 시작 신호(v3.118) — 가져간(taken) 묶음을 그 대상 엣지가 시작하겠다고 알린다. **승인(`go: true`)은 서로 다른 표에는 한 번만** 나간다.
  * 승인하면 그때부터 회신 시한을 센다. 닫힌 묶음(시작 시한 지남 · 멈춤) · 이미 시작한 묶음 · 인출 전 묶음은 거절한다 — 거절받은 엣지는 실행하지 않고 비밀을 버린다.
  * 승인 직전에 부른 쪽 조건(guard)을 다시 본다 — 깨졌으면 보내지 않은 것으로 닫고 거절한다.
- * **같은 표가 다시 오면**(v3.123 — 머리말 '표') 같은 승인을 다시 준다: 남은 시한만 싣고, 표시 · 타이머 · 상태는 건드리지 않는다. 그 사이 조건이 깨졌으면 거절만 한다(승인이 이미 나간 묶음이라 닫지 않는다).
+ * **같은 표가 다시 오면**(v3.141 — 머리말 '표') 같은 승인을 다시 준다: 남은 시한만 싣고, 표시 · 타이머 · 상태는 건드리지 않는다. 그 사이 조건이 깨졌으면 거절만 한다(승인이 이미 나간 묶음이라 닫지 않는다).
  * @param {{nonce?:string|null}} [o] 엣지가 묶음마다 새로 만든 무작위 표
  * @returns {{ok:true, go:true, ttlMs:number}|{ok:false, go:false, status:number, reason:string}}
  */
@@ -347,7 +355,7 @@ export function edgeCredSyncView() { return [..._credSync.values()].map((v) => (
 
 /**
  * 엣지별 인출 사정(상태 화면용 — 값 · 토큰 없음). 시각은 ms, 모르는 것은 null 이다(0 · false 로 읽지 말 것).
- * `httpAllowed` 는 중앙 주소가 평문 http 인 엣지(tls === false)에만 있다 — 운영자가 예외로 두어 실제로 내주는가(화면이 '내려보내지 않습니다' 라고 틀리게 말하지 않게 · v3.123).
+ * `httpAllowed` 는 중앙 주소가 평문 http 인 엣지(tls === false)에만 있다 — 운영자가 예외로 두어 실제로 내주는가(화면이 '내려보내지 않습니다' 라고 틀리게 말하지 않게 · v3.141).
  * `tokenRejectedAt` 만 있는 줄의 이름은 공유 토큰으로 온 요청이 **주장한** 이름이다. `tokenRejectedAt > lastClaimAt` 이면 지금 막혀 있는 것이고, 반대면 이미 풀린 옛 거절이다.
  * @returns {{agent:string, lastClaimAt:number|null, tls:boolean|null, httpAllowed?:boolean, enc:boolean|null, demo:boolean|null, tokenRejectedAt:number|null}[]}
  */

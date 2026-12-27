@@ -735,19 +735,25 @@ export function subnetsFromRows(rows, vcenterId = '', allowed = null) {
       // 시트 status 'duplicate' 와 같은 판정 — 시트는 그 주소의 첫 행이 해제(released)면 'released', 스캔 행이면 'scanned' 로 먼저 정하고
       // 그 밖에 행이 둘 이상일 때만 'duplicate' 다(subnetSheetsGen). 원장 행 순서가 같아 첫 행도 같다(테스트가 시트와 대조).
       let bad = 0; let rel = 0;
+      // v3.135(시안 ① 현황 '사용 중 — VM · 물리 · 스캔만'): 사용 중 주소를 첫 행의 소유 종류로 나눈다(대역 맵 mapCellKind 와 같은 첫 행 ·
+      //   해제 이력은 빼서 합이 used - rel = 점유의 대장 몫과 같다 — 시험이 대조). 수동 등록은 따로(man).
+      const kinds = { vm: 0, bm: 0, scan: 0, man: 0 };
       for (const e of m.perIp.values()) {
-        if (e.first.released) rel += 1;   // v3.113(반증 2): 시트 status 'released' — 대장 행이지만 지금 쓰는 주소가 아니다(웹 occOf 가 점유에서 뺀다)
-        else if (e.n > 1 && e.first.serverType !== 'Scanned') bad += 1;
+        if (e.first.released) { rel += 1; continue; }   // v3.113(반증 2): 시트 status 'released' — 대장 행이지만 지금 쓰는 주소가 아니다(웹 occOf 가 점유에서 뺀다)
+        if (e.n > 1 && e.first.serverType !== 'Scanned') bad += 1;
+        const ot = e.first.ownerType;
+        if (ot === 'host') kinds.bm += 1; else if (ot === 'vm') kinds.vm += 1; else if (ot === 'manual') kinds.man += 1; else kinds.scan += 1;
       }
       return {
         subnet: `${base}.0/24`, base, used: byBase.get(base).size, ...policyCellCounts(base, byBase.get(base), vcenterId, pols),
         vcNames: vcNames.slice(0, 3), vcCount: vcNames.length, bad, rel, policies: countSubnetPolicies(pols, base, vcenterId),
+        kinds, vcIds: [...m.vcs.keys()].sort(), // v3.135: 현황 '법인별' 행을 누르면 그 법인 vCenter 의 대역만(웹이 vcIds 로 고른다)
       };
     });
 }
 
 /** 기억한 목록을 내줄 때 — 호출부가 고쳐도 기억이 바뀌지 않게(배열 칸 vcNames 도 새로). */
-const copySubnet = (s) => ({ ...s, vcNames: Array.isArray(s.vcNames) ? [...s.vcNames] : [] });
+const copySubnet = (s) => ({ ...s, vcNames: Array.isArray(s.vcNames) ? [...s.vcNames] : [], vcIds: Array.isArray(s.vcIds) ? [...s.vcIds] : [], kinds: s.kinds ? { ...s.kinds } : s.kinds });
 
 /** 대역 목록의 '정책 N' 후보 — 시트(buildSubnetSheets)와 같은 범위 판정: 켜진 정책 · 범위 계정은 claim 이 범위 안인 것만. */
 function subnetPolicyCandidates(vcenterId, allowed) {

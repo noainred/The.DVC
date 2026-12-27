@@ -39,6 +39,8 @@ import { remotePowerEntries, getCollectorStatus } from '../collector/state.js';
 import { allRemoteServers } from '../collector/remoteInventory.js';
 import { loadCollectors, registryLoadError as collectorsLoadError, normalizeCollectorUrl } from '../collector/registry.js';
 import { summarizeRegistryError, REGISTRY_ERROR_LABEL } from '../util/registryCore.js';
+import { hypervPseudoHosts, hypervEntries } from '../hyperv/view.js';
+import { registryLoadError as hypervRegistryLoadError } from '../hyperv/registry.js'; // v3.133: Hyper-V 호스트도 가상화 호스트다
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
@@ -255,6 +257,7 @@ export function classifyFleet({ hosts = [], vcenters = [], servers = [], tags = 
       ...(backed && m.source === 'remote' && m.collectorId != null && String(m.collectorId).trim() ? { idracCollectorId: String(m.collectorId).trim() } : {}),
       // v2.733(C2-02): vCenter 추정 전력을 지금 값으로 쓰지 않은 사유(getFleetInventory 가 비운 호스트만 — 없으면 싣지 않는다).
       ...(h.powerUnread ? { powerUnread: h.powerUnread } : {}),
+      ...(h.platform ? { platform: h.platform } : {}),   // v3.133: 'hyperv' — vCenter 호스트에는 싣지 않는다
     });
   }
 
@@ -540,6 +543,16 @@ export function fleetKeySources(snap, { now = Date.now(), collectors = null } = 
     addKey(live, h.serviceTag); addKey(live, h.name);
     if (h.name) addKey(live, vcPowerKey(h.vcenterId, h.name));
   }
+  // 3-1) v3.133 Hyper-V 호스트(시리얼 · 컴퓨터 이름) — classifyFleet 의 hosts 에 덧붙는 의사 호스트와 같은 집합.
+  //   이 기동에서 아직 한 번도 읽지 못한 등록(수집 전)은 그 호스트 키를 모른다 — 첫 수집이 끝나면 풀린다(꺼 둔 등록은 막지 않는다).
+  try {
+    for (const h of hypervPseudoHosts()) { addKey(live, h.serviceTag); addKey(live, h.name); }
+    // 호스트 식별값을 하나도 모르는 등록(수집 전 · 직전 값 없는 실패)은 보류한다 — **기동 뒤 30분까지만**(보류에는 시한: 한 번도 올리지 않는 엣지에 맡긴 등록이
+    //   전 법인의 베어메탈 유령 판정을 영원히 막지 않게 — 점검 M-4). 그 뒤에는 그 호스트를 모르는 것으로 본다(vCenter 의 pending 과 같은 취급).
+    if (hypervRegistryLoadError()) unreadable.push({ source: 'hyperv', reason: 'Hyper-V 등록부를 읽지 못했습니다' });
+    const early = process.uptime() < 30 * 60;
+    for (const e of hypervEntries()) if (early && (e.state === 'pending' || e.state === 'error')) unreadable.push({ source: 'hyperv', id: String(e.reg.id), reason: `Hyper-V '${e.reg.name || e.reg.id}' 을(를) 이 기동 뒤 아직 읽지 못했습니다` });
+  } catch { unreadable.push({ source: 'hyperv', reason: 'Hyper-V 등록부를 읽지 못했습니다' }); }
   for (const v of hostListUnknownVcenters(snap)) {
     unreadable.push({ source: 'vcenter', id: v.id, reason: v.status === 'disabled'
       ? `vCenter '${v.name}' 이(가) 비활성이라 호스트 목록을 모릅니다(다시 켜서 한 번 수집되거나, 등록을 삭제하면 정리할 수 있습니다)`
@@ -626,8 +639,16 @@ export async function getFleetInventory(snap) {
       }
     } catch { /* 엣지 데이터 없음 무시 */ }
   }
+  // v3.133: Hyper-V 호스트를 분류 입력에 덧붙인다 — 같은 물리 서버의 iDRAC 등록(서비스 태그 = Win32_BIOS 시리얼, 또는 이름)이
+  //   베어메탈이 아니라 **가상화 호스트**로 분류된다(법인 = 등록의 vcenterId). vCenter 호스트와 같은 이름·태그면 vCenter 쪽이 먼저다(뒤에 붙인다).
+  //   전력·사용률은 이 의사 호스트에 없다(받치는 iDRAC 이 있으면 그 값). 못 읽으면 덧붙이지 않는다(분류는 예전 그대로).
+  let hvHosts = [];
+  try {
+    const seen = new Set(hosts.flatMap((h) => [norm(h?.serviceTag), norm(h?.name)]).filter(Boolean));
+    hvHosts = hypervPseudoHosts().filter((h) => !seen.has(norm(h.serviceTag)) && !seen.has(norm(h.name)));
+  } catch { hvHosts = []; }
   const result = classifyFleet({
-    hosts, vcenters: snap?.vcenters || [], servers,
+    hosts: hvHosts.length ? [...hosts, ...hvHosts] : hosts, vcenters: snap?.vcenters || [], servers,
     tags: loadFleetTags(), assign: loadFleetAssign(),
     universeDupes: servers.universeDupes || [],   // 다음 점검 ①(2차)
   });

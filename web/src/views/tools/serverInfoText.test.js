@@ -45,6 +45,13 @@ describe('서버 정보 — 표시 도우미', () => {
     expect(sourceText({ account: { pending: true } }).label).toBe('승인 대기');
     expect(osText('')).toBe('미지정(Linux 로 읽음)');
   });
+  it('구분 전체 계정으로 읽는 서버를 ‘미설정’ 이라고 하지 않는다 — 서버 판정(access)이 먼저', () => {
+    const t = (access, x = {}) => sourceText({ account: { source: 'none', access: { code: '', source: 'none', who: '', name: '', ...access }, ...x } });
+    expect(t({ source: 'base', who: 'mon' })).toEqual({ label: '구분 전체에서 물려받음', tone: 'ok', account: '계정 mon' }); expect(t({ source: 'kind', who: 'dbmon' }).label).toBe('사용자 구분에서 물려받음');
+    expect(t({ code: 'account-stopped', source: 'base', who: 'root', name: '베어메탈 Linux · plmon' })).toMatchObject({ label: '구분 전체에서 물려받음', account: '계정 베어메탈 Linux · plmon', notice: { chip: '정지' } });
+    expect(t({ code: 'inherit-pending' }, { source: 'own' })).toMatchObject({ label: '승인 대기', notice: { link: '키볼트에서 승인' } }); expect(t({ code: 'own-feature' }, { source: 'own' }).label).toBe('이 기능 밖'); expect(t({ code: 'not-configured' }).label).toBe('계정 없음');
+    expect(sourceText({ account: { source: 'base' } }).label).toBe('구분 전체에서 물려받음'); expect(sourceText({ account: { source: 'none' } }).label).toBe('미설정');
+  });
 });
 
 describe('결과 코드 문구 — 점검 1회차 W6', () => {

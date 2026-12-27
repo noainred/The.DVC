@@ -47,7 +47,7 @@ export default function PwFolder({ status, onNew }) {
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [data]);
   const curVc = vc || vcs[0]?.id || '';
-  // 처음 보인 법인으로 굳힌다(v3.123 2차 재현: 새로고침에서 그 법인이 빠지면 말없이 다른 법인의 같은 이름 폴더로 넘어갔다 — 거기서 회차를 만들 수 있었다)
+  // 처음 보인 법인으로 굳힌다(v3.141 2차 재현: 새로고침에서 그 법인이 빠지면 말없이 다른 법인의 같은 이름 폴더로 넘어갔다 — 거기서 회차를 만들 수 있었다)
   useEffect(() => { if (!vc && curVc) setVc(curVc); }, [vc, curVc]);
   const lost = !!data && !!vc && !vcs.some((v) => v.id === vc);   // 고른 법인의 VM 이 지금 목록에 없다 — 선택지로 남겨 그렇게 적는다(없으면 브라우저가 첫 법인을 고른 것처럼 보인다)
   const tree = useMemo(() => folderTree((data?.rows || []).filter((r) => r.key.startsWith('vm:') && r.corp === curVc)), [data, curVc]);

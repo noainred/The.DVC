@@ -182,6 +182,19 @@ test('GF-R1 ② 직접 수집 대상은 문이 막지 않는다 · 자격증명 
   assert.ok(b2.txt.includes('인증 실패로 멈춰 있어'), '둘째 내보내기는 정지 사유로 적는다');
 });
 
+test('GF-R1 ③ 고치기 전 접속처라 건너뛴 vCenter — 로그인 0 · 내보내기는 조회하지 않음으로 적고 인증 정지라 하지 않는다 · 배치 화면을 여러 번 골라도 같다', async () => {
+  // 화면에서 주소를 고친 뒤 파일을 손으로 되돌렸다(주 수집이 다시 견주기 전) — 지금 등록부의 주소가 '고치기 전 접속처' 다.
+  const { vcAuthGuard } = await import('../src/vcenter/restClient.js'); const { releaseMovedStops } = await import('../src/util/authGuard.js'); const { vcAccessMoved } = await import('../src/vcenter/registry.js'); const { getPlacement } = await import('../src/provision/placement.js');
+  const cur = JSON.parse(fs.readFileSync(path.join(DIR, 'vcenters.json'), 'utf8')).vcenters.find((x) => x.id === 'vc-b'); const n0 = VC.b.st.logins;
+  vcAuthGuard.clearAuthStop('vc-b'); vcAuthGuard.markAuthStopped('vc-b', cur, 'InvalidLogin (test)'); releaseMovedStops(vcAuthGuard, [cur], [{ ...cur, host: 'https://192.0.2.99' }], vcAccessMoved);
+  const { txt, reports } = await exportText('vc-b'); assert.equal(reports, 0);
+  assert.match(txt, /고치기 전 접속처로 돌던/); assert.match(txt, /조회하지 않음 \d+건\(주소를 방금 고침 \d+\)/); assert.ok(txt.includes('리포트 없음(조회하지 않음)')); assert.ok(!txt.includes('조회 실패:')); assert.ok(!txt.includes('인증 실패로 멈춰 있어'));
+  const f = await (await fetch(`${base}/api/tools/vm-finder`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ withAvg: true, vcenterIds: ['vc-b'] }) })).json();
+  assert.equal(f.items.length, 4); assert.equal(f.avgNotQueried, 4, '유휴 VM 평균도 조회하지 않음으로 센다'); assert.deepEqual(f.authStopped, {}); assert.ok(f.items.every((x) => x.idle === null && !x.authStopped));
+  for (let i = 0; i < 3; i++) { const p = await getPlacement('vc-b'); assert.equal(p.authStopped, null, '인증 정지가 아니다'); assert.match(p.foldersSource, /^skipped: .*고치기 전 접속처/); assert.deepEqual(p.folders, ['vm']); }
+  assert.equal(VC.b.st.logins, n0, '거부된 비밀번호로 로그인하지 않는다');
+});
+
 // ─────────────────────────────── GG-R1 ───────────────────────────────
 test('GG-R1 FQDN ESXi 의 관리 IP: IP 대장은 호스트 행 · 위협 화면 rogue 목록에는 없다(판정 한 벌 — hostLedgerIp)', async () => {
   const ss = await import('../src/ipam/scanStore.js');

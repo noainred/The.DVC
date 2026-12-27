@@ -60,9 +60,9 @@ export async function getPlacement(vcenterId) {
       if (block?.skipReason) {
         skipReason = block.skipReason;
         foldersSource = `skipped: ${block.skipReason}`;
-      } else if (block?.authStopped) {
-        authStopped = block.authStopped;
-        foldersSource = `auth-stopped: ${block.reason}`;
+      } else if (block) {   // authStopped 가 null 인 것은 고치기 전 접속처라 건너뛰는 것이다(인증 정지가 아니다 — authGuard) — 그래도 로그인하지 않는다(고를 때마다 부르는 조회다)
+        authStopped = block.authStopped || null;
+        foldersSource = `${authStopped ? 'auth-stopped' : 'skipped'}: ${block.reason}`;
       } else {
         try {
           const r = await collectFoldersAndPools(vc);

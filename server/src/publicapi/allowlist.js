@@ -7,9 +7,9 @@
  * 백업 다운로드(= `AUTH_SECRET`·TOTP 시크릿 사본)가 섞여 있다. "전부 노출" 은 외부 포탈의 키
  * 하나가 인프라 전체를 조작할 수 있다는 뜻이므로, **여기 적힌 것만** 나간다.
  *
- * ⚠⚠ **상태변경을 여기 넣지 말 것.** `ENDPOINTS` 의 모든 항목은 GET 이고
- * `test/publicApi2562.test.js` 가 소스에서 그것을 고정한다. 쓰기를 열어야 하면 별건으로
- * 다루고, 그때도 '관리자가 명시적으로 고른 경로만' 이라는 축을 유지할 것.
+ * ⚠⚠ **`ENDPOINTS` 에 상태변경을 넣지 말 것.** 그 표의 모든 항목은 GET 이다. 쓰기는 아래 **`ACTIONS`** 하나에만 선언한다(사용자 컨펌 시안
+ * `docs/design/public-api-write/` — 여섯 동작). '관리자가 키마다 명시적으로 고른 동작만' 이라는 축은 같고, 문(범위 · 중복 방지 · 승인 · 기록)은
+ * `routes/publicApiActions.js` 가 세운다. `test/publicApi2562.test.js` 가 '선언된 동작 경로만 쓰기' 를 소스에서 고정한다.
  *
  * ⚠⚠ **내부 경로를 그대로 노출하지 않는다.** 이 저장소의 응답은 자체 UI 전용으로 만들어져
  * 필드가 자유롭게 바뀐다 — 실제로 `zoning.zones` 가 숫자→배열로, `capacityNote`→
@@ -303,4 +303,57 @@ export function project(row, fields) {
 /** 목록 투사. */
 export function projectAll(rows, fields) {
   return (Array.isArray(rows) ? rows : []).map((r) => project(r, fields));
+}
+
+/* ── 쓰기 동작 ────────────────────────────────────────────────────────────── */
+
+/**
+ * 쓰기 동작 카탈로그 — 키마다 하나씩 고른다(거부 기본값 · 기존 키는 전부 빈 값 = 조회 전용).
+ *
+ * ⚠⚠ **사람의 OTP 가 필요한 동작은 여기 넣지 않는다**(복원 · VM 생성 · 원격 명령 · 긴급중단 · 설정 · 계정 · 권한 · 업그레이드 — 시안 §4).
+ *   키는 그 확인을 대신할 수 없다. 인프라에 닿는 동작은 `mode:'approval'` 이다 — 접수만 하고 포탈에서 사람이 승인해야 돈다.
+ *  · key    — 키 레코드(writeActions)와 화면이 쓰는 이름
+ *  · name   — 응답의 action 값(외부 계약 — 바꾸지 말 것)
+ *  · mode   — 'now'(바로) | 'approval'(승인 뒤)
+ *  · fleet  — 전 법인에 걸린다: 조회 범위가 전체인 키만 고를 수 있다
+ * label · desc 는 화면이 그대로 쓴다(시안 ② 의 문구 — 웹에 복제하지 말 것).
+ */
+export const ACTIONS = Object.freeze([
+  { key: 'alarm-mutes', name: 'alarm-mutes', method: 'POST', path: '/actions/alarm-mutes', mode: 'now',
+    label: '알람 음소거 걸기', desc: '쓰기 범위의 vCenter 규칙 · 기한 1~7일',
+    body: { vcenterId: '음소거할 vCenter id(scope 가 all 이면 넣지 않는다)', entityType: '알람의 대상 종류 — GET /faults/alarms 의 entityType 값', message: '알람 메시지 — 숫자는 무시하고 대조한다(97% 와 98% 는 같은 규칙)', days: '기한(일) — 1~7 정수 · 필수', scope: "선택 — 'all' 이면 전 법인 규칙(조회 범위가 전체이고 쓰기 범위가 등록된 vCenter 전부인 키만)" },
+    required: ['entityType', 'message', 'days'] },
+  { key: 'alarm-unmute', name: 'alarm-mutes.delete', method: 'DELETE', path: '/actions/alarm-mutes/{id}', mode: 'now',
+    label: '알람 음소거 풀기', desc: '이 키가 건 음소거만', body: {}, required: [] },
+  { key: 'issues', name: 'issues', method: 'POST', path: '/actions/issues', mode: 'now',
+    label: '이슈 등록', desc: '작성자는 ‘연동 키: 이름’ 으로 표시',
+    body: { vcenterId: '법인(vCenter) id — 쓰기 범위 안', title: '제목(200자까지)', body: '선택 — 본문(10,000자까지)', priority: '선택 — p0 · p1 · p2 · p3(기본 p2)', dueAt: '선택 — 기한(epoch ms)', labels: '선택 — 라벨 목록', component: '선택 — 컴포넌트' },
+    required: ['vcenterId', 'title'] },
+  { key: 'ping-check', name: 'ping-check', method: 'POST', path: '/actions/ping-check', mode: 'now', fleet: true,
+    label: 'Ping 지금 점검', desc: '조회 범위가 전체인 키만 · 1분에 한 번', body: {}, required: [] },
+  { key: 'backup-run', name: 'backup-jobs.run', method: 'POST', path: '/actions/backup-jobs/{id}/run', mode: 'approval',
+    label: '백업 지금 실행', desc: '이미 등록된 잡만 · 법인 엣지가 로컬 Director 로', body: {}, required: [] },
+  { key: 'clone-run', name: 'vm-clone-jobs.run', method: 'POST', path: '/actions/vm-clone-jobs/{id}/run', mode: 'approval',
+    label: 'VM 복제 지금 실행', desc: '이미 등록된 잡만', body: {}, required: [] },
+]);
+export const ACTION_BY_KEY = Object.freeze(Object.fromEntries(ACTIONS.map((a) => [a.key, a])));
+export const ACTION_KEYS = Object.freeze(ACTIONS.map((a) => a.key));
+
+/** 이 키의 쓰기가 켜져 있는가 — 고른 동작이 하나라도 있으면 켜진 것이다(판정 한 곳). */
+export const writeOn = (key) => Array.isArray(key?.writeActions) && key.writeActions.length > 0;
+
+/**
+ * 이 키가 이 동작을 할 수 있는가 — **거부 기본값**(조회의 endpointAllowed 와 나란한 판정 하나 · 화면 · 라우트 · 승인 순간이 같이 쓴다).
+ *   쓰기 키의 전제(만료 · 출처 IP · 쓰기 범위)가 저장 뒤 파일 편집 등으로 빠져 있으면 '제한 없음' 이 아니라 거부다.
+ * @returns {{ok:boolean, code?:string, reason?:string, action?:object}}
+ */
+export function actionAllowed(key, actionKey) {
+  const a = ACTION_BY_KEY[String(actionKey || '')];
+  const deny = (reason) => ({ ok: false, code: 'action-denied', reason, ...(a ? { action: a } : {}) });
+  if (!a) return deny('공개되지 않은 동작입니다.');
+  if (!writeOn(key)) return deny('이 키는 조회 전용입니다 — 설정 › 연동 키에서 쓰기 동작을 켜야 합니다.');
+  if (!key.writeActions.includes(a.key)) return deny(`이 키에는 ‘${a.label}’ 동작이 없습니다.`);
+  if (key.expiresAt == null || !(key.sourceIps || []).length) return deny('이 키의 쓰기 설정이 온전하지 않습니다(만료일 · 출처 IP 필수) — 설정 › 연동 키에서 다시 저장하세요.');
+  if (a.fleet && (key.vcenters || []).length) return deny(`‘${a.label}’ 은 전 법인에 걸리는 동작이라 조회 범위가 전체인 키만 할 수 있습니다.`);
+  return { ok: true, action: a };
 }

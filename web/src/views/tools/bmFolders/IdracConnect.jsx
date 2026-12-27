@@ -56,7 +56,10 @@ export function IdracConnect({ addr, name, corp, small = false, button = false }
   return (
     <span className="bmf-idc" ref={ref} onClick={(e) => e.stopPropagation()} role="presentation">
       <button ref={btn} type="button" className={button ? 'login-btn bmd-idc-btn' : `bmf-idc-b mono${small ? ' sm' : ''}`} aria-expanded={open} aria-haspopup="dialog"
-        title={button ? `iDRAC 접속 — 웹 · SSH 고르기(${addr})` : 'iDRAC 접속 — 웹 · SSH 고르기'} onClick={(e) => { e.stopPropagation(); toggle(); }}>{button ? 'iDRAC 접속' : addr}</button>
+        title={button ? `iDRAC 접속 — 웹 · SSH 고르기(${addr})` : 'iDRAC 접속 — 웹 · SSH 고르기'} onClick={(e) => { e.stopPropagation(); toggle(); }}>
+        {/* 시안 ③ — 단추에는 터미널 표지(>_) */}
+        {button ? <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 17l6-5-6-5" /><path d="M12 19h8" /></svg>iDRAC 접속</> : addr}
+      </button>
       {open ? (
         <span className="bmf-idc-pop" role="dialog" aria-label={`iDRAC 접속 — ${addr}`} style={{ left: pos.left, top: pos.top, width: pos.width }}>
           <b>iDRAC 접속 <span className="mono" style={{ fontWeight: 400 }}>{addr}</span></b>

@@ -1,7 +1,7 @@
 // powerHistText.test.js — v3.39.0 VM 전원 이력 화면 문구 · 달력 계산(지역 시각 기준 — 시험도 지역 생성자로 만든다).
 import { describe, it, expect } from 'vitest';
 import {
-  durText, durRangeText, whenText, selectedDayKey, lastOffSub, lastOnSub, clipSegs, sumsOf, onRatio, pctText, dayBarStyle, ratioBarStyle, monthsBack, monthCells, sumsText, factText, currentText, defaultDayKey, dayKey,
+  durText, durRangeText, whenText, selectedDayKey, lastOffSub, lastOnSub, clipSegs, sumsOf, onRatio, pctText, dayBarStyle, ratioBarStyle, monthsBack, monthCells, pickedMonthStart, monthBackfilled, transOnDay, sumsText, factText, currentText, defaultDayKey, dayKey,
 } from './powerHistText.js';
 import { normObjTab, POWER_TAB } from '../vcd/objTabs.js';
 
@@ -95,6 +95,40 @@ describe('달력', () => {
   });
   it('지금 글 — 기록이 아직 없으면 0 이 아니라 아직 없음', () => {
     expect(currentText({ recordStart: null, current: null }, at(2026, 11, 26)).head).toBe('아직 기록 없음');
+  });
+  it('monthBackfilled — 소급 기간과 겹치는 달만(월 제목 · 소급 — v3.134.0)', () => {
+    const now = at(2026, 12, 25, 11);
+    const ms = monthsBack(now, 12);
+    const bf = { from: at(2026, 5, 6), to: at(2026, 10, 11, 9) };
+    const hit = ms.filter((m) => monthBackfilled(m, bf, now)).map((m) => m.m);
+    expect(hit).toEqual([5, 6, 7, 8, 9, 10]);   // 화면 점검 결함: 소급 구간이 이어진 11월까지 붙었다
+    expect(ms.filter((m) => monthBackfilled(m, { from: at(2026, 11, 20), to: null }, now)).map((m) => m.m)).toEqual([11, 12]);   // 아직 관측 전 → 지금까지
+    expect(monthBackfilled(ms[0], null, now)).toBe(false);
+    expect(monthBackfilled(ms[0], { from: null, to: null }, now)).toBe(false);
+    expect(monthBackfilled(ms[10], { from: at(2026, 5, 6), to: at(2026, 11, 1) }, now)).toBe(false);   // 끝이 그 달 첫날 0시면 겹치지 않는다
+  });
+  it('transOnDay — 이벤트는 그 날만 · 관측 창 전환은 창이 걸친 날에도(v3.134.0)', () => {
+    const d18 = [at(2026, 5, 18), at(2026, 5, 19)];
+    const d19 = [at(2026, 5, 19), at(2026, 5, 20)];
+    const win = { ts: at(2026, 5, 19), lo: at(2026, 5, 18, 12), exact: false };
+    expect(transOnDay(win, ...d18)).toBe(true);    // 화면 점검 결함: 바뀐 날(05-18)인데 목록이 비었다
+    expect(transOnDay(win, ...d19)).toBe(true);
+    expect(transOnDay(win, at(2026, 5, 17), at(2026, 5, 18))).toBe(false);
+    const ev = { ts: at(2026, 5, 19), lo: at(2026, 5, 18, 12), exact: true };
+    expect(transOnDay(ev, ...d18)).toBe(false);    // 정확한 시각은 창을 보지 않는다
+    expect(transOnDay(ev, ...d19)).toBe(true);
+    expect(transOnDay({ ts: at(2026, 5, 18, 9) }, ...d18)).toBe(true);
+  });
+  it('좁은 화면의 한 달 — 고른 달 → 선택한 날의 달 → 최근 달(v3.134.0 · 시안 ④)', () => {
+    const now = at(2026, 11, 25, 16);
+    const months = monthsBack(now, 12).map((m) => ({ ...m, ...monthCells(m, [], now) }));
+    const last = months[11].start;
+    expect(pickedMonthStart(months, null, null)).toBe(last);
+    expect(pickedMonthStart(months, null, '2026-03-08')).toBe(at(2026, 3, 1));
+    expect(pickedMonthStart(months, at(2026, 1, 1), '2026-03-08')).toBe(at(2026, 1, 1));   // 고른 달이 먼저
+    expect(pickedMonthStart(months, at(2024, 1, 1), '2026-03-08')).toBe(at(2026, 3, 1));   // 창 밖의 고른 달은 무시
+    expect(pickedMonthStart(months, null, '2019-01-01')).toBe(last);                       // 창 밖의 날 → 최근 달
+    expect(pickedMonthStart([], null, null)).toBe(null);
   });
   it('기본 선택 날 — 최근 전환의 날 · 없으면 기준일', () => {
     expect(defaultDayKey([{ ts: at(2026, 11, 12, 8, 15) }], at(2026, 11, 25))).toBe('2026-11-12');

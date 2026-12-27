@@ -8,8 +8,8 @@
  *  · 엣지가 수집하는 서버는 중앙이 붙지 않는다(코어 `edge-delegated` — 그 엣지 포탈의 같은 화면 · D10).
  *  · 데모(mock) 서버(mock- id)는 합성 출력(데모 화면이 비지 않게) — 사람이 등록한 서버는 mock 모드에서도 실제로 붙는다(서버 정보와 같은 규칙).
  */
-import { listBmServersRaw, registryLoadError } from '../bmstor/registry.js';
-import { effectiveAccountOf } from '../bmusage/onboard/refs.js';
+import { listBmServersRaw, registryLoadError, bmVaultOn } from '../bmstor/registry.js';
+import { effectiveAccountOf, accessOf } from '../bmusage/onboard/refs.js';
 import { readServer, READ_DEADLINE_MS } from '../sshaccess/readServer.js';
 import { createServerBatch } from '../sshaccess/batch.js';
 import { isMockMode, isDemoId } from '../mock/demo/storage.js';
@@ -48,17 +48,17 @@ function lastView() {
 export function buildView() {
   if (registryLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'OS 계정 등록부(bm-storage.json)를 읽지 못했습니다.' };
   const servers = listBmServersRaw().map((s) => {
-    const ef = effectiveAccountOf(s);
+    const ef = effectiveAccountOf(s, { feature: 'server-cmd' });   // 실행이 쓰는 쪽 — 전용 계정을 이 기능에 쓰지 않는 서버는 물려받은 계정으로 붙는다(WinRM 인데 SSH 로 보였다)
     return {
       id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, corp: t(s.vcenterId, 128), os: s.os === 'windows' ? 'windows' : (s.os === 'linux' ? 'linux' : ''),
       agent: t(s.agent, 64), enabled: s.enabled !== false, demo: isDemoId(s.id), running: BATCH.has(s.id),
-      account: { source: ef.source, pending: !!ef.pending, unreadable: !!ef.unreadable, ...(ef.via === 'winrm' ? { via: 'winrm' } : {}) },
+      account: { source: ef.source, pending: !!ef.pending, unreadable: !!ef.unreadable, ...(ef.via === 'winrm' ? { via: 'winrm' } : {}), access: accessOf(s, 'server-cmd') },
     };
   });
   return { ok: true, servers, presets: P.catalog(), groups: P.GROUPS,
     limits: { batch: RUN_BATCH_MAX, concurrency: RUN_CONCURRENCY, ttlMin: Math.round(RESULT_TTL_MS / 60000), maxLines: P.MAX_LINES, maxBytes: P.MAX_BYTES,
       winrmS: Math.round((READ_DEADLINE_MS - 2000) / 1000) },   // WinRM 은 스크립트 안 시한이 없어 서버 한 대 시한(readServer runWinrm)까지 기다린다
-    job: BATCH.view(), last: lastView() };
+    keyvault: bmVaultOn(), job: BATCH.view(), last: lastView() };
 }
 
 /**

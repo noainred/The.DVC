@@ -22,7 +22,7 @@ const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/;
  *   모르는 코드를 영문 그대로 보이지 않게 — 웹 `pwText.js REASON_EXTRA` 와 같은 표(두 벌 · 시험이 대조).
  */
 export const VIEW_REASONS = Object.freeze({ 'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다' });
-const noChannelTextOf = (code) => { if (!code) return ''; const t = reasonText(code); return t && t !== code ? t : (VIEW_REASONS[code] || t || ''); };
+export const noChannelTextOf = (code) => { if (!code) return ''; const t = reasonText(code); return t && t !== code ? t : (VIEW_REASONS[code] || t || ''); };
 
 /**
  * 법인 값이 등록부에 있는 vCenter id 인가 — 아니면 400(v3.116 점검 D11: 없는 법인으로 추가 대상 · AD 연결이 저장됐다).
@@ -70,20 +70,22 @@ export async function surveyRows() {
   });
 }
 
-/** 전각 기호로 시작하는 칸 — 공용 수식 가드(`util/csv.js`)는 반각(= + - @)만 본다. 전각(＝ ＋ － ＠)도 수식으로 읽힐 수 있어 여기서 더한다(v3.123 C24 — 공용 함수는 웹 · pyportal 과 세 벌이 같아야 해 두었다). */
+/** 전각 기호로 시작하는 칸 — 공용 수식 가드(`util/csv.js`)는 반각(= + - @)만 본다. 전각(＝ ＋ － ＠)도 수식으로 읽힐 수 있어 여기서 더한다(v3.141 C24 — 공용 함수는 웹 · pyportal 과 세 벌이 같아야 해 두었다). */
 const wideGuard = (v) => (typeof v === 'string' && /^[＝＋－＠]/.test(v) ? `'${v}` : v);
+/** 이 기능의 CSV 한 줄 — 공용 가드(`csvLine`) + 전각 가드. 로그인 정보 종합과 정책 준수 현황(policyView.js)이 함께 쓴다. */
+export const csvRow = (cells) => csvLine(cells.map(wideGuard));
 const stampOf = (ts) => (Number.isFinite(ts) && ts > 0 ? localStamp(ts) : '');
 /** 로그인 정보 종합 CSV(비밀 없음 · 수식 주입 방지 · 시각은 포탈 시각 `localStamp` — 다른 CSV 와 같은 규약). 열은 맨 뒤에만 더한다(이름 · 순서로 읽는 쪽이 있다). */
 export function surveyCsv(rows) {
   const head = ['법인', '서버', '주소', '종류', '로그인', '로그인 계정', '분류', '승격', '관리자', '도메인 컨트롤러', '바꿀 계정', '건너뛴 계정', '사유', '점검 시각', '도메인 가입'];
   const yn = (v) => (v == null ? '모름' : v ? '예' : '아니오');
-  const lines = [csvLine(head)];
-  for (const r of rows) lines.push(csvLine([r.corpName, r.name, r.ip, KIND_LABEL[r.kind] || r.kind, r.login === 'ok' ? '됨' : r.login === 'reject' ? '안 됨(거부)' : '확인 못 함', r.account, r.clsLabel, r.escalationLabel, r.family === 'windows' ? yn(r.isAdmin) : '', r.family === 'windows' ? yn(r.isDc) : '', r.change.join(' '), r.skipped.map((x) => `${x.account}(${x.why})`).join(' '), r.reasonText, stampOf(r.ts),
-    r.family !== 'windows' ? '' : typeof r.domain === 'string' && r.domain ? r.domain : yn(r.domain)].map(wideGuard)));
+  const lines = [csvRow(head)];
+  for (const r of rows) lines.push(csvRow([r.corpName, r.name, r.ip, KIND_LABEL[r.kind] || r.kind, r.login === 'ok' ? '됨' : r.login === 'reject' ? '안 됨(거부)' : '확인 못 함', r.account, r.clsLabel, r.escalationLabel, r.family === 'windows' ? yn(r.isAdmin) : '', r.family === 'windows' ? yn(r.isDc) : '', r.change.join(' '), r.skipped.map((x) => `${x.account}(${x.why})`).join(' '), r.reasonText, stampOf(r.ts),
+    r.family !== 'windows' ? '' : typeof r.domain === 'string' && r.domain ? r.domain : yn(r.domain)]));
   return `${CSV_BOM}${lines.join('\r\n')}\r\n`;
 }
 
-/* ── 대상 줄의 회차 상태(v3.123 F-1 · H1 · H2) ─────────────────────────────
+/* ── 대상 줄의 회차 상태(v3.141 F-1 · H1 · H2) ─────────────────────────────
  * 예전에는 열린 회차의 상태만 붙였다 — 회차를 닫는 순간 '제외 · 일부만 변경 · 되돌림 · 거절 · 불일치' 가 사라지고 원장 단계만 남아,
  *   계정 하나만 바뀐 서버와 되돌린 서버가 '변경 · 검증됨' 으로, 손대지 못한 서버가 '변경 기록 없음' 으로 보였다(재현 `pwrotateHunt3123w` F-1).
  *   그래서 열린 회차가 다루지 않는 서버에는 **마지막으로 닫은 회차의 결과**(`last`)를 함께 싣는다. 값 · 지문 · 계정 목록은 싣지 않는다. */
@@ -161,7 +163,7 @@ export async function targetsWithStatus(kind = 'os', { _load = loadTargets } = {
   const db = await pwDb();
   const pause = createYielder();
   const led = new Map();
-  // v3.123(재현 `pwrotateHunt3123a` S1): 원장의 현재 값이 그 서버에서 거부된 계정(거부 표지)이 있으면 함께 알린다 — 예전에는 회차를 닫고 나면 그 서버가 '변경 · 검증됨'(초록)으로 보였다
+  // v3.141(재현 `pwrotateHunt3123a` S1): 원장의 현재 값이 그 서버에서 거부된 계정(거부 표지)이 있으면 함께 알린다 — 예전에는 회차를 닫고 나면 그 서버가 '변경 · 검증됨'(초록)으로 보였다
   const stale = new Map(db.all('SELECT key, account, why FROM ledger_stale').map((r) => [`${r.key}\n${r.account}`, r.why])); const has = new Set(); const maybe = new Set();   // has = 원장에 현재 값이 있는 기록 · maybe = 그 값이 바뀌었을 수 있다(전에 같은 서버였던 다른 기록에서 바꿨다 — stale.js)
   const doneIn = new Map();   // '서버\n작전' → 그 작전에서 검증된 계정 수(원장의 작전 이름은 검증될 때만 바뀐다)
   await eachLedger(db, pause, (l) => {
@@ -212,7 +214,7 @@ export async function listExtra() { const db = await pwDb(); return db.all('SELE
 
 /** 한 줄이 쓰는 글자 칸 → 최대 길이(포트는 따로 본다). 이름 · 메모는 보이는 글이라 넘치면 자르고, 나머지는 거절한다 — 자르면 다른 서버 · 다른 엣지를 가리킨다. */
 const EXTRA_TEXT = Object.freeze({ host: 255, corp: 128, agent: 64, kind: 255, name: 120, note: 200 }); const EXTRA_CUT = ['name', 'note'];
-/** 한 줄의 형(순수 · 맞으면 '') — 형이 틀린 값을 바꿔 저장하지 않는다(v3.123 반증 E-17 — 재현: 배열 · 참거짓이 주소 · 포트로 저장됐다). 모르는 칸의 이름은 이름 꼴일 때만 되풀이한다. */
+/** 한 줄의 형(순수 · 맞으면 '') — 형이 틀린 값을 바꿔 저장하지 않는다(v3.141 반증 E-17 — 재현: 배열 · 참거짓이 주소 · 포트로 저장됐다). 모르는 칸의 이름은 이름 꼴일 때만 되풀이한다. */
 function extraIssue(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return '서버 정보의 형식이 아닙니다';
   const odd = Object.keys(x).find((k) => k !== 'port' && !Object.hasOwn(EXTRA_TEXT, k));
@@ -241,7 +243,7 @@ export function parseExtra(list = []) {
     // 물리 Windows 의 통로는 WinRM 이고 포트는 설정값이다(`targets.js` — 여기 적은 포트는 쓰이지 않는다). 22 로 적어 두면 화면이 '주소:22' 로 보였다(v3.116 D10) → 0(없음)
     const port = kind === 'bm-windows' ? 0 : (x.port == null || x.port === '' ? 22 : Number(x.port));
     if (!HOST_RE.test(host)) { no('주소 형식이 아닙니다'); return; }
-    if (ambiguousHost(host)) { no('주소 형식이 아닙니다 — 숫자로 된 주소는 0 을 채우지 않은 네 칸(예: 10.1.2.3)으로 적어 주세요'); return; }   // v3.123 반증 E-2: '010.0.0.5' 를 받아 8.0.0.5 로 접속했다
+    if (ambiguousHost(host)) { no('주소 형식이 아닙니다 — 숫자로 된 주소는 0 을 채우지 않은 네 칸(예: 10.1.2.3)으로 적어 주세요'); return; }   // v3.141 반증 E-2: '010.0.0.5' 를 받아 8.0.0.5 로 접속했다
     { const why = ssrfBlockReason(`https://${host.includes(':') ? `[${host}]` : host}`); if (why) { no(`쓸 수 없는 주소입니다 — ${why}`); return; } }   // v3.93 점검 ④-5: 후보 비밀번호를 루프백 · 링크 로컬 · 메타데이터 주소로 보내지 않는다
     if (!kind) { no('종류는 bm-linux 또는 bm-windows 입니다'); return; }
     if (kind !== 'bm-windows' && !(port >= 1 && port <= 65535)) { no('포트가 범위 밖입니다'); return; }
@@ -302,7 +304,7 @@ export function markFormat(key, { kind = '', laps = null } = {}) {
 
 /**
  * 사람이 지정한 종류 · LAPS 표지(게스트 OS 를 못 읽은 서버 · AD 로 알 수 없는 서버). kind: 'linux'|'windows'|''(지움) · laps: 참|거짓|null(지움).
- *  **주지 않은 칸은 그대로 둔다**(v3.123 — 재현: 화면의 '종류 지정' 은 종류만 보내는데 사람이 지정한 'LAPS 아님' 이 함께 지워져, 그 서버가 다음 회차에서 말없이 'LAPS' 로 제외됐다). 둘 다 비면 줄을 지운다.
+ *  **주지 않은 칸은 그대로 둔다**(v3.141 — 재현: 화면의 '종류 지정' 은 종류만 보내는데 사람이 지정한 'LAPS 아님' 이 함께 지워져, 그 서버가 다음 회차에서 말없이 'LAPS' 로 제외됐다). 둘 다 비면 줄을 지운다.
  *  지정은 **등록 번호**에 붙는다(records.js) — 화면이 보내는 번호는 기록 번호라 목록에서 찾아 바꾼다. 겹쳐서 뺀 줄에 한 LAPS 지정은 남은 줄에도 쓰인다(`targets.composeTargets`) — 그 줄에서 풀려면 지우지 말고 거짓(아님)을 지정한다.
  */
 export async function setMark(key, { kind, laps, by = '', _targets = null } = {}) {

@@ -152,10 +152,11 @@ test('F4 — 새 값 만들기가 묶음 도중 막히면 오류가 "앞 묶음�
 
 test('이음매 — 러너의 저장 계정 갱신 호출은 전부 회차 id 를 넘긴다(모아 쓰기 실패가 회차별로 세어진다) · 틱은 선점된 회차를 건너뛴다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/pwrotate/runner.js', import.meta.url), 'utf8'));
-  // 부르는 곳은 묶음 끝 하나다(`syncBatch` — 등록부마다 한 번만 쓴다: v3.124). 재검증은 로그인이 통한 것만 다시 저장한다(unsaved.js saveAgain)
+  // 부르는 곳은 묶음 끝 하나다(`syncBatch` — 등록부마다 한 번만 쓴다: v3.141). 재검증은 로그인이 통한 것만 다시 저장한다(unsaved.js saveAgain)
   const calls = src.match(/\bsyncStored\w*\([^\n]*/g) || [];
   assert.equal(calls.length, 1); assert.equal((src.match(/await commitAndStore\(op, /g) || []).length, 2);
-  assert.match(stripComments(fs.readFileSync(new URL('../src/pwrotate/unsaved.js', import.meta.url), 'utf8')), /await syncStoredMany\([^;]*opId: op\.id[^;]*\)/); assert.equal((src.match(/U\.saveAgain\(op, /g) || []).length, 1, '이것도 묶음에 한 번이다');
-  for (const c of calls) assert.match(c, /\{ opId: op\.id \}/, c);
+  assert.match(stripComments(fs.readFileSync(new URL('../src/pwrotate/unsaved.js', import.meta.url), 'utf8')), /await syncStoredMany\([^;]*opId: op\.id, split \}[^;]*\)/); assert.equal((src.match(/U\.saveAgain\(op, /g) || []).length, 1, '이것도 묶음에 한 번이다');
+  assert.match(src, /syncStoredMany\(due\.map\(\(\{ row, account, value, was \}\) => \(\{ row, account, value, was \}\)\), /, '바꾸기 전에 통한 값도 함께');
+  for (const c of calls) assert.match(c, /\{ opId: op\.id, split: splitOn\(op\) \}/, c);
   assert.match(src, /_runs\.has\(o\.id\) \|\| _claims\.has\(o\.id\)/);
 });

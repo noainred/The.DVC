@@ -3,6 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import * as T from './osSecurityText.js';
+import { PICK_REFS_TTL_MS as WATCH_TTL } from './osSecurityWatch.js';
 
 const NOW = Date.UTC(2026, 11, 4, 3, 30);
 
@@ -544,6 +545,27 @@ describe('반증 13회차 화면 글 — W13-3 모름 알림 확인 · W13-4 주
     expect(T.runSeenText(true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.');
     expect(T.runSeenText(false)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
     expect(T.runSeenText(true)).not.toMatch(/`|모릅니다/);
+    // 반증 14회차 W14-3 — held 요청이면 그 사실을 보낸 때의 일로 끝에 남긴다(released 와 함께여도)
+    expect(T.runSeenText(false, true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).');
+    expect(T.runSeenText(true, true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).');
+    expect(T.runSeenText(false, true)).not.toMatch(/`|아직 모름/);
+  });
+  it('W14-1 사용자 결정(16회차) — 기억의 시간 상한이 지나 선택을 내린 글은 결정의 글 그대로 · \'하루\' 는 그 상한(24시간)의 말이다(상한을 바꾸면 이 시험이 먼저 깨진다)', () => {
+    expect(T.PICK_AGED_TEXT).toBe('하루가 지나 선택을 내렸습니다 — 필요하면 다시 고르세요');
+    expect(WATCH_TTL).toBe(24 * 3_600_000);
+    expect(T.PICK_AGED_TEXT).not.toMatch(/`|\d/);
+  });
+  it('W16-1(반증 16회차) — 내린 뒤 그 선택을 실은 내 회차가 보였으면 내린 글 · 확인 글이 그 사실과 \'다시 실으면 한 번 더\' 를 말한다(내림은 결정 그대로 · 다시 고르기를 권하지 않음)', () => {
+    expect(T.pickAgedText(true)).toBe('하루가 지나 선택을 내렸습니다 — 서버가 이 선택을 실은 회차를 보였습니다(앞서 보낸 지금 점검이 정지 대상도 시도하는 회차를 시작했습니다). 다시 고르면 다음 전체 ‘지금 점검’ 이 정지 대상을 한 번 더 시도합니다 — 계정을 고친 뒤에 고르세요');
+    expect(T.pickAgedText(true).startsWith('하루가 지나 선택을 내렸습니다 — ')).toBe(true);   // 결정의 머리 그대로
+    expect(T.pickAgedText(true)).not.toMatch(/필요하면 다시 고르세요|이미 시도했습니다|`|\d/);
+    // 참이 아니면(칸 없음 · 참스러운 값) 결정의 글 그대로
+    for (const v of [false, undefined, null, 1, 'true']) expect(T.pickAgedText(v), String(v)).toBe(T.PICK_AGED_TEXT);
+    // 확인 글 — 풀지 않은 사건(carried)이면 그 회차가 선택을 실었다는 사실 · 풀었으면 풂 글이 먼저 · held 꼬리는 그대로
+    expect(T.runSeenText(false, false, true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다).');
+    expect(T.runSeenText(true, false, true)).toBe(T.runSeenText(true));
+    expect(T.runSeenText(false, false, false)).toBe(T.runSeenText(false));
+    expect(T.runSeenText(false, false, true)).not.toMatch(/`|\d|이미 시도했습니다|모릅니다/);
   });
   it('메인 결정 ② — 결과를 모르는 선택 POST 가 있는 동안(held) 선택 글의 머리는 \'싣지 않습니다\' · 결과 글 끝 · 그 밖은 예전 글 그대로', () => {
     const held = T.retryStoppedText(true, true, false, true);

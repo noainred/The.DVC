@@ -1,5 +1,5 @@
 /**
- * rmaSshOnce3123.test.js — v3.123: RMA 의 SSH 로그인 한 번 = 비밀번호 한 번. ssh2 는 password 가 거부되면 keyboard-interactive 로 **같은 값을 한 번 더** 보낸다 —
+ * rmaSshOnce3123.test.js — v3.141: RMA 의 SSH 로그인 한 번 = 비밀번호 한 번. ssh2 는 password 가 거부되면 keyboard-interactive 로 **같은 값을 한 번 더** 보낸다 —
  *   두 방식을 다 받는 서버(sshd 기본 PAM 구성)에서는 거부 한 번이 틀린 로그인 두 번으로 세어진다(인증 거부 정지 `testRunner.openSshLogin` 의 '한 번' 이 두 번이 된다).
  * 컨테이너 안의 가짜 sshd 에만 붙는다.
  */

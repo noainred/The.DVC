@@ -12,7 +12,7 @@ import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwnext118b-'));
 process.env.CONFIG_DIR = tmp;
-process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
@@ -47,7 +47,7 @@ function osDeps(serverIds, { saved = [], vms = [], guest = { vcenters: {} }, gue
   return {
     bmstor: { registryLoadError: () => null, listBmServersRaw: () => serverIds.map((id) => ({ id, os: 'linux', agent: '' })) },
     keyStore: { keyStoreLoadError: () => null, accountById: (id) => (id === acc.id ? { ...acc } : null), accountFamily: () => 'linux' },
-    refs: { effectiveAccountOf: () => ({ accountId: acc.id, source: 'corp' }) },
+    refs: { accountSides: () => [{ shared: false, unread: false, ef: { accountId: acc.id, source: 'corp' } }] },
     saveAccountChecked: async (p) => { saved.push(p); return { ok: true }; },
     guestScans: { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) },
     store: { get: () => ({ vms: structuredClone(vms) }) },
@@ -241,7 +241,7 @@ test('종류별 분기는 그대로 — 같은 작전 이름의 iDRAC 회차 둘
 
 test('규모 — 대상 수만큼 SQL 을 돌리지 않는다(원장을 조각으로 한 번 훑는다) · 작전 전체 2,000대 판정이 이벤트 루프에 양보한다', async () => {
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'credsync.js'), 'utf8'));
-  // v3.118 점검(한계12): 판정 본체는 `sharedPass`(회차 닫기 · 작전 단위 다시 판정 공용)로 나왔다. v3.123 반증 B-9: 판정 재료는 `eachDone` 하나가 원장을 조각으로 훑는다(한 문장이던 때는 2만 대에서 200ms 넘게 막았다)
+  // v3.118 점검(한계12): 판정 본체는 `sharedPass`(회차 닫기 · 작전 단위 다시 판정 공용)로 나왔다. v3.141 반증 B-9: 판정 재료는 `eachDone` 하나가 원장을 조각으로 훑는다(한 문장이던 때는 2만 대에서 200ms 넘게 막았다)
   const body = src.slice(src.indexOf('export async function syncSharedForOp'), src.indexOf('const _rejudging'));
   assert.equal((body.match(/db\.(all|get|run)\(/g) || []).length, 0, '본체는 스스로 조회하지 않는다(대상마다 돌 조회가 없다)'); assert.equal((body.match(/await eachDone\(/g) || []).length, 1, '판정 재료는 한 번에 훑는다');
   const read = src.slice(src.indexOf('async function eachDone'), src.indexOf('async function touchedVcenters'));

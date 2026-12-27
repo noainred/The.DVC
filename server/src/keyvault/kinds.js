@@ -16,3 +16,7 @@ export const KINDS = Object.freeze([
 
 /** 물리 서버의 기본 구분 — OS 종류를 정하지 않은 서버는 SSH 로 붙으므로 Linux 쪽이다(refs.effectiveAccountOf 와 같은 규칙). */
 export const bmKindOf = (server = {}) => (server?.os === 'windows' ? 'bm-windows' : 'bm-linux');
+
+/** 물려받은 계정인가(서버에 직접 정한 것이 아니라 — 사용자 구분 · 묶음 · 기본 구분). 출처 글자를 곳곳에서 따로 견주지 않는다(접속 판정 refs · 일괄 비밀번호 변경이 함께 쓴다). */
+const INHERITED = new Set(['kind', 'os', 'corp', 'base']);
+export const isInherited = (source) => INHERITED.has(source);

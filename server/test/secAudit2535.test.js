@@ -170,7 +170,8 @@ test('오류 메시지·응답 사유에 비밀번호 변수를 끼워 넣지 �
  */
 test('★ 공용 authGuard 코어가 있고 스토리지·Horizon 이 **같은 것**을 쓴다', () => {
   const st = codeOf(fs.readFileSync(path.join(SRC, 'storage/authGuard.js'), 'utf8'));
-  const hz = codeOf(fs.readFileSync(path.join(SRC, 'horizon/sessionPoller.js'), 'utf8'));
+  const hz = codeOf(fs.readFileSync(path.join(SRC, 'horizon/authGuard.js'), 'utf8'));   // 가드 자리(등록부와 폴러가 함께 쓴다)
+  assert.ok(/from '\.\/authGuard\.js'/.test(codeOf(fs.readFileSync(path.join(SRC, 'horizon/sessionPoller.js'), 'utf8'))), '폴러가 그 가드를 쓴다');
   assert.ok(/from '\.\.\/util\/authGuard\.js'/.test(st), '스토리지가 공용 코어를 쓰지 않는다');
   assert.ok(/from '\.\.\/util\/authGuard\.js'/.test(hz), 'Horizon 이 공용 코어를 쓰지 않는다');
   // ⚠ 파일은 도구마다 달라야 한다 — 한 파일에 섞으면 두 도구의 id 가 충돌해 엉뚱한 대상이 멈춘다.

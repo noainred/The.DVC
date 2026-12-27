@@ -139,12 +139,13 @@ const _pulls = new Map();
  *   사유 원문 · 오류 코드는 받지 않는다). 인출마다 기록을 통째로 바꾸므로 칸이 없거나 거짓인 다음 인출이 표지를 지운다(한 번 세운 표지가 남지 않는다).
  *   판정(서명 · 제거 대기 정리)에는 쓰지 않는다 — 화면 문구만.
  */
-export function recordOnboardPull(agent, { appliedSig = '', applied = null, version = '', stateUnread = false, now = Date.now() } = {}) {
+export function recordOnboardPull(agent, { appliedSig = '', applied = null, idrac = null, version = '', stateUnread = false, now = Date.now() } = {}) {
   const a = lc(agent); if (!a) return;
   if (!_pulls.has(a) && _pulls.size >= 512) _pulls.delete(_pulls.keys().next().value);
   const n = (v) => (Number.isInteger(v) && v >= 0 && v <= 100000 ? v : null);
+  const lost = { replaced: n(idrac?.replaced), dropped: n(idrac?.dropped) };   // 엣지가 덮은 · 지운 iDRAC 비밀번호 수 — 보내지 않는 옛 엣지는 null(0 이 아니다)
   _pulls.set(a, { at: now, appliedSig: String(appliedSig || '').slice(0, 64).replace(/[^0-9a-f]/g, ''), version: String(version || '').slice(0, 32),
-    applied: applied && typeof applied === 'object' ? { ok: n(applied.ok), rejected: n(applied.rejected), removed: n(applied.removed) } : null,
+    applied: applied && typeof applied === 'object' ? { ok: n(applied.ok), rejected: n(applied.rejected), removed: n(applied.removed) } : null, idrac: lost.replaced == null && lost.dropped == null ? null : lost,
     stateUnread: stateUnread === true });
 }
 export function onboardPullOf(agent) { return _pulls.get(lc(agent)) || null; }

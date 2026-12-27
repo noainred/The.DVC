@@ -91,7 +91,7 @@ export async function executeOp(op) {
   if (!job) return { ok: false, detail: '이 노드에 그 백업 잡이 없습니다(엣지라면 위임 동기화 전이거나 담당이 바뀌었습니다)' };
 
   if (kind === 'run') {
-    const r = enqueueRun(job.id, 'manual');
+    const r = enqueueRun(job.id, 'manual', { runId: String(op.id || '').slice(0, 60) });
     logAudit({ user: by, action: 'VM 복제 수동 실행', target: `${job.vcenterId}/${job.vmName}`, detail: r.queued ? '큐 등록' : r.reason });
     return { ok: !!r.queued, detail: r.queued ? '실행 큐에 넣었습니다' : `실행 불가: ${r.reason}` };
   }

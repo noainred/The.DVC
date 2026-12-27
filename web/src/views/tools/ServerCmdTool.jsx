@@ -13,9 +13,11 @@ import { fmtAgo, fmtTime } from '../../util/fmt.js';
 import { copyText } from '../../util/copyText.js';
 import { numOrNull } from '../../numOrNull.js';
 import { unitText } from '../unitText.js';   // 값이 없으면 단위 없이 ‘—’(루트 CLAUDE.md)
-import { CODE_TEXT, CRED_TEXT, codeTone, pickIssue, sourceText, osText, paramsText, resultText, msText, resultCounts, copyAllText, outHead, outputStale, OUTPUT_STALE_TEXT } from './serverCmdText.js';
+import { codeTone, failText, pickIssue, sourceText, osText, paramsText, resultText, msText, resultCounts, copyAllText, outHead, outputStale, OUTPUT_STALE_TEXT } from './serverCmdText.js';
 import { Chip } from '../sshAccessParts.jsx';   // 서버 접속 화면과 같은 칩(같은 CSS)
 import { toneVar } from './toneVar.js';
+import CredNotice from '../keyvault/CredNotice.jsx';
+import { credOfRead, bmHref } from '../keyvault/credNotice.js';
 import '../sshAccess.css';
 import './serverCmd.css';
 
@@ -91,6 +93,7 @@ export default function ServerCmdTool() {
   const counts = useMemo(() => resultCounts(lastRows), [lastRows]);
   if (err) return <ErrorBox error={err} />;
   if (!v) return <Loading />;
+  const accessOf = (id) => servers.find((s) => s.id === id)?.account?.access || null;   // 결과 줄에는 계정이 오는 곳이 없다 — 서버 목록의 지금 판정
   const max = numOrNull(v.limits?.batch);   // 숫자는 API 값(화면에 박지 않는다 — 반증 F10)
   const pickedIds = [...picked].filter((id) => servers.some((s) => s.id === id && !pickIssue(s, preset)));
   const shownPv = preview && preview.key === pvKey ? preview : null;   // 지금 프리셋 · 값의 미리 보기만
@@ -142,7 +145,7 @@ export default function ServerCmdTool() {
       <div className="ssa-head">
         <div className="ssa-title">
           <h3>서버 명령 실행</h3>
-          <p className="ssa-note">등록된 서버에 <b>정해 둔 확인 명령</b>을 누를 때만 돌리고 출력을 봅니다. 읽기 전용 · sudo 를 쓰지 않음 · 명령 글자를 직접 넣는 칸은 없습니다. 출력은 저장하지 않고 포탈 메모리에 마지막 실행 한 건만 {unitText(v.limits?.ttlMin, '분')} 둡니다. 계정은 설정 › 보안 › 서버 접속(SSH · Windows)에서 정합니다 — 공통 계정 · 키는 ‘쓸 수 있는 기능’ 에서 ‘서버 명령 실행’ 을 직접 켜야 쓰고, 서버에 따로 정한 비밀번호는 기능 목록이 없어 그대로 씁니다.</p>
+          <p className="ssa-note">등록된 서버에 <b>정해 둔 확인 명령</b>을 누를 때만 돌리고 출력을 봅니다. 읽기 전용 · sudo 를 쓰지 않음 · 명령 글자를 직접 넣는 칸은 없습니다. 출력은 저장하지 않고 포탈 메모리에 마지막 실행 한 건만 {unitText(v.limits?.ttlMin, '분')} 둡니다. 계정은 {v.keyvault ? '설정 › 보안 › 키볼트 · 서버 접속(SSH · Windows)' : '설정 › 보안 › 서버 접속(SSH · Windows)'}에서 정합니다 — {v.keyvault ? '구분 전체 계정 · 공통 계정 · 키는' : '공통 계정 · 키는'} ‘쓸 수 있는 기능’ 에서 ‘서버 명령 실행’ 을 직접 켜야 쓰고, 서버에 따로 정한 비밀번호는 {v.keyvault ? '쓸 기능을 골라 두지 않았으면' : '기능 목록이 없어'} 그대로 씁니다.</p>
         </div>
         <button className="btn btn-sm" type="button" onClick={load}>다시 읽기(화면)</button>
       </div>
@@ -232,7 +235,7 @@ export default function ServerCmdTool() {
                     <td data-sort={s.corp}>{s.corp || '—'}</td>
                     <td data-sort={s.os}>{osText(s.os)}</td>
                     <td data-sort={sourceText(s)}>{sourceText(s)}</td>
-                    <td data-sort={issue ? issue.label : '가능'}>{s.running ? <Chip tone="muted">실행 중</Chip> : issue ? <Chip tone={issue.tone}>{issue.label}</Chip> : <Chip tone="ok">가능</Chip>}</td>
+                    <td data-sort={issue ? issue.label : '가능'}>{s.running ? <Chip tone="muted">실행 중</Chip> : issue?.notice && v.keyvault ? <CredNotice compact notice={issue.notice} href={bmHref(s.id)} /> : issue ? <Chip tone={issue.tone} title={issue.notice?.why}>{issue.label}</Chip> : <Chip tone="ok">가능</Chip>}</td>
                   </tr>
                 );
               })}
@@ -283,7 +286,8 @@ export default function ServerCmdTool() {
                     <td data-sort={r.code}><Chip tone={codeTone(r.code)}>{resultText(r)}</Chip>{r.os === 'windows' && r.ran && <Chip tone="warn" title="실제 Windows 서버 출력으로 확인하지 못한 프리셋입니다">시험</Chip>}</td>
                     <td data-sort={r.first || r.reason}>
                       {r.ran ? <span className="scm-first">{r.first || <span className="ssa-sub">출력 없음</span>}</span>
-                        : <span className="ssa-sub" title={r.reason || undefined}>{r.code === 'cred' && CRED_TEXT[r.credCode] ? CRED_TEXT[r.credCode] : (r.reason || CODE_TEXT[r.code] || '—')}</span>}
+                        : <span className="ssa-sub" title={r.reason || undefined}>{failText(r, accessOf(r.id)?.source)}</span>}
+                      {v?.keyvault && !r.ran && credOfRead(r, accessOf(r.id)) && <div><CredNotice compact notice={credOfRead(r, accessOf(r.id))} href={bmHref(r.id)} /></div>}
                       {r.ran && r.partial && <div className="ssa-sub" style={{ color: toneVar('warn') }}>{r.reason}</div>}
                     </td>
                     <td data-sort={r.ran ? r.lines : ''}>{r.ran ? r.lines : '—'}{r.cut && <div><Chip tone="warn">잘림</Chip></div>}</td>

@@ -21,7 +21,7 @@ function hostFaults(hosts, faultOf) {
 export function packStat(s, ex, faultOf = () => null) {
   const z = (o) => [o.n, o.vcpu, o.vcpuU, o.mem, o.memU, r1(o.disk), o.diskU, r1(o.used), o.usedU];
   let live = 0; for (const v of s.hosts.values()) if (v) live += 1;
-  const bk = (o) => [o.kOk, o.kV, o.kB, o.kBoth, o.kU, o.kNone, o.kSys];
+  const bk = (o) => [o.kOk, o.kV, o.kB, o.kBoth, o.kU, o.kNone, o.kSys, o.kHv];
   const o = { v: [...z(s.a), s.hosts.size], o: s.f.n ? [...z(s.f), s.hosts.size - live] : 0, k: bk(s.a), ko: s.f.n ? bk(s.f) : 0, on: s.on, b: s.b };
   if (!ex?.size) return o;
   const x = {}; const four = (k) => [r1(s.vu[k]), s.vu[`${k}U`], r1(s.bu[k]), s.bu[`${k}U`]];
@@ -70,7 +70,7 @@ export function statusOf(d) {
 export function deviceRow(d, { key, name, folder, extra, vc = d.vc, at, corp, faultOf = () => null }) {
   const o = {
     key, t: d.kind, n: name, st: statusOf(d), ...(at !== undefined ? { vn: at } : {}), ...(corp !== undefined ? { cn: corp } : {}), f: folder, os: d.os, ...(d.kind === 'bm' ? { md: d.model, ...(typeof d.powered === 'boolean' ? { pw: d.powered } : {}) } : {}), vcpu: d.kind === 'vm' ? d.vcpu : d.cores, mem: d.kind === 'vm' ? d.memMB : d.memGB == null ? null : d.memGB * 1024,
-    disk: r1(d.diskGB), host: d.kind === 'vm' ? d.host : '', ...(d.kind === 'vm' ? { id: d.id, ...(d.vc !== vc ? { vc: d.vc } : {}) } : {}), ...(d.tpl ? { tpl: true } : {}), ...(d.kind === 'bm' && d.faults > 0 ? { flt: d.faults } : {}),
+    disk: r1(d.diskGB), host: d.kind === 'vm' ? d.host : '', ...(d.kind === 'vm' ? { id: d.id, ...(d.vc !== vc ? { vc: d.vc } : {}) } : {}), ...(d.tpl ? { tpl: true } : {}), ...(d.hv ? { hv: true } : {}), ...(d.kind === 'bm' && d.faults > 0 ? { flt: d.faults } : {}),
   };
   if (!extra?.size) return o;
   const x = {};

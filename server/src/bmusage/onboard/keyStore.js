@@ -24,6 +24,7 @@ import { atomicWriteFileSync, safeLoadText } from '../../util/atomicWrite.js';
 import { makeLoadError, filterObjectElements } from '../../util/registryCore.js';
 import { makeJsonFileReader, readJsonFile } from '../../util/jsonFileLoad.js';
 import { openSecretsDeep, sealSecretsDeep, decryptFailureCount, loadSecretsPolicy, keyLostConfirmed } from '../../security/secretVault.js';
+import { KV_ACC_ID_RE, acctById, acctAsOs, markAcctVerified } from '../../keyvault/accounts.js';   // 키볼트 단계 2: 구분 전체 계정
 import { parsePrivateKey, PASSPHRASE_MAX } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
 
@@ -36,7 +37,8 @@ export const MAX_ACCOUNTS = 500;
 export const NAME_RE = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣._-]{0,63}$/;
 /** CSV 에서 다른 뜻으로 쓰는 낱말 — 키 · 계정 이름으로 쓰지 않는다. */
 export const RESERVED_NAMES = Object.freeze(['password', 'none', 'individual', '개별', '비밀번호', 'auto']);
-const USERNAME_BAD = /[\s'"`;|&<>$\\]/;
+// eslint-disable-next-line no-control-regex -- 제어 문자(NUL · ESC · DEL …)를 막는 것이 목적이다: \s 는 탭 · 줄바꿈만 잡는다. 명령 줄 · 로그 · 표에 그대로 실리면 글자가 사라지거나 줄이 갈린다
+export const USERNAME_BAD = /[\s\u0000-\u001f\u007f'"`;|&<>$\\]/;
 /**
  * v3.24(서버 접속 공용 모듈 — 설계 docs/design/server-access §4.3 · §4.6): OS 공통 계정의 OS 와 Windows 로그인 종류.
  *  · os: '' = 예전 계정(Linux 로 본다 — 지금까지 OS 공통 계정은 전부 Linux SSH 였다) · 'linux' · 'windows'.
@@ -45,7 +47,7 @@ const USERNAME_BAD = /[\s'"`;|&<>$\\]/;
  */
 export const ACCOUNT_OS = Object.freeze(['linux', 'windows']);
 export const WIN_LOGON = Object.freeze(['local', 'ad']);
-const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$/;
+export const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$/;
 /** 계정의 OS 계열 — 예전 계정('')은 Linux(판정 하나 — refs · 화면 · 계층 지정이 같은 함수). */
 export const accountFamily = (a) => (a && a.os === 'windows' ? 'windows' : 'linux');
 /**
@@ -298,8 +300,14 @@ export function listAccountsRaw() { return load().accounts.map((a) => ({ ...a })
 export function keyById(id) { const k = load().keys.find((x) => x.id === t(id, 32)); return k ? { ...k } : null; }
 export function keyByName(name) { const n = lc(name); const k = n ? load().keys.find((x) => lc(x.name) === n) : null; return k ? { ...k } : null; }
 /** 이 계정에 저장된 비밀번호가 있는데 풀지 못했는가(암호화 키 불일치) — ‘비밀번호 없는 계정’ 과 가른다. 새 비밀번호를 넣거나 지우면(저장 성공) 풀린다. */
-export function accountPasswordLost(id) { return load().accounts.some((a) => a.id === t(id, 32) && a.pwLost === true); }
-export function accountById(id) { const a = load().accounts.find((x) => x.id === t(id, 32)); return a ? { ...a } : null; }
+export function accountPasswordLost(id) {
+  if (isKvAccId(id)) return acctById(id)?.bad === 'lost';
+  return load().accounts.some((a) => a.id === t(id, 32) && a.pwLost === true);
+}
+/** 키볼트의 구분 전체 계정 id(`kv_`)인가 — 공통 계정(`a_`)과 저장소가 다르고 꼴은 같다(keyvault/accounts.js acctAsOs). */
+export const isKvAccId = (id) => KV_ACC_ID_RE.test(t(id, 32));
+/** 계정 하나(비밀 포함). 구분 전체 계정도 같은 꼴로 준다 — 접속 판정 · 정지 · 확인 접속이 한 벌의 코드로 다룬다. */
+export function accountById(id) { if (isKvAccId(id)) return acctAsOs(acctById(id)); const a = load().accounts.find((x) => x.id === t(id, 32)); return a ? { ...a } : null; }
 /** kind · 이름으로 계정(대소문자 무시). */
 export function accountByName(kind, name) {
   const n = lc(name); const kd = kind === 'idrac' ? 'idrac' : 'os';
@@ -337,7 +345,7 @@ export function tamperedKeyIds() { return [..._tampered]; }
 /** 포탈 밖에서 바뀐 공통 계정(계정명 · 법인 · 기본 키 · 비밀번호) — 그 계정으로는 접속하지 않는다(반증 D4). */
 const _tamperedAcc = new Set();
 export function tamperedAccountIds() { return [..._tamperedAcc]; }
-export function isAccountTampered(id) { return _tamperedAcc.has(t(id, 32)); }
+export function isAccountTampered(id) { if (isKvAccId(id)) return acctById(id)?.bad === 'tampered'; return _tamperedAcc.has(t(id, 32)); }
 /** 공개키 칸이 지문과 맞는가(화면 ‘공개키 복사’ 가 authorized_keys 배포에 쓰인다 — 공개키만 바꾸면 남의 키를 배포하게 된다 · 반증 D4). */
 function publicKeyMatches(k) {
   const b64 = String(k.publicKey || '').trim().split(/\s+/)[1] || '';
@@ -417,11 +425,11 @@ function nameIssue(name) {
   if (RESERVED_NAMES.includes(name.toLowerCase())) return `‘${name}’ 은 CSV 에서 다른 뜻으로 쓰는 낱말이라 이름으로 쓸 수 없습니다.`;
   return null;
 }
-const dateMs = (v) => {
+export const dateMs = (v) => {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : NaN;
   const s = t(v, 32);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) ? ms : NaN; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const ms = Date.parse(`${s}T00:00:00Z`); return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(s) ? ms : NaN; }   // 2027-06-31 은 다음 달 1일로 밀리지 않고 틀린 날짜다
   return NaN;
 };
 
@@ -433,7 +441,7 @@ const dateMs = (v) => {
  *   (안내는 ‘새로 등록하세요’ 인데 dup-key 로 거절돼, 그 키로 붙는 서버를 되살릴 길이 없었다 — 재현). 이때 restored:true — 화면이 ‘입력한 이름 · 폴더는 쓰지 않았다’ 고 말한다.
  * @returns {{ok:true, key:object, restored?:true} | {ok:false, code:string, reason:string, status?:number}}
  */
-export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
+export function addKey(body = {}, { by = '', now = Date.now(), dryRun = false } = {}) {
   const u = unreadable(); if (u) return u;
   const vi = keyVaultIssue(); if (vi) return vi;
   const name = t(body.name, 80);
@@ -447,6 +455,7 @@ export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
   const d = draft();
   const lost = d.keys.find((k) => k.fingerprint === p.fingerprint && !k.privateKey);
   if (lost) {
+    if (dryRun) return { ok: true, dryRun: true, restored: true, key: publicKeyView(lost, { now }) };   // 판정은 쓰지 않는다 — 본인 확인 전에 키가 저장되고 이어지는 저장은 dup-key 로 끝났다(재현)
     lost.privateKey = body.privateKey; lost.passphrase = pass;
     const c = commit(d); if (!c.ok) return c;
     return { ok: true, key: publicKeyView(lost, { now }), restored: true };
@@ -462,6 +471,7 @@ export function addKey(body = {}, { by = '', now = Date.now() } = {}) {
     createdBy: t(by, 64), createdAt: now, rotateAt, status: 'active', retiredAt: null,
     folderCorp: fo.corp, folderServer: fo.server, features: body.features === undefined ? null : normFeatures(body.features),
   };
+  if (dryRun) return { ok: true, dryRun: true, key: publicKeyView(key, { now }) };   // 라우트가 OTP 앞에서 묻는다(쓰지 않는다)
   d.keys.push(key);
   const c = commit(d); if (!c.ok) return c;
   return { ok: true, key: publicKeyView(key, { now }) };
@@ -674,6 +684,7 @@ export function accountSecretVersion(a) {
  *   그 사이 비밀번호가 바뀌었으면 기록하지 않는다(다른 비밀번호를 ‘확인됨’ 으로 두지 않게).
  */
 export function markAccountVerified(id, { serverName = '', secretVersion = '', now = Date.now() } = {}) {
+  if (isKvAccId(id)) return markAcctVerified(id, { serverName, secretVersion, now });   // 구분 전체 계정(키볼트)
   const u = unreadable(); if (u) return u;
   const d = draft();
   const a = d.accounts.find((x) => x.id === t(id, 32));

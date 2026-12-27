@@ -92,7 +92,7 @@ export async function sshExec({ host, port = 22, command, timeoutMs = 60_000 }, 
   const timer = more ? setTimeout(() => { over = true; if (passed || !sent) cut.abort(); }, timeoutMs) : null;
   try {
     const r = await withDeadline(more ? verdictMs : timeoutMs, (signal) => withSsh(
-      { host, port: Number(port) || 22, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, passphrase: creds.passphrase || undefined, signal: AbortSignal.any([signal, cut.signal]), onPasswordSent: () => { held = beforePassword?.() === false; if (held) cut.abort(); else sent = true; }, singlePasswordAttempt: true },   // 거부 한 번 = 틀린 로그인 한 번(v3.123 — ssh2 는 password 거부 뒤 keyboard-interactive 로 같은 값을 한 번 더 보낸다)
+      { host, port: Number(port) || 22, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, passphrase: creds.passphrase || undefined, signal: AbortSignal.any([signal, cut.signal]), onPasswordSent: () => { held = beforePassword?.() === false; if (held) cut.abort(); else sent = true; }, singlePasswordAttempt: true },   // 거부 한 번 = 틀린 로그인 한 번(v3.141 — ssh2 는 password 거부 뒤 keyboard-interactive 로 같은 값을 한 번 더 보낸다)
       async (sh) => {
         passed = true; try { onLogin?.(); } catch { /* 알림 실패는 실행을 바꾸지 않는다 */ }
         if (over) throw new Error('로그인이 시한을 넘겼다');

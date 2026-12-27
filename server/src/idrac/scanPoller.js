@@ -176,13 +176,16 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
   const effectiveMode = (e.mode === 'replace-datacenter' && !partial) ? 'replace-datacenter' : 'merge';
   if (partial) console.warn(`[idrac-scan] ${e.datacenterId}: 부분 결과라 법인 교체(replace-datacenter) 대신 병합(merge)으로 등록합니다 — ${partialReasons.join(' · ')}`);
   let registerError = null; // v2.744(감사 EDGE-03)
+  let overwrote = 0; // 저장돼 있던 비밀번호를 이번 스캔의 값으로 바꾼 장비 수(같은 계정으로 로그인됐다 — 저장값이 틀렸다). 일괄 변경이 바꾼 장비였으면 원장에도 표시한다
   let removed = 0, removedIps = []; // v2.770(점검 R5-E4-01): 교체로 지운 등록(결과·스캔 로그에 남긴다 — 감사 로그는 registerScanned 가)
   if (r.found.length) {
     // v2.742(감사 DEV-01): 엔트리 id·대역을 넘긴다 — 교체(replace-datacenter)는 **이 엔트리가 등록한 서버만** 지운다(같은 법인의 다른
     //   서비스 엔트리 등록·수동 등록은 남긴다). 예전에는 법인 전체를 지워 엔트리 둘이 서로의 등록을 매 주기 지웠다.
     // v2.744(감사 EDGE-03): 스캔 등록은 자동 경로(auto)다 — '지금 스캔' 도 사람이 고른 것은 스캔이지 손상 등록부 덮어쓰기가 아니다.
     //   이 노드의 iDRAC 등록부를 읽지 못했으면 저장하지 않고 '최근 결과'·로그에 사유를 남긴다.
-    const reg = registerScanned(r.found, e.username, e.password, effectiveMode, '', e.datacenterId, { ilo, scanRangeId: e.id || '', scanRanges: e.ranges, auto: true });
+    const reg = registerScanned(r.found, e.username, e.password, effectiveMode, '', e.datacenterId, { ilo, scanRangeId: e.id || '', scanRanges: e.ranges, auto: true, keepAddrs: authPolicy.ownSkipped, scanStart: authPolicy.start });
+    overwrote = reg.overwrote?.length || 0;
+    if (overwrote) { try { const { noteScanOverwrites } = await import('../pwrotate/idracLink.js'); await noteScanOverwrites(reg.overwrote, [{ username: e.username, password: e.password }, ilo], { since: authPolicy.start.at }); } catch (err) { console.warn(`[idrac-scan] ${e.datacenterId}: 원장 표시 실패 — ${String(err?.code || err?.message || err).slice(0, 120)}`); } }
     if (reg.ok) { registered = (reg.added || 0) + (reg.updated || 0); removed = reg.removed || 0; removedIps = Array.isArray(reg.removedIds) ? reg.removedIds : []; }
     else if (reg.code === 'registry-unreadable') { registerError = reg.reason; console.warn(`[idrac-scan] ${e.datacenterId}: 발견한 iDRAC ${r.found.length}대를 등록하지 않았습니다 — ${reg.reason}`); }
   }
@@ -199,6 +202,8 @@ async function scanOneDatacenter(e, onProgress, trigger = 'periodic') {
     noCredsIps: Array.isArray(r.noCredsIps) ? r.noCredsIps : [], noCredsTruncated: !!r.noCredsTruncated,
     // v2.770(점검 R5-E4-01): 인증서 미신뢰(무응답의 부분집합 — replace 강등 사유) · 교체로 지운 등록.
     tlsUntrusted: r.tlsUntrusted || 0, tlsUntrustedIps: Array.isArray(r.tlsUntrustedIps) ? r.tlsUntrustedIps : [],
+    loginUnknown: r.loginUnknown || 0, loginUnknownIps: Array.isArray(r.loginUnknownIps) ? r.loginUnknownIps : [],
+    ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ownPasswordFailed: r.ownPasswordFailed || 0, ownPasswordIps: r.ownPasswordIps || [], ...(overwrote ? { overwrote } : {}),
     ...(removed ? { removed, removedIps } : {}),
     durationMs: Date.now() - started,
   };
@@ -294,6 +299,8 @@ export async function runIdracScanOnce(opts = {}) {
               hpeDetected: r.hpeDetected || 0, hpeDetectedApprox: false, hpeFound: r.hpeFound || 0, iloEnabled: !!r.iloEnabled,
               // v2.611(감사 RECENT2611-04): 계정이 없어 시도하지 않은 서버 — 화면이 '계정 없어 시도 안 함 N' 을 말한다.
               noCreds: r.noCreds || 0,
+              loginUnknown: r.loginUnknown || 0,
+              ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ownPasswordFailed: r.ownPasswordFailed || 0, ...(r.overwrote ? { overwrote: r.overwrote } : {}),
               ...(r.modeDowngraded ? { modeDowngraded: true, modeDowngradedReason: r.modeDowngradedReason || '' } : {}),
             }),
             ...(r.iloNote ? { iloNote: r.iloNote } : {}),
@@ -313,7 +320,7 @@ export async function runIdracScanOnce(opts = {}) {
           durationMs: r.delegated ? null : Date.now() - entryStart, error: r.error || r.registerError || null, stopped: r.aborted,
           ...(r.delegated ? {} : { unreachable: r.unreachable ?? null, authFailed: r.authFailed ?? null, authSkipped: r.authSkipped || 0, noCreds: r.held ? null : (r.noCreds || 0),
             // v2.770(점검 R5-E4-01): 인증서 미신뢰 대수 · 교체로 지운 등록(IP) — '왜 등록이 사라졌나' 를 이력에서 찾게 한다.
-            ...(r.held ? {} : { tlsUntrusted: r.tlsUntrusted || 0, ...(r.removed ? { removed: r.removed, removedIps: r.removedIps || [] } : {}) }) }),
+            ...(r.held ? {} : { tlsUntrusted: r.tlsUntrusted || 0, loginUnknown: r.loginUnknown || 0, ownPassword: r.ownPassword || 0, ownPasswordSkipped: r.ownPasswordSkipped || 0, ...(r.overwrote ? { overwrote: r.overwrote } : {}), ...(r.removed ? { removed: r.removed, removedIps: r.removedIps || [] } : {}) }) }),
           ...(r.held ? { error: r.heldReason || '위임 보류' } : {}),
         });
         if (!r.delegated && (r.authSkipped || 0) > 0) console.warn(`[idrac-scan] ${e.datacenterId}: 인증 실패 정지로 ${r.authSkipped}개 IP 를 건너뛰었습니다(주기 스캔 — 계정을 고치거나 '지금 스캔' 으로 확인)`);
@@ -328,7 +335,8 @@ export async function runIdracScanOnce(opts = {}) {
     if (registeredTotal > 0) pollNow().catch(() => {});
     const authSkippedTotal = results.reduce((a, x) => a + (x.authSkipped || 0), 0);
     const noCredsTotal = results.reduce((a, x) => a + (x.noCreds || 0), 0);
-    lastRun = { at: Date.now(), durationMs: Date.now() - started, datacenters: entries.length, vcenters: entries.length, found: foundTotal, registered: registeredTotal, delegated: delegatedTotal, errors, manual: !!opts.manual, stopped: stopRequested || undefined, ...(authSkippedTotal ? { authSkipped: authSkippedTotal } : {}), ...(noCredsTotal ? { noCreds: noCredsTotal } : {}), ...(heldTotal ? { held: heldTotal } : {}), results };
+    const ownSkippedTotal = results.reduce((a, x) => a + (x.ownPasswordSkipped || 0), 0);
+    lastRun = { at: Date.now(), durationMs: Date.now() - started, datacenters: entries.length, vcenters: entries.length, found: foundTotal, registered: registeredTotal, delegated: delegatedTotal, errors, manual: !!opts.manual, stopped: stopRequested || undefined, ...(authSkippedTotal ? { authSkipped: authSkippedTotal } : {}), ...(noCredsTotal ? { noCreds: noCredsTotal } : {}), ...(ownSkippedTotal ? { ownPasswordSkipped: ownSkippedTotal } : {}), ...(heldTotal ? { held: heldTotal } : {}), results };
     return { ok: true, ...lastRun };
   } catch (e) {
     lastRun = { at: Date.now(), error: e.message };

@@ -82,6 +82,12 @@ export function describeScanRun(r, now = Date.now()) {
   if (r.authSkipped) extra.push(`인증정지 건너뜀 ${r.authSkipped}`);
   // v2.611(감사 RECENT2611-04): 그 벤더의 계정이 없어 **로그인하지 않은** 서버(예: iLO 전용 대역의 Dell). 인증 실패와 다르다.
   if (Number(r.noCreds) > 0) extra.push(`계정 없어 시도 안 함 ${Math.floor(Number(r.noCreds))}`);
+  // 발견했지만 로그인이 통했는지 보지 못한 장비(무응답 · 끊김 · 5xx) — 이미 등록된 장비면 저장된 계정을 바꾸지 않는다(서버 idrac/registry.js registerScanned).
+  if (Number(r.loginUnknown) > 0) extra.push(`로그인 확인 못 함 ${Math.floor(Number(r.loginUnknown))}(등록된 장비는 계정 그대로)`);
+  // 이 대역의 계정과 다른 자기 비밀번호로 등록된 장비(서버 idrac/scanAuth.js ⑥) — 주기 스캔은 로그인하지 않고 등록 정보를 그대로 둔다. 고칠 것이 아니라 ‘발견’ 에 없는 까닭이다. 수동 스캔에서 거부된 것은 인증실패에도 들어 있다.
+  const ownPw = Math.floor(Number(r.ownPassword) || 0); const ownSkip = Math.floor(Number(r.ownPasswordSkipped) || 0); const ownFail = Math.floor(Number(r.ownPasswordFailed) || 0);
+  if (ownPw > 0) extra.push(`자기 비밀번호로 등록된 장비 ${ownPw}${ownSkip ? `(${ownSkip === ownPw ? '' : `${ownSkip}대는 `}로그인하지 않고 그대로 둠)` : ownFail ? `(대역 비밀번호를 거부 ${ownFail} — 인증실패에 포함)` : ''}`);
+  if (Number(r.overwrote) > 0) extra.push(`저장된 비밀번호가 맞지 않아 이 대역의 비밀번호로 바꿈 ${Math.floor(Number(r.overwrote))}`);
   if (hpe && hpe.note) extra.push(hpe.note);
   if (r.iloNote) extra.push(String(r.iloNote));
   if (r.modeDowngraded) extra.push(`법인 교체 대신 병합${r.modeDowngradedReason ? `(${r.modeDowngradedReason})` : ''}`);

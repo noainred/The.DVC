@@ -239,7 +239,7 @@ export function slotLabel(ms, offsetMin = DAY_OFFSET_MIN) {
 /** 실패 종류 제목 — 웹 `isiduText.FAIL_TEXT[kind].title` 과 같은 글자(웹 테스트가 대조한다). */
 export const FAIL_TITLE = Object.freeze({
   'no-key': 'SSH 키 없음', 'device-missing': '등록부에 장비 없음', 'device-not-isilon': '아이실론이 아님', auth: '인증 거부', hostkey: '호스트키 미확인',
-  timeout: '시한 초과', unreachable: '연결 실패', exec: '명령 실패', parse: '출력 해석 실패', 'output-cap': '출력 상한 초과', db: 'DB 저장 실패',
+  timeout: '시한 초과', unreachable: '연결 실패', exec: '명령 실패', parse: '출력 해석 실패', 'output-cap': '출력 상한 초과', db: 'DB 저장 실패', moved: '접속처가 바뀜',
 });
 export const failTitleOf = (kind) => FAIL_TITLE[kind] || (kind ? String(kind) : '실패');
 

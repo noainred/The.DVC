@@ -7,22 +7,25 @@ import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, reasonLabel, rowStatus } from './pwText.js';
 import { SEEN, extraStop, gapsNote, readFailText, realLines, removedNote, statusTitle } from './pwTabsText.js';
-import { ActMsg, Badge, Kpi, MovedNote, Note, OTP_NEED, OtpField, ReadFail, StaleNote, TWIN_HELP, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, MovedNote, NAME_CELL, Note, OTP_NEED, OtpField, ReadFail, StaleNote, TWIN_HELP, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
 export default function PwTargets({ status, onNew }) {
   const labels = status.labels;
   const [kind, setKind] = useState('os');
-  const [data, setData] = useState(null);
+  // 답과 오류에 **그 종류**를 함께 적는다 — 종류를 바꾸면 앞 종류의 표도 오류도 지금 종류의 것처럼 보이지 않는다. 종류 단추 · 새로고침 줄은 오류 · 읽는 중에도 그대로 둔다(예전에는 한 번 실패하면 줄째 사라져 다른 종류로 갈 수도 다시 읽을 수도 없었다 — 반증 secweb-7).
+  const [got, setGot] = useState(null);         // { kind, r }
+  const [failed, setFailed] = useState(null);   // { kind, text }
+  const data = got?.kind === kind ? got.r : null;
+  const err = failed?.kind === kind ? failed.text : '';
   const [extra, setExtra] = useState([]);
-  const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
   useEffect(() => {
     const my = ++seq.current;
     Promise.all([fetchJson('/admin/pwrotate/targets', { kind }), fetchJson('/admin/pwrotate/extra-targets')])
-      .then(([t, x]) => { if (my === seq.current) { setData(t); setExtra(x.rows || []); setErr(''); } }).catch((e) => { if (my === seq.current) setErr(e.message || '대상 목록을 읽지 못했습니다'); });
+      .then(([t, x]) => { if (my === seq.current) { setGot({ kind, r: t }); setExtra(x.rows || []); setFailed(null); } }).catch((e) => { if (my === seq.current) setFailed({ kind, text: e.message || '대상 목록을 읽지 못했습니다' }); });
   }, [kind, tick]);
   const [dcSel, setDcSel] = useState(() => new Set());
   const [typeSel, setTypeSel] = useState(() => new Set());
@@ -43,22 +46,11 @@ export default function PwTargets({ status, onNew }) {
     hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.noChannelText, r.vmFolder, r.adDc, r.twin?.name],
   }), [data, only, dcSel, typeSel, q, labels]);
 
-  const reload = () => setTick((x) => x + 1);
-  // 종류 단추는 읽는 중 · 읽지 못함에서도 보인다 — 한 종류를 읽지 못해도 다른 종류로 갈 수 있게. 켜진 종류를 다시 누르면 아무 일도 없다(v3.123 2차 E-3 재현: 다시 읽지 않는데 표만 비워 ‘읽는 중’ 에서 멈췄다)
-  const kinds = <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { if (k === kind) return; setKind(k); setData(null); setErr(''); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>;
-  if (!data) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-        {kinds}
-        {/* 넣으려고 적어 둔 서버 목록이 있으면 페이지를 새로 고치는 안내 카드를 쓰지 않는다 */}
-        {err ? <ReadFail message={lines.trim() ? readFailText('대상 목록을 읽지 못했습니다.', httpInfoFor(err) || { message: err }) : err} onRetry={() => { setErr(''); reload(); }} /> : <div className="card muted">대상 목록을 읽는 중…</div>}
-      </div>
-    );
-  }
-  const all = data.rows || [];
+  const all = data?.rows || [];
   const n = (f) => all.filter(f).length;
+  const reload = () => { if (!data) setFailed(null); setTick((x) => x + 1); };
   const canMark = (r) => !!r.marked || /unknown$/.test(r.kind);
-  const gaps = gapsNote(data.gaps, kind);
+  const gaps = gapsNote(data?.gaps, kind);
   const mark = (key, k) => { setAt('top'); return act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), k ? '종류를 지정했습니다.' : '종류 지정을 풀었습니다.').then(() => { setOtp(''); reload(); }); };
   const addExtra = async () => {
     setAt('extra');
@@ -71,14 +63,17 @@ export default function PwTargets({ status, onNew }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-      <StaleNote error={err} />
-      <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
-        {kinds}
+      {/* 켜진 종류를 다시 누르면 아무 일도 없다(v3.141 2차 E-3 재현: 다시 읽지 않는데 표만 비워 ‘읽는 중’ 에서 멈췄다) */}
+      <div data-pw-kinds="" style={{ ...rowStyle, justifyContent: 'space-between' }}>
+        <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { if (k === kind) return; setKind(k); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>
         <div style={rowStyle}>
           <button type="button" className="btn" onClick={reload}>새로고침</button>
           <button type="button" className="login-btn" disabled={!picked.size} title={picked.size ? undefined : '표에서 서버를 먼저 고르세요'} onClick={() => onNew({ kind, keys: [...picked], label: '' })} style={{ minHeight: 34, width: 'auto', padding: '0 14px' }}>고른 {picked.size}대로 회차 만들기</button>
         </div>
       </div>
+      {/* 넣으려고 적어 둔 서버 목록이 있으면 페이지를 새로 고치는 안내 카드를 쓰지 않는다 */}
+      {data ? <StaleNote error={err} /> : err ? <ReadFail message={lines.trim() ? readFailText('대상 목록을 읽지 못했습니다.', httpInfoFor(err) || { message: err }) : err} onRetry={reload} /> : <div className="card muted">대상 목록을 읽는 중…</div>}
+      {data ? <>
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         <Kpi label="전체" value={all.length.toLocaleString()} onClick={() => setOnly('')} on={!only} />
         <Kpi label="통로 있음" value={n((r) => r.channel !== 'none').toLocaleString()} tone="green" onClick={() => setOnly(only === 'ok' ? '' : 'ok')} on={only === 'ok'} />
@@ -96,7 +91,7 @@ export default function PwTargets({ status, onNew }) {
         <div style={{ ...rowStyle, margin: '8px 0', alignItems: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => setPicked((p) => new Set([...p, ...facets.shown.filter((r) => r.channel !== 'none').map((r) => r.key)]))}>보이는 서버 중 통로 있는 것 모두 고르기</button>
           <button type="button" className="btn" disabled={!picked.size} title={picked.size ? undefined : '고른 서버가 없습니다'} onClick={() => setPicked(new Set())}>고르기 비우기</button>
-          {/* '종류 지정' 단추는 표 안에 있고 OTP 칸은 표 아래 상자에만 있었다(v3.123 F-16 — 재현: 단추 y=726 · 칸 y=8125). 같은 값을 여기서도 넣는다 */}
+          {/* '종류 지정' 단추는 표 안에 있고 OTP 칸은 표 아래 상자에만 있었다(v3.141 F-16 — 재현: 단추 y=726 · 칸 y=8125). 같은 값을 여기서도 넣는다 */}
           {kind === 'os' && status.authEnabled && all.some(canMark) ? <OtpField value={otp} onChange={setOtp} label="OTP 코드(종류 지정 · 동작마다 새 코드)" /> : null}
           {/* 종류 지정은 거절만 보이는 자리로 옮긴다 — 되면 누른 줄의 종류가 바뀌어 보인다(표를 따라 여러 줄을 지정하는 사람을 위로 끌고 가지 않는다) */}
           {at === 'top' && act.msg && !act.msg.ok ? <div {...SEEN}><ActMsg msg={act.msg} /></div> : <ActMsg msg={at === 'top' ? act.msg : null} />}
@@ -109,7 +104,7 @@ export default function PwTargets({ status, onNew }) {
               return (
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
-                  <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
+                  <td data-sort={r.name || ''} style={NAME_CELL}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
                   <td data-pw-channel="" style={{ minWidth: 160, maxWidth: 190, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   {/* 같은 서버(시안 ⑫ — 사용자 결정 '별도 열'): 짝이 있으면 배지 + 짝 이름, 없으면 '—'(정렬에서 항상 뒤) */}
                   {kind === 'os' ? <td data-pw-twin="" data-sort={r.twin?.key ? (r.twin.name || r.twin.key) : ''} style={{ minWidth: 200, maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.twin?.key ? <><Badge tone="blue" title={TWIN_HELP}>같은 서버</Badge> {r.twin.name || r.twin.key}</> : <span className="muted">—</span>}</td> : null}
@@ -162,6 +157,7 @@ export default function PwTargets({ status, onNew }) {
           ) : null}
         </div>
       ) : null}
+      </> : null}
     </div>
   );
 }

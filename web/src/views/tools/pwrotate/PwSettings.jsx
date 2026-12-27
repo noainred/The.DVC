@@ -8,7 +8,7 @@ import { clockInWindow, fmtTs, tzClock, tzKnown, tzNames, tzRows } from './pwTex
 import { REPLACED_NOTE, SEEN, WARN_LINE, beforeMySave, changedCells, driftText, keepMine, keptText, lostPendText, lostText, mergedNote, numberList, readFailText, requestEnded, settingText, settingsToSend } from './pwTabsText.js';
 import { ActMsg, Badge, Note, NoteBox, OTP_NEED, OtpField, ReadFail, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 
-const numField = { width: 90, minWidth: 0 };   // 전역 input 의 최소 너비(220px)를 푼다(v3.123 F-36)
+const numField = { width: 90, minWidth: 0 };   // 전역 input 의 최소 너비(220px)를 푼다(v3.141 F-36)
 const copyOf = (v) => JSON.parse(JSON.stringify(v));
 
 // 입력 칸 컴포넌트는 **모듈 최상위**에 둔다(v3.93 점검 ⑤-1 재현): 화면 함수 안에서 선언하면 렌더마다 새 컴포넌트가 되어 다시 마운트된다 —
@@ -101,7 +101,7 @@ const SETTING_LABEL = {
   'window.enabled': '허용 시간 창 사용', 'window.start': '허용 창 시작', 'window.end': '허용 창 끝', 'window.tz': '기본 시간대', 'window.tzByCorp': '법인별 시간대',
   'breaker.consecutive': '차단기 · 연속 실패', 'breaker.sameReason': '차단기 · 같은 사유', 'breaker.minSample': '차단기 · 최소 표본', 'breaker.failPct': '차단기 · 실패율(%)',
   'complexity.minLen': '새 값 최소 길이', 'complexity.upper': '새 값 · 대문자', 'complexity.lower': '새 값 · 소문자', 'complexity.digit': '새 값 · 숫자', 'complexity.special': '새 값 · 특수문자',
-  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', winrmPort: 'WinRM 포트',
+  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', policyMaxAgeDays: '난수 비밀번호를 오래됨으로 보는 날수', winrmPort: 'WinRM 포트',
 };
 
 export default function PwSettings({ status, reread }) {
@@ -109,7 +109,7 @@ export default function PwSettings({ status, reread }) {
   // 차단기 · 재검증 범위 — 서버가 limits 로 주면 그 값(아직 주지 않는 판에서는 서버 정규화와 같은 값으로 대신한다)
   const BR = { consecutive: [2, 20], sameReason: [2, 50], failPct: [5, 90], minSample: [5, 200], ...(L.breaker || {}) };
   const RH = L.reverifyHours || [0, 168];
-  // 이 화면이 읽은 서버 값(v3.123 F-6) — 저장은 여기서 **달라진 칸만** 보낸다(전부 보내면, 화면을 연 사이 다른 사람이 저장한 값이 말없이 되돌아갔다)
+  // 이 화면이 읽은 서버 값(v3.141 F-6) — 저장은 여기서 **달라진 칸만** 보낸다(전부 보내면, 화면을 연 사이 다른 사람이 저장한 값이 말없이 되돌아갔다)
   const [base, setBase] = useState(() => copyOf(status.settings));
   const [s, setS] = useState(() => copyOf(status.settings));
   const [waves, setWaves] = useState((status.settings.waves || []).join(', '));
@@ -123,7 +123,7 @@ export default function PwSettings({ status, reread }) {
   const saved = useRef(null);   // 마지막 저장(beforeMySave 의 재료)
   const draftRef = useRef(null);   // 화면의 **지금** 값 — 응답을 기다리는 사이 더 고친 것까지(칸은 잠그지 않는다)
   /**
-   * 서버가 돌려준 값으로 화면을 맞춘다 — 내가 고친 칸(`from` 과 달라진 칸)은 남긴다(v3.123 2차 E-19). 글자로 적는 칸은 적던 글자 그대로다.
+   * 서버가 돌려준 값으로 화면을 맞춘다 — 내가 고친 칸(`from` 과 달라진 칸)은 남긴다(v3.141 2차 E-19). 글자로 적는 칸은 적던 글자 그대로다.
    * @returns {string} 남긴 칸이 있다는 한 줄(없으면 '')
    */
   const adopt = (next, from) => {
@@ -166,7 +166,7 @@ export default function PwSettings({ status, reread }) {
     }
     reread?.();   // 거절됐어도 읽는다 — 그 사이 요청이 바뀌었거나 없어졌을 수 있다
   };
-  // 취소할 요청이 이미 없었으면(서버의 `cancelled: false`) 취소했다고 하지 않는다(v3.123 2차 E-12 재현: 이미 승인돼 적용된 뒤에도 ‘취소했습니다’ 였다) — 상태를 다시 읽어 지금 설정을 보인다
+  // 취소할 요청이 이미 없었으면(서버의 `cancelled: false`) 취소했다고 하지 않는다(v3.141 2차 E-12 재현: 이미 승인돼 적용된 뒤에도 ‘취소했습니다’ 였다) — 상태를 다시 읽어 지금 설정을 보인다
   const cancelPending = async () => {
     const r = await act.run('cancel', () => postJson('/admin/pwrotate/settings/approval-cancel', { otp, digest: pend.digest }), '요청을 취소했습니다.');
     setOtp('');
@@ -194,7 +194,7 @@ export default function PwSettings({ status, reread }) {
   });
   const set = (patch) => setS((p) => ({ ...p, ...patch }));
   const sub = (k, patch) => setS((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
-  const names = (t, sep = /[\s,]+/) => String(t || '').split(sep).map((x) => x.trim()).filter(Boolean);   // Windows 이름은 쉼표로만 나눈다(띄어쓰기가 든 이름을 두 계정으로 쪼개지 않는다 — v3.123)
+  const names = (t, sep = /[\s,]+/) => String(t || '').split(sep).map((x) => x.trim()).filter(Boolean);   // Windows 이름은 쉼표로만 나눈다(띄어쓰기가 든 이름을 두 계정으로 쪼개지 않는다 — v3.141)
   const draft = { ...s, waves: numberList(waves), linuxLogin: names(linuxLogin), winLogin: names(winLogin, /[,\n]+/) };
   draftRef.current = draft;
   const live = beforeMySave(saved.current, status.settings, now) ? base : status.settings;   // 지금 서버 값(내 저장보다 앞선 상태 응답은 쓰지 않는다)
@@ -264,6 +264,7 @@ export default function PwSettings({ status, reread }) {
           <N label="물리 Windows 서버 WinRM 포트" value={s.winrmPort} onChange={(v) => set({ winrmPort: v })} range={L.winrmPort} unit="HTTPS · NTLM" />
           <N label="자동 재검증(바꾼 뒤)" value={s.reverifyHours} onChange={(v) => set({ reverifyHours: v })} range={RH} unit="시간 뒤(0 = 안 함)" />
           <N label="열람한 값 가리기" value={s.revealSeconds} onChange={(v) => set({ revealSeconds: v })} range={L.revealSeconds} unit="초 뒤" />
+          <N label="난수 비밀번호를 ‘오래됨’ 으로 보는 날수(정책 준수 탭)" value={s.policyMaxAgeDays} onChange={(v) => set({ policyMaxAgeDays: v })} range={L.policyMaxAgeDays} unit="일(0 = 보지 않음 · 표시만)" />
         </div>
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>새 값 기준</b>
@@ -316,12 +317,12 @@ export default function PwSettings({ status, reread }) {
           <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
           <button type="button" className="login-btn" disabled={!!act.busy || unreadable || !ready} title={unreadable ? '설정 파일을 읽지 못한 상태에서는 저장하지 않습니다' : ready ? '' : OTP_NEED} onClick={save} style={{ minHeight: 38, width: 'auto', padding: '0 18px' }}>설정 저장</button>
         </div>
-        {/* 저장하지 않았거나 취소할 것이 없었던 결과는 성공(초록)이 아니라 주의(주황)다(v3.123 2차 — 메인 ⑨) */}
+        {/* 저장하지 않았거나 취소할 것이 없었던 결과는 성공(초록)이 아니라 주의(주황)다(v3.141 2차 — 메인 ⑨) */}
         {act.msg ? <div {...SEEN}>{act.msg.warn ? <div role="status" style={WARN_LINE}>{act.msg.text}</div> : <ActMsg msg={act.msg} />}</div> : null}
         {drift ? <Note tone="amber">{drift}</Note> : null}
         {lost ? <Note tone="amber">{lostText(changedCells(base, status.settings).length > 0)}</Note> : null}
         <Note>보호를 약하게 하는 변경(2인 승인 끄기 · 단계 줄이기 · 시도 상한 올리기 · 차단기 완화 · 허용 시간 창 끄기 · 넓히기 · 옮기기 · 되돌리기 끄기 · 재검증 끄기 · Windows 재설정 방식 · 새 값 기준 낮추기)은 다른 설정 소유자가 승인해야 적용됩니다{status.settingsApprovers === 0 ? ' — 지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다' : ''}.</Note>
-        {/* v3.123(C3 · C4) — 서버는 보호 칸에서 '회차를 만들 때 값' 과 '지금 설정' 가운데 더 엄격한 쪽을 쓴다(`settings.js guardSettings` — 칸의 목록은 시험이 대조한다). 재검증은 단계를 시작할 때 예약한다 */}
+        {/* v3.141(C3 · C4) — 서버는 보호 칸에서 '회차를 만들 때 값' 과 '지금 설정' 가운데 더 엄격한 쪽을 쓴다(`settings.js guardSettings` — 칸의 목록은 시험이 대조한다). 재검증은 단계를 시작할 때 예약한다 */}
         <Note>2인 승인 · 허용 시간 창 · 차단기 · 시도 상한 · 시도 창 · 되돌리기 · Windows 변경 방식은 <b>더 엄격하게 바꾼 것만</b> 이미 만든 회차에도 곧바로 적용되고, 느슨하게 바꾼 것은 새로 만드는 회차부터 적용됩니다. 자동 재검증은 켜거나 앞당긴 것만 이미 만든 회차에 적용되고, 이미 예약된 재검증 시각은 옮기지 않습니다. 단계 비율 · 묶음 크기 · 새 값 기준은 회차를 만들 때의 값입니다.</Note>
         <Note>{lost ? '' : '바꾼 칸만 저장합니다. '}범위를 벗어난 값이나 빈 칸이 있으면 저장하지 않고 어느 칸인지 알려 줍니다. 저장하면 바뀐 칸의 이름이 감사 로그에 남습니다.</Note>
       </div>

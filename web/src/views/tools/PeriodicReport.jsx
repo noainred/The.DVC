@@ -70,7 +70,8 @@ export default function PeriodicReport() {
       {preview && <ReportView run={preview.run} previewId={preview.previewId} isAdmin={isAdmin} onClose={() => setPreview(null)} onKept={(id) => { setPreview(null); st.reload(); openRun(id); }} />}
       {!preview && view === 'archive' && <Archive status={st.data} scoped={scoped} onOpen={openRun} />}
       {!preview && view === 'items' && <CatalogTab isAdmin={isAdmin} scoped={scoped} />}
-      {!preview && view === 'schedule' && <ScheduleTab status={st.data} isAdmin={isAdmin} scoped={scoped} onChanged={() => st.reload()} onPreview={(p) => setPreview(p)} onOpen={openRun} />}
+      {/* v3.136 반증 L2: 미리보기 동안 일정 화면은 지우지 않고 숨긴다 — 지우면 저장하지 않은 편집이 '닫기' 뒤에 사라졌다 */}
+      {view === 'schedule' && <div hidden={!!preview}><ScheduleTab status={st.data} isAdmin={isAdmin} scoped={scoped} onChanged={() => st.reload()} onPreview={(p) => setPreview(p)} onOpen={openRun} /></div>}
       {!preview && view === 'r' && <ReportView id={runId} isAdmin={isAdmin} scoped={scoped} onBack={() => setView('archive')} />}
     </div>
   );

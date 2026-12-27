@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123e.test.js — v3.123 점검(2026-12-22 '버그 수정') E 묶음: 비밀번호 일괄 변경의 법인 엣지 큐 · 워커.
+ * pwrotateHunt3123e.test.js — v3.141 점검(2026-12-22 '버그 수정') E 묶음: 비밀번호 일괄 변경의 법인 엣지 큐 · 워커.
  *   E6 회신 재시도의 간격(중앙이 닫을 때까지) · E10 시작 요청의 표(같은 표에는 같은 승인 · 실행은 어떤 경우에도 한 번) · E11 '가져가지 않았습니다' 의 사유 ·
  *   E13 시한을 무시하는 통로 · E7 평문 http 엣지에는 비밀번호를 내려보내지 않음 · E2b 엣지의 저장 방식 알림 · 회신 없는 묶음의 `lost` · `edgeInfoView`.
  * 실제 중앙 라우터 · 실제 엣지 워커를 가짜 통로로 돌린다(서버에 접속하지 않는다). 시계(setTimeout · Date)는 가짜, 소켓은 진짜다 —
@@ -541,7 +541,7 @@ test('E7 큐 — 예외 PWROTATE_HTTP_ALLOW: 그 엣지 이름(대소문자 무�
 test('E7 — 실제 워커: 루프백이 아닌 http 중앙에는 tls=0 을 알리고 비밀을 받지 못한다 · 루프백 http 는 tls=1 로 지금처럼', async () => {
   const s = put('edge-a', 'x:e7j');
   const last = await edge('edge-a', tokA, central.replace('127.0.0.1', '0.0.0.0')); await turns();   // 0.0.0.0 은 이 호스트로 붙지만 루프백 표기가 아니다
-  assert.match(sent('pwrotate-ops')[0].url, /^\/api\/central\/pwrotate-ops\?startAck=1&tls=0(&|$)/);
+  assert.match(sent('pwrotate-ops')[0].url, /^\/api\/central\/pwrotate-ops\?startAck=1&split=1&tls=0(&|$)/);
   assert.equal(last.ops, 0, '받은 묶음이 없다'); assert.equal(s.v?.notSent, true); assert.match(s.v.reason, /평문 http/); assert.equal(logins('x:e7j'), 0);
   seen = []; const s2 = put('edge-a', 'x:e7k');
   assert.equal((await edge('edge-a', tokA)).ok, true); await turns();
@@ -549,11 +549,11 @@ test('E7 — 실제 워커: 루프백이 아닌 http 중앙에는 tls=0 을 알�
 });
 
 /* ── E2b · 인출 질의 ── */
-test('E2b · E7 — 인출 질의: 시작 확인 표지가 맨 앞 · 전송 방식과 저장 방식은 아는 것만 싣는다', () => {
+test('E2b · E7 — 인출 질의: 시작 확인 표지가 맨 앞(그다음이 나누기를 안다는 표지) · 전송 방식과 저장 방식은 아는 것만 싣는다', () => {
   for (const [url, mode, want] of [
-    ['https://central.example', 'encrypted', '?startAck=1&tls=1&enc=1'], ['https://central.example', 'plain', '?startAck=1&tls=1&enc=0'],
-    ['http://10.0.0.5:4000', 'plain', '?startAck=1&tls=0&enc=0'], ['http://127.0.0.1:4000', 'encrypted', '?startAck=1&tls=1&enc=1'], ['http://localhost:4000', null, '?startAck=1&tls=1'],
-    ['10.0.0.5:4000', 'unavailable', '?startAck=1&tls=0'], ['http://[bad', undefined, '?startAck=1'], ['', '', '?startAck=1'],
+    ['https://central.example', 'encrypted', '?startAck=1&split=1&tls=1&enc=1'], ['https://central.example', 'plain', '?startAck=1&split=1&tls=1&enc=0'],
+    ['http://10.0.0.5:4000', 'plain', '?startAck=1&split=1&tls=0&enc=0'], ['http://127.0.0.1:4000', 'encrypted', '?startAck=1&split=1&tls=1&enc=1'], ['http://localhost:4000', null, '?startAck=1&split=1&tls=1'],
+    ['10.0.0.5:4000', 'unavailable', '?startAck=1&split=1&tls=0'], ['http://[bad', undefined, '?startAck=1&split=1'], ['', '', '?startAck=1&split=1'],
   ]) assert.equal(W.claimQuery(url, mode), want, `${url} ${mode}`);
 });
 

@@ -519,6 +519,7 @@ const TABLE = {
   'capacity/collectors.js': [['artifact', 4, '/sys/class/net 유무(NIC 종류 판정)']],
   'central/agentGpuGuestConfig.js': [['loader-safe', 1, '오류가 없을 때만 missing() — 보존본 판정을 세울 뿐 지우지 않는다. 읽기는 공용 읽기(103회차)']],
   'central/pduEdge.js': [['cache', 1, '엣지 스냅샷(다음 push)']],
+  'central/hypervEdge.js': [['cache', 1, 'v3.133 Hyper-V 엣지 스냅샷(다음 push — 못 읽으면 그 등록은 수집 전으로 보이고 서비스 트리 · 고정은 판정 보류)']],
   'central/tokenApplyJob.js': [['cache', 1, '작업 기록']],
   'central/unsupportedServers.js': [['cache', 1, '미지원 서버 표본(다음 push)']],
   'datacenter/store.js': [['cleanup', 1, '옛 파일 지우기']],
@@ -621,7 +622,7 @@ test('스윕: existsSync 가 남은 곳은 전부 분류표에 있다(새 exists
     }
     assert.equal(found[rel], sum, `${rel}: existsSync ${found[rel]}곳인데 분류표는 ${sum}곳 — 새로 들어왔으면 분류해 넣을 것`);
   }
-  assert.deepEqual(totals, { 'loader-safe': 11, cache: 20, guard: 5, probe: 12, db: 10, dir: 1, artifact: 40, cleanup: 11, left: 3 });   // 합 113(65파일) · 화면 반증 11d R2: release-notes.js 사용자 노트 existsSync 제거(읽기 오류 ≠ 없음 · 손상 아님) · 135회차: secretVault 봉인 흔적 찾기 loader-safe → left(재현) · 설정 연동 1회차 S5: svcmon/settingsSync.js 동기 상태 existsSync 제거(읽기 오류 ≠ 없음)
+  assert.deepEqual(totals, { 'loader-safe': 11, cache: 21, guard: 5, probe: 12, db: 10, dir: 1, artifact: 40, cleanup: 11, left: 3 });   // 합 113(65파일) · 화면 반증 11d R2: release-notes.js 사용자 노트 existsSync 제거(읽기 오류 ≠ 없음 · 손상 아님) · 135회차: secretVault 봉인 흔적 찾기 loader-safe → left(재현) · 설정 연동 1회차 S5: svcmon/settingsSync.js 동기 상태 existsSync 제거(읽기 오류 ≠ 없음)
   // 고친 로더(이 회차) — existsSync 로 되돌리면 실패
   for (const rel of ['auth/permissions.js', 'auth/sessionState.js', 'sshaccess/state.js', 'upgrade/signature.js', 'collector/registry.js', 'central/agentTokens.js', 'central/token.js',
     'ipam/subnetNotes.js', 'ipam/rangeStore.js', 'sanswitch/directorMap.js', 'sanswitch/storageCheckSettings.js', 'horizon/horizon.js', 'gpu/settings.js', 'svcmon/alertSettings.js',

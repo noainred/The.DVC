@@ -221,13 +221,13 @@ export const SNAP_CODE_TEXT = Object.freeze({
   'daily-cap': { tone: 'warn', short: '하루 상한', text: '이 법인의 24시간 스냅샷 상한에 닿았습니다.' },
   'store-unavailable': { tone: 'bad', short: '보관 DB 없음', text: '스냅샷 보관 DB 를 열 수 없어 실행하지 않았습니다(상한을 셀 수 없습니다).' },
   'ssh-error': { tone: 'bad', short: 'SSH 오류', text: 'SSH 로 읽지 못했습니다 — 아래 사유를 보세요.' },
-  auth: { tone: 'bad', short: '인증 거부', text: 'SSH 자격증명이 거부됐습니다 — 계정 잠금을 막으려고 이 서버의 주기 수집을 멈췄습니다(등록부에서 고치면 다음 주기에 재개).' },
+  auth: { tone: 'bad', short: '인증 거부', text: 'SSH 자격증명이 거부됐습니다 — 계정 잠금을 막으려고 이 서버의 주기 수집을 멈춥니다(등록부에서 고치면 다음 주기에 재개 · 찍는 사이 새 비밀번호가 저장됐거나 다시 로그인됐으면 멈추지 않을 수 있습니다). 공통 계정으로 붙는 서버면 그 계정을 쓰는 서버가 모두 멈췄을 수도 있습니다 — 설정 › 보안 › 서버 접속에서 확인하세요.' },
   'host-key': { tone: 'bad', short: '호스트키 미신뢰', text: 'SSH 호스트키를 신뢰하지 않아 연결하지 않았습니다(비밀번호를 보내지 않음) — 설정 › 장비 신뢰에서 지문을 확인 · 승인하세요.' },
   timeout: { tone: 'bad', short: '시한 초과', text: '시한 안에 끝나지 않아 세션을 끊었습니다.' },
   'not-linux': { tone: 'idle', short: '리눅스 아님', text: '리눅스 셸 출력이 아닙니다(Windows 이거나 명령이 제한된 계정) — 스냅샷은 리눅스만 지원합니다.' },
   edge: { tone: 'bad', short: '엣지 불통', text: '엣지에 닿지 못했습니다 — 엣지가 꺼졌거나 이 기능 이전 판일 수 있습니다.' },
   // 다음 작업 ⑥ ④(2026-11-19): 실행 전 거절(SSH 0회) — 표지(actions.run why)와 같은 판정(서버 snapshot/run.js snapshotOsPathIssue).
-  'auth-unresolved': { tone: 'warn', short: '계정 참조 미해석', text: '이 서버 OS 계정의 키 · 공통 계정 참조를 해석하지 못했거나 비밀번호(키볼트)를 읽지 못해 접속하지 않았습니다(주기 수집과 같은 판정) — 아래 사유를 보세요.' },
+  'auth-unresolved': { tone: 'warn', short: '접속 안 함', text: '이 서버의 계정으로 접속하지 않았습니다(주기 수집과 같은 판정) — 키 · 공통 계정 참조나 비밀번호(키볼트)를 읽지 못했거나, 공통 계정이 멈췄거나 이 서버가 그 계정을 거부해 보내지 않았습니다. 아래 사유를 보세요.' },
   'demo-target': { tone: 'idle', short: '데모 대상', text: '데모 대상입니다 — 화면의 OS 값은 데모 합성이라 실제 SSH 경로가 없어 스냅샷을 실행하지 않습니다.' },
 });
 /**

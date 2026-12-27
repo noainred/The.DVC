@@ -1,11 +1,11 @@
-// v3.123 — 비밀번호 일괄 변경 점검 7회차: 실제 배포판(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)의 sshd · PAM · su · sudo · chpasswd 를 상대로 돌려 찾은 결함(D1~D14 · D17 · D18).
+// v3.141 — 비밀번호 일괄 변경 점검 7회차: 실제 배포판(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)의 sshd · PAM · su · sudo · chpasswd 를 상대로 돌려 찾은 결함(D1~D14 · D17 · D18).
 //   ① 명령 꼴 — 로그인 셸(csh · fish)이 무엇이든 같은 뜻 · 값은 표준 입력으로만 · 두 통로(SSH · 게스트)가 같은 점검을 보낸다
 //   ② 읽기 — sudo 가 누구의 비밀번호를 묻는가 · sudo 가 입력을 기록하는가 · su 를 쓸 수 있는가 · 만료
 //   ③ 답 판정 — sudo · su · 변경 명령(끝 코드가 아니라 표지)
 //   ④ 엔진 — 쓸 수 있는 길로만 root 가 된다 · 넣은 값은 전부 시도 기록에 싣는다 · 해시 대조가 먼저 · 결과를 모르면 되돌리지 않는다
 //   ⑤ 검증 — 경유 세션에서도 같은 규칙
 //   ⑥ 러너 — 답을 못 받은 시도의 종류와 보존 · 후보 차례 · 인증에 넣지 않은 판정은 시도 기록에 없다 · 실행기의 기록 실패
-// 여기 적은 서버 답의 글은 배포판에서 실제로 받은 것이다(2026-12-22 · 배포판 틀은 저장소에 없다 — 설계 README '규칙 기록 v3.123').
+// 여기 적은 서버 답의 글은 배포판에서 실제로 받은 것이다(2026-12-22 · 배포판 틀은 저장소에 없다 — 설계 README '규칙 기록 v3.141').
 import './_isolateConfig.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,8 +50,9 @@ test('① 보내는 명령은 전부 한 줄 · 로그인 셸이 다르게 읽�
   // 승격 비밀번호가 첫 줄, 명령의 입력이 그 뒤 · 승격 방식마다
   assert.deepEqual(sh.seen.slice(1).map((x) => x.stdin), ['Val#Login1\n', 'Val#Root1\n', 'Val#Svc1\n',
     ...['', '', 'Val#Login1\n', 'Val#Root1\n'].flatMap((up) => [`${up}PWR\nsvc:Val#New1\n`, `${up}PWR\nVal#New1\n`])]);   // PWR = 값 줄 앞의 확인 줄(반증 A-14 — `pwrotateHunt3123p`)
-  // su 가 비밀번호를 묻지 않는 서버(rootPw null)에는 첫 줄을 넣지 않는다 — 넣으면 그 값이 chpasswd 의 첫 줄이 된다
-  const s2 = spy(); await Lx.changeLinux(s2, { escalation: 'su', rootPw: null, account: 'root', newValue: 'Val#New1' }); assert.equal(s2.seen[0].stdin, 'PWR\nroot:Val#New1\n');
+  // root 값 없이는 su 로 승격하지 않는다 — 묻지 않는 su 로 올라가던 길(첫 줄 없이 보냄)을 걷어 냈다(사용자 결정 2026-12-24). 명령을 보내기 전에 거절한다
+  const s2 = spy(); for (const rootPw of [null, '', undefined]) { await assert.rejects(Lx.changeLinux(s2, { escalation: 'su', rootPw, account: 'root', newValue: 'Val#New1' }), { code: 'PW_BAD_VALUE' }); await assert.rejects(Lx.verifyHash(s2, { escalation: 'su', rootPw, account: 'root', value: 'Val#New1' }), { code: 'PW_BAD_VALUE' }); }
+  assert.deepEqual(s2.seen, [], '아무것도 보내지 않았다');
   assert.throws(() => Lx.shLine('echo "$1"', 'a!b'), /쓸 수 없는/); assert.throws(() => Lx.shLine('echo "$1"', 'a\nb'), /쓸 수 없는/);
 });
 
@@ -126,7 +127,7 @@ test('③ su 의 답 — 물었는지 본다 · "Permission denied" 는 거부�
   const at = (r, fn = Lx.trySu) => fn({ exec: async () => SAY({ code: 0, ...r }) }, 'root', 'x');
   for (const fn of [Lx.trySu, Lx.trySuDropped]) {
     assert.equal(await at({ stdout: '\nPWR su=0\n', stderr: 'Password: ' }, fn), 'ok');
-    assert.equal(await at({ stdout: '\nPWR left\n\nPWR su=0\n', stderr: '' }, fn), 'noask', 'pam_wheel trust · uid 0 — 아무 값이나 통과한다(넣은 줄이 남았다)');
+    assert.equal(await at({ stdout: '\nPWR left\n\nPWR su=0\n', stderr: '' }, fn), 'pw-unasked', 'pam_wheel trust · uid 0 — 아무 값이나 통과한다(넣은 줄이 남았다)');
     assert.equal(await at({ code: 1, stderr: 'Password: su: Authentication failure\n' }, fn), 'reject');
     assert.equal(await at({ code: 1, stderr: 'Password: su: Permission denied\n' }, fn), 'error', 'pam_faillock 서버는 틀린 값에도, su 를 막은 서버는 맞는 값에도 이렇게 답한다');
     assert.equal(await at({ code: 1, stdout: 'This account is currently not available.\n', stderr: 'Password: ' }, fn), 'noshell');
@@ -137,7 +138,7 @@ test('③ su 의 답 — 물었는지 본다 · "Permission denied" 는 거부�
     assert.equal(await at({ code: null, stderr: 'Password: ' }, fn), 'cut'); assert.equal(await at({ code: 0, stdout: '', stderr: 'Password: ' }, fn), 'error', '표지가 없으면 됨이 아니다');
   }
   const l = (w) => { const r = Lx.suLogin(w); return `${r.login}/${r.sent}`; };   // sent = 값을 인증에 넣었다(엔진의 비용 표가 이것으로 센다)
-  assert.deepEqual(['ok', 'noshell', 'expired', 'reject', 'noask', 'not-allowed', 'error', 'cut'].map(l), ['ok/true', 'ok/true', 'ok/true', 'reject/true', 'error/false', 'error/false', 'error/true', 'timeout/true']);
+  assert.deepEqual(['ok', 'noshell', 'expired', 'reject', 'pw-unasked', 'not-allowed', 'error', 'cut'].map(l), ['ok/true', 'ok/true', 'ok/true', 'reject/true', 'pw-unasked/false', 'error/false', 'error/true', 'timeout/true']);
 });
 
 test('③ 변경 명령의 답 — 표지로만 판정한다: 끝 코드 0 만으로 바뀌었다고 하지 않고, 실패라는데 해시가 바뀌었으면 미변경이라고 하지 않는다', () => {
@@ -216,9 +217,12 @@ test('④ "Permission denied" 만 주는 서버(pam_faillock)에서도 다음 �
   const d = box({ probe: { sudoAsk: '-' }, su: () => 'cut' }); const rd = await runTarget(d.ch, T({ rootMax: 2 }), 'precheck'); assert.deepEqual([d.calls.length, att(rd)], [2, ['admin/fpA:ok', 'su:root/fpW:lost']], '답이 오지 않는 접속에는 더 넣지 않는다');
 });
 
-test('④ su 가 비밀번호를 묻지 않는 서버 · 만료된 root · 로그인할 수 없는 root — 값의 확인으로 적지 않거나, 맞은 것으로만 적는다', async () => {
-  const b = box({ su: () => 'noask' }); const r = await runTarget(b.ch, T({ plan: { root: 'N1' } }), 'change');
-  assert.deepEqual([r.state, r.survey.escalation, r.survey.rootFp, att(r)], ['changed', 'su', undefined, ['admin/fpA:ok']], '아무 값이나 통과한다 — 조합으로 남기지 않는다'); assert.ok(b.calls.includes('hash root N1 su'), '새 값은 해시로 확인한다'); assert.equal(b.calls.filter((c) => c.startsWith('su ')).length, 1);
+test('④ su 가 비밀번호를 묻지 않는 서버 · 만료된 root · 로그인할 수 없는 root — 값의 확인으로 적지 않거나, 맞은 것으로만 적는다(묻지 않는 su 로는 올라가지도 않는다)', async () => {
+  // 사용자 결정 2026-12-24(main 18 · 19회차): 묻지 않고 받아 준 su 는 근거가 아니고 **그 세션을 쓰지 않는다** — 그 서버는 제외이고(까닭은 서버 설정) 아무것도 보내지 않는다. 앞 판은 그 su 로 올라가 바꾸고 해시로 확인했다
+  for (const mode of ['precheck', 'change']) { const b = box({ su: () => 'pw-unasked' }); const r = await runTarget(b.ch, T({ plan: { root: 'N1' } }), mode);
+    assert.deepEqual([r.state, r.reason, r.survey.escalation, r.survey.rootFp, r.survey.escSure, att(r), r.unasked], ['excluded', 'pw-unasked', 'none', undefined, true, ['admin/fpA:ok'], ['su:root']], '아무 값이나 통과한다 — 조합으로도 시도로도 남기지 않는다');
+    assert.deepEqual(b.calls, ['open admin A1', 'sudo A1', 'su root W1'], '어느 후보든 같은 답이다 — su 는 한 번에서 그치고, 변경 명령은 나가지 않는다'); }
+  const f = box({ su: () => 'pw-unasked', sudo: () => 'ok' }); const rf = await runTarget(f.ch, T({ plan: { root: 'N1' } }), 'change'); assert.deepEqual([rf.state, rf.survey.escalation, rf.unasked, f.calls.includes('hash root N1 sudo'), f.calls.some((c) => c.startsWith('su '))], ['changed', 'sudo', undefined, true, false], '묻는 sudo 가 있으면 그 길로 올라가고 새 값은 해시로 확인한다');
   const c = box({ su: () => 'expired' }); const rc = await runTarget(c.ch, T(), 'precheck'); assert.deepEqual([rc.state, rc.reason, att(rc)], ['unreachable', 'password-expired', ['admin/fpA:ok', 'su:root/fpW:ok']]);
   const d = box({ su: () => 'noshell' }); const rd = await runTarget(d.ch, T(), 'precheck'); assert.deepEqual([rd.state, rd.reason], ['excluded', 'su-blocked']);
   const e = box({ probe: null }); e.ch.open = async () => ({ login: 'ok', session: { persistent: true, async probe() { return { expired: true }; }, async close() {} } });
@@ -243,7 +247,8 @@ test('④ 로그인 계정이 아닌 계정의 새 값은 해시 대조로 확�
   ({ r, b } = await go({ hash: () => 'unknown' })); assert.deepEqual([r.state, r.accounts[0].noAuth, b.calls.at(-1)], ['changed', undefined, 'su root N1']);
   ({ r, b } = await go({ hash: () => 'unknown', probe: { su: 'no' } })); assert.deepEqual([r.state, r.reason, r.accounts[0].noAuth, b.calls.some((c) => c.startsWith('su '))], ['changed', 'hash-changed', true, false], '막힌 su 에 맞는 값을 넣지 않는다');
   ({ r } = await go({ hash: () => 'unknown', probe: { su: 'no' }, change: () => ({ ok: true }) })); assert.deepEqual([r.state, r.reason], ['verify-pending', 'verify-unknown'], '해시가 바뀐 것도 보지 못했으면 검증 대기');
-  ({ r } = await go({ hash: () => 'unknown', su: () => 'noask' })); assert.deepEqual([r.state, r.reason], ['changed', 'hash-changed'], '묻지 않은 통과는 확인이 아니다');
+  ({ r } = await go({ hash: () => 'unknown', su: () => 'pw-unasked' })); assert.deepEqual([r.state, r.reason, r.unasked, att(r)], ['changed', 'hash-changed', ['su:root'], ['admin/fpA:ok']], '묻지 않은 통과는 확인이 아니다 — 근거는 이 명령이 해시를 바꾼 것이고, 새 값은 시도로 남지 않는다');
+  ({ r } = await go({ hash: () => 'unknown', su: () => 'pw-unasked', change: () => ({ ok: true }) })); assert.deepEqual([r.state, r.reason, r.unasked, att(r)], ['verify-pending', 'pw-unasked', ['su:root'], ['admin/fpA:ok']], '해시가 바뀐 것도 보지 못했으면 검증 대기이고 까닭은 묻지 않는 su 다');
   ({ r } = await go({ hash: () => 'unknown', su: () => 'error', change: () => ({ ok: true }) })); assert.deepEqual([r.state, att(r).at(-1)], ['verify-pending', 'su:root/fpN:unclear'], '새 값을 넣었는데 답을 못 받았다 — 그 값의 시도로 적는다');
   // root 가 되는 값 자체를 바꿨다 — 옛 값으로는 더 못 올라가므로 새 값의 su 한 번이 곧 확인이다
   ({ r, b } = await go({ sudo: () => 'not-allowed' })); assert.deepEqual([r.state, b.calls.at(-1), b.calls.some((c) => c.startsWith('hash'))], ['changed', 'su root N1', false]);

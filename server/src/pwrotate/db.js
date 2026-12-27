@@ -8,7 +8,7 @@
  *   (저장 방식 '평문' 전환이 원장을 풀어 쓰지 않게 — 설계 §4-2 E3).
  * 성능 규약(docs/rules/perf-db.md): WAL · 대량 쓰기는 `tx()` 한 트랜잭션 · 진행 중인 open 공유 · 집계 함수는 한 문장에 하나.
  * 내구성: 평소 커밋은 WAL + synchronous=NORMAL(프로세스가 죽어도 남지만 전원 장애 · OS 중단이면 마지막 커밋들이 사라질 수 있다). 서버에 보내기 전에 반드시 남아야 하는
- *   새 값 기록(`ledger.planValues`)만 `txDurable()` — 그 커밋이 디스크까지 내려간 뒤에 돌아온다(v3.123).
+ *   새 값 기록(`ledger.planValues`)만 `txDurable()` — 그 커밋이 디스크까지 내려간 뒤에 돌아온다(v3.141).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,10 +23,10 @@ export class PwDbUnavailable extends Error {
   constructor(reason) { super(`비밀번호 변경 저장소를 열 수 없습니다 — ${reason}`); this.code = 'PWROTATE_DB_UNAVAILABLE'; this.status = 503; }
 }
 
-/** 지금 모드의 저장소 파일 — 데모와 실제는 파일이 다르다(v3.123 반증 D-13). */
+/** 지금 모드의 저장소 파일 — 데모와 실제는 파일이 다르다(v3.141 반증 D-13). */
 export const pwDbFile = () => (demoNow() ? path.join(config.dbDir || config.configDir, 'pwrotate-demo.db') : path.join(config.dbDir || config.configDir, 'pwrotate.db'));   // 두 이름을 따로 적는다 — `scripts/config-doc.mjs` 가 이 꼴로 파일을 찾는다
 
-// recs = 기록 번호가 **어느 서버의 것인가**(v3.123 — records.js). 원장 · 시도 · 점검 · 회차 대상의 key 가 이 번호다. 줄은 지우지 않는다(정리 대상이 아니다).
+// recs = 기록 번호가 **어느 서버의 것인가**(v3.141 — records.js). 원장 · 시도 · 점검 · 회차 대상의 key 가 이 번호다. 줄은 지우지 않는다(정리 대상이 아니다).
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
   CREATE TABLE IF NOT EXISTS recs (
@@ -63,7 +63,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS ledger (
     key TEXT NOT NULL, account TEXT NOT NULL, name TEXT, ip TEXT, corp TEXT, kind TEXT,
     cur TEXT, prev TEXT, plan TEXT, plan_op TEXT, phase TEXT NOT NULL, campaign TEXT,
-    changed_at INTEGER, verified_at INTEGER, updated_at INTEGER NOT NULL, seen TEXT, past TEXT, doubt INTEGER,
+    changed_at INTEGER, verified_at INTEGER, updated_at INTEGER NOT NULL, seen TEXT, past TEXT, doubt INTEGER, how TEXT, addr TEXT,
     PRIMARY KEY (key, account)
   );
   CREATE INDEX IF NOT EXISTS idx_ledger_corp ON ledger (corp);
@@ -103,6 +103,8 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS extra_targets (
     id TEXT PRIMARY KEY, corp TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER, agent TEXT, note TEXT, created_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS seen_base (kind TEXT NOT NULL, src TEXT NOT NULL, corp TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, src, corp));
+  CREATE TABLE IF NOT EXISTS seen_targets (key TEXT PRIMARY KEY, kind TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, late INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS marks (key TEXT PRIMARY KEY, kind TEXT, laps INTEGER, note TEXT, by TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS ad_links (
     corp TEXT PRIMARY KEY, cfg TEXT NOT NULL, password TEXT, updated_at INTEGER, last_at INTEGER, last_ok INTEGER, last_reason TEXT, complete INTEGER, count INTEGER
@@ -116,18 +118,21 @@ const SCHEMA = `
  * 나중에 더한 칸(이미 만들어진 DB 에는 `CREATE TABLE IF NOT EXISTS` 가 칸을 더해 주지 않는다) — 없을 때만 더한다. 옛 판은 이 칸들을 모르고도 그대로 돈다(이름 붙인 INSERT · SELECT *).
  *  · op_targets.hint        — 대상 행의 표지(v3.118: 'twin' = '같은 서버의 다른 통로에서 이미 변경됨' 메모가 붙은 불일치 · 화면 배지와 차단기 중립이 이 칸만 본다)
  *  · op_targets.reason_prev — 사유를 잠깐 덮을 때(검증의 `via-rejected`) 덮기 전 사유(풀리면 되돌린다). 덮는 것은 넷이다: `via-rejected` · `no-via` · `other-vcenter` · `target-gone`
- *  · op_targets.re_at       — 재검증이 이 서버를 **더 보지 않기로 한** 시각(v3.123): 통과 · 거부 · 값을 넣었지만 결론이 없음(자동은 두 번 넣지 않는다) · 다른 등록에서 바뀐 것을 앎 · 끝난 재검증의 나머지. 닿지 못한 서버만 비어 있어 주기 재검증이 다시 본다
- *  · ops.req                — 만들기 요청의 표지(v3.123 — 응답을 받지 못해 같은 요청을 다시 보내면 회차를 또 만들지 않는다)
+ *  · op_targets.re_at       — 재검증이 이 서버를 **더 보지 않기로 한** 시각(v3.141): 통과 · 거부 · 값을 넣었지만 결론이 없음(자동은 두 번 넣지 않는다) · 다른 등록에서 바뀐 것을 앎 · 끝난 재검증의 나머지. 닿지 못한 서버만 비어 있어 주기 재검증이 다시 본다
+ *  · ops.req                — 만들기 요청의 표지(v3.141 — 응답을 받지 못해 같은 요청을 다시 보내면 회차를 또 만들지 않는다)
  *  · op_targets.approved    — 어떤 시작으로 단계에 넣었나(approval.js): 1 = 다른 사람의 승인을 받음 · 0 = 2인 승인이 꺼져 있었음 · 2 = 승인 없이 · 비어 있음 = 단계에 넣지 않음, 또는 이 칸을 모르는 앞 판이 넣음(`fillApproved` 가 채운다)
  *  · ledger_stale.why       — 그 현재 값을 믿지 않는 까닭: 'elsewhere' = 같은 서버의 다른 줄에서 바꿈(`ledger.commitVerified`) · 'other-server' = 이 번호가 전에 가리키던 다른 서버의 값(oldRecs.js) · 비어 있음 = 이 서버가 거부함
  *  · ops.filled             — 앞 판이 만든 회차의 자료가 어느 서버의 것인지 가렸는가(oldRecs.js): 비어 있음 = 아직 · 1 = 물리 서버 · iDRAC 까지 · 2 = 끝(새 판이 만든 회차는 처음부터 2)
  *  · ledger.seen             — `<회차>|<지문들>`: 원장에 확정하는 순간 포탈의 저장 계정에 있던 값의 지문(‘?’ = 못 읽음). 앞에 ‘=’ 가 있거나 지문이 비면 포탈에 적은 것을 확인함 · NULL 이나 다른 회차의 것이면 모름(ledger.js seenFor)
  *  · ledger.past             — 이 계정이 지나온 값들의 지문(새것부터 · 원장의 이전 값은 한 세대뿐이라 두 회차 전의 백업을 되돌린 것을 몰랐다 — ledger.js pastFps)
  *  · ledger.doubt            — 그 현재 값이 **바뀌었을 수 있다**고 안 때(stale.js): 전에 같은 서버였던 다른 기록에서 이 계정을 바꿨다. 보이기만 하고 실행의 판정에는 쓰지 않는다. 새로 검증되거나 그 값이 통하면 비운다
+ *  · ledger.how              — `<변경 시각>|<방식>`: 지금 값을 어떤 방식으로 만들었는가(정책 준수 현황 — policyView.js). 변경 시각이 다르면 믿지 않고 이력에서 다시 찾는다
+ *  · ledger.addr             — `<변경 시각>|<주소>`: 지금 값을 넣은 곳(정책 준수 현황 — 등록 주소가 그 뒤 다른 서버로 바뀌었는지). `ledger.ip` 는 새 회차의 예정이 덮어 쓰므로 여기에 쓰지 못한다. 변경 시각이 다르면 믿지 않고 이력의 회차에서 다시 찾는다
+ *  · seen_targets.addr · addr_at · addr_ok — 마지막으로 본 주소 · 그 주소로 **바뀐** 때(처음 본 주소면 NULL) · 그 주소로 있는 것을 마지막으로 본 때(하루 한 번). 꺼진 VM 의 주소와, 등록 항목의 주소를 그 뒤에 고쳤는지를 안다(정책 준수 현황)
  *  · op_targets.edge_unsaved — 법인 엣지가 자기 등록부에 적지 못한 계정(JSON — 계정 → 까닭 코드 · 값 없음) · '' = 엣지가 모두 적었다고 답함 · NULL = 모름(이 칸을 모르는 엣지 · 옛 회차)
  */
 const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 're_at', 'INTEGER'], ['op_targets', 'approved', 'INTEGER'], ['ops', 'req', 'TEXT'], ['ops', 'filled', 'INTEGER'], ['ops', 'typed', 'TEXT'], ['ledger_stale', 'why', 'TEXT'],
-  ['op_targets', 'edge_unsaved', 'TEXT'], ['ledger', 'seen', 'TEXT'], ['ledger', 'past', 'TEXT'], ['ledger', 'doubt', 'INTEGER']]);
+  ['op_targets', 'edge_unsaved', 'TEXT'], ['ledger', 'seen', 'TEXT'], ['ledger', 'past', 'TEXT'], ['ledger', 'doubt', 'INTEGER'], ['ledger', 'how', 'TEXT'], ['ledger', 'addr', 'TEXT'], ['seen_targets', 'addr', 'TEXT'], ['seen_targets', 'addr_at', 'INTEGER'], ['seen_targets', 'addr_ok', 'INTEGER']]);
 function addColumns(conn) {
   const have = new Map();
   for (const [table, col, type] of ADDED_COLUMNS) {
@@ -184,7 +189,7 @@ function wrap(conn) {
       finally { depth = 0; }
     },
     /**
-     * `tx` 와 같되 **커밋이 디스크까지 내려간 뒤에** 돌아온다 — 이 커밋만 synchronous=FULL(v3.123). WAL 은 한 파일이라 앞서 커밋된 것도 함께 내려간다.
+     * `tx` 와 같되 **커밋이 디스크까지 내려간 뒤에** 돌아온다 — 이 커밋만 synchronous=FULL(v3.141). WAL 은 한 파일이라 앞서 커밋된 것도 함께 내려간다.
      * 왜: 새 값은 서버에 보내기 전에 원장에 남아야 한다. 평소 방식으로는 기록 직후 전원이 나가면 원장에서만 사라지고, 그사이 바뀐 서버의 무작위 값은 되찾을 길이 없었다.
      * 커밋마다 디스크를 기다리므로 잦은 쓰기에는 쓰지 않는다. 동기 방식은 트랜잭션 밖에서만 바꿀 수 있다 — 앞에서 켜고, 던져도 되돌린다.
      * 한계: 이미 열린 트랜잭션 안에서 부르면 바깥에 합치고 **이 약속을 하지 않는다**(커밋은 바깥이 한다). 저장 장치가 쓰기 캐시만 채우고 '썼다' 고 답하는 것은 막지 못한다.
@@ -215,10 +220,10 @@ async function openInner(s, file) {
       addColumns(conn);
       conn.exec('CREATE INDEX IF NOT EXISTS idx_ops_req ON ops (req) WHERE req IS NOT NULL');   // 나중에 더한 칸의 색인 — 칸이 생긴 뒤에
       conn.exec(`CREATE INDEX IF NOT EXISTS idx_opt_unmarked ON op_targets (op_id) WHERE ${UNMARKED}`); await fillApproved(conn);
-      // '검증됨' 은 검증 시각이 있는 줄만이다(v3.123 — `ledger.dropPlanSync`). 앞 판은 현재 값이 있다는 것만으로 '검증됨' 이라 적었다 — 한 번도 바꾸지 못한 서버가 그렇게 남아 있다
+      // '검증됨' 은 검증 시각이 있는 줄만이다(v3.141 — `ledger.dropPlanSync`). 앞 판은 현재 값이 있다는 것만으로 '검증됨' 이라 적었다 — 한 번도 바꾸지 못한 서버가 그렇게 남아 있다
       conn.exec("UPDATE ledger SET phase = 'none' WHERE phase = 'verified' AND verified_at IS NULL");
       const api = wrap(conn);
-      distrustOldLists(api);   // 이전 판이 저장한 AD 목록의 '끝까지 읽음' 을 내린다 — 대상 목록이 이 칸을 그대로 읽는다(adMark.js · v3.123 반증 D-9). 던지면 열지 않은 것이라 연결을 두기 전에
+      distrustOldLists(api);   // 이전 판이 저장한 AD 목록의 '끝까지 읽음' 을 내린다 — 대상 목록이 이 칸을 그대로 읽는다(adMark.js · v3.141 반증 D-9). 던지면 열지 않은 것이라 연결을 두기 전에
       await fillOldRecs(api); await outdateOld(api);   // 앞 판이 적은 자료가 어느 서버의 것인지 · 그것이 바꾼 서버의 다른 기록에 남은 옛 값 — 누가 원장을 읽거나 회차를 이어 하기 전에(oldRecs.js). 그 사이 부른 쪽은 `s.opening` 을 기다린다
       s.db = api;
       s.lock.ok();

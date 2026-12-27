@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123a.test.js — v3.123 점검(2026-12-22 '버그 수정') 메인 묶음 A: 실행기 · 대상 상태 표시.
+ * pwrotateHunt3123a.test.js — v3.141 점검(2026-12-22 '버그 수정') 메인 묶음 A: 실행기 · 대상 상태 표시.
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음.
  */
 import { test } from 'node:test';
@@ -262,7 +262,7 @@ test('① 경유할 계정이 없는 서버(로그인 계정 하나만 바꿈)�
   const v = await R.startVerify(op.id, {}); await v.done;
   const t = row(op.id, a.key);
   assert.equal(t.state, st0.state); assert.notEqual(t.reason, 'via-rejected'); assert.equal(t.reason, st0.reason, '원래 사유 그대로');
-  // 보낸 뒤에 난 거부(v3.123): 그 값을 또 넣지 않는다 — 서버가 거부한 값이니 확인이 필요하다고 적는다
+  // 보낸 뒤에 난 거부(v3.141): 그 값을 또 넣지 않는다 — 서버가 거부한 값이니 확인이 필요하다고 적는다
   await seed(Date.now()); servers.get(a.key)._auth = []; const v2 = await R.startVerify(op.id, {}); await v2.done; assert.deepEqual([row(op.id, a.key).state, row(op.id, a.key).reason, servers.get(a.key)._auth], ['check', 'verify-reject', []], '서버에는 아무것도 보내지 않았다');
   assert.equal((await R.verifiable(await O.opRow(op.id))).waiting, 1); await assert.rejects(() => R.startVerify(op.id, {}), (e) => e.status === 400 && e.waiting === 1);
 });
@@ -471,7 +471,7 @@ test('③ 재점검 메모의 근거는 거부된 계정뿐이다 — 승격 후
   assert.equal(row(ob.id, vb.key).pre_state, 'mismatch'); assert.equal(row(ob.id, vb.key).hint, null, '맞았던 계정은 근거가 아니다');
   // ⓒ 변경 단계: root 의 거부는 예전 것이고, 이번 불일치는 admin 이다 — 메모를 붙이면 차단기가 이 실패를 세지 않는다
   const sc = mkServer(); const [vc, bc] = pair(3, sc);
-  await Lg.recordAttempts('op-old', [{ key: vc.key, account: 'root', fp: 'B'.repeat(22), result: 'reject' }]); db.run("UPDATE attempts SET ts = ts - 86400000 WHERE op_id = 'op-old'"); await rootOnly('ru-c', bc);   // 어제의 거부 — 창 안이면 같은 서버의 다른 통로도 그 횟수를 함께 센다(v3.123)
+  await Lg.recordAttempts('op-old', [{ key: vc.key, account: 'root', fp: 'B'.repeat(22), result: 'reject' }]); db.run("UPDATE attempts SET ts = ts - 86400000 WHERE op_id = 'op-old'"); await rootOnly('ru-c', bc);   // 어제의 거부 — 창 안이면 같은 서버의 다른 통로도 그 횟수를 함께 센다(v3.141)
   const oc = await mk('ru-c', [vc]); await ready(oc); sc.admin = 'Changed#Meanwhile3'; await startW(oc.id);
   assert.equal(row(oc.id, vc.key).state, 'mismatch'); assert.equal(row(oc.id, vc.key).hint, null);
 });

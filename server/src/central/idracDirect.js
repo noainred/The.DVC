@@ -6,10 +6,12 @@
  *  3) 전환: 이력 연결 저장 → 대역 표지 + 계정 지움 → 중앙 등록부에서 이 대역이 등록한 서버 지움(서버별 계정 포함). 도중에 실패하면 되돌린다.
  *  4) 되돌리기는 절차 가와 같다(central/idracCorp.js revertRange — 계정은 다시 넣는다).
  *  하나씩 등록한 서버(대역 스캔이 아닌 등록)는 건드리지 않고 수로 알린다.
+ *  일괄 변경이 난수로 바꾼 서버는 비밀번호가 서버마다 달라, 엣지가 그 값을 모르면 전환한 뒤 아무도 수집하지 못한다. 엣지가 지금도 수집하고 있는 것이 확인되지 않은 서버를 이름으로 알린다(randOnly —
+ *    값은 일괄 변경의 기록에 남아 있어 잃지는 않는다). 엣지의 옛 수집 기록은 근거가 아니다 — 바꾸기 전의 것일 수 있다.
  */
 import { createHash } from 'node:crypto';
 import { scanRangesLoadError, scanRangesWriteRefusal, listScanRanges, getScanRangeRaw, updateScanRangeEntries, scannedAsIs } from '../idrac/scanRanges.js';
-import { loadRegistryShared, registryLoadError, registryFileRefusal, removeServersBatch } from '../idrac/registry.js';
+import { loadRegistryShared, registryLoadError, registryFileRefusal, removeServersBatch, PW_BY_ROTATE } from '../idrac/registry.js';
 import { getInventory } from '../idrac/invCache.js';
 import { scanCoverage } from '../idrac/iprange.js';
 import { hostIpNum } from '../idrac/scanSite.js';
@@ -47,7 +49,7 @@ export function centralServersOf(entry, registry, liveRangeIds = new Set()) {
 
 /**
  * 서비스 태그로 두 목록을 맞춘다(순수). 태그가 없거나 자리표시 · 한쪽에서 겹치면 '태그 모름' 이다 — 주소로 맞춰 넣지 않는다.
- * @param {Array<{tag:string,name:string,ok?:boolean}>} c 중앙 @param {Array<{tag:string,name:string,ok?:boolean}>} e 엣지(ok = 엣지가 값을 수집했다)
+ * @param {Array<{tag:string,name:string,rand?:boolean}>} c 중앙(rand = 일괄 변경이 바꾼 비밀번호) @param {Array<{tag:string,name:string,ok?:boolean,live?:boolean}>} e 엣지(ok = 엣지가 값을 수집했다 · live = 지금도 수집하고 있다)
  */
 export function matchByTag(c, e) {
   const index = (l) => { const n = new Map(); for (const x of l) { const t = tagOf(x.tag); if (t) n.set(t, n.has(t) ? null : x); } return n; };
@@ -56,9 +58,10 @@ export function matchByTag(c, e) {
   const both = known(cm).filter(([t]) => em.get(t)); const cOnly = known(cm).filter(([t]) => !em.has(t)); const eOnly = known(em).filter(([t]) => !cm.has(t));
   const nm = (l) => l.slice(0, NAMES_MAX).map((x) => capStr(x.name || x.tag, 80)); const names = (l) => nm(l.map(([, x]) => x));
   const idle = both.filter(([t]) => !em.get(t).ok); const cUnknown = c.filter((x) => !cm.get(tagOf(x.tag)) || em.get(tagOf(x.tag)) === null);
-  return { foundOnly: idle.length, foundOnlyNames: names(idle), centralUnknown: cUnknown.length, centralUnknownNames: nm(cUnknown),
-    // 미리 본 것과 실행하는 것이 같은가 — 지워질 서버와, 그 가운데 엣지가 수집한다고 확인되지 않은 서버의 목록
-    seen: createHash('sha256').update(JSON.stringify([c.map((x) => x.id).sort(), [...cOnly, ...idle].map(([, x]) => x.id).concat(cUnknown.map((x) => x.id)).sort()])).digest('hex').slice(0, 24),
+  const rand = c.filter((x) => x.rand && !(cm.get(tagOf(x.tag)) && em.get(tagOf(x.tag))?.live));
+  return { foundOnly: idle.length, foundOnlyNames: names(idle), centralUnknown: cUnknown.length, centralUnknownNames: nm(cUnknown), ...(rand.length ? { randOnly: rand.length, randOnlyNames: nm(rand) } : {}),
+    // 미리 본 것과 실행하는 것이 같은가 — 지워질 서버와, 그 가운데 엣지가 수집한다고 확인되지 않은 서버(난수로 바꾼 것은 따로)의 목록
+    seen: createHash('sha256').update(JSON.stringify([c.map((x) => x.id).sort(), [...cOnly, ...idle].map(([, x]) => x.id).concat(cUnknown.map((x) => x.id)).sort(), ...(rand.length ? [rand.map((x) => x.id).sort()] : [])])).digest('hex').slice(0, 24),
      central: c.length, edge: e.length, both: both.length, collected: both.filter(([t]) => em.get(t).ok).length,
     centralOnly: cOnly.length, centralOnlyNames: names(cOnly), edgeOnly: eOnly.length, edgeOnlyNames: names(eOnly),
     unknown: c.length + e.length - 2 * both.length - cOnly.length - eOnly.length };
@@ -82,9 +85,9 @@ function checkRow(r, entry, registry, now, live) {
   const why = !col ? '엣지가 수집 서버 목록에 없습니다 — 엣지가 수집한 서버를 받아 올 수 없습니다.'
     : !got || got.at == null ? '엣지가 수집한 서버 목록을 아직 받지 못했습니다.'
       : Math.abs(now - got.at) > EDGE_RANGE_STALE_MS ? '엣지가 수집한 서버 목록이 오래됐습니다 — 엣지 통신을 확인하세요.' : '';
-  const central = scoped.map((s) => ({ tag: s.serviceTag || getInventory(String(s.id))?.system?.serviceTag || '', name: s.name || s.id, id: String(s.id) }));
+  const central = scoped.map((s) => ({ tag: s.serviceTag || getInventory(String(s.id))?.system?.serviceTag || '', name: s.name || s.id, id: String(s.id), rand: s.pwBy === PW_BY_ROTATE }));
   if (why) return { counts: { ...base, central: central.length, edge: null }, block: r.direct.block || why, scoped };
-  const edge = got.servers.filter((s) => s.scanRangeId === r.direct.rangeId).map((s) => ({ tag: s.serviceTag || s.inv?.system?.serviceTag || '', name: s.name || s.id, ok: !!(s.inv || s.sensors) }));
+  const edge = got.servers.filter((s) => s.scanRangeId === r.direct.rangeId).map((s) => ({ tag: s.serviceTag || s.inv?.system?.serviceTag || '', name: s.name || s.id, ok: !!(s.inv || s.sensors), live: s.sensors?.t > 0 && Math.abs(now - s.sensors.t) <= EDGE_RANGE_STALE_MS }));
   const m = matchByTag(central, edge);
   const dropped = collectorServersDropped(col.id) || 0;   // 상한 · 형식으로 받지 못한 서버 — '엣지에 없음' 으로 단정하지 않게 수를 함께 준다
   return { counts: { ...base, ...m, ...(dropped ? { edgeDropped: dropped } : {}) }, block: r.direct.block || countBlock(m, { empty: scannedAsIs(entry) && knownEmpty(entry.lastRun), found: r.direct.found, hasAccount: accountsOf(entry) > 0 }), scoped };

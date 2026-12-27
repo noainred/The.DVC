@@ -12,6 +12,8 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(lastScanText(null, NOW)).toBe('스캔 기록 없음');
     expect(lastScanText({ at: NOW - 120_000, state: 'fail', found: null, authFailed: null }, NOW)).toBe('마지막 스캔 2분 전 · 실패');
     expect(lastScanText({ at: NOW - 120_000, state: 'auth', found: 0, authFailed: 2 }, NOW)).toBe('마지막 스캔 2분 전 · 로그인 실패 · 발견 0대 · 인증 실패 2대');
+    expect(lastScanText({ at: NOW - 120_000, state: 'ok', found: 0, authFailed: 0, own: 4 }, NOW)).toBe('마지막 스캔 2분 전 · 발견 0대 · 자기 비밀번호로 등록돼 로그인하지 않은 장비 4대');
+    expect(lastScanText({ at: NOW - 120_000, state: 'ok', found: 1, authFailed: 3, ownFailed: 2 }, NOW)).toBe('마지막 스캔 2분 전 · 발견 1대 · 인증 실패 3대(그중 자기 비밀번호로 등록된 장비 2대)');
     expect([intervalText(null), intervalText(0), intervalText(21_600_000), intervalText(600_000)]).toEqual(['—', '꺼짐(수동만)', '6시간', '10분']);
     expect(legacyText({ unreadable: true, count: null })).toContain('모름');
     expect(legacyText({ count: 0, withPassword: 0 })).toBe('옛 엣지별 배정이 남은 엣지 0곳');
@@ -77,7 +79,8 @@ describe('법인 대역 대조 문구(v3.124)', () => {
     expect(scanRequestText(null)).toBe(null);
     const now = 1_000_000;
     expect(scanRequestText({ state: 'done', at: now, found: null, authFailed: 0 }, now).text).not.toMatch(/발견|인증/);   // 모르는 수를 0대로 말하지 않는다
-    expect(scanRequestText({ state: 'done', at: now, found: 0, authFailed: 2 }, now).text).toMatch(/발견 0대 · 인증 실패 2대/);
+    expect(scanRequestText({ state: 'done', at: now, found: 0, authFailed: 2 }, now).text).toMatch(/발견 0대 · 인증 실패 2대$/);
+    expect(scanRequestText({ state: 'done', at: now, found: 0, authFailed: 3, ownFailed: 2 }, now).text).toMatch(/인증 실패 3대\(그중 자기 비밀번호로 등록된 장비 2대\)$/);
     expect(scanRequestText({ state: 'lost', at: now, text: '요청 전달 실패' }, now)).toMatchObject({ tone: 'amber' });
     expect(centralPlaceText(undefined, false)).toBe('—');
     expect(centralPlaceText(undefined, true)).toBe('중앙에 아직 없음');
@@ -93,6 +96,7 @@ describe('절차 나(v3.128) — 수 대조 · 미리 보기', () => {
     expect(directCountText(c)).toBe('서버 중앙 3대 · 엣지 4대 — 서비스 태그로 양쪽 2대 · 중앙에만 1대 · 엣지에만 25대 · 태그 모름 1대 · 이 대역이 등록하지 않은 서버 2대는 중앙에 그대로 둡니다');
     expect(directCountText({ ...c, foundOnly: 1 })).toMatch(/양쪽 2대\(그중 1대는 엣지가 발견만 하고/); expect(directCountText({ central: 3, edge: null, manual: 0 })).toBe('서버 중앙 3대 · 엣지 모름'); expect(directCountText(null)).toBe('');
     expect(oneSideNames(c)).toBe('중앙에만 있는 서버(전환하면 목록에서 빠집니다): c1 · 엣지에만 있는 서버: e1, e2 외 23대 · 중앙에 남는 서버(중앙이 계속 로그인합니다): h1 외 1대'); expect(oneSideNames({ centralOnly: 0, edgeOnly: 0 })).toBe('');
+    expect(oneSideNames({ randOnly: 21, randOnlyNames: ['r1', 'r2'] })).toMatch(/^난수로 바꾼 비밀번호로 엣지가 수집하는지 확인되지 않은 서버\(.+\): r1, r2 외 19대$/);
   });
   it('직접 대역과 넘겨주기 대역을 나눠 말한다', () => {
     const d = { kind: 'direct', passwords: 2, serverAccounts: 5 }; const t = { accounts: 1, passwords: 3, servers: 6 };

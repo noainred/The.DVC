@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateRunner3124.test.js — v3.124: **도는 회차의 실행 위치**와 말없이 사라지던 두 가지.
+ * pwrotateRunner3124.test.js — v3.141: **도는 회차의 실행 위치**와 말없이 사라지던 두 가지.
  *   ① 회차가 도는 사이(또는 만든 뒤) 그 이름의 엣지가 다른 법인을 맡게 되면, 남은 서버는 그 엣지로 가지 않는다 — 두 법인이 같은 사설 주소를 쓰면 남의 서버의 비밀번호가 바뀐다.
  *   ② 옛 판본 엣지라서 중앙이 저장 계정 갱신을 시키지 않은 묶음은 회차 메모에 남는다.
  *   ③ 합칠 수 없어 새 요청이 대신한 설정 변경 요청은 응답이 말한다.
@@ -16,6 +16,7 @@ const B = await pwBox('pwrun3124', { source: 'live' });
 const { E, L, O, R, St, V, X, db, C, lin, reset, val, plan } = B;
 const T = await import('../src/pwrotate/targets.js');
 const Reg = await import('../src/bmstor/registry.js');
+const INV = await import('../src/central/inventory.js');
 const Z = await import('../src/pwrotate/sanitize.js');
 const { REASONS } = await import('../src/pwrotate/classify.js');
 const { store } = await import('../src/store.js');
@@ -28,6 +29,14 @@ const TABLES = db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND n
 const VCS = path.join(B.tmp, 'vcenters.json');
 /** 법인(vCenter)과 그 담당 — { 법인: 엣지 이름 | 'local' | 'unknown'(누구의 것인지 확인되지 않음) }. */
 const corps = (map) => fs.writeFileSync(VCS, JSON.stringify({ vcenters: Object.entries(map).map(([id, who], i) => ({ id, name: id, host: `https://10.1.0.${i + 1}`, ...(who === 'local' ? { collectMode: 'direct' } : who === 'unknown' ? { collectMode: 'site' } : { collectMode: 'site', managedBy: 'corp', remoteAgent: who, corpAgent: who }) })) }));
+/** 담당을 **등록값**으로 정한 법인 — { 법인: [등록값(remoteAgent), 자료를 올린 엣지, 그 엣지가 개별 토큰으로 확인됐는가] }. 둘이 다르면 어긋난 법인이다. */
+const declared = (map) => {
+  fs.writeFileSync(VCS, JSON.stringify({ vcenters: Object.entries(map).map(([id, [reg]], i) => ({ id, name: id, host: `https://10.1.0.${i + 1}`, collectMode: 'site', ...(reg ? { remoteAgent: reg } : {}) })) })); noInv();
+  for (const [id, [, who, sure = true]] of Object.entries(map)) if (who) INV.setInventory(id, { vcenter: { id, status: 'connected' }, vms: [], hosts: [], datastores: [] }, who, clockNow(), { verified: sure });
+};
+const noInv = () => { for (const { vcenterId } of INV.listInventory()) INV.dropInventory(vcenterId); };
+/** 스냅샷의 vCenter 고유 번호 — { 법인: 고유 번호 }. */
+const seen = (map) => { store.snapshot = { ...store.snapshot, vcenters: Object.entries(map).map(([id, uuid]) => ({ id, status: 'connected', instanceUuid: uuid })) }; };
 const net = new Map();   // 엣지 이름 → 그 엣지의 망(주소 → 가짜 서버)
 const N = 6; const ipOf = (i) => `10.0.0.${i + 1}`;
 const site = (n = N) => new Map(Array.from({ length: n }, (_, i) => [ipOf(i), { acc: { root: C[0] }, log: [] }]));
@@ -40,7 +49,7 @@ async function fresh(settings = {}) {
   for (const t of TABLES) db.run(`DELETE FROM ${t}`);
   for (const b of Reg.listBmServers()) Reg.removeBmServer(b.id);
   await reset({ batchSize: 2, perAccountTries: 2, ...settings }); R._setExecNowForTest(); skew = 0; Date.now = () => clockNow() + skew;
-  corps({ vcA: 'edge-1', vcB: 'edge-2' }); net.clear(); net.set('edge-1', site()); net.set('edge-2', site());
+  noInv(); corps({ vcA: 'edge-1', vcB: 'edge-2' }); net.clear(); net.set('edge-1', site()); net.set('edge-2', site());
   store.snapshot = { ...emptySnap, source: 'live', initial: false, generatedAt: new Date(clockNow()).toISOString(), hosts: [], vms: [], vcenters: ['vcA', 'vcB'].map((id) => ({ id, status: 'connected', instanceUuid: `U-${id}` })) };
 }
 /** 담당을 옮긴다 — 법인 A 는 edge-9 가, 법인 B 는 edge-1 이 맡는다(이름을 이어받았다). 엣지가 보는 망도 따라 바뀐다. */
@@ -143,28 +152,98 @@ test('담당이 그대로면 아무것도 달라지지 않는다 — 등록 줄�
 
 /* ═══ 2. 적힌 엣지의 뜻이 바뀌었다 ═══ */
 
-test('회차를 만들 때 그 법인의 담당이던 엣지만 표지를 단다 — 공개 응답에는 싣지 않는다', async () => {
-  await fresh(); bm(0); bm(1, { agent: 'edge-2' }); bm(2, { agent: 'EDGE-1' }); bm(3, { vcenterId: '' }); bm(4, { agent: 'edge-lone' }); bm(5, { agent: '' });
-  const id = await make('표지'); const refs = Object.fromEntries(db.all('SELECT name, ref FROM op_targets WHERE op_id = ?', id).map((t) => [t.name, JSON.parse(t.ref).duty]));
-  assert.deepEqual(refs, { 'srv-0': 1, 'srv-1': undefined, 'srv-2': 1, 'srv-3': 1, 'srv-4': undefined, 'srv-5': undefined }, '법인을 적지 않은 줄은 그 엣지가 맡은 법인의 것이다(srv-3) · 다른 법인의 엣지 · 아무 법인도 맡지 않는 엣지 · 중앙은 표지가 없다');
-  assert.equal((await V.targetsWithStatus('os')).rows.some((r) => 'duty' in r), false);
+test('회차를 만들 때 엣지마다 맡은 것으로 보이던 법인을 적는다 — 등록값과 자료의 주인이 어긋나면 둘 다 · 확인되지 않은 것도 · 화면 응답에는 싣지 않는다', async () => {
+  const edgesOf = async (id) => (await O.opRow(id)).cfg.edges.map((e) => e.join('/')).sort();
+  await fresh(); bm(0); assert.deepEqual(await edgesOf(await make('법인 관리')), ['edge-1/vcA/u-vca', 'edge-2/vcB/u-vcb']);
+  await fresh(); bm(0); declared({ vcA: ['Edge-1', 'edge-1'], vcB: ['edge-2', 'edge-3'], vcC: ['', 'edge-4', false], vcD: ['', ''], vcE: ['edge-1', ''], vcF: ['edge-1', 'edge-6'], vcG: ['edge-1', 'edge-8', false] });
+  INV.setInventory('vcF', { vcenter: { id: 'vcF', status: 'connected' }, vms: [], hosts: [], datastores: [] }, 'edge-7', clockNow(), { verified: false });   // 공유 토큰이 이름만 바꿔 올렸다 — 주인은 확인된 엣지다
+  const id = await make('등록값');
+  assert.deepEqual(await edgesOf(id), ['edge-1/vcA/u-vca', 'edge-1/vcE/', 'edge-1/vcF/', 'edge-1/vcG/', 'edge-2/vcB/u-vcb', 'edge-3/vcB/u-vcb', 'edge-4/vcC/', 'edge-6/vcF/', 'edge-8/vcG/']);
+  for (const view of [await O.opView(id), await O.listOps(), await V.targetsWithStatus('os')]) assert.equal(JSON.stringify(view).includes('"edges"'), false);
+  await fresh(); bm(0); corps({ vcA: 'local' }); noInv(); assert.deepEqual((await O.opRow(await make('엣지 없음'))).cfg.edges, [], '엣지가 하나도 없는 것과 모르는 것은 다르다 — 적지 않으면 뒤에 생긴 엣지까지 그때의 것이 된다'); assert.deepEqual([(await T.loadTargets('idrac')).edges, (await T.loadTargets('esxi')).edges], [null, null], '엣지를 이름으로 적는 등록 줄이 없는 종류');
 });
 
-test('적힌 엣지가 이제 다른 법인을 맡으면 — 등록 줄이 옛 이름 그대로면 보내지 않고, 줄을 고쳤거나 지웠으면 지금 담당으로 간다', async () => {
-  const NOW = { 'edge-9가 맡음 · 옛 이름은 다른 법인': { vcA: 'edge-9', vcB: 'edge-1' }, '옛 이름은 아무도': { vcA: 'edge-9', vcB: 'edge-2' }, '중앙이 맡음': { vcA: 'local', vcB: 'edge-1' }, '확인 못 함': { vcA: 'unknown', vcB: 'edge-1' }, '법인이 사라짐': { vcB: 'edge-1' }, 그대로: { vcA: 'edge-1', vcB: 'edge-2' }, '한 엣지가 둘 다': { vcA: 'Edge-1', vcB: 'edge-1' } };
-  const ask = async (row, duty, agent = 'edge-1') => {
-    await fresh(); const b = bm(0, { agent, ...(row === '법인 없음' ? { vcenterId: '' } : {}) }); const reg = `bm:${b.id}`; const t = { key: reg, corp: 'vcA', exec: `edge:${agent}`, ref: { reg, host: ipOf(0), port: 22, agent, vcenterId: 'vcA', family: 'linux', ...(duty ? { duty: 1 } : {}) } };
-    if (row === '지움') Reg.removeBmServer(b.id); if (row === '다른 서버') Reg.saveBmServer({ ...b, addrOnly: true, host: '10.0.0.99' }); if (row === '고침') rename('edge-9'); if (row === '중앙으로') rename('');
-    const out = {}; for (const [name, map] of Object.entries(NOW)) { corps(map); const x = (await T.execNow('os'))(t); out[name] = x.reason || x.exec; } return out;
+/* 등록 줄 하나(법인 A · 엣지 edge-1)를 다시 맞춘 결과. row = 회차 뒤에 그 줄에 한 일 · before = 회차를 만들 때의 담당 */
+const askAll = async (now, { row = '그대로', agent = 'edge-1', before = () => {}, listed = true } = {}) => {
+  await fresh(); before(); const edges = listed ? await T.edgesNow() : undefined; const b = bm(0, { agent, ...(row === '법인 없음' ? { vcenterId: '' } : {}) });
+  const reg = `bm:${b.id}`; const t = { key: reg, corp: 'vcA', exec: `edge:${agent}`, ref: { reg, host: ipOf(0), port: 22, agent, vcenterId: 'vcA', family: 'linux' } };
+  if (row === '지움') Reg.removeBmServer(b.id); if (row === '다른 서버') Reg.saveBmServer({ ...b, addrOnly: true, host: '10.0.0.99' }); if (row === '고침') rename('edge-9'); if (row === '중앙으로') rename('');
+  const out = {}; for (const [name, act] of Object.entries(now)) { noInv(); act(); const x = (await T.execNow('os', edges))(t); out[name] = x.reason || x.exec; } return out;
+};
+const E1 = 'edge:edge-1'; const E9 = 'edge:edge-9'; const MOVED = 'exec-moved';
+
+test('적힌 엣지 이름이 회차 뒤에 다른 법인으로 넘어갔으면 — 등록 줄이 그대로면 보내지 않고, 줄을 고쳤으면 그 줄대로, 지웠으면 그 법인의 지금 담당(확인된 것만)으로 간다', async () => {
+  const NOW = {
+    '이름이 넘어감': [() => corps({ vcA: 'edge-9', vcB: 'edge-1' }), MOVED, E9],
+    '이름이 넘어감(대문자)': [() => corps({ vcA: 'edge-9', vcB: 'EDGE-1' }), MOVED, E9],
+    '넘어감 · 이 법인은 중앙이 맡음': [() => corps({ vcA: 'local', vcB: 'edge-1' }), MOVED, 'local'],
+    '넘어감 · 이 법인은 확인 못 함': [() => corps({ vcA: 'unknown', vcB: 'edge-1' }), MOVED, MOVED],
+    '넘어감 · 이 법인의 등록이 사라짐': [() => corps({ vcB: 'edge-1' }), MOVED, MOVED],
+    '등록값만 맞바꿈(자료의 주인은 아직 옛 엣지)': [() => declared({ vcA: ['edge-9', 'edge-1'], vcB: ['edge-1', 'edge-2'] }), MOVED, MOVED],
+    '자료의 주인만 맞바꿈(등록값은 그대로)': [() => declared({ vcA: ['edge-1', 'edge-9'], vcB: ['edge-2', 'edge-1'] }), MOVED, MOVED],
+    '등록값 · 주인 모두 맞바꿈': [() => declared({ vcA: ['edge-9', 'edge-9'], vcB: ['edge-1', 'edge-1'] }), MOVED, E9],
+    '확인되지 않은 자료로만 넘어감': [() => declared({ vcA: ['', 'edge-9', false], vcB: ['', 'edge-1', false] }), MOVED, MOVED],
+    '법인을 하나 더 맡음': [() => corps({ vcA: 'Edge-1', vcB: 'edge-1' }), E1, E1],
+    '이름은 아무도 쓰지 않음': [() => corps({ vcA: 'edge-9', vcB: 'edge-2' }), E1, E9],
+    '이 법인을 중앙이 맡음': [() => corps({ vcA: 'local', vcB: 'edge-2' }), E1, 'local'],
+    '이 법인만 확인 못 함': [() => corps({ vcA: 'unknown', vcB: 'edge-2' }), E1, E1],
+    '이 법인의 등록이 사라짐': [() => corps({ vcB: 'edge-2' }), E1, E1],
+    '이 법인만 어긋남': [() => declared({ vcA: ['edge-9', 'edge-1'], vcB: ['edge-2', 'edge-2'] }), E1, E1],
+    '그대로': [() => corps({ vcA: 'edge-1', vcB: 'edge-2' }), E1, E1],
   };
-  const [moved, lone, local, unk, gone, same, both] = Object.keys(NOW);
-  assert.deepEqual(await ask('그대로', true), { [moved]: 'exec-moved', [lone]: 'edge:edge-1', [local]: 'exec-moved', [unk]: 'edge:edge-1', [gone]: 'edge:edge-1', [same]: 'edge:edge-1', [both]: 'edge:edge-1' }, '확인하지 못한 것은 옮겨 간 것이 아니다 — 적힌 대로');
-  assert.deepEqual(await ask('법인 없음', true), { [moved]: 'exec-moved', [lone]: 'edge:edge-1', [local]: 'exec-moved', [unk]: 'edge:edge-1', [gone]: 'edge:edge-1', [same]: 'edge:edge-1', [both]: 'edge:edge-1' });
-  const now = { [moved]: 'edge:edge-9', [lone]: 'edge:edge-9', [local]: 'local', [unk]: 'edge:edge-1', [gone]: 'edge:edge-1', [same]: 'edge:edge-1', [both]: 'edge:edge-1' };   // 적힌 이름의 뜻이 바뀌었으면 그 법인의 지금 담당
-  assert.deepEqual(await ask('지움', true), now); assert.deepEqual(await ask('다른 서버', true), now, '그 줄은 이제 다른 서버의 것이다');
-  for (const row of ['그대로', '지움']) assert.deepEqual([...new Set(Object.values(await ask(row, false)))], ['edge:edge-1'], `${row} — 표지가 없는 앞 판의 회차 · 처음부터 다른 엣지를 적은 줄은 적힌 대로`);
-  NOW[moved] = { vcA: 'edge-9', vcB: 'EDGE-1' }; for (const name of ['edge-1', 'Edge-1']) assert.deepEqual([(await ask('그대로', true, name))[moved], (await ask('지움', true, name))[moved], (await ask('그대로', true, name))[same]], ['exec-moved', 'edge:edge-9', `edge:${name}`], `엣지 이름은 대소문자를 가리지 않는다 — ${name}`);
-  assert.deepEqual([...new Set(Object.values(await ask('고침', true)))], ['edge:edge-9']); assert.deepEqual([...new Set(Object.values(await ask('중앙으로', true)))], ['local'], '사람이 고친 줄은 그 줄을 따른다');
+  const acts = Object.fromEntries(Object.entries(NOW).map(([k, v]) => [k, v[0]])); const want = (i) => Object.fromEntries(Object.entries(NOW).map(([k, v]) => [k, v[i]]));
+  assert.deepEqual(await askAll(acts), want(1)); assert.deepEqual(await askAll(acts, { row: '법인 없음' }), want(1), '법인 칸이 빈 줄은 그때 그 엣지가 맡던 법인의 것이다'); assert.deepEqual(await askAll(acts, { agent: 'Edge-1' }), JSON.parse(JSON.stringify(want(1)).replaceAll(E1, 'edge:Edge-1')), '이름은 대소문자를 가리지 않는다');
+  assert.deepEqual(await askAll(acts, { row: '지움' }), want(2)); assert.deepEqual(await askAll(acts, { row: '다른 서버' }), want(2), '그 줄은 이제 다른 서버의 것이다');
+  assert.deepEqual([...new Set(Object.values(await askAll(acts, { row: '고침' })))], [E9]); assert.deepEqual([...new Set(Object.values(await askAll(acts, { row: '중앙으로' })))], ['local'], '사람이 고친 줄은 그 줄을 따른다');
+  for (const row of ['그대로', '지움']) assert.deepEqual([...new Set(Object.values(await askAll(acts, { row, listed: false })))], [E1], `${row} — 목록이 없는 회차는 견줄 것이 없다(적힌 대로)`);
+});
+
+test('넘어가지 않은 것은 막지 않는다 — 법인을 나눠 맡긴 앞 엣지 · 처음부터 다른 법인의 엣지를 적은 줄 · 다시 등록한 vCenter', async () => {
+  // 한 회사의 두 엣지가 법인을 나눠 맡는다 — 앞 엣지로만 닿는 서버를 계속 그 엣지로 보낸다(재현: ‘결과 모름’ 서버를 확인할 길이 없었다)
+  const two = { '이 법인을 둘째 엣지에 넘김': () => corps({ vcA: 'edge-3', vcB: 'edge-2', vcC: 'edge-1' }), '넘기고 다른 법인을 받음': () => corps({ vcA: 'edge-3', vcB: 'edge-1', vcC: 'edge-1' }) };
+  const both = () => corps({ vcA: 'edge-1', vcB: 'edge-2', vcC: 'edge-1' });
+  for (const row of ['그대로', '지움']) assert.deepEqual(Object.values(await askAll(two, { row, before: both })), [E1, row === '지움' ? 'edge:edge-3' : MOVED], `${row} — 새로 맡은 법인이 있고 이 법인을 이제 맡지 않으면 같은 엣지인지 알 수 없다`);
+  // 처음부터 이 법인의 담당이 아닌 엣지를 적은 줄 — 그 엣지가 그때 맡던 법인을 지금도 맡는지로 본다
+  const side = { '그대로': [() => corps({ vcA: 'edge-1', vcB: 'edge-2', vcC: 'edge-5' }), 'edge:edge-5'], '하나 더 맡음': [() => corps({ vcA: 'edge-1', vcB: 'edge-5', vcC: 'edge-5' }), 'edge:edge-5'], '이름이 넘어감': [() => corps({ vcA: 'edge-1', vcB: 'edge-5', vcC: 'edge-7' }), MOVED], '맡던 법인이 어긋남 · 새 법인을 맡음': [() => declared({ vcA: ['edge-1', 'edge-1'], vcB: ['edge-5', 'edge-5'], vcC: ['edge-5', 'edge-7'] }), MOVED], '이 법인을 맡게 됨': [() => corps({ vcA: 'edge-5', vcB: 'edge-2', vcC: 'edge-7' }), 'edge:edge-5'], '아무도 쓰지 않음': [() => corps({ vcA: 'edge-1', vcB: 'edge-2', vcC: 'edge-7' }), 'edge:edge-5'] };
+  assert.deepEqual(await askAll(Object.fromEntries(Object.entries(side).map(([k, v]) => [k, v[0]])), { agent: 'edge-5', before: side['그대로'][0] }), Object.fromEntries(Object.entries(side).map(([k, v]) => [k, v[1]])));
+  assert.deepEqual(await askAll(Object.fromEntries(Object.entries(side).map(([k, v]) => [k, v[0]])), { agent: 'edge-5', before: side['그대로'][0], row: '지움' }), Object.fromEntries(Object.entries(side).map(([k, v]) => [k, v[1] === MOVED ? E1 : v[1]])), '줄을 지웠어도 — 이 법인을 맡은 적 없는 엣지가 보이지 않게 된 것은 담당이 바뀐 것이 아니다');
+  // 같은 엣지를 적은 두 줄이라도 법인마다 따로 본다 — 지금도 맡는 법인의 서버는 계속 간다
+  await fresh(); both(); const list = await T.edgesNow(); const rows = ['vcA', 'vcC'].map((corp, i) => { const b = bm(i, { vcenterId: corp }); return { key: `bm:${b.id}`, corp, ref: { reg: `bm:${b.id}`, host: ipOf(i), port: 22, agent: 'edge-1', vcenterId: corp, family: 'linux' } }; });
+  two['넘기고 다른 법인을 받음'](); const at = await T.execNow('os', list); assert.deepEqual(rows.map((t) => { const x = at(t); return x.reason || x.exec; }), [MOVED, E1]);
+  // 어느 법인도 맡지 않던 곁 엣지가 처음으로 법인을 맡게 됐다 — 그 이름의 엣지가 같은 기계인지 알 수 없다
+  assert.deepEqual(await askAll({ 곁: () => corps({ vcA: 'edge-1', vcB: 'edge-5' }) }, { agent: 'edge-5' }), { 곁: MOVED });
+  // 같은 vCenter 를 지우고 다시 등록했다(번호만 새것) — 새로 맡은 법인이 아니다. 고유 번호가 다르거나 모르면 새 법인이다
+  const again = (uuid) => () => { corps({ vcA2: 'edge-1', vcB: 'edge-2' }); seen({ vcA2: uuid, vcB: 'U-vcB' }); };
+  assert.deepEqual(await askAll({ '같은 vCenter': again('U-vcA'), '다른 vCenter': again('U-new'), '모름': again('') }), { '같은 vCenter': E1, '다른 vCenter': MOVED, '모름': MOVED });
+  assert.deepEqual(await askAll({ '그때도 몰랐음': again('') }, { before: () => seen({ vcA: '', vcB: 'U-vcB' }) }), { '그때도 몰랐음': MOVED }, '모르는 것끼리 같다고 보지 않는다');
+});
+
+test('앞 판이 만든 회차에는 올린 뒤 처음 도는 정리가 그때의 엣지 목록을 적는다 — 그 뒤에 넘어간 이름은 막는다 · 새 판의 회차는 건드리지 않는다', async () => {
+  await fresh(); for (let i = 0; i < 3; i += 1) bm(i); const id = await ready('앞 판의 회차'); const cfgOf = (x) => JSON.parse(db.get('SELECT cfg FROM ops WHERE id = ?', x).cfg); const now = cfgOf(id).edges; assert.equal(now.length, 2);
+  const like = (name, kind, status, cfg) => { db.run("INSERT INTO ops (id, campaign, kind, scope, title, status, phase, wave, cfg, created_by, created_at, updated_at) VALUES (?, 'c', ?, 'fleet', 't', ?, 'created', -1, ?, 'alice', 1, 1)", name, kind, status, cfg); };
+  const old = () => { db.run("UPDATE ops SET cfg = json_remove(cfg, '$.edges')"); assert.equal('edges' in cfgOf(id), false); };
+  old(); like('닫음', 'os', 'done', '{"a":1}'); like('취소', 'os', 'cancelled', '{}'); like('장비', 'idrac', 'idle', '{}'); like('빈 목록', 'os', 'idle', '{"edges":[]}'); db.run("INSERT INTO ops (id, campaign, kind, scope, title, status, phase, wave, cfg, created_by, created_at, updated_at) VALUES ('깨짐', 'c', 'os', 'fleet', 't', 'done', 'created', -1, '{', 'alice', 1, 1)");
+  const boot = () => { R._resetRunnerForTest(); R._setExecNowForTest(); };
+  // 등록부를 못 읽는 동안에는 적지 못한다 — 고친 뒤의 다음 호출이 적는다
+  boot(); fs.writeFileSync(VCS, '{ 깨진 등록부'); await R.recover(); assert.equal('edges' in cfgOf(id), false); corps({ vcA: 'edge-1', vcB: 'edge-2' }); await R.recover();
+  assert.deepEqual([cfgOf(id).edges, cfgOf('닫음'), cfgOf('취소'), cfgOf('장비'), cfgOf('빈 목록'), db.get("SELECT cfg FROM ops WHERE id = '깨짐'").cfg], [now, { a: 1, edges: now }, {}, {}, { edges: [] }, '{']);
+  db.run("DELETE FROM ops WHERE id != ?", id); swap(); await assert.rejects(start(id), (e) => e.code === 'no-exec' && e.message.includes(REASONS[MOVED])); assert.deepEqual([tally(id), touched('edge-1')], [{ pending: 3 }, 0]);
+  boot(); await R.recover(); assert.deepEqual(cfgOf(id).edges, now, '이미 적힌 목록은 다시 켜도 그대로다');
+  // 정리를 거치지 않고 곧바로 시작해도 먼저 적는다(시작 · 점검 · 검증 · 틱이 모두 정리를 먼저 부른다)
+  corps({ vcA: 'edge-1', vcB: 'edge-2' }); net.set('edge-1', site(3)); old(); boot(); const went = await drive(start(id)); assert.deepEqual([went, cfgOf(id).edges, tally(id)], [['edge-1:2', 'edge-1:1'], now, { changed: 3 }]);
+});
+
+test('담당을 등록값으로 정한 법인도 같다 — 도는 사이 이름이 넘어가면 남은 서버는 가지 않고, 주기 재검증도 새 비밀번호를 보내지 않는다', async () => {
+  const before = () => declared({ vcA: ['edge-1', 'edge-1'], vcB: ['edge-2', 'edge-2'] }); const nets = () => { net.set('edge-9', net.get('edge-1')); net.set('edge-1', net.get('edge-2')); net.delete('edge-2'); };
+  // 관리자가 등록값을 맞바꿨다 — 새 엣지가 올린 자료는 403 이라 주인은 옛 엣지로 남는다(수신이 그렇게 한다)
+  const half = () => { declared({ vcA: ['edge-9', 'edge-1'], vcB: ['edge-1', 'edge-2'] }); nets(); };
+  for (const ms of [0, 2_000]) {
+    await fresh(); before(); for (let i = 0; i < N; i += 1) bm(i); const id = await ready('등록값'); let went = await drive(start(id), (n) => (n === 0 ? { during: () => { half(); skew += ms; } } : {}));
+    assert.deepEqual([went, touched('edge-1'), changed('edge-9'), tally(id)], [['edge-1:2'], 0, 2, { changed: 2, pending: N - 2 }], `${ms}`); await assert.rejects(start(id), (e) => e.code === 'no-exec' && e.message.includes(REASONS[MOVED]));
+    rename('edge-9'); went = await drive(start(id)); assert.deepEqual([went, touched('edge-1'), tally(id)], [['edge-9:2', 'edge-9:2'], 0, { changed: N }], '줄을 고치면 이어서 끝난다');
+  }
+  await fresh({ reverifyHours: 1 }); before(); for (let i = 0; i < 2; i += 1) bm(i); const id = await ready('주기 재검증'); await drive(start(id)); assert.deepEqual(tally(id), { changed: 2 }); wipe(); half(); skew += 2 * 3_600_000;
+  await R.tick(); for (let i = 0; i < 200 && R.isRunning(id); i += 1) await new Promise((ok) => { setTimeout(ok, 5); }); assert.deepEqual([E._peekForTest().length, touched('edge-1'), tally(id)], [0, 0, { changed: 2 }]); assert.match(await note(id), /담당 엣지가 바뀜/);
 });
 
 test('옛 이름이 남은 줄 — 단계는 시작하지 않고(까닭과 할 일), 점검은 그 까닭으로 남기며, 줄을 고치면 이어서 끝난다', async () => {

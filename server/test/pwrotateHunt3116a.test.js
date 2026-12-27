@@ -123,7 +123,7 @@ test('A1 — 부분 변경 서버를 다시 돌린 뒤에도 끝난 계정이 �
   await startW(op.id);
   assert.equal(row(op.id, 'x:ab0').state, 'failed');
   sv._policy = false;
-  await R.retryTargets(op.id, ['x:ab0']); await R.makePlan(op.id, {}, { by: 'alice' }); await startW(op.id);   // 정책이 거절한 값은 새로 만든다(v3.123)
+  await R.retryTargets(op.id, ['x:ab0']); await R.makePlan(op.id, {}, { by: 'alice' }); await startW(op.id);   // 정책이 거절한 값은 새로 만든다(v3.141)
   let t = row(op.id, 'x:ab0');
   assert.equal(t.state, 'changed'); assert.deepEqual(names(t.accounts), ['root', 'admin'], '예전에는 이번에 바꾼 admin 만 남았다');
   assert.ok(JSON.parse(t.accounts).every((a) => a.state === 'changed'));
@@ -141,7 +141,7 @@ function esxiSetup() {
     callRaw: async (xml) => { st.updates += 1; if (st.update === 'boom') throw new Error('unexpected fault'); st.value = /<password>([^<]*)<\/password>/.exec(xml)?.[1] ?? null; } };
   const directLogin = async (_t, _a, pw) => {
     st.direct += 1;
-    // 실제 SOAP 클라이언트(undici fetch)가 던지는 꼴 — 연결 거절은 code · syscall 이 cause 에 실린다(v3.123: 통로가 이것으로 '새 값을 보내지 않음' 을 안다)
+    // 실제 SOAP 클라이언트(undici fetch)가 던지는 꼴 — 연결 거절은 code · syscall 이 cause 에 실린다(v3.141: 통로가 이것으로 '새 값을 보내지 않음' 을 안다)
     if (st.login === 'down') throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 10.1.1.10:443'), { code: 'ECONNREFUSED', syscall: 'connect' }) });
     if (st.login === 'reject' || pw !== st.value) throw Object.assign(new Error('InvalidLogin'), { authFailed: true });
   };
@@ -276,7 +276,7 @@ test('S1 — 같은 틱에 단계 시작 · 승인 · 검증을 두 번 불러�
   db.run("UPDATE op_targets SET state = 'verify-pending' WHERE op_id = ? AND key IN ('x:dd0','x:dd1')", op.id);
   db.run("UPDATE op_targets SET state = 'failed', reason = 'policy-reject' WHERE op_id = ? AND key = 'x:dd2'", op.id);
   db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject' WHERE op_id = ? AND key = 'x:dd3'", op.id);
-  db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?, 'x:dd3', 'root', 'fp-just-rejected', 'reject', ?)", Date.now(), op.id);   // 방금 거부된 '확인 필요' — 시도 창 안이라 검증이 건드리지 않는다(v3.123)
+  db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?, 'x:dd3', 'root', 'fp-just-rejected', 'reject', ?)", Date.now(), op.id);   // 방금 거부된 '확인 필요' — 시도 창 안이라 검증이 건드리지 않는다(v3.141)
   const pair = async (a, b2) => { const r = await Promise.allSettled([a(), b2()]); for (const x of r) if (x.status === 'fulfilled' && x.value?.done) await x.value.done; return r.map((x) => (x.status === 'fulfilled' ? 'ok' : x.reason.status)); };
   assert.deepEqual(await pair(() => R.startVerify(op.id), () => R.retryTargets(op.id, ['x:dd2'])), ['ok', 409], '검증이 먼저 잡았으면 다시 대기는 409');
   assert.equal(row(op.id, 'x:dd2').state, 'failed');
@@ -387,7 +387,7 @@ test('B8 — 뒤늦은 검증(검증 단계)에서도 저장 계정 갱신 결�
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
   const keys = [`bm:${idOf('10.9.7.1')}`, `bm:${idOf('10.9.7.2')}`];
   // 변경 직후의 새 값 확인(로그인)이 한 번 닿지 않는다 → '변경함 · 검증 대기'
-  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }).map((r, i) => ({ ...r, ip: `10.9.7.${i + 1}` }));   // 회차의 주소는 등록 줄의 주소다(다르면 갱신하지 않는다 — v3.123)
+  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }).map((r, i) => ({ ...r, ip: `10.9.7.${i + 1}` }));   // 회차의 주소는 등록 줄의 주소다(다르면 갱신하지 않는다 — v3.141)
   const op = await mk('B8 뒤늦은 검증', rows, { pilotCount: 2 }); await ready(op); await startW(op.id);
   for (const k of keys) { assert.equal(row(op.id, k).state, 'verify-pending'); assert.doesNotMatch(row(op.id, k).detail || '', /저장 계정 갱신/); }
   const v = await R.startVerify(op.id); await v.done;

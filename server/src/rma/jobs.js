@@ -15,7 +15,7 @@
  *   balance       : 등록 시점에 온라인 인스턴스 중 진행 중 잡이 가장 적은 곳으로 배정(동률은 라운드로빈).
  *   active-backup : 주 인스턴스(설정 primary, 없으면 priority 최저값 → 이름순)에만 배정. 주가
  *                   오프라인이면 그 다음 순위가 자동으로 받는다.
- * 특정 인스턴스를 지정(instance)하면 방식과 무관하게 그 인스턴스만 실행한다. 계정 연결 테스트는 그 계정의 SSH 점검이 멈춘 인스턴스가 먼저다(v3.123 — 아래 '멈춘 예약 SSH 점검').
+ * 특정 인스턴스를 지정(instance)하면 방식과 무관하게 그 인스턴스만 실행한다. 계정 연결 테스트는 그 계정의 SSH 점검이 멈춘 인스턴스가 먼저다(v3.141 — 아래 '멈춘 예약 SSH 점검').
  * 페일오버 공통 규칙: 배정된 인스턴스가 **오프라인**(하트비트 HEARTBEAT_STALE_MS 초과)이면 같은
  * 법인의 다른 온라인 인스턴스가 대신 가져간다(명시 지정 잡도 동일 — 남겨두면 영영 대기).
  *
@@ -231,7 +231,7 @@ function pendingTargeted(agent, instance) {
 }
 
 /*
- * ── 인증 거부로 멈춘 예약 SSH 점검과 계정 연결 테스트(v3.123) ──
+ * ── 인증 거부로 멈춘 예약 SSH 점검과 계정 연결 테스트(v3.141) ──
  * 정지는 인스턴스마다 그 프로세스의 메모리에 있다(testRunner.js SSH 로그인 문). 그래서 통합 계정 관리의 연결 테스트를 분배 방식대로 보내면 주 인스턴스가 대신 통과하고 멈춘 쪽은
  *   풀리지 않았다(재현 — 회신 문구는 연결 테스트로 풀린다고 했다). 이제 인스턴스를 지정하지 않은 연결 테스트는 **같은 저장 계정 · 대상으로 멈춘 점검이 있는 온라인 인스턴스**로 가고
  *   (여럿이면 누를 때마다 다음 인스턴스 — 출발 주소를 가려 한 곳만 늘 거부하는 서버에서도 다른 쪽이 풀린다), 통하면 아직 멈춘 나머지 인스턴스에 같은 시험을 한 번씩 잇는다.
@@ -493,7 +493,7 @@ export function noteHeartbeat(agent, instance, info = {}, { ip = '' } = {}) {
       enabled: arr('enabled', 200), disabled: arr('disabled', 200),
       enabledTests: arr('enabledTests', 200), disabledTests: arr('disabledTests', 200),
       serviceUnits: arr('serviceUnits', 100), allowReboot: !!info.policy.allowReboot, fileRoots: arr('fileRoots', 20),
-      allowSsh: !!info.policy.allowSsh,   // v3.123: 통합 계정 관리가 읽는다 — 이 칸을 버려 SSH 를 허용한 법인도 모두 '미허용' 으로 보였다
+      allowSsh: !!info.policy.allowSsh,   // v3.141: 통합 계정 관리가 읽는다 — 이 칸을 버려 SSH 를 허용한 법인도 모두 '미허용' 으로 보였다
     } : null,
     scheduleVersion: Number(info.scheduleVersion) || 0, scheduledTests: Number(info.scheduledTests) || 0, outbox: Number(info.outbox) || 0,
     scheduleSigRejected: Math.max(0, Number(info.scheduleSigRejected) || 0),   // 결정(56~75) 64 F7: 서명 없음/불일치로 멈춘 script · ssh 점검 수(옛 엣지 0)

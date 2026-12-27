@@ -42,7 +42,7 @@ function RevealModal({ row, status, opNames, onClose }) {
     return () => clearTimeout(timer.current);
   }, [value, left]);
   // 버린 · 밀려난 값(사람이 '미변경' 으로 정리했거나 회차를 닫으며 버린 예정 값 · 다른 값에 밀려난 현재 값) — 실제로는 서버에 걸려 있던 경우의 복구 길이다. 서버가 이력과 따로 주는 목록으로 가린다
-  //   (v3.123 2차 — E-15 재현: 최근 이력 100줄에서 찾아, 그 뒤 이력이 쌓이면 열 수 있는 값이 ‘값이 없습니다’ 로 잠겼다). 여럿이면 사람이 하나를 골라 그 번호로 연다(B-5: 화면이 번호를 보내지 않아 하나밖에 열지 못했다).
+  //   (v3.141 2차 — E-15 재현: 최근 이력 100줄에서 찾아, 그 뒤 이력이 쌓이면 열 수 있는 값이 ‘값이 없습니다’ 로 잠겼다). 여럿이면 사람이 하나를 골라 그 번호로 연다(B-5: 화면이 번호를 보내지 않아 하나밖에 열지 못했다).
   const dropped = hist?.dropped || [];
   const dropAll = Math.max(Number(hist?.droppedTotal) || 0, dropped.length);   // 목록이 서버의 상한에서 잘렸으면 전체 수가 따로 온다
   const drop = dropped.find((d) => d.id === pickId) || (dropped.length === 1 ? dropped[0] : null);
@@ -164,7 +164,7 @@ export default function PwLedger({ status }) {
     if (r?.ok && r.unreadable) act.setMsg({ ok: true, warn: true, text: made(r) });
     if (r?.ok && r.text) { saveText(r.fileName || 'pwrotate-ledger.sealed.json', r.text); setPass(''); setPass2(''); }
   };
-  // 이름과 내용은 함께 바꾸고, 늦게 읽힌 앞 파일은 버린다(v3.123 2차 재현: 큰 파일 뒤에 곧바로 작은 파일을 고르면 이름은 뒤 · 내용은 앞 파일이 됐다 — 열어 본 적 없는 사본을 ‘통과’ 로 알게 된다)
+  // 이름과 내용은 함께 바꾸고, 늦게 읽힌 앞 파일은 버린다(v3.141 2차 재현: 큰 파일 뒤에 곧바로 작은 파일을 고르면 이름은 뒤 · 내용은 앞 파일이 됐다 — 열어 본 적 없는 사본을 ‘통과’ 로 알게 된다)
   const pickFile = async (e) => {
     const input = e.target; const f = input.files?.[0]; const my = ++fileNo.current;
     setFile(f ? { name: f.name, text: null } : null);
@@ -243,7 +243,7 @@ export default function PwLedger({ status }) {
         </div>
       </div>
       {act.msg ? <div {...SEEN}>{act.msg.warn ? <div role="status" style={WARN_LINE}>{act.msg.text}</div> : <ActMsg msg={act.msg} />}</div> : null}
-      {/* 줄마다 새 창이다(v3.123 2차 재현: 공용 창은 초점을 가두지 않아 창을 연 채 키보드로 다음 줄을 열 수 있는데, 열어 둔 앞 서버의 값이 뒤 서버의 이름 아래 그대로 보였다) */}
+      {/* 줄마다 새 창이다(v3.141 2차 재현: 공용 창은 초점을 가두지 않아 창을 연 채 키보드로 다음 줄을 열 수 있는데, 열어 둔 앞 서버의 값이 뒤 서버의 이름 아래 그대로 보였다) */}
       {open ? <RevealModal key={`${open.key}|${open.account}`} row={open} status={status} opNames={names} onClose={() => setOpen(null)} /> : null}
     </div>
   );

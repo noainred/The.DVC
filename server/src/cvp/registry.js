@@ -14,10 +14,14 @@
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
-import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
+import { makeLoadError, filterObjectElements, devicesForThisNode as coreDevicesForThisNode, devicesForAgent as coreDevicesForAgent, splitForPull } from '../util/registryCore.js'; // v2.613 PERSIST2613-04
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js';
+import { keepLostSeals } from '../security/keepSealed.js';
 import { ssrfBlockReason } from '../collector/registry.js';
 import { accessMoved, dropCarriedSecrets, secretProvided } from '../util/secretCarry.js';
+import { cvpAuthGuard } from './authGuard.js';
+import { releaseMovedStops } from '../util/authGuard.js';
+import { fileUndoPoint } from '../util/fileUndo.js';
 
 const FILE = () => path.join(config.configDir, 'cvp-servers.json');
 export const MAX_SERVERS = 64;
@@ -37,7 +41,7 @@ let _db = null;
  *   통째로 지운다. 다음 저장이 성공하면 풀린다(그때부터는 관리자가 다시 만든 목록이 진실이다).
  */
 // v2.613 PERSIST2613-04 · DEPS2613-04: 손상 보존본 판정(corruptOnlyReason)·로드 오류 상태·원소 필터·법인 축 판정은 util/registryCore.js 하나다.
-const loadErr = makeLoadError({ label: 'CVP 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+const loadErr = makeLoadError({ label: 'CVP 등록부', file: FILE, mustOpen: true });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
 export function registryLoadError() { load(); return loadErr.get(); }
 
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
@@ -62,11 +66,17 @@ export function registryWriteRefusal() { load(); return loadErr.writeRefusal(WHA
 /** 결정(78 남긴 것 ①): 거절이면 던진다(status 409 · code 'registry-unreadable') — 던지는 저장 함수(saveServer)의 규약에 맞춘다. */
 function assertWritable() { load(); loadErr.assertWritable(WHAT); }
 
+/** 비밀 칸 — 이어받아도 되는가는 접속처 · 계정 · 인증 방식(saveServer 의 moved 와 같은 셋). 방식이 쓰지 않는 칸은 싣지 않는다(지운 것이다). */
+function* secretSlots(d) { for (const s of Array.isArray(d?.servers) ? d.servers : []) if (s && typeof s === 'object') yield { id: String(s.id), same: `${s.host ?? ''}\n${s.username ?? ''}\n${s.authMode ?? ''}`.toLowerCase(), box: s, field: s.authMode === 'password' ? 'password' : 'token', at: s.updatedAt }; }
 function persist(servers = load().servers) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로(엣지 pull · 시드)도 읽기 오류 중에 원본을 덮지 않는다(던진다)
-  atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep({ version: 1, servers }), null, 2), { mode: 0o600 });
+  const before = _db?.servers;   // 쓰기 전 목록 — 호출부는 쓰기가 끝난 뒤에 메모리를 바꾼다
+  atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep(keepLostSeals(FILE(), { version: 1, servers }, secretSlots)), null, 2), { mode: 0o600 });
   loadErr.clear(); // v2.612 LEFT2612-01
+  releaseMovedStops(cvpAuthGuard, before, servers, cvpAccessMoved);   // 접속처를 고친 서버는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
+/** 접속처(주소 · 계정 · 인증 방식)가 바뀌었는가 — 저장 비밀을 버리는 판정(saveServer)과 정지를 푸는 판정(persist)이 같은 하나다. */
+const cvpAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'username', 'authMode']);
 
 /**
  * host 입력 → 기준 URL(`https://host[:port]`). URL(스킴 http/https) 또는 `host[:port]` 를 받는다.
@@ -147,7 +157,7 @@ export function saveServer(input = {}) {
   const f = normFields(input);
   // 25회차 F-6(재현): 사본에 고치고 쓰기 성공 뒤에만 메모리를 바꾼다(저장 실패에도 폴러 · /cvp-config 가 새 host · 토큰을 쓰던 것)
   const srv = existing ? { ...existing } : { id: `cvp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, createdAt: Date.now() };
-  const moved = !!existing && accessMoved(existing, f, ['host', 'username', 'authMode']);
+  const moved = !!existing && cvpAccessMoved(existing, f);
   let droppedSecrets = [];
   if (moved) droppedSecrets = dropCarriedSecrets(srv, input, ['token', 'password']);
   if (secretProvided(input.token)) srv.token = String(input.token).trim();
@@ -202,13 +212,11 @@ export function serversForAgent(agentName) {
 /** 엣지: 중앙 pull 결과 반영 — 내 몫을 통째로 교체. 빠진 id 를 돌려준다(호출자가 스냅샷·DB 행을 지운다). */
 export function applyPulledServers(list) {
   const db = load();
-  const mine = config.agent.name;
-  const before = new Set(db.servers.filter((s) => agentKeyEq(s.agent, mine)).map((s) => s.id));
-  const keep = db.servers.filter((s) => !agentKeyEq(s.agent, mine));
   const next = (Array.isArray(list) ? list : [])
     .filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && s.id)
     .slice(0, MAX_SERVERS)
     .map((s) => ({ ...s, pulled: true }));
+  const { keep, mine: before } = splitForPull(db.servers, next, config.agent.name);
   const all = [...keep, ...next];
   persist(all); db.servers = all;   // 25회차 F-6: 쓰기 성공 뒤에만
   const nextIds = new Set(next.map((s) => s.id));
@@ -278,4 +286,6 @@ export function setAgentMany(ids, agent) {
   return { changed, same, missing: [...want].filter((x) => !seen.has(x)), conflict };
 }
 
+/** 등록부를 지금 그대로 되돌리는 함수(한 틱 안에서만 — util/fileUndo.js) — 다음 읽기가 파일에서 다시 읽는다. */
+export function registryUndoPoint() { const file = fileUndoPoint(FILE()); return () => { _db = null; file(); }; }
 export function _resetForTest() { _db = null; loadErr.clear(); }

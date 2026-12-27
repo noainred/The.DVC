@@ -46,7 +46,7 @@ export const parseInventoryFile = (text) => {
   return out;
 };
 /*
- * 항목의 주인(v3.123 반증 D-3 — 재현). `agent` 는 **마지막으로 올렸다고 주장한 이름**이다(공유 토큰은 본문 주장 그대로). 화면 · 위임 판정은 예전 그대로 이것을 보지만,
+ * 항목의 주인(v3.141 반증 D-3 — 재현). `agent` 는 **마지막으로 올렸다고 주장한 이름**이다(공유 토큰은 본문 주장 그대로). 화면 · 위임 판정은 예전 그대로 이것을 보지만,
  *   비밀번호를 내려보낼 엣지까지 이것으로 정해 공유 토큰으로 이름만 바꿔 올린 엣지가 다른 법인의 비밀번호를 받았다. 그래서 **인증된 주인**을 따로 둔다:
  *   · verifiedAgent — 개별 토큰으로 인증된 push 와 관리자 지정만 정한다. 공유 토큰 push 는 바꾸지 못한다. 없으면 칸도 없다(이전 판이 저장한 항목 · 공유 토큰만 쓰는 법인).
  *   · ownerPushAt   — 그 주인 이름으로 온 마지막 push. 자동 인계는 이것으로 주인의 침묵을 잰다(다른 이름의 push 가 가리지 않게).
@@ -129,7 +129,7 @@ function inventoryWritable() {
         reverted.push({ id, from: inventoryOwnerOf(m), to: inventoryOwnerOf(f), admin });   // 결정 A6: 되돌린 소유를 센다
         cache[id] = f;
       } else if (!admin) {
-        // 주인이 같다 — 자료는 메모리(더 새 push)를 두되, 저장본이 아는 인증 기록 · 이름이 바뀐 표지를 잃지 않는다(창 동안의 push 는 빈 항목에서 시작했다 — v3.123 반증 D-3)
+        // 주인이 같다 — 자료는 메모리(더 새 push)를 두되, 저장본이 아는 인증 기록 · 이름이 바뀐 표지를 잃지 않는다(창 동안의 push 는 빈 항목에서 시작했다 — v3.141 반증 D-3)
         const ren = nameOf(f?.verifiedAgent) ? null : renamedOf(f, Date.now());
         if (ren) { delete m.verifiedAgent; delete m.ownerPushAt; m.renamed = ren; }
         else if (nameOf(f?.verifiedAgent) && !nameOf(m.verifiedAgent)) { m.verifiedAgent = f.verifiedAgent; m.ownerPushAt = inventoryOwnerPushAt(m); delete m.renamed; }
@@ -304,7 +304,7 @@ export function siteInventoryForVc(vc, get = getInventory) {
  * v2.599(EDGE2599-03): 관리자 명시 소유 엣지 해제/지정. 인벤토리 소유권은 TOFU(첫 push 한 엣지)이고 만료되지 않아,
  * 담당 엣지를 교체하면 새 엣지의 push 가 영구 403 이었다. 관리자가 해제(`agent=''`)하면 **다음 개별 토큰 push 가 새 소유**가
  * 되고, 지정하면 그 엣지만 쓸 수 있다. 저장된 스냅샷(data)은 지우지 않는다 — 새 엣지가 보낼 때까지 마지막 값을 보인다.
- * v3.123: 관리자가 정한 주인은 인증된 주인이다(인계 시한은 지정한 때부터 센다) · 해제하면 인증된 주인도 없다. `from` 은 실제 주인(공유 토큰이 바꿔 놓은 이름이 아니라).
+ * v3.141: 관리자가 정한 주인은 인증된 주인이다(인계 시한은 지정한 때부터 센다) · 해제하면 인증된 주인도 없다. `from` 은 실제 주인(공유 토큰이 바꿔 놓은 이름이 아니라).
  * @returns {{ ok:boolean, reason?:string, from?:string, to?:string }}
  */
 export function setInventoryOwner(vcenterId, agent) {

@@ -13,7 +13,7 @@ import { stripComments } from './_stripComments.js';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwrotate-'));
 process.env.CONFIG_DIR = tmp;
 process.env.PORT = '4000';
-process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 // 이 기능은 자격증명 저장 방식이 '암호화' 인 포탈에서만 쓴다(병합 반증 A1) — 시험 폴더를 암호화 정책으로 둔다. 평문 설치는 아래 'A1' 시험이 따로 본다.
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
@@ -86,7 +86,7 @@ test('시도 예산 — 계정당 · 서버당 상한 안에서만, 거부된 �
   const values = [{ account: null, fp: 'f1', value: 'v1' }, { account: null, fp: 'f2', value: 'v2' }, { account: null, fp: 'f3', value: 'v3' }];
   const fresh = () => ({ rejectsByAccount: new Map(), rejectsTotal: 0, rejected: new Set() });
   let r = O.pickTries({ accounts: ['root', 'admin'], values, st: fresh(), limit: { perAccount: 2, perTarget: 3 } });
-  assert.deepEqual(r.tries.map((t) => `${t.account}:${t.fp}`), ['root:f1', 'admin:f1', 'root:f2'], '계정마다 한 번씩(시안 ⑦) — 첫 계정이 서버당 상한을 다 쓰지 않는다(v3.123)');
+  assert.deepEqual(r.tries.map((t) => `${t.account}:${t.fp}`), ['root:f1', 'admin:f1', 'root:f2'], '계정마다 한 번씩(시안 ⑦) — 첫 계정이 서버당 상한을 다 쓰지 않는다(v3.141)');
   assert.equal(r.budgetHit, true);
   const st = { rejectsByAccount: new Map([['root', 1]]), rejectsTotal: 1, rejected: new Set(['root\nf1']) };
   r = O.pickTries({ accounts: ['root'], values, st, limit: { perAccount: 2, perTarget: 3 } });
@@ -350,11 +350,11 @@ test('D2 — 변경 명령의 종료 코드를 못 받으면 "바뀌지 않음" 
   assert.deepEqual(await Lx.changeLinux(sh({ code: null, stdout: '', stderr: '' }), p), { ok: false, unknown: true });
   assert.deepEqual(await Lx.changeLinux(sh({ code: null, stdout: '', stderr: '', flipped: true }), p), { ok: false, unknown: true });
   assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: 'PWR go\nPWR rc=0\nPWR hash=unknown\n', stderr: '' }), p), { ok: true });
-  assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: '', stderr: '' }), p), { ok: false, unknown: true }, '끝 코드 0 만으로 바뀌었다고 하지 않는다(v3.123 — 시작 파일이 셸을 갈아치운 서버는 아무 일도 하지 않고 0 으로 끝난다)');
-  // 까닭은 chpasswd 를 부른 뒤의 글(우리 표지 `PWR go` 다음)에서만 읽는다(v3.123 반증 A-13) — 실제 서버의 답 꼴 그대로
+  assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: '', stderr: '' }), p), { ok: false, unknown: true }, '끝 코드 0 만으로 바뀌었다고 하지 않는다(v3.141 — 시작 파일이 셸을 갈아치운 서버는 아무 일도 하지 않고 0 으로 끝난다)');
+  // 까닭은 chpasswd 를 부른 뒤의 글(우리 표지 `PWR go` 다음)에서만 읽는다(v3.141 반증 A-13) — 실제 서버의 답 꼴 그대로
   const refused = (say) => ({ code: 1, stdout: 'PWR begin\nPWR go\nPWR rc=1\nPWR hash=same\nPWR fin\n', stderr: `PWR begin\nPWR go\n${say}\nPWR fin\n` });
   assert.equal((await Lx.changeLinux(sh(refused('BAD PASSWORD: too short')), p)).code, 'policy-reject');
-  // 종료 코드가 있는 실패는 **우리 표지가 보일 때만** 미변경이 분명하다 — 표지가 없으면 출력을 읽지 못한 것이다(v3.123 반증 XD-4: 바뀐 서버를 미변경이라 했다)
+  // 종료 코드가 있는 실패는 **우리 표지가 보일 때만** 미변경이 분명하다 — 표지가 없으면 출력을 읽지 못한 것이다(v3.141 반증 XD-4: 바뀐 서버를 미변경이라 했다)
   assert.deepEqual(await Lx.changeLinux(sh({ code: 1, stdout: '\nPWR begin\n\nPWR fin\n', stderr: '\nPWR begin\nx\nPWR fin\n' }), p), { ok: false, code: 'change-error' });
   assert.deepEqual(await Lx.changeLinux(sh({ code: 1, stdout: '', stderr: 'x' }), p), { ok: false, unknown: true });
 });
@@ -417,7 +417,7 @@ test('D5 — 한 계정만 바뀐 서버를 다시 돌리면 끝난 계정은 �
   const appNew = sv.app;
   assert.equal((await Lg.listLedger()).rows.find((l) => l.key === 'bm:pp0' && l.account === 'app').phase, 'verified');
   sv._failOn = null;
-  assert.deepEqual(await R.retryTargets(op.id, ['bm:pp0']), { reset: 1, skipped: 0, renew: 1, held: 0 }, '정책이 거절한 값은 거둔다(v3.123 — 새로 만든다)');
+  assert.deepEqual(await R.retryTargets(op.id, ['bm:pp0']), { reset: 1, skipped: 0, renew: 1, held: 0 }, '정책이 거절한 값은 거둔다(v3.141 — 새로 만든다)');
   assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).values, 1, '거절된 root 만 새로 만든다');
   let w = await R.startWave(op.id, { by: 'alice', ackAttention: true });
   if (w.needApproval) w = await R.approveWave(op.id, { by: 'bob', digest: w.digest });

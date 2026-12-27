@@ -25,9 +25,12 @@
  *   이 파일은 **스토리지 고유분만** 갖는다 — 파일명과 '스냅샷 모양' 판정(`isAuthFailure(snap)`).
  *   외부 export 시그니처는 그대로이므로 `storage/poller.js` 와 기존 테스트는 바뀌지 않는다.
  */
-import { createAuthGuard, credHashOf as sharedCredHashOf, isAuthFailureText } from '../util/authGuard.js';
+import { normalizeCollectMethod } from './types.js';
+import { authAddr, createAuthGuard, credHashOf as sharedCredHashOf, isAuthFailureText } from '../util/authGuard.js';
 
-const guard = createAuthGuard({ file: 'storage-auth-stops.json' });
+/** 접속처 — 등록부의 '접속처가 바뀌었다'(storageAccessMoved)와 같은 칸: 주소 + SSH 로 붙을 때의 포트(byMethod: 방식이 다르면 주소만 견준다). 등록부가 접속처를 고친 저장에서 푼다(registry.js persist). */
+const placeOf = (d) => authAddr(d.host, normalizeCollectMethod(String(d.type || '').trim(), String(d.collectMethod || '')) === 'ssh' ? `ssh:${Number(d.sshPort) || 22}` : '');
+export const storageAuthGuard = createAuthGuard({ file: 'storage-auth-stops.json', placeOf, byMethod: true });
 
 /**
  * 스냅샷이 '인증 실패' 인가. 수집기들이 던지는 문구는
@@ -43,11 +46,11 @@ export function isAuthFailure(snap) {
 export const credHashOf = sharedCredHashOf;
 
 /** 정지 기록. 같은 자격증명으로 반복 실패해도 `since` 는 처음 시각을 유지한다. */
-export const markAuthStopped = (deviceId, dev, reason) => guard.markAuthStopped(deviceId, dev, reason);
-/** 성공했거나 사용자가 해제 — 기록 제거. */
-export const clearAuthStop = (deviceId) => guard.clearAuthStop(deviceId);
+export const markAuthStopped = (deviceId, dev, reason) => storageAuthGuard.markAuthStopped(deviceId, dev, reason);
+/** 성공했거나 사용자가 해제 — 기록 제거. 수집 성공은 `{ dev }`(그 수집이 쓴 장비 사본)를 넘긴다 — 고치기 전 접속처의 늦은 성공은 새 기록을 풀지 않는다. */
+export const clearAuthStop = (deviceId, opts) => storageAuthGuard.clearAuthStop(deviceId, opts);
 /** 주기 수집에서 이 장비를 건너뛸 것인가. */
-export const authStopFor = (dev) => guard.authStopFor(dev);
+export const authStopFor = (dev) => storageAuthGuard.authStopFor(dev);
 
-export function _resetForTest() { guard._resetForTest(); }
-export function _fileForTest() { return guard._fileForTest(); }
+export function _resetForTest() { storageAuthGuard._resetForTest(); }
+export function _fileForTest() { return storageAuthGuard._fileForTest(); }

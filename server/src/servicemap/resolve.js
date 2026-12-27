@@ -139,6 +139,8 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
     const nr = c ? nameRuleOf(c, m.name) : null;
     if (nr) return { ...hit(nr.r.serviceId, 'rule', `${nr.r.match}:${nr.r.value}`), ...(nr.others.length ? { ruleOverlap: nr.others } : {}), ...(unchecked ? { unchecked, uncheckedBy } : {}) };
     if (tagUnmapped != null) return { serviceId: null, src: 'none', reason: 'tag-unmapped', unmapped: { kind: 'tag', value: tagUnmapped }, ...(unchecked ? { unchecked, uncheckedBy } : {}) };
+    // Hyper-V VM 은 폴더가 원래 없다 — '배치를 못 읽음'(placement-unknown)으로 말하면 거짓이다. 판정 순서는 그대로다(이름 규칙 다음, 같은 자리).
+    if (m.platform === 'hyperv') return { serviceId: null, src: 'none', reason: 'hyperv-no-name-rule' };
     if (f == null) return { serviceId: null, src: 'none', reason: 'placement-unknown', ...(unchecked ? { unchecked, uncheckedBy } : {}) };
     return { serviceId: null, src: 'none', reason: unchecked ? 'tags-unchecked' : 'no-folder-rule', unmapped: { kind: 'folder', value: f }, ...(unchecked ? { unchecked, uncheckedBy } : {}) };
   }

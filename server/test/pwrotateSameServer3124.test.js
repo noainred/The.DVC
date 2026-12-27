@@ -364,18 +364,22 @@ test('8. 로그인 계정이 다른 줄에서 바뀌었으면 그 옛 값으로 
 
 /* ═══ 9. 다른 통로의 저장 비밀번호 ═══ */
 
+const FAR = { vcenterId: 'vc1', agent: 'edge-1' };   // 법인 엣지가 수집하는 줄 — 중앙이 바꾸는 회차는 그 줄을 적지 않는다(같은 주소의 나머지 줄은 바로 적는다)
+
 test('9. VM 으로 바꾼 root 가 서버 등록부의 저장 비밀번호와 다르면 알린다 — 대신 고치지는 않고, 맞는 값을 넣으면 사라진다', async () => {
-  await fresh({ credSync: true }); const sv = srv({ root: C[0], admin: C[1] }); const b = bm({ password: C[0] }); const id = await ready(VM); await go(id); assert.equal(st(id, VM)[0], 'changed');
+  await fresh({ credSync: true }); const sv = srv({ root: C[0], admin: C[1] }); const b = bm({ password: C[0], ...FAR }); const id = await ready(VM); await go(id); assert.equal(st(id, VM)[0], 'changed');
   const u = await unsaved(id); assert.deepEqual([u.hand, u.again, u.left], [1, 0, 1]); { const e = (await U.unsavedOf(await O.opRow(id))).get(VM); assert.deepEqual([[...e.again], [...e.edge], [...e.look]], [[], [], []], '재검증이 다시 저장할 계정이 아니다'); } assert.match(u.text, /^저장된 비밀번호를 직접 확인할 서버 1대 — /); const m = await memo(id, VM); assert.match(m, /^같은 서버로 보이는 다른 등록에 저장된 비밀번호가 바꾼 값과 다름\(베어메탈 스토리지 등록부 ‘srv1’ — /); assert.equal(JSON.stringify([u, m]).includes(sv.acc.root), false, '값은 싣지 않는다');
   assert.equal(Reg.listBmServersRaw()[0].password, C[0], '다른 통로의 저장 값은 건드리지 않는다'); assert.equal((await R.closeOp(id, {})).unsavedLeft, 1);
   const r = Reg.saveBmServer({ ...Reg.listBmServersRaw()[0], password: sv.acc.root }); assert.ok(r.ok, r.reason); assert.deepEqual([(await unsaved(id)).left, await memo(id, VM)], [0, '']); assert.ok(b);
+  // 중앙이 수집하는 줄이면 이 회차가 바로 적는다 — 알릴 것이 없다
+  await fresh({ credSync: true }); const s2 = srv({ root: C[0], admin: C[1] }); bm({ password: C[0] }); const id2 = await ready(VM); await go(id2); assert.deepEqual([st(id2, VM)[0], Reg.listBmServersRaw()[0].password, (await unsaved(id2)).left], ['changed', s2.acc.root, 0]);
 });
 
 test('9. 알리지 않는 것 — 이름이 다른 짝 · 저장된 계정이 다름 · 저장 계정 갱신을 끈 회차 · 거부된 값 / 못 읽은 저장 비밀번호는 읽지 못했다고 말한다', async () => {
-  const left = async (o, settings = { credSync: true }) => { await fresh(settings); srv({ root: C[0], admin: C[1] }); bm({ password: C[0], ...o }); const id = await ready(VM); await go(id); assert.equal(st(id, VM)[0], 'changed'); return id; };
+  const left = async (o, settings = { credSync: true }) => { await fresh(settings); srv({ root: C[0], admin: C[1] }); bm({ password: C[0], ...FAR, ...o }); const id = await ready(VM); await go(id); assert.equal(st(id, VM)[0], 'changed'); return id; };
   const none = { again: 0, edge: 0, back: 0, hand: 0, unread: 0 }; const counts = async (id) => { const u = await unsaved(id); return u ? Object.fromEntries(Object.keys(none).map((k) => [k, u[k]])) : null; };
   assert.deepEqual(await counts(await left({ name: 'db-main' })), none); assert.deepEqual(await counts(await left({ username: 'svc' })), none); assert.equal((await unsaved(await left({}, { credSync: false })))?.left ?? 0, 0);
-  const id = await left({}); await L.markStale(id, VM, 'root'); assert.deepEqual(await counts(id), none, '장비의 지금 값을 모르면 저장된 값이 틀렸다고 하지 않는다');
+  const id = await left({}); assert.deepEqual(await counts(id), { ...none, hand: 1 }, '전제'); await L.markStale(id, VM, 'root'); assert.deepEqual(await counts(id), none, '장비의 지금 값을 모르면 저장된 값이 틀렸다고 하지 않는다');
   // 키볼트를 못 읽는 동안
   const bad = await left({}); const DB = path.join(B.tmp, 'keyvault.db'); const mute = [console.warn, console.error]; const put = (b) => { KDB._resetVaultDbForTest(); for (const x of ['-wal', '-shm']) fs.rmSync(DB + x, { force: true }); /* 시나리오: 저장소 파일이 바뀐다 */ fs.writeFileSync(DB, b); SV.saveSecretsPolicy({ mode: 'plain' }); Reg.listBmServersRaw(); SV.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); Reg.listBmServersRaw(); };
   KDB._resetVaultDbForTest(); const was = fs.readFileSync(DB); console.warn = () => {}; console.error = () => {};

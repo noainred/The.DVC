@@ -32,7 +32,7 @@ export function OtpField({ value, onChange, authEnabled = true, label = 'OTP 코
 
 /**
  * OTP 칸이 보낼 수 있는 꼴인가 — 서버(`auth/totp.js verifyToken` — 6자리)와 같은 규칙 하나. 인증이 꺼진 포탈(데모)은 OTP 를 묻지 않으므로 늘 참이다.
- *   이 판정이 거짓이면 **OTP 가 필요한 단추를 잠근다**(v3.123 F-18 재현: 칸을 비운 채 누르면 요청이 그대로 가서 OTP 실패로 셌다 — 다섯 번이면 계정의 OTP 가 잠겨 급한 변경을 못 한다).
+ *   이 판정이 거짓이면 **OTP 가 필요한 단추를 잠근다**(v3.141 F-18 재현: 칸을 비운 채 누르면 요청이 그대로 가서 OTP 실패로 셌다 — 다섯 번이면 계정의 OTP 가 잠겨 급한 변경을 못 한다).
  *   멈춤 · 승인 요청 취소처럼 OTP 없이 받는 단추는 잠그지 않는다. 잠근 까닭은 `title` 에 `OTP_NEED` 로 적는다.
  */
 export const OTP_NEED = '본인 OTP 6자리를 먼저 넣으세요';
@@ -41,7 +41,7 @@ export function otpReady(otp, authEnabled = true) {
 }
 
 /**
- * 답을 받지 못한 요청 — 연결 끊김 · 시한 초과(HTTP 상태가 없는 오류)는 '실패' 가 아니라 '모름' 이다(v3.123 F-23 재현: 'Failed to fetch' 가 그대로 보여, 이미 시작된 변경을 다시 누르게 했다).
+ * 답을 받지 못한 요청 — 연결 끊김 · 시한 초과(HTTP 상태가 없는 오류)는 '실패' 가 아니라 '모름' 이다(v3.141 F-23 재현: 'Failed to fetch' 가 그대로 보여, 이미 시작된 변경을 다시 누르게 했다).
  *   서버가 사유를 담아 거절한 것(HttpError) · 세션 만료의 한글 문구는 그대로 보인다. 본문이 오다 끊긴 답은 `postJson` 이 빈 객체로 돌려준다 — 그것도 모름이다(성공이라고 하지 않는다).
  */
 export const NO_ANSWER = '포탈에 연결하지 못했습니다 — 요청이 처리됐는지 알 수 없습니다. 화면을 새로 읽어 확인한 뒤 다시 누르세요.';
@@ -88,7 +88,7 @@ export function StaleNote({ error }) {
 }
 
 /**
- * 첫 읽기가 실패했을 때 — 오류 상자와 ‘다시 읽기’(v3.123 2차 E-4 재현: 503 한 번에 여섯 탭이 오류 상자만 남아, 서버가 나은 뒤에도 다른 탭을 다녀와야 풀렸다. 새 회차 탭은 그러면서 적은 값을 잃었다).
+ * 첫 읽기가 실패했을 때 — 오류 상자와 ‘다시 읽기’(v3.141 2차 E-4 재현: 503 한 번에 여섯 탭이 오류 상자만 남아, 서버가 나은 뒤에도 다른 탭을 다녀와야 풀렸다. 새 회차 탭은 그러면서 적은 값을 잃었다).
  *   이 조각은 스스로 다시 읽지 않는다 — 사람이 누를 때 한 번. 이미 읽은 값이 있으면 이것이 아니라 위의 `StaleNote` 다. `onRetry` 가 오류를 비우고 다시 읽으면 ‘읽는 중’ 이 보여 눌린 것이 보인다.
  *   ⚠ 안의 공용 `ErrorBox` 는 연결이 끊긴 오류면 포탈이 살아날 때 **페이지를 스스로 새로 고친다** — 적어 둔 값이 있는 화면은 글을 `pwTabsText.js readFailText` 로 바꿔 넘긴다.
  */
@@ -119,6 +119,11 @@ export function SecretInput({ value, onChange, placeholder = '', width = 260, ar
   return <input className="input" type="password" autoComplete="new-password" spellCheck={false} aria-label={ariaLabel} value={value} placeholder={placeholder}
     onChange={(e) => onChange(e.target.value)} style={{ width, maxWidth: '100%', minWidth: 0 }} />;
 }
+
+/** 표의 서버 이름 칸 — 긴 이름은 칸 안에서 줄을 바꾼다(표의 칸은 기본이 한 줄이라, 긴 이름 하나가 상태 · 사유 열을 1440px 화면 밖으로 밀어냈다 — 2026-12-23 화면 확인). */
+export const NAME_CELL = Object.freeze({ overflowWrap: 'anywhere', whiteSpace: 'normal', minWidth: 160 });
+/** 이어지는 안내 문단 묶음 — 문단 사이를 띄운다(붙어 있으면 다섯 문단이 한 덩어리로 읽힌다). */
+export const NOTE_STACK = Object.freeze({ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', justifyItems: 'start', gap: 8 });
 
 export function Note({ children, tone }) {
   return <div className="muted" style={{ fontSize: 12, lineHeight: 1.6, color: tone === 'amber' ? 'var(--amber)' : tone === 'red' ? 'var(--red)' : undefined, overflowWrap: 'anywhere' }}>{children}</div>;
@@ -153,7 +158,7 @@ export function KvList({ rows = [], ...rest }) {
  * 확인 창(v3.118 · 시안 ⑪ `docs/design/admin-password-rotation/Confirm.dc.html` — 공용 `Modal` 위에 얹은 것. `window.confirm` 을 쓰지 않는다):
  *   본문(무엇이 일어나는지 · 수)을 보인 뒤 **한 번 더 눌러야** 실행한다. 아래 줄은 시안대로 `본인 OTP [칸] [돌아가기] [실행]`.
  *   `ready` 가 거짓이면 실행 버튼이 잠긴다(읽는 중 · 읽기 실패 · 확인 체크 전). 돌아가기 · 닫기 · 배경 · ESC 는 아무것도 하지 않고 닫는다.
- *   `setOtp` 를 주면 OTP 칸을 아래 줄에 둔다(인증이 꺼진 데모 포탈은 묻지 않는다는 한 줄) — 그 칸이 6자리일 때만 실행 버튼이 열린다(v3.123 F-18). `below` 는 단추 줄 아래의 작은 한 줄(시안의 미변경 정리 창).
+ *   `setOtp` 를 주면 OTP 칸을 아래 줄에 둔다(인증이 꺼진 데모 포탈은 묻지 않는다는 한 줄) — 그 칸이 6자리일 때만 실행 버튼이 열린다(v3.141 F-18). `below` 는 단추 줄 아래의 작은 한 줄(시안의 미변경 정리 창).
  */
 export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready: readyIn = true, busy = false, danger = false, msg = null, otp = '', setOtp = null, authEnabled = true, below = null, children }) {
   const noOtp = !!setOtp && !otpReady(otp, authEnabled);
@@ -188,7 +193,7 @@ export function TwinNote({ twin }) {
   return <div className="muted" data-pw-twin="" title={TWIN_HELP} style={{ fontSize: 11, overflowWrap: 'anywhere' }}>같은 서버: {twin.name || twin.key}</div>;
 }
 
-/** 접속처가 바뀌어 새 기록으로 시작한 서버(v3.123 3차 — 서버가 `moved: true` 를 줄 때만). 앞 기록의 비밀번호는 쓰지 않는다 — 같은 서버인지는 사람만 안다. 대상 · 폴더 탭의 상태 칸 아래 한 줄.
+/** 접속처가 바뀌어 새 기록으로 시작한 서버(v3.141 3차 — 서버가 `moved: true` 를 줄 때만). 앞 기록의 비밀번호는 쓰지 않는다 — 같은 서버인지는 사람만 안다. 대상 · 폴더 탭의 상태 칸 아래 한 줄.
  *   너비를 적는다 — 칸의 최소 폭(130px)에 맞추면 이 글이 일곱 줄이 된다(1440 · 400 실측). */
 export function MovedNote({ moved }) {
   return moved === true ? <div className="muted" data-pw-moved="" style={{ fontSize: 11, minWidth: 210 }}>접속처(주소 · vCenter)가 바뀌어 앞 비밀번호를 쓰지 않습니다 — 같은 서버이면 원장에서 확인해 기존 비밀번호 후보로 넣으세요</div> : null;

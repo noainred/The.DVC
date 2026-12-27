@@ -7,7 +7,7 @@ import BoldText from '../components/boldText.jsx';
 import { unitText } from './unitText.js'; // v2.611 WEB2611-09: 결측이면 단위 없이 '—'('-%' 금지)
 import { authStopInfo } from './tools/storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
 import { readFailText } from './readFailText.js'; // v2.741(LEFT-11): vCenter 목록 조회 실패를 삼키지 않는다
-import { gpuAcctLines, resultCounts, isAcctSkipped } from './gpuGuestAcctText.js'; // 13회차: 계정 판정 건너뜀은 실패가 아니다
+import { gpuAcctLines, resultCounts, isAcctSkipped, isUnreadSkip, skipRowLabel, failOnlyRows, failOnlyEmptyText, resultsView, resultsCapLine, gpuAuthStopLine, sshHeldLines } from './gpuGuestAcctText.js'; // 13회차: 계정 판정 건너뜀은 실패가 아니다 · 16회차: 거르기 · 행 상한 · 정지 · SSH 거부 기록 글 · 17회차: 확인 통함 · 판정 대기 · 못 읽음
 
 // v2.613 DEPS2613-11: 상대시각은 util/fmt.fmtAgo(relTime 코어) 하나다 — 결측 표기('없음')만 이 화면 계약.
 
@@ -48,12 +48,18 @@ function SortTh({ k, sort, onSort, children }) {
   );
 }
 
-function VcDiag({ d, failOnly }) {
+function VcDiag({ d, failOnly, coolMin = null, cap = null }) {
   const stageOk = d.stage === '완료';
   const all = d.results || [];
   const [sort, setSort] = useState({ key: '', dir: 'asc' }); // 헤더 클릭 정렬(빈 key=원래 순서)
-  const { fail: failN, skip: skipN } = resultCounts(all); // 13회차: 계정 판정으로 건너뛴 행은 실패 수에 넣지 않는다
-  const acctLines = gpuAcctLines(d);
+  const { fail: failN, skip: skipN, unread: unreadN } = resultCounts(all); // 13회차: 계정 판정으로 건너뛴 행은 실패 수에 넣지 않는다 · 17회차(W16-5): 정지 기록 못 읽음은 따로
+  // 16회차(반증 W14-6): 결과 표가 행 상한(API resultsCap)에 닿았으면 '그 VM 행에 있습니다' 라고 단정하지 않고 잘렸다는 사실을 말한다
+  const view = resultsView(d, { cap });
+  const acctLines = gpuAcctLines(d, view);
+  const capLine = resultsCapLine(view);
+  const stopLine = gpuAuthStopLine(d, { coolMin });   // 16회차(반증 R15-L3): VM별 테스트도 계정 판정을 따른다(식힘 안 건너뜀)
+  // 16회차(반증 R15-L4): SSH 거부 기록(ssh|)을 푸는 길 · 17회차(반증 R16-M1 · W16-2): 확인 통함(계정은 맞음)과 판정 대기(계정이 맞는지 모름)를 따로 · 방식에 맞게
+  const heldLines = sshHeldLines(all, { pendingVms: d.sshPendingVms });
   const vcStop = authStopInfo(d.authStopped, { what: '이 vCenter', manual: '설정 › vCenter 의 연결 테스트' });
   const hasOsAcct = all.some((r) => r.os || r.account); // 구버전 agent는 OS/계정이 없을 수 있음
   const sortVal = (r, key) => {
@@ -66,7 +72,9 @@ function VcDiag({ d, failOnly }) {
     }
   };
   const toggleSort = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
-  let results = failOnly ? all.filter((r) => !r.ok) : all.slice();
+  // 16회차(반증 W14-5): '실패한 VM만' 은 머리 표지(resultCounts)와 같은 판정 — 계정 판정으로 건너뛴 행은 실패가 아니라 뺀다
+  const failView = failOnly ? failOnlyRows(all) : null;
+  let results = failView ? failView.rows : all.slice();
   if (sort.key) {
     const dir = sort.dir === 'desc' ? -1 : 1;
     results = [...results].sort((a, b) => {
@@ -81,8 +89,9 @@ function VcDiag({ d, failOnly }) {
       <div className="flex between wrap" style={{ alignItems: 'center', gap: 8 }}>
         <div><b>{d.vcId}</b> <span className={`badge ${stageOk ? 'green' : 'amber'}`} style={{ marginLeft: 6 }}>{d.stage || '?'}</span>
           {d.collected != null && <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>수집 {d.collected}개</span>}
-          {failN > 0 && <span className="badge red" style={{ marginLeft: 6 }}>실패 {failN}</span>}
-          {skipN > 0 && <span className="badge amber" style={{ marginLeft: 6 }} title="계정 판정으로 로그온하지 않은 VM(실패가 아닙니다)">건너뜀 {skipN}</span>}</div>
+          {failN > 0 && <span className="badge red" style={{ marginLeft: 6 }} title={capLine ? '표에 실린 행 기준' : undefined}>실패 {failN}</span>}
+          {skipN > 0 && <span className="badge amber" style={{ marginLeft: 6 }} title={`계정 판정으로 로그온하지 않은 VM(실패가 아닙니다)${capLine ? ' · 표에 실린 행 기준' : ''}`}>건너뜀 {skipN}</span>}
+          {unreadN > 0 && <span className="badge gray" style={{ marginLeft: 6 }} title={`정지 기록 파일을 읽지 못해 시도하지 않은 VM(인증 실패가 아닙니다 — 다음 수집이 다시 봅니다)${capLine ? ' · 표에 실린 행 기준' : ''}`}>기록 못 읽음 {unreadN}</span>}</div>
         <span className="muted" style={{ fontSize: 11 }}>{fmtAgo(d.at, { dash: '없음' })}</span>
       </div>
       <Funnel c={d.counts} />
@@ -92,11 +101,13 @@ function VcDiag({ d, failOnly }) {
       {acctLines.map((t) => (
         <div key={t} style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6, color: 'var(--amber,#f59e0b)' }}><BoldText text={t} /></div>
       ))}
-      {d.authStoppedVms > 0 && (
+      {stopLine && (
         <div className="muted" style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6 }}>
-          <BoldText text={`**게스트 계정 인증 실패로 VM ${d.authStoppedVms}대의 주기 수집을 멈췄습니다.** 같은 계정으로 반복 로그인하면 계정이 잠기기 때문입니다. 설정 › GPU 게스트 수집에서 그 VM의 계정(비밀번호)을 고치면 자동으로 다시 시작합니다. 같은 화면의 VM별 테스트는 막지 않습니다 — 저장된 계정으로 성공하면 정지가 풀립니다.`} />
+          <BoldText text={stopLine} />
         </div>
       )}
+      {heldLines.map((t) => <div key={t} className="muted" data-ssh-held="" style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6 }}><BoldText text={t} /></div>)}
+      {capLine && <div className="muted" data-results-cap="" style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6 }}><BoldText text={capLine} /></div>}
       {all.length > 0 && (
         <div className="table-wrap" style={{ maxHeight: '40vh', marginTop: 6 }}>
           <STable><thead><tr>
@@ -106,7 +117,7 @@ function VcDiag({ d, failOnly }) {
             <SortTh k="result" sort={sort} onSort={toggleSort}>결과</SortTh>
           </tr></thead>
             <tbody>
-              {results.length === 0 && <tr><td colSpan={hasOsAcct ? 4 : 3} className="center muted" style={{ padding: 14 }}>{failOnly ? '실패한 VM 없음' : '결과 없음'}</td></tr>}
+              {results.length === 0 && <tr><td colSpan={hasOsAcct ? 4 : 3} className="center muted" style={{ padding: 14 }}>{failView ? failOnlyEmptyText(failView, view) : '결과 없음'}</td></tr>}
               {results.map((r, i) => (
                 <tr key={i}>
                   <td><b>{r.vm}</b></td>
@@ -121,7 +132,7 @@ function VcDiag({ d, failOnly }) {
                     {r.ok
                       ? <span className="badge green">✓ util {r.utilNA ? 'N/A(MIG)' : r.util == null ? '—' : `${r.util}%`} · mem {unitText(r.mem, '%')} · {unitText(r.gpus, 'GPU')}</span>
                       : isAcctSkipped(r)
-                        ? <span className="badge amber" style={{ whiteSpace: 'normal' }}>건너뜀(계정 판정) · {r.error}</span>
+                        ? <span className={`badge ${isUnreadSkip(r) ? 'gray' : 'amber'}`} style={{ whiteSpace: 'normal' }}>{skipRowLabel(r)} · {r.error}</span>
                         : <span className="badge red" style={{ whiteSpace: 'normal' }}>{r.authStopped ? '인증 실패 정지 · ' : '✗ '}{r.error}</span>}
                   </td>
                 </tr>
@@ -199,7 +210,7 @@ export default function GpuGuestDiag() {
             {vcOptions.map((o) => <option key={o.id} value={o.id}>{o.name}{o.hasData ? '' : ' · 데이터 없음'}</option>)}
           </Select>
         </label>
-        <label className="flex gap" style={{ alignItems: 'center', fontSize: 13 }} title="인증/실행에 실패한 VM만 표시">
+        <label className="flex gap" style={{ alignItems: 'center', fontSize: 13 }} title="인증/실행에 실패한 VM만 표시(건너뛴 VM — 계정 판정 · 정지 기록 못 읽음 — 은 실패가 아니라 뺍니다)">
           <input type="checkbox" checked={failOnly} onChange={(e) => setFailOnly(e.target.checked)} /> 실패한 VM만
         </label>
         {vcFilter && <button className="tab" style={{ padding: '4px 10px' }} onClick={() => setVcFilter('')}>필터 해제</button>}
@@ -218,7 +229,7 @@ export default function GpuGuestDiag() {
             </div>
             {(b.vcenters || []).length === 0
               ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>수집 대상 vCenter 없음(설정 확인).</div>
-              : b.vcenters.map((d, i) => <VcDiag key={d.vcId || i} d={d} failOnly={failOnly} />)}
+              : b.vcenters.map((d, i) => <VcDiag key={d.vcId || i} d={d} failOnly={failOnly} coolMin={data.coolMin ?? null} cap={data.resultsCap ?? null} />)}
           </div>
         ))}
 

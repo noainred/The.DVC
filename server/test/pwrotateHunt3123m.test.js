@@ -1,4 +1,4 @@
-// v3.123 — 비밀번호 일괄 변경 점검 7회차: 회차 만들기 · 새 값 만들기 · 사전 점검의 멈춤 · 승격 판정.
+// v3.141 — 비밀번호 일괄 변경 점검 7회차: 회차 만들기 · 새 값 만들기 · 사전 점검의 멈춤 · 승격 판정.
 //   ① 만들기의 형식과 범위  ② 같은 요청을 다시 보냄  ③ 장비의 바꿀 계정  ④ 범위끼리 · 묶음끼리 같은 새 값  ⑤ 넣은 값이 모두 거부되는 법인의 점검은 멈춘다  ⑥ 점검 뒤 바뀐 root · 만료된 비밀번호
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
@@ -57,7 +57,7 @@ test('① 만들기의 답 — 바꿀 수 있는 수 · 제외한 까닭별 수 
   await reset(); const rows = fleet('m-ans', 5); const [a, b, c, d, e] = rows; c.laps = true; d.channel = 'none'; d.noChannel = 'no-ip'; e.adDc = true;
   const first = await mk('m-ans', [a], ROOT); await precheck(first.id); await plan(first.id); await wave(first.id); assert.deepEqual(st(first.id, a), ['changed', '']); await R.closeOp(first.id, { by: 'alice' });
   const r = await O.createOp({ ...OK, campaign: 'm-ans', ...ROOT, scope: { keys: [...rows.map((t) => t.key), 'vm:vc1:gone-1', 'vm:vc1:gone-2'] } }, { by: 'alice', _targets: { rows } });
-  assert.deepEqual({ ...r, id: '' }, { id: '', targets: 5, usable: 1, excluded: { laps: 1, 'no-ip': 1, 'domain-controller': 1 }, skipped: 1, missingKeys: 2, folderUnknown: 0, candidates: 5 });
+  assert.deepEqual({ ...r, id: '' }, { id: '', targets: 5, usable: 1, excluded: { laps: 1, 'no-ip': 1, 'domain-controller': 1 }, skipped: 1, missingKeys: 2, folderUnknown: 0, candidates: 5, splits: false });
   assert.deepEqual([a, b, c, d, e].map((t) => st(r.id, t)[0]), ['skipped', 'pending', 'excluded', 'excluded', 'excluded']);
   // 화면이 읽는 회차 보기에는 서버 목록을 통째로 싣지 않는다(최대 2만 개) — 수만
   const v = await O.opView(r.id); assert.deepEqual([v.cfg.scope.keys, v.cfg.scope.keyCount, v.cfg.made], [undefined, 7, undefined]); assert.equal((await O.opView(first.id)).cfg.scope.keyCount, 0);

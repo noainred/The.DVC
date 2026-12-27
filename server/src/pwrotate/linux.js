@@ -10,12 +10,13 @@
  *  · 점검(`probeLinux`)은 **바꾸지 않는 명령만** 보낸다(`id` · `sudo -n` 로 여는 읽기 · `getent`). sudo 가 누구의 비밀번호를 묻는지는 **비밀번호를 보내지 않고** 읽는다.
  *  · 명령의 출력(stdout · stderr)을 그대로 돌려주지 않는다 — 분류 코드만 돌려준다(오류 문구에 입력이 되비칠 수 있다).
  *
- * v3.123 — 실제 배포판(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)의 sshd · PAM · su · sudo · chpasswd 를 상대로 돌려 찾은 것(설계 README '규칙 기록 v3.123')
+ * v3.141 — 실제 배포판(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)의 sshd · PAM · su · sudo · chpasswd 를 상대로 돌려 찾은 것(설계 README '규칙 기록 v3.141')
  *  · **명령은 로그인 셸이 무엇이든 같은 뜻이 되는 한 줄**이다(`shLine`): csh · tcsh 는 따옴표 안의 줄바꿈과 느낌표에서, fish 는 겹 역빗금에서 다르게 읽는다.
  *    예전 명령은 bash · dash 에서만 돌아, csh 계정은 점검조차 못 했다. 승격 확인도 변경과 **같은 꼴**로 묻는다(`sudo true` 는 되는데 셸은 금지한 서버가 통과했다).
  *  · **표지는 새 줄에서 시작하고 뒤에서 찾는다**: 로그인 셸의 시작 파일(.bashrc)이 줄바꿈 없이 찍은 글 뒤에 붙어 표지를 못 읽었다(잠긴 계정 · 해시 대조).
  *  · **끝 코드 0 만으로 '바꿈' 이라 하지 않는다**: 변경은 스스로 찍은 표지(시작 · 끝 코드 · 해시가 바뀌었나)로만 판정하고, 표지가 없으면 결과 모름이다.
- *  · **비밀번호를 물었는지** 본다: `pam_wheel trust` · uid 0 에서는 su 가 아무 값이나 통과시킨다 — 묻지 않은 성공은 값의 확인이 아니다.
+ *  · **비밀번호를 물었는지** 본다: 빈 비밀번호 + nullok · `pam_wheel trust` · uid 0 에서는 su 가 아무 값이나 통과시킨다 — 묻지 않은 성공은 값의 확인이 아니다('pw-unasked' — 19회차 반증 PN-M1).
+ *    그 su 는 **root 가 되는 길로도 쓰지 않는다**(사용자 결정 2026-12-24 ① '묻지 않고 받아 준 세션은 쓰지 않음') — 누구나 root 가 되는 서버다: 설정을 고치는 것이 먼저이고, 사람이 볼 일이다.
  *    ⚠ 글의 낱말(‘Password’)로 가리지 않는다 — **넣은 줄이 남았는지**로 가린다(`PWR left`). 만료 경고 · root 의 .cshrc 가 찍은 ‘Password: …’ 를 물음으로 읽어 아무 값이나 '맞음' 이 됐다(반증 A-2).
  *  · **우리 명령이 낸 글만 판정에 쓴다**(반증 A-1 · A-13 — `said`): 모든 명령이 두 출력에 시작 · 끝 표지를 찍고, 그 사이의 글만 본다. 로그인 셸의 시작 파일(.bashrc · /etc/profile.d)이 찍은
  *    ‘비밀번호는 90일마다 만료됩니다’ 를 su 의 만료로 읽어, 서버에 없는 root 값을 '검증됨' 이라고 했다. 앞뒤가 맞지 않는 답(거부이면서 만료)은 '가리지 못함' 이다.
@@ -38,7 +39,7 @@ const FILE_RE = /^[A-Za-z0-9_./-]{1,200}$/;
 const bad = (msg, code) => Object.assign(new Error(msg), { code });
 const name = (a) => { if (!ACCOUNT_RE.test(String(a))) throw bad('계정 이름 형식 오류', 'PW_BAD_ACCOUNT'); return String(a); };
 const fileOf = (f) => { if (!FILE_RE.test(String(f))) throw bad('파일 경로 형식 오류', 'PW_BAD_ACCOUNT'); return String(f); };
-const oneLine = (v) => { const s = String(v ?? ''); if (/[\r\n]/.test(s) || s === '') throw bad('값에 줄바꿈이 있거나 비어 있습니다', 'PW_BAD_VALUE'); return s; };
+const oneLine = (v) => { const s = String(v ?? ''); if (/[\r\n\0]/.test(s) || s === '') throw bad('값에 줄바꿈 · NUL 이 있거나 비어 있습니다', 'PW_BAD_VALUE'); return s; };   // NUL 하나짜리 값은 C 문자열로 빈 값이 되어, 묻지 않는 su(빈 비밀번호 + nullok)가 '맞음' 이 됐다(20회차 반증 R20-L2 — 실제 su 로 재현)
 /** 우리가 찍은 표지는 늘 출력의 끝쪽에 있다. */
 const tail = (v, n = 20_000) => String(v || '').slice(-n);
 /** 시작 표지 뒤의 출력 **전체**(표지가 없으면 받은 것 전부) — 명령 끝의 표지는 여기서 찾는다. 뒤의 몇 자만 보면 다른 글에 밀려 놓친다(반증 XD-4: 두 출력을 합치는 서버에서 chpasswd 의 긴 오류에
@@ -100,13 +101,13 @@ export const SUDO_FAILS = 3;
 export const escFails = (escalation) => (escalation === 'sudo' ? SUDO_FAILS : escalation === 'su' ? 1 : 0);
 
 /** root 권한으로 도는 명령 한 줄과 그 표준 입력(승격 방식마다 — 승격 비밀번호가 첫 줄, 그 뒤가 확인 줄(`LINE_OK`)과 명령의 입력). 모르는 방식이면 null.
- *  su 는 환경 변수를 비우고 부른다(`env -i`) — root 셸이 로그인 계정이 심어 둔 BASH_ENV · PERL5OPT 를 물려받지 않게. `rootPw` 가 null 이면 su 가 비밀번호를 묻지 않는 서버다(첫 줄을 넣지 않는다). */
+ *  su 는 환경 변수를 비우고 부른다(`env -i`) — root 셸이 로그인 계정이 심어 둔 BASH_ENV · PERL5OPT 를 물려받지 않게. */
 function asRoot(escalation, script, value, { loginPw = '', rootPw = '' } = {}) {
   const inner = `${LINE_OK} ${script}`; const line = `PWR\n${value}`;
   if (escalation === 'root') return { cmd: shLine('/bin/sh -c "$1"', inner), stdin: line };
   if (escalation === 'sudo-nopasswd') return { cmd: shLine('sudo -n /bin/sh -c "$1"', inner), stdin: line };
   if (escalation === 'sudo') return { cmd: shLine('sudo -S -k -p "" /bin/sh -c "$1"', inner), stdin: `${oneLine(loginPw)}\n${line}` };
-  if (escalation === 'su') return { cmd: shLine('env -i "PATH=$PATH" LC_ALL=C su root -c "$1"', `/bin/sh -c '${inner}'`), stdin: rootPw === null ? line : `${oneLine(rootPw)}\n${line}` };
+  if (escalation === 'su') return { cmd: shLine('env -i "PATH=$PATH" LC_ALL=C su root -c "$1"', `/bin/sh -c '${inner}'`), stdin: `${oneLine(rootPw)}\n${line}` };
   return null;
 }
 
@@ -263,7 +264,7 @@ function suAnswer(r) {
   const kept = /^PWR left$/m.test(out);
   const over = EXPIRED.exec(err)?.index ?? -1;
   const asked = !kept && PROMPT.test(over < 0 ? err : err.slice(0, over));
-  if (/^PWR su=\d{1,10}$/m.test(out)) return kept ? 'noask' : asked ? 'ok' : 'error';
+  if (/^PWR su=\d{1,10}$/m.test(out)) return kept ? 'pw-unasked' : asked ? 'ok' : 'error';
   if (r.code == null || r.timedOut) return 'cut';
   const all = `${out}\n${err}`;
   if (LOCKED.test(all)) return kept ? 'lockout:0' : 'lockout';
@@ -279,9 +280,9 @@ const SU_MARK = '/bin/sh -c \'echo; echo "PWR su=$(id -u)"\'';
 const suBy = (drop = '') => `env -i "PATH=$PATH" LC_ALL=C ${drop}su "$1" -c "$2"; r=$?; ${LEFT} exit $r`;
 
 /**
- * 그 계정의 비밀번호로 su 가 되는가(바꾸지 않는다). ⚠ 세션이 root 면 su 는 비밀번호를 묻지 않는다 — 그때는 'noask' 이고 값의 확인이 아니다(`trySuDropped` · 해시 대조를 쓸 것).
+ * 그 계정의 비밀번호로 su 가 되는가(바꾸지 않는다). ⚠ 세션이 root 면 su 는 비밀번호를 묻지 않는다 — 그때는 'pw-unasked' 이고 값의 확인이 아니다(`trySuDropped` · 해시 대조를 쓸 것).
  * @returns {Promise<string>} (`wordOf` 로 읽는다)
- *   ok = 물었고 통과 · noask = 묻지 않고 통과(pam_wheel trust · uid 0) · noshell = 통과했지만 로그인할 수 없는 셸 · expired = 값은 맞지만 만료(expired:0 = 묻지 않아 값은 모른다) · reject ·
+ *   ok = 물었고 통과 · pw-unasked = 묻지 않고 통과(빈 비밀번호 + nullok · pam_wheel trust · uid 0 — 맞은 값 · 시도 기록 · 이전 값 · 검증됨 · 승격에 쓰지 않는다) · noshell = 통과했지만 로그인할 수 없는 셸 · expired = 값은 맞지만 만료(expired:0 = 묻지 않아 값은 모른다) · reject ·
  *   lockout = 계정이 잠겼다고 한다(값에 대해 알려 준 것이 없다 · lockout:0 = 묻기 전에 거절) · not-allowed = 묻지도 않고 거절 · error = 답을 가리지 못함(값은 들어갔다) · cut = 답이 오지 않음 · unsent = 명령이 나가지 않음
  */
 export async function trySu(sh, account, password) {
@@ -296,12 +297,13 @@ export async function trySuDropped(sh, account, password) {
   const r = await send(sh, shLine(suBy('runuser -u nobody -- '), name(account), SU_MARK), T, { stdin: `${oneLine(password)}\n` });
   return r ? suAnswer(r) : 'unsent';
 }
-/** su 의 답 → 로그인 판정 · 값을 인증에 넣었는가(`sent`) — 통로의 답과 같은 꼴이다(엔진의 비용 표가 함께 읽는다). 묻지 않은 통과는 확인이 아니다. @returns {{login:string, sent:boolean}} */
+/** su 의 답 → 로그인 판정 · 값을 인증에 넣었는가(`sent`) — 통로의 답과 같은 꼴이다(엔진의 비용 표가 함께 읽는다). 묻지 않은 통과는 확인이 아니다('pw-unasked' — 값을 보내지 않은 것과 같다). @returns {{login:string, sent:boolean}} */
 export function suLogin(w) {
   const [k, n] = wordOf(w); const is = (login, sent) => ({ login, sent });
   if (k === 'unsent') return is('unreachable', false);
   if (k === 'lockout') return is('lockout', n !== 0);
-  if (n === 0 || k === 'noask' || k === 'not-allowed') return is('error', false);
+  if (k === 'pw-unasked') return is('pw-unasked', false);
+  if (n === 0 || k === 'not-allowed') return is('error', false);
   if (k === 'ok' || k === 'noshell' || k === 'expired') return is('ok', true);
   if (k === 'reject') return is('reject', true);
   return is(k === 'cut' || k === 'timeout' ? 'timeout' : 'error', true);
@@ -315,7 +317,7 @@ const shadowField = (account, shadow) => `awk -F: -v a=${name(account)} "\\$1==a
  * root 권한으로 도는 변경 명령(순수 · 한 줄 · 작은따옴표와 느낌표 없음). 새 값은 표준 입력 한 줄(`계정:값`)이다.
  *  · **잠긴 계정은 바꾸지 않는다**(v3.93 재현 — chpasswd 는 해시 칸을 통째로 바꿔 잠금 표시 `!` · `*` 까지 지운다: root 를 잠가 둔 서버에 쓸 수 있는 root 비밀번호가 생겼다).
  *    잠겼으면 `PWR locked` 를 찍고 끝낸다(새 값은 읽지 않는다). shadow 를 못 읽으면(칸이 빔) 예전처럼 바꾼다.
- *  · 표지(v3.123): chpasswd 를 부르기 직전 `PWR go` · 끝나면(EXIT) `PWR rc=<끝 코드>` 와 `PWR hash=changed|same|unknown`(이 명령이 shadow 칸을 바꿨는가 — 해시 자체는 내보내지 않는다).
+ *  · 표지(v3.141): chpasswd 를 부르기 직전 `PWR go` · 끝나면(EXIT) `PWR rc=<끝 코드>` 와 `PWR hash=changed|same|unknown`(이 명령이 shadow 칸을 바꿨는가 — 해시 자체는 내보내지 않는다).
  *    판정(`changeAnswer`)은 이 셋만 본다. 마지막 명령은 chpasswd 이고 끝 코드도 그대로다.
  *  · 서버 쪽 시한(`timeout`)이 있으면 그 안에서만 돈다 — 우리가 포기한 뒤에 바뀌지 않게.
  *  · `PWR go` 는 오류 출력에도 찍는다 — 정책 거절은 그 뒤의 글(chpasswd 가 한 말)로만 가린다(root 셸의 시작 파일이 찍은 글이 아니라).
@@ -364,7 +366,7 @@ export function changeAnswer(r, escalation = 'root') {
 
 /**
  * 계정 하나의 비밀번호를 바꾼다.
- * @param {{escalation:'root'|'sudo-nopasswd'|'sudo'|'su', loginPw?:string, rootPw?:string|null, account:string, newValue:string}} p
+ * @param {{escalation:'root'|'sudo-nopasswd'|'sudo'|'su', loginPw?:string, rootPw?:string, account:string, newValue:string}} p
  * @returns {Promise<{ok:true, hashChanged?:true}|{ok:false, code:'policy-reject'|'auth-reject'|'change-error'|'account-locked'|'password-expired'|'lockout'|'timeout', up?:false}|{ok:false, unknown:true, up?:true}>}
  */
 export async function changeLinux(sh, { escalation, loginPw = '', rootPw = '', account, newValue }) {
@@ -401,7 +403,7 @@ export function hashCheckSh(account, shadow = '/etc/shadow') {
 }
 
 /**
- * 값 확인 — root 권한으로 shadow 해시와 대조한다. **로그인 계정이 아닌 계정의 확인은 이것이 먼저다**(v3.123): su 는 막아 둔 서버가 많고(wheel 전용 · 4750), 막히지 않아도
+ * 값 확인 — root 권한으로 shadow 해시와 대조한다. **로그인 계정이 아닌 계정의 확인은 이것이 먼저다**(v3.141): su 는 막아 둔 서버가 많고(wheel 전용 · 4750), 막히지 않아도
  *   묻지 않고 통과시키거나(pam_wheel trust) 실패 횟수를 쌓는다. 로그인할 수 없는 계정(nologin)은 su 로는 아예 확인할 수 없다.
  * @returns {Promise<string>} (`wordOf` 로 읽는다) ok = 해시가 같다 · reject = 다르다 · unknown = 판정 못 함. `unknown:n` = 승격에서 끝났다(거부였거나 답을 모른다) — 승격에 넣은 값이 실패 n 개를 남겼을 수 있다
  */

@@ -10,10 +10,10 @@
  *    그 서버에 다시 들어가지 못한다. 가를 수 있는 단서는 둘뿐이다(둘 다 **실기 미확인 — 추정**):
  *    ① 응답이 차단을 말한다(429 · Retry-After · 본문 메시지의 잠금 문구) ② 이 통로가 같은 장비에서 이미 `BLOCK_AFTER` 번 연속 401 을 받았다(그 뒤의 401 은 판정 불가).
  *    둘 중 하나면 'lockout'(멈춤 — 거부로 적지 않는다 · 검증이면 '검증 대기'). 다른 곳에서 걸어 둔 차단을 문구 없이 401 로만 답하는 장비는 가르지 못한다(남은 한계).
- *  · **계정 목록의 길은 둘이다**(v3.123 — 수집기 `redfish.js` 의 계정 조회와 같은 순서): `AccountService/Accounts`, 거기 없으면 `Managers/<id>/Accounts`(옛 펌웨어).
+ *  · **계정 목록의 길은 둘이다**(v3.141 — 수집기 `redfish.js` 의 계정 조회와 같은 순서): `AccountService/Accounts`, 거기 없으면 `Managers/<id>/Accounts`(옛 펌웨어).
  *    경로는 그 장비가 돌려준 목록에서 고르되 **아는 꼴만** 받는다 — 응답의 링크를 그대로 따라가 다른 자원을 읽거나 PATCH 하지 않는다.
- *  · **못 읽은 칸은 '없음' 이 아니다**(v3.123): 바꿀 계정을 찾았으면 나머지 칸의 오류(503 등)는 결과를 바꾸지 않고, 못 찾았는데 못 읽은 칸이 있으면 '모름' 이다.
- *  · **새 값은 몇 초 뒤에 통할 수 있다**(v3.123): 변경을 보낸 뒤 확인 로그인 전에 `SETTLE_MS` 를 **한 번** 기다린다. 거부가 나왔다고 다시 넣지 않는다 — 같은 값을 거듭 넣으면 장비가 센다.
+ *  · **못 읽은 칸은 '없음' 이 아니다**(v3.141): 바꿀 계정을 찾았으면 나머지 칸의 오류(503 등)는 결과를 바꾸지 않고, 못 찾았는데 못 읽은 칸이 있으면 '모름' 이다.
+ *  · **새 값은 몇 초 뒤에 통할 수 있다**(v3.141): 변경을 보낸 뒤 확인 로그인 전에 `SETTLE_MS` 를 **한 번** 기다린다. 거부가 나왔다고 다시 넣지 않는다 — 같은 값을 거듭 넣으면 장비가 센다.
  */
 import { bmcFetch } from '../idrac/redfish.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
@@ -64,7 +64,7 @@ function messagesOf(json) {
   return out.map((m) => ({ id: String(m?.MessageId || '').slice(0, 200), text: String(m?.Message || '').slice(0, 500) }));
 }
 /**
- * 400 이 '새 값을 받을 수 없음(정책)' 을 말하는가(v3.123 — 예전에는 400 이면 전부 정책 거절이었다: 다른 작업 진행 중 · 요청 형식 오류도).
+ * 400 이 '새 값을 받을 수 없음(정책)' 을 말하는가(v3.141 — 예전에는 400 이면 전부 정책 거절이었다: 다른 작업 진행 중 · 요청 형식 오류도).
  * 우리가 보내는 칸은 Password 하나라 **값에 대한** Redfish 공통 메시지(Base 등록부)는 곧 이 값의 거절이다. 등록부 밖의 문구는 비밀번호와 정책을 함께 말할 때만.
  */
 const POLICY_ID = /\.(?:PasswordIncorrectLength|PasswordReuseTooRecent|PasswordComplexityNotMet|StringValueToo(?:Long|Short)|PropertyValue(?:FormatError|Error|Incorrect|OutOfRange|NotInList))$/;
@@ -103,7 +103,7 @@ export function createIdracChannel({ _fetch = bmcFetch, settleMs = SETTLE_MS } =
    * @param {()=>void} [o.onSecret] 비밀번호를 실은 첫 요청을 보내기 직전에 부른다(연결조차 되지 않았으면 돌려주는 sent 가 false 다)
    */
   const open = async (t, account, password, { signal, onLoginReject = null, onSecret = null } = {}) => {
-    // sent — 이 계정의 값을 실은 요청이 나갔는가(v3.123 — 시도 예산이 읽는다). **보내기 전에 끝난 것이 분명할 때만 false** 다: 요청 도중의 끊김처럼 모르는 것은 나갔다고 본다
+    // sent — 이 계정의 값을 실은 요청이 나갔는가(v3.141 — 시도 예산이 읽는다). **보내기 전에 끝난 것이 분명할 때만 false** 다: 요청 도중의 끊김처럼 모르는 것은 나갔다고 본다
     //   (낱말은 '접속 실패' 라, 표지가 없으면 세지 않는다 — 값을 받고 답 없이 끊는 장비에 같은 후보를 점검마다 다시 넣었다 — 재현).
     if (!DEV_ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error', sent: false };
     if (isPlainHttp(t)) return { login: 'error', sent: false };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)

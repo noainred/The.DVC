@@ -167,7 +167,7 @@ test('③ 형식 검사 표 — 라우트마다 틀린 본문은 400, 맞는 본
     ['post /pwrotate/ops/:id/wave', id, [{ corps: 'vc1' }, { keys: { a: 1 } }, { ackAttention: 'true' }, { seen: 'x' }, { seen: [0, 5] }, { seen: { wave: 0 } }, { seen: { wave: '0', count: 5 } }, { corps: [] }, { keys: [] }, { keys: [''] }], [{}, { corps: ['vc1'], ackAttention: true }, { corps: ['vc1', ''] }, { seen: { wave: 0, count: 5 } }]],
     ['post /pwrotate/ops/:id/approve', id, [{}, { digest: '' }, { digest: 7 }, { digest: ['a'] }], [{ digest: 'abc' }]],
     ['post /pwrotate/ops/:id/verify', id, [{ re: 'true' }, { re: 1 }, { keys: 'x' }, { keys: [] }], [{}, { re: true }, { keys: ['x:1'] }]],
-    ['post /pwrotate/ops/:id/retry', id, [{}, { keys: {} }, { keys: [''] }, { keys: [] }], [{ keys: ['x:1'] }]],   // v3.123(반증 E-18): 고른 서버가 없는 요청이 본인 OTP 를 쓰고 나서 거절됐다
+    ['post /pwrotate/ops/:id/retry', id, [{}, { keys: {} }, { keys: [''] }, { keys: [] }], [{ keys: ['x:1'] }]],   // v3.141(반증 E-18): 고른 서버가 없는 요청이 본인 OTP 를 쓰고 나서 거절됐다
     ['post /pwrotate/ops/:id/resolve', id, [{}, { confirmed: true }, { key: 'x:1' }, { key: 'x:1', confirmed: 'true' }, { key: 'x:1', confirmed: 1 }, { key: ['x:1'], confirmed: true }], [{ key: 'x:1', confirmed: true }]],
     ['post /pwrotate/ops/:id/close', id, [{ cancel: 'true' }, { cancel: 1 }, { cancel: {} }], [{}, { cancel: true }, { cancel: false }]],
     ['post /pwrotate/ledger/reveal', {}, [{}, { key: 'x:1' }, { account: 'root' }, { key: 'x:1', account: 'root', which: 'all' }, { key: 7, account: 'root' }], [{ key: 'x:1', account: 'root' }, { key: 'x:1', account: 'root', which: 'dropped' }]],
@@ -245,7 +245,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   assert.deepEqual({ dropValues: pv.dropValues, dropServers: pv.dropServers, closed: pv.closed, attentionLeft: pv.attentionLeft }, { dropValues: 0, dropServers: 0, closed: true, attentionLeft: 2 });
   // 남는 서버의 상태 집합은 러너의 닫기와 같은 집합이다(소스 대조)
   const runner = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'runner.js'), 'utf8'));
-  const seg = runner.slice(runner.indexOf('async function sweepPlans('));   // v3.123: 예정 값을 거두는 부분이 따로 나뉘었다(닫힘을 먼저 쓴다)
+  const seg = runner.slice(runner.indexOf('async function sweepPlans('));   // v3.141: 예정 값을 거두는 부분이 따로 나뉘었다(닫힘을 먼저 쓴다)
   const m = /op_targets WHERE op_id = \? AND state IN \(([^)]+)\)/.exec(seg);
   assert.ok(m, '러너 닫기의 남는 상태 질의');
   assert.deepEqual(m[1].split(',').map((x) => x.trim().replace(/'/g, '')).sort(), [...O.CLOSE_LEFT_STATES].sort());

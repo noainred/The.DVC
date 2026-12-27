@@ -24,7 +24,7 @@ export const winrmErrorKinds = Object.freeze({
   isHostKey: (e) => e?.kind === 'tls-peer' || e?.kind === 'cbt',
 });
 /**
- * 그 계정의 값으로 만든 인증(NTLM AUTHENTICATE)이 나갔는가(v3.123 — 시도 예산이 읽는다). `winrm/client.js` 가 오류에 다는 표지로 가른다:
+ * 그 계정의 값으로 만든 인증(NTLM AUTHENTICATE)이 나갔는가(v3.141 — 시도 예산이 읽는다). `winrm/client.js` 가 오류에 다는 표지로 가른다:
  * 거부 · 로그인 뒤 실패(afterLogin) · 보낸 뒤 판정 모름(passwordSent)이면 나갔고, 그 표지가 없는 그 클라이언트의 오류(접속 · 인증서 · 협상 단계)는 나가지 않은 것이다.
  * 그 클라이언트의 오류가 아니면(kind 없음) 연결을 만들다 난 것이 분명할 때만 나가지 않은 것이고(`neverSent`), 그 밖은 모른다 — 칸을 넣지 않는다(엔진이 보낸 것으로 센다).
  * 그 순간을 알려 주는 접속기가 아니라서 `onSecret` 은 요청 앞에서 부른다 — 시한에 끊긴 대상은 '보냈을 수 있음' 으로 남고, 나가지 않은 것이 분명하면 돌려주는 sent 가 false 다.
@@ -42,7 +42,7 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
     const credsRef = { creds: { username: String(account), password } };
     let dead = false; let tell = onLoginReject;
     /**
-     * 열린 로그인으로 부르는 호출(v3.123 반증 A-17). WinRM 은 호출마다 인증한다 — 그 사이에 값이 바뀌었거나 계정이 잠겼으면 호출 하나가 거부 하나다: 알리고, 같은 값으로는 더 보내지 않는다.
+     * 열린 로그인으로 부르는 호출(v3.141 반증 A-17). WinRM 은 호출마다 인증한다 — 그 사이에 값이 바뀌었거나 계정이 잠겼으면 호출 하나가 거부 하나다: 알리고, 같은 값으로는 더 보내지 않는다.
      * 예전에는 점검 · 변경 · 다른 계정의 확인에서 난 거부가 시도 기록에 없어, 서버가 센 실패 횟수보다 적게 세었다.
      */
     const call = async (o) => {
@@ -93,7 +93,7 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
     /**
      * 값 확인. 이 대상에 열린 로그인이 있으면 그 안에서(인증 1회 · 맞음만 단정), 없으면 그 계정으로 직접 로그인해 본다.
      * 직접 로그인의 거부는 '값이 틀림' 일 수도 '그 계정에 WinRM 권한이 없음' 일 수도 있어 모름으로 돌려준다(SSH 통로와 같다).
-     * 답을 받지 못한 끝은 {login, sent} — 이 계정의 값이 나갔는지까지(v3.123 — 나가지 않은 확인을 시도로 세지 않게, 나간 것은 빠뜨리지 않게).
+     * 답을 받지 못한 끝은 {login, sent} — 이 계정의 값이 나갔는지까지(v3.141 — 나가지 않은 확인을 시도로 세지 않게, 나간 것은 빠뜨리지 않게).
      */
     async validate(t, account, password, { signal, onSecret = null } = {}) {
       if (!WIN_ACCOUNT_RE.test(String(account)) || !t.host || typeof password !== 'string' || !password) return { login: 'error', sent: false };

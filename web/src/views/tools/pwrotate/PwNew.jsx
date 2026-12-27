@@ -5,12 +5,12 @@ import { fetchJson, postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { AD_LABEL, CHANNEL_LABEL, DEFAULT_RULE, METHOD_LABEL, OP_KINDS, SINGLE_SCOPE_LABEL, TOKEN_LABEL, execLabel, rulePreview } from './pwText.js';
+import { AD_LABEL, CHANNEL_LABEL, DEFAULT_RULE, METHOD_LABEL, OP_KINDS, SINGLE_SCOPE_LABEL, SPLIT_HELP, SPLIT_LABEL, TOKEN_LABEL, execLabel, rulePreview } from './pwText.js';
 import { SEEN, candNotes, createdNote, gapsNote, inFolder, noFolderPath, readFailText, requestMark, ruleIssue } from './pwTabsText.js';
 import { ActMsg, Badge, Note, OTP_NEED, OtpField, ReadFail, SecretInput, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 50;
-// 말없이 자르지 않는다(v3.123) — 상한 · 형식은 서버가 거절하고 까닭을 알린다. Windows 이름은 쉼표로만 나눈다(띄어쓰기가 든 이름을 두 계정으로 쪼개 엉뚱한 계정으로 로그인을 시도하지 않게).
+// 말없이 자르지 않는다(v3.141) — 상한 · 형식은 서버가 거절하고 까닭을 알린다. Windows 이름은 쉼표로만 나눈다(띄어쓰기가 든 이름을 두 계정으로 쪼개 엉뚱한 계정으로 로그인을 시도하지 않게).
 const splitNames = (t, sep = /[\s,]+/) => String(t || '').split(sep).map((x) => x.trim()).filter(Boolean);
 
 export default function PwNew({ status, preset, onClearPreset, onCreated }) {
@@ -38,15 +38,16 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   const [root, setRoot] = useState(true);
   const [loginSelf, setLoginSelf] = useState(true);
   const [extra, setExtra] = useState('');
-  const [device, setDevice] = useState('');   // 비우면 iDRAC 은 장비마다 등록부에 저장된 계정 · ESXi 는 root(v3.123 F-19 — 기본값 'root' 가 '모든 장비의 root 를 바꾼다' 로 나갔다)
+  const [device, setDevice] = useState('');   // 비우면 iDRAC 은 장비마다 등록부에 저장된 계정 · ESXi 는 root(v3.141 F-19 — 기본값 'root' 가 '모든 장비의 root 를 바꾼다' 로 나갔다)
   const [cands, setCands] = useState(['']);
-  const [method, setMethod] = useState('compose');
+  const [method, setMethod] = useState(preset?.method || 'compose');
+  const [split, setSplit] = useState(true);   // 공통 계정으로 붙는 서버에 그 서버만의 비밀번호를 둔다(공통 계정은 그대로) — 기본 켬(끄면 그런 서버가 있을 때 시작이 막히고, 진행 화면에서 켤 수 있다)
   const [singleScope, setSingleScope] = useState('corp');
   const [rule, setRule] = useState(DEFAULT_RULE);
   const [pilotCount, setPilotCount] = useState(5);
   const [otp, setOtp] = useState('');
   const act = useAct();
-  const mark = useRef(null);   // 만들기 요청의 표지(v3.123 F-23) — 같은 내용으로 다시 누르면 같은 값
+  const mark = useRef(null);   // 만들기 요청의 표지(v3.141 F-23) — 같은 내용으로 다시 누르면 같은 값
   const ready = otpReady(otp, status.authEnabled);
 
   const folder = preset?.folder || null;
@@ -74,6 +75,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   const corpIdsOf = (names) => [...new Set(base.filter((r) => names.has(r.datacenterId)).map((r) => r.corp))];
   const scope = byKeys ? { keys: inScope.map((r) => r.key) }
     : { vcenterIds: dcSel.size ? corpIdsOf(dcSel) : [], kinds: kind === 'os' ? [...typeSel] : [], ad: kind === 'os' ? ad : 'any', ...(folder ? { folder } : {}) };
+  const canSplit = kind === 'os' && method !== 'single';
   const filledCands = cands.filter((c) => c.length > 0);
   const problems = [];
   if (campaign.trim().length < 2) problems.push('작전 이름을 2자 이상 넣으세요');
@@ -88,7 +90,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
 
   const create = async () => {
     const body = {
-      campaign: campaign.trim(), title: title.trim(), kind, scope, method, rule: method === 'compose' ? rule : undefined, singleScope: method === 'single' ? singleScope : undefined,
+      campaign: campaign.trim(), title: title.trim(), kind, scope, method, rule: method === 'compose' ? rule : undefined, singleScope: method === 'single' ? singleScope : undefined, splitShared: canSplit ? split : undefined,
       accounts: { linuxLogin: splitNames(linuxLogin), winLogin: splitNames(winLogin, /[,\n]+/), root, loginSelf, extra: splitNames(extra), device: device.trim() },
       candidates: cands, pilotCount: Number(pilotCount),   // 빈 칸도 그대로 보낸다 — 서버가 건너뛰고, 거절할 때 말하는 번호가 화면의 번호와 같다
     };
@@ -259,6 +261,13 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
         ) : null}
         {method === 'derive' ? <Note>비밀 씨앗 하나에서 서버마다 다른 값을 계산합니다. 씨앗은 저장하지 않으며, 같은 씨앗 · 같은 회차면 같은 값이 나옵니다.</Note> : null}
         {method === 'random' ? <Note>서버마다 무작위 값을 만듭니다. 값을 아는 방법은 원장 열람(한 대씩 · OTP)뿐이므로 포탈 밖 사본을 꼭 만들어 두세요.</Note> : null}
+        {canSplit ? (
+          <div data-pw-split="" style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'flex-start' }}><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} /><span>{SPLIT_LABEL}</span></label>
+            <Note>{SPLIT_HELP}</Note>
+            {status.settings.credSync === false ? <Note tone="amber">설정의 ‘포탈에 저장된 수집 계정 값도 함께 갱신’ 이 꺼져 있어 이 회차는 나누지 않습니다 — 바꾼 서버의 새 값도 포탈에 저장되지 않습니다.</Note> : null}
+          </div>
+        ) : null}
       </div>
 
       <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>

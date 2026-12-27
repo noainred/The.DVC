@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateRoutes3123m.test.js — v3.123: 회차 만들기 · 추가 대상 · 대상 지정 · 멈춤 · 값을 싣는 세 라우트의 OTP 거부가 응답과 **감사 기록**까지 맞는지(핸들러를 실제로 부른다). 가짜 통로만 쓴다(`_pwBox.js`).
+ * pwrotateRoutes3123m.test.js — v3.141: 회차 만들기 · 추가 대상 · 대상 지정 · 멈춤 · 값을 싣는 세 라우트의 OTP 거부가 응답과 **감사 기록**까지 맞는지(핸들러를 실제로 부른다). 가짜 통로만 쓴다(`_pwBox.js`).
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +38,7 @@ const OPS = '/pwrotate/ops/:id';
 test('회차 만들기 — 바꿀 수 있는 수를 답과 감사에 함께 적고, 같은 요청을 다시 보낸 것은 감사에 두 번 남지 않는다', async () => {
   await reset(); await call('post /pwrotate/extra-targets', { body: { servers: [1, 2, 3].map((i) => ({ kind: 'bm-linux', host: `10.99.1.${i}`, name: `mk-${i}` })) } }); const keys = (await T.loadTargets('os')).rows.filter((r) => /^mk-/.test(r.name)).map((r) => r.key); assert.equal(keys.length, 3);
   await call('post /pwrotate/marks', { body: { key: keys[0], laps: true } }); const body = { campaign: '라우트 만들기', kind: 'os', method: 'random', candidates: C.slice(0, 2), scope: { keys: [...keys, 'bm:gone'] }, requestId: 'route-mark-00000001' };
-  const [r, log] = await audited(() => call('post /pwrotate/ops', { body })); assert.equal(r.code, 200, JSON.stringify(r.body)); assert.deepEqual({ ...r.body, id: '' }, { ok: true, id: '', targets: 3, usable: 2, excluded: { laps: 1 }, skipped: 0, missingKeys: 1, folderUnknown: 0, candidates: 2 });
+  const [r, log] = await audited(() => call('post /pwrotate/ops', { body })); assert.equal(r.code, 200, JSON.stringify(r.body)); assert.deepEqual({ ...r.body, id: '' }, { ok: true, id: '', targets: 3, usable: 2, excluded: { laps: 1 }, skipped: 0, missingKeys: 1, folderUnknown: 0, candidates: 2, splits: false });
   assert.deepEqual(log, [['alice', '비밀번호 일괄 변경 회차 만들기', r.body.id, '대상 3대(바꿀 수 있는 2대) · 후보 2개 · 방식 random · 작전 라우트 만들기']]);
   const [again, log2] = await audited(() => call('post /pwrotate/ops', { body })); assert.deepEqual(again.body, { ...r.body, reused: true }); assert.deepEqual(log2, []);
   // 형식이 틀린 표지 · 범위는 OTP 를 쓰기 전에 거절한다(게이트가 부르는 형식 검사)

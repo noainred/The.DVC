@@ -11,16 +11,10 @@
 import { runTarget, verifyTarget, sendLog, verifyResult } from './engine.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolRun } from '../util/pool.js';
-import { demoNow } from './demoMode.js';
+import { demoNow, noteTestChannels } from './demoMode.js';
+import { TARGET_MS, BATCH_MAX } from './budget.js';
 
-/** 대상 한 대의 시한. 검증은 로그인 계정으로 들어가 점검 · 승격 확인 · 계정마다 해시 대조를 한다 — 게스트 통로는 실행 한 번이 왕복 열댓 번이라 왕복 800ms 에서 세 계정이 60초에 가깝다. */
-export const TARGET_MS = Object.freeze({ precheck: 90_000, change: 180_000, verify: 120_000 });
-export const BATCH_MAX = 10;
-/** 묶음 전체 시한(대상 수 · 동시 실행 수로 계산) — 엣지 위임 회신 시한이 이 값을 쓴다. */
-export function batchBudgetMs(mode, n, concurrency = 4) {
-  const per = TARGET_MS[mode] || TARGET_MS.change;
-  return Math.ceil(Math.max(1, n) / Math.max(1, concurrency)) * per + 20_000;
-}
+export { TARGET_MS, BATCH_MAX, batchBudgetMs } from './budget.js';
 
 /** 입력 순서대로 결과를 담는다 — 풀 스캐폴드는 util/pool.js 하나(v2.575). fn 은 스스로 catch 한다. */
 async function pool(items, n, fn) {
@@ -46,9 +40,7 @@ export function sessionView(base, signal, Client) {
 
 let _testChannels = null;
 /** 테스트 전용 — 통로 묶음을 만드는 함수를 바꿔 끼운다(null 이면 원래대로). */
-export function _setChannelsForTest(fn) { _testChannels = fn; }
-/** 지금 가짜(데모) 통로로 도는가 — 그 결과로는 실제 자리(저장 계정 · 엣지)를 건드리지 않는다. 시험이 통로를 끼웠으면 데모가 아니다. */
-export const demoChannelsInUse = () => !_testChannels && demoNow();
+export function _setChannelsForTest(fn) { _testChannels = fn; noteTestChannels(!!fn); }
 
 /** 이 노드의 통로 묶음. */
 async function localChannels(signal) {
@@ -90,7 +82,7 @@ async function localChannels(signal) {
 
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
- * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object}} [o]
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object, pass?:string|null, periodic?:boolean}} [o] pass = 회차의 실행 한 번 표지(러너 background · 엣지 일꾼 args.pass — 19회차 R18-M1) · periodic = 주기 재검증(20회차 R20-L5)
  *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(앞의 것이 던지면 그 대상에는 접속하지 않는다)
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
@@ -98,29 +90,53 @@ export async function runBatch(batch, o = {}) {
   const mode = ['precheck', 'change', 'verify'].includes(batch?.mode) ? batch.mode : null;
   const targets = Array.isArray(batch?.targets) ? batch.targets.slice(0, BATCH_MAX) : [];
   if (!mode) return targets.map((t) => ({ key: t.key, state: 'failed', reason: 'internal' }));
-  const chs = o._channels || await localChannels(o.signal);
+  const chs = o._channels || await localChannels(o.signal); const { loginStart } = await import('../sshaccess/accountTrust.js');
   try {
     return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
       const ch = chs[t.channel];
       if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
       if (mode === 'verify') {
         const log = sendLog(t); let r;
-        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log }), '대상 시한'); }
+        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true }), '대상 시한'); }
         catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
+        await forgetRotated(mode, t, r);   // 17회차 R16-M2 ①(병합 — v3.130 이 검증 갈래를 따로 떼어 이 줄이 빠졌었다): 검증된 VM 계정도 옛 키 후보에서 뺀다
         try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
         return r;
       }
       const sent = []; const attempts = []; let unmarked = false;   // unmarked = '보냄' 을 원장에 적지 못해 보내지 않았다(DB 오류)
+      let r;
       try {
-        return await withDeadline(TARGET_MS[mode], async (signal) => {
+        r = await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { try { await o.onSent?.(t.key, account); } catch (e) { unmarked = true; throw e; } sent.push(account); } });
+          return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true, onSent: async (account) => { try { await o.onSent?.(t.key, account); } catch (e) { unmarked = true; throw e; } sent.push(account); } });
         }, '대상 시한');
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
-        const reason = unmarked ? 'internal' : 'timeout';   // 포탈이 기록하지 못한 것을 서버의 시한 초과로 적지 않는다(v3.123)
+        const reason = unmarked ? 'internal' : 'timeout';   // 포탈이 기록하지 못한 것을 서버의 시한 초과로 적지 않는다(v3.141)
         return sent.length ? { key: t.key, state: 'sent', reason, sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason, attempts };
       }
+      await forgetRotated(mode, t, r);   // 대상 시한 밖에서(정리는 결과를 늦추지 않게 짧다 — 메모리 · 설정 기억 한 번)
+      return r;
     });
   } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
+}
+
+/**
+ * 17회차(반증 R16-M2 ① — 메인 결정): 이 노드(중앙 · 법인 엣지)의 게스트 계정 장부에서, 값이 바뀐 것이 **검증된** VM 계정을 옛 키 확인 후보에서 뺀다
+ * (credsync.forgetRotatedVm — 그 VM 의 저장 계정 키 + 이 묶음이 가진 그 계정의 옛 후보 값). 저장 계정 자동 갱신이 꺼져 있어도 · 엣지에서도 닿게 여기서 한다.
+ * 결과 모름 · 검증 대기 · 확인 필요 · 되돌림은 보지 않는다(값이 바뀌었는지 모른다 — 맞는 후보를 버리지 않는다). 던지지 않는다 · 값은 이 메모리에서만.
+ */
+async function forgetRotated(mode, t, r) {
+  try {
+    if (mode === 'precheck' || !t || typeof t.key !== 'string' || !t.key.startsWith('vm:') || !r || !Array.isArray(r.accounts)) return;
+    for (const a of r.accounts) {
+      if (!a || a.state !== 'changed' || typeof a.account !== 'string') continue;
+      const nv = mode === 'change' ? t.plan?.[a.account] : (Array.isArray(t.verify) ? t.verify.find((x) => x && x.account === a.account)?.value : null);
+      if (typeof nv !== 'string' || !nv) continue;
+      const olds = [...(Array.isArray(t.tries) ? t.tries : []).filter((x) => x && x.account === a.account).map((x) => ({ username: x.account, password: x.value })),
+        ...(a.account === 'root' && Array.isArray(t.rootTries) ? t.rootTries.map((x) => ({ username: 'root', password: x?.value })) : [])];
+      const { forgetRotatedVm } = await import('./credsync.js');
+      await forgetRotatedVm(t, a.account, nv, { olds });
+    }
+  } catch { /* 장부 정리 실패는 결과에 영향 없음 */ }
 }

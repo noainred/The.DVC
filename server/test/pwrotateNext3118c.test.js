@@ -14,7 +14,7 @@ import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwnext118c-'));
 process.env.CONFIG_DIR = tmp;
-process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 delete process.env.SSRF_ALLOW_LOOPBACK;
 process.env.CENTRAL_TOKEN = 'shared-token-pwnext-3118c-abcdefghijklmnop';
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -29,7 +29,7 @@ const St = await import('../src/pwrotate/settings.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const DF = await import('../src/dataflow/build.js');
 const tokens = await import('../src/central/agentTokens.js');
-W._setSleepForTest(async () => {});   // v3.123: 시작 요청 · 회신을 다시 보내기 전에 쉰다 — 간격은 pwrotateHunt3123e 가 고정한다(여기서는 가짜 시계 아래에서도 도므로 기다리지 않는다)
+W._setSleepForTest(async () => {});   // v3.141: 시작 요청 · 회신을 다시 보내기 전에 쉰다 — 간격은 pwrotateHunt3123e 가 고정한다(여기서는 가짜 시계 아래에서도 도므로 기다리지 않는다)
 
 /* ── 가짜 서버 · 통로(서버에 접속하지 않는다) ── */
 const OLD = 'Old#Pass1';
@@ -338,7 +338,7 @@ test('유실표 — 인출 응답 유실: 엣지는 묶음을 모른다 · 중�
   assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1'], '인출은 다시 보내지 않는다');
 });
 
-/* v3.123(E10)부터 엣지는 답을 듣지 못한 시작 요청을 **같은 표로 두 번까지** 더 보낸다(실행은 여전히 한 번 — 표 · 간격 · 옛 중앙은 pwrotateHunt3123e 가 고정한다). 아래는 유실 위치별 결과다. */
+/* v3.141(E10)부터 엣지는 답을 듣지 못한 시작 요청을 **같은 표로 두 번까지** 더 보낸다(실행은 여전히 한 번 — 표 · 간격 · 옛 중앙은 pwrotateHunt3123e 가 고정한다). 아래는 유실 위치별 결과다. */
 test('유실표 — 시작 요청 유실: 한 번이면 같은 표로 다시 물어 승인받아 실행한다(한 번) · 세 번 다 닿지 않으면 실행하지 않고 "시작하지 않았다" 회신으로 중앙이 곧바로 "가져가지 않음"', async () => {
   // ⓐ 한 번 유실 — 다시 물어 실행한다
   reset(); servers.set('x:w2a', { root: OLD }); seenPaths.length = 0;
@@ -421,7 +421,7 @@ test('유실표 — 승인 응답 유실: 한 번이면 같은 표로 같은 승
   assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-start').length, 3, '시작 요청은 세 번까지');
 });
 
-test('유실표 — 결과 회신 유실: 실행은 한 번 · 두 번 유실돼도 세 번째 회신이 닿으면 결과로 받는다(v3.123 — 예전에는 두 번 유실이면 결과 모름 · 끝내 못 닿는 경우는 pwrotateHunt3123e)', async () => {
+test('유실표 — 결과 회신 유실: 실행은 한 번 · 두 번 유실돼도 세 번째 회신이 닿으면 결과로 받는다(v3.141 — 예전에는 두 번 유실이면 결과 모름 · 끝내 못 닿는 경우는 pwrotateHunt3123e)', async () => {
   reset(); servers.set('x:w6', { root: OLD }); seenPaths.length = 0;
   mock.timers.enable({ apis: ['setTimeout'] });
   let s;
@@ -451,7 +451,7 @@ test('늦은 시작 요청 — 중앙이 이미 닫은 묶음(사람이 멈춤 �
   assert.equal(r.notSent, true);
   assert.equal(touched(key), 0);
   assert.equal(r.afterGo, undefined, '승인이 나간 적이 없다'); assert.equal(E._peekForTest().length, 0, '늦은 회신이 묶음을 되살리지 않는다');
-  // v3.123: 409 에도 회신한다 — 표를 모르는 옛 중앙은 승인 응답이 유실된 묶음을 '시작함' 으로 알고 회신 시한까지 기다린다. 이미 닫힌 묶음이면 중앙이 버린다(stale)
+  // v3.141: 409 에도 회신한다 — 표를 모르는 옛 중앙은 승인 응답이 유실된 묶음을 '시작함' 으로 알고 회신 시한까지 기다린다. 이미 닫힌 묶음이면 중앙이 버린다(stale)
   assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-result'], '거절(409)은 분명한 답 — 다시 묻지 않는다');
 });
 
@@ -492,7 +492,7 @@ test('워커 — needStart 묶음의 승인 응답이 go:true 가 아니면(200 
   await new Promise((r) => stub.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${stub.address().port}`;
   try {
-    // [이름, 중앙의 답, 회신하는가, 묻는 횟수] — v3.123: 중앙의 분명한 답(404 · 409 · 403)은 한 번에 끝 · 읽지 못한 답 · 5xx 는 같은 표로 두 번 더 · 403(내 묶음이 아니다)만 회신하지 않는다
+    // [이름, 중앙의 답, 회신하는가, 묻는 횟수] — v3.141: 중앙의 분명한 답(404 · 409 · 403)은 한 번에 끝 · 읽지 못한 답 · 5xx 는 같은 표로 두 번 더 · 403(내 묶음이 아니다)만 회신하지 않는다
     const cases = [
       ['w10', { status: 200, body: '{"ok":true}' }, true, 3],
       ['w11', { status: 200, body: '{"ok":true,"go":"true"}' }, true, 3],
@@ -587,7 +587,7 @@ test('소스 — 값 · 문구 규칙: 큐 · 워커 · 라우트에 금지 꼴�
   assert.ok(fn.length > 100); assert.equal(/secret/i.test(fn), false, '시작 승인은 비밀을 다루지 않는다(비밀은 인출 응답 한 번)');
   const seg = r.slice(r.indexOf("'/pwrotate-start'"), r.indexOf("'/pwrotate-result'"));
   assert.match(seg, /centralAuth\?\.mode !== 'agent'/); assert.match(seg, /startEdgeJob\(id, req\.centralAuth\.agent, \{ nonce: req\.body\?\.nonce \}\)/); assert.match(seg, /no-store/);
-  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1', /);
+  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1', [^\n]*\bsplit: req\.query\.split === '1' \}\)/);
   // 워커: 승인(go)을 읽지 못하면 실행 함수에 닿지 않는다 — 실행은 needStart 분기 뒤에 한 곳
   assert.equal((w.match(/await runPwRotateJob\(/g) || []).length, 1);
   assert.match(w, /if \(body\?\.go !== true\) return \{ go: false/);

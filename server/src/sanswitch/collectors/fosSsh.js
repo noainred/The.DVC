@@ -213,18 +213,20 @@ function specs(vfId) {
   ];
 }
 
-async function runSession(device, signal, { trace = null, verbose = false, budgetMs = SESSION_BUDGET_MS } = {}) {
+async function runSession(device, signal, { trace = null, verbose = false, budgetMs = SESSION_BUDGET_MS, maySend = null, log = null } = {}) {
   const creds = {
     host: device.host, port: Number(device.sshPort) || 22,
     username: device.username, password: device.password || '', signal,
+    maySend, onPasswordSent: log?.sent,   // 비밀번호를 보내기 직전에 묻고, 보냈다고 적는다(연결 시험 — util/sendGuard.js)
     trace, verbose, // 연결 테스트 추적(v2.421) — 폴러는 넘기지 않는다(null)
+    singlePasswordAttempt: device.singlePasswordAttempt === true,   // 키볼트 ‘먼저 확인’ — 비밀번호를 한 번만(두 방식을 광고하는 스위치에 같은 값을 두 번 보내지 않게)
   };
   // v2.741(DEV-02): 예산 시계는 **접속 전**에 시작한다 — 장비 시한도 핸드셰이크를 포함해 세기 때문이다(cliSsh 와 같다).
   const budget = Number.isFinite(Number(budgetMs)) && Number(budgetMs) > 0 ? Number(budgetMs) : SESSION_BUDGET_MS;
   const startedAt = Date.now();
   const leftMs = () => budget - (Date.now() - startedAt);
   return withSsh(creds, async (sh) => {
-    const out = {}; const raw = []; const errors = {}; let countersAt = null;
+    log?.settled(); const out = {}; const raw = []; const errors = {}; let countersAt = null;
     const skipped = [];   // 예산이 모자라 **시작조차 하지 않은** 항목 — 반드시 밝힌다
     // 이 스위치가 실제로 가진 명령 집합을 먼저 조사한다(경로 추측 금지 — 위 머리말).
     trace?.('명령 가용성 조사(echo $PATH; ls) — 캐시 6시간');
@@ -444,8 +446,8 @@ export function buildSnapshot(device, out = {}, errors = {}, usedCmds = {}, { co
  * `budgetMs` — 세션 예산(기본 `SESSION_BUDGET_MS`). 바깥 시한이 장비 시한보다 짧은 호출부(연결 테스트 60초)는
  *   그 시한보다 작은 값을 넘겨야 같은 보호를 받는다.
  */
-export async function collect(device, { withRaw = false, signal, trace = null, verbose = false, budgetMs = SESSION_BUDGET_MS, noRates = false } = {}) {
-  const r = await runSession(device, signal, { trace, verbose, budgetMs });
+export async function collect(device, { withRaw = false, signal, trace = null, verbose = false, budgetMs = SESSION_BUDGET_MS, noRates = false, maySend = null, log = null } = {}) {
+  const r = await runSession(device, signal, { trace, verbose, budgetMs, maySend, log });
   trace?.(`출력 해석: 성공 섹션 ${Object.keys(r.out).length}개, 실패 ${Object.keys(r.errors).length}개${Object.keys(r.errors).length ? ` (${Object.keys(r.errors).join(', ')})` : ''}`);
   const snap = buildSnapshot(device, r.out, r.errors, r.usedCmds || {}, { countersAt: r.countersAt ?? null, noRates });
   // v2.741(DEV-02): 예산으로 건너뛴 항목은 '명령이 없는 장비' 와 조치가 다르다 — 개수·이름을 스냅샷에 싣는다.

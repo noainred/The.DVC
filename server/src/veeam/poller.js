@@ -64,7 +64,7 @@ export async function collectOne(server, { manual = false } = {}) {
   try {
     const r = await withDeadline(serverDeadlineMs(), (signal) => collectVeeamServer(full, { signal }), `Veeam ${full.name} 시한 초과`);
     if (moved()) return discard('결과');
-    authGuard.clearAuthStop(full.id);
+    authGuard.clearAuthStop(full.id, { dev: full });
     return r;
   } catch (e) {
     const msg = String(e?.message || e).slice(0, 600);

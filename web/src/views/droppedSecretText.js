@@ -33,10 +33,15 @@ export function droppedSecretKeys(r) {
   return [...new Set([...top, ...dev].filter((x) => typeof x === 'string' && x))];
 }
 
-/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). */
+const SPLIT_DROPPED = '주소 · 포트가 바뀌어 이 서버만의 비밀번호를 지웠습니다. 그 비밀번호로 접속하던 서버면 새 비밀번호를 넣거나 설정 › 보안 › 서버 접속에서 다시 정할 때까지 수집하지 않습니다.';
+
+/** 단건 저장 응답 → 안내 문장('' 이면 폐기 없음). 이 서버만의 비밀번호(split)는 따로 말한다 — 접속처의 비밀번호와 되돌리는 길이 다르다. */
 export function droppedSecretNote(r) {
-  const keys = droppedSecretKeys(r);
-  if (!keys.length) return '';
+  const all = droppedSecretKeys(r); const keys = all.filter((k) => k !== 'split'); const split = all.length > keys.length;
+  if (!keys.length) return split ? `저장했습니다 — ${SPLIT_DROPPED}` : '';
+  return split ? `${keysNote(r, keys)} ${SPLIT_DROPPED}` : keysNote(r, keys);
+}
+function keysNote(r, keys) {
   // 서버가 준 사유(폐기한 키에 해당하는 것만) — 도구마다 폐기 조건이 달라 화면이 지어내지 않는다.
   const reasons = (Array.isArray(r.skipped) ? r.skipped : [])
     .filter((x) => x && typeof x === 'object' && keys.includes(x.field) && typeof x.reason === 'string' && x.reason)
@@ -68,20 +73,6 @@ export function relaySecretsWillDropText(r) {
   const list = r && Array.isArray(r.secretsDropped) ? r.secretsDropped.filter((x) => typeof x === 'string' && x) : [];
   if (!list.length) return '';
   return `저장하면 접속처(주소 · 경로)가 바뀌어 저장된 SSH 비밀번호·키가 폐기되는 곳 ${list.length}개: ${list.join(', ')} — 저장 뒤 다시 입력하세요`;
-}
-
-/**
- * 키볼트 단계 1(점검): 베어메탈 서버 수정 창 — **저장하기 전에** 알린다. 주소 · 포트 · 계정이 바뀌는데 새 비밀번호가 없으면 저장된 비밀번호가 폐기된다(서버 util/secretCarry accessMoved 와 같은 칸).
- *   설정 소유자가 아닌 관리자는 새 비밀번호를 넣을 수 없으므로(locked) 저장하면 수집이 멈춘다 — 예전에는 저장한 뒤에야 알았다.
- * @param {{hasPassword?:boolean, host?:string, port?:number, username?:string}|undefined} saved @param {{host?:string, port?:any, username?:string, password?:string, auth?:string}} form
- */
-export function pwWillDropNote(saved, form, { locked = false } = {}) {
-  if (!saved?.hasPassword || form?.password) return '';
-  const id = (x) => [String(x.host || '').trim().toLowerCase(), Number(x.port) || 22, String(x.username || '').trim().toLowerCase() || 'root'].join('|');
-  if (id(saved) === id(form || {})) return '';
-  return locked
-    ? '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호는 설정 소유자만 넣을 수 있어, 저장하면 소유자가 넣을 때까지 이 서버를 수집하지 않습니다.'
-    : '주소 · 포트 · 계정을 바꾸면 저장된 비밀번호를 지웁니다(다른 곳으로 보내지 않게). 새 비밀번호를 함께 넣으세요.';
 }
 
 /**

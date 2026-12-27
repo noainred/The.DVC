@@ -282,7 +282,7 @@ test('3 같은 통로 · 같은 실행 위치 · 같은 주소 · 같은 포트�
   for (const [k, of] of [['x:e1', 'bm:b1'], ['x:e3', 'bm:b2'], ['x:e5', 'bm:b3']]) {
     assert.equal(by[k].channel, 'none', k); assert.equal(by[k].noChannel, 'duplicate-address', k); assert.equal(by[k].dupOf, of, k);
   }
-  assert.deepEqual([by['x:e7'].channel, by['x:e7'].noChannel, by['x:e7'].dupOf], ['none', 'bad-address', undefined], 'v3.123 반증 E-2: 0 을 채운 주소는 어느 서버인지 단정하지 않는다 — 중복이라고도 하지 않고 대상에서 뺀다');
+  assert.deepEqual([by['x:e7'].channel, by['x:e7'].noChannel, by['x:e7'].dupOf], ['none', 'bad-address', undefined], 'v3.141 반증 E-2: 0 을 채운 주소는 어느 서버인지 단정하지 않는다 — 중복이라고도 하지 않고 대상에서 뺀다');
   for (const k of ['x:e2', 'x:e4', 'x:e6', 'x:e8']) { assert.equal(by[k].channel, 'ssh', k); assert.equal(by[k].dupOf, undefined, k); }
   assert.ok(C.REASONS['duplicate-address'], '사유 문구가 있다');
   assert.equal(T.normHost(' [FE80::1] '), 'fe80::1'); assert.equal(T.normHost('Host.'), 'host'); assert.equal(T.normHost(''), '');
@@ -311,7 +311,7 @@ test('4 차단기 — 집계 입력의 판정이 classify.breakerVerdict 와 같
   const toAgg = (recent, cfg) => {
     const g = new Map();
     for (const r of recent) { const k = `${r.state}\n${r.reason}`; g.set(k, (g.get(k) || 0) + 1); }
-    const counted = recent.filter((r) => !['unreachable', 'excluded', 'skipped', 'sent', 'verify-pending'].includes(r.state));   // v3.123: 결과 모름 · 검증 대기도 성공으로 세지 않는다
+    const counted = recent.filter((r) => !['unreachable', 'excluded', 'skipped', 'sent', 'verify-pending'].includes(r.state));   // v3.141: 결과 모름 · 검증 대기도 성공으로 세지 않는다
     return { groups: [...g].map(([k, n]) => ({ state: k.split('\n')[0], reason: k.split('\n')[1], n })), tail: counted.slice(-((cfg?.consecutive || 3) + R.BREAKER_TAIL_EXTRA)).reverse() };
   };
   let trips = 0; let mixedDark = 0; const whys = new Set();

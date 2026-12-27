@@ -82,7 +82,7 @@ test('S3 되살린 뒤 옛 키로 한 번 시작했다가 돌아와도 — 그 �
 test('S3 보관하던 암호문을 연 것도 열쇠의 근거다 — 돌아온 키로 연 값이 못 연 값보다 많으면 새 비밀번호를 받는다', () => {
   wipe(); setKey('OLD'); seed(['a', 'b', 'c'].map((x) => srv(x, `old-${x}`))); const bak = fs.readFileSync(REG); wipe(); setKey('NEW'); seed(['a', 'b', 'c'].map((x) => srv(x, `new-${x}`))); fs.writeFileSync(REG, bak);
   run("eff(); save('d', { password: 'new-d' });"); setKey('OLD');
-  const r = run("out.eff = eff(); out.other = R.bmVaultStatus().otherKey; out.set = save('b', { password: 'old2-b' });"); assert.deepEqual(Object.values(r.eff), ['old-a', 'old-b', 'old-c', 'vault-value-lost'], '전제 — 셋은 열리고 하나는 못 연다'); assert.equal(r.other, false); assert.equal(r.set, 'ok');
+  const r = run("out.eff = eff(); out.other = R.bmVaultStatus().otherKey; out.set = save('b', { password: 'old2-b' });"); assert.deepEqual(Object.values(r.eff).sort(), ['old-a', 'old-b', 'old-c', 'vault-value-lost'], '전제 — 셋은 열리고 하나는 못 연다(순서는 보지 않는다 — 번호가 숫자로만 만들어지면 객체의 순서가 바뀐다)'); assert.equal(r.other, false); assert.equal(r.set, 'ok');
 });
 
 test('S3 보관하던 암호문은 저장 방식을 평문으로 바꿔도 남는다 — 재시작 · 저장 뒤에도, 다시 암호화한 뒤 원래 키가 돌아오면 그 값이다 · 평문인 동안은 적힌 값을 쓰고 사람이 바꾸면 버린다', () => {

@@ -37,6 +37,7 @@ import { pushCurUserRecords, curUserPushEnabled } from '../agent/curUserPush.js'
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { authStopView } from '../util/authGuard.js';
+import { noteVcRejected, vcTurn } from '../vcenter/authStopGate.js';
 import { demoOn, isMockMode } from '../mock/demo/flags.js';
 import { demoCurUserSettings, demoCurUserBackfillRows } from '../mock/demo/users.js'; // v2.708 데모(mock 에서만)
 import { pushAll } from '../util/pushAll.js';
@@ -211,13 +212,18 @@ export async function runCurUserNow(trigger = 'manual') {
       jobs.push({ vcId, vc, targets, mock: false });
     }
 
+    const rejected = new Map();   // vCenter id → 로그인 거부를 적은 결과(noteVcRejected)
     const results = await pool(jobs, Math.min(CONCURRENCY_CAP, s.concurrency), (j) => withJob(`curuser.collect:${j.vcId}`, async () => {
+      const turn = j.mock ? { vc: j.vc } : vcTurn(j.vc, { manual: trigger === 'manual' });   // 차례가 온 순간의 등록부로(앞 법인의 수집이 길 수 있다)
+      if (!turn.vc) return { vcenterId: j.vcId, turnSkip: turn };
+      // v2.591: 로그인 거부면 주 폴러와 같은 기록에 시도를 올린다 — 화면의 '정지(N회)' 가 실제 실패 로그인 수와 맞게. 접속에 쓴 사본으로, 그 자리에서(풀이 다 끝난 뒤면 그 사이 고친 주소의 거부로 적힌다).
+      const reject = (text) => rejected.set(j.vcId, noteVcRejected(turn.vc, text));
       inFlight.set(j.vcId, Date.now());
       const t0 = Date.now();
       try {
         const r = j.mock
           ? { records: mockRecords(j.targets), error: null, morefs: j.targets.length, ms: 0 }
-          : await collectVcenterCurUsers(j.vc, j.targets, { now: Date.now(), staleAfterMs: staleAfterMs(s), timeoutMs: s.vmTimeoutMs });
+          : await collectVcenterCurUsers(turn.vc, j.targets, { now: Date.now(), staleAfterMs: staleAfterMs(s), timeoutMs: s.vmTimeoutMs });
         // 작업 로그 — 실패 주기의 수치는 **null** 이다(0 으로 채우면 '사용자 0명' 이라는 거짓).
         const okRecs = r.records.filter((x) => x.ok);
         const uniq = new Set(okRecs.flatMap((x) => (x.users || []).map((u) => String(u.name || '').trim().toLowerCase())).filter(Boolean));
@@ -226,26 +232,29 @@ export async function runCurUserNow(trigger = 'manual') {
           ok: !r.error, durationMs: Date.now() - t0, error: r.error || null,
           vms: r.error ? null : r.records.length, users: r.error ? null : uniq.size,
         });
+        if (!j.mock && r.error && r.authFailed) reject(r.error);
         return { vcenterId: j.vcId, ...r };
+      } catch (e) {
+        if (!j.mock && isVcAuthError(e)) reject(describeError(e).message);
+        throw e;
       } finally { inFlight.delete(j.vcId); }
     }));
 
-    const errors = []; const records = []; const collectedVc = [];
+    const errors = []; const records = []; const collectedVc = []; let turnSkips = 0;   // 차례가 왔을 때 붙지 않은 법인(그 사이 끔 · 위임 · 빠짐 · 정지)
     results.forEach((r, i) => {
       const j = jobs[i];
+      const rej = rejected.get(j.vcId);
       if (!r?.ok) {
-        const d = describeError(r?.error);
-        const rec = (!j.mock && isVcAuthError(r?.error)) ? vcAuthGuard.markAuthStopped(j.vc.id, j.vc, d.message) : null;
-        errors.push({ vcenterId: j.vcId, error: d.message, hint: d.hint || '', ...(rec ? { authStopped: authStopView(rec) } : {}) });
+        const d = rej?.error ? { message: rej.error } : describeError(r?.error);
+        errors.push({ vcenterId: j.vcId, error: d.message, hint: d.hint || '', ...(rej?.authStopped ? { authStopped: rej.authStopped } : {}) });
         recordCurUserActivity({ deviceId: j.vcId, name: j.vc.name || j.vcId, source: 'central', ok: false, durationMs: null, error: d.message, vms: null, users: null });
         return;
       }
       const v = r.value;
+      if (v.turnSkip) { turnSkips += 1; skippedVc.push({ vcenterId: j.vcId, why: v.turnSkip.why, ...(v.turnSkip.stop ? { authStopped: authStopView(v.turnSkip.stop) } : {}) }); return; }
       if (v.error) {
-        // v2.591: 로그인 거부면 주 폴러와 같은 기록에 시도를 올린다 — 화면의 '정지(N회)' 가 실제 실패 로그인 수와 맞게.
-        const rec = (!j.mock && v.authFailed) ? vcAuthGuard.markAuthStopped(j.vc.id, j.vc, v.error) : null;
-        errors.push({ vcenterId: j.vcId, error: v.error, ...(rec ? { authStopped: authStopView(rec) } : {}) });
-        if (rec) console.warn(`[curuser] ${j.vcId}: vCenter 인증 실패 — 주기 수집 정지(${rec.attempts}회). 비밀번호를 고치면 자동 재개합니다`);
+        errors.push({ vcenterId: j.vcId, error: rej?.error || v.error, ...(rej?.authStopped ? { authStopped: rej.authStopped } : {}) });
+        if (rej) console.warn(`[curuser] ${j.vcId}: vCenter ${rej.log}`);
       }
       if (v.records.length) { pushAll(records, v.records); collectedVc.push(j.vcId); }
     });
@@ -274,7 +283,7 @@ export async function runCurUserNow(trigger = 'manual') {
 
     lastRunTs = ts;
     lastResult = {
-      at: ts, trigger, vcenters: jobs.length, targets: scope.targets.length, records: records.length,
+      at: ts, trigger, vcenters: jobs.length - turnSkips, targets: scope.targets.length, records: records.length,
       skipped: scope.skipped.length, skippedVcenters: skippedVc, overLimit: scope.overLimit,
       users: ser.users, errors, pushed, mock, ms: Date.now() - started, commit,
       // v2.682(R3A-03): 같은 사유로 연속 실패해 추이 부분 합 판정에서 뺀 VM(개수만 — 그 서버의 사용자는 합계에 없다).

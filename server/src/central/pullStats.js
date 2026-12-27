@@ -41,9 +41,11 @@ export function recordPull(agent, endpoint, { status = 0, bytes = 0, verified = 
     if (byAgent.size >= MAX_AGENTS) {
       // 검증된 행은 밀어내지 않는다 — 공유 토큰 보유자가 이름을 바꿔 가며 불려도 개별 토큰 엣지의 기록은 남는다.
       let oldest = null;
-      for (const [k, v] of byAgent) if (!v.verified && (!oldest || v.lastAt < oldest[1].lastAt)) oldest = [k, v];
+      // v3.131.1(반증 D6): 인증 실패 칸(PULL_UNAUTH_KEY)도 밀어내지 않는다 — 미검증 행이라 이름 폭주에 밀려나면 '막힌 pull 이 있었다' 는 사실이 지도에서 사라진다
+      //   (거부 기록은 `pinned` 로 이미 지킨다 — ingestReject.js).
+      for (const [k, v] of byAgent) if (!v.verified && k !== PULL_UNAUTH_KEY && (!oldest || v.lastAt < oldest[1].lastAt)) oldest = [k, v];
       if (!oldest) return;
-      if (oldest) byAgent.delete(oldest[0]);
+      byAgent.delete(oldest[0]);
     }
     a = { agent: key, verified: false, firstAt: now, lastAt: now, lastVerifiedOkAt: 0, byEndpoint: new Map() };
     byAgent.set(key, a);
@@ -58,20 +60,47 @@ export function recordPull(agent, endpoint, { status = 0, bytes = 0, verified = 
   let e = a.byEndpoint.get(ep);
   if (!e) {
     if (a.byEndpoint.size >= MAX_ENDPOINTS) return;
-    e = { endpoint: ep, count: 0, okCount: 0, failCount: 0, firstAt: now, lastAt: 0, lastOkAt: 0, lastFailAt: 0, lastStatus: 0, lastBytes: 0, intervalMsEwma: null };
+    e = { endpoint: ep, count: 0, okCount: 0, failCount: 0, firstAt: now, lastAt: 0, lastOkAt: 0, lastFailAt: 0, lastStatus: 0, lastBytes: 0, intervalMsEwma: null,
+      lastVerifiedOkAt: 0, lastVerifiedFailAt: 0, lastVerifiedFailStatus: 0, lastVerifiedAt: 0, intervalMsEwmaVerified: null };
     a.byEndpoint.set(ep, e);
   }
   if (e.lastAt && now > e.lastAt) e.intervalMsEwma = ewma(e.intervalMsEwma, now - e.lastAt);
-  e.count++; e.lastAt = now; e.lastStatus = Number(status) || 0; e.lastBytes = Number(bytes) || 0;
-  if (e.lastStatus && e.lastStatus < 400) { e.okCount++; e.lastOkAt = now; } else { e.failCount++; e.lastFailAt = now; }
+  // bytes: null = 이 요청은 본문을 보내지 않았다(HEAD) — 크기 칸을 0 으로 덮지 않고 직전 값을 둔다(반증 3차 F5).
+  e.count++; e.lastAt = now; e.lastStatus = Number(status) || 0; if (bytes !== null) e.lastBytes = Number(bytes) || 0;
+  const ok = !!e.lastStatus && e.lastStatus < 400;
+  if (ok) { e.okCount++; e.lastOkAt = now; } else { e.failCount++; e.lastFailAt = now; }
+  // v3.131.1: **이 요청이** 개별 토큰으로 검증됐을 때만 오르는 경로별 시각. `lastOkAt` · `lastFailAt` 은 같은 이름을 쓴 공유 토큰 요청도 올린다 —
+  //   행의 verified 표지와 합쳐 읽으면 공유 토큰 보유자가 죽은 엣지의 선을 '정상' 으로(또는 산 엣지의 선을 '실패' 로) 바꿀 수 있었다(위 v2.781 과 같은 유형).
+  if (verified) {
+    if (ok) e.lastVerifiedOkAt = now; else { e.lastVerifiedFailAt = now; e.lastVerifiedFailStatus = e.lastStatus; }
+    // v3.131.1(반증 D1): **검증된 요청끼리의** 간격을 따로 든다. 위 `intervalMsEwma` 는 같은 이름을 쓴 공유 토큰 요청도 섞는다 — 검증된 근거로 판정하는
+    //   연결의 '낡음' 경계(간격 × 배수)를 그 값으로 잡으면 공유 토큰 보유자가 요청 40건으로 1시간 주기 연결을 '낡음' 으로, 한 건으로 죽은 엣지를 '정상' 으로 바꿨다(재현).
+    if (e.lastVerifiedAt && now > e.lastVerifiedAt) e.intervalMsEwmaVerified = ewma(e.intervalMsEwmaVerified, now - e.lastVerifiedAt);
+    e.lastVerifiedAt = now;
+  }
 }
 
 export function pullStats() {
   const rows = [...byAgent.values()].map((a) => ({
     agent: a.agent, verified: a.verified, firstAt: a.firstAt, lastAt: a.lastAt, lastVerifiedOkAt: a.lastVerifiedOkAt || 0,
-    byEndpoint: [...a.byEndpoint.values()].map((e) => ({ ...e, intervalMs: e.intervalMsEwma == null ? null : Math.round(e.intervalMsEwma) })),
+    byEndpoint: [...a.byEndpoint.values()].map((e) => ({ ...e, intervalMs: e.intervalMsEwma == null ? null : Math.round(e.intervalMsEwma),
+      intervalMsVerified: e.intervalMsEwmaVerified == null ? null : Math.round(e.intervalMsEwmaVerified) })),
   })).sort((x, z) => z.lastAt - x.lastAt);
   return { rows, since: startedAt };
+}
+
+/** 이 이름의 검증 표지를 내린다(개별 토큰 회수 — `central/verifiedEvidence.js`). 기록은 그대로 두고 미검증 근거로 돌린다. */
+export function forgetVerifiedPulls(agent) {
+  const want = capTrim(agent, 64).toLowerCase();   // 대소문자만 다른 칸도 함께(ingestStats.forgetVerifiedIngest 의 설명과 같다)
+  if (!want) return false;
+  let hit = false;
+  for (const [key, a] of byAgent) {
+    if (key.toLowerCase() !== want || a.agent === PULL_UNAUTH_KEY) continue;
+    a.verified = false; a.lastVerifiedOkAt = 0;
+    for (const e of a.byEndpoint.values()) { e.lastVerifiedOkAt = 0; e.lastVerifiedFailAt = 0; e.lastVerifiedFailStatus = 0; e.lastVerifiedAt = 0; e.intervalMsEwmaVerified = null; }
+    hit = true;
+  }
+  return hit;
 }
 
 export function resetPullStats() { byAgent.clear(); }

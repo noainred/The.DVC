@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123w.test.js — v3.123 점검(2026-12-22 '버그 수정') W2 묶음: 대상 · VM 폴더 · 원장 · 로그인 정보 종합 탭과 그 조회(`views.js` · `ledger.listLedger`).
+ * pwrotateHunt3123w.test.js — v3.141 점검(2026-12-22 '버그 수정') W2 묶음: 대상 · VM 폴더 · 원장 · 로그인 정보 종합 탭과 그 조회(`views.js` · `ledger.listLedger`).
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음. 화면 판정(`pwText.js`)은 서버가 준 줄로 그대로 돌려 대조한다.
  */
 import { test } from 'node:test';

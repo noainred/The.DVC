@@ -86,7 +86,10 @@ test('③ edgeOps — 시한으로 결과 모름이 된 작업에 같은 엣지�
 
 test('④ 소스 스윕 — 여섯 호출 지점이 onLate 를 준다', () => {
   const rd = (p) => fs.readFileSync(path.join(SRC, p), 'utf8');
-  assert.match(rd('routes/api/bareosBackup.js'), /'runJob', \{ job: job\.bareosJob, level \}, \{ onLate: lateRunJob\(job\.id/);
+  // v3.140: '지금 실행' 은 bareos/runNow.js 하나다(화면 · 연동 키 승인이 같이 쓴다) — 라우트에 사본이 다시 생기지 않는 것까지 본다
+  assert.match(rd('bareos/runNow.js'), /const late = lateRunJob\(job\.id[^\n]*\n[^\n]*'runJob', \{ job: job\.bareosJob, level: lv \}, \{ onLate: \(lr\) => \{ late\(lr\);/);
+  assert.match(rd('routes/api/bareosBackup.js'), /startBackupNow\(/);
+  assert.doesNotMatch(rd('routes/api/bareosBackup.js'), /'runJob'/);
   assert.match(rd('routes/api/bareosBackup.js'), /'restores', \{ items: sendItems \}, \{ signal: AbortSignal\.timeout\(RESTORES_DEADLINE_MS\), onLate: lateRestores\(/);
   assert.match(rd('bareos/groupRunner.js'), /onLate: lateRunJobs\(chunk\.map/);
   assert.match(rd('bareos/drRunner.js'), /onLate: lateRestores\(ready\.map/);

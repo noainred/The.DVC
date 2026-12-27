@@ -69,7 +69,7 @@ export function scanRequestText(q, now = Date.now()) {
   if (!q) return null;
   const done = q.state === 'done';
   return { tone: q.active ? 'blue' : done ? 'green' : 'amber',
-    text: `스캔 요청(${recvAgo(q.at, now)}) — ${done ? `끝남${num(q.found) != null ? ` · 발견 ${q.found}대` : ''}${num(q.authFailed) ? ` · 인증 실패 ${q.authFailed}대` : ''}` : q.text}` };
+    text: `스캔 요청(${recvAgo(q.at, now)}) — ${done ? `끝남${num(q.found) != null ? ` · 발견 ${q.found}대` : ''}${num(q.authFailed) ? ` · 인증 실패 ${q.authFailed}대` : ''}${num(q.ownFailed) ? `(그중 자기 비밀번호로 등록된 장비 ${q.ownFailed}대)` : ''}` : q.text}` };
 }
 /** 스캔 요청을 누를 수 없는 사유 — 누를 수 있으면 ''. */
 export function scanRequestBlock(row, enabled = true) {
@@ -99,7 +99,7 @@ const LAST_STATE_TEXT = { fail: ' · 실패', stopped: ' · 중지됨', auth: ' 
 export function lastScanText(last, now = Date.now()) {
   if (!last || num(last.at) == null) return '스캔 기록 없음';
   const f = num(last.found); const a = num(last.authFailed);
-  return `마지막 스캔 ${recvAgo(last.at, now)}${LAST_STATE_TEXT[last.state] || ''}${f != null ? ` · 발견 ${f}대` : ''}${a ? ` · 인증 실패 ${a}대` : ''}${num(last.authSkipped) ? ` · 인증 정지로 건너뜀 ${last.authSkipped}대` : ''}`;
+  return `마지막 스캔 ${recvAgo(last.at, now)}${LAST_STATE_TEXT[last.state] || ''}${f != null ? ` · 발견 ${f}대` : ''}${a ? ` · 인증 실패 ${a}대` : ''}${num(last.ownFailed) ? `(그중 자기 비밀번호로 등록된 장비 ${last.ownFailed}대)` : ''}${num(last.authSkipped) ? ` · 인증 정지로 건너뜀 ${last.authSkipped}대` : ''}${num(last.own) ? ` · 자기 비밀번호로 등록돼 로그인하지 않은 장비 ${last.own}대` : ''}`;
 }
 
 /** 엣지 스캔 주기 — 모르면 '—' · 0 은 끔. */
@@ -128,7 +128,7 @@ export function directCountText(c) {
 /** 한쪽에만 있는 서버 이름 — 미리 보기와 칸 설명에 쓴다. 없으면 ''. */
 export function oneSideNames(c) {
   const part = (label, n, l) => (n ? `${label}: ${(l || []).join(', ')}${n > (l || []).length ? ` 외 ${n - (l || []).length}대` : ''}` : '');
-  return c ? [part('중앙에만 있는 서버(전환하면 목록에서 빠집니다)', c.centralOnly, c.centralOnlyNames), part('엣지가 발견만 한 서버(전환하면 엣지가 수집할 때까지 값이 비어 있습니다)', c.foundOnly, c.foundOnlyNames), part('태그를 몰라 맞추지 못한 중앙 서버(전환하면 목록에서 빠집니다)', c.centralUnknown, c.centralUnknownNames), part('엣지에만 있는 서버', c.edgeOnly, c.edgeOnlyNames), part('중앙에 남는 서버(중앙이 계속 로그인합니다)', c.manual, c.manualNames)].filter(Boolean).join(' · ') : '';
+  return c ? [part('중앙에만 있는 서버(전환하면 목록에서 빠집니다)', c.centralOnly, c.centralOnlyNames), part('엣지가 발견만 한 서버(전환하면 엣지가 수집할 때까지 값이 비어 있습니다)', c.foundOnly, c.foundOnlyNames), part('태그를 몰라 맞추지 못한 중앙 서버(전환하면 목록에서 빠집니다)', c.centralUnknown, c.centralUnknownNames), part('난수로 바꾼 비밀번호로 엣지가 수집하는지 확인되지 않은 서버(전환하면 중앙의 서버별 비밀번호를 지웁니다 — 먼저 비밀번호 일괄 변경의 기록에서 값을 보고 법인 포탈에 넣으세요)', c.randOnly, c.randOnlyNames), part('엣지에만 있는 서버', c.edgeOnly, c.edgeOnlyNames), part('중앙에 남는 서버(중앙이 계속 로그인합니다)', c.manual, c.manualNames)].filter(Boolean).join(' · ') : '';
 }
 
 /** 전환 미리 보기 한 줄 — 대상 대역 · 넘겨줄 계정 수 · 지워질 비밀번호 수. */

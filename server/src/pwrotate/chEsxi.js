@@ -8,9 +8,9 @@
  *  · 계정 이름은 ESXi 로컬 사용자만(`root` 등). 값은 SOAP 본문(TLS)으로만 간다.
  *  · 시한(v3.94): `clientFor(vcenterId, signal)` 이 그 대상의 시한에 묶인 클라이언트를 준다 — 시한이 지나면 진행 중인 호출(계정 변경 포함)이 실제로 끊긴다.
  *    변경 요청을 보내기 **전에** 시한이 지났으면 보내지 않고 미변경(`notStarted`), 보낸 뒤 끊겼으면 '결과 모름' 이다(바뀌었을 수 있다).
- *  · **거절의 종류는 SOAP fault 로 가른다**(v3.123 — `soapClient` 의 `err.fault`). 거절이 분명한 것만 미변경이고 나머지는 '결과 모름' 이다. 예전에는 종류 이름을
+ *  · **거절의 종류는 SOAP fault 로 가른다**(v3.141 — `soapClient` 의 `err.fault`). 거절이 분명한 것만 미변경이고 나머지는 '결과 모름' 이다. 예전에는 종류 이름을
  *    문구에서 찾았는데(실제 문구에는 없다) 그래서 정책 거절도 '결과 모름' 이 되고, 확인하느라 호스트에 맞지 않는 값으로 로그인했다(그 계정의 잠금 횟수가 는다).
- *  · 점검이 이 vCenter 세션에 그 호스트의 로컬 계정을 관리할 권한이 있는지 읽는다(v3.123 — `probe().isAdmin` · 읽기만). 못 읽으면 null 이다(없다고 하지 않는다).
+ *  · 점검이 이 vCenter 세션에 그 호스트의 로컬 계정을 관리할 권한이 있는지 읽는다(v3.141 — `probe().isAdmin` · 읽기만). 못 읽으면 null 이다(없다고 하지 않는다).
  */
 import { neverSent } from '../util/notSent.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
@@ -120,7 +120,7 @@ export function createEsxiChannel({ clientFor, directLogin }) {
     kind: 'esxi', errorKinds: {}, tellsSecret: true, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
     // vCenter 를 거치지 않는다 — 회차를 만들 때의 호스트 주소로 바로 간다(그 vCenter 등록이 바뀌어도 같은 호스트다)
     /**
-     * sent — 새 값을 실은 로그인이 나갔는가(v3.123 — 검증을 되풀이해도 되는지를 부르는 쪽이 이것으로 정한다). 보내기 전에 끝난 것이 분명할 때만 false(모르면 나갔다고 본다).
+     * sent — 새 값을 실은 로그인이 나갔는가(v3.141 — 검증을 되풀이해도 되는지를 부르는 쪽이 이것으로 정한다). 보내기 전에 끝난 것이 분명할 때만 false(모르면 나갔다고 본다).
      *  비밀번호가 없는 앞 조회(서비스 정보)에서 끝났으면 보낸 것이 아니다 — hostd 재시작 중의 503 이 그 호스트를 주기 재검증에서 뺐다(재현). 그때 까닭을 모르면 '닿지 못함' 이다(값과 무관한 실패다).
      */
     async validate(t, account, password, { signal, onSecret } = {}) {

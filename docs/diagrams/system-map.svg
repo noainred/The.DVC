@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1355" height="912" viewBox="0 0 1355 912" role="img" aria-labelledby="t d" font-family="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR','Noto Sans CJK KR',sans-serif">
+<title id="t">시스템 구성도</title><desc id="d">한국의 운영자가 중앙 포탈에 접속하고, 각 법인의 엣지 포탈이 로컬 장비에 접속해 결과를 중앙으로 보낸다. 담당 엣지가 없는 장비는 중앙이 직접 접속한다. Bareos와 Veeam 백업은 법인 안에서 실행된다.</desc>
+<!-- scripts/arch-diagram.mjs 가 만든 파일 — 직접 고치지 말 것 -->
+<style>.g,.n rect,.n circle{stroke-width:1.2}.gl{font-size:15px;font-weight:600}
+.n rect,.n circle{filter:drop-shadow(0 2px 2px rgba(60,30,110,.2))}
+.n text{fill:#1d1630}.t{font-size:15.5px;font-weight:600}.s{font:12px ui-monospace,Menlo,Consolas,"Apple SD Gothic Neo","Malgun Gothic",monospace;opacity:.78}
+.e path{fill:none;stroke:#856ca6;stroke-width:1.8}.d path{stroke-dasharray:5 4}marker path{fill:#856ca6}
+.e text{font-size:13.5px;font-weight:500;fill:#1d1630;paint-order:stroke;stroke-width:12px;stroke-linejoin:round;text-anchor:middle}</style>
+<rect width="100%" height="100%" fill="#f0e7fd"/>
+<defs><marker id="m-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><linearGradient id="m-blue" x2="0" y2="1"><stop style="stop-color:#eef2ff"/><stop offset="1" style="stop-color:#cfd9f7"/></linearGradient><linearGradient id="m-peach" x2="0" y2="1"><stop style="stop-color:#fdf4ee"/><stop offset="1" style="stop-color:#efdbcc"/></linearGradient><linearGradient id="m-green" x2="0" y2="1"><stop style="stop-color:#edf6f2"/><stop offset="1" style="stop-color:#cfe2da"/></linearGradient><linearGradient id="m-sky" x2="0" y2="1"><stop style="stop-color:#ecf7fc"/><stop offset="1" style="stop-color:#cbe2ee"/></linearGradient><linearGradient id="m-pink" x2="0" y2="1"><stop style="stop-color:#fdeef3"/><stop offset="1" style="stop-color:#f2d2dd"/></linearGradient><linearGradient id="m-ext" x2="0" y2="1"><stop style="stop-color:#e3dcff"/><stop offset="1" style="stop-color:#cdc3f6"/></linearGradient></defs>
+<rect class="g" x="20" y="20" width="230" height="216" rx="16" style="fill:#d9e2fc;stroke:#9db0ea"/><text class="gl" x="36" y="46" style="fill:#3d56a8">접속</text>
+<rect class="g" x="430" y="20" width="480" height="310" rx="16" style="fill:#f6e7da;stroke:#d9b295"/><text class="gl" x="446" y="46" style="fill:#8f5a2c">중앙 포탈 서버 · Rocky Linux 9</text>
+<rect class="g" x="1085" y="20" width="250" height="460" rx="16" style="fill:#f8dae4;stroke:#dfa3b8"/><text class="gl" x="1101" y="46" style="fill:#98304f">연동 서비스</text>
+<rect class="g" x="36" y="516" width="1299" height="376" rx="16" style="fill:#d8e8e1;stroke:#9dc2b3"/>
+<rect class="g" x="28" y="508" width="1299" height="376" rx="16" style="fill:#d8e8e1;stroke:#9dc2b3"/>
+<rect class="g" x="20" y="500" width="1299" height="376" rx="16" style="fill:#d8e8e1;stroke:#9dc2b3"/><text class="gl" x="36" y="526" style="fill:#2c6b54">법인 한 곳 (대표 구성)</text>
+<g class="e" data-a="ext" data-b="cen"><path d="M225,91L401,91Q410,91 410,100L410,245Q410,254 419,254L450,254" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="br" data-b="cen"><path d="M225,185L379,185Q388,185 388,194L388,263Q388,272 397,272L450,272" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="br" data-b="hub"><path d="M135,214L135,330" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="db"><path d="M520,236L520,120" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="cfg"><path d="M670,236L670,120" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="sec"><path d="M820,236L820,120" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="ad"><path d="M890,272L931,272Q940,272 940,263L940,94Q940,85 949,85L1100,85" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="mail"><path d="M890,272L931,272Q940,272 940,263L940,164Q940,155 949,155L1100,155" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="llm"><path d="M890,272L931,272Q940,272 940,263L940,234Q940,225 949,225L1100,225" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="hap"><path d="M890,272L931,272Q940,272 940,281L940,286Q940,295 949,295L1100,295" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="nsx"><path d="M890,272L931,272Q940,272 940,281L940,356Q940,365 949,365L1100,365" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="gh"><path d="M890,272L931,272Q940,272 940,281L940,426Q940,435 949,435L1100,435" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="cen"><path d="M570,545L570,308" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="cen" data-b="edge"><path d="M770,308L770,545" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="ldb"><path d="M890,581L1050,581" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="vee"><path d="M670,617L670,659Q670,668 661,668L121,668Q112,668 112,677L112,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="vc"><path d="M670,617L670,659Q670,668 661,668L248,668Q239,668 239,677L239,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="bar"><path d="M670,617L670,659Q670,668 661,668L439,668Q430,668 430,677L430,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="idr"><path d="M670,617L670,659Q670,668 661,668L598,668Q589,668 589,677L589,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="sto"><path d="M670,617L670,659Q670,668 679,668L739,668Q748,668 748,677L748,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="san"><path d="M670,617L670,659Q670,668 679,668L898,668Q907,668 907,677L907,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="os"><path d="M670,617L670,659Q670,668 679,668L1057,668Q1066,668 1066,677L1066,745" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="edge" data-b="pdu"><path d="M670,617L670,659Q670,668 679,668L1216,668Q1225,668 1225,677L1225,745" marker-end="url(#m-m)"/></g>
+<g class="e d" data-a="cen" data-b="site"><path d="M450,290L339,290Q330,290 330,299L330,500" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="vee" data-b="vc"><path d="M112,803L112,834Q112,843 121,843L238,843Q247,843 247,834L247,803" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="bar" data-b="vc"><path d="M430,803L430,834Q430,843 421,843L304,843Q295,843 295,834L295,803" marker-end="url(#m-m)"/></g>
+<g class="e" data-a="ext" data-b="cen"><text x="322" y="96" style="stroke:#f0e7fd">API 키·4000</text></g>
+<g class="e" data-a="br" data-b="cen"><text x="315" y="190" style="stroke:#f0e7fd">HTTP(S)·WS 4000</text></g>
+<g class="e" data-a="br" data-b="hub"><text x="135" y="289" style="stroke:#f0e7fd">HTTP 8095</text></g>
+<g class="e" data-a="cen" data-b="db"><text x="520" y="187" style="stroke:#f6e7da">기록·조회</text></g>
+<g class="e" data-a="cen" data-b="cfg"><text x="670" y="187" style="stroke:#f6e7da">읽기·저장</text></g>
+<g class="e" data-a="cen" data-b="sec"><text x="820" y="187" style="stroke:#f6e7da">유닉스 소켓</text></g>
+<g class="e" data-a="cen" data-b="ad"><text x="1012" y="90" style="stroke:#f0e7fd">LDAP(S) 389·636</text></g>
+<g class="e" data-a="cen" data-b="mail"><text x="1012" y="160" style="stroke:#f0e7fd">SMTP·HTTPS</text></g>
+<g class="e" data-a="cen" data-b="llm"><text x="1012" y="230" style="stroke:#f0e7fd">HTTP 11434</text></g>
+<g class="e" data-a="cen" data-b="hap"><text x="1012" y="291" style="stroke:#f0e7fd">TCP 20000+</text><text x="1012" y="309" style="stroke:#f0e7fd">4822·SSH 22</text></g>
+<g class="e" data-a="cen" data-b="nsx"><text x="1012" y="370" style="stroke:#f0e7fd">HTTPS 443</text></g>
+<g class="e" data-a="cen" data-b="gh"><text x="1012" y="440" style="stroke:#f0e7fd">HTTPS 443</text></g>
+<g class="e" data-a="edge" data-b="cen"><text x="570" y="406" style="stroke:#f0e7fd">결과 push 4000</text><text x="570" y="424" style="stroke:#f0e7fd">설정·잡·번들 인출</text></g>
+<g class="e" data-a="cen" data-b="edge"><text x="770" y="406" style="stroke:#f0e7fd">60초 pull·명령·번들 4000</text><text x="770" y="424" style="stroke:#f0e7fd">설치 SSH 22</text></g>
+<g class="e" data-a="edge" data-b="ldb"><text x="968" y="586" style="stroke:#d8e8e1">기록·조회</text></g>
+<g class="e" data-a="edge" data-b="vee"><text x="112" y="713" style="stroke:#d8e8e1">REST 9419</text></g>
+<g class="e" data-a="edge" data-b="vc"><text x="239" y="713" style="stroke:#d8e8e1">SOAP·REST 443</text></g>
+<g class="e" data-a="edge" data-b="bar"><text x="430" y="713" style="stroke:#d8e8e1">9101·SSH 22</text></g>
+<g class="e" data-a="edge" data-b="idr"><text x="589" y="713" style="stroke:#d8e8e1">HTTPS 443</text></g>
+<g class="e" data-a="edge" data-b="sto"><text x="748" y="713" style="stroke:#d8e8e1">22·443·8080·8443</text></g>
+<g class="e" data-a="edge" data-b="san"><text x="907" y="713" style="stroke:#d8e8e1">SSH 22·HTTPS 443</text></g>
+<g class="e" data-a="edge" data-b="os"><text x="1066" y="713" style="stroke:#d8e8e1">SSH 22·WinRM 5986</text></g>
+<g class="e" data-a="edge" data-b="pdu"><text x="1225" y="713" style="stroke:#d8e8e1">SSH 22</text></g>
+<g class="e" data-a="cen" data-b="site"><text x="330" y="416" style="stroke:#f0e7fd">담당 엣지가 없으면</text><text x="330" y="434" style="stroke:#f0e7fd">중앙이 직접 접속</text></g>
+<g class="e" data-a="vee" data-b="vc"><text x="184" y="848" style="stroke:#d8e8e1">VM 백업</text></g>
+<g class="e" data-a="bar" data-b="vc"><text x="367" y="848" style="stroke:#d8e8e1">FD 443·902</text></g>
+<g class="n" data-id="ext"><rect x="45" y="62" width="180" height="58" rx="10" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="58" y="87">외부 포탈</text><text class="s" x="58" y="106">공개 API 이용</text></g>
+<g class="n" data-id="br"><rect x="45" y="156" width="180" height="58" rx="10" style="fill:url(#m-blue);stroke:#9db0ea"/><text class="t" x="58" y="181">운영자 브라우저</text><text class="s" x="58" y="200">한국에서 접속</text></g>
+<g class="n" data-id="hub"><rect x="45" y="330" width="180" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="58" y="355">서비스 허브</text><text class="s" x="58" y="374">pyportal (별도)</text></g>
+<g class="n" data-id="db"><rect x="450" y="62" width="140" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="463" y="87">시계열 · 이력</text><text class="s" x="463" y="106">SQLite</text></g>
+<g class="n" data-id="cfg"><rect x="600" y="62" width="140" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="613" y="87">설정 · 비밀값</text><text class="s" x="613" y="106">CONFIG_DIR</text></g>
+<g class="n" data-id="sec"><rect x="750" y="62" width="140" height="58" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="763" y="87">OS 보안 판정</text><text class="s" x="763" y="106">별도 서비스 (선택)</text></g>
+<g class="n" data-id="cen"><rect x="450" y="236" width="440" height="72" rx="10" style="fill:url(#m-peach);stroke:#d9b295"/><text class="t" x="463" y="268">중앙 포탈</text><text class="s" x="463" y="287">node server/src/index.js</text></g>
+<g class="n" data-id="ad"><rect x="1100" y="56" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="81">AD · LDAP</text><text class="s" x="1113" y="100">사용자 인증</text></g>
+<g class="n" data-id="mail"><rect x="1100" y="126" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="151">메일 · Slack · Webhook</text><text class="s" x="1113" y="170">알림 발송</text></g>
+<g class="n" data-id="llm"><rect x="1100" y="196" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="221">LLM (Ollama)</text><text class="s" x="1113" y="240">AI 검색·질의응답 (선택)</text></g>
+<g class="n" data-id="hap"><rect x="1100" y="266" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="291">HAProxy · guacd</text><text class="s" x="1113" y="310">SSH·RDP 원격 접속</text></g>
+<g class="n" data-id="nsx"><rect x="1100" y="336" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="361">NSX · Horizon</text><text class="s" x="1113" y="380">엣지 위임 없음</text></g>
+<g class="n" data-id="gh"><rect x="1100" y="406" width="220" height="58" rx="10" style="fill:url(#m-pink);stroke:#dfa3b8"/><text class="t" x="1113" y="431">GitHub Releases</text><text class="s" x="1113" y="450">업그레이드 번들</text></g>
+<g class="n" data-id="edge"><rect x="450" y="545" width="440" height="72" rx="10" style="fill:url(#m-sky);stroke:#94c1d8"/><text class="t" x="463" y="577">엣지 포탈</text><text class="s" x="463" y="596">중앙과 같은 코드, 역할만 다름</text></g>
+<g class="n" data-id="ldb"><rect x="1050" y="552" width="190" height="58" rx="10" style="fill:url(#m-sky);stroke:#94c1d8"/><text class="t" x="1063" y="577">로컬 DB · 설정</text><text class="s" x="1063" y="596">SQLite·JSON</text></g>
+<g class="n" data-id="vee"><rect x="40" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="53" y="770">Veeam B&amp;R</text><text class="s" x="53" y="789">백업 서버</text></g>
+<g class="n" data-id="vc"><rect x="199" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="212" y="770">vCenter · ESXi</text><text class="s" x="212" y="789">VM·호스트</text></g>
+<g class="n" data-id="bar"><rect x="358" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="371" y="770">Bareos 서버</text><text class="s" x="371" y="789">Director·FD·SD</text></g>
+<g class="n" data-id="idr"><rect x="517" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="530" y="770">iDRAC · OME</text><text class="s" x="530" y="789">전력·온도·부품</text></g>
+<g class="n" data-id="sto"><rect x="676" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="689" y="770">스토리지</text><text class="s" x="689" y="789">용량·성능</text></g>
+<g class="n" data-id="san"><rect x="835" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="848" y="770">SAN·CVP</text><text class="s" x="848" y="789">스위치 포트·장애</text></g>
+<g class="n" data-id="os"><rect x="994" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="1007" y="770">서버 OS</text><text class="s" x="1007" y="789">Linux·Windows</text></g>
+<g class="n" data-id="pdu"><rect x="1153" y="745" width="145" height="58" rx="10" style="fill:url(#m-ext);stroke:#a99be6"/><text class="t" x="1166" y="770">PDU</text><text class="s" x="1166" y="789">랙 전력·센서</text></g>
+</svg>

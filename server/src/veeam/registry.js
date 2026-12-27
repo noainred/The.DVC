@@ -82,6 +82,8 @@ export function accessFingerprint(d) {
   const key = `${String(d.host ?? '').trim().toLowerCase()}:${Number(d.port) || DEFAULT_PORT}:${String(d.username ?? '').trim().toLowerCase()}`;
   return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
+/** 이 사본의 접속처가 등록부의 지금 접속처인가 — 작업이 도는 동안 주소 · 계정을 고쳤으면 그 늦은 거부로 고친 서버를 멈추지 않는다(호출부가 정지를 적기 전에 본다). 등록부에 없는 원소는 견줄 것이 없다(참). */
+export function isCurrentAccess(d, get = getServerWithSecret) { const now = get(d?.id); return !now || accessFingerprint(now) === accessFingerprint(d); }
 /** 목록 — 비밀번호는 반환하지 않는다(hasPassword 만). */
 export function listServers() { return load().servers.map(redact); }
 /** 수집기 전용(비밀 포함). */

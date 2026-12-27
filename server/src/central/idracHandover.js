@@ -47,19 +47,21 @@ export function judgeFirstScan(entry, item, recvAt = null) {
   const l = item.last;
   // 시각이 아니라 **번호**로 견준다 — 엣지는 대역을 스캔하기 직전에 읽은 항목의 넘겨주기 번호를 결과에 남긴다. 시계 어긋남 · 저장 전에 시작한 주기 · 옛 계정으로 돈 스캔은 번호가 다르다.
   if (!l || !h.reqId || l.req !== h.reqId) return { ok: false, why: '엣지의 첫 스캔을 기다리는 중' };
-  const fails = (l.authFailed || 0) + (l.authSkipped || 0);
+  // 자기 비밀번호로 등록된 장비(일괄 변경이 난수로 바꾼 iDRAC 등)가 대역 비밀번호를 거부한 것은 넘겨준 계정의 잘못이 아니다. 빼지 않으면 난수 비밀번호를 쓰는 대역은 전환되지 않는다.
+  const fails = Math.max(0, (l.authFailed || 0) - (l.ownFailed || 0)) + (l.authSkipped || 0);
   if (l.state === 'auth' || fails > 0) return { ok: false, hold: true, why: `전환 보류 — 엣지 스캔 인증 실패 ${fails}대` };
   if (l.state === 'stopped') return { ok: false, hold: true, why: '전환 보류 — 엣지에서 스캔을 중지했습니다' };
   if (l.state !== 'ok') return { ok: false, hold: true, why: '전환 보류 — 엣지 스캔 실패' };
   if (l.found == null || l.authFailed == null) return { ok: false, hold: true, why: '전환 보류 — 엣지 스캔 결과 수를 모릅니다' };
   // 엣지가 그 망에 닿지 못하면 '0대' 로 끝난다 — 전환을 시작할 때 중앙이 0대로 알고 있던 대역(wasEmpty)이 아니면 성공으로 보지 않는다.
-  if (l.found === 0 && !h.wasEmpty) return { ok: false, hold: true, why: '전환 보류 — 엣지 스캔이 서버를 하나도 찾지 못했습니다(빈 대역이 맞으면 중앙 스캔도 0대로 끝난 뒤 전환을 취소하고 다시 시작하세요)' };
+  // 자기 비밀번호로 등록된 장비(주기 스캔이 일부러 로그인하지 않은 own · 대역 비밀번호를 거부한 ownFailed)가 있으면 빈 대역이 아니다 — 엣지가 자기 등록부로 수집하는 장비라 ‘찾지 못했다’ 고 말하면 거짓이고, 그 대역은 영영 전환되지 않는다.
+  if (l.found === 0 && !l.own && !l.ownFailed && !h.wasEmpty) return { ok: false, hold: true, why: '전환 보류 — 엣지 스캔이 서버를 하나도 찾지 못했습니다(빈 대역이 맞으면 중앙 스캔도 0대로 끝난 뒤 전환을 취소하고 다시 시작하세요)' };
   return { ok: true };
 }
 
 /** 중앙의 마지막 스캔이 '서버 없음' 을 온전히 확인했는가 — 인증 실패 · 계정 없음 · 중지 · 오류 · 대기로 0대인 것은 확인이 아니다. 전환을 시작할 때 한 번 본다(전환 중의 중앙 결과도 같은 엣지가 돌린 것이라 그 뒤의 값은 근거가 되지 않는다). */
 export function knownEmpty(r) {
-  return !!r && r.found === 0 && !r.error && !r.pending && !r.held && !r.stopped && !r.authFailed && !r.authSkipped && !r.noCreds;
+  return !!r && r.found === 0 && !r.error && !r.pending && !r.held && !r.stopped && !r.authFailed && !r.authSkipped && !r.noCreds && !r.ownPassword;
 }
 
 /** 화면에 실을 넘겨주기 상태(비밀 · 내부 번호 없음) 또는 null. */

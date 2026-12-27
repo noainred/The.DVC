@@ -119,7 +119,7 @@ function ipv6BlockReason(g, allowUla = false) {
  * 호스트(또는 IP) 문자열 1개에 대한 차단 사유. IP 리터럴이 아니면(=DNS 이름) null을 반환하고,
  * 이름의 실제 해석 검사는 ssrfBlockReasonResolved가 담당한다.
  * @param {{allowUla?:boolean}} [o] allowUla — 사내 IPv6(ULA fc00::/7)를 RFC1918 처럼 통과시킨다. **기본은 막는다** — 켜는 곳은 비밀번호 변경의 SSH 통로뿐이다
- *   (v3.123 반증 A-15: IPv6 만 쓰는 사내 서버 이름이 '이 포탈 자신 · 링크로컬' 로 거절됐다). 루프백 · 링크로컬 · IPv4-mapped 우회 판정은 켜도 그대로이고,
+ *   (v3.141 반증 A-15: IPv6 만 쓰는 사내 서버 이름이 '이 포탈 자신 · 링크로컬' 로 거절됐다). 루프백 · 링크로컬 · IPv4-mapped 우회 판정은 켜도 그대로이고,
  *   클라우드 메타데이터가 쓰는 ULA 셋(`META_ULA`)도 켜도 막는다.
  */
 export function ipBlockReason(hostOrIp, { allowUla = false } = {}) {

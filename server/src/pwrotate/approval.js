@@ -1,5 +1,5 @@
 /**
- * pwrotate/approval.js — 2인 승인의 규칙(v3.123): 언제 필요한가 · 요청에 무엇을 적는가 · 화면에 무엇을 보이는가. 값은 다루지 않는다.
+ * pwrotate/approval.js — 2인 승인의 규칙(v3.141): 언제 필요한가 · 요청에 무엇을 적는가 · 화면에 무엇을 보이는가. 값은 다루지 않는다.
  *
  *  · 실행(누가 요청 · 승인하고 언제 시작하는가)은 `runner.startWave` · `approveWave` 가 한다. 여기는 판정과 꼴뿐이다.
  *  · 대상 행의 `approved`: **1** = 다른 사람의 승인을 받은 시작으로 단계에 넣음 · **0** = 2인 승인이 꺼져 있던 시작 · **2** = 승인 없이 넣음. 보낸 적이 있는(`sent_at`) 2 가 '승인 없이 바꾼 서버' 다.
@@ -7,6 +7,7 @@
  */
 import crypto from 'node:crypto';
 import { LIMITS } from './settings.js';
+import { splitOn } from './policy.js';
 import { runChanging } from './inflight.js';
 
 export const APPROVAL_TTL_MS = 30 * 60_000;
@@ -14,10 +15,14 @@ const DAY = 86_400_000;
 const jparse = (s, d) => { try { return JSON.parse(s ?? 'null') ?? d; } catch { return d; } };
 const lc = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
-/** 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 · 방식)에 묶는다. 그 사이 대상이 달라지면 승인이 무효다. */
+/**
+ * 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 · 방식 · **공통 계정 나누기**)에 묶는다. 그 사이 하나라도 달라지면 승인이 무효다.
+ *   견주는 것은 **승인할 때 한 번**이다: 승인된 단계가 멈춘 뒤 이어 할 때는 다시 묻지 않는다(대상이 줄어 표지는 어차피 달라진다). 그때 나누기를 새로 켜면 승인자가 본 것과 달라지므로 승인 기록에 누가 · 언제 켰는지 남긴다(runner.js startWaveInner).
+ *   나누기는 켰을 때만 한 칸을 더한다 — 이 칸이 없던 판이 만들어 둔 승인 요청이 업그레이드만으로 무효가 되지 않게.
+ */
 export function approvalDigest(op, wave, keys) {
   const h = crypto.createHash('sha256');
-  h.update(JSON.stringify([op.id, op.campaign, wave, op.cfg.method, [...keys].sort()]));
+  h.update(JSON.stringify([op.id, op.campaign, wave, op.cfg.method, [...keys].sort(), ...(splitOn(op) ? ['split'] : [])]));
   return h.digest('hex').slice(0, 32);
 }
 /** 살펴봐야 하는 것들(`runner.ackNeed` 의 items)의 표지 — 화면이 '살펴봤다' 고 할 때 함께 보낸다. 없으면 빈 글자다. */
@@ -155,14 +160,14 @@ export function approvalWhyText(need) {
   return `승인 없이 바꾼 서버가 정한 비율을 넘습니다 — ${list}${rows.length > 3 ? ` · ${rows.length - 3}곳 더` : ''}. 같은 작전의 회차와 최근 ${LIMITS.unapprovedDays}일의 다른 작전을 합쳐 셉니다.`;
 }
 
-/** 승인 요청을 화면 꼴로(v3.123 C2) — 승인할 사람이 **무엇을** 승인하는지: 대수 · 법인별 · 확인 필요 · 까닭 · 시한 · 표지(digest). 앞 판이 적은 요청에 없는 칸은 null(0 으로 지어내지 않는다). */
+/** 승인 요청을 화면 꼴로(v3.141 C2) — 승인할 사람이 **무엇을** 승인하는지: 대수 · 법인별 · 요청한 범위(corps — 승인 상자가 그 범위 그대로의 다음 단계를 다시 읽는다) · 확인 필요 · 까닭 · 시한 · 표지(digest — 승인 · 취소가 함께 보낸다. 승인이 끝나면 싣지 않는다) · 승인 뒤 이어 하면서 나누기를 켠 사람과 시각(splitOn*). 앞 판이 적은 요청에 없는 칸은 null(0 으로 지어내지 않는다). */
 export function approvalOf(op) {
   const a = op.approvals;
   if (!a) return null;
   const count = (v) => (Number.isInteger(v) ? v : null);
   return {
-    wave: a.wave, count: count(a.count), byCorp: Array.isArray(a.byCorp) ? a.byCorp : [], attention: count(a.attention), ackAttention: a.ackAttention === true, why: a.why || '', whyText: approvalWhyText(a),
-    requestedBy: a.requestedBy || '', requestedAt: a.requestedAt ?? null, expiresAt: a.requestedAt + APPROVAL_TTL_MS, expired: !a.approvedBy && !approvalPending(a), digest: a.digest || '',
-    approvedBy: a.approvedBy || '', approvedAt: a.approvedAt ?? null,
+    wave: a.wave, count: count(a.count), corps: Array.isArray(a.corps) ? a.corps : [], byCorp: Array.isArray(a.byCorp) ? a.byCorp : [], attention: count(a.attention), ackAttention: a.ackAttention === true, why: a.why || '', whyText: approvalWhyText(a),
+    requestedBy: a.requestedBy || '', requestedAt: a.requestedAt ?? null, expiresAt: a.requestedAt + APPROVAL_TTL_MS, expired: !a.approvedBy && !approvalPending(a), ...(a.approvedBy ? {} : { digest: a.digest || '' }),
+    approvedBy: a.approvedBy || '', approvedAt: a.approvedAt ?? null, splitOnBy: a.splitOnBy || '', splitOnAt: a.splitOnAt ?? null,
   };
 }

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Hyper-V 수집 상태 6종</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+h1,h2,h3,p{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mu{color:#8b9bb4}
+.card{flex:1 1 380px;background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0;padding:16px 18px;display:flex;flex-direction:column;gap:9px}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.ok{background:rgba(34,197,94,.14);color:#86efac}.warn{background:rgba(245,158,11,.16);color:#fcd34d}.crit{background:rgba(239,68,68,.16);color:#fca5a5}.gray{background:rgba(139,155,180,.14);color:#aebbd0}
+.hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hd h2{font-size:14.5px;font-weight:700;flex:1 1 auto}
+.box{background:#0f1626;border:1px solid #1f2a40;border-radius:10px;padding:10px 12px;font-size:12.5px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+  <div>
+    <h1 style="font-size: 22px; font-weight: 800">Hyper-V 수집 상태</h1>
+    <p class="mu" style="font-size: 12.5px">Platform 목록의 상태 칸과 상세의 ‘수집 상태’ 탭에 나오는 여섯 가지입니다</p>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px">
+
+    <div class="card">
+      <div class="hd"><h2>로그인 실패 — 수집을 멈췄습니다</h2><span class="tag crit">인증 정지</span></div>
+      <p>HVC-USE 가 계정을 거부했습니다. 계정이 잠기지 않게 주기 수집을 멈췄고 자동으로 다시 시도하지 않습니다.</p>
+      <div class="box">마지막으로 읽은 값: 41분 전 · VM 41 — 목록과 합계에서는 <b>오래됨</b>으로 따로 셉니다</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px"><a class="btn" href="Register.dc.html">계정 고치기</a><button class="btn" type="button">한 번 다시 시도</button></div>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>호스트 일부를 읽지 못했습니다</h2><span class="tag warn">부분</span></div>
+      <p>HV-PL1 의 2대 중 hv-pl1-02 가 시한 안에 답하지 않았습니다.</p>
+      <div class="box">읽은 것: 호스트 1 · VM 9<br>CPU · 메모리 합계: <span class="mu">—</span> (일부만 더한 값은 보여 주지 않고 추이에도 쌓지 않습니다)</div>
+      <p class="mu" style="font-size: 12px">hv-pl1-02 의 VM 이 서비스 인벤토리에 고정돼 있으면 지우지 않고 ‘판정 보류’ 로 둡니다.</p>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>엣지에서 올라오지 않습니다</h2><span class="tag gray">오래됨</span></div>
+      <p>법인 엣지 KR1 이 Hyper-V 결과를 18분째 올리지 않았습니다.</p>
+      <div class="box">마지막 수신 18분 전 · 엣지 연결 자체는 정상<br>엣지 로그: <span class="mono">hyperv collect 0 hosts</span></div>
+      <p class="mu" style="font-size: 12px">엣지는 읽은 것이 0건이어도 상태를 올립니다. 아무것도 오지 않으면 수집기가 멈춘 것입니다.</p>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>읽기 명령을 쓸 수 없습니다</h2><span class="tag warn">권한 · 모듈</span></div>
+      <p>로그인은 됐지만 hv-kr1-03 에서 Get-VM 이 거부됐습니다.</p>
+      <div class="box">원인 후보: 계정이 Hyper-V Administrators 그룹에 없음 · Hyper-V PowerShell 모듈 없음</div>
+      <p class="mu" style="font-size: 12px">장비가 돌려준 오류 원문은 관리자 화면에만 보입니다.</p>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>호스트 키가 바뀌었습니다</h2><span class="tag crit">수집 보류</span></div>
+      <p>hv-kr1-01 의 SSH 호스트 키가 등록할 때 본 값과 다릅니다. 비밀번호를 보내지 않고 멈췄습니다.</p>
+      <div class="box mono" style="font-size: 11.5px; overflow-wrap: anywhere">기억한 값 SHA256:k3Wq…9fTz<br>지금 값 SHA256:Pm2x…a81C</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="btn" type="button">새 키로 바꿔 기억</button><span class="mu" style="font-size: 12px; align-self: center">호스트를 다시 설치했다면 정상입니다</span></div>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>엣지가 구버전입니다</h2><span class="tag gray">못 받음</span></div>
+      <p>법인 엣지 PL1 이 Hyper-V 수집을 모르는 버전입니다.</p>
+      <div class="box">등록은 저장됐고 엣지가 올라가면 수집을 시작합니다. 그때까지 이 Hyper-V 는 합계에 넣지 않습니다.</div>
+      <p class="mu" style="font-size: 12px">‘VM 0대’ 가 아니라 ‘아직 받지 못함’ 으로 표시합니다.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":600}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

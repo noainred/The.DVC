@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateIdModel3123.test.js — v3.123: 등록부를 아무렇게나 고치면서 회차를 돌려도 **원장의 값은 그 값이 확인된 서버에만 간다**(무작위 순서 · 불변식은 `_pwIdModel.js` 머리말).
+ * pwrotateIdModel3123.test.js — v3.141: 등록부를 아무렇게나 고치면서 회차를 돌려도 **원장의 값은 그 값이 확인된 서버에만 간다**(무작위 순서 · 불변식은 `_pwIdModel.js` 머리말).
  *   규칙 하나씩은 `pwrotateHunt3123t.test.js`. 씨앗이 정해져 있어 결과가 늘 같다. 어긋나면 그 씨앗과 앞선 걸음들을 보인다.
  */
 import { test, after } from 'node:test';

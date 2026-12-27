@@ -13,17 +13,18 @@ import crypto from 'node:crypto';
 import { pwDb, jparse, opError, opRowRaw } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
 import { fingerprint, attemptState, currentValue, peerValue, accountSpelling, elsewhereIn, doubtPairs, NOT_STALE, OPEN_HOLD_SQL } from './ledger.js';
-import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT, accountListIssue, ACCOUNT_HINT } from './policy.js';
+import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT, accountListIssue, ACCOUNT_HINT, splitOn } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
 import { TERMINAL, STATES, SETTLED_SKIP, summarize, accountKey, uniqAccounts } from './classify.js';
 import { loadSettings, readableSettings, guardSettings, LIMITS } from './settings.js';
 import { approvalOf, approvalPending, isExtraKey, isTyped } from './approval.js';
-import { loadTargets, filterTargets, normHost, sameExec, OS_KINDS } from './targets.js';
+import { loadTargets, filterTargets, movedVms, normHost, sameExec, OS_KINDS } from './targets.js';
 import { saveRecs, peersOf, relatedIn, relatedOf, nearOf, hintOf, kinAmong, kinOfAll, sharesName } from './records.js';
 import { sameAcct, SU_ROOT } from './holds.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { unsavedView, unsavedSummary, withNotes } from './unsaved.js';
+import { sameIpOf } from './storeEntry.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
 /**
@@ -53,7 +54,7 @@ export { opError };
  *  · 목록 칸(vcenterIds · kinds · keys): 배열이어야 하고, 항목은 전부 빈칸 아닌 글자 · 형식 · 상한 안이어야 한다(하나라도 떨어지면 400 — 일부만으로 만들지 않는다).
  *    빈 배열은 vcenterIds · kinds 에서는 '가리지 않음'(화면이 그렇게 보낸다), **keys 에서는 '고른 서버 없음' 이라 거절**한다.
  *  · kinds 는 OS 회차에서만(다른 종류의 회차에 값이 오면 거절) · ad 는 any · joined · unjoined · folder 는 { vcenterId, path } 글자.
- *  · **모르는 칸도 거절**한다(v3.123 H20 — 재현: 칸 이름을 한 글자 틀리면(`vcenterId` · `key`) 그 칸이 없는 것으로 읽혀 전 대상 회차가 됐다).
+ *  · **모르는 칸도 거절**한다(v3.141 H20 — 재현: 칸 이름을 한 글자 틀리면(`vcenterId` · `key`) 그 칸이 없는 것으로 읽혀 전 대상 회차가 됐다).
  */
 const KEY_RE = /^[A-Za-z]{1,8}:[^\s]{1,280}$/;
 const SCOPE_FIELDS = new Set(['vcenterIds', 'kinds', 'keys', 'ad', 'folder']);
@@ -87,13 +88,13 @@ function normalizeScope(input, kind) {
   return scope;
 }
 
-const BODY_FIELDS = new Set(['campaign', 'kind', 'title', 'scope', 'method', 'rule', 'singleScope', 'accounts', 'candidates', 'pilotCount', 'requestId', 'otp']);
+const BODY_FIELDS = new Set(['campaign', 'kind', 'title', 'scope', 'method', 'rule', 'singleScope', 'accounts', 'candidates', 'pilotCount', 'splitShared', 'requestId', 'otp']);
 const ACCOUNT_FIELDS = new Set(['linuxLogin', 'winLogin', 'root', 'loginSelf', 'extra', 'device']);
 /**
  * 회차 만들기 본문의 **형식 검사**(순수 — 대상 목록 · 설정 · 금고 · DB 를 읽지 않는다. v3.118). 틀리면 400 을 던지고, 맞으면 정리한 값을 돌려준다.
  *   판정은 이 함수 **하나**다: 라우트가 OTP 확인 앞에서 부르고(`PRE_OTP` — 형식이 틀린 요청에 1회용 OTP 를 쓰지 않게), `createOp` 도 첫 줄에서 같은 함수를 부른다
  *   (예전에는 같은 검사가 라우트와 createOp 에 두 벌 있었다 — 시험이 같은 입력으로 대조했지만 한쪽만 고치면 어긋났다). 값(후보)은 문구에 싣지 않는다.
- *   범위의 형식(`normalizeScope`)도 여기서 본다(v3.123 C11 — 예전에는 OTP 를 쓴 뒤에야 틀렸다고 했다). 상한을 넘은 값은 **자르거나 기본값으로 바꾸지 않고** 거절한다(C24 — 81자 이름이 80자로 잘려
+ *   범위의 형식(`normalizeScope`)도 여기서 본다(v3.141 C11 — 예전에는 OTP 를 쓴 뒤에야 틀렸다고 했다). 상한을 넘은 값은 **자르거나 기본값으로 바꾸지 않고** 거절한다(C24 — 81자 이름이 80자로 잘려
  *   다른 작전이 됐고, 시험 대수 0 이 5 가 됐다). 모르는 칸도 거절한다(반증 E-18 — `accounts.loginself:false` 한 글자 차이로 로그인 계정까지 바꾸는 회차가 됐다 · `otp` 는 라우트가 쓰는 칸이다).
  * @returns {{kind:string, campaign:string, title:string, method:string, rule:object|null, singleScope:string|null, accounts:object, candidates:string[], scope:object, pilotCount:number, requestId:string}}
  *   accounts = 본문의 계정 묶음(정리 전) · candidates = 빈 칸을 뺀 후보 · requestId = 같은 만들기를 다시 보낸 것인지 가리는 화면의 표지(없으면 '')
@@ -118,6 +119,9 @@ export function createOpFormat(input = {}) {
   if (!Number.isInteger(pilotCount) || pilotCount < 1 || pilotCount > LIMITS.pilotMax) throw opError(400, `시험 변경 대수는 1~${LIMITS.pilotMax} 사이의 정수여야 합니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
   const method = METHODS.includes(b.method) ? b.method : null;
   if (!method) throw opError(400, '새 비밀번호 방식을 고르지 않았습니다');
+  // 공통 계정으로 붙는 서버를 전용 비밀번호로 나눈다(splitShared.js) — 단일 비밀번호는 나누지 않는다(닫을 때 공통 계정의 값을 그대로 갱신한다). 말없이 무시하지 않는다
+  if (b.splitShared != null && typeof b.splitShared !== 'boolean') throw opError(400, '공통 계정 나누기(splitShared) 칸의 형식이 올바르지 않습니다', { code: 'bad-input' });
+  if (b.splitShared === true && method === 'single') throw opError(400, SPLIT_SINGLE_TEXT, { code: 'bad-input' });
   let rule = null;
   if (method === 'compose') { const n = normalizeRule(b.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
   if (method === 'single' && b.singleScope && !SINGLE_SCOPES.includes(b.singleScope)) throw opError(400, '단일 비밀번호의 범위(법인마다 · 종류마다 · 전부)를 고르지 않았습니다 — 회차를 만들지 않았습니다', { code: 'bad-input' });
@@ -126,7 +130,7 @@ export function createOpFormat(input = {}) {
   if ([a.root, a.loginSelf].some((v) => v != null && typeof v !== 'boolean')) throw opError(400, '바꿀 계정의 선택(root · 로그인에 쓴 계정)은 true/false 여야 합니다 — 회차를 만들지 않았습니다', { code: 'bad-input' });   // 'false' 라는 글자가 '바꾼다' 로 읽히지 않게
   // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
   if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
-  // 쓸 수 없는 이름 · 상한을 넘은 이름도 말없이 거르지 않는다(v3.123)
+  // 쓸 수 없는 이름 · 상한을 넘은 이름도 말없이 거르지 않는다(v3.141)
   if (kind === 'os') {
     for (const [k, label, ok, hint] of [['linuxLogin', 'Linux 로그인 계정', (x) => ACCOUNT_RE.test(x), ACCOUNT_HINT.linux], ['winLogin', 'Windows 로그인 계정', (x) => WIN_ACCOUNT_RE.test(x), ACCOUNT_HINT.windows], ['extra', '함께 바꿀 계정', (x) => ACCOUNT_RE.test(x) || WIN_ACCOUNT_RE.test(x), ACCOUNT_HINT.extra]]) {
       const bad = accountListIssue(a[k], { label, ok, max: LIMITS.accounts, hint });
@@ -147,32 +151,40 @@ export function createOpFormat(input = {}) {
     if (/[\r\n\0]/.test(c)) throw opError(400, `기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
     candidates.push(c);
   }
-  return { kind, campaign, title, method, rule, singleScope: method === 'single' ? b.singleScope || 'corp' : null, accounts: a, candidates, scope: normalizeScope(b.scope, kind), pilotCount, requestId };
+  return { kind, campaign, title, method, rule, singleScope: method === 'single' ? b.singleScope || 'corp' : null, accounts: a, candidates, scope: normalizeScope(b.scope, kind), pilotCount, requestId, splitShared: b.splitShared === true };
 }
+export const SPLIT_SINGLE_TEXT = '단일 비밀번호 회차는 공통 계정을 나누지 않습니다 — 모든 서버가 같은 새 값이면 회차를 닫을 때 공통 계정의 값이 갱신됩니다';
 
+/** 겹쳐서 뺀 줄의 설명 — 먼저 등록된 서버와, 그쪽에서 바꾸는지(아니면 왜 함께 뺐는지). */
+function dupText(r) {
+  const who = s(r.dupName, 80) || r.dupOf;
+  if (r.dupStuck) return `${r.dupClash ? '같은 주소로' : '같은 장비로'} 등록된 ‘${who}’ 의 실행 위치를 정하지 못해 함께 뺐습니다 — 담당 엣지를 확인하세요`;
+  if (r.dupClash) return `같은 주소로 등록된 iDRAC 이 있습니다(${who}) — 서비스 태그나 법인이 서로 다르거나 적혀 있지 않아 같은 장비인지 알 수 없습니다. 등록을 확인하세요`;
+  return `같은 서버가 먼저 등록돼 있습니다(${who}) — 그 서버 쪽에서 바꿉니다`;
+}
 /**
  * 회차 만들기. 대상 목록을 지금의 인벤토리로 굳히고(이후 인벤토리가 바뀌어도 이 회차의 대상은 그대로), 후보 값을 봉인해 둔다.
- * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra, device}, candidates:[string], pilotCount, requestId }
- * @returns {Promise<{id:string, targets:number, usable:number, excluded:Record<string,number>, skipped:number, missingKeys:number, folderUnknown:number, candidates:number, reused?:boolean}>}
+ * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra, device}, candidates:[string], pilotCount, splitShared, requestId }
+ * @returns {Promise<{id:string, targets:number, usable:number, excluded:Record<string,number>, skipped:number, missingKeys:number, folderUnknown:number, candidates:number, splits:boolean, reused?:boolean}>}
  *   usable = 바꿀 수 있는 서버(제외 · 건너뜀이 아닌 것) · excluded = 제외 사유(코드)별 수 · missingKeys = 고른 서버 가운데 지금 목록에 없어 넣지 못한 수 ·
- *   folderUnknown = 폴더로 좁힌 회차에서 그 vCenter 의 VM 가운데 **폴더 위치를 몰라** 넣지 못한 수(나머지 조건은 맞는다 — v3.123 반증 D-10: 말없이 빠졌다) ·
- *   reused = 같은 사람이 같은 `requestId` 로 이미 만든 회차를 돌려준 것(응답을 받지 못해 다시 누름 — v3.123 F-23: 같은 서버를 잡은 회차가 둘 생겼다). 화면은 본문이 한 글자라도 달라지면 새 표지를 만든다.
+ *   folderUnknown = 폴더로 좁힌 회차에서 그 vCenter 의 VM 가운데 **폴더 위치를 몰라** 넣지 못한 수(나머지 조건은 맞는다 — v3.141 반증 D-10: 말없이 빠졌다) ·
+ *   reused = 같은 사람이 같은 `requestId` 로 이미 만든 회차를 돌려준 것(응답을 받지 못해 다시 누름 — v3.141 F-23: 같은 서버를 잡은 회차가 둘 생겼다). 화면은 본문이 한 글자라도 달라지면 새 표지를 만든다.
  *     그 회차가 이미 닫혔거나 내용이 다르면 돌려주지 않고 거절한다(반증 C-16 재현: '만들었습니다' 라고 답하고 새로 넣은 후보 · 범위는 버렸다).
  */
 export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   // 형식(글자 칸 · 종류 · 작전 이름 · 방식 · 규칙 · 디렉터리 계정 꼴 · 후보 · 범위 · 시험 대수)은 `createOpFormat` 하나 — 라우트의 OTP 앞 검사와 같은 함수다
-  const { kind, campaign, title, method, rule, singleScope, accounts: a, candidates: rawCands, scope, pilotCount: wantPilot, requestId } = createOpFormat(input);
+  const { kind, campaign, title, method, rule, singleScope, accounts: a, candidates: rawCands, scope, pilotCount: wantPilot, requestId, splitShared } = createOpFormat(input);
   const db = await pwDb(); const maker = s(by, 64);
-  const reqFp = requestId ? await fingerprint(JSON.stringify([kind, campaign, title, method, rule, singleScope, a, rawCands, scope, wantPilot])) : '';   // 후보가 든 글이라 지문만 남긴다(응답에도 싣지 않는다)
+  const reqFp = requestId ? await fingerprint(JSON.stringify([kind, campaign, title, method, rule, singleScope, a, rawCands, scope, wantPilot, splitShared])) : '';   // 후보가 든 글이라 지문만 남긴다(응답에도 싣지 않는다)
   const madeBefore = () => {
     const had = requestId ? db.get('SELECT id, status, cfg FROM ops WHERE req = ? AND created_by = ?', requestId, maker) : null; if (!had) return null;
     const cfg = jparse(had.cfg, {}); const over = ['done', 'cancelled'].includes(had.status);
     if (over || (cfg.reqFp && cfg.reqFp !== reqFp)) throw opError(409, `${over ? '앞서 이 요청으로 만든 회차가 이미 닫혔거나 취소됐습니다' : '앞서 이 요청으로 만든 회차와 내용이 다릅니다'} — 회차를 만들지 않았습니다. 다시 만들기를 누르세요`, { code: 'request-used' });
-    return { id: had.id, ...cfg.made, reused: true };
+    return { id: had.id, ...cfg.made, splits: splitOn({ kind, cfg }), reused: true };
   };
   { const had = madeBefore(); if (had) return had; }
 
-  const settings = readableSettings();   // 못 읽는 동안에는 만들지 않는다 — 기본값에는 허용 시간 창이 없다(v3.123 B13)
+  const settings = readableSettings();   // 못 읽는 동안에는 만들지 않는다 — 기본값에는 허용 시간 창이 없다(v3.141 B13)
   const list = (v, re, d, family = '') => { const r = Array.isArray(v) ? uniqAccounts(family, v.map((x) => s(x, 40)).filter((x) => re.test(x))).slice(0, LIMITS.accounts) : []; return r.length ? r : uniqAccounts(family, d); };
   const device = s(a.device, 40);
   const accounts = {
@@ -183,7 +195,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   };
 
   const loaded = _targets || await loadTargets(kind);
-  // 없는 법인은 거절한다 — 고른 법인 가운데 하나를 말없이 빼고 만들지 않는다(v3.123 H20)
+  // 없는 법인은 거절한다 — 고른 법인 가운데 하나를 말없이 빼고 만들지 않는다(v3.141 H20)
   const corps = new Set(loaded.rows.map((r) => r.corp)); for (const v of loaded.vcenters || []) corps.add(String(v.id));
   if ([...scope.vcenterIds, ...(scope.folder ? [scope.folder.vcenterId] : [])].some((id) => !corps.has(id))) throw opError(400, '고른 법인(vCenter)이 지금 목록에 없습니다 — 회차를 만들지 않았습니다(화면을 다시 읽고 고르세요)', { code: 'bad-scope' });
   const rows = filterTargets(loaded.rows, scope);
@@ -197,18 +209,18 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   // 봉인은 트랜잭션 밖에서 먼저(실패하면 아무것도 쓰지 않는다)
   const cands = [];
   for (const v of rawCands) { const fp = await fingerprint(v); if (!cands.some((c) => c.fp === fp)) cands.push({ fp, sealed: sealAlways(v) }); }
-  // 줄의 재료도 트랜잭션 밖에서 양보하며 만든다(v3.123 — 1만 대에서 145ms 를 한 덩어리로 막았다)
+  // 줄의 재료도 트랜잭션 밖에서 양보하며 만든다(v3.141 — 1만 대에서 145ms 를 한 덩어리로 막았다)
   const pause = createYielder(); const refs = []; const sameOf = sameAddressCorps(loaded.rows);
   for (const r of rows) {
     const { same, own } = sameOf(r);
-    // reg · vcUuid · vcAddr · vmUuid · agent = 그때의 등록 번호와 접속처(v3.123 — 실행 직전의 담당 찾기 `targets.execNow` · 접속한 vCenter 의 대조 · 저장 계정 갱신이 쓴다. `agent` 칸이 있으면 v3.123 부터의 회차다)
-    refs.push(JSON.stringify({ ...(same.length ? { same } : {}), ...(own ? { own: 1 } : {}), reg: r.reg || r.key, vcUuid: r.seat?.vcUuid || '', vcAddr: r.seat?.vcAddr || '', vmUuid: r.seat?.vmUuid || '', agent: r.agent || '', ...(r.duty === true ? { duty: 1 } : {}), host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', twin: r.twin ? { ...twinView(r.twin), hostName: s(r.twin.hostName, 200) } : null }));   // twin — 같은 서버의 다른 통로(v3.118 · 칸은 항상 있다: 짝이 없으면 null — 실행기가 '칸 없음 = 옛 회차' 로 가른다)
+    // reg · vcUuid · vcAddr · vmUuid · agent = 그때의 등록 번호와 접속처(v3.141 — 실행 직전의 담당 찾기 `targets.execNow` · 접속한 vCenter 의 대조 · 저장 계정 갱신이 쓴다. `agent` 칸이 있으면 v3.141 부터의 회차다)
+    refs.push(JSON.stringify({ ...(same.length ? { same } : {}), ...(own ? { own: 1 } : {}), reg: r.reg || r.key, vcUuid: r.seat?.vcUuid || '', vcAddr: r.seat?.vcAddr || '', vmUuid: r.seat?.vmUuid || '', agent: r.agent || '', host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, ...(r.sshPort ? { sshPort: r.sshPort } : {}), ...(r.key.startsWith('vm:') && r.sameIp !== '?' ? { sameIp: r.sameIp || '' } : {}), hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', twin: r.twin ? { ...twinView(r.twin), hostName: s(r.twin.hostName, 200) } : null }));   // twin — 같은 서버의 다른 통로(v3.118 · 칸은 항상 있다: 짝이 없으면 null — 실행기가 '칸 없음 = 옛 회차' 로 가른다)
     await pause();
   }
 
   const id = `op-${crypto.randomBytes(8).toString('hex')}`;
   const ts = now();
-  // 범위로 거르기 **전** 이 종류의 법인별 대상 수(v3.123) — 승인 없이 바꿀 수 있는 수의 분모(`approvalNeed`). 회차를 잘게 나눠도 분모가 회차마다 작아지지 않게 회차에 적어 둔다.
+  // 범위로 거르기 **전** 이 종류의 법인별 대상 수(v3.141) — 승인 없이 바꿀 수 있는 수의 분모(`approvalNeed`). 회차를 잘게 나눠도 분모가 회차마다 작아지지 않게 회차에 적어 둔다.
   //   vCenter 에서 온 줄만 센다 — 사람이 등록한 줄(서버 등록부 · 추가 대상 · iDRAC)까지 세면 없는 서버를 등록해 승인 없이 바꿀 수 있는 대수를 늘릴 수 있다(재현: 반증 C-4 · 2차 YC-5)
   //   등록한 줄은 **로그인되는 것만** 따로 센다 — 여기서는 이 회차에 넣지 않은 줄의 번호만 법인마다 적어 두고(`ops.typed`), 그 가운데 점검에서 로그인된 것은 물을 때 센다(`approval.typedTotals`)
   //   법인 이름은 사람이 적은 글자일 수 있어 Map 에 센다(3차 반증 ZC-6 재현: 이름이 `constructor` 인 줄 하나로 상한이 '수가 아님' 이 되어 승인을 한 번도 묻지 않았다)
@@ -230,22 +242,22 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     const made = { targets: rows.length, usable: 0, excluded: {}, skipped: 0, missingKeys, folderUnknown, candidates: cands.length };
     const marks = rows.map((r) => {
       let state = 'pending'; let reason = ''; let detail = null;
-      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; if (r.dupOf) detail = s(`같은 서버가 먼저 등록돼 있습니다(${s(r.dupName, 80) || r.dupOf}) — 그 서버 쪽에서 바꿉니다`, 300); }
+      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; if (r.dupOf) detail = s(dupText(r), 300); }
       else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
-      else if (held.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; detail = `열린 회차 ‘${held.get(r.key)}’ 에 들어 있습니다 — 그 회차를 닫은 뒤 새 회차를 만드세요`; }   // 어느 회차인지 적는다(v3.123 B9 — 예전에는 ‘다른 회차가 잡고 있음’ 뿐이라 어디를 닫아야 하는지 알 수 없었다)
+      else if (held.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; detail = `열린 회차 ‘${held.get(r.key)}’ 에 들어 있습니다 — 그 회차를 닫은 뒤 새 회차를 만드세요`; }   // 어느 회차인지 적는다(v3.141 B9 — 예전에는 ‘다른 회차가 잡고 있음’ 뿐이라 어디를 닫아야 하는지 알 수 없었다)
       else if (kin.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; detail = `열린 회차 ‘${kin.get(r.key)}’ 에 같은 서버일 수 있는 줄이 들어 있습니다(다른 번호나 앞 주소로 등록됨) — 그 회차를 닫은 뒤 새 회차를 만드세요`; }
       else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family)) state = 'skipped';   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
       if (state === 'pending') made.usable += 1; else if (state === 'skipped') made.skipped += 1; else made.excluded[reason] = (made.excluded[reason] || 0) + 1;
       return [state, reason, detail];
     });
-    const cfg = { scope, method, rule, singleScope, accounts, pilotCount, corpTotals, settings, made, ...(reqFp ? { reqFp } : {}), secretFp: null, plannedAt: null, reverifyAt: null, reverifiedAt: null };
+    const cfg = { scope, method, rule, singleScope, accounts, pilotCount, splitShared, corpTotals, settings, made, ...(loaded.edges ? { edges: loaded.edges } : {}), ...(reqFp ? { reqFp } : {}), secretFp: null, plannedAt: null, reverifyAt: null, reverifiedAt: null };
     db.run('INSERT INTO ops (id, campaign, kind, scope, title, status, phase, wave, cfg, created_by, created_at, updated_at, req, typed, filled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)',
       id, campaign, kind, scope.folder ? 'folder' : 'fleet', title, 'idle', 'created', -1, JSON.stringify(cfg), maker, ts, ts, requestId || null, typed);
     cands.forEach((c, i) => db.run('INSERT INTO op_cands (op_id, idx, account, fp, sealed) VALUES (?,?,?,?,?)', id, i, null, c.fp, c.sealed));
     rows.forEach((r, i) => db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       id, r.key, i, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), refs[i], r.ad || 'unknown', ...marks[i]));
-    return { id, ...made };
+    return { id, ...made, splits: splitOn({ kind, cfg }) };   // splits — 실제로 나누는 회차인가(감사 문구가 읽는다)
   });
 }
 
@@ -300,14 +312,14 @@ function sameAddressCorps(rows) {
  */
 export function campaignDone({ family, accounts: acc = {}, verified = new Set(), others = [], survey = null }) {
   if (!verified.size) return false;
-  const k = (a) => accountKey(family, a);   // Windows 는 이름의 대소문자를 가리지 않는다(v3.123)
+  const k = (a) => accountKey(family, a);   // Windows 는 이름의 대소문자를 가리지 않는다(v3.141)
   const settled = new Set((survey?.skipped || []).filter((x) => x && typeof x.account === 'string' && SETTLED_SKIP.has(x.why)).map((x) => k(x.account)));
   const ok = new Set([...verified].map(k));
   const done = (a) => ok.has(k(a)) || settled.has(k(a));
   const login = typeof survey?.account === 'string' ? survey.account : '';
   if (family === 'linux' || family === 'windows') {
     const need = new Set(); const extra = Array.isArray(acc.extra) ? acc.extra : [];
-    const loginSelf = acc.loginSelf !== false;   // Windows 도 끈 선택을 따른다(v3.123)
+    const loginSelf = acc.loginSelf !== false;   // Windows 도 끈 선택을 따른다(v3.141)
     if (family === 'linux' && acc.root !== false) need.add('root');
     for (const a of extra) need.add(a);
     if (loginSelf) { if (!login) return false; need.add(login); }
@@ -349,7 +361,7 @@ export async function opRow(id) {
   return { ...op, cfg: { ...op.cfg, settings: guardSettings(op.cfg.settings, loadSettings()) }, baseSettings: op.cfg.settings };
 }
 
-/* ── 새 값은 (서버, 계정) 단위(v3.123) ─────────────────────────────────── */
+/* ── 새 값은 (서버, 계정) 단위(v3.141) ─────────────────────────────────── */
 
 /** 대상 행의 계정 목록(글자 또는 변경을 거친 {account, state} 꼴) → 이름만. */
 export const accountNames = (text) => { const v = jparse(text, []); return (Array.isArray(v) ? v : []).map((a) => (a && typeof a === 'object' ? a.account : a)).filter((a) => typeof a === 'string' && a); };
@@ -359,7 +371,7 @@ const NAMES = 'group_concat(account, char(10))';   // 원장의 계정들을 글
 export const PLANNED = `(SELECT ${NAMES} FROM ledger WHERE plan_op = op_targets.op_id AND ledger.key = op_targets.key AND plan IS NOT NULL) AS planned`;
 /**
  * 이 회차의 서버마다 **새 값이 어디까지 준비됐나**를 읽는 함수를 만든다 — 'ready'(바꿀 계정의 새 값이 전부 있다) · 'plan'(빠진 계정이 있다 — missing) · 'done'(바꿀 계정이 전부 이 작전에서 검증됐다).
- *   v3.123(재현 `pwrotateHunt3123j`): 예전에는 서버에 예정 값이 **하나라도** 있으면 '이미 만들었다' 고 보았다 — 점검을 다시 해 로그인 계정이 달라진 서버 · 정책이 값 하나를 거절한 서버에
+ *   v3.141(재현 `pwrotateHunt3123j`): 예전에는 서버에 예정 값이 **하나라도** 있으면 '이미 만들었다' 고 보았다 — 점검을 다시 해 로그인 계정이 달라진 서버 · 정책이 값 하나를 거절한 서버에
  *   빠진 값을 만들 길이 없고, 단계에 넣어도 '변경 예정 값을 읽지 못함' 만 되풀이했다. `makePlan`(만들 값) · `previewWave`(넣을 서버) · `opView.waiting`(화면의 할 일)이 이 판정 하나를 쓴다.
  *   서버가 많으므로(2만 대) 예정 값이 있는 계정은 대상 줄과 함께 읽고(`PLANNED`), 이 작전에서 검증된 계정은 빠진 계정이 있을 때만 한 번 읽는다. 있는 계정은 글자 하나로 모아 — 바꿀 계정과 있는 계정이 같은 서버들은 판정도 한 번만 한다.
  * @returns {(t:{key:string, kind:string, accounts:string, planned?:string|null}) => {state:'ready'|'plan'|'done', missing:string[]}} planned = `PLANNED` 칸(읽지 않은 줄이면 그 서버만 따로 묻는다) · 답은 여러 서버가 함께 쓴다 — 고치지 말 것
@@ -415,9 +427,9 @@ function countTargets(db, op) {
 /** 회차를 부르는 이름(메모용) — 제목이 없으면 작전 이름. */
 const opName = (r) => s(r?.title, 60) || s(r?.campaign, 60) || '이름 모름';
 /**
- * **열린 회차가 잡고 있는** 서버 → 그 회차의 이름. 한 서버는 열린 회차 하나에만 들어간다 — 회차 만들기와 '다시 대기로'(`runner.retryTargets`)가 이 판정 하나를 쓴다(v3.123 — 재현 s2 · s11:
+ * **열린 회차가 잡고 있는** 서버 → 그 회차의 이름. 한 서버는 열린 회차 하나에만 들어간다 — 회차 만들기와 '다시 대기로'(`runner.retryTargets`)가 이 판정 하나를 쓴다(v3.141 — 재현 s2 · s11:
  *   변경 단계에서 제외돼 놓아준 서버를 다른 회차가 가져간 뒤, 앞 회차가 '다시 대기로' 로 되찾아 두 회차가 같은 서버를 잡았다).
- * 두 걸음이다(v3.123 재현 — 2만 대가 잡혀 있으면 만들기 트랜잭션이 0.8초를 한 덩어리로 막았다): ① 여기서, 트랜잭션 **밖에서** 고른 번호마다 그 서버일 수 있는 다른 기록을 찾아 둔다(나눠 읽으며 양보)
+ * 두 걸음이다(v3.141 재현 — 2만 대가 잡혀 있으면 만들기 트랜잭션이 0.8초를 한 덩어리로 막았다): ① 여기서, 트랜잭션 **밖에서** 고른 번호마다 그 서버일 수 있는 다른 기록을 찾아 둔다(나눠 읽으며 양보)
  *   ② 돌려준 함수를 **트랜잭션 안에서** 부르면 지금 잡힌 번호를 한 문장으로 다시 읽어 견준다. 그 사이에 새로 잡힌 번호만 그 자리에서 더 찾는다(나란히 만든 회차).
  * @param {string[]} keys 넣거나 되돌리려는 기록 번호
  * @returns {Promise<() => {held:Map<string,string>, kin:Map<string,string>}>} held = 잡힌 기록 번호 · kin = 고른 번호 가운데, 잡힌 서버일 수 있는 다른 번호(`records.kinIn` — 번호 · 주소 · 포트가 바뀐 등록)
@@ -461,7 +473,7 @@ export const isHeldMemo = (text) => String(text ?? '').startsWith(HELD_HEAD);
 export const ESXI_ROLE_MEMO = 'vCenter 계정에 이 호스트의 로컬 계정을 바꿀 권한(Host.Local.ManageUserGroups)이 없는 것으로 읽혔습니다 — 변경이 거절될 수 있습니다. vCenter 역할을 확인하세요';
 /** 사전 점검이 적는 메모인가 — 다음 점검이 사정이 풀렸으면 거둔다. */
 export const isPreMemo = (text) => isHeldMemo(text) || text === ESXI_ROLE_MEMO;
-/** 회차가 어디까지 왔나 — 적어 둔 칸이 아니라 **남은 사실**에서 읽는다(v3.123 — 재현: 새 값을 다 적은 뒤 회차 칸 한 줄을 못 쓰면, 값은 '이미 만들었다' · 시작은 '새 값을 먼저 만드세요' 로 둘 다 막혔다). */
+/** 회차가 어디까지 왔나 — 적어 둔 칸이 아니라 **남은 사실**에서 읽는다(v3.141 — 재현: 새 값을 다 적은 뒤 회차 칸 한 줄을 못 쓰면, 값은 '이미 만들었다' · 시작은 '새 값을 먼저 만드세요' 로 둘 다 막혔다). */
 export function phaseOf(db, op) {
   if (op.wave >= 0) return 'wave';
   if (db.get('SELECT 1 AS x FROM ledger WHERE plan_op = ? AND plan IS NOT NULL LIMIT 1', op.id)) return 'planned';
@@ -509,7 +521,7 @@ const UNSAVED_UNKNOWN = Object.freeze({ left: null, text: '바뀐 비밀번호�
 
 const TARGETS_PER_READ = 1000;
 /**
- * 회차의 대상 행 전부 — 번호 차례로 나눠 읽으며 양보하고, 다 읽은 뒤 회차의 차례(seq)로 놓는다(v3.123 반증 E-13 재현: 2만 대에서 한 덩어리로 약 0.3초를 막았다).
+ * 회차의 대상 행 전부 — 번호 차례로 나눠 읽으며 양보하고, 다 읽은 뒤 회차의 차례(seq)로 놓는다(v3.141 반증 E-13 재현: 2만 대에서 한 덩어리로 약 0.3초를 막았다).
  * 바뀐 비밀번호를 포탈에 저장하지 못한 서버는 메모 앞에 그 사실을 붙인다(unsaved.js — 적어 두지 않고 볼 때마다 견준다).
  */
 export async function listOpTargets(id, { limit = MAX_TARGETS } = {}) {
@@ -531,11 +543,12 @@ export async function opView(id) {
   const shown = (list) => summarize(list.map((r) => ({ n: r.n, state: effState(r) })));
   const waves = op.cfg.settings?.waves || [100];
   const stage = stageView(rows, waves);
-  const { settings, corpTotals: _totals, made: _made, reqFp: _reqFp, scope: { keys = [], ...scopeRest } = {}, ...cfgRest } = op.cfg;   // 고른 서버 목록은 수만 — 도는 동안 몇 초마다 읽는 응답이다(2만 대면 약 1MB)
+  const { settings, corpTotals: _totals, made: _made, reqFp: _reqFp, edges: _edges, scope: { keys = [], ...scopeRest } = {}, ...cfgRest } = op.cfg;   // 고른 서버 목록은 수만 — 도는 동안 몇 초마다 읽는 응답이다(2만 대면 약 1MB)
   const view = {   // 여기까지 한 시점의 모습이다 — 저장 계정을 견주는 일(오래 걸릴 수 있다)은 그 뒤에 한다
     id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: phaseOf(db, op), wave: op.wave, note: op.note || '', waiting,
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
     cfg: { ...cfgRest, scope: { ...scopeRest, keyCount: keys.length }, secretFp: undefined, singleFps: undefined, singleVals: undefined, hasSecretFp: !!op.cfg.secretFp && madeValues(db, op.id) },
+    splits: splitOn(op),   // 이 회차가 공통 계정 서버를 나누는가 — 화면은 이 값만 읽는다(cfg.splitShared 는 ‘켜 두었는가’ 일 뿐이다)
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, windows: settings?.windows || [], revert: settings?.revert !== false },
     waveCount: waves.length + 1, lastWave: waves.length,
     candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,
@@ -594,7 +607,7 @@ function lastWaveOf(cfgText) {
 
 export async function listOps({ limit = 200 } = {}) {
   const db = await pwDb();
-  // 최근 것만 보이되 **열린 회차**와 **확정되지 않은 값이 남은 회차**는 아무리 오래돼도 빼지 않는다(v3.123 B9 — 재현: 200개를 넘기면 서버를 잡고 있는 회차가 목록에서 사라져 닫을 길이 없었다)
+  // 최근 것만 보이되 **열린 회차**와 **확정되지 않은 값이 남은 회차**는 아무리 오래돼도 빼지 않는다(v3.141 B9 — 재현: 200개를 넘기면 서버를 잡고 있는 회차가 목록에서 사라져 닫을 길이 없었다)
   const ops = db.all(`SELECT id, campaign, kind, scope, title, status, phase, wave, created_by, created_at, updated_at, finished_at, note, cfg, approvals FROM ops
     WHERE status IN ${ACTIVE} OR id IN (SELECT plan_op FROM ledger WHERE plan_op IS NOT NULL AND plan IS NOT NULL) OR id IN (SELECT id FROM ops ORDER BY created_at DESC LIMIT ?) ORDER BY created_at DESC`, Math.floor(limit));
   return ops.map((o) => {
@@ -635,10 +648,10 @@ export async function openCandidates(opId) {
  * @param {{perAccount:number, perTarget:number}} p.limit
  * @param {{a:string, fp:string, rfp?:string}|null} p.combo 사전 점검에서 맞은 조합
  * @param {boolean} [p.comboOnly] 맞은 조합이 있으면 **그것만** 넣는다(변경 — 기본). 끄면(다시 하는 사전 점검) 그 조합을 먼저 넣고, 통하지 않으면 이어서 다른 후보를 상한까지 넣는다
- *   (v3.123 — 재현 `pwrotateHunt3123j`: 앞서 들어간 계정의 로그인을 막은 서버를 다시 점검하면 그 조합 하나만 넣어 보고 '후보 불일치' 라고 했다 — 다른 계정의 맞는 후보는 한 번 더 점검해야 넣었다)
+ *   (v3.141 — 재현 `pwrotateHunt3123j`: 앞서 들어간 계정의 로그인을 막은 서버를 다시 점검하면 그 조합 하나만 넣어 보고 '후보 불일치' 라고 했다 — 다른 계정의 맞는 후보는 한 번 더 점검해야 넣었다)
  * @param {boolean} p.wantSu root 가 아닌 계정으로 들어가 su 로 올라갈 수 있게 root 값도 준비할지(Linux)
  * @param {string} [p.family] 'windows' 면 계정 이름의 대소문자를 가리지 않는다(시도 기록 `st` 도 같은 열쇠로 담겨 있다 — `attemptState({family})`)
- * v3.123
+ * v3.141
  *  · 차례는 **계정마다 한 번씩**이다(시안 ⑦ '아래 계정을 순서대로 한 번씩') — 첫 계정에 후보를 상한까지 넣고 다음 계정으로 가면, 서버당 상한에 걸려 뒤에 적은 계정은 첫 점검에서 시도조차 되지 않는다.
  *  · 답을 받지 못한 시도(보류)도 거부 한 번으로 센다 — 그 때문에 한 번도 넣지 못하면 `holdHit`(후보가 틀렸다는 뜻이 아니다). 통하는 조합을 알고 있는데 보류가 상한에 닿았으면 다른 조합을 대신 넣지 않는다.
  *  · 맞았던 적이 있는 값(`okBefore`)의 거부는 창이 지나면 막지 않는다. 한 번 거부된 것은 다음 창에도 먼저 넣고(계정이 잠깐 잠겼던 것일 수 있다 — 뒤로 보내면 틀린 후보를 먼저 넣어 실패를 더 쌓는다),
@@ -691,7 +704,7 @@ export function pickTries({ accounts = [], values = [], st, limit, combo = null,
     }
     if (tries.length) holdHit = false;
   }
-  // 승격(su) 후보 — 맞던 값이 있으면 그것부터. 다 넣지 못한 까닭을 따로 돌려준다: 상한(rootBudgetHit) · 변경이라 맞던 값만 넣음(rootLeft). 둘 다 '승격 불가' 가 아니다(v3.123)
+  // 승격(su) 후보 — 맞던 값이 있으면 그것부터. 다 넣지 못한 까닭을 따로 돌려준다: 상한(rootBudgetHit) · 변경이라 맞던 값만 넣음(rootLeft). 둘 다 '승격 불가' 가 아니다(v3.141)
   //   재현: 점검 뒤 root 값이 바뀐 서버를 다시 점검하면 맞던 값 하나만 넣고 '승격 불가 · 제외' 라고 했다 — 맞는 후보가 남아 있었다.
   const rootTries = []; let rootBudgetHit = false; let rootLeft = false; const rootUsed = usedBy('root'); let sudoAfter = null;
   if (wantSu) {
@@ -710,7 +723,7 @@ export function pickTries({ accounts = [], values = [], st, limit, combo = null,
 }
 
 /**
- * 지난번에 이 서버에 들어간 계정을 맨 앞으로(순수 · v3.123 — 설계 §4-1 H4 ④ '탐색 순서는 직전 기록 → 기본 순서'). 회차에 적힌 계정일 때만 — 적지 않은 계정을 더하지 않는다.
+ * 지난번에 이 서버에 들어간 계정을 맨 앞으로(순수 · v3.141 — 설계 §4-1 H4 ④ '탐색 순서는 직전 기록 → 기본 순서'). 회차에 적힌 계정일 때만 — 적지 않은 계정을 더하지 않는다.
  * 왜: 적은 순서대로만 넣으면 root 직접 로그인이 막힌 서버마다, 회차를 만들 때마다 root 의 거부가 쌓이고 서버당 상한도 먼저 쓴다.
  */
 export function knownFirst(family, accounts, last) {
@@ -719,13 +732,13 @@ export function knownFirst(family, accounts, last) {
 }
 
 /**
- * 장비 회차(iDRAC · ESXi)에서 바꿀 계정. 사람이 적은 이름이 먼저고, 비웠으면 iDRAC 은 **장비마다 등록부에 저장된 계정** · ESXi 는 root 다(v3.123 H15 — 예전에는 비움과 'root' 를 가리지 못했고,
+ * 장비 회차(iDRAC · ESXi)에서 바꿀 계정. 사람이 적은 이름이 먼저고, 비웠으면 iDRAC 은 **장비마다 등록부에 저장된 계정** · ESXi 는 root 다(v3.141 H15 — 예전에는 비움과 'root' 를 가리지 못했고,
  *   적은 이름보다 등록부의 이름이 먼저라 사람이 고른 계정이 아닌 계정을 바꿨다). v3.122 까지 만든 회차는 비움이 'root' 로 적혀 있다(`deviceExact` 없음) — 그 회차는 등록부의 계정이 먼저다.
  */
 export const deviceAccount = (op, ref = {}) => { const a = op.cfg.accounts || {}; return (op.kind === 'esxi' || a.deviceExact === true ? a.device : ref?.account || a.device) || 'root'; };
 
 /**
- * 앞서 알아낸 '이 서버의 sudo 는 로그인한 계정의 값으로 열리는가'(순수 · v3.123 반증 A4 · A7) — 엔진 입력에 싣는 `{ sudoSelf, sudoWho }` 또는 {}(모름). `sudoWho` = 그때 로그인한 계정: 엔진은 **그 계정으로 들어갔을 때만** 쓴다.
+ * 앞서 알아낸 '이 서버의 sudo 는 로그인한 계정의 값으로 열리는가'(순수 · v3.141 반증 A4 · A7) — 엔진 입력에 싣는 `{ sudoSelf, sudoWho }` 또는 {}(모름). `sudoWho` = 그때 로그인한 계정: 엔진은 **그 계정으로 들어갔을 때만** 쓴다.
  * 없으면 엔진이 확인하느라 root 의 실패가 한 번 쌓일 수 있는 서버가 있다(pam_tally · targetpw). 사전 점검에도 싣는다 — 그 사이 sudo 설정을 고쳤을 수 있지만, 엔진이 다른 길을 다 본 뒤에 다시 묻는다(XA-9).
  * @param {string} family @param {{account?:string, accounts?:string}|null} seen 조사 기록 줄 @param {string[]} logins 이번에 로그인할 수 있는 계정들
  */
@@ -734,13 +747,18 @@ export function sudoSelfFor(family, seen, logins) {
   return typeof v === 'boolean' ? { sudoSelf: v, sudoWho: seen.account } : {};
 }
 
+/** 대상 행 → 실행 입력의 바탕(값 없음 — 점검 · 변경 · 검증이 함께 쓴다). VM 의 주소는 지금 것이다(targets.movedVms) — 로그인은 번호로 하고, 주소는 법인 엣지가 자기 등록부에서 그 서버의 줄을 찾는 데만 쓴다. */
+export async function inputBase(t, ref) {
+  const reg = ref.reg || t.key; const now = reg.startsWith('vm:') ? (await movedVms())(reg, ref.host) : null;
+  return { key: t.key, reg, channel: t.channel, family: ref.family, host: now ? now.host : ref.host, port: ref.port, vcenterId: ref.vcenterId, vcUuid: ref.vcUuid, vmUuid: ref.vmUuid, moref: ref.moref, esxHost: ref.esxHost, sshPort: ref.sshPort, sameIp: now ? now.sameIp : sameIpOf(t.key, ref) };
+}
+
 /** 한 대의 실행 입력 만들기(값 포함 — 메모리에서만). mode 'precheck' = 앞서 맞은 조합이 통하지 않으면 다른 후보까지 넣어 본다(변경은 맞은 조합 하나만). */
 export async function buildTargetInput(op, t, cands, mode = 'change') {
   const ref = jparse(t.ref, {});
-  const set = op.cfg.settings; const acc = op.cfg.accounts;
-  const base = { key: t.key, reg: ref.reg || t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, vcUuid: ref.vcUuid, vmUuid: ref.vmUuid, moref: ref.moref, esxHost: ref.esxHost };
+  const set = op.cfg.settings; const acc = op.cfg.accounts; const base = await inputBase(t, ref);
   if (op.kind === 'esxi') return { ...base, tries: [{ account: deviceAccount(op, ref), fp: '', value: '' }], want: { extra: [] }, opts: { revert: false } };
-  // Windows 는 이름의 대소문자를 가리지 않는다(v3.123) — 회차에 적은 이름을 이 서버의 원장 표기로 맞추고(현재 값을 찾는다 · 원장이 두 줄로 갈리지 않는다) 같은 계정은 하나로 센다
+  // Windows 는 이름의 대소문자를 가리지 않는다(v3.141) — 회차에 적은 이름을 이 서버의 원장 표기로 맞추고(현재 값을 찾는다 · 원장이 두 줄로 갈리지 않는다) 같은 계정은 하나로 센다
   const spell = await accountSpelling(t.key, ref.family, op.id); const db = await pwDb();
   const seen = db.get("SELECT account, accounts FROM survey WHERE key = ? AND login = 'ok'", t.key) || null;   // 이 서버의 마지막 점검 기록(어느 회차든)
   const accounts = op.kind === 'idrac' ? [deviceAccount(op, ref)] : knownFirst(ref.family, ref.family === 'windows' ? uniqAccounts('windows', acc.winLogin, spell) : acc.linuxLogin, seen?.account);
@@ -792,7 +810,7 @@ export async function buildTargetInput(op, t, cands, mode = 'change') {
 
 /**
  * 새 값을 만들어 둔 계정(예정) 가운데 이 회차가 **아직 바꾸려는** 계정(순수) — 회차의 선택(root · 로그인 계정 · 추가 계정)으로 가른다.
- *  · 사전 점검 때와 **다른 계정으로 로그인되는** 서버(v3.123 — 재현 `pwrotateHunt3123d`): 엔진은 '지금 로그인한 계정' 만 바꿀 계정으로 삼으므로, 앞서 새 값을 만든 로그인 계정이 빠진 채
+ *  · 사전 점검 때와 **다른 계정으로 로그인되는** 서버(v3.141 — 재현 `pwrotateHunt3123d`): 엔진은 '지금 로그인한 계정' 만 바꿀 계정으로 삼으므로, 앞서 새 값을 만든 로그인 계정이 빠진 채
  *    '변경됨' 이 되거나(예정 값이 남는다) 다시 돌려도 '새 값이 없음' 으로 막혔다. 그 계정을 추가 계정으로 넘겨 이번 접속에서 함께 바꾼다(옛 판본 엣지도 추가 계정은 안다).
  *  · 회차가 고르지 않은 계정(선택을 껐는데 옛 판이 새 값을 만들어 둔 것)은 `drop` — 보내지 않는다.
  * @param {object} input `buildTargetInput` 의 결과 @param {string[]} names 예정 값이 있는 계정 @returns {{extra:string[], drop:string[]}}
@@ -869,7 +887,7 @@ export function stageTally(rows = []) {
     if (!(r.pre_state === 'pending' || isUnchecked(r)) || r.state === 'excluded' || r.state === 'skipped') continue;
     const n = r.n ?? 1; add(denomByCorp, r.corp, n); add(denomByPart, partOf(r), n); if (r.pre_state === 'pending') passed.add(r.corp);
     if (r.wave >= 0) { add(assignedByCorp, r.corp, n); add(assignedByPart, partOf(r), n); }
-    if (r.wave === 0 && r.state !== 'pending') piloted += n;   // 시험에 **실제로 보낸** 서버만 — 넣기만 하고 멈춘 시험을 근거로 다른 법인이 시험을 건너뛰지 않게(v3.123)
+    if (r.wave === 0 && r.state !== 'pending') piloted += n;   // 시험에 **실제로 보낸** 서버만 — 넣기만 하고 멈춘 시험을 근거로 다른 법인이 시험을 건너뛰지 않게(v3.141)
   }
   return { denomByCorp, assignedByCorp, denomByPart, assignedByPart, passed, piloted };
 }

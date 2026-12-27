@@ -1,5 +1,5 @@
 /**
- * pwrotate/stale.js — 원장의 현재 값이 **다른 기록에서 바뀌어** 지금 그 서버의 값이 아니게 된 것을 적는 곳(v3.130). 부르는 자리는 셋이다:
+ * pwrotate/stale.js — 원장의 현재 값이 **다른 기록에서 바뀌어** 지금 그 서버의 값이 아니게 된 것을 적는 곳(v3.141). 부르는 자리는 셋이다:
  *  새 값을 확정할 때(`ledger.commitVerified`) · 회차를 만들며 짝을 처음 알았을 때(`ledger.doubtPairs`) · 앞 판이 확정해 둔 것을 되짚을 때(`oldRecs.js` — 저장소를 열 때 · VM 의 신원을 안 뒤).
  *
  *  · **지금도 같은 서버인 기록**(`records.relatedIn` 의 now) → 표지(`ledger_stale.why = 'elsewhere'`). 포탈은 그 값을 스스로 넣지 않고, 끝난 서버로 세지 않는다.

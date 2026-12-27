@@ -1,5 +1,5 @@
 /**
- * 서버 관리자 비밀번호 일괄 변경 — 진행 탭과 공통 조각의 회귀(v3.123 점검 F축 · C축 — 재현 스크립트의 번호를 그대로 쓴다).
+ * 서버 관리자 비밀번호 일괄 변경 — 진행 탭과 공통 조각의 회귀(v3.141 점검 F축 · C축 — 재현 스크립트의 번호를 그대로 쓴다).
  *   가장 중요한 것은 F-2: 줄을 누르지 않고 보던 회차가 다른 사람이 회차를 만들자 말없이 그 회차로 바뀌었고, 같은 자리의 단추가 남의 서버 비밀번호를 바꿨다.
  *
  * 이 저장소의 웹 시험 환경에는 DOM 이 없다(vitest node). 소스 꼴만 대조하면 '연결은 돼 있는데 동작하지 않는' 결함을 못 잡으므로, 부품 함수를 작은 실행기(`mount`)로 **실제로 돌린다** —
@@ -428,8 +428,8 @@ describe('F-29 주소에 회차를 싣는다', () => {
     const now = named(tool.tree, 'PwRun')[0]; expect(now.props.status.ops[0].status).toBe('idle');   // 아직 답이 없다 — 앞의 값 그대로(읽는 중 화면으로 바뀌지 않는다)
     world.gap = false; tool.props(); expect(named(tool.tree, 'PwRun')[0].props.status.ops[0].status).toBe('done');
     const q = asked().at(-1); tool.act(() => named(tool.tree, 'PwRun')[0].props.reread()); expect(asked().at(-1)).not.toBe(q);   // 누를 때마다 다시 읽는다
-    // 여덟 탭이 모두 받는다
-    for (const [k, name] of [[/^새 회차$/, 'PwNew'], [/^VM 폴더$/, 'PwFolder'], [/^대상$/, 'PwTargets'], [/^비밀번호 원장$/, 'PwLedger'], [/^로그인 정보 종합$/, 'PwSurvey'], [/^AD 연결$/, 'PwAd'], [/^설정$/, 'PwSettings']]) { tab(k); expect(typeof named(tool.tree, name)[0].props.reread, name).toBe('function'); }
+    // 아홉 탭이 모두 받는다
+    for (const [k, name] of [[/^새 회차$/, 'PwNew'], [/^VM 폴더$/, 'PwFolder'], [/^대상$/, 'PwTargets'], [/^정책 준수$/, 'PwPolicy'], [/^비밀번호 원장$/, 'PwLedger'], [/^로그인 정보 종합$/, 'PwSurvey'], [/^AD 연결$/, 'PwAd'], [/^설정$/, 'PwSettings']]) { tab(k); expect(typeof named(tool.tree, name)[0].props.reread, name).toBe('function'); }
   });
 
   it('E-6 넣지 못한 결과(ok:false)는 성공처럼 보이지 않는다 · 도구를 떠난 뒤 온 응답은 화면을 도구로 끌고 오지 않는다', () => {
@@ -444,7 +444,7 @@ describe('F-29 주소에 회차를 싣는다', () => {
 /* ══ 2차 E-14 — 한글이 낱말 가운데서 꺾이지 않는다 ══ */
 
 describe('E-14 낱말 꺾임', () => {
-  it('도구 뿌리에 keep-all + 긴 글자는 끊기 — 물려받는 속성이라 여덟 탭과 확인 · 열람 창(그 자리에 그려지는 공용 Modal)까지 이어진다', () => {
+  it('도구 뿌리에 keep-all + 긴 글자는 끊기 — 물려받는 속성이라 아홉 탭과 확인 · 열람 창(그 자리에 그려지는 공용 Modal)까지 이어진다', () => {
     globalThis.window = fakeWindow('#/tools/pwrotate/run'); world.poll['/admin/pwrotate/status'] = statusOf([]);
     const h = mount(PwRotateTool, {}); const root = all(h.tree, (e) => e.props['data-pwrotate'] === '')[0];
     // anywhere 가 아니라 break-word — anywhere 는 칸의 최소 폭까지 줄여, 긴 법인 이름(36자부터 · 400px) 옆의 대수 ‘16’ 이 ‘1/6’ 두 줄로 꺾였다
@@ -1029,6 +1029,9 @@ describe('E-10 허용 시간 밖', () => {
     // 지금 설정만으로도 열리는 때가 없으면(주소가 같은 다른 법인) 하나만 해서는 풀리지 않는다
     const now = await panel(OP, { preview: { ...PV0, outside: OUT({ n: 4, all: true, never: true, neverNow: true }) } }); expect(note(now)).toBe(`허용 시간이 열리는 때가 없는 설정입니다(바르샤바 2대) — 직접 등록한 서버는 주소가 같은 목록 서버의 법인도 허용 시간이어야 합니다. ${both}만드세요.`); expect(locked(now, S)).toBe(true);
     const part = await panel(OP, { preview: { ...PV0, outside: OUT({ never: true, neverNow: true }) } }); expect(note(part)).toBe(`2대는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다(바르샤바 2대) — ${both}만들어야 바꿀 수 있습니다.`); expect(locked(part, S)).toBe(false); expect(note(h)).not.toContain('허용 시간이 되면'); expect(btn(h, S).props.title).toBe(note(h)); expect(locked(h, S)).toBe(true);
+    // 만들 때의 창만으로 그렇다(설정은 그 뒤에 고쳤다) — 되돌리라고 하지 않는다
+    const then = await panel(OP, { preview: { ...PV0, outside: OUT({ n: 4, all: true, never: true, neverThen: true }) } }); expect(note(then)).toBe('허용 시간이 열리는 때가 없는 설정입니다(바르샤바 2대) — 회차를 만들 때의 허용 시간이 그렇습니다(지금 설정을 고쳐도 이 회차에는 그대로 남습니다). 회차를 닫고 새로 만드세요.'); expect(locked(then, S)).toBe(true);
+    expect(note(await panel(OP, { preview: { ...PV0, outside: OUT({ never: true, neverThen: true }) } }))).toBe('2대는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다(바르샤바 2대) — 회차를 새로 만들어야 바꿀 수 있습니다.');
     expect(hintOf(h)).toMatch(/허용 시간이 열리는 때가 없는 설정/); expect(hintOf(h)).not.toMatch(/되면 시작/);
     const some = await panel(OP, { preview: { ...PV0, outside: OUT({ never: true }) } }); expect(note(some)).toBe('2대는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다(바르샤바 2대) — 설정의 허용 시간을 되돌리거나 회차를 새로 만들어야 바꿀 수 있습니다.'); expect(locked(some, S)).toBe(false);
   });
@@ -1660,5 +1663,42 @@ describe('정리 창 · 닫힌 회차의 단추', () => {
   it('닫힌 회차에서 재검증이 도는 동안 ‘공통 계정 다시 판정…’ 은 까닭을 말하며 잠긴다', async () => {
     const op = DONE({ summary: sum({ changed: 6 }), sharedStore: true, sharedRejudge: true }); const h = await panel(op); const b = () => { const p = btn(h, /^공통 계정 다시 판정…$/).props; return [p.disabled, p.title]; };
     expect(b()).toEqual([false, undefined]); await repoll(h, { ...op, running: { mode: 'verify', done: 0, total: 6 } }); expect(b()).toEqual([true, '이 회차가 도는 중입니다']);
+  });
+});
+
+/* ══ 공통 계정 나누기(v3.130)와 맞물린 자리 — 두 갈래를 합치며 정한 규칙 ══ */
+
+describe('공통 계정 안내와 승인 요청이 함께 있을 때', () => {
+  const sh = (o = {}) => ({ n: 2, accounts: 1, names: ['법인 공통'], stopped: 0, refusedN: 0, heldN: 0, heldText: '', edgeN: 0, edgeSame: 0, hubSame: 0, unsureN: 0, waitN: 0, mode: 'ask', ...o });
+  const AP = { wave: 1, count: 4, byCorp: [{ corp: 'vc-a', name: '서울', n: 4 }], corps: [], attention: 0, ackAttention: false, requestedBy: 'op2', requestedAt: T0, expiresAt: T0 + 1_800_000, expired: false, digest: 'd'.repeat(32), approvedBy: '', approvedAt: null };
+  const APPROVE = /^승인하고 시작$/; const GAP = '요청 뒤 대상이 달라졌습니다'; const asks = (name) => world.gets.filter((g) => g.path === `${P}/${name}`).map((g) => g.params);
+  const box = (h) => plain(all(h.tree, (e) => e.props['data-pw-approval'] === '')[0]); const told = (h) => ['data-pw-shared', 'data-pw-approval-shared'].map((k) => all(h.tree, (e) => e.props[k] !== undefined).map((e) => e.props[k]).join());   // [시작 상자, 승인 상자]
+
+  it('‘나누고 … 시작’ 도 화면에서 본 단계 · 대수와 살펴본 표지를 싣고, OTP 를 넣기 전에는 잠겨 있다 · 나누지 않는 시작에는 나누기를 싣지 않는다', async () => {
+    const h = await panel(opFull({ summary: sum({ pending: 4, changed: 1, check: 1 }) }), { preview: { ...PV, ackDigest: 'mark-a', shared: sh() }, rows: [row('a', { state: 'check', rawState: 'check', wave: 0 })], otp: '' }); const GO = /^나누고 1단계 시작$/;
+    expect(btn(h, GO).props.title).toBe('살펴봤다는 칸에 먼저 표시하세요'); tick(h); expect([locked(h, GO), btn(h, GO).props.title]).toEqual([true, C.OTP_NEED]); typeOtp(h, '123456'); await press(h, GO);
+    expect(world.posts.at(-1)).toEqual({ path: `${P}/wave`, body: { otp: '123456', ackAttention: true, ackDigest: 'mark-a', seen: SEEN, splitShared: true } });
+    for (const mode of ['split', 'single', 'nosync']) { const p = await panel(opFull(), { preview: { ...PV, shared: sh({ mode }) } }); await press(p, /^1단계 시작$/); expect(world.posts.at(-1).body, mode).toEqual({ otp: '123456', ackAttention: false, seen: SEEN }); p.unmount(); }
+  });
+  it('요청의 시한이 지나면 다음 단계만 다시 묻는다 — 무거운 목록은 다시 읽지 않는다 · 공통 계정은 이제 시작 상자가 말하고 승인 상자는 되풀이하지 않는다', async () => {
+    const op = (o) => opFull({ approval: { ...AP, ...o } }); const h = await panel(op(), { preview: { ...PV, ackDigest: 'mark-a', shared: sh() } }); const n = () => [asks('targets').length, asks('wave-preview').length]; const [lists, looks] = n();
+    expect(told(h)).toEqual(['', 'ask']); expect(btn(h, APPROVE).props.title).toMatch(/나누지 않는 요청입니다.*‘요청 취소’/); await repoll(h, op({ expired: true }));
+    expect(n()).toEqual([lists, looks + 1]); expect(told(h)).toEqual(['ask', '']); expect(btn(h, APPROVE).props.title).toBe('시한이 지났습니다'); expect(btns(h, /^나누고 1단계 시작$/)).toHaveLength(1);
+  });
+  it('다른 요청으로 바뀌면 앞 요청의 ‘승인할 수 없는 까닭’ 을 새 요청에 붙이지 않는다 — 그 요청의 답이 올 때까지 확인하는 중이라고 한다', async () => {
+    const h = await panel(opFull({ approval: AP }), { preview: { ...PV, approvalGap: GAP } }); expect(box(h)).toContain(GAP); expect(locked(h, APPROVE)).toBe(true);
+    let give; world.get[`${P}/wave-preview`] = () => new Promise((r) => { give = r; }); await repoll(h, opFull({ updatedAt: 2, approval: { ...AP, requestedAt: T0 + 5, digest: 'e'.repeat(32) } }));
+    expect(box(h)).not.toContain(GAP); expect(h.text).not.toContain('이제 승인할 수 없습니다'); expect(box(h)).toContain('공통 계정으로 접속하는 서버가 있는지 확인하는 중…'); expect(locked(h, APPROVE)).toBe(false);
+    give({ ...PV, approvalGap: '', shared: sh({ mode: 'split' }) }); await h.settle(); expect(told(h)).toEqual(['', 'split']); expect(box(h)).not.toContain('확인하는 중');
+  });
+  it('요청한 범위로 묻는다 — 서버가 준 범위(빈 목록 = 전체)가 먼저고, 그 칸이 없는 판이면 법인별 수의 법인이다 · 다음 단계를 묻지 않는 때에는 확인하는 중이라고 하지 않는다', async () => {
+    const asked = async (o) => { const h = await panel(opFull({ approval: { ...AP, ...o } })); h.unmount(); return asks('wave-preview').at(-1); };
+    expect(await asked({})).toEqual({}); expect(await asked({ corps: ['vc-b', 'vc-a'] })).toEqual({ corps: '["vc-a","vc-b"]' }); expect(await asked({ corps: undefined })).toEqual({ corps: '["vc-a"]' });
+    const n = asks('wave-preview').length; const h = await panel(opFull({ phase: 'prechecked', approval: AP })); expect(asks('wave-preview')).toHaveLength(n); expect(box(h)).toContain('승인 대기'); expect(box(h)).not.toContain('확인하는 중');
+  });
+  it('까닭만으로 거절됐을 때 — 승인은 요청도 답도 그대로라 다시 묻지 않고, 시작 · 점검은 다음 단계를 다시 계산한다(화면이 본 단계가 이미 지났을 수 있다)', async () => {
+    const no = new HttpError('지금은 할 수 없습니다', { status: 409, body: { ok: false, reason: '지금은 할 수 없습니다' } });
+    const again = async (op, path, re) => { const h = await panel(op); const n = asks('wave-preview').length; world.reply[`${P}/${path}`] = no; await press(h, re); expect(h.text).toContain('지금은 할 수 없습니다'); h.unmount(); return asks('wave-preview').length - n; };
+    expect(await again(opFull({ approval: AP }), 'approve', APPROVE)).toBe(0); expect(await again(opFull(), 'wave', /^1단계 시작$/)).toBe(1); expect(await again(opFull(), 'precheck', /^점검 안 한 서버 점검$/)).toBe(1);
   });
 });

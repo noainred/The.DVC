@@ -158,6 +158,38 @@ export function monthCells(month, segments, now) {
   return { blanks: first.getDay(), days, sums: total };
 }
 
+/**
+ * 그 달이 소급 기간(facts.backfill {from, to — null 이면 아직 관측 전이라 지금까지})과 겹치는가 — 월 제목 '· 소급'(시안 A안 · v3.134.0).
+ *   조각의 src 로 보지 않는다 — 소급 구간이 관측 시작 뒤까지 이어진 조각(같은 상태)은 src 가 backfill 이라 다음 달까지 '소급' 으로 잘못 붙었다(화면 점검).
+ *   달력 아래 '… 은(는) VM 추적 기록에서 소급한 구간' 안내와 같은 기간이다.
+ */
+export function monthBackfilled(month, backfill, now) {
+  if (!backfill || numOrNull(backfill.from) == null) return false;
+  const to = numOrNull(backfill.to) ?? now;
+  return month.start < to && month.end > backfill.from;
+}
+
+/**
+ * 전환이 그 날 [a, b) 에 속하는가 — '이 날의 전원 전환'(v3.134.0). 정확한 시각(이벤트)은 그 시각의 날만,
+ *   관측 창(lo ~ ts)으로만 아는 전환은 창이 걸친 날에도 넣는다(전환이 '05-18 12:00 ~ 05-19 00:00 사이' 면 05-18 에도 — 화면 점검: 바뀐 날인데 목록이 비었다).
+ */
+export function transOnDay(t, a, b) {
+  if (t.ts >= a && t.ts < b) return true;
+  const lo = t.exact ? null : numOrNull(t.lo);
+  return lo != null && lo < b && t.ts > a;
+}
+
+/**
+ * 좁은 화면(400px · 시안 ④)에서 보여 줄 한 달 — 고른 달(pick) → 선택한 날의 달 → 가장 최근 달.
+ *   pick 이 이 창(12개월) 밖이면 무시한다(창을 옮긴 뒤 이전 창의 달이 남지 않게). 반환은 그 달의 start(없으면 null).
+ */
+export function pickedMonthStart(months, pick, selKey) {
+  if (!months?.length) return null;
+  if (pick != null && months.some((m) => m.start === pick)) return pick;
+  const hit = selKey ? months.find((m) => m.days?.some((x) => x.key === selKey)) : null;
+  return (hit || months[months.length - 1]).start;
+}
+
 /** 합계 글 — '켜짐 3시간 · 꺼짐 21시간 · 판정 못함 10분'(0 인 것은 뺀다). */
 export function sumsText(s) {
   const bits = [];

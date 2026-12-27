@@ -1,4 +1,4 @@
-// v3.123 — 비밀번호 일괄 변경 점검 7회차 반증 A: **접속 통로**가 답을 잘못 읽던 것.
+// v3.141 — 비밀번호 일괄 변경 점검 7회차 반증 A: **접속 통로**가 답을 잘못 읽던 것.
 //   A-8  이름 풀이가 3초를 넘기면 '시한 초과' · A-15 사내 IPv6(ULA)로 풀리는 이름이 '이 포탈 자신 · 링크로컬' 로 거절됨
 //   A-9  이미 끊긴 접속으로 부른 명령(값이 나간 적이 없다)이 '결과 모름' · A-12 만료 안내 · 두 단계 인증이 '인증 거부'
 //   A-10 vCenter 가 시작을 거절한 게스트 프로그램이 '결과 모름' · A-11 로그인 계정 자신을 바꾼 뒤의 정리가 옛 값으로 거부를 더 쌓음
@@ -21,7 +21,7 @@ dns.lookup = (h, o, cb) => { const v = NAMES.get(h); if (!v) return realLookup(h
 const ip = (address) => ({ address, family: address.includes(':') ? 6 : 4 });
 
 const need = createRequire(import.meta.url); const { Client, Server, utils } = need('ssh2');
-const { withSsh, sshAskKind, isSshAuthError, SSH_LOGIN_EXPIRED, SSH_LOGIN_MORE } = await import('../src/proxy/sshExec.js');
+const { withSsh, sshAskKind, isSshAuthError, SSH_LOGIN_EXPIRED } = await import('../src/proxy/sshExec.js');
 const { ssrfLookup, makeSsrfLookup, filterAddresses, nameNotResolved } = await import('../src/util/ssrfLookup.js');
 const { ipBlockReason, ssrfBlockReason } = await import('../src/util/ssrfBlock.js');
 const { createSshChannel, sshLookup } = await import('../src/pwrotate/chSsh.js');
@@ -208,12 +208,16 @@ const partial = (next) => (x, st) => { if (x.method !== 'password') return x.rej
 
 test('A-12 만료 안내 · 두 단계 인증은 거부가 아니다 — 답하지 않고 끊고, 서버가 값을 받아들인 것이 분명할 때만 accepted 다', async () => {
   const expired = { login: 'error', sent: true, code: 'password-expired' }; const more = { login: 'more-auth', sent: true, code: 'more-auth' }; const yes = { accepted: true };
+  const unsure = { login: 'error', sent: true, code: 'more-auth' };   // 보냈는데 맞았는지 모른다 — 'more-auth' 로 두면 주기 재검증이 '맞은 값' 으로 읽어 다시 보낸다(main 19회차 · chSsh.js openFailed ②)
   for (const [name, auth, want, got] of [
     ['만료 — 현재 비밀번호를 다시 묻는다', asks('Password: ', CUR, 'New password: ', 'Retype new password: ', 'no'), { ...expired, ...yes }, ['값']],
     ['만료 — 곧바로 새 비밀번호를 묻는다', asks('Password: ', 'New password: ', 'no'), { ...expired, ...yes }, ['값']],
     ['만료 — 옛 문구 · 우리말', asks('암호: ', '(현재) UNIX 암호: ', '새 UNIX 암호: ', 'no'), { ...expired, ...yes }, ['값']],
-    ['인증번호를 이어서 묻는다(비밀번호가 맞았는지는 말해 주지 않는다)', asks('Password: ', 'Verification code: ', 'no'), more, ['값']],
-    ['우리가 모르는 말의 다른 물음', asks('Hasło: ', 'Nowe hasło: ', 'no'), more, ['값']],
+    ['인증번호를 이어서 묻는다(비밀번호가 맞았는지는 말해 주지 않는다)', asks('Password: ', 'Verification code: ', 'no'), unsure, ['값']],
+    ['우리가 모르는 말의 다른 물음', asks('Hasło: ', 'Nowe hasło: ', 'no'), unsure, ['값']],
+    ['우리가 모르는 말의 물음은 첫 물음과 같은 글이어도 둘째 대화부터 답하지 않는다(비밀번호 물음 · 빈 물음에만 답한다)', asks('Hasło: ', 'Hasło: ', 'ok'), unsure, ['값']],
+    ['비밀번호를 셋째로 묻는다 — 한 로그인에 비밀번호는 둘까지다(답 상한)', asks('Password: ', 'LDAP Password: ', 'Password: ', 'ok'), unsure, ['값', '값']],
+    ['한 번에 비밀번호를 셋 묻는다 — 아무것도 보내지 않는다', asks(['Password: ', 'Password: ', 'Password: '], 'ok'), { login: 'more-auth', sent: false, code: 'more-auth' }, []],
     ['비밀번호와 인증번호를 한 번에 묻는다 — 아무것도 보내지 않는다', asks(['Password: ', 'Verification code: '], 'no'), { login: 'more-auth', sent: false, code: 'more-auth' }, []],
     ['처음부터 새 비밀번호를 묻는다 — 아무것도 보내지 않는다', asks('New password: ', 'no'), { login: 'error', sent: false, code: 'password-expired' }, []],
     ['비밀번호를 받아들이고 질문형도 요구', partial(['keyboard-interactive']), { ...more, ...yes }, ['값']],
@@ -221,10 +225,15 @@ test('A-12 만료 안내 · 두 단계 인증은 거부가 아니다 — 답하�
     ['비밀번호 방식의 만료(새 비밀번호를 정하라는 답) — 규격이 맞은 값까지 약속하지는 않는다', (x, st) => { if (x.method !== 'password') return x.reject(['password']); st.sent.push(mark(x.password)); return x.requestChange('Password expired', () => {}); }, expired, ['값']],
     // 그대로 되어야 하는 것
     ['보낸 것이 없는데 부분 성공이라고 답하는 서버 — 남은 방식으로 이어 간다', (x, st) => (x.method === 'none' ? x.reject(['password'], true) : plain(x, st)), { login: 'ok', sent: true }, ['값']],
+    ['보낸 것이 없는데 부분 성공이라고 답한 서버가 값을 거부한다 — 거부다(그 부분 성공은 비밀번호가 맞다는 뜻이 아니다)', (x, st) => { if (x.method !== 'password') return x.reject(['password'], true); st.sent.push(mark(x.password)); return x.reject(['password']); }, { login: 'reject', sent: true }, ['값']],
     ['모듈마다 한 번씩 묻는다(LDAP)', asks('Password: ', 'Password: ', 'ok'), { login: 'ok', sent: true }, ['값', '값']],
-    ['첫 물음과 같은 글은 사이에 다른 비밀번호 물음이 있어도 같은 물음이다', asks('Hasło: ', 'LDAP Password: ', 'Hasło: ', 'ok'), { login: 'ok', sent: true }, ['값', '값', '값']],
+    ['낯선 첫 물음 뒤의 비밀번호 물음에는 답하고(둘), 셋째 물음에서 그친다', asks('Hasło: ', 'LDAP Password: ', 'Hasło: ', 'ok'), unsure, ['값', '값']],
     ['물음에 서버 이름이 들어 있다 — 이름의 낱말은 보지 않는다', asks('Password for admin@code-01.corp.test: ', 'ok'), { login: 'ok', sent: true }, ['값']],
     ['비워 둬도 되는 둘째 물음(SSSD) — 비밀번호만 넣고 비워 둔다', asks(['First Factor: ', 'Second Factor (optional): '], 'ok'), { login: 'ok', sent: true }, ['값', '빈 답']],
+    ['비워 둬도 되는 물음만 묻고 받아 준다 — 비밀번호를 넣은 적이 없다: 맞은 값이 아니다(묻지 않고 받아 준 것과 같다)', asks('Second Factor (optional): ', 'ok'), { login: 'pw-unasked', sent: false }, ['빈 답']],
+    ['비워 둬도 되는 물음만 묻고 거절한다 — 그 값의 거부가 아니다', asks('Second Factor (optional): ', 'no'), { login: 'no-password', sent: false, code: 'no-password-login' }, ['빈 답']],
+    ['비워 둬도 되는 물음 다음에 인증번호를 묻는다 — 보낸 것이 없다', asks('Second Factor (optional): ', 'Verification code: ', 'no'), { login: 'more-auth', sent: false, code: 'more-auth' }, ['빈 답']],
+    ['비워 둬도 되는 물음 다음에 비밀번호를 묻는다 — 그때 넣은 것이 보낸 것이다', asks('Second Factor (optional): ', 'Password: ', 'ok'), { login: 'ok', sent: true }, ['빈 답', '값']],
     ['고정 안내가 붙은 둘째 물음 — 만료도, 맞은 값도 아니다', asks('Password: ', 'Passwords must be changed every 90 days.\nPassword: ', 'no'), { login: 'reject', sent: true }, ['값', '값']],
     ['다시 넣으라는 물음 — 맞은 값이 아니다', asks('Password: ', 'Re-enter password: ', 'no'), { login: 'reject', sent: true }, ['값', '값']],
   ]) { const s = await sshd({ auth }); const r = await createSshChannel().open(sshT(s), 'admin', OLD); assert.deepEqual([bare(r), s.st.sent], [want, got], name); await r.session?.close(); }
@@ -235,7 +244,7 @@ test('A-12 로그인 계정이 아닌 계정의 확인 — 서버가 값을 받�
   const v = async (auth, pw = OLD) => { const s = await sshd({ auth }); return createSshChannel().validate(sshT(s), 'admin', pw); };
   // 까닭(code)까지 넘긴다 — 두 단계 인증은 값이 맞아도 서버의 실패 하나로 남는다(엔진의 비용 표가 이것으로 가른다)
   assert.deepEqual(await v(partial(['publickey'])), { login: 'more-auth', sent: true, code: 'more-auth', accepted: true }); assert.deepEqual(await v(asks('Password: ', CUR, 'no')), { login: 'error', sent: true, code: 'password-expired', accepted: true });
-  assert.deepEqual(await v(asks('Password: ', 'Verification code: ', 'no')), { login: 'more-auth', sent: true, code: 'more-auth' }); assert.deepEqual(await v(partial(['publickey']), 'wrong'), { login: 'unknown', sent: true });
+  assert.deepEqual(await v(asks('Password: ', 'Verification code: ', 'no')), { login: 'error', sent: true, code: 'more-auth' }, '보낸 뒤 다른 것을 물었다 — 맞았는지 모른다'); assert.deepEqual(await v(partial(['publickey']), 'wrong'), { login: 'unknown', sent: true });
 });
 
 test('A-12 엔진 — 두 단계 인증인 계정에는 남은 후보를 넣지 않고 다른 계정으로 간다: 맞은 값도 서버의 실패 하나로 적고(PAM 이 끝까지 가지 않는다), 들어갈 길이 없으면 그 까닭으로 말한다', async () => {
@@ -245,18 +254,22 @@ test('A-12 엔진 — 두 단계 인증인 계정에는 남은 후보를 넣지 
   assert.deepEqual([r.state, r.reason, r.attempts, s.st.sent], ['unreachable', 'more-auth', [{ account: 'admin', fp: 'f0', result: 'lost' }, { account: 'ops', fp: 'f2', result: 'reject' }], ['admin:값', 'ops:값']]);
 });
 
-test('A-12 켜지 않은 접속(다른 기능)은 예전 그대로다 — 물음마다 같은 비밀번호로 답하고, 나오는 오류도 인증 실패다', async () => {
+test('A-12 켜지 않은 접속(다른 기능)은 예전 그대로다 — 물음마다 같은 비밀번호로 답하고, 나오는 오류도 인증 실패다 · 한 번만 모드는 비밀번호로 둘까지만 답한다(답 상한 — main 28회차)', async () => {
   const s = await sshd({ auth: asks('Password: ', CUR, 'New password: ', 'no') }); const cred = { host: '127.0.0.1', port: s.port, username: 'admin', password: OLD };
-  for (const o of [{}, { singlePasswordAttempt: true }]) { s.st.sent.length = 0; const e = await withSsh({ ...cred, ...o }, async () => {}).then(() => null, (x) => x); assert.deepEqual([isSshAuthError(e), e.code, s.st.sent.slice(0, 3)], [true, undefined, ['값', '값', '값']]); }
+  for (const [o, code, sent] of [[{}, undefined, ['값', '값', '값']], [{ singlePasswordAttempt: true }, 'SSH_ASK_CAP', ['값', '값']]]) { s.st.sent.length = 0; const e = await withSsh({ ...cred, ...o }, async () => {}).then(() => null, (x) => x); assert.deepEqual([isSshAuthError(e), e.code, s.st.sent.slice(0, 3)], [true, code, sent]); }
   const p = await sshd({ auth: partial(['publickey']) }); const e = await withSsh({ ...cred, port: p.port, singlePasswordAttempt: true }, async () => {}).then(() => null, (x) => x); assert.deepEqual([isSshAuthError(e), e.code], [true, undefined]);
   const o = await sshd({ auth: asks(['First Factor: ', 'Second Factor (optional): '], 'ok') }); await withSsh({ ...cred, port: o.port }, async () => {}); assert.deepEqual(o.st.sent, ['값', '값'], '비워 둬도 되는 물음에도 예전처럼 답한다');
 });
 
-test('A-12 켠 접속의 두 오류는 인증 실패로 읽히지 않는다 — 자격증명이 틀린 것이 아니다(계정 정지로 이어지지 않게) · 진단 글에도 인증 실패를 덧붙이지 않는다', async () => {
-  const s = await sshd({ auth: asks('Password: ', CUR, 'New password: ', 'no') }); const p = await sshd({ auth: partial(['publickey']) }); const n = await sshd({ auth: asks('New password: ', 'no') }); const cred = { host: '127.0.0.1', username: 'admin', password: OLD };
+test('A-12 켠 접속의 만료 오류는 인증 실패로 읽히지 않는다 — 자격증명이 틀린 것이 아니다(계정 정지로 이어지지 않게) · 진단 글에도 인증 실패를 덧붙이지 않는다 · 두 단계 인증의 오류는 표지로 가른다', async () => {
+  const s = await sshd({ auth: asks('Password: ', CUR, 'New password: ', 'no') }); const n = await sshd({ auth: asks('New password: ', 'no') }); const cred = { host: '127.0.0.1', username: 'admin', password: OLD };
+  const err = async (port, say = []) => { const x = await withSsh({ ...cred, port, singlePasswordAttempt: true, strictLogin: true, trace: (m) => say.push(m) }, async () => {}).then(() => null, (y) => y); await nap(50); return x; };
   // 마지막은 보낸 값이 없다 — 맞았다고 하지 않는다
-  for (const [port, code, yes] of [[s.port, SSH_LOGIN_EXPIRED, true], [p.port, SSH_LOGIN_MORE, true], [n.port, SSH_LOGIN_EXPIRED, undefined]]) { const say = []; const x = await withSsh({ ...cred, port, singlePasswordAttempt: true, strictLogin: true, trace: (m) => say.push(m) }, async () => {}).then(() => null, (y) => y); await nap(50);
-    assert.deepEqual([x.code, x.accepted, isSshAuthError(x), /(?:인증|로그인) 실패|authentication/i.test(x.message), say.filter((m) => /SSH 오류|authentication/i.test(m))], [code, yes, false, false, []]); }
+  for (const [port, yes] of [[s.port, true], [n.port, undefined]]) { const say = []; const x = await err(port, say);
+    assert.deepEqual([x.code, x.accepted, isSshAuthError(x), /(?:인증|로그인) 실패|authentication/i.test(x.message), say.filter((m) => /SSH 오류|authentication/i.test(m))], [SSH_LOGIN_EXPIRED, yes, false, false, []]); }
+  // 두 단계 인증 — 오류의 꼴은 켜지 않은 접속과 같은 인증 실패다(거부로 멈추는 다른 호출부가 같은 것을 본다). 값이 맞았는지는 표지가 말하고 통로(chSsh.js openFailed)가 그 표지로 가른다
+  const p = await err((await sshd({ auth: partial(['publickey']) })).port); assert.deepEqual([p.code, p.partialAuth, p.pwVerdictUnknown, p.accepted, isSshAuthError(p)], [undefined, true, undefined, undefined, true], '부분 성공 — 보낸 값은 맞았다');
+  const q = await err((await sshd({ auth: asks('Password: ', 'Verification code: ', 'no') })).port); assert.deepEqual([q.code, q.partialAuth, q.pwVerdictUnknown, q.accepted, isSshAuthError(q)], ['SSH_SECOND_FACTOR_UNSURE', undefined, true, undefined, true], '보낸 뒤 다른 것을 물음 — 맞았는지 모른다');
 });
 
 test('A-8 · A-12 구형 알고리즘만 받는 서버에 한 번 더 붙을 때도 같은 이름 풀이 · 같은 로그인 규칙이다', async () => {
@@ -348,7 +361,7 @@ test('A-10 vCenter 가 시작 요청을 거절하면 미변경이다 — 새 값
 });
 
 test('A-10 VM · 에이전트의 상태를 말하는 거절과 까닭을 모르는 거절은, 올린 값 파일이 그대로 있었을 때만 미변경이다', async () => {
-  // TaskInProgress(VM 이 다른 작업 중)도 상태다 — 종류만으로 미변경이라고 하던 때에는 실제로 돈 변경을 원장이 놓쳤다(v3.123 반증 XA-8)
+  // TaskInProgress(VM 이 다른 작업 중)도 상태다 — 종류만으로 미변경이라고 하던 때에는 실제로 돈 변경을 원장이 놓쳤다(v3.141 반증 XA-8)
   for (const [kind, code] of [['GuestOperationsUnavailable', 'tools-off'], ['InvalidPowerState', 'powered-off'], ['TaskInProgress', 'change-error'], ['SystemError', 'change-error'], ['GuestOperationsFault', 'change-error']]) {
     for (const windows of [false, true]) {
       const os = windows ? 'Windows' : 'Linux';

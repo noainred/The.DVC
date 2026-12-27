@@ -173,7 +173,7 @@ test('① ESXi 통로 — 계정 변경 호출이 대상 시한에 묶인다: �
   // 로그인(호스트 조회) 뒤 · 변경 요청 전에 시한이 지났다 — 요청을 보내지 않는다(notStarted = 미변경)
   { const e = esxi(); const ac = new AbortController(); const o = await e.ch.open(esxTarget, 'root', 'x', { signal: ac.signal }); ac.abort();
     await assert.rejects(o.session.change({ account: 'root', newValue: 'N#1' }), (err) => err.notStarted === true); assert.ok(!e.st.calls.includes('UpdateUser')); }
-  // 분명한 거절은 그대로 — 오류는 실제 SOAP 클라이언트의 꼴로(v3.123: 종류는 fault 칸에 오고 문구에는 없다. 예전 시험은 문구에 종류 이름을 넣어, 실제 응답에서는 '결과 모름' 이 되는 것을 보지 못했다)
+  // 분명한 거절은 그대로 — 오류는 실제 SOAP 클라이언트의 꼴로(v3.141: 종류는 fault 칸에 오고 문구에는 없다. 예전 시험은 문구에 종류 이름을 넣어, 실제 응답에서는 '결과 모름' 이 되는 것을 보지 못했다)
   const d = esxi({ updateError: Object.assign(new Error('SOAP 500: A specified parameter was not correct: '), { fault: 'InvalidArgument' }) });
   assert.deepEqual(await (await d.ch.open(esxTarget, 'root', 'x', {})).session.change({ account: 'root', newValue: 'N#1' }), { ok: false, code: 'policy-reject' });
 });
@@ -265,7 +265,7 @@ test('② 해시 대조(hashCheckSh · verifyHash) — 값은 표준 입력으�
   for (const [esc, first] of [['sudo', 'L#1'], ['su', 'R#1']]) {
     let got = null;
     const r = await Lx.verifyHash({ exec: async (cmd, _t, o) => { got = { cmd, stdin: o.stdin }; return { code: 0, stdout: 'PWR hash=match\n', stderr: '' }; } }, { escalation: esc, loginPw: 'L#1', rootPw: 'R#1', account: 'svc', value: 'V#1' });
-    assert.equal(r, 'ok'); assert.equal(got.stdin, `${first}\nPWR\nV#1\n`, '승격 값 · 확인 줄(v3.123 반증 A-14) · 값'); assert.ok(!got.cmd.includes('V#1') && !got.cmd.includes(first), esc);
+    assert.equal(r, 'ok'); assert.equal(got.stdin, `${first}\nPWR\nV#1\n`, '승격 값 · 확인 줄(v3.141 반증 A-14) · 값'); assert.ok(!got.cmd.includes('V#1') && !got.cmd.includes(first), esc);
   }
   // 끝 표지가 없으면(승격 실패 · 끊김) 모름
   assert.equal(await Lx.verifyHash({ exec: async () => ({ code: 1, stdout: '', stderr: 'sudo: a password is required' }) }, { escalation: 'sudo-nopasswd', account: 'svc', value: 'V#1' }), 'unknown');
@@ -275,13 +275,13 @@ test('② 변경 명령이 "이 명령이 해시를 바꿨다" 는 표지를 남
   const shadow = path.join(TMP, 'shadow.c');
   const inner = Lx.rootChangeSh('svc', shadow);
   assert.ok(!inner.includes("'")); assert.match(inner, /chpasswd$/, '마지막 명령은 그대로 chpasswd(끝 코드가 그대로 나온다)');
-  const marks = (s) => s.split('\n').filter(Boolean).join('|');   // 표지는 새 줄에서 시작한다(v3.123 — 시작 파일이 줄바꿈 없이 찍은 글 뒤에 붙지 않게)
+  const marks = (s) => s.split('\n').filter(Boolean).join('|');   // 표지는 새 줄에서 시작한다(v3.141 — 시작 파일이 줄바꿈 없이 찍은 글 뒤에 붙지 않게)
   const run = (as) => { fs.writeFileSync(shadow, 'svc:$6$aaaa$hhhh:1\nlk:!$6$aaaa$hhhh:1\n'); const r = spawnSync('sh', ['-c', `sh -c '${as}'`], { input: 'svc:x\n' }); return [marks(r.stdout.toString()), r.status]; };
   assert.deepEqual(run(inner.replace(/chpasswd$/, `sed -i s/aaaa/zzzz/ ${shadow}`)), ['PWR go|PWR rc=0|PWR hash=changed', 0], '바꿨으면 표지');
   assert.deepEqual(run(inner.replace(/chpasswd$/, 'true')), ['PWR go|PWR rc=0|PWR hash=same', 0], '끝 코드 0 이어도 해시가 그대로면 그렇게 말한다');
   assert.deepEqual(run(inner.replace(/chpasswd$/, `sed -i s/aaaa/zzzz/ ${shadow}; false`)), ['PWR go|PWR rc=1|PWR hash=changed', 1], '실패라는데 바뀌었으면 그대로 알린다 · 끝 코드 그대로');
   assert.deepEqual(run(Lx.rootChangeSh('lk', shadow).replace(/chpasswd$/, 'echo WOULD-CHANGE')), ['PWR locked', 3], '잠긴 계정은 예전처럼 건드리지 않는다');
-  // changeLinux 는 표지로만 판정한다(v3.123) — 해시가 바뀐 것을 봤으면 싣고, 못 봤으면 싣지 않는다. 표지가 아예 없으면 결과 모름이다('바뀌지 않음' 도 '바뀜' 도 아니다)
+  // changeLinux 는 표지로만 판정한다(v3.141) — 해시가 바뀐 것을 봤으면 싣고, 못 봤으면 싣지 않는다. 표지가 아예 없으면 결과 모름이다('바뀌지 않음' 도 '바뀜' 도 아니다)
   const mk = (stdout) => ({ exec: async () => ({ code: 0, stdout, stderr: '' }) });
   assert.deepEqual(await Lx.changeLinux(mk('\nPWR go\nPWR rc=0\nPWR hash=changed\n'), { escalation: 'root', account: 'svc', newValue: 'N#1' }), { ok: true, hashChanged: true });
   assert.deepEqual(await Lx.changeLinux(mk('\nPWR go\nPWR rc=0\nPWR hash=unknown\n'), { escalation: 'root', account: 'svc', newValue: 'N#1' }), { ok: true });
@@ -312,7 +312,7 @@ test('② 엔진 — nologin 계정은 su 대신 해시 대조로 확인하고, 
   sv = mkSv({ _hashChanged: true });
   r = await runTarget(fakeSsh(sv, { probe: { shells }, verifyHash: async () => 'reject' }), linuxTarget({ opts: { revert: false } }), 'change', {});
   assert.deepEqual([r.state, r.accounts[0].state, r.accounts[0].reason], ['check', 'check', 'verify-reject'], JSON.stringify(r));
-  // 로그인할 수 있는 계정도 해시 대조가 먼저다(v3.123 — su 는 막아 둔 서버가 많고, 틀리면 실패 횟수를 쌓는다). 사유는 남기지 않는다. 대조를 못 하면 예전대로 su
+  // 로그인할 수 있는 계정도 해시 대조가 먼저다(v3.141 — su 는 막아 둔 서버가 많고, 틀리면 실패 횟수를 쌓는다). 사유는 남기지 않는다. 대조를 못 하면 예전대로 su
   calls = []; sv = { admin: 'Adm#Old1', svc: 'Svc#Old1' };
   r = await runTarget(fakeSsh(sv, { probe: { shells: { admin: 'login', svc: 'login' } }, verifyHash: async () => 'ok', calls }), linuxTarget(), 'change', {});
   assert.equal(r.state, 'changed'); assert.equal(r.reason, ''); assert.ok(calls.some((c) => c[0] === 'hash' && c[1] === 'svc')); assert.ok(!calls.some((c) => c[0] === 'su'), '인증에 넣지 않는다');
@@ -335,7 +335,7 @@ test('② 검증 단계(verifyTarget) — 로그인 계정이 아닌 계정은 �
   let v = await verifyTarget(ch, { ...base, verify: [{ account: 'svc', value: 'Svc#New1', direct: false }, { account: 'app', value: 'App#New1', direct: false }] }, {});
   assert.equal(v.state, 'changed', JSON.stringify(v));
   assert.deepEqual(calls.filter((c) => c[0] === 'hash'), [['hash', 'svc', 'sudo-nopasswd'], ['hash', 'app', 'sudo-nopasswd']], '계정마다 한 번'); assert.equal(calls.some((c) => c[0] === 'su'), false);
-  // 값이 달라도 인증에 넣지 않는다 — 거부는 해시로 안다(v3.123 — 예전에는 su 가 먼저 거부돼 그 계정의 실패가 쌓였다)
+  // 값이 달라도 인증에 넣지 않는다 — 거부는 해시로 안다(v3.141 — 예전에는 su 가 먼저 거부돼 그 계정의 실패가 쌓였다)
   calls.length = 0;
   v = await verifyTarget(ch, { ...base, verify: [{ account: 'svc', value: 'Wrong#1', direct: false }] }, {});
   assert.equal(v.state, 'check'); assert.deepEqual(v.accounts, [{ account: 'svc', login: 'reject', state: 'check', noAuth: true }]); assert.equal(calls.some((c) => c[0] === 'su'), false);
@@ -359,7 +359,7 @@ test('③ Windows 점검 스크립트 — 관리자 판정은 켜진 그룹(IsIn
   let changed = 0;
   const ch = { kind: 'winrm', async open() { return { login: 'ok', session: { persistent: false, family: 'windows', probe: async () => noAdmin, change: async () => { changed += 1; return { ok: true }; }, async close() {} } }; }, async validate() { return 'ok'; } };
   const r = await runTarget(ch, { key: 'bm:w0', family: 'windows', tries: [{ account: 'ops', fp: 'fpfpfpfp1', value: 'x' }], probeAccounts: ['ops'], want: { login: true, extra: [] }, plan: { ops: 'N#1' }, opts: {} }, 'change', {});
-  assert.deepEqual([r.state, r.reason, changed], ['unreachable', 'unknown-admin', 0], '읽지 못한 것이지 바꿀 수 없는 서버가 아니다(v3.123) — 바꾸지 않은 채 다시 대기로 돌릴 수 있다');
+  assert.deepEqual([r.state, r.reason, changed], ['unreachable', 'unknown-admin', 0], '읽지 못한 것이지 바꿀 수 없는 서버가 아니다(v3.141) — 바꾸지 않은 채 다시 대기로 돌릴 수 있다');
 });
 
 /* ═══ ④ 잠긴 계정을 건너뛴 서버 ═══ */
@@ -536,7 +536,7 @@ test('⑦ iDRAC — 연속 거부가 문턱을 넘은 뒤의 401 · 차단을 �
   let x = idrac(() => ({ status: 401, json: { error: { message: 'unauthorized' } } }));
   let r = await runTarget(x.ch, idracTarget(cand(5)), 'change', {});
   assert.deepEqual([r.state, r.reason], ['unreachable', 'lockout'], JSON.stringify(r));
-  assert.deepEqual(r.attempts.map((a) => a.result), [...Array(BLOCK_AFTER).fill('reject'), 'lost'], '문턱 뒤의 401 은 거부로 적지 않는다(맞는 후보가 "거부된 값" 으로 남지 않게) — 넣었는데 답을 못 받은 것으로만 센다(v3.123)');
+  assert.deepEqual(r.attempts.map((a) => a.result), [...Array(BLOCK_AFTER).fill('reject'), 'lost'], '문턱 뒤의 401 은 거부로 적지 않는다(맞는 후보가 "거부된 값" 으로 남지 않게) — 넣었는데 답을 못 받은 것으로만 센다(v3.141)');
   assert.equal(x.st.n, BLOCK_AFTER + 1, '잠금으로 판정한 뒤에는 다음 후보를 넣지 않는다');
   // 응답이 차단을 말한다 — 첫 401 부터 거부가 아니다
   for (const resp of [

@@ -1,11 +1,11 @@
 /**
  * pwrotate/settings.js — 이 기능의 설정(비밀 없음). `pwrotate-settings.json`(설정 폴더 · 원자적 쓰기 · 손상 보존).
  *
- *  · 못 읽으면 **엄격한 기본값**으로 답하고, 그동안 회차 만들기 · 사전 점검 · 변경은 시작하지 않는다(`readableSettings` — v3.123 B13: 기본값에는 허용 시간 창이 없어, 설정이 깨진 동안 만든 회차가
+ *  · 못 읽으면 **엄격한 기본값**으로 답하고, 그동안 회차 만들기 · 사전 점검 · 변경은 시작하지 않는다(`readableSettings` — v3.141 B13: 기본값에는 허용 시간 창이 없어, 설정이 깨진 동안 만든 회차가
  *    아무 때나 변경을 보냈다). 손상이면 저장할 때까지 '못 읽음' 이다(원본을 옆으로 옮긴 뒤의 '파일 없음' 을 '설정한 적 없음' 으로 읽지 않는다 — 재시작 뒤에도).
  *  · 회차는 만들 때 이 값을 **사본으로** 갖는다. 실행이 보는 것은 `guardSettings` — 보호 칸(2인 승인 · 허용 시간 창 · 차단기 · 시도 상한 · 시도 창 · 되돌리기 · Windows 변경 방식 · 자동 재검증)은
  *    **그 사본과 지금 설정 가운데 더 엄격한 쪽**이고, 나머지(단계 비율 · 묶음 크기 · 새 값 기준 …)는 사본이다: 느슨하게 바꾼 것은 이미 만든 회차를 풀지 못하고, 조인 것은 이미 만든 회차에도 곧바로 듣는다
- *    (v3.123 C3 · C4 — 예전에는 조인 것도 듣지 않았다). **새 값 기준은 사본이다** — 만든 값을 씨앗으로 다시 계산하려면(`/ledger/rederive`) 만들 때의 기준이 그대로여야 한다.
+ *    (v3.141 C3 · C4 — 예전에는 조인 것도 듣지 않았다). **새 값 기준은 사본이다** — 만든 값을 씨앗으로 다시 계산하려면(`/ledger/rederive`) 만들 때의 기준이 그대로여야 한다.
  *  · 여기에는 비밀번호 · 문구 · 씨앗을 두지 않는다.
  */
 import path from 'node:path';
@@ -26,8 +26,9 @@ export const LIMITS = Object.freeze({
   pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
   minLen: [MIN_LEN_FLOOR, MAX_LEN_CEIL], reverifyHours: [0, 168], breaker: Object.freeze({ consecutive: [2, 20], sameReason: [2, 50], minSample: [5, 200], failPct: [5, 90] }),   // v3.116: 화면이 이 범위를 읽는다(웹에 같은 숫자를 박지 않는다)
   pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
+  policyMaxAgeDays: [0, 3650],        // 정책 준수 현황 — 난수 비밀번호를 ‘오래됨’ 으로 보는 날수(0 = 나이를 보지 않음)
   tzByCorp: 100,                      // 법인별 시간대 지도의 법인 수 상한(v3.118 — 화면이 이 값을 읽는다)
-  unapprovedDays: 7,                  // 다른 작전에서 승인 없이 바꾼 서버도 이 기간 안의 것은 승인 없이 바꿀 수 있는 수에 넣는다(v3.123 — runner.approvalNeed)
+  unapprovedDays: 7,                  // 다른 작전에서 승인 없이 바꾼 서버도 이 기간 안의 것은 승인 없이 바꿀 수 있는 수에 넣는다(v3.141 — runner.approvalNeed)
 });
 export const DEFAULTS = Object.freeze({
   twoPerson: true,                    // 마지막(전체) 단계 2인 승인 — 기본 켬(2026-12-16 사용자 결정)
@@ -43,6 +44,7 @@ export const DEFAULTS = Object.freeze({
   complexity: { ...DEFAULT_COMPLEXITY },
   linuxLogin: ['root', 'admin'], winLogin: ['Administrator'],
   revealSeconds: 30,
+  policyMaxAgeDays: 90,               // 바꾼 지 이만큼 지나면 정책 준수 현황에 ‘난수지만 오래됨’(표시만 — 자동으로 바꾸지 않는다)
   winrmPort: 5986,                    // 물리 Windows 서버의 WinRM(HTTPS) 포트(v3.93)
 });
 
@@ -87,10 +89,10 @@ function complexityPatch(c) {
 export function normalizeSettings(input = {}, base = DEFAULTS) {
   const o = input && typeof input === 'object' ? input : {};
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-  // 단계 수 상한은 마지막 100 을 포함한다(v3.123 — 예전에는 100 앞의 여섯까지 받아 7단계가 저장됐다). 저장은 형식 검사가 먼저 거절하므로 여기서 줄어드는 것은 예전 판이 적어 둔 파일뿐이다
+  // 단계 수 상한은 마지막 100 을 포함한다(v3.141 — 예전에는 100 앞의 여섯까지 받아 7단계가 저장됐다). 저장은 형식 검사가 먼저 거절하므로 여기서 줄어드는 것은 예전 판이 적어 둔 파일뿐이다
   const waves = Array.isArray(o.waves) ? [...new Set(o.waves.map((n) => Math.floor(Number(n))).filter((n) => n >= 1 && n < 100))].sort((a, b) => a - b).slice(0, LIMITS.waves - 1) : [...base.waves];
   if (!waves.length || waves[waves.length - 1] !== 100) waves.push(100);
-  const accts = (arr, re, d, family = '') => (Array.isArray(arr) ? uniqAccounts(family, arr.map((a) => String(a ?? '').trim()).filter((a) => re.test(a))).slice(0, LIMITS.accounts) : [...d]);   // Windows 는 대소문자만 다른 이름을 하나로(v3.123)
+  const accts = (arr, re, d, family = '') => (Array.isArray(arr) ? uniqAccounts(family, arr.map((a) => String(a ?? '').trim()).filter((a) => re.test(a))).slice(0, LIMITS.accounts) : [...d]);   // Windows 는 대소문자만 다른 이름을 하나로(v3.141)
   const bw = obj(base.window) || DEFAULTS.window; const w = obj(o.window) || {};
   const bb = obj(base.breaker) || DEFAULTS.breaker; const b = obj(o.breaker) || {};
   const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => tzCorpKeyOk(k) && validTz(v)).slice(0, LIMITS.tzByCorp));
@@ -124,6 +126,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
     linuxLogin: keep(linuxLogin, base.linuxLogin) || [...DEFAULTS.linuxLogin],
     winLogin: keep(winLogin, base.winLogin) || [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),
+    policyMaxAgeDays: clampInt(o.policyMaxAgeDays, LIMITS.policyMaxAgeDays, base.policyMaxAgeDays ?? DEFAULTS.policyMaxAgeDays),
     winrmPort: clampInt(o.winrmPort, LIMITS.winrmPort, base.winrmPort),
   };
 }
@@ -141,7 +144,7 @@ const shown = (v) => (typeof v === 'string' ? v.slice(0, 40) || '빈 값' : type
 const windowEmpty = (w) => w?.enabled === true && typeof w.start === 'string' && w.start === w.end;
 
 /**
- * 숫자 · 켬끔 · 방식 · 단계 · 묶음 칸의 틀린 형(순수 — 문구, 없으면 ''). v3.123(재현 — hunt7 p30): 예전에는 빈 칸 · 글자 · 소수 · 범위 밖의 값을 말없이 버리거나 맞춘 채
+ * 숫자 · 켬끔 · 방식 · 단계 · 묶음 칸의 틀린 형(순수 — 문구, 없으면 ''). v3.141(재현 — hunt7 p30): 예전에는 빈 칸 · 글자 · 소수 · 범위 밖의 값을 말없이 버리거나 맞춘 채
  *   '저장했습니다' 로 답했다. 칸이 **왔을 때만** 본다(안 준 칸은 지금 값 유지). 단계의 차례 · 겹친 값 · 빠진 마지막 100 은 뜻이 같으므로 저장할 때 맞춘다.
  */
 function valueIssue(o) {
@@ -164,7 +167,7 @@ function valueIssue(o) {
 }
 
 /**
- * 설정에 없는 칸의 이름(순수 — 없으면 ''). v3.123 반증 E-18(재현): 칸 이름이 한 글자 틀린 저장(`breaker.failpct`)이 아무것도 바꾸지 않은 채 '적용됨' 으로 답하고 본인 OTP 를 썼다.
+ * 설정에 없는 칸의 이름(순수 — 없으면 ''). v3.141 반증 E-18(재현): 칸 이름이 한 글자 틀린 저장(`breaker.failpct`)이 아무것도 바꾸지 않은 채 '적용됨' 으로 답하고 본인 OTP 를 썼다.
  *   법인별 시간대(`window.tzByCorp`)의 열쇠는 칸 이름이 아니라 법인 번호다(아래에서 따로 본다).
  */
 function unknownCell(o) {
@@ -180,7 +183,7 @@ function unknownCell(o) {
  *  · 디렉터리(도메인) 계정 꼴 — 말없이 걸러 기본 계정으로 바꾸지 않는다(v3.94).
  *  · 시간대(기본 · 법인별) — 예전에는 틀린 IANA 이름을 말없이 걸렀다: 법인 줄이 저장되지 않은 채 '저장했습니다' 로 답했고 그 법인은 기본 시간대로 돌았다.
  *    칸이 **왔을 때만** 본다(안 준 칸은 지금 값 유지 — normalizeSettings 규칙 그대로). 법인이 등록부에 있는지는 여기서 보지 않는다(등록부를 읽는 검사 — 라우트가 OTP 뒤에).
- *  · 숫자 · 켬끔 · 방식 · 단계 · 묶음 칸의 틀린 형 · 범위 밖(`valueIssue` — v3.123) · 설정에 없는 칸(`unknownCell`).
+ *  · 숫자 · 켬끔 · 방식 · 단계 · 묶음 칸의 틀린 형 · 범위 밖(`valueIssue` — v3.141) · 설정에 없는 칸(`unknownCell`).
  *  · 켠 허용 창의 시작 = 끝(하루 0분 — 아무 변경도 나가지 못하는데 회차는 '기다림' 으로만 보인다). 창의 일부 칸만 온 저장은 지금 값과 합쳐야 알 수 있어 저장할 때 다시 본다(`merged`).
  * @param {object} input 저장 요청 @param {object|null} [merged] 지금 설정과 합친 값(저장 함수만 안다 — 라우트의 앞선 검사에는 없다)
  */
@@ -189,7 +192,7 @@ export function settingsFormatIssue(input, merged = null) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return err('설정 값(settings)이 없거나 형식이 아닙니다 — 저장하지 않았습니다', 'bad-input');
   { const k = unknownCell(input); if (k) return err(`설정에 없는 칸입니다(${k.slice(0, 60)}) — 칸 이름을 확인하세요. 저장하지 않았습니다`, 'bad-input'); }
   { const bad = [...directoryAccountsIn(input.linuxLogin), ...directoryAccountsIn(input.winLogin)]; if (bad.length) return err(DIRECTORY_ACCOUNT_TEXT, 'directory-account'); }
-  // 쓸 수 없는 이름 · 상한을 넘은 이름을 말없이 거르지 않는다(v3.123 — 회차 만들기와 같은 판정)
+  // 쓸 수 없는 이름 · 상한을 넘은 이름을 말없이 거르지 않는다(v3.141 — 회차 만들기와 같은 판정)
   for (const [k, label, re, hint] of [['linuxLogin', 'Linux 로그인 계정', ACCOUNT_RE, ACCOUNT_HINT.linux], ['winLogin', 'Windows 로그인 계정', WIN_ACCOUNT_RE, ACCOUNT_HINT.windows]]) {
     const bad = accountListIssue(input[k], { label, ok: (x) => re.test(x), max: LIMITS.accounts, hint });
     if (bad) return err(`${bad} — 저장하지 않았습니다`, 'bad-input');
@@ -239,7 +242,7 @@ export function loadSettings() {
   return unread('read-error', `설정 파일을 읽지 못했습니다(${String(r.error?.code || '읽기 오류').slice(0, 32)}) — 원본은 그대로 두었습니다. 파일 권한 · 디스크를 고치면 풀립니다`);
 }
 
-/** 설정을 못 읽는 동안 하지 않는 일(회차 만들기 · 사전 점검 · 변경 · 승인)이 앞에서 부른다 — 읽히면 그 설정, 아니면 503(v3.123 B13). */
+/** 설정을 못 읽는 동안 하지 않는 일(회차 만들기 · 사전 점검 · 변경 · 승인)이 앞에서 부른다 — 읽히면 그 설정, 아니면 503(v3.141 B13). */
 export function readableSettings() {
   const s = loadSettings();
   if (_loadError) throw settingsError(503, _loadError.reason, 'settings-unreadable');
@@ -395,7 +398,7 @@ function joinRequests(now, next, prev) {
  * 없을 때(단독 소유자 설치 — 잠기지 않게)는 저장하되 soleOwner 표지를 돌려준다(라우트가 감사 · 응답에 남긴다).
  *   같은 사람의 요청이 기다리고 있으면 **한 요청으로 합친다**(`joinRequests` — 2차 반증 YE-4 재현: 뒤의 요청이 앞의 것을 말없이 덮어, 승인된 뒤에야 한 칸만 바뀐 것을 알았다). 시각과 표지가 새것이라 승인자는 다시 읽어야 한다.
  *   그 뒤에 설정이 바뀌어(또는 파일이 손상돼) 기준이 다른 요청은 합치지 않는다 — 새 요청이 대신하고 `droppedPending` 으로 알린다(3차 반증 Z-D9 재현: 말없이 사라졌다). 앞 요청의 칸을 지금 값으로 되돌리려면 요청을 취소하고 다시 낸다.
- *   설정 파일이 **손상된 뒤의 첫 저장은 늘 약화로 본다**(`base-lost` — v3.123 반증 C-9 재현: 기본값과 견줘 '약화 아님' 이 되어, 화면에 채워진 기본값을 한 사람이 그대로 저장하면 허용 시간 창 · 조인 상한이 사라졌다).
+ *   설정 파일이 **손상된 뒤의 첫 저장은 늘 약화로 본다**(`base-lost` — v3.141 반증 C-9 재현: 기본값과 견줘 '약화 아님' 이 되어, 화면에 채워진 기본값을 한 사람이 그대로 저장하면 허용 시간 창 · 조인 상한이 사라졌다).
  * @param {object} input 화면이 보낸 설정(일부만 와도 된다)
  * @param {{by:string, approvers:number}} o approvers = 요청자 말고 이 요청을 승인할 수 있는 소유자 수(라우트가 센다)
  * @returns {{applied:true, settings:object, weak:string[], soleOwner:boolean, droppedPending?:{requestedBy:string, requestedAt:number}}|{applied:false, needApproval:true, pending:object, merged?:string[], droppedPending?:{requestedBy:string, requestedAt:number}}}
@@ -410,7 +413,7 @@ export function proposeSettings(input, { by = '', approvers = 0, at = Date.now()
   if (!weak.length || !(approvers > 0)) {
     const saved = saveSettings(input);
     // 설정이 **실제로 바뀌었을 때만** 대기 중인 요청을 무효로 한다(그 기준 before 가 낡았다) — 무효로 했으면 누구의 요청이었는지 돌려준다(라우트가 응답 · 감사에 남긴다).
-    //   v3.123(재현 — hunt7 p30 ④): 예전에는 다른 소유자가 아무것도 바꾸지 않고 저장해도 요청이 말없이 사라졌다.
+    //   v3.141(재현 — hunt7 p30 ④): 예전에는 다른 소유자가 아무것도 바꾸지 않고 저장해도 요청이 말없이 사라졌다.
     let droppedPending = null;
     if (_pending && !sameSettings(before, saved)) { droppedPending = waiting(at); _pending = null; }
     return { applied: true, settings: saved, weak, soleOwner: weak.length > 0, ...(droppedPending ? { droppedPending } : {}) };
@@ -426,7 +429,7 @@ export function proposeSettings(input, { by = '', approvers = 0, at = Date.now()
 }
 
 /**
- * 승인 — 요청자가 아닌 소유자 · 시한 안 · 본 것(digest)과 같고 · 요청한 사람이 **지금도** 소유자이며(`requesterOk` — 라우트가 준다. v3.123 C12: 요청한 뒤 자격을 잃은 계정의 요청이 그대로 승인됐다) ·
+ * 승인 — 요청자가 아닌 소유자 · 시한 안 · 본 것(digest)과 같고 · 요청한 사람이 **지금도** 소유자이며(`requesterOk` — 라우트가 준다. v3.141 C12: 요청한 뒤 자격을 잃은 계정의 요청이 그대로 승인됐다) ·
  * 요청 뒤 설정이 달라지지 않았을 때만 저장한다. 설정 파일을 **읽지 못하는 동안**(권한 · 디스크)에는 달라졌는지 알 수 없다 — 503 으로 답하고 요청은 둔다(반증 C-13: 기본값과 견줘 '설정이 바뀌었다' 며 요청을 지웠다).
  *   파일이 손상됐으면 견줄 지금 값이 없다 — 승인자가 본 전 · 후가 그대로이므로 그 '후' 를 저장한다(설정이 되살아난다).
  */
@@ -447,7 +450,7 @@ export function approveSettings({ by = '', digest = '', at = Date.now(), request
 
 /**
  * 요청 취소(누구든 소유자 — 적용되지 않는 쪽). `digest` = 화면에서 본 요청(승인과 같은 표지) — 그 사이 다른 요청으로 바뀌었으면 그 요청은 두고 `changed` 로 답한다
- *   (v3.123 재현: 옛 화면의 '요청 취소' 가 그 뒤에 다른 소유자가 낸 요청을 지웠다). 없으면 지금 요청(옛 화면 · API).
+ *   (v3.141 재현: 옛 화면의 '요청 취소' 가 그 뒤에 다른 소유자가 낸 요청을 지웠다). 없으면 지금 요청(옛 화면 · API).
  * @returns {{cancelled:boolean, changed?:boolean}}
  */
 export function cancelSettingsRequest(digest = '') {
@@ -456,7 +459,7 @@ export function cancelSettingsRequest(digest = '') {
 }
 export function _resetSettingsPendingForTest() { _pending = null; }
 
-/* ── 회차에 실제로 적용하는 설정(v3.123 C3 · C4) ─────────────────────────── */
+/* ── 회차에 실제로 적용하는 설정(v3.141 C3 · C4) ─────────────────────────── */
 
 const both = (pick) => (x, y) => (Number.isFinite(x) && Number.isFinite(y) ? pick(x, y) : Number.isFinite(x) ? x : y);
 const lower = both(Math.min); const higher = both(Math.max);

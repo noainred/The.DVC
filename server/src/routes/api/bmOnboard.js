@@ -18,10 +18,11 @@ import { inUserScope, inUserWriteScope, isFullReadWriteScope, scopedVcenterIds }
 import { isDemoGuest } from '../../auth/demoGuest.js';
 import { isDemoId as isDemoBmId } from '../../mock/demo/storage.js';   // 보안 잔여 11-27 L7: 베어메탈 스토리지 데모 판정(bmstor 라우트 · 폴러와 같은 함수)
 import { config } from '../../config.js';
+import { rotatedOf, rotatedIdracOf } from '../../bmusage/onboard/edgeRotated.js';
 import * as RUN from '../../bmusage/onboard/onboardRun.js';
 import * as ED from '../../bmusage/onboard/edgeDeploy.js';
 import { testSavedOs } from '../../bmusage/onboard/connTest.js';   // 연결 시험 본체(접속 자격 해석은 라우트 밖 — 소스 스윕)
-import { ROW_CODE, WARN } from '../../bmusage/onboard/importAnalyze.js';
+import { ROW_CODE, WARN, hostKeyOf } from '../../bmusage/onboard/importAnalyze.js';
 import { TEMPLATE_COLUMNS, MAX_UPLOAD_BYTES, MAX_ROWS, parseOnboardFile } from '../../bmusage/onboard/importParse.js';
 import * as KS from '../../bmusage/onboard/keyStore.js';
 import * as REFS from '../../bmusage/onboard/refs.js';
@@ -33,6 +34,7 @@ const csvPerm = requirePerm('data.csv');   // v2.643: CSV · 텍스트 가져오
 const noDemo = (req, res, next) => (isDemoGuest(req.user) ? res.status(403).json({ ok: false, error: 'forbidden', reason: '데모 계정은 서버를 등록할 수 없습니다.' }) : next());
 const EDGE_ONLINE_MS = 15 * 60_000;   // 엣지 접속 판정 — 설정 인출(기본 몇 분)의 여러 배. 이보다 오래면 '끊김', 기록이 없으면 '모름'
 /** 키 관리 게이트 묶음 — 순서가 뜻이다(관리자 → tools → 소유자 등급 → OTP). */
+const EDGE_ROTATED = '비밀번호 일괄 변경으로 비밀번호를 바꾼 기록이 있는 서버입니다. 엣지가 등록을 지울 때 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요(공통 비밀번호로 접속하면 거부될 수 있습니다).';
 const keyAdmin = [adminOnly, toolsPerm, requireSettingsOwner, reauth];
 /**
  * 키 등록 전용 — 저장 방식이 키를 받을 수 없으면 **OTP 를 쓰기 전에** 거절한다(점검 B-5: 평문 정책 409 가 1회 비밀번호를 먼저 소모했다).
@@ -171,12 +173,14 @@ export function registerBmOnboard(api, deps = {}) {
     const { datacenterOfVcenter, listDatacenters } = await import('../../datacenter/store.js');
     const dcName = new Map((() => { try { return listDatacenters(); } catch { return []; } })().map((d) => [String(d.id), String(d.name || d.id)]));
     const corps = (snap?.vcenters || []).filter((v) => v && v.id).map((v) => ({ id: String(v.id), name: String(v.name || v.id), dc: dcName.get(String((() => { try { return datacenterOfVcenter(v.id); } catch { return ''; } })())) || '' }));
-    let edgeOf = null; let rttOf = null; let myCorps = [];
+    let edgeOf = null; let rttOf = null; let myCorps = []; let edgeHasIdrac = null; let edgeIdracRotated = null;
     if (isEdge) {
       try { myCorps = Object.keys((await import('../../bmusage/settings.js')).loadBmUsageSettings().corps || {}); } catch { myCorps = []; }
     } else {
       edgeOf = await (deps.edgeOfFactory || edgeOfFactory)();
       try { rttOf = await (await import('./hostCorp.js')).rttReader(); } catch { rttOf = null; }
+      try { edgeHasIdrac = await edgeHasIdracFactory(); } catch { edgeHasIdrac = null; }   // 모르면 ‘엣지에 없음’ — 계정 칸을 적게 한다(중앙 항목을 지우지 않는 쪽)
+      edgeIdracRotated = await rotatedIdracOf();
     }
     // 반증 F4 · F10: 지금 수집 대상(이 노드 분류 — 엣지 보고 서버 포함)으로 service_tag · 이름을 해석한다(purposeWrite 와 같은 '대상으로 해석될 때만').
     // 2차 재확인 G1: 용도 · 역할의 저장 키는 상세 화면과 같은 규칙(bmusage/purposeKey.js + 판정기 commonTag.js) — 공통 태그(‘To Be Filled By O.E.M.’ ·
@@ -196,9 +200,11 @@ export function registerBmOnboard(api, deps = {}) {
       tagMap = PK.tagTargetsOf(all, judge);   // 엣지 배포 적용(edgeApply.js)과 같은 함수(3차 재확인 H1)
     } catch { tagMap = null; names = null; }
     const ownerTier = await isOwnerTier(req);
+    // 표지를 모르던 판이 일괄 변경으로 바꾼 iDRAC — 등록부를 읽기 전에 표지를 채워야 공통 계정의 비밀번호로 덮이지 않는다(원장이 없는 설치본 · 엣지에서는 아무것도 하지 않는다)
+    try { await (await import('../../pwrotate/idracLink.js')).fillRotateMarks(); } catch (e) { console.warn(`[bm-onboard] 일괄 변경 표지를 확인하지 못했습니다: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
     // ⚠ 반증 F12: 등록부 사본은 **여기(마지막 await 뒤)** 에서 잡는다 — 이후 분석 · 적용은 await 없이 이어진다.
     return RUN.buildOnboardCtx({
-      D, corps, isEdge, myCorps, edgeOf, rttOf, ownerTier,
+      D, corps, isEdge, myCorps, edgeOf, rttOf, ownerTier, edgeHasIdrac, edgeIdracRotated,
       tagTarget: (tag) => (tagMap ? tagMap.get(String(tag).toLowerCase()) || null : null),   // G1: 대상을 못 읽으면 용도 · 역할은 적용하지 않는다(전역 태그로 쓰지 않게)
       fleetHas: names ? ({ name }) => names.has(String(name).toLowerCase()) : null,
       canView: (vc) => inUserScope(req.user, snap, vc), canWrite: (vc) => inUserWriteScope(req.user, snap, vc), fullScope: isFullReadWriteScope(req.user, snap),
@@ -255,12 +261,14 @@ export function registerBmOnboard(api, deps = {}) {
       // 사람이 본 판정과 지금 판정이 다르면(그 사이 등록부 · 키 · 범위 · 엣지 접속이 바뀜) 적용하지 않는다 — 다시 보게 한다.
       if (t(b.sig, 80) !== a.sig) return { status: 409, body: { ok: false, code: 'analysis-changed', reason: '분석한 뒤 등록부 · 키 · 엣지 상태가 바뀌어 판정이 달라졌습니다 — 다시 분석해 확인한 뒤 적용하세요.', sig: a.sig } };
       // 메인 결정(감사 H-1): 공통 계정 · SSH 키를 주소에 묶는 행이 있으면 설정 소유자 등급 + 본인 OTP — OTP 는 다른 검사를 모두 통과한 **뒤 마지막**(소모 순서).
-      if (a.rows.some((r) => (r.action === 'new' || r.action === 'update') && r.plan?.binds && !r.plan?.hidden)) {
+      // 따로 확인해야 하는 행(분석 needConfirm — 이 서버만의 비밀번호가 있는 서버를 엣지로): 확인한 행 번호만 적용한다. 확인하지 않은 행은 건너뛰므로 그 행 때문에 1회용 OTP 를 쓰지 않는다.
+      const confirmed = new Set((Array.isArray(b.confirm) ? b.confirm : []).slice(0, MAX_ROWS).filter((x) => Number.isInteger(x)));
+      if (RUN.pickRows(a.rows, confirmed).go.some((r) => r.plan.binds)) {
         if (!ctx.ownerTier) return { status: 403, body: { ok: false, error: 'forbidden', requiredOwner: true, reason: '공통 계정 · SSH 키를 주소에 묶는 적용은 설정 소유자(전체 범위)만 할 수 있습니다.' } };
         const g = await runGate(reauth, req);   // reauth 는 동기 — 이 await 사이에 다른 요청이 끼지 않는다(마이크로태스크)
         if (!g.ok) return { status: g.status, body: g.body };
       }
-      const r = RUN.applyOnboard(a.rows, { D, by: who(req), isEdge: ctx.isEdge, fileSha: a.fileSha });
+      const r = RUN.applyOnboard(a.rows, { D, by: who(req), isEdge: ctx.isEdge, fileSha: a.fileSha, confirmed });
       logAudit({ user: who(req), action: 'bm-usage.onboard.apply', target: t(f.name, 120), ip: req.ip || '',
         detail: JSON.stringify({ ok: !!r.ok, file: a.fileSha.slice(0, 16), summary: a.summary, applied: r.applied, code: r.code, step: r.step }).slice(0, 600) });
       return { status: r.ok ? 200 : (Number(r.status) || 500), body: { ...r, summary: a.summary } };
@@ -275,13 +283,14 @@ export function registerBmOnboard(api, deps = {}) {
     if (e) return res.status(503).json({ ok: false, code: 'registry-unreadable', registryUnreadable: true, reason: `엣지 배포 목록(${ED.EDGE_FILE_NAME})을 읽지 못했습니다.` });
     const snap = store.get();
     const scoped = !!scopedVcenterIds(req.user, snap);
+    const rotated = await rotatedOf();   // 빼기 전에 말한다 — 그 엣지에 이 서버만의 비밀번호가 있을 수 있다(근거는 중앙 원장 · 모름은 null)
     const agents = ED.edgeSummary().map((s) => {
       const rows = ED.edgeRowsFor(s.agent).filter((r) => (r.corp ? inUserScope(req.user, snap, r.corp) : !scoped));
       const pull = ED.onboardPullOf(s.agent);
       // v2.954(점검 A-4): 범위 계정에는 키 · 공통 계정 **이름**을 주지 않는다(있는지만) — /ssh-keys · /accounts 가 범위 계정에 가린 이름이 이 길로 나갔다(L-7 우회).
       return { agent: s.agent, pending: scoped ? undefined : s.pending, rows: rows.map((r) => ({ name: r.name, corp: r.corp, idracHost: !!r.idracHost, osHost: !!r.osHost,
-        osKey: scoped ? !!r.osKey : r.osKey, osCred: scoped ? !!r.osCred : r.osCred, idracCred: scoped ? !!r.idracCred : r.idracCred, enabled: r.enabled })),
-        total: scoped ? rows.length : s.rows, at: s.at, sig: s.sig, pulledAt: pull?.at || null, appliedSig: pull?.appliedSig || '', applied: pull?.applied || null, inSync: pull ? pull.appliedSig === s.sig : null,
+        osKey: scoped ? !!r.osKey : r.osKey, osCred: scoped ? !!r.osCred : r.osCred, idracCred: scoped ? !!r.idracCred : r.idracCred, enabled: r.enabled, rotated: rotated(r) })),
+        total: scoped ? rows.length : s.rows, at: s.at, sig: s.sig, pulledAt: pull?.at || null, appliedSig: pull?.appliedSig || '', applied: pull?.applied || null, appliedIdrac: pull?.idrac || null, inSync: pull ? pull.appliedSig === s.sig : null,
         // 결정(76~105 남긴 것 · 2026-11-20) A3: 마지막 인출에서 엣지가 적용 상태 파일을 읽지 못했다고 알렸나(불리언만 · 인출 기록이 없으면 false — 화면은 '모름')
         stateUnread: pull?.stateUnread === true };
     }).filter((a) => a.rows.length || !scoped);
@@ -291,7 +300,7 @@ export function registerBmOnboard(api, deps = {}) {
     res.json({ ok: true, agents, minEdgeVersion });
   });
 
-  api.delete('/tools/bm-usage/onboard/edge-rows', adminOnly, toolsPerm, noDemo, (req, res) => {
+  api.delete('/tools/bm-usage/onboard/edge-rows', adminOnly, toolsPerm, noDemo, async (req, res) => {
     const b = { ...(req.query || {}), ...bodyOf(req) };
     if (rejectNonText(res, b, ['agent', 'name'])) return undefined;   // 163회차: 객체 · 배열(쿼리 ?name[a]=1 포함)은 t() 의 String() 이 던져 500 이었다
     const agent = t(b.agent, 64); const name = t(b.name, 128);
@@ -300,9 +309,10 @@ export function registerBmOnboard(api, deps = {}) {
     if (!row || (row.corp ? !inUserScope(req.user, snap, row.corp) : !!scopedVcenterIds(req.user, snap))) return res.status(404).json({ ok: false, reason: '배포 행을 찾을 수 없습니다.' });
     // v2.954(점검 A-1): 귀속 없는 행은 조회 ∧ 쓰기 전체 범위만(적용 경로 ctx.fullScope 와 같은 판정) — 예전에는 쓰기 범위를 보지 않아 쓰기만 줄인 admin 이 뺄 수 있었다.
     if (row.corp ? !inUserWriteScope(req.user, snap, row.corp) : !isFullReadWriteScope(req.user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
+    const rotated = (await rotatedOf())(row);
     const r = ED.applyEdgeChanges({ removes: [{ agent, name: row.name }] }, { by: who(req) });
-    logAudit({ user: who(req), action: 'bm-usage.onboard.edge-remove', target: `${agent}/${row.name}`, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code }).slice(0, 200) });
-    send(res, r);
+    logAudit({ user: who(req), action: 'bm-usage.onboard.edge-remove', target: `${agent}/${row.name}`, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, ...(r.ok && rotated ? { rotated } : {}) }).slice(0, 200) });
+    send(res, r.ok ? { ...r, rotated, ...(rotated ? { note: EDGE_ROTATED } : {}) } : r);
   });
 
   /* 누락 점검 — 보드 커버리지와 같은 값(perfForRows → coverageOf) · 범위 계정은 자기 법인 서버만(미귀속 없음) · 주소는 관리자 판본만. */
@@ -390,4 +400,14 @@ export async function edgeOfFactory({ now = Date.now() } = {}) {
     const at = lastOf(a);
     return { agent: String(a).toLowerCase(), online: at == null ? null : now - at <= EDGE_ONLINE_MS };
   };
+}
+
+/**
+ * 그 엣지의 등록부에 이 접속처의 iDRAC 이 이미 있는가 — 엣지가 올린 등록부 목록(collector/remoteInventory.js)으로 본다(중앙이 엣지의 등록부를 아는 길은 이것뿐 · 목록이 없으면 false).
+ *   계정 칸을 비워 엣지로 옮기는 행은 이때만 받는다(엣지가 자기 값을 그대로 쓴다). 서비스 태그만 같고 주소가 다르면 엣지가 그 비밀번호를 지우므로 해당하지 않는다.
+ */
+export async function edgeHasIdracFactory() {
+  const { allRemoteServers } = await import('../../collector/remoteInventory.js'); const { findCollectorByName } = await import('../../collector/registry.js'); const { sameHostAs } = await import('../../idrac/registry.js');
+  const by = new Map(); for (const s of allRemoteServers()) if (s.type !== 'ome' && s.vcenterId) { const k = `${s.collectorId}|${s.vcenterId}|${hostKeyOf(s.host)}`; if (!by.has(k)) by.set(k, []); by.get(k).push(s); }
+  return ({ vc, agent, host }) => { const id = findCollectorByName(agent)?.id; return !!id && !!vc && (by.get(`${id}|${vc}|${hostKeyOf(host)}`) || []).some((s) => sameHostAs(s, host)); };
 }

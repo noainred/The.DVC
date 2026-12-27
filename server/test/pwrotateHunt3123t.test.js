@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123t.test.js — v3.123: **원장의 값은 그 값이 확인된 서버에만 간다**(`records.js` 기록 번호).
+ * pwrotateHunt3123t.test.js — v3.141: **원장의 값은 그 값이 확인된 서버에만 간다**(`records.js` 기록 번호).
  *   원장 · 시도 · 점검 기록의 열쇠는 등록 번호가 아니라 기록 번호다 — 등록 줄의 주소(물리 · iDRAC)나 vCenter(VM · ESXi)가 바뀌면 다른 서버이고, 되돌리면 앞 기록이 이어진다.
  *   번호가 다른 같은 서버(지웠다 다시 등록)는 합치지 않고 **읽기만** 한다: 값 후보 한 번 · 시도 횟수 합산 · 두 회차가 함께 잡지 않기 · '다른 등록에서 바뀜' 표지.
  * 등록부 · 대상 목록 · 수집기는 실제 코드를 돌리고, 서버만 가짜다(접속하지 않는다). 절대 시간 단언 없음. 무작위 순서는 `pwrotateIdModel3123.test.js`.
@@ -368,7 +368,7 @@ test('저장 계정 갱신이 원장에 묻는 번호는 그 등록의 **지금 
   assert.ok(Cs.syncSharedForOp);
 });
 
-test('v3.123 전의 엣지 — 번호가 갈린 VM 이 든 묶음은 저장 계정을 갱신하지 않게 내려보낸다(번호를 잘라 다른 VM 의 저장 값을 고치지 않게)', async () => {
+test('v3.141 전의 엣지 — 번호가 갈린 VM 이 든 묶음은 저장 계정을 갱신하지 않게 내려보낸다(번호를 잘라 다른 VM 의 저장 값을 고치지 않게)', async () => {
   const run = async (key, reg, o) => {
     await fresh({ credSync: true }); vcs(['vcE', 'https://10.3.0.1']); R._setExecNowForTest(() => () => null); const x = { ...lin('e1', { key, exec: 'edge:edge-1', corp: 'vcE', vcenterId: 'vcE' }), reg, was: [], seat: { host: '', vcUuid: 'u', vcAddr: '10.3.0.1:443', vmUuid: 'i', spot: 'v\ni' } }; put(x, { acc: { root: C[0] }, log: [] });
     const { id } = await mk('작전', [x]); const a = R.startPrecheck(id); await B.edgeTurn('edge-1'); await (await a).done; await plan(id); let sent; const p = R.startWave(id, { by: 'alice' });

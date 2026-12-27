@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateAckNeed3123.test.js — v3.123: 단계를 시작하기 전에 '살펴봤다' 고 표시할 서버 수를 **화면(pwText.ackNeed)과 서버(runner 의 단계 시작)가 같은 수로** 세는가.
+ * pwrotateAckNeed3123.test.js — v3.141: 단계를 시작하기 전에 '살펴봤다' 고 표시할 서버 수를 **화면(pwText.ackNeed)과 서버(runner 의 단계 시작)가 같은 수로** 세는가.
  * 화면이 다르게 세면 사람이 본 수와 서버가 되묻는 수가 어긋나고(표시했는데 409), 넓게 세면 이미 살펴본 서버를 단계마다 다시 묻는다. 가짜 통로만 쓴다(`_pwBox.js`).
  */
 import { test } from 'node:test';
@@ -62,7 +62,7 @@ test('살펴봤는지 물을 서버 수 — 멈춘 단계를 이어 할 때도 �
   const r = await R.startWave(o.id, { by: 'alice', ackAttention: true }); await r.done; assert.equal(r.started, 2);
 });
 
-/* ══ v3.123 2차 — 같은 화면의 다른 수(단추의 잠금 · 표의 열)도 서버와 대조한다 ══ */
+/* ══ v3.141 2차 — 같은 화면의 다른 수(단추의 잠금 · 표의 열)도 서버와 대조한다 ══ */
 
 test('점검할 서버 수 — 화면이 세는 수(단추의 잠금)와 서버가 고르는 수가 어떤 섞임에서도 같고, 0대면 서버도 거절한다(E-9 — 만들 때 제외된 서버만 남아도 단추가 열렸다)', async () => {
   await reset();

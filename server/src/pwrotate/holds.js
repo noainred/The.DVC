@@ -1,5 +1,5 @@
 /**
- * pwrotate/holds.js — **답을 아직 받지 못한 로그인 시도**(보류 · v3.123).
+ * pwrotate/holds.js — **답을 아직 받지 못한 로그인 시도**(보류 · v3.141).
  *
  * 왜: 시도 기록(`attempts`)은 결과가 돌아온 뒤에만 남는다. 엣지의 회신이 사라지거나 포탈이 묶음 도중 재시작하면 실제로 나간 거부가 어디에도 남지 않아, 다시 점검할 때마다 같은 후보를
  *   또 넣었다 — 계정당 상한이 2회인데 한 시간 안에 8회가 나갔다(재현 `pwrotateHunt3123f` E1). 서버가 잠그는 기준은 포탈이 답을 받았는지를 가리지 않는다.
@@ -83,7 +83,7 @@ export function tallyOf(mode, input, res, planFps = null) {
 }
 
 /**
- * **옛 판본 엣지**의 결과(v3.123.0 까지 — `attemptsAll` 없음) · 도중에 던져진 실행을 새 엔진의 시도 줄로 고쳐 읽는다(순수 · 짐작). 답이 없는 것은 거부였을 수 있다고 본다.
+ * **옛 판본 엣지**의 결과(v3.141.0 까지 — `attemptsAll` 없음) · 도중에 던져진 실행을 새 엔진의 시도 줄로 고쳐 읽는다(순수 · 짐작). 답이 없는 것은 거부였을 수 있다고 본다.
  *  · 엔진은 조합을 순서대로 하나씩 넣고 답이 없으면 거기서 멈춘다 — 답이 없는 것은 시도 기록에 없는 첫 조합 하나다.
  *  · 옛 엔진은 누구의 비밀번호를 묻는지 보지 않고 로그인 값을 sudo 에 넣었고, 그 결과를 알려 주지 않았다(targetpw 서버에서는 root 의 실패다) — sudo 로 열렸다는 근거가 없으면 두 계정 모두의 거부로 본다.
  */
@@ -94,7 +94,7 @@ function guessOf(mode, input, res, planFps) {
   if (mode === 'verify') {
     const got = list(res?.accounts); const via = input.via; const asked = new Map(list(input.verify).map((v) => [v.account, v])); const fpOf = (a) => asked.get(a)?.fp;
     const lost = (a) => UNANSWERED_LOGIN.has(a.login);
-    // 값을 보내지 않은 계정을 알려 주는 판본(`unsent` — v3.123.0): 거기에도 없고 판정도 없으면 답을 기다리다 끊긴 것이다. 알려 주지 않는 판본은, 판정이 하나라도 있으면 거기서 멈춘 것이고 하나도 없으면 어디까지 넣었는지 모른다
+    // 값을 보내지 않은 계정을 알려 주는 판본(`unsent` — v3.141.0): 거기에도 없고 판정도 없으면 답을 기다리다 끊긴 것이다. 알려 주지 않는 판본은, 판정이 하나라도 있으면 거기서 멈춘 것이고 하나도 없으면 어디까지 넣었는지 모른다
     const told = Array.isArray(res?.unsent); const never = new Set(told ? res.unsent : []); const via1 = res?.via?.login;
     if (told || !got.length) for (const a of asked.keys()) if (!never.has(a) && !got.some((g) => g.account === a)) put(a, fpOf(a));
     // 로그인 계정을 거쳐 확인하는 계정은 그 경유가 열렸을 때만 값을 넣은 것이다 — 경유가 거부됐으면 넣지 않았고, 경유의 답이 없으면 답 없는 것은 경유 쪽이다

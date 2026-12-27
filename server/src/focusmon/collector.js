@@ -156,7 +156,7 @@ export function createCollector(target, { interval, procEvery, keys, onSample, o
     try {
       await connect({ host: t.host, port: t.port, username: t.username, privateKey: pem, readyTimeout: READY_TIMEOUT_MS, signal: mine.signal },
         async (api) => {
-          focusAuthGuard.clearAuthStop(dev.id);
+          focusAuthGuard.clearAuthStop(dev.id, { dev });
           // 무출력 감시 — 반복문은 주기마다 줄을 낸다. 출력 없이 열린 채널 · 중간에 멈춘 원격 명령이 세션을 무기한 붙잡지 않게 끊는다(반증 9번).
           let lastLineAt = now();
           const idleMs = idleLimitMs(iv);
@@ -278,7 +278,7 @@ export async function testTarget(target, { keys, connect = withSsh, timeoutMs = 
   try {
     await connect({ host: target.host, port: target.port, username: target.username, privateKey: pem, readyTimeout: READY_TIMEOUT_MS, signal: ctl.signal },
       async (api) => { const r = await api.exec(TEST_COMMAND, 20_000); String(r.stdout || '').split('\n').forEach((l) => parser.push(l)); return {}; }, { signal: ctl.signal });
-    focusAuthGuard.clearAuthStop(dev.id);
+    focusAuthGuard.clearAuthStop(dev.id, { dev });
     if (!hello) return { ok: false, kind: 'bad-output', error: '서버 정보를 읽지 못했습니다(셸이 sh 계열인지 확인하세요).', ms: Date.now() - t0 };
     if (!hello.isLinux) return { ok: false, kind: 'unsupported-os', hello, error: '리눅스가 아닙니다.', ms: Date.now() - t0 };
     return { ok: true, kind: hello.rhelMajor?.startsWith('7.') ? 'ok' : 'os-unverified', hello, ms: Date.now() - t0 };

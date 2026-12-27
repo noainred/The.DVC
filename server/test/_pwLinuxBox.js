@@ -1,6 +1,6 @@
 /**
  * test/_pwLinuxBox.js — 비밀번호 일괄 변경 시험의 **가짜 Linux 서버**: 포탈이 보내는 명령 글을 이 컴퓨터의 `/bin/sh` 로 **실제로 돌린다**. sudo · su · chpasswd · id · getent · perl 만 가짜(임시 폴더)이고,
- * 그 답의 글과 실패를 세는 규칙은 배포판 다섯 가지(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)에서 본 것이다(2026-12-23 · v3.123 반증 A). 서버에 접속하지 않는다.
+ * 그 답의 글과 실패를 세는 규칙은 배포판 다섯 가지(EL7 · EL8 · EL9 · Ubuntu 24.04 · Leap 15)에서 본 것이다(2026-12-23 · v3.141 반증 A). 서버에 접속하지 않는다.
  *
  * `linuxBox(conf)` 한 번이 서버 한 대다. conf(전부 선택):
  *   pw:{root, admin, svc} 지금 값 · motd / bye: 로그인 셸의 시작 · 끝 파일이 두 출력에 찍는 글 · loginRc: 그 시작 파일이 하는 일(셸 글 — 예: exec 2>&1) · tally: 인증을 **시작할 때** 실패를 세는 서버(pam_tally)

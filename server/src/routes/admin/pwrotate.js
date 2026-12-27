@@ -69,14 +69,14 @@ function auditFormatReject(req, e) {
   try { audit(req, `${label} — 형식 오류로 거절`, 'pwrotate', 'OTP 확인 전 · 요청 형식이 올바르지 않음(본문 값은 기록하지 않음)'); } catch { /* 감사 기록 실패가 응답을 막지 않는다 */ }
 }
 
-/** 같은 셋에서 **OTP 가 틀린** 시도(v3.123 C9) — 공통 거부 줄(‘… (거부)’)로는 권한이 없는 것인지 OTP 를 맞히지 못한 것인지 가릴 수 없었다. 계정당 1분에 한 줄로 합친다. */
+/** 같은 셋에서 **OTP 가 틀린** 시도(v3.141 C9) — 공통 거부 줄(‘… (거부)’)로는 권한이 없는 것인지 OTP 를 맞히지 못한 것인지 가릴 수 없었다. 계정당 1분에 한 줄로 합친다. */
 const otpRejectGate = createDenyAuditGate();
 function auditOtpReject(req, reason) {
   const label = VALUE_ROUTE_LABEL[routeKey(req)]; if (!label) return;
   const sum = otpRejectGate(who(req)); if (!sum.write) return;
   try { audit(req, `${label} 거부 — OTP 인증 실패`, 'pwrotate', `${String(reason || '').slice(0, 160)}${foldedNote(sum.folded)}`); } catch { /* 감사 기록 실패가 응답을 막지 않는다 */ }
 }
-/** 시작한 대수의 감사 글 — 보내지 않는 서버(허용 시간 밖 · 실행할 곳을 정하지 못함)는 시작한 수에 넣지 않고 따로 적는다(v3.123 반증 E-10 · YC-9: 네 대 가운데 두 대만 바꾸고 '4대' 로 남았다). `what` = 대수 뒤에 붙일 말. */
+/** 시작한 대수의 감사 글 — 보내지 않는 서버(허용 시간 밖 · 실행할 곳을 정하지 못함)는 시작한 수에 넣지 않고 따로 적는다(v3.141 반증 E-10 · YC-9: 네 대 가운데 두 대만 바꾸고 '4대' 로 남았다). `what` = 대수 뒤에 붙일 말. */
 const startedText = (r, what = '') => `${r.started}대${what}${r.outside ? ` · 허용 시간 밖이라 보내지 않음 ${r.outside}대` : ''}${r.stuck ? ` · 실행할 곳을 정하지 못해 보내지 않음 ${r.stuck}대` : ''}`;
 /** 이름 목록을 감사 상세에 담는다 — 다 들어가지 않으면 '외 N대'(300자에서 말없이 잘리지 않게). */
 function namesText(names, max = 230) {
@@ -126,8 +126,11 @@ export function planFailView(r, sameText) {
   const int = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
   const values = int(r.failureCount) ?? fails.length;
   const servers = int(r.sameServers) ?? (values <= fails.length ? new Set(fails.map((f) => String(f.key))).size : null);
-  return { ...r, sameValue: { values, servers, noCurrentServers: int(r.noCurrentServers), ...(r.secretLocked === true ? { locked: true } : {}) }, reason: PLAN_SAME_REASON };   // locked = 이 회차에 먼저 만든 값이 있어 비밀 문구를 바꿀 수 없다(v3.123)
+  return { ...r, sameValue: { values, servers, noCurrentServers: int(r.noCurrentServers), ...(r.secretLocked === true ? { locked: true } : {}) }, reason: PLAN_SAME_REASON };   // locked = 이 회차에 먼저 만든 값이 있어 비밀 문구를 바꿀 수 없다(v3.141)
 }
+
+/** 감사 문구 — 이번 시작 · 승인 요청이 공통 계정 서버 몇 대를 나누는가(러너가 돌려준 수 — 나누지 않는 회차는 0). */
+const splitAudit = (r) => (r.split ? ` · 공통 계정 서버 ${r.split}대는 바꾸기 직전에 자기 비밀번호로 나눔` : '');
 
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
 export const DB_503 = 'pwrotate-db-unreadable';
@@ -169,7 +172,7 @@ export function otherApprovers(me) {
 }
 
 // 이 기능의 응답은 전부 no-store(v3.116 — 대상 · 계정 이름 · AD 계정 DN 이 실리는 목록 응답에 머리가 없었다. 값을 싣는 응답은 원래부터).
-// 요청의 데모 · 실제는 여기서 **한 번** 정해 끝까지 묶는다(v3.123 — pwrotate/demoMode.js). 첫 await 전에 읽는다: 인증을 끈 데모를 통과시키는 OTP 관문과 같은 판정이어야 한다.
+// 요청의 데모 · 실제는 여기서 **한 번** 정해 끝까지 묶는다(v3.141 — pwrotate/demoMode.js). 첫 await 전에 읽는다: 인증을 끈 데모를 통과시키는 OTP 관문과 같은 판정이어야 한다.
 const pwSafe = (fn) => async (req, res) => {
   const demo = isMockMode();
   try { res.set('Cache-Control', 'no-store'); await (await import('../../pwrotate/demoMode.js')).inMode(demo, () => fn(req, res)); } catch (e) { fail(res, e); }
@@ -180,7 +183,7 @@ const bad = (reason) => Object.assign(new Error(reason), { status: 400, expose: 
  * 본문의 목록 칸(keys · corps). **칸이 없으면 null(= 지정 안 함)** · 왔는데 배열이 아니거나 글자가 아닌 것이 섞였으면 400.
  * v3.116 점검 D2(재현): 예전에는 배열이 아닌 값을 null 로 바꿔 러너가 '전부' 로 읽었다 — `precheck {keys:{a:1}}` 가 회차의 전 대상(4,541대)에 후보 로그인 시도를 보냈다.
  *   글자가 아닌 항목을 말없이 거르지도 않는다(고른 것보다 적게 도는 것도 '고른 대로' 가 아니다).
- *   **빈 목록도 400** 이다(v3.123): 예전에는 `wave {corps:[]}` 가 '전 법인' 이고 `precheck {keys:[]}` 는 '없음' 이었다 — 고른 것이 하나도 없는 요청이 전 법인의 변경을 시작하지 않게. 전부면 칸을 뺀다.
+ *   **빈 목록도 400** 이다(v3.141): 예전에는 `wave {corps:[]}` 가 '전 법인' 이고 `precheck {keys:[]}` 는 '없음' 이었다 — 고른 것이 하나도 없는 요청이 전 법인의 변경을 시작하지 않게. 전부면 칸을 뺀다.
  * @param {{blank?:boolean}} [o] blank = 빈 글자 항목을 받는다(법인 목록 — '법인 미지정' 서버의 법인 값이 빈 글자다)
  */
 export function strs(v, max = 20_000, name = '서버 목록(keys)', { blank = false } = {}) {
@@ -194,7 +197,7 @@ export function strs(v, max = 20_000, name = '서버 목록(keys)', { blank = fa
 const CORPS = '법인 목록(corps)';
 /**
  * 미리 보기 주소의 법인 목록(`?corps=`) — **JSON 배열 글자**(`["vc1",""]`). 없음 · 빈 글자는 전 법인. 쉼표로 이은 옛 표기도 받는다(법인 번호에 쉼표가 없고 '법인 미지정' 이 아닐 때만 맞다).
- *   v3.123 반증 E-5(재현): 쉼표로만 나눠서, 번호에 쉼표가 든 법인은 미리 보기가 0대(시작 단추가 잠김)였고 '법인 미지정' 은 전 법인을 세어 보여 준 뒤 시작에서 거절됐다.
+ *   v3.141 반증 E-5(재현): 쉼표로만 나눠서, 번호에 쉼표가 든 법인은 미리 보기가 0대(시작 단추가 잠김)였고 '법인 미지정' 은 전 법인을 세어 보여 준 뒤 시작에서 거절됐다.
  */
 export function corpsQuery(v) {
   if (v === undefined || v === null || v === '') return null;
@@ -247,7 +250,7 @@ export async function createOpFormat(b = {}) {
  *   OTP 를 받는 라우트를 더하면 여기에도 줄을 더한다(검사할 것이 없으면 `() => null` — 빠지면 시험이 실패한다).
  */
 const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
-const seenDigest = (req) => (body(req).digest == null ? '' : need(body(req).digest, 64, '요청 표지(digest)'));   // 취소할 요청 — 화면에서 본 것(없으면 지금 요청 · v3.123)
+const seenDigest = (req) => (body(req).digest == null ? '' : need(body(req).digest, 64, '요청 표지(digest)'));   // 취소할 요청 — 화면에서 본 것(없으면 지금 요청 · v3.141)
 export const PRE_OTP = Object.freeze({
   'put /pwrotate/settings': async (req) => {
     const S = await import('../../pwrotate/settings.js');
@@ -273,11 +276,11 @@ export const PRE_OTP = Object.freeze({
   },
   'post /pwrotate/ops/:id/wave': (req) => {
     const b = body(req); const { seen } = b;
-    // seen = 화면이 보여 준 다음 단계(번호 · 대수 — v3.123). 그 사이 다른 사람이 단계를 시작했으면 '시험 5대' 를 보고 누른 시작이 더 큰 단계가 된다. 없으면 견주지 않는다(옛 화면 · API)
+    // seen = 화면이 보여 준 다음 단계(번호 · 대수 — v3.141). 그 사이 다른 사람이 단계를 시작했으면 '시험 5대' 를 보고 누른 시작이 더 큰 단계가 된다. 없으면 견주지 않는다(옛 화면 · API)
     if (seen != null && (typeof seen !== 'object' || Array.isArray(seen) || !Number.isSafeInteger(seen.wave) || !Number.isSafeInteger(seen.count))) throw bad('화면에서 본 단계(seen) 칸의 형식이 올바르지 않습니다 — 실행하지 않았습니다');
-    return { corps: strs(b.corps, 200, CORPS, { blank: true }), keys: strs(b.keys), ackAttention: flag(b.ackAttention, '확인(ackAttention)'), ackDigest: optText(b.ackDigest, '확인한 것의 표지(ackDigest)'), seen: seen ? { wave: seen.wave, count: seen.count } : null };
+    return { corps: strs(b.corps, 200, CORPS, { blank: true }), keys: strs(b.keys), ackAttention: flag(b.ackAttention, '확인(ackAttention)'), ackDigest: optText(b.ackDigest, '확인한 것의 표지(ackDigest)'), splitShared: flag(b.splitShared, '공통 계정 나누기(splitShared)'), seen: seen ? { wave: seen.wave, count: seen.count } : null };
   },
-  'post /pwrotate/ops/:id/approve': (req) => ({ digest: need(body(req).digest, 64, '요청 표지(digest)') }),   // 화면에서 본 요청(v3.123) — 그 사이 다른 요청으로 바뀌었으면 승인하지 않는다
+  'post /pwrotate/ops/:id/approve': (req) => ({ digest: need(body(req).digest, 64, '요청 표지(digest)') }),   // 화면에서 본 요청(v3.141) — 그 사이 다른 요청으로 바뀌었으면 승인하지 않는다
   'post /pwrotate/ops/:id/verify': (req) => ({ re: flag(body(req).re, '재검증(re)'), keys: strs(body(req).keys) }),
   'post /pwrotate/ops/:id/retry': (req) => { const keys = strs(body(req).keys); if (!keys) throw bad('다시 대기로 돌릴 서버(keys)를 골라야 합니다 — 실행하지 않았습니다'); return { keys }; },
   // 미변경으로 정리 — 사람이 서버에서 직접 확인했다는 표지(confirmed:true)가 있어야 한다(v3.118 사용자 결정 '6번 ②' — 화면의 체크 상자. 변경 예정 값을 버리는 동작이라 한 번의 잘못 누름으로 일어나지 않게)
@@ -290,7 +293,7 @@ export const PRE_OTP = Object.freeze({
   'post /pwrotate/ledger/reveal': (req) => {
     const b = body(req);
     if (b.which != null && !REVEAL_WHICH.includes(b.which)) throw bad('열람할 칸(which)을 알 수 없습니다 — 열지 않았습니다');   // 예전에는 모르는 값을 '현재 값' 으로 읽었다(요청과 다른 칸을 열었다)
-    // 버린 예정 값이 여럿이면 이력의 `dropped` 목록에서 고른 번호(v3.123) — 없으면 서버가 고른다(`ledger.pickDropped`). 다른 칸에 실은 번호는 말없이 무시하지 않는다(요청과 다른 값을 열지 않게)
+    // 버린 예정 값이 여럿이면 이력의 `dropped` 목록에서 고른 번호(v3.141) — 없으면 서버가 고른다(`ledger.pickDropped`). 다른 칸에 실은 번호는 말없이 무시하지 않는다(요청과 다른 값을 열지 않게)
     if (b.histId != null && (b.which !== 'dropped' || !Number.isSafeInteger(b.histId) || b.histId < 1)) throw bad('버린 · 밀려난 값의 번호(histId)가 올바르지 않습니다 — 열지 않았습니다');
     return { key: need(b.key, 300, '서버(key)'), account: need(b.account, 64, '계정(account)'), which: b.which || 'cur', ...(b.histId != null ? { histId: b.histId } : {}) };
   },
@@ -379,7 +382,7 @@ export function registerPwRotate(adminRouter) {
     const next = r.settings;
     const sole = r.soleOwner ? ' · 단독 소유자 — 승인 없이 적용' : '';   // 표지 머리(잘리지 않는다) — 약화 사유는 바뀐 칸 목록 뒤의 남는 자리에(F6)
     // 감사 상세(300자)에 **바뀐 칸 이름**을 싣는다(v3.118 결함 8 — 허용 창 · 시간대 · 차단기만 바꾼 저장이 무엇을 바꿨는지 없이 남았다). 값은 싣지 않는다 · 앞의 고정 줄과 단독 소유자 표지를 뺀 자리만큼 **맨 뒤에**.
-    const gone = r.droppedPending ? ` · 대기 중이던 ${String(r.droppedPending.requestedBy).slice(0, 64)} 의 승인 요청 무효` : '';   // 이 저장으로 기준이 바뀌어 사라진 요청(v3.123)
+    const gone = r.droppedPending ? ` · 대기 중이던 ${String(r.droppedPending.requestedBy).slice(0, 64)} 의 승인 요청 무효` : '';   // 이 저장으로 기준이 바뀌어 사라진 요청(v3.141)
     const head = `2인 승인 ${before.twoPerson ? '켬' : '끔'}→${next.twoPerson ? '켬' : '끔'} · 시도 상한 계정 ${next.perAccountTries}/서버 ${next.perTargetTries} · 단계 ${next.waves.join('/')}${gone}`;
     audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', settingsAuditDetail(head, S.changedKeysText, before, next, sole, r.soleOwner ? r.weak.map((c) => S.WEAKEN_TEXT[c] || c) : []));
     res.json({ ok: true, applied: true, settings: next, ...(r.droppedPending ? { droppedPending: r.droppedPending } : {}), ...(r.soleOwner ? { soleOwner: true, note: '단독 소유자 — 승인 없이 적용', weak: r.weak.map((code) => ({ code, text: S.WEAKEN_TEXT[code] || code })) } : {}) });
@@ -407,6 +410,21 @@ export function registerPwRotate(adminRouter) {
     const { targetsWithStatus } = await import('../../pwrotate/views.js');
     res.json({ ok: true, kind, ...(await targetsWithStatus(kind)) });
   }));
+  /* 정책 준수 현황 — 서버마다 이 포탈이 난수 비밀번호로 바꾼 기록(읽기 전용 · 값 없음) */
+  adminRouter.get('/pwrotate/policy', ...gate, pwSafe(async (req, res) => {
+    const kind = ['os', 'esxi', 'idrac'].includes(req.query.kind) ? req.query.kind : 'os';
+    const V = await import('../../pwrotate/policyView.js');
+    res.json({ ok: true, kind, ...(await V.policyRows(kind)) });
+  }));
+  adminRouter.get('/pwrotate/policy/export', ...gate, csvPerm, pwSafe(async (req, res) => {
+    const kind = ['os', 'esxi', 'idrac'].includes(req.query.kind) ? req.query.kind : 'os';
+    const V = await import('../../pwrotate/policyView.js'); const v = await V.policyRows(kind); const csv = await V.policyCsv(v);
+    audit(req, '비밀번호 정책 준수 현황 내보내기(CSV · 비밀 없음)', 'pwrotate', `${kind} ${v.rows.length}대`);
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="password-policy-${kind}-${todayStamp()}.csv"`);
+    res.set('Cache-Control', 'no-store');
+    res.send(csv);
+  }));
   adminRouter.get('/pwrotate/extra-targets', ...gate, pwSafe(async (req, res) => { const V = await import('../../pwrotate/views.js'); res.json({ ok: true, rows: await V.listExtra() }); }));
   adminRouter.post('/pwrotate/extra-targets', ...gateOtp, pwSafe(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
@@ -426,7 +444,7 @@ export function registerPwRotate(adminRouter) {
     const V = await import('../../pwrotate/views.js');
     await PRE_OTP['post /pwrotate/marks'](req);
     const r = await V.setMark(req.body?.key, { kind: req.body?.kind, laps: req.body?.laps, by: who(req) });
-    const { kind, laps } = req.body || {};   // 형식은 위(PRE_OTP)에서 봤다 — 보낸 칸만 적는다(v3.123 C9: LAPS 표지를 바꿔도 '종류 -' 로만 적혔다)
+    const { kind, laps } = req.body || {};   // 형식은 위(PRE_OTP)에서 봤다 — 보낸 칸만 적는다(v3.141 C9: LAPS 표지를 바꿔도 '종류 -' 로만 적혔다)
     audit(req, '비밀번호 변경 대상 지정', String(req.body?.key || '').slice(0, 120), r.cleared === false ? '지정이 없던 서버 — 바꾼 것 없음'
       : [kind === undefined ? '' : kind ? `종류 ${kind}` : '종류 지정 풂', laps === undefined ? '' : laps === true ? 'LAPS 관리로 지정' : laps === false ? 'LAPS 아님으로 지정' : 'LAPS 지정 풂'].filter(Boolean).join(' · '));
     res.json(r);
@@ -440,8 +458,8 @@ export function registerPwRotate(adminRouter) {
     const k = await vaultState(true);
     if (!k.ok) return res.status(k.code === 'passwords-need-encryption' ? 409 : 503).json({ ok: false, reason: k.reason || '암호화 키가 준비되지 않아 회차를 만들 수 없습니다(새 값을 안전하게 기록할 수 없습니다).', code: k.code === 'passwords-need-encryption' ? k.code : VAULT_503 });
     const b = req.body || {};
-    const r = await O.createOp({ campaign: b.campaign, kind: b.kind, title: b.title, scope: b.scope, method: b.method, rule: b.rule, singleScope: b.singleScope, accounts: b.accounts, candidates: b.candidates, pilotCount: b.pilotCount, requestId: b.requestId }, { by: who(req) });
-    if (!r.reused) audit(req, '비밀번호 일괄 변경 회차 만들기', r.id, `대상 ${r.targets}대(바꿀 수 있는 ${r.usable}대) · 후보 ${r.candidates}개 · 방식 ${String(b.method).slice(0, 10)}${r.folderUnknown ? ` · 폴더 위치를 모르는 VM ${r.folderUnknown}대는 넣지 않음` : ''} · 작전 ${String(b.campaign || '').slice(0, 60)}`);   // 다시 보낸 요청은 새로 만든 것이 없다
+    const r = await O.createOp({ campaign: b.campaign, kind: b.kind, title: b.title, scope: b.scope, method: b.method, rule: b.rule, singleScope: b.singleScope, accounts: b.accounts, candidates: b.candidates, pilotCount: b.pilotCount, splitShared: b.splitShared, requestId: b.requestId }, { by: who(req) });
+    if (!r.reused) audit(req, '비밀번호 일괄 변경 회차 만들기', r.id, `대상 ${r.targets}대(바꿀 수 있는 ${r.usable}대) · 후보 ${r.candidates}개 · 방식 ${String(b.method).slice(0, 10)}${r.folderUnknown ? ` · 폴더 위치를 모르는 VM ${r.folderUnknown}대는 넣지 않음` : ''} · 작전 ${String(b.campaign || '').slice(0, 60)}${r.splits ? ' · 공통 계정 서버는 바꾸기 직전에 자기 비밀번호로 나눔' : ''}`);   // 다시 보낸 요청은 새로 만든 것이 없다
     res.json({ ok: true, ...r });
   }));
   adminRouter.get('/pwrotate/ops/:id', ...gate, pwSafe(async (req, res) => {
@@ -474,7 +492,7 @@ export function registerPwRotate(adminRouter) {
     const r = await R.makePlan(idOf(req), { secret: f.secret, seed: f.seed, single: f.single }, { by: who(req) });
     // 거절이면 화면 꼴로(D1 — 지금 값과 같아 거절이면 요약 줄의 수를 붙인다. 수는 러너가 판정과 같은 읽기에서 센 것이다 — 여기서 따로 세지 않는다)
     const out = r.ok ? r : planFailView(r, (await import('../../pwrotate/policy.js')).ISSUE_TEXT['same-as-current']);
-    const typed = !r.ok && !r.failureCount;   // 넣은 비밀 문구 · 씨앗 · 단일 값 자체의 문제(서버마다의 기준 미달이 아니다 — v3.123 반증 E-22: '기준 미달 0건' 으로 남았다)
+    const typed = !r.ok && !r.failureCount;   // 넣은 비밀 문구 · 씨앗 · 단일 값 자체의 문제(서버마다의 기준 미달이 아니다 — v3.141 반증 E-22: '기준 미달 0건' 으로 남았다)
     audit(req, r.ok ? '비밀번호 변경 새 값 만들기(원장 선기록)' : out.sameValue ? '비밀번호 변경 새 값 만들기 거절(지금 값과 같음)' : typed ? '비밀번호 변경 새 값 만들기 거절(넣은 값의 문제)' : '비밀번호 변경 새 값 만들기 실패(기준 미달)', idOf(req),
       r.ok ? `서버 ${r.servers}대 · 값 ${r.values}개${r.values ? ` · 길이 ${r.lengths.min}~${r.lengths.max}` : ''}${r.excluded ? ` · 다른 회차가 잡고 있어 뺀 서버 ${r.excluded}대` : ''}` : out.sameValue ? `지금 값과 같음 ${out.sameValue.values}건 · 아무것도 기록하지 않음` : typed ? '비밀 문구 · 씨앗 · 단일 비밀번호가 조건에 맞지 않음 · 아무것도 기록하지 않음' : `기준 미달 ${r.failureCount}건`);
     res.status(r.ok ? 200 : 400).json(out);
@@ -484,22 +502,24 @@ export function registerPwRotate(adminRouter) {
     const pv = await R.previewWave(idOf(req), { corps: corpsQuery(req.query.corps) });
     const byCorp = new Map(); for (const t of pv.rows) byCorp.set(t.corp, (byCorp.get(t.corp) || 0) + 1);   // 법인 칸은 사람이 적은 글자일 수 있다 — 객체의 기본 속성 이름(constructor …)이어도 제대로 센다
     const ask = A.approvalNeed(await D.pwDb(), pv.op, pv);   // 시작할 때와 같은 판정(runner.startWave)
+    // 공통 계정으로 붙는 서버 수(값 없음) — 내부 칸 held 만 빼고 그대로 싣는다(이름을 옮겨 적다 화면과 어긋났다)
+    const shared = pv.rows.length ? await R.waveShared(pv.op, pv.rows) : null; const approvalGap = await R.approvalGapOf(pv, { requesterOk: ownerReady, shared }); if (shared) delete shared.held;
     // count = 이 단계의 대수(창 밖 서버 포함 — 시작이 본 단계와 견주는 수) · outside = 그 가운데 지금 허용 시간 밖이라 보내지 않을 서버(없으면 null)
-    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, outside: R.outsideOf(pv.op.cfg.settings, pv.rows), behind: pv.behind || 0, elsewhere: pv.elsewhere || 0, byCorp: Object.fromEntries(byCorp), keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: ask.need, approvalWhy: A.approvalWhyText(ask), approvalGap: await R.approvalGapOf(pv, { requesterOk: ownerReady }), ackDigest: R.ackNeed(await D.pwDb(), pv.op, pv).digest });
+    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, outside: R.outsideOf(pv.op.cfg.settings, pv.rows), behind: pv.behind || 0, elsewhere: pv.elsewhere || 0, byCorp: Object.fromEntries(byCorp), keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: ask.need, approvalWhy: A.approvalWhyText(ask), approvalGap, ackDigest: R.ackNeed(await D.pwDb(), pv.op, pv).digest, shared });
   }));
   adminRouter.post('/pwrotate/ops/:id/wave', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const f = PRE_OTP['post /pwrotate/ops/:id/wave'](req);
-    const r = await R.startWave(idOf(req), { by: who(req), corps: f.corps, keys: f.keys, ackAttention: f.ackAttention, ackDigest: f.ackDigest, seen: f.seen })
+    const r = await R.startWave(idOf(req), { by: who(req), corps: f.corps, keys: f.keys, ackAttention: f.ackAttention, ackDigest: f.ackDigest, seen: f.seen, splitShared: f.splitShared })
       .catch((e) => { if (e?.aside) audit(req, '비밀번호 변경 단계 — 시작하지 않음', idOf(req), `실행할 곳을 정하지 못한 서버 ${e.aside}대를 ‘닿지 못함’ 으로 뺌`); throw e; });
-    audit(req, r.needApproval ? '비밀번호 변경 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? `${r.count}대 · ${r.why === 'last' ? '전체 단계' : '승인 없이 바꾼 서버가 정한 비율을 넘음'}` : startedText(r)}${f.ackAttention ? ' · 확인 필요 서버를 살펴봤다고 표시함' : ''}`);
+    audit(req, r.needApproval ? '비밀번호 변경 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? `${r.count}대 · ${r.why === 'last' ? '전체 단계' : '승인 없이 바꾼 서버가 정한 비율을 넘음'}` : startedText(r)}${r.turnedOn ? ' · 공통 계정 나누기 켬' : ''}${splitAudit(r)}${f.ackAttention ? ' · 확인 필요 서버를 살펴봤다고 표시함' : ''}`);
     res.json({ ok: true, needApproval: !!r.needApproval, wave: r.wave, count: r.needApproval ? r.count : r.started, outside: r.outside || 0 });
   }));
   adminRouter.post('/pwrotate/ops/:id/approve', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const { digest } = PRE_OTP['post /pwrotate/ops/:id/approve'](req);
     const r = await R.approveWave(idOf(req), { by: who(req), digest, requesterOk: ownerReady });
-    audit(req, '비밀번호 변경 단계 승인 · 시작', idOf(req), `단계 ${r.wave} · ${startedText(r)} · 요청 ${String(r.requestedBy || '').slice(0, 64)}`);
+    audit(req, '비밀번호 변경 단계 승인 · 시작', idOf(req), `단계 ${r.wave} · ${startedText(r)}${splitAudit(r)} · 요청 ${String(r.requestedBy || '').slice(0, 64)}`);
     res.json({ ok: true, wave: r.wave, count: r.started, outside: r.outside || 0 });
   }));
   adminRouter.post('/pwrotate/ops/:id/approval-cancel', ...gate, pwSafe(async (req, res) => {
@@ -547,7 +567,7 @@ export function registerPwRotate(adminRouter) {
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    // 이미 닫힌 회차에 온 요청은 아무것도 바꾸지 않았다 — '닫기 … 0대' 로 적지 않는다(v3.123)
+    // 이미 닫힌 회차에 온 요청은 아무것도 바꾸지 않았다 — '닫기 … 0대' 로 적지 않는다(v3.141)
     if (r.already) audit(req, '비밀번호 변경 회차 닫기 요청 — 이미 닫힌 회차', idOf(req), `바꾼 것 없음(지금 상태 ${r.status === 'cancelled' ? '취소됨' : '닫힘'})`);
     else audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${r.unsavedLeft ? ` · 바꿨지만 포탈에 저장하지 못한 서버 ${r.unsavedLeft}대` : ''}${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
@@ -574,7 +594,7 @@ export function registerPwRotate(adminRouter) {
     res.set('Cache-Control', 'no-store');
     const names = await (await import('../../pwrotate/views.js')).corpNames();
     const l = await L.listLedger();
-    // 총수 · 잘렸는지를 함께 준다(v3.123 — 예전에는 앞 2만 줄에서 말없이 끊겨, 화면이 그것을 '전체' 로 세었다)
+    // 총수 · 잘렸는지를 함께 준다(v3.141 — 예전에는 앞 2만 줄에서 말없이 끊겨, 화면이 그것을 '전체' 로 세었다)
     res.json({ ok: true, total: l.total, truncated: l.truncated, rows: l.rows.map((r) => ({ ...r, type: r.kind, corpName: names.get(r.corp) || r.corp || '법인 미지정' })) });
   }));
   adminRouter.get('/pwrotate/ledger/history', ...gate, pwSafe(async (req, res) => {

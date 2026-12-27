@@ -28,7 +28,7 @@ const P = await import('../src/pwrotate/policy.js');
 const Sz = await import('../src/pwrotate/sanitize.js');
 const St = await import('../src/pwrotate/settings.js');
 const A = await import('../src/pwrotate/ad.js');
-const C = await import('../src/pwrotate/credsync.js');
+const C = await import('../src/pwrotate/credsync.js'); const SE = await import('../src/pwrotate/storeEntry.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
 const { registerPwRotate, otherApprovers } = await import('../src/routes/admin/pwrotate.js');
@@ -469,7 +469,7 @@ test('B9 라우트 — 승인할 다른 소유자가 없으면 단독 소유자 
   assert.equal(st.body.settingsPending.digest, p.pending.digest); assert.equal(st.body.settingsApprovers, 0); assert.ok(st.body.weakenText['two-person-off']);
   r = await call('post /pwrotate/settings/approve', { body: { digest: p.pending.digest }, user: 'alice' });
   assert.equal(r.code, 403); assert.equal(St.loadSettings().twoPerson, true);
-  // v3.123: 요청한 사람이 **지금** 설정 소유자가 아니면(이 설치에 없는 계정 alice) 그 요청은 승인되지 않고 지워진다 — 소유자(OTP 등록 · 전체 범위)의 요청은 승인된다
+  // v3.141: 요청한 사람이 **지금** 설정 소유자가 아니면(이 설치에 없는 계정 alice) 그 요청은 승인되지 않고 지워진다 — 소유자(OTP 등록 · 전체 범위)의 요청은 승인된다
   r = await call('post /pwrotate/settings/approve', { body: { digest: p.pending.digest }, user: 'bob' });
   assert.equal(r.code, 409); assert.equal(r.body.code, 'requester-lost'); assert.equal(St.loadSettings().twoPerson, true); assert.equal(St.pendingSettings(), null);
   {
@@ -546,7 +546,7 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
   const deps = (over = {}) => ({
     bmstor: { registryLoadError: () => null, listBmServersRaw: () => structuredClone(reg) },
     keyStore: { keyStoreLoadError: () => null, accountById: (id) => (accounts[id] ? { ...accounts[id] } : null), accountFamily: (a) => (a?.os === 'windows' ? 'windows' : 'linux') },
-    refs: { effectiveAccountOf: (s) => (s.credRef ? { source: 'own', accountId: s.credRef } : s.inherit ? { source: 'os', accountId: 'a_000000000002' } : { source: 'own' }) },
+    refs: { accountSides: (s) => [{ shared: false, unread: false, ef: s.credRef ? { source: 'own', accountId: s.credRef } : s.inherit ? { source: 'os', accountId: 'a_000000000002' } : { source: 'own' } }] },
     saveAccountChecked: async (a) => { saved.push(a); return { ok: true }; },
     ...over,
   });
@@ -652,7 +652,7 @@ test('B13 판정 함수는 중앙 · 엣지가 같다 — 그 서버만의 저�
   assert.equal(C.ownEntryCode(null, 'root'), 'not-found');
   assert.equal(C.ownEntryCode({ username: 'admin', password: 'x' }, 'root', { inheritActive: inh }), 'other-account');
   assert.equal(C.ownEntryCode({ password: 'x' }, 'root', { inheritActive: inh, defaultUser: 'root' }), '');
-  // v3.123 반증 B-7: 이름의 대소문자는 Windows 만 가리지 않는다(Linux 의 'ROOT' 는 다른 계정이다 — 그 계정의 저장 값을 덮지 않는다)
+  // v3.141 반증 B-7: 이름의 대소문자는 Windows 만 가리지 않는다(Linux 의 'ROOT' 는 다른 계정이다 — 그 계정의 저장 값을 덮지 않는다)
   assert.equal(C.ownEntryCode({ password: 'x' }, 'ROOT', { inheritActive: inh, defaultUser: 'root' }), 'other-account');
   assert.equal(C.ownEntryCode({ username: 'Administrator', password: 'x' }, 'administrator', { inheritActive: inh, win: true }), '');
   assert.equal(C.ownEntryCode({ username: 'root', password: 'x', credRef: 'a_1' }, 'root', { inheritActive: inh }), 'shared-cred');
@@ -663,9 +663,9 @@ test('B13 판정 함수는 중앙 · 엣지가 같다 — 그 서버만의 저�
   assert.equal(C.ownEntryCode({ username: 'root' }, 'root', { shared: false }), '', 'iDRAC 등록부는 공유 판정이 없다');
   for (const c of ['shared-cred', 'ssh-key', 'inherit', 'addr-only', 'no-password', 'not-found', 'other-account', 'ambiguous']) assert.ok(Sz.CREDSYNC_REASONS[c], c);
   assert.match(C.bmSharedReason({ credRef: 'a_1' }, inh), /공통 계정/); assert.equal(C.bmSharedReason({ password: 'x' }, inh), '');
-  // 접속하는 자리(주소 · 포트) — v3.123 부터 중앙도 엣지도 이것 하나로 견준다(예전 hostKey · hostPort). iDRAC 의 포트는 주소에 실려 있다
-  assert.equal(C.spotOf('idrac', ' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp:443'); assert.equal(C.spotOf('idrac', '10.0.0.5:8443'), '10.0.0.5:8443'); assert.equal(C.spotOf('idrac', 'http://10.0.0.5'), '10.0.0.5:80'); assert.equal(C.spotOf('idrac', null), '');
-  assert.equal(C.spotOf('bm', ' Srv-01.Corp. ', 22, true), 'srv-01.corp:22'); assert.equal(C.spotOf('bm', '[2001:DB8::1]', 5986, false), '2001:db8::1'); assert.equal(C.spotOf('bm', '10.0.0.5', undefined, true), '', '포트를 모르는 SSH 대상'); assert.equal(C.spotOf('bm', null, 22, true), '');
+  // 접속하는 자리 — 등록 줄을 찾을 때의 주소(storeEntry.js hostKey: 스킴 · 경로 · 포트 · 끝 점을 뗀다)와, 같은 자리인가(sameAddr: SSH 와 iDRAC 은 포트까지)
+  assert.equal(SE.hostKey(' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp'); assert.equal(SE.hostKey('10.0.0.5:22'), '10.0.0.5'); assert.equal(SE.hostKey('fe80::1'), 'fe80::1'); assert.equal(SE.hostKey('[2001:DB8::1]'), '2001:db8::1'); assert.equal(SE.hostKey(' Srv-01.Corp. '), 'srv-01.corp'); assert.equal(SE.hostKey(null), '');
+  for (const [p, row, host, port, want] of [['idrac', { host: ' HTTPS://Idrac-01.Corp:443/redfish ' }, 'idrac-01.corp', 0, true], ['idrac', { host: '10.0.0.5' }, '10.0.0.5:8443', 0, false], ['idrac', { host: '10.0.0.5' }, 'http://10.0.0.5', 0, false], ['bm', { host: 'srv-01.corp', port: 22, channel: 'ssh' }, ' Srv-01.Corp. ', undefined, true], ['bm', { host: '10.0.0.5', port: 22, channel: 'ssh' }, '10.0.0.5', 2222, false], ['bm', { host: '[2001:DB8::1]', port: 5986, channel: 'winrm' }, '2001:db8::1', 22, true]]) assert.equal(SE.sameAddr(p, row, { host, port }), want, `${p} ${row.host} ${host}`);
 });
 
 test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으로 자기 등록부의 같은 주소 항목을 갱신하고, 요약(수 · 사유 코드)만 돌려준다', async () => {
@@ -705,8 +705,11 @@ test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으�
   assert.deepEqual(r3, { updated: 0, skipped: 2, failed: 1, reasons: { 'shared-cred': 1, internal: 1, 'write-failed': 1 }, unsaved: [{ key: 'bm:central-1', account: 'root', code: 'write-failed' }], was: [] });
   assert.deepEqual(calls.map((c) => [c.row.key, c.row.host, c.account, c.o.match]), [['bm:central-1', '10.7.0.1', 'root', 'host']]);
   // 중앙(key 로 찾기)은 예전 그대로 — 등록부에 없는 key 는 메모 없이 지나간다
-  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1' }, 'root', 'X'), { updated: [], failed: [], skipped: [] });
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.99' }, 'root', 'X'), { updated: [], failed: [], skipped: [] });
   assert.equal(pwOf('own'), 'Verified#Value2');
+  // 난수 정책 재설계: 저장 자리는 번호가 아니라 주소다 — 번호가 사라졌어도 그 주소로 등록된 항목이 새 값을 가진다(그대로 두면 옛 비밀번호로 계속 접속한다). 엣지 담당 항목은 중앙이 고치지 않는다
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1' }, 'root', 'By#Address-3'), { updated: ['bmstor'], failed: [], skipped: [] }); assert.equal(pwOf('own'), 'By#Address-3');
+  assert.deepEqual(await C.syncStored({ key: 'bm:none', host: '10.7.0.1', exec: 'edge:e1' }, 'root', 'X'), { updated: [], failed: [], skipped: [] }); assert.equal(pwOf('own'), 'By#Address-3', '엣지에서 바꾼 서버의 주소는 이 포탈의 등록부와 견주지 않는다');
 });
 
 test('B13 엣지 워커 — 중앙이 켜 둔 묶음(args.credSync === true)만 갱신을 돌리고, 요약을 회신에 싣는다. 받은 비밀을 파일 · 로그에 쓰지 않는다', async () => {

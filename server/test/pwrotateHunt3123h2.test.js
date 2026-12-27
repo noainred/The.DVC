@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123h2.test.js — v3.123 반증이 다시 찾은 결함(대상 목록 · 추가 대상):
+ * pwrotateHunt3123h2.test.js — v3.141 반증이 다시 찾은 결함(대상 목록 · 추가 대상):
  *   D-1 · D-12 같은 서버의 두 줄(잠금 열쇠 `serverLockKeys` · 짝 `twinIndex` · 중복 `claim`) · D-2 같은 vCenter 를 두 번호로 등록 · D-4 지금의 담당(`execNow`) ·
  *   D-7 이름이 같은 데이터센터 둘 · E-1 추가 대상 · 서버 등록부의 같은 서버(중복 판정) · E-2 모호한 IP 표기 · E-17 요청 칸의 형.
  *   기록 번호(그 줄이 어느 서버의 원장인가)는 `pwrotateHunt3123t.test.js`.
@@ -126,11 +126,13 @@ test('D-12: 중복 등록 판정도 엣지 이름의 대소문자를 가리지 �
   assert.equal(two['x:e1'].noChannel, 'duplicate-address', '법인 담당(관측한 이름 ‘EDGE-PL’)을 따라간 줄과 사람이 적은 이름(‘edge-pl’)');
 });
 
-test('D-1: 같은 주소의 iDRAC 두 줄(법인이 있는 줄 · 빈 줄)은 실행 위치가 갈려도 한 번만 — 법인이 다르면 다른 장비다', () => {
-  const idrac = (id, vcenterId, host = 'https://10.30.3.1') => ({ id, name: `idrac-${id}`, host, vcenterId, username: 'root' });
+test('D-1: 같은 주소의 iDRAC 두 줄 — 실행 위치가 갈리고(법인이 있는 줄 · 빈 줄) 가릴 재료가 없으면 저마다 대상이되 동시에는 돌지 않는다 · 서비스 태그가 같으면 한 번만 · 법인이 다르면 다른 장비다', () => {
+  const idrac = (id, vcenterId, host = 'https://10.30.3.1', serviceTag = '') => ({ id, name: `idrac-${id}`, host, vcenterId, username: 'root', serviceTag });
   const of = (list) => byKey(T.composeTargets({ kind: 'idrac', vcenters: VCS, execMap: EXEC, idrac: list }));
   const by = of([idrac('i1', 'vcE'), idrac('i2', '', '10.30.3.1:443')]);
-  assert.deepEqual([by['idrac:i1'].channel, by['idrac:i2'].noChannel, by['idrac:i2'].dupOf], ['idrac', 'duplicate-address', 'idrac:i1'], '예전에는 엣지와 중앙이 함께 바꿨다');
+  assert.deepEqual([by['idrac:i1'].channel, by['idrac:i2'].channel, by['idrac:i2'].dupOf], ['idrac', 'idrac', undefined], '빼면 다른 장비였을 때 옛 비밀번호가 말없이 남는다');
+  assert.ok(meets(by['idrac:i1'], by['idrac:i2']), '엣지와 중앙이 한 장비를 함께 바꾸지 않는다'); assert.ok(meets(of([idrac('i1', 'vcE'), idrac('i2', 'vcF')])['idrac:i1'], of([idrac('i1', 'vcE'), idrac('i2', 'vcF')])['idrac:i2']), '법인 번호가 서로 다르게 적혔어도 주소 · 포트가 같으면 기다린다');
+  const tag = of([idrac('i1', 'vcE', undefined, 'TAG0001'), idrac('i2', '', '10.30.3.1:443', 'tag0001')]); assert.deepEqual([tag['idrac:i1'].channel, tag['idrac:i2'].noChannel, tag['idrac:i2'].dupOf], ['idrac', 'duplicate-address', 'idrac:i1'], '서비스 태그가 같으면 한 장비다');
   const apart = of([idrac('i1', 'vcE'), idrac('i2', 'vcF')]); assert.deepEqual([apart['idrac:i1'].channel, apart['idrac:i2'].channel], ['idrac', 'idrac'], '법인마다 사설 대역이 겹친다');
   assert.equal(of([idrac('i1', 'vcE'), idrac('i2', '', 'https://10.30.3.1:8443')])['idrac:i2'].channel, 'idrac', '포트가 다르면 다른 것');
 });
@@ -386,11 +388,11 @@ test('D-2: 물리 서버 · iDRAC 의 법인도 같은 vCenter 면 같은 법인
   const vcenters = [{ id: 'vcA', name: 'A', host: 'https://vc.corp.example' }, { id: 'vcB', name: 'A(새)', host: 'https://vc.corp.example' }]; const execMap = new Map([['vcA', { where: 'local' }], ['vcB', { where: 'edge', agent: 'edge-a' }]]);
   const o = byKey(T.composeTargets({ kind: 'os', vcenters, execMap, bm: [bm('b1', '10.30.8.1', { vcenterId: 'vcA' })], extra: [ex('e1', '10.30.8.1', { corp: 'vcB' })] }));
   assert.deepEqual([o['bm:b1'].channel, o['x:e1'].noChannel], ['ssh', 'duplicate-address']);
-  const d = byKey(T.composeTargets({ kind: 'idrac', vcenters, execMap, idrac: [{ id: 'd1', name: 'd1', host: '10.30.8.2', vcenterId: 'vcA' }, { id: 'd2', name: 'd2', host: 'https://10.30.8.2', vcenterId: 'vcB' }] }));
-  assert.deepEqual([d['idrac:d1'].channel, d['idrac:d2'].noChannel], ['idrac', 'duplicate-address']);
+  const two = (uuid) => { const d = byKey(T.composeTargets({ kind: 'idrac', vcenters, execMap, vcState: new Map(['vcA', 'vcB'].map((id) => [id, { status: 'connected', uuid }])), idrac: [{ id: 'd1', name: 'd1', host: '10.30.8.2', vcenterId: 'vcA' }, { id: 'd2', name: 'd2', host: 'https://10.30.8.2', vcenterId: 'vcB' }] })); return [d['idrac:d1'].channel, d['idrac:d2'].noChannel]; };
+  assert.deepEqual([two('u-1'), two('')], [['idrac', 'duplicate-address'], ['idrac', '']], '고유 번호까지 같은 vCenter 면 한 장비다 · 고유 번호를 모르고 보는 곳이 다르면(중앙 · 엣지) 모르는 것이다 — 저마다 대상이다');
 });
 
-test('D-2 · E-1: 고유 번호를 모르고 vCenter 의 주소 글자만 같으면(보는 곳이 다르다) 두 번 바꾸지 않게 빼기만 한다 — 뺀 줄에 한 지정은 남은 줄에 쓰지 않는다(다른 법인의 서버일 수 있다)', () => {
+test('D-2 · E-1: 고유 번호를 모르고 vCenter 의 주소 글자만 같으면(보는 곳이 다르다) 물리 서버는 두 번 바꾸지 않게 빼기만 하고, iDRAC 은 저마다 대상이다 — 뺀 줄에 한 지정은 남은 줄에 쓰지 않는다(다른 법인의 서버일 수 있다)', () => {
   const at = '10.30.8.5'; const E = { where: 'edge', agent: 'edge-e' }; const F = { where: 'edge', agent: 'edge-f' }; const LAPS = (reg) => new Map([[reg, { laps: 1 }]]);
   /** 법인 둘의 물리 서버 · iDRAC 이 같은 주소에 있다 → [둘째 줄의 사유, 둘째 줄의 지정이 첫 줄에 쓰이는가, iDRAC 도 같은 순서로] */
   const of = (uuids, e = E, f = F, host = 'https://10.0.0.10') => {
@@ -398,9 +400,9 @@ test('D-2 · E-1: 고유 번호를 모르고 vCenter 의 주소 글자만 같으
     const by = byKey(T.composeTargets({ kind: 'os', ...o, bm: [bm('b1', at, { vcenterId: 'vcE' })], extra: [ex('e1', at, { corp: 'vcF' })], marks: LAPS('x:e1') })); const d = byKey(T.composeTargets({ kind: 'idrac', ...o, idrac: [['d1', 'vcE'], ['d2', 'vcF']].map(([id, vcenterId]) => ({ id, name: id, host: at, vcenterId })), marks: LAPS('idrac:d2') }));
     return [by['x:e1'].noChannel, by['bm:b1'].laps === true, d['idrac:d2'].noChannel, d['idrac:d1'].laps === true];
   };
-  const [cut, two, one] = [['duplicate-address', false, 'duplicate-address', false], ['', false, '', false], ['duplicate-address', true, 'duplicate-address', true]];
+  const [cut, two, one] = [['duplicate-address', false, '', false], ['', false, '', false], ['duplicate-address', true, 'duplicate-address', true]];
   assert.deepEqual([of(['u-1', '']), of(['', 'u-2']), of(['', ''])], [cut, cut, cut], '한쪽이라도 모른다(그 법인의 엣지가 끊겼거나 아직 한 번도 못 읽었다)');
-  assert.deepEqual(of(['u-1', 'u-2']), two, '다른 vCenter — 다른 서버다'); assert.deepEqual(of(['u-1', 'u-1']), ['duplicate-address', true, 'duplicate-address', false], '같은 vCenter 다 — iDRAC 두 줄은 서로 다른 엣지가 맡아, 같은 망의 같은 주소라고까지는 하지 않는다');
+  assert.deepEqual(of(['u-1', 'u-2']), two, '다른 vCenter — 다른 서버다'); assert.deepEqual(of(['u-1', 'u-1']), one, '같은 vCenter 다 — 그 법인의 같은 주소는 한 장비다. iDRAC 도 맡은 곳이 다르게 적혔을 뿐이다(온보딩이 만든 줄과 스캔이 만든 줄이 그렇다)');
   assert.deepEqual([of(['', ''], { where: 'local' }, { where: 'local' }), of(['', 'u-2'], E, { where: 'edge', agent: 'EDGE-E' })], [one, one], '같은 곳에서 같은 주소로 붙는다 — 같은 vCenter 다');
   assert.deepEqual(of(['', ''], { where: 'local' }), cut, '중앙이 본 주소와 엣지가 본 주소');
   assert.deepEqual(of(['', ''], { where: 'none' }, { where: 'none' }), ['exec-none', false, 'exec-none', false], '둘 다 어디서 보는지 모른다 — 같은 곳이라고 하지 않는다');
@@ -434,7 +436,7 @@ test('E-1 · H12: 같은 서버라서 뺀 줄에 사람이 해 둔 LAPS 지정�
   const flows = (make, reg, to, kind = null) => byKey(make({ marks: new Map([[reg, said(1, kind)]]) }))[to]; const V3 = ['vcA', 'vcB', 'vcC'].map((id) => ({ id, name: id })); const same = new Map(V3.map((v) => [v.id, { status: 'connected', uuid: 'u-1' }]));
   const phys = (o) => T.composeTargets({ kind: 'os', vcenters: VCS, execMap: EXEC, bm: [bm('b1', '10.30.9.1'), bm('b2', '10.30.9.1'), bm('b3', '10.30.9.1', { port: 2222 })], ...o }); assert.deepEqual(['bm:b2', 'bm:b3'].map((k) => flows(phys, k, 'bm:b1').laps), [true, null]);
   const idr = (o) => T.composeTargets({ kind: 'idrac', vcenters: VCS, execMap: EXEC, idrac: ['i1', 'i2', 'i3', 'i4'].map((id, i) => ({ id, name: id, host: '10.30.9.2', vcenterId: ['vcE', '', 'vcF', 'vcE'][i] })), ...o });
-  assert.deepEqual([byKey(idr({}))['idrac:i2'].dupOf, byKey(idr({}))['idrac:i3'].dupOf, ...['idrac:i2', 'idrac:i4'].map((k) => flows(idr, k, 'idrac:i1').laps)], ['idrac:i1', undefined, null, true], '법인을 비운 등록(중앙)은 빼기만 한다 — vcE 의 iDRAC(엣지)과 다른 장비일 수 있다');
+  assert.deepEqual([byKey(idr({}))['idrac:i2'].dupOf, byKey(idr({}))['idrac:i3'].dupOf, ...['idrac:i2', 'idrac:i4'].map((k) => flows(idr, k, 'idrac:i1').laps)], [undefined, undefined, null, true], '법인을 비운 등록(중앙)은 저마다 대상이고 그 줄의 지정을 옮기지 않는다 — vcE 의 iDRAC(엣지)과 다른 장비일 수 있다');
   const esx = (o) => T.composeTargets({ kind: 'esxi', vcenters: V3, execMap: LOCAL(['vcA', 'vcB', 'vcC']), vcState: same, hosts: V3.map((v) => ({ id: `${v.id}:host-1`, vcenterId: v.id, name: 'esx1', mgmtIp: '10.50.0.1', connectionState: 'CONNECTED' })), ...o }); assert.deepEqual(['esxi:vcB:host-1', 'esxi:vcC:host-1'].map((k) => flows(esx, k, 'esxi:vcA:host-1').laps), [true, true]);
   const vms = (o) => T.composeTargets({ kind: 'os', vcenters: V3, execMap: LOCAL(['vcA', 'vcB', 'vcC']), vcState: same, vms: ['vcA', 'vcB'].map((v) => vm(v, 7, { name: 'app7' })), bm: [bm('b1', '10.20.0.8', { vcenterId: 'vcA' })], ...o }); const got = flows(vms, 'vm:vcB:vm-7', 'vm:vcA:vm-7', 'windows'); const twin = flows(vms, 'bm:b1', 'vm:vcA:vm-7');
   assert.deepEqual([got.laps, got.family, twin.laps, twin.twin?.key], [true, 'linux', null, 'bm:b1'], '종류 지정은 그 번호의 것이다 · 다른 통로의 짝은 뺀 줄이 아니다');

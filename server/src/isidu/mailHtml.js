@@ -463,6 +463,7 @@ export const FAIL_STEPS = Object.freeze({
   parse: ['du 출력에서 폴더를 읽지 못했습니다 — 경로가 비어 있지 않은지, 위 오류 원문을 확인합니다.'],
   'output-cap': ['하위 폴더가 너무 많아 출력이 상한을 넘었습니다 — 더 아래 경로로 나눠 등록합니다.'],
   db: ['조사는 끝났지만 결과를 저장하지 못했습니다 — 포탈 서버의 디스크 여유와 서버 로그의 [isidu-db] 줄을 확인합니다.'],
+  moved: ['할 일은 없습니다 — 다음 조사부터 지금 등록된 접속처로 붙습니다. 바로 보려면 포탈에서 ‘지금 수집’ 을 누릅니다.'],
 });
 const DEFAULT_STEPS = ['위 오류 원문을 확인하고, 포탈에서 ‘연결 시험’ 으로 경로·접속을 확인합니다.'];
 export const stepsOf = (kind) => FAIL_STEPS[kind] || DEFAULT_STEPS;

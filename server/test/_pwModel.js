@@ -1,9 +1,10 @@
 /**
- * test/_pwModel.js — PAM 처럼 **실패를 세는** 가짜 서버와, 거기에 점검 · 변경 · 검증 · 재검증을 씨앗이 정한 순서로 돌리는 모형(v3.123 — '시도 기록' 을 다시 세우며 만들었다).
+ * test/_pwModel.js — PAM 처럼 **실패를 세는** 가짜 서버와, 거기에 점검 · 변경 · 검증 · 재검증을 씨앗이 정한 순서로 돌리는 모형(v3.141 — '시도 기록' 을 다시 세우며 만들었다).
  *
  * 왜: 시도 기록의 결함은 한 걸음이 아니라 **순서**에서 났다(점검 → 다시 점검 → 회신 유실 → 자동 재검증 …). 경우를 하나씩 적은 시험은 지나간 순서만 지킨다. 여기서는 서버가 센 수와 포탈이 센 수를 걸음마다 견준다.
  *   ① 포탈이 센 수 ≥ 서버가 센 수(마지막으로 맞은 뒤 · 시도 창 안)  ② 상한을 얼마나 넘었는가(`over`)  ③ 맞는 값과 길이 있으면 유한한 창 안에 점검이 통과한다
  *   ④ 회차가 바꾼 값은 언제나 포탈(원장 · 이력)에 있다  ⑤ 원장이 '검증됨' 이라는 값은 서버의 값이다(사람이 서버에서 바꾼 계정은 뺀다)
+ *   ⑥ 비밀번호를 묻지 않고 열리는 su 로는 root 가 되지 않는다(사용자 결정 2026-12-24 — 묻지 않은 su 는 근거가 아니고 그 세션을 쓰지 않는다 · 옛 엣지의 엔진은 뺀다)
  * 시계는 **인증마다 흐른다**(0.4초) — 흐르지 않으면 같은 서버의 두 줄이 같은 밀리초에 적혀 차례가 늘 목록 차례로 떨어지고, 실제 서버에서 나던 막힘(두 줄로 든 서버가 다음 분기 점검을 통과하지 못함)이 모형에서는 보이지 않는다.
  *
  * 부르는 쪽은 **첫 import** 로 `./_isolateConfig.js` 를 부르고 `const M = await pwModel('꼬리표')` 를 한 번만 한다(모형의 시계가 `Date.now` 를 옮기므로 끝나면 `M.close()`).
@@ -49,10 +50,10 @@ class Pam {
     if (this.conf.sudo === 'otp' || this.acc[asked] !== pw) { this.fail(asked, n, why); return false; }
     this.ok(asked); return this.conf.sudo !== 'none';
   }
-  /** su — 'ok' | 'noask' | 'reject' | 'error'(거부라고 말하지 않는 서버). pw null = 묻지 않는 줄 알고 넣지 않았다(물으면 빈 답이 거부된다). */
+  /** su — 'ok' | 'pw-unasked'(묻지 않고 통과) | 'reject' | 'error'(거부라고 말하지 않는 서버). pw null = 묻지 않는 줄 알고 넣지 않았다(물으면 빈 답이 거부된다). */
   su(a, pw, why = 'su') {
     this.note('su', a, pw);
-    if (this.conf.su === 'trust') return 'noask';
+    if (this.conf.su === 'trust') return 'pw-unasked';
     if (this.conf.su === 'blocked' || pw === null || this.acc[a] !== pw || this.deny.has(a)) { this.fail(a, 1, why); return this.conf.silent ? 'error' : 'reject'; }
     this.ok(a); return 'ok';
   }
@@ -61,7 +62,9 @@ class Pam {
     if (user === 'root') return true;
     if (p.escalation === 'sudo-nopasswd') return this.conf.sudo === 'nopasswd';
     if (p.escalation === 'sudo') return this.sudo(user, p.loginPw, 3, `${why}-sudo`);
-    return p.escalation === 'su' && ['ok', 'noask'].includes(this.su('root', p.rootPw, `${why}-su`));
+    if (p.escalation !== 'su') return false;
+    const w = this.su('root', p.rootPw, `${why}-su`); if (w === 'pw-unasked' && !why.startsWith('old')) this.byTrust = why;   // 서버는 통과시킨다 — 쓰지 않는 것은 엔진의 몫이다(⑥)
+    return w === 'ok' || w === 'pw-unasked';
   }
   set(a, value) { this.note('change', a, value); this.acc[a] = value; this.changed += 1; if (this.conf.denyAfter?.has(a)) this.deny.add(a); }
 }
@@ -112,7 +115,7 @@ function newChannel(srvOf) {
 function oldEngine(mode, t, s) {
   const out = (state, reason = '', more = {}) => ({ key: t.key, state, reason, attempts, ms: 1, ...more }); const attempts = [];
   const login = (a, pw) => (s.conf.down ? 'unreachable' : { ok: 'ok', reject: 'reject', two: 'reject' }[s.login(a, pw)]);
-  const su = (a, pw) => { const w = s.su(a, pw); return w === 'noask' ? 'ok' : w; };
+  const su = (a, pw) => { const w = s.su(a, pw); return w === 'pw-unasked' ? 'ok' : w; };   // 옛 엔진은 묻지 않은 것을 가리지 못했다
   if (mode === 'verify') {
     const accounts = []; let via = '';
     for (const v of t.verify) {
@@ -216,7 +219,7 @@ export async function pwModel(tag, { oldRun = async (batch, srvOf) => batch.targ
       const open = new Set(all.flatMap((r) => db.all("SELECT account FROM ledger WHERE key = ? AND plan IS NOT NULL AND phase != 'planned'", r.key).map((l) => l.account)));
       for (const r of all) for (const l of db.all("SELECT account, cur FROM ledger WHERE key = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale x WHERE x.key = ledger.key AND x.account = ledger.account)", r.key)) if (!open.has(l.account) && !byHand.has(l.account) && s.acc[l.account] !== openStrict(l.cur).value) bad.push(`⑤ ${cur} 뒤 ${r.key} ${l.account}: 원장이 ‘검증됨’ 이라는 값이 서버의 값이 아니다`);
     };
-    const check = async () => { await safe(); for (const r of rows) { if (peer && !(op && B.row(op, r.key))) continue; const m = await counted(r); for (const a of Object.keys(s.acc)) { const c = s.count(a, from()); if (c > (m[a] || 0)) bad.push(`① ${cur} 뒤 ${r.key} ${a}: 서버 ${c} > 포탈 ${m[a] || 0} (${s.f[a].map((x) => x.why).join('+')})`); } } };
+    const check = async () => { await safe(); if (s.byTrust) { bad.push(`⑥ ${cur} 뒤: 묻지 않는 su 로 root 가 됐다(${s.byTrust})`); s.byTrust = ''; } for (const r of rows) { if (peer && !(op && B.row(op, r.key))) continue; const m = await counted(r); for (const a of Object.keys(s.acc)) { const c = s.count(a, from()); if (c > (m[a] || 0)) bad.push(`① ${cur} 뒤 ${r.key} ${a}: 서버 ${c} > 포탈 ${m[a] || 0} (${s.f[a].map((x) => x.why).join('+')})`); } } };
     const act = async (what, fn) => {
       cur = `${past.length}번째 ${what}`; past.push(what); s.log = []; let err = null;
       try { const r = await fn(); if (r?.done) { if (how === 'no') await r.done; else await edge(r, { old, lose: () => !quiet && lose > 0 && hit(lose) }); } }
@@ -270,7 +273,7 @@ export async function pwModel(tag, { oldRun = async (batch, srvOf) => batch.targ
       const st = await L.attemptState(r.key, { windowMs: 60 * MIN, family: 'linux' });
       const peers = Rec.peersOf(db, r.key);
       const usable = async (a, as = a) => { const v = s.acc[a]; const id = `${as}\n${await L.fingerprint(v)}`; return (CANDS.includes(v) || (await L.currentValue(r.key, a)).value === v || (peers.length > 0 && (await L.peerValue(r.key, a, 'linux', peers)) === v)) && (!st.rejected.has(id) || st.okBefore.has(id)); };
-      if (!conf.two.has('admin') && await usable('admin') && (['own', 'nopasswd'].includes(conf.sudo) || conf.su === 'trust' || (conf.su === 'ok' && await usable('root', SU_ROOT)))) open3.push(r);
+      if (!conf.two.has('admin') && await usable('admin') && (['own', 'nopasswd'].includes(conf.sudo) || (conf.su === 'ok' && await usable('root', SU_ROOT)))) open3.push(r);   // 묻지 않는 su('trust')는 길이 아니다(⑥)
     }
     const way = open3.length > 0;
     // 사람이 하는 대로 — 고르지 않고 창마다 [사전 점검] 을 다시 누른다. 같은 서버의 두 줄은 시도 상한을 나눠 쓰므로 차례(실행기가 정한다)가 틀리면 한 줄이 영영 밀린다

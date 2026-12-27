@@ -6,8 +6,8 @@
  * `{...row}` 로 펼치면 지금 없는 필드가 나중에 들어오면서 조용히 새고(v2.503 S-3 와 같은
  * 사고), 반대로 내부 필드명이 바뀌면 상대 포탈이 깨진다.
  *
- * ⚠⚠ **여기 있는 것은 전부 GET 이다.** 상태변경을 추가하지 말 것 —
- * `test/publicApi2562.test.js` 가 소스에서 `v1.post|put|patch|delete` 가 0 임을 고정한다.
+ * ⚠⚠ **이 파일에 있는 것은 전부 GET 이다.** 상태변경은 카탈로그(allowlist.js ACTIONS)에 선언된 동작만, `routes/publicApiActions.js` 의 문 하나로 등록한다 —
+ * `test/publicApi2562.test.js` 가 소스에서 이 파일의 `v1.post|put|patch|delete` 가 0 이고 등록된 쓰기 경로가 ACTIONS 와 같음을 고정한다.
  *
  * 범위는 **합성 사용자를 통해 기존 판정이 걸린다**(`publicapi/auth.js`):
  *   `scopedVcenterIds(req.user, snap)` → `null` 이면 제한 없음, Set 이면 그 vCenter 만.
@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { endpointAllowed, project, projectAll, ENDPOINTS, GROUPS, ENDPOINT_BY_PATH } from '../publicapi/allowlist.js';
 import { buildOpenApi } from '../publicapi/openapi.js';
+import { registerActions, writeRate, actionsView, recordUnknownWrite } from './publicApiActions.js';   // 쓰기(선언된 동작만) — 문은 그 파일 하나
 import { numOrNull } from '../util/numOrNull.js';
 import { vmSumsOf } from '../vcenter/vmSums.js'; // v3.19.2 — VM 할당 합(vmVcpu · vmRamMB)의 '못 읽음' 판정은 내부 /summary 와 같은 코어
 import { clusterCountOf } from '../clustercfg/analyze.js'; // v2.743 LEFT-07 — 내부 /summary 와 같은 클러스터 개수
@@ -213,6 +214,7 @@ function guarded(apiPath, handler) {
 /* ── 카탈로그(키 없이도 볼 수 있어야 유용한가? 아니다 — 키를 요구한다) ────────── */
 
 v1.use(apiKeyAuth());
+v1.use(writeRate());   // 조회가 아닌 요청 전부 — 조회 상한과 다른 통
 
 /** 이 키로 무엇을 쓸 수 있는지 — 상대 포탈이 스스로 확인하는 자기점검 경로. */
 v1.get('/', (req, res) => {
@@ -233,13 +235,14 @@ v1.get('/', (req, res) => {
       const code = gate.ok ? (scopeEmpty ? 'scope-empty' : null) : gate.code;   // 게이트의 순서 그대로(분류 · 전체 범위 전용 → 범위가 빔)
       return { path: e.path, method: e.method, group: e.group, summary: e.summary, fields: e.fields, allowed: !code, ...(code ? { deniedBy: code } : {}) };
     }),
+    actions: actionsView(req.apiKey).map(({ name, method, path: p, mode, allowed, deniedBy }) => ({ name, method, path: p, mode, allowed, ...(deniedBy ? { deniedBy } : {}) })),   // 자세한 것은 GET /actions
   }, { note: 'allowed:false 인 항목은 이 키로 403 입니다 — deniedBy 가 까닭입니다(group-denied · no-groups = 설정 › 연동 키에서 분류를 켜야 합니다 · needs-full-scope = vCenter 범위를 지정한 키로는 조회할 수 없는 자원입니다 — 범위 없는 키가 필요합니다 · scope-empty = 이 키의 범위 vCenter 가 전부 등록돼 있지 않습니다 — 설정 › 연동 키에서 범위를 고쳐야 합니다).' });
 });
 
 /** OpenAPI 3.1 — 이 키가 쓸 수 있는 것만 담는다(없는 경로를 문서로 알려주지 않는다). */
 v1.get('/openapi.json', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(buildOpenApi({ groups: req.apiKey?.groups || [], baseUrl: `${req.protocol}://${req.get('host')}/api/${API_VERSION}` }));
+  res.json(buildOpenApi({ groups: req.apiKey?.groups || [], key: req.apiKey, baseUrl: `${req.protocol}://${req.get('host')}/api/${API_VERSION}` }));
 });
 
 /* ── inventory ────────────────────────────────────────────────────────────── */
@@ -809,15 +812,22 @@ v1.get('/resources/gpu', guarded('/resources/gpu', async ({ req, res, snap, inSc
     note: `GPU 인벤토리 화면과 같은 행입니다. utilPct 가 null 이면 사용률을 읽지 못한 것입니다(utilSource 가 출처 — esxi · guest). 할당 VM 이름은 주지 않습니다.${NOT_CURRENT_NOTE(nc.notCurrentVcenters)}${PENDING_NOTE(pc.pendingVcenters)}` });
 }));
 
+/* ── 쓰기 동작 ─────────────────────────────────────────────────────────────── */
+
+registerActions(v1, envelope);
+
 /* ── 미선언 경로 ──────────────────────────────────────────────────────────── */
 
 /**
  * ⚠ 404 에 **무엇이 있는지 알려주지 않는다** — 카탈로그(`GET /api/v1/`)가 그 역할이고
  *   거기서는 이미 키가 검증된 상태다. 여기서 경로 목록을 흘리면 열거 단서가 된다.
  */
-v1.use((req, res) => res.status(404).json({
-  ok: false, error: 'unknown-endpoint', code: 'unknown-endpoint',
-  reason: '공개되지 않은 경로입니다 — GET /api/v1/ 로 이 키가 쓸 수 있는 목록을 확인하세요.',
-}));
+v1.use(async (req, res) => {
+  await recordUnknownWrite(req).catch(() => {});   // 쓰기 시도만 기록한다. 깨진 JSON · 깨진 경로(%zz)는 여기까지 오지 않아 남지 않는다
+  return res.status(404).json({
+    ok: false, error: 'unknown-endpoint', code: 'unknown-endpoint',
+    reason: '공개되지 않은 경로입니다 — GET /api/v1/ 로 이 키가 쓸 수 있는 목록을 확인하세요.',
+  });
+});
 
 export default v1;

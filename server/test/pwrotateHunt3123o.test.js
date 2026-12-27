@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123o.test.js — v3.123: 반증이 찾은 승인 · 설정 · 회차 만들기 · 라우트 쪽 결함(C-3 · C-4 · C-9 · C-10 · C-13 · C-16 · D-6 · D-10 · E-5 · E-10 · E-13 · E-18 · E-22)과 저장 계정의 이름 대조(B-7) · 나눠 읽기(B-9).
+ * pwrotateHunt3123o.test.js — v3.141: 반증이 찾은 승인 · 설정 · 회차 만들기 · 라우트 쪽 결함(C-3 · C-4 · C-9 · C-10 · C-13 · C-16 · D-6 · D-10 · E-5 · E-10 · E-13 · E-18 · E-22)과 저장 계정의 이름 대조(B-7) · 나눠 읽기(B-9).
  *   ① 승인 없이 바꾼 서버의 누계  ② 보호 설정  ③ 설정 저장 · 승인  ④ 회차 만들기  ⑤ 점검 결과의 로그인 계정  ⑥ 라우트  ⑦ 저장 계정 갱신
  * 가짜 통로만 쓴다(`_pwBox.js` · 데이터 소스 live).
  */
@@ -273,7 +273,7 @@ test('⑥ 새 값을 만들 서버를 모두 다른 회차가 잡고 있다 — 
 
 const OLD = 'Old#Stored-1'; const NEW = 'New#Verified-1';
 /** 등록부 · 설정을 끼운 회차 끝의 공통 계정 판정 — 쓴 것을 `saved` 에 모은다 */
-const sharedDeps = (o, saved) => ({ bmstor: { registryLoadError: () => null, listBmServersRaw: () => o.bm || [] }, refs: { effectiveAccountOf: (sv) => (sv?.acc ? { accountId: sv.acc, source: 'os' } : null) },
+const sharedDeps = (o, saved) => ({ bmstor: { registryLoadError: () => null, listBmServersRaw: () => o.bm || [] }, refs: { accountSides: (sv) => [{ shared: false, unread: false, ef: sv?.acc ? { accountId: sv.acc, source: 'os' } : { source: 'none' } }] },
   keyStore: { keyStoreLoadError: () => null, accountFamily: () => 'linux', accountById: (id) => o.accounts?.[id] || null, listAccountsRaw: () => o.idracAccounts || [], saveAccount: (p) => { saved.push(['idrac', p.id]); return { ok: true }; } }, saveAccountChecked: async (a) => { saved.push(['account', a.input.id]); return { ok: true }; },
   scanRanges: { scanRangesLoadError: () => null, listScanRanges: () => Object.values(o.ranges || {}), getScanRangeRaw: (id) => (o.ranges?.[id] ? { ...o.ranges[id] } : null), saveScanRanges: (b) => { saved.push(['range', b.id]); return { ok: true }; } },
   idrac: { registryLoadError: () => null, loadRegistry: () => structuredClone(o.idracs || []), isHpeEntry: () => false, makeScanReplaceScope: ({ scanRangeId }) => (s) => s.scanRangeId === scanRangeId },

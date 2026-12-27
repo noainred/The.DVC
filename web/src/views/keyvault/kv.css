@@ -1,0 +1,50 @@
+/* 설정 › 보안 › 키볼트(시안 2판 docs/design/key-vault/kv.css 를 포탈 토큰으로) — 바깥 틀 · 폼 · 표는 sshAccess.css 의 .ssa 계열을 함께 쓴다. 그리드 · 플렉스 자식 min-width:0 · 글자 대문자 변환 금지 */
+/* 바깥 틀은 세로 플렉스 — 그리드의 자식은 자기 줄 안에서만 붙박이가 되어, 알림 띠가 화면을 따라오지 못한다 */
+.ssa.kv { display: flex; flex-direction: column; }
+.ssa.kv > * { flex: none; min-width: 0; }
+/* 표의 가로 스크롤 막대 — 어두운 화면에 흰 막대가 뜨지 않게(베어메탈 스토리지 .bm2 와 같은 값) */
+.ssa.kv * { scrollbar-color: var(--border) transparent; scrollbar-width: thin; }
+/* 알림 — 스크롤 위치와 상관없이 위 줄 아래에 붙어 보인다. 실패 · 주의는 닫을 때까지 남는다 */
+.kv-say { position: sticky; top: calc(var(--topbar-h, 56px) + 8px); z-index: 6; display: grid; gap: 6px; min-width: 0; max-height: 45vh; overflow-y: auto; }
+.kv-say > p { margin: 0; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; min-width: 0; padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); box-shadow: var(--shadow); font-size: 12.5px; line-height: 1.6; }
+.kv-say > p > span { min-width: 0; padding-top: 3px; overflow-wrap: anywhere; }
+.kv-say > p > .btn { flex: none; }
+.kv-say > p.ok { border-color: color-mix(in srgb, var(--green) 45%, var(--panel-2)); }
+.kv-say > p.warn { border-color: color-mix(in srgb, var(--amber) 55%, var(--panel-2)); }
+.kv-say > p.bad { border-color: color-mix(in srgb, var(--red) 60%, var(--panel-2)); }
+/* 칩의 바탕색(시안 c-ok · c-part · c-no · c-mut) — 토큰을 섞어 만든다 */
+.ssa-chip.kv-chip { color: color-mix(in srgb, var(--text) 78%, var(--text-faint)); background: var(--panel-2); border-color: var(--border); }
+.ssa-chip.kv-chip.ok { color: color-mix(in srgb, var(--green) 60%, var(--text)); background: color-mix(in srgb, var(--green) 13%, var(--panel-deep)); border-color: color-mix(in srgb, var(--green) 36%, var(--panel-deep)); }
+.ssa-chip.kv-chip.warn { color: color-mix(in srgb, var(--amber) 65%, var(--text)); background: color-mix(in srgb, var(--amber) 13%, var(--panel-deep)); border-color: color-mix(in srgb, var(--amber) 36%, var(--panel-deep)); }
+.ssa-chip.kv-chip.bad { color: color-mix(in srgb, var(--red) 50%, var(--text)); background: color-mix(in srgb, var(--red) 13%, var(--panel-deep)); border-color: color-mix(in srgb, var(--red) 42%, var(--panel-deep)); }
+.kv-top { display: flex; flex-wrap: wrap; gap: 6px; }
+.kv-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel-deep, var(--bg-soft)); max-width: 100%; }
+.kv-seg button { font: inherit; font-size: 12.5px; padding: 6px 12px; border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; min-height: 32px; }
+.kv-seg button:last-child { border-right: 0; }
+.kv-seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.kv-seg button:disabled { color: var(--text-dim); opacity: .6; cursor: default; }
+.kv-tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-dim); line-height: 1.6; white-space: nowrap; }
+.kv-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font-size: 12px; font-weight: 700; flex: none; }
+.kv-num.off { border-color: var(--border); color: var(--text-dim); }
+.kv-mask { letter-spacing: 2px; color: var(--text-dim); }
+.kv-state { display: inline-flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; }
+.kv-note { margin: 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-deep, var(--bg-soft)); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.kv-note.w { border-color: color-mix(in srgb, var(--amber) 36%, var(--bg)); background: color-mix(in srgb, var(--amber) 9%, var(--bg)); }
+.kv-card { box-sizing: border-box; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: grid; gap: 8px; align-content: start; }
+.kv-card h4, .kv-card h5 { margin: 0; }
+.kv-card h5 { font-size: 13px; }
+.kv-cols { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; min-width: 0; }
+.kv-dot { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; min-width: 0; }
+.kv-dot li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.kv-dot li::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; margin-top: 7px; background: var(--accent); }
+.kv-dot li > * { min-width: 0; }
+.kv-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); }
+.kv-kpi-w { grid-column: span 2; }
+.ssa-kpi.kv-kpi-w > b { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; min-width: 0; margin-top: 4px; font-size: 15px; }
+@media (max-width: 420px) { .kv-kpi-w { grid-column: 1 / -1; } }
+.kv-cnt { font-weight: 400; opacity: .8; }
+/* 기능 화면의 계정 줄(CredNotice) — 칩 + 이유 + 링크. 표의 칸(.c)에서는 이유를 접는다. */
+.kv-cred { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; min-width: 0; font-size: 12.5px; line-height: 1.6; }
+.kv-cred-why { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; color: var(--text-dim); }
+.kv-cred-go { white-space: nowrap; color: var(--accent); }
+.kv-cred.c { display: inline-flex; gap: 2px 8px; font-size: 12px; }

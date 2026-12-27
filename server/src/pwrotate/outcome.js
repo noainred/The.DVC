@@ -1,5 +1,5 @@
 /**
- * pwrotate/outcome.js — 통로가 돌려준 결과의 **확정**(순수 · v3.123). 정제(sanitize.js) 다음 · 원장과 대상 행에 적기 전의 한 곳이다.
+ * pwrotate/outcome.js — 통로가 돌려준 결과의 **확정**(순수 · v3.141). 정제(sanitize.js) 다음 · 원장과 대상 행에 적기 전의 한 곳이다.
  * 로컬 실행 · 새 엣지 · 옛 판본 엣지의 결과가 모두 여기를 지난다(러너 `runChunk`).
  *
  * 왜 한 곳인가: 판정이 엔진 · 러너 · 원장 반영에 흩어져 있어
@@ -45,7 +45,7 @@ export function refineEscalation(input, res) {
 }
 
 /**
- * ‘이 계정으로 로그인됐다’ 는 답은 **보낸 조합에 있던 계정**일 때만 믿는다(v3.123 반증 D-6 재현 u07: 회신이 지어낸 이름으로 새 값이 만들어지고, 그 이름이 로그인 계정으로 적혔다). 하나라도 지어낸 점검은 통째로 읽지 못한 것이다.
+ * ‘이 계정으로 로그인됐다’ 는 답은 **보낸 조합에 있던 계정**일 때만 믿는다(v3.141 반증 D-6 재현 u07: 회신이 지어낸 이름으로 새 값이 만들어지고, 그 이름이 로그인 계정으로 적혔다). 하나라도 지어낸 점검은 통째로 읽지 못한 것이다.
  *   보낸 조합이 없는 통로는 견줄 것이 없다(ESXi 는 vCenter 의 역할만 본다).
  */
 function askedLogin(input, login) {
@@ -130,7 +130,9 @@ export function settleChange(input, res) {
 export function settleVerify(input, res) {
   const asked = [...new Set(list(input?.verify).map((v) => v.account))];
   const got = new Map(list(res.accounts).map((a) => [a.account, a]));
-  const accounts = asked.filter((a) => got.has(a)).map((a) => ({ account: a, login: got.get(a).login, state: verifyState(got.get(a).login), ...(got.get(a).noAuth === true ? { noAuth: true } : {}) }));
+  // 판정에 쓰지 않는 칸도 잃지 않는다: noAuth(인증에 넣지 않은 답) · hashDiffer(해시 대조가 다르다고 답함 — 기다리는 까닭의 갈래) · loginNo(이 프로세스가 확인한 로그인의 번호 — 앞선 거부 기록이 지난 일인지 가른다)
+  const keep = (g) => ({ ...(g.noAuth === true ? { noAuth: true } : {}), ...(g.hashDiffer === true ? { hashDiffer: true } : {}), ...(g.loginNo > 0 ? { loginNo: g.loginNo } : {}) });
+  const accounts = asked.filter((a) => got.has(a)).map((a) => { const g = got.get(a); return { account: a, login: g.login, state: verifyState(g.login), ...keep(g) }; });
   const state = accounts.some((a) => a.state === 'check') ? 'check' : accounts.length === asked.length && accounts.every((a) => a.state === 'changed') && asked.length ? 'changed' : 'verify-pending';
   return { ...res, state, accounts };
 }

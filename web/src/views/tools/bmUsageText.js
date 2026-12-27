@@ -25,6 +25,7 @@ import { agoText as _ago, elapsedText as _elapsed } from './relTime.js';
 import { EDGE_PULL_FAIL_LABEL } from './tokenCheckText.js'; // 다음 작업 재확인 — 당김 실패 kind 낱말 하나(원문 kind 를 보이지 않게)
 import { numOrNull } from '../../numOrNull.js';
 import { toneVar } from './toneVar.js';
+import { pwUnprovenStopTail } from '../sshAccessText.js';
 const t = (v) => String(v ?? '').trim();
 /** ⚠ `v == null` 을 **먼저** 본다 — `Number(null)===0`·`Number('')===0` 이라 결측이 0 으로 둔갑한다. */
 const n = numOrNull;   // v2.576: 사본 금지 — 코어는 하나다(사본은 Number([])===0 을 막지 못했다)
@@ -491,7 +492,8 @@ export function authStopNote(stops = [], { now = Date.now() } = {}) {
   return `**${list.length}대는 인증 실패로 주기 수집이 정지됐습니다**(${names.join(' · ')}${more})`
     + `${oldest ? ` — 가장 오래된 정지는 ${ageText(oldest, now)}입니다` : ''}.`
     + ' 반복 시도는 결과가 같고 **계정만 잠급니다** — 비밀번호를 고치면 자동으로 재개합니다.'
-    + " '지금 수집' 은 정지와 무관하게 동작하니 고친 뒤 눌러 확인하세요 — 같은 계정으로 성공하면 정지가 풀립니다(iDRAC 은 주 전력 수집의 정지도 함께 풀립니다).";
+    + " '지금 수집' 은 정지와 무관하게 동작하니 고친 뒤 눌러 확인하세요 — 같은 계정으로 성공하면 정지가 풀립니다(iDRAC 은 주 전력 수집의 정지도 함께 풀립니다)."
+    + pwUnprovenStopTail(list);   // 19회차 PN-L5: 묻지 않고 받아 준 수집이라 풀리지 않은 정지(공용 글 — sshAccessText)
 }
 
 /**

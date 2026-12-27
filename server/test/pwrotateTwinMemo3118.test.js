@@ -5,7 +5,7 @@ import './_isolateConfig.js';
  * 같은 서버의 두 통로(VM 게스트 통로 + 서버 등록부)에서 **짝의 값을 서버에 넣는 기능을 없앴다**. 남은 것은 메모 하나다 —
  * 뒤 통로가 후보를 넣어 거부된 불일치이고 짝 대상이 같은 작전에서 변경 · 검증됐으면 '다른 통로에서 이미 변경됨' 메모(인증 0회).
  *  ① 엔진 동등성: 짝이 있을 때 통로가 본 인증 호출 열은 짝이 없을 때의 **부분열**이다(다른 값을 넣지도 더 넣지도 않는다) · 묶음 비밀에 짝 값이 없다(sudo · su · 직접 root × 예산 × 실행 위치)
- *     v3.123: 예전에는 '글자 그대로 같다' 였다 — 같은 서버의 같은 계정인데 통로마다 따로 세어, 두 통로가 합쳐 상한의 두 배까지 거부를 쌓았다. 이제 짝의 **거부 횟수**(값이 아니다)를 함께 센다.
+ *     v3.141: 예전에는 '글자 그대로 같다' 였다 — 같은 서버의 같은 계정인데 통로마다 따로 세어, 두 통로가 합쳐 상한의 두 배까지 거부를 쌓았다. 이제 짝의 **거부 횟수**(값이 아니다)를 함께 센다.
  *     호출 열이 같으면 결과 · 시도 기록 · 원장도 전부 같고, 짧아졌으면 까닭은 시도 상한 하나뿐이다.
  *  ② 소스 스윕: 지운 식별자가 되살아나지 않는다
  *  ③ 메모가 붙는 조건 · 붙지 않는 조건 · 거둠 · 차단기 중립 · 옛 엣지 · 원장 미갱신
@@ -223,7 +223,7 @@ test('② 소스 스윕 — 짝 값을 서버에 넣던 코드의 식별자가 �
   const runner = stripComments(raw('pwrotate', 'runner.js'));
   const hints = runner.slice(runner.indexOf('async function twinHints('), runner.indexOf('async function applyPrecheck('));
   assert.ok(hints.length > 100);
-  // v3.123: 재점검에서는 **이 서버 자신의** 시도 기록(거부된 계정 이름)도 본다 — 짝에게서 읽는 것은 여전히 campaignVerifiedKeys 하나
+  // v3.141: 재점검에서는 **이 서버 자신의** 시도 기록(거부된 계정 이름)도 본다 — 짝에게서 읽는 것은 여전히 campaignVerifiedKeys 하나
   assert.equal((hints.match(/L\.\w+\(/g) || []).join(','), 'L.rejectedAccountsOf(,L.campaignVerifiedKeys(', '메모 판정의 원장 읽기는 두 함수 · 묶음에 한 번씩');
   assert.match(hints, /past \? await L\.rejectedAccountsOf\(pairs\.filter\([\s\S]*?\.map\(\(\{ t \}\) => t\.key\)\)/, '거부 기록은 이 대상의 번호로만 묻는다(짝의 번호가 아니다)');
   assert.equal(/currentValue|plannedValue|openStrict|fingerprint/.test(hints), false, '값 · 지문을 읽지 않는다');
@@ -269,7 +269,7 @@ test('③ 붙는다 — 한 회차의 두 통로: 뒤 통로는 불일치 그대
   assert.equal(t.state, 'mismatch'); assert.ok(Object.hasOwn(C.REASONS, t.reason), `사유는 엔진이 낸 그대로(${t.reason})`);
   assert.equal(t.hint, O.TWIN_HINT_MARK); assert.equal(t.detail.startsWith(memoOf(a.name)), true, t.detail);
   assert.deepEqual((await pub(op.id, b.key)).twinMemo, { hint: true }); assert.equal((await pub(op.id, a.key)).twinMemo, null);
-  // 이 통로의 원장: 짝의 값을 가져오지 않는다. 남는 것은 **이 통로의 사전 점검에서 통한 값**(보내기 직전에 적는다 — v3.123)뿐이고, 방금 거부됐으므로 '원장 값 거부됨' 표지가 함께 붙는다
+  // 이 통로의 원장: 짝의 값을 가져오지 않는다. 남는 것은 **이 통로의 사전 점검에서 통한 값**(보내기 직전에 적는다 — v3.141)뿐이고, 방금 거부됐으므로 '원장 값 거부됨' 표지가 함께 붙는다
   assert.equal(await curOf(b.key, 'admin'), OLD); assert.equal(await curOf(b.key, 'root'), null);
   assert.equal(ledOf(b.key).some((x) => /:verified:/.test(x)), false, `${before} → ${ledOf(b.key)}`);
   assert.deepEqual(db.all('SELECT key, account FROM ledger_stale WHERE key IN (?, ?)', a.key, b.key).map((r) => [r.key, r.account]), [[b.key, 'admin']], '짝(a)의 원장에는 낡음 표지를 달지 않는다');
@@ -342,7 +342,7 @@ test('③ 붙지 않는다 — 짝이 다른 작전 · 짝이 아직 검증 전 
   assert.equal(JSON.parse(three.t.ref).twin, null, '셋 이상이면 짝이 없다'); assert.deepEqual([three.t.state, three.t.hint], ['mismatch', null]);
   const down = await world({ down: true });
   assert.equal(down.t.state, 'unreachable'); assert.equal(down.t.hint, null, '불일치가 아니다');
-  // 시도 상한이 이미 찬 서버의 사전 점검(인증 0회) — 거부 기록이 짝이 바꾼 그 계정이면 붙고(v3.123: 재점검해도 메모가 남는다), 짝이 바꾸지 않은 계정의 거부면 붙지 않는다
+  // 시도 상한이 이미 찬 서버의 사전 점검(인증 0회) — 거부 기록이 짝이 바꾼 그 계정이면 붙고(v3.141: 재점검해도 메모가 남는다), 짝이 바꾸지 않은 계정의 거부면 붙지 않는다
   const ex = await world({ exhaust: true, exhaustAcct: 'svc' });
   assert.deepEqual([ex.t.pre_state, ex.t.pre_reason, ex.t.hint, ex.auth], ['mismatch', 'budget', null, 0], '짝이 바꾸지 않은 계정의 거부뿐');
   const ex2 = await world({ exhaust: true });
@@ -621,7 +621,7 @@ test('5차 1번(재현) — 기본 설정 그대로: 사전 점검에서 opsx ·
     const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen);
     try {
       const b = bmRow(`cap5${engine}`, '10.73.0.1', execOf(engine)); const sv = mkServer({ _sudo: false, _noRootLogin: true }); servers.set(b.key, sv);
-      const op = await mk(`5차 cap ${engine}`, [b], { accounts: { linuxLogin: ['opsx', 'opsy', 'admin'] } }, false); await ready(op);   // v3.123: root 로 직접 거부된 것은 su 후보의 상한에서 함께 빠지므로 다른 계정으로 둔다
+      const op = await mk(`5차 cap ${engine}`, [b], { accounts: { linuxLogin: ['opsx', 'opsy', 'admin'] } }, false); await ready(op);   // v3.141: root 로 직접 거부된 것은 su 후보의 상한에서 함께 빠지므로 다른 계정으로 둔다
       assert.deepEqual(authOf(sv, b.key), ['login|opsx|reject', 'login|opsy|reject', 'login|admin|ok', 'su|root|reject', 'su|root|ok'], engine);
       const st = await Lg.attemptState(b.key, { windowMs: St.loadSettings().tryWindowMin * 60_000 });
       assert.ok(st.rejectsTotal >= St.loadSettings().perTargetTries, `전제: 창 안 거부 수(${st.rejectsTotal})가 서버당 상한에 닿았다`);
@@ -797,7 +797,7 @@ test('5차 3번 — 경유해야 확인되는 계정뿐인데 경유가 막힌 �
   }
 });
 
-// v3.123(의도한 변경 — 반증 C1 · B4): 예전에는 보낸 로그인 값이 방금 거부됐어도 그 값을 또 넣었고, root 는 그 값으로만 거쳐 갔다 — 로그인 계정은 그대로인데 root 만 바뀐 서버를 확인할 길이 없었다.
+// v3.141(의도한 변경 — 반증 C1 · B4): 예전에는 보낸 로그인 값이 방금 거부됐어도 그 값을 또 넣었고, root 는 그 값으로만 거쳐 갔다 — 로그인 계정은 그대로인데 root 만 바뀐 서버를 확인할 길이 없었다.
 //   이제 보낸 뒤에 거부된 새 값은 시도 창 안에서는 다시 넣지 않고, 이전 값으로 거쳐 들어가 본다.
 test('5차 3번 — 보낸 로그인 값이 그 뒤 거부된 서버(로그인 계정 · root 를 함께 바꿈): 그 값은 다시 넣지 않고 이전 값으로 거쳐 본다 · 그 값도 거부되면 root 에는 어떤 인증도 가지 않고 변경됨으로 확정하지 않는다 · 창이 지나면 확정한다(로컬 · 새 엣지 · 옛 엣지)', async () => {
   for (const engine of ENGINES) {
@@ -914,7 +914,7 @@ test('I1 — 진행 탭이 보일 회차: 목록에 없는 선택은 기본 선�
   assert.equal(TX.pickOp('', ops, 'new1'), 'b'); assert.equal(TX.pickOp('c', ops, ''), 'c');
   const run = stripComments(fs.readFileSync(path.join(WEB, 'pwrotate', 'PwRun.jsx'), 'utf8'));
   assert.match(run, /const cur = pickOp\(sel, ops, fresh \|\| openOp\);/);
-  // v3.123: 진행 탭을 다시 열 때 도구가 갖고 있던 선택(다른 탭을 다녀옴 · 주소로 열음)도 예외다 — 만든 직후 다른 탭을 다녀오면 다른 회차가 대신 보였다. 정말 없는 회차면 상자가 404 를 보고 조회를 멈춘다
+  // v3.141: 진행 탭을 다시 열 때 도구가 갖고 있던 선택(다른 탭을 다녀옴 · 주소로 열음)도 예외다 — 만든 직후 다른 탭을 다녀오면 다른 회차가 대신 보였다. 정말 없는 회차면 상자가 404 를 보고 조회를 멈춘다
   assert.match(run, /const \[fresh, setFresh\] = useState\(selIn \|\| ''\);/);
   assert.match(run, /usePolling\(gone \? null : `/); assert.match(run, /e\?\.status === 404 && !loaded\.current\) setGone\(true\)/);
 });

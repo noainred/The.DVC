@@ -121,7 +121,7 @@ test('P1 S4 — 경유 로그인의 거부는 시도 기록에 남고, 거부된
   const op = await mk('P1 경유 거부', [r0]); await ready(op);
   X._setChannelsForTest(() => ({ ssh: brokenRootChange(r0.key), guest: chan() }));
   await startW(op.id);
-  assert.equal(row(op.id, r0.key).state, 'sent', '변경의 답도 확인도 받지 못했다 — 결과 모름(v3.123)');
+  assert.equal(row(op.id, r0.key).state, 'sent', '변경의 답도 확인도 받지 못했다 — 결과 모름(v3.141)');
   X._setChannelsForTest(fakeCh);
   sv.admin = 'Ext#Admin-Changed-Outside1';   // 누군가 밖에서 로그인 계정을 바꿨다 — 사전 점검의 후보는 이제 틀린 값이다
   sv._logins = []; sv._su = []; sv._validate = [];
@@ -229,7 +229,7 @@ function osDeps(serverIds, { saved = [], saveOk = true, onList = null } = {}) {
   return {
     bmstor: { registryLoadError: () => null, listBmServersRaw: () => { onList?.(); return serverIds.map((id) => ({ id, os: 'linux', agent: '' })); } },
     keyStore: { keyStoreLoadError: () => null, accountById: (id) => (id === acc.id ? { ...acc } : null), accountFamily: () => 'linux', listAccountsRaw: () => [] },
-    refs: { effectiveAccountOf: () => ({ accountId: acc.id, source: 'corp' }) },
+    refs: { accountSides: () => [{ shared: false, unread: false, ef: { accountId: acc.id, source: 'corp' } }] },
     saveAccountChecked: async (p) => { saved.push(p); return { ok: saveOk }; },
     guestScans: { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) },
     store: { get: () => ({ vms: [] }) },

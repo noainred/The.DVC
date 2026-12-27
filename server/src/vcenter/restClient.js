@@ -4,7 +4,7 @@ import { constants as cryptoConstants } from 'node:crypto';
 import { config } from '../config.js';
 import { withSsrfLookup } from '../util/ssrfLookup.js';
 import { deviceTlsConnect } from '../security/tlsTrust.js'; // 2026-10-09 S-02: CA 체인 또는 승인 지문 — 자격증명 전에 판정
-import { createAuthGuard } from '../util/authGuard.js';
+import { authAddr, createAuthGuard } from '../util/authGuard.js';
 import { effectiveRequestTimeoutMs } from './soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한(2^31ms 이상이면 1ms 로 abort)
 import { numOrNull } from '../util/numOrNull.js'; // v2.733(C2-06): REST 폴백 용량 결측은 null
 
@@ -20,7 +20,7 @@ import { numOrNull } from '../util/numOrNull.js'; // v2.733(C2-06): REST 폴백 
  *   타임아웃·연결 실패·5xx 로 멈추면 일시 장애가 수집을 영구 정지시킨다(authGuard 규칙 4).
  * ⚠ 수동 실행(연결 테스트·'지금 수집')은 막지 않는다 — 막는 것은 **주기 수집뿐**이다(규칙 3).
  */
-export const vcAuthGuard = createAuthGuard({ file: 'vcenter-auth-stops.json' });
+export const vcAuthGuard = createAuthGuard({ file: 'vcenter-auth-stops.json', placeOf: (vc) => authAddr(vc.host) });
 import { NO_REDIRECT, refuseRedirect } from '../util/noRedirect.js';
 
 /**

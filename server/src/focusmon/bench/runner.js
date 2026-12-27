@@ -88,7 +88,7 @@ export async function benchOnce(t, { mode = 'check', keys, connect = withSsh, on
       if (s.aborted) throw new Error('aborted');
       return {};
     }, { signal: ctl.signal });
-    focusAuthGuard.clearAuthStop(dev.id);
+    focusAuthGuard.clearAuthStop(dev.id, { dev });
     res = { kind: isRun(mode) && !ran ? 'not-ready' : 'done' };
   } catch (e) {
     if (isSshHostKeyError(e)) res = { kind: 'hostkey', error: short(e) };

@@ -125,7 +125,7 @@ function corpPatch(e, it) {
   if ((e.enabled !== false) !== it.enabled) p.enabled = it.enabled;
   if ((e.mode || 'merge') !== it.mode) p.mode = it.mode;
   const l = it.last;
-  if (l && !(e.lastRun?.fromEdge && l.stamp === e.lastRun.stamp)) p.lastRun = { at: l.at, stamp: l.stamp, fromEdge: true, agent: e.corpAgent || e.agent || '', found: l.found, authFailed: l.authFailed, authSkipped: l.authSkipped || 0, ...(l.state === 'stopped' ? { stopped: true } : {}), error: l.state === 'fail' ? '엣지 스캔 실패(사유는 법인 포탈에서 확인)' : null };
+  if (l && !(e.lastRun?.fromEdge && l.stamp === e.lastRun.stamp)) p.lastRun = { at: l.at, stamp: l.stamp, fromEdge: true, agent: e.corpAgent || e.agent || '', found: l.found, authFailed: l.authFailed, authSkipped: l.authSkipped || 0, ...(l.own || l.ownFailed ? { ownPassword: (l.own || 0) + (l.ownFailed || 0), ownPasswordSkipped: l.own || 0, ownPasswordFailed: l.ownFailed || 0 } : {}), ...(l.state === 'stopped' ? { stopped: true } : {}), error: l.state === 'fail' ? '엣지 스캔 실패(사유는 법인 포탈에서 확인)' : null };
   return Object.keys(p).length ? p : null;
 }
 

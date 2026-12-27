@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123y.test.js — v3.123 2차 반증(XA-8 · XD-4 의 게스트 쪽) · 접속한 vCenter 의 고유 번호 대조 · 저장 계정 갱신의 주소 대조.
+ * pwrotateHunt3123y.test.js — v3.141 2차 반증(XA-8 · XD-4 의 게스트 쪽) · 접속한 vCenter 의 고유 번호 대조 · 저장 계정 갱신의 주소 대조.
  *   ① 게스트 — '미변경' 이라고 말하려면 증거가 있어야 한다(시작 거절 · 읽지 못한 출력)  ② 등록의 주소를 다른 vCenter 로 고친 회차  ③ 등록 줄의 주소를 다른 서버로 고친 회차
  * 가짜 vCenter · 가짜 서버만 쓴다(이 프로세스 안 · 실기 아님).
  */
@@ -256,8 +256,10 @@ test('표기만 다른 주소는 같은 서버다 — 대소문자 · 끝 점 ·
   for (const [r, want] of [[{ host: '10.72.0.1.', port: 2222 }, 'same'], [{ host: '10.72.0.1', port: 22 }, 'not-found'], [{ host: '010.72.0.1', port: 2222 }, 'not-found'], [{ host: '', port: 2222 }, 'not-found']]) assert.equal(await go({ key: 'bm:central-1', channel: 'ssh', family: 'linux', ...r }, { match: 'host' }), want, JSON.stringify(r));
   for (const [host, want] of [['HTTPS://10.72.0.9:443', 'same'], ['10.72.0.9:8443', 'not-found']]) assert.equal(await go({ key: 'idrac:central-1', channel: 'idrac', host }, { match: 'host' }), want, host);
   const win = saveBm({ name: 'spot-win', host: '10.72.0.2', port: 22, os: 'windows', username: 'Administrator', password: 'x' }); saveBm({ name: 'spot-fwd', host: '10.72.0.2', port: 2222, password: 'x' });   // 한 주소에 Windows 와, 포트로 넘겨 주는 Linux
-  const mixed = [['ssh', 2222, 'linux', 'root'], ['winrm', 5986, 'windows', 'Administrator'], ['ssh', 22, 'linux', 'root']]; const both = await Cs.syncStoredMany(mixed.map(([channel, port, family, account], i) => ({ row: { key: `bm:c${i}`, host: '10.72.0.2', channel, port, family }, account, value: `Mixed-${i}` })), { match: 'host' });
+  const mixed = [['ssh', 2222, 'linux', 'root'], ['winrm', 5986, 'windows', 'Administrator', 22], ['ssh', 22, 'linux', 'root']]; const send = (tag, list) => Cs.syncStoredMany(list.map(([channel, port, family, account, sshPort], i) => ({ row: { key: `bm:c${i}`, host: '10.72.0.2', channel, port, family, ...(sshPort ? { sshPort } : {}) }, account, value: `${tag}-${i}` })), { match: 'host' }); const both = await send('Mixed', mixed);
   assert.deepEqual([both.map((r) => r.updated.length), bmOf(win).password, Reg.listBmServersRaw().find((s) => s.name === 'spot-fwd').password], [[1, 1, 0], 'Mixed-1', 'Mixed-0'], 'SSH 22 는 계정 이름이 다른 Windows 항목이다');
+  // 등록부의 SSH 포트를 모르는 묶음(옛 중앙)이면 포트로 갈라진 Windows 항목은 같은 서버인지 확실하지 않다 — 바꾸기 전의 값도 모르므로 덮지 않는다
+  const old = await send('Older', mixed.map((x) => x.slice(0, 4))); assert.deepEqual([old.map((r) => [r.updated.length, r.skipped.map((k) => k.code)]), bmOf(win).password], [[[1, []], [0, ['same-host-unsure']], [0, ['other-account']]], 'Mixed-1']);
 });
 
 test('등록 번호는 기록 번호(key)를 잘라 얻지 않는다 — 꼬리(~2)가 붙은 기록도 자기 등록 줄 · 자기 VM 을 찾는다 · 번호가 없는 옛 회차는 key 가 곧 등록 번호다', async () => {

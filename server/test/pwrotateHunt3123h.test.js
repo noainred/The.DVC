@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123h.test.js — v3.123 점검(2026-12-22 '버그 수정') H 축: 대상 목록 · AD(서버 쪽).
+ * pwrotateHunt3123h.test.js — v3.141 점검(2026-12-22 '버그 수정') H 축: 대상 목록 · AD(서버 쪽).
  *   H7~H9 말없이 빠지는 서버(`gaps`) · H10 쪽 나눔 검색의 하위 도메인 참조 · H11 덜 읽은 목록의 증거 · H12 이름 충돌 · Linux LAPS · 사람 지정 · H13 추가 대상의 실행 위치 ·
  *   H14 폴더(데이터센터 둘 · 최상위 · 구버전 엣지) · H16 vCLS · OME · H23 읽는 상한 · H24 사유 나누기 · E15 0대 · 배열 아님 · 좁힌 기준 DN · 성능(AD 표는 OS 회차만 · 법인 사이 양보).
  * AD 참조는 **실제 ldapjs 서버(TLS · 127.0.0.1)** 로 본다 — 가짜 `_ldap` 로는 이 결함이 보이지 않았다. 인증서는 시험 안에서 만든다(openssl 이 없으면 그 시험만 건너뛴다).
@@ -235,7 +235,7 @@ test('H13: 담당을 따라가도 같은 서버를 두 번 바꾸지 않는다 �
   assert.equal(at({ vcenterId: '' }).noChannel, 'duplicate-address', '등록부 쪽 법인을 모르면 같은 서버일 수 있다 — 예전처럼 제외한다(두 번 바꾸지 않는다 · 사유가 보인다)');
   assert.equal(at({ vcenterId: 'vcE' }, { port: 2222 }).channel, 'ssh', '포트가 다르면 다른 서비스일 수 있다');
   const same = at({ vcenterId: 'vcE', agent: 'edge-pl' }); assert.equal(same.noChannel, 'duplicate-address', '같은 엣지면 지금처럼 중복');
-  assert.equal(at({ vcenterId: 'vcE' }, { agent: 'edge-pl' }).noChannel, 'duplicate-address', '엣지 이름을 한쪽에만 적었어도 법인이 같으면 같은 서버다(v3.123 반증 D-1 — 둘 다 두면 뒤의 줄이 틀린 로그인을 하고 원장이 갈린다)');
+  assert.equal(at({ vcenterId: 'vcE' }, { agent: 'edge-pl' }).noChannel, 'duplicate-address', '엣지 이름을 한쪽에만 적었어도 법인이 같으면 같은 서버다(v3.141 반증 D-1 — 둘 다 두면 뒤의 줄이 틀린 로그인을 하고 원장이 갈린다)');
   assert.equal(at({ vcenterId: '' }, { agent: 'edge-pl', corp: '' }).channel, 'ssh', '법인을 모르면 엣지에서 본 주소와 중앙에서 본 주소가 같은 서버인지 모른다');
   const two = byKey(T.composeTargets({ kind: 'os', vcenters: VCS, execMap: EXEC, extra: [ex('e1', 'vcE', { host: '10.10.2.1' }), ex('e2', '', { host: '10.10.2.1' }), ex('e3', 'vcA', { host: '10.10.2.1' })] }));
   assert.deepEqual(['x:e1', 'x:e2', 'x:e3'].map((k) => [two[k].exec, two[k].noChannel, two[k].dupOf || '']), [['edge:edge-pl', '', ''], ['local', 'duplicate-address', 'x:e1'], ['local', '', '']], '추가 대상끼리도 같다 — 법인이 양쪽에 다 있고 다를 때만 다른 서버');

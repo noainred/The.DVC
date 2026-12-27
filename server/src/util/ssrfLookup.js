@@ -83,7 +83,7 @@ const isAllForm = (opts) => !!(opts && typeof opts === 'object' && opts.all);
  *
  * `{all:false}`(단일 주소) 형태에서는 걸러낼 대상이 없으므로 차단이 곧 거부다.
  *
- * @param {{allowUla?:boolean}} [o] allowUla(기본 끔 — v3.123 반증 A-15) — 사내 IPv6(ULA)를 **다른 주소가 하나도 없을 때만** 남긴다. 듀얼스택(A + ULA)은 켜도 예전처럼 A 로만 붙는다:
+ * @param {{allowUla?:boolean}} [o] allowUla(기본 끔 — v3.141 반증 A-15) — 사내 IPv6(ULA)를 **다른 주소가 하나도 없을 때만** 남긴다. 듀얼스택(A + ULA)은 켜도 예전처럼 A 로만 붙는다:
  *   Node 는 주소가 여럿이면 마지막이 아닌 주소를 짧게 끊는다(기본 250ms — 실측 253ms). 왕복 800ms 법인에서 ULA 를 함께 넘기면 지금 되던 A 접속이 끊긴다.
  */
 export function filterAddresses(addrs, { allowUla = false } = {}) {

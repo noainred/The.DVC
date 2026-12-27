@@ -113,7 +113,7 @@ test('①-2 허용 시간 밖에서 시작하면 한 대도 바꾸지 않고, �
   const s1 = new Date(kst.getTime() + 3 * 3_600_000); const s2 = new Date(kst.getTime() + 5 * 3_600_000);
   setSettings({ twoPerson: false, waves: [5, 25, 100], window: { enabled: true, start: hh(s1), end: hh(s2), tz: 'Asia/Seoul', tzByCorp: {} } });
   const op = await mk('시간 창', fleet(40, 'bb')); await ready(op);
-  // v3.123: 한 대도 나갈 수 없으면 시작 자체를 거절한다(예전에는 '시작했습니다' 뒤 0대였다 · 재현 r18)
+  // v3.141: 한 대도 나갈 수 없으면 시작 자체를 거절한다(예전에는 '시작했습니다' 뒤 0대였다 · 재현 r18)
   for (let i = 0; i < 3; i += 1) await assert.rejects(() => startW(op.id), (e) => e.status === 409 && e.code === 'outside-window');
   assert.deepEqual(await changedBy(op.id), {}, '창 밖 — 한 대도 바꾸지 않았다');
   const pv = await R.previewWave(op.id, {});
@@ -164,7 +164,7 @@ test('①-5 다시 대기로 돌린 서버는 재시작 복구가 "변경 보냄
   servers.get('x:ee1')._policy = true;
   await startW(op.id);
   assert.equal((await O.listOpTargets(op.id)).find((t) => t.key === 'x:ee1').state, 'failed');
-  await R.retryTargets(op.id, ['x:ee1']); await R.makePlan(op.id, {}, { by: 'alice' });   // 정책이 거절한 값은 새로 만든다(v3.123)
+  await R.retryTargets(op.id, ['x:ee1']); await R.makePlan(op.id, {}, { by: 'alice' });   // 정책이 거절한 값은 새로 만든다(v3.141)
   const db = await pwDb();
   // 다시 넣은 직후(보내기 전)에 포탈이 죽었다고 하자
   db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key = 'x:ee1'", op.id);
@@ -300,7 +300,7 @@ test('④-1 시험 단계로 2인 승인을 건너뛸 수 없다 — 시험 대�
   const small = await mk('작은 회차', fleet(3, 'hs')); await ready(small);
   w = await R.startWave(small.id, { by: 'alice' });
   assert.equal(w.needApproval, true, '남은 서버를 전부 넣는 시작'); assert.deepEqual(await changedBy(small.id), {});
-  // 승인 뒤 시작이 실패하면 승인 표지를 되돌린다(다시 승인할 수 있다) — 시작 쓰기(한 트랜잭션)가 실패한 경우로 본다. 예전에는 상태를 '진행 중' 으로 바꿔 시험했다: 도는 것이 없는 '진행 중' 은 이제 스스로 풀린다(v3.123 — `pwrotateHunt3123i`)
+  // 승인 뒤 시작이 실패하면 승인 표지를 되돌린다(다시 승인할 수 있다) — 시작 쓰기(한 트랜잭션)가 실패한 경우로 본다. 예전에는 상태를 '진행 중' 으로 바꿔 시험했다: 도는 것이 없는 '진행 중' 은 이제 스스로 풀린다(v3.141 — `pwrotateHunt3123i`)
   const db = await pwDb(); const tx0 = db.tx; let threw = 0;
   db.tx = () => { threw += 1; throw Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR' }); };
   const { digest } = w;
@@ -340,7 +340,7 @@ test('반증 v3.93 — 앞에 넣은 서버가 끝나지 않았으면 다음 시
   await startW(op.id);
   const db = await pwDb();
   const first = (await O.listOpTargets(op.id)).find((t) => t.state === 'changed');
-  // v3.123: 결과를 모르는 서버(변경 보냄)는 막는 대신 확인을 묻는다(`pwrotateHunt3123d`) — 아직 도는 서버가 있으면 확인해도 넘어가지 않는다
+  // v3.141: 결과를 모르는 서버(변경 보냄)는 막는 대신 확인을 묻는다(`pwrotateHunt3123d`) — 아직 도는 서버가 있으면 확인해도 넘어가지 않는다
   db.run("UPDATE op_targets SET state = 'sent' WHERE op_id = ? AND key = ?", op.id, first.key);
   await assert.rejects(R.startWave(op.id, { by: 'alice' }), (e) => e.status === 409 && e.needAck === true && e.unknown === 1);
   db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key = ?", op.id, first.key);
@@ -349,7 +349,7 @@ test('반증 v3.93 — 앞에 넣은 서버가 끝나지 않았으면 다음 시
   // 재검증: 다른 회차가 그 서버에 예정 값을 보낸 상태면 건너뛴다(원장의 현재 값이 이미 옛 값일 수 있다)
   db.run("UPDATE ledger SET plan = cur, plan_op = 'other-op', phase = 'sent' WHERE key = ?", first.key);
   servers.get(first.key)._logins = [];
-  await assert.rejects(R.startVerify(op.id, { re: true }), (e) => e.status === 400 && e.moving === 1 && /다른 회차가 바꾸는 중입니다/.test(e.message));   // v3.123: '재검증할 서버가 없습니다' 대신 까닭을 말한다
+  await assert.rejects(R.startVerify(op.id, { re: true }), (e) => e.status === 400 && e.moving === 1 && /다른 회차가 바꾸는 중입니다/.test(e.message));   // v3.141: '재검증할 서버가 없습니다' 대신 까닭을 말한다
   assert.equal(servers.get(first.key)._logins.length, 0);
   await R.closeOp(op.id);
 

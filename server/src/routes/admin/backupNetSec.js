@@ -379,7 +379,8 @@ adminRouter.post('/guest/add-user', adminOnly, textFields('vcenterId'), async (r
   const what = `VM ${nVm}대 · 계정 ${acct || '(없음)'} · sudo=${b.sudo === undefined ? true : !!b.sudo}${b.nopasswd ? ' · NOPASSWD' : ''}`;
   try {
     const r = await addUsersToVms(b);
-    logAudit({ user: req.user?.username, action: '게스트 계정 추가', target: String(b.vcenterId || ''), detail: `${what} · 성공 ${r.ok} · 실패 ${r.fail}` });
+    // 16회차(반증 R15-L6 ②): 건너뜀(로그온하지 않음 — 계정 판정 · vCLS · 정지 기록)은 실패에 넣지 않으므로 따로 적는다 — '성공 0 · 실패 0' 만 남아 무엇이 막았는지 사라지지 않게
+    logAudit({ user: req.user?.username, action: '게스트 계정 추가', target: String(b.vcenterId || ''), detail: `${what} · 성공 ${r.ok} · 실패 ${r.fail}${r.skipped ? ` · 건너뜀 ${r.skipped}` : ''}` });
     res.json(r);
   } catch (e) {
     logAudit({ user: req.user?.username, action: '게스트 계정 추가 실패', target: String(b.vcenterId || ''), detail: `${what} · ${String(e?.message || e).slice(0, 200)}` });

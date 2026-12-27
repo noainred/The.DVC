@@ -1,4 +1,4 @@
-// v3.123 — 비밀번호 일괄 변경 점검 7회차: 그 밖에 재현한 결함.
+// v3.141 — 비밀번호 일괄 변경 점검 7회차: 그 밖에 재현한 결함.
 //   ① vCenter 쪽 실패는 서버의 계정 문제가 아니다  ② 장비(iDRAC · ESXi)는 점검이 읽은 대로
 import './_isolateConfig.js';
 import { test, after } from 'node:test';

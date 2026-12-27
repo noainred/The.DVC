@@ -141,7 +141,7 @@ export default function PwAd({ status }) {
         </STable>
         {!all.length ? <Note>등록된 vCenter 가 없습니다.</Note> : null}
       </div>
-      {/* 법인마다 새 창이다(v3.123 2차 재현: 창을 연 채 키보드로 다른 법인을 열면 앞 법인에 적던 주소 · 비밀번호가 뒤 법인의 칸에 남았다 — 그대로 저장하면 엉뚱한 법인에 들어간다) */}
+      {/* 법인마다 새 창이다(v3.141 2차 재현: 창을 연 채 키보드로 다른 법인을 열면 앞 법인에 적던 주소 · 비밀번호가 뒤 법인의 칸에 남았다 — 그대로 저장하면 엉뚱한 법인에 들어간다) */}
       {edit ? <EditModal key={edit.id} vc={edit} link={byCorp.get(edit.id)} status={status} onClose={() => setEdit(null)} onSaved={reload} /> : null}
       {list ? <ComputersModal key={list.id} vc={list} onClose={() => setList(null)} /> : null}
     </div>

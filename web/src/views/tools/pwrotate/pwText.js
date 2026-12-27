@@ -4,7 +4,7 @@
  *   여기는 화면만의 판정(색 · 다음에 할 일 · 폴더 나무 · 규칙 미리보기)만 둔다.
  */
 export const PW_TABS = [
-  ['run', '진행'], ['new', '새 회차'], ['folder', 'VM 폴더'], ['targets', '대상'],
+  ['run', '진행'], ['new', '새 회차'], ['folder', 'VM 폴더'], ['targets', '대상'], ['policy', '정책 준수'],
   ['ledger', '비밀번호 원장'], ['survey', '로그인 정보 종합'], ['ad', 'AD 연결'], ['settings', '설정'],
 ];
 export const OP_KINDS = [['os', '서버 OS 계정(VM · 물리)'], ['esxi', 'ESXi 호스트 root'], ['idrac', 'iDRAC 관리 계정']];
@@ -41,7 +41,7 @@ export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
 /**
  * 진행 탭이 보일 회차(순수) — **사람이 고른(또는 굳힌) 회차가 먼저**이고, 없을 때만 기본 선택(닫히지 않은 첫 회차 → 없으면 목록의 첫 회차).
- *   기본 선택은 **처음 한 번만** 쓴다 — 그대로 두면 목록이 갱신될 때마다 움직이므로(보던 회차를 닫으면 다음 열린 회차로 · 다른 사람이 만들면 그 회차로) 화면이 곧바로 아래 `holdOp` 로 굳힌다(v3.123 F-2).
+ *   기본 선택은 **처음 한 번만** 쓴다 — 그대로 두면 목록이 갱신될 때마다 움직이므로(보던 회차를 닫으면 다음 열린 회차로 · 다른 사람이 만들면 그 회차로) 화면이 곧바로 아래 `holdOp` 로 굳힌다(v3.141 F-2).
  *   닫기 · 취소 · 다시 판정 확인 창을 여는 순간의 고정(v3.118 2차 R1)도 그대로 둔다.
  *   **목록에 없는 `sel` 은 기본 선택으로 떨어뜨린다**(4차 I1 — 예전에는 그대로 돌려줘, 사라진 회차의 조회(404)가 주기마다 이어졌다). 닫은 회차는 목록에 남으므로 R1 은 그대로다.
  *   예외는 하나 — 방금 만든 회차(`fresh`): 목록은 주기 조회라 아직 없을 수 있다. 그 id 와 같을 때만 목록에 없어도 돌려준다.
@@ -52,7 +52,7 @@ export function pickOp(sel, ops, fresh = '') {
   return list.find((o) => o && o.status !== 'done' && o.status !== 'cancelled')?.id || list[0]?.id || '';
 }
 /**
- * 지금 보이는 회차(`cur`)를 고른 것으로 굳힌다(순수 · v3.123 F-2 — 재현: 줄을 누르지 않고 보던 회차가 다른 사람이 회차를 만들자 말없이 그 회차로 바뀌었고,
+ * 지금 보이는 회차(`cur`)를 고른 것으로 굳힌다(순수 · v3.141 F-2 — 재현: 줄을 누르지 않고 보던 회차가 다른 사람이 회차를 만들자 말없이 그 회차로 바뀌었고,
  *   같은 자리의 ‘시험 변경 시작’ 이 남의 회차 서버의 비밀번호를 바꿨다). 이미 고른 회차면 null(할 일 없음).
  *   `moved` 는 고른 회차가 목록에서 사라져 기본 선택으로 옮겨 온 때만 참이다 — 화면이 그 사실을 말하고, 회차 상자가 새로 만들어져 OTP 칸이 빈다.
  * @returns {{sel:string, moved:boolean}|null}
@@ -66,7 +66,7 @@ export const leftOf = (summary) => ['sent', 'verify-pending', 'check', 'reverted
 /** 회차 목록에 보이는 **닫힌**(닫음 · 취소) 회차의 수 — 열린 회차와 확인할 서버가 남은 회차는 이 상한에 잘리지 않는다. */
 export const SHUT_MAX = 50;
 /**
- * 회차 목록의 줄(순수 · v3.123 3차 YE-5 재현: 닫힌 회차가 쌓이자 오래된 **열린** 회차가 상한에 잘려 목록에서 사라졌다 — 서버가 남았는데 이어 할 길이 보이지 않았다).
+ * 회차 목록의 줄(순수 · v3.141 3차 YE-5 재현: 닫힌 회차가 쌓이자 오래된 **열린** 회차가 상한에 잘려 목록에서 사라졌다 — 서버가 남았는데 이어 할 길이 보이지 않았다).
  *   열린 회차가 먼저고, 상한은 닫힌 회차에만 건다(확인할 서버가 남은 것은 그 밖에 있어도 보인다 — 닫은 뒤에도 검증 · 미변경 정리를 할 수 있고, 서버도 그런 회차는 아무리 오래돼도 목록에서 빼지 않는다). `order` = 표가 알려 준 지금 차례(제목을 눌러 정렬한 뒤의 회차 id) — 그 차례에서 앞의 닫힌 회차만 남긴다.
  *   줄은 모두 표에 넘기고 숨길 줄(`hide`)만 알린다: 먼저 잘라 넘기면 정렬해도 '앞 50개를 정렬한 표' 가 된다(STable 의 규칙).
  * @returns {{rows:object[], hide:Set<string>, note:string}} note = 숨긴 줄이 있을 때의 한 줄
@@ -82,7 +82,7 @@ export function opList(ops, order = null) {
 export const MOVED_TEXT = '보던 회차를 목록에서 찾지 못해 다른 회차를 보이고 있습니다 — 아래 단추는 지금 보이는 이 회차에만 적용됩니다.';
 
 /**
- * 진행 탭의 주소에 실린 회차(순수 · v3.123 F-29) — `#/tools/pwrotate/run/<회차 id>`. 새로고침해도 보던 회차가 남고, 승인할 사람에게 그 주소로 알릴 수 있다.
+ * 진행 탭의 주소에 실린 회차(순수 · v3.141 F-29) — `#/tools/pwrotate/run/<회차 id>`. 새로고침해도 보던 회차가 남고, 승인할 사람에게 그 주소로 알릴 수 있다.
  *   회차 id 에 쓰는 글자(영문 · 숫자 · '-' · '_')만 64자까지 읽는다 — 주소의 글자를 조회 경로에 그대로 넣지 않는다(뒤에 붙은 문장 부호는 버린다).
  */
 export const hashOp = (hash) => /^#\/?tools\/pwrotate\/run\/([A-Za-z0-9_-]{1,64})/.exec(String(hash || ''))?.[1] || '';
@@ -141,7 +141,7 @@ export function fmtTs(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 /**
- * 표의 '확인 필요' 수(순수) — 서버가 합한 수(`summary.attention`)에서 **후보 불일치를 뺀다**(v3.123 2차 E-8 재현: 불일치가 ‘확인 필요’ 와 ‘후보 불일치’ 두 열에 들어 8대가 9대로 읽혔고, 단계를 넘길 때 묻는 수와도 달랐다).
+ * 표의 '확인 필요' 수(순수) — 서버가 합한 수(`summary.attention`)에서 **후보 불일치를 뺀다**(v3.141 2차 E-8 재현: 불일치가 ‘확인 필요’ 와 ‘후보 불일치’ 두 열에 들어 8대가 9대로 읽혔고, 단계를 넘길 때 묻는 수와도 달랐다).
  *   불일치는 아무것도 바꾸지 않은 서버라 화면이 따로 적는다.
  */
 export const attentionOf = (summary) => Math.max(0, (Number(summary?.attention) || 0) - (Number(summary?.by?.mismatch) || 0));
@@ -155,13 +155,13 @@ export function attentionHelp(status) {
 /** 원장의 현재 값이 그 서버에서 거부된 표지(`stale` — 재검증 또는 뒤 회차의 사전 점검에서). 대상 · 폴더 · 원장 탭이 같은 말을 쓴다. */
 export const STALE_LABEL = '원장 값 거부됨';
 export const STALE_HELP = '원장의 현재 값이 이 서버에서 거부됐습니다(재검증 또는 다음 회차의 사전 점검) — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다.';
-/** 같은 표지이지만 거부된 것이 아닌 것(서버 `staleWhy: 'elsewhere'` — v3.123 3차): 이 계정의 비밀번호를 같은 서버의 다른 등록 · 통로에서 바꿨다. */
+/** 같은 표지이지만 거부된 것이 아닌 것(서버 `staleWhy: 'elsewhere'` — v3.141 3차): 이 계정의 비밀번호를 같은 서버의 다른 등록 · 통로에서 바꿨다. */
 export const ELSE_LABEL = '다른 등록에서 바뀜';
 export const ELSE_HELP = '같은 서버의 다른 등록이나 다른 통로에서 이 계정의 비밀번호가 바뀌고 검증됐습니다 — 지금 값은 그쪽 원장에 있습니다.';
 /** 이 번호가 전에 가리키던 **다른 서버의** 값(서버 `staleWhy: 'other-server'` — 앞 판이 적은 원장에만 있다). 포탈은 이 값을 스스로 쓰지 않는다. */
 export const OTHER_LABEL = '다른 서버의 값';
 export const OTHER_HELP = '이 등록의 주소가 바뀐 적이 있어, 원장의 현재 값이 앞에 등록돼 있던 서버의 비밀번호로 보입니다 — 포탈은 이 값을 지금 서버에 넣지 않습니다. 지금 서버의 비밀번호를 후보로 넣어 바꾸면 새 값으로 바뀝니다.';
-/** 옛 값이라고 할 수는 없는 것(서버 `maybe` — v3.130): 전에 같은 서버였던 다른 등록 · 통로에서 이 계정을 바꿨다. 그 뒤 주소가 달라졌거나 목록에서 사라져, 지금도 같은 서버인지 모른다. */
+/** 옛 값이라고 할 수는 없는 것(서버 `maybe` — v3.141): 전에 같은 서버였던 다른 등록 · 통로에서 이 계정을 바꿨다. 그 뒤 주소가 달라졌거나 목록에서 사라져, 지금도 같은 서버인지 모른다. */
 export const MAYBE_LABEL = '바뀌었을 수 있음';
 export const MAYBE_HELP = '전에 같은 서버였던 다른 등록이나 다른 통로에서 이 계정의 비밀번호를 바꿨습니다. 그 뒤 주소가 달라졌거나 목록에서 사라져 지금도 같은 서버인지 알 수 없습니다 — 다음 점검이나 재검증에서 이 값으로 로그인되면 이 표시는 사라집니다.';
 /** 원장의 현재 값이 지금 서버의 값이 아닐 수 있는 까닭(순수 · 없으면 '') — 낡음 표지 · 뒤에 보낸 새 값의 결과를 모름. 값을 연 창과 씨앗 재계산이 함께 쓴다(3차 ZE-4: 표에는 배지가 있는데 연 창은 ‘현재 값’ 이라고만 했다). */
@@ -171,7 +171,7 @@ export const staleTag = (r) => (!r?.stale && r?.maybe ? { label: MAYBE_LABEL, to
   : r?.staleWhy === 'elsewhere' ? { label: ELSE_LABEL, tone: 'amber', help: ELSE_HELP, now: '그 뒤 같은 서버의 다른 등록 · 통로에서 바뀌었습니다' }
     : r?.staleWhy === 'other-server' ? { label: OTHER_LABEL, tone: 'amber', help: OTHER_HELP, now: '이 번호가 전에 가리키던 다른 서버의 값으로 보입니다' }
       : { label: STALE_LABEL, tone: 'red', help: STALE_HELP, now: '이 서버에서 거부됐습니다' });
-/** 원장 한 줄의 단계를 화면에서 세는 열쇠 — 검증됐던 현재 값이 나중에 거부된 줄(`stale`)은 '검증됨' 이 아니라 '확인 필요' 로 센다(v3.123). */
+/** 원장 한 줄의 단계를 화면에서 세는 열쇠 — 검증됐던 현재 값이 나중에 거부된 줄(`stale`)은 '검증됨' 이 아니라 '확인 필요' 로 센다(v3.141). */
 export const ledgerCountPhase = (r) => (r?.phase === 'verified' && r.stale ? 'check' : r?.phase || '');
 /** 서버 메모 안의 UTC 시각 글자(`2026-12-22T12:40Z` — 재검증 통과 · 재검증하지 못함)를 화면의 다른 시각과 같은 꼴(브라우저 현지 시각)로 바꾼다. 날짜가 아닌 글자는 그대로 둔다. */
 export function localizeStamps(text) {
@@ -192,7 +192,7 @@ export function opSteps(op) {
   const at = order.indexOf(op?.phase);
   const closed = op?.status === 'done' || op?.status === 'cancelled';
   const s = op?.summary || { by: {} };
-  // 시험이 아직 도는 중이거나 멈춘 채다 — 끝났다는 ✓ 를 붙이지 않고 진행 중으로 보인다(v3.123 F-21 재현: 시험이 도는 동안 '✓ ④ 시험 변경')
+  // 시험이 아직 도는 중이거나 멈춘 채다 — 끝났다는 ✓ 를 붙이지 않고 진행 중으로 보인다(v3.141 F-21 재현: 시험이 도는 동안 '✓ ④ 시험 변경')
   const pilotOpen = at >= 3 && op?.wave === 0 && (op.running === true || op.status === 'paused');
   const allDone = (s.by?.pending || 0) === 0 && (s.active || 0) === 0 && at >= 3 && !pilotOpen;
   return [
@@ -217,8 +217,8 @@ function corpsText(list) {
 }
 
 /**
- * 지금 변경 허용 시간 밖이라 넣지 않을 서버(순수 · v3.123 2차 E-10) — 서버의 미리보기가 준 칸(`outside`)으로만 말한다. 없으면(전부 창 안 · 그 칸을 모르는 서버) 빈 글자다.
- *   all = 한 대도 나갈 수 없다(누르면 서버가 거절한다) → `lock` 이 단추를 잠그는 까닭이다. never = 창이 열리는 때가 없는 설정 — 기다리라고 하지 않는다 · neverNow = 지금 설정만으로도 그렇다(설정을 고친 **뒤** 회차를 새로 만들어야 풀린다).
+ * 지금 변경 허용 시간 밖이라 넣지 않을 서버(순수 · v3.141 2차 E-10) — 서버의 미리보기가 준 칸(`outside`)으로만 말한다. 없으면(전부 창 안 · 그 칸을 모르는 서버) 빈 글자다.
+ *   all = 한 대도 나갈 수 없다(누르면 서버가 거절한다) → `lock` 이 단추를 잠그는 까닭이다. never = 창이 열리는 때가 없는 설정 — 기다리라고 하지 않는다 · neverNow = 지금 설정만으로도 그렇다(설정을 고친 **뒤** 회차를 새로 만들어야 풀린다) · neverThen = 만들 때의 창만으로 그렇다(설정을 되돌려도 풀리지 않는다 — 새로 만들기만).
  *   ahead = 이번에 들지 않은 더 앞선 단계의 법인 수(`preview.behind`). 잠근 단추로는 서버의 같은 안내(거절 문구)를 볼 수 없어 여기서 말한다(재현: 바르샤바만 밖인데 서울까지 기다리게 했다). 그 법인이 창 안인지는 고른 뒤에야 안다.
  * @param {{approval?:boolean, act?:'시작'|'승인', ahead?:number}} o approval = 승인해야 도는 단계(그때 다시 가린다) · act = 이 화면에서 누르는 것
  */
@@ -230,12 +230,13 @@ export function outsideView(out, { approval = false, act = '시작', ahead = 0 }
     const text = out.never
       ? `허용 시간이 열리는 때가 없는 설정입니다${at} — ${out.neverNow
         ? '직접 등록한 서버는 주소가 같은 목록 서버의 법인도 허용 시간이어야 합니다. 설정의 허용 시간을 고친 뒤 회차를 새로 만드세요.'
+        : out.neverThen ? '회차를 만들 때의 허용 시간이 그렇습니다(지금 설정을 고쳐도 이 회차에는 그대로 남습니다). 회차를 닫고 새로 만드세요.'
         : '회차를 만들 때의 허용 시간과 지금 설정의 허용 시간이 함께 열려 있어야 바꿀 수 있습니다. 설정의 허용 시간을 되돌리거나, 회차를 닫고 새로 만드세요.'}`
       : `이번에 넣을 서버가 모두 변경 허용 시간 밖입니다${at} — 허용 시간이 되면 ${act}하세요.`;
     const all = text + (posInt(ahead) ? ` 단계가 앞선 다른 법인 ${ahead.toLocaleString()}곳은 허용 시간 안이면 ‘법인 한정’ 에서 골라 먼저 이어 갈 수 있습니다.` : '');
     return { text: all, lock: all };
   }
-  if (out.never) return { text: `${say}는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다${at} — 설정의 허용 시간을 ${out.neverNow ? '고친 뒤' : '되돌리거나'} 회차를 새로 만들어야 바꿀 수 있습니다.`, lock: '' };
+  if (out.never) return { text: `${say}는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다${at} — ${out.neverNow ? '설정의 허용 시간을 고친 뒤 ' : out.neverThen ? '' : '설정의 허용 시간을 되돌리거나 '}회차를 새로 만들어야 바꿀 수 있습니다.`, lock: '' };
   return { text: approval ? `${say}는 지금 변경 허용 시간 밖입니다${at} — 승인해 시작할 때도 밖이면 이번에 넣지 않습니다.` : `${say}는 허용 시간 밖이라 이번에 넣지 않습니다${at} — 대기로 남습니다.`, lock: '' };
 }
 const WIN_STEP = 15; const WIN_AFTER = 2;   // 분
@@ -255,7 +256,7 @@ export function windowWait(windows, now = Date.now()) {
 }
 /**
  * 새 값 만들기의 결과 한 줄(순수) — 하나도 만들지 않았으면 그렇게 말하고(길이를 지어내지 않는다), 다른 회차 때문에 뺀 서버의 수도 말한다
- *   (v3.123 2차: 서버가 그 수를 주는데 화면이 말하지 않아, 몇 대가 빠졌는지 표를 보고서야 알았다).
+ *   (v3.141 2차: 서버가 그 수를 주는데 화면이 말하지 않아, 몇 대가 빠졌는지 표를 보고서야 알았다).
  * @returns {{ok:boolean, text:string}} ok=false = 만든 값이 없고 뺀 서버만 있다
  */
 export function planDone(r) {
@@ -271,14 +272,14 @@ export function planDone(r) {
 }
 /** 시작한 뒤의 덧붙임 — 서버가 이번에 넣지 않은 대수를 준 때만. */
 export const outsideDone = (r) => (posInt(r?.outside) ? ` 허용 시간 밖 ${r.outside.toLocaleString()}대는 넣지 않았습니다.` : '');
-/** 점검 · 검증을 시작한 뒤의 한 줄(순수 · v3.123 3차 YC-9) — `started` 는 서버가 실제로 보낸 대수, `stuck` 은 실행할 곳을 정하지 못해 보내지 않은 대수(준 때만 말한다). say = 대수 뒤의 말. */
+/** 점검 · 검증을 시작한 뒤의 한 줄(순수 · v3.141 3차 YC-9) — `started` 는 서버가 실제로 보낸 대수, `stuck` 은 실행할 곳을 정하지 못해 보내지 않은 대수(준 때만 말한다). say = 대수 뒤의 말. */
 export function sentText(r, say) {
   const stuck = posInt(r?.stuck) ? `${r.stuck.toLocaleString()}대는 실행할 곳을 정하지 못해 보내지 않았습니다` : '';
   return stuck && r.started === 0 ? `보낸 서버가 없습니다 — ${stuck}.` : `${r.started}대${say}${stuck ? ` · ${stuck}` : ''}.`;
 }
 
 /**
- * 승인을 기다리는 요청(순수 · v3.123 C2 · F-9) — 승인할 사람이 **무엇을 승인하는지** 를 서버가 준 칸(`op.approval`)으로만 만든다. 승인된 요청 · 요청 없음이면 null.
+ * 승인을 기다리는 요청(순수 · v3.141 C2 · F-9) — 승인할 사람이 **무엇을 승인하는지** 를 서버가 준 칸(`op.approval`)으로만 만든다. 승인된 요청 · 요청 없음이면 null.
  *   서버가 주지 않은 칸은 빈 글자 · null 이다(0 · '없음' 으로 읽지 않는다 — 화면은 그 줄을 적지 않는다). 단계는 이름으로 — 시험 · 비율 단계도 승인이 필요할 수 있다.
  * @param {string} [gap] 이제 승인할 수 없는 까닭(미리보기의 `approvalGap` — 승인할 때와 같은 판정 · 없으면 ''). 있으면 살펴봤다는 줄 대신 그 까닭과 할 일을 말한다(3차 ZE-2 · ZE-3: 승인하는 사람은 OTP 를 쓴 뒤에야, 요청한 사람은 끝내 몰랐다)
  */
@@ -291,7 +292,8 @@ export function approvalView(op, gap = '') {
     stage: Number.isInteger(a.wave) && a.wave >= 0 ? waveName(a.wave, op.lastWave, op.settings?.waves) : '',
     count: count(a.count),
     corps: corpsText(a.byCorp),
-    corpIds: (Array.isArray(a.byCorp) ? a.byCorp : []).filter((c) => c && typeof c.corp === 'string').map((c) => c.corp).sort(),   // 요청에 든 법인 — 승인할 사람의 미리보기를 같은 범위로 계산한다('' = 법인 미지정)
+    // 요청한 범위 — 승인할 사람의 미리보기를 같은 범위로 계산한다('' = 법인 미지정 · 빈 목록 = 전체). 서버가 준 범위(`corps`)를 먼저 쓴다: 전체로 낸 요청을 요청에 든 법인만으로 물으면, 그 뒤 다른 법인에 넣을 서버가 생겨도 보이지 않아 승인할 때의 판정(전체로 다시 고른다)과 어긋난다. 범위를 주지 않은 답이면 요청에 든 법인으로
+    corpIds: (Array.isArray(a.corps) ? a.corps : (Array.isArray(a.byCorp) ? a.byCorp : []).map((c) => c?.corp)).filter((c) => typeof c === 'string').sort(),
     attention: a.ackAttention === true
       ? (att === null ? '확인 필요 서버를 알고 넘기는 요청입니다(대수는 알 수 없습니다).' : att ? `확인 필요 ${att.toLocaleString()}대를 알고 넘기는 요청입니다 — 요청한 사람이 살펴봤다고 표시했습니다.` : '확인 필요 서버는 없습니다.')
       : att === null ? '' : att ? `확인 필요 ${att.toLocaleString()}대가 있습니다 — 요청한 사람이 살펴봤다고 표시하지 않았습니다.` : '확인 필요 서버는 없습니다.',
@@ -304,7 +306,7 @@ export function approvalView(op, gap = '') {
 
 /**
  * 대기 서버에 할 일(순수) — 서버가 준 셋(`op.waiting` = 점검 전 · 새 값 없음 · 시작할 수 있음)으로 말한다. 할 일이 없으면 null.
- *   v3.123 F-8 · F-12 재현: 새 값이 없는 서버만 남았는데 '다음 단계를 시작할 수 있습니다' 라고 해, 눌러도 0대인 단추로 보냈다. 셋을 받지 못했으면(옛 서버) 회차의 단계로만 말한다.
+ *   v3.141 F-8 · F-12 재현: 새 값이 없는 서버만 남았는데 '다음 단계를 시작할 수 있습니다' 라고 해, 눌러도 0대인 단추로 보냈다. 셋을 받지 못했으면(옛 서버) 회차의 단계로만 말한다.
  */
 function waitHint(op, { need, misfit, staged, out, ahead }) {
   const w = op.waiting;
@@ -364,7 +366,7 @@ export function verifyRest(r, lead = '') {
 /** 사전 점검이 다시 고르는 서버인가(순수) — 서버(runner 의 사전 점검 시작)와 같은 조건이다: 아직 ‘대기’ 인데 점검한 적이 없거나 점검에서 걸린 서버. 만들 때 제외된 서버 · 변경 단계에서 끝난 서버는 아니다. */
 export const toPrecheck = (r) => r?.rawState === 'pending' && (!r.prechecked || r.preState !== 'pending');
 /**
- * ‘점검 안 한 서버 점검’ 이 고를 서버 수(순수 · 시험 `pwrotateAckNeed3123.test.js` 가 서버의 수와 대조) — v3.123 2차 E-9 재현: 화면에 보이는 상태로 세어, 만들 때 제외된 서버만 남아도 단추가 열렸고 누르면 OTP 를 쓴 뒤 거절됐다.
+ * ‘점검 안 한 서버 점검’ 이 고를 서버 수(순수 · 시험 `pwrotateAckNeed3123.test.js` 가 서버의 수와 대조) — v3.141 2차 E-9 재현: 화면에 보이는 상태로 세어, 만들 때 제외된 서버만 남아도 단추가 열렸고 누르면 OTP 를 쓴 뒤 거절됐다.
  *   null = 모름(서버별 목록을 다 받지 못했다) — 0 으로 읽지 않는다. 회차 응답(4초마다)이 목록보다 새것이므로, 거기서 0대가 확실하면 0 · 점검 전 서버가 있다고 하면 그보다 적게 세지 않는다.
  */
 export function precheckLeft(op, rows) {
@@ -390,7 +392,7 @@ export function ackNeed(op, rows, attentionStates) {
   const seen = ackRows(op, rows, attentionStates);
   return { n: seen.length, unknown: seen.filter((r) => r.rawState === 'sent').length, trip };
 }
-/** 그 서버들의 번호와 상태(순수) — 살펴봤다는 표시는 이것이 같은 동안만 쓴다(v3.123 3차 YE-3 재현: 대수와 차단기만 보아, 다른 서버로 바뀌어도 표시가 남아 그대로 넘어갔다). 목록을 못 읽었으면 빈 글자. */
+/** 그 서버들의 번호와 상태(순수) — 살펴봤다는 표시는 이것이 같은 동안만 쓴다(v3.141 3차 YE-3 재현: 대수와 차단기만 보아, 다른 서버로 바뀌어도 표시가 남아 그대로 넘어갔다). 목록을 못 읽었으면 빈 글자. */
 export const ackSeen = (op, rows, attentionStates) => (Array.isArray(rows) ? ackRows(op, rows, attentionStates).map((r) => `${r.key} ${r.rawState}`).sort().join('\n') : '');
 /** 확인 칸의 문구(표시하면 그 문장대로 넘어간다). resume = 멈췄던 단계를 이어 하는가 · staged = 어느 단계의 것인지 아는가(서버별 목록을 못 읽어 회차 전체의 넓은 수로 물을 때는 말하지 않는다). 서버가 물으라는데 화면이 아는 수가 0이면(목록이 아직 옛것) 대수를 지어내지 않는다. */
 export function ackText(need, resume, staged = true) {
@@ -402,7 +404,7 @@ export function ackText(need, resume, staged = true) {
 }
 
 /**
- * 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다). 순서(v3.123 F-8 · F-11 · F-12):
+ * 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다). 순서(v3.141 F-8 · F-11 · F-12):
  *   도는 중 → 승인 대기 → 결과 모르는 서버의 검증 → (멈춘 회차면 사유 먼저) 대기 서버에 할 일 → 바뀌지 않은 서버 · 직접 확인할 서버 → 닫기.
  * @param {{need?:object, misfit?:number, staged?:boolean, outside?:object, ahead?:number, gap?:string}} o 아래 단계 상자와 **같은 재료**(2차 E-8 · E-10 — 따로 세면 같은 화면에서 수가 어긋난다): 확인 칸의 수(ackNeed) · 점검에서 걸린 불일치 · 그 수가 단계의 것인가 · 허용 시간 밖 · 더 앞선 단계의 법인 수
  */
@@ -451,7 +453,7 @@ export function nextHint(op, { need = null, misfit = 0, staged = false, outside 
 }
 
 /**
- * 2인 승인 회차인데 지금 계정 말고 승인할 설정 소유자가 없을 때의 한 줄(순수 · v3.123) — 마지막 단계까지 다 온 뒤에야 막힌 것을 알지 않게 미리 말한다. 해당 없음 · 모름이면 빈 글자.
+ * 2인 승인 회차인데 지금 계정 말고 승인할 설정 소유자가 없을 때의 한 줄(순수 · v3.141) — 마지막 단계까지 다 온 뒤에야 막힌 것을 알지 않게 미리 말한다. 해당 없음 · 모름이면 빈 글자.
  *   이미 만든 회차는 만들 때의 2인 승인을 그대로 쓴다(설정을 꺼도 이 회차는 풀리지 않는다) — 그래서 '끈 뒤 새 회차' 다. 인증이 꺼진 포탈에는 사람의 구분이 없어 소유자를 더 두는 길이 없다.
  */
 export function noApproverText(op, status) {
@@ -463,7 +465,7 @@ export function noApproverText(op, status) {
 /**
  * 법인 엣지 상태(`status.edges`) 가운데 이 도구가 다르게 움직이는 것만 — 모름(null)은 말하지 않는다. [{k, text, stop}]
  *   stop = 그 엣지에 맡긴 서버를 바꿀 수 없다(눈에 띄는 상자로). 저장 방식은 저장 계정의 갱신에만 걸린다.
- *   데모로 도는 엣지(v3.123)를 나머지 줄에서 빼지 않는다 — 고칠 것이 더 있는데 하나만 알리면, 고치고 다시 시작한 뒤에야 다음 것을 안다.
+ *   데모로 도는 엣지(v3.141)를 나머지 줄에서 빼지 않는다 — 고칠 것이 더 있는데 하나만 알리면, 고치고 다시 시작한 뒤에야 다음 것을 안다.
  * @param {{demo?:boolean}} o demo = 중앙도 데모다: 데모 회차는 어느 엣지에도 맡기지 않으므로 데모 엣지를 탓하지 않는다(그 엣지를 live 로 바꾸라는 말이 틀린 길이 된다)
  */
 export function edgeNotices(edges, { demo = false } = {}) {
@@ -480,7 +482,7 @@ export function edgeNotices(edges, { demo = false } = {}) {
 
 /**
  * 규칙 미리보기 — 비밀 문구는 화면에 싣지 않고 ● 로 자리만 보인다. 서버(`policy.composePassword`)가 값을 내지 못하는 조각(글자 수가 0 · 빈 칸 · 범위 밖, 이름 · 주소가 그보다 짧음, 빈 고정 문구)은 '?' 다
- *   (v3.123 F-26 재현: 글자 수 0 · 빈 칸이면 이름 전체가 보였다 — 시험이 서버 계산과 같은 입력으로 대조).
+ *   (v3.141 F-26 재현: 글자 수 0 · 빈 칸이면 이름 전체가 보였다 — 시험이 서버 계산과 같은 입력으로 대조).
  */
 export function rulePreview(rule, sample = { name: 'web-prod-0142', ip: '10.20.30.142' }) {
   const host = String(sample.name || '').split('.')[0].replace(/[^A-Za-z0-9-]/g, '');
@@ -495,6 +497,101 @@ export function rulePreview(rule, sample = { name: 'web-prod-0142', ip: '10.20.3
 }
 export const TOKEN_LABEL = { host: '서버 이름', ip: '주소 끝자리', fixed: '고정 문구', secret: '회차 비밀 문구' };
 export const DEFAULT_RULE = { tokens: [{ type: 'host', from: 'tail', n: 4, case: 'upper' }, { type: 'fixed', text: '#' }, { type: 'secret' }, { type: 'fixed', text: '-' }, { type: 'ip', n: 3 }] };
+
+/* ── 공통 계정으로 붙는 서버(서버 `runner.waveShared` 의 답 — 값 없음) ── */
+export const SPLIT_LABEL = '공통 계정으로 접속하는 서버는 비밀번호만 서버마다 나눈다';
+export const SPLIT_HELP = '여러 서버가 함께 쓰는 공통 계정으로 접속하던 서버에는, 바꾸기 직전에 그 서버만의 비밀번호를 따로 둡니다. 공통 계정에서 떼어 내지 않습니다 — 계정 이름 · 쓸 수 있는 기능 · 법인 사용 중지는 그대로이고, 이 서버만 다른 비밀번호로 접속합니다. 나누지 않으면 바꾼 서버가 옛 공통 비밀번호를 거부해 같은 계정을 쓰는 다른 서버의 수집까지 멈출 수 있습니다. 비밀번호가 바뀌지 않은 서버는 공통 비밀번호로 되돌립니다. SSH 키로 접속하는 서버는 그대로 둡니다.';
+
+const named = (names, n) => { const l = (names || []).filter(Boolean).slice(0, 5); return l.length ? `(${l.map((x) => `‘${x}’`).join(' · ')}${n > l.length ? ` 외 ${n - l.length}개` : ''})` : ''; };
+const sharedWho = (sh) => `공통 계정${named(sh.names, sh.accounts)}으로 접속하는 서버 ${Number(sh.n).toLocaleString()}대`;
+const SPLIT_WHAT = '바꾸기 직전에 그 서버만의 비밀번호를 따로 둡니다. 공통 계정은 그대로 쓰고(계정 이름 · 쓸 수 있는 기능 · 법인 사용 중지도 그대로) 비밀번호만 서버마다 달라집니다. 비밀번호가 바뀌지 않은 서버는 공통 비밀번호로 되돌립니다.';
+const stoppedText = (sh) => (sh.stopped > 0 ? ` 그 가운데 ${Number(sh.stopped).toLocaleString()}대는 공통 계정이 정지돼 있어(로그인 거부 등) 지금 공통 비밀번호로는 접속하지 않습니다 — 새 비밀번호가 확인되면 그 서버부터 다시 접속합니다.` : '')
+  + (sh.refusedN > 0 ? `${sh.stopped > 0 ? ' 또' : ' 그 가운데'} ${Number(sh.refusedN).toLocaleString()}대는 지금의 공통 비밀번호를 거부해 그 서버만 멈춰 있습니다 — 새 비밀번호가 확인되면 다시 접속하고, 바뀌지 않으면 멈춘 채로 남습니다.` : '');
+/**
+ * 이 포탈이 나눌 수 없는 자리(서버 `splitShared.elsewhereUse` 의 수) — 시작을 막지 않는다. 세지 못하거나 손이 닿지 않는 곳이라, 0대라고만 보이면 다음 수집에서 공통 계정이 멈춘 뒤에야 안다.
+ */
+function elsewhereNotes(sh) {
+  const k = (n) => Number(n).toLocaleString(); const out = [];
+  if (sh.edgeN > 0 && sh.mode !== 'split') out.push(`법인 엣지의 공통 계정 서버는 미리 셀 수 없습니다 — 나누지 않고 바꾸면 그 엣지에서 같은 공통 계정을 쓰는 서버의 수집이 멈출 수 있습니다(이번 단계에서 법인 엣지가 바꾸는 서버 ${k(sh.edgeN)}대).${sh.mode === 'ask' ? ` 새 회차를 만들 때 ‘${SPLIT_LABEL}’ 를 켜면 엣지도 서버마다 비밀번호를 따로 둡니다.` : ''}`);
+  if (sh.edgeSame > 0) out.push(`중앙이 바꾸는 서버와 같은 주소를 법인 엣지가 수집하는 등록 서버가 ${k(sh.edgeSame)}대 있습니다. 새 비밀번호는 그 엣지에 전해지지 않습니다 — 엣지가 공통 계정으로 접속하면 그 계정을 쓰는 서버의 수집이 멈출 수 있습니다. 바꾸기 전에 그 엣지에서 이 서버의 수집을 끄고, 바꾼 뒤 새 비밀번호를 넣고 다시 켜세요.`);
+  if (sh.hubSame > 0) out.push(`법인 엣지가 바꾸는 서버와 같은 주소를 중앙이 직접 수집하는 등록 서버가 ${k(sh.hubSame)}대 있습니다. 새 비밀번호는 그 등록 서버에 저장되지 않습니다 — 공통 계정으로 접속하면 그 계정을 쓰는 서버의 수집이 멈출 수 있습니다. 바꾸기 전에 그 등록 서버의 수집을 끄고, 바꾼 뒤 새 비밀번호를 넣고 다시 켜세요.`);
+  if (sh.unsureN > 0 && (sh.mode === 'split' || sh.mode === 'ask')) out.push(`바꾸는 서버와 주소는 같지만 같은 서버인지 알 수 없는 등록 서버가 ${k(sh.unsureN)}대 있습니다(SSH 포트가 다르거나, 같은 주소를 쓰는 VM 이 둘 이상이거나, 법인이 다르게 적혀 있음). 다른 서버의 비밀번호를 덮지 않으려고 새 비밀번호를 적지 않습니다 — 같은 서버라면 바꾼 뒤 그 등록 서버의 수집이 거부됩니다. 등록된 물리 서버를 대상으로 골라 바꾸거나, 바꾼 뒤 새 비밀번호를 직접 넣으세요. 다른 서버면 그대로 두되, 공통 계정을 쓰는 서버면 바꾼 뒤 서버 접속 화면의 ‘공통 비밀번호로 되돌리기’ 로 이 서버만의 비밀번호를 지우세요.${sh.waitN > 0 ? ` 그 가운데 ${k(sh.waitN)}대는 vCenter 의 첫 수집을 기다리는 중이라 아직 가리지 못했습니다 — VM 목록을 받은 뒤 시작하면 같은 서버로 가려진 곳에는 새 비밀번호를 적습니다.` : ''}`);
+  return out;
+}
+/** 안내에 덧붙일 말(notes) — 본문이 없으면 첫 줄이 본문이 된다. */
+const withNotes = (v, sh) => { const notes = elsewhereNotes(sh); return !notes.length ? v : v ? { ...v, notes } : { tone: 'amber', block: false, split: false, text: notes[0], notes: notes.slice(1) }; };
+/**
+ * 시작 전에 말할 것 — null = 말할 것 없음. `notes` = 덧붙일 말(이 포탈이 나눌 수 없는 자리 — 막지 않는다). `block` 이면 이대로는 시작할 수 없고, `split` 이면 ‘나누고 … 시작’ 단추로만 시작한다.
+ *   받는 것은 다음 단계 미리보기 라우트의 `shared` **그대로**다(서버 `runner.waveShared` — 이름을 바꾸면 server/test/pwrotateSplitStart.test.js 의 계약 시험이 잡는다).
+ *   나누지 않는 회차(single · nosync)는 막지 않고, 실제로 공통 계정 서버가 있을 때(n > 0)만 말한다(‘서버 0대가 있습니다’ 라고 하지 않는다).
+ * @param {null|{n:number, accounts:number, names:string[], stopped:number, heldN:number, heldText:string, edgeN:number, edgeSame:number, hubSame:number, unsureN:number, waitN?:number, mode:'split'|'ask'|'single'|'nosync'}} sh
+ */
+export const sharedNotice = (sh) => (sh ? withNotes(ownNotice(sh), sh) : null);
+function ownNotice(sh) {
+  const n = sh.n > 0;
+  if (sh.mode === 'single') return n ? { tone: '', block: false, split: false, text: `${sharedWho(sh)}가 있습니다. 단일 비밀번호 회차는 나누지 않습니다 — 같은 계정을 쓰는 서버가 모두 같은 새 값으로 확인되면 회차를 닫을 때 공통 계정의 값을 갱신합니다. 그 전까지는 바꾼 서버가 옛 비밀번호를 거부해 이 계정의 수집이 멈출 수 있습니다.` } : null;
+  if (sh.mode === 'nosync') return n ? { tone: 'amber', block: false, split: false, text: `${sharedWho(sh)}가 있습니다. 이 회차는 ‘포탈에 저장된 수집 계정 값도 함께 갱신’ 이 꺼져 있어 나누지 않고, 새 값을 포탈에 저장하지 않습니다 — 바꾼 뒤 옛 비밀번호가 거부되면 그 서버의 수집이 멈추고, 같은 계정을 쓰는 서버 전부의 수집이 멈출 수 있습니다.` } : null;
+  if (sh.heldN > 0) return { tone: 'red', block: true, split: false, text: `공통 계정을 쓰는 서버의 비밀번호를 나눌 수 없어 시작할 수 없습니다. ${sh.heldText || ''}`.trim() };
+  if (!n) return null;
+  if (sh.mode === 'split') return { tone: '', block: false, split: false, text: `${sharedWho(sh)}는 ${SPLIT_WHAT}${stoppedText(sh)}` };
+  return { tone: 'amber', block: true, split: true, text: `${sharedWho(sh)}가 이번 단계에 있습니다. 서버마다 다른 비밀번호로 바꾸면 공통 계정의 비밀번호와 맞지 않게 되어, 같은 계정을 쓰는 다른 서버의 수집까지 멈출 수 있습니다. 아래 ‘나누고’ 단추를 누르면 이 회차는 ${SPLIT_WHAT}${stoppedText(sh)}` };
+}
+/** 승인 상자의 안내 — 같은 판정(sharedNotice)을 **승인하는 사람** 의 말로 옮긴다. 승인자는 나누기를 켤 수 없으므로 막힌 요청이면 다시 요청하는 길을 말한다. `block` 이면 승인해도 시작하지 않는다. */
+export const approvalNotice = (sh) => (sh ? withNotes(ownApproval(sh), sh) : null);
+function ownApproval(sh) {
+  const v = ownNotice(sh);
+  if (!v) return null;
+  if (v.split) return { tone: 'red', block: true, text: `${sharedWho(sh)}가 이번 단계에 있는데, 이 요청은 비밀번호를 나누지 않는 요청입니다. 승인해도 시작하지 않습니다 — ‘요청 취소’ 를 누른 뒤 ‘나누고’ 단추로 다시 요청하세요.` };
+  if (v.block) return { tone: v.tone, block: true, text: `공통 계정을 쓰는 서버의 비밀번호를 나눌 수 없어 지금은 승인해도 시작하지 않습니다. ${sh.heldText || ''}`.trim() };
+  return { tone: v.tone, block: false, text: sh.mode === 'split' ? `승인하면 ${v.text}` : v.text };
+}
+
+/* ── 정책 준수 현황(판정은 서버 `pwrotate/policyView.js` — 상태 코드와 이름은 시험이 대조한다) ── */
+export const POLICY_STATUS = {
+  ok: { label: '난수 적용됨', tone: 'green', help: '무작위로 바꾸고 확인한 서버' },
+  old: { label: '난수지만 오래됨', tone: 'amber', help: '기준 날수를 넘긴 서버' },
+  other: { label: '다른 방식으로 바꿈', tone: 'amber', help: '규칙 조합 · 단일 · 씨앗 파생' },
+  none: { label: '변경 기록 없음', tone: 'red', help: '이 포탈이 바꾼 기록이 없는 계정이 있는 서버' },
+  unknown: { label: '결과 확인 필요', tone: 'red', help: '바뀌었는지, 바꾼 그 서버가 맞는지 확인되지 않은 서버' },
+  rejected: { label: '바꾼 값이 거부됨', tone: 'red', help: '바꾼 비밀번호로 로그인되지 않은 서버(재검증 · 수집)' },
+  blocked: { label: '바꿀 통로 없음', tone: 'gray', help: '꺼짐 · Tools 없음 등(사유는 표)' },
+};
+export const POLICY_KPI = ['ok', 'none', 'other', 'old', 'unknown', 'rejected', 'blocked'];
+export const POLICY_METHOD = { random: '무작위', derive: '씨앗 파생', compose: '규칙 조합', single: '단일 비밀번호' };
+/** 비율 — 내림이라 한 대라도 남으면 100% 가 되지 않는다. 대상이 없으면 ‘—’. */
+export const policyPct = (n, total) => (total > 0 ? `${(Math.floor((n / total) * 1000) / 10).toFixed(1)}%` : '—');
+const num = (n) => Number(n).toLocaleString();
+/** 세지 못한 것이 있는가 — 목록을 받지 못한 법인(gaps · 옛 응답은 empty) · 읽지 못한 서버 등록부(gaps 의 code ‘registry’ — 법인이 아니라 물리 서버 전체다) · 법인 엣지에만 등록된 iDRAC(edgeOnly). 있으면 ‘100%’ · ‘대상 서버가 없습니다’ 라고 하지 않는다. */
+const missingCorps = (d) => (Array.isArray(d?.gaps) ? d.gaps.filter((g) => g.code !== 'stale') : (d?.empty || []).map((name) => ({ corp: '', name, text: '' })));
+export const policyUncounted = (d) => missingCorps(d).length > 0 || (d?.edgeOnly?.total || 0) > 0 || (d?.edgeOnly?.waiting || 0) > 0;
+export function policyHead(t, d = null) {
+  const part = policyUncounted(d);
+  if (!(t.total > 0)) return part ? '이 포탈이 셀 수 있는 대상 서버가 없습니다 — 세지 못한 서버는 아래에 적었습니다.' : '이 종류의 대상 서버가 없습니다.';
+  const all = part && t.ok === t.total;   // 센 것은 전부 적용됐지만 세지 못한 서버가 있다 — 비율을 적으면 ‘전부 끝났다’ 로 읽힌다
+  return `대상 ${num(t.total)}대 가운데 ${num(t.ok)}대${all ? '' : `(${policyPct(t.ok, t.total)})`}에 난수 비밀번호가 적용돼 있습니다.${all ? ' 세지 못한 서버가 있어 비율은 적지 않습니다.' : ''}`;
+}
+/** 숫자에 없는 것 · 지금 목록이 아닌 것(서버가 준 까닭 그대로) → 안내 줄. */
+export function policyNotes(d) {
+  const out = []; const names = (l) => l.map((g) => (g.text ? `${g.name}(${g.text})` : g.name)).join(' · ');
+  const all = missingCorps(d); const miss = all.filter((g) => g.code !== 'registry'); const old = Array.isArray(d?.gaps) ? d.gaps.filter((g) => g.code === 'stale') : []; const e = d?.edgeOnly;
+  if (miss.length) out.push(Array.isArray(d.gaps) ? `위 숫자에 들어 있지 않은 법인: ${names(miss)}` : `이 종류의 서버가 하나도 없는 법인: ${names(miss)} — 아직 수집하지 못했을 수 있어 위 숫자에 들어 있지 않습니다.`);
+  for (const g of all) if (g.code === 'registry') out.push(`${g.text} — 어느 법인의 몇 대가 빠졌는지 알 수 없어 법인별 비율도 전부 적용으로 적지 않습니다. 서버 등록부 파일(bm-storage.json)을 되돌리고 포탈을 재시작한 뒤 다시 확인하세요.`);
+  if (old.length) out.push(`마지막으로 받은 목록으로 센 법인: ${old.map((g) => g.name).join(' · ')} — 지금 목록과 다를 수 있습니다.`);
+  if (e?.total > 0) out.push(`법인 엣지에만 등록된 iDRAC ${num(e.total)}대는 위 숫자에 없습니다: ${(e.corps || []).map((c) => `${c.corpName} ${num(c.n)}대`).join(' · ')} — 이 포탈의 등록부에 없어 여기서 비밀번호를 바꿀 수 없습니다.`);
+  if (e?.waiting > 0) out.push(`엣지 ${num(e.waiting)}곳의 iDRAC 목록을 아직 받지 못했습니다 — 엣지에만 등록된 장비가 더 있을 수 있습니다.`);
+  return out;
+}
+/** 법인별 표의 줄 — 엣지에만 등록된 iDRAC 대수(edgeN)를 붙이고, 그것만 있는 법인도 줄로 둔다. partial = 세지 못한 서버가 있는 법인(비율 100% 를 적지 않는다) — 서버 등록부를 못 읽었으면 어느 법인의 서버가 빠졌는지 모르므로 모든 줄이 그렇다. */
+export function policyCorpRows(d) {
+  const edge = new Map((d?.edgeOnly?.corps || []).map((c) => [c.corpName, c])); const gaps = missingCorps(d); const miss = new Set(gaps.map((g) => g.name)); const blind = gaps.some((g) => g.code === 'registry');
+  const rows = (d?.corps || []).map((c) => { const e = edge.get(c.corpName); edge.delete(c.corpName); return { ...c, edgeN: e ? e.n : 0, partial: blind || !!e || miss.has(c.corpName) }; });
+  for (const e of edge.values()) rows.push({ corp: e.corp || '', corpName: e.corpName, total: 0, ok: 0, old: 0, other: 0, none: 0, unknown: 0, rejected: 0, blocked: 0, fresh: 0, edgeN: e.n, partial: true });
+  return rows;
+}
+export const policyAge = (changedAt, asOf) => (Number.isFinite(changedAt) && Number.isFinite(asOf) ? Math.max(0, Math.floor((asOf - changedAt) / 86_400_000)) : null);
+export const policyAccountText = (a) => `${a.account} — ${POLICY_STATUS[a.status]?.label || a.status}${a.changedAt == null ? '' : ` · ${POLICY_METHOD[a.method] || '방식 모름'} · ${fmtTs(a.changedAt)}`}${a.whyText ? ` — ${a.whyText}` : ''}`;
+/** ‘바꿔야 할 서버’ 로 한꺼번에 고를 것 — 통로가 있고 아직 난수가 아니거나 오래된 서버. 결과를 모르는 서버는 먼저 그 회차에서 정리해야 하므로 넣지 않는다. */
+export const policyCanPick = (r) => r.channel !== 'none' && ['none', 'other', 'old', 'rejected'].includes(r.status);
 
 /** 폴더 나무 — rows 의 folderPath('/A/B')로 만든다. 노드: { name, path, folders:Map, rows[], total, by{} } */
 export function folderTree(rows = []) {
@@ -533,7 +630,7 @@ const notHandled = (x) => !x?.state || x.state === 'skipped' || (x.state === 'ex
 export const TOUCHED = ['running', 'sent', 'changed', 'verify-pending', 'check', 'reverted'];
 
 /**
- * 대상 한 줄의 '비밀번호 상태'(v3.123 F-1). 순서가 뜻이다 — **주의가 필요한 것이 먼저**이고, 바뀌지 않은 서버를 바뀐 것으로 보이지 않는다.
+ * 대상 한 줄의 '비밀번호 상태'(v3.141 F-1). 순서가 뜻이다 — **주의가 필요한 것이 먼저**이고, 바뀌지 않은 서버를 바뀐 것으로 보이지 않는다.
  *  ① 열린 회차가 바꾸는 중이거나 바꾼 서버 → 그 상태  ② 원장이 '보냄 · 확인 필요' 이거나 현재 값이 거부된 서버 → 확인 필요(새 회차가 아직 손대기 전이어도)
  *  ③ 열린 회차의 대기 · 불일치 · 닿지 못함 · 거절 · 제외  ④ 열린 회차가 다루지 않으면 **마지막으로 닫은 회차의 결과**(`last`)  ⑤ 원장 단계.
  * @returns {{k:string, label:string, tone:string, reason:string, campaign:string}} reason = 사유 코드(없으면 '') · campaign = 그 상태를 남긴 회차의 작전
@@ -547,8 +644,8 @@ export function rowStatus(r, stateLabel = {}) {
   if (ph === 'sent' || ph === 'check') return of('check', LEDGER_PHASE[ph], 'red', last);
   const x = op || last;
   if (op?.state === 'pending') return of('queued', ph === 'verified' ? '다시 변경 대기' : '변경 대기', 'blue', op);
-  if (led?.stale && ph === 'verified') return of('check', staleTag(led).label, staleTag(led).tone, { campaign: led.campaign });   // 검증된 뒤 그 값이 서버에서 거부됐거나(누군가 · 무언가 값을 바꿨을 수 있다) 다른 등록 · 통로에서 바뀌었다 — 초록으로 보이지 않는다(v3.123)
-  // 바뀐 서버로 세되(옛 값이라고 단정하지 않는다) 초록으로 단정하지도 않는다(v3.130)
+  if (led?.stale && ph === 'verified') return of('check', staleTag(led).label, staleTag(led).tone, { campaign: led.campaign });   // 검증된 뒤 그 값이 서버에서 거부됐거나(누군가 · 무언가 값을 바꿨을 수 있다) 다른 등록 · 통로에서 바뀌었다 — 초록으로 보이지 않는다(v3.141)
+  // 바뀐 서버로 세되(옛 값이라고 단정하지 않는다) 초록으로 단정하지도 않는다(v3.141)
   const changed = (y) => (led?.maybe && ph === 'verified' ? of('changed', MAYBE_LABEL, 'amber', y) : of('changed', stateLabel.changed || (y ? y.state : '변경 · 검증됨'), y ? stateTone(y.state) : 'green', y));
   if (x) {
     if (x.partial) return of('partial', '일부만 변경', 'red', x);
@@ -573,7 +670,7 @@ export function folderCounts(by = {}) {
   return out.filter((x) => x.n > 0);
 }
 
-/** 추가 대상의 '종류' 칸에 쓰는 낱말(소문자) — 빈칸은 Linux. 모르는 낱말은 짐작하지 않는다(v3.123 F-26 재현: ‘Darwin’ 이 win 을 품어 Windows 로, ‘윈도우’ 가 Linux 로 들어갔다). */
+/** 추가 대상의 '종류' 칸에 쓰는 낱말(소문자) — 빈칸은 Linux. 모르는 낱말은 짐작하지 않는다(v3.141 F-26 재현: ‘Darwin’ 이 win 을 품어 Windows 로, ‘윈도우’ 가 Linux 로 들어갔다). */
 const EXTRA_KIND = new Map([['', 'bm-linux'], ['linux', 'bm-linux'], ['리눅스', 'bm-linux'], ['win', 'bm-windows'], ['windows', 'bm-windows'], ['윈도우', 'bm-windows']]);
 /** 한 번에 넣는 서버 수 — 서버 `views.js parseExtra` 의 상한과 같다(시험이 대조). */
 export const EXTRA_MAX = 5000;

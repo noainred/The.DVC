@@ -1,0 +1,60 @@
+/* 키볼트 › 구분 관리 · SSH 키 · 사용 기록 · 가져오기 이력 — 이 네 탭만 쓰는 모양(공용 조각은 kv.css · 바깥 틀 · 폼은 sshAccess.css). 시안 docs/design/key-vault/Kinds.dc.html 을 포탈 토큰으로 옮긴 것 */
+.kv-k, .kv-k-sec { display: grid; gap: 16px; min-width: 0; }
+.kv-k-sec { gap: 8px; }
+.kv-k h3 { font-size: 18px; line-height: 1.35; }
+.kv-k h5 { margin: 0; font-size: 13px; }
+.kv-k-soft { margin: 0; font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.kv-k-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.kv-k-gap { margin-top: 6px; }
+.kv-k-ttl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kv-k-ttl > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.kv-k-three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); min-width: 0; }
+.kv-card.kv-k-hi { border-color: var(--accent); }
+.kv-cols.kv-k-two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: stretch; }
+.kv-k-tw { min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel); }
+/* 아홉 열 · 여덟 열이 1440px(설정 사이드바 옆)에서 가로 스크롤 없이 들어가게 — 전역 ‘tbody td nowrap’ 을 풀고 칸 여백을 줄인다 */
+.kv-k-table { font-size: 12.5px; }
+.kv-k-table thead th { padding: 8px; }
+.kv-k-table tbody td { padding: 9px 8px; vertical-align: top; white-space: normal; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word; }
+.kv-k-table tbody tr:last-child td { border-bottom: 0; }
+.kv-k-table tbody td .ssa-chip { margin-right: 6px; }
+.kv-k-table .kv-k-nowrap { white-space: nowrap; }
+/* 이름 · 키는 낱말 가운데서 끊기지 않게(기본 구분의 키가 한 줄에) — 사람이 지은 긴 것만 끊는다 */
+/* 동작 열은 오른쪽에 고정 — 좁은 화면에서 표가 옆으로 밀려도 ‘고치기 · 이름’ 이 보이게(계정 표와 같은 방식) */
+.kv-k-table .kv-k-pin { position: sticky; right: 0; z-index: 1; white-space: nowrap; box-shadow: -1px 0 0 var(--border-soft); }
+.kv-k-table tbody .kv-k-pin { background: var(--panel); }
+.kv-k-table tbody tr:hover .kv-k-pin { background: linear-gradient(var(--hover), var(--hover)), var(--panel); }
+.kv-k-table .kv-k-name { min-width: 92px; max-width: 200px; }
+.kv-k-table .kv-k-key { min-width: 90px; max-width: 150px; overflow-wrap: anywhere; }
+.kv-k-hidden td:not(:last-child) { opacity: .6; }
+.kv-k-user { color: color-mix(in srgb, var(--accent) 55%, var(--text)); background: color-mix(in srgb, var(--accent) 16%, var(--panel-deep)); border-color: color-mix(in srgb, var(--accent) 45%, var(--panel-deep)); }
+.kv-k-under { display: block; margin-top: 2px; }
+.kv-k-updown { display: inline-flex; gap: 4px; }
+.kv-k-orderbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; }
+.kv-k-orderbar > .kv-k-soft { flex: 1 1 260px; min-width: 0; }
+.kv-k-orderbar .ssa-otp { flex: 0 1 180px; }
+.kv-k-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.kv-k-form > label, .kv-k-form > div:not(.ssa-acts) { display: grid; gap: 4px; align-content: end; min-width: 0; font-size: 12px; color: var(--text-dim); }
+.kv-k-form .input, .kv-k-form .select { width: 100%; min-width: 0; box-sizing: border-box; }
+.kv-k-form .ssa-feats { color: var(--text); }
+.kv-k-form > .kv-k-wide { grid-column: 1 / -1; }
+.kv-k-form > .kv-k-check { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-size: 12.5px; }
+.kv-k-form > .kv-note { grid-column: 1 / -1; }
+.kv-k-end { align-self: end; min-height: 34px; }
+.kv-k-off { color: var(--text-dim); opacity: .7; }
+.kv-k-del { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.kv-k-del > span:first-child { flex: 1 1 240px; min-width: 0; }
+/* 고르는 순서 다섯 단계 — 넓으면 한 줄 · 좁으면 세로(화살표도 아래로) */
+.kv-k-stepbox { container-type: inline-size; min-width: 0; }
+.kv-k-steps { display: flex; gap: 8px; min-width: 0; }
+.kv-k-step { flex: 1 1 0; min-width: 0; box-sizing: border-box; display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); word-break: keep-all; }
+.kv-k-step.on { border-color: var(--accent); background: var(--hover); }
+.kv-k-arrow { flex: none; align-self: center; color: var(--text-faint); }
+@container (max-width: 760px) { .kv-k-steps { flex-direction: column; } .kv-k-step { flex: none; } .kv-k-arrow { transform: rotate(90deg); } }
+/* 사용 기록 — 좁히는 칸 · 이전 결과를 두고 다시 읽는 동안 흐리게 */
+.kv-k-filter { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; min-width: 0; }
+.kv-k-filter > label { display: grid; gap: 3px; flex: 1 1 150px; min-width: 0; max-width: 260px; font-size: 12px; color: var(--text-dim); }
+.kv-k-filter .input, .kv-k-filter .select { width: 100%; min-width: 0; height: 32px; padding: 6px 8px; font-size: 12px; box-sizing: border-box; }
+.kv-k-old { opacity: .55; }
+.kv-k-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .kv-k-form { grid-template-columns: minmax(0, 1fr); } .kv-k-filter > label { max-width: none; } }

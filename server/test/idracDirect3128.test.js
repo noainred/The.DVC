@@ -135,6 +135,23 @@ test('미리 본 뒤 지워질 서버 · 엣지 확인이 달라지면 실행하
   assert.match((await post(id, {})).body.skipped[0].reason, /서버 목록이 바뀌었/, '미리 본 값이 없으면 실행하지 않는다');
 });
 
+test('난수로 바꾼 서버 — 엣지가 지금도 수집하는 것이 확인되지 않으면 이름으로 알리고, 미리 본 뒤 바뀌면 실행하지 않는다', async () => {
+  const id = await ready({ central: [1, 2, 3, 4], edge: [] }); const now = Date.now(); const idOf = (n) => G.loadRegistry().find((x) => x.name === `c${n}`).id; const S1 = (t) => ({ t, temps: { Inlet: 21 } });
+  const put = (o = {}) => RI.setCollectorServers('edge-pl', '', [esrv(1, { sensors: S1(now - 60_000), ...o }), esrv(2, { sensors: S1(now - 3 * 3_600_000) }), esrv(3, { serviceTag: '' })]);   // 1 지금 수집 · 2 바꾸기 전의 옛 수집 기록 · 3 태그 모름 · 4 엣지에 없음
+  put(); assert.equal('randOnly' in (await row(id)).counts, false, '난수로 바꾼 서버가 없으면 칸도 없다');
+  const seen0 = await seenOf(id); assert.equal(G.markRotated([1, 2, 3, 4].map(idOf)), 4);
+  const c = (await row(id)).counts; assert.deepEqual([c.randOnly, [...c.randOnlyNames].sort()], [3, ['c2', 'c3', 'c4']]);
+  assert.match((await post(id, { seen: seen0 })).body.skipped[0].reason, /서버 목록이 바뀌었/, '미리 본 뒤 난수로 바꿨다');
+  const seen = await seenOf(id); put({ sensors: null }); assert.deepEqual([(await row(id)).counts.randOnly, (await post(id, { seen })).body.started.length], [4, 0], '엣지가 그 사이 수집을 멈췄다');
+  put(); assert.equal((await convert(id)).body.started.length, 1, '막지는 않는다 — 값은 일괄 변경의 기록에 있다');
+});
+
+test('엣지에서 사람이 누른 스캔 — 자기 비밀번호로 등록된 장비의 거부는 대역 계정의 잘못이 아니라 막지 않는다', async () => {
+  const id = await ready({ item: { last: ok({ authFailed: 2, ownFailed: 2 }) } }); assert.deepEqual([(await row(id)).convertible, (await row(id)).convertBlock], [true, undefined]);
+  await report('edge-pl', [item(U(1), { last: ok({ authFailed: 3, ownFailed: 2 }) })]); assert.match((await row(id)).convertBlock, /인증 실패 1대/);
+  await report('edge-pl', [item(U(1), { last: ok({ authFailed: 0, ownFailed: 9, authSkipped: 1 }) })]); assert.match((await row(id)).convertBlock, /인증 실패 1대/);
+});
+
 test('막는 조건 — 같은 엣지에 겹치는 옛 배정이 남았거나 배정을 못 읽으면 절차 가 · 나 모두 막는다', async () => {
   const id = await ready(); A.addAssignment({ agent: 'EDGE-PL', ips: '10.94.10.40', username: 'root', password: 'a' }); A.addAssignment({ agent: 'edge-us', ips: '10.94.10.41;10.95.1.7', username: 'root', password: 'a' });
   assert.match((await row(id)).convertBlock, /옛 IP 배정이 남아/); A.removeAssignment('edge-pl'); assert.equal((await row(id)).convertible, true);

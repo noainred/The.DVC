@@ -66,9 +66,9 @@ test('M4 이력은 상한을 넘으면 오래된 것부터 지운다', () => {
   K.commit([{ id: 'x', password: 'X#3' }], { write() {}, keep: () => () => {} }, { now: T0 }); assert.ok(o.db.get('SELECT COUNT(*) AS n FROM hist').n <= KDB.HIST_MAX);
 });
 test('M5 잠겨서 못 연 것은 ‘손상’ 이라고 말하지 않는다 · 파일을 지우지 않고 · 풀리면 이어진다', () => {
-  wipe(); const it = [{ id: 'x', password: 'X#1' }]; V().ensure(it, { now: T0 }); KDB._resetVaultDbForTest(); const real = DatabaseSync.prototype.exec;
-  DatabaseSync.prototype.exec = function (sql) { if (String(sql).includes('CREATE TABLE')) { const e = new Error('database is locked'); e.code = 'ERR_SQLITE_ERROR'; e.errcode = 5; e.errstr = 'database is locked'; throw e; } return real.call(this, sql); };
-  const K = V(); try { assert.equal(K.ensure(it, { now: T0 }).mode, 'unreadable'); } finally { DatabaseSync.prototype.exec = real; }
+  wipe(); const it = [{ id: 'x', password: 'X#1' }]; V().ensure(it, { now: T0 }); KDB._resetVaultDbForTest(); const real = DatabaseSync.prototype.prepare;
+  DatabaseSync.prototype.prepare = function (sql) { if (String(sql).includes('sqlite_master')) { const e = new Error('database is locked'); e.code = 'ERR_SQLITE_ERROR'; e.errcode = 5; e.errstr = 'database is locked'; throw e; } return real.call(this, sql); };
+  const K = V(); try { assert.equal(K.ensure(it, { now: T0 }).mode, 'unreadable'); } finally { DatabaseSync.prototype.prepare = real; }
   assert.equal(K.status(it).issue.code, 'locked'); assert.match(K.status(it).issue.reason, /잠겨/); assert.equal(K.ensure(it, { now: T0 + 61_000 }).mode, 'on'); assert.deepEqual(K.take(it[0]), { value: 'X#1' });
 });
 test('M6 못 읽는 동안 비운 비밀번호를 다시 넣는 저장은 거절한다(같은 값이어도)', () => {

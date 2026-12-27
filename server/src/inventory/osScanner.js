@@ -8,7 +8,7 @@ import { clampSetting } from '../util/clampSetting.js';
 import fs from 'node:fs';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import path from 'node:path';
-import { config, loadVcenterConfig } from '../config.js';
+import { config, loadVcenterConfig, currentVcenter } from '../config.js';
 import { store } from '../store.js';
 import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
@@ -23,6 +23,7 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: �
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { splitDirectCollectTargets, skippedCountsOf, directCollectSkipReason } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { gpuStoredCredsOf } from '../gpu/poller.js';   // 19회차(반증 R18-M2 ①): 확인 후보의 '지금 저장 계정'(OS 판별도 GPU 게스트 설정으로 계정을 푼다 — 같은 함수)
 import { authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 // 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun) —
 //   예전의 확인 없는 '연속 3회' 차단기가 쓴 계정 단위 기록이 OS 보안 주기 회차의 그 vCenter 전체를 무기한 멈췄다(반증 10회차 D2).
@@ -286,7 +287,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
         try {
           const detected = await detectGuestOs(c, moref, creds, { isWindows, dlHosts });
           breaker.ok(dev);
-          gpuAuthGuard.clearAuthStop(dev.id);
+          gpuAuthGuard.clearAuthStop(dev.id, { dev });
           acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id });   // 계정 단위 기록은 세대 규칙대로 지운다(acctGate)
           upsertOs(v, detected); found++;
         } catch (e) {
@@ -299,7 +300,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
             errs.push(`${v.name}:게스트 인증 실패`);
           } else {
             // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 · 결과 파싱 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
-            if (guestLogonAccepted(e)) { breaker.ok(dev); gpuAuthGuard.clearAuthStop(dev.id); acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id }); }
+            if (guestLogonAccepted(e)) { breaker.ok(dev); gpuAuthGuard.clearAuthStop(dev.id, { dev }); acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id }); }
             else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
             upsertOs(v, null, String(e.message).slice(0, 120)); errs.push(`${v.name}:${String(e.message).slice(0, 40)}`);
           }
@@ -396,10 +397,11 @@ async function runOsScanNowInner(scopeVcId, manual) {
     sessionOf: (id) => sessions.get(id) || null, managersOf: (id) => managers.get(id) || null,
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (vc) => new VimSoapClient(vc), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => managers.get(id) || null }),
     planned, regIds, manual,
+    credsOf: gpuStoredCredsOf,   // 19회차(R18-M2 ①): 저장 계정이 장부 밖에서 바뀐 VM 은 확인 후보에서 뺀다
     hooks: {
       // 12회차 R12-L1: breakerTripped 는 이 실행의 거부가 근거에 든 결정만(own) — 같은 계정을 쓰는 다른 실행이 낸 결정의 건너뜀은 식힘으로 센다(scanVcenter skipOf)
       onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind, at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''}) — 계정 단위 정지 기록(세 도구 공용)`); },
-      onVcStop: (vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 그 vCenter 만 멈춥니다`); },
+      onVcStop: (vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 그 계정 이름으로 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 그 vCenter 에서 그 이름을 쓰는 VM 만 멈춥니다`); },
     },
   });
   // 12회차: 포탈 전체 장부에서 떨어지는 것은 어떤 길로 끝나든(마지막 실행이면 그 계정의 마당이 끝난다)
@@ -418,7 +420,8 @@ async function runOsScanNowInner(scopeVcId, manual) {
   }
   const gsetPlan = loadGpuGuestSettings();
   for (const [k, m] of planAccounts(picks.flatMap((p) => p.targets.map((v) => ({ vcenterId: p.vc.id, v }))), (t) => credsOfVm(gsetPlan, t.vcenterId, t.v))) planned.set(k, m);
-  for (const { vc, targets, authStopped } of picks) {
+  for (const { vc: listed, targets, authStopped } of picks) {
+    const vc = currentVcenter(listed);   // 앞 vCenter 의 조사가 길 수 있다
     const r = await scanVcenter(vc, targets, s, { manual, acct, sessions, managers });
     total += r.found; allErrs.push(...r.errs);
     if (r.auth.vcStopped) lastAuth.vcStopped.push({ vcenterId: vc.id, ...r.auth.vcStopped });

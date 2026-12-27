@@ -1,4 +1,4 @@
-// v3.123 — 비밀번호 일괄 변경 반증 A(엔진 · Linux 명령)에서 재현된 결함의 회귀 시험(A-1 ~ A-7 · A-9 · A-13 · A-14 · A-16 · 메인의 B-2).
+// v3.141 — 비밀번호 일괄 변경 반증 A(엔진 · Linux 명령)에서 재현된 결함의 회귀 시험(A-1 ~ A-7 · A-9 · A-13 · A-14 · A-16 · 메인의 B-2).
 //   포탈이 보내는 명령 글을 이 컴퓨터의 /bin/sh 로 **실제로 돌린다**(`_pwLinuxBox.js` — sudo · su · chpasswd 만 가짜). 답의 글과 실패를 세는 규칙은 배포판 다섯 가지에서 본 것이다.
 //   ① 우리 명령이 낸 글만 판정에 쓴다(A-1 · A-13)      ② 묻지 않은 su 는 값의 확인이 아니다(A-2)         ③ 입력을 기록하는 sudo 로는 새 값을 넘기지 않는다(A-3 · A-6)
 //   ④ 누구의 비밀번호를 묻는지 본 뒤에만 넣는다(A-4 · A-7)  ⑤ su 의 거절을 가른다(A-5)                    ⑥ 나가지 않은 명령은 '보냈다' 고 하지 않는다(A-9)
@@ -36,7 +36,7 @@ test('① 로그인 셸의 시작 · 끝 파일이 찍은 안내 글은 판정�
   // 두 출력을 하나로 합치는 시작 파일(명령 기록을 남기는 서버) — 물음도 까닭도 표준 출력에서 읽는다
   const m = box({ motd: NOTICE, loginRc: 'exec 2>&1' }); assert.deepEqual([await Lx.trySu(m.sh, 'root', 'Wrong#1'), await Lx.trySu(m.sh, 'root', ROOT), await Lx.trySudo(m.sh, 'Wrong#1'), await Lx.trySudo(m.sh, ADMIN)], ['reject', 'ok', 'reject:2', 'ok']);
   assert.deepEqual(await Lx.changeLinux(box({ motd: NOTICE, loginRc: 'exec 2>&1', chp: 'policy' }).sh, { escalation: 'su', rootPw: ROOT, account: 'root', newValue: NEW.root }), { ok: false, code: 'policy-reject' });
-  assert.equal(await Lx.trySu(box({ su: 'trust', loginRc: 'exec 2>&1' }).sh, 'root', 'Wrong#1'), 'noask'); assert.equal(await Lx.trySu(box({ loginRc: 'exec 2>/dev/null' }).sh, 'root', ROOT), 'error', '물음을 볼 수 없다 — 맞다고 하지 않는다');
+  assert.equal(await Lx.trySu(box({ su: 'trust', loginRc: 'exec 2>&1' }).sh, 'root', 'Wrong#1'), 'pw-unasked'); assert.equal(await Lx.trySu(box({ loginRc: 'exec 2>/dev/null' }).sh, 'root', ROOT), 'error', '물음을 볼 수 없다 — 맞다고 하지 않는다');
   // 표지를 내지 못한 명령(시작 파일이 셸을 끝냄)은 어떤 글이 있어도 '가리지 못함' 이다
   const cut = box({ exec: () => ({ code: 1, stdout: NOTICE, stderr: `${NOTICE}\nsu: Authentication failure` }) });
   assert.deepEqual([await Lx.trySu(cut.sh, 'root', 'x'), await Lx.trySudo(cut.sh, 'x')], ['error', 'error']);
@@ -75,8 +75,8 @@ test('① 점검이 만료라고 하는 것은 우리 명령이 돌지 못했을
 test('② su 가 묻지 않고 통과한 서버 — 넣은 줄이 남았는지로 안다: 만료 안내 · root 의 시작 파일이 찍은 Password 글에 속지 않는다(A-2)', async () => {
   const rc = 'echo "Password: change it every 90 days"; echo "Password: change it every 90 days" >&2';
   for (const fn of [Lx.trySu, Lx.trySuDropped]) {
-    assert.equal(await fn(box({ su: 'trust' }).sh, 'root', 'Wrong#1'), 'noask');
-    assert.equal(await fn(box({ su: 'trust', rootRc: rc }).sh, 'root', 'Wrong#1'), 'noask', '예전에는 \'맞음\' 이었다');
+    assert.equal(await fn(box({ su: 'trust' }).sh, 'root', 'Wrong#1'), 'pw-unasked');
+    assert.equal(await fn(box({ su: 'trust', rootRc: rc }).sh, 'root', 'Wrong#1'), 'pw-unasked', '예전에는 \'맞음\' 이었다');
     assert.equal(await fn(box({ su: 'trust', expired: 'root' }).sh, 'root', 'Wrong#1'), 'expired:0', '만료 안내는 나왔지만 비밀번호를 묻지 않았다 — 값은 모른다');
     assert.equal(await fn(box({ rootRc: rc }).sh, 'root', ROOT), 'ok'); assert.equal(await fn(box({ expired: 'root' }).sh, 'root', ROOT), 'expired', '물은 뒤의 만료는 값이 맞다는 뜻이다');
     assert.equal(await fn(box({ expired: 'root' }).sh, 'root', 'Wrong#1'), 'reject');
@@ -84,14 +84,14 @@ test('② su 가 묻지 않고 통과한 서버 — 넣은 줄이 남았는지�
   // 묻지도 않고 만료라며 거절했다 — 그 앞의 경고에 password 낱말이 있어도 '물었다' 가 아니다(넣은 줄이 남아 있다)
   const early = box({ exec: () => ({ code: 1, stdout: '\nPWR begin\n\nPWR left\n\nPWR fin\n', stderr: '\nPWR begin\nWarning: your password will expire today.\nYour account or password is expired.\n\nPWR fin\n' }) });
   assert.equal(await Lx.trySu(early.sh, 'root', ROOT), 'expired:0');
-  assert.deepEqual([Lx.suLogin('expired'), Lx.suLogin('expired:0'), Lx.suLogin('noask')], [{ login: 'ok', sent: true }, { login: 'error', sent: false }, { login: 'error', sent: false }]);
+  assert.deepEqual([Lx.suLogin('expired'), Lx.suLogin('expired:0'), Lx.suLogin('pw-unasked')], [{ login: 'ok', sent: true }, { login: 'error', sent: false }, { login: 'pw-unasked', sent: false }]);
 });
 
 test('② 서버에 없는 값을 \'변경됨\' 으로 적지 않는다 — su 가 묻지 않는 서버의 검증(A-2)', async () => {
-  for (const conf of [{ rootRc: 'echo "Password: x" >&2' }, { expired: 'root' }]) {
+  for (const [conf, login] of [[{ rootRc: 'echo "Password: x" >&2' }, 'pw-unasked'], [{ expired: 'root' }, 'error']]) {
     const b = box({ sudo: 'none', su: 'trust', ...conf });
     const v = await verifyTarget(b.ch, { key: 'k1', family: 'linux', verify: [{ account: 'root', value: 'Never#Here1', fp: FP('n'), direct: false }], via: { account: 'admin', value: ADMIN, fp: FP('a') } });
-    assert.deepEqual([v.state, att(v)], ['verify-pending', ['admin/a:ok']], JSON.stringify(conf)); assert.equal(b.fails('root'), 0);
+    assert.deepEqual([v.state, att(v), v.accounts.map((a) => a.login)], ['verify-pending', ['admin/a:ok'], [login]], JSON.stringify(conf)); assert.equal(b.fails('root'), 0);
   }
   // 점검도 같다 — root 가 만료된 서버: 물었으면 그 값이 맞았다고 적고, 묻지 않았으면 적지 않는다(어느 쪽이든 '만료' 가 까닭이다)
   for (const [su, value, more] of [['ask', ROOT, ['su:root/r:ok']], ['trust', 'Never#Here1', []]]) {
@@ -310,10 +310,12 @@ test('⑥ 검증 — 나가지 않은 확인은 답 없는 시도가 아니다(A
 test('⑦ sudo 가 묻지 않고 열리는 서버 — 로그인 값의 줄이 chpasswd 의 첫 줄이 되지 않는다(A-14)', async () => {
   const b = box({ sudo: 'noask' }); assert.equal(await Lx.trySudo(b.sh, ADMIN), 'ok');
   const r = await runTarget(b.ch, T(), 'change'); assert.deepEqual([st(r), b.value('root'), b.value('admin'), b.chpLines(), b.given()], [['changed', ''], NEW.root, NEW.admin, 2, []], '계정마다 한 줄 · 넣은 값은 없다');
-  // 묻는 서버 · su(묻지 않음 포함)도 같은 명령으로 된다
-  for (const [conf, o] of [[{}, {}], [{ sudo: 'none' }, { rootTries: [RT(ROOT)] }], [{ sudo: 'none', su: 'trust' }, { rootTries: [RT('Any#1')] }], [{ sudo: 'nopasswd' }, {}]]) {
+  // 묻는 서버 · su 도 같은 명령으로 된다
+  for (const [conf, o] of [[{}, {}], [{ sudo: 'none' }, { rootTries: [RT(ROOT)] }], [{ sudo: 'nopasswd' }, {}]]) {
     const x = box(conf); assert.deepEqual([st(await runTarget(x.ch, T(o), 'change')), x.value('root'), x.value('admin'), x.chpLines()], [['changed', ''], NEW.root, NEW.admin, 2], JSON.stringify(conf));
   }
+  // su 가 묻지 않는 서버로는 올라가지 않는다(사용자 결정 2026-12-24 — 묻지 않은 su 는 근거가 아니고 그 세션을 쓰지 않는다): 제외이고 서버는 그대로다. 앞 판은 그 su 로 바꿨다
+  const x = box({ sudo: 'none', su: 'trust' }); assert.deepEqual([st(await runTarget(x.ch, T({ rootTries: [RT('Any#1')] }), 'change')), x.value('root'), x.value('admin'), x.chpLines()], [['excluded', 'pw-unasked'], ROOT, ADMIN, 0]);
 });
 
 test('⑦ 값 줄을 받지 못한 명령은 아무것도 하지 않는다 — 확인 줄(PWR)이 없으면 바꾸지 않는다', async () => {

@@ -79,6 +79,11 @@ describe('SSH 공용 접속 — 서버 상태 칸(접속을 막는 사유 먼저
     expect(serverStatus({ ...base, keyFeatures: null })).toEqual({ label: '키', tone: 'ok' });
     expect(serverStatus(base)).toEqual({ label: '키', tone: 'ok' });
   });
+  it('붙지 못하는 서버를 ‘비밀번호’ 라고만 하지 않는다 — 서버 판정(access)', () => {
+    const pw = (code, x = {}) => serverStatus({ keyMode: 'password', source: 'base', access: { code, source: 'base', who: 'mon', name: '' }, ...x });
+    expect(pw('account-stopped')).toMatchObject({ label: '정지', tone: 'bad' }); expect(pw('')).toEqual({ label: '비밀번호', tone: 'warn' }); expect(pw('account-feature').label).toBe('비밀번호'); expect(pw('account-stopped', { agent: 'e1' }).label).toBe('비밀번호');
+    expect(serverStatus({ keyMode: 'none', source: 'none', access: { code: 'inherit-pending', source: 'none' } }).label).toBe('승인 대기'); expect(serverStatus({ keyMode: 'none', source: 'none', access: { code: 'not-configured', source: 'none' } }).label).toBe('인증 수단 없음');
+  });
   it('감사 시각 — ISO(UTC) 를 ms 로 · 못 읽으면 0', () => {
     expect(auditTime('2026-11-14T08:27:00.000Z')).toBe(Date.UTC(2026, 10, 14, 8, 27));
     expect(auditTime('')).toBe(0);

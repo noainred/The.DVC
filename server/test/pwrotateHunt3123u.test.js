@@ -1,4 +1,4 @@
-// v3.123 — '시도 기록' 을 다시 세운 뒤의 규칙(2차 반증 XA · XD · YC): **시도 줄 하나 = 서버가 센 실패(또는 맞음) 하나** · 점검 · 변경 · 검증이 같은 비용 표를 쓴다 · root 의 횟수는 하나(직접 로그인 + su + sudo 가 물은 것).
+// v3.141 — '시도 기록' 을 다시 세운 뒤의 규칙(2차 반증 XA · XD · YC): **시도 줄 하나 = 서버가 센 실패(또는 맞음) 하나** · 점검 · 변경 · 검증이 같은 비용 표를 쓴다 · root 의 횟수는 하나(직접 로그인 + su + sudo 가 물은 것).
 //   앞쪽은 재현된 결함 하나씩, 마지막은 무작위 순서의 모형이다(_pwModel.js — 서버가 센 수와 포탈이 센 수를 걸음마다 견준다).
 import './_isolateConfig.js';
 import { after, test } from 'node:test';
@@ -146,12 +146,17 @@ test('10) 변경 명령의 표지는 출력 전체에서 찾는다 — 표지가
   assert.deepEqual([await hash('sudo', 'Sorry'), await hash('su', 'su: 거부'), await hash('root', ''), await hash('sudo', 'PWR hash=unknown'), await hash('sudo', 'PWR hash=match'), await hash('su', 'PWR hash=differ')], ['unknown:3', 'unknown:1', 'unknown', 'unknown', 'ok', 'reject']);
 });
 
-test('11) su 가 비밀번호를 묻지 않는 서버의 root 새 값 — 검증이 묻지 않는 su 로 해시를 대조해 확인한다(XD-6)', async () => {
-  const { t, s } = await M.scene(SET, conf({ sudo: 'none', su: 'trust' }), { root: C[1], admin: C[0] }, { exec: 'edge:edge-m' }); const op = await newOp(t, [C[0]], { loginSelf: false });
-  await go(R.startPrecheck(op), {}); assert.deepEqual(M.pre(op, t), ['pending', '']); await M.plan(op); await go(R.startWave(op, { by: 'alice', ackAttention: true }), LOSE); assert.equal(M.st(op, t)[0], 'sent');
-  await go(R.startVerify(op), {}); assert.deepEqual([M.st(op, t)[0], M.led(t, 'root').phase], ['changed', 'verified'], s.log.join(' · ')); assert.deepEqual([s.count('root'), s.count('admin')], [0, 0]);
-  // 그 사이 su 가 막혔으면 묻지 않는 줄 알고 보낸 빈 답도 한 번 거부된다 — 그 한 번까지 센다
-  s.conf.su = 'blocked'; nextWindow(); await go(R.startVerify(op, { re: true }), {}); assert.deepEqual([s.count('root'), (await M.counted(t)).root], [2, 2], s.log.join(' · '));
+test('11) su 가 비밀번호를 묻지 않는 서버 — 그 su 로는 올라가지도, 새 값을 확인하지도 않는다(사용자 결정 2026-12-24). 다시 물으면 확인된다', async () => {
+  // 앞 판(XD-6)은 묻지 않는 su 로 올라가 바꾸고 그 길로 해시를 대조했다. 이제 그 서버는 제외이고(까닭은 서버의 PAM 설정) 어느 계정에도 실패가 쌓이지 않는다
+  { const { t, s } = await M.scene(SET, conf({ sudo: 'none', su: 'trust' }), { root: C[1], admin: C[0] }, { exec: 'edge:edge-m' }); const op = await newOp(t, [C[0], C[1]], { loginSelf: false });
+    await go(R.startPrecheck(op), {}); assert.deepEqual(M.pre(op, t), ['excluded', 'pw-unasked']); assert.equal(s.log.filter((x) => x.startsWith('su ')).length, 1, '어느 후보든 같은 답이다 — 한 번에서 그친다');
+    assert.deepEqual([s.changed, s.count('root'), s.count('admin'), (await M.counted(t)).root || 0], [0, 0, 0, 0], s.log.join(' · ')); }
+  // 묻던 서버를 바꾼 뒤(회신은 사라졌다) su 가 묻지 않게 됐다 — 검증이 그 통과를 근거로 삼지 않고 새 값을 시도로 세지도 않는다. 서버가 다시 물으면 확인된다
+  const { t, s } = await M.scene(SET, conf({ sudo: 'none' }), { root: C[1], admin: C[0] }, { exec: 'edge:edge-m' }); const op = await newOp(t, [C[0], C[1]], { loginSelf: false });
+  await go(R.startPrecheck(op), {}); assert.deepEqual(M.pre(op, t), ['pending', '']); await M.plan(op); await go(R.startWave(op, { by: 'alice', ackAttention: true }), LOSE); assert.deepEqual([M.st(op, t)[0], s.changed], ['sent', 1]);
+  const before = (await M.counted(t)).root || 0; s.conf.su = 'trust'; s.log = []; await go(R.startVerify(op), {}); assert.ok(s.log.some((x) => x === 'su root/새 값'), s.log.join(' · '));
+  assert.notEqual(M.st(op, t)[0], 'changed', '묻지 않은 통과는 확인이 아니다'); assert.notEqual(M.led(t, 'root').phase, 'verified'); assert.deepEqual([s.count('root'), s.count('admin'), (await M.counted(t)).root || 0], [0, 0, before]);
+  s.conf.su = 'ok'; nextWindow(); await go(R.startVerify(op), {}); assert.deepEqual([M.st(op, t)[0], M.led(t, 'root').phase, s.changed], ['changed', 'verified', 1], s.log.join(' · ')); assert.deepEqual([s.count('root'), s.count('admin')], [0, 0]);
 });
 
 test('12) sudo 가 무엇을 넣어도 거부하는 서버 — 점검이 알아낸 것을 변경에 싣고, 단계 시작 한 번에 바뀐다(XD-7)', async () => {
@@ -332,10 +337,11 @@ test('20) 엣지를 지나도 같은 걸음을 밟는다 — 엔진에 실어 �
   }
   // 공개 칸 하나하나 — 이 노드에서 돌 때의 입력과 같다
   const sentBy = async (run) => { const r = await run; let pub = null; await M.edgeTurn('edge-m', async (job, targets) => { [pub] = job.args.targets; return { ok: true, results: await M.X.runBatch({ mode: job.kind, targets }, { concurrency: 1 }) }; }); await r.done; return pub; };
-  const { t } = await M.scene({ ...SET, perAccountTries: 3 }, conf({ sudo: 'none', su: 'trust', tally: true }), { root: C[4], admin: C[0] }, { exec: 'edge:edge-m' }); const op = await newOp(t, C); await sentBy(R.startPrecheck(op)); nextWindow();
+  const { t } = await M.scene({ ...SET, perAccountTries: 3 }, conf({ sudo: 'none', tally: true }), { root: C[4], admin: C[0] }, { exec: 'edge:edge-m' }); const op = await newOp(t, C); await sentBy(R.startPrecheck(op)); nextWindow();   // 첫 창은 root 후보 셋이 거부돼 상한에서 그친다
   const want = await O.buildTargetInput(await O.opRow(op), M.row(op, t), await O.openCandidates(op), 'precheck'); const pub = await sentBy(R.startPrecheck(op, { all: true })); const only = (o) => Object.fromEntries(['rootMax', 'sudoSelf', 'sudoWho', 'sudoAfter'].map((k) => [k, o[k]]));
-  assert.deepEqual(only(pub), only(want)); assert.deepEqual(only(pub), { rootMax: 3, sudoSelf: false, sudoWho: 'admin', sudoAfter: 5 });
-  await M.plan(op); const change = await sentBy(R.startWave(op, { by: 'alice', ackAttention: true })); assert.deepEqual(Object.keys(change.planFps).sort(), ['admin', 'root']); assert.equal(M.st(op, t)[0], 'changed'); assert.equal((await sentBy(R.startVerify(op, { re: true }))).suOpen, true);
+  assert.deepEqual(only(pub), only(want)); assert.deepEqual(only(pub), { rootMax: 3, sudoSelf: false, sudoWho: 'admin', sudoAfter: 2 }, '아직 넣지 않은 root 후보 둘 다음에 sudo 에 다시 묻는다');
+  await M.plan(op); const change = await sentBy(R.startWave(op, { by: 'alice', ackAttention: true })); assert.deepEqual(Object.keys(change.planFps).sort(), ['admin', 'root']); assert.equal(M.st(op, t)[0], 'changed');
+  const again = await sentBy(R.startVerify(op, { re: true })); assert.deepEqual([again.sudoSelf, again.sudoWho, 'suOpen' in again], [false, 'admin', false], '검증에도 전에 확인한 것을 싣는다 · 묻지 않는 su 로 여는 길(suOpen)은 없다');
 });
 
 test('22) 두 줄(VM · 서버 등록부)로 든 서버의 다음 분기 — 짝이 틀린 후보로 상한을 채워도 맞는 값을 아는 줄이 그 창에 통과하고, 기다리지 않고 바뀐다(ZA-2)', async () => {

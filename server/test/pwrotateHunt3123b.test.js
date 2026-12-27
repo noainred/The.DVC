@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123b.test.js — v3.123 점검(2026-12-22 '버그 수정') 메인 묶음 B: 회차 만들기의 계정 입력 · 바꿀 계정 고르기.
+ * pwrotateHunt3123b.test.js — v3.141 점검(2026-12-22 '버그 수정') 메인 묶음 B: 회차 만들기의 계정 입력 · 바꿀 계정 고르기.
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음.
  */
 import { test } from 'node:test';

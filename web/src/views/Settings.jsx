@@ -57,6 +57,7 @@ const KeyVaultSettings = lazy(() => import('./KeyVaultSettings.jsx')); // 키볼
 import About from './About.jsx';
 import { copyText as copyToClipboard } from '../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 import HorizonAdmin from './HorizonAdmin.jsx'; // v2.685
+const HyperVAdmin = lazy(() => import('./HyperVAdmin.jsx')); // v3.133 Hyper-V 등록(법인별 클러스터 · 독립 호스트 — SSH 로 읽기만)
 const IsiduSettingsPage = lazy(() => import('./tools/IsiduSettingsPage.jsx')); // v2.740 아이실론 수집 대상 설정(슈퍼 관리자 전용)
 const GuestPartSettings = lazy(() => import('./tools/GuestPartSettings.jsx')); // v2.749 게스트 파티션 사용률 — 조회 주기·임계·무시 규칙·메일
 const VeeamSettings = lazy(() => import('./VeeamSettings.jsx')); // v2.751 Veeam 백업 서버(vCenter 별 · 중앙 또는 그 법인 엣지가 읽음)
@@ -75,6 +76,7 @@ const SUB = [
   { k: 'datacenter-admin', label: 'DataCenter(법인)', C: DatacenterAdmin, group: 'infra', desc: '법인을 만들고 vCenter · iDRAC 장비를 그 아래로 배정합니다. 화면 곳곳의 법인 필터 · 지도 배치 · 표시 순서가 이 정의를 따릅니다.' },
   { k: 'vcenter-admin', label: 'vCenter 등록·관리', C: VCenterAdmin, group: 'infra', desc: '수집할 vCenter 의 주소 · 계정 · 타임아웃 · 수집 켜기/끄기 · 지도 좌표를 등록하고 고칩니다.' },
   { k: 'vcenter-test', label: 'vCenter 연결 테스트', C: VCenterConnTest, group: 'infra', desc: '등록된 vCenter 로 TCP → TLS → API 로그인까지 차례로 시도해 어디서 막히는지 보여 줍니다.' },
+  { k: 'hyperv-admin', label: 'Hyper-V 등록·관리', C: HyperVAdmin, group: 'infra', desc: 'Windows Hyper-V 호스트 · 클러스터를 법인(vCenter)에 붙여 등록합니다 — SSH 로 호스트와 VM 목록을 읽어 Platform 과 서비스 인벤토리에 보여 줍니다(조회만).' },
   { k: 'nsx-admin', label: 'NSX 관리', C: NsxAdmin, group: 'infra', desc: 'NSX Manager 를 등록해 논리 스위치 · 라우터 · 방화벽 정보를 수집합니다.' },
   { k: 'horizon-admin', label: 'Horizon 연결 서버', C: HorizonAdmin, group: 'infra', desc: 'Horizon Connection Server 를 등록합니다 — 라이선스 만료 · 현재 사용자(VDI) · 앱 사용 현황이 함께 씁니다.' }, // v2.685: 라이선스 만료 도구 안에만 있던 등록을 설정에도
   { k: 'idrac-admin', label: 'iDRAC 서버 등록', C: IdracAdmin, group: 'infra', desc: 'Dell iDRAC 장비를 등록하거나 IP 대역 스캔으로 찾아 전력 · 온도 · 하드웨어 정보를 수집합니다.' },
@@ -122,12 +124,12 @@ const SUB = [
   { k: 'session-security', label: '세션 보안', C: SessionSecurity, group: 'security', desc: '세션 만료 · 단일 세션 강제 · 로그인 실패 잠금 · 로그인 방식(OTP) · 설정 소유자를 정합니다.' },
   { k: 'secrets', label: '자격증명 저장 방식', C: SecretsSettings, group: 'security', desc: '장비 비밀번호를 평문으로 둘지 암호화(봉인)할지 정하고 전환을 실행합니다.' },
   // 외부 포탈이 상시 조회하는 자격증명이라 '자격증명 저장 방식' 과 같은 묶음(보안)에 둔다.
-  { k: 'api-keys', label: '연동 키(외부 포탈 조회 API)', C: ApiKeys, group: 'security', desc: '다른 포탈이 이 포탈의 데이터를 읽는 전용 API 키를 발급 · 폐기합니다 — 분류 · vCenter 범위 · 만료.' },
+  { k: 'api-keys', label: '연동 키(외부 포탈 API)', C: ApiKeys, group: 'security', desc: '다른 포탈이 이 포탈의 데이터를 읽는 전용 API 키를 발급 · 폐기합니다 — 분류 · vCenter 범위 · 만료 · 쓰기 동작과 승인 대기.' },
   { k: 'anomaly', label: '이상동작 탐지', C: AnomalyDetection, group: 'security', desc: '사용량 · 이벤트의 이상 패턴을 찾을 임계와 대상 vCenter 를 정합니다.' },
   { k: 'host-access', label: '호스트 접근 제어', C: HostAccessSettings, group: 'security', desc: '포탈 서버에 누가 들어올 수 있는지 — SSH 허용 목록 · 웹 포트 · OS 방화벽을 포탈에서 통제합니다.' },
   { k: 'peer-trust', label: '장비 신뢰(SSH 호스트키·TLS 인증서)', C: PeerTrustSettings, group: 'security', desc: '장비에 접속할 때 받은 SSH 호스트키 · TLS 인증서 지문을 승인 · 거부합니다.' },
   { k: 'ssh-access', label: '서버 접속(SSH · Windows)', C: SshAccessSettings, group: 'security', desc: '서버(Linux · Windows) 접속 계정을 법인 › OS 종류 › 서버 계층으로 정합니다 — 법인 공통 계정(Linux · Windows 로컬 · Windows AD) · 비밀번호 특별 관리(한 대 먼저 확인 · 계정 단위 정지) · SSH 키 · 키 폴더 · 키 보안. 여러 기능이 함께 쓰는 서버 접속을 한 곳에서 정합니다.' },
-  { k: 'key-vault', label: '키볼트', C: KeyVaultSettings, group: 'security', desc: '접속 계정을 한 곳에 암호화해 둡니다 — 지금은 베어메탈 서버의 비밀번호를 옮긴 결과 · 못 옮긴 서버 · 저장소 상태를 봅니다.' },
+  { k: 'key-vault', label: '키볼트', C: KeyVaultSettings, group: 'security', desc: '서버 · 장비의 접속 계정을 법인별 · 구분별로 한 곳에서 보고 넣습니다 — 구분은 직접 추가할 수 있습니다. 값은 저장하면 다시 보이지 않습니다.' },
   { k: 'security-self-check', label: '보안 자가진단', C: SecuritySelfCheck, group: 'security', desc: '지금 이 서버의 보안 상태를 다시 읽어 항목별로 보여 줍니다 — 로그인 정책 · OTP 등록 · 비밀 저장 등.' },
   // --- 알림·메일 ---
   { k: 'alerts', label: '알림', C: Alerts2, group: 'notify', desc: '임계 규칙과 알림 채널(Slack · Teams · 메일 · 웹훅)을 정하고 테스트 발송합니다. 일일 리포트 시각도 여기서.' },
@@ -260,7 +262,9 @@ export default function Settings({ initialSub }) {
   const flipFav = () => setFav((prev) => { const next = toggleFav(prev, cur.k); lsWrite(LS_FAV, next); return next; });
   const pick = (k) => { setSub(k); setQuery(''); setGradeFilter(null); };
   const copyLink = async () => {
-    setCopied(await copyToClipboard(`${window.location.origin}${window.location.pathname}#/settings/${cur.k}`));
+    // 하위 탭이 있는 화면(#/settings/key-vault/kinds …)은 지금 보고 있는 탭까지 — 주소가 이 화면의 것일 때만
+    const own = `#/settings/${cur.k}`; const now = window.location.hash.split('?')[0];
+    setCopied(await copyToClipboard(`${window.location.origin}${window.location.pathname}${now.startsWith(`${own}/`) ? now : own}`));
   };
   const byKey = (k) => visible.find((s) => s.k === k);
 

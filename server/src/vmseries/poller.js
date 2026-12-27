@@ -36,6 +36,7 @@ import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 �
 import { numOrNull } from '../util/numOrNull.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { authStopView } from '../util/authGuard.js';
+import { noteVcRejected, vcTurn } from '../vcenter/authStopGate.js';
 import { demoOn, isMockMode } from '../mock/demo/flags.js';
 import { demoVmSeriesRows } from '../mock/demo/users.js'; // v2.708 데모(mock 에서만)
 import { VM_COUNTERS, HOST_COUNTERS } from './counters.js';
@@ -233,26 +234,32 @@ export async function runVmSeriesNow(trigger = 'manual') {
       }
       return true;
     });
-    const results = await pool(vcs, CONCURRENCY, (vc) => withJob(`vmseries.collect:${vc.id}`, () => collectOne(vc, snap, settings)));
+    const rejected = new Map();   // vCenter id → 로그인 거부를 적은 결과(noteVcRejected)
+    const results = await pool(vcs, CONCURRENCY, (listed) => withJob(`vmseries.collect:${listed.id}`, async () => {
+      const turn = vcTurn(listed, { manual: trigger === 'manual' });   // 차례가 온 순간의 등록부로(앞 vCenter 의 수집이 길 수 있다)
+      if (!turn.vc) return { vcenterId: listed.id, skipped: turn.why, ...(turn.stop ? { authStopped: authStopView(turn.stop) } : {}) };
+      try { return await collectOne(turn.vc, snap, settings); }
+      // v2.591: 로그인 거부면 주 폴러와 같은 정지 기록에 시도를 올린다(화면의 시도 횟수가 정직해지게). 접속에 쓴 사본으로, 그 자리에서 — 풀이 다 끝난 뒤면 그 사이 고친 주소의 거부로 적힌다.
+      catch (e) { if (isVcAuthError(e)) rejected.set(listed.id, noteVcRejected(turn.vc, describeError(e).message)); throw e; }
+    }));
     const errors = []; const per = [];
     let vms = 0; let hosts = 0; let samples = 0; let moments = 0; let spikeRows = 0;
     results.forEach((r, i) => {
       const vc = vcs[i];
       if (!r.ok) {
-        const d = describeError(r.error);
-        // v2.591: 로그인 거부면 주 폴러와 같은 정지 기록에 시도를 올린다(화면의 시도 횟수가 정직해지게).
-        const rec = isVcAuthError(r.error) ? vcAuthGuard.markAuthStopped(vc.id, vc, d.message) : null;
-        errors.push({ vcenterId: vc.id, error: d.message, hint: d.hint || '', ...(rec ? { authStopped: authStopView(rec) } : {}) });
+        const rej = rejected.get(vc.id);
+        const d = rej?.error ? { message: rej.error } : describeError(r.error);
+        errors.push({ vcenterId: vc.id, error: d.message, hint: d.hint || '', ...(rej?.authStopped ? { authStopped: rej.authStopped } : {}) });
         console.error(`[vmseries] ${vc.id} (${vc.name}) 수집 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
         return;
       }
       per.push(r.value);
-      if (r.value.skipped) { skipped.push({ vcenterId: vc.id, why: r.value.skipped }); return; }
+      if (r.value.skipped) { skipped.push({ vcenterId: vc.id, why: r.value.skipped, ...(r.value.authStopped ? { authStopped: r.value.authStopped } : {}) }); return; }
       vms += r.value.vms; hosts += r.value.hosts; samples += r.value.samples; moments += r.value.moments; spikeRows += r.value.spikeRows;
     });
     // 보존 정리는 여기서 하지 않는다(v2.740 F-07) — 타이머 틱의 vmSeriesScheduledPrune 이 수집과 무관하게 돈다.
     lastRunTs = Date.now();
-    lastResult = { at: lastRunTs, trigger, vcenters: vcs.length - skipped.filter((s) => s.why === 'no-targets').length, vms, hosts, samples, moments, spikeRows, errors, skipped, per, ms: Date.now() - started, freeBytes: free };
+    lastResult = { at: lastRunTs, trigger, vcenters: per.filter((p) => !p.skipped).length + errors.length, vms, hosts, samples, moments, spikeRows, errors, skipped, per, ms: Date.now() - started, freeBytes: free };
     return { ok: errors.length === 0, ...lastResult };
   } finally {
     running = false;

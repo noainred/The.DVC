@@ -7,7 +7,7 @@ import { strictIpv4Num } from '../util/ipv4.js';
 const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 /**
  * 주소 정규화(같은 서버 판정용) — 소문자 · 이름 끝의 점 하나 · IPv6 대괄호를 걷는다. 이름과 IP 가 같은 서버인지는 풀지 않는다(DNS 조회 없음 — 모르면 다른 서버로 둔다).
- *  IPv4 칸의 앞자리 0 은 걷지 않는다(v3.123 반증 E-2 — '010.0.0.5' 를 접속하는 쪽은 8진수로 읽어 8.0.0.5 로 간다. 같은 서버라고 읽으면 안 된다): 그런 주소는 대상이 되지 않는다(`ambiguousHost`).
+ *  IPv4 칸의 앞자리 0 은 걷지 않는다(v3.141 반증 E-2 — '010.0.0.5' 를 접속하는 쪽은 8진수로 읽어 8.0.0.5 로 간다. 같은 서버라고 읽으면 안 된다): 그런 주소는 대상이 되지 않는다(`ambiguousHost`).
  */
 export function normHost(v) {
   let h = s(v, 255).toLowerCase();

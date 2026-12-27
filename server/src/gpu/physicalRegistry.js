@@ -14,7 +14,8 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { makeLoadError, filterObjectElements, summarizeRegistryError } from '../util/registryCore.js'; // 95회차 F1: 공용 등록부 읽기(손상 · 읽기 오류 구분)
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기
-import { usableIp } from './sshCollect.js';
+import { usableIp, gpuAuthGuard } from './sshCollect.js';
+import { releaseMovedStops } from '../util/authGuard.js';
 
 const FILE = path.join(config.configDir, 'gpu-physical.json');
 
@@ -65,9 +66,13 @@ function persist(next) {
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ servers: next }), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인
   try { fs.chmodSync(FILE, 0o600); } catch { /* best effort */ }
   // 95회차 F1: 메모리는 쓰기 성공 뒤에만 바꾼다(봉인 거절 · 디스크 오류면 화면 · 폴러가 저장되지 않은 항목을 쓰지 않게 — 21 · 22회차 규약)
+  const before = cache;
   cache = next;
   loadErr.clear();   // v2.612 LEFT2612-01 과 같은 규칙 — 관리자 저장이 손상 표지를 푼다
+  releaseMovedStops(gpuAuthGuard, before, next, physicalAccessMoved, (s) => `phys|${s.id}`);   // 접속처를 고친 서버는 인증 정지를 한 번 푼다(util/authGuard.js '접속처를 고치면')
 }
+/** 접속처(주소 · 포트 · 계정)가 바뀌었는가 — 저장 비밀을 버리는 판정(updatePhysical)과 정지를 푸는 판정(persist)이 같은 하나다. */
+const physicalAccessMoved = (prev, next) => accessMoved(prev, next, ['host', 'port', 'username']);
 
 /** 비밀번호를 가린 목록(클라이언트용). */
 export function listPhysical() {
@@ -129,7 +134,7 @@ export function updatePhysical(id, body = {}) {
   // 주지 않았다면 저장 비밀번호를 승계하지 않는다. 이 스토어는 SSH 로 로그인해 nvidia-smi 를
   // 돌리므로, host 만 바꿔 저장하면 다음 수집에서 운영 비밀번호가 공격자 sshd 로 간다.
   // 판정은 공용(`util/secretCarry.js`) — 각자 구현하면 다음 스토어에서 또 빠진다.
-  const droppedSecrets = accessMoved(before, body, ['host', 'port', 'username'])
+  const droppedSecrets = physicalAccessMoved(before, body)
     ? dropCarriedSecrets(s, body, ['password']) : [];
   if (body.os !== undefined && ['linux', 'windows'].includes(body.os)) s.os = body.os;
   if (body.vcenterId !== undefined) s.vcenterId = String(body.vcenterId || '').trim();

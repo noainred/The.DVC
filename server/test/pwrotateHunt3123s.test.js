@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * pwrotateHunt3123s.test.js — v3.123 점검(2026-12-22 '버그 수정') S 묶음: 버린 예정 값(열람 · 정리 · 사본) · 사본 파일 형식 · 새 값 기록의 내구성 ·
+ * pwrotateHunt3123s.test.js — v3.141 점검(2026-12-22 '버그 수정') S 묶음: 버린 예정 값(열람 · 정리 · 사본) · 사본 파일 형식 · 새 값 기록의 내구성 ·
  *   저장 계정 묶음 갱신 · 설정 저장의 형식과 승인 대기 · 저장소 설명.
  * 가짜 통로만 쓴다(서버에 접속하지 않는다). 절대 시간 단언 없음.
  */
@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwhunt3123s-'));
 process.env.CONFIG_DIR = tmp;
-process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 delete process.env.SSRF_ALLOW_LOOPBACK;
 const policy = (mode) => { for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode, level: 1 })); };
 policy('encrypted');
@@ -153,7 +153,7 @@ test('S1 기본으로 여는 값의 순서 — 되돌린 값(새 값이 거부�
   heal(a.key, '_ignore');
   const op2 = await mk('되돌림 2', [a], { extra: [], candidates: [INIT.root, live] }); await precheck(op2); await plan(op2); await wave(op2);
   assert.equal(stateOf(op2, a.key), 'reverted'); assert.equal(servers.get(a.key).root, live);
-  // v3.123: 새 값을 보내기 직전에 통한 값(앞 회차가 걸어 둔 값)도 남는다 — 로그인하기 전에 이력에(known), 되돌린 뒤 원장의 현재 값이 되면서 밀려난 옛 현재 값도(cur-replaced)
+  // v3.141: 새 값을 보내기 직전에 통한 값(앞 회차가 걸어 둔 값)도 남는다 — 로그인하기 전에 이력에(known), 되돌린 뒤 원장의 현재 값이 되면서 밀려난 옛 현재 값도(cur-replaced)
   assert.deepEqual((await Lg.listDropped(a.key, 'root')).map((d) => [d.event, d.sent]), [['reverted', true], ['cur-replaced', true], ['known', true], ['manual-unchanged', true]]);
   assert.equal((await Lg.revealDropped(a.key, 'root')).value, live);
   // 그 뒤 검증된 새 값이 있는 옛 값은 되돌린 값보다 앞서지 않는다(서버에 다른 값이 들어간 것이 확인됐다)
@@ -441,7 +441,7 @@ test('S6 쓰기에 실패하면 그 등록부에 쓰려던 것 전부가 실패�
   assert.equal(/New#|Next#/.test(JSON.stringify(r.out)), false, '결과에 값이 없다');
 });
 
-test('S6 엣지의 묶음도 등록부마다 한 번만 쓴다 — 주소로 찾은 여러 대 · 같은 주소가 여럿이거나 없는 대상은 건너뜀 사유로 센다', async () => {
+test('S6 엣지의 묶음도 등록부마다 한 번만 쓴다 — 주소로 찾은 여러 대 · 같은 주소의 줄이 여럿이면 모두 적고, 줄이 없는 대상은 건너뜀 사유로 센다', async () => {
   stores(); C._resetGuestCopyQueueForTest();
   assert.equal(B.applyBmServerBatch([{ name: 'dup', host: '10.96.0.3', port: 22, username: 'root', password: 'Old#Dup', mounts: ['/'] }]).ok, true);   // b2 와 같은 주소 · 같은 포트
   const t = (key, host, channel, o = {}) => ({ key, host, channel, port: channel === 'ssh' ? 22 : undefined, ...o });
@@ -449,8 +449,8 @@ test('S6 엣지의 묶음도 등록부마다 한 번만 쓴다 — 주소로 찾
   const plan = Object.fromEntries(targets.map((x, i) => [x.key, { plan: { root: `New#Edge-${i}` } }]));
   const { out, n } = await countWrites(() => C.syncEdgeStored({ mode: 'change', enabled: true, targets, secrets: plan, results: targets.map((x) => ({ key: x.key, state: 'changed', accounts: [{ account: 'root', state: 'changed' }] })) }));
   assert.deepEqual(n, { 'bm-storage.json': 1, 'idrac.json': 1 }, '예전에는 갱신한 서버 수만큼 등록부 전체를 다시 썼다(4번)');
-  assert.deepEqual(out, { updated: 4, skipped: 4, failed: 0, reasons: { ambiguous: 1, 'ssh-key': 1, 'not-found': 1, 'other-account': 1 }, unsaved: [], was: [] });
-  assert.deepEqual([pwOf.bm(bmIds.b0), pwOf.bm(bmIds.b1), pwOf.bm(bmIds.b2), pwOf.idrac('i0'), pwOf.idrac('i1'), pwOf.idrac('i3')], ['New#Edge-0', 'New#Edge-1', 'Old#Bm-2', 'New#Edge-5', 'New#Edge-6', 'Old#Id-3']);
+  assert.deepEqual(out, { updated: 6, skipped: 3, failed: 0, reasons: { 'ssh-key': 1, 'not-found': 1, 'other-account': 1 }, unsaved: [], was: [] });
+  assert.deepEqual([pwOf.bm(bmIds.b0), pwOf.bm(bmIds.b1), pwOf.bm(bmIds.b2), pwOf.idrac('i0'), pwOf.idrac('i1'), pwOf.idrac('i3')], ['New#Edge-0', 'New#Edge-1', 'New#Edge-2', 'New#Edge-5', 'New#Edge-6', 'Old#Id-3']); assert.equal(B.listBmServersRaw().find((s) => s.name === 'dup').password, 'New#Edge-2', '같은 주소 · 같은 포트의 둘째 줄도');
 });
 
 test('S6 iDRAC 등록부의 묶음 수정 — 받을 수 없는 항목은 그 항목만 거절하고 나머지를 한 번에 쓴다 · 주소가 바뀌면 저장 비밀번호를 승계하지 않는다', async () => {
@@ -579,6 +579,7 @@ test('S6 저장된 값이 이미 새 값이면 파일을 다시 쓰지 않는다
   const own = () => [G.loadGpuGuestSettings(), AG.getAssignedGpuGuest('edge-s')].map((s) => (s.vcenters.vcS.vms || {})['vcS:vm-1']?.password ?? null);
   const run = (items, o = { opId: 'op-same' }) => countWrites(async () => { const r = await C.syncStoredMany(items, o); C.flushGuestCopies(); return r.map((x) => x.updated); });
   const same = [item(`bm:${bmIds.b0}`, 'root', 'Old#Bm-0'), item('idrac:i0', 'root', 'Old#Id-0'), vm('Same#Guest')];
+  assert.deepEqual([I.loadRegistry()[0].pwBy, await run(same), I.loadRegistry()[0].pwBy], [undefined, { out: [[], [], []], n: { 'idrac.json': 1 } }, I.PW_BY_ROTATE], '이미 새 값인 iDRAC 줄에는 일괄 변경의 값이라는 표지만 한 번 채운다(없으면 다음 대역 스캔이 옛 계정으로 되돌린다)');
   assert.deepEqual(await run(same), { out: [[], [], []], n: {} }, '예전에는 바뀐 것이 없어도 등록부 전체를 다시 봉인해 썼다 — 갱신했다고 말하지도 않는다');
   assert.deepEqual(own(), [null, null], '예전에는 공용 값과 같은 전용 항목을 만들어, 뒤에 공용 값을 고쳐도 그 VM 에 닿지 않았다');
   assert.deepEqual(await run([same[0], item(`bm:${bmIds.b1}`, 'root', 'New#Bm-1'), same[1]]), { out: [[], ['bmstor'], []], n: { 'bm-storage.json': 1 } }); assert.deepEqual([pwOf.bm(bmIds.b0), pwOf.bm(bmIds.b1)], ['Old#Bm-0', 'New#Bm-1']);

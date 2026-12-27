@@ -71,7 +71,7 @@ export default function PinModal({ corp: corp0, corps, servicesOf, writableOf, d
                   <td><input type="checkbox" checked={checked.has(x.key)} onChange={(e) => toggle(x.key, e.target.checked)} aria-label={`${x.name} 선택`} /></td>
                   <td><b>{x.name}</b></td>
                   <td style={{ fontFamily: isMaskedKey(x.key) ? undefined : 'var(--mono)', fontSize: 12 }} className={isMaskedKey(x.key) ? 'muted' : undefined} title={isMaskedKey(x.key) ? MASKED_KEY_TITLE : undefined}>{keyText(x.key)}</td>
-                  <td className="muted">{x.kind === 'vm' ? (x.folderPath == null ? '위치 모름' : x.folderPath) : (x.scanEntry ? '스캔 엔트리' : (x.source || '—'))}</td>
+                  <td className="muted">{x.platform === 'hyperv' ? 'Hyper-V VM' : x.kind === 'vm' ? (x.folderPath == null ? '위치 모름' : x.folderPath) : (x.scanEntry ? '스캔 엔트리' : (x.source || '—'))}</td>
                   <td>{x.serviceId ? <span>{svcs.find((s) => s.id === x.serviceId)?.name || '?'} <span className="badge blue">{SRC_LABEL[x.src]}</span></span> : <span className="badge amber">(미지정)</span>}</td>
                 </tr>
               ))}</tbody>
