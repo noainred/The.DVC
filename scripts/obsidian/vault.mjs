@@ -11,7 +11,7 @@
  *  · 판정한 뒤 실제로 쓰거나 지우기 **직전에** 디스크를 한 번 더 본다 — 갱신이 도는 동안 사람이 고친 노트를 잃지 않게.
  *  · 한 번에 지울 것이 50개와 5% 중 큰 쪽을 넘으면 지우지 않고 알린다(재료가 반쪽일 때 노트가 통째로 사라지지 않게). 정말 지우려면 --delete-ok.
  *
- * 사용: node vault.mjs --src <저장소> --data <커밋 · PR 폴더> --out <볼트 안의 폴더> [--shots <그림 폴더>] [--dry] [--strict] [--delete-ok]
+ * 사용: node vault.mjs --src <저장소> --data <커밋 · PR 폴더> --out <볼트 안의 폴더> [--shots <그림 폴더>] [--draft-shots <main 에 없는 시안의 그림 폴더>] [--dry] [--strict] [--delete-ok]
  *       node vault.mjs --init --out <폴더>      빈 폴더인지 확인하고 장부를 만든다(설치 때 한 번)
  *       node vault.mjs --src <저장소> --data <…> --write-evidence    해설 노트 근거 파일의 지문을 지금 값으로 적는다(글을 다시 확인한 뒤에만)
  * 끝 코드: 0 다 됨 · 3 노트는 썼지만 남긴 것이 있음(지우지 않고 둔 것 · 읽거나 쓰지 못한 파일) · 1 아무것도 쓰지 않음
@@ -146,16 +146,16 @@ async function main() {
   if (flag('init')) { if (!out) throw new Error('--out 을 주세요'); const led = loadLedger(out); fs.mkdirSync(out, { recursive: true }); saveLedger(out, led); return; }
   const src = path.resolve(arg('src') || '.'); const data = path.resolve(arg('data')); const evFile = path.join(src, 'docs/obsidian/evidence.json');
   const evidence = readIf(evFile) ? JSON.parse(readIf(evFile)) : {};
-  const shotDir = arg('shots') ? path.resolve(arg('shots')) : ''; const shots = new Set(shotDir ? walk(shotDir).filter((f) => f.endsWith('.webp')) : []);
+  const pics = (k) => { const dir = arg(k) ? path.resolve(arg(k)) : ''; return { dir, set: new Set(dir ? walk(dir).filter((f) => f.endsWith('.webp')) : []) }; }; const shot = pics('shots'); const draft = pics('draft-shots');
   const extras = EXTRAS.filter((x) => out && fs.existsSync(path.join(out, x.at, `${x.name}.md`)));
-  const b = await build({ src, data, shots, evidence, extras, strict: flag('strict') || flag('write-evidence') });
+  const b = await build({ src, data, shots: shot.set, draftShots: draft.set, evidence, extras, strict: flag('strict') || flag('write-evidence') });
   if (flag('write-evidence')) { fs.writeFileSync(evFile, `${JSON.stringify(b.evidence, Object.keys(b.evidence).sort().concat(Object.values(b.evidence).flatMap((x) => Object.keys(x))), 1)}\n`); console.log(`[obsidian] 근거 지문을 적었습니다(해설 노트 ${Object.keys(b.evidence).length}개)`); return; }
   if (!out) throw new Error('--out 을 주세요');
   const dry = flag('dry'); const ledger = loadLedger(out); if (!dry) fs.mkdirSync(out, { recursive: true });
   const files = new Map();
   for (const [rel, n] of b.notes) if (n.id !== 'update') files.set(rel, n.text);
-  for (const a of b.assets) files.set(a.to, fs.readFileSync(path.join(src, a.from)));
-  for (const s of shots) files.set(`${DIRS.shots}/${s}`, fs.readFileSync(path.join(shotDir, s)));
+  for (const a of b.assets) files.set(a.to, fs.readFileSync(path.resolve(src, a.from)));
+  for (const [at, k] of [[DIRS.shots, shot], [DIRS.draft, draft]]) for (const s of k.set) files.set(`${at}/${s}`, fs.readFileSync(path.join(k.dir, s)));
   // 갱신 기록 노트는 바뀐 것을 센 뒤에 따로 쓴다 — 여기서 빼 두지 않으면 '없어진 노트' 로 보고 날마다 지웠다 다시 만든다.
   const [upRel, up] = [...b.notes].find(([, n]) => n.id === 'update');
   const r = syncFiles(out, { ...ledger, version: b.stats.version }, files, { dry, deleteOk: flag('delete-ok'), skip: (rel) => rel === upRel });
