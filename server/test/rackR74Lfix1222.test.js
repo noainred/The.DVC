@@ -104,10 +104,10 @@ test('이름이 같은 배포 행이 이 행의 서버인가 — 태그가 먼�
     ['되돌아갈 보관 — 다른 태그의 새 장비가 이어받는 이름이 아니다', { ...x, held: true }, { tag: 'BB02', at: '10.1.0.9' }, 'taken'], ['되돌아갈 보관 — 그 서버', { ...x, held: true }, { tag: 'AA01', at: '10.1.0.9' }, 'mine'],
     ['다른 법인의 행 — 이름과 사설 주소가 같다(가려낼 수 없다)', x, { at: '10.1.0.1', vc: 'vcD' }, 'mine'], ['그 법인에 등록이 따로 있으면 다른 서버다', x, { i: [idr('', '10.1.0.1', 'vcD')], at: '10.1.0.1', vc: 'vcD' }, 'taken', 'a1-vcD']];
   for (const [name, dep, row, want, id = ''] of T) assert.deepEqual(own(dep, row), [want, id], name);
-  // 태그 · 주소가 배포 행과 다른 등록을 따로 가리키면 고르지 않는다 — 엇갈리는 두 등록을 함께 말한다(진 쪽도 others 에 있다)
+  // 태그 · 주소가 배포 행과 다른 등록을 따로 가리키면 고르지 않는다 — 엇갈리는 등록이 others 에 있다(부르는 쪽이 거부하고, 빈칸을 배포 행의 값으로 채우지 않는다)
   const both = (list, tag, at) => { const h = `https://${at}`; const r = makeRowIdentity({ idr: list, osr: [], idracKeyOf, hostKeyOf: (v) => String(v || '') }).of({ name: 'a1', vc: 'vcC', tag, ik: idracKeyOf(h), spot: spotOf(h), oh: '', port: null, own: x }); return [r.own, r.hit.idrac.dep === true, r.others.map((o) => (o.e.dep ? '배포 행' : o.e.id))]; };
   assert.deepEqual(both([idr('', '10.1.0.9', 'vcC', 'b2')], 'AA01', '10.1.0.9'), ['mine', true, ['b2-vcC']], '태그는 배포 행 · 주소는 b2');
-  assert.deepEqual(both([idr('BB02', '10.1.0.9', 'vcC', 'b2')], 'BB02', '10.1.0.1'), ['clash', false, ['배포 행']], '태그는 b2 · 주소는 배포 행');
+  assert.deepEqual(both([idr('BB02', '10.1.0.9', 'vcC', 'b2')], 'BB02', '10.1.0.1'), ['mine', false, ['배포 행']], '태그는 b2 · 주소는 배포 행');
 });
 
 test('R74L-2 스캔으로 등록한 다른 법인의 같은 호스트명 — 통합 인벤토리 · 사용률 대상 · 전력이 모두 두 대다', async () => {

@@ -127,9 +127,9 @@ test('태그가 이 행의 것인 등록이 여럿 — 이름이 같은 것 가�
   const bareN = I('n'); const tagN = I('n', T); orders([bareN, tagN], (l) => assert.equal(who(l, [], { tag: T, ih: 'x' }).exIdr, tagN, '이름 · 접속처가 같으면 태그까지 같은 쪽을 고친다'));
 });
 
-test('한 접속처의 두 등록에서 고르는 순서 — 이 법인의 것 › OS 등록과 짝인 것 › 이름을 붙인 것 › 나중 것 · 미귀속 iDRAC 의 짝은 이 행의 법인에서만 찾는다', () => {
+test('한 접속처의 두 등록에서 고르는 순서 — 이 법인의 것 › OS 등록과 짝인 것 › 이름을 붙인 것 › 나중 것 · 스캔이 읽은 호스트명만으로는 OS 등록을 잇지 않는다', () => {
   const mine = I('p'); const free = I('q', '', 'x', ''); orders([mine, free], (l) => assert.equal(who(l, [O('q')], { ih: 'x' }).exIdr, mine)); const r = I('r'); orders([mine, r], (l) => assert.equal(who(l, [O('p')], { ih: 'x' }).exIdr, mine)); const bare = I('x'); orders([bare, mine], (l) => assert.equal(who(l, [], { ih: 'x' }).exIdr, mine)); assert.equal(who([mine, r], [], { ih: 'x' }).exIdr, r);
-  const far = who([free], [O('q', 'o1', 'd')], { ih: 'x', oh: 'o2' }); assert.deepEqual([far.exIdr, far.exOs, far.osPrev], [free, null, null]); const near = who([free], [O('q', 'o1')], { ih: 'x', oh: 'o2' }); assert.equal(near.exOs.name, 'q');
+  const far = who([free], [O('q', 'o1', 'd')], { ih: 'x', oh: 'o2' }); assert.deepEqual([far.exIdr, far.exOs, far.osPrev], [free, null, null]); const near = who([free], [O('q', 'o1')], { ih: 'x', oh: 'o2' }); assert.deepEqual([near.exIdr, near.exOs, near.osPrev, near.unsure?.name], [free, null, null, 'q'], '이 법인의 것이어도 — 그대로 두고 말한다'); assert.equal(who([free], [O('q', 'o1')], { ih: 'x', oh: 'o1' }).exOs?.name, 'q', '지금 등록된 OS 주소를 적으면 그 등록이다');
 });
 
 test('한 접속처에 태그가 다른 등록이 섞여 있다 — 스캔도 태그가 갈리거나 OS 등록과 짝이면 주인 없는 것이 아니라 묻는다 · 볼 수 없는 등록은 이름을 말하지 않는다', () => {

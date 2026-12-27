@@ -140,7 +140,7 @@ test('짝짓기의 나머지 갈래(순수) — 법인을 옮기는 두 번 등�
   orders([I('srv1', 'TAGBBB2', 'x', 'd'), Sc], (idr) => { const w = who(idr, [], { name: 'srv1', tag: 'TAGAAA1', ih: 'x' }); assert.equal(w.exIdr, Sc); });
   // 미귀속 iDRAC 의 이름이 다른 법인의 OS 등록 이름과 같다 — 이름은 법인 안에서만 뜻이 있다: 그 등록을 가져가지도 묻지도 않고, 스캔이 없을 때처럼 새로 등록한다(규칙 10)
   const U = I('s9', '', 'x', ''); const w = who([U], [O('s9', 'o1', 'd')], { ih: 'x', oh: 'o2' }); assert.equal(w.exIdr, U); assert.equal(w.exOs, null); assert.deepEqual([w.others, w.box, w.many], [[], [], '']);
-  assert.equal(who([U], [O('s9', 'o1', 'c')], { ih: 'x', oh: 'o2' }).exOs?.name, 's9', '이 행의 법인 것이면 이름을 바꾸는 행이다');
+  const c9 = who([U], [O('s9', 'o1', 'c')], { ih: 'x', oh: 'o2' }); assert.deepEqual([c9.exIdr, c9.exOs, c9.unsure?.name], [U, null, 's9'], '이 행의 법인 것이어도 스캔의 호스트명만으로는 잇지 않는다(말만 한다)'); assert.equal(who([U], [O('s9', 'o1', 'c')], { ih: 'x', oh: 'o1' }).exOs?.name, 's9', 'OS 주소가 맞으면 이름을 바꾸는 행이다');
   // 포트를 옮긴 서버: 새 포트에 스캔이 이름 없이 먼저 등록해 두었다 — 이름까지 같은 등록이 이 서버다. 태그가 어긋나면 다른 장비다
   const P = I('s1', '', 'x:7443'); const N = I('x:9443', 'TAGAAA1', 'x:9443', ''); orders([P, N], (idr) => { const a = who(idr, [], { name: 's1', ih: 'x:9443' }); assert.equal(a.exIdr, P); assert.equal(a.others.length, 0); assert.ok(who(idr, [], { name: 's1', tag: 'TAGBBB2', ih: 'x:9443' }).box.length + who(idr, [], { name: 's1', tag: 'TAGBBB2', ih: 'x:9443' }).others.length > 0); });
 });
