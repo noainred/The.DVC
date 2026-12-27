@@ -193,7 +193,7 @@ describe('설치 명령', { timeout: 180_000 }, () => {
   const linkDir = (s) => `FAIL: ${s} is a symlink or not a directory - not handled by this command: add the key line by hand (if it is not there already)`;
   const linkFile = (s) => `FAIL: ${s}/authorized_keys is a symlink or not a plain file - not handled by this command: add the key line by hand (if it is not there already)`;
   const noWrite = (f, u) => `FAIL: ${u} could not write ${f} - read-only or immutable file (lsattr), or the disk is full`;
-  const lastNul = (f) => `FAIL: the last line of ${f} has NUL bytes after a key and no line end - old sshd (up to 7.7) would stop reading that key once a line is added: remove the NUL bytes, then run this again`;
+  const lastNul = (f) => `FAIL: the last line of ${f} has NUL bytes after text and no line end - an old sshd (up to 7.7) reads such a line only while it is the last one, so a key on it would stop working once a line is added. Decide by hand: if no key on that line is still wanted, delete the line; if one is, replace the whole line with that key entry alone (its options if it has any, type, key, comment), with no NUL bytes and with a line end. Adding only a line end, or the key again on a new line below, is not enough while the NUL bytes stay. Then run this again`;
   const NO_AWK = 'FAIL: awk is missing on this server - add the key line by hand';
   const cannotCheck = (opts) => `FAIL: authorized_keys already has this key with options this command cannot check (${opts}) - a typo, a repeated option, a cert-authority line, or an option not every sshd accepts (principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand`;
   // 8판(반증 7회차): 다른 옵션이 붙은 이 키의 줄이 ‘일부 sshd 만 읽는 꼴’ 로 있으면 옆에 넣지 않는다(탭 · 공백 둘 · 종류 이름의 별칭 · NUL 주변 · 16KB 이상)
@@ -561,17 +561,34 @@ describe('설치 명령', { timeout: 180_000 }, () => {
   });
 
   it.runIf(posix)('실제 실행 — 키 파일의 끝 바이트가 줄바꿈이 아니면(NUL 포함) 줄을 바꾼 뒤에 넣는다(반증 4-2 — 예전: $(tail -c 1) 이 NUL 을 버려 키가 NUL 뒤에 붙었다 · OK 인데 로그인 거부)', () => {
-    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n', 'utf16le')]); // PowerShell 5 의 > 가 남기는 꼴(끝 바이트 00)
+    // 남의 키 줄은 **진짜 길이**로 쓴다(표준 꼴 ed25519 키 줄 = 종류 11 + 공백 + 키 68자 = 80바이트 이상 · Ed25519 의 가장 짧은 꼴은 별칭 72바이트 — 아래 멈추는 행 · 잰 것 가운데 가장 짧은 줄은 퇴화한 DSA 키의 68바이트[7.4 — 반증 2 실측 · 나도 다시 쟀다]) — 14번 글의 가드가 ‘NUL 아닌 바이트 40개 이상 바로 뒤의 NUL’ 을 보기 때문이다
+    const BL = `AAAAC3NzaC1lZDI1NTE5AAAAI${'x'.repeat(43)}`; const OTH = `ssh-ed25519 ${BL} someone@pc`;
+    expect(BL.length).toBe(68); expect(OTH.length).toBe(91);
+    const A72 = `ED25519 AAAAB0VEMjU1MTkAAAAg${'x'.repeat(43)}=`; expect(A72.length).toBe(72);
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${OTH}\n`, 'utf16le')]); // PowerShell 5 의 > 가 남기는 꼴(끝 바이트 00)
     for (const [before, nul] of [
-      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n\0\0\0\0'), true], // 멀쩡한 줄 + 끝 NUL(전원 장애 뒤 0 으로 채워진 꼬리)
-      [Buffer.from('junk\0\0\0\0'), true], // 줄바꿈 없이 NUL 꼬리(키가 아닌 줄) — 7.7 까지는 이 줄 다음 줄을 버린다(빈 줄이 그 자리를 채운다)
-      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n# AAAA\n\0x AAAA y\0'), true], // 마지막 줄이 NUL 로 시작한다 — 어느 sshd 도 그 줄을 키로 읽지 않는다(막지 않는다)
+      [Buffer.from(`${OTH}\n\0\0\0\0`), true], // 멀쩡한 줄 + 끝 NUL(전원 장애 뒤 0 으로 채워진 꼬리) — 끝 줄이 NUL 뿐이다
+      [Buffer.from('junk\0\0\0\0'), true], // 줄바꿈 없이 NUL 꼬리(키가 아닌 짧은 글) — 7.7 까지는 이 줄 다음 줄을 버린다(빈 줄이 그 자리를 채운다)
+      [Buffer.from(`${OTH}\n# AAAA\n\0x AAAA y\0`), true], // 마지막 줄이 NUL 로 시작하고 NUL 앞의 글이 짧다 — 어느 sshd 도 그 줄을 키로 읽지 않는다(막지 않는다)
       [Buffer.alloc(400), true], // 전부 NUL
       [utf16, true],
-      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc'), false], // 줄바꿈 없이 끝남
-      [Buffer.from('ssh-ed25519 AAAAexisting someone@pc\n'), false], // 보통의 파일 — 빈 줄을 두지 않는다
+      [Buffer.from(OTH, 'utf16le'), true], // 줄 끝 없는 UTF-16LE — 글자마다 NUL 이라 NUL 앞의 글이 한 바이트씩이다(막지 않는다 — 실제 7.4 · 7.7 · 9.6: 덧붙인 키가 읽힌다)
+      [Buffer.from(OTH), false], // 줄바꿈 없이 끝남
+      [Buffer.from(`${OTH}\n`), false], // 보통의 파일 — 빈 줄을 두지 않는다
       [Buffer.alloc(0), false], // 0바이트 파일 — 앞에 빈 줄을 두지 않는다
       [Buffer.from('x\x01y'), false], // 0x01 은 NUL 이 아니다 — 빈 줄을 두지 않는다
+      // 14번 글의 문턱 — NUL 바로 앞의 ‘NUL 아닌 바이트’ 가 39개면 넣는다(40개면 멈춘다 — 아래). 로그인이 되는 키 줄은 그보다 길다: 잰 것 가운데 가장 짧은 줄이 68바이트(퇴화한 DSA 키 — 7.4 · 반증 2 실측 · 나도 다시 쟀다 · DSA 는 q 가 160비트보다 작으면 OpenSSL 이 서명을 검증하지 않아 64바이트 아래로는 내려가지 않는다[1.0.2k · 3.0.13 실측]) · Ed25519 는 72바이트(아래 멈추는 행)
+      [Buffer.from(`${'k'.repeat(39)}\0junk`), true],
+      [Buffer.from(`${'k'.repeat(39)}\0${'k'.repeat(39)}\0\0${'k'.repeat(60)}`), true], // 39 + NUL 이 두 번 · 끝의 긴 글 뒤에는 NUL 이 없다
+      [Buffer.from(`${'k'.repeat(200)}\n${'k'.repeat(39)}\0`), true], // 앞줄의 글은 세지 않는다(가드는 마지막 줄만 본다)
+      [Buffer.from(`${OTH}\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIcu\0\0\0\0`), true], // 잘린 키 줄(39바이트) + NUL 꼬리 — 실제 세 sshd 로 쟀다(온전한 줄의 키는 그대로 읽힌다)
+      // NUL 뒤에 글만 있는 끝 줄(그 글 뒤에는 NUL 이 없다) — 7.7 까지의 sshd 가 조각 뒤에 남은 그 키를 읽고 있어도 줄을 덧붙인 뒤에 계속 읽는다(실제 7.4 · 7.7 로 쟀다 — 12-28)
+      [Buffer.from(`\0${'/'.repeat(16382)}${OTH}`, 'latin1'), true],
+      [Buffer.from(`\0\0\0\0\0${OTH}`), true],
+      // 줄 끝이 있는 줄의 NUL 은 가드 밖이다(7.7 까지는 그 줄을 이미 읽지 않는다) — 가드는 **마지막 줄만** 본다
+      [Buffer.from(`${OTH}\0junk\n`), true],
+      [Buffer.from(`\0${'/'.repeat(16382)}${OTH}\0junk\n`, 'latin1'), true],
+      [Buffer.from(`\0${'/'.repeat(16382)}${OTH}\0junk\nssh-rsa AAAAother o@o`, 'latin1'), true],
     ]) {
       const x = sandbox({ users: ['ops'] });
       try {
@@ -587,21 +604,84 @@ describe('설치 명령', { timeout: 180_000 }, () => {
         expect(fs.readFileSync(x.keyFile('ops')).equals(after), '두 번째에 늘지 않는다').toBe(true);
       } finally { x.done(); }
     }
-    // 마지막 줄이 ‘키 + NUL’ 이고 줄 끝이 없다 — OpenSSH 7.7 까지는 그 키를 **마지막 줄인 동안만** 읽는다(실제 7.4 로 확인 — 반증 5-4: 예전 판은 뒤에 덧붙여
+    // 줄 끝 없는 마지막 줄에 ‘글 + NUL’ 이 있다 — OpenSSH 7.7 까지는 그 줄을 **마지막 줄인 동안만** 첫 NUL 앞까지 읽는다(실제 7.4 · 7.7 로 확인 — 반증 5-4: 예전 판은 뒤에 덧붙여
     //   남의 키가 7.4 에서 로그인되지 않게 만들고 OK 라고 했다). 덧붙이지 않고 멈춘다 — 파일은 그대로 · 같은 키가 그 줄에 있어도 같다(7.4 가 읽는 줄은 그 줄뿐이다)
+    //   14번 글: 그 줄에서 무엇이 키로 읽히는지는 **흉내 내지 않는다** — ‘NUL 아닌 바이트 40개 이상 + 바로 뒤 NUL’ 이면 멈춘다(11 ~ 13번 글은 ‘공백 + AAAA’ 꼴을 찾다가 회차마다 놓쳤다)
     for (const before of [
-      Buffer.from('ssh-ed25519 AAAAexisting someone@pc\0\0\0\0'),
-      Buffer.from('# c\nssh-rsa AAAAfirst a@b\nfrom="10.0.0.1" ssh-ed25519 AAAAexisting someone@pc\0'),
+      Buffer.from(`${OTH}\0\0\0\0`),
+      Buffer.from(`# c\nssh-rsa AAAAfirst a@b\nfrom="10.0.0.1" ${OTH}\0`),
       Buffer.from(`${LINE}\0\0`),
+      // 문턱: NUL 바로 앞이 40바이트 · 첫 NUL 앞은 39 지만 둘째 NUL 앞이 40(줄 어디서든 본다 — sshd 의 조각이 어디서 시작하는지에 기대지 않는다) · 잘린 키 줄 40바이트 + NUL 꼬리
+      Buffer.from(`${'k'.repeat(40)}\0junk`),
+      Buffer.from(`${'k'.repeat(39)}\0${'k'.repeat(40)}\0`),
+      Buffer.from(`${OTH}\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIcut\0\0\0\0`),
+      // Ed25519 의 가장 짧은 키 줄(72바이트 — 종류 이름을 별칭 ‘ED25519’ 로 적고 블롭 안쪽 종류도 별칭인 꼴: 7.4 는 그 키로 로그인된다 · 7.7 · 9.6 은 거부 — 실측 12-28) + NUL: 문턱보다 길어 멈춘다
+      Buffer.from(`${A72}\0junk`),
+      // NUL 바로 앞 40바이트 안에 인쇄 가능한 ASCII 가 아닌 바이트가 있어도 센다(반증 2 · 14번 글 재확인 확정 B — 가드의 ‘NUL 아닌 바이트’ 를 ‘인쇄 가능한 글자’ 나 ‘제어 글자가 아닌 것’ 으로 좁힌 변이가
+      //   행동 시험을 모두 통과했고, 그 변이를 넣은 글은 아래 앞의 세 꼴에서 덧붙여 남의 키를 7.4 · 7.7 에서 끊었다 — 실측): 키 줄 끝의 CR + NUL 꼬리(CRLF 로 저장된 파일) · 주석의 8비트 글자 · 주석 끝의 탭 · 0x01 이 낀 40바이트
+      Buffer.from(`${OTH}\r\0\0`),
+      Buffer.from(`ssh-ed25519 ${BL} caf\xe9 pc\0`, 'latin1'),
+      Buffer.from(`${OTH}\t\0`),
+      Buffer.from(`${'k'.repeat(20)}\x01${'k'.repeat(19)}\0`),
+      // 조각 읽기(12번 글 — 반증 2 확정 1 · 실제 7.4 로 재현): NUL 로 시작하는 16383바이트 조각 뒤에 남은 것이 ‘키 + NUL’ 이다 — 조각 하나 · 앞에 다른 줄 + 조각 둘 · 남은 것이 꼭 16382바이트
+      Buffer.from(`\0${'/'.repeat(16382)}${OTH}\0junk`, 'latin1'),
+      Buffer.from(`ssh-rsa AAAAfirst a@b\n\0${'/'.repeat(16382)}\0${'x'.repeat(16382)}${OTH}\0\0\0\0`, 'latin1'),
+      Buffer.from(`\0${'/'.repeat(16382)}${OTH}\0${'j'.repeat(16382 - OTH.length - 1)}`, 'latin1'),
+      // 키 글자 사이의 탭 · CR · VT · FF(13번 글 — 반증 2 확정 A · 실제 7.4 로 재현): 7.6 까지의 sshd 는 종류 뒤 공백 다음부터 다음 공백까지를 키로 읽고 그 안의 네 글자를 건너뛴다
+      Buffer.from(`ssh-ed25519 \r${BL} someone@pc\0junk`),
+      Buffer.from(`ssh-ed25519 AA\t${BL.slice(2)} someone@pc\0\0`),
+      Buffer.from(`ssh-ed25519 \x0b${BL} someone@pc\0`),
+      Buffer.from(`from="10.0.0.1" ssh-ed25519 A\x0c${BL.slice(1)} someone@pc\0junk`),
+      // 종류와 키 사이가 탭(14번 글 — 반증 2 · 13번 글 재확인 의심 1 · 7.7p1 을 직접 빌드해 쟀다): 7.7 은 종류와 키를 공백 **이나 탭**에서 끊는다. 13번 글은 탭을 지우고 보아
+      //   ‘ssh-ed25519AAAA…’ 로 읽고 덧붙였고(알림 + OK) 그 남의 키가 7.7 에서 끊겼다 — 탭 하나 · 탭 둘(주석 없음) · 옵션 뒤도 탭 · 조각 뒤에 남은 꼴
+      Buffer.from(`ssh-ed25519\t${BL} someone@pc\0junk`),
+      Buffer.from(`ssh-ed25519\t\t${BL}\0`),
+      Buffer.from(`from="10.0.0.1"\tssh-ed25519\t${BL} someone@pc\0junk`),
+      Buffer.from(`\0${'/'.repeat(16382)}ssh-ed25519\t${BL} someone@pc\0junk`, 'latin1'),
+      // 과한 쪽(잃을 키는 없다 — 손상된 파일이라 사람이 보게 한다): 13번 글이 ‘어느 sshd 도 읽지 않는다’ 고 보아 넣던 꼴(남은 것이 16383바이트 — 7.4 도 너무 긴 줄로 버린다) · 키가 아닌 긴 글 + NUL
+      Buffer.from(`\0${'/'.repeat(16382)}${OTH}\0${'j'.repeat(16383 - OTH.length - 1)}`, 'latin1'),
+      Buffer.from(`\0${'/'.repeat(16381)}\t${OTH}\0${'j'.repeat(16383 - OTH.length - 1)}`, 'latin1'),
+      Buffer.from(`# ${'c'.repeat(60)}\0`),
     ]) {
       const x = sandbox({ users: ['ops'] });
       try {
         fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
         for (let i = 0; i < 2; i++) {
           const r = x.run('ops');
-          expect(r.code, before.toString('latin1')).not.toBe(0); expect(r.lines, before.toString('latin1')).toEqual([lastNul(x.keyFile('ops'))]);
+          const what = JSON.stringify(before.toString('latin1').slice(-80));
+          expect(r.code, what).not.toBe(0); expect(r.lines, what).toEqual([lastNul(x.keyFile('ops'))]);
           expect(fs.readFileSync(x.keyFile('ops')).equals(before), '덧붙이지 않는다').toBe(true);
         }
+      } finally { x.done(); }
+    }
+    // 가드는 **키를 넣을 때만** 돈다(반증 2 · 14번 글 재확인 확정 A — 가드 세 줄을 ‘넣는 갈래’ 앞으로 옮긴 변이가 시험을 모두 통과했다): 이 키가 이미 온전한 줄로 있으면 마지막 줄이 손상돼 있어도
+    //   넣을 것이 없어 멈추지 않는다 — 이미 설치된 서버에서 다시 돌려도 손대지 않을 파일을 고치라고 하지 않는다(파일 그대로 · 같은 줄 → ‘nothing added’ · 주석만 다른 줄 → ‘left as is’)
+    for (const [before, note] of [
+      [Buffer.from(`${LINE}\n${OTH}\0junk`), NOTE],
+      [Buffer.from(`${OTH}\n${LINE} again\n${'k'.repeat(60)}\0`), NOTE_OTHER],
+    ]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, note).toEqual([note, 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops')).equals(before), '그대로 둔다').toBe(true);
+      } finally { x.done(); }
+    }
+    // 멈춤 글의 처방을 따른 뒤(반증 2 · 13번 글 재확인이 짚은 빈 곳 — 실제 세 sshd 로도 쟀다): ㉠ 그 줄을 키 줄만 남겨 다시 쓰고 줄 끝 → 넣는다(NUL 이 없어 알림도 없다)
+    //   ㉡ 그 줄을 지운다 → 넣는다 ㉢ 줄 끝만 더한다(NUL 은 그대로 — 글이 ‘안 된다’ 고 한 길): 이 명령은 막지 못한다(그 줄은 이제 마지막 줄이 아니다) — NUL 알림 + OK.
+    //   ㉢ 뒤에는 7.7 까지의 sshd 가 그 키를 읽지 않는다(실측 — 그래서 글에 적는다). 여기서는 명령이 무엇을 하는지만 고정한다
+    //   ㉣ (15번 글 — 반증 2 · 14번 글 재확인 2-2) 손상된 줄은 두고 그 아래에 키 줄을 다시 적는다 — 글이 ‘안 된다’ 고 한 또 하나의 길: 7.7 까지는 NUL 줄 바로 다음 줄을 버려 그 키를 읽지 않는다(반증 2 실측 —
+    //   9.6 은 읽는다). 이 명령은 역시 막지 못한다 — NUL 알림 + OK
+    for (const [fixed, nul] of [[`ssh-rsa AAAAfirst a@b\n${OTH}\n`, false], ['ssh-rsa AAAAfirst a@b\n', false], [`ssh-rsa AAAAfirst a@b\n${OTH}\0junk\n`, true], [`ssh-rsa AAAAfirst a@b\n${OTH}\0junk\n${OTH}\n`, true]]) {
+      const x = sandbox({ users: ['ops'] });
+      try {
+        fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), `ssh-rsa AAAAfirst a@b\n${OTH}\0junk`);
+        const r0 = x.run('ops'); expect(r0.code, fixed).not.toBe(0); expect(r0.lines, fixed).toEqual([lastNul(x.keyFile('ops'))]);
+        fs.writeFileSync(x.keyFile('ops'), fixed);
+        const r = x.run('ops');
+        expect(r.code, r.out).toBe(0); expect(r.lines, fixed).toEqual([...(nul ? [NOTE_NUL] : []), 'OK: key installed for ops']);
+        expect(fs.readFileSync(x.keyFile('ops'), 'latin1'), fixed).toBe(`${fixed}${nul ? '\n' : ''}${LINE}\n`);
       } finally { x.done(); }
     }
   });
@@ -1194,13 +1274,15 @@ describe('설치 명령', { timeout: 180_000 }, () => {
     const two = (x, u) => `${x.keyFile(u)}2`;
     const piece = (c = '/') => `\0${c.repeat(16382)}`; // NUL 로 시작하는 꽉 찬 조각 하나(16383바이트)
     const hid = `from="10.0.0.1" ${PUB}`;
-    // 멈춘다 — 조각 하나 · 둘 뒤 / 채움이 공백(줄 앞 공백은 sshd 가 건너뛴다) + 탭으로 나뉜 숨은 줄 / 둘째 줄 / 줄 끝이 없는 마지막 줄 / 남은 것이 꼭 16382바이트(조각에 줄 끝까지 들어가는 가장 긴 줄 — 실제 7.4 가 읽는다)
+    // 멈춘다 — 조각 하나 · 둘 뒤 / 채움이 공백(줄 앞 공백은 sshd 가 건너뛴다) + 탭으로 나뉜 숨은 줄(종류 뒤까지 탭인 이 꼴은 실제 7.4 가 읽지 않는다 — 반증 2 실측: 멈추는 것은 과한 쪽이다) /
+    //   옵션 뒤만 탭인 숨은 줄(실제 7.4 가 읽는다 — 반증 2 실측) / 둘째 줄 / 줄 끝이 없는 마지막 줄 / 남은 것이 꼭 16382바이트(조각에 줄 끝까지 들어가는 가장 긴 줄 — 실제 7.4 가 읽는다)
     //   세 읽기 모두에 숨은 줄이 실린다 — ‘CR VT FF 를 뺀 읽기’ 만 잡는 꼴 · ‘7.4 식 읽기’ 만 잡는 꼴
     //   마지막: 조각 경계에서 한 글자 어긋난 줄(‘xfrom=’) — 7.4 는 옵션 불량으로 버리지만 이 명령은 멈춘다(과한 쪽: 옵션 글자로만 된 첫 칸의 뜻은 가리지 않는다 — 8판부터의 규칙)
     for (const [content, shown] of [
       [`${piece()}${hid}\n`, 'from=""'],
       [`${piece()}${piece('x')}${hid}\n`, 'from=""'],
       [`${piece(' ')}   from="10.0.0.1"\t${TYPE}\t${BLOB} c\n`, 'from=""'],
+      [`${piece()}from="10.0.0.1"\t${TYPE} ${BLOB} c\n`, 'from=""'],
       [`ssh-rsa AAAAother o@o\n${piece()}${hid}\n`, 'from=""'],
       [`${piece()}${hid}`, 'from=""'],
       [`${piece()}${hid}${'c'.repeat(16382 - hid.length)}\n`, 'from=""'],
@@ -1284,6 +1366,23 @@ describe('설치 명령', { timeout: 180_000 }, () => {
     } finally { x.done(); }
   });
 
+  it.runIf(posix)('실제 실행 — **남긴 것**(반증 2 · 14번 글 재확인 확정 C — 내가 다시 쟀다): 같은 Ed25519 키를 블롭 안쪽의 종류 이름만 별칭(ED25519)으로 적은 줄도 이 키의 줄로 알아보지 못한다 — 키를 글자로 견준다. 이 시험은 닫지 못한 것을 고정한다(닫으면 기대를 멈춤으로 바꾸고 docs/rules/focusmon.md 의 ‘남긴 것’ 을 고칠 것)', () => {
+    // Ed25519 공개키 글 = string "ssh-ed25519" · string 공개키 32바이트. 안쪽 이름을 "ED25519" 로 적으면 base64 글자가 전부 달라지는데 sshd 는 같은 키로 읽는다
+    //   (실제 sshd 7.4 · 7.7 · 9.6: from="10.9.9.9" 로 걸린 그 줄만 있을 때 거부 → 이 명령이 알림 없이 온전한 줄을 넣는다 → 세 판 모두 로그인 = 주소 제한이 풀린다. RSA 의 ‘RSA’ · ‘rsa-sha2-256’ · ‘rsa-sha2-512’ 도 7.4 · 9.6 이 같은 키로 읽는다 — 반증 2 실측 · 7.7 의 RSA 는 재지 못했다).
+    //   포탈이 스스로 만드는 키(ECDSA P-256)에는 이 길이 없다(ECDSA 의 안쪽 별칭은 7.4 · 9.6 이 거부 — 실측). id_ed25519 · id_rsa 를 복사해 쓰는 포탈만 해당하고, OpenSSH 도구는 그런 줄을 만들지 않는다(손으로 만든 줄 — 다른 도구는 확인하지 못했다)
+    const str = (b) => Buffer.concat([Buffer.from([0, 0, b.length >> 8, b.length & 255]), b]);
+    const blob = (name) => Buffer.concat([str(Buffer.from(name)), str(Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 37 + 11) & 255)))]).toString('base64'); // 되풀이되지 않는 32바이트(되풀이되면 base64 글자도 되풀이돼 두 글이 겹친다)
+    const pub = `ssh-ed25519 ${blob('ssh-ed25519')} dvc-focusmon@node`; const same = blob('ED25519'); // 같은 키 · 다른 글자
+    expect(blob('ssh-ed25519').length).toBe(68); expect(same.length).toBe(64); expect(same.slice(0, 20)).toBe('AAAAB0VEMjU1MTkAAAAg'); expect(same.includes(blob('ssh-ed25519').slice(-24))).toBe(false);
+    const x = sandbox({ users: ['ops'] });
+    try {
+      const before = `from="10.9.9.9" ssh-ed25519 ${same} c\n`;
+      fs.mkdirSync(path.dirname(x.keyFile('ops'))); fs.writeFileSync(x.keyFile('ops'), before);
+      const r = x.run('ops', { pub });
+      expect(r.code, r.out).toBe(0); expect(r.lines).toEqual(['OK: key installed for ops']); expect(fs.readFileSync(x.keyFile('ops'), 'utf8')).toBe(`${before}restrict ${pub}\n`);
+    } finally { x.done(); }
+  });
+
   it.runIf(posix)('실제 실행 — 9판: 만료된 계정 · 사용 기간이 지난(바꿔야 하는) 비밀번호도 OK 앞에 알린다 — 만료된 계정은 어느 sshd 든, 비밀번호 쪽은 UsePAM yes 인 sshd 가 키 로그인도 거부한다(반증 8회차 3-3: 잠금 + 만료 계정은 잠금 알림의 처방만으로 로그인이 되지 않았다 · 실제 sshd 9.6 · 7.4 네 개로 확인) · 있는 계정은 바꾸지 않는다', () => {
     const DAY = 20000; // 가짜 date 가 말하는 오늘(1970-01-01 부터의 날 수) — 진짜 시각에 기대지 않는다
     const today = `if [ "$1" = +%s ]; then echo ${DAY * 86400 + 3600}; else exit 1; fi`;
@@ -1298,7 +1397,7 @@ describe('설치 명령', { timeout: 180_000 }, () => {
       ['*:19000:0:99999:7::1:', 'E'], ['*:19000:0:99999:7::0:', 'E'],
       ['*:19000:0:99999:7::-1:', ''],
       // 앞에 0 이 붙은 수 · 수가 아닌 글 · 너무 긴 수는 견주지 않는다(셸 산술이 8진수로 읽거나 오류로 멈춘다 — OK 를 내지 못하고 끝나면 안 된다).
-      //   이 칸들은 가짜 getent 가 적힌 그대로 찍은 것이다 — 진짜 glibc getent 는 앞의 0 · + 를 고쳐 찍고 글 · 음수가 든 줄은 내지 않는다(반증 9회차 — 실제 서버의 행동이 아니라 ‘죽지 않는다’ 는 방어 시험)
+      //   이 칸들은 가짜 getent 가 적힌 그대로 찍은 것이다 — 진짜 glibc getent 는 앞의 0 · + 를 고쳐 찍고 글 · 음수가 든 줄은 내지 않는다(2.39 기준 — 2.17 은 음수를 빈 칸으로 읽는다: 반증 9회차 재확인 4-3 · 실제 서버의 행동이 아니라 ‘죽지 않는다’ 는 방어 시험)
       ['*:19000:0:99999:7::01:', ''], ['*:19000:0:99999:7::08:', ''], ['*:19000:0:99999:7::12345678:', ''], ['*:19000:0:99999:7::1x:', ''], ['*:19000:0:99999:7:: 1:', ''],
       ['*:0:0:99999:7:::', 'P'], // 다음 로그인에 바꾸기(chage -d 0)
       ['*:19910:0:90:7:::', 'p1'], // 딱 90일째 — 아직 아니다(지난 날 수가 최대보다 **클** 때) · 내일 지난다
@@ -1321,7 +1420,7 @@ describe('설치 명령', { timeout: 180_000 }, () => {
       ['$6$salt$hash:19909:0:90:7:10:19999:x', 'E P'],
       // 비밀번호 칸이 비었거나 한 글자여도 뒤 칸이 밀리지 않는다(해시를 잘라 내는 sed 가 쌍점을 먹지 않는다)
       [':19909:0:90:7:::', 'P'], [':19000:0:99999:7::1:', 'E'], [':19910:0:90:7:::', 'p1'], ['x:19909:0:90:7::1:', 'E P'], ['!:19910:0:90:7:::', 'L p1'],
-      // getent 가 줄을 둘 내면(진짜 glibc getent 는 한 줄만 낸다 — 가정) 칸마다 두 줄이 된다: 수로 받지 않는다(받으면 산술에서 죽어 OK 가 나오지 않는다 · 반증 9회차 확정 2)
+      // getent 가 줄을 둘 내면(진짜 glibc getent 는 한 줄만 낸다 — 2.17 은 실측 · 2.39 는 가정) 칸마다 두 줄이 된다: 수로 받지 않는다(받으면 산술에서 죽어 OK 가 나오지 않는다 · 반증 9회차 확정 2)
       ['*:1:0:5:7:::\nops:*:1:0:5:7:::', ''], ['*:19000:0:99999:7::1:\nops:*:19000:0:99999:7::1:', ''], ['!:0:0:90:7::1:\nops:!:0:0:90:7::1:', 'L'],
     ]) {
       const x = sandbox({ users: ['ops'] });
@@ -1338,12 +1437,16 @@ describe('설치 명령', { timeout: 180_000 }, () => {
     // 오늘을 알 수 없으면(date 가 실패 · 수가 아닌 글 · 빈 글 · 0 으로 시작 · 너무 긴 수) 날짜 판정은 하지 않는다 — 잠금 알림은 그대로 · OK 까지 간다(산술 오류로 죽지 않는다)
     //   date 가 줄을 둘 내도(가정) 수로 받지 않는다 — 받으면 날 수를 셈하다 죽는다(확정 2)
     for (const body of ['exit 1', 'echo %s', 'echo', 'echo 08', 'echo 0', 'echo -5', 'echo 1728003600x', 'echo 9999999999999999999999', 'echo "17 28"', 'printf "5\\n5\\n"', 'printf "1728003600\\n5\\n"']) {
-      const x = sandbox({ users: ['ops'] });
-      try {
-        x.shadow('ops', '!:0:0:90:7::1:'); x.date(body);
-        const r = x.run('ops');
-        expect(r.code, `${body}: ${r.out}`).toBe(0); expect(r.lines, body).toEqual([lockNote('ops'), 'OK: key installed for ops']);
-      } finally { x.done(); }
+      // shadow 줄은 넷(반증 9회차 재확인 4-1 — 바꾼 날 0 인 줄 하나만 쓰던 때는 ‘바꾼 날 0 갈래만 막는’ 변이가 살아남았다):
+      //   바꾼 날이 0 · 빈 칸 · 수인 줄, 만료일이 곧 오는 줄 모두 — 오늘을 모르면 날 수를 말하지 않는다(‘in 90 day(s)’ 같은 틀린 예고를 내지 않는다)
+      for (const [line, notes] of [['!:0:0:90:7::1:', [lockNote('ops')]], ['*::0:90:7:::', []], ['*:5:0:90:7:::', []], ['*:19000:0:99999:7::100:', []]]) {
+        const x = sandbox({ users: ['ops'] });
+        try {
+          x.shadow('ops', line); x.date(body);
+          const r = x.run('ops');
+          expect(r.code, `${body} · ${line}: ${r.out}`).toBe(0); expect(r.lines, `${body} · ${line}`).toEqual([...notes, 'OK: key installed for ops']);
+        } finally { x.done(); }
+      }
     }
     // 진짜 date 로도 — 1970 년에 바꾼 비밀번호 · 1970 년에 만료된 계정(날 수는 실행한 날이라 앞뒤 하루를 받아들인다)
     let x = sandbox({ users: ['ops'] });
@@ -1889,7 +1992,7 @@ describe('설치 명령', { timeout: 180_000 }, () => {
     expect(at('is not: [options] type key comment')).toBeLessThan(at('[ "$T:$B" = "$4" ] || fail')); expect(at('[ "$T:$B" = "$4" ] || fail')).toBeLessThan(at('| known)" ] || {'));
     expect(at('| known)" ] || {')).toBeLessThan(at('command -v awk')); expect(inner).not.toMatch(/% 4/);
     expect(at('command -v awk')).toBeLessThan(at('cd "$H"')); expect(at('cd "$H"')).toBeLessThan(at('chmod 700'));
-    expect(inner).toContain('nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }'); expect(inner.match(/\btr "/g).length).toBe(1); expect(inner.match(/\bnul [<|]|\| nul /g).length).toBe(6); expect(inner.match(/\btr -d "\\0/g).length).toBe(2);
+    expect(inner).toContain('nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }'); expect(inner.match(/\btr "/g).length).toBe(1); expect(inner.match(/\bnul [<|]|\| nul\b/g).length).toBe(6); expect(inner.match(/\btr -d "\\0/g).length).toBe(2);
     // 8판: 줄의 손질(앞 공백 · 주석 줄 · \" 표지 · 값 줄이기)은 norm **하나**다 — 키 줄(C) · 모든 판이 읽는 줄(V) · 일부만 읽는 줄(G)이 같은 함수를 거친다
     //   (7판은 같은 글이 두 곳에 있었고 그 앞의 손질이 달랐다 — 반증 7-1 · 7-2). 키 줄도 파일 줄처럼 nul 을 거친다(진짜 0x01 · 0x02 가 표지로 읽히지 않게)
     expect(inner.split('-e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g"').length).toBe(2);
@@ -1897,8 +2000,21 @@ describe('설치 명령', { timeout: 180_000 }, () => {
     expect(inner.match(/\| norm\b/g).length).toBe(5); expect(inner).toContain('C=$(printf "%s\\n" "$K" | nul | norm)'); expect(inner).toContain('V=$(good | norm | grep -a "^'); expect(inner.match(/rows "\$1" \| norm \|/g).length).toBe(3);
     // 9판(반증 9회차 · 반증 2 확정 1): other 의 세 읽기는 **rows** 를 읽는다 — 파일의 줄(nul 그대로) + 빈 줄 + 7.7 까지의 sshd 가 새 줄로 읽는 ‘남은 것’(NUL 로 시작하는 16383바이트 조각들 뒤 · 조각보다 짧을 때만).
     //   보통 줄은 awk 를 거치지 않는다(nul < "$1" 이 rows 안에만 둘 — 앞의 것이 보통 줄이다)
-    expect(inner).toContain('rows() { nul < "$1"; echo; nul < "$1" | awk -v z="$Z" "{ n = length(\\$0); p = 1; while (p + 16382 <= n && substr(\\$0, p, 1) == z) p += 16383; if (p > 1 && n - p < 16382) print substr(\\$0, p) }"; }');
-    expect(inner.match(/nul < "\$1"/g).length).toBe(2); expect(inner.match(/\bawk -v z=/g).length).toBe(2); // good · rows — awk 를 부르는 곳은 둘뿐이다
+    //   조각 읽기는 **hid 하나**이고 rows 만 부른다(12 · 13번 글에서는 ‘끝 줄 NUL’ 가드도 불렀다 — 14번 글의 가드는 읽기 모형을 쓰지 않는다)
+    expect(inner).toContain('hid() { awk -v z="$Z" "{ n = length(\\$0); p = 1; while (p + 16382 <= n && substr(\\$0, p, 1) == z) p += 16383; if (p > 1 && n - p < 16382) print substr(\\$0, p) }"; }');
+    expect(inner).toContain('rows() { nul < "$1"; echo; nul < "$1" | hid; }');
+    //   14번 글(반증 2 · 13번 글 재확인 — 실제 7.7 로 확정): ‘끝 줄 NUL’ 가드는 sshd 가 무엇을 키로 읽는지 흉내 내지 않는다 — 마지막 줄에 ‘NUL 아닌 바이트 40개 이상 + 바로 뒤 NUL’ 이 있는지만 본다.
+    //   그래서 가드에는 hid · 글자 지우기 · AAAA 가 없다(되살리면 판마다 다른 읽기 규칙에 다시 묶인다 — 12 · 13 · 14번 글이 그 자리에서 한 번씩 놓쳤다)
+    expect(inner).toContain('    [ ! -s "$F" ] || [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || ! tail -n 1 "$F" | nul | grep -aq "[^$Z]\\{40\\}$Z" ||\n');
+    expect(inner).not.toContain(' AAAA[^$Z]*$Z'); expect(inner.match(/\\\{40\\\}/g).length).toBe(1);
+    expect(inner.match(/tr -d "\\011\\013\\014\\015"/g).length).toBe(1); expect(inner).toContain('| tr -d "\\011\\013\\014\\015" | gm; } | grep -av');
+    expect(inner).toContain('Decide by hand: if no key on that line is still wanted, delete the line; if one is, replace the whole line with that key entry alone (its options if it has any, type, key, comment), with no NUL bytes and with a line end. Adding only a line end, or the key again on a new line below, is not enough while the NUL bytes stay. Then run this again"');
+    expect(inner).not.toContain('remove the NUL bytes'); expect(inner).not.toContain('rewrite that line as just'); expect(inner).not.toContain('if not, delete the line');
+    //   가드의 자리(반증 2 · 14번 글 재확인 확정 A): **넣는 갈래 안** — 폴더를 만든 뒤 · 쓰기 바로 앞. 갈래 앞으로 옮기면 이 키가 이미 있는 서버에서 다시 돌릴 때 멈춘다(위 ‘실제 실행’ 의 행이 본다)
+    expect(inner).toContain('- check the owner and mode of $H"\n    # sshd up to 7.7 takes a last line with no line end'); expect(inner).toContain('Then run this again"\n    W=0; Q=0\n');
+    expect(at('  if [ "$A" = 0 ]; then')).toBeLessThan(at('tail -n 1 "$F"')); expect(at('tail -n 1 "$F"')).toBeLessThan(at('W=0; Q=0'));
+    expect(inner.match(/\| hid\b/g).length).toBe(1); expect(inner.match(/tail -n 1 "\$F"/g).length).toBe(1); expect(inner.match(/p \+= 16383/g).length).toBe(1);
+    expect(inner.match(/nul < "\$1"/g).length).toBe(2); expect(inner.match(/\bawk -v z=/g).length).toBe(2); // good · hid — awk 를 부르는 곳은 둘뿐이다
     expect(inner.match(/\bsed /g).length).toBe(4); // norm · opts · 키 줄 읽기 · other 의 ‘첫 칸 뒤를 공백 하나로’ — 손질하는 sed 가 따로 더 있지 않다
     // 옵션 이름은 sshd 가 아는 것만 ‘읽는 줄’ 이다(대소문자 무시 — grep -i 는 옵션 덩이를 보는 둘째 단계에만: 블롭은 대소문자를 가린다)
     //   ‘그대로 둠’ 은 7.4 부터 9.x 까지 모든 sshd 가 읽는 옵션 꼴만 — 새 판에만 있는 옵션 · principals= · 두 번 온 command= / from= 은 판마다 달라 판정하지 않는다(실제 sshd 두 판 대조)

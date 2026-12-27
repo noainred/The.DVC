@@ -365,12 +365,16 @@ export function installKeyLine(pub) {
  *    NUL 로 시작하는 긴 줄에서는 그런 조각들 뒤에 남은 것(조각보다 짧을 때)이 **새 줄**로 읽힌다(실제 7.4: 그 자리의 from= 줄이 주소 제한 줄 그대로 읽혔고, 8판 · 9판 초안이 넣은 온전한 줄로 제한이 풀렸다 ·
  *    9.6 은 읽지 않는다 · 경계 16382 / 16383바이트 · 줄 끝 없는 마지막 줄까지 실측) → `rows`: `other` 의 세 읽기가 파일의 줄에 더해 그 **숨은 줄**도 본다(멈추는 쪽으로만 넓힌다 — authorized_keys2 도 같다).
  *    보통 줄은 awk 를 거치지 않는다: 숨은 줄을 찾는 awk 가 죽어도 못 보는 것은 숨은 줄뿐이다. 줄마다 자리만 옮겨 가며 본다(긴 줄에서도 일은 줄 길이에 비례한다).
+ *    그 조각 읽기는 **`hid` 하나**이고 `rows` 만 부른다. 12 · 13번 글에서는 ‘마지막 줄의 키 + NUL’ 가드도 불렀다(조각 뒤에 남은 ‘남의 키 + NUL’ 을 보려고 — 처음에는 `rows` 에만 넣어 가드가 그 꼴을
+ *    보지 못하고 덧붙였다: 실제 7.4 로 재현). 14번 글의 가드는 읽기 모형을 쓰지 않는다(아래 ⑤). 읽기 모형을 쓰는 곳이 늘면 이 함수를 부른다(따로 흉내 내지 않는다).
  *    ⓓ G 의 멈춤 글을 ‘… not in the plain form … some sshd may read such a line, and then …’ 으로(8-1: 종류 이름을 틀리게 쓴 줄은
  *    어느 판도 읽지 않는데 8판 글은 ‘넘어선다’ 고 단정했다). ⓔ useradd 가 0 이 아닌 값으로 끝나면 계정이 생겨 있어도 멈춘다는 것을 행동 시험으로 고정했다(8-2 — 글 고정 시험만 잡던 변이).
  *    남긴 것: 옵션 이름이 같고 값만 다른 줄 · sshd_config 가 다른 자리의 키 파일을 더 읽는 서버(AuthorizedKeysFile 의 다른 경로 · AuthorizedKeysCommand) · shadow 줄이 없거나 풀 수 없는 **로컬** 계정
  *    (3-4 · 9회차 3-1 — UsePAM yes 인 sshd 두 판이 거부한다[실측]: 알리지 않는다 — LDAP · SSSD 계정도 shadow 줄이 없어 ‘줄 없음’ 만으로는 가를 수 없다) · **RSA 키를 표준과 다른 글자로 다시 적은 줄**
- *    (같은 키 · 다른 base64 — 수 앞에 0 바이트를 하나 더 둔 꼴을 두 판이 모두 그 키로 읽었다[실측 — 반증 2 · 3 · 나]: 글 대조로는 찾지 못해 그 줄의 제한을 보지 못한다 · ECDSA · Ed25519 의 그런 꼴은 두 판이 거부했다 ·
- *    포탈이 스스로 만드는 키는 ECDSA 라 id_rsa 를 복사해 쓰는 포탈만 해당한다 — 시험이 이 ‘닫지 못한 것’ 을 고정한다) · 7.4 보다 옛 sshd 의 줄 읽기(조각 길이가 다를 수 있다 — 재지 않았다).
+ *    (같은 키 · 다른 base64 — 수 앞에 0 바이트를 하나 더 둔 꼴을 두 판이 모두 그 키로 읽었다[실측 — 반증 2 · 3 · 나]: 글 대조로는 찾지 못해 그 줄의 제한을 보지 못한다 · ECDSA · Ed25519 의 그런 꼴[덧붙인 바이트 · 압축 꼴]은 두 판이 거부했다 ·
+ *    **블롭 안쪽의 종류 이름을 표준과 다르게 적은 줄**(같은 키 · 다른 base64 — Ed25519 의 ‘ED25519’ 는 7.4 · 7.7 · 9.6 이, RSA 의 ‘RSA’ · ‘rsa-sha2-256’ · ‘rsa-sha2-512’ 는 7.4 · 9.6 이 그 키로 읽었다[실측 — 반증 2 · 14 · 15번 글 재확인 ·
+ *    ‘ED25519’ · ‘RSA’ 는 나도 쟀다 · 7.7 의 RSA 는 재지 못했다(시험 빌드가 RSA 를 읽지 못한다)]: 역시 글 대조로는 찾지 못한다 · ECDSA 는 두 판이 거부) ·
+ *    포탈이 스스로 만드는 키는 ECDSA 라 id_rsa · id_ed25519 를 복사해 쓰는 포탈만 해당하고, OpenSSH 도구는 그런 줄을 만들지 않는다(손으로 만든 줄 — 다른 도구는 확인하지 못했다) — 시험이 이 ‘닫지 못한 것’ 둘을 고정한다 · 닫으려면 글자가 아니라 키 바이트(지문)로 견줘야 한다) · 7.4 보다 옛 sshd 의 줄 읽기(조각 길이가 다를 수 있다 — 재지 않았다).
  *    그 서버의 ssh-keygen -lf 로 ‘이 키로 읽히는 줄’ 을 세는 설계(반증 3 의 제안 — 위 RSA 줄도 같은 지문을 낸다[실측 · 두 판] · sshd 와 같은 읽기인지는 7줄 × 두 판만 확인됐다)가 다음 후보다.
  *    ① **키 줄부터 읽는다 — 그 계정 쪽에서 아무것도 바꾸기 전에**(계정이 없던 서버라면 root 쪽이 **계정은 이미 만든 뒤**다 — 다시 돌리면 그 계정에 넣는다): 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1 · 줄 앞의 공백 · 탭은 뗀다 — 8판). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
  *       거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7). 줄은 16,383 바이트 미만(그보다 길면 7.4 가 통째로 버린다) · 종류 · 블롭은 정규식에 넣기 전에
@@ -399,7 +403,22 @@ export function installKeyLine(pub) {
  *    ④ **넣어야 하는데 ②가 실패했으면(남의 것) 쓰기 전에 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다. 소유(숫자 uid)를 **그 자리에서** 보고 까닭을 말한다.
  *    ⑤ **쓴다**: 끝 바이트가 줄바꿈이 아니면 줄을 바꾼다 — `tail -c 1 | wc -l` 로 본다(`$(tail -c 1)` 은 NUL 을 버려, NUL 로 끝나는 파일에서 키가 NUL 뒤에 붙었다 · 반증 4-2).
  *       파일에 NUL 이 있으면 **빈 줄 하나 뒤에** 넣는다(7.7 까지 버려지는 ‘다음 줄’ 자리를 빈 줄이 채운다 — 실제 7.4 로 확인).
- *       마지막 줄이 ‘키 + NUL · 줄 끝 없음’ 이면 **덧붙이지 않고 멈춘다** — 7.7 까지는 그런 줄을 마지막 줄인 동안만 읽어, 덧붙이면 그 키(남의 키일 수 있다)가 죽는다(5-4 · 실제 7.4 로 확인).
+ *       줄 끝 없는 마지막 줄에 ‘글 + NUL’ 이 있으면 **덧붙이지 않고 멈춘다** — 7.7 까지의 sshd(`read_keyfile_line` · fgets)는 그런 줄을 **마지막 줄인 동안만** 첫 NUL 앞까지 읽는다(파일 끝이라 받아 준다 ·
+ *       줄 끝이 붙으면 같은 바이트가 ‘너무 긴 줄’ 이 된다): 덧붙이면 그 줄의 키(남의 키일 수 있다)가 죽는다(5-4 · 실제 7.4 · 7.7 로 확인 — 7.8 부터는 getline 이라 해당 없다: 소스로 확인).
+ *       **무엇을 키로 읽는지는 흉내 내지 않는다**(14번 글). 11 ~ 13번 글의 가드는 그 줄에서 ‘공백 + AAAA’ 꼴을 찾았고 회차마다 놓쳤다 — 조각 뒤의 남은 것(12번) · 키 글자 사이의 탭 · CR · VT · FF(13번) ·
+ *       7.7 이 종류와 키를 탭에서도 끊는 것(반증 2 · 13번 글 재확인의 의심 1 — 7.7p1 을 직접 빌드해 쟀다: ‘종류 + 탭 + 키 + NUL’ 네 꼴에서 13번 글이 덧붙였고 그 남의 키가 7.7 에서 끊겼다).
+ *       근거는 줄 읽기 하나다: 키를 잃으려면 sshd 가 받은 조각이 NUL 아닌 바이트로 시작해 키 줄 한 벌을 담고 그 뒤에 NUL 이 와야 한다 → 마지막 줄에 **‘NUL 아닌 바이트 40개 이상 + 바로 뒤 NUL’** 이
+ *       없으면 잃을 키가 없다(로그인이 되는 키 줄은 그보다 길다 — 잰 것 가운데 가장 짧은 줄이 68바이트다[7.4 실측 — 반증 2 · 15번 글 최종 확인 · 나도 다시 쟀다: 별칭 종류 이름 ‘DSA’ + 안쪽 종류도 별칭인 퇴화한 DSA 키의 블롭 64자(RHEL 7 의 7.4 는 DSA 를 기본으로 받는다) ·
+ *       Ed25519 는 별칭 꼴 72 · 표준 꼴 80]. 이 수를 명령 글의 주석에 ‘80’(14번 글) · ‘72’(15번 글)로 적었다가 **두 번 틀렸다** — 16번 글부터 주석에서 수를 뺐다.
+ *       문턱 40 이 그 아래라는 근거는 **종류마다** 따진다: Ed25519 는 공개키가 32바이트로 정해져 있어 줄 72바이트 이상 · DSA 는 q 가 160비트보다 작으면 서명이 검증되지 않아(OpenSSL 1.0.2k[sshd 7.4 가 쓰는 것] 의 DSA_do_verify 를 직접 불러 쟀다 · 3.0.13 도 같다) 줄 64바이트 이상 ·
+ *       RSA 는 PKCS#1 서명이 들어가려면 n 이 46바이트 이상이라 줄 88바이트 이상[계산] · ECDSA 는 점이 65바이트(P-256)부터라 그보다 길다[계산 — 압축 꼴은 두 판이 거부했다: 위]. ‘가장 작은 공개키는 Ed25519 의 32바이트 — 형식과 무관’ 이라던 14번 글 때의 근거는 틀렸다(DSA 의 수는 더 작을 수 있다 — q 검사가 없는 라이브러리로 빌드한 옛 sshd 는 재지 않았다). 조각 크기 · 종류와 키를 끊는 글자 · 키 안에서 건너뛰는 글자와 무관하다 — 그래서 `hid` 도 부르지 않는다).
+ *       넣는 꼴: 끝 줄이 NUL 뿐(전원 장애 뒤의 꼬리) · NUL 뒤에 글만 있고 그 글 뒤에 NUL 이 없다(덧붙여도 계속 읽힌다 — 실제 7.4 · 7.7) · UTF-16(글자마다 NUL) · 40바이트보다 짧은 글 + NUL.
+ *       과하게 멈추는 꼴(잃을 키는 없다): 키가 아닌 40바이트 이상의 글 + NUL · 13번 글이 ‘어느 sshd 도 읽지 않는다’ 고 보아 넣던 꼴(남은 것이 16383바이트인 조각 등). 손상된 파일이라 사람이 보게 한다.
+ *       멈춤 글은 **사람이 정하게** 한다: 그 키가 아직 필요하면 키 줄만 남겨 다시 쓰고(옵션은 그대로 · NUL 없이 · 줄 끝) 아니면 지운다 — 13번 글은 다시 쓰라고만 해서, 새 sshd 에서 죽어 있던 줄을
+ *       살리라는 안내가 됐다(확정 C · 실측). ‘줄 끝만 더하기’ 는 안 된다고 적는다(NUL 이 남아 7.7 까지는 그 키를 읽지 않게 된다 — 반증 2 실측 · 이 명령은 그 뒤의 파일을 막지 못한다: 그 줄은 이미 마지막 줄이 아니다).
+ *       15번 글(반증 2 · 14번 글 재확인 2-1 · 2-2 — 가드는 그대로 · 글만): 두 갈래를 먼저 적고(그 줄의 키가 필요 없으면 지운다 · 필요하면 **그 줄 전체를** 키 줄만으로 바꾼다) 안 되는 길 둘을 맨 뒤에 둔다
+ *       (줄 끝만 더하기 · 그 아래에 키를 다시 적기 — 7.7 까지는 NUL 줄 바로 다음 줄을 버린다: 반증 2 실측). 14번 글의 ‘… is not enough; if not, delete the line’ 은 ‘모자라면 지워라’ 로도 읽혔다.
+ *       가드는 **키를 넣는 갈래 안**에 둔다 — 이 키가 이미 있으면 마지막 줄이 손상돼 있어도 넣을 것이 없어 멈추지 않는다(다시 돌려도 손대지 않을 파일을 고치라고 하지 않는다 · 확정 A: 시험이 그 자리를 고정한다).
  *       알림(붙은 줄 · NUL)은 **쓴 뒤에** 낸다 — 쓰지 못했으면 ‘넣었다’ 고 하지 않는다(5-3).
  *    ⑥ **‘OK’ 는 서버가 받는 꼴인지 확인한 뒤에만 — 서버가 보는 눈으로**(안쪽 · 읽기만): 홈 · .ssh · authorized_keys 가 **그 계정이나 root 소유이고 그룹 · 다른 사용자가 못 쓸 때**
  *       (sshd StrictModes — uid + 권한 글자). `stat -L`(심링크를 따라간다 — 홈이 심링크인 계정을 4판은 FAIL 이라고 했다 · 반증 4-3) · **그 계정 권한으로**(root 가 홈 안을 못 보는
@@ -465,8 +484,9 @@ export function installCommand(pub, user = 'dvcmon') {
     `  # other <file>: its lines that hold this key after other options than the key line has and a type name, in a form some sshd may read - looked for three ways:`,
     `  #   as written (tabs, another type name, NUL bytes ...), without CR VT FF (sshd skips them inside a key), and as sshd 7.4 reads a line (it skips tabs inside a key too)`,
     `  # rows <file>: its lines (after nul), an empty line, then the hidden ones - sshd up to 7.7 reads a line in pieces of 16383 bytes and skips a piece that starts with a NUL byte,`,
-    `  #   so after such pieces at the start of a line it takes what is left (if shorter than a piece) for a line of its own`,
-    `  rows() { nul < "$1"; echo; nul < "$1" | awk -v z="$Z" "{ n = length(\\$0); p = 1; while (p + 16382 <= n && substr(\\$0, p, 1) == z) p += 16383; if (p > 1 && n - p < 16382) print substr(\\$0, p) }"; }`,
+    `  #   so after such pieces at the start of a line it takes what is left (if shorter than a piece) for a line of its own - hid: of the lines on stdin (after nul), what is read that way`,
+    `  hid() { awk -v z="$Z" "{ n = length(\\$0); p = 1; while (p + 16382 <= n && substr(\\$0, p, 1) == z) p += 16383; if (p > 1 && n - p < 16382) print substr(\\$0, p) }"; }`,
+    `  rows() { nul < "$1"; echo; nul < "$1" | hid; }`,
     `  other() { { rows "$1" | norm | gm; rows "$1" | norm | tr -d "\\013\\014\\015" | gm`,
     `    rows "$1" | norm | sed -e "s/^\\([^[:blank:]]*\\)[[:blank:]]\\{1,\\}/\\1 /" | tr -d "\\011\\013\\014\\015" | gm; } | grep -av -e "^$KO[[:blank:]]" -e "^[^[:blank:]]*[[:blank:]]\\{1,\\}AAAA"; }`,
     `  # the key line is the first non-empty line after this block (a paste can add empty lines; blanks at its start are dropped, as sshd does)`,
@@ -514,9 +534,9 @@ export function installCommand(pub, user = 'dvcmon') {
     `      fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"; done`,
     `    [ "$D" = 0 ] || fail "$U could not set the mode of $S or $F - read-only or immutable (lsattr)?"`,
     `    [ -d "$S" ] || mkdir -m 700 "$S" 2>/dev/null || fail "$U could not create $S - check the owner and mode of $H"`,
-    `    # sshd up to 7.7 reads a last line that has NUL bytes and no line end, but only while it is the last line - do not add after it`,
-    `    [ ! -s "$F" ] || [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || ! tail -n 1 "$F" | nul | grep -aq "^[^$Z]* AAAA[^$Z]*$Z" ||`,
-    `      fail "the last line of $F has NUL bytes after a key and no line end - old sshd (up to 7.7) would stop reading that key once a line is added: remove the NUL bytes, then run this again"`,
+    `    # sshd up to 7.7 takes a last line with no line end for a line as far as its first NUL byte, but only while it is the last one: once a line end comes after it, the same bytes make a line that is too long. What it reads as a key there differs by version and is not judged - stop when 40 or more bytes that are not NUL come right before a NUL byte (a key that can log in needs more than that)`,
+    `    [ ! -s "$F" ] || [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || ! tail -n 1 "$F" | nul | grep -aq "[^$Z]\\{40\\}$Z" ||`,
+    `      fail "the last line of $F has NUL bytes after text and no line end - an old sshd (up to 7.7) reads such a line only while it is the last one, so a key on it would stop working once a line is added. Decide by hand: if no key on that line is still wanted, delete the line; if one is, replace the whole line with that key entry alone (its options if it has any, type, key, comment), with no NUL bytes and with a line end. Adding only a line end, or the key again on a new line below, is not enough while the NUL bytes stay. Then run this again"`,
     `    W=0; Q=0`,
     `    if [ -s "$F" ]; then`,
     `      [ "$(tail -c 1 "$F" | wc -l)" -eq 1 ] || echo >> "$F" || W=1`,
