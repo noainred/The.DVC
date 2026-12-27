@@ -19,7 +19,7 @@ import { READY_TIMEOUT_MS } from '../collector.js';
 import { ACCT_RE, selfTimeoutLines } from './bundle.js';
 import { installCredFor, PREP_FEATURE } from './installCred.js';
 import { within, keyStopped, noteAuth } from './install.js';
-import { PUBKEY_RE, ACCT_MARK, PREP_PRIV_MS, PREP_UPLOAD_MS, PREP_CLEANUP_MS, PREP_MARGIN_MS, PREP_PRIV_COMMAND, parsePrivOut, connOf } from './prep.js';
+import { PUBKEY_RE, pubKeyForLine, ACCT_MARK, PREP_PRIV_MS, PREP_UPLOAD_MS, PREP_CLEANUP_MS, PREP_MARGIN_MS, PREP_PRIV_COMMAND, parsePrivOut, connOf } from './prep.js';
 import { SUDOERS_PATH } from './bundle.js';
 import { isDemoTarget } from '../mock.js';
 
@@ -300,7 +300,7 @@ export async function unprepOnce(t, { keys, connect = withSsh, expect = {}, cred
     return res('ok', { step: 4, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', removed: 1, keys: 0, deleted: asked });
   }
   const info = keys?.keyInfo?.() || null;
-  const m = PUBKEY_RE.exec(String(info?.publicKey || '').trim());
+  const m = PUBKEY_RE.exec(pubKeyForLine(info?.publicKey || '')); // v3.122.1 주석에 공백이 있는 복사 키도(블롭만 쓴다 — prep 과 같은 정리)
   if (!info?.usable || !m) return res('no-key');
   const credVcs = expect?.edge ? (typeof expect.edgeVcs === 'function' ? expect.edgeVcs() : []) : (Array.isArray(expect?.corpVcs) ? expect.corpVcs : []);
   const local = expect?.edge && typeof expect.edgeLocal === 'function' ? expect.edgeLocal() : null;

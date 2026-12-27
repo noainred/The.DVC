@@ -11,7 +11,7 @@ import { postJson, downloadFile, canCsv, CSV_DENIED_NOTE } from '../../api.js';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
-  DASH, CSV_ACTION_TEXT, csvChangeText, csvGroupNote, groupLabel, decodeCsvBytes, WAKE_TEXT, wakeFallbackText, upgradeText, diagItems, installGroups, installCommand, INSTALL_NOTE,
+  DASH, CSV_ACTION_TEXT, csvChangeText, csvGroupNote, groupLabel, decodeCsvBytes, WAKE_TEXT, wakeFallbackText, upgradeText, diagItems, installGroups, installCommand, INSTALL_NOTE, INSTALL_NO_KEY_NOTE,
   nodeText, agoShort, KEY_FILE_NOTE, csvHeaderNotes,
 } from './focusMonText.js';
 import { copyText as copyToClipboard } from '../../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
@@ -190,7 +190,9 @@ export function InstallCard({ node, main, setMsg, defaultUser }) {
   if (!node?.key?.publicKey) return null;
   const groups = installGroups(main.targets, node.agent);
   const list = groups.length ? groups : [{ user: defaultUser || 'dvcmon', hosts: [] }];
-  const copy = async (t, what) => setMsg((await copyText(t)) ? { tone: 'ok', text: `${what}을(를) 복사했습니다.` } : { tone: 'bad', text: '복사하지 못했습니다 — 글을 직접 선택해 복사하세요.' });
+  const copy = async (t, what) => setMsg((await copyText(t)) ? { tone: 'ok', text: `${what}을 복사했습니다.` } : { tone: 'bad', text: '복사하지 못했습니다 — 글을 직접 선택해 복사하세요.' });
+  // 키가 명령에 넣을 수 있는 꼴이 아니면(installKeyLine null) 빈 상자 · 빈 복사 대신 까닭을 보인다(v3.122.1 — 명령은 검사를 지난 키 줄로만 만든다)
+  if (!installCommand(node.key.publicKey, 'dvcmon')) return <div className="fm-card"><h3 className="fm-h3">대상 서버에 넣는 방법 — {nodeText(node.agent)} 키</h3><span className="fm-dim">{INSTALL_NO_KEY_NOTE}</span></div>;
   return (
     <div className="fm-card">
       <h3 className="fm-h3">대상 서버에 넣는 방법 — {nodeText(node.agent)} 키</h3>

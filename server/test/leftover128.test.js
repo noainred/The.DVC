@@ -151,7 +151,7 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
       ['cvp/flow/worker.js', 'DATE_NOW - _unsupportedAt < UNSUPPORTED_HOLD_MS'], ['cvp/l3/push.js', 'DATE_NOW - _unsupportedAt < UNSUPPORTED_HOLD_MS'],
       ['cvp/flow/worker.js', 'now - _lastStatusAt >= STATUS_EVERY_MS'], ['cvp/flow/worker.js', 'now - _lastStatusAt >= (s.enabled ? STATUS_EVERY_MS : 60 * 60_000)']]
       .map(([f, e]) => [f, e, NET]),
-    ...[['bmusage/perfAlerts.js', 'now >= p.retryAt'], ['isidu/mailRules.js', 'now - t >= FAIL_ALERT_MIN_MS'], ['focusmon/runner.js', '(lastRetry.get(id) || 0) + RETRY_MIN_MS > now']]
+    ...[['bmusage/perfAlerts.js', 'now >= p.retryAt'], ['isidu/mailRules.js', 'now - t >= FAIL_ALERT_MIN_MS']]
       .map(([f, e]) => [f, e, '알림 · 발송 · 사람 동작 간격(읽기 재시도 아님)']),
     ...[['auth/ad.js', 'DATE_NOW - _plainWarnAt > 3_600_000'], ['bmstor/poller.js', 'DATE_NOW - _ioLogAt > 10 * 60_000', 2], ['collector/denyLog.js', 'now - (_denyLogAt.get(key) || 0) < DENY_LOG_WINDOW_MS'],
       ['diskbad/edge.js', 'DATE_NOW - _missingWarnAt > 3_600_000'], ['partfault/poller.js', 'now - _overflowWarnAt > 60_000'], ['proxy/deploy.js', 'now - (_refusalWarnAt.get(key) ?? -Infinity) < REFUSAL_WARN_MS'],
@@ -172,6 +172,7 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
     ['util/walCheckpointer.js', 'now - _errSince > _stallMs', 'WAL 정체 감시(진단 — 읽기 재시도 아님)'],
     ['mock/demo/storage.js', 'now - t < spec.fail * HOUR', '데모 데이터 생성'],
     ['invarchive/service.js', 'now - downAt >= FAIL_CONFIRM_MS', '장애 직전 확정 대기(끊김이 이어진 시간 — 읽기 재시도 아님 · 미래 끊김 시각은 저장 때 지금으로 바로잡는다 · 반증 3회차 N2)'],
+    ['focusmon/store.js', 'now - x.at >= EDGE_RETRY_TTL_MS', '사람이 누른 ‘다시 연결’ 요청을 엣지에 실을 시한(5분 — 읽기 재시도 아님) — 역행은 같은 함수(edgeRetryExpired)의 앞 줄이 그 시각으로 당겨 다시 센다(더 묵지도 버리지도 않는다 · focusMonLogin31221 이 두 갈래 모두 고정)'],
     ['ossec/acctGate.js', 'now - rec.at >= SOFT_RETRY_AFTER_MS', '게스트 계정 soft 기록의 자동 한 번 다시(계정 잠금 쪽 · 읽기 재시도 아님) — 시계가 뒤로 가면 다시 시도하지 않는다(멈춘 채 · 수동 회복 그대로 · 10회차 결정 11 · ossecDbg10R 이 고정)'],
   ];
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));

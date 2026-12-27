@@ -12,16 +12,25 @@
  *    ep(v3.57.0) = 중앙이 준 기계 열쇠 — 그 수집기가 연 기계의 값에 붙는다(엣지 중앙이 예전 서버 값을 거른다). 접속처가 같고 열쇠만 바뀌면 다시 열지 않고 바꿔 붙인다.
  *  · v2.983: 원하는 대상의 procEvery(프로세스 표본 주기 — 설정)가 바뀌면 명령만 바꾼다(주기와 같은 길). 수집 부하 창은 sink.load 로.
  */
-import { createCollector, testTarget, focusAuthGuard, authIdOf } from './collector.js';
+import { createCollector, testTarget, focusAuthGuard, authIdOf, authDevOf } from './collector.js';
 import { normInterval, normProcEvery } from './script.js';
 import { demoSample, demoProcs, demoHello, demoLoad, isDemoTarget, demoKmsg } from './mock.js';
 import { TOPO_EVERY_S } from './script.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 
 /** 비었거나 0 이하 · 숫자가 아니면 상한 없음. */
 export const maxStreamsOf = (raw) => { const v = Math.floor(Number(raw)); return v >= 1 ? v : Infinity; };
 export const MAX_STREAMS = maxStreamsOf(process.env.FOCUSMON_MAX_STREAMS || 0);
 export const START_BURST = 40;
 export const RETRY_MIN_MS = 60_000;
+/**
+ * ‘다시 연결’ 을 문(RETRY_MIN_MS) 안에 또 요청했을 때의 답(v3.122.1) — 러너 · 엣지 대상의 중앙 라우트 문이 같은 글을 쓴다.
+ * waitMs = 문이 열릴 때까지 남은 시간(엣지 워커는 이 값으로 **미뤘다가** 한다 — 예전에는 반환값을 버려 두 번째 요청이 소리 없이 사라졌다).
+ */
+export function retryTooSoon(waitMs) {
+  const w = Math.max(0, Math.min(RETRY_MIN_MS, Math.round(Number(waitMs) || 0)));
+  return { ok: false, code: 'too-soon', waitMs: w, reason: `같은 대상은 ${RETRY_MIN_MS / 1000}초에 한 번만 다시 연결합니다(약 ${Math.max(1, Math.ceil(w / 1000))}초 뒤에 다시 누르세요).` };
+}
 
 const sameEndpoint = (a, b) => a.host === b.host && Number(a.port) === Number(b.port) && a.username === b.username;
 
@@ -131,7 +140,9 @@ export function createRunner({ keys, sink, connect } = {}) {
       const x = live.get(String(id));
       const now = Date.now();
       // 60초 검사가 **먼저** — 예전 라우트는 정지를 먼저 지우고 429 를 돌려줘, '다시 연결 → 시험' 을 번갈아 누르면 로그인 시도가 무제한이었다(반증 6번).
-      if ((lastRetry.get(id) || 0) + RETRY_MIN_MS > now) return { ok: false, code: 'too-soon', reason: '같은 대상은 60초에 한 번만 다시 연결합니다.' };
+      // 문 안인가는 **양쪽 비교**(공용 inRetryWindow) — 한쪽 비교는 벽시계가 뒤로 간 만큼(NTP 보정 등) ‘다시 연결’ 을 거절했다(화면에는 ‘약 60초 뒤’ 라고만 보인다)
+      const last = lastRetry.get(id);
+      if (last != null && inRetryWindow(now, last + RETRY_MIN_MS, RETRY_MIN_MS)) return retryTooSoon(last + RETRY_MIN_MS - now);
       lastRetry.set(id, now);
       if (!x) {
         if (target) { focusAuthGuard.clearAuthStop(authIdOf(target), { verified: false }); return { ok: true, running: false }; } // 수집 중이 아니면 정지만 푼다(다음 시험 · 시작이 한 번 시도)
@@ -139,6 +150,21 @@ export function createRunner({ keys, sink, connect } = {}) {
       }
       x.col.retry();
       return { ok: true, running: true };
+    },
+    /**
+     * 미뤄 둔 ‘다시 연결’ 이 지금도 할 일이 있는가(v3.122.1 반증 F3 — 문을 보지도 쓰지도 않는다).
+     *  · 수집기가 멈췄거나 물러나 있으면(거부로 멈춤 · 닿지 않음 · 오류 …) 있다.
+     *  · 수집기가 **정상 · 접속 중이면 풀 정지가 있을 때만** 있다 — 정지가 없으면 멀쩡한 세션을 끊고 다시 로그인하지 않는다. 수집 중이 아닌 대상도 같다(풀 정지가 있을 때만).
+     * 상태만으로 답하지 않는다(반증 2회차 C1 — 실제 sshd 로 재현): 조정(reconcile)이 방금 만든 수집기는 첫 접속을 하기 전까지 ‘접속 중’ 이고, 풀 정지가 남아 있으면
+     * 그 첫 접속은 시도 없이 ‘거부로 멈춤’ 이 된다. 엣지 워커는 한 동기화 안에서 조정 다음에 이것을 묻는다 — 예전 판은 ‘접속 중 = 할 일 없음’ 이라며 미뤄 둔 요청을
+     * 기록 없이 버렸다(정지는 그대로 · 화면은 ‘다시 연결을 누르세요’). 정상인 수집기도 같은 판정이다 — 세션이 이어지는 동안 연결 시험이 거부돼 정지가 생겼으면
+     * (그사이 서버에서 키를 뺀 경우) 사람이 누른 ‘다시 연결’ 은 문에 걸리지 않았을 때와 똑같이 그 정지를 풀고 한 번 다시 붙는다.
+     */
+    retryNeeded(id, target = null) {
+      const x = live.get(String(id));
+      if (x) { const s = x.col.status()?.state; if (s !== 'ok' && s !== 'connecting') return true; }
+      if (!target) return false;
+      try { return !!focusAuthGuard.peekAuthStop(authDevOf(target, keys.keyInfo()?.fingerprint)); } catch { return true; }
     },
     async test(t) {
       if (t.demo || isDemoTarget(t.id)) return { ok: true, kind: 'ok', hello: demoHello(t.id), ms: 12 };
