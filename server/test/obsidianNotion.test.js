@@ -13,9 +13,10 @@ import { fakeNotion } from './_fakeNotion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'); const DB = '0'.repeat(32); const KEY = `ntn_${'k'.repeat(40)}`;
 const put = (d, rel, s) => { fs.mkdirSync(path.dirname(path.join(d, rel)), { recursive: true }); fs.writeFileSync(path.join(d, rel), s); };
+const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notion-')); t.after(() => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }); return d; };
 /** 볼트 하나와 가짜 노션 하나. note(rel, 글) 은 도구가 만든 노트로 장부에 올린다. */
 async function world(t, notes, o) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notion-')); const s = await fakeNotion(o); t.after(() => { s.close(); fs.rmSync(d, { recursive: true, force: true }); });
+  const d = tmp(t); const s = await fakeNotion(o); t.after(() => s.close());
   const w = { d, s, book: {}, files: {} };
   w.note = (rel, body) => { if (body === null) { fs.rmSync(path.join(d, rel)); delete w.files[rel]; } else { put(d, rel, body); w.files[rel] = 'x'; } put(d, '.the-dvc-notes.json', JSON.stringify({ files: w.files })); };
   for (const [k, v] of Object.entries(notes)) w.note(k, v);
@@ -186,7 +187,7 @@ test('올리기 — 한 번에 많이 없어지면 지우지 않는다 · 노션
 });
 
 test('첨부 — 시안 HTML 은 파일 하나로 열리게 옆 파일을 넣고, 노션이 모르는 종류는 .txt 로', (t) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notion-')); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const d = tmp(t);
   put(d, 'x/a.dc.html', '<script src="./support.js"></script><link rel="stylesheet" href="./k.css"><script src="./none.js"></script><script src="./../../etc.js"></script>'); put(d, 'x/support.js', 'const a = "</script>$&";'); put(d, 'x/k.css', 'b{}'); put(d, 'x/gen.py', 'x');
   assert.equal(attachment(d, 'x/a.dc.html').body.toString(), '<script>const a = "<\\/script>$&";</script><style>b{}</style><script src="./none.js"></script><script src="./../../etc.js"></script>');
   assert.deepEqual([attachment(d, 'x/gen.py').name, attachment(d, 'x/gen.py').type, attachment(d, 'x/k.css').name], ['gen.py.txt', 'text/plain', 'k.css.txt']);
@@ -199,7 +200,7 @@ test('견주기 — 노션에 있는 글이 모자라면 알린다', async (t) =
 
 test('칸 · 볼트 읽기', (t) => {
   assert.equal(columns('13 PR 기록/2026-01/PR 7 이름.md', { 번호: '7', 연날: '2026-01-01 10:00', 반영한날: '2026-01-03 09:00' }).날짜.date.start, '2026-01-03'); assert.deepEqual(columns('시작.md', { 버전: '1.0.0' }).번호, { rich_text: [] });
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notion-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); assert.throws(() => readVault(d), /장부 없음/);
+  const d = tmp(t); assert.throws(() => readVault(d), /장부 없음/);
 });
 
 test('실행 — 키가 없거나 맞지 않으면 끝 코드 2, 키는 기록에도 장부에도 남지 않는다', async (t) => {
@@ -214,7 +215,7 @@ test('실행 — 키가 없거나 맞지 않으면 끝 코드 2, 키는 기록�
 });
 
 test('매일 도는 run.sh — 이 Node 에서 노션에 닿고, 키는 표준 입력으로만 가고, 겹치면 뒤의 것이 물러난다', { skip: process.platform === 'win32' }, async (t) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notion-')); const s = await fakeNotion(); t.after(() => { s.close(); fs.rmSync(d, { recursive: true, force: true }); }); const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe' });
+  const d = tmp(t); const s = await fakeNotion(); t.after(() => s.close()); const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe' });
   const src = path.join(d, 'src'); fs.mkdirSync(src); git('-C', src, 'init', '-q', '-b', 'main'); put(src, 'a', '1'); git('-C', src, 'add', '.'); git('-C', src, 'commit', '-qm', 'x'); const base = path.join(d, '작업 폴더'); fs.mkdirSync(path.join(base, 'data'), { recursive: true }); git('clone', '-q', src, path.join(base, 'repo'));
   const bin = path.join(d, 'bin'); const sh = (n, body) => { put(bin, n, `#!/bin/bash\n${body}\n`); fs.chmodSync(path.join(bin, n), 0o755); }; sh('osascript', `echo "$2" >> "${d}/told"`); sh('caffeinate', 'shift; exec "$@"'); sh('security', `[ "$1" = find-generic-password ] && echo ${KEY}`);
   put(base, 'run.sh', fs.readFileSync(path.join(ROOT, 'scripts/obsidian/run.sh'), 'utf8').replace('export PATH="', `export PATH="${bin}:`)); put(base, 'tools/scripts/obsidian/limit.mjs', fs.readFileSync(path.join(ROOT, 'scripts/obsidian/limit.mjs')));
