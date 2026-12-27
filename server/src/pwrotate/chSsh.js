@@ -19,12 +19,13 @@ function holdSsh(creds, _withSsh = withSsh) {
   });
 }
 
-export function createSshChannel({ _withSsh = withSsh } = {}) {
-  const open = async (t, account, password, { signal } = {}) => {
+export function createSshChannel({ _withSsh = withSsh, tells = _withSsh === withSsh } = {}) {
+  const open = async (t, account, password, { signal, onPw = null } = {}) => {
     if (!ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
-    let held;
-    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true }, _withSsh); }
-    catch (e) { return { login: classifyLoginError(e, sshErrorKinds) }; }
+    let held; let sent = false; const note = onPw ? () => { sent = true; onPw(); } : null;
+    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true, onPasswordSent: note }, _withSsh); }
+    // 확인(onPw 를 준 부름)에서는 비밀번호를 보내기 전의 거부를 거부로 읽지 않는다 — 비밀번호 로그인을 받지 않는 서버(열쇠만)가 맞는 값을 '확인 필요' 로 만들었다. 점검 · 변경의 판정은 그대로다.
+    catch (e) { const login = classifyLoginError(e, sshErrorKinds); return { login: login === 'reject' && tells && note && !sent ? 'nopw' : login }; }
     const { sh } = held;
     return {
       login: 'ok',
@@ -42,7 +43,7 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
     };
   };
   return {
-    kind: 'ssh', errorKinds: sshErrorKinds, open,
+    kind: 'ssh', tellsPw: tells, errorKinds: sshErrorKinds, open,
     /** 새 접속으로 확인. 거부는 '값이 틀림' 일 수도 '그 계정의 SSH 로그인이 막힘' 일 수도 있어 모름으로 돌려준다(검증 대기 — H5). */
     async validate(t, account, password, o) {
       const r = await open(t, account, password, o);

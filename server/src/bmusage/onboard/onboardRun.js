@@ -235,6 +235,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       if (h && !h.ok) return fail('hold', h.reason, h.code);
       const r = D.ED.applyEdgeChanges({ upserts: edgeUpserts, removes: edgeRemoves }, { by, now });
       if (!r.ok) { h?.undo(); return fail('edge', r.reason); }
+      h?.done(D.IDR);
       applied.edge = edgeUpserts.length;
       if (h?.added) applied.held = h.added;
     }

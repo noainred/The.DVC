@@ -107,7 +107,7 @@ test('A1 — 시한으로 "결과 모름" 이 된 계정이 목록에 남는다:
   t = row(op.id, 'x:aa0'); assert.equal(t.state, 'check'); assert.deepEqual(names(t.accounts), ['root', 'admin']);
   assert.deepEqual(JSON.parse(t.accounts).find((a) => a.account === 'admin'), { account: 'admin', state: 'check', reason: 'verify-reject' }, '검증 결과도 계정 목록에 합친다');
   await R.resolveUnchanged(op.id, 'x:aa0');
-  assert.deepEqual(await R.retryTargets(op.id, ['x:aa0']), { reset: 1 });
+  assert.deepEqual(await R.retryTargets(op.id, ['x:aa0']), { reset: 1, held: 0 });
   const p = await R.makePlan(op.id, {}, { by: 'alice' });
   assert.equal(p.skipped, 0, '예전에는 줄어든 목록([root])만 보고 "전부 검증됨" 으로 건너뜀이 됐다'); assert.equal(p.values, 1); assert.equal(p.servers, 1);
   t = row(op.id, 'x:aa0'); assert.equal(t.state, 'pending');

@@ -22,7 +22,7 @@ import { testOme } from './ome.js';
 import { expandIpList } from './iprange.js';
 import { bumpFleetRev } from '../insights/fleetRev.js';
 import { removeInventory, markInventoryStale } from './invCache.js';
-import { idracTagNow } from './deviceTag.js';
+import { idracTagNow, noteTagWritten, forgetTagNotes } from './deviceTag.js';
 import { deviceTagOf } from '../bmusage/commonTag.js';
 import { removeSensorDetail } from './sensorDetailCache.js';
 import { clearSensorSeries } from './sensorStore.js';
@@ -30,13 +30,17 @@ import { parseCsvRows } from '../util/csv.js';
 import { planRestore } from '../bmusage/onboard/restorePlan.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
-import { canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
+import { canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, spotOf, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
+const _onGone = [];
+/** 등록이 지워진 뒤 부른다(`fn(지운 id[])`) — 등록부가 모르는 쪽의 기록(온보딩 공통 계정의 사본 기록 — onboard/refs.js)을 치우는 자리. 던져도 지우기는 끝난 것이다. */
+export function onServersGone(fn) { _onGone.push(fn); }
 function dropDerivedCaches(ids) {
+  if (ids.length) for (const fn of _onGone) { try { fn(ids); } catch (e) { console.warn(`[idrac] 지운 서버의 기록을 치우지 못했습니다(${e?.code || e?.name || 'Error'})`); } }
   for (const id of ids) {
-    try { removeInventory(id); } catch { /* best effort */ }
+    try { removeInventory(id); forgetTagNotes(id); } catch { /* best effort */ }
     try { removeSensorDetail(id); } catch { /* best effort */ }
     try { clearSensorSeries(id); } catch { /* best effort */ }
   }
@@ -46,15 +50,20 @@ function dropDerivedCaches(ids) {
  * 등록이 바뀌어 저장해 둔 인벤토리가 **앞 장비의 것일 수 있을 때** 버리거나 다시 읽게 한다(74회차 R74S-3 — '지금 어느 장비인가' 는 인벤토리의 태그가 먼저다 · deviceTag.js).
  *  · 접속처가 바뀜 · 인벤토리와 다른 태그로 다시 등록함(스캔은 방금 장비에게 물은 것이라 등록값이 그대로여도) → 버린다. 다음 수집이 새로 읽는다.
  *  · 비밀번호만 바뀜 → 장비를 바꾸고 새 비밀번호를 넣은 것일 수 있다: 다음 수집에서 바로 다시 읽는다(30분을 기다리지 않는다). 포탈이 스스로 바꾼 비밀번호(sameDevice)는 아니다.
- *  · 버린 뒤에도 다시 읽기 표지를 세운다 — 앞 접속처를 읽던 중이던 수집이 늦게 끝나 앞 장비의 것을 도로 넣어도 다음 주기가 새로 읽는다.
+ *  · 버린 것은 다음 주기가 새로 읽는다(인벤토리가 없으면 읽을 차례다 · 앞 접속처를 읽던 중이던 수집은 늦게 끝나도 받지 않는다 — invCache.js) — 다시 읽기 표지는 버리지 않은 것에만 세운다.
+ *  · 태그가 새로 적힌 때를 남긴다(77회차 R77S-6 — 엣지가 맡은 서버는 이 포탈에 버릴 인벤토리가 없다. 그 뒤에 읽은 것이 없으면 엣지의 옛 태그가 '지금 것' 이 되지 않게 · deviceTag.js decideDevice).
  */
 function staleInventory(prev, next, { scanned = false, sameDevice = false } = {}) {
-  if (!prev || !next || next.type === 'ome') return;
-  const tag = deviceTagOf(next.serviceTag); const read = idracTagNow({ id: next.id });
+  if (!next || next.type === 'ome') return;
+  const tag = deviceTagOf(next.serviceTag); const fresh = scanned ? !!tag : tag !== deviceTagOf(prev?.serviceTag);   // 비운 것도 새로 적은 것이다 — 그 앞에 들은 말(said)을 잇지 않는다
+  const note = () => noteTagWritten(next.id, { read: scanned });
+  if (!prev) { note(); return; }
+  const read = idracTagNow({ id: next.id });
   const other = !!tag && !!read && tag !== read && (scanned || tag !== deviceTagOf(prev.serviceTag));
   const moved = accessMoved({ host: savedCarryKey(prev.host) }, { host: next.host }, ['host']);
-  if (moved || other) removeInventory(next.id);
-  if (moved || other || (!sameDevice && prev.password !== next.password)) markInventoryStale(next.id);
+  if (moved || other) { removeInventory(next.id); forgetTagNotes(next.id); }
+  if (fresh || moved) note();
+  if (!moved && !other && !sameDevice && prev.password !== next.password) markInventoryStale(next.id);
 }
 
 const FILE = path.join(config.configDir, 'idrac.json');
@@ -319,6 +328,7 @@ export function addServer(body) {
   if (list.some((s) => s.id === entry.id)) return { ok: false, reason: `이미 존재하는 id: ${entry.id}` };
   list.push(entry);
   saveRegistry(list);
+  staleInventory(null, entry);
   return { ok: true, server: redact(entry) };
 }
 
@@ -356,11 +366,14 @@ export function removeServersBatch(ids = []) {
 export function restoreServersRaw(entries = []) {
   const list = loadRegistry();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'iDRAC 등록부를 읽지 못해 되살리지 않았습니다.' };
-  const p = planRestore(list, entries, { addrOf: restoreAddr });
+  const p = planRestore(list, entries, { addrOf: restoreAddr, isScan: untouchedScan });
   if (p.add.length) saveRegistry([...list, ...p.add]);
   return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, renamed: p.renamed, twins: p.twins };
 }
 
+const lc = (v) => String(v ?? '').trim().toLowerCase();
+/** 스캔(· 주소 일괄 등록)이 만든 뒤 사람이 손대지 않은 등록인가(77회차) — 법인이 없고, 번호는 주소 · 이름은 주소나 장비가 말한 것이다. */
+const untouchedScan = (s) => { const at = hostAddrOf(s.host); const id = String(s.id); return !!at && (id === at || id.startsWith(`${at}-`)) && !lc(s.vcenterId) && !s.credCopy && [id, at, s.serviceTag, ...(s.hostNames || [])].some((n) => lc(n) === lc(s.name)); };
 const restoreAddr = (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase();
 /**
  * 보관한 항목을 지금 되살리면 id 가 바뀌는 것의 (앞) id 들 — 그 id 의 등록 항목은 보관한 서버가 아니라 **다른 서버**다(같은 서버를 다시 등록한 것이면 들지 않는다 — 되살리기와 같은 판정).
@@ -369,7 +382,7 @@ const restoreAddr = (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX
 export function idsOfOtherServer(held = []) {
   const ids = new Set(_loadFrozen().map((s) => String(s.id)));
   if (!held.some((e) => ids.has(String(e.id)))) return new Set();
-  return new Set(planRestore(_loadFrozen(), held, { addrOf: restoreAddr }).renamed.map(([from]) => from));
+  return new Set(planRestore(_loadFrozen(), held, { addrOf: restoreAddr, isScan: untouchedScan }).renamed.map(([from]) => from));
 }
 
 /** 표지 고치기 하나(순수) — 항목 → 새 항목(바뀔 것이 없으면 같은 객체). 등록부와 이동 보관(moveHold.js)이 같은 규칙을 쓴다. */
@@ -499,8 +512,9 @@ export function bulkAddByIps(body) {
 
   const prefix = String(body.namePrefix || '').trim();
   const vcenterId = String(body.vcenterId || '').trim();
+  const slot = body.mode === 'replace' ? (ip) => ({ id: ip }) : slotter();
   const servers = ips.map((ip) => ({
-    id: ip,
+    id: slot(ip).id,
     name: prefix ? `${prefix}${ip}` : ip,
     host: ip,
     username,
@@ -511,6 +525,39 @@ export function bulkAddByIps(body) {
   }));
   const result = importServers(servers, body.mode === 'replace' ? 'replace' : 'merge');
   return { ...result, expanded: ips.length, ipErrors: errors, truncated };
+}
+
+/**
+ * 스캔 · 주소 일괄 등록이 쓸 등록 번호(77회차). 번호는 주소지만 **번호가 같다고 그 자리의 서버는 아니다** — 사람이 등록의 주소를 고치면(서버를 옮겼다) 번호는 옛 주소로 남는다. 예전에는 옛 주소에 들어온 새 장비를 찾은 스캔이
+ *   그 등록을 덮어, 옮긴 서버의 이름 · 법인 · 비밀번호가 사라졌다. 접속처(포트까지)가 다르면 다음 번호(`주소-2`)를 쓴다.
+ *   follow(사람이 누르지 않은 스캔) = 이 접속처로 옮겨 온 스캔 등록이 있으면 그 등록이다(하나 더 만들지 않는다).
+ * @returns {(ip:string) => {id:string, was:(object|null)}} was = 그 번호의 지금 등록
+ */
+const ADDR_ID = /^\d{1,3}(?:\.\d{1,3}){3}(?:-\d{1,4})?$/;
+function slotter({ follow = false } = {}) {
+  const byId = new Map(); const at = new Map();
+  for (const s of _loadFrozen()) { const id = String(s.id); if (!ADDR_ID.test(id)) continue; byId.set(id, s); if (follow && !at.has(spotOf(s.host))) at.set(spotOf(s.host), s); }
+  return (ip) => {
+    const spot = spotOf(ip); let n = 1; const idOf = () => (n === 1 ? ip : `${ip}-${n}`);
+    while (byId.has(idOf()) && spotOf(byId.get(idOf()).host) !== spot) n += 1;
+    const was = byId.get(idOf()) || at.get(spot) || null;
+    return { id: was ? String(was.id) : idOf(), was };
+  };
+}
+/**
+ * 사람이 누르지 않은 스캔은 그 등록에 사람이 적은 것(이름 · 법인 · 사용 여부 · 공통 계정 · 호스트 이름)을 되돌리지 않는다(77회차 — 예전에는 CSV 로 붙인 이름 · 법인 · 계정이 다음 주기 스캔에서 사라졌다). 비밀번호는 같은 계정이면
+ *   스캔이 방금 로그인한 값이 맞다. 태그가 다르면 다른 장비가 들어온 것이라 새로 적는다. 이름이 주소 · 태그이거나 법인을 정하지 않은 등록의 장비 호스트명이면 스캔이 적은 이름이다.
+ */
+function keepTyped(raw, was) {
+  const a = deviceTagOf(was.serviceTag); const b = deviceTagOf(raw.serviceTag); if (a && b && a !== b) return raw;
+  const had = new Set((was.hostNames || []).map(lc)); const name = lc(was.name);
+  const made = [raw.id, raw.host, was.serviceTag].some((v) => lc(v) === name) || (had.has(name) && !lc(was.vcenterId));
+  return {
+    ...raw, name: made ? raw.name : was.name, enabled: was.enabled !== false,
+    vcenterId: raw.vcenterId || was.vcenterId, datacenterId: raw.datacenterId || was.datacenterId, serviceTag: raw.serviceTag || was.serviceTag,
+    hostNames: raw.hostNames.every((n) => had.has(lc(n))) ? was.hostNames : raw.hostNames,
+    ...(was.credCopy && was.username !== raw.username ? { username: was.username, password: was.password } : {}),
+  };
 }
 
 /**
@@ -546,8 +593,10 @@ export function registerScanned(found, username, password, mode = 'merge', vcent
   const vc = String(vcenterId || '').trim();
   const dc = String(datacenterId || '').trim();
   const rid = cleanScanRangeId(scanRangeId);
-  const servers = usable.map((f) => ({
-    id: f.ip,
+  const slot = slotter({ follow: auto });
+  const servers = usable.map((f) => {
+    const { id, was } = slot(f.ip); const raw = {
+    id,
     // 표시 이름은 hostname으로 통일한다: iDRAC이 보고한 HostName이 있으면 그걸 쓰고,
     // 없으면 IP(주소)로 대체한다. 서비스태그는 이름으로 쓰지 않는다(서비스태그 열에만 표시).
     // 과거엔 hostName 없으면 serviceTag를 이름으로 써서 '어떤 건 이름=태그'로 뒤섞였다.
@@ -563,7 +612,9 @@ export function registerScanned(found, username, password, mode = 'merge', vcent
     // v2.742(감사 DEV-01): 어느 스캔 엔트리가 등록했는지 — 교체(replace-datacenter)가 그 엔트리의 등록만 지우게 한다.
     ...(rid ? { scanRangeId: rid } : {}),
     enabled: true,
-  }));
+    };
+    return auto && was ? keepTyped(raw, was) : raw;
+  });
   // v2.742(감사 DEV-01): 스캔 등록의 replace-datacenter 는 **언제나** 범위를 준다 — 엔트리 id·대역을 모르는 호출(구버전 중앙의 잡 등)이면
   //   범위가 비어 아무것도 지우지 않는다(= 병합). 법인 전체 교체로 떨어지지 않게 한다.
   const r = importServers(servers, mode, { scanned: true, ...(mode === 'replace-datacenter' ? { replaceScope: makeScanReplaceScope({ scanRangeId: rid, ranges: scanRanges }) } : {}) });

@@ -27,6 +27,7 @@ import { centralStatusOnlySupport, sendStatusOnly, FLEET_STATUS_ONLY_MIN_CENTRAL
 import { createChangeLogger } from '../util/logThrottle.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(회귀 검토 GD-R1)
 import { getInventory } from '../idrac/invCache.js';
+import { idracClaim, packClaim } from '../idrac/deviceTag.js';   // 77회차 — 이 등록이 지금 어느 장비인가(중앙 sanitizeDev 와 짝)
 import { hwSummaryOf, mgmtHostOf } from '../idrac/hwSummary.js'; // v3.3.0 물리서버 폴더 하드웨어 요약 · iDRAC 주소(중앙 central/fleet.js 정제와 짝)
 import { fwPushOf } from '../bmcheck/fw.js';       // v3.45 물리서버 점검 — 펌웨어 구성요소(중앙 central/fleet.js sanitizeFwPush 와 짝)
 import { biosPushOf } from '../bmcheck/bios.js';   // v3.45 물리서버 점검 — BIOS 설정(중앙 sanitizeBiosPush 와 짝)
@@ -247,16 +248,17 @@ export async function pushFleetNow() {
     // v3.45(물리서버 점검 — 펌웨어 기준선 · BIOS 설정 편차를 엣지 서버에도): 대조할 펌웨어 구성요소(종류 · 정규화한 이름 · 버전 — 서버당 최대 40) ·
     //   BIOS 설정(idrac/biosKeys.js 목록만). 인벤토리가 없거나 목록이 비면 **키를 만들지 않는다**(중앙은 '보내지 않음' 으로 따로 센다 — 못 읽은 것을 '없음' 으로 올리지 않는다).
     //   장비 주소 · 계정 · MAC 은 싣지 않는다(이름 끝의 MAC/WWN 은 fwLabelOf 가 뗀다).
+    const devOf = (b, i) => { const r = b.source === 'idrac' && regById ? regById.get(String(b.serverId || '')) : null; return r ? packClaim(idracClaim(r, () => i)) : null; };   // 어느 장비인가(77회차 — idrac/deviceTag.js)
     const fwOf = (i) => { try { return i ? fwPushOf(i) : undefined; } catch { return undefined; } };
     const biosOf = (i) => { try { return i ? biosPushOf(i) : undefined; } catch { return undefined; } };
     const ledOf = (i) => { try { return i ? ledOfInv(i) : ''; } catch { return ''; } };   // 못 읽음('')은 키를 만들지 않는다
     let baremetal = (inv.bareMetal || []).map((b) => {
       const bi = invOfBm(b);
-      const hw = hwOf(bi); const mgmtHost = mgmtOf(b); const fw = fwOf(bi); const bios = biosOf(bi); const led = ledOf(bi);
+      const hw = hwOf(bi); const mgmtHost = mgmtOf(b); const fw = fwOf(bi); const bios = biosOf(bi); const led = ledOf(bi); const dev = devOf(b, bi);
       return {
         fleetId: b.fleetId, name: b.name, model: b.model, serviceTag: b.serviceTag,
         vcenterId: b.vcenterId, source: b.source, scanRangeId: scanIdOf(b), untaggedId: fleetUntaggedId(b),
-        ...(hw ? { hw } : {}), ...(mgmtHost ? { mgmtHost } : {}), ...(fw ? { fw } : {}), ...(bios ? { bios } : {}), ...(led ? { led } : {}),
+        ...(dev ? { dev } : {}), ...(hw ? { hw } : {}), ...(mgmtHost ? { mgmtHost } : {}), ...(fw ? { fw } : {}), ...(bios ? { bios } : {}), ...(led ? { led } : {}),
       };
     });
     let partialInfo = null;

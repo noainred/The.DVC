@@ -15,32 +15,60 @@
  *    변경을 보내기 **전**이면 '닿지 못함 · 시한'(미변경), 보낸 **뒤**면 '변경 보냄 · 결과 모름'(sentAccounts) 으로 끝낸다. 시한 뒤에는 검증 · 되돌리기를 새로 시작하지 않는다.
  *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
  */
-import { classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
+import { LOGIN, classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
 
 const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
 const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', error: 'network' };
 const RANK = ['reverted', 'check', 'sent', 'verify-pending', 'failed', 'changed'];
 const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
 
+/** 이 장비(번호)에 넣어도 되는 조합 — 다른 번호에서 확인한 값은 뺀다(번호를 모르면 전부 · 어디서 확인했는지 모르는 값은 남긴다). */
+export const triesFor = (tries, dev) => (dev ? (tries || []).filter((x) => !x.u || x.u === dev) : tries || []);
 /**
- * @param {object} ch 통로 — { open(t, account, password, {signal}) → {login, session?}, validate(t, account, password, {signal}) → login|'unknown' }
+ * 비밀번호를 넣기 전에 **장비에게** 어느 장비인지 묻는다(랙 77회차 — iDRAC 만 · 통로에 `ask` 가 있을 때). 예전에는 등록부 · 수집 기록으로 추정했다: 기록은 늘 늦고(수집 주기 · 엣지가 올리는 주기 · 두 번 등록한 서버),
+ *   장비를 바꾼 뒤 누가 먼저 읽었는가에 따라 앞 장비의 비밀번호가 새 장비로 갔다. 장비의 답이 있으면 **그 답만** 본다. 물은 결과는 셋이다:
+ *  · 들었다 — 회차가 아는 번호(t.dev)와 다르면 그 서버에는 아무것도 넣지 않는다(skip 'device'). 회차가 번호를 모르면, 다른 장비에서 확인한 값(tries[].u)만 뺀다 — 뺐다고 알린다(aside: 말없이 빼면 ‘후보 불일치’ 의 까닭을 알 수 없다).
+ *  · 말하지 않는다(태그를 알려 주지 않는 장비 · 이 통로를 모르는 요청) — 기록으로 판정한다: 의심(t.hold — 'device' · 'split' · 'edge-unread' · 전에는 말하던 자리면 'silent')이 있으면 그 까닭으로 멈추고, 없으면 그대로 한다(회차가 번호를 모르고 지금 기록이 말하는 번호가 있으면 — t.recDev — 그것과 다른 장비에서 확인한 값은 뺀다).
+ *  · 못 들었다(닿지 못함 · 시한 · 잠금 · 5xx · 끊긴 답) — 말하지 않는 것이 아니다. 비밀번호를 넣지 않고 닿지 못함으로 끝낸다.
+ * 한 대상에서 한 번만 묻는다 — 바꾼 뒤의 확인에서 다시 묻지 않는다(보낸 뒤에 '보내지 않음' 이 되는 길을 만들지 않는다).
+ * @returns {Promise<{skip:string}|{miss:'unreachable'|'timeout'|'lockout'}|{tries:object[], aside:boolean}>}
+ */
+async function askDevice(ch, t, hooks) {
+  const tries = t.tries || []; let r = null;
+  if (typeof ch?.ask === 'function' && typeof t.dev === 'string') { try { r = await ch.ask(t, { signal: hooks.signal }); } catch { r = { miss: 'unreachable' }; } }
+  if (r?.miss) return { miss: r.miss };
+  if (r) hooks.onDevice?.(r.tag);
+  if (!r?.tag && t.hold) return { skip: t.hold };
+  if (r?.tag && t.dev && t.dev !== r.tag) return { skip: 'device' };
+  const left = triesFor(tries, r?.tag || t.recDev);
+  return { tries: left, aside: left.length < tries.length };
+}
+
+/**
+ * @param {object} ch 통로 — { ask?(t, {signal}) → {tag:string}|{miss:string}, open(t, account, password, {signal}) → {login, session?}, validate(t, account, password, {signal}) → login|'unknown' }
  * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}],
- *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
+ *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert}, dev?:string, hold?:string, recDev?:string }  recDev = 회차가 번호를 모를 때 지금 기록이 말하는 번호
  * @param {'precheck'|'change'} mode
- * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal}} [hooks]
+ * @param {{onSent?:(account:string)=>Promise<boolean|void>|boolean|void, signal?:AbortSignal}} [hooks] onSent 가 false 면 그 계정을 보내지 않는다
  */
 export async function runTarget(ch, t, mode, hooks = {}) {
   const t0 = Date.now();
   const attempts = Array.isArray(hooks.attempts) ? hooks.attempts : [];   // 부르는 쪽이 배열을 주면 시한으로 끊겨도 그때까지의 시도가 남는다(시도 예산)
-  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra });
+  let aside = false; const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...(aside ? { aside } : {}), ...extra });   // aside = 다른 장비에서 확인한 값을 뺐다
   const signal = hooks.signal;
   const gone = () => signal?.aborted === true;
   // 시한에 걸려 '판정 못 함' 으로 끝난 걸음 — 보내기 전이다(미변경). '내부 오류 · 제외' 로 적지 않는다.
   const cut = (extra = {}) => out('unreachable', 'timeout', extra);
 
   // 1) 기존 값 찾기
-  let session = null; let login = null; let rejects = 0; let last = t.tries?.length ? '' : 'no-candidate';
-  for (const tr of t.tries || []) {
+  let session = null; let login = null; let rejects = 0;
+  const who = await askDevice(ch, t, hooks);
+  if (who.skip) return { key: t.key, skip: who.skip, attempts, ms: Date.now() - t0 };
+  if (who.miss && t.tries?.length) return gone() ? cut({ survey: { login: 'timeout' } }) : out('unreachable', STOP_REASON[who.miss], { survey: { login: who.miss } });   // 넣을 후보가 없으면 묻지 못했어도 까닭은 '후보 없음' 이다
+  const tries = who.tries || []; aside = who.aside === true;
+  if (aside && !tries.length && mode !== 'precheck') return { key: t.key, skip: 'device', attempts, ms: Date.now() - t0 };   // 점검이 들어간 값이 다른 장비의 것이었다 — 바꾸지 않는다(점검이면 아래로 가 '후보 없음' 이다)
+  let last = tries.length ? '' : 'no-candidate';
+  for (const tr of tries) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
     let r;
     try { r = await ch.open(t, tr.account, tr.value, { signal }); }
@@ -50,7 +78,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
     if (STOP.has(r.login)) return out('unreachable', STOP_REASON[r.login] || 'network', { survey: { login: r.login } });
   }
-  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
+  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (tries.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
 
   try {
     if (gone()) return cut({ survey: { login: 'timeout' } });
@@ -127,7 +155,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       const newValue = t.plan[a];
       const oldValue = session.viaManager ? null : self ? loginPw : (a === 'root' && rootPw ? rootPw : null);
       const oldFp = self ? login.fp : (a === 'root' && rootFp ? rootFp : null);
-      await hooks.onSent?.(a);
+      if (await hooks.onSent?.(a) === false) { results.push({ account: a, state: 'failed', reason: 'plan-missing', oldFp }); break; }   // 원장에 ‘보냄’ 을 남기지 못했다(그 예정 값이 이 회차의 것이 아니다) — 남지 않을 값은 넣지 않는다
       let ch1;
       try { ch1 = await session.change({ escalation: survey.escalation, loginPw, rootPw, account: a, newValue, oldValue, self, winMode: t.opts?.winMode || 'change', signal }); }
       // 보내기 전에 실패한 것이 분명하면(값 형식 · 게스트에 파일을 올리지 못함 · 프로그램을 시작하지 못함) '결과 모름' 이 아니다 —
@@ -199,7 +227,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
 
 /**
  * 검증만 한다(재개 · 변경 뒤 재검증) — 새 값으로 한 번씩 로그인해 본다. 바꾸지 않는다.
- * @param {object} t { key, verify:[{account, value, direct:boolean}], via?:{account, value}|null, viaRejected?:boolean }
+ * @param {object} t { key, verify:[{account, value, direct:boolean}], via?:{account, value}|null, viaRejected?:boolean, thenDirect?:boolean }
  */
 export async function verifyTarget(ch, t, hooks = {}) {
   const t0 = Date.now();
@@ -209,30 +237,55 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const openIsAuth = ch?.openIsAuth !== false;
   const viaBlocked = t.viaRejected === true;   // 경유 값이 이 서버에서 이미 거부됐다(부르는 쪽 판정) — 경유가 필요한 계정에는 인증을 보내지 않는다
   let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다
-  let viaProbe;     // 경유 세션의 점검 결과(셸 종류 · 승격) — nologin 계정을 만났을 때 한 번만 읽는다
+  /* 비밀번호가 **실제로 나갔는가**(77회차 R77S-5 · 7 — 재현: 받고 끊는 iDRAC 은 '닿지 못함' 이라 틀린 값을 하루 25번 보냈고, 꺼진 SSH 서버는 '값이 전달됐을 수 있음' 이라 세 번 만에 확인을 그만뒀다).
+   *   통로가 알 수 있으면(`tellsPw`) 답을 받지 못한 결과를 그것으로 가른다: 나갔으면 'timeout'(값이 갔는데 답이 없다 — 몇 번만 다시 본다) · 안 나갔으면 'unreachable'(보낸 것이 없다 — 다시 봐도 된다).
+   *   분명한 답(맞음 · 거부 · 잠금 · 장비 확인)과 나간 뒤의 '판정 못 함' 은 그대로 둔다. 계정마다 새로 센다 — 그 계정을 확인하려고 거친 경유 로그인도 든다. */
+  const tells = ch?.tellsPw === true; let went = false; let viaWent = false;
+  const onPw = (yes = true) => { went = yes !== false; };
+  let viaProbe;     // 경유 세션의 점검 결과(로컬 계정인가 · 승격) — su 가 판정하지 못했을 때 한 번만 읽는다
   const viaSession = async () => {
-    if (via) return via;
-    const r = t.via ? await ch.open(t, t.via.account, t.via.value, { signal }) : { login: 'error' };
+    if (via) { if (via.login !== 'ok') went = viaWent; return via; }
+    const r = t.via ? await ch.open(t, t.via.account, t.via.value, { signal, onPw }) : { login: 'error' };
+    if (r.login === 'reject') went = true;   // 거부는 받은 것이다
+    viaWent = went; if (r.login === 'ok') went = false;
     via = r; return r;
   };
+  /** 경유 계정이 이 서버에 들어가지 못했다(거부 · 비밀번호 로그인을 받지 않음 · 끊음) — 닫은 회차의 검증(t.thenDirect)은 같은 자리에서 그 계정으로 직접 확인한다: 닫은 회차에는 다른 후보를 넣을 길이 없고, 그 계정은 열린 회차가 확인하던 길로
+   *  영영 볼 수 없다(커밋 전 점검 — 앞 판은 한 번에 ‘변경됨’ 이었는데 ‘검증 대기’ 가 되풀이됐다). 서버 단위의 까닭(닿지 못함 · 시한 · 인증서 · 잠금)은 직접 해도 같다 — 넣지 않는다. */
+  const direct = (v) => ch.validate(t, v.account, v.value, { signal, onPw, direct: true });
+  const viaMiss = async (why, v) => {
+    if (t.thenDirect === true && (why === 'reject' || why === 'nopw' || why === 'error') && !gone()) { went = false; return direct(v); }
+    return why === 'reject' ? 'error' : why;   // 경유 계정이 안 맞는 것은 이 계정의 거부가 아니다
+  };
+  /** 경유 계정으로는 들어갔는데 그 안의 확인(su 등 — look)이 판정하지 못했다(su 를 막아 둔 서버 · 터미널을 요구하는 su). 닫은 회차는 여기서도 직접 확인해 본다 — 맞음(과 잠금)만 받고, 나머지는 안에서 본 결과를 그대로 둔다
+   *  (커밋 전 점검: 로그인 값을 남겨 두자, 앞 판이 직접 확인해 한 번에 끝내던 서버가 단추를 몇 번 눌러도 ‘판정하지 못했습니다’ 였다). */
+  const inside = async (look, v) => {
+    let login; try { login = await look(); } catch (e) { if (t.thenDirect !== true) throw e; login = classifyLoginError(e, ch.errorKinds || {}); }
+    if (t.thenDirect !== true || login === 'ok' || login === 'reject' || login === 'lockout' || gone()) return login;
+    const r = await direct(v).catch(() => ''); went = true;   // 값은 이미 그 안에서 넣었다
+    return r === 'ok' || r === 'lockout' ? r : login;
+  };
   /**
-   * 로그인할 수 없는 계정(nologin 셸)의 값 확인 — su 가 판정하지 못했을 때만. 경유 세션이 root 가 될 수 있으면 shadow 해시와 대조한다(linux.verifyHash).
+   * su 가 판정하지 못한 로컬 계정의 값 확인 — 경유 세션이 root 가 될 수 있으면 shadow 해시와 대조한다(linux.verifyHash). 로그인할 수 없는 계정(nologin 셸)은 su 로 영영 알 수 없고,
+   * su 를 막아 둔 서버(pam_wheel · 터미널을 요구하는 su)도 그렇다(77회차 — 몇 번을 눌러도 ‘검증 대기’ 였다). 디렉터리 계정은 shadow 에 없다.
    * 경유 계정의 값(t.via.value)은 방금 그 계정으로 로그인한 값이라 sudo 에 넣어도 거부가 나올 값이 아니다. su(root 비밀번호) 승격은 여기서 쓸 수 없다(값이 없다).
    */
-  const nologinCheck = async (s, v) => {
+  const hashCheck = async (s, v) => {
     if (typeof s.session.verifyHash !== 'function' || typeof s.session.probe !== 'function') return null;
-    if (viaProbe === undefined) viaProbe = await s.session.probe([t.via.account, v.account]).catch(() => null);
-    if (!viaProbe || viaProbe.shells?.[v.account] !== 'nologin' || gone()) return null;
+    if (viaProbe === undefined) viaProbe = await s.session.probe([...new Set([t.via.account, ...t.verify.map((x) => x.account)])]).catch(() => null);
+    if ((viaProbe?.shells?.[v.account] !== 'nologin' && viaProbe?.accounts?.[v.account] !== 'local') || gone()) return null;
     let esc = viaProbe.escalation === 'root' || viaProbe.escalation === 'sudo-nopasswd' ? viaProbe.escalation : null;
     if (!esc && await s.session.trySudo(t.via.value).catch(() => 'error') === 'ok') esc = 'sudo';
     if (!esc || gone()) return null;
-    const h = await s.session.verifyHash({ escalation: esc, loginPw: t.via.value, account: v.account, value: v.value }).catch(() => 'unknown');
-    return h === 'ok' || h === 'reject' ? h : null;
+    return s.session.verifyHash({ escalation: esc, loginPw: t.via.value, account: v.account, value: v.value }).catch(() => null);
   };
+  const who = await askDevice(ch, t, hooks);
+  if (who.skip) return { key: t.key, skip: who.skip, ms: Date.now() - t0 };
   try {
     for (const v of t.verify || []) {
+      if (who.miss) { const login = who.miss === 'lockout' ? 'lockout' : 'unreachable'; accounts.push({ account: v.account, login, state: verifyState(login) }); break; }   // 비밀번호를 보내지 않았다
       if (gone()) break;                                 // 시한 — 남은 계정은 넣지 않는다(아래에서 '검증 대기')
-      let login;
+      let login; went = false;
       // 경유 값이 이미 거부된 서버 — 경유해야 확인되는 계정은 그대로 '검증 대기' 다(같은 거부를 되풀이하지 않고, 경유 없이 그 계정으로 직접 로그인해 보지도 않는다)
       if (!v.direct && viaBlocked) { accounts.push({ account: v.account, login: 'error', state: verifyState('error') }); continue; }
       try {
@@ -242,33 +295,38 @@ export async function verifyTarget(ch, t, hooks = {}) {
           login = (await viaSession()).login;
         } else if (!v.direct && t.via && ch.validateNeedsLogin === true) {
           // 로그인 계정이 아닌 계정을 그 계정으로 직접 로그인해 확인하면, 원격 로그인 권한이 없는 로컬 계정은 영원히 '검증 대기' 다(WinRM) —
-          //   로그인 계정으로 먼저 열고 그 안에서 확인한다(통로의 validate 가 열린 로그인을 쓴다). 경유 계정이 안 열리면 직접 로그인으로 내려가지 않는다.
+          //   로그인 계정으로 먼저 열고 그 안에서 확인한다(통로의 validate 가 열린 로그인을 쓴다). 경유 계정이 안 열리면 직접 로그인으로 내려가지 않는다(닫은 회차만 — viaMiss).
           const s = await viaSession();
-          if (s.login !== 'ok') login = s.login === 'reject' ? 'error' : s.login;
-          else login = await ch.validate(t, v.account, v.value, { signal });
+          if (s.login !== 'ok') login = await viaMiss(s.login, v);
+          else login = await inside(() => ch.validate(t, v.account, v.value, { signal, onPw }), v);
         } else if (v.direct || t.family !== 'linux' || !t.via) {
           // 통로 '열기' 가 그 계정의 인증이 아닌 통로(관리자를 거치는 ESXi — `openIsAuth: false`)는 열기 성공을 로그인 확인으로 쓰지 않는다(v3.116 점검 C1 — 재현:
           //   vCenter 에 '호스트 연결됨' 만 묻고 '변경됨' 을 확정했다). 그 계정으로 직접 로그인하는 길(validate)만 쓰고, 못 하면 '검증 대기' 로 남는다.
-          const r = v.direct && openIsAuth ? await ch.open(t, v.account, v.value, { signal }) : { login: await ch.validate(t, v.account, v.value, { signal }) };
+          const r = v.direct && openIsAuth ? await ch.open(t, v.account, v.value, { signal, onPw }) : { login: await ch.validate(t, v.account, v.value, { signal, onPw }) };
           if (r.session) await r.session.close?.();
           login = r.login;
         } else {
           const s = await viaSession();
-          if (s.login !== 'ok') login = s.login === 'reject' ? 'error' : s.login;        // 경유 계정이 안 맞는 것은 이 계정의 거부가 아니다
+          if (s.login !== 'ok') login = await viaMiss(s.login, v);
           else {
-            login = t.via.account === 'root' ? await s.session.trySuDropped(v.account, v.value) : await s.session.trySu(v.account, v.value);
-            if (login !== 'ok' && login !== 'reject' && !gone()) login = await nologinCheck(s, v) || login;
+            went = true;   // su 에 값을 넣는다
+            login = await inside(async () => { const r = t.via.account === 'root' ? await s.session.trySuDropped(v.account, v.value) : await s.session.trySu(v.account, v.value); return r !== 'ok' && r !== 'reject' && !gone() ? await hashCheck(s, v) || r : r; }, v);
           }
         }
       } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
       if (gone() && login !== 'ok') login = 'timeout';   // 시한에 끊긴 확인은 판정이 아니다
-      if (login === 'unknown' || !['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error'].includes(login)) login = 'error';
+      if (!LOGIN.includes(login)) login = 'error';
+      const stop = STOP.has(login) && login !== 'error';   // 닿지 못하면 나머지 계정도 넣지 않는다 — 아래의 이름 바꿈 **전** 의 결과로 정한다(77회차: 앞 계정이 비밀번호 로그인을 받지 않으면 뒤 계정을 보지 않았다)
+      if (tells && (login === 'timeout' || login === 'unreachable')) login = went ? 'timeout' : 'unreachable';
+      else if (tells && login === 'error' && !went) login = 'unreachable';
       accounts.push({ account: v.account, login, state: verifyState(login) });
-      if (STOP.has(login) && login !== 'error') break;   // 닿지 못하면 나머지 계정도 넣지 않는다
+      if (stop) break;
     }
   } finally { try { await via?.session?.close?.(); } catch { /* 이미 닫힘 */ } }
+  // 차례가 오지 않은 계정(시한 · 앞 계정에서 멈춤) — 보낸 것이 없다(77회차 R77S-8 — 예전에는 결과에 아예 없어 '값이 전달됐을 수 있음' 으로 셌다)
+  for (const v of (t.verify || []).slice(accounts.length)) accounts.push({ account: v.account, login: 'unreachable', state: verifyState('unreachable') });
   const states = accounts.map((a) => a.state);
-  const state = states.includes('check') ? 'check' : states.includes('verify-pending') || accounts.length < (t.verify || []).length ? 'verify-pending' : 'changed';
+  const state = states.includes('check') ? 'check' : states.includes('verify-pending') ? 'verify-pending' : 'changed';
   // 경유 열기의 인증 결과(맞음 · 거부만 — 값 없음): 부르는 쪽이 시도 기록에 남긴다(v3.118 2차 S4 — 예전에는 경유의 거부가 어디에도 남지 않아 같은 거부를 되풀이했다)
   const viaOut = t.via && via && (via.login === 'ok' || via.login === 'reject') ? { via: { account: t.via.account, login: via.login } } : {};
   return { key: t.key, state, accounts, ...viaOut, ms: Date.now() - t0 };

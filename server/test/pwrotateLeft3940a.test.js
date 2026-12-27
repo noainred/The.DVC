@@ -506,7 +506,7 @@ test("7 사람이 '미변경' 으로 정리해 버린 예정 값은 이력에 �
   const hist = await Lg.ledgerHistory('x:dp0', 'root');
   const viewed = hist.filter((h) => h.event === 'viewed-dropped');
   assert.equal(viewed.length, 2); assert.equal(viewed[0].by, 'alice'); assert.equal(viewed[0].hasValue, false);
-  assert.deepEqual([...Lg.DROPPED_EVENTS].sort(), ['closed', 'manual-unchanged', 'reverted', 'unchanged']);
+  assert.deepEqual([...Lg.DROPPED_EVENTS].sort(), ['closed', 'manual-unchanged', 'plan-replaced', 'reverted', 'unchanged']);
   assert.equal(/export async function reveal(All|Many|Batch)/.test(src('ledger.js')), false, '여러 건을 한 번에 여는 함수는 없다');
   await R.closeOp(op.id, { cancel: true });
 });

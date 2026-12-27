@@ -47,7 +47,7 @@ export function isPlaceholderTag(tag) {
  *   짧은 값(세 글자 이하)은 글자와 숫자가 함께 있을 때만 태그로 본다 — ‘N/A’ · ‘-’ · ‘0’ 은 태그가 아니다.
  */
 export const deviceTagOf = (v) => {
-  const x = String(v ?? '').slice(0, 256).trim().toLowerCase();
+  const x = nfkc(String(v ?? '').slice(0, 256)).trim().toLowerCase();   // 전각 · 0폭 문자가 섞인 태그도 같은 장비다(77회차 — CSV 에 붙여 넣은 태그가 장비가 답한 것과 다르다고 했다)
   return (alnumOf(x).length < 4 ? /[a-z]/.test(x) && /[0-9]/.test(x) && !KNOWN.has(x) : !isPlaceholderTag(x)) ? x : '';
 };
 

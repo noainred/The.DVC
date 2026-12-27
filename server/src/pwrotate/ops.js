@@ -4,7 +4,7 @@
  *
  * 되돌리면 안 되는 규칙(설계 §4-1)
  *  · 회차는 만들 때 설정을 **사본으로 고정**한다(cfg.settings) — 진행 중인 회차의 2인 승인 · 시도 상한을 설정 변경으로 바꿀 수 없다.
- *  · 기존 후보 값은 `op_cands` 에 **항상 봉인**해 둔다(전역 저장 정책과 무관 — vault.sealAlways). 회차를 닫으면 지운다.
+ *  · 기존 후보 값은 `op_cands` 에 **항상 봉인**해 둔다(전역 저장 정책과 무관 — vault.sealAlways). 회차를 닫으면 지운다(결과를 모르는 서버에 들어갈 때 쓴 값만 그 서버가 정리될 때까지 남긴다 — `dropCands`).
  *  · 회차 비밀 문구 · 씨앗 · 단일 비밀번호는 저장하지 않는다(같은 값을 다시 넣었는지 대조할 지문만 — 풀 수 없다).
  *  · 넣을 조합은 **시도 예산** 안에서만 고른다. 한 번 거부된 (계정, 값)은 다시 넣지 않는다. 자동 재시도 없음.
  *  · 응답에 값(비밀번호)을 싣지 않는다 — 지문도 응답에는 싣지 않는다(내부 대조용).
@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
-import { fingerprint, attemptState, currentValueAt, verifiedAt } from './ledger.js';
+import { fingerprint, attemptState, currentValueAt, verifiedAt, heldElsewhere, holdsOf, opNames } from './ledger.js';
 import { endpointOf, endpointOfRow } from './endpoint.js';
 import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
@@ -123,6 +123,13 @@ export function createOpFormat(input = {}) {
   return { kind, campaign, method, rule, accounts: a, candidates };
 }
 
+/** 뺀 까닭이 풀리면 '다시 대기로' 돌릴 수 있는 사유 — 웹 `pwText.canRetry` 와 같은 집합(시험이 대조한다). */
+export const BACKABLE = Object.freeze(['endpoint-moved', 'target-gone', 'in-other-op']);
+/** 점검이 '그 서버가 아니다' 로 뺀 대상인가 — 회차는 그 서버를 놓은 것이다(안내가 '새 회차에서 하세요' 다 · 77회차: 앞 회차를 닫을 때까지 새 회차가 '다른 회차가 잡고 있음' 으로 뺐다). */
+export const letGo = (t) => t.state === 'pending' && t.pre_state === 'excluded' && (t.pre_reason === 'endpoint-moved' || t.pre_reason === 'target-gone');
+/** 열린 회차가 잡고 있는 서버들(except 회차의 것은 뺀다) — 새 회차 만들기 · 다시 대기로 · 다시 점검이 전부 이 규칙 하나를 본다(두 회차가 한 서버를 바꾸지 않게). */
+export const heldKeys = (db, except = '') => new Set(db.all(`SELECT t.key AS key, t.state AS state, t.pre_state AS pre_state, t.pre_reason AS pre_reason FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.id != ? AND o.status IN ${ACTIVE} AND t.state NOT IN ('excluded','skipped')`, except).filter((t) => !letGo(t)).map((t) => t.key));
+
 export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   // 형식(글자 칸 · 종류 · 작전 이름 · 방식 · 규칙 · 디렉터리 계정 꼴 · 후보)은 `createOpFormat` 하나 — 라우트의 OTP 앞 검사와 같은 함수다
   const { kind, campaign, method, rule, accounts: a, candidates: rawCands } = createOpFormat(input);
@@ -159,7 +166,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
       id, campaign, kind, scope.folder ? 'folder' : 'fleet', s(input.title, 120), 'idle', 'created', -1, JSON.stringify(cfg), s(by, 64), ts, ts);
     cands.forEach((c, i) => db.run('INSERT INTO op_cands (op_id, idx, account, fp, sealed) VALUES (?,?,?,?,?)', id, i, null, c.fp, c.sealed));
     // 대상 수만큼 조회하지 않는다(2만 대 × 2문장이 이벤트 루프를 잡는다) — 두 문장으로 집합을 만들어 대조
-    const busy = new Set(db.all(`SELECT DISTINCT t.key AS key FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.status IN ${ACTIVE} AND t.state NOT IN ('excluded','skipped')`).map((r) => r.key));
+    const busy = heldKeys(db);
     const doneHere = campaignDoneKeys(db, campaign, accounts);
     let seq = 0;
     for (const r of rows) {
@@ -168,7 +175,7 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
       else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
       else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
-      else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family, endpointOfRow(r))) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
+      else if (!r.split && doneHere.has(r.key) && doneHere.get(r.key)(r.family, endpointOfRow(r))) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다). 어느 장비인지 말이 갈리는 서버(split — 77회차)는 끝났다고 하지 않는다
       const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '', uuid: r.uuid || '', twin: twinView(r.twin) };   // twin — 같은 서버의 다른 통로(v3.118 · 칸은 항상 있다: 짝이 없으면 null — 실행기가 '칸 없음 = 옛 회차' 와 구별한다)
       db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason, detail);
@@ -287,13 +294,18 @@ export function publicTarget(t) {
 
 export async function listOpTargets(id, { limit = MAX_TARGETS } = {}) {
   const db = await pwDb();
-  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map(publicTarget);
+  const rows = db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit));
+  const busy = rows.some(letGo) ? heldKeys(db, String(id)) : null;   // 놓은 서버를 그새 다른 회차가 잡았으면 지금은 점검할 수 없다(taken)
+  return rows.map((t) => (busy && letGo(t) && busy.has(t.key) ? { ...publicTarget(t), taken: true } : publicTarget(t)));
 }
 
 export async function opView(id) {
   const op = await opRow(id);
   const db = await pwDb();
-  const rows = db.all('SELECT corp, state, reason, pre_state, pre_reason, pre_at, wave, ref FROM op_targets WHERE op_id = ?', op.id);
+  const rows = db.all('SELECT key, corp, state, reason, pre_state, pre_reason, pre_at, wave, ref FROM op_targets WHERE op_id = ?', op.id);
+  const closed = op.status === 'done' || op.status === 'cancelled'; const waiting = closed ? [] : rows.filter((r) => r.state === 'pending');
+  const held = waiting.length ? heldElsewhere(db, op.id) : new Map(); const heldBy = [...new Set(waiting.filter((r) => held.has(r.key)).map((r) => held.get(r.key)))];
+  const free = waiting.filter(letGo); const busy = free.length ? heldKeys(db, op.id) : null;
   const eff = rows.map((r) => ({ ...r, state: effState(r) }));
   const byCorp = new Map();
   for (const r of eff) {
@@ -313,6 +325,13 @@ export async function opView(id) {
     candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,
     plannedValues: planned,
     prechecked: rows.filter((r) => r.pre_at != null).length,
+    ready: rows.filter((r) => r.state === 'pending' && r.pre_state === 'pending' && !held.has(r.key)).length,   // 사전 점검을 통과한 대기 서버(새 값을 만들 수 있는 것 — `runner.makePlan` 과 같은 조건 · 랙 77회차 R77W-5)
+    held: { servers: waiting.filter((r) => held.has(r.key)).length, by: opNames(db, heldBy).slice(0, 3), ops: heldBy.length },   // 다른 회차가 보낸 새 값의 결과를 몰라 이 회차가 손대지 않는 서버(77회차 R77W-1)
+    holds: closed ? ((mine) => rows.filter((r) => CLOSE_LEFT_STATES.includes(r.state) && mine.has(r.key)).length)(holdsOf(db, op.id)) : 0,   // 닫은 뒤에도 이 회차가 잡고 있는 서버(다른 회차가 바꾸지 않는다) — 되돌린 서버 · 재검증에서 거부된 서버는 잡고 있지 않다
+    waiting: rows.filter((r) => r.state === 'pending').length,   // 점검 · 단계에 넣을 수 있는 대기 서버(사전 점검에 걸려 빠진 것도 다시 점검할 수 있다) — 0 이면 '사전 점검을 돌리세요' 라고 하지 않는다(77회차)
+    taken: busy ? free.filter((r) => busy.has(r.key)).length : 0,   // 그 대기 가운데 이 회차가 놓은 뒤 다른 회차가 잡은 서버 — 그 회차가 끝날 때까지 점검할 수 없다
+    recheck: rows.some((r) => r.state === 'check') ? unseenChecks(db, op.id).size : 0,   // '확인 필요' 지만 아직 모르는 계정이 남아 다시 검증할 수 있는 서버
+    backable: rows.filter((r) => r.state === 'excluded' && BACKABLE.includes(r.reason)).length,   // 뺀 까닭이 풀리면 '다시 대기로' 돌릴 수 있는 서버
     summary: summarize(eff),
     // 법인별 단계(v3.94) — `wave` 는 '마지막으로 시작한 단계' 라 법인을 골라 시작하면 작아진다. 화면의 '지금 단계' 는 이 값들로 그린다.
     stages: stage.stages,
@@ -330,12 +349,26 @@ export const CLOSE_LEFT_STATES = Object.freeze(['sent', 'check', 'verify-pending
  */
 export const CLOSE_UNKNOWN_STATES = Object.freeze(['sent', 'verify-pending']);
 export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
+/** 새 값이 거부된 계정(대상의 계정 목록 — 원장의 'check' 단계는 '아직 모름' 도 함께 담는다). */
+export const refusedOf = (accounts) => new Set((Array.isArray(accounts) ? accounts : []).filter((a) => a?.state === 'check').map((a) => a.account));
+/** '확인 필요' 지만 새 값이 맞는지 **아직 모르는 계정이 남은** 서버들의 번호 — 로그인 계정이 거부해 나머지 계정을 보지 못했다(77회차 전의 판이 그렇게 남긴 서버 포함). 그 계정을 맞춘 뒤 다시 검증할 수 있다. */
+export function unseenChecks(db, opId) {
+  const out = new Set();
+  for (const r of db.all("SELECT t.key AS key, t.accounts AS accounts, l.account AS account FROM op_targets t JOIN ledger l ON l.key = t.key AND l.plan_op = t.op_id AND l.plan IS NOT NULL AND l.phase IN ('sent','check') WHERE t.op_id = ? AND t.state = 'check'", opId)) if (!refusedOf(jparse(r.accounts, [])).has(r.account)) out.add(r.key);
+  return out;
+}
+/** 회차를 닫을 때 후보 값을 지운다. **결과를 모르는 서버에 들어갈 때 쓴 값**만 그 서버가 정리될 때까지 남긴다 — 함께 지웠더니 root 의 직접 로그인을 막은 서버는 닫은 뒤에 검증할 길이 없었다(로그인 계정의 값은 원장에 없을 수 있다). */
+const candsToKeep = (db, opId) => { const more = unseenChecks(db, opId); return new Set(db.all("SELECT key, state, combo FROM op_targets WHERE op_id = ? AND state IN ('sent','verify-pending','check') AND combo IS NOT NULL", opId).filter((t) => t.state !== 'check' || more.has(t.key)).map((t) => jparse(t.combo, null)?.fp).filter(Boolean)); };
+export function dropCands(db, opId) {
+  const keep = candsToKeep(db, opId);
+  db.tx(() => { for (const c of db.all('SELECT idx, fp FROM op_cands WHERE op_id = ?', opId)) if (!keep.has(c.fp)) db.run('DELETE FROM op_cands WHERE op_id = ? AND idx = ?', opId, c.idx); });
+}
 /**
  * 회차를 닫거나 취소하면 무엇이 일어나는지(v3.118 — 확인 창이 보이는 수 · 값 없음 · 아무것도 바꾸지 않는다).
  *  · total = 이 회차의 대상 수 · changed = '변경 · 검증됨' 서버 수(원장에 현재 값으로 남는다) · sentChanges = 변경을 보낸 적이 있는 서버 수(취소 창 — 시작 전 회차면 0)
  *  · dropValues / dropServers = 거둘 예정 값 수 · 그 서버 수(`runner.closeOp` 이 거두는 것과 같은 조건 — 이 회차가 만든 값 가운데 아직 '변경 예정' 인 것)
  *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
- *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
+ *  · candidates = 지울 기존 값 후보 수 · keptCandidates = 결과를 모르는 서버 때문에 남기는 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
  */
 export async function closePreview(id) {
   const op = await opRow(id);
@@ -343,6 +376,7 @@ export async function closePreview(id) {
   const closed = op.status === 'done' || op.status === 'cancelled';
   const one = (sql, ...a) => db.get(sql, ...a).n;
   const inStates = (list) => one(`SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN (${list.map(() => '?').join(',')})`, op.id, ...list);
+  const cands = db.all('SELECT fp FROM op_cands WHERE op_id = ?', op.id); const keep = candsToKeep(db, op.id); const kept = cands.filter((x) => keep.has(x.fp)).length;
   return {
     id: op.id, status: op.status, closed, started: op.wave >= 0,
     total: one('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ?', op.id),
@@ -353,7 +387,7 @@ export async function closePreview(id) {
     attentionLeft: inStates(CLOSE_LEFT_STATES),
     unknownLeft: inStates(CLOSE_UNKNOWN_STATES),
     checkLeft: inStates(CLOSE_CHECK_STATES),
-    candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
+    candidates: cands.length - kept, keptCandidates: kept,
   };
 }
 
@@ -397,20 +431,25 @@ export async function openCandidates(opId) {
  * 넣을 조합 고르기(순수) — 시도 예산 안에서만.
  * @param {object} p
  * @param {string[]} p.accounts 로그인해 볼 계정(순서대로)
- * @param {Array<{account:string|null, fp:string, value:string}>} p.values 값 후보(원장 현재 값이 앞 · account 가 있으면 그 계정에만)
+ * @param {Array<{account:string|null, fp:string, value:string, u?:string}>} p.values 값 후보(원장 현재 값이 앞 · account 가 있으면 그 계정에만 · u = 그 값을 확인한 iDRAC 의 번호)
  * @param {{rejectsByAccount:Map, rejectsTotal:number, rejected:Set}} p.st 지금까지의 시도 기록(창 안)
  * @param {{perAccount:number, perTarget:number}} p.limit
  * @param {{a:string, fp:string, rfp?:string}|null} p.combo 사전 점검에서 맞은 조합(있으면 그것만)
  * @param {boolean} p.wantSu root 가 아닌 계정으로 들어가 su 로 올라갈 수 있게 root 값도 준비할지(Linux)
  */
 export function pickTries({ accounts = [], values = [], st, limit, combo = null, wantSu = false }) {
-  const forAcct = (a) => { const seen = new Set(); return values.filter((v) => (v.account == null || v.account === a) && !seen.has(v.fp) && seen.add(v.fp)); };
+  const forAcct = (a) => {   // 같은 값은 한 번만 — 사람이 후보로도 넣은 값은 장비 번호(u)를 묻지 않는다(사람의 결정이 기록보다 앞선다 · 77회차)
+    const by = new Map();
+    for (const v of values) { if (v.account != null && v.account !== a) continue; const had = by.get(v.fp); if (!had) by.set(v.fp, v); else if (had.u && !v.u) by.set(v.fp, { ...had, u: '' }); }
+    return [...by.values()];
+  };
+  const tryOf = (a, v) => ({ account: a, fp: v.fp, value: v.value, ...(v.u ? { u: v.u } : {}) });
   const rej = (a, fp) => st.rejected.has(`${a}\n${fp}`);
   const rejBy = (a) => st.rejectsByAccount.get(a) || 0;
   let tries = []; let budgetHit = false; let total = st.rejectsTotal;
   if (combo?.a && combo.fp) {
     const hit = forAcct(combo.a).find((v) => v.fp === combo.fp);
-    if (hit && !rej(combo.a, combo.fp)) tries = [{ account: combo.a, fp: hit.fp, value: hit.value }];
+    if (hit && !rej(combo.a, combo.fp)) tries = [tryOf(combo.a, hit)];
   }
   if (!tries.length) {
     for (const a of accounts) {
@@ -418,7 +457,7 @@ export function pickTries({ accounts = [], values = [], st, limit, combo = null,
       for (const v of forAcct(a)) {
         if (rej(a, v.fp)) continue;                                     // 한 번 거부된 조합은 다시 넣지 않는다
         if (used >= limit.perAccount || total >= limit.perTarget) { budgetHit = true; break; }
-        tries.push({ account: a, fp: v.fp, value: v.value }); used += 1; total += 1;   // 전부 거부되는 최악을 가정해 센다
+        tries.push(tryOf(a, v)); used += 1; total += 1;   // 전부 거부되는 최악을 가정해 센다
       }
     }
   }
@@ -445,12 +484,13 @@ export async function buildTargetInput(op, t, cands) {
   const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
   if (op.kind === 'esxi') return { ...base, tries: [{ account: acc.device, fp: '', value: '' }], want: { extra: [] }, opts: { revert: false } };
   const accounts = op.kind === 'idrac' ? [ref.account || acc.device] : ref.family === 'windows' ? acc.winLogin : acc.linuxLogin;
-  const values = [];
-  const ep = endpointOf(t.key, t.channel, ref); const moved = [];   // moved = 원장에 값이 있지만 **다른 접속처에서 확인한 것**이라 보내지 않는 계정(72회차 R72S-1)
+  const values = []; const owns = new Map();   // owns = 계정 → 원장의 현재 값 지문('' = 있는데 열지 못함 · 다른 주소에서 확인한 것 · 없는 계정은 싣지 않는다) — 점검이 그 값으로 들어갔는가(combo.own)를 여기서 가른다
+  const ep = endpointOf(t.key, t.channel, ref); const moved = []; const idrac = op.kind === 'idrac';   // moved = 원장에 값이 있지만 **다른 접속처에서 확인한 것**이라 보내지 않는 계정(72회차 R72S-1)
   for (const a of new Set([...accounts, 'root'])) {   // 원장에 있는 현재 값이 첫 후보
     const cur = await currentValueAt(t.key, a, ep);
-    if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value });
+    if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value, ...(idrac && cur.u ? { u: cur.u } : {}) });
     else if (cur.reason === 'endpoint-moved') moved.push({ account: a, was: cur.was, by: cur.by });
+    if (cur.ok || cur.reason !== 'empty') owns.set(a, cur.ok ? values.at(-1).fp : '');
   }
   for (const c of cands) values.push({ account: null, fp: c.fp, value: c.value });
   const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000, ep });
@@ -468,10 +508,12 @@ export async function buildTargetInput(op, t, cands) {
   const picked = pickTries({ accounts, values, st, limit: { perAccount: set.perAccountTries, perTarget: set.perTargetTries }, combo, wantSu: ref.family === 'linux' });
   const extra = (acc.extra || []).filter((a) => (ref.family === 'windows' ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(a));
   return {
-    ...base, tries: picked.tries, rootTries: picked.rootTries, budgetHit: picked.budgetHit,
+    ...base, ...(idrac ? { dev: ep.u } : {}), tries: picked.tries, rootTries: picked.rootTries, budgetHit: picked.budgetHit,
     want: op.kind === 'idrac' ? { extra: [] } : { root: acc.root, login: acc.loginSelf, extra },
     opts: { winMode: set.winMode, revert: set.revert !== false },
     _moved: moved,
+    _refused: !picked.tries.length && !picked.budgetHit && values.some((v) => v.account == null || accounts.includes(v.account)),   // 넣어 볼 값은 있었지만 모두 이 서버에서 거부된 적이 있다
+    _owns: owns,
     _fpValue: new Map(values.map((v) => [v.fp, v.value])),   // 결과의 지문 → 이전 값(원장에 남길 때만 쓴다 · 밖으로 내보내지 않는다)
   };
 }

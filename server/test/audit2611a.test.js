@@ -238,7 +238,7 @@ test('COL2611-01: 등록부 교정 — HPE 이고 태그가 SKU 와 같을 때�
   assert.equal(registry.loadRegistry().find((s) => s.id === '10.27.0.1').serviceTag, 'SYNTHSN02');
   assert.equal(registry.correctHpeServiceTag('10.27.0.1', { sku: '867959-B21', serial: 'SYNTHSN02' }), false, '두 번째는 no-op');
   assert.equal(registry.correctHpeServiceTag('10.27.0.2', { sku: '867959-B21', serial: 'SYNTHSN03' }), false, '손으로 넣은 값은 건드리지 않는다');
-  assert.match(read('idrac/poller.js'), /if \(inv\.system\?\.hpe\) \{ try \{ correctHpeServiceTag\(s\.id, \{ sku: inv\.system\.sku, serial: inv\.system\.serialNumber \}\)/);
+  assert.match(read('idrac/poller.js'), /if \(taken && inv\.system\?\.hpe\) \{ try \{ correctHpeServiceTag\(s\.id, \{ sku: inv\.system\.sku, serial: inv\.system\.serialNumber \}\)/);
 });
 
 // ── COL2611-02·03 ─────────────────────────────────────────────────────────

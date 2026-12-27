@@ -154,6 +154,18 @@ export function savedCarryKey(saved) {
   return hostMovesOf(raw, form) ? String(saved ?? '') : form;
 }
 /**
+ * 접속처의 열쇠(77회차) — 수집이 실제로 붙는 곳(스킴 · 이름 · 포트)을 한 글로. 같은 접속처면 같은 글이라 색인에 쓴다(둘씩 견주는 판정은 `idracEndpointMoves`). 포트까지 가른다 — NAT 로 포트만 다른 iDRAC 은 다른 장비다.
+ *   저장값은 원문이 붙는 곳, 스킴 없는 글은 저장되는 꼴이 붙는 곳. 읽지 못하는 값 · 이름이 너무 긴 값(URL 읽기가 비싸다)은 꼴 그대로. 목록 전체에 되풀이해 묻는 자리라 기억해 둔다.
+ */
+const _spots = new Map();
+export function spotOf(raw) {
+  const s = String(raw ?? '').trim().slice(0, 2048); const hit = _spots.get(s); if (hit !== undefined) return hit;
+  const at = (h) => { const o = nameTooLong(h) ? null : urlOriginOf(h); return o && /^https?:/.test(o) ? o : null; };
+  const form = canonIdracCore(s).host; const out = s ? at(s) || at(form) || form.toLowerCase() : '';
+  if (_spots.size >= 20_000) _spots.clear(); _spots.set(s, out);
+  return out;
+}
+/**
  * 꼴만(67회차 R67L-1) — `canonIdracHost` 와 같은 host · nested 를 판정(URL · 정규화 두 읽기 · 공백 · 결합 문자 · IPv4 · 길이) 없이 돌려준다.
  *   키 · 재료(온보딩 분석 색인 · 랙 가림 재료 · 연결 시험의 새 값 키)는 판정이 필요 없다 — 등록부 전 항목에 비싼 읽기를 돌리지 않는다(`canonIdracHost(x).host === canonIdracForm(x).host`).
  */

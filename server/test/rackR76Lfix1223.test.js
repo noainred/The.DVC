@@ -48,7 +48,7 @@ test('R76L-3 저장한 비밀번호를 열지 못하는 서버는 “재검증�
 test('R76L-4 다른 회차가 바꾸는 중인 서버는 까닭을 적고 그 회차가 끝난 뒤 본다 — 사람이 눌러도 몇 대를 뺐는지 말한다', async () => {
   const [a, b] = [addI('L4A', '10.85.4.1'), addI('L4B', '10.85.4.2')]; const op = await run('l4', [a, b]); await close(op); const pw = fleet.get('10.85.4.2').root;
   hook.change = async () => { hook.login = (h) => (h === '10.85.4.2' ? 'unreachable' : null); throw new Error('끊김'); }; const op2 = await run('l4b', [b], { candidates: ['OLD-1'] }).finally(() => { hook.change = null; hook.login = null; }); assert.equal((await targets(op2)).get(b).state, 'verify-pending');
-  due(op); const x = await at(op, 0); assert.deepEqual([x.to, over(op)], [['10.85.4.1'], false], '바꾸는 중인 서버를 두고 끝난 것으로 적었다'); assert.match(x.said.join(), /재검증하지 못한 서버 1대/); assert.match(await first(op, b), /^재검증 안 함 — 다른 회차가 이 서버의 비밀번호를 바꾸는 중/);
+  due(op); const x = await at(op, 0); assert.deepEqual([x.to, over(op)], [['10.85.4.1'], false], '바꾸는 중인 서버를 두고 끝난 것으로 적었다'); assert.match(x.said.join(), /재검증하지 못한 서버 1대/); assert.match(await first(op, b), /^재검증 안 함 — 다른 회차\(‘[^’]+’\)가 이 서버의 비밀번호를 바꾸는 중/);
   await assert.rejects(R.startVerify(op, { re: true, keys: [b] }), /재검증할 서버가 없습니다 — 지금 재검증할 수 없는 1대/); const p = await R.startVerify(op, { re: true }); await p.done; assert.deepEqual([p.started, p.moved], [1, 1]);
   due(op); for (const h of [2, 4]) assert.deepEqual([(await at(op, h)).to, over(op)], [[], false], '볼 서버가 그것뿐이면 미룬다(이미 본 서버는 다시 보지 않는다)'); await R.resolveUnchanged(op2, b); await close(op2); fleet.set('10.85.4.2', { root: pw });
   assert.deepEqual([(await at(op, 6)).to, over(op)], [['10.85.4.2'], true]); assert.match(await first(op, b), /^재검증 통과/);

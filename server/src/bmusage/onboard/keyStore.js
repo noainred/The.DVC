@@ -307,6 +307,17 @@ export function noteCopies(pairs = [], { now = Date.now() } = {}) {
   return { ok: true, changed, missing };
 }
 /**
+ * 지운 등록의 사본 기록을 잊는다(77회차 — 재현: 공통 계정으로 올린 iDRAC 을 지우고 같은 이름으로 다시 등록하면, 한 번도 이 계정의 사본이 아닌 새 등록이 '이 서버만 따로 바꾼 값' 이 되어 공통 계정을 지정해 올려도 그 비밀번호가 저장되지 않았다).
+ *   부르는 쪽이 '엣지로 옮기는 중' 인 것을 뺀다(되살아나면 다시 이 계정의 사본이다). 그 id 를 지금 다른 서버가 쓰면(`entryOf`) 그 서버도 이 계정의 사본일 때만 남긴다. 못 읽는 파일은 건드리지 않는다 · 없던 id 면 쓰지 않는다.
+ */
+export function forgetCopies(ids = [], { entryOf = () => null } = {}) {
+  const gone = new Set(ids.map((x) => t(x, 128)).filter(Boolean)); if (!gone.size || unreadable()) return { ok: true, changed: 0 };
+  const d = draft(); let changed = 0;
+  for (const a of d.accounts) { const kept = a.kind === 'idrac' ? a.copies.filter((x) => { if (!gone.has(x)) return true; const e = entryOf(x); return !!e && idracCopyStateOf(a, e, true) !== 'own'; }) : a.copies; if (kept.length !== a.copies.length) { changed += a.copies.length - kept.length; a.copies = kept; } }
+  if (!changed) return { ok: true, changed: 0 };
+  const c = commit(d); return c.ok ? { ok: true, changed } : c;
+}
+/**
  * 되살리면서 등록 id 가 바뀐 항목([[앞 id, 새 id], …] — restorePlan.js)의 사본 기록을 새 id 로 옮긴다. 앞 id 는 지금 **다른 서버**의 것이라, 그 서버(`entryOf(앞 id)`)도 이 계정의 사본일 때만 남긴다
  *   (73회차: 남겨 두면 한 번도 사본이 아니던 서버가 '이 서버만 따로 바꾼 값' 이 되어, 공통 계정을 지정해 올려도 그 비밀번호가 저장되지 않았다).
  */

@@ -37,7 +37,7 @@ const gzipAsync = promisify(gzip);
 /** 인출 · 시작 요청의 시한 — 합이 중앙의 시작 확인 시한(edgeOps START_MS)보다 짧아야 한다(시험이 고정). */
 export const FETCH_TIMEOUT_MS = 15_000;
 export const START_TIMEOUT_MS = 10_000;
-const START_ACK_QUERY = '?startAck=1';
+const START_ACK_QUERY = '?startAck=1&asks=1';   // asks = 이 엣지는 비밀번호를 넣기 전에 iDRAC 에게 태그를 묻는다(77회차 — 중앙은 기록이 의심스러운 서버도 보낸다)
 const POLL_MS = clampIntervalMs(Number(process.env.AGENT_PWROTATE_POLL_MS) || 10_000, 10_000, 2_000);
 let timer = null;
 let busy = false;
@@ -58,7 +58,7 @@ function headers() {
 }
 
 /** 묶음 하나 실행 → 회신 본문. 던지지 않는다. */
-export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null, _syncEdge = null } = {}) {
+export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null, _syncEdge = null, _deviceGuard = null } = {}) {
   const ttl = Math.max(0, Number(job.ttlMs) || 0);
   const deadlineAt = receivedAt + ttl;
   if (!ttl || Date.now() >= deadlineAt) return { ok: false, notStarted: true, reason: '요청 시한이 지나 시작하지 않았습니다' };
@@ -81,7 +81,15 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
       return { ...t, tries: Array.isArray(sv.tries) ? sv.tries : [], rootTries: Array.isArray(sv.rootTries) ? sv.rootTries : [], plan: sv.plan && typeof sv.plan === 'object' ? sv.plan : {}, verify: Array.isArray(sv.verify) ? sv.verify : [], via: sv.via && typeof sv.via === 'object' ? sv.via : null };
     });
     const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
-    const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });
+    // 접속 직전에 이 엣지가 아는 장비와 견준다(77회차 — 중앙이 받은 이 엣지의 목록은 늦다). 다르면 의심(hold)으로 남긴다 — 장비가 태그를 말하면 그 답으로 정하고, 말하지 않을 때만 이 까닭으로 멈춘다(`engine.js askDevice`).
+    //   dev 칸이 없는 요청(옛 중앙 · iDRAC 이 아닌 것)은 보지 않는다
+    const guard = targets.some((t) => typeof t.dev === 'string') ? await (_deviceGuard || (await import('../pwrotate/nowAt.js')).edgeDeviceGuard)() : null; const byKey = new Map(targets.map((t) => [t.key, t]));
+    const still = (key) => {
+      const t = byKey.get(key); const me = guard && typeof t?.dev === 'string' ? guard(t.host, t.dev || String(t.recDev || '')) : null;
+      if (me?.why) t.hold = me.why; else if (me?.tag && !t.dev) t.recDev = me.tag;   // 회차도 중앙도 번호를 모르는데 이 엣지는 안다 — 장비가 말하지 않으면 그것과 다른 장비에서 확인한 값은 넣지 않는다
+      return true;
+    };
+    const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4, still });
     // 이 엣지 등록부의 저장 계정 갱신 — 검증된 계정만 · 이 묶음의 새 값으로(메모리) · 중앙이 켜 둔 회차만. 실패해도 결과 회신은 간다.
     let credsync = null;
     if (args.credSync === true && job.kind !== 'precheck') {

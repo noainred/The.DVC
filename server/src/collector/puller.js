@@ -184,7 +184,8 @@ async function pullOne(c, { retries = 2, signal = null } = {}) {
   catch (e) { console.warn(`[collector] ${c.id} 원격 전력 적재 실패:`, e.message); }
   // 서버 분석용 인벤토리 병합: 엣지가 보낸 서버 목록(자격증명 없음)을 그 수집기 것으로 교체
   // 저장한다. 위임 법인 서버가 중앙 '서버 분석'에 나타난다. 구버전 엣지는 servers가 없어 빈 배열.
-  const sd = setCollectorServers(c.id, data.datacenter || c.datacenter, data.servers || [], { sdCursor: data.sdCursor, sdSince }) || { kept: 0, missing: 0 };
+  const identity = identityIssue(c, data, loadCollectors().map((x) => x.id));
+  const sd = setCollectorServers(c.id, data.datacenter || c.datacenter, data.servers || [], { sdCursor: data.sdCursor, sdSince, foreign: !!identity }) || { kept: 0, missing: 0 };
   // v2.742(EDGE-01): 엣지가 뺐는데 중앙에 직전 값이 없던 상세(겹친 pull 등) — 그 서버는 이번 주기 상세가 비고 다음 pull 은 전량이다(조용히 넘기지 않는다).
   if (sd.missing) console.warn(`[collector] ${c.id} 센서 상세 ${sd.missing}대를 엣지가 '변경 없음' 으로 뺐는데 중앙에 직전 값이 없습니다 — 다음 pull 에서 전량을 받습니다.`);
   const sdr = data.serversDropped;
@@ -194,7 +195,6 @@ async function pullOne(c, { retries = 2, signal = null } = {}) {
   const bhr = data.byHostDropped;
   const byHostDropped = bhr && (bhr.notObject + bhr.overCount) > 0 ? bhr : null;
   if (byHostDropped) console.warn(`[collector] ${c.id} export 전력 원소 ${bhr.notObject + bhr.overCount}개를 버림(객체 아님 ${bhr.notObject} · 상한 초과 ${bhr.overCount})`);
-  const identity = identityIssue(c, data, loadCollectors().map((x) => x.id));
   if (identity) console.warn(`[collector] ${c.id} 정체 불일치: ${identity.reason}`);
   if (hostConflicts.length) console.warn(`[collector] ${c.id} 다른 수집 서버와 같은 호스트명 ${hostConflicts.length}개(${hostConflicts.slice(0, 5).join(', ')}) — 법인별로 따로 집계하고 전력 이력 키를 나눈다`);
   return { hosts, duplicateSkipped: dupSkipped, hostConflicts: hostConflicts.length ? hostConflicts : null, version: data.version, datacenter: data.datacenter || c.datacenter, servers: Array.isArray(data.servers) ? data.servers.length : 0, serversDropped, byHostDropped, serversCoerced: data.serversCoerced || 0, authDeny: data.authDeny || null, agent: data.agent || '', hostname: data.hostname || '', identity, mock: data.mock === true,

@@ -71,7 +71,7 @@ export const REASONS = Object.freeze({
   'edge-notsent': '법인 엣지가 가져가지 않음',
   'policy-reject': '서버가 새 값을 거절(비밀번호 정책)',
   'change-error': '변경 명령 오류',
-  'partial-left': '일부 계정만 바뀜 — 다시 대기로 돌리면 남은 계정만 바꿉니다',
+  'partial-left': '일부 계정만 바뀜 — 다시 대기로 돌리면 남은 계정만 바꿉니다(닫은 회차면 새 회차에서)',
   'account-locked': '잠긴 계정 — 바꾸지 않음(바꾸면 잠금이 풀린다)',
   'nologin-hash': '로그인할 수 없는 계정(nologin 셸) — 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인',
   'nologin-changed': '로그인할 수 없는 계정(nologin 셸) — 값은 확인하지 못함 · 변경 명령 성공과 shadow 해시가 바뀐 것으로 판정',
@@ -89,8 +89,8 @@ export const REASONS = Object.freeze({
 });
 export const reasonText = (code) => REASONS[code] || '';
 
-/** 로그인 시도 결과(통로가 돌려주는 값). */
-export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
+/** 로그인 시도 결과(통로가 돌려주는 값). 'nopw' = 닿았지만 비밀번호 로그인을 받지 않는다(열쇠만 받는 sshd) — 보낸 것이 없고, 다시 봐도 같다(77회차). 모르는 판본은 'error' 로 읽는다. */
+export const LOGIN = Object.freeze(['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error', 'nopw']);
 
 /**
  * 통로 오류를 로그인 결과로 분류한다(순수 — 통로마다 판정 함수를 넘긴다).

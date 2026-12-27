@@ -12,7 +12,7 @@ import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, boxStyle, f
 
 const SHOW_LIMIT = 100;
 const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값', dropped: '버린 예정 값' };
-const DROPPED = ['manual-unchanged', 'reverted', 'unchanged', 'closed'];
+const DROPPED = ['manual-unchanged', 'reverted', 'unchanged', 'closed', 'plan-replaced'];
 
 const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/json' }), name);
 

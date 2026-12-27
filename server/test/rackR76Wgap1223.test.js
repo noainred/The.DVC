@@ -51,7 +51,7 @@ test('Y2 · Y3 단계에서 뺀 서버를 다시 대기로 — 등록에서 빠�
 test('V37 엣지가 실행 오류로 회신한 재검증은 그 까닭을 적는다 · 계정이 잠겨 판정하지 못한 것은 ‘서버에 닿지 못했다’ 가 아니다', { timeout: 60_000 }, async () => {
   const e = addI('PI', '10.95.6.1', { vcenterId: 'vcE' }); const op = await run('v37', [e]); await close(op); due(op); refuse = { ok: false, error: 'x' }; try { await tick(op); } finally { refuse = null; } assert.match((await row(op, e)).detail, /^재검증 못 함 — 엣지가 실행 오류로 회신했습니다/); await tick(op);
   const o = addB('pj', '10.95.7.1', { username: 'admin' }); fleet.set('10.95.7.1', { root: 'OLD-1', admin: 'OLD-1' }); const two = await run('v40', [o], { accounts: { linuxLogin: ['admin'], root: true } }); await close(two); due(two); assert.equal((await row(two, o)).state, 'changed');
-  hook.login = (h, a) => (h !== '10.95.7.1' ? null : a === 'admin' ? 'lockout' : 'unreachable'); try { await tick(two); } finally { hook.login = null; } assert.match((await row(two, o)).detail, /^재검증 못 함 — 원장의 값이 맞는지/);
+  hook.login = (h, a) => (h !== '10.95.7.1' ? null : a === 'admin' ? 'lockout' : 'unreachable'); try { await tick(two); } finally { hook.login = null; } assert.match((await row(two, o)).detail, /^재검증 못 함 — 서버가 로그인을 막고 있습니다/);
 });
 
 test('R76W-2 상태별 대수가 그대로인 실행(모두 통과한 점검 · 닫힌 회차의 재검증 · 목록에 없어 뺀 재검증)도 회차의 고친 시각이 바뀐다 — 화면이 이 시각으로 서버별 목록을 다시 읽는다', { timeout: 60_000 }, async () => {

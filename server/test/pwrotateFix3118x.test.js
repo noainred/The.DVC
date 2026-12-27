@@ -306,8 +306,7 @@ test('X4 종단 — 승인 뒤에 엣지가 시작 안 함을 알리면 대기�
   assert.deepEqual(sv._changeLog || [], []);
   // 검증이 확정한다: 엣지 말대로 정말 시작하지 않았으면 새 값이 거부되어 '확인 필요' — 사람이 미변경으로 정리한다
   const stop = autoPump(AG);
-  try { const v = await R.startVerify(op.id); await v.done; } finally { stop(); }
-  assert.equal(row(op.id, r.key).state, 'check');
+  try { for (const want of ['sent', 'check']) { const v = await R.startVerify(op.id); await v.done; assert.equal(row(op.id, r.key).state, want, '랙 77회차: 로그인 계정이 거부된 뒤 한 번 더 — 앞 비밀번호로 들어가 root 까지 본다'); } } finally { stop(); }
   await R.resolveUnchanged(op.id, r.key);
   assert.equal(row(op.id, r.key).state, 'failed'); assert.equal(led(r.key, 'root').plan, null);
   await R.closeOp(op.id);

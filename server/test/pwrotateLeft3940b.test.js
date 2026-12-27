@@ -607,5 +607,5 @@ test('⑧ 엔진 — 시한에 끊긴 걸음은 판정이 아니다: 점검 · �
   // 검증 단계도 같다 — 시한에 끊긴 거부는 판정이 아니고, 남은 계정은 넣지 않는다
   x = mk((ac, calls) => ({ async trySu() { calls.push('su'); ac.abort(); return 'reject'; } }));
   const v = await verifyTarget(x.ch, { key: 'x:d1', family: 'linux', via: { account: 'admin', value: 'o' }, verify: [{ account: 'root', value: 'a', direct: false }, { account: 'svc', value: 'b', direct: false }] }, { signal: x.ac.signal });
-  assert.equal(v.state, 'verify-pending'); assert.deepEqual(v.accounts.map((a) => [a.account, a.login]), [['root', 'timeout']]); assert.equal(x.calls.filter((c) => c === 'su').length, 1);
+  assert.equal(v.state, 'verify-pending'); assert.deepEqual(v.accounts.map((a) => [a.account, a.login]), [['root', 'timeout'], ['svc', 'unreachable']], '차례가 오지 않은 계정은 보내지 않은 것이다(랙 77회차)'); assert.equal(x.calls.filter((c) => c === 'su').length, 1);
 });

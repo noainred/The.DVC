@@ -281,7 +281,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const ok = !!s(d.host) && !!at && !plain && exec !== 'none' && exec !== 'conflict';
       const key = `idrac:${d.id}`;
       const dup = ok ? claim('idrac', exec, at.addr, at.port, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소(+포트)가 두 번 있어도 한 번만 바꾼다
-      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, uuid: s(d.deviceTag ?? d.serviceTag, 64), account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, uuid: s(d.device ? d.device.tag : d.serviceTag, 64), ...(d.device?.split ? { split: d.device.tags } : {}), account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
   // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
@@ -343,8 +343,9 @@ export async function loadTargets(kind = 'os') {
   } else if (kind === 'idrac') {
     const R = await import('../idrac/registry.js');
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
-    const { deviceReader } = await import('./deviceNow.js'); const tagOf = deviceReader();
-    idrac = R.loadRegistry().map(({ password: _p, ...r }) => ({ ...r, deviceTag: tagOf(r, execAt('idrac', r, execMap)) }));   // 장비가 스스로 답한 태그(74회차 R74S-3 — 등록부의 태그는 비었거나 앞 장비의 것일 수 있다)
+    const [{ deviceReader, saidOf }, H] = await Promise.all([import('./deviceNow.js'), import('../bmusage/onboard/moveHold.js')]);
+    const list = R.loadRegistryShared(); const held = H.heldEntries('idrac'); const deviceOf = deviceReader({ list: () => list, held: () => held, heldClaim: H.heldClaim, place: (e) => execAt('idrac', e, execMap), said: saidOf(db) });
+    idrac = list.map(({ password: _p, ...r }) => ({ ...r, device: deviceOf(r) }));   // 지금 어느 장비인가(74회차 R74S-3 · 77회차 — 등록부의 태그는 비었거나 앞 장비의 것일 수 있고, 말이 갈리면 모른다)
   }
   // 다른 접근 경로(v3.95) — OS · ESXi 회차는 iDRAC 등록부를 읽어 '등록된 iDRAC 이 있는가' 를 본다. 못 읽어도 대상 목록은 만든다(그 칸만 '확인 못 함').
   let idracAlt = null;

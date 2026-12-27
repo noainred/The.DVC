@@ -26,6 +26,7 @@ import { readBodyPrefix } from '../util/readPrefix.js';
 import { capStr } from '../util/capStr.js'; // v2.607 SEC2607-03
 import { trimTrailingSlashes } from '../util/trimSlashes.js';
 import { reqTimeoutMs } from '../util/envTimeout.js';
+import { sentDispatcher } from '../util/sentDispatcher.js';
 import { parseThermalTemp, parseThermalFan, parseRedfishSensor } from './sensorDetail.js'; // v2.659: 센서 상세(임계값·상태)
 import { dedupNicPorts } from './nicPorts.js'; // v2.728: 같은 물리 포트(NetworkPorts·Ports 두 URL) 중복 제거
 import { partHealthRollup } from './invView.js'; // v2.731 A2-02: 하위 시스템 롤업 = 원소 partState(못 읽음을 OK 로, Critical 을 Warning 으로 접지 않는다)
@@ -82,11 +83,13 @@ const probeDispatcher = new Agent({
  *      호스트가 원래 요청과 다를 때만 의미가 있어 그때만 본다).
  *   ② 교차 출처는 **따라가지 않고 오류**다(본문·자격증명을 보내지 않는다).
  *   ③ 최대 3회. 호출자의 signal(장비 시한)은 모든 hop 에 그대로 걸린다(v2.417 — 세션을 실제로 끊는다).
+ * `onSent` — 요청이 실제로 연결에 실릴 때마다 부른다(비밀번호가 나갔는지 알아야 하는 쪽 · util/sentDispatcher.js).
  */
 const BMC_REDIRECT_MAX = 3;
-export async function bmcFetch(url, init = {}) {
+export async function bmcFetch(url, { onSent = null, ...init } = {}) {
   let cur = String(url);
-  let opts = { ...init, dispatcher: init.dispatcher || dispatcher };
+  const base = init.dispatcher || dispatcher;
+  let opts = { ...init, dispatcher: onSent ? sentDispatcher(base, onSent) : base };
   const originHost = (() => { try { return new URL(cur).hostname.toLowerCase(); } catch { return ''; } })();
   for (let hop = 0; ; hop++) {
     const res = await fetch(cur, { ...opts, redirect: 'manual' });
@@ -96,7 +99,7 @@ export async function bmcFetch(url, init = {}) {
     let next;
     try { next = new URL(loc, cur).href; } catch { throw new Error(`BMC 리다이렉트 주소를 읽지 못했습니다(${res.status})`); }
     if (!trustedRedirect(cur, next)) {
-      throw new Error(`BMC 가 다른 주소로 리다이렉트했습니다(${res.status} → ${new URL(next).host}) — 자격증명을 보내지 않고 중단합니다`);
+      throw Object.assign(new Error(`BMC 가 다른 주소로 리다이렉트했습니다(${res.status} → ${new URL(next).host}) — 자격증명을 보내지 않고 중단합니다`), { code: 'BMC_REDIRECT' });
     }
     if (new URL(next).hostname.toLowerCase() !== originHost) {
       const blocked = ssrfBlockReason(next);

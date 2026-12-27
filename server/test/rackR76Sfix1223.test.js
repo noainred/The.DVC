@@ -13,7 +13,7 @@ import { pwRig } from './_pwRig.js';
 
 const G = await pwRig('rackr76s', { edge: 'Edge-A' }); const { S, R, DB, St, IDR, store, fleet, sent, hook, targets, note, run, close, reverify, addI, addB } = G;
 const Q = await import(`${S}/pwrotate/edgeOps.js`); const W = await import(`${S}/agent/pwrotateWorker.js`); const N = await import(`${S}/pwrotate/nowAt.js`); const INV = await import(`${S}/central/inventory.js`);
-const RI = await import(`${S}/collector/remoteInventory.js`); const FL = await import(`${S}/central/fleet.js`); const A = await import(`${S}/pwrotate/ad.js`);
+const RI = await import(`${S}/collector/remoteInventory.js`); const FL = await import(`${S}/central/fleet.js`); const A = await import(`${S}/pwrotate/ad.js`); const IINV = await import(`${S}/idrac/invCache.js`);
 const F = path.join(G.tmp, 'vcenters.json'); const VC0 = fs.readFileSync(F, 'utf8'); const db = await DB.pwDb();
 /* 엣지 — 받은 묶음을 got 에 적는다. mode: 'lost' = 실행했는데 오류로 회신 · 'omit' = 실행했는데 결과를 빼고 회신. edgeSnap = 그 엣지가 보는 호스트 목록 */
 const got = []; let mode = ''; let edgeSnap = null; let busy = false; let hold = false; let refuse = ''; let after1 = null;   // refuse = 묶음을 시작하지 않는 엣지 · after1 = 묶음 하나를 돌린 뒤
@@ -71,10 +71,10 @@ test('R76S-2 주소가 바뀐 서버가 섞여 있어도, 지금 못 읽는 vCen
 
 test('R76S-4 값이 갔을 수 있는데 답이 없는 서버는 세 번까지만 자동으로 다시 본다(포탈을 다시 켜도) · 닿지 못한 서버는 하루까지 계속 본다', { timeout: 60_000 }, async () => {
   const mk = async (id, ip, o) => { const k = addI(id, ip, o); const op = await run(`s4-${id}`, [k]); await close(op); due(op); return { op, k, ip }; }; const loop = async (x, hs, o) => { let n = 0; for (const h of hs) n += await at(x.op, h, o); return n; }; const hours = [...Array(27).keys()].map((h) => h + h / 60);
-  const slow = await mk('S4a', '10.90.5.1'); hook.login = (h) => (h === slow.ip ? 'timeout' : null); assert.equal(await loop(slow, hours.slice(0, 2)), 2); assert.equal(over(slow.op), false); assert.equal(await first(slow.op, slow.k), '재검증 못 함 — 서버가 시한 안에 답하지 않았습니다 — 값이 전달됐을 수 있습니다');
-  assert.equal(await loop(slow, hours.slice(2)), 1); assert.equal(over(slow.op), true); assert.equal(await first(slow.op, slow.k), '재검증 못 함 — 서버가 시한 안에 답하지 않았습니다 — 값이 전달됐을 수 있습니다(3번 해 봤습니다 — 자동으로는 더 넣지 않습니다)'); assert.equal((await row(slow.op, slow.k)).state, 'changed');
+  const slow = await mk('S4a', '10.90.5.1'); hook.login = (h) => (h === slow.ip ? 'timeout' : null); assert.equal(await loop(slow, hours.slice(0, 2)), 2); assert.equal(over(slow.op), false); assert.equal(await first(slow.op, slow.k), '재검증 못 함 — 서버가 답하지 않았습니다 — 값이 전달됐을 수 있습니다');
+  assert.equal(await loop(slow, hours.slice(2)), 1); assert.equal(over(slow.op), true); assert.equal(await first(slow.op, slow.k), '재검증 못 함 — 서버가 답하지 않았습니다 — 값이 전달됐을 수 있습니다(3번 해 봤습니다 — 자동으로는 더 넣지 않습니다)'); assert.equal((await row(slow.op, slow.k)).state, 'changed');
   const again = await mk('S4b', '10.90.5.2'); hook.login = (h) => (h === again.ip ? 'timeout' : null); assert.equal(await loop(again, [0, 1, 2, 3, 4, 5].map((i) => i / 6), { restart: true }), 3, '포탈을 다시 켤 때마다 처음부터 센다');
-  const off = await mk('S4c', '10.90.5.3'); hook.login = (h) => (h === off.ip ? 'unreachable' : null); assert.equal(await loop(off, hours.slice(0, 6)), 6); assert.equal(over(off.op), false); assert.equal(await first(off.op, off.k), '재검증 못 함 — 서버에 닿지 못했습니다'); assert.equal(await at(off.op, 25), 1); assert.equal(over(off.op), true, '하루가 지났는데 영영 본다');
+  const off = await mk('S4c', '10.90.5.3'); hook.login = (h) => (h === off.ip ? 'unreachable' : null); assert.equal(await loop(off, hours.slice(0, 6)), 6); assert.equal(over(off.op), false); assert.equal(await first(off.op, off.k), '재검증 못 함 — 서버에 닿지 못했거나 비밀번호를 보내기 전에 멈췄습니다(닿는데도 그러면 로그인 방식/vCenter 계정/인증서 승인을 확인하세요)'); assert.equal(await at(off.op, 25), 1); assert.equal(over(off.op), true, '하루가 지났는데 영영 본다');
   // 두 대가 섞여 있으면 — 세 번째에 끝난 서버는 다시 보지 않고(본 시각을 적는다), 콘솔은 더 볼 대수만 말한다 · 혼자면 세 번째에 회차가 끝난다
   const solo = await mk('S4i', '10.90.5.9'); hook.login = (h) => (h === solo.ip ? 'timeout' : null); await loop(solo, [0, 1.1, 2.2]); assert.equal(over(solo.op), true, '더 볼 서버가 없는데 끝나지 않았다');
   const [k1, k2] = [addI('S4j', '10.90.5.10'), addI('S4k', '10.90.5.11')]; const op2 = await run('s4-two', [k1, k2]); await close(op2); due(op2); hook.login = (h) => (h === '10.90.5.10' ? 'timeout' : h === '10.90.5.11' ? 'unreachable' : null); await loop({ op: op2 }, [0, 1.1]); told.length = 0; await at(op2, 2.2, { restart: true });
@@ -89,34 +89,42 @@ test('R76S-4 엣지가 실행한 뒤 오류로 회신했거나 결과를 빠뜨�
   const lost = await mk('S4e', '10.90.6.1'); assert.equal(await loop(lost, 'lost', H), 3); assert.equal(await first(lost.op, lost.k), '재검증 못 함 — 엣지가 실행 오류로 회신했습니다(3번 해 봤습니다 — 자동으로는 더 넣지 않습니다)'); assert.equal(over(lost.op), true);
   const omit = await mk('S4f', '10.90.6.2'); assert.equal(await loop(omit, 'omit', H), 3); assert.equal(await first(omit.op, omit.k), '재검증 못 함 — 결과를 받지 못했습니다(3번 해 봤습니다 — 자동으로는 더 넣지 않습니다)');
   const idle = await mk('S4g', '10.90.6.3'); hold = true; const cut = setInterval(() => Q.cancelQueuedEdgeJobs(idle.op, '꺼진 엣지'), 5); try { for (const h of H) assert.equal(await at(idle.op, h), 0); } finally { clearInterval(cut); hold = false; } assert.equal(over(idle.op), false); assert.match(await first(idle.op, idle.k), /^재검증 못 함 — 꺼진 엣지.*\(자동으로 다시 봅니다\)$/); assert.equal(await at(idle.op, 7), 1); assert.equal(over(idle.op), true);
-  const hand = await mk('S4h', '10.90.6.4'); hook.login = (h) => (h === hand.ip ? 'timeout' : null); for (let i = 0; i < 4; i += 1) await reverify(hand.op); assert.equal(over(hand.op), false); assert.equal(await first(hand.op, hand.k), '재검증 못 함 — 서버가 시한 안에 답하지 않았습니다 — 값이 전달됐을 수 있습니다'); hook.login = null; assert.equal(await at(hand.op, 0), 1); assert.match(await first(hand.op, hand.k), /^재검증 통과/);
+  const hand = await mk('S4h', '10.90.6.4'); hook.login = (h) => (h === hand.ip ? 'timeout' : null); for (let i = 0; i < 4; i += 1) await reverify(hand.op); assert.equal(over(hand.op), false); assert.equal(await first(hand.op, hand.k), '재검증 못 함 — 서버가 답하지 않았습니다 — 값이 전달됐을 수 있습니다'); hook.login = null; assert.equal(await at(hand.op, 0), 1); assert.match(await first(hand.op, hand.k), /^재검증 통과/);
 });
 
+const later = (ms, fn) => { Date.now = () => real() + ms; try { return fn(); } finally { Date.now = real; } };
 const PULL = (tag, ip, o = {}) => RI.setCollectorServers('Edge-A', 'KR-EDGE', tag ? [{ id: ip, name: 'e', host: `https://${ip}`, vcenterId: 'vcE', serviceTag: tag, type: 'idrac', inv: { system: { serviceTag: tag }, collectedAt: Date.now() }, ...o }] : []);
-const PUSH = (tag, ip, { agent = 'Edge-A', verified = true } = {}) => FL.setEdgeFleet(agent, tag ? [{ fleetId: tag, name: 'e', serviceTag: tag, model: 'R750', vcenterId: 'vcE', source: 'idrac', mgmtHost: ip }] : [], new Date().toISOString(), { verified });
+/** 지금 엣지는 '장비가 답한 태그 · 몇 초 전' 을 함께 싣는다(77회차 — dev). dev: null = 옛 엣지. */
+const PUSH = (tag, ip, { agent = 'Edge-A', verified = true, dev = { tag, read: true, age: 0 } } = {}) => FL.setEdgeFleet(agent, tag ? [{ fleetId: tag, name: 'e', serviceTag: tag, model: 'R750', vcenterId: 'vcE', source: 'idrac', mgmtHost: ip, ...(dev ? { dev } : {}) }] : [], new Date().toISOString(), { verified });
 
-test('R76S-3 엣지가 목록을 밀어 올리기만 해도 장비 교체를 안다 — 당겨 온 것과 다르면 나중에 받은 것 · 다른 엣지의 것 · 확인되지 않은 이름의 것은 보지 않는다', { timeout: 60_000 }, async () => {
-  const ip = '10.90.7.1'; const key = addI('S3', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); const see = async () => (await N.nowIndex(db)).device(G.idracOf(key)); PUSH('TAGAAA1', ip); const op = await run('s3-1', [key]); await close(op); const old = fleet.get(ip).root;
-  fleet.set(ip, { root: 'FACT-9' }); PUSH('TAGBBB2', ip); assert.equal(await see(), 'tagbbb2'); sent.length = 0; await reverify(op); assert.equal(to(ip).length, 0); assert.match(await first(op, key), /^재검증 안 함 — 회차를 만들 때와 장비 번호/);
-  const op2 = await run('s3-2', [key], { candidates: ['FACT-9'] }); assert.equal((await row(op2, key)).state, 'changed'); assert.equal(to(ip).some(([, , p]) => p === old), false, '앞 장비의 지금 비밀번호가 새 장비로 갔다'); await close(op2);
-  const later = (ms, fn) => { Date.now = () => real() + ms; try { fn(); } finally { Date.now = real; } };
-  PULL('TAGCCC3', ip); later(1000, () => PUSH('TAGDDD4', ip)); assert.equal(await see(), 'tagddd4'); later(2000, () => PULL('TAGCCC3', ip)); assert.equal(await see(), 'tagccc3'); PULL('', ip); assert.equal(await see(), 'tagddd4');
-  PUSH('', ip); assert.equal(await see(), 'tagaaa1'); PUSH('TAGEEE5', ip, { agent: 'Edge-Z' }); assert.equal(await see(), 'tagaaa1'); PUSH('TAGFFF6', ip, { verified: false }); assert.equal(await see(), 'tagaaa1'); PUSH('TAGGGG7', '10.90.7.2'); assert.equal(await see(), 'tagaaa1');
-  PUSH('TAGHHH8', `${ip}:8443`); assert.equal(await see(), 'tagaaa1', '포트가 다른 접속처다'); PUSH('TAGJJJ1', ip); assert.equal(await see(), 'tagjjj1');
-  PUSH('TAGKKK1', '10.90.7.3', { agent: 'Edge-Q', verified: false }); assert.equal(FL.edgeFleetShared('Edge-Q'), null, '확인되지 않은 이름의 목록'); assert.equal(FL.edgeFleetShared('Edge-A').list.length, 1);
-  Date.now = () => real() + 31 * 60_000; try { assert.equal(await see(), 'tagaaa1', '반 시간 넘게 올리지 않은 엣지의 옛 목록'); PUSH('TAGIII9', ip, { agent: 'edge-a' }); assert.equal(await see(), 'tagiii9', '이름의 대소문자만 다른 같은 엣지'); PUSH('', ip, { agent: 'edge-a' }); } finally { Date.now = real; }
+test('R76S-3 · 77회차 엣지가 목록을 밀어 올리기만 해도 장비 교체를 안다 — 당겨 온 것과 다르면 장비가 나중에 답한 것 · 다른 엣지의 것 · 확인되지 않은 이름의 것은 보지 않는다', { timeout: 60_000 }, async () => {
+  const ip = '10.90.7.1'; const M = 60_000; const key = addI('S3', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); const see = async () => { const d = (await N.nowIndex(db)).device(G.idracOf(key)); return d.split ? `갈림:${[...d.tags].sort()}` : d.tag; }; PUSH('TAGAAA1', ip); const op = await run('s3-1', [key]); await close(op); const old = fleet.get(ip).root;
+  try {
+    // 비밀번호를 보낼 때도 그 시각이다(엣지가 답한 때가 등록보다 앞설 수 없게 몇 분 뒤로 옮겨 본다)
+    fleet.set(ip, { root: 'FACT-9' }); Date.now = () => real() + 5 * M; PUSH('TAGBBB2', ip, { dev: null }); assert.equal(await see(), '갈림:tagaaa1,tagbbb2', '옛 엣지 — 언제 읽은 태그인지 모른다'); sent.length = 0; assert.match((await reverify(op)).err, /지금 재검증할 수 없는 1대/); assert.match(await first(op, key), /^재검증 안 함 — .*서비스 태그가 엇갈/); assert.equal(to(ip).length, 0);
+    PUSH('TAGBBB2', ip); IINV.setInventory('S3', { system: { serviceTag: 'TAGBBB2' }, collectedAt: Date.now() });   // 이 시험의 엣지는 같은 프로세스라 등록부도 같다 — 엣지가 자기 장비에서 읽은 것
+    assert.equal(await see(), 'tagbbb2'); sent.length = 0; await reverify(op); assert.equal(to(ip).length, 0); assert.match(await first(op, key), /^재검증 안 함 — 회차를 만들 때와 장비 번호/);
+    const op2 = await run('s3-2', [key], { candidates: ['FACT-9'] }); assert.equal((await row(op2, key)).state, 'changed'); assert.equal(to(ip).some(([, , p]) => p === old), false, '앞 장비의 지금 비밀번호가 새 장비로 갔다'); await close(op2);
+  } finally { Date.now = real; }
+  const T = async (ms, fn) => { Date.now = () => real() + ms; try { fn?.(); return await see(); } finally { Date.now = real; } };
+  await T(10 * M, () => PULL('TAGCCC3', ip)); assert.equal(await T(15 * M, () => PUSH('TAGDDD4', ip)), 'tagddd4'); assert.equal(await T(20 * M, () => PULL('TAGCCC3', ip)), 'tagccc3'); assert.equal(await T(20 * M, () => PULL('', ip)), 'tagddd4');
+  assert.equal(await T(20 * M, () => PUSH('', ip)), 'tagaaa1'); assert.equal(await T(20 * M, () => PUSH('TAGEEE5', ip, { agent: 'Edge-Z' })), 'tagaaa1'); assert.equal(await T(20 * M, () => PUSH('TAGFFF6', ip, { verified: false })), 'tagaaa1'); assert.equal(await T(20 * M, () => PUSH('TAGGGG7', '10.90.7.2')), 'tagaaa1');
+  assert.equal(await T(20 * M, () => PUSH('TAGHHH8', `${ip}:8443`)), 'tagaaa1', '포트가 다른 접속처다'); assert.equal(await T(20 * M, () => PUSH('TAGJJJ1', ip)), 'tagjjj1');
+  later(20 * M, () => { PUSH('TAGKKK1', '10.90.7.3', { agent: 'Edge-Q', verified: false }); assert.equal(FL.edgeFleetShared('Edge-Q'), null, '확인되지 않은 이름의 목록'); assert.equal(FL.edgeFleetShared('Edge-A').list.length, 1); });
+  assert.equal(await T(51 * M), 'tagaaa1', '반 시간 넘게 올리지 않은 엣지의 옛 목록'); assert.equal(await T(51 * M, () => PUSH('TAGIII9', ip, { agent: 'edge-a' })), 'tagiii9', '이름의 대소문자만 다른 같은 엣지'); await T(51 * M, () => PUSH('', ip, { agent: 'edge-a' }));
 });
 
 test('R76S-5 엣지로 옮기는 중이라 보관한 iDRAC 도 맡을 엣지가 올린 태그를 본다 · 올린 것이 없으면 보관할 때 장비가 답한 태그', { timeout: 60_000 }, async () => {
-  const ip = '10.90.8.1'; const key = addI('S5', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); PULL('TAGAAA1', ip); const op = await run('s5-1', [key]); await close(op); fleet.set(ip, { root: 'FACT-9' }); PULL('TAGBBB2', ip); G.hold('s5', { idrac: key });
-  const held = () => G.HOLD.heldEntries('idrac')[0]; assert.equal((await N.nowIndex(db)).device(held()), 'tagbbb2'); sent.length = 0; await reverify(op); assert.equal(to(ip).length, 0, '새 장비가 앞 장비의 비밀번호를 받았다'); assert.equal((await row(op, key)).state, 'changed'); assert.match(await first(op, key), /^재검증 안 함 — 회차를 만들 때와 장비 번호/);
-  PULL('', ip); assert.equal((await N.nowIndex(db)).device(held()), 'tagaaa1');
+  const ip = '10.90.8.1'; const key = addI('S5', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); PULL('TAGAAA1', ip); const op = await run('s5-1', [key]); await close(op); fleet.set(ip, { root: 'FACT-9' }); later(1000, () => PULL('TAGBBB2', ip)); G.hold('s5', { idrac: key });
+  const held = () => G.HOLD.heldEntries('idrac')[0]; assert.equal((await N.nowIndex(db)).device(held()).tag, 'tagbbb2'); sent.length = 0; await reverify(op); assert.equal(to(ip).length, 0, '새 장비가 앞 장비의 비밀번호를 받았다'); assert.equal((await row(op, key)).state, 'changed'); assert.match(await first(op, key), /^재검증 안 함 — 회차를 만들 때와 장비 번호/);
+  PULL('', ip); assert.equal((await N.nowIndex(db)).device(held()).tag, 'tagaaa1');
 });
 
 test('R76S-6 엣지가 올린 태그로 다른 법인의 등록을 같은 장비로 보지 않는다 — 저장 비밀번호는 그대로 · 이 포탈이 아는 태그가 같으면 함께 갱신', { timeout: 60_000 }, async () => {
-  const ip = '10.90.9.1'; const a = addI('S6a', ip, { serviceTag: 'TAGAAA1' }); const b = addI('S6b', ip, { vcenterId: 'vcE', serviceTag: 'TAGBBB2', password: 'EDGE-PW' }); PULL('TAGAAA1', ip); assert.equal((await N.nowIndex(db)).device(G.idracOf(b)), 'tagaaa1', '엣지가 올린 태그가 거짓이다');
+  const ip = '10.90.9.1'; const a = addI('S6a', ip, { serviceTag: 'TAGAAA1' }); const b = addI('S6b', ip, { vcenterId: 'vcE', serviceTag: 'TAGBBB2', password: 'EDGE-PW' }); later(1000, () => PULL('TAGAAA1', ip)); assert.equal((await N.nowIndex(db)).device(G.idracOf(b)).tag, 'tagaaa1', '엣지가 올린 태그가 거짓이다');
   const op = await run('s6-1', [a]); assert.equal((await row(op, a)).state, 'changed'); assert.equal(G.idracOf(b).password, 'EDGE-PW', '엣지 법인의 저장 비밀번호를 덮었다'); await close(op); PULL('', ip);
-  const c = addI('S6c', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); fleet.set(ip, { root: 'OLD-1' }); const op2 = await run('s6-2', [a]); assert.equal(G.idracOf(c).password, fleet.get(ip).root, '등록된 태그까지 같은 둘째 등록'); await close(op2);
+  const c2 = addI('S6c', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); let op3 = await run('s6-3', [a], { candidates: [fleet.get(ip).root] }); assert.equal(G.idracOf(c2).password, 'OLD-1', '같은 엣지 · 같은 주소에 다른 태그의 등록(S6b)이 있다'); assert.match((await row(op3, a)).detail, /같은 주소의 다른 등록\(‘S6c’\)은 서비스 태그가 엇갈려/); await close(op3); assert.equal(G.IDR.removeServer('S6b').ok, true);
+  const c = c2; fleet.set(ip, { root: 'OLD-1' }); const op2 = await run('s6-2', [a]); assert.equal(G.idracOf(c).password, fleet.get(ip).root, '등록된 태그까지 같은 둘째 등록'); await close(op2);
 });
 
 test('R76S-7 AD 읽기 계정 — 담당 엣지가 어긋났거나 없는 법인에서는 어디로도 비밀번호를 보내지 않고 까닭을 말한다', { timeout: 60_000 }, async () => {

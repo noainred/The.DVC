@@ -40,6 +40,7 @@
 import crypto from 'node:crypto';
 import { batchBudgetMs } from './exec.js';
 import { sanitizeEdgeCredSync } from './sanitize.js';
+import { noteAsks } from './deviceNow.js';
 
 export const PICKUP_MS = 120_000;
 export const SECRET_TTL_MS = 120_000;
@@ -96,7 +97,7 @@ function finish(job, result) {
  * @param {'precheck'|'change'|'verify'|'ad'} kind
  * @param {object} args 비밀이 아닌 인자(대상의 주소 · 고유 번호 등)
  * @param {object} secret 비밀 인자(인출 때 한 번 넘기고 지운다)
- * @param {{concurrency?:number, tag?:string, guard?:()=>string|null, beforeStart?:()=>void|false}} [o] beforeStart = 실행이 시작되기 직전의 표시(**동기** · 던지면 시작하지 않는다 ·
+ * @param {{concurrency?:number, tag?:string, guard?:(out:boolean)=>string|null, beforeStart?:()=>void|false}} [o] guard = 내보내기 전의 확인(막을 까닭 또는 null) · out = 묶음을 이미 엣지가 가져갔는가(시작 승인 때 — args 를 고쳐도 가지 않는다) · beforeStart = 실행이 시작되기 직전의 표시(**동기** · 던지면 시작하지 않는다 ·
  *   프로세스 재시작 뒤에도 남는 기록 — 전원 장애 기준은 아니다: `ledger.markSentSync`)
  * @returns {Promise<{ok:true, result:any}|{ok:false, notSent?:true, afterGo?:true, unknown?:true, reason:string}>}
  */
@@ -128,9 +129,10 @@ function markStart(job) {
 const MARK_FAILED_TEXT = '보냄 표시를 기록하지 못해 시작하지 않았습니다 — 서버에는 아무것도 보내지 않았습니다.';
 
 /** 이 엣지 몫을 꺼낸다 — 한 번에 하나. 이미 가져가 돌리는 묶음이 있으면 주지 않는다. */
-export function takeEdgeJobs(agentName, { startAck = false } = {}) {
+export function takeEdgeJobs(agentName, { startAck = false, asks = false } = {}) {
   const me = lc(agentName);
   if (!me) return [];
+  noteAsks(me, asks === true);   // 비밀번호를 넣기 전에 장비에게 태그를 묻는 엣지인가(deviceNow.js)
   const mine = [..._jobs.values()].filter((j) => lc(j.agent) === me);
   if (mine.some(held)) return [];
   // 인출 직전에 부른 쪽의 조건(멈춤 · 허용 시간 창)을 **다시** 본다(반증 v3.94-6) — 줄 선 묶음은 넣은 때의 판정으로 최대 HOLD_MAX_MS 뒤에 나갈 수 있었다.
@@ -138,7 +140,7 @@ export function takeEdgeJobs(agentName, { startAck = false } = {}) {
   let job = null;
   for (const j of mine.filter((x) => x.status === 'queued').sort((x, y) => x.at - y.at)) {
     let why = null;
-    if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
+    if (j.guard) { try { why = j.guard(false); } catch { why = '보내기 전 확인에 실패했습니다'; } }
     if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
     // 옛 엣지(표지 없는 인출)는 인출이 곧 시작이다 — 비밀을 내주기 **전에** '보냄' 을 기록한다. 기록하지 못하면 내주지 않는다.
     if (startAck !== true && !markStart(j)) { finish(j, { ok: false, notSent: true, reason: MARK_FAILED_TEXT }); continue; }
@@ -185,7 +187,7 @@ export function startEdgeJob(id, agentName) {
   if (lc(job.agent) !== lc(agentName)) return no(403, '이 작업의 대상 엣지가 아닙니다.');
   if (job.status !== 'taken') return no(409, job.status === 'queued' ? '아직 인출되지 않은 작업입니다.' : '이미 시작을 승인한 작업입니다 — 다시 실행하지 마세요.');
   let why = null;
-  if (job.guard) { try { why = job.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
+  if (job.guard) { try { why = job.guard(true); } catch { why = '보내기 전 확인에 실패했습니다'; } }
   if (why) {
     finish(job, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` });
     return no(409, '시작이 취소됐습니다 — 실행하지 마세요.');

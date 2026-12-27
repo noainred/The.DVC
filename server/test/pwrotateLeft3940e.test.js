@@ -153,6 +153,6 @@ test('소스 — 재검증 거부 표지 · 줄 선 묶음 재확인이 실제 �
   // 새 값이 검증되면 표지를 지운다
   assert.match(ledger.slice(ledger.indexOf('export async function commitVerified'), ledger.indexOf('export async function markCheck')), /DELETE FROM ledger_stale/);
   // 러너: 엣지 묶음에 회차 표지 · 인출 직전 판정(멈춤 · 허용 시간)을 싣고, 멈출 때 줄 선 묶음을 거둔다
-  assert.match(runner, /tag: op\.id,/); assert.match(runner, /guard: \(\) => \(run\.stop \?/); assert.match(runner, /!inWindow\(set\.window, tzOfCorp\(set\.window, x\.t\.corp\)\)/);
+  assert.match(runner, /tag: op\.id,/); assert.match(runner, /guard: \(out\) => \(run\.stop \?/); assert.match(runner, /!inWindow\(set\.window, tzOfCorp\(set\.window, x\.t\.corp\)\)/);
   assert.match(runner, /export function stopOp\(opId\) \{[^}]*cancelQueuedEdgeJobs\(opId/);
 });

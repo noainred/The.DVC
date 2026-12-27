@@ -213,6 +213,6 @@ test('화면 — 갱신 실패 줄을 여섯 화면이 쓴다 · 할 일이 없�
   for (const f of ['PwLedger.jsx', 'PwTargets.jsx', 'PwFolder.jsx', 'PwSurvey.jsx', 'PwAd.jsx', 'PwRun.jsx']) assert.match(fs.readFileSync(path.join(dir, f), 'utf8'), /<StaleNote error=\{(?:err|error|rowsErr)\} \/>/, f);
   const run = fs.readFileSync(path.join(dir, 'PwRun.jsx'), 'utf8');
   // 랙 75회차 R75L-2: '제외' 가운데 ‘다시 대기로’ 가 받는 것(단계가 뺀 서버 — 주소 · 장비가 바뀜 · 목록에 없음)에는 있다. 어느 상태인지는 pwText.canRetry(웹 rackR75Wfix1223 이 상태별로 본다)
-  assert.match(run, /canRetry\(r\) \|\| \(r\.rawState === 'pending' && !r\.prechecked\)/);
+  assert.match(run, /canRetry\(r\) \|\| canPrecheck\(r\) \? <input type="checkbox"/);
   assert.equal(/canRetry\(r\) \|\| !r\.prechecked/.test(run), false);
 });

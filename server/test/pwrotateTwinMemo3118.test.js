@@ -791,7 +791,7 @@ test('5차 3번 — 직접 확인되는 계정 + 경유해야 하는 계정이 �
         assert.equal(JSON.stringify(j[0].secret).includes(newRoot), false, '그 값도 없다'); assert.equal(j[0].secret.via, null);
       }
       let t = row(op.id, b.key);
-      assert.deepEqual([t.state, t.reason, t.reason_prev], [state0, 'via-rejected', reason0], `${engine}: 변경됨으로 확정하지 않는다(상태는 그대로 · 사유는 경유 막힘)`); assert.notEqual(t.state, 'changed');
+      assert.deepEqual([t.state, t.reason, t.reason_prev], [state0, reason0, null], `${engine}: 변경됨으로 확정하지 않는다(상태는 그대로 · 방금 그 값이 통했으니 경유는 더 막혀 있지 않다)`); assert.notEqual(t.state, 'changed');
       assert.deepEqual(acctStates(op.id, b.key), { root: 'verify-pending', admin: 'changed' });
       assert.equal(ledOf(b.key).some((x) => x.startsWith('admin:verified')), true); assert.equal(ledOf(b.key).some((x) => x.startsWith('root:verified')), false, 'root 는 확정되지 않았다');
       const pv = await O.closePreview(op.id); assert.equal(pv.changed, 0, '닫기 미리보기에서도 변경됨이 아니다');

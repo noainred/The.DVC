@@ -13,7 +13,7 @@ import { pwRig } from './_pwRig.js';
 
 const G = await pwRig('rackr75s', { edge: 'Edge-A' }); const { S, BM, IDR, R, C, V, L, St, DB, store, fleet, sent, hook, targets, note, mk, wait, run, close, reverify, addI, addB, scan, osOf, idracOf, tmp } = G;
 const T = await import(`${S}/pwrotate/targets.js`); const N = await import(`${S}/pwrotate/nowAt.js`); const Q = await import(`${S}/pwrotate/edgeOps.js`); const W = await import(`${S}/agent/pwrotateWorker.js`);
-const RI = await import(`${S}/collector/remoteInventory.js`); const CO = await import(`${S}/collector/registry.js`); const INVC = await import(`${S}/central/inventory.js`); const { deviceReader } = await import(`${S}/pwrotate/deviceNow.js`);
+const RI = await import(`${S}/collector/remoteInventory.js`); const CO = await import(`${S}/collector/registry.js`); const INVC = await import(`${S}/central/inventory.js`); const IINV = await import(`${S}/idrac/invCache.js`); const { deviceReader } = await import(`${S}/pwrotate/deviceNow.js`);
 /* 엣지 둘(Edge-A · Edge-B)이 이 프로세스 안에서 일감을 꺼내 간다 — 누가 접속했는지는 via 가 적는다 */
 const via = []; let who = '중앙'; const push = sent.push.bind(sent); sent.push = (x) => { via.push([who, x[0], x[2]]); return push(x); };
 let busy = false; const work = async (edge) => { for (const j of Q.takeEdgeJobs(edge, { startAck: true })) { if (!Q.startEdgeJob(j.id, edge).go) continue; who = edge; try { Q.completeEdgeJob(j.id, edge, await W.runPwRotateJob(j, { receivedAt: Date.now(), _syncEdge: async () => null })); } finally { who = '중앙'; } } };
@@ -90,7 +90,7 @@ test('R75S-3 한 묶음 안에서 맡은 곳이 갈리면 저마다 제 자리�
 });
 
 test('보내지 않은 까닭의 글에는 메모의 칸을 가르는 글자가 없다 — 있으면 다음 결과가 거두지 못하고 조각이 쌓인다', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '../src/pwrotate/runner.js'), 'utf8'); const at = src.indexOf('const SKIP_WHY = Object.freeze({'); const texts = [...src.slice(at, src.indexOf('});', at)).matchAll(/^ {2}(\w+): '([^']+)',$/gm)]; assert.deepEqual(texts.map((m) => m[1]).sort(), ['addr', 'device', 'gone', 'moving', 'sealed', 'unread', 'where']);
+  const src = fs.readFileSync(path.join(import.meta.dirname, '../src/pwrotate/runner.js'), 'utf8'); const at = src.indexOf('const SKIP_WHY = Object.freeze({'); const texts = [...src.slice(at, src.indexOf('});', at)).matchAll(/^ {2}'?([\w-]+)'?: '([^']+)',$/gm)]; assert.deepEqual(texts.map((m) => m[1]).sort(), ['addr', 'device', 'edge-unread', 'gone', 'moving', 'sealed', 'silent', 'split', 'unread', 'where']);
   for (const [, k, v] of texts) assert.equal(v.includes(' · '), false, k);
 });
 
@@ -106,23 +106,26 @@ test('R75S-3 도는 중에 담당 엣지를 바꾸면 남은 서버는 새 엣�
 
 test('R75S-3 vCenter 등록부를 못 읽는 동안은 보내지 않는다 — 엣지가 맡은 법인의 서버를 이 포탈의 것으로 보지 않는다', async () => {
   const k = addI('U1', '10.71.3.1', { vcenterId: 'vcE' }); const op = (await mk('unr', [k])).id; const d = await DB.pwDb(); fs.writeFileSync(VC, '{깨짐');
-  try { const idx = await N.nowIndex(d); assert.throws(() => idx.exec({ key: k }), (e) => e.status === 503 && /vCenter 등록부\(vcenters\.json\)를 읽지 못해/.test(e.message)); assert.equal(idx.device({ ...idracOf(k), serviceTag: 'UREG1' }), 'ureg1', '어느 장비인지는 이 포탈이 아는 것으로 답한다(보내는 것은 위에서 막힌다)'); await wait(R.startPrecheck(op)).catch(() => {}); assert.deepEqual(by('10.71.3.1'), []); assert.equal((await one(op, k)).state, 'pending'); } finally { back(); }
+  try { const idx = await N.nowIndex(d); assert.throws(() => idx.exec({ key: k }), (e) => e.status === 503 && /vCenter 등록부\(vcenters\.json\)를 읽지 못해/.test(e.message)); assert.equal(idx.device({ ...idracOf(k), serviceTag: 'UREG1' }).tag, 'ureg1', '어느 장비인지는 이 포탈이 아는 것으로 답한다(보내는 것은 위에서 막힌다)'); await wait(R.startPrecheck(op)).catch(() => {}); assert.deepEqual(by('10.71.3.1'), []); assert.equal((await one(op, k)).state, 'pending'); } finally { back(); }
   await R.closeOp(op, { cancel: true });
 });
 
 test('R75S-2 엣지가 맡은 iDRAC 의 장비 교체 — 엣지가 올린 태그로 알아보고, 앞 장비의 지금 비밀번호를 보내지 않는다', async () => {
   const ip = '10.72.0.1'; const k = addI('E1', ip, { vcenterId: 'vcE', serviceTag: 'TAGAAA1' }); edgeSees('Edge-A', [[ip, 'TAGAAA1']]); const op = await run('swap', [k]); await close(op); const old = fleet.get(ip).root;
-  fleet.set(ip, { root: 'FACT-9' }); edgeSees('Edge-A', [[ip, 'TAGBBB2']]); assert.equal(idracOf(k).serviceTag, 'TAGAAA1', '중앙 등록부의 태그는 그대로다'); assert.equal((await V.targetsWithStatus('idrac')).rows.find((r) => r.key === k).ledger.moved, 'device'); sent.length = 0;
+  fleet.set(ip, { root: 'FACT-9' }); edgeSees('Edge-A', [[ip, 'TAGBBB2']]); IINV.setInventory('E1', { system: { serviceTag: 'TAGBBB2' }, collectedAt: Date.now() });   // 이 시험의 엣지는 같은 프로세스라 등록부도 같다 — 엣지가 자기 장비에서 읽은 것
+  assert.equal(idracOf(k).serviceTag, 'TAGAAA1', '중앙 등록부의 태그는 그대로다'); assert.equal((await V.targetsWithStatus('idrac')).rows.find((r) => r.key === k).ledger.moved, 'device'); sent.length = 0;
   assert.match((await reverify(op)).err, /재검증할 서버가 없습니다/); assert.equal(sent.length, 0); const op2 = await run('swap2', [k], { candidates: ['FACT-9'] }); assert.equal((await one(op2, k)).state, 'changed'); assert.equal(sent.some((x) => x[2] === old), false); await close(op2); back();
 });
 
-test('R75S-2 어느 장비인가 — 맡은 엣지의 목록에서 같은 접속처 것만 · 모르거나 갈리면 이 포탈이 아는 것으로', () => {
-  const tag = (host, exec) => deviceReader()({ host, serviceTag: 'REG1' }, exec); edgeSees('Edge-A', [['10.72.1.1', 'EA1'], ['10.72.1.2', '', 'EAREG'], ['10.72.1.3', 'P1'], ['10.72.1.3', 'P2'], ['10.72.1.4', '0000000', 'To Be Filled By O.E.M.'], ['10.72.1.5', 'RD1', 'RD0']]); edgeSees('Edge-B', [['10.72.1.1', 'EB1']]);
-  const T0 = [['그 엣지의 것', 'https://10.72.1.1', 'edge:Edge-A', 'ea1'], ['다른 엣지의 같은 사설 주소', 'https://10.72.1.1', 'edge:Edge-B', 'eb1'], ['이 포탈이 맡은 것', 'https://10.72.1.1', 'local', 'reg1'], ['엣지가 아직 읽지 못함 — 엣지 등록의 태그', 'https://10.72.1.2', 'edge:Edge-A', 'eareg'], ['장비가 답한 것이 먼저', 'https://10.72.1.5', 'edge:Edge-A', 'rd1'], ['둘로 갈림', 'https://10.72.1.3', 'edge:Edge-A', 'reg1'], ['공장 기본 태그', 'https://10.72.1.4', 'edge:Edge-A', 'reg1'], ['엣지가 모르는 주소', 'https://10.72.1.9', 'edge:Edge-A', 'reg1'], ['다른 포트', 'https://10.72.1.1:8443', 'edge:Edge-A', 'reg1'], ['목록이 없는 엣지', 'https://10.72.1.1', 'edge:Edge-Q', 'reg1'], ['정할 수 없음', 'https://10.72.1.1', 'conflict', 'reg1'], ['주소 없음', '', 'edge:Edge-A', 'reg1']];
-  for (const [name, host, exec, want] of T0) assert.equal(tag(host, exec), want, name);
+test('R75S-2 · 77회차 어느 장비인가 — 맡은 엣지의 목록에서 같은 접속처 것만 듣는다 · 장비가 답한 새 태그가 이기고, 앞뒤를 모르는데 다르면 답하지 않는다(옛 엣지 — dev 칸이 없다)', () => {
+  const say = (host, exec, list = []) => { const d = deviceReader({ list: () => list, place: () => exec })({ id: 'q1', host, serviceTag: 'REG1' }); return d.split ? `갈림:${[...d.tags].sort()}` : d.tag; }; const t = Date.now();
+  const rows = (l) => l.map(([ip, tag, reg = tag, at = t]) => ({ id: ip, name: ip, host: `https://${ip}`, vcenterId: 'vcE', serviceTag: reg, type: 'idrac', inv: tag ? { system: { serviceTag: tag }, collectedAt: at } : null }));
+  RI.setCollectorServers('Edge-A', 'Edge-A', rows([['10.72.1.1', 'EA1'], ['10.72.1.2', '', 'EAREG'], ['10.72.1.3', 'P1'], ['10.72.1.3', 'P2'], ['10.72.1.4', '0000000', 'To Be Filled By O.E.M.'], ['10.72.1.5', 'RD1', 'RD0'], ['10.72.1.6', 'OLD6', 'OLD6', t - 60_000], ['10.72.1.6', 'NEW6']])); RI.setCollectorServers('Edge-B', 'Edge-B', rows([['10.72.1.1', 'EB1']]));
+  const T0 = [['그 엣지의 것', 'https://10.72.1.1', 'edge:Edge-A', 'ea1'], ['다른 엣지의 같은 사설 주소', 'https://10.72.1.1', 'edge:Edge-B', 'eb1'], ['이 포탈이 맡은 것', 'https://10.72.1.1', 'local', 'reg1'], ['엣지가 아직 읽지 못함 — 적힌 것끼리 다르다', 'https://10.72.1.2', 'edge:Edge-A', '갈림:eareg,reg1'], ['장비가 답한 것이 먼저', 'https://10.72.1.5', 'edge:Edge-A', 'rd1'], ['같은 때 읽은 둘로 갈림', 'https://10.72.1.3', 'edge:Edge-A', '갈림:p1,p2,reg1'], ['둘 다 읽었으면 나중 것', 'https://10.72.1.6', 'edge:Edge-A', 'new6'], ['공장 기본 태그', 'https://10.72.1.4', 'edge:Edge-A', 'reg1'], ['엣지가 모르는 주소', 'https://10.72.1.9', 'edge:Edge-A', 'reg1'], ['다른 포트', 'https://10.72.1.1:8443', 'edge:Edge-A', 'reg1'], ['목록이 없는 엣지', 'https://10.72.1.1', 'edge:Edge-Q', 'reg1'], ['정할 수 없음', 'https://10.72.1.1', 'conflict', 'reg1'], ['주소 없음', '', 'edge:Edge-A', 'reg1']];
+  for (const [name, host, exec, want] of T0) assert.equal(say(host, exec), want, name);
   // 수집 서버의 번호가 엣지 이름과 다른 보통 등록 — 이름으로 찾아 그 번호의 목록을 본다 · OME(관리 서버) 항목의 태그는 장비의 것이 아니다
   const c = CO.addCollector({ id: 'col-named', name: 'Edge-Named', url: 'https://10.72.9.1:8443', token: 'tok-1234567890abcdef' }, { transport: 'push' }); assert.equal(c.ok, true, JSON.stringify(c)); const id = CO.findCollectorByName('Edge-Named').id; assert.notEqual(id, 'Edge-Named');
-  RI.setCollectorServers(id, 'Edge-Named', [{ id: 'a', name: 'a', host: 'https://10.72.9.2', type: 'idrac', serviceTag: 'NM1', inv: null }, { id: 'o', name: 'o', host: 'https://10.72.9.3', type: 'ome', serviceTag: 'OME1', inv: null }]); assert.deepEqual([tag('https://10.72.9.2', 'edge:Edge-Named'), tag('https://10.72.9.3', 'edge:Edge-Named')], ['nm1', 'reg1']);
+  RI.setCollectorServers(id, 'Edge-Named', [...rows([['10.72.9.2', 'NM1']]), { id: 'o', name: 'o', host: 'https://10.72.9.3', type: 'ome', serviceTag: 'OME1', inv: null }]); assert.deepEqual([say('https://10.72.9.2', 'edge:Edge-Named'), say('https://10.72.9.3', 'edge:Edge-Named')], ['nm1', 'reg1']);
 });
 
 test('R75S-1 같은 iDRAC 의 둘째 등록 — 어느 쪽의 vCenter 가 등록에서 빠졌어도 새 비밀번호를 함께 적는다', async () => {

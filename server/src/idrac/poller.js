@@ -225,7 +225,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
     return;
   }
   // live/auto: mock 데모 잔존 항목(id 'mock-')은 실제 폴 대상에서 제외(가짜 주소 폴 잡음 방지).
-  const registry = loadRegistry();
+  const listedAt = staleMarkOf(); const registry = loadRegistry();   // 이 목록을 뜬 뒤에 주소가 바뀐 서버는 옛 주소를 읽는다(77회차 — 앞 장비의 인벤토리가 새 주소에 붙었다)
   if (!only && Date.now() - _sensorPathPruneAt >= INVENTORY_MAX_AGE_MS) {
     _sensorPathPruneAt = Date.now();
     try { pruneSensorPathCache(registry); } catch { /* 캐시 정리 실패가 폴을 막지 않는다 */ }
@@ -371,21 +371,21 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
             if (inv.collections && typeof inv.collections === 'object') inv.collections.fans = sensorFans?.length ? 'ok' : (sensorErr ? 'failed' : 'ok');
             // 기준 물려주기 — 이번에 ok 면 ok, 실패면 앞 기준 그대로(없으면 실패)
             if (inv.collections && typeof inv.collections === 'object') inv.collBase = Object.fromEntries(Object.entries(inv.collections).map(([k, v]) => [k, v === 'ok' ? 'ok' : (prevBase?.[k] === 'ok' ? 'ok' : 'failed')]));
-            setInventory(s.id, inv, { mark });
-            invRefreshed += 1;
+            const taken = setInventory(s.id, inv, { mark, since: listedAt });
+            if (taken) invRefreshed += 1;
             // 이벤트 읽기는 장비에 닿았고 부품 컬렉션이 모두 읽혔을 때만 ‘읽음’ — fetchInventory 는 503 · 404 에도 던지지 않고 reachable:false · 컬렉션 failed 를 돌려줘
             //   읽음으로 쳐 재읽기 표지가 지워지고 30분 동안 다시 읽지 않았다(반증 14a H1). 못 읽음이면 호출부가 표지를 세워 다음 정규 주기가 한 번 다시 읽는다(urgent)
             //   늘 실패하는 컬렉션(GPU 없는 서버 등)은 세지 않는다 — 앞 읽기에서 ‘ok’ 였던 컬렉션이 이번에 실패했을 때만(장비가 잠시 바쁨 · 부분 응답). 앞 읽기가 없으면 닿았는지만 본다
             const coll = inv?.collections && typeof inv.collections === 'object' ? inv.collections : {};
-            const fullRead = inv?.reachable === true && !Object.entries(coll).some(([k, v]) => v === 'failed' && prevBase?.[k] === 'ok');
+            const fullRead = taken && inv?.reachable === true && !Object.entries(coll).some(([k, v]) => v === 'failed' && prevBase?.[k] === 'ok');
             if (only) {
               if (fullRead) invRead.add(String(s.id));
               // 판정은 다시 읽은 서버마다 깨운다(6회차 엣지 #2) — 못 읽은 컬렉션은 전이가 보류하므로 깨워도 닫히지 않는다
               if (onRefreshed) { try { onRefreshed(String(s.id)); } catch { /* 판정 고리 실패가 읽기를 막지 않는다 */ } }
             }
-            if (forced) evRefreshed += 1;
+            if (forced && taken) evRefreshed += 1;
             // v2.611(감사 COL2611-01): v2.610 스캔이 HPE 의 제품번호(SKU)를 서비스태그로 등록했으면 시리얼로 1회 교정한다.
-            if (inv.system?.hpe) { try { correctHpeServiceTag(s.id, { sku: inv.system.sku, serial: inv.system.serialNumber }); } catch { /* 교정 실패가 수집을 막지 않는다 */ } }
+            if (taken && inv.system?.hpe) { try { correctHpeServiceTag(s.id, { sku: inv.system.sku, serial: inv.system.serialNumber }); } catch { /* 교정 실패가 수집을 막지 않는다 */ } }
           } catch { /* keep last */ }
         }
         // v2.659: Sensors 컬렉션(전압·전류·전력·퍼센트까지)은 인벤토리와 같은 느린 주기로만 — 매 주기 읽으면

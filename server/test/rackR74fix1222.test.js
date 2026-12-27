@@ -60,7 +60,7 @@ test('R74M-1 결과를 모르는 서버의 검증 · 엣지로 옮기는 중인 
   move('V1', '10.61.3.1', await cur(a)); await wait(R.startVerify(op)); t = await one(op, a); assert.equal(t.state, 'changed'); assert.doesNotMatch(t.detail || '', /검증 안 함/); await close(op);
   // 보관한 항목은 아직 포탈의 서버다 — 주소가 그대로면 바꾼다 · 장비는 보관할 때 답한 태그로 본다
   const b = addI('V2', '10.61.3.2', { serviceTag: 'REGTAG2' }); inv('V2', 'REALTAG2'); const op2 = await run('ver', [b], { between: () => hold('V2', { idrac: b }) }); assert.equal((await one(op2, b)).state, 'changed'); assert.equal((await epOf(b)).u, 'realtag2');
-  assert.equal(INV.getInventory('V2'), null, '등록에서 빼면 인벤토리는 지워진다'); const he = HOLD.heldEntries('idrac').find((x) => x.id === 'V2'); assert.deepEqual([HOLD.heldTagOf(he), he.serviceTag, 'tag' in he], ['realtag2', 'REGTAG2', false], '되살릴 항목은 그대로 둔다'); sent.length = 0;
+  assert.equal(INV.getInventory('V2'), null, '등록에서 빼면 인벤토리는 지워진다'); const he = HOLD.heldEntries('idrac').find((x) => x.id === 'V2'); assert.deepEqual([HOLD.heldClaim(he).tag, he.serviceTag, 'tag' in he], ['realtag2', 'REGTAG2', false], '되살릴 항목은 그대로 둔다'); sent.length = 0;
   assert.equal((await reverify(op2)).started, 1); assert.equal(got('10.61.3.2').length, 1); await close(op2);
   // 못 읽은 것은 없는 것이 아니다 — 보내지 않고 멈춘다(제외로 적지 않는다)
   const c = addI('V3', '10.61.3.3'); const op3 = (await mk('ver', [c])).id; const F = path.join(tmp, 'idrac.json'); const keep = fs.readFileSync(F); fs.writeFileSync(F, keep.subarray(0, keep.length >> 1)); sent.length = 0;

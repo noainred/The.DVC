@@ -18,6 +18,7 @@ import { readJsonFile, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회�
 import { inRetryWindow } from '../util/jsonFileRead.js';   // 128회차: 재읽기 간격 판정은 공용(시계가 뒤로 가도 그 차만큼 굳지 않게)
 import { capStr, capTrim } from '../util/capStr.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { sanitizeDev } from '../idrac/deviceTag.js';   // 77회차 — 엣지가 올린 '어느 장비인가'(엣지 agent/fleetPush.js 와 짝)
 import { sanitizeHwSummary, mgmtHostOf } from '../idrac/hwSummary.js'; // v3.3.0 엣지 하드웨어 요약 · iDRAC 주소 정제(엣지 agent/fleetPush.js 와 짝)
 import { sanitizeFwPush } from '../bmcheck/fw.js';       // v3.45 물리서버 점검 — 엣지가 보낸 펌웨어 구성요소 정제
 import { sanitizeBiosPush } from '../bmcheck/bios.js';   // v3.45 물리서버 점검 — 엣지가 보낸 BIOS 설정 정제
@@ -203,6 +204,7 @@ export function setEdgeFleet(agent, baremetal, generatedAt, { verified = true, v
     name: capStr(b.name || '', 256),
     model: capStr(b.model || '', 256),
     serviceTag: capStr(b.serviceTag || '', 128),
+    ...(verified ? (() => { const dev = sanitizeDev(b.dev); return dev ? { dev } : {}; })() : {}),   // 어느 장비인가(77회차 — idrac/deviceTag.js · 옛 엣지는 없다). 몇 초 전인지가 늘 바뀌므로 분류 서명에는 넣지 않는다
     // 엣지 push는 '전력 미보고 베어메탈' 메타 전용(설계). 전력은 원격 수집(collector pull) 경로로만
     // 중앙에 반영되므로 엣지 watts는 항상 null로 정규화 — fleet KPI와 FinOps/PowerMap의 이중계상 차단.
     watts: null,
@@ -239,7 +241,7 @@ export function setEdgeFleet(agent, baremetal, generatedAt, { verified = true, v
   // 84회차 F1: generatedAt 은 시각 표시로만 쓴다 — 유한수 또는 짧은 글자만(/inventory 14회차 C-3 · 17회차 R-1 과 같은 규칙). 예전에는 글자를
   //   길이 제한 없이 받아 수 MB 글자가 캐시 · central-fleet.json · 관리 화면 응답에 그대로 남았다(재현: 3MB 글자가 listEdgeFleet 에 그대로).
   const gen = typeof generatedAt === 'number' && Number.isFinite(generatedAt) ? generatedAt : (typeof generatedAt === 'string' ? (capTrim(generatedAt, 40) || null) : null);
-  cache[a] = { at: Date.now(), generatedAt: gen, baremetal: list, sig, verified: !!verified, ...(omitted ? { omitted } : {}), ...(vcenterBlanked ? { vcenterBlanked } : {}), ...(part ? { partial: part } : {}) };
+  const at = Date.now(); cache[a] = { at, listAt: at, generatedAt: gen, baremetal: list, sig, verified: !!verified, ...(omitted ? { omitted } : {}), ...(vcenterBlanked ? { vcenterBlanked } : {}), ...(part ? { partial: part } : {}) };
   noteFleetWindowPush(a, verified);   // 결정 A6: 읽기 오류 창이면 기록(합칠 때 합계)
   if (!prev || prev.sig !== sig) bumpFleetRev(); // 내용이 바뀐 경우에만 캐시 무효화
   persistSoon();
@@ -277,7 +279,7 @@ export function holdEdgeFleet(agent, { registryUnreadable = null, now = Date.now
     persistSoon();
     return { kept: e.baremetal.length, holdExpired: true, since, changed: firstExpired };
   }
-  e.at = now;
+  e.at = now;   // 만료만 미룬다 — 목록을 받은 때(listAt)는 그대로다(77회차 R77S-2 · L-1: 옛 목록이 '방금 받은 것' 이 되어 새 장비의 태그를 이겼다)
   e.registryUnreadable = rec;
   persistSoon();
   return { kept: e.baremetal.length, since, changed: started };
@@ -339,8 +341,12 @@ export function getEdgeFleetServers() {
   return out;
 }
 
-/** 그 엣지가 밀어 올린 지금 목록(읽기 전용 공유본 — 받을 때마다 통째로 새 배열 · 이름이 확인된 것만 · 없거나 오래됐으면 null). 대상마다 묻는 자리에서 전체를 베끼지 않게(랙 76회차 `pwrotate/deviceNow.js`). */
-export function edgeFleetShared(agent) { const a = String(agent || '').trim(); const c = liveCache(); const e = c[a] || c[Object.keys(c).find((k) => k.toLowerCase() === a.toLowerCase())]; return e && e.verified !== false && Array.isArray(e.baremetal) ? { at: Number(e.at) || 0, list: e.baremetal } : null; }
+/** 그 엣지가 밀어 올린 지금 목록과 **받은 때**(읽기 전용 공유본 — 받을 때마다 통째로 새 배열 · 이름이 확인된 것만 · 없거나 오래됐으면 null). 대상마다 묻는 자리에서 전체를 베끼지 않게(랙 76회차 `pwrotate/deviceNow.js`). */
+export function edgeFleetShared(agent) {
+  const a = String(agent || '').trim().toLowerCase(); let best = null;   // 이름의 대소문자만 다른 것이 둘이면(엣지 이름을 고친 뒤 옛것이 남은 동안) 나중에 받은 것
+  for (const [k, e] of Object.entries(liveCache())) if (k.toLowerCase() === a && e?.verified !== false && Array.isArray(e?.baremetal) && !((best?.listAt || 0) > (Number(e.listAt) || 0))) best = e;
+  return best ? { at: Number(best.listAt) || 0, list: best.baremetal } : null;
+}
 
 /** 운영 화면용 요약. */
 export function listEdgeFleet() {

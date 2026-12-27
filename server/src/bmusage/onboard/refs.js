@@ -13,7 +13,7 @@ import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
 import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
-import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies, copyMarker, idsOfOtherServer } from '../../idrac/registry.js';
+import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies, copyMarker, idsOfOtherServer, onServersGone } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
@@ -206,6 +206,8 @@ const copiesOf = (acc) => {
   const mine = new Set((acc.copies || []).map(String)); const held = heldEntries('idrac').filter((x) => mine.has(String(x.id))); const other = foreignIds(acc, held);
   return [...idracShared().filter((x) => mine.has(String(x.id)) && !other.has(String(x.id))), ...held];
 };
+// 등록을 지우면 사본 기록도 잊는다(77회차 — keyStore.forgetCopies). 엣지로 옮기는 중인 것은 보관이 끝날 때(moveHold.js) · 보관을 못 읽으면 남긴다
+onServersGone((ids) => { const held = new Set(heldEntries('idrac').map((x) => String(x.id))); if (!holdLoadError()) KS.forgetCopies(ids.filter((id) => !held.has(String(id)))); });
 /** 등록부 항목 가운데 보관한 사본과 id 만 같은 다른 서버의 id — 표지도 등록부 쪽에는 적지 않는다(같은 id 라 보관한 것과 함께 적혔다). */
 const foreignIds = (acc, held) => { const o = idsOfOtherServer(held); return o.size ? new Set(idracShared().filter((x) => o.has(String(x.id)) && KS.idracCopyStateOf(acc, x, true) === 'own').map((x) => String(x.id))) : o; };
 /** 사본 표지를 고친다 — 등록부와 보관 둘 다. 던지지 않는다. */

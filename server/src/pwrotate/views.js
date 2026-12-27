@@ -103,7 +103,7 @@ export async function targetsWithStatus(kind = 'os') {
   const ledOf = (r) => {
     const l = led.get(r.key); if (!l) return null;
     const here = endpointOfRow(r);
-    const by = [...(eps.get(r.key) || [])].map((x) => { const ep = jparse(x, null); return sameServer(ep, here) ? '' : endpointChange(ep, here); }).filter(Boolean);
+    const by = [...(eps.get(r.key) || [])].map((x) => { const ep = jparse(x, null); return r.split && ep?.u && !r.split.includes(ep.u) ? 'device' : sameServer(ep, here) ? '' : endpointChange(ep, here); }).filter(Boolean);   // 말이 갈리는 iDRAC(77회차) — 확인한 장비가 그 말들에 없으면 다른 장비다
     return by.length ? { ...l, moved: by.includes('addr') ? 'addr' : 'device' } : l;
   };
   return {

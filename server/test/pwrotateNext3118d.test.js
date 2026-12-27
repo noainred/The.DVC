@@ -216,7 +216,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   resetRun();
   const op = await mkOp('닫기 미리보기', rowsOf(['c:0', 'c:1', 'c:2', 'c:3']));
   let pv = await O.closePreview(op.id);
-  assert.deepEqual({ dropValues: pv.dropValues, dropServers: pv.dropServers, attentionLeft: pv.attentionLeft, candidates: pv.candidates, closed: pv.closed, started: pv.started }, { dropValues: 0, dropServers: 0, attentionLeft: 0, candidates: 1, closed: false, started: false });
+  assert.deepEqual({ dropValues: pv.dropValues, dropServers: pv.dropServers, attentionLeft: pv.attentionLeft, candidates: pv.candidates, keptCandidates: pv.keptCandidates, closed: pv.closed, started: pv.started }, { dropValues: 0, dropServers: 0, attentionLeft: 0, candidates: 1, keptCandidates: 0, closed: false, started: false });
   await (await R.startPrecheck(op.id)).done;
   const plan = await R.makePlan(op.id, {}, { by: 'alice' });
   assert.equal(plan.ok, true);
@@ -226,7 +226,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   db.run("UPDATE op_targets SET state = 'check' WHERE op_id = ? AND key = 'c:1'", op.id); db.run("UPDATE ledger SET phase = 'check' WHERE plan_op = ? AND key = 'c:1'", op.id);
   const r = await call('get /pwrotate/ops/:id/close-preview', { params: { id: op.id } });
   assert.equal(r.code, 200); assert.equal(r.headers['Cache-Control'], 'no-store');
-  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'changed', 'checkLeft', 'closed', 'dropServers', 'dropValues', 'id', 'ok', 'sentChanges', 'started', 'status', 'total', 'unknownLeft'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
+  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'changed', 'checkLeft', 'closed', 'dropServers', 'dropValues', 'id', 'keptCandidates', 'ok', 'sentChanges', 'started', 'status', 'total', 'unknownLeft'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
   assert.equal(r.body.dropValues, plan.values - 2); assert.equal(r.body.dropServers, 2); assert.equal(r.body.attentionLeft, 2);
   const text = JSON.stringify(r.body);
   assert.equal(/Old#Pass1|root|srv-|c:0/.test(text), false);

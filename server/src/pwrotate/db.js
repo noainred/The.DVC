@@ -52,6 +52,7 @@ const SCHEMA = `
     PRIMARY KEY (key, account)
   );
   CREATE INDEX IF NOT EXISTS idx_ledger_corp ON ledger (corp);
+  CREATE INDEX IF NOT EXISTS idx_ledger_held ON ledger (key, plan_op) WHERE plan IS NOT NULL AND phase IN ('sent','check');
   CREATE TABLE IF NOT EXISTS ledger_stale (
     key TEXT NOT NULL, account TEXT NOT NULL, ts INTEGER NOT NULL, op_id TEXT,
     PRIMARY KEY (key, account)
@@ -63,6 +64,9 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_hist_key ON ledger_hist (key, account, ts);
   CREATE INDEX IF NOT EXISTS idx_hist_ts ON ledger_hist (ts);
   CREATE INDEX IF NOT EXISTS idx_hist_op ON ledger_hist (op_id, key);
+  CREATE TABLE IF NOT EXISTS said (
+    exec TEXT NOT NULL, spot TEXT NOT NULL, tag TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (exec, spot)
+  );
   CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key TEXT NOT NULL, account TEXT NOT NULL, fp TEXT NOT NULL, result TEXT NOT NULL, op_id TEXT
   );

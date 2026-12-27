@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, canRetry, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, rowsSig, stageText, uncomparedText, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, canPrecheck, canRetry, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, pickedFor, reasonLabel, rowsSig, stageText, uncomparedText, waveName, candsHint, closedLeftText } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -33,14 +33,14 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
   const rows = !pv ? [] : cancel ? [
     { k: 'sent', label: '서버에 보낸 변경', hint: '취소는 변경을 시작하기 전의 회차에만 열립니다', value: n(pv.sentChanges) },
     { k: 'drop', label: '거두는 예정 값', hint: '만들어 둔 새 값을 모두 지웁니다', value: n(pv.dropValues), tone: 'amber' },
-    { k: 'cands', label: '지우는 기존 후보', hint: '이 회차에 넣은 후보 값', value: each(pv.candidates) },
+    { k: 'cands', label: '지우는 기존 후보', hint: candsHint(pv.keptCandidates), value: each(pv.candidates) },
     { k: 'survey', label: '사전 점검 결과', hint: '로그인 정보 종합에서 계속 볼 수 있습니다', value: '남김' },
   ] : [
     { k: 'changed', label: '변경 · 검증됨', hint: '원장에 현재 값으로 남습니다', value: n(pv.changed), tone: 'green' },
     { k: 'drop', label: '거두는 예정 값', hint: '아직 바꾸지 않은 서버의 새 값 — 원장 이력의 버린 예정 값으로만 남습니다', value: n(pv.dropValues), tone: 'amber' },
     { k: 'unknown', label: '결과 모름으로 남는 서버', hint: '닫은 뒤에도 사람이 확인해야 합니다', value: n(pv.unknownLeft), tone: 'red' },
     { k: 'check', label: '확인 필요로 남는 서버', hint: '변경했으나 검증 실패', value: n(pv.checkLeft), tone: 'red' },
-    { k: 'cands', label: '지우는 기존 후보', hint: '이 회차에 넣은 후보 값', value: each(pv.candidates) },
+    { k: 'cands', label: '지우는 기존 후보', hint: candsHint(pv.keptCandidates), value: each(pv.candidates) },
   ];
   return (
     <ConfirmModal title={cancel ? '회차 취소 — 확인' : '회차 닫기 — 확인'} onClose={onClose} onConfirm={onConfirm} confirmLabel={cancel ? '회차 취소' : '회차 닫기'} ready={!!pv && !err} busy={busy} danger msg={msg}
@@ -279,7 +279,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const singleKeys = op.cfg.method !== 'single' ? [] : op.cfg.singleScope === 'all' ? [['*', '전부']]
     : op.cfg.singleScope === 'corp' ? op.corps.map((c) => [c.corp, c.corpName])
       : [...new Set((rows || []).map((r) => r.kind))].map((k) => [k, labels.kind[k] || k]);
-  const pickedKeys = [...picked];
+  const preKeys = pickedFor(rows, picked, canPrecheck); const retryKeys = pickedFor(rows, picked, canRetry);
 
   const doPlan = async () => {
     setPlanFail(null);
@@ -298,7 +298,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (x.already ? `이미 ${x.cancelled ? '취소한' : '닫은'} 회차입니다 — 바꾼 것은 없습니다.` : cancel && x.cancelled !== false ? '회차를 취소했습니다.' : `${cancel ? '그사이 서버에 변경을 보내 취소가 아니라 닫기로 끝냈습니다' : '회차를 닫았습니다'}${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
@@ -323,7 +323,10 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
 
   // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
   //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
-  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 지금 재검증할 수 없는 ${x.moved}대는 하지 않습니다(까닭은 사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대의 재검증을 시작합니다(저장해 둔 비밀번호를 열지 못하는 서버는 빠집니다 — 까닭은 사유 칸).${x.moved ? ` 지금 재검증할 수 없는 ${x.moved}대는 하지 않습니다(까닭은 사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
+  // 결과 모르는 서버 검증 — 열린 회차와 닫힌 회차가 같은 단추다(77회차 R77W-1: 닫은 회차에 남은 서버는 정리할 길이 없어, 다음 회차의 새 값 만들기가 그 서버 때문에 늘 거절됐다. 서버는 닫힌 회차도 받는다)
+  const verifyBtn = <button type="button" className="btn" data-pw-verify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', {}, (x) => `${x.started}대를 검증합니다(다시 보내지 않음).`)}>결과 모르는 서버 검증</button>;
+  const unknownLeft = (s.by?.sent || 0) + (s.by?.['verify-pending'] || 0); const left = unknownLeft + (s.by?.check || 0) + (s.by?.reverted || 0);   // 서버 `CLOSE_UNKNOWN_STATES` · `CLOSE_LEFT_STATES`
   const stopBtn = running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null;
 
   return (
@@ -373,7 +376,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 <Note>후보를 순서대로 넣어 로그인되는지, root(관리자)가 될 수 있는지만 읽습니다. 아무것도 바꾸지 않습니다. 점검한 서버 {op.prechecked} / {s.total}대.</Note>
                 <div style={rowStyle}>
                   <button type="button" className="login-btn" disabled={!!act.busy} onClick={() => post('precheck', 'precheck', {}, (x) => `${x.started}대의 사전 점검을 시작했습니다.`)} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>점검 안 한 서버 점검</button>
-                  {pickedKeys.length ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('precheck', 'precheck', { keys: pickedKeys }, (x) => `${x.started}대의 사전 점검을 시작했습니다.`)}>고른 {pickedKeys.length}대만</button> : null}
+                  {preKeys.length ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('precheck', 'precheck', { keys: preKeys }, (x) => `${x.started}대의 사전 점검을 시작했습니다.`)}>고른 {preKeys.length}대만</button> : null}
                 </div>
               </div>
 
@@ -436,9 +439,9 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 <b>⑥ 검증 · 정리 · 닫기</b>
                 <Note>검증은 서버에 값을 다시 보내지 않고, 새 값으로 로그인되는지만 봅니다.</Note>
                 <div style={rowStyle}>
-                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', {}, (x) => `${x.started}대를 검증합니다(다시 보내지 않음).`)}>결과 모르는 서버 검증</button>
+                  {verifyBtn}
                   {reverifyBtn}
-                  <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치, 또는 주소 · 장비가 바뀌거나 목록에 없어 뺀 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
+                  <button type="button" className="btn" disabled={!!act.busy || !retryKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치, 또는 주소 · 장비가 바뀌었거나 · 목록에 없거나 · 다른 회차가 잡고 있어 뺀 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: retryKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.${x.held ? ` 다른 회차가 잡고 있는 ${x.held}대는 그대로 둡니다.` : ''}`).then(() => setPicked(new Set()))}>고른 {retryKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
                   <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'close', cancel: false })}>회차 닫기…</button>
@@ -465,12 +468,14 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         <div data-pw-closed="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>{op.status === 'cancelled' ? '취소한 회차' : '닫은 회차'}</b>
           {closeNote ? <div role="status" data-pw-close-note="" style={{ fontSize: 12.5, color: closeNote.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{closeNote.text}</div> : null}
-          {/* 닫은 회차의 재검증(F3) — 취소한 회차에는 바뀐 서버가 없다. OTP 칸 · 단추 · 결과 문구는 열린 회차의 것과 한 벌 */}
+          {/* 닫은 회차의 재검증(F3) — 취소한 회차에는 바뀐 서버가 없다(보낸 뒤의 취소는 서버가 닫기로 적는다 — `runner.closeOp`). OTP 칸 · 단추 · 결과 문구는 열린 회차의 것과 한 벌 */}
           {op.status === 'done' ? (
             <>
               <Note>검증은 서버에 값을 다시 보내지 않고, 새 값으로 로그인되는지만 봅니다. 닫은 회차도 변경된 서버를 재검증할 수 있습니다 — 회차는 닫힌 채로 둡니다.</Note>
+              {left ? <Note tone="amber">{closedLeftText({ left, holds: op.holds, unknown: unknownLeft + (op.recheck || 0) })}</Note> : null}
               <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
                 <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+                {unknownLeft || op.recheck ? verifyBtn : null}
                 {reverifyBtn}
                 {stopBtn}
               </div>
@@ -523,7 +528,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
               <tbody>
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
-                    <td>{canRetry(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
+                    <td>{canRetry(r) || canPrecheck(r) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
                     <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}<TwinNote twin={r.twin} /></td>
                     <td>{r.ip || '—'}</td>
                     <td>{r.corpName}</td>
@@ -536,7 +541,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                     <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                     <td>{execLabel(r.exec)}</td>
                     <td data-sort={r.doneAt ?? ''}>{fmtTs(r.doneAt)}</td>
-                    <td>{idle && ['sent', 'check', 'verify-pending', 'reverted'].includes(r.rawState)
+                    <td>{!running && ['sent', 'check', 'verify-pending', 'reverted'].includes(r.rawState)
                       ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} title="사람이 서버에서 직접 확인해 ‘바뀌지 않았다’ 고 판단했을 때만 — 변경 예정 값을 버립니다" onClick={() => openConfirm({ type: 'resolve', row: r })}>미변경으로…</button> : null}</td>
                   </tr>
                 ))}

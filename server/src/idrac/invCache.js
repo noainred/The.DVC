@@ -19,7 +19,7 @@ import { createYielder } from '../util/timeSlice.js';
 const FILE = path.join(config.configDir, 'idrac-inventory.json');
 
 let cache = new Map(); // serverId -> inventory
-let persistTimer = null;
+let persistTimer = null; let persistMs = 0;
 
 // Load persisted inventory on first import.
 try {
@@ -66,10 +66,12 @@ async function persistQueued() {
   writeFileQueued(FILE, body, { tag: 'idrac/invCache' });
   _queuedSeq = seq;
 }
-function persistSoon() {
+/** @param {number} [ms] 버린 것은 빨리 쓴다 — 그 사이 포탈이 죽으면 앞 장비의 인벤토리가 되살아난다(77회차). 이미 더 이른 저장이 걸려 있으면 그대로 */
+function persistSoon(ms = 10_000) {
   _changeSeq++;
-  if (persistTimer) return;
-  persistTimer = setTimeout(() => { persistTimer = null; void persistQueued(); }, 10_000);
+  if (persistTimer && ms >= persistMs) return;
+  clearTimeout(persistTimer); persistMs = ms;
+  persistTimer = setTimeout(() => { persistTimer = null; void persistQueued(); }, ms);
   persistTimer.unref?.();
 }
 function flushInventorySync() {
@@ -93,16 +95,24 @@ export const _inventoryFileForTest = () => FILE;
 const _forceStale = new Map();   // v3.52 ⑬ — 이벤트를 받은 서버는 다음 폴링에서 인벤토리를 다시 읽는다(메모리만 · 상한)
 const _eventStale = new Map();   // 그 가운데 장비 이벤트로 표시된 것(LED 조작은 아니다 — urgent 는 이것만 본다: 디버깅 3회차 엣지 #2)
 let _markSeq = 0;
+// 버린 때의 순번(77회차 R77S-1 · 6 — 주소나 태그를 고쳐 등록이 앞 장비의 인벤토리를 버린 뒤, 그 전에 시작한 읽기가 늦게 끝나 앞 장비의 것을 도로 넣었다). 그보다 먼저 시작한 읽기는 받지 않는다 · 메모리만 · 상한(오래된 것부터)
+const _dropped = new Map(); const DROPPED_MAX = 20_000;
 /** 읽기 시작 때의 표지 순번(setInventory 에 넘긴다). */
 export const staleMarkOf = (serverId) => _markSeq;
-export function setInventory(serverId, inv, { mark = Infinity } = {}) {
-  // 이번 읽기가 서비스 태그를 못 읽었으면 마지막으로 읽은 것을 남긴다(74회차 — deviceTag.js. 부분 응답 한 번에 '어느 장비인가' 를 잊지 않게)
-  if (inv && typeof inv === 'object' && !inv.system?.serviceTag) { const was = cache.get(serverId); const tag = was?.system?.serviceTag || was?.lastTag; if (tag) inv.lastTag = tag; }
-  cache.set(serverId, inv);
+/**
+ * @param {{mark?:number, since?:number}} [o] mark = 이 서버를 읽기 시작할 때의 순번 · since = **무엇을 읽을지 정한**(등록부를 뜬) 때의 순번 — 그 사이 주소를 고친 서버는 옛 주소를 읽은 것이다
+ * @returns {boolean} 받았는가 — 그 뒤 그 서버의 인벤토리를 버렸으면(앞 장비의 것) 받지 않는다
+ */
+export function setInventory(serverId, inv, { mark = Infinity, since = mark } = {}) {
   const k = String(serverId);
+  if ((_dropped.get(k) ?? -1) > since) return false;   // 새 장비를 읽은 것을 받은 뒤에도 지우지 않는다 — 더 먼저 시작한 읽기가 그 뒤에 끝날 수 있다
+  // 이번 읽기가 서비스 태그를 못 읽었으면 마지막으로 읽은 것을 그때의 시각과 함께 남긴다(74회차 — deviceTag.js. 부분 응답 한 번에 '어느 장비인가' 를 잊지 않게)
+  if (inv && typeof inv === 'object' && !inv.system?.serviceTag) { const was = cache.get(serverId); const read = was?.system?.serviceTag; const tag = read || was?.lastTag; if (tag) { inv.lastTag = tag; inv.lastTagAt = (read ? was.collectedAt : was.lastTagAt) || null; } }
+  cache.set(serverId, inv);
   if ((_forceStale.get(k) ?? -1) <= mark) _forceStale.delete(k);
   if ((_eventStale.get(k) ?? -1) <= mark) _eventStale.delete(k);
   persistSoon();
+  return true;
 }
 /** 다음 폴링에서 이 서버의 인벤토리를 다시 읽게 한다(장비 이벤트 — idrac/eventSub.js). 상한 2,000. */
 export function markInventoryStale(serverId, { event = false } = {}) {
@@ -121,10 +131,13 @@ export function getInventory(serverId) {
 export function inventoryStale(serverId, maxAgeMs) {
   if (_forceStale.has(String(serverId))) return true;
   const inv = cache.get(serverId);
-  return !inv || (Date.now() - (inv.collectedAt || 0)) > maxAgeMs;
+  const age = Date.now() - (inv?.collectedAt || 0);
+  return !inv || age > maxAgeMs || age < -60_000;   // 시계가 앞서 있던 때의 것 — 그대로 두면 그 시각이 올 때까지 다시 읽지 않는다
 }
 
 export function removeInventory(serverId) {
   _forceStale.delete(String(serverId)); _eventStale.delete(String(serverId));   // 지운 서버의 강제 표지가 상한을 먹지 않게(v3.52 디버깅 1회차 성능 P7)
-  if (cache.delete(serverId)) persistSoon();
+  _markSeq += 1; _dropped.delete(String(serverId)); _dropped.set(String(serverId), _markSeq);
+  if (_dropped.size > DROPPED_MAX) _dropped.delete(_dropped.keys().next().value);
+  if (cache.delete(serverId)) persistSoon(500);
 }

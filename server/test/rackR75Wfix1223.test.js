@@ -49,7 +49,7 @@ test('R75W-3 사람이 누른 재검증 — 못 본 서버가 있으면 자동 �
 
 test('R75W-3 닿지 못한 서버는 다시 보고, 닿았는데 판정하지 못한 서버는 되풀이하지 않는다 — 어느 쪽이든 통과로 적지 않는다', { timeout: 60_000 }, async () => {
   const a = addI('RC5', '10.81.4.1'); const b = addI('RC6', '10.81.4.2'); const op = await run('rev-5', [a, b]); await close(op); await due(op); const all = async () => [(await row(op, a)).detail.split(' · ')[0], (await row(op, b)).detail.split(' · ')[0], !!(await doneAt(op))];
-  hook.login = (h) => (h === '10.81.4.1' ? 'unreachable' : h === '10.81.4.2' ? 'lockout' : null); await tick(op, { later: true }); assert.deepEqual(await all(), ['재검증 못 함 — 서버에 닿지 못했습니다', '재검증 못 함 — 원장의 값이 맞는지 판정하지 못했습니다', false]); assert.deepEqual([(await row(op, a)).state, (await row(op, b)).state], ['changed', 'changed']);
+  hook.login = (h) => (h === '10.81.4.1' ? 'unreachable' : h === '10.81.4.2' ? 'lockout' : null); await tick(op, { later: true }); assert.deepEqual(await all(), ['재검증 못 함 — 서버에 닿지 못했거나 비밀번호를 보내기 전에 멈췄습니다(닿는데도 그러면 로그인 방식/vCenter 계정/인증서 승인을 확인하세요)', '재검증 못 함 — 서버가 로그인을 막고 있습니다(계정 잠금이나 시도 제한 — 풀린 뒤 다시 누르세요)', false]); assert.deepEqual([(await row(op, a)).state, (await row(op, b)).state], ['changed', 'changed']);
   hook.login = null; await tick(op, { later: true }); assert.deepEqual([got('10.81.4.1'), got('10.81.4.2')], [1, 0]); const r = await all(); assert.match(r[0], /^재검증 통과/); assert.equal(r[2], true);
 });
 
@@ -57,7 +57,7 @@ test('R75W-3 시한이 지난 서버 · 경유 값이 막혀 넣지 않은 계�
   const c = addI('RC7', '10.81.6.1'); const o = G.addB('rv8', '10.81.6.2', { username: 'admin' }); fleet.set('10.81.6.2', { root: 'OLD-1', admin: 'OLD-1' }); const op = await run('rev-7', [c]); const op2 = await run('rev-8', [o], { accounts: { linuxLogin: ['admin'], root: true } }); for (const x of [op, op2]) await close(x);
   await due(op); await due(op2);
   assert.equal((await row(op2, o)).state, 'changed', JSON.stringify(await row(op2, o))); (await DB.pwDb()).run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", Date.now(), o, 'admin', await G.L.fingerprint(fleet.get('10.81.6.2').admin));
-  hook.login = (h) => (h === '10.81.6.1' ? 'timeout' : null); await tick(op, { later: true }); await tick(op2); hook.login = null; assert.deepEqual([await doneAt(op), await doneAt(op2)], [null, null]); assert.match((await row(op, c)).detail, /^재검증 못 함 — 서버가 시한 안에 답하지 않았습니다 — 값이 전달됐을 수 있습니다( · |$)/); assert.match((await row(op2, o)).detail, /^재검증 못 함 — 원장의 값이 맞는지/);
+  hook.login = (h) => (h === '10.81.6.1' ? 'timeout' : null); await tick(op, { later: true }); await tick(op2); hook.login = null; assert.deepEqual([await doneAt(op), await doneAt(op2)], [null, null]); assert.match((await row(op, c)).detail, /^재검증 못 함 — 서버가 답하지 않았습니다 — 값이 전달됐을 수 있습니다( · |$)/); assert.match((await row(op2, o)).detail, /^재검증 못 함 — 원장의 값이 맞는지/);
   await tick(op, { later: true }); await tick(op2); assert.deepEqual([!!(await doneAt(op)), !!(await doneAt(op2))], [true, true]); assert.match((await row(op2, o)).detail, /^재검증 통과/);
 });
 

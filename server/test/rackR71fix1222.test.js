@@ -67,6 +67,7 @@ let onPatch = null;   // 실행 도중(첫 장비가 새 값을 받는 순간) �
 const J = (status, body) => ({ status, headers: { get: () => '' }, json: async () => body });
 X._setChannelsForTest(() => ({ idrac: CI.createIdracChannel({ _fetch: async (url, o) => {
   const u = new URL(url); if (!devices.has(u.hostname)) throw new Error('connect ECONNREFUSED');
+  if (u.pathname === '/redfish/v1/' && !o.headers.Authorization) return J(404, {});   // 어느 장비인지 묻는다(77회차) — 이 가짜는 태그를 말하지 않는다
   const [, pw] = Buffer.from(o.headers.Authorization.slice(6), 'base64').toString().split(':'); if (pw !== devices.get(u.hostname)) return J(401, {});
   if (o.method === 'PATCH') { const f = onPatch; onPatch = null; f?.(); devices.set(u.hostname, JSON.parse(o.body).Password); return J(200, {}); }
   if (/Accounts$/.test(u.pathname)) return J(200, { Members: [{ '@odata.id': `${u.pathname}/2` }] });

@@ -29,7 +29,7 @@ export const reasonLabel = (labels, code) => (code ? ((labels && labels[code]) |
 /** 원장 이력의 사건 이름(서버 `ledger.js` 가 ledger_hist.event 에 쓰는 값 전부 — 시험이 소스와 대조한다). 표에 없는 사건은 영문 코드 대신 '기타 기록'. */
 export const HIST_EVENT = {
   planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기',
-  unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', reverted: '예정 값 버림(이전 값으로 되돌림)', closed: '예정 값 버림(회차를 닫음)',
+  unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', reverted: '예정 값 버림(이전 값으로 되돌림)', closed: '예정 값 버림(회차를 닫음)', 'plan-replaced': '예정 값 버림(다른 회차가 새 값을 만듦)',
   'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-dropped': '버린 예정 값 열람',
   'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'viewed-dropped-failed': '버린 예정 값 열람 실패',
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
@@ -100,8 +100,15 @@ const TONE = {
 };
 export const stateTone = (state) => TONE[state] || 'gray';
 export const ledgerTone = (phase) => (phase === 'verified' ? 'green' : phase === 'planned' ? 'blue' : phase === 'sent' || phase === 'check' ? 'red' : 'gray');
-/** ‘다시 대기로’ 를 고를 수 있는 행 — 서버 `runner.retryTargets` 와 같은 조건. 단계가 뺀 서버도 된다: 주소를 되돌렸으면 이 회차에서 이어 한다(75회차 R75L-2). */
-export const canRetry = (r) => ['unreachable', 'failed', 'mismatch'].includes(r.rawState) || (r.rawState === 'pending' && ['unreachable', 'mismatch'].includes(r.state)) || (r.rawState === 'excluded' && ['endpoint-moved', 'target-gone'].includes(r.reason));
+/**
+ * ‘다시 대기로’ 를 고를 수 있는 행 — 서버 `runner.retryTargets` 와 같은 조건(77회차: 사전 점검이 안 맞았을 뿐인 대기 서버는 이미 대기다 — 고르게 해 놓고 0대였다. 그 서버는 다시 점검한다).
+ *   단계가 뺀 서버도 된다: 주소를 되돌렸거나(75회차 R75L-2) 잡고 있던 다른 회차가 끝났으면 이 회차에서 이어 한다.
+ */
+export const canRetry = (r) => ['unreachable', 'failed', 'mismatch'].includes(r.rawState) || (r.rawState === 'excluded' && ['endpoint-moved', 'target-gone', 'in-other-op'].includes(r.reason));
+/** 사전 점검에 넣을 수 있는 행 — 서버 `runner.startPrecheck` 와 같은 조건(대기 가운데 아직 통과하지 못한 것 — 그새 다른 회차가 잡은 서버(taken)는 빼고). */
+export const canPrecheck = (r) => r.rawState === 'pending' && (!r.prechecked || r.preState !== 'pending') && !r.taken;
+/** 표에서 고른 행 가운데 그 단추로 **지금** 할 수 있는 것의 열쇠(77회차 R77W-4 — 고른 서버만 점검하면 체크 칸은 사라지는데 단추는 ‘고른 2대’ 그대로였고, 누르면 0대였다). */
+export const pickedFor = (rows, picked, can) => (rows || []).filter((r) => picked.has(r.key) && can(r)).map((r) => r.key);
 export const execLabel = (exec) => (EXEC_LABEL[exec] || (String(exec || '').startsWith('edge:') ? `법인 엣지 ${String(exec).slice(5)}` : String(exec || '—')));
 
 /** 시각 — 값이 없으면 '—'(0 으로 읽지 않는다). */
@@ -148,6 +155,23 @@ export function opSteps(op) {
   ];
 }
 
+/** 닫기 확인 창의 '지우는 기존 후보' 아래 글 — 결과를 모르는 서버에 들어갈 때 쓴 값은 남긴다(서버 `ops.dropCands`). */
+export const candsHint = (kept) => (kept > 0 ? `이 회차에 넣은 후보 값 — 결과 모르는 서버에 들어갈 때 쓴 값 ${kept.toLocaleString()}개는 그 서버를 정리할 때까지 남깁니다` : '이 회차에 넣은 후보 값');
+/** 닫은 회차에 남은 서버 안내. ‘다른 회차가 바꾸지 않는다’ 는 이 회차가 실제로 잡고 있는 서버(`op.holds`)에만 맞는 말이다 — 되돌린 서버 · 재검증에서 거부된 서버는 다른 회차가 바꿀 수 있다. */
+export function closedLeftText({ left, holds = 0, unknown = 0 }) {
+  if (!(left > 0)) return '';
+  const held = Math.min(left, Number(holds) || 0); const free = left - held;
+  const a = held ? ` ${free ? `그 가운데 ${held.toLocaleString()}대는 ` : ''}정리하기 전에는 다른 회차가 비밀번호를 바꾸지 않습니다 — ${unknown ? '‘결과 모르는 서버 검증’ 을 누르거나, ' : ''}서버에서 직접 확인한 뒤 아래 표에서 ‘미변경으로…’ 로 정리하세요.` : '';
+  const b = free ? ` ${held ? `나머지 ${free.toLocaleString()}대는 ` : ''}서버에서 직접 확인하세요 — 비밀번호는 새 회차에서 바꿀 수 있습니다.` : '';
+  return `결과를 모르거나 확인이 필요한 채로 닫은 서버가 ${left.toLocaleString()}대 있습니다.${a}${b}`;
+}
+/** 다른 회차가 보낸 새 값의 결과를 몰라 이 회차가 손대지 않는 서버(77회차 R77W-1 — 서버가 준 `op.held` · by 는 따옴표까지 붙은 회차 이름). 없으면 빈 글자. */
+export function heldText(held) {
+  if (!(held?.servers > 0)) return '';
+  const by = (held.by || []).filter(Boolean); const more = (held.ops || 0) - by.length;
+  return `${held.servers.toLocaleString()}대는 다른 회차${by.length ? `(${by.join(' · ')}${more > 0 ? ` 외 ${more}개` : ''})` : ''}가 보낸 새 비밀번호의 결과를 아직 모릅니다 — 그 회차에서 먼저 검증하거나 ‘미변경으로…’ 로 정리한 뒤, 점검하지 못한 서버는 다시 점검하세요.`;
+}
+
 /**
  * 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다).
  *  noneReady = 대기 서버는 있는데 지금 넣을 수 있는 서버가 없다(75회차 R75M-2 — ‘다시 대기로’ 돌린 서버는 다시 점검하고 새 값을 만들어야 들어가는데 '다음 단계를 시작할 수 있습니다' 라고 했다).
@@ -158,14 +182,26 @@ export function nextHint(op, noneReady = false) {
   if (op.status === 'cancelled') return '취소한 회차입니다.';
   if (op.running) return '돌고 있습니다 — 멈춤은 새 묶음을 보내지 않을 뿐, 이미 보낸 서버는 끝까지 확인합니다.';
   if (op.approval && !op.approval.approvedAt) return `전체 단계 승인을 기다립니다 — 요청한 사람(${op.approval.requestedBy || '모름'})이 아닌 다른 설정 소유자가 승인해야 합니다.`;
+  // 77회차: 대기 서버가 0대인데 '사전 점검을 돌리세요' 라고 했다(누르면 400). 뺀 까닭이 풀리면 다시 넣는 길은 ‘다시 대기로’ 다
+  const back = Number(op.backable) || 0; const backText = back ? `뺀 ${back.toLocaleString()}대는 까닭(다른 회차가 잡음 · 주소나 장비가 바뀜 · 목록에 없음)이 풀린 뒤 표에서 골라 ‘다시 대기로’ 를 누르세요` : '';
+  if (op.phase === 'created' && op.waiting === 0) return `점검할 서버가 없습니다 — ${backText || '서버마다의 까닭은 표의 사유 칸에 있습니다. 이 회차는 닫으세요'}.`;
   if (op.phase === 'created') return '사전 점검을 돌리세요 — 로그인 · 승격 가능 여부만 읽고 아무것도 바꾸지 않습니다.';
-  if (op.phase === 'prechecked') return '새 값을 만드세요 — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.';
-  if (op.phase === 'planned') return '시험 변경을 시작하세요 — 지정한 대수만 바꾸고 검증합니다.';
+  // 77회차 R77W-5: 통과한 서버가 없는데 '새 값을 만드세요' 라고 했다(누르면 거절된다)
+  const held = [heldText(op.held), op.taken > 0 ? `${op.taken.toLocaleString()}대는 다른 회차가 잡고 있습니다 — 그 회차가 끝난 뒤 다시 점검하세요.` : ''].filter(Boolean).join(' ');
+  const none = (op.phase === 'prechecked' && op.ready === 0) || (op.phase === 'planned' && noneReady && !((op.summary?.by?.pending || 0) > 0));   // 새 값을 만든 뒤 다시 점검해 모두 걸렸으면 ‘시험 변경을 시작하세요’ 도 거절된다
+  if (none && held) return `지금 새 값을 만들 서버가 없습니다. ${held}`;
+  if (none && back && op.waiting === 0) return `지금 새 값을 만들 서버가 없습니다 — ${backText}.`;
+  // 통과한 서버가 전부 같은 작전에서 이미 끝나 건너뛴 회차는 점검에 실패한 것이 아니다 — 점검에서 걸린 서버가 있을 때만 그렇게 말한다(없으면 아래의 '닫으세요' 로)
+  const by = op.summary?.by; const skipped = by?.skipped || 0;
+  if (none && (!by || ['pending', 'mismatch', 'unreachable', 'failed', 'excluded'].some((k) => by[k] > 0))) return `${skipped ? '나머지 서버는 사전 점검을 통과하지 못했습니다' : '사전 점검을 통과한 서버가 없습니다'} — 사유 칸의 원인(연결 · vCenter · 맡은 곳)을 고친 뒤 다시 점검하세요. 후보 비밀번호가 맞지 않은 것이면 이 회차를 닫고 맞는 후보로 새 회차를 만드세요.`;
+  if (op.phase === 'prechecked' && !none) return `새 값을 만드세요 — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.${held ? ` ${held}` : ''}`;
+  if (op.phase === 'planned' && !noneReady) return '시험 변경을 시작하세요 — 지정한 대수만 바꾸고 검증합니다.';
   const s = op.summary || { by: {} };
-  if ((s.by?.pending || 0) > 0 && noneReady) return '대기 서버가 있지만 지금 넣을 수 있는 서버는 없습니다 — ② 사전 점검을 통과하고 ③ 새 값이 만들어진 서버만 들어갑니다.';
+  if ((s.by?.sent || 0) > 0) return `결과를 모르는 서버가 ${s.by.sent.toLocaleString()}대 있습니다 — ‘결과 모르는 서버 검증’ 을 누르세요. 그래도 정해지지 않으면 서버에서 직접 확인한 뒤 ‘미변경으로…’ 로 정리하세요${(s.by?.pending || 0) > 0 ? '(그 전에는 다음 단계를 시작할 수 없습니다)' : ''}.`;
+  if ((s.by?.pending || 0) > 0 && noneReady) return `대기 서버가 있지만 지금 넣을 수 있는 서버는 없습니다 — ② 사전 점검을 통과하고 ③ 새 값이 만들어진 서버만 들어갑니다.${held ? ` ${held}` : ''}`;
   if ((s.by?.pending || 0) > 0) return '다음 단계를 시작할 수 있습니다 — 확인 필요 서버가 있으면 먼저 살펴보세요.';
   if ((s.attention || 0) > 0) return '대기 서버는 없습니다 — 확인 필요 서버를 정리한 뒤 닫으세요.';
-  return '모든 서버를 처리했습니다 — 회차를 닫으세요.';
+  return back ? `대기 서버는 없습니다 — ${backText}. 그대로 두려면 회차를 닫으세요.` : '모든 서버를 처리했습니다 — 회차를 닫으세요.';
 }
 
 /** 규칙 미리보기 — 비밀 문구는 화면에 싣지 않고 ● 로 자리만 보인다. */

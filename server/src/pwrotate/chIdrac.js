@@ -12,8 +12,13 @@
  *    둘 중 하나면 'lockout'(멈춤 — 시도 기록에 넣지 않는다 · 검증이면 '검증 대기'). 다른 곳에서 걸어 둔 차단을 문구 없이 401 로만 답하는 장비는 가르지 못한다(남은 한계).
  */
 import { bmcFetch } from '../idrac/redfish.js';
+import { deviceTagOf } from '../bmusage/commonTag.js';
+import { readTextCapped } from '../util/readCapped.js';
 
 const T_MS = 20_000;
+/** 어느 장비인지 묻는 요청 하나의 시한 · 읽을 본문의 상한 — 로그인 요청(T_MS)과 합쳐 검증의 대상 시한(exec TARGET_MS)보다 짧다(시험이 산수를 고정). */
+export const ASK_MS = 15_000;
+const ASK_MAX_BYTES = 64 * 1024;
 const MAX_ACCOUNTS = 32;
 const DEV_ACCOUNT_RE = /^[A-Za-z0-9._@-]{1,32}$/;
 /** 같은 장비에서 연속 401 이 이만큼 쌓인 뒤의 401 은 '값이 틀림' 으로 세지 않는다(iDRAC 기본 차단 문턱이 3회로 알려져 있다 — 기억 기준 · 실기 미확인). */
@@ -34,7 +39,7 @@ const baseOf = (t) => { let b = String(t.host || '').trim().slice(0, 2048); if (
 /** 평문(http://)으로 등록된 대상인가 — 이 통로는 후보 값(Basic) · 새 값(PATCH 본문)을 TLS 로만 보낸다(v3.116 점검 C2: 예전에는 등록값의 스킴을 그대로 썼다). */
 export const isPlainHttp = (t) => !/^https:\/\//i.test(baseOf(t));
 const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`, 'utf8').toString('base64')}`;
-const sig = (signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(T_MS)]) : AbortSignal.timeout(T_MS));
+const sig = (signal, ms = T_MS) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
 function loginOf(e) {
   const m = String(e?.message || e || '').slice(0, 300);
@@ -42,11 +47,11 @@ function loginOf(e) {
   return 'unreachable';
 }
 
-export function createIdracChannel({ _fetch = bmcFetch } = {}) {
-  const call = async (t, auth, method, path, body, signal, extra = {}) => {
+export function createIdracChannel({ _fetch = bmcFetch, tells = _fetch === bmcFetch } = {}) {
+  const call = async (t, auth, method, path, body, signal, extra = {}, onSent = null) => {
     if (isPlainHttp(t)) throw Object.assign(new Error('평문 주소로는 보내지 않습니다'), { code: 'PW_PLAIN_HTTP' });   // 이중 방어 — open 이 먼저 막는다
     const res = await _fetch(`${baseOf(t)}${path}`, {
-      method, signal: sig(signal),
+      method, signal: sig(signal), ...(onSent ? { onSent } : {}),
       headers: { Authorization: auth, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -64,12 +69,12 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
     return lockSign(r) || n >= BLOCK_AFTER ? 'lockout' : 'reject';
   };
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onPw = null } = {}) => {
     if (!DEV_ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
     if (isPlainHttp(t)) return { login: 'error' };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)
     const cred = { auth: basic(account, password) };
     let list;
-    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); }
+    try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal, {}, onPw); }
     catch (e) { return { login: loginOf(e) }; }
     if (list.status === 401) return { login: on401(t, list) };
     if (lockSign(list)) return { login: 'lockout' };
@@ -118,8 +123,25 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
     return { login: 'ok', session };
   };
 
+  /**
+   * 이 주소의 장비가 스스로 말하는 서비스 태그(77회차) — 인증 없이 읽는 서비스 루트(`/redfish/v1/`)의 `Oem.Dell.ServiceTag`. 비밀번호 · 계정 이름을 싣지 않는다.
+   *  · `{ tag }` 들었다('' = 답은 왔는데 태그가 없다 — 말하지 않는 장비: 200 인데 태그 없음 · 4xx · 다른 주소로 보냄)
+   *  · `{ miss }` 못 들었다(닿지 못함 · 시한 · 5xx · 끊긴 답 · JSON 이 아님) — 막 켠 iDRAC 의 503 을 '말하지 않는다' 로 치면 비밀번호가 그대로 나간다. 429 · Retry-After 는 'lockout'(멈춘다).
+   * ⚠ **실기 미확인**: Dell 은 이 칸을 서비스 루트에 싣는다고 적었지만(iDRAC9 Redfish 안내서) 인증 없이도 주는지는 확인하지 못했다. 주지 않는 장비(HPE iLO 등)는 '말하지 않는다' 이고 기록으로 판정한다.
+   */
+  const ask = async (t, { signal } = {}) => {
+    if (isPlainHttp(t) || !t.host) return { tag: '' };   // open 이 보내지 않는다
+    try {
+      const res = await _fetch(`${baseOf(t)}/redfish/v1/`, { method: 'GET', headers: { Accept: 'application/json' }, signal: sig(signal, ASK_MS) });
+      const wait = !!res.headers?.get?.('retry-after');
+      if (res.status !== 200) { try { await res.body?.cancel?.(); } catch { /* 본문 없음 */ } return res.status === 429 || wait ? { miss: 'lockout' } : res.status >= 500 ? { miss: 'unreachable' } : { tag: '' }; }
+      const root = JSON.parse(await readTextCapped(res, ASK_MAX_BYTES)); const said = root?.Oem?.Dell?.ServiceTag;
+      return { tag: typeof said === 'string' ? deviceTagOf(said.slice(0, 64)) : '' };
+    } catch (e) { return e?.code === 'BMC_REDIRECT' ? { tag: '' } : { miss: loginOf(e) }; }
+  };
+
   return {
-    kind: 'idrac', errorKinds: {}, open,
+    kind: 'idrac', tellsPw: tells, errorKinds: {}, open, ask,
     async validate(t, account, password, o) { const r = await open(t, account, password, o); return r.login; },
   };
 }

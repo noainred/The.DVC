@@ -26,23 +26,27 @@ export async function pwRig(prefix, { edge = '' } = {}) {
   /* ── 가짜 장비 ── */
   const fleet = new Map(); const sent = []; const bare = (h) => String(h || '').replace(/^https?:\/\//, '');
   const at = (t) => fleet.get(bare(t.host) || t.vmId) || null;
-  const login = (t, a, p) => { sent.push([bare(t.host) || t.vmId, a, p]); const h = hook.login && hook.login(bare(t.host), a, p); if (h) return h; const d = at(t); return !d ? 'unreachable' : d[a] === p ? 'ok' : 'reject'; };
-  const hook = { change: null, login: null };   // change(주소, 계정, 새 값) → false 면 장비가 거절한 것으로 · login(주소, 계정, 값) → 'unreachable' 처럼 글자를 주면 그 결과로
+  const login = async (t, a, p) => { sent.push([bare(t.host) || t.vmId, a, p]); const h = hook.login && await hook.login(bare(t.host), a, p); if (h) return h; const d = at(t); return !d ? 'unreachable' : d[a] === p ? 'ok' : 'reject'; };
+  const hook = { change: null, login: null, domain: '', hash: null };   // hash(주소, { escalation, loginPw, account, value }, 장비) → 'ok' | 'reject' | 'unknown' — 적으면 세션이 shadow 해시와 대조할 수 있다(비우면 그런 길이 없다) · domain = 도메인 계정으로 답할 계정 · change(주소, 계정, 새 값) → false 면 장비가 거절한 것으로 · login(주소, 계정, 값) → 'unreachable' 처럼 글자를 주면 그 결과로
+  const askedAt = [];   // 장비에게 태그를 물은 주소(77회차 — 비밀번호는 싣지 않는다)
   const channel = (family) => ({
+    // 장비가 스스로 말하는 태그 — `fleet` 의 그 장비에 tag 를 적어 두면 말하고, 없으면 말하지 않는다. miss = 물었는데 답을 못 받은 결과
+    ...(family === 'device' ? { async ask(t) { askedAt.push(bare(t.host)); const d = at(t); return d?.miss ? { miss: d.miss } : { tag: String(d?.tag || '').toLowerCase() }; } } : {}),
     async open(t, a, p) {
-      const r = login(t, a, p); if (r !== 'ok') return { login: r }; const d = at(t);
+      const r = await login(t, a, p); if (r !== 'ok') return { login: r }; const d = at(t);
       return { login: 'ok', session: { persistent: family !== 'device', family,
-        async probe(as) { return { uid: a === 'root' ? 0 : 1000, escalation: a === 'root' ? 'root' : 'sudo-nopasswd', accounts: Object.fromEntries(as.map((x) => [x, d[x] ? 'local' : 'missing'])), uses: {} }; },
+        async probe(as) { return { uid: a === 'root' ? 0 : 1000, escalation: a === 'root' ? 'root' : 'sudo-nopasswd', accounts: Object.fromEntries(as.map((x) => [x, d[x] ? (hook.domain === x ? 'domain' : 'local') : 'missing'])), uses: {} }; },
         async trySudo() { return 'not-allowed'; }, async trySu(x, v) { return login(t, x, v); }, async trySuDropped(x, v) { return login(t, x, v); },
+        ...(hook.hash ? { async verifyHash(q) { return hook.hash(bare(t.host), q, d); } } : {}),
         async change(q) { if (hook.change && (await hook.change(bare(t.host), q.account, q.newValue)) === false) return { ok: false }; d[q.account] = q.newValue; return { ok: true }; }, rekey() {}, async close() {} } };
     },
-    async validate(t, a, p) { return login(t, a, p); },
+    async validate(t, a, p) { const r = await login(t, a, p); return r === 'reject' && family !== 'device' ? 'unknown' : r; },   // 진짜 SSH · 게스트 통로처럼 — 로그인 계정이 아닌 계정의 거부는 '값이 틀림' 이라고 단정하지 않는다
   });
   // ESXi 는 진짜 통로(vCenter 의 계정 관리자로 바꾸고 호스트에 직접 로그인해 확인)에 가짜 vCenter 만 끼운다
   const { createEsxiChannel } = await import(`${S}/pwrotate/chEsxi.js`); const esxAt = (moref) => fleet.get((store.snapshot.hosts || []).find((h) => String(h.id).endsWith(`:${moref}`))?.mgmtIp); let asked = '';
   const esxi = createEsxiChannel({
     clientFor: async () => ({ c: { retrieveObjectProps: async (_t, moref) => { asked = moref; return [{ props: { 'configManager.accountManager': 'ha-localacctmgr', 'runtime.connectionState': 'connected' } }]; }, callRaw: async (x) => { esxAt(asked)[/<id>([^<]*)</.exec(x)[1]] = /<password>([^<]*)</.exec(x)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'); } } }),
-    directLogin: async (t, a, p) => { const l = login(t, a, p); if (l !== 'ok') throw Object.assign(new Error(l === 'reject' ? 'InvalidLogin' : 'EHOSTUNREACH'), l === 'reject' ? { authFailed: true } : {}); },
+    directLogin: async (t, a, p) => { const l = await login(t, a, p); if (l !== 'ok') throw Object.assign(new Error(l === 'reject' ? 'InvalidLogin' : 'EHOSTUNREACH'), l === 'reject' ? { authFailed: true } : {}); },
   });
   X._setChannelsForTest(() => ({ idrac: channel('device'), esxi, ssh: channel('linux'), guest: channel('linux') }));
 
@@ -82,5 +86,5 @@ export async function pwRig(prefix, { edge = '' } = {}) {
   const giveBack = (name) => HOLD.restoreHeld(name, { ED, BM, IDR });
 
   const done = () => { DB._closePwDbForTest(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
-  return { S, tmp, RUN, D, KS, BM, IDR, ED, HOLD, O, R, X, L, C, E, U, V, St, DB, db, store, fleet, sent, hook, targets, note, mk, wait, run, close, reverify, addI, addB, scan, osOf, idracOf, acct, look, up, hold, giveBack, done };
+  return { S, tmp, RUN, D, KS, BM, IDR, ED, HOLD, O, R, X, L, C, E, U, V, St, DB, db, store, fleet, sent, asked: askedAt, hook, targets, note, mk, wait, run, close, reverify, addI, addB, scan, osOf, idracOf, acct, look, up, hold, giveBack, done };
 }

@@ -148,6 +148,7 @@ test('R67L-1 ⑤ 비용 — 저장값 비교 · 키 · 재료는 URL 을 등록�
   const rows = [{ line: 2, cells: { name: 'new-1', corp: 'KRA', idrac_host: '10.77.1.5', service_tag: 'NEWTAG1', collect_via: 'central' }, flags: {} }];
   const run = (n) => counted(() => IA.analyzeOnboardRows(rows, { corps: [{ id: 'vc-a', name: 'KRA' }], fullScope: true, osRegistry: [],
     idracRegistry: Array.from({ length: n }, (_, i) => ({ id: `r${i}`, name: `srv-${i}`, host: `https://h${i}.${cjk(200, i)}`, username: 'root', serviceTag: `TG${i}`, vcenterId: 'vc-a' })) }));
+  run(1);   // 행이 적은 접속처 하나는 처음 볼 때 URL 로 읽어 기억한다(77회차 spotOf) — 등록부 것은 그 주소를 볼 때만
   const s40 = run(40); const s400 = run(400);
   assert.equal(s40.v.rows.length, 1);
   assert.deepEqual([s400.url, s400.norm], [s40.url, s40.norm], `등록부 크기와 무관(40: ${s40.url}/${s40.norm} · 400: ${s400.url}/${s400.norm})`);

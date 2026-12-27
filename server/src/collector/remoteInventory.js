@@ -20,6 +20,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { expandCompact, compactSensor } from '../idrac/sensorDetail.js'; // v2.659 센서 상세
 import { dedupNics } from '../idrac/nicPorts.js'; // v2.728 NIC 포트 중복 제거
 import { BIOS_KEYS } from '../idrac/biosKeys.js'; // v2.973 BIOS 설정 — 엣지 compactInv 와 같은 목록
+import { sanitizeDev } from '../idrac/deviceTag.js'; // 77회차 — 엣지가 올린 '어느 장비인가'
 
 const byCollector = new Map(); // collectorId -> { at, datacenter, servers: [...] }
 
@@ -272,6 +273,7 @@ export function sanitizeRemoteServers(list, { max = REMOTE_SERVERS_MAX, now = Da
         o.hostNames = names;
       } else coerced += 1;
     }
+    { const dev = sanitizeDev(s.dev); if (dev) o.dev = dev; }   // 어느 장비인가(77회차 — deviceTag.js). 없으면 옛 엣지다
     o.inv = sanitizeRemoteInv(s.inv, { now });
     o.sensors = sanitizeRemoteSensors(s.sensors, { now });
     o.sensorDetail = sanitizeRemoteSensorDetail(s.sensorDetail, { now });
@@ -364,7 +366,7 @@ export function sensorDetailCursorOf(collectorId) {
  *  v2.742(EDGE-01): `sensorDetailSame` 표지가 붙은 서버는 **직전에 받은 그 서버의 상세**로 채운다. 직전 값이 없는 서버가 하나라도 있거나
  *  직전 저장분의 커서가 이번 요청의 커서와 다르면(겹친 pull 등) 커서를 비워 다음 pull 이 전량을 받게 한다(스스로 복구).
  *  @returns {{ kept: number, missing: number }} 직전 값으로 채운 수 · 직전 값이 없어 비운 수 */
-export function setCollectorServers(collectorId, datacenter, servers, { sdCursor = null, sdSince = null, now = Date.now() } = {}) {
+export function setCollectorServers(collectorId, datacenter, servers, { sdCursor = null, sdSince = null, now = Date.now(), foreign = false } = {}) {
   const id = String(collectorId || '').trim();
   if (!id) return { kept: 0, missing: 0 };
   // 정리는 이 함수 안에서 한다(v2.602 CEN2602-01) — 다른 호출부가 생겨도 원본을 그대로 보관하지 않게.
@@ -385,7 +387,7 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
     else { s.sensorDetail = null; missing += 1; }
   }
   const cursor = typeof sdCursor === 'string' && SD_CURSOR_RE.test(sdCursor) && !missing && (!kept || prev?.sdCursor === sdSince) ? sdCursor : null;
-  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor, dropped });
+  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor, dropped, foreign });
   return { kept, missing };
 }
 
@@ -397,10 +399,11 @@ export function hasCollectorServers(collectorId) {
   return byCollector.has(String(collectorId || '').trim());
 }
 
-/** 그 수집 서버가 올린 지금 목록(읽기 전용 공유본 — 당길 때마다 통째로 새 배열이다 · 받은 적이 없으면 null). 대상마다 묻는 자리에서 전체를 복사하지 않게(랙 75회차). */
-export function collectorServersShared(collectorId) { return byCollector.get(String(collectorId || '').trim())?.servers || null; }
-/** 그 목록을 받은 시각(ms · 받은 적이 없으면 0) — 같은 엣지가 다른 길로 올린 것과 어느 쪽이 새것인지 가릴 때. */
-export function collectorServersAt(collectorId) { return byCollector.get(String(collectorId || '').trim())?.at || 0; }
+/**
+ * 그 수집 서버가 올린 지금 목록과 받은 때(읽기 전용 공유본 — 당길 때마다 통째로 새 배열이다 · 받은 적이 없으면 null). 대상마다 묻는 자리에서 전체를 복사하지 않게(랙 75회차).
+ * 등록된 주소에서 **다른 엣지**가 답한 목록(정체 불일치)도 null — 그 목록의 서버는 이 엣지가 맡은 서버가 아니다(77회차).
+ */
+export function collectorServersShared(collectorId) { const x = byCollector.get(String(collectorId || '').trim()); return x && !x.foreign ? { at: x.at, list: x.servers } : null; }
 
 /**
  * 그 수집 서버의 지금 목록을 만들 때 버린 원소 수(상한 초과 · 객체 아님 · id 오류 — 33회차 R33L-1). 목록을 받지 못했으면 0(받지 못함은 `hasCollectorServers` 가 따로 본다).
@@ -421,7 +424,7 @@ export function allRemoteServers() {
   const out = [];
   for (const [collectorId, e] of byCollector) {
     for (const s of e.servers || []) {
-      out.push({ ...s, remote: true, collectorId, collectorDatacenter: e.datacenter });
+      out.push({ ...s, dev: undefined, remote: true, collectorId, collectorDatacenter: e.datacenter });   // dev(어느 장비인가)는 비밀번호를 보낼 쪽만 본다 — `collectorServersShared`
     }
   }
   return out;
@@ -459,7 +462,7 @@ export function findRemoteServer(id) {
   const want = String(id || '');
   for (const [collectorId, e] of byCollector) {
     for (const s of e.servers || []) {
-      if (String(s.id) === want) return { ...s, remote: true, collectorId, collectorDatacenter: e.datacenter, pulledAt: e.at ?? null };
+      if (String(s.id) === want) return { ...s, dev: undefined, remote: true, collectorId, collectorDatacenter: e.datacenter, pulledAt: e.at ?? null };
     }
   }
   return null;

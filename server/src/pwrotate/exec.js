@@ -73,21 +73,21 @@ async function localChannels(signal) {
     return clients.get(id);
   };
   const [{ createSshChannel }, { createGuestChannel }, { createIdracChannel }, { createEsxiChannel }, { createWinrmChannel }] = await Promise.all([import('./chSsh.js'), import('./chGuest.js'), import('./chIdrac.js'), import('./chEsxi.js'), import('./chWinrm.js')]);
-  const directLogin = async (t, account, password, sig) => {
+  const directLogin = async (t, account, password, sig, onPw) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');
     const c = new VimSoapClient({ id: `esxi-direct:${t.key}`, host: `https://${t.host}`, username: account, password, timeoutMs: 20_000 }, { signal: sig });
-    await c.login();
+    await c.login({ onSent: onPw });
     await c.logout({ timeoutMs: 5_000 }).catch(() => {});
   };
   return {
-    ssh: createSshChannel(), winrm: createWinrmChannel(), guest: createGuestChannel({ clientFor }), idrac: createIdracChannel(), esxi: createEsxiChannel({ clientFor, directLogin }),
+    ssh: createSshChannel(), winrm: createWinrmChannel(), guest: createGuestChannel({ clientFor }), idrac: createIdracChannel(), esxi: createEsxiChannel({ clientFor, directLogin, tells: true }),
     async close() { for (const p of clients.values()) { try { const { c } = await p; await c.logout({ timeoutMs: 5_000 }); } catch { /* 로그인에 실패한 접속 */ } } clients.clear(); },
   };
 }
 
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
- * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, still?:(key:string)=>boolean, _channels?:object}} [o] still = 이 대상에 접속하기 직전에 묻는다(지금도 그 서버인가). 아니면 접속하지 않고 결과도 없다(null) — 까닭은 묻는 쪽이 안다
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, still?:(key:string)=>boolean, _channels?:object}} [o] onSent 가 false 를 돌려주면 그 계정은 보내지 않는다 · still = 이 대상에 접속하기 직전에 묻는다(지금도 그 서버인가). 아니면 접속하지 않고 결과도 없다(null) — 까닭은 묻는 쪽이 안다
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
 export async function runBatch(batch, o = {}) {
@@ -99,18 +99,18 @@ export async function runBatch(batch, o = {}) {
     return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
       const ch = chs[t.channel];
       if (!ch) return { key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
-      const sent = []; const attempts = [];
+      const sent = []; const attempts = []; let dev = null; const onDevice = (tag) => { dev = tag; }; const told = (r) => (dev ? { ...r, dev } : dev === '' ? { ...r, mute: true } : r);   // dev = 장비가 답한 태그(시한에 끊긴 결과에도 남긴다) · mute = 물었는데 말하지 않았다
       if (o.still && !o.still(t.key)) return null;
       try {
-        return await withDeadline(TARGET_MS[mode], async (signal) => {
+        return told(await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          if (mode === 'verify') return verifyTarget(ch, t, { signal: sig });
-          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
-        }, '대상 시한');
+          if (mode === 'verify') return verifyTarget(ch, t, { signal: sig, onDevice });
+          return runTarget(ch, t, mode, { signal: sig, attempts, onDevice, onSent: (account) => { sent.push(account); return o.onSent?.(t.key, account); } });
+        }, '대상 시한'));
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
-        if (mode === 'verify') return { key: t.key, state: 'verify-pending', accounts: [] };
-        return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
+        if (mode === 'verify') return told({ key: t.key, state: 'verify-pending', accounts: [] });
+        return told(sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts });
       }
     });
   } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }

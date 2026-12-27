@@ -33,7 +33,9 @@ after(() => { DB._closePwDbForTest(); try { fs.rmSync(tmp, { recursive: true, fo
 const devices = new Map(); const asked = [];
 const J = (status, body) => ({ status, headers: { get: () => '' }, json: async () => body });
 const fakeFetch = async (url, o) => {
-  const u = new URL(url); const [, pw] = Buffer.from(o.headers.Authorization.slice(6), 'base64').toString().split(':');
+  const u = new URL(url);
+  if (devices.has(u.host) && u.pathname === '/redfish/v1/' && !o.headers.Authorization) return J(404, {});   // 어느 장비인지 묻는다(77회차) — 이 가짜는 태그를 말하지 않는다
+  const [, pw] = Buffer.from(o.headers.Authorization.slice(6), 'base64').toString().split(':');
   asked.push([u.host, pw]); if (!devices.has(u.host)) throw new Error('connect ECONNREFUSED');
   if (pw !== devices.get(u.host)) return J(401, {});
   if (o.method === 'PATCH') { devices.set(u.host, JSON.parse(o.body).Password); return J(200, {}); }

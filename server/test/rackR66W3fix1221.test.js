@@ -140,7 +140,7 @@ test('R66W-3 ④ 온보딩 결속(본인 OTP) — 겉모양만 다른 옛 값을
 
 test('R66W-3 ⑤ 배선 — 저장값 쪽 키는 savedCarryKey 하나(등록 저장 · 연결 시험 · 온보딩) · 원문 저장값으로 비교하는 곳 없음', () => {
   const reg = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
-  assert.match(reg, /import \{ canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON \} from '\.\/hostForm\.js';/);
+  assert.match(reg, /import \{ canonIdracHost, judgeIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, spotOf, NAME_LONG_REASON \} from '\.\/hostForm\.js';/);
   assert.match(reg, /accessMoved\(\{ \.\.\.existing, host: savedCarryKey\(existing\.host\) \}, \{ host, username \}/);
   assert.match(reg, /if \(saved && savedHostMoves\(saved\.host\)\) return \{ ok: false, reason: LEGACY_HOST_REASON \};\s*if \(saved && accessMoved\(\{ \.\.\.saved, host: savedCarryKey\(saved\.host\) \}/);
   assert.match(reg, /accessMoved\(\{ host: savedCarryKey\(prev\.host\) \}, \{ host: next\.host \}/);   // 74회차 — 접속처가 바뀌면 저장해 둔 인벤토리를 버린다(staleInventory)

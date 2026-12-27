@@ -202,6 +202,9 @@ test("P2 R-E(2차 점검 재현) — 승인 뒤 '시작 안 함' 이 사실이�
     const v = await R.startVerify(op.id); await v.done;
     assert.deepEqual(sv._logins, [`${r.key}|admin|reject`], '수정 전: 같은 값으로 두 번(경유 + 직접)');
     assert.deepEqual(rejectsOf(r.key), ['admin'], '기록도 한 줄');
+    // 랙 77회차: root 의 결과는 아직 모른다 — '확인 필요' 로 끝내지 않고, 다시 누르면 거부된 값은 넣지 않고 앞 비밀번호로 들어가 root 를 확인한다
+    assert.deepEqual([row(op.id, r.key).state, row(op.id, r.key).reason], ['sent', 'edge-after-go']); assert.match(row(op.id, r.key).detail, /검증 못 함 — admin 의 새 비밀번호는 거부됐습니다/);
+    sv._logins = []; const v2 = await R.startVerify(op.id); await v2.done; assert.equal(sv._logins[0], `${r.key}|admin|ok`, '앞 비밀번호로 들어간다'); assert.equal(sv._logins.includes(`${r.key}|admin|reject`), false, '거부된 값을 다시 넣지 않는다');
     assert.deepEqual([row(op.id, r.key).state, row(op.id, r.key).reason], ['check', 'verify-reject']);
     await R.resolveUnchanged(op.id, r.key);
     await R.retryTargets(op.id, [r.key]);

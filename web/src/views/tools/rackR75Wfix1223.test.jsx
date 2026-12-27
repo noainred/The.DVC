@@ -45,8 +45,8 @@ describe('R75W-6 · W-7 되는 길로 안내한다', () => {
 describe('R75L-2 다시 대기로', () => {
   it('단계가 뺀 서버(주소 · 장비가 바뀜 · 목록에 없음)도 고를 수 있다 — 사람이 뺀 서버 · 바뀐 서버 · 결과 모름은 아니다', () => {
     const can = (rawState, reason = '', state = rawState) => canRetry({ rawState, state, reason });
-    expect([can('excluded', 'endpoint-moved'), can('excluded', 'target-gone'), can('unreachable'), can('failed'), can('mismatch'), can('pending', '', 'unreachable'), can('pending', '', 'mismatch')]).toEqual(Array(7).fill(true));
-    expect([can('excluded', 'no-combo'), can('excluded'), can('changed'), can('sent'), can('check'), can('pending'), can('running'), can('skipped', 'endpoint-moved')]).toEqual(Array(8).fill(false));
+    expect([can('excluded', 'endpoint-moved'), can('excluded', 'target-gone'), can('excluded', 'in-other-op'), can('unreachable'), can('failed'), can('mismatch')]).toEqual(Array(6).fill(true));   // 77회차: 점검이 안 맞았을 뿐인 대기 서버는 이미 대기다
+    expect([can('excluded', 'no-combo'), can('excluded'), can('changed'), can('sent'), can('check'), can('pending'), can('running'), can('skipped', 'endpoint-moved'), can('pending', '', 'unreachable'), can('pending', '', 'mismatch')]).toEqual(Array(10).fill(false));
     const run = src('pwrotate/PwRun.jsx'); expect(run).toMatch(/canRetry\(/); expect(run).not.toMatch(/\['unreachable', 'failed', 'mismatch'\]/);
   });
 });

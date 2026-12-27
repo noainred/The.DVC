@@ -6,6 +6,8 @@
  *  · 계정 이름은 형식 검사 · 지문은 정해진 글자만. 값(비밀번호)이 들어올 자리는 없다 — 모르는 필드는 통째로 버린다.
  */
 import { STATES, REASONS, LOGIN, ESCALATIONS, SURVEY_CLASS } from './classify.js';
+import { deviceTagOf } from '../bmusage/commonTag.js';
+import { capStr } from '../util/capStr.js';
 
 const ACCT = /^(su:)?[A-Za-z0-9._@-]{1,40}$/;
 const FP = /^[A-Za-z0-9_-]{8,64}$/;   // ledger.fingerprint 의 모양(base64url 22자)
@@ -16,6 +18,8 @@ const str = (v, re, d = '') => (typeof v === 'string' && re.test(v) ? v : d);
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
 const reasonOf = (v) => (typeof v === 'string' && Object.prototype.hasOwnProperty.call(REASONS, v) ? v : (v ? 'internal' : ''));
 const bool3 = (v) => (v === true ? true : v === false ? false : null);
+/** 비밀번호를 넣지 않은 까닭(77회차 — device = 장비가 다른 태그를 답했다 · split · edge-unread = 장비가 말하지 않아 기록으로 판정했다: `engine.js askDevice`) — 문구는 중앙이 붙인다. */
+export const RESULT_SKIPS = Object.freeze(['device', 'split', 'edge-unread', 'silent']);
 const ACCT_STATE = ['changed', 'check', 'verify-pending', 'reverted', 'failed', 'pending'];
 const LOCAL = ['local', 'directory', 'missing', 'unknown'];
 
@@ -47,13 +51,15 @@ export function sanitizeResults(mode, results, keys) {
   if (!Array.isArray(results)) return out;
   for (const r of results.slice(0, 64)) {
     if (!r || typeof r !== 'object' || typeof r.key !== 'string' || !want.has(r.key) || out.has(r.key)) continue;
+    const tag = typeof r.dev === 'string' ? deviceTagOf(capStr(r.dev, 64)) : ''; const dev = tag ? { dev: tag } : r.mute === true ? { mute: true } : {};   // 장비가 답한 서비스 태그 · 물었는데 말하지 않았다
+    if (RESULT_SKIPS.includes(r.skip)) { out.set(r.key, { key: r.key, skip: r.skip, ...dev }); continue; }   // 비밀번호를 넣지 않았다 — 결과가 아니다
     const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
       // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부만. 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && (r.via.login === 'ok' || r.via.login === 'reject') ? { account: r.via.account, login: r.via.login } : null;
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ms });
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ms, ...dev });
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');
@@ -62,7 +68,7 @@ export function sanitizeResults(mode, results, keys) {
     const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null })) : [];
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
-      sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
+      sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [], ...(r.aside === true ? { aside: true } : {}), ...dev,
     });
   }
   return out;

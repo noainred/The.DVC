@@ -45,9 +45,11 @@ test('R74M-3 배포에서 뺀 서버를 되살아나기 전에 다시 등록하�
   assert.equal(HOLD.settleHold('edge-a', { appliedSig: sig, rejected: 0 }, { ED, BM, IDR }).restored, 1); assert.deepEqual(reg('db5'), [['KR0901', 'vcC', 'OWN-5']]);
 });
 
-test('75회차 시험 공백 — 되살아날 서버를 그 사이 다른 화면에서 이미 등록했으면 그 등록을 고치는 행이다(막지 않는다) · 두 엣지의 제거 대기 중 하나라도 이 서버의 것이면 되살리지 않는다', async () => {
+test('75회차 시험 공백 — 되살아날 서버를 그 사이 다른 화면에서 이미 등록했으면 그 등록을 고치는 행이다(그쪽만 적으면 막지 않는다 — 되살아날 다른 쪽을 새로 등록하는 행은 기다리게 한다 · 77회차) · 두 엣지의 제거 대기 중 하나라도 이 서버의 것이면 되살리지 않는다', async () => {
   await put('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central'); await put('db9', 'KR-EDGE', '10.51.11.1', 'KR0911', '10.51.12.1', 'edge'); drop('db9'); ED.settlePending('edge-a', ED.deployFor('edge-a', { verified: true }).sig); assert.equal(code(await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central')), 'reject:edge-to-central');
-  addI('KR0911', '10.51.11.1', { name: 'db9', serviceTag: 'KR0911' }); const r = await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central'); assert.deepEqual([r.action, r.idrac === 'new', r.os], ['new', false, 'new'], JSON.stringify(r)); settle();
+  addI('KR0911', '10.51.11.1', { name: 'db9', serviceTag: 'KR0911' }); const r = await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '', 'central'); assert.deepEqual([r.action, r.idrac === 'new'], ['unchanged', false], JSON.stringify(r));
+  // 되살아날 OS 쪽을 새로 등록하면 보관해 둔 OS 비밀번호가 버려진다(77회차에 재현) — 엣지가 반영한 뒤 다시 올리면 되살아난 등록을 고친다
+  assert.equal(code(await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central')), 'reject:edge-to-central'); settle(); const back = await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central'); assert.deepEqual([back.action !== 'reject', back.idrac === 'new', back.os === 'new'], [true, false, false], JSON.stringify(back));
   const o = { edgeOf: (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : vc === 'vcD' ? { agent: 'edge-b', online: true } : null) }; const go = async (...x) => { const { ap } = await up(line(...x), o); assert.equal(ap.ok, true, JSON.stringify(ap)); };
   await go('dc1', 'DE', '10.52.13.9', 'DE0913', '10.52.14.9', 'edge'); drop('dc1', 'edge-b'); await go('dc1', 'KR-CENTRAL', '10.51.13.1', 'KR0913', '10.51.14.1', 'central'); await go('dc1', 'KR-EDGE', '10.51.13.1', 'KR0913', '10.51.14.1', 'edge'); drop('dc1');
   assert.deepEqual(ED.allPendingRemovals().filter((r) => r.name === 'dc1').map((r) => r.serviceTag), ['KR0913', 'DE0913'], '이 서버의 대기가 앞에 있다'); const { sig } = ED.deployFor('edge-b', { verified: true }); assert.equal(HOLD.settleHold('edge-b', { appliedSig: sig, rejected: 0 }, { ED, BM, IDR }).restored, 0, 'edge-a 가 아직 반영하지 않았다'); assert.equal(settle().restored, 1); settle('edge-b');
@@ -84,17 +86,28 @@ test('두 엣지가 아직 여는 같은 이름 — 어느 쪽 서버의 행이�
 
 test('보관의 태그 · 최근 목록 — OS 를 나중에 더해도 앞에 적은 태그가 남는다 · 최근 목록에는 상한이 있다', async () => {
   const k = addI('TAGK', '10.59.1.1', { serviceTag: 'REG1' }); INV.setInventory('TAGK', { system: { serviceTag: 'BOX1' }, collectedAt: Date.now() }); const e = IDR.loadRegistry().find((x) => `idrac:${x.id}` === k); const b = G.osOf(G.addB('TAGK', '10.59.2.1'));
-  const add = (x) => assert.equal(HOLD.addHold([{ name: 'TAGK', corp: 'vcE', agent: 'edge-a', ...x }], { by: 't' }).ok, true); add({ idrac: e }); add({ os: b }); assert.equal(HOLD.heldTagOf(HOLD.heldEntries('idrac').find((x) => x.id === 'TAGK')), 'box1');
+  const add = (x) => assert.equal(HOLD.addHold([{ name: 'TAGK', corp: 'vcE', agent: 'edge-a', ...x }], { by: 't' }).ok, true); add({ idrac: e }); add({ os: b }); assert.equal(HOLD.heldClaim(HOLD.heldEntries('idrac').find((x) => x.id === 'TAGK')).tag, 'box1');
   assert.ok(HOLD.MAX_RECENT >= 1000, 'CSV 한 번에 되살리는 만큼은 남긴다 — 밀려난 서버는 화면이 세지도, 확인할 것이라고 말하지도 못한다'); const many = Array.from({ length: HOLD.MAX_RECENT + 5 }, (_, i) => ({ name: `rc${i}`, corp: 'vcE', agent: 'edge-a', idrac: { ...e, id: `rc${i}`, name: `rc${i}`, host: `https://10.${59 + (i >> 8)}.3.${i & 255}`, serviceTag: `RC${i}` } })); assert.equal(HOLD.addHold(many, { by: 't' }).ok, true); settle(); assert.equal(HOLD.recentRestored().length, HOLD.MAX_RECENT);
 });
 
-test('두 서버인가(apart) — 태그가 먼저 · 모르면 주소 · 종류가 다르면 한 서버의 두 쪽', async () => {
-  const { makeRowIdentity } = await import(`${S}/bmusage/onboard/rowIdentity.js`); const k = (h) => String(h || '').replace(/^https:\/\//, '').replace(/\/$/, ''); const I = makeRowIdentity({ idracKeyOf: k, hostKeyOf: k });
-  const i = (serviceTag, host, vcenterId = 'vcC') => ({ exIdr: { serviceTag, host, vcenterId }, exOs: null }); const o = (host, vcenterId = 'vcC') => ({ exIdr: null, exOs: { host, vcenterId } }); const x = { corp: 'vcC', serviceTag: 'AA01', idracHost: 'https://10.1.0.1', osHost: '10.2.0.1' };
-  const T = [['태그가 같다', x, i('aa01', 'https://10.1.0.9'), '', false], ['태그가 다르다', x, i('BB02', 'https://10.1.0.1'), '', true], ['태그가 다르고 배포 행에 iDRAC 주소가 없다', { ...x, idracHost: '' }, i('BB02', 'https://10.1.0.1'), '', true], ['태그를 모르고 주소가 같다', x, i('', 'https://10.1.0.1/'), '', false], ['태그를 모르고 주소가 다르다', x, i('', 'https://10.1.0.9'), '', true], ['공장 기본 태그는 근거가 아니다', x, i('To Be Filled By O.E.M.', 'https://10.1.0.1'), '', false],
-    ['행이 적은 태그', x, i('', 'https://10.1.0.1'), 'BB02', true], ['OS — 행의 태그가 같다', x, o('10.2.0.9'), 'aa01', false], ['OS — 주소가 같다', x, o('10.2.0.1'), '', false], ['OS — 주소가 다르다', x, o('10.2.0.9'), '', true], ['등록이 없다', x, { exIdr: null, exOs: null }, 'BB02', false],
-    ['한 서버의 두 쪽(중앙 OS · 엣지 iDRAC)', { ...x, serviceTag: '', osHost: '' }, o('10.2.0.9'), '', false], ['법인이 다르다', { ...x, serviceTag: '', osHost: '' }, o('10.2.0.9', 'vcD'), '', true], ['한쪽이라도 맞으면 같은 서버', x, { exIdr: i('', 'https://10.1.0.9').exIdr, exOs: o('10.2.0.1').exOs }, '', false]];
-  for (const [name, row, who, tag, want] of T) assert.equal(I.apart(row, who, tag), want, name);
+test('이름이 같은 배포 행이 이 행의 서버인가 — 태그가 먼저 · 모르면 주소 · 그것을 가진 등록이 따로 있을 때만 다른 서버다(77회차에 배포 행을 등록 하나로 놓고 고르는 판정으로 바꿨다)', async () => {
+  const { makeRowIdentity } = await import(`${S}/bmusage/onboard/rowIdentity.js`); const { spotOf } = await import(`${S}/idrac/hostForm.js`); const idracKeyOf = (v) => String(v || '').replace(/^https:\/\//, '').split(/[:/]/)[0];
+  const idr = (serviceTag, host, vcenterId = 'vcC', name = 'a1') => ({ id: `${name}-${vcenterId}`, name, serviceTag, host: `https://${host}`, vcenterId }); const osr = (host, vcenterId = 'vcC', name = 'a1') => ({ id: `o-${name}-${vcenterId}`, name, host, port: 22, vcenterId });
+  const x = { name: 'a1', corp: 'vcC', serviceTag: 'AA01', idracHost: 'https://10.1.0.1', osHost: '10.2.0.1', osPort: 22, held: false }; const half = { ...x, serviceTag: '', osHost: '' };
+  const own = (dep, { i = [], o = [], tag = '', at = '', os = '', vc = 'vcC' }) => { const h = at && `https://${at}`; const r = makeRowIdentity({ idr: i, osr: o, idracKeyOf, hostKeyOf: (v) => String(v || '') }).of({ name: 'a1', vc, tag, ik: h && idracKeyOf(h), spot: h && spotOf(h), oh: os, port: null, own: dep }); return [r.own, r.exIdr?.id || r.exOs?.id || '']; };
+  const T = [
+    ['태그가 같다(주소는 바뀌었다)', x, { tag: 'aa01', at: '10.1.0.9' }, 'mine'], ['태그가 다르고 그 태그의 등록이 따로 있다', x, { i: [idr('BB02', '10.1.0.9')], tag: 'BB02', at: '10.1.0.9' }, 'taken', 'a1-vcC'],
+    ['배포 행에 iDRAC 주소가 없어도', { ...x, idracHost: '' }, { i: [idr('BB02', '10.1.0.9')], tag: 'BB02', at: '10.1.0.9' }, 'taken', 'a1-vcC'], ['태그를 모르고 주소가 같다', x, { at: '10.1.0.1' }, 'mine'], ['태그를 모르고 주소가 다른 등록을 가리킨다', x, { i: [idr('', '10.1.0.9')], at: '10.1.0.9' }, 'taken', 'a1-vcC'],
+    ['공장 기본 태그는 근거가 아니다', x, { tag: 'To Be Filled By O.E.M.', at: '10.1.0.1' }, 'mine'], ['같은 자리의 장비를 바꿨다 — 중앙에 다시 등록해 둔 같은 장비가 있어도 없을 때와 같다', x, { i: [idr('', '10.1.0.1')], tag: 'BB02', at: '10.1.0.1' }, 'mine', 'a1-vcC'], ['같은 자리의 장비를 바꿨다', x, { tag: 'BB02', at: '10.1.0.1' }, 'mine'],
+    ['OS 만 적은 행 — 태그가 같다', x, { tag: 'aa01', os: '10.2.0.9' }, 'mine'], ['OS 만 — 주소가 같다', x, { os: '10.2.0.1' }, 'mine'], ['OS 만 — 주소가 다른 등록을 가리킨다', x, { o: [osr('10.2.0.9')], os: '10.2.0.9' }, 'taken', 'o-a1-vcC'], ['따로 등록된 것이 없다(이름을 이어받은 새 장비)', x, { tag: 'BB02', at: '10.1.0.9', os: '10.2.0.9' }, 'mine'],
+    ['한 서버의 두 쪽(중앙 OS · 엣지 iDRAC)', half, { o: [osr('10.2.0.9')], os: '10.2.0.9' }, 'mine', 'o-a1-vcC'], ['그 두 쪽의 법인이 다르면 두 서버다', half, { o: [osr('10.2.0.9', 'vcD')], os: '10.2.0.9', vc: 'vcD' }, 'taken', 'o-a1-vcD'],
+    ['되돌아갈 보관 — 다른 태그의 새 장비가 이어받는 이름이 아니다', { ...x, held: true }, { tag: 'BB02', at: '10.1.0.9' }, 'taken'], ['되돌아갈 보관 — 그 서버', { ...x, held: true }, { tag: 'AA01', at: '10.1.0.9' }, 'mine'],
+    ['다른 법인의 행 — 이름과 사설 주소가 같다(가려낼 수 없다)', x, { at: '10.1.0.1', vc: 'vcD' }, 'mine'], ['그 법인에 등록이 따로 있으면 다른 서버다', x, { i: [idr('', '10.1.0.1', 'vcD')], at: '10.1.0.1', vc: 'vcD' }, 'taken', 'a1-vcD']];
+  for (const [name, dep, row, want, id = ''] of T) assert.deepEqual(own(dep, row), [want, id], name);
+  // 태그 · 주소가 배포 행과 다른 등록을 따로 가리키면 고르지 않는다 — 엇갈리는 두 등록을 함께 말한다(진 쪽도 others 에 있다)
+  const both = (list, tag, at) => { const h = `https://${at}`; const r = makeRowIdentity({ idr: list, osr: [], idracKeyOf, hostKeyOf: (v) => String(v || '') }).of({ name: 'a1', vc: 'vcC', tag, ik: idracKeyOf(h), spot: spotOf(h), oh: '', port: null, own: x }); return [r.own, r.hit.idrac.dep === true, r.others.map((o) => (o.e.dep ? '배포 행' : o.e.id))]; };
+  assert.deepEqual(both([idr('', '10.1.0.9', 'vcC', 'b2')], 'AA01', '10.1.0.9'), ['mine', true, ['b2-vcC']], '태그는 배포 행 · 주소는 b2');
+  assert.deepEqual(both([idr('BB02', '10.1.0.9', 'vcC', 'b2')], 'BB02', '10.1.0.1'), ['clash', false, ['배포 행']], '태그는 b2 · 주소는 배포 행');
 });
 
 test('R74L-2 스캔으로 등록한 다른 법인의 같은 호스트명 — 통합 인벤토리 · 사용률 대상 · 전력이 모두 두 대다', async () => {
@@ -119,7 +132,7 @@ test('이름이 같은 두 서버를 같은 장비로 볼 것인가(sameBox) —
 });
 
 test('보관은 그 iDRAC 이 답한 태그를 함께 적는다 — 파일을 다시 읽어도 · 태그가 없던 예전 보관은 등록할 때의 태그', async () => {
-  const k = addI('HT1', '10.56.0.1', { serviceTag: 'HREG01' }); INV.setInventory('HT1', { system: { serviceTag: 'HBOX01' }, collectedAt: Date.now() }); G.hold('HT1', { idrac: k }); const F = path.join(tmp, 'bm-onboard-hold.json'); const it = () => HOLD.heldEntries('idrac').find((e) => e.id === 'HT1'); assert.equal(HOLD.heldTagOf(it()), 'hbox01');
-  HOLD._resetMoveHoldForTest(); assert.equal(HOLD.heldTagOf(it()), 'hbox01'); const j = JSON.parse(fs.readFileSync(F, 'utf8')); for (const x of j.items) delete x.tag; fs.writeFileSync(F, JSON.stringify(j)); HOLD._resetMoveHoldForTest(); assert.equal(HOLD.heldTagOf(it()), 'hreg01');
-  assert.equal(HOLD.addHold([{ name: 'HT1', corp: 'vcE', agent: 'edge-a', os: { id: 'x', name: 'HT1', host: '10.56.1.1', vcenterId: 'vcC' } }], { by: 't' }).ok, true); assert.equal(HOLD.heldTagOf(it()), 'hreg01', 'OS 만 더 보관해도 iDRAC 쪽은 그대로'); assert.equal(giveBack('HT1').ok, true); assert.equal('tag' in IDR.loadRegistry().find((e) => e.id === 'HT1'), false);
+  const k = addI('HT1', '10.56.0.1', { serviceTag: 'HREG01' }); INV.setInventory('HT1', { system: { serviceTag: 'HBOX01' }, collectedAt: Date.now() }); G.hold('HT1', { idrac: k }); const F = path.join(tmp, 'bm-onboard-hold.json'); const it = () => HOLD.heldEntries('idrac').find((e) => e.id === 'HT1'); assert.equal(HOLD.heldClaim(it()).tag, 'hbox01');
+  HOLD._resetMoveHoldForTest(); assert.equal(HOLD.heldClaim(it()).tag, 'hbox01'); const j = JSON.parse(fs.readFileSync(F, 'utf8')); for (const x of j.items) delete x.tag; fs.writeFileSync(F, JSON.stringify(j)); HOLD._resetMoveHoldForTest(); assert.equal(HOLD.heldClaim(it()).tag, 'hreg01');
+  assert.equal(HOLD.addHold([{ name: 'HT1', corp: 'vcE', agent: 'edge-a', os: { id: 'x', name: 'HT1', host: '10.56.1.1', vcenterId: 'vcC' } }], { by: 't' }).ok, true); assert.equal(HOLD.heldClaim(it()).tag, 'hreg01', 'OS 만 더 보관해도 iDRAC 쪽은 그대로'); assert.equal(giveBack('HT1').ok, true); assert.equal('tag' in IDR.loadRegistry().find((e) => e.id === 'HT1'), false);
 });

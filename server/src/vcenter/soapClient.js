@@ -14,6 +14,7 @@ import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는
 import { inferGpuMemGB } from '../gpu/gpuModelMem.js';
 import tls from 'node:tls';
 import { config } from '../config.js';
+import { sentDispatcher } from '../util/sentDispatcher.js';
 import { loadMetricsSettings } from '../metrics/settings.js';
 import { refreshVcInfo, refreshVcRest, VCINFO_BUDGET_MS, VCREST_BUDGET_MS } from '../vcinfo/collect.js';   // v2.898 vCenter 알람·작업·권한
 import { parseObjectContent, xmlUnescape, snapshotInfo, effectiveRequestTimeoutMs, retrieveResultToObjectXml, returnvalBodies, returnvalBlocks, exactTagBodies, execAfter, firstTagInner, perfIdMarks } from './soapParse.js';
@@ -214,12 +215,12 @@ export class VimSoapClient {
 
   // v2.765(2-a): timeoutMs — 이 호출만의 건별 시한(정리 호출을 짧게). 없으면 vc.timeoutMs(기본 30초).
   // v3.54: soapVersion — 이 호출만의 vSphere API 판(예: '8.0.2.0' — guestDetailedData). 형식이 아니면 기본 판. 다른 호출은 그대로 8.0.0.1.
-  async #call(body, { ignoreExternal = false, isLogin = false, timeoutMs = null, soapVersion = null } = {}) {
+  async #call(body, { ignoreExternal = false, isLogin = false, timeoutMs = null, soapVersion = null, onSent = null } = {}) {
     const perCall = effectiveRequestTimeoutMs(this.vc?.timeoutMs, 30_000);
     const res = await fetch(this.url, {
       method: 'POST',
       redirect: NO_REDIRECT, // v2.620 SEC2620-01: Login 본문(비밀번호)을 3xx 로 다른 곳에 다시 보내지 않는다
-      dispatcher: vcDispatcher, // vCenter 전용 TLS 정책 — 전역 디스패처 오염 제거(감사 C1/C3)
+      dispatcher: onSent ? sentDispatcher(vcDispatcher, onSent) : vcDispatcher, // vCenter 전용 TLS 정책 — 전역 디스패처 오염 제거(감사 C1/C3) · onSent = 요청이 실제로 연결에 실렸다(랙 77회차)
       headers: {
         'Content-Type': 'text/xml; charset=utf-8',
         SOAPAction: `"urn:vim25/${typeof soapVersion === 'string' && SOAP_VERSION_RE.test(soapVersion) ? soapVersion : '8.0.0.1'}"`,
@@ -288,12 +289,13 @@ export class VimSoapClient {
     return this.sc;
   }
 
-  async login() {
+  /** @param {{onSent?:()=>void}} [o] onSent = 비밀번호를 실은 Login 요청이 실제로 나갔다(ServiceContent 를 읽는 것은 아니다) */
+  async login({ onSent = null } = {}) {
     if (!this.sc) await this.retrieveServiceContent();
     await this.#call(
       `<Login xmlns="urn:vim25"><_this type="SessionManager">${this.sc.sessionManager}</_this>` +
       `<userName>${esc(this.vc.username)}</userName><password>${esc(this.vc.password)}</password></Login>`,
-      { isLogin: true },
+      { isLogin: true, onSent },
     );
   }
 
@@ -721,7 +723,7 @@ export class VimSoapClient {
 
   /** Send a raw vim25 SOAP body (public wrapper around the internal caller). */
   // v2.598 T2598-02: ignoreExternal — 바깥 신호가 abort 된 뒤에도 정리 호출(DestroyCollector 등)은 끝까지 보낸다(logout 과 같은 규칙).
-  async callRaw(body, { ignoreExternal = false, timeoutMs = null } = {}) { return this.#call(body, { ignoreExternal, timeoutMs }); }
+  async callRaw(body, { ignoreExternal = false, timeoutMs = null, onSent = null } = {}) { return this.#call(body, { ignoreExternal, timeoutMs, onSent }); }
 
   /** Licenses assigned in this vCenter (LicenseManager.licenses). */
   async retrieveLicenses() {

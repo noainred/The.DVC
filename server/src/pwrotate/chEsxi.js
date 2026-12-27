@@ -24,9 +24,10 @@ function loginOf(e) {
 /**
  * @param {object} o
  * @param {(vcenterId:string, signal?:AbortSignal)=>Promise<{c:object}>} o.clientFor 로그인된 vCenter SOAP 클라이언트(signal — 그 대상의 시한)
- * @param {(t:object, account:string, password:string, signal?:AbortSignal)=>Promise<void>} o.directLogin 호스트 직접 로그인(성공하면 곧바로 로그아웃). 거부는 던진다.
+ * @param {(t:object, account:string, password:string, signal?:AbortSignal, onPw?:()=>void)=>Promise<void>} o.directLogin 호스트 직접 로그인(성공하면 곧바로 로그아웃). 거부는 던진다.
+ * @param {boolean} [o.tells] directLogin 이 비밀번호가 나갈 때 onPw 를 부르는가(engine.verifyTarget)
  */
-export function createEsxiChannel({ clientFor, directLogin }) {
+export function createEsxiChannel({ clientFor, directLogin, tells = false }) {
   const open = async (t, account, _password, { signal } = {}) => {
     if (!ESX_ACCOUNT_RE.test(String(account)) || !HOST_REF_RE.test(String(t.moref || ''))) return { login: 'error' };
     if (signal?.aborted) return { login: 'timeout' };
@@ -65,11 +66,11 @@ export function createEsxiChannel({ clientFor, directLogin }) {
     return { login: 'ok', session };
   };
   return {
-    kind: 'esxi', errorKinds: {}, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
-    async validate(t, account, password, { signal } = {}) {
+    kind: 'esxi', tellsPw: tells, errorKinds: {}, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
+    async validate(t, account, password, { signal, onPw } = {}) {
       if (typeof directLogin !== 'function' || !t.host) return 'unknown';
       if (signal?.aborted) return 'timeout';
-      try { await directLogin(t, account, password, signal); return 'ok'; }
+      try { await directLogin(t, account, password, signal, onPw); return 'ok'; }
       catch (e) { return signal?.aborted ? 'timeout' : loginOf(e); }   // 시한에 끊긴 확인은 거부가 아니다
     },
   };

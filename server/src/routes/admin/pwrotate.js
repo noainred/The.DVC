@@ -472,7 +472,7 @@ export function registerPwRotate(adminRouter) {
   adminRouter.post('/pwrotate/ops/:id/retry', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const r = await R.retryTargets(idOf(req), PRE_OTP['post /pwrotate/ops/:id/retry'](req).keys);
-    audit(req, '비밀번호 변경 미변경 서버 다시 대기로', idOf(req), `${r.reset}대`);
+    audit(req, '비밀번호 변경 미변경 서버 다시 대기로', idOf(req), `${r.reset}대${r.held ? ` · 다른 회차가 잡고 있어 그대로 둔 서버 ${r.held}대` : ''}`);
     res.json({ ok: true, ...r });
   }));
   adminRouter.post('/pwrotate/ops/:id/resolve', ...gateOtp, pwSafe(async (req, res) => {
@@ -485,16 +485,16 @@ export function registerPwRotate(adminRouter) {
   adminRouter.post('/pwrotate/ops/:id/close', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const { cancel } = PRE_OTP['post /pwrotate/ops/:id/close'](req);
-    const r = await R.closeOp(idOf(req), { cancel });
+    const r = await R.closeOp(idOf(req), { cancel }); const cancelled = r?.already ? r.cancelled : cancel && r?.cancelled !== false;   // 그사이 서버에 변경을 보낸 회차면 닫기로 적혔다 · 다른 사람이 먼저 끝냈으면 이 요청이 한 일이 없다(runner.closeOp)
     // v3.94: 닫을 때(취소 제외) 공통 계정 · iDRAC 스캔 대역 계정을 본다 — 단일 비밀번호 회차이고 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만 갱신,
     //   아니면 건드리지 않고 낡게 된 수만 남긴다(값 · 지문 · 계정 이름 없음). 던지지 않는다(회차는 이미 닫혔다).
     let shared = null;
-    if (!cancel && r?.ok !== false && r?.attentionLeft != null) {   // 이미 닫힌 회차를 다시 닫는 요청(attentionLeft 없음)에는 다시 돌리지 않는다
+    if (!cancelled && r?.ok !== false && !r?.already) {   // 이미 닫힌 회차를 다시 닫는 요청에는 다시 돌리지 않는다
       const C = await import('../../pwrotate/credsync.js');
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
+    audit(req, r?.already ? '비밀번호 변경 회차 닫기 요청(이미 끝난 회차 — 바꾼 것 없음)' : cancelled ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 

@@ -26,6 +26,11 @@ const notStarted = (msg) => Object.assign(new Error(msg), { name: 'AbortError', 
 export const guestErrorKinds = Object.freeze({ isAuth: (e) => isGuestLoginFault(e) || e?.guestAuth === true });
 const rid = () => crypto.randomBytes(9).toString('hex');
 
+/** 값이 게스트까지 가지 않은 vCenter 의 답(VM 이 꺼짐 · Tools 가 없거나 멈춤) — 확인해 달라는 요청은 vCenter 가 받았지만 게스트에는 닿지 못했다. */
+const NOT_IN_GUEST = new Set(['InvalidPowerState', 'InvalidState', 'GuestOperationsUnavailable']);
+/** 게스트 계정 확인의 실패 → 로그인 결과. */
+const failOf = (e, onPw) => { if (NOT_IN_GUEST.has(e?.fault)) { onPw?.(false); return 'unreachable'; } return classifyLoginError(e, guestErrorKinds); };
+
 const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs };
 
 /**
@@ -33,9 +38,9 @@ const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, r
  * @param {(vcenterId:string, signal?:AbortSignal)=>Promise<{c:object, dlHostsOf:(t:object)=>string[]}>} p.clientFor  로그인된 vCenter SOAP 클라이언트(배치가 세션 하나를 돌려 쓴다).
  *   signal 을 주면 **그 대상의 시한에 묶인** 클라이언트를 받는다(exec.js sessionView) — 시한이 지나면 진행 중인 SOAP 요청이 실제로 끊긴다(v3.94).
  *   이 통로는 그에 더해 걸음마다 신호를 본다: 시작 요청을 보내기 전이면 `notStarted`(미변경), 보낸 뒤면 끝 코드 없는 결과(= 결과 모름)로 돌려준다.
- * @param {object} [p._api] 테스트용 대체
+ * @param {object} [p._api] 테스트용 대체 @param {boolean} [p.tells] 그 대체도 값이 나갈 때 onSent 를 부르는가(engine.verifyTarget)
  */
-export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 1000, runMs = 45_000 }) {
+export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 1000, runMs = 45_000, tells = _api === DEFAULT_API }) {
   const api = _api;
 
   /** 관리자 참조(processManager · fileManager · authManager) — 대상마다 한 번 얻어 돌려 쓴다(호출마다 조회하지 않는다 · 시한 뒤 정리에도 쓴다). 못 얻으면 null(예전처럼 호출마다 조회). */
@@ -92,7 +97,7 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     };
   }
 
-  const open = async (t, account, password, { signal } = {}) => {
+  const open = async (t, account, password, { signal, onPw = null } = {}) => {
     const isWindows = t.family === 'windows';
     if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error' };
     if (signal?.aborted) return { login: 'timeout' };
@@ -101,8 +106,8 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     try {
       ({ c } = await clientFor(t.vcenterId, signal));
       managers = await refsOf(c);
-      await api.validateGuestCreds(c, t.moref, credsRef.creds, managers?.authManager ? { authManager: managers.authManager } : {});
-    } catch (e) { return { login: signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds) }; }
+      await api.validateGuestCreds(c, t.moref, credsRef.creds, { ...(managers?.authManager ? { authManager: managers.authManager } : {}), ...(onPw ? { onSent: onPw } : {}) });
+    } catch (e) { return { login: signal?.aborted ? 'timeout' : failOf(e, onPw) }; }
     const state = { flip: null };
     const ctx = { signal, managers };
     const sh = linuxShell(t, credsRef, state, ctx);
@@ -146,16 +151,16 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
   };
 
   return {
-    kind: 'guest', errorKinds: guestErrorKinds, open,
+    kind: 'guest', tellsPw: tells, errorKinds: guestErrorKinds, open,
     /**
      * 인증만 확인(게스트에서 아무것도 실행하지 않는다). **맞음만 단정한다**(v3.116 점검 C3): 이 함수는 로그인 계정이 아닌 계정의 확인에만 쓰인다
      * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어
      * 모름(검증 대기)으로 돌려준다 — SSH · WinRM 통로와 같다. 예전에는 거부를 그대로 돌려 변경이 성공한 서버가 '확인 필요' 로 멈췄다.
      */
-    async validate(t, account, password, { signal } = {}) {
+    async validate(t, account, password, { signal, onPw = null } = {}) {
       if (signal?.aborted) return 'timeout';
-      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }); return 'ok'; }
-      catch (e) { if (signal?.aborted) return 'timeout'; const k = classifyLoginError(e, guestErrorKinds); return k === 'reject' ? 'unknown' : k; }   // 시한에 끊긴 확인은 거부가 아니다
+      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }, onPw ? { onSent: onPw } : {}); return 'ok'; }
+      catch (e) { if (signal?.aborted) return 'timeout'; const k = failOf(e, onPw); return k === 'reject' ? 'unknown' : k; }   // 시한에 끊긴 확인은 거부가 아니다
     },
   };
 }
