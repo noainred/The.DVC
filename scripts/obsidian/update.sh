@@ -29,6 +29,9 @@ log log --source --remotes=origin --not "$main" --format='%x1e%H%x1f%S%x1f%aI%x1
 
 "$NODE" "$TOOLS/fetch-prs.mjs" "$DATA" || { [ -s "$DATA/prs.json" ] || exit 1; warn=1; }
 "$NODE" "$TOOLS/shots.mjs" --src "$REPO" --out "$SHOTS" ${CHROME:+--chrome "$CHROME"} ${UMD:+--umd "$UMD"} || warn=1
+# 머지되지 않은 브랜치에만 있는 시안 — 꺼내지 못하면 앞서 꺼낸 것으로 이어 간다.
+"$NODE" "$TOOLS/drafts.mjs" --repo "$REPO" --branches "$DATA/branches.txt" --out "$DATA/drafts" || warn=1
+[ ! -s "$DATA/drafts/list.json" ] || "$NODE" "$TOOLS/shots.mjs" --src "$DATA/drafts" --out "$BASE/shots-drafts" ${CHROME:+--chrome "$CHROME"} ${UMD:+--umd "$UMD"} || warn=1
 
 if [ -n "$CHATS" ] || [ -s "$DATA/cloud-sessions.json" ]; then
   mkdir -p "$OUT/15 Claude 세션"
@@ -40,7 +43,7 @@ if [ "${#WIP[@]}" -gt 0 ]; then
   "$NODE" "$TOOLS/wip.mjs" --out "$OUT/16 반영 전 작업/맥북" --main "$REPO" "${args[@]}" $MORE || warn=1
 fi
 
-"$NODE" --permission --allow-fs-read="$BASE" --allow-fs-read="$ROOT" --allow-fs-read="$OUT" --allow-fs-write="$OUT" "$TOOLS/vault.mjs" --src "$REPO" --data "$DATA" --shots "$SHOTS" --out "$OUT" $MORE; code=$?
+"$NODE" --permission --allow-fs-read="$BASE" --allow-fs-read="$ROOT" --allow-fs-read="$OUT" --allow-fs-write="$OUT" "$TOOLS/vault.mjs" --src "$REPO" --data "$DATA" --shots "$SHOTS" --draft-shots "$BASE/shots-drafts" --out "$OUT" $MORE; code=$?
 case $code in 0) ;; 3) warn=1;; *) exit 1;; esac
 [ "$warn" = 0 ] || { echo '[update] 노트는 갱신했지만 위에 적힌 일부를 마치지 못했습니다'; exit 4; }
 echo '[update] 끝났습니다'
