@@ -333,7 +333,46 @@ export function installKeyLine(pub) {
  *    종류 이름의 손상도 잡는다). ⓒ root 환경의 `GREP_OPTIONS` 가 runuser 를 건너 안쪽 grep 에 붙었다(grep 2.20 이하 = RHEL 7: `--color=always` · `-n` 은 과한 FAIL, `-v` 는 갈래가 뒤집히고,
  *    `-m 0` 은 같은 줄을 또 넣었다 · 6-2 — 6판이 grep 단계를 늘리며 커진 회귀) → 안쪽을 **빈 환경**에서 돌린다(`env -i PATH="$PATH" LC_ALL=C`): 변수 하나를 끄는 대신 root 셸의 환경이
  *    판정에 새는 길을 닫는다(GREP_OPTIONS · 로케일 · bash 가 sh 이름으로도 들이는 내보낸 함수 `export -f grep` — 실제 bash 4.2 로 확인). PATH 만 넘긴다.
- *    ① **키 줄부터 읽는다 — 그 계정 쪽에서 아무것도 바꾸기 전에**(계정이 없던 서버라면 root 쪽이 **계정은 이미 만든 뒤**다 — 다시 돌리면 그 계정에 넣는다): 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
+ *    **8판**(반증 7회차 — 실제 sshd 두 판으로 재현 · 한 건은 8판을 다시 읽다 스스로 찾음): ⓐ 7판은 키 줄을 판정에 넣기 전의 손질이 키 파일 줄과 달랐다 — **탭 · 공백으로 시작하는 키 줄**을 막았고
+ *    (7-1 — 6판은 넣었다: 회귀) 옵션 값 자리의 **날 0x02** 를 값 표지로 읽어 통과시켰다(7-2 — OK 인데 두 판 모두 그 줄을 버린다) → 손질을 `norm` **하나**로 모았다(NUL 에서 끊기 · 앞 공백 떼기 ·
+ *    주석 줄 지우기 · 따옴표 표지 · 값 줄이기): 키 줄(먼저 `nul` 을 거친다) · V(모든 판이 읽는 줄) · G(아래) 가 같은 함수를 거치고 `known` 은 grep 둘뿐이다. 키 줄은 읽을 때 앞 공백을 뗀다(sshd 와 같다 · 쓰는 줄도 뗀 줄).
+ *    ⓑ **다른 옵션이 붙은 이 키의 줄을 일부 sshd 만 읽는 꼴**을 7판은 ‘없는 것’ 으로 보고 옆에 온전한 줄을 넣었다 — 그 줄을 읽는 서버에서 **그 줄의 주소 제한이 풀렸다**(반증 7회차 1-2 · 실제 로그인으로 확인:
+ *    종류와 블롭 사이가 탭 · 공백 둘[7.8 부터 읽는다] · 종류 이름의 별칭[rsa-sha2-256 · 512 는 두 판 모두, rsa · ed25519 같은 짧은 이름은 7.4 만] · NUL 줄의 다음 줄 · 16KB 이상인 줄 · 블롭 바로 뒤가 NUL 인 줄[7.8 부터]) →
+ *    **G 갈래**: 키 줄과 **다른 옵션 덩이** + 낱말 하나(종류 이름 자리) + 이 블롭이 셋째 칸인 줄이 파일의 **어느 줄에든** 있으면 넣지 않고 멈춘다(‘… with other options (…), on a line that is not in the plain form …’ — 9판에서 고친 글).
+ *    옵션 덩이가 키 줄의 것과 글자가 같으면(제한이 달라지지 않는다) · 옵션이 없으면(넘어설 제한이 없다) · 둘째 칸이 블롭이면(예전 명령이 앞 키의 블롭에 붙여 쓴 줄) 전처럼 온전한 줄을 넣고 알린다.
+ *    불변식: **이 키가 다른 옵션으로 걸린 줄을 어떤 sshd 든 읽을 수 있으면 그 옆에 온전한 줄을 넣지 않는다.** 남긴 것: 옵션 이름이 같고 값만 다른 줄(값은 보지 않는다). 8판이 남긴 ‘블롭 **가운데**에 탭이 낀 줄’ 은 9판에서 닫았다(아래 9판 ⓐ — 같은 자리의 CR · VT · FF 는 두 판이 모두 읽었다).
+ *    ⓒ **잠긴 계정**(shadow 비밀번호 칸이 잠금 표시로 시작 — useradd 만 한 계정 · 예전 명령이 만든 계정)은 UsePAM no 인 sshd 가 키 로그인도 거부한다(1-1 — 두 판으로 확인: OK 인데 거부) → root 쪽이 OK 앞에 알린다.
+ *    있는 계정은 스스로 바꾸지 않는다(관리자가 일부러 잠갔을 수 있다 — 알림에 적은 명령을 사람이 고른다 · UsePAM yes 인 서버에서도 알림은 나온다: sshd 설정을 읽어 가리지 않는다).
+ *    ⓓ 계정 만들기가 실패하면 FAIL 한 줄로 멈춘다(7판은 useradd 의 글만 남기고 FAIL 줄 없이 끝났다 — 같은 이름의 그룹만 있는 서버 · D-7b). ⓔ 키 줄의 옵션에 **값**이 있으면 넣은 뒤 ‘값은 보지 않았다’ 고 알린다
+ *    (값의 꼴 · 뜻은 여전히 보지 않는다 — 꼴이 틀린 permitopen · 다른 주소의 from 은 OK 인데 거부된다: 알림이 포탈의 시험을 보라고 말한다).
+ *    **9판**(반증 8회차 — 8판이 바꾼 곳의 회귀 · 거짓 OK 는 0건. 아래 ⓐ ⓑ 는 7판에도 있던, 8판의 불변식이 덮지 못한 자리다 · 실제 sshd 두 판으로 재현): ⓐ **키 글자 사이 · 앞에 낀 공백류** — sshd 는 키(base64)를
+ *    풀 때 공백류를 건너뛴다: CR · VT · FF 가 낀 줄은 9.6 · 7.4 **둘 다**, 탭이 낀 줄은 7.4 가(블롭을 다음 공백까지로 본다) 그 옵션이 걸린 이 키로 읽는다(1-A — CRLF 로 접힌 키 글을 줄바꿈만 지워 이은 줄도 그렇다).
+ *    8판의 G 는 블롭이 이어진 글자로 있을 때만 찾아, 그런 줄 옆에 **알림도 없이** 온전한 줄을 넣었다 → `other`: 같은 판정(`gm`)을 **세 가지 읽기**에 건다 — 적힌 그대로 · CR VT FF 를 뺀 것(새 판의 읽기) ·
+ *    첫 칸 뒤를 공백 하나로 맞추고 탭 · CR · VT · FF 를 뺀 것(7.4 의 읽기). 멈추는 쪽으로만 넓힌다(이 갈래는 멈출 뿐이라 거짓 OK 를 만들지 못한다) · V(그대로 둠)와 ‘읽지 못할 줄’ 알림은 8판 그대로다.
+ *    ⓑ **authorized_keys2** — OpenSSH 의 기본 AuthorizedKeysFile 은 두 파일이다(Ubuntu 24.04 의 9.6 은 기본값 그대로 · RHEL 계열의 설정 파일은 하나만 적는다 — sshd -T 로 확인). 그 파일에만 있는 주소 제한 줄을 두고
+ *    authorized_keys 에 온전한 줄을 넣어 제한이 풀렸다(1-B) → 넣을 것이 있으면 **무엇을 쓰기 전에** 그 파일도 `other` 로 본다: 다른 옵션으로 있으면 꼴을 가리지 않고 멈춘다(그 파일의 온전한 줄은 읽는 서버에서는
+ *    살아 있는 제한이고 읽지 않는 서버에서는 없는 줄이라, ‘그대로 둠 + OK’ 라고도 ‘없다’ 고도 할 수 없다). 보통 파일일 때만 읽는다(FIFO 를 열면 멈춰 선다) · 읽기만 한다 · 같은 옵션 덩이 · 옵션 없는 줄이면 지금처럼 넣는다.
+ *    ⓒ **만료된 계정 · 사용 기간이 지난(바꿔야 하는) 비밀번호** — ‘잠금 + 만료’ 계정은 잠금 알림의 처방(usermod -p)만으로 풀리지 않았고 다시 돌리면 알림도 없었다(3-3). 만료된 계정은 UsePAM yes · no 모두,
+ *    사용 기간이 지났거나 다음 로그인에 바꾸게 된 비밀번호는 UsePAM yes 인 sshd 가 키 로그인을 닫는다(sshd 네 개로 확인 — 비밀번호 칸이 ‘*’ 여도) → root 쪽이 shadow 줄을 한 번 읽어 OK 앞에 알린다
+ *    (비밀번호 칸은 **첫 글자만** 셸로 들인다 — 해시는 관 안의 `LC_ALL=C sed` 가 잘라 낸다: 줄을 통째로 변수에 담아 printf 로 넘기면 printf 가 내장 명령이 아닌 sh 에서는 해시가 명령 인자[ps]에 보인다 ·
+ *    있는 계정은 바꾸지 않는다 · 알림에 적은 chage 명령을 그대로 실행하면 로그인된다 — 실제로 확인). 수로 견주는 칸은 `num` 을 거친 것만이다(앞에 0 이 붙은 수 · 긴 수 · 글을 셸 산술에 넣으면 8진수로 읽히거나
+ *    오류로 OK 를 내지 못하고 끝난다) · 오늘을 모르면(date 실패) 날짜 판정을 하지 않는다.
+ *    **반증 9회차**(이 판을 커밋하기 전에 받은 점검 — 아래 셋은 9판 초안의 구멍이다 · 실제 sshd 네 개로 재현): 바꾼 날 칸이 **빈** 계정(이미지 · 설치기가 만든 계정)은 pam_unix 가 그 칸을 -1 로 읽어,
+ *    최대 사용 기간이 오늘 일 수 이하면 UsePAM yes 가 키 로그인을 닫는다(확정 1 — 초안은 알리지 않았고 시험 표가 그 틀린 가정을 고정하고 있었다) → `P`(기간이 지나기까지 남은 날 — 0 이하면 지났다)를 한 줄에서 셈한다.
+ *    `num` 은 **한 줄짜리** 수만 받는다(확정 2 — 명령 치환이 끝 줄바꿈을 떼어, 줄바꿈이 낀 값이 ‘수’ 로 통과해 산술에서 OK 없이 죽었다: 표지 글자를 붙여 견준다 · 진짜 glibc getent · date 는 한 줄만 낸다 — 방어).
+ *    **아직 오지 않은** 만료일 · 최대 사용 기간도 3650일 안이면 미리 알린다(3-2 — 사용 기간 정책이 걸린 계정에 키를 넣는 것이 흔한 경우다: 지금은 되지만 그날부터 같은 까닭으로 거부된다 · 99999 같은 기본값은 알리지 않는다).
+ *    같은 회차의 키 파일 쪽(반증 2 — 9판이 바꾼 곳의 회귀 · 거짓 OK 는 0건 · 아래는 8판에도 있던 자리다): 7.7 까지의 sshd 는 줄을 16383바이트 **조각**으로 읽으면서 NUL 로 시작하는 조각을 건너뛴다 —
+ *    NUL 로 시작하는 긴 줄에서는 그런 조각들 뒤에 남은 것(조각보다 짧을 때)이 **새 줄**로 읽힌다(실제 7.4: 그 자리의 from= 줄이 주소 제한 줄 그대로 읽혔고, 8판 · 9판 초안이 넣은 온전한 줄로 제한이 풀렸다 ·
+ *    9.6 은 읽지 않는다 · 경계 16382 / 16383바이트 · 줄 끝 없는 마지막 줄까지 실측) → `rows`: `other` 의 세 읽기가 파일의 줄에 더해 그 **숨은 줄**도 본다(멈추는 쪽으로만 넓힌다 — authorized_keys2 도 같다).
+ *    보통 줄은 awk 를 거치지 않는다: 숨은 줄을 찾는 awk 가 죽어도 못 보는 것은 숨은 줄뿐이다. 줄마다 자리만 옮겨 가며 본다(긴 줄에서도 일은 줄 길이에 비례한다).
+ *    ⓓ G 의 멈춤 글을 ‘… not in the plain form … some sshd may read such a line, and then …’ 으로(8-1: 종류 이름을 틀리게 쓴 줄은
+ *    어느 판도 읽지 않는데 8판 글은 ‘넘어선다’ 고 단정했다). ⓔ useradd 가 0 이 아닌 값으로 끝나면 계정이 생겨 있어도 멈춘다는 것을 행동 시험으로 고정했다(8-2 — 글 고정 시험만 잡던 변이).
+ *    남긴 것: 옵션 이름이 같고 값만 다른 줄 · sshd_config 가 다른 자리의 키 파일을 더 읽는 서버(AuthorizedKeysFile 의 다른 경로 · AuthorizedKeysCommand) · shadow 줄이 없거나 풀 수 없는 **로컬** 계정
+ *    (3-4 · 9회차 3-1 — UsePAM yes 인 sshd 두 판이 거부한다[실측]: 알리지 않는다 — LDAP · SSSD 계정도 shadow 줄이 없어 ‘줄 없음’ 만으로는 가를 수 없다) · **RSA 키를 표준과 다른 글자로 다시 적은 줄**
+ *    (같은 키 · 다른 base64 — 수 앞에 0 바이트를 하나 더 둔 꼴을 두 판이 모두 그 키로 읽었다[실측 — 반증 2 · 3 · 나]: 글 대조로는 찾지 못해 그 줄의 제한을 보지 못한다 · ECDSA · Ed25519 의 그런 꼴은 두 판이 거부했다 ·
+ *    포탈이 스스로 만드는 키는 ECDSA 라 id_rsa 를 복사해 쓰는 포탈만 해당한다 — 시험이 이 ‘닫지 못한 것’ 을 고정한다) · 7.4 보다 옛 sshd 의 줄 읽기(조각 길이가 다를 수 있다 — 재지 않았다).
+ *    그 서버의 ssh-keygen -lf 로 ‘이 키로 읽히는 줄’ 을 세는 설계(반증 3 의 제안 — 위 RSA 줄도 같은 지문을 낸다[실측 · 두 판] · sshd 와 같은 읽기인지는 7줄 × 두 판만 확인됐다)가 다음 후보다.
+ *    ① **키 줄부터 읽는다 — 그 계정 쪽에서 아무것도 바꾸기 전에**(계정이 없던 서버라면 root 쪽이 **계정은 이미 만든 뒤**다 — 다시 돌리면 그 계정에 넣는다): 블록 뒤의 **첫 비지 않은 줄 하나**(붙여 넣기가 줄마다 빈 줄을 더해도 같다 · 5-1 · 줄 앞의 공백 · 탭은 뗀다 — 8판). 종류를 이름으로 찾는다(첫 칸이 ssh-* · ecdsa-* 면
  *       거기서, 아니면 둘째 칸 — 칸 번호로 읽으면 restrict 를 지운 줄에서 칸이 밀렸다 · 반증 4-7). 줄은 16,383 바이트 미만(그보다 길면 7.4 가 통째로 버린다) · 종류 · 블롭은 정규식에 넣기 전에
  *       글자를 본다. 꼴이 아니면 ‘key line … copy the command again’ 으로 멈춘다 — **권한도 바꾸지 않는다**. 이어서 종류 · 블롭이 맨 위 `KEY=` 와 같은지(7판 ⓑ) · 옵션이 ㉠ 꼴인지(7판 ⓐ)
  *       본다 — 아니면 그 까닭으로 멈춘다. awk 가 없는 서버도 여기서 멈춘다.
@@ -345,7 +384,7 @@ export function installKeyLine(pub) {
  *         (세지 않은 줄에만 있던 키는 빈 줄 뒤에 한 줄 더 들어간다). NUL 은 \001 로 바꿔 본다 — 진짜 \001 · \002 바이트는 \003 으로 옮겨 두 표지와 겹치지 않는다(5-6).
  *       · 같은 줄이 통째로 있거나, 줄 맨 앞 · 옵션 한 덩이 바로 뒤에 `종류␠블롭` 이 **공백 한 칸**으로 있고 블롭 뒤가 공백이나 줄 끝일 때. 7.6 까지는 종류와 블롭을 공백 한 칸으로만
  *         가른다 — 탭 · 공백 둘은 그 줄을 키로 읽지 못한다(반증 4-1 · 실제 7.4 로 확인).
- *       · 옵션 덩이는 **세 갈래**다. 값(`="…"`)은 \002 하나로 줄이고 `\"` 는 \001 로 남긴 뒤 본다(따옴표 안의 공백과 \" 는 옵션의 일부 — sshd 와 같은 읽기):
+ *       · 옵션 덩이는 **세 갈래**(8판부터 넷 — 아래 ㉣)다. 값(`="…"`)은 \002 하나로 줄이고 `\"` 는 \001 로 남긴 뒤 본다(따옴표 안의 공백과 \" 는 옵션의 일부 — sshd 와 같은 읽기 · 8판부터 이 손질은 `norm` 하나다):
  *         ㉠ 7.4 부터 9.x 까지 **모든 sshd 가 아는 옵션**의 쉼표 목록(이름 대소문자 무시 · 쉼표 사이가 비어도 된다 — sshd 와 같다)이고 command= · from= 이 한 번씩뿐 → **그대로 둔다**
  *            (NOTE + OK — 주소 제한 줄 옆에 제한 없는 줄을 더 넣지 않는다 · 반증 1-5).
  *         ㉡ 옵션 글자로만 됐는데 ㉠이 아닌 것 — 오타 · 모르는 옵션 · cert-authority · principals=(9.6 거부 · 7.4 받음) · 새 판에만 있는 옵션(expiry-time · permitlisten ·
@@ -354,6 +393,8 @@ export function installKeyLine(pub) {
  *            cert-authority 는 ‘판마다 다른 옵션’ 이 아니다 — 모든 판이 받지만 그 줄은 CA 줄이라 평문 키 로그인에 쓰이지 않는다(글에서 따로 부른다 · 반증 6회차).
  *         ㉢ 옵션 꼴이 아닌 것(BOM · 값 자리가 아닌 따옴표 · 닫히지 않은 따옴표) · 블롭이 **줄의 다른 자리**에만 있는 것(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄) →
  *            없는 것이다: 온전한 줄을 넣고 NOTE 로 알린다.
+ *         ㉣ (8판) ㉢ 가운데 **키 줄과 다른 옵션 덩이 + 낱말 하나 + 이 블롭**인 줄(탭 · 공백 둘로 나뉜 줄 · 종류 이름을 달리 쓴 줄 · NUL 주변 · 16KB 이상인 줄 · 9판: 키 글자 사이에 탭 · CR · VT · FF 가 낀 줄 · authorized_keys2 의 줄은 꼴을 가리지 않는다) → 일부 sshd 는 그 줄을 그 옵션이 걸린 이 키로 읽는다:
+ *            넣지 않고 멈춘다(옆의 온전한 줄이 그 제한을 넘어선다 — 위 8판 ⓑ). 포탈의 시험이 되면 그대로 두고, 안 되면 그 줄을 고치라고 말한다(옵션 · 종류 · 키 사이는 공백 한 칸).
  *         **값의 뜻은 보지 않는다**(from= 의 주소 · 틀린 값 · command= 가 무엇을 돌리는지 — 남긴 것): ㉠의 NOTE 가 ‘포탈의 시험이 안 되면 그 줄의 옵션을 보라’ 고 말한다.
  *    ④ **넣어야 하는데 ②가 실패했으면(남의 것) 쓰기 전에 멈춘다** — 누구나 쓸 수 있는(666) 남의 파일에도 덧붙이지 않는다. 소유(숫자 uid)를 **그 자리에서** 보고 까닭을 말한다.
  *    ⑤ **쓴다**: 끝 바이트가 줄바꿈이 아니면 줄을 바꾼다 — `tail -c 1 | wc -l` 로 본다(`$(tail -c 1)` 은 NUL 을 버려, NUL 로 끝나는 파일에서 키가 NUL 뒤에 붙었다 · 반증 4-2).
@@ -376,7 +417,7 @@ export function installKeyLine(pub) {
  *    1차 판(괄호 서브셸)은 csh 에서 오류만 나고 아무것도 되지 않았다(tcsh 로 확인 — 현재 폴더 권한이 바뀐다는 반증의 추정은 재현되지 않았다).
  *    줄 하나하나도 변수가 비면 아무것도 하지 못하게 썼다(현재 폴더 · 상대 경로에 쓰는 줄이 없다) · 대화형 셸의 이력 확장에 걸리지 않게 ! 뒤는 공백이나 = 뿐.
  *  · **새로 만든 계정만** 비밀번호 칸을 ‘*’ 로(잠금 표시 ‘!’ 는 UsePAM no 에서 키 로그인도 막는다) · 만료를 푼다 — 만료 정책이 있는 서버에서는 만든 지 그 일수 뒤부터
- *    서버가 키 로그인 세션을 닫는다(‘Your password has expired’). 이미 있는 계정은 건드리지 않는다.
+ *    서버가 키 로그인 세션을 닫는다(‘Your password has expired’). 이미 있는 계정은 건드리지 않는다 — 잠겨 있거나 만료됐거나(될 날이 다가오거나) 비밀번호 사용 기간이 지났으면(지날 날이 다가오면) OK 앞에 알리기만 한다(8판 ⓒ · 9판 ⓒ).
  *  · 한 줄이라도 실패하면 거기서 멈추고 **‘OK: key installed’ 가 나오지 않는다** · 셸 오류 줄을 섞지 않는다(cd · mkdir · chmod · 쓰기의 오류 글은 버리고 까닭 한 줄만).
  *  · **붙여 넣는 글 전부가 ASCII**(주석 줄도 — 반증 4-5: 한글 주석 줄이 bracketed paste 가 꺼진 bash + 8비트를 메타로 읽는 readline 설정에서 이력 명령을 불러 root 로 실행됐다) ·
  *    출력도 ASCII · 탭 없음 · ! 뒤는 공백이나 = 뿐 · 안쪽(작은따옴표 글)에는 작은따옴표가 없다. 키 줄은 installKeyLine 이 고른 글자만.
@@ -396,7 +437,7 @@ export function installCommand(pub, user = 'dvcmon') {
     `fail() { echo "FAIL: $*"; exit 1; }`,
     `[ "$(id -u)" = 0 ] || fail "run this as root"`,
     `if ! id "$U" >/dev/null 2>&1; then`,
-    `  useradd -m "$U"`,
+    `  useradd -m "$U" || fail "useradd could not create $U (its message is above) - create the account by hand, then run this again"`,
     `  usermod -p '*' "$U" || echo "WARN: usermod -p failed"`,
     `  chage -M 99999 -E -1 -I -1 "$U" || echo "WARN: chage failed"`,
     `fi`,
@@ -409,44 +450,66 @@ export function installCommand(pub, user = 'dvcmon') {
     `  # everything below runs as the account, not as root - and in an empty environment (env -i: no GREP_OPTIONS, locale or shell functions of the root shell)`,
     `  H=$1; U=$2; N=$3; S=$H/.ssh; F=$S/authorized_keys; Z=$(printf "\\001"); Y=$(printf "\\002")`,
     `  fail() { echo "FAIL: $*"; exit 90; }`,
-    `  # known: of the key lines on stdin, those whose options every sshd (7.4 to 9.x) accepts - each quoted value cut to \\002, command= and from= once at most`,
+    `  # nul: NUL bytes become \\001 (real \\001 and \\002 bytes become \\003, so both are free to use as marks below)`,
+    `  nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }`,
+    `  # norm: lines (after nul) as sshd reads them - cut at a NUL byte, blanks at the start and comment lines dropped, each escaped quote kept as \\001, each quoted value cut to \\002`,
+    `  norm() { sed -e "s/$Z.*//" -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g"; }`,
+    `  # known: of the lines on stdin (after norm), those whose options every sshd (7.4 to 9.x) accepts - command= and from= once at most`,
     `  O="restrict|(no-)?(port-forwarding|agent-forwarding|x11-forwarding|pty|user-rc)|(command|from|environment|permitopen|tunnel)=$Y"`,
-    `  known() { sed -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g" | grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |`,
+    `  known() { grep -aiE "^((($O)?(,($O)?)*)[[:blank:]]+)?(ssh|ecdsa)-[^[:blank:]]* AAAA" |`,
     `    grep -aiv -e "^[^[:blank:]]*command=[^[:blank:]]*command=" -e "^[^[:blank:]]*from=[^[:blank:]]*from="; }`,
-    `  # the key line is the first non-empty line after this block (a paste can add empty lines)`,
-    `  K=$(sed -n "/[^[:space:]]/{p;q;}"); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
+    `  # opts: the options word of the first line on stdin, as it is shown in a message`,
+    `  opts() { sed -n "1{s/[[:blank:]].*//;s/$Y/\\"\\"/g;p;}" | cut -c1-80; }`,
+    `  # gm: of the lines on stdin, those with an options word, one more word (where the type name stands), then this key as the third word`,
+    `  gm() { grep -a "^[A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}[^[:blank:]]\\{1,\\}[[:blank:]]\\{1,\\}\${B}\\([[:space:]].*\\)\\{0,1\\}\\$"; }`,
+    `  # other <file>: its lines that hold this key after other options than the key line has and a type name, in a form some sshd may read - looked for three ways:`,
+    `  #   as written (tabs, another type name, NUL bytes ...), without CR VT FF (sshd skips them inside a key), and as sshd 7.4 reads a line (it skips tabs inside a key too)`,
+    `  # rows <file>: its lines (after nul), an empty line, then the hidden ones - sshd up to 7.7 reads a line in pieces of 16383 bytes and skips a piece that starts with a NUL byte,`,
+    `  #   so after such pieces at the start of a line it takes what is left (if shorter than a piece) for a line of its own`,
+    `  rows() { nul < "$1"; echo; nul < "$1" | awk -v z="$Z" "{ n = length(\\$0); p = 1; while (p + 16382 <= n && substr(\\$0, p, 1) == z) p += 16383; if (p > 1 && n - p < 16382) print substr(\\$0, p) }"; }`,
+    `  other() { { rows "$1" | norm | gm; rows "$1" | norm | tr -d "\\013\\014\\015" | gm`,
+    `    rows "$1" | norm | sed -e "s/^\\([^[:blank:]]*\\)[[:blank:]]\\{1,\\}/\\1 /" | tr -d "\\011\\013\\014\\015" | gm; } | grep -av -e "^$KO[[:blank:]]" -e "^[^[:blank:]]*[[:blank:]]\\{1,\\}AAAA"; }`,
+    `  # the key line is the first non-empty line after this block (a paste can add empty lines; blanks at its start are dropped, as sshd does)`,
+    `  K=$(sed -n "/[^[:space:]]/{s/^[[:blank:]]*//;p;q;}"); T=$(printf "%s\\n" "$K" | cut -s -d" " -f1); B=$(printf "%s\\n" "$K" | cut -s -d" " -f2)`,
     `  case "$T" in ssh-*|ecdsa-*) ;; *) T=$B; B=$(printf "%s\\n" "$K" | cut -s -d" " -f3);; esac`,
     `  case "$T $B" in ssh-*" AAAA"*|ecdsa-*" AAAA"*) ;; *) T=;; esac`,
     `  [ -n "$T" ] && [ "\${#K}" -lt 16383 ] && [ -z "$(printf "%s" "$T$B" | tr -d "A-Za-z0-9@.+/=-")" ] ||`,
     `    fail "the key line of this command is not: [options] type key comment (was it edited? no spaces inside options) - copy the command again"`,
     `  [ "$T:$B" = "$4" ] || fail "the key line of this command does not hold the key this command was made for (the KEY= line at the top) - damaged when pasted? copy the command again"`,
-    `  [ -n "$(printf "%s\\n" "$K" | known)" ] || { X=$(printf "%s\\n" "$K" | cut -d" " -f1 | tr -c "A-Za-z0-9=,.:\\"\\n-" "?" | cut -c1-60)`,
-    `    fail "the key line of this command has options this command cannot check ($X) - a typo? write them like from=\\"10.0.0.1\\",restrict (values in double quotes, a comma between options, no spaces); for an option only some sshd versions accept (expiry-time, permitlisten ...) add the key line by hand"; }`,
+    `  C=$(printf "%s\\n" "$K" | nul | norm)`,
+    `  [ -n "$(printf "%s\\n" "$C" | known)" ] || { X=$(printf "%s\\n" "$K" | cut -d" " -f1 | tr -c "A-Za-z0-9=,.:\\"\\n-" "?" | cut -c1-60)`,
+    `    fail "the key line of this command has options this command cannot check ($X) - a typo, or from= or command= twice? write them like from=\\"10.0.0.1,10.0.0.2\\",restrict (values in double quotes, a comma between options, no spaces); for an option only some sshd versions accept (expiry-time, permitlisten ...) add the key line by hand"; }`,
+    `  # KO: the options word of the key line (empty if it has none)`,
+    `  case "$C" in "$T "*) KO=;; *) KO=\${C%% *};; esac`,
     `  command -v awk >/dev/null 2>&1 || fail "awk is missing on this server - add the key line by hand"`,
     `  cd "$H" 2>/dev/null || fail "$U cannot enter $H - check the owner and mode of that directory"`,
     `  [ ! -L "$S" ] && { [ ! -e "$S" ] || [ -d "$S" ]; } || fail "$S is a symlink or not a directory - not handled by this command: add the key line by hand (if it is not there already)"`,
     `  D=0; [ ! -d "$S" ] || chmod 700 "$S" 2>/dev/null || D=1`,
     `  [ ! -L "$F" ] && { [ ! -e "$F" ] || [ -f "$F" ]; } || fail "$F is a symlink or not a plain file - not handled by this command: add the key line by hand (if it is not there already)"`,
     `  [ ! -e "$F" ] || chmod 600 "$F" 2>/dev/null || D=1`,
-    `  # NUL bytes become \\001 (real \\001 and \\002 bytes become \\003, so both are free to use as marks below)`,
-    `  nul() { tr "\\000\\001\\002" "\\001\\003\\003"; }`,
     `  # the lines every sshd reads: not a line with a NUL byte, not the line after one (sshd up to 7.7 can drop both), not a line of 16 KB or more`,
     `  good() { nul < "$F" | awk -v z="$Z" "{ n = index(\\$0, z); if (n == 0 && p == 0 && length(\\$0) < 16383) print; p = n }"; }`,
     `  A=0; J=0`,
     `  if [ -f "$F" ] && [ -r "$F" ]; then`,
-    `    # V: the lines that hold this key where sshd reads it - at the start, or after one word of options (each quoted value cut to \\002)`,
-    `    V=$(good | sed -e "s/^[[:blank:]]*//" -e "/^#/d" -e "s/[\\\\]\\"/$Z/g" -e "s/=\\"[^\\"]*\\"/=$Y/g" |`,
-    `      grep -a "^\\([A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$")`,
+    `    # V: the lines that hold this key where every sshd reads it - at the start, or after one word of options, one space before the key`,
+    `    V=$(good | norm | grep -a "^\\([A-Za-z0-9=,$Y-]\\{1,\\}[[:blank:]]\\{1,\\}\\)\\{0,1\\}\${T} \${B}\\( .*\\)\\{0,1\\}[[:space:]]*\\$")`,
+    `    G=$(other "$F")`,
     `    if good | grep -aqxF -- "$K"; then`,
     `      echo "NOTE: this key is already in authorized_keys - nothing added"; A=1`,
     `    elif [ -n "$(printf "%s\\n" "$V" | known)" ]; then`,
     `      echo "NOTE: this key is already in authorized_keys with other options or comment - left as is (if the test from the portal fails, check the options on that line)"; A=1`,
-    `    elif [ -n "$V" ]; then X=$(printf "%s\\n" "$V" | sed -n "1{s/[[:blank:]].*//;s/$Y/\\"\\"/g;p;}" | cut -c1-80)`,
+    `    elif [ -n "$V" ]; then X=$(printf "%s\\n" "$V" | opts)`,
     `      fail "authorized_keys already has this key with options this command cannot check ($X) - a typo, a repeated option, a cert-authority line, or an option not every sshd accepts (principals, expiry-time ...): if the test from the portal logs in, leave it as is; else correct that line, or add the key line by hand"`,
+    `    elif [ -n "$G" ]; then X=$(printf "%s\\n" "$G" | opts)`,
+    `      fail "authorized_keys already has this key with other options ($X), on a line that is not in the plain form (a tab or two spaces between the fields, another name for the key type, a tab or control character inside the key, NUL bytes or a very long line?) - some sshd may read such a line, and then a new line next to it would lift those options, so nothing is added: if the test from the portal logs in, leave it as is; else correct that line (one space between options, type and key), or add the key line by hand"`,
     `    elif grep -av "^[[:space:]]*#" "$F" | grep -aqF -- "$B"; then J=1`,
     `    fi`,
     `  fi`,
     `  if [ "$A" = 0 ]; then`,
+    `    # authorized_keys2: sshd reads that file too unless sshd_config names only authorized_keys - a line there with other options counts the same, whatever its form`,
+    `    G=; [ ! -f "\${F}2" ] || [ ! -r "\${F}2" ] || G=$(other "\${F}2")`,
+    `    [ -z "$G" ] || { X=$(printf "%s\\n" "$G" | opts)`,
+    `      fail "authorized_keys2 has this key with other options ($X) - sshd reads that file too unless sshd_config names only authorized_keys, and then a new line in authorized_keys would lift those options, so nothing is added: if the test from the portal logs in, leave it as is; else correct or remove that line, or add the key line by hand"; }`,
     `    for P in "$S" "$F"; do [ "$D" = 0 ] || [ ! -e "$P" ] || [ "$(stat -c %u "$P")" = "$N" ] ||`,
     `      fail "$P is not owned by $U - if it is a leftover: runuser -u $U -- mv $P $P.bak and run this again; if root manages it on purpose: add the key line by hand"; done`,
     `    [ "$D" = 0 ] || fail "$U could not set the mode of $S or $F - read-only or immutable (lsattr)?"`,
@@ -463,6 +526,7 @@ export function installCommand(pub, user = 'dvcmon') {
     `    [ "$W" = 0 ] || fail "$U could not write $F - read-only or immutable file (lsattr), or the disk is full"`,
     `    [ "$J" = 0 ] || echo "NOTE: authorized_keys had this key on a line sshd may not read as this key (joined to another line, tabs, broken options?) - added a clean line, check the old one"`,
     `    [ "$Q" = 0 ] || echo "NOTE: authorized_keys has NUL bytes (damaged or UTF-16 file?) - added the key after an empty line, check the other lines"`,
+    `    case "$KO" in *=*) echo "NOTE: the option values of the key line (from= ...) are not checked by this command - if the test from the portal fails, check them";; esac`,
     `  fi`,
     `  # say OK only if sshd (StrictModes) accepts the home, .ssh and the key file as they are now`,
     `  E=0`,
@@ -475,6 +539,27 @@ export function installCommand(pub, user = 'dvcmon') {
     `[ "$R" = 0 ] || [ "$R" = 90 ] || fail "the key step did not run as $U (exit code $R) - check runuser and /bin/sh on this server"`,
     `[ "$R" = 0 ] || exit 1`,
     `restorecon -R "$S" 2>/dev/null || true`,
+    `# the account in /etc/shadow - told, not changed: a locked password (its field starts with \\041) - sshd with UsePAM no refuses every login of that account, key logins too;`,
+    `#   an account on or past its expiry date - every sshd refuses it (with UsePAM no from the day after); a password past its maximum age, or one that must be changed - sshd with UsePAM yes refuses key logins too`,
+    `#   an expiry date or a maximum age that is still ahead is told as well, when that day comes within 3650 days`,
+    `#   of the password field only the first character comes into this shell - the rest (the hash) is cut off inside the pipe`,
+    `W=$(getent shadow "$U" 2>/dev/null | LC_ALL=C sed -e "s/^\\([^:]*:[^:]\\{0,1\\}\\)[^:]*/\\1/") || W=`,
+    `L=$(printf "\\041"); case "$(printf "%s\\n" "$W" | cut -d: -f2)" in "$L"*)`,
+    `  echo "NOTE: the password of $U is locked (/etc/shadow) - an sshd with UsePAM no refuses key logins of a locked account too: if the test from the portal fails, run usermod -p '*' $U (that also drops a locked password, if there was one)";; esac`,
+    `# num <text> <most digits>: a plain number on one line (no sign, no zero in front) - only such a field is compared`,
+    `num() { case "$1" in ""|0?*) return 1;; esac; [ "\${#1}" -le "$2" ] && [ "$(printf "%s." "$1" | tr -d 0-9)" = . ]; }`,
+    `D=$(date +%s 2>/dev/null) || D=; if num "$D" 12; then D=$((D / 86400)); else D=0; fi`,
+    `C=$(printf "%s\\n" "$W" | cut -d: -f3); M=$(printf "%s\\n" "$W" | cut -d: -f5); E=$(printf "%s\\n" "$W" | cut -d: -f8)`,
+    `if [ "$D" -gt 0 ] && num "$E" 7; then if [ "$E" -le "$D" ]; then`,
+    `  echo "NOTE: the account $U is expired (/etc/shadow) - sshd refuses its logins (an sshd with UsePAM no from the day after the expiry date): if the test from the portal fails, run chage -E -1 $U (no expiry date)"`,
+    `elif [ "$((E - D))" -le 3650 ]; then`,
+    `  echo "NOTE: the account $U expires in $((E - D)) day(s) (/etc/shadow) - from that day on sshd refuses its logins (an sshd with UsePAM no from the day after): chage -E -1 $U takes the expiry date off"; fi; fi`,
+    `# P: the days until the password passes its maximum age (0 or less: it has, or it must be changed now) - an empty changed-day field counts as the day before day 0, as pam_unix reads it`,
+    `P=; if [ "$D" -gt 0 ]; then if [ "$C" = 0 ]; then P=0; elif num "$M" 7; then if [ -z "$C" ]; then P=$((M - D)); elif num "$C" 7; then P=$((C + M + 1 - D)); fi; fi; fi`,
+    `if [ -n "$P" ] && [ "$P" -le 0 ]; then`,
+    `  echo "NOTE: the password of $U is past its maximum age or must be changed (/etc/shadow) - an sshd with UsePAM yes refuses key logins then: if the test from the portal fails, run chage -d $D $U (marks it as changed today; chage -M 99999 $U takes the age limit off)"`,
+    `elif [ -n "$P" ] && [ "$P" -le 3650 ]; then`,
+    `  echo "NOTE: the password of $U passes its maximum age in $P day(s) (/etc/shadow) - from then on an sshd with UsePAM yes refuses key logins too: chage -M 99999 $U takes the age limit off"; fi`,
     `echo "OK: key installed for $U"`,
     `':'`,
     `:`,
@@ -837,7 +922,7 @@ export function sumEstimates(rows = [], pick) {
 
 /** 노드 키가 설치 명령에 넣을 수 있는 꼴이 아닐 때(installKeyLine 이 null) — 빈 상자 대신 보인다. */
 export const INSTALL_NO_KEY_NOTE = '이 노드의 공개키로는 설치 명령을 만들 수 없습니다 — 넣을 수 있는 키는 ssh-ed25519 · ssh-rsa · ecdsa-sha2-nistp256/384/521 입니다(접속 자동 준비도 같은 규칙입니다).';
-export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다. ‘OK’ 는 키 파일과 그 경로(홈 · .ssh · authorized_keys)의 소유 · 권한까지 본 것입니다 — sshd 설정(AllowUsers · AllowGroups · DenyUsers · AuthorizedKeysFile · PubkeyAuthentication · AuthenticationMethods 등)이 막으면 OK 가 나와도 로그인이 거부됩니다: 포탈의 ‘시험’ 이 거부되면 대상 서버에서 root 로 sshd -T 의 그 항목을 확인하세요(‘접속 자동 준비’ 는 이 설정들을 먼저 보고, 막히면 까닭을 알립니다). ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 안 되면 그 줄의 옵션 · from= 주소 · command= 를 확인하세요). 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). ‘authorized_keys already has this key with options this command cannot check (…)’ 는 같은 키가 이 명령이 판정할 수 없는 옵션(오타 · 두 번 쓴 옵션 · 서버 판에 따라 받거나 거부하는 옵션)과 함께 있다는 뜻입니다 — 넣지 않고 멈춥니다(제한을 풀지 않습니다). 포탈의 ‘시험’ 이 되면 그대로 두고, 안 되면 그 줄의 옵션을 고치거나 키 줄을 직접 넣으세요. ‘the key line of this command …’ 로 시작하는 FAIL 은 붙여 넣은 명령의 키 줄(맨 아래 DVC_KEY_LINE 사이의 한 줄)이 까닭입니다 — 키를 넣기 전에 멈춥니다: ‘… does not hold the key this command was made for’ 는 붙여 넣는 중에 키 글자가 빠지거나 바뀐 것이니(맨 위 KEY= 줄과 다릅니다) 명령을 다시 복사해 붙여 넣고, ‘… has options this command cannot check (…)’ 는 키 줄에 덧붙인 옵션을 판정할 수 없는 것이니(오타 · 따옴표 · 서버 판에 따라 받거나 거부하는 옵션) from="10.0.0.1",restrict 꼴로 고치세요(값은 큰따옴표 · 옵션 사이는 쉼표 · 공백 없이). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이 · 적은 주소가 그 노드에서 나가는 주소와 다르면 OK 가 나와도 로그인이 거부됩니다 — 값이 맞는지는 이 명령이 확인하지 못합니다). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
+export const INSTALL_NOTE = '명령 끝에 ‘OK: key installed’ 가 나와야 끝난 것입니다 — 안 나오면 ‘FAIL: …’ 줄이 까닭입니다(FAIL 줄도 없이 끝났으면 붙여 넣기가 중간에 끊겼거나 셸이 명령을 실행하지 못한 것입니다 — 마지막 오류 줄을 보고 명령을 다시 복사해 붙여 넣으세요). ‘OK’ 는 키 파일과 그 경로(홈 · .ssh · authorized_keys)의 소유 · 권한까지 본 것입니다 — sshd 설정(AllowUsers · AllowGroups · DenyUsers · AuthorizedKeysFile · PubkeyAuthentication · AuthenticationMethods 등)이 막으면 OK 가 나와도 로그인이 거부됩니다: 포탈의 ‘시험’ 이 거부되면 대상 서버에서 root 로 sshd -T 의 그 항목을 확인하세요(‘접속 자동 준비’ 는 이 설정들을 먼저 보고, 막히면 까닭을 알립니다). ‘NOTE: the password of … is locked’ 는 그 계정의 비밀번호 칸이 잠금 표시(!)로 시작한다는 알림입니다(예전 명령이 만든 계정이 그렇습니다) — sshd 설정이 UsePAM no 인 서버는 잠긴 계정의 키 로그인도 거부합니다: 포탈의 ‘시험’ 이 거부되면 그 줄에 적힌 usermod -p 명령을 실행하세요(잠가 둔 비밀번호가 있었다면 없어집니다 · 이 명령은 이미 있는 계정을 스스로 바꾸지 않습니다). ‘NOTE: the account … is expired’ 는 계정 만료일이 됐다는 알림이고(UsePAM 설정과 상관없이 서버가 로그인을 거부합니다 — UsePAM no 인 서버는 만료일 다음 날부터), ‘NOTE: the password of … is past its maximum age or must be changed’ 는 비밀번호 사용 기간이 지났거나 다음 로그인에 바꾸게 되어 있다는 알림입니다(UsePAM yes 인 서버는 키 로그인도 거부합니다) — 포탈의 ‘시험’ 이 거부되면 그 줄에 적힌 chage 명령을 실행하세요. ‘… expires in N day(s)’ · ‘… passes its maximum age in N day(s)’ 는 그날이 아직 오지 않았다는 미리 알림입니다(지금은 로그인되지만 그날부터 같은 까닭으로 거부됩니다 — 그 줄에 적힌 chage 명령으로 풀어 둘 수 있습니다). ‘… is not owned’ 는 예전 명령이 root 소유로 남긴 파일일 수 있습니다 — 그 줄에 적힌 대로 그 계정 권한으로 옮겨 두고 다시 실행하세요(root 가 일부러 관리하는 파일이면 키 줄을 직접 넣으세요). ‘key is in place, but sshd (StrictModes) refuses …’ 는 키는 들어갔지만 그 줄의 경로(홈 · .ssh · authorized_keys)가 그 계정이나 root 소유가 아니거나 그룹 · 다른 사용자가 쓸 수 있다는 뜻입니다 — 서버가 키를 거부하니 소유 · 권한을 고친 뒤 다시 실행하세요(그 계정만 든 그룹의 쓰기는 받아들이는 서버도 있습니다 — 포탈의 ‘시험’ 이 되면 그대로 두어도 됩니다). ‘NOTE: …’ 는 알림입니다 — 같은 키가 서버가 읽는 줄에 이미 있으면 더 넣지 않습니다(다른 옵션 · 주석으로 있어도 그대로 둡니다 — 그런데도 포탈의 ‘시험’ 이 안 되면 그 줄의 옵션 · from= 주소 · command= 를 확인하세요 · 키 줄에 덧붙인 옵션도 이미 있는 줄에는 반영되지 않습니다 — 옵션을 바꾸려면 그 줄을 직접 고치세요). 넣을 것이 없을 때에도 그 계정의 .ssh · 키 파일 권한은 700 · 600 으로 맞춥니다. 서버가 읽지 못할 수 있는 줄(예전 명령이 앞 줄 끝에 붙여 쓴 줄 · 탭으로 나뉜 줄 · 깨진 옵션 · NUL 이 든 파일)이면 온전한 줄을 새로 넣고 알립니다 — 그 옛 줄을 확인하세요(붙은 줄이면 앞 키 — 다른 사람 키일 수 있습니다 — 가 온전한지). 다만 그런 줄에 이 명령의 키 줄과 다른 옵션이 붙어 있으면(‘… with other options (…), on a line that is not in the plain form’ — 탭 · 공백 둘로 나뉜 줄 · 종류 이름을 달리 쓴 줄 · 키 글자 사이에 탭 · 제어 글자가 낀 줄 · NUL 주변의 줄) 넣지 않고 멈춥니다 — 그 줄을 읽는 서버에서는 새 줄이 그 옵션(from= · command= 제한)을 넘어서기 때문입니다: 그 줄을 고치세요(옵션 · 종류 · 키 사이는 공백 한 칸). 같은 폴더의 authorized_keys2 에 다른 옵션으로 있을 때에도 멈춥니다(‘authorized_keys2 has this key with other options (…)’ — sshd 설정이 파일을 하나로 정해 두지 않은 서버는 그 파일도 읽습니다). ‘authorized_keys already has this key with options this command cannot check (…)’ 는 같은 키가 이 명령이 판정할 수 없는 옵션(오타 · 두 번 쓴 옵션 · 서버 판에 따라 받거나 거부하는 옵션)과 함께 있다는 뜻입니다 — 넣지 않고 멈춥니다(제한을 풀지 않습니다). 포탈의 ‘시험’ 이 되면 그대로 두고, 안 되면 그 줄의 옵션을 고치거나 키 줄을 직접 넣으세요. ‘the key line of this command …’ 로 시작하는 FAIL 은 붙여 넣은 명령의 키 줄(맨 아래 DVC_KEY_LINE 사이의 한 줄)이 까닭입니다 — 키를 넣기 전에 멈춥니다: ‘… does not hold the key this command was made for’ 는 붙여 넣는 중에 키 글자가 빠지거나 바뀐 것이니(맨 위 KEY= 줄과 다릅니다) 명령을 다시 복사해 붙여 넣고, ‘… has options this command cannot check (…)’ 는 키 줄에 덧붙인 옵션을 판정할 수 없는 것이니(오타 · 따옴표 · 두 번 쓴 from= · command= · 서버 판에 따라 받거나 거부하는 옵션) from="10.0.0.1",restrict 꼴로 고치세요(값은 큰따옴표 · 옵션 사이는 쉼표 · 공백 없이). 키는 그 계정 권한으로 넣고(runuser), root 의 셸이 무엇이든 sh 가 실행합니다(맨 끝의 ‘\':\'’ · ‘:’ 두 줄은 블록의 끝 표지입니다 — bash · sh 와 csh 가 서로 다른 줄에서 끝나므로 둘 다 두세요). 새로 만드는 계정은 비밀번호 만료를 풉니다 — 만료되면 서버가 키 로그인도 닫습니다(서버 정책대로 두려면 chage 줄을 지우세요 · 이미 있는 계정은 바꾸지 않습니다). restrict 는 포워딩 · 터미널 할당을 끕니다(OpenSSH 7.2 이상 — RHEL 7.8 은 7.4). 그 노드 주소에서만 쓰게 하려면 키 줄 앞에 from="노드 IP", 를 덧붙이세요(주소가 여럿이면 쉼표로만 — 공백 없이 · 적은 주소가 그 노드에서 나가는 주소와 다르면 OK 가 나와도 로그인이 거부됩니다 — 값이 맞는지는 이 명령이 확인하지 못합니다 — 넣은 뒤 ‘NOTE: the option values of the key line …’ 로 알립니다). 수집은 /proc · /sys 를 읽기만 하므로 root · sudo 가 필요 없습니다.';
 
 /** 손으로 만든 폴링 루프의 다음 틱을 걸지 않을 오류(403 권한 · 404 경로 없음은 다시 물어도 같다). */
 export function shouldStopPolling(err) { const st = Number(err?.status); return st === 403 || st === 404; }
