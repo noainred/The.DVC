@@ -23,7 +23,7 @@ const looksSecret = (v) => {
   return hasDigit(w) && /^[\w$.]+$/.test(w) && !ALGO.test(w) && !/^v?\d+(?:\.\d+)+$/i.test(w) ? true : !CODE.test(w);
 };
 /** '비밀번호:' 바로 뒤의 값 — 숫자만 · 글자만이어도 가린다. */
-const afterPassword = (v0, v = trim(v0)) => !(CODE.test(v0) && v0.startsWith('<')) && (looksSecret(v) || (/^[\x21-\x7e]{4,}$/.test(v) && !PLAIN.test(v) && !CODE.test(v)) || /^\d{4,}$/.test(v) || (/^[a-z]{4,}$/.test(v) && !PLAIN.test(v)));
+const afterPassword = (v0, v = trim(v0)) => !(CODE.test(v0) && v0.startsWith('<')) && !/^#?\d[\d-]{0,10}\]\]/.test(v0) && (looksSecret(v) || (/^[\x21-\x7e]{4,}$/.test(v) && !PLAIN.test(v) && !CODE.test(v)) || /^\d{4,}$/.test(v) || (/^[a-z]{4,}$/.test(v) && !PLAIN.test(v)));
 /** 쌍점 · 등호 없이 이름 뒤에 온 값('암호는 값' · 'pw 값') — 글자와 숫자가 섞인 6자 이상만. 판 번호 · 수량 · 파일 이름은 아니다. */
 const strict = (v) => { const w = trim(v.replace(/[가-힣(].{0,200}$/, '')); return w.length >= 6 && /[A-Za-z]/.test(w) && hasDigit(w) && looksSecret(w) && !/[\w-]\.[a-z]{1,5}(?::[\d~-]+)?$/i.test(w); };
 const named = (test) => (m, a, v) => (test(v) ? `${a}[가림]` : m);
@@ -32,6 +32,7 @@ const RULES = [
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_\w{20,255}|glpat-[\w-]{16,64})/g, () => '[가림: GitHub 토큰]'],
   [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}/g, () => '[가림: API 키]'],
   [/\b(?:npm_[A-Za-z0-9]{30,64}|hf_[A-Za-z0-9]{30,64}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,128}|dckr_pat_[\w-]{20,64}|ya29\.[\w-]{20,400})/g, () => '[가림: API 키]'],
+  [/\b(?:ntn_[A-Za-z0-9]{20,100}|secret_[A-Za-z0-9]{30,100})/g, () => '[가림: 노션 키]'],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, () => '[가림: AWS 키]'],
   [/\bAIza[\w-]{30,60}/g, () => '[가림: Google 키]'],
   [/\bxox[abeprs]-[\w-]{10,255}|\bhooks\.slack\.com\/services\/[\w/]{20,120}/g, () => '[가림: Slack 토큰]'],

@@ -8,6 +8,7 @@
  *  · 상한 때문에 뺀 것은 몇 개를 뺐는지 적는다.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { cell, cleanRaw, commentToMd, escapeText, firstPart, frontmatter, guardMarkdown, headComment, noteName, parseFrontmatter, ref, REF_RE, splitDoc } from './text.mjs';
 import { apiCallsIn, exportsOf, importsOf, listFiles, loadApi, loadBranches, loadChanged, loadCommits, loadReleases, loadTools, makeReader, testTitles, toolScreens } from './sources.mjs';
@@ -15,7 +16,7 @@ import { apiCallsIn, exportsOf, importsOf, listFiles, loadApi, loadBranches, loa
 const GH = 'https://github.com/noainred/The.DVC';
 export const DIRS = Object.freeze({
   top: '', guide: '01 개요', flow: '02 데이터 흐름', tool: '03 기능', mod: '04 서버 모듈', web: '05 웹 화면', api: '06 API', design: '07 설계와 시안',
-  rule: '08 규칙과 교훈', audit: '09 점검 기록', ops: '10 운영 문서', refs: '11 레퍼런스', rel: '12 릴리스', pr: '13 PR 기록', day: '14 개발 일지', chat: '15 Claude 세션', wip: '16 반영 전 작업', shots: '첨부/시안', img: '첨부/그림',
+  rule: '08 규칙과 교훈', audit: '09 점검 기록', ops: '10 운영 문서', refs: '11 레퍼런스', rel: '12 릴리스', pr: '13 PR 기록', day: '14 개발 일지', chat: '15 Claude 세션', wip: '16 반영 전 작업', shots: '첨부/시안', src: '첨부/시안 원본', draft: '첨부/시안 초안', img: '첨부/그림',
 });
 const num = (n) => Number(n).toLocaleString('en-US');
 const kst = (iso) => (iso ? new Date(Date.parse(iso) + 9 * 3600_000).toISOString() : '');
@@ -27,10 +28,11 @@ const group = (list, key) => { const m = new Map(); for (const x of list) { cons
 
 /**
  * @param {object} o  src=저장소 폴더 · data=커밋/PR 폴더 · shots=Set('topic/File.webp') 이미 찍은 시안 그림 · evidence=해설 노트 근거 파일의 지문 · extras=볼트에 따로 있는 목록 노트 이름(시작 노트에서 잇는다)
+ *   draftShots=Set(…) main 에 없는 시안의 그림. 그 시안의 파일은 data/drafts(drafts.mjs), claude.ai 에 있는 시안의 목록은 data/cloud-designs.json — 둘 다 없어도 된다.
  *   strict=true 면 어긋난 것에서 멈춘다(글을 고치는 사람용). 매일 갱신은 false — 파일 하나의 이름이 바뀌었다고 노트 5천 개의 갱신이 멈추면 안 된다. 어긋난 것은 problems 로 돌려준다.
  * @returns {Promise<{ notes: Map<string,{path:string, text:string}>, assets: Array<{from:string,to:string}>, problems: string[], stats: object }>}
  */
-export async function build({ src, data, shots = new Set(), evidence = {}, extras = [], strict = false }) {
+export async function build({ src, data, shots = new Set(), draftShots = new Set(), evidence = {}, extras = [], strict = false }) {
   const problems = [];
   const files = listFiles(src); const fileSet = new Set(files); const has = (p) => fileSet.has(p);
   const read = makeReader(src);
@@ -166,13 +168,17 @@ export async function build({ src, data, shots = new Set(), evidence = {}, extra
   const mdFiles = files.filter((f) => /\.md$/i.test(f) && !f.startsWith('docs/obsidian/'));
   const AUDIT = /^(docs\/(AUDIT|PERF-AUDIT|REVIEW|WORKLOG|2026-)|SECURITY-AUDIT|security_check|codex_check|M3_UAGMON|docs\/rules\/(audits|server-security-history)\.md)/i;
   const REFS = new Set(['docs/API.md', 'docs/API-PUBLIC.md', 'docs/ENV.md', 'docs/CONFIG-FILES.md', 'docs/SETTINGS.md', 'docs/COMMON.md', 'docs/INDEX.md', 'docs/ARCH-CHECK.md']);
+  const maybe = (f) => { try { return JSON.parse(fs.readFileSync(path.join(data, f), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') problems.push(`재료를 읽지 못했습니다: ${f} — ${e.message}`); return null; } };
+  const drafts = maybe('drafts/list.json') || []; const draftAt = new Map(drafts.map((x) => [x.path, x.branch]));
   const fixRel = (md, from) => md.replace(/(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^()\s]+(?:\([^()]*\))?)(?:\s+"[^"]*")?\)/g, (all, bang, label, href) => {
+    if (!bang && /^!\[/.test(label)) return fixRel(label, from);   // 누르면 커지는 그림 — 그림만 옮긴다(노트의 그림은 스스로 커진다)
     if (/^(https?:|mailto:|obsidian:)/i.test(href)) return all;
-    if (href.startsWith('#')) return bang ? all : label;
+    if (/^\\?#/.test(href)) return bang ? all : label;                       // 같은 글 안의 자리(guardMarkdown 이 `\\#` 로 막아 둔 것도)
     const [p0, hash = ''] = href.split('#'); let p; try { p = path.posix.normalize(path.posix.join(path.posix.dirname(from), decodeURIComponent(p0))); } catch { return all; }
+    if (bang && !has(p) && draftAt.has(p)) return `![[${DIRS.draft}/${p.slice('docs/design/'.length)}]]`;
     if (bang) { if (!has(p)) return `${label}(그림 없음: ${p})`; const to = `${DIRS.img}/${p.replace(/^docs\/images\//, '').replace(/\//g, '-')}`; if (!assets.some((a) => a.to === to)) assets.push({ from: p, to }); return `![[${path.posix.basename(to)}]]`; }
     if (docId.has(p)) return ref(docId.get(p), label.replace(/[`*]/g, ''));
-    return `[${label}](${GH}/${has(p) ? 'blob' : 'tree'}/main/${encodeURI(p.replace(/\/$/, ''))}${/^L\d+/.test(hash) ? `#${hash}` : ''})`;
+    return `[${label}](${GH}/${has(p) || draftAt.has(p) ? 'blob' : 'tree'}/${encodeURI(has(p) ? 'main' : draftAt.get(p) || draftAt.get(from) || 'main')}/${encodeURI(p.replace(/\/$/, ''))}${/^L\d+/.test(hash) ? `#${hash}` : ''})`;
   });
   const docTitle = (f, md) => (/^#\s+(.+?)\s*$/m.exec(md) || ['', path.posix.basename(f)])[1].replace(/[`*]/g, '');
   const modMd = new Map();                                              // 모듈 CLAUDE.md 는 모듈 노트 안에 싣는다
@@ -332,13 +338,35 @@ export async function build({ src, data, shots = new Set(), evidence = {}, extra
       ].filter(Boolean).join('\n\n') });
   }
 
-  /* ── 시안 그림 ── */
+  /* ── 시안 그림과 원본 ── */
+  const put = (from, to) => { if (!assets.some((a) => a.to === to)) assets.push({ from, to }); };
+  /** 시안 폴더의 그림 · 원본 HTML · 딸린 파일. 원본은 두 번 눌러 바로 열리게 실행기(support.js)를 같은 자리에 함께 둔다. */
+  const gallery = (list, { pics, picDir, srcDir, real, web }) => {
+    const cut = (f) => f.slice('docs/design/'.length); const pic = (f) => `${cut(f).replace(/\.html$/, '').replace(/\.dc$/, '')}.webp`; const base = (f) => path.posix.basename(f);
+    const own = list.filter((f) => !/\.md$/i.test(f) && !base(f).startsWith('.')); const html = own.filter((f) => /\.html$/.test(f)); const rest = own.filter((f) => !html.includes(f) && base(f) !== 'support.js');
+    for (const f of own) put(real(f), `${srcDir}/${cut(f)}`);
+    for (const d of new Set(html.map((f) => path.posix.dirname(f)))) if (!own.includes(`${d}/support.js`)) put('docs/design/baremetal/support.js', `${srcDir}/${cut(`${d}/support.js`)}`);
+    const link = (f, label) => `[[${srcDir}/${cut(f)}|${label}]]`;
+    return `${html.length ? `\n\n## 화면 그림 ${html.length}장\n\n그림의 이름 · 주소 · 숫자는 시안용 가상 값입니다.\n\n${html.map((f) => `### ${cut(f).split('/').slice(1).join('/').replace(/(\.dc)?\.html$/, '')}\n\n${pics.has(pic(f)) ? `![[${picDir}/${pic(f)}]]` : '(그림을 아직 찍지 않았습니다)'}\n\n원본: ${link(f, '시안 HTML')} · [GitHub](${web(f)})`).join('\n\n')}` : ''}${rest.length ? `\n\n## 딸린 파일 ${rest.length}개\n\n${rest.map((f) => `- ${link(f, cut(f).split('/').slice(1).join('/'))}`).join('\n')}` : ''}`;
+  };
   for (const n of [...notes.values()].filter((x) => x.kind === 'design')) {
-    const html = files.filter((f) => f.startsWith(`docs/design/${n.topic}/`) && /\.html$/.test(f));
-    const pic = (f) => `${f.slice('docs/design/'.length).replace(/\.html$/, '').replace(/\.dc$/, '')}.webp`;
-    if (html.length) n.body += `\n\n## 화면 그림 ${html.length}장\n\n그림의 이름 · 주소 · 숫자는 시안용 가상 값입니다.\n\n${html.map((f) => `### ${path.posix.basename(f).replace(/(\.dc)?\.html$/, '')}\n\n${shots.has(pic(f)) ? `![[${DIRS.shots}/${pic(f)}]]` : '(그림을 아직 찍지 않았습니다)'}\n\n원본: ${srcLink(f)}`).join('\n\n')}`;
+    n.body += gallery(files.filter((f) => f.startsWith(`docs/design/${n.topic}/`)), { pics: shots, picDir: DIRS.shots, srcDir: DIRS.src, real: (f) => f, web: (f) => `${GH}/blob/main/${encodeURI(f)}` });
     const pt = prTimeline(areaPrs.get(`design:${n.topic}`) || []); if (pt) n.body += `\n\n${pt}`;
   }
+  /* main 에 없는 시안 — 머지되지 않은 브랜치에만 있는 파일(drafts.mjs 가 꺼내 둔다). */
+  for (const [topic, list] of group(drafts.filter((x) => !has(x.path)), (x) => x.topic)) {
+    const real = (f) => path.join(data, 'drafts', f); const branch = list[0].branch; const name = `초안 ${topic}`; const folder = `${DIRS.wip}/시안 초안`; const id = `draft:${topic}`;
+    const text = (f) => { try { return cleanRaw(fs.readFileSync(real(f), 'utf8')); } catch { problems.push(`시안 초안을 읽지 못했습니다: ${f}`); return ''; } };
+    const md = list.map((x) => x.path).filter((f) => /\.md$/i.test(f)); const main = md.find((f) => f === `docs/design/${topic}/README.md`) || (md.length === 1 ? md[0] : ''); const fm = { tags: ['the-dvc', '시안', '반영-전'], 원본: main || list[0].path, 브랜치: branch };
+    const others = md.filter((f) => f !== main).map((f) => { const label = f.slice('docs/design/'.length).replace(/\.md$/i, '').replace(/\//g, ' '); const t = text(f); return add({ id: `draftdoc:${f}`, name: `초안 ${label}`, folder, fm: { ...fm, 원본: f, 제목: docTitle(f, t) }, kind: 'draftdoc', title: docTitle(f, t), topic, body: `${ref(id, `◂ ${name}`)}\n\n${fixRel(guardMarkdown(t), f)}`, mention: t }); });
+    const t = main ? text(main) : ''; const ps = prs.filter((p) => list.some((x) => x.branch === p.branch)).map((p) => `${ref(`pr:${p.number}`, `#${p.number}`)}(${{ merged: '반영됨', open: '열림' }[p.state] || '닫힘'})`);
+    add({ id, name, folder, fm: { ...fm, 제목: main ? docTitle(main, t) : topic }, kind: 'draft', title: main ? docTitle(main, t) : topic, topic, mention: t,
+      body: `> [!info] 아직 main 에 들어가지 않은 시안\n> 브랜치 ${[...new Set(list.map((x) => x.branch))].map((b) => `\`${b}\``).join(' · ')} · PR ${ps.slice(-5).join(' · ') || '없음'}${docId.has(`docs/design/${topic}/README.md`) ? ` · main 에 있는 것은 ${ref(`design:${topic}`)}` : ''}\n\n${fixRel(guardMarkdown(t), main || list[0].path)}${others.length ? `\n\n## 딸린 문서 ${others.length}개\n\n${others.map((x) => `- ${ref(x)}`).join('\n')}` : ''}${gallery(list.map((x) => x.path), { pics: draftShots, picDir: DIRS.draft, srcDir: DIRS.draft, real, web: (f) => `${GH}/blob/${encodeURI(draftAt.get(f))}/${encodeURI(f)}` })}` });
+  }
+  /* claude.ai 에서 만든 시안의 목록 — 어느 문서에 그 주소가 적혀 있는지 함께 찾는다. */
+  const cloud = maybe('cloud-designs.json'); const ART = /claude\.ai\/(?:code\/)?(?:public\/)?artifacts?\/([\w-]{6,80})/g; const cited = new Map();
+  if (cloud?.list?.length) for (const [id, t] of [...mdFiles.filter((f) => docId.has(f)).map((f) => [docId.get(f), read(f)]), ...[...notes.values()].filter((n) => ['draft', 'draftdoc'].includes(n.kind)).map((n) => [n.id, n.mention])]) for (const m of t.matchAll(ART)) { if (!cited.has(m[1])) cited.set(m[1], new Set()); cited.get(m[1]).add(id); }
+  const citedIn = (x) => { const l = [...new Set([...(cited.get([...x.url.matchAll(ART)][0]?.[1]) || []), ...(x.docs || []).filter((f) => docId.has(f)).map((f) => docId.get(f))])];   /* docs = 주소가 바뀌어 저절로 찾지 못하는 것을 손으로 적은 자리 */ return `${l.slice(0, 6).map((x) => ref(x)).join(' · ')}${l.length > 6 ? ` 외 ${l.length - 6}` : ''}`; };
 
   /* ── 릴리스 ── */
   releases.forEach((r, k) => {
@@ -415,7 +443,8 @@ export async function build({ src, data, shots = new Set(), evidence = {}, extra
   idx('tool', 'DVC 기능 목록', '기능 목록', `특수 기능 ${tools.length}개입니다. 한 기능이 여러 분류에 들어갈 수 있습니다.\n\n${[...preset.map((c) => [`${c.icon} ${c.label}`, tools.filter((t) => c.tools.includes(t.k))]), ['그 밖', tools.filter((t) => !cats.has(t.k))]].filter(([, l]) => l.length).map(([h, l]) => `## ${h}\n\n| 기능 | 주소 | 권한 | 하는 일 |\n|---|---|---|---|\n${l.map(toolRow).join('\n')}`).join('\n\n')}`);
   idx('mod', 'DVC 모듈 목록', '서버 모듈 목록', `서버 폴더 ${of('mod').length}개입니다.\n\n| 모듈 | 파일 | 줄 | 시험 파일 | 하는 일 |\n|---|---:|---:|---:|---|\n${of('mod').sort(byName).map((n) => { const dir = n.id.slice(4); const f = modFiles.get(dir); const a = f.find((x) => /\/index\.js$/.test(x)) || f.find((x) => headComment(read(x))) || f[0]; return `| ${ref(n.id)} | ${n.fm.파일} | ${num(n.fm.줄)} | ${n.fm.시험파일} | ${cell(escapeText(firstPart(headComment(read(a)), 130)))} |`; }).join('\n')}`);
   idx('web', 'DVC 웹 목록', '웹 화면 목록', `웹 소스 묶음 ${of('web').length}개입니다. 화면 하나를 찾을 때는 ${ref('index:tool')} 이 빠릅니다.\n\n| 묶음 | 파일 | 시험 파일 |\n|---|---:|---:|\n${of('web').sort(byName).map((n) => `| ${ref(n.id)} | ${n.fm.파일} | ${n.fm.시험파일} |`).join('\n')}`);
-  idx('design', 'DVC 시안 목록', '설계와 시안 목록', `설계 문서 ${of('design').length}개입니다.\n\n| 시안 | 제목 | 그림 |\n|---|---|---:|\n${of('design').sort(byName).map((n) => `| ${[n, ...of('designdoc').filter((x) => x.topic === n.topic)].map((x) => ref(x.id)).join(' · ')} | ${cell(escapeText(n.title))} | ${files.filter((f) => f.startsWith(`docs/design/${n.topic}/`) && /\.html$/.test(f)).length} |`).join('\n')}`);
+  idx('design', 'DVC 시안 목록', '설계와 시안 목록', `설계 문서 ${of('design').length}개입니다.\n\n| 시안 | 제목 | 그림 |\n|---|---|---:|\n${of('design').sort(byName).map((n) => `| ${[n, ...of('designdoc').filter((x) => x.topic === n.topic)].map((x) => ref(x.id)).join(' · ')} | ${cell(escapeText(n.title))} | ${files.filter((f) => f.startsWith(`docs/design/${n.topic}/`) && /\.html$/.test(f)).length} |`).join('\n')}${of('draft').length ? `\n\n## 아직 main 에 없는 시안 ${of('draft').length}개\n\n${of('draft').sort(byName).map((n) => `- ${ref(n.id)} — ${escapeText(n.title)}`).join('\n')}` : ''}${cloud?.list?.length ? `\n\nclaude.ai 에서 만든 시안의 주소는 ${ref('index:cloud')} 에 있습니다.` : ''}`);
+  if (cloud?.list?.length) idx('cloud', 'DVC 클로드 시안 목록', '클로드 시안 목록', `claude.ai 에서 만든 시안과 문서 ${cloud.list.length}건의 주소입니다(${cloud.at} 에 받은 목록 — 저절로 갱신되지 않습니다). 주소는 만든 계정으로 로그인해야 열립니다.\n\n마지막 칸이 비어 있으면 저장소의 문서와 아직 합쳐지지 않은 시안 어디에도 그 주소가 적혀 있지 않다는 뜻입니다. 내용이 다른 이름으로 들어갔을 수는 있습니다.\n\n| 마지막으로 고친 날 | 제목 | 종류 | 주소가 적힌 문서 |\n|---|---|---|---|\n${cloud.list.map((x) => `| ${x.date} | [${cell(escapeText(x.title))}](${x.url}) | ${cell(escapeText(x.type || '페이지'))} | ${citedIn(x)} |`).join('\n')}`);
   const docIdx = (id, name, kind, intro) => idx(id, name, name, `${intro}\n\n| 노트 | 제목 | 나눈 수 |\n|---|---|---:|\n${of(kind).sort(byName).map((n) => `| ${ref(n.id)} | ${cell(escapeText(n.title))} | ${all.filter((x) => x.id.startsWith(`${n.id}#`)).length || ''} |`).join('\n')}`);
   docIdx('rule', 'DVC 규칙 목록', 'rule', '영역마다 되돌리면 안 되는 것과 그 까닭입니다. 모듈 하나에만 해당하는 규칙은 그 모듈 노트의 ‘되돌리면 안 되는 것’ 에 있습니다.');
   docIdx('audit', 'DVC 점검 기록 목록', 'audit', '보안 · 성능 · 버그 점검 보고서와 회차별 기록입니다. 기록은 그 날짜의 상태이고, 남은 것이 뒤에 고쳐졌을 수 있습니다.');

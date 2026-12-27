@@ -14,6 +14,7 @@ import { configNames, isSecretFile, redact } from '../../scripts/obsidian/redact
 import { buildSessions, plainText, readTranscript } from '../../scripts/obsidian/sessions.mjs';
 import { readRepo, buildWip } from '../../scripts/obsidian/wip.mjs';
 import { widthOf } from '../../scripts/obsidian/shots.mjs';
+import { findDrafts, topicOf } from '../../scripts/obsidian/drafts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-notes-')); t.after(() => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }); return d; };
@@ -104,9 +105,16 @@ test('볼트 — 실제로 돌려 본다: 두 번째는 그대로 · 갱신 기�
   put(d, 'data/commits.txt', `\x1e${h('a')}\x1f\x1f${at}\x1f첫 커밋 <% tp.x %>\x1f`); put(d, 'data/files.txt', `\x1e${h('a')}\n\nM\tserver/src/index.js\n`); put(d, 'data/branches.txt', ''); put(d, 'data/branch-commits.txt', '');
   put(d, 'data/prs.json', JSON.stringify({ at, prs: [{ number: 1, title: '첫 PR `$= dv.x`', body: '본문', state: 'merged', createdAt: at, mergedAt: at, closedAt: at, author: 'OWNER', head: 'x', sha: h('a') }] }));
   put(d, 'data/tools.json', execFileSync(process.execPath, [path.join(ROOT, 'scripts/obsidian/tools-json.mjs'), '--src', ROOT], { encoding: 'utf8' }));
+  const draft = (f) => ({ path: `docs/design/새 시안/${f}`, topic: '새 시안', branch: 'x', oid: '1' }); put(d, 'data/drafts/list.json', JSON.stringify([draft('A.dc.html'), draft('README.md'), draft('a.css'), { ...draft('b.png'), branch: 'y' }]));
+  put(d, 'data/drafts/docs/design/새 시안/A.dc.html', '<b>초안</b>'); put(d, 'data/drafts/docs/design/새 시안/README.md', '# 새 시안 제목\n\n[그림](A.dc.html) [코드](../../../server/src/index.js)\n\n![판](b.png) [판 주소](b.png) https://claude.ai/artifact/Abc123xyz'); put(d, 'data/drafts/docs/design/새 시안/b.png', 'png'); put(d, 'data/drafts/docs/design/새 시안/a.css', 'b{}');
+  put(d, 'data/cloud-designs.json', JSON.stringify({ at: '2026-12-01', list: [{ title: '시안 | 하나', url: 'https://claude.ai/artifact/Abc123xyz', date: '2026-11-30', type: '디자인' }, { title: '적힌 곳 없음', url: 'https://claude.ai/artifact/Zzz999zzz', date: '2026-11-29', type: '문서' }] }));
   const out = path.join(d, 'out'); const run = (src = ROOT) => spawnSync(process.execPath, [path.join(ROOT, 'scripts/obsidian/vault.mjs'), '--src', src, '--data', path.join(d, 'data'), '--out', out], { encoding: 'utf8' });
   let r = run(); assert.equal(r.status, 0, r.stderr); const led = loadLedger(out); const up = Object.keys(led.files).find((f) => /DVC 갱신 기록\.md$/.test(f)); assert.ok(up && Object.keys(led.files).length > 500);
   const all = Object.keys(led.files).filter((f) => f.endsWith('.md')).map((f) => get(out, f)).join('\n'); assert.ok(!all.includes('<%') && !all.includes('`$='), '플러그인이 실행하는 꼴은 제목으로도 들어가지 않는다');
+  // 시안의 원본 HTML 과 실행기 · 아직 main 에 없는 시안 · claude.ai 시안의 주소
+  const kv = Object.keys(led.files).filter((f) => f.startsWith('첨부/시안 원본/key-vault/')); assert.ok(kv.some((f) => f.endsWith('/Main.dc.html')) && kv.some((f) => f.endsWith('/support.js')), '원본이 두 번 눌러 열리게 실행기를 함께 둔다'); assert.match(all, /\[\[첨부\/시안 원본\/key-vault\/Main\.dc\.html\|시안 HTML\]\]/);
+  const dr = get(out, '16 반영 전 작업/시안 초안/초안 새 시안.md'); assert.match(dr, /제목: "새 시안 제목"[\s\S]*아직 main 에 들어가지 않은 시안[\s\S]*blob\/x\/docs\/design\/%EC[^)]*A\.dc\.html\)[\s\S]*\[\[첨부\/시안 초안\/새 시안\/A\.dc\.html\|시안 HTML\]\][\s\S]*\[\[첨부\/시안 초안\/새 시안\/a\.css/); assert.match(dr, /blob\/main\/server\/src\/index\.js|\[\[모듈/); assert.equal(get(out, '첨부/시안 초안/새 시안/A.dc.html'), '<b>초안</b>');
+  assert.match(all, /\[시안 \\\| 하나\]\(https:\/\/claude\.ai\/artifact\/Abc123xyz\) \| 디자인 \| \[\[초안 새 시안\]\] \|/, '아직 합쳐지지 않은 시안에 적힌 주소도 잇는다'); assert.match(all, /적힌 곳 없음\]\([^)]*\) \| 문서 \| {1,2}\|/); assert.match(dr, /!\[\[첨부\/시안 초안\/새 시안\/b\.png\]\]/); assert.match(dr, /blob\/y\/docs\/design\/[^)]*b\.png/, '파일마다 제 브랜치로 잇는다'); assert.doesNotMatch(all, /tree\/main\/docs\/%5C/); assert.match(all, /!\[\[docs-diagrams-system-map\.svg\]\]/, '누르면 커지는 그림도 그림으로 옮긴다');
   r = run(); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /새로 0 · 고침 0 · 지움 0/);
   // 갱신 기록 노트를 사람이 고침 → 덮지 않고, 처음 한 번은 끝 코드로 · 그 뒤에는 기록으로만 알린다.
   put(out, up, `${get(out, up)}\n내 메모\n`); const some = Object.keys(led.files).find((f) => f.endsWith('.md') && f !== up);
@@ -210,6 +218,7 @@ test('비밀 — 꼴이 정해진 값과 이름 붙은 값을 가리고, 설명 
     ['비밀번호: Abcd,5678xY', '5678xY'], ['비밀번호: Ab12;cd|34xY 끝', '34xY'], ['비밀번호: $Abc123!', 'Abc123'], ['password="Ab cd 1234!"', 'cd 1234'], ['{\\"password\\": \\"Ab cd 1234!\\"}', 'cd 1234'], ['비밀번호:\nAbcd1234!\n다음', 'Abcd1234'], ['## 토큰\n\nabc123def456', 'abc123def456'],
     ['password is hunter22x', 'hunter22x'], ['암호는 Qwer1234! 입니다', 'Qwer1234'], ['pw abcd1234', 'abcd1234'], ['토큰은 abcdef0123456789 입니다', 'abcdef0123456789'], ['mysql -uroot -pS3cret db', 'S3cret'], ['APP_KEY: q9w8e7r6t5', 'q9w8e7r6t5'], ['run --token abcdefgh', 'abcdefgh'], ['run --password hunterxx', 'hunterxx'],
   ];
+  cases.push([`노션 키는 ntn_${'a1B2'.repeat(11)} 입니다`, `ntn_${'a1B2'.repeat(11)}`], [`secret_${'x9Y8'.repeat(11)}`, `secret_${'x9Y8'.repeat(11)}`]); assert.equal(redact('[[PR 1 SSH 비밀번호|#1242]] 글').text, '[[PR 1 SSH 비밀번호|#1242]] 글', '노트 링크의 번호는 비밀번호가 아니다'); assert.equal(redact('[[세션 비밀번호|12-03]] 글').text, '[[세션 비밀번호|12-03]] 글'); assert.doesNotMatch(redact('비밀번호|#1242]]abcD!9').text, /abcD/);
   for (const [s, v] of cases) { const r = redact(s); assert.ok(!r.text.includes(v), s); assert.ok(r.hidden >= 1, s); assert.match(r.text, /\[가림/); }
   for (const s of ['password: string', 'token = process.env.TOKEN', '비밀번호는 화면에서 넣습니다', 'token: loadToken(file)', 'COLLECTOR_TOKEN 을 설정', 'secret: config.secret.value', '비밀번호 8자 이상', '암호는 AES-256-GCM 으로', '비밀번호는 SSH 로 바꾼다', '# pass 781', 'pass: 13/13', '토큰: 120k', '토큰: 306,483', 'CENTRAL_TOKEN=$TOKEN', 'accessKey: opts.accessKey', '비밀번호 변경 v3.140.0', '비밀번호: <비밀번호>', 'password: <your-pass1>', '토큰은 v2.827.0부터', '토큰은 120k(추정)', '토큰은 agent/tokens.js:45 에', '토큰\n\nv3.140.0', 'PASS=$PASS;', 'pw=$(openssl rand)', 'token: {{TOKEN}}']) assert.deepEqual(redact(s), { text: s, hidden: 0 });
   for (const [u, n] of [['a1', 400_000], ['a1,', 200_000], ['토큰은 ', 50_000], ['a b', 100_000], ['mysql ', 50_000], ['pw\n\n', 60_000], ['_', 200_000], ['https://a', 30_000]]) { linear('redact', (x) => redact(x), u, n); linear('redact 값', (x) => redact(`password: "${x}`), u, n); }
@@ -290,6 +299,28 @@ test('시한 — 넘기면 손자 프로세스까지 끝낸다', { skip: process
   assert.equal(spawnSync(process.execPath, [LIMIT, '20', 'bash', '-c', 'kill -TERM $$']).status, 143, '신호로 죽은 명령');
   // 바깥에서 멈추라고 하면 손자까지 함께 끝난다(예약을 뗄 때 launchd 가 보내는 신호).
   const out = `${mark}-out`; const t1 = Date.now(); const s = spawnSync('bash', ['-c', `"$0" "$1" 60 bash -c "bash -c 'sleep 40; echo ${out}' & wait" & p=$!; sleep 1.5; kill -TERM $p; wait $p; echo "끝 $?"`, process.execPath, LIMIT], { encoding: 'utf8' }); assert.match(s.stdout, /끝 143/); assert.equal(left(out), 0); assert.ok(Date.now() - t1 < 20_000, '손자가 스스로 끝날 때까지 기다린 것이 아니다');
+});
+
+test('시안 초안 — 머지되지 않은 브랜치가 새로 만든 시안만, 가장 새로운 브랜치의 것으로 꺼낸다', async (t) => {
+  const d = tmp(t); const src = path.join(d, 'src'); const repo = path.join(d, 'repo'); fs.mkdirSync(src); const git = (...a) => execFileSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+  const commit = (m) => { git('add', '-A'); git('commit', '-q', '-m', m); };
+  git('init', '-q', '-b', 'main'); put(src, 'docs/design/baremetal/support.js', '실행기'); put(src, 'docs/design/가/README.md', '1'); commit('a');
+  git('checkout', '-q', '-b', 'old'); put(src, 'docs/design/나/A.dc.html', '옛 것'); put(src, 'docs/design/가/README.md', '고침'); put(src, 'docs/design/다/B.dc.html', 'B'); commit('b');
+  git('checkout', '-q', '-b', 'new', 'main'); put(src, 'docs/design/나/A.dc.html', '새 것'); put(src, 'docs/design/홀로.md', '문서'); put(src, 'server/x.js', '코드'); fs.symlinkSync('/etc/passwd', path.join(src, 'docs/design/link.md')); commit('c');
+  git('checkout', '-q', 'main'); put(src, 'docs/design/다/B.dc.html', 'B'); commit('d'); execFileSync('git', ['clone', '-q', src, repo]);
+  const l = await findDrafts(repo, ['new', 'old', '없는 브랜치']); assert.deepEqual(l.map((x) => [x.path, x.branch]), [['docs/design/나/A.dc.html', 'new'], ['docs/design/홀로.md', 'new']]); assert.equal(topicOf('docs/design/홀로.md'), '홀로');
+  put(d, 'b.txt', 'new\x1fx\nold\x1fy\n'); const run = () => execFileSync(process.execPath, [path.join(ROOT, 'scripts/obsidian/drafts.mjs'), '--repo', repo, '--branches', path.join(d, 'b.txt'), '--out', path.join(d, 'o')], { encoding: 'utf8' });
+  assert.match(run(), /파일 2개.*새로 꺼냄 2 · 없어짐 0/); assert.equal(get(d, 'o/docs/design/나/A.dc.html'), '새 것'); assert.match(run(), /새로 꺼냄 0/); put(d, 'b.txt', 'old\x1fy\n'); assert.match(run(), /파일 1개.*새로 꺼냄 1 · 없어짐 1/); assert.equal(get(d, 'o/docs/design/나/A.dc.html'), '옛 것'); assert.ok(!fs.existsSync(path.join(d, 'o/docs/design/홀로.md')));
+  // main 에 들어왔다가 지운 시안은 '아직 안 들어온 것' 이 아니다 · 파일이던 이름이 폴더가 되어도 꺼낸다 · 자리를 주지 않으면 아무 데도 쓰지 않는다.
+  put(src, 'docs/design/다/B.dc.html', 'main 에서 고침'); commit('d2'); git('rm', '-q', 'docs/design/다/B.dc.html'); commit('e'); git('checkout', '-q', '-b', 'dir', 'main'); put(src, 'docs/design/홀로.md/C.md', 'C'); commit('f'); git('checkout', '-q', 'new'); execFileSync('git', ['-C', repo, 'fetch', '-q']);
+  put(d, 'b.txt', 'new\x1fx\nold\x1fy\n'); run(); assert.ok(!fs.existsSync(path.join(d, 'o/docs/design/다/B.dc.html'))); assert.ok(fs.statSync(path.join(d, 'o/docs/design/홀로.md')).isFile()); put(d, 'b.txt', 'dir\x1fz\n'); assert.match(run(), /새로 꺼냄 1/); assert.equal(get(d, 'o/docs/design/홀로.md/C.md'), 'C'); put(d, 'b.txt', 'new\x1fx\n'); run(); assert.equal(get(d, 'o/docs/design/홀로.md'), '문서');
+  // 지운 자리에 새 내용으로 다시 낸 것은 새 시안이다 · 받다가 끊기면 앞서 꺼낸 것과 목록이 그대로다 · 너무 커진 파일은 옛 사본도 치운다.
+  git('checkout', '-q', '-b', 'again', 'main'); put(src, 'docs/design/다/B.dc.html', '새로 다시'); put(src, 'docs/design/큰.md', '작음'); commit('g'); git('checkout', '-q', 'new'); execFileSync('git', ['-C', repo, 'fetch', '-q']); put(d, 'b.txt', 'again\x1fx\n'); run(); assert.equal(get(d, 'o/docs/design/다/B.dc.html'), '새로 다시');
+  git('checkout', '-q', 'again'); put(src, 'docs/design/큰.md', 'x'.repeat(5_000_001)); commit('h'); git('checkout', '-q', 'new'); execFileSync('git', ['-C', repo, 'fetch', '-q']); const list = () => JSON.parse(get(d, 'o/list.json')).map((x) => x.path); const oid = execFileSync('git', ['-C', repo, 'rev-parse', 'origin/again:docs/design/큰.md'], { encoding: 'utf8' }).trim();
+  const obj = path.join(repo, '.git/objects', oid.slice(0, 2), oid.slice(2)); const packed = !fs.existsSync(obj); if (packed) { const packs = path.join(repo, '.git/objects/pack'); for (const f of fs.readdirSync(packs)) if (f.endsWith('.pack')) { fs.renameSync(path.join(packs, f), path.join(d, 'p.pack')); execFileSync('git', ['-C', repo, 'unpack-objects', '-q'], { input: fs.readFileSync(path.join(d, 'p.pack')) }); } }
+  fs.renameSync(obj, `${obj}.off`); put(d, 'b.txt', 'again\x1fx\n'); const cut = spawnSync(process.execPath, [path.join(ROOT, 'scripts/obsidian/drafts.mjs'), '--repo', repo, '--branches', path.join(d, 'b.txt'), '--out', path.join(d, 'o')], { encoding: 'utf8' }); assert.notEqual(cut.status, 0); for (const f of list()) assert.ok(fs.existsSync(path.join(d, 'o', f)), f); assert.ok(list().includes('docs/design/큰.md')); fs.renameSync(`${obj}.off`, obj);
+  run(); assert.deepEqual(list(), ['docs/design/다/B.dc.html']); assert.ok(!fs.existsSync(path.join(d, 'o/docs/design/큰.md')) && !fs.existsSync(path.join(d, 'o/.new')));
+  const no = spawnSync(process.execPath, [path.join(ROOT, 'scripts/obsidian/drafts.mjs'), '--repo', repo, '--branches', path.join(d, 'b.txt')], { encoding: 'utf8', cwd: d }); assert.notEqual(no.status, 0); assert.match(no.stderr, /--out/); assert.ok(!fs.existsSync(path.join(d, 'docs')));
 });
 
 test('시안 폭 — 파일이 정한 미리보기 폭을 먼저 쓴다', () => {
