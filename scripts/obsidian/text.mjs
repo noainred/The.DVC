@@ -124,7 +124,7 @@ export function escapeText(s) {
 }
 
 /** 표 칸 — 줄바꿈을 접고 세로줄을 막는다(코드 안의 세로줄도 표를 가르므로 함께 막는다). */
-export const cell = (s) => String(s ?? '').split('\n').map((x) => x.trim()).filter(Boolean).join(' ').replace(/(\\*)\|/g, (m, b) => (b.length % 2 ? m : `${b}\\|`)).trim();
+export const cell = (s) => String(s ?? '').split('\n').map((x) => x.trim()).filter(Boolean).join(' ').replace(/(?<!\\)(\\*)\|/g, (m, b) => (b.length % 2 ? m : `${b}\\|`)).trim();
 
 /** 파일 이름으로 쓸 수 있게(옵시디언 링크가 못 쓰는 # ^ [ ] | 와 파일 이름에 못 쓰는 \ / : * ? " < > 를 뺀다). */
 export function noteName(s, max = 70) {

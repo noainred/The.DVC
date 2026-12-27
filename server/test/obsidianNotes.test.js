@@ -169,10 +169,12 @@ test('글 처리 — 플러그인이 실행하는 꼴과 열기만 해도 바깥
   for (const s of ['<% tp.x %>', '`$= dv.x`', '`= this.x`']) assert.ok(!/<%|`\$?=/.test(disarm(s)), s);
 });
 
+// 시간의 한도는 기계마다 다르다 — 크기를 8배로 늘려 비율로 본다(선형이면 8배, 제곱이면 64배). 큰 쪽이 50ms 안에 끝나면 잴 것도 없다. 규칙: docs/rules/common.md '시간 비율'.
+const linear = (name, f, unit, n) => { const small = unit.repeat(n / 8); const big = unit.repeat(n); const ms = (s) => { const t = performance.now(); f(s); return performance.now() - t; }; let a = Infinity; let b = Infinity; for (let i = 0; i < 5; i += 1) { a = Math.min(a, ms(small)); b = Math.min(b, ms(big)); if (b < 50) return; } assert.ok(b < a * 24, `${name} ${JSON.stringify(unit)} ${a.toFixed(1)}ms → ${b.toFixed(0)}ms`); };
+
 test('글 처리 — 빈칸 · 빈 줄 · 기호가 아주 길어도 금방 끝난다', () => {
-  const t0 = Date.now();
-  for (const s of [' '.repeat(200_000), '\u2003'.repeat(65_000), 'style="'.repeat(20_000), '!['.repeat(30_000), '![a]['.repeat(20_000), '- '.repeat(50_000), '\n'.repeat(60_000), ' \n'.repeat(60_000), '='.repeat(100_000), '| - '.repeat(20_000), `a${' '.repeat(100_000)}\n`.repeat(2), '`a '.repeat(10_000), '<a '.repeat(20_000), '[['.repeat(20_000), '\\'.repeat(60_000)]) { guardMarkdown(s); escapeText(s); cell(s); noteName(s); fixTables(cleanRaw(s)); }
-  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0}ms`);
+  const fns = { guardMarkdown, escapeText, cell, noteName, fixTables: (s) => fixTables(cleanRaw(s)) };
+  for (const [u, n] of [[' ', 200_000], ['\u2003', 64_000], ['style="', 20_000], ['![', 30_000], ['![a][', 20_000], ['- ', 50_000], ['\n', 60_000], [' \n', 60_000], ['=', 100_000], ['| - ', 20_000], ['`a ', 10_000], ['<a ', 20_000], ['[[', 20_000], ['\\', 60_000], [`a${' '.repeat(1000)}`, 200]]) for (const [k, f] of Object.entries(fns)) linear(k, f, u, n);
 });
 
 test('표 — 코드 속 세로줄 때문에 칸이 늘어난 줄만 고친다', () => {
@@ -210,7 +212,7 @@ test('비밀 — 꼴이 정해진 값과 이름 붙은 값을 가리고, 설명 
   ];
   for (const [s, v] of cases) { const r = redact(s); assert.ok(!r.text.includes(v), s); assert.ok(r.hidden >= 1, s); assert.match(r.text, /\[가림/); }
   for (const s of ['password: string', 'token = process.env.TOKEN', '비밀번호는 화면에서 넣습니다', 'token: loadToken(file)', 'COLLECTOR_TOKEN 을 설정', 'secret: config.secret.value', '비밀번호 8자 이상', '암호는 AES-256-GCM 으로', '비밀번호는 SSH 로 바꾼다', '# pass 781', 'pass: 13/13', '토큰: 120k', '토큰: 306,483', 'CENTRAL_TOKEN=$TOKEN', 'accessKey: opts.accessKey', '비밀번호 변경 v3.140.0', '비밀번호: <비밀번호>', 'password: <your-pass1>', '토큰은 v2.827.0부터', '토큰은 120k(추정)', '토큰은 agent/tokens.js:45 에', '토큰\n\nv3.140.0', 'PASS=$PASS;', 'pw=$(openssl rand)', 'token: {{TOKEN}}']) assert.deepEqual(redact(s), { text: s, hidden: 0 });
-  const long = `password: ${'a1'.repeat(200_000)}`; const t0 = Date.now(); for (const x of [long.repeat(2), `password: ${'a1,'.repeat(200_000)}`, '토큰은 '.repeat(50_000), `password="${'a b'.repeat(100_000)}`, 'mysql '.repeat(50_000), 'pw\n\n'.repeat(60_000)]) redact(x); assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0}ms`);
+  for (const [u, n] of [['a1', 400_000], ['a1,', 200_000], ['토큰은 ', 50_000], ['a b', 100_000], ['mysql ', 50_000], ['pw\n\n', 60_000], ['_', 200_000], ['https://a', 30_000]]) { linear('redact', (x) => redact(x), u, n); linear('redact 값', (x) => redact(`password: "${x}`), u, n); }
   for (const p of ['.env', 'a/.env.local', 'server/config/tls.key', 'x/id_ed25519', '.claude/settings.local.json', 'gcp-credentials.json', 'prod.env', '새 .env', 'auth-secret', 'secrets-key', 'initial-admin-password.txt', '_netrc', '.pgpass', 'kubeconfig', 'x.crt', 'q"uote.key', 'server/config/idrac.json', '.env.sh', 'config/아무이름.json', 'vcenters.json.bak', 'prod.env.bak', 'server.key.bak', 'tls.key~', 'id_rsa_work', 'a.tfvars', 'b.conf', 'c.sql', 'shadow', '접속정보.md', '비밀번호.md', 'passwords.md']) assert.ok(isSecretFile(p), p);
   const known = configNames(fs.readFileSync(path.join(ROOT, 'docs/CONFIG-FILES.md'), 'utf8')); for (const p of ['backup/vcenters.json', 'x/users.json', 'api-keys.json', '사본/collectors.json', 'ssh-keys.json', '사본/ipam-scan-history.json']) assert.ok(isSecretFile(p, known), p);
   for (const p of ['server/src/keyvault/index.js', 'docs/ENV.md', 'web/src/tokens.css', 'server/src/backup/service.js', 'package.json', 'web/public/special-tools.json', 'docs/design/a/Main.dc.html', 'docs/PASSWORD-ROTATION.md', 'x.js.bak']) assert.ok(!isSecretFile(p, known), p);
