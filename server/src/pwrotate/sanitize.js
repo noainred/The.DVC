@@ -5,7 +5,7 @@
  *  · **보낸 대상의 결과만** 받는다(요청에 없던 key 는 버린다 — 엣지가 남의 서버 상태를 바꾸지 못한다).
  *  · 계정 이름은 형식 검사 · 지문은 정해진 글자만. 값(비밀번호)이 들어올 자리는 없다 — 모르는 필드는 통째로 버린다.
  */
-import { STATES, REASONS, LOGIN, ESCALATIONS, SURVEY_CLASS } from './classify.js';
+import { STATES, REASONS, LOGIN, ESCALATIONS, SURVEY_CLASS, WRONG_SERVER } from './classify.js';
 
 const ACCT = /^(su:)?[A-Za-z0-9._@-]{1,40}$/;
 const FP = /^[A-Za-z0-9_-]{8,64}$/;   // ledger.fingerprint 의 모양(base64url 22자)
@@ -19,6 +19,11 @@ const bool3 = (v) => (v === true ? true : v === false ? false : null);
 const ACCT_STATE = ['changed', 'check', 'verify-pending', 'reverted', 'failed', 'pending'];
 const LOCAL = ['local', 'directory', 'missing', 'unknown'];
 const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth'];
+/** 넣은 값의 답 — 맞음 · 거부 · 답은 왔으나 가리지 못함 · 알려 준 것이 없음(engine.js 의 비용 표). 뒤의 둘은 시도 기록이 아니라 보류(holds.js)로 간다. */
+const ATTEMPT = ['ok', 'reject', 'unclear', 'lost'];
+/** 한 대가 낼 수 있는 시도 줄의 상한 — 줄 하나가 서버의 실패 하나라, 같은 줄이 여러 번이어도 버리지 않는다. 지금 엔진의 최대는 60줄 안쪽이다(로그인 6 · sudo 5 · su 4 · 바꾸는 계정 8개마다 승격과 확인 4 · 되돌리기 3). */
+const ATTEMPTS_MAX = 128;
+const cleanAttempts = (v) => (Array.isArray(v) ? v.filter((a) => a && isAcct(a.account) && isFp(a.fp) && ATTEMPT.includes(a.result)).slice(0, ATTEMPTS_MAX).map((a) => ({ account: a.account, fp: a.fp, result: a.result, ...(a.by === 'sudo' ? { by: 'sudo' } : {}) })) : []);
 
 function cleanSurvey(sv) {
   if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;
@@ -29,6 +34,8 @@ function cleanSurvey(sv) {
     login: oneOf(sv.login, [...LOGIN, 'unknown'], 'unknown'), family: oneOf(sv.family, ['linux', 'windows', 'device'], null),
     account: str(sv.account, ACCT), fp: str(sv.fp, FP), rootFp: str(sv.rootFp, FP),
     escalation: oneOf(sv.escalation, ESCALATIONS, null), cls: oneOf(sv.cls, SURVEY_CLASS, 'unknown'),
+    escSure: sv.escSure === true,   // v3.123: '승격할 수 없음' 을 엔진이 확인했다(sudo · su 를 쓸 수 없는 서버) — outcome.refineEscalation 이 본다
+    ...(typeof sv.sudoSelf === 'boolean' ? { sudoSelf: sv.sudoSelf } : {}),   // v3.123 반증 A-7: sudo 가 로그인 계정 자신의 값으로 열리는가 — 엔진이 확인했을 때만 있다(다음 실행의 입력 `t.sudoSelf`)
     isAdmin: bool3(sv.isAdmin), isDc: bool3(sv.isDc), builtinAdmin: str(sv.builtinAdmin, ACCT), domain: bool3(sv.domain),   // v3.116 점검 C7: 엔진이 내는 값은 '도메인 가입 여부'(boolean|null)다 — 글자로만 받아 항상 버려졌다
     isLocal, uses,
     accounts: Array.isArray(sv.accounts) ? sv.accounts.filter(isAcct).slice(0, 8) : [],
@@ -48,21 +55,24 @@ export function sanitizeResults(mode, results, keys) {
   if (!Array.isArray(results)) return out;
   for (const r of results.slice(0, 64)) {
     if (!r || typeof r !== 'object' || typeof r.key !== 'string' || !want.has(r.key) || out.has(r.key)) continue;
-    const attempts = Array.isArray(r.attempts) ? r.attempts.filter((a) => a && isAcct(a.account) && isFp(a.fp) && (a.result === 'ok' || a.result === 'reject')).slice(0, 16).map((a) => ({ account: a.account, fp: a.fp, result: a.result })) : [];
+    const attempts = cleanAttempts(r.attempts);
+    const all = r.attemptsAll === true ? { attemptsAll: true } : {};   // 넣은 값의 답을 전부 실었다는 표지(v3.123 — holds.js). 옛 판본 엣지의 결과에는 없다
+    const noAuth = (a) => (a.noAuth === true ? { noAuth: true } : {});   // 인증에 넣지 않고 판정한 계정(해시 대조) — 거부여도 서버의 실패 횟수는 늘지 않았다
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
-      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
-      // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
+      const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noAuth(a) })) : [];
+      // 경유 열기의 인증 결과(v3.118 2차 S4): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && VIA_LOGIN.includes(r.via.login) ? { account: r.via.account, login: r.via.login } : null;
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ms });
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...(WRONG_SERVER.has(r.reason) ? { reason: r.reason } : {}), accounts, attempts, ...all, ...(via ? { via } : {}), ...(typeof r.sudoSelf === 'boolean' ? { sudoSelf: r.sudoSelf } : {}),
+        unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ms });   // 값을 보내지 않은 계정 — null = 그 칸을 모르는 옛 엣지(빈 목록과 다르다)
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');
     // 모르는 상태: 점검이면 '닿지 못함'(미변경이 분명), 변경이면 '변경 보냄 · 결과 모름'(바뀌었을 수 있다고 본다)
     const state = oneOf(r.state, allowed, mode === 'precheck' ? 'unreachable' : 'sent');
-    const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null })) : [];
+    const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, state: oneOf(a.state, ACCT_STATE, 'check'), reason: reasonOf(a.reason), oldFp: str(a.oldFp, FP) || null, ...noAuth(a) })) : [];
     out.set(r.key, {
-      key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
+      key: r.key, state, reason: reasonOf(r.reason), attempts, ...all, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
     });
   }
@@ -75,6 +85,7 @@ export function sanitizeResults(mode, results, keys) {
 export const CREDSYNC_REASONS = Object.freeze({
   'not-found': '엣지 등록부에 그 서버가 없음',
   ambiguous: '엣지 등록부에 같은 주소의 서버가 여럿',
+  'other-line': '같은 서버로 보이는 다른 등록의 비밀번호가 다름',
   'other-account': '저장된 계정 이름이 다름',
   'shared-cred': '공통 계정으로 접속하는 서버',
   'ssh-key': 'SSH 키로 접속하는 서버',
@@ -90,8 +101,12 @@ export const CREDSYNC_REASONS = Object.freeze({
   unreadable: '엣지에 저장된 값을 읽지 못함',
   'changed-meanwhile': '도는 사이 저장된 값이 바뀌어 덮지 않음',
   disabled: '저장 계정 자동 갱신이 꺼져 있음',
+  // v3.123(엣지 점검 2번 — 재현): 엣지의 저장 방식이 평문이면 새 비밀번호가 엣지 등록부에 평문으로 남았다 — 저장하지 않고 이 사유로 알린다(암호화로 바꾼 뒤 재검증하면 갱신된다)
+  'edge-plain': '엣지의 자격증명 저장 방식이 평문이라 새 값을 저장하지 않음 — 엣지를 암호화로 바꾼 뒤 재검증하면 갱신됩니다',
   internal: '내부 오류',
 });
+/** 엣지가 서버마다 따로 알리기도 하는 ‘건너뜀’ 의 까닭. */
+const TOLD_SKIPS = new Set(['shared-cred', 'inherit', 'ambiguous', 'edge-plain']);
 const CS_MAX = 100_000;
 const count = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, CS_MAX) : 0);
 
@@ -118,21 +133,26 @@ export function sanitizeEdgeCredSync(v) {
 }
 
 /**
- * 묶음마다 온 저장 계정 요약을 엣지별로 더한다(순수). 엣지가 어느 서버를 못 적었는지 알려 왔으면(unsaved) 실패는 더하지 않는다 — 대상 · 회차 화면이 지금 상태로 센다
+ * 묶음마다 온 저장 계정 요약을 엣지별로 더한다(순수). 엣지가 어느 서버를 못 적었는지 알려 왔으면(unsaved) 그것은 더하지 않는다 — 대상 · 회차 화면이 지금 상태로 센다
  * (메모에 적은 실패는 다시 저장한 뒤에도 남았다 — 재현). 옛 엣지는 그 칸이 없어 메모로만 알 수 있다.
+ *   old = 엣지가 옛 판본이라 중앙이 갱신을 시키지 않은 서버 수(edgeOps.takeEdgeJobs — 엣지가 보낸 칸이 아니다).
  */
 export function addCredSync(sum, cs) {
-  const out = sum || { updated: 0, skipped: 0, failed: 0, reasons: {} }; const known = Array.isArray(cs.unsaved);
-  out.updated += cs.updated; out.skipped += cs.skipped; if (!known) out.failed += cs.failed;
-  for (const [k, n] of Object.entries(cs.reasons || {})) { const left = n - (known ? cs.unsaved.filter((u) => u.code === k).length : 0); if (left > 0) out.reasons[k] = (out.reasons[k] || 0) + left; }
+  const out = sum || { updated: 0, skipped: 0, failed: 0, reasons: {} }; const known = Array.isArray(cs.unsaved); let skipped = cs.skipped;
+  for (const [k, n] of Object.entries(cs.reasons || {})) {
+    const told = known ? Math.min(n, cs.unsaved.filter((u) => u.code === k).length) : 0; if (TOLD_SKIPS.has(k)) skipped -= told;
+    if (n > told) out.reasons[k] = (out.reasons[k] || 0) + n - told;
+  }
+  out.updated += cs.updated; out.skipped += Math.max(0, skipped); if (!known) out.failed += cs.failed; if (cs.old) out.old = (out.old || 0) + cs.old;
   return out;
 }
 /** 엣지 하나의 요약 → 회차 메모 한 조각(값 · 서버 이름 없음 · 말할 것이 없으면 ''). 조각 안에 ‘ · ’ 를 쓰지 않는다 — 회차 메모가 그 글자로 나눠 겹친 조각을 지운다(재현: 엣지가 둘이면 수가 사라졌다). */
 export const credSyncHead = (agent) => `법인 엣지 ‘${agent}’ 저장 계정 — `;
 export function credSyncNote(cs, agent = '', head = credSyncHead(agent)) {
-  if (!cs || !(cs.updated || cs.skipped || cs.failed)) return '';
+  const told = !!cs && (cs.updated > 0 || cs.skipped > 0 || cs.failed > 0); if (!told && !cs?.old) return '';
   const why = Object.entries(cs.reasons || {}).map(([k, n]) => `${CREDSYNC_REASONS[k] || k} ${n}`).join(', ');
-  return `${head}갱신 ${cs.updated}, 건너뜀 ${cs.skipped}${cs.failed ? `, 실패 ${cs.failed}` : ''}${why ? `(${why})` : ''}`;
+  return head + [told ? `갱신 ${cs.updated}, 건너뜀 ${cs.skipped}${cs.failed ? `, 실패 ${cs.failed}` : ''}${why ? `(${why})` : ''}` : '',
+    cs.old ? `엣지가 옛 판본이라 서버 ${cs.old}대의 저장 비밀번호는 갱신하지 않음(엣지를 업그레이드한 뒤 재검증하면 저장된 값을 확인해, 바꾸기 전의 값이면 갱신합니다)` : ''].filter(Boolean).join(', ');
 }
 /** 엣지가 많으면 한 줄로 — 회차 메모는 600자라 엣지마다 적으면 뒤가 잘린다(셋만 싣던 판은 나머지 법인의 수를 아무 데도 남기지 않았다). */
 export const CREDSYNC_ALL = /^법인 엣지 \d{1,4}곳 저장 계정 — /;

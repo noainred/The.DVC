@@ -8,6 +8,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwleft-e-'));
 process.env.CONFIG_DIR = tmp;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 const St = await import('../src/pwrotate/settings.js');
 const E = await import('../src/pwrotate/edgeOps.js');
@@ -63,10 +64,10 @@ test('반증 3 · 11 — 승인 요청은 바뀌는 칸을 전부(전 → 후) �
   // 다른 사람의 새 요청 — 거절(대기 요청은 그대로)
   assert.throws(() => St.proposeSettings({ revert: false }, { by: 'carol', approvers: 1 }), (e) => e.status === 409 && e.code === 'approval-pending');
   assert.equal(St.pendingSettings().digest, r.pending.digest);
-  // 같은 사람은 자기 요청을 바꿀 수 있다
+  // 같은 사람의 새 요청은 앞의 것과 합친다(v3.123 3차 YE-4 — 예전에는 앞의 것을 말없이 덮었다)
   const r2 = St.proposeSettings({ revert: false }, { by: 'bob', approvers: 1 });
   assert.notEqual(r2.pending.digest, r.pending.digest);
-  assert.deepEqual(r2.pending.changes.map((c) => c.key), ['revert']);
+  assert.deepEqual(r2.pending.changes.map((c) => c.key), ['batchSize', 'revert', 'twoPerson', 'window.enabled']); assert.deepEqual(r2.merged, ['batchSize', 'twoPerson', 'window.enabled']);
   St._resetSettingsPendingForTest();
 });
 
@@ -147,12 +148,14 @@ test('소스 — 재검증 거부 표지 · 줄 선 묶음 재확인이 실제 �
   const rd = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
   const runner = rd('runner.js'); const ledger = rd('ledger.js'); const cs = rd('credsync.js');
   // '끝난 계정' 을 묻는 러너의 두 질의와 공통 계정 갱신의 '전부 검증됨' 은 표지를 뺀다
-  assert.equal((runner.match(/phase = 'verified' AND plan IS NULL AND \$\{L\.NOT_STALE\(\)\}/g) || []).length, 2);
-  assert.equal(/phase = 'verified' AND plan IS NULL"/.test(runner), false, '표지를 보지 않는 질의가 남지 않았다');
+  const ops = rd('ops.js');   // 만들 값 · 넣을 서버의 판정은 ops.planGaps 하나다(v3.123)
+  assert.equal((runner.match(/phase = 'verified' AND plan IS NULL AND \$\{L\.NOT_STALE\(\)\}/g) || []).length, 1);
+  assert.equal((ops.match(/phase = 'verified' AND plan IS NULL AND \$\{NOT_STALE\(\)\}/g) || []).length, 1);
+  assert.equal(/phase = 'verified' AND plan IS NULL["'`]/.test(runner), false, '표지를 보지 않는 질의가 남지 않았다');   // 회차 만들기의 campaignDoneKeys 는 거부된 계정을 따로 읽어 ‘남은 계정’ 으로 센다
   assert.match(cs, /l\.phase = 'verified'[^"]*NOT EXISTS \(SELECT 1 FROM ledger_stale/);
   // 새 값이 검증되면 표지를 지운다
   assert.match(ledger.slice(ledger.indexOf('export async function commitVerified'), ledger.indexOf('export async function markCheck')), /DELETE FROM ledger_stale/);
   // 러너: 엣지 묶음에 회차 표지 · 인출 직전 판정(멈춤 · 허용 시간)을 싣고, 멈출 때 줄 선 묶음을 거둔다
-  assert.match(runner, /tag: op\.id,/); assert.match(runner, /guard: \(\) => \(run\.stop \?/); assert.match(runner, /!inWindow\(set\.window, tzOfCorp\(set\.window, x\.t\.corp\)\)/);
+  assert.match(runner, /tag: op\.id,/); { const g = runner.slice(runner.indexOf('guard: bindMode(() => {'), runner.indexOf('beforeStart: bindMode(markStarted')); assert.match(g, /if \(run\.stop\) return/); assert.match(g, /liveOp\(op\)\.cfg\.settings/); assert.match(g, /!windowOpen\(cur, corpsOf\(x\.t\)\)/); }
   assert.match(runner, /export function stopOp\(opId\) \{[^}]*cancelQueuedEdgeJobs\(opId/);
 });

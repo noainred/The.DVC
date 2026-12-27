@@ -5,8 +5,16 @@
  *  · 근거는 **연결을 만드는 쪽의 표지**가 먼저다(`markNotSent` — security/tlsTrust.js 의 접속 함수가 요청을 싣기 전에 난 오류에 단다). 같은 ECONNRESET 도 TLS 도중이면 보내지 않은 것이고 답을
  *    기다리다 끊긴 것이면 보낸 것이라, 코드만으로는 가를 수 없다(재현 — 재시작 중인 iDRAC 이 정상으로 돌아온 뒤에도 주기 재검증에서 계속 빠졌다). 코드 목록은 표지가 없는 접속기용이다.
  */
-export const NOT_SENT_NET_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH', 'ENETDOWN', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT',
+import { nameNotResolved } from './ssrfLookup.js';
+
+export const NOT_SENT_NET_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH', 'ENETDOWN', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ESSRFBLOCKED',
   'ERR_TLS_PEER_UNTRUSTED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
+/** TLS 협상이 끝나기 전에 끝난 것(요청은 협상 뒤에야 나간다) — 상대가 그냥 끊음(Node 의 고정 문구) · 평문 포트 · 맞는 판본이나 암호 묶음이 없음(OpenSSL — 실제 서버로 이름을 봤다). */
+const TLS_CUT = 'before secure TLS connection was established';
+const TLS_REFUSED = /^ERR_SSL_.{0,40}(?:WRONG_VERSION_NUMBER|UNSUPPORTED_PROTOCOL|ALERT_PROTOCOL_VERSION|ALERT_HANDSHAKE_FAILURE)$/;
+/** 코드를 가진 오류 하나가 연결 · 협상 단계의 것인가. 이름 풀이의 시한은 code 가 접속 시한과 같은 'ETIMEDOUT' 이라 표지로 가른다(nameNotResolved). */
+const connecting = (x) => x.syscall === 'connect' || x.syscall === 'getaddrinfo' || nameNotResolved(x) || String(x.message || '').slice(0, 300).includes(TLS_CUT)
+  || (x.syscall !== 'read' && x.syscall !== 'write' && (NOT_SENT_NET_CODES.has(x.code) || TLS_REFUSED.test(x.code.slice(0, 80))));   // 같은 코드라도 읽고 쓰다가 난 것은 붙은 뒤의 일이다(길이 끊기면 read EHOSTUNREACH 가 난다)
 
 const flag = (e, k) => { if (e && typeof e === 'object') { try { Object.defineProperty(e, k, { value: true, configurable: true }); } catch { /* 얼린 오류 */ } } return e; };
 /** 연결을 만드는 도중에 난 오류 — 요청은 아직 싣지 않았다. */
@@ -33,8 +41,8 @@ export function neverSent(e) {
   const all = unfold(e);
   if (all.some((x) => x.requestSent === true)) return false;
   if (all.some((x) => x.beforeRequest === true)) return true;
-  const codes = all.map((x) => (typeof x.code === 'string' ? x.code : '')).filter(Boolean);
-  if (codes.length) return codes.every((c) => NOT_SENT_NET_CODES.has(c));
+  const coded = all.filter((x) => typeof x.code === 'string' && x.code && !(Array.isArray(x.errors) && x.errors.length));   // 여럿을 묶은 오류의 code 는 첫 오류의 사본이다 — 낱개로 본다
+  if (coded.length) return coded.every(connecting);
   const m = String(e?.message || e || '').slice(0, 600);
   return !/ECONNRESET|EPIPE/.test(m) && /\b(?:ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|EAI_AGAIN)\b/.test(m);
 }

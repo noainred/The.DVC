@@ -1,0 +1,7 @@
+/*
+ * 서버 관리자 비밀번호 일괄 변경(pwrotate) — 이 도구 안에서만 듣는 모양(v3.123). 전부 `[data-pwrotate]` 아래로만(전역 클래스를 바꾸지 않는다).
+ * 도구 뿌리(PwRotateTool.jsx)는 한글을 낱말째 넘긴다(keep-all). 그러면 띄어쓰기 없는 긴 법인 이름은 한 덩어리가 되어 공용 필터 막대(DeviceFacetBar)의 단추가 화면보다 넓어졌다
+ *   (2차 재현 — 400px 에서 22자부터 가로로 넘침 · 36자 210px). 이름은 줄 안에 들 때까지 꺾고, 옆의 대수는 꺾지 않는다. ‘필터 해제’ 단추(aria-pressed 없음)는 그대로 둔다.
+ */
+[data-pwrotate] .vc-quicknav .qn-btn[aria-pressed] { min-width: 0; overflow-wrap: anywhere; }
+[data-pwrotate] .vc-quicknav .qn-btn[aria-pressed] > .muted { flex: none; white-space: nowrap; }

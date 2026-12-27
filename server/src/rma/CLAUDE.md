@@ -30,3 +30,7 @@
   (재현: du-top 2만 줄 중 9줄 — 폴더 사용량이 없는 이름을 기록). 상한 절단에는 끊긴 조각을 붙이지 않는다. 회귀 `test/full152.test.js` A2 · A5.
 - **진입 판정은 공용 `util/isMainModule.js`**(`isMainModule(import.meta)`): 경로 문자열 비교는 설치 폴더(@PREFIX@ 또는 그 위)나 파일이 링크면 main 을 부르지 않고 **출력 없이 끝 코드 0** 으로 끝나
   단위(Restart=always)가 3초마다 되살렸다(링크 경로로 띄워 재현). 회귀 `test/isMainModule.test.js`(③ 링크 경로 실제 프로세스 · ④ 소스 스윕).
+- **예약 점검은 거부된 자격으로 다시 로그인하지 않는다**(v3.123 — `testRunner.js` · `agent.js`): SSH 점검이 인증 거부를 받으면 그 (대상, 계정, 비밀번호)의 예약 실행을 멈춘다 — 30초마다 같은 값을 넣어 계정을 잠갔다(재현).
+  푸는 길은 비밀번호 · 계정을 고치거나 사람이 연결 시험을 누르는 것. 한 번의 로그인에 비밀번호는 한 번만 나간다(`singlePasswordAttempt`). 회귀 `test/rmaSshAuthStop3123.test.js` · `rmaSshOnce3123.test.js`.
+  같은 자격의 비밀번호는 **한 번에 하나만** 나가고, 기다리는 것은 명령이 아니라 로그인 판정까지다. 기다리는 점검은 칸을 내놓는다(`park`). 물러났다 돌아온 점검의 비밀과 늦게 온 인출의 답은 '바뀐 자격' 이 아니다.
+  정지는 인스턴스(주 · 예비)마다 있으므로 연결 시험은 **멈춘 인스턴스**로 보내고, 통하면 나머지에 한 번씩 잇는다(`jobs.js stoppedTarget` · `followStopped`). 회귀 `test/rmaSshTwoInst3123.test.js`.

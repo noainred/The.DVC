@@ -4,20 +4,26 @@
  * 되돌리면 안 되는 규칙
  *  · **새 값을 먼저 기록한다**(`planValue`) — 변경 명령은 성공했는데 포탈이 직후에 죽어도 새 값이 남는다(설계 §4 절차).
  *  · 값이 바뀌었을 수 있는 동안(sent · 검증 대기 · 확인 필요)에는 변경 예정 값을 **지우지 않는다**. 이전 · 새 값 둘 다 보존.
- *  · 열쇠는 고유 번호 + 계정이다(이름 · 주소는 표시용 사본 — §4-1 M2).
+ *  · **현재 값은 로그인이 확인된 뒤에만 바뀐다**(v3.123 — `putCurrent`): 새 값으로 확인됨(`commitVerified`) · 그 값으로 실제로 들어감(`noteLogin` · `markCheck`). 로그인하기 **전에** 아는 값은 이력(`known`)에만 남긴다.
+ *  · 단계 '검증됨' 은 검증 시각이 있을 때만이다 — 현재 값이 있다는 것만으로 '검증됨' 이라 하지 않는다(`dropPlanSync`).
+ *  · 열쇠는 기록 번호 + 계정이다(이름 · 주소는 표시용 사본 — §4-1 M2). 기록 번호가 어느 서버의 것인지는 `records.js` 가 정하고, **만들어진 뒤에는 옮기지 않는다**.
  *  · 못 읽은 암호문은 그대로 둔다 — 빈 값으로 덮어쓰지 않는다(§4-2 E4).
  *  · 목록 응답에는 값이 없다. 값은 `revealValue` 한 대씩만(라우트가 OTP · 감사를 건다).
  */
 import crypto from 'node:crypto';
 import { pwDb } from './db.js';
 import { sealAlways, openStrict, assertSealed, keyReady } from './vault.js';
+import { accountKey } from './classify.js';
+import { relatedOf } from './records.js';
+import { DOUBTED, SEEN_MARK, outdate, sameValue } from './stale.js';
+import { createYielder } from '../util/timeSlice.js';
 
 const now = () => Date.now();
 const t = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 
 /* ── 후보 지문 ─────────────────────────────────────────────────────────── */
 // 같은 (계정, 후보)를 다시 넣지 않으려면 '어느 값이었는지' 를 값 없이 가리켜야 한다 — 설치마다 다른 열쇠로 만든 HMAC 지문.
-let _fpKey = null;
+let _fpKeys = new WeakMap();   // 저장소(연결) → 지문 열쇠 — 데모와 실제는 저장소도 열쇠도 따로다
 /**
  * 키 확인(v3.92 병합 반증 A2): pwrotate.db 는 SECRET_FILES 가 아니라 포탈의 '키 분실' 판정 밖이다 — 키 파일을 잃고 새 키가 생기면 옛 원장은 못 열고 새 값만 새 키로 쌓여
  * **원장이 두 키로 섞인다**. 처음 쓸 때 봉인한 확인 값을 meta 에 두고, 쓰기를 시작하기 전마다 그것이 열리는지 본다.
@@ -30,7 +36,7 @@ export async function keyCheck({ write = false } = {}) {
   if (row?.v) {
     const o = openStrict(row.v);
     if (o.ok && o.value === KEY_CHECK_TEXT) return { ok: true };
-    return { ok: false, code: 'key-changed', reason: '암호화 키가 원장을 만들 때의 키와 다릅니다 — 지금 키로는 기록해 둔 비밀번호를 열 수 없습니다. 새 값을 기록하지 않습니다. 원래 키 파일(secrets-key) 또는 SECRETS_KEY 를 되돌리거나, 포탈 밖 사본으로 값을 확인하세요. 키를 되돌릴 수 없으면 포탈을 멈추고 설정 폴더의 pwrotate.db(와 -wal · -shm)를 다른 이름으로 보관한 뒤 다시 시작하면 새 원장으로 시작합니다(옛 원장의 값은 포탈 밖 사본으로만 볼 수 있습니다).' };
+    return { ok: false, code: 'key-changed', reason: '암호화 키가 원장을 만들 때의 키와 다릅니다 — 지금 키로는 기록해 둔 비밀번호를 열 수 없습니다. 새 값을 기록하지 않습니다. 원래 키 파일(secrets-key) 또는 SECRETS_KEY 를 되돌리세요. 되돌릴 수 없으면 포탈을 멈추고 설정 폴더의 pwrotate.db(와 -wal · -shm)를 다른 이름으로 보관한 뒤 다시 시작하면 새 원장으로 시작합니다(옛 원장의 값은 원래 키로만 열립니다 · 포탈 밖 사본에는 그 사본을 만들 때의 값이 들어 있습니다 — 파일과 암호 문구를 버리지 마세요).' };
   }
   if (write) db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'keyCheck', sealAlways(KEY_CHECK_TEXT));
   return { ok: true };
@@ -73,20 +79,20 @@ export const OLD_ISSUE_TEXT = Object.freeze({
 });
 
 async function fpKey() {
-  if (_fpKey) return _fpKey;
   const db = await pwDb();
+  const had = _fpKeys.get(db); if (had) return had;
   const row = db.get('SELECT v FROM meta WHERE k = ?', 'fpKey');
-  if (row?.v) { const o = openStrict(row.v); if (!o.ok) throw Object.assign(new Error('지문 열쇠를 읽지 못했습니다(암호화 키가 바뀌었는지 확인하세요)'), { code: 'PW_FPKEY_UNREADABLE' }); _fpKey = o.value; return _fpKey; }
+  if (row?.v) { const o = openStrict(row.v); if (!o.ok) throw Object.assign(new Error('지문 열쇠를 읽지 못했습니다(암호화 키가 바뀌었는지 확인하세요)'), { code: 'PW_FPKEY_UNREADABLE' }); _fpKeys.set(db, o.value); return o.value; }
   const gen = crypto.randomBytes(32).toString('base64url');
   db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'fpKey', sealAlways(gen));
-  _fpKey = gen;
-  return _fpKey;
+  _fpKeys.set(db, gen);
+  return gen;
 }
 /** 값의 지문(값을 되돌릴 수 없다 — 같은 값인지 견주는 용도). */
 export async function fingerprint(value) {
   return crypto.createHmac('sha256', await fpKey()).update(String(value)).digest('base64url').slice(0, 22);
 }
-export function _resetLedgerForTest() { _fpKey = null; }
+export function _resetLedgerForTest() { _fpKeys = new WeakMap(); }
 /**
  * 법인 엣지와 함께 쓰는 지문 — 엣지가 자기 등록부의 값이 ‘바꾸기 전의 값’ 인지 스스로 가린다(옛 비밀번호를 내려보내지 않는다). 열쇠는 원장의 지문 열쇠에서 뽑은 **다른 열쇠**라
  *   엣지가 알아도 원장 · 시도 기록의 지문은 풀 수 없다. 열쇠는 묶음의 비밀 쪽(메모리)으로만 간다.
@@ -96,8 +102,16 @@ export const edgeMark = (key, value) => crypto.createHmac('sha256', String(key))
 
 /* ── 원장 ──────────────────────────────────────────────────────────────── */
 
+/** 열린 회차가 이 서버를 잡고 있는가 — 회차 만들기 · 다시 대기로와 같은 기준(`ops.openHolders`): 제외 · 건너뜀이 아닌 대상 행. */
+export const OPEN_HOLD_SQL = "o.status IN ('idle','running','paused') AND t.state NOT IN ('excluded','skipped')";
+const holdsServer = (db, opId, key) => !!db.get(`SELECT 1 AS x FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE t.op_id = ? AND t.key = ? AND ${OPEN_HOLD_SQL}`, opId, key);
+
 /**
- * 변경 예정 값을 한꺼번에 기록한다(한 트랜잭션). 이미 다른 회차의 예정 값이 '바뀌었을 수 있는' 채로 남아 있으면 덮어쓰지 않고 거절한다.
+ * 변경 예정 값을 한꺼번에 기록한다(한 트랜잭션). 이미 있는 예정 값이 '바뀌었을 수 있는' 채(보냄 · 확인 필요)로 남아 있으면 덮어쓰지 않고 거절한다 — 다른 회차의 것이든
+ * **이 회차의 것이든**(v3.123): 덮어쓴 예정 값은 이력에 남지 않아, 서버에 걸린 값이 포탈 어디에도 없게 된다. 사람이 정리하거나(`dropPlan` — 이력에 남는다) 보냄을 거둔 뒤에만 바꾼다.
+ *  · 보내지 않은(예정) 값이라도 **그 서버를 지금 잡고 있는 다른 회차**의 것이면 덮지 않는다(재현 s2: 그 회차가 로그인하는 사이 덮으면, 서버에는 그 값이 들어가고 포탈에는 없다).
+ *    그 회차가 놓은 서버(제외 · 건너뜀 · 닫힌 회차)의 예정 값은 넘겨받되, 덮기 전에 이력에 남긴다.
+ * 이 커밋은 **디스크까지 내려간 뒤에** 돌아온다(`txDurable` — v3.123): 서버로 보내는 것은 그다음이라, 전원이 나가도 서버에 들어간 값이 원장에 없는 일이 생기지 않는다.
  * @param {Array<{key:string, account:string, value:string, name?:string, ip?:string, corp?:string, kind?:string}>} items
  */
 export async function planValues(opId, campaign, items, { by = '' } = {}) {
@@ -107,11 +121,14 @@ export async function planValues(opId, campaign, items, { by = '' } = {}) {
   if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code });
   const sealed = items.map((it) => ({ ...it, sealed: sealAlways(it.value) }));   // 트랜잭션 밖에서 먼저 봉인(실패하면 아무것도 쓰지 않는다)
   const blocked = [];
-  db.tx(() => {
+  db.txDurable(() => {
     const ts = now();
     for (const it of sealed) {
       const cur = db.get('SELECT plan, plan_op, phase FROM ledger WHERE key = ? AND account = ?', it.key, it.account);
-      if (cur?.plan && cur.plan_op !== opId && (cur.phase === 'sent' || cur.phase === 'check')) { blocked.push({ key: it.key, account: it.account }); continue; }
+      if (cur?.plan) {
+        if (cur.phase === 'sent' || cur.phase === 'check' || (cur.plan_op !== opId && holdsServer(db, cur.plan_op, it.key))) { blocked.push({ key: it.key, account: it.account }); continue; }
+        db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', ts, it.key, it.account, cur.plan_op, 'unchanged', cur.plan, '');   // 보내지 않은 채 밀려난 예정 값
+      }
       if (cur) db.run('UPDATE ledger SET plan = ?, plan_op = ?, phase = ?, name = ?, ip = ?, corp = ?, kind = ?, updated_at = ? WHERE key = ? AND account = ?',
         assertSealed(it.sealed), opId, 'planned', t(it.name), t(it.ip, 64), t(it.corp, 128), t(it.kind, 24), ts, it.key, it.account);
       else db.run('INSERT INTO ledger (key, account, name, ip, corp, kind, plan, plan_op, phase, campaign, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -123,7 +140,7 @@ export async function planValues(opId, campaign, items, { by = '' } = {}) {
   return { ok: true, count: sealed.length };
 }
 
-/** 변경 명령을 보내기 직전 — '보냄' 으로 표시한다(이후 결과를 못 받으면 재개 때 검증부터). */
+/** 변경 명령을 보내기 직전 — '보냄' 으로 표시한다(이후 결과를 못 받으면 재개 때 검증부터). **false 면 보내지 않는다**(예정 값이 없거나 다른 회차의 것이다 — `runner` 의 `onSent` 가 던진다). */
 export async function markSent(opId, key, account) {
   const db = await pwDb();
   const ts = now();
@@ -153,6 +170,16 @@ export async function unmarkSent(opId, key, account) {
   if (r.changes) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, 'not-sent', '');
   return r.changes > 0;
 }
+/**
+ * 보냈지만 **바뀌지 않은 것을 검증이 확인했다**(새 값은 거부됐고 이전 값으로 방금 들어갔다 — `runner.applyVerify`) — 예정 값은 그대로 두고 단계만 '예정' 으로 돌린다(v3.123 — 재현 C1).
+ * '보냄 표시를 거둠'(`unmarkSent`)과 이력 이름이 다르다: 그 값은 서버로 나간 적이 있다(뒤에 버리면 열람 목록이 그렇게 말한다 — `classifyDropped`).
+ */
+export async function markIntact(opId, key, account) {
+  const db = await pwDb();
+  const r = db.run("UPDATE ledger SET phase = 'planned', updated_at = ? WHERE key = ? AND account = ? AND plan_op = ? AND plan IS NOT NULL AND phase IN ('sent','check')", now(), key, account, opId);
+  if (r.changes) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, 'not-changed', '');
+  return r.changes > 0;
+}
 /** 이 회차가 이 서버에 잡아 둔 예정 값의 계정 · 단계 목록(값 없음). */
 export async function plannedAccounts(opId, key) {
   const db = await pwDb();
@@ -160,27 +187,140 @@ export async function plannedAccounts(opId, key) {
 }
 
 /**
- * 검증됨 — 예정 값을 현재 값으로 올리고 직전 현재 값을 이전 값으로 내린다.
- * @param {{oldValue?:string|null, seen?:string|null}} [o] 이번에 로그인에 쓴 이전 값(원장에 현재 값이 없던 서버의 '이전 값' 으로 남긴다). 몰랐으면 null.
+ * 검증됨 — 예정 값을 현재 값으로 올리고 직전에 서버에 있던 값을 이전 값으로 내린다.
+ *  · 이전 값 = 이번에 로그인에 쓴 값(`oldValue`) → 로그인하기 전에 이력에 남겨 둔 값(`known` — 결과를 나중에 검증으로 확정한 서버) → 원장의 현재 값.
+ *    그 때문에 자리를 잃는 원장의 현재 값은(다른 값이면) 이력에 남긴다(`cur-replaced`).
+ *  · 이 회차의 예정 값이 원장에 없어도(있어서는 안 되는 일이다) **보낸 값을 손에 들고 있으면**(`sentValue`) 그 값을 현재 값으로 적는다(v3.123 — 재현 s2: 예전에는 '원장 반영 실패' 메모만 남기고
+ *    서버에 들어간 값을 버렸다). 그 자리에 있는 다른 회차의 예정 값 · 단계는 건드리지 않는다.
+ * @param {{oldValue?:string|null, sentValue?:string|null, seen?:string|null, at?:number, twin?:string}} [o] oldValue 이번에 로그인에 쓴 이전 값(몰랐으면 null) · sentValue 서버로 보낸 새 값(변경 단계의 결과를 적을 때만) · twin 같은 서버의 다른 통로의 기록 번호
  *   seen = 지금 포탈의 저장 계정에 있는 값의 지문(unsaved.js seenBefore — 저장할 것이 없으면 '' · 저장하지 않는 회차면 null). **확정과 같은 문장에서** 적는다 — 확정한 직후 꺼져도 ‘아직 적지 못함’ 이 남는다.
  */
-export async function commitVerified(opId, campaign, key, account, { oldValue = null, seen = null, at = now() } = {}) {
+export async function commitVerified(opId, campaign, key, account, { oldValue = null, sentValue = null, seen = null, at = now(), twin = null } = {}) {
   const db = await pwDb();
   const { sealed: sealedOld, issue } = await sealOldSoft(oldValue);
-  const past = await nextPast(db, key, account, [oldValue], seen);
+  let sealedSent = null; if (typeof sentValue === 'string' && sentValue) { try { sealedSent = sealAlways(sentValue); } catch { sealedSent = null; } }
+  const before = await knownValue(opId, key, account); const past = await nextPast(db, key, account, [oldValue, before.ok ? before.value : null], seen);
   return db.tx(() => {
-    const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
-    if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
-    const prev = sealedOld || row.cur || null;
+    const row = db.get(`SELECT cur, plan, plan_op, ${OURS()} AS ours FROM ledger WHERE key = ? AND account = ?`, key, account);
+    const mine = !!row?.plan && row.plan_op === opId; const next = mine ? row.plan : row ? sealedSent : null;
+    if (!next) return { ok: false, reason: 'plan-missing' };
+    const known = sealedOld ? null : knownRow(db, opId, key, account)?.value || null;
+    const prev = sealedOld || known || (row.ours ? row.cur : null) || null;   // 다른 서버의 값은 이 서버의 이전 값이 아니다(이력에는 남긴다)
     if (issue) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, OLD_ISSUE_EVENT[issue], '');
-    db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ?, seen = ?, past = ? WHERE key = ? AND account = ?",
-      prev, assertSealed(row.plan), t(campaign, 80), at, now(), now(), seen == null ? null : seenMark(opId, seen), past, key, account);
-    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'verified', row.plan, '');
+    if (row.cur && prev !== row.cur && !sameValue(row.cur, prev)) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'cur-replaced', row.cur, '');
+    db.run(`UPDATE ledger SET prev = ?, cur = ?, ${mine ? 'plan = NULL, plan_op = NULL, ' : ''}phase = ${mine || !row.plan ? "'verified'" : 'phase'}, campaign = ?, changed_at = ?, verified_at = ?, updated_at = ?, seen = ?, past = ?, doubt = NULL WHERE key = ? AND account = ?`,
+      prev, assertSealed(next), t(campaign, 80), at, now(), now(), seen == null ? null : seenMark(opId, seen), past, key, account);
+    const h = db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'verified', next, '');
+    db.run('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', SEEN_MARK, String(h.lastInsertRowid));
     db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);   // 새 값이 검증됐다 — 예전 값의 '재검증 거부' 표지는 끝났다
     db.run('DELETE FROM reverify_sent WHERE key = ? AND account = ?', key, account);
+    // 같은 서버의 **다른 기록**(다른 통로의 짝 · 번호가 다른 같은 서버 · twin = 회차 줄에 적힌 짝)이 들고 있는 이 계정의 현재 값은 이제 옛 값이다(v3.123 재현 XD-2: 두 통로가 같은 root 를 차례로 바꾸면 앞 줄의 틀린 값이 '검증됨' 으로 남았다)
+    for (const x of relatedOf(db, key, twin)) if (x.now || x.named) outdate(db, x.key, account, next, { sure: x.now });
     // prevIssue: 이전 값 기록의 문제('' = 없음) · hasPrevious: 이전 값 칸에 무엇이든 남았는가(봉인에 실패해도 원장의 직전 현재 값이 있으면 그것이 이전 값이 된다)
     return { ok: true, prevIssue: issue, hasPrevious: !!prev };
   });
+}
+
+/**
+ * 회차를 만들며 **처음 알았거나 되돌아온 짝**(`records.saveRecs` 의 답) — 두 기록이 같은 계정의 다른 값을 들고 있으면 둘 다 지금 값일 수는 없다. 먼저 검증된 쪽에 '바뀌었을 수 있음' 만 적는다(`ledger.doubt` — 보이기만 한다).
+ *   옛 값이라고 단정하지 않는 까닭: 나중에 검증된 쪽이, 그 주소에 전에 있던 다른 서버의 값일 수 있다. 짝을 적지 않던 판(v3.118 앞)의 자료는 이 자리에서만 드러난다(4차 반증 4B-2).
+ */
+export async function doubtPairs(pairs) {
+  const db = await pwDb(); const pause = createYielder(); const at = now();
+  const of = (key) => db.all("SELECT account, kind, cur, verified_at FROM ledger WHERE key = ? AND cur IS NOT NULL AND verified_at IS NOT NULL", key);
+  for (const [a, b] of pairs) {
+    const mine = of(a); const other = mine.length ? of(b) : [];
+    for (const x of mine) for (const y of other) if (accountKey(/windows$/.test(x.kind) ? 'windows' : '', x.account) === accountKey(/windows$/.test(y.kind) ? 'windows' : '', y.account) && x.verified_at !== y.verified_at) {
+      const [key, old, last] = x.verified_at < y.verified_at ? [a, x, y] : [b, y, x]; db.tx(() => outdate(db, key, old.account, last.cur, { sure: false, at }));
+    }
+    await pause();
+  }
+}
+/** 이 회차가 로그인하기 전에 이력에 남겨 둔 값(`noteKnownCurrent`) — 그 뒤 이 회차가 이 계정을 새 값으로 확인했으면 끝난 것이다(없음). */
+function knownRow(db, opId, key, account) {
+  const h = db.get("SELECT id, ts, event, value FROM ledger_hist WHERE key = ? AND account = ? AND op_id = ? AND event IN ('known','verified') ORDER BY id DESC LIMIT 1", key, account, opId);
+  return h?.event === 'known' && h.value ? h : null;
+}
+/** 이 회차가 보내기 직전에 이력에 남겨 둔 '점검에서 통한 값'(검증에서 거쳐 들어갈 값의 후보 — `runner.verifyInput`). 없거나 열지 못하면 ok:false. */
+export async function knownValue(opId, key, account) {
+  const h = knownRow(await pwDb(), opId, key, account);
+  return h ? openStrict(h.value) : { ok: false, reason: 'empty' };
+}
+/**
+ * 로그인에 **실제로 쓰인 값**을 원장의 현재 값 자리에 둔다(트랜잭션 안). 쓰는 곳: 그 값으로 들어간 결과(`noteLogin`) · 확인 필요와 검증 대기(`markCheck`) · 사람이 '미변경' 으로 정리함(`dropPlanSync` — 점검 때 통한 값).
+ *  · 원장에 현재 값이 없던 서버면 그 값을 넣는다(둘 중 무엇이 맞는지 사람이 가릴 수 있게).
+ *  · v3.116(점검 B3 — 재현): 원장의 현재 값(V1)이 거부되고 사람이 넣은 후보(X)로 로그인한 서버 — 예전에는 X 를 어디에도 적지 않아, 뒤늦게 검증되면 이전 값 칸에 낡은 V1 이 남고
+ *    회차를 닫으면 후보도 지워져 **서버에 실제로 있던 값 X 가 포탈에서 사라졌다**(바로 '변경됨' 이 된 경로는 X 를 이전 값으로 남긴다 — 두 경로가 어긋났다).
+ *    로그인에 실제 쓴 값이 원장의 현재 값과 다르면 X 를 현재 값 자리에 두고, V1 은 값 있는 이력(cur-replaced)으로 내린다. 예정 값은 그대로다.
+ *    작전 · 변경 · 검증 시각은 V1 의 것이라 비운다 — X 는 이 포탈이 바꾸고 검증한 값이 아니다('끝난 서버' 질의에 걸리지 않게 · B4). 예정 값이 없는 줄이면 단계도 '검증됨' 이 아니다.
+ *    못 연 현재 값은 건드리지 않는다(E4 — 견줄 수 없다).
+ * @param {{at?:number}} o at = 그 값이 통한 때(기본 지금) — 그보다 **뒤에** 같은 서버의 다른 줄이 바꿨다는 표지는 남긴다(사람이 '미변경' 으로 정리할 때 되돌아오는 값은 보내기 전에 통하던 값이다)
+ * @returns {boolean} 원장의 현재 값을 다른 값으로 바꿨는가
+ */
+function putCurrent(db, opId, key, account, curSealed, { sealedOld, oldValue, issue, at = now() }) {
+  if (!sealedOld) return false;
+  if (!curSealed) { db.run('UPDATE ledger SET cur = ? WHERE key = ? AND account = ?', sealedOld, key, account); return false; }
+  if (issue) return false;
+  const o = openStrict(curSealed);
+  if (o.ok) db.run('UPDATE ledger SET doubt = NULL WHERE key = ? AND account = ? AND doubt <= ?', key, account, at);   // 통한 값을 안다 — 같은 값이면 바뀌지 않은 것이고, 다른 값이면 아래에서 자리를 바꾼다
+  if (o.ok && o.value === oldValue) db.run("DELETE FROM ledger_stale WHERE key = ? AND account = ? AND why IN ('elsewhere','other-server') AND ts <= ?", key, account, at);   // 다른 줄에서 바뀌었거나 다른 서버의 것이라고 본 값이 지금 통한다 — 그렇지 않았다
+  if (!o.ok || o.value === oldValue) return false;
+  db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'cur-replaced', curSealed, '');
+  db.run("UPDATE ledger SET cur = ?, campaign = NULL, changed_at = NULL, verified_at = NULL, phase = CASE WHEN plan IS NULL THEN 'none' ELSE phase END, updated_at = ? WHERE key = ? AND account = ?", sealedOld, now(), key, account);
+  db.run("DELETE FROM ledger_stale WHERE key = ? AND account = ? AND (COALESCE(why, '') != 'elsewhere' OR ts <= ?)", key, account, at);   // 거부 표지는 V1 의 것이다 — X 는 실제로 로그인됐다
+  return true;
+}
+
+/**
+ * **보내기 직전** — 사전 점검에서 통한 값을 남긴다(v3.123 — 재현 `pwrotateHunt3123d`).
+ * 예전에는 결과가 돌아온 뒤에만 이전 값을 적었다: 결과를 받지 못한 서버(엣지 회신 없음 · 시한)는 나중에 검증이 확정해도 이전 값 칸이 비고, 회차를 닫으면 후보까지 지워져
+ * **서버에 실제로 있던 값이 포탈 어디에도 남지 않았다**(바뀌지 않은 서버라면 들어갈 값을 잃는다). 단계 · 예정 값은 건드리지 않는다.
+ *  · 이 회차의 예정 값이 있는 줄에 적는다. `row` 를 주면(이 회차가 **바꾸지 않는** 로컬 로그인 계정 — v3.123 재현 C6) 줄이 없을 때 새로 만들고, 예정 값이 없는 줄에도 적는다: 그 값이 없으면
+ *    회차를 닫아 후보가 지워진 뒤 결과 모르는 서버 · 재검증이 거쳐 들어갈 길을 잃는다. 다른 회차의 예정 값이 있는 줄은 건드리지 않는다(그 회차가 스스로 남긴다).
+ *  · 원장의 현재 값이 비었으면 그 자리에 둔다. **다른 값이 있으면 덮지 않고 이력에만 남긴다**(`known` — 재현 s1 · s1b): 점검은 며칠 전의 일일 수 있다. 그 뒤 서버의 값이 바뀌었으면
+ *    (스냅샷 되돌림 · 다른 회차) 덮어쓴 원장의 값이 바로 서버의 값이고, 화면에서 열 길이 없는 이력으로만 남았다. 로그인으로 확인되면 그때 자리를 바꾼다(`noteLogin`).
+ *  · 남기지 못해도 변경을 막지 않는다(부르는 쪽 — 이전 값 하나 때문에 회차를 세우지 않는다. 봉인 자체가 안 되는 상태는 묶음마다 보는 `vaultOk` 가 먼저 막는다).
+ * @param {{at?:number|null, row?:{name?:string, ip?:string, corp?:string, kind?:string}|null}} [o] at = 그 값이 통한 시각(사전 점검) · row = 이 회차가 바꾸지 않는 계정의 줄 재료
+ */
+export async function noteKnownCurrent(opId, key, account, value, { at = null, row: make = null } = {}) {
+  const db = await pwDb();
+  const { sealed: sealedOld, issue } = await sealOldSoft(value);
+  if (!sealedOld || issue) return false;
+  return db.tx(() => {
+    const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+    if (row?.plan ? row.plan_op !== opId : !make) return false;
+    if (!row) {
+      db.run('INSERT INTO ledger (key, account, name, ip, corp, kind, cur, phase, updated_at) VALUES (?,?,?,?,?,?,?,?,?)', key, account, t(make.name), t(make.ip, 64), t(make.corp, 128), t(make.kind, 24), assertSealed(sealedOld), 'none', now());
+      return true;
+    }
+    if (!row.cur) { putCurrent(db, opId, key, account, null, { sealedOld, oldValue: value, issue }); return true; }
+    if (sameValue(row.cur, sealedOld) || sameValue(knownRow(db, opId, key, account)?.value, sealedOld)) return true;   // 이미 남아 있다
+    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', Number(at) || now(), key, account, opId, 'known', sealedOld, '');
+    return true;
+  });
+}
+
+/**
+ * 변경 단계에서 **실제로 들어간 값**으로 원장의 현재 값을 맞춘다(v3.123). 바꾸지 못한 서버(정책 거절 · 되돌림)와 이 회차가 바꾸지 않는 로그인 계정도 — 그 값이 지금 서버의 값이다.
+ *  · 원장에 줄이 있는 계정만이다(줄을 만드는 곳은 `planValues` 와 `noteKnownCurrent` 둘 — 디렉터리 계정의 비밀번호를 서버마다 모으지 않는다). 현재 값이 빈 줄은 이 회차의 예정 값이 있을 때만 채운다.
+ *  · 같은 서버 잠금(`runner.serverKeysOf` — 대상 자신) 안에서 부른다 — 다른 회차가 그 사이에 바꾼 값을 낡은 결과로 덮지 않는다.
+ * @param {Array<{account:string, fp:string, result:string}>} attempts 정제한 시도 기록 @param {Map<string,string>} fpValue 지문 → 값(보낸 것만)
+ */
+export async function noteLogin(opId, key, attempts, fpValue) {
+  const db = await pwDb(); const seen = new Set();
+  for (const a of Array.isArray(attempts) ? attempts : []) {
+    if (a?.result !== 'ok' || typeof a.account !== 'string') continue;
+    const account = a.account === 'su:root' ? 'root' : a.account; const value = fpValue?.get(a.fp);
+    if (!value || seen.has(account)) continue;
+    seen.add(account);
+    const { sealed: sealedOld, issue } = await sealOldSoft(value);
+    if (!sealedOld || issue) continue;
+    db.tx(() => {
+      const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+      if (!row || (!row.cur && !(row.plan && row.plan_op === opId))) return;
+      putCurrent(db, opId, key, account, row.cur, { sealedOld, oldValue: value, issue });
+    });
+  }
 }
 
 /**
@@ -194,23 +334,7 @@ export async function markCheck(opId, key, account, { oldValue = null, event = '
     const row = db.get('SELECT cur, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
     if (!row || row.plan_op !== opId) return false;
     if (issue) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, OLD_ISSUE_EVENT[issue], '');
-    // 원장에 현재 값이 없던 서버면 이번에 로그인에 쓴 값을 현재 값 자리에 남긴다(둘 중 무엇이 맞는지 사람이 가릴 수 있게).
-    let replaced = false;
-    if (!row.cur && sealedOld) db.run('UPDATE ledger SET cur = ? WHERE key = ? AND account = ?', sealedOld, key, account);
-    else if (row.cur && sealedOld && !issue) {
-      // v3.116(점검 B3 — 재현): 원장의 현재 값(V1)이 거부되고 사람이 넣은 후보(X)로 로그인한 서버 — 예전에는 X 를 어디에도 적지 않아, 뒤늦게 검증되면 이전 값 칸에 낡은 V1 이 남고
-      //   회차를 닫으면 후보도 지워져 **서버에 실제로 있던 값 X 가 포탈에서 사라졌다**(바로 '변경됨' 이 된 경로는 X 를 이전 값으로 남긴다 — 두 경로가 어긋났다).
-      //   로그인에 실제 쓴 값이 원장의 현재 값과 다르면 X 를 현재 값 자리에 두고, V1 은 값 있는 이력(cur-replaced)으로 내린다. 예정 값은 그대로다.
-      //   작전 · 변경 · 검증 시각은 V1 의 것이라 비운다 — X 는 이 포탈이 바꾸고 검증한 값이 아니다('끝난 서버' 질의에 걸리지 않게 · B4).
-      //   못 연 현재 값은 건드리지 않는다(E4 — 견줄 수 없다).
-      const o = openStrict(row.cur);
-      if (o.ok && o.value !== oldValue) {
-        db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'cur-replaced', row.cur, '');
-        db.run('UPDATE ledger SET cur = ?, campaign = NULL, changed_at = NULL, verified_at = NULL WHERE key = ? AND account = ?', sealedOld, key, account);
-        db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);   // 거부 표지는 V1 의 것이다 — X 는 방금 로그인됐다
-        replaced = true;
-      }
-    }
+    const replaced = putCurrent(db, opId, key, account, row.cur, { sealedOld, oldValue, issue });
     db.run("UPDATE ledger SET phase = 'check', updated_at = ? WHERE key = ? AND account = ?", now(), key, account);
     db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, t(event, 24), '');
     return { ok: true, prevIssue: issue, hasCurrent: !!(row.cur || sealedOld), replacedCurrent: replaced };
@@ -219,18 +343,23 @@ export async function markCheck(opId, key, account, { oldValue = null, event = '
 
 /**
  * 재검증에서 원장의 현재 값이 **거부**됐다(반증 v3.94-7) — 원장 값은 그대로 두되(사람이 가린다) '끝난 서버' 판정에서 뺀다.
- * 표지는 따로 둔 표(ledger_stale)다: 다음 회차가 이 서버를 건너뛰지 않고, 공통 계정 갱신의 '전부 검증됨' 에도 들어가지 않는다. 지우는 길은 사실상 **새 값 검증(commitVerified)** 하나다 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증 대상이 아니다(다음 회차가 다시 바꾼다 · 안전 방향).
+ * 표지는 따로 둔 표(ledger_stale)다: 다음 회차가 이 서버를 건너뛰지 않고, 공통 계정 갱신의 '전부 검증됨' 에도 들어가지 않는다.
+ * 지우는 길은 셋이다: 새 값 검증(`commitVerified`) · 다른 값으로 실제로 들어감(`putCurrent`) · 사람이 다시 검증해 그 값이 통함(`clearStale`). 주기 재검증은 '확인 필요' 가 된 서버를 다시 보지 않는다.
  */
 export async function markStale(opId, key, account) {
   const db = await pwDb();
   return db.tx(() => {
     if (!db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND phase = 'verified' AND plan IS NULL", key, account)) return false;
     const had = db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account);
-    db.run('INSERT OR REPLACE INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?)', key, account, now(), opId || null);
+    db.run('INSERT INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?) ON CONFLICT(key, account) DO UPDATE SET ts = excluded.ts, op_id = excluded.op_id', key, account, now(), opId || null);   // 다른 등록 · 통로에서 바뀐 것을 알면 그 까닭(why)은 둔다 — 거부는 그 결과다
     if (!had) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId || null, 'reverify-reject', '');
     return true;
   });
 }
+/** 같은 서버의 다른 등록 · 통로에서 바뀐 계정들(원장의 이름 → 그것을 안 때) — 이 줄이 아는 그 값은 옛 값이다(`outdateElsewhere` 의 표지). 동기. */
+export const elsewhereIn = (db, key) => new Map(db.all("SELECT account, ts FROM ledger_stale WHERE key = ? AND why = 'elsewhere'", key).map((r) => [r.account, r.ts]));
+/** 원장의 지금 값이 다른 서버의 것으로 보이는 계정들(`oldRecs.js` 가 붙인 표지) — `currentValue` 가 내주지 않는 까닭이다. */
+export const foreignIn = (db, key) => new Set(db.all("SELECT account FROM ledger_stale WHERE key = ? AND why = 'other-server'", key).map((r) => r.account));
 /** 질의 조각 — 별칭 a 의 (서버, 계정)을 이 회차가 바꿨고 뒤 회차가 다시 바꾸지 않았다(첫 자리 = 회차 번호 · unsaved.js MINE 과 같은 기준). */
 const LAST_BY = (a) => `EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = ? AND h.key = ${a}.key AND h.account = ${a}.account AND h.event = 'verified' AND NOT EXISTS (SELECT 1 FROM ledger_hist n WHERE n.key = h.key AND n.account = h.account AND n.event = 'verified' AND n.id > h.id AND n.op_id IS NOT h.op_id))`;
 /** 이 회차가 마지막으로 바꾼 계정(이름). */
@@ -238,15 +367,22 @@ export async function changedIn(opId, key) { const db = await pwDb(); return db.
 /** 이 회차가 **마지막으로** 바꾼 계정 가운데 지금 거부 표지가 있는 것(이름 · 마지막 거부 시각) — 재검증 메모의 재료. 뒤 회차가 다시 바꾼 계정의 거부는 그 회차의 일이다(unsaved.js MINE 과 같은 기준). */
 export async function staleIn(opId, key) {
   const db = await pwDb();
-  return db.all(`SELECT st.account AS account, st.ts AS ts FROM ledger_stale st WHERE st.key = ? AND ${LAST_BY('st')} ORDER BY st.account`, key, opId);
+  return db.all(`SELECT st.account AS account, st.ts AS ts FROM ledger_stale st WHERE st.key = ? AND COALESCE(st.why, '') = '' AND ${LAST_BY('st')} ORDER BY st.account`, key, opId);   // 다른 등록 · 통로에서 바뀐 것(why)은 거부가 아니다
 }
 /** 이 서버에서 거부 표지가 있는 계정들. */
 export async function staleOf(key) { const db = await pwDb(); return new Set(db.all('SELECT account FROM ledger_stale WHERE key = ?', key).map((r) => r.account)); }
 /** 그 계정의 원장 값에 낡음(거부) 표지가 있는가. */
 export async function isStale(key, account) { const db = await pwDb(); return !!db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account); }
-export async function clearStale(key, account) { const db = await pwDb(); return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0; }
+export async function clearStale(key, account) { return unstale(await pwDb(), key, account); }
+/** 원장의 현재 값이 서버에서 통했다 — 믿지 않던 표지와 '바뀌었을 수 있음' 을 함께 거둔다. @returns {boolean} 표지가 있었는가 */
+function unstale(db, key, account) {
+  db.run('UPDATE ledger SET doubt = NULL WHERE key = ? AND account = ? AND doubt IS NOT NULL', key, account);
+  return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0;
+}
 /** 질의 조각 — '재검증 거부 표지가 없는' 원장 행(별칭 a). 끝난 서버 · 끝난 계정을 묻는 곳은 전부 이것을 붙인다. */
 export const NOT_STALE = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account)`;
+/** 질의 조각 — 원장의 현재 값이 **다른 서버의 것**이라는 표지가 없는 행(별칭 a). */
+const OURS = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account AND st.why = 'other-server')`;
 
 /* ── 재검증이 보낸 값(자동으로는 다시 보내지 않는다) ─────────────────────── */
 
@@ -271,25 +407,38 @@ export function noteReverifySent(db, opId, rows) {
 /**
  * 주기(자동) 재검증이 이 서버에 **보내면 안 되는 값**인가 — 판정은 이 함수 하나(확인할 계정 · 경유할 계정이 함께 쓴다). 한 번이라도 거부됐거나(그 계정으로든 su 로든) · 낡음 표지가 붙은 원장의 현재 값이거나 · 재검증이 보냈는데 통과를 확인하지 못한 값.
  *   경유할 계정에는 낡음 표지를 순서에만 쓰던 판은 su 로 거부된 root 값을 경유 로그인으로 다시 보냈다(재현).
- * @param {Set<string>} rejected attemptState 의 `rejected` @returns {Promise<(account:string, fp:string, isCurrent:boolean) => boolean>} isCurrent = 원장의 현재 값인가
+ * @param {Set<string>} rejected attemptState 의 `rejected`(계정은 대조 열쇠다 — 같은 `family` 를 준다) @returns {Promise<(account:string, fp:string, isCurrent:boolean) => boolean>} isCurrent = 원장의 현재 값인가
  */
-export async function autoHold(key, rejected) {
-  const db = await pwDb();
+export async function autoHold(key, rejected, family = '') {
+  const db = await pwDb(); const k = (a) => accountKey(family, a);
   const stale = await staleOf(key);
   const sent = new Set(db.all('SELECT account, fp FROM reverify_sent WHERE key = ?', key).map((r) => `${r.account}\n${r.fp}`));
-  return (account, fp, isCurrent) => { const id = `${account}\n${fp}`; return rejected.has(id) || rejected.has(`su:${id}`) || sent.has(id) || (isCurrent && stale.has(account)); };
+  return (account, fp, isCurrent) => rejected.has(`${k(account)}\n${fp}`) || rejected.has(`${k(`su:${account}`)}\n${fp}`) || sent.has(`${account}\n${fp}`) || (isCurrent && stale.has(account));
 }
 
 /** 바뀌지 않은 것이 확실할 때만 — 예정 값을 거둔다(미변경: 후보 불일치 · 닿지 못함 · 변경 거절 · 되돌림 성공). */
-export async function dropPlan(opId, key, account, event = 'unchanged') {
-  const db = await pwDb();
+export async function dropPlan(opId, key, account, event = 'unchanged') { return dropPlanSync(await pwDb(), opId, key, account, event); }
+export function dropPlanSync(db, opId, key, account, event = 'unchanged') {
   return db.tx(() => {
-    const row = db.get('SELECT plan, plan_op, cur FROM ledger WHERE key = ? AND account = ?', key, account);
+    const row = db.get('SELECT plan, plan_op, cur, verified_at FROM ledger WHERE key = ? AND account = ?', key, account);
     if (!row || row.plan_op !== opId) return false;
+    // 사람이 '바뀌지 않았다' 고 했다 — 서버의 값은 보내기 직전에 통하던 값이다. 원장의 현재 값이 그보다 먼저 검증된 다른 값이면 자리를 바꾼다(낡은 값은 이력에 남는다)
+    if (event === 'manual-unchanged') {
+      const k = knownRow(db, opId, key, account); const o = k && k.ts > (Number(row.verified_at) || 0) ? openStrict(k.value) : null;
+      if (o?.ok) putCurrent(db, opId, key, account, row.cur, { sealedOld: k.value, oldValue: o.value, issue: '', at: k.ts });
+    }
     if (row.plan) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, t(event, 24), row.plan, '');   // 쓰지 않은 값도 이력에는 남긴다
-    db.run("UPDATE ledger SET plan = NULL, plan_op = NULL, phase = ?, updated_at = ? WHERE key = ? AND account = ?", row.cur ? 'verified' : 'none', now(), key, account);
+    // '검증됨' 은 그 현재 값을 이 포탈이 검증했을 때만이다(v3.123 — 재현 s3 · s14: 현재 값이 있다는 것만으로 '검증됨' 이라 해, 한 번도 바꾸지 못한 서버가 원장 탭에서 '변경 · 검증됨' 으로 셌다)
+    const now2 = db.get('SELECT cur, verified_at FROM ledger WHERE key = ? AND account = ?', key, account);
+    db.run('UPDATE ledger SET plan = NULL, plan_op = NULL, phase = ?, updated_at = ? WHERE key = ? AND account = ?', now2.cur && now2.verified_at ? 'verified' : 'none', now(), key, account);
     return true;
   });
+}
+
+/** 아직 서버로 보내지 않은 예정 값만 거둔다(동기 — 트랜잭션 안). 보냄 · 확인 필요로 남은 값은 건드리지 않는다. */
+export function dropPlannedSync(db, opId, key, account, event = 'unchanged') {
+  if (!db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND plan_op = ? AND phase = 'planned' AND plan IS NOT NULL", key, account, opId)) return false;
+  return dropPlanSync(db, opId, key, account, event);
 }
 
 /** 예정 값 꺼내기(실행 직전 · 메모리에서만 쓴다). */
@@ -299,12 +448,42 @@ export async function plannedValue(opId, key, account) {
   if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
   return openStrict(row.plan);
 }
-/** 현재 값 꺼내기(다음 회차의 첫 후보 · 재검증). */
+/**
+ * 현재 값 꺼내기(다음 회차의 첫 후보 · 재검증 · 공통 값 갱신). **다른 서버의 값**이라는 표지가 있으면 주지 않는다(`oldRecs.js` — 포탈이 스스로 서버에 넣을 값을 꺼내는 길은 여기 하나다. 사람은 열람으로 본다).
+ */
 export async function currentValue(key, account) {
   const db = await pwDb();
-  const row = db.get('SELECT cur FROM ledger WHERE key = ? AND account = ?', key, account);
+  const row = db.get(`SELECT cur, ${OURS()} AS ours FROM ledger WHERE key = ? AND account = ?`, key, account);
   if (!row?.cur) return { ok: false, reason: 'empty' };
-  return openStrict(row.cur);
+  return row.ours ? openStrict(row.cur) : { ok: false, reason: 'other-server' };
+}
+/** 이 서버의 것인 현재 값이 원장에 있는가(값은 열지 않는다). */
+export const hasCurrent = (db, key, account) => !!db.get(`SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND cur IS NOT NULL AND ${OURS()}`, key, account);
+
+/**
+ * 같은 서버의 **다른 번호의 기록**(`records.peersOf` — 지웠다 다시 등록한 줄)이 들고 있는 이 계정의 지금 값(없으면 null). 이 기록에 쓸 만한 현재 값이 없을 때만(없음 · 낡음 표지) — 후보로 한 번 넣어 볼 값이고,
+ *  맞으면 그 로그인이 이 기록에 적는다(`noteLogin`). 표지와 걸린 예정이 없고 바뀌었을 수 있다는 말도 없는 검증된 값 가운데 가장 최근 것 하나다.
+ */
+export async function peerValue(key, account, family, peers) {
+  const db = await pwDb(); const k = (a) => accountKey(family, a); let best = null;
+  if (db.get(`SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND cur IS NOT NULL AND ${NOT_STALE()}`, key, account)) return null;
+  for (const p of peers) for (const r of db.all(`SELECT account, cur, verified_at FROM ledger WHERE key = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()} AND NOT ${DOUBTED()}`, p)) if (k(r.account) === k(account) && (!best || r.verified_at > best.verified_at)) best = r;
+  const v = best && openStrict(best.cur);
+  return v?.ok ? v.value : null;
+}
+
+/**
+ * 이 서버의 원장에 있는 계정 이름의 **표기**(대조 열쇠 → 원장의 글자 — v3.123). Windows 만: 이름의 대소문자를 가리지 않으므로, 회차에 다르게 적은 이름을 원장의 표기로 맞춘다
+ * (현재 값을 찾고 · 같은 계정이 원장에 두 줄로 갈리지 않게). 옛 판이 이미 두 줄로 남긴 서버는 현재 값이 있고 가장 최근에 검증된 줄의 표기를 쓴다. Linux · 장비는 빈 표(글자 그대로).
+ * `opId` 를 주면 **그 회차의 예정 값이 있는 줄**이 먼저다 — 옛 판이 다른 표기로 새 값을 만들어 둔 회차(업그레이드를 걸친 회차)가 자기 예정 값을 잃지 않게.
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function accountSpelling(key, family, opId = '') {
+  const out = new Map();
+  if (family !== 'windows') return out;
+  const db = await pwDb();
+  for (const r of db.all('SELECT account FROM ledger WHERE key = ? ORDER BY (plan IS NOT NULL AND plan_op = ?) DESC, (cur IS NOT NULL) DESC, COALESCE(verified_at, 0) DESC, COALESCE(updated_at, 0) DESC, account', key, String(opId || ''))) { const k = accountKey(family, r.account); if (!out.has(k)) out.set(k, r.account); }
+  return out;
 }
 
 /**
@@ -373,6 +552,27 @@ export async function campaignVerifiedKeys(campaign, keys) {
 }
 
 /**
+ * 주어진 대상 번호마다 **후보가 거부된 적이 있는 계정**(시도 기록 — su 로 넣은 root 는 root). 나중에 맞은 계정도 들어간다(메모의 근거일 뿐 — 짝이 바꾼 계정인지는 부르는 쪽이 대조한다).
+ * 쓰임은 하나: 다시 대기로 돌려 재점검한 서버의 메모(`runner.twinHints` — v3.123). 값 · 지문은 돌려주지 않는다. 번호를 묶어 한 문장씩.
+ * @param {string[]} keys @returns {Promise<Map<string, string[]>>}
+ */
+export async function rejectedAccountsOf(keys) {
+  const out = new Map();
+  const list = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === 'string' && k))];
+  if (!list.length) return out;
+  const db = await pwDb();
+  for (let i = 0; i < list.length; i += KEYS_PER_STMT) {
+    const part = list.slice(i, i + KEYS_PER_STMT);
+    for (const r of db.all(`SELECT DISTINCT key, account FROM attempts WHERE result = 'reject' AND key IN (${part.map(() => '?').join(',')})`, ...part)) {
+      const a = r.account === 'su:root' ? 'root' : r.account;
+      if (!out.has(r.key)) out.set(r.key, []);
+      if (!out.get(r.key).includes(a)) out.get(r.key).push(a);
+    }
+  }
+  return out;
+}
+
+/**
  * 새로 만든 값이 그 (서버, 계정)의 **원장 현재 값과 같은가**(v3.118 — 사용자 결정 '거절': 같은 값이 다시 만들어지면 '변경됨' 으로 기록되지만 실제로는 바뀌지 않는다).
  * 대상 수만큼 조회하지 않는다 — 이 회차의 대기 대상에 걸린 현재 값을 한 문장으로 읽고, 풀어서 견주는 동안 `pause` 로 양보한다. 값은 메모리에서만 견준다(지문 · 값을 돌려주지 않는다).
  * 현재 값을 못 여는 칸(다른 키로 봉인됨 등)은 견주지 못한 수로 센다 — 같다고도 다르다고도 하지 않는다.
@@ -393,6 +593,7 @@ export async function sameAsCurrent(opId, items, { pause = null } = {}) {
   const rows = db.all(`SELECT l.key AS key, l.account AS account, l.cur AS cur, ot.combo AS combo,
       EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account) AS stale
     FROM ledger l JOIN op_targets ot ON ot.key = l.key WHERE ot.op_id = ? AND ot.state = 'pending' AND l.cur IS NOT NULL`, opId);
+  if (pause) await pause();
   for (const r of rows) {
     const it = want.get(`${r.key}\n${r.account}`);
     if (!it) continue;
@@ -416,17 +617,37 @@ export async function sameAsCurrent(opId, items, { pause = null } = {}) {
   return { same, uncompared, noCurrentServers };
 }
 
+/** 현재 값의 사정 — 지금 서버의 값이 아닐 수 있는 까닭(낡음 표지와 그 까닭 · 표지가 없으면 '바뀌었을 수 있음'(maybe) · 뒤에 보낸 새 값의 단계). 목록 · 열람 · 씨앗 재계산이 같은 이름으로 싣는다(3차 반증 ZE-4: 값을 여는 창은 ‘현재 값’ 이라고만 했다). */
+const STALE_COL = `(SELECT COALESCE(st.why, '') FROM ledger_stale st WHERE st.key = ledger.key AND st.account = ledger.account) AS stale, ${DOUBTED()} AS maybe`;
+const curFacts = (r) => ({ phase: r.phase, stale: r.stale != null, ...(r.stale === 'elsewhere' || r.stale === 'other-server' ? { staleWhy: r.stale } : r.stale == null && r.maybe === 1 ? { maybe: true } : {}) });
+/** 그 사정만(값은 열지 않는다 · 동기). 줄이 없으면 빈 객체. */
+export function currentFacts(db, key, account) {
+  const r = db.get(`SELECT phase, ${STALE_COL} FROM ledger WHERE key = ? AND account = ?`, key, account);
+  return r ? curFacts(r) : {};
+}
 const pubRow = (r) => ({
   key: r.key, account: r.account, name: r.name || '', ip: r.ip || '', corp: r.corp || '', kind: r.kind || '',
-  phase: r.phase, campaign: r.campaign || '', hasCurrent: !!r.cur, hasPrevious: !!r.prev, hasPlan: !!r.plan, planOp: r.plan_op || '',
-  changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, updatedAt: r.updated_at ?? null, stale: !!r.stale,
+  campaign: r.campaign || '', hasCurrent: !!r.cur, hasPrevious: !!r.prev, hasPlan: !!r.plan, planOp: r.plan_op || '',
+  changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, updatedAt: r.updated_at ?? null, ...curFacts(r),
 });
 
-/** 목록 — **값 없음**(있다 · 없다만). */
-export async function listLedger({ limit = 20000 } = {}) {
-  const db = await pwDb();
-  return db.all('SELECT key, account, name, ip, corp, kind, cur IS NOT NULL AS cur, prev IS NOT NULL AS prev, plan IS NOT NULL AS plan, plan_op, phase, campaign, changed_at, verified_at, updated_at, EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ledger.key AND st.account = ledger.account) AS stale FROM ledger ORDER BY corp, name LIMIT ?', Math.floor(limit))
-    .map(pubRow);
+/** 목록 한 번에 싣는 줄 수 — 서버 1만 대 × 계정 2 + iDRAC 2,000 + ESXi 400 = 22,400줄이 넉넉히 들어간다(6만 줄 = 약 24MB · gzip 으로 나간다). */
+export const LEDGER_LIST_MAX = 60_000;
+/**
+ * 목록 — **값 없음**(있다 · 없다만). 법인 · 이름 차례. 법인마다 나눠 읽는다(2만 줄을 한 문장으로 읽으면 다른 요청이 0.1초 기다린다 — 실측).
+ * v3.123(F-22 · B8 — 재현): 예전에는 20,000줄에서 말없이 잘라, 뒤쪽 법인의 서버가 화면에 아예 없었다(값을 열 길도 없다). 다 싣지 못하면 그 사실(`truncated`)과 원장에 있는 줄 수(`total`)를 함께 준다.
+ * @returns {Promise<{rows:object[], total:number, truncated:boolean}>}
+ */
+export async function listLedger({ limit = LEDGER_LIST_MAX } = {}) {
+  const db = await pwDb(); const pause = createYielder(); const max = Math.floor(limit); const rows = [];
+  const corps = db.all('SELECT corp, COUNT(*) AS n FROM ledger GROUP BY corp ORDER BY corp'); const total = corps.reduce((m, c) => m + c.n, 0);
+  for (const c of corps) {
+    if (rows.length >= max) break;
+    for (const r of db.all(`SELECT key, account, name, ip, corp, kind, cur IS NOT NULL AS cur, prev IS NOT NULL AS prev, plan IS NOT NULL AS plan, plan_op, phase, campaign, changed_at, verified_at, updated_at, ${STALE_COL} FROM ledger WHERE corp IS ? ORDER BY name LIMIT ?`, c.corp, max - rows.length)) rows.push(pubRow(r));
+    await pause();
+  }
+  const truncated = rows.length >= max && total > rows.length;
+  return { rows, total: truncated ? total : rows.length, truncated };   // 읽는 사이 늘거나 준 줄은 읽은 만큼이 전부다(잘린 것이 아니다)
 }
 
 /** 한 대의 이력(값 없음). */
@@ -437,17 +658,28 @@ export async function ledgerHistory(key, account, { limit = 100 } = {}) {
 }
 
 /**
- * 값 열람 — 한 대 · 한 칸. 라우트가 본인 OTP 를 확인한 뒤에만 부른다. 열람 사실은 이력에 남는다(값 없이).
+ * 값 열람 — 한 대 · 한 칸. 라우트가 본인 OTP 를 확인한 뒤에만 부른다. 열람 사실은 이력에 남는다(값 없이). 현재 값이면 그 사정(`curFacts`)도 함께 준다.
  * @param {'cur'|'prev'|'plan'} which
  */
 export async function revealValue(key, account, which, { by = '' } = {}) {
   if (!['cur', 'prev', 'plan'].includes(which)) return { ok: false, reason: 'bad-field' };
   const db = await pwDb();
-  const row = db.get('SELECT cur, prev, plan FROM ledger WHERE key = ? AND account = ?', key, account);
+  const row = db.get(`SELECT cur, prev, plan, phase, ${STALE_COL} FROM ledger WHERE key = ? AND account = ?`, key, account);
   if (!row) return { ok: false, reason: 'not-found' };
   const o = openStrict(row[which]);
   db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, null, `viewed-${which}${o.ok ? '' : '-failed'}`, t(by, 64));
-  return o.ok ? { ok: true, value: o.value } : { ok: false, reason: o.reason };
+  return o.ok ? { ok: true, value: o.value, ...(which === 'cur' ? curFacts(row) : {}) } : { ok: false, reason: o.reason };
+}
+
+/**
+ * 이 서버 · 계정의 값을 만든 회차들(동기 · 값은 열지 않는다) — 지금 값을 만든 회차(마지막 검증), 예정 값을 만든 회차, 그 밖은 새것부터. `plan` 이면 예정 값의 회차가 맨 앞이다.
+ *   씨앗 재계산이 이 차례로 견준다(3차 반증 ZE-1 재현: 예정 값을 만든 회차 하나하고만 견줘, 지금 서버의 값을 만든 맞는 씨앗을 ‘다르다’ 고 거절했다).
+ */
+export function madeBy(db, key, account, { plan = false } = {}) {
+  const cur = db.get("SELECT op_id FROM ledger_hist WHERE key = ? AND account = ? AND event = 'verified' AND op_id IS NOT NULL ORDER BY id DESC LIMIT 1", key, account)?.op_id;
+  const next = db.get('SELECT plan_op FROM ledger WHERE key = ? AND account = ? AND plan IS NOT NULL', key, account)?.plan_op;
+  const rest = db.all("SELECT op_id FROM ledger_hist WHERE key = ? AND account = ? AND event IN ('planned','verified') AND op_id IS NOT NULL ORDER BY id DESC LIMIT 200", key, account).map((r) => r.op_id);
+  return [...new Set([...(plan ? [next, cur] : [cur, next]), ...rest])].filter(Boolean);
 }
 
 /**
@@ -455,49 +687,107 @@ export async function revealValue(key, account, which, { by = '' } = {}) {
  * 사람이 '미변경' 으로 정리(manual-unchanged) · 되돌림(reverted) · 미변경 확정(unchanged) · 회차를 닫으며 거둠(closed).
  */
 export const DROPPED_EVENTS = Object.freeze(['manual-unchanged', 'reverted', 'unchanged', 'closed']);
-const DROPPED_SQL = DROPPED_EVENTS.map((e) => `'${e}'`).join(',');
+/**
+ * 원장의 현재 값 자리에 **있지 않은, 서버에 있었던 값**의 이력 이름(v3.123) — 버린 예정 값과 같은 목록에서 한 건씩 연다(재현 s1b: 이력에 값이 있어도 화면에서 열 길이 없었다).
+ *   'known'        점검 때 통한 값 — 원장의 현재 값과 달라 보내기 직전에 이력에만 남겼다 · 'cur-replaced'  다른 값으로 들어가져 현재 값 자리에서 밀려난 값.
+ */
+export const SIDE_EVENTS = Object.freeze(['known', 'cur-replaced']);
+/** 버린 값이 **서버로 나간 적이 있는지** 가리는 근거의 이력 이름 — 보존 정리(prune.js)는 버린 값이 남아 있는 동안 같은 회차 · 서버 · 계정의 이 행들을 지우지 않는다. */
+export const SENT_TRACE_EVENTS = Object.freeze(['planned', 'sent', 'not-sent', 'check', 'verify-pending']);
+/** 버린 값 판정에 읽는 이력 이름 전부(질의 조각 — 고정 글자뿐이다). `offsite.exportLedger` 도 같은 조각을 쓴다. */
+export const DROP_TRACE_SQL = [...DROPPED_EVENTS, ...SIDE_EVENTS, ...SENT_TRACE_EVENTS, 'verified'].map((e) => `'${e}'`).join(',');
+/** 목록 · 열람 · 사본이 **값을 여는** 이력 이름(질의 조각). */
+export const OPENABLE_SQL = [...DROPPED_EVENTS, ...SIDE_EVENTS].map((e) => `'${e}'`).join(',');
 
-/** 한 대 · 한 계정의 버린 예정 값 목록(**값 없음** — 언제 · 어느 회차가 · 왜 버렸는지만). 최신이 앞. */
-export async function listDropped(key, account, { limit = 20 } = {}) {
+/**
+ * 한 서버 · 한 계정의 이력에서 버린 예정 값마다 `sent`(서버로 나간 적이 있는가) · `laterVerified`(그 뒤 검증된 새 값이 있는가)를 가린다(순수 — v3.123).
+ *  왜: '미변경' 으로 정리한 값이 실제로는 서버에 들어가 있을 수 있다. 예전 열람은 **가장 최근에 버린 값** 하나만 열어서, 그 뒤 보내지도 않고 버린 값(다음 회차를 만들었다가 취소 등)이
+ *    생기면 서버에 걸린 값을 화면에서 볼 길이 없었다(재현 — hunt7 p18).
+ *  · 구간은 회차마다 '예정(planned)' 부터 버릴 때까지다 — 같은 회차에서 값을 다시 만들면 새 구간이다(앞 값의 보냄이 뒤 값의 근거가 되지 않는다).
+ *  · 'not-sent' 는 앞의 '보냄' 하나를 거둔다(엣지가 시작하지 않음 · 서버가 거절함 — 나가지 않은 것이 확실할 때만 적힌다). 'check' · 'verify-pending' 까지 간 값은 나간 값이다.
+ *  · 'not-changed'(검증이 '바뀌지 않음' 을 확인함)는 거두지 않는다 — 서버로 나간 적은 있다.
+ *  · 되돌림(reverted)은 러너가 보냄 표시를 먼저 거두고 버린다 — 그래도 서버에 들어갔던 값이다(새 값이 거부된 것을 보고 되돌렸다).
+ *  · 근거가 이력에 없으면 `null`(모름) — '나간 적 없음' 이라고 하지 않는다.
+ *  · 서버에 있었던 값(`SIDE_EVENTS`)은 늘 `sent: true` 다. 예정 값의 구간에는 영향을 주지 않는다.
+ * @param {Array<{id:number, ts:number, op_id:string|null, event:string, has_value?:number|boolean, value?:any}>} rows 이력 행 — **번호 순**(적힌 순서 · 시각은 뒤로 갈 수 있다)
+ * @returns {Array<{id:number, ts:number, opId:string, event:string, sent:boolean|null, laterVerified:boolean}>} 번호 순
+ */
+export function classifyDropped(rows) {
+  const out = []; const seg = new Map(); let lastVerified = 0;   // seg: 회차 → 지금 구간의 근거
+  for (const h of rows) {
+    const op = h.op_id || '';
+    const s = seg.get(op) || { planned: false, open: 0, firm: false };
+    if (h.event === 'planned') seg.set(op, { planned: true, open: 0, firm: false });
+    else if (h.event === 'sent') seg.set(op, { ...s, open: s.open + 1 });
+    else if (h.event === 'not-sent') seg.set(op, { ...s, open: Math.max(0, s.open - 1) });
+    else if (h.event === 'check' || h.event === 'verify-pending') seg.set(op, { ...s, firm: true });
+    else if (h.event === 'verified') { lastVerified = h.id; seg.delete(op); }
+    else if (DROPPED_EVENTS.includes(h.event)) {
+      if (h.has_value || h.value) out.push({ id: h.id, ts: h.ts, opId: op, event: h.event, sent: h.event === 'reverted' || s.firm || s.open > 0 ? true : s.planned ? false : null, laterVerified: false });
+      seg.delete(op);
+    } else if (SIDE_EVENTS.includes(h.event) && (h.has_value || h.value)) out.push({ id: h.id, ts: h.ts, opId: op, event: h.event, sent: true, laterVerified: false });
+  }
+  for (const d of out) d.laterVerified = d.id < lastVerified;
+  return out;
+}
+const droppedOf = (db, key, account) => classifyDropped(db.all(`SELECT id, ts, op_id, event, value IS NOT NULL AS has_value FROM ledger_hist WHERE key = ? AND account = ? AND event IN (${DROP_TRACE_SQL}) ORDER BY id`, key, account));
+/**
+ * 번호를 고르지 않았을 때 여는 값 — 서버에 걸려 있을 법한 순서로, 같은 등급이면 가장 최근:
+ *   ② 나갔을 수 있고(sent ≠ false) 그 뒤 검증된 새 값이 없으며 되돌린 것이 아닌 것 → ① 나갔을 수 있는 그 밖의 것 → ⓪ 보낸 적 없는 것.
+ *   되돌린 값이 ② 가 아닌 까닭: 되돌림은 그 값의 로그인이 **거부된 것을 본 뒤**에만 일어난다 — 결과를 모르고 정리한 더 오래된 값이 서버에 걸려 있을 가능성이 크다.
+ *   밀려난 현재 값 · 점검 때 통한 값(`SIDE_EVENTS`)도 ② 가 아니다: 그 뒤에 다른 값으로 들어갔거나 새 값을 보냈다.
+ */
+const dropRank = (d) => (d.sent === false ? 0 : d.laterVerified || d.event === 'reverted' || SIDE_EVENTS.includes(d.event) ? 1 : 2);
+const pickDropped = (list) => list.reduce((best, d) => (!best || dropRank(d) >= dropRank(best) ? d : best), null);
+
+/** 목록 한 번에 싣는 버린 값의 수(예전 20 — 넘으면 말없이 잘렸다). 넘으면 라우트가 전체 수를 함께 준다. */
+export const DROPPED_LIST_MAX = 200;
+/**
+ * 한 대 · 한 계정의 버린 예정 값 목록(**값 없음** — 언제 · 어느 회차가 · 왜 버렸는지, 서버로 나간 적이 있는지). 최신이 앞.
+ * @returns {Promise<Array<{id:number, ts:number, opId:string, event:string, sent:boolean|null, laterVerified:boolean}>>} sent null = 근거가 이력에 없어 모름
+ */
+export async function listDropped(key, account, { limit = DROPPED_LIST_MAX } = {}) {
   const db = await pwDb();
-  return db.all(`SELECT id, ts, op_id, event FROM ledger_hist WHERE key = ? AND account = ? AND value IS NOT NULL AND event IN (${DROPPED_SQL}) ORDER BY ts DESC, id DESC LIMIT ?`, key, account, Math.floor(limit))
-    .map((r) => ({ id: r.id, ts: r.ts, opId: r.op_id || '', event: r.event }));
+  return droppedOf(db, key, account).reverse().slice(0, Math.max(0, Math.floor(limit)));
 }
 
 /**
  * 버린 예정 값 열람 — 한 대 · 한 계정 · **한 건**. 사람이 '미변경' 으로 정리했는데 실제로는 그 값이 서버에 들어가 있었던 경우를 위한 길이다.
  * `revealValue` 와 같은 규칙으로만 쓴다: 라우트가 본인 OTP 를 확인한 뒤에만 부르고 · no-store · 감사를 남긴다. 열람 사실은 이력에 남는다(값 없이 — `viewed-dropped`).
  * 여러 건을 한 번에 여는 함수를 만들지 말 것('전체 보기' 금지 — 모듈 CLAUDE.md).
- * @param {{by?:string, histId?:number|null}} [o] histId 를 주면 그 이력 한 건(그 서버 · 계정의 버린 값일 때만), 없으면 가장 최근에 버린 값
- * @returns {Promise<{ok:true, value:string, event:string, ts:number, opId:string, histId:number}|{ok:false, reason:'not-found'|'empty'|string}>}
+ * 다른 버린 값이 남아 있으면 수로 알린다(`others` · 그중 서버로 나갔을 수 있는 것 `othersSent`) — 사람이 `listDropped` 의 번호로 하나씩 고른다.
+ * @param {{by?:string, histId?:number|null}} [o] histId 를 주면 그 이력 한 건(그 서버 · 계정의 버린 값일 때만), 없으면 서버에 걸려 있을 법한 것(`pickDropped`)
+ * @returns {Promise<{ok:true, value:string, event:string, ts:number, opId:string, histId:number, sent:boolean|null, laterVerified:boolean, others:number, othersSent:number}|{ok:false, reason:'not-found'|'empty'|string}>}
  */
 export async function revealDropped(key, account, { by = '', histId = null } = {}) {
   const db = await pwDb();
   if (!db.get('SELECT 1 AS x FROM ledger WHERE key = ? AND account = ?', key, account)) return { ok: false, reason: 'not-found' };
   const id = histId == null ? null : Number(histId);
   if (id != null && !Number.isSafeInteger(id)) return { ok: false, reason: 'empty' };
-  const row = id != null
-    ? db.get(`SELECT id, ts, op_id, event, value FROM ledger_hist WHERE id = ? AND key = ? AND account = ? AND value IS NOT NULL AND event IN (${DROPPED_SQL})`, id, key, account)
-    : db.get(`SELECT id, ts, op_id, event, value FROM ledger_hist WHERE key = ? AND account = ? AND value IS NOT NULL AND event IN (${DROPPED_SQL}) ORDER BY ts DESC, id DESC LIMIT 1`, key, account);
+  const list = droppedOf(db, key, account);
+  const row = id != null ? list.find((d) => d.id === id) : pickDropped(list);
   if (!row) return { ok: false, reason: 'empty' };
-  const o = openStrict(row.value);
+  const o = openStrict(db.get('SELECT value FROM ledger_hist WHERE id = ?', row.id)?.value);
   db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, null, `viewed-dropped${o.ok ? '' : '-failed'}`, t(by, 64));
-  return o.ok ? { ok: true, value: o.value, event: row.event, ts: row.ts, opId: row.op_id || '', histId: row.id } : { ok: false, reason: o.reason };
+  if (!o.ok) return { ok: false, reason: o.reason };
+  const others = list.filter((d) => d !== row);
+  return { ok: true, value: o.value, event: row.event, ts: row.ts, opId: row.opId, histId: row.id, sent: row.sent, laterVerified: row.laterVerified, others: others.length, othersSent: others.filter((d) => d.sent !== false).length };
 }
 
 /* ── 시도 기록(예산 — 설계 §4-1 H4) ────────────────────────────────────── */
 
 /**
- * 로그인 시도 결과를 남긴다. result: 'ok' | 'reject'.
+ * 로그인 시도 결과를 남긴다. result: 'ok' | 'reject' — 그 밖(답을 가리지 못함 · 답이 오지 않음)은 여기 적지 않는다(거부로 굳으면 맞는 값이 막힌다 · 보류 `holds.js` 가 센다).
  * v3.116(점검 B4): **원장의 현재 값이 거부된 시도**면 그 계정에 '거부 표지'(ledger_stale — 재검증 거부와 같은 표)를 남긴다. 예전에는 거부가 시도 기록에만 남아,
  *   사람이 '미변경' 으로 정리한 뒤에도 그 값이 phase='verified' · 표지 없음으로 '끝난 서버' 질의(같은 작전 건너뛰기 · 공통 값 갱신)에 걸렸다.
- *   `su:root` 로 넣은 값은 root 의 값이다. 거부 수는 서버당 시도 상한 안이라 조회도 그만큼뿐이다. 이미 표지가 있으면 시각만 이번 거부로 고친다(메모의 ‘마지막 거부’).
+ *   지우는 길은 `markStale` 에 적은 셋이다. `su:root` 로 넣은 값은 root 의 값이다. 거부 수는 서버당 시도 상한 안이라 조회도 그만큼뿐이다. 이미 표지가 있으면 시각만 이번 거부로 고친다(메모의 ‘마지막 거부’).
  *   `clear` = 원장의 현재 값으로 **통한** 시도는 표지를 지운다(재검증 — 경유 로그인으로만 쓴 계정은 결과의 계정 목록에 없어, 로그인이 통했는데도 ‘거부됨’ 이 남았다 · 재현). 사전 점검은 지우지 않는다 — 도는 회차의 ‘끝난 서버’ 판정이 중간에 바뀐다.
  */
-export async function recordAttempts(opId, rows, { clear = false } = {}) {
-  if (!rows?.length) return 0;
+export async function recordAttempts(opId, given, { clear = false } = {}) {
+  const rows = (Array.isArray(given) ? given : []).filter((r) => r?.result === 'ok' || r?.result === 'reject');
+  if (!rows.length) return 0;
   const db = await pwDb();
-  db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result === 'ok' ? 'ok' : 'reject', opId); });
+  db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result, opId); });
   const seen = new Set();
   db.tx(() => { for (const r of rows) if (r.result === 'ok' && typeof r.account === 'string') db.run('DELETE FROM reverify_sent WHERE key = ? AND account = ? AND fp = ?', r.key, t(r.account.replace(/^su:/, ''), 64), t(r.fp, 40)); });   // 통한 값이다 — 재검증이 확인하지 못한 채 남긴 줄을 푼다
   for (const r of rows) {
@@ -512,7 +802,7 @@ export async function recordAttempts(opId, rows, { clear = false } = {}) {
       if (!row?.cur) continue;
       const o = openStrict(row.cur);
       if (!o.ok || (await fingerprint(o.value)) !== r.fp) continue;
-      if (ok) { db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', r.key, account); continue; }
+      if (ok) { unstale(db, r.key, account); continue; }
       db.tx(() => {
         if (db.run('UPDATE ledger_stale SET ts = ? WHERE key = ? AND account = ?', now(), r.key, account).changes) return;
         db.run('INSERT OR REPLACE INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?)', r.key, account, now(), opId || null);
@@ -528,23 +818,46 @@ export async function recordAttempts(opId, rows, { clear = false } = {}) {
  * 한 서버의 시도 기록 요약 — 창 안의 거부 수(계정별 · 서버 합)와 지금까지 거부된 (계정, 지문) 집합.
  * `lastOk` = 계정별로 **가장 최근에 맞은** 값의 지문(이 서버에서 그 계정으로 실제로 통한 값의 근거 — 검증의 경유 값을 고를 때 쓴다 · `runner.verifyInput`).
  * `rejectedRecent` = `rejected` 가운데 **마지막 거부가 시도 창 안**인 것(v3.118 3차 T3 — 사람이 누른 검증의 경유 값은 창이 지나면 한 번 다시 넣을 수 있다 · `runner.verifyInput`).
- * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, rejectedRecent:Set<string>, lastOk:Map<string,string>}>}
+ * 계정 이름은 **대조 열쇠**(`classify.accountKey`)로 담는다 — `family` 가 windows 면 소문자다(이름의 대소문자만 바꿔 같은 값을 다시 넣지 못하게 · v3.123). 묻는 쪽도 같은 열쇠로 묻는다.
+ * v3.123(재현 `pwrotateHunt3123f`):
+ *  · `holdsByAccount` · `holdsTotal` · `verifyHolds` = 창 안에 **답을 받지 못한 시도**(holds.js) — 거부일 수 있으므로 상한에 넣어 센다.
+ *  · `unclearAt` = 답은 왔는데 맞는지 **가리지 못한** (계정, 지문) → 마지막 시각(창이 지나도 남는다). 막지 않는다 — 다음에 다른 후보를 먼저 넣는 차례의 근거다(`ops.pickTries`). `unclearRuns` = 마지막으로 맞은 뒤의 그 횟수(맞으면 그 계정의 보류를 지운다). `unclearHolds` = 창 안의 보류 가운데 그런 것의 수(계정마다 · 다른 기록의 것까지).
+ *  · `okBefore` = 이 서버에서 맞았던 적이 있는 (계정, 지문) — 뒤에 거부됐어도 창이 지나면 한 번 다시 넣을 수 있다(계정이 잠깐 잠겨 거부된 맞는 값이 90일 동안 막히지 않게).
+ *  · `rejectRuns` = `rejected` 의 (계정, 지문)마다 **마지막으로 맞은 뒤** 거부된 횟수(맞았던 값의 차례를 정한다 — `ops.pickTries`) · `rejectedAt` = 마지막으로 거부된 시각(새 값은 보낸 뒤의 거부만 친다 — `runner.verifyInput`).
+ *  · `sudoHolds` = 보류 가운데 **로그인에 쓴 값이 sudo 에서** 쌓은 것 — (계정, 지문)마다. 계정의 수에는 들지만 서버 합(`holdsTotal`)에는 넣지 않는다: 승격 하나가 거부되면 셋이라 서버당 상한을 혼자 채운다. 그 값의 로그인이 **그 뒤에도** 끝까지 가지 못했으면(답 없음 · 두 단계 인증) 여기서 뺀다 — '로그인되면 0 으로 돌아간다' 가 참이 아니다. `sudoAt` = 계정마다 그것이 마지막으로 쌓인 때(창이 지나도 남는다 — 다시 물을 차례의 근거).
+ *  · `twinKeys` = 같은 서버의 다른 기록(다른 통로 · 등록부의 다른 줄)의 열쇠들. 서버는 하나라 그쪽에서 난 거부 · 답 없는 시도도 **횟수로만** 더한다 — 그쪽의 값도 지문도 읽지 않는다('거부됨' · '맞았던 값' 집합에 섞지 않는다).
+ * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, rejectedRecent:Set<string>, rejectedAt:Map<string,number>, rejectRuns:Map<string,number>, lastOk:Map<string,string>, okBefore:Set<string>, holdsByAccount:Map<string,number>, holdsTotal:number, verifyHolds:Map<string,number>, sudoHolds:Map<string,number>, sudoAt:Map<string,number>, unclearAt:Map<string,number>, unclearRuns:Map<string,number>, unclearHolds:Map<string,number>}>}
  */
-export async function attemptState(key, { windowMs = 3_600_000, at = now() } = {}) {
+export async function attemptState(key, { windowMs = 3_600_000, at = now(), family = '', twinKeys = [] } = {}) {
   const db = await pwDb();
-  const rows = db.all('SELECT ts, account, fp, result FROM attempts WHERE key = ? ORDER BY ts', key);
-  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const rejectedRecent = new Set(); const lastOk = new Map(); const lastReject = new Map();
+  const from = at - windowMs; const k = (a) => accountKey(family, a);
+  const rows = db.all('SELECT ts, account, fp, result FROM attempts WHERE key = ? ORDER BY ts', key).map((r) => ({ ...r, account: k(r.account) }));
+  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const rejectedRecent = new Set(); const lastOk = new Map(); const okBefore = new Set(); const rejectedAt = new Map(); const rejectRuns = new Map();
+  const plus = (m, a) => m.set(a, (m.get(a) || 0) + 1);
   for (const r of rows) {
-    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); rejectedRecent.delete(`${r.account}\n${r.fp}`); if (r.fp) lastOk.set(r.account, r.fp); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
-    rejected.add(`${r.account}\n${r.fp}`); lastReject.set(`${r.account}\n${r.fp}`, r.ts);
-    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; rejectedRecent.add(`${r.account}\n${r.fp}`); }
+    const id = `${r.account}\n${r.fp}`;
+    if (r.result !== 'reject') { rejected.delete(id); rejectedRecent.delete(id); rejectedAt.delete(id); rejectRuns.delete(id); if (r.fp) { lastOk.set(r.account, r.fp); okBefore.add(id); } continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
+    rejected.add(id); rejectedAt.set(id, r.ts); plus(rejectRuns, id);
+    if (r.ts >= from) { plus(rejectsByAccount, r.account); rejectsTotal += 1; rejectedRecent.add(id); }
+  }
+  const holdsByAccount = new Map(); const verifyHolds = new Map(); const sudoHolds = new Map(); const sudoAt = new Map(); const unclearAt = new Map(); const unclearRuns = new Map(); const unclearHolds = new Map(); let holdsTotal = 0;
+  for (const h of db.all('SELECT ts, account, fp, kind FROM attempt_holds WHERE key = ? ORDER BY ts, id', key)) {
+    const id = `${k(h.account)}\n${h.fp}`;
+    if (h.kind === 'unclear') { unclearAt.set(id, h.ts); plus(unclearRuns, id); } else if (h.kind === 'sudo') sudoAt.set(k(h.account), h.ts);
+    if (h.ts < from) continue;
+    plus(holdsByAccount, k(h.account)); if (h.kind === 'unclear') plus(unclearHolds, k(h.account)); if (h.kind === 'sudo') plus(sudoHolds, id); else { holdsTotal += 1; sudoHolds.delete(id); } if (h.kind === 'verify') plus(verifyHolds, k(h.account));
+  }
+  for (const other of new Set(twinKeys)) {
+    if (!other || other === key) continue;
+    for (const r of db.all("SELECT account FROM attempts WHERE key = ? AND ts >= ? AND result = 'reject'", other, from)) { plus(rejectsByAccount, k(r.account)); rejectsTotal += 1; }
+    for (const h of db.all('SELECT account, kind FROM attempt_holds WHERE key = ? AND ts >= ?', other, from)) { plus(holdsByAccount, k(h.account)); if (h.kind === 'unclear') plus(unclearHolds, k(h.account)); if (h.kind !== 'sudo') holdsTotal += 1; }
   }
   // 지금 값이 확정되기 **전에** 거부된 것은 지금 값의 거부가 아니다 — 앞 회차의 사전 점검에서 후보로 넣어 거부된 값으로 나중에 바꾼 서버가, 검증까지 끝났는데도 주기 재검증에서 빠졌다(재현).
   //   거부가 있는 서버만 연다(대부분은 여기서 끝난다). su 로 거부된 것도 같은 비밀번호다.
   if (rejected.size) for (const l of db.all('SELECT account, cur, verified_at FROM ledger WHERE key = ? AND cur IS NOT NULL AND verified_at IS NOT NULL', key)) {
-    const old = [...rejected].filter((id) => (id.startsWith(`${l.account}\n`) || id.startsWith(`su:${l.account}\n`)) && lastReject.get(id) <= l.verified_at); if (!old.length) continue;
+    const old = [...rejected].filter((id) => (id.startsWith(`${k(l.account)}\n`) || id.startsWith(`${k(`su:${l.account}`)}\n`)) && rejectedAt.get(id) <= l.verified_at); if (!old.length) continue;
     const o = openStrict(l.cur); if (!o.ok) continue; let fp; try { fp = await fingerprint(o.value); } catch { continue; }
-    for (const id of old) if (id.endsWith(`\n${fp}`)) { rejected.delete(id); rejectedRecent.delete(id); }
+    for (const id of old) if (id.endsWith(`\n${fp}`)) { rejected.delete(id); rejectedRecent.delete(id); rejectedAt.delete(id); rejectRuns.delete(id); }
   }
-  return { rejectsByAccount, rejectsTotal, rejected, rejectedRecent, lastOk };
+  return { rejectsByAccount, rejectsTotal, rejected, rejectedRecent, rejectedAt, rejectRuns, lastOk, okBefore, holdsByAccount, holdsTotal, verifyHolds, sudoHolds, sudoAt, unclearAt, unclearRuns, unclearHolds };
 }

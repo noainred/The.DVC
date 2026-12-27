@@ -36,7 +36,7 @@ const mkServer = (o = {}) => ({ root: OLD_ROOT, admin: OLD, _sudo: true, ...o })
 const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${id}-bm`, hostName: `${id}-bm`, ip, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', ...o });
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const db = await pwDb();
 const row = (opId, key) => db.get('SELECT state, reason, detail, accounts, pre_state, pre_reason, ref, combo, sent_at FROM op_targets WHERE op_id = ? AND key = ?', opId, key);
@@ -94,10 +94,10 @@ test('T7 — 재검증의 거부는 지문과 함께 시도 기록에 남는다(
   const v = await R.startVerify(op.id, { re: true }); await v.done;
   assert.equal(row(op.id, a.key).state, 'check'); assert.equal(row(op.id, a.key).reason, 'verify-reject');
   const added = db.all('SELECT account, fp, result, op_id FROM attempts WHERE key = ? ORDER BY ts, id', a.key).slice(n0);
-  assert.deepEqual(added.map((x) => `${x.account}:${x.result}`), ['root:reject'], '수정 전: 0행 — 재검증의 거부가 잠금 산수 밖이었다');
+  assert.deepEqual(added.map((x) => `${x.account}:${x.result}`), ['su:root:reject'], '수정 전: 0행 — 재검증의 거부가 잠금 산수 밖이었다(로그인 계정을 거쳐 su 로 넣은 root 값이다)');
   assert.equal(added[0].fp, rootFp); assert.equal(added[0].op_id, op.id);
   const st = await Lg.attemptState(a.key, { windowMs: 3_600_000 });
-  assert.equal(st.rejectsByAccount.get('root'), 1); assert.equal(st.rejected.has(`root\n${rootFp}`), true);
+  assert.equal(st.rejectsByAccount.get('su:root'), 1); assert.equal(st.rejected.has(`su:root\n${rootFp}`), true);
   assert.equal(attAll(b.key).length, nb0, '통과한 서버의 재검증은 시도 기록을 늘리지 않는다');
   assert.equal(row(op.id, b.key).state, 'changed'); assert.match(row(op.id, b.key).detail, /재검증 통과/);
   assert.deepEqual(staleOf(a.key), ['root']);
@@ -128,7 +128,7 @@ test('T3(a) — 로그인 계정의 원장 현재 값이 이 서버에서 거부
   assert.deepEqual(staleOf(b.key).includes('admin'), true, '사전 점검이 원장 값의 거부를 표지로 남겼다');
   X._setChannelsForTest(brokenOnce);
   await startW(op.id);
-  assert.equal(row(op.id, b.key).state, 'verify-pending'); assert.deepEqual(phases(b.key), { admin: 'planned', root: 'check' });
+  assert.equal(row(op.id, b.key).state, 'sent'); assert.deepEqual(phases(b.key), { admin: 'planned', root: 'sent' });
   // 시도 기록은 정리(prune)로 지워질 수 있다 — 거부 행이 없어도 낡음 표지만으로 그 원장 값을 뒤로 미룬다
   if (pruned) db.run("DELETE FROM attempts WHERE key = ? AND result = 'reject'", b.key);
   X._setChannelsForTest(fakeCh4); sv._auth = [];
@@ -146,7 +146,7 @@ test('T3(b)(c) — 경유 값이 거부된 서버: 인증 없이 기다리는 �
   const op = await mk('r3-t3b', [b]); await ready(op);
   X._setChannelsForTest(brokenOnce);
   await startW(op.id);
-  assert.equal(row(op.id, b.key).state, 'verify-pending');
+  assert.equal(row(op.id, b.key).state, 'sent');
   X._setChannelsForTest(fakeCh4);
   sv.admin = 'Someone#Else-0001';   // 경유(로그인) 계정의 값이 그 사이 달라졌다
   const verify = async (o = {}) => { sv._auth = []; const v = await R.startVerify(op.id, o); await v.done; return authOf(sv, b.key); };
@@ -154,7 +154,7 @@ test('T3(b)(c) — 경유 값이 거부된 서버: 인증 없이 기다리는 �
   // 창 안: 인증을 보내지 않는다 + 사유 · 메모
   for (let i = 0; i < 2; i += 1) assert.deepEqual(await verify(), [], '같은 거부를 되풀이하지 않는다');
   let t = row(op.id, b.key);
-  assert.deepEqual([t.state, t.reason], ['verify-pending', 'via-rejected']);
+  assert.deepEqual([t.state, t.reason], ['sent', 'via-rejected']);
   assert.equal(R.VIA_REJECTED_REASON, 'via-rejected'); assert.equal(Object.hasOwn(R, 'VIA_REJECTED_MEMO'), false);
   // 4차 L3: 문구는 사유의 라벨 하나다 — 대상 메모에 같은 글을 또 싣지 않는다(화면에 두 번 보였다) · 덮기 전 사유는 따로 두었다가 풀리면 되돌린다
   assert.equal(String(t.detail || '').includes(C.REASONS['via-rejected']), false, '메모에는 같은 문구가 없다');
@@ -167,7 +167,7 @@ test('T3(b)(c) — 경유 값이 거부된 서버: 인증 없이 기다리는 �
   assert.deepEqual(await verify(), []);
   // 시도 창이 지났다(거부 기록의 시각을 창 밖으로) — 사람이 누른 검증은 한 번 다시 넣는다
   const windowMs = St.loadSettings().tryWindowMin * 60_000;
-  db.run('UPDATE attempts SET ts = ts - ? WHERE key = ?', windowMs + 60_000, b.key);   // 그 서버의 시도 기록 전부를 같은 만큼(순서 유지)
+  for (const tb of ['attempts', 'attempt_holds']) db.run(`UPDATE ${tb} SET ts = ts - ? WHERE key = ?`, windowMs + 60_000, b.key);   // 그 서버의 시도 기록 · 답을 받지 못한 시도 전부를 같은 만큼(순서 유지)
   assert.deepEqual(await verify(), ['login|admin|ok', 'su|root|ok']);
   t = row(op.id, b.key);
   assert.deepEqual([t.state, t.reason], ['failed', 'partial-left']);
@@ -184,7 +184,7 @@ test('T3(c) — 창이 지난 뒤에도 값이 여전히 틀리면: 한 번 더 
   const verify = async (o = {}) => { sv._auth = []; const v = await R.startVerify(op.id, o); await v.done; return authOf(sv, b.key); };
   assert.deepEqual(await verify(), ['login|admin|reject']);
   const windowMs = St.loadSettings().tryWindowMin * 60_000;
-  db.run('UPDATE attempts SET ts = ts - ? WHERE key = ?', windowMs + 60_000, b.key);   // 그 서버의 시도 기록 전부를 같은 만큼(순서 유지)
+  for (const tb of ['attempts', 'attempt_holds']) db.run(`UPDATE ${tb} SET ts = ts - ? WHERE key = ?`, windowMs + 60_000, b.key);   // 그 서버의 시도 기록 · 답을 받지 못한 시도 전부를 같은 만큼(순서 유지)
   assert.deepEqual(await verify({ auto: true }), [], '자동 실행은 창이 지나도 다시 넣지 않는다');
   assert.equal(row(op.id, b.key).reason, 'via-rejected');
   assert.deepEqual(await verify(), ['login|admin|reject'], '사람이 누르면 한 번');

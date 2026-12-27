@@ -104,7 +104,7 @@ test('값을 보냈는지는 통로가 말한다 — 결과 이름이 같아도(
   assert.deepEqual(await unsentOf(createIdracChannel({ _fetch: async () => ({ status: 500, headers: new Map(), async json() { return {}; } }) }), dev), ['error', false]);
   // WinRM — 접속기의 표지(보냄 · 로그인 뒤 · 거부)
   const { createWinrmChannel } = await import('../src/pwrotate/chWinrm.js'); const win = (e) => unsentOf(createWinrmChannel({ _run: thr(e) }), { family: 'windows' });
-  assert.deepEqual([await win(er('', 'WinRM 에 접속하지 못했습니다(ECONNRESET)')), await win(er('', 'WinRM 에 접속하지 못했습니다(ECONNRESET)', { passwordSent: true })), await win(er('', 'x', { afterLogin: true })), await win(er('', 'x', { kind: 'auth-rejected' })), await win(er('', 'x', { kind: 'tls-peer' }))].map((r) => r[1]), [true, false, false, false, true]);
+  assert.deepEqual([await win(er('', 'WinRM 에 접속하지 못했습니다(ECONNRESET)', { kind: 'connect' })), await win(er('', 'WinRM 에 접속하지 못했습니다(ECONNRESET)', { passwordSent: true })), await win(er('', 'x', { afterLogin: true })), await win(er('', 'x', { kind: 'auth-rejected' })), await win(er('', 'x', { kind: 'tls-peer' }))].map((r) => r[1]), [true, false, false, false, true]);
   // WinRM 의 확인(로그인 계정이 아닌 계정) — 직접 로그인의 거부는 ‘모름’ 이지만 값은 나갔다. 열린 로그인 안에서 넣은 값도 답이 없어도 나간 것이다
   const V = { family: 'windows', verify: [{ account: 'svc', value: 'x#1', direct: false }] }; assert.deepEqual([await unsentOf(createWinrmChannel({ _run: thr(er('', 'x', { kind: 'auth-rejected' })) }), V), await unsentOf(createWinrmChannel({ _run: thr(er('ECONNREFUSED')) }), V)], [['error', false], ['unreachable', true]]);
   let calls = 0; const late = createWinrmChannel({ _run: async () => { calls += 1; if (calls === 1) return { stdout: '', stderr: '', code: 0 }; throw er('ECONNRESET'); } }); const vr = await verifyTarget(late, { key: 'k', host: '10.0.0.9', ...V, via: { account: 'adm', value: 'a#1' } }); assert.deepEqual([vr.unsent, calls], [[], 2]);
@@ -119,8 +119,9 @@ test('값을 보냈는지는 통로가 말한다 — 결과 이름이 같아도(
 
 test('도중에 끊겨도 앞 계정의 판정과 무엇을 보냈는지가 남는다 — 시한 · 예기치 못한 오류 · 원장에 적지 못함(그러면 접속하지 않는다)', async () => {
   const { runBatch } = await import('../src/pwrotate/exec.js'); const t = { key: 'k', channel: 'f', family: 'device', verify: [{ account: 'a', value: '1', direct: true }, { account: 'b', value: '2', direct: true }] }; const one = async (ch, o = {}) => { const [r] = await runBatch({ mode: 'verify', targets: [t] }, { _channels: { f: ch }, ...o }); return [r.state, r.accounts.map((a) => `${a.account} ${a.login}`), r.unsent]; };
-  const closed = []; const bad = { async open(x, a) { if (a === 'b') return { login: 'ok', session: { close() { throw new Error('닫기 실패'); } } }; return { login: 'ok' }; } };
-  assert.deepEqual(await one(bad, { onClose: (k, r) => closed.push([k, r.unsent]) }), ['verify-pending', ['a ok'], []], '앞 계정은 통했다'); assert.deepEqual(closed, [['k', []]]);
+  const closed = []; const bad = { async open(x, a) { return a === 'b' ? { get login() { throw new Error('이상한 답'); } } : { login: 'ok' }; } };
+  assert.deepEqual(await one(bad, { onClose: (k, r) => closed.push([k, r.unsent]) }), ['verify-pending', ['a ok', 'b error'], []], '앞 계정은 통했다'); assert.deepEqual(closed, [['k', []]]);
+  assert.deepEqual(await one({ async open() { return { login: 'ok', session: { close() { throw new Error('닫기 실패'); } } }; } }), ['changed', ['a ok', 'b ok'], []], '접속을 닫다가 난 오류는 이미 나온 판정을 바꾸지 않는다');
   let opened = 0; assert.deepEqual(await one({ async open() { opened += 1; return { login: 'ok' }; } }, { onOpen: () => { throw new Error('디스크 가득'); } }), ['verify-pending', [], ['a', 'b']]); assert.equal(opened, 0, '적지 못하면 보내지 않는다');
   assert.deepEqual(await one(null), ['verify-pending', [], ['a', 'b']], '통로 없음');
 });
@@ -163,10 +164,10 @@ test('비밀번호 로그인이 막힌 것은 그 계정만의 일이다 — roo
   const tries = [['root', 'r1'], ['root', 'r2'], ['admin', 'a1'], ['admin', 'a2']].map(([account, value]) => ({ account, fp: value, value }));
   const go = async (ans) => { opened.length = 0; return runTarget({ async open(t, a, v) { opened.push(v); const login = ans(a, v); return login === 'ok' ? { login, session: { probe: async () => ({ escalation: 'root', accounts: { root: 'local', admin: 'local' } }), close() {} } } : { login }; } }, { key: 'k', family: 'linux', tries, want: { root: true, login: false } }, 'precheck'); };
   for (const why of ['no-password', 'more-auth']) {
-    const r = await go((a, v) => (a === 'root' ? why : v === 'a2' ? 'ok' : 'reject')); assert.deepEqual([r.state, r.survey.account, opened, r.attempts.map((x) => `${x.account} ${x.fp} ${x.result}`)], ['pending', 'admin', ['r1', 'a1', 'a2'], ['admin a1 reject', 'admin a2 ok']], `${why} — 막힌 계정의 나머지 후보는 넣지 않고, 시도로도 적지 않는다`);
-    const all = await go(() => why); assert.deepEqual([all.state, all.reason, all.survey.login, opened, all.attempts], ['unreachable', why === 'no-password' ? 'no-password-login' : 'more-auth', why, ['r1', 'a1'], []]);
+    const r = await go((a, v) => (a === 'root' ? why : v === 'a2' ? 'ok' : 'reject')); assert.deepEqual([r.state, r.survey.account, opened, r.attempts.map((x) => `${x.account} ${x.fp} ${x.result}`)], ['pending', 'admin', ['r1', 'a1', 'a2'], [...(why === 'more-auth' ? ['root r1 lost'] : []), 'admin a1 reject', 'admin a2 ok']], `${why} — 막힌 계정의 나머지 후보는 넣지 않고, 거부로 적지 않는다(두 단계 인증은 값이 나갔고 서버가 실패로 셀 수 있어 ‘답 모름’ 한 번이다)`);
+    const all = await go(() => why); assert.deepEqual([all.state, all.reason, all.survey.login, opened, all.attempts.map((x) => `${x.account} ${x.fp} ${x.result}`)], ['unreachable', why === 'no-password' ? 'no-password-login' : 'more-auth', why, ['r1', 'a1'], why === 'more-auth' ? ['root r1 lost', 'admin a1 lost'] : []]);
     // 거부가 섞였으면 — 비밀번호를 받지 않는 계정뿐이면 ‘맞는 값이 없음’ 이고, 서버가 어느 값을 맞다고 했으면(2단계) 그 까닭이다. 순서와 상관없이
-    for (const shutOne of ['root', 'admin']) { const m = await go((a) => (a === shutOne ? why : 'reject')); assert.deepEqual([m.state, m.reason, m.survey.login], why === 'more-auth' ? ['unreachable', 'more-auth', 'more-auth'] : ['mismatch', 'auth-reject', 'reject'], `${why} ${shutOne}`); assert.ok(m.attempts.length && m.attempts.every((x) => x.result === 'reject'), '거부는 그대로 적는다'); }
+    for (const shutOne of ['root', 'admin']) { const m = await go((a) => (a === shutOne ? why : 'reject')); assert.deepEqual([m.state, m.reason, m.survey.login], why === 'more-auth' ? ['unreachable', 'more-auth', 'more-auth'] : ['mismatch', 'auth-reject', 'reject'], `${why} ${shutOne}`); const rejects = m.attempts.filter((x) => x.account !== shutOne); assert.ok(rejects.length && rejects.every((x) => x.result === 'reject'), '거부는 그대로 적는다'); assert.deepEqual(m.attempts.filter((x) => x.account === shutOne).map((x) => x.result), why === 'more-auth' ? ['lost'] : []); }
   }
   // 같은 계정에서 틀린 후보가 앞에 있던 경우(재현 — ‘후보 불일치’ 라고만 해 맞는 비밀번호를 넣은 사람이 까닭을 알 수 없었다) · 두 까닭이 섞이면 맞다고 한 쪽을 말한다 · 다른 계정으로 들어갔으면 그대로 간다
   { const m = await go((a, v) => (v === 'r2' ? 'more-auth' : 'reject')); assert.deepEqual([m.state, m.reason, opened], ['unreachable', 'more-auth', ['r1', 'r2', 'a1', 'a2']]); }
@@ -187,7 +188,7 @@ test('2단계 인증 서버 — 비밀번호가 맞다는 답(partial success)�
   try {
     let told = 0; const o = { onSecret: () => { told += 1; } }; const ask = async (pw) => { const r = await ch.open(t, 'root', pw, o); await r.session?.close(); return r.login; };
     assert.deepEqual([await ask('right'), await ask('wrong'), got.splice(0), told], ['more-auth', 'reject', ['right', 'wrong'], 2]);
-    assert.equal(await ch.validate(t, 'root', 'right'), 'more-auth'); twoFactor = false; assert.equal(await ask('right'), 'ok');
+    assert.equal((await ch.validate(t, 'root', 'right')).login, 'more-auth'); twoFactor = false; assert.equal(await ask('right'), 'ok');
   } finally { await new Promise((r) => { srv.close(r); }); }
   const { LOGIN, REASONS, verifyState } = await import('../src/pwrotate/classify.js'); assert.ok(LOGIN.includes('more-auth') && REASONS['more-auth']); assert.equal(verifyState('more-auth'), 'verify-pending');
 });

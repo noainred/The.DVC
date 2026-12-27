@@ -146,23 +146,23 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
-| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:308](../server/src/routes/central/opsRoutes.js#L308) |
-| GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:528](../server/src/routes/central.js#L528) |
-| POST | `/audit-report` | `requireCentral` | [server/src/routes/central.js:692](../server/src/routes/central.js#L692) |
+| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:316](../server/src/routes/central/opsRoutes.js#L316) |
+| GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:532](../server/src/routes/central.js#L532) |
+| POST | `/audit-report` | `requireCentral` | [server/src/routes/central.js:696](../server/src/routes/central.js#L696) |
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
 | POST | `/bareos-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:202](../server/src/routes/central/opsRoutes.js#L202) |
 | GET | `/bareos-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:192](../server/src/routes/central/opsRoutes.js#L192) |
 | GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:300](../server/src/routes/central/storageRoutes.js#L300) |
 | GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:283](../server/src/routes/central/storageRoutes.js#L283) |
 | GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:262](../server/src/routes/central/storageRoutes.js#L262) |
-| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:420](../server/src/routes/central/opsRoutes.js#L420) |
-| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:425](../server/src/routes/central/opsRoutes.js#L425) |
+| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:428](../server/src/routes/central/opsRoutes.js#L428) |
+| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:433](../server/src/routes/central/opsRoutes.js#L433) |
 | GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
-| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:836](../server/src/routes/central.js#L836) |
-| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:371](../server/src/routes/central/opsRoutes.js#L371) |
-| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:376](../server/src/routes/central/opsRoutes.js#L376) |
-| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1612](../server/src/routes/central.js#L1612) |
-| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1712](../server/src/routes/central.js#L1712) |
+| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:840](../server/src/routes/central.js#L840) |
+| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:379](../server/src/routes/central/opsRoutes.js#L379) |
+| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:384](../server/src/routes/central/opsRoutes.js#L384) |
+| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1619](../server/src/routes/central.js#L1619) |
+| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1719](../server/src/routes/central.js#L1719) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
 | GET | `/cvp-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:24](../server/src/routes/central/cvpIsiduRoutes.js#L24) |
 | POST | `/cvp-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:164](../server/src/routes/central/cvpIsiduRoutes.js#L164) |
@@ -172,43 +172,43 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:151](../server/src/routes/central/storageRoutes.js#L151) |
 | GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:189](../server/src/routes/central/storageRoutes.js#L189) |
 | POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:196](../server/src/routes/central/storageRoutes.js#L196) |
-| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1788](../server/src/routes/central.js#L1788) |
-| POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:675](../server/src/routes/central.js#L675) |
-| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:2037](../server/src/routes/central.js#L2037) |
-| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1954](../server/src/routes/central.js#L1954) |
-| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1354](../server/src/routes/central.js#L1354) |
-| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:543](../server/src/routes/central/opsRoutes.js#L543) |
-| POST | `/idrac-range-handover-result` | `requireCentral` | [server/src/routes/central.js:770](../server/src/routes/central.js#L770) |
-| POST | `/idrac-range-report` | `requireCentral` | [server/src/routes/central.js:788](../server/src/routes/central.js#L788) |
-| POST | `/idrac-range-scan-result` | `requireCentral` | [server/src/routes/central.js:1876](../server/src/routes/central.js#L1876) |
-| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1861](../server/src/routes/central.js#L1861) |
-| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1884](../server/src/routes/central.js#L1884) |
-| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1896](../server/src/routes/central.js#L1896) |
-| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1430](../server/src/routes/central.js#L1430) |
-| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1188](../server/src/routes/central.js#L1188) |
-| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:449](../server/src/routes/central/opsRoutes.js#L449) |
-| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:468](../server/src/routes/central/opsRoutes.js#L468) |
+| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1795](../server/src/routes/central.js#L1795) |
+| POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:679](../server/src/routes/central.js#L679) |
+| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:2044](../server/src/routes/central.js#L2044) |
+| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1961](../server/src/routes/central.js#L1961) |
+| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1361](../server/src/routes/central.js#L1361) |
+| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:551](../server/src/routes/central/opsRoutes.js#L551) |
+| POST | `/idrac-range-handover-result` | `requireCentral` | [server/src/routes/central.js:774](../server/src/routes/central.js#L774) |
+| POST | `/idrac-range-report` | `requireCentral` | [server/src/routes/central.js:792](../server/src/routes/central.js#L792) |
+| POST | `/idrac-range-scan-result` | `requireCentral` | [server/src/routes/central.js:1883](../server/src/routes/central.js#L1883) |
+| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1868](../server/src/routes/central.js#L1868) |
+| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1891](../server/src/routes/central.js#L1891) |
+| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1903](../server/src/routes/central.js#L1903) |
+| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1437](../server/src/routes/central.js#L1437) |
+| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1193](../server/src/routes/central.js#L1193) |
+| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:457](../server/src/routes/central/opsRoutes.js#L457) |
+| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:476](../server/src/routes/central/opsRoutes.js#L476) |
 | GET | `/isidu-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:270](../server/src/routes/central/cvpIsiduRoutes.js#L270) |
 | POST | `/isidu-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:292](../server/src/routes/central/cvpIsiduRoutes.js#L292) |
-| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:557](../server/src/routes/central/opsRoutes.js#L557) |
-| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:588](../server/src/routes/central/opsRoutes.js#L588) |
-| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:343](../server/src/routes/central/opsRoutes.js#L343) |
-| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:351](../server/src/routes/central/opsRoutes.js#L351) |
+| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:565](../server/src/routes/central/opsRoutes.js#L565) |
+| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:596](../server/src/routes/central/opsRoutes.js#L596) |
+| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:351](../server/src/routes/central/opsRoutes.js#L351) |
+| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:359](../server/src/routes/central/opsRoutes.js#L359) |
 | POST | `/onefs-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:230](../server/src/routes/central/opsRoutes.js#L230) |
 | GET | `/onefs-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:221](../server/src/routes/central/opsRoutes.js#L221) |
-| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1749](../server/src/routes/central.js#L1749) |
-| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1738](../server/src/routes/central.js#L1738) |
+| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1756](../server/src/routes/central.js#L1756) |
+| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1745](../server/src/routes/central.js#L1745) |
 | POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
 | POST | `/pdu-data` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:70](../server/src/routes/central/pduSanRoutes.js#L70) |
-| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:281](../server/src/routes/central/opsRoutes.js#L281) |
-| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:289](../server/src/routes/central/opsRoutes.js#L289) |
-| GET | `/pwrotate-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:252](../server/src/routes/central/opsRoutes.js#L252) |
-| POST | `/pwrotate-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:270](../server/src/routes/central/opsRoutes.js#L270) |
-| POST | `/pwrotate-start` | `requireCentral` | [server/src/routes/central/opsRoutes.js:259](../server/src/routes/central/opsRoutes.js#L259) |
-| POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:541](../server/src/routes/central.js#L541) |
-| POST | `/result` | `requireCentral` | [server/src/routes/central.js:623](../server/src/routes/central.js#L623) |
+| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:289](../server/src/routes/central/opsRoutes.js#L289) |
+| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:297](../server/src/routes/central/opsRoutes.js#L297) |
+| GET | `/pwrotate-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:260](../server/src/routes/central/opsRoutes.js#L260) |
+| POST | `/pwrotate-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:278](../server/src/routes/central/opsRoutes.js#L278) |
+| POST | `/pwrotate-start` | `requireCentral` | [server/src/routes/central/opsRoutes.js:267](../server/src/routes/central/opsRoutes.js#L267) |
+| POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:545](../server/src/routes/central.js#L545) |
+| POST | `/result` | `requireCentral` | [server/src/routes/central.js:627](../server/src/routes/central.js#L627) |
 | POST | `/rma-credential` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:307](../server/src/routes/central/pduSanRoutes.js#L307) |
 | POST | `/rma-poll` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:243](../server/src/routes/central/pduSanRoutes.js#L243) |
 | POST | `/rma-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:330](../server/src/routes/central/pduSanRoutes.js#L330) |
@@ -219,21 +219,21 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/sanswitch-test-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:200](../server/src/routes/central/pduSanRoutes.js#L200) |
 | GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:91](../server/src/routes/central/storageRoutes.js#L91) |
 | POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:316](../server/src/routes/central/storageRoutes.js#L316) |
-| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:652](../server/src/routes/central/opsRoutes.js#L652) |
-| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:633](../server/src/routes/central/opsRoutes.js#L633) |
-| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:879](../server/src/routes/central.js#L879) |
-| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:896](../server/src/routes/central.js#L896) |
-| POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:647](../server/src/routes/central.js#L647) |
+| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:660](../server/src/routes/central/opsRoutes.js#L660) |
+| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:641](../server/src/routes/central/opsRoutes.js#L641) |
+| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:883](../server/src/routes/central.js#L883) |
+| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:900](../server/src/routes/central.js#L900) |
+| POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:651](../server/src/routes/central.js#L651) |
 | GET | `/users-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:145](../server/src/routes/central/opsRoutes.js#L145) |
-| POST | `/vc-registry-report` | `requireCentral` | [server/src/routes/central.js:715](../server/src/routes/central.js#L715) |
+| POST | `/vc-registry-report` | `requireCentral` | [server/src/routes/central.js:719](../server/src/routes/central.js#L719) |
 | GET | `/veeam-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:99](../server/src/routes/central/opsRoutes.js#L99) |
 | POST | `/veeam-data` | `requireCentral` | [server/src/routes/central/opsRoutes.js:114](../server/src/routes/central/opsRoutes.js#L114) |
 | GET | `/veeam-run-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:160](../server/src/routes/central/opsRoutes.js#L160) |
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
-| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:407](../server/src/routes/central/opsRoutes.js#L407) |
-| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:391](../server/src/routes/central/opsRoutes.js#L391) |
-| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1552](../server/src/routes/central.js#L1552) |
-| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1773](../server/src/routes/central.js#L1773) |
+| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:415](../server/src/routes/central/opsRoutes.js#L415) |
+| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:399](../server/src/routes/central/opsRoutes.js#L399) |
+| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1559](../server/src/routes/central.js#L1559) |
+| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1780](../server/src/routes/central.js#L1780) |
 
 ## `/api/upgrade`
 
@@ -713,44 +713,44 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/provision/jobs` | 역할 `admin` · `textFields` | [server/src/routes/admin/opsSettings.js:454](../server/src/routes/admin/opsSettings.js#L454) |
 | DELETE | `/provision/saved/:id` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:500](../server/src/routes/admin/opsSettings.js#L500) |
 | PUT | `/provision/saved/:id` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:495](../server/src/routes/admin/opsSettings.js#L495) |
-| GET | `/pwrotate/ad` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:602](../server/src/routes/admin/pwrotate.js#L602) |
-| DELETE | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:613](../server/src/routes/admin/pwrotate.js#L613) |
-| PUT | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:603](../server/src/routes/admin/pwrotate.js#L603) |
-| GET | `/pwrotate/ad/:id/computers` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:626](../server/src/routes/admin/pwrotate.js#L626) |
-| POST | `/pwrotate/ad/:id/sync` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:620](../server/src/routes/admin/pwrotate.js#L620) |
-| POST | `/pwrotate/campaigns/rejudge` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:506](../server/src/routes/admin/pwrotate.js#L506) |
-| GET | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:365](../server/src/routes/admin/pwrotate.js#L365) |
-| POST | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:366](../server/src/routes/admin/pwrotate.js#L366) |
-| DELETE | `/pwrotate/extra-targets/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:373](../server/src/routes/admin/pwrotate.js#L373) |
-| GET | `/pwrotate/ledger` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:517](../server/src/routes/admin/pwrotate.js#L517) |
-| GET | `/pwrotate/ledger/history` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:523](../server/src/routes/admin/pwrotate.js#L523) |
-| POST | `/pwrotate/ledger/offsite` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:572](../server/src/routes/admin/pwrotate.js#L572) |
-| POST | `/pwrotate/ledger/offsite-test` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:580](../server/src/routes/admin/pwrotate.js#L580) |
-| POST | `/pwrotate/ledger/rederive` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:542](../server/src/routes/admin/pwrotate.js#L542) |
-| POST | `/pwrotate/ledger/reveal` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:527](../server/src/routes/admin/pwrotate.js#L527) |
-| POST | `/pwrotate/marks` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:380](../server/src/routes/admin/pwrotate.js#L380) |
-| POST | `/pwrotate/ops` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:389](../server/src/routes/admin/pwrotate.js#L389) |
-| GET | `/pwrotate/ops/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:400](../server/src/routes/admin/pwrotate.js#L400) |
-| POST | `/pwrotate/ops/:id/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:453](../server/src/routes/admin/pwrotate.js#L453) |
-| POST | `/pwrotate/ops/:id/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:447](../server/src/routes/admin/pwrotate.js#L447) |
-| POST | `/pwrotate/ops/:id/close` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:485](../server/src/routes/admin/pwrotate.js#L485) |
-| GET | `/pwrotate/ops/:id/close-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:412](../server/src/routes/admin/pwrotate.js#L412) |
-| POST | `/pwrotate/ops/:id/plan` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:423](../server/src/routes/admin/pwrotate.js#L423) |
-| POST | `/pwrotate/ops/:id/precheck` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:416](../server/src/routes/admin/pwrotate.js#L416) |
-| POST | `/pwrotate/ops/:id/resolve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:478](../server/src/routes/admin/pwrotate.js#L478) |
-| POST | `/pwrotate/ops/:id/retry` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:472](../server/src/routes/admin/pwrotate.js#L472) |
-| POST | `/pwrotate/ops/:id/stop` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:459](../server/src/routes/admin/pwrotate.js#L459) |
-| GET | `/pwrotate/ops/:id/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:406](../server/src/routes/admin/pwrotate.js#L406) |
-| POST | `/pwrotate/ops/:id/verify` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:465](../server/src/routes/admin/pwrotate.js#L465) |
-| POST | `/pwrotate/ops/:id/wave` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:440](../server/src/routes/admin/pwrotate.js#L440) |
-| GET | `/pwrotate/ops/:id/wave-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:433](../server/src/routes/admin/pwrotate.js#L433) |
-| PUT | `/pwrotate/settings` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:322](../server/src/routes/admin/pwrotate.js#L322) |
-| POST | `/pwrotate/settings/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:352](../server/src/routes/admin/pwrotate.js#L352) |
-| POST | `/pwrotate/settings/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:343](../server/src/routes/admin/pwrotate.js#L343) |
-| GET | `/pwrotate/status` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:307](../server/src/routes/admin/pwrotate.js#L307) |
-| GET | `/pwrotate/survey` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:590](../server/src/routes/admin/pwrotate.js#L590) |
-| GET | `/pwrotate/survey/export` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `csvPerm` · `pwSafe` | [server/src/routes/admin/pwrotate.js:591](../server/src/routes/admin/pwrotate.js#L591) |
-| GET | `/pwrotate/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:360](../server/src/routes/admin/pwrotate.js#L360) |
+| GET | `/pwrotate/ad` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:682](../server/src/routes/admin/pwrotate.js#L682) |
+| DELETE | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:693](../server/src/routes/admin/pwrotate.js#L693) |
+| PUT | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:683](../server/src/routes/admin/pwrotate.js#L683) |
+| GET | `/pwrotate/ad/:id/computers` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:706](../server/src/routes/admin/pwrotate.js#L706) |
+| POST | `/pwrotate/ad/:id/sync` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:700](../server/src/routes/admin/pwrotate.js#L700) |
+| POST | `/pwrotate/campaigns/rejudge` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:561](../server/src/routes/admin/pwrotate.js#L561) |
+| GET | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:410](../server/src/routes/admin/pwrotate.js#L410) |
+| POST | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:411](../server/src/routes/admin/pwrotate.js#L411) |
+| DELETE | `/pwrotate/extra-targets/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:418](../server/src/routes/admin/pwrotate.js#L418) |
+| GET | `/pwrotate/ledger` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:572](../server/src/routes/admin/pwrotate.js#L572) |
+| GET | `/pwrotate/ledger/history` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:580](../server/src/routes/admin/pwrotate.js#L580) |
+| POST | `/pwrotate/ledger/offsite` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:652](../server/src/routes/admin/pwrotate.js#L652) |
+| POST | `/pwrotate/ledger/offsite-test` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:660](../server/src/routes/admin/pwrotate.js#L660) |
+| POST | `/pwrotate/ledger/rederive` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:607](../server/src/routes/admin/pwrotate.js#L607) |
+| POST | `/pwrotate/ledger/reveal` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:587](../server/src/routes/admin/pwrotate.js#L587) |
+| POST | `/pwrotate/marks` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:425](../server/src/routes/admin/pwrotate.js#L425) |
+| POST | `/pwrotate/ops` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:436](../server/src/routes/admin/pwrotate.js#L436) |
+| GET | `/pwrotate/ops/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:447](../server/src/routes/admin/pwrotate.js#L447) |
+| POST | `/pwrotate/ops/:id/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:505](../server/src/routes/admin/pwrotate.js#L505) |
+| POST | `/pwrotate/ops/:id/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:498](../server/src/routes/admin/pwrotate.js#L498) |
+| POST | `/pwrotate/ops/:id/close` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:538](../server/src/routes/admin/pwrotate.js#L538) |
+| GET | `/pwrotate/ops/:id/close-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:460](../server/src/routes/admin/pwrotate.js#L460) |
+| POST | `/pwrotate/ops/:id/plan` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:471](../server/src/routes/admin/pwrotate.js#L471) |
+| POST | `/pwrotate/ops/:id/precheck` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:464](../server/src/routes/admin/pwrotate.js#L464) |
+| POST | `/pwrotate/ops/:id/resolve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:531](../server/src/routes/admin/pwrotate.js#L531) |
+| POST | `/pwrotate/ops/:id/retry` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:525](../server/src/routes/admin/pwrotate.js#L525) |
+| POST | `/pwrotate/ops/:id/stop` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:511](../server/src/routes/admin/pwrotate.js#L511) |
+| GET | `/pwrotate/ops/:id/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:454](../server/src/routes/admin/pwrotate.js#L454) |
+| POST | `/pwrotate/ops/:id/verify` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:518](../server/src/routes/admin/pwrotate.js#L518) |
+| POST | `/pwrotate/ops/:id/wave` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:490](../server/src/routes/admin/pwrotate.js#L490) |
+| GET | `/pwrotate/ops/:id/wave-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:482](../server/src/routes/admin/pwrotate.js#L482) |
+| PUT | `/pwrotate/settings` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:364](../server/src/routes/admin/pwrotate.js#L364) |
+| POST | `/pwrotate/settings/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:396](../server/src/routes/admin/pwrotate.js#L396) |
+| POST | `/pwrotate/settings/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:387](../server/src/routes/admin/pwrotate.js#L387) |
+| GET | `/pwrotate/status` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:349](../server/src/routes/admin/pwrotate.js#L349) |
+| GET | `/pwrotate/survey` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:670](../server/src/routes/admin/pwrotate.js#L670) |
+| GET | `/pwrotate/survey/export` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `csvPerm` · `pwSafe` | [server/src/routes/admin/pwrotate.js:671](../server/src/routes/admin/pwrotate.js#L671) |
+| GET | `/pwrotate/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:404](../server/src/routes/admin/pwrotate.js#L404) |
 | POST | `/release-notes` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:661](../server/src/routes/admin/deployLlm.js#L661) |
 | DELETE | `/release-notes/:version` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:665](../server/src/routes/admin/deployLlm.js#L665) |
 | GET | `/report/daily` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:245](../server/src/routes/admin/opsSettings.js#L245) |

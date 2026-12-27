@@ -98,7 +98,9 @@ function ipv4BlockReason(dotted) {
   return null; // RFC1918 등 사내 대역은 허용
 }
 
-function ipv6BlockReason(g) {
+/** 클라우드 메타데이터 서비스가 쓰는 ULA(AWS fd00:ec2::254 · Oracle fd00:c1::a9fe:a9fe · Google fd20:ce::254 — 각 사 문서) — `allowUla` 를 켜도 막는다. */
+const META_ULA = [[0xfd00, 0xec2], [0xfd00, 0xc1], [0xfd20, 0xce]];
+function ipv6BlockReason(g, allowUla = false) {
   const zeros = (from, to) => g.slice(from, to).every((x) => x === 0);
   const v4 = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.');
   if (g.every((x) => x === 0)) return '미지정(::) 주소는 사용할 수 없습니다.';
@@ -109,21 +111,24 @@ function ipv6BlockReason(g) {
   if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) return ipv4BlockReason(v4);
   if (zeros(0, 6)) return ipv4BlockReason(v4);
   if ((g[0] & 0xffc0) === 0xfe80) return '링크로컬/메타데이터 주소는 사용할 수 없습니다.'; // fe80::/10
-  if ((g[0] & 0xfe00) === 0xfc00) return 'ULA(fc00::/7) 주소는 사용할 수 없습니다.';
+  if ((g[0] & 0xfe00) === 0xfc00 && !(allowUla && !META_ULA.some(([a, b]) => g[0] === a && g[1] === b))) return 'ULA(fc00::/7) 주소는 사용할 수 없습니다.';
   return null;
 }
 
 /**
  * 호스트(또는 IP) 문자열 1개에 대한 차단 사유. IP 리터럴이 아니면(=DNS 이름) null을 반환하고,
  * 이름의 실제 해석 검사는 ssrfBlockReasonResolved가 담당한다.
+ * @param {{allowUla?:boolean}} [o] allowUla — 사내 IPv6(ULA fc00::/7)를 RFC1918 처럼 통과시킨다. **기본은 막는다** — 켜는 곳은 비밀번호 변경의 SSH 통로뿐이다
+ *   (v3.123 반증 A-15: IPv6 만 쓰는 사내 서버 이름이 '이 포탈 자신 · 링크로컬' 로 거절됐다). 루프백 · 링크로컬 · IPv4-mapped 우회 판정은 켜도 그대로이고,
+ *   클라우드 메타데이터가 쓰는 ULA 셋(`META_ULA`)도 켜도 막는다.
  */
-export function ipBlockReason(hostOrIp) {
+export function ipBlockReason(hostOrIp, { allowUla = false } = {}) {
   const host = String(hostOrIp || '').replace(/^\[|\]$/g, '').toLowerCase();
   if (!host) return 'URL의 호스트가 올바르지 않습니다.';
   const v4 = toDottedIPv4(host);
   if (v4) return ipv4BlockReason(v4);
   const g = expandIPv6(host);
-  if (g) return ipv6BlockReason(g);
+  if (g) return ipv6BlockReason(g, allowUla === true);
   // 잘 알려진 루프백 이름은 해석 없이도 막는다(DNS 조회가 불가한 동기 경로 대비).
   // 108회차 A2(재현): 끝 점 하나('localhost.' — FQDN 표기)도 같은 이름이다. IPv4 쪽(toDottedIPv4)은 끝 점을 떼는데 이름 쪽은
   //   떼지 않아 `http://localhost./` 가 동기 검사를 지나갔다(리졸버는 127.0.0.1 로 푼다).

@@ -39,7 +39,7 @@ function run(code, env = {}) {
       try { const r = R.saveBmServer({ id: s.id, name: s.name, host: s.host, port: s.port, username: s.username, mounts: s.mounts, ...over }); return r.ok ? 'ok' : (r.code || r.reason); } catch (e) { return e.code; } };
     const tryIt = (f) => { try { const r = f(); return r?.ok === false ? (r.code || r.reason) : 'ok'; } catch (e) { return e.code; } };
     ${code}
-    print('@@' + JSON.stringify({ ...out, logs }));`], { env: { ...process.env, CONFIG_DIR: tmp, ...env }, encoding: 'utf8' });
+    print('@@' + JSON.stringify({ ...out, logs }));`], { env: { ...process.env, CONFIG_DIR: tmp, DATA_SOURCE: 'live', ...env }, encoding: 'utf8' });   // 지정하지 않으면 데모다 — 데모의 일괄 변경은 실제 저장 계정을 묻지도 쓰지도 않는다
   return JSON.parse(r.split('@@')[1]);
 }
 const seed = (servers) => run(`seal(${JSON.stringify(servers)}); out.eff = eff();`);
@@ -152,12 +152,12 @@ test('S6 지운 서버의 비밀번호 — 저장소의 줄을 아직 못 지운
 });
 
 test('S7 일괄 비밀번호 변경 — 바꾼 값을 포탈에 저장할 수 없는 서버는 바꾸기 전에 안다(키볼트를 못 읽음 · 등록부를 못 읽음) · 자기 비밀번호가 아닌 서버는 묻지 않는다', () => {
-  const ask = `const C = await import(${u('../src/pwrotate/credsync.js')}); eff(); const k = (...i) => i.map((x) => ({ key: x })); out.all = await C.storeRefusal(k('bm:a', 'bm:k', 'bm:none', 'x:1')); out.other = await C.storeRefusal(k('x:1', 'cvp:1')); out.keyOnly = await C.storeRefusal(k('bm:k'));`;
+  const ask = `const C = await import(${u('../src/pwrotate/credsync.js')}); eff(); const at = (x) => ({ key: x, channel: 'ssh', port: 22, host: '10.7.0.' + x.split(':')[1].charCodeAt(0) % 200 }); const k = (...i) => i.map(at); out.all = await C.storeRefusal(k('bm:a', 'bm:k', 'bm:none', 'x:1')); out.other = await C.storeRefusal(k('x:1', 'cvp:1')); out.keyOnly = await C.storeRefusal(k('bm:k'));`;
   wipe(); seed([srv('a', 'A#1'), srv('k', '', { keyRef: `k_${'1'.repeat(12)}` })]); let r = run(ask); assert.deepEqual([r.all, r.other, r.keyOnly], [null, null, null]);
   for (const x of ['-wal', '-shm']) fs.rmSync(DB + x, { force: true }); fs.writeFileSync(DB, 'garbage'.repeat(3000)); r = run(ask); assert.equal(r.all.n, 1); assert.match(r.all.reason, /키볼트 저장소/); assert.deepEqual([r.other, r.keyOnly], [null, null]);
   r = run(`const rf = fs.readFileSync; fs.readFileSync = function (f, ...a) { if (String(f) === REG) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return rf.call(this, f, ...a); }; ${ask}`); assert.match(r.all.reason, /등록부를 읽지 못/);
   // 여섯 번째 반증 R4 — 손상돼 빈 목록으로 시작한 등록부(쓰기는 된다): ‘저장한 서버 없음’ 이 아니라 거절이고, 저장 계정 갱신도 실패로 남긴다
-  for (const f of ['keyvault.db', 'keyvault.db-wal', 'keyvault.db-shm']) fs.rmSync(at(f), { force: true }); const keep = fs.readFileSync(REG); fs.writeFileSync(REG, keep.subarray(0, 120)); r = run(`${ask} out.up = await C.syncStored({ key: 'bm:a' }, 'root', 'N#1'); out.wr = R.registryWriteRefusal();`);
+  for (const f of ['keyvault.db', 'keyvault.db-wal', 'keyvault.db-shm']) fs.rmSync(at(f), { force: true }); const keep = fs.readFileSync(REG); fs.writeFileSync(REG, keep.subarray(0, 120)); r = run(`${ask} out.up = await C.syncStored(at('bm:a'), 'root', 'N#1'); out.wr = R.registryWriteRefusal();`);
   assert.equal(r.wr, null, '전제 — 쓰기 거절은 아니다'); assert.equal(r.all.code, 'registry-unreadable'); assert.equal(r.up.failed[0].code, 'registry-unreadable'); fs.writeFileSync(REG, keep); for (const f of fs.readdirSync(path.dirname(REG))) if (f.startsWith('bm-storage.json.corrupt')) fs.rmSync(at(f));
 });
 

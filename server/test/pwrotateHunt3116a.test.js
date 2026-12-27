@@ -64,7 +64,7 @@ function fleet(n, prefix, { corps = 1, sv = () => ({ root: OLD }), key = (i) => 
 }
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD], accounts: { linuxLogin: ['root'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, {}, { by: 'alice' }); assert.equal(p.ok, true); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const db = await pwDb();
@@ -106,13 +106,13 @@ test('A1 — 시한으로 "결과 모름" 이 된 계정이 목록에 남는다:
   t = row(op.id, 'x:aa0'); assert.equal(t.state, 'check'); assert.deepEqual(names(t.accounts), ['root', 'admin']);
   assert.deepEqual(JSON.parse(t.accounts).find((a) => a.account === 'admin'), { account: 'admin', state: 'check', reason: 'verify-reject' }, '검증 결과도 계정 목록에 합친다');
   await R.resolveUnchanged(op.id, 'x:aa0');
-  assert.deepEqual(await R.retryTargets(op.id, ['x:aa0']), { reset: 1 });
+  assert.deepEqual(await R.retryTargets(op.id, ['x:aa0']), { reset: 1, skipped: 0, renew: 0, held: 0 });
   const p = await R.makePlan(op.id, {}, { by: 'alice' });
   assert.equal(p.skipped, 0, '예전에는 줄어든 목록([root])만 보고 "전부 검증됨" 으로 건너뜀이 됐다'); assert.equal(p.values, 1); assert.equal(p.servers, 1);
   t = row(op.id, 'x:aa0'); assert.equal(t.state, 'pending');
   assert.equal((await Lg.plannedAccounts(op.id, 'x:aa0')).map((r) => r.account).join(), 'admin', '남은 계정에만 새 값');
   assert.equal(servers.get('x:aa0').admin, OLD);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 test('A1 — 부분 변경 서버를 다시 돌린 뒤에도 끝난 계정이 목록에 남아, 재검증이 그 계정을 본다', async () => {
@@ -123,7 +123,7 @@ test('A1 — 부분 변경 서버를 다시 돌린 뒤에도 끝난 계정이 �
   await startW(op.id);
   assert.equal(row(op.id, 'x:ab0').state, 'failed');
   sv._policy = false;
-  await R.retryTargets(op.id, ['x:ab0']); await startW(op.id);
+  await R.retryTargets(op.id, ['x:ab0']); await R.makePlan(op.id, {}, { by: 'alice' }); await startW(op.id);   // 정책이 거절한 값은 새로 만든다(v3.123)
   let t = row(op.id, 'x:ab0');
   assert.equal(t.state, 'changed'); assert.deepEqual(names(t.accounts), ['root', 'admin'], '예전에는 이번에 바꾼 admin 만 남았다');
   assert.ok(JSON.parse(t.accounts).every((a) => a.state === 'changed'));
@@ -141,7 +141,8 @@ function esxiSetup() {
     callRaw: async (xml) => { st.updates += 1; if (st.update === 'boom') throw new Error('unexpected fault'); st.value = /<password>([^<]*)<\/password>/.exec(xml)?.[1] ?? null; } };
   const directLogin = async (_t, _a, pw) => {
     st.direct += 1;
-    if (st.login === 'down') throw new Error('connect ECONNREFUSED');
+    // 실제 SOAP 클라이언트(undici fetch)가 던지는 꼴 — 연결 거절은 code · syscall 이 cause 에 실린다(v3.123: 통로가 이것으로 '새 값을 보내지 않음' 을 안다)
+    if (st.login === 'down') throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 10.1.1.10:443'), { code: 'ECONNREFUSED', syscall: 'connect' }) });
     if (st.login === 'reject' || pw !== st.value) throw Object.assign(new Error('InvalidLogin'), { authFailed: true });
   };
   X._setChannelsForTest(() => ({ esxi: createEsxiChannel({ clientFor: async () => ({ c }), directLogin }) }));
@@ -155,22 +156,22 @@ test('C1 — ESXi 검증 단계는 호스트에 직접 로그인해 본 뒤에�
   const st = esxiSetup(); st.update = 'boom'; st.login = 'down';   // 호스트는 새 값을 한 번도 받아들이지 않았다 · 직접 로그인은 닿지 않는다
   const rows = esxiRows(10); const key = rows[0].key;
   const op = await mkEsxi('C1 ESXi', rows); await ready(op); await startW(op.id);
-  assert.equal(row(op.id, key).state, 'verify-pending');
+  assert.equal(row(op.id, key).state, 'sent');
   st.direct = 0;
   let v = await R.startVerify(op.id); await v.done;
-  assert.equal(row(op.id, key).state, 'verify-pending', '예전에는 로그인 한 번 없이 "변경됨" 이 됐다');
+  assert.equal(row(op.id, key).state, 'sent', '예전에는 로그인 한 번 없이 "변경됨" 이 됐다');
   assert.ok(st.direct >= 1, '검증은 호스트 직접 로그인을 시도한다');
-  assert.deepEqual(db.all('SELECT phase, plan IS NOT NULL AS p, cur IS NOT NULL AS c FROM ledger WHERE key = ?', key).map((r) => [r.phase, r.p, r.c]), [['check', 1, 0]], '원장을 승격하지 않는다');
+  assert.deepEqual(db.all('SELECT phase, plan IS NOT NULL AS p, cur IS NOT NULL AS c FROM ledger WHERE key = ?', key).map((r) => [r.phase, r.p, r.c]), [['sent', 1, 0]], '원장을 승격하지 않는다');
   // 표지가 없는 통로로 바꿔 끼워도(통로 쪽 방어가 빠져도) 러너가 ESXi 를 직접 로그인 확인 대상으로 넘기지 않는다 — 열기 성공이 "변경됨" 이 되지 않는다
   let opened = 0; let asked = 0;
   X._setChannelsForTest(() => ({ esxi: { kind: 'esxi', errorKinds: {}, async open() { opened += 1; return { login: 'ok', session: { persistent: true, family: 'device', viaManager: true, async close() {} } }; }, async validate() { asked += 1; return 'unknown'; } } }));
   v = await R.startVerify(op.id); await v.done;
-  assert.equal(row(op.id, key).state, 'verify-pending'); assert.equal(opened, 0); assert.ok(asked >= 1);
+  assert.equal(row(op.id, key).state, 'sent'); assert.equal(opened, 0); assert.ok(asked >= 1);
   const st2 = esxiSetup(); st2.update = 'boom';
   // 직접 로그인이 새 값을 거부하면 확인 필요
   st2.login = 'reject'; v = await R.startVerify(op.id); await v.done;
   assert.equal(row(op.id, key).state, 'check');
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 test('C1 — ESXi: 직접 로그인이 되면 검증됨 · 주기 재검증도 직접 로그인으로 본다(값이 바뀌었으면 확인 필요)', async () => {
@@ -275,6 +276,7 @@ test('S1 — 같은 틱에 단계 시작 · 승인 · 검증을 두 번 불러�
   db.run("UPDATE op_targets SET state = 'verify-pending' WHERE op_id = ? AND key IN ('x:dd0','x:dd1')", op.id);
   db.run("UPDATE op_targets SET state = 'failed', reason = 'policy-reject' WHERE op_id = ? AND key = 'x:dd2'", op.id);
   db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject' WHERE op_id = ? AND key = 'x:dd3'", op.id);
+  db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?, 'x:dd3', 'root', 'fp-just-rejected', 'reject', ?)", Date.now(), op.id);   // 방금 거부된 '확인 필요' — 시도 창 안이라 검증이 건드리지 않는다(v3.123)
   const pair = async (a, b2) => { const r = await Promise.allSettled([a(), b2()]); for (const x of r) if (x.status === 'fulfilled' && x.value?.done) await x.value.done; return r.map((x) => (x.status === 'fulfilled' ? 'ok' : x.reason.status)); };
   assert.deepEqual(await pair(() => R.startVerify(op.id), () => R.retryTargets(op.id, ['x:dd2'])), ['ok', 409], '검증이 먼저 잡았으면 다시 대기는 409');
   assert.equal(row(op.id, 'x:dd2').state, 'failed');
@@ -296,7 +298,7 @@ test('S1 — 같은 틱에 단계 시작 · 승인 · 검증을 두 번 불러�
   assert.equal((await R.makePlan(op2.id, {}, { by: 'alice' })).ok, true);
   await startW(op2.id);   // 시험
   const w = await R.startWave(op2.id, { by: 'alice', ackAttention: true }); assert.equal(w.needApproval, true);
-  const as = await Promise.allSettled([R.approveWave(op2.id, { by: 'bob' }), R.approveWave(op2.id, { by: 'dave' })]);
+  const as = await Promise.allSettled([R.approveWave(op2.id, { by: 'bob', digest: w.digest }), R.approveWave(op2.id, { by: 'dave', digest: w.digest })]);
   assert.deepEqual(as.map((r) => (r.status === 'fulfilled' ? 'started' : r.reason.status)).sort(), [409, 'started']);
   await as.find((r) => r.status === 'fulfilled').value.done;
   for (const r of rows2) assert.equal(servers.get(r.key)._changeLog.length, 1);
@@ -351,7 +353,7 @@ test('A5 — 차단기로 멈춘 회차에서 사전 점검 · 검증을 돌려�
   db.run("UPDATE op_targets SET state = 'pending', wave = -1 WHERE op_id = ? AND key = 'x:ga1'", op.id);
   const r3 = await R.startPrecheck(op.id, { all: true }); await r3.done;
   v = await O.opView(op.id); assert.equal(v.status, 'idle'); assert.equal(v.note, '허용 시간 밖 3대는 넣지 않았습니다');
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 test('A6 — 시험 단계가 아닌데 서버를 골라 보내면(keys) 말없이 다른 서버를 넣지 않고 400 이다', async () => {
@@ -373,7 +375,7 @@ test('A6 — 시험 단계가 아닌데 서버를 골라 보내면(keys) 말없�
   assert.equal((await R.previewWave(op.id, {})).resume, true);
   await rejects(R.previewWave(op.id, { keys: ['x:gb20'] }), 400, /시험 단계에서만/);
   await rejects(R.startWave(op.id, { by: 'alice', keys: ['x:gb20'] }), 400, /시험 단계에서만/);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 /* ── B8 ── */
@@ -385,7 +387,7 @@ test('B8 — 뒤늦은 검증(검증 단계)에서도 저장 계정 갱신 결�
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
   const keys = [`bm:${idOf('10.9.7.1')}`, `bm:${idOf('10.9.7.2')}`];
   // 변경 직후의 새 값 확인(로그인)이 한 번 닿지 않는다 → '변경함 · 검증 대기'
-  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }); rows.forEach((r, i) => { r.ip = `10.9.7.${i + 1}`; });   // 회차가 로그인한 곳 = 등록부의 주소(다르면 덮지 않는다 — pwrotateUnsaved)
+  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }).map((r, i) => ({ ...r, ip: `10.9.7.${i + 1}` }));   // 회차의 주소는 등록 줄의 주소다(다르면 갱신하지 않는다 — v3.123)
   const op = await mk('B8 뒤늦은 검증', rows, { pilotCount: 2 }); await ready(op); await startW(op.id);
   for (const k of keys) { assert.equal(row(op.id, k).state, 'verify-pending'); assert.doesNotMatch(row(op.id, k).detail || '', /저장 계정 갱신/); }
   const v = await R.startVerify(op.id); await v.done;

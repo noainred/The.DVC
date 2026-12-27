@@ -15,7 +15,7 @@
  *   balance       : 등록 시점에 온라인 인스턴스 중 진행 중 잡이 가장 적은 곳으로 배정(동률은 라운드로빈).
  *   active-backup : 주 인스턴스(설정 primary, 없으면 priority 최저값 → 이름순)에만 배정. 주가
  *                   오프라인이면 그 다음 순위가 자동으로 받는다.
- * 특정 인스턴스를 지정(instance)하면 방식과 무관하게 그 인스턴스만 실행한다.
+ * 특정 인스턴스를 지정(instance)하면 방식과 무관하게 그 인스턴스만 실행한다. 계정 연결 테스트는 그 계정의 SSH 점검이 멈춘 인스턴스가 먼저다(v3.123 — 아래 '멈춘 예약 SSH 점검').
  * 페일오버 공통 규칙: 배정된 인스턴스가 **오프라인**(하트비트 HEARTBEAT_STALE_MS 초과)이면 같은
  * 법인의 다른 온라인 인스턴스가 대신 가져간다(명시 지정 잡도 동일 — 남겨두면 영영 대기).
  *
@@ -38,8 +38,8 @@ import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 �
 const jobs = new Map();            // reqId -> job
 const pendingByAgent = new Map();  // agentLower -> Set<reqId>
 const waiters = new Map();         // agentLower -> Set<resolve>
-const heartbeats = new Map();      // `${agentLower}\0${instanceLower}` -> { agent, instance, lastSeen, info }
-const rr = new Map();              // agentLower -> 라운드로빈 커서
+const heartbeats = new Map();      // `${agentLower}\0${instanceLower}` -> { agent, instance, lastSeen, info, sshStops: Set(stopKey) }
+const rr = new Map();              // agentLower -> 라운드로빈 커서(`${agentLower}\0stop` = 멈춘 인스턴스 사이의 차례)
 const history = [];                // 완료 잡 이력(최근 HISTORY_MAX)
 const lastTakeAt = new Map();      // agentLower -> 마지막으로 takeJobs 까지 간 폴 시각(v2.762 H2 — 하트비트만으로는 '움직임' 이 아니다)
 
@@ -230,9 +230,39 @@ function pendingTargeted(agent, instance) {
   return n;
 }
 
+/*
+ * ── 인증 거부로 멈춘 예약 SSH 점검과 계정 연결 테스트(v3.123) ──
+ * 정지는 인스턴스마다 그 프로세스의 메모리에 있다(testRunner.js SSH 로그인 문). 그래서 통합 계정 관리의 연결 테스트를 분배 방식대로 보내면 주 인스턴스가 대신 통과하고 멈춘 쪽은
+ *   풀리지 않았다(재현 — 회신 문구는 연결 테스트로 풀린다고 했다). 이제 인스턴스를 지정하지 않은 연결 테스트는 **같은 저장 계정 · 대상으로 멈춘 점검이 있는 온라인 인스턴스**로 가고
+ *   (여럿이면 누를 때마다 다음 인스턴스 — 출발 주소를 가려 한 곳만 늘 거부하는 서버에서도 다른 쪽이 풀린다), 통하면 아직 멈춘 나머지 인스턴스에 같은 시험을 한 번씩 잇는다.
+ *   거부되면 잇지 않는다 — 틀린 로그인은 누름마다 한 번이다. 인스턴스를 지정한 시험(이어 간 확인도 그렇다)은 잇지 않는다. 그 밖의 원격 명령은 배정도 결과 처리도 예전 그대로다.
+ */
+const SSH_STOPS_MAX = 500;   // 인스턴스당(점검 스케줄 상한과 같다)
+const stopKey = (a) => `${capTrim(a.credentialId, 64)}|${capTrim(a.host, 255).toLowerCase()}|${Number(a.port) || 22}`;
+const isCredTest = (spec) => spec?.cmd === 'ssh-exec' && !!spec.args?.credentialId && /^echo RMA-CRED-OK\b/.test(String(spec.args.command || ''));
+const stoppedOn = (agent, args, now) => instancesOf(agent, now).filter((h) => h.online && h.sshStops.has(stopKey(args))).map((h) => h.instance).sort((a, b) => a.localeCompare(b));
+function stoppedTarget(agent, spec, now) {
+  const on = isCredTest(spec) ? stoppedOn(agent, spec.args, now) : [];
+  if (!on.length) return '';
+  const key = `${lc(agent)}\0stop`; const cur = rr.get(key) || 0; rr.set(key, cur + 1);
+  return on[cur % on.length];
+}
+/** 통한 연결 테스트를 아직 멈춘 다른 인스턴스에 한 번씩 잇는다(누른 사람의 이름으로 — 명령 이력에 남는다). */
+function followStopped(j, now) {
+  const { sig, ...spec } = j.spec;
+  for (const instance of stoppedOn(j.agent, spec.args, now)) {
+    if (lc(instance) === lc(j.instance)) continue;
+    try {
+      const next = { ...spec, label: `${spec.label || '계정 연결 테스트'} — 멈춘 점검 확인`, issuedAt: now };
+      const secret = sig ? rmaPasswordFor(j.agent) : '';   // 서명 없이 승인된 시험은 서명해 주지 않는다(signForTake 와 같은 규칙)
+      enqueueJob(j.agent, next, { user: j.user, timeoutMs: j.timeoutMs, instance, now, sign: secret ? (reqId) => signJob(secret, { reqId, agent: j.agent, cmd: next.cmd, args: next.args, timeoutMs: next.timeoutMs, issuedAt: now }) : null });
+    } catch (e) { console.warn(`[rma] ${j.agent}/${instance} 의 멈춘 SSH 점검에 연결 테스트를 잇지 못했다 — 연결 테스트를 다시 누르면 된다: ${e?.message || e}`); }
+  }
+}
+
 /**
  * 잡 등록. spec = { cmd, args, timeoutMs, label, issuedAt } — sign(reqId) 콜백이 있으면 spec.sig 를 붙인다.
- * instance 를 주면 그 인스턴스 전용, 아니면 법인 설정(mode)에 따라 배정. 반환 { reqId, target }.
+ * instance 를 주면 그 인스턴스 전용, 아니면 법인 설정(mode)에 따라 배정(계정 연결 테스트는 멈춘 점검이 있는 인스턴스 먼저). 반환 { reqId, target }.
  */
 export function enqueueJob(agent, spec = {}, { user = '', timeoutMs = 30_000, instance = '', now = Date.now(), sign = null } = {}) {
   prune(now);
@@ -241,10 +271,11 @@ export function enqueueJob(agent, spec = {}, { user = '', timeoutMs = 30_000, in
   const set = pendingByAgent.get(key) || new Set();
   if (set.size >= MAX_PENDING) throw new Error(`법인 '${agent}' 대기 명령이 ${MAX_PENDING}개를 넘었습니다 — RMA 가 폴링 중인지 확인하세요.`);
   const cfg = modeFor(agent);
-  const target = instance ? String(instance).trim() : pickInstance(agent, cfg.mode, { primary: cfg.primary, now });
+  const stopped = instance ? '' : stoppedTarget(agent, spec, now);
+  const target = instance ? String(instance).trim() : stopped || pickInstance(agent, cfg.mode, { primary: cfg.primary, now });
   const reqId = newReqId();
   if (typeof sign === 'function') spec = { ...spec, sig: sign(reqId) }; // 서명은 reqId 를 포함해야 하므로 여기서 붙인다
-  jobs.set(reqId, { reqId, agent: String(agent).trim(), spec, signed: !!spec.sig, user, timeoutMs, target: target || '', explicit: !!instance, mode: cfg.mode, instance: '', state: 'pending', createdAt: now, takenAt: null, claims: 0, claimDeadline: null, doneAt: null, result: null });
+  jobs.set(reqId, { reqId, agent: String(agent).trim(), spec, signed: !!spec.sig, user, timeoutMs, target: target || '', explicit: !!instance, stopped, mode: cfg.mode, instance: '', state: 'pending', createdAt: now, takenAt: null, claims: 0, claimDeadline: null, doneAt: null, result: null });
   set.add(reqId); pendingByAgent.set(key, set);
   wake(agent);
   return { reqId, target: target || '' };
@@ -399,9 +430,12 @@ export function setJobResult(reqId, result) {
     j.result.reason = j.result.reason ? `${LATE_RESULT_NOTE} ${j.result.reason}` : LATE_RESULT_NOTE;
     console.warn(`[rma] 잡 ${j.reqId} 미회신 종결 뒤 실제 결과 도착(${j.result.ok ? '성공' : '실패'}) — 이력을 갱신했다`);
   }
+  // 멈춘 인스턴스로 돌린 연결 테스트가 실패했으면 어디서 접속했는지 말한다 — 주 인스턴스에서는 통하는 계정일 수 있다(출발 주소를 가리는 서버)
+  if (j.stopped && j.result.reason && lc(j.instance) === lc(j.stopped)) j.result.reason += ` — 이 계정의 예약 점검이 멈춰 있는 RMA 인스턴스 ${j.instance} 에서 접속한 결과입니다.`;
   dropPending(j.agent, reqId);
   pushHistory(j, now);
   prune(now);
+  if (!late && !j.explicit && j.result.exitCode !== null && isCredTest(j.spec)) followStopped(j, now);   // 종료 코드가 있다 = 로그인이 통했다
   return true;
 }
 
@@ -459,6 +493,7 @@ export function noteHeartbeat(agent, instance, info = {}, { ip = '' } = {}) {
       enabled: arr('enabled', 200), disabled: arr('disabled', 200),
       enabledTests: arr('enabledTests', 200), disabledTests: arr('disabledTests', 200),
       serviceUnits: arr('serviceUnits', 100), allowReboot: !!info.policy.allowReboot, fileRoots: arr('fileRoots', 20),
+      allowSsh: !!info.policy.allowSsh,   // v3.123: 통합 계정 관리가 읽는다 — 이 칸을 버려 SSH 를 허용한 법인도 모두 '미허용' 으로 보였다
     } : null,
     scheduleVersion: Number(info.scheduleVersion) || 0, scheduledTests: Number(info.scheduledTests) || 0, outbox: Number(info.outbox) || 0,
     scheduleSigRejected: Math.max(0, Number(info.scheduleSigRejected) || 0),   // 결정(56~75) 64 F7: 서명 없음/불일치로 멈춘 script · ssh 점검 수(옛 엣지 0)
@@ -483,7 +518,9 @@ export function noteHeartbeat(agent, instance, info = {}, { ip = '' } = {}) {
       heartbeats.delete(oldKey);
     }
   }
-  heartbeats.set(key, { agent: a, instance: inst, lastSeen: now, info: safe });
+  // 멈춘 SSH 점검의 저장 계정 · 대상 — 배정에만 쓴다(info 밖에 두어 조회 응답에 싣지 않는다). 보내지 않는 옛 엣지는 빈 목록이다.
+  const sshStops = new Set((Array.isArray(info.sshStops) ? info.sshStops : []).slice(0, SSH_STOPS_MAX).filter((x) => x && typeof x.credentialId === 'string' && typeof x.host === 'string').map(stopKey));
+  heartbeats.set(key, { agent: a, instance: inst, lastSeen: now, info: safe, sshStops });
   return { ok: true };
 }
 

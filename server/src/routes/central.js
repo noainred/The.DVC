@@ -43,7 +43,7 @@ import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
 import { tokenMatches } from '../util/secureCompare.js';
 import { resolveAgentByToken, hasAnyAgentToken, listAgentTokens, agentTokensLoadError, noteAgentClaim } from '../central/agentTokens.js';
-import { setInventory, getInventory, listInventory } from '../central/inventory.js';
+import { setInventory, getInventory, listInventory, inventoryOwnerOf, inventoryOwnerPushAt, mayPushInventory, edgeSilentFor, noteInventoryHeard } from '../central/inventory.js';
 import { noteAgentIdentity, noteVcenterOwner } from '../central/agentIdentity.js';
 import { isMockVcenter } from '../mock/generator.js';
 import { setEdgeFleet, holdEdgeFleet } from '../central/fleet.js';
@@ -460,7 +460,7 @@ function agentOwnsVcenter(agent, vcenterId) {
  * ⚠ 공유 토큰에도 적용한다 — 소유권(누가)이 아니라 **대상의 구조적 성질**(엣지가 수집하지 않는 vCenter)이라 토큰 종류와 무관하다.
  * @returns {string|null} 거부 사유 또는 null(허용)
  */
-let _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null };
+let _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null, host: null };
 function vcCollectModes() {
   const now = Date.now();
   // v3.110(반증 3): 등록부 원문이 바뀌었으면(저장 · 다시 읽기) 5초를 기다리지 않는다 — 수집 방식 · 주소를 바꾼 직후 옛 판정으로 엣지 인벤토리를 받지 않게.
@@ -469,10 +469,12 @@ function vcCollectModes() {
   let unreadable = null;
   let prep = null;
   let corp = null;
+  let host = null;   // 번호 → 지금 등록된 주소(받은 인벤토리가 어느 주소의 것인지 적을 때)
   try {
     map = new Map();
     corp = new Map();
     const cfg = loadVcenterConfig();
+    host = new Map((cfg.vcenters || []).filter((v) => v && v.id != null && typeof v.host === 'string').map((v) => [String(v.id), v.host]));
     for (const v of cfg.vcenters || []) if (v && v.id != null) map.set(String(v.id), (v.collectMode || 'direct') === 'site' ? 'site' : 'direct');
     // 반증 v3.111-V5: 법인 관리 항목 → 담당 엣지(소문자). 인벤토리 · 쓰기 소유는 이것으로 판정한다(TOFU 아님).
     for (const v of cfg.vcenters || []) if (v && v.id != null && v.managedBy === 'corp' && String(v.corpAgent || '').trim()) corp.set(String(v.id), String(v.corpAgent).trim().toLowerCase());
@@ -493,9 +495,11 @@ function vcCollectModes() {
         : { at: now, reason: 'vcenters.json 을 해석하지 못했습니다(형식 · 복호 — 중앙 콘솔의 [config] 줄)' };
     }
   } catch { map = null; corp = null; }
-  _vcModes = { at: now, gen: vcenterConfigGeneration(), map, unreadable, prep, corp };
+  _vcModes = { at: now, gen: vcenterConfigGeneration(), map, unreadable, prep, corp, host };
   return map;
 }
+/** 지금 등록된 vCenter 주소(모르면 빈 글자) — 위와 같은 읽기. */
+function vcHostOf(vcenterId) { vcCollectModes(); return _vcModes.host?.get(String(vcenterId ?? '')) || ''; }
 /** 96회차: vCenter 등록부(vcenters.json)를 못 읽는 중이면 { at, reason }, 아니면 null(5초 캐시 — vcCollectModes 와 같은 읽기). */
 function vcRegistryUnreadable() { vcCollectModes(); return _vcModes.unreadable; }
 function edgeVcWriteDenied(vcenterId, { requireSite = false } = {}) {
@@ -513,7 +517,7 @@ function corpAgentOf(vcenterId) { vcCollectModes(); return _vcModes.corp?.get(St
 function prepFor(vcenterId, agent) { vcCollectModes(); const a = _vcModes.prep?.get(String(vcenterId ?? '')); return !!a && !!agent && a === String(agent).trim().toLowerCase(); }
 /** v3.110 시험용 — 소유 판정 두 갈래(설정 배포 대상 · 쓰기 소유). */
 export function _ownershipForTest() { return { edgeVcenterSet, agentOwnsVcenter }; }
-export function _resetVcModesForTest() { _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null }; }
+export function _resetVcModesForTest() { _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null, host: null }; }
 
 // 위임 잡(iDRAC 스캔·캡처) reqId 소유권 판정. reqId 는 예측가능(idscan_<time>_<seq>·cap_<time>_<seq>)
 // 하므로, 개별 토큰 agent 가 남의 reqId 로 진행/결과를 위조 주입하지 못하게 막는다. 공유 CENTRAL_TOKEN
@@ -910,6 +914,7 @@ centralRouter.post('/svcmon-config-ack', requireCentral(), (req, res) => {
  * 교체하면 새 엣지의 push 가 영구 403** 이었고, 유일한 해제 방법은 vCenter 를 등록부에서 지웠다 다시 넣는 것이었다.
  * ⚠ 보안 경계는 유지한다: 소유 엣지가 **살아 있는 동안**(시한 안에 push 하는 동안) 다른 엣지는 여전히 덮어쓸 수 없다.
  *   시한이 지난 인계는 그 vCenter 의 스냅샷이 이미 그만큼 낡은 경우뿐이고, 인계는 감사 로그·콘솔·응답에 남긴다.
+ *   침묵은 이 포탈이 듣고 있던 동안만 센다(v3.123 — `central/inventory.js edgeSilentFor`): 포탈이 막 켜졌거나 통신이 끊겼다 이어졌으면 한 시간을 계속 들은 뒤에만 넘긴다.
  */
 const INVENTORY_OWNER_HANDOVER_MS = (() => {
   const v = process.env.CENTRAL_INVENTORY_OWNER_HANDOVER_HOURS;
@@ -1198,6 +1203,7 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   // (엣지 A 가 남의 vCenter 스냅샷을 위조·블랭킹하는 것을 차단. 공유 토큰은 agent 가 없어 검사 생략 —
   //  완전 봉인은 CENTRAL_REQUIRE_AGENT_TOKEN=true.)
   let handover = null;
+  noteInventoryHeard();   // 이 포탈이 듣고 있다 — 엣지의 침묵은 듣고 있던 동안만 센다(v3.123 · 아래 소유 판정보다 먼저)
   // 반증 v3.111-V5: 법인 관리 항목은 담당 엣지(corpAgent)만 보낸다 — 먼저 올린 다른 엣지가 주인이 되어 담당 엣지를 영구히 막던 결함(TOFU).
   //   담당 엣지면 옛 주인(이관 전 엣지 등)과 상관없이 받는다(엣지 이관 V10 — 다음 push 의 주인이 담당 엣지가 된다).
   const corpOwner = req.centralAuth.mode === 'agent' ? corpAgentOf(b.vcenterId) : '';
@@ -1208,10 +1214,11 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   }
   if (req.centralAuth.mode === 'agent' && !corpOwner) {
     const cur = getInventory(String(b.vcenterId));
-    const owner = cur?.agent || '';
-    if (owner && owner.toLowerCase() !== agent.toLowerCase()) {
-      const silentMs = Date.now() - (Number(cur.pushAt || cur.at) || 0); // v2.600: 목록 보존(held) 중에도 엣지는 push 하고 있다 — 마지막 push 시각
-      if (INVENTORY_OWNER_HANDOVER_MS > 0 && silentMs > INVENTORY_OWNER_HANDOVER_MS) {
+    // v3.123 반증 D-3: 견줄 주인은 **인증된 주인**이 먼저다 — 공유 토큰이 이름만 바꿔 놓은 엣지가 자기 개별 토큰으로 자리를 얻지 못하고, 진짜 담당은 막히지 않는다(다음 push 로 스스로 낫는다).
+    const owner = inventoryOwnerOf(cur);
+    if (owner && !mayPushInventory(cur, agent)) {
+      const silentMs = Date.now() - inventoryOwnerPushAt(cur); // v2.600: 목록 보존(held) 중에도 엣지는 push 하고 있다 — 마지막 push 시각(v3.123: 그 주인의)
+      if (INVENTORY_OWNER_HANDOVER_MS > 0 && edgeSilentFor(inventoryOwnerPushAt(cur), INVENTORY_OWNER_HANDOVER_MS)) {   // 이 포탈이 듣지 못하던 시간은 침묵이 아니다(v3.123)
         // v2.599(EDGE2599-03): 소유 엣지가 시한 넘게 조용하다 — 인계한다(감사·콘솔·응답에 남긴다).
         handover = { from: owner, silentMs };
         console.warn(`[central] inventory 소유권 인계: vc=${b.vcenterId} ${owner} → ${agent} (옛 소유 엣지 마지막 push ${Math.round(silentMs / 3_600_000)}시간 전)`);
@@ -1220,7 +1227,7 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
         const hours = Math.round(INVENTORY_OWNER_HANDOVER_MS / 3_600_000);
         const reason = `vcenterId '${b.vcenterId}'는 '${owner}' 소유입니다(다른 엣지가 덮어쓸 수 없습니다).`
           + ` 담당 엣지를 교체했다면 중앙 관리자가 소유 엣지를 해제·지정하세요 — POST /api/admin/central/inventory/owner {vcenterId, agent}(agent 비우면 해제 → 다음 개별 토큰 push 가 소유).`
-          + (INVENTORY_OWNER_HANDOVER_MS > 0 ? ` 또는 옛 엣지의 마지막 push 후 ${hours}시간이 지나면 자동으로 넘겨받습니다(CENTRAL_INVENTORY_OWNER_HANDOVER_HOURS).` : '');
+          + (INVENTORY_OWNER_HANDOVER_MS > 0 ? ` 또는 옛 엣지의 마지막 push 후 ${hours}시간이 지나면 자동으로 넘겨받습니다(CENTRAL_INVENTORY_OWNER_HANDOVER_HOURS · 중앙이 막 켜졌거나 통신이 끊겼다 이어진 뒤에는 1시간을 더 기다립니다).` : '');
         // v2.570: 거부 기록에 종류를 남긴다 — '소유권' 과 '토큰 불일치' 는 조치가 다르다.
         res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason, vcenterId: String(b.vcenterId) };
         return res.status(403).json({ ok: false, reason, owner, ownerSilentMs: silentMs, handoverAfterMs: INVENTORY_OWNER_HANDOVER_MS || null });
@@ -1332,7 +1339,7 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   const genIn = b.generatedAt;
   const genAt = typeof genIn === 'number' && Number.isFinite(genIn) ? genIn : (typeof genIn === 'string' ? (capTrim(genIn, 40) || null) : null); // 17회차 반증(R-1): slice 는 원문 전체를 붙잡는다 — 평탄화(capTrim)
   // 결정(76~105 남긴 것 · 2026-11-20) A6: 인벤토리 파일 읽기 오류 창에서 이 push 가 빈 소유를 잡으면 감사 로그 · 콘솔에 남긴다 — 주체 이름은 개별 토큰으로 인증된 것만(verified).
-  const saved = setInventory(vcId, slice, agent, genAt, { verified: req.centralAuth.mode === 'agent', ip: req.socket?.remoteAddress || '' }) || {};
+  const saved = setInventory(vcId, slice, agent, genAt, { verified: req.centralAuth.mode === 'agent', confirmed: !!corpOwner || !!handover, ip: req.socket?.remoteAddress || '', host: vcHostOf(vcId) }) || {};
   // v2.898(반증 하-5): 사이트 위임으로 등록된 vCenter 만 받는다(등록부에 없는 id 를 바꿔 가며 메모리를 늘리지 못하게) ·
   //   받은 것으로 통째로 바꾼다 — 엣지가 접속처를 바꿔 캐시를 비웠으면 옛 vCenter 의 권한 목록을 중앙이 계속 보이지 않게(없으면 지운다).
   //   v2.901(점검 E3): 키가 없으면(옛 엣지 · 중앙 버전을 확인하지 못한 엣지) 직전 값을 그대로 둔다 — {} 일 때만 지운다.

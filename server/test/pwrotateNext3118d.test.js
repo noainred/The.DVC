@@ -106,7 +106,7 @@ test('③ 본인 OTP 를 받는 라우트는 전부 형식 검사 표(PRE_OTP)�
   // 회차 만들기 형식 검사는 ops.js 의 한 벌이다(v3.118 수정 Y10 — 라우트는 그 함수를 부르는 얇은 길 · createOp 도 같은 함수를 첫 줄에서 부른다)
   const opsSrc = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'ops.js'), 'utf8'));
   const fmt = opsSrc.slice(opsSrc.indexOf('export function createOpFormat'), opsSrc.indexOf('export async function createOp('));
-  assert.match(src.slice(src.indexOf('export async function createOpFormat'), src.indexOf('const noFormat')), /O\.createOpFormat\(b\)/, '라우트는 ops.createOpFormat 을 부른다(두 벌이 아니다)');
+  assert.match(src.slice(src.indexOf('export async function createOpFormat'), src.indexOf('const body = ')), /O\.createOpFormat\(b\)/, '라우트는 ops.createOpFormat 을 부른다(두 벌이 아니다)');
   assert.match(opsSrc.slice(opsSrc.indexOf('export async function createOp('), opsSrc.indexOf('const settings = loadSettings()')), /createOpFormat\(input\)/, 'createOp 도 같은 함수를 설정 · 대상 목록을 읽기 전에 부른다');
   for (const [name, seg] of [['PRE_OTP', table], ['createOpFormat', fmt]]) {
     assert.ok(seg.length > 200, name);
@@ -157,16 +157,17 @@ test('③ 형식 검사 표 — 라우트마다 틀린 본문은 400, 맞는 본
   const id = { id: 'op-none' };
   const link = { url: 'ldaps://dc1.corp.example', baseDn: 'DC=corp,DC=example', bindDn: 'CN=reader,DC=corp,DC=example' };
   const CASES = [
-    ['put /pwrotate/settings', {}, [{}, { settings: null }, { settings: [1] }, { settings: { linuxLogin: ['CORP\\admin'] } }, { settings: { window: 'x' } }, { settings: { window: { tz: 'Not/AZone' } } }, { settings: { window: { tzByCorp: ['a'] } } }, { settings: { window: { tzByCorp: { vc1: 7 } } } }], [{ settings: { batchSize: 5 } }, { settings: { window: { tz: 'Europe/Warsaw', tzByCorp: { vc1: 'America/New_York' } } } }, { settings: { window: { tzByCorp: {} } } }]],
+    ['put /pwrotate/settings', {}, [{}, { settings: null }, { settings: {} }, { settings: { failpct: 3 } }, { settings: { breaker: { failpct: 3 } } }, { settings: { window: { timezone: 'UTC' } } }, { settings: { complexity: { len: 9 } } }, { settings: [1] }, { settings: { linuxLogin: ['CORP\\admin'] } }, { settings: { window: 'x' } }, { settings: { window: { tz: 'Not/AZone' } } }, { settings: { window: { tzByCorp: ['a'] } } }, { settings: { window: { tzByCorp: { vc1: 7 } } } }], [{ settings: { batchSize: 5 } }, { settings: { window: { tz: 'Europe/Warsaw', tzByCorp: { vc1: 'America/New_York' } } } }, { settings: { window: { tzByCorp: {} } } }]],
     ['post /pwrotate/settings/approve', {}, [{}, { digest: 7 }, { digest: '' }], [{ digest: 'abc' }]],
     ['post /pwrotate/extra-targets', {}, [{}, { servers: [] }, { servers: 'x' }, { servers: [{ host: '127.0.0.1', kind: 'bm-linux' }] }, { servers: [{ host: '10.1.1.1', kind: 'solaris' }] }, { servers: [{ host: '10.1.1.1', kind: 'bm-linux' }, { host: '10.1.1.1', kind: 'bm-linux' }] }], [{ servers: [{ host: '10.1.1.1', kind: 'bm-linux', corp: 'anything' }] }]],
     ['post /pwrotate/marks', {}, [{}, { key: 'no-colon' }, { key: 'vm:1', kind: 'solaris' }, { key: 'vm:1', kind: 7 }, { key: 'vm:1', laps: 'yes' }], [{ key: 'vm:1', kind: 'linux' }, { key: 'vm:1', kind: '' }, { key: 'vm:1' }, { key: 'vm:1', laps: true }]],
     ['post /pwrotate/ops', {}, [{}, { ...OP_BODY, kind: 'x' }, { ...OP_BODY, campaign: ['a'] }, { ...OP_BODY, method: 'magic' }, { ...OP_BODY, candidates: 'Old#Pass1' }, { ...OP_BODY, candidates: ['a\nb'] }, { ...OP_BODY, candidates: ['x'.repeat(257)] }, { ...OP_BODY, accounts: { winLogin: ['admin@corp.example'] } }, { ...OP_BODY, method: 'compose', rule: { tokens: [] } }], [OP_BODY]],
-    ['post /pwrotate/ops/:id/precheck', id, [{ keys: 'x' }, { keys: [1] }, { all: 'yes' }, { all: 1 }], [{}, { keys: ['x:1'] }, { all: true }]],
+    ['post /pwrotate/ops/:id/precheck', id, [{ keys: 'x' }, { keys: [1] }, { keys: [] }, { all: 'yes' }, { all: 1 }], [{}, { keys: ['x:1'] }, { all: true }]],
     ['post /pwrotate/ops/:id/plan', id, [{ secret: 7 }, { seed: ['a'] }, { single: 'x' }, { single: [] }, { single: { values: 'x' } }, { single: { values: { '*': 7 } } }], [{}, { secret: 'Blue!river7' }, { single: { values: { '*': 'Same#Value-1' } } }]],
-    ['post /pwrotate/ops/:id/wave', id, [{ corps: 'vc1' }, { keys: { a: 1 } }, { ackAttention: 'true' }], [{}, { corps: ['vc1'], ackAttention: true }]],
-    ['post /pwrotate/ops/:id/verify', id, [{ re: 'true' }, { re: 1 }, { keys: 'x' }], [{}, { re: true }, { keys: ['x:1'] }]],
-    ['post /pwrotate/ops/:id/retry', id, [{ keys: {} }, { keys: [''] }], [{}, { keys: ['x:1'] }]],
+    ['post /pwrotate/ops/:id/wave', id, [{ corps: 'vc1' }, { keys: { a: 1 } }, { ackAttention: 'true' }, { seen: 'x' }, { seen: [0, 5] }, { seen: { wave: 0 } }, { seen: { wave: '0', count: 5 } }, { corps: [] }, { keys: [] }, { keys: [''] }], [{}, { corps: ['vc1'], ackAttention: true }, { corps: ['vc1', ''] }, { seen: { wave: 0, count: 5 } }]],
+    ['post /pwrotate/ops/:id/approve', id, [{}, { digest: '' }, { digest: 7 }, { digest: ['a'] }], [{ digest: 'abc' }]],
+    ['post /pwrotate/ops/:id/verify', id, [{ re: 'true' }, { re: 1 }, { keys: 'x' }, { keys: [] }], [{}, { re: true }, { keys: ['x:1'] }]],
+    ['post /pwrotate/ops/:id/retry', id, [{}, { keys: {} }, { keys: [''] }, { keys: [] }], [{ keys: ['x:1'] }]],   // v3.123(반증 E-18): 고른 서버가 없는 요청이 본인 OTP 를 쓰고 나서 거절됐다
     ['post /pwrotate/ops/:id/resolve', id, [{}, { confirmed: true }, { key: 'x:1' }, { key: 'x:1', confirmed: 'true' }, { key: 'x:1', confirmed: 1 }, { key: ['x:1'], confirmed: true }], [{ key: 'x:1', confirmed: true }]],
     ['post /pwrotate/ops/:id/close', id, [{ cancel: 'true' }, { cancel: 1 }, { cancel: {} }], [{}, { cancel: true }, { cancel: false }]],
     ['post /pwrotate/ledger/reveal', {}, [{}, { key: 'x:1' }, { account: 'root' }, { key: 'x:1', account: 'root', which: 'all' }, { key: 7, account: 'root' }], [{ key: 'x:1', account: 'root' }, { key: 'x:1', account: 'root', which: 'dropped' }]],
@@ -189,7 +190,7 @@ test('③ 형식 검사 표 — 라우트마다 틀린 본문은 400, 맞는 본
     assert.throws(() => RT.PRE_OTP[key](reqOf(key, { params: { id: '' } })), (e) => e.status === 400, key);
     assert.doesNotThrow(() => RT.PRE_OTP[key](reqOf(key, { params: { id: 'zzz' } })), key);
   }
-  for (const key of ['post /pwrotate/settings/approval-cancel', 'post /pwrotate/ops/:id/approve']) { seen.add(key); assert.equal(RT.PRE_OTP[key](reqOf(key)), null); }
+  { const key = 'post /pwrotate/settings/approval-cancel'; seen.add(key); assert.deepEqual([RT.PRE_OTP[key](reqOf(key)), RT.PRE_OTP[key](reqOf(key, { body: { digest: 'abc' } }))], [{ digest: '' }, { digest: 'abc' }]); for (const digest of [7, ['abc'], '']) assert.throws(() => RT.PRE_OTP[key](reqOf(key, { body: { digest } })), (e) => e.status === 400); }
   assert.deepEqual([...seen].sort(), Object.keys(RT.PRE_OTP).sort(), '표의 모든 줄을 시험했다');
 });
 
@@ -244,7 +245,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   assert.deepEqual({ dropValues: pv.dropValues, dropServers: pv.dropServers, closed: pv.closed, attentionLeft: pv.attentionLeft }, { dropValues: 0, dropServers: 0, closed: true, attentionLeft: 2 });
   // 남는 서버의 상태 집합은 러너의 닫기와 같은 집합이다(소스 대조)
   const runner = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'runner.js'), 'utf8'));
-  const seg = runner.slice(runner.indexOf('async function closeOpInner'));
+  const seg = runner.slice(runner.indexOf('async function sweepPlans('));   // v3.123: 예정 값을 거두는 부분이 따로 나뉘었다(닫힘을 먼저 쓴다)
   const m = /op_targets WHERE op_id = \? AND state IN \(([^)]+)\)/.exec(seg);
   assert.ok(m, '러너 닫기의 남는 상태 질의');
   assert.deepEqual(m[1].split(',').map((x) => x.trim().replace(/'/g, '')).sort(), [...O.CLOSE_LEFT_STATES].sort());
@@ -470,7 +471,7 @@ test('화면 — 닫기 · 취소 · 미변경 정리는 확인 창을 거친다
   assert.match(common, /export function TwinNote\(\{ twin \}\) \{\s*if \(!twin \|\| typeof twin !== 'object' \|\| !twin\.key\) return null;/);
   assert.match(run, /<TwinNote twin=\{r\.twin\} \/>/); assert.match(targets, /r\.twin\?\.key \?/, '대상 탭은 별도 열(시안 ⑫ — v3.118 수정 Y2)'); assert.equal(/<TwinNote/.test(targets), false);
   // 새 값 만들기 — 견주지 못한 수 · 새 사유 문구는 서버 표(labels)에서
-  assert.match(run, /x\.uncompared > 0/); assert.match(run, /planFail\.uncompared > 0/);
+  assert.match(run, /\(x\) => planDone\(x\)\.text/); assert.match(run, /planFail\.uncompared > 0/);   // 성공한 결과의 문구는 순수 함수 하나(pwText.planDone — 화면 시험 pwRunText)
   assert.match(run, /labels\.issue\[i\] \|\| labels\.reason\?\.\[i\] \|\| i/);
   const text = read('pwText.js');
   assert.equal(/twin-changed|same-as-current/.test(text + run + common + targets), false, '새 사유 문구를 웹에 두 벌로 두지 않는다(서버 labels)');

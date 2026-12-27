@@ -66,7 +66,7 @@ test('게스트 공용 계정 — 그 vCenter 에서 그 계정을 쓰는 VM 이
     vm('vcA', 5, { template: true }), vm('vcA', 6, { name: 'vCLS-11' }), vm('vcA', 7),                // 7 은 VM 별 다른 계정
     vm('vcB', 1), vm('vcB', 2), vm('vcC', 1), vm('vcE', 1)];
   const central = { vcenters: {
-    vcA: { username: 'Root', password: 'old', winUsername: 'Administrator', winPassword: 'old',
+    vcA: { username: 'root', password: 'old', winUsername: 'Administrator', winPassword: 'old',
       vms: { 'vcA:vm-1': { username: 'root', password: NEW }, 'vcA:vm-2': { username: 'root', password: '', passwordless: true }, 'vcA:vm-7': { username: 'svc', password: 'x' } } },
     vcB: { username: 'root', password: 'old' },
     vcD: { username: 'root', password: 'old' },                                                         // 스냅샷에 VM 이 없는 vCenter
@@ -173,7 +173,7 @@ test('게스트 조사 작업 — 비밀번호 전용 저장(실제 저장소): 
 test('iDRAC 공통 계정 — 사본을 둔 장비(지금 등록부에 있는 Dell)가 전부 같은 새 값으로 검증됐을 때만 갱신(지워진 사본 id 는 세지 않는다 · 계정을 바꾼 장비는 검증 안 됨)', async () => {
   resetRun();
   const NEW = 'New#IdracAcc-1';
-  const devs = [{ id: 'd1', host: 'https://10.3.0.1', username: 'root' }, { id: 'd2', host: 'https://10.3.0.2', username: 'ROOT' }, { id: 'd3', host: 'https://10.3.0.3', username: 'root' },
+  const devs = [{ id: 'd1', host: 'https://10.3.0.1', username: 'root' }, { id: 'd2', host: 'https://10.3.0.2', username: 'root' }, { id: 'd3', host: 'https://10.3.0.3', username: 'root' },
     { id: 'd4', host: 'https://10.3.0.4', username: 'root' }, { id: 'd5', host: 'https://10.3.0.5', username: 'other' }, { id: 'd6', host: 'https://10.3.0.6', username: 'Administrator', vendor: 'hpe' }, { id: 'om', host: 'https://10.3.0.9', username: 'root', type: 'ome' }];
   const accounts = [{ id: 'a1', kind: 'idrac', username: 'root', password: 'old', copies: ['d1', 'd2', 'gone', 'd6', 'om'] }, { id: 'a2', kind: 'idrac', username: 'root', password: 'old', copies: ['d3', 'd4'] },
     { id: 'a3', kind: 'idrac', username: 'root', password: 'old', copies: ['d5'] }, { id: 'a4', kind: 'os', username: 'root', password: 'old', copies: ['d1'] }, { id: 'a5', kind: 'idrac', username: 'root', password: 'old', copies: ['gone'] }];

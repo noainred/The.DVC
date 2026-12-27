@@ -7,6 +7,7 @@
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { Client as SSHClient } from 'ssh2';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { createRequire } from 'node:module';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
@@ -161,11 +162,55 @@ const LEGACY_ALGOS = (() => {
 })();
 const NO_MATCH = /no matching (key exchange|host key|cipher|MAC|compression)|Handshake failed/i;
 
-function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null }) {
+/*
+ * ── 로그인이 비밀번호 하나로 끝나지 않는 갈래(v3.123 반증 A-12 — 선택 `strictLogin` · 기본은 예전 그대로) ──
+ * 예전에는 ① 질문형만 받는 서버에서 만료된 계정이 '새 비밀번호' 를 물어도 같은 비밀번호로 답했고(거부로 끝나 맞는 값이 '틀린 값' 으로 굳음)
+ *   ② 비밀번호가 **맞아서** 두 번째 인증 수단을 요구하는 답(RFC 4252 partial success)도 '인증 거부' 로 나왔다. 켜면 답하지 않고 끊고, 까닭을 code 로 던진다.
+ */
+export const SSH_LOGIN_EXPIRED = 'SSH_LOGIN_EXPIRED';   // 서버가 새 비밀번호를 정하라고 한다(만료 · 다음 로그인 때 변경)
+export const SSH_LOGIN_MORE = 'SSH_LOGIN_MORE';         // 비밀번호 말고 다른 확인을 더 요구한다
+/** accepted = 보낸 비밀번호가 **맞았다**는 것을 서버의 다음 걸음이 말해 준다. ⚠ 문구에 '인증 실패' 를 쓰지 않는다 — 자격증명이 틀린 것이 아니다(`isSshAuthError` · `util/authGuard.js` 가 문구를 본다). */
+function sshLoginStop(code, accepted) {
+  const e = new Error(code === SSH_LOGIN_EXPIRED
+    ? 'SSH 서버가 새 비밀번호를 정하라고 합니다(만료) — 답하지 않고 끊었습니다.'
+    : 'SSH 서버가 비밀번호 말고 다른 확인을 더 요구합니다 — 답하지 않고 끊었습니다.');
+  e.code = code;
+  if (accepted) e.accepted = true;
+  return e;
+}
+const ASK_PASSWORD = /passw|암호|비밀번호/i;
+const ASK_NEW = /\bnew\b.{0,40}passw|새 .{0,10}(?:암호|비밀번호)/i;
+/** 만료 대화의 다른 물음(현재 비밀번호를 다시 · 만료를 말하는 물음) — 이미 한 번 답한 뒤에만 그렇게 읽는다. */
+const ASK_CHANGE = /\b(?:current|old)\b.{0,40}passw|passwords? (?:has |have |is )?expired|change your password|(?:현재|이전)\)? .{0,10}(?:암호|비밀번호)|(?:암호|비밀번호).{0,20}만료/i;
+const ASK_OTHER = /verification|one[- ]?time|\botp\b|passcode|\btokens?\b|\bcode\b|\bpin\b|(?:second|2nd) factor|\b[2m]fa\b|authenticator|yubikey|challenge|\bresponse\b|인증 ?(?:번호|코드)|일회용|보안 ?(?:번호|코드)/i;
+/** 비워 둬도 되는 물음(SSSD 의 'Second Factor (optional): ') — 빈 답이 '비밀번호만' 이라는 뜻이다. 같은 비밀번호를 두 번 넣으면 SSSD 는 비밀번호 + 인증번호를 붙여 쓴 값으로 읽는다(pam_sss.c prompt_2fa). */
+const ASK_OPTIONAL = /\(optional\)/i;
+/** 물음 글의 마지막 줄 — sshd(PAM)는 앞선 안내 글을 다음 물음 앞에 붙여 한 글로 보낸다. */
+const askLine = (s) => String(s ?? '').slice(-2000).split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
+/** 물음에 든 '계정@서버' 는 빼고 본다('Password for root@code-01: ' — Kerberos · FreeBSD) — 서버 이름의 낱말(code · token · new)로 다른 물음이라고 읽지 않는다. */
+const noHost = (ask) => ask.replace(/\S{1,64}@\S{1,253}/g, ' ');
+/**
+ * 질문형 요청 하나의 종류(순수). 'password' = 비밀번호로 답한다 · 'change' = 새 비밀번호를 정하라는 것 · 'more' = 다른 확인(인증번호 등)을 묻는 것.
+ *  · 첫 물음은 다른 확인의 낱말(인증번호 · 토큰 · PIN …)이 있을 때만 답하지 않는다 — 'Password & verification code:' 처럼 함께 묻는 것도 그렇다(비밀번호만 넣으면 거부가 쌓인다). 그 밖에는 어느 말이든 예전처럼 답한다.
+ *  · 그 뒤의 물음은 비밀번호 물음이거나 첫 물음과 같은 글일 때만 답한다(LDAP 를 함께 쓰는 서버는 모듈마다 한 번씩 'Password:' 를 묻는다).
+ *  · **물음 줄만** 본다 — 앞에 붙은 안내('90일마다 바꿔야 합니다' 같은 고정 문구)로 '만료' 라고 하지 않는다: 답한 뒤의 'change' 는 앞의 답이 맞았다는 근거로 쓰인다(`accepted`).
+ * @param {string[]} asks 물음 글 · @param {{first?:string|null}} [o] first = 이미 답한 첫 물음(없으면 null)
+ */
+export function sshAskKind(asks, { first = null } = {}) {
+  let kind = 'password';
+  for (const raw of asks) {
+    const ask = askLine(raw); const words = noHost(ask);
+    if (ASK_NEW.test(words) || (first != null && ASK_CHANGE.test(words))) return 'change';
+    if (ASK_OPTIONAL.test(ask)) continue;
+    if (ASK_OTHER.test(words) || (first != null && ask !== first && !ASK_PASSWORD.test(words))) kind = 'more';
+  }
+  return kind;
+}
+
+function connect({ host, port = 22, username, password, privateKey, passphrase, readyTimeout = SSH_READY_TIMEOUT_MS, signal, trace = null, verbose = false, _legacy = false, singlePasswordAttempt = false, onPasswordSent = null, lookup = null, strictLogin = false }) {
   // 2회차 보안 B1: 비밀번호(또는 k-i 답)를 **실제로 보냈는가** — 보낸 뒤 시한 · 끊김이면 판정은 서버 쪽에서 끝났을 수 있다(계정 잠금 횟수에 든다).
   //   호출부(계정 탐침)가 ‘연결 실패(비밀번호 안 감)’ 와 가르게 알린다. 오류를 바꾸지 않는다(호출부 콜백 한 번).
   let pwSentNoted = false;
-  let partialAuth = false;   // 서버가 ‘보낸 비밀번호는 맞다 · 다른 인증이 더 필요하다’ 고 답했다(RFC 4252 5.1 partial success — 2단계 인증). 한 번만 모드에서만 본다
   const notePwSent = () => { if (pwSentNoted) return; pwSentNoted = true; try { onPasswordSent?.(); } catch { /* 알림 실패는 접속을 바꾸지 않는다 */ } };
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
@@ -175,10 +220,15 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     let hk = null; // 호스트키 판정(S-01) — 거부면 error 를 호스트키 오류로 바꾼다
     say(`SSH 접속 시도 → ${host}:${port} 계정=${username || '(없음)'} 인증=${privateKey ? '개인키' : '비밀번호'}${_legacy ? ' [구형 알고리즘 포함 재시도]' : ''} (readyTimeout ${Math.round(readyTimeout / 1000)}s)`);
     // 취소(signal) — 호출자의 장비당 타임아웃이 접속 대기 중에 만료되면 접속 시도 자체를 끊는다.
-    const onAbort = () => { try { conn.end(); } catch { /* */ } say('SSH 접속 취소(호출자 타임아웃)', 'error'); reject(new Error('SSH 접속 취소(타임아웃)')); };
+    let naming = null;     // 이름이 풀리기를 기다리는 소켓(lookup 을 준 호출만) — 취소되면 여기서 끊는다(뒤늦게 풀려 붙지 않게)
+    const onAbort = () => { try { conn.end(); naming?.destroy(); } catch { /* */ } say('SSH 접속 취소(호출자 타임아웃)', 'error'); reject(new Error('SSH 접속 취소(타임아웃)')); };
     signal?.addEventListener('abort', onAbort, { once: true });
+    // strictLogin 이 로그인을 그만둔 자리 — 뒤이어 오는 error · close 는 이 접속의 결말이 아니다
+    let halted = false;
+    const halt = (e) => { halted = true; settled = true; signal?.removeEventListener('abort', onAbort); say(`${e.message} +${Date.now() - t0}ms`, 'warn'); try { conn.end(); } catch { /* */ } reject(e); };
     conn.on('ready', () => { signal?.removeEventListener('abort', onAbort); say(`SSH 세션 준비 완료(인증 성공) +${Date.now() - t0}ms`); resolve(conn); });
     conn.on('error', (e) => {
+      if (halted) return;
       signal?.removeEventListener('abort', onAbort);
       // S-01: 호스트키 거부는 ssh2 가 'Host denied (verification failed)' 로만 말한다 — 원인(승인 대기·변경·거부)과
       //   조치(설정에서 승인)를 담은 오류로 바꾼다. 인증 실패로 읽히지 않게 code 가 따로 있다(머리말 ⚠⚠).
@@ -193,10 +243,9 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       if (LEGACY_FALLBACK && LEGACY_ALGOS && !_legacy && NO_MATCH.test(e.message || '')) {
         say('알고리즘 협상 실패 → 구형 알고리즘(diffie-hellman-group1-sha1/ssh-dss/aes-cbc 등)까지 열어 1회 재시도합니다.', 'warn');
         try { conn.end(); } catch { /* */ }
-        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent }).then(resolve, reject);
+        connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, lookup, strictLogin }).then(resolve, reject);
         return;
       }
-      if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
       reject(e);
     });
     // 준비(ready) 전에 연결이 닫히면(서버가 핸드셰이크/인증 중 소켓을 끊는 경우 ssh2 는 'error' 없이 'close' 만 낼 수 있다)
@@ -215,12 +264,21 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     }
     // password 대신 keyboard-interactive 만 허용하는 서버 지원(ssh2는 명시적으로 켜야 시도).
     // 같은 비밀번호로 모든 프롬프트에 응답한다.
+    let firstAsk = null;   // strictLogin — 이미 답한 첫 물음
     conn.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
+      if (strictLogin && prompts.length) {
+        const asks = prompts.map((p) => p?.prompt);
+        const kind = sshAskKind(asks, { first: firstAsk });
+        if (kind !== 'password') return halt(sshLoginStop(kind === 'change' ? SSH_LOGIN_EXPIRED : SSH_LOGIN_MORE, kind === 'change' && firstAsk != null));
+        if (firstAsk == null) firstAsk = askLine(asks[0]);
+      }
       say(`keyboard-interactive 프롬프트 ${prompts.length}개 — 같은 비밀번호로 응답`, 'debug');
       // 14회차 R14-M1: 한 번만 모드에서는 빈 비밀번호로 답해도 '보냄' 이다(서버가 그 답을 확인한다 — 잠금 횟수에 든다)
       if ((password || singlePasswordAttempt) && prompts.length) notePwSent();
-      finish(prompts.map(() => password || ''));
+      finish(prompts.map((p) => (strictLogin && ASK_OPTIONAL.test(askLine(p?.prompt)) ? '' : password || '')));
     });
+    // 비밀번호 방식의 만료(RFC 4252 §8 PASSWD_CHANGEREQ) — ssh2 는 듣는 이가 없으면 시한까지 매달린다. 규격이 '맞은 값' 까지 약속하지는 않는다(accepted 없음)
+    if (strictLogin) conn.on('change password', () => halt(sshLoginStop(SSH_LOGIN_EXPIRED, false)));
     const auth = { host, port, username, readyTimeout, keepaliveInterval: 15000 };
     // S-01: 호스트키 확인 — 키 교환 안에서, 비밀번호를 보내기 **전에** 판정한다. 이 줄을 지우면 ssh2 가 어떤 키든 받는다.
     auth.hostVerifier = makeSshHostVerifier(host, port, (r) => {
@@ -245,8 +303,8 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         let step = 0;
         auth.authHandler = (left, partial) => {
           step += 1;
-          if (partial === true) partialAuth = true;
           if (step === 1) return 'none';
+          if (strictLogin && partial === true && pwSentNoted) { halt(sshLoginStop(SSH_LOGIN_MORE, true)); return false; }   // 보낸 것은 받아들여졌고, 서버가 다른 수단을 더 요구한다
           if (step === 2 && Array.isArray(left)) {
             say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
             if (left.includes('password')) { notePwSent(); return 'password'; }
@@ -260,8 +318,30 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     // '자세히'(ssh -vvv 상당): ssh2 의 debug 콜백은 소켓 연결·ident 교환·KEXINIT·인증 방식 시도·채널 열기까지
     // 프로토콜 단계마다 한 줄씩 남긴다. 비밀번호는 찍히지 않는다(ssh2 가 로그에 넣지 않음).
     if (verbose && trace) auth.debug = (m) => say(`ssh2: ${m}`, 'debug');
-    conn.connect(auth);
+    // v3.123(선택): 이름으로 적은 대상은 **접속하는 순간** 풀린 주소를 본다(`util/ssrfLookup.js` — 포탈 자신 · 링크로컬이면 붙지 않는다). ssh2 는 lookup 을 받지 않고
+    //   열린 소켓만 받으므로 소켓을 여기서 연다(그 뒤의 시한 · 오류 · 닫힘은 ssh2 가 똑같이 다룬다). 주지 않으면 예전 그대로다 — 주소로 적은 대상은 풀 이름이 없다.
+    if (!lookup || net.isIP(String(host))) return conn.connect(auth);
+    // 반증 A-8: 접속 시한(readyTimeout)은 **이름이 풀린 뒤부터** 잰다(이름 풀이는 lookup 이 자기 시한을 갖는다). 함께 재면 이름이 늦게 풀린 서버에서 비밀번호를 보낸 뒤에 시한이 걸려
+    //   '답을 받지 못한 시도' 가 된다. 주소가 여럿인 이름(서버의 주소 둘 · 듀얼스택)은 Node 가 앞 주소를 250ms 만에 끊는다(실측 253ms) — 왕복 800ms 법인은 붙지 못하므로 3초를 준다.
+    const sock = net.connect({ host, port, lookup, autoSelectFamilyAttemptTimeout: 3_000 });
+    sock.setMaxListeners(0); auth.sock = sock; naming = sock;
+    const fail = (e) => { signal?.removeEventListener('abort', onAbort); sock.destroy(); reject(e); };
+    // 'lookup' 은 풀지 못한 때도 온다 — 그 오류는 바로 뒤에(다음 틱) 소켓의 error 로 와서 ssh2 를 거쳐 위의 처리기로 간다
+    sock.once('lookup', () => { naming = null; try { conn.connect(auth); } catch (e) { fail(e); } });
+    sock.once('error', (e) => { if (naming) fail(e); });
   });
+}
+/**
+ * 표준 입력을 준 명령에서 그 입력을 **한 바이트도 보내지 못한** 실패에 표지를 단다(v3.123 반증 A-9 — 표준 입력은 채널을 받은 뒤에 쓰므로, 채널을 받기 전의 실패는 전부 그렇다).
+ *  · noInput — 표준 입력이 나가지 않았다. 명령은 빈 입력으로 돌았을 수 있다(요청을 보낸 뒤 끊긴 것도, 서버가 명령을 거절한 것도 ssh2 는 같은 'Unable to exec' 로 준다).
+ *  · notStarted — 명령 요청 자체가 나가지 않았다: 이미 끊긴 접속 · 채널이 열리지 않음(그때의 끊김이 'No response from server').
+ * 시한 · 채널 오류에는 달지 않는다 — 그때는 값이 나갔을 수 있다. 표준 입력을 주지 않는 호출(다른 기능 대부분)의 오류는 그대로다.
+ */
+const NOT_ASKED = /^(?:Not connected|No free channels available|Channel is not open|No response from server|\(SSH\) Channel open failure)/;
+function unsent(e, opts) {
+  if (typeof opts?.stdin !== 'string' || !e || typeof e !== 'object') return e;
+  try { e.noInput = true; if (NOT_ASKED.test(String(e.message || ''))) e.notStarted = true; } catch { /* 고정된 객체 — 표지 없이 던진다 */ }
+  return e;
 }
 
 // exec 는 **반드시 타임아웃 + stream error 처리**가 있어야 한다. 멈춘 mount 위의 df 처럼
@@ -274,8 +354,9 @@ export const EXEC_MAX_OUTPUT = Math.max(64 * 1024, envPositive(process.env.SSH_E
 function exec(conn, command, rawTimeoutMs = SSH_EXEC_TIMEOUT_MS, opts = {}) {
   const timeoutMs = execTimeoutMs(rawTimeoutMs, opts);
   return new Promise((resolve, reject) => {
-    conn.exec(command, (err, stream) => {
-      if (err) return reject(err);
+    const run = (cb) => { try { conn.exec(command, cb); } catch (e) { reject(unsent(e, opts)); } };   // 끊긴 접속이면 ssh2 가 그 자리에서 던진다('Not connected')
+    run((err, stream) => {
+      if (err) return reject(unsent(err, opts));
       let stdout = '', stderr = '', done = false, bytes = 0;
       const finish = (fn, arg) => { if (done) return; done = true; clearTimeout(timer); fn(arg); };
       const kill = () => { try { stream.close?.(); } catch { /* */ } try { stream.destroy?.(); } catch { /* */ } };

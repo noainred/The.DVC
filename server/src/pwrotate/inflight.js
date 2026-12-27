@@ -15,6 +15,8 @@ const id64 = (v) => String(v ?? '').slice(0, 64);
 
 export function noteRunStart(opId, mode, now = Date.now()) { _runs.set(id64(opId), { mode: String(mode || '').slice(0, 16), since: now }); }
 export function noteRunEnd(opId) { _runs.delete(id64(opId)); }
+/** 그 회차가 지금 **서버를 바꾸는 중**인가 — 멈춘 단계를 둔 채 점검 · 검증만 도는 회차는 아니다(회차 상태 칸은 둘을 가르지 않는다). */
+export const runChanging = (opId) => _runs.get(id64(opId))?.mode === 'change';
 export function noteEdgeJobStart(jobId, kind, n, now = Date.now()) { _jobs.set(id64(jobId), { kind: String(kind || '').slice(0, 16), n: Number.isSafeInteger(n) && n > 0 ? n : 0, since: now }); }
 export function noteEdgeJobEnd(jobId) { _jobs.delete(id64(jobId)); }
 

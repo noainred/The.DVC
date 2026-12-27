@@ -11,8 +11,10 @@
 import { runTarget, verifyTarget, sendLog, verifyResult } from './engine.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolRun } from '../util/pool.js';
+import { demoNow } from './demoMode.js';
 
-export const TARGET_MS = Object.freeze({ precheck: 90_000, change: 180_000, verify: 60_000 });
+/** 대상 한 대의 시한. 검증은 로그인 계정으로 들어가 점검 · 승격 확인 · 계정마다 해시 대조를 한다 — 게스트 통로는 실행 한 번이 왕복 열댓 번이라 왕복 800ms 에서 세 계정이 60초에 가깝다. */
+export const TARGET_MS = Object.freeze({ precheck: 90_000, change: 180_000, verify: 120_000 });
 export const BATCH_MAX = 10;
 /** 묶음 전체 시한(대상 수 · 동시 실행 수로 계산) — 엣지 위임 회신 시한이 이 값을 쓴다. */
 export function batchBudgetMs(mode, n, concurrency = 4) {
@@ -45,12 +47,13 @@ export function sessionView(base, signal, Client) {
 let _testChannels = null;
 /** 테스트 전용 — 통로 묶음을 만드는 함수를 바꿔 끼운다(null 이면 원래대로). */
 export function _setChannelsForTest(fn) { _testChannels = fn; }
+/** 지금 가짜(데모) 통로로 도는가 — 그 결과로는 실제 자리(저장 계정 · 엣지)를 건드리지 않는다. 시험이 통로를 끼웠으면 데모가 아니다. */
+export const demoChannelsInUse = () => !_testChannels && demoNow();
 
 /** 이 노드의 통로 묶음. */
 async function localChannels(signal) {
   if (_testChannels) return _testChannels();
-  const { isMockMode } = await import('../mock/demo/flags.js');
-  if (isMockMode()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels({ loadTargets: async (kind) => (await import('./targets.js')).loadTargets(kind) }); }
+  if (demoNow()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels({ loadTargets: async (kind) => (await import('./targets.js')).loadTargets(kind) }); }
   const clients = new Map();   // vcenterId → Promise<{c, dlHostsOf}>
   const clientFor = async (vcenterId, targetSignal = null) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');
@@ -76,7 +79,7 @@ async function localChannels(signal) {
   const directLogin = async (t, account, password, sig, onAsk) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');
     const c = new VimSoapClient({ id: `esxi-direct:${t.key}`, host: `https://${t.host}`, username: account, password, timeoutMs: 20_000 }, { signal: sig });
-    await c.login({ onAsk });
+    await c.login({ onAsk });   // onAsk = 비밀번호를 싣기 직전 — 앞의 서비스 정보 조회에서 실패하면 부르지 않는다(시도로 세지 않는다)
     await c.logout({ timeoutMs: 5_000 }).catch(() => {});
   };
   return {
@@ -88,7 +91,7 @@ async function localChannels(signal) {
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
  * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object}} [o]
- *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(던지면 그 대상에는 접속하지 않는다)
+ *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(앞의 것이 던지면 그 대상에는 접속하지 않는다)
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
 export async function runBatch(batch, o = {}) {
@@ -107,15 +110,16 @@ export async function runBatch(batch, o = {}) {
         try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
         return r;
       }
-      const sent = []; const attempts = [];
+      const sent = []; const attempts = []; let unmarked = false;   // unmarked = '보냄' 을 원장에 적지 못해 보내지 않았다(DB 오류)
       try {
         return await withDeadline(TARGET_MS[mode], async (signal) => {
           const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
+          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { try { await o.onSent?.(t.key, account); } catch (e) { unmarked = true; throw e; } sent.push(account); } });
         }, '대상 시한');
       } catch {
         // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
-        return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
+        const reason = unmarked ? 'internal' : 'timeout';   // 포탈이 기록하지 못한 것을 서버의 시한 초과로 적지 않는다(v3.123)
+        return sent.length ? { key: t.key, state: 'sent', reason, sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason, attempts };
       }
     });
   } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }

@@ -10,10 +10,14 @@
  *  · **거부된 값(낡음 표지)은 다시 보내지도 저장하지도 않고, 여기서 세지도 않는다** — 장비의 지금 값을 원장이 모르므로 포탈의 값이 틀렸다고 말할 근거가 없다(장비 · 포탈을 함께 되돌린 서버가 ‘직접 확인’ 으로 영영 남았다 — 재현). 거부된 순간의 사실은 대상 메모에 적는다(runner.js).
  *    저장하지 못한 서버라고 재검증마다 로그인하던 판은 거부된 비밀번호를 주기마다 보내 계정을 잠갔다(재현).
  *  · 법인 엣지의 등록부는 여기서 볼 수 없다 — 엣지의 회신으로만 적고 지운다(`op_targets.edge_unsaved`). 엣지도 **같은 규칙**으로 가린다: 재검증 묶음에 계정마다 덮어도 되는 값의 지문을 싣고(edgeMarks), 엣지는 그 값일 때만 저장하고 나머지는 다르다고 알린다.
+ *  · 같은 서버를 가리키는 **다른 저장 자리**(다른 통로의 줄 · 같은 주소의 다른 줄 · 여럿이 함께 쓰는 공통 계정)는 고치지 않고 알리기만 한다(`credsync.storeView().others`). 원장의 값이 지금 것인지 의심스러우면(낡음 표지 · ‘바뀌었을 수 있음’)
+ *    그 자리의 값이 틀렸다고 말하지 않는다 — 시키는 대로 하면 맞는 비밀번호를 옛 값으로 덮게 된다(4차 반증 4B-3).
  */
 import { pwDb, jparse } from './db.js';
 import * as L from './ledger.js';
-import { storeView, syncStored } from './credsync.js';
+import { DOUBTED } from './stale.js';
+import { relatedIn, hintOf } from './records.js';
+import { storeView, syncStoredMany } from './credsync.js';
 import { CREDSYNC_REASONS } from './sanitize.js';
 import { openStrict } from './vault.js';
 import { createYielder } from '../util/timeSlice.js';
@@ -26,14 +30,22 @@ const LABEL = Object.freeze({
   noway: (w) => `${UNSAVED_NOTE}${w} — 로그인할 계정이 거부돼 재검증으로 확인할 수 없습니다. 원장의 값을 포탈에 직접 넣으세요)`,
   differs: (w) => `${UNSAVED_NOTE}${w} — 포탈의 값이 바꾼 값과 다릅니다. 확인하고 직접 고치세요)`,
   unread: (w) => `저장된 비밀번호를 읽지 못함(${w})`,
+  other: (w) => `같은 서버로 보이는 다른 등록에 저장된 비밀번호가 바꾼 값과 다름(${w} — 이 회차는 그 자리를 고치지 않습니다. 같은 서버이면 원장의 값을 직접 넣으세요)`,
+  otherShared: (w) => `같은 서버로 보이는 다른 등록이 쓰는 공통 계정의 비밀번호가 바꾼 값과 다름(${w} — 여러 서버가 함께 쓰는 값이라 고치지 않았습니다. 그 서버들도 같은 값으로 바꿨으면 공통 계정을 고치고, 아니면 이 서버에 따로 비밀번호를 넣으세요)`,
+  otherVc: (w) => `같은 서버로 보이는 VM 이 쓰는 vCenter 공용 계정의 비밀번호가 바꾼 값과 다름(${w} — 다른 VM 도 쓰는 값이라 고치지 않았습니다. 이 VM 에만 쓰는 계정으로 원장의 값을 넣으세요)`,
   edgeDiffers: (w) => `법인 엣지의 비밀번호가 바꾼 값과 다름(${w} — 사람이 넣은 값일 수 있어 덮지 않았습니다. 맞는 값을 엣지에 직접 넣고 ‘재검증’ 을 누르세요)`,
   edgeGuest: (w) => `법인 엣지의 비밀번호가 바꾼 값과 다름(${w} — 사람이 넣은 값일 수 있어 덮지 않았습니다. 맞는 값을 이 엣지에 내려보내는 게스트 계정 설정(없으면 엣지 자체 설정)에 넣고 ‘재검증’ 을 누르세요)`,
+  edgeShared: (w) => `법인 엣지가 이 서버에 쓰는 공통 계정의 비밀번호가 바꾼 값과 다름(${w} — 여러 서버가 함께 쓰는 값이라 고치지 않았습니다. 그 엣지의 공통 계정을 고치거나 이 서버에 따로 비밀번호를 넣은 뒤 ‘재검증’ 을 누르세요)`,
+  edgeMany: (w) => `법인 엣지에 같은 주소로 등록된 줄이 여럿이고 바꾼 값과 다른 비밀번호가 있음(${w} — 어느 줄이 이 서버인지 정할 수 없어 고치지 않았습니다. 맞는 값을 그 엣지에 직접 넣은 뒤 ‘재검증’ 을 누르세요)`,
+  edgeOther: (w) => `법인 엣지에서 같은 서버로 보이는 다른 등록의 비밀번호가 바꾼 값과 다름(${w} — 이 회차는 그 자리를 고치지 않습니다. 같은 서버이면 맞는 값을 그 엣지에 직접 넣은 뒤 ‘재검증’ 을 누르세요)`,
 });
+/** 엣지가 알려 온 코드 가운데 **사람이 고쳐야 하는 것** — 엣지가 적으려다 못 한 것이 아니라, 고치지 않는 자리의 값이 다르다는 말이다. */
+const EDGE_HAND = Object.freeze({ differs: 'edgeDiffers', 'shared-cred': 'edgeShared', inherit: 'edgeShared', ambiguous: 'edgeMany', 'other-line': 'edgeOther' });
 const UNKNOWN = '?';   // seen — 확정할 때 포탈의 값을 못 읽었다
 const PAGE = 400;
 
-/** 대상 행 → 접속 정보(값 없음). host · port = 로그인한 곳(등록부 항목의 주소가 그 사이 바뀌었는지 견준다). */
-export const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family, host: ref.host, port: ref.port, channel: t.channel, exec: t.exec }; };
+/** 대상 행 → 접속 정보(값 없음). reg = 등록 번호(저장처는 이것으로 찾는다 — key 는 기록 번호라 갈릴 수 있다) · host · port · corp · exec = 로그인한 곳(등록부 항목의 자리가 그 사이 바뀌었는지 견준다). */
+export const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, reg: ref.reg, vcenterId: ref.vcenterId, family: ref.family, host: ref.host, port: ref.port, channel: t.channel, exec: t.exec, corp: t.corp, name: t.name, hostName: ref.hostName }; };
 
 /** 한 실행이 나눠 쓰는 저장처 사본 — 서버 한 대마다 등록부 · 게스트 설정을 통째로 다시 읽지 않는다(재현 — VM 전용 항목 8,000개에서 한 대에 0.1~0.2초씩 멈췄다). 오래돼도 저장은 안전하다: 쓰기 직전에 지금 값을 다시 본다(syncStored `over`). */
 const VIEW_MS = 2_000;
@@ -63,13 +75,28 @@ async function judge(p, r) {
 }
 
 /** 이 회차가 **마지막으로** 확정한 (서버, 계정) — 뒤에 다른 회차가 다시 바꾼 것은 그 회차의 일이다. */
-const MINE = `SELECT DISTINCT h.key, h.account, l.cur, l.prev, l.seen, t.ref, t.channel, t.exec, t.combo, t.edge_unsaved, EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = h.key AND st.account = h.account) AS stale,
+const MINE = `SELECT DISTINCT h.key, h.account, l.cur, l.prev, l.seen, ${DOUBTED('l')} AS maybe, t.name, t.corp, t.ref, t.channel, t.exec, t.combo, t.edge_unsaved, EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = h.key AND st.account = h.account) AS stale,
     (t.login_account <> h.account AND EXISTS (SELECT 1 FROM ledger_stale sl WHERE sl.key = h.key AND sl.account = t.login_account)) AS noway
   FROM ledger_hist h JOIN op_targets t ON t.op_id = h.op_id AND t.key = h.key JOIN ledger l ON l.key = h.key AND l.account = h.account
   WHERE h.op_id = ? AND h.key >= ? AND h.key <= ? AND h.event = 'verified'
     AND NOT EXISTS (SELECT 1 FROM ledger_hist n WHERE n.key = h.key AND n.account = h.account AND n.event = 'verified' AND n.id > h.id AND n.op_id IS NOT h.op_id)`;
 const openOr = (v) => { const o = v ? openStrict(v) : null; return o?.ok ? o.value : null; };
 const mineOf = (db, opId, from, to) => db.all(MINE, opId, from, to).map((r) => ({ ...r, cur: openOr(r.cur), prev: openOr(r.prev), mark: r.seen, seen: L.seenFor(r.seen, opId), stale: r.stale === 1 }));   // mark = 적힌 그대로
+
+/** 그 번호를 **뒤에 다른 서버가** 이어받았는가 — vCenter 를 다시 세우면 같은 번호가 다른 VM 에 붙는다. 그러면 그 번호의 게스트 계정은 뒤 VM 의 것이다(물리 서버는 등록 줄의 자리로 가린다). */
+const LATER = 'EXISTS (SELECT 1 FROM recs n WHERE n.reg = r.reg AND n.key <> r.key AND n.at > r.at)';
+const passedOn = (db, key) => !!db.get(`SELECT 1 FROM recs r WHERE r.key = ? AND ${LATER}`, key);
+/**
+ * 같은 서버의 다른 기록들(대상 번호 → 등록 번호와 접속처) — 다른 저장 자리를 찾을 재료다. **지금도 같은 서버이고 이름까지 같은 것**만: 앞의 짝은 지금 다른 서버일 수 있다.
+ *  짝 표가 없던 판이 만든 회차는 그 줄에 적힌 짝으로 본다(재현 — 올린 뒤에도 남은 옛 비밀번호를 말하지 않았다). 그 짝은 접속처를 적은 기록이 없을 수 있다(번호와 이름만 준다).
+ */
+function kinRows(db, opId, from, to) {
+  const hints = new Map(); const told = new Map();   // told — 회차에 적힌 짝의 이름
+  for (const r of db.all('SELECT key, name, ref FROM op_targets WHERE op_id = ? AND key >= ? AND key <= ?', opId, from, to)) { const ref = jparse(r.ref, {}); hints.set(r.key, hintOf(r.key, r.name, ref)); if (ref.twin?.key) told.set(ref.twin.key, ref.twin.name); }
+  const near = [...relatedIn(db, [...hints.keys()], hints)].map(([key, list]) => [key, list.filter((x) => x.named && x.now).map((x) => x.key)]).filter(([, list]) => list.length); if (!near.length) return new Map();
+  const recs = new Map(db.all(`SELECT r.key, r.reg, r.host, r.port, r.corp, r.place, r.name, ${LATER} AS late FROM recs r WHERE r.key IN (SELECT value FROM json_each(?))`, JSON.stringify([...new Set(near.flatMap(([, list]) => list))])).map((r) => [r.key, r]));
+  return new Map(near.map(([key, list]) => [key, list.map((k) => recs.get(k) || { reg: k, name: told.get(k) }).filter((r) => !(r.late && r.reg.startsWith('vm:')))]));
+}
 
 /**
  * 이 회차의 저장하지 못한 서버. 포탈의 등록부는 한 번만 읽고 시간 기준으로 양보한다.
@@ -80,21 +107,29 @@ export async function unsavedOf(op, { settle = false } = {}) {
   const out = new Map(); if (op?.cfg?.settings?.credSync === false) return out;
   const db = await pwDb(); const view = storeView(); const pause = createYielder(); let last = '';
   for (;;) {
-    const keys = db.all('SELECT key FROM op_targets WHERE op_id = ? AND key > ? ORDER BY key LIMIT ?', op.id, last, PAGE); if (!keys.length) return out;
-    last = keys.at(-1).key; const stored = [];
+    await pause(); const keys = db.all('SELECT key FROM op_targets WHERE op_id = ? AND key > ? ORDER BY key LIMIT ?', op.id, last, PAGE); if (!keys.length) return out;
+    last = keys.at(-1).key; const stored = []; let kin = null;   // kin — 견줄 것이 있는 조각에서만 찾는다(아직 한 대도 확정하지 않은 2만 대 회차가 화면을 열 때마다 0.1초씩 멈췄다)
     for (const r of mineOf(db, op.id, keys[0].key, last)) {
       await pause();
       const mark = (kind, where, code = kind, again = kind !== 'hand' && kind !== 'unread') => { let e = out.get(r.key); if (!e) { e = { again: new Set(), edge: new Set(), look: new Set(), kinds: new Set(), where: new Set(), notes: [] }; out.set(r.key, e); } if (again) e[kind === 'edge' ? 'edge' : 'again'].add(r.account); e.kinds.add(kind); e.where.add(where); const n = LABEL[code](where); if (!e.notes.includes(n)) e.notes.push(n); };
-      const places = await view(lightRow(r), r.account);
+      const light = lightRow(r); const vm = String(light.reg || r.key).startsWith('vm:'); const places = await view(light, r.account);
+      const found = []; for (const p of places) { const j = await judge(p, r); if (j) found.push([p, j]); }
+      const code = toldOf(r.edge_unsaved, r.account); const heir = vm && (found.length > 0 || code !== '') && passedOn(db, r.key);   // 이 번호의 자리는 이제 다른 VM 의 것이다 — 그 VM 의 맞는 비밀번호를 ‘바꾼 값과 다르다’ 고 했다(4차 반증 재현)
       // 이 계정은 로그인할 계정으로 들어가야 확인되는데 그 값이 거부됐다 — ‘재검증을 누르면 다시 저장합니다’ 라고 하면 눌러도 아무 일이 없다(재현). 직접 넣으라고 하되, 그 로그인이 되살아나면 재검증이 저장하게 둔다
-      const light = lightRow(r); const noway = r.noway === 1 && (light.family === 'linux' || r.channel === 'winrm');
-      for (const p of places) { const j = await judge(p, r); if (!j) continue; if (noway && (j === 'again' || j === 'back')) mark('hand', p.where, 'noway', true); else mark(j === 'differs' ? 'hand' : j, p.where, j); }
+      const noway = r.noway === 1 && (light.family === 'linux' || r.channel === 'winrm');
+      if (!heir) for (const [p, j] of found) { if (noway && (j === 'again' || j === 'back')) mark('hand', p.where, 'noway', true); else mark(j === 'differs' ? 'hand' : j, p.where, j); }
       if (settle && !L.seenStored(r.seen) && places.every((p) => p.state === 'moved' || (p.value != null && p.value === r.cur && !p.queued))) stored.push(r);
-      const code = toldOf(r.edge_unsaved, r.account); const where = `법인 엣지 ${String(r.exec || '').slice(5)}`;
-      if (code && !r.stale) {
-        if (code === 'differs') mark('hand', where, r.key.startsWith('vm:') ? 'edgeGuest' : 'edgeDiffers'); else if (code === 'unreadable') mark('unread', where); else mark('edge', `${where} — ${CREDSYNC_REASONS[code] || CREDSYNC_REASONS.internal}`, 'again');
+      if (!r.stale && !r.maybe && r.cur != null) {
+        if (!kin) kin = op.kind === 'os' ? kinRows(db, op.id, keys[0].key, last) : new Map();
+        for (const p of await view.others(light, r.account, kin.get(r.key))) {
+          if (p.state === 'unreadable') mark('unread', p.at); else if (p.value !== r.cur) mark('hand', p.at, p.how === 'shared' ? 'otherShared' : p.how === 'vc' ? 'otherVc' : 'other');
+        }
+      }
+      if (code && !r.stale && !heir) {
+        const where = `법인 엣지 ${String(r.exec || '').slice(5)}`; const hand = Object.hasOwn(EDGE_HAND, code) ? (vm && code === 'differs' ? 'edgeGuest' : EDGE_HAND[code]) : '';
+        if (hand) mark('hand', where, hand); else if (code === 'unreadable') mark('unread', where); else mark('edge', `${where} — ${CREDSYNC_REASONS[code] || CREDSYNC_REASONS.internal}`, 'again');
         // 엣지의 등록부는 여기서 볼 수 없다 — 다시 묻지 않으면, 안내대로 엣지의 값을 고치고 ‘재검증’ 을 눌러도 일부 계정만 바뀐 서버(변경됨이 아닌)는 표시가 남았다(재현). 덮어도 되는 값의 지문이 함께 가므로 사람이 넣은 값은 덮지 않는다
-        if (code === 'differs' || code === 'unreadable') out.get(r.key).look.add(r.account);
+        if (hand || code === 'unreadable') out.get(r.key).look.add(r.account);
       }
     }
     await L.markStored(op.id, stored);
@@ -127,25 +162,32 @@ export const forgetView = (opId) => { _seen.delete(opId); };
 /** 대상 메모 = 저장하지 못한 것(맨 앞) + 적어 둔 메모. 앞 판이 적어 둔 실패 글과, 지금 저장되지 않은 자리의 ‘갱신’ 글(모아 쓰다 실패한 게스트 설정)은 뺀다 — 지금 판정이 대신한다. */
 export const withNotes = (detail, e) => [...(e?.notes || []), ...String(detail || '').split(' · ').filter((x) => x && !x.startsWith(UNSAVED_NOTE) && !(/^(?:저장 계정 갱신|엣지 배포 사본 갱신 예약)\(/.test(x) && e?.where.has(x.slice(x.indexOf('(') + 1, -1))))].join(' · ');
 
-/** 재검증에서 **로그인이 통한** 계정만 다시 저장한다 — 포탈의 값이 바꾸기 전의 값일 때만. @returns {Promise<string[]>} 대상 메모에 붙일 조각 */
-export async function saveAgain(op, t, okAccounts, view = storeView()) {
-  const notes = [];
-  for (const r of mineOf(await pwDb(), op.id, t.key, t.key)) {
-    if (!okAccounts.has(r.account) || r.cur == null) continue;
+/**
+ * 재검증에서 **로그인이 통한** 계정만 다시 저장한다 — 포탈의 값이 바꾸기 전의 값일 때만. 묶음의 서버들을 모아 등록부마다 한 번 쓴다.
+ * @param {Array<{t:object, ok:Set<string>}>} list 대상 행과 이번에 통한 계정들 @returns {Promise<Map<string, string[]>>} 대상 번호 → 대상 메모에 붙일 조각
+ */
+export async function saveAgain(op, list, view = storeView()) {
+  const db = await pwDb(); const work = []; const notes = new Map();
+  for (const { t, ok } of list) for (const r of mineOf(db, op.id, t.key, t.key)) {
+    if (!ok.has(r.account) || r.cur == null) continue;
     const row = lightRow(t); const over = new Set();
     for (const p of await view(row, r.account)) if (['again', 'back'].includes(await judge(p, { ...r, stale: false }))) over.add(p.value ?? '');   // 방금 로그인이 통했다 — 낡음 표지는 이 뒤에 지워진다
-    if (!over.size) continue;
-    const s = await syncStored(row, r.account, r.cur, { opId: op.id, over });
-    for (const u of s.updated) notes.push(`저장 계정 갱신(${u})`);
-    if (!s.failed.length && !s.skipped.length && !s.updated.some((u) => u.startsWith('gpu-guest'))) await L.markStored(op.id, [r]);   // 건너뜀 = 그 사이 사람이 바꿨다(적은 것이 아니다)
+    if (over.size) work.push({ r, item: { row, account: r.account, value: r.cur, over } });
   }
+  if (!work.length) return notes;
+  const stored = [];
+  for (const [i, s] of (await syncStoredMany(work.map((w) => w.item), { opId: op.id })).entries()) {
+    const { r } = work[i]; if (s.updated.length) notes.set(r.key, [...(notes.get(r.key) || []), ...s.updated.map((u) => `저장 계정 갱신(${u})`)]);
+    if (!s.failed.length && !s.skipped.length && !s.updated.some((u) => u.startsWith('gpu-guest'))) stored.push(r);   // 건너뜀 = 그 사이 사람이 바꿨다(적은 것이 아니다)
+  }
+  await L.markStored(op.id, stored);
   return notes;
 }
 
 /** `op_targets.edge_unsaved` 의 한 계정 — 까닭 코드. 없으면 ''. */
 const toldOf = (raw, account) => { const v = jparse(raw, null)?.[account]; return typeof v === 'string' ? v : ''; };
-/** 적지 못한 채인가 — differs · unreadable 은 엣지가 적으려 한 것이 아니다. */
-const notWritten = (code) => !!code && code !== 'differs' && code !== 'unreadable';
+/** 적지 못한 채인가 — 사람이 고칠 것(EDGE_HAND) · unreadable 은 엣지가 적으려다 못 한 것이 아니다. */
+const notWritten = (code) => !!code && code !== 'unreadable' && !Object.hasOwn(EDGE_HAND, code);
 /**
  * 법인 엣지 묶음에 싣는 지문 — key = 엣지가 자기 값의 지문을 낼 열쇠 · over = 재검증에서 (대상 → 계정 → 덮어도 되는 값의 지문들). 덮어도 되는 값 = 이 계정이 지나온 값(엣지가 알려 온 ‘바꾸기 직전에 있던 값’ 을 포함한다 — noteEdge).
  *   '' 는 비었거나 읽지 못한 값이다 — 적지 못했다고 알려 온 계정에만 준다(그 밖의 못 읽은 값은 지우지 않고 알린다). 지문 열쇠를 못 열면 덮어도 되는 값이 없다(다르면 알리기만 한다).

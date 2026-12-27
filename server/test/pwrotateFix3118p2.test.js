@@ -53,7 +53,7 @@ const mkServer = (o = {}) => ({ root: OLD_ROOT, admin: OLD, _sudo: true, ...o })
 const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${id}-bm`, hostName: `${id}-bm`, ip, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', ...o });
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const db = await pwDb();
@@ -121,18 +121,18 @@ test('P1 S4 — 경유 로그인의 거부는 시도 기록에 남고, 거부된
   const op = await mk('P1 경유 거부', [r0]); await ready(op);
   X._setChannelsForTest(() => ({ ssh: brokenRootChange(r0.key), guest: chan() }));
   await startW(op.id);
-  assert.equal(row(op.id, r0.key).state, 'verify-pending');
+  assert.equal(row(op.id, r0.key).state, 'sent', '변경의 답도 확인도 받지 못했다 — 결과 모름(v3.123)');
   X._setChannelsForTest(fakeCh);
   sv.admin = 'Ext#Admin-Changed-Outside1';   // 누군가 밖에서 로그인 계정을 바꿨다 — 사전 점검의 후보는 이제 틀린 값이다
   sv._logins = []; sv._su = []; sv._validate = [];
   let v = await R.startVerify(op.id); await v.done;
   assert.deepEqual(sv._logins, [`${r0.key}|admin|reject`]);
   assert.deepEqual(rejectsOf(r0.key), ['admin'], '수정 전: 경유의 거부가 어디에도 남지 않았다');
-  assert.equal(row(op.id, r0.key).state, 'verify-pending', '경유 계정이 안 맞는 것은 root 의 거부가 아니다');
+  assert.equal(row(op.id, r0.key).state, 'sent', '경유 계정이 안 맞는 것은 root 의 거부가 아니다');
   sv._logins = []; sv._su = []; sv._validate = [];
   v = await R.startVerify(op.id); await v.done;
   assert.deepEqual([sv._logins, sv._su, sv._validate], [[], [], []], '수정 전: 같은 거부가 검증할 때마다 다시 나갔다 · 경유 없이 root 로 직접 로그인해 보지도 않는다');
-  assert.deepEqual(rejectsOf(r0.key), ['admin']); assert.equal(row(op.id, r0.key).state, 'verify-pending');
+  assert.deepEqual(rejectsOf(r0.key), ['admin']); assert.equal(row(op.id, r0.key).state, 'sent');
   await R.closeOp(op.id);
 });
 

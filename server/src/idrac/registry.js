@@ -296,15 +296,32 @@ export function addServer(body) {
 }
 
 export function updateServer(id, body) {
+  const r = updateServers([{ id, body }]);   // 검증 · 저장은 묶음과 한 벌이다
+  return r.ok ? r.results[0] : r;
+}
+
+/**
+ * 여러 항목을 **한 번** 쓰기로 고친다(v3.123 — 서버마다 고치면 등록부 전체를 그 수만큼 다시 봉인 · fsync 했다). `removeServersBatch` 의 고치기 짝.
+ * 받을 수 없는 항목(없는 id · 검증 탈락)은 그 항목만 거절하고 나머지는 쓴다. 고칠 것이 없으면 쓰지 않는다. 같은 id 가 여럿이면 차례로 덮는다(뒤엣것이 앞엣것 위에).
+ * 쓰지 못하면 던진다 — 그때는 하나도 반영되지 않았다(파일 · 메모리 모두 옛 값).
+ * @param {Array<{id:string, body:object}>} items body 는 `updateServer` 와 같다(주지 않은 칸은 그대로)
+ * @returns {{ok:true, results:Array<{ok:true, server:object, droppedSecrets:string[]}|{ok:false, reason:string}>}|{ok:false, code:string, status:number, reason:string}} results 는 받은 순서
+ */
+export function updateServers(items = []) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): '없는 서버' 보다 먼저
   const list = loadRegistry();
-  const idx = list.findIndex((s) => s.id === id);
-  if (idx === -1) return { ok: false, reason: `없는 서버: ${id}` };
-  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx]);
-  if (err) return { ok: false, reason: err };
-  list[idx] = entry;
-  saveRegistry(list);
-  return { ok: true, server: redact(entry), droppedSecrets };
+  const at = new Map(); list.forEach((s, i) => { if (!at.has(s.id)) at.set(s.id, i); });
+  let changed = false;
+  const results = (Array.isArray(items) ? items : []).map(({ id, body } = {}) => {
+    const idx = at.get(id);
+    if (idx === undefined) return { ok: false, reason: `없는 서버: ${id}` };
+    const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx]);
+    if (err) return { ok: false, reason: err };
+    list[idx] = entry; changed = true;
+    return { ok: true, server: redact(entry), droppedSecrets };
+  });
+  if (changed) saveRegistry(list);
+  return { ok: true, results };
 }
 
 /** 7b(감사 L-6): 여러 항목을 **한 번** 원자적으로 지운다(id 마다 쓰지 않는다). 등록부를 못 읽었으면 쓰지 않는다. 지운 id 목록. */

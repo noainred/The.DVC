@@ -12,7 +12,8 @@ const _changed = new Map();   // 서버 → { [account]: 새 값 }
  *   (VM 통로에서 바꾼 값이 등록 서버 통로에서도 통한다 — 실제 서버처럼). 짝이 아닌 대상은 예전 그대로 key 마다 따로다.
  */
 const _alias = new Map();     // 데모 짝 대상 key → 그 VM 대상 key
-const idOf = (t) => _alias.get(t?.key) || t?.key;
+const regOf = (t) => t?.reg || t?.key;   // 등록 번호 — 기록 번호(key)에는 꼬리가 붙을 수 있다(pwrotate/records.js)
+const idOf = (t) => _alias.get(regOf(t)) || t?.key;
 export const DEMO_TWIN_PREFIX = 'demo-twin-';
 /**
  * 데모 짝 alias 를 **실행 경로에서도 보장**한다(v3.118 2차 R8 — 재현: alias 는 대상 목록을 읽을 때(`demoTwinExtras`)만 생겨서, 재시작한 뒤 대상 탭을 열기 전에 회차를 돌리면
@@ -23,7 +24,7 @@ const isDemoTwinKey = (key) => typeof key === 'string' && key.startsWith(`x:${DE
 let _aliasLoad = null;
 let _loadTargets = null;   // 대상 목록 읽기 — `createDemoChannels({ loadTargets })` 가 넣는다(이 파일은 pwrotate/targets.js 를 읽지 않는다 — 읽으면 targets ↔ 이 파일 순환: arch2579)
 async function ensureAlias(t) {
-  if (!isDemoTwinKey(t?.key) || _alias.has(t.key)) return;
+  if (!isDemoTwinKey(regOf(t)) || _alias.has(regOf(t))) return;
   if (!_aliasLoad) {
     _aliasLoad = (async () => { if (_loadTargets) await _loadTargets('os'); })()
       .catch(() => { /* 대상 목록을 못 읽음 — alias 없이(예전 동작) */ }).finally(() => { _aliasLoad = null; });

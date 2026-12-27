@@ -4,7 +4,9 @@ import './_isolateConfig.js';
  *
  * 같은 서버의 두 통로(VM 게스트 통로 + 서버 등록부)에서 **짝의 값을 서버에 넣는 기능을 없앴다**. 남은 것은 메모 하나다 —
  * 뒤 통로가 후보를 넣어 거부된 불일치이고 짝 대상이 같은 작전에서 변경 · 검증됐으면 '다른 통로에서 이미 변경됨' 메모(인증 0회).
- *  ① 엔진 동등성: 짝이 있을 때 통로가 본 인증 호출 열이 짝이 없을 때와 **글자 그대로** 같다 · 묶음 비밀에 짝 값이 없다(sudo · su · 직접 root × 예산 × 실행 위치)
+ *  ① 엔진 동등성: 짝이 있을 때 통로가 본 인증 호출 열은 짝이 없을 때의 **부분열**이다(다른 값을 넣지도 더 넣지도 않는다) · 묶음 비밀에 짝 값이 없다(sudo · su · 직접 root × 예산 × 실행 위치)
+ *     v3.123: 예전에는 '글자 그대로 같다' 였다 — 같은 서버의 같은 계정인데 통로마다 따로 세어, 두 통로가 합쳐 상한의 두 배까지 거부를 쌓았다. 이제 짝의 **거부 횟수**(값이 아니다)를 함께 센다.
+ *     호출 열이 같으면 결과 · 시도 기록 · 원장도 전부 같고, 짧아졌으면 까닭은 시도 상한 하나뿐이다.
  *  ② 소스 스윕: 지운 식별자가 되살아나지 않는다
  *  ③ 메모가 붙는 조건 · 붙지 않는 조건 · 거둠 · 차단기 중립 · 옛 엣지 · 원장 미갱신
  *  ④ 4차 낮음(L1 · L2 · I2 · L3 · I1) 회귀
@@ -50,7 +52,7 @@ const chan = () => ({
     if (!ok) return { login: 'reject' };
     const su = (kind) => async (a, pw) => { note(sv, t, kind, a, pw, sv[a] === pw); return sv[a] === pw ? 'ok' : 'reject'; };
     return { login: 'ok', session: { persistent: true, family: 'linux',
-      async probe(accts) { const o = {}; for (const a of accts) o[a] = sv[a] != null ? 'local' : 'missing'; return { uid: account === 'root' ? 0 : 1000, escalation: account === 'root' ? 'root' : (sv._sudo ? 'sudo-nopasswd' : 'none'), accounts: o, uses: {} }; },
+      async probe(accts) { const o = {}; for (const a of accts) o[a] = sv[a] != null ? 'local' : 'missing'; return { uid: account === 'root' ? 0 : 1000, escalation: account === 'root' ? 'root' : (sv._sudo ? 'sudo-nopasswd' : 'none'), accounts: o, uses: {}, askCost: false }; },
       async trySudo() { return 'not-allowed'; },
       trySu: su('su'), trySuDropped: su('sud'),
       async change(p) { (sv._changeLog ||= []).push(`${t.key}|${p.account}`); if (sv._policy) return { ok: false, code: 'policy-reject' }; sv[p.account] = p.newValue; return { ok: true }; },
@@ -67,7 +69,7 @@ const withTwin = (rows, link = true) => { const tw = link ? T.twinIndex(rows) : 
 const mk = (name, rows, extra = {}, link = true) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows: withTwin(rows, link) } });
 const quiet = async (fn) => { try { const r = await fn(); if (r?.done) await r.done; return r; } catch (e) { return { err: e.message }; } };
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const row = (opId, key) => db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', opId, key);
@@ -101,7 +103,7 @@ function pump(old, seen = [], { fail = [] } = {}) {
   return () => clearInterval(iv);
 }
 
-/* ══ ① 엔진 동등성 — 짝이 있어도 서버에 넣는 값과 순서는 짝이 없을 때와 같다 ═════════ */
+/* ══ ① 엔진 동등성 — 짝이 있어도 서버에 넣는 값과 순서는 짝이 없을 때와 같다(짝이 이미 쌓은 거부만큼 덜 넣을 수는 있다) ═════════ */
 
 let seq = 0;
 /**
@@ -117,7 +119,7 @@ async function scenario({ link, flow, esc, perAccount, perTarget, engine, wrongF
   const sv = mkServer({ _sudo: esc === 'sudo' }); servers.set(a.key, sv); servers.set(b.key, sv);
   const extra = esc === 'root' ? { accounts: { linuxLogin: ['root'] }, candidates: wrongFirst ? [WRONG, OLD_ROOT] : [OLD_ROOT] } : { candidates: wrongFirst ? [WRONG, OLD, OLD_ROOT] : [OLD, OLD_ROOT] };
   const seen = []; const stop = edge ? pump(engine === 'edge-old', seen) : () => {};
-  let opB; let aState = '';
+  let opB; let aState = ''; let preRejects = 0;
   try {
     if (flow === 'cross') {
       opB = await mk(camp, [b], extra, false);
@@ -131,6 +133,7 @@ async function scenario({ link, flow, esc, perAccount, perTarget, engine, wrongF
     } else {
       opB = await mk(camp, [a, b], extra, link);
       await quiet(() => R.startPrecheck(opB.id));
+      { const n = new Map(); for (const x of sv._auth || []) if (!x.ok) n.set(`${x.kind}|${x.account}`, (n.get(`${x.kind}|${x.account}`) || 0) + 1); preRejects = Math.max(0, ...n.values()); }   // 점검이 끝난 때 이 서버의 한 계정에 쌓인 거부(두 통로 합)
       seedRejects(b.key, pre);
       await quiet(() => R.makePlan(opB.id, {}, { by: 'alice' }));
       await quiet(() => startW(opB.id));
@@ -145,21 +148,33 @@ async function scenario({ link, flow, esc, perAccount, perTarget, engine, wrongF
   const t = row(opB.id, b.key);
   const secrets = seen.filter((x) => x.key === b.key);
   return { auth, state: t.state, reason: t.reason, pre: `${t.pre_state}/${t.pre_reason}`, hint: t.hint, detail: t.detail || '', att: attOf(b.key), led: ledOf(b.key), changes: (sv._changeLog || []).filter((x) => x.startsWith(`${b.key}|`)).map((x) => x.slice(b.key.length + 1)),
-    secrets, twinVals: [...twinVals], a, b, opB, aState };
+    secrets, twinVals: [...twinVals], a, b, opB, aState, preRejects };
 }
+/** `x` 가 `y` 의 부분열인가(순서대로 골라낸 것). */
+const subseq = (x, y) => { let i = 0; for (const v of y) if (i < x.length && x[i] === v) i += 1; return i === x.length; };
 
 const SECRET_KEYS = ['plan', 'rootTries', 'tries', 'verify', 'via'];
 const BUDGETS = []; for (const perAccount of [1, 2, 3]) for (const perTarget of [2, 5]) BUDGETS.push({ perAccount, perTarget });
-let hinted = 0; let rejectedRuns = 0; let aChanged = 0; let total = 0;
+let hinted = 0; let rejectedRuns = 0; let aChanged = 0; let total = 0; let fewer = 0; let overWithout = 0;
 for (const engine of ['local', 'edge-new', 'edge-old']) for (const esc of ['sudo', 'su', 'root']) {
-  test(`① 엔진 동등성 — ${engine} · ${esc}: 짝이 있을 때 통로가 본 인증 호출 열 = 짝이 없을 때(글자 그대로) · 결과 · 시도 기록 · 원장도 같다 · 짝 값은 어디에도 나가지 않는다(계정당 1·2·3 × 서버당 2·5 × 두 흐름)`, async () => {
+  test(`① 엔진 동등성 — ${engine} · ${esc}: 짝이 있을 때 통로가 본 인증 호출 열은 짝이 없을 때의 부분열(다른 값 · 더 많은 시도 없음) · 열이 같으면 결과 · 시도 기록 · 원장도 같다 · 짝 값은 어디에도 나가지 않는다(계정당 1·2·3 × 서버당 2·5 × 두 흐름)`, async () => {
     for (const flow of ['cross', 'same']) for (const bud of BUDGETS) for (const wrongFirst of [false, true]) {
       const label = JSON.stringify({ engine, esc, flow, ...bud, wrongFirst }); total += 1;
       const none = await scenario({ link: false, flow, esc, engine, wrongFirst, ...bud });
       const twin = await scenario({ link: true, flow, esc, engine, wrongFirst, ...bud });
       assert.equal(twin.aState, none.aState, label); if (twin.aState === 'changed') aChanged += 1;
-      assert.deepEqual(twin.auth, none.auth, `인증 호출 열 ${label}`);
       assert.equal(twin.auth.some((x) => x.includes('|TWIN|')), false, `짝의 값을 서버에 넣지 않는다 ${label}`);
+      assert.equal(subseq(twin.auth, none.auth), true, `인증 호출 열 ${label}\n${twin.auth.join(' ')}\n${none.auth.join(' ')}`);
+      if (flow === 'same') { assert.ok(twin.preRejects <= bud.perAccount, `두 통로를 합쳐 계정당 상한 안 ${label}: ${twin.preRejects}`); if (none.preRejects > bud.perAccount) overWithout += 1; }
+      if (twin.auth.length < none.auth.length) {
+        // 짝이 이미 쌓은 거부만큼 덜 넣었다 — 까닭은 시도 상한뿐이고(다음 창에 이어서 넣는다), 보내지 않은 서버를 바꾸거나 메모를 붙이지 않는다
+        fewer += 1; assert.match(twin.pre, /^mismatch\/(su-)?budget$/, label); assert.deepEqual([twin.state, twin.hint, twin.changes, twin.led], ['pending', null, [], []], label);
+        assert.equal(subseq(twin.att, none.att), true, `시도 기록 ${label}`);
+        for (const s of twin.secrets) for (const v of twin.twinVals) assert.equal((JSON.stringify(s.secret) + s.pub).includes(v), false, `묶음(비밀 · 공개 인자)에 짝의 값이 없다 ${label}`);
+        if (twin.auth.some((x) => x.endsWith('|reject'))) rejectedRuns += 1;
+        continue;
+      }
+      assert.deepEqual(twin.auth, none.auth, `인증 호출 열 ${label}`);
       assert.deepEqual([twin.state, twin.reason, twin.pre], [none.state, none.reason, none.pre], `상태 · 사유 ${label}`);
       assert.deepEqual(twin.att, none.att, `시도 기록 ${label}`);
       assert.deepEqual(twin.led, none.led, `이 통로의 원장 ${label}`);
@@ -169,8 +184,8 @@ for (const engine of ['local', 'edge-new', 'edge-old']) for (const esc of ['sudo
       if (twin.auth.some((x) => x.endsWith('|reject'))) rejectedRuns += 1;
       if (engine !== 'local') {
         assert.ok(twin.secrets.length > 0, `엣지 묶음이 나갔다 ${label}`);
-        assert.deepEqual(twin.secrets.map((x) => [x.kind, Object.keys(x.secret).sort(), (x.secret.tries || []).length, (x.secret.rootTries || []).length]),
-          none.secrets.map((x) => [x.kind, Object.keys(x.secret).sort(), (x.secret.tries || []).length, (x.secret.rootTries || []).length]), `엣지 묶음 비밀의 칸 · 후보 수 ${label}`);
+        assert.deepEqual(twin.secrets.map((x) => [x.kind, Object.keys(x.secret).sort()]), none.secrets.map((x) => [x.kind, Object.keys(x.secret).sort()]), `엣지 묶음 비밀의 칸 ${label}`);
+        for (const k of ['tries', 'rootTries']) twin.secrets.forEach((x, i) => assert.ok((x.secret[k] || []).length <= (none.secrets[i].secret[k] || []).length, `엣지 묶음의 후보 수(${k})는 더 많지 않다 ${label}`));
         for (const s of twin.secrets) {
           for (const k of Object.keys(s.secret)) assert.ok(SECRET_KEYS.includes(k), `묶음 비밀의 칸 ${k} ${label}`);
           const text = JSON.stringify(s.secret) + s.pub;
@@ -184,7 +199,9 @@ for (const engine of ['local', 'edge-new', 'edge-old']) for (const esc of ['sudo
 test('① 헛돌지 않았다 — 위 표에서 뒤 통로의 후보가 실제로 거부된 칸 · 메모가 붙은 칸이 있다', () => {
   assert.ok(aChanged * 2 >= total, `앞 통로가 바뀐 칸 ${aChanged}/${total}`);
   assert.ok(rejectedRuns * 2 >= total, `거부가 난 칸 ${rejectedRuns}/${total}`);
-  assert.ok(hinted * 3 >= total, `메모가 붙은 칸 ${hinted}/${total}`);
+  assert.ok(hinted * 4 >= total, `메모가 붙은 칸 ${hinted}/${total}`);
+  assert.ok(fewer > 0 && fewer * 3 <= total, `덜 넣은 칸 ${fewer}/${total}`);
+  assert.ok(overWithout > 0, `짝을 모르면 두 통로가 합쳐 상한을 넘는 칸이 있다(이 시험이 가르는 것) ${overWithout}`);
 });
 
 /* ══ ② 소스 스윕 — 지운 것이 되살아나지 않는다 ═══════════════════════════ */
@@ -206,12 +223,16 @@ test('② 소스 스윕 — 짝 값을 서버에 넣던 코드의 식별자가 �
   const runner = stripComments(raw('pwrotate', 'runner.js'));
   const hints = runner.slice(runner.indexOf('async function twinHints('), runner.indexOf('async function applyPrecheck('));
   assert.ok(hints.length > 100);
-  assert.equal((hints.match(/L\.\w+\(/g) || []).join(','), 'L.campaignVerifiedKeys(', '메모 판정의 원장 읽기는 한 함수 · 묶음에 한 번');
+  // v3.123: 재점검에서는 **이 서버 자신의** 시도 기록(거부된 계정 이름)도 본다 — 짝에게서 읽는 것은 여전히 campaignVerifiedKeys 하나
+  assert.equal((hints.match(/L\.\w+\(/g) || []).join(','), 'L.rejectedAccountsOf(,L.campaignVerifiedKeys(', '메모 판정의 원장 읽기는 두 함수 · 묶음에 한 번씩');
+  assert.match(hints, /past \? await L\.rejectedAccountsOf\(pairs\.filter\([\s\S]*?\.map\(\(\{ t \}\) => t\.key\)\)/, '거부 기록은 이 대상의 번호로만 묻는다(짝의 번호가 아니다)');
   assert.equal(/currentValue|plannedValue|openStrict|fingerprint/.test(hints), false, '값 · 지문을 읽지 않는다');
   const ledger = stripComments(raw('pwrotate', 'ledger.js'));
   const cvk = ledger.slice(ledger.indexOf('export async function campaignVerifiedKeys('), ledger.indexOf('export async function sameAsCurrent('));
   assert.match(cvk, /SELECT key, account FROM ledger WHERE campaign = \? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND \$\{NOT_STALE\(\)\} AND key IN \(/);
   assert.equal(/SELECT[^`]*\bcur\b(?! IS NOT NULL)[^`]*FROM/.test(cvk), false, '값 칸을 읽어 오지 않는다');
+  const rej = ledger.slice(ledger.indexOf('export async function rejectedAccountsOf('), ledger.indexOf('export async function sameAsCurrent('));
+  assert.ok(rej.length > 100); assert.match(rej, /SELECT DISTINCT key, account FROM attempts WHERE result = 'reject' AND key IN \(/); assert.equal(/\bfp\b|\bcur\b|\bplan\b/.test(rej), false, '지문 · 값을 읽지 않는다');
   // 묶음 비밀 · 엔진 입력은 예전 다섯 칸 그대로
   assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
   // 메모 문구 · 표지 — 고정 문구(값 없음 · 백틱 · 강조 없음) · 표지는 한 벌(ops)
@@ -240,7 +261,7 @@ test('③ 붙는다 — 한 회차의 두 통로: 뒤 통로는 불일치 그대
   reset(); await setSettings(BASE);
   const a = vmRow('m1', '10.62.0.1'); const b = bmRow('m1', '10.62.0.1'); const sv = mkServer(); servers.set(a.key, sv); servers.set(b.key, sv);
   const op = await mk('memo-m1', [a, b]);
-  assert.deepEqual(JSON.parse(row(op.id, b.key).ref).twin, { key: a.key, name: a.name });
+  assert.deepEqual(JSON.parse(row(op.id, b.key).ref).twin, { key: a.key, name: a.name, hostName: a.hostName });
   await ready(op); const before = ledOf(b.key);
   await startW(op.id);
   assert.equal(row(op.id, a.key).state, 'changed');
@@ -248,10 +269,10 @@ test('③ 붙는다 — 한 회차의 두 통로: 뒤 통로는 불일치 그대
   assert.equal(t.state, 'mismatch'); assert.ok(Object.hasOwn(C.REASONS, t.reason), `사유는 엔진이 낸 그대로(${t.reason})`);
   assert.equal(t.hint, O.TWIN_HINT_MARK); assert.equal(t.detail.startsWith(memoOf(a.name)), true, t.detail);
   assert.deepEqual((await pub(op.id, b.key)).twinMemo, { hint: true }); assert.equal((await pub(op.id, a.key)).twinMemo, null);
-  // 이 통로의 원장: 현재 값으로 적지 않는다(짝의 값을 가져오지 않는다) — 불일치가 예전에 하던 대로만 움직인다
-  assert.equal(await curOf(b.key, 'admin'), null); assert.equal(await curOf(b.key, 'root'), null);
+  // 이 통로의 원장: 짝의 값을 가져오지 않는다. 남는 것은 **이 통로의 사전 점검에서 통한 값**(보내기 직전에 적는다 — v3.123)뿐이고, 방금 거부됐으므로 '원장 값 거부됨' 표지가 함께 붙는다
+  assert.equal(await curOf(b.key, 'admin'), OLD); assert.equal(await curOf(b.key, 'root'), null);
   assert.equal(ledOf(b.key).some((x) => /:verified:/.test(x)), false, `${before} → ${ledOf(b.key)}`);
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM ledger_stale WHERE key IN (?, ?)', a.key, b.key).n, 0, '짝의 원장에 낡음 표지를 달지 않는다');
+  assert.deepEqual(db.all('SELECT key, account FROM ledger_stale WHERE key IN (?, ?)', a.key, b.key).map((r) => [r.key, r.account]), [[b.key, 'admin']], '짝(a)의 원장에는 낡음 표지를 달지 않는다');
   // 통로가 본 인증: 뒤 통로는 옛 후보만 넣었다(짝의 새 값 없음)
   const mine = sv._auth.filter((x) => x.key === b.key && x.kind !== 'validate');
   const twinVals = [await curOf(a.key, 'admin'), await curOf(a.key, 'root')];
@@ -283,11 +304,11 @@ test('③ 붙는다 — 승격 후보 불일치(로그인은 됐는데 su root �
   await R.closeOp(opB.id, { cancel: true });
 });
 
-test('③ 붙지 않는다 — 짝이 다른 작전 · 짝이 아직 검증 전 · 같은 서버로 보이는 대상이 셋 이상 · 불일치가 아님(닿지 못함) · 후보를 못 넣은 예산 소진 · 짝 칸이 없는 옛 회차', async () => {
+test('③ 붙지 않는다 — 짝이 다른 작전 · 짝이 아직 검증 전 · 같은 서버로 보이는 대상이 셋 이상 · 불일치가 아님(닿지 못함) · 거부 기록이 다른 계정뿐인 예산 소진 · 짝 칸이 없는 옛 회차', async () => {
   reset(); await setSettings(BASE);
   let n = 0;
   /** 주소만 같은 **다른 서버** 둘(a 는 제 서버를 바꾸고, b 의 서버는 사전 점검 뒤 누군가 값을 바꿔 불일치가 된다) — 메모 조건만 가른다. */
-  const world = async ({ camp2 = null, aVerified = true, third = false, down = false, exhaust = false, noRef = false, control = false } = {}) => {
+  const world = async ({ camp2 = null, aVerified = true, third = false, down = false, exhaust = false, noRef = false, control = false, exhaustAcct = null } = {}) => {
     n += 1; const id = `n${n}`; const ip = `10.63.0.${n}`;
     const a = vmRow(id, ip); const b = bmRow(id, ip); const c = bmRow(`${id}x`, ip);
     const svA = mkServer(aVerified ? {} : { _policy: true }); const svB = mkServer(); servers.set(a.key, svA); servers.set(b.key, svB); servers.set(c.key, mkServer());
@@ -297,7 +318,7 @@ test('③ 붙지 않는다 — 짝이 다른 작전 · 짝이 아직 검증 전 
     const rows = third ? withTwin([a, b, c]).filter((r) => r.key !== a.key) : [{ ...b, twin: noRef ? null : { key: a.key, name: a.name } }];
     const opB = await mk(camp2 || camp, rows, {}, false);
     if (exhaust) {   // 시도 상한이 이미 찬 서버 — 후보를 하나도 넣지 못한다(사전 점검 단계의 불일치 · 예산)
-      seedRejects(b.key, St.loadSettings().perTargetTries);
+      seedRejects(b.key, St.loadSettings().perTargetTries, exhaustAcct);
       await quiet(() => R.startPrecheck(opB.id));
       const t = row(opB.id, b.key); await R.closeOp(opB.id, { cancel: true });
       return { t, a, b, auth: (svB._auth || []).length };
@@ -321,8 +342,11 @@ test('③ 붙지 않는다 — 짝이 다른 작전 · 짝이 아직 검증 전 
   assert.equal(JSON.parse(three.t.ref).twin, null, '셋 이상이면 짝이 없다'); assert.deepEqual([three.t.state, three.t.hint], ['mismatch', null]);
   const down = await world({ down: true });
   assert.equal(down.t.state, 'unreachable'); assert.equal(down.t.hint, null, '불일치가 아니다');
-  const ex = await world({ exhaust: true });
-  assert.deepEqual([ex.t.pre_state, ex.t.pre_reason, ex.t.hint, ex.auth], ['mismatch', 'budget', null, 0], '후보를 하나도 넣지 못한 예산 소진(인증 0회)');
+  // 시도 상한이 이미 찬 서버의 사전 점검(인증 0회) — 거부 기록이 짝이 바꾼 그 계정이면 붙고(v3.123: 재점검해도 메모가 남는다), 짝이 바꾸지 않은 계정의 거부면 붙지 않는다
+  const ex = await world({ exhaust: true, exhaustAcct: 'svc' });
+  assert.deepEqual([ex.t.pre_state, ex.t.pre_reason, ex.t.hint, ex.auth], ['mismatch', 'budget', null, 0], '짝이 바꾸지 않은 계정의 거부뿐');
+  const ex2 = await world({ exhaust: true });
+  assert.deepEqual([ex2.t.pre_state, ex2.t.pre_reason, ex2.t.hint, ex2.auth], ['mismatch', 'budget', 'twin', 0], '짝이 바꾼 계정의 거부 기록이 있다');
   const noRef = await world({ noRef: true });
   assert.deepEqual([noRef.t.state, noRef.t.hint], ['mismatch', null], '회차에 짝 칸이 없으면(옛 회차) 지금의 대상 목록으로 짝을 다시 찾지 않는다');
 });
@@ -369,7 +393,7 @@ test('③ 거둔다 — 다시 대기로 돌리면 표지 · 메모를 지우고
   assert.deepEqual([t.pre_state, t.hint], ['mismatch', 'twin'], '다시 점검해도 같은 불일치 — 다시 붙는다'); assert.equal(t.detail.split('이미 변경됨').length, 2, `메모는 한 번만: ${t.detail}`);
   // 사람이 값을 되돌려 놓았다 → 다시 돌리면 바뀐다: 메모 · 표지 없음
   svB.admin = OLD; db.run('DELETE FROM attempts WHERE key = ?', b.key);
-  await R.retryTargets(op.id, [b.key]);
+  await assert.rejects(R.retryTargets(op.id, [b.key]), (e) => e.status === 400 && /사전 점검을 다시/.test(e.message), '점검에서 걸린 서버는 다시 대기로 돌릴 것이 없다 — 다시 점검한다');
   await again();
   t = row(op.id, b.key);
   assert.equal(t.state, 'changed', `${t.state}/${t.reason}`); assert.equal(t.hint, null); assert.equal(String(t.detail || '').includes('다른 통로'), false);
@@ -520,7 +544,7 @@ test('L3 — 경유 값이 거부되어 기다리는 서버: 문구는 사유 �
   X._setChannelsForTest(brokenOnce);
   await startW(op.id);
   X._setChannelsForTest(fakeCh);
-  assert.equal(row(op.id, b.key).state, 'verify-pending');
+  assert.equal(row(op.id, b.key).state, 'sent');
   const reason0 = row(op.id, b.key).reason;
   sv.admin = 'Someone#Else-0001';
   const verify = async (o = {}) => { sv._auth = []; const v = await R.startVerify(op.id, o); await v.done; return sv._auth.filter((x) => x.key === b.key).map((x) => `${x.kind}|${x.account}|${x.ok ? 'ok' : 'reject'}`); };
@@ -528,16 +552,16 @@ test('L3 — 경유 값이 거부되어 기다리는 서버: 문구는 사유 �
   const reason1 = row(op.id, b.key).reason;   // 거부된 검증이 남긴 사유(덮기 전)
   assert.deepEqual(await verify(), [], '창 안: 인증을 보내지 않는다');
   let t = row(op.id, b.key);
-  assert.deepEqual([t.state, t.reason, t.reason_prev], ['verify-pending', 'via-rejected', reason1]);
+  assert.deepEqual([t.state, t.reason, t.reason_prev], ['sent', 'via-rejected', reason1]);
   assert.equal(String(t.detail || '').includes(C.REASONS['via-rejected']), false, '메모에는 사유 라벨과 같은 글이 없다(화면에 두 번 보였다)');
   assert.equal((await pub(op.id, b.key)).reasonText ?? C.reasonText(t.reason), C.REASONS['via-rejected']);
   assert.deepEqual(await verify(), []); assert.equal(row(op.id, b.key).reason_prev, reason1, '거듭 기다려도 보관한 사유를 via-rejected 로 덮지 않는다');
   // 시도 창이 지났다 · 값은 여전히 틀리다 — 사람이 누른 검증이 한 번 넣는다: 기다림이 풀렸으니 사유를 되돌린다(예전: 빈 값)
   const windowMs = St.loadSettings().tryWindowMin * 60_000;
-  db.run('UPDATE attempts SET ts = ts - ? WHERE key = ?', windowMs + 60_000, b.key);
+  for (const tb of ['attempts', 'attempt_holds']) db.run(`UPDATE ${tb} SET ts = ts - ? WHERE key = ?`, windowMs + 60_000, b.key);
   assert.deepEqual(await verify(), ['login|admin|reject']);
   t = row(op.id, b.key);
-  assert.deepEqual([t.state, t.reason, t.reason_prev], ['verify-pending', reason1, null], `되돌린다(처음 사유 ${reason0})`);
+  assert.deepEqual([t.state, t.reason, t.reason_prev], ['sent', reason1, null], `되돌린다(처음 사유 ${reason0})`);
   assert.notEqual(reason1, 'via-rejected');
   await R.closeOp(op.id);
 });
@@ -550,7 +574,7 @@ test('5차 1번 — 검증의 경유는 시도 상한으로 막지 않는다: �
     X._setChannelsForTest(brokenOnce);
     await startW(op.id);
     X._setChannelsForTest(fakeCh);
-    assert.equal(row(op.id, b.key).state, 'verify-pending');
+    assert.equal(row(op.id, b.key).state, 'sent');
     // 창 안의 다른 거부(다른 지문)를 채운다 — 경유 후보(사전 점검에서 맞은 값)는 거부된 적이 없다
     if (cap === 'account') seedRejects(b.key, 2, 'admin');
     if (cap === 'target') { seedRejects(b.key, 2, 'su:root'); seedRejects(b.key, 2, 'ops9'); }
@@ -558,7 +582,7 @@ test('5차 1번 — 검증의 경유는 시도 상한으로 막지 않는다: �
     const v = await R.startVerify(op.id); await v.done;
     const auth = sv._auth.filter((x) => x.key === b.key).map((x) => `${x.kind}|${x.account}|${x.ok ? 'ok' : 'reject'}`);
     const t = row(op.id, b.key);
-    assert.deepEqual(auth, ['login|admin|ok', 'su|root|ok'], `${cap}: 경유로 확인한다(상한에 닿은 거부는 다른 지문 · 다른 계정이다)`); assert.notEqual(t.reason, 'via-rejected'); assert.notEqual(t.state, 'verify-pending');
+    assert.deepEqual(auth, ['login|admin|ok', 'su|root|ok'], `${cap}: 경유로 확인한다(상한에 닿은 거부는 다른 지문 · 다른 계정이다)`); assert.notEqual(t.reason, 'via-rejected'); assert.notEqual(t.state, 'sent');
     await R.closeOp(op.id);
   }
 });
@@ -588,17 +612,17 @@ const authOf = (sv, key) => (sv._auth || []).filter((x) => x.key === key).map((x
 const acctStates = (opId, key) => Object.fromEntries(JSON.parse(row(opId, key).accounts || '[]').map((a) => [a.account, a.state]));
 const ENGINES = ['local', 'edge-new', 'edge-old'];
 const execOf = (engine) => (engine === 'local' ? {} : { exec: `edge:${AG}` });
-const windowPassed = (key) => db.run('UPDATE attempts SET ts = ts - ? WHERE key = ?', St.loadSettings().tryWindowMin * 60_000 + 60_000, key);
+const windowPassed = (key) => { for (const tb of ['attempts', 'attempt_holds']) db.run(`UPDATE ${tb} SET ts = ts - ? WHERE key = ?`, St.loadSettings().tryWindowMin * 60_000 + 60_000, key); };
 
-test('5차 1번(재현) — 기본 설정 그대로: 사전 점검에서 root 직접 로그인 2회 + su root 1회가 거부되어 서버당 상한에 닿은 서버도, 거부된 적 없는 admin 값으로 들어가 검증한다(로컬 · 엣지)', async () => {
+test('5차 1번(재현) — 기본 설정 그대로: 사전 점검에서 opsx · opsy 직접 로그인과 su root 가 한 번씩 거부되어 서버당 상한에 닿은 서버도, 거부된 적 없는 admin 값으로 들어가 검증한다(로컬 · 엣지)', async () => {
   assert.deepEqual([DEF.perAccountTries, DEF.perTargetTries], [2, 3], '이 시험은 기본 상한(계정당 2 · 서버당 3)에서 재현된 것이다');
   for (const engine of ENGINES) {
     reset(); X._setChannelsForTest(chan5); await setSettings(BASE);
     const seen = []; const stop = engine === 'local' ? () => {} : pump(engine === 'edge-old', seen);
     try {
       const b = bmRow(`cap5${engine}`, '10.73.0.1', execOf(engine)); const sv = mkServer({ _sudo: false, _noRootLogin: true }); servers.set(b.key, sv);
-      const op = await mk(`5차 cap ${engine}`, [b], { accounts: { linuxLogin: ['root', 'admin'] } }, false); await ready(op);
-      assert.deepEqual(authOf(sv, b.key), ['login|root|reject', 'login|root|reject', 'login|admin|ok', 'su|root|reject', 'su|root|ok'], engine);
+      const op = await mk(`5차 cap ${engine}`, [b], { accounts: { linuxLogin: ['opsx', 'opsy', 'admin'] } }, false); await ready(op);   // v3.123: root 로 직접 거부된 것은 su 후보의 상한에서 함께 빠지므로 다른 계정으로 둔다
+      assert.deepEqual(authOf(sv, b.key), ['login|opsx|reject', 'login|opsy|reject', 'login|admin|ok', 'su|root|reject', 'su|root|ok'], engine);
       const st = await Lg.attemptState(b.key, { windowMs: St.loadSettings().tryWindowMin * 60_000 });
       assert.ok(st.rejectsTotal >= St.loadSettings().perTargetTries, `전제: 창 안 거부 수(${st.rejectsTotal})가 서버당 상한에 닿았다`);
       assert.equal(st.rejectsByAccount.get('admin') || 0, 0, '전제: admin 값은 거부된 적이 없다');
@@ -773,32 +797,44 @@ test('5차 3번 — 경유해야 확인되는 계정뿐인데 경유가 막힌 �
   }
 });
 
-test('5차 3번 — 직접 확인되는 계정 + 경유해야 하는 계정이 섞인 서버: 직접 계정만 나간다(묶음 비밀 · 인증 열) · 직접 계정이 통과해도 서버를 변경됨으로 확정하지 않는다 · 풀리면 사유 복원(로컬 · 새 엣지 · 옛 엣지)', async () => {
+// v3.123(의도한 변경 — 반증 C1 · B4): 예전에는 보낸 로그인 값이 방금 거부됐어도 그 값을 또 넣었고, root 는 그 값으로만 거쳐 갔다 — 로그인 계정은 그대로인데 root 만 바뀐 서버를 확인할 길이 없었다.
+//   이제 보낸 뒤에 거부된 새 값은 시도 창 안에서는 다시 넣지 않고, 이전 값으로 거쳐 들어가 본다.
+test('5차 3번 — 보낸 로그인 값이 그 뒤 거부된 서버(로그인 계정 · root 를 함께 바꿈): 그 값은 다시 넣지 않고 이전 값으로 거쳐 본다 · 그 값도 거부되면 root 에는 어떤 인증도 가지 않고 변경됨으로 확정하지 않는다 · 창이 지나면 확정한다(로컬 · 새 엣지 · 옛 엣지)', async () => {
   for (const engine of ENGINES) {
     const w = await heldWorld('mix', engine, { both: true });
     try {
       const { b, sv, op } = w;
       const newAdmin = sv.admin; const newRoot = sv.root; assert.notEqual(newAdmin, OLD); assert.notEqual(newRoot, OLD_ROOT);
-      const reason0 = row(op.id, b.key).reason; const state0 = row(op.id, b.key).state;
-      // 로그인 계정의 보낸 값이 이 서버에서 창 안에 거부된 기록이 있다(기록을 직접 심는다 — 검증에서 보낸 값이 거부되면 대상이 '확인 필요' 로 가므로 흐름만으로는 이 칸에 오지 않는다. 흐름만으로 오는 칸은 아래 재검증 시험)
+      // 새 값은 서버에 들어갔는데 방금 거부됐다(계정이 잠깐 잠겼다) — 보낸 뒤의 거부
       db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", Date.now(), b.key, 'admin', await Lg.fingerprint(newAdmin));
-      const first = await w.verify();
-      assert.deepEqual(first, ['login|admin|ok'], `${engine}: 직접 확인되는 admin 만 — root 에는 어떤 인증도 가지 않는다`);
+      assert.deepEqual(await w.verify(), ['login|admin|reject'], `${engine}: 이전 값으로 거쳐 들어가 보는 한 번뿐 — root 에는 어떤 인증도 가지 않는다`);
       if (engine !== 'local') {
-        const j = w.jobs(); assert.equal(j.length, 1);
-        assert.deepEqual(j[0].secret.verify.map((v) => [v.account, v.direct]), [['admin', true]], '묶음 비밀에 막힌 계정(root)이 실리지 않는다');
-        assert.equal(JSON.stringify(j[0].secret).includes(newRoot), false, '그 값도 없다'); assert.equal(j[0].secret.via, null);
+        const j = w.jobs(); assert.equal(j.length, 1); assert.deepEqual([j[0].secret.via.account, j[0].secret.via.value === OLD], ['admin', true], '경유는 이전 값이다');
+        assert.deepEqual(j[0].secret.verify.map((v) => [v.account, v.direct]), [['root', false]], '방금 거부된 로그인 계정의 새 값은 묶음에 실리지 않는다'); assert.equal(JSON.stringify(j[0].secret).includes(newAdmin), false);
       }
       let t = row(op.id, b.key);
-      assert.deepEqual([t.state, t.reason, t.reason_prev], [state0, 'via-rejected', reason0], `${engine}: 변경됨으로 확정하지 않는다(상태는 그대로 · 사유는 경유 막힘)`); assert.notEqual(t.state, 'changed');
-      assert.deepEqual(acctStates(op.id, b.key), { root: 'verify-pending', admin: 'changed' });
-      assert.equal(ledOf(b.key).some((x) => x.startsWith('admin:verified')), true); assert.equal(ledOf(b.key).some((x) => x.startsWith('root:verified')), false, 'root 는 확정되지 않았다');
-      const pv = await O.closePreview(op.id); assert.equal(pv.changed, 0, '닫기 미리보기에서도 변경됨이 아니다');
-      // 풀렸다(admin 이 방금 그 값으로 통했다 — 거부 기록이 풀린다): 다음 검증은 경유로 root 를 확인하고 사유를 되돌린다
+      assert.deepEqual([t.state, t.reason], ['check', 'verify-reject'], `${engine}: 새 값도 이전 값도 거부됐다 — 사람이 볼 일이다`); assert.deepEqual(acctStates(op.id, b.key), { root: 'verify-pending', admin: 'check' });
+      assert.equal(ledOf(b.key).some((x) => /:verified/.test(x)), false, '아무것도 확정하지 않았다'); const pv = await O.closePreview(op.id); assert.equal(pv.changed, 0, '닫기 미리보기에서도 변경됨이 아니다');
+      // 창 안에서 다시 누르면 보내지 않고 까닭을 말한다(그 계정의 거부가 상한에 닿았다)
+      await assert.rejects(() => w.verify(), (e) => e.status === 400 && e.waiting === 1); assert.deepEqual(authOf(sv, b.key), []);
+      // 창이 지났다 — 새 값부터 다시 넣어 둘 다 확정한다
+      windowPassed(b.key);
       assert.deepEqual(await w.verify(), ['login|admin|ok', 'su|root|ok'], engine);
       t = row(op.id, b.key);
-      assert.deepEqual([t.state, t.reason, t.reason_prev], ['changed', '', null], engine);
-      assert.equal(await curOf(b.key, 'root'), newRoot);
+      assert.deepEqual([t.state, t.reason, t.reason_prev], ['changed', '', null], engine); assert.deepEqual([await curOf(b.key, 'admin'), await curOf(b.key, 'root')], [newAdmin, newRoot]);
+      await R.closeOp(op.id);
+    } finally { w.stop(); }
+  }
+});
+
+test('5차 3번 — 새 값이 **보내기 전에** 거부된 기록(그 값을 후보로 넣어 본 점검)은 막지 않는다: 그때는 서버에 그 값이 없었을 뿐이다 — 곧바로 확정한다', async () => {
+  for (const engine of ENGINES) {
+    const w = await heldWorld('pre', engine, { both: true });
+    try {
+      const { b, sv, op } = w; const sent = db.get("SELECT MIN(ts) AS ts FROM ledger_hist WHERE key = ? AND event = 'sent'", b.key).ts; const fp = await Lg.fingerprint(sv.admin);
+      db.run("INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,'reject','seed')", sent - 1, b.key, 'admin', fp);
+      assert.equal((await Lg.attemptState(b.key)).rejectedRecent.has(`admin\n${fp}`), true, '전제: 시도 창 안의 거부다');
+      assert.deepEqual(await w.verify(), ['login|admin|ok', 'su|root|ok'], engine); assert.deepEqual([row(op.id, b.key).state, row(op.id, b.key).reason], ['changed', '']);
       await R.closeOp(op.id);
     } finally { w.stop(); }
   }
@@ -849,7 +885,7 @@ test('5차 3번 — 경계: 검증 묶음의 회신이 없으면 보류 판정�
     w.stop();
     const before = row(op.id, b.key);
     const stop2 = pump(false, w.seen, { fail: ['verify'] });
-    try { assert.deepEqual(await w.verify(), ['login|admin|ok'], '묶음은 나갔다(직접 계정만)'); } finally { stop2(); }
+    try { assert.deepEqual(await w.verify(), ['login|admin|reject'], '묶음은 나갔다(이전 값으로 거쳐 들어가 본다)'); } finally { stop2(); }
     const after = row(op.id, b.key);
     assert.deepEqual([after.state, after.reason, after.reason_prev, after.accounts], [before.state, before.reason, before.reason_prev, before.accounts]);
     await R.closeOp(op.id);
@@ -878,7 +914,9 @@ test('I1 — 진행 탭이 보일 회차: 목록에 없는 선택은 기본 선�
   assert.equal(TX.pickOp('', ops, 'new1'), 'b'); assert.equal(TX.pickOp('c', ops, ''), 'c');
   const run = stripComments(fs.readFileSync(path.join(WEB, 'pwrotate', 'PwRun.jsx'), 'utf8'));
   assert.match(run, /const cur = pickOp\(sel, ops, fresh \|\| openOp\);/);
-  assert.match(run, /const \[fresh, setFresh\] = useState\(''\);/);
+  // v3.123: 진행 탭을 다시 열 때 도구가 갖고 있던 선택(다른 탭을 다녀옴 · 주소로 열음)도 예외다 — 만든 직후 다른 탭을 다녀오면 다른 회차가 대신 보였다. 정말 없는 회차면 상자가 404 를 보고 조회를 멈춘다
+  assert.match(run, /const \[fresh, setFresh\] = useState\(selIn \|\| ''\);/);
+  assert.match(run, /usePolling\(gone \? null : `/); assert.match(run, /e\?\.status === 404 && !loaded\.current\) setGone\(true\)/);
 });
 
 test('화면 · 문구 — 배지는 twinMemo.hint 로만 · 닫기 창에 낡음 상자가 없다 · 금지 꼴(백틱 · 별표 강조 · 주황 확인 배지) 없음', () => {

@@ -13,11 +13,109 @@ import net from 'node:net';
 import tls from 'node:tls';
 import dns from 'node:dns';
 import path from 'node:path';
+import { createHmac, randomBytes } from 'node:crypto';
 import { runCommand, sshExec } from './exec.js';
 import { buildTest, judge } from './tests.js';
 import { readBodyPrefix } from '../util/readPrefix.js';
+import { localStamp } from '../util/dayKey.js';
 
 const unknown = (reply) => ({ status: 'unknown', reply });
+
+/*
+ * ── SSH 로그인 문(v3.123 S11) — 인증이 거부된 계정으로 주기마다 다시 로그인하지 않는다 ──
+ * 결함(재현): 비밀번호가 바뀐 서버(관리자 비밀번호 일괄 변경 · 서버 쪽 변경)에 예약 SSH 점검이 주기마다 같은 틀린 로그인을 넣었다(8주기 8번 · 주기 하한 30초 —
+ *   계정 잠금 경로). 규약은 util/authGuard.js 머리말의 네 가지 그대로다:
+ *   1. 조용히 멈추지 않는다 — 멈춘 점검도 주기마다 bad 로 회신하고, 문구가 거부된 시각 · 횟수 · 푸는 길을 말한다(에이전트 콘솔에도 한 줄).
+ *   2. 자격이 바뀌면 자동 재개 — 멈춘 동안에도 계정은 인출하고(접속은 하지 않는다 · 받은 계정은 캐시에 기본 10분) 비밀의 지문을 대조한다.
+ *   3. 수동 실행(ssh-exec 잡 · 계정 연결 테스트)은 막지 않는다 — 통하면 정지를 푼다.
+ *   4. 인증 거부만 — 연결 실패 · 시한 · 호스트키 거부 · 명령 결과로는 멈추지 않는다.
+ * 열쇠는 점검 항목이 아니라 (대상 host:port, 계정)이고, 그 안에서 **거부된 비밀마다** 기록 하나다. 계정마다 하나로 두면 같은 계정 이름의 저장 계정 둘(하나는 옛 값)이
+ *   번갈아 기록을 지워 옛 값이 주기마다 다시 나간다. '바뀌었는가' 는 저장 계정마다 마지막으로 내려온 자격과 견준다 — 예전에 거부된 값으로 바뀌었어도(되돌림 ·
+ *   다른 저장 계정에서 거부된 값) 한 번은 시도한다. 처음 보는 저장 계정은 바뀐 것이 아니다(이미 거부된 값이면 보내지 않는다).
+ * 기록은 메모리에만 둔다(이 폴더 CLAUDE.md — 브로커에서 받은 것은 메모리로만). 지문은 이 프로세스만 아는 열쇠의 HMAC 이고 회신 · 콘솔에 싣지 않는다. createAuthGuard 를 쓰지 않은
+ *   까닭도 같다 — 그 기록은 파일이고(계정 이름 · 비밀번호 길이가 실린다), 대상마다 하나이며, 개인키를 보지 않는다.
+ *   대가: 프로세스가 다시 뜨면(업그레이드 · RMA 재시작) 멈춘 대상마다 한 번 다시 로그인한다. 인스턴스가 여럿이면 인스턴스마다 한 번이다.
+ */
+const SSH_VERDICT_MS = 15_000;      // 로그인의 판정을 들을 하한(다른 SSH 로그인 시한과 같은 값) — sshd 는 거부를 몇 초 늦춰 답하므로, 점검 시한(하한 1초)이 그 전에 끊으면 거부인지 모른 채 주기마다 또 보낸다
+export const SSH_STOP_MAX = 2_000;  // 기억 상한(스케줄 상한 500 의 4배) — 넘치면 가장 오래 묻지 않은 것부터 잊는다
+const FP_KEY = randomBytes(32);
+const sshStops = new Map();         // `${대상}|${계정}|${지문}` → { at, attempts } — 거부된 자격(마지막으로 거부된 때 · 횟수)
+const sshSeen = new Map();          // `${대상}|${저장 계정 id}` → 그 저장 계정이 이 대상에 마지막으로 내려 준 자격(위와 같은 열쇠)
+const sshFlying = new Map();        // 같은 열쇠 → 판정 전인 로그인 하나 { done: 판정의 약속, until: 이때까지만 기다린다(단조 시계), sent: 비밀번호를 보냈는가(수동은 알 수 없어 보낸 것으로 본다) }
+
+/** 통했다는 알림(passed) 없이 끝난 로그인의 판정 — 'held'(비밀번호를 보내지 않고 물러남) · 'rejected'(인증 거부) · 'other'(그 밖 — 멈추지 않는다) · 'ok'(명령까지 갔다). */
+function sshVerdict(r, isAuthFailureText) {
+  if (r?.held) return 'held';
+  if (r?.exitCode != null) return 'ok';
+  return !r?.timedOut && isAuthFailureText(r?.reason) ? 'rejected' : 'other';
+}
+const sshTargetOf = (a) => `${String(a.host).toLowerCase()}:${Number(a.port) || 22}`;
+const credKeyOf = (a) => `${sshTargetOf(a)}|${a.credentialId}`;
+/** 이 저장 계정의 예약 로그인이 이 대상에서 멈춰 있는가 — 엣지가 중앙에 알린다(agent.js info). 중앙은 계정 연결 테스트를 멈춘 인스턴스로 보낸다(jobs.js). */
+export const sshLoginStopped = (a) => !!a?.credentialId && sshStops.has(sshSeen.get(credKeyOf(a)));
+/** 최근 것이 뒤로 가게 다시 넣고, 상한을 넘으면 앞(가장 오래된 것)부터 뺀다. */
+const keepLast = (map, key, value) => { map.delete(key); map.set(key, value); while (map.size > SSH_STOP_MAX) map.delete(map.keys().next().value); };
+
+/**
+ * SSH 로그인 하나의 문. 예약 점검은 거부로 멈춘 자격이면 `{ stop: { at, attempts } }` 을 받고 접속하지 않는다. 그 밖에는 `{ sending, passed, settle }` — 로그인이 통한 순간 `passed()` 를,
+ * 다 끝나면 `settle(결과)` 를 부른다(먼저 부른 쪽이 판정이다 · 판정을 돌려준다 · 기다리던 점검을 깨운다 — 결과 없이 불러도 된다). 수동 실행은 기다리지도 막히지도 않는다.
+ * 같은 자격의 로그인이 진행 중이면 그 판정을 기다린다 — 비밀번호가 바뀐 직후의 주기에 점검 여럿이 한꺼번에 틀리면 그것만으로 잠긴다(faillock 기본값 3번). 통했으면 다음도 하나씩 가고
+ * (그 사이에 바뀌어도 틀리는 것은 하나), 연결 실패이거나 판정을 들을 시간이 지났으면 기다리던 것이 함께 접속한다 — 죽은 서버 앞에 점검 수만큼 줄 서지 않게. 함께 접속한 것도 비밀번호는
+ * 하나씩 보낸다(`sending()` — 보내기 직전에 판정을 기다리는 비밀번호가 이미 있거나 그 사이 거부됐으면 보내지 않고 문 앞으로 돌아온다): 꺼졌던 서버가 바뀐 비밀번호로 살아나는 순간 넷이
+ * 한꺼번에 틀리지 않게.
+ * ⚠ 기다리는 것은 **로그인의 판정까지**다. 앞 점검의 명령이 끝나기를 기다리면 오래 걸리는 점검들이 한 줄로 서고, 명령이 15초를 넘는 사이에 비밀번호가 바뀌면 기다리던 것이 한꺼번에 틀린다(둘 다 재현).
+ * @param {{host:string, port?:number, command?:string, credentialId?:string}} a  1회 입력 계정이면 credentialId 가 없다(그 거부는 예약 점검을 멈추지 않는다)
+ * @param {{username?:string, password?:string, privateKey?:string, passphrase?:string}} secret
+ * @param {{manual?:boolean, again?:boolean, waitMs?:number, park?:(wait:Promise<void>)=>Promise<void>}} [o]  again = 비밀번호를 보내지 않고 물러났던 점검이 같은 비밀을 들고 돌아왔다 ·
+ *   waitMs = 뒤에 온 점검이 이 로그인의 판정을 기다려 줄 시간 · park = 기다리는 동안 동시 점검 칸을 내놓고 다시 받는다(agent.js)
+ */
+export async function openSshLogin(a, secret, { manual = false, again = false, waitMs = SSH_VERDICT_MS, park = (wait) => wait } = {}) {
+  const { isAuthFailureText } = await import('../util/authGuard.js');   // exec.js 의 sshExec 처럼 SSH 를 쓸 때만 부른다 — 이 프로세스는 기동 때 포탈 설정(config.js)을 읽지 않는다
+  const target = sshTargetOf(a);
+  const key = `${target}|${String(secret?.username ?? '')}|${createHmac('sha256', FP_KEY).update(JSON.stringify([secret?.password || '', secret?.privateKey || '', secret?.passphrase || ''])).digest('base64url')}`;
+  const cred = a.credentialId ? credKeyOf(a) : '';
+  // 규칙 2: 이 저장 계정의 자격이 바뀌었으면 새 자격의 옛 거부 기록을 버린다 — 바뀐 자격은 한 번 시도한다. 물러났다 돌아온 점검의 비밀은 바뀐 것이 아니다(그 사이 저장 계정을 고쳤으면 오히려 옛 값이다)
+  if (cred && !again) { const was = sshSeen.get(cred); if (was && was !== key) sshStops.delete(key); keepLast(sshSeen, cred, key); }
+  const stopNow = () => { const s = sshStops.get(key); if (!s) return null; keepLast(sshStops, key, s); return { stop: s }; };
+  for (let seen = ''; !manual;) {
+    const stop = stopNow(); if (stop) return stop;
+    const ahead = sshFlying.get(key); const left = ahead ? ahead.until - performance.now() : 0;
+    if (left <= 0 || seen === 'other') break;
+    let timer; const turn = Promise.race([ahead.done, new Promise((r) => { timer = setTimeout(r, left, ''); })]);
+    await park(turn.then((v) => { clearTimeout(timer); seen = v || (ahead.until > performance.now() ? '' : 'other'); }));   // 그 사이 앞 점검이 비밀번호를 보냈으면 판정을 더 기다린다
+  }
+  const startedAt = performance.now(); let wake; const mine = { done: new Promise((r) => { wake = r; }), until: startedAt + waitMs, sent: manual };
+  if (!(sshFlying.get(key)?.until > startedAt)) sshFlying.set(key, mine);   // 앞이 없거나 오래됐으면 내가 앞이다 — 뒤에 온 것은 나를 기다린다
+  let verdict = '';
+  const land = (v) => {
+    if (verdict) return verdict;   // 로그인이 통한 뒤에 명령이 어떻게 끝나든 판정은 그대로다 — 그 사이의 거부 기록도 지우지 않는다
+    verdict = v;
+    if (v === 'ok') sshStops.delete(key);
+    if (v === 'rejected' && cred) keepLast(sshStops, key, { at: Date.now(), attempts: (sshStops.get(key)?.attempts || 0) + 1 });
+    if (sshFlying.get(key) === mine) sshFlying.delete(key);
+    wake(v); return v;
+  };
+  /** 비밀번호를 보내기 직전 — 보내도 되면 true(이제 내가 앞이다 · 판정을 들을 시간은 지금부터 잰다). */
+  const sending = () => {
+    const now = performance.now(); const ahead = sshFlying.get(key);
+    if (sshStops.has(key) || (ahead?.sent && ahead.until > now)) return false;
+    mine.sent = true; mine.until = now + waitMs; sshFlying.set(key, mine); return true;
+  };
+  return { sending, passed: () => land('ok'), settle: (result) => land(sshVerdict(result, isAuthFailureText)) };
+}
+/** 시험용 — 정지 · 마지막 자격 · 진행 중 기억을 비운다. */
+export function _resetSshLoginsForTest() { for (const m of [sshStops, sshSeen, sshFlying]) m.clear(); }
+
+/**
+ * 멈춘 점검을 푸는 길 — 실제로 되는 것만 말한다. 저장 계정을 고친 것은 저절로 반영되지만 곧바로는 아니다(엣지는 받은 계정을 캐시에 둔다 — agent.js CRED_CACHE_MS). 연결 테스트는 그 자리에서 새로 받아
+ *   접속하므로 서버를 고쳤든 저장 계정을 고쳤든 곧바로 푼다. 원격 SSH 실행(ssh-exec)을 막아 둔 엣지에는 연결 테스트가 오지 못한다. 점검 결과 표의 좁은 칸에 실리는 글이라 짧게 둔다.
+ */
+const sshResume = (byTest, credCacheMs) => {
+  const auto = `자동으로 다시 점검합니다${credCacheMs > 0 ? `(옛 값이 최대 ${Math.ceil(credCacheMs / 60_000)}분 남습니다)` : ''}.`;
+  return byTest
+    ? `비밀번호 · 키를 고친 뒤 통합 계정 관리의 연결 테스트(같은 대상 · 포트)가 이 RMA 인스턴스에서 통과하면 다음 주기부터 다시 점검합니다. 저장 계정을 고쳤으면 연결 테스트 없이도 ${auto}`
+    : `저장 계정을 고치면 ${auto} 서버 쪽을 고쳤으면 이 RMA 를 다시 시작하세요 — 한 번 다시 시도합니다(원격 SSH 실행을 막은 엣지라 연결 테스트로는 풀리지 않습니다).`;
+};
 
 /** 파일 경로가 허용 루트 아래인지(realpath 기준). */
 export function pathAllowed(p, roots) {
@@ -90,7 +188,7 @@ function certDays(host, port, timeoutMs = 8000) {
 /**
  * 실행. spec = buildTest() ok 결과 또는 { test, args }. opts = { fileRoots, allowCustom }.
  */
-export async function runTest(spec, { fileRoots = ['/var/log'], allowCustom = false, resolveCreds = null, allowSsh = false, sshTargets = [] } = {}) {
+export async function runTest(spec, { fileRoots = ['/var/log'], allowCustom = false, resolveCreds = null, allowSsh = false, sshTargets = [], sshTest = true, credCacheMs = 0, park = undefined } = {}) {
   const t0 = Date.now();
   const done = (r) => ({ ...r, durationMs: Date.now() - t0 });
   const b = spec.ok ? spec : buildTest(spec.test, spec.args || {});
@@ -232,8 +330,14 @@ export async function runTest(spec, { fileRoots = ['/var/log'], allowCustom = fa
         if (typeof resolveCreds !== 'function') return done(unknown('계정 브로커 없음'));
         const cr = await resolveCreds(a.credentialId, a.host);
         if (!cr.ok) return done({ status: 'unknown', reply: `계정 인출 실패: ${cr.reason}` });
-        const r = await sshExec({ host: a.host, port: a.port, command: a.command, timeoutMs: a.timeoutMs }, cr.secret, { maxOutput: 64 * 1024 });
+        let r; let verdict = '';
+        do {   // 비밀번호를 보내기 직전에 물러났으면(held) 문 앞에서 다시 기다린다 — 접속만 다시 하고 비밀번호는 아직 나가지 않았다
+          const login = await openSshLogin(a, cr.secret, { park, again: verdict === 'held' });   // S11: 거부된 자격이면 접속하지 않는다(위 SSH 로그인 문)
+          if (login.stop) return done({ status: 'bad', reply: `인증 거부로 SSH 로그인을 멈춘 상태입니다(${localStamp(login.stop.at)} · 거부 ${login.stop.attempts}회) — 계정이 잠기지 않게 접속하지 않았습니다. ${sshResume(sshTest, credCacheMs)}` });
+          try { r = await sshExec({ host: a.host, port: a.port, command: a.command, timeoutMs: a.timeoutMs }, cr.secret, { maxOutput: 64 * 1024, beforePassword: login.sending, onLogin: login.passed, verdictMs: SSH_VERDICT_MS }); } finally { verdict = login.settle(r); }
+        } while (verdict === 'held');
         const out = (r.stdout || r.stderr || '').trim().split('\n').pop() || '';
+        if (verdict === 'rejected') return done({ status: 'bad', reply: `${r.reason} — 계정이 잠기지 않게 이 자격으로는 더 로그인하지 않습니다. ${sshResume(sshTest, credCacheMs)}`, sshRejected: true });
         if (r.exitCode == null) return done({ status: 'bad', reply: r.reason || 'SSH 실패' });
         if (a.contains && !(r.stdout || '').includes(a.contains)) return done({ status: 'bad', reply: `출력에 '${a.contains}' 없음 (exit ${r.exitCode})`, value: r.exitCode });
         const st = r.exitCode === 0 ? 'ok' : r.exitCode === 1 ? 'warn' : 'bad';

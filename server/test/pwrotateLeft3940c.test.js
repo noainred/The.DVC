@@ -105,11 +105,11 @@ test('A2 AD 목록 — 이름을 못 뽑은 항목이 있으면 끝까지 읽음
   // 중앙 반영 — 읽은 쪽이 센 수 · 정제가 버린 수 어느 쪽이든 '끝까지 읽음' 이 아니다
   await A.saveLink('vcB', { ...LINK, password: 'Reader#Pw1' });
   const link = async () => (await A.listLinks()).find((l) => l.corp === 'vcB');
-  let r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, computers: [{ name: 'web-01' }], unreadable: 0 }) });
+  let r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, computers: [{ name: 'web-01' }], unreadable: 0 }) });
   assert.equal(r.complete, true); assert.equal((await link()).complete, true);
-  r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, computers: [{ name: 'web-01' }], unreadable: 3 }) });
+  r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, computers: [{ name: 'web-01' }], unreadable: 3 }) });
   assert.equal(r.complete, false); assert.equal(r.unreadable, 3); assert.equal((await link()).complete, false); assert.match((await link()).lastReason, /이름을 읽지 못한 항목이 3개/);
-  r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, computers: [{ name: 'web-01' }, { name: 'bad name' }, null, { name: 'web-01' }] }) });
+  r = await A.syncCorp('vcB', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, computers: [{ name: 'web-01' }, { name: 'bad name' }, null, { name: 'web-01' }] }) });
   assert.equal(r.complete, false); assert.equal(r.unreadable, 2, '같은 이름의 중복은 세지 않는다'); assert.equal(r.count, 1);
   // 그 법인의 가입 판정은 모름
   const { adStateOf } = await import('../src/pwrotate/targets.js');
@@ -464,13 +464,22 @@ test('B9 라우트 — 승인할 다른 소유자가 없으면 단독 소유자 
   r = await call('put /pwrotate/settings', { body: { settings: { twoPerson: true } } });
   assert.equal(r.body.applied, true); assert.equal(r.body.soleOwner, undefined, '강화에는 표지가 없다');
   // 대기 중인 요청이 있으면 승인 라우트가 적용한다(요청자 ≠ 승인자)
-  const p = St.proposeSettings({ twoPerson: false }, { by: 'alice', approvers: 1 });
+  let p = St.proposeSettings({ twoPerson: false }, { by: 'alice', approvers: 1 });
   const st = await call('get /pwrotate/status');
   assert.equal(st.body.settingsPending.digest, p.pending.digest); assert.equal(st.body.settingsApprovers, 0); assert.ok(st.body.weakenText['two-person-off']);
   r = await call('post /pwrotate/settings/approve', { body: { digest: p.pending.digest }, user: 'alice' });
   assert.equal(r.code, 403); assert.equal(St.loadSettings().twoPerson, true);
+  // v3.123: 요청한 사람이 **지금** 설정 소유자가 아니면(이 설치에 없는 계정 alice) 그 요청은 승인되지 않고 지워진다 — 소유자(OTP 등록 · 전체 범위)의 요청은 승인된다
   r = await call('post /pwrotate/settings/approve', { body: { digest: p.pending.digest }, user: 'bob' });
-  assert.equal(r.code, 200); assert.equal(r.body.settings.twoPerson, false);
+  assert.equal(r.code, 409); assert.equal(r.body.code, 'requester-lost'); assert.equal(St.loadSettings().twoPerson, true); assert.equal(St.pendingSettings(), null);
+  {
+    const owner = (await import('../src/auth/auth.js')).getUser('noainred'); const was = owner.totpEnabled; owner.totpEnabled = true;
+    try {
+      p = St.proposeSettings({ twoPerson: false }, { by: 'noainred', approvers: 1 });
+      r = await call('post /pwrotate/settings/approve', { body: { digest: p.pending.digest }, user: 'bob' });
+      assert.equal(r.code, 200); assert.equal(r.body.settings.twoPerson, false);
+    } finally { owner.totpEnabled = was; }
+  }
   St.proposeSettings({ perTargetTries: 5 }, { by: 'alice', approvers: 1 });
   r = await call('post /pwrotate/settings/approval-cancel', { user: 'bob' });
   assert.equal(r.body.cancelled, true); assert.equal(St.pendingSettings(), null);
@@ -531,7 +540,7 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
     { id: 's7', host: '10.1.0.7', username: 'root', credRef: 'a_000000000004' },                  // 디렉터리 계정
     { id: 's8', host: '10.1.0.8', username: 'root', credRef: 'a_000000000005' },                  // 키만 가진 계정
   ];
-  const accounts = { a_000000000001: { id: 'a_000000000001', kind: 'os', username: 'Root', password: 'old1', os: 'linux' }, a_000000000002: { id: 'a_000000000002', kind: 'os', username: 'root', password: 'old2', os: 'linux' },
+  const accounts = { a_000000000001: { id: 'a_000000000001', kind: 'os', username: 'root', password: 'old1', os: 'linux' }, a_000000000002: { id: 'a_000000000002', kind: 'os', username: 'root', password: 'old2', os: 'linux' },
     a_000000000003: { id: 'a_000000000003', kind: 'os', username: 'root', password: 'old3' }, a_000000000004: { id: 'a_000000000004', kind: 'os', username: 'root', password: 'old4', os: 'windows', logon: 'ad' }, a_000000000005: { id: 'a_000000000005', kind: 'os', username: 'root', password: '', keyRef: 'k_1' } };
   const saved = [];
   const deps = (over = {}) => ({
@@ -548,7 +557,7 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
   let r = await C.syncSharedForOp(op.id, { by: 'alice', _deps: deps() });
   assert.equal(r.ran, true); assert.deepEqual(r.accounts, { updated: 1, stale: 1, failed: 0 }); assert.deepEqual(r.errors, []);
   assert.equal(saved.length, 1); assert.deepEqual(saved[0].input, { id: 'a_000000000001', password: NEW }); assert.equal(saved[0].verifyServerId, 's1'); assert.equal(saved[0].by, 'alice');
-  assert.equal(JSON.stringify(r).includes(NEW), false, '결과에 값이 없다'); assert.equal(/Root|a_0000/.test(JSON.stringify(r)), false, '계정 이름 · 번호도 없다');
+  assert.equal(JSON.stringify(r).includes(NEW), false, '결과에 값이 없다'); assert.equal(/root|a_0000/i.test(JSON.stringify(r)), false, '계정 이름 · 번호도 없다');
   assert.match(C.sharedSyncNote(r), /공통 계정 — 갱신 1 · 건너뜀 1/);
   // ② 값이 갈리면(같은 계정의 서버가 다른 새 값) 건드리지 않는다
   await verifyInLedger(op, '공통 단일', 'bm:s4', 'root', 'Other#Value-22222');
@@ -594,7 +603,7 @@ test('B12 iDRAC 스캔 대역 계정 — 그 대역이 등록한 장비가 전�
   const devs = [{ id: 'd1', host: '10.2.0.1', username: 'root', scanRangeId: 'r1' }, { id: 'd2', host: '10.2.0.2', username: 'root', scanRangeId: 'r1' },
     { id: 'd3', host: '10.2.1.1', username: 'root', scanRangeId: 'r2' }, { id: 'd4', host: '10.2.1.2', username: 'root', scanRangeId: 'r2' },
     { id: 'd5', host: '10.2.2.1', username: 'admin', scanRangeId: 'r3' }, { id: 'd6', host: '10.2.0.9', username: 'Administrator', scanRangeId: 'r1', vendor: 'hpe' }];
-  const ranges = { r1: { id: 'r1', datacenterId: 'dc1', ranges: ['10.2.0.0/24'], username: 'ROOT', password: 'old' }, r2: { id: 'r2', datacenterId: 'dc1', ranges: ['10.2.1.0/24'], username: 'root', password: 'old' },
+  const ranges = { r1: { id: 'r1', datacenterId: 'dc1', ranges: ['10.2.0.0/24'], username: 'root', password: 'old' }, r2: { id: 'r2', datacenterId: 'dc1', ranges: ['10.2.1.0/24'], username: 'root', password: 'old' },
     r3: { id: 'r3', datacenterId: 'dc1', ranges: ['10.2.2.0/24'], username: 'root', password: 'old' }, r4: { id: 'r4', datacenterId: 'dc1', ranges: ['10.2.3.0/24'], username: 'root', password: '' } };
   const saved = [];
   const deps = {
@@ -642,7 +651,10 @@ test('B13 판정 함수는 중앙 · 엣지가 같다 — 그 서버만의 저�
   const inh = (s) => !!s.inherit;
   assert.equal(C.ownEntryCode(null, 'root'), 'not-found');
   assert.equal(C.ownEntryCode({ username: 'admin', password: 'x' }, 'root', { inheritActive: inh }), 'other-account');
-  assert.equal(C.ownEntryCode({ password: 'x' }, 'ROOT', { inheritActive: inh, defaultUser: 'root' }), '');
+  assert.equal(C.ownEntryCode({ password: 'x' }, 'root', { inheritActive: inh, defaultUser: 'root' }), '');
+  // v3.123 반증 B-7: 이름의 대소문자는 Windows 만 가리지 않는다(Linux 의 'ROOT' 는 다른 계정이다 — 그 계정의 저장 값을 덮지 않는다)
+  assert.equal(C.ownEntryCode({ password: 'x' }, 'ROOT', { inheritActive: inh, defaultUser: 'root' }), 'other-account');
+  assert.equal(C.ownEntryCode({ username: 'Administrator', password: 'x' }, 'administrator', { inheritActive: inh, win: true }), '');
   assert.equal(C.ownEntryCode({ username: 'root', password: 'x', credRef: 'a_1' }, 'root', { inheritActive: inh }), 'shared-cred');
   assert.equal(C.ownEntryCode({ username: 'root', keyRef: 'k_1' }, 'root', { inheritActive: inh }), 'ssh-key');
   assert.equal(C.ownEntryCode({ username: 'root', inherit: { key: 'k' } }, 'root', { inheritActive: inh }), 'inherit');
@@ -651,7 +663,9 @@ test('B13 판정 함수는 중앙 · 엣지가 같다 — 그 서버만의 저�
   assert.equal(C.ownEntryCode({ username: 'root' }, 'root', { shared: false }), '', 'iDRAC 등록부는 공유 판정이 없다');
   for (const c of ['shared-cred', 'ssh-key', 'inherit', 'addr-only', 'no-password', 'not-found', 'other-account', 'ambiguous']) assert.ok(Sz.CREDSYNC_REASONS[c], c);
   assert.match(C.bmSharedReason({ credRef: 'a_1' }, inh), /공통 계정/); assert.equal(C.bmSharedReason({ password: 'x' }, inh), '');
-  assert.equal(C.hostKey(' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp'); assert.equal(C.hostKey('10.0.0.5:22'), '10.0.0.5'); assert.equal(C.hostKey('fe80::1'), 'fe80::1'); assert.equal(C.hostKey(null), '');
+  // 접속하는 자리(주소 · 포트) — v3.123 부터 중앙도 엣지도 이것 하나로 견준다(예전 hostKey · hostPort). iDRAC 의 포트는 주소에 실려 있다
+  assert.equal(C.spotOf('idrac', ' HTTPS://Idrac-01.Corp:443/redfish '), 'idrac-01.corp:443'); assert.equal(C.spotOf('idrac', '10.0.0.5:8443'), '10.0.0.5:8443'); assert.equal(C.spotOf('idrac', 'http://10.0.0.5'), '10.0.0.5:80'); assert.equal(C.spotOf('idrac', null), '');
+  assert.equal(C.spotOf('bm', ' Srv-01.Corp. ', 22, true), 'srv-01.corp:22'); assert.equal(C.spotOf('bm', '[2001:DB8::1]', 5986, false), '2001:db8::1'); assert.equal(C.spotOf('bm', '10.0.0.5', undefined, true), '', '포트를 모르는 SSH 대상'); assert.equal(C.spotOf('bm', null, 22, true), '');
 });
 
 test('B13 엣지 — 검증된 계정만 · 그 묶음에서 받은 새 값으로 자기 등록부의 같은 주소 항목을 갱신하고, 요약(수 · 사유 코드)만 돌려준다', async () => {

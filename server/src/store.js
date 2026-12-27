@@ -415,7 +415,7 @@ class Store {
           // v2.771(점검 R6-F3-3): VM GPU 장치 조회가 실패한 스냅샷(vcenter.vmGpuUnknown)은 직전 스냅샷의 vm.gpu 를 이월한다.
           const prevC = this.vcCache.get(vc.id);
           carryVmGpu(r.value, prevC?.ok ? prevC.data : prevC?.lastGood);
-          this.vcCache.set(vc.id, { ok: true, data: r.value, at: Date.now() });
+          this.vcCache.set(vc.id, { ok: true, data: r.value, at: Date.now(), from: vc.host });
           vcAuthGuard.clearAuthStop(vc.id); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
         } else if (isWorkerFaultWithinGrace(r.reason)) {
           // 수집 작업자 장애(다시 뜨는 중 · 일 도중 끝남)로 이 주기를 수집하지 못했다 — **vCenter 의 장애가 아니다**(점검 P-D1). '연결 실패' 로 적으면 연결 불가 집계와
@@ -449,7 +449,7 @@ class Store {
           const prev = this.vcCache.get(vc.id);
           const lastGood = prev?.ok ? prev.data : prev?.lastGood;
           const lastGoodAt = prev?.ok ? prev.at : prev?.lastGoodAt;
-          this.vcCache.set(vc.id, { ok: false, vc, err: d, at: Date.now(), lastGood, lastGoodAt });
+          this.vcCache.set(vc.id, { ok: false, vc, err: d, at: Date.now(), lastGood, lastGoodAt, from: prev?.from });
         }
       });
       // Drop cache entries for vCenters that were removed from the registry.
@@ -469,6 +469,7 @@ class Store {
       const isAuto = dataSource === 'auto';
       let mockSnap = null;
       const getMock = () => (mockSnap ||= generateSnapshot());
+      const from = new Map();   // vCenter → 지금 싣는 자료를 **받아 온 주소**(엣지가 올린 것은 받은 때의 등록 주소). 등록 주소를 고치면 다음 수집 · 보고가 올 때까지 자료는 앞 주소의 것이다
       for (const vc of vcenters) {
         if (vc.enabled === false) {
           merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'disabled' });
@@ -487,6 +488,7 @@ class Store {
           const lgOk = !!c && !c.ok && !!c.lastGood?.vcenter && (Date.now() - (c.lastGoodAt || 0)) <= LASTGOOD_HOLD_MS;
           const s = c?.ok ? c.data : lgOk ? c.lastGood : null;
           if (s) {
+            from.set(String(vc.id), c.from);
             // v2.611(감사 AUTHZ2611-05 잔여): 점검중 분기도 캐시 스냅샷의 region 이 아니라 등록부 region 이 이긴다(범위 판정 입력).
             merged.vcenters.push({ ...s.vcenter, location: withRegistryRegion(s.vcenter?.location ?? vc.location, vc), status: 'maintenance', maintenance: true, ...(lgOk ? { stale: true, staleSince: c.lastGoodAt } : {}) });
             pushAll(merged.hosts, s.hosts);
@@ -505,7 +507,7 @@ class Store {
           const { inv, corpMismatch } = siteInventoryForVc(vc);
           const siteVc = inv?.data?.vcenter;
           if (siteVc && typeof siteVc === 'object' && !Array.isArray(siteVc)) {
-            const s = inv.data;
+            const s = inv.data; if (inv.from) from.set(String(vc.id), inv.from);
             // v2.771(점검 R6-F3-5): stale 은 push 신선도 **또는** 엣지가 붙인 stale(엣지 자신의 lastGood 이월)이다 — 예전에는 push 신선도로
             //   덮어 엣지가 6시간 묵은 lastGood 을 보내도 stale:false 였다. 엣지 표지는 edgeStale 로 따로 남기고, 엣지 staleSince 는
             //   시각으로 좁혀 수신 시각으로 자른다(엣지 시각은 수신 시각을 넘지 못한다 — 엣지 정제 규약).
@@ -545,7 +547,7 @@ class Store {
         // (방금 성공했거나 정지 전 값) 기록은 이미 지워졌거나 무관하다.
         const authStop = c?.ok ? null : authStopView(vcAuthGuard.authStopFor(vc));
         if (c?.ok) {
-          const s = c.data;
+          const s = c.data; from.set(String(vc.id), c.from);
           // 89회차 F1: 정상 분기 · lastGood 분기도 등록부 region 이 이긴다(v2.611 AUTHZ2611-05 — 점검중 · 위임 분기만 고쳤다). 캐시의 location 은
           //   수집 시각의 등록부 값이라, 관리자가 region 을 바꾸면 다음 수집까지(실패 중 lastGood 이면 보존 창 6시간까지) 지역 범위 판정이 옛 region 을 봤다.
           // 수집 작업자 장애로 새 값을 받지 못하는 중(유예 안) — 연결 상태는 그대로 두고 '오래됨' 을 싣는다(staleBy 로 엣지 보고 끊김과 가른다 — alerts.js 는 이 줄에
@@ -561,7 +563,7 @@ class Store {
           if (c.lastGood?.vcenter && (Date.now() - (c.lastGoodAt || 0)) <= LASTGOOD_HOLD_MS) {
             // 마지막 정상 수집을 이월(보존 창 안) — 상태는 unreachable + stale 로 표시해 낡은
             // 데이터임을 알리되, 인벤토리·알람은 유지해 소실 플랩·ipam.db 재기록·알람 재발송을 막는다.
-            const s = c.lastGood;
+            const s = c.lastGood; from.set(String(vc.id), c.from);
             merged.vcenters.push({ ...withRegistryVcenter(s.vcenter, vc), status: 'unreachable', stale: true, staleSince: c.lastGoodAt, error: c.err.message, hint: c.err.hint, code: c.err.code, ...(authStop ? { authStopped: authStop } : {}) });
             pushAll(merged.hosts, s.hosts);
             pushAll(merged.vms, s.vms);
@@ -591,7 +593,9 @@ class Store {
       }
 
       merged.generatedAt = new Date().toISOString();
-      this.snapshot = withRollups(applyAlarmMutes(await overlayIdracPower(merged)));
+      const next = withRollups(applyAlarmMutes(await overlayIdracPower(merged)));
+      Object.defineProperty(next, 'collectedFrom', { value: from });   // 열거되지 않는 칸 — 응답 · 저장 · push 에 실리지 않는다. 비밀번호 변경이 '어느 vCenter 의 VM 인가' 를 정할 때 쓴다(pwrotate/targets.js)
+      this.snapshot = next;
       this._merged = true;
       try { snapCacheSweep(this.snapshot.generatedAt); } catch { /* 캐시 정리 실패는 수집에 영향 없음 */ } // v2.617: 옛 세대 응답 캐시가 옛 스냅샷을 붙잡지 않게
       this.syncLedger();

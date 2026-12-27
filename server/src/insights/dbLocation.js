@@ -50,6 +50,7 @@ export const MIGRATABLE = [
   { file: 'rma-history.db', label: '원격 명령(RMA) 실행 이력(v2.416)' },
   { file: 'keyvault.db', label: '키볼트 — 대상 전용 계정의 비밀 값(암호문) · 변경 이력(값 없음)' },
   { file: 'pwrotate.db', label: '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v3.92)' },
+  { file: 'pwrotate-demo.db', label: '서버 관리자 비밀번호 일괄 변경 — 데모 원장(데모 모드에서 돌린 회차만, v3.123)' },
   { file: 'rma-tests.db', label: '원격 명령(RMA) 점검 결과(v2.418)' },
   { file: 'dirusage.db', label: '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)' },
   { file: 'pdu.db', label: 'PDU 전력·온습도 이력(v2.424)' },

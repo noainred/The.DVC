@@ -39,10 +39,15 @@ const lower = (v) => t(v, 64).toLowerCase();
 
 /**
  * vCenter 의 백업 실행 위치(순수).
+ *
+ * `trusted`(v3.123 반증 D-3) — **비밀을 내려보낼 곳**을 정하는 판정(비밀번호 일괄 변경). 관측값은 '마지막으로 올렸다고 주장한 이름' 이라, 공유 토큰을 가진 쪽이 이름만 바꿔 올리면
+ *   다른 법인의 비밀번호가 그 엣지로 갔다. 그래서 관리자가 정한 값(법인 관리 항목의 corpAgent · 등록부에 적힌 remoteAgent)과 개별 토큰으로 **인증된 주인**
+ *   (`central/inventory.js` 의 verifiedAgent)만 믿고, 올린 이름만 있으면 'unverified' 다(어디에도 보내지 않는다). 기본값(없음)은 예전 그대로 — VM 백업 위임 등은 바뀌지 않는다.
  * @param {object|undefined} vc 등록부 항목 · @param {string} observedAgent 그 vCenter 인벤토리를 올린 엣지(없으면 '')
- * @returns {{where:'local'}|{where:'edge', agent:string}|{where:'conflict'|'none', reason:string, agent?:string}}
+ * @param {{mock?:boolean, trusted?:boolean, verifiedAgent?:string}} [o]
+ * @returns {{where:'local'}|{where:'edge', agent:string}|{where:'conflict'|'none'|'unverified', reason:string, agent?:string}} 'unverified' 는 trusted 일 때만 나온다
  */
-export function execTargetOf(vc, observedAgent = '', { mock = false } = {}) {
+export function execTargetOf(vc, observedAgent = '', { mock = false, trusted = false, verifiedAgent = '' } = {}) {
   if (mock) {
     // 데모(mock)에는 실제 엣지가 없다 — 실행은 이 노드가 시뮬레이션하고, 법인 묶음만 데모 엣지 이름으로 보여 준다(corpAgent).
     const corpAgent = vc?.collectMode === 'site' ? (t(vc.remoteAgent, 64) || t(observedAgent, 64)) : '';
@@ -50,22 +55,25 @@ export function execTargetOf(vc, observedAgent = '', { mock = false } = {}) {
   }
   if (!vc) return { where: 'none', reason: '이 vCenter 의 등록 정보를 찾을 수 없습니다' };
   if (vc.collectMode !== 'site') return { where: 'local' };
+  if (trusted && vc.managedBy === 'corp' && t(vc.corpAgent, 64)) return { where: 'edge', agent: t(vc.corpAgent, 64) };   // 관측값과 달라도 담당은 corpAgent 다(수신이 그 엣지만 받는다)
   const declared = t(vc.remoteAgent, 64);
-  const observed = t(observedAgent, 64);
+  const verified = trusted ? t(verifiedAgent, 64) : '';
+  const observed = verified || t(observedAgent, 64);
   if (declared && observed && declared.toLowerCase() !== observed.toLowerCase()) {
     return { where: 'conflict', agent: declared, reason: `담당 엣지 불일치 — 등록 ‘${declared}’ · 실제로 인벤토리를 올린 엣지 ‘${observed}’ — 어느 쪽에도 맡기지 않습니다(설정 › vCenter 의 담당 엣지를 확인하세요)` };
   }
   const agent = declared || observed;
   if (!agent) return { where: 'none', reason: '담당 엣지를 아직 모릅니다 — 등록부에 담당 엣지가 없고 이 vCenter 인벤토리를 올린 엣지도 없습니다' };
+  if (trusted && !declared && !verified) return { where: 'unverified', agent, reason: `담당 엣지를 확인하지 못했습니다 — 이 vCenter 인벤토리를 올린 ‘${agent}’ 가 엣지별 개별 토큰으로 확인되지 않았습니다` };
   return { where: 'edge', agent };
 }
 
-/** 등록부·위임 인벤토리 → vcenterId → 실행 위치(순수). */
-export function execTargets(vcenters, inventory, { mock = false } = {}) {
+/** 등록부·위임 인벤토리(`listInventory()` 행) → vcenterId → 실행 위치(순수). `trusted` 는 위 execTargetOf 와 같다. */
+export function execTargets(vcenters, inventory, { mock = false, trusted = false } = {}) {
   const obs = new Map();
-  for (const e of Array.isArray(inventory) ? inventory : []) if (e?.vcenterId != null) obs.set(String(e.vcenterId), t(e.agent, 64));
+  for (const e of Array.isArray(inventory) ? inventory : []) if (e?.vcenterId != null) obs.set(String(e.vcenterId), e);
   const out = new Map();
-  for (const v of Array.isArray(vcenters) ? vcenters : []) if (v?.id != null) out.set(String(v.id), execTargetOf(v, obs.get(String(v.id)) || '', { mock }));
+  for (const v of Array.isArray(vcenters) ? vcenters : []) if (v?.id != null) { const e = obs.get(String(v.id)); out.set(String(v.id), execTargetOf(v, e?.agent, { mock, trusted, verifiedAgent: e?.verifiedAgent })); }
   return out;
 }
 

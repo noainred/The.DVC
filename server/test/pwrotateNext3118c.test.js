@@ -14,7 +14,7 @@ import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwnext118c-'));
 process.env.CONFIG_DIR = tmp;
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
 delete process.env.SSRF_ALLOW_LOOPBACK;
 process.env.CENTRAL_TOKEN = 'shared-token-pwnext-3118c-abcdefghijklmnop';
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -29,6 +29,7 @@ const St = await import('../src/pwrotate/settings.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const DF = await import('../src/dataflow/build.js');
 const tokens = await import('../src/central/agentTokens.js');
+W._setSleepForTest(async () => {});   // v3.123: 시작 요청 · 회신을 다시 보내기 전에 쉰다 — 간격은 pwrotateHunt3123e 가 고정한다(여기서는 가짜 시계 아래에서도 도므로 기다리지 않는다)
 
 /* ── 가짜 서버 · 통로(서버에 접속하지 않는다) ── */
 const OLD = 'Old#Pass1';
@@ -72,7 +73,7 @@ const SECRET = 'Sec#Edge-Value-9';
 const oneJob = (agent, kind = 'change') => E.enqueueEdgeJob(agent, kind, { targets: [{ key: 'x:q0' }] }, { targets: { 'x:q0': { tries: [{ account: 'root', value: SECRET }], plan: { root: SECRET } } } });
 
 /* ── 실제 중앙 라우터 + 유실 주입 ── */
-// drop[<경로 끝>] = 'request'(요청이 중앙에 닿지 않는다) | 'response'(중앙은 처리했지만 응답이 엣지에 닿지 않는다). 한 번 쓰면 지운다.
+// drop[<경로 끝>] = 'request'(요청이 중앙에 닿지 않는다) | 'response'(중앙은 처리했지만 응답이 엣지에 닿지 않는다). 한 번 쓰면 지운다 · 목록이면 그 수만큼(차례로).
 const drop = {};
 let beforeHook = null;   // 요청이 라우터에 닿기 직전에 부른다(경합 재현용)
 const seenPaths = [];
@@ -83,9 +84,10 @@ app.use((req, res, next) => {
   const name = req.path.split('/').pop();
   seenPaths.push(`${req.method} ${name}${req.url.includes('startAck=1') ? '?startAck=1' : ''}`);
   if (beforeHook) beforeHook(name);
-  const how = drop[name];
-  if (!how) return next();
-  delete drop[name];
+  const left = drop[name];
+  if (!left) return next();
+  const how = Array.isArray(left) ? left.shift() : left;
+  if (!Array.isArray(left) || !left.length) delete drop[name];
   if (how === 'request') { req.socket.destroy(); return undefined; }
   res.end = () => { req.socket.destroy(); return res; };   // 처리는 끝까지 하고 응답만 버린다
   return next();
@@ -336,17 +338,28 @@ test('유실표 — 인출 응답 유실: 엣지는 묶음을 모른다 · 중�
   assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1'], '인출은 다시 보내지 않는다');
 });
 
-test('유실표 — 시작 요청 유실: 엣지는 실행하지 않고 다시 보내지도 않는다 · "시작하지 않았다" 회신으로 중앙이 곧바로 "가져가지 않음"', async () => {
-  reset(); servers.set('x:w2', { root: OLD }); seenPaths.length = 0;
-  const p = precheckJob('edge-a', 'x:w2');
+/* v3.123(E10)부터 엣지는 답을 듣지 못한 시작 요청을 **같은 표로 두 번까지** 더 보낸다(실행은 여전히 한 번 — 표 · 간격 · 옛 중앙은 pwrotateHunt3123e 가 고정한다). 아래는 유실 위치별 결과다. */
+test('유실표 — 시작 요청 유실: 한 번이면 같은 표로 다시 물어 승인받아 실행한다(한 번) · 세 번 다 닿지 않으면 실행하지 않고 "시작하지 않았다" 회신으로 중앙이 곧바로 "가져가지 않음"', async () => {
+  // ⓐ 한 번 유실 — 다시 물어 실행한다
+  reset(); servers.set('x:w2a', { root: OLD }); seenPaths.length = 0;
+  let p = precheckJob('edge-a', 'x:w2a');
   drop['pwrotate-start'] = 'request';
-  const last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
+  let last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
+  assert.equal(last.ok, true);
+  let r = await p;
+  assert.equal(r.ok, true); assert.equal(servers.get('x:w2a')._changes, 1, '한 번만 바꿨다');
+  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-result']);
+  // ⓑ 세 번 다 유실 — 실행하지 않는다
+  reset(); servers.set('x:w2', { root: OLD }); seenPaths.length = 0;
+  p = precheckJob('edge-a', 'x:w2');
+  drop['pwrotate-start'] = ['request', 'request', 'request'];
+  last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
   assert.equal(last.ok, false); assert.equal(last.notStarted, true); assert.equal(last.ops, 1);
   assert.match(W.pwrotateWorkerStatus().lastError.error, /실행하지 않았습니다 — 시작 요청 실패/, '무음 실패 금지 — 상태에 남는다');
-  const r = await p;
-  assert.equal(r.notSent, true); assert.equal(r.unknown, undefined);
+  r = await p;
+  assert.equal(r.notSent, true); assert.equal(r.unknown, undefined); assert.equal(r.afterGo, undefined, '승인이 나간 적이 없다');
   assert.equal(touched('x:w2'), 0, '서버에 아무것도 보내지 않았다');
-  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-result'], '시작 요청은 한 번');
+  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-result'], '시작 요청은 세 번까지');
 });
 
 test('유실표 — 시작 요청도 "시작하지 않았다" 회신도 유실: 중앙은 시작 시한 뒤 "가져가지 않음"', async () => {
@@ -355,9 +368,9 @@ test('유실표 — 시작 요청도 "시작하지 않았다" 회신도 유실: 
   let s;
   try {
     s = state(precheckJob('edge-a', 'x:w3'));
-    drop['pwrotate-start'] = 'request';
+    drop['pwrotate-start'] = ['request', 'request', 'request'];
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
-    // 회신 두 번(기존 회신 규칙 — 한 번 더 시도)을 모두 버린다
+    // "시작하지 않았다" 회신은 짧게 두 번까지다 — 모두 버린다
     for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 2_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((r) => setImmediate(r)); }
     const last = await run;
     assert.equal(last.notStarted, true);
@@ -365,26 +378,35 @@ test('유실표 — 시작 요청도 "시작하지 않았다" 회신도 유실: 
     mock.timers.tick(E.START_MS + 10); await flush();
   } finally { mock.timers.reset(); delete drop['pwrotate-result']; }
   assert.equal(s.v.notSent, true); assert.equal(touched('x:w3'), 0);
-  assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-start').length, 1);
+  assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-start').length, 3); assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-result').length, 2);
 });
 
-test('유실표 — 승인 응답 유실: 중앙은 "시작함" · 엣지는 실행하지 않는다 → "시작하지 않았다" 회신이 닿으면 가져가지 않음, 그것도 유실되면 회신 시한 뒤 결과 모름', async () => {
-  // ⓐ 회신이 닿는다
-  reset(); servers.set('x:w4', { root: OLD }); seenPaths.length = 0;
-  let p = precheckJob('edge-a', 'x:w4');
+test('유실표 — 승인 응답 유실: 한 번이면 같은 표로 같은 승인을 다시 받아 실행한다(한 번) · 세 번 다 유실되면 엣지는 실행하지 않는다 → "시작하지 않았다" 회신이 닿으면 승인 뒤의 미시작(afterGo), 그것도 유실되면 회신 시한 뒤 결과 모름', async () => {
+  // ⓐ 한 번 유실 — 같은 승인을 다시 받는다
+  reset(); servers.set('x:w4a', { root: OLD }); seenPaths.length = 0;
+  let p = precheckJob('edge-a', 'x:w4a');
   drop['pwrotate-start'] = 'response';
   let last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
-  assert.equal(last.notStarted, true);
+  assert.equal(last.ok, true);
   let r = await p;
-  assert.equal(r.notSent, true); assert.equal(touched('x:w4'), 0, '승인 응답을 받지 못한 엣지는 실행하지 않는다');
-  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-result']);
-  // ⓑ 회신도 유실 — 중앙은 승인했으므로 회신 시한을 기다린 뒤 '결과 모름'(다시 보내지 않는다 · 실제로는 아무것도 가지 않았다)
+  assert.equal(r.ok, true); assert.equal(servers.get('x:w4a')._changes, 1, '한 번만 바꿨다');
+  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-result']);
+  // ⓑ 세 번 다 유실 · 회신은 닿는다
+  reset(); servers.set('x:w4', { root: OLD }); seenPaths.length = 0;
+  p = precheckJob('edge-a', 'x:w4');
+  drop['pwrotate-start'] = ['response', 'response', 'response'];
+  last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
+  assert.equal(last.notStarted, true);
+  r = await p;
+  assert.equal(r.notSent, true); assert.equal(r.afterGo, true, '승인이 나간 뒤라 부른 쪽은 결과 모름으로 남긴다'); assert.equal(touched('x:w4'), 0, '승인 응답을 받지 못한 엣지는 실행하지 않는다');
+  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-start', 'POST pwrotate-result']);
+  // ⓒ 회신도 유실 — 중앙은 승인했으므로 회신 시한을 기다린 뒤 '결과 모름'(묶음을 다시 보내지 않는다 · 실제로는 아무것도 가지 않았다)
   reset(); servers.set('x:w5', { root: OLD }); seenPaths.length = 0;
   mock.timers.enable({ apis: ['setTimeout'] });
   let s;
   try {
     s = state(precheckJob('edge-a', 'x:w5'));
-    drop['pwrotate-start'] = 'response';
+    drop['pwrotate-start'] = ['response', 'response', 'response'];
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
     for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 2_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((res) => setImmediate(res)); }
     last = await run;
@@ -396,10 +418,10 @@ test('유실표 — 승인 응답 유실: 중앙은 "시작함" · 엣지는 실
   } finally { mock.timers.reset(); delete drop['pwrotate-result']; }
   assert.equal(s.v.unknown, true); assert.equal(s.v.notSent, undefined);
   assert.equal(touched('x:w5'), 0);
-  assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-start').length, 1, '시작 요청은 다시 보내지 않는다');
+  assert.equal(seenPaths.filter((x) => x === 'POST pwrotate-start').length, 3, '시작 요청은 세 번까지');
 });
 
-test('유실표 — 결과 회신 유실: 실행은 한 번 · 회신만 한 번 더 · 끝내 못 닿으면 회신 시한 뒤 결과 모름(예전과 같다)', async () => {
+test('유실표 — 결과 회신 유실: 실행은 한 번 · 두 번 유실돼도 세 번째 회신이 닿으면 결과로 받는다(v3.123 — 예전에는 두 번 유실이면 결과 모름 · 끝내 못 닿는 경우는 pwrotateHunt3123e)', async () => {
   reset(); servers.set('x:w6', { root: OLD }); seenPaths.length = 0;
   mock.timers.enable({ apis: ['setTimeout'] });
   let s;
@@ -408,15 +430,15 @@ test('유실표 — 결과 회신 유실: 실행은 한 번 · 회신만 한 번
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
     for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 4_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((res) => setImmediate(res)); }
     const last = await run;
-    assert.equal(last.ok, false); assert.match(last.error, /회신 실패/);
-    assert.equal(s.v, null);
-    mock.timers.tick(E.resultMs('change', 1, 4) + 10); await flush();
+    assert.equal(last.ok, true); assert.equal(last.replyTries, 3);
+    await flush();
   } finally { mock.timers.reset(); delete drop['pwrotate-result']; }
-  assert.equal(s.v.unknown, true);
+  assert.equal(s.v.ok, true); assert.equal(s.v.unknown, undefined); assert.equal(s.v.result.results.length, 1);
   assert.equal(servers.get('x:w6')._changes, 1, '실행은 한 번');
+  assert.deepEqual(seenPaths.filter((x) => x.startsWith('GET')), ['GET pwrotate-ops?startAck=1'], '묶음을 다시 인출하지 않는다');
 });
 
-test('늦은 시작 요청 — 중앙이 이미 닫은 묶음(사람이 멈춤 · 시작 시한 지남)은 거절 → 엣지는 실행하지 않고 회신도 보내지 않는다', async () => {
+test('늦은 시작 요청 — 중앙이 이미 닫은 묶음(사람이 멈춤 · 시작 시한 지남)은 거절 → 엣지는 실행하지 않는다 · 다시 묻지 않고 "시작하지 않았다" 만 한 번 알린다(닫힌 묶음이면 중앙이 버린다)', async () => {
   reset(); servers.set('x:w7', { root: OLD }); seenPaths.length = 0;
   const key = 'x:w7';
   const p = E.enqueueEdgeJob('edge-a', 'change', { targets: [{ key, channel: 'ssh', family: 'linux', host: '10.7.9.9', port: 22, want: ['root'], opts: {} }] }, { targets: { [key]: { tries: [{ account: 'root', value: OLD }], rootTries: [], plan: { root: 'New#Value-After1' }, verify: [], via: null } } }, { tag: 'op-late' });
@@ -428,7 +450,9 @@ test('늦은 시작 요청 — 중앙이 이미 닫은 묶음(사람이 멈춤 �
   const r = await p;
   assert.equal(r.notSent, true);
   assert.equal(touched(key), 0);
-  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start'], '거절(409)에는 회신하지 않는다 — 중앙은 이미 닫았다');
+  assert.equal(r.afterGo, undefined, '승인이 나간 적이 없다'); assert.equal(E._peekForTest().length, 0, '늦은 회신이 묶음을 되살리지 않는다');
+  // v3.123: 409 에도 회신한다 — 표를 모르는 옛 중앙은 승인 응답이 유실된 묶음을 '시작함' 으로 알고 회신 시한까지 기다린다. 이미 닫힌 묶음이면 중앙이 버린다(stale)
+  assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-start', 'POST pwrotate-result'], '거절(409)은 분명한 답 — 다시 묻지 않는다');
 });
 
 test('판본 혼재 ② 새 엣지 + 옛 중앙(needStart 를 싣지 않는다 · 시작 라우트 없음) — 시작 요청을 보내지 않고 예전 방식으로 실행한다', async () => {
@@ -468,23 +492,24 @@ test('워커 — needStart 묶음의 승인 응답이 go:true 가 아니면(200 
   await new Promise((r) => stub.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${stub.address().port}`;
   try {
+    // [이름, 중앙의 답, 회신하는가, 묻는 횟수] — v3.123: 중앙의 분명한 답(404 · 409 · 403)은 한 번에 끝 · 읽지 못한 답 · 5xx 는 같은 표로 두 번 더 · 403(내 묶음이 아니다)만 회신하지 않는다
     const cases = [
-      ['w10', { status: 200, body: '{"ok":true}' }, true],
-      ['w11', { status: 200, body: '{"ok":true,"go":"true"}' }, true],
-      ['w12', { status: 200, body: 'not json' }, true],
-      ['w13', { status: 404, body: '{}' }, true],
-      ['w14', { status: 500, body: '{"go":true}' }, true],
-      ['w15', { status: 409, body: '{"ok":false,"go":false}' }, false],
-      ['w16', { status: 403, body: '{"ok":false,"go":false}' }, false],
+      ['w10', { status: 200, body: '{"ok":true}' }, true, 3],
+      ['w11', { status: 200, body: '{"ok":true,"go":"true"}' }, true, 3],
+      ['w12', { status: 200, body: 'not json' }, true, 3],
+      ['w13', { status: 404, body: '{}' }, true, 1],
+      ['w14', { status: 500, body: '{"go":true}' }, true, 3],
+      ['w15', { status: 409, body: '{"ok":false,"go":false}' }, true, 1],
+      ['w16', { status: 403, body: '{"ok":false,"go":false}' }, false, 1],
     ];
-    for (const [k, reply, expectPost] of cases) {
+    for (const [k, reply, expectPost, asks] of cases) {
       const key = `x:${k}`; servers.set(key, { root: OLD }); jobs = [mkJob(key)]; startReply = reply; posted.length = 0; starts = 0;
       const j = jobs[0];
       const last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce(), url);
       assert.equal(last.notStarted, true, k); assert.equal(touched(key), 0, `${k} — 실행하지 않는다`);
-      assert.equal(starts, 1, `${k} — 시작 요청은 한 번`);
+      assert.equal(starts, asks, `${k} — 시작 요청 횟수`);
       assert.equal(j.secretArgs.targets[key].plan.root, 'New#Value-After3');   // (대역의 원본 — 워커가 받은 사본과는 다른 객체)
-      assert.equal(posted.length, expectPost ? 1 : 0, `${k} — 거절이 아니면 "시작하지 않았다" 를 한 번 회신`);
+      assert.equal(posted.length, expectPost ? 1 : 0, `${k} — 내 묶음이면 "시작하지 않았다" 를 한 번 회신`);
       if (expectPost) { assert.equal(posted[0].result.ok, false); assert.equal(posted[0].result.notStarted, true); assert.equal(JSON.stringify(posted[0]).includes('New#Value-After3'), false, '회신에 값이 없다'); }
     }
     // 승인의 ttlMs 로 시한을 잡는다 — 인출 때 받은 시한이 0(그것만 보면 시작하지 않는다)이어도 승인이 준 시한으로 실행한다
@@ -561,8 +586,8 @@ test('소스 — 값 · 문구 규칙: 큐 · 워커 · 라우트에 금지 꼴�
   const fn = q.slice(q.indexOf('export function startEdgeJob'), q.indexOf('export function completeEdgeJob'));
   assert.ok(fn.length > 100); assert.equal(/secret/i.test(fn), false, '시작 승인은 비밀을 다루지 않는다(비밀은 인출 응답 한 번)');
   const seg = r.slice(r.indexOf("'/pwrotate-start'"), r.indexOf("'/pwrotate-result'"));
-  assert.match(seg, /centralAuth\?\.mode !== 'agent'/); assert.match(seg, /startEdgeJob\(id, req\.centralAuth\.agent\)/); assert.match(seg, /no-store/);
-  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1' \}\)/);
+  assert.match(seg, /centralAuth\?\.mode !== 'agent'/); assert.match(seg, /startEdgeJob\(id, req\.centralAuth\.agent, \{ nonce: req\.body\?\.nonce \}\)/); assert.match(seg, /no-store/);
+  assert.match(r, /takeEdgeJobs\(req\.centralAuth\.agent, \{ startAck: req\.query\.startAck === '1', /);
   // 워커: 승인(go)을 읽지 못하면 실행 함수에 닿지 않는다 — 실행은 needStart 분기 뒤에 한 곳
   assert.equal((w.match(/await runPwRotateJob\(/g) || []).length, 1);
   assert.match(w, /if \(body\?\.go !== true\) return \{ go: false/);

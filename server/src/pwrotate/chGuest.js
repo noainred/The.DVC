@@ -11,9 +11,10 @@
  */
 import crypto from 'node:crypto';
 import { isGuestLoginFault, validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs, OUT_BLOCKED_EXIT } from '../gpu/guestops.js';
-import { neverSent } from '../util/notSent.js';
 import { classifyLoginError } from './classify.js';
-import { probeScript, parseProbe, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
+import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
+import { neverSent } from '../util/notSent.js';
+import { otherVcenter, otherId } from './chEsxi.js';
 import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, WIN_ACCOUNT_RE } from './windows.js';
 
 /** 기다리되 신호가 오면 바로 깬다(장비당 시한 — 남은 주기를 채우지 않는다). */
@@ -25,25 +26,79 @@ const sleep = (ms, signal) => new Promise((r) => {
 });
 const notStarted = (msg) => Object.assign(new Error(msg), { name: 'AbortError', notStarted: true });
 export const guestErrorKinds = Object.freeze({ isAuth: (e) => isGuestLoginFault(e) || e?.guestAuth === true });
-/**
- * 게스트 로그온을 시도하지 않고 끝난 것이 분명한 오류 이름. 이 호출이 선언한 오류는 GuestOperationsFault · InvalidState · TaskInProgress 셋과 그 하위다(vSphere API 의 형 정보 — pyVmomi 9.1 로 확인).
- *   가른 규칙: VM · 호스트의 상태 · 다른 작업 중 · vCenter 권한 · Tools 가 그 기능을 하지 않음 = 시도하지 않음. 이름이 없거나 여기 없는 것(GuestOperationsFault 자체 · 호스트 통신 오류 …)은 보낸 것으로 본다.
- */
-const NO_LOGON_FAULTS = new Set(['TaskInProgress', 'VAppTaskInProgress', 'InvalidState', 'InvalidPowerState', 'InvalidVmState', 'InvalidHostState', 'InvalidHostConnectionState', 'InvalidDatastoreState', 'NoActiveHostInCluster',
-  'QuestionPending', 'EncryptionKeyRequired', 'GuestOperationsUnavailable', 'GuestComponentsOutOfDate', 'OperationDisabledByGuest', 'OperationNotSupportedByGuest', 'ToolsUnavailable',
-  'NoPermission', 'NotAuthenticated', 'RestrictedVersion', 'ManagedObjectNotFound', 'NotSupported', 'HostNotConnected', 'HostNotReachable']);
-/**
- * 게스트에 값이 닿기 전에 끝난 것이 분명한 실패 — 위 오류 · vCenter 에 연결하지 못함. vCenter 가 게스트에 로그온을 시도하지 않았다.
- *   ‘보냈다’ 로 세면 vCenter 점검 한 번에 그 vCenter 의 VM 전체가 주기 재검증에서 빠졌다(재현). 이름이 없으면 문구로 본다(vCenter 가 영어로 답할 때만 — 아니면 보낸 것으로 본다).
- */
-const beforeGuest = (e) => NO_LOGON_FAULTS.has(e?.fault) || e?.unsupported === true || neverSent(e)
-  || (!e?.fault && /guest operations agent could not be contacted|attempted operation cannot be performed in the current state|session is not authenticated/i.test(String(e?.message || '').slice(0, 600)));
-/** 로그온 확인이 던진 오류 → 로그인 결과. 값이 나갔으면 onSecret 으로 알린다. 나가지 않은 채 까닭을 모르면 ‘닿지 못함’ 이다(값과 무관한 실패다). 시한에 끊긴 확인은 거부가 아니다. */
-function failed(e, asked, { signal, onSecret }) {
-  const sent = asked && !beforeGuest(e); if (sent) onSecret?.();
-  const l = signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds); return !sent && l === 'error' ? 'unreachable' : l;
-}
 const rid = () => crypto.randomBytes(9).toString('hex');
+const OTHER_VC = 'other-vcenter';   // 오류의 종류이자 사유 — 붙은 vCenter 가 회차를 만들 때의 것이 아니다
+/** 번호가 가리키는 것이 회차를 만들 때의 것이 아니다(게스트에는 아무것도 보내지 않았다). fault = 아래 `NOT_ASKED` 의 열쇠 — 사유를 거기서 읽는다. */
+const wrongTarget = (fault, msg) => Object.assign(new Error(msg), { fault, wrongTarget: true });
+/**
+ * vCenter 가 **게스트에 묻기 전에** 거절한 종류 → 사유(v3.123 — vSphere API 문서 ValidateCredentialsInGuest 의 fault 목록. '' = 알맞은 사유 없음 · 접속 실패로 본다).
+ *   후보 값이 게스트의 로그인에 쓰이지 않았다 — 시도로 세지 않는다. 여기 없는 종류(SystemError · HostCommunication · GuestPermissionDenied 등)는 어디까지 갔는지 모른다: 넣은 것으로 센다.
+ *   이 호출이 선언한 오류는 GuestOperationsFault · InvalidState · TaskInProgress 셋과 그 하위다(vSphere API 의 형 정보 — pyVmomi 9.1 로 확인). 가른 규칙: VM · 호스트의 상태 · 다른 작업 중 · vCenter 권한 ·
+ *   Tools 가 그 기능을 하지 않음 = 묻지 않음. '보냈다' 로 세면 vCenter 점검 한 번에 그 vCenter 의 VM 전체가 주기 재검증에서 빠졌다(재현).
+ */
+const NOT_ASKED = new Map([
+  ['GuestOperationsUnavailable', 'tools-off'], ['ToolsUnavailable', 'tools-off'], ['GuestComponentsOutOfDate', 'guest-ops-off'], ['OperationDisabledByGuest', 'guest-ops-off'], ['OperationNotSupportedByGuest', 'guest-ops-off'],
+  ['InvalidPowerState', 'powered-off'], ['ManagedObjectNotFound', 'target-gone'], ['NoPermission', 'vc-permission'], ['NotAuthenticated', 'vc-login'], [OTHER_VC, OTHER_VC],
+  ...['InvalidState', 'InvalidVmState', 'InvalidHostState', 'InvalidHostConnectionState', 'InvalidDatastoreState', 'NoActiveHostInCluster', 'QuestionPending', 'EncryptionKeyRequired', 'TaskInProgress', 'VAppTaskInProgress',
+    'RestrictedVersion', 'NotSupported', 'HostNotConnected', 'HostNotReachable'].map((k) => [k, '']),
+]);
+/** 종류 이름이 없는 답의 문구(vCenter 가 영어로 답할 때만 — 아니면 보낸 것으로 본다). */
+const NOT_ASKED_TEXT = /guest operations agent could not be contacted|attempted operation cannot be performed in the current state|session is not authenticated/i;
+/**
+ * 프로그램 시작(StartProgramInGuest)이 실패로 답했을 때 '돌지 않았다' 고 해도 되는가(v3.123 반증 A-10). 예전에는 전부 '결과 모름' 이라, 바뀌지 않은 서버에 새 값을 넣어 보고(거부 1회) '확인 필요' 로 남겼다.
+ *  ① 이 **요청을** 거절한 종류(vSphere API 문서의 그 호출 fault 목록)와 계정 거부 — 돌지 않았다.
+ *  ② 그 밖의 fault — VM · 에이전트의 **상태**를 말하거나(GuestOperationsUnavailable · InvalidPowerState · TaskInProgress) 까닭을 모르는 것(SystemError)이라 시작한 뒤에 났을 수도 있다. 올린 값 파일과 스크립트가
+ *     **그대로 있었는지**로 가린다: 스크립트는 시작하자마자 그 파일을 지운다 — 우리가 지울 수 있었으면 돌지 않았고, 이제 돌아도 값을 읽지 못한다(`watchLogon.erased`).
+ *  ③ 답이 없는 실패(시한 · 끊김)와 ②에서 확인하지 못한 것 — 모른다(결과 모름). 섞지 않는다: '미변경' 이라고 잘못 적으면 바뀐 값을 원장이 놓친다.
+ *  ①이라도 **돌았다는 증거**가 있으면 모른다 — 올린 파일이 이미 없거나(`watchLogon.gone`) 자기 계정의 옛 값이 그새 막혔다.
+ */
+const START_REFUSED = new Set(['GuestComponentsOutOfDate', 'OperationDisabledByGuest', 'OperationNotSupportedByGuest', 'ManagedObjectNotFound', 'NoPermission', 'NotAuthenticated',
+  'GuestPermissionDenied', 'CannotAccessFile', 'FileNotFound']);
+/** 지우려는 파일이 그 자리에 없다는 답 — 문서는 없는 경로의 fault 를 따로 적지 않았다('게스트의 파일 오류' = FileFault 와 그 갈래). */
+const FILE_GONE = new Set(['FileNotFound', 'FileFault', 'CannotAccessFile', 'NotAFile']);
+/**
+ * 열기 · 확인이 끝까지 가지 못한 까닭 — {login, sent, code?}. atVc = vCenter 에 로그인하는 걸음에서 멈췄다(등록 없음 · 수집 정지 · 거부 · 접속 — 게스트에는 아무것도 보내지 않았다).
+ *  asked = 게스트 로그온을 묻는 호출이 나갔다(그 앞의 관리자 조회에서 끝나면 나가지 않은 것이다). 나가지 않은 채 까닭을 모르면 '닿지 못함' 이다 — 값과 무관한 실패다.
+ */
+function stopped(e, signal, { atVc = false, asked = false } = {}) {
+  if (signal?.aborted) return { login: 'timeout', sent: asked };         // 시한에 끊긴 확인은 거부가 아니다
+  if (atVc) return { login: 'unreachable', sent: false, code: e?.wrongTarget ? NOT_ASKED.get(e.fault) : 'vc-login' };
+  const code = NOT_ASKED.get(e?.fault);
+  if (code !== undefined || e?.unsupported === true || neverSent(e) || (!e?.fault && NOT_ASKED_TEXT.test(String(e?.message || '').slice(0, 600)))) return { login: 'unreachable', sent: false, ...(code ? { code } : {}) };
+  const login = classifyLoginError(e, guestErrorKinds); const sent = asked || login === 'reject';
+  return { login: !sent && login === 'error' ? 'unreachable' : login, sent };
+}
+
+/**
+ * 한 세션의 게스트 로그온을 지켜본다(v3.123 반증 A-11). 게스트 작업은 호출마다 로그온한다 — 값이 더는 통하지 않으면 호출 하나가 **거부 하나**다(그 계정의 실패 횟수가 는다).
+ *  · 한 번 거부된 값으로는 더 보내지 않는다. 예전에는 출력 읽기 둘과 지우기까지 옛 값으로 보내, 바뀐 계정에 거부를 셋까지 쌓았다.
+ *  · 거부마다 `onReject` 로 알린다(엔진이 시도 기록에 싣는다 — 게스트가 센 횟수와 맞는다). 로그인 계정 **자신**의 변경을 시작시킨 뒤의 거부는 '바뀌었다' 는 신호일 수 있어 미뤘다가,
+ *    새 값이 확인되면(`rekey`) 버리고(그 로그인의 성공이 실패 횟수를 지운다) 확인되지 않은 채 닫히면 그때 알린다.
+ *  · `left` — 옛 값으로 지우지 못해 닫을 때 지울 것. 새 값이 확인됐으면 새 값으로 지우고, 아니면 `maybe`(시작했는지 모른다 — 값 파일이 남았을 수 있다)만 옛 값으로 한 번 지운다.
+ *  · `erased` — 우리가 실제로 지운 파일(그때까지 있었다) · `gone` — 지우려니 이미 없던 파일.
+ */
+function watchLogon(onReject) {
+  const w = {
+    dead: false, own: false, held: false, rekeyed: false, left: [], erased: new Set(), gone: new Set(),
+    tell() { if (!w.rekeyed) onReject?.(); },
+    rekey() { w.dead = false; w.rekeyed = true; },
+    // 클래스의 숨은 칸(#)을 쓰는 클라이언트라 메서드는 원본에 묶어 준다
+    wrap: (c) => new Proxy(c, { get(o, k) {
+      const v = o[k];
+      if (k !== 'callRaw') return typeof v === 'function' ? v.bind(o) : v;
+      return async (xml, ...a) => {
+        if (w.dead) throw Object.assign(new Error('이 값은 게스트에서 이미 거부되어 보내지 않습니다'), { fault: 'InvalidGuestLogin' });
+        const file = xml.startsWith('<DeleteFileInGuest ') ? xml.slice(xml.lastIndexOf('<filePath>') + 10, xml.lastIndexOf('</filePath>')) : null;
+        try { const r = await v.call(o, xml, ...a); if (file) w.erased.add(file); return r; }
+        catch (e) {
+          if (guestErrorKinds.isAuth(e)) { w.dead = true; if (w.own) w.held = true; else w.tell(); } else if (file && FILE_GONE.has(e?.fault)) w.gone.add(file);
+          throw e;
+        }
+      };
+    } }),
+  };
+  return w;
+}
 
 const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs };
 
@@ -57,82 +112,134 @@ const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, r
 export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 1000, runMs = 45_000 }) {
   const api = _api;
 
-  /** 관리자 참조(processManager · fileManager · authManager) — 대상마다 한 번 얻어 돌려 쓴다(호출마다 조회하지 않는다 · 시한 뒤 정리에도 쓴다). 못 얻으면 null(예전처럼 호출마다 조회). */
-  const refsOf = async (c) => (typeof api.guestManagerRefs === 'function' ? api.guestManagerRefs(c).catch(() => null) : null);
+  /** 이 대상의 vCenter 접속 — 열기 · 확인 · 명령이 모두 여기를 지난다. 회차를 만들 때의 vCenter 가 아니면 던진다(`otherVcenter`). */
+  const vcOf = async (t, signal) => { const got = await clientFor(t.vcenterId, signal); if (otherVcenter(t, got.c)) throw wrongTarget(OTHER_VC, '접속한 vCenter 가 회차를 만들 때의 vCenter 와 다릅니다'); return got; };
+
+  /** 관리자 참조(processManager · fileManager · authManager) — 고정된 값이라 vCenter 마다 한 번 얻어 묶음이 돌려 쓴다(시한 뒤 정리에도 쓴다). 못 얻으면 null(예전처럼 호출마다 조회 — 기억하지 않고 다음 대상이 다시 묻는다). */
+  const refs = new Map();
+  const refsOf = async (t, c) => {
+    if (!refs.has(t.vcenterId) && typeof api.guestManagerRefs === 'function') { const m = await api.guestManagerRefs(c).catch(() => null); if (m) refs.set(t.vcenterId, m); }
+    return refs.get(t.vcenterId) || null;
+  };
+  /**
+   * 열기 · 확인의 앞 걸음 — 접속하고, **그 번호(moref)의 VM 이 회차를 만들 때의 그 VM 인지** 본다: vCenter 를 백업에서 되돌리면 vCenter 의 고유 번호는 그대로인데 같은 번호가 다른 VM 에 붙을 수 있다(추정 — 실기 미확인).
+   *  고유 번호를 둘 다 알 때만 말한다(`otherId`). 기다리는 왕복은 늘지 않는다 — 대상마다 하던 관리자 참조 조회를 묶음에 한 번으로 줄인 자리에서 묻는다(첫 대상들은 둘을 함께 묻는다).
+   */
+  const reach = async (t, signal) => {
+    const { c } = await vcOf(t, signal);
+    const uuidOf = async () => (await c.retrieveObjectProps('VirtualMachine', t.moref, ['config.instanceUuid']))?.[0]?.props?.['config.instanceUuid'];
+    const [managers, uuid] = await Promise.all([refsOf(t, c), t.vmUuid ? uuidOf().catch(() => '') : '']);
+    if (otherId(t.vmUuid, uuid)) throw wrongTarget('ManagedObjectNotFound', '그 번호의 VM 이 회차를 만들 때의 VM 이 아닙니다');
+    return { c, managers, auth: managers?.authManager ? { authManager: managers.authManager } : {} };
+  };
 
   /**
    * 스크립트 한 번 실행. 반환 { code, stdout, stderr } 또는 { flipped:true }(진행 확인이 게스트 계정 거부로 끊김 — 비밀번호가 바뀌었을 수 있다).
+   * **출력을 읽지 못했으면 답을 받지 못한 것이다** — 끝 코드를 알아도 { code:null, timedOut:true } 로 돌려준다(시한에 끊긴 것과 같은 꼴 — 읽는 쪽에 갈래를 더하지 않는다).
    * 시한(signal): 시작 전이면 notStarted 로 던지고, 시작 뒤면 기다리기를 그만두고 { code:null, timedOut:true }(결과 모름)로 돌려준다. 정리는 시한 뒤에도 보낸다.
+   * watch = 이 세션의 로그온 상태(watchLogon) · self = 로그인 계정 자신을 바꾸는 명령(끝나면 creds 의 값이 더는 통하지 않을 수 있다).
    */
-  async function gexec(t, creds, scriptText, { files = [], isWindows = false, signal = null, managers = null } = {}) {
+  async function gexec(t, creds, scriptText, { files = [], isWindows = false, signal = null, managers = null, watch, self = false } = {}) {
     if (signal?.aborted) throw notStarted('대상 시한 — 시작하지 않음');
-    const { c, dlHostsOf } = await clientFor(t.vcenterId, signal).catch((e) => { throw Object.assign(e, { notStarted: true }); });
-    const dlHosts = dlHostsOf(t);
+    const got = await vcOf(t, signal).catch((e) => { throw Object.assign(e, { notStarted: true }); });
+    const c = watch.wrap(got.c); const dlHosts = got.dlHostsOf(t);
     const mo = managers ? { managers } : {};
     let st;
     try { st = await api.startGuestScript(c, t.moref, creds, scriptText, { isWindows, dlHosts, files, ...mo }); }
     catch (e) {
-      // v3.93 점검 ②-2(재현): 올린 뒤 시작에 실패하면 비밀번호 임시 파일(.in)이 게스트에 남았다 — 올린 것을 지우고 던진다
-      if (Array.isArray(e?.uploaded) && e.uploaded.length) await api.deleteGuestFiles(c, t.moref, creds, e.uploaded, { dirs: e.outDir ? [e.outDir] : [], ...mo }).catch(() => {});
+      const denied = guestErrorKinds.isAuth(e);
+      if (denied || START_REFUSED.has(e.fault)) e.notStarted = true;
+      const up = Array.isArray(e.uploaded) ? e.uploaded : [];
+      if (!up.length) throw e;
+      const dirs = e.outDir ? [e.outDir] : [];
+      if (self) watch.own = true;                                        // 바뀌었을 수 있다 — 이제부터의 거부는 그 신호일 수 있다
+      // v3.93 점검 ②-2(재현): 올린 뒤 시작에 실패하면 비밀번호 임시 파일(.in)이 게스트에 남았다 — 올린 것을 지우고 던진다.
+      //   답이 없던 자기 계정 변경만 미룬다: 이미 바뀌었을 공산이 커서 옛 값의 지우기가 거부된다 — 새 값의 확인이 끝난 뒤(닫을 때) 지운다
+      if (!(self && e.notStarted !== true && !e.fault)) await api.deleteGuestFiles(c, t.moref, creds, up, { dirs, ...mo }).catch(() => {});
+      if (e.fault && !denied) {   // 시작 요청의 답이다(올리다 그만둔 것에는 fault 가 없다) — 값 파일 · 스크립트가 그대로 있었나(위 ②): 종류보다 이 증거를 믿는다
+        const mine = up.slice(0, files.length + 1);
+        if (mine.every((p) => watch.erased.has(p))) e.notStarted = true;
+        else if (mine.some((p) => watch.gone.has(p)) || (self && watch.dead)) e.notStarted = false;
+      }
+      if (self && e.notStarted !== true) watch.left.push({ paths: up, dirs, maybe: true });
       throw e;
     }
+    if (self) watch.own = true;
     const live = creds; let flipped = false; let ended = null; let sawRunning = false;
+    let valid = false;   // 마지막 진행 확인을 게스트가 받아들였다 — 그때까지는 이 값이 통했다
     const until = Date.now() + runMs;
     while (Date.now() < until && !signal?.aborted) {
       await sleep(pollMs, signal);
       if (signal?.aborted) break;
-      try { const s = await api.guestProcessState(c, t.moref, live, st.pid, mo); if (s.ended) { ended = s; break; } sawRunning = true; }
-      catch (e) { if (guestErrorKinds.isAuth(e)) { flipped = true; break; } /* 일시 오류 — 다음 주기에 다시 본다 */ }
+      try { const s = await api.guestProcessState(c, t.moref, live, st.pid, mo); valid = true; if (s.ended) { ended = s; break; } sawRunning = true; }
+      catch (e) { valid = false; if (guestErrorKinds.isAuth(e)) { flipped = true; break; } /* 일시 오류 — 다음 주기에 다시 본다 */ }
     }
     // 출력 폴더가 우리 것인가(v3.78 규약): 미리 만든 폴더면 확정 · 내려간 길이면 '끝 코드가 있고 113 이 아님' 또는 '돌고 있는 것을 봄' 일 때만. 아니면 지우지 않는다(남의 것일 수 있다).
     const blocked = !isWindows && !!st.outDir && !!ended && ended.exitCode === OUT_BLOCKED_EXIT;
     const ownDir = !!st.outDir && (st.made === true || (ended ? ended.exitCode != null && !blocked : sawRunning));
     const dirs = ownDir ? [st.outDir] : [];
-    if (flipped) return { flipped: true, cleanup: { paths: st.uploaded, dirs } };
+    if (flipped) { watch.left.push({ paths: st.uploaded, dirs }); return { flipped: true }; }
+    // 자기 계정 변경이 도는 채로 시한이 됐고 마지막 확인이 판정을 주지 못했다 — 옛 값이 아직 통하는지 모른다: 여기서 읽지도 지우지도 않는다(읽기 둘 · 지우기로 거부 셋이 쌓였다).
+    //   Linux 스크립트는 시작하자마자 값 파일을 지운다 · Windows 는 PowerShell 이 떠야 지운다(늦으면 남아 있다 → maybe)
+    if (self && !ended && !valid) { watch.left.push({ paths: st.uploaded, dirs, maybe: isWindows }); return { code: null, stdout: '', stderr: '', timedOut: true }; }
     // 113 — 출력 자리를 남이 차지했거나 확인하지 못했다. 스크립트는 돌지 않았고 그 자리는 읽지 않는다(위조된 출력을 결과로 받지 않는다).
     if (blocked) { await api.deleteGuestFiles(c, t.moref, live, st.uploaded, { dirs, ...mo }).catch(() => {}); return { code: OUT_BLOCKED_EXIT, stdout: '', stderr: '', outputBlocked: true }; }
-    const out = await api.readGuestText(c, t.moref, live, st.outFile, { dlHosts, ...mo }).catch(() => ({ text: '' }));
-    const err = await api.readGuestText(c, t.moref, live, st.errFile, { dlHosts, ...mo }).catch(() => ({ text: '' }));
+    // 읽기는 실패를 던지지 않고 { text:'', error } 로 돌려준다 — 버리면 '명령이 아무 말도 하지 않았다' 가 된다(v3.123 반증 XD-4 재현: 바뀐 서버를 '변경 거절(미변경)' 이라고 했다). 크기 0 이라고 알려 온 파일(empty)은 읽은 것이다.
+    const read = async (p) => { const r = await api.readGuestText(c, t.moref, live, p, { dlHosts, ...mo }).catch((e) => ({ error: e || true })); return { text: r.text || '', lost: !!r.error && r.empty !== true }; };
+    const out = await read(st.outFile); const err = await read(st.errFile);
     await api.deleteGuestFiles(c, t.moref, live, st.uploaded, { dirs, ...mo }).catch(() => {});
-    return { code: ended ? ended.exitCode : null, stdout: out.text || '', stderr: err.text || '', timedOut: !ended };
+    if (watch.dead) watch.left.push({ paths: st.uploaded, dirs });   // 그 사이에 값이 바뀌어 지우지 못했다
+    if (out.lost) return { code: null, stdout: '', stderr: '', timedOut: true };   // 표지는 전부 이 출력에 있다. 오류 출력만 못 읽었으면 까닭(문구)만 모른다 — 표지로 판정한다
+    return { code: ended ? ended.exitCode : null, stdout: out.text, stderr: err.text, timedOut: !ended };
   }
 
-  /** linux.js 가 쓰는 `sh.exec` 모양 — 표준 입력 내용은 0600 파일로 올리고 스크립트가 스스로 지운다. */
+  /** linux.js 가 쓰는 `sh.exec` 모양 — 표준 입력 내용은 0600 파일로 올리고 스크립트가 **열자마자** 스스로 지운다. */
   function linuxShell(t, credsRef, state, ctx) {
     return {
       async exec(cmd, _timeoutMs, opts = {}) {
         const id = rid();
         const inPath = `/tmp/portal-pwr-${id}.in`;
-        const script = ['#!/bin/sh', `( ${cmd}\n) < '${inPath}'`, 'rc=$?', `rm -f '${inPath}' "$0"`, 'exit $rc', ''].join('\n');
-        const r = await gexec(t, credsRef.creds, script, { files: [{ path: inPath, content: opts.stdin || '', perm: 0o600 }], signal: ctx.signal, managers: ctx.managers });
+        // 비밀 파일은 **명령이 돌기 전에** 지운다(열어 둔 서술자로 읽는다 — v3.123). 예전에는 명령이 끝난 뒤에 지워, 명령이 멈추거나 게스트가 꺼지면 값 파일이 게스트에 남았다.
+        const script = ['#!/bin/sh', `exec 3< '${inPath}'`, `rm -f '${inPath}' "$0"`, `( ${cmd}\n) <&3 3<&-`, 'exit $?', ''].join('\n');
+        const r = await gexec(t, credsRef.creds, script, { files: [{ path: inPath, content: opts.stdin || '', perm: 0o600 }], signal: ctx.signal, managers: ctx.managers, watch: ctx.watch, self: ctx.self });
         if (r.flipped) { state.flip = r; return { code: null, stdout: '', stderr: '', flipped: true }; }
         return r;
       },
     };
   }
 
-  const open = async (t, account, password, { signal, onSecret } = {}) => {
+  /** 게스트에 그 계정의 값으로 로그온을 물어본다 — {login, sent, code?}. 값을 싣는 호출이 나가기 직전에 `onSecret` 으로 알린다. */
+  const askLogon = async (c, t, creds, auth, { signal, onSecret }) => {
+    let asked = false;
+    try { await api.validateGuestCreds(c, t.moref, creds, { ...auth, onAsk: () => { asked = true; onSecret?.(); } }); return { login: 'ok', sent: true }; }
+    catch (e) { return stopped(e, signal, { asked }); }
+  };
+
+  /** @param {()=>void} [o.onLoginReject] 연 뒤에 게스트가 이 계정의 값을 거부할 때마다 부른다(열 때의 거부는 돌려주는 login 이다) — 엔진이 시도 기록에 싣는다. */
+  const open = async (t, account, password, { signal, onLoginReject = null, onSecret = null } = {}) => {
     const isWindows = t.family === 'windows';
-    if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error' };
-    if (signal?.aborted) return { login: 'timeout' };
+    if (!(isWindows ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(String(account)) || !t.moref) return { login: 'error', sent: false };
+    if (signal?.aborted) return { login: 'timeout', sent: false };
     const credsRef = { creds: { username: account, password } };
-    let c; let managers = null; let asked = false;   // asked = 게스트 로그온을 물었다(그 앞의 실패 — vCenter 로그인 · 점검중 · 위임 · 관리자 조회 — 에서는 값이 나가지 않는다)
-    try {
-      ({ c } = await clientFor(t.vcenterId, signal));
-      managers = await refsOf(c);
-      await api.validateGuestCreds(c, t.moref, credsRef.creds, { ...(managers?.authManager ? { authManager: managers.authManager } : {}), onAsk: () => { asked = true; } }); onSecret?.();
-    } catch (e) { return { login: failed(e, asked, { signal, onSecret }) }; }
+    let c; let managers; let auth;
+    try { ({ c, managers, auth } = await reach(t, signal)); } catch (e) { return stopped(e, signal, { atVc: true }); }
+    const said = await askLogon(c, t, credsRef.creds, auth, { signal, onSecret }); if (said.login !== 'ok') return said;
     const state = { flip: null };
-    const ctx = { signal, managers };
-    const sh = linuxShell(t, credsRef, state, ctx);
-    const cleanupWith = async (creds, cl) => { if (cl?.paths?.length || cl?.dirs?.length) await api.deleteGuestFiles(c, t.moref, creds, cl.paths || [], { dirs: cl.dirs || [], ...(managers ? { managers } : {}) }).catch(() => {}); };
+    const watch = watchLogon(onLoginReject);
+    const ctx = { signal, managers, watch };
+    const sh = linuxShell(t, credsRef, state, ctx); const selfSh = linuxShell(t, credsRef, state, { ...ctx, self: true });   // selfSh = 로그인 계정 자신을 바꾸는 명령
+    /**
+     * 시작 전에 거절된 변경은 미변경이다(반증 A-10) — 까닭을 아는 대로 돌려준다. 시작했는지 모르는 실패는 그대로 던진다(엔진이 '결과 모름' 으로 다룬다).
+     *  `atLogin` = 거부된 것은 **게스트 로그인**이다(이미 `onLoginReject` 로 알렸다) — 승격(su · sudo)에는 아무것도 넣지 않았으니 엔진이 그 몫의 시도를 또 적지 않는다.
+     */
+    const refusedChange = (e) => { if (e?.notStarted !== true) throw e; return guestErrorKinds.isAuth(e) ? { ok: false, code: 'auth-reject', atLogin: true } : { ok: false, code: NOT_ASKED.get(e.fault) || 'change-error' }; };
 
     const session = {
       persistent: false, family: t.family,
       async probe(accounts) {
-        if (!isWindows) { const r = await sh.exec(probeScript(accounts)); return parseProbe(r.stdout); }
+        if (!isWindows) return probeLinux(sh, accounts);
         const id = rid(); const ps1 = `C:\\Windows\\Temp\\portal-pwr-${id}.ps1`;
-        const r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [{ path: ps1, content: winProbeScript(accounts) }], signal, managers });
+        const r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [{ path: ps1, content: winProbeScript(accounts) }], signal, managers, watch });
         return r.flipped ? null : parseWinProbe(r.stdout);
       },
       trySudo: (pw) => trySudo(sh, pw),
@@ -142,26 +249,33 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
       async change(p) {
         state.flip = null;
         if (!isWindows) {
-          const r = await changeLinux(sh, p);
+          let r;
+          try { r = await changeLinux(p.self === true ? selfSh : sh, p); } catch (e) { return refusedChange(e); }
           // 로그인 계정 자신을 바꿨고 진행 확인이 거부로 끊겼다 = 바뀌었다는 신호. 결과는 엔진의 검증(새 값 인증)이 확정한다.
-          if (state.flip) { session._pendingCleanup = state.flip.cleanup; return p.self ? { ok: true, flipped: true } : { ok: false, unknown: true }; }
+          if (state.flip) return p.self ? { ok: true, flipped: true } : { ok: false, unknown: true };
           return r;
         }
         const id = rid(); const ps1 = `C:\\Windows\\Temp\\portal-pwr-${id}.ps1`; const pwFile = `C:\\Windows\\Temp\\portal-pwr-${id}.in`;
         const mode = p.winMode === 'reset' || typeof p.oldValue !== 'string' || !p.oldValue ? 'reset' : 'change';
-        const r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [
-          { path: pwFile, content: `${mode === 'change' ? p.oldValue : ''}\r\n${p.newValue}\r\n` },
-          { path: ps1, content: winChangeScript({ account: p.account, pwFile, mode }) },
-        ], signal, managers });
-        if (r.flipped) { session._pendingCleanup = r.cleanup; return p.self ? { ok: true, flipped: true } : { ok: false, unknown: true }; }
+        let r;
+        try {
+          r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [
+            { path: pwFile, content: `${mode === 'change' ? p.oldValue : ''}\r\n${p.newValue}\r\n` },
+            { path: ps1, content: winChangeScript({ account: p.account, pwFile, mode }) },
+          ], signal, managers, watch, self: p.self === true });
+        } catch (e) { return refusedChange(e); }
+        if (r.flipped) return p.self ? { ok: true, flipped: true } : { ok: false, unknown: true };
         return parseWinChange(r.stdout);
       },
       /** 로그인 계정의 값이 바뀌었다(검증됨) — 이후 호출 · 정리는 새 값으로. */
-      rekey(newValue) { credsRef.creds = { username: account, password: newValue }; },
-      async close() { await cleanupWith(credsRef.creds, session._pendingCleanup); session._pendingCleanup = null; },
-      _pendingCleanup: null,
+      rekey(newValue) { credsRef.creds = { username: account, password: newValue }; watch.rekey(); },
+      async close() {
+        const cw = watch.wrap(c);
+        for (const x of watch.left.splice(0)) if (watch.rekeyed || x.maybe) await api.deleteGuestFiles(cw, t.moref, credsRef.creds, x.paths, { dirs: x.dirs, ...(managers ? { managers } : {}) }).catch(() => {});
+        if (watch.held) { watch.held = false; watch.tell(); }
+      },
     };
-    return { login: 'ok', session };
+    return { login: 'ok', session, sent: true };
   };
 
   return {
@@ -171,10 +285,11 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
      * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어
      * 모름(검증 대기)으로 돌려준다 — SSH · WinRM 통로와 같다. 예전에는 거부를 그대로 돌려 변경이 성공한 서버가 '확인 필요' 로 멈췄다.
      */
-    async validate(t, account, password, { signal, onSecret } = {}) {
-      if (signal?.aborted) return 'timeout'; let asked = false;
-      try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }, { onAsk: () => { asked = true; } }); onSecret?.(); return 'ok'; }
-      catch (e) { const k = failed(e, asked, { signal, onSecret }); return k === 'reject' ? 'unknown' : k; }
+    async validate(t, account, password, { signal, onSecret = null } = {}) {
+      if (signal?.aborted) return { login: 'timeout', sent: false };
+      let c; let auth; try { ({ c, auth } = await reach(t, signal)); } catch (e) { return stopped(e, signal, { atVc: true }); }
+      const r = await askLogon(c, t, { username: account, password }, auth, { signal, onSecret });
+      return r.login === 'reject' ? { ...r, login: 'unknown' } : r;
     },
   };
 }

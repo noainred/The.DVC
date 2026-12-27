@@ -13,7 +13,7 @@ import { stripComments } from './_stripComments.js';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwrotate-'));
 process.env.CONFIG_DIR = tmp;
 process.env.PORT = '4000';
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 // 이 기능은 자격증명 저장 방식이 '암호화' 인 포탈에서만 쓴다(병합 반증 A1) — 시험 폴더를 암호화 정책으로 둔다. 평문 설치는 아래 'A1' 시험이 따로 본다.
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
@@ -86,7 +86,7 @@ test('시도 예산 — 계정당 · 서버당 상한 안에서만, 거부된 �
   const values = [{ account: null, fp: 'f1', value: 'v1' }, { account: null, fp: 'f2', value: 'v2' }, { account: null, fp: 'f3', value: 'v3' }];
   const fresh = () => ({ rejectsByAccount: new Map(), rejectsTotal: 0, rejected: new Set() });
   let r = O.pickTries({ accounts: ['root', 'admin'], values, st: fresh(), limit: { perAccount: 2, perTarget: 3 } });
-  assert.deepEqual(r.tries.map((t) => `${t.account}:${t.fp}`), ['root:f1', 'root:f2', 'admin:f1']);
+  assert.deepEqual(r.tries.map((t) => `${t.account}:${t.fp}`), ['root:f1', 'admin:f1', 'root:f2'], '계정마다 한 번씩(시안 ⑦) — 첫 계정이 서버당 상한을 다 쓰지 않는다(v3.123)');
   assert.equal(r.budgetHit, true);
   const st = { rejectsByAccount: new Map([['root', 1]]), rejectsTotal: 1, rejected: new Set(['root\nf1']) };
   r = O.pickTries({ accounts: ['root'], values, st, limit: { perAccount: 2, perTarget: 3 } });
@@ -173,13 +173,13 @@ test('원장 — DB 에 원문이 없고(전역 봉인 수준과 무관하게 �
   assert.equal(V.openStrict('Plain-Value-9!').ok, false, '봉인되지 않은 값을 값으로 돌려주지 않는다');
   assert.throws(() => V.assertSealed('Plain-Value-9!'));
   await Lg.planValues('op-t', '작전', [{ key: 'x:l1', account: 'root', value: 'New-Value-123!x', name: 'l1', ip: '10.0.0.9', corp: 'c', kind: 'bm-linux' }], { by: 'alice' });
-  let row = (await Lg.listLedger()).find((r) => r.key === 'x:l1');
+  let row = (await Lg.listLedger()).rows.find((r) => r.key === 'x:l1');
   assert.equal(row.phase, 'planned'); assert.equal(row.hasPlan, true); assert.equal(row.hasCurrent, false);
   assert.equal(JSON.stringify(row).includes('New-Value'), false, '목록에 값이 없다');
   await Lg.markSent('op-t', 'x:l1', 'root');
-  assert.equal((await Lg.listLedger()).find((r) => r.key === 'x:l1').phase, 'sent');
+  assert.equal((await Lg.listLedger()).rows.find((r) => r.key === 'x:l1').phase, 'sent');
   await Lg.commitVerified('op-t', '작전', 'x:l1', 'root', { oldValue: 'Old-Value-1!' });
-  row = (await Lg.listLedger()).find((r) => r.key === 'x:l1');
+  row = (await Lg.listLedger()).rows.find((r) => r.key === 'x:l1');
   assert.equal(row.phase, 'verified'); assert.equal(row.hasPlan, false); assert.equal(row.hasPrevious, true);
   assert.equal((await Lg.revealValue('x:l1', 'root', 'cur', { by: 'alice' })).value, 'New-Value-123!x');
   assert.equal((await Lg.revealValue('x:l1', 'root', 'prev', { by: 'alice' })).value, 'Old-Value-1!');
@@ -210,11 +210,11 @@ const fakeCh = () => ({
   },
 });
 /** 단계 시작 — 2인 승인이 필요하면 다른 사람(bob)이 승인한다(v3.93: 남은 서버를 전부 넣는 시작은 시험 단계여도 승인이 필요하다). */
-async function startW(id, o) { let w = await R.startWave(id, o); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); return w; }
+async function startW(id, o) { let w = await R.startWave(id, o); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); return w; }
 function fleet(n, prefix) {
   const rows = [];
   for (let i = 0; i < n; i++) {
-    const key = `x:${prefix}${i}`;
+    const key = `bm:${prefix}${i}`;
     servers.set(key, { root: i % 7 === 3 ? 'OtherOld#9' : 'Old#Pass1' });
     rows.push({ key, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${prefix}-${i}`, hostName: `${prefix}-${i}`, ip: `10.0.${i % 3}.${i + 10}`, port: 22, vcenterId: `vc${i % 3}`, corp: `vc${i % 3}`, corpName: `법인${i % 3}`, exec: 'local', ad: 'unknown' });
   }
@@ -224,8 +224,8 @@ function fleet(n, prefix) {
 test('회차 전체 흐름 — 사전 점검은 아무것도 바꾸지 않고, 새 값은 원장에 먼저, 시험 → 단계 → 2인 승인(본인 승인 거부) → 전체, 원장 값 = 서버 값', async () => {
   X._setChannelsForTest(fakeCh);
   const rows = fleet(30, 'srv');
-  servers.get('x:srv5')._down = true; servers.get('x:srv6')._policy = true;
-  rows.push({ key: 'x:win', kind: 'bm-windows', family: 'windows', channel: 'none', noChannel: 'winrm-none', name: 'w1', ip: '10.9.9.9', vcenterId: 'vc0', corp: 'vc0', corpName: '법인0', exec: 'local', ad: 'unknown' });
+  servers.get('bm:srv5')._down = true; servers.get('bm:srv6')._policy = true;
+  rows.push({ key: 'bm:win', kind: 'bm-windows', family: 'windows', channel: 'none', noChannel: 'winrm-none', name: 'w1', ip: '10.9.9.9', vcenterId: 'vc0', corp: 'vc0', corpName: '법인0', exec: 'local', ad: 'unknown' });
   // 후보 3개 · 계정당 2번: 셋째 후보를 쓰는 서버는 예산 때문에 닿지 못한다(잠금 방지가 우선)
   const op = await O.createOp({ campaign: '침해 대응 1차', kind: 'os', method: 'random', candidates: ['Old#Pass1', 'Nope#1', 'OtherOld#9'], accounts: { linuxLogin: ['root'] }, pilotCount: 3 }, { by: 'alice', _targets: { rows } });
   assert.equal(op.targets, 31); assert.equal(op.candidates, 3);
@@ -239,13 +239,13 @@ test('회차 전체 흐름 — 사전 점검은 아무것도 바꾸지 않고, �
   assert.equal(v.summary.by.pending, 25);
   assert.equal([...servers.values()].reduce((n, s) => n + (s._changes || 0), 0), 0, '사전 점검은 변경 명령을 부르지 않는다');
   const tg = await O.listOpTargets(op.id);
-  assert.equal(tg.find((t) => t.key === 'x:srv3').reason, 'budget');
-  assert.ok(servers.get('x:srv3')._logins <= 2, '계정당 2번을 넘겨 넣지 않는다');
-  assert.equal(tg.find((t) => t.key === 'x:win').reason, 'winrm-none');
+  assert.equal(tg.find((t) => t.key === 'bm:srv3').reason, 'budget');
+  assert.ok(servers.get('bm:srv3')._logins <= 2, '계정당 2번을 넘겨 넣지 않는다');
+  assert.equal(tg.find((t) => t.key === 'bm:win').reason, 'winrm-none');
 
   const plan = await R.makePlan(op.id, {}, { by: 'alice' });
   assert.equal(plan.ok, true); assert.equal(plan.servers, 25); assert.equal(plan.values, 25);
-  assert.equal((await Lg.listLedger()).filter((l) => l.planOp === op.id && l.phase === 'planned').length, 25, '서버로 보내기 전에 원장에 먼저 있다');
+  assert.equal((await Lg.listLedger()).rows.filter((l) => l.planOp === op.id && l.phase === 'planned').length, 25, '서버로 보내기 전에 원장에 먼저 있다');
 
   r = await R.startWave(op.id, { by: 'alice' }); await r.done;
   v = await O.opView(op.id);
@@ -266,19 +266,20 @@ test('회차 전체 흐름 — 사전 점검은 아무것도 바꾸지 않고, �
   const before = v.summary.by.changed;
   await assert.rejects(() => R.approveWave(op.id, { by: 'alice' }), (e) => e.status === 403, '요청한 사람은 승인할 수 없다');
   assert.equal((await O.opView(op.id)).summary.by.changed, before);
-  r = await R.approveWave(op.id, { by: 'bob' }); await r.done;
+  await assert.rejects(() => R.approveWave(op.id, { by: 'bob' }), (e) => e.status === 409 && e.code === 'approval-changed', '무엇을 보고 승인하는지(표지) 없이는 승인하지 않는다');
+  r = await R.approveWave(op.id, { by: 'bob', digest: v.approval.digest }); await r.done;
   v = await O.opView(op.id);
   assert.equal(v.summary.by.changed, 24); assert.equal(v.summary.by.failed, 1); assert.equal(v.summary.by.pending, 0);
   assert.equal(v.approval.approvedBy, 'bob');
 
-  const led = (await Lg.listLedger()).filter((l) => l.key.startsWith('x:srv'));
+  const led = (await Lg.listLedger()).rows.filter((l) => l.key.startsWith('bm:srv'));
   assert.equal(led.filter((l) => l.phase === 'verified').length, 24);
   for (const l of led.filter((x) => x.phase === 'verified')) {
     const cur = await Lg.revealValue(l.key, l.account, 'cur', { by: 't' });
     assert.equal(cur.value, servers.get(l.key)[l.account], '원장의 현재 값 = 서버의 값');
     assert.equal((await Lg.revealValue(l.key, l.account, 'prev', { by: 't' })).value, 'Old#Pass1', '바꾸기 전 값을 이전 값으로 남긴다');
   }
-  assert.equal(servers.get('x:srv6').root, 'Old#Pass1', '거절된 서버는 그대로');
+  assert.equal(servers.get('bm:srv6').root, 'Old#Pass1', '거절된 서버는 그대로');
   const db = await pwDb();
   assert.ok(db.get("SELECT COUNT(*) AS n FROM attempts WHERE result = 'ok'").n >= 24, '시도 기록이 남는다');
   assert.equal(db.all('SELECT sealed FROM op_cands WHERE op_id = ?', op.id).every((c) => V.isSealed(c.sealed)), true, '후보는 봉인해 저장');
@@ -288,7 +289,7 @@ test('회차 전체 흐름 — 사전 점검은 아무것도 바꾸지 않고, �
   assert.equal(db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n, 0, '닫으면 후보를 지운다');
   db.exec?.('PRAGMA wal_checkpoint(TRUNCATE)');
   const raw = Buffer.concat(fs.readdirSync(tmp).filter((f) => f.startsWith('pwrotate.db')).map((f) => fs.readFileSync(path.join(tmp, f))));
-  for (const val of ['Old#Pass1', 'OtherOld#9', servers.get('x:srv0').root]) assert.equal(raw.includes(val), false, 'DB 파일에 원문이 없다');
+  for (const val of ['Old#Pass1', 'OtherOld#9', servers.get('bm:srv0').root]) assert.equal(raw.includes(val), false, 'DB 파일에 원문이 없다');
 });
 
 test('다음 회차 — 원장의 현재 값을 맨 먼저 넣어 후보 없이도 들어가고, 같은 작전에서 이미 바꾼 서버는 다시 넣지 않는다', async () => {
@@ -310,8 +311,10 @@ test('다음 회차 — 원장의 현재 값을 맨 먼저 넣어 후보 없이�
 
 /* ── 엣지 ── */
 /* ── 반증 점검(v3.92) 확정 결함 D1~D7 고정 ── */
+/** 앞 시험이 승인 없이 바꾼 등록 서버를 누계에서 뺀다 — 이 시험들의 대상 목록에는 그 서버들이 없어 분모에 들지 않는다(실제로는 목록이 늘 전부다). */
+const freshShare = async () => (await pwDb()).run('UPDATE op_targets SET sent_at = NULL');
 test('D1 — 시험 단계에 서버를 직접 골라도 시험 대수를 넘지 못한다(키 목록으로 전 대상을 한 번에 바꿀 수 없다)', async () => {
-  X._setChannelsForTest(fakeCh);
+  X._setChannelsForTest(fakeCh); await freshShare();
   const rows = fleet(12, 'dd');
   for (const r of rows) servers.get(r.key).root = 'Old#Pass1';
   const op = await O.createOp({ campaign: 'D1 점검', kind: 'os', method: 'random', candidates: ['Old#Pass1'], accounts: { linuxLogin: ['root'] }, pilotCount: 2 }, { by: 'alice', _targets: { rows } });
@@ -320,24 +323,24 @@ test('D1 — 시험 단계에 서버를 직접 골라도 시험 대수를 넘지
   await assert.rejects(() => R.startWave(op.id, { by: 'alice', keys: rows.map((x) => x.key) }), (e) => e.status === 400 && /시험 단계는 2대/.test(e.message));
   await assert.rejects(() => R.previewWave(op.id, { keys: rows.slice(0, 3).map((x) => x.key) }), (e) => e.status === 400);
   assert.equal([...rows].filter((x) => servers.get(x.key).root !== 'Old#Pass1').length, 0, '거부된 요청은 아무것도 바꾸지 않는다');
-  r = await R.startWave(op.id, { by: 'alice', keys: ['x:dd7', 'x:dd9'] }); await r.done;
+  r = await R.startWave(op.id, { by: 'alice', keys: ['bm:dd7', 'bm:dd9'] }); await r.done;
   assert.equal(r.started, 2); assert.equal(r.wave, 0);
-  assert.deepEqual(rows.filter((x) => servers.get(x.key).root !== 'Old#Pass1').map((x) => x.key), ['x:dd7', 'x:dd9'], '고른 두 대만 바뀐다');
+  assert.deepEqual(rows.filter((x) => servers.get(x.key).root !== 'Old#Pass1').map((x) => x.key), ['bm:dd7', 'bm:dd9'], '고른 두 대만 바뀐다');
   // 순수 함수: 키 목록은 시험 단계에서만 듣고(다른 단계에서는 무시), 시험 대수에서 자른다
   const el = rows.map((x) => ({ key: x.key, corp: x.corp, kind: x.kind }));
   assert.equal(O.pickWave(el, { wave: 0, pilotCount: 2, keys: new Set(el.map((x) => x.key)) }).length, 2);
-  assert.equal(O.pickWave(el, { wave: 1, waves: [100], keys: new Set(['x:dd0']) }).length, 12);
+  assert.equal(O.pickWave(el, { wave: 1, waves: [100], keys: new Set(['bm:dd0']) }).length, 12);
   // D7 — 회차 목록의 요약(SQL 로 묶어 센 값)은 회차 상세의 요약과 같다
   const listed = (await O.listOps()).find((o) => o.id === op.id);
   assert.deepEqual(listed.summary, (await O.opView(op.id)).summary);
   // D6 — 재시작 정리: 이 회차가 값을 보낸 이력이 있는 서버는 원장이 이미 승격됐어도 '변경 보냄', 이력이 없으면 '대기'
   const db = await pwDb();
-  db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key IN ('x:dd7','x:dd0')", op.id);
-  assert.equal(db.get("SELECT phase FROM ledger WHERE key = 'x:dd7' AND account = 'root'").phase, 'verified');
+  db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key IN ('bm:dd7','bm:dd0')", op.id);
+  assert.equal(db.get("SELECT phase FROM ledger WHERE key = 'bm:dd7' AND account = 'root'").phase, 'verified');
   R._resetRunnerForTest(); await R.recover();
-  assert.equal(db.get("SELECT state FROM op_targets WHERE op_id = ? AND key = 'x:dd7'", op.id).state, 'sent', '보낸 서버를 대기로 되돌리지 않는다(다시 보내면 옛 값으로 로그인해 거부가 쌓인다)');
-  assert.equal(db.get("SELECT state FROM op_targets WHERE op_id = ? AND key = 'x:dd0'", op.id).state, 'pending');
-  await R.closeOp(op.id, { cancel: true });
+  assert.equal(db.get("SELECT state FROM op_targets WHERE op_id = ? AND key = 'bm:dd7'", op.id).state, 'sent', '보낸 서버를 대기로 되돌리지 않는다(다시 보내면 옛 값으로 로그인해 거부가 쌓인다)');
+  assert.equal(db.get("SELECT state FROM op_targets WHERE op_id = ? AND key = 'bm:dd0'", op.id).state, 'pending');
+  await R.closeOp(op.id);
 });
 
 test('D2 — 변경 명령의 종료 코드를 못 받으면 "바뀌지 않음" 이 아니라 결과 모름이다(검증이 확정)', async () => {
@@ -346,13 +349,18 @@ test('D2 — 변경 명령의 종료 코드를 못 받으면 "바뀌지 않음" 
   assert.deepEqual(await Lx.changeLinux(sh({ code: null, stdout: '', stderr: '', timedOut: true }), p), { ok: false, unknown: true });
   assert.deepEqual(await Lx.changeLinux(sh({ code: null, stdout: '', stderr: '' }), p), { ok: false, unknown: true });
   assert.deepEqual(await Lx.changeLinux(sh({ code: null, stdout: '', stderr: '', flipped: true }), p), { ok: false, unknown: true });
-  assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: '', stderr: '' }), p), { ok: true });
-  assert.equal((await Lx.changeLinux(sh({ code: 1, stdout: '', stderr: 'BAD PASSWORD: too short' }), p)).code, 'policy-reject');
-  assert.equal((await Lx.changeLinux(sh({ code: 1, stdout: '', stderr: 'x' }), p)).unknown, undefined, '종료 코드가 있는 실패는 미변경이 분명하다');
+  assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: 'PWR go\nPWR rc=0\nPWR hash=unknown\n', stderr: '' }), p), { ok: true });
+  assert.deepEqual(await Lx.changeLinux(sh({ code: 0, stdout: '', stderr: '' }), p), { ok: false, unknown: true }, '끝 코드 0 만으로 바뀌었다고 하지 않는다(v3.123 — 시작 파일이 셸을 갈아치운 서버는 아무 일도 하지 않고 0 으로 끝난다)');
+  // 까닭은 chpasswd 를 부른 뒤의 글(우리 표지 `PWR go` 다음)에서만 읽는다(v3.123 반증 A-13) — 실제 서버의 답 꼴 그대로
+  const refused = (say) => ({ code: 1, stdout: 'PWR begin\nPWR go\nPWR rc=1\nPWR hash=same\nPWR fin\n', stderr: `PWR begin\nPWR go\n${say}\nPWR fin\n` });
+  assert.equal((await Lx.changeLinux(sh(refused('BAD PASSWORD: too short')), p)).code, 'policy-reject');
+  // 종료 코드가 있는 실패는 **우리 표지가 보일 때만** 미변경이 분명하다 — 표지가 없으면 출력을 읽지 못한 것이다(v3.123 반증 XD-4: 바뀐 서버를 미변경이라 했다)
+  assert.deepEqual(await Lx.changeLinux(sh({ code: 1, stdout: '\nPWR begin\n\nPWR fin\n', stderr: '\nPWR begin\nx\nPWR fin\n' }), p), { ok: false, code: 'change-error' });
+  assert.deepEqual(await Lx.changeLinux(sh({ code: 1, stdout: '', stderr: 'x' }), p), { ok: false, unknown: true });
 });
 
 test('D3 — 엣지가 "시작하지 않음" · "실행 오류" 로 회신하면 성공 회신과 구분한다(무음으로 변경 보냄이 되지 않는다)', async () => {
-  E._resetForTest(); X._setChannelsForTest(null);
+  E._resetForTest(); X._setChannelsForTest(null); await freshShare();
   const rows = fleet(2, 'ee').map((r) => ({ ...r, exec: 'edge:e1', corp: 'vcE', vcenterId: 'vcE', corpName: '법인E' }));
   for (const r of rows) servers.get(r.key).root = 'Old#Pass1';
   let reply = 'run'; let stop = false; let jobs = 0;
@@ -378,7 +386,7 @@ test('D3 — 엣지가 "시작하지 않음" · "실행 오류" 로 회신하면
     r = await startW(op.id, { by: 'alice' }); await r.done;
     let tg = await O.listOpTargets(op.id);
     assert.deepEqual(tg.map((t) => [t.state, t.reason]), [['sent', 'edge-after-go'], ['sent', 'edge-after-go']]);
-    assert.equal((await Lg.listLedger()).filter((l) => l.planOp === op.id).every((l) => l.phase === 'sent'), true, '보냄 표시 · 예정 값은 그대로');
+    assert.equal((await Lg.listLedger()).rows.filter((l) => l.planOp === op.id).every((l) => l.phase === 'sent'), true, '보냄 표시 · 예정 값은 그대로');
     assert.match((await O.opView(op.id)).note, /시작하지 않았다고 알렸습니다/);
     // 사람이 서버에서 확인하고 '미변경' 으로 정리 → 다시 대기로(아래 ② 가 같은 서버로 이어 간다)
     for (const t of tg) await R.resolveUnchanged(op.id, t.key);
@@ -393,30 +401,31 @@ test('D3 — 엣지가 "시작하지 않음" · "실행 오류" 로 회신하면
     assert.match(note, /실행 오류로 회신/); assert.equal(note.includes('BOOM'), false);
     assert.equal(rows.every((x) => servers.get(x.key).root === 'Old#Pass1'), true);
     assert.ok(jobs >= 3);
-    await R.closeOp(op.id, { cancel: true }).catch(() => {});
+    await R.closeOp(op.id).catch(() => {});
   } finally { stop = true; await pump; E._resetForTest(); }
 });
 
 test('D5 — 한 계정만 바뀐 서버를 다시 돌리면 끝난 계정은 건너뛰고 남은 계정만 바꾼다(plan-missing 반복 없음)', async () => {
   X._setChannelsForTest(fakeCh); E._resetForTest();
   const rows = fleet(1, 'pp');
-  const sv = servers.get('x:pp0'); sv.root = 'Old#Pass1'; sv.app = 'App#Old1'; sv._failOn = 'root';
+  const sv = servers.get('bm:pp0'); sv.root = 'Old#Pass1'; sv.app = 'App#Old1'; sv._failOn = 'root';
   const op = await O.createOp({ campaign: 'D5 점검', kind: 'os', method: 'random', candidates: ['Old#Pass1'], accounts: { linuxLogin: ['root'], extra: ['app'] }, pilotCount: 1 }, { by: 'alice', _targets: { rows } });
   let r = await R.startPrecheck(op.id); await r.done;
   assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).values, 2);
   r = await startW(op.id, { by: 'alice' }); await r.done;
   assert.notEqual(sv.app, 'App#Old1', 'app 은 바뀌었다'); assert.equal(sv.root, 'Old#Pass1', 'root 는 거절됐다');
   const appNew = sv.app;
-  assert.equal((await Lg.listLedger()).find((l) => l.key === 'x:pp0' && l.account === 'app').phase, 'verified');
+  assert.equal((await Lg.listLedger()).rows.find((l) => l.key === 'bm:pp0' && l.account === 'app').phase, 'verified');
   sv._failOn = null;
-  await R.retryTargets(op.id, ['x:pp0']);
+  assert.deepEqual(await R.retryTargets(op.id, ['bm:pp0']), { reset: 1, skipped: 0, renew: 1, held: 0 }, '정책이 거절한 값은 거둔다(v3.123 — 새로 만든다)');
+  assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).values, 1, '거절된 root 만 새로 만든다');
   let w = await R.startWave(op.id, { by: 'alice', ackAttention: true });
-  if (w.needApproval) w = await R.approveWave(op.id, { by: 'bob' });
+  if (w.needApproval) w = await R.approveWave(op.id, { by: 'bob', digest: w.digest });
   await w.done;
   const t = (await O.listOpTargets(op.id))[0];
   assert.equal(t.state, 'changed', `다시 돌리면 끝난다(사유: ${t.reason})`);
   assert.equal(sv.app, appNew, '끝난 계정은 다시 건드리지 않는다');
-  assert.equal((await Lg.revealValue('x:pp0', 'root', 'cur', { by: 't' })).value, sv.root);
+  assert.equal((await Lg.revealValue('bm:pp0', 'root', 'cur', { by: 't' })).value, sv.root);
   await R.closeOp(op.id);
 });
 
@@ -609,14 +618,14 @@ test('A6 — 저장 계정 갱신은 그 서버만의 저장 비밀번호일 때
   const own = B.saveBmServer({ host: '10.9.0.1', username: 'root', password: 'Old-Own-1!', mounts: ['/'] }); assert.equal(own.ok, true);
   const bare = B.saveBmServer({ host: '10.9.0.2', username: 'root', addrOnly: true, mounts: ['/'] }); assert.equal(bare.ok, true);
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
-  const r1 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}` }, 'root', 'New-Own-22!x');
+  const r1 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}`, host: '10.9.0.1' }, 'root', 'New-Own-22!x');
   assert.deepEqual(r1.updated, ['bmstor']); assert.deepEqual(r1.skipped, []);
   assert.equal(B.listBmServersRaw().find((x) => x.host === '10.9.0.1').password, 'New-Own-22!x');
-  const r2 = await CS.syncStored({ key: `bm:${idOf('10.9.0.2')}` }, 'root', 'New-Bare-22!x');
+  const r2 = await CS.syncStored({ key: `bm:${idOf('10.9.0.2')}`, host: '10.9.0.2' }, 'root', 'New-Bare-22!x');
   assert.deepEqual(r2.updated, []); assert.equal(r2.skipped.length, 1);
   const after = B.listBmServersRaw().find((x) => x.host === '10.9.0.2');
   assert.equal(after.addrOnly, true, '주소만 표지를 지우지 않는다'); assert.equal(after.password || '', '', '비밀번호를 심지 않는다');
-  const r3 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}` }, 'admin', 'Other-Acct-22!x');
+  const r3 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}`, host: '10.9.0.1' }, 'admin', 'Other-Acct-22!x');
   assert.deepEqual(r3.updated, [], '계정 이름이 다르면 건드리지 않는다');
 });
 
@@ -679,7 +688,7 @@ test('3회차 ② — 도는 중에 저장 방식이 평문으로 바뀌면: 이
     const L = await import('./src/pwrotate/ledger.js');
     const v = await L.vaultOk(false);
     const c = await L.commitVerified('op-f', '작전', 'x:f1', 'root', { oldValue: 'Old-Value-1!' });
-    const row = (await L.listLedger()).find((r) => r.key === 'x:f1');
+    const row = (await L.listLedger()).rows.find((r) => r.key === 'x:f1');
     let plan = '';
     try { await L.planValues('op-g', '작전', [{ key: 'x:f2', account: 'root', value: 'New-Value-456!x', name: 'f2', ip: '10.0.0.2', corp: 'c', kind: 'bm-linux' }], { by: 'a' }); plan = 'written'; } catch (e) { plan = e.code + ':' + e.status; }
     console.log(JSON.stringify({ v: v.code, c: c.ok, phase: row.phase, hasCurrent: row.hasCurrent, plan }));
