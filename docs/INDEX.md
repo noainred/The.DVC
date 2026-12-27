@@ -233,6 +233,7 @@
 | [INSTALL.md](INSTALL.md) | 설치 가이드 (The Davinci Virtual Platform) |
 | [MAINTENANCE-PAGE.md](MAINTENANCE-PAGE.md) | 업데이트·재시작 안내 페이지 (다운타임 안내) |
 | [NETWORK-COMMS-FIREWALL.md](NETWORK-COMMS-FIREWALL.md) | 네트워크 통신 · 방화벽 오픈 가이드 (The DVC Portal) |
+| [OBSIDIAN.md](OBSIDIAN.md) | 옵시디언 노트 — 개발 내용을 볼트로 옮기는 도구 |
 | [OPS-SAN-STORAGE.md](OPS-SAN-STORAGE.md) | SAN 스토리지 성능 — 운영 안내 |
 | [PERF-AUDIT-2026-09-13.md](PERF-AUDIT-2026-09-13.md) | 성능·보안 전수조사 (2026-09-13, v2.503.0) |
 | [RELEASE-SIGNING.md](RELEASE-SIGNING.md) | 릴리스 서명(배포자 서명 검증) |
@@ -248,5 +249,5 @@
 | [WORKLOG-2026-08-01.md](WORKLOG-2026-08-01.md) | 작업 기록 — 권한 세분화 · 로그인 테마 · 계정 정책 · 보안 감사 (2026-08-01) |
 | [focusmon-rhel-check.md](focusmon-rhel-check.md) | 서버 집중 모니터링 — 실서버 확인 도구(RHEL 7) |
 
-`docs/*.md` 106개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
+`docs/*.md` 107개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
 <!-- arch-doc:docs:end -->
