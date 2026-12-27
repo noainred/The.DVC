@@ -182,14 +182,16 @@ function breakUnit(u, bytes, lines) {
   const again = () => [...(box ? [box] : []), ...(head || []), ...(code ? [code.open] : [])]; const close = () => [...(code ? [code.end] : []), ...(box ? ['</callout>'] : [])];
   const out = []; let cur = [...lead]; let n = 0; let fresh = true; const all = ls.flatMap((x) => (row(x) ? [x] : chop(x, Math.max(500, bytes - 400))));
   all.forEach((l, i) => {
-    if (code || !row(l)) { head = null; wide = 0; } const under = !code && !head && row(l) && rule(l) && row(all[i - 1] || '');   // 머리줄과 그 아래 줄 사이에서는 끊지 않는다
-    if (!fresh && !under && (n + size(l) + 400 + wide > bytes || cur.length + 4 > lines)) { out.push([...cur, ...close()].join('\n')); cur = again(); n = cur.reduce((a, x) => a + size(x), 0); fresh = true; }
-    const at = step(l); cur.push(l); n += size(l); fresh = false; if (under) { head = [all[i - 1], l]; wide = size(head[0]) + size(l); }
+    if (code || !row(l)) { head = null; wide = 0; } const under = !code && !head && row(l) && rule(l) && row(all[i - 1] || ''); const top = !code && !head && row(l) && !under && rule(all[i + 1]);   // 표의 머리줄 · 그 아래 줄 · 첫 행은 떨어뜨리지 않는다(머리줄만 남은 조각이 생기고, 되풀이한 머리줄 탓에 조각이 줄지 않는다)
+    if (!fresh && !under && (n + size(l) + (top ? size(all[i + 1]) + size(all[i + 2] || '') : 0) + 400 + wide > bytes || cur.length + (top ? 6 : 4) > lines)) { out.push([...cur, ...close()].join('\n')); cur = again(); n = cur.reduce((a, x) => a + size(x), 0); fresh = true; }
+    const at = step(l); cur.push(l); n += size(l); fresh = false; if (under) { head = [all[i - 1], l]; wide = size(head[0]) + size(l); fresh = true; }
     if (at === 'open') { const m = FENCE.exec(l); const pad = m[1].replace(/\S/g, ' '); code = { open: `${pad}${m[2]}${m[3]}`, end: `${pad}${m[2]}` }; } else if (at === 'end') code = null;
     if (!at && /^<callout/.test(l)) box = l; else if (!at && /^<\/callout>/.test(l)) box = '';
   });
-  out.push([...cur, ...trail].join('\n')); return out;
+  out.push([...cur, ...trail].join('\n')); return out.map((x, i) => (i ? outdent(x) : x));
 }
+/** 들여쓴 글로 시작하는 조각을 첫 줄만큼 내어 쓴다 — 그대로 두면 코드 상자로 읽힌다. */
+function outdent(s) { const l = s.split('\n'); const f = l.find((x) => x.trim()) || ''; const k = f.length - f.trimStart().length; return k ? l.map((x) => x.slice(Math.min(k, x.length - x.trimStart().length))).join('\n') : s; }
 /** 아래 항목이 많은 목록 항목 — 바로 아래 항목(빈 줄 뒤의 글 · 코드 상자) 사이에서만 끊고, 뒤 조각은 그만큼 내어 쓴다(들여쓴 채 시작하면 코드 상자로 읽힌다). 그런 꼴이 아니면 null. */
 function breakItem(ls, bytes, lines) {
   if (!/^(?:[-*+]|\d{1,9}[.)]) /.test(ls[0])) return null;

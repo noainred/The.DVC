@@ -75,6 +75,9 @@ test('나누기 — 아래 항목이 많은 목록은 항목 사이에서 끊고
   parts.forEach((p, i) => { assert.ok(Buffer.byteLength(p) <= 6000); if (i) assert.match(p, /^- /, `조각 ${i}: ${p.slice(0, 40)}`); assert.equal((p.match(/```/g) || []).length % 2, 0); }); for (const re of [/항목 \d+/g, /이어진 글 \d+/g, /let v\d+/g]) assert.deepEqual(parts.join('\n').match(re), md.match(re)); assert.match(parts[1], /^- 항목 \d+ 가+\n {2}이어진/);
   for (let n = 80; n < 140; n += 1) { const t = splitMd(`| 이름 | 값 |\n|---|---|\n${'| 가 | 나 |\n'.repeat(n)}`.trimEnd(), { bytes: 9e6, lines: 50 }); for (const x of t) assert.ok((x.match(/^\|---/gm) || []).length <= 1, `${n}줄: 되풀이한 머리줄이 표 가운데 끼었다`); assert.equal(t.join('\n').match(/\| 가 \|/g).length, n); }
   for (const x of splitMd(`<callout icon="x">\n글\n\n| 이름 | 값 |\n|---|---|\n${'| 가 | 나 |\n'.repeat(200)}</callout>`, { bytes: 9e6, lines: 50 })) assert.match(x, /\| 이름 \| 값 \|\n\|---\|---\|\n\| 가 \|/, '콜아웃 안의 표도'); const deep = splitMd(`- 항목\n\n  글\n\n  | 이름 | 값 |\n  |---|---|\n${'  | 가 | 나 |\n'.repeat(200)}`, { bytes: 9e6, lines: 50 }); for (const x of deep) if (/\| 가 \|/.test(x)) assert.match(x, /\| 이름 \| 값 \|\n\s*\|---\|---\|\n\s*\| 가 \|/, '목록 안의 표도 머리줄을 되풀이한다'); assert.equal(deep.join('\n').match(/\| 가 \|/g).length, 200);
+  const wide = `| 이름 | ${'가'.repeat(230)} |\n|---|---|\n| 줄 | ${'나'.repeat(300)} |`; assert.deepEqual(splitMd(wide, { bytes: 1500, lines: 12 }), [wide], '행 하나짜리 표를 머리줄만 든 조각과 원문으로 가르지 않는다(끝없이 다시 보낸다)');
+  for (let n = 200; n < 400; n += 10) for (const x of splitMd(`<callout icon="x">\n${'가'.repeat(n)}\n| 이름 | 값 |\n|---|---|\n| 줄 | ${'나'.repeat(300)} |\n| 줄 | ${'다'.repeat(300)} |\n</callout>`, { bytes: 1800, lines: 50 })) { assert.ok(Buffer.byteLength(x) <= 1800, `${Buffer.byteLength(x)}`); assert.doesNotMatch(x, /^\|---\|---\|$(?!\n)/m, '머리줄만 남은 조각'); }
+  const wrap = splitMd(`- 항목\n${Array.from({ length: 60 }, (_, i) => `    이어진 **글** ${i} ${'가'.repeat(30)}`).join('\n')}`, { bytes: 1500, lines: 12 }); assert.ok(wrap.length > 3); for (const x of wrap) assert.doesNotMatch(x, /^ /, '들여쓴 채 시작하면 코드 상자로 읽힌다');
   const one = splitMd(`${'글 '.repeat(400)}${'[이름 하나](https://www.notion.so/0123456789) '.repeat(200)}\`코 드\``, { bytes: 1500 }); assert.ok(one.length > 5); assert.equal(one.join('').match(/\[이름 하나\]\(https:\/\/www\.notion\.so\/0123456789\)/g).length, 200); assert.ok(one.every((p) => !/\[[^\]]*$|\]\([^)]*$/.test(p)), '링크의 가운데에서 끊지 않는다');
 });
 
@@ -133,6 +136,7 @@ test('올리기 — 못 올린 첨부는 날마다 알리고 되면 넣는다 ·
   u.s.calls.length = 0; r = await u.push(); assert.deepEqual([r.failed.length, r.same, u.s.count(/^POST \/v1\/file|^PATCH \/v1\/blocks/)], [1, 1, 0]); u.s.noBlock = null; u.note('a.webp', 'a2'); r = await u.push(); assert.deepEqual([r.failed, r.filled, u.s.text('하나.md').match(/\{image\}/g).length], [[], 1, 2]);
   // 못 올린 첨부를 다시 붙이는 도중에 꺼져도 반쪽 페이지를 '다 된 것' 으로 두지 않는다 — 쓰기 전에 장부에서 먼저 지워 둔다.
   const k = await world(t, { '하나.md': '1\n\n![[a.webp]]', 'a.webp': 'a' }); k.s.noFile = () => true; let disk = ''; const save = () => { disk = JSON.stringify(k.book); }; await k.push({ save }); assert.ok(JSON.parse(disk).pages['하나.md'].sum); k.s.noFile = null; let seen = null; k.s.fail = (c) => { if (c.method === 'PATCH' && seen === null) seen = JSON.parse(disk).pages['하나.md'].sum ?? '없음'; }; await k.push({ save }); assert.equal(seen, '없음');
+  const h = await world(t, { '하나.md': '![[a.webp]]', 'a.webp': 'a' }); h.s.fail = (c) => (c.method === 'PATCH' && /children$/.test(c.url) ? { status: 400, body: { code: 'validation_error', message: '보관된 페이지' } } : undefined); r = await h.push(); assert.equal(r.failed.length, 1); h.s.fail = () => undefined; r = await h.push(); assert.deepEqual([r.failed, h.s.text('하나.md')], [[], '{image}'], '페이지 전체가 거절된 날의 파일은 안 붙는 파일로 적어 두지 않는다');
   const g = await world(t, { '하나.md': '![[a.webp]]', 'a.webp': 'x'.repeat(50) }); g.s.fileCap = 10; r = await g.push(); assert.match(r.failed[0], /상한/); assert.equal(g.s.uploads.size, 0, '요금제의 상한보다 크면 보내지 않는다');
 });
 
@@ -165,6 +169,12 @@ test('올리기 — 노션이 크기를 받지 않으면 나누고, 모양을 �
   const long = Array.from({ length: 300 }, (_, i) => `문단 ${i} ${'가'.repeat(30)}`).join('\n\n'); const w = await world(t, { '긴 글.md': long, '이상한 글.md': '받지않는글 <x>' }, { max: 4000 });
   const r = await w.push(); assert.deepEqual(r.failed, []); assert.deepEqual(w.s.text('긴 글.md').match(/문단 \d+/g), long.match(/문단 \d+/g)); assert.equal(w.s.text('이상한 글.md'), '```text\n받지않는글 <x>\n```'); assert.deepEqual(r.raw, ['이상한 글.md']);
   const next = long.replaceAll('문단', '고친 문단'); w.note('긴 글.md', next); await w.push(); assert.deepEqual(w.s.text('긴 글.md').match(/\S+ ?문단 \d+|문단 \d+/g), next.match(/고친 문단 \d+/g), '고칠 때도 나눈 조각이 서로를 덮지 않는다');
+});
+
+test('올리기 — 노션이 표를 아무리 작아도 받지 않으면 되풀이하지 않고 원문을 넣는다', { timeout: 20000 }, async (t) => {
+  const row = (c, n) => `| ${c} | ${c.repeat(n)} |`; const w = await world(t, { '표.md': `앞\n\n${row('가', 230)}\n|---|---|\n${Array.from({ length: 6 }, () => row('나', 300)).join('\n')}\n\n뒤` });
+  w.s.fail = (q) => { const x = q.body?.replace_content?.new_str ?? q.body?.insert_content?.content; return q.method === 'PATCH' && /^\|---/m.test(x || '') && !/^```/.test(x) ? { status: 400, body: { code: 'validation_error', message: '표' } } : undefined; };
+  const r = await w.push(); assert.deepEqual(r.failed, []); assert.ok(r.raw.includes('표.md')); assert.ok(w.s.calls.length < 80, `요청 ${w.s.calls.length}`); const x = w.s.text('표.md'); assert.match(x, /앞/); assert.match(x, /뒤/); assert.equal(x.match(/^\| 나/gm).length, 6);
 });
 
 test('올리기 — 한 번에 많이 없어지면 지우지 않는다 · 노션이 텅 비어 보이면 멈춘다 · 시간이 다 되면 다음에 이어서', async (t) => {
@@ -216,5 +226,8 @@ test('매일 도는 run.sh — 이 Node 에서 노션에 닿고, 키는 표준 �
   put(base, 'running', '999999'); assert.equal(await run(), 0); assert.equal(fs.readFileSync(path.join(base, 'data/ran'), 'utf8'), 'x\nx\n'); assert.equal(fs.existsSync(path.join(d, 'told')), false); assert.deepEqual(fs.readdirSync(base).filter((f) => f.startsWith('running')), []);
   // 바깥만 멈춰도 시킨 일이 남아 돌지 않는다.
   put(base, 'tools/scripts/obsidian/update.sh', `touch "$1/data/began"; sleep 4; echo 살아남음 >> "$1/data/ran"`); const c = spawn('/bin/bash', [path.join(base, 'run.sh')], { stdio: 'ignore' }); for (let i = 0; i < 400 && !fs.existsSync(path.join(base, 'data/began')); i += 1) await new Promise((ok) => { setTimeout(ok, 25); }); c.kill('SIGTERM'); await new Promise((ok) => { setTimeout(ok, 5000); });
+  // 노션에 올리는 도중이어도 마찬가지다.
+  put(base, 'tools/scripts/obsidian/update.sh', 'true'); put(base, 'tools/scripts/obsidian/notion.mjs', `import fs from 'node:fs'; const d = process.argv[process.argv.indexOf('--book') + 1]; fs.writeFileSync(d + '.on', '1'); setTimeout(() => fs.writeFileSync(d + '.end', '1'), 3500);`); const c2 = spawn('/bin/bash', [path.join(base, 'run.sh')], { stdio: 'ignore' }); for (let i = 0; i < 400 && !fs.existsSync(path.join(base, 'data/notion.json.on')); i += 1) await new Promise((ok) => { setTimeout(ok, 25); }); c2.kill('SIGTERM'); await new Promise((ok) => { setTimeout(ok, 4500); });
+  assert.equal(fs.existsSync(path.join(base, 'data/notion.json.on')), true); assert.equal(fs.existsSync(path.join(base, 'data/notion.json.end')), false, '올리기가 남아 돌았다');
   assert.equal(fs.readFileSync(path.join(base, 'data/ran'), 'utf8'), 'x\nx\n'); assert.equal(fs.existsSync(path.join(base, 'running')), false);
 });

@@ -186,7 +186,8 @@ export async function push({ api, out, db, book, save = () => {}, until = Infini
     try { await put(rel, `/v1/pages/${pages[rel].id}/markdown`, { markdown_version: 'v2', ...(over ? { type: 'replace_content', replace_content: { new_str: md } } : { type: 'insert_content', insert_content: { content: md, position: { type: 'end' } } }) }); } catch (e) {
       if (![400, 413].includes(e.status) || last) throw e;                                  // 크기나 모양을 받지 않았다 — 반으로 나누고, 더 못 나누면 코드 상자에 원문 그대로
       const half = splitMd(md, { bytes: Math.max(1500, Math.ceil(Buffer.byteLength(md) / 2)), lines: Math.max(12, Math.ceil(md.split('\n').length / 2)) });
-      if (half.length < 2) { r.raw.push(rel); await sendMd(rel, asText(md), over, true); return; }
+      if (half.length < 2 || half.some((x) => x.length >= md.length)) {   // 줄지 않는 조각이 있으면 끝없이 되풀이된다
+        r.raw.push(rel); await sendMd(rel, asText(md), over, true); return; }
       for (let i = 0; i < half.length; i += 1) { if (i) await guard(rel); await sendMd(rel, half[i], over && i === 0); }
     }
   };
@@ -202,8 +203,9 @@ export async function push({ api, out, db, book, save = () => {}, until = Infini
       if (!redo && list.some((b) => b.rel)) { await sendBlocks(rel, list, miss, new Set()); return; }
       if (e.status === 404) throw e;
       if (list.length > 1) { const h = list.length >> 1; await sendBlocks(rel, list.slice(0, h), miss, redo || new Set()); await sendBlocks(rel, list.slice(h), miss, redo || new Set()); return; }
-      const [b] = list; if (b.rel) { miss.set(b.rel, e.message); const a = attachment(out, b.rel); refused[sha(a.name, a.body)] = { at: Date.now(), why: e.message }; } else r.raw.push(rel);        // 이 블록 하나를 받지 않는다 — 나머지는 넣고 이것만 글로 남긴다
+      const [b] = list; if (b.rel) { miss.set(b.rel, e.message); } else r.raw.push(rel);        // 이 블록 하나를 받지 않는다 — 나머지는 넣고 이것만 글로 남긴다
       await put(rel, `/v1/blocks/${pages[rel].id}/children`, { children: [b.rel ? gone(b.rel) : { type: 'code', code: { language: 'plain text', rich_text: [{ type: 'text', text: { content: b[b.type].rich_text.map((x) => x.text.content).join('').slice(0, 1900) } }] } }] });
+      if (b.rel) { const a = attachment(out, b.rel); refused[sha(a.name, a.body)] = { at: Date.now(), why: e.message }; }   // 대신 넣는 글은 들어갔다 = 이 파일만의 까닭이다. 페이지 전체를 거절한 날이면 여기 오지 않는다
     }
   };
   /** 페이지 하나를 쓴다. 답을 잃으면 어디까지 들어갔는지 모른다 — 처음부터 다시 쓴다. */

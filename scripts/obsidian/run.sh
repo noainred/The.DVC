@@ -45,7 +45,8 @@ echo "끝 코드 $code"
 if [ -n "$NOTION" ] && { [ $code = 0 ] || [ $code = 4 ]; }; then
   # Node 25 부터는 권한 모드가 네트워크도 막는다. 그 앞의 판은 이 옵션을 모른다.
   net="$("$NODE" -p 'Number(process.versions.node.split(".")[0]) >= 25 ? "--allow-net" : ""')"
-  limit 120 security find-generic-password -a "$(id -un)" -s the-dvc-notion -w | limit 10800 caffeinate -i "$NODE" --permission $net --allow-fs-read="$BASE" --allow-fs-read="$OUT" --allow-fs-write="$BASE/data" \
+  # 여기서는 limit 대신 exec 로 부른다 — 파이프의 양쪽은 딸린 셸이라, 함수로 부르면 멈출 때 그 셸만 끝나고 올리기는 남는다.
+  exec "$NODE" "$TOOLS/limit.mjs" 120 security find-generic-password -a "$(id -un)" -s the-dvc-notion -w | exec "$NODE" "$TOOLS/limit.mjs" 10800 caffeinate -i "$NODE" --permission $net --allow-fs-read="$BASE" --allow-fs-read="$OUT" --allow-fs-write="$BASE/data" \
     "$TOOLS/notion.mjs" --out "$OUT" --db "$NOTION" --book "$BASE/data/notion.json" --minutes 170 --check 40 ${1:+"$1"}; n=$?
   case $n in
     0|3|4|6) ;;   # 못 올린 것 · 남은 것은 노션의 '노션 올리기 기록' 페이지와 update.log 에 있고, 다음 날 이어서 한다
