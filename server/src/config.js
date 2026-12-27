@@ -530,6 +530,11 @@ export function noteVcenterConfigText(file, text) {
 }
 /** v3.110(반증 3): 등록부 원문이 바뀔 때마다 오르는 세대 — 짧은 캐시(routes/central.js vcCollectModes)가 저장 직후 옛 판정을 쓰지 않게. */
 export function vcenterConfigGeneration() { return _vcGen; }
+/**
+ * 지금 등록부의 이 vCenter — 목록을 오래 쥔 수집기가 차례가 온 순간 다시 읽는다(시작 때의 사본은 옛 접속처일 수 있다 — util/authGuard.js '접속처를 고치면').
+ *   등록부를 못 읽거나 목록에서 빠졌으면 받은 사본 그대로다(빠진 것의 옛 접속처는 정지 기록 쪽이 건너뛰게 답한다).
+ */
+export function currentVcenter(vc) { return loadVcenterConfig().vcenters?.find((v) => v?.id === vc?.id) || vc; }
 /** 그 파일의 마지막으로 읽은 원문(없으면 null). */
 export function lastVcenterConfigText(file) {
   return _vcLastGood && _vcLastGood.file === path.resolve(String(file || '')) ? _vcLastGood.text : null;

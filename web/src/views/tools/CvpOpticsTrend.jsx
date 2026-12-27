@@ -3,7 +3,7 @@ import BoldText from '../../components/boldText.jsx';
 import { fetchHeavy } from './cvpHeavy.js';
 import { STable } from '../../components/STable.jsx';
 import { NOTE, MONO, ROW, GRID1, LINKBTN, Tiles, Spark, Pill, Pending } from './CvpNetParts.jsx';
-import { opticTrendText, OPTIC_TREND_NOTE, FORECAST_TONE, perMonthText, dbmText, dateText, rowKey, numText, horizonText, trendBasisText } from './cvpNetText.js';
+import { opticTrendText, opticTrendTitle, opticTrendSortKey, OPTIC_TREND_NOTE, FORECAST_TONE, perMonthText, dbmText, dateText, rowKey, numText, horizonText, trendBasisText } from './cvpNetText.js';
 
 /**
  * CVP › 광신호 › 추세 · 재고(v3.38 ⑮). `/tools/cvp/optics/trend` 마운트 1회 + 새로고침. 판정은 서버 cvp/opticstrend.js.
@@ -93,7 +93,7 @@ export default function CvpOpticsTrendView({ part = 'trend', onOpen }) {
                 <td data-sort={x.current ?? x.lastRx ?? ''} style={MONO}>{x.current == null && x.lastRx != null ? <span title="기록이 끊겨 지금 값이 아닙니다">{`마지막 ${dbmText(x.lastRx)}`}</span> : dbmText(x.current)}</td>
                 <td title={x.basis === 'device' ? `장비 임계 — 주의 ${dbmText(x.warnDbm)} · 장애 ${dbmText(x.faultDbm)}` : undefined}><Spark points={x.points} refLine={rowLow(x)} color={x.state === 'eta' || x.state.startsWith('already') ? '#fbbf24' : '#60a5fa'} title="일 최저 수신 광량" /></td>
                 <td data-sort={x.perMonth ?? ''} style={MONO}>{perMonthText(x.perMonth, ' dB')}{x.resetAt ? <span style={{ ...NOTE, marginLeft: 6 }}>({dateText(x.resetAt)}부터 다시)</span> : null}</td>
-                <td data-sort={x.state === 'alreadyFault' ? 0 : x.state === 'already' ? 1 : ((x.target === 'fault' ? x.faultEta : x.warnEta) ?? '')}><Pill color={FORECAST_TONE[x.state] || 'var(--text-dim)'}>{opticTrendText(x, { minDays: r.minDays, horizonDays: r.horizonDays })}</Pill></td>
+                <td data-sort={opticTrendSortKey(x)} title={opticTrendTitle(x, { horizonDays: r.horizonDays })}><Pill color={FORECAST_TONE[x.state] || 'var(--text-dim)'}>{opticTrendText(x, { minDays: r.minDays, horizonDays: r.horizonDays })}</Pill></td>
               </tr>
             ))}
           </tbody>

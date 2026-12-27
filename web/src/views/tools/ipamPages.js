@@ -17,7 +17,7 @@
  */
 export const IPAM_PAGES = Object.freeze([
   // v3.4.0(재설계 묶음 가 · 설계 docs/design/ipam-redesign): 맨 앞 '현황' — 탭 5개(IPAM_TABS)의 첫 화면. tab = 그 페이지가 속한 위 탭.
-  { k: 'home', label: '현황', icon: '', group: 'ledger', tab: 'home', title: '사용률 · 지금 확인할 것 · 사용률 높은 대역 · IP 변화 · vCenter별' },
+  { k: 'home', label: '현황', icon: '', group: 'ledger', tab: 'home', title: '사용률 · 지금 확인할 것 · 사용률 높은 대역 · 조치 필요 · IP 변화 · 법인별' },
   { k: 'list', label: '대장 목록', icon: '📋', group: 'ledger', needsLedger: true, title: 'vCenter·스캔·수동 등록 IP 전체 목록' , tab: 'addr' },
   // v3.6.0(재설계 묶음 다 — 시안 ⑮): 장비마다 iDRAC · vCenter · OS · DNS 이름 대조. 대장 데이터 없이 그린다(서버 GET /tools/ipam/hostnames).
   { k: 'names', label: '호스트명 대조', icon: '', group: 'ledger', title: 'iDRAC · vCenter · OS · DNS 에 설정된 호스트명이 같은지 장비별로', tab: 'addr' },

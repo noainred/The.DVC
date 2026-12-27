@@ -193,11 +193,57 @@ export function unreadSumText(cards, corp = '') {
  * 법인 카드 아래 줄 — 못 읽은 법인을 ‘스냅샷 없음’ 으로 적지 않는다(138회차).
  * 143회차(Chromium 1440 · 400): 이 줄은 한 줄 말줄임이라 뒤에 붙인 ‘지금 값을 못 읽은 vCenter N곳’ 이 잘려 보이지 않았다 — 앞에 둔다(카드 title 에도 싣는다).
  */
-export function corpFootText(c) {
+export function corpFootText(c, cleared = null) {
   const parts = [c.unread ? `지금 값을 못 읽은 vCenter ${c.unread}곳` : null,
     c.oldest != null ? `가장 오래된 것 ${daysText(c.oldest)}` : c.n ? '판정한 스냅샷 없음' : c.blind ? null : '스냅샷 없음'];
+  // v3.133.0(시안 ⑪ §4 — ‘법인 카드에도 30일 정리 n건’): cleared = clearedByCorp 의 그 법인 값. 이력을 못 쓰면(null) 말하지 않는다(0 건으로 적지 않는다)
+  if (cleared) parts.push(`${GONE_FIXED_DAYS}일 정리 ${cleared.n.toLocaleString('en-US')}건${cleared.more ? ' 이상' : ''}`);
   if (c.stale) parts.push('값이 낡음');
   return parts.filter(Boolean).join(' · ');
+}
+
+/*
+ * v3.133.0 시안 ⑪ 대조(사용자 ‘A의 주요 차이(1~6번)를 시안대로 고쳐’):
+ *   ① 추이 기간은 7일 · 30일 · 기록 시작부터(시안) — 90일 고정 선택지를 걷었다.
+ *   ② 추이 기간은 추이에만 — 법인 카드 그림 · ‘정리된 것’ 탭 · 카드의 ‘30일 정리 n건’ 은 30일 고정(시안). 전에는 한 값(tp)이 셋을 함께 바꿨다.
+ */
+export const GONE_FIXED_DAYS = 30;
+export const TREND_PERIODS = Object.freeze([[7, '7일'], [30, '30일'], ['all', '기록 시작부터']]);
+const HIST_DAYS_MAX = 400;   // 서버 snaphist/history.js DAYS_MAX 와 같은 값(넘기면 서버가 잘라 낸다)
+
+/**
+ * 추이 기간(일). ‘기록 시작부터’ 는 기록 시작일(status.started — 서버 날 열쇠 YYYY-MM-DD)부터 오늘까지(오늘 포함) · 보관 기간 · 400일을 넘지 않는다.
+ * 기록 시작일을 모르면 null(받지 않는다 — 지어낸 기간으로 그리지 않는다).
+ */
+export function trendDays(tp, status, now = Date.now()) {
+  if (typeof tp === 'number') return tp;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(status?.started || ''));
+  if (!m) return null;
+  const d = new Date(now);
+  const today = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!Number.isFinite(start) || start > today) return 1;
+  const keep = numOrNull(status?.retentionDays);
+  const cap = Math.min(HIST_DAYS_MAX, keep != null && keep >= 1 ? Math.floor(keep) : HIST_DAYS_MAX);
+  return Math.max(1, Math.min(cap, Math.round((today - start) / 86_400_000) + 1));
+}
+
+/** 법인별 30일 정리 건수 — 사유 'vm'(VM 이 없어짐)은 정리 실적이 아니다(goneSummary 와 같은 규칙). more = 목록이 상한에서 잘렸다(그때는 ‘n건 이상’). */
+export function clearedByCorp(rows, corpIdOfVc, more = false) {
+  const out = new Map();
+  for (const r of rows || []) {
+    if (!r || r.reason === 'vm') continue;
+    const c = corpIdOfVc(String(r.vcenterId));
+    if (c == null) continue;
+    out.set(c, (out.get(c) || 0) + 1);
+  }
+  return new Map([...out].map(([k, n]) => [k, { n, more: !!more }]));
+}
+
+/** VMware 권고 시간이 사내 기준(일)보다 짧은가 — 기준을 못 읽었으면 null(말하지 않는다). */
+export function adviseShorter(th) {
+  const a = numOrNull(th?.snapAgeDays); const h = numOrNull(th?.adviseHours ?? 72);
+  return a == null || h == null ? null : h < a * 24;
 }
 
 /** 로그 눈금 위치(%) — 1 ~ max. */

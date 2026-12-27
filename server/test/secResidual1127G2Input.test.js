@@ -215,6 +215,7 @@ const BODY_SECRET_NAMES_REVIEWED = Object.freeze({
   accountPassword: '원격 Director 의 콘솔 설정 파일로만 간다(bareos/manage/apply.js — 포탈에 저장하지 않음)',
   oncePassword: '이번 한 번 접속에만 쓴다(sshaccess/service.js readInstalledKeys — 저장하지 않음)',
   clearPassword: '불리언 표지(저장된 비밀번호 지우기)',
+  ackPassword: '불리언 표지(앞뒤 공백 · 제조사 기본값 조합을 보고도 그대로 저장하겠다고 확인함 — keyvault/ops.js passwordInput)',
   registerPassword: '불리언 표지(RMA 배포 — 비밀번호 등록 여부)',
   hasPassword: '불리언 표지(비밀 유무)',
   nopasswd: '불리언 표지(sudo NOPASSWD)',

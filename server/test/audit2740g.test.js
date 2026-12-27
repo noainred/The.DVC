@@ -202,8 +202,10 @@ function calibrateBigN(base = 30_000) {
   let best = Infinity;
   for (let i = 0; i < 3; i++) { const ts = performance.now(); led.buildIpamRows(bigSnap(base), '', null); best = Math.min(best, performance.now() - ts); }
   if (!(best > 0) || best >= REF_TARGET_MS) return base;
-  return Math.min(BIG_N_MAX, Math.ceil((base * REF_TARGET_MS * 1.25) / best / 1000) * 1000);
+  return grownBigN(base, best);
 }
+/** n 대에 ms 걸린 기준이 목표의 1.25배가 되는 크기(비례 · 적어도 1천 대는 키운다 · 상한). */
+function grownBigN(n, ms) { return Math.min(BIG_N_MAX, Math.max(n + 1000, Math.ceil((n * REF_TARGET_MS * 1.25) / ms / 1000) * 1000)); }
 /** 요청 하나 동안의 이벤트 루프 최장 정지(2ms 간격 타이머의 최대 지연). */
 async function getWithLag(p) {
   let maxLag = 0; let last = performance.now();
@@ -221,9 +223,9 @@ test('F-06 ④ live 재현 — store 가 원장을 건너뛴 새 세대에서 �
   // 2026-12-21(CI 흔들림): 원장 크기를 이 기계의 속도에 맞춘다 — 양보판의 정지는 기계와 크기에 관계없이 양보 조각(15ms)+α 로 거의 일정한데(실측 21.7~26.8ms ·
   //   VM 1.5만 · 3만 · 6만 같음), 비교 기준(동기 재구성)은 CPU 가 빠를수록 줄어 빠른 CI 러너에서 3만 대 기준이 45.6ms 까지 내려가 0.51 로 실패했다(PR #1275).
   //   그래서 기준이 정지 바닥의 몇 배가 되도록 VM 수를 키운다 — 동기로 되돌아가면 정지가 기준만큼 커지므로 판정의 뜻은 그대로다.
-  const n = calibrateBigN();
-  t.diagnostic(`원장 VM ${n}대(기준 재구성 목표 ${REF_TARGET_MS}ms 이상)`);
-  try {
+  // 2026-12-24(CI 흔들림): 처음 재는 것만으로는 모자란다 — 준비가 덜 된 엔진에서 느리게(120ms 이상) 재져 3만 대로 두었는데, 뒤의 실제 재구성은 58~59ms 였다(기준 60ms 에 0.6ms 모자라 실패).
+  //   실제로 잰 기준이 모자라면 크기를 키워 처음부터 다시 잰다(정지 판정은 느슨하게 하지 않는다).
+  const measure = async (n) => {
     S.snapshot = bigSnap(n);
     const t0 = Date.now();
     S._ledgerFullAt = 0;
@@ -257,9 +259,15 @@ test('F-06 ④ live 재현 — store 가 원장을 건너뛴 새 세대에서 �
         assert.equal(r.body.matched, want, '검색 결과 개수가 동기 원장과 다르다');
       }
     }
+    return { lags, ref };
+  };
+  const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  try {
+    let n = calibrateBigN(); let m = await measure(n);
+    while (med(m.ref) < 3 * STALL_FLOOR_MS && n < BIG_N_MAX) { t.diagnostic(`원장 VM ${n}대 — 기준 ${med(m.ref).toFixed(1)}ms 로 작다 · 키워서 다시 잰다`); n = grownBigN(n, med(m.ref)); m = await measure(n); }
+    const { lags, ref } = m; t.diagnostic(`원장 VM ${n}대(기준 재구성 목표 ${REF_TARGET_MS}ms 이상)`);
     // 판정의 주축은 위의 syncBuilds 계수(결정적)다. 정지 시간은 보조 — GC·다른 프로세스 부하로 한 번 튈 수 있어 중앙값으로 본다
     //   (동기로 되돌아가면 세 요청 모두 재구성 시간만큼 멈춰 중앙값이 그 이상이 된다).
-    const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
     const lagMed = med(lags); const refMed = med(ref);
     t.diagnostic(`요청 중 최장 정지 ${lags.map((x) => x.toFixed(1)).join('·')}ms · 동기 재구성 ${ref.map((x) => x.toFixed(1)).join('·')}ms`);
     assert.ok(refMed > 2 * STALL_FLOOR_MS, `비교 기준이 너무 작다(${refMed.toFixed(1)}ms) — 정지 바닥 ${STALL_FLOOR_MS}ms 의 두 배를 넘어야 비율이 뜻을 가진다(calibrateBigN 확인)`);

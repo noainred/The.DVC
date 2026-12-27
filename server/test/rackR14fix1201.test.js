@@ -327,6 +327,7 @@ test('P14-1 · T15-1 · T16-1: 지속 503(못 읽음)은 판정 규칙이 알아
     ['routes/api/hardwareGpu.js', "json { ok: false, error: 'unavailable', code: 'metrics-db-unavailable'", '이력 DB 열기 실패(잠시 뒤 다시 — 일시)'],
     ['routes/api/xferSpeed.js', 'json { ok: false, reason: `Ping 기록을 읽지 못했습니다', 'Ping 기록 DB 읽기 예외(잠금 · 바쁨일 수 있다 — 일시)'],
     ['routes/api/xferSpeed.js', 'json { ok: false, reason: `측정 기록을 읽지 못했습니다', '측정 기록 DB 읽기 예외(위와 같다)'],
+    ['routes/publicApiActions.js', "json { ok: false, error: 'unavailable', code: 'unavailable', reason: '쓰기 요청 저장소를 읽을 수 없습니다", '연동 키(외부 프로그램)의 요청 상태 조회 — 공개 계약(docs/API-PUBLIC.md 503 unavailable = 잠시 뒤 재시도) · DB 잠금일 수 있다(일시) · 포탈 화면이 읽지 않는다'],
     ['agent/linkCheckWorker.js', 'obj (`중앙이 통신 점검 설정 파일을 읽지 못했습니다', '엣지 워커 안의 오류 객체 — HTTP 응답이 아니다(중앙의 503 사유를 기록에 옮긴다)'],
     ['agent/svcStatusWorker.js', 'obj (`중앙이 ${b.reason', '위와 같다(서비스 상태 워커)'],
     ['security/credentialStore.js', 'obj (`통합 계정 파일(credentials.json)을 읽지 못하는 상태', '소비처(routes/api/credentials.js)가 400 으로 보낸다 — 다시 시도 없음 · 사유는 화면까지'],

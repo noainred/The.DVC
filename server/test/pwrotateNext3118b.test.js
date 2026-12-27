@@ -47,7 +47,7 @@ function osDeps(serverIds, { saved = [], vms = [], guest = { vcenters: {} }, gue
   return {
     bmstor: { registryLoadError: () => null, listBmServersRaw: () => serverIds.map((id) => ({ id, os: 'linux', agent: '' })) },
     keyStore: { keyStoreLoadError: () => null, accountById: (id) => (id === acc.id ? { ...acc } : null), accountFamily: () => 'linux' },
-    refs: { effectiveAccountOf: () => ({ accountId: acc.id, source: 'corp' }) },
+    refs: { accountSides: () => [{ shared: false, unread: false, ef: { accountId: acc.id, source: 'corp' } }] },
     saveAccountChecked: async (p) => { saved.push(p); return { ok: true }; },
     guestScans: { guestScansReadError: () => null, guestScansUndecryptable: () => 0, guestScanCredJobs: () => [], setGuestScanPassword: () => ({ ok: true }) },
     store: { get: () => ({ vms: structuredClone(vms) }) },

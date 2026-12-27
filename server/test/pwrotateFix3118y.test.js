@@ -235,7 +235,7 @@ test('Y10 형식 검사는 ops.js 한 벌 — 라우트는 그것을 부르기�
   assert.throws(() => O.createOpFormat({ ...OP_BODY, campaign: '' }), (e) => e.status === 400);
   assert.throws(() => O.createOpFormat({ ...OP_BODY, kind: 'nope' }), (e) => e.status === 400);
   const ok = O.createOpFormat({ ...OP_BODY });
-  assert.deepEqual(Object.keys(ok).sort(), ['accounts', 'campaign', 'candidates', 'kind', 'method', 'rule']);
+  assert.deepEqual(Object.keys(ok).sort(), ['accounts', 'campaign', 'candidates', 'kind', 'method', 'rule', 'splitShared']);
   const r = routeSrc();
   const wrap = r.slice(r.indexOf('async function createOpFormat('), r.indexOf('async function createOpFormat(') + 400);
   assert.match(wrap, /O\.createOpFormat\(b\)/);

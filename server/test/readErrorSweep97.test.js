@@ -452,6 +452,7 @@ const ALLOW = {
   'bmfolders/edgeCopy.js': ['cache', '중앙 사본(다음 배포가 다시 씀)'],
   'bmusage/perfAlerts.js': ['cache', '알림 상태(다음 주기부터 다시 셈)'],
   'central/pduEdge.js': ['cache', '엣지 스냅샷(다음 push)'],
+  'central/hypervEdge.js': ['cache', 'v3.133 Hyper-V 엣지 스냅샷(다음 push)'],
   'central/tokenApplyJob.js': ['cache', '작업 기록'],
   'central/unsupportedServers.js': ['cache', '미지원 서버 표본(다음 push)'],
   'diskbad/cursors.js': ['cache', '읽은 위치(다시 읽음)'],

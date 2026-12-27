@@ -131,7 +131,7 @@ export function registerVeeamEm(adminRouter) {
     if (!d.password) return res.json({ ok: false, kind: 'no-password', reason: '저장된 비밀번호가 없어 시험하지 않았습니다 — 수정에서 비밀번호를 입력하세요.' });
     try {
       const r = await withDeadline(90_000, (signal) => testEm(d, { signal }), 'Veeam EM 연결 시험 시한 초과');
-      const authStopCleared = r?.ok !== false && emAuthGuard.clearAuthStop(d.id);
+      const authStopCleared = r?.ok !== false && emAuthGuard.clearAuthStop(d.id, { dev: d });
       logAudit({ user: req.user?.username, action: 'Veeam EM 연결 시험', target: d.name, detail: `성공 · 백업 서버 ${r.backupServers != null ? `${r.backupServers}대` : '수 모름'}${authStopCleared ? ' · 인증 실패 정지 해제' : ''}` });
       res.json({ ...r, ...(authStopCleared ? { authStopCleared: true } : {}) });
     } catch (e) {

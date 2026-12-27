@@ -115,6 +115,7 @@ function cleanHist(h) {
   const phases = Array.isArray(h.phases) ? h.phases.slice(0, 12).map((p) => ({ n: t(p?.n, 60), ms: Math.max(0, numOr(p?.ms) || 0), ...(p?.ok === false ? { ok: false } : {}) })).filter((p) => p.n) : [];
   return { at, kind, ok: bool(h.ok), detail: t(h.detail, 300), ms: Math.max(0, numOr(h.ms) || 0),
     ...(t(h.trigger, 20) ? { trigger: t(h.trigger, 20) } : {}), ...(t(h.skipped, 40) ? { skipped: t(h.skipped, 40) } : {}), ...(phases.length ? { phases } : {}),
+    ...(t(h.runId, 60) ? { runId: t(h.runId, 60) } : {}),   // 실행 번호 — '지금 실행' 작업 id(연동 키 승인이 그 실행의 결과만 찾는다). 이전 버전 엣지는 싣지 않는다
     ...(h.demo === true ? { demo: true } : {}) };   // 모의 실행 표지(반증 6회차 R6-1 — 엣지가 데모 모드면 그 실행은 데모 출처)
 }
 function cleanClone(c) {
@@ -236,6 +237,13 @@ const _finishHooks = new Map();
 export function onOpFinish(kind, fn) { _finishHooks.set(String(kind), fn); }
 /** 이 프로세스가 아는 작업의 상태('pending'|'running'|'done') — 모르면 null(재시작으로 잃었거나 정리됨). */
 export function opStateOf(id) { return _ops.get(String(id))?.state || null; }
+
+/** 작업이 어떻게 됐나(모르면 null) — taken: 엣지가 가져갔는가 · expired: 회신 없이 시한으로 닫혔는가(taken 이면 '실패' 가 아니라 '모름'). */
+export function opOutcomeOf(id, now = Date.now()) {
+  reapOps(now);
+  const op = _ops.get(String(id));
+  return op ? { state: op.state, taken: op.claimedAt > 0, ok: op.result?.ok === true, expired: op.result?.expired === true, detail: op.result?.detail || '' } : null;
+}
 
 /** 작업 마무리 — 결과 기록(영속) + NFS 연결 결과 반영. 이미 끝났으면 늦은 결과로 결과만 바꾼다. */
 export function finishOp(op, result, now = Date.now(), { late = false } = {}) {

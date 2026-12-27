@@ -135,8 +135,8 @@ test('④ 상태 화면 — 설정 소유자 등급만 · 캐시 금지 · 값 �
   const r = await call('own', 'GET', '/settings/key-vault');
   assert.equal(r.s, 200); assert.equal(r.h.get('cache-control'), 'no-store');
   for (const v of ['Gate#2', 'Csv#B1', 'kv1$']) assert.equal(r.txt.includes(v), false, v);
-  assert.equal(r.j.policy, 'encrypted'); assert.equal(r.j.bm.mode, 'on'); assert.equal(r.j.bm.held, 2);
-  const k = Object.fromEntries(r.j.kinds.map((x) => [x.key, x])); assert.equal(r.j.kinds.length, 6);
+  const st = r.j.status; assert.equal(st.policy, 'encrypted'); assert.equal(st.bm.mode, 'on'); assert.equal(st.bm.held, 2);
+  const k = Object.fromEntries(st.kinds.map((x) => [x.key, x])); assert.equal(st.kinds.length, 6);
   assert.deepEqual([k['bm-linux'].counts.targets, k['bm-linux'].counts.own, k['bm-linux'].counts.none], [3, 2, 1]);
   assert.equal(k['vm-linux'].counts, null, '아직 옮기지 않은 구분은 세지 않는다(0 이 아니다)'); assert.equal(k['vm-linux'].store, 'legacy');
   assert.match(fs.readFileSync(new URL('../src/auth/demoGuest.js', import.meta.url), 'utf8'), /'\/api\/settings\/key-vault'/, '데모 계정은 읽지 못한다');
@@ -158,8 +158,8 @@ test('⑥ 저장소를 읽지 못하면 — 비밀번호 저장 503 · 비밀이
   const restore = breakVault();
   const raw = BM.listBmServersRaw().find((s) => s.id === ID);
   assert.equal(raw.password, '', '옛 칸으로 넘어가지 않는다'); assert.equal(raw.vaultIssue, 'vault-unreadable');
-  const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.bm.mode, 'unreadable'); assert.match(st.j.rebuildGuide, /keyvault\.db/); assert.equal(st.txt.includes('Rot#1'), false);
-  const lin = st.j.kinds.find((x) => x.key === 'bm-linux').counts; const { targets, osUnknown: _os, ...parts } = lin; assert.equal(Object.values(parts).reduce((x, y) => x + y, 0), targets, `칸은 겹치지 않는다(합 = 대상): ${JSON.stringify(lin)}`); assert.equal(lin.own, 0); assert.equal(lin.unread, 2);
+  const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.status.bm.mode, 'unreadable'); assert.match(st.j.status.rebuildGuide, /keyvault\.db/); assert.equal(st.txt.includes('Rot#1'), false);
+  const lin = st.j.status.kinds.find((x) => x.key === 'bm-linux').counts; const { targets, osUnknown: _os, ...parts } = lin; assert.equal(Object.values(parts).reduce((x, y) => x + y, 0), targets, `칸은 겹치지 않는다(합 = 대상): ${JSON.stringify(lin)}`); assert.equal(lin.own, 0); assert.equal(lin.unread, 2);
   const code = await otp('own2');
   const save = await call('own2', 'POST', '/tools/bm-storage/servers', { ...base, id: ID, password: 'Gate#3', otp: code });
   assert.equal(save.s, 503, save.txt.slice(0, 200)); assert.equal(save.j.code, 'keyvault-unreadable'); assert.equal(save.txt.includes('Gate#3'), false);
@@ -189,7 +189,7 @@ test('⑦ 평문 저장 방식 포탈 — 예전 그대로(D10): 관리자가 �
     assert.equal((await call('adm', 'GET', '/tools/bm-storage')).j.keyvault, false);
     const ex = await call('own', 'GET', '/tools/bm-storage/export.csv?secrets=1'); assert.equal(ex.s, 200); assert.equal(ex.txt.includes('Plain#9'), true);
     const dry = await call('adm', 'POST', '/tools/bm-storage/import', { csv: 'name,host,port,username,password,mounts\nz,10.77.0.9,22,root,Z#1,/\n', dryRun: true }); assert.equal(dry.j.ownerOtpRows, undefined);
-    const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.policy, 'plain'); assert.equal(st.j.bm.mode, 'off'); assert.equal(st.txt.includes('Plain#9'), false);
+    const st = await call('own', 'GET', '/settings/key-vault'); assert.equal(st.j.status.policy, 'plain'); assert.equal(st.j.status.bm.mode, 'off'); assert.equal(st.txt.includes('Plain#9'), false);
   } finally { VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); }
   assert.equal(pw(ID), 'Plain#9', '암호화로 바꾸면 등록부 값을 다시 받는다');
 });

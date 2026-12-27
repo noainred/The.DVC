@@ -81,7 +81,7 @@ function SumExtra({ d, r, busy, why }) {
 export function SubTable({ t, view, off, extras, narrow, tight, busy, data, tree, counts, countsWhy, faultWhy, onGo }) {
   const cols = useMemo(() => subColumns(t, { view, extras, narrow }), [t, view, extras, narrow]); const rows = useMemo(() => subRows(t, { view, off, counts }).map((r) => (r.k.at ? { ...r, at: placeOf(r.k.at, data, tree), place: placeOf(r.k.at, data, tree).text } : r)), [t, view, off, counts, data, tree]);
   const [list, sort, onSort] = useSorted(rows, subSort, cols.map((c) => c[0])); const mw = subMinWidth(t, { extras, narrow }); const [over, body] = useSnug(!tight && !mw, list, cols); const fit = (tight || over) && !mw;
-  if (!rows.length) return <div className="svp-em">{t.kind === 'svcAll' ? '이름이 같은 폴더를 모을 서비스가 없습니다' : `${t.word}${t.word === 'vCenter' ? ' 가' : '이'} 없습니다`}</div>;
+  if (!rows.length) return <div className="svp-em">{t.empty || `${t.word}${t.word === 'vCenter' ? ' 가' : '이'} 없습니다`}</div>;
   const gear = (r, g) => {
     const v = r[g]; const u = r[`${g}U`] || 0; const who = u > 0 ? `어느 ${g === 'st' ? '스토리지' : '네트워크 장비'}에 이어졌는지 알 수 없는 장비 ${int(u)}대` : '';
     if (v == null) return <No key={g} n title={r.k.off ? '읽지 못한 곳입니다' : issuesOf({ issue: counts?.[`${g}Issue`] }).join(' · ') || countsWhy || (counts ? who && `${who} — 이어진 것이 없다고 할 수 없습니다` : '세는 중입니다') || '알 수 없습니다'} />;
@@ -115,7 +115,7 @@ function XTd({ d, r, wait, fail, first, why }) {
   const no = (title, n) => <td className={`${n ? 'n ' : ''}dim${bl}`} title={title}>—</td>;
   if (d.k === 'backup') {
     if (r.t === 'bm') return no('백업은 VM 단위입니다'); const w = backupWhen(r.bkAt); if (w) return <td className={`${w.old ? 'y' : ''}${bl}`} title={w.title}>{w.text}</td>;
-    if (v === undefined) return no('해당 없음 — Bareos 를 쓰지 않는 법인'); return <td className={bl || undefined} title={BACKUP_MEMBER[v]?.title || BACKUP_UNKNOWN_TITLE}>{BACKUP_MEMBER[v]?.text || '모름'}</td>;
+    if (v === undefined) return no(r.hv ? '해당 없음 — Hyper-V VM 의 백업은 대조하지 않습니다' : '해당 없음 — Bareos 를 쓰지 않는 법인'); return <td className={bl || undefined} title={BACKUP_MEMBER[v]?.title || BACKUP_UNKNOWN_TITLE}>{BACKUP_MEMBER[v]?.text || '모름'}</td>;
   }
   if (d.k === 'faults') {
     const n = v == null ? null : numOrNull(typeof v === 'object' ? v.host : v); if (n == null) return no(why || (v == null ? '장애를 읽지 못했습니다' : '호스트의 장애를 읽지 못했습니다'), true);
@@ -128,7 +128,7 @@ const DeviceRow = React.memo(function DeviceRow({ r, vc, cols, extras, got, fail
   const bm = r.t === 'bm'; const s = runState(r, { faultsOn }); const parts = { mem: memParts(r.mem), disk: gbParts(r.disk) };
   const cell = ([k]) => {
     if (k === 'n') return <td key={k} className="nm" title={r.n}>{bm || !r.id ? r.n : <VmLink name={r.n} vcenterId={r.vc || vc} vmId={r.id} className="svp-a" />}</td>;
-    if (k === 't') return <td key={k}><span className="svp-kd"><Ic n={bm ? 'server2' : 'vm2'} w={1.8} />{bm ? (narrow ? '물리' : '물리 서버') : 'VM'}</span></td>;
+    if (k === 't') return <td key={k}><span className="svp-kd"><Ic n={bm ? 'server2' : 'vm2'} w={1.8} />{bm ? (narrow ? '물리' : '물리 서버') : r.hv && !narrow ? 'Hyper-V VM' : 'VM'}</span></td>;   // r.hv = Hyper-V VM(vCenter 의 VM 이 아니다 — 이름에 VM 상세 링크가 없다: r.id 가 빈 값)
     if (k === 'st') return <td key={k}><span className={`svp-dot${s.color ? '' : ' no'}`} style={s.color ? { background: s.color } : undefined} />{s.text}{s.bad ? <span className="rd"> {s.bad}</span> : null}</td>;
     if (k === 'cn') return <td key={k} className="cut" title={[r.cn, r.vn].filter(Boolean).join(' · ') || undefined}>{r.cn || r.vn || '—'}</td>;
     if (k === 'vcpu') return r.vcpu == null ? <No key={k} n /> : <td key={k} className="n" title={bm ? '물리 서버의 코어 수' : undefined}>{int(r.vcpu)}</td>;

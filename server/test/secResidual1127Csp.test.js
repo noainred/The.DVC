@@ -345,7 +345,8 @@ test('T6 [L4] 소스 스윕 — 기록(record) 인자를 주는 호출은 centra
       if (e.isDirectory()) { walk(p); continue; }
       if (!e.name.endsWith('.js')) continue;
       const t = stripComments(fs.readFileSync(p, 'utf8'));
-      for (const name of ['resolveCentralAuth', 'resolveAgentByToken']) {
+      // v3.131.1(반증 4차 H4): 인증 미들웨어는 이제 `resolveAgentToken`(이름 + 토큰 지문)을 부른다 — `resolveAgentByToken` 은 그 위의 얇은 포장이다. 셋 다 훑는다.
+      for (const name of ['resolveCentralAuth', 'resolveAgentByToken', 'resolveAgentToken']) {
         for (const c of callSites(t, name)) {
           const rel = path.relative(SRC, p).split(path.sep).join('/');
           if (rel === 'index.js') assert.equal(c.args, 'req', `index.js 의 ${name} 호출은 인자 하나여야 한다(본문 전 판정 · 오류 처리기는 기록하지 않는다): ${c.args}`);
@@ -356,11 +357,21 @@ test('T6 [L4] 소스 스윕 — 기록(record) 인자를 주는 호출은 centra
   };
   walk(SRC);
   const idx = stripComments(readSrc('index.js'));
-  assert.equal(callSites(idx, 'resolveCentralAuth').length, 2, 'index.js 의 resolveCentralAuth 호출(게이트 · 오류 처리기) 수가 바뀌었다');
+  // v3.131.1: 오류 처리기 · 게이트 거부의 **기록**은 routes/central.js `recordOutsideRouter` 한 곳으로 옮겼다(이름 · 경로 칸 규칙을 라우터 훅과 같이 쓰려고).
+  //   index.js 에 남은 호출은 큰 본문 게이트의 본문 전 판정 하나이고, 옮겨 간 호출도 **인자 하나**(사용 시각을 기록하지 않는다)여야 한다 — 뜻은 그대로다.
+  assert.equal(callSites(idx, 'resolveCentralAuth').length, 1, 'index.js 의 resolveCentralAuth 호출(게이트의 본문 전 판정) 수가 바뀌었다');
+  const cen = stripComments(readSrc('routes/central.js'));
+  const oneArg = callSites(cen, 'resolveCentralAuth').filter((c) => !c.args.includes(','));
+  assert.deepEqual(oneArg.map((c) => c.args), ['req'], 'routes/central.js 의 인자 하나 호출은 라우터 밖 거부 기록(recordOutsideRouter) 하나여야 한다');
+  const outAt = cen.lastIndexOf('function recordOutsideRouter(', oneArg[0].index);
+  assert.ok(outAt >= 0 && oneArg[0].index - outAt < 600, '인자 하나 호출이 recordOutsideRouter 안에 있지 않다');
   assert.deepEqual(multi.map((m) => `${m.rel} ${m.name}(${m.args})`).sort(), [
-    'routes/central.js resolveAgentByToken(t, { record: opts?.record === true })',
+    'central/agentTokens.js resolveAgentToken(token, opts)', // 포장(`resolveAgentByToken`)이 받은 인자를 그대로 넘기는 한 줄 — 스스로 기록을 켜지 않는다
+    'routes/central.js resolveAgentToken(t, { record: opts?.record === true })',
     'routes/central.js resolveCentralAuth(req, { record: true })',
   ]);
+  // 포장은 정말 그대로 넘기기만 한다(기록 인자를 스스로 만들지 않는다)
+  assert.match(stripComments(readSrc('central/agentTokens.js')), /export function resolveAgentByToken\(token, opts\) \{\s*const hit = resolveAgentToken\(token, opts\);\s*return hit \? hit\.agent : null;\s*\}/);
   const rec = multi.find((m) => m.name === 'resolveCentralAuth');
   const useAt = rec.t.lastIndexOf('centralRouter.use(', rec.index);
   assert.ok(useAt >= 0 && rec.index - useAt < 400, 'record:true 호출이 centralRouter.use 인증 미들웨어 첫머리에 있지 않다');

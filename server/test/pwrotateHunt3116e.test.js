@@ -155,6 +155,6 @@ test('이음매 — 러너의 저장 계정 갱신 호출은 전부 회차 id �
   const calls = src.match(/await syncStored\([^;]*?\);/g) || [];   // 부르는 자리는 commitAndStore 하나(변경 · 뒤늦은 검증) — 재검증은 로그인이 통한 것만 다시 저장한다(unsaved.js saveAgain)
   assert.equal(calls.length, 1); assert.equal((src.match(/await commitAndStore\(op, /g) || []).length, 2);
   assert.match(stripComments(fs.readFileSync(new URL('../src/pwrotate/unsaved.js', import.meta.url), 'utf8')), /await syncStored\([^;]*opId: op\.id[^;]*\);/); assert.match(src, /U\.saveAgain\(op, t, ok, run\?\.view\(\)\)/);
-  for (const c of calls) assert.match(c, /\{ opId: op\.id \}/, c);
+  for (const c of calls) assert.match(c, /\{ opId: op\.id, split: splitOn\(op\), was \}/, c);
   assert.match(src, /_runs\.has\(o\.id\) \|\| _claims\.has\(o\.id\)/);
 });

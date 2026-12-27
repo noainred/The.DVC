@@ -110,6 +110,9 @@ export function planFailView(r, sameText) {
   return { ...r, sameValue: { values, servers, noCurrentServers: int(r.noCurrentServers) }, reason: PLAN_SAME_REASON };
 }
 
+/** 감사 문구 — 이번 시작 · 승인 요청이 공통 계정 서버 몇 대를 나누는가(러너가 돌려준 수 — 나누지 않는 회차는 0). */
+const splitAudit = (r) => (r.split ? ` · 공통 계정 서버 ${r.split}대는 바꾸기 직전에 자기 비밀번호로 나눔` : '');
+
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
 export const DB_503 = 'pwrotate-db-unreadable';
 export const VAULT_503 = 'vault-unreadable';
@@ -237,7 +240,7 @@ export const PRE_OTP = Object.freeze({
     if (values != null && (typeof values !== 'object' || Array.isArray(values) || Object.values(values).some((v) => v != null && typeof v !== 'string'))) throw bad('단일 비밀번호 값(single.values)의 형식이 올바르지 않습니다 — 기록하지 않았습니다');
     return { secret: optText(b.secret, '회차 비밀 문구(secret)'), seed: optText(b.seed, '비밀 씨앗(seed)'), single };
   },
-  'post /pwrotate/ops/:id/wave': (req) => ({ corps: strs(body(req).corps, 200, CORPS), keys: strs(body(req).keys), ackAttention: flag(body(req).ackAttention, '확인(ackAttention)') }),
+  'post /pwrotate/ops/:id/wave': (req) => ({ corps: strs(body(req).corps, 200, CORPS), keys: strs(body(req).keys), ackAttention: flag(body(req).ackAttention, '확인(ackAttention)'), splitShared: flag(body(req).splitShared, '공통 계정 나누기(splitShared)') }),
   'post /pwrotate/ops/:id/approve': noFormat,
   'post /pwrotate/ops/:id/verify': (req) => ({ re: flag(body(req).re, '재검증(re)'), keys: strs(body(req).keys) }),
   'post /pwrotate/ops/:id/retry': (req) => ({ keys: strs(body(req).keys) || [] }),
@@ -362,6 +365,21 @@ export function registerPwRotate(adminRouter) {
     const { targetsWithStatus } = await import('../../pwrotate/views.js');
     res.json({ ok: true, kind, ...(await targetsWithStatus(kind)) });
   }));
+  /* 정책 준수 현황 — 서버마다 이 포탈이 난수 비밀번호로 바꾼 기록(읽기 전용 · 값 없음) */
+  adminRouter.get('/pwrotate/policy', ...gate, pwSafe(async (req, res) => {
+    const kind = ['os', 'esxi', 'idrac'].includes(req.query.kind) ? req.query.kind : 'os';
+    const V = await import('../../pwrotate/policyView.js');
+    res.json({ ok: true, kind, ...(await V.policyRows(kind)) });
+  }));
+  adminRouter.get('/pwrotate/policy/export', ...gate, csvPerm, pwSafe(async (req, res) => {
+    const kind = ['os', 'esxi', 'idrac'].includes(req.query.kind) ? req.query.kind : 'os';
+    const V = await import('../../pwrotate/policyView.js'); const v = await V.policyRows(kind); const csv = await V.policyCsv(v);
+    audit(req, '비밀번호 정책 준수 현황 내보내기(CSV · 비밀 없음)', 'pwrotate', `${kind} ${v.rows.length}대`);
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="password-policy-${kind}-${todayStamp()}.csv"`);
+    res.set('Cache-Control', 'no-store');
+    res.send(csv);
+  }));
   adminRouter.get('/pwrotate/extra-targets', ...gate, pwSafe(async (req, res) => { const V = await import('../../pwrotate/views.js'); res.json({ ok: true, rows: await V.listExtra() }); }));
   adminRouter.post('/pwrotate/extra-targets', ...gateOtp, pwSafe(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
@@ -393,8 +411,8 @@ export function registerPwRotate(adminRouter) {
     const k = await vaultState(true);
     if (!k.ok) return res.status(k.code === 'passwords-need-encryption' ? 409 : 503).json({ ok: false, reason: k.reason || '암호화 키가 준비되지 않아 회차를 만들 수 없습니다(새 값을 안전하게 기록할 수 없습니다).', code: k.code === 'passwords-need-encryption' ? k.code : VAULT_503 });
     const b = req.body || {};
-    const r = await O.createOp({ campaign: b.campaign, kind: b.kind, title: b.title, scope: b.scope, method: b.method, rule: b.rule, singleScope: b.singleScope, accounts: b.accounts, candidates: b.candidates, pilotCount: b.pilotCount }, { by: who(req) });
-    audit(req, '비밀번호 일괄 변경 회차 만들기', r.id, `대상 ${r.targets}대 · 후보 ${r.candidates}개 · 방식 ${String(b.method).slice(0, 10)} · 작전 ${String(b.campaign || '').slice(0, 60)}`);
+    const r = await O.createOp({ campaign: b.campaign, kind: b.kind, title: b.title, scope: b.scope, method: b.method, rule: b.rule, singleScope: b.singleScope, accounts: b.accounts, candidates: b.candidates, pilotCount: b.pilotCount, splitShared: b.splitShared }, { by: who(req) });
+    audit(req, '비밀번호 일괄 변경 회차 만들기', r.id, `대상 ${r.targets}대 · 후보 ${r.candidates}개 · 방식 ${String(b.method).slice(0, 10)} · 작전 ${String(b.campaign || '').slice(0, 60)}${r.splits ? ' · 공통 계정 서버는 바꾸기 직전에 자기 비밀번호로 나눔' : ''}`);
     res.json({ ok: true, ...r });
   }));
   adminRouter.get('/pwrotate/ops/:id', ...gate, pwSafe(async (req, res) => {
@@ -433,21 +451,23 @@ export function registerPwRotate(adminRouter) {
   adminRouter.get('/pwrotate/ops/:id/wave-preview', ...gate, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const pv = await R.previewWave(idOf(req), { corps: strs(req.query.corps ? String(req.query.corps).split(',').filter(Boolean) : null, 200, CORPS) });
+    const shared = pv.rows.length ? await R.waveShared(pv.op, pv.rows) : null;   // 공통 계정으로 붙는 서버 수(값 없음) — 내부 칸 held 만 빼고 그대로 싣는다(이름을 옮겨 적다 화면과 어긋났다)
+    if (shared) delete shared.held;
     const byCorp = {};
     for (const t of pv.rows) byCorp[t.corp] = (byCorp[t.corp] || 0) + 1;
-    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, behind: pv.behind || 0, byCorp, keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: pv.isLast && !pv.resume && pv.op.cfg.settings.twoPerson !== false });
+    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, behind: pv.behind || 0, byCorp, keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: pv.isLast && !pv.resume && pv.op.cfg.settings.twoPerson !== false, shared });
   }));
   adminRouter.post('/pwrotate/ops/:id/wave', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const f = PRE_OTP['post /pwrotate/ops/:id/wave'](req);
-    const r = await R.startWave(idOf(req), { by: who(req), corps: f.corps, keys: f.keys, ackAttention: f.ackAttention });
-    audit(req, r.needApproval ? '비밀번호 변경 전체 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? r.count : r.started}대`);
+    const r = await R.startWave(idOf(req), { by: who(req), corps: f.corps, keys: f.keys, ackAttention: f.ackAttention, splitShared: f.splitShared });
+    audit(req, r.needApproval ? '비밀번호 변경 전체 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? r.count : r.started}대${r.turnedOn ? ' · 공통 계정 나누기 켬' : ''}${splitAudit(r)}`);
     res.json({ ok: true, needApproval: !!r.needApproval, wave: r.wave, count: r.needApproval ? r.count : r.started });
   }));
   adminRouter.post('/pwrotate/ops/:id/approve', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
     const r = await R.approveWave(idOf(req), { by: who(req) });
-    audit(req, '비밀번호 변경 전체 단계 승인 · 시작', idOf(req), `단계 ${r.wave} · ${r.started}대`);
+    audit(req, '비밀번호 변경 전체 단계 승인 · 시작', idOf(req), `단계 ${r.wave} · ${r.started}대${splitAudit(r)}`);
     res.json({ ok: true, wave: r.wave, count: r.started });
   }));
   adminRouter.post('/pwrotate/ops/:id/approval-cancel', ...gate, pwSafe(async (req, res) => {

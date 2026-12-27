@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>연동 키 — 쓰기 동작 구획(휴대폰 폭)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+button,input{font:inherit}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px}
+.in{box-sizing:border-box;width:100%;min-height:44px;background:#0f1626;border:1px solid #33415c;border-radius:8px;color:#e6edf6;padding:8px 12px}
+.row{display:flex;align-items:flex-start;gap:10px;min-height:44px;box-sizing:border-box;padding:8px 0;cursor:pointer}
+.row input{width:18px;height:18px;margin:3px 0 0;flex:none;accent-color:#3b82f6}
+</style>
+</helmet>
+<div style="box-sizing: border-box; max-width: 1440px; margin: 0 auto; padding: 32px 24px 48px; color: #e6edf6; font-family: 'Inter','Noto Sans KR',sans-serif; font-size: 14px; line-height: 22px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="color: #8b9bb4; font-size: 13px">설정 › 보안 › 연동 키(외부 포탈 API)</div>
+<h1 style="margin: 0; font-size: 24px; line-height: 34px; font-weight: 800">새 키 발급</h1>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px"><h2 style="margin: 0; font-size: 16.5px; font-weight: 800">조회 — 지금 화면 그대로</h2><span style="color: #8b9bb4; font-size: 13px">바뀌는 것 없음</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="kname" style="color: #c3cfe2; font-size: 13px; font-weight: 700">이름 (어느 포탈이 쓰는 키인지)</label><input id="kname" class="in" value="그룹 통합 대시보드"></div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="color: #c3cfe2; font-size: 13px; font-weight: 700">허용 분류 (거부 기본값) — 8종 중 3종</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<span style="border: 1px solid #3b82f6; background: #172554; color: #dbeafe; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700">인벤토리 지표</span>
+<span style="border: 1px solid #3b82f6; background: #172554; color: #dbeafe; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700">장애 · 알람 현황</span>
+<span style="border: 1px solid #3b82f6; background: #172554; color: #dbeafe; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700">백업 현황</span>
+<span style="border: 1px solid #33415c; color: #8b9bb4; border-radius: 999px; padding: 4px 12px; font-size: 13px">그 밖 5종 꺼짐</span>
+</div></div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="color: #c3cfe2; font-size: 13px; font-weight: 700">vCenter 범위 (조회) — 3곳</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<span class="mono" style="border: 1px solid #33415c; border-radius: 6px; padding: 3px 10px; color: #c3cfe2">vcenter-ap-northeast-01</span>
+<span class="mono" style="border: 1px solid #33415c; border-radius: 6px; padding: 3px 10px; color: #c3cfe2">vcenter-eu-central-01</span>
+<span class="mono" style="border: 1px solid #33415c; border-radius: 6px; padding: 3px 10px; color: #c3cfe2">vcenter-us-east-01</span>
+</div></div>
+</div>
+
+<div style="background: #141b2d; border: 1px solid #f59e0b; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 320px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px"><h2 style="margin: 0; font-size: 16.5px; font-weight: 800">쓰기 동작</h2><span style="color: #fbbf24; font-size: 13px; font-weight: 700">새로 생기는 구획 · 기본 꺼짐</span></div>
+<div style="color: #c3cfe2; font-size: 13.5px">이 키가 <b style="color: #e6edf6">값을 바꾸는 요청</b>을 보낼 수 있게 합니다. 고른 동작만 열리고, 켜거나 늘리는 저장에는 본인 OTP 가 필요합니다.</div>
+</div>
+<button type="button" aria-pressed="{{ writeOn }}" onClick="{{ toggleWrite }}" style="min-height: 44px; min-width: 132px; border-radius: 999px; border: 1px solid {{ swBorder }}; background: {{ swBg }}; color: #ffffff; font-weight: 800; padding: 0 18px; cursor: pointer">{{ swText }}</button>
+</div>
+
+<sc-if value="{{ writeOff }}" hint-placeholder-val="{{ false }}">
+<div style="background: #0f1626; border: 1px dashed #33415c; border-radius: 10px; padding: 14px 16px; color: #c3cfe2">꺼져 있습니다 — 이 키는 조회 전용이고, 쓰기 경로(/api/v1/actions/…)는 전부 403 action-denied 입니다. 지금 발급된 키는 모두 이 상태입니다.</div>
+</sc-if>
+
+<sc-if value="{{ writeOn }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column">
+<legend style="padding: 0; color: #c3cfe2; font-size: 13px; font-weight: 700">허용 동작 (거부 기본값) — 고른 것만 열립니다</legend>
+<sc-for list="{{ actions }}" as="a" hint-placeholder-count="6">
+<label class="row" style="border-bottom: 1px solid #243049">
+<input type="checkbox" checked="{{ a.checked }}" onChange="{{ a.toggle }}">
+<span style="min-width: 0; flex: 1 1 auto"><b>{{ a.label }}</b> <span class="mono" style="color: #8b9bb4">{{ a.path }}</span><br><span style="color: #c3cfe2; font-size: 13px">{{ a.desc }}</span></span>
+<span style="flex: none; border: 1px solid {{ a.tagColor }}; color: {{ a.tagColor }}; border-radius: 999px; padding: 1px 10px; font-size: 12.5px; font-weight: 700; white-space: nowrap">{{ a.mode }}</span>
+</label>
+</sc-for>
+</fieldset>
+
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column">
+<legend style="padding: 0; color: #c3cfe2; font-size: 13px; font-weight: 700">쓰기 범위 — 조회 범위 3곳 안에서 고릅니다(고르지 않으면 쓰기 불가)</legend>
+<sc-for list="{{ vcs }}" as="v" hint-placeholder-count="3">
+<label class="row">
+<input type="checkbox" checked="{{ v.checked }}" onChange="{{ v.toggle }}">
+<span class="mono" style="color: #e6edf6">{{ v.name }}</span>
+</label>
+</sc-for>
+<div style="color: #8b9bb4; font-size: 13px">범위 밖 vCenter 의 대상은 조회는 되어도 쓰기는 403 write-scope-denied 입니다. Ping 지금 점검처럼 전 법인에 걸리는 동작은 조회 범위가 ‘전체’ 인 키에서만 고를 수 있습니다.</div>
+</fieldset>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="kexp" style="color: #c3cfe2; font-size: 13px; font-weight: 700">만료일 — 쓰기 키는 필수(최대 90일)</label><input id="kexp" class="in" type="date" value="2027-03-25"></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="krpm" style="color: #c3cfe2; font-size: 13px; font-weight: 700">쓰기 분당 상한 (기본 10 · 최대 60)</label><input id="krpm" class="in" inputmode="numeric" value="10"></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="kip" style="color: #c3cfe2; font-size: 13px; font-weight: 700">출처 IP — 쓰기 키는 필수</label><input id="kip" class="in mono" value="10.20.30.0/24"></div>
+</div>
+
+<div style="background: #0f1626; border: 1px solid #243049; border-radius: 10px; padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 220px; min-width: 0"><label for="kotp" style="color: #c3cfe2; font-size: 13px; font-weight: 700">본인 OTP 6자리 — 쓰기 동작을 켜거나 늘릴 때만 묻습니다</label><input id="kotp" class="in mono" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" style="max-width: 200px; letter-spacing: 4px"></div>
+<div style="color: #8b9bb4; font-size: 13px; flex: 1 1 260px; min-width: 0">설정 소유자 등급 계정만 저장할 수 있습니다. 동작을 줄이거나 쓰기를 끄는 저장 · 키 폐기에는 OTP 를 묻지 않습니다.</div>
+</div>
+
+</div>
+</sc-if>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<button type="button" style="min-height: 44px; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #ffffff; font-weight: 800; padding: 0 22px; cursor: pointer">발급</button>
+<button type="button" style="min-height: 44px; border-radius: 8px; border: 1px solid #33415c; background: #141b2d; color: #e6edf6; font-weight: 700; padding: 0 18px; cursor: pointer">취소</button>
+</div>
+</div>
+
+<aside style="flex: 1 1 320px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 16.5px; font-weight: 800">이 키로 할 수 있는 것</h2>
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="color: #8b9bb4; font-size: 13px; font-weight: 700">조회</div><div>분류 3종 · vCenter 3곳 · 분당 120회</div></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="color: #8b9bb4; font-size: 13px; font-weight: 700">쓰기</div><div style="font-weight: 800; color: {{ sumColor }}">{{ sumHead }}</div><div style="color: #c3cfe2; font-size: 13.5px">{{ sumLine }}</div></div>
+<sc-if value="{{ hasApproval }}" hint-placeholder-val="{{ true }}">
+<div style="border: 1px solid #f59e0b; border-radius: 10px; padding: 12px 14px; color: #fde68a; font-size: 13.5px">‘승인 뒤’ 동작은 요청이 와도 바로 돌지 않습니다. 포탈 관리자가 승인함에서 승인해야 실행되고, 24시간 안에 답이 없으면 만료됩니다.</div>
+</sc-if>
+<sc-if value="{{ noScope }}" hint-placeholder-val="{{ false }}">
+<div style="border: 1px solid #f87171; border-radius: 10px; padding: 12px 14px; color: #fecaca; font-size: 13.5px">쓰기 범위를 고르지 않았습니다 — 이대로는 동작을 골라도 쓸 수 있는 대상이 없습니다.</div>
+</sc-if>
+<div style="border-top: 1px solid #243049; padding-top: 12px; color: #8b9bb4; font-size: 13px">키 값은 발급 직후 한 번만 보입니다(지금과 같음). 쓰기 요청은 거절된 것까지 ‘쓰기 기록’ 에 남습니다.</div>
+</aside>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":2680}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { writeOn: true, picked: { 'alarm-mutes': true, 'alarm-unmute': true, 'backup-run': true }, scope: { 'vcenter-ap-northeast-01': true, 'vcenter-eu-central-01': true } };
+}
+renderVals() {
+const s = this.state;
+const defs = [
+['alarm-mutes', '알람 음소거 걸기', 'POST /actions/alarm-mutes', '쓰기 범위의 vCenter 규칙 · 기한 1~7일', '바로'],
+['alarm-unmute', '알람 음소거 풀기', 'DELETE /actions/alarm-mutes/{id}', '이 키가 건 음소거만', '바로'],
+['issues', '이슈 등록', 'POST /actions/issues', '작성자는 ‘연동 키: 이름’ 으로 표시', '바로'],
+['ping-check', 'Ping 지금 점검', 'POST /actions/ping-check', '조회 범위가 전체인 키만 · 1분에 한 번', '바로'],
+['backup-run', '백업 지금 실행', 'POST /actions/backup-jobs/{id}/run', '이미 등록된 잡만 · 법인 엣지가 로컬 Director 로', '승인 뒤'],
+['clone-run', 'VM 복제 지금 실행', 'POST /actions/vm-clone-jobs/{id}/run', '이미 등록된 잡만', '승인 뒤'],
+];
+const actions = defs.map((d) => ({ key: d[0], label: d[1], path: d[2], desc: d[3], mode: d[4], tagColor: d[4] === '바로' ? '#6ee7b7' : '#fbbf24', checked: !!s.picked[d[0]],
+toggle: () => this.setState({ picked: Object.assign({}, s.picked, { [d[0]]: !s.picked[d[0]] }) }) }));
+const vcs = ['vcenter-ap-northeast-01', 'vcenter-eu-central-01', 'vcenter-us-east-01'].map((n) => ({ name: n, checked: !!s.scope[n],
+toggle: () => this.setState({ scope: Object.assign({}, s.scope, { [n]: !s.scope[n] }) }) }));
+const on = actions.filter((a) => a.checked);
+const now = on.filter((a) => a.mode === '바로').length;
+const appr = on.length - now;
+const nScope = vcs.filter((v) => v.checked).length;
+const writeOn = s.writeOn;
+return {
+writeOn, writeOff: !writeOn, actions, vcs,
+toggleWrite: () => this.setState({ writeOn: !s.writeOn }),
+swText: writeOn ? '쓰기 켜짐' : '쓰기 꺼짐', swBg: writeOn ? '#b45309' : '#1e293b', swBorder: writeOn ? '#f59e0b' : '#475569',
+sumHead: !writeOn ? '꺼짐 — 조회 전용' : (on.length ? '동작 ' + on.length + '개' : '켜졌지만 고른 동작이 없습니다'),
+sumColor: !writeOn ? '#c3cfe2' : (on.length ? '#fbbf24' : '#fca5a5'),
+sumLine: !writeOn ? '쓰기 경로는 전부 403 입니다.' : ('바로 ' + now + ' · 승인 뒤 ' + appr + ' · 쓰기 범위 ' + nScope + '곳 · 분당 10회 · 2027-03-25 만료'),
+hasApproval: writeOn && appr > 0, noScope: writeOn && on.length > 0 && nScope === 0,
+};
+}
+}
+</script>
+</body>
+</html>

@@ -56,7 +56,7 @@ export function SnapshotResult({ snap }) {
         {/* 서버 사유는 실행 실패 · 상한일 때만(원인 · 횟수가 담긴다) — 정책 거부(사유 없음 · 경로 없음 · 권한)는 위 문장과 같은 말이라 겹쳐 쓰지 않는다(Chromium 판독). */}
         {snap?.userReason && <div className="bmo-sub" style={{ overflowWrap: 'anywhere' }}>실행 사유: {snap.userReason}</div>}
         {(snap?.reason && SNAP_REASON_CODES.includes(snap.code)) && <div className="bmo-sub" style={{ overflowWrap: 'anywhere' }}>{snap.reason}</div>}
-        {r?.error && <div className="bmo-sub" style={{ overflowWrap: 'anywhere' }}>{r.error}</div>}
+        {r?.error && !(SNAP_REASON_CODES.includes(snap?.code) && String(snap?.reason || '').startsWith(r.error)) && <div className="bmo-sub" style={{ overflowWrap: 'anywhere' }}>{r.error}</div>}
         {r?.authStoppedBefore && <div className="bmo-sub">이 서버는 인증 실패로 주기 수집이 멈춰 있던 상태였습니다(수동 실행은 막지 않습니다).</div>}
         {r?.truncated && <div className="bmo-sub">출력이 상한에서 잘려 뒤쪽 구획은 받지 못했습니다(‘받지 못함’ 으로 표시).</div>}
         {snapTrimNote(r) && <div className="bmo-sub">{snapTrimNote(r)}</div>}

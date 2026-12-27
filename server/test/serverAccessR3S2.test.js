@@ -343,11 +343,11 @@ test('⑤ 결측 사유 · 문구 · 판정 코어 하나 — 보내지 않음�
   assert.equal(AG.PROBE_MISS_MAX, CG.PROBE_MISS_MAX);
   for (const code of CG.SAME_CRED_CODES) assert.equal(AUTH_ERROR[code], CG.SAME_CRED_TEXT[code]);
   // bm-usage: 탐침의 로그인 순간을 문에 알린다(F5) · OS 소요는 접속을 시작한 때부터(F7 — 대기 제외)
-  assert.match(src('bmusage/poller.js'), /onLoggedIn: \(\) => \{ logged = true; gateHooks\?\.loggedIn\?\.\(\); \}/);
+  assert.match(src('bmusage/poller.js'), /onLoggedIn: \(\) => \{ logged = true; (?:noteLogin\(target\.osHost\); )?gateHooks\?\.loggedIn\?\.\(\); \}/);
   assert.match(src('bmusage/poller.js'), /osMs = \(r\?\.authErrorCode \|\| r\?\.notConnected \|\| osRunAt == null\) \? null : Date\.now\(\) - osRunAt;/);
   // 서버 한 대 소요(피크 창 예산 실측)는 대기를 넣는다 — 대기자도 풀 자리를 쥔다(재반증 정정 — 주기 예측 평균 × 대상 ÷ 동시성)
   assert.match(src('bmusage/poller.js'), /return \{ ok, target, built, idrac, os, ent, ms: Date\.now\(\) - t0, osMs,/);
-  assert.match(src('bmstor/poller.js'), /onLoggedIn: \(\) => \{ logged = true; gateLoggedIn\?\.\(\); \}/);
+  assert.match(src('bmstor/poller.js'), /onLoggedIn: \(\) => \{ logged = true; (?:noteLogin\(s\); )?gateLoggedIn\?\.\(\); \}/);
   // credGate.js 는 무의존 leaf(node:crypto · loginMark 만 — 폴러 · 코어가 순환 없이 함께 쓴다)
   const imports = [...src('sshaccess/credGate.js').matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ['./loginMark.js', 'node:crypto']);

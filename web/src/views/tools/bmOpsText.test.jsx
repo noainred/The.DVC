@@ -257,6 +257,9 @@ describe('4단계 반증 반영(W1~W5 · R4 · R5) — 화면', () => {
     const fail = renderToStaticMarkup(h(SnapshotResult, { snap: { ok: false, code: 'auth', userReason: '새벽 백업 창 확인', result: { error: 'All configured authentication methods failed', idrac: null } } }));
     expect(fail).not.toContain('CPU 상위'); expect(fail).not.toContain('프로세스 수명 평균');
     expect(fail).toContain('iDRAC 경로 없음'); expect(fail).toContain('실행 사유: 새벽 백업 창 확인');
+    // 같은 글을 두 번 그리지 않는다 — 응답의 사유가 보관하는 글을 이미 담고 있으면 사유만. 보관분(사유 없음)과 다른 글이면 그대로 그린다
+    const twice = (reason, error) => renderToStaticMarkup(h(SnapshotResult, { snap: { ok: false, code: 'ssh-error', reason, result: { error } } })).split('답을 받지 못했습니다').length - 1;
+    expect([twice('답을 받지 못했습니다. 30분 쉽니다.', '답을 받지 못했습니다.'), twice(undefined, '답을 받지 못했습니다.'), twice('딴 사유', '답을 받지 못했습니다.')]).toEqual([1, 1, 1]);
     const tabSrc = fs.readFileSync(path.join(import.meta.dirname, 'BmSnapshotTab.jsx'), 'utf8');
     expect(tabSrc).toMatch(/userReason: sel\.resp\.snapshot\.reason \|\| '', reason: undefined/);
   });

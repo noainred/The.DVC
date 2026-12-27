@@ -23,6 +23,16 @@ export function NameText({ text }) {
   return <>{parts.map((p, i) => <React.Fragment key={i}>{i > 0 && <wbr />}{p}</React.Fragment>)}</>;
 }
 
+/** 실제 OS 이름 + 판 — 이름(낱말)은 공백 · 구분 글자 뒤에서만 접고(NameText) 판만 BreakText 로 마디를 묶는다.
+ *  v3.136(시안 대조 B27 — 재현): 이름까지 BreakText 에 넣어 'SUSE Linux Enterprise' 가 'Enterpr' ⏎ 'ise' 로 갈렸다(BreakText 는 숫자 8자 폭마다 끊는다 — 판 전용).
+ *  칸은 WRAP_NUM(break-word — 최소 폭에 들지 않음)이라 낱말은 칸보다 길 때만 끊긴다. 이름이 없으면 null(부르는 쪽이 '—'). */
+export function OsText({ os, version }) {
+  const name = typeof os === 'string' ? os : '';
+  if (!name) return null;
+  const ver = version == null || version === '' ? '' : String(version);
+  return <><NameText text={name} />{ver ? <>{' '}<BreakText text={ver} /></> : null}</>;
+}
+
 /** 수 + 둘째 줄 설명 — 칸의 값(수)은 늘 첫 줄 · 설명은 둘째 줄부터(반증 5회차: '110 (못 읽음' ⏎ '3)' · '읽은 140대 중' ⏎ '5' 처럼 값과 설명이 아무 데서나 갈렸다).
  *  설명 줄은 보통 공백이라 좁으면 '못 읽음' ⏎ '3' 처럼 낱말 단위로 내려간다(줄바꿈 없는 공백으로 묶으면 다섯 자리 수에서 칸이 넓어져 표가 넘쳤다 — 실측).
  *  Tools 칸: 못 읽은 VM 이 있으면 둘째 줄 '못 읽음 N'. 값이 없으면(null) '—' — toolsCell 과 같은 판정. */

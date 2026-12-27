@@ -178,7 +178,8 @@ describe('D7·U2·U3·U7·I6 — 소스 계약', () => {
     const core = read('./IpamCore.jsx');
     expect(core).not.toMatch(/<VcenterChips /);
     const home = read('./IpamHome.jsx');
-    expect(home).toMatch(/filter\(\(v\) => !v\.scanned\)/);
-    expect(home).toMatch(/스캔으로만 확인된 주소/);
+    // v3.135(시안 ① 복원): 현황의 'vCenter별' 표는 시안의 '법인별' 표로 바뀌었다(법인 하나에 vCenter 여럿 — 행 수는 ipamHomeCorp.corpRows 하나가 센다)
+    expect(home).toMatch(/<CorpTable /);
+    expect(home).toMatch(/corpRows\(/);
   });
 });

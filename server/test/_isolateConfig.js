@@ -48,6 +48,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { makeOwnTmpDir } from './_tmpRoot.js';
+import './_keepAlive.js';   // 시험 서버의 유휴 연결 시한 — 긴 동기 시험 뒤의 ECONNRESET(그 파일 머리말)
 import { stripComments } from './_stripComments.js';
 
 /**

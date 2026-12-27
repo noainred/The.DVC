@@ -59,6 +59,7 @@ function fakeSsh({ stdout = SAMPLE, fail = null, gate = null } = {}) {
       seen.push({ creds });
       if (gate) await gate;
       if (fail) throw new Error(fail);
+      creds.onPasswordSent?.();   // 비밀번호 로그인을 흉내 낸다 — 실제 sshExec 는 비밀번호를 보낸 로그인에서 알린다(알리지 않은 로그인은 비밀번호 판정이 아니다 — sshaccess/loginMark.js)
       return fn({ exec: async (cmd, ms) => { seen.at(-1).cmd = cmd; seen.at(-1).ms = ms; return { stdout, stderr: '', code: 0 }; } });
     },
     withDeadline: async (ms, fn) => fn(new AbortController().signal),

@@ -80,7 +80,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   'ipam-changes.json', 'ipam-change-baseline.json', // v3.1.0 IP 변화 기록 · 대역 줄 기준선(ipam/changeLog.js · scanStore.js — registerStateFile 과 이중 안전망)
   'issue-filter-mail-state.json', // v2.883 저장 필터 주간 메일 기록(issues/notify.js — 같은 이중 안전망)
   'issue-inbox.json', // v2.908 포탈 알림함(issues/inbox.js — 같은 이중 안전망)
-  'backup.json', 'central-agent-config.json', 'central-inventory.json', 'central-fleet.json', 'central-pdu.json',
+  'backup.json', 'central-agent-config.json', 'central-inventory.json', 'central-fleet.json', 'central-pdu.json', 'central-hyperv.json',
   'central-agent-storage.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json',
   'central-agent-gpu-guest.json', 'central-unsupported-servers.json', 'agent-results.json',
   'edge-vc-registry.json', // v3.107 엣지 vCenter 등록 요약(엣지 push 마다 수신 시각이 바뀐다 — 법인 전환 1단계)

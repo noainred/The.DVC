@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { pwDb } from './db.js';
 import { sealAlways, openStrict, assertSealed, keyReady } from './vault.js';
+import { METHODS } from './policy.js';
 
 const now = () => Date.now();
 const t = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -159,22 +160,39 @@ export async function plannedAccounts(opId, key) {
   return db.all('SELECT account, phase FROM ledger WHERE key = ? AND plan_op = ? AND plan IS NOT NULL', key, opId);
 }
 
+/** 지금 값을 만든 방식의 표지(`ledger.how`) — 변경 시각과 함께 적어, 그 뒤에 이 칸을 모르는 판이 바꾼 값의 방식으로 읽지 않는다. */
+export const howMark = (at, method) => `${Number(at) || 0}|${METHODS.includes(method) ? method : ''}`;
+/** @returns {string|null} 방식('' = 찾아봤지만 모름) · null = 이 변경의 표지가 아니다(이력에서 다시 찾는다) */
+export function howOf(raw, changedAt) {
+  const m = /^(\d{1,16})\|([a-z]{0,16})$/.exec(typeof raw === 'string' ? raw : ''); if (!m || changedAt == null || Number(m[1]) !== Number(changedAt)) return null;
+  return m[2] === '' || METHODS.includes(m[2]) ? m[2] : null;
+}
+
+/** 지금 값을 넣은 곳의 표지(`ledger.addr`) — `how` 와 같은 꼴(변경 시각이 맞을 때만 믿는다). */
+export const addrMark = (at, ip) => `${Number(at) || 0}|${t(ip, 64)}`;
+/** @returns {string|null} 주소('' = 찾아봤지만 모름) · null = 이 변경의 표지가 아니다 */
+export function addrOf(raw, changedAt) {
+  const v = typeof raw === 'string' ? raw : ''; const i = v.indexOf('|'); if (i < 1 || i > 16 || changedAt == null || Number(v.slice(0, i)) !== Number(changedAt)) return null;
+  return v.slice(i + 1);
+}
+
 /**
  * 검증됨 — 예정 값을 현재 값으로 올리고 직전 현재 값을 이전 값으로 내린다.
  * @param {{oldValue?:string|null, seen?:string|null}} [o] 이번에 로그인에 쓴 이전 값(원장에 현재 값이 없던 서버의 '이전 값' 으로 남긴다). 몰랐으면 null.
+ *   method = 이 회차가 값을 만든 방식(정책 준수 현황의 재료 — 없으면 나중에 이력의 회차에서 찾는다).
  *   seen = 지금 포탈의 저장 계정에 있는 값의 지문(unsaved.js seenBefore — 저장할 것이 없으면 '' · 저장하지 않는 회차면 null). **확정과 같은 문장에서** 적는다 — 확정한 직후 꺼져도 ‘아직 적지 못함’ 이 남는다.
  */
-export async function commitVerified(opId, campaign, key, account, { oldValue = null, seen = null, at = now() } = {}) {
+export async function commitVerified(opId, campaign, key, account, { oldValue = null, seen = null, method = '', at = now() } = {}) {
   const db = await pwDb();
   const { sealed: sealedOld, issue } = await sealOldSoft(oldValue);
   const past = await nextPast(db, key, account, [oldValue], seen);
   return db.tx(() => {
-    const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+    const row = db.get('SELECT cur, plan, plan_op, ip FROM ledger WHERE key = ? AND account = ?', key, account);
     if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
     const prev = sealedOld || row.cur || null;
     if (issue) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, OLD_ISSUE_EVENT[issue], '');
-    db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ?, seen = ?, past = ? WHERE key = ? AND account = ?",
-      prev, assertSealed(row.plan), t(campaign, 80), at, now(), now(), seen == null ? null : seenMark(opId, seen), past, key, account);
+    db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ?, seen = ?, past = ?, how = ?, addr = ? WHERE key = ? AND account = ?",
+      prev, assertSealed(row.plan), t(campaign, 80), at, now(), now(), seen == null ? null : seenMark(opId, seen), past, method ? howMark(at, method) : null, row.ip ? addrMark(at, row.ip) : null, key, account);
     db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'verified', row.plan, '');
     db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);   // 새 값이 검증됐다 — 예전 값의 '재검증 거부' 표지는 끝났다
     db.run('DELETE FROM reverify_sent WHERE key = ? AND account = ?', key, account);

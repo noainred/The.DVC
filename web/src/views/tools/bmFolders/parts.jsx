@@ -71,7 +71,10 @@ export function StackBar({ parts = [], w, h = 8, label }) {
  * v2.994(값 없음 사유 — 설계 §12): '—' 아래 짧은 사유 + 색 점(글자 병기 — 색만으로 가르지 않는다). 실제 버튼 — 누르면(또는 Enter) 자세한 사유가 열리고 Esc · 바깥 누름으로 닫힌다.
  * 문구는 서버가 정한 사유 코드의 글자(whyText.js) — 화면이 원인을 추측하지 않는다.
  */
-export function WhyTip({ why, what }) {
+/**
+ * @param chip  드로어 타일용(시안 ⑨) — 앞의 ‘—’ 를 그리지 않고(타일이 값 칸에 따로 그린다) 단추를 테두리 있는 칩으로
+ */
+export function WhyTip({ why, what, chip = false }) {
   const [pos, setPos] = React.useState(null);   // 열림 = 상자 위치(화면 좌표) · null = 닫힘
   const ref = React.useRef(null);
   const btn = React.useRef(null);
@@ -103,8 +106,8 @@ export function WhyTip({ why, what }) {
     // 클릭이 표 행까지 올라가면 그 행의 옆 패널이 같이 열린다(Chromium 판독 결함) — 이 칸 안의 클릭만 여기서 멈춘다.
     //   키 이벤트는 막지 않는다(막으면 문서에 단 Esc 처리기까지 막혀 상자가 닫히지 않았다 — 재확인 판독).
     <span className="bmf-why" ref={ref} onClick={(e) => e.stopPropagation()} role="presentation">
-      <span className="muted">—</span>
-      <button ref={btn} type="button" className="bmf-why-b" aria-expanded={open} onClick={(e) => { e.stopPropagation(); toggle(); }} title={`${w.l} ${w.a}`.trim()}>
+      {chip ? null : <span className="muted">—</span>}
+      <button ref={btn} type="button" className={`bmf-why-b${chip ? ' chip' : ''}`} aria-expanded={open} onClick={(e) => { e.stopPropagation(); toggle(); }} title={`${w.l} ${w.a}`.trim()}>
         <span className={`bmf-wd ${w.cls}`} style={{ background: WHY_DOT[w.cls] }} aria-hidden="true" />{short}
       </button>
       {open ? (

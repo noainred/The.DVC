@@ -157,6 +157,10 @@ test('스캔 요청 — 대역 번호만 한 번 · 이미 요청 중이면 거�
   const d = (await find(U(30))).scanRequest; assert.deepEqual([d.state, d.active, d.found, d.authFailed], ['done', false, 9, null]);
   await reply('edge-pl', { reqId: got[0].reqId, state: 'failed', reason: 'x' }); assert.equal((await find(U(30))).scanRequest.state, 'done', '끝난 요청은 바뀌지 않는다');
   assert.equal((await go(U(30))).status, 200, '끝났으면 다시 요청할 수 있다');
+  for (const [ownFailed, want] of [[2, 2], [9, 3], [-1, undefined], ['x', undefined], [1e12, undefined], [null, undefined]]) {   // 거부 가운데 자기 비밀번호로 등록된 장비 — 거부보다 많을 수 없고, 이상한 값은 싣지 않는다
+    const [{ reqId }] = (await jobs('edge-pl')).body.rangeScans; await reply('edge-pl', { reqId, state: 'started' }); await reply('edge-pl', { reqId, state: 'done', found: 0, authFailed: 3, ownFailed });
+    const v = (await find(U(30))).scanRequest; assert.deepEqual([v.authFailed, v.ownFailed], [3, want], String(ownFailed)); await go(U(30));
+  }
   const t = Date.now(); Q._resetRangeScanRequestsForTest(); Q.requestRangeScan(U(30), { now: t });
   assert.equal(Q.takeRangeScanRequests('edge-pl', t + Q.REQ_QUEUE_MS + 1).length, 0, '오래된 요청은 뒤늦게 보내지 않는다');
   assert.match(Q.listRangeScanRequests(t + Q.REQ_QUEUE_MS + 1)[U(30)].text, /요청 전달 실패/);

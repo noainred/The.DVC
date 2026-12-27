@@ -41,7 +41,8 @@ describe('v3.42 CVP 버그 점검 1회차 — 웹', () => {
     expect(src('CvpTopology.jsx')).toMatch(/corps\.some\(\(\[name\]\) => name === corp\)/);
   });
   it('D5 · D6 · D7 정렬값이 표시와 맞는다', () => {
-    expect(src('CvpOpticsTrend.jsx')).toMatch(/data-sort=\{x\.state === 'alreadyFault' \? 0 : x\.state === 'already' \? 1/);
+    // v3.136(반증 2회차 L-e): 식을 cvpNetText.opticTrendSortKey 로 옮겼다 — 이미 장애 0 · 이미 주의는 장애 도달 날 순 · 그 뒤 도달 예상 시각 · 없음은 맨 뒤
+    expect(src('CvpOpticsTrend.jsx')).toMatch(/data-sort=\{opticTrendSortKey\(x\)\}/);
     expect(src('CvpRedundancy.jsx')).toMatch(/data-sort=\{x\.lagUnread \|\| !x\.portsRead \? '' : badCh\.length\}/);
     expect(src('CvpPortMap.jsx')).toMatch(/data-sort=\{p\.oper === 'up' \? \(utilOf\(p\) \?\? ''\) : ''\}/);
   });
@@ -168,7 +169,7 @@ describe('v3.42 CVP 버그 점검 1회차 — 웹', () => {
   it('v3.47 결정 · 5회차 웹 — 장애 임계 예측 문구 · 기준 안내 · 설명 링크 안내 · 회수 타일', async () => {
     const { opticTrendText, trendBasisText, descLinkNote, linkqBasis } = await import('./cvpNetText.js');
     const now = Date.UTC(2026, 10, 26, 3);
-    expect(opticTrendText({ state: 'eta', target: 'fault', faultEta: now + 16 * 86_400_000 }, { now, horizonDays: 365 })).toMatch(/^장애 임계 /);
+    expect(opticTrendText({ state: 'eta', target: 'fault', faultEta: now + 16 * 86_400_000 }, { now, horizonDays: 365 })).toMatch(/^장애 임계까지 /);   // v3.136: 시안 ⑮ 글('장애 임계까지 약 2주')
     expect(opticTrendText({ state: 'eta', warnEta: now + 10 * 86_400_000 }, { now, horizonDays: 365 })).not.toMatch(/장애/);
     expect(opticTrendText({ state: 'flat' }, { now })).toBe('내려가지 않음 — 예측 없음');
     const { perMonthText } = await import('./cvpNetText.js');

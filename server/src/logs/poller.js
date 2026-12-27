@@ -5,12 +5,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, loadVcenterConfig, clampIntervalMs } from '../config.js';
+import { config, loadVcenterConfig, currentVcenter, clampIntervalMs } from '../config.js';
 import { poolRun } from '../util/pool.js';   // v2.447: vCenter 병렬 수집(감사 T2) · v2.579: routes 의존 제거
 import { store } from '../store.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { collectVCenterEvents, CLEANUP_TIMEOUT_MS, EVENT_BATCH_ROWS as COLLECTOR_BATCH_ROWS } from '../vcenter/soapClient.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
+import { isMovedStop } from '../util/authGuard.js';
 import { splitDirectCollectTargets } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { capStr } from '../util/capStr.js';
 import { preserveCorrupt } from '../util/atomicWrite.js';   // v2.765: 수집 커서 영속(상태 파일)
@@ -636,8 +637,10 @@ export async function pollLogsOnce({ manual = false, budgetMs: budgetOverride = 
     const stalled = [];   // v2.756: 읽었는데 하나도 저장되지 않은 채 끝까지 못 읽은 vCenter(중복 키·심각도 필터) — 예전에는 여기서 영원히 멈췄다
     // v2.772(Z2-3): 직전 주기에 끝까지 읽은 vCenter 먼저(순서만 — 예산식 그대로). 밀린 vCenter 가 슬롯 6개를 다 잡아 정상 vCenter 가 480초 늦게 시작하던 것.
     const ordered = fairCollectOrder(vcs, (id) => _collectOk.get(id)?.capped);
-    await poolRun(ordered, LOG_CONCURRENCY, async (vc) => {
-      if (!mock && !manual && vcAuthGuard.authStopFor(vc)) { authStopped.push(vc.id); return; }
+    await poolRun(ordered, LOG_CONCURRENCY, async (listed) => {
+      const vc = mock ? listed : currentVcenter(listed);
+      const stop = !mock && !manual ? vcAuthGuard.authStopFor(vc) : null;
+      if (stop) { if (!isMovedStop(stop)) authStopped.push(vc.id); return; }
       const vcId = String(vc.id);
       const t0 = Date.now();
       // v2.765(1-b): 예산은 이 vCenter 의 시작 시각 기준(앞 순번이 다 쓴 뒤 시작해도 최소 예산). 데드라인 = 예산 + 기존 시한(수집기가 예산에서 스스로
@@ -749,7 +752,8 @@ export async function pollLogsOnce({ manual = false, budgetMs: budgetOverride = 
         //   다음 주기는 authStopFor 가 건너뛴다. 수동 실행의 거부도 올린다(시도 횟수가 정직해지게 — guestdisk 와 같다). mock 은 제외.
         if (!mock && isVcAuthError(e)) {
           const rec = vcAuthGuard.markAuthStopped(vc.id, vc, e.message);
-          authRejected.push({ vcenterId: vcId, attempts: rec?.attempts ?? null });
+          if (isMovedStop(rec)) { poll.error = capStr(rec.reason, 300); failed.push({ vcenterId: vcId, error: poll.error }); }   // 고치기 전 접속처의 거부 — 이 vCenter 는 멈추지 않았다
+          else authRejected.push({ vcenterId: vcId, attempts: rec?.attempts ?? null });
         } else failed.push({ vcenterId: vcId, error: poll.error });
       }
       poll.ms = Date.now() - t0;

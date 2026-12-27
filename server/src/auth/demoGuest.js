@@ -41,6 +41,7 @@ export const READ_DENY = [
   '/api/admin/packages', '/api/admin/data-source', '/api/admin/log-analysis', '/api/admin/perf', '/api/admin/memtrack', '/api/admin/collect-workers', '/api/admin/local-collector',
   '/api/admin/codex-check', '/api/admin/login-history', '/api/admin/usage', '/api/admin/nfs-mounts', '/api/admin/edge-users', '/api/admin/gpu-guest', '/api/admin/gpu-physical',
   '/api/admin/portal-db', '/api/admin/status', '/api/admin/emergency-stop', '/api/admin/net', '/api/admin/dir-usage',
+  '/api/admin/hyperv', // v3.133: Hyper-V 등록부(호스트 주소 · 계정명) · 접속 시험
   '/api/admin/os-scan', '/api/admin/idrac/scan-ranges', '/api/admin/veeam', '/api/admin/report', '/api/admin/logs',
   '/api/auth/ad-config', '/api/upgrade', '/api/tools/credentials', '/api/remote',
   // 인프라 자산 주간 메일 — 담당자(사람의 메일 주소) 목록 · CSV 가 실린다(반증 F11). 관리자 + 전체 범위 화면이지만 데모 계정(요청 문맥 admin)에게도 막는다.

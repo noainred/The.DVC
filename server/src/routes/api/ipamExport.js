@@ -36,6 +36,10 @@ import { renderIpamWorkbook } from '../../ipam/excel.js'; // v2.741 LEFT-01: 조
 import { acquireExport } from '../../util/exportBusy.js'; // v2.575 — 내보내기 동시 1건 가드
 import { todayStamp, DAY_OFFSET_MIN } from "../../util/dayKey.js";
 import { textFields, listOrText, rejectNonText } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { datacenterChoices, datacenterOfVcenter, datacentersLoadError, sameCorp } from '../../datacenter/store.js'; // v3.135 현황 '법인별'
+import { isAdminDetailUser } from '../../auth/demoGuest.js';
+import { listScanAgents, LOCAL as SCAN_LOCAL } from '../../ipam/scanStore.js';
+import { scanDatacenterOf } from '../../ipam/scanDatacenterSource.js';
 
 /*
  * 결정(56~75 남긴 것) 60/62: 손상 · 읽기 오류 중 IPAM 조회가 빈 목록을 '없음' 으로 보이지 않게 표지(loadError — 사유 요약 · 읽기 오류 여부)를 싣고,
@@ -176,6 +180,30 @@ api.get('/tools/ipam', requirePerm('tools'), (req, res) => memoJson(req, res, 't
   return { ...data, rows, tzOffsetMin: DAY_OFFSET_MIN, ...(q ? { q, matched, truncated } : {}), ...(manageLoadError ? { manageLoadError } : {}) };
 }, { extraKey: `${scopeKey(req.user, store.get())}|${ipamRevKey()}|d${currentScanDatacenters(store.get().vcenters).sig}` })); // v2.638: 스캔 행 데이터센터 귀속이 바뀌면 캐시를 버린다 · 62: 예약 · 메모 읽기 오류 구간의 경계는 원장 리비전(a · o)이 바뀐다 // v2.638: 스캔 행 데이터센터 귀속이 바뀌면 캐시를 버린다
 // IPAM 추천 기능 30선 — 유명 IPAM 솔루션 대표 기능을 수집 데이터로 계산.
+/**
+ * v3.135(시안 ① 현황 '법인별' 표): 법인(DataCenter) → vCenter 묶음. 숫자는 웹이 대장 행 · 대역 목록에서 센다(판정은 새로 만들지 않는다 — 여기는 묶음만).
+ *   범위 계정은 자기 vCenter 가 든 법인만, 그 안의 vCenter 도 범위 안 것만. 스캔 에이전트 → 법인(agents)은 스캔 일정과 같은 게이트(관리자 · 전체 범위)일 때만 싣는다
+ *   (에이전트 이름 · 귀속은 전 법인 데이터 — /admin/ipam/scan/schedule 과 같은 판정). 법인 목록을 못 읽었으면 빈 표 대신 503.
+ */
+api.get('/tools/ipam/corps', requirePerm('tools'), (req, res) => {
+  const snap = store.get();
+  const allowed = scopedVcenterIds(req.user, snap);
+  if (datacentersLoadError()) return res.status(503).json({ error: '법인 목록(datacenters.json)을 읽지 못했습니다 — 법인별 표를 그릴 수 없습니다', code: 'datacentersUnreadable', settingsUnreadable: true });
+  const vcIds = (snap.vcenters || []).map((v) => String(v.id)).filter((id) => !allowed || allowed.has(id));
+  const dcOf = new Map(vcIds.map((id) => [id, datacenterOfVcenter(id)]));
+  const choices = datacenterChoices();
+  // 반증 D1: 법인 id 는 대소문자를 가리지 않는다(손으로 고친 대문자 id · 옛 소문자 할당 — store sameCorp 와 같은 기준)
+  const corps = choices.map((d) => ({ id: d.id, name: d.name, vcenterIds: vcIds.filter((id) => sameCorp(dcOf.get(id), d.id)) }))
+    .filter((c) => !allowed || c.vcenterIds.length > 0);
+  const unassigned = vcIds.filter((id) => !choices.some((d) => sameCorp(dcOf.get(id), d.id)));
+  let agents;
+  if (!allowed && isAdminDetailUser(req.user)) {
+    const list = listScanAgents();
+    if (!list.some((a) => a.name === SCAN_LOCAL)) list.unshift({ name: SCAN_LOCAL });
+    agents = list.map((a) => { let dc = ''; try { dc = scanDatacenterOf(a.name, snap.vcenters)?.datacenterId || ''; } catch { /* 귀속 모름 */ } return { name: a.name, datacenterId: dc }; });
+  }
+  res.json({ ok: true, corps, unassigned, ...(agents ? { agents } : {}) });
+});
 api.get('/tools/ipam/insights', requirePerm('tools'), async (req, res) => {
   const snap = store.get();
   const allowed = scopedVcenterIds(req.user, snap);

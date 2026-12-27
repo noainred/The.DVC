@@ -34,14 +34,16 @@ const _logChange = createChangeLogger({ windowMs: 10 * 60_000 });
 /** 이 엣지가 직접 스캔하는 대역인가(스캔 주체가 빈 값 · __local__). */
 const isLocalRange = (e) => { const a = String(e?.agent || '').trim(); return !a || a === '__local__'; };
 
-/** 마지막 스캔의 결과(순수) — 보류 · 결과 대기는 스캔한 것이 아니라 싣지 않는다(null). auth = 찾은 서버 없이 로그인만 실패(화면 '확인 필요' 와 같은 판정). */
+/** 마지막 스캔의 결과(순수) — 보류 · 결과 대기는 스캔한 것이 아니라 싣지 않는다(null). auth = 찾은 서버 없이 로그인만 실패(화면 '확인 필요' 와 같은 판정).
+ *   own = 이 엣지에 자기 비밀번호로 등록돼 있어 로그인하지 않은 대수(일괄 변경이 난수로 바꾼 장비 등) · ownFailed = 그런 장비가 대역 비밀번호를 거부한 대수(authFailed 에 들어 있다 — 거부가 당연하니 계정 잘못이 아니다). */
 export function lastScanOf(r) {
   if (!r || typeof r !== 'object' || r.held || r.pending || r.delegated) return null;
   const at = numOrNull(r.at); if (at == null || at <= 0) return null;
   const found = numOrNull(r.found); const authFailed = numOrNull(r.authFailed);
-  const state = r.error || numOrNull(r.scanned) == null ? 'fail' : r.stopped ? 'stopped' : (!found && ((authFailed || 0) > 0 || (numOrNull(r.authSkipped) || 0) > 0)) ? 'auth' : 'ok';
+  const own = numOrNull(r.ownPasswordSkipped) || 0; const ownFailed = Math.min(numOrNull(r.ownPasswordFailed) || 0, authFailed || 0);
+  const state = r.error || numOrNull(r.scanned) == null ? 'fail' : r.stopped ? 'stopped' : (!found && ((authFailed || 0) - ownFailed > 0 || (numOrNull(r.authSkipped) || 0) > 0)) ? 'auth' : 'ok';
   const authSkipped = numOrNull(r.authSkipped);
-  return { at, state, found, authFailed, ...(authSkipped ? { authSkipped } : {}), ...(r.handedReq ? { req: String(r.handedReq).slice(0, 64) } : {}) };   // 직전 인증 실패로 건너뛴 대수(v3.125 — 인증 실패가 풀린 것이 아니다)
+  return { at, state, found, authFailed, ...(authSkipped ? { authSkipped } : {}), ...(own ? { own } : {}), ...(ownFailed ? { ownFailed } : {}), ...(r.handedReq ? { req: String(r.handedReq).slice(0, 64) } : {}) };   // 직전 인증 실패로 건너뛴 대수(v3.125 — 인증 실패가 풀린 것이 아니다)
 }
 
 /** 대역 한 항목 → 요약(아는 칸만 · 비밀 없음). budget.left = 이 본문에 더 실을 수 있는 조각 수. 중앙이 다시 정제한다(이중). */

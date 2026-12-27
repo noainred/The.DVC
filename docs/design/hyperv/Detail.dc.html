@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Hyper-V 상세 — 호스트 및 VM</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+h1,h2,h3,p{margin:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mu{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.ok{background:rgba(34,197,94,.14);color:#86efac}.warn{background:rgba(245,158,11,.16);color:#fcd34d}.gray{background:rgba(139,155,180,.14);color:#aebbd0}.hv{background:rgba(34,211,238,.14);color:#67e8f9}.vc{background:rgba(59,130,246,.18);color:#93c5fd}
+.row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;min-width:620px;box-sizing:border-box}
+.row.sel{background:rgba(59,130,246,.18);outline:1px solid rgba(59,130,246,.55)}
+.row .nm{flex:1 1 150px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .c{flex:none;width:104px;font-size:12px;white-space:nowrap}
+.dot{flex:none;width:9px;height:9px;border-radius:50%}
+.bar{display:inline-block;width:56px;height:6px;border-radius:3px;background:rgba(148,163,184,.15);overflow:hidden;vertical-align:middle;margin-right:6px}
+.bar i{display:block;height:100%;border-radius:3px;background:#22c55e}
+.kv{display:grid;grid-template-columns:108px minmax(0,1fr);gap:7px 12px;font-size:12.5px}
+.kv dt{color:#8b9bb4}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+    <div style="flex: 1 1 320px; min-width: 0">
+      <p class="mu" style="font-size: 12px"><a href="Main.dc.html">Platform</a> › KR1</p>
+      <h1 style="font-size: 22px; font-weight: 800; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">HVC-KR1 <span class="tag hv">Hyper-V</span> <span class="tag ok">정상</span></h1>
+      <p class="mu" style="font-size: 12.5px">장애 조치 클러스터 · 노드 4 · VM 62(켜짐 57) · 법인 엣지 KR1 이 2분 전에 읽음</p>
+    </div>
+    <button class="btn" type="button">지금 다시 읽기</button>
+    <a class="btn" href="Register.dc.html">접속 설정</a>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #243049; padding-bottom: 10px">
+    <button class="btn" type="button">요약</button>
+    <button class="btn on" type="button">호스트 및 VM</button>
+    <button class="btn" type="button">저장소</button>
+    <button class="btn" type="button">가상 스위치</button>
+    <button class="btn" type="button">수집 상태</button>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+
+    <div class="card" style="flex: 999 1 640px; padding: 10px; display: flex; flex-direction: column; gap: 2px; overflow-x: auto">
+      <div class="row mu" style="font-size: 11.5px; font-weight: 600">
+        <span style="flex: none; width: 9px"></span><span class="nm">이름</span>
+        <span class="c">CPU</span><span class="c">메모리</span><span class="c">구성</span><span class="c" style="width: 120px">서비스</span>
+      </div>
+      <div class="row" style="font-weight: 700">
+        <span class="dot" style="background: #22d3ee"></span><span class="nm">HVC-KR1 <span class="mu" style="font-weight: 400">클러스터</span></span>
+        <span class="c mono"><span class="bar"><i style="width: 41%"></i></span>41%</span><span class="c mono"><span class="bar"><i style="width: 68%"></i></span>68%</span><span class="c mu">노드 4</span><span class="c" style="width: 120px"></span>
+      </div>
+      <div class="row" style="padding-left: 28px; font-weight: 600">
+        <span class="dot" style="background: #22c55e"></span><span class="nm">hv-kr1-01 <span class="mu mono" style="font-weight: 400">서비스 태그 7HX…Q2</span></span>
+        <span class="c mono"><span class="bar"><i style="width: 38%"></i></span>38%</span><span class="c mono"><span class="bar"><i style="width: 64%"></i></span>64%</span><span class="c mu">VM 16</span><span class="c" style="width: 120px"></span>
+      </div>
+      <div class="row" style="padding-left: 28px; font-weight: 600">
+        <span class="dot" style="background: #22c55e"></span><span class="nm">hv-kr1-02 <span class="mu mono" style="font-weight: 400">서비스 태그 7HX…Q4</span></span>
+        <span class="c mono"><span class="bar"><i style="width: 47%"></i></span>47%</span><span class="c mono"><span class="bar"><i style="width: 73%; background: #f59e0b"></i></span>73%</span><span class="c mu">VM 17</span><span class="c" style="width: 120px"></span>
+      </div>
+      <div class="row" style="padding-left: 56px">
+        <span class="dot" style="background: #22c55e"></span><span class="nm"><a href="#vm">erp-app-kr1-01</a></span>
+        <span class="c mono"><span class="bar"><i style="width: 22%"></i></span>22%</span><span class="c mono">16 GB</span><span class="c mu">4 vCPU · 2세대</span><span class="c" style="width: 120px"><span class="tag gray">ERP · 이름 규칙</span></span>
+      </div>
+      <div class="row sel" style="padding-left: 56px">
+        <span class="dot" style="background: #22c55e"></span><span class="nm"><a href="#vm">erp-db-kr1-02</a></span>
+        <span class="c mono"><span class="bar"><i style="width: 61%"></i></span>61%</span><span class="c mono">24 GB</span><span class="c mu">8 vCPU · 2세대</span><span class="c" style="width: 120px"><span class="tag gray">ERP · 이름 규칙</span></span>
+      </div>
+      <div class="row" style="padding-left: 56px">
+        <span class="dot" style="background: #22c55e"></span><span class="nm"><a href="#vm">mes-web-kr1-03</a></span>
+        <span class="c mono"><span class="bar"><i style="width: 14%"></i></span>14%</span><span class="c mono">8 GB</span><span class="c mu">2 vCPU · 2세대</span><span class="c" style="width: 120px"><span class="tag gray">MES · 고정</span></span>
+      </div>
+      <div class="row" style="padding-left: 56px">
+        <span class="dot" style="background: #22c55e"></span><span class="nm"><a href="#vm">win-test-0412</a></span>
+        <span class="c mono"><span class="bar"><i style="width: 3%"></i></span>3%</span><span class="c mono">4 GB</span><span class="c mu">2 vCPU · 1세대</span><span class="c" style="width: 120px"><span class="tag warn">미지정</span></span>
+      </div>
+      <div class="row" style="padding-left: 56px">
+        <span class="dot" style="background: #8b9bb4"></span><span class="nm mu">legacy-fs-kr1 <span style="font-size: 11.5px">꺼짐</span></span>
+        <span class="c mu">—</span><span class="c mu">—</span><span class="c mu">2 vCPU · 1세대</span><span class="c" style="width: 120px"><span class="tag warn">미지정</span></span>
+      </div>
+      <div class="row mu" style="padding-left: 56px; font-size: 12px">VM 12대 더 보기</div>
+      <div class="row" style="padding-left: 28px; font-weight: 600">
+        <span class="dot" style="background: #22c55e"></span><span class="nm">hv-kr1-03 <span class="mu mono" style="font-weight: 400">서비스 태그 7HX…R1</span></span>
+        <span class="c mono"><span class="bar"><i style="width: 44%"></i></span>44%</span><span class="c mono"><span class="bar"><i style="width: 70%; background: #f59e0b"></i></span>70%</span><span class="c mu">VM 15</span><span class="c" style="width: 120px"></span>
+      </div>
+      <div class="row" style="padding-left: 28px; font-weight: 600">
+        <span class="dot" style="background: #22c55e"></span><span class="nm">hv-kr1-04 <span class="mu mono" style="font-weight: 400">서비스 태그 7HX…R3</span></span>
+        <span class="c mono"><span class="bar"><i style="width: 35%"></i></span>35%</span><span class="c mono"><span class="bar"><i style="width: 65%"></i></span>65%</span><span class="c mu">VM 14</span><span class="c" style="width: 120px"></span>
+      </div>
+      <p class="mu" style="font-size: 12px; padding: 8px 10px 4px">VM 의 CPU 는 읽은 순간의 값입니다(vCenter 의 주기 평균과 재는 방식이 다릅니다). 메모리는 지금 할당된 양입니다.</p>
+    </div>
+
+    <div id="vm" class="card" style="flex: 1 1 400px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+      <div>
+        <h2 style="font-size: 17px; font-weight: 800; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">erp-db-kr1-02 <span class="tag ok">실행 중</span></h2>
+        <p class="mu" style="font-size: 12px">HVC-KR1 › hv-kr1-02 · 켜진 지 12일</p>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+        <div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 12px"><div class="mu" style="font-size: 11.5px">CPU(읽은 순간)</div><div class="mono" style="font-size: 20px; font-weight: 700">61%</div><div class="mu" style="font-size: 11.5px">8 vCPU</div></div>
+        <div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 12px"><div class="mu" style="font-size: 11.5px">메모리 할당</div><div class="mono" style="font-size: 20px; font-weight: 700">24 GB</div><div class="mu" style="font-size: 11.5px">요구 19 GB · 최대 32 GB</div></div>
+      </div>
+      <dl class="kv" style="margin: 0">
+        <dt>세대 · 버전</dt><dd>2세대 · 구성 버전 10.0</dd>
+        <dt>동적 메모리</dt><dd>켬 — 시작 16 GB · 최소 8 GB · 최대 32 GB</dd>
+        <dt>디스크</dt><dd>2개 · 480 GB · <span class="mono">C:\ClusterStorage\Volume1</span></dd>
+        <dt>네트워크</dt><dd>vSwitch-Prod · VLAN 120</dd>
+        <dt>게스트 IP</dt><dd class="mono">10.21.120.42</dd>
+        <dt>통합 서비스</dt><dd>정상</dd>
+        <dt>체크포인트</dt><dd>1개 · <span style="color: #fcd34d">34일 전</span></dd>
+        <dt>복제</dt><dd>쓰지 않음</dd>
+        <dt>VM ID</dt><dd class="mono" style="font-size: 11.5px">5f0c2a7e-91b4-4d3a-b6f8-2c1e7a9d0412</dd>
+      </dl>
+      <div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><span class="mu" style="font-size: 12px">서비스</span><b>ERP</b><span class="tag gray">이름 규칙 — 접두 ‘erp-’</span></div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <a class="btn" href="SvcInventory.dc.html">서비스 인벤토리에서 보기</a>
+          <button class="btn" type="button">이 서비스로 고정</button>
+        </div>
+        <p class="mu" style="font-size: 12px">Hyper-V VM 에는 폴더와 태그가 없어 고정과 이름 규칙으로만 소속을 정합니다.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

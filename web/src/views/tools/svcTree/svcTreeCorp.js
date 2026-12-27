@@ -39,8 +39,6 @@ export function liveSel(tree, sel) {
   for (const id of tree.roots) { const n = tree.nodes.get(id); if (n.root && corpIdOf(n.corp?.id) === sel) return id; }
   return sel;
 }
-/** 고른 줄까지의 길 — 접혀 있어 고른 줄을 가리는 위 줄들(이 길만 편다 — 찾아서 고른 뒤 찾는 글을 지웠을 때, 설정에서 돌아왔을 때, 보는 기준 · 법인을 바꿨을 때). */
-export const closedAbove = (tree, sel, opened) => (sel && tree?.nodes.has(sel) ? ancestorsOf(tree, sel).filter((id) => !opened.has(id)) : []);
 /** 찾은 것이 없을 때의 글 — 장비 이름을 맞춰 보지 못했으면(찾기 요청 실패) VM · 서버가 '없다' 고 하지 않는다. */
 export const emptyText = (word, corp, missed) => `${corp ? `${corp}에는 ` : ''}‘${word}’ ${missed ? '에 맞는 폴더가 없습니다 — 장비 이름은 찾지 못했습니다' : '에 맞는 폴더 · 장비가 없습니다'}`;
 /** 요청에 싣는 범위 — 찾기 · 내려받기 · 장비 목록이 같은 규칙으로 법인을 보낸다(corp = 지금 고른 법인의 id, 전체면 ''). */

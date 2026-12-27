@@ -508,24 +508,27 @@ describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 �
   });
   it('W13-3 상태 기계 — 결과 모름이면 unk(그 POST 의 표지 — 모든 POST · 메인 결정 ①) · 그 표지의 회차를 보이면 확인함(선택 해제와는 따로) · 새 POST 가 치움', () => {
     const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0');
-    expect(d.s.unk).toEqual({ seq: d.s.noticeSeq, ref: 'kitref0001', seen: null });
+    expect(d.s.unk).toEqual({ seq: d.s.noticeSeq, ref: 'kitref0001', held: false, seen: null });   // held(반증 14회차 W14-3) — 이 POST 는 선택을 실었다
     d.do('svc ok r5:2!');
     expect([d.s.unk.seen, d.s.pick.on]).toEqual([{ released: true }, false]);
     d.do('post'); expect(d.s.unk).toBeNull();
     // 선택 없는 전체 점검 · 대상 하나 다시 점검도 표지가 있어 그 회차(선택 없음 — '&')가 보이면 확인함 · 남의 회차 · 표지 없는 회차로는 아님
     const n = new Drive(); n.do('open', 'base ok -', 'svc ok -', 'run 0');
-    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: 'kitref0001', seen: null });
+    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: 'kitref0001', held: false, seen: null });
     n.do('svc ok r5:2'); expect(n.s.unk.seen).toBeNull();
     n.do('tick', 'svc ok r5:3%'); expect(n.s.unk.seen).toBeNull();
     n.do('tick', 'svc ok r5:4&'); expect([n.s.unk.seen, n.s.pick.on]).toEqual([{ released: false }, false]);
     const o = new Drive(); o.do('open', 'base ok -', 'svc ok -', 'run1 0'); expect(o.s.unk.ref).toBe('kitref0001');
     o.do('svc ok - Lr8:1& R:r8&'); expect(o.s.unk.seen).toEqual({ released: false });
-    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음)
+    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음). 이 고정물은 선택을 싣지 않은 대상 하나 다시 점검의
+    // 표지인데 서버가 선택을 실었다고 하는 꼴(실제 서버는 본문의 선택만 싣는다 — 닿지 않는 조합) — 알림은 서버 값(carried · 반증 16회차 W16-1)을 말한다(예전 기대값 { released: false })
     const p = new Drive(); p.do('open', 'base ok -', 'svc ok -', 'pick on', 'run1 0', 'svc ok r8:1! R:r8!');
-    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false }, true]);
-    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실만 확인
+    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false, carried: true }, true]);
+    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실 · 그 회차가 선택을 실었다는 사실을 확인(반증 16회차 W16-1 — 예전 기대값 { released: false }: 바꾼 선택이
+    // 다음 전체 점검에 또 실리는데 그 회차가 정지 대상을 이미 싣고 있다는 사실이 알림에 없었다)
     const t = new Drive(); t.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'pick off', 'pick on', 'reload', 'base ok r5:2!');
-    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false }, true]);
+    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false, carried: true }, true]);
+    expect(S.shownMsg({ tone: 'warn', seq: t.s.unk.seq, text: 'x' }, null, t.s.unk).text).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차입니다(그 회차가 정지 대상도 시도합니다 — 다시 실으면 한 번 더 시도합니다).');
     // 202 · 409 는 결과를 안다 — unk 없음 · 알림 번호는 notice 와 함께 센다(겹치지 않게)
     const k = new Drive(); k.do('open', 'base ok -', 'svc ok -', 'run 0'); const s0 = k.s.unk.seq;
     k.do('svc ok -', 'run 409 nt'); expect(k.s.unk).toBeNull();
@@ -544,5 +547,41 @@ describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 �
     for (const [k, v] of [['enabled', false], ['weekday', 1], ['hour', 2], ['concurrency', '5'], ['concurrency', '4x'], ['targetTimeoutSec', '']]) expect(S.schedSameAsSent({ ...form, [k]: v }, sent), `${k}=${v}`).toBe(false);
     expect(S.schedSameAsSent(null, sent)).toBe(false);
     expect(S.schedSameAsSent(form, null)).toBe(false);
+  });
+});
+
+describe('반증 14회차 — W14-2 주기 설정 견줌은 모름 뒤에 보낸 읽기로만 · W14-3 held 요청의 확인 글', () => {
+  const sent = { op: 'schedule', enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 3, targetTimeoutSec: 120 };
+  const cfgNew = { rev: 2, enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 3, targetTimeoutSec: 120 };
+  const cfgOld = { ...cfgNew, rev: 1, concurrency: 4 };
+  it('W14-2 schedSettle — 모름 응답을 받은 때 마지막으로 보낸 읽기(after) 뒤에 보낸 읽기만 견준다 · 그 전에 보낸 읽기(저장보다 먼저 처리됐을 수 있는 옛 값)는 null(기억을 둔다)', () => {
+    const u = { req: sent, after: 5 };
+    // 저장이 가는 동안 보낸 읽기(#5)가 옛 값으로 닿음 — 견주지 않는다(예전에는 '다릅니다 — 지금 서버 값 4' 를 말하고 기억을 비웠다)
+    expect(S.schedSettle(u, 5, cfgOld)).toBeNull();
+    expect(S.schedSettle(u, 4, cfgNew)).toBeNull();
+    // 그 뒤에 보낸 읽기(#6 ~)는 견준다
+    expect(S.schedSettle(u, 6, cfgNew)).toBe('same');
+    expect(S.schedSettle(u, 6, cfgOld)).toBe('differs');
+    // 기억이 없거나 꼴이 틀리면 견주지 않는다(옛 꼴 — 보낸 값만 든 기억 · 번호를 모름)
+    for (const [x, my] of [[null, 6], [sent, 6], [{ req: sent }, 6], [{ req: sent, after: '5' }, 6], [u, null], [u, 6.5]]) expect(S.schedSettle(x, my, cfgNew), JSON.stringify([x, my])).toBeNull();
+    // 견줄 수 없는 서버 값이면 그 뒤의 읽기라도 null(schedCompare 그대로)
+    expect(S.schedSettle(u, 6, { rev: 2 })).toBeNull();
+  });
+  it('W14-3 shownMsg — held 요청(결과를 모르는 앞 선택 POST 때문에 선택을 싣지 않음)의 모름 알림이 확인 글로 바뀌어도 \'이 요청에는 … 싣지 않았습니다\' 가 남는다(보낸 때의 일로)', () => {
+    const m = { tone: 'warn', seq: 9, text: '응답이 늦거나 연결이 끊겨 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(앞서 보낸 지금 점검이 그 선택을 실었는지 아직 모름).' };
+    const seen = S.shownMsg(m, null, { seq: 9, ref: 'kitref0002', held: true, seen: { released: false } });
+    expect(seen).toEqual({ tone: 'ok', seq: 9, text: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).' });
+    // held 가 아니면 예전 글 그대로 · 참스러운 값은 held 가 아니다
+    for (const h of [false, undefined, 1, 'true']) expect(S.shownMsg(m, null, { seq: 9, ref: 'kitref0002', held: h, seen: { released: false } }).text, String(h)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
+  });
+  it('W14-3 상태 기계 — 결과 모름 알림(unk)은 그 POST 의 held 를 든다 · 확인되어도 그대로(화면 글이 그 값을 본다)', () => {
+    // 선택 POST 의 결과를 모름 → 다시 누른 전체 점검은 held(선택을 싣지 않음) → 그 결과도 모름 → 그 표지(선택 없음 '&')의 회차가 보이면 확인함 · held 는 남는다
+    const d = new Drive(); d.do('open', 'base ok -', 'svc 0', 'pick on', 'run 0', 'svc 0', 'run 0');
+    expect([d.trace.at(-2).next.post.held, d.s.unk]).toEqual([true, { seq: d.s.noticeSeq, ref: 'kitref0002', held: true, seen: null }]);
+    d.do('svc ok r9:5& R:r9&');
+    expect([d.s.unk.seen, d.s.unk.held, d.s.pick.on]).toEqual([{ released: false }, true, true]);
+    // 대상 하나 다시 점검 · 선택이 꺼진 전체 점검은 held 가 아니다
+    const o = new Drive(); o.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'run1 0');
+    expect(o.s.unk.held).toBe(false);
   });
 });

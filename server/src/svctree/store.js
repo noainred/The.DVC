@@ -44,9 +44,9 @@ export const newFolderKey = () => `n:${crypto.randomBytes(8).toString('hex')}`;
 const PATH_KEY = /^p:[^\u0000-\u001f\u007f]{1,4096}$/;
 export const isFolderKey = (k) => k === '' || (typeof k === 'string' && ((k.startsWith('f:') && FOLDER_REF_RE.test(k.slice(2))) || PATH_KEY.test(k) || /^n:[0-9a-f]{16}$/.test(k)));
 const isVcFolder = (k) => isFolderKey(k) && k !== '' && !k.startsWith('n:');
-/** VM 키 — 서비스 인벤토리 vmKeyOf 와 같은 두 꼴(iu:<vCenter>:<instanceUuid> · vm:<vCenter:moref>). */
+/** VM 키 — 서비스 인벤토리 vmKeyOf 와 같은 두 꼴(iu:<vCenter>:<instanceUuid> · vm:<vCenter:moref>) + Hyper-V VM(hv:<등록 id>:<VMId> — v3.133 · forest.js hvDevice). */
 // eslint-disable-next-line no-control-regex
-export const isVmKey = (k) => typeof k === 'string' && k.length <= 200 && /^(?:iu|vm):[^\u0000-\u001f\u007f]{1,190}$/.test(k);
+export const isVmKey = (k) => typeof k === 'string' && k.length <= 200 && /^(?:iu|vm|hv):[^\u0000-\u001f\u007f]{1,190}$/.test(k);
 export { isBmKey };
 
 /** 폴더 이름 검사 — { value } | { error }(화면이 그대로 보인다). */

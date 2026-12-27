@@ -26,7 +26,7 @@ import { withSsrfLookup } from '../util/ssrfLookup.js';
 import { deviceTlsConnect, tlsModeFromEnv, unwrapTlsPeer } from '../security/tlsTrust.js'; // 2026-10-09 S-02
 import { ensureNsxDial } from './proxy.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
-import { createAuthGuard } from '../util/authGuard.js';
+import { authAddr, createAuthGuard } from '../util/authGuard.js';
 import { effectiveRequestTimeoutMs } from '../vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { numOrNull } from '../util/numOrNull.js';
 import { pushAll } from '../util/pushAll.js';
@@ -41,7 +41,7 @@ import { trimTrailingSlashes } from '../util/trimSlashes.js';
  * 여기(client.js)에 두는 이유: store.js(주기 수집)와 registry.js(연결 테스트 — 성공 시 해제)가 둘 다 쓰는데
  * 둘 중 하나에 두면 store ↔ registry 순환이 생긴다.
  */
-export const nsxAuthGuard = createAuthGuard({ file: 'nsx-auth-stops.json' });
+export const nsxAuthGuard = createAuthGuard({ file: 'nsx-auth-stops.json', placeOf: (m) => authAddr(m.host) });
 /** 오류가 NSX **자격증명 거부**인가(출처 `#get` 이 붙인 플래그만 본다). */
 export const isNsxAuthError = (err) => !!(err && err.authFailed === true);
 

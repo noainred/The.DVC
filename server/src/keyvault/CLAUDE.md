@@ -1,8 +1,7 @@
 # 키볼트(`keyvault/`) 불변조건 — 되돌리지 말 것
 
 서버 · 장비의 접속 계정을 한 곳에 암호화해 두고 각 기능이 여기서 받아 접속한다. 설계 · 결정 · 구현 기록은 `docs/design/key-vault/README.md`(시안 2판 + 2026-12-22 재컨펌).
-회귀 `test/keyvaultOwn.test.js`(저장소 · 이전 · 실패) · `keyvaultSettle`(맞추기 · 열쇠 판정) · `keyvaultJudge`(열쇠 판정 표 · 되살리기 · 지운 서버) · `keyvaultRoutes`(게이트 · 폴러 · 일괄 변경) · `keyvaultFix` · `keyvaultRewrite` · `keyvaultGaps`(점검에서 재현된 결함) ·
-`keyvaultStore` · `keyvaultRetry` · `keyvaultConsumers`(변이 검증) · `keyvaultRestore`(복원 병합 · 정지 기록 — 가짜 SSH 서버로 받은 로그인을 센다) · `keyvaultStops`(정지 기록 · 키 저장소 복원) · `pwrotateStoreGate`(일괄 변경 문턱). **구분 하나씩 옮긴다** — 지금은 베어메탈의 서버 단독 비밀번호뿐(`kinds.js store:'vault'`).
+회귀 `test/keyvault*.test.js` · `bmstorSplits`(이 서버만의 비밀번호) · `pwrotateStoreGate`(일괄 변경 문턱). **구분 하나씩 옮긴다** — 지금은 베어메탈의 서버 단독 비밀번호뿐(`kinds.js store:'vault'`).
 
 - **저장소를 고치는 길은 하나**(`own.js settle`): 줄을 읽고 → ‘있어야 할 것’ 과의 차이(`diff`) → 한 트랜잭션. 처음 맞추기 · 다시 쓰기(`flush`) · 저장(`commit`)이 모두 탄다. **갈래마다 따로 계산하는 코드를 다시 만들지 말 것** — 셋으로 나뉘어 있던 동안 고칠 때마다 다른 갈래가 틀렸다(반증 세 번 모두 재현).
 - **읽기는 저장소에서만**: 못 읽으면(손상 · 잠금 · 디스크) 등록부의 옛 칸이나 다른 계정으로 넘어가지 않고 **붙지 않는다**(`take` 의 issue → `vaultIssue` → refs `AUTH_ERROR`). ‘못 읽으면 옛 칸으로’ 를 넣지 말 것(컨펌 규칙 §4).
@@ -43,6 +42,7 @@
 - **정지 기록은 ‘지금 등록부의 자격인가’ 로 가른다**(`refs.guardCredOf` 가 `isCurrent()` 를 싣고 `authGuard notMine` 하나가 판정): 기록과 다른 자격은 지금 등록부의 것일 때만 그 기록을 풀거나 덮는다. 여기서 등록부 **전체**를 복제하지 말 것 — 한 대만(`registry.bmServerRawOf`) · 풀린 것은 한 번에 쓴다(`flushSoon`). 2,000대에서 17초 멈췄다(재현). 읽는 쪽은 기능 이름을 끝까지 넘긴다(기능별 정지 · `bmstorAuthStopFor(server, feature)`). 시각(`startedAt`)으로 가르던 판을 다시 만들지 말 것 — 옛 비밀번호로 돌던 주기가 새 값의 거부를 풀었다(재현). 정지 기록 복원은 접속처 지문까지 같을 때만 합친다(`stagedRestore`).
 - **복원 병합 · 키 저장소**: 번들을 만들 때 못 푼 비밀번호는 `pwLost` 로 표시해 싣고, 병합은 그것을 ‘없음’ 이 아니라 지금 값으로 둔다. 예약 파일에는 가림 표지를 그대로 둔다(예약할 때의 값을 적으면 그 사이 바꾼 비밀번호를 되돌린다 — 재현). 빈 개인키도 같다. 같은 지문의 키를 다시 등록하면 **개인키를 못 푸는 항목만** 되살린다(`addKey` restored — 풀리는 키를 덮지 않는다 · 감사에 적는다).
 - 평문 포탈에 남은 옛 암호문을 못 풀면 ‘비밀번호 없음’ 이 아니라 `vault-value-lost`(접속하지 않음)다. 손으로 고친 등록부의 같은 id 는 뒤 서버에 새 id 를 준다(`splitSameIds`).
+- **공통 계정 위에 겹친 ‘이 서버만의 비밀번호’**(등록부 `splits` · v3.130)도 비밀 하나다 — 대상 `bm:<서버 id>~split` 로 위 규칙을 그대로 탄다(등록부 값이 이김 · 접속처 표지 · 서버와 함께 지움). 못 풀거나 주소가 바뀌면 **공통 비밀번호로 넘어가지 않고** 붙지 않는다. 기능 제한 · 법인 사용 중지는 그 공통 계정을 따른다.
 - 전용 계정에 `credAccountId` · `credVersion` 을 싣지 말 것(공통 계정 단위 정지로 읽힌다). 이전한 계정은 허용 기능 제한이 없다(예전과 같은 동작 — `server-cmd` 의 ‘직접 켠 것만’ 판정 밖이라는 앞선 결정 포함).
 - 파일째 다시 쓰는 등록부에 새 비밀번호를 적기 전에는 `fileSealRefusal(파일)` 로 묻는다. 못 연 암호문은 저장이 지킨다(`security/CLAUDE.md`).
 - 엣지 포탈도 같은 코드가 **자기** 등록부 · 저장소로 돈다. 중앙 → 엣지 잡의 모양(id · host · port · username · password · mounts)은 바꾸지 않는다(D7).

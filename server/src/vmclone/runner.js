@@ -122,12 +122,18 @@ export function runnerStatus() {
   };
 }
 
-export function enqueueRun(jobId, trigger = 'manual') {
+/** 대기 · 실행 중인 실행 번호 — 결과를 기다리는 쪽(연동 키 승인)이 '아직 도는가' 를 묻는다. */
+const _runIds = new Set();
+export const runIdActive = (id) => _runIds.has(String(id));
+
+/** @param {{runId?:string}} [opt]  runId — 이 실행의 번호(이력 줄에 남는다). 누가 시킨 실행의 결과인지 시각으로 추측하지 않게. */
+export function enqueueRun(jobId, trigger = 'manual', { runId = '' } = {}) {
   if ((_running.jobId === jobId && _running.kind === 'backup') || _queue.includes(jobId)) return { queued: false, reason: '이미 실행/대기 중' };
   _queue.push(jobId);
+  if (runId) _runIds.add(runId);
   _chain = _chain.then(() => {
     _queue.splice(_queue.indexOf(jobId), 1);
-    return runJob(jobId, trigger).catch(() => {}); // 개별 실패가 체인을 끊지 않게(다음 잡 계속)
+    return runJob(jobId, trigger, runId).catch(() => {}).finally(() => { if (runId) _runIds.delete(runId); }); // 개별 실패가 체인을 끊지 않게(다음 잡 계속)
   });
   return { queued: true };
 }
@@ -169,8 +175,8 @@ function enqueueAutoVerify(jobId, ref) {
 // v2.604(감사 TIM2604-02): 실행 표시(_running)는 스냅샷 삭제(병합)·로그아웃까지 **다 끝난 뒤** 한 번만 내린다.
 //   예전엔 done() 이 내려, 성공 직후 finally 의 스냅샷 병합(최대 수 시간) 동안 상태가 '실행 중 아님' 이었고 그 사이
 //   enqueueRun 의 중복 가드(_running.jobId === jobId)가 풀려 같은 잡이 한 번 더 대기열에 올랐다.
-async function runJob(jobId, trigger) {
-  try { return await runJobBody(jobId, trigger); }
+async function runJob(jobId, trigger, runId = '') {
+  try { return await runJobBody(jobId, trigger, runId); }
   finally {
     if (_running.jobId === jobId) { _running.jobId = null; _running.kind = ''; _running.phase = ''; }
     // v2.741(감사 TIMING-01): 이 프로세스가 남긴 '실행 중' 기록은 스냅샷 삭제·로그아웃까지 끝난 뒤 내린다(이전 프로세스의 기록은 정리가 끝났을 때만).
@@ -320,13 +326,15 @@ function postponeRecovery(jobId, st, why) {
   return { gaveUp: false, text: `재시작으로 중단된 실행의 ${snapLabel(st)} 을 아직 지우지 못했습니다(${w}) — 클론·병합 태스크가 vCenter 에서 아직 돌고 있을 수 있습니다. ${Math.round(RECOVER_RETRY_MS / 60_000)}분 뒤 다시 시도하고, 그 전에는 새 스냅샷을 만들지 않습니다.` };
 }
 
-async function runJobBody(jobId, trigger) {
+async function runJobBody(jobId, trigger, ownRunId = '') {
   const job = getJob(jobId);
+  // 번호가 있는 실행(연동 키 승인 · 엣지로 보낸 '지금 실행')은 하지 않은 것도 남긴다 — 줄이 없으면 요청한 쪽은 '도는 중' 으로 안다.
+  if (job && !job.enabled && ownRunId) recordRun(jobId, { ok: false, skipped: 'disabled', trigger, ms: 0, detail: '대기하는 사이 잡이 꺼져 실행하지 않았습니다.', runId: ownRunId });
   if (!job || !job.enabled) return;
-  if (job.suspended) { recordRun(jobId, { ok: false, skipped: 'suspended', trigger, ms: 0, detail: `멈춘 위임 잡 — ${job.suspended}` }); return; }   // v2.793 F3
+  if (job.suspended) { recordRun(jobId, { ok: false, skipped: 'suspended', trigger, ms: 0, detail: `멈춘 위임 잡 — ${job.suspended}`, runId: ownRunId }); return; }   // v2.793 F3
   // v2.719(감사 R1-07 후속): live 에서는 데모 잡(가짜 vCenter·사본)을 수동 실행으로도 돌리지 않는다 — 실패 기록·감사 로그만 쌓인다.
   if (!isMockMode() && isVmCloneDemoJob(job)) {
-    recordRun(jobId, { ok: false, skipped: 'demo-job', detail: '데모(mock) 모드에서 만든 잡이라 실행하지 않았습니다 — 지우고 실제 VM 으로 새로 만드세요.', ms: 0 });
+    recordRun(jobId, { ok: false, skipped: 'demo-job', detail: '데모(mock) 모드에서 만든 잡이라 실행하지 않았습니다 — 지우고 실제 VM 으로 새로 만드세요.', ms: 0, runId: ownRunId });
     return;
   }
   _running.jobId = jobId; _running.kind = 'backup'; _running.opId = ''; _running.startedAt = Date.now();
@@ -337,6 +345,7 @@ async function runJobBody(jobId, trigger) {
   setPhase('시작');
   const t0 = Date.now();
   const stale = interruptedRunOf(job); // v2.741(TIMING-01): 이전 프로세스가 끝내지 못한 실행 — 새 스냅샷을 만들기 전에 정리한다
+  const runId = ownRunId || (trigger === 'resume' ? stale?.runId || '' : '');   // 재시작 뒤 자동 재실행은 끊긴 실행의 번호를 잇는다
   let recoveryNote = '';              // 정리 결과(이번 실행 결과 뒤에 붙인다)
   let recovered = !stale;             // 정리를 마쳤는가(그 뒤의 실패는 이번 실행의 실패다 — 정리를 다시 미루지 않는다)
   let nfsDestDir = '';                // v2.767(R2-B3-3): 이번 실행의 NFS 백업 폴더 — 실패하면 불완전 폴더를 지운다
@@ -345,7 +354,7 @@ async function runJobBody(jobId, trigger) {
     detail = `${detail}${recoveryNote}`;
     closePhase();
     recordedPhases = phases.length;
-    recordRun(jobId, { ok, detail, ms: Date.now() - t0, trigger, phases, ...extra });
+    recordRun(jobId, { ok, detail, ms: Date.now() - t0, trigger, phases, runId, ...extra });
     logAudit({ user: `vm-clone(${trigger})`, action: ok ? 'VM 복제 성공' : 'VM 복제 실패', target: `${job.vcenterId}/${job.vmName}`, detail: String(detail).slice(0, 200) });
     // _running 은 여기서 내리지 않는다 — runJob 의 finally 가 스냅샷 병합·로그아웃 뒤에 내린다(TIM2604-02).
   };
@@ -383,7 +392,7 @@ async function runJobBody(jobId, trigger) {
     // v2.793: 엣지 위임(site) vCenter 는 이 노드가 로그인하지 않는다 — 담당 엣지가 위임 잡으로 실행한다(central/vmCloneEdge.js).
     //   스케줄러가 이미 거르고 화면의 '지금 실행' 은 엣지로 보내므로 여기 오는 것은 예외 경로다 — 조용히 넘기지 않고 남긴다.
     if (vcCfg.collectMode === 'site') {   // collectMode 로 본다 — 점검중·꺼진 위임 vCenter 도 위임이다(반증 검토 F1)
-      recordRun(jobId, { ok: false, skipped: 'delegated', trigger, ms: 0, detail: '이 vCenter 는 엣지 위임(site) 수집이라 이 포탈은 로그인하지 않습니다 — 담당 엣지가 실행합니다.' });
+      recordRun(jobId, { ok: false, skipped: 'delegated', trigger, ms: 0, detail: '이 vCenter 는 엣지 위임(site) 수집이라 이 포탈은 로그인하지 않습니다 — 담당 엣지가 실행합니다.', runId: ownRunId });
       return;
     }
     const vmRef = morefOf(job.vmId, job.vcenterId);
@@ -398,7 +407,7 @@ async function runJobBody(jobId, trigger) {
         let detail = `건너뜀 — ${authStopText(st, `vCenter 인증 실패로 주기 수집이 멈춰 있어 스케줄 실행을 하지 않았습니다(실패 ${st.attempts}회). 비밀번호를 고치거나 설정 › vCenter 의 연결 테스트가 성공하면 다시 실행합니다.`)} '지금 실행' 은 막지 않습니다.`;
         const why = isUnreadStop(st) ? '인증 정지 기록 읽기 오류' : 'vCenter 인증 실패 정지';   // 127회차: 못 읽음 정지를 '인증 실패 정지(0회)' 라고 적지 않는다
         if (stale) detail += ` ${postponeRecovery(jobId, stale, why).text}`;
-        recordRun(jobId, { ok: false, detail, ms: Date.now() - t0, skipped: 'auth-stopped', authStopped: authStopView(st) });
+        recordRun(jobId, { ok: false, detail, ms: Date.now() - t0, skipped: 'auth-stopped', authStopped: authStopView(st), trigger });
         logAudit({ user: `vm-clone(${trigger})`, action: isUnreadStop(st) ? 'VM 복제 건너뜀(인증 정지 기록 읽기 오류)' : 'VM 복제 건너뜀(인증 정지)', target: `${job.vcenterId}/${job.vmName}`, detail: detail.slice(0, 200) });
         console.warn(`[vmclone] ${job.vcenterId}/${job.vmName}: ${why} — 스케줄 실행 건너뜀${isUnreadStop(st) ? '' : `(${st.attempts}회)`}`);
         _running.jobId = null; _running.phase = '';
@@ -418,7 +427,7 @@ async function runJobBody(jobId, trigger) {
       if (!r.ok) {
         // 새 스냅샷을 겹쳐 만들지 않는다 — 다음 시도까지 이 잡은 실행하지 않는다.
         const p = postponeRecovery(jobId, stale, r.error);
-        recordRun(jobId, { ok: false, skipped: p.gaveUp ? 'restart-cleanup-gave-up' : 'restart-cleanup-pending', detail: p.text, ms: Date.now() - t0 });
+        recordRun(jobId, { ok: false, skipped: p.gaveUp ? 'restart-cleanup-gave-up' : 'restart-cleanup-pending', detail: p.text, ms: Date.now() - t0, trigger, runId: p.gaveUp ? runId : ownRunId });   // 자동 재실행이 정리를 미룬 것은 끝이 아니다 — 번호를 적지 않는다
         if (p.gaveUp) logAudit({ user: `vm-clone(${trigger})`, action: 'VM 복제 재시작 정리 포기', target: `${job.vcenterId}/${job.vmName}`, detail: p.text.slice(0, 200) });
         await c.logout().catch(() => {});
         return;
@@ -430,7 +439,7 @@ async function runJobBody(jobId, trigger) {
       const tooOld = Number(stale.at) > 0 && Date.now() - Number(stale.at) > RESUME_EXPIRE_MS;
       if (trigger === 'resume' && (atLimit || tooOld)) {
         const detail = `재시작으로 중단된 실행을 정리했습니다${recoveryNote.replace(' · 재시작 정리', '')} — ${atLimit ? `자동 재실행 상한(${RESUME_LIMIT}번)에 닿아` : '시작한 지 48시간이 넘어'} 다시 실행하지 않습니다. 다음 실행은 평소대로 합니다.`;
-        recordRun(jobId, { ok: false, skipped: 'restart-interrupted', detail, ms: Date.now() - t0 });
+        recordRun(jobId, { ok: false, skipped: 'restart-interrupted', detail, ms: Date.now() - t0, trigger, runId });
         await c.logout().catch(() => {});
         return;
       }
@@ -478,7 +487,7 @@ async function runJobBody(jobId, trigger) {
       // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 디스크에 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
       //   v3.80 3차: 기록은 대기열 원자 쓰기(스레드 풀) — 디스크에 닿을 때까지 이 실행만 기다린다(jobsDurable — 주 스레드는 fsync 를 기다리지 않는다).
       const snapName = `portal-clone-${stamp()}`;
-      setRunning(jobId, { trigger, vmRef, snapName, phase: 'snapshot', resumes: trigger === 'resume' && stale ? (Number(stale.resumes) || 0) + 1 : 0 });
+      setRunning(jobId, { trigger, runId, vmRef, snapName, phase: 'snapshot', resumes: trigger === 'resume' && stale ? (Number(stale.resumes) || 0) + 1 : 0 });
       await jobsDurable();
       try { snapRef = await createSnapshot(c, vmRef, { name: snapName, quiesce: job.quiesce }); }
       catch (e) {
@@ -597,9 +606,11 @@ async function runJobBody(jobId, trigger) {
     if (autoVerifyRef) enqueueAutoVerify(jobId, autoVerifyRef);
   } catch (e) {
     // v2.741: 정리를 마치기 전의 실패(vCenter 불통·로그인 실패)면 정리를 미룬다 — 다음 틱마다 다시 로그인하지 않게.
-    if (stale && !recovered) recoveryNote = ` · ${postponeRecovery(jobId, stale, e.message).text}`;
+    //   이어받은 실행 번호도 적지 않는다 — 10분 뒤 다시 하는 실행이 끝이다(적으면 나중에 성공해도 요청한 쪽에는 '실패' 로 굳는다).
+    let pending = false;
+    if (stale && !recovered) { const p = postponeRecovery(jobId, stale, e.message); pending = !p.gaveUp; recoveryNote = ` · ${p.text}`; }
     // v2.767(R2-B3-3): 실패한 NFS 백업의 불완전 폴더(manifest 없음)는 지운다 — 남기면 다음 보존 계산·복구 때 온전한 백업으로 오인된다.
     const partialNote = nfsDestDir ? cleanupPartialNfs(job, { destDir: nfsDestDir }).replace('중단된 NFS 백업', '실패한 NFS 백업') : '';
-    done(false, `${e.message}${partialNote}`);
+    done(false, `${e.message}${partialNote}`, pending ? { runId: ownRunId } : {});
   }
 }

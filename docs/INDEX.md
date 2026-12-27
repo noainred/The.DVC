@@ -18,7 +18,7 @@
 | [API.md](API.md) | **API 레퍼런스 — 전 엔드포인트**(자동 생성, 개수는 생성 문서 머리말 참조). 그룹·게이트·권한·소스 위치 |
 | [API-PUBLIC.md](API-PUBLIC.md) | **외부 포탈 연동 가이드** — 공개 조회 API(`/api/v1`) 인증·계약·필드·오류·예제 |
 | [OPS-SAN-STORAGE.md](OPS-SAN-STORAGE.md) | **SAN 스토리지 성능 운영 안내**(v2.955) — 준비(시리얼 · REST · 표본 토글) · 현황 · 상세 · 점검(확인 불가의 뜻 · 기준 · 이력 · 알림 · 월간 보고서) · 공개 API · 문제 해결 |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | **코드 지도와 데이터 흐름** — 모듈 배치, 중앙↔엣지 6방향, 시계열 DB 20종, 폴러 규약 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | **코드 지도와 데이터 흐름** — 시스템 구성도·서비스 구성도, 모듈 배치, 중앙↔엣지 6방향, 시계열 DB 20종, 폴러 규약 |
 | [ENV.md](ENV.md) | **환경변수 레퍼런스**(자동 생성, 개수는 생성 문서 머리말 참조) — 분류·기본값·정의 위치 |
 | [CONFIG-FILES.md](CONFIG-FILES.md) | **설정·데이터 파일 레퍼런스**(자동 생성, 개수는 생성 문서 머리말 참조) — 용도·원자적 쓰기·권한·지우면 생기는 일 |
 
@@ -145,7 +145,7 @@
 | [2026-08-29-opus.MD](2026-08-29-opus.MD) | 소스 버그 감사 — 2026-08-29 (Opus) |
 | [2026-08-29-sonnet.md](2026-08-29-sonnet.md) | 2026-08-29 소스 전체 버그 감사 (Sonnet) |
 | [AIRGAP-LLM-SETUP-GUIDE.md](AIRGAP-LLM-SETUP-GUIDE.md) | 에어갭 LLM 서버 구축 가이드 — Rocky Linux 9 + NVIDIA A40(24GB vGPU) + Ollama + Qwen |
-| [API-PUBLIC.md](API-PUBLIC.md) | 공개 조회 API (`/api/v1`) — 외부 포탈 연동 가이드 |
+| [API-PUBLIC.md](API-PUBLIC.md) | 공개 API (`/api/v1`) — 외부 포탈 연동 가이드 |
 | [API.md](API.md) | API 레퍼런스 (전 엔드포인트) |
 | [ARCH-CHECK.md](ARCH-CHECK.md) | 아키텍처 점검(특수 기능 › 포탈 점검) — 판정 계약 (v2.614) |
 | [ARCH-HEAVY-JOB-ISOLATION.md](ARCH-HEAVY-JOB-ISOLATION.md) | 대용량 작업 격리 아키텍처 — vCenter 수집 프로세스 분리 vs worker_threads |
@@ -233,6 +233,7 @@
 | [INSTALL.md](INSTALL.md) | 설치 가이드 (The Davinci Virtual Platform) |
 | [MAINTENANCE-PAGE.md](MAINTENANCE-PAGE.md) | 업데이트·재시작 안내 페이지 (다운타임 안내) |
 | [NETWORK-COMMS-FIREWALL.md](NETWORK-COMMS-FIREWALL.md) | 네트워크 통신 · 방화벽 오픈 가이드 (The DVC Portal) |
+| [OBSIDIAN.md](OBSIDIAN.md) | 옵시디언 노트 — 개발 내용을 볼트로 옮기는 도구 |
 | [OPS-SAN-STORAGE.md](OPS-SAN-STORAGE.md) | SAN 스토리지 성능 — 운영 안내 |
 | [PERF-AUDIT-2026-09-13.md](PERF-AUDIT-2026-09-13.md) | 성능·보안 전수조사 (2026-09-13, v2.503.0) |
 | [RELEASE-SIGNING.md](RELEASE-SIGNING.md) | 릴리스 서명(배포자 서명 검증) |
@@ -248,5 +249,5 @@
 | [WORKLOG-2026-08-01.md](WORKLOG-2026-08-01.md) | 작업 기록 — 권한 세분화 · 로그인 테마 · 계정 정책 · 보안 감사 (2026-08-01) |
 | [focusmon-rhel-check.md](focusmon-rhel-check.md) | 서버 집중 모니터링 — 실서버 확인 도구(RHEL 7) |
 
-`docs/*.md` 106개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
+`docs/*.md` 107개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
 <!-- arch-doc:docs:end -->

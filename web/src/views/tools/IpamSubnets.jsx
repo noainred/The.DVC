@@ -18,22 +18,36 @@ import Select from '../../components/Select.jsx';
 const SORTS = [['used', '사용률 높은 순'], ['base', '대역 순']];
 
 /** 왼쪽 대역 목록 — 찾기 · 칩(전체 · 80% 이상 · 용도 없음 · 정책 있음) · 정렬 · 고른 대역 표시. 한 번에 그리는 줄은 limit(정렬 뒤 자른다). */
-export function SubnetList({ subnets, base, onPick, err, limit = 300 }) {
+export function SubnetList({ subnets, base, onPick, err, limit = 300, initialChip = 'all', corp = null, onClearCorp = null }) {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('used');
-  const [chip, setChip] = useState('all');
-  const chipCounts = useMemo(() => subnetChipCounts(subnets), [subnets]);
+  const [chip, setChip] = useState(initialChip);
+  // v3.135(시안 ① 현황 '법인별' — 행을 누르면 그 법인의 대역으로): 법인 vCenter 가 하나라도 쓰는 대역만(대역 목록의 vcIds — 서버 subnetsFromRows)
+  const inCorp = useMemo(() => {
+    if (!corp || !Array.isArray(subnets)) return subnets;
+    // 법인별 표의 '대역' 칸과 같은 집합 — 그 법인 주소가 있는 /24(ipamHomeCorp.corpRows bases · 스캔만 있는 대역 포함). 옛 호출(bases 없음)은 vcIds 로.
+    if (Array.isArray(corp.bases)) { const bs = new Set(corp.bases); return subnets.filter((s) => bs.has(s.base)); }
+    const ids = new Set((corp.vcenterIds || []).map(String));
+    return subnets.filter((s) => (s.vcIds || []).some((id) => ids.has(String(id))));
+  }, [subnets, corp]);
+  const chipCounts = useMemo(() => subnetChipCounts(inCorp), [inCorp]);
   const list = useMemo(() => {
-    const f = filterSubnets(subnets, q).filter((s) => subnetChipMatch(chip, s))
+    const f = filterSubnets(inCorp, q).filter((s) => subnetChipMatch(chip, s))
       .map((s, i) => ({ ...s, i, occ: occOf(s), pct: (occOf(s) / 254) * 100 })); // v3.5.0: 점유 = 대장 + 예약 + DHCP
     if (sort === 'used') f.sort((a, b) => (b.pct - a.pct) || (a.i - b.i));
     return f;
-  }, [subnets, q, sort, chip]);
+  }, [inCorp, q, sort, chip]);
   const shown = list.slice(0, limit);
   return (
     <section className="card ipam-netlist" aria-label="대역 목록">
       <div className="ipam-netlist-top">
         <input className="input" type="search" aria-label="대역 · 용도 · vCenter 찾기" placeholder="대역 · 용도 · vCenter 찾기 — 10.20.30" value={q} onChange={(e) => setQ(e.target.value)} />
+        {corp && (
+          <div className="flex gap" style={{ alignItems: 'center', fontSize: 12, flexWrap: 'wrap' }}>
+            <span className="ipam-fchip on" style={{ cursor: 'default' }}>법인 {corp.name} · vCenter {(corp.vcenterIds || []).length}</span>
+            {onClearCorp && <button type="button" className="ipam-link" onClick={onClearCorp}>법인 거르기 풀기</button>}
+          </div>
+        )}
         <div className="ipam-chips" role="group" aria-label="대역 거르기">
           {SUBNET_CHIPS.map(([k, l]) => (
             <button key={k} type="button" className={`ipam-fchip${chip === k ? ' on' : ''}`} aria-pressed={chip === k} onClick={() => setChip(k)}>
@@ -47,7 +61,7 @@ export function SubnetList({ subnets, base, onPick, err, limit = 300 }) {
               {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </Select>
           </label>
-          <span className="muted" style={{ marginLeft: 'auto' }}>{(subnets || []).length.toLocaleString()}개 중 {list.length.toLocaleString()}개{list.length > shown.length ? ` · 앞 ${shown.length}개` : ''}</span>
+          <span className="muted" style={{ marginLeft: 'auto' }}>{(inCorp || []).length.toLocaleString()}개 중 {list.length.toLocaleString()}개{list.length > shown.length ? ` · 앞 ${shown.length}개` : ''}</span>
         </div>
       </div>
       {err && <div className="banner warn" style={{ margin: '0 10px 8px' }}>대역 목록을 읽지 못했습니다(0개라는 뜻이 아닙니다){(subnets || []).length ? ' — 아래는 직전에 받은 목록입니다' : ''}: {err}</div>}

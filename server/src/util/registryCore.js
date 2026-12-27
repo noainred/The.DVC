@@ -385,6 +385,19 @@ export function devicesForThisNode(list, { agentName = '', isEdge = false } = {}
   });
 }
 
+/**
+ * 엣지가 중앙에서 받은 목록으로 제 몫을 바꿀 때 남길 것(남의 몫 · 이 노드에서 등록한 것)과 지금까지의 제 몫 id(순수).
+ *   ⚠ 받은 목록에 있는 id 는 담당 이름이 달라도 남기지 않는다 — 엣지 이름을 바꾸면 옛 이름의 항목이 남아 같은 id 가 둘이 되고, 수집은 새 항목으로 판정하고 옛 항목으로 접속해
+ *   비밀번호를 고친 장비에 옛 비밀번호가 주기마다 나갔다(재현 — 스토리지 · SAN · CVP). 이름 비교는 devicesForThisNode 와 같은 agentKey.
+ * @returns {{ keep: object[], mine: Set<string> }}
+ */
+export function splitForPull(list, pulled, agentName) {
+  const me = agentKey(agentName);
+  const got = new Set((Array.isArray(pulled) ? pulled : []).map((d) => String(d?.id)));
+  const own = (d) => agentKey(d?.agent) === me;
+  return { keep: list.filter((d) => !own(d) && !got.has(String(d?.id))), mine: new Set(list.filter(own).map((d) => String(d.id))) };
+}
+
 /** 특정 엣지 몫 장비(중앙의 config 서빙용). 이름이 비면 빈 배열 — 빈 이름이 중앙 직접 장비(agent '')와 짝지어지지 않게. */
 export function devicesForAgent(list, agentName) {
   const me = agentKey(agentName);

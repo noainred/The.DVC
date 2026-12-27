@@ -48,7 +48,7 @@ export const MIGRATABLE = [
   //   README 4단계로 원본을 지우면 실제로 소실된다. 아래 dbFilesInCode() 회귀 테스트가 재발을 막는다.
   { file: 'sanswitch-perf.db', label: 'SAN 스위치 포트 처리량 이력(v2.410)' },
   { file: 'rma-history.db', label: '원격 명령(RMA) 실행 이력(v2.416)' },
-  { file: 'keyvault.db', label: '키볼트 — 대상 전용 계정의 비밀 값(암호문) · 변경 이력(값 없음)' },
+  { file: 'keyvault.db', label: '키볼트 — 대상 전용 · 구분 전체 계정의 비밀 값(암호문) · 사용자 구분 · 변경 이력(값 없음)' },
   { file: 'pwrotate.db', label: '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v3.92)' },
   { file: 'rma-tests.db', label: '원격 명령(RMA) 점검 결과(v2.418)' },
   { file: 'dirusage.db', label: '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)' },
@@ -77,6 +77,7 @@ export const MIGRATABLE = [
   { file: 'focusmon.db', label: '서버 집중 모니터링 기록(서버별 1분 묶음 · 프로세스 상위 30 — 30일, v2.976)' },
   { file: 'isidu.db', label: '아이실론 디렉터리 사용량 이력(사용자 폴더 크기 — 조사마다 전체, v2.736)' },
   { file: 'disk-bad.db', label: '디스크 배드 섹터 이력(iDRAC Lifecycle 로그 · 시리얼 이력, v3.8.0)' },
+  { file: 'publicapi-actions.db', label: '연동 키 쓰기 — 승인 요청 · 중복 방지 기록(빠지면 같은 실행이 두 번 돌 수 있다) · 쓰기 기록(v3.140)' },
   // vcenter-logs.db 는 **이미 자체 경로 설정**(설정 › 로그 수집의 storagePath)이 있어 제외한다 —
   // 두 곳에서 경로를 제어하면 어느 쪽이 이겼는지 알 수 없다(그 화면에서 옮기세요).
   // ipam.db 는 **외부 프로그램이 경로를 고정해 읽는 공유 파일**이라 기본 대상에서 제외한다

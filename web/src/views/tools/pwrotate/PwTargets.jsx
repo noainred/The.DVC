@@ -7,22 +7,25 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, TWIN_HELP, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, NAME_CELL, Note, OtpField, StaleNote, TWIN_HELP, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
 export default function PwTargets({ status, onNew }) {
   const labels = status.labels;
   const [kind, setKind] = useState('os');
-  const [data, setData] = useState(null);
+  // 답과 오류에 **그 종류**를 함께 적는다 — 종류를 바꾸면 앞 종류의 표도 오류도 지금 종류의 것처럼 보이지 않는다. 종류 단추 · 새로고침 줄은 오류 · 읽는 중에도 그대로 둔다(예전에는 한 번 실패하면 줄째 사라져 다른 종류로 갈 수도 다시 읽을 수도 없었다 — 반증 secweb-7).
+  const [got, setGot] = useState(null);         // { kind, r }
+  const [failed, setFailed] = useState(null);   // { kind, text }
+  const data = got?.kind === kind ? got.r : null;
+  const err = failed?.kind === kind ? failed.text : '';
   const [extra, setExtra] = useState([]);
-  const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
   useEffect(() => {
     const my = ++seq.current;
     Promise.all([fetchJson('/admin/pwrotate/targets', { kind }), fetchJson('/admin/pwrotate/extra-targets')])
-      .then(([t, x]) => { if (my === seq.current) { setData(t); setExtra(x.rows || []); setErr(''); } }).catch((e) => { if (my === seq.current) setErr(e.message || '대상 목록을 읽지 못했습니다'); });
+      .then(([t, x]) => { if (my === seq.current) { setGot({ kind, r: t }); setExtra(x.rows || []); setFailed(null); } }).catch((e) => { if (my === seq.current) setFailed({ kind, text: e.message || '대상 목록을 읽지 못했습니다' }); });
   }, [kind, tick]);
   const [dcSel, setDcSel] = useState(() => new Set());
   const [typeSel, setTypeSel] = useState(() => new Set());
@@ -40,11 +43,9 @@ export default function PwTargets({ status, onNew }) {
     hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.noChannelText, r.vmFolder, r.adDc, r.twin?.name],
   }), [data, only, dcSel, typeSel, q, labels]);
 
-  if (err && !data) return <ErrorBox message={err} />;
-  if (!data) return <div className="card muted">대상 목록을 읽는 중…</div>;
-  const all = data.rows || [];
+  const all = data?.rows || [];
   const n = (f) => all.filter(f).length;
-  const reload = () => setTick((x) => x + 1);
+  const reload = () => { if (!data) setFailed(null); setTick((x) => x + 1); };
   const mark = (key, k) => act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), k ? '종류를 지정했습니다.' : '종류 지정을 풀었습니다.').then(() => { setOtp(''); reload(); });
   const addExtra = async () => {
     const servers = parseExtraLines(lines, corp);
@@ -54,14 +55,15 @@ export default function PwTargets({ status, onNew }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-      <StaleNote error={err} />
-      <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
-        <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { setKind(k); setData(null); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>
+      <div data-pw-kinds="" style={{ ...rowStyle, justifyContent: 'space-between' }}>
+        <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { if (k === kind) return; setKind(k); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>
         <div style={rowStyle}>
           <button type="button" className="btn" onClick={reload}>새로고침</button>
           <button type="button" className="login-btn" disabled={!picked.size} onClick={() => onNew({ kind, keys: [...picked], label: '' })} style={{ minHeight: 34, width: 'auto', padding: '0 14px' }}>고른 {picked.size}대로 회차 만들기</button>
         </div>
       </div>
+      {data ? <StaleNote error={err} /> : err ? <ErrorBox message={err} /> : <div className="card muted">대상 목록을 읽는 중…</div>}
+      {data ? <>
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         <Kpi label="전체" value={all.length.toLocaleString()} onClick={() => setOnly('')} on={!only} />
         <Kpi label="통로 있음" value={n((r) => r.channel !== 'none').toLocaleString()} tone="green" onClick={() => setOnly(only === 'ok' ? '' : 'ok')} on={only === 'ok'} />
@@ -88,7 +90,7 @@ export default function PwTargets({ status, onNew }) {
               return (
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
-                  <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
+                  <td data-sort={r.name || ''} style={NAME_CELL}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
                   <td data-pw-channel="" style={{ minWidth: 160, maxWidth: 190, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   {/* 같은 서버(시안 ⑫ — 사용자 결정 '별도 열'): 짝이 있으면 배지 + 짝 이름, 없으면 '—'(정렬에서 항상 뒤) */}
                   {kind === 'os' ? <td data-pw-twin="" data-sort={r.twin?.key ? (r.twin.name || r.twin.key) : ''} style={{ minWidth: 200, maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.twin?.key ? <><Badge tone="blue" title={TWIN_HELP}>같은 서버</Badge> {r.twin.name || r.twin.key}</> : <span className="muted">—</span>}</td> : null}
@@ -139,6 +141,7 @@ export default function PwTargets({ status, onNew }) {
           ) : null}
         </div>
       ) : null}
+      </> : null}
     </div>
   );
 }

@@ -5,9 +5,10 @@
  */
 
 import { loadGpuGuestSettings } from './settings.js';
-import { loadPhysical, updatePhysical, physicalHostIssue } from './physicalRegistry.js';
+import { getPhysicalRaw, loadPhysical, updatePhysical, physicalHostIssue } from './physicalRegistry.js';
 import { collectVmGpuSsh, detectPhysicalGpu, gpuAuthGuard, gpuStopView, isGpuAuthError } from './sshCollect.js';
-import { authStopText } from '../util/authGuard.js';
+import { authStopLogText, authStopText, isMovedStop } from '../util/authGuard.js';
+import { pwUnprovenLogin } from '../sshaccess/loginMark.js';   // 19회차 C(덧붙임): 비밀번호를 보내지 않은 로그인은 그 비밀번호의 근거가 아니다(판정 코어 하나 — pwrotate · sshaccess · GPU 게스트와 같다)
 import { setPhysicalGpu, prunePhysicalGpu, physicalGpuCounts } from './physicalStore.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
@@ -41,14 +42,16 @@ export async function pollPhysicalOnce({ manual = false } = {}) {
     const servers = loadPhysical().filter((s) => s.enabled !== false && s.host && s.username);
     const s = loadGpuGuestSettings();
     let ok = 0; let failed = 0; let authStopped = 0;
-    await poolSettled(servers, Math.max(1, s.concurrency || 4), async (sv) => {
+    await poolSettled(servers, Math.max(1, s.concurrency || 4), async (listed) => {
+      const sv = getPhysicalRaw(listed.id) || listed;   // 차례가 온 순간의 등록부(주기 시작 때의 목록은 옛 접속처일 수 있다 — util/authGuard.js '접속처를 고치면')
       const vm = { name: sv.name, ipAddresses: [sv.host], ipAddress: sv.host };
       // 36회차 F3: 예전에 호스트명으로 등록된 항목 — 수집 경로가 쓰지 않는 주소라는 사실을 그대로 말한다('VMware Tools 가 IP 미보고' 가 아니다).
       const hostWhy = physicalHostIssue(sv.host);
       if (hostWhy) { setPhysicalGpu(sv.id, { id: sv.id, name: sv.name, host: sv.host, vcenterId: sv.vcenterId || '', error: hostWhy, errorCode: 'config', errorLabel: '주소 확인' }); failed++; return; }
       const creds = { username: sv.username, password: sv.password || '' };
-      const authDev = { id: `phys|${sv.id}`, username: sv.username, password: sv.password || '' };
+      const authDev = { id: `phys|${sv.id}`, username: sv.username, password: sv.password || '', host: sv.host, port: sv.port };
       const stop = manual ? null : gpuAuthGuard.authStopFor(authDev);
+      if (isMovedStop(stop)) return;   // 도는 사이에 등록부에서 빠진 서버 — 멈춘 것이 아니다
       if (stop) {
         // 정지 사실을 결과에 싣는다 — 조용히 건너뛰면 화면이 '마지막 값' 을 지금 값처럼 보여준다.
         setPhysicalGpu(sv.id, { id: sv.id, name: sv.name, host: sv.host, vcenterId: sv.vcenterId || '', error: authStopText(stop, `인증 실패로 주기 수집 정지(${stop.attempts}회) — 비밀번호를 고치면 자동 재개합니다`), errorCode: 'login', errorLabel: '로그인 안됨', authStopped: gpuStopView(stop) });
@@ -68,13 +71,15 @@ export async function pollPhysicalOnce({ manual = false } = {}) {
         if (!(sv.gpuModels && sv.gpuModels.length)) {
           try { const det = await detectPhysicalGpu(sv.host, creds, { timeoutMs: s.timeoutMs, port: sv.port || 22 }); if (det.gpuModels.length) updatePhysical(sv.id, { gpuModels: det.gpuModels }); } catch { /* best effort */ }
         }
-        gpuAuthGuard.clearAuthStop(authDev.id);
+        // 19회차 C(덧붙임 — 병합 담당이 찾음): 서버가 비밀번호를 묻지 않고 받아 준 로그인(none 수락 · 질문 없는 keyboard-interactive — 한 번만 모드의 onPasswordSent 가 울리지 않음)은
+        //   읽은 값은 사실이지만 그 비밀번호가 맞다는 근거가 아니다 — 인증 정지를 풀지 않는다(예전에는 풀어, 주기 수집이 확인되지 않은 비밀번호로 다시 돌았다). 판정은 sshCollect 의 sshPwSent(그 IP 의 짝).
+        if (!pwUnprovenLogin({ privateKey: creds.privateKey || null, sent: r?.sshPwSent === true })) gpuAuthGuard.clearAuthStop(authDev.id, { dev: authDev });
         ok++;
       } catch (e) {
         // v2.590: 자격증명 거부면 이 서버의 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).
         const rec = isGpuAuthError(e) ? gpuAuthGuard.markAuthStopped(authDev.id, authDev, e.message) : null;
-        if (rec) console.warn(`[gpu-physical] ${sv.name || sv.host}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
-        setPhysicalGpu(sv.id, { id: sv.id, name: sv.name, host: sv.host, vcenterId: sv.vcenterId || '', error: e.message, ...classifyErr(e), ...(rec ? { authStopped: gpuStopView(rec) } : {}) });
+        if (rec) console.warn(`[gpu-physical] ${sv.name || sv.host}: ${authStopLogText(rec)}`);
+        setPhysicalGpu(sv.id, { id: sv.id, name: sv.name, host: sv.host, vcenterId: sv.vcenterId || '', error: e.message, ...classifyErr(e), ...(gpuStopView(rec) ? { authStopped: gpuStopView(rec) } : {}) });
         failed++;
       }
     });

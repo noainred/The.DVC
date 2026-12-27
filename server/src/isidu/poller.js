@@ -36,6 +36,9 @@ import { config } from '../config.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { loadSettings, resolveTarget, edgeTargets } from './settings.js';
+import { placeWatch } from '../util/authGuard.js';
+import { accessMoved } from '../util/secretCarry.js';
+import { authGuard } from './authGuard.js';
 import { collectTarget } from './collect.js';
 import * as db from './db.js';
 import { scanStarted, scanFinished, scanProgress, pendingResumeOf, registerScanResumer, journalFor, scanQueued, scanQueuedMany, scanDequeued, queuedOf, takeQueuedBootDrops } from '../util/scanJournal.js';
@@ -192,12 +195,18 @@ function note(level, msg) {
   if (level === 'error') console.warn(`[isidu] ${msg}`);
 }
 
+/** 설정 모듈은 파일이 바뀌면 스스로 다시 읽는다 — 손으로 고친 접속처도 정지 기록에 알린다. 장비를 고른 대상은 등록부의 주소를 채운 뒤에 견준다(설정에는 주소가 없다). */
+const ACCESS = ['deviceId', 'host', 'port', 'username'];
+const notePlaces = placeWatch(authGuard, (p, n) => accessMoved(p, n, ACCESS), ACCESS);
+
 /** 이 노드가 돌 대상(실행 정보). */
 export async function targetsForThisNode() {
   if (isEdge()) return edgeTargets().targets.map((t) => ({ ...t }));
   const { listDevices } = await import('../storage/registry.js');
   const devices = listDevices();
-  return loadSettings().targets.map((t) => resolveTarget(t, { devices })).filter((r) => r && !String(r.agent || '').trim());
+  const all = loadSettings().targets.map((t) => resolveTarget(t, { devices })).filter(Boolean);
+  notePlaces(all);   // 실행 노드를 엣지로 옮긴 대상도 등록부에는 있다 — 거르기 전에
+  return all.filter((r) => !String(r.agent || '').trim());
 }
 
 /** 오래 돈 실패인가(DEV-05) — 소요 시간을 모르면 아니다(예전 규칙 그대로). */

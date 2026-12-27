@@ -1,22 +1,21 @@
 # 서버 관리자 비밀번호 일괄 변경(`pwrotate/`, v3.92) 불변조건 — 되돌리지 말 것
 
-침해 대응용: 서버 수천 대의 관리자 비밀번호를 법인별 · 단계별로 바꾸고 원장에 남긴다.
-설계 · 시안은 `docs/design/admin-password-rotation/README.md`(§4-1 설계 점검 · §4-2 저장 암호화 점검). 회귀 `test/pwrotate3920.test.js`.
+서버 수천 대의 관리자 비밀번호를 법인별 · 단계별로 바꾸고 원장에 남긴다. 설계 · 시안은 `docs/design/admin-password-rotation/README.md`(§4-1 설계 점검 · §4-2 저장 암호화 점검). 회귀 `test/pwrotate3920.test.js`.
 
 ## 비밀 값
 
 - **항상 암호화 · 암호화 정책인 포탈에서만 동작**: 원장(cur · prev · plan) · 후보(op_cands) · AD 읽기 계정 비밀번호는 `vault.sealAlways` 로만 쓴다(봉인 수준은 고정).
   전역 저장 정책이 '암호화' 가 아니면 **저장하지 않고 거절**한다(`keyReady` code `passwords-need-encryption` → 409 · `sealAlways` 도 스스로 던진다) — 평문 설치에서 이 기능만
-  따로 봉인하려고 키 파일을 만들면 S-07 흔적 판정이 포탈 전체의 비밀 저장을 잠근다(병합 반증 A1 — 재현). `keyReady` 는 조회 경로에서도 불리므로 평문 · 잠긴 정책에서는 **아무것도 만들지 않는다**(암호화 정책인데 키도 봉인 값도 없는 새 설치에서는 secretVault 가 키를 만든다 — 그 설치의 어떤 저장이든 하는 일).
+  따로 봉인하려고 키 파일을 만들면 S-07 흔적 판정이 포탈 전체의 비밀 저장을 잠근다(병합 반증 A1 — 재현). `keyReady` 는 조회 경로에서도 불리므로 평문 · 잠긴 정책에서는 **아무것도 만들지 않는다**(암호화 정책의 새 설치만 예외 — secretVault 가 키를 만든다).
   판정은 **`ledger.vaultOk` 하나** — 회차 만들기 · 새 값 만들기(`planValues` 안) · 단계 시작 · **변경 묶음마다**(도는 중에 저장 방식 · 키가 바뀌면 보내기 전에 멈춘다 — 반증 3회차 재현) · 상태 조회.
   이전 값 봉인 실패는 본 반영을 막지 않는다(`sealOldSoft` — 서버는 이미 바뀌었다). 키를 되돌릴 수 없는 설치의 탈출은 pwrotate.db 를 보관하고 새로 시작(화면 기능 없음).
   원장을 만들 때의 키와 지금 키가 같은지는 `ledger.keyCheck`(meta.keyCheck)가 본다 — 다르면 새 값을 기록하지 않는다(A2 · `secResidual1127G2Evidence` DIRECT_SEAL 의 db 항목).
   봉인에 실패하면 던진다(평문으로 내려가지 않는다). 읽기는 `openStrict` — 못 읽은 값을 빈 문자열로 바꾸지 않는다.
-  `pwrotate.db` 는 `SECRET_FILES` 에 넣지 않는다(JSON 봉인 대상이 아니다 — 칸 단위로 이미 봉인).
+  `pwrotate.db` 는 `SECRET_FILES` 에 넣지 않는다(칸 단위로 이미 봉인).
 - **값을 싣는 응답은 셋뿐**(아래 v3.94 요약 — 한 대 · 한 칸 · 본인 OTP · no-store · 감사 · 이력).
   목록 · 상태 · CSV · 감사 로그 · 오류 문구 · 콘솔에는 값도 지문도 없다. '전체 보기' · 평문 내보내기를 만들지 말 것.
 - 지문(`ledger.fingerprint`)은 설치본마다 다른 키의 HMAC(base64url 22자)이다 — 같은 값인지 대조하는 데만 쓴다. `sanitize.js` 의 지문 정규식을
-  16진 전용으로 되돌리면 시도 기록 · 이전 값이 전부 버려진다(실제 있었던 결함 — 테스트가 고정).
+  16진 전용으로 되돌리면 시도 기록 · 이전 값이 전부 버려진다(테스트가 고정).
 - 서버로 가는 값은 **표준 입력**(SSH: `chpasswd` · `sudo -S` · `su`)이나 **0600 일회용 파일**(게스트: 스크립트가 읽자마자 지운다)로만. 명령줄 · 환경 변수 금지.
 - 회차를 닫거나 취소하면 후보를 지운다. 회차 비밀 문구 · 씨앗 · 단일 비밀번호는 저장하지 않는다(풀 수 없는 지문만 — 같은 회차에서 같은 값인지 대조).
 
@@ -29,7 +28,7 @@
 - 프로세스가 죽었다 뜨면 `runner.recover` 가 running → paused, 돌던 대상은 보냈으면 sent · 아니면 pending 으로 돌린다. 자동으로 이어 돌리지 않는다.
 - **사전 점검은 아무것도 바꾸지 않는다**(`linux.probeScript` · `windows.winProbeScript` 에 바꾸는 명령 금지 — 테스트가 스크립트를 실제로 돌린다).
 - **시험 단계는 시험 대수까지**: 서버를 직접 골라도(`keys`) `pickWave` 가 시험 대수에서 자르고 러너가 넘는 요청을 400 으로 거부한다. 키 목록은 시험 단계에서만 듣는다
-  (반증 D1 — 키 목록으로 시험 상한 · 2인 승인을 건너뛰어 전 대상을 한 번에 바꿀 수 있었다).
+  (반증 D1 — 키 목록으로 전 대상을 한 번에 바꿀 수 있었다).
 - **변경 명령의 종료 코드를 못 받으면 '결과 모름'**(`{ok:false, unknown:true}` — Linux · Windows 같다). '바뀌지 않음' 으로 단정하지 않고 새 값 인증으로 확정한다(D2).
 - 다시 돌리는 부분 변경 서버는 이 회차가 이미 검증한 계정(`input.done` — 원장 이력 기준)을 건너뛴다(D5). `recover` 는 '보냄' 이력이 있으면 대기로 되돌리지 않는다(D6).
 - 대상 상태 12종 · 사유는 `classify.js` 하나. 못 읽음 · 결과 모름을 '미변경' 이나 '변경됨' 에 넣지 않는다(따로 센다 · `ATTENTION`).
@@ -60,32 +59,34 @@
 ## 그 밖
 
 - AD 연결(`ad.js`)은 `ldaps://` 만. 주소 · 계정이 바뀌면 저장 비밀번호를 승계하지 않는다. 목록을 끝까지 못 읽은 법인은 '미가입' 이 아니라 '모름'.
-- 포탈 수집 계정 갱신(`credsync.js`)은 **검증이 끝난 뒤** · **계정 이름이 같은 저장 항목만**. 서버 등록부(bmstor)는 **그 서버만의 저장 비밀번호일 때만**(`bmSharedReason` — 공통 계정 credRef ·
-  SSH 키 keyRef · 계층 지정 inherit · 주소만 addrOnly 는 건너뛰고 사유를 메모에 — 건드리면 다른 서버의 값 · 승인 · 표지가 깨진다 A6).
-- 서버 등록부의 Windows 서버(`os:'windows'`)는 `bm-windows` · 법인은 그 서버의 `vcenterId`(A7). SSH 는 `singlePasswordAttempt: true`(A8 — k-i 가 같은 값을 한 번 더 보낸다).
-- 파일 유무는 `fileMissing`(ENOENT 만 없음 A3). 라우트 오류 래퍼는 `pwSafe`(미들웨어 아님 A4).
-- 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 2만 대 기준: 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
+- 포탈 수집 계정 갱신(`credsync.js`)은 **검증이 끝난 뒤** · **계정 이름이 같은 저장 항목만**. 서버 등록부(bmstor)는 **그 서버만의 비밀번호일 때만**(`bmSharedReason` — credRef ·
+  keyRef · inherit · addrOnly 는 건너뛰고 사유를 메모에 — 건드리면 다른 서버의 값 · 승인 · 표지가 깨진다).
+- **공통 계정 서버는 바꾸기 전에 ‘이 서버만의 비밀번호’ 줄을 둔다**(v3.130 · `splitShared.js` → `bm-storage.json splits`): 계정 지정은 그대로다 — 서버 칸으로 옮기던 판은 재배포 · CSV · 계정 삭제 · 기능 제한이 함께 깨졌다(재현).
+  두기 · 적기 · 되돌리기의 단위는 대상 번호가 아니라 **그 주소의 등록 항목 전부**(`credsync.bmFinder`) · 같은 서버 · 같은 iDRAC 인가는 `storeEntry`(`unsureOf` · `bmcRel`) 하나 — 모르면 적지 않고 말한다(`hold`). 바뀌지 않은 것이 분명할 때만 되돌린다(‘되돌림’ 은 아니다).
+- 서버 등록부의 Windows 서버(`os:'windows'`)는 `bm-windows` · 법인은 그 서버의 `vcenterId`. SSH 는 `singlePasswordAttempt: true`(k-i 가 같은 값을 한 번 더 보낸다).
+- 파일 유무는 `fileMissing`(ENOENT 만 없음). 라우트 오류 래퍼는 `pwSafe`(미들웨어 아님).
+- 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
 - 정직한 한계: WinRM · iDRAC · ESXi · Windows 게스트 · AD 는 **실기로 확인하지 못했다**(가짜 통로뿐) · SSH 는 호스트 키 승인 먼저.
 
 ## v3.93 · v3.94 — 요약(풀이 · 근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93' · '규칙 기록 v3.94')
 
-회귀 `pwrotateWinrm3930` · `pwrotateHunt3930` · `pwrotateLeft3940{a,b,c,d,e}`.
+회귀 `pwrotate{Winrm3930,Hunt3930,Left3940*}`.
 - **WinRM 통로(`chWinrm.js`)**: 물리 Windows · HTTPS + NTLMv2 · 포트는 설정 `winrmPort` · 값은 표준 입력(Send)으로만 · 인증서 미승인은 `hostkey` · 로그인 계정이 아닌 계정의 확인은 열린 로그인 안에서(`validateNeedsLogin` — 그 계정으로 직접 로그인하지 않는다).
 - **단계는 법인마다 유도**(`ops.stageTally` · `corpStage`) · 시험은 회차에 한 번 · 남은 서버 전부는 전체 단계(2인 승인) · 시험 대수 상한(`pilotCap`). `ops.wave` 로 다음 단계를 계산하지 말 것(화면은 `opView.stages`).
 - **검증은 보낸 계정만 · 보낸 값으로만**(`verifyInput`) · 보낸 계정이 없는 '변경 보냄' 은 원장으로 판정 · 잠긴 Linux 계정은 바꾸지 않고(`rootChangeSh`) 예정 값을 버린다.
 - **시한은 호출을 실제로 끊는다**(`exec.sessionView` — 게스트 · ESXi): 보내기 전에 끊기면 미변경(`unreachable/timeout`), 보낸 뒤면 결과 모름(`sent`). 시한 뒤에는 검증 · 되돌리기 · 다음 계정을 시작하지 않는다.
 - **nologin 셸 계정**은 su 로 확인할 수 없다 — root 권한에서 shadow 해시 대조(`linux.hashCheckSh` · 값은 표준 입력)로 확인하고 사유(`nologin-hash` · `nologin-changed`)를 남긴다. root 의 `su` 는 검증이 아니다(비밀번호를 묻지 않는다).
-- **약화하는 설정 변경은 다른 설정 소유자의 승인**(`settings.weakenings` · `proposeSettings` — 2인 승인 끔 · 단계 줄임 · 비율 올림(**승인 없이 닿는 최대 비율** = 끝에서 둘째 값도) · 시도 상한 올림 · 차단기 완화 · 허용 창 끔 · 넓힘 · 옮김(시간대 포함) · 되돌리기 끔 · 재검증 끔 · Windows 재설정 · 새 값 기준 낮춤). 대기는 메모리 전용 · 시한 · 요청자 ≠ 승인자 · 다른 사람의 대기 요청은 덮어쓰지 않음(409) · 승인 상자는 바뀌는 칸 전부(`settingsDiff`) · 승인자가 없으면 즉시 적용 + 감사. 약화 칸을 더하면 `WEAKEN_TEXT` 와 시험에 함께.
+- **약화하는 설정 변경은 다른 설정 소유자의 승인**(`settings.weakenings` · `proposeSettings` — 칸 목록은 `WEAKEN_TEXT` · 비율은 **승인 없이 닿는 최대 비율** = 끝에서 둘째 값도). 대기는 메모리 전용 · 시한 · 요청자 ≠ 승인자 · 남의 대기 요청은 덮어쓰지 않음(409) · 상자는 바뀌는 칸 전부(`settingsDiff`) · 승인자가 없으면 즉시 적용 + 감사. 약화 칸을 더하면 시험에 함께.
 - **값을 싣는 응답은 셋**: `/ledger/reveal`(`dropped` = 버린 예정 값 포함) · `/ledger/offsite`(사람이 넣은 문구로 봉인한 사본) · `/ledger/rederive`(씨앗을 본문으로 다시 받아 한 대 재계산 — 씨앗은 저장 · 감사 · 로그에 없다 · 지문 열쇠를 못 열면 대조 없이 계산하고 `seedChecked:false`).
 - **이력 정리(`prune.js`)**: 진행 중 회차의 이력 · 시도 기록과 계정별 가장 최근 값 행은 지우지 않는다 · `ledger` 표는 지우지 않는다 · 6시간 스로틀(기동 첫 틱 금지).
-- **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
+- **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address` · 같은 장비인지 모르면 `duplicate-unsure`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
 - **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
-- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
+- **저장 계정 갱신**: 엣지는 자기 등록부를 그 묶음이 받은 값으로 · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
 - **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(새 값 검증 · 통한 재검증이 지운다). 보내지 않은 서버의 상태는 바꾸지 않는다.
 - 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 묶음은 인출 직전에 다시 판정(`guard`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`.
-- **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
+- **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳 · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
 - **v3.116**(`pwrotateHunt3116a~e` · README '규칙 기록 v3.116'): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
 - **v3.118**(`pwrotateTwinMemo3118` · README '규칙 기록 v3.118'): **짝(같은 서버의 다른 통로) 값을 읽거나 서버에 넣지 않는다** — 서버 단위 잠금 + 메모(`op_targets.hint` · 거부된 그 계정을 짝이 검증했을 때만 · 인증 0회)뿐 · 검증 경유를 시도 상한으로 막지 않는다 · 경유가 막힌 계정은 통로에 보내지 않는다.
 - **알고 남긴 것**: 설계 README 같은 이름의 절.

@@ -1143,7 +1143,7 @@ function replace(c, x, entries, user, { touch = true } = {}) {
  * @param {string} user
  * @param {{ access?: object, known?: Set<string>|null, auto?: { assignee: string, reason: string }|null, requestOnly?: boolean }} [opts]
  */
-export function createIssue(body, user, { access = FULL_ACCESS, known = null, auto = null, requestOnly = false, origin = null } = {}) {
+export function createIssue(body, user, { access = FULL_ACCESS, known = null, auto = null, requestOnly = false, origin = null, dryRun = false } = {}) {
   const c = load();
   if (c.issues.length >= LIMITS.issueMax) throw limitError(`이슈는 ${LIMITS.issueMax}건까지 보관합니다 — 관리자에게 지난 이슈 정리를 요청하세요`);
   if (requestOnly) {
@@ -1192,6 +1192,7 @@ export function createIssue(body, user, { access = FULL_ACCESS, known = null, au
     ],
   };
   assertRoom(c, x);
+  if (dryRun) return null;   // 연동 키의 ?dryRun=1 — 받아 줄 이슈인지만 본다(번호 · 원장 · 알림을 건드리지 않는다)
   commit([...c.issues, x], { changed: x, nextSeq: num + 1 });
   emit({ type: 'created', actor: user, issue: evIssue(x), auto: !!autoAssignee });
   return { ...viewIssue(x, user, access), writable: canEdit(x, access) };

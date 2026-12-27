@@ -7,8 +7,8 @@
  * 여기서 별도 필터를 짜면 두 판정이 갈라져 v2.536 이 기록한 사고("프론트 조건만 있고 서버
  * 집행이 없었다")의 변형이 된다.
  *
- * ⚠⚠ **합성 사용자의 역할은 `viewer` 로 못 박는다.** 공개 API 는 조회 전용이고
- * (`allowlist.js` 가 GET 만 선언한다) 상태변경 라우트는 `requireRole('admin','operator')` 를
+ * ⚠⚠ **합성 사용자의 역할은 `viewer` 로 못 박는다.** 공개 API 의 쓰기는 선언된 동작(allowlist.js ACTIONS)뿐이고 그 판정은 **키**로 한다
+ * (routes/publicApiActions.js — 이 합성 사용자를 쓰지 않는다: 빈 writeVcenters 가 '조회 범위와 같다' 는 뜻이라). 내부 상태변경 라우트는 `requireRole('admin','operator')` 를
  * 요구하므로, viewer 로 두면 **실수로 쓰기 경로에 연결해도 역할에서 막힌다**(방어선 2중).
  * 역할을 넓히지 말 것.
  *
@@ -90,15 +90,16 @@ export function apiKeyAuth() {
       return res.status(d.status).json({ ok: false, error: d.code, code: d.code, reason: d.reason });
     }
 
-    const gate = rateAllow(rec);
-    if (!gate.ok) {
+    // 쓰기 요청은 조회 통에서 세지 않는다 — 상한 · 기록은 라우터의 writeRate(routes/publicApiActions.js)가 바로 뒤에서 건다.
+    const isRead = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    const gate = isRead ? rateAllow(rec) : null;
+    if (gate && !gate.ok) {
       res.set('Retry-After', String(gate.retryAfterSec));
       return res.status(429).json({ ok: false, error: 'rate-limited', code: 'rate-limited',
         reason: `분당 상한(${gate.limit}회)을 넘었습니다. ${gate.retryAfterSec}초 뒤 다시 시도하세요.`,
         limit: gate.limit, retryAfterSec: gate.retryAfterSec });
     }
-    res.set('X-RateLimit-Limit', String(gate.limit));
-    res.set('X-RateLimit-Remaining', String(gate.remaining));
+    if (gate) { res.set('X-RateLimit-Limit', String(gate.limit)); res.set('X-RateLimit-Remaining', String(gate.remaining)); }
 
     markUsed(rec);
     req.apiKey = publicKey(rec);

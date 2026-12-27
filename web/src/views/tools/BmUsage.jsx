@@ -48,6 +48,8 @@ import { boardItems, allAuthStops } from './bmPerfText.js';
 // v2.923(리눅스 성능 4단계): 함대 ‘용도 분석’ · ‘장애 기록’ 보기(도구 키 그대로 — 이 화면 안의 보기 전환).
 import { BmPurposeFleet, BmFaultsFleet } from './BmOpsFleet.jsx';
 import BmPerfRulesPanel from './BmPerfRulesPanel.jsx';
+import { canOpenVault } from '../keyvault/CredNotice.jsx';
+import { kvHref } from '../keyvault/kvText.js';
 import BmOnboardPanel from './BmOnboardPanel.jsx'; // 7b단계 서버 등록 · SSH 키 저장소 · 누락 점검
 import BmKeyOverlaps from './BmKeyOverlaps.jsx'; // 다음 점검 ①(2차) — 식별 키가 겹치는 서버 · 사용자 결정
 import { keyOverlapNote } from './bmKeyOverlapText.js';
@@ -514,6 +516,7 @@ export function BmUsage() {
         {authStopNote(data?.authStops || []) && (
           <p style={{ margin: '0 0 6px', fontSize: 13, lineHeight: 1.6, color: toneVar('bad') }}>
             <BoldText text={authStopNote(data.authStops)} />
+            {data.keyvault && canOpenVault() && <> <a className="kv-cred-go" href={kvHref()}>키볼트에서 보기</a></>}
           </p>
         )}
         {/*

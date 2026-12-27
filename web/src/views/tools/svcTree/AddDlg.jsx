@@ -83,7 +83,7 @@ export function AddDlg({ kind, node, path, busy, error, stale = 0, onClose, onGo
     <div className={`sva-list ${kind}`} tabIndex={0} aria-label={`찾은 ${c.thing}`}>
       {rows.map((r, i) => (
         <label key={r.dup ? `${r.key}|${i}` : r.key} className={`sva-it ${cls(r)}`}>{boxOf(r)}
-          <span className="ib"><span className="i1"><b><Mark text={r.n} words={tokens} /></b><Place r={r} short /></span>
+          <span className="ib"><span className="i1"><b><Mark text={r.n} words={tokens} /></b>{r.hv ? <span style={{ opacity: 0.65, fontWeight: 400 }}> Hyper-V</span> : null}<Place r={r} short /></span>
             {kind === 'vm' ? <span className="i2"><span><i>호스트 이름</i> <Val r={r} k="hn" words={tokens} /></span><span className="sva-mono"><i>IP</i> <Val r={r} k="ip" words={tokens} /></span>{r.vc ? <span><i>vCenter</i> {r.vc}</span> : null}</span>
               : <>{show?.addr ? <span className="i2 sva-mono"><span><i>iDRAC</i> <Val r={r} k="addr" words={tokens} /></span><span><i>서비스 IP</i> <Val r={r} k="sip" words={tokens} /></span></span> : null}
                 <span className="s"><Val r={r} k="model" words={tokens} />{show?.tag ? <> · <Val r={r} k="tag" words={tokens} /></> : null}{r.vc ? ` · ${r.vc}` : ''}</span></>}
@@ -98,7 +98,7 @@ export function AddDlg({ kind, node, path, busy, error, stale = 0, onClose, onGo
           {rows.map((r, i) => (
             <tr key={r.dup ? `${r.key}|${i}` : r.key} className={cls(r)} onClick={() => flip(r)}>
               <td>{boxOf(r)}</td>
-              {cols.map(([k]) => (k === 'at' ? <td key={k}><Place r={r} short={!show?.addr && kind === 'bm'} /></td> : k === 'st' ? <td key={k}><Power r={r} /></td> : k === 'n' ? <td key={k} className="nm" title={r.n}><Mark text={r.n} words={tokens} /></td>
+              {cols.map(([k]) => (k === 'at' ? <td key={k}><Place r={r} short={!show?.addr && kind === 'bm'} /></td> : k === 'st' ? <td key={k}><Power r={r} /></td> : k === 'n' ? <td key={k} className="nm" title={r.n}><Mark text={r.n} words={tokens} />{r.hv ? <span style={{ opacity: 0.65, fontWeight: 400 }}> Hyper-V</span> : null}</td>
                 : k === 'vc' ? <td key={k} title={r.vc}>{r.vc}</td> : <td key={k} className={k === 'model' || k === 'hn' ? '' : 'sva-mono'} title={r[k] || undefined}><Val r={r} k={k} words={tokens} /></td>))}
             </tr>
           ))}

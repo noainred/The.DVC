@@ -53,7 +53,7 @@ function requestView(r, now) {
   if (state === 'queued') text = held(r.agent) ? '이 엣지의 앞 스캔 요청이 끝나기를 기다리는 중' : isBusy(r.agent, now) ? '엣지 스캔 중 — 끝나면 가져갑니다' : '엣지가 가져가기를 기다리는 중';
   else if (state === 'sent') text = '엣지에 전달함 — 시작 회신을 기다리는 중';
   else if (state === 'started') text = '엣지 스캔 중';
-  return { id: r.id, state, active: ['queued', 'sent', 'started'].includes(state), text, at: r.at, by: r.by, agent: r.agent, ...(r.doneAt ? { doneAt: r.doneAt } : {}), ...(r.found !== undefined ? { found: r.found, authFailed: r.authFailed } : {}) };
+  return { id: r.id, state, active: ['queued', 'sent', 'started'].includes(state), text, at: r.at, by: r.by, agent: r.agent, ...(r.doneAt ? { doneAt: r.doneAt } : {}), ...(r.found !== undefined ? { found: r.found, authFailed: r.authFailed, ...(r.ownFailed ? { ownFailed: r.ownFailed } : {}) } : {}) };
 }
 
 /** 요청 넣기. */
@@ -120,7 +120,7 @@ export function applyRangeScanReply(agent, body, now = Date.now()) {
   const why = capStr(typeof body.reason === 'string' ? body.reason : '', 200);
   const n = (v) => { const x = numOrNull(v); return x != null && Number.isInteger(x) && x >= 0 && x <= 1e6 ? x : null; };
   if (state === 'started') _req.set(k, { ...r, state, startedAt: now });
-  else finish(k, r, { state, ...(state === 'done' ? { found: n(body.found), authFailed: n(body.authFailed), reason: '스캔 끝' } : { reason: state === 'busy' ? '엣지 스캔 중 — 이 요청은 실행하지 않았습니다' : `${state === 'failed' ? '엣지 스캔 실패' : '엣지가 거절함'}${why ? ` — ${why}` : ''}` }) }, now);
+  else finish(k, r, { state, ...(state === 'done' ? { found: n(body.found), authFailed: n(body.authFailed), ...(n(body.ownFailed) ? { ownFailed: Math.min(n(body.ownFailed), n(body.authFailed) || 0) } : {}), reason: '스캔 끝' } : { reason: state === 'busy' ? '엣지 스캔 중 — 이 요청은 실행하지 않았습니다' : `${state === 'failed' ? '엣지 스캔 실패' : '엣지가 거절함'}${why ? ` — ${why}` : ''}` }) }, now);
   return { ok: true, name: r.name, state, by: r.by };
 }
 /** 모든 요청의 지금 상태(중앙 항목 id → 보기). */

@@ -28,6 +28,7 @@ import { registerExitFlush } from '../util/exitFlush.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError } from './registry.js';
 import { authStopFor, markAuthStopped, clearAuthStop } from './authGuard.js';
+import { isMovedStop } from '../util/authGuard.js';
 import { runtimeIntervals, startAdaptiveTimer } from './intervals.js';
 import { runSampleExclusive, IN_FLIGHT_BUSY, useDemoSynth } from './poller.js';
 import { withDeadline, withSsh, isSshAuthError } from '../proxy/sshExec.js';
@@ -225,7 +226,8 @@ function pruneRing(liveIds) { let removed = 0; for (const k of [..._ring.keys()]
 
 // ── 장비 1대 ─────────────────────────────────────────────────────────────────
 async function sampleOne(dev) {
-  if (authStopFor(dev)) return { skipped: 'auth' };
+  const stop = authStopFor(getDeviceWithSecret(dev.id) || dev);
+  if (stop) return { skipped: isMovedStop(stop) ? 'moved' : 'auth' };   // 차례가 온 순간의 등록부로 묻는다(storage/poller.js collectOne 과 같다)
   const r = await runSampleExclusive(dev, async () => {
     const full = getDeviceWithSecret(dev.id) || dev;
     const t0 = Date.now();
@@ -244,7 +246,7 @@ async function sampleOne(dev) {
     // v3.36.1: 마지막 시도 진단(성공 · 실패) — 인터페이스 화면이 '사용량을 왜 못 읽는지' 를 말한다(storage/sampleDiag.js).
     noteSampleDiag(dev.id, { at: t0, ok: !!sample, error: sample ? '' : (error || '표본 없음'), sample, source: 'local' });
     if (!sample) return { ok: false, error: error || '표본 없음', auth, ms: Date.now() - t0 };
-    if (!useDemoSynth(dev)) clearAuthStop(dev.id);
+    if (!useDemoSynth(dev)) clearAuthStop(dev.id, { dev: full });
     let saved;
     try { saved = await saveNodeLoadSample(dev.id, sample); } catch (e) { saved = { saved: false, reason: capErr(e) }; }
     // v2.952: 어레이 단위 카탈로그(id ↔ 이름 · 종류 · 부모)는 표본과 함께 — 엣지는 push 본문의 표본 안(sample.units)에 실려 중앙이 같은 함수로 저장한다.
@@ -266,17 +268,18 @@ export async function pollNodeLoadOnce() {
     const all = demo ? devicesForThisNode() : devicesForThisNode().filter((d) => !isDemoId(d.id));
     const devs = sampleTargets(all);
     if (!registryLoadError()) pruneRing(new Set(devs.map((d) => String(d.id))));
-    let ok = 0; let fail = 0; let authStopped = 0; let inFlightSkipped = 0; let duplicate = 0; let unsaved = 0;
+    let ok = 0; let fail = 0; let authStopped = 0; let movedSkipped = 0; let inFlightSkipped = 0; let duplicate = 0; let unsaved = 0;
     const errors = [];
     await poolRun(devs, 3, async (d) => {
       let r;
       try { r = await sampleOne(d); } catch (e) { r = { ok: false, error: capErr(e) }; }
       if (r?.skipped === 'auth') authStopped += 1;
+      else if (r?.skipped === 'moved') movedSkipped += 1;   // 기다리는 사이 등록부에서 빠진 장비 — 멈춘 것도 실패도 아니다
       else if (r?.skipped === 'in-flight') inFlightSkipped += 1;
       else if (r?.ok) { ok += 1; if (r.saved?.duplicate) duplicate += 1; else if (!r.saved?.saved) unsaved += 1; }
       else { fail += 1; if (errors.length < 5) errors.push({ id: String(d.id), error: r?.error || '알 수 없는 오류', ...(r?.auth ? { auth: true } : {}) }); }
     });
-    _last = { at: Date.now(), ms: Date.now() - startedAt, targets: devs.length, ok, failed: fail, authStopped, inFlightSkipped, duplicate, unsaved,
+    _last = { at: Date.now(), ms: Date.now() - startedAt, targets: devs.length, ok, failed: fail, authStopped, inFlightSkipped, ...(movedSkipped ? { movedSkipped } : {}), duplicate, unsaved,
       registryError: !!registryLoadError(), errors, ring: ringStatus() };
     if (fail) console.warn(`[storage-nodeload] 표본 실패 ${fail}대/${devs.length}: ${errors.map((e) => `${e.id}: ${e.error}`).join(' · ')}`);
     if (unsaved) console.warn(`[storage-nodeload] 표본 ${unsaved}개를 DB 에 적재하지 못했습니다(DB 비활성 또는 오류)`);

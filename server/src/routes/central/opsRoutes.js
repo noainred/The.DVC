@@ -253,7 +253,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
     const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1' }) });
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1', split: req.query.split === '1' }) });
   });
   // Body: { id } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다).
   centralRouter.post('/pwrotate-start', requireCentral({ notFound: { ok: false } }), async (req, res) => {

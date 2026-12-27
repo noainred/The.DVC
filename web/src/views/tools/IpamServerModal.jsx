@@ -40,7 +40,14 @@ export function IpamServerModal({ ip = '', serverKey = '', onClose }) {
   const vmRows = (d?.vms || []).flatMap((v) => (v.ips.length ? v.ips.map((x, i) => ({ ...x, vm: v.name, power: v.power, guestHost: v.guestHost, first: i === 0 })) : [{ ip: '', vm: v.name, power: v.power, guestHost: v.guestHost, first: true, none: true }]));
   return (
     <Modal title={s ? `서버 보기 — ${s.name || s.key}` : `서버 보기 — ${ip || serverKey}`} onClose={onClose} width={860} resizable minWidth={420} minHeight={360}>
-      {err ? <ErrorBox message={err} /> : d === undefined ? <Loading /> : !d.found ? (
+      {err ? <ErrorBox message={err} /> : d === undefined ? <Loading /> : !d.found && !ip && String(serverKey).startsWith('st:') ? (
+        /* v3.135(재반증 R1): 현황 머리줄 찾기가 연 서비스 태그 조회 — '이 주소가 없다' 가 아니라 태그로 묶인 서버가 없다는 뜻(가려진 경우는 따로 적는다) */
+        <div className="muted" style={{ fontSize: 13, lineHeight: 1.7, padding: 6 }}>
+          서비스 태그 ‘{String(serverKey).slice(3)}’ 로 묶인 서버를 찾지 못했습니다 — iDRAC 이 읽은 태그 · ESXi 호스트가 보고한 태그로 찾습니다.
+          같은 태그를 호스트 둘 이상이 보고하면 태그로 묶지 않습니다(그 경우 호스트 이름으로 찾아 주세요).
+          {!d.admin ? ' 서비스 태그는 관리자 화면에만 실립니다 — 없다는 뜻이 아닙니다.' : ''}{d.scoped ? ' 범위 계정은 자기 vCenter 의 호스트만 찾습니다.' : ''}
+        </div>
+      ) : !d.found ? (
         <div className="muted" style={{ fontSize: 13, lineHeight: 1.7, padding: 6 }}>
           {ip ? `${ip} 를 쓰는 서버를 찾지 못했습니다` : '서버를 찾지 못했습니다'} — vCenter 의 VM · ESXi 주소{d.admin ? ', iDRAC 등록 주소, 물리서버 OS 주소 등록' : ''}에 이 주소가 없습니다.
           {d.scoped ? ' 범위 계정은 자기 vCenter 의 호스트 · VM 만 찾습니다.' : ''}

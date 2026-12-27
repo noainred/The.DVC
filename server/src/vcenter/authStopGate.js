@@ -17,8 +17,9 @@
  *  · 한 요청 안에서는 vCenter 마다 **첫 시도의 결과를 본 뒤** 나머지를 시작한다(`createVcAuthGate`) — 동시성 6 으로
  *    보내면 정지 기록이 생기기 전에 실패 로그인이 6회 나간다. 자격증명이 맞으면 첫 시도 뒤 예전처럼 동시에 돈다.
  */
+import { loadVcenterConfig } from '../config.js';
 import { vcAuthGuard, isVcAuthError } from './restClient.js';
-import { authStopView as guardStopView, authStopText } from '../util/authGuard.js';   // 127회차: 못 읽음 정지의 표지 · 사유를 떨구지 않는다(판정 · 문구는 공용 하나)
+import { authStopView as guardStopView, authStopText, authStopLogText, isMovedStop } from '../util/authGuard.js';   // 127회차: 못 읽음 정지의 표지 · 사유를 떨구지 않는다(판정 · 문구는 공용 하나)
 import { directCollectSkipReason } from './collectTarget.js';
 
 /*
@@ -48,7 +49,7 @@ export function vcSkipOf(vc) {
 export const authStoppedReason = (attempts) =>
   `vCenter 인증 실패로 멈춰 있어 조회하지 않았습니다(실패 ${attempts}회). 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 다시 조회합니다.`;
 
-const view = (rec, reason) => ({ authStopped: true, ...guardStopView(rec), reason });
+const view = (rec, reason) => ({ authStopped: true, ...guardStopView(rec), reason, ...(isMovedStop(rec) ? { moved: true } : {}) });   // moved = 고치기 전 접속처의 사본이라 건너뜀(정지가 아니다 — authStopView 는 null)
 
 /** 이 vCenter 가 인증 정지 상태인가(읽기 전용). 정지면 표지 `{authStopped, since, at, attempts, reason}`, 아니면 null. */
 export function vcAuthStopOf(vc) {
@@ -61,11 +62,39 @@ export function vcAuthStopOf(vc) {
 export function noteVcAuthFailure(vc, err) {
   if (!vc?.id || !isVcAuthError(err)) return null;
   const rec = vcAuthGuard.markAuthStopped(vc.id, vc, err.message);
+  if (isMovedStop(rec)) return null;   // 고치기 전 접속처의 늦은 거부 — 이 vCenter 는 멈추지 않았다(다시 부르면 지금 접속처로 간다)
   return view(rec, `vCenter 인증 실패 — ${err.message}`);
 }
 
 /** 표지 → 응답 필드(부분 결과의 vCenter 별 `authStopped` 값과 같은 모양 — `{since, at, attempts, reason}`). */
 export const authStopView = (info) => guardStopView(info);
+
+/**
+ * 차례가 온 순간의 vCenter — 대상 목록을 쥔 채 차례를 기다린 보조 수집기(부하 추이 · 현재 사용자 · 게스트 디스크 · GPU 게스트)가 로그인 바로 앞에서 부른다.
+ *   시작 때의 사본으로 붙으면, 기다리는 사이 고친 주소를 두고 옛 주소에 로그인해 그 거부가 **새 주소까지** 멈췄다(재현 — util/authGuard.js '접속처를 고치면').
+ *   등록부에서 빠졌거나 끔 · 점검중 · 위임으로 바뀌었으면 붙지 않는다. 등록부를 못 읽었으면 받은 사본 그대로다. 거부를 적을 때도 **여기서 받은 vc** 를 넘긴다.
+ * @returns {{vc:object} | {why:'not-registered'|'disabled'|'maintenance'|'site'|'auth-stopped'|'moved', stop?:object}}
+ */
+export function vcTurn(listed, { manual = false } = {}) {
+  const reg = loadVcenterConfig();
+  const vc = (reg.vcenters || []).find((v) => v?.id === listed?.id) || (reg.readError ? listed : null);
+  if (!vc) return { why: 'not-registered' };
+  const why = directCollectSkipReason(vc);
+  if (why) return { why };
+  const stop = manual ? null : vcAuthGuard.peekAuthStop(vc);
+  if (stop) return isMovedStop(stop) ? { why: 'moved' } : { why: 'auth-stopped', stop };
+  return { vc };
+}
+
+/**
+ * 로그인 거부를 주 폴러와 같은 기록에 올리고 화면에 실을 것을 돌려준다 — 자격증명 거부가 아니면 null.
+ *   고치기 전 접속처의 늦은 거부면 적지 않고 `error`(그 사실을 말하는 문장)만 준다 — 이 vCenter 는 멈추지 않았다.
+ * @returns {null | {authStopped?:object, error?:string, log:string}}
+ */
+export function noteVcRejected(vc, reason) {
+  const rec = vcAuthGuard.markAuthStopped(vc.id, vc, reason);
+  return isMovedStop(rec) ? { error: String(rec.reason), log: authStopLogText(rec) } : { authStopped: guardStopView(rec), log: authStopLogText(rec) };
+}
 
 /** 응답 본문용 — `{ok:false, ...표지}`. */
 export const authStopBody = (info) => ({ ok: false, ...info });
@@ -103,7 +132,8 @@ export function respondVcError(res, vc, err, { prefix = '' } = {}) {
  *
  *   const gate = createVcAuthGate();
  *   const r = await gate.run(vc, () => fetchSomething(vc, ...));
- *   // r = { value } | { error } | { error, stopped } | { skipped: true, stopped } | { skipped: true, skip }
+ *   // r = { value } | { error } | { error, stopped } | { error, moved: true }(도는 사이 고친 접속처의 옛 사본이 거부됨 — 새 접속처의 결과가 아니니 캐시하지 말 것) | { skipped: true, stopped } | { skipped: true, skip }
+ *   //   | { skipped: true, error, moved: true }(고치기 전 접속처라 로그인하지 않았다 — 조회 실패도 인증 정지도 아니다)
  *   gate.stopped()  // { [vcId]: {since, at, attempts, reason} } — 응답 authStopped 로 싣는다
  *   gate.skippedVcenters()  // { [vcId]: {skipReason, reason} } — 응답 skippedVcenters 로 싣는다(v2.744 VC-04)
  *
@@ -120,6 +150,7 @@ export function createVcAuthGate() {
     try { return { value: await fn() }; } catch (error) {
       const info = noteVcAuthFailure(vc, error);
       if (info) s.stop = info;
+      else if (isVcAuthError(error)) { s.moved = error; return { error, moved: true }; }   // 도는 사이 접속처를 고쳤다 — 기록하지 않지만 이 요청이 쥔 옛 사본으로는 다시 로그인하지 않는다(VM 마다 거부가 되풀이됐다)
       return info ? { error, stopped: info } : { error };
     }
   };
@@ -129,9 +160,11 @@ export function createVcAuthGate() {
       let s = state.get(id);
       if (!s) {
         const skip = vcSkipOf(vc);
-        s = { skip, stop: skip ? null : vcAuthStopOf(vc), first: null };
+        const st = skip ? null : vcAuthStopOf(vc);
+        // 목록을 읽은 뒤 차례가 오기 전에 접속처를 고쳤다 — 옛 사본으로 로그인하지 않되 '인증 정지' 로 싣지 않는다(재현 — 멈추지 않은 vCenter 가 응답 authStopped 에 실렸다)
+        s = { skip, stop: st?.moved ? null : st, moved: st?.moved ? new Error(st.reason) : null, first: null };
         state.set(id, s);
-        if (!s.skip && !s.stop) {
+        if (!s.skip && !s.stop && !s.moved) {
           let release;
           s.first = new Promise((r) => { release = r; });
           try { return await attempt(vc, s, fn); } finally { release(); }
@@ -140,6 +173,7 @@ export function createVcAuthGate() {
       if (s.first) await s.first;
       if (s.skip) return { skipped: true, skip: s.skip };
       if (s.stop) return { skipped: true, stopped: s.stop };
+      if (s.moved) return { skipped: true, error: s.moved, moved: true };
       return attempt(vc, s, fn);
     },
     /** 이 요청에서 정지로 확인된 vCenter → 표지(이유 문장 포함). 없으면 빈 객체. */

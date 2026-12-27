@@ -10,7 +10,10 @@ import { config } from '../config.js';
 import { scanForIdracs, scanPartialReasons } from './scan.js';
 import { registerScanned, hasHpeInScanReplaceScope } from './registry.js';
 import { pollNow } from './poller.js';
-import { makeScanAuthPolicy } from './scanAuth.js';
+import { makeScanAuthPolicy, holdScanStart } from './scanAuth.js';
+
+/** 회신에 싣는 꼴 — 주소 · 계정 이름만(비밀번호 없음) · 200대까지. */
+export const overwroteReport = (list) => (Array.isArray(list) ? list.slice(0, 200).map((x) => ({ ip: x.ip, username: x.username })) : []);
 
 /**
  * @param {object} p { ips, username, password, noRegister?, vcenterId?, datacenterId?, mode?, onProgress?, trigger?, rangeId? }
@@ -25,6 +28,7 @@ export async function runLocalIdracScan({ ips, username, password, ilo = null, n
   const scan = await scanForIdracs({ ips, username, password, ilo, onProgress, authPolicy });
   let registered = 0;
   let removed = 0, removedIps = []; // v2.770(점검 R5-E4-01): 교체로 지운 현지 등록(감사 로그는 registerScanned 가 남긴다)
+  let overwrote = []; // 저장된 비밀번호를 이번 스캔의 값으로 바꾼 장비(주소 · 계정 이름만) — 원장은 중앙에만 있어 중앙이 표시한다(central/idracScanJobs.js)
   let registerError = null; // v2.744(감사 EDGE-03): 등록부를 읽지 못해 자동 등록을 거절했으면 그 사유(회신·상태가 말한다 — 조용한 0대 금지)
   // v2.591: 인증 정지로 건너뛴 IP 가 있으면 부분 결과다 — replace 로 두면 **건너뛴 등록 서버가 삭제**된다(중앙
   //   scanPoller 와 같은 규칙). 절단(truncated)도 같은 이유로 강등한다(중앙은 이미 그렇게 한다 — 형제 비대칭).
@@ -40,9 +44,10 @@ export async function runLocalIdracScan({ ips, username, password, ilo = null, n
   if (!noRegister && config.agent.autoRegister && scan.found.length) {
     // v2.742(감사 DEV-01): 엔트리 id(rangeId)·스캔한 대역(ips)을 넘긴다 — 교체는 그 엔트리 등록만 지운다(중앙 scanPoller 와 같은 규칙).
     // v2.744(감사 EDGE-03): 자동 경로(auto) — 이 노드의 iDRAC 등록부를 읽지 못했으면 저장하지 않는다(registry.js 주석).
-    const rr = registerScanned(scan.found, username, password, effectiveMode, vcenterId || '', datacenterId || '', { ilo, scanRangeId: rangeId, scanRanges: ips, auto: true });
+    const rr = registerScanned(scan.found, username, password, effectiveMode, vcenterId || '', datacenterId || '', { ilo, scanRangeId: rangeId, scanRanges: ips, auto: true, keepAddrs: authPolicy.ownSkipped, scanStart: authPolicy.start });
+    overwrote = overwroteReport(rr.overwrote);
     if (rr.ok) { registered = (rr.added || 0) + (rr.updated || 0); removed = rr.removed || 0; removedIps = Array.isArray(rr.removedIds) ? rr.removedIds : []; pollNow().catch(() => {}); }
     else if (rr.code === 'registry-unreadable') { registerError = rr.reason; console.warn(`[idrac-scan] 발견한 iDRAC ${scan.found.length}대를 현지 등록하지 않았습니다 — ${rr.reason}`); }
-  }
-  return { ...scan, registered, ...(removed ? { removed, removedIps } : {}), ...(registerError ? { registerError } : {}), modeDowngraded: partial && effectiveMode !== reqMode, ...(partial ? { modeDowngradedReason: partialReasons.join(' · ') } : {}), durationMs: Date.now() - started };
+  } else holdScanStart(scan.found, authPolicy.start);   // 결과를 본 뒤 등록하는 길 — 그 사이 바뀐 장비를 등록 잡(agent/idracScanWorker.js)이 알아보게
+  return { ...scan, registered, ...(overwrote.length ? { overwrote } : {}), ...(removed ? { removed, removedIps } : {}), ...(registerError ? { registerError } : {}), modeDowngraded: partial && effectiveMode !== reqMode, ...(partial ? { modeDowngradedReason: partialReasons.join(' · ') } : {}), durationMs: Date.now() - started };
 }

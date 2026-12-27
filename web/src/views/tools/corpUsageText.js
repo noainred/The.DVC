@@ -76,6 +76,7 @@ export function srcText(a) {
   if (s.os) parts.push(`OS ${s.os}`);
   if (s.mixed) parts.push(`iDRAC+OS ${s.mixed}`);   // v2.628(R2628-04): 지표마다 출처가 다른 서버(DB 가 지표별 출처를 두지 않는다)
   if (s.vcenter) parts.push(`vCenter ${s.vcenter}`);
+  if (s.hyperv) parts.push(`Hyper-V ${s.hyperv}`);   // v3.133: Hyper-V 호스트(Hyper-V 수집값)
   // v2.629(A1-2629-03): iDRAC·OS 값이 비어 그 지표만 vCenter 값으로 채운 서버 — 출처 개수와 별개로 센다.
   const filled = [];
   if (a?.filledCpu) filled.push(`CPU ${a.filledCpu}`);

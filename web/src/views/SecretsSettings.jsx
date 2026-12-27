@@ -3,6 +3,8 @@ import { fetchJson, putJson } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import Select from '../components/Select.jsx';
 import { policyStateText } from './secretsPolicyText.js';
+import { plainSwitchText } from './keyVaultText.js';
+import BoldText from '../components/boldText.jsx';
 
 /**
  * 설정 › 자격증명 저장 방식(v2.296) — 프로그램이 쓰는 모든 계정 비밀번호(vCenter·NSX·엣지/
@@ -27,6 +29,7 @@ export default function SecretsSettings() {
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // 저장 결과(파일별 전환 보고)
+  const [kv, setKv] = useState(undefined);    // 키볼트 상태(undefined = 아직 · null = 읽지 못함)
 
   useEffect(() => {
     fetchJson('/admin/secrets/policy')
@@ -34,6 +37,15 @@ export default function SecretsSettings() {
       .then((r) => { setD(r); setMode(['plain', 'encrypted'].includes(r.policy.mode) ? r.policy.mode : ''); setLevel(r.policy.level); setAlgorithm(r.policy.algorithm || ''); })
       .catch((e) => setErr(e.message));
   }, []);
+  // 암호화 → 평문을 고르면 그때 한 번 묻는다 — 키볼트의 구분 · 구분 전체 계정을 쓰던 서버는 접속이 멈춘다(설계 D10). 못 읽으면(권한 · 오류) null: ‘몇 대인지 모름’ 이라고 말한다
+  const toPlain = d?.policy?.mode === 'encrypted' && mode === 'plain';
+  useEffect(() => {
+    if (!toPlain) return undefined;
+    let off = false; setKv(undefined);
+    fetchJson('/settings/key-vault', {}, undefined, { retries: 0 }).then((r) => { if (!off) setKv(r?.status || null); }).catch(() => { if (!off) setKv(null); });
+    return () => { off = true; };
+  }, [toPlain]);
+  const plainWarn = toPlain && kv !== undefined ? plainSwitchText(kv) : '';
   if (err) return <ErrorBox message={err} />;
   if (!d) return <Loading />;
 
@@ -63,7 +75,8 @@ export default function SecretsSettings() {
       <p className="muted" style={{ fontSize: 13, marginTop: 0, lineHeight: 1.7 }}>
         vCenter·NSX·엣지/수집기·iDRAC·GPU/게스트 OS 등 <b>프로그램이 사용하는 모든 계정의 비밀번호/토큰/SSH 키</b>를
         설정 파일에 <b>평문</b>으로 둘지 <b>암호화</b>해 둘지 정합니다. 저장하면 기존 저장분이 <b>즉시 일괄 전환</b>되며
-        (양방향), 실행 중인 수집·접속 동작에는 영향이 없습니다(메모리에서는 항상 복호되어 사용).
+        (양방향), 실행 중인 수집·접속 동작에는 영향이 없습니다(메모리에서는 항상 복호되어 사용). 다만 평문이면
+        키볼트의 사용자 구분 · 구분 전체 계정은 쓰지 않아, 그 계정으로 붙던 서버의 접속이 멈춥니다.
       </p>
 
       {policyStateText(d.policy) && (
@@ -107,6 +120,12 @@ export default function SecretsSettings() {
           </div>
         )}
 
+        {toPlain && (kv === undefined || plainWarn) && (
+          <div data-sec-plain="" style={{ margin: '4px 0 0', padding: '8px 12px', borderRadius: 8, fontSize: 12.5, lineHeight: 1.7, border: '1px solid var(--amber,#f59e0b)' }}>
+            {kv === undefined ? '평문으로 바꾸면 접속이 멈추는 서버를 세는 중…' : <BoldText text={plainWarn} />}
+          </div>
+        )}
+
         {/* 커버리지 + 키 안내 */}
         <div style={{ borderTop: '1px solid rgba(255,255,255,.08)', marginTop: 14, paddingTop: 12 }}>
           <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}><b>적용 대상 파일</b> ({(d.files || []).length}개) — 저장 시 아래 파일의 비밀번호/토큰/키가 일괄 전환됩니다.</div>
@@ -124,7 +143,7 @@ export default function SecretsSettings() {
             <span className="muted">변경 확인 — <b>OTP 6자리</b></span>
             <input className="input" inputMode="numeric" autoComplete="one-time-code" placeholder="000000" maxLength={6} style={{ width: 120, letterSpacing: 3 }}
               value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-            <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || otp.length !== 6 || !mode} onClick={save}>
+            <button className="login-btn" style={{ flex: 'none', padding: '8px 18px' }} disabled={busy || otp.length !== 6 || !mode || (toPlain && kv === undefined)} onClick={save}>
               {busy ? '전환 중…' : '저장 및 일괄 전환(OTP 확인)'}
             </button>
           </div>

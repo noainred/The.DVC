@@ -34,7 +34,7 @@ function vsphereMock({ cloneHangs = false, removeFails = '', snapshotXml = '' } 
   return `
     mock.module(${JSON.stringify(u('vmclone/vsphere.js'))}, { namedExports: {
       VimSoapClient: class {
-        async login() { calls.push('login'); }
+        async login() { calls.push('login'); if (globalThis.failLogin) throw new Error('connect ECONNREFUSED'); }
         async logout() { calls.push('logout'); }
         async retrieveObjectProps(type, ref, paths) { calls.push('props:' + ref + ':' + paths.join(',')); return [{ props: { snapshot: ${JSON.stringify(snapshotXml)} } }]; }
       },
@@ -189,6 +189,33 @@ test('TIMING-01 ② ref 를 적기 전에 끊긴 실행은 생성 태스크 시�
   `, { snapshotXml: '' });
   assert.ok(!b.calls.some((c) => c.startsWith('createSnapshot')), b.calls.join(','));
   assert.match(b.job.lastRun.detail, /스냅샷 생성 태스크가 vCenter 에서 아직 끝나지 않았을 수 있어/);
+});
+
+test('v3.140 실행 번호 — 재시작 뒤 재실행이 정리 전에 실패하면 번호를 적지 않고(아직 끝이 아니다), 다음 재실행의 결과에 적는다', () => {
+  const cfg = newCfg();
+  const b = runChild(cfg, `
+    const job = st.saveJob({ vcenterId: 'vc1', vmId: 'vc1:vm-1', vmName: 'web01', dest: { type: 'datastore', datastoreName: 'ds1' }, keep: 3 });
+    const fs = await import('node:fs');
+    const f = process.env.CONFIG_DIR + '/vm-clone.json';
+    const db = JSON.parse(fs.readFileSync(f, 'utf8'));
+    db.jobs[0].running = { boot: 'old-boot', at: Date.now() - 60_000, trigger: 'manual', runId: 'req_1', vmRef: 'vm-1', snapName: 'portal-clone-20261015-0200', snapRef: 'snapshot-1', phase: 'clone' };
+    fs.writeFileSync(f, JSON.stringify(db));
+    st._resetForTest(); st.markInterruptedRuns();
+    const last = () => st.getJob(job.id).history.at(-1);
+    const idle = () => !r.runnerStatus().running && !r.runnerStatus().queued.length;
+    globalThis.failLogin = true;
+    r.enqueueRun(job.id, 'resume'); await waitFor(() => st.getJob(job.id).history.length === 1 && idle());
+    out.first = last(); out.running = st.getJob(job.id).running?.runId;
+    r.enqueueRun(job.id, 'manual', { runId: 'req_2' }); await waitFor(() => st.getJob(job.id).history.length === 2 && idle());
+    out.own = last();
+    globalThis.failLogin = false;
+    r.enqueueRun(job.id, 'resume'); await waitFor(() => st.getJob(job.id).history.length === 3 && idle());
+    out.last = last();
+  `, { snapshotXml: tree([{ ref: 'snapshot-1', name: 'portal-clone-20261015-0200' }]) });
+  assert.equal(b.first.ok, false); assert.equal(b.first.runId, undefined, '끝나지 않은 재실행이 요청을 실패로 굳힙니다');
+  assert.equal(b.running, 'req_1', '이어받을 번호를 잃었습니다');
+  assert.equal(b.own.runId, 'req_2', '사람이 새로 시킨 실행의 실패는 그 실행의 결과다');
+  assert.equal(b.last.ok, true, b.last.detail); assert.equal(b.last.runId, 'req_1');
 });
 
 test('TIMING-01 snapshotTreeList — 트리 노드의 ref·이름만, currentSnapshot 은 섞지 않는다', async () => {

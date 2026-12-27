@@ -141,7 +141,17 @@
     프로비저닝 · `shutdown` · 호스트 방화벽 변경 · **백업 다운로드(= `users.json` 의 OTP 시드 ·
     장비 자격증명 사본 — 평문 저장 방식이면 평문. `portal.env` 의 `AUTH_SECRET` 등 키 · 토큰 값은
     v2.538 부터 가려서 싣는다 · 보안 잔여 11-27 정정)** 가 섞여 있다 — '전부 노출' 은 외부 키 하나가 인프라를 조작한다는 뜻이다.
-    `ENDPOINTS` 는 **전부 GET** 이고 테스트가 `v1.post|put|patch|delete` 가 0 임을 고정한다.
+    `ENDPOINTS` 는 **전부 GET** 이다. 쓰기는 v3.140.0 부터 아래 **쓰기 동작** 규칙으로만 — 카탈로그에 선언된 동작과 등록된 쓰기 경로가 1:1 임을 테스트가 고정한다.
+  - ⚠⚠ **쓰기 동작(v3.140.0 — 사용자 컨펌 '권장안대로 구현', 시안 docs/design/public-api-write)**: `ACTIONS`(allowlist.js) 여섯만, 등록은 `routes/publicApiActions.js` 의 `door()` 하나로.
+    `door(...)` 로 감싸지 않은 쓰기 경로를 만들지 말 것(그 경로만 문이 없다). 문의 순서: 쓰기 상한 → 출처 IP → 동작 → 본문 → 범위(조회 밖 404 → 쓰기 밖 403) → 중복 방지 → dryRun → 실행/접수 → 기록.
+    · **키의 빈 쓰기 범위 = 쓰기 불가**(계정의 '비우면 조회 범위 전체' 와 반대) — 그래서 합성 계정의 `inUserWriteScope` 로 판정하지 않고 `actionRun.js keyScope` 로 한다.
+    · **켜기 · 늘리기 = 설정 소유자 + 본인 OTP**(`keys.js writeGrowth` 한 함수). 칸을 더하면 거기에도 더한다. 입력 검사를 먼저 하고 OTP 를 묻는다(틀린 입력이 1회용 코드를 태우지 않게).
+    · **복원은 쓰기를 켜거나 넓히지 못한다**(`stagedRestore.reconcileApiKeysText` ④). · 실행은 화면 버튼과 **같은 함수**(`bareos/runNow.js` · `vmclone/runNow.js` · `createIssue` · `pingNow`) — 사본 금지.
+    · 승인은 사람(그 vCenter 가 쓰기 범위인 admin)만 — 키로 승인하는 경로를 만들지 않는다. 복원 · 전원 · 긴급중단 · 원격 명령 · 설정 · 계정 · 키는 동작으로 열지 않는다(사람의 OTP 를 요구하는 것들이다).
+    · 결과를 모르면 `failed` 가 아니라 `approved` + `resultUnknown`. 거절은 중복 방지 기록을 지우고(고쳐서 다시 보낼 수 있게), 처리 중 죽은 것은 남겨 409 `idempotency-unknown`(두 번 실행 방지).
+    · **결과는 그 실행의 번호로만** 찾는다(백업 jobid + `runsEpoch` · 복제 `runId` — 엣지면 작업 id). 시각으로 '승인 뒤 첫 수동 실행' 을 고르지 말 것 — 남의 실행 · 묵은 이력이 결과가 됐다(반증 재현). 엣지 이력의 `runId` 는 `cleanHist` 화이트리스트에 있다.
+    · 쿼리는 `req.originalUrl` 로 읽는다(전역 정규화가 `?dryRun[a]=1` 을 키째 버려 실제로 실행됐다) · JSON 이 아닌 본문은 400 · 재전송은 **대상을 찾기 전에** 본다(푼 음소거 · 지운 잡) · 범위 판정은 요청 때와 승인 순간이 `scopeProblem` 하나.
+    · 거절 기록에는 노린 대상을 적되(`ActionDenied.about`) 응답에는 싣지 않는다. 음소거 적용은 `listMutes()`(기한 반영) — `loadMutes()` 를 쓰면 기한이 지난 규칙이 알람을 가린다. 화면 응답의 키 id · 이름은 `muteViews`.
   - ⚠⚠ **`CENTRAL_TOKEN`·`COLLECTOR_TOKEN` 을 재사용하지 말 것**(사용자 선택). 그 토큰은 엣지
     수집 데이터 열람과 **설정 배포** 권한을 주고 **범위를 좁힐 축이 없다**. viewer 비밀번호
     로그인도 아니다(세션·OTP 정책이 기계 호출과 맞지 않는다). 전용 키는 `sha256` **해시만**

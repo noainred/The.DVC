@@ -1,6 +1,6 @@
 // 시험 전용 — 선형 시간(ReDoS) 비율 시험 틀 한 벌(docs/rules/common.md '크기는 작게 · 일은 반복' · '세 번 중 두 번').
 //   예전 꼴(한 번씩 · 벽시계 · 작은 쪽 1ms 안팎)은 바쁜 CI 에서 큰 쪽만 선점 · GC 를 맞아 넘었다(vcinfo2898 ⑤ — main CI 50441210439 · 31.2배).
-//   쓰는 곳: vcinfo2898 · vcd2898snapNic. 다른 파일의 같은 틀(rackR13fix1201 · bareosPolicy2839 · cvpBugRound5347)은 그 파일 안에 두었다.
+//   쓰는 곳: vcinfo2898 · vcd2898snapNic · hostMatchAddr3126 · cvpDecisions347. 다른 파일의 같은 틀(rackR13fix1201 · bareosPolicy2839 · cvpBugRound5347)은 그 파일 안에 두었다.
 
 /**
  * fn 을 reps 번 돌린 **이 프로세스의 CPU 시간**(선점 · 다른 시험의 부하는 들지 않는다)을 작은 입력 · 큰 입력 번갈아 5회 재 각각 최솟값을 내고(데우기 한 번),

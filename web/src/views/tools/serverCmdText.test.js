@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CODE_TEXT, codeTone, pickIssue, sourceText, osOf, paramsText, resultText, msText, resultCounts, copyAllText, outHead } from './serverCmdText.js';
+import { CODE_TEXT, codeTone, pickIssue, sourceText, osOf, paramsText, resultText, msText, resultCounts, copyAllText, outHead, failText } from './serverCmdText.js';
 
 const srv = (o = {}) => ({ id: 's1', name: 'kr-db-01', host: '192.0.2.11', port: 22, corp: 'vcA', os: 'linux', agent: '', enabled: true, account: { source: 'os' }, ...o });
 const LIN = { id: 'df-inode', os: ['linux'], params: [] };
@@ -19,6 +19,21 @@ describe('서버 명령 실행 — 표시 도우미', () => {
     expect(pickIssue(srv({ os: '' }), LIN)).toBe(null);
     // 프리셋을 아직 안 골랐으면 OS 는 보지 않는다
     expect(pickIssue(srv({ os: 'windows' }), null)).toBe(null);
+  });
+  it('고를 수 있나 — 서버가 이 기능으로 판정한 access 를 본다(실행해 봐야 알던 것을 미리 말한다)', () => {
+    const p = (access, x = {}) => pickIssue(srv({ account: { source: 'base', access: { source: 'base', who: 'mon', name: '', ...access }, ...x } }), BOTH);
+    expect(p({ code: '' })).toBe(null); expect(p({ code: '' }, { source: 'none', pending: true })).toBe(null);
+    expect(p({ code: 'account-feature' })).toMatchObject({ label: '이 기능 밖', tone: 'muted', notice: { link: '키볼트에서 보기' } }); expect(p({ code: 'account-feature' }).notice.why).toContain('설정 › 보안 › 키볼트에서');
+    expect(p({ code: 'account-stopped' }).label).toBe('정지'); expect(p({ code: 'inherit-pending', source: 'none' })).toMatchObject({ label: '승인 대기', notice: { link: '키볼트에서 승인' } }); expect(p({ code: 'vault-value-lost', source: 'own' }).label).toBe('접속 안 함');
+    expect(pickIssue(srv({ agent: 'e1', account: { access: { code: 'not-configured', source: 'none' } } }), BOTH).label).toContain('엣지 e1');
+    const t = (a) => sourceText(srv({ account: a }));
+    expect(t({ source: 'base', access: { code: '', source: 'base' } })).toBe('구분 전체에서 물려받음'); expect(t({ source: 'kind' })).toBe('사용자 구분에서 물려받음'); expect(t({ source: 'own', access: { code: 'own-feature', source: 'none' } })).toBe('이 기능 밖'); expect(t({ source: 'none' })).toBe('—');
+  });
+  it('결과의 이유 — 구분 전체 계정의 기능은 키볼트에서 켠다(서버 접속 화면에는 그 계정이 없다)', () => {
+    const r = { code: 'cred', credCode: 'account-feature', reason: 'r' };
+    for (const s of ['kind', 'base']) { expect(failText(r, s)).toContain('설정 › 보안 › 키볼트에서'); expect(failText(r, s)).not.toContain('서버 접속'); }
+    for (const s of ['os', 'corp', 'own', '']) expect(failText(r, s)).toContain('설정 › 보안 › 서버 접속에서');
+    expect(failText({ code: 'not-configured', credCode: 'inherit-pending', reason: '아직 승인하지 않았습니다' })).toBe('아직 승인하지 않았습니다'); expect(failText({ code: 'connect', reason: '' })).toBe('접속 실패');
   });
   it('결과 글 — 끝 코드가 0 이 아니어도 실패로 치지 않는다 · 값이 없으면 ‘—’', () => {
     expect(resultText({ code: 'ok', exit: 0 })).toBe('실행됨 · 끝 코드 0');

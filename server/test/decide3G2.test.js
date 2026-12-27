@@ -164,6 +164,10 @@ test('A3 ③ 중앙 정제 · 하위 호환 — 정확히 1 만 참 · 검증된
     assert.equal((await pullAs(tokA, `applied=&${v}`)).status, 200);
     assert.equal(flag(), false, `${v} 는 표지가 아니다`);
   }
+  // 덮은 · 지운 iDRAC 비밀번호 수(irep · idrop) — 숫자 글자만 받는다. 빈 칸 · 배열 · 옛 엣지(칸 없음)는 0 이 아니라 모름
+  const idrac = async (qs) => { assert.equal((await pullAs(tokA, `applied=&ok=1&rej=0&rm=0${qs}`)).status, 200); return ED.onboardPullOf('Edge-A').idrac; };
+  assert.deepEqual(await idrac('&irep=2&idrop=0'), { replaced: 2, dropped: 0 });
+  for (const v of ['', '&irep=&idrop=', '&irep=%20&idrop=-1', '&irep=2&irep=3&idrop[a]=1', '&irep=1e3&idrop=0x10', '&irep=1234567&idrop=100001']) assert.equal(await idrac(v), null, v || '칸 없음');
   // 공유 토큰(?agent= 주장)은 남의 엣지에 표지를 세우지 못한다
   const before0 = ED.onboardPullOf('Edge-A');
   r = await fetch(`http://127.0.0.1:${port}/api/central/bm-onboard?agent=Edge-A&applied=&unread=1`, { headers: { 'X-Central-Token': SHARED } });

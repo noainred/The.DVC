@@ -209,3 +209,41 @@ test('여러 대 한 번에(온보딩) · 연속 저장 — 실패하면 전부 
   assert.equal(R.listBmServersRaw().length, 1); assert.equal(readReg().servers.length, 1); assert.equal(rows().length, 1);
   assert.equal(R.applyBmServerBatch(add).ok, true); assert.equal(rows().length, 4); assert.deepEqual(R.listBmServersRaw().slice(1).map((s) => s.password), ['N#1', 'N#2', 'N#3']);
 });
+
+test('이력의 ‘누가’ — 사람이 시킨 저장 안의 것만 적는다 · 3.130 이 만든 파일에는 칸을 더하고 옛 줄은 그대로 · 앞 판의 쓰기도 된다 · 칸을 못 더했으면 없는 채로 저장한다', async () => {
+  const { asActor } = await import('../src/keyvault/own.js'); const { openRawDb } = await import('./_rawDb.js'); const A = await import('../src/keyvault/accounts.js'); const who = () => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare('SELECT target, event, by FROM hist ORDER BY id').all().map((r) => `${r.target}:${r.event}:${r.by}`); } finally { d.close(); } };
+  wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1'), srv('b', '')]); let R = await boot(); R.listBmServersRaw(); KDB._resetVaultDbForTest();
+  const old = openRawDb(DB); old.exec('ALTER TABLE hist DROP COLUMN by'); old.close(); R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1');   // 3.130 의 파일
+  const save = (id, pw) => { const r = R.saveBmServer(body(srv(id), { password: pw })); assert.equal(r.ok, true, r.reason); }; asActor('kim', () => save('a', 'Own#A2')); save('b', 'Own#B1'); assert.throws(() => asActor('lee', () => { throw new Error('x'); })); save('b', 'Own#B2');
+  assert.deepEqual(who(), ['bm:a:moved:', 'bm:a:changed:kim', 'bm:b:set:', 'bm:b:changed:'], '사람 없이 한 저장 · 실패한 저장 뒤의 저장에 앞사람을 적지 않는다');
+  const prev = openRawDb(DB); prev.prepare('INSERT INTO hist (ts, target, event) VALUES (?, ?, ?)').run(1, 'bm:a', 'changed'); prev.close(); assert.equal(who().at(-1), 'bm:a:changed:', '앞 판은 이 칸을 모르고 쓴다');
+  assert.deepEqual(A.vaultHistory({ limit: 10 }).map((x) => x.by).filter(Boolean), ['kim']); KDB.openVaultDb().db.histBy = false; asActor('kim', () => save('a', 'Own#A3')); assert.equal(pwOf(R, 'a'), 'Own#A3'); assert.equal(who().at(-1), 'bm:a:changed:'); assert.ok(A.vaultHistory({ limit: 10 }).every((x) => x.by === ''));
+});
+
+test('3.130 의 파일을 처음 여는 순간 다른 프로그램이 잠갔으면 — 기다리지 않고 열어 비밀번호를 읽고(없는 표는 빈 표), 잠금이 풀린 뒤의 첫 쓰기가 표 · ‘누가’ 칸을 먼저 맞춘다', async () => {
+  const { asActor } = await import('../src/keyvault/own.js'); const { openRawDb } = await import('./_rawDb.js'); const A = await import('../src/keyvault/accounts.js'); const ago = (t0) => Number(process.hrtime.bigint() - t0) / 1e6; const now = () => process.hrtime.bigint();
+  const tables = () => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name); } finally { d.close(); } };
+  const old = async () => { wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1')]); const R = await boot(); R.listBmServersRaw(); KDB._resetVaultDbForTest(); const lk = openRawDb(DB); lk.exec('ALTER TABLE hist DROP COLUMN by'); for (const n of tables()) if (n.startsWith('kv_')) lk.exec(`DROP TABLE ${n}`); assert.deepEqual(tables(), ['hist', 'meta', 'own_cred'], '3.130 이 만든 표는 이 셋뿐이다'); return lk; };
+  let lk = await old(); lk.exec('BEGIN IMMEDIATE'); let R = await boot(); let t0 = now(); let db;
+  try {
+    assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(R.bmVaultStatus().mode, 'on'); db = KDB.openVaultDb().db; assert.deepEqual([db.histBy, db.late, db.lacks.has('kv_acct')], [false, true, true]);
+    assert.deepEqual([A.kvState().mode, A.listAccts(), A.listHolds(), A.listImports()], ['on', [], [], []], '없는 표는 빈 표다'); assert.equal(db.get('SELECT * FROM kv_acct'), undefined); assert.ok(A.vaultHistory({ limit: 5 }).every((x) => x.by === ''));
+    assert.throws(() => db.tx(() => {}, { wait: false })); assert.deepEqual([db.histBy, db.late], [false, true], '잠긴 채 쓰려다 만 것'); assert.ok(ago(t0) < 1500, `잠금이 풀리기를 기다렸다(${Math.round(ago(t0))}ms · busy_timeout 3초)`);
+  } finally { lk.exec('ROLLBACK'); lk.close(); }
+  assert.throws(() => db.tx(() => { assert.equal(db.histBy, true); throw new Error('x'); }), /^Error: x$/); assert.deepEqual([db.histBy, db.late, tables().length], [false, true, 3], '되돌리면 방금 만든 표 · 칸도 사라졌다');
+  const r = asActor('kim', () => R.saveBmServer(body(srv('a'), { password: 'Own#A2' }))); assert.equal(r.ok, true, r.reason); assert.deepEqual([db.histBy, db.late, db.lacks.size], [true, false, 0]); assert.equal(db.get('PRAGMA busy_timeout').timeout, 3000, '기다리는 시간을 되돌린다');
+  const last = () => { const d = new DatabaseSync(DB, { readOnly: true }); try { return { ...d.prepare('SELECT event, by FROM hist ORDER BY id DESC LIMIT 1').get() }; } finally { d.close(); } }; assert.deepEqual(last(), { event: 'changed', by: 'kim' });
+  // 맞추는 일은 잠금을 얻은 뒤 같은 쓰기 안에서 한다 — 그 쓰기의 줄에도 이름이 있다(칸을 잠금 밖에서 더했더니 그 한 줄의 이름이 영영 비었다)
+  lk = await old(); lk.exec('BEGIN IMMEDIATE'); R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1'); lk.exec('ROLLBACK'); lk.close(); db = KDB.openVaultDb().db; assert.equal(db.late, true);
+  assert.equal(asActor('lee', () => R.setBmServerOwn('a', null)).ok, true); assert.deepEqual(last(), { event: 'cleared', by: 'lee' }); assert.equal(tables().length, 10);
+});
+
+test('이력의 ‘누가’ — 저장소가 잠겨 미룬 줄 · 저장하지 못한 사람 · 이미 적은 사람의 이름이 다른 줄에 붙지 않는다', async () => {
+  const { asActor } = await import('../src/keyvault/own.js'); const { openRawDb } = await import('./_rawDb.js'); wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1'), srv('b', 'Own#B1')]); const R = await boot(); R.listBmServersRaw();
+  const last = (n) => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare('SELECT target, event, by FROM hist ORDER BY id DESC LIMIT ?').all(n).map((r) => `${r.target}:${r.event}:${r.by}`).sort(); } finally { d.close(); } }; const locked = (fn) => { const l = openRawDb(DB); l.exec('BEGIN IMMEDIATE'); try { return fn(); } finally { l.exec('ROLLBACK'); l.close(); } };
+  const save = (who, id, over) => asActor(who, () => R.saveBmServer(body(srv(id), over))); KDB._resetVaultDbForTest(); const copy = fs.readFileSync(DB);
+  assert.equal(save('kim', 'a', { password: 'Own#A2' }).ok, true); assert.deepEqual(last(1), ['bm:a:changed:kim']); KDB._resetVaultDbForTest(); for (const x of ['-wal', '-shm']) fs.rmSync(DB + x, { force: true }); fs.writeFileSync(DB, copy); locked(() => assert.equal(pwOf(R, 'a'), 'Own#A2')); assert.ok(R.bmVaultStatus().pending, '잠겨서 맞추지 못했다');   // 사람이 저장소를 옛 사본으로 바꿔 놓았다
+  assert.equal(save('park', 'b', { password: 'Own#B2' }).ok, true); assert.deepEqual(last(2), ['bm:a:changed:', 'bm:b:changed:park'], '저장소가 스스로 맞춘 줄은 앞서 고친 사람의 일도, 지금 저장한 사람의 일도 아니다');
+  locked(() => assert.equal(asActor('park', () => R.setBmServerOwn('a', null)).ok, true)); assert.equal(pwOf(R, 'a'), ''); const o = KDB.openVaultDb(); const run = o.db.run; o.db.run = (sql, ...a) => { if (sql.startsWith('INSERT INTO own_cred')) throw Object.assign(new Error('x'), { code: 'ERR_SQLITE_ERROR' }); return run(sql, ...a); };
+  let r; try { r = save('lee', 'a', { password: 'Own#A3' }); } catch (e) { r = { ok: false, code: e.code }; } finally { o.db.run = run; } assert.equal(r.ok, false); assert.equal(save('kim', 'b', { password: 'Own#B3' }).ok, true); assert.deepEqual(last(2), ['bm:a:cleared:park', 'bm:b:changed:kim'], '저장하지 못한 사람의 일이 아니다');
+});

@@ -40,7 +40,7 @@
  *    rescheduleLogPoller 와 함께 rescheduleVeeamSnapCollector() 를 불러 이미 무장된 타이머를 즉시 재무장한다(logs/settings.js 에는 변경 리스너가 없다).
  */
 import crypto from 'node:crypto';
-import { config, loadVcenterConfig, clampIntervalMs } from '../config.js';
+import { config, loadVcenterConfig, currentVcenter, clampIntervalMs } from '../config.js';
 import { poolRun } from '../util/pool.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { isStopped } from '../security/emergencyStop.js';
@@ -48,6 +48,7 @@ import { createChangeLogger } from '../util/logThrottle.js';
 import { capStr } from '../util/capStr.js';
 import { collectVCenterEvents } from '../vcenter/soapClient.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
+import { isMovedStop } from '../util/authGuard.js';
 import { splitDirectCollectTargets } from '../vcenter/collectTarget.js';
 import { loadLogSettings } from '../logs/settings.js';
 import { vcLogWithDeadline, vcLogDeadlineMs, DEADLINE_GRACE_MS, logCollectOkAt } from '../logs/poller.js';
@@ -319,10 +320,13 @@ export async function pollVeeamSnapOnce({ now = Date.now(), perCallMax = PER_CAL
     let ok = 0; let fail = 0; let noAccount = 0; let read = 0; let stored = 0;
     _lastIds = new Set(targets.map((vc) => String(vc.id)));
     const authStopped = [];
-    await poolRun(targets, CONCURRENCY, async (vc) => {
+    await poolRun(targets, CONCURRENCY, async (listed) => {
+      const vc = currentVcenter(listed);
       const id = String(vc.id);
       restoreOne(db, id);   // 재시작 뒤 영속값 복원
-      if (vcAuthGuard.authStopFor(vc)) { authStopped.push(id); setPer(id, { state: 'auth-stopped', ...RUN_NONE, kind: 'auth', okAt: snapCollectorOkAt(id), seen: _seen.has(id) }); return; }
+      const stop = vcAuthGuard.authStopFor(vc);
+      if (isMovedStop(stop)) return;   // 기다리는 사이 등록부에서 빠진 vCenter — 멈춘 것이 아니다(직전 상태 그대로)
+      if (stop) { authStopped.push(id); setPer(id, { state: 'auth-stopped', ...RUN_NONE, kind: 'auth', okAt: snapCollectorOkAt(id), seen: _seen.has(id) }); return; }
       if (!userNames.length) { noAccount++; setPer(id, { state: 'no-account', ...RUN_NONE, kind: null, okAt: snapCollectorOkAt(id), seen: _seen.has(id) }); return; }
       try {
         // v2.766(점검 R1-A5-1): 계정 목록(지문)이 바뀌었으면 커서·okAt·seen 을 지우고 새 지문을 적는다 — 새 계정의 지난 LOOKBACK 을 다시 읽는다.
@@ -336,10 +340,13 @@ export async function pollVeeamSnapOnce({ now = Date.now(), perCallMax = PER_CAL
         setPer(id, { state: 'ok', ...r, kind: null, listChanged, accountsMissing: cov.full ? null : cov.missing });   // v2.772(Z3-2): full 이면 null
       } catch (e) {
         fail++;
-        const msg = String(e?.message || e || '알 수 없는 오류');
-        const kind = isVcAuthError(e) ? 'auth' : /데드라인/.test(msg) ? 'deadline' : 'error';
+        let msg = String(e?.message || e || '알 수 없는 오류');
+        let kind = isVcAuthError(e) ? 'auth' : /데드라인/.test(msg) ? 'deadline' : 'error';
         // 로그인 거부는 주 폴러와 같은 정지 기록에 올린다(v2.732 보조 수집기 규약) — 다음 주기는 authStopFor 가 건너뛴다.
-        if (kind === 'auth') vcAuthGuard.markAuthStopped(id, vc, msg);
+        if (kind === 'auth') {
+          const rec = vcAuthGuard.markAuthStopped(id, vc, msg);
+          if (isMovedStop(rec)) { kind = 'error'; msg = rec.reason; }   // 고치기 전 접속처의 거부 — 이 vCenter 는 멈추지 않았다
+        }
         setPer(id, { state: 'fail', ...RUN_NONE, kind, okAt: snapCollectorOkAt(id), seen: _seen.has(id) });   // v2.772(Z3-2): 이전 run 필드는 null
         if (failLog(id, kind)) console.warn(`[veeam-snap-collector] ${id} Veeam 계정 이벤트 수집 실패(${kind}): ${capStr(msg, 200)}`);
       }

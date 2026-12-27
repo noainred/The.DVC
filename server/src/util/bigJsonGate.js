@@ -65,6 +65,14 @@ const ONBOARD_UPLOAD = new Set(['/api/tools/bm-usage/onboard/analyze', '/api/too
 /** v3.92 비밀번호 원장 사본 복원 시험 — 같은 함정(app.use 로 달리면 full 이 '/' 로 끝난다)이라 끝 '/' 하나를 떼고 본다. 분류(classify) · 허용(sessionBigBodyAllowed)이 함께 쓴다. */
 const PW_OFFSITE_TEST = '/api/admin/pwrotate/ledger/offsite-test';
 const isPwOffsiteTest = (full) => { const f = String(full || ''); return (f.endsWith('/') ? f.slice(0, -1) : f) === PW_OFFSITE_TEST; };
+/**
+ * v3.124 키볼트 계정 가져오기(파일 4MB → base64 약 5.4MB) — index.js 에 등록만 되고 여기 없어 750KB 를 넘는 파일이 413 이었다(재현 — 108회차 A4 와 같은 결함). 등록과 이 표의 대조는 시험이 한다(bigJsonRoutes3124).
+ *   1MB 이하는 이 게이트를 **지나지 않는다**(전역 파서로 충분하다): 세션 풀은 사용자당 동시 1건이라, 미리보기의 체크 상자를 빨리 바꾸면 뒤의 요청이 503 이 된다.
+ */
+/** 전역 파서(index.js express.json 1mb)의 상한. */
+const SMALL_BODY = 1_048_576;
+const KEYVAULT_IMPORT = new Set(['/api/settings/key-vault/import/preview', '/api/settings/key-vault/import/apply']);
+const isKeyVaultImport = (full) => { const f = String(full || ''); return KEYVAULT_IMPORT.has(f.endsWith('/') ? f.slice(0, -1) : f); };
 const isOnboardUpload = (full) => { const f = String(full || ''); return ONBOARD_UPLOAD.has(f.endsWith('/') ? f.slice(0, -1) : f); };
 
 /**
@@ -101,7 +109,8 @@ export function sessionBigBodyAllowed(user, full, deps = {}) {
   const onboard = isOnboardUpload(f);
   // v3.92 비밀번호 원장 사본 복원 시험 — 8,000대 규모 봉인 사본은 1MB 를 넘는다. 라우트 게이트(admin · 전체 범위 · 설정 소유자)보다 넓지 않게: 관리자 · 데모 제외 · 범위 계정 제외(아래 한 판정).
   const pwOffsite = isPwOffsiteTest(f);
-  if (onboard || pwOffsite || f.startsWith('/api/admin/log-analysis/')) return role === 'admin' && !demo && (onboard || !scoped());
+  // v3.124 키볼트 가져오기 — 라우트(설정 소유자 · 전체 범위)보다 넓지 않게 같은 판정.
+  if (onboard || pwOffsite || isKeyVaultImport(f) || f.startsWith('/api/admin/log-analysis/')) return role === 'admin' && !demo && (onboard || !scoped());
   if (f.startsWith('/api/svcmon/')) {
     if (role !== 'admin' && role !== 'operator') return false;
     if (role !== 'admin') { let set = null; try { set = deps.permsOf?.(role); } catch { set = null; } if (!set || !set.has?.('svcmon')) return false; }
@@ -145,7 +154,8 @@ export function bigJsonGate(parser, resolvers, opts = {}) {
     try {
       if (full.startsWith('/api/central/')) { const w = ident(central && central(req)); return w == null ? null : { cls: 'central', who: w }; }
       // v2.590: 로그 분석 붙여넣기(adminOnly, 라우트가 8MB 를 재검사)도 세션 계열이다.
-      if (full.startsWith('/api/svcmon/') || full.startsWith('/api/admin/log-analysis/') || isOnboardUpload(full) || isPwOffsiteTest(full)) {   // 108회차 A4: 서버 등록 업로드도 세션 계열
+      if (full.startsWith('/api/svcmon/') || full.startsWith('/api/admin/log-analysis/') || isOnboardUpload(full) || isPwOffsiteTest(full) || isKeyVaultImport(full)) {   // 108회차 A4: 서버 등록 업로드도 세션 계열
+        if (isKeyVaultImport(full)) { const len = Number(req.get?.('content-length')); if (len > 0 && len <= SMALL_BODY) return null; }   // 작은 본문은 전역 1MB 파서로(위 KEYVAULT_IMPORT)
         const u = session && session(req);
         const w = ident(u); if (w == null) return null;
         // v2.620(RECENT2620-03): 라우트를 통과하지 못할 사용자는 슬롯을 잡지 않는다(판정기가 주어졌을 때만 — 없으면 예전 동작).

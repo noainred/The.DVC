@@ -1237,6 +1237,7 @@ api.post('/tools/sanswitch/devices/import/test', csvPerm, adminOnly, fullScopeOn
       : null),
     testOne: async (row, signal) => {
       const input = swBulk.toSaveInput(row, resolveDc);
+      let savedId = '';
       // 비밀번호가 비어 있으면(기존 유지) 저장된 값으로 테스트한다 — 그게 실제 수집이 쓸 값이다.
       if (!row._hasPassword) {
         const saved = existing.get(String(row.host).toLowerCase());
@@ -1245,10 +1246,10 @@ api.post('/tools/sanswitch/devices/import/test', csvPerm, adminOnly, fullScopeOn
         // 전체 점검 24회차 #1(재현): 단건 테스트 · 저장과 같은 판정(sanAccessMoved — host · 계정 · 포트 · 수집 방식) — 예전에는 host 만 같으면
         //   계정 · 포트가 바뀐 행에도 저장 비밀번호를 보냈다(가짜 SSH 서버가 root/22222 로 'SAVED-SECRET' 을 받음).
         if (sanAccessMoved(full, input)) return { ok: false, reason: '계정 · 포트 · 수집 방식이 저장된 값과 달라 저장 비밀번호로 시험하지 않습니다 — 비밀번호 칸을 채우세요.' };
-        input.password = full.password;
+        input.password = full.password; savedId = full.id;   // 저장값 그대로의 시험 — 통하면 그 스위치의 인증 정지를 푼다(clearByTest)
       }
       try {
-        const r = await testDeviceConnection(normalizeDeviceInput(input), { timeoutMs: 60_000, signal, ranOn: '중앙' });
+        const r = await testDeviceConnection({ ...normalizeDeviceInput(input), ...(savedId ? { id: savedId } : {}) }, { timeoutMs: 60_000, signal, ranOn: '중앙' });
         return r?.ok
           ? { ok: true, detail: { summary: r.summary || r.model || '로그인 성공' } }
           : { ok: false, reason: r?.error || r?.reason || '로그인 실패', detail: { phase: r?.phase, hint: r?.hint } };

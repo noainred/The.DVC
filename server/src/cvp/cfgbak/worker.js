@@ -30,7 +30,7 @@ import { readCentralReply } from '../../agent/centralReply.js';
 import { classifyCentral404Body } from '../../agent/central404.js';
 import { serversForThisNode, getServerWithSecret } from '../registry.js';
 import { openSession } from '../client.js';
-import { cvpAuthGuard, credOf } from '../poller.js';
+import { cvpAuthGuard, credOf, cvpResultDev } from '../poller.js';
 import * as cvpdb from '../db.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { isDemoId, demoSwitchSpecs } from '../../mock/demo/cvp.js';
@@ -180,7 +180,7 @@ async function runOne(srv, { settings, key, keys, manual, now }) {
     }, '설정 백업 시한 초과');
   } catch (e) {
     const auth = !!e?.authFailed;
-    if (auth) cvpAuthGuard.markAuthStopped(full.id, credOf(full), e.message);
+    if (auth) cvpAuthGuard.markAuthStopped(full.id, cvpResultDev(full), e.message);
     const kind = auth ? 'auth' : /시한/.test(String(e?.message)) ? 'timeout' : 'conn';
     if (warnLog(`${full.id}|${kind}`, e?.message)) console.warn(`[cvp-cfgbak] ${full.name || full.id}: ${FAIL_TEXT[kind]} — ${String(e?.message || e).slice(0, 200)}`);
     await store.noteState('', full.id, '', { lastTryAt: Date.now(), ...(anyOk ? { lastOkAt: Date.now(), path: usedPath } : {}), errKind: kind, err: `${FAIL_TEXT[kind]} — ${String(e?.message || e).slice(0, 300)}` });

@@ -16,6 +16,8 @@ export async function pwRotateTickOnce() {
   running = true;
   try { const { tick } = await import('./runner.js'); await tick(); }
   catch (e) { console.warn(`[pwrotate] 재검증 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
+  try { const { noteTargetsDaily } = await import('./policyView.js'); await noteTargetsDaily(); }   // 하루 한 번 — 새로 보인 서버의 날짜(정책 준수 현황)
+  catch (e) { console.warn(`[pwrotate] 대상 목록 기록 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
   finally { running = false; }
 }
 

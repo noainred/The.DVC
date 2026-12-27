@@ -67,6 +67,7 @@ import { registerBmAnnotations } from './api/bmAnnotations.js'; // 6단계 — �
 import { registerBmOnboard } from './api/bmOnboard.js'; // 7b단계 — SSH 키 저장소 · 공통 계정 · 서버 등록(온보딩) · 누락 점검
 import { registerSshAccess } from './api/sshAccess.js'; // v3.9.0 설정 › 보안 › SSH 공용 접속(7b 키 저장소 위 — 폴더 · 서버별 키 · 키 보안)
 import { registerKeyVault } from './api/keyVault.js'; // 설정 › 보안 › 키볼트(단계 1 — 상태 조회)
+import { registerKeyVaultImport } from './api/keyVaultImport.js'; // 키볼트 › 가져오기(단계 3 — CSV · Excel)
 import { registerBmMaint } from './api/bmMaint.js'; // 8a단계 — 정비 창 · 알림 억제
 import { registerBmCapacity } from './api/bmCapacity.js'; // 8a단계 — 용량 소진 예측
 import { registerBmTop } from './api/bmTop.js'; // 8b단계 — 프로세스 Top-N
@@ -92,6 +93,7 @@ import { registerPortalCheck } from './api/portalCheck.js'; // 포탈 점검 ›
 import { registerCommMap } from './api/commMap.js'; // 통신 지도(중앙↔엣지 통신 시각화, v2.584)
 import { registerDataFlow } from './api/dataFlow.js'; // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
 import { registerDeviceFlow } from './api/deviceFlow.js'; // 3단 지도(장비 → 엣지 → 메인, v2.588)
+import { registerHyperv } from './api/hyperv.js';         // v3.133: Windows Hyper-V 조회(Platform 화면)
 import { registerPdu } from './api/pdu.js';               // PDU 정보(APC Rack PDU 2G, v2.424)
 import { registerSvcStatus } from './api/svcStatus.js'; // 포탈 서비스 상태 모니터링(등록부 → 주소:포트 TCP 감시 · v3.54)
 import { registerRack } from './api/rack.js';             // 랙 실장도(원장 · 조회 · 관리자 편집 · 엑셀 내보내기, 설계 docs/design/rack-elevation)
@@ -230,6 +232,7 @@ registerBmAnnotations(api);
 registerBmOnboard(api);
 registerSshAccess(api);
 registerKeyVault(api);
+registerKeyVaultImport(api);
 registerBmMaint(api);
 registerBmCapacity(api);
 registerBmTop(api);
@@ -258,6 +261,7 @@ registerDeviceFlow(api);
 registerPdu(api);
 registerSvcStatus(api);
 registerRack(api);
+registerHyperv(api);
 registerSerialLookup(api);
 registerRma(api);
 registerPerfClient(api);

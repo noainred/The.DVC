@@ -415,6 +415,41 @@ async function gatherNowInner(snap, tagCategory) {
     });
   }
 
+  // ── Hyper-V VM 구성원(v3.133) ── 키 `hv:<등록 id>:<VMId>` — VMId 는 호스트 사이를 옮겨도(실시간 이동) 그대로다(등록 id 로 포탈 안에서 유일).
+  //   법인 = 등록의 vcenterId. 폴더·vCenter 태그가 없으므로 자동 분류는 **이름 규칙**뿐이고, 그 밖은 사람이 고정한다(resolve.js 'hyperv-no-name-rule').
+  //   백업 칸은 해당 없음(undefined — Bareos·Veeam 조인이 vCenter VM id 기준이다). 사용률은 지금 읽은 등록(ok·partial)만 '지금 값' 이고
+  //   못 읽어 직전 값을 들고 있는 등록(stale)은 구성원만 유지하고 사용률은 비운다(낡은 값을 현재처럼 평균에 넣지 않는다).
+  //   hypervHold = 지금 전부 읽지 못한 등록 id — 그 등록의 hv: 고정은 유령이 아니라 판정 보류다(build.js 'hyperv-unread').
+  let hypervHold = new Set(['*']);   // 아래 블록이 끝까지 돌지 못하면 전부 보류다(빈 집합 = '전부 온전히 읽었다' 가 아니다 — 점검 I-2)
+  try {
+    const { hypervEntries, isLiveState, hypervHoldIds } = await import('../../hyperv/view.js');
+    hypervHold = hypervHoldIds({ now });
+    if (hypervHold.has('*')) sourceErrors.push('Hyper-V: 등록부를 읽지 못했습니다 — Hyper-V VM 고정은 판정을 보류합니다');
+    for (const e of hypervEntries({ now })) {
+      const vc = t(e.reg.vcenterId); const rid = t(e.reg.id);
+      if (!vc || !rid) continue;
+      const live = isLiveState(e.state);
+      for (const vm of e.snap?.vms || []) {
+        if (!vm || !t(vm.id)) continue;
+        const cpu = live ? numOrNull(vm.cpuPct) : null;
+        const dem = numOrNull(vm.memDemandMB); const asg = numOrNull(vm.memAssignedMB);
+        const mem = live && dem != null && asg > 0 ? Math.min(100, Math.round((dem / asg) * 1000) / 10) : null;
+        const usage = vm.powered === false ? { state: 'unread' }
+          : !live ? { state: 'stale', cpuPct: null, memPct: null, src: 'hyperv' }
+            : (cpu == null && mem == null) ? { state: 'unread', cpuPct: null, memPct: null, src: null }
+              : { state: 'ok', cpuPct: cpu, memPct: mem, src: 'hyperv' };
+        // 메모리 = 켜진 VM 은 지금 할당분, 꺼진 VM 은 시작 메모리(꺼진 VM 의 할당 0 을 사양으로 쓰지 않는다)
+        const memMB = vm.powered === true && asg > 0 ? asg : numOrNull(vm.memStartupMB);
+        members.push({
+          key: `hv:${rid}:${t(vm.id)}`, keyKind: 'hypervId', aliasKeys: [], kind: 'vm', platform: 'hyperv', corp: vc, name: t(vm.name), folderPath: null,
+          tags: tagCategory ? [] : undefined, host: t(vm.host), powered: vm.powered ?? null, cores: numOrNull(vm.cpuCount),
+          memGB: memMB != null ? Math.round((memMB / 1024) * 10) / 10 : null, storageGB: numOrNull(vm.diskGB), usage, backup: undefined,
+          ip: t((vm.ips || [])[0]), vmId: t(vm.id),
+        });
+      }
+    }
+  } catch (e) { sourceErrors.push(`Hyper-V: ${String(e?.message || e).slice(0, 160)}`); }
+
   // ── 베어메탈 구성원(통합 서버 인벤토리 분류 + 법인 귀속 규칙 — 4차 반증 2) + 사용률(법인별 사용량과 같은 판정) ──
   // 8차 보강 A3: 분류가 던지면 베어메탈 목록이 통째로 빈다 — 그 동안 베어메탈 고정 · 등록은 '없어짐' 이 아니라 판정 보류(아래 bmBlocked · fail-closed)
   await gy();
@@ -432,6 +467,8 @@ async function gatherNowInner(snap, tagCategory) {
   const registry = (() => { try { return loadRegistry(); } catch { return []; } })();
   const remoteServers = (() => { try { return allRemoteServers(); } catch { return []; } })();
   const hostByName = new Map((snap?.hosts || []).map((h) => [`${t(h.vcenterId)}|${lc(h.name)}`, h]));
+  // v3.133: Hyper-V 호스트의 지금 사용률(법인별 서버 사용량 라우트와 같은 보탬 — 같은 판정이 되게). 같은 키의 ESXi 호스트는 덮지 않는다.
+  try { const { hypervHostUsageMap } = await import('../../hyperv/view.js'); for (const [k, v] of hypervHostUsageMap()) if (!hostByName.has(k)) hostByName.set(k, v); } catch (e) { sourceErrors.push(`Hyper-V 호스트 사용률: ${String(e?.message || e).slice(0, 160)}`); }
   const vcOwner = new Map(vcenters.filter((v) => v && (v.collectSource === 'site' || v.collectMode === 'site')).map((v) => [t(v.id), t(v.collectedBy || v.agent)]).filter(([id, a]) => id && a));
   const cu = buildCorpUsage({
     vcenters, bareMetal: attr.bareMetal || [], virtHosts: fleet.virtualizationHosts || [], rowsByKey: mergeLatestRows(central), rowsByAgentKey: rowsByAgentKeyOf(edgeRows),
@@ -524,7 +561,7 @@ async function gatherNowInner(snap, tagCategory) {
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
   const bareosDirUnknown = new Set([...dirMemo].filter(([, v]) => !v.resultsKnown).map(([vc]) => vc));   // 8차 보강 D1: 결과를 모르는 법인(화면 안내)
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, backupOfVm, bareosOfVm, at: now };   // backupOfVm — 서비스 트리(svcTree.js)가 템플릿까지 같은 판정으로 센다
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, hypervHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, backupOfVm, bareosOfVm, at: now };   // backupOfVm — 서비스 트리(svcTree.js)가 템플릿까지 같은 판정으로 센다
 }
 
 // ───────── 권한 ─────────
@@ -665,7 +702,7 @@ async function inventoryFor(req, snap) {
     // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
     // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
     const members = visibleOrder(g.members, admin, !!allowed);
-    const inv = await buildInventoryAsync({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, core, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known }, createYielder(15));
+    const inv = await buildInventoryAsync({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, core, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, hypervHold: g.hypervHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known }, createYielder(15));
     return { inv, members, bmUnread: core.bmf === null };
   }, _invStats, 'hits', 'misses', coreKey);
   return { st, g, inv: r.inv, members: r.members, allowed, admin, bmUnread: r.bmUnread };
@@ -812,7 +849,7 @@ export const visibleKeyOrder = (keys, admin, hide, keyOf = (k) => pubKey(k, keyM
 
 function memberRow(m, r, admin, hide = false, allowed = null) {
   return {
-    key: pubKey(m.key, keyMask(admin, hide)), keyKind: m.keyKind, kind: m.kind, corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'bmfolder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
+    key: pubKey(m.key, keyMask(admin, hide)), keyKind: m.keyKind, kind: m.kind, ...(m.platform ? { platform: m.platform } : {}), corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'bmfolder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
     reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, ...(r.uncheckedBy ? { uncheckedBy: r.uncheckedBy } : {}),
     // 반증 C1: 범위 계정에는 범위 밖 법인의 잠든 고정을 알리지 않는다(큐 · 개수에서 뺀 것과 같은 기준 — B7)
     pinMismatch: r.pinMismatch && (!allowed || (r.pinMismatch.corps || [r.pinMismatch.corp]).some((c) => allowed.has(c))) ? true : undefined,
@@ -1024,7 +1061,7 @@ export function registerSvcInventory(api) {
         && (!onlyUn || !inv.resolved.get(m.key)?.serviceId)
         && (!qq || lc(maskName(m, admin, hide)).includes(qq) || (!hide && lc(m.serviceTag).includes(qq)) || lc(m.folderPath).includes(qq) || lc(m.ip).includes(qq)));
       const CAP = 2000;
-      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, km), name: maskName(m, admin, hide), kind: m.kind, corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
+      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, km), name: maskName(m, admin, hide), kind: m.kind, ...(m.platform ? { platform: m.platform } : {}), corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
   });
 
@@ -1044,7 +1081,7 @@ export function registerSvcInventory(api) {
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
       const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
-      const KEY_KIND = { instanceUuid: 'instanceUuid', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
+      const KEY_KIND = { instanceUuid: 'instanceUuid', hypervId: 'Hyper-V VMId', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
       const globalById = new Map((inv.global?.globals || []).map((x) => [x.id, x]));
       const lines = [CSV_BOM + csvLine(['법인', '폴더', '서비스', '전역 서비스', '등급', '담당자', '종류', '이름', '키', '키 종류', '소속 근거', '근거 값', '드리프트', '전원', 'CPU%', '메모리%', 'vCPU/코어', '메모리GB', '스토리지GB', '부품 장애', '백업 24h', '호스트', 'IP'])];
       for (const m of members) {   // 가린 판본은 보이는 순서(v2.990)

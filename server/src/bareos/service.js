@@ -172,7 +172,7 @@ export function clearAuthStopIfSame(dir) {
     try { same = directorConnSig(directorById(dir.id)) === directorConnSig(dir); } catch { same = false; }
     if (!same) return false;
   }
-  bareosAuthGuard.clearAuthStop(cred.id);
+  bareosAuthGuard.clearAuthStop(cred.id, { dev: cred });
   return true;
 }
 
@@ -199,7 +199,7 @@ export async function relayToEdge(dir, kind, args = {}, { trigger = 'manual', si
   const r = await enqueueEdgeOp({ id: dir.id, agent: dir.agent, connSig }, kind, args, { secretArgs, signal, onLate });
   // 회신을 기다리는 사이 중앙 접속값이 바뀌었으면 그 결과로 정지를 걸거나 풀지 않는다(옛 접속값의 결과다).
   const sameNow = () => { try { return directorConnSig(directorById(dir.id)) === connSig; } catch { return false; } };
-  if (r.ok) { if (!kind.startsWith('setup.') && sameNow()) bareosAuthGuard.clearAuthStop(cred.id); return r.value; }
+  if (r.ok) { if (!kind.startsWith('setup.') && sameNow()) bareosAuthGuard.clearAuthStop(cred.id, { dev: cred }); return r.value; }
   if (r.authFailed && sameNow()) bareosAuthGuard.markAuthStopped(cred.id, cred, r.reason);
   throw edgeError(r);
 }

@@ -77,7 +77,7 @@ test('② 잠든 승인은 OTP 없는 되돌리기로 되살지 않는다 — �
   assert.equal(BM.inheritActive(byId(s.id)), false, '되돌려도 승인은 살아나지 않는다');
   assert.ok(byId(s.id).inherit, '표지는 남는다(화면 ‘승인 대기(…바뀜)’)');
   const r = resolved(s);
-  assert.notEqual(r.password, 'B-pw'); assert.equal(r.authErrorCode, 'not-configured');
+  assert.notEqual(r.password, 'B-pw'); assert.equal(r.authErrorCode, 'inherit-pending', '걸린 계정은 있고 승인이 죽었다 — ‘계정 없음’ 이 아니다');
   const n0 = SSHD.st.seen.length;
   await collectServer(r);
   assert.equal(SSHD.st.seen.length, n0, 'B 의 비밀번호도 빈 비밀번호도 보내지 않는다');

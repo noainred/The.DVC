@@ -104,7 +104,7 @@ function finishStat(st, hostByKey) {
  *          corpNames:Map, scanEntries?:Map, adminView?:boolean, queueMembers?:object[]|null}} input
  *   queueMembers — members 와 같은 구성원을 큐에 실을 순서로 준 것(없으면 members 순서). 판정 · 집계에는 쓰지 않는다.
  */
-function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, bmFolderUnread = false, queueMembers = null, core = null } = {}) {
+function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), hypervHold = new Set(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, bmFolderUnread = false, queueMembers = null, core = null } = {}) {
   // 8차 보강 C1: 판정(색인 · 구성원마다 resolveMember)은 판본(범위 · 관리자)과 무관하다 — 라우트가 판본 밖에서 한 번 만든 core 를 넘기면 그대로 쓴다.
   const { idx, resolved } = core || (yield* buildCoreGen({ members, map, pins, bmFolderOf, bmFolderUnread }));
   const inScope = (vc) => (allowed ? !!vc && allowed.has(vc) : true);
@@ -216,7 +216,7 @@ function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(
   // queueMembers(v2.990): **같은 구성원**을 큐에 실을 순서로(가린 판본 — 보이는 이름 → 보이는 키). 큐 순회는 구성원마다 독립이라 순서 · 표본(앞 N건)만 달라진다.
   //   판정(resolved) · 집계는 위에서 members 순서 그대로 끝냈다 — 판본마다 판정이 달라지지 않는다.
   yield;
-  return { resolved, corps, services, noCorp, uncheckedBy, emptyStat: EMPTY, global: { globals, cells, unlinked }, queues: yield* buildQueuesGen({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
+  return { resolved, corps, services, noCorp, uncheckedBy, emptyStat: EMPTY, global: { globals, cells, unlinked }, queues: yield* buildQueuesGen({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, hypervHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
 }
 
 /** 동기 판(시험 · 작은 호출). 입력 · 결과는 예전과 같다(core 를 주면 판정을 다시 하지 않는다). */
@@ -229,7 +229,7 @@ export function buildInventoryAsync(input = {}, yielder = null) { return runAsyn
  * ⚠ 유령 판정은 **읽지 못한 출처를 막는다**(4차 반증 5): 그 법인 vCenter 를 지금 못 읽거나(unreadCorps) 베어메탈 출처를 못 읽으면
  *   (bmBlocked — 등록부 손상·엣지 만료 등) 그 고정은 유령이 아니라 '판정 보류' 다. v2.783 P-B3 와 같은 사고 유형.
  */
-function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, idx, scanEntries = new Map(), adminView = true, knownCorps = null }) {
+function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), hypervHold = new Set(), snapInitial = false, idx, scanEntries = new Map(), adminView = true, knownCorps = null }) {
   const inScope = (vc) => (allowed ? !!vc && allowed.has(vc) : true);
   const groups = new Map();
   const unmapped = new Map();
@@ -296,6 +296,8 @@ function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, un
     else if (r.unmapped?.kind === 'entry') { kind = 'entry'; value = r.unmapped.value; gk = `entry|${m.corp}|${value}`; }
     else if (r.unmapped?.kind === 'scan') { kind = 'scan'; value = r.unmapped.value; gk = `scan|${m.corp}|${lc(value)}`; }
     else if (r.reason === 'placement-unknown') { kind = 'placement'; gk = `placement|${m.corp}`; }
+    // v3.133: Hyper-V VM 은 폴더·태그가 없다 — '배치를 못 읽음'(placement)과 섞지 않고 따로 묶는다(이름 규칙을 만들거나 고정할 대상)
+    else if (r.reason === 'hyperv-no-name-rule') { kind = 'hyperv'; gk = `hyperv|${m.corp}`; }
     else {
       // 묶을 출처 없음 — 이유별로 나눈다(5차 R18: 예전에는 수동 등록·구버전 엣지·모르는 엔트리를 한 묶음으로 뭉뚱그렸다)
       kind = 'manual'; value = r.reason === 'scan-entries-unread' ? 'entries-unread' : r.reason === 'scan-entry-unknown' ? 'unknown-entry' : r.reason === 'source-old' ? 'old-source' : r.reason === 'source-unreported' ? 'not-reported' : r.reason === 'source-outside-registry' ? 'outside-registry' : '';
@@ -325,7 +327,8 @@ function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, un
   //   직접 키 고정은 같은 상황에서 불일치로 남는다 — 별칭도 같은 규칙(지우지 않고 보인다).
   for (const m of members) for (const a of m.aliasKeys || []) live.add(a);
   // VM 이 한 대도 없는 법인 — VM 고정(iu:·vm:)이 있으면 '그 VM 이 사라졌다' 가 아니라 '아직 못 받았다' 일 수 있다(6차 1: 기동 직후 첫 수집 전 pending 법인)
-  const vmCorps = new Set(); for (const m of members) if (m.kind === 'vm' && m.corp) vmCorps.add(m.corp);
+  // Hyper-V VM 은 세지 않는다 — vCenter VM 을 못 받은 법인에 Hyper-V VM 만 있다고 iu:·vm: 고정을 유령으로 풀지 않게.
+  const vmCorps = new Set(); for (const m of members) if (m.kind === 'vm' && m.corp && m.platform !== 'hyperv') vmCorps.add(m.corp);
   // instanceUuid 를 **일부** VM 만 못 읽는 법인(그 VM 은 moref 키로 내려왔다 — 접근 불가 VM·엣지가 보낸 형식 오류 등)의 iu: 고정은 그 VM 의 것일 수 있다(7차 반증 2)
   const morefCorps = new Set(); for (const m of members) if (m.kind === 'vm' && m.corp && m.keyKind === 'moref') morefCorps.add(m.corp);
   const ghosts = []; const held = []; const orphaned = [];
@@ -348,7 +351,12 @@ function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, un
     // ⚠ 6차 1(높음 — 재현): unreadVcenters 는 pending(첫 수집 전)을 일부러 뺀다(다른 합계를 영원히 막지 않으려고). 그래서 기동 직후·꺼진 vCenter 의
     //   VM 고정이 전부 '유령 — 정리 대상' 이 됐고 정리 버튼으로 지워졌다. 수집 전 골격 스냅샷(initial)·pending·disabled 법인, 그리고
     //   **VM 이 한 대도 없는데 VM 고정이 있는** 법인은 판정 보류다(일괄 정리하지 않는다 — 보류 행의 '고정 지우기'(pins.clear)로 한 건씩 지울 수 있다).
+    // v3.133: Hyper-V 고정(`hv:<등록 id>:<VMId>`) — 그 등록을 지금 전부 읽지 못했으면(수집 전 · 실패 · 호스트 일부만 · 꺼짐) 판정 보류다.
+    //   vCenter 를 못 읽는 것(corp-unread)과는 별개의 출처라 따로 본다. 등록이 삭제됐으면 hypervHold 에 없으므로 유령이다(정리 대상).
+    const isHv = k.startsWith('hv:');
+    const hvHeld = isHv && hypervHold instanceof Set && (hypervHold.has('*') || hypervHold.has(k.slice(3, k.lastIndexOf(':'))));   // '*' = 등록부를 못 읽음(전부 보류)
     const why = snapInitial ? 'snapshot-initial'
+      : isHv ? (hvHeld ? 'hyperv-unread' : '')
       : unreadCorps.has(p.corp) ? 'corp-unread'
         : corpHold.get(p.corp) || (isVm && !vmCorps.has(p.corp) ? 'corp-no-vms' : isBm && bmBlocked ? 'bm-source-unread' : isBm && bmHeldKeys?.has?.(k) ? 'bm-collector-listed' : uuidUnread ? 'uuid-unread'
           : k.startsWith('iu:') && morefCorps.has(p.corp) ? 'uuid-partial' : '');
