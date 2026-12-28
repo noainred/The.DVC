@@ -97,7 +97,7 @@ test('PN-L2 일괄 문(credGate) — 묻지 않고 받아 준 탐침은 로그�
   await Promise.all(Array.from({ length: N }, () => g1('k', run('unproven'))));
   const ms = Date.now() - t0;
   assert.ok(peak >= N - 1, `묻지 않는 서버 ${N}대가 함께 간다 — 동시 최대 ${peak}(수정 전 1)`);
-  assert.ok(ms < MS * 3, `${ms}ms(수정 전 약 ${N * MS}ms)`);
+  assert.ok(ms < N * MS, `${ms}ms(하나씩이면 아무리 빨라도 ${N * MS}ms)`);   // 기준은 '하나씩' 의 최솟값 — 더 좁히면 바쁜 CI 에서 흔들린다(2026-12-28: 450ms 기준에 618ms)
   // 묻지 않는 서버 하나 뒤에 비밀번호를 보내는 서버(판정 모름)가 탐침이 되면 나머지는 기다렸다가 보내지 않는다 — 자리를 일찍 놓아도 비밀번호 탐침은 하나다
   live = 0; peak = 0; const g2 = makeCredGate({}); let sentN = 0;
   const pwRun = async () => { live += 1; peak = Math.max(peak, live); sentN += 1; await sleep(MS); live -= 1; return LM.markPasswordSent({ ok: false }); };
@@ -114,7 +114,7 @@ test('PN-L2 계정 탐침(accountGate) — 묻지 않고 받아 준 탐침도 �
   const t0 = Date.now();
   await Promise.all(Array.from({ length: N }, (_, i) => G.gateAccountLogin({ ...srv0, id: `s${i}`, name: `s${i}` }, async (hooks) => { live += 1; peak = Math.max(peak, live); hooks?.unproven?.(); await sleep(MS); live -= 1; return LM.markPwUnproven({ ok: true }); }, opts)));
   const ms = Date.now() - t0;
-  assert.ok(peak >= N - 1, `동시 최대 ${peak}(수정 전 1)`); assert.ok(ms < MS * 3, `${ms}ms(수정 전 약 ${N * MS}ms)`);
+  assert.ok(peak >= N - 1, `동시 최대 ${peak}(수정 전 1)`); assert.ok(ms < N * MS, `${ms}ms(하나씩이면 아무리 빨라도 ${N * MS}ms)`);
   // 묻지 않는 탐침(먼저 자리를 놓음 · 200ms 뒤 끝남) 다음 비밀번호 탐침(400ms 걸려 거부)이 도는 사이 — 묻지 않는 탐침이 끝나며 **남의 자리**를 지우면
   //   그 뒤에 온 접속이 둘째 비밀번호 탐침으로 나간다(계정 잠금 쪽). 자리는 제 것만 지운다.
   G._resetAccountGateForTest(); let sent = 0;
