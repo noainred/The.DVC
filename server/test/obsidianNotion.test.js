@@ -232,3 +232,20 @@ test('매일 도는 run.sh — 이 Node 에서 노션에 닿고, 키는 표준 �
   assert.equal(fs.existsSync(path.join(base, 'data/notion.json.on')), true); assert.equal(fs.existsSync(path.join(base, 'data/notion.json.end')), false, '올리기가 남아 돌았다');
   assert.equal(fs.readFileSync(path.join(base, 'data/ran'), 'utf8'), 'x\nx\n'); assert.equal(fs.existsSync(path.join(base, 'running')), false);
 });
+
+test('글 바꾸기 — 글 속의 파일 이름은 인라인 코드로 적는다(그대로 두면 노션이 남의 사이트로 가는 링크를 건다)', () => {
+  const md = (s) => toNotion(s, { title: 'x', page: () => 'https://n/2' }).segs.map((x) => x.md ?? '{블록}').join('\n'); const same = (s) => assert.equal(md(s), s);
+  assert.equal(md('# CLAUDE.md\n\n- docs/rules/common.md, README.md. (release.sh) a\\_b.py를 \\~/x/run.sh:12 Date.now()'), '# `CLAUDE.md`\n\n- `docs/rules/common.md`, `README.md`. (`release.sh`) `a_b.py`를 `~/x/run.sh`:12 `Date.now`()');
+  assert.equal(md('| a.md | `b` c.sh |\n|---|---|\n    - 깊은 항목 x.md'), '| `a.md` | `b` `c.sh` |\n|---|---|\n    - 깊은 항목 `x.md`'); assert.equal(md('**볼 것 a.md** 뒤 **b.md**, 끝'), '**볼 것 `a.md`** 뒤 **`b.md`**, 끝'); assert.equal(md('~~a.sh 를 못 함~~ ~~b.sh~~ 1~2 · ~/c.sh'), '~~`a.sh` 를 못 함~~ ~~`b.sh`~~ 1~2 · `~/c.sh`');
+  same('**a.md**를 가**b.md** 뒤 ~~c.md~~를'); same('api.notion.com · nodejs.org · x@y.sh · a.md.bak · b.mdx · v1.2.3');                       // `**` 가 글자로 보이게 되는 자리 · 진짜 주소 · 다른 끝
+  same('[a.md](https://g/a.md) https://g/x/b.md <https://g/c.md> [`x` 가](docs/d.md)\n\n<div>e.md</div>\n\n    f.sh 들여쓴 코드\n\n```bash\ng.sh\n```'); same('앞 `docs/`a.md b.md`x` 뒤'); assert.equal(md('[[둘|a.md]]'), '[a.md](https://n/2)');
+  same('- 잘린 `foo…\n- `cat a.md` 실행'); same('| 잘린 `foo… | `cat a.md` 실행 |\n|---|---|'); same('| 잘린 `foo… |\n|---|\n| `cat a.md` 실행 |'); same('| 잘린 `가 | `x a.md y` | 나` |\n|---|---|---|'); same('> | 잘린 `가 | `x a.md y` | 나` |\n> |---|---|---|'); same('| ```a | ```cat a.md x``` |\n|---|---|'); assert.equal(md('여는 ` 하나\n\n`b` 와 a.md'), '여는 ` 하나\n\n`b` 와 `a.md`');   // 짝 없는 백틱이 있는 문단은 어디까지 코드인지 모른다 — 그 문단만 둔다
+  assert.equal(md('~~/etc/x.sh 는 지웠다~~'), '~~`/etc/x.sh` 는 지웠다~~'); same('_a.md 를 고쳤다_ __b.md 도__'); same('가***a.md*** 뒤 ***b.md***를'); same('```markdown\n> ```\n> sh a.md 글\n> ```\n```'); same('[글](docs/a.md "제목 b.md") [가](docs/x(1)/b.md)\n\n\ta.sh 들여쓴 코드'); same('[a.md] 를 보라\n\n[a.md]: https://g/x'); same('- > ```sh\n  > sh a.sh x\n  >\n  > sh b.sh y\n  >\n  > 끝\n  > ```'); assert.equal(md('> 여는 ` 하나\n>\n> a.md 글\n\n[주의]: b.md 를 먼저'), '> 여는 ` 하나\n>\n> `a.md` 글\n\n[주의]: `b.md` 를 먼저');
+  const ms = (s) => { const t0 = performance.now(); md(s); return performance.now() - t0; }; for (const [u, n] of [...['a.md ', '[a', '](', '](a(', '<a', 'a:', 'a.', '\\_', '*a.md*', '**', '    ', '`a.md\n'].map((x) => [x, 20_000]), ['[\\', 5000]]) { const a = ms(`가${u.repeat(n)}나`); const b = ms(`가${u.repeat(n * 8)}나`); assert.ok(b < 200 + a * 40, `${JSON.stringify(u)} ${a} → ${b}`); }
+});
+
+test('견주기 — 노션이 글자를 보고 스스로 건 링크는 어긋남이 아니다', async (t) => {
+  const w = await world(t, { '하나.md': `# 하나\n\n${'글자 '.repeat(50)} api.notion.com 과 x@y.com 과 설계.md 와 [둘째](https://g/둘째)` }); await w.push(); const api = connect({ token: KEY, base: w.s.base, gap: 0 }); const go = () => check({ api, out: w.d, book: w.book, count: 9 }); const p = w.s.byPath('하나.md')[0].md[0];
+  const old = p.md; p.md = old.replace('api.notion.com', '[api.notion.com](http://api.notion.com)').replace('x@y.com', '[x@y.com](mailto:x@y.com)').replace('설계.md', '[<b>설계.md</b>](http://%EC%84%A4%EA%B3%84.md)').replace('[둘째]', '[페이지의 이름으로 바뀌어 보이는 링크의 글]'); assert.notEqual(p.md, old); assert.deepEqual((await go()).bad, []);
+  p.md = p.md.replace('[api.notion.com](http://api.notion.com)', ''); assert.match((await go()).bad[0] || '', /글자 \d+ → \d+/, '정말 빠졌으면 알린다');
+});

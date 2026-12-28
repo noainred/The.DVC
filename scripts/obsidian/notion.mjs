@@ -263,7 +263,8 @@ const asPlain = (s) => String(s).replace(/([\\`*_~[\]<>$|])/g, '\\$1');
 
 /* ── 견주기 ── */
 /** 링크 · 첨부를 뺀 글자 수를 노트와 노션에서 견준다(링크의 글은 노션이 페이지 이름으로 바꿔 보인다). */
-const bare = (md) => plain(md.replace(/<mention\b[^>]{0,500}?(?:\/>|>[^<]{0,2000}<\/mention>)/g, '').replace(/<(?:file|image|pdf|embed)\b[^>]{0,2000}>[^<\n]{0,500}(?:<\/(?:file|image|pdf|embed)>)?/g, '').replace(/!?\[(?:[^[\]\\\n]|\\.){0,1000}\]\([^()\s]{1,2000}\)/g, '').replace(/https?:\/\/[^\s<>)\]]+/g, '').replace(/^\s*`{3,}.*$/gm, '').replace(/^[ >]*\d{1,9}[.)] /gm, ''));   // 번호 목록의 번호는 노션이 새로 매긴다
+const auto = (md) => md.replace(/\[((?:[^[\]\\\n]|\\.){1,300})\]\((?:https?:\/\/|mailto:)([^()\s]{1,300})\)/g, (m, a, b) => { let to = b; try { to = decodeURIComponent(b); } catch { /* 적힌 그대로 견준다 */ } return plain(a) === plain(to) ? a : m; });   // 노션이 글자를 보고 스스로 건 링크(`example.com` · `localhost`)의 글은 원문의 글이다
+const bare = (md) => plain(auto(md).replace(/<mention\b[^>]{0,500}?(?:\/>|>[^<]{0,2000}<\/mention>)/g, '').replace(/<(?:file|image|pdf|embed)\b[^>]{0,2000}>[^<\n]{0,500}(?:<\/(?:file|image|pdf|embed)>)?/g, '').replace(/!?\[(?:[^[\]\\\n]|\\.){0,1000}\]\([^()\s]{1,2000}\)/g, '').replace(/https?:\/\/[^\s<>)\]]+/g, '').replace(/^\s*`{3,}.*$/gm, '').replace(/^[ >]*\d{1,9}[.)] /gm, ''));   // 번호 목록의 번호는 노션이 새로 매긴다
 export async function check({ api, out, book, count }) {
   const { notes, byName, byFile } = readVault(out); const list = notes.filter((k) => book.pages[k]?.sum).map((k) => [sha(k, kst()), k]).sort().slice(0, count).map((x) => x[1]); const bad = []; let skip = 0;
   for (const rel of list) {

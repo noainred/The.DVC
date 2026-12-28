@@ -43,15 +43,21 @@ export function hider(email = '') {
 }
 const flat = (s) => plainText(s).replace(/\s+/g, ' ').trim();
 /** 늦은 답의 번호 — 훅이 받은 마지막 답은 기록 파일의 번호를 모른다. 앞말의 번호까지 넣어, '완료했습니다.' 처럼 글이 같은 답끼리 섞이지 않게 한다. */
-const lateId = (prev, s) => `L${sha(`${prev || ''}\0${flat(s)}`).slice(0, 11)}`;
+const lateId = (prev, whole) => `L${sha(`${prev || ''}\0${whole}`).slice(0, 11)}`;   // whole = flat() 을 거친 글
 /** 말 하나가 뒤의 말을 삼키지 않게 — 닫지 않은 코드 상자를 닫고, 주석 꼴의 글은 글자로 보이게 한다. */
 function closed(md) {
   let open = ''; for (const l of md.split('\n')) { const m = /^\s{0,12}(?:(?:[-*+>]|\d{1,9}[.)])\s{1,8})?(`{3,}|~{3,})(.*)$/.exec(l); if (!m) continue; if (!open) { if (!(m[1][0] === '`' && m[2].includes('`'))) open = m[1]; } else if (m[1][0] === open[0] && m[1].length >= open.length && !m[2].trim()) open = ''; }
   return outsideCode(open ? `${md}\n${open}` : md, (s) => s.replace(/<!--/g, '\\<!--'));
 }
-/** 올릴 말. keys = 이 답이 늦은 답으로 먼저 올라갔다면 가졌을 번호 — 답 하나가 기록에는 여러 줄로 나뉠 수 있어 이어진 답 n개까지 합친 것도 든다. */
-export const cleanTalks = (talks, hide = hider()) => talks.map((t, i) => {
-  const keys = []; let all = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { all += `\n\n${talks[k].text}`; keys.push(lateId(talks[i - 1]?.id, all)); }
+/** 같은 말(일하는 중에 보낸 말)이 기록에 두 줄로 남으면 하나만 — 번호가 겹치면 쪽의 짝이 돌 때마다 바뀌어 쪽을 끝없이 새로 만든다. */
+const once = (l) => { const m = new Map(); for (const t of l) { const x = m.get(t.id); if (!x) m.set(t.id, { ...t }); else if (t.was) x.was ??= t.was; } return [...m.values()]; };
+/**
+ * 올릴 말. keys = 이 말이 다른 번호로 먼저 올라갔다면 가졌을 [번호, 뒤로 합친 답의 수] — 늦은 답의 번호와, 일하는 중에 보낸 말의 옛 번호(was). 답 하나가 기록에는 여러 줄로 나뉠 수 있어 이어진 답 5개까지 합친 것도 든다.
+ * 앞말은 바로 앞의 것만이 아니라 그 차례의 답들까지 본다 — 늦은 답을 올린 뒤에 그 앞의 진행 글이 기록에 들어오면(또는 그런 글을 담지 않던 옛 판이 올렸으면) 앞말이 달라진다.
+ */
+export const cleanTalks = (all, hide = hider()) => once(all).map((t, i, talks) => {
+  const ids = (x) => (x?.was ? [x.id, x.was] : [x?.id]); const prev = ids(talks[i - 1]); for (let k = i - 1; prev.length < 20 && talks[k]?.who === 'Claude'; k -= 1) prev.push(...ids(talks[k - 1]));
+  const keys = t.was ? [[t.was, 0]] : []; let sum = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { sum += `\n\n${talks[k].text}`; const whole = flat(sum); for (const id of prev) keys.push([lateId(id, whole), k - i]); }
   return { ...t, keys, text: closed(hide(t.text)) };
 });
 
@@ -64,7 +70,7 @@ export function partsOf(talks, max = PART) {
     if (cur.day !== day) { cur.md.push(`## ${day}`); cur.day = day; }
     cur.talks.push(t); cur.md.push(md); cur.size += n; cur.lines += k;
   }
-  return parts.map((p) => ({ md: redact(p.md.join('\n\n')).text, ids: p.talks.map((t) => t.id), keys: p.talks[0].keys || [], said: p.talks.filter((t) => t.who === '사용자').length, start: p.talks[0].at, end: p.talks.at(-1).at }));
+  return parts.map((p) => ({ md: redact(p.md.join('\n\n')).text, ids: p.talks.map((t) => t.id), said: p.talks.filter((t) => t.who === '사용자').length, start: p.talks[0].at, end: p.talks.at(-1).at }));
 }
 
 /* ── 노션 ── */
@@ -90,15 +96,16 @@ async function labelOf(query, account) {
 
 /** 지금 기록의 말과 노션의 쪽을 견준다 → 덮지 않을 쪽(frozen) · 다시 써도 되는 쪽(open) · 써야 할 쪽(parts). */
 export function planOf(talks, rows, ours, max = PART) {
-  const at = new Map(); talks.forEach((t, i) => (t.keys || []).forEach((k, n) => { if (!at.has(k)) at.set(k, Array.from({ length: n + 1 }, (_, m) => i + m)); })); talks.forEach((t, i) => at.set(t.id, [i]));
+  const at = new Map(); talks.forEach((t, i) => (t.keys || []).forEach(([k, n]) => { if (!at.has(k)) at.set(k, Array.from({ length: n + 1 }, (_, m) => i + m)); })); talks.forEach((t, i) => at.set(t.id, [i]));
   const whole = (x) => x.ids.length > 0 && x.ids.every((id) => at.has(id));
   const frozen = rows.filter((x) => x.gone || !ours(x) || !whole(x)); const open = rows.filter((x) => !frozen.includes(x));
   // 덮지 않을 쪽에 이미 있는 말. 쓰다가 멈춘 쪽은 무엇이 들었는지 모르므로 세지 않는다(겹치더라도 잃지 않게).
-  const there = new Set(frozen.filter((x) => !x.busy).flatMap((x) => x.ids.flatMap((id) => at.get(id) || [])));
-  const runs = [[]]; talks.forEach((t, i) => { if (there.has(i)) runs.push([]); else runs.at(-1).push(t); });   // 덮지 않을 쪽을 사이에 둔 말은 한 쪽에 섞지 않는다
-  const parts = runs.flatMap((l) => partsOf(l, max)); const used = new Set(); const take = (f) => { const x = open.find((y) => !used.has(y) && f(y)); if (x) used.add(x); return x; };
-  for (const p of parts) p.row = take((x) => [p.ids[0], ...p.keys].some((id) => x.ids.includes(id)));
-  return { frozen, parts, spare: open.filter((x) => !used.has(x)) };                       // spare = 그 말을 다른 쪽이 모두 담는다
+  const there = new Map(frozen.filter((x) => !x.busy).flatMap((x) => x.ids.flatMap((id) => (at.get(id) || []).map((i) => [i, x]))));
+  // 덮지 않을 쪽의 앞과 뒤는 한 쪽에 섞지 않는다. 그 쪽의 말들 사이에 낀 말은 뒤에 모은다 — 낄 때마다 끊으면 말 하나짜리 쪽이 쏟아진다.
+  const runs = [[]]; let now = null; talks.forEach((t, i) => { const x = there.get(i); if (!x) runs.at(-1).push(t); else if (x !== now) { runs.push([]); now = x; } });
+  // 담긴 말의 차례대로 짝짓는다 — 말이 가운데에 끼어들어 경계가 밀려도 쪽의 차례가 대화의 차례와 같고, 쪽끼리 서로의 말을 기다리는 고리가 생기지 않는다.
+  const parts = runs.flatMap((l) => partsOf(l, max)); const head = (x) => x.ids.reduce((m, id) => Math.min(m, ...at.get(id)), Infinity); const line = open.map((x) => [head(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x); parts.forEach((p, i) => { p.row = line[i]; });
+  return { frozen, parts, at, spare: line.slice(parts.length) };                   // spare = 그 말을 다른 쪽이 모두 담는다
 }
 
 /**
@@ -119,13 +126,16 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
     return [...found.values()].sort((a, b) => a.no - b.no);
   };
   const rows = await load(); const remember = () => { state.rows = rows.map(({ id, no, ids, busy }) => ({ id, no, ids, busy })); save(); }; remember();
-  const { frozen, parts, spare } = planOf(talks, rows, (x) => bots.includes(x.by), max); r.frozen = frozen.length;
+  const { frozen, parts, at, spare } = planOf(talks, rows, (x) => bots.includes(x.by), max); r.frozen = frozen.length;
 
+  // 다시 쓸 쪽들이 가진 번호를 대화의 차례대로 나눠 준다. 덮지 않을 쪽의 번호는 두므로, 그 쪽이 끼면 어긋날 수 있다('시작' 칸은 늘 맞다).
+  let top = 0; const mine = parts.filter((p) => p.row); const nos = mine.map((p) => p.row.no).sort((a, b) => a - b); mine.forEach((p, i) => { p.no = top = Math.max(top + 1, nos[i]); });
+  const named = (no) => ({ 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 차례: { number: no } });
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
   const create = async (p, no) => {
     const label = state.label ??= await labelOf(query, meta.account);
-    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 세션: text(meta.session), 차례: { number: no }, 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...(label ? { 계정: { select: { name: label } } } : {}), ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
+    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...(label ? { 계정: { select: { name: label } } } : {}), ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
     for (let n = 0; ; n += 1) {
       try { return rowOf(await call('POST', '/v1/pages', body)); } catch (e) {
         if (!e.lost || n >= 3) throw e; await sleep(api.retry);                             // 답만 잃었을 수 있다 — 만들어졌는지 보고 다시 만든다
@@ -147,20 +157,25 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   };
 
   // 말을 받는 쪽을 먼저, 내주는 쪽을 나중에 쓴다 — 사이에 멈춰도 그 말이 어느 쪽에든 남는다.
-  const left = [...parts]; const waits = (p) => p.row?.ids.some((id) => !p.ids.includes(id) && left.some((q) => q !== p && q.ids.includes(id)));
+  // 같은 말인지는 번호의 글자가 아니라 말의 자리(at)로 본다 — 쪽에는 늦은 답의 번호로, 지금 기록에는 제 번호로 적혀 있을 수 있다.
+  const left = [...parts]; const has = (p, i) => p.ids.includes(talks[i].id); const waits = (p) => p.row?.ids.some((id) => (at.get(id) || []).some((i) => !has(p, i) && left.some((q) => q !== p && has(q, i))));
   while (left.length) {
-    const [p] = left.splice(Math.max(0, left.findIndex((x) => !waits(x))), 1);
+    const free = left.findIndex((x) => !waits(x)); const [p] = left.splice(Math.max(0, free), 1); let no = 0;
+    if (free < 0) { no = p.no; spare.push(p.row); p.row = undefined; }                  // 서로 주고받는 고리 — 어느 쪽을 먼저 덮어도 말이 빈다. 새 쪽에 쓰고 헌 쪽은 끝에 치운다
     const segs = toNotion(p.md, { title: '', page: () => '', file: () => '' }).segs.map((s) => s.md ?? '').join('\n\n'); const sum = sha(`${FORM}\0${segs}`); let { row } = p;
-    if (row && row.sum === sum && row.ids.join() === p.ids.join()) { r.same += 1; continue; }
-    if (!row) { row = await create(p, rows.reduce((m, x) => Math.max(m, x.no), 0) + 1); rows.push(row); r.made += 1; remember(); }
+    if (row && row.sum === sum && row.ids.join() === p.ids.join()) {
+      if (row.no !== p.no) { await guard(row.id); await call('PATCH', `/v1/pages/${row.id}`, { properties: named(p.no) }, true); row.no = p.no; remember(); }
+      r.same += 1; continue;
+    }
+    if (!row) { row = await create(p, no || Math.max(top, ...rows.map((x) => x.no)) + 1); rows.push(row); r.made += 1; remember(); }
     const list = splitMd(segs);
     for (let n = 0; ; n += 1) {
       try {
         await guard(row.id); await busy(row, p.ids); for (let k = 0; k < list.length; k += 1) await send(row, p.ids, list[k], k === 0);
-        await call('PATCH', `/v1/pages/${row.id}`, { properties: { ...props(p), ...place({ ids: p.ids.join(' '), sum }) } }, true); break;
+        await call('PATCH', `/v1/pages/${row.id}`, { properties: { ...props(p), ...(p.no && p.no !== row.no ? named(p.no) : {}), ...place({ ids: p.ids.join(' '), sum }) } }, true); break;
       } catch (e) { if (!e.lost || n >= 3) throw e; await sleep(api.retry * 2 ** n); }       // 어디까지 들어갔는지 모른다 — 이 쪽을 처음부터 다시 쓴다
     }
-    Object.assign(row, { ids: p.ids, busy: false, sum }); r.wrote += 1; remember();
+    Object.assign(row, { ids: p.ids, busy: false, sum, no: p.no || row.no }); r.wrote += 1; remember();
   }
   for (const x of spare) { await guard(x.id); rows.splice(rows.indexOf(x), 1); remember(); await call('PATCH', `/v1/pages/${x.id}`, { in_trash: true }, true); }   // 기억에서 먼저 뺀다 — 거꾸로면 우리가 치운 쪽을 다음에 '사람이 휴지통에 넣은 쪽' 으로 본다
   return r;
@@ -178,7 +193,7 @@ export async function readTalks(file, last = '', { wait = 15_000, since = Date.n
     const t = await readTranscript(file, { merge: false }); const l = t.talks;
     const hit = (x, i) => x.who === 'Claude' && !!flat(x.text) && whole.endsWith(flat(x.text)) && !l.slice(i + 1).some((y) => Date.parse(y.at) < since - 2000);   // 끝이 같으면 들어온 것이다(답 하나가 여러 줄로 나뉜다)
     if (!whole || l.some((x, i) => i >= l.length - 12 && hit(x, i))) return t;
-    if (Date.now() > end) { l.push({ id: lateId(l.at(-1)?.id, last), at: new Date(since).toISOString(), who: 'Claude', text: plainText(last), tools: {} }); return t; }
+    if (Date.now() > end) { l.push({ id: lateId(l.at(-1)?.id, whole), at: new Date(since).toISOString(), who: 'Claude', text: plainText(last), tools: {} }); return t; }
     await sleep(500);
   }
 }
@@ -195,6 +210,9 @@ export async function lockOn(file, wait) {
     if (Date.now() > end) return false; await sleep(300);
   }
 }
+
+/** 못 올린 까닭 → 사용자가 할 일. 키가 저장되지 않은 환경에서는 401 이 아니라 연결부터 막힌다(lost). */
+export const hintOf = (e) => ([401, 403].includes(e.status) ? '이 환경에 노션 키(네트워크 비밀 api.notion.com)가 없거나 맞지 않습니다. ' : e.status === 404 ? '노션의 세션 대화 데이터베이스에 연결이 추가돼 있는지 확인해야 합니다. ' : e.lost && !e.status ? '이 환경에 노션 키(네트워크 비밀 api.notion.com)가 저장돼 있지 않으면 연결부터 막힙니다. ' : '');
 
 async function main() {
   // 맥북의 세션은 맥북의 도구가 볼트째 올린다(docs/OBSIDIAN.md). 여기서는 컨테이너와 함께 사라지는 것만 맡는다.
@@ -215,7 +233,7 @@ async function main() {
     // 세션이 끝날 때의 알림은 아무도 읽지 못한다 — 다음에 열릴 때를 위해 남겨 둔다.
     if (!ending && !state.told && (key || e.status === 404 || state.fails >= 3)) {
       state.told = true;
-      fs.writeSync(1, JSON.stringify({ systemMessage: `이 세션의 대화가 노션에 올라가지 않고 있습니다(${e.message.slice(0, 200)}). ${key ? '이 환경에 노션 키(네트워크 비밀 api.notion.com)가 없거나 맞지 않습니다. ' : e.status === 404 ? '노션의 세션 대화 데이터베이스에 연결이 추가돼 있는지 확인해야 합니다. ' : ''}사용자에게 다음 답변에서 한 번만 알려 주세요(docs/OBSIDIAN.md '세션 대화').` }));
+      fs.writeSync(1, JSON.stringify({ systemMessage: `이 세션의 대화가 노션에 올라가지 않고 있습니다(${e.message.slice(0, 200)}). ${hintOf(e)}사용자에게 다음 답변에서 한 번만 알려 주세요(docs/OBSIDIAN.md '세션 대화').` }));
     }
     try { save(); } catch { /* 디스크가 찼다 */ }
   };
