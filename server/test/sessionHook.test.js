@@ -174,14 +174,28 @@ test('올리기 — 번호가 다른 같은 말도, 쪽끼리 말을 주고받�
   const cases = [[[late], [late[0], late[1], ...[2, 3, 4].map((k) => say('Claude', k, `말${k}번 ${g}${g}`)), say('Claude', 5, '말5번 끝'), say('사용자', 6, '말6번')], 900], [[[c[0], c[2]], [c[1], c[3]]], c, 600]];
   for (const [before, all, max] of cases) for (let k = 1, done = false; !done; k += 1) {
     const w = await world(t); for (const l of before) await w.push(l, { max }); const had = w.nums(); let n = 0; w.s.fail = stop((x) => x.method !== 'GET' && !/query/.test(x.url) && (n += 1) >= k);
-    done = await w.push(all, { max }).then(() => true, () => false); assert.deepEqual(had.filter((x) => !w.nums().includes(x)), [], `${k}번째에서 멈춤`); w.s.fail = () => undefined; w.state = {}; if (done) assert.deepEqual(w.nums(), upto(all.length)); await w.push(all, { max }); assert.deepEqual(w.nums().sort((x, y) => x - y), upto(all.length), `${k}번째에서 멈춘 뒤 이어짐`); const r = await w.push(all, { max }); assert.deepEqual([r.made, r.wrote], [0, 0]); assert.ok(k < 100);
+    done = await w.push(all, { max }).then(() => true, () => false); assert.deepEqual(had.filter((x) => !w.nums().includes(x)), [], `${k}번째에서 멈춤`); w.s.fail = () => undefined; w.state = {}; await w.push(all, { max }); assert.deepEqual(w.nums(), upto(all.length), `${k}번째에서 멈춘 뒤 이어짐`); const r = await w.push(all, { max }); assert.deepEqual([r.made, r.wrote], [0, 0]); assert.ok(k < 100);
   }
 });
 
 test('올리기 — 일하는 중에 보낸 말을 옛 번호로 올린 쪽도 우리 쪽으로 알아, 같은 대화를 또 올리지 않는다', async (t) => {
   const f = path.join(tmp(t), 's.jsonl'); fs.writeFileSync(f, [line('user', 0, '말0번'), line('assistant', 1, '말1번'), JSON.stringify({ type: 'attachment', uuid: 'a2', timestamp: at(2), attachment: { type: 'queued_command', prompt: '말2번', origin: { kind: 'human' }, source_uuid: 'b2' } }), line('assistant', 3, '말3번')].join('\n'));
   const { talks } = await readTranscript(f, { merge: false }); assert.match(talks[2].was || '', /^[0-9a-f]{12}$/); assert.notEqual(talks[2].was, talks[2].id); const old = talks.map((x) => (x.was ? { ...x, id: x.was, was: undefined } : x));
+  // 그 말 바로 뒤의 답이 늦은 답으로 올라갔으면 앞말도 옛 번호다
+  const v = await world(t); const late = { ...old[3], id: cleanTalks(old)[3].keys[0][0] }; await v.push([...old.slice(0, 3), late]); await v.push([...talks, say('사용자', 4, '말4번')]); assert.deepEqual([v.nums(), v.pages().length], [upto(5), 1]);
+  // 같은 말이 첨부와 user 줄로 다 남아도 한 번만 담고, 되풀이해도 쪽을 새로 만들지 않는다
+  const g = '가'.repeat(100); const x = say('사용자', 0, `말0번 ${g}`, 'x'); const twice = [{ ...x, was: 'y' }, say('Claude', 1, `말1번 ${g}`), x]; const u = await world(t); for (let i = 0; i < 3; i += 1) { const z = await u.push(twice, { max: 500 }); assert.deepEqual([u.nums(), i ? z.made + z.wrote : 0], [[0, 1], 0]); } assert.equal([...u.s.pages.values()].filter((q) => q.trash).length, 0);
+  const e = await world(t); await e.push([{ ...x, id: 'y' }, twice[1]]); await e.push([x, twice[1], twice[0]]); assert.deepEqual([e.nums(), e.pages().length], [[0, 1], 1], '뒤의 줄에만 있는 옛 번호도 안다');
   const w = await world(t); await w.push(old); await w.push(talks); assert.deepEqual([w.nums(), w.pages().length], [upto(4), 1]); const r = await w.push(talks); assert.deepEqual([r.made, r.wrote, r.frozen], [0, 0, 0]);
+});
+
+test('올리기 — 쪽의 번호가 대화의 차례와 어긋나 있으면, 글은 다시 쓰지 않고 번호와 이름만 바로잡는다', async (t) => {
+  const w = await world(t); const l = chat(8, 0, 60); await w.push(l); const p = w.pages(); assert.ok(p.length >= 3); const no = (q, n) => { q.props.차례 = { number: n }; q.props.이름 = { title: [{ text: { content: `제목 (${n})` } }] }; }; no(p[0], 3); no(p[2], 1); assert.notDeepEqual(w.nums(), upto(16));
+  const r = await w.push(l); assert.deepEqual([r.made, r.wrote, w.nums(), w.pages().map((q) => q.id)], [0, 0, upto(16), p.map((q) => q.id)]); assert.deepEqual(w.pages().slice(0, 3).map((q) => q.props.이름.title[0].text.content), ['제목', '제목 (2)', '제목 (3)']);
+  // 고치기 직전에 사람이 고쳤으면 멈춘다
+  no(p[0], 3); no(p[2], 1); w.s.fail = (c) => { if (c.method === 'GET' && c.url.endsWith(p[0].id)) p[0].by = 'human'; }; await assert.rejects(w.push(l), (e) => e.stop === true); assert.equal(p[0].props.차례.number, 3); w.s.fail = () => undefined; p[0].by = p[1].by;
+  // 사람이 고친 쪽은 번호도 건드리지 않는다
+  no(p[0], 3); no(p[2], 1); p[2].by = 'human'; await w.push(l); assert.equal(p[2].props.차례.number, 1); assert.equal(p[2].by, 'human');
 });
 
 test('올리기 — 글은 넣고 칸을 적지 못한 채 멈춰도, 그 글을 줄이지 않는다', async (t) => {

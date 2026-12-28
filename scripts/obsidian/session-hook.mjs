@@ -49,13 +49,15 @@ function closed(md) {
   let open = ''; for (const l of md.split('\n')) { const m = /^\s{0,12}(?:(?:[-*+>]|\d{1,9}[.)])\s{1,8})?(`{3,}|~{3,})(.*)$/.exec(l); if (!m) continue; if (!open) { if (!(m[1][0] === '`' && m[2].includes('`'))) open = m[1]; } else if (m[1][0] === open[0] && m[1].length >= open.length && !m[2].trim()) open = ''; }
   return outsideCode(open ? `${md}\n${open}` : md, (s) => s.replace(/<!--/g, '\\<!--'));
 }
+/** 같은 말(일하는 중에 보낸 말)이 기록에 두 줄로 남으면 하나만 — 번호가 겹치면 쪽의 짝이 돌 때마다 바뀌어 쪽을 끝없이 새로 만든다. */
+const once = (l) => { const m = new Map(); for (const t of l) { const x = m.get(t.id); if (!x) m.set(t.id, { ...t }); else if (t.was) x.was ??= t.was; } return [...m.values()]; };
 /**
  * 올릴 말. keys = 이 말이 다른 번호로 먼저 올라갔다면 가졌을 [번호, 뒤로 합친 답의 수] — 늦은 답의 번호와, 일하는 중에 보낸 말의 옛 번호(was). 답 하나가 기록에는 여러 줄로 나뉠 수 있어 이어진 답 5개까지 합친 것도 든다.
  * 앞말은 바로 앞의 것만이 아니라 그 차례의 답들까지 본다 — 늦은 답을 올린 뒤에 그 앞의 진행 글이 기록에 들어오면(또는 그런 글을 담지 않던 옛 판이 올렸으면) 앞말이 달라진다.
  */
-export const cleanTalks = (talks, hide = hider()) => talks.map((t, i) => {
-  const prev = [talks[i - 1]?.id]; for (let k = i - 1; prev.length < 20 && talks[k]?.who === 'Claude'; k -= 1) prev.push(talks[k - 1]?.id);
-  const keys = t.was ? [[t.was, 0]] : []; let all = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { all += `\n\n${talks[k].text}`; const whole = flat(all); for (const id of prev) keys.push([lateId(id, whole), k - i]); }
+export const cleanTalks = (all, hide = hider()) => once(all).map((t, i, talks) => {
+  const ids = (x) => (x?.was ? [x.id, x.was] : [x?.id]); const prev = ids(talks[i - 1]); for (let k = i - 1; prev.length < 20 && talks[k]?.who === 'Claude'; k -= 1) prev.push(...ids(talks[k - 1]));
+  const keys = t.was ? [[t.was, 0]] : []; let sum = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { sum += `\n\n${talks[k].text}`; const whole = flat(sum); for (const id of prev) keys.push([lateId(id, whole), k - i]); }
   return { ...t, keys, text: closed(hide(t.text)) };
 });
 
@@ -126,11 +128,14 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   const rows = await load(); const remember = () => { state.rows = rows.map(({ id, no, ids, busy }) => ({ id, no, ids, busy })); save(); }; remember();
   const { frozen, parts, at, spare } = planOf(talks, rows, (x) => bots.includes(x.by), max); r.frozen = frozen.length;
 
+  // 다시 쓸 쪽들이 가진 번호를 대화의 차례대로 나눠 준다. 덮지 않을 쪽의 번호는 두므로, 그 쪽이 끼면 어긋날 수 있다('시작' 칸은 늘 맞다).
+  let top = 0; const mine = parts.filter((p) => p.row); const nos = mine.map((p) => p.row.no).sort((a, b) => a - b); mine.forEach((p, i) => { p.no = top = Math.max(top + 1, nos[i]); });
+  const named = (no) => ({ 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 차례: { number: no } });
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
   const create = async (p, no) => {
     const label = state.label ??= await labelOf(query, meta.account);
-    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 세션: text(meta.session), 차례: { number: no }, 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...(label ? { 계정: { select: { name: label } } } : {}), ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
+    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...(label ? { 계정: { select: { name: label } } } : {}), ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
     for (let n = 0; ; n += 1) {
       try { return rowOf(await call('POST', '/v1/pages', body)); } catch (e) {
         if (!e.lost || n >= 3) throw e; await sleep(api.retry);                             // 답만 잃었을 수 있다 — 만들어졌는지 보고 다시 만든다
@@ -156,18 +161,21 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   const left = [...parts]; const has = (p, i) => p.ids.includes(talks[i].id); const waits = (p) => p.row?.ids.some((id) => (at.get(id) || []).some((i) => !has(p, i) && left.some((q) => q !== p && has(q, i))));
   while (left.length) {
     const free = left.findIndex((x) => !waits(x)); const [p] = left.splice(Math.max(0, free), 1); let no = 0;
-    if (free < 0) { no = p.row.no; spare.push(p.row); p.row = undefined; }                  // 서로 주고받는 고리 — 어느 쪽을 먼저 덮어도 말이 빈다. 새 쪽에 쓰고 헌 쪽은 끝에 치운다
+    if (free < 0) { no = p.no; spare.push(p.row); p.row = undefined; }                  // 서로 주고받는 고리 — 어느 쪽을 먼저 덮어도 말이 빈다. 새 쪽에 쓰고 헌 쪽은 끝에 치운다
     const segs = toNotion(p.md, { title: '', page: () => '', file: () => '' }).segs.map((s) => s.md ?? '').join('\n\n'); const sum = sha(`${FORM}\0${segs}`); let { row } = p;
-    if (row && row.sum === sum && row.ids.join() === p.ids.join()) { r.same += 1; continue; }
-    if (!row) { row = await create(p, no || rows.reduce((m, x) => Math.max(m, x.no), 0) + 1); rows.push(row); r.made += 1; remember(); }
+    if (row && row.sum === sum && row.ids.join() === p.ids.join()) {
+      if (row.no !== p.no) { await guard(row.id); await call('PATCH', `/v1/pages/${row.id}`, { properties: named(p.no) }, true); row.no = p.no; remember(); }
+      r.same += 1; continue;
+    }
+    if (!row) { row = await create(p, no || Math.max(top, ...rows.map((x) => x.no)) + 1); rows.push(row); r.made += 1; remember(); }
     const list = splitMd(segs);
     for (let n = 0; ; n += 1) {
       try {
         await guard(row.id); await busy(row, p.ids); for (let k = 0; k < list.length; k += 1) await send(row, p.ids, list[k], k === 0);
-        await call('PATCH', `/v1/pages/${row.id}`, { properties: { ...props(p), ...place({ ids: p.ids.join(' '), sum }) } }, true); break;
+        await call('PATCH', `/v1/pages/${row.id}`, { properties: { ...props(p), ...(p.no && p.no !== row.no ? named(p.no) : {}), ...place({ ids: p.ids.join(' '), sum }) } }, true); break;
       } catch (e) { if (!e.lost || n >= 3) throw e; await sleep(api.retry * 2 ** n); }       // 어디까지 들어갔는지 모른다 — 이 쪽을 처음부터 다시 쓴다
     }
-    Object.assign(row, { ids: p.ids, busy: false, sum }); r.wrote += 1; remember();
+    Object.assign(row, { ids: p.ids, busy: false, sum, no: p.no || row.no }); r.wrote += 1; remember();
   }
   for (const x of spare) { await guard(x.id); rows.splice(rows.indexOf(x), 1); remember(); await call('PATCH', `/v1/pages/${x.id}`, { in_trash: true }, true); }   // 기억에서 먼저 뺀다 — 거꾸로면 우리가 치운 쪽을 다음에 '사람이 휴지통에 넣은 쪽' 으로 본다
   return r;
