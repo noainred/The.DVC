@@ -35,6 +35,17 @@ export function plainText(content) {
   return t.replace(/<(system-reminder|command-message|command-args|local-command-\w+|task-notification|agent-message)\b[^>]*>[\s\S]*?<\/\1[^>]*>/g, '').replace(/<command-name>([^<]*)<\/command-name>/g, '$1').replace(/<\/?pasted_content[^>]*>|<artifact-content-authored-by-others\/>/g, '').trim();
 }
 
+/**
+ * Claude 의 글 가운데 'text' 가 아닌 꼴로 남는 것 — 화면에 보인 글만이다(속생각은 담지 않는다).
+ *  · 일하는 도중에 쓴 긴 글은 화면에 짧게 줄여 보이고, 기록에는 그 줄인 글만 thinkingDisplay 'updates' 인 줄에 남는다.
+ *  · 일하는 도중에 온 말에 바로 보낸 짧은 답은 훅이 붙인 글 안에 따옴표로 남는다.
+ */
+const shown = (o) => {
+  if (o.type === 'assistant' && o.thinkingDisplay === 'updates' && Array.isArray(o.message?.content)) return o.message.content.filter((x) => x?.type === 'thinking' && x.thinking).map((x) => x.thinking.trim()).join('\n\n');
+  if (o.type !== 'attachment' || o.attachment?.type !== 'hook_additional_context') return ''; const c = o.attachment.content;
+  for (const x of Array.isArray(c) ? c : [c]) { const m = /^The user has read this reply of yours: "([\s\S]{1,20000})"$/.exec(typeof x === 'string' ? x.split('\nTreat the reply as said.')[0].trim() : ''); if (m) return m[1]; } return '';
+};
+
 /** 로컬 기록 파일 하나 → { id, title, cwd, branch, talks:[{id, at, who, text, tools}] }. 큰 파일(수십 MB)이라 한 줄씩 읽는다. merge=false 면 잇단 답을 합치지 않는다(말 하나가 나중에 길어지지 않는다). */
 export async function readTranscript(file, { merge = true } = {}) {
   const r = { id: path.basename(file, '.jsonl'), title: '', cwd: '', branch: '', talks: [], bad: 0 }; let apart = false;   // apart = 사이에 알림이 끼었다 — 앞의 답에 이어 붙이지 않는다
@@ -48,10 +59,10 @@ export async function readTranscript(file, { merge = true } = {}) {
     // Claude 가 일하는 중에 보낸 말은 user 줄이 아니라 첨부(queued_command)로만 남는다. 같은 꼴로 오는 알림 · 하위 에이전트의 보고는 사용자의 말이 아니다.
     const queued = o.type === 'attachment' && o.attachment?.type === 'queued_command' ? o.attachment : null;
     if (queued ? queued.origin?.kind !== 'human' : o.isMeta) { apart = true; continue; }
-    if (!queued && o.type !== 'user' && o.type !== 'assistant') continue;
+    const seen = shown(o); if (!queued && !seen && o.type !== 'user' && o.type !== 'assistant') continue;
     if (!okTime(o.timestamp)) { r.bad += 1; continue; }
     const content = queued ? queued.prompt : o.message?.content; const pics = Array.isArray(content) && (queued || o.type === 'user') ? content.filter((x) => x?.type === 'image').length : 0;
-    const text = [plainText(content), pics ? `(그림 ${pics}장)` : ''].filter(Boolean).join('\n\n'); const last = r.talks[r.talks.length - 1];
+    const text = [seen, plainText(content), pics ? `(그림 ${pics}장)` : ''].filter(Boolean).join('\n\n'); const last = r.talks[r.talks.length - 1];
     const tools = o.type === 'assistant' && Array.isArray(o.message?.content) ? o.message.content.filter((x) => x?.type === 'tool_use').map((x) => x.name) : [];
     if (tools.length && last) for (const t of tools) last.tools[t] = (last.tools[t] || 0) + 1;
     // 선택지로 물은 것의 답은 도구 결과 안에 있다 — 사용자의 결정이라 글로 옮긴다.
@@ -59,7 +70,7 @@ export async function readTranscript(file, { merge = true } = {}) {
     const id = crypto.createHash('sha1').update(String(o.uuid || line)).digest('hex').slice(0, 12);
     if (answers.length) { r.talks.push({ id, at: o.timestamp, who: '사용자', text: answers.map(([q, a]) => `- 질문: ${q}\n  - 고른 답: ${Array.isArray(a) ? a.join(', ') : a}`).join('\n'), tools: {} }); continue; }
     if (!text) { if (o.type === 'user' && !Array.isArray(content)) apart = true; continue; }
-    const who = o.isCompactSummary || /^This session is being continued from a previous conversation/.test(text) ? '앞 대화 요약' : o.type === 'assistant' ? 'Claude' : '사용자';
+    const who = o.isCompactSummary || /^This session is being continued from a previous conversation/.test(text) ? '앞 대화 요약' : o.type === 'assistant' || seen ? 'Claude' : '사용자';
     if (merge && last && last.who === who && who === 'Claude' && !apart && !Object.keys(last.tools).length) last.text += `\n\n${text}`; else r.talks.push({ id, at: o.timestamp, who, text, tools: {} });
     apart = false;
   }

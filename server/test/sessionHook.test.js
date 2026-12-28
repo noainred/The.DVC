@@ -202,3 +202,12 @@ test('설정 — 훅 셋이 같은 도구를 부르고, 클라우드 밖에서�
   const { hooks } = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')); assert.deepEqual(Object.keys(hooks), ['Stop', 'StopFailure', 'SessionEnd']); const all = Object.values(hooks).flat().flatMap((x) => x.hooks); assert.equal(new Set(all.map((x) => x.command)).size, 1);
   assert.match(all[0].command, /^\[ "\$CLAUDE_CODE_REMOTE" = true \] \|\| exit 0; exec env NODE_USE_ENV_PROXY=1 node --no-warnings "\$CLAUDE_PROJECT_DIR\/scripts\/obsidian\/session-hook\.mjs" --db [0-9a-f-]{36}$/); assert.ok(hooks.Stop[0].hooks[0].async && hooks.StopFailure[0].hooks[0].async, '답변을 기다리게 하지 않는다'); assert.equal(hooks.SessionEnd[0].hooks[0].timeout, 60);
 });
+
+test('읽기 — 화면에 줄여 보인 진행 글과 바로 보낸 짧은 답은 담고, 속생각은 담지 않는다', async (t) => {
+  const f = path.join(tmp(t), 's.jsonl'); const row = (type, m, content, more = {}) => ({ type, timestamp: at(m), message: { role: type, content }, ...more }); const extra = (m, content) => ({ type: 'attachment', timestamp: at(m), attachment: { type: 'hook_additional_context', content } });
+  fs.writeFileSync(f, [
+    row('user', 0, '해줘'), row('assistant', 1, [{ type: 'thinking', thinking: '속생각' }]), row('assistant', 2, [{ type: 'thinking', thinking: '줄인 진행 글' }], { thinkingDisplay: 'updates' }), row('assistant', 3, [{ type: 'tool_use', name: 'Bash', input: {} }]),
+    extra(4, ['The user has read this reply of yours: "네, 봤습니다"\nTreat the reply as said. 되풀이하지 말 것']), extra(5, ['다른 훅이 붙인 글']), row('assistant', 6, [{ type: 'text', text: '끝' }]),
+  ].map((x) => JSON.stringify(x)).join('\n'));
+  const { talks } = await readTranscript(f); assert.deepEqual(talks.map((x) => [x.who, x.text]), [['사용자', '해줘'], ['Claude', '줄인 진행 글'], ['Claude', '네, 봤습니다\n\n끝']]); assert.deepEqual(talks[1].tools, { Bash: 1 });
+});
