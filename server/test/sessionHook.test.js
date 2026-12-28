@@ -168,6 +168,22 @@ test('올리기 — 말이 가운데에 끼어들어도(진행 글을 담지 않
   const l = cleanTalks(chat(6)); const row = (id, no, from, to) => ({ id, no, busy: false, ids: l.slice(from, to).map((x) => x.id) }); const p = planOf(l, [row('가', 1, 0, 4), row('나', 2, 8, 12), row('다', 3, 4, 8)], () => true, 200); assert.deepEqual(p.parts.slice(0, 3).map((x) => x.row.id), ['가', '다', '나']);
 });
 
+test('올리기 — 번호가 다른 같은 말도, 쪽끼리 말을 주고받을 때도, 어디서 멈추든 올라가 있던 말은 남는다', async (t) => {
+  const g = '가'.repeat(60); const c = chat(2, 0, 60); const late = [say('사용자', 0, '말0번'), say('Claude', 1, '말1번'), say('Claude', 5, '말5번 끝')]; late[2].id = cleanTalks(late)[2].keys[0][0];
+  // ① 늦은 답의 번호로 올라간 말이, 그 앞에 진행 글이 끼어들어 제 번호로 다음 쪽에 간다 ② 빠진 기록으로 돌아 두 쪽이 서로의 말을 가져야 한다
+  const cases = [[[late], [late[0], late[1], ...[2, 3, 4].map((k) => say('Claude', k, `말${k}번 ${g}${g}`)), say('Claude', 5, '말5번 끝'), say('사용자', 6, '말6번')], 900], [[[c[0], c[2]], [c[1], c[3]]], c, 600]];
+  for (const [before, all, max] of cases) for (let k = 1, done = false; !done; k += 1) {
+    const w = await world(t); for (const l of before) await w.push(l, { max }); const had = w.nums(); let n = 0; w.s.fail = stop((x) => x.method !== 'GET' && !/query/.test(x.url) && (n += 1) >= k);
+    done = await w.push(all, { max }).then(() => true, () => false); assert.deepEqual(had.filter((x) => !w.nums().includes(x)), [], `${k}번째에서 멈춤`); w.s.fail = () => undefined; w.state = {}; if (done) assert.deepEqual(w.nums(), upto(all.length)); await w.push(all, { max }); assert.deepEqual(w.nums().sort((x, y) => x - y), upto(all.length), `${k}번째에서 멈춘 뒤 이어짐`); const r = await w.push(all, { max }); assert.deepEqual([r.made, r.wrote], [0, 0]); assert.ok(k < 100);
+  }
+});
+
+test('올리기 — 일하는 중에 보낸 말을 옛 번호로 올린 쪽도 우리 쪽으로 알아, 같은 대화를 또 올리지 않는다', async (t) => {
+  const f = path.join(tmp(t), 's.jsonl'); fs.writeFileSync(f, [line('user', 0, '말0번'), line('assistant', 1, '말1번'), JSON.stringify({ type: 'attachment', uuid: 'a2', timestamp: at(2), attachment: { type: 'queued_command', prompt: '말2번', origin: { kind: 'human' }, source_uuid: 'b2' } }), line('assistant', 3, '말3번')].join('\n'));
+  const { talks } = await readTranscript(f, { merge: false }); assert.match(talks[2].was || '', /^[0-9a-f]{12}$/); assert.notEqual(talks[2].was, talks[2].id); const old = talks.map((x) => (x.was ? { ...x, id: x.was, was: undefined } : x));
+  const w = await world(t); await w.push(old); await w.push(talks); assert.deepEqual([w.nums(), w.pages().length], [upto(4), 1]); const r = await w.push(talks); assert.deepEqual([r.made, r.wrote, r.frozen], [0, 0, 0]);
+});
+
 test('올리기 — 글은 넣고 칸을 적지 못한 채 멈춰도, 그 글을 줄이지 않는다', async (t) => {
   const w = await world(t); const all = chat(4); await w.push(all.slice(0, 6)); let wrote = false; w.s.fail = (c) => { if (/markdown/.test(c.url)) { wrote = true; return undefined; } return wrote && c.method === 'PATCH' ? { status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'x' } } : undefined; };
   await assert.rejects(w.push(all), (e) => e.status === 401); assert.deepEqual(w.nums(), upto(8)); w.s.fail = () => undefined; w.state = {}; await w.push(all.slice(0, 6)); assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(8)); await w.push(all); assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(8));

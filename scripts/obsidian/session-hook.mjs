@@ -50,12 +50,12 @@ function closed(md) {
   return outsideCode(open ? `${md}\n${open}` : md, (s) => s.replace(/<!--/g, '\\<!--'));
 }
 /**
- * 올릴 말. keys = 이 답이 늦은 답으로 먼저 올라갔다면 가졌을 [번호, 뒤로 합친 답의 수]. 답 하나가 기록에는 여러 줄로 나뉠 수 있어 이어진 답 5개까지 합친 것도 든다.
+ * 올릴 말. keys = 이 말이 다른 번호로 먼저 올라갔다면 가졌을 [번호, 뒤로 합친 답의 수] — 늦은 답의 번호와, 일하는 중에 보낸 말의 옛 번호(was). 답 하나가 기록에는 여러 줄로 나뉠 수 있어 이어진 답 5개까지 합친 것도 든다.
  * 앞말은 바로 앞의 것만이 아니라 그 차례의 답들까지 본다 — 늦은 답을 올린 뒤에 그 앞의 진행 글이 기록에 들어오면(또는 그런 글을 담지 않던 옛 판이 올렸으면) 앞말이 달라진다.
  */
 export const cleanTalks = (talks, hide = hider()) => talks.map((t, i) => {
   const prev = [talks[i - 1]?.id]; for (let k = i - 1; prev.length < 20 && talks[k]?.who === 'Claude'; k -= 1) prev.push(talks[k - 1]?.id);
-  const keys = []; let all = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { all += `\n\n${talks[k].text}`; const whole = flat(all); for (const id of prev) keys.push([lateId(id, whole), k - i]); }
+  const keys = t.was ? [[t.was, 0]] : []; let all = ''; for (let k = i; k < i + 5 && talks[k]?.who === 'Claude'; k += 1) { all += `\n\n${talks[k].text}`; const whole = flat(all); for (const id of prev) keys.push([lateId(id, whole), k - i]); }
   return { ...t, keys, text: closed(hide(t.text)) };
 });
 
@@ -103,7 +103,7 @@ export function planOf(talks, rows, ours, max = PART) {
   const runs = [[]]; let now = null; talks.forEach((t, i) => { const x = there.get(i); if (!x) runs.at(-1).push(t); else if (x !== now) { runs.push([]); now = x; } });
   // 담긴 말의 차례대로 짝짓는다 — 말이 가운데에 끼어들어 경계가 밀려도 쪽의 차례가 대화의 차례와 같고, 쪽끼리 서로의 말을 기다리는 고리가 생기지 않는다.
   const parts = runs.flatMap((l) => partsOf(l, max)); const head = (x) => x.ids.reduce((m, id) => Math.min(m, ...at.get(id)), Infinity); const line = open.map((x) => [head(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x); parts.forEach((p, i) => { p.row = line[i]; });
-  return { frozen, parts, spare: line.slice(parts.length) };                       // spare = 그 말을 다른 쪽이 모두 담는다
+  return { frozen, parts, at, spare: line.slice(parts.length) };                   // spare = 그 말을 다른 쪽이 모두 담는다
 }
 
 /**
@@ -124,7 +124,7 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
     return [...found.values()].sort((a, b) => a.no - b.no);
   };
   const rows = await load(); const remember = () => { state.rows = rows.map(({ id, no, ids, busy }) => ({ id, no, ids, busy })); save(); }; remember();
-  const { frozen, parts, spare } = planOf(talks, rows, (x) => bots.includes(x.by), max); r.frozen = frozen.length;
+  const { frozen, parts, at, spare } = planOf(talks, rows, (x) => bots.includes(x.by), max); r.frozen = frozen.length;
 
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
@@ -152,12 +152,14 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   };
 
   // 말을 받는 쪽을 먼저, 내주는 쪽을 나중에 쓴다 — 사이에 멈춰도 그 말이 어느 쪽에든 남는다.
-  const left = [...parts]; const waits = (p) => p.row?.ids.some((id) => !p.ids.includes(id) && left.some((q) => q !== p && q.ids.includes(id)));
+  // 같은 말인지는 번호의 글자가 아니라 말의 자리(at)로 본다 — 쪽에는 늦은 답의 번호로, 지금 기록에는 제 번호로 적혀 있을 수 있다.
+  const left = [...parts]; const has = (p, i) => p.ids.includes(talks[i].id); const waits = (p) => p.row?.ids.some((id) => (at.get(id) || []).some((i) => !has(p, i) && left.some((q) => q !== p && has(q, i))));
   while (left.length) {
-    const [p] = left.splice(Math.max(0, left.findIndex((x) => !waits(x))), 1);
+    const free = left.findIndex((x) => !waits(x)); const [p] = left.splice(Math.max(0, free), 1); let no = 0;
+    if (free < 0) { no = p.row.no; spare.push(p.row); p.row = undefined; }                  // 서로 주고받는 고리 — 어느 쪽을 먼저 덮어도 말이 빈다. 새 쪽에 쓰고 헌 쪽은 끝에 치운다
     const segs = toNotion(p.md, { title: '', page: () => '', file: () => '' }).segs.map((s) => s.md ?? '').join('\n\n'); const sum = sha(`${FORM}\0${segs}`); let { row } = p;
     if (row && row.sum === sum && row.ids.join() === p.ids.join()) { r.same += 1; continue; }
-    if (!row) { row = await create(p, rows.reduce((m, x) => Math.max(m, x.no), 0) + 1); rows.push(row); r.made += 1; remember(); }
+    if (!row) { row = await create(p, no || rows.reduce((m, x) => Math.max(m, x.no), 0) + 1); rows.push(row); r.made += 1; remember(); }
     const list = splitMd(segs);
     for (let n = 0; ; n += 1) {
       try {
