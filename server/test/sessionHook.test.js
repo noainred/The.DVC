@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../../scripts/obsidian/notion.mjs';
 import { readTranscript } from '../../scripts/obsidian/sessions.mjs';
-import { cleanTalks, hider, lockOn, partsOf, planOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
+import { cleanTalks, hintOf, hider, lockOn, partsOf, planOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
 import { fakeNotion } from './_fakeNotion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'); const DB = '0'.repeat(32); const HOOK = path.join(ROOT, 'scripts/obsidian/session-hook.mjs');
@@ -114,6 +114,8 @@ test('마지막 답이 기록 파일에 늦게 들어와도 올리고, 다음에
   const b = await start(); await b.go('말1번'); await b.go('말1번'); assert.deepEqual(b.w.nums(), [0, 1]); b.add('user', 5, '말2번'); await b.go(''); assert.deepEqual(b.w.nums(), [0, 1, 2]);
   // 사람이 고친 쪽에 든 답은 진짜가 들어와도 새 쪽에 또 넣지 않는다.
   const c = await start(); await c.go('말1번'); c.w.pages()[0].by = 'human'; c.add('assistant', 1, '말1번'); c.add('user', 2, '말2번'); await c.go(''); assert.deepEqual(c.w.nums(), [0, 1, 2]);
+  // 늦은 답을 올린 뒤에 그 앞의 진행 글이 기록에 들어와도 같은 답으로 안다.
+  const k = await start(); await k.go('말1번 끝'); k.add('assistant', 1, '말101번'); k.add('assistant', 2, '말102번'); k.add('assistant', 3, '말1번 끝'); k.add('user', 4, '말2번'); await k.go(''); assert.deepEqual(k.w.nums(), [0, 101, 102, 1, 2]); assert.equal(k.w.pages().length, 1);
   // 꼬리표가 든 답 · 여러 줄로 나뉜 답도 알아본다(기다리지 않고, 두 번 넣지 않는다).
   const d = await start(); d.add('assistant', 1, '<command-name>/x</command-name> 말1번'); assert.equal((await readTalks(d.f, '<command-name>/x</command-name> 말1번', { wait: 0 })).talks.length, 2); d.add('assistant', 2, '말2번'); assert.equal((await readTalks(d.f, '앞 조각\n\n말2번', { wait: 0 })).talks.length, 3);
   // 앞의 답과 글이 같으면 옛 답을 새 답으로 잘못 보지 않는다 — 다만 훅이 늦게 돌아 다음 물음이 먼저 들어온 것이면 기다리지 않는다.
@@ -121,6 +123,7 @@ test('마지막 답이 기록 파일에 늦게 들어와도 올리고, 다음에
   // 늦은 답이 기록에서 여러 줄로 나뉘어 들어와도 한 번만 든다. 글이 같은 옛 답 때문에 새 답을 잃지도 않는다.
   const g = await start(); await g.go('말1번\n\n말2번'); g.add('assistant', 1, '말1번'); g.add('assistant', 1, '말2번'); g.add('user', 3, '말3번'); await g.go(''); assert.deepEqual(g.w.nums(), [0, 1, 2, 3]);
   const h = await start(); h.add('assistant', 1, '말1번'); h.add('user', 2, '말2번'); await h.go('말1번'); assert.deepEqual(h.w.nums(), [0, 1, 2, 1]); h.w.state = {}; await h.go(''); assert.deepEqual(h.w.nums(), [0, 1, 2, 1], '기록에 아직 없는 답을 옛 답으로 여겨 지우지 않는다');
+  const m = await start(); await m.go('말1번'); m.add('user', 2, '말2번'); m.add('assistant', 3, '말1번'); await m.go(''); assert.deepEqual(m.w.nums(), [0, 1, 2, 1], '다른 차례의 같은 답으로 여기지 않는다');
 });
 
 test('가리기 — 비밀과 이메일은 올라가지 않는다 · 말 하나가 뒤의 말을 삼키지 않는다', () => {
@@ -135,8 +138,8 @@ test('판정 — 쓰다가 멈춘 쪽은 믿지 않는다', () => {
   r = plan(l.slice(2), { ids: ids.slice(0, 4), busy: true }); assert.deepEqual([r.frozen.length, r.parts.flatMap((p) => p.ids).length], [1, 4], '무엇이 들었는지 모르니 겹치더라도 다시 올린다');
   r = plan(l.slice(2), { ids: ids.slice(0, 4) }); assert.deepEqual(r.parts.flatMap((p) => p.ids), ids.slice(4));
   r = plan(l, { ids: ids.slice(2, 4), human: true }); assert.deepEqual(r.parts.map((p) => p.ids), [ids.slice(0, 2), ids.slice(4)], '덮지 않을 쪽의 앞뒤 말을 한 쪽에 섞지 않는다');
-  const same = cleanTalks([say('Claude', 1, '완료했습니다.'), say('사용자', 2, '말'), say('Claude', 3, '완료했습니다.')]); r = plan(same, { ids: [same[1].id, same[2].keys[0]], human: true }); assert.deepEqual(r.parts.flatMap((p) => p.ids), [same[0].id], '글이 같은 답은 앞말로 가린다');
-  r = plan(same.slice(0, 2), { ids: [same[0].keys[0]] }); assert.equal(r.parts[0].row?.id, 'p', '늦은 답으로 시작한 쪽도 이어 쓴다'); r = plan(l, { ids: [] }); assert.deepEqual([r.frozen.length, r.spare.length], [1, 0], '무엇이 들었는지 적히지 않은 쪽은 덮지도 치우지도 않는다');
+  const same = cleanTalks([say('Claude', 1, '완료했습니다.'), say('사용자', 2, '말'), say('Claude', 3, '완료했습니다.')]); r = plan(same, { ids: [same[1].id, same[2].keys[0][0]], human: true }); assert.deepEqual(r.parts.flatMap((p) => p.ids), [same[0].id], '글이 같은 답은 앞말로 가린다');
+  r = plan(same.slice(0, 2), { ids: [same[0].keys[0][0]] }); assert.equal(r.parts[0].row?.id, 'p', '늦은 답으로 시작한 쪽도 이어 쓴다'); r = plan(l, { ids: [] }); assert.deepEqual([r.frozen.length, r.spare.length], [1, 0], '무엇이 들었는지 적히지 않은 쪽은 덮지도 치우지도 않는다');
 });
 
 const stop = (test) => (c) => (test(c) ? { status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'x' } } : undefined); const every = (w, n) => assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(n));
@@ -151,6 +154,17 @@ test('올리기 — 어디서 멈춰도 이미 올린 말이 사라지지 않는
   c.s.fail = () => undefined; await c.push(all, { max: 200 }); every(c, 10); assert.ok(c.pages().length > 2); await c.push(all, { max: 1e6 }); assert.equal(c.pages().length, 1); every(c, 10);
   // 기억이 옛 꼴이어도 멈추지 않는다.
   c.state = { rows: [{ id: 'f'.repeat(32), no: 9 }] }; await c.push(all, { max: 1e6 }); every(c, 10);
+});
+
+test('올리기 — 말이 가운데에 끼어들어도(진행 글을 담지 않던 옛 판이 올린 대화) 쪽의 차례가 대화의 차례이고, 낱개 쪽이 쏟아지지 않는다', async (t) => {
+  const old = chat(12, 0, 60); const all = old.flatMap((x, i) => [x, say('Claude', i, `말${100 + i}번 진행`, `p${i}`)]); const want = upto(24).flatMap((i) => [i, 100 + i]); const sorted = (l) => [...l].sort((a, b) => a - b); const size = (p) => JSON.parse(p.props.자리.rich_text.map((x) => x.text.content).join('')).ids.split(' ').length;
+  const a = await world(t); await a.push(old); const ids = a.pages().map((p) => p.id); await a.push(all); assert.deepEqual(a.nums(), want); assert.deepEqual(a.pages().slice(0, ids.length).map((p) => p.id), ids, '있던 쪽을 버리지 않는다'); const r = await a.push(all); assert.deepEqual([r.made, r.wrote], [0, 0]);
+  // 사람이 고쳤거나 버린 쪽에 끼어든 말은 그 뒤에 모은다.
+  for (const f of [(p) => { p.by = 'human'; }, (p) => { p.trash = true; }]) { const b = await world(t); await b.push(old); const [p] = b.pages(); const had = [...b.text(p).matchAll(/말(\d+)번/g)].map((m) => Number(m[1])); f(p); await b.push(all); const rest = b.pages().filter((x) => x.id !== p.id); assert.deepEqual(rest.flatMap((x) => [...b.text(x).matchAll(/말(\d+)번/g)].map((m) => Number(m[1]))), want.filter((x) => !had.includes(x))); assert.ok(rest.every((x) => size(x) > 1), rest.map(size).join()); }
+  // 끼어들어 경계가 밀리는 도중에 어디서 멈춰도 올라가 있던 말은 남고, 다음에 이어진다.
+  for (let k = 1, done = false; !done; k += 1) { const c = await world(t); await c.push(old); let n = 0; c.s.fail = stop((x) => x.method !== 'GET' && !/query/.test(x.url) && (n += 1) >= k); done = await c.push(all).then(() => true, () => false); assert.deepEqual(upto(24).filter((x) => !c.nums().includes(x)), [], `${k}번째에서 멈춤`); c.s.fail = () => undefined; c.state = {}; await c.push(all); assert.deepEqual(sorted(new Set(c.nums())), sorted(want)); assert.ok(k < 200); }
+  // 쪽의 번호가 대화의 차례와 달라도 쪽끼리 말을 맞바꾸지 않는다(맞바꾸다 멈추면 잃는다).
+  const l = cleanTalks(chat(6)); const row = (id, no, from, to) => ({ id, no, busy: false, ids: l.slice(from, to).map((x) => x.id) }); const p = planOf(l, [row('가', 1, 0, 4), row('나', 2, 8, 12), row('다', 3, 4, 8)], () => true, 200); assert.deepEqual(p.parts.slice(0, 3).map((x) => x.row.id), ['가', '다', '나']);
 });
 
 test('올리기 — 글은 넣고 칸을 적지 못한 채 멈춰도, 그 글을 줄이지 않는다', async (t) => {
@@ -194,6 +208,7 @@ test('훅 — 키를 다른 연결의 것으로 바꿔도 이어지고, 제목 �
 test('훅 — 까닭을 모르는 실패는 세 번째에 알리고, 오류로 끝난 답은 대화로 올리지 않으며, 다른 데이터베이스의 기억은 쓰지 않는다', async (t) => {
   const d = tmp(t); let broken = true; const s = await fakeNotion({ rows: 100, fail: () => (broken ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } } : undefined) }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, line('user', 0, '말0번')); const go = (name) => hook(d, { hook_event_name: name, transcript_path: f, last_assistant_message: name === 'StopFailure' ? 'API Error: 한도' : '' }, ['--api', s.base]);
   assert.deepEqual([(await go('Stop')).out, (await go('Stop')).out], ['', '']); assert.match((await go('Stop')).out, /systemMessage/); broken = false;
+  assert.deepEqual([{ lost: true }, { status: 503, lost: true }, { status: 400 }].map((e) => /api\.notion\.com/.test(hintOf(e))), [true, false, false], '키가 없는 환경은 연결부터 막힌다 — 그때도 키를 말한다');
   const at0 = path.join(d, '.claude/the-dvc-session-log/session_A1234567.json'); await go('StopFailure'); assert.equal(s.pages.size, 1); assert.ok(!JSON.stringify([...s.pages.values()]).includes('API Error'));
   const old = JSON.parse(fs.readFileSync(at0, 'utf8')); fs.writeFileSync(at0, JSON.stringify({ ...old, db: '1'.repeat(32) })); s.pages.clear(); await go('Stop'); assert.equal(s.pages.size, 1);
 });
@@ -206,8 +221,8 @@ test('설정 — 훅 셋이 같은 도구를 부르고, 클라우드 밖에서�
 test('읽기 — 화면에 줄여 보인 진행 글과 바로 보낸 짧은 답은 담고, 속생각은 담지 않는다', async (t) => {
   const f = path.join(tmp(t), 's.jsonl'); const row = (type, m, content, more = {}) => ({ type, timestamp: at(m), message: { role: type, content }, ...more }); const extra = (m, content) => ({ type: 'attachment', timestamp: at(m), attachment: { type: 'hook_additional_context', content } });
   fs.writeFileSync(f, [
-    row('user', 0, '해줘'), row('assistant', 1, [{ type: 'thinking', thinking: '속생각' }]), row('assistant', 2, [{ type: 'thinking', thinking: '줄인 진행 글' }], { thinkingDisplay: 'updates' }), row('assistant', 3, [{ type: 'tool_use', name: 'Bash', input: {} }]),
-    extra(4, ['The user has read this reply of yours: "네, 봤습니다"\nTreat the reply as said. 되풀이하지 말 것']), extra(5, ['다른 훅이 붙인 글']), row('assistant', 6, [{ type: 'text', text: '끝' }]),
+    row('user', 0, '해줘'), row('assistant', 1, [{ type: 'thinking', thinking: '속생각' }]), row('assistant', 2, [{ type: 'thinking', thinking: '줄인 진행 글' }, { type: 'redacted', thinking: '가린 생각' }], { thinkingDisplay: 'updates' }), row('assistant', 3, [{ type: 'tool_use', name: 'Bash', input: {} }]),
+    extra(4, ['The user has read this reply of yours: "네, 봤습니다"\nTreat the reply as said. 되풀이하지 말 것']), extra(5, ['다른 훅이 붙인 글']), { type: 'attachment', timestamp: at(5), attachment: { type: 'file', content: 'The user has read this reply of yours: "파일의 글"' } }, row('assistant', 6, [{ type: 'text', text: '끝' }]),
   ].map((x) => JSON.stringify(x)).join('\n'));
   const { talks } = await readTranscript(f); assert.deepEqual(talks.map((x) => [x.who, x.text]), [['사용자', '해줘'], ['Claude', '줄인 진행 글'], ['Claude', '네, 봤습니다\n\n끝']]); assert.deepEqual(talks[1].tools, { Bash: 1 });
 });
