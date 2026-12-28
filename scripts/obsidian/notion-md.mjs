@@ -3,12 +3,12 @@
  *
  * 노션의 마크다운(v2)은 CommonMark + GFM 표라 대부분 그대로 통한다(이스케이프한 글자도 풀어 읽는다 — 2026-12-27 시험 페이지로 확인). 다른 것만 바꾼다:
  *   `[[노트|글]]` → 노션 페이지 링크 · `![[그림]]` → 그림 블록 · `> [!info]` → 콜아웃 · 언어 없는 코드 상자 → text(그대로 두면 JavaScript 로 칠한다)
- *   · `<!-- 주석 -->` → 뺌(노션은 글자로 보인다) · 머리 정보 → 맨 위의 인용 한 줄.
+ *   · `<!-- 주석 -->` → 뺌(노션은 글자로 보인다) · 머리 정보 → 맨 위의 인용 한 줄 · 글 속의 파일 이름 → 인라인 코드(그대로 두면 웹 주소로 안다 — bareNames).
  *
  * 조각은 둘이다 — { md } 는 마크다운으로, { blocks } 는 블록으로 보낸다(그림 · 파일은 블록이어야 붙는다). 순서대로 붙이면 노트가 된다.
  */
 import path from 'node:path';
-import { parseFrontmatter } from './text.mjs';
+import { outsideCode, parseFrontmatter } from './text.mjs';
 
 const PICTURE = /\.(?:webp|png|jpe?g|gif|svg)$/i;
 // 노션이 아는 이름만 넘긴다. 모르는 이름을 주면 JavaScript 로 칠한다.
@@ -123,6 +123,16 @@ export function toNotion(text, { title = '', page = () => '', file = () => '' } 
   return { segs: join(segs), fm, uses: [...uses] };
 }
 
+/**
+ * 글 속의 파일 이름 · 코드의 이름을 인라인 코드로 적는다. 노션은 `CLAUDE.md` · `Date.now` 를 웹 주소로 알고 남의 사이트(http://CLAUDE.md)로 가는 링크를 건다 — 역슬래시나 문자 참조로 적어도 같다(2026-12-28 시험 페이지로 확인).
+ * 링크 · 주소 · 태그 · 들여쓴 줄(코드일 수 있다)은 그대로 둔다. 굵게 · 취소선의 표시 바깥에 글자가 바로 붙은 것도 둔다(코드로 바꾸면 `**` · `~~` 가 글자로 보인다).
+ * 끝자리는 노트에 실제로 나온 것 가운데 고른 것이다. 진짜 주소일 수 있는 것(.com · .org · .io · .kr …)은 링크가 맞으므로 넣지 않는다.
+ */
+const NAMES = 'md|sh|py|cc|zip|so|pl|ps1|now|name|at|id|host|target|health|read|check|total|by|map|new|live|open|global|events|to';
+const SKIP = [/^(?:[ \t]{4,}(?![ \t]|[-*+] |\d{1,9}[.)] )| {0,3}<)[^\n]*/u, /\[(?:[^[\]\\\n]|\\.){0,1000}\]\([^()\s]{0,2000}\)/u, /\]\([^()\s]{0,2000}\)/u, /<[^<>\n]{1,500}>/u, /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>]{1,2000}/u];   // 들여쓴 줄 · 태그로 시작한 줄 · 링크 · 글이 코드로 끊긴 링크의 뒤 · 태그 · 주소
+const BARE = new RegExp(`${SKIP.map((r) => r.source).join('|')}|${/(?<![\w./@\\-])(?<![^\s\p{P}~][*~]{1,3})((?:\\?~\/)?(?:\\_|[\w./-]){1,200}\.(?:NAMES))(?![\w/@\\-]|\.\w)(?![*~]{1,3}[^\s\p{P}~])/u.source.replace('NAMES', NAMES)}`, 'gimu');
+const bareNames = (md) => outsideCode(`\n${md}\n`, (s) => s.replace(BARE, (m, name, at) => (name && at && at + m.length < s.length ? `\`${name.replace(/\\([_~])/g, '$1')}\`` : m))).slice(1, -1);   // 코드에 바로 붙은 이름은 둔다(백틱이 겹친다)
+
 /** 글자만 — 같은 글인지 견줄 때(꾸밈 · 링크 주소 · 띄어쓰기를 뺀다). */
 export const plain = (s) => String(s).replace(/<\/?[a-z][^<>\n]{0,300}>/gi, '').replace(/\]\([^()\s]{0,2000}\)/g, ']').replace(/&(?:lt|gt|amp|quot);/g, '').replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -145,7 +155,7 @@ function join(segs) {
   const out = []; const last = () => out[out.length - 1];
   for (let i = 0; i < segs.length; i += 1) {
     const s = segs[i]; const near = segs[i - 1]?.media || segs[i + 1]?.media; const list = s.media || (near && s.md.length < 3000 ? simple(s.md) : null);
-    if (!list) { out.push(s); continue; }
+    if (!list) { out.push({ md: bareNames(s.md) }); continue; }
     if (last()?.blocks && last().blocks.length + list.length <= 90) last().blocks.push(...list); else out.push({ blocks: [...list] });
   }
   return out;
