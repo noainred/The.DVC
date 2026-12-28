@@ -3,8 +3,8 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 /** @param {object} o  bot=이 연결의 id · max=마크다운 한 번의 상한(글자) · fail(req) → { status, body, headers }|'cut'|'late'|undefined — 고장을 넣는 자리 */
-export async function fakeNotion({ bot = 'bot-1', max = Infinity, cap = Infinity, fail = () => undefined } = {}) {
-  const s = { bot, max, cap, fail, tasks: new Map(), pages: new Map(), uploads: new Map(), calls: [], tokens: new Set() }; let seq = 0;
+export async function fakeNotion({ bot = 'bot-1', max = Infinity, cap = Infinity, rows = 0, fail = () => undefined } = {}) {
+  const s = { bot, max, cap, rows, fail, tasks: new Map(), pages: new Map(), uploads: new Map(), calls: [], tokens: new Set() }; let seq = 0;
   const id = () => { seq += 1; return crypto.createHash('md5').update(String(seq)).digest('hex').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
   const view = (p) => ({ object: 'page', id: p.id, in_trash: p.trash, url: `https://www.notion.so/Title-${p.id.replace(/-/g, '')}`, last_edited_by: { object: 'user', id: p.by }, parent: p.parent, properties: Object.fromEntries(Object.entries(p.props).map(([k, v]) => [k, v.rich_text ? { type: 'rich_text', rich_text: v.rich_text.map((t) => ({ plain_text: t.text.content })) } : v])) });
   const pathOf = (p) => (p.props.경로?.rich_text || []).map((t) => t.text.content).join('');
@@ -13,6 +13,11 @@ export async function fakeNotion({ bot = 'bot-1', max = Infinity, cap = Infinity
     const u = new URL(url, 'http://x'); const seg = u.pathname.split('/').slice(2); const page = s.pages.get(seg[1]);
     if (m === 'GET' && u.pathname === '/v1/users/me') return { object: 'user', type: s.kind || 'bot', id: s.bot, bot: { workspace_limits: { max_file_upload_size_in_bytes: s.fileCap || 5 * 1024 * 1024 } } };
     if (seg[0] === 'async_tasks') { const t = s.tasks.get(seg[1]); if (!t) return bad(404, 'object_not_found', '없는 작업'); t.left -= 1; return t.left > 0 ? { object: 'async_task', id: seg[1], status: 'running', poll_after_seconds: 0 } : { object: 'async_task', id: seg[1], status: 'succeeded', result: t.result }; }
+    if (seg[0] === 'data_sources' && s.rows) {                                                        // sessionHook.test.js — 칸 이름으로 거른다. lag 에 든 줄은 아직 목록에 나오지 않는다
+      const val = (p, k) => (p.props[k]?.rich_text || []).map((t) => t.text.content).join(''); const hit = (p, f) => !f || (f.and ? f.and.every((x) => hit(p, x)) : f.rich_text.is_not_empty ? !!val(p, f.property) : 'equals' in f.rich_text ? val(p, f.property) === f.rich_text.equals : val(p, f.property) !== f.rich_text.does_not_equal);
+      const all = [...s.pages.values()].filter((p) => !p.trash && !s.lag?.has(p.id) && p.parent.data_source_id === seg[1] && hit(p, body.filter)); const from = Number(body.start_cursor) || 0; const n = Math.min(body.page_size || 100, s.rows);
+      return { object: 'list', results: all.slice(from, from + n).map(view), has_more: from + n < all.length, next_cursor: from + n < all.length ? String(from + n) : null };
+    }
     if (seg[0] === 'data_sources') { const all = [...s.pages.values()].filter((p) => !p.trash && (!body.filter || (body.filter.rich_text ? pathOf(p) === body.filter.rich_text.equals : body.filter.select.is_empty ? !p.props.폴더?.select : p.props.폴더?.select?.name === body.filter.select.equals)) && p.parent.data_source_id === seg[1]); if (all.length > s.cap) return { object: 'list', results: all.slice(0, 100).map(view), has_more: false, next_cursor: null, request_status: { type: 'incomplete', incomplete_reason: 'query_result_limit_reached' } }; const at = Number(body.start_cursor || 0); return { object: 'list', results: all.slice(at, at + 100).map(view), has_more: all.length > at + 100, next_cursor: all.length > at + 100 ? String(at + 100) : null }; }
     if (m === 'POST' && u.pathname === '/v1/pages') { const p = { id: id(), props: body.properties, md: [], by: s.bot, trash: false, parent: { type: 'data_source_id', data_source_id: body.parent.data_source_id, database_id: 'd' } }; s.pages.set(p.id, p); return view(p); }
     if (seg[0] === 'file_uploads' && !seg[1]) { const f = { id: id(), name: body.filename, type: body.content_type, body: null }; s.uploads.set(f.id, f); return { object: 'file_upload', id: f.id, status: 'pending' }; }

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "async": true, "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || exit 0; exec env NODE_USE_ENV_PROXY=1 node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/obsidian/session-hook.mjs\" --db 4442eb2b-b0a0-81f3-ae67-000bfd79379c" }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "async": true, "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || exit 0; exec env NODE_USE_ENV_PROXY=1 node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/obsidian/session-hook.mjs\" --db 4442eb2b-b0a0-81f3-ae67-000bfd79379c" }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "timeout": 60, "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || exit 0; exec env NODE_USE_ENV_PROXY=1 node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/obsidian/session-hook.mjs\" --db 4442eb2b-b0a0-81f3-ae67-000bfd79379c" }] }
+    ]
+  }
+}
