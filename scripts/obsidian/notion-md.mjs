@@ -129,9 +129,16 @@ export function toNotion(text, { title = '', page = () => '', file = () => '' } 
  * 끝자리는 노트에 실제로 나온 것 가운데 고른 것이다. 진짜 주소일 수 있는 것(.com · .org · .io · .kr …)은 링크가 맞으므로 넣지 않는다.
  */
 const NAMES = 'md|sh|py|cc|zip|so|pl|ps1|now|name|at|id|host|target|health|read|check|total|by|map|new|live|open|global|events|to';
-const SKIP = [/^(?:[ \t]{4,}(?![ \t]|[-*+] |\d{1,9}[.)] )| {0,3}<)[^\n]*/u, /\[(?:[^[\]\\\n]|\\.){0,1000}\]\([^()\s]{0,2000}\)/u, /\]\([^()\s]{0,2000}\)/u, /<[^<>\n]{1,500}>/u, /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>]{1,2000}/u];   // 들여쓴 줄 · 태그로 시작한 줄 · 링크 · 글이 코드로 끊긴 링크의 뒤 · 태그 · 주소
-const BARE = new RegExp(`${SKIP.map((r) => r.source).join('|')}|${/(?<![\w./@\\-])(?<![^\s\p{P}~][*~]{1,3})((?:\\?~\/)?(?:\\_|[\w./-]){1,200}\.(?:NAMES))(?![\w/@\\-]|\.\w)(?![*~]{1,3}[^\s\p{P}~])/u.source.replace('NAMES', NAMES)}`, 'gimu');
-const bareNames = (md) => outsideCode(`\n${md}\n`, (s) => s.replace(BARE, (m, name, at) => (name && at && at + m.length < s.length ? `\`${name.replace(/\\([_~])/g, '$1')}\`` : m))).slice(1, -1);   // 코드에 바로 붙은 이름은 둔다(백틱이 겹친다)
+const SKIP = [/^(?:(?= {4}| {0,3}\t)[ \t]+(?![ \t]|[-*+] |\d{1,9}[.)] )| {0,3}<| {0,3}\[[^[\]\n]{1,300}\]:)[^\n]*/u, /\[(?:[^[\]\\\n]|\\.){0,1000}\]\((?:[^()\s]|\([^()\s]{0,200}\)){0,2000}(?:[ \t]{1,9}"[^"\n]{0,300}")?\)/u, /\]\((?:[^()\s]|\([^()\s]{0,200}\)){0,2000}(?:[ \t]{1,9}"[^"\n]{0,300}")?\)/u, /<[^<>\n]{1,500}>/u, /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>]{1,2000}/u];   // 들여쓴 줄 · 태그로 시작한 줄 · 링크의 주소를 따로 적은 줄 · 링크 · 글이 코드로 끊긴 링크의 뒤 · 태그 · 주소
+const BARE = new RegExp(`${SKIP.map((r) => r.source).join('|')}|${/(?<![\w./@\\-])(?<![^\s\p{P}~][*~]{1,3})(?!_)((?:(?<!~)\\?~\/)?(?:\\_|[\w./-]){1,200}\.(?:NAMES))(?![\w/@\\-]|\.\w)(?![*~]{1,3}[^\s\p{P}~])/u.source.replace('NAMES', NAMES)}`, 'gimu');
+const wrapNames = (md) => outsideCode(`\n${md}\n`, (s) => s.replace(BARE, (m, name, at) => (name && at && at + m.length < s.length ? `\`${name.replace(/\\([_~])/g, '$1')}\`` : m))).slice(1, -1);   // 코드에 바로 붙은 이름은 둔다(백틱이 겹친다)
+/** 그 줄(표는 칸)만 보면 짝이 없는 백틱이 있는가 — 어디까지가 코드인지 확실하지 않다. */
+const lone = (l) => (/^\s*\|/.test(l) ? l.split(/(?<!\\)\|/) : [l]).some((c) => { let hit = false; outsideCode(c, (x) => { hit ||= x.includes('`'); return x; }); return hit; });
+/** 문단마다 이름을 감싼다. 코드 상자는 건너뛰고, 짝 없는 백틱이 있는 문단은 그대로 둔다(다음 항목의 코드와 잘못 짝지어 코드 가운데에 백틱을 넣게 된다). */
+function bareNames(md) {
+  const lines = md.split('\n'); const code = codeLines(lines); const out = []; let part = []; const put = () => { if (part.length) out.push(part.some(lone) ? part.join('\n') : wrapNames(part.join('\n'))); part = []; };
+  lines.forEach((l, i) => { if (!code[i] && /[^> \t]/.test(l)) part.push(l); else { put(); out.push(l); } }); put(); return out.join('\n');
+}
 
 /** 글자만 — 같은 글인지 견줄 때(꾸밈 · 링크 주소 · 띄어쓰기를 뺀다). */
 export const plain = (s) => String(s).replace(/<\/?[a-z][^<>\n]{0,300}>/gi, '').replace(/\]\([^()\s]{0,2000}\)/g, ']').replace(/&(?:lt|gt|amp|quot);/g, '').replace(/[^\p{L}\p{N}]/gu, '');
