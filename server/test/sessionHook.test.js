@@ -9,19 +9,19 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../../scripts/obsidian/notion.mjs';
 import { readTranscript } from '../../scripts/obsidian/sessions.mjs';
-import { cleanTalks, partsOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
+import { cleanTalks, hider, lockOn, partsOf, planOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
 import { fakeNotion } from './_fakeNotion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'); const DB = '0'.repeat(32); const HOOK = path.join(ROOT, 'scripts/obsidian/session-hook.mjs');
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-hook-')); t.after(() => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }); return d; };
 const at = (m) => new Date(Date.UTC(2026, 11, 27, 1, m)).toISOString();
-const say = (who, m, text) => ({ who, at: at(m), text, tools: {} });
+const say = (who, m, text, id = `${who}${m}`) => ({ id, who, at: at(m), text, tools: {} });
 /** 물음 · 답 n 쌍. 말마다 번호가 있어 빠지거나 겹치면 드러난다. */
 const chat = (n, from = 0, size = 0) => Array.from({ length: n * 2 }, (_, i) => { const k = from + i; return say(k % 2 ? 'Claude' : '사용자', k, `말${k}번 ${'가'.repeat(size)}`); });
 const META = { session: 'session_A1234567', title: '제목', branch: 'claude/x', url: 'https://claude.ai/code/session_A1234567', account: 'aaaa1111' };
 async function world(t, o) {
   const s = await fakeNotion({ rows: 100, ...o }); t.after(() => s.close()); const w = { s, state: {} };
-  w.push = (talks, more = {}) => pushSession({ api: connect({ token: 'k'.repeat(30), base: s.base, gap: 0, timeout: 2000, retry: 10 }), db: DB, talks: cleanTalks(talks), meta: META, state: w.state, max: 1000, ...more });
+  w.push = (talks, more = {}) => pushSession({ api: connect({ token: 'k'.repeat(30), base: s.base, gap: 0, timeout: 1000, retry: 10 }), db: DB, talks: cleanTalks(talks, hider()), meta: META, state: w.state, max: 1000, ...more });
   w.pages = (id = META.session) => [...s.pages.values()].filter((p) => !p.trash && p.props.세션.rich_text[0].text.content === id).sort((a, b) => a.props.차례.number - b.props.차례.number);
   w.text = (p) => p.md.map((x) => x.md).join('\n'); w.nums = () => w.pages().flatMap((p) => [...w.text(p).matchAll(/말(\d+)번/g)].map((m) => Number(m[1])));
   return w;
@@ -40,12 +40,15 @@ test('올리기 — 컨테이너가 바뀌어 기억이 없어도 같은 쪽에 
   const w = await world(t); const all = chat(12, 0, 60); await w.push(all.slice(0, 12)); const n = w.pages().length;
   w.state = {}; await w.push(all.slice(0, 14)); assert.deepEqual(w.nums(), upto(14)); assert.ok(w.pages().length <= n + 1);
   // 새 컨테이너의 기록에는 뒤쪽 말만 있다 — 앞의 쪽은 그대로, 새 말은 뒤에.
-  w.state = {}; const r = await w.push(all.slice(9, 18)); assert.ok(r.frozen >= 1); assert.deepEqual(w.nums(), upto(18)); assert.deepEqual(w.pages().map((p) => p.props.차례.number), upto(w.pages().length).map((x) => x + 1));
+  const missing = () => upto(24).filter((x) => !w.nums().includes(x)); w.state = {}; const r = await w.push(all.slice(9, 18)); assert.ok(r.frozen >= 1); assert.deepEqual(missing(), upto(24).slice(18)); assert.deepEqual(w.pages().map((p) => p.props.차례.number), upto(w.pages().length).map((x) => x + 1));
   await w.push(all.slice(9, 24)); assert.deepEqual(w.nums(), upto(24));
-  // 옛 기록(끝이 빠진 것)이 돌아와도 줄이지 않는다.
-  w.state = {}; await w.push(all.slice(0, 6)); assert.deepEqual(w.nums(), upto(24));
-  // 가운데가 빠진 기록
-  w.state = {}; const last = w.pages().at(-1); const pos = JSON.parse(last.props.자리.rich_text[0].text.content); await w.push([...all.slice(0, 22).filter((x, i) => i % 5), ...chat(3, 24, 60)].filter((x) => x.at !== pos.from)); assert.deepEqual(w.nums(), upto(30));
+  // 끝이 빠진 옛 기록 · 가운데가 빠진 기록이 와도 줄이지 않고, 두 번 넣지도 않는다.
+  w.state = {}; await w.push(all.slice(0, 6)); assert.deepEqual(w.nums(), upto(24)); w.state = {}; await w.push([...all.filter((x, i) => i % 5), ...chat(3, 24, 60)]); assert.deepEqual(w.nums(), upto(30));
+});
+
+test('올리기 — 같은 세션 번호로 다른 기록이 끼어들어도 어느 쪽의 말도 잃지 않는다', async (t) => {
+  const w = await world(t); const all = chat(4); const other = [say('사용자', 3, '말106번', 'x1'), say('Claude', 3, '말107번', 'x2')];
+  await w.push(all.slice(0, 3)); await w.push(other); await w.push(all); await w.push([...other, say('사용자', 30, '말108번', 'x3')]); assert.deepEqual(w.nums().sort((a, b) => a - b), [...upto(8), 106, 107, 108]);
 });
 
 test('올리기 — 사람이 고친 쪽은 덮지 않고 뒤에 잇는다 · 휴지통에 넣은 쪽은 되살리지 않는다', async (t) => {
@@ -75,6 +78,13 @@ test('올리기 — 쓰다가 멈춘 쪽은 다음에 다시 쓰고, 노션이 �
 
 test('올리기 — 쪽의 크기가 바뀌어 남은 쪽은 치우고, 줄이 많아도 끝까지 읽는다', async (t) => {
   const w = await world(t, { rows: 2 }); await w.push(chat(10, 0, 60)); assert.ok(w.pages().length > 4); await w.push(chat(10, 0, 60), { max: 1e6 }); assert.equal(w.pages().length, 1); assert.deepEqual(w.nums(), upto(20)); await w.push(chat(11, 0, 60), { max: 1e6 }); assert.equal(w.pages().length, 1);
+  const v = await world(t, { rows: 2 }); await v.push(chat(10, 0, 60)); const n = v.pages().length; v.state = {}; await v.push(chat(10, 0, 60)); assert.equal(v.pages().length, n); assert.deepEqual(v.nums(), upto(20));
+});
+
+test('올리기 — 쪽을 줄여 쓰다 멈추면 옛 말까지 적어 두고, 치우려던 쪽을 사람이 고치면 치우지 않는다', async (t) => {
+  const w = await world(t); const all = chat(8, 0, 60); await w.push(all, { max: 1e6 }); const head = w.pages()[0].id; w.s.fail = (c) => (/markdown/.test(c.url) && c.url.includes(head) ? { status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'x' } } : undefined);
+  await assert.rejects(w.push(all)); const at0 = JSON.parse(w.pages()[0].props.자리.rich_text.map((x) => x.text.content).join('')); assert.equal(at0.busy, 1); assert.equal(at0.ids.split(' ').length, 16); w.s.fail = () => undefined; await w.push(all); assert.deepEqual(w.nums(), upto(16));
+  const last = w.pages().at(-1); w.s.fail = (c) => { if (c.method === 'GET' && c.url.includes(last.id)) last.by = 'human'; }; await assert.rejects(w.push(all, { max: 1e6 }), (e) => e.stop === true); assert.ok(!last.trash);
 });
 
 test('계정 — 처음 보는 계정에 번호를 주고, 노션에서 바꾼 이름을 따른다', async (t) => {
@@ -96,14 +106,62 @@ test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 
 });
 
 test('마지막 답이 기록 파일에 늦게 들어와도 올리고, 다음에 진짜로 바꾼다', async (t) => {
-  const f = path.join(tmp(t), 's.jsonl'); const row = (type, m, text) => `${JSON.stringify({ type, timestamp: at(m), message: { content: [{ type: 'text', text }] } })}\n`; fs.writeFileSync(f, row('user', 0, '말0번')); const w = await world(t); const go = async (x) => w.push((await readTalks(f, x, 50)).talks);
-  await go('\n말1번 끝\n둘째 줄'); assert.deepEqual(w.nums(), [0, 1]); fs.appendFileSync(f, row('assistant', 1, '말1번 끝\n둘째 줄')); fs.appendFileSync(f, row('user', 2, '말2번')); await go(''); assert.deepEqual(w.nums(), [0, 1, 2]); assert.equal(w.pages().length, 1);
-  setTimeout(() => fs.appendFileSync(f, row('assistant', 3, '말3번')), 100); const s = await readTalks(f, '말3번', 5000); assert.ok(!s.talks.some((x) => x.late)); assert.equal(s.talks.length, 4);
+  let n = 0; const row = (type, m, text) => `${JSON.stringify({ uuid: `00000000-0000-${String(n += 1).padStart(4, '0')}`, type, timestamp: at(m), message: { content: [{ type: 'text', text }] } })}\n`;
+  const start = async () => { const f = path.join(tmp(t), 's.jsonl'); fs.writeFileSync(f, row('user', 0, '말0번')); const w = await world(t); return { f, w, go: async (x) => w.push((await readTalks(f, x, { wait: 50 })).talks), add: (...x) => fs.appendFileSync(f, row(...x)) }; };
+  const a = await start(); await a.go('\n말1번 끝\n둘째 줄'); assert.deepEqual(a.w.nums(), [0, 1]); a.add('assistant', 1, '말1번 끝\n둘째 줄'); a.add('user', 2, '말2번'); await a.go(''); assert.deepEqual(a.w.nums(), [0, 1, 2]); assert.equal(a.w.pages().length, 1);
+  setTimeout(() => a.add('assistant', 3, '말3번'), 100); const s = await readTalks(a.f, '말3번', { wait: 5000 }); assert.equal(s.talks.length, 4); assert.ok(!s.talks.at(-1).id.startsWith('L'));
+  // 끝내 기록에 들어오지 않은 답을 잃지 않는다. 같은 답으로 두 번 불러도 한 번만 든다.
+  const b = await start(); await b.go('말1번'); await b.go('말1번'); assert.deepEqual(b.w.nums(), [0, 1]); b.add('user', 5, '말2번'); await b.go(''); assert.deepEqual(b.w.nums(), [0, 1, 2]);
+  // 사람이 고친 쪽에 든 답은 진짜가 들어와도 새 쪽에 또 넣지 않는다.
+  const c = await start(); await c.go('말1번'); c.w.pages()[0].by = 'human'; c.add('assistant', 1, '말1번'); c.add('user', 2, '말2번'); await c.go(''); assert.deepEqual(c.w.nums(), [0, 1, 2]);
+  // 꼬리표가 든 답 · 여러 줄로 나뉜 답도 알아본다(기다리지 않고, 두 번 넣지 않는다).
+  const d = await start(); d.add('assistant', 1, '<command-name>/x</command-name> 말1번'); assert.equal((await readTalks(d.f, '<command-name>/x</command-name> 말1번', { wait: 0 })).talks.length, 2); d.add('assistant', 2, '말2번'); assert.equal((await readTalks(d.f, '앞 조각\n\n말2번', { wait: 0 })).talks.length, 3);
+  // 앞의 답과 글이 같으면 옛 답을 새 답으로 잘못 보지 않는다 — 다만 훅이 늦게 돌아 다음 물음이 먼저 들어온 것이면 기다리지 않는다.
+  const e = await start(); e.add('assistant', 1, '완료했습니다.'); e.add('user', 2, '말2번'); assert.equal((await readTalks(e.f, '완료했습니다.', { wait: 0 })).talks.length, 4); assert.equal((await readTalks(e.f, '완료했습니다.', { wait: 0, since: Date.parse(at(1)) + 500 })).talks.length, 3);
+  // 늦은 답이 기록에서 여러 줄로 나뉘어 들어와도 한 번만 든다. 글이 같은 옛 답 때문에 새 답을 잃지도 않는다.
+  const g = await start(); await g.go('말1번\n\n말2번'); g.add('assistant', 1, '말1번'); g.add('assistant', 1, '말2번'); g.add('user', 3, '말3번'); await g.go(''); assert.deepEqual(g.w.nums(), [0, 1, 2, 3]);
+  const h = await start(); h.add('assistant', 1, '말1번'); h.add('user', 2, '말2번'); await h.go('말1번'); assert.deepEqual(h.w.nums(), [0, 1, 2, 1]); h.w.state = {}; await h.go(''); assert.deepEqual(h.w.nums(), [0, 1, 2, 1], '기록에 아직 없는 답을 옛 답으로 여겨 지우지 않는다');
 });
 
-test('가리기 — 비밀과 이메일은 올라가지 않는다 · 시각이 같거나 뒤바뀌어도 차례가 정해진다', () => {
-  const c = cleanTalks([say('사용자', 5, 'password: Vm!ware2026 · Me.X+1@Example.com'), say('Claude', 3, '답'), say('Claude', 3, '답')], { email: 'me.x+1@example.com' }); const md = partsOf(c)[0].md;
-  assert.ok(!/ware2026|example/i.test(md)); assert.match(md, /\[가림: 이메일\\?\]/); assert.ok(c[0].pos < c[1].pos && c[1].pos < c[2].pos); assert.equal(partsOf(c)[0].md.match(/^## /gm).length, 1);
+test('가리기 — 비밀과 이메일은 올라가지 않는다 · 말 하나가 뒤의 말을 삼키지 않는다', () => {
+  const hide = hider('me.x+1@example.com'); const c = cleanTalks([say('사용자', 5, 'password: Vm!ware2026 · Me.X+1@Example.com'), say('Claude', 6, '```\n닫지 않은 상자'), say('사용자', 7, '주석 <!-- 보여야 하는 글 --> 끝'), say('Claude', 8, '`<!-- 코드 -->`')], hide); const [p] = partsOf(c);
+  assert.ok(!/ware2026|example/i.test(p.md)); assert.match(p.md, /\[가림: 이메일\\?\]/); assert.equal(p.md.match(/^## /gm).length, 1); assert.equal(p.md.match(/^```/gm).length, 2, '상자를 닫는다'); assert.match(p.md, /\\<!-- 보여야 하는 글/); assert.match(p.md, /`<!-- 코드 -->`/);
+  assert.equal(hide('me.x+1@example.com/fix'), '[가림: 이메일]/fix'); assert.equal(hider('')('a@b.c'), 'a@b.c');
+});
+
+test('판정 — 쓰다가 멈춘 쪽은 믿지 않는다', () => {
+  const l = cleanTalks(chat(3)); const ids = l.map((x) => x.id); const row = (o) => ({ id: 'p', no: 1, ids: [], busy: false, ...o }); const plan = (talks, r) => planOf(talks, [row(r)], () => !r.human);
+  let r = plan(l, { ids: ids.slice(0, 4), busy: true }); assert.deepEqual([r.frozen.length, r.parts.length, r.parts[0].row.id], [0, 1, 'p'], '말이 다 있으면 다시 쓴다');
+  r = plan(l.slice(2), { ids: ids.slice(0, 4), busy: true }); assert.deepEqual([r.frozen.length, r.parts.flatMap((p) => p.ids).length], [1, 4], '무엇이 들었는지 모르니 겹치더라도 다시 올린다');
+  r = plan(l.slice(2), { ids: ids.slice(0, 4) }); assert.deepEqual(r.parts.flatMap((p) => p.ids), ids.slice(4));
+  r = plan(l, { ids: ids.slice(2, 4), human: true }); assert.deepEqual(r.parts.map((p) => p.ids), [ids.slice(0, 2), ids.slice(4)], '덮지 않을 쪽의 앞뒤 말을 한 쪽에 섞지 않는다');
+  const same = cleanTalks([say('Claude', 1, '완료했습니다.'), say('사용자', 2, '말'), say('Claude', 3, '완료했습니다.')]); r = plan(same, { ids: [same[1].id, same[2].keys[0]], human: true }); assert.deepEqual(r.parts.flatMap((p) => p.ids), [same[0].id], '글이 같은 답은 앞말로 가린다');
+  r = plan(same.slice(0, 2), { ids: [same[0].keys[0]] }); assert.equal(r.parts[0].row?.id, 'p', '늦은 답으로 시작한 쪽도 이어 쓴다'); r = plan(l, { ids: [] }); assert.deepEqual([r.frozen.length, r.spare.length], [1, 0], '무엇이 들었는지 적히지 않은 쪽은 덮지도 치우지도 않는다');
+});
+
+const stop = (test) => (c) => (test(c) ? { status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'x' } } : undefined); const every = (w, n) => assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(n));
+
+test('올리기 — 어디서 멈춰도 이미 올린 말이 사라지지 않는다', async (t) => {
+  // 남은 쪽을 치우고 기억에 적기 전에 멈춘다 — 우리가 치운 쪽을 사람이 버린 것으로 보지 않는다.
+  const a = await world(t); await a.push(chat(8, 0, 60)); assert.ok(a.pages().length > 1); let saved = null; a.s.fail = (c) => { if (c.body.in_trash) saved = structuredClone(a.state); }; await a.push(chat(8, 0, 60), { max: 1e6 }); assert.ok(saved); a.state = saved; await a.push(chat(8, 0, 60)); every(a, 16);
+  // 두 번 이어 멈춘다 — 이미 '쓰는 중' 인 쪽에도 새로 들어갈 말을 적는다.
+  const b = await world(t); const all = chat(5); await b.push(all.slice(0, 4)); b.s.fail = stop((c) => /markdown/.test(c.url)); await assert.rejects(b.push(all.slice(0, 6))); let wrote = false; b.s.fail = stop((c) => { if (/markdown/.test(c.url)) wrote = true; return wrote && !/markdown/.test(c.url) && c.method === 'PATCH'; }); await assert.rejects(b.push(all)); b.s.fail = () => undefined; b.state = {}; await b.push(all.slice(0, 6)); every(b, 10);
+  // 앞쪽이 줄어 말이 다음 쪽으로 넘어갈 때는 받는 쪽부터 쓴다.
+  const c = await world(t); await c.push(all, { max: 1e6 }); c.s.fail = stop((x) => x.method === 'POST' && x.url === '/v1/pages'); await assert.rejects(c.push(all, { max: 200 })); every(c, 10);
+  c.s.fail = () => undefined; await c.push(all, { max: 200 }); every(c, 10); assert.ok(c.pages().length > 2); await c.push(all, { max: 1e6 }); assert.equal(c.pages().length, 1); every(c, 10);
+  // 기억이 옛 꼴이어도 멈추지 않는다.
+  c.state = { rows: [{ id: 'f'.repeat(32), no: 9 }] }; await c.push(all, { max: 1e6 }); every(c, 10);
+});
+
+test('올리기 — 글은 넣고 칸을 적지 못한 채 멈춰도, 그 글을 줄이지 않는다', async (t) => {
+  const w = await world(t); const all = chat(4); await w.push(all.slice(0, 6)); let wrote = false; w.s.fail = (c) => { if (/markdown/.test(c.url)) { wrote = true; return undefined; } return wrote && c.method === 'PATCH' ? { status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'x' } } : undefined; };
+  await assert.rejects(w.push(all), (e) => e.status === 401); assert.deepEqual(w.nums(), upto(8)); w.s.fail = () => undefined; w.state = {}; await w.push(all.slice(0, 6)); assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(8)); await w.push(all); assert.deepEqual([...new Set(w.nums())].sort((a, b) => a - b), upto(8));
+});
+
+test('잠금 — 죽은 잠금을 여럿이 한꺼번에 치워도 하나씩만 든다', async (t) => {
+  const f = path.join(tmp(t), 'a.lock'); fs.writeFileSync(f, '999999999'); let inside = 0; let most = 0;
+  const all = await Promise.all(Array.from({ length: 8 }, async () => { const ok = await lockOn(f, 10_000); inside += 1; most = Math.max(most, inside); await new Promise((r) => { setTimeout(r, 5); }); inside -= 1; fs.rmSync(f, { force: true }); return ok; })); assert.ok(all.every(Boolean)); assert.equal(most, 1);
+  fs.writeFileSync(f, String(process.pid)); assert.equal(await lockOn(f, 0), false, '살아 있는 잠금은 치우지 않는다');
 });
 
 /** 훅을 진짜로 띄운다. HOME 을 따로 주어 이 컴퓨터의 기억과 섞이지 않게. */
@@ -122,10 +180,22 @@ test('훅 — 진짜로 띄워 올리고, 겹쳐 불러도 쪽이 하나다', as
 
 test('훅 — 키가 없으면 세션마다 한 번만 알리고, 무엇이 잘못돼도 세션을 막지 않는다', async (t) => {
   const d = tmp(t); const s = await fakeNotion({ rows: 100, fail: () => ({ status: 401, body: { object: 'error', status: 401, code: 'unauthorized', message: 'API token is invalid.' } }) }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, line('user', 0, '말'));
-  const input = { hook_event_name: 'SessionEnd', transcript_path: f }; const a = await hook(d, input, ['--api', s.base]); assert.equal(a.code, 0); assert.match(JSON.parse(a.out).systemMessage, /api\.notion\.com/); const b = await hook(d, input, ['--api', s.base]); assert.deepEqual([b.code, b.out], [0, '']);
+  const input = { hook_event_name: 'Stop', transcript_path: f }; assert.equal((await hook(d, { ...input, hook_event_name: 'SessionEnd' }, ['--api', s.base])).out, '', '끝날 때의 알림은 아무도 읽지 못한다'); const a = await hook(d, input, ['--api', s.base]); assert.equal(a.code, 0); assert.match(JSON.parse(a.out).systemMessage, /api\.notion\.com/); const b = await hook(d, input, ['--api', s.base]); assert.deepEqual([b.code, b.out], [0, '']);
   assert.match(fs.readFileSync(path.join(d, '.claude/the-dvc-session-log/log.txt'), 'utf8'), /못 올림/);
   const n = s.calls.length; assert.deepEqual(await hook(d, input, ['--api', s.base], { CLAUDE_CODE_REMOTE: '' }), { code: 0, out: '', err: '' }, '맥북에서는 아무것도 하지 않는다'); assert.equal(s.calls.length, n);
-  assert.equal((await hook(d, { hook_event_name: 'Stop' }, ['--api', s.base])).code, 0); assert.equal((await hook(d, input, ['--api', 'https://evil.example'])).code, 0); assert.equal(s.calls.length, n);
+  assert.equal((await hook(d, { hook_event_name: 'Stop' }, ['--api', s.base])).code, 0); assert.match(fs.readFileSync(path.join(d, '.claude/the-dvc-session-log/log.txt'), 'utf8'), /파일이 없습니다/); assert.equal((await hook(d, input, ['--api', 'https://evil.example'])).code, 0); assert.equal(s.calls.length, n);
+});
+
+test('훅 — 키를 다른 연결의 것으로 바꿔도 이어지고, 제목 · 브랜치에서도 이메일을 가린다', async (t) => {
+  const d = tmp(t); const s = await fakeNotion({ rows: 100 }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); const put = (n) => fs.writeFileSync(f, [JSON.stringify({ type: 'ai-title', aiTitle: 'me@example.com 정리' }), ...upto(n).map((k) => JSON.stringify({ ...JSON.parse(line(k % 2 ? 'assistant' : 'user', k, `말${k}번`)), uuid: `u${k}`, gitBranch: 'me@example.com/fix' }))].join('\n')); const go = () => hook(d, { hook_event_name: 'Stop', transcript_path: f }, ['--api', s.base]);
+  put(2); await go(); s.bot = 'bot-2'; put(4); await go(); put(6); await go(); const l = [...s.pages.values()].filter((p) => !p.trash); assert.equal(l.length, 1); assert.match(l[0].md.map((x) => x.md).join('\n'), /말5번/); assert.ok(!JSON.stringify(l).includes('me@example.com')); assert.match(l[0].props.이름.title[0].text.content, /가림/); assert.match(l[0].props.브랜치.rich_text[0].text.content, /fix/);
+});
+
+test('훅 — 까닭을 모르는 실패는 세 번째에 알리고, 오류로 끝난 답은 대화로 올리지 않으며, 다른 데이터베이스의 기억은 쓰지 않는다', async (t) => {
+  const d = tmp(t); let broken = true; const s = await fakeNotion({ rows: 100, fail: () => (broken ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } } : undefined) }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, line('user', 0, '말0번')); const go = (name) => hook(d, { hook_event_name: name, transcript_path: f, last_assistant_message: name === 'StopFailure' ? 'API Error: 한도' : '' }, ['--api', s.base]);
+  assert.deepEqual([(await go('Stop')).out, (await go('Stop')).out], ['', '']); assert.match((await go('Stop')).out, /systemMessage/); broken = false;
+  const at0 = path.join(d, '.claude/the-dvc-session-log/session_A1234567.json'); await go('StopFailure'); assert.equal(s.pages.size, 1); assert.ok(!JSON.stringify([...s.pages.values()]).includes('API Error'));
+  const old = JSON.parse(fs.readFileSync(at0, 'utf8')); fs.writeFileSync(at0, JSON.stringify({ ...old, db: '1'.repeat(32) })); s.pages.clear(); await go('Stop'); assert.equal(s.pages.size, 1);
 });
 
 test('설정 — 훅 셋이 같은 도구를 부르고, 클라우드 밖에서는 곧바로 끝난다', () => {

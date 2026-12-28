@@ -191,7 +191,7 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **모든 작업 끝에 그 기능을 여는 포탈 링크**(2026-12-01 사용자 '기억해줘' · 12-02 정정 "실행중인 포탈에서 기능을 보는 링크 — # 뒤에 오는 링크" — 설치본 링크가 아니다):
   만들거나 고친 화면의 `#` 경로를 `<포탈 주소>/#/tools/<k>` 꼴로 보인다(하위 보기 · 설정 탭 포함 — 예 `#/tools/svc-status/settings`). 경로는 코드
   (`specialToolsList.js` k · 화면 `hashOf`)에서 읽고 지어내지 않는다 · 화면이 바뀐 작업은 Chromium 검증 때 그 주소로 연다 · 화면이 없으면 '화면 링크 없음' 과 이유.
-- **개발 기록은 노션에 남긴다**(2026-12-28 사용자 요청 — 두 계정의 기록을 한곳에): 세션 대화는 훅이 올린다(`docs/OBSIDIAN.md` '세션 대화'). Claude 는 ① 작업을 마치면 노션 '세션 기록' DB 에
+- **개발 기록은 노션에**(2026-12-28 사용자 요청 — 두 계정을 한곳에): 세션 대화는 훅이 올린다(`docs/OBSIDIAN.md` '세션 대화'). Claude 는 ① 작업을 마치면 노션 '세션 기록' DB 에
   이 세션의 행을 남기고(한 일 · 남은 일 · PR) ② 다 못 끝냈어도 멈추기 전에 푸시 · 초안 PR 을 남긴다. 비밀 · 이메일은 적지 않고, 커넥터가 없으면 보고한다.
 - **PR 완료 시 GitHub 다운로드 링크 자동 안내**: 브랜치 ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/<branch>.zip`,
   머지됐으면 main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip`, 그리고 PR 링크.

@@ -11,6 +11,7 @@
  * 사용: node sessions.mjs --out <볼트 안의 폴더>/15\ Claude\ 세션 --prs <prs.json> [--cloud <cloud-sessions.json>] [--local <projects 폴더>] [--match <정규식>] [--dry]
  *   로컬 세션은 작업 폴더 경로에 `dvc` 가 있거나 제목 · 사용자의 말에 `the dvc` 가 있으면 담는다(--match 로 바꾼다).
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -34,8 +35,8 @@ export function plainText(content) {
   return t.replace(/<(system-reminder|command-message|command-args|local-command-\w+|task-notification|agent-message)\b[^>]*>[\s\S]*?<\/\1[^>]*>/g, '').replace(/<command-name>([^<]*)<\/command-name>/g, '$1').replace(/<\/?pasted_content[^>]*>|<artifact-content-authored-by-others\/>/g, '').trim();
 }
 
-/** 로컬 기록 파일 하나 → { id, title, cwd, talks:[{at, who, text, tools}] }. 큰 파일(수십 MB)이라 한 줄씩 읽는다. */
-export async function readTranscript(file) {
+/** 로컬 기록 파일 하나 → { id, title, cwd, branch, talks:[{id, at, who, text, tools}] }. 큰 파일(수십 MB)이라 한 줄씩 읽는다. merge=false 면 잇단 답을 합치지 않는다(말 하나가 나중에 길어지지 않는다). */
+export async function readTranscript(file, { merge = true } = {}) {
   const r = { id: path.basename(file, '.jsonl'), title: '', cwd: '', branch: '', talks: [], bad: 0 }; let apart = false;   // apart = 사이에 알림이 끼었다 — 앞의 답에 이어 붙이지 않는다
   for await (const line of readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity })) {
     if (!line) continue;
@@ -55,10 +56,11 @@ export async function readTranscript(file) {
     if (tools.length && last) for (const t of tools) last.tools[t] = (last.tools[t] || 0) + 1;
     // 선택지로 물은 것의 답은 도구 결과 안에 있다 — 사용자의 결정이라 글로 옮긴다.
     const answers = o.type === 'user' && o.toolUseResult && typeof o.toolUseResult.answers === 'object' ? Object.entries(o.toolUseResult.answers || {}) : [];
-    if (answers.length) { r.talks.push({ at: o.timestamp, who: '사용자', text: answers.map(([q, a]) => `- 질문: ${q}\n  - 고른 답: ${Array.isArray(a) ? a.join(', ') : a}`).join('\n'), tools: {} }); continue; }
+    const id = crypto.createHash('sha1').update(String(o.uuid || line)).digest('hex').slice(0, 12);
+    if (answers.length) { r.talks.push({ id, at: o.timestamp, who: '사용자', text: answers.map(([q, a]) => `- 질문: ${q}\n  - 고른 답: ${Array.isArray(a) ? a.join(', ') : a}`).join('\n'), tools: {} }); continue; }
     if (!text) { if (o.type === 'user' && !Array.isArray(content)) apart = true; continue; }
     const who = o.isCompactSummary || /^This session is being continued from a previous conversation/.test(text) ? '앞 대화 요약' : o.type === 'assistant' ? 'Claude' : '사용자';
-    if (last && last.who === who && who === 'Claude' && !apart && !Object.keys(last.tools).length) last.text += `\n\n${text}`; else r.talks.push({ at: o.timestamp, who, text, tools: {} });
+    if (merge && last && last.who === who && who === 'Claude' && !apart && !Object.keys(last.tools).length) last.text += `\n\n${text}`; else r.talks.push({ id, at: o.timestamp, who, text, tools: {} });
     apart = false;
   }
   return r;
