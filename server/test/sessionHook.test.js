@@ -102,6 +102,7 @@ test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 
     { type: 'assistant', timestamp: at(5), message: { content: [{ type: 'text', text: '이어진 답' }] } }, { type: 'user', timestamp: at(6), message: { content: '<task-notification>끝</task-notification>' } }, { type: 'assistant', timestamp: at(7), message: { content: [{ type: 'text', text: '알림 뒤의 답' }] } },
     { type: 'attachment', timestamp: at(8), attachment: { type: 'task_reminder', prompt: '도구' } }, q(9, [{ type: 'image' }], 'human'),
   ].map((x) => JSON.stringify(x)).join('\n'));
+  const g = path.join(path.dirname(f), 'g.jsonl'); fs.writeFileSync(g, [{ ...q(1, '같은 말', 'human'), uuid: 'a' }, { type: 'user', uuid: 'b', timestamp: at(2), message: { content: '같은 말' } }].map((x, i) => JSON.stringify(i ? x : { ...x, attachment: { ...x.attachment, source_uuid: 'b' } })).join('\n')); const two = (await readTranscript(g)).talks; assert.equal(two[0].id, two[1].id, '중간에 보낸 말의 번호는 서버 기록의 번호와 같다');
   const s = await readTranscript(f); assert.equal(s.branch, 'claude/x'); assert.deepEqual(s.talks.map((x) => [x.who, x.text]), [['사용자', '시작\n\n(그림 1장)'], ['Claude', '답 하나'], ['사용자', '중간에 보낸 말'], ['Claude', '답 둘\n\n이어진 답'], ['Claude', '알림 뒤의 답'], ['사용자', '(그림 1장)']]);
 });
 

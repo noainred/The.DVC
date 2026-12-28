@@ -56,7 +56,7 @@ export async function readTranscript(file, { merge = true } = {}) {
     if (tools.length && last) for (const t of tools) last.tools[t] = (last.tools[t] || 0) + 1;
     // 선택지로 물은 것의 답은 도구 결과 안에 있다 — 사용자의 결정이라 글로 옮긴다.
     const answers = o.type === 'user' && o.toolUseResult && typeof o.toolUseResult.answers === 'object' ? Object.entries(o.toolUseResult.answers || {}) : [];
-    const id = crypto.createHash('sha1').update(String(o.uuid || line)).digest('hex').slice(0, 12);
+    const id = crypto.createHash('sha1').update(String(queued?.source_uuid || o.uuid || line)).digest('hex').slice(0, 12);
     if (answers.length) { r.talks.push({ id, at: o.timestamp, who: '사용자', text: answers.map(([q, a]) => `- 질문: ${q}\n  - 고른 답: ${Array.isArray(a) ? a.join(', ') : a}`).join('\n'), tools: {} }); continue; }
     if (!text) { if (o.type === 'user' && !Array.isArray(content)) apart = true; continue; }
     const who = o.isCompactSummary || /^This session is being continued from a previous conversation/.test(text) ? '앞 대화 요약' : o.type === 'assistant' ? 'Claude' : '사용자';
