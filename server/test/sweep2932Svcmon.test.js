@@ -369,7 +369,7 @@ test('D1-08 화면 문구용 값 — 알림 묶음 창·요약 기준(+1 은 서
   }
 });
 
-test('E1-05 개요 집계 — 라우트는 양보판(buildDashAsync)과 single-flight · 엣지 행은 엣지 하나씩(main v2.928 구현 — 등가·양보·계산 1회는 svcmonImprove2928 이 고정)', async () => {
+test('E1-05 개요 집계 — 라우트는 양보판(buildDashAsync)과 single-flight · 엣지 행은 엣지 하나씩(main v2.928 구현 — 등가·양보·계산 1회는 svcmonImprove2928 이 고정)', async (t) => {
   // 우리 단언: 큰 입력에서 실제로 이벤트 루프가 돈다(시간 기준 양보 — 기본 yielder)
   const targets = []; const results = new Map();
   for (let i = 0; i < 6000; i++) {
@@ -390,7 +390,10 @@ test('E1-05 개요 집계 — 라우트는 양보판(buildDashAsync)과 single-f
   assert.match(route, /await buildDashAsync\(/);
   assert.match(route, /_dashInflight/);
   assert.doesNotMatch(route, /edgeState\(e\.agent, \{ limit: 50_000/, '엣지 행을 전 엣지 한꺼번에 모으지 않는다');
+  // 캐시는 30초 칸 단위다 — 두 요청이 칸의 경계를 사이에 두면 두 번 계산하는 것이 맞으므로 시계를 멈추고 계산 횟수로 본다(2026-12-28 CI: 13:50:59.899 · 13:51:00.000).
+  const { _dashStateForTest } = await import('../src/routes/svcmon/settingsSync.js'); _dashStateForTest({ reset: true }); t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const [a, b] = await Promise.all([call('GET', '/overview', VIEWER), call('GET', '/overview', VIEWER)]);
   assert.equal(a.status, 200); assert.equal(b.status, 200);
   assert.equal(a.json.at, b.json.at);
+  assert.equal(_dashStateForTest().builds, 1, '같은 칸의 두 요청에 계산은 한 번');
 });

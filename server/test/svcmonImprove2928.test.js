@@ -120,7 +120,8 @@ before(async () => {
 });
 after(() => { try { server?.close(); } catch { /* */ } });
 
-test('/overview — 동시 요청 3건은 계산 1번 · 같은 세대 재요청은 캐시', async () => {
+test('/overview — 동시 요청 3건은 계산 1번 · 같은 세대 재요청은 캐시', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });   // 캐시는 30초 칸 단위다 — 요청들이 칸의 경계를 사이에 두면 두 번 계산하는 것이 맞다
   const R = await import('../src/routes/svcmon/settingsSync.js');
   R._dashStateForTest({ reset: true });
   const rs = await Promise.all([1, 2, 3].map(() => fetch(`${base}/overview`).then((r) => r.json())));
@@ -128,6 +129,13 @@ test('/overview — 동시 요청 3건은 계산 1번 · 같은 세대 재요청
   assert.equal(R._dashStateForTest().builds, 1, '동시 요청은 진행 중인 계산을 함께 기다린다');
   await fetch(`${base}/overview`);
   assert.equal(R._dashStateForTest().builds, 1, '30초 안 같은 저장소 세대는 캐시');
+  // HTTP 로 부르면 자료가 작을 때 첫 계산이 둘째 요청보다 먼저 끝나 캐시가 답한다 — 같은 순간에 넣어 '함께 기다림' 을 실제로 거친다.
+  R._dashStateForTest({ reset: true });
+  const { svcmonRouter } = await import('../src/routes/svcmon.js');
+  const ask = () => new Promise((ok, no) => { svcmonRouter.handle({ method: 'GET', url: '/overview', headers: {}, user: { username: 'v', role: 'viewer' } }, { json: ok, status() { return this; } }, no); });
+  const two = await Promise.all([ask(), ask()]);
+  assert.ok(two.every((b) => b.ok === true));
+  assert.equal(R._dashStateForTest().builds, 1, '계산이 끝나기 전에 온 요청은 새로 계산하지 않는다');
 });
 
 test('트리 표 열 최소폭 합이 1440px 오른쪽 표 폭 안에 든다(TEST METHOD 잘림 회귀)', () => {
