@@ -233,12 +233,12 @@ test('④ 엣지가 자기 등록부를 갱신한 결과는 묶음마다가 아�
   const w = await R.startWave(id, { by: 'alice' });
   for (let i = 0; i < 4; i += 1) await edgeTurn('edge-y', async (job, targets) => ({ ok: true, results: await X.runBatch({ mode: 'change', targets }, { concurrency: 1 }), credsync: { updated: i ? 0 : 1, skipped: i ? 2 : 0, failed: 0, reasons: i ? { 'not-found': 2 } : {} } }));
   await edgeTurn('edge-y', () => ({ ok: false, reason: '엣지가 지어낸 말' })); await w.done;
-  const { note } = await op(id); assert.equal(note.split('법인 엣지 ‘edge-y’ 저장 계정').length, 2, note); assert.ok(note.includes(`법인 엣지 ‘edge-y’ 저장 계정 — 갱신 1, 건너뜀 6(${CREDSYNC_REASONS['not-found']} 6)`), note); assert.match(note, /^엣지가 실행 오류로 회신했습니다 — 바뀌었는지는 검증으로 확인하세요 · /); assert.equal(note.includes('지어낸'), false);
+  const { note } = await op(id); assert.equal(note.split('법인 엣지 ‘edge-y’ 저장 계정').length, 2, note); assert.ok(note.includes(`법인 엣지 ‘edge-y’ 저장 계정 — 갱신 1, 건너뜀 6(${CREDSYNC_REASONS['not-found']} 6)`), note); assert.match(note, /^법인 엣지 ‘edge-y’: 엣지가 실행 오류로 회신했습니다 — 바뀌었는지는 검증으로 확인하세요 · /); assert.equal(note.includes('지어낸'), false);
 });
 
 test('④ 점검 · 검증이 오류로 회신해도 ‘바뀌었는지는…’ 이라 말하지 않고, 앞 실행의 메모 뒤에 잇는다', async () => {
   await reset({ batchSize: 5 }); const rows = fleet('pcerr', 2, { exec: 'edge:edge-z' }); rows.forEach((t) => put(t, srv())); const o = await mk('pcerr', rows, { accounts: { linuxLogin: ['root'] } });
-  const pc = await R.startPrecheck(o.id); await edgeTurn('edge-z', () => ({ ok: false })); await pc.done; const { note, status } = await op(o.id); assert.match(note, /^엣지가 실행 오류로 회신했습니다/); assert.equal(/바뀌었는지/.test(note), false); assert.equal(status, 'idle');
+  const pc = await R.startPrecheck(o.id); await edgeTurn('edge-z', () => ({ ok: false })); await pc.done; const { note, status } = await op(o.id); assert.match(note, /^법인 엣지 ‘edge-z’: 엣지가 실행 오류로 회신했습니다/); assert.equal(/바뀌었는지/.test(note), false); assert.equal(status, 'idle');
 });
 
 /* ═══ ⑤ 주기 재검증의 예약 ═══ */

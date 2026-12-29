@@ -196,5 +196,5 @@ export function TwinNote({ twin }) {
 /** 접속처가 바뀌어 새 기록으로 시작한 서버(v3.141 3차 — 서버가 `moved: true` 를 줄 때만). 앞 기록의 비밀번호는 쓰지 않는다 — 같은 서버인지는 사람만 안다. 대상 · 폴더 탭의 상태 칸 아래 한 줄.
  *   너비를 적는다 — 칸의 최소 폭(130px)에 맞추면 이 글이 일곱 줄이 된다(1440 · 400 실측). */
 export function MovedNote({ moved }) {
-  return moved === true ? <div className="muted" data-pw-moved="" style={{ fontSize: 11, minWidth: 210 }}>접속처(주소 · vCenter)가 바뀌어 앞 비밀번호를 쓰지 않습니다 — 같은 서버이면 원장에서 확인해 기존 비밀번호 후보로 넣으세요</div> : null;
+  return moved === true ? <div className="muted" data-pw-moved="" style={{ fontSize: 11, minWidth: 210 }}>접속처(주소 · vCenter · iDRAC 서비스 태그)가 바뀌어 앞 비밀번호를 쓰지 않습니다 — 같은 서버이면 원장에서 확인해 기존 비밀번호 후보로 넣으세요</div> : null;
 }

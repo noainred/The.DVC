@@ -82,7 +82,7 @@ test('회차 조회 · 검증의 응답 — 지금 다시 확인할 수 있는 �
   await reset(); const { id, rows } = await ready('view', 3, { pilotCount: 3 }); rows.forEach((t) => { B.servers.get(t.ip).change = 'lost'; B.servers.get(t.ip).down = false; });
   // 바꾼 뒤 새 값으로 들어가지지 않는다(닿지 않음) → 결과 모름
   for (const t of rows) B.servers.get(t.ip).change = () => { B.servers.get(t.ip).down = true; return 'lost'; };
-  await wave(id); let op = (await call(`get ${OPS}`, { id })).body.op; assert.equal(op.running, false); assert.deepEqual([op.summary.by.sent, op.verify], [3, { ready: 3, waiting: 0, moving: 0 }]);
+  await wave(id); let op = (await call(`get ${OPS}`, { id })).body.op; assert.equal(op.running, false); assert.deepEqual([op.summary.by.sent, op.verify], [3, { ready: 3, waiting: 0, moving: 0, again: 0 }]);
   const r = await call(`post ${OPS}/verify`, { id }); assert.deepEqual([r.code, r.body.started, r.body.waiting], [200, 3, 0]); await idle(id); op = (await call(`get ${OPS}`, { id })).body.op; assert.equal(op.verify.ready + op.verify.waiting, 3);
   assert.equal(op.verify.waiting >= 0, true); E.takeEdgeJobs('edge-view', { startAck: true, tls: true, enc: false }); const st = (await call('get /pwrotate/status')).body; const e = st.edges.find((x) => x.agent === 'edge-view'); assert.deepEqual([e.tls, e.enc, e.lastClaimAt > 0], [true, false, true]);
   assert.equal(row(id, rows[0]).state, 'sent'); assert.equal(St.settingsLoadError(), null);

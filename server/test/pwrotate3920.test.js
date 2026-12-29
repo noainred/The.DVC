@@ -34,6 +34,7 @@ const St = await import('../src/pwrotate/settings.js');
 const Lx = await import('../src/pwrotate/linux.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+R._setExecNowForTest(async () => () => null);   // 이 시험의 대상 줄은 등록부에 없다(지운 등록으로 읽힌다 — v3.141). 실행 위치는 대상 줄에 정해 둔 그대로
 
 const RULE = { tokens: [{ type: 'host', from: 'tail', n: 4, case: 'upper' }, { type: 'fixed', text: '#' }, { type: 'secret' }, { type: 'ip', n: 3 }] };
 

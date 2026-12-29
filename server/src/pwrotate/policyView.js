@@ -4,9 +4,10 @@
  *  · 읽기 전용 — 서버에 접속하지 않고 비밀번호를 만들거나 바꾸지 않는다(자동 변경 없음). 응답에 값 · 지문이 없다.
  *  · 재료는 원장이다: **이 포탈이 바꾸고 새 값으로 로그인까지 확인한 기록**만 ‘난수 적용됨’ 이다. 기록이 없는 서버를 ‘난수가 아니다’ 로 단정하지 않는다 — 문구는 ‘변경 기록 없음’ 이다
  *    (다른 도구 · LAPS · 손으로 바꾼 서버일 수 있다).
- *  · 결과를 모르는 서버(보냄 · 확인 필요) · 바꾼 값이 뒤에 거부된 서버(ledger_stale)는 앞서 난수로 바꿨어도 ‘적용됨’ 에 넣지 않고 따로 센다.
+ *  · 결과를 모르는 서버(보냄 · 확인 필요) · 바꾼 값이 뒤에 거부된 서버(ledger_stale)는 앞서 난수로 바꿨어도 ‘적용됨’ 에 넣지 않고 따로 센다. 같은 표의 다른 까닭은 거부가 아니다(v3.141):
+ *    ‘다른 등록에서 바뀜’(elsewhere)은 그 나중 기록대로 보고(markElsewhere), ‘다른 서버의 값’(other-server)은 등록이 가리키는 곳이 바뀐 것이다(address). 까닭을 보지 않던 때는 난수로 두 번 바꾼 서버가 ‘바꾼 값이 거부됨’ 이었다(재현).
  *  · 한 서버에 계정이 여럿이면 **가장 나쁜 계정**이 그 서버의 상태다(계정별 상태도 함께 준다). 원장에 없는 계정은 이 포탈이 모른다 — 화면이 그렇게 말한다.
- *    예정만 세운 계정도 센다(있는 줄 아는 계정이 난수가 아니다 — 빼면 거짓 준수다). 빼는 것은 **그 뒤의 사전 점검이 ‘그런 계정이 없다’ 고 읽은** 계정뿐이다.
+ *    예정만 세운 계정도 센다(있는 줄 아는 계정이 난수가 아니다 — 빼면 거짓 준수다). 빼는 것은 둘뿐이고 까닭과 함께 보인다: **그 뒤의 사전 점검이 ‘그런 계정이 없다’ 고 읽은** 계정 · 회차가 **로그인에만 쓰고 바꾸지 않은** 계정(ledger.LOGIN_ONLY).
  *  · 원장은 ‘이 번호의 항목에 넣었다’ 만 안다. 등록 주소가 그 뒤 다른 서버로 바뀌었거나(물리 서버 · 추가 대상 · iDRAC — VM 의 주소는 바뀔 수 있어 뺀다) 수집기가 그 값을 거부당해 멈췄으면(iDRAC) 적용됨이라 하지 않는다(까닭 = why · whyText).
  *  · 같은 서버의 두 줄(VM · 등록된 물리 서버 · 같은 주소로 두 번 등록된 줄 — 태그나 법인이 다르다고 적힌 iDRAC 줄(dupClash)은 같은 장비라고 하지 않는다)은 **계정마다 합쳐** 같은 답을 낸다(mergeTwin). 어느 줄이 같은 서버인지는 회차용 짝(`r.twin`)과 따로 본다(policyPairs) —
  *    회차용 짝은 두 통로가 다 열려 있을 때만 있어, Tools 가 멈추거나 VM 이 꺼지는 순간 난수로 바꾼 서버가 ‘변경 기록 없음’ 이 되고 다시 바꾼 서버의 옛 기록이 ‘적용됨’ 이 됐다(재현).
@@ -23,7 +24,9 @@ import { twinView } from './ops.js';
 import { loadSettings } from './settings.js';
 import { noChannelTextOf, csvRow } from './views.js';
 import { CSV_BOM } from '../util/csv.js';
-import { howMark, howOf, addrMark, addrOf } from './ledger.js';
+import { howMark, howOf, addrMark, addrOf, LOGIN_ONLY } from './ledger.js';
+import { maybeIn, kinship } from './records.js';
+import { DOUBTED } from './stale.js';
 import { METHODS } from './policy.js';
 import { createYielder } from '../util/timeSlice.js';
 import { idracFacts, fillRotateMarks, IDRAC_WHY } from './idracLink.js';
@@ -49,15 +52,19 @@ export function accountStatus(l, { maxDays = 0, at = Date.now() } = {}) {
 const worst = (list) => POLICY_ORDER.find((k) => list.includes(k)) || 'none';
 const WHY_TEXT = Object.freeze({
   // ‘재검증’ 을 권하지 않는다: 재검증은 회차가 적어 둔 **그때의 주소**로 접속하고 원장의 주소를 고치지 않는다 — 풀리는 길은 다시 바꾸는 것(또는 등록을 되돌리는 것)이다.
-  address: '비밀번호를 바꾼 뒤 등록된 주소나 포트가 바뀌었습니다 — 바꾼 서버와 지금 등록된 서버가 같은지 확인하세요. 이 서버의 비밀번호를 다시 바꾸면 이 표시가 사라집니다',
-  'later-line': '난수로 바꾼 뒤 같은 주소의 다른 등록(지웠거나 주소를 고친 줄)으로 난수가 아닌 비밀번호를 넣었거나, 보내고 결과를 확인하지 못한 기록이 있습니다 — 지금 비밀번호가 난수인지 확인하세요. 이 서버의 비밀번호를 다시 바꾸면 이 표시가 사라집니다',
+  // 표시는 **계정마다** 붙는다 — 그 계정을 바꾸면 지워진다. ‘이 서버의’ 라고 말하던 판은 root 만 바꾸는 회차를 안내대로 다시 돌려도 로그인 계정의 표시가 그대로였다(재현 F-4). 서버 줄의 까닭으로도 나가므로(note) ‘이 계정’ 이라 하지 않는다.
+  address: '비밀번호를 바꾼 뒤 등록된 주소나 포트가 바뀌었습니다(iDRAC 은 서비스 태그가 바뀐 것도 같습니다) — 바꾼 서버와 지금 등록된 서버가 같은지 확인하세요. 표시된 계정의 비밀번호를 다시 바꾸면 이 표시가 사라집니다',
+  'later-line': '난수로 바꾼 뒤 같은 주소의 다른 등록(지웠거나 주소를 고친 줄)으로 난수가 아닌 비밀번호를 넣었거나, 보내고 결과를 확인하지 못한 기록이 있습니다 — 지금 비밀번호가 난수인지 확인하세요. 표시된 계정의 비밀번호를 다시 바꾸면 이 표시가 사라집니다',
+  'lost-line': '이 포탈이 적어 둔 것과 다른 비밀번호가 이 서버에서 확인됐지만 그 값을 넣은 기록을 찾지 못했습니다 — 지금 비밀번호가 난수인지 확인하세요. 표시된 계정의 비밀번호를 다시 바꾸면 이 표시가 사라집니다(로그인에만 쓰는 회차는 그 계정을 바꾸지 않습니다)',   // 까닭 코드는 later-line(적힌 값이 지금 값이 아니다)
+  'maybe-changed': '이 서버와 같은 서버일 수 있는 다른 등록(전에 같은 서버였거나 지금 주소가 같은 등록)으로 난수가 아닌 비밀번호를 넣었거나, 보내고 결과를 확인하지 못한 기록이 있습니다 — 지금 비밀번호가 난수인지 확인하세요. 표시된 계정의 비밀번호를 다시 바꾸면 이 표시가 사라집니다',
   'account-missing': '가장 최근 사전 점검에서 이 서버에 없는 계정으로 읽혔습니다 — 서버의 상태를 정할 때 세지 않습니다',
+  'login-only': '로그인에만 쓰고 이 포탈이 바꾸지 않은 계정입니다 — 서버의 상태를 정할 때 세지 않습니다',
   ...IDRAC_WHY,
 });
 
 /** 원장 줄 → 화면의 계정 줄(순수 · 값 없음). why = 까닭 코드(할 말이 있을 때만) · gone = 셈에서 뺀 계정(결과를 모르는 계정은 빼지 않는다). */
 function accountRow(l, o) {
-  const status = accountStatus(l, o); const gone = !!l.gone && status !== 'unknown'; const why = gone ? 'account-missing' : l.stale || l.phase === 'sent' || l.phase === 'check' ? '' : l.why || '';
+  const status = accountStatus(l, o); const gone = !!(l.gone || l.login) && status !== 'unknown'; const why = gone ? (l.gone ? 'account-missing' : 'login-only') : l.stale || l.phase === 'sent' || l.phase === 'check' ? '' : l.why || '';
   return { account: l.account, status, method: l.changedAt == null ? '' : l.method || '', changedAt: l.changedAt ?? null, ...(l.sentAt == null ? {} : { sentAt: l.sentAt }), ...(why ? { why, whyText: WHY_TEXT[why] || '' } : {}), ...(gone ? { gone: true } : {}) };
 }
 
@@ -73,11 +80,16 @@ function settle(list, channel) {
 /* ── 같은 서버의 다른 줄 ─────────────────────────────────────────────────── */
 
 /** 결과를 모르는 기록(보냄 · 확인 필요)인가 — 주소가 바뀐 기록(address)은 ‘다른 서버의 것일 수 있다’ 이지 보낸 결과를 모르는 것이 아니다. */
-const pending = (x) => x.status === 'unknown' && x.why !== 'address' && x.why !== 'later-line';
+const pending = (x) => x.status === 'unknown' && !['address', 'later-line', 'maybe-changed'].includes(x.why);
 /** 결과를 모르는 기록(p)이 보낸 **뒤에** 다른 줄이 바꾸고 로그인까지 확인했다(c) — 그 변경이 답이다. 때를 보지 않던 판은 등록 줄로 다시 바꿔 확인까지 끝난 서버를 옛 회차가 계속 ‘결과 확인 필요’ 로 붙들었다(재현). */
 const settled = (p, c) => p.sentAt != null && !pending(c) && c.changedAt != null && c.changedAt > p.sentAt;
-/** 같은 계정의 두 기록 가운데 b 가 지금 답인가 — 결과를 모르는 쪽이 먼저다(그 뒤에 확인된 변경이 있으면 그것). 아니면 **나중에 바꾼 쪽**이 지금 서버의 비밀번호다(같은 때면 a). */
-const beats = (b, a) => (pending(a) ? settled(a, b) : pending(b) ? !settled(b, a) : (b.changedAt ?? -1) > (a.changedAt ?? -1));
+/** 로그인에만 쓴 줄인가 — 이 줄은 그 계정을 바꾸는 일에 대해 할 말이 없다. */
+const idle = (x) => x.why === 'login-only';
+/**
+ * 같은 계정의 두 기록 가운데 b 가 지금 답인가 — 결과를 모르는 쪽이 먼저다(그 뒤에 확인된 변경이 있으면 그것). 아니면 **나중에 바꾼 쪽**이 지금 서버의 비밀번호다(같은 때면 a).
+ *  그보다 앞서, 로그인에만 쓴 줄은 그렇지 않은 줄에 진다: 바꾸려다 못 바꾼 줄은 바꾼 때가 없어 이기지 못했고, 한 서버의 두 줄이 ‘난수 적용됨’ 과 ‘변경 기록 없음’ 으로 갈렸다(6B-3 재현).
+ */
+const beats = (b, a) => (idle(a) !== idle(b) ? idle(a) : pending(a) ? settled(a, b) : pending(b) ? !settled(b, a) : (b.changedAt ?? -1) > (a.changedAt ?? -1));
 /** 계정 이름의 열쇠 — Windows 는 대소문자를 가리지 않는데 원장은 적은 글자 그대로라, 표기만 다르게 두 번 바꾸면 줄이 둘 생기고 옛 줄이 서버의 상태를 정했다(재현). Linux 는 글자 그대로. */
 const nameKey = (family, account) => (family === 'windows' ? String(account).toLowerCase() : account);
 /** 한 대상 안에서 같은 계정의 줄을 하나로(순수 · Windows 만). 원장의 열쇠는 바꾸지 않는다 — 시도 기록 · 같은 작전에서 끝난 계정 판정이 그 열쇠를 쓴다. */
@@ -100,6 +112,9 @@ export function mergeTwin(mine, theirs, family = '') {
   const list = [...out.values()]; return { accounts: list.map(([x]) => x), used: list.some(([, t]) => t) };
 }
 
+const differ = (a, b) => !!a.corp && !!b.corp && a.corp !== b.corp;
+/** 확실하지 않은 짝인가(순수) — 법인이 다르거나, Linux 등록 줄의 SSH 포트가 22 가 아니다(까닭은 `policyPairs`). 이런 짝에게서는 나쁜 답만 받는다 — 목록의 짝(`policyPairs`)도 원장의 짝(`markElsewhere`)도 이것 하나로 본다. */
+const loose = (a, b) => differ(a, b) || [a, b].some((r) => srcOf(r.key) !== 'vm' && r.family === 'linux' && Number(r.port) > 0 && Number(r.port) !== 22);
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 /** ‘마지막으로 본 때’ 는 하루에 한 번만 적는다(10분 틱이라 조금 밀린다) — 이만큼은 그 뒤의 일도 켜져 있을 때의 것일 수 있다. */
 const SEEN_LAG = DAY + 3_600_000;
@@ -128,8 +143,7 @@ function lastAddr(list, seen) {
  */
 export function policyPairs(rows, led, { doubt = () => false, seen = () => undefined, twinAt = () => undefined, known = () => true } = {}) {
   const out = new Map(); const byKey = new Map(rows.map((r) => [r.key, r])); const here = new Map(); const gone = new Map();
-  const put = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); }; const isVm = (r) => srcOf(r.key) === 'vm'; const differ = (a, b) => !!a.corp && !!b.corp && a.corp !== b.corp; const corpOk = (a, b) => !differ(a, b) || !known(a.corp) || !known(b.corp);
-  const loose = (a, b) => differ(a, b) || [a, b].some((r) => !isVm(r) && r.family === 'linux' && Number(r.port) > 0 && Number(r.port) !== 22);
+  const put = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); }; const isVm = (r) => srcOf(r.key) === 'vm'; const corpOk = (a, b) => !differ(a, b) || !known(a.corp) || !known(b.corp);
   const twice = new Map(); for (const r of rows) if (r.dupOf && !r.dupClash) put(twice, r.dupOf, r.key);   // 두 번 등록된 줄의 기록도 그 서버의 것이다
   /** 그 줄(과 두 번 등록된 줄)의 기록마다 때(바꾼 때 · 보낸 때 가운데 나중)와 그 회차가 적어 둔 짝(물을 때만 찾는다). 옛 주소의 기록(address)은 합치지 않으므로 견주지도 않는다. */
   const recs = (key) => [key, ...(twice.get(key) || [])].flatMap((k) => (led.get(k) || []).filter((l) => l.why !== 'address' && (l.changedAt != null || l.sentAt != null)).map((l) => ({ t: Math.max(l.changedAt ?? 0, l.sentAt ?? 0), twin: () => twinAt(k, l) })));
@@ -181,12 +195,16 @@ function sshPortOf(t) { const p = t?.channel === 'ssh' ? Number(jparse(t.ref, {}
 
 /** 조회가 적어 두려던 것을 적지 못했다(디스크 가득 · 읽기 전용) — 읽기 화면까지 실패시키지 않는다. 콘솔에만 남긴다(값 없음). */
 const notSaved = (what, e) => console.warn(`[pwrotate] 정책 준수 현황 — 적지 못했습니다(${what} · 화면은 그대로 만듭니다): ${String(e?.code || e?.message || e).slice(0, 120)}`);
+const LEDGER_PAGE = 2000;
+/** 그 줄의 표지(까닭이 없는 표지 = 서버가 거부했다 — stale.js) — 줄과 **한 문장으로** 읽는다: 따로 먼저 읽으면, 나눠 읽는 사이에 새 값으로 검증된 서버가 그 응답에서 ‘거부됨’ 이 된다. */
+const MARK = "(SELECT COALESCE(NULLIF(st.why, ''), 'rejected') FROM ledger_stale st WHERE st.key = ledger.key AND st.account = ledger.account)";
+/** 원장을 나눠 읽는다(대상 탭의 `eachLedger` 와 같은 크기) — 한 문장으로 읽으면 그동안 다른 요청이 기다린다(로그인에만 쓴 줄마다 이력을 보므로 2만 대에서 0.13초였다). */
+function* rowsOf(db, cols) { for (let from = 0; ;) { const page = db.all(`SELECT rowid AS rid, ${cols} FROM ledger WHERE rowid > ? ORDER BY rowid LIMIT ${LEDGER_PAGE}`, from); yield* page; if (page.length < LEDGER_PAGE) return; from = page[page.length - 1].rid; } }
 /** 원장 전부 → 대상별 계정 목록. 방식 · 주소(물리 서버는 포트까지)를 모르는 줄은 이력의 회차에서 찾아 적어 둔다(다음 조회는 찾지 않는다). 적지 못해도 찾은 값은 이번 답에 쓴다. */
 async function ledgerByKey(db) {
   const pause = createYielder(); const out = new Map(); const fill = [];
   const methods = new Map(db.all('SELECT id, cfg FROM ops').map((o) => [o.id, String(jparse(o.cfg, {})?.method || '')]));
-  const stale = new Set(db.all('SELECT key, account FROM ledger_stale').map((r) => `${r.key}\n${r.account}`));
-  for (const r of db.all('SELECT key, account, phase, changed_at, how, addr, ip, corp, plan_op, updated_at FROM ledger')) {
+  for (const r of rowsOf(db, `key, account, phase, changed_at, how, addr, ip, corp, plan_op, updated_at, ${DOUBTED()} AS maybe, ${LOGIN_ONLY()} AS login, ${MARK} AS mark`)) {
     let method = r.changed_at == null ? '' : howOf(r.how, r.changed_at); let addr = r.changed_at == null ? '' : addrOf(r.addr, r.changed_at);
     const noPort = srcOf(r.key) === 'reg' && r.changed_at != null && addr !== '' && !String(addr ?? '').includes('|');   // 확정은 주소만 적는다 — 그때의 포트는 회차의 대상 줄에 있다
     if (method == null || addr == null || noPort) {
@@ -197,7 +215,8 @@ async function ledgerByKey(db) {
       if (noPort && addr) addr = `${addr.slice(0, HOST_MAX)}|${sshPortOf(t)}`;
       fill.push([howMark(r.changed_at, method), addrMark(r.changed_at, addr), r.key, r.account, r.changed_at]);
     }
-    const l = { account: r.account, phase: r.phase, changedAt: r.changed_at ?? null, method, addr, stale: stale.has(`${r.key}\n${r.account}`), why: '', corp: r.corp || '', ip: r.ip || '', sentAt: r.phase === 'sent' || r.phase === 'check' ? r.updated_at : null, planOp: r.plan_op || '', sentMethod: methods.get(r.plan_op) || '' };
+    const mark = r.mark || '';
+    const l = { account: r.account, phase: r.phase, changedAt: r.changed_at ?? null, method, addr, stale: mark === 'rejected', mark: mark || (r.maybe ? 'maybe' : ''), why: '', corp: r.corp || '', ip: r.ip || '', sentAt: r.phase === 'sent' || r.phase === 'check' ? r.updated_at : null, planOp: r.plan_op || '', sentMethod: methods.get(r.plan_op) || '', ...(r.login ? { login: true } : {}) };
     const a = out.get(r.key); if (a) a.push(l); else out.set(r.key, [l]);
     await pause();
   }
@@ -342,6 +361,41 @@ async function markLater(db, rows, led, judged, byKey, seen, known) {
   }
 }
 
+/**
+ * 이 줄의 원장만으로는 답할 수 없는 계정 — 같은 서버의 **다른 기록**들의 가장 나중 변경으로 본다(주소로 찾지 않는다). 그 줄이 목록에 함께 있으면 짝 합치기가 같은 답을 고른다: 등록을 지워도 이 줄에 있는 계정의 답은 바뀌지 않는다(이 줄에 없는 계정은 그 등록과 함께 사라진다 — 배포판과 같다).
+ *    하나만 다르다: 로그인에만 쓴 계정이 **이름이 다른** 짝에게서 받던 좋은 답은 그 등록을 지우면 ‘세지 않음’ 이 된다 — 지금 함께 있다는 근거가 사라지면 두 이름이 한 서버의 것인지 물을 곳이 없다(나쁜 답은 그대로다).
+ *  · 표지가 있는 계정(stale.js — 거부된 것이 아니다): 지금 상태보다 나쁠 때만 바꾼다(난수면 어느 쪽이든 난수다 · 확실하지 않은 짝에게서 ‘적용됨’ 을 받지 않는 규칙은 policyPairs 그대로).
+ *      지금도 같은 서버(elsewhere) → 그 기록이 이 서버의 답이다. 찾지 못하면 ‘결과 확인 필요’ · 같은 서버일 수 있다(maybe — 전에 같은 서버였거나 주소만 같다 · 포트나 담당 엣지만 다르다) → 바뀌었을 수 있을 뿐이다: 난수가 아닌 것을 넣었을 때만 ‘결과 확인 필요’.
+ *  · 이 줄에서는 **로그인에만 쓴** 계정: 이 줄은 할 말이 없으므로 지금도 같은 서버의 기록이 하는 말을 따른다. 세지 않기만 하던 판은 규칙 조합으로 바꾼 등록을 지우는 순간 ‘난수 적용됨’ 이 됐다(6B-4 재현).
+ *      **좋은 답은 확실한 기록에게서만** 받는다 — 번호만 다른 같은 서버이거나, 이름까지 같고 `loose` 가 아닌 짝이다. 가리지 않던 판은 주소만 같은 **다른 서버**의 난수를 제 것이라 해, 이 포탈이 바꾼 적 없는 계정이 감사용 CSV 에 ‘난수 적용됨’ 으로 나갔다(F-5 재현).
+ *      그 밖의 기록에게서는 나쁜 답만 받는다(policyPairs 와 같은 쪽). 받을 답이 없으면 그대로 세지 않는다. 표지가 있는데 그 계정을 말하는 기록이 하나도 없으면 ‘결과 확인 필요’.
+ *  · 그 기록의 값도 이미 옛 값이면(표지) 난수라고 하지 않는다 — 기록이 셋이면 옛 값끼리 서로 ‘적용됨’ 이라고 했다. 바꾸려다 못 바꾼 줄은 자기 답(변경 기록 없음)을 지킨다.
+ */
+async function markElsewhere(db, rows, led, judged, byKey, o) {
+  const rank = (x) => POLICY_ORDER.indexOf(x.status); const good = (x) => x.status === 'ok' || x.status === 'old'; const lost = { status: 'unknown', why: 'later-line', whyText: WHY_TEXT['lost-line'] };
+  const asks = (l) => l.login || l.mark === 'elsewhere' || l.mark === 'maybe'; const says = (l) => { const x = accountRow(l, o); return l.mark === 'elsewhere' && good(x) ? { ...x, ...lost } : x; };
+  /** 그 기록(x)의 줄(l)에게서 좋은 답까지 받는가. 목록에서 지운 줄의 법인과 포트는 원장에 적힌 것으로 본다. */
+  const firm = (r, x, l) => !x.path || (x.named && !loose(r, byKey.get(x.key) || { key: x.key, family: r.family, corp: l.corp, port: String(l.addr || '').split('|')[1] }));
+  const hit = rows.filter((r) => (led.get(r.key) || []).some(asks)); const pause = createYielder();
+  for (let i = 0; i < hit.length; i += 400) {
+    const part = hit.slice(i, i + 400); const rel = maybeIn(db, part.map((r) => r.key));
+    for (const r of part) {
+      const marks = new Map(led.get(r.key).filter(asks).map((l) => [l.account, l.mark]));
+      judged.set(r.key, judged.get(r.key).map((a) => {
+        const mute = idle(a); if (!marks.has(a.account) || (a.changedAt == null && !mute)) return a; const sure = marks.get(a.account) === 'elsewhere'; const now = sure || mute;
+        const told = rel.get(r.key).filter((x) => (mute ? x.now : kinship(x) === (sure ? 'sure' : 'maybe'))).flatMap((x) => (led.get(x.key) || []).filter((l) => nameKey(r.family, l.account) === nameKey(r.family, a.account)).map((l) => ({ x, l, y: now ? says(l) : accountRow(l, o) })))
+          .filter(({ y }) => y.why !== 'address' && !idle(y));   // 주소가 바뀐 기록은 다른 서버의 것이다(mergeTwin 과 같다) · 로그인에만 쓴 줄은 할 말이 없다
+        const last = told.filter(({ x, l, y }) => !mute || !good(y) || firm(r, x, l)).reduce((b, { y }) => (!b || beats(y, b) ? y : b), null);
+        if (mute) { const { gone: _g, ...rest } = a; return last ? { ...last, account: a.account } : sure && !told.length ? { ...rest, ...lost } : a; }
+        const known = !!last && beats(last, a); if (known && rank(last) >= rank(a)) return a;
+        if (sure && known) return { ...last, account: a.account };
+        return good(a) && (sure || known) ? { ...a, ...(sure ? lost : { status: 'unknown', why: 'maybe-changed', whyText: WHY_TEXT['maybe-changed'] }) } : a;
+      }));
+    }
+    await pause();
+  }
+}
+
 /** 서버 등록부를 읽지 못했다(손상 · 보존본만 남음) — 물리 서버가 목록에서 통째로 빠진다. 회차의 대상 목록은 그때 만들지 않는다(503). 이 화면은 세기만 하므로 VM 은 그대로 세고(`loadTargets` 의 partial) 빠진 것을 말한다. */
 const REGISTRY_GAP = Object.freeze({ corp: '', name: '물리 서버 전체', code: 'registry', text: '서버 등록부를 읽지 못해 물리 서버를 세지 않았습니다' });
 
@@ -358,11 +412,12 @@ export async function policyRows(kind = 'os', { at = Date.now(), _loaded = null 
   for (const r of rows) {
     const before = led.has(r.key) ? null : pastOf(r, led); if (before) led.set(r.key, before);
     const list = led.get(r.key) || [];
-    for (const l of list) if (l.changedAt != null) l.why = before || movedFrom(r.kind, l.addr, r.ip, r.port) ? 'address' : facts ? await facts.why(r.key, l, r.reg) : '';
+    for (const l of list) if (l.changedAt != null) l.why = before || l.mark === 'other-server' || movedFrom(r.kind, l.addr, r.ip, r.port) ? 'address' : facts ? await facts.why(r.key, l, r.reg) : '';
     byKey.set(r.key, r); if (r.dupOf && !r.dupClash) { const d = dups.get(r.dupOf); if (d) d.push(r); else dups.set(r.dupOf, [r]); }
     judged.set(r.key, foldNames(list.map((l) => accountRow(l, { maxDays, at })), r.family)); await pause();
   }
   const vcs = new Set(vcenters.map((v) => String(v.id))); const known = (corp) => vcs.has(String(corp));
+  await markElsewhere(db, rows, led, judged, byKey, { maxDays, at });
   if (kind === 'os') await markLater(db, rows, led, judged, byKey, seen, known);
   // 꺼진 VM 의 옛 주소로 찾은 짝이 의심스러운가 — 등록 줄이 VM 이 거기 있던 때보다 뒤에 나타났거나(처음 본 때를 못 적었으면 모른다) 그 뒤에 주소를 고쳤다. 이 화면을 **처음 연 때**(since) 이미 있던 줄은 언제부터 있었는지 모르므로 의심하지 않는다 —
   //   법인마다의 기준일로 보던 판은 그 법인의 첫 물리 서버를 ‘처음부터 있던 줄’ 로 읽어, 꺼진 VM 의 IP 를 물려받은 새 서버가 바꾼 적 없이 ‘난수 적용됨’ 이 됐다(재현)
@@ -387,7 +442,7 @@ export async function policyRows(kind = 'os', { at = Date.now(), _loaded = null 
     await pause();
   }
   const gaps = coverageGaps(kind, rows, vcenters, vcState); if (noRegistry) gaps.push({ ...REGISTRY_GAP });
-  return { asOf: at, maxAgeDays: maxDays, total, corps: [...corps.values()].sort((a, b) => String(a.corpName).localeCompare(String(b.corpName))), rows: out,
+  return { kind, asOf: at, maxAgeDays: maxDays, total, corps: [...corps.values()].sort((a, b) => String(a.corpName).localeCompare(String(b.corpName))), rows: out,
     empty: gaps.filter((g) => g.code !== 'stale' && g.code !== 'registry').map((g) => g.name), stale: gaps.filter((g) => g.code === 'stale').map((g) => g.name), gaps, edgeOnly: facts ? facts.edgeOnly : null };
 }
 
@@ -397,12 +452,12 @@ const EDGE_ONLY = '법인 엣지에만 등록된 iDRAC';
 export function policyCsv(v) {
   const head = ['법인', '서버', '주소', '종류', '상태', '계정별 상태', '가장 오래된 변경(UTC)', '지난 날수', '같은 서버의 다른 줄', '처음 보인 때(UTC)', '통로 없음 사유', '확인할 것'];
   const lines = [csvRow(head)];
-  for (const r of v.rows) lines.push(csvRow([r.corpName, r.name, r.ip, KIND_LABEL[r.kind] || r.kind, POLICY_LABEL[r.status], r.accounts.map((a) => `${a.account}: ${POLICY_LABEL[a.status]}${a.changedAt == null ? '' : `(${methodText(a.method)} · ${iso(a.changedAt)})`}`).join(' / '),
+  for (const r of v.rows) lines.push(csvRow([r.corpName, r.name, r.ip, KIND_LABEL[r.kind] || r.kind, POLICY_LABEL[r.status], r.accounts.map((a) => `${a.account}: ${POLICY_LABEL[a.status]}${a.changedAt == null ? '' : `(${methodText(a.method)} · ${iso(a.changedAt)})`}${a.whyText ? ` — ${a.whyText}` : ''}`).join(' / '),
     iso(r.changedAt), r.changedAt == null ? '' : Math.max(0, Math.floor((v.asOf - r.changedAt) / DAY)), r.twin?.name || '', iso(r.firstSeen), r.channel === 'none' ? r.noChannelText : '', r.note || '']));
   const extra = (corp, name, kind, status, text) => lines.push(csvRow([corp, name, '', kind, status, '', '', '', '', '', '', text]));
   for (const g of v.gaps || []) {
     if (g.code === 'registry') extra('', `(${g.name})`, '물리 서버', '세지 않음', g.text);   // 어느 법인의 서버인지도 모른다 — 법인 칸을 비운다
-    else extra(g.name, '(법인 전체)', '', g.code === 'stale' ? '지금 목록이 아님' : '세지 않음', g.text);
+    else extra(g.name, v.kind === 'esxi' ? '(ESXi 호스트 전체)' : '(VM 전체)', '', g.code === 'stale' ? '지금 목록이 아님' : '세지 않음', g.text);
   }
   for (const c of v.edgeOnly?.corps || []) extra(c.corpName, `(${EDGE_ONLY} ${c.n}대)`, KIND_LABEL.idrac, '세지 않음', '이 포탈의 등록부에 없어 비밀번호를 바꿀 수 없는 장비입니다');
   if (v.edgeOnly?.waiting) extra('', `(목록을 받지 못한 엣지 ${v.edgeOnly.waiting}곳)`, KIND_LABEL.idrac, '세지 않음', '엣지의 등록부를 아직 받지 못해 몇 대인지 모릅니다');

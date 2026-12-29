@@ -214,7 +214,7 @@ test('⑥ 허용 시간 밖인 서버 — 미리 보기가 몇 대인지 먼저 
   await reset({ window: { ...hours(-2, 2), tzByCorp: { 'c-shut': 'Asia/Kolkata' } } }); const rows = up([...fleet('open', 2), ...fleet('shut', 3)]);
   // 인도는 UTC+5:30 — 지금 그 법인의 시각은 창 밖이다
   let id = await slice('창 섞임', rows, rows); const pv = (await call(`get ${OPS}/wave-preview`, { id })).body; assert.deepEqual([pv.count, pv.outside], [5, { n: 3, all: false, never: false, corps: [{ corp: 'c-shut', name: '법인 shut', n: 3 }] }]);
-  let [r, log] = await audited(() => call(`post ${OPS}/wave`, { id, body: { seen: { wave: pv.wave, count: pv.count } } })); assert.deepEqual([r.code, r.body], [200, { ok: true, needApproval: false, wave: pv.wave, count: 2, outside: 3 }]); assert.equal(log[0][3], `단계 ${pv.wave} · 2대 · 허용 시간 밖이라 보내지 않음 3대`); await settle(id); assert.deepEqual(rows.map((t) => st(id, t)[0]), ['changed', 'changed', 'pending', 'pending', 'pending']);
+  let [r, log] = await audited(() => call(`post ${OPS}/wave`, { id, body: { seen: { wave: pv.wave, count: pv.count } } })); assert.deepEqual([r.code, r.body], [200, { ok: true, needApproval: false, wave: pv.wave, count: 2, outside: 3, stuck: 0 }]); assert.equal(log[0][3], `단계 ${pv.wave} · 2대 · 허용 시간 밖이라 보내지 않음 3대`); await settle(id); assert.deepEqual(rows.map((t) => st(id, t)[0]), ['changed', 'changed', 'pending', 'pending', 'pending']);
   // 전부 밖이면 시작하지 않는다 · 창이 없으면 미리 보기에 칸이 비어 있다
   { const x = (await call(`get ${OPS}/wave-preview`, { id })).body; assert.deepEqual([x.count, x.outside.all], [3, true]); } await assert.rejects(() => R.startWave(id, { by: 'alice' }), code('outside-window')); setLive({ window: { ...St.loadSettings().window, enabled: false } });
   await reset({ ...TWO, waves: [100] }); const two = up([...fleet('open2', 2), ...fleet('shut2', 2)]); id = await slice('승인 창', two, two); assert.equal((await call(`get ${OPS}/wave-preview`, { id })).body.outside, null); setLive({ window: { ...hours(-2, 2), tzByCorp: { 'c-shut2': 'Asia/Kolkata' } } });
@@ -227,7 +227,7 @@ test('⑥ 폴더로 좁힌 회차 만들기 — 위치를 몰라 넣지 못한 V
   try {
     store.snapshot = { ...had, initial: false, vcenters: [{ id: 'vc-fd', status: 'connected' }], hosts: [], vms: [vm(1, '/web'), vm(2, '/web/a'), vm(3, '/db'), vm(4, null)], generatedAt: '2026-12-23T00:00:00.000Z' };
     const [r, log] = await audited(() => call('post /pwrotate/ops', { body: { campaign: '폴더 감사', kind: 'os', method: 'random', candidates: [C[0]], scope: { folder: { vcenterId: 'vc-fd', path: '/web' } } } }));
-    assert.deepEqual([r.code, r.body.targets, r.body.folderUnknown], [200, 2, 1], JSON.stringify(r.body)); assert.equal(log[0][3], '대상 2대(바꿀 수 있는 2대) · 후보 1개 · 방식 random · 폴더 위치를 모르는 VM 1대는 넣지 않음 · 작전 폴더 감사');
+    assert.deepEqual([r.code, r.body.targets, r.body.folderUnknown], [200, 2, 1], JSON.stringify(r.body)); assert.equal(log[0][3], '대상 2대(바꿀 수 있는 2대) · 후보 1개 · 방식 무작위 · 폴더 위치를 모르는 VM 1대는 넣지 않음 · 작전 폴더 감사');
   } finally { store.snapshot = had; fs.rmSync(path.join(B.tmp, 'vcenters.json')); }   // 시나리오: 뒤의 시험은 등록부 없이 돈다
 });
 

@@ -98,12 +98,12 @@ export default function PwRotateTool() {
   };
   const lateOp = late ? (status.ops || []).find((o) => o.id === late.id) : null;
   const common = { status, go, reread };
-  // 한글은 낱말 단위로 줄을 바꾸고, 칸보다 긴 글자(영문 코드 · 이름)만 끊는다(v3.141 2차 E-14 재현: ‘있/는지만’). 물려받는 속성이라 여덟 탭과 그 안의 확인 · 열람 창까지 이어진다.
+  // 한글은 낱말 단위로 줄을 바꾸고, 칸보다 긴 글자(영문 코드 · 이름)만 끊는다(v3.141 2차 E-14 재현: ‘있/는지만’). 물려받는 속성이라 모든 탭과 그 안의 확인 · 열람 창까지 이어진다.
   // 뿌리에는 anywhere 를 쓰지 않는다 — 칸의 최소 폭까지 줄여 긴 법인 이름 옆의 대수(16)가 두 줄로 꺾였다(400px 실측). 최소 폭을 줄여야 하는 표 칸은 그 칸이 스스로 적는다
   return (
     <div data-pwrotate="" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'break-word' }}>
       {status.demo ? <div className="card muted" style={{ fontSize: 12.5 }}>데모(mock) 모드입니다 — 서버에 접속하지 않고 가짜 통로로 흐름만 보여 줍니다. 여기서 바꾼 값은 실제 서버와 관계없습니다. 여기서 만든 회차 · 원장 · 추가 대상 · AD 연결은 데모 저장소에만 남아 실제 데이터 소스에서는 보이지 않고, 포탈에 저장된 서버 비밀번호도 바꾸지 않습니다. 설정 탭의 값은 실제 모드와 함께 쓰므로 여기서 바꾸면 실제 모드에도 남습니다.</div> : null}
-      {status.key && !status.key.ok ? <div className="error-box">{status.key.reason || '암호화 키가 준비되지 않았습니다 — 설정 › 비밀 저장 상태를 확인하세요.'} 새 값을 안전하게 기록할 수 없어 회차를 만들 수 없습니다.</div> : null}
+      {status.key && !status.key.ok ? <div className="error-box">{status.key.reason || '암호화 키가 준비되지 않았습니다 — 설정 › 보안 › 자격증명 저장 방식에서 상태를 확인하세요.'} 새 값을 안전하게 기록할 수 없어 회차를 만들 수 없습니다.</div> : null}
       {!status.authEnabled && !status.demo ? <div className="error-box">로그인 인증이 꺼진 포탈입니다 — 누가 요청했는지 알 수 없어 서버 비밀번호를 바꾸거나 원장 값을 열 수 없습니다. 인증을 켜고 OTP 를 등록한 계정으로 하세요.</div> : null}
       {status.settingsError ? <div className="error-box">{status.settingsError.reason || '설정 파일을 읽지 못했습니다 — 그때까지 회차 만들기 · 사전 점검 · 변경은 시작하지 않습니다.'}</div> : null}
       {edgeNotices(status.edges, { demo: status.demo }).map((x) => <div key={x.k} className={x.stop ? 'error-box' : 'card muted'} data-pw-edge={x.k} style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{x.text}</div>)}

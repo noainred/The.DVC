@@ -187,7 +187,7 @@ test('4. 재검증도 기다린다 — 다른 회차든 이 회차든 같은 서
   for (const table of [true, false]) { await fresh(); const s0 = srv({ root: C[0], admin: C[1] }, SUDO); const b0 = bm(); const id = await change(b0, { campaign: '지난 분기' }); await lost(VM); if (!table) db.run('DELETE FROM twins'); await verify(id, { re: true }); assert.deepEqual(s0.log, [], `짝 표 ${table}`); assert.match(row(id, b0).detail, /^재검증하지 못함\(다른 회차가 이 서버를 바꾸는 중\) /); }
   await fresh(); const sv = srv({ root: C[0], admin: C[1] }, SUDO); const b = bm(); const done = await change(b, { campaign: '지난 분기' }); const two = await lost(VM);
   await verify(done, { re: true }); assert.deepEqual([st(done, b), sv.log], [['changed', ''], []]); assert.match(row(done, b).detail, /^재검증하지 못함\(다른 회차가 이 서버를 바꾸는 중\) /);
-  await verify(two); sv.log.length = 0; await verify(done, { re: true }); assert.deepEqual([st(done, b), sv.log], [['changed', ''], []]); assert.match(row(done, b).detail, /^재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 비밀번호가 바뀜\) /);
+  await verify(two); sv.log.length = 0; await verify(done, { re: true }); assert.deepEqual([st(done, b), sv.log], [['changed', ''], []]); assert.match(row(done, b).detail, /^재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 다른 비밀번호가 확인됨\) /);
   // 한 회차 안 — VM 줄은 바뀌었고, 등록 줄로는 다른 계정을 보내다 끊겼다
   await fresh(); const s2 = srv({ root: C[0], admin: C[1], app: C[2] }); const b2 = bm(); const id = await ready([VM, b2], { pilotCount: 1, accounts: { ...SU, extra: ['app'] } }); const [one, other] = order(id);
   await go(id); assert.equal(st(id, one)[0], 'changed'); db.run("INSERT INTO ledger (key, account, name, ip, corp, kind, plan, plan_op, phase, updated_at) VALUES (?,'app','srv1',?,'vc1','bm-linux',?,?,'sent',1) ON CONFLICT(key, account) DO UPDATE SET plan = excluded.plan, plan_op = excluded.plan_op, phase = 'sent'", other, IP, sealAlways('New-App-0001!'), id);
@@ -237,12 +237,26 @@ test('6. 표지의 까닭 — 거부 표지는 ‘다른 줄에서 바뀜’ 으
   await web(); T1('bm:b1', 'vm:vc1:a1'); at('bm:b1', 'Old-Value-0001!'); at('vm:vc1:a1', 'Old-Value-0001!'); await L.markStale('op-x', 'bm:b1', 'root'); assert.equal(stale('bm:b1'), null);
   await send('vm:vc1:a1', 'New-Value-0002!'); assert.deepEqual([stale('bm:b1'), stale('vm:vc1:a1')], ['elsewhere', undefined]); await send('vm:vc1:a1', 'New-Value-0003!'); assert.deepEqual(events('bm:b1', 'cur-elsewhere'), ['cur-elsewhere']);
   await send('vm:vc1:a1', 'Old-Value-0001!'); assert.equal(stale('bm:b1'), undefined, '다시 같은 값이 됐다 — 낡지 않았다');
-  // 앞의 짝: 이름이 같으면 바뀌었을 수 있다고 적고(옛 값이라고 단정하지 않는다 — 그 자리를 물려받은 새 서버일 수 있다), 이름도 다르면 아무 말도 하지 않는다
-  for (const [named, cur, want] of [[1, 0, [undefined, true]], [0, 0, [undefined, false]], [0, 1, ['elsewhere', false]]]) { await web(); T1('bm:b1', 'vm:vc1:a1', { named, cur }); at('bm:b1', 'Old-Value-0001!'); at('vm:vc1:a1', 'Old-Value-0001!'); await send('vm:vc1:a1', 'New-Value-0002!'); assert.deepEqual([stale('bm:b1'), doubt('bm:b1')], want, `이름 ${named} · 지금 ${cur}`); }
+  // 근거가 하나뿐이면 바뀌었을 수 있다고만 적는다 — 앞의 짝(그 자리를 물려받은 새 서버일 수 있다) · 이름이 다른 지금의 짝(주소만 같은 다른 서버일 수 있다). 앞의 짝이고 이름도 다르면 아무 말도 하지 않는다
+  for (const [named, cur, want] of [[1, 0, [undefined, true]], [0, 0, [undefined, false]], [0, 1, [undefined, true]]]) { await web(); T1('bm:b1', 'vm:vc1:a1', { named, cur }); at('bm:b1', 'Old-Value-0001!'); at('vm:vc1:a1', 'Old-Value-0001!'); await send('vm:vc1:a1', 'New-Value-0002!'); assert.deepEqual([stale('bm:b1'), doubt('bm:b1')], want, `이름 ${named} · 지금 ${cur}`); }
   // 거부 표지(까닭 없음)는 같은 값이 돼도 이 규칙이 거두지 않는다 — 실제로 로그인된 것이 아니다
   await web(); T1('bm:b1', 'vm:vc1:a1'); at('bm:b1', 'New-Value-0002!'); at('vm:vc1:a1', 'Old-Value-0001!'); await L.markStale('op-x', 'bm:b1', 'root'); await send('vm:vc1:a1', 'New-Value-0002!'); assert.equal(stale('bm:b1'), null);
 });
 
+/** 주소는 하나인데 서버가 둘인 곳(포트 전달로 나눠 쓰는 주소 · 격리망에 같은 주소로 켠 복제본) — 게스트로는 a, SSH 로는 d 에 닿는다. */
+function split(a, d) {
+  const to = (kind, sv) => { const c = B.chan(kind); const at = (f) => (t, ...x) => { B.servers.set(t.host, sv); return f(t, ...x); }; return { ...c, open: at(c.open), validate: at(c.validate) }; };
+  X._setChannelsForTest(() => ({ ssh: to('ssh', d), guest: to('guest', a), winrm: B.chan('winrm'), idrac: B.chan('idrac') }));
+}
+test('6. 주소만 같은 다른 서버(이름이 다르다)를 바꿔도 끝난 서버의 값은 옛 값이 아니다 — 바뀌었을 수 있다고만 하고, 같은 작전에서 또 바꾸지 않으며, 다음 분기에 제 값으로 바뀐다', async () => {
+  for (const port of [2222, 22]) {
+    const why = `포트 ${port}`; await fresh(); const a = { acc: { root: C[0] }, log: [] }; const d = { acc: { root: C[0] }, log: [] }; B.servers.set(IP, a); split(a, d); const b = bm({ name: 'db-main', port }); const one = { accounts: ROOT, candidates: [C[0]] };
+    await change(VM, { ...one, campaign: '1분기' }); assert.equal(near(b)[VM], '통로 지금', '전제 — 주소로 이은 짝이고 이름이 다르다'); const mine = a.acc.root; const theirs = d.acc.root; await change(b, { ...one, campaign: '1분기' }); assert.deepEqual([a.acc.root === mine, d.acc.root !== theirs], [true, true], '전제 — 서버가 둘이다');
+    assert.deepEqual([stale(VM), doubt(VM), events(VM, 'cur-doubt').length, await val(VM, 'root') === mine, stale(b), doubt(b)], [undefined, true, 1, true, undefined, false], why);
+    const again = await open(VM, { ...one, campaign: '1분기' }); assert.notEqual(st(again, VM)[0], 'pending', `${why} — 같은 작전에서는 끝난 서버다`); await R.closeOp(again, {}); a.log.length = 0;
+    await change(VM, { ...one, campaign: '2분기', candidates: [C[3]] }); assert.notEqual(a.acc.root, mine); assert.equal(a.log.some((l) => l.endsWith('/4')), false, `${why} — 원장의 값이 맞아 후보까지 가지 않는다`); assert.deepEqual([doubt(VM), await val(VM, 'root') === a.acc.root], [false, true], `${why} — 새 값으로 확인되면 풀린다`);
+  }
+});
 test('6. 이름과 주소를 새 VM 에 물려주고 남아 있는 앞 VM — 그 자리의 서버를 바꿔도 앞 VM 의 맞는 값에는 아무 표시도 없고, 다음 분기에 제 값으로 바뀐다', async () => {
   const NEW = '10.9.0.99'; const V9 = 'vm:vc1:vm-9';
   for (const [name, by] of [['srv1-old', 'bm'], ['srv1', 'bm'], ['srv1-old', 'vm'], ['srv1', 'vm']]) {
@@ -250,7 +264,7 @@ test('6. 이름과 주소를 새 VM 에 물려주고 남아 있는 앞 VM — �
     await fresh(); const a = srv({ root: C[0], admin: C[1] }, SUDO); const b = bm(); await change(VM, { campaign: '1분기' }); assert.ok(near(VM)[b], '전제 — 짝이었다');
     const z = { acc: { root: C[0], admin: C[1] }, log: [], ...SUDO }; B.servers.set(NEW, a); B.servers.set(IP, z); snap(['vc1', 'vm-1', name, NEW], ['vc1', 'vm-9', 'srv1', IP, 'I-9']);
     await change(by === 'bm' ? b : V9, { campaign: '2분기' }); assert.deepEqual([stale(VM), doubt(VM), events(VM).filter((e) => /^cur-/.test(e)), await val(VM, 'root') === a.acc.root], [undefined, false, [], true], why);
-    assert.equal(VM in near(b), true, `${why} — 시도 횟수를 함께 세는 이음은 남는다`); a.log.length = 0; await change(VM, { campaign: '3분기', candidates: [C[3]] }); assert.equal(a.log.some((l) => l.endsWith('/4')), false, `${why} — 원장의 값이 맞아 후보까지 가지 않는다`);
+    assert.equal(VM in near(b), true, `${why} — 시도 횟수를 함께 세는 이음은 남는다`); a.log.length = 0; await change(VM, { campaign: '3분기', candidates: [C[3], C[1]] }); assert.equal(a.log.some((l) => l.endsWith('/4')), false, `${why} — 원장의 값이 맞아 다른 후보까지 가지 않는다`);   // 로그인에만 쓴 admin 의 값은 이번 후보에도 있을 때 먼저 넣는다(6B-8)
   }
 });
 
@@ -343,7 +357,7 @@ test('7. 다른 줄에서 바뀐 것을 아는 값은 맨 뒤다 — 틀릴 줄 
 test('8. 누군가 바꿔 ‘확인 필요’ 가 된 서버를 다른 줄에서 다시 바꿨으면 — 옛 값을 넣지 않고 ‘변경됨’ 으로 풀며 까닭을 메모한다', async () => {
   await fresh(); const sv = srv({ root: C[0], admin: C[1] }); const b = bm(); const old = await change(b, { campaign: '1분기' }); sv.acc.root = 'By-Hand-0001!'; await verify(old, { re: true }); assert.deepEqual(st(old, b), ['check', 'verify-reject']); assert.match(row(old, b).detail, /^재검증에서 원장 값이 거부됨/); age(HALF_DAY);
   await change(VM, { campaign: '2분기', candidates: [C[1], 'By-Hand-0001!'] }); sv.log.length = 0; await verify(old, {});
-  assert.deepEqual([st(old, b), sv.log], [['changed', ''], []]); assert.match(row(old, b).detail, /^재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 비밀번호가 바뀜\) \S+$/); await assert.rejects(verify(old, {}), deny(400, '', /^검증할 서버가 없습니다/));
+  assert.deepEqual([st(old, b), sv.log], [['changed', ''], []]); assert.match(row(old, b).detail, /^재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 다른 비밀번호가 확인됨\) \S+$/); await assert.rejects(verify(old, {}), deny(400, '', /^검증할 서버가 없습니다/));
   // 되풀이해도 메모가 쌓이지 않고 다른 메모는 남는다
   db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `${row(old, b).detail} · 다른 메모`, old, b); for (let i = 0; i < 3; i += 1) await verify(old, { re: true }); assert.match(row(old, b).detail, /^재검증하지 못함\([^)]*\) \S+ · 다른 메모$/);
   assert.equal((await seen(b)).ledger.staleWhy, 'elsewhere'); assert.deepEqual(sv.log, []);
@@ -369,7 +383,7 @@ const FAR = { vcenterId: 'vc1', agent: 'edge-1' };   // 법인 엣지가 수집�
 test('9. VM 으로 바꾼 root 가 서버 등록부의 저장 비밀번호와 다르면 알린다 — 대신 고치지는 않고, 맞는 값을 넣으면 사라진다', async () => {
   await fresh({ credSync: true }); const sv = srv({ root: C[0], admin: C[1] }); const b = bm({ password: C[0], ...FAR }); const id = await ready(VM); await go(id); assert.equal(st(id, VM)[0], 'changed');
   const u = await unsaved(id); assert.deepEqual([u.hand, u.again, u.left], [1, 0, 1]); { const e = (await U.unsavedOf(await O.opRow(id))).get(VM); assert.deepEqual([[...e.again], [...e.edge], [...e.look]], [[], [], []], '재검증이 다시 저장할 계정이 아니다'); } assert.match(u.text, /^저장된 비밀번호를 직접 확인할 서버 1대 — /); const m = await memo(id, VM); assert.match(m, /^같은 서버로 보이는 다른 등록에 저장된 비밀번호가 바꾼 값과 다름\(베어메탈 스토리지 등록부 ‘srv1’ — /); assert.equal(JSON.stringify([u, m]).includes(sv.acc.root), false, '값은 싣지 않는다');
-  assert.equal(Reg.listBmServersRaw()[0].password, C[0], '다른 통로의 저장 값은 건드리지 않는다'); assert.equal((await R.closeOp(id, {})).unsavedLeft, 1);
+  assert.equal(Reg.listBmServersRaw()[0].password, C[0], '다른 통로의 저장 값은 건드리지 않는다'); assert.deepEqual((({ unsavedLeft, handLeft }) => [unsavedLeft, handLeft])(await R.closeOp(id, {})), [undefined, 1], '재검증이 다시 저장할 서버가 아니다');
   const r = Reg.saveBmServer({ ...Reg.listBmServersRaw()[0], password: sv.acc.root }); assert.ok(r.ok, r.reason); assert.deepEqual([(await unsaved(id)).left, await memo(id, VM)], [0, '']); assert.ok(b);
   // 중앙이 수집하는 줄이면 이 회차가 바로 적는다 — 알릴 것이 없다
   await fresh({ credSync: true }); const s2 = srv({ root: C[0], admin: C[1] }); bm({ password: C[0] }); const id2 = await ready(VM); await go(id2); assert.deepEqual([st(id2, VM)[0], Reg.listBmServersRaw()[0].password, (await unsaved(id2)).left], ['changed', s2.acc.root, 0]);

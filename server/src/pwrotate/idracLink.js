@@ -12,7 +12,7 @@ import { fileMissing } from '../util/fileMissing.js';
 import { createYielder } from '../util/timeSlice.js';
 import { pwDb, pwDbFile } from './db.js';
 import { currentValue, markStale } from './ledger.js';
-import { idracAddr, seatOfReg } from './seats.js';
+import { idracAddr } from './seats.js';
 import { loadTargets } from './targets.js';
 import * as R from '../idrac/registry.js';
 
@@ -20,14 +20,14 @@ const noLedger = () => !!config.agent?.centralUrl || fileMissing(pwDbFile());
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 const KEY = 'idrac:';
 
-/** 원장의 현재 값(이 포탈이 바꾸고 확인한 값)이 등록부의 저장값과 같은 항목에 표지를 채운다. 이미 표지가 있는 항목은 열어 보지 않고, 지금 가리키는 장비의 기록만 견준다. @returns {Promise<number>} 채운 수 */
+/** 원장의 현재 값(이 포탈이 바꾸고 확인한 값)이 등록부의 저장값과 같은 항목에 표지를 채운다. 이미 표지가 있는 항목은 열어 보지 않는다. @returns {Promise<number>} 채운 수 */
 export async function fillRotateMarks() {
   if (noLedger() || R.registryWriteRefusal()) return 0;
   const bare = new Map(R.loadRegistryShared().filter((d) => d.type !== 'ome' && d.password && d.pwBy !== R.PW_BY_ROTATE).map((d) => [`${KEY}${d.id}`, d]));
   if (!bare.size) return 0;
   const pause = createYielder(); const ids = [];
-  for (const l of (await pwDb()).all("SELECT l.key AS key, l.account AS account, COALESCE(r.reg, l.key) AS reg, r.spot AS spot FROM ledger l LEFT JOIN recs r ON r.key = l.key WHERE l.key >= 'idrac:' AND l.key < 'idrac;' AND l.changed_at IS NOT NULL AND l.cur IS NOT NULL")) {
-    const d = bare.get(l.reg); if (!d || lc(d.username) !== lc(l.account) || (l.spot && l.spot !== seatOfReg(l.reg, d)?.spot)) continue;
+  for (const l of (await pwDb()).all("SELECT l.key AS key, l.account AS account, COALESCE(r.reg, l.key) AS reg FROM ledger l LEFT JOIN recs r ON r.key = l.key WHERE l.key >= 'idrac:' AND l.key < 'idrac;' AND l.changed_at IS NOT NULL AND l.cur IS NOT NULL")) {
+    const d = bare.get(l.reg); if (!d || lc(d.username) !== lc(l.account)) continue;
     const v = await currentValue(l.key, l.account); if (v.ok && v.value === d.password) ids.push(d.id);
     await pause();
   }

@@ -34,7 +34,7 @@ const csvPerm = requirePerm('data.csv');   // v2.643: CSV · 텍스트 가져오
 const noDemo = (req, res, next) => (isDemoGuest(req.user) ? res.status(403).json({ ok: false, error: 'forbidden', reason: '데모 계정은 서버를 등록할 수 없습니다.' }) : next());
 const EDGE_ONLINE_MS = 15 * 60_000;   // 엣지 접속 판정 — 설정 인출(기본 몇 분)의 여러 배. 이보다 오래면 '끊김', 기록이 없으면 '모름'
 /** 키 관리 게이트 묶음 — 순서가 뜻이다(관리자 → tools → 소유자 등급 → OTP). */
-const EDGE_ROTATED = '비밀번호 일괄 변경으로 비밀번호를 바꾼 기록이 있는 서버입니다. 엣지가 등록을 지울 때 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요(공통 비밀번호로 접속하면 거부될 수 있습니다).';
+const EDGE_ROTATED = '이 서버의 주소에서 비밀번호를 비밀번호 일괄 변경으로 바꾼 기록이 있습니다(그 주소를 전에 쓰던 다른 서버의 것일 수도 있습니다). 엣지가 등록을 지울 때 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요(공통 비밀번호로 접속하면 거부될 수 있습니다).';
 const keyAdmin = [adminOnly, toolsPerm, requireSettingsOwner, reauth];
 /**
  * 키 등록 전용 — 저장 방식이 키를 받을 수 없으면 **OTP 를 쓰기 전에** 거절한다(점검 B-5: 평문 정책 409 가 1회 비밀번호를 먼저 소모했다).
@@ -173,14 +173,14 @@ export function registerBmOnboard(api, deps = {}) {
     const { datacenterOfVcenter, listDatacenters } = await import('../../datacenter/store.js');
     const dcName = new Map((() => { try { return listDatacenters(); } catch { return []; } })().map((d) => [String(d.id), String(d.name || d.id)]));
     const corps = (snap?.vcenters || []).filter((v) => v && v.id).map((v) => ({ id: String(v.id), name: String(v.name || v.id), dc: dcName.get(String((() => { try { return datacenterOfVcenter(v.id); } catch { return ''; } })())) || '' }));
-    let edgeOf = null; let rttOf = null; let myCorps = []; let edgeHasIdrac = null; let edgeIdracRotated = null;
+    let edgeOf = null; let rttOf = null; let myCorps = []; let edgeHasIdrac = null; let edgeIdracRotated = null; let edgeOsRotated = null;
     if (isEdge) {
       try { myCorps = Object.keys((await import('../../bmusage/settings.js')).loadBmUsageSettings().corps || {}); } catch { myCorps = []; }
     } else {
       edgeOf = await (deps.edgeOfFactory || edgeOfFactory)();
       try { rttOf = await (await import('./hostCorp.js')).rttReader(); } catch { rttOf = null; }
       try { edgeHasIdrac = await edgeHasIdracFactory(); } catch { edgeHasIdrac = null; }   // 모르면 ‘엣지에 없음’ — 계정 칸을 적게 한다(중앙 항목을 지우지 않는 쪽)
-      edgeIdracRotated = await rotatedIdracOf();
+      edgeIdracRotated = await rotatedIdracOf(); edgeOsRotated = await rotatedOf();
     }
     // 반증 F4 · F10: 지금 수집 대상(이 노드 분류 — 엣지 보고 서버 포함)으로 service_tag · 이름을 해석한다(purposeWrite 와 같은 '대상으로 해석될 때만').
     // 2차 재확인 G1: 용도 · 역할의 저장 키는 상세 화면과 같은 규칙(bmusage/purposeKey.js + 판정기 commonTag.js) — 공통 태그(‘To Be Filled By O.E.M.’ ·
@@ -204,7 +204,7 @@ export function registerBmOnboard(api, deps = {}) {
     try { await (await import('../../pwrotate/idracLink.js')).fillRotateMarks(); } catch (e) { console.warn(`[bm-onboard] 일괄 변경 표지를 확인하지 못했습니다: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
     // ⚠ 반증 F12: 등록부 사본은 **여기(마지막 await 뒤)** 에서 잡는다 — 이후 분석 · 적용은 await 없이 이어진다.
     return RUN.buildOnboardCtx({
-      D, corps, isEdge, myCorps, edgeOf, rttOf, ownerTier, edgeHasIdrac, edgeIdracRotated,
+      D, corps, isEdge, myCorps, edgeOf, rttOf, ownerTier, edgeHasIdrac, edgeIdracRotated, edgeOsRotated,
       tagTarget: (tag) => (tagMap ? tagMap.get(String(tag).toLowerCase()) || null : null),   // G1: 대상을 못 읽으면 용도 · 역할은 적용하지 않는다(전역 태그로 쓰지 않게)
       fleetHas: names ? ({ name }) => names.has(String(name).toLowerCase()) : null,
       canView: (vc) => inUserScope(req.user, snap, vc), canWrite: (vc) => inUserWriteScope(req.user, snap, vc), fullScope: isFullReadWriteScope(req.user, snap),
@@ -261,7 +261,7 @@ export function registerBmOnboard(api, deps = {}) {
       // 사람이 본 판정과 지금 판정이 다르면(그 사이 등록부 · 키 · 범위 · 엣지 접속이 바뀜) 적용하지 않는다 — 다시 보게 한다.
       if (t(b.sig, 80) !== a.sig) return { status: 409, body: { ok: false, code: 'analysis-changed', reason: '분석한 뒤 등록부 · 키 · 엣지 상태가 바뀌어 판정이 달라졌습니다 — 다시 분석해 확인한 뒤 적용하세요.', sig: a.sig } };
       // 메인 결정(감사 H-1): 공통 계정 · SSH 키를 주소에 묶는 행이 있으면 설정 소유자 등급 + 본인 OTP — OTP 는 다른 검사를 모두 통과한 **뒤 마지막**(소모 순서).
-      // 따로 확인해야 하는 행(분석 needConfirm — 이 서버만의 비밀번호가 있는 서버를 엣지로): 확인한 행 번호만 적용한다. 확인하지 않은 행은 건너뛰므로 그 행 때문에 1회용 OTP 를 쓰지 않는다.
+      // 따로 확인해야 하는 행(분석 needConfirm — 이 서버만의 비밀번호가 있는 서버를 엣지로 · 일괄 변경으로 바꾼 서버를 공통 계정으로): 확인한 행 번호만 적용한다. 확인하지 않은 행은 건너뛰므로 그 행 때문에 1회용 OTP 를 쓰지 않는다.
       const confirmed = new Set((Array.isArray(b.confirm) ? b.confirm : []).slice(0, MAX_ROWS).filter((x) => Number.isInteger(x)));
       if (RUN.pickRows(a.rows, confirmed).go.some((r) => r.plan.binds)) {
         if (!ctx.ownerTier) return { status: 403, body: { ok: false, error: 'forbidden', requiredOwner: true, reason: '공통 계정 · SSH 키를 주소에 묶는 적용은 설정 소유자(전체 범위)만 할 수 있습니다.' } };

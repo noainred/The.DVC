@@ -99,14 +99,14 @@
 | `bareos/` | 59 | 15,664 | `bareos/settings.js` (15) | bareos/settings.js — Bareos 연동 설정(v2.820 · v2.823 법인별 Director). 파일: CONFIG_DIR/bareos.json (0600 · 원자적 쓰기 · 비밀 봉인). |
 | `bmcheck/` | 9 | 1,281 | `bmcheck/fw.js` (3) | bmcheck/fw.js — 물리서버 **펌웨어 기준선 대조**의 판정 코어(v3.45 · 설계 docs/design/bm-feature-proposals ②). 순수 — 파일 · 네트워크 없음. |
 | `bmfolders/` | 7 | 1,053 | `bmfolders/build.js` (4) | bmfolders/build.js — 물리서버 폴더 판정 · 집계(순수 — DB · 네트워크 · 저장소를 읽지 않는다. v2.984). |
-| `bmstor/` | 16 | 3,864 | `bmstor/registry.js` (31) | bmstor/registry.js — 베어메탈 스토리지 서버 목록 + 설정(v2.340). |
-| `bmusage/` | 113 | 26,954 | `bmusage/poller.js` (21) | bmusage/poller.js — 베어메탈 사용률 주기 수집(v2.550). |
+| `bmstor/` | 16 | 3,870 | `bmstor/registry.js` (31) | bmstor/registry.js — 베어메탈 스토리지 서버 목록 + 설정(v2.340). |
+| `bmusage/` | 113 | 27,081 | `bmusage/poller.js` (21) | bmusage/poller.js — 베어메탈 사용률 주기 수집(v2.550). |
 | `bulletin/` | 1 | 873 | `bulletin/store.js` (5) | bulletin/store.js — 접속 공지(팝업)와 게시판 글 저장소(v2.722). |
 | `capacity/` | 4 | 860 | `capacity/sampler.js` (4) | Capacity Advisor 샘플러 — 운영 중인 포탈 프로세스 안에서 30초마다 자기 호스트를 실측한다 |
 | `central/` | 86 | 16,335 | `central/inventory.js` (23) | 사이트 위임 수집 — 중앙(OC2) 측 인벤토리 캐시. |
 | `clustercfg/` | 4 | 584 | `clustercfg/analyze.js` (13) | clustercfg/analyze.js — 특수 기능 '클러스터 HA·DRS 점검'(도구 키 `cluster-check`, v2.701) 판정(순수). |
 | `collectWorker/` | 13 | 1,922 | `collectWorker/sideRows.js` (7) | collectWorker/sideRows.js — 작업자가 수집한 vCenter 의 '구성 캐시 상태 줄' 보관(포탈 쪽 · 순수 — 다른 모듈을 불러오지 않는다). |
-| `collector/` | 13 | 2,692 | `collector/registry.js` (97) | Collector registry — the list of remote collector agents (one per datacenter) |
+| `collector/` | 13 | 2,692 | `collector/registry.js` (98) | Collector registry — the list of remote collector agents (one per datacenter) |
 | `commmap/` | 3 | 563 | `commmap/demoMask.js` (3) | commmap/demoMask.js — 통신 지도·데이터 흐름 지도·3단 지도의 **데모 계정 판본** 입력 가림(v2.768 점검 R3-C2-2). |
 | `contention/` | 4 | 530 | `contention/cache.js` (5) | CPU 경합·디스크 지연 캐시(v2.706 C2·C3) — vCenter 별 · moref 별 최근 5분 창 요약. 인메모리다. |
 | `corelicense/` | 1 | 289 | `corelicense/analyze.js` (13) | corelicense/analyze.js — 특수 기능 '코어 라이선스 산정'(도구 키 `core-license`, v2.703 — A13) 판정(순수). |
@@ -132,8 +132,8 @@
 | `horizon/` | 12 | 2,721 | `horizon/horizon.js` (4) | Horizon Connection Server 연동 — 등록부 · 공용 로그인 세션 · 연결 테스트 · 라이선스 만료일 조회. |
 | `hostaccess/` | 4 | 819 | `hostaccess/service.js` (2) | hostaccess/service.js — 호스트 접근 제어 실행 계층(v2.485): 상태 조회 · 계획 · 적용(런타임) · 확정 · 되돌림. |
 | `hostcfg/` | 6 | 1,180 | `hostcfg/cache.js` (5) | 호스트 구성 캐시(v2.699) — vCenter 별 · 호스트 moref 별. 인메모리(재시작하면 비고 몇 주기에 걸쳐 다시 찬다 — |
-| `hyperv/` | 8 | 961 | `hyperv/view.js` (6) | hyperv/view.js — Hyper-V 등록 × 스냅샷을 합친 **한 가지 조회**(v3.133). 화면 라우트 · 서비스 인벤토리 · 가상화 호스트 분류가 모두 이 함수를 쓴다 |
-| `idrac/` | 52 | 11,323 | `idrac/registry.js` (44) | iDRAC registry — the managed list of Dell servers whose power draw we collect |
+| `hyperv/` | 8 | 966 | `hyperv/view.js` (6) | hyperv/view.js — Hyper-V 등록 × 스냅샷을 합친 **한 가지 조회**(v3.133). 화면 라우트 · 서비스 인벤토리 · 가상화 호스트 분류가 모두 이 함수를 쓴다 |
+| `idrac/` | 52 | 11,325 | `idrac/registry.js` (44) | iDRAC registry — the managed list of Dell servers whose power draw we collect |
 | `insights/` | 29 | 12,076 | `insights/analysisServers.js` (22) | 서버 분석 공용 — iDRAC 등록부(중앙) + 위임 법인의 원격 인벤토리 병합·법인 귀속·필터(v2.579 에 |
 | `intro/` | 5 | 1,967 | `intro/support.js` (0) | GENERATED from dc-runtime/src/*.ts — do not edit. Rebuild with `cd dc-runtime && bun run build`. |
 | `invarchive/` | 6 | 1,435 | `invarchive/service.js` (4) | invarchive/service.js — 인벤토리 보관(설정 · 60초 틱 · 일 세대 · 보존 · 엣지가 올린 실시간 칸 받기 · 상태). 규칙은 rules.js(순수), 파일은 store.js. |
@@ -165,15 +165,15 @@
 | `portalcheck/` | 8 | 2,660 | `portalcheck/archScan.js` (2) | portalcheck/archScan.js — 특수 기능 › 포탈 점검 › **아키텍처 점검**(v2.614) 판정 코어. |
 | `power/` | 1 | 181 | `power/total.js` (3) | power/total.js — 전체 소비 전력 합산(v2.664, **순수 모듈** — 테스트로 고정). |
 | `provision/` | 7 | 1,460 | `provision/jobs.js` (2) | VM provisioning job engine. Holds deployment jobs in memory and runs them |
-| `proxy/` | 14 | 3,851 | `proxy/sshExec.js` (55) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
+| `proxy/` | 14 | 3,854 | `proxy/sshExec.js` (55) | Small SSH helper built on ssh2: connect, run commands, and upload files via |
 | `publicapi/` | 7 | 1,737 | `publicapi/time.js` (7) | 공개 API 의 **시각 표기 단일 소유자** (v2.562) — 순수 모듈. |
-| `pwrotate/` | 44 | 14,315 | `pwrotate/idracLink.js` (4) | pwrotate/idracLink.js — 일괄 변경 **원장**과 **iDRAC 등록부**(idrac/registry.js)를 잇는 자리. 값은 이 프로세스 안에서 견주기만 한다(응답 · 로그 · 이력에 싣지 않는다). |
+| `pwrotate/` | 44 | 15,316 | `pwrotate/idracLink.js` (4) | pwrotate/idracLink.js — 일괄 변경 **원장**과 **iDRAC 등록부**(idrac/registry.js)를 잇는 자리. 값은 이 프로세스 안에서 견주기만 한다(응답 · 로그 · 이력에 싣지 않는다). |
 | `rack/` | 8 | 4,038 | `rack/db.js` (5) | rack/db.js — 랙 실장도 **원장**(중앙 한 곳 · 2026-11-20 사용자 결정 '원장 위치는 중앙에 한곳'). |
 | `relaycheck/` | 5 | 568 | `relaycheck/poller.js` (5) | relaycheck/poller.js — HAProxy 경로 주기 점검(v2.429). CLAUDE.md 폴러 규약: 재진입 가드 + 동시 점검 제한 + 대상당 타임아웃 + |
 | `relaytopo/` | 4 | 795 | `relaytopo/store.js` (4) | relaytopo/store.js — 중계 토폴로지(Main – Edge DVC – IRS) 저장(v2.431, 사용자 요구 '첨부한 표처럼 Main-Edge1-Edge2 구조의 |
 | `reports/` | 8 | 1,050 | `reports/compliance.js` (7) | 버전/패치 준수 리포트 — VMware Tools 상태·VM 하드웨어 버전·ESXi 버전 분포를 스냅샷만으로 |
-| `rma/` | 14 | 3,104 | `rma/jobs.js` (8) | RMA 원격 명령 잡 큐(중앙, 인메모리) — claim→ack 2단계 확인응답(captureJobs.js 패턴 이식) |
-| `routes/` | 209 | 68,767 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
+| `rma/` | 14 | 3,106 | `rma/jobs.js` (8) | RMA 원격 명령 잡 큐(중앙, 인메모리) — claim→ack 2단계 확인응답(captureJobs.js 패턴 이식) |
+| `routes/` | 209 | 68,772 | `routes/bmEvents.js` (1) | routes/bmEvents.js — 물리서버 장애 바로 받기(v3.52 · ⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트를 받는다. **사용자 인증이 없다**(index.js 가 authMiddleware 없이 단다). |
 | `sanswitch/` | 52 | 11,904 | `sanswitch/registry.js` (15) | sanswitch/registry.js — SAN 스위치 등록부(v2.410). |
 | `search/` | 4 | 1,068 | `search/deepSearch.js` (3) | 심층 검색 — 다조건으로 VM을 검색한다. 1차는 스냅샷 기반(즉시): 게이트웨이·IP/서브넷·OS·전원· |
 | `secfeed/` | 6 | 1,792 | `secfeed/service.js` (3) | secfeed/service.js — 포탈(중앙)의 보안 자료 꾸러미 **받기 · 가져오기 · 앞 판으로 · 보류 · 상태**(v3.79 · 설계 docs/design/secfeed-bundle/README.md §4-4). |
@@ -183,7 +183,7 @@
 | `servicemap/` | 5 | 1,320 | `servicemap/store.js` (6) | servicemap/store.js — 서비스 인벤토리 저장소(v2.887, docs/design/service-map/README.md 시안 A 3차 + 4차 검토). |
 | `settingsStatus/` | 2 | 288 | `settingsStatus/sources.js` (3) | 설정 메뉴 상태 배지 — 사실 수집(v2.916). 판정은 grade.js 하나. |
 | `snaphist/` | 6 | 1,203 | `snaphist/db.js` (2) | snaphist/db.js — VM 별 스냅샷 이력 DB(v3.26.0 — 사용자 ‘VM 별 스냅샷 이력 DB 추가’ · 설계 docs/design/snapshots §5). |
-| `sshaccess/` | 16 | 3,641 | `sshaccess/loginMark.js` (9) | sshaccess/loginMark.js — ‘로그인은 됐다’ 표시(점검 1회차 R2 · T4 · 2회차 상태 Q1(b)). |
+| `sshaccess/` | 16 | 3,676 | `sshaccess/loginMark.js` (11) | sshaccess/loginMark.js — ‘로그인은 됐다’ 표시(점검 1회차 R2 · T4 · 2회차 상태 Q1(b)). |
 | `storage/` | 76 | 17,216 | `storage/registry.js` (29) | storage/registry.js — 스토리지 장비 등록부(v2.302). |
 | `storpath/` | 4 | 393 | `storpath/cache.js` (3) | ESXi 경로 카운터 캐시(v2.935 C-①) — vCenter 별 · 호스트 moref 별 최근 표본 요약(storpath/parse.js summarizeHostPaths). 인메모리다. |
 | `svcmon/` | 22 | 8,722 | `svcmon/store.js` (16) | 성능점검 대상/폴더 저장소 — `CONFIG_DIR/svcmon.json` 전용 파일(포탈 코어와 분리). |
@@ -213,7 +213,7 @@
 | `winrm/` | 3 | 580 | `winrm/client.js` (3) | winrm/client.js — WinRM HTTPS(5986) + NTLMv2 로 PowerShell 하나를 돌리고 출력을 받는다(서버 접속 3단계 · 설계 docs/design/server-access ④). |
 | `xferspeed/` | 7 | 2,006 | `xferspeed/schedule.js` (7) | xferspeed/schedule.js — 전송 속도 측정의 **실행 일정**(순수 — 파일·타이머 없음, v2.735). |
 
-디렉터리 122개 · 파일 1953개 · 472,035줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
+디렉터리 122개 · 파일 1953개 · 473,221줄. 대표 파일은 `index.js` 가 있으면 그것, 없으면 그 디렉터리 밖에서 가장 많이 import 되는 파일이고, 설명은 그 파일 머리말의 첫 줄을 그대로 옮긴 것이다(따라서 머리말이 곧 문서다 — 첫 줄을 잘 쓸 것).
 <!-- arch-doc:modules:end -->
 
 ### 3-3. 라우트 그룹 → 게이트

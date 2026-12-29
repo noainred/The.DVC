@@ -660,8 +660,8 @@ function candidateUrls(c, url, preferHosts = []) {
   return [...new Set([url, ...swapped])];
 }
 
-/** 게스트로 파일 업로드(InitiateFileTransferToGuest → HTTP PUT). posixPerm=8진수(linux). */
-async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, { posixPerm = 0o600, isWindows = false, preferHosts = [], timeoutMs = 8000 } = {}) {
+/** 게스트로 파일 업로드(InitiateFileTransferToGuest → HTTP PUT). posixPerm=8진수(linux). onPut — 내용을 보내기 직전에 한 번(그 앞에서 멈췄으면 게스트에 생긴 파일이 없다). */
+async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, { posixPerm = 0o600, isWindows = false, preferHosts = [], timeoutMs = 8000, onPut = null } = {}) {
   const bytes = Buffer.byteLength(content, 'utf8');
   const attrs = isWindows
     ? '<fileAttributes xsi:type="GuestWindowsFileAttributes"></fileAttributes>'
@@ -673,6 +673,7 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
   } catch (e) { return { ok: false, error: `업로드요청 실패: ${cleanGuestError(e.message)}`, ...(e?.fault ? { fault: e.fault } : {}), ...(isGuestLoginFault(e) ? { authFailed: true } : {}) }; }
   const url = URL_DECODE(/<returnval[^>]*>([^<]+)<\/returnval>/.exec(xml)?.[1] || '');
   if (!url) return { ok: false, error: '업로드 URL을 반환하지 않음' };
+  onPut?.();
   const tries = [];
   for (const cand of candidateUrls(c, url, preferHosts)) {
     try {
@@ -881,9 +882,9 @@ export async function startGuestScript(c, vmMoref, creds, scriptText, { isWindow
   let made = false;
   const fail = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } e.uploaded = uploaded; e.outDir = made ? outDir : null; return e; };
   const cutNow = () => c?.signal?.aborted === true;
-  for (const f of files) { uploaded.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw Object.assign(fail(`파일 업로드 실패: ${w.error}`, w), { notStarted: true }); }
-  uploaded.push(scriptPath);
-  const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
+  const put = (path, content, perm = 0o600) => writeGuestFile(c, fileManager, vmRef, auth, path, content, { posixPerm: perm, isWindows, preferHosts: dlHosts, onPut: () => uploaded.push(path) });   // 보내기 시작한 것만 적는다
+  for (const f of files) { const w = await put(f.path, f.content, f.perm); if (!w.ok) throw Object.assign(fail(`파일 업로드 실패: ${w.error}`, w), { notStarted: true }); }
+  const ws = await put(scriptPath, scriptText);
   if (!ws.ok) throw Object.assign(fail(`스크립트 업로드 실패: ${ws.error}`, ws), { notStarted: true });   // notStarted: 프로그램을 시작하기 전(호출부가 '보내지 않음' 으로 다룬다)
   if (!isWindows) {
     try { await makeGuestDir(c, fileManager, vmRef, auth, outDir); made = true; }

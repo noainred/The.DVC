@@ -8,12 +8,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { serviceDownKind } from '../../../components/serviceDownText.js';
 import { HIST_EVENT, LEDGER_PHASE, STALE_HELP, TOKEN_LABEL, folderCounts, parseExtraLines, rowStatus, rulePreview } from './pwText.js';
-import { REPLACED_NOTE, candNotes, changedCells, createdNote, driftText, dropFacts, droppedText, gapsNote, inFolder, keepMine, keptText, ledgerTotal, noFolderPath, numberList, offsiteStop, requestMark, restoreStop, settingText, settingsPatch, statusTitle } from './pwTabsText.js';
+import { AD_WAIT_MS, REPLACED_NOTE, candNotes, changedCells, createdNote, driftText, dropFacts, droppedText, gapsNote, inFolder, keepMine, keptText, ledgerTotal, noFolderPath, numberList, offsiteStop, requestMark, restoreStop, settingText, settingsPatch, statusTitle } from './pwTabsText.js';
 
 const world = vi.hoisted(() => ({ get: {}, reply: {}, gets: [], sent: [], files: [], status: null, polled: null }));
 vi.mock('../../../api.js', async (orig) => {
   const answer = (v, x) => { if (v instanceof Error) throw v; return typeof v === 'function' ? v(x) : (v ?? { ok: true }); };
-  const send = (method) => async (path, body = {}) => { world.sent.push({ method, path, body }); return answer(world.reply[path], body); };
+  const send = (method) => async (path, body = {}, opts) => { world.sent.push({ method, path, body, ...(opts ? { opts } : {}) }); return answer(world.reply[path], body); };
   return {
     ...(await orig()),
     async fetchJson(path, params = {}) { world.gets.push({ path, params }); return answer(world.get[path], params); },
@@ -22,6 +22,7 @@ vi.mock('../../../api.js', async (orig) => {
     usePolling: (...args) => { world.polled = args; return world.status; },   // 도구 틀의 상태 조회(이 파일의 탭들은 쓰지 않는다)
   };
 });
+const { CSV_DENIED_NOTE, setCurrentUser } = await import('../../../api.js');
 const PwTargets = (await import('./PwTargets.jsx')).default;
 const PwFolder = (await import('./PwFolder.jsx')).default;
 const PwNew = (await import('./PwNew.jsx')).default;
@@ -96,7 +97,7 @@ const rowsOf = (h) => all(h.tree, (e) => e.type === 'tr' && e.key != null);
 const broughtUp = (h) => all(h.tree, (e) => typeof e.ref === 'function').map((e) => { const calls = []; e.ref({ scrollIntoView: (o) => calls.push(o) }); e.ref(null); expect(calls).toEqual([{ block: 'nearest' }]); expect(e.props.style.scrollMarginBlock).toBe('110px 70px'); return plain(e); });
 const said = (h, n = 0) => { const w = all(h.tree, (e) => e.props.role === 'status')[0]; const m = named(h.tree, 'ActMsg').at(n)?.props.msg; return w ? { text: plain(w.props.children), color: w.props.style.color } : { text: m?.text || '', color: m ? (m.ok ? 'green' : 'red') : '' }; };
 
-beforeEach(() => { world.get = {}; world.reply = {}; for (const k of ['gets', 'sent', 'files']) world[k].length = 0; });
+beforeEach(() => { world.get = {}; world.reply = {}; for (const k of ['gets', 'sent', 'files']) world[k].length = 0; setCurrentUser({ role: 'admin', permissions: ['tools', 'data.csv'] }); });
 afterEach(() => { for (const h of [...live]) h.unmount(); });
 
 /* ── 재료(사설 주소만) ─────────────────────────────────────────────────── */
@@ -191,16 +192,17 @@ describe('F-1 상태 칸의 글', () => {
     expect(at({ ledger: led({ stale: true, staleWhy: 'elsewhere' }) }).slice(0, 3)).toEqual(['check', '다른 등록에서 바뀜', 'amber']); expect(at({ ledger: led({ stale: false, staleWhy: 'elsewhere' }) })[0]).toBe('changed');
     for (const staleWhy of [undefined, '', null, 'x']) expect(at({ ledger: led({ stale: true, staleWhy }) }).slice(0, 3), String(staleWhy)).toEqual(['check', '원장 값 거부됨', 'red']);
     const t = statusTitle({ k: 'check', label: '다른 등록에서 바뀜', reason: '' }, REASON); expect(t).toContain('같은 서버의 다른 등록이나 다른 통로에서'); expect(t).toContain('지금 값은 그쪽 원장에 있습니다'); expect(t).not.toContain('거부');
+    expect(t).toContain('이 줄을 새 회차에 넣어 이 계정을 다시 바꾸면 이 표시가 사라집니다'); expect(t, '다른 줄이 바꾼 값은 되돌려 놓아도 재검증이 보내지 않는다').not.toContain('재검증');
   });
   it('이 번호가 전에 가리키던 다른 서버의 값(`staleWhy: other-server`)도 제 이름으로 말한다 — ‘거부됨’ 도 ‘다른 등록에서 바뀜’ 도 아니다', () => {
     expect(at({ ledger: led({ stale: true, staleWhy: 'other-server' }) }).slice(0, 3)).toEqual(['check', '다른 서버의 값', 'amber']); expect(at({ ledger: led({ stale: false, staleWhy: 'other-server' }) })[0]).toBe('changed');
     const t = statusTitle({ k: 'check', label: '다른 서버의 값', reason: '' }, REASON); expect(t).toContain('주소가 바뀐 적이 있어'); expect(t).toContain('포탈은 이 값을 지금 서버에 넣지 않습니다'); expect(t).not.toMatch(/거부|다른 통로/);
   });
-  it('전에 같은 서버였던 다른 등록에서 바뀐 것(`maybe`)은 바뀐 서버로 세되 초록으로 단정하지 않는다 — 더 분명한 사정이 있으면 그것을 말한다', () => {
+  it('같은 서버일 수 있는 다른 등록에서 바뀐 것(`maybe`)은 바뀐 서버로 세되 초록으로 단정하지 않는다 — 더 분명한 사정이 있으면 그것을 말한다', () => {
     const name = '바뀌었을 수 있음'; expect(at({ ledger: led({ maybe: true }) }).slice(0, 3)).toEqual(['changed', name, 'amber']); expect(at({ ledger: led({ maybe: true }), last: { state: 'changed', campaign: 'c', reason: '' } }).slice(0, 3)).toEqual(['changed', name, 'amber']);
     expect(at({ ledger: led({ maybe: true, stale: true }) }).slice(0, 3)).toEqual(['check', '원장 값 거부됨', 'red']); expect(at({ ledger: led({ maybe: true, stale: true, staleWhy: 'elsewhere' }) })[1]).toBe('다른 등록에서 바뀜'); expect(at({ ledger: led({ maybe: true, phase: 'check' }) })[0]).toBe('check');
     expect(at({ ledger: led({ maybe: true }), op: { state: 'pending', campaign: 'c' } })[0]).toBe('queued'); expect(at({ ledger: led({ maybe: true }), last: { state: 'changed', partial: true, campaign: 'c' } })[0]).toBe('partial'); expect(at({ ledger: led({ maybe: true, changedAt: null }) })[0]).toBe('none'); expect(at({ ledger: led({}), last: { state: 'changed', campaign: 'c', reason: '' } })[2]).toBe('green');
-    const t = statusTitle({ k: 'changed', label: name, reason: '' }, REASON); expect(t).toContain('전에 같은 서버였던 다른 등록이나 다른 통로에서'); expect(t).toContain('이 값으로 로그인되면 이 표시는 사라집니다'); expect(t).not.toContain('거부');
+    const t = statusTitle({ k: 'changed', label: name, reason: '' }, REASON); expect(t).toContain('같은 서버일 수 있는 다른 등록이나 다른 통로에서'); expect(t).toContain('주소는 같은데 이름 · 포트 · 담당 엣지가 달라 같은 서버인지 알 수 없습니다'); expect(t).toContain('이 값으로 로그인되면 이 표시는 사라집니다'); expect(t).not.toContain('거부');
   });
   it('폴더 합계 — 일부만 변경 · 거절 · 되돌림은 확인 필요, 손대지 않은 서버는 미변경', () => {
     const by = Object.fromEntries(folderCounts({ changed: 2, partial: 3, failed: 1, reverted: 1, unchanged: 4, mismatch: 2, nochannel: 1 }).map((c) => [c.k, c.n]));
@@ -208,6 +210,7 @@ describe('F-1 상태 칸의 글', () => {
   });
   it('배지 도움말은 상태의 뜻 + 사유이고, 사유가 없으면 뜻만 말한다', () => {
     expect(statusTitle({ k: 'partial', label: '일부만 변경', reason: 'policy-reject' }, REASON)).toBe('이 작전에서 계정 일부만 바뀌었습니다 — 나머지 계정은 예전 값일 수 있습니다. 사유: 서버가 새 값을 거절(비밀번호 정책)');
+    expect(statusTitle({ k: 'queued', label: '변경 대기', reason: 'policy-reject' }, REASON), '대기 줄에 남은 사유는 지난 시작의 것이다').toBe('지난 시작에서 보내지 않음: 서버가 새 값을 거절(비밀번호 정책)');
     expect(statusTitle({ k: 'unchanged', label: '변경 안 됨', reason: '' }, REASON)).toBe('마지막 회차가 이 서버를 바꾸지 않은 채 닫혔습니다.');
     expect(statusTitle({ k: 'check', label: '원장 값 거부됨', reason: '' }, REASON)).toBe(STALE_HELP);
     expect(statusTitle({ k: 'mismatch', label: '후보 불일치', reason: 'x-new' }, REASON)).toBe('x-new');
@@ -282,7 +285,7 @@ describe('목록에 넣지 못한 것(gaps)', () => {
   it('빠진 법인의 이름과 까닭 · 이어지지 않은 물리 서버 수를 말하고, 목록에 없는 서버는 들어가지 않는다고 적는다', () => {
     const g = gapsNote({ corps, physical: { known: 1800, missing: 230, sample: ['db-01', 'db-02', 'db-03', 'db-04'] }, edgeIdrac: null }, 'os');
     expect(g.warn).toBe(true);
-    expect(g.text).toBe('이 목록에 없는 것 — 자료가 없는 법인 2곳(Z 법인: 수집 끔 · Y 법인: 닿지 못함) · 서버 분석이 아는 물리 서버 1,800대 가운데 230대(서버 등록부 · 추가 서버와 이름 · 주소가 이어지지 않음 — 예: db-01, db-02, db-03). 목록에 없는 서버는 회차에 들어가지 않습니다.');
+    expect(g.text).toBe('이 목록에 없는 것 — VM 자료가 없는 법인 2곳(Z 법인: 수집 끔 · Y 법인: 닿지 못함) · 서버 분석이 아는 물리 서버 1,800대 가운데 230대(서버 등록부 · 추가 서버와 이름 · 주소가 이어지지 않음 — 예: db-01, db-02, db-03). 목록에 없는 서버는 회차에 들어가지 않습니다.');
   });
   it('못 읽은 것은 0 이 아니라 ‘확인하지 못했습니다’ — 일부만 읽어 0 인 것도 같다', () => {
     expect(gapsNote({ corps: [], physical: null, edgeIdrac: null }, 'os')).toEqual({ text: '등록되지 않은 물리 서버가 더 있는지는 확인하지 못했습니다.', warn: false });
@@ -523,8 +526,16 @@ describe('대상 탭의 종류 지정 · OTP', () => {
     await press(h, /^ESXi 호스트 root$/); expect(named(h.tree, 'ReadFail').length).toBe(0); expect(h.text).toContain('대상 목록을 읽는 중'); await press(h, /^서버 OS 계정/); expect(h.text).toContain('srv-1'); hold({ ok: true, rows: [vm(9)], vcenters: VCS }); await h.settle(); expect(h.text).not.toContain('srv-9');
   });
   it('접속처가 바뀌어 새 기록으로 시작한 서버(moved)는 대상 · 폴더 탭의 상태 칸이 무엇을 할지 말한다 — 그 칸이 없으면 지금 그대로다', async () => {
-    const T = '접속처(주소 · vCenter)가 바뀌어 앞 비밀번호를 쓰지 않습니다 — 같은 서버이면 원장에서 확인해 기존 비밀번호 후보로 넣으세요'; listWith([vm(1, { moved: true }), vm(2), vm(3, { moved: false }), vm(4, { moved: true, channel: 'none', noChannelText: '전원 꺼짐' })]);
+    const T = '접속처(주소 · vCenter · iDRAC 서비스 태그)가 바뀌어 앞 비밀번호를 쓰지 않습니다 — 같은 서버이면 원장에서 확인해 기존 비밀번호 후보로 넣으세요'; listWith([vm(1, { moved: true }), vm(2), vm(3, { moved: false }), vm(4, { moved: true, channel: 'none', noChannelText: '전원 꺼짐' })]);
     for (const Comp of [PwTargets, PwFolder]) { const h = mount(Comp, { status: STATUS(), onNew() {} }); await h.settle(); expect(rowsOf(h).map((r) => all(r, (e) => e.type === 'td' && e.props['data-sort'] != null && plain(e).includes(T)).length), Comp.name).toEqual([1, 0, 0, 1]); }
+  });
+  it('변경을 기다리는 서버에 남은 사유는 대상 · 폴더 탭에서도 지난 일로 말한다(배지의 도움말까지) — 기다리지 않는 서버의 사유는 그대로다', async () => {
+    const op = (o) => ({ id: 'o1', name: '9월 침해 대응', reason: 'policy-reject', ...o }); const said = '서버가 새 값을 거절(비밀번호 정책)'; const past = `지난 시작에서 보내지 않음: ${said}`;
+    for (const Comp of [PwTargets, PwFolder]) {
+      listWith([vm(1, { op: op({ state: 'pending' }) }), vm(2, { op: op({ state: 'failed' }) })]); const h = mount(Comp, { status: STATUS(), onNew() {} }); await h.settle();
+      const td = rowsOf(h).map((r) => all(r, (e) => e.type === 'td' && named(e, 'Badge').length > 0 && plain(e).includes(said))[0]); expect(td.map((e) => e?.props['data-sort'])).toEqual(['queued', 'failed']);
+      expect(td.map((e) => [plain(e).endsWith(past), named(e, 'Badge')[0].props.title]), Comp.name).toEqual([[true, past], [false, said]]);
+    }
   });
   it('E-1 추가 대상을 지우면 원장 기록이 남는다는 사실을 말한다 — 기록이 없거나 그 칸을 주지 않는 판이면 말하지 않는다', async () => {
     const del = async (reply) => {
@@ -577,6 +588,11 @@ describe('F-27 로그인 정보 종합 탭', () => {
     await press(h, /^CSV 내보내기/); expect(world.files).toEqual([['/admin/pwrotate/survey/export']]);
     expect(h.text).not.toContain('마지막 사전 점검 결과입니다'); expect(h.text).toContain('사전 점검'); expect(h.text).toContain('변경할 때'); expect(h.text).toContain('조사 시각');
   });
+  it('CSV 권한이 꺼진 관리자에게는 내보내기 단추를 잠그고 까닭을 말한다(H-8)', async () => {
+    world.get['/admin/pwrotate/survey'] = { ok: true, rows }; const see = async (u) => { setCurrentUser(u); const h = mount(PwSurvey, { status: STATUS(), go() {} }); await h.settle(); const b = btn(h, /^CSV 내보내기/); return [!!b.props.disabled, b.props.title]; };
+    expect(await see({ role: 'admin', permissions: ['tools'] })).toEqual([true, CSV_DENIED_NOTE]);
+    for (const u of [{ role: 'admin', permissions: ['tools', 'data.csv'] }, { role: 'admin', superAdmin: true, permissions: ['tools'] }]) expect(await see(u)).toEqual([false, undefined]);
+  });
   it('고른 구분이 새로고침에서 비어도 그 카드가 0 으로 남아 무엇으로 걸렀는지 보이고, 빈 표는 조건 때문이라고 말한다', async () => {
     const S = '/admin/pwrotate/survey'; const st = STATUS({ labels: { ...STATUS().labels, survey: { 'root-direct': 'root 직접', 'no-login': '로그인 실패' } } }); const bad = { ...rows[0], key: 'vm:vc-a:2', name: 'srv-2', cls: 'no-login', clsLabel: '로그인 실패' };
     const cards = (h) => named(h.tree, 'Kpi').map((k) => `${k.props.label} ${k.props.value}${k.props.on ? ' 켜짐' : ''}`); const hit = (h, n) => h.act(() => named(h.tree, 'Kpi')[n].props.onClick());
@@ -589,6 +605,10 @@ describe('F-27 로그인 정보 종합 탭', () => {
 describe('AD 연결 탭', () => {
   const link = (o) => ({ corp: 'vc-a', url: 'ldaps://10.1.0.5:636', baseDn: 'DC=a', bindDn: 'r@a', domain: 'a', hasPassword: true, lastAt: 1_760_000_000_000, lastOk: true, complete: true, lastReason: '', count: 12, ...o });
   const open = async (l, o) => { world.get['/admin/pwrotate/ad'] = { ok: true, links: l }; world.get[TARGETS] = { ok: true, rows: [], vcenters: VCS }; const h = mount(PwAd, { status: STATUS(o) }); await h.settle(); return h; };
+  it('‘목록 읽기’ 는 기본 시한보다 오래 기다린다 — 엣지가 읽는 동안 화면이 먼저 포기하지 않는다', async () => {
+    const h = await open([link()], { authEnabled: false }); world.reply['/admin/pwrotate/ad/vc-a/sync'] = { ok: true, count: 5, complete: true }; world.sent.length = 0; await press(h, /^목록 읽기$/);
+    expect(world.sent.map((x) => [x.path, x.opts])).toEqual([['/admin/pwrotate/ad/vc-a/sync', { timeoutMs: AD_WAIT_MS }]]); expect(AD_WAIT_MS).toBeGreaterThan(180_000);
+  });
   it('‘일부만 읽음’ 이면 까닭을 함께 보인다 — 끝까지 읽었으면 까닭이 없다', async () => {
     const why = '하위 도메인 참조가 2개 있습니다(그 도메인의 컴퓨터는 읽지 않았습니다) — 이 목록에 없는 서버는 가입 여부를 모름으로 둡니다';
     expect((await open([link({ complete: false, lastReason: why })])).text).toContain(`일부만 읽음${why}`);
@@ -736,7 +756,7 @@ describe('원장 탭', () => {
 
   it('다른 등록 · 통로에서 바뀐 값은 목록에서도 ‘거부됨’ 이라고 하지 않는다(세는 곳은 그대로 확인 필요)', async () => {
     const h = await open({ rows: [row(1), row(2, { stale: true, staleWhy: 'elsewhere' }), row(3, { stale: true }), row(4, { stale: true, staleWhy: 'other-server' })] }); const tag = (re) => all(h.tree, (e) => e.type === 'span' && re.test(String(e.props.title || ''))).map((e) => plain(e).trim());
-    expect(tag(/같은 서버의 다른 등록/)).toEqual(['다른 등록에서 바뀜']); expect(tag(/거부됐습니다/)).toEqual(['원장 값 거부됨']); expect(tag(/주소가 바뀐 적이 있어/)).toEqual(['다른 서버의 값']); expect(named(h.tree, 'Badge').filter((b) => /바뀜|거부됨|다른 서버/.test(plain(b))).map((b) => b.props.tone)).toEqual(['amber', 'red', 'amber']);
+    expect(tag(/같은 서버의 다른 등록/)).toEqual(['다른 등록에서 바뀜']); expect(tag(/이 서버의 비밀번호와 맞지 않았습니다/)).toEqual(['원장 값 거부됨']); expect(tag(/주소가 바뀐 적이 있어/)).toEqual(['다른 서버의 값']); expect(named(h.tree, 'Badge').filter((b) => /바뀜|거부됨|다른 서버/.test(plain(b))).map((b) => b.props.tone)).toEqual(['amber', 'red', 'amber']);
     // 옛 값이라고 단정할 수 없는 것(maybe) — 배지는 하나뿐이고, 표지가 있으면 표지의 말이다
     const m = await open({ rows: [row(1, { maybe: true }), row(2, { maybe: true, stale: true }), row(3)] }); const badges = named(m.tree, 'Badge').filter((b) => /바뀌었을|거부됨/.test(plain(b))); expect(badges.map((b) => [plain(b), b.props.tone])).toEqual([['바뀌었을 수 있음', 'amber'], ['원장 값 거부됨', 'red']]);
   });
@@ -749,6 +769,8 @@ describe('원장 탭', () => {
     let f = from(m); expect(f.length).toBe(1); for (const x of ['회차 ‘침해 대응 · 2차’', '에서 만든 값', '아직 확인되지 않은 예정 값', '지금 서버의 값이 아닐 수 있습니다']) expect(f[0].text, x).toContain(x); expect(f[0].text).toMatch(/2025-10-09|10\. 9\.|10-09/); expect(f[0].color).toBe('var(--amber)');
     await again(m, { op: { ...OP, title: '' }, which: 'cur' }); f = from(m); expect(f[0].text).toContain('회차 ‘침해 대응’'); expect(f[0].text).toContain('지금 확인된 값'); expect(f[0].text).not.toContain('아닐 수 있습니다'); expect(f[0].color).not.toBe('var(--amber)');
     await again(m, { op: OP, which: 'old' }); f = from(m); expect(f[0].text, '화면이 만나는 old 는 다른 값으로 로그인돼 현재 값이 밀려난 것이다 — 회차가 바꾼 것이 아니다').toContain('그 뒤 원장의 현재 값이 다른 값으로 바뀌었습니다'); expect(f[0].text).not.toContain('다른 회차'); expect(f[0].text).toContain('지금 서버의 값이 아닐 수 있습니다'); expect(f[0].color).toBe('var(--amber)');
+    // 취소했거나 ‘미변경’ 으로 정리한 회차 — 서버에 들어간 적이 확인되지 않은 값에 ‘그 뒤 바뀌었다’ 고 하지 않는다(4E-2)
+    await again(m, { op: OP, which: 'never' }); f = from(m); expect(f[0].text).toContain('그 회차에서 서버에 들어간 것이 확인되지 않은 값입니다'); expect(f[0].text).toContain('지금 서버의 값이 아닐 수 있습니다'); expect(f[0].text).not.toMatch(/바뀌었습니다|지금 확인된 값/); expect(f[0].color).toBe('var(--amber)');
   });
   it('YE-6 그 칸을 주지 않는 판에서는 지금 그대로다 · 모르는 값을 지어내지 않는다 · 씨앗을 대조하지 못했다는 말은 그대로 남는다', async () => {
     const m = await window({ ok: true, rows: [] }); await again(m, { material: { opId: 'op-1' } }); expect(from(m)).toEqual([]); expect(m.text).toContain('씨앗으로 다시 계산한 값'); for (const which of ['constructor', 'x', null, 3]) { await again(m, { op: OP, which }); expect(from(m)[0].text, String(which)).toMatch(/에서 만든 값$/); expect(from(m)[0].color).not.toBe('var(--amber)'); }
@@ -758,8 +780,8 @@ describe('원장 탭', () => {
   it('YE-6 확인된 것만 ‘지금 확인된 값’ 이라고 한다 — 원장의 현재 값이 서버에서 거부된 줄 · 씨앗을 대조하지 못한 답', async () => {
     const m = await window({ ok: true, rows: [] }, { ...row(1), stale: true }); await again(m, { op: OP, which: 'cur' }); let f = from(m); expect(f[0].text).toContain('거부'); expect(f[0].text).toContain('지금 서버의 값이 아닐 수 있습니다'); expect(f[0].text).not.toContain('지금 확인된 값'); expect(f[0].color).toBe('var(--amber)');
     await again(m, { op: OP, which: 'plan' }); f = from(m); expect(f[0].text, '예정 값의 말은 그대로').toContain('아직 확인되지 않은 예정 값'); expect(f[0].text).not.toContain('거부');
-    const e = await window({ ok: true, rows: [] }, { ...row(1), stale: true, staleWhy: 'elsewhere' }); await again(e, { op: OP, which: 'cur' }); f = from(e); expect(f[0].text).toContain('같은 서버의 다른 등록 · 통로에서 바뀌었습니다'); expect(f[0].text).not.toMatch(/거부|지금 확인된 값/); expect(f[0].color).toBe('var(--amber)');
-    const y = await window({ ok: true, rows: [] }, { ...row(1), maybe: true }); await again(y, { op: OP, which: 'cur' }); f = from(y); expect(f[0].text).toContain('전에 같은 서버였던 다른 등록 · 통로에서 바뀌었습니다'); expect(f[0].text).toContain('지금 서버의 값이 아닐 수 있습니다'); expect(f[0].text).not.toContain('지금 확인된 값'); expect(f[0].color).toBe('var(--amber)');
+    const e = await window({ ok: true, rows: [] }, { ...row(1), stale: true, staleWhy: 'elsewhere' }); await again(e, { op: OP, which: 'cur' }); f = from(e); expect(f[0].text).toContain('같은 서버의 다른 등록 · 통로에서 다른 비밀번호가 확인됐습니다'); expect(f[0].text).not.toMatch(/거부|지금 확인된 값/); expect(f[0].color).toBe('var(--amber)');
+    const y = await window({ ok: true, rows: [] }, { ...row(1), maybe: true }); await again(y, { op: OP, which: 'cur' }); f = from(y); expect(f[0].text).toContain('같은 서버일 수 있는 다른 등록 · 통로에서 바뀌었습니다'); expect(f[0].text).toContain('지금 서버의 값이 아닐 수 있습니다'); expect(f[0].text).not.toContain('지금 확인된 값'); expect(f[0].color).toBe('var(--amber)');
     await again(y, { op: OP, which: 'cur', phase: 'verified', stale: false }); f = from(y); expect(f[0].text, '응답이 사정을 실었으면 그것이 지금이다').toContain('지금 확인된 값');
     const o = await window({ ok: true, rows: [] }, { ...row(1), stale: true, staleWhy: 'other-server' }); await again(o, { op: OP, which: 'cur' }); f = from(o); expect(f[0].text).toContain('이 번호가 전에 가리키던 다른 서버의 값으로 보입니다'); expect(f[0].text).not.toMatch(/거부|지금 확인된 값|통로/); expect(f[0].color).toBe('var(--amber)');
     const n = await window({ ok: true, rows: [] }); await again(n, { op: OP, which: 'cur', seedChecked: false }); expect(from(n)[0].text).toMatch(/^씨앗이 맞다면 회차 /); await again(n, { op: OP, which: 'cur' }); expect(from(n)[0].text).toMatch(/^회차 /);
@@ -776,8 +798,8 @@ describe('원장 탭', () => {
   });
   it('ZE-4 현재 값을 열었는데 지금 서버의 값이 아닐 수 있으면 값 위에 그 까닭을 말한다 — 판정은 열람 응답의 것 · 다른 칸을 열거나 사정이 없으면 말하지 않는다', async () => {
     const NOW = '지금 서버의 값이 아닐 수 있습니다'; const m = await window({ ok: true, rows: [] }, row(1, { hasPrevious: true })); const see = async (o, tab = /^현재 값 열기$/) => { world.reply[REVEAL] = { ok: true, value: 'Cur#1', hideAfterSec: 30, ...o }; typeOtp(m); await press(m, tab); expect(shown(m)).toBe('Cur#1'); return from(m); };
-    for (const [o, text] of [[{ phase: 'verified', stale: true }, `이 서버에서 거부됐습니다 — ${NOW}`], [{ phase: 'verified', stale: true, staleWhy: 'elsewhere' }, `그 뒤 같은 서버의 다른 등록 · 통로에서 바뀌었습니다 — ${NOW}`], [{ phase: 'verified', stale: true, staleWhy: 'other-server' }, `이 번호가 전에 가리키던 다른 서버의 값으로 보입니다 — ${NOW}`],
-      [{ phase: 'verified', stale: false, maybe: true }, `그 뒤 전에 같은 서버였던 다른 등록 · 통로에서 바뀌었습니다(지금도 같은 서버인지는 모릅니다) — ${NOW}`], [{ phase: 'check', stale: false, maybe: true }, `그 뒤 새 값을 보냈으나 서버에 들어갔는지 아직 모릅니다 — ${NOW}`],
+    for (const [o, text] of [[{ phase: 'verified', stale: true }, `이 서버에서 거부됐습니다 — ${NOW}`], [{ phase: 'verified', stale: true, staleWhy: 'elsewhere' }, `그 뒤 같은 서버의 다른 등록 · 통로에서 다른 비밀번호가 확인됐습니다 — ${NOW}`], [{ phase: 'verified', stale: true, staleWhy: 'other-server' }, `이 번호가 전에 가리키던 다른 서버의 값으로 보입니다 — ${NOW}`],
+      [{ phase: 'verified', stale: false, maybe: true }, `그 뒤 같은 서버일 수 있는 다른 등록 · 통로에서 바뀌었습니다(같은 서버인지는 모릅니다) — ${NOW}`], [{ phase: 'check', stale: false, maybe: true }, `그 뒤 새 값을 보냈으나 서버에 들어갔는지 아직 모릅니다 — ${NOW}`],
       [{ phase: 'check', stale: false }, `그 뒤 새 값을 보냈으나 서버에 들어갔는지 아직 모릅니다 — ${NOW}`], [{ phase: 'sent', stale: false }, `그 뒤 새 값을 보냈으나 서버에 들어갔는지 아직 모릅니다 — ${NOW}`]]) expect(await see(o)).toEqual([{ text, color: 'var(--amber)' }]);
     for (const o of [{ phase: 'verified', stale: false }, { phase: 'planned', stale: false }, {}]) expect(await see(o), JSON.stringify(o)).toEqual([]);
     await see({ phase: 'verified', stale: true }); expect(from(m).length).toBe(1); await press(m, /^이전 값$/); expect(await see({ stale: true }, /^이전 값 열기$/), '이전 값에는 붙이지 않는다').toEqual([]);
@@ -844,6 +866,9 @@ describe('새 회차 탭', () => {
   const cand = (h, i, v) => h.act(() => named(h.tree, 'SecretInput')[i].props.onChange(v));
   const MAKE = /^회차 만들기/;
 
+  it('넣는 값의 규칙을 실제대로 말한다 — 거부된 뒤 다시 넣지 않는 것은 맞은 적 없는 후보뿐이다(맞았던 값은 시도 창마다 한 번 더 넣는다)', async () => {
+    const { h } = await open(); expect(h.text).toContain('한 번도 맞은 적 없는 후보는 거부되면 그 서버에 다시 넣지 않습니다(맞았던 값은 시도 창이 지난 뒤의 점검에 다시 넣습니다)'); expect(h.text).not.toContain('한 번 거부된 값은');
+  });
   it('F-7 만든 결과(바꿀 수 있는 수 · 제외 까닭)를 진행 탭으로 넘긴다 — 한 대도 못 바꾸는 회차를 정상처럼 말하지 않는다', async () => {
     const { h, made } = await open(); name(h); cand(h, 0, 'Old#1'); typeOtp(h);
     world.reply[OPS] = { ok: true, id: 'op-9', targets: 5, usable: 3, excluded: { 'in-other-op': 1, 'no-channel': 1 }, skipped: 0, missingKeys: 0, candidates: 1 };
@@ -873,6 +898,11 @@ describe('새 회차 탭', () => {
   it('E-20 OTP 를 넣은 뒤에도 만들기가 잠겨 있으면 남은 까닭을 단추에도 적는다(‘OTP 를 넣으세요’ 를 보고 넣은 사람에게 아무 말이 없었다)', async () => {
     const { h } = await open(); expect(locked(h, MAKE)).toBe(true); expect(btn(h, MAKE).props.title).toContain('작전 이름을 2자 이상'); typeOtp(h); expect(locked(h, MAKE)).toBe(true); expect(btn(h, MAKE).props.title).toContain('작전 이름을 2자 이상');
     name(h); expect(locked(h, MAKE)).toBe(false); expect(btn(h, MAKE).props.title).toBeFalsy();
+  });
+  it('설정 파일을 읽지 못하는 동안에는 만들기를 잠그고 까닭을 적는다 — 맨 위 상자는 회차를 만들지 않는다고 하는데 단추는 열려 있어, OTP 를 쓴 뒤에야 거절됐다', async () => {
+    const at = async (st) => { const { h } = await open({}, st); name(h); cand(h, 0, 'Old#1'); typeOtp(h); return [locked(h, MAKE), btn(h, MAKE).props.title || '']; };
+    for (const kind of ['corrupt', 'read-error']) expect(await at({ settingsError: { kind, reason: '설정 파일을 읽지 못했습니다' } })).toEqual([true, '설정 파일을 읽지 못했습니다(맨 위 안내)']);
+    for (const settingsError of [null, undefined]) expect(await at({ settingsError })).toEqual([false, '']);
   });
   it('H15 · F-19 장비 계정 칸은 비어 있고(비우면 장비마다 등록부의 계정) 적은 그대로 보낸다 — ESXi · iDRAC 의 안내가 다르다', async () => {
     const { h } = await open(); await press(h, /^iDRAC 관리 계정$/); const dev = () => all(h.tree, (e) => e.type === 'label' && plain(e).startsWith('바꿀 계정')).flatMap((l) => all(l, (e) => e.type === 'input'))[0];
@@ -1000,6 +1030,9 @@ describe('설정 탭', () => {
   const WAVES = (h) => all(h.tree, (e) => e.type === 'input' && e.props.placeholder === '5, 25, 100')[0].props;
   const pend = (o = {}) => ({ digest: 'd1', requestedBy: 'op2', requestedAt: 1, expiresAt: 2, weak: [{ code: 'tries-up', text: '시도 상한을 올립니다' }], changes: [], ...o });
 
+  it('시도 상한의 안내 — 다시 넣지 않는 것은 맞은 적 없는 후보뿐이고, root 는 직접 로그인과 su 를 더해 센다', async () => {
+    const h = await open(); expect(h.text).toContain('한 번도 맞은 적 없는 후보는 거부되면 그 서버 · 계정에 다시 넣지 않고(맞았던 값은 세는 시간 창이 지난 뒤의 점검에 다시 넣습니다)'); expect(h.text).toContain('root 는 직접 로그인 시도와 su 시도를 더해 셉니다'); expect(h.text).not.toMatch(/한 번 거부된 값은|두 배까지|따로 셉니다/);
+  });
   it('저장 · 승인 · 취소의 결과 한 줄은 보이는 자리로 옮긴다 — 승인 · 취소 단추는 결과 줄보다 위의 상자에 있다', async () => {
     const h = await open({ authEnabled: false, settingsPending: pend() }); expect(broughtUp(h)).toEqual([]); await press(h, /^설정 저장$/); expect(broughtUp(h).length).toBe(1); expect(broughtUp(h)[0]).toContain('바꾼 칸이 없습니다');
     world.reply[`${PUT}/approve`] = httpErr(409, '요청이 바뀌었습니다'); await press(h, /^승인/); expect(broughtUp(h)).toEqual(['요청이 바뀌었습니다']);
@@ -1280,7 +1313,7 @@ describe('버린 · 밀려난 값의 문구(v3.141)', () => {
     expect(HIST_EVENT.known).toBe('점검에서 통한 값 기록(원장의 현재 값은 그대로)'); expect(HIST_EVENT['cur-replaced']).toContain('버린 · 밀려난 값'); expect(HIST_EVENT['cur-replaced']).not.toContain('못함');
     expect(HIST_EVENT['viewed-dropped']).toBe('버린 · 밀려난 값 열람'); expect(HIST_EVENT['viewed-dropped-failed']).toBe('버린 · 밀려난 값 열람 실패');
     // 보낸 뒤 바뀌지 않은 것을 확인한 기록 — '보내지 않음' 도 '예정 값을 버림' 도 아니다(예정 값은 남아 있다)
-    expect(HIST_EVENT['cur-elsewhere']).toBe('같은 서버의 다른 등록 · 통로에서 바뀜'); expect(HIST_EVENT['cur-other-server']).toContain('다른 서버의 것으로 보임'); expect(Object.hasOwn(HIST_EVENT, 'key-moved'), '원장 옮기기는 걷어 냈다').toBe(false); expect(HIST_EVENT['not-changed']).toBe('보냈지만 바뀌지 않은 것을 확인함(예정 값은 그대로)'); expect(new Set(Object.values(HIST_EVENT)).size, '두 사건이 같은 글이면 무엇이 있었는지 가려지지 않는다').toBe(Object.keys(HIST_EVENT).length);
+    expect(HIST_EVENT['cur-elsewhere']).toBe('같은 서버의 다른 등록 · 통로에서 다른 비밀번호가 확인됨'); expect(HIST_EVENT['cur-other-server']).toContain('다른 서버의 것으로 보임'); expect(Object.hasOwn(HIST_EVENT, 'key-moved'), '원장 옮기기는 걷어 냈다').toBe(false); expect(HIST_EVENT['not-changed']).toBe('보냈지만 바뀌지 않은 것을 확인함(예정 값은 그대로)'); expect(new Set(Object.values(HIST_EVENT)).size, '두 사건이 같은 글이면 무엇이 있었는지 가려지지 않는다').toBe(Object.keys(HIST_EVENT).length);
   });
 });
 

@@ -18,7 +18,7 @@ const B = await pwBox('pwstores3130', { source: 'live' });
 const { E, L, O, R, X, db, C, HOUR, reset, row, st, val, age, precheck, plan, wave, verify } = B;
 const CS = await import('../src/pwrotate/credsync.js'); const U = await import('../src/pwrotate/unsaved.js'); const S = await import('../src/pwrotate/sanitize.js');
 const Reg = await import('../src/bmstor/registry.js'); const I = await import('../src/idrac/registry.js'); const G = await import('../src/gpu/settings.js'); const AG = await import('../src/central/agentGpuGuestConfig.js');
-const KS = await import('../src/bmusage/onboard/keyStore.js'); const ST = await import('../src/sshaccess/state.js'); const { store } = await import('../src/store.js');
+const KDB = await import('../src/keyvault/db.js'); const SV = await import('../src/security/secretVault.js'); const KS = await import('../src/bmusage/onboard/keyStore.js'); const ST = await import('../src/sshaccess/state.js'); const { store } = await import('../src/store.js');
 const emptySnap = store.snapshot; const e1 = await edgeProc('edge-1');
 after(async () => { await e1.stop(); X._setChannelsForTest(null); store.snapshot = emptySnap; try { fs.rmSync(B.tmp, { recursive: true, force: true }); } catch { /* 임시 폴더 — 남아도 된다 */ } });
 
@@ -85,7 +85,7 @@ test('① 바꾼 결과를 모르는 동안 그 줄을 다른 법인의 서버�
   assert.match(await memo(id, key), /저장 계정 갱신 안 함\(bmstor — 등록된 법인과 실행하는 곳이 회차를 만들 때와 다름 — 같은 주소의 다른 서버일 수 있어 저장 값은 그대로 둡니다\. 같은 서버이면 원장의 값을 직접 넣으세요\)/); assert.deepEqual(await see(id), NONE);
 });
 
-test('① 회차를 만든 뒤 VM 이 주소를 옮겼다 — 저장 자리는 지금의 주소로 찾는다: 내준 주소를 물려받은 다른 서버의 비밀번호는 바꾸기 전의 값과 같아도 그대로이고, 새 주소의 줄에 적는다 · 아직 그 주소를 쓰거나 지금 주소를 모르면 회차에 적힌 주소다', async () => {
+test('① 회차를 만든 뒤 VM 이 주소를 옮겼다 — 저장 자리는 지금의 주소로 찾는다: 내준 주소를 물려받은 다른 서버의 비밀번호는 바꾸기 전의 값과 같아도 그대로이고, 새 주소의 줄에 적는다 · 아직 그 주소를 쓰거나 꺼져 있으면 회차에 적힌 주소다 · 켜져 있는데 주소를 알려 오지 않으면 모른다', async () => {
   const A = '10.7.9.1'; const Z = '10.7.9.2'; const vm = 'vm:vc1:vm-1'; const me = ['vc1', 'vm-1', 'srv1', A]; const start = async () => { await fresh(); snap(me); const sv = server(A); for (const h of [Z, '172.17.0.1']) B.servers.set(h, sv); return open(vm); };
   const run = async (id) => { await precheck(id); await plan(id); await wave(id, { ackAttention: true }); assert.deepEqual(st(id, vm), ['changed', '']); return val(vm, 'root'); }; const move = (...more) => snap(me.with(3, Z), ...more);
   for (const password of [OTHERS, OLD]) { const id = await start(); move(); const other = bm('phys-7', A, { password }); const mine = bm('new-7', Z); const nw = await run(id); assert.deepEqual([raw(other).password, raw(mine).password, await see(id)], [password, nw, NONE]); }
@@ -96,15 +96,38 @@ test('① 회차를 만든 뒤 VM 이 주소를 옮겼다 — 저장 자리는 �
   { const id = await start(); move(['vc1', 'vm-2', 'clone', Z, 'I-2']); const line = bm('srv1', Z); await run(id); assert.deepEqual([raw(line).password, await see(id), await notes(id, vm)], [OLD, HOLD, KEPT]); }
   // 바꾼 뒤에 옮겼다 — 저장해 둔 줄이 이제 다른 서버의 것이다: 말하지도, 재검증이 다시 적지도 않는다
   { const id = await start(); const line = bm('srv1', A); await run(id); assert.deepEqual(await see(id), NONE); edit(line, { name: 'phys-9', password: OLD }); assert.deepEqual(await see(id), BACK, '전제 — 아직 그 VM 의 주소다'); move(); assert.deepEqual(await see(id), NONE); await again(id); assert.equal(raw(line).password, OLD); }
+  // 같은 서버의 다른 기록(짝)의 줄 — 내준 주소에 남은 줄은 이제 이 VM 에 닿지 않는다: 그 주소를 물려받은 서버의 맞는 비밀번호를 ‘바꾼 값과 다르다’ 고 하지 않는다 · 함께 옮긴 줄은 이름을 고쳐도 번호로 알아본다
+  { await fresh({ vc1: '', vcE: 'edge-1' }); snap(me); B.servers.set(Z, server(A)); const twin = bm('srv1', A, { agent: 'edge-1' }); const id = await open(vm); await run(id); assert.deepEqual(await see(id), HAND, '전제 — 이 회차가 적지 않는 짝의 줄'); move(); assert.deepEqual([await see(id), await notes(id, vm)], [NONE, []]);
+    await R.closeOp(id, {}); edit(twin, { host: Z, password: OLD }); await R.closeOp(await open(vm), {}); edit(twin, { name: 'db-main', password: OLD }); assert.deepEqual([await see(id), await notes(id, vm)], [HAND, OTHER('베어메탈 스토리지 등록부 ‘db-main’')]); }
+  // 두 번 등록한 vCenter 로도 보이는 그 VM — 게스트 계정은 번호로 찾으므로 주소를 옮겨도 그 VM 의 것이다
+  { const seen = (ip, ...ids) => { snap(...ids.map((v) => [v, 'vm-1', 'srv1', ip])); for (const v of store.snapshot.vcenters) v.instanceUuid = 'U-1'; }; const both = (ip) => seen(ip, 'vc1', 'vc2'); await fresh({ vc2: '' }); seen(A, 'vc2'); B.servers.set(Z, server(A)); await R.closeOp(await open('vm:vc2:vm-1'), {}); vcs({ vc1: '', vc2: '' }); both(A);
+    G.saveGpuGuestSettings({ enabled: true, vcenters: { vc2: { username: '', password: '', vms: { 'vc2:vm-1': { username: 'root', password: OLD } } } } }); const id = await open(vm); await run(id); const said = [HAND, OTHER('게스트 계정 설정 ‘srv1’')]; assert.deepEqual([await see(id), await notes(id, vm)], said, '전제'); both(Z); assert.deepEqual([await see(id), await notes(id, vm)], said); G.saveGpuGuestSettings({ vcenters: { vc2: { vms: { 'vc2:vm-1': null } } } }); }
+  // 회차를 만들 때 주소를 알려 오지 않던 VM — 알려 온 뒤에는 그 주소의 줄이 이 VM 의 자리다
+  { await fresh(); snap(me.with(3, '')); B.servers.set(Z, server('')); const id = await open(vm); const nw = await run(id); const line = bm('srv1', Z); assert.deepEqual(await see(id), NONE, '아직 주소를 모른다'); move(); assert.deepEqual([await see(id), await notes(id, vm)], [BACK, TURNED('bmstor')]); await again(id); assert.deepEqual([raw(line).password, await see(id)], [nw, NONE]); B.servers.delete(''); }
   // 지금 주소를 아는가
-  const T = await import('../src/pwrotate/targets.js'); const now = async (fix, ...more) => { move(...more); fix?.(store.snapshot.vms[0], store.snapshot.vcenters[0]); return (await T.movedVms())(vm, A); };
-  assert.deepEqual([await now(), await now(null, ['vc1', 'vm-2', 'x', Z, 'I-2']), await now(null, ['vc2', 'vm-2', 'x', Z, 'I-2']), await now(null, ['vc2', 'vm-1', 'srv1', Z])], [{ host: Z, sameIp: '' }, { host: Z, sameIp: 'vc' }, { host: Z, sameIp: 'any' }, { host: Z, sameIp: '' }], '두 번 등록한 vCenter 의 같은 VM 은 겹친 것이 아니다');
-  for (const [what, fix] of [['꺼짐', (v) => { v.powerState = 'POWERED_OFF'; }], ['주소를 알려 오지 않음', (v) => { v.ipAddress = ''; }], ['IPv6 만', (v) => { v.ipAddress = 'fe80::1'; }], ['끊긴 vCenter', (_, c) => { c.status = 'unreachable'; }], ['오래된 목록', (_, c) => { c.stale = true; }], ['아직 그 주소를 쓴다', (v) => { v.ipAddresses = [Z, A]; }]]) assert.equal(await now(fix), null, what);
+  const T = await import('../src/pwrotate/targets.js'); const now = async (fix, ...more) => { move(...more); fix?.(store.snapshot.vms[0], store.snapshot.vcenters[0]); const m = (await T.movedVms())(vm, A); return m && [m.host, m.sameIp]; };
+  assert.deepEqual([await now(), await now(null, ['vc1', 'vm-2', 'x', Z, 'I-2']), await now(() => vcs({ vc1: '', vc2: '' }), ['vc2', 'vm-2', 'x', Z, 'I-2']), await now(() => { for (const c of store.snapshot.vcenters) c.instanceUuid = 'U-1'; }, ['vc2', 'vm-1', 'srv1', Z]), await now(null, ['vc2', 'vm-1', 'srv1', Z])], [[Z, ''], [Z, 'vc'], [Z, 'any'], [Z, ''], [Z, 'any']], '두 번 등록한 vCenter 의 같은 VM 은 겹친 것이 아니다 · 파일을 베껴 다른 vCenter 에 올린 복제본은 고유 번호가 같아도 다른 VM 이다');
+  assert.deepEqual([await now((v) => { v.ipAddresses = ['172.17.0.1', Z]; }), (await T.movedVms())(vm, '')], [[Z, ''], { host: Z, ips: [Z, '172.17.0.1'], sameIp: '' }], '주소가 여럿이면 대표 주소다 · 회차에 적힌 주소가 없어도 지금 주소는 안다');
+  for (const [what, fix] of [['템플릿', (v) => { v.template = true; }], ['꺼짐', (v) => { v.powerState = 'POWERED_OFF'; }], ['아직 그 주소를 쓴다', (v) => { v.ipAddresses = [Z, A]; }]]) assert.equal(await now(fix), null, what);
+  // 켜져 있는데 IPv4 주소를 알려 오지 않는다 — 옮긴 것인지 아직 답하지 않는 것인지 모른다: 회차에 적힌 주소를 이미 다른 서버가 쓸 수 있다
+  for (const [what, fix] of [['주소를 알려 오지 않음', (v) => { v.ipAddress = ''; }], ['IPv6 만', (v) => { v.ipAddress = 'fe80::1'; }]]) assert.deepEqual(await now(fix), [A, '?'], what);
+  // 마지막에 본 주소는 다르지만 지금도 그런지, 그 주소를 누가 또 쓰는지는 모른다 — 회차에 적힌 옛 주소로 되돌아가지 않는다
+  for (const [what, fix] of [['끊긴 vCenter', (_, c) => { c.status = 'unreachable'; }], ['오래된 목록', (_, c) => { c.stale = true; }], ['같은 곳에서 도는 vCenter 의 목록이 아직 없다', () => { store.snapshot.vcenters.push({ id: 'vc2', status: 'pending' }); }], ['첫 수집 전', () => { store.snapshot.initial = true; }]]) assert.deepEqual(await now(fix), [Z, '?'], what);
+  for (const [what, fix] of [['해 봤는데 닿지 않는 vCenter', () => { store.snapshot.vcenters.push({ id: 'vc2', status: 'unreachable' }); }], ['다른 엣지가 맡은 vCenter', () => { vcs({ vc1: '', vcE: 'edge-1' }); store.snapshot.vcenters.push({ id: 'vcE', status: 'pending' }); }]]) assert.deepEqual(await now(fix), [Z, ''], what);
   const get = store.get; store.get = () => { throw new Error('못 읽음'); }; try { assert.equal((await T.movedVms())(vm, A), null); } finally { store.get = get; }
   // 법인 엣지도 자기 등록부에서 지금의 주소로 찾는다
-  await fresh({ vcE: 'edge-1' }); const [far, here] = ['10.8.9.1', '10.8.9.2']; const acc = { root: OLD }; await e1.call('net', { set: { [far]: { acc }, [here]: { acc } } }); await e1.call('bm', { rows: [{ name: 'phys-7', host: far, password: OLD }, { name: 'new-7', host: here, password: OLD }] });
-  snap(['vcE', 'vm-7', 'srv7', far, 'I-7']); const id = await open('vm:vcE:vm-7'); snap(['vcE', 'vm-7', 'srv7', here, 'I-7']); await driveEdges(E, R.startPrecheck(id), [e1]); await plan(id); await driveEdges(E, R.startWave(id, { by: 'alice', ackAttention: true }), [e1]); assert.deepEqual(st(id, 'vm:vcE:vm-7'), ['changed', '']);
-  const { bm: kept } = await e1.call('stored'); assert.deepEqual([kept[far], kept[here]], [OLD, await val('vm:vcE:vm-7', 'root')]);
+  await fresh({ vcE: 'edge-1' }); const [far, here, far8, both] = ['10.8.9.1', '10.8.9.2', '10.8.9.3', '10.8.9.4']; const acc = { root: OLD }; const acc8 = { root: OLD }; await e1.call('net', { set: { [far]: { acc }, [here]: { acc }, [far8]: { acc: acc8 }, [both]: { acc: acc8 } } }); await e1.call('bm', { rows: [{ name: 'phys-7', host: far, password: OLD }, { name: 'new-7', host: here, password: OLD }, { name: 'srv8', host: both, password: OLD, vcenterId: 'vcE' }] });
+  const [v7, v8] = ['vm:vcE:vm-7', 'vm:vcE:vm-8']; snap(['vcE', 'vm-7', 'srv7', far, 'I-7'], ['vcE', 'vm-8', 'srv8', far8, 'I-8']); const id = await open([v7, v8]); snap(['vcE', 'vm-7', 'srv7', here, 'I-7'], ['vcE', 'vm-8', 'srv8', both, 'I-8'], ['vcE', 'vm-9', 'clone', both, 'I-9']); await driveEdges(E, R.startPrecheck(id), [e1]); await plan(id); await driveEdges(E, R.startWave(id, { by: 'alice', ackAttention: true }), [e1]); assert.deepEqual([st(id, v7), st(id, v8)], [['changed', ''], ['changed', '']]);
+  const { bm: kept } = await e1.call('stored'); assert.deepEqual([kept[far], kept[here]], [OLD, await val(v7, 'root')]); assert.deepEqual([kept[both], await see(id), (await notes(id, v7)).length, (await notes(id, v8)).length], [OLD, HOLD, 0, 1], '옮겨 간 주소를 다른 VM 도 쓴다 — 누구의 줄인지 몰라 적지 않고 말한다');
+});
+
+test('① 법인 엣지의 등록부 — 이 포탈이 겹치는지 아직 몰라 적지 말라고 한 줄도, 분명해지면 재검증이 다시 묻고 엣지가 적는다: 법인을 적지 않은 줄까지(예전에는 엣지가 ‘같은 서버인지 모른다’ 고 한 것으로 굳었다). 이 서버가 쓴 적 없는 비밀번호가 든 줄은 다른 서버의 것일 수 있어 덮지도 말하지도 않는다', async () => {
+  let n = 0; for (const [vcenterId, password] of [['vcE', OLD], ['', OLD], ['', OTHERS]]) {
+    n += 1; const [far, here] = [`10.8.7.${n}1`, `10.8.7.${n}2`]; const key = 'vm:vcE:vm-5'; await fresh({ vcE: 'edge-1', vcF: 'edge-1' }); const acc = { root: OLD }; await e1.call('net', { set: { [far]: { acc }, [here]: { acc } } }); await e1.call('bm', { rows: [{ name: `srv5-${n}`, host: here, password, vcenterId }] }); const put = (ip, ready) => { snap(['vcE', 'vm-5', 'srv5', ip, 'I-5']); store.snapshot.vcenters.push({ id: 'vcF', status: ready ? 'connected' : 'pending', instanceUuid: 'U-vcF' }); };
+    put(far, true); const id = await open([key]); await driveEdges(E, R.startPrecheck(id), [e1]); await plan(id); put(here, false); await driveEdges(E, R.startWave(id, { by: 'alice', ackAttention: true }), [e1]); assert.deepEqual(st(id, key), ['changed', '']); const kept = async () => (await e1.call('stored')).bm[here]; const now = await val(key, 'root');
+    const mine = password === OLD; assert.deepEqual([await kept(), await see(id)], [password, mine ? HOLD : NONE]); if (mine) assert.match((await notes(id, key)).join(), /아직 확인하지 못해.*법인 엣지 edge-1/); put(here, true); if (mine) assert.match((await notes(id, key)).join(), /아직 확인하지 못해.*법인 엣지 edge-1/, '다시 묻기 전까지는 바꾸던 때의 답이다');
+    age(HOUR); await driveEdges(E, R.startVerify(id, { re: true }), [e1]); assert.deepEqual([await kept(), await see(id)], [mine ? now : OTHERS, NONE], `법인 ‘${vcenterId}’`);
+  }
 });
 
 /* ═══ ② 같은 주소의 다른 등록 ═══ */
@@ -117,7 +140,7 @@ test('② 같은 주소의 다른 줄 — 같은 자리(주소 · 포트)의 줄
   for (const [what, o] of [['포트로 나뉜 다른 서버', { name: 'other', port: 2222 }], ['다른 망의 같은 주소', { vcenterId: 'vcE', agent: 'edge-1' }], ['다른 계정', { username: 'svc' }], ['대소문자가 다른 계정', { username: 'Root' }], ['이미 바꾼 값', { password: sv.acc.root }], ['사람이 넣은 다른 값', { password: OTHERS }], ['주소만 등록', { addrOnly: true, password: '' }]]) assert.deepEqual(await add(o), [NONE, []], what);
   // 여럿이면 자리마다 한 줄 — 서버 수는 하나다. 재검증은 로그인을 확인한 뒤 자기 자리의 줄만 다시 적는다
   const more = [bm('srv1', ip, { port: 2222 }), bm('alias-9', ip)]; assert.deepEqual([await see(id), (await notes(id, key)).length], [[0, 0, 1, 1, 0, 0, 1], 2]); await again(id); assert.deepEqual([raw(more[0]).password, raw(more[1]).password, await see(id)], [OLD, sv.acc.root, HAND]);
-  assert.equal((await R.closeOp(id, {})).unsavedLeft, 1); edit(more[0], { password: sv.acc.root }); assert.deepEqual(await see(id), NONE); for (const k of more) drop(k);
+  assert.deepEqual((({ unsavedLeft, handLeft }) => [unsavedLeft, handLeft])(await R.closeOp(id, {})), [undefined, 1]); edit(more[0], { password: sv.acc.root }); assert.deepEqual(await see(id), NONE); for (const k of more) drop(k);
   // 바꾼 줄을 지우고 다시 등록했다 — 이름이 같든 다르든 그 주소의 줄이다
   drop(key); assert.deepEqual(await see(id), NONE); for (const name of ['srv1', 'brand-new']) assert.deepEqual(await add({ name }), [BACK, TURNED('bmstor')], name);
   assert.equal(JSON.stringify(await notes(id, key)).includes(sv.acc.root), false);
@@ -147,19 +170,29 @@ test('③ VM 으로 바꾼 서버의 등록 줄이 공통 계정으로 접속한
   // 쓰는 기능을 좁혀 둔 계정도 그 기능은 그 값으로 접속한다
   assert.ok(KS.saveAccount({ id: acc, username: 'root', password: OLD, features: ['bm-usage'] }, { by: 'a' }).ok); assert.deepEqual(KS.accountById(acc).features, ['bm-usage'], '전제'); assert.deepEqual(await look(), [HAND, SH]);
   // 공통 계정의 비밀번호를 풀지 못한다 · 공통 계정 파일째 읽지 못한다 — ‘맞다’ 도 ‘다르다’ 도 아니다
-  const byRef = bm('srv1', ip, { password: '', keyRef: 'k_0123456789ab', bindApproved: true }); assert.deepEqual([raw(byRef).keyRef, await look()], ['k_0123456789ab', [HAND, SH]], '전제 — 키로 붙는 줄에는 읽을 비밀번호가 없다');
+  const byRef = bm('SRV1.corp.local', ip, { password: '', keyRef: 'k_0123456789ab', bindApproved: true }); assert.deepEqual([raw(byRef).keyRef, await look()], ['k_0123456789ab', [HAND, SH]], '전제 — 키로 붙는 줄(이름이 달라 말하면 드러난다)에는 읽을 비밀번호가 없다');
+  // 다른 주소에 있는 짝(같은 서버의 다른 기록)의 줄도 같다 — 키로 붙으면 키 저장소를 못 읽는 동안에도 ‘비밀번호를 읽지 못함’ 이 아니다
+  const twin = bm('srv1', '10.7.0.44', { password: '', keyRef: 'k_0123456789ab', bindApproved: true }); const pair = async () => (await (await CS.storeView({ split: false })).others(light(id, 'vm:vc1:vm-1'), 'root', [{ reg: twin, host: '10.7.0.44', port: 22, corp: 'vc1', place: '', name: 'srv1' }])).filter((x) => x.at.includes('srv1') && x.how !== 'shared').map((x) => x.state); assert.deepEqual(await pair(), []);
   const F = path.join(B.tmp, 'ssh-keys.json'); const was = fs.readFileSync(F, 'utf8'); const mute = [console.warn, console.error]; console.warn = () => {}; console.error = () => {}; const put = (text) => { fs.writeFileSync(F, text); KS._resetKeyStoreForTest(); }; const UNREAD = [[0, 0, 0, 0, 1, 0, 0], ['저장된 비밀번호를 읽지 못함(베어메탈 스토리지 등록부 ‘srv1’)']];
   try { const j = JSON.parse(was); const a = j.accounts.find((x) => x.id === acc); a.password = a.password.slice(0, -6) + (a.password.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA'); put(JSON.stringify(j)); assert.equal(KS.accountPasswordLost(acc), true, '전제'); assert.deepEqual(await look(), UNREAD);
-    fs.rmSync(F); /* 시나리오: 파일 자리에 폴더 — 읽기 오류 */ fs.mkdirSync(F); KS._resetKeyStoreForTest(); assert.ok(KS.keyStoreLoadError(), '전제'); assert.deepEqual(await look(), UNREAD);
-  } finally { fs.rmSync(F, { recursive: true, force: true }); /* 시나리오: 되돌린다 */ put(was); [console.warn, console.error] = mute; } assert.deepEqual(await look(), [HAND, SH]); drop(byRef);
+    fs.rmSync(F); /* 시나리오: 파일 자리에 폴더 — 읽기 오류 */ fs.mkdirSync(F); KS._resetKeyStoreForTest(); assert.ok(KS.keyStoreLoadError(), '전제'); assert.deepEqual(await look(), UNREAD); assert.deepEqual(await pair(), ['unreadable'], '공통 계정의 줄(srv1) 하나만');
+    const gate = bm('nat-1', ip, { port: 2022, username: 'svc' }); assert.deepEqual(await look(), [NONE, []], '같은 서버인지도 모르는 줄은 읽지 못했다고도 하지 않는다'); drop(gate); assert.deepEqual(await look(), UNREAD);
+  } finally { fs.rmSync(F, { recursive: true, force: true }); /* 시나리오: 되돌린다 */ put(was); [console.warn, console.error] = mute; } assert.deepEqual(await look(), [HAND, SH]); drop(byRef); drop(twin);
   // 같은 주소에 SSH 포트로 갈라진 줄이 있으면 어느 줄이 이 서버인지 모른다 — 공통 계정의 값이 바꾸기 전의 값일 때만, 단정하지 않고 말한다(말이 통째로 사라지던 것 — 그 줄의 수집은 거부되고 공통 계정이 멈춘다)
   const nat = bm('nat-1', ip, { port: 2022, username: 'svc' }); const LOOSE = ['주소는 같지만 같은 서버인지 알 수 없는 등록 항목이, 바꾸기 전의 비밀번호를 쓰는 공통 계정으로 접속함(베어메탈 스토리지 등록부 ‘srv1’ — 같은 서버면 이 서버에 따로 새 비밀번호를 넣고, 다른 서버면 그대로 두세요)']; assert.deepEqual(await look(), [HOLD, LOOSE]);
   assert.ok(KS.saveAccount({ id: acc, password: OTHERS }, { by: 'a' }).ok); assert.deepEqual(await look(), [NONE, []], '바꾸기 전의 값이 아니면 다른 서버의 공통 계정일 수 있다'); assert.ok(KS.saveAccount({ id: acc, password: sv.acc.root }, { by: 'a' }).ok); assert.deepEqual(await look(), [NONE, []], '바꾼 값'); assert.ok(KS.saveAccount({ id: acc, password: OLD }, { by: 'a' }).ok); assert.deepEqual(await look(), [HOLD, LOOSE]); drop(nat); assert.deepEqual(await look(), [HAND, SH]);
   // 법인 지정으로 물려받는 줄 — 승인해야 그 계정으로 접속한다
-  drop(key); const inh = bm('srv1', ip, { password: '', addrOnly: true }); const root = shared(); assert.ok(ST.setAssign('vc1', 'all', { account: root, auth: '' }, { by: 'a' }).ok); assert.deepEqual(await look(), [NONE, []], '승인 전'); const y = Reg.setBmServerInherit(inh.slice(3), { on: true }); assert.ok(y.ok, y.reason); assert.deepEqual(await look(), [HAND, SH]); assert.ok(ST.setAssign('vc1', 'all', null, { by: 'a' }).ok);
+  drop(key); const inh = bm('srv1', ip, { password: '', addrOnly: true }); const root = shared(); assert.ok(ST.setAssign('vc1', 'all', { account: root, auth: '' }, { by: 'a' }).ok); assert.deepEqual(await look(), [NONE, []], '승인 전'); const y = Reg.setBmServerInherit(inh.slice(3), { on: true }); assert.ok(y.ok, y.reason); assert.deepEqual(await look(), [HAND, SH]);
+  { const was2 = fs.readFileSync(F, 'utf8'); const m2 = [console.warn, console.error]; console.warn = () => {}; console.error = () => {}; try { fs.rmSync(F); /* 시나리오: 파일 자리에 폴더 — 읽기 오류 */ fs.mkdirSync(F); KS._resetKeyStoreForTest(); assert.ok(KS.keyStoreLoadError(), '전제'); assert.deepEqual(await look(), UNREAD, '물려받은 계정을 못 읽는다'); } finally { fs.rmSync(F, { recursive: true, force: true }); /* 시나리오: 되돌린다 */ fs.writeFileSync(F, was2); KS._resetKeyStoreForTest(); [console.warn, console.error] = m2; } assert.deepEqual(await look(), [HAND, SH]); }
+  assert.ok(ST.setAssign('vc1', 'all', null, { by: 'a' }).ok);
+  // 겹치는지 아직 모르는 동안(vCenter 의 첫 수집 전) — 단정하지 않고 기다리라고 한다
+  { const w = bm('srv1', ip, { password: '', addrOnly: true }); link(w, acc); drop(inh); const ref = row(id, 'vm:vc1:vm-1').ref; db.run('UPDATE op_targets SET ref = ? WHERE op_id = ?', JSON.stringify({ ...JSON.parse(ref), sameIp: '?' }), id); assert.deepEqual(await look(), [HOLD, ['같은 주소를 쓰는 다른 VM 이 있는지 아직 확인하지 못해 새 비밀번호를 적지 않은 등록 항목이 있음(베어메탈 스토리지 등록부 ‘srv1’ — VM 목록을 다시 받은 뒤 ‘재검증’ 을 누르면 다시 가립니다)']]); db.run('UPDATE op_targets SET ref = ? WHERE op_id = ?', ref, id); assert.deepEqual(await look(), [HAND, SH]); drop(w); }
   // SSH 키로 붙는 줄 · 키만 있는 공통 계정 + ‘비밀번호’ 고정(이 줄의 자기 비밀번호로 붙는다)
   const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }); const k = KS.addKey({ name: 'k1', privateKey }, { by: 'a' }); assert.ok(k.ok, k.reason);
-  drop(inh); const byKey = bm('srv1', ip); assert.deepEqual(await look(), [BACK, TURNED('bmstor')], '전제 — 자기 비밀번호(이 회차가 적는 줄)'); assert.ok(Reg.setBmServerKeyRef(byKey.slice(3), k.key.id).ok); assert.deepEqual(await look(), [NONE, []], '키로 붙는다');
+  const byKey = bm('srv1', ip); assert.deepEqual(await look(), [BACK, TURNED('bmstor')], '전제 — 자기 비밀번호(이 회차가 적는 줄)');
+  { KDB._resetVaultDbForTest(); const DB = path.join(B.tmp, 'keyvault.db'); const was3 = fs.readFileSync(DB); const m3 = [console.warn, console.error]; const swap = (b) => { KDB._resetVaultDbForTest(); for (const x of ['-wal', '-shm']) fs.rmSync(DB + x, { force: true }); /* 시나리오: 저장소 파일이 바뀐다 */ fs.writeFileSync(DB, b); SV.saveSecretsPolicy({ mode: 'plain' }); Reg.listBmServersRaw(); SV.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); Reg.listBmServersRaw(); }; console.warn = () => {}; console.error = () => {};
+    try { swap('garbage'.repeat(3000)); assert.ok(raw(byKey).vaultIssue, '전제 — 못 읽는다'); assert.deepEqual(await look(), [[0, 0, 0, 0, 1, 0, 0], ['저장된 비밀번호를 읽지 못함(bmstor)']], '이 회차가 적는 줄 — 한 번만 말한다'); } finally { swap(was3); [console.warn, console.error] = m3; } assert.deepEqual(await look(), [BACK, TURNED('bmstor')]); }
+   assert.ok(Reg.setBmServerKeyRef(byKey.slice(3), k.key.id).ok); assert.deepEqual(await look(), [NONE, []], '키로 붙는다');
   drop(byKey); const pin = bm('srv1', ip); link(pin, shared({ password: '', keyRef: k.key.id })); edit(pin, { password: OLD, osAuth: 'password', bindApproved: true }); assert.equal(raw(pin).osAuth, 'password', '전제'); assert.deepEqual(await look(), [BACK, TURNED('bmstor')]);
   // Windows 지정이 WinRM 이면 키가 있는 공통 계정도 비밀번호로 접속한다
   await fresh(); const w = '10.7.0.14'; snap(['vc1', 'vm-4', 'win4', w, 'I-4', WIN]); server(w, { Administrator: OLD }, { family: 'windows' }); const wa = shared({ os: 'windows', logon: 'local', username: 'Administrator', password: OLD, keyRef: k.key.id }); const wl = bm('win4', w, { os: 'windows', username: 'Administrator', password: '', addrOnly: true });
@@ -199,6 +232,7 @@ test('③ 이 회차가 적지 않는 줄(법인 엣지가 수집한다)은 이�
 test('④ 원장의 값이 지금 것인지 의심스러우면 다른 자리의 값이 틀렸다고 말하지 않는다 · 저장하는 곳이 없는 ESXi · 데모 — 못 읽은 등록부는 한 번만 말한다', async () => {
   await fresh(); const ip = '10.7.0.8'; snap(['vc1', 'vm-1', 'srv1', ip]); server(ip); const key = bm('srv1', ip, { agent: 'edge-1' }); const vm = 'vm:vc1:vm-1'; const id = await change(vm); assert.deepEqual(await see(id), HAND, '전제'); const doubt = (v) => db.run('UPDATE ledger SET doubt = ? WHERE key = ?', v, vm);
   doubt(Date.now() + 1000); assert.deepEqual(await see(id), NONE, '다른 번호에서 바뀌었을 수 있다 — 시키는 대로 하면 맞는 값을 옛 값으로 덮는다'); doubt(1); assert.deepEqual(await see(id), HAND, '그 뒤에 다시 확인했다'); doubt(null);
+  doubt(Date.now() + 1000); db.run('UPDATE ledger SET doubt_near = 1 WHERE key = ?', vm); assert.deepEqual(await see(id), HAND, '같은 서버일 수 있을 뿐인 기록의 의심은 보이기만 한다(8차 재현 — 어긋난 저장 비밀번호를 말하지 않게 됐다)'); doubt(null); db.run('UPDATE ledger SET doubt_near = NULL WHERE key = ?', vm);
   const at = { reg: 'esxi:vc1:h1', key: 'esxi:vc1:h1', host: ip, family: 'esxi', channel: 'esxi' }; assert.deepEqual(await CS.storeView().others(at, 'root', []), []);
   // 추가 대상(주소만 넣은 줄)은 자기 줄이 등록부에 없다 — 이름이 같을 때만 그 서버의 등록 줄로 본다
   const extra = (name) => CS.storeView().others({ key: 'x:9', reg: 'x:9', host: ip, port: 22, channel: 'ssh', family: 'linux', exec: 'local', corp: 'vc1', name }, 'root', []); assert.deepEqual([(await extra('srv1')).length, (await extra('srv2')).length], [1, 0]);
@@ -221,13 +255,13 @@ test('⑤ 짝 표가 없던 판이 만든 회차도 그 줄에 적힌 짝으로 
 test('⑤ vCenter 를 다시 세워 같은 번호를 다른 VM 이 이어받았다 — 앞 VM 의 회차는 뒤 VM 의 맞는 비밀번호를 ‘바꾼 값과 다르다’ 고 하지 않는다(게스트 설정 · 엣지가 알려 온 것 · 등록 줄에서 본 VM 모두)', async () => {
   await fresh(); const ip = '10.7.0.10'; const vm = 'vm:vc1:vm-1'; snap(['vc1', 'vm-1', 'srv1', ip]); server(ip); const key = bm('srv1', ip, { username: 'svc' }); const id = await change(vm);
   const guest = (password) => G.saveGpuGuestSettings({ vcenters: { vc1: { username: '', password: '', vms: { 'vc1:vm-1': { username: 'root', password } } } } }); guest(OTHERS); db.run('UPDATE ledger SET seen = ? WHERE key = ?', L.seenMark(id, '?'), vm); assert.deepEqual(await see(id), HAND, '전제 — 저장하지 못한 채 다른 값이 있다');
-  const tell = (code) => db.run('UPDATE op_targets SET edge_unsaved = ? WHERE op_id = ?', code ? JSON.stringify({ root: code }) : null, id); tell('write-failed'); assert.deepEqual(await see(id), [0, 1, 0, 1, 0, 0, 1], '전제 — 엣지도 저장하지 못했다고 했다');
+  const tell = (code) => db.run('UPDATE op_targets SET edge_unsaved = ?, exec = ? WHERE op_id = ?', code ? JSON.stringify({ root: code }) : null, code ? 'edge:edge-1' : 'local', id); tell('write-failed'); assert.deepEqual(await see(id), [0, 1, 0, 1, 0, 0, 1], '전제 — 엣지도 저장하지 못했다고 했다');
   const now = db.get('SELECT at FROM recs WHERE key = ?', vm).at; const heir = (at) => { db.run("DELETE FROM recs WHERE key = 'vm:vc1:vm-1~2'"); db.run("INSERT INTO recs (key, reg, host, vc_uuid, vc_addr, vm_uuid, spot, corp, place, name, port, at) VALUES ('vm:vc1:vm-1~2', ?, ?, 'U-9', '', 'I-9', 'v\nI-9', 'vc1', 'local', 'srv1', 0, ?)", vm, ip, at); };
   heir(now - 5); assert.deepEqual(await see(id), [0, 1, 0, 1, 0, 0, 1], '앞서 쓰던 기록은 상관없다'); heir(now + 5); assert.deepEqual([await see(id), await notes(id, vm)], [NONE, []]); tell(''); assert.deepEqual(await see(id), NONE);
   // 등록 줄로 바꾼 회차에서 본 그 VM — 번호가 뒤 VM 의 것이면 그 게스트 계정은 이 서버의 것이 아니다
   drop(key); await fresh(); snap(['vc1', 'vm-1', 'srv1', ip]); server(ip); const k2 = bm('srv1', ip); guest(OLD); const two = await change(k2); assert.deepEqual(await see(two), HAND, '전제'); heir(Date.now() + 1000); assert.deepEqual(await see(two), NONE);
   // 등록 줄을 다른 서버의 주소로 고쳐 번호를 이어 쓴 것은 다르다 — 엣지는 주소로 찾으므로, 앞 서버의 자리는 그대로 앞 서버의 것이다
-  G.saveGpuGuestSettings({ vcenters: { vc1: { vms: { 'vc1:vm-1': null } } } }); db.run("UPDATE op_targets SET edge_unsaved = '{\"root\":\"differs\"}' WHERE op_id = ?", two); db.run("INSERT INTO recs (key, reg, host, vc_uuid, vc_addr, vm_uuid, spot, corp, place, name, port, at) VALUES (?, ?, '10.7.0.77', '', '', '', 'p\n10.7.0.77\n22', 'vc1', 'local', 'srv9', 22, ?)", `${k2}~2`, k2, Date.now() + 5000); assert.deepEqual(await see(two), HAND);
+  G.saveGpuGuestSettings({ vcenters: { vc1: { vms: { 'vc1:vm-1': null } } } }); db.run("UPDATE op_targets SET edge_unsaved = '{\"root\":\"differs\"}', exec = 'edge:edge-1' WHERE op_id = ?", two); db.run("INSERT INTO recs (key, reg, host, vc_uuid, vc_addr, vm_uuid, spot, corp, place, name, port, at) VALUES (?, ?, '10.7.0.77', '', '', '', 'p\n10.7.0.77\n22', 'vc1', 'local', 'srv9', 22, ?)", `${k2}~2`, k2, Date.now() + 5000); assert.deepEqual(await see(two), HAND);
 });
 
 /* ═══ ⑥ 법인 엣지 ═══ */
@@ -261,8 +295,11 @@ test('⑥ 엣지의 알림은 중앙이 물었을 때만 — 묻지 않는 옛 �
   const web = mk('web05'); const v = { key: 'vm:vc1:vm-5', vcenterId: 'vc1', host: '10.7.2.1', port: 0, channel: 'guest', family: 'linux' }; const vm = (o) => call({ targets: [{ ...v, ...o }], results: [{ key: v.key, state: 'changed', accounts: [{ account: 'root', state: 'changed' }] }], secrets: { [v.key]: { plan: { root: NEW } } } }); assert.deepEqual([short(await vm({ names: ['Web05'], family: 'windows' })), raw(web).password], [[0, 1, { 'not-found': 1 }, []], OLD], '운영체제가 다르다'); assert.deepEqual([short(await vm({ names: ['web06'] })), raw(web).password], [[1, 1, { 'not-found': 1 }, []], NEW], '같은 주소의 줄은 이름이 달라도 적는다(게스트 계정은 등록돼 있지 않다)');
   // 법인을 모르는 줄이 공통 계정으로 붙는다 — 이름까지 같으면 그 서버라고 말하고, 다르거나 이름을 모르면(옛 중앙) 바꾸기 전의 값일 때만 단정하지 않고 알린다
   edit(web, { vcenterId: '', password: '', addrOnly: true }); const acc5 = shared(); link(web, acc5); const tried = { tries: [{ account: 'root', fp: 'f', value: OLD }] }; for (const [o, want] of [[{ names: ['Web05'] }, ['shared-cred']], [{ names: ['web06'], ...tried }, ['same-host-unsure']], [{ ...tried }, ['same-host-unsure']], [{ names: ['web06'] }, []]]) assert.deepEqual((await vm(o)).unsaved, want.map((code) => ({ key: v.key, account: 'root', code })), `${JSON.stringify(o)} — 값도 지문도 싣지 않는다`);
-  Reg.setBmServerCredRef(web.slice(3), ''); edit(web, { vcenterId: 'vc1', addrOnly: false, password: OLD });
-  G.saveGpuGuestSettings({ vcenters: { vc1: { vms: { 'vc1:vm-5': { username: 'root', password: OLD } } } } }); const GF = path.join(B.tmp, 'gpu-guest.json'); console.warn = () => {}; console.error = () => {}; fs.renameSync = (x, y) => { if (y === GF) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return mv(x, y); }; let both; try { both = await vm({ names: ['Web05'] }); } finally { fs.renameSync = mv; console.warn = mute; console.error = mute2; } assert.deepEqual(both.unsaved.map((u) => [u.account, u.code]), [['root', 'write-failed']], '적지 못한 것이 먼저다 — 다른 자리의 말로 덮으면 다시 저장할 길이 없다'); assert.deepEqual(short(await vm({ names: ['Web05'] })).slice(0, 1), [1]);
+  // 첫 검증(뒤늦은 확정)은 바꾸기 전의 값을 모른다 — 함께 온 지문으로 가린다
+  const first = async (was) => (await call({ mode: 'verify', markKey: 'k1', targets: [{ ...v, names: ['web06'] }], results: [{ key: v.key, state: 'changed', accounts: [{ account: 'root', state: 'changed' }] }], secrets: { [v.key]: { verify: [{ account: 'root', value: NEW }], was: { root: [L.edgeMark('k1', was)] } } } })).unsaved.map((u) => u.code); assert.deepEqual([await first(OLD), await first(OTHERS)], [['same-host-unsure'], []]);
+  // 같은 서버인지 모르는 줄이 먼저 있어도, 확실한 줄의 까닭을 말한다(한 계정에 하나만 싣는다)
+  const sure = mk('web05', { password: '', credRef: acc5, bindApproved: true }); assert.deepEqual((await vm({ names: ['web06'], ...tried })).unsaved.map((u) => u.code), ['shared-cred']); drop(sure); drop(web); const line = mk('web05');
+  G.saveGpuGuestSettings({ vcenters: { vc1: { vms: { 'vc1:vm-5': { username: 'root', password: OLD } } } } }); const GF = path.join(B.tmp, 'gpu-guest.json'); console.warn = () => {}; console.error = () => {}; fs.renameSync = (x, y) => { if (y === GF) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return mv(x, y); }; let both; try { both = await vm({ names: ['Web05'] }); } finally { fs.renameSync = mv; console.warn = mute; console.error = mute2; } assert.deepEqual([both.unsaved.map((u) => [u.account, u.code]), raw(line).password], [[['root', 'write-failed']], NEW], '게스트 설정에 적지 못한 것이다 — 같은 주소의 등록 줄에는 적었어도 알린다'); assert.deepEqual(short(await vm({ names: ['Web05'] })).slice(0, 1), [1]);
 });
 
 test('⑥ 회신 정제와 합계 — 서버마다 알려 온 것은 회차 메모의 수에서 빼고(모자라면 남은 만큼), 알려 오지 않는 옛 엣지의 수는 그대로다', () => {
@@ -277,4 +314,51 @@ test('⑥ 회신 정제와 합계 — 서버마다 알려 온 것은 회차 메�
 test('⑦ 아직 한 대도 확정하지 않은 회차는 짝을 찾지 않는다 · 확정한 것이 있어도 조각마다 한 번이다(서버 수만큼 묻지 않는다)', async () => {
   await fresh(); const keys = Array.from({ length: 12 }, (_, i) => { server(`10.7.3.${i + 1}`); return bm(`n${i + 1}`, `10.7.3.${i + 1}`); }); const all = db.all; let n = 0; const count = async (fn) => { n = 0; db.all = (q, ...a) => { if (/\btwins\b/.test(q)) n += 1; return all.call(db, q, ...a); }; try { await fn(); } finally { db.all = all; } return n; };
   const id = await open(keys); await precheck(id); await plan(id); assert.equal(await count(async () => U.unsavedOf(await O.opRow(id))), 0); await wave(id, { ackAttention: true }); assert.equal(await val(keys[0], 'root'), B.servers.get('10.7.3.1').acc.root, '전제'); const many = await count(async () => U.unsavedOf(await O.opRow(id))); assert.ok(many >= 1 && many <= 4, `짝 표를 ${many}번 물었다`);
+});
+
+/* ═══ 담당이 아닌 엣지에 남은 게스트 계정 설정 ═══ */
+
+test('엣지로 보내는 게스트 계정 설정은 그 vCenter 를 맡은 엣지의 것에만 적는다 — 담당을 넘긴 뒤 남은 앞 엣지의 설정에 적으면 그 엣지가 새 비밀번호를 내려받는다', async () => {
+  const DC = await import('../src/datacenter/store.js'); const key = 'vm:vcA:vm-1'; const cfg = (...ids) => ({ enabled: true, vcenters: Object.fromEntries(ids.map((v) => [v, { enabled: true, username: 'root', password: OLD, vms: {} }])) });
+  const has = () => AG.listAssignedGpuGuestAgents().map((x) => x.agent).filter((a) => JSON.stringify(AG.getAssignedGpuGuest(a)).includes(NEW)).sort(); let n = 0;
+  const run = async (map, copies, { group = null, before = () => {} } = {}) => {
+    DC.resetDatacenters(); await fresh(map); snap(['vcA', 'vm-1', 'a-vm', `10.7.90.${n += 1}`]); if (group) { DC.addDatacenter({ id: 'kr', name: 'kr' }); for (const vc of group) DC.setVcenterDatacenter(vc, 'kr'); }
+    for (const [agent, ids] of Object.entries(copies)) AG.setAssignedGpuGuest(agent, cfg(...ids)); const id = await open(key); const t = light(id, key); before();
+    const places = (await CS.storeView()(t, 'root')).filter((p) => p.where === 'gpu-guest-edge').length; const [r] = await CS.syncStoredMany([{ row: t, account: 'root', value: NEW }]); CS.flushGuestCopies(); return [r.updated, r.skipped.map((x) => x.code), r.failed.length, has(), places];
+  };
+  const W = 'gpu-guest-edge'; const M = 'edge-moved';
+  assert.deepEqual(await run({ vcA: 'edge-5', vcB: 'edge-1' }, { 'edge-1': ['vcA', 'vcB'], 'edge-5': ['vcA'] }), [[W], [M], 0, ['edge-5'], 1], '담당을 넘겼다'); assert.deepEqual(await run({ vcA: 'EDGE-5', vcB: '' }, { 'edge-5': ['vcA'] }), [[W], [], 0, ['edge-5'], 1], '이름의 대소문자');
+  assert.deepEqual(await run({ vcA: 'edge-5' }, { 'edge-1': ['vcA'] }), [[], [M], 0, [], 0], '맡은 법인이 없는 앞 엣지'); assert.deepEqual(await run({ vcA: 'edge-5', vcC: 'edge-1' }, { 'edge-1': ['vcA'], 'edge-5': ['vcA'] }, { group: ['vcA', 'vcC'] }), [[W], [M], 0, ['edge-5'], 1], '누가 맡는지 알면 한 묶음이어도 그 엣지의 것만이다');
+  // 중앙이 직접 수집하는 vCenter — 게스트만 수집하는 엣지일 수 있다. 그 이름이 다른 회사의 법인만 맡고 있으면 아니다
+  assert.deepEqual(await run({ vcA: '' }, { 'edge-9': ['vcA'] }), [[W], [], 0, ['edge-9'], 1]); assert.deepEqual(await run({ vcA: '', vcB: 'edge-1' }, { 'edge-1': ['vcA'] }), [[], [M], 0, [], 0]); assert.deepEqual(await run({ vcA: '', vcB: 'edge-1', vcC: 'edge-1' }, { 'edge-1': ['vcA'] }, { group: ['vcA', 'vcC'] }), [[W], [], 0, ['edge-1'], 1]);
+  // 법인 등록부를 못 읽는 동안에는 누가 맡는지 모른다 — 적지 않고 저장하지 못한 것으로 남긴다
+  const was = () => fs.readFileSync(VCS); let kept = null; const warn = console.error; console.error = () => {}; try { assert.deepEqual(await run({ vcA: 'edge-5' }, { 'edge-5': ['vcA'] }, { before: () => { kept = was(); fs.writeFileSync(VCS, '{ 깨짐'); } }), [[], [], 1, [], 1]); } finally { fs.writeFileSync(VCS, kept); console.error = warn; }
+  // 회차에서 — 저장하지 못한 서버로 세지 않고(적을 자리가 아니다) 메모로 알린다
+  DC.resetDatacenters(); await fresh({ vcA: '', vcB: 'edge-1' }); const ip = '10.7.90.99'; snap(['vcA', 'vm-1', 'a-vm', ip]); server(ip); AG.setAssignedGpuGuest('edge-1', cfg('vcA')); const id = await change(key); CS.flushGuestCopies();
+  assert.deepEqual([await see(id), JSON.stringify(AG.getAssignedGpuGuest('edge-1')).includes(await val(key, 'root'))], [NONE, false]); assert.match(await memo(id, key), /저장 계정 갱신 안 함\(gpu-guest-edge — 이 VM 의 vCenter 를 맡지 않는 엣지에 남은 게스트 계정 설정 — 새 비밀번호를 적지 않습니다/);
+});
+
+/* ═══ ⑧ 저장하지 못해 멈춘 회차 ═══ */
+
+test('⑧ 저장하지 못해 멈춘 회차를 재검증해 모두 저장했으면 멈춘 까닭을 거둔다 — 보내지 않은 서버가 있으면 ‘멈춤’ 은 그대로이고, 아직 저장하지 못했거나 까닭이 다르면 메모도 그대로다(6차 반증 F3 재현: 모두 저장한 뒤에도 ‘아래 사유를 먼저 확인하세요’ 라며 끝난 일을 가리켰다)', async () => {
+  const FILE = path.join(B.tmp, 'bm-storage.json'); const full = () => { const mv = fs.renameSync; fs.renameSync = (x, y) => { if (y === FILE) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return mv(x, y); }; return () => { fs.renameSync = mv; }; };
+  const quiet = async (fn) => { const was = [console.warn, console.error]; console.warn = () => {}; console.error = () => {}; try { return await fn(); } finally { [console.warn, console.error] = was; } };
+  const go = (id) => quiet(() => wave(id, { ackAttention: true })); const now = async (id) => { const o = await O.opRow(id); return [o.status, o.note]; }; const STOP = '포탈에 저장할 수 없어 멈췄습니다: 바꾼 비밀번호를 저장하지 못한 서버가 생겼습니다.';
+  const made = async (tag, n, settings) => { await fresh(undefined, { concurrency: 1, ...settings }); const keys = Array.from({ length: n }, (_, i) => { const ip = `10.7.${tag}.${i + 1}`; server(ip); return bm(`stop${tag}-${i}`, ip); }); const id = await open(keys); await precheck(id); await plan(id); return [id, keys]; };
+  // 한 대를 바꾸고 멈췄다(나머지 두 대는 보내지 않음)
+  const [id, keys] = await made(81, 3, { batchSize: 1 }); let undo = full(); try { await go(id); const was = [`paused`, `${STOP} 아직 바꾸지 않은 서버 2대는 대기로 남습니다.`]; assert.deepEqual(await now(id), was); assert.deepEqual((await see(id)).slice(0, 1), [1]); await quiet(() => again(id)); assert.deepEqual(await now(id), was, '아직 저장하지 못했다'); } finally { undo(); }
+  await again(id); assert.deepEqual([await see(id), await now(id)], [NONE, ['paused', '']], '이어서 시작할 서버가 남아 멈춤은 그대로다'); await go(id); assert.deepEqual([keys.map((k) => st(id, k)[0]), await now(id)], [['changed', 'changed', 'changed'], ['idle', '']]);
+  // 이어 할 것이 없으면 멈춤도 거둔다 — 다른 메모는 남긴다
+  const [two] = await made(82, 2, { batchSize: 5 }); undo = full(); try { await go(two); } finally { undo(); } assert.deepEqual(await now(two), ['paused', STOP]); const rest = '사람이 남긴 다른 조각'; await O.setOp(two, { note: `앞 조각 · ${STOP} · ${rest}` }); await again(two); assert.deepEqual([await see(two), await now(two)], [NONE, ['idle', `앞 조각 · ${rest}`]]);
+  // 바꾸기 전에 멈춘 까닭(저장할 곳을 쓸 수 없음)은 재검증이 끝냈다고 할 수 없다
+  const [three, k3] = await made(83, 2, { batchSize: 1 }); let shut = false; const [mv, open0] = [fs.renameSync, fs.openSync]; fs.renameSync = (x, y) => { const r = mv(x, y); if (y === FILE) shut = true; return r; };   // 한 대를 바꿔 저장한 바로 뒤에 디스크가 찼다
+  fs.openSync = (p, ...a) => { if (shut && String(p).includes('.bm-storage.json.tmp-')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return open0(p, ...a); };
+  try { await go(three); } finally { [fs.renameSync, fs.openSync] = [mv, open0]; } const [s3, n3] = await now(three); assert.deepEqual([s3, k3.map((k) => st(three, k)[0])], ['paused', ['changed', 'pending']]); assert.match(n3, /^포탈에 저장할 수 없어 멈췄습니다: 서버 등록부 파일/);
+  await again(three); assert.deepEqual([await see(three), await now(three)], [NONE, [s3, n3]], '바꾼 서버의 값은 저장돼 있다 — 저장할 곳을 다시 쓸 수 있는지는 재검증이 말하지 못한다');
+  // 단계에 넣지 않은 서버는 이어 할 것이 아니다 — 시험 단계 두 대를 모두 저장했으면 멈춤도 거둔다
+  { await fresh(undefined, { concurrency: 1, batchSize: 5 }); const ks = [1, 2, 3].map((i) => { const ip = `10.7.86.${i}`; server(ip); return bm(`stop86-${i}`, ip); }); const six = await open(ks, { pilotCount: 2 }); await precheck(six); await plan(six); undo = full(); try { await go(six); } finally { undo(); } assert.deepEqual([ks.map((k) => st(six, k)[0]), (await now(six))[0]], [['changed', 'changed', 'pending'], 'paused'], '전제'); await again(six); assert.deepEqual(await now(six), ['idle', '']); }
+  // 사람이 직접 볼 서버는 ‘다시 저장할 일’ 이 아니다 — 따로 세므로 멈춘 까닭으로 남겨 두지 않는다
+  const [four, k4] = await made(84, 2, { batchSize: 5 }); undo = full(); try { await go(four); } finally { undo(); } edit(k4[0], { password: OTHERS }); await again(four); assert.deepEqual([await see(four), await now(four)], [HAND, ['idle', '']]);
+  // 닫은 회차의 메모는 그때의 기록이다
+  const [five] = await made(85, 1, {}); undo = full(); try { await go(five); await quiet(() => R.closeOp(five)); } finally { undo(); } const kept = await now(five); assert.match(kept[1], /저장하지 못한 서버가 생겼습니다/); await again(five); assert.deepEqual([await see(five), await now(five)], [NONE, kept]);
 });

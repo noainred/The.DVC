@@ -17,6 +17,8 @@ async function tickOnce() {
   if (running) return;
   if (fileMissing(pwDbFile())) return;   // 원장 DB 가 없으면(이 기능을 쓴 적 없음) 아무것도 하지 않는다 — DB 를 만들지 않는다
   running = true;
+  try { const { learnUnits } = await import('./targets.js'); await learnUnits(); }   // 재검증보다 먼저 — 그 주소에 다른 장비가 들어온 것을 알아보려면 바꾼 장비의 서비스 태그가 적혀 있어야 한다
+  catch (e) { console.warn(`[pwrotate] iDRAC 서비스 태그 적기 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
   try { const { tick } = await import('./runner.js'); await tick(); }
   catch (e) { console.warn(`[pwrotate] 재검증 확인 실패: ${String(e?.code || e?.message || e).slice(0, 120)}`); }
   try { const { noteTargetsDaily } = await import('./policyView.js'); await noteTargetsDaily(); }   // 하루 한 번 — 새로 보인 서버의 날짜(정책 준수 현황)

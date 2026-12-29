@@ -68,7 +68,7 @@ vi.mock('../../../api.js', async (orig) => {
   const real = await orig(); const call = (name) => (...a) => H.api[name](...a);
   return { ...real, usePolling: call('usePolling'), fetchJson: call('fetchJson'), postJson: call('postJson'), downloadFile: call('downloadFile') };
 });
-const { default: PwPolicy } = await import('./PwPolicy.jsx'); const { default: PwNew } = await import('./PwNew.jsx'); const { default: PwRun } = await import('./PwRun.jsx'); const { default: PwTargets } = await import('./PwTargets.jsx'); const { approvalNotice, sharedNotice, policyCanPick, policyCorpRows, policyHead, policyNotes } = await import('./pwText.js');
+const { CSV_DENIED_NOTE, setCurrentUser } = await import('../../../api.js'); const { default: PwPolicy } = await import('./PwPolicy.jsx'); const { default: PwNew } = await import('./PwNew.jsx'); const { default: PwRun } = await import('./PwRun.jsx'); const { default: PwTargets } = await import('./PwTargets.jsx'); const { approvalNotice, sharedNotice, policyCanPick, policyCorpRows, policyHead, policyNotes } = await import('./pwText.js');
 
 function mount(Comp, props = {}) {
   const rt = { Comp, props, slots: [], i: 0, out: null, pending: [], queued: false, renders: 0, dead: false };
@@ -111,7 +111,7 @@ const row = (n, st, over = {}) => ({ key: `vm:${n}`, kind: 'vm-linux', name: n, 
 const zero = { total: 0, ok: 0, old: 0, other: 0, none: 0, unknown: 0, rejected: 0, blocked: 0, fresh: 0 }; const cnt = { ...zero, total: 4, ok: 1, none: 1, unknown: 1, blocked: 1, fresh: 1 };
 const policy = { ok: true, kind: 'os', asOf: NOW, maxAgeDays: 90, total: cnt, corps: [{ corp: 'vcA', corpName: 'KR-SEL', ...cnt }], empty: ['PL-WAW'],
   rows: [row('s-ok', 'ok', { changedAt: NOW - 3 * DAY, accounts: [{ account: 'root', status: 'ok', method: 'random', changedAt: NOW - 3 * DAY }] }), row('s-none', 'none', { firstSeen: NOW - DAY }), row('s-unk', 'unknown'), row('s-off', 'blocked', { channel: 'none', noChannelText: '전원이 꺼져 있습니다' })] };
-beforeEach(() => { H.api = { usePolling: () => ({ data: null, loading: true }), fetchJson: async () => policy, postJson: async () => ({ ok: true }), downloadFile: async () => {} }; });
+beforeEach(() => { H.api = { usePolling: () => ({ data: null, loading: true }), fetchJson: async () => policy, postJson: async () => ({ ok: true }), downloadFile: async () => {} }; setCurrentUser({ role: 'admin', permissions: ['tools', 'data.csv'] }); });
 const open = async (Comp, props) => { const rt = mount(Comp, { status, ...props }); await flush(); return rt; };
 
 describe('정책 준수 화면', () => {
@@ -132,7 +132,7 @@ describe('정책 준수 화면', () => {
     const d = { ...policy, total: full, corps: [{ corp: 'vcA', corpName: 'KR-SEL', ...full }, { corp: 'vcB', corpName: 'DE-MUC', ...full }], empty: ['PL-WAW'], stale: ['US-EST'], gaps, edgeOnly };
     H.api.fetchJson = async () => d; const rt = await open(PwPolicy, { go() {}, onNew() {} }); const t = textOf(rt.out);
     expect(textOf(attr(rt, 'data-pw-policy-head'))).toBe('대상 2대 가운데 2대에 난수 비밀번호가 적용돼 있습니다. 세지 못한 서버가 있어 비율은 적지 않습니다.');
-    for (const x of ['위 숫자에 들어 있지 않은 법인: PL-WAW(vCenter 에 연결되지 않습니다)', '마지막으로 받은 목록으로 센 법인: US-EST — 지금 목록과 다를 수 있습니다.', '법인 엣지에만 등록된 iDRAC 1,500대는 위 숫자에 없습니다: BR-SAO 1,200대 · KR-SEL 300대', '엣지 2곳의 iDRAC 목록을 아직 받지 못했습니다', '엣지에만 등록']) expect(t).toContain(x);
+    for (const x of ['위 숫자에 VM 이 들어 있지 않은 법인: PL-WAW(vCenter 에 연결되지 않습니다)', '마지막으로 받은 목록으로 센 법인: US-EST — 지금 목록과 다를 수 있습니다.', '법인 엣지에만 등록된 iDRAC 1,500대는 위 숫자에 없습니다: BR-SAO 1,200대 · KR-SEL 300대', '엣지 2곳의 iDRAC 목록을 아직 받지 못했습니다', '엣지에만 등록']) expect(t).toContain(x);
     const tr = (n) => textOf(all(rt, (e) => e.type === 'tr' && textOf(e).startsWith(n))[0]); expect(tr('KR-SEL')).toMatch(/22—/); expect(tr('DE-MUC')).toMatch(/22100\.0%/); expect(tr('BR-SAO')).toMatch(/^BR-SAO00—.*1,200$/); unmount(rt);
     expect(policyHead({ ...zero }, { ...d, gaps: [] })).toBe('이 포탈이 셀 수 있는 대상 서버가 없습니다 — 세지 못한 서버는 아래에 적었습니다.'); expect(policyHead({ ...zero }, { gaps: [], edgeOnly: { total: 0, corps: [], waiting: 1 } })).toMatch(/셀 수 있는/);
     expect(policyHead({ ...zero }, { gaps: [gaps[1]], edgeOnly: null })).toBe('이 종류의 대상 서버가 없습니다.'); expect(policyHead(full, { gaps: [gaps[1]], edgeOnly: null })).toBe('대상 2대 가운데 2대(100.0%)에 난수 비밀번호가 적용돼 있습니다.'); expect(policyHead(full, { gaps: [], edgeOnly: { total: 0, corps: [], waiting: 0 } })).toMatch(/\(100\.0%\)/); expect(policyHead(full, { gaps: [], edgeOnly: { total: 3, corps: [], waiting: 0 } })).toMatch(/세지 못한 서버가 있어/);
@@ -148,7 +148,7 @@ describe('정책 준수 화면', () => {
     const d = { ...policy, total: full, corps: [{ corp: 'vcA', corpName: 'KR-SEL', ...full }, { corp: 'vcB', corpName: 'DE-MUC', ...full }], empty: [], stale: [], gaps: [reg], edgeOnly: null };
     H.api.fetchJson = async () => d; const rt = await open(PwPolicy, { go() {}, onNew() {} }); const t = textOf(rt.out); const tr = (n) => textOf(all(rt, (e) => e.type === 'tr' && textOf(e).startsWith(n))[0]);
     expect(textOf(attr(rt, 'data-pw-policy-head'))).toMatch(/세지 못한 서버가 있어 비율은 적지 않습니다/); expect(tr('KR-SEL')).toMatch(/22—/); expect(tr('DE-MUC')).toMatch(/22—/); expect(t).not.toContain('100.0%'); expect(t).toContain('서버 등록부를 읽지 못해 물리 서버를 세지 않았습니다 — '); expect(t).not.toContain('들어 있지 않은 법인'); unmount(rt);
-    const both = policyNotes({ ...d, gaps: [miss, reg] }); expect(both).toHaveLength(2); expect(both[0]).toBe('위 숫자에 들어 있지 않은 법인: PL-WAW(vCenter 에 연결되지 않습니다)'); expect(both[1]).toMatch(/^서버 등록부를 읽지 못해/); expect(both.join()).not.toMatch(/`|\*\*/);
+    const both = policyNotes({ ...d, gaps: [miss, reg] }); expect(both).toHaveLength(2); expect(both[0]).toBe('위 숫자에 VM 이 들어 있지 않은 법인: PL-WAW(vCenter 에 연결되지 않습니다)'); expect(both[1]).toMatch(/^서버 등록부를 읽지 못해/); expect(both.join()).not.toMatch(/`|\*\*/);
   });
   it('‘새로 보임’ 표지는 칸 · 거르개와 같은 조건이다 — 난수가 적용된 서버에는 붙이지 않는다', async () => {
     H.api.fetchJson = async () => ({ ...policy, rows: [row('n-ok', 'ok', { firstSeen: NOW - 60 * DAY }), row('n-old', 'old', { firstSeen: NOW - 60 * DAY }), row('n-none', 'none', { firstSeen: NOW })] });
@@ -162,6 +162,17 @@ describe('정책 준수 화면', () => {
   it('고른 서버가 없으면 회차 만들기 · 고르기 비우기가 왜 잠겼는지 말한다 — 대상 탭의 같은 단추와 같은 글이다', async () => {
     const rt = await open(PwPolicy, { go() {}, onNew() {} }); const why = () => [/난수로 바꾸는 회차 만들기$/, /^고르기 비우기$/].map((re) => byText(rt, re).props.title);
     expect(why()).toEqual(['표에서 서버를 먼저 고르세요', '고른 서버가 없습니다']); await set(check(rt, 's-none 선택'), true); expect(why()).toEqual([undefined, undefined]); unmount(rt);
+  });
+  it('CSV · 한꺼번에 고르기도 왜 잠겼는지 말한다 — 아직 읽지 못함 · 보이는 것 가운데 바꿔야 할 서버가 없음', async () => {
+    const why = (rt, re) => { const b = byText(rt, re); return [!!b.props.disabled, b.props.title]; }; let give; H.api.fetchJson = () => new Promise((r) => { give = r; });
+    const rt = await open(PwPolicy, { go() {}, onNew() {} }); expect(why(rt, /^CSV 내보내기/)).toEqual([true, '아직 현황을 읽지 못했습니다']);
+    give({ ...policy, rows: [row('s-ok', 'ok')] }); await flush(); expect(why(rt, /^CSV 내보내기/)).toEqual([false, undefined]); expect(why(rt, /바꿔야 할 0대 고르기$/)).toEqual([true, '보이는 서버 가운데 바꿔야 할 서버가 없습니다']); unmount(rt);
+    H.api.fetchJson = async () => ({ ...policy, rows: [row('s-none', 'none')] }); const r2 = await open(PwPolicy, { go() {}, onNew() {} }); expect(why(r2, /바꿔야 할 1대 고르기$/)).toEqual([false, undefined]); unmount(r2);
+  });
+  it('CSV 권한이 꺼진 관리자에게는 내보내기 단추를 잠그고 까닭을 말한다 — 누르면 늘 거절(HTTP 403)되는 단추를 열어 두지 않는다 · 판정과 글은 다른 화면과 같은 것이다(H-8)', async () => {
+    const see = async (user, fetch = async () => policy) => { setCurrentUser(user); H.api.fetchJson = fetch; const rt = await open(PwPolicy, { go() {}, onNew() {} }); const b = byText(rt, /^CSV 내보내기/); const v = [!!b.props.disabled, b.props.title]; unmount(rt); return v; };
+    expect(await see({ role: 'admin', permissions: ['tools'] })).toEqual([true, CSV_DENIED_NOTE]); expect(await see({ role: 'admin', permissions: ['tools'] }, () => new Promise(() => {}))).toEqual([true, CSV_DENIED_NOTE]);
+    for (const u of [{ role: 'admin', permissions: ['tools', 'data.csv'] }, { role: 'admin', superAdmin: true, permissions: ['tools'] }]) expect(await see(u)).toEqual([false, undefined]);
   });
 });
 

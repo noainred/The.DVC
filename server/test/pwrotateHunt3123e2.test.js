@@ -513,6 +513,21 @@ test('D-8 ② 엣지가 가져가기 전에 연결을 지우거나 바꾸면 그
   }
 });
 
+test('5차 E-4: 줄을 서 있는 동안 담당이 바뀌면 앞 담당에게 읽기 계정의 비밀번호를 내주지 않는다 — 까닭을 남기고, 다시 읽으면 지금 담당이 읽는다', async () => {
+  const own = (who) => assert.equal(INV.setInventoryOwner('ad-edge', who).ok, true);
+  for (const [what, act] of [['다른 엣지로', () => own('edge-b')], ['담당을 풂', () => own('')]]) {
+    own('edge-a'); await link('ad-edge'); const p = A.syncCorp('ad-edge');
+    for (let i = 0; i < 400 && !E.pendingView().length; i += 1) await new Promise((r) => { setTimeout(r, 5); });
+    assert.deepEqual(E.pendingView().map((j) => [j.agent, j.kind, j.status]), [['edge-a', 'ad', 'queued']], '전제: 줄 서 있다');
+    act(); assert.deepEqual(E.takeEdgeJobs('edge-a', { startAck: true }), [], what); assert.deepEqual(E.takeEdgeJobs('edge-b', { startAck: true }), [], `${what} — 새 담당에게 옛 묶음을 주지도 않는다`);
+    const r = await p; assert.equal(r.ok, false); assert.match(r.reason, /^줄을 서 있는 동안 이 법인의 담당이 바뀌어 읽지 않았습니다\(다시 읽으면 지금 담당이 읽습니다\)/); assert.equal((await view('ad-edge')).lastReason, r.reason);
+    if (what === '다른 엣지로') assert.equal((await viaEdge('ad-edge', 'edge-b')).ok, true); await A.removeLink('ad-edge');
+  }
+  // 등록부를 못 읽는 순간에는 내주지 않는다
+  own('edge-a'); await link('ad-edge'); const p = A.syncCorp('ad-edge'); for (let i = 0; i < 400 && !E.pendingView().length; i += 1) await new Promise((r) => { setTimeout(r, 5); });
+  const f = path.join(tmp, 'vcenters.json'); const text = fs.readFileSync(f, 'utf8'); try { fs.writeFileSync(f, '{'); assert.deepEqual(E.takeEdgeJobs('edge-a', { startAck: true }), []); } finally { fs.writeFileSync(f, text); } assert.equal((await p).ok, false); await A.removeLink('ad-edge');
+});
+
 test('D-8 무작위 순서 — 연결 저장 · 삭제와 여러 읽기의 시작 · 끝이 어떻게 섞여도 저장된 목록은 지금 연결의 도메인 것이다(연결이 없으면 목록도 없다)', async () => {
   const { rnd, pick } = dice(20261224); let stored = 0; let dropped = 0;
   const DOM = { 'DC=old,DC=ex': 'old', 'OU=s,DC=old,DC=ex': 'old', 'dc = OLD, dc=ex': 'old', 'DC=new,DC=ex': 'new', 'OU=s,DC=new,DC=ex': 'new', 'DC=kid,DC=old,DC=ex': 'kid' };

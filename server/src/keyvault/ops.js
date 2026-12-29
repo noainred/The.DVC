@@ -20,6 +20,7 @@ import { parsePrivateKey } from '../bmusage/onboard/keyParse.js';
 import { isDefaultCred } from './defaultCreds.js';
 import { bmKindOf } from './kinds.js';
 import { OTHERS_WAIT, HELD_BACK } from './adapters/common.js';
+import { failedLogin } from '../sshaccess/loginOnce.js';
 
 const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max).trim();
 const lc = (v) => t(v).toLowerCase();
@@ -39,8 +40,7 @@ export const notYetText = (k) => `‘${k.name}’ 은 아직 키볼트의 계정
 
 const regAddrOf = (s) => addrKey(s.host, s.port, s.username);
 const label = (s) => s.name || s.host;
-/** 저장 전 확인이 실패했다 — 응답의 verified 칸. passwordSent: 비밀번호를 보낸 뒤 답을 받지 못했다(거부였을 수 있다 — 가져오기의 ‘한 대 먼저’ 가 다른 대상으로 넘어가지 않는다). */
-export const failedLogin = (server, r) => ({ server, ok: false, kind: r.kind, ...(r.passwordSent ? { passwordSent: true } : {}) });
+export { failedLogin };   // 저장 전 확인이 실패한 답 — 서버 접속 화면의 저장과 같은 함수(sshaccess/loginOnce.js)
 export const secretGiven = (v) => typeof v === 'string' && v !== '' && v !== MASK;
 /** 비밀번호 · 토큰 칸을 비운 저장 — 저장된 값을 그대로 뒀다고 응답이 말한다(새 비밀번호를 넣은 줄 아는 사람에게 ‘저장했습니다’ 만 보이지 않게). */
 export const keptOf = (input) => (input?.auth === 'ssh-key' || secretGiven(input?.auth === 'token' ? input.token : input?.password) ? {} : { secretKept: true });

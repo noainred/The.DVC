@@ -55,7 +55,7 @@ test('① 등록 줄을 다른 서버의 주소로 고친 뒤의 회차(기록 �
   const two = await make('갈림 둘'); assert.deepEqual(db.all('SELECT key FROM op_targets WHERE op_id = ?', two).map((r) => r.key), [key2]); await precheck(two); await plan(two);
   const w = watchReg(true); try { await quiet(() => wave(two)); } finally { w.undo(); } assert.deepEqual([st(two, key2)[0], reg(key).password], ['changed', OLD], '바뀌었지만 저장하지 못했다');
   assert.deepEqual([await see(two), await see(one)], [[1, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0]], '앞 서버의 회차는 세지 않는다 — 그 줄은 이제 다른 서버의 것이다'); assert.match(await memo(two, key2), /^저장 계정 갱신 실패\(bmstor\)/);
-  age(HOUR); await verify(one, { re: true }); assert.equal(reg(key).password, OLD, '앞 서버의 재검증이 통해도 그 줄에 앞 서버의 값을 적지 않는다'); assert.match(await memo(one, key), /재검증 통과/);
+  age(HOUR); await verify(one, { re: true }); assert.equal(reg(key).password, OLD, '앞 서버의 재검증은 그 줄에 앞 서버의 값을 적지 않는다'); assert.match(await memo(one, key), /재검증하지 못함\(이 번호의 등록이 다른 서버로 바뀜\)/, '다른 서버가 된 줄의 앞 주소로는 보내지 않는다');
   await verify(two, { re: true }); assert.equal(reg(key).password, real('10.4.0.2')); assert.notEqual(real('10.4.0.1'), real('10.4.0.2')); assert.deepEqual(await see(two), [0, 0, 0, 0, 0, 0]);
 });
 
@@ -107,7 +107,7 @@ test('② 바꾼 비밀번호를 저장할 수 없는 엣지 — 시작 승인 �
   const had = tries(); let t = await driveEdges(E, start(id), [e2]); const stopped = t.at(-1); assert.equal(stopped.refused, 'edge-plain'); const ran = t.filter((x) => !x.refused).flatMap((x) => x.keys); assert.equal(ran.length, 2, '첫 묶음(q1 · q2)에는 저장할 자리가 있는 서버가 없다 — 막지 않는다'); const { log } = await e2.call('acc');
   const now = by(); assert.equal(now[hosts[2]], 'pending', '저장할 자리가 있는 서버'); assert.equal(Object.values(now).filter((s) => s === 'changed').length, ran.length); assert.ok(stopped.keys.every((k) => row(id, k).state === 'pending' && row(id, k).sent_at == null)); assert.equal(log[hosts[2]].some((x) => x.includes('change')), false);
   assert.deepEqual([db.get('SELECT COUNT(*) AS n FROM attempt_holds').n, db.get("SELECT COUNT(*) AS n FROM ledger WHERE phase = 'planned'").n], [0, hosts.length - ran.length]); assert.equal(tries(), had + ran.length * 2, '거절한 묶음은 시도로 세지 않는다(바꾼 서버는 로그인과 확인)');
-  assert.match(await note(id), /법인 엣지 ‘edge-2’ 가 바꾼 비밀번호를 자기 포탈에 저장할 수 없어 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다\. 그 엣지의 서버 등록부\(설정 › 키볼트\)를 평문으로 저장하고 있어/); assert.equal((await O.opRow(id)).status, 'paused');
+  assert.match(await note(id), /법인 엣지 ‘edge-2’ 가 바꾼 비밀번호를 자기 포탈에 저장할 수 없어 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다\. 그 엣지의 서버 등록부\(설정 › 보안 › 키볼트\)를 평문으로 저장하고 있어/); assert.equal((await O.opRow(id)).status, 'paused');
   // 그 엣지를 암호화로 바꾼 뒤(여기서는 정책 파일을 넣고 다시 띄운다) 이어서 시작한다
   const { acc } = await e2.call('acc'); await e2.stop({ keep: true }); for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(e2.dir, f), JSON.stringify({ mode: 'encrypted', level: 1 })); const e3 = await edgeProc('edge-2', { dir: e2.dir }); edges.push(e3); await e3.call('net', { set: Object.fromEntries(Object.entries(acc).map(([h, a]) => [h, { acc: a }])) });
   t = await driveEdges(E, start(id), [e3]); assert.ok(t.every((x) => !x.refused)); assert.deepEqual([...new Set(Object.values(by()))], ['changed']); const s = await e3.call('stored'); assert.equal(s.bm[hosts[2]], (await e3.call('acc')).acc[hosts[2]].root); assert.ok(!(await note(id)).includes('저장할 수 없어'), await note(id));

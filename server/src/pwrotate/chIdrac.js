@@ -109,14 +109,14 @@ export function createIdracChannel({ _fetch = bmcFetch, settleMs = SETTLE_MS } =
     if (isPlainHttp(t)) return { login: 'error', sent: false };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)
     const cred = { auth: basic(account, password) };
     const get = (path) => call(t, cred.auth, 'GET', path, null, signal);
-    let answered = false; let read = false;
+    let answered = false; let read = false; let accepted = false;
     let cells = []; let blind = 0;   // 계정 칸의 경로 · 읽지 못한 것의 수(0 이 아니면 '계정 없음' 이라고 하지 않는다)
     /** 목록 응답 하나 → 멈출 사유(login) 또는 ''. 404 는 '그 길이 없음' 이고, 그 밖의 못 읽음 · 모르는 꼴의 링크 · 다음 쪽은 읽지 못한 것으로 센다. */
     const take = (r, isList = true) => {
       answered = true;
       if (r.status === 401) return read ? 'lockout' : on401(t, r);     // 앞 목록을 읽은 뒤의 401 은 '값이 틀림' 이 아니다
       if (lockSign(r)) return 'lockout';
-      if (r.status === 403) return 'error';
+      if (r.status === 403) { accepted = true; return 'error'; }        // 자격 증명은 알아봤고 권한이 없다(Redfish DSP0266 의 403) — 값은 맞다. '가리지 못함' 으로 적으면 다음 점검이 틀린 후보를 먼저 넣는다
       if (!isList) return '';
       const all = r.status === 200 && Array.isArray(r.json?.Members) ? r.json.Members : null;
       if (!all) { if (r.status !== 404) blind += 1; return ''; }
@@ -134,7 +134,7 @@ export function createIdracChannel({ _fetch = bmcFetch, settleMs = SETTLE_MS } =
         const known = Array.isArray(m.json?.Members) ? m.json.Members.map((x) => String(x?.['@odata.id'] || '')).find((p) => MANAGER_RE.test(p)) : '';
         if (!stop) stop = take(await get(`${(known || `${LIST_MANAGERS}/iDRAC.Embedded.1`).replace(/\/$/, '')}/Accounts`));
       }
-      if (stop || !read) return { login: stop || 'error', sent: true };
+      if (stop || !read) return { login: stop || 'error', sent: true, ...(accepted ? { accepted } : {}) };
     } catch (e) { return { login: loginOf(e), sent: answered || !neverSent(e) }; }
     denied.delete(baseOf(t));
 
@@ -197,6 +197,6 @@ export function createIdracChannel({ _fetch = bmcFetch, settleMs = SETTLE_MS } =
 
   return {
     kind: 'idrac', errorKinds: {}, tellsSecret: true, open,
-    async validate(t, account, password, o) { const r = await open(t, account, password, o); return { login: r.login, sent: r.sent }; },
+    async validate(t, account, password, o) { const r = await open(t, account, password, o); return { login: r.login, sent: r.sent, ...(r.accepted ? { accepted: true } : {}) }; },
   };
 }

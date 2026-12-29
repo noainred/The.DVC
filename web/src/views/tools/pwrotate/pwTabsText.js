@@ -3,7 +3,7 @@
  *   대상 한 줄의 상태 판정은 `pwText.js rowStatus` 하나다 — 여기서 다시 만들지 않는다. 비밀 값은 문구에 싣지 않는다(후보는 번호로만 말한다).
  */
 import { serviceDownKind } from '../../../components/serviceDownText.js';
-import { ELSE_HELP, ELSE_LABEL, EXTRA_MAX, MAYBE_HELP, MAYBE_LABEL, OTHER_HELP, OTHER_LABEL, STALE_HELP, STALE_LABEL, curDoubt, histLabel, reasonLabel } from './pwText.js';
+import { ELSE_HELP, ELSE_LABEL, EXTRA_MAX, MAYBE_HELP, MAYBE_LABEL, OTHER_HELP, OTHER_LABEL, STALE_HELP, STALE_LABEL, curDoubt, histLabel, reasonLabel, rowWhy } from './pwText.js';
 
 const num = (n) => Number(n).toLocaleString();
 const count = (v) => (Array.isArray(v) ? v.length : Number.isInteger(v) && v > 0 ? v : 0);
@@ -26,6 +26,12 @@ export function readFailText(what, e) {
   return [what, downWhy(kind, message, e), '적어 둔 값은 그대로 있습니다 — 잠시 뒤 ‘다시 읽기’ 를 누르세요.'].filter(Boolean).join(' ');
 }
 
+/**
+ * ‘지금 읽기’ 의 답을 화면이 기다리는 시간 — 엣지가 맡은 법인은 중앙이 엣지의 인출(120초) · 시작 확인(30초) · 회신(240초)을 차례로 기다린다. 기본 시한(180초)이면 화면이 먼저 포기해,
+ *   읽기는 이어지는데 실패한 것으로 보였다. 서버의 세 시한을 더한 것보다 짧아지지 않게 시험이 대조한다(server/test/pwrotateHunt3123h).
+ */
+export const AD_WAIT_MS = 400_000;
+
 /* ── 대상 · 폴더 탭 ─────────────────────────────────────────────────────── */
 
 /** '비밀번호 상태' 배지의 도움말 — 그 상태가 무슨 뜻인지 + 사유(서버가 준 표). st = `rowStatus` 의 결과. */
@@ -35,7 +41,7 @@ export function statusTitle(st, reasons) {
   if (st.label === ELSE_LABEL) return ELSE_HELP;
   if (st.label === OTHER_LABEL) return OTHER_HELP;
   if (st.label === MAYBE_LABEL) return MAYBE_HELP;
-  const why = reasonLabel(reasons, st.reason);
+  const why = rowWhy(reasons, st.reason, st.k === 'queued');
   const head = st.k === 'partial' ? '이 작전에서 계정 일부만 바뀌었습니다 — 나머지 계정은 예전 값일 수 있습니다.'
     : st.k === 'unchanged' ? '마지막 회차가 이 서버를 바꾸지 않은 채 닫혔습니다.' : '';
   return [head, why && (head ? `사유: ${why}` : why)].filter(Boolean).join(' ');
@@ -67,7 +73,7 @@ export function gapsNote(gaps, kind, onlyCorp = '') {
   const names = (list) => `${list.slice(0, GAP_NAMES).map((c) => `${c.name || c.id}: ${GAP_WHY[c.why] || c.why || '까닭 모름'}`).join(' · ')}${list.length > GAP_NAMES ? ` 외 ${num(list.length - GAP_NAMES)}곳` : ''}`;
   const none = corps.filter((c) => c.why !== 'stale'); const old = corps.filter((c) => c.why === 'stale');
   const miss = []; const unknown = [];
-  if (none.length) miss.push(`자료가 없는 법인 ${num(none.length)}곳(${names(none)})`);
+  if (none.length) miss.push(`${kind === 'esxi' ? 'ESXi 호스트' : 'VM'} 자료가 없는 법인 ${num(none.length)}곳(${names(none)})`);   // 그 법인에 등록된 물리 서버는 목록에 있다(5차 반증 H-7)
   const more = (x) => (x.partial ? ' 이상' : '');   // 아직 못 읽은 출처가 있다 — 실제는 더 많을 수 있다
   if (kind === 'os' && !onlyCorp) {
     const p = gaps.physical;
@@ -197,8 +203,8 @@ export function curNote(r) {
   const why = curDoubt(r);
   return why ? { text: `${why} — ${NOT_SURE}`, warn: true } : null;
 }
-/** 재계산한 값이 지금 무엇인가(서버 `which`) — 뒤의 둘은 지금 서버의 값이라고 할 수 없다. old 를 ‘다른 회차가 바꿨다’ 고 하지 않는다: 앞 회차의 씨앗을 넣었거나, 다른 값으로 로그인돼 현재 값이 밀려난 경우다(이력 `cur-replaced`). */
-const SEED_WHICH = { cur: '지금 확인된 값', plan: '아직 확인되지 않은 예정 값 — 지금 서버의 값이 아닐 수 있습니다', old: '그 뒤 원장의 현재 값이 다른 값으로 바뀌었습니다 — 지금 서버의 값이 아닐 수 있습니다' };
+/** 재계산한 값이 지금 무엇인가(서버 `which`) — cur 밖의 셋은 지금 서버의 값이라고 할 수 없다. never = 그 회차에서 검증된 적이 없는 값(취소했거나 ‘미변경’ 으로 정리한 회차 — ‘그 뒤 현재 값이 바뀌었다’ 고 하면 틀린 까닭이다). old 를 ‘다른 회차가 바꿨다’ 고 하지 않는다: 앞 회차의 씨앗을 넣었거나, 다른 값으로 로그인돼 현재 값이 밀려난 경우다(이력 `cur-replaced`). */
+const SEED_WHICH = { cur: '지금 확인된 값', plan: '아직 확인되지 않은 예정 값 — 지금 서버의 값이 아닐 수 있습니다', old: '그 뒤 원장의 현재 값이 다른 값으로 바뀌었습니다 — 지금 서버의 값이 아닐 수 있습니다', never: '그 회차에서 서버에 들어간 것이 확인되지 않은 값입니다 — 지금 서버의 값이 아닐 수 있습니다' };
 /**
  * 씨앗으로 다시 계산한 값이 **어느 회차의 어떤 값**인가 — 회차는 서버가 고른다(v3.141 3차 YE-6 재현: 아직 보내지 않은 예정 값을 ‘씨앗으로 다시 계산한 값’ 이라고만 해, 지금 값으로 알고 로그인할 수 있었다).
  *   서버가 주지 않은 것 · 모르는 것은 말하지 않는다. @param {object} [row] 원장의 그 줄 — 응답이 현재 값의 사정(표지 · 단계)을 싣지 않은 때만 쓴다. 지금 서버의 값이 아닐 수 있으면 ‘지금 확인된 값’ 이라고 하지 않는다 @returns {{text:string, warn:boolean}|null} warn = 지금 값이 아닐 수 있다

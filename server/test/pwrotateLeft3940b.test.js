@@ -356,6 +356,9 @@ test('③ Windows 점검 스크립트 — 관리자 판정은 켜진 그룹(IsIn
   const noAdmin = Win.parseWinProbe('PWR user=ops\nPWR session=local\nPWR ptype=ServerNT\nPWR acct=ops local\nPWR end\n');
   assert.equal(noAdmin.isAdmin, null);
   assert.equal(Win.parseWinProbe('PWR admin=1\nPWR end\n').isAdmin, true); assert.equal(Win.parseWinProbe('PWR admin=0\nPWR end\n').isAdmin, false);
+  // 도메인 계정으로 들어온 세션 — 적은 이름의 대소문자가 달라도 그 계정은 디렉터리의 것이다(같은 이름의 로컬 계정을 바꾸지 않는다 · v3.141)
+  const dom = (user, name) => Win.parseWinProbe(`PWR user=${user}\nPWR session=domain\nPWR acct=${name} local\nPWR acct=ops local\nPWR end\n`).accounts;
+  assert.deepEqual([dom('Administrator', 'administrator'), dom('Administrator', 'Administrator')], [{ administrator: 'directory', ops: 'local' }, { Administrator: 'directory', ops: 'local' }]);
   let changed = 0;
   const ch = { kind: 'winrm', async open() { return { login: 'ok', session: { persistent: false, family: 'windows', probe: async () => noAdmin, change: async () => { changed += 1; return { ok: true }; }, async close() {} } }; }, async validate() { return 'ok'; } };
   const r = await runTarget(ch, { key: 'bm:w0', family: 'windows', tries: [{ account: 'ops', fp: 'fpfpfpfp1', value: 'x' }], probeAccounts: ['ops'], want: { login: true, extra: [] }, plan: { ops: 'N#1' }, opts: {} }, 'change', {});

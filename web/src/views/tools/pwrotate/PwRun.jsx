@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, MOVED_TEXT, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, ackNeed, ackSeen, ackText, altTone, approvalNotice, approvalView, attentionHelp, attentionOf, execLabel, fmtTs, holdOp, leftOf, localizeStamps, nextHint, noApproverText, opList, opSteps, outsideDone, outsideView, pickOp, planDone, preMisfit, precheckLeft, reasonLabel, sentText, sharedNotice, toPrecheck, verifyLeft, verifyLock, verifyRest, verifyWhen, waveName, windowWait } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, CLOSE_STORE, METHOD_LABEL, MOVED_TEXT, PLAN_SAME_ROW, REJUDGE_NONE, SINGLE_SCOPE_LABEL, ackNeed, ackSeen, ackText, altTone, approvalNotice, approvalView, attentionHelp, attentionOf, closedNow, closedText, execLabel, fmtTs, heldView, holdOp, leftOf, localizeStamps, nextHint, noApproverText, opList, opSteps, outsideDone, passedText, pickOp, planDone, preMisfit, precheckLeft, reasonLabel, rowWhy, recheckLeft, sentText, sharedNotice, toPrecheck, verifyLeft, verifyLock, verifyRest, verifyWhen, waveName, windowWait } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, NAME_CELL, NOTE_STACK, Note, NoteBox, OTP_NEED, OtpField, ReadFail, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 import { SEEN, readFailText } from './pwTabsText.js';
 
@@ -64,7 +64,8 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
           <div><button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>다시 읽기</button></div>
         </>
       ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : <KvList data-pw-close-preview="" rows={rows} />}
-      {cancel ? null : <NoteBox>저장 계정 갱신은 <b style={{ color: 'var(--text)' }}>같은 작전의 회차 전체</b>에서 그 계정이 모두 검증됐을 때만 합니다.</NoteBox>}
+      {/* 첫 문장은 컨펌한 시안(Confirm.dc.html) 그대로다 — 바꾸지 말 것. 이 회차에서 실제로 하는 일은 뒤에 보탠다(5차 반증 H-5). */}
+      {cancel ? null : <NoteBox>저장 계정 갱신은 <b style={{ color: 'var(--text)' }}>같은 작전의 회차 전체</b>에서 그 계정이 모두 검증됐을 때만 합니다.{CLOSE_STORE[pv?.store] ? ` ${CLOSE_STORE[pv.store]}` : ''}</NoteBox>}
       <NoteBox>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</NoteBox>
     </ConfirmModal>
   );
@@ -286,7 +287,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState(() => new Set());
   const [confirm, setConfirm] = useState(null);   // 확인 창 — { type:'close', cancel } | { type:'resolve', row } | { type:'rejudge' }
-  // 닫기 · 취소 · 다시 판정의 결과 문구(`closeNote` — { ok, text })는 부모가 회차 id 별로 갖는다 — 회차가 '닫음' 이 된 뒤에도, 이 상자가 새로 만들어져도 남는다
+  // 닫기 · 취소 · 다시 판정의 결과 문구(`closeNote` — { ok, text } · 닫기는 그 답(`closed`)도)는 부모가 회차 id 별로 갖는다 — 회차가 '닫음' 이 된 뒤에도, 이 상자가 새로 만들어져도 남는다
   //   (v3.118 점검 결함 9: 동작 상자가 사라지면서 문구도 사라졌다 · 2차 R1: 기본 선택 상태에서 닫으면 다른 회차로 넘어가며 사라졌다)
   const setCloseNote = (note) => onNote?.(id, note);
   // 다음 동작을 시작하면 위 한 줄을 거둔다 · 닫은 뒤의 검증 · 정리도 지난 닫기 문구('N대는 그대로 남습니다')를 거둔다 — 그 수가 이제 달라진다
@@ -306,12 +307,13 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
 
   // 내가 낸 승인 요청의 결과 줄(‘… 승인을 요청했습니다 — 승인하면 시작합니다’)은 그 요청이 끝나면 거둔다(v3.141 2차 재현: 승인돼 다 바뀐 뒤에도, 취소돼 아무도 승인할 수 없는데도 남아 있었다).
   //   요청할 때 보던 회차가 아닌데(갱신 시각이 달라졌다) 기다리는 요청이 없으면 끝난 것이다 — 승인 · 실행이 조회 사이에 다 지나가도 안다. 다른 동작을 시작하면 그 줄은 이미 없다
+  //   승인할 수 없게 된 요청(gap)도 거둔다 — ‘이 요청으로는 시작할 수 없습니다’ 아래에 ‘승인하면 시작합니다’ 가 함께 남았다(4차 반증)
   const askedAt = useRef(null);
   useEffect(() => {
     if (act.busy) { askedAt.current = null; return; }
-    if (askedAt.current == null || pending || !op || op.updatedAt === askedAt.current) return;
+    if (askedAt.current == null || !op || !(ap?.gap || (!pending && op.updatedAt !== askedAt.current))) return;
     askedAt.current = null; act.setMsg(null);
-  }, [act.busy, pending, op?.updatedAt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [act.busy, pending, op?.updatedAt, ap?.gap]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const canWave = !!op && !running && (op.status === 'idle' || op.status === 'paused') && (op.phase === 'planned' || op.phase === 'wave');
   // 법인은 JSON 배열 글자로 싣는다(2차 E-5 재현: 쉼표로 이으면 쉼표 든 법인 번호가 둘로 갈려 0대, 법인 미지정('')은 사라져 전 법인이 됐다). 승인을 기다리는 동안에는 **요청한 범위**로 계산한다 — 승인하는 사람의 화면에는 법인 한정 단추가 없고, 요청한 사람이 고른 법인과 다른 범위의 수를 보이면 안 된다
@@ -378,6 +380,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   // 남은 서버 — 닫은 뒤에도 사람이 봐야 하는 상태(서버 `CLOSE_LEFT_STATES` 와 같은 넷). 그 가운데 검증으로 다시 볼 수 있는 수는 서버가 준다(verifyLeft)
   const cnt = (...ks) => ks.reduce((n, k) => n + (Number(s.by[k]) || 0), 0);
   const left = leftOf(s);
+  const closing = closeNote?.closed ? closedNow(closeNote.closed, { left, unsaved: op.unsaved }) : closeNote && { tone: closeNote.ok ? 'green' : 'red', text: closeNote.text };   // 닫은 뒤의 결과 줄 — 다른 관리자가 그 사이 재검증 · 정리했으면 그 뒤의 수다
   const vl = verifyLeft(op);
   const canVerify = vl.ready > 0 || vl.waiting > 0 || vl.moving > 0;
   // 단계를 넘기기 전에 살펴봤는지 물을 서버 — 1대라도 있으면 처음부터 묻는다(v3.141 F-18: 예전에는 거절된 뒤에야 물어 OTP 를 하나 버렸다). 수는 서버가 세는 것과 같다(ackNeed) · 서버가 다른 수로 되물으면 그 수로.
@@ -389,7 +392,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   const need = asked && asked.at === (mark ?? s.attention) ? asked : ackNeed(mark === '' ? null : op, nowRows, status.attention);
   const staged = need === asked || Array.isArray(nowRows);   // 어느 단계의 수인지 아는가(서버별 목록을 못 읽었으면 회차 전체의 넓은 수다)
   const ask = !!preview?.count && (need.n > 0 || !!need.trip || !!mark);
-  const out = outsideView(preview?.outside, { approval: pending || preview?.needApproval === true, act: pending ? '승인' : '시작', ahead: pending ? 0 : preview?.behind });   // 허용 시간 밖(2차 E-10 재현: 시작 전에는 말이 없고, 2대만 바꾸고도 ‘4대를 시작했습니다’ 였다)
+  const out = heldView(preview, { approval: pending || preview?.needApproval === true, act: pending ? '승인' : '시작' });   // 지금 보내지 않을 서버 — 허용 시간 밖(2차 E-10 재현: 시작 전에는 말이 없고, 2대만 바꾸고도 ‘4대를 시작했습니다’ 였다) · 보낼 곳이 없음(6차)
   // 무엇을 보고 표시했는가 — 서버의 표지다. 달라지면 새로 묻고, 그대로면(목록을 다시 읽는 동안에도) 표시가 남는다. 표지가 없는 칸(옛 서버)이면 화면에 보인 수 · 차단기 · 서버들로 대신한다
   const askKey = mark ?? JSON.stringify([need.n, need.trip, op.cfg?.trip?.at, ackSeen(op, nowRows, status.attention)]);
   const acked = ask && ackFor?.key === askKey && (late || !ackFor.blind);   // 목록을 읽지 못한 채 한 표시는 목록이 오면 다시 묻는다
@@ -397,6 +400,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   const otpLock = otpReady(otp, status.authEnabled) ? '' : OTP_NEED;
   const runLock = running ? '이 회차가 도는 중입니다' : '';
   const keyLock = status.key?.ok === false ? '암호화 키가 준비되지 않아 새 값을 만들거나 단계를 시작할 수 없습니다(맨 위 안내)' : '';
+  const setLock = status.settingsError ? '설정 파일을 읽지 못해 사전 점검 · 변경을 시작할 수 없습니다(맨 위 안내)' : '';   // 그동안 서버가 시작하지 않는 셋(사전 점검 · 단계 · 승인) — 새 값 만들기 · 검증은 받는다
   const haltLock = halt.busy ? '멈춤을 요청하는 중입니다' : '';   // 답을 받기 전에 새로 시작하면, 늦게 닿은 멈춤이 그 실행을 세운다
   const lock = (...why) => { const r = why.find(Boolean) || haltLock || otpLock; return { disabled: !!act.busy || !!r, title: r || undefined }; };
   // 0대라고 이미 아는 동작 — 수를 받지 못했으면(옛 서버) 잠그지 않는다(모름은 0 이 아니다). 점검할 서버는 서버와 같은 조건으로 센다(precheckLeft)
@@ -424,18 +428,19 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   const closeConfirm = () => { act.setMsg(null); setConfirm(null); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    // already = 창을 열어 둔 사이 다른 사람이 먼저 닫았거나 취소했다 — 내가 한 것처럼 적지 않는다(서버도 아무것도 바꾸지 않았다)
-    const text = (x) => (x.already ? `이미 ${x.status === 'cancelled' ? '취소한' : '닫은'} 회차입니다 — 이번 요청으로 바뀐 것은 없습니다.` : cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다. 닫은 뒤에도 ${canVerify ? '아래 ‘결과 모르는 서버 검증’ 이나 ' : ''}표의 ‘미변경으로…’ 로 정리할 수 있습니다` : ''}.${x.unsavedLeft ? ` 비밀번호는 바뀌었지만 포탈에 저장하지 못한 서버가 ${x.unsavedLeft}대 있습니다 — 까닭을 고친 뒤 재검증을 누르면 다시 저장합니다.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => closedText(x, { cancel, canVerify });
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
-    if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
+    //   공용 값을 갱신하지 못했으면(쓰기 실패 · 못 읽어 보지 못함) 할 일이 남았다 — 초록으로 보이지 않는다(다시 판정의 결과와 같은 규칙)
+    if (r?.ok) { const closed = { r, cancel, canVerify }; const { tone } = closedNow(closed); setCloseNote({ ok: tone !== 'red', text: text(r), closed }); setConfirm(null); act.setMsg(null); }   // 화면에는 보일 때의 수로 말한다(`closing`)
   };
   const doRejudge = async () => {
     const count = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v).toLocaleString() : '—');
-    const text = (x) => `공통 계정을 다시 판정했습니다 — 갱신 ${count(x.updated)} · 건너뜀 ${count(x.skipped)} · 실패 ${count(x.failed)}.${x.note ? ` ${x.note}` : ''}`;
+    const text = (x) => `공통 계정을 다시 판정했습니다${x.note ? `. ${x.note}` : ` — 갱신 ${count(x.updated)} · 건너뜀 ${count(x.skipped)} · 실패 ${count(x.failed)}.`}`;   // 문장(note)이 저장처마다의 수를 이미 말한다 — 같은 수를 두 번 적지 않는다
     const r = await act.run('rejudge', () => postJson('/admin/pwrotate/campaigns/rejudge', body({ campaign: op.campaign })), text);
     setOtp('');
-    if (r?.ok) { setCloseNote({ ok: Number(r.failed) > 0 ? false : true, text: text(r) }); setConfirm(null); act.setMsg(null); }
+    // 회차에 남은 ‘갱신하지 못했습니다’ 메모가 방금 걷혔을 수 있다 — 곧바로 다시 읽는다
+    if (r?.ok) { setTick((n) => n + 1); setCloseNote({ ok: !(Number(r.failed) > 0 || r.reasons?.['registry-unreadable'] > 0), text: text(r) }); setConfirm(null); act.setMsg(null); }
   };
   const doResolve = async () => {
     const r = await post('resolve', 'resolve', { key: confirm.row.key, confirmed: true }, '미변경으로 정리했습니다.');
@@ -445,6 +450,8 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
   const shared = sharedNotice(preview?.shared);
   const askedShared = pending ? approvalNotice(preview?.shared) : null;
   const recheck = <button type="button" className="btn" onClick={() => setPreviewTick((n) => n + 1)}>다시 확인</button>;   // 막은 까닭은 다른 화면(서버 접속 · 키볼트)에서 고친다 — 고친 뒤 여기서 다시 묻는다
+  // 보낼 수 없는 서버의 줄 — 까닭(담당 엣지 · 엣지의 판)은 다른 화면에서 고치거나 1~2분 뒤 저절로 풀린다. 미리보기는 주기로 묻지 않으므로 다시 묻는 단추를 함께 둔다
+  const heldNote = out.held ? <div data-pw-held="" style={NOTE_STACK}><Note tone="amber">{out.held}</Note>{recheck}</div> : null;
   const doWave = async ({ splitShared = false } = {}) => {
     const r = await act.run('wave', () => postJson(`/admin/pwrotate/ops/${id}/wave`, body({ corps: corpSel.size ? [...corpSel] : undefined, ackAttention: acked, ackDigest: acked ? mark : undefined, seen: { wave: preview.wave, count: preview.count }, ...(splitShared ? { splitShared: true } : {}) })),
       (x) => (x.needApproval ? `${waveName(x.wave, op.lastWave, op.settings.waves)} ${x.count}대의 승인을 요청했습니다 — 다른 설정 소유자가 승인하면 시작합니다.` : `${x.count}대를 시작했습니다.${outsideDone(x)}`));
@@ -467,7 +474,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
 
   // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
   //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
-  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" {...lock(runLock, !cnt('changed') && '변경된 서버가 없습니다')} onClick={() => post('verify', 'verify', { re: true }, (x) => sentText(x, '를 재검증합니다'))}>변경된 서버 재검증</button>;
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" {...lock(runLock, !recheckLeft(op) && '재검증할 서버가 없습니다')} onClick={() => post('verify', 'verify', { re: true }, (x) => `${sentText(x, '를 재검증합니다')}${verifyRest(x, '나머지 ')}`)}>변경된 서버 재검증</button>;
   // 결과 모르는 서버 검증 — 이것도 한 벌(v3.141 F-4: 닫은 회차에 결과 모름 · 확인 필요 서버가 남으면 화면에 길이 없었다. 서버는 닫힌 회차의 검증 · 미변경 정리를 이미 받는다)
   const verifyBtn = <button type="button" className="btn" data-pw-verify="" {...lock(runLock, !vl.ready && verifyLock(vl))} onClick={() => post('verify', 'verify', {}, (x) => `${sentText(x, '를 검증합니다(다시 보내지 않음)')}${verifyRest(x, '나머지 ')}`)}>결과 모르는 서버 검증</button>;
   // 멈춤 — 다른 동작의 답을 기다리는 동안에도 누를 수 있다. OTP 를 쓰지 않으므로 적어 둔 코드를 지우지 않는다
@@ -499,7 +506,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
             </span>
           ))}
         </div>
-        <Note>{nextHint(op, { need, misfit: preMisfit(rows), staged, outside: preview?.outside, ahead: preview?.behind, gap: preview?.approvalGap })} 지금 단계: <b>{stageText(op)}</b></Note>
+        <Note>{nextHint(op, { need, misfit: preMisfit(rows), staged, held: preview, gap: preview?.approvalGap, noKey: !!keyLock, noSet: !!setLock, lost: !!preview?.error, shared: preview?.shared, alone: preview?.needApproval === true && !!noApprover })} 지금 단계: <b>{stageText(op)}</b></Note>
         {op.note ? <Note tone="amber">{op.note}</Note> : null}
         {op.approval?.splitOnAt ? <Note><span data-pw-split-later="">승인({op.approval.approvedBy || '승인자'} · {fmtTs(op.approval.approvedAt)}) 뒤 {op.approval.splitOnBy || '요청자'} 님이 {fmtTs(op.approval.splitOnAt)} 에 공통 계정 나누기를 켰습니다 — 승인할 때는 꺼져 있었습니다.</span></Note> : null}
         {op.unsaved?.text ? <Note tone="amber"><div data-pw-unsaved="">{(op.unsaved.lines || [op.unsaved.text]).map((x) => <div key={x} style={{ marginTop: 4 }}>{x}</div>)}</div></Note> : null}
@@ -528,8 +535,8 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                 <b>② 사전 점검</b>
                 <Note>후보를 순서대로 넣어 로그인되는지, root(관리자)가 될 수 있는지만 읽습니다. 아무것도 바꾸지 않습니다. 점검한 서버 {op.prechecked} / {s.total}대.</Note>
                 <div style={rowStyle}>
-                  <button type="button" className="login-btn" {...lock(noCheck)} onClick={() => post('precheck', 'precheck', {}, (x) => sentText(x, '의 사전 점검을 시작했습니다'))} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>점검 안 한 서버 점검</button>
-                  {checkKeys.length ? <button type="button" className="btn" {...lock()} onClick={() => post('precheck', 'precheck', { keys: checkKeys }, (x) => sentText(x, '의 사전 점검을 시작했습니다'))}>고른 {checkKeys.length}대만</button> : null}
+                  <button type="button" className="login-btn" {...lock(setLock, noCheck)} onClick={() => post('precheck', 'precheck', {}, (x) => sentText(x, '의 사전 점검을 시작했습니다'))} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>점검 안 한 서버 점검</button>
+                  {checkKeys.length ? <button type="button" className="btn" {...lock(setLock)} onClick={() => post('precheck', 'precheck', { keys: checkKeys }, (x) => sentText(x, '의 사전 점검을 시작했습니다'))}>고른 {checkKeys.length}대만</button> : null}
                 </div>
               </div>
 
@@ -578,13 +585,15 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                       </div>
                     ) : null}
                     {out.text ? <Note tone="amber"><span data-pw-outside="">{out.text}</span></Note> : null}
+                    {heldNote}
+                    {preview.passed?.length ? <Note tone="amber"><span data-pw-passed="">{passedText(preview.passed, preview.none === true)}</span></Note> : null}
                     {/* 고르지 않은 법인에 멈춰 있는 서버 — 이어 하기면 그대로 두고, 고른 법인의 다음 단계로 가면 시작할 때 대기로 돌아간다(v3.141 — 한 법인의 엣지가 죽어도 나머지 법인은 넘어간다) */}
                     {preview.elsewhere > 0 ? (
                       <Note tone={preview.resume ? undefined : 'amber'}><span data-pw-elsewhere="">{preview.resume ? `고르지 않은 법인에 멈춘 서버 ${preview.elsewhere.toLocaleString()}대는 이번에 건드리지 않습니다.`
                         : preview.count ? `다른 법인에 멈춰 있던 서버 ${preview.elsewhere.toLocaleString()}대는 시작할 때 대기로 돌립니다 — 그 법인을 고르면 다시 들어갑니다.`
                           : `고른 법인에는 넣을 서버가 없습니다 — 다른 법인에 멈춘 서버가 ${preview.elsewhere.toLocaleString()}대 있습니다. 그 법인을 고르거나 법인 고르기를 풀면 이어 갑니다.`}</span></Note>
                     ) : null}
-                    {preview.behind > 0 && !out.lock ? <Note>단계는 법인마다 따로 나아갑니다 — 이번에는 가장 뒤처진 단계의 법인만 넣고, 더 앞선 법인 {preview.behind}곳은 다음 시작에서 이어 갑니다.</Note> : null}
+                    {preview.behind > 0 && !out.lock ? <Note>단계는 법인마다 따로 나아갑니다 — 이번에는 {preview.passed?.length ? '지금 보낼 수 있는 법인 가운데 ' : ''}가장 뒤처진 단계의 법인만 넣고, 더 앞선 법인 {preview.behind}곳은 다음 시작에서 이어 갑니다.</Note> : null}
                     {preview.needApproval ? <Note tone="amber">이 단계는 2인 승인이 필요합니다 — 시작을 누르면 승인 요청이 만들어지고, 다른 설정 소유자가 승인해야 돕니다.{preview.approvalWhy ? ` ${preview.approvalWhy}` : ''}</Note> : null}
                     {ask && ackFor && !acked ? <Note tone="amber"><span data-pw-ack-moved="">확인할 내용이 바뀌었습니다. 다시 살펴보세요.</span></Note> : null}
                     {ask ? (
@@ -594,7 +603,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                       </label>
                     ) : null}
                     {shared ? <div data-pw-shared={preview.shared.mode} style={NOTE_STACK}><Note tone={shared.tone}>{shared.text}</Note>{(shared.notes || []).map((t) => <Note key={t} tone="amber">{t}</Note>)}{shared.block && !shared.split ? recheck : null}</div> : null}
-                    <div><button type="button" className="login-btn" {...lock(keyLock, !preview.count && '이 단계에 넣을 서버가 없습니다', shared?.block && !shared.split && shared.text, out.lock, ask && !acked && '살펴봤다는 칸에 먼저 표시하세요')} onClick={() => doWave({ splitShared: !!shared?.split })} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>
+                    <div><button type="button" className="login-btn" {...lock(keyLock, setLock, !preview.count && '이 단계에 넣을 서버가 없습니다', shared?.block && !shared.split && shared.text, out.lock, ask && !acked && '살펴봤다는 칸에 먼저 표시하세요')} onClick={() => doWave({ splitShared: !!shared?.split })} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>
                       {`${shared?.split ? '나누고 ' : ''}${waveName(preview.wave, preview.lastWave)} ${preview.needApproval ? '승인 요청' : '시작'}`}</button></div>
                   </>
                 )}
@@ -625,6 +634,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
               {ap.why && !ap.expired ? <Note>{ap.why}</Note> : null}
               {ap.gap ? <Note tone="red"><span data-pw-approval-gap="">{ap.gap}</span></Note> : ap.attention && !ap.expired ? <Note tone={ap.warn ? 'amber' : undefined}>{ap.attention}</Note> : null}
               {pending && out.text ? <Note tone="amber"><span data-pw-outside="">{out.text}</span></Note> : null}
+              {pending ? heldNote : null}
               {ap.expired ? <Note tone="red">시한이 지났습니다 — 요청한 사람이 다시 시작을 눌러야 합니다.</Note> : null}
               <Note>{ap.by || '요청자'} 님이 {fmtTs(ap.at)} 에 요청했습니다{ap.count != null ? <> — 대상 <b>{ap.count.toLocaleString()}대</b></> : ''}{ap.until && !ap.expired ? `${ap.count != null ? ' · ' : ' — '}${fmtTs(ap.until)} 까지 승인할 수 있습니다` : ''}. 요청한 사람은 승인할 수 없고, 대상이 바뀌면 요청이 무효가 됩니다.{mine && !ap.expired && !noApprover ? ' 승인할 사람에게 이 화면의 주소를 보내면 이 회차가 바로 열립니다.' : ''}</Note>
               {/* 공통 계정(v3.130) — 지금의 답이 이 요청의 것일 때만 말한다. 확인하지 못했으면 그렇게 말하고 막지 않는다(서버가 다시 판정한다) · 시한이 지난 요청이면 위의 단계 상자가 말한다 */}
@@ -633,7 +643,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                   : askedShared ? <div data-pw-approval-shared={preview.shared.mode} style={NOTE_STACK}><Note tone={askedShared.tone}>{askedShared.text}</Note>{(askedShared.notes || []).map((t) => <Note key={t} tone="amber">{t}</Note>)}{askedShared.block ? recheck : null}</div> : null}
               {noApprover && !ap.expired && mine ? <Note tone="amber"><span data-pw-no-approver="">{noApprover}</span></Note> : null}
               <div style={rowStyle}>
-                <button type="button" className="login-btn" {...lock(runLock, ap.expired && '시한이 지났습니다', mine && '요청한 사람은 승인할 수 없습니다', ap.gap, askedShared?.block && askedShared.text, keyLock, pending && out.lock)} onClick={() => post('approve', 'approve', { digest: ap.digest }, (x) => `승인했습니다 — ${x.count}대를 시작합니다.${outsideDone(x)}`)} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>승인하고 시작</button>
+                <button type="button" className="login-btn" {...lock(runLock, ap.expired && '시한이 지났습니다', mine && '요청한 사람은 승인할 수 없습니다', ap.gap, askedShared?.block && askedShared.text, keyLock, setLock, pending && out.lock)} onClick={() => post('approve', 'approve', { digest: ap.digest }, (x) => `승인했습니다 — ${x.count}대를 시작합니다.${outsideDone(x)}`)} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>승인하고 시작</button>
                 <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('cancel', () => postJson(`/admin/pwrotate/ops/${id}/approval-cancel`, { digest: ap.digest }), '승인 요청을 취소했습니다.').then(after)}>요청 취소</button>
               </div>
             </div>
@@ -644,7 +654,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
       {closed ? (
         <div data-pw-closed="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>{op.status === 'cancelled' ? '취소한 회차' : '닫은 회차'}</b>
-          {closeNote ? <div role="status" data-pw-close-note="" style={{ fontSize: 12.5, color: closeNote.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{closeNote.text}</div> : null}
+          {closing ? <div role="status" data-pw-close-note={closing.tone} style={{ fontSize: 12.5, color: `var(--${closing.tone})`, overflowWrap: 'anywhere' }}>{closing.text}</div> : null}
           {/* 닫은 회차의 재검증(F3) — 취소한 회차에는 바뀐 서버가 없다. OTP 칸 · 단추 · 결과 문구는 열린 회차의 것과 한 벌 */}
           {op.status === 'done' ? (
             <>
@@ -661,7 +671,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
             </>
           ) : null}
           {/* 저장처가 있는 종류(서버가 준 `sharedStore`)의 회차에서만 다시 판정을 연다(2차 R4 — ESXi 회차는 저장하는 곳이 없어 눌러도 늘 거절이었다) · 안내는 실제 조건대로(R5).
-              다시 판정으로 **실제 갱신될 수 있는** 종류(서버가 준 `sharedRejudge`)일 때만 단추(3차 F5 — iDRAC 회차는 다시 판정이 저장처를 늘 건너뛴다). 종류 이름을 여기 박지 않는다. */}
+              다시 판정으로 **실제 갱신될 수 있는** 종류 · 방식(서버가 준 `sharedRejudge`)일 때만 단추(3차 F5 — iDRAC 회차는 다시 판정이 저장처를 늘 건너뛴다 · 5차 H-10 — 서버마다 다른 값을 쓴 작전은 누르면 늘 0 이었다). 종류 · 방식 이름을 여기 박지 않는다(까닭은 `rejudgeNo`). */}
           {op.sharedStore && op.sharedRejudge ? (
             <>
               <Note>포탈에 저장된 공통 계정은 회차를 닫을 때 <b>같은 작전의 회차 전체</b>를 놓고 판정합니다 — 그 계정을 쓰는 서버가 모두 검증됐을 때만 갱신하고, 닫는 회차가 직접 검증한 서버가 하나는 있는 계정만 봅니다. 닫은 뒤에 같은 작전의 다른 서버가 검증됐다면, 그 작전의 회차를 모두 닫은 뒤 다시 판정할 수 있습니다(다시 판정은 ‘닫는 회차가 직접 검증’ 조건 없이 작전 전체를 봅니다). 다시 판정은 로그인 확인이 되는 저장 계정(OS 공통 계정)만 갱신합니다 — 그 밖의 저장처는 회차를 닫을 때만 갱신합니다.</Note>
@@ -669,7 +679,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                 <button type="button" className="btn" disabled={!!act.busy || running} title={runLock || undefined} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
               </div>
             </>
-          ) : op.sharedStore ? <Note><span data-pw-rejudge-none="">이 종류의 공통 계정은 회차를 닫을 때만 갱신합니다 — 닫은 뒤의 다시 판정으로는 갱신되지 않습니다.</span></Note>
+          ) : op.sharedStore ? <Note><span data-pw-rejudge-none="">{REJUDGE_NONE[op.rejudgeNo] || '이 종류의 공통 계정은 회차를 닫을 때만 갱신합니다 — 닫은 뒤의 다시 판정으로는 갱신되지 않습니다.'}</span></Note>
             : <Note>이 종류의 회차는 포탈에 저장된 공통 계정이 없어 다시 판정할 것이 없습니다.</Note>}
         </div>
       ) : null}
@@ -714,7 +724,7 @@ function OpPanel({ id, status, closeNote: note = null, onPin, onNote, reread }) 
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>
                     <td><StateBadge state={r.state} labels={labels.state} /></td>
-                    <td style={{ minWidth: 200, maxWidth: 320, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.reason ? reasonLabel(labels.reason, r.reason) : <span className="muted">—</span>}<TargetMemo row={r} /></td>
+                    <td style={{ minWidth: 200, maxWidth: 320, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.reason ? rowWhy(labels.reason, r.reason, r.state === 'pending') : <span className="muted">—</span>}<TargetMemo row={r} /></td>
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}${a.reason && labels.reason?.[a.reason] ? `(${labels.reason[a.reason]})` : ''}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>

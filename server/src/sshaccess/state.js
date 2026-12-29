@@ -400,7 +400,7 @@ export function listAccountRefused(accountId, version) {
   const id = t(accountId, 32); const cur = refusedAt(d, id); if (!cur || cur.version !== String(version)) return [];
   return Object.entries(cur.servers).map(([sid, r]) => ({ sid, ...r })).sort((a, b) => b.at - a.at);
 }
-/** 거부를 적는다 — 다른 서버(by)로 확인한 뒤 그 서버들만 멈춘다(accountTrust 하나가 부른다). 판이 다른 옛 기록은 이때 버린다. */
+/** 거부를 적는다 — 다른 서버(by)로 확인한 뒤(by 없음 = 비밀번호를 보내지 않은 거부라 확인하지 않았다) 그 서버들만 멈춘다(accountTrust 하나가 부른다). 판이 다른 옛 기록은 이때 버린다. */
 export function setAccountRefused(accountId, srvs, { version = '', by = '', feature = '', accountName = '', now = Date.now() } = {}) {
   const u = unreadable(); if (u) return u;
   const id = t(accountId, 32); const d = draft(); const m = refusedOf(d, id); if (!m || !srvs.length || srvs.some((s) => !serverIdOf(s))) return { ok: false, code: 'bad-account' };
@@ -408,7 +408,7 @@ export function setAccountRefused(accountId, srvs, { version = '', by = '', feat
   const servers = Object.assign(Object.create(null), cur?.servers); for (const s of srvs) servers[serverIdOf(s)] = { at: now, name: t(s.name || s.host, 128), addr: addrOf(s), feature: t(feature, 32) };
   m[id] = { version: t(version, 20), servers };
   if (refusedCount(d) > MAX_REFUSED) return { ok: false, code: 'too-many' };
-  pushEvents(d, [{ kind: 'account-refused', target: t(accountName, 64) || id, detail: `${srvs.slice(0, 5).map((s) => t(s.name || s.host, 60)).join(' · ')}${srvs.length > 5 ? ` 외 ${srvs.length - 5}대` : ''} 에서 로그인 거부 · ${t(feature, 32)} — ${t(by, 80)} 에서는 로그인돼 계정은 멈추지 않음` }], now);
+  pushEvents(d, [{ kind: 'account-refused', target: t(accountName, 64) || id, detail: `${srvs.slice(0, 5).map((s) => t(s.name || s.host, 60)).join(' · ')}${srvs.length > 5 ? ` 외 ${srvs.length - 5}대` : ''} 에서 로그인 거부 · ${t(feature, 32)} — ${by ? `${t(by, 80)} 에서는 로그인돼` : '비밀번호를 보내지 않은 거부라'} 계정은 멈추지 않음` }], now);
   return commit(d);
 }
 /** 거부 기록을 지운다 — 그 서버로 로그인이 통했거나(sids) 사람이 다시 시도하게 했다(sids 없음 = 이 계정의 전부). `version` 을 주면 그 판일 때만. */

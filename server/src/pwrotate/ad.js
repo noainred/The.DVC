@@ -16,7 +16,8 @@
 import { ssrfBlockReason } from '../util/ssrfBlock.js';
 import { pwDb, jparse } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
-import { adListWhole, execNow, isDomainRootDn } from './targets.js';
+import { adListWhole, execNow, isDomainRootDn, sameExec } from './targets.js';
+import { ambiguousHost } from './seats.js';
 import { distrustOldLists, refsCounted } from './adMark.js';
 import { reasonText } from './classify.js';
 import { demoNow } from './demoMode.js';
@@ -32,6 +33,7 @@ const opError = (status, reason, extra = {}) => Object.assign(new Error(reason),
 export function normalizeLink(input = {}) {
   const url = s(input.url, 300);
   if (!/^ldaps:\/\/[A-Za-z0-9.-]{1,253}(:\d{1,5})?\/?$/.test(url)) return { ok: false, reason: 'AD 주소는 ldaps://호스트[:포트] 형식만 받습니다(암호화 연결만)' };
+  if (ambiguousHost(url.replace(/^ldaps:\/\//, '').replace(/[:/].*$/, ''))) return { ok: false, reason: 'AD 주소의 IP 표기가 모호합니다(0 으로 시작하는 칸 · 빠진 칸) — 다른 서버로 접속할 수 있어 쓰지 않습니다. 0 을 채우지 않은 네 칸으로 적으세요' };
   const baseDn = s(input.baseDn); const bindDn = s(input.bindDn);
   if (!DN_RE.test(baseDn) || !/=/.test(baseDn)) return { ok: false, reason: '검색 기준 DN 을 넣으세요(예: DC=corp,DC=example,DC=com)' };
   if (!DN_RE.test(bindDn)) return { ok: false, reason: '읽기 전용 계정(DN 또는 계정@도메인)을 넣으세요' };
@@ -78,6 +80,7 @@ function domainOfDn(dn) {
 /** 읽는 동안 연결이 바뀌었는지 견주는 값 — 연결 칸만 본다(읽은 표지 `refsAt` 를 넣으면 같은 법인의 읽기 둘이 서로를 '바뀜' 으로 읽는다). */
 const connOf = (cfg) => JSON.stringify(['url', 'baseDn', 'bindDn', 'domain', 'caPem'].map((k) => String(cfg?.[k] ?? '')));
 const CONN_CHANGED = '읽는 동안 연결이 바뀌어 저장하지 않았습니다 — 다시 읽으세요';
+const DUTY_CHANGED = '줄을 서 있는 동안 이 법인의 담당이 바뀌어 읽지 않았습니다(다시 읽으면 지금 담당이 읽습니다)';
 
 export async function saveLink(corp, input = {}) {
   const id = s(corp, 128);
@@ -263,13 +266,13 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
   const cfg = { url, baseDn, bindDn, caPem };
   // 데모(mock)는 실제 서버에 접속하지 않는다(v3.141 F-31 — 비밀번호 변경의 통로는 가짜인데 AD 읽기만 적어 둔 주소로 실제 LDAPS 연결을 열었다)
   if (!_fetch && demoNow()) throw opError(409, '데모에서는 AD 서버에 접속하지 않습니다 — 연결 저장까지만 해 볼 수 있습니다', { code: 'demo' });
-  let exec = _exec;
+  let exec = _exec; let moved = () => false;
   if (!exec) {
     // 서버 비밀번호 변경과 같은 판정(지금 등록부 · 확인된 담당만). 담당을 모르거나 어긋나거나 확인하지 못했거나 등록부에 없는 법인이면 아무도 읽지 않는다 — 예전에는 엣지가 아니면 전부 중앙이 읽어,
     //   중앙이 그 법인의 AD 에 읽기 계정 비밀번호로 직접 붙었다(v3.141 반증 D-11 재현 — 법인마다 사설 대역이 겹쳐 다른 서버일 수도 있다)
-    const at = (await execNow('esxi'))({ key: 'esxi:', corp: id });
+    const duty = await execNow('esxi'); const of = (ask) => ask({ key: 'esxi:', corp: id }); const at = of(duty);
     if (at.reason) throw opError(409, `AD 목록을 읽지 않았습니다. ${reasonText(at.reason)}`, { code: at.reason });
-    exec = at.exec;
+    exec = at.exec; moved = () => { const now = of(duty.again()); return !!now.reason || !sameExec(now.exec, exec); };   // 등록부를 못 읽으면 던진다 — 내주지 않는다
   }
   // 회신은 읽기 시작 때의 연결 것이다 — 그사이 연결이 바뀌었거나 지워졌는지는 여기 하나로 본다(엣지가 묶음을 가져가기 직전 · 저장 직전)
   const same = () => { const now = db.get('SELECT cfg FROM ad_links WHERE corp = ?', id); return !!now && connOf(jparse(now.cfg, {})) === connOf(link); };
@@ -277,7 +280,7 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
   if (exec === 'local') r = await (_fetch || fetchComputers)(cfg, pw.value);
   else {
     const { enqueueEdgeJob } = await import('./edgeOps.js');
-    const e = await enqueueEdgeJob(exec.slice(5), 'ad', { cfg }, { password: pw.value }, { guard: () => (same() ? null : CONN_CHANGED) });   // 지우거나 바꾼 연결의 비밀번호는 내주지 않는다
+    const e = await enqueueEdgeJob(exec.slice(5), 'ad', { cfg }, { password: pw.value }, { guard: () => (!same() ? CONN_CHANGED : moved() ? DUTY_CHANGED : null) });   // 지우거나 바꾼 연결의 비밀번호는 내주지 않는다 · 줄을 서 있는 동안 그 엣지 이름이 다른 법인으로 넘어갔을 수도 있다(5차 재현)
     // 엣지가 보낸 사유 문구는 싣지 않는다(정제 밖 — 회차 메모와 같은 규칙 · v3.93 점검 ④-6). 실패는 고정 문구로만 남긴다.
     r = e.ok ? (e.result && typeof e.result === 'object' ? (e.result.ok === false ? { ok: false, reason: '법인 엣지가 AD 조회에 실패했습니다 — 그 엣지의 포탈 로그를 확인하세요' } : e.result) : { ok: false, reason: '엣지 응답을 읽지 못했습니다' }) : { ok: false, reason: e.reason };
   }

@@ -184,7 +184,7 @@ test('stqv-1 — 일괄 변경으로 바꾼 iDRAC 의 주소를 옮기며 공통
   const of = async (o) => { const [r] = await analyze(csv(o)); assert.notEqual(r.action, 'reject', r.reason); return codes(r).filter((c) => c.startsWith('idrac-rotated')); };
   assert.deepEqual(await of(central('r1', '10.5.7.9')), ['idrac-rotated-moved']); assert.deepEqual(await of(central('r1', '10.5.7.9', { collect_via: 'edge' })), ['idrac-rotated-moved-edge'], '엣지로 옮기며 주소도');
   assert.deepEqual(await of(central('r1', 'https://10.5.7.1/')), ['idrac-rotated-kept'], '같은 주소의 다른 표기'); assert.deepEqual(await of(central('r1', '10.5.7.1', { collect_via: 'edge' })), ['idrac-rotated-edge']); assert.deepEqual(await of(central('r1', '10.5.7.9', { idrac_cred: '' })), [], '공통 계정의 값으로 덮는 행이 아니다'); assert.deepEqual(await of(central('r2', '10.5.7.9')), [], '일괄 변경으로 바꾼 값이 아니다');
-  const rows = await analyze(csv(central('r1', '10.5.7.9'))); const w = rows[0].warnings.find((x) => x.code === 'idrac-rotated-moved').text; assert.match(w, /공통 계정의 값으로 바꿉니다/); assert.match(w, /iDRAC 화면에서 그 비밀번호를 직접 넣으세요/); assert.ok(!w.includes('`') && !JSON.stringify(rows).includes(ROT));
+  const rows = await analyze(csv(central('r1', '10.5.7.9'))); const w = rows[0].warnings.find((x) => x.code === 'idrac-rotated-moved').text; assert.match(w, /공통 계정의 값으로 바꿉니다/); assert.match(w, /설정 › 보안 › 키볼트에서 이 장비의 ‘전용 계정 넣기’ 로 그 비밀번호를 넣으세요/); assert.ok(!w.includes('`') && !JSON.stringify(rows).includes(ROT));
   assert.equal(apply(rows).ok, true); assert.deepEqual([idrOf('r1').host, idrOf('r1').password, idrOf('r1').pwBy ?? ''], ['https://10.5.7.9', 'Shared#Idrac', ''], '말한 대로 된다'); assert.deepEqual(await of(central('r1', '10.5.7.10')), []);
 });
 

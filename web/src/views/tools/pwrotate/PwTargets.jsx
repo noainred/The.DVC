@@ -5,7 +5,7 @@ import { fetchJson, httpInfoFor, postJson, sendJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, reasonLabel, rowStatus } from './pwText.js';
+import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus, rowWhy } from './pwText.js';
 import { SEEN, extraStop, gapsNote, readFailText, realLines, removedNote, statusTitle } from './pwTabsText.js';
 import { ActMsg, Badge, Kpi, MovedNote, NAME_CELL, Note, OTP_NEED, OtpField, ReadFail, StaleNote, TWIN_HELP, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 
@@ -111,7 +111,7 @@ export default function PwTargets({ status, onNew }) {
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
                   <td>{execLabel(r.exec)}</td>
                   {/* 까닭은 상태 옆에 적는다(시안 '대상' 표의 상태 칸) — 통로 없음의 까닭은 '통로' 칸에 이미 있다 */}
-                  <td data-sort={st.k} style={{ minWidth: 130, maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}><Badge tone={st.tone} title={statusTitle(st, labels.reason)}>{st.label}</Badge>{st.reason && st.k !== 'nochannel' ? <div className="muted" style={{ fontSize: 11 }}>{reasonLabel(labels.reason, st.reason)}</div> : null}<MovedNote moved={r.moved} /></td>
+                  <td data-sort={st.k} style={{ minWidth: 130, maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}><Badge tone={st.tone} title={statusTitle(st, labels.reason)}>{st.label}</Badge>{st.reason && st.k !== 'nochannel' ? <div className="muted" style={{ fontSize: 11 }}>{rowWhy(labels.reason, st.reason, st.k === 'queued')}</div> : null}<MovedNote moved={r.moved} /></td>
                   <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                   <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
                   <td>{r.marked ? (

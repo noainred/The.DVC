@@ -98,7 +98,7 @@ test('M3 재검증이 통과해도 앞서 남은 메모(이전 값 기록 · 잠
   // 거부로 끝나도 앞 메모는 남는다
   servers.get(a.key).root = 'Someone#Changed9'; await reverify(op.id);
   const t = row(op.id, a.key);
-  assert.equal(t.state, 'check'); assert.match(t.detail, /재검증에서 원장 값이 거부됨/); assert.match(t.detail, /이전 값을 기록하지 못함\(root\)/); assert.doesNotMatch(t.detail, /재검증 통과/);
+  assert.equal(t.state, 'check'); assert.match(t.detail, /재검증에서 원장 값이 거부됨/); assert.match(t.detail, /이전 값을 기록하지 못함\(root\)/); assert.doesNotMatch(t.detail, /재검증 통과 /, '앞 재검증의 통과 줄'); assert.match(t.detail, / · 재검증 통과\(admin\) \d{4}-/, '통한 계정은 이름으로 말한다');
 });
 
 test('M6 이어 하기(멈춘 단계)도 고른 법인만 돌린다 — 예전에는 법인을 골라 시작해도 멈춰 있던 다른 법인 서버까지 바뀌었다', async () => {

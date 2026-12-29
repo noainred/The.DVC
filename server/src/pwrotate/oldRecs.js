@@ -16,7 +16,7 @@ import { sameServer, recordOf, putRecord, spotOfRow, hintOf, relatedIn } from '.
 import { normHost, seatOfReg } from './seats.js';
 import { SEEN_MARK, outdate } from './stale.js';
 
-const PAGE = 5000; const ROWS_PER_TX = 1000; const KEYS_PER_STMT = 400;
+const PAGE = 5000; const ROWS_PER_TX = 1000; const PAIRS_PER_TX = 200; const KEYS_PER_STMT = 400;
 const UNUSED = new Set(['excluded', 'skipped']); const OPEN = new Set(['idle', 'running', 'paused']);
 /** 현재 값 자리를 채우거나 바꾼 이력(‘검증됨’ 말고) — `ledger.putCurrent` 를 부르는 곳들이 남긴다. */
 const TOUCHED_CUR = new Set(['check', 'verify-pending', 'cur-replaced']);
@@ -72,7 +72,7 @@ function settle(db, key, rows, ops) {
   const at = Date.now(); const save = (sv) => {
     if (had && sameServer(had, sv.seat)) return;
     if (had) db.run('DELETE FROM twins WHERE key = ? OR other = ?', key, key);   // 짝은 앞 서버의 것이다 — 남기면 뒤 서버를 바꿀 때 앞 서버의 VM 에 옛 값이라고 적는다(4B-4 재현)
-    putRecord(db, key, had?.reg || key, { seat: sv.seat, corp: sv.last.corp, exec: sv.last.exec, name: sv.last.name, port: sv.last.port }, at);
+    putRecord(db, key, had?.reg || key, { seat: { ...sv.seat, corp: sv.last.corp }, corp: sv.last.corp, exec: sv.last.exec, name: sv.last.name, port: sv.last.port }, at);
   };
   if (servers.length === 1) return () => save(servers[0]);
 
@@ -128,9 +128,9 @@ async function movePairs(db, ids, pause) {
     }
   }
   const at = Date.now(); const list = [...seen.values()].sort((x, y) => x.n - y.n);
-  for (let i = 0; i < list.length; i += ROWS_PER_TX) {
+  for (let i = 0; i < list.length; i += PAIRS_PER_TX) {
     db.tx(() => {
-      for (const p of list.slice(i, i + ROWS_PER_TX)) {
+      for (const p of list.slice(i, i + PAIRS_PER_TX)) {
         if (db.get('SELECT 1 AS x FROM twins WHERE key = ? AND other = ?', p.a, p.b)) continue;
         const cur = p.regs.every((k) => lastRow(k) <= p.n) ? 1 : 0;
         if (cur) for (const k of [p.a, p.b]) db.run('UPDATE twins SET cur = 0, at = ? WHERE cur = 1 AND (key = ? OR other = ?)', at, k, k);

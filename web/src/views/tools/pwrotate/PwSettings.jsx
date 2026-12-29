@@ -242,7 +242,7 @@ export default function PwSettings({ status, reread }) {
             <N label="서버당 시도" value={s.perTargetTries} onChange={(v) => set({ perTargetTries: v })} range={L.perTargetTries} unit="번" />
             <N label="세는 시간 창" value={s.tryWindowMin} onChange={(v) => set({ tryWindowMin: v })} range={L.tryWindowMin} unit="분" />
           </div>
-          <Note>서버의 잠금 정책(예: 5번 틀리면 잠금)보다 낮게 두세요. 한 번 거부된 값은 그 서버 · 계정에 다시 넣지 않고, 실패한 서버를 자동으로 다시 시도하지 않습니다. admin 으로 들어가 su 로 root 값을 넣는 서버는 root 에 대한 시도가 계정당 상한의 두 배까지 될 수 있습니다(직접 로그인 시도와 su 시도를 따로 셉니다).</Note>
+          <Note>서버의 잠금 정책(예: 5번 틀리면 잠금)보다 낮게 두세요. 한 번도 맞은 적 없는 후보는 거부되면 그 서버 · 계정에 다시 넣지 않고(맞았던 값은 세는 시간 창이 지난 뒤의 점검에 다시 넣습니다), 실패한 서버를 자동으로 다시 시도하지 않습니다. root 는 직접 로그인 시도와 su 시도를 더해 셉니다.</Note>
           <b>차단기</b>
           <div style={rowStyle}>
             <N label="연속 실패" value={s.breaker?.consecutive} onChange={(v) => sub('breaker', { consecutive: v })} range={BR.consecutive} unit="대" />

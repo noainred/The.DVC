@@ -354,12 +354,12 @@ test('⑥ 가리지 못한 답은 시도 창이 지나도 남아 다음에 다�
   assert.deepEqual(attOf(t).filter((x) => x.startsWith('su:root')), ['su:root:ok'], '가리지 못한 시도는 거부로 적지 않는다');
 });
 
-test('⑥ 보류의 종류와 기간 — 가리지 못한 것은 시도 기록만큼, 답이 없던 것은 이틀 · 기간이 지난 줄만 지운다', async () => {
+test('⑥ 보류의 종류와 기간 — 가리지 못했거나 답이 없던 후보는 시도 기록만큼, 새 값의 확인은 이틀 · 기간이 지난 줄만 지운다', async () => {
   await reset(); assert.equal(H.UNCLEAR_KEEP_MS, ATTEMPT_KEEP_DAYS * 86_400_000, '시도 기록의 보존과 같다'); assert.ok(H.HOLD_KEEP_MS > St.LIMITS.tryWindowMin[1] * 60_000);
   const now = Date.now(); const D = 86_400_000; const put1 = (kind, days, fp) => db.run('INSERT INTO attempt_holds (ts, batch, op_id, key, account, fp, kind) VALUES (?,?,?,?,?,?,?)', now - days * D, 'old', 'op', 'kk', 'root', fp, kind);
-  put1('login', 3, 'a'); put1('verify', 3, 'b'); put1('unclear', 3, 'c'); put1('unclear', 91, 'd'); put1('login', 1, 'e');
+  put1('login', 3, 'a'); put1('verify', 3, 'b'); put1('unclear', 3, 'c'); put1('unclear', 91, 'd'); put1('login', 91, 'e');
   db.tx(() => H.placeHoldsSync(db, 'b2', 'op', [{ key: 'k3', account: 'root', fp: 'f', kind: 'login' }]));
-  assert.deepEqual(db.all("SELECT fp FROM attempt_holds WHERE batch = 'old' ORDER BY fp").map((r) => r.fp), ['c', 'e']);
+  assert.deepEqual(db.all("SELECT fp FROM attempt_holds WHERE batch = 'old' ORDER BY fp").map((r) => r.fp), ['a', 'c']);
   // 순서: 맞은 계정의 것 → 이 묶음의 나머지 → 남길 것(종류를 고쳐 적고, 미리 적지 않은 것도 새로)
   db.run('DELETE FROM attempt_holds'); db.tx(() => H.placeHoldsSync(db, 'b3', 'op', [{ key: 'k4', account: 'admin', fp: 'x', kind: 'login' }, { key: 'k4', account: 'su:root', fp: 'y', kind: 'login' }, { key: 'k5', account: 'admin', fp: 'x', kind: 'login' }]));
   db.run("INSERT INTO attempt_holds (ts, batch, op_id, key, account, fp, kind) VALUES (?, 'b0', 'op', 'k4', 'admin', 'w', 'login')", now);

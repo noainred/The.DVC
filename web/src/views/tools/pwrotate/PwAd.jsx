@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import { Modal } from '../../../components/Modal.jsx';
 import { fmtTs } from './pwText.js';
-import { SEEN, WARN_LINE } from './pwTabsText.js';
+import { AD_WAIT_MS, SEEN, WARN_LINE } from './pwTabsText.js';
 import { ActMsg, Badge, Note, OTP_NEED, OtpField, ReadFail, SecretInput, StaleNote, boxStyle, fieldStyle, otpReady, rowStyle, useAct } from './pwCommon.jsx';
 
 function EditModal({ vc, link, status, onClose, onSaved }) {
@@ -97,7 +97,7 @@ export default function PwAd({ status }) {
   const reload = () => setTick((x) => x + 1);
   const sync = async (vc) => {
     const said = (x) => `${vc.name}: 컴퓨터 ${x.count}대를 읽었습니다${x.complete ? '' : ' — 끝까지 읽지 못해 가입 여부를 단정하지 않습니다'}.`;
-    const r = await act.run(`sync:${vc.id}`, () => postJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}/sync`, { otp }), said);
+    const r = await act.run(`sync:${vc.id}`, () => postJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}/sync`, { otp }, { timeoutMs: AD_WAIT_MS }), said);
     if (r?.ok && !r.complete) act.setMsg({ ok: true, warn: true, text: said(r) });
     setOtp(''); reload();
   };

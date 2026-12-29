@@ -48,7 +48,7 @@ export async function defaultOnboardDeps() {
  * @param {boolean} p.isEdge @param {string[]} [p.myCorps]
  * @param {(vc:string)=>({agent,online}|null)} [p.edgeOf] @param {(vc:string)=>object|null} [p.rttOf]
  */
-export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = false, isEdge = false, myCorps = [], edgeOf = null, rttOf = null, ownerTier = false, tagTarget = null, fleetHas = null, canUpdateExisting = null, createdIdrac = null, edgeHasIdrac = null, edgeIdracRotated = null }) {
+export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = false, isEdge = false, myCorps = [], edgeOf = null, rttOf = null, ownerTier = false, tagTarget = null, fleetHas = null, canUpdateExisting = null, createdIdrac = null, edgeHasIdrac = null, edgeIdracRotated = null, edgeOsRotated = null }) {
   const unread = [];
   if (D.BM.registryLoadError()) unread.push('bm-storage.json');
   if (D.IDR.registryLoadError()) unread.push('idrac.json');
@@ -59,7 +59,7 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
   const copyName = new Map();
   for (const a of accs) if (a.kind === 'idrac') for (const id of a.copies || []) copyName.set(String(id), a.name);
   const ctx = {
-    corps, canView, canWrite, fullScope, isEdge, myCorps, edgeOf, rttOf, ownerTier, tagTarget, fleetHas, canUpdateExisting, createdIdrac, edgeHasIdrac, edgeIdracRotated,
+    corps, canView, canWrite, fullScope, isEdge, myCorps, edgeOf, rttOf, ownerTier, tagTarget, fleetHas, canUpdateExisting, createdIdrac, edgeHasIdrac, edgeIdracRotated, edgeOsRotated,
     accountNameById: (id) => accs.find((a) => a.id === id)?.name || '',
     keyNameById: (id) => (id ? D.KS.keyById(id)?.name || '' : ''),
     idracCopyName: (id) => copyName.get(String(id)) || '',
@@ -79,6 +79,15 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
     idracKeepsRotated: D.IDR.keepsRotatedPassword, idracDropsPassword: D.IDR.dropsSavedPassword, idracSameHost: D.IDR.sameHostAs, idracEndpoint: D.IDR.endpointKey,
     osSplitUsed: (s) => !!s?.split && (typeof D.REFS?.splitUse !== 'function' || D.REFS.splitUse(s) === 'used'),   // 이 서버만의 비밀번호로 접속하는가(판정은 refs 하나 — 없으면 쓰는 것으로 본다: 말하는 쪽)
     osSplitOther: (s, accId) => !!s?.split && typeof D.REFS?.splitOfOther === 'function' && D.REFS.splitOfOther(s, D.KS.accountById(accId)),   // 로그인 이름이 같은 다른 계정의 줄인가(판정은 refs 하나 — 서버 접속 화면과 같다)
+    osSplitDrops: (s, at) => !!s?.split && typeof D.BM.bmSplitDrops === 'function' && D.BM.bmSplitDrops(s.id, at),   // 이 접속처로 고치면(null = 엣지로 옮겨 중앙에서 뺀다) 이 서버만의 비밀번호가 지워지는가(판정은 저장하는 등록부 하나)
+    // 이 서버만의 비밀번호가 일괄 변경으로 바꾼 값인가 — 근거는 키볼트가 적은 출처 하나(원장은 열지 않는다 · 평문으로 저장하는 포탈에는 출처가 없다). 무엇으로 붙는가의 판정은 refs 하나 — 없으면 쓰는 것으로 본다(말하는 쪽)
+    osOwnRotated: (s) => {
+      if (!s?.hasPassword || typeof D.BM.bmOwnPwAge !== 'function') return '';
+      const src = D.BM.bmOwnPwAge(s.id)?.src; const unread = !src && D.BM.bmServerRawOf(s.id)?.vaultIssue === 'vault-unreadable'; if (src !== 'rotate' && !unread) return '';
+      const used = typeof D.REFS?.ownPasswordUse !== 'function' || D.REFS.ownPasswordUse(s) === 'used'; return `${used ? (unread ? '' : 'used') : `idle${unread ? '-' : ''}`}${unread ? 'unknown' : ''}`;
+    },
+    osSamePassword: (s, accId) => { const pw = D.BM.bmServerRawOf(s.id)?.password; return !!pw && pw === D.KS.accountById(accId)?.password; },   // 값은 이 안에서만 본다 — 못 읽은 값은 같다고 하지 않는다
+    osInherits: (s) => typeof D.BM.inheritActive === 'function' && D.BM.inheritActive(s), osVault: typeof D.BM.bmVaultOn !== 'function' || D.BM.bmVaultOn(),   // 물려받는 계정이 있는가 · 키볼트가 켜졌는가(꺼지면 비밀번호를 넣는 자리가 다르다)
     sanitizeMounts: D.MNT.sanitizeMounts,
     knownApps: [...D.PROF.APP_IDS], knownRoles: [...D.CAT.ROLES],
   };
@@ -148,9 +157,19 @@ function lostIdracPasswords(incoming, before, afterList) {
   return Object.fromEntries(Object.entries(n).filter(([, v]) => v));
 }
 
-/** 사람이 그 행을 따로 확인해야 적용하는 행인데(분석 needConfirm — 이 서버만의 비밀번호가 있는 서버를 엣지로) 확인하지 않았는가. */
+/** 사람이 그 행을 따로 확인해야 적용하는 행인데(분석 needConfirm — 이 서버만의 비밀번호가 있는 서버를 엣지로 · 일괄 변경으로 바꾼 서버를 공통 계정으로 · 바꾼 값을 지우는 행) 확인하지 않았는가. */
 const unconfirmed = (r, confirmed) => r?.needConfirm === true && !confirmed.has(r.line);
-const UNCONFIRMED_REASON = '이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행입니다 — 분석 표에서 그 행을 확인한 뒤 다시 적용하세요.';
+/** 확인을 받는 행이 하는 일 — 확인을 받는다고 말한 경고마다 하나(한 행에 둘일 수 있다). 화면(bmOnboardText.unconfirmedText)도 이 글을 그대로 쓴다. */
+const HELD = [
+  [/^os-split-edge$/, '이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행'],
+  [/^os-rotated-/, '이 서버만의 비밀번호 대신 공통 계정의 비밀번호로 접속하게 바꾸는 행', { toShared: true }],
+  [/^os-(cred-dropped|split-moved)/, '이 서버에 저장된 비밀번호를 지우는 행'],
+  [/^os-edge-rotated-/, '접속처나 담당 엣지가 바뀌어 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있는 행'],
+];
+const whyHeld = (r) => {
+  const hit = HELD.filter(([re]) => (r.warnings || []).some((w) => re.test(w.code))); const what = hit.length ? hit.map(([, x]) => x) : ['따로 확인해야 적용하는 행'];
+  return { reason: `${what.join('이고 ')}입니다 — 분석 표에서 그 행을 확인한 뒤 다시 적용하세요.`, what, ...Object.assign({}, ...hit.map(([, , more]) => more)) };
+};
 const GAVE_REASON = '이 행이 내준 기존 등록을 쓸 행을 확인하지 않아 함께 넣지 않았습니다 — 분석 표에서 그 행을 확인한 뒤 다시 적용하세요.';
 /**
  * 적용할 행을 가른다 — go(넣는 행) · held(확인을 기다리는 행) · blocked(범위 밖 항목과 겹친 행 수 — 분석은 ‘없는 것’ 꼴로 보였다. 어느 행인지는 말하지 않는다 · 감사 L-1 · 반증 F18). 라우트가 OTP 를 물을지도 이 답으로 정한다.
@@ -171,7 +190,7 @@ export function pickRows(rows = [], confirmed = new Set()) {
  */
 export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge = false, fileSha = '', confirmed = new Set() } = {}) {
   const { go, held, blocked } = pickRows(rows, confirmed);
-  const heldN = held.length ? { unconfirmed: held.length } : {}; const heldRows = held.length ? { unconfirmedRows: held.slice(0, 200).map((r) => ({ line: r.line, name: r.name, ...(unconfirmed(r, confirmed) ? { reason: UNCONFIRMED_REASON } : { reason: GAVE_REASON, gave: true }) })) } : {};
+  const heldN = held.length ? { unconfirmed: held.length } : {}; const heldRows = held.length ? { unconfirmedRows: held.slice(0, 200).map((r) => ({ line: r.line, name: r.name, ...(unconfirmed(r, confirmed) ? whyHeld(r) : { reason: GAVE_REASON, gave: true }) })) } : {};
   if (!go.length) return { ok: true, applied: { os: 0, idrac: 0, tags: 0, edge: 0, removed: 0, blocked, ...heldN }, ...heldRows, nothing: true };
   // 정책 잠금 · 등록부 못 읽음 → 쓰지 않는다
   const pol = D.VAULT.loadSecretsPolicy();
@@ -252,6 +271,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       const r = D.BM.applyBmServerBatch(osInputs, { now, removeIds: osRemove });
       if (!r.ok) return fail('os', r.reason, r.code || 'os-failed');
       applied.os = r.results.length; applied.removed += (r.removed || []).length;
+      const lost = r.results.filter((x) => (x.droppedSecrets || []).some((k) => k === 'password' || k === 'split')).length; if (lost) applied.osDropped = lost;   // 접속처가 바뀌어 저장된 비밀번호를 지운 대수(엣지로 옮긴 서버는 removed 가 센다)
     }
     if (idrIncoming.length) {
       const r = D.IDR.importServers(idrIncoming, 'merge');

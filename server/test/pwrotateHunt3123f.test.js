@@ -142,9 +142,9 @@ test('검증도 답 없이 되풀이하지 않는다 — 상한만큼 답이 없
   await reset(); const t = lin('ho6', EDGE); put(t, rooted());
   const o = await mk('ho6', [t], ROOT); let p = await R.startPrecheck(o.id); await edgeTurn('edge-a'); await p.done; await plan(o.id);
   const w = await R.startWave(o.id, { by: 'alice' }); await lostTurn(); await w.done;
-  assert.deepEqual(await R.verifiable(await B.op(o.id)), { ready: 1, waiting: 0, moving: 0 });
+  assert.deepEqual(await R.verifiable(await B.op(o.id)), { ready: 1, waiting: 0, moving: 0, again: 0 });
   p = await R.startVerify(o.id); await lostTurn(); await p.done;
-  assert.deepEqual(await R.verifiable(await B.op(o.id)), { ready: 0, waiting: 1, moving: 0 });
+  assert.deepEqual(await R.verifiable(await B.op(o.id)), { ready: 0, waiting: 1, moving: 0, again: 0 });
   const e = await R.startVerify(o.id).catch((x) => x); assert.equal(e.status, 400); assert.equal(e.waiting, 1);
   db.run('UPDATE attempt_holds SET ts = ts - ?', HOUR);
   p = await R.startVerify(o.id); await edgeTurn('edge-a'); await p.done; assert.deepEqual(st(o.id, t), ['changed', '']);
@@ -198,8 +198,8 @@ test('맞은 적이 없는 후보는 창이 지나도 다시 넣지 않는다(�
 
 test('보류에는 값이 없고, 오래된 줄은 새로 적을 때 정리된다', async () => {
   await reset(); const cols = db.all('PRAGMA table_info(attempt_holds)').map((c) => c.name).sort();
-  assert.deepEqual(cols, ['account', 'batch', 'fp', 'id', 'key', 'kind', 'op_id', 'ts']);
-  db.run("INSERT INTO attempt_holds (ts, batch, op_id, key, account, fp, kind) VALUES (?,?,?,?,?,?,'login')", Date.now() - 3 * 86_400_000, 'old', 'op', 'k', 'root', 'f');
+  assert.deepEqual(cols, ['account', 'batch', 'fp', 'id', 'key', 'kind', 'op_id', 'put_at', 'ts']);
+  db.run("INSERT INTO attempt_holds (ts, batch, op_id, key, account, fp, kind) VALUES (?,?,?,?,?,?,'login')", Date.now() - 91 * 86_400_000, 'old', 'op', 'k', 'root', 'f');
   db.tx(() => H.placeHoldsSync(db, 'b1', 'op', [{ key: 'k2', account: 'root', fp: 'f', kind: 'login' }]));
   assert.deepEqual(db.all("SELECT batch FROM attempt_holds WHERE batch IN ('old','b1')").map((r) => r.batch), ['b1']);
   assert.ok(H.HOLD_KEEP_MS > (await import('../src/pwrotate/settings.js')).LIMITS.tryWindowMin[1] * 60_000, '시도 창의 최대값보다 오래 둔다');

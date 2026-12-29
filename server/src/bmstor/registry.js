@@ -15,7 +15,7 @@
  *   옆에 한 줄을 둔다: { id:'<서버 id>~split', sid, acct(공통 계정 id), username(그 비밀번호의 로그인 이름), host, port, password, at, by('rotate'|'user'), gone?('moved' — 서버 주소가 바뀌어 값을 버림) }.
  *   참조를 떼던 판은 계정의 기능 제한 · 사용 중지 · 접속 방식 · 법인 규칙을 함께 잃었고, 다시 등록하는 길마다 옛 공통 비밀번호가 나갔다(재현 20건). 해석은 onboard/refs.js resolveOsAuth 하나.
  *   줄의 저장 · 암호문 지키기 · 키볼트는 서버 항목과 **같은 코드**를 지난다(`rowsOf` — 두 목록을 이은 것). 줄(객체)은 고치지 않고 새 것으로 바꾼다 — 되돌리기는 옛 배열을 다시 거는 것이다.
- *   줄의 정리(서버가 없어짐 · 주소가 바뀜)는 `persist` 한 곳이고, 저장이 끝난 뒤에만 메모리에 둔다. 3.123 이하의 판은 이 칸을 모른다(다음 저장에서 지운다).
+ *   줄의 정리(서버가 없어짐 · 주소가 바뀜)는 `persist` 한 곳이고, 저장이 끝난 뒤에만 메모리에 둔다. 3.129 이하의 판은 이 칸을 모른다(다음 저장에서 지운다).
  *   키볼트 단계 2(설계 docs/design/key-vault §11): kind(사용자 구분의 키 — 없으면 기본 구분) · ownFeatures(전용 계정을 쓰는 기능 목록 — 없으면 전부. 나머지 기능은 물려받은 계정이고, 그 계정의 이름에
  *   이 서버만의 비밀번호가 있으면 그것) · inherit.dc(승인할 때의 법인 — 구분 전체 계정은 이것이 지금과 같을 때만 쓴다). 모두 일반 저장 본문은 무시하고 전용 함수(`setBmServersKind` · `setBmServerOwn` · 승인)만 바꾼다.
  * 설정: { intervalMinutes } — 사용자가 정하는 수집 주기(기본 10분, 1~1440 클램프).
@@ -38,6 +38,8 @@ import { sanitizeMounts } from './collect.js';
 import { accessMoved } from '../util/secretCarry.js'; // v2.607 LEFT2607-06
 import { normalizeBmGroups, groupsOf } from './agg.js';
 import { datacenterInputIssue } from './corp.js'; // v2.915: 법인(선택) — 설계 bm-san-compare §4.4
+import { octalHost, AMBIGUOUS_HOST_TEXT } from '../util/ipv4.js';
+import { ambiguousHost } from '../pwrotate/seats.js';
 import { bindOfWrite, addrKey, bodyUser } from '../bmusage/onboard/bindRule.js'; // 7b r3(R-N1): 비밀을 주소에 묶는 판정 하나(choke point)
 
 const FILE = path.join(config.configDir, 'bm-storage.json');
@@ -116,6 +118,8 @@ function lineOf(data, sid) {
   return ix.get(String(sid)) || null;
 }
 const spot = (x) => addrKey(x.host, x.port, '');   // 주소 · 포트만(로그인 이름은 줄의 것이 따로 있다)
+/** 서버를 이 접속처로 고쳐 저장하면(at 없음 = 항목째 빠진다) 그 줄의 값이 지워지는가 — 지우는 것은 `tidyLines` 다. 이미 빈 줄은 지울 것이 없고, 못 푼 값(null)은 있는 값이다. */
+const lineDrops = (l, at) => !!l && (!!l.password || l.password === null) && (!at || spot(l) !== spot(at));
 const WHAT = 'OS 계정 등록부(bm-storage.json)';
 /*
  * 키볼트 단계 1(설계 docs/design/key-vault · 재컨펌 2026-12-22): **서버 단독 비밀번호**는 키볼트 저장소(keyvault.db)에 두고, 이 등록부는 주소 · 계정 이름만 원본이다.
@@ -275,6 +279,8 @@ const withLine = (data, s) => { delete s.split; const l = lineOf(data, s.id); if
 export function listBmServersRaw(only = null) { const data = load(); const out = structuredClone(typeof only === 'function' ? data.servers.filter((s) => only(s)) : data.servers); for (const s of out) withLine(data, withVaultSecret(s)); return out; }
 /** 한 대만(없으면 null) — 서버마다 묻는 곳이 등록부 전체를 복제하지 않게: 2,000대에서 비밀번호를 한꺼번에 고치면 정지 판정이 대수의 제곱으로 늘어 포탈이 17초 멈췄다(재현). */
 export function bmServerRawOf(id) { const data = load(); const s = data.servers.find((x) => String(x?.id) === String(id)); return s ? withLine(data, withVaultSecret(structuredClone(s))) : null; }
+/** 이 서버를 그 접속처({ host, port } · null = 이 등록부에서 뺀다)로 고치면 이 서버만의 비밀번호가 지워지는가 — 등록 파일의 분석이 저장과 **같은 판정**으로 말한다(값은 나가지 않는다). */
+export function bmSplitDrops(id, at = null) { return lineDrops(lineOf(load(), id), at); }
 /** 전용 비밀번호의 나이 재료(비밀 없음) — { changedAt(넣은 때 · 모르면 null), movedAt(키볼트로 옮긴 때) } 또는 null(저장소에 없음). */
 export function bmOwnPwAge(id) { load(); return KV.ageOf(id); }
 /**
@@ -347,13 +353,16 @@ export function saveBmSettings(body = {}) {
 /**
  * 저장과 동일 규칙의 입력 검증(단일 소스) — CSV 드라이런(v2.341)도 이 함수를 쓴다.
  * 통과 시 null, 실패 시 사유 문자열. (정규화 값은 saveBmServer 가 다시 계산 — 검증은 순수하게)
+ * @param {string|null} [had] 다른 노드(엣지)에 저장할 행이면 그 노드에 이미 있는 주소('' = 없음). 주지 않으면 이 등록부다.
  */
-export function bmServerInputIssue(body = {}) {
+export function bmServerInputIssue(body = {}, had = null) {
   const host = String(body.host || '').trim();
   if (!host) return 'host는 필수입니다.';
   if (host.length > 253 || /[\s'"`;|&<>$\\]/.test(host)) return 'host에 사용할 수 없는 문자가 있습니다.';
   // v2.537: SSH 대상도 루프백·링크로컬은 거부한다(storage/registry.js 와 같은 방식 — URL 파서 재사용).
-  { const ssrf = ssrfBlockReason(`https://${host}`); if (ssrf) return `host 거부: ${ssrf}`; }
+  { const ssrf = ssrfBlockReason(`https://${host}`); if (ssrf) return octalHost(host) ? AMBIGUOUS_HOST_TEXT : `host 거부: ${ssrf}`; }   // '10.0.0.08' 은 URL 로 읽지 못한다 — 형식이 아니라 채운 0 이 까닭이다
+  // 0 을 채운 칸 · 빠진 칸의 IP 는 접속할 때 다른 서버로 읽힌다(재현 — 공통 비밀번호가 다른 서버로 갔다). 같은 글자로 이미 있는 주소는 받는다(다른 칸의 저장을 막지 않는다)
+  if (ambiguousHost(host) && (had == null ? !load().servers.some((s) => s.host === host) : had !== host)) return AMBIGUOUS_HOST_TEXT;
   const port = body.port === undefined || body.port === '' ? 22 : Number(body.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return 'SSH 포트가 올바르지 않습니다.';
   const username = String(body.username ?? 'root').trim() || 'root';
@@ -528,7 +537,7 @@ function applyServerInput(data, body = {}, { now = Date.now(), toSplit = false }
   const typed = body.password !== undefined && body.password !== null && body.password !== '' && body.password !== '********';
   // 공통 계정으로 붙는 서버에 이 서버만의 비밀번호가 있을 때 — 그것을 바꾸겠다고 밝힌 저장(toSplit)만 **그 줄의 값**이 된다. 주소를 함께 바꾸면 새 주소의 값이다. 밝히지 않은 비밀번호(CSV · 옛 화면)는 서버 칸에만 두고 그 사실을 돌려준다.
   const line = existing ? lineOf(data, existing.id) : null; const lineUsed = typed && !!line && refOut.credRef === line.acct; const toLine = toSplit && lineUsed;
-  if (line && !toLine && (line.password || line.password === null) && spot(line) !== spot({ host, port })) droppedSecrets.push('split');   // 쓸 때 tidyLines 가 값을 비운다 — 말없이 지우면 그 서버의 비밀번호를 가진 유일한 자리가 사라진 것을 모른다
+  if (!toLine && lineDrops(line, { host, port })) droppedSecrets.push('split');   // 쓸 때 tidyLines 가 값을 비운다 — 말없이 지우면 그 서버의 비밀번호를 가진 유일한 자리가 사라진 것을 모른다
   if (toLine) setLine(data, { sid: line.sid, acct: line.acct, username: line.username, host, port, password: String(body.password), at: now, by: 'user' });
   if (typed && !toLine) { server.password = String(body.password); lostSealed.delete(server); }   // 사람이 다시 넣었다 — 키볼트가 되살린 값과 같더라도 옛 암호문을 지키지 않는다
   else if (!existing || hostChanged) {                    // 신규 또는 접속처 변경 → 빈 값(재입력 필요)

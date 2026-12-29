@@ -1,6 +1,6 @@
 /** 정책 준수 현황 — 서버마다 이 포탈이 무작위(난수) 비밀번호로 바꾼 기록이 있는지 · 얼마나 지났는지(읽기 전용 · 값 없음). 고른 서버로 ‘새 회차’ 를 연다. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadFile, fetchJson } from '../../../api.js';
+import { CSV_DENIED_NOTE, canCsv, downloadFile, fetchJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
@@ -47,7 +47,7 @@ export default function PwPolicy({ status, go, onNew }) {
         <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { if (k === kind) return; setKind(k); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>
         <div style={rowStyle}>
           <button type="button" className="btn" onClick={reload}>새로고침</button>
-          <button type="button" className="btn" disabled={!!act.busy || !data} onClick={() => act.run('csv', () => downloadFile(`/admin/pwrotate/policy/export?kind=${kind}`, `password-policy-${kind}.csv`), '내려받았습니다.')}>CSV 내보내기(전체)</button>
+          <button type="button" className="btn" disabled={!!act.busy || !data || !canCsv()} title={!canCsv() ? CSV_DENIED_NOTE : data ? undefined : '아직 현황을 읽지 못했습니다'} onClick={() => act.run('csv', () => downloadFile(`/admin/pwrotate/policy/export?kind=${kind}`, `password-policy-${kind}.csv`), '내려받았습니다.')}>CSV 내보내기(전체)</button>
           <button type="button" className="login-btn" disabled={!picked.size} title={picked.size ? undefined : '표에서 서버를 먼저 고르세요'} onClick={() => onNew({ kind, keys: [...picked], method: 'random', label: '새 비밀번호 방식은 무작위로 골라 두었습니다.' })} style={{ minHeight: 34, width: 'auto', padding: '0 14px' }}>고른 {picked.size.toLocaleString()}대를 난수로 바꾸는 회차 만들기</button>
         </div>
       </div>
@@ -88,7 +88,7 @@ export default function PwPolicy({ status, go, onNew }) {
           onToggleDc={(v) => setDcSel((p) => toggleIn(p, v))} onToggleType={(v) => setTypeSel((p) => toggleIn(p, v))}
           onClear={() => { setDcSel(new Set()); setTypeSel(new Set()); setQ(''); }} query={q} onQuery={setQ} typeLabel={(x) => labels.kind[x] || x} typeTitle="서버 종류" placeholder="서버 이름 · 주소 · 계정 · 폴더" />
         <div style={{ ...rowStyle, margin: '8px 0' }}>
-          <button type="button" className="btn" disabled={!canPick.length} onClick={() => setPicked((p) => new Set([...p, ...canPick.map((r) => r.key)]))}>보이는 서버 중 바꿔야 할 {canPick.length.toLocaleString()}대 고르기</button>
+          <button type="button" className="btn" disabled={!canPick.length} title={canPick.length ? undefined : '보이는 서버 가운데 바꿔야 할 서버가 없습니다'} onClick={() => setPicked((p) => new Set([...p, ...canPick.map((r) => r.key)]))}>보이는 서버 중 바꿔야 할 {canPick.length.toLocaleString()}대 고르기</button>
           <button type="button" className="btn" disabled={!picked.size} title={picked.size ? undefined : '고른 서버가 없습니다'} onClick={() => setPicked(new Set())}>고르기 비우기</button>
         </div>
         <STable minWidth={1120} limit={SHOW_LIMIT}>

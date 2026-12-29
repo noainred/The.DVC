@@ -195,7 +195,7 @@ test('소스 — 짝 판정은 targets.js 하나 · 러너의 서버 잠금은 �
   const runner = rd('runner.js'); const engine = rd('engine.js'); const ledger = rd('ledger.js');
   assert.match(runner, /import \{ serverLockKeys\b[^}]*\} from '\.\/targets\.js'/);
   assert.match(runner, /finally \{ free\?\.\(\); lock\.release\(\); \}/);
-  assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later\); continue; \}/);
+  assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later, near\); continue; \}/);
   // 2026-12-22 결정: 짝 값을 서버에 넣지 않는다 — 묶음 비밀은 예전 다섯 칸 그대로 · 엔진 · 원장에 짝 값 코드가 없다
   assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
   assert.equal(/twin/i.test(engine), false, '엔진에는 짝이라는 낱말이 없다');

@@ -491,10 +491,10 @@ test('⑩ 도는 회차의 수는 1초까지 묵힌다 — 1초가 지나거나 
 
 test('⑩ 검증할 수 있는 수는 쓴 것이 없어도 시각에 따라 달라진다 — 시도 창이 지나면 다시 센다 · 창을 늘린 설정도 바로 반영된다', async () => withClock(async () => {
   await reset({ tryWindowMin: 60, perAccountTries: 2, reverifyHours: 0 }); const rows = fleet('v-pv', 2); const t = rows[0]; lose(t); const id = await ready('검증 수', rows); await wave(id); const sv = srv(t); sv.down = false; sv.acc.root = 'Other-Value-99!'; await verify(id); assert.equal(st(id, t)[0], 'check');
-  const now = async () => (await view(id)).out.verify; assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0 }); clock.off += 61 * 60_000; assert.deepEqual(await now(), { ready: 1, waiting: 0, moving: 0 });
-  await St.saveSettings({ tryWindowMin: 120 }); assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0 });
+  const now = async () => (await view(id)).out.verify; assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0, again: 1 }); clock.off += 61 * 60_000; assert.deepEqual(await now(), { ready: 1, waiting: 0, moving: 0, again: 1 });
+  await St.saveSettings({ tryWindowMin: 120 }); assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0, again: 1 });
   // 답을 받지 못한 확인 한 번 — 계정당 상한 2번이면 더 해 볼 수 있고, 1번으로 줄이면 바로 기다린다
-  await St.saveSettings({ tryWindowMin: 60 }); db.run("INSERT INTO attempt_holds(ts, batch, op_id, key, account, fp, kind) VALUES (?, 'v-b', ?, ?, 'root', 'x', 'verify')", Date.now(), id, t.key); assert.deepEqual(await now(), { ready: 1, waiting: 0, moving: 0 }); await St.saveSettings({ perAccountTries: 1 }); assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0 }); await reset();
+  await St.saveSettings({ tryWindowMin: 60 }); db.run("INSERT INTO attempt_holds(ts, batch, op_id, key, account, fp, kind) VALUES (?, 'v-b', ?, ?, 'root', 'x', 'verify')", Date.now(), id, t.key); assert.deepEqual(await now(), { ready: 1, waiting: 0, moving: 0, again: 1 }); await St.saveSettings({ perAccountTries: 1 }); assert.deepEqual(await now(), { ready: 0, waiting: 1, moving: 0, again: 1 }); await reset();
 }));
 
 test('⑩ 센 것의 기억(순수) — 쓴 것이 없으면 그대로 · 회차의 상태나 바뀐 시각이 다르면 앞서 센 것이 아니다 · 도는 회차만 1초까지 묵힌다 · 백 개까지만 기억한다', async () => stillClock(async () => {
@@ -542,7 +542,7 @@ test('⑩ 시작은 고른 서버의 줄만 읽는다 — 모든 칸은 보낼 �
 
 test('⑩ 재검증에서 거부된 서버를 맞춰 놓고 다시 검증하면 원장의 값으로 확인한다 — 고르며 붙인 표지가 줄을 다시 읽어도 남는다', async () => {
   await reset({ perAccountTries: 2, perTargetTries: 5 }); const [t] = fleet('v-re', 1); const id = await ready('다시 검증', [t]); await wave(id); const now = srv(t).acc.root; assert.notEqual(now, C[0]); srv(t).acc.root = 'Other-Value-99!'; await verify(id, { re: true }); assert.equal(st(id, t)[0], 'check'); assert.equal(led(t, 'root').plan, null);
-  srv(t).acc.root = now; db.run('UPDATE attempts SET ts = ts - ?', 2 * 3_600_000); assert.deepEqual((await view(id)).out.verify, { ready: 1, waiting: 0, moving: 0 }); const n = srv(t).log.length; await verify(id); assert.deepEqual([st(id, t), srv(t).log.length - n], [['changed', ''], 1], '접속해 확인했다');
+  srv(t).acc.root = now; db.run('UPDATE attempts SET ts = ts - ?', 2 * 3_600_000); assert.deepEqual((await view(id)).out.verify, { ready: 1, waiting: 0, moving: 0, again: 0 }); const n = srv(t).log.length; await verify(id); assert.deepEqual([st(id, t), srv(t).log.length - n], [['changed', ''], 1], '접속해 확인했다');
 });
 
 test('⑩ 두 회차를 함께 시작해도 승인 없는 상한을 함께 넘지 못한다 — 승인 판정과 배정 사이에 다른 회차가 끼어들지 않는다', async () => {

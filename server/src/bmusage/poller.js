@@ -30,8 +30,8 @@ import { createAuthGuard, isAuthFailureText, authStopText, isPeerRejectText } fr
 import { loadBmUsageSettings, bmUsageEnabled, enterpriseActive, onBmUsageSettingsChange, STORE_DEFAULTS, effectiveRawDays, SNAPSHOT_KEEP_DAYS, bmUsageLocalLoadError, RETENTION_MAX } from './settings.js';
 import { withResolvedAuth, guardCredOf, leftAccount, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
 import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
-import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
-import { markPasswordSent, markLoggedIn, wasPwUnproven } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b) · 비밀번호를 받기 전에 받아 준 로그인
+import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder, SAME_CRED_TEXT } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
+import { markPasswordSent, markLoggedIn, wasPwUnproven, resumeHint } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b) · 비밀번호를 받기 전에 받아 준 로그인
 import { noteOk, noteLogin } from '../sshaccess/accountTrust.js';
 import { noteCredOutcome, noteCredUse } from '../sshaccess/outcome.js';   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { resolveTargets, pathCountsOf } from './targets.js';
@@ -554,24 +554,24 @@ function mainIdracStop(target) {
 
 /**
  * v2.923(4단계 — 진단 스냅샷): 사람이 누른 SSH 1회의 결과를 **주기 수집과 같은 가드 · 같은 식별자**에 반영한다(util/authGuard.js 규약).
- *  · 인증 실패 문구면 정지를 기록한다 — 그 뒤 주기 수집이 같은 틀린 계정으로 다시 로그인하지 않게(계정 잠금).
+ *  · 인증 실패 문구(또는 접속 단계의 거부 표지 authFailed)면 정지를 기록한다 — 그 뒤 주기 수집이 같은 틀린 계정으로 다시 로그인하지 않게(계정 잠금).
  *  · 성공이면 정지를 푼다 — 같은 계정으로 실제 로그인에 성공했다(v2.591 ‘수동 성공은 정지를 푼다’ 와 같은 판단).
  *  · 스냅샷 자체는 막지 않는다(규칙 3 — 수동 실행은 막지 않는다). 호스트키 거부 · 시한 · 연결 실패는 인증 실패가 아니다(규칙 4).
  */
-export function recordOsAuthOutcome(target, { ok = false, errorText = '', gated = false, started = undefined, passwordSent = false, loggedIn = false } = {}) {
+export function recordOsAuthOutcome(target, { ok = false, errorText = '', authFailed = false, gated = false, started = undefined, passwordSent = false, loggedIn = false, unsent = false } = {}) {
   const dev = authDev(target || {});
   if (!dev) return null;
   // v3.24 반증 F7: 집중 모니터링 · 진단 스냅샷의 로그인 거부도 공통 계정 단위 정지에(접속 단계 판정만 — 성공 · 다른 실패는 기록하지 않는다 · 매 분 사용 기록을 쌓지 않게).
   const oh = target?.osHost;
-  const rejected = isSshAuthError({ message: String(errorText || '') });
+  const rejected = authFailed || isSshAuthError({ message: String(errorText || '') });
   if (!ok && oh?.credAccountId && !oh.authErrorCode && (rejected || (passwordSent && !gated))) {   // passwordSent — 문을 지나지 않은 로그인(스냅샷)이 비밀번호를 보내고 답을 못 받았다: 거부였을 수 있다(accountTrust.noteSent)
     const srv = { ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }; const r = { ok: false, rejected, ...(rejected ? {} : { code: 'timeout' }), feature: 'bm-usage', trigger: 'manual' };
-    if (gated) noteCredUse(srv, r); else noteCredOutcome(srv, { ...r, moved: leftAccount(oh), started, passwordSent }).catch(() => { /* 다른 서버로 확인하는 로그인은 뒤에서 끝난다 — 그 동안 그 계정의 접속은 문에서 기다린다 */ });
+    if (gated) noteCredUse(srv, r); else noteCredOutcome(srv, { ...r, moved: leftAccount(oh), started, passwordSent, unsent }).catch(() => { /* 다른 서버로 확인하는 로그인은 뒤에서 끝난다 — 그 동안 그 계정의 접속은 문에서 기다린다 */ });
   }
   // 스냅샷의 로그인이 통했다 — 앞선 스냅샷이 답을 못 받아 쉬던 수집을 푼다(사용 기록은 남기지 않는다). 문을 지난 로그인은 문이 이미 셌다.
   if ((ok || loggedIn) && !gated && viaAccountPassword(oh)) noteOk(oh, oh.credAccountId, String(oh.credVersion), started);
   if (ok) { guard.clearAuthStop(dev.id, { dev }); return null; }
-  if (isAuthFailureText(errorText)) return guard.markAuthStopped(dev.id, dev, String(errorText || '인증 실패').slice(0, 200));
+  if (authFailed || isAuthFailureText(errorText)) return guard.markAuthStopped(dev.id, dev, String(errorText || '인증 실패').slice(0, 200));
   return null;
 }
 /** v2.923 — 이 대상의 OS 인증 정지 기록(없으면 null · 자격증명이 바뀌었으면 풀린다). */
@@ -690,10 +690,10 @@ export function planPeakForCycle(realTargets = [], { intervalMs, st = storeOf(),
   const { steps, ...rest } = plan;
   return { at: Date.now(), ...rest, baseSamples: est.n, steps: (steps || []).slice(0, 6) };
 }
-/** OS 접속 단계 거부 판정(계정 탐침 · 일괄 문이 같은 함수 — 명령 출력의 ‘Permission denied’ 로 멈추지 않게 · 반증 F3). */
-const osLoginRejected = (r) => !!r && r.ok === false && !r.authErrorCode && isSshAuthError({ message: String(r.error || '') });
+/** OS 접속 단계 거부 판정(계정 탐침 · 일괄 문 · 사용 기록이 같은 함수 — 명령 출력의 ‘Permission denied’ 로 멈추지 않게 · 반증 F3). authFailed — 글로는 알 수 없는 거부의 표지(osSsh · 8E-3). */
+const osLoginRejected = (r) => !!r && r.ok === false && !r.authErrorCode && (r.authFailed === true || isSshAuthError({ message: String(r.error || '') }));
 /** 문(계정 탐침 · 일괄 문)이 보내지 않았을 때의 OS 결과 — authErrorCode(접속 0회: 소요 · 사용 기록 · 서버별 인증 정지에 들지 않는다 · 결측 사유 gate-held). */
-const osGateHeld = (code) => ({ ok: false, error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
+const osGateHeld = (code, text = '') => ({ ok: false, error: text || AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
 /** 호스트키 · 인증서 불신은 비밀번호 전에 끊긴다 — 일괄 문이 연결 실패 연속(망 끊김 추정)으로 세지 않는다. */
 const osPeerRefused = (r) => isPeerRejectText(String(r?.error || ''));
 /*
@@ -739,22 +739,26 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
       .catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }); }, {
       feature: 'bm-usage',
       rejected: osLoginRejected,
-      stopped: osGateHeld,
+      stopped: (code) => osGateHeld(code),
+      manual: trigger === 'manual',
     });
   // 점검 3회차 R3S-2: 서버 단독 비밀번호는 이 주기의 일괄 문을 먼저 지난다(대기는 장비 시한 밖 — 시한은 osJob 의 run 안에서 연다)
   const ownPwGate = typeof credGate === 'function' && usesOwnPassword(target.osHost);
+  //   8E-1: 그 비밀번호의 답이 두 번 이어 없던 서버는 30분 쉰다 · 8E-4: 공통 계정 서버의 결과도 탐침 순서에 적는다(비밀번호를 받지 않는 서버끼리는 본 지 오래된 것부터 돌아가며) · 사람이 누른 실행은 쉬지 않는다
+  const osRest = ownPwGate && trigger !== 'manual' && _probeOrder.resting(target.osHost);
   jobs.push((target.paths.includes('os') && !stopped)
-    ? (ownPwGate ? credGate(credKey(target.osHost), osJob).then((r) => { _probeOrder.note(target.key, r, osLoginRejected, osPeerRefused); return r; }) : osJob())
+    ? (osRest ? Promise.resolve(osGateHeld('account-login-unknown', SAME_CRED_TEXT['account-login-unknown']))
+      : (ownPwGate ? credGate(credKey(target.osHost), osJob, { again: trigger !== 'manual' && _probeOrder.unsent(target.key) }) : osJob()).then((r) => { _probeOrder.note(target.key, r, osLoginRejected, osPeerRefused, target.osHost); return r; }))
       // 1회차 점검 D6: 자격 해석이 막아(authErrorCode — 키 사용 중지 · 폴더 · 기능 · 퇴역 · 바꿔치기) 또는 주소가 없어 **접속하지 않은** 결과는 소요에 넣지 않는다
       //   (예전: 0~1ms 로 들어가 p50 을 끌어내렸다 — 법인 키 사용 중지면 한 법인 전체). 정지 · 경로 없음과 같은 원칙(bmPerfStage6Health ②).
       .then((r) => { osMs = (r?.authErrorCode || r?.notConnected || osRunAt == null) ? null : Date.now() - osRunAt; return r; })
-    : Promise.resolve(stopped ? { ok: false, error: authStopText(stopped, `인증 실패로 주기 수집이 정지됐습니다(${stopped.attempts}회 시도). 비밀번호를 고치면 자동 재개합니다.`), authStopped: stopped } : null));
+    : Promise.resolve(stopped ? { ok: false, error: authStopText(stopped, `인증 실패로 주기 수집이 정지됐습니다(${stopped.attempts}회 시도). ${resumeHint(stopped)}.`), authStopped: stopped } : null));
   const [idrac, os] = await Promise.all(jobs);
   // 자격 해석이 막아 접속하지 않은 키(사용 중지 · 폴더 · 기능 · 바꿔치기)는 ‘사용’ 이 아니다 — 주기마다 실패로 쌓지 않는다(반증 D3).
   //   v3.24: 공통 계정 비밀번호 접속도 기록하고, 로그인 거부의 처리(그 서버만 · 계정 전체)는 접속을 허락한 문이 이미 했다(sshaccess/accountTrust.js 하나).
   if (os && target.osHost && !target.osHost.authErrorCode && !os.authErrorCode) {
     const oh = target.osHost;
-    noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok && !wasPwUnproven(os), rejected: !os.ok && isSshAuthError({ message: String(os.error || '') }), authStopped: !!os.authStopped, ...(wasPwUnproven(os) ? { code: 'pw-unasked' } : {}), feature: 'bm-usage', trigger });
+    noteCredUse({ ...oh, name: oh.name || target.name || oh.host, vcenterId: oh.vcenterId || target.vcenterId }, { ok: !!os.ok && !wasPwUnproven(os), rejected: osLoginRejected(os), authStopped: !!os.authStopped, ...(wasPwUnproven(os) ? { code: 'pw-unasked' } : {}), feature: 'bm-usage', trigger });
   }
   /*
    * 이 서버의 표본 시각. Linux 는 명령 1회 왕복이라 '출력을 받은 시각' 과 여기의 차이는 수십 ms 이고
@@ -835,7 +839,7 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
 
   // 인증 실패면 주기 수집을 멈춘다 — 반복 시도는 결과가 같고 계정만 잠근다.
   // 점검 3회차 R3S-2: 문이 보내지 않은 결과(authErrorCode — 접속 0회)는 서버별 인증 정지를 걸지 않는다(문구가 ‘거부’ 를 말해도 그 서버는 거부를 본 적이 없다)
-  if (dev && os && os.ok === false && !os.authStopped && !os.authErrorCode && isAuthFailureText(os.error)) {
+  if (dev && os && (os.authFailed === true || (os.ok === false && !os.authStopped && !os.authErrorCode && isAuthFailureText(os.error)))) {
     const rec = guard.markAuthStopped(dev.id, dev, os.error);
     _authStopped.set(target.key, rec);
     console.warn(`[bmusage] ${target.name}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — ${rec.reason}`);
@@ -1381,7 +1385,7 @@ export function markInMaint(results = [], maintOf = () => null) {
   const marked = [];
   for (const r of results) {
     if (!r || r.ok || !r.target) continue;
-    const authFail = !!(r.os?.authStopped || r.idrac?.authStopped || r.ent?.authStopped || (r.os && r.os.ok === false && isAuthFailureText(r.os.error))
+    const authFail = !!(r.os?.authStopped || r.idrac?.authStopped || r.ent?.authStopped || (r.os && r.os.ok === false && (r.os.authFailed === true || isAuthFailureText(r.os.error)))
       || r.idrac?.kind === 'auth' || r.ent?.kind === 'auth' || r.ent?.kind === 'ssh-auth' || isAuthFailureText(r.error));
     if (authFail) continue;
     const ms = maintOf(r.target);

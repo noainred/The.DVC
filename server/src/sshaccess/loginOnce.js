@@ -3,7 +3,7 @@
  * 판정 · 기록은 하지 않는다(부르는 쪽 — service.js · accountTrust.js). accountTrust 가 정적으로 들이므로 service · accountGate · readServer 는 여기서 정적으로 들이지 않는다(순환).
  */
 import * as REFS from '../bmusage/onboard/refs.js';
-import { pwUnprovenLogin } from './loginMark.js';
+import { pwUnprovenLogin, noPwLoginText, pwUnsentWhy, NO_PW_LOGIN } from './loginMark.js';
 import * as ST from './state.js';
 import { bmServerRawOf } from '../bmstor/registry.js';
 import { reqTimeoutMs } from '../util/envTimeout.js';
@@ -29,11 +29,19 @@ export const loginTimeoutMs = (env = process.env) => Math.min(120_000, Math.max(
  * 주소는 등록부 저장값 — 요청 주소를 받지 않는다(v2.480). 자격은 resolveOsAuth 하나로(법인 사용 중지 · 바꿔치기 · 폴더 · OS 계열을 같은 판정으로 본다).
  * @param {object} s  등록부 원본 서버
  * @param {{accountId:string, auth?:''|'password', ignoreAccountStop?:boolean, candidate?:{username:string, password?:string, keyRef?:string, privateKey?:string, passphrase?:string, corps?:string[]}|null, maySend?:(() => boolean)|null}} o
- * @returns {Promise<{ok:boolean, kind:string, reason?:string, notSent?:true}>} notSent — 자격 해석이 막아 **접속하지 않았다**(정지 · 사용 중지 · 키 없음 …). 접속한 것이 아니므로 사용 기록 · 확인 순서에 세지 않는다(outcome.js)
+ * @returns {Promise<{ok:boolean, kind:string, pwState:'unsent'|'sent'|'rejected'|'accepted', moreAuth?:true, asksAgain?:true, reason?:string, notSent?:true}>} notSent — 자격 해석이 막아 **접속하지 않았다**(정지 · 사용 중지 · 키 없음 …). 접속한 것이 아니므로 사용 기록 · 확인 순서에 세지 않는다(outcome.js)
+ *        pwState — 그 로그인에서 **보낸 비밀번호 답들이 어떻게 됐는가**(답마다 있다 · 로그인 한 번에 두 번까지 답할 수 있다): 보내지 않았다(접속하지 못함 · 서버가 비밀번호 로그인을 받지 않음 · 키로 로그인) ·
+ *          보낸 답 가운데 결말을 모르는 것이 있다 · 거부됐다 · **모두** 받아들여졌다(그 뒤가 실패했어도). 비밀번호를 받아들인 서버가 두 번째 인증을 ‘Password: ’ 로 물어 한 번 더 답했으면 받아들여진 것이 아니다 —
+ *          그 답은 2단계의 틀린 답으로 셌을 수 있고, ‘받아들임’ 으로 보고 다음 서버로 가면 물은 서버 수만큼 쌓인다(6E 반증 R1 — 세 대에 나갔다).
+ *          kind 'auth-rejected' 만 보면 2단계 인증을 더 요구한 서버까지 ‘새 비밀번호를 거부함’ 이 된다(6차 6E-1). 비밀번호 로그인을 받지 않는 서버는 거부가 아니라 kind 'no-password-login' 이고(loginMark.noPwLoginText), kind 'auth-rejected' 에 pwState 'unsent' 면 서버가 비밀번호를 묻지 않고 거부한 것이다 — 그 값의 거부가 아니다.
+ *        moreAuth — 서버가 비밀번호 말고 다른 인증도 요구했다. asksAgain — 서버가 비밀번호만 물었는데 한 로그인에 답하는 수(두 번)를 넘었다: 거부하고 다시 물은 것인지 여러 번 묻는 서버인지 모르고, 2단계 인증은 아니다(6E 반증 R3).
  *        candidate — 아직 저장하지 않은 자격으로 확인(계정 저장 전): 새 비밀번호, 저장된 키 하나(keyRef), 아직 저장하지 않은 새 키(privateKey) — 구분 전체 계정 · 대상 전용. corps = 그 계정의 법인(사용 중지 판정 — 141회차).
  *        maySend — 비밀을 보내기 바로 앞에서 묻는다(연결하는 사이 바뀐 것을 본다 — util/sendGuard.js). 아니라면 보내지 않고 {notSent, withheld} 로 끝난다.
  */
-export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountStop = false, candidate = null, via = '', port = null, helloMs = 0, maySend = null } = {}) {
+export async function loginOnce(s, o = {}) {
+  const pw = { pwState: 'unsent' }; const r = await tryOnce(s, o, pw); return { ...r, ...pw };   // 보내는 순간에 적고 답을 들은 뒤 고친다 — 갈래를 빠뜨려도 보낸 것을 보내지 않았다고는 하지 않는다
+}
+async function tryOnce(s, { accountId = '', auth = '', ignoreAccountStop = false, candidate = null, via = '', port = null, helloMs = 0, maySend = null }, pw) {
   const held = { ok: false, notSent: true, withheld: true, kind: 'withheld', reason: '보내기 직전에 멈췄습니다 — 비밀번호를 보내지 않았습니다.' };
   let a;
   if (candidate) {
@@ -66,11 +74,11 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     const { winrmRun, ntlmNameOf, WINRM_PORT, WINRM_CBT_REASON } = await import('../winrm/client.js');
     const { username, domain } = ntlmNameOf(a.username);
     try {
-      await winrmRun({ host: String(s.host), port: Number(port) || WINRM_PORT, username, domain, password: a.password, command: 'hostname', timeoutMs: Math.max(30_000, loginTimeoutMs()), onPasswordSent: reached, maySend, ...(ac ? { signal: ac.signal } : {}) });
-      return { ok: true, kind: 'ok', authKind: 'password', ms: Date.now() - t0, ...meta };
+      await winrmRun({ host: String(s.host), port: Number(port) || WINRM_PORT, username, domain, password: a.password, command: 'hostname', timeoutMs: Math.max(30_000, loginTimeoutMs()), onPasswordSent: () => { pw.pwState = 'sent'; reached(); }, maySend, ...(ac ? { signal: ac.signal } : {}) });
+      pw.pwState = 'accepted'; return { ok: true, kind: 'ok', authKind: 'password', ms: Date.now() - t0, ...meta };
     } catch (e) {
       if (isWithheld(e)) return { ...held, ...meta };
-      const k = e?.kind || '';
+      const k = e?.kind || ''; if (e?.afterLogin === true) pw.pwState = 'accepted'; else if (k === 'auth-rejected') pw.pwState = 'rejected'; else if (k === 'connection-split') pw.pwState = 'unsent';   // 갈린 연결로는 한 바이트도 나가지 않았다(winrm/client.js)
       if (k === 'tls-peer' || k === 'cbt') return { ok: false, kind: 'tls', reason: k === 'cbt' ? WINRM_CBT_REASON : 'WinRM 인증서를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...meta };
       if (k === 'auth-rejected') return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지). WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다.${typeof e?.faultWhy === 'string' && e.faultWhy ? ` 서버 사유: ‘${e.faultWhy}’.` : ''}`, ...meta };
       return { ok: false, kind: 'connect', reason: `${e?.afterLogin === true ? 'WinRM 로그인은 됐지만 명령을 실행하지 못했습니다' : 'WinRM 에 접속하지 못했습니다'}(${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 100)})`, ...meta, ...(e?.afterLogin === true ? { loggedIn: true } : e?.passwordSent === true ? { passwordSent: true } : {}) };   // afterLogin — 비밀번호는 통했고 셸 만들기 · 명령이 거절됐다(readServer 와 같은 뜻 — ‘닿지 않음’ 으로 보면 통한 서버 셋을 두고도 계정이 멈춘다)
@@ -82,9 +90,9 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
   try {
     // ‘echo ok’ — Linux 셸 · Windows cmd · PowerShell 어디서나 같은 출력(uname 은 Windows 에 없다).
     let unproven = false;
-    await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; reached(); }, onKeySent: () => { keySent = true; }, maySend, ...(ac ? { signal: ac.signal } : {}) },   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
+    await withSsh({ host: String(s.host), port: Number(s.port) || 22, username: a.username, password: a.password || '', privateKey: a.privateKey, passphrase: a.passphrase, readyTimeout: loginTimeoutMs(), singlePasswordAttempt: true, onPasswordSent: () => { sent = true; pw.pwState = 'sent'; reached(); }, onKeySent: () => { keySent = true; }, maySend, ...(ac ? { signal: ac.signal } : {}) },   // v3.25 반증 F1: 비밀번호는 한 번만(k-i 재시도 없음 — 계정 잠금 횟수)
       // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(none 수락 · 질문 없는 keyboard-interactive — loginMark.js): 명령은 돌리지 않는다(확인할 것이 없다)
-      async ({ exec }) => { logged = true; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent, keySent }); return unproven ? null : exec('echo ok', 10_000); });
+      async ({ exec }) => { logged = true; if (sent) pw.pwState = 'accepted'; unproven = pwUnprovenLogin({ privateKey: a.privateKey, sent, keySent }); return unproven ? null : exec('echo ok', 10_000); });
     // 그 로그인은 저장한 비밀번호가 맞다는 근거가 아니다 — 성공으로 돌려주면 거부 판정의 '다른 서버로 확인'(confirmLogin)이 틀린 공통 비밀번호를 맞다고 보고
     //   그 서버만 멈춰 남은 서버에 계속 보냈고, 연결 시험은 '연결 성공' 이었다. 닿지 못함 꼴로 돌려준다(거부도 '보낸 뒤 모름' 도 아니다 — outcome 은 noteMiss).
     //   notSent 는 달지 않는다: 접속해 로그인까지 됐다(자격 해석이 막은 것이 아니다) — 사용 기록에 'pw-unasked' 로 남고 확인 순서에서는 뒤로 민다(noteMiss — 이 서버로는 비밀번호를 확인할 수 없다).
@@ -97,10 +105,16 @@ export async function loginOnce(s, { accountId = '', auth = '', ignoreAccountSto
     const meta = { secretVersion: a.secretVersion ?? null, keyFingerprint: a.keyFingerprint || '' };
     if (isWithheld(e)) return { ...held, ...meta };
     if (isPeerRejectText(msg)) return { ok: false, kind: 'hostkey', reason: '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.', ...meta };
-    if (!logged && isAuthFailureText(msg)) return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${e?.sshSecondFactor === true ? ` ${msg.slice(0, 200)}` : ''}`, ...meta };   // 21회차 R21-L6: 2단계 서버면 그 까닭
+    const denied = !logged && isAuthFailureText(msg); if (e?.askCap === true) pw.asksAgain = true; else if (e?.sshSecondFactor === true || e?.partialAuth === true) pw.moreAuth = true;
+    if (e?.partialAuth === true) { if (e?.pwAgain !== true) pw.pwState = 'accepted'; } else if (denied && sent && e?.pwVerdictUnknown !== true) pw.pwState = 'rejected';
+    const how = { denied, privateKey: a.privateKey, sent }; const noPw = noPwLoginText(e, how); if (noPw) return { ok: false, kind: NO_PW_LOGIN, reason: noPw, ...meta };   // 비밀번호 로그인을 받지 않는 서버 — 거부가 아니다: 계정을 멈추지 않고, 거부를 확인하러 온 것이면 다음 서버에게 묻는다
+    const why = e?.sshSecondFactor === true ? msg.slice(0, 200) : pwUnsentWhy(e, how);   // 묻지 않고 거부했으면(pwState 'unsent') 그 까닭 — 부르는 곳은 그것을 그 비밀번호의 거부로 세지 않는다(outcome 의 unsent)
+    if (denied) return { ok: false, kind: 'auth-rejected', reason: `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${why ? ` ${why}` : ''}`, ...meta };   // 21회차 R21-L6: 2단계 서버면 그 까닭
     return { ok: false, kind: 'connect', reason: `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`, ...meta, ...(logged ? { loggedIn: true } : sent ? { passwordSent: true } : {}) };
   } finally { reached(); }
 }
+/** 저장 전 확인이 실패했다 — 응답의 verified 칸. passwordSent: 비밀번호를 보낸 뒤 답을 받지 못했다(거부였을 수 있다 — 가져오기의 ‘한 대 먼저’ 가 다른 대상으로 넘어가지 않는다). loggedIn: 로그인은 됐고 확인 명령만 실패했다(닿지 못한 것이 아니다). pwState · moreAuth · asksAgain: 비밀번호의 행방과 다른 인증도 요구했는가 · 비밀번호를 거듭 물었는가(loginOnce 의 답에만 있다). */
+export const failedLogin = (server, r) => ({ server, ok: false, kind: r.kind, ...(r.passwordSent ? { passwordSent: true } : {}), ...(r.loggedIn ? { loggedIn: true } : {}), ...(r.pwState ? { pwState: r.pwState } : {}), ...(r.moreAuth ? { moreAuth: true } : {}), ...(r.asksAgain ? { asksAgain: true } : {}) });
 
 /** 이 서버가 **지금** 이 통로(ssh · winrm)로 이 공통 계정의 이 비밀번호 판을 보내는가 — 보낸다면 그 해석 결과, 아니면 null(엣지 · 꺼 둠 · 지움 · 다른 계정 · 키 · 이 서버만의 비밀번호 · 사용 중지 · 이 서버가 거부함). 비밀은 부르는 쪽이 쓰지 않는다. */
 export function askable(sid, id, v, via = 'ssh') {

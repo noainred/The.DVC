@@ -10,10 +10,13 @@
  *    변경 요청을 보내기 **전에** 시한이 지났으면 보내지 않고 미변경(`notStarted`), 보낸 뒤 끊겼으면 '결과 모름' 이다(바뀌었을 수 있다).
  *  · **거절의 종류는 SOAP fault 로 가른다**(v3.141 — `soapClient` 의 `err.fault`). 거절이 분명한 것만 미변경이고 나머지는 '결과 모름' 이다. 예전에는 종류 이름을
  *    문구에서 찾았는데(실제 문구에는 없다) 그래서 정책 거절도 '결과 모름' 이 되고, 확인하느라 호스트에 맞지 않는 값으로 로그인했다(그 계정의 잠금 횟수가 는다).
+ *  · 확인 로그인은 **vCenter 가 지금 답하는 그 호스트의 관리 주소**로 간다 — 변경은 호스트 번호로 하는데 확인은 회차를 만들 때의 주소로 가던 판은, 그 사이 관리 주소가 바뀐 호스트의 새 비밀번호를
+ *    그 주소를 이어받은 다른 호스트에 넣고 '거부됨' 으로 적었다(5차 재현 — 배포판도 같다). 물을 수 없거나(닿지 않는다 · 등록이 다른 vCenter 로 바뀌었다) 주소를 답하지 않으면(끊긴 호스트) 목록이 마지막으로 안 주소다(`targets.movedHosts`).
  *  · 점검이 이 vCenter 세션에 그 호스트의 로컬 계정을 관리할 권한이 있는지 읽는다(v3.141 — `probe().isAdmin` · 읽기만). 못 읽으면 null 이다(없다고 하지 않는다).
  */
 import { neverSent } from '../util/notSent.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
+import { esxiNow } from './seats.js';
 
 const ESX_ACCOUNT_RE = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 const HOST_REF_RE = /^host-[0-9]{1,12}$/;
@@ -46,6 +49,10 @@ export function otherId(a, b) { const id = (v) => String(v ?? '').trim().toLower
  * @param {{vcUuid?:string}} t 대상 @param {{sc?:{instanceUuid?:string}}} c 로그인된 vCenter 접속
  */
 export const otherVcenter = (t, c) => otherId(t.vcUuid, c?.sc?.instanceUuid);
+/** vCenter 가 답한 그 호스트의 칸 → 받은 대상(t)의 주소를 지금 것으로(`seats.esxiNow` — 관리 IP 를 답했을 때만 바꾼다). 모르면 받은 그대로. */
+const atNow = (t, p) => { const at = esxiNow(t.host, /<ipAddress[^>]{0,80}>([^<]{1,64})<\/ipAddress>/.exec(String(p?.['config.network.vnic'] || '').slice(0, 50_000))?.[1], p?.name); return at ? { ...t, host: at } : t; };
+/** 확인할 때 vCenter 에 주소를 묻는 시간의 끝 — 닿지 않는 vCenter 가 그 대상의 시한을 다 쓰지 않게. */
+const WHERE_MS = 30_000;
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 function loginOf(e) {
@@ -80,12 +87,12 @@ export function createEsxiChannel({ clientFor, directLogin }) {
     const no = (login, code) => ({ login, sent: false, ...(code ? { code } : {}) });   // 이 통로의 열기는 그 계정의 값을 보내지 않는다(vCenter 에 호스트를 물을 뿐이다)
     if (!ESX_ACCOUNT_RE.test(String(account)) || !HOST_REF_RE.test(String(t.moref || ''))) return no('error');
     if (signal?.aborted) return no('timeout');
-    let c; let mgr; let role;
+    let c; let mgr; let role; let to = t;
     try { ({ c } = await clientFor(t.vcenterId, signal)); } catch { return signal?.aborted ? no('timeout') : no('unreachable', 'vc-login'); }   // 등록 없음 · 수집 정지 · 거부 · 인증서 · 접속
     if (otherVcenter(t, c)) return no('unreachable', 'other-vcenter');
     try {
-      const objs = await c.retrieveObjectProps('HostSystem', t.moref, ['configManager.accountManager', 'runtime.connectionState', 'effectiveRole']);
-      const p = objs?.[0]?.props || {};
+      const objs = await c.retrieveObjectProps('HostSystem', t.moref, ['configManager.accountManager', 'runtime.connectionState', 'effectiveRole', 'name', 'config.network.vnic']);
+      const p = objs?.[0]?.props || {}; to = atNow(t, p);
       mgr = /^[A-Za-z0-9-]{1,64}$/.exec(String(p['configManager.accountManager'] || '').replace(/<[^>]*>/g, '').trim())?.[0] || '';
       role = p.effectiveRole;
       if (String(p['runtime.connectionState'] || '').replace(/<[^>]*>/g, '').trim() !== 'connected') return no('unreachable');
@@ -112,26 +119,37 @@ export function createEsxiChannel({ clientFor, directLogin }) {
           return code ? { ok: false, code } : { ok: false, unknown: true };
         }
       },
+      /** 바꾼 뒤의 확인 — 방금 이 세션이 읽은 관리 주소로. */
+      validate: (a, value, o) => login(to, a, value, o),
       rekey() {}, async close() {},
     };
     return { login: 'ok', session, sent: false };
   };
+  /** 받은 대상의 주소를 그 호스트의 지금 관리 주소로(vCenter 에 묻는다 — 읽기 한 번). 묻지 못했으면 받은 그대로. 던지지 않는다. */
+  const whereNow = async (t, signal) => {
+    if (signal?.aborted || !HOST_REF_RE.test(String(t.moref || ''))) return t;
+    const ask = async () => { const { c } = await clientFor(t.vcenterId, signal); return otherVcenter(t, c) ? t : atNow(t, (await c.retrieveObjectProps('HostSystem', t.moref, ['name', 'config.network.vnic']))?.[0]?.props); };
+    let timer; const cut = new Promise((r) => { timer = setTimeout(r, WHERE_MS, t); });
+    return Promise.race([ask().catch(() => t), cut]).finally(() => clearTimeout(timer));
+  };
+  /**
+   * 호스트에 직접 새 값으로 로그인해 본다.
+   * sent — 새 값을 실은 로그인이 나갔는가(v3.141 — 검증을 되풀이해도 되는지를 부르는 쪽이 이것으로 정한다). 보내기 전에 끝난 것이 분명할 때만 false(모르면 나갔다고 본다).
+   *  비밀번호가 없는 앞 조회(서비스 정보)에서 끝났으면 보낸 것이 아니다 — hostd 재시작 중의 503 이 그 호스트를 주기 재검증에서 뺐다(재현). 그때 까닭을 모르면 '닿지 못함' 이다(값과 무관한 실패다).
+   */
+  async function login(t, account, password, { signal, onSecret } = {}) {
+    if (typeof directLogin !== 'function' || !t.host) return { login: 'unknown', sent: false };
+    if (signal?.aborted) return { login: 'timeout', sent: false };
+    let asked = false;
+    try { await directLogin(t, account, password, signal, () => { asked = true; onSecret?.(); }); return { login: 'ok', sent: true }; }
+    catch (e) {
+      const how = signal?.aborted ? 'timeout' : loginOf(e); const sent = how === 'reject' || (asked && !neverSent(e));   // 시한에 끊긴 확인은 거부가 아니다
+      return { login: !sent && how === 'error' ? 'unreachable' : how, sent };
+    }
+  }
   return {
     kind: 'esxi', errorKinds: {}, tellsSecret: true, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
-    // vCenter 를 거치지 않는다 — 회차를 만들 때의 호스트 주소로 바로 간다(그 vCenter 등록이 바뀌어도 같은 호스트다)
-    /**
-     * sent — 새 값을 실은 로그인이 나갔는가(v3.141 — 검증을 되풀이해도 되는지를 부르는 쪽이 이것으로 정한다). 보내기 전에 끝난 것이 분명할 때만 false(모르면 나갔다고 본다).
-     *  비밀번호가 없는 앞 조회(서비스 정보)에서 끝났으면 보낸 것이 아니다 — hostd 재시작 중의 503 이 그 호스트를 주기 재검증에서 뺐다(재현). 그때 까닭을 모르면 '닿지 못함' 이다(값과 무관한 실패다).
-     */
-    async validate(t, account, password, { signal, onSecret } = {}) {
-      if (typeof directLogin !== 'function' || !t.host) return { login: 'unknown', sent: false };
-      if (signal?.aborted) return { login: 'timeout', sent: false };
-      let asked = false;
-      try { await directLogin(t, account, password, signal, () => { asked = true; onSecret?.(); }); return { login: 'ok', sent: true }; }
-      catch (e) {
-        const login = signal?.aborted ? 'timeout' : loginOf(e); const sent = login === 'reject' || (asked && !neverSent(e));   // 시한에 끊긴 확인은 거부가 아니다
-        return { login: !sent && login === 'error' ? 'unreachable' : login, sent };
-      }
-    },
+    /** 검증 · 재검증 — 주소만 vCenter 에 묻고(값은 보내지 않는다) 로그인은 호스트에 바로 한다. 묻지 못하면 받은 주소로. */
+    async validate(t, account, password, o = {}) { return login(await whereNow(t, o.signal), account, password, o); },
   };
 }

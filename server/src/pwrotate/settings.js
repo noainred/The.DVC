@@ -132,7 +132,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
 }
 
 // 형식 검사 문구에 쓰는 칸 이름(화면의 입력칸과 같은 말)
-const NUM_LABEL = Object.freeze({ batchSize: '묶음 크기', concurrency: '동시 실행', perAccountTries: '계정당 시도', perTargetTries: '서버당 시도', tryWindowMin: '시도를 세는 시간 창(분)', reverifyHours: '자동 재검증까지 시간', revealSeconds: '열람한 값 가리기(초)', winrmPort: 'WinRM 포트' });
+const NUM_LABEL = Object.freeze({ batchSize: '묶음 크기', concurrency: '동시 실행', perAccountTries: '계정당 시도', perTargetTries: '서버당 시도', tryWindowMin: '시도를 세는 시간 창(분)', reverifyHours: '자동 재검증까지 시간', revealSeconds: '열람한 값 가리기(초)', winrmPort: 'WinRM 포트', policyMaxAgeDays: '난수 비밀번호를 오래됨으로 보는 날수' });
 const BREAKER_LABEL = Object.freeze({ consecutive: '차단기의 연속 실패', sameReason: '차단기의 같은 사유', minSample: '차단기의 실패율 최소 표본', failPct: '차단기의 실패율(%)' });
 const FLAG_LABEL = Object.freeze({ twoPerson: '전체 단계 2인 승인', revert: '검증 실패 때 되돌리기', credSync: '포탈 저장 계정 갱신' });
 const CLASS_LABEL = Object.freeze({ upper: '새 값의 대문자', lower: '새 값의 소문자', digit: '새 값의 숫자', special: '새 값의 특수문자' });
@@ -485,6 +485,8 @@ export function guardSettings(base, live) {
 }
 /** 이 법인이 지금 변경 허용 시간인가(순수) — 적용되는 창이 **전부** 열려 있어야 한다. 창이 없으면 늘 참. 시간대는 창마다 그 법인의 것. 법인이 여럿이면(배열 — `runner.corpsOf`) 모두 열려 있어야 한다. */
 export const windowOpen = (set, corp, at = Date.now()) => (set?.windows || []).every((w) => [].concat(corp).every((c) => inWindow(w, tzOfCorp(w, c), at)));
+/** 이 법인(들)의 창이 `until` 전에 한 번이라도 모두 열리는가(순수) — 분마다 본다: 승인 시한(30분) 같은 짧은 동안에만 쓴다. */
+export function windowOpens(set, corp, until, at = Date.now()) { for (let t = at; t < until; t += 60_000) if (windowOpen(set, corp, t)) return true; return false; }
 /** 적용되는 창이 함께 열리는 시각이 하루 가운데 한 번도 없는가(순수 — 회차를 만든 뒤 설정의 창을 옮긴 경우 · 법인이 여럿이면 그 법인들의 시각이 겹치지 않는 경우). 그러면 보낼 수 없다. 시각을 못 읽으면 참. */
 export function windowNever(set, corp, at = Date.now()) {
   const wins = (set?.windows || []).flatMap((w) => [].concat(corp).map((c) => ({ w, m: HHMM.test(w.start) && HHMM.test(w.end) ? hhmmIn(tzOfCorp(w, c), at) : null })));

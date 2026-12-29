@@ -269,10 +269,10 @@ test('③ 붙는다 — 한 회차의 두 통로: 뒤 통로는 불일치 그대
   assert.equal(t.state, 'mismatch'); assert.ok(Object.hasOwn(C.REASONS, t.reason), `사유는 엔진이 낸 그대로(${t.reason})`);
   assert.equal(t.hint, O.TWIN_HINT_MARK); assert.equal(t.detail.startsWith(memoOf(a.name)), true, t.detail);
   assert.deepEqual((await pub(op.id, b.key)).twinMemo, { hint: true }); assert.equal((await pub(op.id, a.key)).twinMemo, null);
-  // 이 통로의 원장: 짝의 값을 가져오지 않는다. 남는 것은 **이 통로의 사전 점검에서 통한 값**(보내기 직전에 적는다 — v3.141)뿐이고, 방금 거부됐으므로 '원장 값 거부됨' 표지가 함께 붙는다
+  // 이 통로의 원장: 짝의 값을 가져오지 않는다. 사전 점검에서 **이 통로로** 통한 값은 보내기 직전에 남기고(v3.141 — 결과를 잃어도 서버에 있던 값이 남게), 방금 거부됐으니 '거부됨' 표지가 붙는다 — 짝이 없는 서버와 같다
   assert.equal(await curOf(b.key, 'admin'), OLD); assert.equal(await curOf(b.key, 'root'), null);
   assert.equal(ledOf(b.key).some((x) => /:verified:/.test(x)), false, `${before} → ${ledOf(b.key)}`);
-  assert.deepEqual(db.all('SELECT key, account FROM ledger_stale WHERE key IN (?, ?)', a.key, b.key).map((r) => [r.key, r.account]), [[b.key, 'admin']], '짝(a)의 원장에는 낡음 표지를 달지 않는다');
+  assert.deepEqual(db.all('SELECT key, account, why FROM ledger_stale WHERE key IN (?, ?)', a.key, b.key).map((x) => ({ ...x })), [{ key: b.key, account: 'admin', why: null }], '짝의 원장에 낡음 표지를 달지 않는다 — 있는 것은 이 통로가 스스로 받은 거부 하나다');
   // 통로가 본 인증: 뒤 통로는 옛 후보만 넣었다(짝의 새 값 없음)
   const mine = sv._auth.filter((x) => x.key === b.key && x.kind !== 'validate');
   const twinVals = [await curOf(a.key, 'admin'), await curOf(a.key, 'root')];

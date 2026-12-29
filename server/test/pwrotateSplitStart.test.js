@@ -75,6 +75,20 @@ test('계약 — 다음 단계 미리보기 라우트가 실제로 싣는 칸을
     await unreadable(async () => { const s2 = (await preview(off)).shared; assert.deepEqual([s2.n, s2.heldN > 0], [0, true]); assert.equal(sharedNotice(s2), null); assert.equal(approvalNotice(s2), null); }); } finally { setup(); }
 });
 
+test('시작 상자가 말하는 공통 계정의 대수는 지금 보낼 서버만이다 · 나누지 않는 회차의 미리보기도, 나누면 받지 못하는 판의 엣지를 미리 말한다(‘나누고 시작’ 을 누른 뒤에야 알지 않게)', async () => {
+  const { REASONS } = await import('../src/pwrotate/classify.js'); const E = await import('../src/pwrotate/edgeOps.js'); const stuckOf = (x) => (x.stuck ? [x.stuck.n, x.stuck.text] : null); const back = () => R._setExecNowForTest();
+  try {
+    const acc = acct(); const [a, b] = [server(acc), server(acc)]; const op = await ready('보낼 서버만', [a, b], { splitShared: true }); let x = await preview(op); assert.deepEqual([x.count, x.shared.n, stuckOf(x)], [2, 2, null]);
+    R._setExecNowForTest(async () => (t) => (t.key === `bm:${b}` ? { reason: 'exec-moved' } : null)); x = await preview(op); assert.deepEqual([x.count, x.shared.n, x.shared.accounts, stuckOf(x)], [2, 1, 1, [1, REASONS['exec-moved']]]);
+    // 나누지 않는 회차에, 공통 계정으로 붙는 이 포탈의 서버 한 대와 판이 낮은 엣지의 서버 한 대
+    const [c, d] = [server(acct()), server()]; const ask = await ready('물음', [c, d], { splitShared: false }); db.run("UPDATE op_targets SET exec = 'edge:e-old' WHERE op_id = ? AND key = ?", ask, `bm:${d}`); R._setExecNowForTest(async () => () => null); const poll = (split) => E.takeEdgeJobs('e-old', { startAck: true, tls: true, enc: true, demo: null, split });
+    poll(true); x = await preview(ask); assert.deepEqual([x.shared.mode, x.shared.n, stuckOf(x)], ['ask', 1, null], '나눌 줄 아는 엣지'); poll(false); x = await preview(ask); assert.deepEqual([x.count, x.none, stuckOf(x)], [2, false, [1, REASONS['edge-old']]]); assert.deepEqual([sharedNotice(x.shared).block, sharedNotice(x.shared).split], [true, true], '단추는 그대로 ‘나누고 시작’ 이다');
+    const w = await run(() => R.startWave(ask, { by: 'alice', splitShared: true })); assert.deepEqual([w.started, w.stuck, stateOf(ask, c), stateOf(ask, d)], [1, 1, 'changed', 'pending']);
+    // 공통 계정을 쓰는 서버가 없으면 나눌 일도 없다 — 판이 낮은 엣지에도 보낸다
+    const [e, f] = [server(), server()]; const none = await ready('나눌 것 없음', [e, f], { splitShared: false }); db.run("UPDATE op_targets SET exec = 'edge:e-old' WHERE op_id = ? AND key = ?", none, `bm:${f}`); assert.equal(stuckOf(await preview(none)), null);
+  } finally { back(); E._resetForTest(); }
+});
+
 test('판정은 하나 — 켜 두어도 저장을 끈 회차 · 단일 · 공통 계정 서버가 없는 종류는 나누지 않는다: 화면 칸(splits) · 만들기 응답 · 감사가 같은 말을 한다', async () => {
   const c = (over = {}, kind = 'os') => ({ kind, cfg: { splitShared: true, method: 'random', settings: { credSync: true }, ...over } });
   for (const [op, want] of [[c(), true], [{ cfg: c().cfg }, true], [c({ settings: {} }), true], [c({ settings: { credSync: false } }), false], [c({ method: 'single' }), false], [c({ splitShared: false }), false], [c({ splitShared: undefined }), false], [c({}, 'idrac'), false], [c({}, 'esxi'), false], [null, false]]) assert.equal(splitOn(op), want, JSON.stringify(op));
@@ -123,7 +137,7 @@ test('요청 뒤 공통 계정 서버가 생기면 — 승인은 막히고 요�
     // 못 읽는 동안의 승인 — 까닭을 말하고 요청을 지운다
     await unreadable(async () => { r = await call('post /pwrotate/ops/:id/approve', { id: op, user: 'alice' }); }); assert.deepEqual([r.code, r.body.code], [409, 'PW_SHARED']); assert.match(r.body.reason, /나눌 수 없어 시작하지 않았습니다.*승인 요청은 지웠습니다/); assert.doesNotMatch(r.body.reason, /서버가 생겼습니다/); assert.equal(await approval(op), null);
     // 다른 까닭(앞 단계가 끝나지 않음)으로 막힌 승인은 예전 그대로 요청을 남긴다
-    assert.equal((await call('post /pwrotate/ops/:id/wave', { id: op, body: {} })).body.needApproval, true); const ap = await approval(op); db.run("UPDATE op_targets SET state = 'running', wave = 0 WHERE op_id = ? AND key = ?", op, `bm:${a}`); await O.setOp(op, { wave: 0, approvals: { ...ap, digest: approvalDigest(await O.opRow(op), (await R.previewWave(op)).wave, [`bm:${b}`]) } });
+    assert.equal((await call('post /pwrotate/ops/:id/wave', { id: op, body: {} })).body.needApproval, true); const ap = await approval(op); db.run("UPDATE op_targets SET state = 'running', wave = 0 WHERE op_id = ? AND key = ?", op, `bm:${a}`); await O.setOp(op, { wave: 0, approvals: { ...ap, wave: (await R.previewWave(op)).wave, digest: approvalDigest(await O.opRow(op), (await R.previewWave(op)).wave, [`bm:${b}`]) } });
     r = await call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob' }); assert.equal(r.code, 409); assert.match(r.body.reason, /앞 단계가 아직 끝나지 않았습니다/); assert.equal((await approval(op)).requestedBy, 'alice'); assert.equal((await approval(op)).approvedBy, undefined);
   } finally { setup(); }
 });

@@ -380,9 +380,9 @@ function openTags(src, name) {
   }
   return out;
 }
-test('E-20 새 회차 · 대상 · 폴더 · 원장 · 종합 · AD · 설정 탭에서 잠길 수 있는 단추는 전부 까닭(title)을 적는다 — 동작이 도는 동안만 잠기는 것은 뺀다', () => {
+test('E-20 새 회차 · 대상 · 폴더 · 원장 · 종합 · AD · 정책 준수 · 설정 탭에서 잠길 수 있는 단추는 전부 까닭(title)을 적는다 — 동작이 도는 동안만 잠기는 것은 뺀다', () => {
   let seen = 0;
-  for (const f of ['PwNew', 'PwTargets', 'PwFolder', 'PwLedger', 'PwSurvey', 'PwAd', 'PwSettings']) {
+  for (const f of ['PwNew', 'PwTargets', 'PwFolder', 'PwLedger', 'PwSurvey', 'PwAd', 'PwPolicy', 'PwSettings']) {
     const src = fs.readFileSync(new URL(`../../web/src/views/tools/pwrotate/${f}.jsx`, import.meta.url), 'utf8');
     for (const tag of openTags(src, 'button').filter((x) => /\sdisabled=/.test(x) && !/\sdisabled=\{!!act\.busy\}/.test(x))) { seen += 1; assert.match(tag, /\stitle=/, `${f} — ${tag.replace(/\s+/g, ' ').slice(0, 160)}`); }
   }

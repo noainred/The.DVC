@@ -161,8 +161,8 @@ test('PN-M1 ② 검증 — 경유(admin)는 물어 맞음 · root 의 su 가 묻
   reset({ root: { mode: 'pw', pw: 'RootReal#1' }, svc: { mode: 'pw', pw: '', suLax: true } });
   const dr = await verifyTarget(ch, T({ verify: [{ account: 'svc', value: 'Svc#Wrong1', fp: 'fpsvcwrong01', direct: false }], via: { account: 'root', value: 'RootReal#1', fp: 'fprootREAL01' } }));
   assert.deepEqual([dr.state, dr.accounts.map((a) => `${a.account} ${a.login}`), dr.attempts.map((a) => `${a.account} ${a.result}`)], ['verify-pending', ['svc pw-unasked'], ['root ok']], 'su 가 읽지 않은 값은 시도로 적지 않는다');
-  //   병합: root 권한이 있으면 su 보다 해시 대조가 먼저다(이 계정은 칸이 비어 해시로도 모른다). 대조할 값은 그 명령의 표준 입력으로 나갔으므로 `unsent`(어디로도 내보내지 않음)에 들지 않는다 — 예전 기대는 ['svc']
-  assert.deepEqual([execs, dr.unsent], [['root|probe', 'root|hash', 'root|su'], []]);
+  //   root 권한이 있으면 su 보다 해시 대조가 먼저다(이 계정은 칸이 비어 해시로도 모른다). 대조만 하고 판정이 나지 않은 값은 인증에 쓰이지 않았다 — 보낸 것이 아니다
+  assert.deepEqual([execs, dr.unsent], [['root|probe', 'root|hash', 'root|su'], ['svc']]);
 });
 
 test('PN-M1 ③ 변경 뒤 확인 — 바꾼 계정의 su 가 묻지 않으면 검증됨이 아니다(검증 대기 · 사유 pw-unasked · 메모 su:<계정>)', async () => {

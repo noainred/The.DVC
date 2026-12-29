@@ -27,9 +27,10 @@ export const winrmErrorKinds = Object.freeze({
  * 그 계정의 값으로 만든 인증(NTLM AUTHENTICATE)이 나갔는가(v3.141 — 시도 예산이 읽는다). `winrm/client.js` 가 오류에 다는 표지로 가른다:
  * 거부 · 로그인 뒤 실패(afterLogin) · 보낸 뒤 판정 모름(passwordSent)이면 나갔고, 그 표지가 없는 그 클라이언트의 오류(접속 · 인증서 · 협상 단계)는 나가지 않은 것이다.
  * 그 클라이언트의 오류가 아니면(kind 없음) 연결을 만들다 난 것이 분명할 때만 나가지 않은 것이고(`neverSent`), 그 밖은 모른다 — 칸을 넣지 않는다(엔진이 보낸 것으로 센다).
+ * 로그인 뒤의 실패(원격 셸 꺼짐 · 셸 수 상한 · 그 뒤의 시한)는 값을 **받아들인** 것이다(`accepted`) — '가리지 못함' 으로 적던 판은 다음 점검에서 맞는 값을 맨 뒤로 보내 틀린 후보를 먼저 넣었다(4차 반증 재현).
  * 그 순간을 알려 주는 접속기가 아니라서 `onSecret` 은 요청 앞에서 부른다 — 시한에 끊긴 대상은 '보냈을 수 있음' 으로 남고, 나가지 않은 것이 분명하면 돌려주는 sent 가 false 다.
  */
-const sentOf = (e) => (e?.afterLogin || e?.passwordSent || e?.kind === 'auth-rejected' ? { sent: true } : e?.kind || neverSent(e) ? { sent: false } : {});
+const sentOf = (e) => (e?.afterLogin ? { sent: true, accepted: true } : e?.passwordSent || e?.kind === 'auth-rejected' ? { sent: true } : e?.kind || neverSent(e) ? { sent: false } : {});
 const portOf = (t) => { const p = Number(t.port); return Number.isInteger(p) && p > 0 && p < 65536 ? p : WINRM_PORT; };
 
 export function createWinrmChannel({ _run = winrmRun } = {}) {

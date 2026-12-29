@@ -22,8 +22,9 @@ import { addrKey } from '../bmusage/onboard/bindRule.js';
 import { createYielder } from '../util/timeSlice.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
-/** 바꿀 계정 가운데 이 로그인 이름과 같은 계정(없으면 undefined) — 대소문자는 Windows 에서만 가리지 않는다. Linux 의 ‘Admin’ 과 ‘admin’ 은 다른 계정이라, 바꾸지 않는 계정의 줄을 만들지 않는다. */
-const sameLogin = (sv, accounts, login) => { const f = lc(sv?.os) === 'windows' ? 'windows' : ''; const k = accountKey(f, String(login ?? '').trim()); return (accounts || []).find((a) => accountKey(f, String(a ?? '').trim()) === k); };
+/** 바꿀 계정 가운데 이 로그인 이름과 같은 계정(없으면 undefined) — 대소문자는 Windows 에서만 가리지 않는다. Linux 의 ‘Admin’ 과 ‘admin’ 은 다른 계정이라, 바꾸지 않는 계정의 줄을 만들지 않는다.
+ *  OS 는 **대상 줄의 것**(family)을 먼저 본다(credsync.js winOf 와 같다) — 등록부의 칸만 보던 판은 그 칸이 빈 Windows 서버에서 이름의 대소문자만 다른 공통 계정을 못 알아보고, 막지도 나누지도 않은 채 바꿨다(재현). */
+const sameLogin = (sv, accounts, login, family) => { const f = (family || lc(sv?.os)) === 'windows' ? 'windows' : ''; const k = accountKey(f, String(login ?? '').trim()); return (accounts || []).find((a) => accountKey(f, String(a ?? '').trim()) === k); };
 
 /** 시작을 막는 까닭 — 어느 계정으로 붙는 서버인지 알 수 없을 때뿐이다. 코드는 엣지 회신에도 쓴다(edgeOps SPLIT_WHY). */
 export const SPLIT_HELD = Object.freeze({
@@ -40,12 +41,12 @@ export async function splitDeps() {
 
 /**
  * 이 서버가 지금 **바꿀 계정**의 공통 비밀번호로 붙는가 — 그렇다면 줄에 적을 내용. 아니면 null(이미 줄이 있음 · 서버 자기 비밀번호 · 키 · 다른 계정 · 도메인 계정).
- * @param {object} sv 등록부 원본 @param {string[]} accounts 이 서버에서 바꿀 계정
+ * @param {object} sv 등록부 원본 @param {string[]} accounts 이 서버에서 바꿀 계정 @param {string} [family] 대상 줄이 아는 OS
  * @returns {null|{state:'split'|'later'|'held', code?:string, reason?:string, stopped?:boolean, refused?:boolean, account:string, acct:string, accountName:string, login?:string, password?:string}} later = 지금은 내줄 공통 비밀번호가 없다 · password 는 비밀이다(등록부 쓰기에만)
  */
-export function splitOf(sv, accounts, D) {
+export function splitOf(sv, accounts, D, family = '') {
   if (!sv || String(sv.agent || '').trim()) return null;
-  return sideOf(sv, accounts, D) || (Array.isArray(sv.ownFeatures) ? sideOf(sv, accounts, D, true) : null);   // 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 나머지 기능이 쓰는 물려받은 계정도 본다
+  return sideOf(sv, accounts, D, family) || (Array.isArray(sv.ownFeatures) ? sideOf(sv, accounts, D, family, true) : null);   // 키볼트: 전용 계정을 일부 기능에만 쓰는 서버는 나머지 기능이 쓰는 물려받은 계정도 본다
 }
 /** 이 서버가 지금 무엇으로 붙는가(접속이 쓰는 해석 하나 · 정지는 보지 않는다) — 보통 하나, 전용 계정을 일부 기능에만 쓰는 서버는 물려받은 계정도(걸린 계정이 있을 때). */
 function asksOf(sv, D) {
@@ -53,14 +54,14 @@ function asksOf(sv, D) {
   const rest = D.REFS.accountSides(sv)[1];
   return [ask(false), ...(rest && (rest.unread || rest.ef.source !== 'none') ? [ask(true)] : [])];
 }
-function sideOf(sv, accounts, D, shared = false) {
+function sideOf(sv, accounts, D, family, shared = false) {
   const held = (at) => ({ state: 'held', code: 'store-unreadable', reason: SPLIT_HELD['store-unreadable'], account: '', acct: '', accountName: '', ...at });
   const { ef, unread } = D.REFS.accountSides(sv)[shared ? 1 : 0];
   if (unread) return held();   // 상태 파일뿐 아니라 키볼트 저장소 · 법인 목록도 — ‘공통 계정을 쓰지 않는 서버’ 로 보고 시작하던 판은 줄 없이 비밀번호를 바꿔, 파일이 돌아온 뒤 옛 공통 비밀번호가 나갔다(재현)
   if (!ef.accountId || ef.source === 'none' || D.REFS.splitOfAccount(sv, ef.accountId)) return null;
   if (D.KS.keyStoreLoadError()) return held({ acct: ef.accountId });
   const acc = D.KS.accountById(ef.accountId); if (!acc || acc.kind !== 'os' || acc.logon === 'ad') return null;   // 도메인 계정은 일괄 변경의 대상이 아니다
-  const login = D.KS.loginNameOf(acc); const account = sameLogin(sv, accounts, login); if (!account) return null;
+  const login = D.KS.loginNameOf(acc); const account = sameLogin(sv, accounts, login, family); if (!account) return null;
   const at = { account, acct: acc.id, accountName: String(acc.name || ''), login };
   // 정지는 따로 본다(아래) · conn-test = 기능 제한을 보지 않는 쓰임(어느 기능이든 이 비밀번호를 쓰는 서버인가) · 법인 사용 중지(account-corp-stopped)는 비밀번호로 붙는 갈래에서만 나온다 — 재개하면 그 비밀번호가 나간다
   const a = D.REFS.resolveOsAuth(sv, { feature: 'conn-test', winrm: ef.via === 'winrm', ignoreAccountStop: true, peek: true, shared });
@@ -79,11 +80,17 @@ const mineOf = (rows) => rows.filter((r) => bmKey(String(r?.key || '')));
 const nearBy = (D, mine) => { const hosts = new Set(mine.map((r) => hostKey(r.host))); const nums = new Set(mine.map(regOf)); return D.BM.listBmServersRaw((s) => nums.has(`bm:${s.id}`) || hosts.has(hostKey(s.host))); };
 
 /**
+ * 이 항목은 **다른 서버**인가 — 법인 묶음이 다르게 적혀 있고(far — 그 주소가 다른 VM 과 겹쳐 까닭이 'copy' 여도) 그 비밀번호도 바꾸기 전의 값이 아니다(같은 사설 주소를 쓰는 다른 법인). 세지 않고, 이 서버만의 비밀번호도 두지 않고, 바꾼 뒤에 말하지도 않는다(credsync.js judgeServer 의 keep).
+ *  줄을 두던 판은 그 법인이 공통 계정의 비밀번호를 바꾼 뒤에도 그 서버에는 옛 비밀번호가 나갔다(5차 재현 — 바꾼 회차는 그 서버를 말하지도 않았다).
+ */
+const notOurs = async (far, other, key, account, value) => far && !!other && await other(key, account, value);
+
+/**
  * 공통 계정으로 붙는 서버의 수(읽기 전용 · 값 없음) — 시작 전에 사람에게 말하고, 알 수 없으면 막는 데 쓴다.
  * @param {object[]} rows @param {(key:string)=>string[]} accountsOf @param {{match?:'key'|'host', other?:(key:string, account:string, value:string)=>Promise<boolean>, waits?:Set<string>}} [o] other = 이 값이 바꾸기 전의 값이 **아닌 것이 분명한가**(runner.js — 모르면 false) · waits = VM 목록이 아직 없는 vCenter 를 기다리는 실행 위치
  * @returns {Promise<{n:number, accounts:number, names:string[], stopped:number, refusedN:number, held:Record<string, number>, heldN:number, unsureN:number, waitN:number}>} n = 이 서버만의 비밀번호를 둘 서버(정지된 계정의 서버 포함) · stopped = 그 가운데 공통 계정이 멈춰 접속하지 않는 서버 · refusedN = 계정은 멈추지 않았고 그 서버만 공통 비밀번호를 거부해 멈춘 서버(겹치지 않게) — 둘 다 수집을 꺼 두거나 법인 사용 중지로 막힌 서버는 세지 않는다(‘다시 접속합니다’ 라고 말하는 수다) · held = 알 수 없는 까닭별 대수 ·
  *   unsureN = 주소는 같지만 같은 서버인지 몰라 **바꾼 뒤에도 새 비밀번호를 적지 않을** 등록 항목(storeEntry.js holdsBack — n 과 겹친다). 바꾸면 그 항목의 수집이 거부될 것이 정해져 있는데 말하지 않던 판은 시작 상자가 ‘서버만의 비밀번호를 따로 둡니다’ 라고만 했다(재현).
- *     법인이 다르게 적혀 있고('dc') 비밀번호도 바꾸기 전의 값과 다르면 다른 서버다 — 바꾼 뒤에 말하지 않으므로(credsync.js syncBm keep) 여기서도 세지 않는다. ·
+ *     법인이 다르게 적혀 있고 비밀번호도 바꾸기 전에 확인한 값과 다르면 다른 서버다(`notOurs`) — 바꾼 뒤에 말하지 않으므로 여기서도 세지 않는다. ·
  *   waitN = unsureN 가운데 같은 주소를 쓰는 다른 VM 이 있는지 **아직 모를 뿐**인 것(재시작 직후 — vCenter 의 첫 수집이 끝나면 풀린다). 조금 뒤에 시작하면 새 비밀번호를 적는다
  */
 export async function sharedUse(rows, accountsOf, { match = 'key', other = null, waits = null } = {}) {
@@ -92,14 +99,14 @@ export async function sharedUse(rows, accountsOf, { match = 'key', other = null,
   const D = await splitDeps(); if (D.BM.registryLoadError()) return { ...out, held: { 'registry-unreadable': mine.length }, heldN: mine.length };
   const find = bmFinder(nearBy(D, mine), match, await siteOf({ host: match === 'host' })); const accts = new Map(); const seen = new Set(); const kept = new Set(); const later = new Set(); const pause = createYielder();
   /** 이 항목이 지금 이번에 바꿀 계정의 비밀번호로 붙는 쪽마다(전용 · 물려받은) { common 그 값이 공통 비밀번호인가 · account · value(비밀 — 견주는 데만) } */
-  const uses = (sv, accounts) => asksOf(sv, D).flatMap((a) => {
-    const account = a.ok && a.authKind === 'password' ? sameLogin(sv, accounts, a.username) : null;
+  const uses = (sv, accounts, family) => asksOf(sv, D).flatMap((a) => {
+    const account = a.ok && a.authKind === 'password' ? sameLogin(sv, accounts, a.username, family) : null;
     return account ? [{ account, value: a.password, common: a.secretVersion != null || (!!a.splitOf && D.KS.accountById(a.splitOf)?.password === a.password) }] : [];
   });
   for (const r of mine) for (const sv of entriesOf(find, r)) {
-    await pause(); const why = find(r).unsure(sv);
-    if (why && !kept.has(sv.id)) for (const u of uses(sv, accountsOf(r.key))) if (holdsBack(why, u.common) && !(why === 'dc' && other && await other(r.key, u.account, u.value))) { kept.add(sv.id); if (r.sameIp === '?' && waits?.has(r.exec)) later.add(sv.id); break; }
-    if (seen.has(sv.id)) continue; const x = splitOf(sv, accountsOf(r.key), D); if (!x || x.state === 'later') continue; seen.add(sv.id);   // 같은 서버의 다른 대상(다른 통로)이 다른 계정을 바꿀 수 있어, 걸린 것만 본 것으로 친다
+    await pause(); const f = find(r); const why = f.unsure(sv); const far = f.far(sv);
+    if (why && !kept.has(sv.id)) for (const u of uses(sv, accountsOf(r.key), r.family)) if (holdsBack(why, u.common) && !await notOurs(far, other, r.key, u.account, u.value)) { kept.add(sv.id); if (r.sameIp === '?' && !r.mute && waits?.has(r.exec)) later.add(sv.id); break; }
+    if (seen.has(sv.id)) continue; const x = splitOf(sv, accountsOf(r.key), D, r.family); if (!x || x.state === 'later' || (x.state === 'split' && await notOurs(far, other, r.key, x.account, x.password))) continue; seen.add(sv.id);   // 같은 서버의 다른 대상(다른 통로)이 다른 계정을 바꿀 수 있어, 걸린 것만 본 것으로 친다
     if (x.state === 'held') { out.held[x.code] = (out.held[x.code] || 0) + 1; out.heldN += 1; continue; }
     out.n += 1; if (sv.enabled !== false && !x.halted) { if (x.stopped) out.stopped += 1; else if (x.refused) out.refusedN += 1; } accts.set(x.acct, x.accountName);
   }
@@ -123,7 +130,7 @@ export async function elsewhereUse(rows, accountsOf) {
     const theirs = !!String(x.agent || '').trim(); if (seen.has(x.id) || regOf(r) === `bm:${x.id}` || theirs === far(r) || otherCorp(r, x, site) || !sameServer(r, x, site)) continue;
     if (theirs) { seen.add(x.id); out.edgeSame += 1; continue; }
     if (!r.vcenterId || r.vcenterId !== x.vcenterId) continue;
-    if (asksOf(x, D).every((a) => a.ok && (a.authKind !== 'password' || !sameLogin(x, accountsOf(r.key), a.username)))) continue;   // 키로 붙거나 다른 계정으로 붙는다 — 이번에 바꾸는 비밀번호를 쓰지 않는다
+    if (asksOf(x, D).every((a) => a.ok && (a.authKind !== 'password' || !sameLogin(x, accountsOf(r.key), a.username, r.family)))) continue;   // 키로 붙거나 다른 계정으로 붙는다 — 이번에 바꾸는 비밀번호를 쓰지 않는다
     seen.add(x.id); out.hubSame += 1;
   }
   return out;
@@ -131,17 +138,19 @@ export async function elsewhereUse(rows, accountsOf) {
 export const heldText = (held) => Object.entries(held).map(([code, n]) => `${n}대 — ${SPLIT_HELD[code] || SPLIT_HELD['store-unreadable']}`).join(' ');
 
 /**
- * 묶음을 바꾸기 직전 — 공통 비밀번호로 붙는 서버마다 이 서버만의 비밀번호를 둔다(한 번 쓰기 · 한 대라도 안 되면 아무것도 바꾸지 않는다).
+ * 묶음을 바꾸기 직전 — 공통 비밀번호로 붙는 서버마다 이 서버만의 비밀번호를 둔다(한 번 쓰기 · 한 대라도 안 되면 아무것도 바꾸지 않는다). other = `sharedUse` 의 것(엣지는 주지 않는다 — vCenter 의 법인을 모른다).
  * @returns {Promise<{ok:true, split:Map<string,string>, ids:Map<string, {account:string, keys:Set<string>}>, unchanged:Function, undo:(ids:Iterable<string>)=>{done:number, left:number, reason?:string}} | {ok:false, code:string, reason:string}>}
  *   split = 대상 번호(기록 번호) → 그 계정 이름 · ids = 새 줄을 둔 등록 번호 → 그 주소로 로그인하는 이 묶음의 대상들. 되돌릴지는 **그 대상 전부**를 보고 정한다(하나라도 바꿨거나 모르면 그대로).
  */
-export async function splitBefore(rows, accountsOf, { match = 'key' } = {}) {
+export async function splitBefore(rows, accountsOf, { match = 'key', other = null } = {}) {
   const none = { ok: true, split: new Map(), ids: new Map(), unchanged: surelyUnchanged, undo: () => ({ done: 0, left: 0 }) };
   const mine = mineOf(rows); if (!mine.length) return none;
   const D = await splitDeps(); if (D.BM.registryLoadError()) return { ok: false, code: 'registry-unreadable', reason: SPLIT_HELD['registry-unreadable'] };
-  const site = await siteOf({ host: match === 'host' }); const find = bmFinder(nearBy(D, mine), match, site); const items = new Map(); const split = new Map(); const ids = new Map(); const held = {};   // 여기서부터 쓰기까지 한 틱(await 없음)
+  const site = await siteOf({ host: match === 'host' }); const apart = new Map(); const seat = (r, sv) => `${r.key}\n${sv.id}`;
+  if (other) { const f = bmFinder(nearBy(D, mine), match, site); for (const r of mine) for (const sv of entriesOf(f, r)) { const far = f(r).far(sv); const x = far ? splitOf(sv, accountsOf(r.key), D, r.family) : null; if (x?.state === 'split' && await notOurs(far, other, r.key, x.account, x.password)) apart.set(seat(r, sv), x.password); } }   // 묻는 동안 양보하므로 먼저 묻고, 쓰는 틱에서는 물어본 그 값일 때만 따른다
+  const find = bmFinder(nearBy(D, mine), match, site); const items = new Map(); const split = new Map(); const ids = new Map(); const held = {};   // 여기서부터 쓰기까지 한 틱(await 없음)
   for (const r of mine) for (const sv of entriesOf(find, r)) {
-    const had = ids.get(sv.id); const x = splitOf(sv, accountsOf(r.key), D); if (!x || x.state === 'later') continue;
+    const had = ids.get(sv.id); const x = splitOf(sv, accountsOf(r.key), D, r.family); if (!x || x.state === 'later' || (x.state === 'split' && apart.get(seat(r, sv)) === x.password)) continue;
     if (x.state === 'held') { held[x.code] = (held[x.code] || 0) + 1; continue; }
     split.set(r.key, x.account); if (had) { had.keys.add(r.key); continue; }
     ids.set(sv.id, { account: x.account, keys: new Set([r.key]) }); items.set(sv.id, { sid: sv.id, acct: x.acct, login: x.login, password: x.password, expectAddr: addrKey(sv.host, sv.port, sv.username) });

@@ -219,7 +219,7 @@ test('16) 비용 표 — 통로의 답 낱말마다 시도 줄이 몇 개인가(
   }
   // 승격을 거친 변경의 답 — [답, sudo 로 올라갈 때, su 로 올라갈 때]. 승격을 지났으면 0, 거부됐거나 모르면 sudo 셋 · su 하나
   const su = (k) => (k ? { [`su:root:${k}`]: 1 } : {});
-  for (const [answer, bySudo, bySu] of [[{ ok: false, code: 'auth-reject' }, me(3), su('unclear')], [{ ok: false, code: 'lockout' }, me(3), su('lost')], [{ ok: false, code: 'change-error', up: false }, me(3), su('lost')], [{ ok: false, code: 'change-error' }, {}, {}], [{ ok: false, code: 'policy-reject' }, {}, {}],
+  for (const [answer, bySudo, bySu] of [[{ ok: false, code: 'auth-reject' }, me(3), su('unclear')], [{ ok: false, code: 'lockout' }, me(3), su('lost(told)')], [{ ok: false, code: 'change-error', up: false }, me(3), su('lost')], [{ ok: false, code: 'change-error' }, {}, {}], [{ ok: false, code: 'policy-reject' }, {}, {}],
     [Object.assign(new Error('요청 뒤 끊김'), { noInput: true }), me(1), su('lost')], [Object.assign(new Error('나가지 않음'), { notStarted: true }), {}, {}]]) {
     for (const [esc, want] of [['sudo', bySudo], ['su', bySu]]) {
       const session = { p: OWN, async trySudo() { return esc === 'sudo' ? 'ok' : 'not-allowed'; }, async trySu(a, v) { return v === 'rootpw' ? 'ok' : 'unsent'; }, async change() { if (answer instanceof Error) throw answer; return answer; } };
@@ -270,8 +270,9 @@ test('18) 무엇을 어디에 세고 무엇을 먼저 넣는가 — sudo 가 쌓
   put('p1', [['admin', 'a1', 'login']]); { const st = await at('p1'); assert.deepEqual([st.holdsByAccount.get('admin'), st.holdsTotal, st.sudoHolds.get('admin\na1')], [4, 3, undefined]); }
   // 같은 서버의 다른 기록은 여럿일 수 있다(두 통로 · 등록부의 두 줄) — 모두 더한다
   put('p2', [['root', 'x', 'reject'], ['admin', 'y', 'sudo']]); put('p3', [['root', 'x', 'reject'], [SU_ROOT, 'z', 'login']]); { const st = await at('p0', ['p2', 'p3', 'p0', 'p3']); assert.deepEqual([st.rejectsByAccount.get('root'), st.rejectsTotal, st.holdsByAccount.get('admin'), st.holdsTotal, st.rejected.size, st.sudoHolds.size], [2, 2, 1, 1, 0, 0]); }
-  // sudo 에 물은 때는 이틀이 지나도 남는다(다시 물을 차례의 근거) — 답 없는 로그인은 이틀이면 지운다
-  placeHoldsSync(db, 'old', null, [{ key: 'p4', account: SU_ROOT, fp: 'a1', kind: 'sudo' }, { key: 'p4', account: 'admin', fp: 'a1', kind: 'login' }], Date.now() - 3 * DAY); placeHoldsSync(db, 'new', null, [], Date.now()); assert.deepEqual(db.all("SELECT kind FROM attempt_holds WHERE key = 'p4'").map((r) => r.kind), ['sudo']);
+  // 다음에 넣을 차례의 근거(답 없음 · 가리지 못함 · 잠김 · sudo 에 물은 때)는 이틀이 지나도 남는다 — 새 값의 확인과 맞다고 밝힌 값은 이틀이면, 나머지는 90일이면 지운다
+  const kinds = () => db.all("SELECT kind FROM attempt_holds WHERE key = 'p4' ORDER BY id").map((r) => r.kind); const all = ['login', 'unclear', 'told', 'sudo', 'verify', 'more'];
+  placeHoldsSync(db, 'old', null, all.map((kind) => ({ key: 'p4', account: 'admin', fp: 'a1', kind })), Date.now() - 3 * DAY); assert.deepEqual(kinds(), all); placeHoldsSync(db, 'new', null, [], Date.now()); assert.deepEqual(kinds(), all.slice(0, 4)); placeHoldsSync(db, 'later', null, [], Date.now() + 88 * DAY); assert.deepEqual(kinds(), []);
   // 넣을 차례 — [상태, 조합, 변경인가] → root 후보(* = 상한을 보지 않고 넣는다) · 상한 · 답 기다림 · 다시 물을 자리
   const S = (o = {}) => ({ rejectsByAccount: new Map(), rejectsTotal: 0, rejected: new Set(), ...o }); const m = (o) => new Map(Object.entries(o)); const id = (fp) => `${SU_ROOT}\n${fp}`; const ok = new Set([id('r1'), 'admin\na1']);
   const values = [{ account: 'admin', fp: 'a1', value: 'A' }, { account: 'root', fp: 'r1', value: 'R1' }, { account: null, fp: 'c1', value: 'C1' }, { account: null, fp: 'c2', value: 'C2' }]; const combo = { a: 'admin', fp: 'a1', rfp: 'r1' };

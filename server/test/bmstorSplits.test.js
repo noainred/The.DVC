@@ -139,9 +139,11 @@ const seed = (servers, lines) => run(`seal(${JSON.stringify(servers)}, ${JSON.st
 test('다른 암호화 키로 시작 — 못 푼 줄은 접속하지 않고(공통 비밀번호로 넘어가지 않는다) 그 암호문을 저장 뒤에도 남긴다 · 원래 키가 돌아오면 그 비밀번호다', () => {
   wipe('A'); assert.deepEqual(seed([srv('a'), srv('b')], [line('a', 'L1-a'), line('b', 'L1-b')]).eff, { a: 'L1-a', b: 'L1-b' }); const was = sealedLines(); noPlain(['L1-a', 'L1-b']);
   setKey('Z'); dropDb();   // 저장소도 없이 다른 키로(예비 호스트에 등록부만 옮김)
-  const r = run(`out.eff = eff(); const s = R.bmServerRawOf('a'); const x = RF.resolveOsAuth({ ...s }, { peek: true }); out.code = x.ok ? 'ok' : x.code; out.pw = x.password ?? null; out.name = save('a', { name: '이름만' }); const st = R.bmVaultStatus(RF.ownPasswordUse, RF.splitUse); out.lost = st.lost.length + st.lostUnused; out.state = R.listBmServers().map((x) => x.split.state);`);
+  const r = run(`out.eff = eff(); const s = R.bmServerRawOf('a'); const x = RF.resolveOsAuth({ ...s }, { peek: true }); out.code = x.ok ? 'ok' : x.code; out.pw = x.password ?? null; out.name = save('a', { name: '이름만' }); const st = R.bmVaultStatus(RF.ownPasswordUse, RF.splitUse); out.lost = st.lost.length + st.lostUnused; out.state = R.listBmServers().map((x) => x.split.state); out.drops = [{ host: s.host, port: 2222 }, { host: s.host, port: s.port }, null].map((at) => R.bmSplitDrops('a', at));`);
   assert.deepEqual(r.eff, { a: 'vault-value-lost', b: 'vault-value-lost' }); assert.notEqual(r.code, 'ok'); assert.equal(r.pw, null); assert.equal(r.name, 'ok'); assert.equal(r.lost, 2); assert.deepEqual(r.state, ['missing', 'missing']); assert.deepEqual(sealedLines(), was, '이름만 고친 저장이 암호문을 지우지 않는다');
   setKey('A'); assert.deepEqual(run('out.eff = eff();').eff, { a: 'L1-a', b: 'L1-b' });
+  // 못 푼 값도 그 서버의 비밀번호다 — 접속처를 옮기거나 등록을 빼면 지워진다고 답하고(등록 파일의 분석이 그대로 말한다), 실제로 저장하면 그 암호문이 사라진다
+  assert.deepEqual(r.drops, [true, false, true]); setKey('Z'); dropDb(); assert.equal(run("out.x = save('a', { port: 2222 });").x, 'ok'); assert.deepEqual(sealedLines(), { a: '', b: was.b });
 });
 
 test('다른 키로 봉인된 등록부 + 지금 키로 열리는 저장소 — 저장소의 값으로 접속하고 파일을 고쳐 쓰되 원래 암호문은 따로 보관한다(서버 항목과 같다) · 그 키가 돌아오면 최신 값이다', () => {

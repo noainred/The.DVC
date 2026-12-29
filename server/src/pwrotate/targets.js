@@ -15,9 +15,11 @@ import { createYielder } from '../util/timeSlice.js';
 import { vmPathOf } from '../svctree/build.js';
 import { isSystemVm } from '../veeam/backupStatus.js';
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
-import { recordIds, loadRecs, samePlace, sameServer, execKey, spotOfRow } from './records.js';
+import { recordIds, loadRecs, nameKey, samePlace, sameServer, sharesName, execKey, spotOfRow } from './records.js';
+import { currentValue } from './ledger.js';
 import { oldVmsLeft, fillOldVms } from './oldRecs.js';
-import { normHost, ambiguousHost, idracAddr, seatOfReg, vcAddrOf } from './seats.js';
+import { otherUnit, unitTag } from '../bmusage/commonTag.js';
+import { normHost, ambiguousHost, idracAddr, seatOfReg, vcAddrOf, esxiIp, esxiNow } from './seats.js';
 import { bmcFinder, bmcRel } from './storeEntry.js';
 export { normHost, ambiguousHost, idracAddr, seatOfReg };   // 주소의 표기 · 접속처는 seats.js 가 만든다(저장소를 여는 쪽 · 저장 갱신 · 정책 준수 현황도 같은 글자를 쓴다)
 
@@ -54,22 +56,56 @@ function vcSeatsNow(D, { vcenters, demo }) {
  *  맞는 기록이 없으면 원장에 없는 번호가 나온다(검증된 적 없음). 등록부를 못 읽으면 던진다.
  * @returns {Promise<(reg:string, item:object) => string>} item = 등록부 · 인벤토리의 그 항목
  */
-export async function recordFinder(db, kind) {
-  const D = await regDeps(); const recs = await loadRecs(db, kind); const corps = corpsNow(D); const find = recordIds(recs, () => new Set()); const vmSeat = kind === 'os' ? vcSeatsNow(D, corps).list : () => ({}); const place = regPlaces(corps.execMap);
-  return (reg, item) => { const pre = preOf(reg); return find(reg, pre === 'vm:' ? vmSeat(item?.vcenterId, item?.instanceUuid) : place(pre, { host: item?.host, agent: item?.agent, corp: item?.vcenterId ?? item?.corp }).seat).key; };
+export const recordFinder = async (db, kind) => (await findersOf(await loadRecs(db, kind), kind)).keyOf;
+/** keyOf = 그 항목의 기록 번호 · here = 태그(고유 번호)가 무엇이든 **그 접속처에서** 그 등록 번호로 적힌 기록들. */
+async function findersOf(recs, kind) {
+  const D = await regDeps(); const corps = corpsNow(D); const find = recordIds(recs, () => new Set()); const vmSeat = kind === 'os' ? vcSeatsNow(D, corps).list : () => ({}); const place = regPlaces(corps.execMap); const kin = kinOfCorps(siteWith(D.DC));
+  const seatOf = (reg, item) => { const pre = preOf(reg); return pre === 'vm:' ? vmSeat(item?.vcenterId, item?.instanceUuid) : seatOfLine(place(pre, { host: item?.host, agent: item?.agent, corp: item?.vcenterId ?? item?.corp, tag: pre === 'idrac:' ? D.IR.provenTag(item) : '' }), recs.byReg.get(reg), kin); };
+  return { keyOf: (reg, item) => find(reg, seatOf(reg, item)).key, here: (reg, item) => { const seat = seatOf(reg, item); return (recs.byReg.get(reg) || []).filter((r) => sameServer({ ...r, vmUuid: '' }, seat)); } };
 }
-/** 등록부(서버 · iDRAC)의 한 줄이 **지금** 어느 법인의 · 어디서 실행하는 줄인가 — 저장 계정의 자리를 회차가 다룬 서버의 것과 견줄 때 쓴다(credsync.js). 법인 등록부를 못 읽으면 던진다. @returns {Promise<(pre:'bm:'|'idrac:', item:object) => {corp:string, place:string}>} */
+/** 그 줄에 저장된 비밀번호가 그 기록의 지금 값(이 포탈이 바꾸고 확인한 값)인가. */
+async function holdsNow(db, key, d) {
+  for (const l of db.all('SELECT account FROM ledger WHERE key = ? AND changed_at IS NOT NULL AND cur IS NOT NULL', key)) if (lc(l.account) === lc(d.username)) { const v = await currentValue(key, l.account); if (v.ok && d.password && v.value === d.password) return true; }
+  return false;
+}
+/**
+ * iDRAC 기록에 그 장비가 스스로 말한 서비스 태그(idrac/registry.js provenTag)를 적는다 — 그 등록이 **지금 그 주소에서** 가리키는 기록에만. 모르면 그 주소에 다른 장비가 들어와도 같은 장비로 이어진다(records.js).
+ *  · 태그 없이 적힌 기록 — 앞 판이 적었거나, 수집기가 아직 태그를 읽지 못한 때 바꾼 것이다.
+ *  · 다른 태그가 적힌 기록은 **그 줄에 저장된 비밀번호가 그 기록의 지금 값일 때만** 고쳐 적는다: 장비를 바꿔 끼우고 태그를 고치지 않은 채 회차가 그 장비를 바꾼 것이다(앞 장비의 기록에 적혔다).
+ *    그대로 두면 태그를 고친 뒤의 회차가 새 기록에서 시작해, 바꾼 비밀번호를 모르고 ‘맞는 후보가 없다’ 고 한다(재현). 값이 다르면 다른 장비다 — 새 기록을 받는다.
+ *    회차가 도는 사이에 태그를 바로잡고 다른 회차까지 만들면 그 장비의 새 기록이 먼저 생긴다 — 그 기록에 이 포탈이 바꾼 값이 아직 없으면 값이 있는 쪽을 쓴다(at 을 새로 적는다 — `records.pick`).
+ *  10분마다(tick.js)와 iDRAC 목록을 읽을 때(loadTargets — 화면이 보인 번호와 회차를 만들 때의 번호가 같게) 돈다. 등록부를 못 읽으면 줄이 없어 적지 않는다.
+ * @param {{byReg:Map<string, object[]>, keys:Set<string>}} [recs] 이미 읽은 기록 표 — 적은 것을 그 표에도 고친다 @returns {Promise<number>} 적은 수
+ */
+export async function learnUnits(recs = null) {
+  const D = await regDeps(); const { pwDb } = await import('./db.js'); const db = await pwDb(); const had = recs || await loadRecs(db, 'idrac'); if (!had.keys.size) return 0;
+  const used = (r) => !!db.get('SELECT 1 AS x FROM ledger WHERE key = ? AND changed_at IS NOT NULL LIMIT 1', r.key);   // 이 포탈이 바꾼 값이 있는 기록
+  let find = null; const pause = createYielder(); const put = []; const at = Date.now();
+  for (const d of D.IR.loadRegistryShared()) {
+    await pause();
+    const reg = `idrac:${d?.id}`; const all = d && d.type !== 'ome' ? had.byReg.get(reg) : null; const tag = all ? D.IR.provenTag(d) : ''; if (!tag || (all.length === 1 && all[0].vmUuid === tag)) continue;
+    find ??= await findersOf(had, 'idrac'); const near = find.here(reg, d); const key = find.keyOf(reg, d); const own = near.find((r) => r.key === key);
+    let hit = own && !own.vmUuid ? own : null; if (!hit && !(own && used(own))) for (const r of near) if (await holdsNow(db, r.key, d)) { hit = r; break; }
+    if (hit) put.push([hit, tag]);
+  }
+  if (put.length) { db.tx(() => { for (const [r, tag] of put) db.run('UPDATE recs SET vm_uuid = ?, at = ? WHERE key = ?', tag, at, r.key); }); for (const [r, tag] of put) Object.assign(r, { vmUuid: tag, at }); }
+  return put.length;
+}
+/**
+ * 등록부(서버 · iDRAC)의 한 줄이 **지금** 어느 법인의 · 어디서 실행하는 줄인가 — 저장 계정의 자리를 회차가 다룬 서버의 것과 견줄 때 쓴다(credsync.js). 법인 등록부를 못 읽으면 던진다.
+ * @returns {Promise<{at:(pre:'bm:'|'idrac:', item:object) => {corp:string, place:string}, stays:(pre:string, item:object, was:{corp:string, place:string}) => boolean}>} stays = 주소가 같은 그 번호의 줄이 아직 그 자리의 것인가(기록 번호와 같은 규칙 — `records.sameServer` · `seatOfLine`)
+ */
 export async function placeFinder() {
-  const place = regPlaces(corpsNow(await regDeps()).execMap);
-  return (pre, item) => spotOfRow(place(pre, { host: item?.host, agent: item?.agent, corp: item?.vcenterId }));
+  const D = await regDeps(); const place = regPlaces(corpsNow(D).execMap); const kin = kinOfCorps(siteWith(D.DC)); const of = (pre, item) => place(pre, { host: item?.host, agent: item?.agent, corp: item?.vcenterId });
+  return { at: (pre, item) => spotOfRow(of(pre, item)), stays: (pre, item, was) => { const p = of(pre, item); const then = { host: '=', ...was }; return sameServer(seatOfLine({ ...p, seat: { host: '=', ...spotOfRow(p) } }, [then], kin), then); } };
 }
 
 /* ── 같은 서버의 두 줄(v3.118 — 사용자 결정 "둘다 변경시도를 하고, 변경되었으면 이미 변경 되었다고 메모" · 4차: 짝 값은 쓰지 않고 메모만) ─────────────
  * VM 게스트 통로의 대상과 서버 등록부(SSH · WinRM) 대상이 **같은 서버**일 수 있다. 판정은 여기 둘뿐이고 묻는 것이 다르다(v3.141 반증 D-1 · D-12 에서 갈랐다).
- *  · 잠금(`serverLockKeys` — 실행기) = **같은 서버일 수 있는가.** 틀려도 순서만 지키는 것이라 넓게 본다: 주소가 같고 [법인이 같음 · 한쪽이라도 법인을 모름 · 실행 위치가 같음] 가운데 하나.
+ *  · 잠금(`serverLockKeys` · 통로가 다른 두 줄은 `pathLockKeys` 도 — 실행기) = **같은 서버일 수 있는가.** 틀려도 순서만 지키는 것이라 넓게 본다: 주소가 같고 [법인이 같음 · 한쪽이라도 법인을 모름 · 실행 위치가 같음] 가운데 하나.
  *    예전에는 실행 위치를 글자 그대로 견줘, 'VM(법인 엣지)' 줄과 '등록부(엣지 이름 빈칸 → 중앙 SSH)' 줄이 같은 순간에 한 서버를 두 번 바꾸고 둘 다 '검증됨' 으로 남았다(재현).
  *  · 짝(`twinIndex` — 메모 '다른 통로에서 이미 변경됨') = **같은 서버라고 말할 수 있는가.** 서로가 유일한 상대일 때만이고, 법인을 모르면 실행 위치가 같을 때만이다. 셋 이상이 얽히면 말하지 않는다.
- *  **이름만 같은 것은 같은 서버로 보지 않는다**(DNS 조회 없음 — 주소가 글자 그대로 같을 때만).
+ *  **이름만 같은 것은 같은 서버로 보지 않는다**(DNS 조회 없음 — 주소가 글자 그대로 같을 때만). 잠금만은 이름도 본다 — VM 의 주소를 모르는 때가 있다.
  */
 const TWIN_CHANNELS = new Set(['guest', 'ssh', 'winrm']);
 /** 두 실행 위치가 같은가(순수) — 회차에 적힌 위치와 `execNow` 의 답을 견줄 때. */
@@ -99,33 +135,67 @@ export function serverLockKeys(r) {
   return [...(e ? [`e:${e}\n${at}`] : []), ...slots.map((i) => `c:${i}\n${at}`)];
 }
 /**
+ * **통로가 다른** 두 줄(VM 게스트 ↔ 등록 줄의 SSH · WinRM)이 같은 서버일 수 있을 때 함께 돌리지 않을 열쇠(순수) — mine 을 잡고, 저쪽이 theirs 를 잡고 있으면 기다린다. VM 끼리 · 등록 줄끼리는 여기서 겹치지 않는다.
+ *  왜 따로인가(5차 재현): 위의 열쇠는 회차에 적힌 **대표 주소 하나**다. VM 의 주소를 모르거나 · 대표가 컨테이너 다리나 둘째 NIC 이거나 · 회차 뒤에 등록 줄의 주소로 옮겼거나 · 같은 vCenter 를 두 번호로 등록해 법인 글자가 다르면 열쇠가 겹치지 않아,
+ *  SSH 가 접속을 열어 둔 사이 게스트가 바꾸고 검증까지 마친 뒤 그 SSH 가 다시 바꿨다 — VM 줄의 원장은 틀린 값을 '검증됨' 이라 했다. 그래서 VM 은 **지금 아는 주소 전부**와 이름으로, 법인은 아는 이름 전부로 잡는다.
+ *  주소를 모두 위의 열쇠에 넣지 말 것: 컨테이너를 돌리는 VM 은 모두 172.17.0.1 을 가져, 한 법인의 VM 들이 한 대씩 줄을 선다.
+ * @param {{channel?:string, exec?:string, ip?:string, corp?:string, ips?:string[], corps?:string[], names?:string[]}} r ips = VM 의 지금 주소들 · corps = 그 법인의 다른 이름들(`nearFinder`) @returns {{mine:string[], theirs:string[]}}
+ */
+export function pathLockKeys(r) {
+  const vm = r?.channel === 'guest'; if (!vm && r?.channel !== 'ssh' && r?.channel !== 'winrm') return { mine: [], theirs: [] };
+  const at = [...new Set([placeOf(r), ...(vm ? r.ips || [] : [])])].filter(Boolean); const names = [...new Set((r.names || []).map(nameKey))].filter(Boolean);
+  const e = execKey(r.exec); const corps = [...new Set([s(r.corp, 128), ...(r.corps || [])])].filter(Boolean);
+  const slots = corps.length ? [...new Set(corps.map(slotOf))] : Array.from({ length: LOCK_SLOTS }, (_, i) => i);
+  const keys = [...at.flatMap((a) => [...(e ? [`e:${e}\n${a}`] : []), ...slots.map((i) => `c:${i}\n${a}`)]), ...names.flatMap((n) => slots.map((i) => `n:${i}\n${n}`))];
+  const [me, you] = vm ? ['vm|', 'reg|'] : ['reg|', 'vm|'];
+  return { mine: keys.map((k) => me + k), theirs: keys.map((k) => you + k) };
+}
+/**
  * 대상 목록의 짝 찾기(순수 · O(n)) — 종류 · 주소가 같은 대상 가운데 **서로가 유일한 상대**인 VM 하나 + 등록부 하나.
  *  상대 = 법인이 양쪽에 다 있으면 법인이 같은 줄 · 한쪽이라도 모르면 실행 위치가 같은 줄. 다른 법인의 같은 사설 주소는 상대가 아니다(이 짝을 흐리지도 않는다).
+ *    법인이 같아도 **서로 다른 엣지**에서 도는 두 줄은 서버 이름까지 같을 때만 상대다(`records.samePlace` ③ 과 한 규칙) — 한 법인의 두 센터가 같은 사설 대역을 쓴다. 주소만 보던 판은 다른 센터의 물리 서버를 VM 의 짝으로 보아,
+ *    둘 다 바뀐 뒤 재검증을 건너뛰고 다음 회차에서 서로의 새 비밀번호를 옛 값이라며 두 서버 모두 점검을 지나지 못했다(6차 재현). 같은 망에 엣지가 둘인 곳은 이름으로 안다.
+ *  대표 주소로 짝을 찾지 못한 VM 은 **나머지 주소**로 한 번 더 본다(`ipsOf`) — 컨테이너 다리(172.17.0.1)나 백업망의 주소가 대표인 VM 은 등록 줄의 주소가 목록의 뒤에 있다. 앞의 답은 바뀌지 않는다.
  * @param {Array<{key:string, channel:string, exec:string, family:string|null, ip:string, corp?:string, name?:string}>} rows
+ * @param {{corpOf?:(id:string)=>string, ipsOf?:(key:string)=>string[]|undefined}} [o] corpOf = 같은 vCenter 의 두 번호를 하나로 · ipsOf = VM 이 알려 온 주소 전부
  * @returns {Map<string, {key:string, name:string, hostName:string}>} key → 짝(짝이 있는 대상만)
  */
-export function twinIndex(rows) {
-  const at = new Map();
-  for (const r of Array.isArray(rows) ? rows : []) {
-    if (!r || typeof r.key !== 'string' || (r.family !== 'linux' && r.family !== 'windows')) continue;
-    const h = placeOf(r); if (!h) continue;
-    const k = `${r.family}\n${h}`; if (!at.has(k)) at.set(k, []);
-    at.get(k).push({ r, e: execKey(r.exec), c: s(r.corp, 128) });
-  }
-  const out = new Map();
+export function twinIndex(rows, { corpOf = (id) => id, ipsOf = () => undefined } = {}) {
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.key === 'string' && (r.family === 'linux' || r.family === 'windows')).map((r) => ({ r, h: placeOf(r) }));
+  const seat = ({ r }) => ({ r, e: execKey(r.exec), c: corpOf(s(r.corp, 128)) }); const as = (b) => ({ key: b.key, name: s(b.name, 80), hostName: s(b.hostName, 80) });
+  const first = new Map(); const put = (at, r, h, x) => { const k = `${r.family}\n${h}`; const g = at.get(k); if (g) g.push(x); else at.set(k, [x]); };
+  for (const x of list) if (x.h) put(first, x.r, x.h, seat(x));
+  const out = new Map(matesIn(first).map(([a, b]) => [a.key, as(b)]));
+  const lines = new Set(list.filter(({ r, h }) => h && r.channel !== 'guest').map(({ r, h }) => `${r.family}\n${h}`)); const more = new Map();
+  for (const x of list) { const all = x.r.channel === 'guest' ? ipsOf(x.r.key) || (x.h ? [x.h] : []) : x.h ? [x.h] : []; let me = null; for (const h of all) if (lines.has(`${x.r.family}\n${h}`)) put(more, x.r, h, (me ??= seat(x))); }
+  const late = new Map(); const mixed = new Set(); for (const [a, b] of matesIn(more, mixed)) if (!out.has(a.key) && !out.has(b.key)) { if (late.has(a.key)) mixed.add(a.key); late.set(a.key, b); }
+  for (const [k, b] of late) if (!mixed.has(k) && !mixed.has(b.key)) out.set(k, as(b));   // 어느 주소에서든 상대가 둘이면 말하지 않는다
+  return out;
+}
+const onEdge = (e) => e.startsWith('edge:');
+/** 주소마다의 묶음에서 서로가 유일한 상대인 [VM, 등록 줄] 쌍 — 양쪽에서 한 번씩. mixed 에는 상대가 둘 이상인 줄을 담는다. */
+function matesIn(at, mixed = null) {
+  const out = [];
   for (const g of at.values()) {
     if (g.length < 2) continue;
     // 줄마다 나머지를 다 견주지 않는다(같은 주소가 수천 줄이면 제곱이 된다) — 묶음마다 [수, 자리 합]을 세어 두면, 상대가 하나뿐일 때 자리 합이 곧 그 상대의 자리다
     const n = new Map(); const add = (k, i) => { const x = n.get(k); if (x) { x[0] += 1; x[1] += i; } else n.set(k, [1, i]); };
-    g.forEach(({ e, c }, i) => { if (c) add(`c:${c}`, i); if (e) add(`e:${e}`, i); if (e && !c) add(`b:${e}`, i); });   // b = 법인을 모르는 줄만
+    const far = new Map();   // 법인 → 그 법인의 엣지에서 도는 줄들
+    g.forEach(({ e, c }, i) => {
+      if (e) add(`e:${e}`, i); if (e && !c) add(`b:${e}`, i);   // b = 법인을 모르는 줄만
+      if (c) { add(`c:${c}`, i); if (!onEdge(e)) add(`n:${c}`, i); else { add(`x:${e}\n${c}`, i); const l = far.get(c); if (l) l.push(i); else far.set(c, [i]); } }   // n = 그 법인의 줄 가운데 엣지에서 돌지 않는 것 · x = 그 엣지의 것
+    });
+    const named = ({ r }) => [r.name, r.hostName];
     const peerOf = (i) => {
       const { e, c } = g[i]; let cnt = -1; let sum = -i;   // 자기 자신은 뺀다(첫 묶음에 한 번 들어 있다)
-      for (const k of c ? [`c:${c}`, `b:${e}`] : [`e:${e}`]) { const x = n.get(k); if (x) { cnt += x[0]; sum += x[1]; } }
-      return cnt === 1 ? sum : -1;
+      for (const k of !c ? [`e:${e}`] : onEdge(e) ? [`x:${e}\n${c}`, `n:${c}`, `b:${e}`] : [`c:${c}`, `b:${e}`]) { const x = n.get(k); if (x) { cnt += x[0]; sum += x[1]; } }
+      // 다른 엣지의 줄은 하나씩 본다 — 상대가 이미 둘이면 볼 것이 없으므로, 엣지마다 많아야 두 줄만 이 길을 돈다
+      if (c && onEdge(e)) for (const j of cnt < 2 ? far.get(c) : []) if (g[j].e !== e && sharesName(named(g[i]), named(g[j]))) { cnt += 1; sum += j; if (cnt > 1) break; }
+      return cnt === 1 ? sum : cnt > 1 ? -2 : -1;
     };
     g.forEach(({ r }, i) => {
-      const j = peerOf(i); if (j < 0 || peerOf(j) !== i) return;
-      const b = g[j].r; if ((r.channel === 'guest') !== (b.channel === 'guest')) out.set(r.key, { key: b.key, name: s(b.name, 80), hostName: s(b.hostName, 80) });
+      const j = peerOf(i); if (j === -2) mixed?.add(r.key); if (j < 0 || peerOf(j) !== i) return;
+      const b = g[j].r; if ((r.channel === 'guest') !== (b.channel === 'guest')) out.push([r, b]);
     });
   }
   return out;
@@ -140,7 +210,7 @@ export function twinIndex(rows) {
  */
 export const sameUnit = (a, b) => !(a.agent && b.agent) && (a.corp && b.corp ? a.corp === b.corp : !a.agent && !b.agent);
 
-const VC_WAIT_S = 30 * 60;   // 재시작 뒤 vCenter 의 첫 수집을 기다리는 시간(`loadTargets` 의 waiting)
+const VC_WAIT_S = 30 * 60;   // 재시작 뒤 vCenter 의 첫 수집을 기다리는 시간(`waitingAt`)
 const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' || tg.where === 'unverified' ? tg.where : 'none');
 /** 실행할 곳을 못 정한 사유(정했으면 '') — '통로 없음(전원 · Tools · 주소)' 과 할 일이 다르다(v3.141 H24: 예전에는 한 사유로 뭉뚱그려, 담당 엣지 설정을 고칠 일인지 서버 쪽 일인지 알 수 없었다). */
 const execReason = (exec) => (exec === 'conflict' ? 'exec-conflict' : exec === 'unverified' ? 'exec-unverified' : exec === 'none' ? 'exec-none' : '');
@@ -158,16 +228,31 @@ const execOfIdrac = (execMap, d) => { const tg = execMap.get(s(d.vcenterId, 128)
 const preOf = (key) => key.slice(0, key.indexOf(':') + 1); const PHYS = new Set(['bm:', 'x:', 'idrac:']);
 /**
  * 등록부 한 줄(물리 서버 · iDRAC)의 실행 위치 · 법인 · 접속처 — 대상 목록 · 기록 번호 찾기 · 지금의 담당이 **같은 것**을 쓴다(한 곳만 다르게 만들면 같은 서버가 다른 서버로 읽힌다).
- *  법인 = 적은 것이 먼저, 물리 서버는 없으면 적은 엣지가 맡은 법인(1:1:1). 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('').
- * @returns {(pre:string, o:{host?:string, port?:number, family?:string|null, agent?:string, corp?:string}) => {exec:string, corp:string, seat:object}}
+ *  법인 = 적은 것이 먼저, 물리 서버는 없으면 적은 엣지가 맡은 법인(1:1:1 — `guess`). 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('').
+ * @returns {(pre:string, o:{host?:string, port?:number, family?:string|null, agent?:string, corp?:string}) => {exec:string, corp:string, guess:boolean, seat:object}}
  */
 function regPlaces(execMap) {
   const agentVc = new Map(); for (const [id, tg] of execMap) if (tg?.where === 'edge' && tg.agent) { const k = lc(tg.agent); agentVc.set(k, agentVc.has(k) ? '' : id); }
   return (pre, o) => {
-    const agent = s(o.agent, 64); const corp = s(o.corp, 128) || (pre !== 'idrac:' && agent ? agentVc.get(lc(agent)) || '' : '');
+    const agent = s(o.agent, 64); const typed = s(o.corp, 128); const corp = typed || (pre !== 'idrac:' && agent ? agentVc.get(lc(agent)) || '' : '');
     const exec = pre === 'idrac:' ? execOfIdrac(execMap, { vcenterId: o.corp }) : execOfPhys(execMap, o, pre === 'x:' ? 'extra' : 'bmstor');
-    return { exec, corp, seat: { ...seatOfReg(pre, o), ...spotOfRow({ corp, exec }) } };
+    return { exec, corp, guess: !typed && !!corp, seat: { ...seatOfReg(pre, o), ...spotOfRow({ corp, exec }) } };
   };
+}
+/** vCenter → 그 법인 묶음의 번호(소문자) — 묶음을 정하지 않았거나 지운 묶음이면 '' 다. vCenter 마다 한 번만 묻는다. */
+const groupOf = ({ dcOf, dcKnown = null }) => { const memo = new Map(); return (vc) => { if (!memo.has(vc)) { const d = lc(dcOf(vc)); memo.set(vc, d && (!dcKnown || dcKnown(d)) ? d : ''); } return memo.get(vc); }; };
+/** 두 vCenter 가 **한 법인 묶음**의 것인가 — 모르면 아니다. */
+const kinOfCorps = (site) => { const g = groupOf(site); return (a, b) => !!a && !!b && !!g(a) && g(a) === g(b); };
+/**
+ * 등록 줄의 접속처 — 법인을 적지 않은 줄의 법인은 **엣지에서 짐작한 것**이라, 엣지 하나만 고쳐도 법인까지 바뀐 것으로 나온다. 둘 다 다르면 다른 서버라는 규칙(`records.sameServer`)에 그대로 넣으면, 한 회사의 둘째 엣지로 옮긴 서버의
+ *  기록 번호가 갈려 원장의 지금 비밀번호를 이어받지 못했다(5차 재현 — 5개 후보를 다 넣고도 점검을 지나지 못했다). 그 번호의 기록 가운데 **주소가 같고 같은 법인 묶음인** 것이 있으면 그 기록의 법인으로 본다(여럿이면 가장 최근 것).
+ *  묶음이 다르거나 모르면 그대로다 — 다른 회사의 같은 사설 주소일 수 있다(앞 서버의 비밀번호가 그리로 간다). 법인을 적은 줄은 사람이 말한 것이라 짐작하지 않는다.
+ * @param {{guess:boolean, seat:object}} p `regPlaces` 의 답 @param {Array<{host:string, corp:string, place:string, at?:number}>|undefined} list 같은 번호의 기록(회차 줄 하나를 견줄 때는 그 줄) @param {(a:string, b:string) => boolean} kin
+ */
+function seatOfLine(p, list, kin) {
+  if (!p.guess || !list?.length || list.some((r) => sameServer(r, p.seat))) return p.seat;
+  let hit = null; for (const r of list) if (r.host && r.host === p.seat.host && kin(r.corp, p.seat.corp) && (!hit || r.at > hit.at)) hit = r;
+  return hit ? { ...p.seat, corp: hit.corp } : p.seat;
 }
 
 /* ── VM 폴더 길 ───────────────────────────────────────────────────────────── */
@@ -274,8 +359,15 @@ function vcGroups(vcenters, vcState, execMap) {
 }
 /** 두 번호가 같은 vCenter 의 등록인가 — 'same' · 'maybe'(보는 곳이 다른데 주소 글자만 같다) · ''. 같은 서버 · 같은 장비인지 가릴 때 법인을 견주는 자리(storeEntry.js corpRel)가 쓴다. */
 const vcSameOf = (vcOf) => (a, b) => { const x = vcOf(a); return x.id !== vcOf(b).id ? '' : x.loose ? 'maybe' : 'same'; };
-/** 장비 표지로 믿을 수 있는 서비스 태그(아니면 '') — 글자와 숫자가 섞인 7~32자(자리표시 문구 · '0123456789' 는 아니다). 블레이드는 섀시 번호가 올 수 있어, 같다고 하려면 이름이나 주소도 같아야 한다. */
-const unitTag = (v) => { const x = lc(v); return /^[a-z0-9]{7,32}$/.test(x) && /[a-z]/.test(x) && /\d/.test(x) ? x : ''; };
+/** 같은 vCenter 일 수 있는 다른 등록이 있는 vCenter 들(순수 · 보통은 비어 있다) — 고유 번호를 둘 다 알고 다르면 다른 vCenter 다. */
+const rivalsOf = (ids, vcOf) => new Set(ids.filter((a) => ids.some((b) => a !== b && !(vcOf(a).uuid && vcOf(b).uuid && vcOf(a).uuid !== vcOf(b).uuid))));
+/** 두 vCenter 등록에 걸친 같은 VM 을 가릴 묶음(순수 — `repeatsOf` 에 낸다): moref 와 이름이 같은 것끼리만. 대상 목록과 지금 주소(`vmsNow`)가 함께 쓴다. @param {Array<{row:object, corp:string, moref:string, name:string, iu:string}>} list */
+function alikeVms(list, vcOf) {
+  const at = new Map(); for (const x of list) { const k = `${x.moref}\n${x.name}`; const l = at.get(k); if (l) l.push(x); else at.set(k, [x]); }
+  return [...at].flatMap(([k, l]) => (l.length < 2 ? [] : l.map(({ row, corp, moref, iu }) => { const mark = lc(iu); return { row, vc: vcOf(corp), moref, name: k, ip: '', mark, more: mark ? [`o\n${k}\n${mark}`] : [] }; })));
+}
+/** 인벤토리 번호(`<vCenter 번호>:<moref>`)의 moref. */
+const morefOf = (x) => (String(x.id).startsWith(`${x.vcenterId}:`) ? String(x.id).slice(String(x.vcenterId).length + 1) : '');
 /**
  * 같은 서버인 줄 찾기(순수 · O(줄 수)) — 앞의 줄이 남는다(순서는 부르는 쪽이 정한다).
  *  · 같은 vCenter 의 같은 moref 이고 **이름 · 주소 · 표지 가운데 하나가 같다**(주소만으로 같은 vCenter 라고 본 것은 틀릴 수 있다 — 법인마다 'vcsa.local' 을 쓴다).
@@ -368,14 +460,15 @@ function altOfVcenter(vcState, vcId) {
 export function sameIpIndex(rows, { dcOf = () => '', dcKnown = null, waiting = new Set() } = {}) {
   const at = new Map(); const keyOf = (exec, family, ip) => `${exec}\n${family}\n${ip}`;
   for (const r of rows) if (r.ip && r.power === 'POWERED_ON' && r.noChannel !== 'template' && !r.dupOf && r.family && String(r.key).startsWith('vm:')) { const k = keyOf(r.exec, r.family, r.ip); let g = at.get(k); if (!g) at.set(k, g = { n: new Map(), keys: new Set() }); g.keys.add(r.key); g.n.set(r.corp, (g.n.get(r.corp) || 0) + 1); }
-  const memo = new Map(); const corpOf = (vc) => { if (!memo.has(vc)) { const d = lc(dcOf(vc)); memo.set(vc, d && (!dcKnown || dcKnown(d)) ? d : ''); } return memo.get(vc); };
+  const corpOf = groupOf({ dcOf, dcKnown });
   return ({ key, exec, family, host, vcenterId }) => {
     const none = waiting.has(exec) ? '?' : ''; const g = at.get(keyOf(exec, family, String(host || ''))); if (!g) return none; const vc = String(vcenterId || '');
     if ((g.n.get(vc) || 0) > (g.keys.has(key) ? 1 : 0)) return 'vc';
-    const far = [...g.n.keys()].filter((v) => v !== vc); if (!far.length) return none;
-    const mine = corpOf(vc); return mine && far.every((v) => corpOf(v) && corpOf(v) !== mine) ? none || 'dc' : 'any';
+    const far = [...g.n.keys()].filter((v) => v !== vc); if (!far.length) return none; const word = farWord(corpOf, vc, far); return word === 'dc' ? none || word : word;
   };
 }
+/** 겹친 상대가 모두 다른 vCenter 의 것일 때의 글자(순수) — 그 법인을 모두 알고 모두 이 VM 의 법인과 다르면 'dc', 아니면 'any'. */
+const farWord = (corpOf, vc, far) => { const mine = corpOf(vc); return mine && far.every((v) => corpOf(v) && corpOf(v) !== mine) ? 'dc' : 'any'; };
 
 /**
  * 같은 iDRAC 의 두 줄 찾기(순수) — 같은 장비가 두 줄로 등록돼 있어도 한 번만 바꾼다. 판정은 저장 갱신과 같은 함수(storeEntry.js bmcFinder)다. 이어진 줄을 모아 **같다고 나온 줄끼리** 묶고, 묶음마다 바꿀 줄(대표)을 하나 정한다:
@@ -427,12 +520,12 @@ function idracRepeats(all, info, site, namedIps, execMap) {
  * @param {{byReg:Map<string, object[]>, keys:Set<string>}} [p.recs] 기록 번호의 표(`records.loadRecs`) — 없으면 모두 등록 번호 그대로
  * @param {Map<string, object>} p.marks 등록 번호 → {kind, laps} · @param {Map<string, object>} p.ad corp → adCorp
  * @param {number} [p.winrmPort] 물리 Windows 서버의 WinRM 포트(설정값)
- * @param {(vcId:string)=>string} [p.dcOf] vCenter → 데이터센터 id(법인 선택 막대용 · 같은 iDRAC 인지 가리는 데) · @param {(dcId:string)=>boolean} [p.dcKnown] 지금 있는 법인인가 · @param {(vcId:string)=>boolean|null} [p.vcKnown] 지금 등록부에 있는 vCenter 인가(siteOf) · @param {(d:object)=>string[]|null} [p.namedIps] 이름으로 등록한 iDRAC 의 이름 칸에 적힌 주소(idrac/registry.js namedHostIps)
+ * @param {(vcId:string)=>string} [p.dcOf] vCenter → 데이터센터 id(법인 선택 막대용 · 같은 iDRAC 인지 가리는 데) · @param {(dcId:string)=>boolean} [p.dcKnown] 지금 있는 법인인가 · @param {(vcId:string)=>boolean|null} [p.vcKnown] 지금 등록부에 있는 vCenter 인가(siteOf) · @param {(d:object)=>string[]|null} [p.namedIps] 이름으로 등록한 iDRAC 의 이름 칸에 적힌 주소(idrac/registry.js namedHostIps) · @param {(d:object)=>string} [p.unitOf] 그 iDRAC 이 스스로 말한 서비스 태그(idrac/registry.js provenTag — 기록을 잇는 신원은 등록 줄에 적힌 글자가 아니라 이것이다)
  * @param {Set<string>} [p.waiting] VM 목록이 아직 없는 vCenter 가 있는 실행 위치(sameIpIndex)
  * @param {object[]|null} [p.idracAlt] iDRAC 등록부(다른 접근 경로 판정용 — 못 읽었으면 null = 확인 못 함) · @param {Map<string, {status?:string, stale?:boolean, uuid?:string}>|null} [p.vcState] vCenter 수집 상태와 고유 번호(instanceUuid)
  * @returns {object[]} 대상 행. `key` 기록 번호 · `reg` 등록 번호 · `was` 이 등록 번호가 전에 가리키던 다른 서버의 기록들 · `seat` 접속처(회차를 만들 때 `recs` 에 적는다). 겹쳐서 뺀 줄에 사람이 한 LAPS 지정은 남은 줄의 `laps` 에도 쓴다
  */
-export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], recs = { byReg: new Map(), keys: new Set() }, idrac = [], marks = new Map(), ad = new Map(), winrmPort = 5986, dcOf = () => '', dcKnown = null, vcKnown = null, demo = false, idracAlt = null, vcState = null, waiting = undefined, namedIps = () => null }) {
+export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], recs = { byReg: new Map(), keys: new Set() }, idrac = [], marks = new Map(), ad = new Map(), winrmPort = 5986, dcOf = () => '', dcKnown = null, vcKnown = null, demo = false, idracAlt = null, vcState = null, waiting = undefined, namedIps = () => null, unitOf = () => '' }) {
   const altIdx = altIdracIndex(idracAlt);
   // 반증 C5: 엣지가 맡은 대상의 iDRAC 은 엣지 등록부에 있을 수 있다 — 중앙이 아는 목록에서 못 찾았으면 '찾지 못함' 이 아니라 확인 못 함
   const altIdrac = (vcenterId, names, tag, exec) => { const r = altIdx(vcenterId, names, tag); return r === 'none' && String(exec || '').startsWith('edge:') ? 'unknown' : r; };
@@ -473,7 +566,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
     return null;
   };
   const dcIds = new Map();   // 법인마다 한 번만 묻는다 — 등록부 모듈은 물을 때마다 파일을 확인한다(실측 v3.141: 대상 12,000대의 조립 171ms 가운데 105ms 가 여기였다)
-  const dcIdOf = (corp) => { if (!dcIds.has(corp)) dcIds.set(corp, dcOf(corp)); return dcIds.get(corp); };
+  const dcIdOf = (corp) => { if (!dcIds.has(corp)) dcIds.set(corp, dcOf(corp)); return dcIds.get(corp); }; const kin = kinOfCorps({ dcOf: dcIdOf, dcKnown });
   /** 사람이 이 등록에 한 LAPS 지정(맞음 · 아님) — 없으면 null. */
   const lapsMark = (reg) => { const v = marks.get(reg)?.laps; return v === 1 ? true : v === 0 ? false : null; };
   const base = (o) => {
@@ -485,8 +578,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
   const adOf = (fam, name, corp, o) => { if (!fam) return { ad: 'unknown', dc: null, laps: null }; const a = adStateOf(name, ad.get(corp), o); return fam === 'linux' && a.laps === true ? { ...a, laps: false } : a; };
 
   if (kind === 'os') {
-    const vcSeen = new Set(); for (const vm of vms) if (vm?.id && vm.vcenterId != null) vcSeen.add(String(vm.vcenterId));
-    const rival = new Set([...vcSeen].filter((a) => [...vcSeen].some((b) => a !== b && !(vcOf(a).uuid && vcOf(b).uuid && vcOf(a).uuid !== vcOf(b).uuid)))); const alike = new Map();   // 같은 vCenter 일 수 있는 다른 등록이 있는 것만(보통은 비어 있다) moref + 이름으로 모아 견준다
+    const vcSeen = new Set(); for (const vm of vms) if (vm?.id && vm.vcenterId != null) vcSeen.add(String(vm.vcenterId)); const rival = rivalsOf([...vcSeen], vcOf); const alike = [];
     const folderOf = folderPathsOf(vms);
     for (const vm of vms) {
       if (!vm?.id || vm.vcenterId == null) continue;
@@ -502,7 +594,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       else if (vm.powerState !== 'POWERED_ON') { channel = 'none'; noChannel = 'powered-off'; }
       else if (vm.toolsStatus !== 'RUNNING') { channel = 'none'; noChannel = 'tools-off'; }
       else if (execReason(exec)) { channel = 'none'; noChannel = execReason(exec); }
-      const moref = String(vm.id).startsWith(`${vm.vcenterId}:`) ? String(vm.id).slice(String(vm.vcenterId).length + 1) : '';
+      const moref = morefOf(vm);
       const own = s(vm.guestHostName || vm.dns?.stack?.hostName);   // 게스트가 스스로 답한 이름 — 없으면 표시 이름으로 내려간다(그 이름으로는 '미가입' 을 단정하지 않는다)
       const name = own || s(vm.name);
       // Windows 는 이름(hostName)과 도메인을 따로 답한다 — 합쳐서 대조한다(같은 짧은 이름의 다른 도메인 컴퓨터와 잇지 않게 · H12). Linux 의 도메인 칸은 이름 풀이(resolv.conf)의 기본 도메인이라 그 서버의 도메인이 아니다 — 이름에 점이 있을 때만 전체 이름으로 본다.
@@ -510,21 +602,21 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const a = adOf(fam, dom && HOSTNAME_RE.test(lc(`${own}.${dom}`)) ? `${own}.${dom}` : name, String(vm.vcenterId), { guess: !own });
       rows.push(base({ ...id, kind: k, family: fam, channel, noChannel, name: s(vm.name), hostName: name, ip: IPV4.test(s(vm.ipAddress)) ? s(vm.ipAddress) : '', vcenterId: String(vm.vcenterId), exec,
         moref: /^vm-[0-9]{1,12}$/.test(moref) ? moref : '', esxHost: s(vm.host), folderPath: folderOf(vm), vmFolder: s(vm.folder), power: s(vm.powerState, 20), tools: s(vm.toolsStatus, 20), ad: a.ad, adDc: a.dc, laps: a.laps, alt: altVm(String(vm.vcenterId), !!vm.template) }));
-      if (channel === 'guest' && rival.has(String(vm.vcenterId))) { const k = `${moref}\n${s(vm.name)}`; const x = [rows.at(-1), moref, vm.instanceUuid]; const l = alike.get(k); if (l) l.push(x); else alike.set(k, [x]); }
+      if (channel === 'guest' && rival.has(String(vm.vcenterId))) alike.push({ row: rows.at(-1), corp: rows.at(-1).corp, moref, name: s(vm.name), iu: vm.instanceUuid });
     }
-    dropRepeats([...alike].flatMap(([k, l]) => (l.length < 2 ? [] : l.map(([row, moref, iu]) => { const mark = lc(iu); return { row, vc: vcOf(row.corp), moref, name: k, ip: '', mark, more: mark ? [`o\n${k}\n${mark}`] : [] }; }))));
+    dropRepeats(alikeVms(alike, vcOf));
     // 같은 주소를 쓰는 켜진 VM 이 둘 이상이면 그 주소의 등록 항목이 어느 VM 의 것인지 모른다(storeEntry.js unsureOf 'copy')
     const overlap = sameIpIndex(rows, { dcOf: dcIdOf, dcKnown, waiting }); for (const r of rows) if (r.ip && r.power === 'POWERED_ON' && r.noChannel !== 'template') { const why = overlap({ key: r.key, exec: r.exec, family: r.family, host: r.ip, vcenterId: r.corp }); if (why) r.sameIp = why; }
     const phys = (reg, o, src) => {
       const mark = marks.get(reg);
       const fam = (mark?.kind === 'linux' || mark?.kind === 'windows') ? mark.kind : (o.kind === 'bm-linux' ? 'linux' : o.kind === 'bm-windows' ? 'windows' : null);
       const agent = s(o.agent, 64); const way = fam === 'windows' ? 'winrm' : 'ssh'; const port = fam === 'windows' ? winrmPort : Number(o.port) || 22;   // v3.93 물리 Windows — WinRM(HTTPS · NTLM). 포트는 설정값(등록부의 port 는 SSH 포트라 쓰지 않는다)
-      const { exec, corp: vcenterId, seat } = place(src === 'extra' ? 'x:' : 'bm:', { host: o.host, port, family: fam, agent, corp: o.corp });
+      const p = place(src === 'extra' ? 'x:' : 'bm:', { host: o.host, port, family: fam, agent, corp: o.corp }); const { exec, corp: vcenterId, guess } = p;
       const noChannel = !fam ? 'kind-unknown' : !s(o.host) ? 'no-channel' : ambiguousHost(o.host) ? 'bad-address' : execReason(exec);
-      const id = record(reg, seat); const name = s(o.name || o.host);
+      const id = record(reg, seatOfLine(p, recs.byReg.get(reg), kin)); const name = s(o.name || o.host);
       const a = adOf(fam, o.name, vcenterId);
       const dup = noChannel ? null : claim(way, exec, o.host, port, seatOwner(id, name, vcenterId, exec, agent));
-      rows.push(base({ ...id, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel: noChannel || dup ? 'none' : way, noChannel: dup ? 'duplicate-address' : noChannel, name, hostName: name, ip: s(o.host, 255), port, agent, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps, alt: altIdrac(vcenterId, [o.name], '', exec), ...(way === 'winrm' && src === 'bmstor' ? { sshPort: Number(o.port) || 22 } : {}), ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      rows.push(base({ ...id, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel: noChannel || dup ? 'none' : way, noChannel: dup ? 'duplicate-address' : noChannel, name, hostName: name, ip: s(o.host, 255), port, agent, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps, alt: altIdrac(vcenterId, [o.name], '', exec), ...(way === 'winrm' && src === 'bmstor' ? { sshPort: Number(o.port) || 22 } : {}), ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}), ...(guess ? { guess } : {}) }));   // guess = 법인을 적지 않아 엣지에서 짐작했다(잠글 때는 모르는 법인이다 — runner.js serverKeysOf)
     };
     // 서버 등록부(bm-storage.json) — v3.24 부터 Windows 서버도 들어 있다(os 칸). 법인은 그 서버의 vcenterId(병합 반증 A7: 전부 Linux · 법인 없음으로 넣어 Windows 에 Linux 스크립트가 나갈 뻔했다)
     for (const b of bm) if (b?.id) phys(`bm:${b.id}`, { ...b, kind: lc(b.os) === 'windows' ? 'bm-windows' : 'bm-linux', corp: s(b.vcenterId, 128) }, 'bmstor');
@@ -534,7 +626,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
     for (const h of hosts) {
       if (!h?.id || h.vcenterId == null) continue;
       const exec = execOfVc(execMap, h.vcenterId);
-      const moref = String(h.id).startsWith(`${h.vcenterId}:`) ? String(h.id).slice(String(h.vcenterId).length + 1) : '';
+      const moref = morefOf(h);
       const stuck = execReason(exec);
       const ok = (demo ? !!moref : /^host-[0-9]{1,12}$/.test(moref)) && !stuck;
       const seat = vcSeat(h.vcenterId);
@@ -546,7 +638,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
     dropRepeats(twice);
   } else if (kind === 'idrac') {
     const all = idrac.filter((d) => d?.id);
-    const info = new Map(all.map((d) => { const p = place('idrac:', { host: d.host, corp: d.vcenterId }); return [d, { ...p, id: record(`idrac:${d.id}`, p.seat), at: idracAddr(d.host) }]; }));
+    const info = new Map(all.map((d) => { const p = place('idrac:', { host: d.host, corp: d.vcenterId, tag: unitOf(d) }); return [d, { ...p, id: { ...record(`idrac:${d.id}`, p.seat), seat: p.seat }, at: idracAddr(d.host) }]; }));   // 태그는 지금 아는 것만 싣는다(모르면 빈칸) — 기록에 적힌 앞 장비의 태그를 실으면, 회차 도중에 태그를 바로잡은 서버가 ‘다른 장비’ 로 빠진다(재현)
     const dups = idracRepeats(all, info, { dcOf: dcIdOf, dcKnown, vcKnown, vcSame: vcSameOf(vcOf), execOf: (vcenterId) => execOfIdrac(execMap, { vcenterId }) }, namedIps, execMap);
     for (const d of all) {
       const { exec, corp: vcenterId, id, at } = info.get(d);
@@ -563,7 +655,8 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
     }
   }
   // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name, hostName } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
-  const twins = kind === 'os' ? twinIndex(rows) : new Map();
+  const ipsAt = new Map(kind === 'os' ? vms.filter((v) => v?.id && Array.isArray(v.ipAddresses) && v.ipAddresses.length).map((v) => [`vm:${v.id}`, vmIps(v)]) : []); const regAt = new Map(kind === 'os' ? rows.map((r) => [r.key, r.reg]) : []);
+  const twins = kind === 'os' ? twinIndex(rows, { corpOf: (id) => { const g = id ? vcOf(id) : null; return g && !g.loose ? g.id : id; }, ipsOf: (key) => ipsAt.get(regAt.get(key)) }) : new Map();
   for (const r of rows) r.twin = twins.get(r.key) || null;
   // 겹쳐서 뺀 줄에 사람이 한 LAPS 지정은 남은 줄에도 쓴다 — 두 줄 가운데 어느 쪽에 지정했든 LAPS 가 관리하는 계정은 바꾸지 않는다. 남은 줄에 한 지정이 먼저 · 여럿이 어긋나면 LAPS 쪽 · 종류 지정은 옮기지 않는다(그 줄의 판정이 바뀐다).
   const said = new Map(); for (const [to, reg] of others) { const v = lapsMark(reg); if (v != null) said.set(to, said.get(to) || v); }
@@ -702,55 +795,130 @@ const unreadable = (what, then) => Object.assign(new Error(`${what} 등록부를
  *  담당을 다시 볼 수 있다(`execNow().again` — 그 자리에서는 기다릴 수 없다).
  */
 async function regDeps() {
-  const [{ config, loadVcenterConfig }, { listInventory }, { execTargets }, { demoNow }, { targetsNow }, path, { fileMissing }, { isDemoId }, BM, IR, { store }] = await Promise.all([
-    import('../config.js'), import('../central/inventory.js'), import('../vmclone/dispatch.js'), import('./demoMode.js'), import('../vmclone/opDispatch.js'), import('node:path'), import('../util/fileMissing.js'),
-    import('../mock/demo/storage.js'), import('../bmstor/registry.js'), import('../idrac/registry.js'), import('../store.js')]);
-  return { config, loadVcenterConfig, listInventory, execTargets, demoNow, targetsNow, path, fileMissing, isDemoId, BM, IR, store, Demo: demoNow() ? await import('../mock/demo/pwrotate.js') : null };
+  const [{ config, loadVcenterConfig }, { listInventory, getInventory, inventoryOwnerPushAt }, { listAgentTokens }, { knownAgentNames }, { execTargets }, { demoNow }, { targetsNow }, path, { fileMissing }, { isDemoId }, BM, IR, { store }, DC] = await Promise.all([
+    import('../config.js'), import('../central/inventory.js'), import('../central/agentTokens.js'), import('../central/knownAgents.js'), import('../vmclone/dispatch.js'), import('./demoMode.js'), import('../vmclone/opDispatch.js'), import('node:path'), import('../util/fileMissing.js'),
+    import('../mock/demo/storage.js'), import('../bmstor/registry.js'), import('../idrac/registry.js'), import('../store.js'), dcStore()]);
+  return { config, loadVcenterConfig, listInventory, getInventory, inventoryOwnerPushAt, listAgentTokens, knownAgentNames, execTargets, demoNow, targetsNow, path, fileMissing, isDemoId, BM, IR, store, DC, Demo: demoNow() ? await import('../mock/demo/pwrotate.js') : null };
 }
 /** 법인(vCenter) 등록부와 그 담당. 비밀번호를 보낼 곳이라 담당은 **확인된** 엣지만이다(`trusted` — v3.141 반증 D-3). 데모(mock)는 등록부 파일이 비어 있어, 복제 작업과 같은 조립(`targetsNow`)으로 수집 스냅샷의 vCenter 를 채운다. */
 function corpsNow(D, then = NO_LIST) {
   const { demoNow } = D; const cfg = D.loadVcenterConfig();
   if (!cfg.file && !D.fileMissing(D.path.join(D.config.configDir, 'vcenters.json'))) throw unreadable('vCenter', then);   // 134회차: '정말 없는가' 는 ENOENT 만 — 확인 못 함은 '있다' 로 보고 던진다
-  if (demoNow()) { const now = D.targetsNow(); return { vcenters: now.vcenters, execMap: now.targets, owners: new Map(), demo: true, demoExtras: (vms) => D.Demo?.demoTwinExtras(vms, now.targets) || [] }; }
+  if (demoNow()) { const now = D.targetsNow(); return { vcenters: now.vcenters, execMap: now.targets, owners: new Map(), verified: new Map(), demo: true, demoExtras: (vms) => D.Demo?.demoTwinExtras(vms, now.targets) || [] }; }
   const vcenters = cfg.vcenters || []; const inv = D.listInventory();
-  return { vcenters, execMap: D.execTargets(vcenters, inv, { mock: false, trusted: true }), owners: new Map(inv.map((x) => [String(x.vcenterId), x.verifiedAgent || x.agent])), demo: false };
+  return { vcenters, execMap: D.execTargets(vcenters, inv, { mock: false, trusted: true }), owners: new Map(inv.map((x) => [String(x.vcenterId), x.verifiedAgent || x.agent])), verified: new Map(inv.map((x) => [String(x.vcenterId), lc(x.verifiedAgent)])), demo: false };
 }
-/**
- * 엣지마다 지금 맡은 것으로 **보이는** 법인 — 이름(소문자) → Map(법인 번호 → 그 vCenter 의 고유 번호 · 모르면 ''). 확인된 담당만이 아니라 등록부가 그 엣지라고 한 법인(어긋났거나 확인되지 않은 것도)과, 어긋난 법인의 자료를 실제로 올린 엣지까지다.
- *  회차를 만들 때 적어 두고(`cfg.edges` — [이름, 법인, 고유 번호] 의 목록), 물리 서버로 보내기 직전에 견준다(`sameEdgeOf`). seat = 그 법인의 vCenter 가 어느 것인가(`vcSeatsNow().go`)
- */
-function edgeCorps(corps, seat) {
+/** 엣지 이름(소문자) → 그 이름이 맡은 것으로 보이는 법인(번호 → 그 vCenter 의 고유 번호 · 모르면 ''). who = 한 법인에서 볼 이름들((담당 판정, 자료를 올린 이름) → 이름들) · seat = 그 법인의 vCenter 가 어느 것인가(`vcSeatsNow().go`). */
+function servedBy(corps, seat, who) {
   const out = new Map();
-  const add = (name, id) => { const k = lc(name); if (!k) return; if (!out.has(k)) out.set(k, new Map()); out.get(k).set(id, seat(id)?.vcUuid || ''); };
-  for (const [id, tg] of corps.execMap) { add(tg?.agent, String(id)); if (tg?.where === 'conflict') add(corps.owners.get(String(id)), String(id)); }
+  for (const [id, tg] of corps.execMap) for (const n of who(tg || {}, corps.owners.get(String(id)))) { const k = lc(n); if (!k) continue; if (!out.has(k)) out.set(k, new Map()); out.get(k).set(String(id), seat(id)?.vcUuid || ''); }
   return out;
 }
-const edgeList = (D, corps) => [...edgeCorps(corps, vcSeatsNow(D, corps).go)].flatMap(([name, m]) => [...m].map(([id, uuid]) => [name, id, uuid]));
-/** 지금의 엣지 목록 — 앞 판이 만든 회차에 적을 때(runner.js `noteOldEdges`). */
-export async function edgesNow() { const D = await regDeps(); return edgeList(D, corpsNow(D)); }
+/** 엣지마다 지금 맡은 것으로 **보이는** 법인 — 확인된 담당만이 아니라 등록부가 그 엣지라고 한 법인(어긋났거나 확인되지 않은 것도)과, 어긋난 법인의 자료를 실제로 올린 엣지까지다. */
+const edgeCorps = (corps, seat) => servedBy(corps, seat, (tg, owner) => [tg.agent, tg.where === 'conflict' ? owner : '']);
 /**
- * 적힌 이름이 회차를 만들 때의 **그 엣지**인가(순수) — 물리 서버의 등록 줄은 엣지를 이름으로만 적는다. 엣지를 바꾸거나 이름을 고치며 그 이름을 다른 법인의 엣지가 이어받으면, 같은 사설 주소의 남의 서버를 바꾸고
- *  이 법인의 비밀번호가 다른 법인으로 간다(3차 Z-D1 · 4차 재현: 등록값으로 담당을 정한 법인에서는 주기 재검증만으로도 갔다). 이름이 넘어갔다는 표지는 하나다 — **그때 맡지 않던 법인을 맡고 있다**(이 서버의 법인은 빼고).
- *   · 새로 맡은 법인이 없으면 같은 엣지다. 이 서버의 법인을 다른 엣지에 넘긴 것만으로는 막지 않는다(재현: 한 회사의 두 엣지가 법인을 나눠 맡으면 앞 엣지로만 닿는 ‘결과 모름’ 서버를 확인할 길이 없었다)
- *   · 새로 맡은 법인이 있어도 지금도 이 서버의 법인을 맡는 것이 **확인되면** 같은 엣지다(법인을 하나 더 맡았다). 처음부터 다른 법인의 엣지를 적은 줄이면 그 엣지가 그때 맡던 법인으로 본다
- *   · 그 밖은 모른다 — 어긋난 채 두었거나 법인의 등록을 지운 것도 확인된 것이 아니다
- *  앞 판이 만든 회차에는 올린 뒤의 목록을 적는다(runner.js `noteOldEdges`) — 그 전에 넘어간 이름은 알 수 없다. 두 법인이 모두 그 엣지로 보일 때도 가릴 수 없다. 목록이 아직 없으면 견줄 것이 없어 적힌 대로다.
- * @param {Array<[string,string,string]>|undefined} edges 회차에 적힌 목록 @param {Map<string, Map<string,string>>} mine 지금(`edgeCorps`) @param {(name:string, corp:string) => boolean} holds 그 엣지가 그 법인의 확인된 담당인가
- * @returns {{same:(name:string, corp:string) => boolean, gone:(name:string, corp:string) => boolean}} gone = 그때 이 법인을 맡던 엣지인데 지금은 어느 법인에서도 보이지 않는다
+ * 회차에 적는 목록([이름, 법인, 고유 번호] 들 — `cfg.edges`). 물리 서버로 보내기 직전에 지금 것과 견준다(`sameEdgeOf`).
+ *  · 그때 **누가 맡는지 모르던** 법인은 이름을 빈칸으로 적는다: 담당이 뒤에 분명해진 것을 ‘이름이 넘어왔다’ 로 읽지 않게(7차 재현 — 중앙이 담당 기록 없이 뜬 순간에 빈 목록을 적어, 아무것도 바뀌지 않은 서버가 끝까지 막혔다).
+ *  · 맡은 법인이 없던 이름도 그때 알던 것은 모두 적는다(법인이 빈칸): 그때도 있던 엣지가 토큰만 새로 받은 것을 ‘갈아 끼운 새 엣지’ 로 읽지 않게(8차 재현 — 둘째 센터의 곁 엣지로 옮겨 가 그곳의 같은 주소 장비를 바꾸고 ‘검증됨’ 으로 적었다).
+ * @param {object[]} lines 서버 등록부의 줄(줄에만 적힌 이름도 그때 있던 이름이다)
  */
-export function sameEdgeOf(edges, mine, holds) {
-  if (!Array.isArray(edges)) return { same: () => true, gone: () => false };
-  const then = new Map(); for (const [name, corp, uuid] of edges) { if (!then.has(name)) then.set(name, new Map()); then.get(name).set(corp, uuid); }
-  const none = new Map(); const memo = new Map();
-  const judge = (name, corp) => {
-    const had = then.get(name) || none; const known = new Set(had.values());   // 번호를 바꿔 다시 등록한 같은 vCenter 는 새 법인이 아니다
-    if (![...(mine.get(name) || none)].some(([id, uuid]) => id !== corp && !had.has(id) && !(uuid && known.has(uuid)))) return true;
-    return holds(name, corp) || (!had.has(corp) && [...had.keys()].some((id) => holds(name, id)));
+function edgeList(D, corps, db, lines) {
+  const seat = vcSeatsNow(D, corps).go; const served = edgeCorps(corps, seat);
+  const names = new Set([...D.knownAgentNames(), ...db.all("SELECT DISTINCT agent FROM extra_targets WHERE agent != ''").map((x) => x.agent), ...lines.map((b) => s(b.agent, 64))].map(lc));
+  return [...[...served].flatMap(([name, m]) => [...m].map(([id, uuid]) => [name, id, uuid])), ...[...corps.execMap].filter(([, tg]) => tg?.where === 'none').map(([id]) => ['', String(id), seat(id)?.vcUuid || '']),
+    ...[...names].filter((n) => n && !served.has(n)).sort().map((n) => [n, '', ''])];
+}
+/** 서버 등록부의 줄(못 읽으면 빈 목록 — 아는 이름이 줄 뿐이다). */
+const bmLines = (D) => (D.BM.registryLoadError?.() ? [] : D.BM.listBmServers());
+/** 지금의 엣지 목록 — 앞 판이 만든 회차에 적을 때(runner.js `noteOldEdges`). */
+export async function edgesNow() { const [D, { pwDb }] = await Promise.all([regDeps(), import('./db.js')]); const db = await pwDb(); return edgeList(D, corpsNow(D), db, bmLines(D)); }
+/**
+ * 적힌 이름이 회차를 만들 때의 **그 기계**인가(순수) — 물리 서버의 등록 줄은 엣지를 이름으로만 적는다. 엣지를 바꾸거나 이름을 고치며 그 이름을 다른 법인의 엣지가 이어받으면, 같은 사설 주소의 남의 서버를 바꾸고
+ *  이 법인의 비밀번호가 다른 법인으로 간다(3차 · 4차 · 5차 · 7차 · 8차 재현). **신원은 그 이름의 개별 토큰이다** — 비밀번호 묶음은 그 토큰으로만 가져간다. 맡은 법인이 어떻게 움직였는지로 짐작하던 판은 고칠 때마다 막지 말 것을 막거나
+ *  보내지 말 것을 보냈다(8차 재현: 새 vCenter 를 하나 더 맡기만 해도 막혔고, 중앙에 그 엣지의 자료가 없으면 토큰이 바뀐 것을 보지 않았다). 차례대로:
+ *   · 사람이 그 줄의 엣지를 **다른 이름으로** 고쳤거나 이어받은 새 엣지로 옮긴 줄이면 그 이름을 따른다(`picked`) — 단 그 엣지가 맡은 법인 가운데 이 서버의 법인도, 앞 엣지가 그때 맡던 법인도, 그것들과 한 묶음인 법인(`kin`)도 없으면
+ *     보내지 않는다(5차 재현 — 엣지를 잘못 고른 줄을 따라가 다른 법인의 같은 주소 서버를 바꾸고 ‘검증됨’ 으로 적었다). 묶음은 사람이 고른 줄과 곁 엣지에서만 본다: 고치지 않은 줄에서 담당 이름이 같은 회사의 다른 법인으로 넘어간 것은 다른 센터의 망일 수 있다.
+ *   · **토큰이 회차 뒤에 새로 발급됐으면** 같은 기계일 수도, 이름을 물려받은 다른 기계일 수도 있다(`reborn`) — 그때 맡던 법인(이 서버의 것 · 모르면 그 가운데 하나라도)을 지금도 맡는 것이 확인되면(`stateOf` 'mine') 같은 기계다. 남의 것이 됐으면 아니고, 아직 모르면
+ *     기다린다(지금 토큰으로 자료를 한 번 올리면 가려진다). 맡은 법인이 없던 이름은 지금도 없으면 같은 기계로 본다 — 가릴 것이 없다.
+ *   · **토큰이 그대로면** 무엇을 새로 맡았든 넘겼든 같은 기계다. 이름이 토큰과 함께 옮겨 간 꼴만 아니다(`swapped` — 두 엣지의 이름을 맞바꿨다).
+ *  앞 판이 만든 회차에는 올린 뒤의 목록을 적는다(runner.js `noteOldEdges`) — 그 전에 넘어간 이름은 알 수 없다. 목록이 아직 없으면 견줄 것이 없어 적힌 대로다.
+ *  가리지 못하는 것: 토큰을 그대로 옮기거나 복제한 기계(맞바꾼 꼴만 안다) · 맡은 법인이 없던 이름을 물려받은, 역시 맡은 법인이 없는 기계.
+ * @param {Array<[string,string,string]>|undefined} edges 회차에 적힌 목록(`edgeList`)
+ * @param {{mine:Map, views:Map[], idNow:Function, stateOf:Function, owns:Function, reissued:Function, stale:Function, proof:Function, kin:Function}} o `edgeWho` 가 준다 — mine = 지금 맡은 것으로 보이는 법인(`edgeCorps`) · views = 등록부가 말하는 것 · 자료를 올린 이름이 말하는 것
+ * @returns {{ask:(name:string, corp:string, was?:string|null, line?:string) => ''|'exec-moved'|'exec-unverified', gone:(name:string) => boolean, held:(name:string, corp:string) => boolean, listed:(name:string) => boolean, uuidOf:(corp:string) => string}} ask = 보내지 않을 까닭('' = 그 기계다) —
+ *   was = 회차를 만들 때 그 줄에 적혀 있던 엣지('' = 적지 않았다 · null = 엣지를 적지 않는 줄: 법인이 곳을 정한다) · line = 지금 그 줄에 적힌 법인 · gone = 지금은 어느 법인에서도 보이지 않는다 · held = 그때 이 법인을 맡았다 · listed = 그때 있던 이름이다 · uuidOf = 그때 적은 그 법인의 vCenter 고유 번호
+ */
+export function sameEdgeOf(edges, { mine, views, idNow, stateOf, owns, reissued, stale, proof, kin }) {
+  if (!Array.isArray(edges)) return { ask: () => '', gone: () => false, held: () => false, listed: () => false, uuidOf: () => '' };
+  const then = new Map(); const uuids = new Map(); const memo = new Map(); const none = new Map();
+  for (const [name, corp, uuid] of edges) { if (!then.has(name)) then.set(name, new Map()); if (corp) then.get(name).set(corp, uuid || ''); if (corp && uuid) uuids.set(corp, uuid); }
+  const had = (name) => (name && then.get(name)) || none; const blind = then.get('') || none; const at = (name) => mine.get(name) || none;
+  const inList = (list, id, uuid) => list.has(id) || (!!uuid && [...list.values()].includes(uuid));   // 번호를 바꿔 다시 등록한 같은 vCenter 는 같은 법인이다
+  const isHome = (home, id) => !!home && (id === home || id === idNow(home));
+  /** 이 서버의 법인(home) · 앞 엣지가 그때 맡던 법인(old) · 그것들과 한 묶음인 법인인가. */
+  const near = (home, id, uuid, old = none) => isHome(home, id) || inList(old, id, uuid) || [home, ...old.keys()].some((x) => kin(id, idNow(x)));
+  const picked = (name, home, old) => {
+    const list = [...(at(name).size ? at(name) : had(name))]; const ours = list.filter(([id, uuid]) => near(home, id, uuid, old));   // 지금 맡은 것이 보이지 않는 이름은 회차를 만들 때 맡던 것으로 본다
+    if (!list.length || ours.some(([id]) => stateOf(name, id) === 'mine')) return ''; if (!ours.length) return 'exec-moved';
+    if ((reissued(name) && then.has(name)) || ours.some(([id]) => stale(name, id))) return 'exec-unverified';
+    return ours.length === list.length ? '' : 'exec-moved';   // 담당으로 적혔지만 확인되지 않은 엣지가 다른 회사의 법인도 맡으면 보내지 않는다
+  };
+  const reborn = (name, home) => {
+    const old = had(name); const base = old.size ? old : blind; const now = [...at(name)]; const own = !!home && base.has(home);
+    const ids = own ? [home] : home && !old.size ? [] : [...base.keys()];   // 이 서버의 법인을 그때 맡았으면(누가 맡는지 모르던 법인이어도) 그것 하나 · 모르면(다른 법인의 엣지를 적은 줄 · 법인을 적지 않은 줄) 맡던 것 전부
+    if (!ids.length) return !now.length || stateOf(name, home) === 'mine' ? '' : now.some(([id]) => isHome(home, id)) ? 'exec-unverified' : 'exec-moved';   // 맡은 법인이 없던 곁 엣지
+    const list = ids.map((id) => stateOf(name, id));
+    // 그때 맡던 법인을 하나라도 지금 토큰으로 맡고 있으면 그 기계다 — 어느 법인의 서버인지 모르는데 넘긴 법인이 있으면 그쪽 서버일 수 있다. 무엇을 맡았는지도 모르던 이름이면 모르던 법인을 **모두** 맡아야 한다: 하나를 맡은 것은
+    //  이름을 물려받은 기계도 같다(8차 고침 뒤의 모형 재현 — 중앙이 자료를 잃은 사이에 만든 회차에서 두 엣지의 이름을 맞바꾸자 법인을 적지 않은 줄이 다른 회사의 망으로 갔다). 줄에 법인을 적으면 가려진다.
+    if (old.size ? list.includes('mine') : list.every((x) => x === 'mine')) return list.includes('other') ? 'exec-moved' : '';
+    return list.includes('wait') && !now.some(([id, uuid]) => proof(name, id) && !inList(base, id, uuid)) ? 'exec-unverified' : 'exec-moved';   // 그때 맡지 않던 법인의 자료만 올렸으면 이름을 물려받은 다른 기계다
+  };
+  /**
+   * 이름이 토큰과 함께 옮겨 간 꼴인가 — 그때 맡던 법인은 하나도 남지 않고, 그때 **다른 이름이** 맡던 법인을 맡았다(등록부가 말하는 것 · 자료를 올린 이름 — 한쪽에서만 보여도 그렇다). 이 서버의 법인을 맡은 것이 분명하면 아니다.
+   *  맡은 법인이 없던 곁 엣지는 이 서버의 법인이나 그 묶음이 아닌 것을 넘겨받았을 때만이다(법인을 적지 않은 줄에서는 알 수 없다 — 줄에 법인을 적으면 가려진다). 아무도 맡지 않던 새 vCenter 를 맡은 것은 이름이 넘어간 근거가 아니다(8차 재현).
+   */
+  const swapped = (name, home) => {
+    const old = had(name); const known = old.size > 0; if (home && owns(name, home)) return false;
+    return views.some((v) => {
+      const now = [...(v.get(name) || none)]; if (now.some(([id, uuid]) => inList(old, id, uuid))) return false;
+      return now.some(([id, uuid]) => (known || !near(home, id, uuid)) && [...then].some(([x, l]) => (!!x || known) && inList(l, id, uuid)));
+    });
+  };
+  const judge = (name, corp, was, line) => {
+    if (!name) return ''; const home = corp || line;   // 엣지를 적지 않은 줄은 견줄 이름이 없다(늘 줄대로) · 회차가 법인을 모르던 서버면 지금 그 줄에 적힌 법인
+    if (was === null ? !then.has(name) : name !== was) return picked(name, home, had(was));
+    return reissued(name) ? reborn(name, home) : swapped(name, home) ? 'exec-moved' : '';
   };
   return {
-    same: (name, corp) => { const k = `${name}\n${corp}`; if (!memo.has(k)) memo.set(k, judge(name, corp)); return memo.get(k); },
-    gone: (name, corp) => then.get(name)?.has(corp) === true && !mine.has(name),
+    ask: (name, corp, was = name, line = '') => { const k = [name, corp, was ?? '\0', line].join('\n'); if (!memo.has(k)) memo.set(k, judge(name, corp, was, line)); return memo.get(k); },
+    gone: (name) => !mine.has(name), held: (name, corp) => had(name).has(corp), listed: (name) => then.has(name), uuidOf: (corp) => uuids.get(corp) || '',
   };
+}
+/**
+ * 엣지 이름이 어느 기계인지 가릴 재료 — 실행할 곳(`placesNow`)과 게스트 계정 설정(`guestDuty`)이 같이 쓴다. since = 회차를 만든 때(없으면 견줄 회차가 없다).
+ *  · reissued = 그 이름의 토큰이 회차 뒤에 발급됐다 · proof = 그 이름이 **지금 토큰으로** 그 법인의 자료를 올렸다(관리자가 주인으로 정한 것도) · stale = 앞 토큰으로 올린 자료뿐이다(앞날의 시각 — 시계가 뒤로 갔다 — 으로는 견주지 않는다)
+ *  · sure = 그 법인을 맡은 것이 **확인된** 엣지다 — 지금 토큰의 자료가 있거나, 등록부에 그 이름이 적혀 있고 그 토큰이 회차보다 먼저다(회차 뒤에 처음 생긴 이름도 — 사람이 정한 새 엣지다). 그때도 있던 이름이 토큰을 새로 받았으면 등록부의 글자만으로는
+ *    같은 기계인지 모른다(8차 재현 — 중앙에 자료가 없거나 공유 토큰으로 올린 자료뿐이거나 주인이 다른 이름이면 토큰을 보지 않아, 이름을 물려받은 다른 회사의 엣지로 갔다) · owns = 그 법인의 지금 번호로 물은 sure
+ *  · stateOf = 그 이름과 그 법인: 'mine' 맡고 있다 · 'other' 남의 것이다(다른 엣지 · 중앙 · 지운 등록) · 'wait' 아직 모른다
+ */
+function edgeWho(D, corps, { edges, since = Infinity, vcNow, kin }) {
+  const { execMap } = corps; let born = null; const bornAt = (name) => { born ??= new Map(D.listAgentTokens().map((x) => [lc(x.agent), Number(x.createdAt) || 0])); return born.get(name) || 0; };
+  const reissued = (name) => bornAt(name) > since; const ownerOf = (id) => corps.verified.get(id) || '';
+  const stale = (name, id) => { const at = bornAt(name); return !!name && ownerOf(id) === name && at <= Date.now() && D.inventoryOwnerPushAt(D.getInventory(id)) < at; };
+  const proof = (name, id) => !!name && ownerOf(id) === name && !stale(name, id);
+  const declared = D.execTargets(corps.vcenters, [], { mock: false, trusted: true });   // 등록부만으로 정한 담당 — 자료를 올린 이름으로만 아는 것이 아니다
+  const sure = (name, id) => { const tg = execMap.get(id); return tg?.where === 'edge' && lc(tg.agent) === name && (proof(name, id) || (lc(declared.get(id)?.agent) === name && (!reissued(name) || (!edge.listed(name) && !stale(name, id))))); };
+  /** 고유 번호가 같은 vCenter 의 지금 번호(없으면 '') — 두 번 등록돼 있으면 앞서 쓰던 곳이 맡은 것 먼저. 주소만으로는 같다고 하지 않는다(같은 주소에 새로 세운 vCenter 일 수 있다). */
+  const vcBy = (uuid, exec) => { let hit = ''; if (uuid) for (const id of execMap.keys()) if (vcNow(id)?.vcUuid === uuid && (!hit || sameExec(execOfVc(execMap, id), exec))) hit = String(id); return hit; };
+  const idNow = (corp) => (execMap.has(corp) ? corp : vcBy(edge.uuidOf(corp), ''));   // 그 vCenter 의 지금 번호
+  const owns = (name, corp) => sure(name, idNow(corp));
+  const stateOf = (name, corp) => {
+    const id = idNow(corp); const tg = execMap.get(id); const by = ownerOf(id); if (tg && (sure(name, id) || proof(name, id))) return 'mine';
+    return !tg || tg.where === 'local' || (tg.where === 'edge' && lc(tg.agent) !== name) || (tg.where === 'conflict' && !!by && by !== name) ? 'other' : 'wait';
+  };
+  const views = [servedBy(corps, vcNow, (tg) => [tg.agent]), servedBy(corps, vcNow, (tg, owner) => [owner])];
+  const edge = sameEdgeOf(edges, { mine: edgeCorps(corps, vcNow), views, idNow, stateOf, owns, reissued, stale, proof, kin });
+  return { edge, reissued, stale, proof, sure, idNow, vcBy };
 }
 /**
  * 실제 모드에서 등록부에 **남아 있는 데모 등록**(번호 `mock-`)인가 — 데모로 쓰던 포탈을 실제로 바꿔도 두 등록부의 데모 줄은 남는다. 주소가 지어낸 것이라(공인 주소도 있다) 대상에 넣으면 남의 서버로
@@ -792,51 +960,125 @@ export async function settleOldVms(db, corps = null) {
  *  실행기가 점검 · 단계 · 검증을 시작할 때 회차에 적힌 위치와 견준다(`sameExec`). 대상 목록은 조립하지 않는다 — 등록부 · 담당만 읽는다(2만 대 회차의 시작에서 불린다).
  * @param {'os'|'esxi'|'idrac'|''} [kind] 회차 종류 — 그 종류가 쓰는 등록부만 읽고, 못 읽으면 여기서 던진다(`loadTargets` 와 같은 503).
  *   주지 않으면 다 읽는다: vCenter 등록부는 여기서 던지고, 물리 서버 · iDRAC 등록부의 오류는 **그 줄을 물을 때** 던진다(서버 OS 회차를 iDRAC 등록부 때문에 막지 않는다)
- *  회차를 만든 뒤 지웠거나 **다른 서버의 주소로 고친** 등록이면 등록부의 줄은 이 서버의 것이 아니다 — 회차에 적힌 엣지 이름 · 법인으로 지금의 담당을 정한다(적힌 옛 엣지로 가지 않게).
- *  VM · ESXi 는 vCenter 를 거쳐 가므로, 그 번호가 **다른 vCenter** 를 가리키게 됐으면 갈 길이 없다(`other-server`). 접속한 자리에서도 고유 번호를 견주지만(chEsxi.js · chGuest.js) 고유 번호를 모르는 vCenter 와 견주지 않는 옛 판본 엣지는 여기서만 걸린다.
+ *  회차를 만든 뒤 지웠거나 **다른 서버의 주소로 고친** 등록이면 보내지 않는다(`reg-gone` · `other-server`). 주소를 고친 까닭은 오타(옛 주소는 남의 서버다)이거나 이전(옛 주소는 비었거나 다른 서버가 쓴다)이고, 지운 것은 반납했거나
+ *    다른 자리(법인 엣지)로 옮긴 것이다 — 옛 주소로 보내 얻는 것이 없다(5차 재현: 남의 서버를 바꾸고, 엣지로 옮긴 서버를 이 포탈이 바꿔 그 엣지의 수집을 끊었다).
+ *  **물리 서버 · iDRAC 은 이 회차가 써 온 곳(`t.exec`)이 기본이다.** 사설 주소는 어디서 보느냐에 따라 다른 서버라, 등록이 **분명히 다른 곳을 말했을 때만** 옮긴다(`dest`): ① 줄에 엣지 이름이 적혀 있다(사람의 말 — 그 엣지가 이 서버를 보는지는 `sameEdgeOf` 가 본다)
+ *    ② 법인이 곳을 정하는 줄(iDRAC · 엣지를 적지 않은 추가 대상)의 법인을 사람이 새로 적었다 ③ 그런 줄의 법인을 맡던 엣지를 **갈아 끼웠다** — 회차를 만들 때 없던, 그 뒤에 토큰을 받은 엣지가 그 법인을 이어받았다(`heirOf`).
+ *    칸이 **비었거나** 지금 없는 법인이면 등록이 말한 것이 없고, 이미 있던 다른 엣지나 중앙이 그 법인을 넘겨받은 것은 다른 센터의 망일 수 있다 — 써 온 곳에서 계속하고 그렇게 말한다(`line`). 회차 뒤의 등록을 그대로 따르던 판은 법인 칸을 비운 iDRAC 대신
+ *    본사 망의 같은 주소 장비를 바꾸고 ‘검증됨’ 으로 적었고, 결과를 확정하는 검증은 같은 법인의 다른 센터로 가서 바뀌지 않은 서버를 ‘검증됨’ 으로 적었다(7차 재현).
+ *    **이미 보낸 값의 결과를 확정하는 검증**('settle')은 등록이 지워졌거나 옮겨졌어도 보낸 그 주소 · 그곳으로 간다(사람이 줄에 다른 엣지를 적었을 때만 그 엣지가 먼저다) — 바뀐 서버의 비밀번호를 아는 곳이 이 회차뿐이다. 막기만 하던 판에서는 그 서버가 이 회차에도 새 회차에도 들지 못했다(6차 재현 — 새 회차는
+ *      ‘앞 회차에서 검증하라’ 고, 앞 회차의 검증은 0대라고 했다). 맡은 기계인지 **아직 모르는 것**(`exec-unverified`)은 넘어간 것이 아니다 — 다른 곳으로 돌리지 않고 기다린다.
+ *    그 주소 · 포트로 **지금 등록된 다른 줄**이 같은 서버이면(이름까지 같다 — `records.isPeer`) 그 줄대로 간다: 지웠다 다시 등록했거나 추가 대상을 서버 등록부로 옮긴 서버다.
+ *    재검증('re')은 제 줄이 사라졌으면 이름이 달라도 간다 — 저장 계정 갱신이 그 줄을 이 회차의 자리로 보므로(credsync.js), 바꾼 값이 거기서 통하는지는 로그인해 봐야 안다(통하지 않으면 덮지 않는다). 제 줄이 다른 주소로 바뀌었으면
+ *    그 서버가 어디로 갔는지 아는 것이라, 이름이 다른 줄은 그 주소를 물려받은 남의 서버다.
+ *  VM · ESXi 는 vCenter 를 거쳐 가므로 곳이 아니라 **그 vCenter 의 지금 담당**이 맡는다(맡은 것이 확인된 엣지만 — `edgeWho` sure). 등록을 지우고 다른 번호로 다시 등록했으면 고유 번호가 같은 지금의 번호로 간다(`vc` — 그 번호를 실어 보내야 받는 쪽이 vCenter 를 찾는다. 옛 번호를 싣던 판은 실제 엣지에서
+ *    한 번도 듣지 않았다 — 7차 재현). 그 번호가 **다른 vCenter** 를 가리키게 됐으면 갈 길이 없다(`other-server`). 접속한 자리에서도 고유 번호를 견주지만(chEsxi.js · chGuest.js) 고유 번호를 모르는 vCenter 와 견주지 않는 옛 판본 엣지는 여기서만 걸린다.
  *    앞 판이 만든 회차의 줄에는 vCenter 의 신원이 없다 — 원장의 기록이 아는 것으로 견준다(`settleOldVms`).
  *  돌려준 함수의 `again()` = 지금 등록부로 다시 만든 같은 함수(**동기** — 회차가 도는 동안 담당이 바뀌었는지 실행기가 본다. 못 읽으면 던진다).
- * @param {Array<[string,string,string]>} [edges] 회차를 만들 때 엣지마다 맡던 법인(`cfg.edges`) — 적힌 엣지 이름이 그 뒤 다른 법인으로 넘어갔는지 견준다(`sameEdgeOf`)
- * @returns {Promise<((t:{key:string, corp?:string, ref?:string|object}) => ({exec:string, reason:string}|null)) & {again:Function}>} t = 회차의 대상 줄 · reason = 실행할 곳을 못 정한 사유 코드(정했으면 '') · null = 알 수 없는 줄(v3.122 까지의 회차 — 지운 등록)
+ * @param {Array<[string,string,string]>} [edges] 회차를 만들 때의 엣지 목록(`cfg.edges`) — 적힌 엣지 이름이 그 뒤 다른 기계의 것이 됐는지 견준다(`sameEdgeOf`) @param {number} [since] 회차를 만든 때
+ * @returns {Promise<((t:{key:string, corp?:string, exec?:string, name?:string, ref?:string|object}, mode?:''|'re'|'settle') => ({exec:string, reason:string, line?:string, named?:boolean, vc?:string}|null)) & {again:Function}>} t = 회차의 대상 줄 · mode = '' 점검 · 변경 · 're' 재검증 · 'settle' 보낸 값의 결과를 확정하는 검증 · reason = 보내지 않는 사유 코드(보낼 곳을 정했으면 '') ·
+ *   line = 등록대로면 갈 곳(써 온 곳에서 계속하므로 부르는 쪽이 말한다 — named 면 사람이 적은 엣지인데 이 서버의 법인을 맡는지 모른다) · vc = 그 vCenter 의 지금 번호(이 줄이 쓰는 번호 `ref.vcenterId` 와 다를 때만) · null = 이번에 읽지 않은 등록부의 줄이라 알 수 없다(회차에 적힌 곳 그대로)
  */
-export async function execNow(kind = '', edges = undefined) {
+export async function execNow(kind = '', edges = undefined, since = Infinity) {
   const D = await regDeps(); const { pwDb, jparse } = await import('./db.js'); const db = await pwDb(); await settleOldVms(db, corpsNow(D, NO_START));
   let recs = null; const known = (key) => (recs ??= new Map(db.all("SELECT key, vc_uuid AS vcUuid, vc_addr AS vcAddr FROM recs WHERE vc_uuid != '' OR vc_addr != ''").map((r) => [r.key, r]))).get(key) || {};   // 앞 판의 회차에서만 읽는다(한 번에 — 대상 수만큼 조회하지 않는다)
-  const again = () => Object.assign(placesNow(D, { db, jparse, kind, known, edges }), { again });
+  const again = () => Object.assign(placesNow(D, { db, jparse, kind, known, edges, since }), { again });
   return again();
 }
-function placesNow(D, { db, jparse, kind, known, edges }) {
-  const corps = corpsNow(D, NO_START); const { execMap } = corps; const fake = demoLeft(D); const place = regPlaces(execMap); const vcNow = vcSeatsNow(D, corps).go;
+function placesNow(D, { db, jparse, kind, known, edges, since }) {
+  const corps = corpsNow(D, NO_START); const { execMap } = corps; const fake = demoLeft(D); const place = regPlaces(execMap); const vcNow = vcSeatsNow(D, corps).go; const kin = kinOfCorps(siteWith(D.DC));
   const rows = new Map(); const bad = new Map();   // rows = 등록 번호 → 등록 줄(실행 위치 · 접속처는 물을 때 정한다 — 도는 회차는 한 번에 몇 대만 묻는다) · bad = 머리말 → 그 등록부를 못 읽은 오류
-  const fill = (k, pre, read) => { if (kind && k !== kind) return; try { for (const o of read()) rows.set(`${pre}${o.id}`, o); } catch (e) { if (kind) throw e; bad.set(pre, e); } };
+  const seen = new Set();   // 읽은 등록부의 머리말
+  const fill = (k, pre, read) => { if (kind && k !== kind) return; try { for (const o of read()) rows.set(`${pre}${o.id}`, o); seen.add(pre); } catch (e) { if (kind) throw e; bad.set(pre, e); } };
   fill('os', 'bm:', () => loadBm(D, NO_START));
   fill('os', 'x:', () => loadExtra(db, corps, D.store.get() || {}));
   fill('idrac', 'idrac:', () => loadIdracs(D, NO_START));
-  const holds = (name, corp) => { const tg = execMap.get(corp); return tg?.where === 'edge' && lc(tg.agent) === name; }; const edge = sameEdgeOf(edges, edgeCorps(corps, vcNow), holds);
-  const say = (exec) => ({ exec, reason: execReason(exec) }); const MOVED = { exec: 'conflict', reason: 'exec-moved' };
-  return (t) => {
+  const { edge, reissued, sure, idNow, vcBy } = edgeWho(D, corps, { edges, since, vcNow, kin }); const edgeName = (exec) => { const e = execKey(exec); return onEdge(e) ? e.slice('edge:'.length) : ''; };
+  const say = (exec) => ({ exec, reason: execReason(exec) }); const no = (reason) => ({ exec: 'conflict', reason });
+  /** 그 법인의 담당이 맡는 곳으로 — 맡은 것이 확인되지 않은 엣지면 기다린다. */
+  const duty = (exec, corp) => { const name = edgeName(exec); return name && !sure(name, corp) ? no('exec-unverified') : say(exec); };
+  const unitAt = (pre, o) => (pre === 'idrac:' ? D.IR.provenTag(o) : ''); const corpAt = (pre, o) => (pre === 'x:' ? o.corp : o.vcenterId);
+  const cur = (corp) => { const id = String(corp ?? ''); return !id || execMap.has(id) ? id : idNow(id) || id; };   // 번호를 바꿔 다시 등록한 같은 vCenter 는 지금 번호로 견준다(8차 재현 — 줄을 새 번호로 다시 넣으면 ‘등록이 지워짐’ 이라며 뺐다)
+  /**
+   * 이 회차가 써 온 엣지(name)가 맡던 그 법인을 **이어받은 새 엣지** — 그 법인의 담당이고 회차를 만들 때는 없던 이름이며 토큰을 그 뒤에 받았다(엣지를 갈아 끼웠다 — `fresh`). 회차를 만들 때 이미 있던 엣지나 중앙은 아니다: 같은 법인의 다른 센터일 수 있다
+   *  (7차 재현). 없으면 ''.
+   *  byCorp = 법인이 곳을 정하는 줄이다 — 갈아 끼운 엣지를 또 갈았거나, 그 뒤 vCenter 를 다른 번호로 다시 등록했을 때(그 이름은 회차의 목록에 없다)까지 잇는다. 엣지를 적은 줄에서는 그렇게 보지 않는다(그 법인의 담당이 아닌 곁 엣지였을 수 있다).
+   */
+  const fresh = (name) => reissued(name) && !edge.listed(name);
+  const heirOf = (name, corp, byCorp) => {
+    if (!name || !(edge.held(name, corp) || (byCorp && reissued(name)))) return '';
+    const own = execOfVc(execMap, idNow(corp)); const to = edgeName(own); return to && fresh(to) ? own : '';
+  };
+  /**
+   * 써 온 곳에서 계속한다 — 그 이름이 다른 기계의 것이 됐거나 그 엣지가 사라졌으면 이어받은 새 엣지, 그것도 없으면 까닭. line = 등록대로면 갈 곳(같으면 말하지 않는다 · 써 온 곳을 모르는 줄이면 그대로 따른다) · typed = 지금 그 줄에 적힌 법인.
+   *  was = 회차를 만들 때 적혀 있던 엣지 — 우리가 이어받은 엣지로 이미 옮긴 줄은 그것과 다르다: 그때의 이름으로 견주면 방금 고른 엣지를 스스로 막았다(8차 재현).
+   */
+  const stay = (t, byCorp, was, line = '', typed = '') => {
+    const at = execKey(t?.exec); const corp = String(t?.corp ?? ''); const other = execKey(line) && !sameExec(line, t?.exec) ? { line } : {}; if (!onEdge(at)) return at ? { ...say(at), ...other } : duty(line || 'none', typed);
+    const name = edgeName(at); const why = edge.ask(name, corp, byCorp && !was ? null : was, typed);
+    const heir = why === 'exec-moved' || edge.gone(name) ? heirOf(name, corp, byCorp) : ''; return heir ? duty(heir, idNow(corp)) : why ? no(why) : { ...say(t.exec), ...other };
+  };
+  /** 등록 줄(제 줄이거나 같은 서버인 다른 줄)이 말하는 곳 — 분명히 다른 곳을 말했을 때만 옮긴다(`execNow` 머리말 ① ~ ③). */
+  const dest = (t, pre, o, exec, was) => {
+    const corp = String(t?.corp ?? ''); const typed = cur(s(corpAt(pre, o), 128)); const name = pre === 'idrac:' ? '' : lc(s(o.agent, 64)); const own = typed === cur(corp);   // own = 사람이 법인을 다시 적지 않았다
+    if (name) { const why = edge.ask(name, corp, was, typed); return why ? no(why) : say(exec); }
+    if (pre === 'bm:' || !typed || !execMap.has(typed)) return stay(t, pre !== 'bm:', was, exec, typed);   // 빈칸 · 지금 없는 법인 — 등록이 말한 것이 없다
+    if (own && execKey(exec) && !sameExec(exec, t?.exec) && !sameExec(exec, heirOf(edgeName(t?.exec), corp, true))) return stay(t, true, was, exec, typed);
+    const why = own && sameExec(exec, t?.exec) ? edge.ask(edgeName(exec), corp, null, typed) : ''; return why ? no(why) : duty(exec, typed);   // 담당을 정할 수 없으면 그 까닭이다
+  };
+  let at = null;   // 주소 → 지금 등록된 줄(제 줄이 없어진 대상을 물을 때 한 번만 만든다)
+  const linesAt = (host) => {
+    if (!at) { at = new Map(); for (const [reg, o] of rows) { const pre = preOf(reg); if (fake(reg.slice(pre.length))) continue; const h = seatOfReg(pre, { host: o.host }).host; const l = at.get(h); if (l) l.push([pre, o]); else at.set(h, [[pre, o]]); } }
+    return at.get(host) || [];
+  };
+  /** 엣지를 갈며 지웠다 새 엣지로 다시 등록한 줄인가 — 이름 · 주소 · 법인이 같고 그 엣지의 토큰이 회차 뒤의 것이다(추가 대상은 고칠 수 없어 이 길뿐이다). */
+  const renewed = (x, me, same) => same && !!me.corp && x.seat.corp === me.corp && fresh(edgeName(x.exec));
+  /** 제 줄이 없어진(또는 다른 주소가 된) 대상과 같은 서버인, 지금 등록된 다른 줄. */
+  const standIn = (pre, t, ref, anyName) => {
+    const me = { ...seatOfReg(pre, ref), ...spotOfRow({ corp: cur(t?.corp), exec: t?.exec }), vmUuid: ref.vmUuid }; const name = nameKey(t?.name); if (!me.spot) return null; let hit = null;
+    for (const [p, o] of linesAt(me.host)) {
+      const family = p === 'idrac:' ? undefined : lc(o.os) === 'windows' || o.kind === 'bm-windows' ? 'windows' : 'linux'; const x = place(p, { host: o.host, port: o.port, family, agent: o.agent, corp: cur(s(corpAt(p, o), 128)), tag: unitAt(p, o) });
+      const same = nameKey(o.name || o.host) === name; if (x.seat.spot !== me.spot || !sameServer(x.seat, me) || !(samePlace(x.seat, me) || renewed(x, me, same)) || !(anyName || same)) continue;
+      if (!hit || (hit.exec !== t.exec && sameExec(x.exec, t.exec))) hit = { pre: p, o, exec: x.exec };   // 여럿이면 회차가 실행하던 곳의 줄 먼저
+    }
+    return hit;
+  };
+  /**
+   * 회차를 만들 때 그 줄에 적혀 있던 엣지 이름('' = 적지 않았다). 앞 판이 만든 회차에는 그 칸이 없다 — 그 판은 실행 위치가 곧 적힌 엣지였으므로 올린 뒤 처음 뜰 때 적어 둔다(runner.js `noteOldEdges` — `wrote`). 이름이 같다고 치던 판은 올린 뒤에
+   *  다른 회사의 엣지로 잘못 고친 줄을 그대로 따라갔고(6차 변이 검증에서 찾음), 그때그때 실행 위치에서 읽던 판은 새 엣지로 한 번 고쳐 적은 뒤 옛 이름을 잃어 그 서버가 끝까지 막혔다(7차 재현).
+   */
+  const wroteEdge = (ref, exec) => (typeof ref.agent === 'string' ? lc(ref.agent) : typeof ref.wrote === 'string' ? lc(ref.wrote) : edgeName(exec));
+  return (t, mode = '') => {
     const key = String(t?.key ?? ''); const pre = preOf(key); const ref = (typeof t?.ref === 'string' ? jparse(t.ref, {}) : t?.ref) || {};
-    if (pre === 'vm:' || pre === 'esxi:') { const was = ref.vcUuid || ref.vcAddr ? ref : known(key); return sameServer({ vcUuid: was.vcUuid, vcAddr: was.vcAddr }, vcNow(t.corp)) ? say(execOfVc(execMap, t.corp)) : { exec: 'none', reason: 'other-server' }; }
+    if (pre === 'vm:' || pre === 'esxi:') {
+      const was = ref.vcUuid || ref.vcAddr ? ref : known(key); const at = String(ref.vcenterId || t.corp); const ids = [at, String(t.corp)].filter((id) => execMap.has(id));   // at = 이 줄이 지금 쓰는 번호(고쳐 적었을 수 있다 — 그 번호도 뒤에 다른 vCenter 의 것이 될 수 있다)
+      const vc = ids.find((id) => sameServer({ vcUuid: was.vcUuid, vcAddr: was.vcAddr }, vcNow(id))) || vcBy(was.vcUuid, t.exec); if (vc) return { ...duty(execOfVc(execMap, vc), vc), ...(vc === at ? {} : { vc }) };
+      return ids.length ? { exec: 'none', reason: 'other-server' } : mode === 'settle' && onEdge(execKey(t?.exec)) ? stay(t, true, '') : say('none');
+    }
     if (bad.has(pre)) throw bad.get(pre);
     const reg = ref.reg || key; const o = rows.get(reg);
     if (fake(reg.slice(pre.length))) return { exec: 'none', reason: 'demo-server' };   // 앞 판이 실제 모드에서 데모 등록으로 만든 회차
-    const now = o && place(pre, { host: o.host, agent: o.agent, corp: pre === 'x:' ? o.corp : o.vcenterId });
-    const corp = String(t?.corp ?? '');
-    // 등록 줄이 있으면 그 줄대로(사람이 그 뒤에 고친 것도) — 적힌 엣지가 이 서버를 보는 그 엣지일 때만이다. 아니면 사람이 고칠 일이다(엣지를 적지 않은 줄은 견줄 이름이 없어 늘 줄대로다)
-    if (now && sameServer(now.seat, { host: seatOfReg(pre, { host: ref.host }).host, ...spotOfRow(t) })) { return edge.same(pre === 'idrac:' ? '' : lc(s(o.agent, 64)), corp) ? say(now.exec) : MOVED; }
-    if (typeof ref.agent !== 'string' || !PHYS.has(pre)) return null;
-    // 등록 줄이 없다 — 회차에 적힌 엣지. 그 이름이 넘어갔거나 이 법인을 맡던 그 엣지가 사라졌으면 이 법인의 지금 담당(확인된 것만)
-    const name = lc(ref.agent); const asWas = say(place(pre, { agent: ref.agent, corp: ref.vcenterId }).exec); const lost = !edge.same(name, corp);
-    if (!lost && !edge.gone(name, corp)) return asWas;
-    const own = execOfVc(execMap, corp); return execKey(own) ? say(own) : lost ? MOVED : asWas;
+    const mine = cur(t?.corp); const wrote = o ? cur(s(corpAt(pre, o), 128)) : ''; const now = o && place(pre, { host: o.host, agent: o.agent, corp: execMap.has(wrote) || wrote === mine ? wrote : '', tag: unitAt(pre, o) });   // 지금 없는 법인 글자는 빈칸과 같다
+    const was = pre === 'idrac:' ? '' : wroteEdge(ref, t?.exec); const byCorp = pre === 'idrac:' || (pre === 'x:' && !was); const then = { host: seatOfReg(pre, { host: ref.host }).host, ...spotOfRow({ corp: mine, exec: t?.exec }), vmUuid: ref.vmUuid };
+    if (now && sameServer(seatOfLine(now, [then], kin), then)) {
+      const to = dest(t, pre, o, now.exec, was); const named = pre !== 'idrac:' && !!s(o.agent);
+      if (mode !== 'settle' || (named && (!to.reason || sameExec(now.exec, t?.exec)))) return to;   // 적힌 엣지가 값을 보낸 곳 그대로인데 막혔다 — 그 이름이 다른 엣지의 것이 됐다: 줄을 고칠 일이다
+      const back = stay(t, byCorp, was, now.exec, wrote); return back.reason ? to : { ...back, ...(named ? { named } : {}) };   // 사람이 엣지를 적은 줄이 아니면 **값을 보낸 곳이 먼저다**
+    }
+    if (!seen.has(pre)) return null;
+    if (mode !== 'settle') { const x = standIn(pre, t, ref, mode === 're' && !o); return x ? dest(t, x.pre, x.o, x.exec, was) : { exec: 'none', reason: o ? 'other-server' : 'reg-gone' }; }
+    if (now && otherUnit(now.seat.vmUuid, then.vmUuid) && now.seat.host === then.host) return { exec: 'none', reason: 'other-server' };   // 그 주소에는 이제 다른 장비가 있다 — 보낸 값의 결과를 물어볼 장비가 없다
+    const x = standIn(pre, t, ref, false); const to = x && x.pre !== 'idrac:' && s(x.o.agent) ? dest(t, x.pre, x.o, x.exec, was) : null; if (to && !to.reason) return to;   // 새 엣지로 다시 등록한 줄이 있으면 그 줄대로
+    const back = stay(t, byCorp, was); return o && !back.reason ? { ...back, apart: true } : back;   // apart = 제 줄은 있는데 다른 서버를 가리킨다 — 왜 옛 곳에서 확인하는지 메모가 말한다(8차 재현 — 줄의 법인과 엣지를 함께 고친 뒤 아무 말이 없었다)
   };
 }
-/** vCenter 가 속한 법인 · 지금 있는 법인인가. 법인 목록을 못 읽으면 빈 목록이 와서 모두 ‘모름’ 이다(지운 법인과 같다 — storeEntry.js corpRel). */
-const dcSite = async () => {
-  const dc = await import('../datacenter/store.js').catch(() => null); let ids = null;
-  const known = () => { if (!ids) { try { ids = new Set((dc?.listDatacenters() || []).map((d) => lc(d.id))); } catch { ids = new Set(); } } return ids; };
+const dcStore = () => import('../datacenter/store.js').catch(() => null);
+/** vCenter 가 속한 법인 · 지금 있는 법인인가(dc = `dcStore()` 의 답). 법인 목록을 못 읽으면 빈 목록이 와서 모두 ‘모름’ 이다(지운 법인과 같다 — storeEntry.js corpRel). */
+function siteWith(dc) {
+  let ids = null; const known = () => { if (!ids) { try { ids = new Set((dc?.listDatacenters() || []).map((d) => lc(d.id))); } catch { ids = new Set(); } } return ids; };
   return { dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(String(id)) || ''; } catch { return ''; } }, dcKnown: (id) => known().has(lc(id)) };
-};
+}
+const dcSite = async () => siteWith(await dcStore());
 /** 지금 등록부에 있는 vCenter 인가 — true · false(지웠다) · null(등록부를 못 읽었다 — 어느 쪽으로도 단정하지 않는다). vCenter 가 하나도 없는 등록부에서는 가릴 것이 없다(VM 대상이 없다) — 적힌 글자를 그대로 둔다. */
 const vcSite = (vcenters) => { const ids = vcenters?.length ? new Set(vcenters.map((v) => String(v.id))) : null; return { vcKnown: (id) => (!vcenters ? null : ids ? ids.has(String(id)) : true) }; };
 /** 지금 수집 스냅샷(실제 모드에서는 데모로 채운 것을 걷어 낸다). */
@@ -852,28 +1094,103 @@ export async function siteOf({ host = false, exec = false } = {}) {
   return { ...await dcSite(), ...vcSite(now?.vcenters), ...(now ? { vcSame: vcSameOf(vcGroups(now.vcenters, now.vcState, now.execMap)) } : {}), ...(exec ? { execOf: now ? (vcenterId) => execOfIdrac(now.execMap, { vcenterId }) : (id) => (id ? '' : 'local') } : {}) };
 }
 
-const _vmAddrs = new WeakMap();   // 스냅샷 하나에 한 번만 만든다(VM 8,000대)
 /**
- * VM 의 **지금 주소** — (등록 번호, 회차에 적힌 주소) → 회차를 만든 뒤 주소를 옮겼으면 { host: 지금 주소, sameIp: 그 주소를 쓰는 다른 켜진 VM(sameIpIndex 의 글자) }, 옮기지 않았거나 모르면 null.
+ * 그 vCenter 의 비밀번호를 그 엣지로 보내도 되는가 — (vCenter 번호, 엣지 이름) → true(된다) · false(안 된다 — 이제 쓰지 않는 설정이다) · **null(아직 모른다)**. 엣지로 보내는 게스트 계정 설정은 엣지 **이름**마다 한 벌이고
+ *  담당을 넘겨도 앞 이름의 것이 남는다 — 거기에도 새 비밀번호를 적으면 이제 다른 법인을 맡은 그 엣지가 내려받는다(5차 재현 — 실제 라우트로).
+ *   · 그 vCenter 의 엣지로 적힌 이름이면 된다 · 다른 엣지가 맡고 있으면 안 된다 · 그 이름이 다른 회사의 법인만 맡고 있지 않으면 된다(중앙이 직접 수집하는 vCenter 의 게스트만 수집하는 엣지일 수 있다).
+ *   · 다른 회사의 법인만 맡고 있는 이름이면, 중앙이 직접 수집하는 vCenter 일 때만 ‘안 된다’ 고 한다. **담당을 정하지 못한 동안**(어긋남 · 확인 안 됨 · 모름)은 모르는 것이다 — 적지 않되, 비우라고 하지 않는다:
+ *     모름을 ‘맡지 않는다’ 로 답하던 판은 중앙이 저장본을 잃고 다시 뜬 직후에 닫은 회차에서, 그 VM 들이 지금 쓰는 설정을 비우라고 했다(6차 재현).
+ *   · 그 이름의 토큰이 새로 발급돼 같은 기계인지 모르면 모르는 것이다 — 회차 뒤에 받은 토큰으로 그 법인의 자료를 아직 올리지 않았거나, 올린 자료가 앞 토큰의 것뿐이다(8차 재현 — 닫을 때 새 공용 비밀번호를 이름을 물려받은 다른 회사 엣지의 설정에 적었다).
+ *  등록부를 못 읽으면 던진다(보내지 않는다).
+ * @param {{edges?:Array, since?:number}} [o] 그 회차의 엣지 목록 · 만든 때(`execNow` 와 같다) — 주지 않으면 견줄 회차가 없다
+ */
+export async function guestDuty({ edges, since } = {}) {
+  const D = await regDeps(); const corps = corpsNow(D); const { execMap } = corps; const kin = kinOfCorps(siteWith(D.DC)); const held = new Map();
+  const who = edgeWho(D, corps, { edges, since, vcNow: vcSeatsNow(D, corps).go, kin }); const doubt = (name, id) => who.stale(name, id) || (who.reissued(name) && who.edge.listed(name) && !who.proof(name, id));
+  for (const [id, tg] of execMap) { const k = lc(tg?.agent); if (!k) continue; const l = held.get(k); if (l) l.push(String(id)); else held.set(k, [String(id)]); }
+  return (vcId, agent) => {
+    const id = String(vcId); const tg = execMap.get(id); const to = lc(tg?.agent); const me = lc(agent); if (to && to === me) return doubt(me, id) ? null : true; if (tg?.where === 'edge') return false;
+    const own = held.get(me); if (!to && (!own || own.some((c) => kin(c, id)))) return doubt(me, id) ? null : true;
+    return tg?.where === 'local' ? false : null;
+  };
+}
+
+/** VM 이 알려 온 IPv4 전부 — 대표 주소가 앞이다. */
+const vmIps = (v) => [...new Set([v.ipAddress, ...(Array.isArray(v.ipAddresses) ? v.ipAddresses : [])].map((x) => s(x)).filter((x) => IPV4.test(x)))];
+/**
+ * VM 목록이 **아직 없는** vCenter 들 — 재시작 직후에는 아직 한 번도 수집하지 않은 vCenter 의 VM 이 목록에 없다: 그동안은 ‘겹치지 않는다’ 고 하지 않는다.
+ *  해 봤는데 닿지 않는 vCenter 는 기다리지 않고, 기다림에도 끝을 둔다(vCenter 하나가 다른 VM 의 저장을 막지 않게).
+ */
+function unreadVcs(D, snap, vcenters, vcState) {
+  const initial = snap.initial === true || D.store.beforeFirstCollection?.() === true;
+  return process.uptime() >= VC_WAIT_S ? [] : initial ? vcenters.map((v) => String(v.id)) : [...vcState].filter(([, v]) => v.status === 'pending' && !v.stale).map(([id]) => id);
+}
+/** 그런 vCenter 가 있는 실행 위치. */
+const waitingAt = (unread, execMap) => new Set(unread.map((id) => execOfVc(execMap, id)));
+const _vmsNow = new WeakMap();   // 스냅샷 하나에 한 번만 만든다(VM 8,000대)
+/**
+ * 지금 목록의 켜진 VM 들 — of: 등록 번호 → { vc · ips 주소 전부(대표가 앞) · os · exec 실행 위치 · old 그 vCenter 가 끊겼거나 목록이 오래됐다 · rep 두 vCenter 등록에 걸친 같은 VM 의 먼저 등록된 줄 } · at: 실행 위치 + 대표 주소 → 그 VM 들 ·
+ *   waits(vc): 같은 곳에서 도는 vCenter 의 목록이 아직 없다(등록부를 못 읽었을 때도) · unread · waiting: 그런 vCenter 들과 그 실행 위치 · word(vc, 상대들): 겹친 상대가 모두 다른 vCenter 일 때의 글자 · alias(vc): 그 법인의 다른 이름들(같은 vCenter 의 대표 번호 · 법인 묶음) ·
+ *   mute(번호): 켜져 있는데 IPv4 주소를 알려 오지 않는다 · pending(번호): 그 vCenter 의 목록이 아직 없다. 목록이 없으면 null. 던지지 않는다.
+ */
+async function vmsNow() {
+  let D; let snap; try { D = await regDeps(); snap = D.store.get(); } catch { return null; } if (!snap || typeof snap !== 'object') return null;
+  const had = _vmsNow.get(snap); if (had && !(had.unread.length && process.uptime() >= VC_WAIT_S)) return had;   // 기다림의 끝은 다음 수집을 기다리지 않는다
+  let corps = null; try { corps = corpsNow(D); } catch { /* 법인 등록부를 못 읽었다 — 아래가 모두 ‘모름’ 이다 */ }
+  const now = snapNow(D, D.demoNow()); const state = vcStateOf(now); const vcOf = corps ? vcGroups(corps.vcenters, state, corps.execMap) : (id) => ({ id: String(id) });
+  const unread = corps ? unreadVcs(D, now, corps.vcenters, state) : []; const waiting = corps ? waitingAt(unread, corps.execMap) : null; const group = groupOf(siteWith(D.DC)); const of = new Map(); const at = new Map(); const mute = new Set();
+  const on = (now.vms || []).filter((v) => v?.id && v.powerState === 'POWERED_ON' && !v.template); const rival = corps ? rivalsOf([...new Set(on.map((v) => String(v.vcenterId)))], vcOf) : new Set(); const alike = [];
+  for (const v of on) {
+    const ips = vmIps(v); if (!ips.length) { mute.add(`vm:${v.id}`); continue; } const vc = String(v.vcenterId); const st = state.get(vc);
+    const me = { vc, ips, os: osFamilyOf(v.guestOS) || lc(v.guestOS), exec: corps ? execOfVc(corps.execMap, vc) : vc, old: st?.status !== 'connected' || st.stale }; of.set(`vm:${v.id}`, me);   // 등록부를 못 읽으면 어디서 도는지 모른다 — 같은 vCenter 끼리만 견준다
+    const k = `${me.exec}\n${ips[0]}`; const l = at.get(k); if (l) l.push(me); else at.set(k, [me]); if (rival.has(vc)) alike.push({ row: me, corp: vc, moref: morefOf(v), name: s(v.name), iu: v.instanceUuid });
+  }
+  if (alike.length) { const nth = new Map(corps.vcenters.map((v, i) => [String(v.id), i])); const from = (x) => nth.get(x.row.vc) ?? nth.size; for (const [x, first] of repeatsOf(alikeVms(alike, vcOf).sort((a, b) => from(a) - from(b)))) x.rep = first; }
+  const out = { of, at, unread, waiting: waiting || new Set(), waits: (vc) => !waiting || waiting.has(execOfVc(corps.execMap, vc)), word: (vc, far) => farWord(group, vc, far), alias: (vc) => [vcOf(vc).id, group(vc)].filter(Boolean), mute: (reg) => mute.has(reg), pending: (reg) => unread.includes(reg.slice(3, reg.lastIndexOf(':'))) };
+  _vmsNow.set(snap, out); return out;
+}
+/** VM 목록을 아직 기다리는 vCenter 들(vcs)과 그 실행 위치(at) — 재시작 직후 첫 수집이 끝나지 않았다. 기다림에는 끝이 있다(`VC_WAIT_S`). 등록부를 못 읽으면 빈 답이다(그 까닭으로 주기 재검증을 영영 미루지 않는다). 던지지 않는다. */
+export async function vcWaits() { const w = await vmsNow(); return { vcs: new Set(w?.unread || []), at: w?.waiting || new Set() }; }
+/**
+ * VM 의 **지금 주소와 겹침** — (등록 번호, 회차에 적힌 주소, OS) → 회차를 만든 뒤 주소를 옮겼으면(그때는 주소를 몰랐던 VM 도) { host: 지금 주소, ips: 지금 주소 전부, sameIp: 그 주소를 쓰는 다른 켜진 VM(sameIpIndex 의 글자) },
+ *   **옮기지 않았는데 지금 겹치면** 같은 모양에 still: true(회차를 만든 뒤에 켠 복제본 — 6차 재현: 만들 때의 답으로만 정하던 판은 복제본의 새 비밀번호로 운영 서버의 저장 값을 덮었다), 옮기지도 겹치지도 않았거나 모르면 null. 쓰는 쪽은 `storeEntry.sameIpNow` 로 만들 때의 답과 합친다.
  *   왜: VM 은 주소가 아니라 번호로 로그인하고, 저장 갱신은 같은 주소의 등록 줄을 그 VM 의 것으로 본다. 회차에 적힌 주소로 찾던 판은 그 사이 주소를 내준 VM 의 새 비밀번호로, 그 주소를 물려받은 **다른 서버**의 하나뿐인 저장 비밀번호를 덮었다(재현).
- *   모름 = 목록이 아직 없다 · 그 vCenter 가 끊겼거나 목록이 오래됐다 · 꺼져 있다 · 게스트가 주소를 알려 오지 않는다. 주소가 여럿인 VM 은 그 가운데 하나라도 적힌 주소면 옮긴 것이 아니다. 던지지 않는다.
+ *   모름 = 꺼져 있다 · 목록에 없다. 주소가 여럿인 VM 은 그 가운데 하나라도 적힌 주소면 옮긴 것이 아니다. 던지지 않는다.
+ *   **겹치는지 모르면 '?' 다**(어느 줄에도 적지 않고 말한다): ① 같은 곳에서 도는 다른 vCenter 의 목록이 아직 없다 — ‘겹치지 않는다’ 로 읽던 판은 포탈이 다시 뜬 직후 그 vCenter 의 서버가 쓰는 등록 줄을 덮었다(5차 재현)
+ *     ② 이 VM 의 지금 주소를 **아직** 모른다(그 vCenter 의 목록이 아직 없다 · 켜져 있는데 게스트가 주소를 알려 오지 않는다) — 적힌 주소로 찾던 판은 다시 켠 직후 그 주소를 이어받은 다른 서버의 비밀번호를 덮었다(재현)
+ *     ③ 그 vCenter 가 끊겼거나 목록이 오래됐다 — 폴링 한 번의 실패로 ‘모름’ 이 되어 회차에 적힌 옛 주소로 되돌아가던 판은, 그 주소를 이어받은 다른 서버의 비밀번호를 덮었다(5차 재현).
+ *     `mute` = ② 가운데 켜져 있는데 주소를 알려 오지 않는 것 — 목록을 다시 받아도 풀리지 않는다(VMware Tools 나 게스트의 네트워크를 고쳐야 한다). ‘목록을 다시 받은 뒤’ 라고 하던 판은 풀리지 않는 일을 약속했다(6차 재현).
+ *   **옮기지 않은 VM 은 겹친다는 증거가 있을 때만 말한다** — 다른 vCenter 의 목록이 아직 없다는 것만으로 만들 때의 ‘겹치지 않음’ 을 낮추지 않는다(그때 목록을 보고 낸 답이다).
+ *   겹침은 회차를 만들 때(`sameIpIndex`)와 **같은 규칙**이다: 같은 실행 위치 · 같은 OS · 대표 주소. 주소 전부로 보면 하트비트망 · 쿠버네티스의 서비스 주소처럼 어디나 같은 둘째 주소로 우연히 겹쳐, 적어야 할 비밀번호를 적지 않는다.
+ *   두 vCenter 등록에 걸친 같은 VM(`rep` — 대상 목록과 같은 판정)은 겹친 것이 아니다 — 파일을 베껴 다른 vCenter 에 올린 복제본은 고유 번호까지 같으므로 번호만으로 같다고 하지 않는다(재현).
  */
 export async function movedVms() {
-  let D; let snap; try { D = await regDeps(); snap = D.store.get(); } catch { return () => null; } if (!snap || typeof snap !== 'object') return () => null;
-  let at = _vmAddrs.get(snap);
-  if (!at) {
-    const now = snapNow(D, D.demoNow()); const state = vcStateOf(now); at = { of: new Map(), by: new Map() }; _vmAddrs.set(snap, at);
-    for (const v of now.vms || []) {
-      if (!v?.id || v.powerState !== 'POWERED_ON' || v.template) continue; const vc = String(v.vcenterId); const st = state.get(vc);
-      const ips = [...new Set([v.ipAddress, ...(Array.isArray(v.ipAddresses) ? v.ipAddresses : [])].map((x) => s(x)).filter((x) => IPV4.test(x)))]; if (!ips.length) continue;
-      const me = { reg: `vm:${v.id}`, vc, iu: lc(v.instanceUuid), ips }; if (st?.status === 'connected' && !st.stale) at.of.set(me.reg, me);
-      for (const ip of ips) { const l = at.by.get(ip); if (l) l.push(me); else at.by.set(ip, [me]); }
-    }
-  }
-  return (reg, host) => {
-    const me = host ? at.of.get(reg) : null; if (!me || me.ips.includes(host)) return null; const ip = me.ips[0];   // 대표 주소가 앞이다
-    const others = at.by.get(ip).filter((x) => x !== me && !(me.iu && x.iu === me.iu)); return { host: ip, sameIp: others.some((x) => x.vc === me.vc) ? 'vc' : others.length ? 'any' : '' };
+  const w = await vmsNow(); if (!w) return () => null;
+  const met = (me, ip, family) => { const l = (w.at.get(`${me.exec}\n${ip}`) || []).filter((x) => (x.rep || x) !== (me.rep || me) && (x.os === me.os || x.os === family)).map((x) => x.vc); return !l.length ? '' : l.includes(me.vc) ? 'vc' : w.word(me.vc, l); };
+  return (reg, host, family = '') => {
+    const me = w.of.get(reg); if (!me) { const mute = w.mute(reg); return host && (mute || w.pending(reg)) ? { host, ips: [host], sameIp: '?', ...(mute ? { mute } : {}) } : null; }
+    if (me.ips.includes(host)) { const hit = met(me, host, family); return hit ? { host, ips: me.ips, sameIp: hit, still: true } : null; }
+    const at = { host: me.ips[0], ips: me.ips }; if (me.old) return { ...at, sameIp: '?' };
+    const hit = met(me, at.host, family); return { ...at, sameIp: w.waits(me.vc) && (!hit || hit === 'dc') ? '?' : hit };
   };
+}
+const _hostsNow = new WeakMap();
+/**
+ * ESXi 호스트의 관리 주소 가운데 목록이 **마지막으로 안 것** — (등록 번호, 회차에 적힌 주소) → 그 사이 바뀌었으면 { host, sameIp: '' }, 아니면 null(규칙은 `seats.esxiNow`). 확인 로그인은 vCenter 가 지금 답하는 주소로 가고(chEsxi.js), 이것은 묻지 못할 때와 묻지 않는 옛 판본 엣지가 쓴다.
+ *  이 호스트의 주소는 모르는데 적힌 주소를 같은 vCenter 의 **다른 호스트**가 지금 쓰고 있으면 host 가 '' 이다 — 어디로 갈지 모르므로 비밀번호를 보내지 않는다(chEsxi `login`). 던지지 않는다.
+ */
+export async function movedHosts() {
+  let snap; try { const D = await regDeps(); snap = snapNow(D, D.demoNow()); } catch { return () => null; }
+  const key = snap.hosts || snap; let w = _hostsNow.get(key);
+  if (!w) { _hostsNow.set(key, w = { of: new Map(), by: new Map() }); for (const h of snap.hosts || []) if (h?.id) { const ip = esxiIp(h.mgmtIp, h.name); w.of.set(`esxi:${h.id}`, h); if (ip) w.by.set(`${h.vcenterId}\n${ip}`, `esxi:${h.id}`); } }
+  return (reg, host) => {
+    const h = w.of.get(reg); const now = esxiNow(host, h?.mgmtIp, h?.name); if (now) return now === host ? null : { host: now, sameIp: '' };
+    const by = w.by.get(`${reg.slice(5, reg.lastIndexOf(':'))}\n${host}`); return by && by !== reg ? { host: '', sameIp: '' } : null;
+  };
+}
+/** 잠금의 재료(`pathLockKeys`) — (등록 번호, 법인) → 그 VM 의 지금 주소들 · 그 법인의 다른 이름들. 모르면 회차에 적힌 것만으로 잠근다. */
+export async function nearFinder() {
+  const w = await vmsNow(); return (reg, corp) => (w ? { ips: w.of.get(reg)?.ips || [], corps: corp ? w.alias(String(corp)) : [] } : {});
 }
 
 /**
@@ -891,16 +1208,16 @@ export function realSnap(snap) {
 /**
  * 수집 — 지금의 인벤토리 · 등록부 · DB 에서 대상 목록을 만든다. 등록부를 못 읽었으면 던진다(빈 목록으로 답하지 않는다).
  *  partial = 세기만 하는 화면(정책 현황)의 읽기 — 서버 등록부를 못 읽었으면 물리 서버를 빼고 답하고 `noRegistry: true` 로 알린다(뺐다는 것은 부른 쪽이 말한다). 회차를 만드는 길에서는 쓰지 않는다.
- *  edges = 엣지마다 지금 맡은 것으로 보이는 법인(서버 OS 회차만 · 그 밖은 null) — 회차가 적어 두고 나중에 그 이름이 넘어갔는지 견준다(`sameEdgeOf`).
+ *  edges = 엣지마다 지금 맡은 것으로 보이는 법인 · 그 밖에 아는 엣지 이름(`edgeList`) — 회차가 적어 두고 나중에 그 이름이 다른 기계의 것이 됐는지 견준다(`sameEdgeOf`). 등록 줄에 엣지를 적지 않는 종류(ESXi · iDRAC)도 적는다 — 보낸 값의 결과를 **값을 보낸 엣지**에서 확정한다.
  *  vcState = 수집 상태 · waiting = VM 목록이 아직 없는 vCenter 가 있는 실행 위치 · dc = 같은 서버인지 가릴 재료(`siteOf` 와 같은 꼴) — 앞 판의 회차에 없는 칸을 채울 때 쓴다(oldRefs.js).
- * @returns {Promise<{rows:object[], vcenters:Array<{id:string,name:string}>, execMap:Map<string,object>, vcState:Map<string,object>, waiting:Set<string>, dc:object, noRegistry:boolean, gaps:{corps:Array<{id:string,name:string,why:string}>, physical:{known:number,missing:number,sample:string[],partial?:true}|null, edgeIdrac:{count:number,partial?:true}|null}, edges:Array<[string,string,string]>|null}>}
+ * @returns {Promise<{rows:object[], vcenters:Array<{id:string,name:string}>, execMap:Map<string,object>, vcState:Map<string,object>, waiting:Set<string>, dc:object, noRegistry:boolean, gaps:{corps:Array<{id:string,name:string,why:string}>, physical:{known:number,missing:number,sample:string[],partial?:true}|null, edgeIdrac:{count:number,partial?:true}|null}, edges:Array<[string,string,string]>}>}
  */
 export async function loadTargets(kind = 'os', { partial = false } = {}) {
   const [D, { pwDb, jparse }, dcs] = await Promise.all([regDeps(), import('./db.js'), dcSite()]);
   const db = await pwDb(); const { store } = D;
   // AD 목록은 OS 회차만 쓴다(ESXi · iDRAC 회차와 법인 이름만 필요한 조회는 읽지 않는다 — v3.141). 이것과 기록 번호 표는 나눠 읽으며 양보하므로 **먼저** 읽고, 그 뒤의 등록부 · 인벤토리 · 지정은 한 시점의 것으로 모은다.
   const ad = kind === 'os' ? await loadAdLists(db, jparse) : new Map(); const turn = createYielder(15);
-  await settleOldVms(db); const recs = await loadRecs(db, kind);
+  await settleOldVms(db); const recs = await loadRecs(db, kind); if (kind === 'idrac') await learnUnits(recs).catch(() => 0);
   const corps = corpsNow(D); const { vcenters, execMap, demo } = corps; const dc = { ...dcs, ...vcSite(vcenters) };
   const snap = snapNow(D, demo); const initial = snap.initial === true || store.beforeFirstCollection?.() === true;
   const marks = new Map(db.all('SELECT key, kind, laps FROM marks').map((m) => [m.key, m]));
@@ -914,17 +1231,14 @@ export async function loadTargets(kind = 'os', { partial = false } = {}) {
       // 엣지가 보고한 iDRAC(원격 서버 목록)도 색인에 넣는다 — 못 읽으면 로컬만으로(엣지 대상은 위에서 확인 못 함으로 남는다)
       try { const { allRemoteServers } = await import('../collector/remoteInventory.js'); for (const d of allRemoteServers().slice(0, 20000)) if (d) idracAlt.push({ type: d.type, name: d.name, hostNames: d.hostNames, serviceTag: d.serviceTag, vcenterId: d.vcenterId }); } catch { /* 로컬만 */ } } catch { idracAlt = null; }
   }
-  const vcState = vcStateOf(snap);
-  // 재시작 직후에는 아직 한 번도 수집하지 않은 vCenter 의 VM 이 목록에 없다 — 그동안은 ‘겹치지 않는다’ 고 하지 않는다. 해 봤는데 닿지 않는 vCenter 는 기다리지 않고, 기다림에도 끝을 둔다(vCenter 하나가 다른 VM 의 저장을 막지 않게).
-  const unread = process.uptime() >= VC_WAIT_S ? [] : initial ? vcenters.map((v) => String(v.id)) : [...vcState].filter(([, v]) => v.status === 'pending' && !v.stale).map(([id]) => id);
-  const waiting = new Set(unread.map((id) => execOfVc(execMap, id)));
+  const vcState = vcStateOf(snap); const waiting = waitingAt(unreadVcs(D, snap, corps.vcenters, vcState), corps.execMap);
   await turn();   // 여기까지 모은 것으로만 조립한다(양보하는 사이에 바뀐 것은 다음 조회에 나온다)
-  const rows = composeTargets({ kind, idracAlt, vcState, waiting, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, recs, idrac, marks, ad, winrmPort: winrmPortOf(), demo, ...dc, namedIps: D.IR.namedHostIps });
+  const rows = composeTargets({ kind, idracAlt, vcState, waiting, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, recs, idrac, marks, ad, winrmPort: winrmPortOf(), demo, ...dc, namedIps: D.IR.namedHostIps, unitOf: D.IR.provenTag });
   await turn();
   const gaps = {
     corps: corpGapsOf({ kind, vcenters, snap, initial }),
     physical: kind === 'os' && !noRegistry ? await loadPhysicalGaps({ snap, initial, registered: [...bm, ...extra.map((x) => ({ vcenterId: x.corp, name: x.name, host: x.host }))] }) : null,
     edgeIdrac: kind === 'idrac' ? await loadEdgeIdracGaps(idrac) : null,
   };
-  return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap, vcState, waiting, dc, noRegistry, gaps, edges: kind === 'os' ? edgeList(D, corps) : null };
+  return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap, vcState, waiting, dc, noRegistry, gaps, edges: edgeList(D, corps, db, kind === 'os' ? bm : bmLines(D)) };
 }

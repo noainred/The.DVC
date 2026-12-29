@@ -87,6 +87,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   if (kind === 'os' && !root && !loginSelf && !splitNames(extra).length) problems.push('바꿀 계정을 하나 이상 고르세요(root · 로그인에 쓴 계정 · 함께 바꿀 계정)');
   if (!(Number.isInteger(Number(pilotCount)) && Number(pilotCount) >= 1 && Number(pilotCount) <= status.limits.pilotMax)) problems.push(`시험 변경 대수는 1~${status.limits.pilotMax} 사이의 정수여야 합니다`);
   if (status.key && !status.key.ok) problems.push(status.key.reason || '암호화 키가 준비되지 않았습니다');
+  if (status.settingsError) problems.push('설정 파일을 읽지 못했습니다(맨 위 안내)');   // 그동안 서버가 회차를 만들지 않는다 — OTP 를 쓴 뒤에 거절되지 않게
 
   const create = async () => {
     const body = {
@@ -220,7 +221,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
           {cands.length < status.maxCandidates ? <div><button type="button" className="btn" onClick={() => setCands((p) => [...p, ''])}>후보 더하기</button></div> : null}
           {kind === 'esxi' ? null : candNotes(cands).map((x) => <Note key={x} tone="amber">{x}</Note>)}
           {kind !== 'esxi' && !filledCands.length ? <Note tone="amber">후보 없이 만들면 원장에 현재 값이 있는 서버만 들어갈 수 있습니다 — 나머지는 사전 점검에서 ‘후보 불일치(넣을 후보가 없음)’ 로 남습니다.</Note> : null}
-          {kind === 'esxi' ? <Note>ESXi 회차는 이 후보로 로그인하지 않습니다. 넣어 두면 새 값이 후보와 같을 때 새 값 만들기를 멈추는 데만 씁니다. 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note> : <Note>원장에 지난 회차의 값이 있는 서버는 그 값을 맨 먼저 넣습니다. 계정 잠금을 피하려고 계정당 {status.settings.perAccountTries}번 · 서버당 {status.settings.perTargetTries}번까지만 넣고, 한 번 거부된 값은 그 서버에 다시 넣지 않습니다. 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note>}
+          {kind === 'esxi' ? <Note>ESXi 회차는 이 후보로 로그인하지 않습니다. 넣어 두면 새 값이 후보와 같을 때 새 값 만들기를 멈추는 데만 씁니다. 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note> : <Note>원장에 지난 회차의 값이 있는 서버는 그 값을 맨 먼저 넣습니다(이 포탈이 바꿔 넣지 않은 값은 위 후보에 없으면 후보 뒤에 넣습니다). 계정 잠금을 피하려고 계정당 {status.settings.perAccountTries}번 · 서버당 {status.settings.perTargetTries}번까지만 넣고, 한 번도 맞은 적 없는 후보는 거부되면 그 서버에 다시 넣지 않습니다(맞았던 값은 시도 창이 지난 뒤의 점검에 다시 넣습니다). 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note>}
         </div>
       </div>
 

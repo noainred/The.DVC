@@ -33,6 +33,8 @@ import { trustedRedirect } from '../util/resilientFetch.js'; // v2.612 SEC2612-0
 import { fetchMarked, markSent } from '../util/notSent.js';
 import { NO_ADDR, guardSend, isAnswer, sendGate } from '../util/sendGuard.js';
 import { ssrfBlockReason } from '../util/ssrfBlock.js'; // v2.612 SEC2612-03
+import { octalHost, OCTAL_HOST_TEXT } from '../util/ipv4.js';
+import { idracAddr } from '../pwrotate/seats.js';
 import { BIOS_KEYS } from './biosKeys.js'; // v2.973: 엣지 축약 인벤토리 · 중앙 수신 정제와 같은 목록
 import { lifePctOf } from './partLife.js';   // v3.51 부품 수명(⑧) — SSD 잔여 수명 판정 하나
 /** 라이선스 항목 문자열 상한(v2.607 SEC2607-03). */
@@ -88,6 +90,7 @@ const probeDispatcher = new Agent({
 const BMC_REDIRECT_MAX = 3;
 export async function bmcFetch(url, init = {}) {
   let cur = String(url);
+  if (octalHost(idracAddr(cur)?.addr)) throw new Error(OCTAL_HOST_TEXT);   // 적은 글자로 본다 — URL 로 풀면 이미 다른 장비의 주소다
   let opts = { ...init, dispatcher: init.dispatcher || dispatcher };
   const originHost = (() => { try { return new URL(cur).hostname.toLowerCase(); } catch { return ''; } })();
   let dropped = false;   // 옮기면서 본문(로그인의 비밀번호)을 떼었다 — 그 뒤의 401 은 비밀번호를 본 답이 아니다

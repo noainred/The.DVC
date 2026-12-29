@@ -287,7 +287,7 @@ test('P3 — 저장처가 없는 종류뿐인 작전은 no-store(꺼 둠이 아�
   let saved = [];
   r = await CS.rejudgeShared(CAMP, { _deps: osDeps(['pf1'], { saved, saveOk: false }) });
   assert.equal(saved.length, 1); assert.deepEqual(r.accounts, { updated: 0, stale: 1, failed: 1 }, '저장처별 칸은 예전 그대로(낡은 채로 남은 수에 실패가 든다)');
-  assert.deepEqual([r.updated, r.skipped, r.failed], [0, 0, 1]); assert.equal(r.note, '공통 계정 — 갱신 0 · 건너뜀 0 · 실패 1');
+  assert.deepEqual([r.updated, r.skipped, r.failed], [0, 0, 1]); assert.equal(r.note, '공통 계정 — 갱신 0 · 건너뜀 0 · 실패 1 · 공통 계정을 갱신하지 못한 까닭: 포탈에 저장하지 못함 — 까닭을 고친 뒤 공통 계정 다시 판정을 누르세요');
   assert.equal(CS.sharedSyncNote({ ran: true, errors: [], accounts: { updated: 1, stale: 3, failed: 1 }, scanRanges: { updated: 0, stale: 0, failed: 0 } }), '공통 계정 — 갱신 1 · 건너뜀 2 · 실패 1');
   // 판정이 도는 사이 그 작전의 회차가 돌기 시작했다(닫힌 회차의 검증) — 쓰지 않는다
   saved = [];

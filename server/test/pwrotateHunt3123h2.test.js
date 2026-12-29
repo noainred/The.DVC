@@ -87,7 +87,8 @@ test('D-1: 잠금 열쇠를 만들지 않는 대상 — 통로 없음 · ESXi ·
 function twinSlow(rows) {
   const e = (r) => { const x = String(r.exec || '').toLowerCase(); return x === 'local' || x.startsWith('edge:') ? x : ''; };
   const usable = rows.filter((r) => ['guest', 'ssh', 'winrm'].includes(r.channel) && (r.family === 'linux' || r.family === 'windows') && r.ip);
-  const maybe = (a, b) => a !== b && a.family === b.family && a.ip === b.ip && (a.corp && b.corp ? a.corp === b.corp : !!e(a) && e(a) === e(b));
+  const far = (a, b) => e(a).startsWith('edge:') && e(b).startsWith('edge:') && e(a) !== e(b); const named = (a, b) => [a.name, a.hostName].some((x) => x && [b.name, b.hostName].includes(x));   // 한 법인의 두 엣지는 이름까지 같을 때만 상대다(6차 C4)
+  const maybe = (a, b) => a !== b && a.family === b.family && a.ip === b.ip && (a.corp && b.corp ? a.corp === b.corp && (!far(a, b) || named(a, b)) : !!e(a) && e(a) === e(b));
   const out = new Map();
   for (const a of usable) {
     const peers = usable.filter((b) => maybe(a, b)); if (peers.length !== 1) continue;
@@ -112,7 +113,7 @@ test('D-1: 짝 찾기의 빠른 판은 느린 판과 같은 답을 낸다(무작
   let seed = 20261223; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
   const pick = (a) => a[rnd(a.length)];
   for (let t = 0; t < 600; t += 1) {
-    const rows = Array.from({ length: 2 + rnd(6) }, (_, i) => { const ch = pick(['guest', 'guest', 'ssh', 'ssh', 'winrm', 'none']); return target({ key: `k${i}`, name: `n${i}`, hostName: `h${i}`, channel: ch, family: pick(['linux', 'linux', 'windows']), corp: pick(['', 'vc1', 'vc1', 'vc2']), exec: pick(['local', 'edge:a', 'edge:A', 'edge:b', 'none']), ip: pick(['10.30.0.1', '10.30.0.1', '10.30.0.2']) }); });
+    const rows = Array.from({ length: 2 + rnd(6) }, (_, i) => { const ch = pick(['guest', 'guest', 'ssh', 'ssh', 'winrm', 'none']); return target({ key: `k${i}`, name: rnd(3) ? `n${i}` : 'app', hostName: rnd(4) ? `h${i}` : 'app', channel: ch, family: pick(['linux', 'linux', 'windows']), corp: pick(['', 'vc1', 'vc1', 'vc2']), exec: pick(['local', 'edge:a', 'edge:A', 'edge:b', 'none']), ip: pick(['10.30.0.1', '10.30.0.1', '10.30.0.2']) }); });
     assert.deepEqual([...T.twinIndex(rows)].sort(), [...twinSlow(rows)].sort(), JSON.stringify(rows));
   }
   const reads = (n) => { let c = 0; const rows = Array.from({ length: n }, (_, i) => { const r = target({ key: `k${i}`, channel: i % 2 ? 'ssh' : 'guest', name: 'n', exec: `edge:e${i % 7}` }); return Object.defineProperty(r, 'corp', { get() { c += 1; return i % 3 ? `vc${i % 28}` : ''; } }); }); T.twinIndex(rows); return c; };
@@ -201,9 +202,9 @@ test('D-4: 지금의 담당은 대상 목록과 같은 식이다 — 모든 줄�
     }
   }
   assert.ok(n >= 20, `줄 ${n}`);
-  assert.deepEqual([any({ key: 'x:x2', corp: 'vcE' }), any({ key: 'x:x3', corp: 'vcN' }), any({ key: 'bm:없음', corp: 'vcE' })], [{ exec: 'edge:edge-pl', reason: '' }, { exec: 'none', reason: 'exec-none' }, null]);
-  assert.deepEqual([['bm:없음', '', 'vcE'], ['bm:없음', 'edge-x', 'vcE'], ['x:없음', '', 'vcE'], ['x:없음', '', ''], ['idrac:없음', '', 'vcE'], ['idrac:없음', '', 'vc-gone']].map(([key, agent, vcenterId]) => any({ key, corp: 'vc-적힌것과-무관', ref: { agent, vcenterId } }).exec),
-    ['local', 'edge:edge-x', 'edge:edge-pl', 'local', 'edge:edge-pl', 'local'], '등록이 사라졌다 — 회차에 적힌 엣지 이름 · 법인의 **지금** 담당');
+  assert.deepEqual([any({ key: 'x:x2', corp: 'vcE' }), any({ key: 'x:x3', corp: 'vcN' }), any({ key: 'bm:없음', corp: 'vcE', exec: 'edge:edge-x' }, 'settle'), any({ key: 'bm:없음', corp: 'vcE', exec: 'local' }, 'settle')], [{ exec: 'edge:edge-pl', reason: '' }, { exec: 'none', reason: 'exec-none' }, { exec: 'edge:edge-x', reason: '' }, { exec: 'local', reason: '' }], '접속처를 적지 않은 앞 판의 회차 — 등록이 사라진 서버의 결과는 값을 보낸 곳에서 확정한다');
+  const OLD = 'edge:edge-old'; assert.deepEqual([['bm:없음', '', 'vcE', 'local'], ['bm:없음', 'edge-x', 'vcE', 'edge:edge-x'], ['x:없음', '', 'vcE', OLD], ['x:없음', '', '', 'local'], ['idrac:없음', '', 'vcE', OLD], ['idrac:없음', '', 'vc-gone', 'local'], ['idrac:없음', '', 'vc-gone', OLD], ['x:없음', '', 'vc-gone', OLD]].map(([key, agent, vcenterId, exec]) => { const t = { key, corp: 'vc-적힌것과-무관', exec, ref: { agent, vcenterId } }; assert.deepEqual(any(t), { exec: 'none', reason: 'reg-gone' }, `${key} — 보낸 값의 결과를 확정하는 검증이 아니면 보내지 않는다`); return any(t, 'settle').exec; }),
+    ['local', 'edge:edge-x', OLD, 'local', OLD, 'local', OLD, OLD], '등록이 사라졌다 — 값을 보낸 곳이다(그 법인의 지금 담당이 같은 망을 보는지는 모른다)');
   for (const bad of [null, {}, { key: 7 }, { key: 'zz:1' }, { key: 'x' }]) assert.equal(any(bad), null);
 });
 
@@ -215,13 +216,13 @@ test('D-4: 회차를 만든 뒤 담당이 바뀌면 바뀐 담당을 말한다 �
   assert.deepEqual(await at(), ['edge:edge-new/', 'edge:edge-new/', 'edge:edge-other/', 'edge:edge-new/']);
   setVcs([{ id: 'vcA' }]);
   assert.deepEqual(await at(), ['none/exec-none', 'none/exec-none', 'edge:edge-other/', 'local/'], '사라진 법인 — 옛 엣지로 보내지 않는다');
-  const x2 = { key: 'x:x2', corp: 'vcE', ref: { reg: 'x:x2', host: '10.32.0.2', agent: '', vcenterId: 'vcE' } };
-  await V.removeExtra('x2'); assert.deepEqual((await T.execNow('os'))(x2), { exec: 'none', reason: 'exec-none' }, '회차를 만든 뒤 지운 추가 대상도 지금 담당으로 답한다(모른다고 하면 회차에 적힌 옛 엣지로 간다)');
+  const x2 = { key: 'x:x2', corp: 'vcE', exec: 'edge:edge-pl', ref: { reg: 'x:x2', host: '10.32.0.2', agent: '', vcenterId: 'vcE' } };
+  await V.removeExtra('x2'); { const now = await T.execNow('os'); assert.deepEqual([now(x2), now(x2, 'settle'), now({ ...x2, exec: undefined }, 'settle')], [{ exec: 'none', reason: 'reg-gone' }, { exec: 'edge:edge-pl', reason: '' }, { exec: 'none', reason: 'exec-none' }], '회차를 만든 뒤 지운 추가 대상 — 그 법인까지 사라졌으면 값을 보낸 엣지에서 결과를 확정한다'); }
   // 그 번호의 등록을 다른 서버의 주소로 고쳤다 — 그 줄의 엣지는 이 서버의 것이 아니다. 주소가 그대로면(표기만 다름) 그 줄을 따른다
-  setVcs([{ id: 'vcA' }, edgeVc('vcE', 'edge-new')]); const say = async (host) => { db.run("DELETE FROM extra_targets WHERE id = 'x2'"); putExtra('x2', host, { agent: 'edge-moved' }); return (await T.execNow('os'))(x2).exec; };
-  assert.deepEqual([await say('10.32.0.77'), await say('10.32.0.2'), await say('10.32.0.2.')], ['edge:edge-new', 'edge:edge-moved', 'edge:edge-moved']);
-  putIdracs([{ id: 'd2', name: 'idrac-2', host: 'https://10.33.0.77', username: 'root', password: 'x', vcenterId: 'vcA' }]); const d2 = (host) => ({ key: 'idrac:d2', corp: 'vcE', ref: { reg: 'idrac:d2', host, agent: '', vcenterId: 'vcE' } });
-  assert.deepEqual([(await T.execNow('idrac'))(d2('https://10.33.0.2')).exec, (await T.execNow('idrac'))(d2('10.33.0.77:8443')).exec], ['edge:edge-new', 'local'], '포트가 바뀐 것은 같은 장비다');
+  setVcs([{ id: 'vcA' }, edgeVc('vcE', 'edge-new')]); const say = async (host) => { db.run("DELETE FROM extra_targets WHERE id = 'x2'"); putExtra('x2', host, { agent: 'edge-moved' }); const now = await T.execNow('os'); return [now(x2).reason, now(x2, 'settle').exec].join('/'); };
+  assert.deepEqual([await say('10.32.0.77'), await say('10.32.0.2'), await say('10.32.0.2.')], ['other-server/edge:edge-pl', '/edge:edge-moved', '/edge:edge-moved']);
+  putIdracs([{ id: 'd2', name: 'idrac-2', host: 'https://10.33.0.77', username: 'root', password: 'x', vcenterId: 'vcA' }]); const d2 = (host, exec = 'edge:edge-pl') => ({ key: 'idrac:d2', corp: 'vcE', exec, ref: { reg: 'idrac:d2', host, agent: '', vcenterId: 'vcE' } });
+  const idr = await T.execNow('idrac'); assert.deepEqual([idr(d2('https://10.33.0.2')).reason, idr(d2('https://10.33.0.2'), 'settle').exec, idr(d2('10.33.0.77:8443', 'local')).exec], ['other-server', 'edge:edge-pl', 'local'], '포트가 바뀐 것은 같은 장비다');
   assert.equal(T.sameExec('edge:EDGE-PL', 'edge:edge-pl'), true); assert.equal(T.sameExec('edge:edge-pl', 'local'), false);
 });
 
@@ -249,7 +250,7 @@ test('D-4: 서버 등록부(bm-storage.json)를 못 읽으면 서버 OS 회차�
     console.log('OUT ' + JSON.stringify(out)); process.exit(0);`;
   const text = execFileSync(process.execPath, ['--input-type=module', '-e', src], { env: { ...process.env, CONFIG_DIR: dir }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const out = JSON.parse(text.split('\n').find((l) => l.startsWith('OUT ')).slice(4));
-  assert.match(out[0], /^503\|registryUnreadable\|서버 등록부를 읽지 못했습니다 — 어디서 실행할지 확인할 수 없어 시작하지 않습니다$/); assert.deepEqual(out.slice(1), [null, out[0], 'edge:edge-pl']);
+  assert.match(out[0], /^503\|registryUnreadable\|서버 등록부를 읽지 못했습니다 — 어디서 실행할지 확인할 수 없어 시작하지 않습니다$/); assert.deepEqual(out.slice(1), ['none', out[0], 'edge:edge-pl'], '읽은 등록부에 없는 iDRAC 은 보낼 곳이 없고, 못 읽은 등록부의 줄은 던진다');
 });
 
 test('D-4: 데모 모드에서도 같은 답이다 — 데모가 더하는 같은 서버 줄까지(등록부 파일이 비어 있어도 던지지 않는다)', async () => {

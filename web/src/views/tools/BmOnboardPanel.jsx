@@ -18,7 +18,7 @@ import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, 
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
   numOr, usersOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText,
-  confirmRowsOf, applyNeedsOtp, unconfirmedText, edgeRemoveConfirmText, idracLostText,
+  confirmRowsOf, askLineOf, askNotesOf, applyNeedsOtp, unconfirmedText, edgeRemoveConfirmText, idracLostText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -241,12 +241,12 @@ function ImportSection({ onApplied }) {
       setOtp('');   // 1회용 — 실패해도 비운다
       if (r?.ok === false) { setAp({ busy: false, msg: r.code === 'analysis-changed' ? r.reason : `적용하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
       const a = r.applied || {}; const skipped = unconfirmedText(r);
-      setAp({ busy: false, msg: `${r.nothing ? `적용할 행이 없습니다${a.blocked ? `(쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked})` : ''}.` : `적용했습니다 — OS ${a.os} · iDRAC ${a.idrac} · 엣지 배포 ${a.edge} · 중앙에서 뺌 ${a.removed}${a.tags ? ` · 태그 ${a.tags}` : ''}${a.idracKept ? ` · 일괄 변경으로 바꾼 iDRAC 비밀번호를 그대로 둠 ${a.idracKept}` : ''}${idracLostText({ replaced: a.idracReplaced, dropped: a.idracDropped })}${a.blocked ? ` · 쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked}` : ''}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).`}${skipped ? ` ${skipped}` : ''}`, tone: a.blocked || skipped ? 'warn' : 'ok' });
+      setAp({ busy: false, msg: `${r.nothing ? `적용할 행이 없습니다${a.blocked ? `(쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked})` : ''}.` : `적용했습니다 — OS ${a.os} · iDRAC ${a.idrac} · 엣지 배포 ${a.edge} · 중앙에서 뺌 ${a.removed}${a.tags ? ` · 태그 ${a.tags}` : ''}${a.idracKept ? ` · 일괄 변경으로 바꾼 iDRAC 비밀번호를 그대로 둠 ${a.idracKept}` : ''}${idracLostText({ replaced: a.idracReplaced, dropped: a.idracDropped })}${a.osDropped ? ` · 저장된 OS 비밀번호를 지움 ${numOr(a.osDropped)}` : ''}${a.blocked ? ` · 쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked}` : ''}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).`}${skipped ? ` ${skipped}` : ''}`, tone: a.blocked || skipped ? 'warn' : 'ok' });
       setAn({ busy: false, resp: null, err: null }); setFile(null); onApplied?.();
     } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다 — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
   };
   const rows = an.resp?.rows || [];
-  // 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행 — 되돌릴 수 없어 하나씩 확인한다(서버가 다시 막는다). OTP 는 실제로 적용할 행만 보고 묻는다
+  // 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행 · 일괄 변경으로 바꾼 서버를 공통 계정으로 다시 묶는 행 — 그 비밀번호가 지워지거나 접속이 거부될 수 있어 하나씩 확인한다(서버가 다시 막는다). OTP 는 실제로 적용할 행만 보고 묻는다
   const askRows = confirmRowsOf(rows); const held = askRows.filter((r) => !okRows.has(r.line)).length; const needOtp = applyNeedsOtp(rows, okRows);
   const mark = (ln, on) => setOkRows((s) => { const n = new Set(s); if (on) n.add(ln); else n.delete(ln); return n; });
   const shown = only ? rows.filter((r) => (only === 'warn' ? r.action !== 'reject' && r.warnings?.length : r.action === only)) : rows;
@@ -291,9 +291,9 @@ function ImportSection({ onApplied }) {
           {askRows.length > 0 && (
             <fieldset className="bmob-ask" data-bmob-ask="">
               <legend>따로 확인할 행 {numOr(askRows.length)}개 — 확인하지 않은 행은 적용하지 않습니다</legend>
-              <p className="bmo-sub">{askRows[0].warnings.find((w) => w.code === 'os-split-edge')?.text || ''}</p>
+              {askNotesOf(askRows).map((x) => <p key={x} className="bmo-sub">{x}</p>)}
               {askRows.map((r) => (
-                <label key={r.line}><input type="checkbox" checked={okRows.has(r.line)} disabled={ap.busy} onChange={(e) => mark(r.line, e.target.checked)} /> <span>{r.line}행 · {r.name} · {r.agent ? `${r.agent} 엣지로` : '엣지로'} 옮깁니다</span></label>
+                <label key={r.line}><input type="checkbox" checked={okRows.has(r.line)} disabled={ap.busy} onChange={(e) => mark(r.line, e.target.checked)} /> <span>{askLineOf(r)}</span></label>
               ))}
             </fieldset>
           )}

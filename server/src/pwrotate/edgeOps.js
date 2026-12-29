@@ -83,7 +83,7 @@ const START_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
  *   두 표를 따로 둔다: 거절된 이름은 공유 토큰을 가진 쪽이 **주장한 값**이라, 한 표에 두면 지어낸 이름이 실제 인출 기록을 밀어낼 수 있다.
  */
 const INFO_KEEP = 200;
-const _claims = new Map();         // 엣지(소문자) → { agent, at, tls, enc, demo } — 개별 토큰으로 인출한 것만
+const _claims = new Map();         // 엣지(소문자) → { agent, at, tls, enc, demo, split } — 개별 토큰으로 인출한 것만
 const _tokenRejects = new Map();   // 요청이 주장한 이름(소문자) → { agent, at } — 공유 토큰이라 거절한 인출
 const remember = (map, name, v) => { const k = lc(name); map.delete(k); map.set(k, v); while (map.size > INFO_KEEP) map.delete(map.keys().next().value); };
 const flagOf = (v) => (v === true || v === false ? v : null);   // 그 밖은 모름
@@ -182,6 +182,13 @@ function markStart(job) {
 }
 const MARK_FAILED_TEXT = '보냄 표시를 기록하지 못해 시작하지 않았습니다 — 서버에는 아무것도 보내지 않았습니다.';
 
+/** 기록 번호가 등록 번호와 갈린 VM 이 든 묶음인가(vCenter 를 다시 세워 같은 번호를 다른 VM 이 쓴다). */
+const renumbered = (j) => (j.args?.targets || []).some((t) => t.reg && t.reg !== t.key && t.key.startsWith('vm:'));
+/**
+ * 공통 계정을 나누는 회차의 변경을 받지 못하는 판의 엣지인가 — 마지막 인출이 알린 표지로만 말한다(중앙이 켜진 뒤 인출한 적이 없으면 모른다 — false: 그때는 가져가는 순간에 거절된다).
+ *  나누기를 모르는 판이면 모든 서버를, 기록 번호를 모르는 판(v3.140 까지)이면 번호가 갈린 VM(`renum`)만 받지 못한다. 시작하기 전에 이것으로 가른다(`runner.unsendable`).
+ */
+export function splitTooOld(agent, renum = false) { const c = _claims.get(lc(agent)); return !!c && (c.split !== true || (renum && c.demo === null)); }
 const SPLIT_OLD_TEXT = (a) => `법인 엣지 ‘${a}’ 의 판이 낮아 공통 계정으로 붙는 서버에 이 서버만의 비밀번호를 두지 못합니다 — 그 엣지를 최신판으로 올린 뒤 다시 시작하세요. 서버에는 아무것도 보내지 않았습니다.`;
 
 /** 중앙 주소가 평문 http 인 엣지에도 내주기로 한 곳(운영자의 예외 — 중앙 환경 변수 · 부를 때마다 읽는다). 엣지 이름을 쉼표로 · `*` 는 전체 · 대소문자 무시. */
@@ -200,7 +207,7 @@ const demoEdgeText = (agent) => `법인 엣지 ‘${agent}’ 가 데모 모드(
 export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = null, demo = null, split = false } = {}) {
   const me = lc(agentName);
   if (!me) return [];
-  remember(_claims, me, { agent: String(agentName).trim(), at: Date.now(), tls: flagOf(tls), enc: flagOf(enc), demo: flagOf(demo) });
+  remember(_claims, me, { agent: String(agentName).trim(), at: Date.now(), tls: flagOf(tls), enc: flagOf(enc), demo: flagOf(demo), split: split === true });
   const mine = [..._jobs.values()].filter((j) => lc(j.agent) === me);
   // 데모 엣지 · 평문 http 엣지 — 붙잡은 묶음이 있는지보다 **먼저** 본다(줄 선 것을 시한까지 붙잡아 두지 않고 곧바로 사유와 함께 닫는다). 이미 내준 묶음은 건드리지 않는다.
   const refuse = demo === true ? demoEdgeText : tls === false && !httpAllowed(me) ? plainHttpText : null;
@@ -216,7 +223,8 @@ export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = nu
     let why = null;
     if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
     if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
-    if (j.kind === 'change' && j.args?.split === true && split !== true) { finish(j, { ok: false, notSent: true, reason: SPLIT_OLD_TEXT(j.agent) }); continue; }
+    // 나누기를 모르는 엣지 · 알아도 이 묶음에서는 하지 못하는 엣지(아래 `syncOff` — 저장 갱신을 끄면 나누기까지 빠진 채 바꾼다. 재현: 공통 계정이 멈춰 회차에 없는 서버까지 수집이 섰다)
+    if (j.kind === 'change' && j.args?.split === true && splitTooOld(me, renumbered(j))) { finish(j, { ok: false, notSent: true, code: 'edge-old', reason: SPLIT_OLD_TEXT(j.agent) }); continue; }
     // 옛 엣지(표지 없는 인출)는 인출이 곧 시작이다 — 비밀을 내주기 **전에** '보냄' 을 기록한다. 기록하지 못하면 내주지 않는다.
     if (startAck !== true && !markStart(j)) { finish(j, { ok: false, notSent: true, reason: MARK_FAILED_TEXT }); continue; }
     job = j; break;
@@ -238,7 +246,7 @@ export function takeEdgeJobs(agentName, { startAck = false, tls = null, enc = nu
   const secret = job.secret; job.secret = null;   // 인출 응답 한 번에만
   // 기록 번호를 모르는 판(v3.122 까지 — `demo` 표지를 싣지 않는다)의 엣지는 대상의 key 를 VM 번호로 읽어 **없는 VM 번호로** 저장 계정을 적는다 — 번호가 갈린 VM 이 든 묶음은 저장 계정 갱신을 시키지 않는다(비밀번호 변경은 그대로 된다).
   //   시키지 않은 것은 회신 때 요약에 싣는다(3차 반증 Z-D6 — 회차 어디에도 보이지 않았다)
-  job.syncOff = demo === null && job.args?.credSync === true && (job.args.targets || []).some((t) => t.reg && t.reg !== t.key && t.key.startsWith('vm:'));
+  job.syncOff = demo === null && job.args?.credSync === true && renumbered(job);
   const args = job.syncOff ? { ...job.args, credSync: false } : job.args;
   return [{ id: job.id, kind: job.kind, args, ttlMs: ms - MARGIN_MS, concurrency: job.concurrency, ...(needStart ? { needStart: true, startMs: START_MS } : {}), ...(secret ? { secretArgs: secret } : {}) }];
 }
@@ -256,14 +264,14 @@ function armResult(job, ms) {
 /** 엣지가 시작하지 않은 까닭 코드 — 바꾼 비밀번호를 자기 등록부 · 키볼트에 저장할 수 없다(엣지 워커와 공용). */
 export const STORE_REFUSED = 'store-refused';
 /** 그 까닭의 안내(중앙의 고정 문구 — 엣지는 저장처와 사유 **코드**만 보낸다). 모르는 코드 · 옛 엣지는 저장처를 가리지 않는 안내로. */
-const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을', split: '공통 계정 서버에 이 서버만의 비밀번호를' });
+const STORE_PLACE = Object.freeze({ bmstor: '서버 등록부(설정 › 보안 › 키볼트)를', idrac: 'iDRAC 등록부(idrac.json)를', 'gpu-guest': '게스트 계정 설정(gpu-guest.json)을', split: '공통 계정 서버에 이 서버만의 비밀번호를' });
 const STORE_WHY = Object.freeze({ 'registry-unreadable': '읽지 못했습니다(손상 또는 권한 — 백업에서 되돌리세요)', 'keyvault-unreadable': '읽지 못했습니다(키볼트 화면의 안내를 따르세요)', 'registry-write-failed': '쓰지 못했습니다(디스크 여유와 파일 권한을 확인하세요)', 'keyvault-write-failed': '쓰지 못했습니다(그 엣지의 키볼트 화면이 까닭을 말합니다 — 디스크 여유, 파일 권한, 잠김, 저장소 손상)',
   SECRETS_KEY_MISSING: '암호화 키가 없어 쓸 수 없습니다(그 엣지의 SECRETS_KEY 또는 secrets-key 를 되돌리고 재시작하세요. 키를 정말 잃었으면 그 엣지를 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', 'key-ephemeral': '암호화 키가 디스크에 없어 쓸 수 없습니다(설정 폴더의 여유와 권한을 확인하고 재시작하세요)', 'key-changed': '암호화 키가 저장할 때의 키와 달라 쓸 수 없습니다(그 엣지의 원래 키를 되돌리고 재시작하세요. 키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작하고 비밀번호를 다시 넣으세요)', SECRETS_POLICY_UNAVAILABLE: '자격증명 저장 방식을 읽지 못해 쓸 수 없습니다(설정 › 보안 › 자격증명 저장 방식에서 다시 저장하세요)',
   'edge-plain': '평문으로 저장하고 있어 새 비밀번호를 적지 않습니다(그 엣지 포탈의 설정 › 보안 › 자격증명 저장 방식을 암호화로 바꾸세요)' });
 /** 이 서버만의 비밀번호를 두지 못한 까닭(where 'split') — 저장처의 까닭과 문장이 달라 따로 둔다. */
 const SPLIT_WHY = Object.freeze({ 'store-unreadable': '둘 수 없습니다(그 엣지의 공통 계정 저장소 · 키볼트 저장소 · 법인 목록 · 정지 기록 가운데 하나를 읽지 못했습니다)', 'registry-unreadable': '둘 수 없습니다(그 엣지의 서버 등록부를 읽지 못했습니다)' });
 const own = (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : '');
-const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = r.where === 'split' ? own(SPLIT_WHY, r.why) || '두지 못했습니다(그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요)' : own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요'; };
+const storeRefusedHint = (r) => { const p = own(STORE_PLACE, r.where); const w = r.where === 'split' ? own(SPLIT_WHY, r.why) || '두지 못했습니다(그 엣지의 설정 › 보안 › 키볼트와 디스크 여유를 확인하세요)' : own(STORE_WHY, r.why); return p && w ? `그 엣지의 ${p} ${w}` : '그 엣지의 설정 › 보안 › 키볼트와 디스크 여유를 확인하세요'; };
 
 /**
  * 엣지의 시작 신호(v3.118) — 가져간(taken) 묶음을 그 대상 엣지가 시작하겠다고 알린다. **승인(`go: true`)은 서로 다른 표에는 한 번만** 나간다.

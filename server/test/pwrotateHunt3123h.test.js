@@ -552,3 +552,18 @@ test('조립 앞뒤에서도 차례를 넘긴다 — 등록부 읽기 · 조립 
   await run();   // 모듈을 한 번 불러 둔다(처음 부르는 import 는 그 자체로 차례를 넘긴다)
   assert.deepEqual(await run(), ['틈1', '조립', '틈2', '대조']);
 });
+
+/* ══ AD 주소 · 화면이 기다리는 시간 ══ */
+
+test('AD 주소 — 0 을 채운 IP · 칸이 빠진 IP 는 받지 않는다(프로그램마다 다른 주소로 읽어 읽기 계정의 비밀번호가 다른 서버로 간다) · 이름과 온전한 네 칸은 그대로다', async () => {
+  const at = (host) => A.normalizeLink({ ...LINK, url: `ldaps://${host}` });
+  for (const h of ['010.0.0.5', '10.0.0.05:636', '10.1.5', '10.0.5/', '0x0a.0.0.5']) { const r = at(h); assert.equal(r.ok, false, h); assert.match(r.reason, /IP 표기가 모호합니다/, h); }
+  for (const h of ['10.0.0.5', '10.0.0.5:636', '10.0.0.5/', 'dc01.corp.example', 'dc-10.corp.example:636']) assert.equal(at(h).ok, true, h);
+  // 저장도 같은 판정을 거친다 — 이미 저장한 연결은 그대로 둔다(고쳐 저장할 때 걸린다)
+  await assert.rejects(A.saveLink('vc-zero', { ...LINK, url: 'ldaps://010.0.0.5', password: AD_PW }), (e) => e.status === 400 && /IP 표기가 모호합니다/.test(e.message));
+});
+
+test('‘지금 읽기’ — 화면이 기다리는 시간은 중앙이 엣지를 기다리는 세 시한(인출 · 시작 확인 · 회신)을 더한 것보다 길다(예전에는 화면이 180초에 먼저 포기해 읽히고 있는데 실패로 보였다)', async () => {
+  const E = await import('../src/pwrotate/edgeOps.js'); const { AD_WAIT_MS } = await import('../../web/src/views/tools/pwrotate/pwTabsText.js');
+  const worst = E.PICKUP_MS + E.START_MS + E.resultMs('ad', 1, 4); assert.ok(worst > 180_000, '기본 시한으로는 모자란다'); assert.ok(AD_WAIT_MS > worst, `${AD_WAIT_MS} > ${worst}`);
+});

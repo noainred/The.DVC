@@ -101,21 +101,23 @@ test('③ 회차를 만든 뒤 담당 엣지가 바뀌었으면 점검 · 변경
   assert.deepEqual([st(o.id, b)[0], st(o.id, c)[0]], ['sent', 'sent']); owner(() => ({ exec: 'edge:new2' })); r = await R.startVerify(o.id); assert.deepEqual([r.started, row(o.id, b).exec], [2, 'edge:new2']); await edgeTurn('new2'); await r.done; assert.equal(E.pendingView().length, 0);
 });
 
-test('③ 어디서 실행할지 정할 수 없는 서버에는 보내지 않는다 — 점검은 닿지 못함 · 변경은 단계에서 뺌 · 검증은 결과 모름 그대로, 까닭은 메모에', async () => {
+test('③ 어디서 실행할지 정할 수 없는 서버에는 보내지 않는다 — 점검은 닿지 못함 · 변경은 단계에서 빼 대기로 · 검증은 결과 모름 그대로, 까닭은 메모에', async () => {
   await reset({ waves: [50, 100] }); const rows = ['a', 'b', 'c', 'd'].map((x) => lin(`r-st-${x}`)); const sv = rows.map((t) => put(t, { acc: { root: C[0] } })); const [a, b] = rows; const why = REASONS['exec-unverified'].split(' — ')[0]; assert.ok(why);
   const o = await mk('담당 모름', rows, { ...ROOT, pilotCount: 2 }); owner((t) => (t.key === a.key ? { reason: 'exec-unverified' } : null));
   await precheck(o.id); assert.deepEqual([pre(o.id, a), sv[0].log, pre(o.id, b)[0]], [['unreachable', 'exec-unverified'], undefined, 'pending']); assert.ok((await op(o.id)).note.includes(`실행할 곳을 정할 수 없는 서버 1대에는 보내지 않았습니다(${why})`));
   owner(() => null); await precheck(o.id); assert.equal(pre(o.id, a)[0], 'pending', '까닭을 고치고 다시 점검하면 된다'); await plan(o.id);
-  // 변경: 시험 2대 가운데 1대 — 단계에서 빠져 '시험했다' 로 세지 않는다
-  owner((t) => (t.key === a.key ? { reason: 'exec-unverified' } : null)); const r = await wave(o.id); assert.equal(r.started, 1); const ra = row(o.id, a); assert.deepEqual([st(o.id, a), ra.wave, ra.pilot, ra.approved, ra.sent_at, sv[0].changed], [['unreachable', 'exec-unverified'], -1, 0, null, null, undefined]); assert.ok(ra.done_at); assert.equal(st(o.id, b)[0], 'changed'); assert.ok(led(a, 'root').plan, '새 값은 그대로 두고 다시 대기로 돌릴 수 있다');
+  // 변경: 시험 2대 가운데 1대 — 단계에서 빠져 '시험했다' 로 세지 않는다. 아무것도 보내지 않았으므로 대기 그대로다(까닭이 풀리면 다시 고르지 않아도 든다)
+  owner((t) => (t.key === b.key ? null : { reason: 'exec-unverified' })); const r = await wave(o.id); assert.deepEqual([r.started, r.stuck], [1, 1]); const ra = row(o.id, a); assert.deepEqual([st(o.id, a), ra.wave, ra.pilot, ra.approved, ra.sent_at, ra.done_at, sv[0].changed], [['pending', 'exec-unverified'], -1, 0, null, null, null, undefined]); assert.equal(st(o.id, b)[0], 'changed'); assert.ok(led(a, 'root').plan, '새 값은 그대로 둔다');
   // 이번에 들어갈 서버를 하나도 정할 수 없으면 시작하지 않는다(확인 · 승인을 묻기 전에)
-  owner(() => ({ reason: 'exec-unverified' })); await assert.rejects(R.startWave(o.id, { by: 'alice' }), (e) => { code('no-exec')(e); assert.equal(e.message, `이번에 들어가는 서버를 어디서 실행할지 정할 수 없어 시작하지 않았습니다 — ${REASONS['exec-unverified']}`); return true; });
+  owner(() => ({ reason: 'exec-unverified' })); await assert.rejects(R.startWave(o.id, { by: 'alice' }), (e) => { code('no-exec')(e); assert.equal(e.message, `이번에 들어가는 서버를 모두 지금 보낼 수 없어 시작하지 않았습니다: ${REASONS['exec-unverified']}`); return true; });
   assert.deepEqual([(await op(o.id)).status, rows.slice(2).map((t) => [st(o.id, t)[0], row(o.id, t).wave])], ['idle', [['pending', -1], ['pending', -1]]]);
+  owner(() => null); for (let i = 0; i < 2; i += 1) await wave(o.id); assert.deepEqual(rows.map((t) => st(o.id, t)), Array(4).fill(['changed', '']), '까닭이 풀리면 ‘다시 대기로’ 없이 끝까지 간다');
 });
 
-test('③ 결과를 모르는 서버의 담당을 정할 수 없으면 상태 · 사유를 그대로 두고, 재검증이면 확인하지 못한 까닭을 적는다 · 등록부를 못 읽으면 아무것도 시작하지 않는다', async () => {
+test('③ 결과를 모르는 서버의 담당을 정할 수 없으면 상태를 그대로 두고 그 까닭을 사유 칸에 적는다(다음 검증이 앞 사유를 되돌린다), 재검증이면 확인하지 못한 까닭을 메모에 적는다 · 등록부를 못 읽으면 아무것도 시작하지 않는다', async () => {
   await reset(); const [a, b] = [lin('r-vf-a'), lin('r-vf-b')]; const sa = put(a, { acc: { root: C[0] } }); const sb = put(b, { acc: { root: C[0] } }); const id = await ready('담당 모름 검증', [a, b]); sa.change = () => { sa.down = true; return 'lost'; }; await wave(id); const was = st(id, a); assert.equal(was[0], 'sent'); sa.down = false;
-  owner((t) => (t.key === a.key ? { reason: 'exec-unverified' } : null)); const n = sa.log.length; await verify(id); assert.deepEqual([st(id, a), sa.log.length], [was, n]); assert.match((await op(id)).note, /실행할 곳을 정할 수 없는 서버 1대에는 보내지 않았습니다/);
+  owner((t) => (t.key === a.key ? { reason: 'exec-unverified' } : null)); const n = sa.log.length; for (let i = 0; i < 2; i += 1) { await verify(id); assert.deepEqual([st(id, a), row(id, a).reason_prev, sa.log.length], [['sent', 'exec-unverified'], was[1], n]); } assert.match((await op(id)).note, /실행할 곳을 정할 수 없는 서버 1대에는 보내지 않았습니다/);
+  owner(() => null); sa.down = true; await verify(id); assert.deepEqual([st(id, a), row(id, a).reason_prev], [was, null], '갈 곳을 알게 된 검증이 앞 사유를 되돌린다'); sa.down = false;
   owner((t) => (t.key === b.key ? { reason: 'exec-unverified' } : null)); await verify(id); assert.equal(st(id, a)[0], 'changed'); const m = sb.log.length; await verify(id, { re: true }); assert.deepEqual([st(id, b)[0], sb.log.length], ['changed', m]); assert.match(row(id, b).detail, /^재검증하지 못함\(실행할 엣지를 정할 수 없음\) \d{4}-\d\d-\d\dT\d\d:\d\dZ$/); assert.match(row(id, a).detail, /^재검증 통과 /);
   R._setExecNowForTest(async () => { throw Object.assign(new Error('등록부를 읽지 못했습니다'), { status: 503, code: 'registry-unreadable' }); });
   for (const go of [() => R.startVerify(id, { re: true }), () => R.startPrecheck(id, { all: true })]) await assert.rejects(go(), (e) => e.status === 503 || e.status === 400); assert.equal((await op(id)).status, 'idle');
@@ -144,7 +146,7 @@ test('④ 이전 값도 통하지 않으면 확인 필요에 머물고, 창 안�
   const look = async () => { const n = [sa.log.length, sb.log.length]; const r = await R.startVerify(id); await edgeTurn('e5'); await r.done; return [sa.log.slice(n[0]), sb.log.slice(n[1])]; };
   const [x, y] = await look(); assert.deepEqual([x, st(id, a)[0]], [['guest:ops/?'], 'check']); assert.deepEqual([y.slice(0, 2), st(id, b)], [['guest:ops/?', 'guest:su root/?'], ['changed', '']]);
   assert.deepEqual([(await look())[0], st(id, a)[0]], [['guest:ops/1'], 'check'], '이전 값 한 번'); assert.equal(led(a, 'ops').phase, 'check', '바뀌지 않았다고 하지 않는다 — 들어가 본 적이 없다');
-  await assert.rejects(R.startVerify(id), (e) => { assert.deepEqual([e.status, e.waiting, e.moving], [400, 1, 0]); assert.match(e.message, /^서버 1대는 방금 보낸 확인이 거부됐거나 답을 받지 못했습니다/); return true; });
+  await assert.rejects(R.startVerify(id), (e) => { assert.deepEqual([e.status, e.waiting, e.moving], [400, 1, 0]); assert.match(e.message, /^서버 1대는 방금 로그인이 거부됐거나 답을 받지 못했습니다/); return true; });
 });
 
 test('④ 거쳐 들어갈 값의 차례 — 창이 지난 뒤에도 거부된 새 값을 또 넣지 않고, 낡은 원장 값보다 이 서버에서 통했던 값이 먼저다 · 들어간 값이 원장의 현재 값이 된다', async () => {
@@ -289,7 +291,7 @@ test('⑧ 앞서 통과한 서버가 있는 법인은 뒤의 거부로 멈추지
 });
 
 test('⑧ 멈출 서버가 남지 않았으면 ‘멈췄다’ 고 하지 않는다 — 무엇을 확인할지만 말한다 · 일부 법인만 다시 점검해도 다른 법인의 멈춤 표지는 그대로다', async () => {
-  await reset(GUESS()); const five = corpOf('r-g3', 5, 'By-Hand-0001!'); const o = await mk('다 넣어 본 법인', five, ROOT); await precheck(o.id); assert.equal(asked(five), 5); assert.equal((await op(o.id)).note, '법인 r-g3: 점검한 5대에서 넣은 기존 비밀번호가 모두 거부됐습니다 — 후보와 로그인 계정을 확인하세요');
+  await reset(GUESS()); const five = corpOf('r-g3', 5, 'By-Hand-0001!'); const o = await mk('다 넣어 본 법인', five, ROOT); await precheck(o.id); assert.equal(asked(five), 5); assert.equal((await op(o.id)).note, '법인 r-g3: 점검한 5대에서 넣은 기존 비밀번호가 거부됐습니다 — 시도 횟수를 다 쓴 서버의 남은 후보는 시도 창이 지난 뒤 다시 점검하면 넣습니다. 후보와 로그인 계정을 확인하세요');
   await reset(GUESS()); const [x, y] = [corpOf('r-g4', 12, 'By-Hand-0001!'), corpOf('r-g5', 12, 'By-Hand-0001!')]; const o2 = await mk('두 법인', [...x, ...y], ROOT); await precheck(o2.id); assert.deepEqual((await op(o2.id)).cfg.guess, { 'r-g4': 5, 'r-g5': 5 }); assert.deepEqual([asked(x), asked(y)], [5, 5]);
   const left = x.filter((t) => !(B.servers.get(t.ip).log || []).length); await precheck(o2.id, { keys: left.map((t) => t.key) }); assert.equal(asked(x), 12, '확인한 법인은 끝까지 간다'); assert.deepEqual((await op(o2.id)).cfg.guess, { 'r-g5': 5 }, '다시 점검하지 않은 법인의 표지는 남는다');
   await precheck(o2.id, { keys: y.filter((t) => !(B.servers.get(t.ip).log || []).length).map((t) => t.key) }); assert.equal(asked(y), 12); assert.equal((await op(o2.id)).cfg.guess ?? null, null);
@@ -320,7 +322,7 @@ test('⑨ 검증할 것이 없을 때의 까닭 — 기다려야 하는 서버�
   // 다음 작전이 a 를 바꾸다가 결과를 모르는 채 남았다 — 앞 작전의 재검증이 그 서버에 옛 값을 넣지 않는다
   const two2 = await ready('뒤 작전', [a]); sa.change = () => { sa.down = true; return 'lost'; }; await wave(two2); assert.equal(st(two2, a)[0], 'sent'); sa.down = false; const n = sa.log.length;
   const r = await verify(one, { re: true }); assert.deepEqual([r.started, r.moving, sa.log.length], [1, 1, n]); assert.equal(row(one, a).re_at, null); assert.match(row(one, b).detail, /^재검증 통과 /);
-  db.run('UPDATE op_targets SET state = ? WHERE op_id = ? AND key = ?', 'excluded', one, b.key); await assert.rejects(R.startVerify(one, { re: true }), (e) => { assert.deepEqual([e.status, e.waiting, e.moving], [400, 0, 1]); assert.equal(e.message, '서버 1대는 다른 회차가 바꾸는 중입니다 — 그 회차가 끝난 뒤 다시 하세요'); return true; });
+  await assert.rejects(R.startVerify(one, { re: true, keys: [a.key] }), (e) => { assert.deepEqual([e.status, e.waiting, e.moving], [400, 0, 1]); assert.equal(e.message, '서버 1대는 다른 회차가 바꾸는 중입니다 — 그 회차가 끝난 뒤 다시 하세요'); return true; });
   sa.change = 'ok'; await verify(two2); assert.equal(st(two2, a)[0], 'changed'); await verify(one, { re: true }).catch(() => {}); assert.equal(sa.acc.root, await val(a, 'root'));
 });
 

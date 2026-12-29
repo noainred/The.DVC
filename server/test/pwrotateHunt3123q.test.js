@@ -251,7 +251,7 @@ test('A-12 엔진 — 두 단계 인증인 계정에는 남은 후보를 넣지 
   const s = await sshd({ auth: (x, st) => { if (x.method !== 'password') return x.reject(['password']); st.sent.push(`${x.username}:${mark(x.password)}`); return x.username === 'admin' && x.password === OLD ? x.reject(['keyboard-interactive'], true) : x.reject(['password']); } });
   const t = sshT(s, { tries: [['admin', OLD], ['admin', 'second'], ['ops', OLD]].map(([account, value], i) => ({ account, fp: `f${i}`, value })), want: { root: true, login: true, extra: [] } });
   const r = await runTarget(createSshChannel(), t, 'precheck');
-  assert.deepEqual([r.state, r.reason, r.attempts, s.st.sent], ['unreachable', 'more-auth', [{ account: 'admin', fp: 'f0', result: 'lost' }, { account: 'ops', fp: 'f2', result: 'reject' }], ['admin:값', 'ops:값']]);
+  assert.deepEqual([r.state, r.reason, r.attempts, s.st.sent], ['unreachable', 'more-auth', [{ account: 'admin', fp: 'f0', result: 'lost', by: 'more' }, { account: 'ops', fp: 'f2', result: 'reject' }], ['admin:값', 'ops:값']]);
 });
 
 test('A-12 켜지 않은 접속(다른 기능)은 예전 그대로다 — 물음마다 같은 비밀번호로 답하고, 나오는 오류도 인증 실패다 · 한 번만 모드는 비밀번호로 둘까지만 답한다(답 상한 — main 28회차)', async () => {
@@ -439,7 +439,7 @@ test('A-11 진행 확인이 답을 주지 않은 채 시한이 되면 옛 값으
     const cold = await guest({ windows, idle: true, on: mute, runMs: 30 }); like(await cold.go({ confirm: false }), { r: timedOut, refused: 0, told: 0, ...(windows ? { secret: 0, left: 0 } : {}) }, '돌지도 않았고 확인도 못 했다');
   }
   // 처음에는 통하던 값이 그 뒤로 답을 받지 못했다 — 마지막 확인이 아니면 '아직 통한다' 고 하지 않는다
-  const then = () => { let n = 0; return guest({ idle: true, runMs: 30, on: (op, _x, G, w) => { if (op !== 'ListProcessesInGuest') return null; if (w === 'after') { G.pw.root = NEW; return null; } n += 1; return n > 1 ? soap('GuestOperationsUnavailable') : null; } }); };
+  const then = () => { let n = 0; return guest({ idle: true, runMs: 400, on: (op, _x, G, w) => { if (op !== 'ListProcessesInGuest') return null; if (w === 'after') { G.pw.root = NEW; return null; } n += 1; return n > 1 ? soap('GuestOperationsUnavailable') : null; } }); };
   like(await (await then()).go(), { r: timedOut, v: 'ok', changed: true, refused: 0, told: 0, left: 0 }, '처음에만 통했다');
   // 마지막 확인 직후에 바뀌었다 — 읽기가 거부되면 거기서 멈춘다(읽기 둘 · 지우기로 셋이 아니다). 새 값이 확인되면 그 하나도 알리지 않는다
   const late = () => guest({ idle: true, runMs: 30, on: (op, _x, G, w) => { if (op === 'InitiateFileTransferFromGuest' && w === 'before') G.pw.root = NEW; return null; } });

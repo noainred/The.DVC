@@ -45,6 +45,8 @@ async function fresh(settings = {}) {
   for (const b of Reg.listBmServers()) Reg.removeBmServer(b.id);
   await reset(settings); R._setExecNowForTest(); vcs(['vc1', HOME]); snap({ id: 'vc1', uuid: 'U-1' });
 }
+/** 등록부에 없는 줄(`lin` · `phys`)을 쓰는 시험의 처음 — 어디로 보낼지는 따지지 않는다(등록이 없는 서버에는 보내지 않는다 — 그 규칙은 `pwrotateRunner3124`). */
+const loose = async (settings) => { await fresh(settings); R._setExecNowForTest(async () => () => null); };
 const srv = (ip, acc, o = {}) => { const sv = { acc, log: [], ...o }; B.servers.set(ip, sv); return sv; };
 /** 서버 등록부에 한 줄(번호를 주면 그 줄을 고친다). @returns {string} 등록 번호 */
 const bm = (name, host, id = '', o = {}) => { const r = Reg.saveBmServer({ ...(id ? { id } : {}), name, host, os: 'linux', port: 22, username: 'root', password: 'pw', mounts: ['/'], ...o }); assert.ok(r.ok, r.reason); return Reg.listBmServers().find((b) => b.host === host && b.name === name).id; };
@@ -238,7 +240,7 @@ test('iDRAC 도 같다 — 등록의 주소를 다른 장비로 고치면 새 �
   // 회차가 묻는 '지금 담당' 도 등록 번호로 찾는다 — 기록 번호(~2)로 찾으면 등록부에 없는 번호라, 회차를 만들 때의 법인으로 보낸다
   vcs(['vc1', HOME], ['vcE', 'https://10.3.0.1']); (await import('../src/central/inventory.js')).setInventoryOwner?.('vcE', ''); wr('vcenters.json', { vcenters: [{ id: 'vc1', name: 'vc1', host: HOME, collectMode: 'direct' }, { id: 'vcE', name: 'vcE', host: 'https://10.3.0.1', collectMode: 'site' }] });
   I.updateServer('ir-1', { host: 'https://10.62.6.2', password: 'pw', vcenterId: 'vcE' }); const ask = (await T.execNow('idrac')); const ref = { reg: 'idrac:ir-1', host: 'https://10.62.6.2', agent: '', vcenterId: 'vc1' };
-  assert.notEqual(ask({ key: 'idrac:ir-1~2', corp: 'vc1', ref }).exec, 'local', '지금 등록은 엣지가 수집하는 법인이다'); assert.equal(ask({ key: 'idrac:ir-1~2', corp: 'vc1', ref: { ...ref, reg: 'idrac:gone' } }).exec, 'local', '등록이 없으면 회차에 적힌 법인으로');
+  assert.notEqual(ask({ key: 'idrac:ir-1~2', corp: 'vc1', ref }).exec, 'local', '지금 등록은 엣지가 수집하는 법인이다'); const gone = { key: 'idrac:ir-1~2', corp: 'vc1', exec: 'local', ref: { ...ref, reg: 'idrac:gone' } }; assert.deepEqual([ask(gone), ask(gone, 'settle').exec], [{ exec: 'none', reason: 'reg-gone' }, 'local'], '등록이 없으면 보내지 않고, 보낸 값의 결과를 확정할 때만 보낸 곳으로');
   I.removeServer('ir-1');
 });
 
@@ -260,7 +262,7 @@ test('수집기 — 지금 싣는 목록을 **받아 온 주소**를 안다: 등
 /* ═══ 5. 회차 — 어느 서버인지 모르면 보내지 않는다 ═══ */
 
 test('회차에 적힌 접속처가 그 기록의 서버가 아니면(앞 판의 회차) 점검 · 변경 · 검증 · 재검증 어디에서도 보내지 않는다', async () => {
-  await fresh(); const mkOne = async (n) => { const x = lin(n, { key: `bm:${n}`, reg: `bm:${n}`, kind: 'bm-linux', channel: 'ssh', port: 22 }); x.seat = T.seatOfReg(x.key, { host: x.ip, port: 22, family: 'linux' }); const sv = put(x, { acc: { root: C[0] }, log: [] }); const { id } = await mk(`작전-${n}`, [x]); return { x, sv, id, off: () => db.run("UPDATE recs SET host = '10.99.9.9' WHERE key = ?", x.key) }; };
+  await loose(); const mkOne = async (n) => { const x = lin(n, { key: `bm:${n}`, reg: `bm:${n}`, kind: 'bm-linux', channel: 'ssh', port: 22 }); x.seat = T.seatOfReg(x.key, { host: x.ip, port: 22, family: 'linux' }); const sv = put(x, { acc: { root: C[0] }, log: [] }); const { id } = await mk(`작전-${n}`, [x]); return { x, sv, id, off: () => db.run("UPDATE recs SET host = '10.99.9.9' WHERE key = ?", x.key) }; };
   const a = await mkOne('t51'); a.off(); await precheck(a.id); assert.deepEqual([pre(a.id, a.x), a.sv.log], [['unreachable', 'other-server'], []]);
   const b = await mkOne('t52'); await precheck(b.id); await plan(b.id); b.off(); b.sv.log.length = 0; await wave(b.id); assert.deepEqual([st(b.id, b.x), b.sv.log, led(b.x, 'root').phase], [['unreachable', 'other-server'], [], 'planned']);
   const c = await mkOne('t53'); await precheck(c.id); await plan(c.id); c.sv.change = () => { c.sv.down = true; return 'lost'; }; await wave(c.id); assert.equal(st(c.id, c.x)[0], 'sent'); c.sv.down = false; c.off(); c.sv.log.length = 0; await B.verify(c.id); assert.deepEqual([st(c.id, c.x)[0], c.sv.log], ['sent', []]); assert.match((await O.opRow(c.id)).note, /등록이 다른 서버로 바뀐 서버는 확인하지 않았습니다/);
@@ -270,7 +272,7 @@ test('회차에 적힌 접속처가 그 기록의 서버가 아니면(앞 판의
 
 test('회차를 만든 뒤 vCenter 등록을 다른 곳으로 고치면 그 VM 에는 어느 모드에서도 보내지 않는다 — 되돌리면 다시 된다 · 옛 회차(적힌 접속처 없음)는 기록이 아는 것으로', async () => {
   await fresh(); const key = 'vm:vc1:vm-7'; const a = srv('10.62.7.1', { root: C[0] }); const same = () => snap({ id: 'vc1', from: HOME, vms: [['vm-7', 'v7', '10.62.7.1', '']] }); same();   // 고유 번호를 모르는 목록 — 접속한 자리에서도 가려내지 못한다
-  const { id } = await mk('작전', [await at(key)]); vcs(['vc1', 'https://10.9.0.1']); await precheck(id); assert.deepEqual([pre(id, key), a.log], [['unreachable', 'other-server'], []]); assert.match((await O.opRow(id)).note, /실행할 곳을 정할 수 없는 서버 1대에는 보내지 않았습니다\(이 회차를 만든 뒤 등록된 접속 주소가 바뀜\)/);
+  const { id } = await mk('작전', [await at(key)]); vcs(['vc1', 'https://10.9.0.1']); await precheck(id); assert.deepEqual([pre(id, key), a.log], [['unreachable', 'other-server'], []]); assert.match((await O.opRow(id)).note, /실행할 곳을 정할 수 없는 서버 1대에는 보내지 않았습니다\(이 회차를 만든 뒤 등록이 다른 서버를 가리키게 됨\)/);
   vcs(['vc1', HOME]); await precheck(id); assert.deepEqual(pre(id, key), ['pending', '']); await plan(id); vcs(['vc1', 'https://10.9.0.1']); a.log.length = 0; await assert.rejects(wave(id), (e) => e.code === 'no-exec'); assert.deepEqual(a.log, []);
   vcs(['vc1', HOME]); await R.retryTargets(id, [key]).catch(() => {}); await precheck(id).catch(() => {}); await wave(id); assert.deepEqual(st(id, key), ['changed', '']);
   vcs(['vc1', 'https://10.9.0.1']); a.log.length = 0; await B.verify(id, { re: true }); assert.deepEqual([st(id, key)[0], a.log], ['changed', []]);
@@ -283,11 +285,11 @@ test('회차를 만든 뒤 vCenter 등록을 다른 곳으로 고치면 그 VM �
 });
 
 test('재검증 — 같은 서버의 다른 등록 · 통로에서 바뀐 것을 아는 줄에는 옛 값을 넣지 않는다: 거부를 쌓지 않고 ‘확인 필요’ 로 만들지도 않는다 · 되풀이하지 않는다', async () => {
-  await fresh({ reverifyHours: 1 }); const x = lin('t61', { key: 'bm:t61', kind: 'bm-linux', channel: 'ssh', port: 22 }); const sv = put(x, { acc: { root: C[0] }, log: [] }); const { id } = await mk('작전', [x]); await precheck(id); await plan(id); await wave(id);
+  await loose({ reverifyHours: 1 }); const x = lin('t61', { key: 'bm:t61', kind: 'bm-linux', channel: 'ssh', port: 22 }); const sv = put(x, { acc: { root: C[0] }, log: [] }); const { id } = await mk('작전', [x]); await precheck(id); await plan(id); await wave(id);
   db.run("INSERT INTO ledger_stale (key, account, ts, why) VALUES (?,'root',1,'elsewhere')", x.key); sv.acc.root = 'Other#Path-1'; sv.log.length = 0;
   db.run("UPDATE ops SET cfg = json_set(cfg, '$.reverifyAt', 1) WHERE id = ?", id); const again = await B.verify(id, { re: true, auto: true }); assert.equal(again.started, 1); assert.deepEqual([st(id, x), sv.log, stale(x.key)], [['changed', ''], [], 'elsewhere']);
-  const t = db.get('SELECT re_at, detail FROM op_targets WHERE op_id = ?', id); assert.ok(t.re_at > 0); assert.match(t.detail, /재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 비밀번호가 바뀜\)/);
-  assert.match((await O.opRow(id)).note, /다른 등록이나 통로에서 비밀번호가 바뀐 서버는 재검증하지 않았습니다/); assert.ok((await O.opRow(id)).cfg.reverifiedAt > 0, '예약이 끝났다');
+  const t = db.get('SELECT re_at, detail FROM op_targets WHERE op_id = ?', id); assert.ok(t.re_at > 0); assert.match(t.detail, /재검증하지 못함\(같은 서버의 다른 등록이나 통로에서 다른 비밀번호가 확인됨\)/);
+  assert.match((await O.opRow(id)).note, /다른 등록이나 통로에서 다른 비밀번호가 확인된 서버는 재검증하지 않았습니다/); assert.ok((await O.opRow(id)).cfg.reverifiedAt > 0, '예약이 끝났다');
   db.run('UPDATE ledger_stale SET why = NULL'); await B.verify(id, { re: true }); assert.deepEqual([st(id, x), sv.log], [['check', 'verify-reject'], ['ssh:root/?']], '까닭이 거부인 표지(다른 등록에서 바뀐 것이 아니다)면 예전 그대로 넣어 본다');
 });
 
@@ -297,7 +299,7 @@ test('재검증 — 같은 서버의 다른 등록 · 통로에서 바뀐 것을
 const phys = (key, ip, o = {}) => { const x = lin(key.slice(key.indexOf(':') + 1), { key, reg: key, was: [], kind: 'bm-linux', channel: 'ssh', port: 22, ip, ...o }); return { ...x, seat: T.seatOfReg(key, { host: ip, port: x.port, family: 'linux' }) }; };
 
 test('다른 번호의 값은 이 기록에 쓸 현재 값이 없거나 옛 값일 때만 — 검증된 것 가운데 가장 최근 하나 · 예정이 걸렸거나 표지가 있는 값은 아니다', async () => {
-  await fresh(); const ask = (o = {}) => L.peerValue('bm:me', o.account || 'root', o.family || 'linux', o.peers || ['x:1', 'x:2']); const none = () => db.run('DELETE FROM ledger');
+  await loose(); const ask = (o = {}) => L.peerValue('bm:me', o.account || 'root', o.family || 'linux', o.peers || ['x:1', 'x:2']); const none = () => db.run('DELETE FROM ledger');
   L1('x:1', 'root', 'OLD', { at: 5 }); L1('x:2', 'root', 'NEW', { at: 9 }); L1('x:2', 'Admin', 'ADM', { at: 9 }); assert.equal(await ask(), 'NEW'); assert.equal(await ask({ peers: [] }), null); assert.equal(await ask({ peers: ['x:1'] }), 'OLD');
   assert.deepEqual([await ask({ account: 'admin' }), await ask({ account: 'admin', family: 'windows' })], [null, 'ADM'], '이름의 대소문자는 Windows 만 가리지 않는다');
   L1('bm:me', 'root', 'MINE', { at: 1 }); assert.equal(await ask(), null, '제 현재 값이 있다'); db.run("INSERT INTO ledger_stale (key, account, ts) VALUES ('bm:me','root',1)"); assert.equal(await ask(), 'NEW', '제 값이 거부됐다');
@@ -306,18 +308,18 @@ test('다른 번호의 값은 이 기록에 쓸 현재 값이 없거나 옛 값�
 });
 
 test('검증되면 같은 서버의 다른 줄은 옛 값이다 — 번호가 다른 줄과 다른 통로의 줄 · 같은 값이면 표지하지 않는다 · 그 값으로 다시 들어가지면 거둔다', async () => {
-  await fresh(); const a = phys('bm:t71', '10.62.71.1'); const p = phys('x:t71', '10.62.71.1', { name: a.name }); const g = lin('t71g', { name: 'zz-9', hostName: 'zz-9' }); a.twin = { key: g.key, name: g.name, hostName: g.name }; put(a, { acc: { root: C[0] }, log: [] });
+  await loose(); const a = phys('bm:t71', '10.62.71.1'); const p = phys('x:t71', '10.62.71.1', { name: a.name }); const g = lin('t71g', { name: 'zz-9', hostName: a.name }); a.twin = { key: g.key, name: g.name, hostName: g.hostName }; put(a, { acc: { root: C[0] }, log: [] });
   await Rec.saveRecs(db, [p]); L1(p.key, 'root', C[0], { at: 5 }); L1(g.key, 'root', C[0], { at: 5, kind: 'vm-linux' }); L1(g.key, 'admin', 'keep', { at: 5, kind: 'vm-linux' });
   const { id } = await mk('작전', [a]); await precheck(id); await plan(id); await wave(id); assert.deepEqual(st(id, a), ['changed', '']);
   assert.deepEqual([stale(p.key), stale(g.key), stale(g.key, 'admin'), stale(a.key)], ['elsewhere', 'elsewhere', undefined, undefined], '바꾼 계정의 줄만'); assert.deepEqual([events(p.key), events(g.key)], [['cur-elsewhere'], ['cur-elsewhere']]);
   assert.deepEqual([await val(p.key, 'root'), led(p.key, 'root').phase], [C[0], 'verified'], '값은 그대로 두고 표지만'); assert.deepEqual([(await L.listLedger({ q: p.key })).rows?.[0]?.staleWhy ?? (await L.listLedger({})).rows.find((r) => r.key === p.key).staleWhy], ['elsewhere']);
   assert.equal((await L.campaignVerifiedKeys('작전', [p.key])).size, 0, '끝난 서버로 세지 않는다'); await R.closeOp(id, {}); await change([a], '작전2'); assert.deepEqual([stale(p.key), events(p.key), stale(g.key), events(g.key)], ['elsewhere', ['cur-elsewhere'], 'elsewhere', ['cur-elsewhere']], '이미 표지가 있는 줄에는 이력을 거듭 남기지 않는다');
-  await fresh(); await Rec.saveRecs(db, [phys('x:t72', '10.62.72.1', { name: 't72' })]); L1('x:t72', 'root', 'Same#Value-0001', { at: 5 }); const b = phys('bm:t72', '10.62.72.1'); put(b, { acc: { root: C[0] }, log: [] });
+  await loose(); await Rec.saveRecs(db, [phys('x:t72', '10.62.72.1', { name: 't72' })]); L1('x:t72', 'root', 'Same#Value-0001', { at: 5 }); const b = phys('bm:t72', '10.62.72.1'); put(b, { acc: { root: C[0] }, log: [] });
   const o = await mk('단일', [b], { method: 'single', singleScope: 'all' }); await precheck(o.id); assert.equal((await plan(o.id, { single: { values: { '*': 'Same#Value-0001' } } })).ok, true); await wave(o.id); assert.deepEqual([st(o.id, b), stale('x:t72')], [['changed', ''], undefined], '같은 값으로 바뀌었다 — 낡지 않았다');
 });
 
 test('열린 회차가 잡은 서버의 다른 줄(번호나 주소가 바뀐 등록)은 새 회차에도 다시 대기로도 들어가지 않는다 — 까닭을 말한다', async () => {
-  await fresh(); const a = phys('bm:t81', '10.62.81.1'); const p = phys('x:t81', '10.62.81.1', { name: a.name }); const m = { ...phys('bm:t81~2', '10.62.81.2'), reg: 'bm:t81', was: ['bm:t81'] }; for (const x of [a, m]) put(x, { acc: { root: C[0] }, log: [] });
+  await loose(); const a = phys('bm:t81', '10.62.81.1'); const p = phys('x:t81', '10.62.81.1', { name: a.name }); const m = { ...phys('bm:t81~2', '10.62.81.2'), reg: 'bm:t81', was: ['bm:t81'] }; for (const x of [a, m]) put(x, { acc: { root: C[0] }, log: [] });
   const one = await mk('앞 회차', [a]); const z = phys('bm:t82', '10.62.82.1'); put(z, { acc: { root: C[0] } }); const two = await mk('뒤 회차', [p, m, z]);
   const got = db.all('SELECT key, state, reason, detail FROM op_targets WHERE op_id = ? ORDER BY key', two.id); assert.deepEqual(got.map((t) => [t.key, t.state, t.reason]), [['bm:t81~2', 'excluded', 'in-other-op'], ['bm:t82', 'pending', ''], ['x:t81', 'excluded', 'in-other-op']]);
   assert.match(got[2].detail, /열린 회차 ‘앞 회차’ 에 같은 서버일 수 있는 줄이 들어 있습니다\(다른 번호나 앞 주소로 등록됨\) — 그 회차를 닫은 뒤 새 회차를 만드세요/);
@@ -329,15 +331,15 @@ test('열린 회차가 잡은 서버의 다른 줄(번호나 주소가 바뀐 �
 });
 
 test('다른 회차가 보낸 새 값이 확정되지 않은 서버는 다른 번호의 줄로도 점검하지 않는다 · 시도 횟수는 같은 서버의 줄들을 더해 센다', async () => {
-  await fresh({ perAccountTries: 2, perTargetTries: 3 }); const a = phys('bm:t83', '10.62.83.1'); const p = phys('x:t83', '10.62.83.1', { name: a.name }); const sv = put(a, { acc: { root: C[0] }, log: [] }); await Rec.saveRecs(db, [p]);
+  await loose({ perAccountTries: 2, perTargetTries: 3 }); const a = phys('bm:t83', '10.62.83.1'); const p = phys('x:t83', '10.62.83.1', { name: a.name }); const sv = put(a, { acc: { root: C[0] }, log: [] }); await Rec.saveRecs(db, [p]);
   const { id } = await mk('앞 회차', [a]); await precheck(id); await plan(id); sv.change = () => { sv.down = true; return 'lost'; }; await wave(id); assert.equal(st(id, a)[0], 'sent'); sv.down = false; await R.closeOp(id, { force: true });
   assert.deepEqual([[...O.heldByOther(db, 'x', p.key)], [...O.heldByOther(db, 'x')].map(([k]) => k).sort()], [[[p.key, '앞 회차']], [a.key, p.key].sort()]); sv.log.length = 0; const { id: o } = await mk('뒤 회차', [p]); await precheck(o); assert.deepEqual([pre(o, p), sv.log], [['excluded', 'in-other-op'], []]);
-  await fresh({ perAccountTries: 2, perTargetTries: 3 }); const b = phys('bm:t84', '10.62.84.1'); const q = phys('x:t84', '10.62.84.1', { name: b.name }); const s2 = put(b, { acc: { root: 'Unknown#Value-1' }, log: [] });
+  await loose({ perAccountTries: 2, perTargetTries: 3 }); const b = phys('bm:t84', '10.62.84.1'); const q = phys('x:t84', '10.62.84.1', { name: b.name }); const s2 = put(b, { acc: { root: 'Unknown#Value-1' }, log: [] });
   const f = await mk('첫째', [b]); await precheck(f.id); await R.closeOp(f.id, {}); const g = await mk('둘째', [q]); await precheck(g.id); assert.deepEqual([roots(s2), pre(g.id, q)[0]], [['ssh:root/1', 'ssh:root/2'], 'mismatch'], '두 번호를 거쳐도 한 창에 두 번까지다');
 });
 
 test('같은 서버의 다른 통로로 보낸 결과를 모르면 이 통로로는 보내지 않는다 — 바꿀 계정이나 로그인 계정이 겹칠 때만 · 이름이 다른 짝은 관계없다', async () => {
-  const pair = async (n, o = {}) => { await fresh(); const g = lin(n, { name: n, hostName: n }); const s1 = phys(`bm:${n}`, g.ip, { name: o.name || n, hostName: o.name || n }); g.twin = { key: s1.key, name: s1.name, hostName: s1.name }; s1.twin = { key: g.key, name: g.name, hostName: g.name }; const sv = put(g, { acc: { root: C[0], admin: C[0] }, log: [] }); return { g, s1, sv }; };
+  const pair = async (n, o = {}) => { await loose(); const g = lin(n, { name: n, hostName: n }); const s1 = phys(`bm:${n}`, g.ip, { name: o.name || n, hostName: o.name || n }); g.twin = { key: s1.key, name: s1.name, hostName: s1.name }; s1.twin = { key: g.key, name: g.name, hostName: g.name }; const sv = put(g, { acc: { root: C[0], admin: C[0] }, log: [] }); return { g, s1, sv }; };
   const { g, s1, sv } = await pair('t91'); const { id } = await mk('작전', [g, s1], { pilotCount: 2 }); await precheck(id); await plan(id); let n = 0; sv.change = () => { n += 1; if (n === 1) { sv.down = true; setImmediate(() => { sv.down = false; }); return 'lost'; } return 'ok'; };
   await R.startWave(id, { by: 'alice' }).then((r) => r.done); const states = [st(id, g), st(id, s1)]; assert.deepEqual([states[0][0], states[1], n], ['sent', ['unreachable', 'other-path-open'], 1], '뒤 통로에는 새 값을 보내지 않았다');
   assert.equal(led(s1.key, 'root').phase, 'planned', '예정 값은 남는다 — 앞 통로를 검증한 뒤 다시 대기로 돌리면 이어진다');
@@ -346,13 +348,13 @@ test('같은 서버의 다른 통로로 보낸 결과를 모르면 이 통로로
 });
 
 test('다른 번호의 값이 이 서버에서 거부됐으면 다시 넣지 않는다 — 이 기록에서 맞았던 값으로 치지 않는다', async () => {
-  await fresh({ tryWindowMin: 60 }); const a = phys('bm:t86', '10.62.86.1'); const p = phys('x:t86', '10.62.86.1', { name: a.name }); const sv = put(a, { acc: { root: C[0] }, log: [] }); await Rec.saveRecs(db, [p]); L1(p.key, 'root', 'Peer#Value-0001', { at: 5 });
+  await loose({ tryWindowMin: 60 }); const a = phys('bm:t86', '10.62.86.1'); const p = phys('x:t86', '10.62.86.1', { name: a.name }); const sv = put(a, { acc: { root: C[0] }, log: [] }); await Rec.saveRecs(db, [p]); L1(p.key, 'root', 'Peer#Value-0001', { at: 5 });
   const one = await mk('첫째', [a]); await precheck(one.id); assert.deepEqual([pre(one.id, a), roots(sv)], [['pending', ''], ['ssh:root/?', 'ssh:root/1']], '한 번은 먼저 넣어 본다'); await R.closeOp(one.id, {}); B.age(B.HOUR); sv.log.length = 0;
   const two = await mk('둘째', [a]); await precheck(two.id); assert.deepEqual([pre(two.id, a), roots(sv)], [['pending', ''], ['ssh:root/1']]);
 });
 
 test('같은 서버의 다른 통로가 이미 바꾼 계정은 다시 바꾸지 않고 그 예정 값을 거둔다 · 다른 통로가 보낸 로그인 계정의 결과를 모르면 이 통로로도 들어가지 않는다', async () => {
-  const via = { linuxLogin: ['admin'], root: true, loginSelf: false }; const pair = async (n) => { await fresh(); const g = lin(n, { name: n, hostName: n }); const s1 = phys(`bm:${n}`, g.ip, { name: n, hostName: n }); g.twin = { key: s1.key, name: n, hostName: n }; s1.twin = { key: g.key, name: n, hostName: n }; const sv = put(g, { acc: { root: C[0], admin: C[0] }, log: [], sudo: true }); return { g, s1, sv }; };
+  const via = { linuxLogin: ['admin'], root: true, loginSelf: false }; const pair = async (n) => { await loose(); const g = lin(n, { name: n, hostName: n }); const s1 = phys(`bm:${n}`, g.ip, { name: n, hostName: n }); g.twin = { key: s1.key, name: n, hostName: n }; s1.twin = { key: g.key, name: n, hostName: n }; const sv = put(g, { acc: { root: C[0], admin: C[0] }, log: [], sudo: true }); return { g, s1, sv }; };
   const x = await pair('t94'); const { id } = await mk('작전', [x.g, x.s1], { pilotCount: 2, accounts: via }); await precheck(id); await plan(id); assert.deepEqual([led(x.g.key, 'root').phase, led(x.s1.key, 'root').phase], ['planned', 'planned']); await wave(id);
   assert.deepEqual([st(id, x.g), st(id, x.s1), db.get('SELECT COUNT(*) AS n FROM ledger WHERE plan IS NOT NULL').n, x.sv.changed], [['changed', ''], ['skipped', ''], 0, ['root']], '한 번만 바꾸고, 쓰지 않을 예정 값을 남기지 않는다');
   const y = await pair('t95'); const o = await mk('작전', [y.s1], { accounts: via }); await precheck(o.id); await plan(o.id); L1(y.g.key, 'admin', C[0], { plan: 'New#Admin-0001', planOp: 'gone', kind: 'vm-linux' }); y.sv.log.length = 0; await wave(o.id); assert.deepEqual([st(o.id, y.s1), y.sv.log], [['unreachable', 'other-path-open'], []]);

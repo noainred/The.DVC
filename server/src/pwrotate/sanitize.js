@@ -22,9 +22,10 @@ const LOCAL = ['local', 'directory', 'missing', 'unknown'];
 const VIA_LOGIN = ['ok', 'reject', 'no-password', 'more-auth', 'pw-unasked'];   // 경유 열기의 판정 가운데 부르는 쪽이 쓰는 것(engine verifyTarget 의 viaOut — SHUT 포함)
 /** 넣은 값의 답 — 맞음 · 거부 · 답은 왔으나 가리지 못함 · 알려 준 것이 없음(engine.js 의 비용 표). 뒤의 둘은 시도 기록이 아니라 보류(holds.js)로 간다. */
 const ATTEMPT = ['ok', 'reject', 'unclear', 'lost'];
+const ATTEMPT_BY = ['sudo', 'told', 'more'];   // 그 줄의 까닭(engine.js 의 비용 표) — 다음에 넣을 차례가 달라진다
 /** 한 대가 낼 수 있는 시도 줄의 상한 — 줄 하나가 서버의 실패 하나라, 같은 줄이 여러 번이어도 버리지 않는다. 지금 엔진의 최대는 60줄 안쪽이다(로그인 6 · sudo 5 · su 4 · 바꾸는 계정 8개마다 승격과 확인 4 · 되돌리기 3). */
 const ATTEMPTS_MAX = 128;
-const cleanAttempts = (v) => (Array.isArray(v) ? v.filter((a) => a && isAcct(a.account) && isFp(a.fp) && ATTEMPT.includes(a.result)).slice(0, ATTEMPTS_MAX).map((a) => ({ account: a.account, fp: a.fp, result: a.result, ...(a.by === 'sudo' ? { by: 'sudo' } : {}) })) : []);
+const cleanAttempts = (v) => (Array.isArray(v) ? v.filter((a) => a && isAcct(a.account) && isFp(a.fp) && ATTEMPT.includes(a.result)).slice(0, ATTEMPTS_MAX).map((a) => ({ account: a.account, fp: a.fp, result: a.result, ...(ATTEMPT_BY.includes(a.by) ? { by: a.by } : {}) })) : []);
 
 function cleanSurvey(sv) {
   if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;
@@ -36,6 +37,7 @@ function cleanSurvey(sv) {
     account: str(sv.account, ACCT), fp: str(sv.fp, FP), rootFp: str(sv.rootFp, FP),
     escalation: oneOf(sv.escalation, ESCALATIONS, null), cls: oneOf(sv.cls, SURVEY_CLASS, 'unknown'),
     escSure: sv.escSure === true,   // v3.141: '승격할 수 없음' 을 엔진이 확인했다(sudo · su 를 쓸 수 없는 서버) — outcome.refineEscalation 이 본다
+    ...(typeof sv.rootCur === 'boolean' ? { rootCur: sv.rootCur } : {}),   // v3.141 K-3: 원장이 아는 root 의 값이 그 서버의 해시와 같은가 — 점검이 대조했을 때만 있다(옛 엣지의 결과에는 없다)
     ...(typeof sv.sudoSelf === 'boolean' ? { sudoSelf: sv.sudoSelf } : {}),   // v3.141 반증 A-7: sudo 가 로그인 계정 자신의 값으로 열리는가 — 엔진이 확인했을 때만 있다(다음 실행의 입력 `t.sudoSelf`)
     isAdmin: bool3(sv.isAdmin), isDc: bool3(sv.isDc), builtinAdmin: str(sv.builtinAdmin, ACCT), domain: bool3(sv.domain),   // v3.116 점검 C7: 엔진이 내는 값은 '도메인 가입 여부'(boolean|null)다 — 글자로만 받아 항상 버려졌다
     isLocal, uses,
@@ -62,13 +64,14 @@ export function sanitizeResults(mode, results, keys, { local = false } = {}) {
     const all = r.attemptsAll === true ? { attemptsAll: true } : {};   // 넣은 값의 답을 전부 실었다는 표지(v3.141 — holds.js). 옛 판본 엣지의 결과에는 없다
     const noAuth = (a) => (a.noAuth === true ? { noAuth: true } : {});   // 인증에 넣지 않고 판정한 계정(해시 대조) — 거부여도 서버의 실패 횟수는 늘지 않았다
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
+    const fileLeft = typeof r.fileLeft === 'boolean' ? { fileLeft: r.fileLeft } : {};   // 비밀번호를 담은 임시 파일이 그 VM 에 남았을 수 있다(chGuest.js LEFT) — 문구는 중앙이 만든다
     if (mode === 'verify') {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...noAuth(a), ...noOf(a), ...(a.hashDiffer === true ? { hashDiffer: true } : {}) })) : [];   // hashDiffer — 해시 대조가 다르다고 답했다(참일 때만)
       // 경유 열기의 인증 결과(v3.118 2차 S4): 계정 이름 형식 · 맞음/거부, 그리고 그 계정이 비밀번호만으로 막힌 것(보낸 값을 붙들지 않게). 그 밖(닿지 못함 등)은 싣지 않는다
       const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && VIA_LOGIN.includes(r.via.login) ? { account: r.via.account, login: r.via.login } : null;
       // 장부가 막아 보내지 않은 열기의 갈래(아는 갈래 · 시각 수만 — 메모는 중앙이 고정 문구로 만든다)
       const held = cleanHeld(r.held);
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...(WRONG_SERVER.has(r.reason) ? { reason: r.reason } : {}), accounts, attempts, ...all, ...(via ? { via } : {}), ...(typeof r.sudoSelf === 'boolean' ? { sudoSelf: r.sudoSelf } : {}),
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), ...(WRONG_SERVER.has(r.reason) ? { reason: r.reason } : {}), accounts, attempts, ...all, ...fileLeft, ...(via ? { via } : {}), ...(typeof r.sudoSelf === 'boolean' ? { sudoSelf: r.sudoSelf } : {}),
         unsent: Array.isArray(r.unsent) ? r.unsent.filter(isAcct).slice(0, 9) : null, ...(held ? { held } : {}), ms });   // 값을 보내지 않은 계정 — null = 그 칸을 모르는 옛 엣지(빈 목록과 다르다)
       continue;
     }
@@ -82,7 +85,7 @@ export function sanitizeResults(mode, results, keys, { local = false } = {}) {
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ...all, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
-      ...(held ? { held } : {}), ...(unasked.length ? { unasked } : {}),
+      ...(held ? { held } : {}), ...(unasked.length ? { unasked } : {}), ...fileLeft,
     });
   }
   return out;

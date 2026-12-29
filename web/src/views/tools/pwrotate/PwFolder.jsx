@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Select from '../../../components/Select.jsx';
 import { fetchJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
-import { findFolder, fmtTs, folderCounts, folderRows, folderTree, reasonLabel, rowStatus } from './pwText.js';
+import { findFolder, fmtTs, folderCounts, folderRows, folderTree, rowStatus, rowWhy } from './pwText.js';
 import { gapsNote, statusTitle } from './pwTabsText.js';
 import { Badge, MovedNote, Note, ReadFail, StaleNote, boxStyle, rowStyle } from './pwCommon.jsx';
 
@@ -94,7 +94,7 @@ export default function PwFolder({ status, onNew }) {
                     <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td>{r.ip || '—'}</td><td>{labels.kind[r.kind] || r.kind}</td>
                     <td>{r.channel === 'none' ? <span title={r.noChannelText} style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : '켜짐 · 동작'}</td>
                     {/* 회차 칸은 그 상태를 남긴 회차다 — 닫은 회차의 결과(`last`)도 그 회차의 이름으로 보인다 */}
-                    <td data-sort={st.k} style={{ minWidth: 130, maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}><Badge tone={st.tone} title={statusTitle(st, labels.reason)}>{st.label}</Badge>{st.reason && st.k !== 'nochannel' ? <div className="muted" style={{ fontSize: 11 }}>{reasonLabel(labels.reason, st.reason)}</div> : null}<MovedNote moved={r.moved} /></td>
+                    <td data-sort={st.k} style={{ minWidth: 130, maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}><Badge tone={st.tone} title={statusTitle(st, labels.reason)}>{st.label}</Badge>{st.reason && st.k !== 'nochannel' ? <div className="muted" style={{ fontSize: 11 }}>{rowWhy(labels.reason, st.reason, st.k === 'queued')}</div> : null}<MovedNote moved={r.moved} /></td>
                     <td style={{ overflowWrap: 'anywhere' }}>{st.campaign || '—'}</td>
                     <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{r.vmFolder || '—'}</td>

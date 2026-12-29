@@ -14,7 +14,7 @@
  *  · 반환값에 비밀번호를 싣지 않는다 — 어느 후보였는지는 지문(fp)으로만.
  *  · **시한(`hooks.signal`)이 지나면 다음 걸음을 떼지 않는다**(v3.94 — 게스트 · ESXi 통로는 접속이 끊겨도 스스로 던지지 않는다): 걸음마다 신호를 보고,
  *    변경을 보내기 **전**이면 '닿지 못함 · 시한'(미변경), 보낸 **뒤**면 '변경 보냄 · 결과 모름'(sentAccounts) 으로 끝낸다. 시한 뒤에는 검증 · 되돌리기를 새로 시작하지 않는다.
- *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
+ *    (시한이 아니어도 같다 — 변경 결과를 모르고 확인도 하지 못했으면 '변경 보냄 · 결과 모름' 이다. '검증 대기' 는 바뀐 것이 분명할 때만: `pwrotatePass19` ①② 가 고정한다.)
  *  · **시도 기록(`attempts`)의 줄 하나는 서버가 센 실패(또는 맞음) 하나다**(v3.141 — 2차 반증 뒤 다시 세움). '값이 맞았는가' 와 '서버의 실패 횟수가 어떻게 됐는가' 는 다른 것이다: 판정은 `accounts` · `state` 가
  *    말하고, 시도 줄은 횟수만 말한다. 넣은 값마다 몇 줄인지는 **아래 비용 표에서만** 정하고 세 모드(점검 · 변경 · 검증)가 같은 표를 쓴다 — 부르는 쪽(실행기 · holds.js)은 다시 해석하지 않고 옮겨 적기만 한다.
  *    넣지 않은 값은 싣지 않는다(통로가 `sent:false` 를 알려 주면 그대로 믿는다). 인증에 넣지 않고 판정한 계정(해시 대조)은 줄이 없고 `noAuth` 를 단다.
@@ -30,8 +30,9 @@
  *  · **서버가 '그 계정이 잠겼다' 고 말하면 거부로 굳히지 않는다**(A-5): 잠긴 동안은 맞는 값도 거부된다. 시도로는 세고, 다음 후보를 넣지 않고 멈춘다(로그인 쪽의 잠금 표지와 같다).
  *  · '보냄' 을 적지 못하면(`hooks.onSent` 가 던짐) **보내지 않는다** — 그 계정은 실패(예정 값이 사라졌으면 `plan-missing` · 아니면 `internal`), 앞 계정의 결과는 그대로다(반증 B-2).
  */
-import { LOGIN, classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable, reasonText, UNANSWERED_LOGIN, WRONG_SERVER } from './classify.js';
+import { LOGIN, classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable, reasonText, TOLD_LOGIN, UNANSWERED_LOGIN, WRONG_SERVER } from './classify.js';
 import { suLogin, wordOf, escFails, SUDO_FAILS } from './linux.js';
+import { TARGET_MS } from './budget.js';
 import { HELD_REASON } from './acctHold.js';
 
 const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
@@ -85,17 +86,18 @@ const suName = (account) => (account === 'root' ? SU_ROOT : account);
 const closeQuiet = async (session) => { try { await session?.close?.(); } catch { /* 이미 닫힘 */ } };
 
 /* ── 비용 표 — 서버에 넣은 값마다 남는 시도 줄 ─────────────────────────────
- *   'ok' = 맞음(서버의 실패 횟수가 0 으로) · 'reject' = 거부(+1 · 값이 틀림) · 'unclear' = 답은 왔는데 가리지 못함(+1 · 다음에는 다른 후보를 먼저) · 'lost' = 알려 준 것이 없음(+1 — 답 없음 · 묻는 비용 · 잠김 …)
+ *   'ok' = 맞음(서버의 실패 횟수가 0 으로) · 'reject' = 거부(+1 · 값이 틀림) · 'unclear' = 답은 왔는데 가리지 못함(+1 · 다음에는 다른 후보를 먼저) · 'lost' = 알려 준 것이 없음(+1 — 답 없음 · 묻는 비용)
+ *   답은 왔는데 값의 일이 아닌 것도 줄로는 'lost' 다 — 까닭을 `by` 에 싣는다: 'told' = 잠김 · 다른 확인을 요구함 · 'more' = 그 값이 맞다고 밝힌 뒤 다른 확인을 요구함(다음에 넣을 차례가 달라진다 — holds.js)
  */
 /**
  * ① 통로의 로그인 · 확인, 그리고 su — 답 하나에 줄 하나(''= 인증에 넣지 않았다). 통로가 보냈는지(`sent`)를 알려 주면 그대로, 아니면 답의 종류로 본다.
  *   두 단계 인증은 값이 맞아도 실패 하나로 남는다: PAM 이 끝(account)까지 가지 않아 횟수가 0 으로 돌아가지 않는다(XA-3 — pam_tally2 실측: 점검마다 맞는 값이 쌓이는데 기록은 '맞음' 이었다). 만료는 끝까지 간다.
  */
 function rowOf(r) {
-  if (r.accepted === true) return r.login === 'more-auth' ? 'lost' : 'ok';
+  if (r.accepted === true) return r.login === 'more-auth' ? 'more' : 'ok';
   if (r.login === 'ok' || r.login === 'reject') return r.login;
   if (r.sent !== true && (r.sent === false || !UNANSWERED_LOGIN.has(r.login))) return '';
-  return r.login === 'error' ? 'unclear' : 'lost';
+  return r.login === 'error' ? 'unclear' : TOLD_LOGIN.has(r.login) ? 'told' : 'lost';
 }
 /**
  * ② `trySudo` 의 답 → [로그인 계정에, root 에] 쌓인 실패의 수. 방금 로그인에 쓴 값이라 거부여도 '틀린 값' 으로 굳히지 않는다(전부 'lost').
@@ -114,7 +116,7 @@ function sudoCost(s, n, probe, own) {
 const escCost = (r, esc) => (r.ok || r.atLogin === true ? 0 : r.blank === true ? Math.min(1, escFails(esc)) : r.code === 'auth-reject' || r.code === 'lockout' || r.up === false || (r.unknown === true && r.up !== true) ? escFails(esc) : 0);
 /** 시도 줄을 적는 곳. 지문이 없는 값(통로가 따로 인증하는 ESXi)은 적지 않는다. `by:'sudo'` = 로그인에 쓴 값을 sudo 에 넣거나 물어서 쌓인 것(그 값의 로그인은 막지 않는다 — holds.js). */
 function bookOf(rows) {
-  const put = (account, fp, result, n = 1, by = '') => { if (fp && result) for (let i = 0; i < n; i += 1) rows.push({ account, fp, result, ...(by ? { by } : {}) }); };
+  const put = (account, fp, word, n = 1, by = '') => { const said = word === 'told' || word === 'more'; const why = said ? word : by; if (fp && word) for (let i = 0; i < n; i += 1) rows.push({ account, fp, result: said ? 'lost' : word, ...(why ? { by: why } : {}) }); };
   return {
     rows, put,
     sudo: (account, fp, [mine, root]) => { put(account, fp, 'lost', mine, 'sudo'); put(SU_ROOT, fp, 'lost', root, 'sudo'); },
@@ -159,6 +161,8 @@ async function suCheck(session, probe, asRootSession, account, value) {
   return suLogin(await (asRootSession ? session.trySuDropped(account, value) : session.trySu(account, value)).catch(() => 'cut'));
 }
 
+/** 점검의 시한이 이만큼 남았을 때만 해시 대조를 더 한다 — 게스트 작업 한 번의 상한(45초 — chGuest.js)보다 길다. 덤으로 보는 것이 점검을 시한에 걸리게 하지 않는다(보지 못하면 ‘모름’ 이다). */
+const HASH_SPARE_MS = 50_000;
 /** `findRoot` 의 걸음 가운데 sudo 에 묻는 자리(나머지는 root 후보다). */
 const ASK_SUDO = Symbol('sudo');
 /**
@@ -233,7 +237,7 @@ async function findRoot(session, probe, login, t, book, gone) {
  * @param {object} ch 통로 — { open(t, account, password, {signal, onSecret, onLoginReject, pass, periodic, afterSend}) → {login, sent?, code?, accepted?, held?, session?}, validate(t, account, password, {signal, onSecret, pass, periodic, afterSend}) → login|{login, sent?, code?, accepted?, held?} }
  *   `tellsSecret: true` 인 통로는 **받은 비밀번호를 장비에 보내기 직전에 반드시 onSecret 을 부른다**(접속이 안 됨 · 인증서나 호스트 키에서 멈춤 · VM 이 꺼짐이면 부르지 않는다).
  *   그 순간을 모르면 앞에서 부르고, 나가지 않은 것이 나중에 분명해지면 `sent:false` 로 답한다.
- * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value, sure?:true}], rootMax?:number, sudoSelf?:boolean, sudoWho?:string, sudoAfter?:number|null,
+ * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value, sure?:true, cur?:true}], rootMax?:number, sudoSelf?:boolean, sudoWho?:string, sudoAfter?:number|null,
  *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, planFps?:{[account]:fp}, opts:{winMode, revert} }
  * @param {'precheck'|'change'} mode
  * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal, attempts?:Array, pass?:string|null, periodic?:boolean, loginNo?:()=>number}} [hooks] pass · periodic = `chOpts` ·
@@ -305,6 +309,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     } else { survey.escalation = 'root'; survey.isLocal = probe.accounts || {}; survey.deviceAccounts = probe.deviceAccounts || null; survey.isAdmin = probe.isAdmin ?? null; }   // isAdmin(ESXi) = vCenter 계정에 그 호스트의 로컬 계정을 바꿀 권한이 있는가 — 없음으로 읽혀도 제외하지 않고 메모로 알린다(runner)
     survey.cls = t.family === 'device' ? 'root-direct' : surveyClass(survey);
     if (rootFp) survey.rootFp = rootFp;
+    /** 승격에 넣은 값에 남은 실패(비용 표 ③)를 적는다. */
+    const noteEsc = (n, word = 'lost') => { if (survey.escalation === 'su') book.put(SU_ROOT, rootFp, word, n); else book.put(login.account, loginFp, 'lost', n, 'sudo'); };
 
     // 3) 바꿀 계정 정하기(로컬 계정만 — H1)
     const wantSet = [];
@@ -330,6 +336,13 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (!exclude && !accounts.length) exclude = skippedAccounts[0]?.why || 'nothing-to-change';
 
     const barred = NOT_READ.has(exclude) ? 'unreachable' : 'excluded';   // 못 읽음은 '바꿀 수 없음' 이 아니다 — 다시 점검하거나 다시 대기로 돌린다
+    // 원장이 아는 root 의 값이 지금도 맞는가 — **sudo 로 올라간 서버**에서만 본다(su 로 올라갔으면 그 su 가, root 로 들어갔으면 그 로그인이 이미 답했다). 로그인 시도가 아니라 해시 대조라 실패가 쌓이지 않는다.
+    //   보지 않던 판은 사람이 root 를 바꾼 물리 서버를 알아채지 못해, 같은 작전이 root 를 건너뛴 채 '변경됨' 으로 끝났다(재현 K-3 — 직접 로그인의 거부는 근거가 아니다: 원격 로그인을 막아 둔 sshd 는 맞는 값도 거부한다)
+    const known = mode === 'precheck' && !exclude && (survey.escalation === 'sudo' || survey.escalation === 'sudo-nopasswd') ? list(t.rootTries).find((x) => x?.cur === true) : null;
+    if (known && typeof session.verifyHash === 'function' && !gone() && Date.now() - t0 < TARGET_MS.precheck - HASH_SPARE_MS) {
+      const [h, n] = await hashCheck(session, { escalation: survey.escalation, loginPw, rootPw, account: 'root', value: known.value }); noteEsc(n);
+      if (h === 'ok' || h === 'reject') survey.rootCur = h === 'ok';   // 대조하지 못했으면(도구가 없다 · 잠긴 칸) 싣지 않는다 — 모름은 '다르다' 가 아니다
+    }
     if (mode === 'precheck') return out(exclude ? barred : 'pending', exclude, { survey });
     if (exclude || !surveyChangeable(survey.cls)) return out(barred, exclude || 'no-escalation', { survey });
 
@@ -342,12 +355,10 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     for (const a of order) if (typeof t.plan?.[a] !== 'string' || !t.plan[a]) return out('failed', 'plan-missing', { survey });
     const results = []; const locked = new Set();
     let unsure = null;   // 보냈는데 결과를 모르는 계정 — { account, reason }
-    /** 승격에 넣은 값에 남은 실패(비용 표 ③)를 적는다. */
-    const noteEsc = (n, word = 'lost') => { if (survey.escalation === 'su') book.put(SU_ROOT, rootFp, word, n); else book.put(login.account, loginFp, 'lost', n, 'sudo'); };
     /** 변경 한 번 — 승격이 거부됐거나 결과를 모르면 그 몫까지 적는다. */
     const send = async (p) => {
       const r = await session.change({ escalation: survey.escalation, loginPw, rootPw, signal, ...p }).catch(thrown);
-      noteEsc(escCost(r, survey.escalation), r.code === 'auth-reject' ? 'unclear' : 'lost');
+      noteEsc(escCost(r, survey.escalation), r.code === 'auth-reject' ? 'unclear' : r.code === 'lockout' ? 'told' : 'lost');
       return r;
     };
     /**
@@ -391,7 +402,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (!session.viaManager && !self && t.family === 'linux' && ch.validateNeedsLogin !== true) ({ v, how, noAuth } = await confirmLinux(a, newValue, ch1));   // 확인이 연 로그인을 쓰는 통로는 검증 단계(`check`)와 같이 그 통로의 확인으로
       else {
         // 로그인 계정 자신은 새 접속이 곧 확인이다 — 관리자 경유 재설정(ESXi)에는 로그인 계정이라는 개념이 없다
-        const r = await askCh(ch, (onSecret) => (!session.viaManager && self ? ch.open(t, a, newValue, { ...chOpts(hooks, signal, true), onSecret }) : ch.validate(t, a, newValue, { ...chOpts(hooks, signal, true), onSecret })));
+        const r = await askCh(ch, (onSecret) => { const o = { ...chOpts(hooks, signal, true), onSecret }; return !session.viaManager && self ? ch.open(t, a, newValue, o) : session.validate ? session.validate(a, newValue, o) : ch.validate(t, a, newValue, o); });   // 세션이 제 확인을 가지면 그것으로(ESXi — 방금 읽은 관리 주소)
         await closeQuiet(r.session); block.note(r); if (r.login === 'pw-unasked') unasked.add(a);
         answer(a, newFp, r); v = authOf(r); code = r.code;
       }
@@ -550,7 +561,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
       const raised = (b, n) => b.put(t.via.account, t.via.fp, 'lost', n, 'sudo');   // 승격에 넣은 값의 몫 — 확인할 값은 인증에 넣지 않는다
       log.out(v, rowsOf((b) => raised(b, escFails(r.esc))));
       const [h, n] = await hashCheck(s.session, { escalation: r.esc, loginPw: t.via.value, account: v.account, value: v.value });
-      log.back(v, true);
+      log.back(v, h === 'ok' || h === 'reject');          // 대조하지 못했으면(도구 없음 · 승격 거부) 그 값은 인증에 쓰이지 않았다 — ‘보냈는데 답을 모르는 값’ 으로 적지 않는다
       if (n) { raised(book, n); r.esc = null; }           // 승격이 거부됐거나 답이 없다 — 이 길을 다시 쓰지 않는다
       if (h === 'ok' || h === 'reject') return { login: h, noAuth: true };
       if (gone()) return { login: 'error' };

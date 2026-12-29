@@ -42,6 +42,12 @@ export function isPlaceholderTag(tag) {
 
 /** 같은 장비인가를 견주는 서비스 태그 열쇠 — 빈 값 · 자리표시 값이면 ''(견줄 수 없다). 등록부 색인 · 스캔 · 일괄 변경의 같은 장비 판정이 함께 쓴다. */
 export const tagKey = (v) => { const t = String(v ?? '').trim().toLowerCase(); return t && !isPlaceholderTag(t) ? t : ''; };
+/**
+ * 그 장비 **하나만의** 표지로 믿을 수 있는 서비스 태그 · 일련번호(소문자 · 아니면 ''). 글자와 숫자가 섞인 7~32자만이다 — 자리표시 문구 · '0123456789' 와 HPE 의 주문 번호(‘867959-B21’ — 같은 모델이면 모두 같다 · idrac/registry.js correctHpeServiceTag 가 뒤에 고친다)는 아니다.
+ *  블레이드는 섀시 번호가 올 수 있어, **같다**고 하려면 이름이나 주소도 같아야 한다. **다르다**(otherUnit)는 둘 다 알 때만이다 — 한쪽이라도 모르면 가리지 않는다.
+ */
+export const unitTag = (v) => { const x = String(v ?? '').trim().toLowerCase(); return /^[a-z0-9]{7,32}$/.test(x) && /[a-z]/.test(x) && /\d/.test(x) ? x : ''; };
+export const otherUnit = (a, b) => { const x = unitTag(a); const y = unitTag(b); return !!x && !!y && x !== y; };
 
 /**
  * 판정기(순수). rows = 서비스 태그 · 법인이 있는 행(대상 · 대상이 아닌 서버 · 엣지 보관분 대상) · overlapTags = 이 노드 겹침 목록의 태그 ·

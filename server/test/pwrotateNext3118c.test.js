@@ -300,7 +300,7 @@ test('저장할 수 없는 엣지 — 바꾼 비밀번호를 자기 등록부에
   try {
     reset(); servers.set('x:sg', { root: OLD }); BM.listBmServersRaw(); brk(); seenPaths.length = 0; let p = job();
     const last = await asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce()); assert.equal(last.ok, false); assert.equal(last.notStarted, true); assert.match(last.error, /저장할 수 없습니다: 키볼트 저장소/);
-    let r = await p; assert.equal(r.ok, false); assert.equal(r.notSent, true); assert.equal(r.afterGo, undefined, '승인 전이라 결과 모름이 아니다'); assert.match(r.reason, /자기 포탈에 저장할 수 없어 실행하지 않았다/); assert.match(r.reason, /그 엣지의 서버 등록부\(설정 › 키볼트\)를 쓰지 못했습니다\(그 엣지의 키볼트 화면이 까닭을 말합니다/, '엣지가 보낸 저장처와 까닭 코드로 어디를 고칠지 말한다');
+    let r = await p; assert.equal(r.ok, false); assert.equal(r.notSent, true); assert.equal(r.afterGo, undefined, '승인 전이라 결과 모름이 아니다'); assert.match(r.reason, /자기 포탈에 저장할 수 없어 실행하지 않았다/); assert.match(r.reason, /그 엣지의 서버 등록부\(설정 › 보안 › 키볼트\)를 쓰지 못했습니다\(그 엣지의 키볼트 화면이 까닭을 말합니다/, '엣지가 보낸 저장처와 까닭 코드로 어디를 고칠지 말한다');
     assert.deepEqual(seenPaths, ['GET pwrotate-ops?startAck=1', 'POST pwrotate-result'], '시작 승인을 받지 않는다'); assert.equal(touched('x:sg'), 0);
     // 저장할 것이 없는 묶음(저장된 계정이 다름 · 갱신을 끈 회차 · 점검)은 막지 않는다
     for (const o of [{ account: 'ops' }, { args: { credSync: false } }, { kind: 'precheck' }]) assert.equal(await W.storeBlocksJob({ kind: o.kind || 'change', args: { credSync: true, targets: [{ key: 'x:sg', kind: 'bm-linux', host: '10.7.9.9', port: 22 }], ...o.args }, secretArgs: { targets: { 'x:sg': { plan: { [o.account || 'root']: 'n' } } } } }), null, JSON.stringify(o));

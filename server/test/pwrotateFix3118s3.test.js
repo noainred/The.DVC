@@ -79,8 +79,8 @@ test('F3 닫힌 회차 상자에 재검증 단추 — 열린 회차의 단추와
   const run = web('pwrotate', 'PwRun.jsx');
   // 단추는 한 번만 정의한다(문구 · 요청이 두 벌로 갈리지 않는다)
   assert.equal((run.match(/>변경된 서버 재검증</g) || []).length, 1);
-  // v3.141 F-18: 잠그는 까닭은 lock 하나가 정한다(도는 중 · 변경된 서버 0대 · OTP 6자리 전 — 까닭은 title)
-  assert.match(run, /const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" \{\.\.\.lock\(runLock, !cnt\('changed'\) && '[^']+'\)\} onClick=\{\(\) => post\('verify', 'verify', \{ re: true \},/);
+  // v3.141 F-18: 잠그는 까닭은 lock 하나가 정한다(도는 중 · 재검증이 볼 서버 0대 · OTP 6자리 전 — 까닭은 title)
+  assert.match(run, /const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" \{\.\.\.lock\(runLock, !recheckLeft\(op\) && '[^']+'\)\} onClick=\{\(\) => post\('verify', 'verify', \{ re: true \},/);
   assert.equal((run.match(/\{reverifyBtn\}/g) || []).length, 2, '열린 회차의 ⑥ 상자 + 닫힌 회차 상자');
   const at = run.indexOf('<div data-pw-closed=""');
   const box = run.slice(at, run.indexOf('{op.corps.length > 1 ?', at));
@@ -145,8 +145,8 @@ test('F5 다시 판정으로 실제 갱신될 수 있는 종류 — credsync 의
   assert.ok(Object.isFrozen(O.REJUDGE_KINDS));
 });
 
-test('F5 opView — sharedRejudge 를 종류에서 내려 준다(iDRAC · ESXi 는 거짓) · 화면은 그 칸으로만 단추를 열고 종류 이름을 박지 않는다', async () => {
-  const os1 = await mkOp('S3 F5 os', rowsOf(['bm:f5a']));
+test('F5 opView — sharedRejudge 를 종류와 방식에서 내려 준다(iDRAC · ESXi 는 단일 비밀번호여도 거짓) · 화면은 그 칸으로만 단추를 열고 종류 이름을 박지 않는다', async () => {
+  const os1 = await mkOp('S3 F5 os', rowsOf(['bm:f5a']), { method: 'single', singleScope: 'all' });   // v3.141(5H-10): 서버마다 다른 값을 쓴 회차는 다시 판정해도 갱신되지 않는다 — pwrotateWords3141.test.js
   const v = await O.opView(os1.id);
   assert.equal(v.sharedStore, true); assert.equal(v.sharedRejudge, true);
   const db = await D.pwDb();

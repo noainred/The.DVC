@@ -14,6 +14,7 @@ import { reqTimeoutMs } from '../agent/envTimeout.js';
 import { withDeadline, deadlineMs } from '../util/deadline.js';
 import { checkPeer, peerApproveWhere } from '../security/peerTrust.js';
 import { sendGate } from '../util/sendGuard.js';
+import { octalHost, OCTAL_HOST_TEXT } from '../util/ipv4.js';
 // v2.605(감사 TIM2605-04 — 재현): 'Number(env) || 기본값' 은 음수·2^31 초과를 통과시켜 setTimeout 이 1ms 가 됐다 —
 //   SSH_EXEC_TIMEOUT_MS=3000000000 이면 모든 SSH 수집(스토리지·SAN·PDU·베어메탈)의 exec 가 2ms 만에 '타임아웃' 이었다.
 //   [1초, 30분] 에 가둔다(빈 값·0·비숫자는 기본값).
@@ -250,10 +251,11 @@ export const SSH_PARTIAL_CAP_TEXT = 'SSH 인증 실패(authentication failed) �
 /** 28회차: 한 접속에서 비밀번호로 답하는 수의 상한(password 방식 · k-i 프롬프트 하나하나). */
 export const PW_ANSWER_MAX = 2;
 //   병합(main v3.130 partialAuth): 부분 성공 뒤의 오류에는 'partialAuth' 표지도 단다(pwrotate chSsh 가 'more-auth' 로 가른다 · 비밀번호는 맞았다).
+//   v3.141(6E 반증 R3 — 재현): 부분 성공이 없던 답 상한 둘(cap · capfirst)에는 'askCap' 표지도 단다 — 서버가 물은 것은 비밀번호뿐이라 '2단계 인증을 요구함' 이라 할 근거가 없다(비밀번호만 보는 서버가 거부하고 다시 물어도 이 자리다).
 function sshSecondFactorError(kind = 'partial') {
-  if (kind === 'cap') return Object.assign(new Error(SSH_ASK_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, pwVerdictUnknown: true });
+  if (kind === 'cap') return Object.assign(new Error(SSH_ASK_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, askCap: true, pwVerdictUnknown: true });
   if (kind === 'partialcap') return Object.assign(new Error(SSH_PARTIAL_CAP_TEXT), { level: 'client-authentication', code: 'SSH_ASK_CAP', sshSecondFactor: true, partialAuth: true });
-  if (kind === 'capfirst') return Object.assign(new Error(SSH_ASK_CAP_FIRST_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });   // 보내지 않음 — 'first' 와 같은 꼴(문구에 인증 실패 낱말 없음 · 21회차 R21-M1)
+  if (kind === 'capfirst') return Object.assign(new Error(SSH_ASK_CAP_FIRST_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, askCap: true });   // 보내지 않음 — 'first' 와 같은 꼴(문구에 인증 실패 낱말 없음 · 21회차 R21-M1)
   if (kind === 'later') return Object.assign(new Error(SSH_LATER_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR_UNSURE', sshSecondFactor: true, pwVerdictUnknown: true });
   if (kind === 'first') return Object.assign(new Error(SSH_FIRST_FACTOR_CODE_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
   return Object.assign(new Error(SSH_SECOND_FACTOR_TEXT), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
@@ -310,6 +312,10 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
   // 17회차(R16-L2): 부분 성공 뒤의 keyboard-interactive 인가(한 번만 처리기가 표지) · 비밀번호가 아닌 것을 물어 답하지 않고 끝냈나
   let afterPartial = false;
   let secondFactorRefused = '';   // '' | 'partial'(부분 성공 뒤) | 'first'(첫 대화 — 보내지 않음) | 'later'(둘째 대화부터 — 비밀번호는 보냄) | 'cap' · 'capfirst' · 'partialcap'(답 상한 — 28 · 29 · 30회차)
+  let noMethod = false;   // v3.141(7E-2): 서버가 알린 방식에 password 도 keyboard-interactive 도 없어 **아무 방식도 시작하지 않고** 끝냈다(한 번만 처리기) — 오류에 표지 `noPwMethod`. 시작한 로그인이 묻지도 않고 거부된 것과 ssh2 의 글이 같다
+  let pwRight = 0;   // v3.141(6E 반증 R1 — 재현): 부분 성공을 들은 때까지 비밀번호로 답한 수. 그 뒤에 더 답했으면(pwAnswers 가 더 크면) 그 답은 받아들였다는 말을 듣지 못했다 — 2단계 자리의 틀린 답으로 셌을 수 있다
+  /** 부분 성공을 들은 접속의 오류에 다는 표지 — partialAuth: 비밀번호는 맞았다 · pwAgain: 그 뒤에 비밀번호로 더 답했다(그 답의 결말은 모른다). */
+  const noted = (e) => { try { if (noMethod) e.noPwMethod = true; if (partialAuth) { e.partialAuth = true; if (pwAnswers > pwRight) e.pwAgain = true; } } catch { /* 표지만 없다 */ } return e; };
   let kiAsked = 0; let emptyAnswered = 0; let pwAnswers = 0;   // pwAnswers — 28회차: 이 접속에서 비밀번호로 답한 수(password 방식 · k-i 프롬프트)   // emptyAnswered — 25회차 R25-L1: 판정한 대화에서 빈 프롬프트에 답한 수(한 번까지)                // 19회차(결정 ③): 이 접속에서 프롬프트가 하나 이상인 keyboard-interactive 대화 수(안내만 있는 대화는 세지 않는다)
   const say = (msg, level) => { try { trace?.(msg, level); } catch { /* */ } };
   return new Promise((resolve, reject) => {
@@ -350,7 +356,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         try { conn.end(); } catch { /* */ }
         return reject(he);
       }
-      if (secondFactorRefused) { try { conn.end(); } catch { /* */ } return reject(sshSecondFactorError(secondFactorRefused)); }   // 17회차 R16-L2: 우리가 끝낸 2단계 — 끊김 오류로 바꾸지 않는다
+      if (secondFactorRefused) { try { conn.end(); } catch { /* */ } return reject(noted(sshSecondFactorError(secondFactorRefused))); }   // 17회차 R16-L2: 우리가 끝낸 2단계 — 끊김 오류로 바꾸지 않는다
       say(`SSH 오류: ${e.message}${e.level ? ` (level=${e.level})` : ''}${e.code ? ` code=${e.code}` : ''} +${Date.now() - t0}ms`, 'error');
       // 구형 알고리즘 폴백 — 협상 실패에만, 1회만.
       if (LEGACY_FALLBACK && LEGACY_ALGOS && !_legacy && NO_MATCH.test(e.message || '')) {
@@ -359,8 +365,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         connect({ host, port, username, password, privateKey, passphrase, readyTimeout, signal, trace, verbose, _legacy: true, singlePasswordAttempt, onPasswordSent, onKeySent, maySend, lookup, strictLogin }).then(resolve, reject);
         return;
       }
-      if (partialAuth) try { e.partialAuth = true; } catch { /* 표지만 없다 */ }
-      reject(e);
+      reject(noted(e));
     });
     // 준비(ready) 전에 연결이 닫히면(서버가 핸드셰이크/인증 중 소켓을 끊는 경우 ssh2 는 'error' 없이 'close' 만 낼 수 있다)
     // 반드시 reject 한다 — 안 하면 이 Promise 가 영원히 미결로 남아 호출자가 매달린다(v2.421 CI 에서 실제 발생:
@@ -370,7 +375,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     conn.once('error', () => { settled = true; });
     conn.on('close', () => {
       if (trace) say(`SSH 연결 종료 +${Date.now() - t0}ms`, 'debug');
-      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(held || (hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? sshSecondFactorError(secondFactorRefused) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)'))); }
+      if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); reject(held || (hk && !hk.ok ? sshHostKeyError(hk) : secondFactorRefused ? noted(sshSecondFactorError(secondFactorRefused)) : new Error('SSH 연결이 준비 전에 닫혔습니다(서버가 세션을 끊음 — 접속 제한/알고리즘/배너 확인)'))); }
     });
     if (trace) {
       conn.on('banner', (msg) => say(`서버 배너: ${String(msg).trim().slice(0, 300)}`));
@@ -482,7 +487,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
         const hasPw = typeof password === 'string';
         auth.authHandler = (left, partial) => {
           step += 1;
-          if (partial === true && pwSentNoted) partialAuth = true;   // 아무것도 보내기 전의 '부분 성공'(none 을 받아 준 척하는 서버)은 비밀번호가 맞다는 뜻이 아니다
+          if (partial === true && pwSentNoted) { partialAuth = true; pwRight = pwAnswers; }   // 아무것도 보내기 전의 '부분 성공'(none 을 받아 준 척하는 서버)은 비밀번호가 맞다는 뜻이 아니다
           if (step === 1) return 'none';
           if (!Array.isArray(left) || !hasPw) return false;
           if (step > 2 && partial !== true) return false;   // 비밀번호(또는 k-i 답)가 완전히 거부됨 — 다른 방식으로 다시 보내지 않는다
@@ -490,6 +495,7 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
           else say(`부분 성공 — 서버가 다음 방식을 더 요구: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');
           if (left.includes('password') && !used.has('password')) { if (!go()) return false; used.add('password'); notePwSent(); pwAnswers += 1; return 'password'; }   // 병합(main v3.131.4): 보내기 직전에 부른 쪽의 판정
           if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); afterPartial = step > 2; return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기) · 17회차: 부분 성공 뒤면 비밀번호 프롬프트에만 답함
+          noMethod = step === 2;   // 첫 목록에 둘 다 없다(위에서 고르지 못했다) — 부분 성공 뒤에 고를 것이 없는 것은 아니다
           return false;
         };
       }
@@ -1059,6 +1065,7 @@ export function isSshAuthError(err) {
 }
 
 export async function withSsh(creds, fn, { signal = creds?.signal } = {}) {
+  if (octalHost(creds?.host)) throw new Error(OCTAL_HOST_TEXT);
   const conn = await connect({ ...creds, signal });
   const log = [];
   const trace = typeof creds?.trace === 'function' ? creds.trace : null;

@@ -178,7 +178,8 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   if (prev.ok) created = rekeyCreated(created, a.rows);   // 새로 만든 항목을 적기 전에 — 옛 이름을 이번 판의 새 서버가 쓰면 이름이 바뀐 항목의 기록을 덮는다
   const osBefore = new Set(Dx.BM.listBmServersRaw().map((s) => String(s.id)));
   const idrBefore = new Set(Dx.IDR.loadRegistry().map((s) => String(s.id)));
-  const res = applyOnboard(a.rows, { D: Dx, by: 'central-deploy', now, isEdge: true });
+  // 따로 확인할 행(분석 needConfirm)도 넣는다 — 여기에는 확인할 사람이 없어, 보류하면 중앙이 정한 행이 영영 적용되지 않는다. 확인은 파일을 올린 포탈에서 받는다
+  const res = applyOnboard(a.rows, { D: Dx, by: 'central-deploy', now, isEdge: true, confirmed: new Set(a.rows.map((r) => r.line)) });
   // 반증 F7: 만든 항목은 **적용 전후 비교**로 남긴다 — 중간(iDRAC 단계) 실패여도 이미 만든 OS 항목이 '손으로 만든 것' 으로 바뀌지 않게.
   const rowNames = new Set(a.rows.filter((r) => r.plan).map((r) => lc(r.name)));
   for (const s0 of Dx.BM.listBmServersRaw()) if (!osBefore.has(String(s0.id)) && rowNames.has(lc(s0.name))) created[lc(s0.name)] = { ...(created[lc(s0.name)] || {}), os: s0.id };

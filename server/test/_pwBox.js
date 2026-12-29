@@ -3,7 +3,7 @@
  *
  * 부르는 시험 파일은 **첫 import** 로 `./_isolateConfig.js` 를 부른 뒤 `const box = await pwBox('꼬리표')` 를 한 번만 한다(설정 폴더를 정하고 모듈을 불러온다).
  * 가짜 서버 한 대: { acc:{계정:값} · noDirect:[계정](직접 로그인 막힘) · dir:[계정](디렉터리 계정) · sudo · suBroken · down(닿지 못함 — 글자면 통로가 말하는 까닭: 'other-vcenter' 등) · probeFail(점검이 실패) · family,
- *   probe(점검 결과에 덮을 칸 — sudoAsk · su · uid …) · su:(계정, 값, 이름을 적는 함수) => su 의 답 · hash(true 면 해시 대조가 된다) ·
+ *   probe(점검 결과에 덮을 칸 — sudoAsk · su · uid …) · su:(계정, 값, 이름을 적는 함수) => su 의 답 · hash(true 면 해시 대조가 된다 · 글자면 그 답 — 'unknown' = 대조할 도구가 없음) ·
  *   change: 'ok'(기본) | 'lost'(바꾸고 결과를 못 받음) | 'lost-same'(바꾸지 않고 결과를 못 받음) | 'policy'(거절) | 'error'(명령 오류 — 바꾸지 않음) | 함수 }. `log` = 보낸 인증 열(통로:계정/값 번호) · `changed` = 변경 명령을 받은 계정.
  */
 import fs from 'node:fs';
@@ -40,9 +40,11 @@ export async function pwBox(tag, { source = '' } = {}) {
       const sv = srvOf(t); if (!sv || sv.down) return shut(sv);
       (sv.log ||= []).push(`${kind}:${account}/${num(password)}`);
       if (sv.acc[account] !== password || sv.noDirect?.includes(account)) return { login: 'reject' };
-      return { login: 'ok', session: { persistent: true, family: t.family,
+      // 게스트 · WinRM 통로는 명령마다 로그인한다(chGuest.js · chWinrm.js) — 연 뒤에 다른 통로가 비밀번호를 바꾸면 그 뒤의 명령은 거부된다
+      const keeps = kind !== 'guest' && kind !== 'winrm'; let cred = password; const refused = () => { if (keeps || sv.acc[account] === cred) return false; sv.log.push(`${kind}:${account}/거부`); return true; };
+      return { login: 'ok', session: { persistent: keeps, family: t.family,
         async probe(accts) {
-          if (sv.probeFail) throw new Error('점검 실패(시험)');
+          if (sv.probeFail || refused()) throw new Error('점검 실패(시험)');
           const o = {}; for (const a of accts) o[a] = sv.dir?.includes(a) ? 'directory' : sv.acc[a] != null ? 'local' : 'missing';
           if (t.family === 'windows') return { isAdmin: true, isDc: false, builtinAdmin: 'Administrator', domain: false, accounts: o };
           if (t.family === 'device') return { accounts: o, deviceAccounts: 2 };
@@ -51,16 +53,17 @@ export async function pwBox(tag, { source = '' } = {}) {
         async trySudo() { return sv.sudo || 'not-allowed'; },
         async trySu(a, pw) { if (sv.suBroken) return 'error'; sv.log.push(`${kind}:su ${a}/${num(pw)}`); return sv.su ? sv.su(a, pw) : sv.acc[a] === pw ? 'ok' : 'reject'; },
         async trySuDropped(a, pw) { sv.log.push(`${kind}:sud ${a}/${num(pw)}`); return sv.su ? sv.su(a, pw) : sv.acc[a] === pw ? 'ok' : 'reject'; },
-        ...(sv.hash ? { async verifyHash(p) { sv.log.push(`${kind}:hash ${p.account}`); return sv.acc[p.account] === p.value ? 'ok' : 'reject'; } } : {}),
+        ...(sv.hash ? { async verifyHash(p) { sv.log.push(`${kind}:hash ${p.account}`); return sv.hash !== true ? sv.hash : sv.acc[p.account] === p.value ? 'ok' : 'reject'; } } : {}),
         async change(p) {
+          if (refused()) return { ok: false, code: 'auth-reject', atLogin: true };
           (sv.changed ||= []).push(p.account);
-          const how = typeof sv.change === 'function' ? sv.change(p) : sv.change || 'ok';
+          const how = await (typeof sv.change === 'function' ? sv.change(p) : sv.change || 'ok');
           if (how === 'policy') return { ok: false, code: 'policy-reject' };
           if (how === 'error') return { ok: false, code: 'change-error' };
           if (how !== 'lost-same') sv.acc[p.account] = p.newValue;
           return how === 'ok' ? { ok: true } : { ok: false, unknown: true };
         },
-        rekey() {}, async close() {} } };
+        rekey(v) { cred = v; }, async close() {} } };
     },
     async validate(t, a, pw) { const sv = srvOf(t); if (!sv || sv.down) return shut(sv); return sv.acc[a] === pw ? 'ok' : 'unknown'; },
   });
@@ -88,7 +91,7 @@ export async function pwBox(tag, { source = '' } = {}) {
   /** 원장 칸의 값(시험에서만 연다). */
   const val = async (key, account, field = 'cur') => { const r = led(key, account); if (!r?.[field]) return null; return openStrict(r[field]).value; };
   /** 시간이 흐른 것처럼 — 시도 기록 · 보류(답을 받지 못한 시도) · 원장 이력을 함께 옛날로 옮긴다(이력을 두고 가면 거부가 '보내기 전' 의 것이 된다 — `runner.verifyInput`). */
-  const age = (ms) => { for (const t of ['attempts', 'attempt_holds', 'ledger_hist', 'ledger_stale', 'reverify_sent']) db.run(`UPDATE ${t} SET ts = ts - ?`, ms); db.run('UPDATE ledger SET verified_at = verified_at - ? WHERE verified_at IS NOT NULL', ms); };   // 확정한 시각도 함께 — 거부와 확정의 앞뒤를 견주는 규칙이 있다(ledger.attemptState)
+  const age = (ms) => { for (const t of ['attempts', 'attempt_holds', 'ledger_hist', 'ledger_stale', 'reverify_sent']) db.run(`UPDATE ${t} SET ts = ts - ?`, ms); db.run('UPDATE attempt_holds SET put_at = put_at - ? WHERE put_at IS NOT NULL', ms); db.run('UPDATE ledger_stale SET login = login - ? WHERE login IS NOT NULL', ms); db.run('UPDATE ledger SET verified_at = verified_at - ? WHERE verified_at IS NOT NULL', ms); };   // 확정한 시각도 함께 — 거부와 확정의 앞뒤를 견주는 규칙이 있다(ledger.attemptState)
   const precheck = async (id, o = {}) => { const r = await R.startPrecheck(id, o); await r.done; return r; };
   const plan = (id, secrets = {}) => R.makePlan(id, secrets, { by: 'alice' });
   const wave = async (id, o = {}) => { const r = await R.startWave(id, { by: 'alice', ...o }); await r.done; return r; };

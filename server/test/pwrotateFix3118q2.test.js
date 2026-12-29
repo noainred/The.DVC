@@ -310,7 +310,8 @@ test('배선 4 다시 판정 — 거절 · 건너뜀 사유는 서버 문구 그
   // 화면에는 그 코드 · 문구가 없다(서버가 준 note / reason 만 쓴다)
   for (const f of ['PwRun.jsx', 'pwText.js', 'pwCommon.jsx']) { const s = web(f); for (const code of ['no-store', 'unchecked-store', 'op-open']) assert.equal(s.includes(code), false, `${f}: ${code}`); for (const text of Object.values(CS.REJUDGE_CODES)) assert.equal(s.includes(text), false, f); }
   const runJsx = web('PwRun.jsx');
-  assert.match(runJsx, /\$\{x\.note \? ` \$\{x\.note\}` : ''\}`;\s*const r = await act\.run\('rejudge'/);
+  assert.match(runJsx, /\$\{x\.note \? `\. \$\{x\.note\}` : ` — 갱신 [^`]+`\}`;\s*const r = await act\.run\('rejudge'/);   // 문장이 저장처마다의 수를 말하면 합계를 또 적지 않는다(v3.141 H-1)
+  assert.match(runJsx, /setCloseNote\(\{ ok: !\(Number\(r\.failed\) > 0 \|\| r\.reasons\?\.\['registry-unreadable'\] > 0\), text: text\(r\) \}\)/);   // 못 읽어 확인하지 못했으면 초록이 아니다
   assert.match(web('pwCommon.jsx'), /setMsg\(\{ ok: false, text: r\.reason \|\| '처리하지 못했습니다' \}\)/);
   // 닫힌 회차 상자 · 확인 창의 안내: 다시 판정이 갱신하는 것은 로그인 확인이 되는 저장 계정(OS 공통 계정)뿐
   assert.equal((runJsx.match(/다시 판정은 로그인 확인이 되는 저장 계정\(OS 공통 계정\)만 갱신합니다/g) || []).length, 2);

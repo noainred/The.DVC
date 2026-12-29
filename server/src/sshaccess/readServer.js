@@ -25,7 +25,7 @@ import { noteCredUse } from './outcome.js';
 import { authStopText } from '../util/authGuard.js';
 // 점검 3회차 R3S-2: 일괄 문 · 열쇠는 무의존 leaf 하나(credGate.js) — 두 폴러(bm-storage · bm-usage)가 주기마다 같은 문을 쓴다. 예전 이름으로도 내보낸다(batch.js · 시험).
 import { makeCredGate, credKey } from './credGate.js';
-import { markPwUnproven, wasPwUnproven, pwUnprovenLogin } from './loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
+import { markPwUnproven, wasPwUnproven, pwUnprovenLogin, noPwLoginText, pwUnsentLogin, pwUnsentWhy, NO_PW_LOGIN } from './loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
 export { makeCredGate, credKey };
 /*
  * 점검 2회차 C1(재현 — 폴러 1회 정지 뒤 서버 명령 3번 → 틀린 비밀번호 +3): 서버 단독 비밀번호(공통 계정 · 키 아님)는 일괄 문(한 일괄 동안)만 지났다 —
@@ -86,12 +86,15 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
     // unproven — 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(sshaccess/loginMark.js): 읽은 것은 그대로 돌려주되 계정 탐침 · 정지 기록 · 사용 기록에 '통함' 으로 넣지 않는다
     //   19회차 PN-L2: 그 순간 문(일괄 문 · 계정 탐침)의 탐침 자리를 판정 없이 놓는다(hooks.unproven — 묻지 않는 서버끼리 하나씩 줄 서지 않게)
     let logged = false; let pwSent = false; let keySent = false; let unproven = false; const mk = (o) => (unproven ? markPwUnproven(o) : o);   // keySent — 키를 실제로 냈다(19회차 PN-L8)
+    // v3.141: 비밀번호를 보내지 않은 채 끝났다(pwUnsent — 두 문이 본다) — 비밀번호 로그인을 받지 않는 서버면 거부가 아니다(loginMark)
+    const ended = (e) => { const denied = !logged && isSshAuthError(e); const how = { denied, privateKey: srv.privateKey, sent: pwSent }; const noPw = noPwLoginText(e, how);
+      return { error: noPw || String(e?.message || e), authFailed: denied && !noPw, noPwLogin: !!noPw, pwUnsent: pwUnsentLogin(how), unsentWhy: pwUnsentWhy(e, how) }; };
     return withDeadline(deadlineMs, (sig) => withSsh({ host: String(srv.host), port: Number(srv.port) || 22, username: srv.username || 'root', password: srv.password || '',
       privateKey: srv.privateKey, passphrase: srv.passphrase, readyTimeout: READ_LOGIN_TIMEOUT_MS, singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; }, onKeySent: () => { keySent = true; }, signal: signal ? AbortSignal.any([sig, signal]) : sig },
     async ({ exec }) => { logged = true; noteLogin(srv); unproven = pwUnprovenLogin({ privateKey: srv.privateKey, sent: pwSent, keySent }); if (unproven) try { hooks?.unproven?.(); } catch { /* */ } return { out: await exec(step.command, step.timeoutMs, { partial: true, maxBytes: step.maxBytes }) }; })
       // 로그인에 성공하면 명령이 시한 · 상한에 걸려도 ok(탐침 판정 — 비밀번호는 맞았다)
       .then((x) => mk({ ok: true, out: x.out }))
-      .catch((e) => mk({ ok: false, error: String(e?.message || e), hostkey: isSshHostKeyError(e), notConnected: isSshHostKeyError(e), authFailed: !logged && isSshAuthError(e), timeout: sig.aborted || !!signal?.aborted, loggedIn: logged, passwordSent: pwSent && !logged })), '서버 읽기 시한 초과')
+      .catch((e) => mk({ ok: false, ...ended(e), hostkey: isSshHostKeyError(e), notConnected: isSshHostKeyError(e), timeout: sig.aborted || !!signal?.aborted, loggedIn: logged, passwordSent: pwSent && !logged })), '서버 읽기 시한 초과')
       .catch((e) => mk({ ok: false, error: String(e?.message || e), timeout: true, loggedIn: logged, passwordSent: pwSent && !logged }));
   };
   // v3.25(3단계): Windows 단계 지정이 WinRM 이면 WinRM HTTPS + NTLM 으로(비밀번호만 — resolveOsAuth(winrm) 가 키를 쓰지 않게 이미 막았다)
@@ -127,17 +130,17 @@ export async function readServer(serverId, { feature, plan = {}, deadlineMs = RE
   const unproven = wasPwUnproven(r);   // 비밀번호를 받기 전에 받아 준 로그인 — 정지를 풀지 않고 · 사용 기록도 '통함' 이 아니다
   if (ownPw && BG && !r.gated && !r.sameCredRejected && !unproven) BG.bmstorNoteManualAuth?.(srv, { ok: !!r.ok || r.loggedIn === true, rejected: r.authFailed === true, feature });
   // 키 · 공통 계정 · 이 서버만의 비밀번호의 사용 기록(로그인 거부의 처리는 문이 이미 했다 — accountTrust 하나)
-  noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, code: unproven ? 'pw-unasked' : r.ok ? 'ok' : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
+  noteCredUse(srv, { ok: !!r.ok && !unproven, rejected: r.authFailed === true, code: unproven ? 'pw-unasked' : r.ok ? 'ok' : r.noPwLogin ? NO_PW_LOGIN : (r.timeout ? 'timeout' : 'fail'), feature, trigger, by });
   const ms = Date.now() - (runAt || t0);
   const via = viaWinrm ? 'winrm' : 'ssh';
   if (!r.ok) {
     const code = r.authFailed ? 'auth-rejected' : r.hostkey ? 'hostkey' : r.tls ? 'tls' : r.tooLarge ? 'exec-truncated' : r.timeout ? 'timeout' : 'connect';
-    const reason = code === 'auth-rejected' ? `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${viaWinrm ? ` WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다 — ${ownPw ? `권한을 고친 뒤 ${WINRM_OWN_RESUME}` : '권한을 확인한 뒤 ‘한 대로 다시 확인’ 으로 정지를 푸세요.'}${r.faultWhy ? ` 서버 사유: ‘${r.faultWhy}’.` : ''}` : ''}`
+    const reason = code === 'auth-rejected' ? `로그인이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${viaWinrm ? ` WinRM 은 비밀번호가 맞아도 권한(Administrators · Remote Management Users · 원격 UAC)이 없으면 같은 거부(401)를 줄 수 있습니다 — ${ownPw ? `권한을 고친 뒤 ${WINRM_OWN_RESUME}` : '권한을 확인한 뒤 ‘한 대로 다시 확인’ 으로 정지를 푸세요.'}${r.faultWhy ? ` 서버 사유: ‘${r.faultWhy}’.` : ''}` : r.unsentWhy ? ` ${r.unsentWhy}` : ''}`
       : code === 'hostkey' ? '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.'
         : code === 'tls' ? (r.cbt ? WINRM_CBT_REASON : 'WinRM 인증서를 신뢰하지 않아 끊었습니다(비밀번호를 보내지 않았습니다) — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.')
           : code === 'exec-truncated' ? '출력이 상한을 넘었습니다(WinRM 은 받은 칸을 돌려주지 않습니다).'
         : code === 'timeout' ? `시한 안에 끝나지 않았습니다(${Math.round(deadlineMs / 1000)}초).`
-          : `접속하지 못했습니다(${String(r.error || '').replace(/\s+/g, ' ').slice(0, 120)})`;
+          : r.noPwLogin ? r.error : `접속하지 못했습니다(${String(r.error || '').replace(/\s+/g, ' ').slice(0, 120)})`;
     // 2회차 B1: 비밀번호를 보낸 뒤 판정을 받지 못했으면 밝힌다(거부였을 수 있다 — 같은 계정의 남은 서버에는 보내지 않는다 · 연달으면 계정 정지)
     if (r.passwordSent && (code === 'timeout' || code === 'connect')) return { ok: false, code, reason: `${reason} 비밀번호를 보낸 뒤 로그인 판정을 받지 못했습니다(거부였을 수 있음 — 이 서버는 잠시 쉬고, 같은 공통 계정에서 성공 없이 3번이면 계정을 멈춥니다 · 서버 단독 비밀번호면 이 일괄의 남은 서버에 보내지 않습니다).`, os, via, auth, ms };
     return { ok: false, code, reason, os, via, auth, ms, ...(unproven ? { pwUnproven: true } : {}) };   // 19회차 PN-L5: 묻지 않고 받아 준 로그인 뒤의 실패도 그 표지를 싣는다(화면이 '정지가 풀리지 않은 까닭' 을 말한다)

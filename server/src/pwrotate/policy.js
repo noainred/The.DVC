@@ -297,7 +297,7 @@ export const DIRECTORY_ACCOUNT_TEXT = '디렉터리(도메인) 계정은 로그�
  * @param {object} p
  * @param {'compose'|'single'|'derive'|'random'} p.method
  * @param {Array<{key:string,name?:string,ip?:string,corp?:string,kind:string,account?:string}>} p.targets
- * @param {{secret?:string, seed?:string, single?:{scope:string, values:Record<string,string>}}} [p.secrets]
+ * @param {{secret?:string, seed?:string, single?:{scope:string, values:Record<string,string>, own?:Set<string>}}} [p.secrets]
  * @returns {{ok:true, values:Map<string,string>}|{ok:false, failures:Array<{key:string,issues:string[]}>, errors?:string[]}}
  */
 export function planPasswords({ method, rule = null, targets = [], secrets = {}, complexity = DEFAULT_COMPLEXITY, candidates = [], opName = '', deviceRules = null }) {
@@ -309,8 +309,8 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
   if (method === 'single') {
     single = secrets.single || {};
     if (!SINGLE_SCOPES.includes(single.scope)) errors.push('단일 비밀번호의 범위를 고르지 않았습니다');
-    const vals = Object.values(single.values || {}).filter((v) => typeof v === 'string' && v);
-    // 범위끼리 같은 값이면 '범위마다 다른 값' 이 아니다 — 거부(§4 단일 비밀번호).
+    // 범위끼리 같은 값이면 '범위마다 다른 값' 이 아니다 — 거부(§4 단일 비밀번호). 이 회차가 이미 값을 쓴 범위(`own` — 부르는 쪽이 그 값과 같은지 지문으로 본다)는 다시 묻지 않는다.
+    const vals = Object.entries(single.values || {}).filter(([k, v]) => typeof v === 'string' && v && !single.own?.has(k)).map(([, v]) => v);
     if (single.scope !== 'all' && new Set(vals).size !== vals.length) errors.push('범위끼리 같은 값을 넣었습니다 — 서로 다른 값이어야 합니다');
   }
   if (method === 'derive' && !(typeof secrets.seed === 'string' && secrets.seed.length >= 16)) errors.push('비밀 씨앗은 16자 이상이어야 합니다');

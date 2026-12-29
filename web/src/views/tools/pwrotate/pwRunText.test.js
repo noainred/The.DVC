@@ -556,6 +556,8 @@ describe('C2 · F-9 승인 상자', () => {
     const ends = { '도는 중': { wave: 0, phase: 'wave', updatedAt: 7, running: true, status: 'running' }, '다 바뀜': { wave: 0, phase: 'wave', updatedAt: 9, summary: sum({ changed: 6 }) }, 취소됨: { ...at, updatedAt: 8 }, '시한 지남': { ...wait, updatedAt: 6, approval: { ...wait.approval, expired: true } } };
     for (const [name, end] of Object.entries(ends)) { const h = await ask(); await repoll(h, opFull(at)); expect(h.text, name).toContain(SAID); await repoll(h, opFull(wait)); expect(h.text, name).toContain(SAID); await repoll(h, opFull(wait)); expect(h.text, name).toContain(SAID); await repoll(h, opFull(end)); expect(h.text, name).not.toContain(SAID); h.unmount(); }
     { const h = await ask(); await repoll(h, opFull(ends['다 바뀜'])); expect(h.text, '기다리는 것을 한 번도 보지 못했다').not.toContain(SAID); h.unmount(); }
+    // 내 요청이 이제 승인할 수 없게 됐다(결과를 모르는 서버가 늘었다) — ‘승인을 요청했습니다 · 다른 분이 승인하면 시작합니다’ 를 그 아래 빨간 줄과 나란히 두지 않는다
+    { const h = await ask(); await repoll(h, opFull(wait)); expect(h.text).toContain(SAID); world.get[`${P}/wave-preview`] = { ...PV, wave: 0, count: 6, needApproval: true, approvalGap: '요청 뒤 확인이 필요한 서버가 늘었거나 달라졌습니다' }; await repoll(h, opFull({ ...wait, updatedAt: 7 })); expect(h.text).toContain('이 요청으로는 시작할 수 없습니다'); expect(h.text).not.toContain(SAID); h.unmount(); }
     // 그 뒤에 한 다른 동작의 결과는 지우지 않는다 · 요청이 아니라 시작이었으면 그 결과도 남는다
     { const h = await ask(); await repoll(h, opFull(wait)); world.reply[`${P}/approval-cancel`] = { ok: true }; await press(h, /^요청 취소$/); await repoll(h, opFull({ ...at, updatedAt: 8 })); await repoll(h, opFull({ ...at, updatedAt: 9 })); expect(h.text).toContain('승인 요청을 취소했습니다.'); expect(h.text).not.toContain(SAID); h.unmount(); }
     { const h = await panel(opFull(at), { preview: { ...PV, wave: 0, count: 6 } }); world.reply[`${P}/wave`] = { ok: true, needApproval: false, wave: 0, count: 6, outside: 0 }; await press(h, /^시험 변경 시작$/); await repoll(h, opFull(ends['도는 중'])); await repoll(h, opFull(ends['다 바뀜'])); expect(h.text).toContain('6대를 시작했습니다.'); }
@@ -632,7 +634,7 @@ describe('F-8 · F-11 · F-12 안내 한 줄', () => {
 
   it('대기를 셋으로 나눠 말한다 — 점검 전 → ② · 새 값 없음 → ③ · 시작할 수 있음 → 다음 단계', () => {
     const w = (precheck, plan, ready, o = {}) => hint({ waiting: { precheck, plan, ready }, summary: sum({ pending: precheck + plan + ready, changed: 2 }), ...o });
-    expect(w(3, 2, 4)).toMatch(/점검 전 3대 → ②.*새 값 없는 2대 → ③.*시작할 수 있는 4대 → ⑤/);
+    expect(w(3, 2, 4)).toMatch(/점검 전 3대 → ②.*새 값 없는 2대 → ③.*준비된 4대 → ⑤/);
     expect(w(3, 0, 4)).not.toContain('③'); expect(w(3, 0, 4)).toMatch(/3대.*②.*4대.*⑤/);
     // 한 가지뿐이면 그 일만 — 새 값이 없는 서버뿐인데 ‘다음 단계를 시작할 수 있습니다’ 라고 하지 않는다(F-12)
     expect(w(0, 4, 0)).toMatch(/③ 새 값/); expect(w(0, 4, 0)).toContain('4대'); expect(w(0, 4, 0)).not.toMatch(/다음 단계|시작할 수 있/);
@@ -719,6 +721,10 @@ describe('F-17 · F-10 다시 읽기', () => {
     await repoll(h, { ...op, prechecked: 3, updatedAt: 9 }); expect(reads('targets')).toBe(n + 2);   // 같은 서버를 다시 점검(수가 같다)
     await repoll(h, { ...op, prechecked: 3, updatedAt: 10, running: true }); const m = reads('targets');
     await repoll(h, { ...op, prechecked: 4, updatedAt: 11, running: true }); expect(reads('targets')).toBe(m);   // 도는 동안에는 큰 목록을 폴링마다 읽지 않는다
+  });
+  it('닫힌 회차도 같다 — 조회 사이에 끝난 재검증은 상태별 수를 바꾸지 않고 서버의 메모만 바꾼다(5I-D)', async () => {
+    const op = opFull({ status: 'done', phase: 'wave', updatedAt: 5, finishedAt: 5, summary: sum({ changed: 3 }) }); const h = await panel(op); const n = reads('targets');
+    await repoll(h, op); expect(reads('targets')).toBe(n); await repoll(h, { ...op, updatedAt: 9 }); expect(reads('targets')).toBe(n + 1);
   });
   it('대기로 돌린 뒤 다음 단계를 곧바로 다시 계산한다 — 회차의 갱신 시각이 그대로여도', async () => {
     const op = opFull({ summary: sum({ failed: 2, changed: 4 }), updatedAt: 7 }); const h = await panel(op, { preview: { ...PV, count: 0 } }); const n = reads('wave-preview');
@@ -923,7 +929,7 @@ describe('E-8 확인 필요의 수', () => {
     expect(t).toContain('후보 불일치 2대는 이번에 들어가지 않습니다(② 에서 다시 점검할 수 있습니다)');
     // 물을 서버가 없고 불일치뿐이면 ‘확인 필요’ 라고 하지 않는다
     const q = await panel(opFull({ wave: 1, summary: sum({ mismatch: 1, changed: 1, pending: 1 }), waiting: { precheck: 0, plan: 0, ready: 1 } }), { rows: [PRE(1), at('changed', 1), row('p')] });
-    expect(ackBoxOf(q)).toBe(undefined); expect(hintOf(q)).toMatch(/^⑤ 다음 단계를 시작할 수 있습니다\(시작할 수 있는 1대\)\. 후보 불일치 1대는 이번에 들어가지 않습니다/); expect(hintOf(q)).not.toContain('확인 필요');
+    expect(ackBoxOf(q)).toBe(undefined); expect(hintOf(q)).toMatch(/^⑤ 다음 단계를 시작할 수 있습니다\(준비된 1대\)\. 후보 불일치 1대는 이번에 들어가지 않습니다/); expect(hintOf(q)).not.toContain('확인 필요');
     // 서버가 다른 수로 되물었으면 두 곳 다 그 수다
     const z = await panel(opFull({ waiting: { precheck: 0, plan: 0, ready: 4 } })); world.reply[`${P}/wave`] = { ok: false, needAck: true, attention: 5, unknown: 0, reason: '확인' }; await press(z, /시작$/);
     expect(plain(ackBoxOf(z))).toContain('확인이 필요한 서버가 5대'); expect(hintOf(z)).toContain('확인 필요 5대를 먼저');
@@ -1006,22 +1012,57 @@ describe('E-10 허용 시간 밖', () => {
     expect(note(h)).toBe('이번에 넣을 서버가 모두 변경 허용 시간 밖입니다(서울 3대 · 법인 미지정 1대) — 허용 시간이 되면 시작하세요.'); expect(locked(h, S)).toBe(true); expect(btn(h, S).props.title).toBe(note(h));
     expect(hintOf(h)).toMatch(/^④ 시험 변경은 허용 시간이 되면 시작하세요\(준비된 4대\) — 지금은 이번에 넣을 서버가 모두 변경 허용 시간 밖입니다\./); expect(hintOf(h)).not.toMatch(/시작할 수 있/);
     // 멈춘 회차 · 여러 할 일 · 결과 모름이 남은 회차의 안내 줄도 같은 사실을 따른다
-    const all4 = OUT({ n: 4, all: true }); const T1 = (o) => T.nextHint(opFull(o), { outside: all4 }); const W = { precheck: 0, plan: 0, ready: 4 };
+    const all4 = OUT({ n: 4, all: true }); const T1 = (o) => T.nextHint(opFull(o), { held: { outside: all4, none: true } }); expect(T.nextHint(opFull({ waiting: { precheck: 0, plan: 0, ready: 4 } }), { held: { outside: all4 } }), '그 칸(none)을 모르는 서버').toMatch(/^⑤ 다음 단계는 허용 시간이 되면 시작하세요/); const W = { precheck: 0, plan: 0, ready: 4 };
     expect(T1({ status: 'paused', note: '차단기', waiting: W })).toMatch(/^멈춘 회차입니다 — 아래 사유를 먼저 확인하세요\. ⑤ 다음 단계는 허용 시간이 되면 시작하세요/); expect(T1({ status: 'paused', note: '차단기', waiting: W })).not.toContain('이어서 시작하세요');
     expect(T1({ waiting: { precheck: 1, plan: 0, ready: 4 } })).toMatch(/준비된 4대 → ⑤ 다음 단계\(지금은 허용 시간 밖\)/);
     expect(T1({ summary: sum({ pending: 4, sent: 1 }), waiting: W })).not.toMatch(/넘어갈 수 있습니다/);
   });
-  it('뒤처진 법인이 전부 밖이어도 단계가 앞선 다른 법인은 골라서 먼저 이을 수 있다고 말한다 — 단추를 잠그면 서버의 같은 안내(거절 문구)를 볼 수 없다(재현: ‘허용 시간이 되면’ · ‘다음 시작에서 이어 갑니다’ 만 보여 기다리게 했다)', async () => {
-    const O2 = opFull({ waiting: { precheck: 0, plan: 0, ready: 8 }, summary: sum({ changed: 2, pending: 8 }) }); const shut = (o = {}) => OUT({ n: 1, all: true, corps: [{ corp: 'vc-b', name: '바르샤바', n: 1 }], ...o }); const PV1 = (o = {}) => ({ ...PV, wave: 1, count: 1, behind: 1, outside: shut(), ...o });
-    const tip = ' 단계가 앞선 다른 법인 1곳은 허용 시간 안이면 ‘법인 한정’ 에서 골라 먼저 이어 갈 수 있습니다.'; const waits = '다음 시작에서 이어 갑니다';
+  it('멈춘 단계가 전부 밖이어도 보낼 수 있는 다른 법인은 골라서 먼저 이을 수 있다고 말한다 — 단추를 잠그면 서버의 같은 안내(거절 문구)를 볼 수 없다(재현: ‘허용 시간이 되면’ · ‘다음 시작에서 이어 갑니다’ 만 보여 기다리게 했다)', async () => {
+    const O2 = opFull({ waiting: { precheck: 0, plan: 0, ready: 8 }, summary: sum({ changed: 2, pending: 8 }) }); const shut = (o = {}) => OUT({ n: 1, all: true, corps: [{ corp: 'vc-b', name: '바르샤바', n: 1 }], ...o }); const PV1 = (o = {}) => ({ ...PV, wave: 1, count: 1, behind: 1, none: true, others: 1, outside: shut(), ...o });
+    const tip = ' 지금 보낼 수 있는 서버가 있는 다른 법인 1곳은 ‘법인 한정’ 에서 골라 먼저 이어 갈 수 있습니다.'; const waits = '다음 시작에서 이어 갑니다';
     const h = await panel(O2, { preview: PV1() }); expect(note(h)).toBe(`이번에 넣을 서버가 모두 변경 허용 시간 밖입니다(바르샤바 1대) — 허용 시간이 되면 시작하세요.${tip}`); expect(btn(h, S).props.title).toBe(note(h)); expect(locked(h, S)).toBe(true); expect(h.text).not.toContain(waits);
-    expect(hintOf(h)).toMatch(/^⑤ 다음 단계는 허용 시간이 되면 시작하세요\(준비된 8대\) — 지금은 이번에 넣을 서버가 모두 변경 허용 시간 밖입니다\(단계가 앞선 다른 법인은 허용 시간 안이면 ⑤ 에서 골라 먼저 이어 갈 수 있습니다\)\./);
+    expect(hintOf(h)).toMatch(/^⑤ 다음 단계는 허용 시간이 되면 시작하세요\(준비된 8대\) — 지금은 이번에 넣을 서버가 모두 변경 허용 시간 밖입니다\(지금 보낼 수 있는 다른 법인은 ⑤ 에서 골라 먼저 이어 갈 수 있습니다\)\./);
     const never = await panel(O2, { preview: PV1({ outside: shut({ never: true }) }) }); expect(note(never)).toMatch(/^허용 시간이 열리는 때가 없는 설정입니다/); expect(note(never).endsWith(tip)).toBe(true); expect(never.text).not.toContain(waits);
-    // 잠그지 않는 때(일부만 밖 · 전부 안)에는 앞 단계 설명을 그대로 두고, 앞선 법인이 없으면 아무 말도 더하지 않는다
-    for (const outside of [shut({ all: false }), null]) { const x = await panel(O2, { preview: PV1({ count: 3, outside }) }); expect(x.text).toContain(`더 앞선 법인 1곳은 ${waits}`); expect(x.text).not.toContain('골라 먼저 이어'); }
-    for (const behind of [0, undefined]) { const x = await panel(O2, { preview: PV1({ behind }) }); expect(note(x)).toMatch(/시작하세요\.$/); expect(x.text).not.toContain('골라 먼저 이어'); }
+    // 잠그지 않는 때(일부만 밖 · 전부 안)에는 앞 단계 설명을 그대로 두고, 다른 법인이 없으면 아무 말도 더하지 않는다
+    for (const outside of [shut({ all: false }), null]) { const x = await panel(O2, { preview: PV1({ count: 3, outside, none: false, others: 0 }) }); expect(x.text).toContain(`더 앞선 법인 1곳은 ${waits}`); expect(x.text).not.toContain('골라 먼저 이어'); }
+    for (const others of [0, undefined]) { const x = await panel(O2, { preview: PV1({ others }) }); expect(note(x)).toMatch(/시작하세요\.$/); expect(x.text).not.toContain('골라 먼저 이어'); }
     // 승인 상자에는 법인을 고르는 자리가 없다
-    const ap = { wave: 1, count: 1, requestedBy: 'op2', requestedAt: T0, approvedAt: null, digest: 'd', byCorp: [{ corp: 'vc-b', name: '바르샤바', n: 1 }] }; const x = await panel({ ...O2, approval: ap }, { preview: PV1() }); expect(note(x)).toMatch(/허용 시간이 되면 승인하세요\.$/); expect(x.text).not.toContain('골라 먼저 이어');
+    const ap = { wave: 1, count: 1, requestedBy: 'op2', requestedAt: T0, approvedAt: null, digest: 'd', byCorp: [{ corp: 'vc-b', name: '바르샤바', n: 1 }] }; const x = await panel({ ...O2, approval: ap }, { preview: PV1({ others: 0 }) }); expect(note(x)).toMatch(/허용 시간이 되면 승인하세요\.$/); expect(x.text).not.toContain('골라 먼저 이어');
+    expect(hintOf(x)).toMatch(/승인을 기다립니다 — 지금은 승인해도 시작할 수 없습니다\(까닭은 아래 상자의 안내를 보세요\)\./);
+    // 요청의 시한이 먼저 지난다(서버의 `late`) — 기다렸다 승인하라고 하지 않는다(6차 F2 재현: ‘허용 시간이 되면 승인하세요’ 와 ‘14:27 까지 승인할 수 있습니다’ 가 함께였고 창은 15:57 에 열렸다)
+    const y = await panel({ ...O2, approval: ap }, { preview: PV1({ others: 0, outside: shut({ late: true }) }) }); expect(note(y)).toBe('이번에 넣을 서버가 모두 변경 허용 시간 밖입니다(바르샤바 1대) — 이 요청의 승인 시한 안에는 허용 시간이 열리지 않습니다. 요청을 취소하고, 허용 시간이 된 뒤 다시 요청하세요.');
+    expect(hintOf(y)).toMatch(/승인 요청의 시한 안에는 허용 시간이 열리지 않습니다 — 요청을 취소하고, 허용 시간이 된 뒤 다시 시작을 누르세요\./); expect(locked(y, /^승인하고 시작$/)).toBe(true); expect(btn(y, /^승인하고 시작$/).props.title).toBeTruthy();
+  });
+  it('보낼 곳이 없는 서버(담당 엣지를 모름 · 그 엣지의 판이 낮음 …)도 누르기 전에 말한다 — 대수 · 법인 · 까닭, 한 대도 없으면 잠그고 ‘다시 확인’ 으로 다시 묻는다(6차 F1 재현: ‘4대의 비밀번호를 바꿉니다’ 라고 하고 1대를 바꿨다)', async () => {
+    const WHY = '담당 엣지가 바뀜 — 그 법인의 담당을 다시 정하세요'; const stuck = (o = {}) => ({ n: 3, all: false, corps: [{ corp: 'vc-b', name: '바르샤바', n: 3 }], heads: ['담당 엣지가 바뀜 3대'], text: WHY, ...o }); const held = (h) => { const e = all(h.tree, (x) => x.props['data-pw-held'] === ''); if (e.length > 1) throw new Error('두 번 적음'); return e[0] ? plain(named(e[0], 'Note')[0]) : ''; };
+    let h = await panel(OP, { preview: { ...PV0, stuck: stuck() } }); expect(held(h)).toBe(`3대는 지금 보낼 수 없습니다(바르샤바 3대) — 이번에 넣지 않고 대기로 남깁니다. 까닭: ${WHY}.`); expect([locked(h, S), note(h)]).toEqual([false, '']); expect(hintOf(h)).toContain('준비된 4대 · 이번 단계의 3대는 보낼 수 없음'); expect(hintOf(h)).not.toContain('시작할 수 있는');
+    world.reply[`${P}/wave`] = { ok: true, wave: 0, count: 1, outside: 0, stuck: 3 }; await press(h, S); expect(h.text).toContain('1대를 시작했습니다. 3대는 보낼 수 없어 대기로 남겼습니다(까닭은 서버별 사유에 적어 두었습니다).');
+    h = await panel(OP, { preview: { ...PV0, none: true, stuck: stuck({ n: 4, all: true, corps: [{ corp: 'vc-b', name: '바르샤바', n: 4 }] }) } }); expect(held(h)).toBe(`이번에 넣을 서버를 모두 지금 보낼 수 없습니다(바르샤바 4대). 까닭: ${WHY}.`); expect(locked(h, S)).toBe(true); expect(btn(h, S).props.title).toBe(held(h)); expect(hintOf(h)).toMatch(/지금 시작할 수 없습니다/); expect(hintOf(h)).not.toMatch(/시작하세요\(|시작할 수 있는/);
+    world.get[`${P}/wave-preview`] = { ...PV0 }; await press(h, /^다시 확인$/); expect([held(h), locked(h, S)]).toEqual(['', false]);
+    // 허용 시간 밖과 겹치면 한 줄로 둘 다
+    h = await panel(OP, { preview: { ...PV0, none: true, outside: OUT({ n: 1, all: true }), stuck: stuck() } }); expect(held(h)).toBe(`지금 보낼 수 있는 서버가 없습니다 — 1대는 변경 허용 시간 밖이고(바르샤바 2대), 3대는 보낼 수 없습니다(바르샤바 3대). 까닭: ${WHY}.`); expect([note(h), locked(h, S)]).toEqual(['', true]);
+    h = await panel(OP, { preview: { ...PV0, none: true, outside: OUT({ n: 1, all: true, never: true }), stuck: stuck() } }); expect(held(h)).toBe(`지금 보낼 수 있는 서버가 없습니다 — 1대는 허용 시간이 열리는 때가 없는 설정이고(바르샤바 2대), 3대는 보낼 수 없습니다(바르샤바 3대). 까닭: ${WHY}.`);
+    // 승인 상자 — 승인할 사람이 OTP 를 쓰기 전에
+    const ap = { wave: 0, count: 4, requestedBy: 'op2', requestedAt: T0, approvedAt: null, digest: 'd', byCorp: [{ corp: 'vc-b', name: '바르샤바', n: 4 }] }; h = await panel({ ...OP, approval: ap }, { preview: { ...PV0, stuck: stuck() } }); expect(held(h)).toBe(`3대는 지금 보낼 수 없습니다(바르샤바 3대) — 승인해 시작할 때도 그러면 이번에 넣지 않습니다. 까닭: ${WHY}.`); expect(btn(h, /^승인하고 시작$/).props.title || '').not.toContain('보낼 수 없');
+    h = await panel({ ...OP, approval: ap }, { preview: { ...PV0, none: true, stuck: stuck({ n: 4, all: true }) } }); expect(btn(h, /^승인하고 시작$/).props).toMatchObject({ disabled: true, title: held(h) }); expect(hintOf(h)).toContain('지금은 승인해도 시작할 수 없습니다');
+    // 허용 시간이 요청의 시한 안에 열리지 않는 서버와 보낼 수 없는 서버가 섞였다 — 까닭이 하나가 아니므로 ‘허용 시간이 된 뒤 다시’ 라고 하지 않는다
+    h = await panel({ ...OP, approval: ap }, { preview: { ...PV0, none: true, outside: OUT({ n: 1, all: true, late: true }), stuck: stuck() } }); expect(hintOf(h)).toContain('지금은 승인해도 시작할 수 없습니다(까닭은 아래 상자의 안내를 보세요)'); expect(hintOf(h)).not.toContain('허용 시간이 된 뒤 다시');
+    const LATE = '시한 안에 그 까닭도 풀리지 않으면 이 요청으로는 시작할 수 없습니다 — 요청을 취소하고, 허용 시간이 되거나 까닭이 풀린 뒤 다시 요청하세요.'; expect(held(h), '창을 기다리다 시한을 넘기지 않게(7차 재현)').toBe(`지금 보낼 수 있는 서버가 없습니다 — 1대는 이 요청의 승인 시한 안에 허용 시간이 열리지 않고(바르샤바 2대), 3대는 보낼 수 없습니다(바르샤바 3대). 까닭: ${WHY}. ${LATE}`); expect(btn(h, /^승인하고 시작$/).props.title).toBe(held(h));
+    for (const outside of [OUT({ n: 1, all: true }), OUT({ n: 1, all: true, never: true, late: true }), OUT({ n: 0, late: true }), null]) expect(T.heldView({ none: true, outside, stuck: stuck() }, { approval: true, act: '승인' }).lock, JSON.stringify(outside)).not.toMatch(/시한/);
+  });
+  it('대기 줄에 남은 사유는 지난 시작에서 보내지 않은 까닭이라고 때를 밝힌다 — 지금도 그렇다는 말로 읽히던 것(7차 재현: 담당 엣지를 안 뒤에도 ‘아직 확인하지 못함’) · 점검에서 걸렸거나 끝난 서버의 사유는 그대로다', async () => {
+    const seen = async (r) => { const h = await panel(OP, { preview: PV0, rows: [row('a', r)] }); return h.text; }; const LB = LABELS.reason; const code = 'login-timeout'; const said = T.reasonLabel(LB, code); const past = `지난 시작에서 보내지 않음: ${said}`;
+    expect(await seen({ state: 'pending', rawState: 'pending', reason: code })).toContain(past);
+    for (const o of [{ state: 'unreachable', rawState: 'pending', reason: code }, { state: 'failed', rawState: 'failed', reason: code }]) { const text = await seen(o); expect(text).toContain(said); expect(text).not.toContain('지난 시작에서'); }
+    expect(await seen({ state: 'pending', rawState: 'pending', reason: '' })).not.toContain('지난 시작에서'); expect([T.rowWhy(LB, code, true), T.rowWhy(LB, code), T.rowWhy(LB, '', true), T.rowWhy(LB, null)]).toEqual([past, said, '', '']);
+  });
+  it('건너뛴 법인을 말한다 — 지금 보낼 수 있는 서버가 없어 이번 단계에 들지 않은 까닭을 알 수 없었다', async () => {
+    const said = (h) => plain(all(h.tree, (x) => x.props['data-pw-passed'] === '')[0] || null); const passed = [{ corp: 'vc-b', name: '바르샤바', n: 12, stuck: 0 }, { corp: 'vc-c', name: '뉴욕', n: 3, stuck: 3 }, { corp: 'vc-d', name: '', n: 2, stuck: 1 }];
+    expect(said(await panel(OP, { preview: { ...PV0, passed } }))).toBe('법인 3곳은 지금 보낼 수 있는 서버가 없어 이번에 건너뜁니다 — 바르샤바 12대(허용 시간 밖), 뉴욕 3대(보낼 수 없음), vc-d 2대(허용 시간 밖 · 보낼 수 없음). 다음 시작에서 다시 봅니다.');
+    expect(said(await panel(OP, { preview: { ...PV0, passed: passed.slice(0, 1), none: true, outside: OUT({ n: 4, all: true }) } }))).toBe('다른 법인 1곳도 지금 보낼 수 있는 서버가 없습니다 — 바르샤바 12대(허용 시간 밖).'); for (const p of [[], undefined, null]) expect(said(await panel(OP, { preview: { ...PV0, passed: p } }))).toBe('');
+    { const h = await panel(OP, { preview: { ...PV0, count: 2, passed: passed.slice(0, 1) } }); expect(hintOf(h), '맨 위의 대수는 준비된 서버의 수다 — 지금 시작할 수 있는 수라고 하지 않는다(7차 재현: 6대라 하고 2대를 바꿨다)').toMatch(/^④ 시험 변경을 시작하세요\(준비된 4대\)/); expect(h.text).not.toMatch(/시작할 수 있는 \d/); expect(locked(h, S)).toBe(false); }
+    const lag = (h) => all(h.tree, (x) => x.type === 'div' || x.props['data-note'] !== undefined).length >= 0 && /이번에는 (.*?)가장 뒤처진 단계의 법인만 넣고, 더 앞선 법인 2곳은/.exec(h.text)?.[1]; for (const [p, want] of [[passed, '지금 보낼 수 있는 법인 가운데 '], [[], '']]) expect(lag(await panel(OP, { preview: { ...PV0, behind: 2, passed: p } }))).toBe(want);
+    expect(T.passedText(Array.from({ length: 8 }, (_, i) => ({ corp: `c${i}`, name: `법인${i}`, n: 1, stuck: 0 })))).toMatch(/^법인 8곳은 .*법인4 1대\(허용 시간 밖\) 외 3곳\. 다음 시작에서 다시 봅니다\.$/);
   });
   it('창이 열리는 때가 없는 설정이면 기다리라고 하지 않는다', async () => {
     const h = await panel(OP, { preview: { ...PV0, outside: OUT({ n: 4, all: true, never: true }) } }); const both = '설정의 허용 시간을 고친 뒤 회차를 새로 ';
@@ -1036,7 +1077,7 @@ describe('E-10 허용 시간 밖', () => {
     const some = await panel(OP, { preview: { ...PV0, outside: OUT({ never: true }) } }); expect(note(some)).toBe('2대는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다(바르샤바 2대) — 설정의 허용 시간을 되돌리거나 회차를 새로 만들어야 바꿀 수 있습니다.'); expect(locked(some, S)).toBe(false);
   });
   it('그 칸이 없거나(옛 응답) 전부 창 안이면 아무 말도 더하지 않는다', async () => {
-    for (const outside of [undefined, null, { n: 0, all: false, never: false, corps: [] }, { all: true }]) { const h = await panel(OP, { preview: { ...PV0, ...(outside === undefined ? {} : { outside }) } }); expect(note(h)).toBe(''); expect(locked(h, S)).toBe(false); expect(hintOf(h)).toContain('시작할 수 있는 4대'); expect(h.text).not.toContain('허용 시간'); }
+    for (const outside of [undefined, null, { n: 0, all: false, never: false, corps: [] }, { all: true }]) { const h = await panel(OP, { preview: { ...PV0, ...(outside === undefined ? {} : { outside }) } }); expect(note(h)).toBe(''); expect(locked(h, S)).toBe(false); expect(hintOf(h)).toContain('준비된 4대)'); expect(h.text).not.toContain('허용 시간'); }
     const h = await panel(OP, { preview: PV0 }); world.reply[`${P}/wave`] = { ok: true, wave: 0, count: 4 }; await press(h, S); expect(h.text).toContain('4대를 시작했습니다.'); expect(h.text).not.toMatch(/넣지 않았습니다|undefined/);
   });
   it('법인이 많으면 앞 다섯 곳만 적는다', () => {
@@ -1303,6 +1344,46 @@ describe('F-4 닫은 회차에 남은 서버', () => {
     // 검증으로 다시 볼 수 없는 서버(되돌림)만 남으면 없는 단추를 말하지 않는다
     const r = await panel(opFull({ summary: sum({ changed: 5, reverted: 1 }) }), { rows: [row('r', { state: 'reverted', rawState: 'reverted' })], onNote: (id, n) => seen.push(n) }); r.act(() => btn(r, /^회차 닫기…$/).props.onClick());
     world.reply[`${P}/close`] = { ok: true, attentionLeft: 1 }; await named(r.tree, 'CloseConfirm')[0].props.onConfirm(); await r.settle(); expect(seen.at(-1).text).toMatch(/1대는 원장에 그대로 남습니다.*‘미변경으로…’/); expect(seen.at(-1).text).not.toContain('결과 모르는 서버 검증');
+  });
+  it('4E-1 닫은 뒤 — ‘재검증’ 이 다시 저장할 서버와 사람이 값을 직접 넣을 서버를 가려 말한다(직접 넣을 서버를 두고도 ‘재검증을 누르면 다시 저장합니다’ 라고 해서, 눌러도 저장되지 않았다)', async () => {
+    const AGAIN = (n) => `바꾼 비밀번호가 포탈에 저장돼 있지 않은 서버가 ${n}대 있습니다 — 까닭을 고친 뒤 재검증을 누르면 다시 저장합니다`; const HAND = (n) => `저장된 비밀번호를 직접 확인할 서버가 ${n}대 있습니다 — 재검증이 덮어쓰지 않으니, 맞는 값을 직접 넣으세요`; const count = (t, w) => t.split(w).length - 1;
+    const seen = []; const h = await panel(opFull({ summary: sum({ changed: 6 }) }), { onNote: (id, n) => seen.push(n) });
+    for (const [r, again, hand] of [[{ unsavedLeft: 3, handLeft: 2 }, 3, 2], [{ unsavedLeft: 1 }, 1, 0], [{ handLeft: 4 }, 0, 4], [{}, 0, 0], [{ unsavedLeft: 0, handLeft: 0 }, 0, 0]]) {
+      world.reply[`${P}/close`] = { ok: true, attentionLeft: 0, ...r }; h.act(() => btn(h, /^회차 닫기…$/).props.onClick()); await named(h.tree, 'CloseConfirm')[0].props.onConfirm(); await h.settle(); const { ok, text } = seen.at(-1); const name = JSON.stringify(r);
+      expect(ok, name).toBe(true); expect(text.startsWith('회차를 닫았습니다'), name).toBe(true); expect([count(text, '포탈에 저장돼 있지 않은 서버'), count(text, '직접 확인할 서버')], name).toEqual([again ? 1 : 0, hand ? 1 : 0]); if (again) expect(text, name).toContain(AGAIN(again)); if (hand) expect(text, name).toContain(HAND(hand)); expect(text.includes('재검증'), name).toBe(!!(again || hand)); expect(text, name).not.toMatch(/undefined|NaN|null|`/);
+    }
+    // 결과 모름이 함께 남아 있어도 셋을 모두 말하고, 취소한 회차 · 이미 닫힌 회차에는 붙이지 않는다
+    const all3 = T.closedText({ ok: true, attentionLeft: 2, unsavedLeft: 3, handLeft: 1 }, { canVerify: true }); for (const x of ['결과 모름 · 확인 필요 2대', AGAIN(3), HAND(1)]) expect(all3).toContain(x);
+    for (const t of [T.closedText({ ok: true, unsavedLeft: 3, handLeft: 1 }, { cancel: true }), T.closedText({ ok: true, already: true, status: 'done', unsavedLeft: 3, handLeft: 1 })]) expect(t).not.toMatch(/저장돼 있지 않은|직접 확인할/);
+    expect(T.closedText({ ok: true, attentionLeft: 0, unsavedLeft: 1, sharedSync: { note: '공통 계정 1개를 갱신했습니다' } })).toMatch(/다시 저장합니다.*공통 계정 1개를 갱신했습니다/);
+  });
+  it('F4 닫은 뒤의 결과 줄은 지금의 수로 말한다 — 다른 관리자가 그 사이 재검증 · 정리했으면 옛 대수를 두지 않고, 할 일이 남은 닫기는 초록이 아니다(재현: 모두 저장된 뒤에도 초록으로 ‘3대 있습니다’)', async () => {
+    const line = (h) => { const e = all(h.tree, (x) => x.props['data-pw-close-note'] !== undefined)[0]; return e ? [e.props['data-pw-close-note'], e.props.style.color, plain(e)] : null; }; const un = (toSave, hand = 0) => ({ left: toSave + hand, toSave, hand, text: '' });
+    const at = async (r, o = {}, cancel = false) => line(await panel(opFull({ status: cancel ? 'cancelled' : 'done', summary: sum({ changed: 6 }), ...o }), { closeNote: { ok: true, text: '그때의 글', closed: { r: { ok: true, ...r }, cancel, canVerify: false } } })); const SAVE = '바꾼 비밀번호가 포탈에 저장돼 있지 않은 서버가 3대 있습니다'; const DONE = '회차를 닫았습니다.';
+    const was = { attentionLeft: 0, unsavedLeft: 3 }; expect(await at(was, { unsaved: un(3) })).toEqual(['amber', 'var(--amber)', expect.stringContaining(SAVE)]); expect(await at(was, { unsaved: un(0) })).toEqual(['green', 'var(--green)', DONE]); expect((await at(was, { unsaved: un(1, 2) }))[2]).toMatch(/않은 서버가 1대 .*직접 확인할 서버가 2대/); expect(await at(was, { unsaved: un(0, 2) }), '재검증이 다시 저장할 것은 없어도 사람이 할 일이 남았다').toEqual(['amber', 'var(--amber)', expect.stringContaining('직접 확인할 서버가 2대')]);
+    // 지금의 수를 모르면(확인하지 못함 · 그 칸이 없는 서버) 닫을 때의 수 그대로 — 0 으로 읽지 않는다
+    for (const unsaved of [undefined, null, { left: null, text: '확인하지 못했습니다' }]) expect(await at(was, { unsaved })).toEqual(['amber', 'var(--amber)', expect.stringContaining(SAVE)]);
+    // 결과 모름 · 확인 필요도 지금의 수 · 갱신하지 못한 공용 값은 빨강 · 취소와 이미 닫힌 회차는 초록
+    expect((await at({ attentionLeft: 2 }, { summary: sum({ changed: 5, check: 1 }), unsaved: un(0) })).slice(0, 3)).toEqual(['amber', 'var(--amber)', expect.stringContaining('확인 필요 1대는')]); expect(await at({ attentionLeft: 2 }, { unsaved: un(0) })).toEqual(['green', 'var(--green)', DONE]);
+    for (const sharedSync of [{ accounts: { failed: 1 }, note: '공통 계정 — 실패 1' }, { accountsUnread: true, note: '읽지 못함' }]) expect((await at({ ...was, sharedSync }, { unsaved: un(0) })).slice(0, 2)).toEqual(['red', 'var(--red)']);
+    expect(await at({}, { unsaved: un(3) }, true)).toEqual(['green', 'var(--green)', '회차를 취소했습니다.']); expect((await at({ already: true, status: 'done' }, { unsaved: un(3) })).slice(0, 2)).toEqual(['green', 'var(--green)']);
+    // 다시 판정의 결과 줄은 그대로다
+    expect(line(await panel(opFull({ status: 'done', summary: sum({ changed: 6 }) }), { closeNote: { ok: false, text: '다시 판정함' } }))).toEqual(['red', 'var(--red)', '다시 판정함']);
+  });
+  it('H-1 공용 값을 갱신하지 못한 닫기 · 다시 판정은 초록으로 끝나지 않고, 같은 수를 두 번 말하지 않으며, 다시 판정하면 회차를 곧바로 다시 읽는다', async () => {
+    const seen = []; const onNote = (id, n) => seen.push(n); const none = () => ({ updated: 0, stale: 0, failed: 0 }); const shared = (o = {}) => ({ ran: true, accounts: none(), scanRanges: none(), guestShared: none(), guestScans: none(), idracAccounts: none(), errors: [], note: '', ...o });
+    const WHY = '공통 계정 — 갱신 0 · 건너뜀 0 · 실패 1 · 공통 계정을 갱신하지 못한 까닭: 확인할 서버에 접속하지 못함 — 까닭을 고친 뒤 공통 계정 다시 판정을 누르세요'; const h = await panel(opFull({ summary: sum({ changed: 6 }) }), { onNote });
+    for (const [sharedSync, ok] of [[shared({ accounts: { ...none(), failed: 1, stale: 1 }, note: WHY }), false], [shared({ accountsUnread: true, errors: ['registry-unreadable'], note: '읽지 못함' }), false], ...['scanRanges', 'guestShared', 'guestScans', 'idracAccounts'].map((k) => [shared({ [k]: { ...none(), failed: 1, stale: 1 } }), false]),
+      [shared({ accounts: { ...none(), updated: 1 }, note: '공통 계정 — 갱신 1 · 건너뜀 0' }), true], [shared({ accounts: { ...none(), stale: 2 }, note: '공통 계정 — 갱신 0 · 건너뜀 2' }), true], [null, true], [undefined, true]]) {
+      world.reply[`${P}/close`] = { ok: true, attentionLeft: 0, ...(sharedSync === undefined ? {} : { sharedSync }) }; h.act(() => btn(h, /^회차 닫기…$/).props.onClick()); await named(h.tree, 'CloseConfirm')[0].props.onConfirm(); await h.settle();
+      expect(seen.at(-1), JSON.stringify(sharedSync)).toMatchObject({ ok, text: `회차를 닫았습니다.${sharedSync?.note ? ` ${sharedSync.note}` : ''}` });
+    }
+    for (const [ans, ok, text] of [[{ updated: 1, skipped: 0, failed: 0, note: '공통 계정 — 갱신 1 · 건너뜀 0', reasons: {} }, true, '공통 계정을 다시 판정했습니다. 공통 계정 — 갱신 1 · 건너뜀 0'], [{ updated: 0, skipped: 0, failed: 1, note: WHY, reasons: {} }, false, `공통 계정을 다시 판정했습니다. ${WHY}`],
+      [{ updated: 0, skipped: 0, failed: 0, note: '읽지 못함', reasons: { 'registry-unreadable': 1 } }, false, '공통 계정을 다시 판정했습니다. 읽지 못함'], [{ updated: 0, skipped: 3, failed: 0, note: '' }, true, '공통 계정을 다시 판정했습니다 — 갱신 0 · 건너뜀 3 · 실패 0.']]) {
+      const d = await panel(opFull({ status: 'done', summary: sum({ changed: 6 }) }), { onNote }); const asks = () => world.asked.filter((x) => x.path === P).at(-1).q; const was = asks();
+      world.reply['/admin/pwrotate/campaigns/rejudge'] = { ok: true, ...ans }; d.act(() => btn(d, /^공통 계정 다시 판정…$/).props.onClick()); await named(d.tree, 'RejudgeConfirm')[0].props.onConfirm(); await d.settle();
+      expect(seen.at(-1)).toEqual({ ok, text }); expect(asks(), '남은 메모가 걷혔는지 곧바로 다시 읽는다').not.toBe(was); expect(named(d.tree, 'RejudgeConfirm')).toEqual([]);
+    }
   });
 });
 
@@ -1625,6 +1706,23 @@ describe('YE-5 회차 목록의 상한', () => {
   });
 });
 
+/* ══ 4차 4C-1 — 화면이 누르라고 한 단추는 눌려야 한다 ══ */
+
+describe('4C-1 재검증할 서버의 수', () => {
+  const RE = /^변경된 서버 재검증$/; const none = sum({ pending: 5, failed: 1 });
+  it('서버가 준 수(op.verify.again)로 단추를 열고 잠근다 — ‘변경됨’ 이 0대여도 일부 계정만 바뀐 서버 · 저장하지 못한 서버가 있으면 누를 수 있다 · 열린 회차와 닫은 회차가 같다', async () => {
+    for (const status of ['idle', 'done']) {
+      const open = await panel(opFull({ status, summary: none, verify: { ready: 0, waiting: 0, again: 1 } })); expect(locked(open, RE), status).toBe(false); world.reply[`${P}/verify`] = { ok: true, started: 1, waiting: 2 }; await press(open, RE); expect(world.posts.at(-1).body).toMatchObject({ re: true }); expect(open.text).toContain('1대를 재검증합니다. 나머지 2대는 시도 창이 지난 뒤 다시 확인할 수 있습니다.');
+      const shut = await panel(opFull({ status, summary: none, verify: { ready: 0, waiting: 0, again: 0 } })); expect(locked(shut, RE), status).toBe(true); expect(btn(shut, RE).props.title).toBe('재검증할 서버가 없습니다');
+    }
+    const run = await panel(opFull({ status: 'done', running: true, summary: none, verify: { ready: 0, waiting: 0, again: 3 } })); expect(locked(run, RE)).toBe(true); expect(btn(run, RE).props.title).toBe('이 회차가 도는 중입니다');
+  });
+  it('그 칸을 주지 않는 서버(앞 판)면 변경된 서버의 수로 센다 — 값이 이상하면 0대로 본다', () => {
+    expect(T.recheckLeft({ summary: sum({ changed: 3 }) })).toBe(3); expect(T.recheckLeft({ summary: sum({ changed: 3 }), verify: { ready: 0 } })).toBe(3); expect(T.recheckLeft({ summary: sum({ changed: 3 }), verify: { again: null } })).toBe(3);
+    expect(T.recheckLeft({ summary: sum({ changed: 3 }), verify: { again: 5 } })).toBe(5); expect(T.recheckLeft({ summary: sum({ changed: 3 }), verify: { again: 0 } })).toBe(0); expect(T.recheckLeft({ verify: { again: -1 } })).toBe(0); expect(T.recheckLeft(null)).toBe(0); expect(T.recheckLeft({})).toBe(0);
+  });
+});
+
 /* ══ 3차 YC-9 — 시작한 대수는 실제로 보낸 대수다 ══ */
 
 describe('YC-9 점검 · 검증을 시작한 뒤의 결과 줄', () => {
@@ -1641,6 +1739,108 @@ describe('YC-9 점검 · 검증을 시작한 뒤의 결과 줄', () => {
   it('한 대도 보내지 못했으면 시작했다고도, 성공(초록)으로도 말하지 않는다', async () => {
     for (const b of [CHECK, VERIFY, AGAIN]) expect(await go(...b, { started: 0, stuck: 2 }), b[0]).toEqual([false, `보낸 서버가 없습니다 — ${STUCK}.`]);
     expect(await go('retry', /다시 대기로$/, { reset: 1 }, { pick: true, rows: [row('n1', { state: 'failed', rawState: 'failed', wave: 0 })] })).toEqual([true, '1대를 다시 대기로 돌렸습니다.']);   // 시작한 대수를 주지 않는 동작의 성공은 그대로다
+  });
+});
+
+/* ══ 5차 반증 H-3 · H-6 — 맨 위 한 줄이 바로 아래 상자와 다른 말을 하지 않는다 ══ */
+
+describe('맨 위 안내와 아래 상자', () => {
+  const Z = { precheck: 0, plan: 0, ready: 0 }; const topOf = (h) => plain(named(h.tree, 'Note').find((n) => /지금 단계:/.test(plain(n)))); const DONE = '모든 서버를 처리했습니다 — 회차를 닫으세요.';
+  // 서버 `unsaved.unsavedSummary` 의 꼴 — 줄은 그 서버의 문장이다(여기서는 앞부분만)
+  const un = (o = {}) => { const c = { again: 0, edge: 0, back: 0, hand: 0, unread: 0, hold: 0, toSave: 0, ...o }; const lines = ['저장된 비밀번호 안내']; return { ...c, lines, text: lines[0], left: c.toSave + c.hand }; };
+  const SAVE = '바꾼 비밀번호가 포탈에 저장돼 있지 않은 서버가 1대 있습니다 — 까닭을 고친 뒤 ⑥ 의 ‘변경된 서버 재검증’ 을 누르세요.'; const HAND = '저장된 비밀번호를 직접 확인할 서버가 2대 있습니다 — 회차를 닫기 전에 아래 안내대로 맞는 값을 직접 넣으세요.'; const LOOK = '모든 서버를 처리했습니다 — 아래 안내를 확인한 뒤 회차를 닫으세요.';
+
+  it('H-3 저장하지 못한 서버가 남아 있으면 닫으라고 하지 않고 재검증을 누르라고 한다 — 그 단추가 실제로 열려 있다', async () => {
+    const h = await panel(opFull({ status: 'paused', note: '포탈에 저장할 수 없어 멈췄습니다', summary: sum({ changed: 3 }), waiting: Z, verify: { ready: 0, waiting: 0, moving: 0, again: 3 }, unsaved: un({ again: 1, toSave: 1 }) }));
+    expect(topOf(h)).toContain(`멈춘 회차입니다 — 아래 사유를 먼저 확인하세요. ${SAVE}`); expect(topOf(h)).not.toMatch(/닫으세요|처리했습니다/); expect(locked(h, /^변경된 서버 재검증$/)).toBe(false); expect(all(h.tree, (e) => e.props['data-pw-unsaved'] === '')).toHaveLength(1);
+    for (const o of [{ edge: 1 }, { back: 1 }]) expect(hint({ summary: sum({ changed: 3 }), waiting: Z, unsaved: un({ ...o, toSave: 1 }) }), JSON.stringify(o)).toBe(SAVE);
+    expect(hint({ summary: sum({ changed: 1200 }), waiting: Z, unsaved: un({ again: 1200, toSave: 1200 }) })).toContain('서버가 1,200대 있습니다');
+  });
+  it('H-3 직접 확인할 서버 · 읽지 못한 서버 · 같은 서버인지 모르는 항목 · 확인 자체를 못 함 — 상자를 보라고 한 뒤에 닫으라고 한다 · 그런 것이 없으면 지금 문구다', () => {
+    const at = (unsaved, o = {}) => hint({ summary: sum({ changed: 3 }), waiting: Z, unsaved, ...o }); const none = un(); none.lines = []; none.text = '';
+    expect(at(un({ hand: 2 }))).toBe(HAND); expect(at(un({ again: 1, hand: 2, toSave: 1 }))).toBe(`${SAVE} ${HAND}`);
+    for (const u of [un({ unread: 2 }), un({ hold: 1 }), { left: null, text: '바뀐 비밀번호가 포탈에 저장됐는지 확인하지 못했습니다(내부 오류).' }]) expect(at(u), JSON.stringify(u)).toBe(LOOK);
+    for (const u of [none, undefined, null]) expect(at(u)).toBe(DONE);
+    expect(at(un({ hold: 1 }), { summary: sum({ changed: 3, excluded: 2 }) })).toBe('모든 서버를 처리했습니다(제외 2대는 바꾸지 않았습니다) — 아래 안내를 확인한 뒤 회차를 닫으세요.');
+  });
+  it('H-3 저장된 비밀번호의 일은 다른 남은 일보다 앞에 적는다(그대로 두면 수집 로그인이 거부된다) · 먼저 할 검증 · 이어 할 단계가 있으면 그 말이 먼저인 것은 그대로다 · 닫힌 회차는 아래 상자가 말한다', () => {
+    const u = un({ again: 1, hand: 2, toSave: 1 });
+    expect(hint({ summary: sum({ changed: 3, failed: 1, check: 1 }), waiting: Z, unsaved: u })).toMatch(new RegExp(`^${SAVE} ${HAND} 바뀌지 않은 서버 1대.*확인 필요 서버가 1대`));
+    expect(hint({ summary: sum({ changed: 3, sent: 1 }), waiting: Z, unsaved: u })).toMatch(/^결과를 모르는 서버가 1대/); expect(hint({ summary: sum({ changed: 3, pending: 4 }), waiting: { ...Z, ready: 4 }, unsaved: u })).toMatch(/^⑤ 다음 단계를 시작할 수 있습니다/);
+    for (const status of ['done', 'cancelled']) expect(hint({ status, summary: sum({ changed: 3 }), waiting: Z, unsaved: u })).toMatch(/^(닫은|취소한) 회차입니다\.$/);
+  });
+
+  const held = { n: 0, accounts: 0, names: [], stopped: 0, refusedN: 0, heldN: 2, heldText: '2대 — 저장소를 읽지 못했습니다.', edgeN: 0, edgeSame: 0, hubSame: 0, unsureN: 0, waitN: 0, mode: 'split' };
+  const W4 = { ...Z, ready: 4 }; const PILOT = { wave: -1, phase: 'planned', summary: sum({ pending: 4 }), waiting: W4 }; const NO = '지금 시작할 수 없습니다 — 공통 계정을 쓰는 서버의 비밀번호를 나눌 수 없습니다(그 상자의 안내를 보세요).';
+
+  it('H-6 공통 계정을 나눌 수 없어 시작이 잠기면 맨 위도 지금은 시작할 수 없다고 한다 — 시작할 수 있는 대수를 말하지 않고, 풀리면 지금 문구로 돌아온다', async () => {
+    for (const mode of ['split', 'ask']) {
+      const h = await panel(opFull(PILOT), { preview: { ...PV, wave: 0, count: 4, shared: { ...held, mode } } });
+      expect(topOf(h), mode).toBe(`④ 시험 변경은 ${NO} 지금 단계: 시험 변경`); expect(locked(h, /^시험 변경 시작$/)).toBe(true); expect(btn(h, /^시험 변경 시작$/).props.title).toMatch(/나눌 수 없어 시작할 수 없습니다/);
+      world.get[`${P}/wave-preview`] = { ...PV, wave: 0, count: 4, shared: { ...held, heldN: 0, heldText: '', n: 2, accounts: 1, names: ['법인 공통'], mode } }; await press(h, /^다시 확인$/); expect(topOf(h), mode).toMatch(/^④ 시험 변경을 시작하세요\(준비된 4대\)/); expect(locked(h, /시험 변경 시작$/)).toBe(false); h.unmount();
+    }
+  });
+  it('H-6 멈춘 회차 · 여러 할 일 · 결과 모름 · 허용 시간 밖이 함께여도 시작할 수 있다고 하지 않는다 — 나눌 수 있는 · 나누지 않는 회차의 문구는 그대로다', () => {
+    const at = (o, shared = held, more = {}) => T.nextHint(opFull({ summary: sum({ changed: 2, pending: 4 }), waiting: W4, ...o }), { shared, ...more }); const S = /시작하세요|시작할 수 있|넘어갈 수 있/;
+    expect(at({})).toBe(`⑤ 다음 단계는 ${NO}`); expect(at({ status: 'paused', note: '차단기' })).toBe(`멈춘 회차입니다 — 아래 사유를 먼저 확인하세요. ⑤ 다음 단계는 ${NO}`); expect(at({ status: 'paused', note: '' })).toBe(`멈춘 회차입니다. ⑤ 다음 단계는 ${NO}`);
+    expect(at({ waiting: { precheck: 1, plan: 2, ready: 4 } })).toBe('대기 서버가 남았습니다 — 점검 전 1대 → ② 사전 점검 · 새 값 없는 2대 → ③ 새 값 만들기 · 준비된 4대 → ⑤ 다음 단계(지금은 시작할 수 없음).');
+    expect(at({ summary: sum({ changed: 2, pending: 4, sent: 1 }) })).toMatch(/^결과를 모르는 서버가 1대/); expect(at({ summary: sum({ changed: 2, pending: 4, sent: 1 }) })).not.toMatch(S); expect(at({ summary: sum({ changed: 2, pending: 4, sent: 1 }), verify: { ready: 0, waiting: 1 } })).not.toMatch(S);
+    const all4 = { n: 4, all: true, never: false, corps: [] }; expect(at({}, held, { held: { outside: all4, none: true } })).toBe(`⑤ 다음 단계는 ${NO}`);
+    for (const sh of [{ ...held, heldN: 0 }, { ...held, heldN: 0, n: 2 }, { ...held, heldN: 0, n: 2, mode: 'ask' }, { ...held, n: 2, mode: 'single' }, { ...held, n: 2, mode: 'nosync' }, { ...held, heldN: 0, edgeN: 3, mode: 'ask' }]) expect(at({}, sh), JSON.stringify(sh)).toBe(at({}, null));
+    expect(at({}, null)).toMatch(/^⑤ 다음 단계를 시작할 수 있습니다\(준비된 4대\)/);
+  });
+  it('암호화 키가 준비되지 않아 ③ · ④ · ⑤ 단추가 잠기면 맨 위도 그것을 누르라고 하지 않는다 — 점검은 그대로 하라고 한다', async () => {
+    const KEY = '암호화 키가 준비되지 않았습니다(맨 위 안내).'; const bad = { status: { key: { ok: false, reason: '암호화 키 파일을 읽지 못했습니다' } } }; const show = async (o, st = bad) => { const h = await panel(opFull(o), { ...st, preview: { ...PV, wave: 0, count: 4 } }); const t = topOf(h).replace(/ 지금 단계:.*/, ''); h.unmount(); return t; };
+    expect(await show(PILOT)).toBe(`④ 시험 변경은 지금 시작할 수 없습니다 — ${KEY}`); expect(await show({ ...PILOT, phase: 'prechecked', waiting: { ...Z, plan: 4 } })).toBe(`③ 새 값은 지금 만들 수 없습니다 — ${KEY}`);
+    expect(await show({ waiting: { precheck: 1, plan: 2, ready: 1 }, summary: sum({ pending: 4, changed: 2 }) })).toBe('대기 서버가 남았습니다 — 점검 전 1대 → ② 사전 점검 · 새 값 없는 2대 → ③ 새 값 만들기(지금은 만들 수 없음) · 준비된 1대 → ⑤ 다음 단계(지금은 시작할 수 없음).');
+    expect(await show({ ...PILOT, phase: 'created', waiting: { ...Z, precheck: 4 } })).toMatch(/^② 사전 점검을 돌리세요\(점검 전 4대\)/); expect(await show({ waiting: Z, summary: sum({ changed: 6 }) })).toBe(DONE);
+    for (const key of [undefined, { ok: null }, { ok: true }]) expect(await show(PILOT, { status: { key } })).toMatch(/^④ 시험 변경을 시작하세요/);   // 키 상태를 받지 못한 것은 키 문제가 아니다
+    expect(T.nextHint(opFull(PILOT), { noKey: true, shared: held })).toBe(`④ 시험 변경은 지금 시작할 수 없습니다 — ${KEY}`);   // 단추가 잠긴 까닭과 같은 차례
+  });
+  it('승인할 다른 설정 소유자가 없어 상자가 ‘이대로는 시작할 수 없습니다’ 라고 하는 단계를 맨 위가 시작할 수 있다고 하지 않는다 — 승인이 필요 없는 단계 · 승인할 사람이 있으면 지금 문구다', async () => {
+    const show = async (preview, status, o = {}) => { const h = await panel(opFull({ wave: 2, summary: sum({ changed: 8, pending: 4 }), waiting: W4, ...o }), { status, preview: { ...PV, wave: 3, isLast: true, ...preview } }); const r = [topOf(h).replace(/ 지금 단계:.*/, ''), /이대로는 2인 승인이 필요한 단계/.test(h.text)]; h.unmount(); return r; };
+    const ALONE = '지금 시작할 수 없습니다 — 승인할 수 있는 다른 설정 소유자가 없습니다(그 상자의 안내를 보세요).';
+    expect(await show({ needApproval: true }, { settingsApprovers: 0 })).toEqual([`⑤ 다음 단계는 ${ALONE}`, true]); expect(await show({ needApproval: true }, { settingsApprovers: 0 }, { status: 'paused', note: '' })).toEqual([`멈춘 회차입니다. ⑤ 다음 단계는 ${ALONE}`, true]);
+    const can = /^⑤ 다음 단계를 시작할 수 있습니다\(준비된 4대\)/; for (const [pv, st] of [[{ needApproval: false }, { settingsApprovers: 0 }], [{ needApproval: true }, { settingsApprovers: 1 }], [{ needApproval: true }, { settingsApprovers: undefined }]]) expect((await show(pv, st))[0], JSON.stringify([pv, st])).toMatch(can);
+  });
+  it('다음 단계를 계산하지 못해 시작 단추가 아예 없는 동안 맨 위가 시작할 수 있다고 하지 않는다 — ‘목록 새로고침’ 으로 계산되면 지금 문구로 돌아온다', async () => {
+    const WHY = '지금 시작할 수 없습니다 — 이번 단계를 계산하지 못했습니다(그 상자의 안내를 보세요).'; const said = (h) => topOf(h).replace(/ 지금 단계:.*/, '');
+    for (const [o, want, back] of [[PILOT, `④ 시험 변경은 ${WHY}`, /^④ 시험 변경을 시작하세요\(준비된 4대\)/], [{ summary: sum({ pending: 4, changed: 2 }), waiting: W4 }, `⑤ 다음 단계는 ${WHY}`, /^⑤ 다음 단계를 시작할 수 있습니다\(준비된 4대\)/], [{ status: 'paused', note: '차단기', summary: sum({ pending: 4, changed: 2 }), waiting: W4 }, `멈춘 회차입니다 — 아래 사유를 먼저 확인하세요. ⑤ 다음 단계는 ${WHY}`, /^멈춘 회차입니다 — 아래 사유를 확인한 뒤 이어서 시작하세요\.$/]]) {
+      const h = await panel(opFull(o), { preview: new Error('저장소가 잠겨 있습니다') }); expect(said(h)).toBe(want); expect(btns(h, /시작$/)).toHaveLength(0); world.get[`${P}/wave-preview`] = { ...PV, wave: 0, count: 4 }; h.act(() => btn(h, /^목록 새로고침$/).props.onClick()); await h.settle(); expect(said(h)).toMatch(back); expect(btns(h, /시작$/)).toHaveLength(1); h.unmount();
+    }
+    const first = await panel(opFull(PILOT), { preview: () => new Promise(() => {}) }); expect(first.text).toContain('다음 단계를 계산하는 중'); expect(said(first), '첫 답을 기다리는 동안은 실패가 아니다').toMatch(/^④ 시험 변경을 시작하세요/); first.unmount();
+  });
+  it('설정 파일을 읽지 못하는 동안 — 맨 위 상자가 하지 않는다고 한 사전 점검 · 변경 · 승인을 누르라고 하지 않고, 그 단추를 까닭과 함께 잠근다 · 새 값 만들기 · 검증은 그대로다', async () => {
+    const bad = { status: { settingsError: { kind: 'corrupt', reason: '설정 파일이 손상돼 읽지 못했습니다. 그때까지 회차 만들기 · 사전 점검 · 변경은 시작하지 않습니다.' } } }; const SET = '설정 파일을 읽지 못했습니다(맨 위 안내).'; const WHY = /설정 파일을 읽지 못해/;
+    const show = async (o, st = bad) => { const h = await panel(opFull(o), { ...st, preview: { ...PV, wave: 0, count: 4 } }); return [h, topOf(h).replace(/ 지금 단계:.*/, '')]; };
+    let [h, t] = await show({ ...PILOT, phase: 'created', waiting: { ...Z, precheck: 4 } }, { ...bad, rows: [row('a', { prechecked: false })] }); expect(t).toBe(`② 사전 점검은 지금 돌릴 수 없습니다 — ${SET}`);
+    h.act(() => all(h.tree, (e) => e.type === 'input' && e.props['aria-label'] === 'srv-a 선택')[0].props.onChange()); for (const re of [/^점검 안 한 서버 점검$/, /^고른 1대만$/]) expect(btn(h, re).props, String(re)).toMatchObject({ disabled: true, title: expect.stringMatching(WHY) }); h.unmount();
+    [h, t] = await show(PILOT); expect(t).toBe(`④ 시험 변경은 지금 시작할 수 없습니다 — ${SET}`); expect(btn(h, /^시험 변경 시작$/).props).toMatchObject({ disabled: true, title: expect.stringMatching(WHY) }); h.unmount();
+    [h, t] = await show({ ...PILOT, phase: 'prechecked', waiting: { ...Z, plan: 4 } }); expect(t).toMatch(/^③ 새 값을 만드세요\(새 값 없는 4대\)/); expect(btn(h, /^새 값 만들기$/).props.title || '').not.toMatch(WHY); h.unmount();
+    [h, t] = await show({ waiting: { precheck: 1, plan: 2, ready: 1 }, summary: sum({ pending: 4, changed: 2 }), verify: { ready: 0, waiting: 0, moving: 0, again: 2 } }); expect(t).toBe('대기 서버가 남았습니다 — 점검 전 1대 → ② 사전 점검(지금은 돌릴 수 없음) · 새 값 없는 2대 → ③ 새 값 만들기 · 준비된 1대 → ⑤ 다음 단계(지금은 시작할 수 없음).'); expect(locked(h, /^변경된 서버 재검증$/)).toBe(false); h.unmount();
+    [h] = await show({ approval: { wave: 3, count: 3, requestedBy: 'op2', requestedAt: T0, approvedAt: null, digest: 'd' }, summary: sum({ pending: 4, changed: 2 }) }); expect(btn(h, /^승인하고 시작$/).props).toMatchObject({ disabled: true, title: expect.stringMatching(WHY) }); h.unmount();
+    for (const st of [{}, { status: { settingsError: null } }]) { [h, t] = await show(PILOT, st); expect(t).toMatch(/^④ 시험 변경을 시작하세요/); expect(locked(h, /^시험 변경 시작$/)).toBe(false); h.unmount(); }
+  });
+});
+
+/* ══ v3.141 5차(H-5 · H-10) — 닫을 때 · 닫은 뒤에 저장 계정에 실제로 하는 일만 말한다(판정은 서버가 준 칸 — `store` · `sharedRejudge` · `rejudgeNo`) ══ */
+
+describe('닫을 때 · 닫은 뒤의 저장 계정 안내', () => {
+  const notes = (tree) => named(tree, 'NoteBox').map(plain); const LAST = '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.';
+  const dialog = async (re, body) => { world.get[`${P}/close-preview`] = body; const h = await panel(opFull({ wave: -1, phase: 'planned', summary: sum({ pending: 6 }) })); h.act(() => btn(h, re).props.onClick()); const el = named(h.tree, 'CloseConfirm')[0]; const c = mount(el.type, el.props); await c.settle(); return c; };
+  it('H-5 닫기 확인 창 — 컨펌한 시안의 문장은 그대로이고, 이 회차가 실제로 하는 일을 뒤에 보탠다: 서버마다 다른 값이면 함께 쓰는 계정은 갱신하지 않는다 · 갱신을 끈 회차면 직접 고친다 · 저장하는 곳이 없는 종류 · 수를 읽지 못한 창에는 보태지 않는다 · 취소 창에는 그 줄이 없다', async () => {
+    const DRAWN = '저장 계정 갱신은 같은 작전의 회차 전체에서 그 계정이 모두 검증됐을 때만 합니다.'; const say = Object.fromEntries(['single', 'each', 'off'].map((k) => [k, `${DRAWN} ${T.CLOSE_STORE[k]}`]));
+    for (const [store, text] of Object.entries(say)) { const c = await dialog(/^회차 닫기…$/, { ok: true, changed: 4, store }); expect(notes(c.tree), store).toEqual([text, LAST]); c.unmount(); }
+    for (const body of [{ ok: true, changed: 4, store: '' }, { ok: true, changed: 4 }]) { const c = await dialog(/^회차 닫기…$/, body); expect(notes(c.tree)).toEqual([DRAWN, LAST]); c.unmount(); }
+    const x = await dialog(/^회차 취소…$/, { ok: true, sentChanges: 0, store: 'single' }); expect(notes(x.tree)).toEqual(['취소한 회차는 다시 열 수 없습니다.']); x.unmount();
+    for (const t of Object.values(say)) expect(t).not.toMatch(/[`*]/);
+  });
+  it('H-10 닫은 회차 — 다시 판정으로 갱신될 수 있을 때만 단추를 둔다 · 아니면 그 자리에서 까닭을 말한다(종류 · 방식 · 갱신 끔)', async () => {
+    const box = (h) => all(h.tree, (e) => e.props['data-pw-closed'] === '')[0]; const RE = /^공통 계정 다시 판정…$/; const none = (h) => all(h.tree, (e) => e.props['data-pw-rejudge-none'] !== undefined).map(plain); const op = (o) => opFull({ status: 'done', summary: sum({ changed: 6 }), sharedStore: true, ...o });
+    const yes = await panel(op({ sharedRejudge: true, rejudgeNo: '' })); expect(btns(yes, RE)).toHaveLength(1); expect(none(yes)).toEqual([]); expect(plain(box(yes))).toContain('그 계정을 쓰는 서버가 모두 검증됐을 때만 갱신하고');
+    for (const [rejudgeNo, text] of [['each', T.REJUDGE_NONE.each], ['off', T.REJUDGE_NONE.off], ['', '이 종류의 공통 계정은 회차를 닫을 때만 갱신합니다 — 닫은 뒤의 다시 판정으로는 갱신되지 않습니다.']]) { const h = await panel(op({ sharedRejudge: false, rejudgeNo })); expect(btns(h, RE), rejudgeNo).toEqual([]); expect(none(h)).toEqual([text]); expect(plain(box(h))).not.toMatch(/다시 판정할 수 있습니다/); }
+    const no = await panel(op({ sharedStore: false, sharedRejudge: false, rejudgeNo: '' })); expect(btns(no, RE)).toEqual([]); expect(none(no)).toEqual([]); expect(plain(box(no))).toContain('이 종류의 회차는 포탈에 저장된 공통 계정이 없어 다시 판정할 것이 없습니다.');
+    for (const t of Object.values(T.REJUDGE_NONE)) expect(t).not.toMatch(/[`*]/);
   });
 });
 

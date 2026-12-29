@@ -25,6 +25,8 @@ export const REASON_EXTRA = { 'idrac-plain-http': 'iDRAC 주소가 http:// 로 �
 /** '지금 값과 같아 거절' 표의 이유 칸(시안 ⑫ 그대로 — 서버의 긴 사유 문구 대신 표에는 이 한 줄. 판정은 서버가 준 `sameValue` 표지). */
 export const PLAN_SAME_ROW = '지금 값(원장의 현재 값)과 같음';
 export const reasonLabel = (labels, code) => (code ? ((labels && labels[code]) || REASON_EXTRA[code] || code) : '');
+/** 서버 한 줄의 사유(순수). waiting = 아직 바꾸지 않은 대기 줄 — 거기 남은 사유는 **지난 시작에서 보내지 않은 까닭**이라 때를 밝힌다(담당 엣지를 안 뒤에도 ‘아직 확인하지 못함’ 이라고만 했다 — 7차 재현). 다음 시작에 들어가면 사라진다. */
+export const rowWhy = (labels, code, waiting = false) => (code && waiting ? `지난 시작에서 보내지 않음: ${reasonLabel(labels, code)}` : reasonLabel(labels, code));
 
 /** 원장 이력의 사건 이름(서버 `ledger.js` 가 ledger_hist.event 에 쓰는 값 전부 — 시험이 소스와 대조한다). 표에 없는 사건은 영문 코드 대신 '기타 기록'. */
 export const HIST_EVENT = {
@@ -34,7 +36,7 @@ export const HIST_EVENT = {
   'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'viewed-dropped-failed': '버린 · 밀려난 값 열람 실패',
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
   'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 ‘버린 · 밀려난 값’ 에서 열람)', known: '점검에서 통한 값 기록(원장의 현재 값은 그대로)',
-  'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)', 'cur-elsewhere': '같은 서버의 다른 등록 · 통로에서 바뀜', 'cur-doubt': '전에 같은 서버였던 다른 등록 · 통로에서 바뀜(이 값도 옛 값일 수 있음)',
+  'cur-reject': '원장의 현재 값이 서버의 비밀번호와 맞지 않음(거부됐거나 해시가 다름 — 거부 표지를 남김)', 'cur-elsewhere': '같은 서버의 다른 등록 · 통로에서 다른 비밀번호가 확인됨', 'cur-doubt': '같은 서버일 수 있는 다른 등록 · 통로에서 바뀜(이 값도 옛 값일 수 있음)',
   'cur-other-server': '원장의 현재 값이 다른 서버의 것으로 보임(이 번호의 등록 주소가 바뀐 적이 있음)',
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
@@ -63,6 +65,17 @@ export function holdOp(sel, cur) {
 }
 /** 닫은 뒤에도 사람이 살펴봐야 하는 서버의 수(순수) — 결과 모름(변경 보냄 · 검증 대기)과 확인 필요(인증 거부 · 되돌림). 서버 `CLOSE_LEFT_STATES` 와 같은 넷이다. */
 export const leftOf = (summary) => ['sent', 'verify-pending', 'check', 'reverted'].reduce((n, k) => n + (Number(summary?.by?.[k]) || 0), 0);
+/** 닫기 확인 창의 저장 계정 줄에 **보태는** 글 — 서버가 준 `store`(credsync.js storeUse)마다. 앞 문장(시안)은 창에 있다. 없는 칸('' = 저장처가 없는 종류 · 데모)이면 보태지 않는다. */
+export const CLOSE_STORE = {
+  single: '서버마다 저장된 비밀번호는 바꿀 때 갱신합니다.',
+  each: '이 회차는 서버마다 다른 값이라 여러 서버가 함께 쓰는 저장 계정은 갱신하지 않습니다 — 서버마다 저장된 비밀번호는 바꿀 때 갱신합니다.',
+  off: '이 회차는 저장 계정을 갱신하지 않습니다(설정의 ‘포탈에 저장된 수집 계정 값도 함께 갱신’ 을 끄고 만든 회차) — 바꾼 서버의 수집 계정은 직접 고치세요.',
+};
+/** 닫은 회차에 ‘공통 계정 다시 판정…’ 단추가 없는 까닭 — 서버가 준 `rejudgeNo`(ops.js rejudgeOf)마다. 없는 칸('' = 그 종류의 저장처는 닫을 때만 갱신한다)의 글은 상자에 있다. */
+export const REJUDGE_NONE = {
+  each: '포탈에 저장된 공통 계정은 단일 비밀번호 회차에서만 갱신합니다 — 이 작전에는 서버마다 다른 값을 쓴 회차가 있어 다시 판정으로는 갱신되지 않습니다.',
+  off: '이 작전의 회차는 저장 계정을 갱신하지 않도록 만들었습니다(설정의 ‘포탈에 저장된 수집 계정 값도 함께 갱신’ 끔) — 다시 판정으로도 갱신되지 않습니다.',
+};
 /** 회차 목록에 보이는 **닫힌**(닫음 · 취소) 회차의 수 — 열린 회차와 확인할 서버가 남은 회차는 이 상한에 잘리지 않는다. */
 export const SHUT_MAX = 50;
 /**
@@ -154,21 +167,22 @@ export function attentionHelp(status) {
 }
 /** 원장의 현재 값이 그 서버에서 거부된 표지(`stale` — 재검증 또는 뒤 회차의 사전 점검에서). 대상 · 폴더 · 원장 탭이 같은 말을 쓴다. */
 export const STALE_LABEL = '원장 값 거부됨';
-export const STALE_HELP = '원장의 현재 값이 이 서버에서 거부됐습니다(재검증 또는 다음 회차의 사전 점검) — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다.';
-/** 같은 표지이지만 거부된 것이 아닌 것(서버 `staleWhy: 'elsewhere'` — v3.141 3차): 이 계정의 비밀번호를 같은 서버의 다른 등록 · 통로에서 바꿨다. */
+export const STALE_HELP = '원장의 현재 값이 이 서버의 비밀번호와 맞지 않았습니다(재검증이나 다음 회차의 사전 점검에서 거부됐거나 해시가 달랐습니다) — 변경 뒤 값이 다시 바뀌었거나 서버의 로그인 방식 설정이 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다.';
+/** 같은 표지이지만 거부된 것이 아닌 것(서버 `staleWhy: 'elsewhere'` — v3.141 3차): 이 계정의 비밀번호를 같은 서버의 다른 등록 · 통로에서 바꿨거나, 그쪽 회차가 사람이 바꾼 값으로 들어갔다(6B-5).
+ * ‘재검증’ 으로 사라진다고 말하지 않는다: 다른 줄이 **바꾼** 것이 근거이면 재검증은 이 값을 보내지 않아 되돌려 놓아도 그대로다(8차 8A-5 재현). 다시 바꾸는 길은 두 경우 모두 통한다. */
 export const ELSE_LABEL = '다른 등록에서 바뀜';
-export const ELSE_HELP = '같은 서버의 다른 등록이나 다른 통로에서 이 계정의 비밀번호가 바뀌고 검증됐습니다 — 지금 값은 그쪽 원장에 있습니다.';
+export const ELSE_HELP = '같은 서버의 다른 등록이나 다른 통로에서 이 계정이 다른 비밀번호로 확인됐습니다 — 지금 값은 그쪽 원장에 있습니다. 그쪽에 없으면 포탈 밖에서 바꾼 것입니다. 이 줄을 새 회차에 넣어 이 계정을 다시 바꾸면 이 표시가 사라집니다.';
 /** 이 번호가 전에 가리키던 **다른 서버의** 값(서버 `staleWhy: 'other-server'` — 앞 판이 적은 원장에만 있다). 포탈은 이 값을 스스로 쓰지 않는다. */
 export const OTHER_LABEL = '다른 서버의 값';
 export const OTHER_HELP = '이 등록의 주소가 바뀐 적이 있어, 원장의 현재 값이 앞에 등록돼 있던 서버의 비밀번호로 보입니다 — 포탈은 이 값을 지금 서버에 넣지 않습니다. 지금 서버의 비밀번호를 후보로 넣어 바꾸면 새 값으로 바뀝니다.';
-/** 옛 값이라고 할 수는 없는 것(서버 `maybe` — v3.141): 전에 같은 서버였던 다른 등록 · 통로에서 이 계정을 바꿨다. 그 뒤 주소가 달라졌거나 목록에서 사라져, 지금도 같은 서버인지 모른다. */
+/** 옛 값이라고 할 수는 없는 것(서버 `maybe` — v3.141): 같은 서버일 수 있는 다른 등록 · 통로에서 이 계정을 바꿨다 — 전에 같은 서버였는데 주소가 달라졌거나 목록에서 사라졌다 · 주소는 같은데 이름 · 포트 · 담당 엣지가 다르다. */
 export const MAYBE_LABEL = '바뀌었을 수 있음';
-export const MAYBE_HELP = '전에 같은 서버였던 다른 등록이나 다른 통로에서 이 계정의 비밀번호를 바꿨습니다. 그 뒤 주소가 달라졌거나 목록에서 사라져 지금도 같은 서버인지 알 수 없습니다 — 다음 점검이나 재검증에서 이 값으로 로그인되면 이 표시는 사라집니다.';
+export const MAYBE_HELP = '이 서버와 같은 서버일 수 있는 다른 등록이나 다른 통로에서 이 계정의 비밀번호를 바꿨습니다. 전에는 같은 서버였지만 주소가 달라졌거나 목록에서 사라졌거나, 주소는 같은데 이름 · 포트 · 담당 엣지가 달라 같은 서버인지 알 수 없습니다 — 다음 점검이나 재검증에서 이 값으로 로그인되면 이 표시는 사라집니다.';
 /** 원장의 현재 값이 지금 서버의 값이 아닐 수 있는 까닭(순수 · 없으면 '') — 낡음 표지 · 뒤에 보낸 새 값의 결과를 모름. 값을 연 창과 씨앗 재계산이 함께 쓴다(3차 ZE-4: 표에는 배지가 있는데 연 창은 ‘현재 값’ 이라고만 했다). */
 export const curDoubt = (r) => (r?.stale ? staleTag(r).now : ['sent', 'check'].includes(r?.phase) ? '그 뒤 새 값을 보냈으나 서버에 들어갔는지 아직 모릅니다' : r?.maybe ? staleTag(r).now : '');
 /** `stale`(또는 `maybe`)인 줄의 표지 — 대상 · 폴더 · 원장 탭이 함께 쓴다. 까닭을 모르면 거부된 것이다(그 칸이 없는 판). `now` = 원장 값을 보일 때 그 값이 지금 서버의 값이 아닐 수 있는 까닭. */
-export const staleTag = (r) => (!r?.stale && r?.maybe ? { label: MAYBE_LABEL, tone: 'amber', help: MAYBE_HELP, now: '그 뒤 전에 같은 서버였던 다른 등록 · 통로에서 바뀌었습니다(지금도 같은 서버인지는 모릅니다)' }
-  : r?.staleWhy === 'elsewhere' ? { label: ELSE_LABEL, tone: 'amber', help: ELSE_HELP, now: '그 뒤 같은 서버의 다른 등록 · 통로에서 바뀌었습니다' }
+export const staleTag = (r) => (!r?.stale && r?.maybe ? { label: MAYBE_LABEL, tone: 'amber', help: MAYBE_HELP, now: '그 뒤 같은 서버일 수 있는 다른 등록 · 통로에서 바뀌었습니다(같은 서버인지는 모릅니다)' }
+  : r?.staleWhy === 'elsewhere' ? { label: ELSE_LABEL, tone: 'amber', help: ELSE_HELP, now: '그 뒤 같은 서버의 다른 등록 · 통로에서 다른 비밀번호가 확인됐습니다' }
     : r?.staleWhy === 'other-server' ? { label: OTHER_LABEL, tone: 'amber', help: OTHER_HELP, now: '이 번호가 전에 가리키던 다른 서버의 값으로 보입니다' }
       : { label: STALE_LABEL, tone: 'red', help: STALE_HELP, now: '이 서버에서 거부됐습니다' });
 /** 원장 한 줄의 단계를 화면에서 세는 열쇠 — 검증됐던 현재 값이 나중에 거부된 줄(`stale`)은 '검증됨' 이 아니라 '확인 필요' 로 센다(v3.141). */
@@ -218,11 +232,10 @@ function corpsText(list) {
 
 /**
  * 지금 변경 허용 시간 밖이라 넣지 않을 서버(순수 · v3.141 2차 E-10) — 서버의 미리보기가 준 칸(`outside`)으로만 말한다. 없으면(전부 창 안 · 그 칸을 모르는 서버) 빈 글자다.
- *   all = 한 대도 나갈 수 없다(누르면 서버가 거절한다) → `lock` 이 단추를 잠그는 까닭이다. never = 창이 열리는 때가 없는 설정 — 기다리라고 하지 않는다 · neverNow = 지금 설정만으로도 그렇다(설정을 고친 **뒤** 회차를 새로 만들어야 풀린다) · neverThen = 만들 때의 창만으로 그렇다(설정을 되돌려도 풀리지 않는다 — 새로 만들기만).
- *   ahead = 이번에 들지 않은 더 앞선 단계의 법인 수(`preview.behind`). 잠근 단추로는 서버의 같은 안내(거절 문구)를 볼 수 없어 여기서 말한다(재현: 바르샤바만 밖인데 서울까지 기다리게 했다). 그 법인이 창 안인지는 고른 뒤에야 안다.
- * @param {{approval?:boolean, act?:'시작'|'승인', ahead?:number}} o approval = 승인해야 도는 단계(그때 다시 가린다) · act = 이 화면에서 누르는 것
+ *   all = 한 대도 나갈 수 없다(누르면 서버가 거절한다) → `lock` 이 단추를 잠그는 까닭이다. never = 창이 열리는 때가 없는 설정 — 기다리라고 하지 않는다 · neverNow = 지금 설정만으로도 그렇다(설정을 고친 **뒤** 회차를 새로 만들어야 풀린다) · neverThen = 만들 때의 창만으로 그렇다(설정을 되돌려도 풀리지 않는다 — 새로 만들기만) · late = 기다리는 승인 요청의 시한 안에는 열리지 않는다(기다렸다 승인하라고 하지 않는다 — 6차 반증 F2 재현).
+ * @param {{approval?:boolean, act?:'시작'|'승인'}} o approval = 승인해야 도는 단계(그때 다시 가린다) · act = 이 화면에서 누르는 것
  */
-export function outsideView(out, { approval = false, act = '시작', ahead = 0 } = {}) {
+export function outsideView(out, { approval = false, act = '시작' } = {}) {
   const n = posInt(out?.n);
   if (!n) return { text: '', lock: '' };
   const where = corpsText(out.corps); const at = where ? `(${where})` : ''; const say = `${n.toLocaleString()}대`;
@@ -232,12 +245,36 @@ export function outsideView(out, { approval = false, act = '시작', ahead = 0 }
         ? '직접 등록한 서버는 주소가 같은 목록 서버의 법인도 허용 시간이어야 합니다. 설정의 허용 시간을 고친 뒤 회차를 새로 만드세요.'
         : out.neverThen ? '회차를 만들 때의 허용 시간이 그렇습니다(지금 설정을 고쳐도 이 회차에는 그대로 남습니다). 회차를 닫고 새로 만드세요.'
         : '회차를 만들 때의 허용 시간과 지금 설정의 허용 시간이 함께 열려 있어야 바꿀 수 있습니다. 설정의 허용 시간을 되돌리거나, 회차를 닫고 새로 만드세요.'}`
-      : `이번에 넣을 서버가 모두 변경 허용 시간 밖입니다${at} — 허용 시간이 되면 ${act}하세요.`;
-    const all = text + (posInt(ahead) ? ` 단계가 앞선 다른 법인 ${ahead.toLocaleString()}곳은 허용 시간 안이면 ‘법인 한정’ 에서 골라 먼저 이어 갈 수 있습니다.` : '');
-    return { text: all, lock: all };
+      : `이번에 넣을 서버가 모두 변경 허용 시간 밖입니다${at} — ${out.late ? '이 요청의 승인 시한 안에는 허용 시간이 열리지 않습니다. 요청을 취소하고, 허용 시간이 된 뒤 다시 요청하세요' : `허용 시간이 되면 ${act}하세요`}.`;
+    return { text, lock: text };
   }
   if (out.never) return { text: `${say}는 허용 시간이 열리는 때가 없는 설정이라 넣지 않습니다${at} — ${out.neverNow ? '설정의 허용 시간을 고친 뒤 ' : out.neverThen ? '' : '설정의 허용 시간을 되돌리거나 '}회차를 새로 만들어야 바꿀 수 있습니다.`, lock: '' };
   return { text: approval ? `${say}는 지금 변경 허용 시간 밖입니다${at} — 승인해 시작할 때도 밖이면 이번에 넣지 않습니다.` : `${say}는 허용 시간 밖이라 이번에 넣지 않습니다${at} — 대기로 남습니다.`, lock: '' };
+}
+/**
+ * 이번 단계에서 지금 보내지 않을 서버(순수 · v3.141) — 서버의 미리보기로만 말한다: `outside` 허용 시간 밖 · `stuck` 보낼 수 없음(담당 엣지를 모름 · 그 엣지의 판이 낮음 …) · `none` 지금 보낼 수 있는 서버가 한 대도 없음(누르면 서버가 거절한다 → `lock`) ·
+ *   `others` 멈춘 단계 대신 먼저 이어 갈 수 있는 다른 법인의 수(잠근 단추로는 서버의 같은 안내를 볼 수 없어 여기서 말한다).
+ *   재현(6차): 허용 시간만 말하던 판은 ‘서버 4대의 비밀번호를 바꿉니다’ 라고 하고 1대를 바꿨다 — 나머지 3대는 보낼 곳이 없었는데 시작 · 승인 · 결과 어디에도 말이 없었다.
+ * @returns {{text:string, held:string, lock:string}} text = 허용 시간 밖의 줄 · held = 보낼 수 없는 서버의 줄(한 대도 보낼 수 없고 까닭이 둘이면 이 줄 하나가 둘 다 말한다)
+ */
+export function heldView(p, { approval = false, act = '시작' } = {}) {
+  const no = p?.stuck; const n = posInt(no?.n); const more = posInt(p?.others) ? ` 지금 보낼 수 있는 서버가 있는 다른 법인 ${p.others.toLocaleString()}곳은 ‘법인 한정’ 에서 골라 먼저 이어 갈 수 있습니다.` : '';
+  const out = outsideView(p?.outside, { approval, act });
+  if (!n) return out.lock ? { text: out.text + more, held: '', lock: out.lock + more } : { text: out.text, held: '', lock: '' };
+  const at = (list) => { const t = corpsText(list); return t ? `(${t})` : ''; }; const why = no.text || '까닭을 모릅니다'; const end = /[.)]$/.test(why) ? '' : '.';
+  if (p.none) {
+    const shut = posInt(p.outside?.n); const late = !!shut && p.outside.late === true && !p.outside.never;   // 이 요청의 승인 시한 안에는 허용 시간이 열리지 않는다
+    const all = `${shut ? `지금 보낼 수 있는 서버가 없습니다 — ${shut.toLocaleString()}대는 ${p.outside.never ? '허용 시간이 열리는 때가 없는 설정이고' : late ? '이 요청의 승인 시한 안에 허용 시간이 열리지 않고' : '변경 허용 시간 밖이고'}${at(p.outside.corps)}, ${n.toLocaleString()}대는 보낼 수 없습니다${at(no.corps)}` : `이번에 넣을 서버를 모두 지금 보낼 수 없습니다${at(no.corps)}`}. 까닭: ${why}${end}${late ? ' 시한 안에 그 까닭도 풀리지 않으면 이 요청으로는 시작할 수 없습니다 — 요청을 취소하고, 허용 시간이 되거나 까닭이 풀린 뒤 다시 요청하세요.' : ''}${more}`;
+    return { text: '', held: all, lock: all };
+  }
+  return { text: out.text, held: `${n.toLocaleString()}대는 지금 보낼 수 없습니다${at(no.corps)} — ${approval ? '승인해 시작할 때도 그러면 이번에 넣지 않습니다' : '이번에 넣지 않고 대기로 남깁니다'}. 까닭: ${why}${end}`, lock: '' };
+}
+/** 지금 보낼 수 있는 서버가 없어 이번에 건너뛴 법인(순수 · 서버의 `passed`) — 없으면 빈 글자. 말하지 않으면 그 법인이 왜 이번 단계에 없는지 알 수 없다. none = 이번 단계에도 보낼 수 있는 서버가 없다(다른 법인을 골라도 같다는 뜻이 된다). */
+export function passedText(list, none = false) {
+  const all = (Array.isArray(list) ? list : []).filter((c) => c && posInt(c.n)); if (!all.length) return '';
+  const { head, rest } = headOf(all); const why = (c) => (posInt(c.stuck) >= c.n ? '보낼 수 없음' : posInt(c.stuck) ? '허용 시간 밖 · 보낼 수 없음' : '허용 시간 밖');
+  const who = `${head.map((c) => `${c.name || c.corp || '법인 미지정'} ${c.n.toLocaleString()}대(${why(c)})`).join(', ')}${rest.length ? ` 외 ${rest.length}곳` : ''}`; const n = `${all.length.toLocaleString()}곳`;
+  return none ? `다른 법인 ${n}도 지금 보낼 수 있는 서버가 없습니다 — ${who}.` : `법인 ${n}은 지금 보낼 수 있는 서버가 없어 이번에 건너뜁니다 — ${who}. 다음 시작에서 다시 봅니다.`;
 }
 const WIN_STEP = 15; const WIN_AFTER = 2;   // 분
 /**
@@ -271,7 +308,7 @@ export function planDone(r) {
   return { ok: !!num(r?.values) || !num(r?.excluded), text };
 }
 /** 시작한 뒤의 덧붙임 — 서버가 이번에 넣지 않은 대수를 준 때만. */
-export const outsideDone = (r) => (posInt(r?.outside) ? ` 허용 시간 밖 ${r.outside.toLocaleString()}대는 넣지 않았습니다.` : '');
+export const outsideDone = (r) => `${posInt(r?.outside) ? ` 허용 시간 밖 ${r.outside.toLocaleString()}대는 넣지 않았습니다.` : ''}${posInt(r?.stuck) ? ` ${r.stuck.toLocaleString()}대는 보낼 수 없어 대기로 남겼습니다(까닭은 서버별 사유에 적어 두었습니다).` : ''}`;
 /** 점검 · 검증을 시작한 뒤의 한 줄(순수 · v3.141 3차 YC-9) — `started` 는 서버가 실제로 보낸 대수, `stuck` 은 실행할 곳을 정하지 못해 보내지 않은 대수(준 때만 말한다). say = 대수 뒤의 말. */
 export function sentText(r, say) {
   const stuck = posInt(r?.stuck) ? `${r.stuck.toLocaleString()}대는 실행할 곳을 정하지 못해 보내지 않았습니다` : '';
@@ -304,11 +341,18 @@ export function approvalView(op, gap = '') {
   };
 }
 
+// 단계 시작 단추가 잠긴 까닭(없으면 빈 글자) — 아래 상자의 단추와 같은 차례로 본다. 맨 위 안내가 잠긴 단추를 누르라고 하지 않게(5차 반증 H-6 재현: 아래는 ‘나눌 수 없어 시작할 수 없습니다’ 인데 맨 위는 ‘시작하세요(시작할 수 있는 3대)’ 였다)
+// 설정을 못 읽는 동안 · 다음 단계를 계산하지 못한 동안(단추가 아예 없다) · 승인할 사람이 없는 단계도 같다(같은 자리의 재현: 상자는 ‘시작하지 않습니다’ · ‘이대로는 시작할 수 없습니다’ 인데 맨 위는 ‘시작할 수 있습니다’)
+const NO_KEY = '암호화 키가 준비되지 않았습니다(맨 위 안내)'; const NO_SET = '설정 파일을 읽지 못했습니다(맨 위 안내)';
+const startStop = ({ noKey, noSet, lost, shared, alone }) => {
+  const sh = sharedNotice(shared);
+  return noKey ? NO_KEY : noSet ? NO_SET : lost ? '이번 단계를 계산하지 못했습니다(그 상자의 안내를 보세요)' : sh?.block && !sh.split ? '공통 계정을 쓰는 서버의 비밀번호를 나눌 수 없습니다(그 상자의 안내를 보세요)' : alone ? '승인할 수 있는 다른 설정 소유자가 없습니다(그 상자의 안내를 보세요)' : '';
+};
 /**
  * 대기 서버에 할 일(순수) — 서버가 준 셋(`op.waiting` = 점검 전 · 새 값 없음 · 시작할 수 있음)으로 말한다. 할 일이 없으면 null.
  *   v3.141 F-8 · F-12 재현: 새 값이 없는 서버만 남았는데 '다음 단계를 시작할 수 있습니다' 라고 해, 눌러도 0대인 단추로 보냈다. 셋을 받지 못했으면(옛 서버) 회차의 단계로만 말한다.
  */
-function waitHint(op, { need, misfit, staged, out, ahead }) {
+function waitHint(op, { need, misfit, staged, out, no, none, others, noKey, noSet, stop }) {
   const w = op.waiting;
   const pilot = (op.wave ?? -1) < 0;
   if (!w) {
@@ -320,16 +364,19 @@ function waitHint(op, { need, misfit, staged, out, ahead }) {
   const [check, plan, ready] = [posInt(w.precheck), posInt(w.plan), posInt(w.ready)];
   const n = (v) => `${v.toLocaleString()}대`;
   const go = pilot ? '④ 시험 변경' : '⑤ 다음 단계';
-  const can = out ? '준비된' : '시작할 수 있는';   // 허용 시간 밖인 서버가 섞였으면 ‘시작할 수 있다’ 고 하지 않는다(2차 E-10)
-  const parts = [check && `점검 전 ${n(check)} → ② 사전 점검`, plan && `새 값 없는 ${n(plan)} → ③ 새 값 만들기`, ready && `${can} ${n(ready)} → ${go}${out?.all ? '(지금은 허용 시간 밖)' : ''}`].filter(Boolean);
+  const can = '준비된';   // 점검을 통과했고 새 값이 있는 서버의 수다 — ‘시작할 수 있는’ 이라고 하지 않는다: 허용 시간 밖 · 보낼 수 없음 · 이번에 건너뛰는 법인이 그 안에 섞여 있고(2차 E-10 · 7차 재현 — 6대라 하고 2대를 바꿨다), 한 단계에는 그 일부만 들어간다
+  const more = posInt(others) ? '(지금 보낼 수 있는 다른 법인은 ⑤ 에서 골라 먼저 이어 갈 수 있습니다)' : '';
+  const parts = [check && `점검 전 ${n(check)} → ② 사전 점검${noSet ? '(지금은 돌릴 수 없음)' : ''}`, plan && `새 값 없는 ${n(plan)} → ③ 새 값 만들기${noKey ? '(지금은 만들 수 없음)' : ''}`, ready && `${can} ${n(ready)} → ${go}${stop ? '(지금은 시작할 수 없음)' : none ? (no ? '(지금은 보낼 수 없음)' : '(지금은 허용 시간 밖)') : ''}`].filter(Boolean);
   if (!parts.length) return null;
   if (parts.length > 1) return { text: `대기 서버가 남았습니다 — ${parts.join(' · ')}.` };
-  if (check) return { text: `② 사전 점검을 돌리세요(점검 전 ${n(check)}) — 로그인 · 승격 가능 여부만 읽고 아무것도 바꾸지 않습니다.` };
-  if (plan) return { text: `③ 새 값을 만드세요(새 값 없는 ${n(plan)}) — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.` };
-  // 전부 밖이면 이어서 시작하라고 하지 않는다(go 없음 — 멈춘 회차의 문구도 이 줄을 쓴다)
-  if (out?.all && out.never) return { text: `${pilot ? '④ 시험 변경을' : '⑤ 다음 단계를'} 시작할 수 없습니다 — 허용 시간이 열리는 때가 없는 설정입니다(그 상자의 안내를 보세요).` };
-  if (out?.all) return { text: `${pilot ? '④ 시험 변경은' : '⑤ 다음 단계는'} 허용 시간이 되면 시작하세요(${can} ${n(ready)}) — 지금은 이번에 넣을 서버가 모두 변경 허용 시간 밖입니다${posInt(ahead) ? '(단계가 앞선 다른 법인은 허용 시간 안이면 ⑤ 에서 골라 먼저 이어 갈 수 있습니다)' : ''}.` };
-  const many = `${can} ${n(ready)}${out ? ` · 이번 단계의 ${n(out.n)}는 허용 시간 밖` : ''}`;
+  if (check) return { text: noSet ? `② 사전 점검은 지금 돌릴 수 없습니다 — ${NO_SET}.` : `② 사전 점검을 돌리세요(점검 전 ${n(check)}) — 로그인 · 승격 가능 여부만 읽고 아무것도 바꾸지 않습니다.` };
+  if (plan) return { text: noKey ? `③ 새 값은 지금 만들 수 없습니다 — ${NO_KEY}.` : `③ 새 값을 만드세요(새 값 없는 ${n(plan)}) — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.` };
+  if (stop) return { text: `${pilot ? '④ 시험 변경은' : '⑤ 다음 단계는'} 지금 시작할 수 없습니다 — ${stop}.` };
+  // 보낼 수 있는 서버가 없으면 이어서 시작하라고 하지 않는다(go 없음 — 멈춘 회차의 문구도 이 줄을 쓴다)
+  if (none && no) return { text: `${pilot ? '④ 시험 변경은' : '⑤ 다음 단계는'} 지금 시작할 수 없습니다 — 이번에 넣을 서버를 모두 지금 보낼 수 없습니다(까닭은 그 상자의 안내를 보세요)${more}.` };
+  if (none && out.never) return { text: `${pilot ? '④ 시험 변경을' : '⑤ 다음 단계를'} 시작할 수 없습니다 — 허용 시간이 열리는 때가 없는 설정입니다(그 상자의 안내를 보세요).` };
+  if (none) return { text: `${pilot ? '④ 시험 변경은' : '⑤ 다음 단계는'} 허용 시간이 되면 시작하세요(${can} ${n(ready)}) — 지금은 이번에 넣을 서버가 모두 변경 허용 시간 밖입니다${more}.` };
+  const many = `${can} ${n(ready)}${out || no ? ` · 이번 단계의 ${[out && `${n(out.n)}는 허용 시간 밖`, no && `${n(no.n)}는 보낼 수 없음`].filter(Boolean).join(', ')}` : ''}`;
   return { go: true, text: pilot ? `④ 시험 변경을 시작하세요(${many}) — 지정한 대수만 바꾸고 검증합니다.`
     : `⑤ 다음 단계를 시작할 수 있습니다(${many})${need.n ? ` — ${staged ? '앞 단계의 ' : ''}확인 필요 ${n(need.n)}를 먼저 살펴보세요` : ''}.${misfit ? ` 후보 불일치 ${n(misfit)}는 이번에 들어가지 않습니다(② 에서 다시 점검할 수 있습니다).` : ''}` };
 }
@@ -344,6 +391,37 @@ export function verifyLeft(op) {
   const by = op?.summary?.by || {};
   return { ready: (Number(by.sent) || 0) + (Number(by['verify-pending']) || 0), waiting: 0, moving: 0 };
 }
+/**
+ * 회차를 닫은(취소한) 뒤의 한 줄(순수) — 서버가 준 수만 말한다. 재검증이 다시 저장할 서버(`unsavedLeft`)와 사람이 값을 직접 넣을 서버(`handLeft`)는 할 일이 다르다: 한 수로 말하던 판은 덮어쓰지 않는 서버를 두고도
+ *   ‘재검증을 누르면 다시 저장합니다’ 라고 해, 눌러도 아무 일이 없었다(v3.141 4차 반증 4E-1). `already` = 창을 열어 둔 사이 다른 사람이 먼저 닫았거나 취소했다 — 내가 한 것처럼 적지 않는다(서버도 아무것도 바꾸지 않았다)
+ */
+export function closedText(x, { cancel = false, canVerify = false } = {}) {
+  if (x.already) return `이미 ${x.status === 'cancelled' ? '취소한' : '닫은'} 회차입니다 — 이번 요청으로 바뀐 것은 없습니다.`;
+  if (cancel) return '회차를 취소했습니다.';
+  return [
+    `회차를 닫았습니다${x.attentionLeft ? ` — 결과 모름 · 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다. 닫은 뒤에도 ${canVerify ? '아래 ‘결과 모르는 서버 검증’ 이나 ' : ''}표의 ‘미변경으로…’ 로 정리할 수 있습니다` : ''}.`,
+    x.unsavedLeft ? `바꾼 비밀번호가 포탈에 저장돼 있지 않은 서버가 ${x.unsavedLeft}대 있습니다 — 까닭을 고친 뒤 재검증을 누르면 다시 저장합니다.` : '',
+    x.handLeft ? `저장된 비밀번호를 직접 확인할 서버가 ${x.handLeft}대 있습니다 — 재검증이 덮어쓰지 않으니, 맞는 값을 직접 넣으세요.` : '',
+    x.sharedSync?.note || '',
+  ].filter(Boolean).join(' ');
+}
+
+/**
+ * 닫은 뒤의 결과 줄을 **지금의 수**로(순수) — 닫은 화면을 열어 둔 사이 다른 관리자가 재검증해 모두 저장했는데 ‘3대 있습니다’ 가 남았다(6차 반증 F4 재현). 지금의 수를 모르면(회차를 다시 읽지 못함) 닫을 때의 수 그대로다.
+ * @param {{r:object, cancel?:boolean, canVerify?:boolean}} was 닫기의 답과 그때의 화면 @param {{left?:number|null, unsaved?:object|null}} now left = 결과 모름 · 확인 필요 서버 · unsaved = `op.unsaved`
+ * @returns {{tone:'green'|'amber'|'red', text:string}} 갱신하지 못했으면 빨강 · 남은 서버가 있으면 주황 — 할 일이 남은 닫기를 초록으로 보이지 않는다
+ */
+export function closedNow({ r, cancel = false, canVerify = false }, { left = null, unsaved = null } = {}) {
+  const x = { ...r, ...(Number.isInteger(left) ? { attentionLeft: left } : {}), ...(Number.isInteger(unsaved?.toSave) ? { unsavedLeft: posInt(unsaved.toSave), handLeft: posInt(unsaved.hand) } : {}) };
+  const bad = !!r.sharedSync?.accountsUnread || Object.values(r.sharedSync || {}).some((v) => v?.failed > 0);
+  return { tone: bad ? 'red' : !r.already && !cancel && (x.attentionLeft || x.unsavedLeft || x.handLeft) ? 'amber' : 'green', text: closedText(x, { cancel, canVerify }) };
+}
+
+/**
+ * '재검증' 이 다룰 서버 수(순수) — 서버가 준 수(`op.verify.again`): 변경된 서버 + 일부 계정만 바뀐 서버 + 바꾼 값을 포탈에 저장하지 못한 서버. 그 칸이 없으면(옛 서버) 변경된 서버만 센다.
+ *   재현(4차 4C-1): ‘변경됨’ 만 세어 단추를 잠갔더니, 같은 화면이 저장하지 못한 서버에 ‘재검증을 누르면 다시 저장합니다’ 라고 하면서 누를 수 없었다.
+ */
+export const recheckLeft = (op) => (Number.isInteger(op?.verify?.again) ? Math.max(0, op.verify.again) : Number(op?.summary?.by?.changed) || 0);
 // 지금 확인하지 않는 까닭 둘은 할 일이 다르다 — 시도 창은 기다리면 되고, 다른 회차가 바꾸는 중이면 그 회차의 결과가 먼저다. 그래서 어디서든 따로 말한다
 const AFTER_OTHER = '다른 회차가 바꾸는 중이라 그 회차의 결과가 나온 뒤';
 /** 언제 다시 확인할 수 있는가(순수 — 안내 줄 · 닫은 회차). 지금 확인할 수 없는 서버가 없으면 빈 글자. */
@@ -406,9 +484,9 @@ export function ackText(need, resume, staged = true) {
 /**
  * 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다). 순서(v3.141 F-8 · F-11 · F-12):
  *   도는 중 → 승인 대기 → 결과 모르는 서버의 검증 → (멈춘 회차면 사유 먼저) 대기 서버에 할 일 → 바뀌지 않은 서버 · 직접 확인할 서버 → 닫기.
- * @param {{need?:object, misfit?:number, staged?:boolean, outside?:object, ahead?:number, gap?:string}} o 아래 단계 상자와 **같은 재료**(2차 E-8 · E-10 — 따로 세면 같은 화면에서 수가 어긋난다): 확인 칸의 수(ackNeed) · 점검에서 걸린 불일치 · 그 수가 단계의 것인가 · 허용 시간 밖 · 더 앞선 단계의 법인 수
+ * @param {{need?:object, misfit?:number, staged?:boolean, held?:object, gap?:string, noKey?:boolean, noSet?:boolean, lost?:boolean, shared?:object, alone?:boolean}} o 아래 단계 상자와 **같은 재료**(2차 E-8 · E-10 — 따로 세면 같은 화면에서 수가 어긋난다): 확인 칸의 수(ackNeed) · 점검에서 걸린 불일치 · 그 수가 단계의 것인가 · 미리보기(지금 보내지 않을 서버 — `outside` · `stuck` · `none` · `others`) · 암호화 키가 준비되지 않았는가 · 설정 파일을 읽지 못했는가 · 미리보기를 계산하지 못했는가 · 미리보기의 공통 계정 판정 · 승인이 필요한 단계인데 승인할 사람이 없는가
  */
-export function nextHint(op, { need = null, misfit = 0, staged = false, outside = null, ahead = 0, gap = '' } = {}) {
+export function nextHint(op, { need = null, misfit = 0, staged = false, held = null, gap = '', noKey = false, noSet = false, lost = false, shared = null, alone = false } = {}) {
   if (!op) return '';
   if (op.status === 'done') return '닫은 회차입니다.';
   if (op.status === 'cancelled') return '취소한 회차입니다.';
@@ -417,19 +495,24 @@ export function nextHint(op, { need = null, misfit = 0, staged = false, outside 
   if (ap) {
     const stage = ap.stage ? `${ap.stage} ` : '';
     if (ap.gap) return `${stage}승인 요청은 이제 승인할 수 없습니다 — 아래 상자에서 까닭을 확인하고, 요청을 취소한 뒤 다시 시작을 누르세요.`;
-    return ap.expired ? `${stage}승인 요청의 시한이 지났습니다 — 이어 가려면 요청한 사람이 다시 시작을 눌러야 합니다.` : `${stage}승인을 기다립니다 — 요청한 사람(${ap.by || '모름'})이 아닌 다른 설정 소유자가 승인해야 합니다.`;
+    if (ap.expired) return `${stage}승인 요청의 시한이 지났습니다 — 이어 가려면 요청한 사람이 다시 시작을 눌러야 합니다.`;
+    // 지금은 승인해도 시작할 수 없다(승인 상자가 단추를 잠근 그 까닭) — 승인하라고만 하면, 요청한 사람도 승인할 사람도 왜 나아가지 않는지 모른 채 기다린다(6차 반증 F1 · F2 재현)
+    if (heldView(held, { approval: true, act: '승인' }).lock) return held.outside?.late && !posInt(held.stuck?.n) ? `${stage}승인 요청의 시한 안에는 허용 시간이 열리지 않습니다 — 요청을 취소하고, 허용 시간이 된 뒤 다시 시작을 누르세요.` : `${stage}승인을 기다립니다 — 지금은 승인해도 시작할 수 없습니다(까닭은 아래 상자의 안내를 보세요).`;
+    return `${stage}승인을 기다립니다 — 요청한 사람(${ap.by || '모름'})이 아닌 다른 설정 소유자가 승인해야 합니다.`;
   }
   const n = (...ks) => ks.reduce((sum, k) => sum + (Number(op.summary?.by?.[k]) || 0), 0);
   const say = (v) => `${v.toLocaleString()}대`;
   const unknown = n('sent', 'verify-pending');
-  const shut = posInt(outside?.n) ? outside : null;   // 허용 시간 밖인 서버가 이번 단계에 있다
-  const canGo = !shut?.all && (op.waiting ? op.waiting.ready > 0 : n('pending') > 0);   // 넘어갈 다음 단계가 있는가 — 서버는 살펴봤다고 표시하면 결과 모르는 서버를 그대로 두고 다음 단계를 받는다
+  const shut = posInt(held?.outside?.n) ? held.outside : null; const no = posInt(held?.stuck?.n) ? held.stuck : null;   // 이번 단계에 허용 시간 밖인 · 보낼 수 없는 서버가 있다
+  const none = !!(shut || no) && (typeof held.none === 'boolean' ? held.none : shut?.all === true && !no);   // 지금 보낼 수 있는 서버가 없다(그 칸을 모르는 서버면 허용 시간만으로)
+  const stop = startStop({ noKey, noSet, lost, shared, alone });
+  const canGo = !stop && !none && (op.waiting ? op.waiting.ready > 0 : n('pending') > 0);   // 넘어갈 다음 단계가 있는가 — 서버는 살펴봤다고 표시하면 결과 모르는 서버를 그대로 두고 다음 단계를 받는다
   const vl = verifyLeft(op);
   // 앞선 확인의 답을 받지 못한 서버는 시도 창이 지날 때까지, 다른 회차가 바꾸는 중인 서버는 그 결과가 나올 때까지 검증에도 넣지 않는다 — 그때 단추는 잠겨 있다. 누르라고 하지 않고 언제 되는지를 말한다
   const when = verifyWhen(vl);
   if (unknown && !vl.ready && when) return `결과를 모르는 서버가 ${say(unknown)} 있습니다 — ${when} ⑥ 의 ‘결과 모르는 서버 검증’ 으로 다시 확인할 수 있습니다.${canGo ? ' 기다리지 않으려면 ⑤ 에서 살펴봤다고 표시하고 넘어갈 수 있습니다.' : ''}`;
   if (unknown) return `결과를 모르는 서버가 ${say(unknown)} 있습니다 — ⑥ 의 ‘결과 모르는 서버 검증’ 을 먼저 누르세요(값을 다시 보내지 않고 새 값으로 로그인되는지만 봅니다).${canGo ? ' 검증해도 그대로면 ⑤ 에서 살펴봤다고 표시하고 넘어갈 수 있습니다.' : ''}`;
-  const wait = waitHint(op, { need: need || ackNeed(op, null), misfit, staged, out: shut, ahead });
+  const wait = waitHint(op, { need: need || ackNeed(op, null), misfit, staged, out: shut, no, none, others: held?.others, noKey, noSet, stop });
   const paused = op.status === 'paused';
   if (paused && wait?.go) return op.note ? '멈춘 회차입니다 — 아래 사유를 확인한 뒤 이어서 시작하세요.' : '멈춘 회차입니다 — 이어서 시작할 수 있습니다.';
   const lead = !paused ? '' : op.note ? '멈춘 회차입니다 — 아래 사유를 먼저 확인하세요. ' : '멈춘 회차입니다. ';
@@ -440,7 +523,11 @@ export function nextHint(op, { need = null, misfit = 0, staged = false, outside 
   const some = (v) => (v < look ? `그 가운데 ${say(v)}는 ` : '');
   const again = vl.ready ? `${some(vl.ready)}⑥ 의 ‘결과 모르는 서버 검증’ 으로 다시 확인할 수 있습니다. ` : when ? `${vl.waiting && vl.moving ? '' : some(vl.waiting + vl.moving)}${when} ⑥ 의 ‘결과 모르는 서버 검증’ 으로 다시 확인할 수 있습니다. ` : '';
   const odd = n('other');
+  // 바꾼 비밀번호가 포탈에 없는 서버 — 바로 아래 주황 상자(`op.unsaved` — 서버 unsaved.js 의 문장)와 같은 말을 한다. 보지 않던 판은 상자가 ‘재검증을 누르면 다시 저장합니다’ 라고 하는 회차를 닫으라고 했다(5차 반증 H-3 재현)
+  const un = op.unsaved; const [save, hand] = [posInt(un?.toSave), posInt(un?.hand)];
   const left = [
+    save && `바꾼 비밀번호가 포탈에 저장돼 있지 않은 서버가 ${say(save)} 있습니다 — 까닭을 고친 뒤 ⑥ 의 ‘변경된 서버 재검증’ 을 누르세요.`,
+    hand && `저장된 비밀번호를 직접 확인할 서버가 ${say(hand)} 있습니다 — 회차를 닫기 전에 아래 안내대로 맞는 값을 직접 넣으세요.`,
     still && `바뀌지 않은 서버 ${say(still)} — 표에서 골라 ② 로 다시 점검하거나 ‘다시 대기로’ 돌리고, 그래도 안 되면 닫은 뒤 새 회차에 넣으세요.`,
     // 다른 회차가 바꾸는 도중에는 예전 값이 아직 통할 수 있다 — 그것을 보고 정리하라고 하지 않는다
     look && `확인 필요 서버가 ${say(look)} 있습니다 — ${again}${vl.moving ? '그래도 남으면 ' : ''}서버에서 직접 확인해 예전 비밀번호로 로그인되면 표의 ‘미변경으로…’ 로 정리하세요.`,
@@ -449,7 +536,7 @@ export function nextHint(op, { need = null, misfit = 0, staged = false, outside 
   if (left.length) return lead + left.join(' ');
   const out = n('excluded');
   if (out && !n('changed', 'skipped')) return `${lead}바꿀 서버가 없습니다(제외 ${say(out)}) — 표에서 사유를 확인한 뒤 회차를 ${(op.wave ?? -1) < 0 ? '취소하세요' : '닫으세요'}.`;
-  return `${lead}모든 서버를 처리했습니다${out ? `(제외 ${say(out)}는 바꾸지 않았습니다)` : ''} — 회차를 닫으세요.`;
+  return `${lead}모든 서버를 처리했습니다${out ? `(제외 ${say(out)}는 바꾸지 않았습니다)` : ''} — ${un?.text ? '아래 안내를 확인한 뒤 ' : ''}회차를 닫으세요.`;   // 남은 안내(읽지 못함 · 같은 서버인지 모르는 항목 · 확인하지 못함)는 상자가 말한다
 }
 
 /**
@@ -570,11 +657,11 @@ export function policyHead(t, d = null) {
   const all = part && t.ok === t.total;   // 센 것은 전부 적용됐지만 세지 못한 서버가 있다 — 비율을 적으면 ‘전부 끝났다’ 로 읽힌다
   return `대상 ${num(t.total)}대 가운데 ${num(t.ok)}대${all ? '' : `(${policyPct(t.ok, t.total)})`}에 난수 비밀번호가 적용돼 있습니다.${all ? ' 세지 못한 서버가 있어 비율은 적지 않습니다.' : ''}`;
 }
-/** 숫자에 없는 것 · 지금 목록이 아닌 것(서버가 준 까닭 그대로) → 안내 줄. */
+/** 숫자에 없는 것 · 지금 목록이 아닌 것(서버가 준 까닭 그대로) → 안내 줄. 빠진 것은 그 법인의 **VM**(ESXi 탭이면 호스트)뿐이다 — 등록해 둔 물리 서버는 세어져 있어 ‘들어 있지 않은 법인’ 이 바로 아래 표와 어긋났다(5차 반증 H-7). */
 export function policyNotes(d) {
   const out = []; const names = (l) => l.map((g) => (g.text ? `${g.name}(${g.text})` : g.name)).join(' · ');
   const all = missingCorps(d); const miss = all.filter((g) => g.code !== 'registry'); const old = Array.isArray(d?.gaps) ? d.gaps.filter((g) => g.code === 'stale') : []; const e = d?.edgeOnly;
-  if (miss.length) out.push(Array.isArray(d.gaps) ? `위 숫자에 들어 있지 않은 법인: ${names(miss)}` : `이 종류의 서버가 하나도 없는 법인: ${names(miss)} — 아직 수집하지 못했을 수 있어 위 숫자에 들어 있지 않습니다.`);
+  if (miss.length) out.push(Array.isArray(d.gaps) ? `위 숫자에 ${d.kind === 'esxi' ? 'ESXi 호스트가' : 'VM 이'} 들어 있지 않은 법인: ${names(miss)}` : `이 종류의 서버가 하나도 없는 법인: ${names(miss)} — 아직 수집하지 못했을 수 있어 위 숫자에 들어 있지 않습니다.`);
   for (const g of all) if (g.code === 'registry') out.push(`${g.text} — 어느 법인의 몇 대가 빠졌는지 알 수 없어 법인별 비율도 전부 적용으로 적지 않습니다. 서버 등록부 파일(bm-storage.json)을 되돌리고 포탈을 재시작한 뒤 다시 확인하세요.`);
   if (old.length) out.push(`마지막으로 받은 목록으로 센 법인: ${old.map((g) => g.name).join(' · ')} — 지금 목록과 다를 수 있습니다.`);
   if (e?.total > 0) out.push(`법인 엣지에만 등록된 iDRAC ${num(e.total)}대는 위 숫자에 없습니다: ${(e.corps || []).map((c) => `${c.corpName} ${num(c.n)}대`).join(' · ')} — 이 포탈의 등록부에 없어 여기서 비밀번호를 바꿀 수 없습니다.`);

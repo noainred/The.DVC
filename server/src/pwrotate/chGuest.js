@@ -4,7 +4,7 @@
  * 이 통로의 성질(코드 근거 `gpu/guestops.js authXml` — 호출마다 계정 · 비밀번호로 인증)
  *  · **유지되는 접속이 없다** → 로그인 계정 자신을 바꾼 뒤에는 옛 값으로 아무것도 못 한다. 되돌리기도 못 한다(`persistent:false` — 설계 §4-1 H2).
  *  · 표준 입력 통로가 없다 → 비밀번호는 0600 임시 파일 하나로 올리고 **스크립트가 읽자마자 지운다**(기존 `addGuestUser` 와 같은 방식).
- *    파일은 게스트 디스크에 잠깐 존재한다(덮어써 지우지는 않는다) — SSH 통로보다 약한 점이다.
+ *    파일은 게스트 디스크에 잠깐 존재한다(덮어써 지우지는 않는다) — SSH 통로보다 약한 점이다. 올린 뒤 끊겨 지우지 못한 것은 `LEFT` 가 맡는다.
  *  · 로그인 계정 자신을 바꾸면 진행 확인이 옛 값으로 **한 번 거부**된다(그것이 '바뀌었다' 는 신호다). 그 한 번은 피할 수 없다 —
  *    곧바로 새 값으로 인증해 성공하면 실패 횟수는 초기화된다.
  * ⚠ Windows 쪽 스크립트는 실기에서 돌려 보지 못했다(windows.js 머리말).
@@ -15,7 +15,7 @@ import { classifyLoginError } from './classify.js';
 import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
 import { neverSent } from '../util/notSent.js';
 import { otherVcenter, otherId } from './chEsxi.js';
-import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, WIN_ACCOUNT_RE } from './windows.js';
+import { winProbeScript, parseWinProbe, winChangeScript, parseWinChange, winLauncher, winSweepScript, WIN_ACCOUNT_RE } from './windows.js';
 import { holdGate } from './acctHold.js';
 
 /** 기다리되 신호가 오면 바로 깬다(장비당 시한 — 남은 주기를 채우지 않는다). */
@@ -90,9 +90,9 @@ function watchLogon(onReject) {
       return async (xml, ...a) => {
         if (w.dead) throw Object.assign(new Error('이 값은 게스트에서 이미 거부되어 보내지 않습니다'), { fault: 'InvalidGuestLogin' });
         const file = xml.startsWith('<DeleteFileInGuest ') ? xml.slice(xml.lastIndexOf('<filePath>') + 10, xml.lastIndexOf('</filePath>')) : null;
-        try { const r = await v.call(o, xml, ...a); if (file) w.erased.add(file); return r; }
+        try { const r = await v.call(o, xml, ...a); if (file) { w.erased.add(file); LEFT.delete(file); } return r; }
         catch (e) {
-          if (guestErrorKinds.isAuth(e)) { w.dead = true; if (w.own) w.held = true; else w.tell(); } else if (file && FILE_GONE.has(e?.fault)) w.gone.add(file);
+          if (guestErrorKinds.isAuth(e)) { w.dead = true; if (w.own) w.held = true; else w.tell(); } else if (file && FILE_GONE.has(e?.fault)) { w.gone.add(file); LEFT.delete(file); }
           throw e;
         }
       };
@@ -100,6 +100,35 @@ function watchLogon(onReject) {
   };
   return w;
 }
+
+/**
+ * 게스트에 올린 **값 파일 가운데 없어진 것을 확인하지 못한 것**(경로 → VM). 올린 뒤 시작하기 전에 vCenter 와 끊기면 지우기도 닿지 못한다 — 그 파일에는 지금 쓰는 비밀번호가 들어 있다
+ * (7차 재현: 점검이 남긴 root 의 지금 값을 뒤의 점검 · 변경이 치우지도, 남았다고 말하지도 않았다).
+ *  · 다음에 그 VM 에서 도는 **첫 명령**이 먼저 지우고, 남은 것이 있으면 `PWR left` 라고 말한다(`sweepOf` · windows.js `winSweepScript`). 결과는 `fileLeft` 로 나가 대상 메모가 된다(runner.js `putLeftMemo`).
+ *  · 이 표는 메모리에만 있다 — 포탈을 다시 켠 뒤와 앞 판이 남긴 것은 같은 명령이 이름과 나이로 찾는다. 한 대상의 시한(`budget.TARGET_MS`)보다 오래된 것은 도는 명령의 것일 수 없다(시험이 고정).
+ */
+const LEFT = new Map(); const LEFT_MAX = 500;
+/** 이 실행의 첫 명령이 본 것 — 남았다(true) · 치웠다(false). 첫 명령이 돌지 않은 실행에는 없다(모름). */
+const SAID = new WeakMap();
+export const SWEEP_MIN = 5;
+const vmOf = (t) => `${t.vcenterId}\n${t.moref}`;
+const leftOf = (t) => [...LEFT].filter(([, vm]) => vm === vmOf(t)).map(([p]) => p);
+const forget = (paths) => { for (const p of paths) LEFT.delete(p); };
+const noteLeft = (t, paths) => { for (const p of paths) LEFT.set(p, vmOf(t)); if (LEFT.size > LEFT_MAX) forget([...LEFT.keys()].slice(0, LEFT.size - LEFT_MAX)); };
+/**
+ * Linux — 앞서 남긴 값 파일을 지우는 줄들. 다른 계정이 남긴 것은 이 계정으로 지울 수 없고(`/tmp` 의 규칙), 표에도 없으면 우리가 남긴 것인지도 모른다 — 있다고만 알린다(`PWR other` → 모름: 있던 메모를 둔다).
+ *   세지 않던 판은 포탈을 다시 켠 뒤 다른 계정으로 점검하면 파일이 그대로인데 메모를 거뒀다(8차 재현). `/tmp/` 의 끝 빗금은 `/tmp` 가 링크인 서버 때문이다 — 없으면 find 가 그 안을 보지 않는다.
+ *   지우기는 묶어서 한다(`{} +`) — 파일마다 `rm` 을 하나씩 띄우던 판은 같은 꼴 이름이 수만 개인 서버에서 명령 하나의 시한을 다 썼다(8차 재현 — 그 VM 은 점검도 변경도 되지 않았다).
+ */
+const sweepOf = (paths) => { const q = paths.map((p) => `'${p}'`).join(' '); return [
+  ...(q ? [`rm -f ${q} 2>/dev/null; for f in ${q}; do if [ -e "$f" ]; then echo 'PWR left'; fi; done`] : []),
+  `PATH="/usr/bin:/bin:$PATH" find /tmp/ -maxdepth 1 -name 'portal-pwr-*.in' -type f -mmin +${SWEEP_MIN} -exec rm -f {} + </dev/null >/dev/null 2>&1`,
+  `for f in /tmp/portal-pwr-*.in; do if [ -s "$f" ] && [ ! -h "$f" ]; then if [ -O "$f" ]; then echo 'PWR left'; else echo 'PWR other'; fi; fi; done 2>/dev/null`]; };
+/** 첫 명령이 앞서 남은 것을 어떻게 했는지 적는다 — `ran` = 그 줄들이 끝까지 돌았다(아니면 ‘치웠다’ 고 하지 않는다). 출력은 그대로 둔다: 명령의 해석은 저마다 자기 표지 뒤만 읽는다. */
+const told = (t, old, r, ran) => {
+  const out = r.stdout || ''; const left = /^PWR left\r?$/m.test(out); if (!left && !ran) return;
+  if (!left) forget(old); if (left || !/^PWR other$/m.test(out)) SAID.set(t, left);
+};
 
 const DEFAULT_API = { validateGuestCreds, startGuestScript, guestProcessState, readGuestText, deleteGuestFiles, guestManagerRefs };
 
@@ -145,13 +174,15 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     const got = await vcOf(t, signal).catch((e) => { throw Object.assign(e, { notStarted: true }); });
     const c = watch.wrap(got.c); const dlHosts = got.dlHostsOf(t);
     const mo = managers ? { managers } : {};
+    const secret = files.filter((f) => f.content && f.path.endsWith('.in')).map((f) => f.path); noteLeft(t, secret);   // 올리다 끊겨도 남을 수 있다(넣을 값이 없는 명령의 파일은 비어 있다)
+    const ran = () => { if (!isWindows) forget(secret); };   // 스크립트가 돈다 — 값 파일은 그 첫 줄이 지운다. Windows 는 PowerShell 이 떠야 지우므로 우리의 지우기가 답한다
     let st;
     try { st = await api.startGuestScript(c, t.moref, creds, scriptText, { isWindows, dlHosts, files, ...mo }); }
     catch (e) {
       const denied = guestErrorKinds.isAuth(e);
       if (denied || START_REFUSED.has(e.fault)) e.notStarted = true;
       const up = Array.isArray(e.uploaded) ? e.uploaded : [];
-      if (!up.length) throw e;
+      if (!up.length) { forget(secret); throw e; }   // 첫 파일(값 파일)을 보내기 전에 멈췄다(관리자 조회 · 올리기를 묻는 호출) — 게스트에 생긴 것이 없다
       const dirs = e.outDir ? [e.outDir] : [];
       if (self) watch.own = true;                                        // 바뀌었을 수 있다 — 이제부터의 거부는 그 신호일 수 있다
       // v3.93 점검 ②-2(재현): 올린 뒤 시작에 실패하면 비밀번호 임시 파일(.in)이 게스트에 남았다 — 올린 것을 지우고 던진다.
@@ -172,13 +203,14 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     while (Date.now() < until && !signal?.aborted) {
       await sleep(pollMs, signal);
       if (signal?.aborted) break;
-      try { const s = await api.guestProcessState(c, t.moref, live, st.pid, mo); valid = true; if (s.ended) { ended = s; break; } sawRunning = true; }
+      try { const s = await api.guestProcessState(c, t.moref, live, st.pid, mo); valid = true; if (s.ended) { ended = s; break; } sawRunning = true; ran(); }
       catch (e) { valid = false; if (guestErrorKinds.isAuth(e)) { flipped = true; break; } /* 일시 오류 — 다음 주기에 다시 본다 */ }
     }
     // 출력 폴더가 우리 것인가(v3.78 규약): 미리 만든 폴더면 확정 · 내려간 길이면 '끝 코드가 있고 113 이 아님' 또는 '돌고 있는 것을 봄' 일 때만. 아니면 지우지 않는다(남의 것일 수 있다).
     const blocked = !isWindows && !!st.outDir && !!ended && ended.exitCode === OUT_BLOCKED_EXIT;
     const ownDir = !!st.outDir && (st.made === true || (ended ? ended.exitCode != null && !blocked : sawRunning));
     const dirs = ownDir ? [st.outDir] : [];
+    if (flipped || (ended && ended.exitCode != null && !blocked)) ran();
     if (flipped) { watch.left.push({ paths: st.uploaded, dirs }); return { flipped: true }; }
     // 자기 계정 변경이 도는 채로 시한이 됐고 마지막 확인이 판정을 주지 못했다 — 옛 값이 아직 통하는지 모른다: 여기서 읽지도 지우지도 않는다(읽기 둘 · 지우기로 거부 셋이 쌓였다).
     //   Linux 스크립트는 시작하자마자 값 파일을 지운다 · Windows 는 PowerShell 이 떠야 지운다(늦으면 남아 있다 → maybe)
@@ -201,9 +233,11 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
         const id = rid();
         const inPath = `/tmp/portal-pwr-${id}.in`;
         // 비밀 파일은 **명령이 돌기 전에** 지운다(열어 둔 서술자로 읽는다 — v3.141). 예전에는 명령이 끝난 뒤에 지워, 명령이 멈추거나 게스트가 꺼지면 값 파일이 게스트에 남았다.
-        const script = ['#!/bin/sh', `exec 3< '${inPath}'`, `rm -f '${inPath}' "$0"`, `( ${cmd}\n) <&3 3<&-`, 'exit $?', ''].join('\n');
+        const old = state.swept ? null : leftOf(t); state.swept = true;   // 이 세션의 첫 명령 — 앞서 끊겨 남긴 값 파일부터 지운다
+        const script = ['#!/bin/sh', `exec 3< '${inPath}'`, `rm -f '${inPath}' "$0"`, ...(old ? sweepOf(old) : []), `( ${cmd}\n) <&3 3<&-`, 'exit $?', ''].join('\n');
         const r = await gexec(t, credsRef.creds, script, { files: [{ path: inPath, content: opts.stdin || '', perm: 0o600 }], signal: ctx.signal, managers: ctx.managers, watch: ctx.watch, self: ctx.self });
         if (r.flipped) { state.flip = r; return { code: null, stdout: '', stderr: '', flipped: true }; }
+        if (old && !r.outputBlocked) told(t, old, r, r.code != null);
         return r;
       },
     };
@@ -241,7 +275,7 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
     const credsRef = { creds: { username: account, password } };
     const said = await logon(t, credsRef.creds, { signal, onSecret, pass, afterSend, periodic }); if (said.login !== 'ok') return said;
     const { c, managers } = said.at;
-    const state = { flip: null };
+    const state = { flip: null, swept: false };
     const watch = watchLogon(onLoginReject);
     const ctx = { signal, managers, watch };
     const sh = linuxShell(t, credsRef, state, ctx); const selfSh = linuxShell(t, credsRef, state, { ...ctx, self: true });   // selfSh = 로그인 계정 자신을 바꾸는 명령
@@ -255,8 +289,9 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
       persistent: false, family: t.family,
       async probe(accounts) {
         if (!isWindows) return probeLinux(sh, accounts);
-        const id = rid(); const ps1 = `C:\\Windows\\Temp\\portal-pwr-${id}.ps1`;
-        const r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [{ path: ps1, content: winProbeScript(accounts) }], signal, managers, watch });
+        const id = rid(); const ps1 = `C:\\Windows\\Temp\\portal-pwr-${id}.ps1`; const old = leftOf(t);
+        const r = await gexec(t, credsRef.creds, winLauncher(ps1), { isWindows: true, files: [{ path: ps1, content: winProbeScript(accounts) + winSweepScript(old, SWEEP_MIN) }], signal, managers, watch });
+        told(t, old, r, /^PWR swept\r?$/m.test(r.stdout || ''));
         return r.flipped ? null : parseWinProbe(r.stdout);
       },
       trySudo: (pw) => trySudo(sh, pw),
@@ -297,6 +332,8 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
 
   return {
     kind: 'guest', errorKinds: guestErrorKinds, tellsSecret: true, open,
+    /** 이 VM 에 비밀번호를 담은 임시 파일이 남았을 수 있는가 — 대상 하나가 끝날 때마다 묻는다(exec.runBatch). 모르면 undefined(이 실행의 첫 명령이 돌지 않았다). */
+    fileLeft: (t) => (leftOf(t).length ? true : SAID.get(t)),
     /**
      * 인증만 확인(게스트에서 아무것도 실행하지 않는다). **맞음만 단정한다**(v3.116 점검 C3): 이 함수는 로그인 계정이 아닌 계정의 확인에만 쓰인다
      * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어

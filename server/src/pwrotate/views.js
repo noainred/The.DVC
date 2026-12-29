@@ -9,6 +9,7 @@ import { SURVEY_LABEL, ESCALATION_LABEL, reasonText } from './classify.js';
 import { loadTargets, KIND_LABEL, normHost, ambiguousHost, sameUnit } from './targets.js';
 import { effState, twinView } from './ops.js';
 import { DOUBTED } from './stale.js';
+import { LOGIN_ONLY } from './ledger.js';
 import { createYielder } from '../util/timeSlice.js';
 import { csvLine, CSV_BOM } from '../util/csv.js';
 import { localStamp } from '../util/dayKey.js';
@@ -119,7 +120,7 @@ async function eachTarget(db, opId, pause, fn) {
 async function eachLedger(db, pause, fn) {
   let from = 0;
   for (;;) {
-    const page = db.all(`SELECT rowid AS rid, key, account, phase, campaign, changed_at, verified_at, cur IS NOT NULL AS has, ${DOUBTED()} AS maybe FROM ledger WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`, from);
+    const page = db.all(`SELECT rowid AS rid, key, account, phase, campaign, changed_at, verified_at, cur IS NOT NULL AS has, ${DOUBTED()} AS maybe, ${LOGIN_ONLY()} AS login FROM ledger WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`, from);
     for (const l of page) fn(l);
     if (page.length < PAGE) return;
     from = page[page.length - 1].rid; await pause();
@@ -164,11 +165,12 @@ export async function targetsWithStatus(kind = 'os', { _load = loadTargets } = {
   const pause = createYielder();
   const led = new Map();
   // v3.141(재현 `pwrotateHunt3123a` S1): 원장의 현재 값이 그 서버에서 거부된 계정(거부 표지)이 있으면 함께 알린다 — 예전에는 회차를 닫고 나면 그 서버가 '변경 · 검증됨'(초록)으로 보였다
-  const stale = new Map(db.all('SELECT key, account, why FROM ledger_stale').map((r) => [`${r.key}\n${r.account}`, r.why])); const has = new Set(); const maybe = new Set();   // has = 원장에 현재 값이 있는 기록 · maybe = 그 값이 바뀌었을 수 있다(전에 같은 서버였던 다른 기록에서 바꿨다 — stale.js)
+  const stale = new Map(db.all('SELECT key, account, why FROM ledger_stale').map((r) => [`${r.key}\n${r.account}`, r.why])); const has = new Set(); const maybe = new Set();   // has = 원장에 현재 값이 있는 기록 · maybe = 그 값이 바뀌었을 수 있다(같은 서버일 수 있는 다른 기록에서 바꿨다 — stale.js)
   const doneIn = new Map();   // '서버\n작전' → 그 작전에서 검증된 계정 수(원장의 작전 이름은 검증될 때만 바뀐다)
   await eachLedger(db, pause, (l) => {
     if (l.phase === 'verified' && l.campaign && !stale.has(`${l.key}\n${l.account}`)) { const k = `${l.key}\n${l.campaign}`; doneIn.set(k, (doneIn.get(k) || 0) + 1); }
     const cur = led.get(l.key); if (l.has) { has.add(l.key); if (l.maybe) maybe.add(l.key); }
+    if (l.login) return;   // 로그인에만 쓴 계정은 이 서버에서 바꿀 계정이 아니다 — 세면 전부 바꾼 서버가 '전부 바뀜' 이 아니게 된다
     // 서버 한 대에 계정이 여럿이면 가장 주의가 필요한 단계를 보인다
     const rank = { sent: 5, check: 4, planned: 3, verified: 2, none: 1 };
     if (!cur || (rank[l.phase] || 0) > (rank[cur.phase] || 0)) led.set(l.key, { phase: l.phase, campaign: l.campaign || '', changedAt: l.changed_at ?? null, verifiedAt: l.verified_at ?? null, accounts: (cur?.accounts || 0) + 1 });

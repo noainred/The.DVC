@@ -558,7 +558,7 @@ function StatusTab({ groups }) {
               <tr key={`${r.agent}|${r.testId}`} onClick={() => openHist(r)} style={{ cursor: 'pointer' }}>
                 <td>{r.agent}</td><td>{r.name || r.test}<div className="muted" style={{ fontSize: 11 }}>{r.test}</div></td>
                 <td><span className="badge" style={{ background: statusTone(r.status, TONE), color: '#fff' }}>{statusLabel(r.status)}</span></td>
-                <td style={{ minWidth: 240, maxWidth: 420, whiteSpace: 'pre-wrap' }}>{r.reply}</td>
+                <td style={{ minWidth: 240, maxWidth: 420, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{r.reply}</td>
                 <td>{r.value ?? '—'}</td><td><code>{r.instance || '—'}</code></td>
                 <td className="muted">{ago(r.at)}</td><td className="muted">{ago(r.since)} 부터</td><td className="muted">{r.okAt ? ago(r.okAt) : '—'}</td>
               </tr>

@@ -217,6 +217,15 @@ test('U6 엣지 쪽 — 재검증은 중앙이 준 지문에 있는 값만 덮�
   save(b, { password: OLD }); const undo = regFull(); try { r = await quiet(() => run(null)); } finally { undo(); } assert.deepEqual(r.unsaved, [{ key: targets[1].key, account: 'root', code: 'write-failed', at: L.edgeMark(markKey, OLD) }]); assert.doesNotMatch(JSON.stringify(r), /Edge#|Person#|Old#/); assert.equal(/Edge#|Old#/.test(JSON.stringify([...seen.values()])), false, '본 값은 지문으로만');
 });
 
+test('U6 한 주소에 줄이 둘인 서버 — 재검증이 **덮은 줄**의 값만 ‘밀어낸 값’ 으로 알린다(7차 재현 — 덮지 않은 줄의 값까지 알리던 판은 중앙이 그것을 지나온 값으로 적어, 다음 재검증이 사람이 넣은 값이나 주소가 겹친 다른 VM 의 하나뿐인 값을 덮었다). 못 적었을 때 알리는 값도 같다', async () => {
+  const markKey = 'mark-key-2'; const M = (v) => L.edgeMark(markKey, v); const edge2 = (t, over) => C.syncEdgeStored({ mode: 'verify', targets: [t], results: [{ key: t.key, state: 'changed', accounts: [{ account: 'root', state: 'changed' }] }], secrets: { [t.key]: { verify: [{ account: 'root', value: 'Edge#New2' }], over: { root: over } } }, enabled: true, markKey });
+  for (const [n, first, second] of [[23, OLD, 'Person#23'], [24, 'Person#23', OLD]]) {
+    const two = [add(n, { password: first }), add(n, { name: `s${n}b`, password: second })]; const t = { key: `bm:central-${n}`, host: `10.6.0.${n}`, port: 22, channel: 'ssh', family: 'linux' }; const [mine, theirs] = first === OLD ? two : [two[1], two[0]]; const own = { key: t.key, account: 'root', at: M(OLD) };
+    const undo = regFull(); let r; try { r = await quiet(() => edge2(t, [M(OLD)])); } finally { undo(); } assert.deepEqual([r.unsaved, r.was, pwOf(mine), pwOf(theirs)], [[{ ...own, code: 'write-failed' }], [], OLD, 'Person#23'], `등록부에 못 씀 · ${n}`);
+    r = await edge2(t, [M(OLD), '']); assert.deepEqual([pwOf(mine), pwOf(theirs), r.unsaved, r.was], ['Edge#New2', 'Person#23', [{ key: t.key, account: 'root', code: 'differs' }], [own]], String(n)); r = await edge2(t, [M(OLD)]); assert.deepEqual([pwOf(theirs), r.unsaved.map((u) => u.code), r.was], ['Person#23', ['differs'], []], '몇 번을 눌러도 덮지 않고 말한다');
+  }
+});
+
 test('U6 옛 엣지(못 적은 서버를 꼽지 못함) — 회차 메모로 알린다 · 중앙 정제는 글자가 아닌 것 · 모르는 까닭 · 상한 밖을 버린다', async () => {
   const { sanitizeEdgeCredSync } = await import('../src/pwrotate/sanitize.js'); const t = target('x:old-1', 'old-1', '10.7.9.1', 'edge:eo'); box.set('10.7.9.1|root', OLD); const stop = edge('eo', (j) => (j.kind === 'precheck' ? [] : null));
   try { const op = await ready('U6 옛', [t]); const o = await go(op); assert.match(o.note, /‘eo’ 가 바꾼 비밀번호를 자기 등록부에 저장하지 못해/); assert.match(o.note, /‘eo’ 저장 계정 — 갱신 0, 건너뜀 0, 실패 1/); assert.equal(await left(op), 0); } finally { stop(); }
@@ -423,7 +432,7 @@ test('X2 확인하지 못한 까닭을 섞지 않는다 — 접속하지 못해 
   box.set('10.6.0.58|root', 'Hand#6'); await re(op); m = await memo(op, t); assert.match(m, /재검증 확인 안 됨\(svc\) — 로그인할 계정이나 앞 계정에서 멈춰 보내지 않았습니다/); assert.ok(m.startsWith('재검증에서 원장 값이 거부됨'), '거부된 사실이 맨 앞이다(칸이 300자라 뒤는 잘릴 수 있다)'); assert.doesNotMatch(m, /거부됐거나 그 계정의/); assert.deepEqual(holds(t), ['root'], '보낸 값은 로그인할 계정의 것뿐이다');
   // 비밀번호 방식을 받지 않는 서버 — ‘연결 실패’ 나 ‘앞 계정에서 멈춤’ 이 아니라 그 사실을 말한다(로그인할 계정이 거기서 끝나 시작하지 않은 뒤 계정도)
   const t2 = add(59); box.set('10.6.0.59|svc', OLD); const op2 = await ready('X2 방식', [t2], { linuxLogin: ['root'], root: true, extra: ['svc'] }); await go(op2); assert.equal(row(op2, t2).state, 'changed', '전제'); hooks.open = () => ({ login: 'no-password' }); try { await re(op2); } finally { hooks.open = null; }
-  m = await memo(op2, t2); assert.match(m, /재검증 확인 안 됨\(root, svc\) — 서버가 비밀번호 로그인을 받지 않아 보내지 않았습니다\(sshd 설정을 확인하세요\)/); assert.doesNotMatch(m, /전에 멈췄습니다|멈춰 보내지/); assert.deepEqual(holds(t2), []); assert.equal(row(op2, t2).state, 'changed');
+  m = await memo(op2, t2); const { REASONS } = await import('../src/pwrotate/classify.js'); assert.ok(m.includes(`재검증 확인 안 됨(root, svc) — ${REASONS['no-password-login'].replaceAll(' · ', ', ')}`), m); assert.match(m, /계정 잠금/, '잠긴 계정 · 접속 제한도 같은 답이다 — 점검의 사유와 같은 글로 말한다'); assert.doesNotMatch(m, /전에 멈췄습니다|멈춰 보내지/); assert.deepEqual(holds(t2), []); assert.equal(row(op2, t2).state, 'changed');
 });
 
 test('X2 경유할 계정의 값도 확인할 계정과 같은 규칙이다 — 이 회차가 바꾸지 않은 로그인 계정이라도 보낸 뒤 답이 없었으면 자동으로 다시 넣지 않고, 낡음 표지만 남은 값(시도 기록은 정리됨)도 넣지 않는다 · 원장의 값을 못 연 계정은 그렇게 말한다', async () => {
@@ -482,7 +491,7 @@ test('Y1 · Y2 배포 사본을 못 읽을 때 — 계정 둘을 바꾸는 회�
 test('Y5 · Y7 메모와 안내 — 사본에 쓰지 못했으면 ‘갱신 예약’ 이라고 하지 않는다 · 엣지의 거절은 그 저장처를 가리킨다(코드만 받는다 — 모르는 코드 · 옛 엣지는 일반 안내)', async () => {
   const e = { notes: ['저장 계정 갱신 실패(gpu-guest-edge)'], where: new Set(['gpu-guest-edge']) }; assert.equal(U.withNotes('엣지 배포 사본 갱신 예약(gpu-guest-edge) · 저장 계정 갱신(gpu-guest)', e), '저장 계정 갱신 실패(gpu-guest-edge) · 저장 계정 갱신(gpu-guest)');
   const ask = async (extra) => { const p = E.enqueueEdgeJob('ey', 'change', { targets: [{ key: 'y:1' }] }, { targets: {} }); const j = E.takeEdgeJobs('ey', { startAck: true })[0]; E.completeEdgeJob(j.id, 'ey', { ok: false, notStarted: true, code: 'store-refused', reason: '엣지의 원문', ...extra }); return (await p).reason; };
-  assert.match(await ask({ where: 'gpu-guest', why: 'registry-unreadable' }), /그 엣지의 게스트 계정 설정\(gpu-guest\.json\)을 읽지 못했습니다/); assert.match(await ask({ where: 'idrac', why: 'key-changed' }), /iDRAC 등록부\(idrac\.json\)를 암호화 키가 저장할 때의 키와 달라/); for (const x of [{}, { where: 'constructor', why: 'toString' }, { where: { a: 1 }, why: 7 }, { where: 'idrac', why: '<b>' }, { where: 'new-store', why: 'key-changed' }]) { const m = await ask(x); assert.match(m, /그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요\.$/); assert.doesNotMatch(m, /원문|<b>/); }
+  assert.match(await ask({ where: 'gpu-guest', why: 'registry-unreadable' }), /그 엣지의 게스트 계정 설정\(gpu-guest\.json\)을 읽지 못했습니다/); assert.match(await ask({ where: 'idrac', why: 'key-changed' }), /iDRAC 등록부\(idrac\.json\)를 암호화 키가 저장할 때의 키와 달라/); for (const x of [{}, { where: 'constructor', why: 'toString' }, { where: { a: 1 }, why: 7 }, { where: 'idrac', why: '<b>' }, { where: 'new-store', why: 'key-changed' }]) { const m = await ask(x); assert.match(m, /그 엣지의 설정 › 보안 › 키볼트와 디스크 여유를 확인하세요\.$/); assert.doesNotMatch(m, /원문|<b>/); }
 });
 
 test('Y1 일부 계정만 바뀐 서버(변경됨이 아님) — 엣지가 ‘다르다’ · ‘못 읽었다’ 고 한 계정도 재검증이 다시 묻는다: 안내대로 엣지를 고치면 표시가 지워진다. 거부되면 포탈에 저장하지 못했다고 말하지 않는다', async () => {

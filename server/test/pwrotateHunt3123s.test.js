@@ -565,6 +565,8 @@ test('S13 회차를 닫을 때 갱신하는 공통 값도 같다 — 평문 엣�
   assert.deepEqual([r.guestShared, r.errors, saved[0]], [{ updated: 3, stale: 0, failed: 0 }, [], wrote('vcP')]);
   // iDRAC 스캔 대역 — 그 대역을 평문 엣지가 스캔하면 찾은 장비를 대역 계정으로 그 엣지의 등록부에 적는다
   const AGENT = { rp: 'EDGE-P', rq: 'edge-q', rr: 'edge-r', rl: '', rs: 'edge-p' }; const ids = Object.keys(AGENT);   // rs = 평문 엣지지만 사람이 새 값을 이미 넣어 둔 대역
+  //   엣지가 스캔하는 대역은 그 엣지에만 등록된 장비가 없는 것을 알 때만 고친다(v3.141 5C-6) — 두 엣지의 장비 목록을 받아 두었다
+  const RI = await import('../src/collector/remoteInventory.js'); fs.writeFileSync(path.join(tmp, 'collectors.json'), JSON.stringify({ collectors: ['edge-q', 'edge-r'].map((x) => ({ id: x, name: x, url: `https://${x}.example:4000`, token: 't', enabled: true })) })); for (const x of ['edge-q', 'edge-r']) RI.setCollectorServers(x, 'dc1', []);
   const range = (id) => ({ id, datacenterId: 'dc1', ranges: [], username: 'root', password: id === 'rs' ? NEW : 'Old#Range-1', agent: AGENT[id] });
   const id = await done('idrac', '대역 평문', ids.map((x) => ({ ...bm(x), key: `idrac:${x}`, kind: 'idrac', family: 'device', channel: 'idrac', account: 'root' })));
   saved = []; r = await C.syncSharedForOp(id.id, { _deps: { keyStore: { listAccountsRaw: () => [] }, idrac: { loadRegistry: () => ids.map((x) => ({ id: x, username: 'root', scanRangeId: x })), isHpeEntry: () => false, makeScanReplaceScope: ({ scanRangeId }) => (s) => s.scanRangeId === scanRangeId }, scanRanges: { listScanRanges: () => ids.map(range), getScanRangeRaw: range, saveScanRanges: (b) => { saved.push(b.id); return { ok: true }; } } } });

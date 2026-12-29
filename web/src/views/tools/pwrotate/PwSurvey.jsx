@@ -1,6 +1,6 @@
 /** 로그인 정보 종합 — 서버마다 어느 계정으로 로그인되고 root(관리자)가 될 수 있는지. 사전 점검과 변경할 때의 확인이 채운다(`runner.saveSurvey` — 닿지 못한 시도는 앞서 알게 된 줄을 덮지 않는다)(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadFile, fetchJson } from '../../../api.js';
+import { CSV_DENIED_NOTE, canCsv, downloadFile, fetchJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
@@ -62,7 +62,7 @@ export default function PwSurvey({ status, go }) {
           <Note>사전 점검과 변경할 때의 확인에서 서버마다 마지막으로 알게 된 결과입니다 — 그 뒤 닿지 못한 시도는 이 줄을 바꾸지 않으므로 ‘조사 시각’ 을 함께 보세요. 비밀번호 · 지문은 이 표와 내보내기 어디에도 없습니다.</Note>
           <div style={rowStyle}>
             <button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>새로고침</button>
-            <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('csv', () => downloadFile('/admin/pwrotate/survey/export'), '내려받았습니다.')}>CSV 내보내기(전체)</button>
+            <button type="button" className="btn" disabled={!!act.busy || !canCsv()} title={canCsv() ? undefined : CSV_DENIED_NOTE} onClick={() => act.run('csv', () => downloadFile('/admin/pwrotate/survey/export'), '내려받았습니다.')}>CSV 내보내기(전체)</button>
           </div>
         </div>
         <ActMsg msg={act.msg} />

@@ -164,7 +164,7 @@ test('⑤ 한 대도 로그인되지 않고 거부만 쌓이는 법인은 점검
   await reset(guess()); const bad = fleet('m-gb', 30, 0); const good = fleet('m-gg', 12); const o = await mk('m-guess', [...bad, ...good], ROOT); await precheck(o.id);
   const asked = bad.filter((t) => logs(t).length).length; assert.equal(asked, 10, '최소 표본만큼만 넣고 멈춘다(묶음 5대 · 동시 1)'); assert.deepEqual(states(o.id, good), good.map(() => 'pending'));
   assert.deepEqual([states(o.id, bad).filter((x) => x === 'mismatch').length, bad.filter((t) => row(o.id, t).pre_at == null && row(o.id, t).state === 'pending').length], [10, 20], '넣지 않은 서버는 점검 전 그대로다');
-  let v = await op(o.id); assert.match(v.note, /^법인 m-gb: 먼저 점검한 10대에서 넣은 기존 비밀번호가 모두 거부돼 점검을 멈췄습니다\(남은 20대에는 넣지 않았습니다\)/); assert.deepEqual([v.status, v.cfg.guess], ['idle', { 'm-gb': 10 }]);
+  let v = await op(o.id); assert.match(v.note, /^법인 m-gb: 먼저 점검한 10대에서 넣은 기존 비밀번호가 거부돼 점검을 멈췄습니다\(남은 20대에는 넣지 않았습니다\) — 시도 횟수를 다 쓴 서버의 남은 후보는 시도 창이 지난 뒤 다시 점검하면 넣습니다\. /); assert.deepEqual([v.status, v.cfg.guess], ['idle', { 'm-gb': 10 }]);
   // 확인하고 다시 누른다 — 이번에는 끝까지. 표지는 한 번만 쓴다
   servers.get(bad[25].ip).acc.root = C[1]; await precheck(o.id); assert.equal(bad.filter((t) => logs(t).length).length, 30); assert.deepEqual(pre(o.id, bad[25]), ['pending', '']); v = await op(o.id); assert.equal(v.cfg.guess ?? null, null); assert.doesNotMatch(v.note || '', /점검을 멈췄습니다/);
   // 통과한 법인은 회차를 계속할 수 있다

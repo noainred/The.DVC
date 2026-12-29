@@ -7,12 +7,13 @@
  * df 는 없는 마운트가 섞여도 있는 것은 출력하고 exit≠0 — 있는 것은 살리고 없는 것만 오류 표기.
  */
 
-import { markLoggedIn, markPasswordSent, wasLoggedIn, markPwUnproven, wasPwUnproven, pwUnprovenLogin } from '../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
+import { markLoggedIn, markPasswordSent, wasLoggedIn, markPwUnproven, wasPwUnproven, pwUnprovenLogin, noPwLoginText, pwUnsentLogin, pwUnsentWhy, markPwUnsent } from '../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
 import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder, PROBE_MISS_MAX, SAME_CRED_TEXT } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2 · 반증 F8: 세 경로(중앙 · 엣지 잡 · 중앙 PUSH)가 같은 일괄 문
 import { isPeerRejectText } from '../util/authGuard.js';
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { withSsh, isSshAuthError } from '../proxy/sshExec.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
+import { octalHost, OCTAL_HOST_TEXT } from '../util/ipv4.js';
 import { ioSampleSec, ioSampleCommand, ioResultFromExec } from './diskstats.js'; // v2.915: 디스크 I/O 표본(설계 bm-san-compare §4.1)
 
 /** 146회차: 접속 자격이 없어 붙지 않은 결과 문구(엣지에서도 같은 판 — refs 를 들이지 않는다: 등록부 ↔ 이 모듈 순환 import 를 만들지 않게). */
@@ -138,6 +139,7 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
   // 146회차(141 결정 D2): 비밀번호도 키도 없으면 접속하지 않는다 — 엣지 위임 잡(agent/bmstorWorker) · 중앙 PUSH(/api/collector/bmstor-collect)가 받은 서버도
   //   이 함수로 붙는다(옛 중앙이 빈 비밀번호를 실어 보내도 root + 빈 비밀번호로 로그인하지 않는다). 중앙 경로는 refs.withResolvedAuth 가 먼저 막는다(not-configured).
   if (!server.privateKey && !(typeof server.password === 'string' && server.password)) return { ok: false, mounts: [], error: NO_CRED_TEXT, authErrorCode: 'not-configured' };
+  if (octalHost(server.host)) return { ok: false, mounts: [], error: OCTAL_HOST_TEXT, notConnected: true };   // v3.141(7E-4): 0 을 채운 주소는 접속하지 않는다(withSsh 도 던진다) — 문이 닿지 않은 서버로 세지 않게 여기서 말한다
   try {
     const r = await withSsh({
       host: server.host, port: Number(server.port) || 22,
@@ -170,10 +172,13 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
     const ok = { ok: true, mounts: rows, missing, ...ioPart };
     return unproven ? markPwUnproven(ok) : ok;
   } catch (e) {
-    // v2.590(감사 F2): 자격증명 거부를 출처에서 못 박는다 — 폴러가 주기 수집을 멈출 수 있게. 엣지 폴링 위임은
-    // 회신에서 이 플래그를 빼므로(agent/bmstorWorker.js 가 용량 필드만 싣는다) 폴러는 문구(ssh2 정식 문구)도 본다.
-    const out = { ok: false, mounts: [], error: e.message, ...(!logged && isSshAuthError(e) ? { authFailed: true } : {}) };
+    // v2.590(감사 F2): 자격증명 거부를 출처에서 못 박는다 — 폴러가 주기 수집을 멈출 수 있게. 엣지도 회신에 이 표지를
+    // 싣는다(agent/bmstorWorker.js — 8E-3). 표지가 없는 회신(옛 엣지)은 폴러가 문구(ssh2 정식 문구)로 본다.
+    // v3.141: 비밀번호를 보내지 않은 채 끝난 것은 까닭의 글로 바꾼다 — 비밀번호 로그인을 받지 않는 서버면 거부가 아니다(loginMark — 중앙은 옛 엣지의 회신을 글로 가른다).
+    const denied = !logged && isSshAuthError(e); const how = { denied, privateKey: server.privateKey, sent: pwSent }; const noPw = noPwLoginText(e, how);
+    const out = { ok: false, mounts: [], error: pwUnsentWhy(e, how) || e.message, ...(denied && !noPw ? { authFailed: true } : {}) };
     if (logged) return unproven ? markPwUnproven(markLoggedIn(out)) : markLoggedIn(out);
+    if (pwUnsentLogin(how)) return markPwUnsent(out);
     return pwSent && !out.authFailed ? markPasswordSent(out) : out;
   }
 }
@@ -183,7 +188,8 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
  *   (sshaccess/credGate.js — 같은 계정명 · 비밀번호는 탐침 하나의 결과를 본 뒤에 · 거부 · 보낸 뒤 모름이면 나머지를 보내지 않음 · 연결 실패 PROBE_MISS_MAX 연속이면 이번엔 보류).
  *   엣지 위임 잡에는 키 · 공통 계정 서버를 싣지 않으므로(bmstor/poller.js) 엣지 경로는 전부 서버 단독 비밀번호다 — 예전에는 폴러만 문을 씌워 그 법인은 주기 한 번에 N번 받았다.
  *   탐침은 로그인되는 순간 대기자를 푼다(onLoggedIn — 반증 F5) · 실행 순서만 탐침 순서(bmOwnPwOrder — 최근 닿은 서버부터 · 거부 · 보낸 뒤 모름은 맨 뒤)이고 결과는 입력 자리 그대로.
- *   보내지 않은 결과는 authErrorCode(same-cred-*) — 문구는 인증 실패로 읽히지 않는다(엣지 회신은 이 칸을 빼고 문구만 보낸다 · 중앙 서버별 정지가 문구를 본다 — 시험이 고정).
+ *   비밀번호를 보냈는데 답이 두 번 이어 없던 서버는 30분 쉰다(8E-1 — order.resting). 사람이 누른 ‘지금 수집’(서버 객체의 `manual` — 엣지로 보내는 서버에도 중앙이 싣는다)은 쉬지 않는다.
+ *   보내지 않은 결과는 authErrorCode(same-cred-* · account-login-unknown) — 문구는 인증 실패로 읽히지 않는다(엣지 회신은 이 칸을 빼고 문구만 보낸다 · 중앙 서버별 정지가 문구를 본다 — 시험이 고정).
  */
 const bmRejected = (r) => r?.authFailed === true;
 const bmPeerRefused = (r) => isPeerRejectText(String(r?.error || ''));   // 호스트키 · 인증서 불신은 비밀번호 전에 끊긴다 — 연결 실패 연속으로 세지 않는다
@@ -204,11 +210,12 @@ export async function collectMany(servers, { concurrency = envPositive(process.e
   const worker = async () => {
     while (idx < seq.length) {
       const { s, i } = seq[idx++];
-      let out;
-      if (usesOwnPassword(s)) {
-        out = await credGate(credKey(s), (hooks) => collect(s, { onLoggedIn: hooks.loggedIn, onUnproven: hooks.unproven }));
-        order.note(s.id, out, bmRejected, bmPeerRefused);
+      const byHand = s.manual === true; const rest = !byHand && order.resting(s); let out;
+      if (rest) out = held('account-login-unknown');
+      else if (usesOwnPassword(s)) {
+        out = await credGate(credKey(s), (hooks) => collect(s, { onLoggedIn: hooks.loggedIn, onUnproven: hooks.unproven }), { again: !byHand && order.unsent(s.id) });
       } else out = await collect(s);
+      if (!rest) order.note(s.id, out, bmRejected, bmPeerRefused, s);   // 공통 계정 서버도(v3.141 — 7E-1): 계정 탐침은 하나씩이라 앞쪽이 비밀번호를 받지 않는 서버들이면 주기마다 줄을 섰다 — 통하던 서버가 먼저 가면 나머지는 동시에 간다
       const row = wasLoggedIn(out) ? markLoggedIn({ id: s.id, ...out }) : { id: s.id, ...out };
       results[i] = wasPwUnproven(out) ? markPwUnproven(row) : row;   // 비밀번호를 받기 전에 받아 준 로그인 표시도 잇는다   // 3회차 F4: 펼쳐도 로그인 표시를 잇는다   // v3.24: 폴러가 계정 탐침(sshaccess/accountGate)으로 감싼 함수를 넘긴다
     }

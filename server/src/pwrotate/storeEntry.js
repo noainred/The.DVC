@@ -2,7 +2,7 @@
  * pwrotate/storeEntry.js — 바꾸는 대상이 등록부의 **어느 항목**인가(순수 — 파일도 비밀도 다루지 않는다).
  *   저장 갱신(credsync.js)과 공통 계정 서버의 줄(splitShared.js)이 함께 쓴다. credsync 안에 두던 판은 두 파일이 서로를 import 했다.
  */
-import { tagKey } from '../bmusage/commonTag.js';
+import { otherUnit, tagKey } from '../bmusage/commonTag.js';
 import { idracAddr, normHost } from './seats.js';
 export { idracAddr, normHost };   // 주소의 정규화와 iDRAC 등록값의 풀이는 seats.js 하나다 — 대상 목록 · 저장 갱신 · 정책 준수 현황이 같은 답을 낸다
 
@@ -31,7 +31,7 @@ export function sameAddr(prefix, row, sv) {
 
 /**
  * 대상 → **같은 서버**의 등록 항목 전부. main = 대상 번호가 가리키는 항목(중앙의 bm: — 주소가 바뀌었을 수 있다) · rest = 로그인한 주소에 등록된 나머지(법인 엣지는 번호가 달라 모두 여기다) ·
- *   unsure(항목) = 같은 서버인지 확실하지 않은 까닭(없으면 '' — unsureOf).
+ *   unsure(항목) = 같은 서버인지 확실하지 않은 까닭(없으면 '' — unsureOf) · far(항목) = 법인 묶음이 다르게 적혀 있다. 까닭이 'copy' 여도 따로 답한다: 까닭 하나로만 물으면 주소까지 겹친 다른 법인의 서버를 ‘나눌 서버’ 로 셌다(6차 재현 — 옛 공통 비밀번호가 그 서버에 묶였다).
  *  · SSH 는 포트까지 같아야 같은 서버다(NAT · 포트 포워딩 — 재현) · WinRM 은 등록부의 port 가 SSH 포트라 주소와 Windows 만 · VM 은 주소와 OS 만(포트를 모른다), vCenter 가 양쪽에 적혀 있고 다르면 다른 서버다(법인마다 사설 대역이 겹친다).
  *  · 중앙은 이 포탈이 직접 붙는 항목만(agent 없음 · 실행 위치 local). · 통로를 모르는 대상(칸이 없는 옛 묶음)은 항목이 여럿이면 고르지 않는다(ambiguous — 포트가 다른 서버일 수 있다).
  * @param {{dcOf?:(vcenterId:string)=>string, dcKnown?:(datacenterId:string)=>boolean, vcKnown?:(vcenterId:string)=>boolean|null, vcSame?:(a:string, b:string)=>''|'same'|'maybe'}} [site] vCenter 가 속한 법인 · 지금 있는 법인인가(중앙만 안다) · 지금 있는 vCenter 인가(null = 못 읽음) · 두 번호가 같은 vCenter 인가 — targets.js siteOf
@@ -42,8 +42,8 @@ export function bmFinder(list, match = 'key', site = {}) {
   return (row) => {
     const main = byId.get(regOf(row)) || null; const here = match === 'host' || String(row?.exec || 'local') === 'local';
     const near = byHost.get(hostKey(row?.host)) || []; const rest = here ? near.filter((x) => x !== main && !(match === 'key' && String(x.agent || '').trim()) && sameServer(row, x, site)) : [];
-    const unsure = (x) => unsureOf(row, x, main, near, site);
-    return rest.length > 1 && row.channel !== 'ssh' && row.channel !== 'winrm' && !String(row.key).startsWith('vm:') ? { main, rest: [], unsure, code: 'ambiguous' } : { main, rest, unsure };
+    const unsure = (x) => unsureOf(row, x, main, near, site); const far = (x) => String(row?.key || '').startsWith('vm:') && corpRel(row, x, site) === 'maybe';
+    return rest.length > 1 && row.channel !== 'ssh' && row.channel !== 'winrm' && !String(row.key).startsWith('vm:') ? { main, rest: [], unsure, far, code: 'ambiguous' } : { main, rest, unsure, far };
   };
 }
 const osOf = (v) => (lc(v) === 'windows' ? 'windows' : 'linux'); const portOf = (x) => Number(x?.port) || 22;
@@ -96,8 +96,21 @@ function unsureOf(row, x, main, near, site) {
 }
 /** 새 비밀번호를 일부러 적지 않는 까닭인가 — 'copy' · 'dc' 는 언제나, 'port' 는 그 항목의 값이 공통 비밀번호일 때(common). */
 export const holdsBack = (why, common) => why === 'copy' || why === 'dc' || (why === 'port' && common === true);
-/** 회차 대상에 굳힌 재료(`op_targets.ref`)의 겹침 표지 — 칸이 **없으면** 이 칸을 모르던 판(3.123 까지)이 만든 회차다: 겹치지 않는다는 답('')이 아니라 모름('?')이다. 실행과 저장 판정이 모두 이 함수로 읽는다(채우는 곳은 oldRefs.js). */
+/** 회차 대상에 굳힌 재료(`op_targets.ref`)의 겹침 표지 — 칸이 **없으면** 이 칸을 모르던 판(3.129 까지)이 만든 회차다: 겹치지 않는다는 답('')이 아니라 모름('?')이다. 실행과 저장 판정이 모두 이 함수로 읽는다(채우는 곳은 oldRefs.js). */
 export const sameIpOf = (key, ref) => ref?.sameIp ?? (String(key || '').startsWith('vm:') ? '?' : undefined);
+/** 겹침 글자의 세기 — 뒤의 것일수록 적을 수 있는 항목이 적다(unsureOf). */
+const IP_RANK = Object.freeze(['', 'dc', 'any', '?', 'vc']);
+/**
+ * 회차를 만들 때 굳힌 겹침 표지(`ref`)와 **지금 목록**의 답(`now` — targets.movedVms)을 합친다(순수) — 저장 · 저장 판정 · 시작 전 안내 · 엣지 묶음이 모두 이 답 하나를 쓴다.
+ *  · 주소를 옮겼거나 지금 주소를 모르면 지금의 답이다 · 옮기지 않았으면(`now.still`) 둘 가운데 **많이 막는 쪽**이다: 만든 뒤에 켠 복제본을 보지 않던 판은 복제본의 새 비밀번호로 운영 서버의 저장 값을 덮었고(6차 재현 — 배포판에도),
+ *    지금의 답으로만 정하면 그 사이 꺼진 복제본의 겹침이 사라진다.
+ * @returns {{sameIp:string|undefined, late:boolean}} late = 지금 목록으로 낸 답이라 **뒤에 바뀔 수 있다** — 적지 않고 둔 자리를 ‘끝난 일’ 로 굳히지 않는다(unsaved.js seenBefore · judge)
+ */
+export function sameIpNow(key, ref, now = null) {
+  const then = sameIpOf(key, ref); if (!now) return { sameIp: then, late: then === '?' };
+  if (!now.still) return { sameIp: now.sameIp, late: !!now.sameIp };
+  return IP_RANK.indexOf(now.sameIp) > IP_RANK.indexOf(then) ? { sameIp: now.sameIp, late: true } : { sameIp: then, late: then === '?' };
+}
 const tagOf = (x) => tagKey(x?.serviceTag);
 /**
  * 주소와 포트가 같은 두 iDRAC 줄이 **같은 장비인가**(순수) — 대상 목록(중복으로 뺄지) · 저장 갱신 · 재검증이 모두 이 답 하나를 쓴다. 두 벌이던 판은 목록에서 ‘그 줄 쪽에서 바꾼다’ 고 뺀 줄에 저장하지 않았고(옛 비밀번호로 거부),
@@ -120,9 +133,10 @@ export function bmcRel(a, b, site = {}) {
  * 대상 → iDRAC 등록부에서 **같은 장비**의 항목(순수) — bmFinder 와 같은 꼴. 이름을 붙여 등록한 줄과 예전 스캔이 만든 줄(번호 = 주소)이 함께 있으면 한 줄만 새 값이 되고, 나머지는 옛 공통 비밀번호로 수집하다 거부됐다(재현).
  *   rest = 같은 장비(새 값을 적는다) · clash · unsure = 주소는 같지만 새 값을 적지 않는 줄(위 bmcRel — 부르는 쪽이 말한다). 서로 다른 태그 · 법인이 적힌 줄이 둘 이상이고 대상으로 가릴 수 없으면 모두 clash 다. **다른 장비**의 줄과도 같다고 나오는 줄도 clash 다 — 두 장비를 함께 바꾸면 나중에 끝난 쪽의 값이 남는다(재현). 태그가 이 장비와 같은 줄은 그대로 rest 다.
  *   이름(DNS)으로 등록한 줄은 이름 칸에 적힌 주소의 줄과 **서비스 태그까지 같을 때만** 잇는다(namedIps — idrac/registry.js namedHostIps). 주소로 등록한 줄끼리는 태그가 같아도 잇지 않는다(주소가 바뀐 옛 줄일 수 있다).
+ *   대상 줄에 적힌 서비스 태그(row.unit — 회차를 만들 때 그 장비가 스스로 말한 것)와 지금 장비가 말하는 태그(unitOf — idrac/registry.js provenTag)가 다른 main 은 그 자리에 들어온 다른 장비의 줄이다 — 그 줄로 다른 줄을 찾지 않는다(찾으면 앞 장비의 값을 새 장비의 줄에 적는다).
  *   평문(http://)으로 적힌 줄과 다른 주소로 읽힐 수 있는 IP 표기(seats.js ambiguousHost)의 줄에는 새 비밀번호를 적지 않는다(대상에서도 뺀다 — 다음 수집이 평문으로 보내거나 다른 장비로 간다). 대상 번호의 항목이 그 사이 없어졌거나 다른 주소로 고쳐졌으면 대상 행의 법인 · 실행 위치로 견준다.
  */
-export function bmcFinder(list, match = 'key', { namedIps = () => null, ...where } = {}) {
+export function bmcFinder(list, match = 'key', { namedIps = () => null, unitOf = () => '', ...where } = {}) {
   const site = { execOf: () => 'local', ...where, host: match === 'host' }; const { execOf } = site; const byId = new Map(); const byAddr = new Map(); const at = new Map(); const spot = (v) => { const a = idracAddr(v); return a && !a.plain && !a.bad ? `${a.addr}\n${a.port}` : ''; };
   const put = (k, x) => { const l = byAddr.get(k); if (l) l.push(x); else byAddr.set(k, [x]); };
   for (const x of list) {
@@ -132,12 +146,12 @@ export function bmcFinder(list, match = 'key', { namedIps = () => null, ...where
   }
   return (row) => {
     const main = byId.get(regOf(row)) || null; const here = row?.host ? spot(row.host) : ''; const exec = match === 'host' ? execOf('') : row?.exec || (main ? execOf(String(main.vcenterId || '')) : 'local');
-    const me = main && at.get(main)?.k === here ? { serviceTag: main.serviceTag, vcenterId: main.vcenterId, datacenterId: main.datacenterId, exec } : { vcenterId: row?.vcenterId, exec };
+    const own = main && at.get(main)?.k === here && !otherUnit(row?.unit, unitOf(main)) ? main : null; const me = own ? { serviceTag: main.serviceTag || row?.unit, vcenterId: main.vcenterId, datacenterId: main.datacenterId, exec } : { serviceTag: row?.unit, vcenterId: row?.vcenterId, exec };
     const rest = []; const clash = []; const unsure = []; const other = []; const mine = tagOf(me);
     for (const x of byAddr.get(here) || []) if (x !== main && at.get(x).k === here) { const r = bmcRel(me, x, site); (r === 'same' ? rest : r === 'clash' ? clash : r === 'unsure' ? unsure : other).push(x); }
     const split = rest.filter((x) => !(mine && tagOf(x) === mine) && (rest.some((y) => y !== x && ['clash', 'other'].includes(bmcRel(x, y, site))) || other.some((y) => bmcRel(x, y, site) === 'same'))); if (split.length) { for (const x of split) { rest.splice(rest.indexOf(x), 1); clash.push(x); } }
     const seen = new Set([main, ...rest, ...clash, ...unsure]);
-    for (const from of [main && at.get(main)?.k === here ? main : null, ...rest]) { const t = tagOf(from); if (t) for (const k of at.get(from).ks) for (const y of byAddr.get(k) || []) if (!seen.has(y) && tagOf(y) === t) { seen.add(y); rest.push(y); } }
+    for (const from of [own, ...rest]) { const t = tagOf(from); if (t) for (const k of at.get(from).ks) for (const y of byAddr.get(k) || []) if (!seen.has(y) && tagOf(y) === t) { seen.add(y); rest.push(y); } }
     return { main, rest, clash, unsure };
   };
 }

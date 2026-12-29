@@ -51,14 +51,14 @@ function fakeDb({ count = 0, available = true } = {}) {
     }),
   };
 }
-function fakeSsh({ stdout = SAMPLE, fail = null, gate = null } = {}) {
+function fakeSsh({ stdout = SAMPLE, fail = null, sent = false, gate = null } = {}) {
   const seen = [];
   return {
     seen,
     withSsh: async (creds, fn) => {
       seen.push({ creds });
       if (gate) await gate;
-      if (fail) throw new Error(fail);
+      if (fail) { if (sent) creds.onPasswordSent?.(); throw new Error(fail); }   // sent — 비밀번호를 보낸 뒤의 실패(실제 sshExec 는 서버가 비밀번호를 물어 보냈을 때만 알린다 — 보내지 않고 끝난 것은 거부가 아니다)
       creds.onPasswordSent?.();   // 비밀번호 로그인을 흉내 낸다 — 실제 sshExec 는 비밀번호를 보낸 로그인에서 알린다(알리지 않은 로그인은 비밀번호 판정이 아니다 — sshaccess/loginMark.js)
       return fn({ exec: async (cmd, ms) => { seen.at(-1).cmd = cmd; seen.at(-1).ms = ms; return { stdout, stderr: '', code: 0 }; } });
     },
@@ -203,7 +203,7 @@ test('⑧ 인증 실패 → code auth + 주기 수집 가드에 기록(실제 po
   const D = fakeDb();
   const settings = { snapshot: { dailyCorpMax: 20, topN: 10, dmesgLines: 50 } };
   const real = { db: D.db, authOutcome: async (t, o) => poller.recordOsAuthOutcome(t, o), authStop: async (t) => poller.osAuthStopFor(t), idrac: async () => null };
-  const bad = await RUN.runSnapshotLocal({ target: tg, reason: '인증 실패 확인', settings }, { ...fakeSsh({ fail: 'All configured authentication methods failed' }), ...real });
+  const bad = await RUN.runSnapshotLocal({ target: tg, reason: '인증 실패 확인', settings }, { ...fakeSsh({ fail: 'All configured authentication methods failed', sent: true }), ...real });
   assert.equal(bad.code, 'auth');
   const st = poller.osAuthStopFor(tg);
   assert.ok(st && st.attempts === 1, '주기 수집이 멈춘다(같은 계정으로 다시 로그인하지 않게)');

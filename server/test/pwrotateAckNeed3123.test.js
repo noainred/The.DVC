@@ -144,14 +144,17 @@ test('허용 시간 밖 · 법인 질의 — 서버의 답을 화면이 그대�
   assert.deepEqual((await O.listOpTargets(id)).map((r) => r.state), ['changed', 'pending', 'pending']);
 });
 
-test('뒤처진 법인이 모두 허용 시간 밖 — 앞선 법인을 골라 먼저 이을 수 있다는 서버의 거절 문구와 화면이 단추를 잠근 까닭이 같은 수를 말하고, 그 법인을 고르면 열린다(E-10)', NEW_COLS, async () => {
+test('뒤처진 법인이 모두 허용 시간 밖이면 건너뛰고 앞선 법인으로 간다 — 멈춘 단계가 그렇게 막혔으면 다른 법인을 골라 먼저 이을 수 있다는 서버의 거절 문구와 화면이 단추를 잠근 까닭이 같은 수를 말하고, 그 법인을 고르면 열린다(E-10)', NEW_COLS, async () => {
   await reset({ waves: [50, 100], window: tokyoShut() });
   const id = await made('ahead', [...[1, 2, 3, 4].map((i) => lin(`ahead-s${i}`, { corp: 'sel', corpName: '서울' })), ...[1, 2].map((i) => lin(`ahead-t${i}`, { corp: 'tyo,1', corpName: '도쿄' }))], { pilotCount: 2 });
   await route(`post ${OP}/wave`, id, { body: { corps: ['sel'] } }); await idle(id);   // 서울만 시험 2대 — 다음은 서울이 전체, 도쿄가 첫 비율 단계
-  const pv = await route(`get ${OP}/wave-preview`, id); assert.deepEqual([pv.count, pv.outside.all, pv.behind], [1, true, 1]);
-  const no = await route(`post ${OP}/wave`, id); assert.deepEqual([no.http, no.code], [409, 'outside-window']); assert.match(no.reason, /단계가 앞선 다른 법인 1곳은 .*골라 먼저 이어 갈 수 있습니다/);
-  assert.match(T.outsideView(pv.outside, { ahead: pv.behind }).lock, /단계가 앞선 다른 법인 1곳은 .*골라 먼저 이어 갈 수 있습니다/);
-  const seoul = await route(`get ${OP}/wave-preview`, id, { query: { corps: JSON.stringify(['sel']) } }); assert.deepEqual([seoul.count, seoul.outside], [2, null]);
+  let pv = await route(`get ${OP}/wave-preview`, id); assert.deepEqual([pv.wave, pv.count, pv.outside, pv.none, pv.behind], [2, 2, null, false, 0]); assert.equal(T.passedText(pv.passed, pv.none), '법인 1곳은 지금 보낼 수 있는 서버가 없어 이번에 건너뜁니다 — 도쿄 2대(허용 시간 밖). 다음 시작에서 다시 봅니다.'); assert.deepEqual(T.heldView(pv), { text: '', held: '', lock: '' });
+  // 도쿄가 단계에 든 채 멈춰 있다
+  db.run("UPDATE op_targets SET wave = 1 WHERE op_id = ? AND corp = 'tyo,1' AND state = 'pending'", id); db.run("UPDATE ops SET status = 'paused', wave = 1 WHERE id = ?", id); const MORE = /지금 보낼 수 있는 서버가 있는 다른 법인 1곳은 .*골라 먼저 이어 갈 수 있습니다/;
+  pv = await route(`get ${OP}/wave-preview`, id); assert.deepEqual([pv.resume, pv.count, pv.outside.all, pv.others, pv.passed], [true, 2, true, 1, []]); const no = await route(`post ${OP}/wave`, id); assert.deepEqual([no.http, no.code], [409, 'outside-window']); assert.match(no.reason, MORE); assert.match(T.heldView(pv).lock, MORE);
+  const seoul = await route(`get ${OP}/wave-preview`, id, { query: { corps: JSON.stringify(['sel']) } }); assert.deepEqual([seoul.count, seoul.outside, T.heldView(seoul).lock], [2, null, '']);
+  // 서울까지 다 바뀌면 남은 것은 도쿄뿐이다 — 누르기 전에 잠그고, 시작도 거절한다
+  await route(`post ${OP}/wave`, id, { body: { corps: ['sel'] } }); await idle(id); pv = await route(`get ${OP}/wave-preview`, id); assert.deepEqual([pv.count > 0, pv.none, pv.others], [true, true, 0]); assert.match(T.heldView(pv).lock, /^이번에 넣을 서버가 모두 변경 허용 시간 밖입니다\(도쿄 \d대\) — 허용 시간이 되면 시작하세요\.$/); assert.equal((await route(`post ${OP}/wave`, id)).http, 409);
 });
 
 test('다른 회차가 잡은 서버 — 검증의 셋(ready · waiting · moving)과 ‘다시 대기로’ 의 수(reset · held)를 화면이 그대로 읽는다(C-14)', NEW_COLS, async () => {

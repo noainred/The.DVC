@@ -61,7 +61,8 @@ export function parseWinProbe(stdout) {
   for (const m of s.matchAll(/^PWR acct=([A-Za-z0-9._-]{1,20}) (local|missing|unknown)$/gm)) accounts[m[1]] = m[2];
   const user = /^PWR user=([A-Za-z0-9._$-]{1,32})$/m.exec(s)?.[1] || '';
   // 도메인 계정으로 들어온 세션이면 그 계정은 로컬 계정이 아니다(같은 이름의 로컬 계정이 있어도).
-  if (session === 'domain' && user && accounts[user]) accounts[user] = 'directory';
+  //   USERNAME 은 계정 저장소의 표기이고 목록은 사람이 적은 표기다 — Windows 는 이름의 대소문자를 가리지 않는다(v3.141).
+  if (session === 'domain' && user) for (const a of Object.keys(accounts)) if (a.toLowerCase() === user.toLowerCase()) accounts[a] = 'directory';
   return {
     user, session,
     isAdmin: admin == null ? null : admin === '1',
@@ -97,6 +98,23 @@ export function winChangeScript({ account, pwFile, mode = 'change' }) {
     '  if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }',
     '  "PWR end"',
     '}',
+  ].join('\r\n') + '\r\n';
+}
+
+/**
+ * 앞서 끊겨 남긴 값 파일을 지우는 줄(게스트 통로의 점검 뒤에 붙인다 — chGuest.js `LEFT`). 남은 것이 있으면 `PWR left`, 끝까지 돌았으면 `PWR swept`. 점검의 답(`PWR end`)을 이미 낸 뒤라 여기서 무엇이 어긋나도 점검은 그대로다.
+ * @param {string[]} paths 이 포탈이 남긴 것으로 아는 경로 @param {number} minutes 이름으로 찾는 것의 나이(분) — 이보다 새것은 지금 도는 명령의 것일 수 있다
+ */
+export function winSweepScript(paths = [], minutes = 5) {
+  const list = paths.filter((p) => /^C:\\Windows\\Temp\\portal-pwr-[A-Za-z0-9-]{8,64}\.in$/.test(p)).map((p) => `'${p}'`);
+  const all = "Get-ChildItem -Path 'C:\\Windows\\Temp\\portal-pwr-*.in' | Where-Object { -not $_.PSIsContainer }";   // 폴더는 우리 것이 아니다 — 넘기면 Remove-Item 이 확인을 물으려다 멈춘다(-File 은 PowerShell 2.0 에 없다)
+  return [
+    'try {',
+    ...list.map((p) => `  Remove-Item -LiteralPath ${p} -Force; if (Test-Path -LiteralPath ${p}) { "PWR left" }`),
+    `  ${all} | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddMinutes(-${Number(minutes) || 5}) } | Remove-Item -Force`,
+    `  if (${all}) { "PWR left" }`,
+    '  "PWR swept"',
+    '} catch { }',
   ].join('\r\n') + '\r\n';
 }
 

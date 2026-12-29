@@ -15,6 +15,7 @@ import { StringDecoder } from 'node:string_decoder';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import os from 'node:os';
+import { pwUnsentWhy } from '../sshaccess/loginMark.js';   // 무의존 모듈(포탈 설정을 읽지 않는다)
 
 export const DEFAULT_MAX_OUTPUT = envPositive(process.env.RMA_MAX_OUTPUT, 256 * 1024);
 
@@ -104,7 +105,9 @@ export async function sshExec({ host, port = 22, command, timeoutMs = 60_000 }, 
     return { ok: code === 0, exitCode: code, signal: null, stdout: out, stderr: err, durationMs: Date.now() - t0, timedOut: false, truncated: String(r.x.stdout || '').length > maxOutput, ...(code !== 0 ? { reason: `원격 종료 코드 ${code}` } : {}) };
   } catch (e) {
     const refused = !passed && /All configured authentication methods failed/i.test(e.message);   // 통한 뒤의 오류 문구에는 명령이 실린다 — 그 글자로 거부를 말하지 않는다
-    const msg = refused ? 'SSH 인증 실패(계정/비밀번호/키 확인)' : over ? `SSH 실행 타임아웃(${Math.round(timeoutMs / 1000)}초)` : e.message;
+    // v3.141: 비밀번호를 보내지 않은 채 끝났다 — 비밀번호 로그인을 받지 않는 서버면 거부가 아니다: 예약 점검을 멈추지 않는다(loginMark). 첫 물음에 답하지 않고 끊었으면 서버는 실패로 센다 — 거부로 말해 멈춘다
+    const how = { denied: refused, privateKey: creds.privateKey, sent }; const unanswered = !passed && !sent && e?.sshSecondFactor === true;
+    const msg = pwUnsentWhy(e, how) || (unanswered ? `SSH 인증 실패 — ${e.message}` : refused ? 'SSH 인증 실패(계정/비밀번호/키 확인)' : over ? `SSH 실행 타임아웃(${Math.round(timeoutMs / 1000)}초)` : e.message);
     const timedOut = /타임아웃|취소/.test(msg);
     return { ok: false, exitCode: null, signal: null, stdout: '', stderr: `${msg}\n`, durationMs: Date.now() - t0, timedOut, truncated: false, reason: msg, ...(held ? { held } : {}) };
   } finally { clearTimeout(timer); }

@@ -83,7 +83,7 @@ async function localChannels(signal) {
 /**
  * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
  * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, onOpen?:(key:string)=>any, onClose?:(key:string, result:object)=>any, concurrency?:number, _channels?:object, pass?:string|null, periodic?:boolean}} [o] pass = 회차의 실행 한 번 표지(러너 background · 엣지 일꾼 args.pass — 19회차 R18-M1) · periodic = 주기 재검증(20회차 R20-L5)
- *   onOpen · onClose = 검증에서 대상 하나를 시작하기 직전 · 끝낸 직후(앞의 것이 던지면 그 대상에는 접속하지 않는다)
+ *   onOpen · onClose = 대상 하나를 시작하기 직전 · 끝낸 직후(앞의 것이 던지면 그 대상에는 접속하지 않는다)
  * @returns {Promise<object[]>} 대상별 결과(값 없음)
  */
 export async function runBatch(batch, o = {}) {
@@ -91,34 +91,38 @@ export async function runBatch(batch, o = {}) {
   const targets = Array.isArray(batch?.targets) ? batch.targets.slice(0, BATCH_MAX) : [];
   if (!mode) return targets.map((t) => ({ key: t.key, state: 'failed', reason: 'internal' }));
   const chs = o._channels || await localChannels(o.signal); const { loginStart } = await import('../sshaccess/accountTrust.js');
-  try {
-    return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
-      const ch = chs[t.channel];
-      if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
-      if (mode === 'verify') {
-        const log = sendLog(t); let r;
-        try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true }), '대상 시한'); }
-        catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
-        await forgetRotated(mode, t, r);   // 17회차 R16-M2 ①(병합 — v3.130 이 검증 갈래를 따로 떼어 이 줄이 빠졌었다): 검증된 VM 계정도 옛 키 후보에서 뺀다
-        try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
-        return r;
-      }
-      const sent = []; const attempts = []; let unmarked = false;   // unmarked = '보냄' 을 원장에 적지 못해 보내지 않았다(DB 오류)
-      let r;
-      try {
-        r = await withDeadline(TARGET_MS[mode], async (signal) => {
-          const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
-          return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true, onSent: async (account) => { try { await o.onSent?.(t.key, account); } catch (e) { unmarked = true; throw e; } sent.push(account); } });
-        }, '대상 시한');
-      } catch {
-        // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
-        const reason = unmarked ? 'internal' : 'timeout';   // 포탈이 기록하지 못한 것을 서버의 시한 초과로 적지 않는다(v3.141)
-        return sent.length ? { key: t.key, state: 'sent', reason, sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason, attempts };
-      }
-      await forgetRotated(mode, t, r);   // 대상 시한 밖에서(정리는 결과를 늦추지 않게 짧다 — 메모리 · 설정 기억 한 번)
+  const one = async (t) => {
+    const ch = chs[t.channel];
+    if (!ch) return { ...(mode === 'verify' ? verifyResult(t, sendLog(t)) : {}), key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
+    if (mode === 'verify') {
+      const log = sendLog(t); let r;
+      try { await o.onOpen?.(t.key); r = await withDeadline(TARGET_MS.verify, (signal) => verifyTarget(ch, t, { signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal, log, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true }), '대상 시한'); }
+      catch { r = verifyResult(t, log); }   // 시한 · 예기치 못한 오류 — 그때까지의 판정과 무엇을 보냈는지는 남긴다
+      await forgetRotated(mode, t, r);   // 17회차 R16-M2 ①(병합 — v3.130 이 검증 갈래를 따로 떼어 이 줄이 빠졌었다): 검증된 VM 계정도 옛 키 후보에서 뺀다
+      try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘보냈는데 확인하지 못함’ 으로 남는다(안전한 쪽) */ }
       return r;
-    });
-  } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
+    }
+    const sent = []; const attempts = []; let unmarked = false;   // unmarked = '보냄' 을 원장에 적지 못해 보내지 않았다(DB 오류)
+    let r;
+    try {
+      try { await o.onOpen?.(t.key); } catch (e) { unmarked = true; throw e; }
+      r = await withDeadline(TARGET_MS[mode], async (signal) => {
+        const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
+        return runTarget(ch, t, mode, { signal: sig, attempts, loginNo: loginStart, pass: o.pass ?? null, periodic: o.periodic === true, onSent: async (account) => { try { await o.onSent?.(t.key, account); } catch (e) { unmarked = true; throw e; } sent.push(account); } });
+      }, '대상 시한');
+    } catch {
+      // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
+      const reason = unmarked ? 'internal' : 'timeout';   // 포탈이 기록하지 못한 것을 서버의 시한 초과로 적지 않는다(v3.141)
+      return sent.length ? { key: t.key, state: 'sent', reason, sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason, attempts };
+    }
+    await forgetRotated(mode, t, r);   // 대상 시한 밖에서(정리는 결과를 늦추지 않게 짧다 — 메모리 · 설정 기억 한 번)
+    try { await o.onClose?.(t.key, r); } catch { /* 못 지운 기록은 ‘답을 받지 못함’ 으로 남는다(안전한 쪽) */ }
+    return r;
+  };
+  /** 끊겨서 지우지 못한 값 파일(게스트 통로)이 남았는가 — 대상이 어떻게 끝났든 싣는다. */
+  const withLeft = (t, r) => { const left = chs[t.channel]?.fileLeft?.(t); return typeof left === 'boolean' ? { ...r, fileLeft: left } : r; };
+  try { return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => withLeft(t, await one(t))); }
+  finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
 }
 
 /**
