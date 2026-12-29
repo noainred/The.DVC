@@ -42,7 +42,7 @@ const COMMON_RESPONSES = Object.freeze({
   400: { description: '쿼리 인자 형식 오류(bad-query — v3.42.0). `field` 가 어느 인자인지 밝힙니다(offset · limit 은 정수만, vcenterId 는 값 하나). 기본값으로 바꾸지 않습니다.', content: { 'application/json': { schema: ERROR_SCHEMA } } },
   404: { description: '공개되지 않은 경로(unknown-endpoint — `GET /` 로 목록 확인) 또는 ?vcenterId 가 이 키로 볼 수 없는 vCenter(unknown-vcenter — 범위 밖과 없는 id 를 구분하지 않습니다).', content: { 'application/json': { schema: ERROR_SCHEMA } } },
   429: { description: '분당 상한 초과(rate-limited). `Retry-After` 초 뒤 재시도.', content: { 'application/json': { schema: ERROR_SCHEMA } } },
-  503: { description: '첫 수집 미완료(not-collected) 또는 해당 모듈 사용 불가(unavailable). 빈 데이터와 구분하세요.', content: { 'application/json': { schema: ERROR_SCHEMA } } },
+  503: { description: '첫 수집 미완료(not-collected) 또는 해당 모듈 사용 불가(unavailable) · 잡 원장을 읽지 못함(registry-unreadable — /jobs/*). 빈 데이터와 구분하세요.', content: { 'application/json': { schema: ERROR_SCHEMA } } },
 });
 
 function dataSchemaFor(ep) {

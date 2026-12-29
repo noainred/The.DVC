@@ -147,6 +147,8 @@
     · **키의 빈 쓰기 범위 = 쓰기 불가**(계정의 '비우면 조회 범위 전체' 와 반대) — 그래서 합성 계정의 `inUserWriteScope` 로 판정하지 않고 `actionRun.js keyScope` 로 한다.
     · **켜기 · 늘리기 = 설정 소유자 + 본인 OTP**(`keys.js writeGrowth` 한 함수). 칸을 더하면 거기에도 더한다. 입력 검사를 먼저 하고 OTP 를 묻는다(틀린 입력이 1회용 코드를 태우지 않게).
     · **복원은 쓰기를 켜거나 넓히지 못한다**(`stagedRestore.reconcileApiKeysText` ④). · 실행은 화면 버튼과 **같은 함수**(`bareos/runNow.js` · `vmclone/runNow.js` · `createIssue` · `pingNow`) — 사본 금지.
+    · **실행에 넣을 잡 id 는 분류 `jobs`(v3.141.0 — `/jobs/backup` · `/jobs/vm-clone`)** 로만 준다 — `backup` 분류에 넣지 않는다(그 분류는 'VM 이름은 주지 않습니다' 라고 약속했고, 넣으면 발급된 키가 조용히 넓어진다).
+      엣지가 돌리는 잡의 결과 · 실행 중은 **보고가 있을 때만** 말한다(`resultKnown` · `running: null`). 승인 화면은 둘(설정 › 연동 키 · `#/tools/api-approvals`)이지만 컴포넌트는 `WriteInboxView` 하나다.
     · 승인은 사람(그 vCenter 가 쓰기 범위인 admin)만 — 키로 승인하는 경로를 만들지 않는다. 복원 · 전원 · 긴급중단 · 원격 명령 · 설정 · 계정 · 키는 동작으로 열지 않는다(사람의 OTP 를 요구하는 것들이다).
     · 결과를 모르면 `failed` 가 아니라 `approved` + `resultUnknown`. 거절은 중복 방지 기록을 지우고(고쳐서 다시 보낼 수 있게), 처리 중 죽은 것은 남겨 409 `idempotency-unknown`(두 번 실행 방지).
     · **결과는 그 실행의 번호로만** 찾는다(백업 jobid + `runsEpoch` · 복제 `runId` — 엣지면 작업 id). 시각으로 '승인 뒤 첫 수동 실행' 을 고르지 말 것 — 남의 실행 · 묵은 이력이 결과가 됐다(반증 재현). 엣지 이력의 `runId` 는 `cleanHist` 화이트리스트에 있다.

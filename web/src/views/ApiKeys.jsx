@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, postJson, patchJson, delJson } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
@@ -11,7 +11,8 @@ import {
 import { dayStamp } from '../dayStamp.js';
 import { useHashTab } from '../hooks/useHashTab.js';
 import { WriteSection, KeySummary } from './apikeys/WriteSection.jsx';
-import { WriteInbox } from './apikeys/WriteInbox.jsx';
+import { WriteInboxView } from './apikeys/WriteInbox.jsx';
+import { useWriteInbox } from './apikeys/useWriteInbox.js';
 import { emptyWrite, writeFormOf, writeBody, writeBlock, writeRowText } from './apikeys/writeText.js';
 import './apikeys/apiKeys.css';
 
@@ -143,7 +144,6 @@ function KeyForm({ form, setForm, groups, endpoints, vcenters, knownVc, defaults
 
 const emptyForm = { name: '', groups: [], vcenters: [], expiresDay: '', rpm: '', note: '', ...emptyWrite };
 const TABS = ['keys', 'pending', 'log'];
-const INBOX_MS = 60_000;   // 서버의 승인 결과 따라가기 주기(1분)와 같다
 
 export default function ApiKeys() {
   const [data, setData] = useState(null);
@@ -155,9 +155,7 @@ export default function ApiKeys() {
   const [issued, setIssued] = useState(null);      // 발급 직후 1회 표시
   const [vcenters, setVcenters] = useState([]);
   const [tab, setTab] = useHashTab({ base: ['settings', 'api-keys'], valid: TABS, fallback: 'keys' });
-  const [inbox, setInbox] = useState(null);
-  const [inboxErr, setInboxErr] = useState(null);
-  const inboxGen = useRef(0);
+  const { inbox, error: inboxErr, reload: loadInbox } = useWriteInbox();
   const formTop = useRef(null);
   const issuedTop = useRef(null);
   const formMsg = useRef(null);
@@ -173,12 +171,6 @@ export default function ApiKeys() {
     } catch (e) { setError(e); }
   };
   useEffect(() => { load(); }, []);
-  const loadInbox = useCallback(async () => {
-    const g = ++inboxGen.current;   // 늦게 온 이전 응답은 버린다
-    try { const r = await fetchJson('/admin/api-keys/requests'); if (g === inboxGen.current) { setInbox(r); setInboxErr(null); } }
-    catch (e) { if (g === inboxGen.current) setInboxErr(e); }
-  }, []);
-  useEffect(() => { loadInbox(); const t = setInterval(loadInbox, INBOX_MS); return () => { clearInterval(t); inboxGen.current += 1; }; }, [loadInbox]);
   useEffect(() => {
     // vCenter 목록은 범위 선택용이다 — 못 읽어도 화면은 동작해야 한다(범위 미지정 = 전체).
     fetchJson('/vcenters').then((r) => { setVcenters(Array.isArray(r) ? r : (r?.vcenters || [])); setVcLoaded(true); })
@@ -268,12 +260,7 @@ export default function ApiKeys() {
     //   늘려 400px 에서 페이지가 가로로 넘친다(v2.520·v2.556 규약).
     <div className="ak">
       {tabs}
-      {tab !== 'keys' ? (
-        <>
-          {inboxErr ? <ErrorBox error={inboxErr} /> : null}
-          {inbox ? <WriteInbox key={tab} data={inbox} view={tab} actions={inbox.actions || []} reload={loadInbox} /> : inboxErr ? null : <Loading />}
-        </>
-      ) : (
+      {tab !== 'keys' ? <WriteInboxView inbox={inbox} error={inboxErr} view={tab} reload={loadInbox} /> : (
     <div style={{ display: 'grid', gap: 14, minWidth: 0 }}>
       <div className="card" style={{ minWidth: 0 }}>
         <h3 style={{ marginTop: 0 }}>연동 키 (외부 포탈 API)</h3>

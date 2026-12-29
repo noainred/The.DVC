@@ -26,6 +26,18 @@ import { analyzeClusters } from '../clustercfg/analyze.js';
 import { vcenterLicenseRows, LICENSE_NAME_PLACEHOLDER } from '../corelicense/analyze.js';
 import { snapshotToolView } from '../snaphist/view.js';
 import { snapMemo } from '../util/snapCache.js';
+import { statusOf, isFinalStatus } from '../bareos/names.js';
+import { isJobLocked } from '../bareos/jobLocks.js';
+import { runningJudge } from '../bareos/poller.js';
+import { jobDigests, runUnknownHeld, registryLoadError as backupRegistryError } from '../bareos/registry.js';
+import { listJobs as listCloneJobs, jobsLoadError as cloneStoreError, isDelegatedJob } from '../vmclone/store.js';
+import { targetsNow } from '../vmclone/opDispatch.js';
+import { edgeStateOf } from '../vmclone/dispatch.js';
+import { cloneRunning } from '../vmclone/runNow.js';
+import { lastSuccessAt } from '../vmclone/rpo.js';
+import { mergeJobView, clampRunTimes } from '../vmclone/jobState.js';
+import { isVmCloneDemoJob, isVmCloneSimRun } from '../mock/demo/vmclone.js';
+import { isMockMode } from '../mock/demo/flags.js';
 import { scopeSlice, scopeKey } from './api/shared.js';
 import { scopedVcenterIds } from '../auth/scope.js';
 import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../vmhygiene/settings.js';
@@ -382,4 +394,78 @@ export async function backupRows(user, snap) {
       registryUnreadable, marksUnreadable: s.marksUnreadable === true,
     };
   });
+}
+
+/* ── 백업 · 복제 잡 목록(v3.141.0) ─────────────────────────────────────────── */
+
+const byId = (a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+/**
+ * 목록에 실을 잡 — 범위 안이고 **지금 등록된 vCenter** 의 것만(등록이 풀린 vCenter 의 잡은 실행 요청이 404 라 id 를 줘도 쓸 수 없다). 뺀 수를 돌려준다.
+ *   id 가 없는 레코드는 주소가 없어 뺀다. @param {Set<string>|null} known  등록부 ∪ 스냅샷(모르면 null — 거르지 않는다)
+ */
+export function pickJobs(jobs, inPick, known) {
+  const mine = jobs.filter((j) => j?.id && inPick(String(j.vcenterId || '')));
+  const rows = known ? mine.filter((j) => known.has(String(j.vcenterId))) : mine;
+  return { rows: rows.sort(byId), unregistered: mine.length - rows.length };
+}
+
+/**
+ * 백업 대상(Bareos 원장) 한 줄. d — registry.jobDigests() 의 한 건 · running — bareos/poller.runningJudge(true · false · null).
+ * ⚠ 원장의 lastRun 은 **번호가 가장 큰 실행**이지 마지막에 끝난 실행이 아니다(도는 중 · 대기 중도 들어온다 — 반증 1). 결과는 끝난 실행 가운데 가장 늦게 끝난 것이다.
+ * ⚠ 오류 원문(lastError) · Director · 저장소 · 스케줄 · 만든 사람은 싣지 않는다(주소 · 계정이 섞일 수 있다).
+ */
+export function backupJobRow(d, running) {
+  const endOf = (r) => Number(r.endedAt) || Number(r.checkedAt) || 0;
+  const fin = [...(d.recentRuns || []), d.lastRun].filter((r) => r && isFinalStatus(r.status)).sort((a, b) => endOf(b) - endOf(a) || b.jobid - a.jobid)[0] || null;
+  const result = fin ? statusOf(fin.status) : null;
+  return {
+    id: d.id, vcenterId: strOrNull(d.vcenterId), vmId: strOrNull(d.vmId), vmName: strOrNull(d.vmName), enabled: d.enabled === true, demo: d.demo === true, level: strOrNull(d.level),
+    running,
+    lastRunAt: msOrNull(fin?.endedAt) ?? msOrNull(fin?.startedAt), lastResult: result === 'error' ? 'failed' : result, lastSuccessAt: msOrNull(d.lastOkAt),
+  };
+}
+
+/**
+ * VM 복제 잡 한 줄. v — mergeJobView(잡 + 실행 위치 + 엣지 보고)의 결과 · running — vmclone/runNow.cloneRunning(true · false · null).
+ * ⚠ 법인 엣지가 돌리는 잡의 결과는 엣지가 보고한 만큼만 안다 — 보고가 없으면 resultKnown:false 이고 마지막 실행 · 결과가 null 이다('돈 적 없음' 이 아니다).
+ *   엣지 시각은 수신 시각으로 자른다(clampRunTimes — 화면의 RPO 판정과 같은 함수). 데모 모드의 모의 실행은 실제 백업이 아니라 live 에서는 세지 않는다(mock=false).
+ */
+export function cloneJobRow(view, running, { mock = false } = {}) {
+  const known = view.exec?.where === 'local' || view.exec?.reported === true;
+  const c = view.exec?.where === 'local' ? view : clampRunTimes(view, view.exec?.reportedAt);
+  const real = (r) => !!r && (mock || !isVmCloneSimRun(r));
+  const history = (c.history || []).filter(real);
+  const last = real(c.lastRun) ? c.lastRun : c.lastRun ? history.filter((h) => (h.kind || 'backup') === 'backup').sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))[0] || null : null;
+  const r = known ? last : null;
+  return {
+    id: view.id, vcenterId: strOrNull(view.vcenterId), vmId: strOrNull(view.vmId), vmName: strOrNull(view.vmName), enabled: view.enabled !== false, demo: isVmCloneDemoJob(view),
+    destType: view.dest?.type === 'nfs' ? 'nfs' : 'datastore', keep: numOrNull(view.keep), running,
+    lastRunAt: msOrNull(r?.at), lastResult: !r ? null : r.skipped === 'restart-interrupted' ? 'interrupted' : r.skipped ? 'skipped' : r.ok === true ? 'ok' : 'failed',
+    lastSuccessAt: known ? msOrNull(lastSuccessAt({ history, lastRun: last })) : null, resultKnown: known, reportedAt: msOrNull(view.exec?.reportedAt),
+  };
+}
+
+/** 백업 대상 한 쪽 — 행은 그 쪽만 만든다. 원장을 못 읽었으면 { unreadable:true }(빈 목록이 '대상 없음' 으로 읽히지 않게). */
+export function backupJobsPage(inPick, known, pq) {
+  if (backupRegistryError()) return { unreadable: true };
+  const p = pickJobs(jobDigests(), inPick, known);
+  const pg = pageOf(p.rows, pq);
+  const judge = runningJudge();
+  return { rows: pg.rows.map((d) => {
+    const run = judge(d);   // 보낸 실행의 결과를 모르거나 다른 요청(실행 · 취소 · 삭제)이 이 대상을 잡고 있으면 '안 돈다' 고 말하지 않는다
+    return backupJobRow(d, run === false && (runUnknownHeld(d) || isJobLocked(d.id)) ? null : run);
+  }), meta: pg.meta, unregistered: p.unregistered };
+}
+export function cloneJobsPage(inPick, known, pq) {
+  if (cloneStoreError()) return { unreadable: true };
+  const p = pickJobs(listCloneJobs(), inPick, known);
+  const pg = pageOf(p.rows, pq);
+  const mock = isMockMode(); const { targets } = targetsNow();   // 한 번만 — 잡마다 만들지 않는다
+  return {
+    rows: pg.rows.map((j) => {
+      const tg = targets.get(String(j.vcenterId));
+      return cloneJobRow(mergeJobView(j, isDelegatedJob(j) ? { where: 'local' } : tg, tg?.where === 'edge' ? edgeStateOf(tg.agent) : null), cloneRunning(j, targets), { mock });
+    }),
+    meta: pg.meta, unregistered: p.unregistered,
+  };
 }

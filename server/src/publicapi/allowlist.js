@@ -86,6 +86,16 @@ export const GROUPS = Object.freeze([
     desc: '전체 소비 전력 합계(서버 · 네트워크 · 스토리지)와 GPU 장착 호스트별 장수 · 사용률. GPU 목록에 호스트 이름 · 클러스터가 들어갑니다(할당 VM 이름은 없음). 전력은 vCenter 범위로 나눌 수 없어 범위 없는 키만 조회합니다.',
     sensitivity: 'medium',
   },
+  /*
+   * v3.141.0(사용자 요청 '둘 다 추가' — 잡 번호 조회 API): 백업 · 복제 '지금 실행' 요청에 넣을 잡 id 목록. '백업 현황'(backup)에 넣지 않는다 —
+   *   그 분류는 'VM 이름은 주지 않습니다' 라고 약속했고, 넣으면 이미 발급된 키가 관리자 조작 없이 VM 이름을 보게 된다(위 v3.42.0 과 같은 까닭).
+   */
+  {
+    key: 'jobs',
+    label: '백업 · VM 복제 잡 목록',
+    desc: '등록된 백업 대상과 VM 복제 잡의 번호(id) · VM 이름 · 켜짐 · 마지막 실행. ‘백업 지금 실행’ · ‘VM 복제 지금 실행’ 요청에 넣을 번호를 여기서 얻습니다. 저장 위치 · 계정 · 오류 원문은 주지 않습니다. 키의 vCenter 범위가 걸립니다.',
+    sensitivity: 'medium',
+  },
 ]);
 
 export const GROUP_KEYS = Object.freeze(GROUPS.map((g) => g.key));
@@ -102,6 +112,11 @@ export const GROUP_BY_KEY = Object.freeze(Object.fromEntries(GROUPS.map((g) => [
  */
 /** v3.42.0: 목록 경로 공통 쿼리 인자 — 키의 범위 안 vCenter 하나로 좁힌다(범위 밖 · 없는 id 는 같은 404 — 존재를 흘리지 않는다). */
 const VC_PARAM = Object.freeze({ name: 'vcenterId', type: 'string', desc: '이 vCenter 하나만(키의 범위 밖이거나 없는 id 는 404 unknown-vcenter)' });
+/** 쪽 나눔 인자 — 읽기는 publicApiRows.pageQueryOf 하나. */
+const PAGE_PARAMS = Object.freeze([
+  Object.freeze({ name: 'offset', type: 'integer', desc: '건너뛸 행 수(기본 0) — meta.nextOffset 으로 다음 쪽을 받습니다' }),
+  Object.freeze({ name: 'limit', type: 'integer', max: 5000, desc: '한 쪽의 행 수(1~5000 · 기본 1000)' }),
+]);
 
 export const ENDPOINTS = Object.freeze([
   {
@@ -197,9 +212,7 @@ export const ENDPOINTS = Object.freeze([
   },
   {
     path: '/objects/vms', list: true, group: 'objects', method: 'GET', scoped: true, paged: true,
-    params: [VC_PARAM,
-      { name: 'offset', type: 'integer', desc: '건너뛸 행 수(기본 0) — meta.nextOffset 으로 다음 쪽을 받습니다' },
-      { name: 'limit', type: 'integer', max: 5000, desc: '한 쪽의 행 수(1~5000 · 기본 1000)' }],
+    params: [VC_PARAM, ...PAGE_PARAMS],
     summary: 'VM 목록 — 전원 · 게스트 OS · vCPU/메모리/디스크 할당 · 배치(호스트 · 클러스터) · IP · Tools · 사용률 · 스냅샷 수(id 순 · 쪽 나눔)',
     fields: ['id', 'vcenterId', 'name', 'instanceUuid', 'powerState', 'template', 'guestOS', 'cpuCount', 'memMB', 'storageGB', 'host', 'cluster',
       'ipAddresses', 'toolsStatus', 'cpuUsagePct', 'memUsagePct', 'snapshotCount'],
@@ -247,6 +260,19 @@ export const ENDPOINTS = Object.freeze([
     params: [VC_PARAM],
     summary: 'GPU 장착 호스트 — 장수 · 모델 · 메모리 · 모드 · 사용률(출처) · 할당 VM 수 · 할당률 · 메모리 사용률 · 온도',
     fields: ['hostId', 'host', 'vcenterId', 'cluster', 'gpuCount', 'model', 'memGB', 'mode', 'utilPct', 'utilSource', 'assignedVms', 'allocPct', 'memUsedPct', 'tempC'],
+  },
+  // ── v3.141.0 잡 목록 — id 가 그대로 POST /actions/{backup-jobs|vm-clone-jobs}/{id}/run 의 {id} 다.
+  {
+    path: '/jobs/backup', list: true, group: 'jobs', method: 'GET', scoped: true, paged: true,
+    params: [VC_PARAM, ...PAGE_PARAMS],
+    summary: '백업 대상(Bareos) 목록 — ‘백업 지금 실행’ 요청에 넣을 id · VM · 켜짐 · 실행 중 · 마지막 결과 · 마지막 성공',
+    fields: ['id', 'vcenterId', 'vmId', 'vmName', 'enabled', 'demo', 'level', 'running', 'lastRunAt', 'lastResult', 'lastSuccessAt'],
+  },
+  {
+    path: '/jobs/vm-clone', list: true, group: 'jobs', method: 'GET', scoped: true, paged: true,
+    params: [VC_PARAM, ...PAGE_PARAMS],
+    summary: 'VM 복제 잡 목록 — ‘VM 복제 지금 실행’ 요청에 넣을 id · VM · 켜짐 · 저장 종류 · 보존 개수 · 실행 중 · 마지막 결과 · 마지막 성공',
+    fields: ['id', 'vcenterId', 'vmId', 'vmName', 'enabled', 'demo', 'destType', 'keep', 'running', 'lastRunAt', 'lastResult', 'lastSuccessAt', 'resultKnown', 'reportedAt'],
   },
 ]);
 

@@ -379,9 +379,24 @@ export function markCancelReq(id, { jobid, by = '', via = 'single', at = Date.no
  * @param {object} row  director.normalizeJobRow 결과
  */
 export function applyRunRow(id, row, now = Date.now()) {
-  const db = load();
-  const j = db.jobs.find((x) => x.id === id);
+  const j = load().jobs.find((x) => x.id === id);
   if (!j || !row?.jobid) return null;
+  if (applyRow(j, row, now)) persist();
+  return copy(j);
+}
+/**
+ * v3.141.0 폴러용 — 한 대상의 여러 행을 한 번에(대상을 한 번만 찾고 사본을 만들지 않는다. 행마다 applyRunRow 를 부르면 밀린 실행이 많을 때 1초 넘게 멈췄다).
+ * epoch 는 조회를 시작할 때의 runsEpoch — 조회 중에 대상이 다시 묶였으면(재설치) 옛 카탈로그의 행이라 넣지 않는다(false).
+ */
+export function applyRunRows(id, rows, { epoch = null, now = Date.now() } = {}) {
+  const j = rows.length ? load().jobs.find((x) => x.id === id) : null;
+  if (!j || (Number(j.runsEpoch) || 0) !== (Number(epoch) || 0)) return false;
+  let changed = false;
+  for (const row of rows) if (row?.jobid && applyRow(j, row, now)) changed = true;
+  if (changed) persist();
+  return true;
+}
+function applyRow(j, row, now) {
   const rec = {
     jobid: row.jobid, status: row.status, state: statusOf(row.status), level: row.level || '',
     startedAt: row.startedAt ?? null, endedAt: row.endedAt ?? null, bytes: row.bytes ?? null, files: row.files ?? null, errors: row.errors ?? null,
@@ -433,8 +448,7 @@ export function applyRunRow(id, row, now = Date.now()) {
     if (same) L.checkedAt = now; // 바뀐 것이 없으면 파일을 다시 쓰지 않는다(폴링마다 쓰기 금지)
     else { j.lastRun = rec; changed = true; }
   }
-  if (changed) persist();
-  return copy(j);
+  return changed;
 }
 
 /** 복원 시작 기록. 최근 RESTORES_KEEP 건만 남긴다. */
@@ -548,9 +562,9 @@ export function pendingWork(now = Date.now()) {
   const out = [];
   for (const j of load().jobs) {
     const dir = j.directorId || '';   // 옛 잡('')은 폴러가 settings.jobDirectorId 로 푼다
-    if (j.pending?.jobid) out.push({ id: j.id, jobid: j.pending.jobid, kind: 'backup', job: j.bareosJob, demo: !!j.demo, directorId: dir, vcenterId: j.vcenterId });
+    if (j.pending?.jobid) out.push({ id: j.id, jobid: j.pending.jobid, kind: 'backup', job: j.bareosJob, demo: !!j.demo, directorId: dir, vcenterId: j.vcenterId, epoch: j.runsEpoch ?? null });
     // v2.867 취소를 보낸 Bareos 스케줄 실행(포탈이 시작하지 않아 pending 이 없다)도 결과가 나올 때까지 묻는다(CANCEL_TRACK_MS 동안 — 그 뒤는 대조 틱)
-    if (cancelTracked(j, now)) out.push({ id: j.id, jobid: j.cancelReq.jobid, kind: 'backup', job: j.bareosJob, demo: !!j.demo, directorId: dir, vcenterId: j.vcenterId, cancelOnly: true });
+    if (cancelTracked(j, now)) out.push({ id: j.id, jobid: j.cancelReq.jobid, kind: 'backup', job: j.bareosJob, demo: !!j.demo, directorId: dir, vcenterId: j.vcenterId, epoch: j.runsEpoch ?? null, cancelOnly: true });
     for (const r of j.restores || []) if (restoreOpen(r)) out.push({ id: j.id, jobid: r.jobid, kind: 'restore', demo: !!j.demo, directorId: dir, vcenterId: j.vcenterId });
   }
   return out;

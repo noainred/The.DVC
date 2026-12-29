@@ -22,10 +22,10 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1959개** |
+| 엔드포인트 | **1961개** |
 | 마운트 그룹 | 15개 |
 | 라우트 파일 | 191개 |
-| GET | 1015개 |
+| GET | 1017개 |
 | POST | 653개 |
 | PUT | 185개 |
 | PATCH | 3개 |
@@ -45,7 +45,7 @@
 | [`/api/auth`](#apiauth) | 11 | 로그인·OTP·`/me`. **로그인 전** 호출되므로 `requireEnrolled` 를 타지 않는다(내부 admin 라우트는 스스로 게이트한다). |
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
-| [`/api/v1`](#apiv1) | 29 | **외부 포탈용 공개 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증한다. 기본은 조회 전용이고 키마다 고른 쓰기 동작(`/api/v1/actions/*` — `publicapi/allowlist.js` ACTIONS)만 열린다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
+| [`/api/v1`](#apiv1) | 31 | **외부 포탈용 공개 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증한다. 기본은 조회 전용이고 키마다 고른 쓰기 동작(`/api/v1/actions/*` — `publicapi/allowlist.js` ACTIONS)만 열린다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
 | [`/api`](#api) | 1157 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
@@ -946,6 +946,8 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/inventory/collection` | `guarded` | [server/src/routes/publicApi.js:350](../server/src/routes/publicApi.js#L350) |
 | GET | `/inventory/summary` | `guarded` | [server/src/routes/publicApi.js:263](../server/src/routes/publicApi.js#L263) |
 | GET | `/inventory/vcenters` | `guarded` | [server/src/routes/publicApi.js:324](../server/src/routes/publicApi.js#L324) |
+| GET | `/jobs/backup` | `guarded` | [server/src/routes/publicApi.js:832](../server/src/routes/publicApi.js#L832) |
+| GET | `/jobs/vm-clone` | `guarded` | [server/src/routes/publicApi.js:836](../server/src/routes/publicApi.js#L836) |
 | GET | `/objects/clusters` | `guarded` | [server/src/routes/publicApi.js:747](../server/src/routes/publicApi.js#L747) |
 | GET | `/objects/hosts` | `guarded` | [server/src/routes/publicApi.js:713](../server/src/routes/publicApi.js#L713) |
 | GET | `/objects/networks` | `guarded` | [server/src/routes/publicApi.js:737](../server/src/routes/publicApi.js#L737) |
@@ -1969,18 +1971,18 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/vm-changes` | 권한 `tools` | [server/src/routes/api/vmChanges.js:66](../server/src/routes/api/vmChanges.js#L66) |
 | GET | `/tools/vm-changes.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/vmChanges.js:107](../server/src/routes/api/vmChanges.js#L107) |
 | GET | `/tools/vm-changes/of` | 권한 `tools` | [server/src/routes/api/vmChanges.js:84](../server/src/routes/api/vmChanges.js#L84) |
-| GET | `/tools/vm-clone` | 역할 `admin` | [server/src/routes/api/vmClone.js:130](../server/src/routes/api/vmClone.js#L130) |
-| GET | `/tools/vm-clone/badges` | 권한 `tools` | [server/src/routes/api/vmClone.js:400](../server/src/routes/api/vmClone.js#L400) |
-| PUT | `/tools/vm-clone/corps/mounts` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:350](../server/src/routes/api/vmClone.js#L350) |
-| POST | `/tools/vm-clone/jobs` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:193](../server/src/routes/api/vmClone.js#L193) |
-| DELETE | `/tools/vm-clone/jobs/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:265](../server/src/routes/api/vmClone.js#L265) |
-| POST | `/tools/vm-clone/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/vmClone.js:301](../server/src/routes/api/vmClone.js#L301) |
-| POST | `/tools/vm-clone/jobs/:id/run` | 역할 `admin` | [server/src/routes/api/vmClone.js:279](../server/src/routes/api/vmClone.js#L279) |
-| POST | `/tools/vm-clone/jobs/:id/verify` | 역할 `admin` | [server/src/routes/api/vmClone.js:287](../server/src/routes/api/vmClone.js#L287) |
-| POST | `/tools/vm-clone/nfs-datastores` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:317](../server/src/routes/api/vmClone.js#L317) |
-| DELETE | `/tools/vm-clone/nfs-datastores/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:386](../server/src/routes/api/vmClone.js#L386) |
-| POST | `/tools/vm-clone/nfs-datastores/:id/attach` | 역할 `admin` | [server/src/routes/api/vmClone.js:334](../server/src/routes/api/vmClone.js#L334) |
-| POST | `/tools/vm-clone/nfs-datastores/:id/detach` | 역할 `admin` | [server/src/routes/api/vmClone.js:370](../server/src/routes/api/vmClone.js#L370) |
+| GET | `/tools/vm-clone` | 역할 `admin` | [server/src/routes/api/vmClone.js:109](../server/src/routes/api/vmClone.js#L109) |
+| GET | `/tools/vm-clone/badges` | 권한 `tools` | [server/src/routes/api/vmClone.js:379](../server/src/routes/api/vmClone.js#L379) |
+| PUT | `/tools/vm-clone/corps/mounts` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:329](../server/src/routes/api/vmClone.js#L329) |
+| POST | `/tools/vm-clone/jobs` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:172](../server/src/routes/api/vmClone.js#L172) |
+| DELETE | `/tools/vm-clone/jobs/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:244](../server/src/routes/api/vmClone.js#L244) |
+| POST | `/tools/vm-clone/jobs/:id/restore` | 역할 `admin` | [server/src/routes/api/vmClone.js:280](../server/src/routes/api/vmClone.js#L280) |
+| POST | `/tools/vm-clone/jobs/:id/run` | 역할 `admin` | [server/src/routes/api/vmClone.js:258](../server/src/routes/api/vmClone.js#L258) |
+| POST | `/tools/vm-clone/jobs/:id/verify` | 역할 `admin` | [server/src/routes/api/vmClone.js:266](../server/src/routes/api/vmClone.js#L266) |
+| POST | `/tools/vm-clone/nfs-datastores` | 역할 `admin` · `textFields` | [server/src/routes/api/vmClone.js:296](../server/src/routes/api/vmClone.js#L296) |
+| DELETE | `/tools/vm-clone/nfs-datastores/:id` | 역할 `admin` | [server/src/routes/api/vmClone.js:365](../server/src/routes/api/vmClone.js#L365) |
+| POST | `/tools/vm-clone/nfs-datastores/:id/attach` | 역할 `admin` | [server/src/routes/api/vmClone.js:313](../server/src/routes/api/vmClone.js#L313) |
+| POST | `/tools/vm-clone/nfs-datastores/:id/detach` | 역할 `admin` | [server/src/routes/api/vmClone.js:349](../server/src/routes/api/vmClone.js#L349) |
 | GET | `/tools/vm-dns` | 권한 `tools` | [server/src/routes/api/vmDns.js:131](../server/src/routes/api/vmDns.js#L131) |
 | GET | `/tools/vm-dns.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/vmDns.js:226](../server/src/routes/api/vmDns.js#L226) |
 | GET | `/tools/vm-dns/changes` | 권한 `tools` | [server/src/routes/api/vmDns.js:171](../server/src/routes/api/vmDns.js#L171) |
@@ -2154,7 +2156,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `fleetWideOnly` | 32 | **전체 범위 계정만**(v2.607 AUTHZ2607-03 — vCenter 등록·데이터 소스 전환·표시 순서). 범위 제한 계정은 403. |
 | `tokenFirst` | 25 | **수집 토큰 확인을 본문 해석보다 먼저** 한다(v2.741 — 토큰 없는 요청이 본문 파서·큰 본문 한도에 닿지 않게). 토큰이 없거나 틀리면 403, 수집 토큰 미설정이면 404. |
 | `requireOwnOtp` | 24 | **본인 OTP 재인증**(1회용·실패 잠금). 호스트 접근 제어 적용·확정처럼 되돌리기 어려운 동작에 붙는다. |
-| `guarded` | 19 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
+| `guarded` | 21 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
 | `judgeFirst` | 18 | **판정 거절을 OTP 앞에서**(v3.24 서버 접속 반증 F9 — 6회차 A2 와 같은 규칙): 서비스를 `dryRun` 으로 한 번 돌려(로그인 · 쓰기 없음) 없는 계정 · OS 불일치 · 도메인 꼴 · 확인 대상 고르기(need-verify) · 낡은 화면(moved) 같은 거절이면 그대로 돌려준다. 통과면 OTP 뒤에서 같은 판정을 다시 한다. |
 | `requireSuperAdmin` | 15 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `fullReadWriteScopeOnlyWith` | 14 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다. |

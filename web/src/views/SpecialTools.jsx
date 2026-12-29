@@ -134,6 +134,7 @@ const VcVersion = React.lazy(() => import('./tools/HardwareTools.jsx').then((m) 
 const PortalDb = React.lazy(() => import('./tools/PortalDb.jsx').then((m) => ({ default: m.PortalDb })));
 const DirUsageReport = React.lazy(() => import('./tools/DirUsageReport.jsx').then((m) => ({ default: m.DirUsageReport })));
 const MailDiag = React.lazy(() => import('./tools/MailDiag.jsx').then((m) => ({ default: m.MailDiag })));
+const ApiApprovals = React.lazy(() => import('./tools/ApiApprovals.jsx').then((m) => ({ default: m.ApiApprovals })));
 const RoomTemp = React.lazy(() => import('./tools/RoomTemp.jsx').then((m) => ({ default: m.RoomTemp })));
 const NicModels = React.lazy(() => import('./tools/NicTools.jsx').then((m) => ({ default: m.NicModels })));
 const NicSpeed = React.lazy(() => import('./tools/NicTools.jsx').then((m) => ({ default: m.NicSpeed })));
@@ -772,6 +773,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'portaldb' && <PortalDb />}
       {tool === 'dir-usage' && <DirUsageReport />}
       {tool === 'mail-diag' && <MailDiag />}
+      {tool === 'api-approvals' && <ApiApprovals />}
       {tool === 'shutdown' && <Shutdown />}
       {tool === 'vmprovision' && <VmProvision />}
       {tool === 'agent-scans' && <AgentScans />}

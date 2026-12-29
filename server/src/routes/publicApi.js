@@ -39,7 +39,7 @@ import { wrapAsyncRouter } from '../util/asyncRoute.js';
 import { newRid } from '../perf/requestId.js';   // 결정(56~75) 67 ①: 500 응답의 요청 id(index.js 가 붙이지 않은 경로 — 시험 mount 등)
 import { deviceContextOf, buildListCore, runCheck } from '../sanswitch/storagePerfCore.js';   // v2.953 — SAN 스토리지 성능 판정 코어(화면 · 알림 · 보고서와 같은 함수)
 import { pageQueryOf, pageOf, vcenterPickOf, rawQueryShapeIssue, hostRows, vmRowsMemo, networkRows, clusterRows, licenseRows, snapshotRowsMemo,
-  gpuRows, powerSummary, backupRows } from './publicApiRows.js';   // v3.42.0 2차 경로의 행(내부 화면과 같은 판정 함수 — 그 파일 머리말)
+  gpuRows, powerSummary, backupRows, backupJobsPage, cloneJobsPage } from './publicApiRows.js';   // v3.42.0 2차 경로의 행(내부 화면과 같은 판정 함수 — 그 파일 머리말)
 export const API_VERSION = 'v1';
 /** 목록 응답 상한 — 넘치면 `meta.truncated`·`meta.omitted` 로 **밝힌다**. */
 const LIST_MAX = 5000;
@@ -810,6 +810,32 @@ v1.get('/resources/gpu', guarded('/resources/gpu', async ({ req, res, snap, inSc
   const pc = pendingMetaOf(snap, pick.inPick);
   return envelope(res, apiPath, projectAll(c.rows, fields), { ...scopeMeta, ...c.meta, vcenterId: pick.id, ...nc, ...pc,
     note: `GPU 인벤토리 화면과 같은 행입니다. utilPct 가 null 이면 사용률을 읽지 못한 것입니다(utilSource 가 출처 — esxi · guest). 할당 VM 이름은 주지 않습니다.${NOT_CURRENT_NOTE(nc.notCurrentVcenters)}${PENDING_NOTE(pc.pendingVcenters)}` });
+}));
+
+/**
+ * v3.141.0 — 백업 · 복제 잡 목록(id 가 그대로 POST /actions/…/{id}/run 의 {id}). 두 경로가 이 함수 하나를 쓴다.
+ *   쓰기 범위는 보지 않는다 — 조회 범위만 건다(쓰기 범위 밖 잡의 실행 요청은 문이 403 으로 막는다).
+ */
+function readJobs({ req, res, snap, inScope, scopeMeta, apiPath }, pageFn, what, note) {
+  const pick = pickedVcenter(req, res, snap, inScope, apiPath);
+  if (!pick) return null;   // 답은 이미 나갔다
+  const pq = pageQueryOf(req.query, LIST_MAX);
+  if (!pq.ok) { badQuery(res, apiPath, pq.field); return null; }
+  const r = pageFn(pick.inPick, knownVcenterIdsNow(snap), pq);
+  if (r.unreadable) {
+    res.status(503).json({ ok: false, error: 'registry-unreadable', code: 'registry-unreadable', endpoint: apiPath, reason: `${what} 원장을 읽지 못한 상태입니다 — 잡이 없다는 뜻이 아닙니다. 계속되면 포탈 관리자에게 알려 주세요.` });
+    return null;
+  }
+  return { rows: r.rows, meta: { ...scopeMeta, ...r.meta, vcenterId: pick.id, unregisteredVcenterJobs: r.unregistered,
+    note: `id 순서이고 truncated:true 면 offset=nextOffset 으로 다음 쪽을 받습니다. id 는 실행 요청 주소의 {id} 에 그대로 넣습니다. running:null 은 도는지 모르는 것입니다. ${note}${r.unregistered ? ` 등록이 풀린 vCenter 의 잡 ${r.unregistered}건은 실행을 요청할 수 없어 뺐습니다(unregisteredVcenterJobs).` : ''}` } };
+}
+v1.get('/jobs/backup', guarded('/jobs/backup', (ctx) => {
+  const g = readJobs(ctx, backupJobsPage, '백업 대상', '포탈이 관리하는 Bareos 대상만 있습니다(Veeam 잡은 없습니다). demo:true 는 시험용 대상이라 실제로 백업되지 않습니다.');
+  return g ? envelope(ctx.res, ctx.apiPath, projectAll(g.rows, ctx.fields), g.meta) : undefined;
+}));
+v1.get('/jobs/vm-clone', guarded('/jobs/vm-clone', (ctx) => {
+  const g = readJobs(ctx, cloneJobsPage, 'VM 복제 잡', 'resultKnown:false 는 실행을 맡은 엣지의 보고가 없어 마지막 결과를 모르는 것입니다 — 돈 적이 없다는 뜻이 아닙니다.');
+  return g ? envelope(ctx.res, ctx.apiPath, projectAll(g.rows, ctx.fields), g.meta) : undefined;
 }));
 
 /* ── 쓰기 동작 ─────────────────────────────────────────────────────────────── */

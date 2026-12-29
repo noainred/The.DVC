@@ -390,6 +390,7 @@ export const TOOL_ENFORCEMENT_NOTES = Object.freeze({
   roomtemp: [ENFORCE_OTHER_ROUTER, '/api/admin/room-temp(adminOnly)'],
   portaldb: [ENFORCE_OTHER_ROUTER, '/api/admin/portal-db(adminOnly)'],
   'mail-diag': [ENFORCE_OTHER_ROUTER, '/api/admin/mail(adminOnly)'],
+  'api-approvals': [ENFORCE_OTHER_ROUTER, '/api/admin/api-keys/requests(adminOnly · vCenter 범위 — v3.141 연동 요청 승인)'],
   'dir-usage': [ENFORCE_OTHER_ROUTER, '/api/admin/dir-usage(adminOnly)'],
   shutdown: [ENFORCE_OTHER_ROUTER, '/api/admin/emergency-stop(adminOnly)'],
   // v2.506 검증 정정: 두 라우터로 갈린다 — 조회/미리보기는 /api/provision/*

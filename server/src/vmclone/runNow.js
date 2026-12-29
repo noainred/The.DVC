@@ -28,6 +28,19 @@ export function edgeBusy(jobId, { pending, state }, now = Date.now()) {
   if (pending) return '이미 담당 엣지로 보낸 실행이 있습니다.';
   return state && now - state.at < EDGE_FRESH_MS && localBusy(jobId, state.runner) ? '담당 엣지가 이 잡을 실행하는 중입니다.' : '';
 }
+/**
+ * 이 잡의 백업이 지금 도는가 — true · false · **null(모름)**. 공개 API 의 잡 목록이 쓴다(cloneRunBlock 과 같은 재료 · 같은 판정).
+ *   실행 차단(cloneRunBlock)은 엣지 보고가 오래되면 '막지 않는다' 지만, 목록에서 그것은 '돌지 않는다' 가 아니라 모르는 것이다.
+ * @param {Map} [targets]  실행 위치 표 — 여러 잡을 볼 때 한 번만 만들어 넘긴다
+ */
+export function cloneRunning(job, targets = targetsNow().targets, now = Date.now()) {
+  const tg = isDelegatedJob(job) ? { where: 'local' } : targets.get(String(job.vcenterId));
+  if (!tg) return null;
+  if (tg.where === 'local') return !!localBusy(job.id, runnerStatus());
+  const state = tg.where === 'edge' ? edgeStateOf(tg.agent) : null;
+  if (edgeBusy(job.id, { pending: pendingOpFor(job.id, 'run'), state }, now)) return true;
+  return state && now - state.at < EDGE_FRESH_MS ? false : null;
+}
 /** 이 포탈의 실행기에서 이 잡의 **백업**이 도는가(순수) — 복원 · 삭제가 도는 것은 막지 않는다(큐가 뒤에 세운다 — enqueueRun 과 같은 판정). */
 export const localBusy = (jobId, st) => ((st?.running?.jobId === jobId && st.running.kind === 'backup') || (st?.queued || []).includes(jobId) ? '이미 실행/대기 중' : '');
 

@@ -58,7 +58,8 @@ const dispatch = await import('../src/vmclone/dispatch.js');
 const vs = await import('../src/vmclone/vsphere.js');
 const ops = await import('../src/vmclone/vsOps.js');
 const { dueJobsOf } = await import('../src/vmclone/scheduler.js');
-const { mergeJobView, edgeMountsView, scopeCloneStatus } = await import('../src/routes/api/vmClone.js');
+const { edgeMountsView, scopeCloneStatus } = await import('../src/routes/api/vmClone.js');
+const { mergeJobView } = await import('../src/vmclone/jobState.js');
 
 test.after(() => { srv.close(); });
 
