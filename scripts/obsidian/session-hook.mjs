@@ -79,17 +79,21 @@ const text = (s) => ({ rich_text: (String(s || '').match(/[\s\S]{1,1900}/g) || [
 const plainOf = (p) => (p?.rich_text || []).map((t) => t.plain_text ?? t.text?.content ?? '').join('');
 const date = (iso) => ({ date: { start: iso, time_zone: null } });
 /** ids = 이 쪽에 든 말 · busy = 쓰는 중에 멈췄다(글이 다 들어 있다고 믿을 수 없다) */
-const rowOf = (p) => { let at = {}; try { at = JSON.parse(plainOf(p.properties?.자리)); } catch { /* 사람이 지웠다 */ } return { id: p.id, by: p.last_edited_by?.id, no: Number(p.properties?.차례?.number) || 0, ids: String(at.ids || '').split(' ').filter(Boolean), busy: !!at.busy, sum: at.sum || '' }; };
+const rowOf = (p) => { let at = {}; try { at = JSON.parse(plainOf(p.properties?.자리)); } catch { /* 사람이 지웠다 */ } return { id: p.id, by: p.last_edited_by?.id, no: Number(p.properties?.차례?.number) || 0, ids: String(at.ids || '').split(' ').filter(Boolean), busy: !!at.busy, sum: at.sum || '', label: p.properties?.계정?.select?.name || '' }; };
 
-/** 계정의 이름 — 같은 계정의 앞 줄을 따른다(노션에서 선택지의 이름을 바꾸면 그 이름으로 이어진다). 처음 보는 계정이면 '계정 N'. */
-async function labelOf(query, account) {
-  if (!account) return '';
-  const find = async (filter) => (await query({ filter, page_size: 1 })).results[0]; const label = (p) => p?.properties?.계정?.select?.name || '';
-  const mine = await find({ property: '계정 ID', rich_text: { equals: account } }); if (mine) return label(mine);
+/** 계정의 이름 — Claude 에 로그인한 이메일(사용자 결정 2026-12-29). 노션에서 사람이 다른 이름으로 바꿨으면 그 이름을 따른다. 이메일을 모르는 환경에서만 '계정 N'. */
+const NTH = /^계정 (\d{1,3})$/; export const mailOf = (s) => (/^[^\s,@]{1,64}@[^\s,@]{1,190}$/.test(s || '') && s.length <= 100 ? s : '');
+async function labelOf(query, account, email = '') {
+  if (!account) return email;
+  const label = (p) => p?.properties?.계정?.select?.name || '';
+  // 새 줄 50개에서 가장 많은 이름을 따른다(같으면 이메일 · 새 줄). 선택지의 이름을 바꾸면 모든 줄이 바뀌지만 한 쪽에만 붙인 이름은 한 줄이다. 도구가 붙인 이름(번호 · 옛 이메일)은 이메일로 센다.
+  const mine = (await query({ filter: { property: '계정 ID', rich_text: { equals: account } }, sorts: [{ timestamp: 'created_time', direction: 'descending' }], page_size: 50 })).results; const names = mine.map(label).filter(Boolean).map((x) => (email && (NTH.test(x) || mailOf(x)) ? email : x));
+  const n = (x) => names.filter((y) => y === x).length + (x === email ? 0.5 : 0); const best = names.reduce((a, x) => (a && n(a) >= n(x) ? a : x), ''); if (email || mine.length) return best || email;
+  const find = async (filter) => (await query({ filter, page_size: 1 })).results[0];
   const seen = []; let top = 0;
   for (let i = 0; i < 20; i += 1) {
     const p = await find({ and: [{ property: '계정 ID', rich_text: { is_not_empty: true } }, ...seen.map((x) => ({ property: '계정 ID', rich_text: { does_not_equal: x } }))] }); if (!p) break;
-    seen.push(plainOf(p.properties?.['계정 ID'])); top = Math.max(top, Number(/^계정 (\d{1,3})$/.exec(label(p))?.[1]) || 0);
+    seen.push(plainOf(p.properties?.['계정 ID'])); top = Math.max(top, Number(NTH.exec(label(p))?.[1]) || 0);
   }
   return `계정 ${Math.max(top, seen.length) + 1}`;
 }
@@ -110,11 +114,11 @@ export function planOf(talks, rows, ours, max = PART) {
 
 /**
  * 세션 하나를 올린다. 바뀐 쪽만 쓴다.
- * @param {object} o  api=connect() · db · talks=cleanTalks() · meta={ session, title, branch, url, account } · state(이 컨테이너의 기억 — 노션의 목록에 늦게 나오는 줄과 휴지통에 넣은 줄을 안다)
+ * @param {object} o  api=connect() · db · talks=cleanTalks() · meta={ session, title, branch, url, account, email } · state(이 컨테이너의 기억 — 노션의 목록에 늦게 나오는 줄과 휴지통에 넣은 줄을 안다) · done(대화를 다 올렸다 — 이름은 그 뒤에 바꾼다)
  */
-export async function pushSession({ api, db, talks, meta, state = {}, save = () => {}, max = PART }) {
-  const { call } = api; const r = { made: 0, wrote: 0, same: 0, frozen: 0 };
-  if (!talks.length) return r;
+export async function pushSession({ api, db, talks, meta, state = {}, save = () => {}, max = PART, done = () => {} }) {
+  const { call } = api; const r = { made: 0, wrote: 0, same: 0, frozen: 0, unnamed: 0 };
+  if (!talks.length) { done(r); return r; }
   const query = (body) => call('POST', `/v1/data_sources/${db}/query`, { page_size: 100, ...body }, true);
   // 키가 바뀌었을 수 있다 — 매번 묻는다. 앞의 연결이 쓴 쪽도 우리 것이다.
   const who = await call('GET', '/v1/users/me'); if (who.type !== 'bot') throw new Error('노션 연결(통합)의 키가 아닙니다'); const bots = state.bots = [...new Set([...(state.bots || []), who.id])];
@@ -133,9 +137,11 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   const named = (no) => ({ 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 차례: { number: no } });
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
+  // 쪽을 만들 때마다 묻는다 — 기억해 두면, 올리는 사이에 노션에서 바꾼 이름을 뒤의 쪽들이 옛 이름으로 되살린다. 이메일을 모르면 이 세션의 앞쪽을 따른다(목록이 늦어도 번호가 갈리지 않게).
+  const labelled = async () => { const name = (!meta.email && rows.find((x) => x.label)?.label) || await labelOf(query, meta.account, meta.email); return name ? { 계정: { select: { name } } } : {}; };
   const create = async (p, no) => {
-    const label = state.label ??= await labelOf(query, meta.account);
-    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...(label ? { 계정: { select: { name: label } } } : {}), ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
+    const label = await labelled();
+    const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...label, ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
     for (let n = 0; ; n += 1) {
       try { return rowOf(await call('POST', '/v1/pages', body)); } catch (e) {
         if (!e.lost || n >= 3) throw e; await sleep(api.retry);                             // 답만 잃었을 수 있다 — 만들어졌는지 보고 다시 만든다
@@ -178,6 +184,13 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
     Object.assign(row, { ids: p.ids, busy: false, sum, no: p.no || row.no }); r.wrote += 1; remember();
   }
   for (const x of spare) { await guard(x.id); rows.splice(rows.indexOf(x), 1); remember(); await call('PATCH', `/v1/pages/${x.id}`, { in_trash: true }, true); }   // 기억에서 먼저 뺀다 — 거꾸로면 우리가 치운 쪽을 다음에 '사람이 휴지통에 넣은 쪽' 으로 본다
+  // 번호로 붙였던 이름을 이메일로 바꾼다. 글을 다 올린 뒤에 하고, 안 되면 적어만 두고 다음 답변 때 다시 한다 — 이름 때문에 말이 막히면 안 된다. 사람이 고친 쪽은 두고 본다.
+  // 시작하는 쪽을 답변마다 하나씩 옮긴다 — 늘 안 되는 쪽이나 시한에 걸리는 쪽이 나머지를 막지 않게.
+  done(r); let properties; const old = meta.email ? rows.filter((x) => !x.gone && bots.includes(x.by) && NTH.test(x.label)) : []; const from = (state.turn || 0) % (old.length || 1); if (old.length) { state.turn = from + 1; save(); }
+  for (const x of [...old.slice(from), ...old.slice(0, from)].slice(0, 20)) {
+    if (r.unnamed > 2) break;
+    try { properties ??= await labelled(); await guard(x.id); await call('PATCH', `/v1/pages/${x.id}`, { properties }, true); } catch (e) { r.unnamed += 1; r.why = e.message; }
+  }
   return r;
 }
 
@@ -223,8 +236,8 @@ async function main() {
   let hook = {}; try { hook = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { /* 손으로 돌렸다 */ }
   const file = arg('file') || hook.transcript_path || ''; const session = (process.env.CLAUDE_CODE_REMOTE_SESSION_ID || hook.session_id || path.basename(file, '.jsonl')).replace(/^cse_/, 'session_'); if (!/^[\w-]{8,100}$/.test(session)) throw new Error('세션 번호의 꼴이 다릅니다');
   const ending = hook.hook_event_name === 'SessionEnd'; const dir = path.join(os.homedir(), '.claude', 'the-dvc-session-log'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const at = path.join(dir, `${session}.json`); const lock = `${at}.lock`; const logFile = path.join(dir, 'log.txt');
-  const log = (s) => { try { if (fs.existsSync(logFile) && fs.statSync(logFile).size > 500_000) fs.renameSync(logFile, `${logFile}.old`); fs.appendFileSync(logFile, `${kst(new Date().toISOString()).slice(0, 19).replace('T', ' ')} ${hook.hook_event_name || '손으로'} ${s}\n`); } catch { /* 기록을 못 남겨도 세션은 막지 않는다 */ } };
+  const at = path.join(dir, `${session}.json`); const lock = `${at}.lock`; const logFile = path.join(dir, 'log.txt'); const hide = hider(process.env.CLAUDE_CODE_USER_EMAIL);   // 노션의 오류 문구가 받은 값을 되풀이할 수 있다 — 기록 · 알림도 가린다
+  const log = (s) => { try { if (fs.existsSync(logFile) && fs.statSync(logFile).size > 500_000) fs.renameSync(logFile, `${logFile}.old`); fs.appendFileSync(logFile, `${kst(new Date().toISOString()).slice(0, 19).replace('T', ' ')} ${hook.hook_event_name || '손으로'} ${hide(s)}\n`); } catch { /* 기록을 못 남겨도 세션은 막지 않는다 */ } };
   if (!fs.existsSync(file)) { log(`대화 기록 파일이 없습니다: ${file || '(훅이 주지 않음)'}`); return; }
   let mine = false; const free = () => { if (mine) fs.rmSync(lock, { force: true }); mine = false; };
   let state = { db }; const save = () => { fs.writeFileSync(`${at}.tmp`, JSON.stringify(state)); fs.renameSync(`${at}.tmp`, at); };
@@ -233,21 +246,21 @@ async function main() {
     // 세션이 끝날 때의 알림은 아무도 읽지 못한다 — 다음에 열릴 때를 위해 남겨 둔다.
     if (!ending && !state.told && (key || e.status === 404 || state.fails >= 3)) {
       state.told = true;
-      fs.writeSync(1, JSON.stringify({ systemMessage: `이 세션의 대화가 노션에 올라가지 않고 있습니다(${e.message.slice(0, 200)}). ${hintOf(e)}사용자에게 다음 답변에서 한 번만 알려 주세요(docs/OBSIDIAN.md '세션 대화').` }));
+      fs.writeSync(1, JSON.stringify({ systemMessage: `이 세션의 대화가 노션에 올라가지 않고 있습니다(${hide(e.message).slice(0, 200)}). ${hintOf(e)}사용자에게 다음 답변에서 한 번만 알려 주세요(docs/OBSIDIAN.md '세션 대화').` }));
     }
     try { save(); } catch { /* 디스크가 찼다 */ }
   };
   // 세션이 끝날 때는 훅의 시한(60초) 안에 스스로 멈춘다. 다 못 써도 다음에 열릴 때 이 쪽을 다시 쓴다.
-  setTimeout(() => { if (mine) failed(new Error('시간이 다 되어 멈췄습니다')); free(); process.exit(0); }, ending ? 55_000 : 10 * 60_000).unref();
+  let up = false; setTimeout(() => { if (mine && up) log('계정 이름을 바꾸다 시간이 다 되었습니다 — 대화는 다 올렸습니다'); else if (mine) failed(new Error('시간이 다 되어 멈췄습니다')); free(); process.exit(0); }, ending ? 55_000 : 10 * 60_000).unref();
   mine = await lockOn(lock, ending ? 45_000 : 5 * 60_000); if (!mine) { log('앞의 올리기가 아직 돕니다 — 다음 답변 때 함께 올립니다'); return; }
   try { const j = JSON.parse(fs.readFileSync(at, 'utf8')); if (j.db === db) state = j; } catch { /* 처음이거나 깨졌다 — 노션의 목록으로 다시 찾는다 */ }
   try {
     // StopFailure 의 마지막 글은 답이 아니라 오류의 이름이다.
     const t = await readTalks(file, hook.hook_event_name === 'Stop' ? String(hook.last_assistant_message || '') : '', { since });
-    const hide = hider(process.env.CLAUDE_CODE_USER_EMAIL); const talks = cleanTalks(t.talks, hide); const first = t.talks.find((x) => x.who === '사용자'); const id = process.env.CLAUDE_CODE_ACCOUNT_UUID;
-    const meta = { session, title: hide(t.title || (first && line1(first.text)) || session).slice(0, 60), branch: hide(t.branch), url: session.startsWith('session_') ? `https://claude.ai/code/${session}` : '', account: id ? sha(id).slice(0, 8) : '' };
-    const r = await pushSession({ api: connect({ token: PLACEHOLDER, base, timeout: 60_000 }), db, talks, meta, state, save });
-    state.fails = 0; state.told = false; save(); log(`말 ${talks.length} · 새 쪽 ${r.made} · 쓴 쪽 ${r.wrote} · 그대로 ${r.same}${r.frozen ? ` · 덮지 않은 쪽 ${r.frozen}` : ''}`);
+    const talks = cleanTalks(t.talks, hide); const first = t.talks.find((x) => x.who === '사용자'); const id = process.env.CLAUDE_CODE_ACCOUNT_UUID;
+    const meta = { session, title: hide(t.title || (first && line1(first.text)) || session).slice(0, 60), branch: hide(t.branch), url: session.startsWith('session_') ? `https://claude.ai/code/${session}` : '', account: id ? sha(id).slice(0, 8) : '', email: mailOf(process.env.CLAUDE_CODE_USER_EMAIL) };
+    const done = (r) => { up = true; state.fails = 0; state.told = false; save(); log(`말 ${talks.length} · 새 쪽 ${r.made} · 쓴 쪽 ${r.wrote} · 그대로 ${r.same}${r.frozen ? ` · 덮지 않은 쪽 ${r.frozen}` : ''}`); };
+    const r = await pushSession({ api: connect({ token: PLACEHOLDER, base, timeout: 60_000, hide }), db, talks, meta, state, save, done }); if (r.unnamed) { save(); log(`계정 이름을 못 바꾼 쪽 ${r.unnamed} — ${r.why}`); }
   } catch (e) { failed(e);
   } finally { free(); }
 }

@@ -38,7 +38,7 @@ const fold = (s) => s.normalize('NFC').toLowerCase();
 /* ── 노션과 말하기 ── */
 
 /** 요청 하나씩 간격을 두고 보낸다. 429 · 529 는 노션이 말한 만큼 모두 쉰다. 두 번 보내도 결과가 같은 요청(읽기 · same)만 스스로 다시 보내고, 답을 잃은 나머지 쓰기는 err.lost 로 알린다(두 번 만들거나 두 번 붙이지 않게). */
-export function connect({ token, base = 'https://api.notion.com', gap = GAP, timeout = 120_000, retry = 1500 }) {
+export function connect({ token, base = 'https://api.notion.com', gap = GAP, timeout = 120_000, retry = 1500, hide = String }) {   // hide = 오류 문구에서 가릴 것(자르기 전에 — 잘린 뒤에는 찾지 못한다)
   let next = 0; let hold = 0; const stat = { calls: 0, waits: 0 };
   const turn = async () => { for (;;) { const now = Date.now(); const at = Math.max(next, hold); if (at <= now) { next = now + gap; return; } await sleep(at - now); } };
   const send = async (method, url, body, same = method === 'GET') => {
@@ -55,14 +55,14 @@ export function connect({ token, base = 'https://api.notion.com', gap = GAP, tim
       if (r.ok) return j;
       if ((r.status === 429 || r.status === 529) && n < 10) { stat.waits += 1; const s = Number(r.headers.get('retry-after')); hold = Math.max(hold, Date.now() + Math.min(900, Number.isFinite(s) && s > 0 ? s : 2 ** Math.min(n, 6)) * 1000); if (same === 'guard') throw Object.assign(new Error('노션이 쉬라고 했습니다'), { wait: true, status: r.status }); continue; }
       if ((r.status >= 500 || r.status === 409) && same === true && n < 4) { await sleep(retry * 2 ** n); continue; }
-      throw Object.assign(new Error(`노션 응답 ${r.status} ${j?.code || ''} ${String(j?.message || '').slice(0, 200)}`.trim()), { status: r.status, lost: r.status >= 500 || r.status === 409 });
+      throw Object.assign(new Error(`노션 응답 ${r.status} ${j?.code || ''} ${hide(j?.message || '').slice(0, 200)}`.trim()), { status: r.status, lost: r.status >= 500 || r.status === 409 });
     }
   };
   /** 노션이 '뒤에서 하겠다' 고 답하면(async_task) 끝날 때까지 본다. */
   const call = async (...a) => {
     let t = await send(...a); if (t?.object !== 'async_task') return t;
     for (const end = Date.now() + 300_000; Date.now() < end;) {
-      if (t.status === 'succeeded') return t.result; if (t.status === 'failed') throw Object.assign(new Error(`노션이 마치지 못했습니다: ${t.error?.code || ''} ${String(t.error?.message || '').slice(0, 200)}`), { status: t.error?.status });
+      if (t.status === 'succeeded') return t.result; if (t.status === 'failed') throw Object.assign(new Error(`노션이 마치지 못했습니다: ${t.error?.code || ''} ${hide(t.error?.message || '').slice(0, 200)}`), { status: t.error?.status });
       await sleep(Math.min(10_000, Math.max(retry, (Number(t.poll_after_seconds) || 1) * 1000))); t = await send('GET', `/v1/async_tasks/${t.id}`);
     }
     throw Object.assign(new Error('노션의 처리가 끝나지 않습니다'), { lost: true });
