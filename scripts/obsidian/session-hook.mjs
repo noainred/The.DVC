@@ -86,10 +86,9 @@ const NTH = /^계정 (\d{1,3})$/; export const mailOf = (s) => (/^[^\s,@]{1,64}@
 async function labelOf(query, account, email = '') {
   if (!account) return email;
   const label = (p) => p?.properties?.계정?.select?.name || '';
-  // 새 줄 50개에서 가장 많은 이름을 따른다(같으면 이메일 · 새 줄). 선택지의 이름을 바꾸면 모든 줄이 바뀌지만 한 쪽에만 붙인 이름은 한 줄이고, 바꾸는 사이에 올린 쪽은 이메일을 되살린다.
-  const mine = (await query({ filter: { property: '계정 ID', rich_text: { equals: account } }, sorts: [{ timestamp: 'created_time', direction: 'descending' }], page_size: 50 })).results; const names = mine.map(label).filter(Boolean);
-  const all = email ? names.filter((x) => x === email || (!NTH.test(x) && !mailOf(x))) : names; const n = (x) => all.filter((y) => y === x).length + (x === email ? 0.5 : 0);
-  const best = all.reduce((a, x) => (a && n(a) >= n(x) ? a : x), ''); if (email || mine.length) return best || email;
+  // 새 줄 50개에서 가장 많은 이름을 따른다(같으면 이메일 · 새 줄). 선택지의 이름을 바꾸면 모든 줄이 바뀌지만 한 쪽에만 붙인 이름은 한 줄이다. 도구가 붙인 이름(번호 · 옛 이메일)은 이메일로 센다.
+  const mine = (await query({ filter: { property: '계정 ID', rich_text: { equals: account } }, sorts: [{ timestamp: 'created_time', direction: 'descending' }], page_size: 50 })).results; const names = mine.map(label).filter(Boolean).map((x) => (email && (NTH.test(x) || mailOf(x)) ? email : x));
+  const n = (x) => names.filter((y) => y === x).length + (x === email ? 0.5 : 0); const best = names.reduce((a, x) => (a && n(a) >= n(x) ? a : x), ''); if (email || mine.length) return best || email;
   const find = async (filter) => (await query({ filter, page_size: 1 })).results[0];
   const seen = []; let top = 0;
   for (let i = 0; i < 20; i += 1) {
@@ -138,8 +137,8 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   const named = (no) => ({ 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 차례: { number: no } });
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
-  // 쪽을 만들 때마다 묻는다 — 기억해 두면, 올리는 사이에 노션에서 바꾼 이름을 뒤의 쪽들이 옛 이름으로 되살린다.
-  const labelled = async () => { const name = await labelOf(query, meta.account, meta.email); return name ? { 계정: { select: { name } } } : {}; };
+  // 쪽을 만들 때마다 묻는다 — 기억해 두면, 올리는 사이에 노션에서 바꾼 이름을 뒤의 쪽들이 옛 이름으로 되살린다. 이메일을 모르면 이 세션의 앞쪽을 따른다(목록이 늦어도 번호가 갈리지 않게).
+  const labelled = async () => { const name = (!meta.email && rows.find((x) => x.label)?.label) || await labelOf(query, meta.account, meta.email); return name ? { 계정: { select: { name } } } : {}; };
   const create = async (p, no) => {
     const label = await labelled();
     const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...label, ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
@@ -186,11 +185,11 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   }
   for (const x of spare) { await guard(x.id); rows.splice(rows.indexOf(x), 1); remember(); await call('PATCH', `/v1/pages/${x.id}`, { in_trash: true }, true); }   // 기억에서 먼저 뺀다 — 거꾸로면 우리가 치운 쪽을 다음에 '사람이 휴지통에 넣은 쪽' 으로 본다
   // 번호로 붙였던 이름을 이메일로 바꾼다. 글을 다 올린 뒤에 하고, 안 되면 적어만 두고 다음 답변 때 다시 한다 — 이름 때문에 말이 막히면 안 된다. 사람이 고친 쪽은 두고 본다.
-  // 안 된 쪽은 뒤로 미룬다 — 늘 안 되는 쪽 셋이 나머지를 막지 않게.
-  done(r); let properties; const sore = new Set(state.sore || []); const late = (x) => (sore.has(x.id) ? 1 : 0);
-  for (const x of meta.email ? rows.filter((y) => !y.gone && bots.includes(y.by) && NTH.test(y.label)).sort((a, b) => late(a) - late(b)).slice(0, 20) : []) {
+  // 시작하는 쪽을 답변마다 하나씩 옮긴다 — 늘 안 되는 쪽이나 시한에 걸리는 쪽이 나머지를 막지 않게.
+  done(r); let properties; const old = meta.email ? rows.filter((x) => !x.gone && bots.includes(x.by) && NTH.test(x.label)) : []; const from = (state.turn || 0) % (old.length || 1); if (old.length) { state.turn = from + 1; save(); }
+  for (const x of [...old.slice(from), ...old.slice(0, from)].slice(0, 20)) {
     if (r.unnamed > 2) break;
-    try { properties ??= await labelled(); await guard(x.id); await call('PATCH', `/v1/pages/${x.id}`, { properties }, true); } catch (e) { r.unnamed += 1; r.why = e.message; state.sore = [...sore.add(x.id)]; }
+    try { properties ??= await labelled(); await guard(x.id); await call('PATCH', `/v1/pages/${x.id}`, { properties }, true); } catch (e) { r.unnamed += 1; r.why = e.message; }
   }
   return r;
 }

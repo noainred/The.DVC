@@ -112,25 +112,27 @@ test('계정 — 이름을 못 바꿔도 말은 다 올라가고, 그사이 사�
   const w = await world(t); await w.push(l); const names = () => w.pages().map((x) => x.props.계정?.select.name); const old = w.pages().length;
   w.s.fail = (c) => (naming(c) ? no : undefined); const a = await w.push(more, { meta }); assert.deepEqual(w.nums(), upto(24)); assert.equal(a.unnamed, 3, '셋이 안 되면 그만 묻는다'); assert.equal(a.why.length > 0, true); assert.equal(names().filter((x) => x === '계정 1').length, old);
   // 이름을 정하는 동안 사람이 고친 쪽 — 쓰기 직전에 다시 보고 두고 본다. 휴지통에 넣은 쪽도 같다.
-  const [p1, p2, p3] = w.pages().slice(3); p3.props.계정 = { select: { name: '보관' } }; let hit = 0; w.s.fail = (c) => { if (c.body.filter?.property === '계정 ID') { hit += 1; p1.by = 'human'; p2.trash = true; } };
+  const [p1, p2, p3] = w.pages().slice(1); p3.props.계정 = { select: { name: '보관' } }; let hit = 0; w.s.fail = (c) => { if (c.body.filter?.property === '계정 ID') { hit += 1; p1.by = 'human'; p2.trash = true; } };
   const b = await w.push(more, { meta }); assert.equal(hit, 1); assert.equal(b.unnamed, 2); assert.deepEqual([p1.by, p1.props.계정.select.name, p2.props.계정.select.name, p3.props.계정.select.name], ['human', '계정 1', '계정 1', '보관']); assert.deepEqual(names().filter((x) => x !== 'me@example.com'), ['계정 1', '보관']);
   assert.equal((await w.push(more, { meta })).unnamed, 0, '사람이 고친 쪽을 답변마다 다시 건드리지 않는다');
 });
 
 test('계정 — 이름은 대화를 다 올린 뒤에 한 번에 20쪽까지 바꾸고, 늘 안 되는 쪽이 나머지를 막지 않는다', async (t) => {
   const meta = { ...META, email: 'me@example.com' }; const w = await world(t); const l = chat(13, 0, 400); await w.push(l); const p = w.pages(); assert.equal(p.length, 26); const left = () => w.pages().filter((x) => x.props.계정.select.name === '계정 1').length;
-  const naming = (c) => c.method === 'PATCH' && !!c.body.properties?.계정; const bad = new Set(p.slice(0, 3).map((x) => x.id)); w.s.fail = (c) => (naming(c) && bad.has(c.url.split('/').pop()) ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } } : undefined);
-  const more = [...l, ...chat(1, 26, 400)]; let at; const from = w.s.calls.length; assert.equal((await w.push(more, { meta, done: () => { at = w.s.calls.length; } })).unnamed, 3); assert.equal(left(), p.length); const calls = w.s.calls.slice(from); assert.ok(calls.slice(0, at - from).every((c) => !naming(c)) && calls.slice(at - from).every((c) => !/markdown/.test(c.url)), '글이 먼저다');
-  await w.push(more, { meta }); assert.equal(left(), p.length - 20); const r = await w.push(more, { meta }); assert.deepEqual([left(), r.unnamed], [3, 3]); let none = 0; await w.push([], { meta, done: () => { none += 1; } }); assert.equal(none, 1);
+  const naming = (c) => c.method === 'PATCH' && !!c.body.properties?.계정; const bad = new Set(p.slice(0, 3).map((x) => x.id)); let kept; const was = []; w.s.fail = (c) => (naming(c) && was.push(kept) && bad.has(c.url.split('/').pop()) ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } } : undefined);
+  const more = [...l, ...chat(1, 26, 400)]; let at; const from = w.s.calls.length; assert.equal((await w.push(more, { meta, done: () => { at = w.s.calls.length; }, save: () => { kept = w.state.turn; } })).unnamed, 3); assert.deepEqual(was, [1, 1, 1], '시작할 쪽을 쓰기 전에 적는다 — 시한에 걸려도 다음에는 다른 쪽부터'); assert.equal(left(), p.length); const calls = w.s.calls.slice(from); assert.ok(calls.slice(0, at - from).every((c) => !naming(c)) && calls.slice(at - from).every((c) => !/markdown/.test(c.url)), '글이 먼저다');
+  await w.push(more, { meta }); assert.equal(left(), p.length - 18, '앞의 둘은 안 되고, 스무 쪽까지만'); const r = await w.push(more, { meta }); assert.deepEqual([left(), r.unnamed], [3, 3]); let none = 0; await w.push([], { meta, done: () => { none += 1; } }); assert.equal(none, 1);
 });
 
 test('계정 — 옛 번호 · 옛 이메일 · 빈 칸 · 한 쪽에만 붙인 이름에 걸리지 않고, 선택지의 이름을 바꾼 것은 따른다', async (t) => {
   const make = async (had, email = 'me@example.com') => { const w = await world(t); for (const [i, name] of had.entries()) { await w.push(chat(1), { meta: { ...META, session: `session_o${i}` }, state: {} }); w.pages(`session_o${i}`)[0].props.계정 = { select: name ? { name } : null }; } await w.push(chat(1), { meta: { ...META, session: 'session_new', email }, state: {} }); return w.pages('session_new')[0].props.계정.select.name; };
-  const E = 'me@example.com'; assert.deepEqual(await Promise.all([['계정 1', '회사 계정'], ['회사 계정', '계정 1'], ['옛 이름', '회사 계정'], ['계정 1', 'old@example.com'], [''], ['', '계정 1'], [E, '보관'], ['보관', E, '계정 1'], ['회사 계정', '회사 계정', E], ['보관', E, E]].map((x) => make(x))), ['회사 계정', '회사 계정', '회사 계정', E, E, E, E, E, '회사 계정', E]);
+  const E = 'me@example.com'; assert.deepEqual(await Promise.all([['계정 1', '회사 계정', '회사 계정'], ['회사 계정', '회사 계정', '계정 1'], ['옛 이름', '회사 계정'], ['계정 1', '계정 1', '보관'], ['old@example.com', 'old@example.com', '보관'], ['계정 1', 'old@example.com'], [''], ['', '계정 1'], [E, '보관'], ['보관', E, '계정 1'], ['회사 계정', '회사 계정', E], ['보관', E, E]].map((x) => make(x))), ['회사 계정', '회사 계정', '회사 계정', E, E, E, E, E, E, E, '회사 계정', E]);
   // 올리는 사이에 노션에서 이름을 바꿨다 — 뒤의 쪽도 그 이름이고, 이메일이 되살아나지 않는다.
   const w = await world(t); let n = 0; w.s.fail = (c) => { if (c.method === 'POST' && c.url === '/v1/pages' && (n += 1) === 4) for (const p of w.s.pages.values()) p.props.계정 = { select: { name: '회사 계정' } }; }; await w.push(chat(4, 0, 400), { meta: { ...META, email: E } }); assert.deepEqual(w.pages().map((x) => x.props.계정.select.name), ['회사 계정', '회사 계정', '회사 계정', E, '회사 계정', '회사 계정', '회사 계정', '회사 계정']);
   // 이메일을 모르는 환경도 한 쪽에만 붙인 이름을 따르지 않는다.
   assert.deepEqual(await Promise.all([['계정 1', '계정 1', '보관'], ['계정 1', '회사 계정', '회사 계정'], ['회사 계정']].map((x) => make(x, ''))), ['계정 1', '회사 계정', '회사 계정']);
+  // 그 환경에서 목록이 늦고 그사이 새 계정이 끼어들어도 한 세션의 번호가 갈리지 않는다.
+  const v = await world(t); await v.push(chat(1)); v.s.lag = new Set(v.s.pages.keys()); await v.push(chat(1), { meta: { ...META, session: 'session_b', account: 'bbbb2222' }, state: {} }); await v.push(chat(4, 0, 400)); assert.ok(v.pages().length > 2); assert.deepEqual([...new Set(v.pages().map((x) => x.props.계정.select.name))], ['계정 1']);
 });
 
 test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 에이전트의 보고는 담지 않는다', async (t) => {
