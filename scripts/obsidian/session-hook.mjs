@@ -86,10 +86,10 @@ const NTH = /^계정 (\d{1,3})$/; export const mailOf = (s) => (/^[^\s,@]{1,64}@
 async function labelOf(query, account, email = '') {
   if (!account) return email;
   const label = (p) => p?.properties?.계정?.select?.name || '';
-  // 새 줄부터 여럿을 본다 — 한 줄만 보면 옛 번호가 남은 줄이나, 사람이 그 쪽에만 붙인 이름에 걸린다. 선택지의 이름을 바꾸면 이메일은 어느 줄에도 남지 않는다.
+  // 새 줄 50개에서 가장 많은 이름을 따른다(같으면 이메일 · 새 줄). 선택지의 이름을 바꾸면 모든 줄이 바뀌지만 한 쪽에만 붙인 이름은 한 줄이고, 바꾸는 사이에 올린 쪽은 이메일을 되살린다.
   const mine = (await query({ filter: { property: '계정 ID', rich_text: { equals: account } }, sorts: [{ timestamp: 'created_time', direction: 'descending' }], page_size: 50 })).results; const names = mine.map(label).filter(Boolean);
-  if (email) return names.includes(email) ? email : names.find((x) => !NTH.test(x) && !mailOf(x)) || email;
-  if (mine.length) return names[0] || '';
+  const all = email ? names.filter((x) => x === email || (!NTH.test(x) && !mailOf(x))) : names; const n = (x) => all.filter((y) => y === x).length + (x === email ? 0.5 : 0);
+  const best = all.reduce((a, x) => (a && n(a) >= n(x) ? a : x), ''); if (email || mine.length) return best || email;
   const find = async (filter) => (await query({ filter, page_size: 1 })).results[0];
   const seen = []; let top = 0;
   for (let i = 0; i < 20; i += 1) {
@@ -115,11 +115,11 @@ export function planOf(talks, rows, ours, max = PART) {
 
 /**
  * 세션 하나를 올린다. 바뀐 쪽만 쓴다.
- * @param {object} o  api=connect() · db · talks=cleanTalks() · meta={ session, title, branch, url, account, email } · state(이 컨테이너의 기억 — 노션의 목록에 늦게 나오는 줄과 휴지통에 넣은 줄을 안다)
+ * @param {object} o  api=connect() · db · talks=cleanTalks() · meta={ session, title, branch, url, account, email } · state(이 컨테이너의 기억 — 노션의 목록에 늦게 나오는 줄과 휴지통에 넣은 줄을 안다) · done(대화를 다 올렸다 — 이름은 그 뒤에 바꾼다)
  */
-export async function pushSession({ api, db, talks, meta, state = {}, save = () => {}, max = PART }) {
+export async function pushSession({ api, db, talks, meta, state = {}, save = () => {}, max = PART, done = () => {} }) {
   const { call } = api; const r = { made: 0, wrote: 0, same: 0, frozen: 0, unnamed: 0 };
-  if (!talks.length) return r;
+  if (!talks.length) { done(r); return r; }
   const query = (body) => call('POST', `/v1/data_sources/${db}/query`, { page_size: 100, ...body }, true);
   // 키가 바뀌었을 수 있다 — 매번 묻는다. 앞의 연결이 쓴 쪽도 우리 것이다.
   const who = await call('GET', '/v1/users/me'); if (who.type !== 'bot') throw new Error('노션 연결(통합)의 키가 아닙니다'); const bots = state.bots = [...new Set([...(state.bots || []), who.id])];
@@ -138,7 +138,8 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   const named = (no) => ({ 이름: { title: [{ text: { content: `${meta.title.slice(0, 200)}${no > 1 ? ` (${no})` : ''}` } }] }, 차례: { number: no } });
   const place = (o) => ({ 자리: text(JSON.stringify(o)) });
   const props = (p) => ({ 시작: date(p.start), 마지막: date(p.end), '사용자 말': { number: p.said }, 브랜치: text(meta.branch) });
-  let known; const labelled = async () => { known ??= await labelOf(query, meta.account, meta.email); return known ? { 계정: { select: { name: known } } } : {}; };
+  // 쪽을 만들 때마다 묻는다 — 기억해 두면, 올리는 사이에 노션에서 바꾼 이름을 뒤의 쪽들이 옛 이름으로 되살린다.
+  const labelled = async () => { const name = await labelOf(query, meta.account, meta.email); return name ? { 계정: { select: { name } } } : {}; };
   const create = async (p, no) => {
     const label = await labelled();
     const body = { parent: { type: 'data_source_id', data_source_id: db }, properties: { ...named(no), 세션: text(meta.session), 링크: { url: meta.url || null }, '계정 ID': text(meta.account), ...label, ...props(p), ...place({ ids: p.ids.join(' '), busy: 1 }) } };
@@ -185,9 +186,11 @@ export async function pushSession({ api, db, talks, meta, state = {}, save = () 
   }
   for (const x of spare) { await guard(x.id); rows.splice(rows.indexOf(x), 1); remember(); await call('PATCH', `/v1/pages/${x.id}`, { in_trash: true }, true); }   // 기억에서 먼저 뺀다 — 거꾸로면 우리가 치운 쪽을 다음에 '사람이 휴지통에 넣은 쪽' 으로 본다
   // 번호로 붙였던 이름을 이메일로 바꾼다. 글을 다 올린 뒤에 하고, 안 되면 적어만 두고 다음 답변 때 다시 한다 — 이름 때문에 말이 막히면 안 된다. 사람이 고친 쪽은 두고 본다.
-  for (const x of meta.email ? rows.filter((y) => !y.gone && bots.includes(y.by) && NTH.test(y.label)).slice(0, 20) : []) {
+  // 안 된 쪽은 뒤로 미룬다 — 늘 안 되는 쪽 셋이 나머지를 막지 않게.
+  done(r); let properties; const sore = new Set(state.sore || []); const late = (x) => (sore.has(x.id) ? 1 : 0);
+  for (const x of meta.email ? rows.filter((y) => !y.gone && bots.includes(y.by) && NTH.test(y.label)).sort((a, b) => late(a) - late(b)).slice(0, 20) : []) {
     if (r.unnamed > 2) break;
-    try { const properties = await labelled(); await guard(x.id); await call('PATCH', `/v1/pages/${x.id}`, { properties }, true); } catch (e) { r.unnamed += 1; r.why = e.message; }
+    try { properties ??= await labelled(); await guard(x.id); await call('PATCH', `/v1/pages/${x.id}`, { properties }, true); } catch (e) { r.unnamed += 1; r.why = e.message; state.sore = [...sore.add(x.id)]; }
   }
   return r;
 }
@@ -249,7 +252,7 @@ async function main() {
     try { save(); } catch { /* 디스크가 찼다 */ }
   };
   // 세션이 끝날 때는 훅의 시한(60초) 안에 스스로 멈춘다. 다 못 써도 다음에 열릴 때 이 쪽을 다시 쓴다.
-  setTimeout(() => { if (mine) failed(new Error('시간이 다 되어 멈췄습니다')); free(); process.exit(0); }, ending ? 55_000 : 10 * 60_000).unref();
+  let up = false; setTimeout(() => { if (mine && up) log('계정 이름을 바꾸다 시간이 다 되었습니다 — 대화는 다 올렸습니다'); else if (mine) failed(new Error('시간이 다 되어 멈췄습니다')); free(); process.exit(0); }, ending ? 55_000 : 10 * 60_000).unref();
   mine = await lockOn(lock, ending ? 45_000 : 5 * 60_000); if (!mine) { log('앞의 올리기가 아직 돕니다 — 다음 답변 때 함께 올립니다'); return; }
   try { const j = JSON.parse(fs.readFileSync(at, 'utf8')); if (j.db === db) state = j; } catch { /* 처음이거나 깨졌다 — 노션의 목록으로 다시 찾는다 */ }
   try {
@@ -257,8 +260,8 @@ async function main() {
     const t = await readTalks(file, hook.hook_event_name === 'Stop' ? String(hook.last_assistant_message || '') : '', { since });
     const talks = cleanTalks(t.talks, hide); const first = t.talks.find((x) => x.who === '사용자'); const id = process.env.CLAUDE_CODE_ACCOUNT_UUID;
     const meta = { session, title: hide(t.title || (first && line1(first.text)) || session).slice(0, 60), branch: hide(t.branch), url: session.startsWith('session_') ? `https://claude.ai/code/${session}` : '', account: id ? sha(id).slice(0, 8) : '', email: mailOf(process.env.CLAUDE_CODE_USER_EMAIL) };
-    const r = await pushSession({ api: connect({ token: PLACEHOLDER, base, timeout: 60_000 }), db, talks, meta, state, save });
-    state.fails = 0; state.told = false; save(); log(`말 ${talks.length} · 새 쪽 ${r.made} · 쓴 쪽 ${r.wrote} · 그대로 ${r.same}${r.frozen ? ` · 덮지 않은 쪽 ${r.frozen}` : ''}${r.unnamed ? ` · 계정 이름을 못 바꾼 쪽 ${r.unnamed}(${r.why})` : ''}`);
+    const done = (r) => { up = true; state.fails = 0; state.told = false; save(); log(`말 ${talks.length} · 새 쪽 ${r.made} · 쓴 쪽 ${r.wrote} · 그대로 ${r.same}${r.frozen ? ` · 덮지 않은 쪽 ${r.frozen}` : ''}`); };
+    const r = await pushSession({ api: connect({ token: PLACEHOLDER, base, timeout: 60_000, hide }), db, talks, meta, state, save, done }); if (r.unnamed) { save(); log(`계정 이름을 못 바꾼 쪽 ${r.unnamed} — ${r.why}`); }
   } catch (e) { failed(e);
   } finally { free(); }
 }

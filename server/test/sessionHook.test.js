@@ -112,14 +112,25 @@ test('계정 — 이름을 못 바꿔도 말은 다 올라가고, 그사이 사�
   const w = await world(t); await w.push(l); const names = () => w.pages().map((x) => x.props.계정?.select.name); const old = w.pages().length;
   w.s.fail = (c) => (naming(c) ? no : undefined); const a = await w.push(more, { meta }); assert.deepEqual(w.nums(), upto(24)); assert.equal(a.unnamed, 3, '셋이 안 되면 그만 묻는다'); assert.equal(a.why.length > 0, true); assert.equal(names().filter((x) => x === '계정 1').length, old);
   // 이름을 정하는 동안 사람이 고친 쪽 — 쓰기 직전에 다시 보고 두고 본다. 휴지통에 넣은 쪽도 같다.
-  const [p1, p2, p3] = w.pages(); p3.props.계정 = { select: { name: '보관' } }; let hit = 0; w.s.fail = (c) => { if (c.body.filter?.property === '계정 ID') { hit += 1; p1.by = 'human'; p2.trash = true; } };
-  const b = await w.push(more, { meta }); assert.equal(hit, 1); assert.equal(b.unnamed, 2); assert.deepEqual([p1.by, p1.props.계정.select.name, p2.props.계정.select.name, p3.props.계정.select.name], ['human', '계정 1', '계정 1', '보관']); assert.ok(names().slice(2).every((x) => x === 'me@example.com'));
+  const [p1, p2, p3] = w.pages().slice(3); p3.props.계정 = { select: { name: '보관' } }; let hit = 0; w.s.fail = (c) => { if (c.body.filter?.property === '계정 ID') { hit += 1; p1.by = 'human'; p2.trash = true; } };
+  const b = await w.push(more, { meta }); assert.equal(hit, 1); assert.equal(b.unnamed, 2); assert.deepEqual([p1.by, p1.props.계정.select.name, p2.props.계정.select.name, p3.props.계정.select.name], ['human', '계정 1', '계정 1', '보관']); assert.deepEqual(names().filter((x) => x !== 'me@example.com'), ['계정 1', '보관']);
   assert.equal((await w.push(more, { meta })).unnamed, 0, '사람이 고친 쪽을 답변마다 다시 건드리지 않는다');
 });
 
+test('계정 — 이름은 대화를 다 올린 뒤에 한 번에 20쪽까지 바꾸고, 늘 안 되는 쪽이 나머지를 막지 않는다', async (t) => {
+  const meta = { ...META, email: 'me@example.com' }; const w = await world(t); const l = chat(13, 0, 400); await w.push(l); const p = w.pages(); assert.equal(p.length, 26); const left = () => w.pages().filter((x) => x.props.계정.select.name === '계정 1').length;
+  const naming = (c) => c.method === 'PATCH' && !!c.body.properties?.계정; const bad = new Set(p.slice(0, 3).map((x) => x.id)); w.s.fail = (c) => (naming(c) && bad.has(c.url.split('/').pop()) ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } } : undefined);
+  const more = [...l, ...chat(1, 26, 400)]; let at; const from = w.s.calls.length; assert.equal((await w.push(more, { meta, done: () => { at = w.s.calls.length; } })).unnamed, 3); assert.equal(left(), p.length); const calls = w.s.calls.slice(from); assert.ok(calls.slice(0, at - from).every((c) => !naming(c)) && calls.slice(at - from).every((c) => !/markdown/.test(c.url)), '글이 먼저다');
+  await w.push(more, { meta }); assert.equal(left(), p.length - 20); const r = await w.push(more, { meta }); assert.deepEqual([left(), r.unnamed], [3, 3]); let none = 0; await w.push([], { meta, done: () => { none += 1; } }); assert.equal(none, 1);
+});
+
 test('계정 — 옛 번호 · 옛 이메일 · 빈 칸 · 한 쪽에만 붙인 이름에 걸리지 않고, 선택지의 이름을 바꾼 것은 따른다', async (t) => {
-  const make = async (...had) => { const w = await world(t); for (const [i, name] of had.entries()) { await w.push(chat(1), { meta: { ...META, session: `session_o${i}` }, state: {} }); w.pages(`session_o${i}`)[0].props.계정 = { select: name ? { name } : null }; } await w.push(chat(1), { meta: { ...META, session: 'session_new', email: 'me@example.com' }, state: {} }); return w.pages('session_new')[0].props.계정.select.name; };
-  const E = 'me@example.com'; assert.deepEqual(await Promise.all([['계정 1', '회사 계정'], ['회사 계정', '계정 1'], ['옛 이름', '회사 계정'], ['계정 1', 'old@example.com'], [''], ['', '계정 1'], [E, '보관'], ['보관', E, '계정 1']].map((x) => make(...x))), ['회사 계정', '회사 계정', '회사 계정', E, E, E, E, E]);
+  const make = async (had, email = 'me@example.com') => { const w = await world(t); for (const [i, name] of had.entries()) { await w.push(chat(1), { meta: { ...META, session: `session_o${i}` }, state: {} }); w.pages(`session_o${i}`)[0].props.계정 = { select: name ? { name } : null }; } await w.push(chat(1), { meta: { ...META, session: 'session_new', email }, state: {} }); return w.pages('session_new')[0].props.계정.select.name; };
+  const E = 'me@example.com'; assert.deepEqual(await Promise.all([['계정 1', '회사 계정'], ['회사 계정', '계정 1'], ['옛 이름', '회사 계정'], ['계정 1', 'old@example.com'], [''], ['', '계정 1'], [E, '보관'], ['보관', E, '계정 1'], ['회사 계정', '회사 계정', E], ['보관', E, E]].map((x) => make(x))), ['회사 계정', '회사 계정', '회사 계정', E, E, E, E, E, '회사 계정', E]);
+  // 올리는 사이에 노션에서 이름을 바꿨다 — 뒤의 쪽도 그 이름이고, 이메일이 되살아나지 않는다.
+  const w = await world(t); let n = 0; w.s.fail = (c) => { if (c.method === 'POST' && c.url === '/v1/pages' && (n += 1) === 4) for (const p of w.s.pages.values()) p.props.계정 = { select: { name: '회사 계정' } }; }; await w.push(chat(4, 0, 400), { meta: { ...META, email: E } }); assert.deepEqual(w.pages().map((x) => x.props.계정.select.name), ['회사 계정', '회사 계정', '회사 계정', E, '회사 계정', '회사 계정', '회사 계정', '회사 계정']);
+  // 이메일을 모르는 환경도 한 쪽에만 붙인 이름을 따르지 않는다.
+  assert.deepEqual(await Promise.all([['계정 1', '계정 1', '보관'], ['계정 1', '회사 계정', '회사 계정'], ['회사 계정']].map((x) => make(x, ''))), ['계정 1', '회사 계정', '회사 계정']);
 });
 
 test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 에이전트의 보고는 담지 않는다', async (t) => {
@@ -267,10 +278,12 @@ test('훅 — 키를 다른 연결의 것으로 바꿔도 이어지고, 제목 �
 });
 
 test('훅 — 노션의 오류 문구가 받은 값을 되풀이해도 이메일이 기록 · 알림 · 기억에 남지 않고, 이름을 못 바꾼 것은 기록에 적는다', async (t) => {
-  const d = tmp(t); let naming = false; const s = await fakeNotion({ rows: 100, fail: (c) => (c.body.properties?.계정 && (c.method === 'POST' || naming) && !(naming && c.method === 'POST') ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: `받지 않는 값: ${c.body.properties.계정.select.name}` } } : undefined) }); t.after(() => s.close());
+  const d = tmp(t); let naming = false; let then = () => {}; const dir = path.join(d, '.claude/the-dvc-session-log'); const book = () => fs.readdirSync(dir).filter((x) => !x.endsWith('.lock')).map((x) => fs.readFileSync(path.join(dir, x), 'utf8')).join('\n'); const s = await fakeNotion({ rows: 100, fail: (c) => (c.body.properties?.계정 && (c.method === 'POST' || naming) && !(naming && c.method === 'POST') ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: `받지 않는 값: ${c.body.properties.계정.select.name} ${'가'.repeat(170)} ${c.body.properties.계정.select.name}` } } : (then(c), undefined)) }); t.after(() => s.close());
   const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, line('user', 0, '말0번')); const go = () => hook(d, { hook_event_name: 'Stop', transcript_path: f }, ['--api', s.base]); const outs = []; for (let i = 0; i < 3; i += 1) outs.push((await go()).out); assert.match(outs[2], /받지 않는 값: \[가림: 이메일\]/);
   naming = true; await go(); assert.equal(s.pages.size, 1); for (const p of s.pages.values()) p.props.계정 = { select: { name: '계정 1' } }; fs.appendFileSync(f, `\n${line('assistant', 1, '말1번')}`); assert.equal((await go()).out, ''); assert.match([...s.pages.values()][0].md.map((x) => x.md).join('\n'), /말1번/);
-  const dir = path.join(d, '.claude/the-dvc-session-log'); const all = fs.readdirSync(dir).map((x) => fs.readFileSync(path.join(dir, x), 'utf8')).join('\n'); assert.match(all, /못 올림 — .*가림: 이메일/); assert.match(all, /계정 이름을 못 바꾼 쪽 1\(.*가림: 이메일/); assert.ok(!(all + outs.join()).includes('me@example.com'));
+  await hook(d, { hook_event_name: 'Stop', transcript_path: path.join(d, 'me@example.com.jsonl') }, ['--api', s.base]); const all = book(); assert.match(all, /파일이 없습니다: .*가림: 이메일/); assert.match(all, /못 올림 — .*가림: 이메일/); assert.match(all, /계정 이름을 못 바꾼 쪽 1 — .*가림: 이메일/); assert.ok(!(all + outs.join()).includes('me@'), '200자에서 잘린 이메일도 남지 않는다');
+  // 이름을 바꾸다 시한에 걸려도 '못 올림' 이 아니다 — 이름을 묻기 전에 다 올렸다고 적어 둔다.
+  naming = false; let seen = ''; then = (c) => { if (c.method === 'PATCH' && c.body.properties?.계정) seen = book(); }; fs.appendFileSync(f, `\n${line('user', 2, '말2번')}`); await go(); assert.match(seen, /말 3 · 새 쪽 0 · 쓴 쪽 1/); assert.match(seen, /"fails":0/); assert.equal([...s.pages.values()][0].props.계정.select.name, 'me@example.com');
 });
 
 test('훅 — 까닭을 모르는 실패는 세 번째에 알리고, 오류로 끝난 답은 대화로 올리지 않으며, 다른 데이터베이스의 기억은 쓰지 않는다', async (t) => {
