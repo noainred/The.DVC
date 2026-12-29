@@ -107,6 +107,21 @@ test('계정 — 로그인한 이메일로 적고, 번호로 붙였던 쪽도 �
   assert.equal(mailOf(`me@${'a'.repeat(100)}.com`), ''); assert.deepEqual(['me@example.com', 'a,b@example.com', 'a b@example.com', '이름', '', undefined].map(mailOf), ['me@example.com', '', '', '', '', '']);
 });
 
+test('계정 — 이름을 못 바꿔도 말은 다 올라가고, 그사이 사람이 고친 쪽 · 사람이 붙인 이름은 두고 본다', async (t) => {
+  const meta = { ...META, email: 'me@example.com' }; const l = chat(8, 0, 300); const more = [...l, ...chat(4, 16, 300)]; const naming = (c) => c.method === 'PATCH' && c.body.properties?.계정; const no = { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: 'x' } };
+  const w = await world(t); await w.push(l); const names = () => w.pages().map((x) => x.props.계정?.select.name); const old = w.pages().length;
+  w.s.fail = (c) => (naming(c) ? no : undefined); const a = await w.push(more, { meta }); assert.deepEqual(w.nums(), upto(24)); assert.equal(a.unnamed, 3, '셋이 안 되면 그만 묻는다'); assert.equal(a.why.length > 0, true); assert.equal(names().filter((x) => x === '계정 1').length, old);
+  // 이름을 정하는 동안 사람이 고친 쪽 — 쓰기 직전에 다시 보고 두고 본다. 휴지통에 넣은 쪽도 같다.
+  const [p1, p2, p3] = w.pages(); p3.props.계정 = { select: { name: '보관' } }; let hit = 0; w.s.fail = (c) => { if (c.body.filter?.property === '계정 ID') { hit += 1; p1.by = 'human'; p2.trash = true; } };
+  const b = await w.push(more, { meta }); assert.equal(hit, 1); assert.equal(b.unnamed, 2); assert.deepEqual([p1.by, p1.props.계정.select.name, p2.props.계정.select.name, p3.props.계정.select.name], ['human', '계정 1', '계정 1', '보관']); assert.ok(names().slice(2).every((x) => x === 'me@example.com'));
+  assert.equal((await w.push(more, { meta })).unnamed, 0, '사람이 고친 쪽을 답변마다 다시 건드리지 않는다');
+});
+
+test('계정 — 옛 번호 · 옛 이메일 · 빈 칸 · 한 쪽에만 붙인 이름에 걸리지 않고, 선택지의 이름을 바꾼 것은 따른다', async (t) => {
+  const make = async (...had) => { const w = await world(t); for (const [i, name] of had.entries()) { await w.push(chat(1), { meta: { ...META, session: `session_o${i}` }, state: {} }); w.pages(`session_o${i}`)[0].props.계정 = { select: name ? { name } : null }; } await w.push(chat(1), { meta: { ...META, session: 'session_new', email: 'me@example.com' }, state: {} }); return w.pages('session_new')[0].props.계정.select.name; };
+  const E = 'me@example.com'; assert.deepEqual(await Promise.all([['계정 1', '회사 계정'], ['회사 계정', '계정 1'], ['옛 이름', '회사 계정'], ['계정 1', 'old@example.com'], [''], ['', '계정 1'], [E, '보관'], ['보관', E, '계정 1']].map((x) => make(...x))), ['회사 계정', '회사 계정', '회사 계정', E, E, E, E, E]);
+});
+
 test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 에이전트의 보고는 담지 않는다', async (t) => {
   const f = path.join(tmp(t), 's.jsonl'); const q = (m, prompt, kind) => ({ type: 'attachment', timestamp: at(m), attachment: { type: 'queued_command', prompt, origin: { kind } } });
   fs.writeFileSync(f, [
@@ -249,6 +264,13 @@ test('훅 — 키가 없으면 세션마다 한 번만 알리고, 무엇이 잘�
 test('훅 — 키를 다른 연결의 것으로 바꿔도 이어지고, 제목 · 브랜치에서도 이메일을 가린다', async (t) => {
   const d = tmp(t); const s = await fakeNotion({ rows: 100 }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); const put = (n) => fs.writeFileSync(f, [JSON.stringify({ type: 'ai-title', aiTitle: 'me@example.com 정리' }), ...upto(n).map((k) => JSON.stringify({ ...JSON.parse(line(k % 2 ? 'assistant' : 'user', k, `말${k}번`)), uuid: `u${k}`, gitBranch: 'me@example.com/fix' }))].join('\n')); const go = () => hook(d, { hook_event_name: 'Stop', transcript_path: f }, ['--api', s.base]);
   put(2); await go(); s.bot = 'bot-2'; put(4); await go(); put(6); await go(); const l = [...s.pages.values()].filter((p) => !p.trash); assert.equal(l.length, 1); assert.match(l[0].md.map((x) => x.md).join('\n'), /말5번/); assert.ok(!bare(l).includes('me@example.com')); assert.match(l[0].props.이름.title[0].text.content, /가림/); assert.match(l[0].props.브랜치.rich_text[0].text.content, /fix/);
+});
+
+test('훅 — 노션의 오류 문구가 받은 값을 되풀이해도 이메일이 기록 · 알림 · 기억에 남지 않고, 이름을 못 바꾼 것은 기록에 적는다', async (t) => {
+  const d = tmp(t); let naming = false; const s = await fakeNotion({ rows: 100, fail: (c) => (c.body.properties?.계정 && (c.method === 'POST' || naming) && !(naming && c.method === 'POST') ? { status: 400, body: { object: 'error', status: 400, code: 'validation_error', message: `받지 않는 값: ${c.body.properties.계정.select.name}` } } : undefined) }); t.after(() => s.close());
+  const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, line('user', 0, '말0번')); const go = () => hook(d, { hook_event_name: 'Stop', transcript_path: f }, ['--api', s.base]); const outs = []; for (let i = 0; i < 3; i += 1) outs.push((await go()).out); assert.match(outs[2], /받지 않는 값: \[가림: 이메일\]/);
+  naming = true; await go(); assert.equal(s.pages.size, 1); for (const p of s.pages.values()) p.props.계정 = { select: { name: '계정 1' } }; fs.appendFileSync(f, `\n${line('assistant', 1, '말1번')}`); assert.equal((await go()).out, ''); assert.match([...s.pages.values()][0].md.map((x) => x.md).join('\n'), /말1번/);
+  const dir = path.join(d, '.claude/the-dvc-session-log'); const all = fs.readdirSync(dir).map((x) => fs.readFileSync(path.join(dir, x), 'utf8')).join('\n'); assert.match(all, /못 올림 — .*가림: 이메일/); assert.match(all, /계정 이름을 못 바꾼 쪽 1\(.*가림: 이메일/); assert.ok(!(all + outs.join()).includes('me@example.com'));
 });
 
 test('훅 — 까닭을 모르는 실패는 세 번째에 알리고, 오류로 끝난 답은 대화로 올리지 않으며, 다른 데이터베이스의 기억은 쓰지 않는다', async (t) => {
