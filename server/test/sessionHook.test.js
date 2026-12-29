@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../../scripts/obsidian/notion.mjs';
 import { readTranscript } from '../../scripts/obsidian/sessions.mjs';
-import { cleanTalks, hintOf, hider, lockOn, partsOf, planOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
+import { cleanTalks, hintOf, hider, lockOn, mailOf, partsOf, planOf, pushSession, readTalks } from '../../scripts/obsidian/session-hook.mjs';
 import { fakeNotion } from './_fakeNotion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'); const DB = '0'.repeat(32); const HOOK = path.join(ROOT, 'scripts/obsidian/session-hook.mjs');
@@ -92,6 +92,19 @@ test('계정 — 처음 보는 계정에 번호를 주고, 노션에서 바꾼 �
   await go('session_1', 'a'); await go('session_2', 'b'); await go('session_3', 'a'); assert.deepEqual(['session_1', 'session_2', 'session_3'].map(name), ['계정 1', '계정 2', '계정 1']);
   for (const p of w.s.pages.values()) if (p.props['계정 ID'].rich_text[0].text.content === 'b') p.props.계정 = { select: { name: '회사 계정' } };
   await go('session_4', 'b'); await go('session_5', 'c'); await go('session_6', ''); assert.deepEqual(['session_4', 'session_5', 'session_6'].map(name), ['회사 계정', '계정 3', undefined]);
+});
+
+test('계정 — 로그인한 이메일로 적고, 번호로 붙였던 쪽도 글은 다시 쓰지 않고 이름만 바꾼다', async (t) => {
+  const w = await world(t); const l = chat(8, 0, 300); await w.push(l); const p = w.pages(); assert.ok(p.length > 2); const names = () => w.pages().map((x) => x.props.계정?.select.name); assert.deepEqual([...new Set(names())], ['계정 1']);
+  p[1].by = 'human'; w.state.label = '계정 1'; const meta = { ...META, email: 'me@example.com' }; const n = w.s.calls.length; await w.push(l, { meta });
+  assert.deepEqual(names(), p.map((_, i) => (i === 1 ? '계정 1' : 'me@example.com')), '사람이 고친 쪽은 두고 본다'); assert.ok(!w.s.calls.slice(n).some((c) => c.method === 'PATCH' && c.url.endsWith('/markdown'))); assert.deepEqual(w.nums(), upto(16));
+  const m = w.s.calls.length; await w.push(l, { meta }); assert.ok(!w.s.calls.slice(m).some((c) => c.method === 'PATCH'), '바꾼 뒤에는 더 쓰지 않는다');
+  // 새 쪽 · 다른 세션 · 처음 보는 계정도 이메일이다. 노션에서 사람이 붙인 이름은 이메일보다 앞선다.
+  await w.push([...l, ...chat(4, 16, 300)], { meta }); assert.equal(names().at(-1), 'me@example.com'); const go = async (session, account, email) => { await w.push(chat(1), { meta: { ...META, session, account, email }, state: {} }); return w.pages(session)[0].props.계정?.select.name; };
+  assert.deepEqual([await go('session_2', META.account, 'me@example.com'), await go('session_3', 'b', 'b@example.com'), await go('session_4', '', 'c@example.com')], ['me@example.com', 'b@example.com', 'c@example.com']);
+  for (const x of w.pages('session_3')) x.props.계정 = { select: { name: '회사 계정' } }; assert.equal(await go('session_5', 'b', 'b@example.com'), '회사 계정');
+  // 노션의 선택지에는 쉼표를 쓸 수 없고 100자까지다. 이메일의 꼴이 아니면 쓰지 않는다.
+  assert.equal(mailOf(`me@${'a'.repeat(100)}.com`), ''); assert.deepEqual(['me@example.com', 'a,b@example.com', 'a b@example.com', '이름', '', undefined].map(mailOf), ['me@example.com', '', '', '', '', '']);
 });
 
 test('대화 읽기 — 일하는 중에 보낸 말을 담고, 알림 · 하위 에이전트의 보고는 담지 않는다', async (t) => {
@@ -214,12 +227,14 @@ const hook = (home, input, args = [], env = {}) => new Promise((ok) => {
   const p = spawn(process.execPath, [HOOK, '--db', DB, ...args], { env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: 'cse_A1234567', CLAUDE_CODE_ACCOUNT_UUID: '11111111-2222-3333-4444-555555555555', CLAUDE_CODE_USER_EMAIL: 'me@example.com', ...env } });
   let out = ''; let err = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; }); p.on('close', (code) => ok({ code, out, err })); p.stdin.end(JSON.stringify(input));
 });
+/** 이메일은 '계정' 칸에만 적는다(사용자 결정 2026-12-29) — 그 칸을 뺀 나머지. */
+const bare = (l) => JSON.stringify(l, (k, v) => (k === '계정' ? undefined : v));
 const line = (type, m, text) => JSON.stringify({ type, timestamp: at(m), message: { content: [{ type: 'text', text }] } });
 
 test('훅 — 진짜로 띄워 올리고, 겹쳐 불러도 쪽이 하나다', async (t) => {
   const d = tmp(t); const s = await fakeNotion({ rows: 100 }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); fs.writeFileSync(f, [line('user', 0, '말0번 me@example.com'), line('assistant', 1, '말1번')].join('\n')); const input = { hook_event_name: 'Stop', transcript_path: f, last_assistant_message: '말1번' };
   const rs = await Promise.all([1, 2, 3].map(() => hook(d, input, ['--api', s.base]))); for (const r of rs) assert.deepEqual(r, { code: 0, out: '', err: '' });
-  assert.equal(s.pages.size, 1); const [p] = s.pages.values(); assert.equal(p.props.세션.rich_text[0].text.content, 'session_A1234567'); const all = JSON.stringify([...s.pages.values()]); assert.ok(!all.includes('me@example.com') && !all.includes('11111111-2222')); assert.deepEqual([...s.tokens], ['Bearer replaced-by-the-environment-proxy']);
+  assert.equal(s.pages.size, 1); const [p] = s.pages.values(); assert.equal(p.props.세션.rich_text[0].text.content, 'session_A1234567'); assert.equal(p.props.계정.select.name, 'me@example.com'); const all = bare([...s.pages.values()]); assert.ok(!all.includes('me@example.com') && !all.includes('11111111-2222')); assert.deepEqual([...s.tokens], ['Bearer replaced-by-the-environment-proxy']);
   assert.ok(!fs.readdirSync(path.join(d, '.claude/the-dvc-session-log')).some((x) => x.endsWith('.lock')));
 });
 
@@ -233,7 +248,7 @@ test('훅 — 키가 없으면 세션마다 한 번만 알리고, 무엇이 잘�
 
 test('훅 — 키를 다른 연결의 것으로 바꿔도 이어지고, 제목 · 브랜치에서도 이메일을 가린다', async (t) => {
   const d = tmp(t); const s = await fakeNotion({ rows: 100 }); t.after(() => s.close()); const f = path.join(d, 's.jsonl'); const put = (n) => fs.writeFileSync(f, [JSON.stringify({ type: 'ai-title', aiTitle: 'me@example.com 정리' }), ...upto(n).map((k) => JSON.stringify({ ...JSON.parse(line(k % 2 ? 'assistant' : 'user', k, `말${k}번`)), uuid: `u${k}`, gitBranch: 'me@example.com/fix' }))].join('\n')); const go = () => hook(d, { hook_event_name: 'Stop', transcript_path: f }, ['--api', s.base]);
-  put(2); await go(); s.bot = 'bot-2'; put(4); await go(); put(6); await go(); const l = [...s.pages.values()].filter((p) => !p.trash); assert.equal(l.length, 1); assert.match(l[0].md.map((x) => x.md).join('\n'), /말5번/); assert.ok(!JSON.stringify(l).includes('me@example.com')); assert.match(l[0].props.이름.title[0].text.content, /가림/); assert.match(l[0].props.브랜치.rich_text[0].text.content, /fix/);
+  put(2); await go(); s.bot = 'bot-2'; put(4); await go(); put(6); await go(); const l = [...s.pages.values()].filter((p) => !p.trash); assert.equal(l.length, 1); assert.match(l[0].md.map((x) => x.md).join('\n'), /말5번/); assert.ok(!bare(l).includes('me@example.com')); assert.match(l[0].props.이름.title[0].text.content, /가림/); assert.match(l[0].props.브랜치.rich_text[0].text.content, /fix/);
 });
 
 test('훅 — 까닭을 모르는 실패는 세 번째에 알리고, 오류로 끝난 답은 대화로 올리지 않으며, 다른 데이터베이스의 기억은 쓰지 않는다', async (t) => {
