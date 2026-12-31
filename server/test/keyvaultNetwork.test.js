@@ -119,6 +119,17 @@ it('③ SAN 상태 — 지금 자격으로 성공한 것만 확인됨 · 다른 
   SP.sanAuthGuard.markAuthStopped(s, SAN.getDeviceWithSecret(s), 'All configured authentication methods failed'); r = await rowOf(ref); assert.equal(r.state, 'rejected'); assert.ok(r.stoppedAt > 0);
   SAN.saveDevice({ ...SAN.listDevices().find((d) => d.id === s), password: sec('New-San-2') }); assert.equal(await stateOf(ref), 'unverified', '비밀번호를 고치면 지난 거부는 지난 일이다');
 });
+it('③-2 짧은 지문이 겹치는 비밀번호로 고쳐도 ‘확인됨’ 이 남지 않는다 · 같은 값을 다시 저장하면 남는다(CVP · SAN)', async () => {
+  reset(); const P1 = sec('Example#00662'); const P2 = sec('Example#02000');   // 지어낸 값 — 길이와 짧은 지문이 같다
+  assert.deepEqual(credFingerprintParts('u', P1), credFingerprintParts('u', P2), '전제 — 겹치는 짝');
+  const s = mkSan({ password: P1 }); const c = mkCvp({ authMode: 'password', username: 'svc', password: P1, token: undefined }); const at = Date.now() + 1_000;
+  SS.putSnapshot({ deviceId: s, ok: true, collectedAt: at, durationMs: 0 }); CS.putStatus(c, { ok: true, collectedAt: at, durationMs: 0 });
+  assert.deepEqual([await stateOf(`san.${s}`), await stateOf(`cvp.${c}`)], ['ok', 'ok'], '전제');
+  SS.putSnapshot({ deviceId: s, ok: false, error: '접속 실패', collectedAt: at }); CS.putStatus(c, { ok: false, error: '접속 실패', collectedAt: null });
+  const save = (password) => { SAN.saveDevice({ ...SAN.listDevices().find((d) => d.id === s), password }); CVP.saveServer({ ...CVP.getServer(c), password }); };
+  save(P1); assert.deepEqual([await stateOf(`san.${s}`), await stateOf(`cvp.${c}`)], ['ok', 'ok'], '같은 값이면 그대로');
+  save(P2); for (const ref of [`san.${s}`, `cvp.${c}`]) { const r = await rowOf(ref); assert.deepEqual([r.state, r.lastOkAt], ['unverified', 0], ref); }
+});
 
 it('④ CVP 상태 — 저장 시각 뒤에 시작한 성공만 확인됨 · 실패한 주기가 이어 간 성공 시각 · 거부', async () => {
   reset(); const c = mkCvp(); const ref = `cvp.${c}`; const up = CVP.getServerWithSecret(c).updatedAt; const put = (o) => CS.putStatus(c, { ok: true, durationMs: 10, ...o });

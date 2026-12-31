@@ -27,7 +27,7 @@ import { edgeSanSwitchSnapshotFor } from '../../central/sanSwitchEdge.js';
 import { configPullMs as sanPullMs } from '../../agent/sanSwitchConfigPull.js';
 import { isSanDemoId } from '../../mock/demo/sanswitch.js';
 import { listDatacenters, datacentersLoadError } from '../../datacenter/store.js';
-import { credHashOf, isUnreadStop, isAuthFailureText, isPeerRejectText } from '../../util/authGuard.js';
+import { credKeyOf, isUnreadStop, isAuthFailureText, isPeerRejectText } from '../../util/authGuard.js';
 import { credFingerprintParts } from '../../util/credFingerprint.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { numOrNull } from '../../util/numOrNull.js';
@@ -171,10 +171,10 @@ const edgeNote = (st, d) => (isDirect(d) || !t(d.agent) ? '' : `엣지(${t(d.age
 
 /* ── 상태 ────────────────────────────────────────────────────── */
 
-/** 그 자격으로 성공한 때(이 프로세스가 아는 것) — 열쇠는 접속처 + 자격 지문이라 값이 바뀌면 버려진다. */
+/** 그 자격으로 성공한 때(이 프로세스가 아는 것 — 파일에 쓰지 않는다) — 열쇠는 접속처 + 자격의 넓은 지문이라 값이 바뀌면 버려진다. 짧은 지문(credHashOf)이면 길이가 같은 다른 비밀번호가 드물게 겹쳐, 확인한 적 없는 값을 ‘확인됨’ 이라 했다(재현). */
 const _okBy = new Map();
 const okKey = (st, d) => `${st.key}.${d.id}`;
-const okHash = (st, d) => `${lc(st.addrOf(d))}\n${credHashOf(st.credOf(d))}`;
+const okHash = (st, d) => `${lc(st.addrOf(d))}\n${credKeyOf(st.credOf(d))}`;
 function noteOk(st, d, at) { const h = okHash(st, d); const cur = _okBy.get(okKey(st, d)); if (cur?.hash === h && cur.at >= at) return; _okBy.set(okKey(st, d), { hash: h, at }); }
 const okAtOf = (st, d) => { const x = _okBy.get(okKey(st, d)); return x && x.hash === okHash(st, d) ? x.at : 0; };
 
