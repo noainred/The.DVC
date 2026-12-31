@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>구현 단계 · 범위</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1B58B3}a:hover{color:#123E80}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #D5DAE1;border-radius:10px;font-size:14px;line-height:22px;background:#fff}
+.t th,.t td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid #E3E7EC}
+.t thead th{background:#EEF1F5;font-weight:700}
+.t tbody th{font-weight:700}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</helmet>
+<div style="width: 1360px; box-sizing: border-box; padding: 64px; background: #F6F7F9; color: #17202B; font-family: 'Noto Sans KR', system-ui, sans-serif; display: flex; flex-direction: column; gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 13px; line-height: 20px; font-weight: 700; color: #1B58B3">구현 단계 · 범위</div><h1 style="margin: 0; font-size: 28px; line-height: 40px; font-weight: 700">만드는 순서와 하지 않는 것</h1><p style="margin: 0; max-width: 1040px; font-size: 15px; line-height: 24px; color: #525E6C">단계마다 따로 내놓을 수 있습니다. 각 단계는 관련 테스트 · 변이 검증 · 반증 · 화면 확인(1440 · 400)을 거칩니다.</p></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 7%">단계</th><th scope="col" style="width: 45%">내용</th><th scope="col" style="width: 22%">동작 변화</th><th scope="col" style="width: 10%">규모(추정)</th><th scope="col" style="width: 16%">필요한 결정</th></tr></thead>
+<tbody>
+<tr><th scope="row">1</th><td>데이터센터 판정 함수 하나(네 갈래) · 조회 API · 새 화면 「법인 구성」 · CVP 등록 단위의 데이터센터 지정</td><td>새 화면이 생김. 있는 화면은 그대로</td><td>큼</td><td>H1 · H2 · H3 · H4</td></tr>
+<tr><th scope="row">2</th><td>목록 네 곳(물리서버 관리 · 스토리지 모니터링 · SAN 스위치 · PDU)에 데이터센터 열 · 거르기 · CSV 열</td><td>열 하나와 거르기 하나가 늘어남</td><td>중간</td><td>H1</td></tr>
+<tr><th scope="row">3</th><td>물리 서버 귀속을 「법인 + vCenter」 로 · 물리서버 폴더 키 이전(미리 보기 · 사본 · 실행 · 되돌리기) · 엣지 묶음 판 올림 · 범위 규칙</td><td>「법인 미지정」 이던 서버가 법인 직속으로. 폴더는 이전을 실행한 뒤에 바뀜</td><td>큼</td><td>H7 · H8 · H9</td></tr>
+<tr><th scope="row">4</th><td>용어 분류표 · 화면 묶음별 문구 정리 · 스윕 테스트</td><td>글자만 바뀜</td><td>중간(곳이 많음)</td><td>H5 · H6</td></tr>
+<tr><th scope="row">후속 시안</th><td>Bareos 를 법인 › vCenter 두 단으로 보이기 · 법인 직속 서버의 사용률 수집 켜기</td><td>—</td><td>—</td><td>H10</td></tr>
+</tbody>
+</table>
+<p style="margin: 0; font-size: 14px; line-height: 22px; color: #525E6C">1 · 2 단계와 4 단계는 서로 기다리지 않습니다. 3 단계는 1 단계의 판정 함수를 쓰지 않으므로 순서를 바꿀 수 있지만, 권한과 자료 이전이 걸려 있어 따로 내놓습니다.</p>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">범위 밖</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 26%">항목</th><th scope="col" style="width: 74%">까닭</th></tr></thead>
+<tbody>
+<tr><th scope="row">계정 범위에 「법인」 · 「데이터센터」 축을 새로 넣기</th><td>범위는 지금처럼 vCenter · 지역으로 정합니다. 축을 더하면 모든 조회 경로의 판정이 바뀌므로 따로 설계해야 합니다.</td></tr>
+<tr><th scope="row">SSH 로 등록한 서버(서버 정보 · 집중 모니터링 · 베어메탈 스토리지)의 데이터센터</th><td>이 등록부들은 iDRAC 서버와 이어지는 키가 없습니다. 잇는 방법부터 정해야 합니다.</td></tr>
+<tr><th scope="row">VM 목록 화면의 데이터센터 열</th><td>VM 은 vCenter 를 통해 「법인 구성」 에서 대수로 보입니다. 목록 열은 쓰임을 본 뒤 정합니다.</td></tr>
+<tr><th scope="row">코드 식별자 DataCenter 의 이름 바꾸기</th><td>변경 줄이 매우 많고 동작 이득이 없습니다.</td></tr>
+<tr><th scope="row">데이터센터를 이 화면에서 바로 정하기</th><td>정하는 곳은 설정과 랙 실장도 두 곳으로 둡니다. 세 번째 편집 자리를 만들지 않습니다.</td></tr>
+</tbody>
+</table>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">확인하지 못한 것</h2></div>
+<p style="margin: 0; font-size: 14px; line-height: 22px; color: #525E6C">① 운영에서 vCenter 가 둘 이상인 법인의 수, 데이터센터를 정한 장비의 비율, 물리서버 폴더와 등록의 수, 엣지 판 분포는 이 저장소에서 알 수 없습니다. 1 단계의 화면과 3 단계의 미리 보기가 그 수를 보여 줍니다. ② 「뜻에 맞는 키가 vCenter」 라고 본 다섯 곳은 파일 구조와 읽는 코드로 판정했고 소비처 전수 확인은 구현 때 합니다. ③ 스토리지 · SAN · PDU · CVP 화면이 범위 계정을 자르는 규칙이 종류마다 같은지는 확인하지 않았습니다. 1 단계에서 종류별로 읽고, 다르면 구현 전에 알립니다. ④ 랙 원장이 서버가 아닌 장비(스토리지 · 스위치)를 시리얼로 잇는지는 확인하지 않아, 이 시안은 그 장비들에 직접 정한 값만 씁니다. ⑤ 용어 표의 「곳」 수는 정규식으로 센 어림입니다. ⑥ 규모는 코드 분량을 보고 어림한 값입니다.</p>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">앞선 문서와의 관계</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 34%">문서</th><th scope="col" style="width: 66%">이 시안에서</th></tr></thead>
+<tbody>
+<tr><th scope="row">12-19 결정(법인과 데이터센터를 나눔 · 데이터센터 = 랙 실장도의 데이터센터)</th><td>그대로 따릅니다.</td></tr>
+<tr><th scope="row">제안서 4판(데이터센터 = 물리 위치 · 서비스 = 위치와 무관한 묶음)</th><td>그대로 따릅니다.</td></tr>
+<tr><th scope="row">서비스 인벤토리 결정(서비스 = vCenter 바로 아래 폴더)</th><td>「서비스」 의 뜻으로 삼습니다(H5).</td></tr>
+<tr><th scope="row">11-13 법인 모델 시안(PR 1039 · 법인 › 서비스)</th><td>귀속 쌍 · 폴더 키 이전 · 범위 규칙을 가져왔습니다. 「서비스 = vCenter」 라는 용어는 뒤에 정해진 서비스 인벤토리 결정과 겹쳐 H5 로 다시 여쭙니다. Bareos · 사용률 수집 부분은 후속 시안으로 남깁니다(H10).</td></tr>
+</tbody>
+</table>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":1592}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
