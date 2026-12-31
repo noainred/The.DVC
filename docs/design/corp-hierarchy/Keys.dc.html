@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>저장 키 이전</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1B58B3}a:hover{color:#123E80}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #D5DAE1;border-radius:10px;font-size:14px;line-height:22px;background:#fff}
+.t th,.t td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid #E3E7EC}
+.t thead th{background:#EEF1F5;font-weight:700}
+.t tbody th{font-weight:700}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</helmet>
+<div style="width: 1360px; box-sizing: border-box; padding: 64px; background: #F6F7F9; color: #17202B; font-family: 'Noto Sans KR', system-ui, sans-serif; display: flex; flex-direction: column; gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 13px; line-height: 20px; font-weight: 700; color: #1B58B3">저장 키 이전</div><h1 style="margin: 0; font-size: 28px; line-height: 40px; font-weight: 700">물리서버 폴더의 키를 vCenter 에서 법인으로</h1><p style="margin: 0; max-width: 1040px; font-size: 15px; line-height: 24px; color: #525E6C">귀속을 「법인 + vCenter」 로 바꾸는 것과 폴더 키를 옮기는 것은 한 판에서 함께 나갑니다. 하나만 바꾸면 등록이 어긋난 것으로 보이기 때문입니다.</p></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">무엇을 옮기고 무엇을 두는지(H7)</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 30%">대상</th><th scope="col" style="width: 14%">지금 키</th><th scope="col" style="width: 18%">바꾼 뒤</th><th scope="col" style="width: 38%">까닭</th></tr></thead>
+<tbody>
+<tr><th scope="row">물리서버 폴더(폴더 · 규칙 · 설정)</th><td>vCenter</td><td>법인</td><td>폴더는 법인의 물리 서버를 묶는 것입니다. vCenter 키로는 법인 직속 서버를 넣을 수 없습니다.</td></tr>
+<tr><th scope="row">물리서버 폴더 등록(서버 → 폴더)</th><td>vCenter</td><td>법인</td><td>위와 같은 판에서 함께 옮깁니다.</td></tr>
+<tr><th scope="row">엣지로 내려가는 폴더 묶음</th><td>vCenter</td><td>법인(판 번호 올림)</td><td>옛 판 엣지는 새 묶음을 받지 않고 마지막으로 받은 사본을 계속 보입니다.</td></tr>
+<tr><th scope="row">서비스 맵 · VM DNS 정책 · 사용률 켬 · 조정값</th><td>vCenter</td><td>vCenter(그대로)</td><td>내용이 원래 vCenter 단위입니다. 파일의 필드 이름(corps)은 두고, 읽는 코드에 vCenter 임을 밝힌 접근 함수를 둡니다.</td></tr>
+<tr><th scope="row">vCenter 를 법인에 넣지 않은 경우</th><td>vCenter</td><td>옮기지 않고 남김</td><td>미리 보기에 「법인 미배정」 으로 보이고 설정 링크를 줍니다. 법인을 자동으로 만들지 않습니다.</td></tr>
+</tbody>
+</table>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">이전 절차(H8)</h2>
+<p style="margin: 0; font-size: 15px; line-height: 24px; color: #525E6C">전체 범위 관리자만 실행합니다. 실행 전에는 지금처럼 동작합니다.</p></div>
+<div style="position: relative; height: 130px">
+<svg role="img" aria-label="1 미리 보기 다음 2 사본" width="24" height="8" viewBox="0 0 24 8" preserveAspectRatio="none" style="position: absolute; left: 226px; top: 18px; width: 24px; height: 8px; overflow: visible; fill: none; stroke: #6B7684; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7684" stroke="none" style="stroke: none; fill: #6B7684; fill: context-stroke"/></marker></defs><path d="M 0 4 L 20 4" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="2 사본 다음 3 실행" width="24" height="8" viewBox="0 0 24 8" preserveAspectRatio="none" style="position: absolute; left: 478px; top: 18px; width: 24px; height: 8px; overflow: visible; fill: none; stroke: #6B7684; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7684" stroke="none" style="stroke: none; fill: #6B7684; fill: context-stroke"/></marker></defs><path d="M 0 4 L 20 4" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<svg role="img" aria-label="3 실행 다음 4 확인" width="24" height="8" viewBox="0 0 24 8" preserveAspectRatio="none" style="position: absolute; left: 730px; top: 18px; width: 24px; height: 8px; overflow: visible; fill: none; stroke: #6B7684; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7684" stroke="none" style="stroke: none; fill: #6B7684; fill: context-stroke"/></marker></defs><path d="M 0 4 L 20 4" marker-end="url(#dc-arrow-head-filled-3)"></path></svg>
+<svg role="img" aria-label="확인 뒤 필요하면 되돌리기" width="24" height="8" viewBox="0 0 24 8" preserveAspectRatio="none" style="position: absolute; left: 982px; top: 18px; width: 24px; height: 8px; overflow: visible; fill: none; stroke: #6B7684; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 6 6"><defs><marker id="dc-arrow-head-filled-4" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7684" stroke="none" style="stroke: none; fill: #6B7684; fill: context-stroke"/></marker></defs><path d="M 0 4 L 20 4" marker-end="url(#dc-arrow-head-filled-4)"></path></svg>
+<div style="position: absolute; left: 0px; top: 0px; width: 224px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #EEF3FB; border: 1px solid #B9C7DD; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span><b>1 미리 보기</b></span></div>
+<div style="position: absolute; left: 252px; top: 0px; width: 224px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #EEF3FB; border: 1px solid #B9C7DD; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span><b>2 사본</b></span></div>
+<div style="position: absolute; left: 504px; top: 0px; width: 224px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #EEF3FB; border: 1px solid #B9C7DD; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span><b>3 실행</b></span></div>
+<div style="position: absolute; left: 756px; top: 0px; width: 224px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #EEF3FB; border: 1px solid #B9C7DD; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span><b>4 확인</b></span></div>
+<div style="position: absolute; left: 1008px; top: 0px; width: 224px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #FBF6F0; border: 1px solid #E7C9A5; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span><b>5 되돌리기</b></span></div>
+<div style="position: absolute; left: 4px; top: 56px; width: 216px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">옮길 폴더 · 등록 수<br>합쳐지는 폴더<br>남는 것(법인 없는 vCenter)</div>
+<div style="position: absolute; left: 256px; top: 56px; width: 216px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">두 파일을 실행 전 모습으로<br>따로 저장</div>
+<div style="position: absolute; left: 508px; top: 56px; width: 216px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">한 번에 두 파일 모두<br>도중 실패하면 원래대로</div>
+<div style="position: absolute; left: 760px; top: 56px; width: 216px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">옮긴 뒤 등록 수 대조<br>어긋난 등록 0 인지</div>
+<div style="position: absolute; left: 1012px; top: 56px; width: 216px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">사본으로 되돌림<br>되돌린 뒤 한 등록은 미리 보기에 표시</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">미리 보기 화면 예시</h2></div>
+<div style="box-sizing: border-box; padding: 20px; background: #0a0e17; border-radius: 14px; color: #e6edf6; font-size: 13px; line-height: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0"><div style="display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: flex-end"><div><div style="font-size: 16px; line-height: 24px; font-weight: 700">물리서버 폴더를 법인 단위로 옮기기</div><div style="color: #8b9bb4">미리 보기 · 아직 아무것도 바뀌지 않았습니다</div></div><div style="display: flex; flex-wrap: wrap; gap: 8px"><button type="button" style="font: inherit; font-size: 13px; line-height: 20px; padding: 5px 12px; border-radius: 8px; border: 1px solid #243049; background: #1a2236; color: #8b9bb4; white-space: nowrap">사본 내려받기</button><button type="button" style="font: inherit; font-size: 13px; line-height: 20px; padding: 5px 12px; border-radius: 8px; border: 1px solid #3b82f6; background: #1d2c4d; color: #e6edf6; white-space: nowrap">옮기기 실행</button></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><div style="flex: 1 1 150px; min-width: 0; box-sizing: border-box; padding: 10px 12px; background: #1a2236; border: 1px solid #243049; border-radius: 10px"><div style="color: #8b9bb4; font-size: 12px; line-height: 18px">옮길 폴더</div><div style="font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums">86</div></div><div style="flex: 1 1 150px; min-width: 0; box-sizing: border-box; padding: 10px 12px; background: #1a2236; border: 1px solid #243049; border-radius: 10px"><div style="color: #8b9bb4; font-size: 12px; line-height: 18px">옮길 등록</div><div style="font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums">1,204</div></div><div style="flex: 1 1 150px; min-width: 0; box-sizing: border-box; padding: 10px 12px; background: #1a2236; border: 1px solid #243049; border-radius: 10px"><div style="color: #8b9bb4; font-size: 12px; line-height: 18px">합쳐지는 폴더</div><div style="font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums">3</div><div style="color: #8b9bb4; font-size: 12px; line-height: 16px">같은 경로</div></div><div style="flex: 1 1 150px; min-width: 0; box-sizing: border-box; padding: 10px 12px; background: #1a2236; border: 1px solid #243049; border-radius: 10px"><div style="color: #8b9bb4; font-size: 12px; line-height: 18px">남는 vCenter</div><div style="font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums">1</div><div style="color: #8b9bb4; font-size: 12px; line-height: 16px">법인 미배정</div></div><div style="flex: 1 1 150px; min-width: 0; box-sizing: border-box; padding: 10px 12px; background: #1a2236; border: 1px solid #243049; border-radius: 10px"><div style="color: #8b9bb4; font-size: 12px; line-height: 18px">새로 넣을 수 있는 서버</div><div style="font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums">37</div><div style="color: #8b9bb4; font-size: 12px; line-height: 16px">법인 직속</div></div></div><div style="overflow-x: auto; border: 1px solid #243049; border-radius: 10px"><table style="min-width: 720px; width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; color: #e6edf6">
+<thead><tr><th scope="col" style="padding: 8px 12px; text-align: left; font-weight: 600; color: #8b9bb4; background: #0f1626; border-bottom: 1px solid #243049; white-space: nowrap; width: 16%">법인 <span aria-hidden="true" style="color: #5d6b85">↕</span></th><th scope="col" style="padding: 8px 12px; text-align: left; font-weight: 600; color: #8b9bb4; background: #0f1626; border-bottom: 1px solid #243049; white-space: nowrap; width: 18%">vCenter <span aria-hidden="true" style="color: #5d6b85">↕</span></th><th scope="col" style="padding: 8px 12px; text-align: left; font-weight: 600; color: #8b9bb4; background: #0f1626; border-bottom: 1px solid #243049; white-space: nowrap; width: 26%">폴더 <span aria-hidden="true" style="color: #5d6b85">↕</span></th><th scope="col" style="padding: 8px 12px; text-align: left; font-weight: 600; color: #8b9bb4; background: #0f1626; border-bottom: 1px solid #243049; white-space: nowrap; width: 10%">등록 <span aria-hidden="true" style="color: #5d6b85">↕</span></th><th scope="col" style="padding: 8px 12px; text-align: left; font-weight: 600; color: #8b9bb4; background: #0f1626; border-bottom: 1px solid #243049; white-space: nowrap; width: 30%">옮긴 뒤 <span aria-hidden="true" style="color: #5d6b85">↕</span></th></tr></thead>
+<tbody>
+<tr><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">vc-pl-mes</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">생산\MES</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">42</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인 › 생산\MES <span style="display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid #f59e0b; color: #f59e0b; font-size: 12px; line-height: 20px; white-space: nowrap">합침</span></td></tr>
+<tr><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">vc-pl-erp</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">생산\MES</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">6</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인 › 생산\MES <span style="display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid #f59e0b; color: #f59e0b; font-size: 12px; line-height: 20px; white-space: nowrap">합침</span></td></tr>
+<tr><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">vc-pl-erp</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">재무</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">18</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">폴란드 법인 › 재무</td></tr>
+<tr><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">미국 법인</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">vc-us-eng</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">설계\해석</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">64</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">미국 법인 › 설계\해석</td></tr>
+<tr><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top"><span style="color: #f59e0b">법인 미배정</span></td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">vc-lab-01</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">시험</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">5</td><td style="padding: 8px 12px; border-bottom: 1px solid #1f2a40; vertical-align: top">옮기지 않음 <span style="display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid #8b9bb4; color: #8b9bb4; font-size: 12px; line-height: 20px; white-space: nowrap">남김</span></td></tr>
+</tbody>
+</table></div></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">예외와 처리</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 30%">상황</th><th scope="col" style="width: 44%">처리</th><th scope="col" style="width: 26%">화면 표시</th></tr></thead>
+<tbody>
+<tr><th scope="row">같은 법인의 두 vCenter 에 같은 경로 폴더(H9)</th><td>하나로 합칩니다. 서버는 한 폴더에만 들어가므로 등록은 겹치지 않습니다. 자동 규칙이 같은 값이면 하나만 남깁니다.</td><td>미리 보기의 「합침」 줄</td></tr>
+<tr><th scope="row">합친 뒤 법인당 폴더 · 등록 상한을 넘음</th><td>실행하지 않습니다. 조용히 자르지 않습니다.</td><td>넘는 법인과 수</td></tr>
+<tr><th scope="row">두 파일 중 하나가 손상</th><td>미리 보기부터 막습니다(지금 규칙과 같음).</td><td>손상 안내</td></tr>
+<tr><th scope="row">실행 도중 실패</th><td>두 파일을 실행 전 모습으로 둡니다. 절반만 옮긴 상태를 남기지 않습니다.</td><td>실패 사유</td></tr>
+<tr><th scope="row">옛 판 엣지</th><td>새 묶음을 받지 못하고 마지막 사본을 보입니다. 엣지 화면에 받은 시각이 보입니다.</td><td>중앙에 「옛 판 엣지 N대」</td></tr>
+<tr><th scope="row">범위 계정</th><td>법인의 vCenter 를 전부 가진 계정만 법인 직속 서버와 법인 폴더 전체를 봅니다. 일부만 가진 계정은 자기 vCenter 의 서버와 그 서버가 든 폴더만 보고 폴더를 고칠 수 없습니다.</td><td>합계에 「일부만 보임」</td></tr>
+<tr><th scope="row">되돌린 뒤 다시 실행</th><td>다시 미리 보기부터 합니다. 되돌리기는 이전 뒤에 한 등록을 잃을 수 있어 그 수를 먼저 보입니다.</td><td>잃는 등록 수</td></tr>
+<tr><th scope="row">통합 백업 · 복원</th><td>옛 모양의 백업을 복원하면 「이전 전」 상태로 인식하고 다시 미리 보기를 안내합니다.</td><td>이전 상태 표시</td></tr>
+</tbody>
+</table>
+<p style="margin: 0; font-size: 14px; line-height: 22px; color: #525E6C">범위 계정 줄은 지금보다 좁아지는 쪽입니다. 지금은 vCenter 하나가 폴더 한 벌이라 그 vCenter 를 가진 계정이 폴더를 고칩니다. 바꾼 뒤 법인의 vCenter 를 일부만 가진 계정은 폴더를 고칠 수 없게 됩니다. 넓히는 쪽(하나라도 가지면 고침)은 다른 vCenter 의 서버 이름이 보이게 되어 추천하지 않습니다.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":2043}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

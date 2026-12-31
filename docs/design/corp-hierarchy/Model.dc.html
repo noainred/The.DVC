@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>제안 모델</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1B58B3}a:hover{color:#123E80}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #D5DAE1;border-radius:10px;font-size:14px;line-height:22px;background:#fff}
+.t th,.t td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid #E3E7EC}
+.t thead th{background:#EEF1F5;font-weight:700}
+.t tbody th{font-weight:700}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</helmet>
+<div style="width: 1360px; box-sizing: border-box; padding: 64px; background: #F6F7F9; color: #17202B; font-family: 'Noto Sans KR', system-ui, sans-serif; display: flex; flex-direction: column; gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 13px; line-height: 20px; font-weight: 700; color: #1B58B3">제안 모델</div><h1 style="margin: 0; font-size: 28px; line-height: 40px; font-weight: 700">법인 › 데이터센터 › vCenter 와 물리 장비</h1><p style="margin: 0; max-width: 1040px; font-size: 15px; line-height: 24px; color: #525E6C">낱말 네 개가 뜻을 하나씩만 갖습니다. 서비스는 위치 계층에 넣지 않고 vCenter 아래 폴더의 뜻으로 둡니다(H5).</p></div>
+<div style="position: relative; height: 470px">
+<div style="position: absolute; left: 0px; top: 0px; width: 1232px; height: 470px; box-sizing: border-box; background: #ffffff; border: 1px solid #D5DAE1; border-radius: 14px"></div>
+<div style="position: absolute; left: 24px; top: 52px; width: 720px; height: 394px; box-sizing: border-box; background: #F3F6FB; border: 1px solid #B9C7DD; border-radius: 14px"></div>
+<div style="position: absolute; left: 48px; top: 100px; width: 330px; height: 322px; box-sizing: border-box; background: #ffffff; border: 1px solid #D5DAE1; border-radius: 14px"></div>
+<div style="position: absolute; left: 402px; top: 100px; width: 318px; height: 322px; box-sizing: border-box; background: #ffffff; border: 1px solid #D5DAE1; border-radius: 14px"></div>
+<div style="position: absolute; left: 768px; top: 52px; width: 440px; height: 118px; box-sizing: border-box; background: #FBF6F0; border: 1px solid #E7C9A5; border-radius: 14px"></div>
+<div style="position: absolute; left: 768px; top: 186px; width: 440px; height: 260px; box-sizing: border-box; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 14px"></div>
+<div style="position: absolute; left: 68px; top: 144px; width: 290px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span>ESXi 호스트</span></div>
+<div style="position: absolute; left: 68px; top: 200px; width: 290px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span>VM</span></div>
+<div style="position: absolute; left: 68px; top: 268px; width: 290px; height: 130px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #FFF7ED; border: 1px solid #E7C9A5; border-radius: 10px; font-size: 14px; line-height: 22px; color: #7A3A08"><span><b>서비스</b> = 이 vCenter 바로 아래 폴더<br>(서비스 인벤토리 · 위치와 무관한 묶음)</span></div>
+<div style="position: absolute; left: 422px; top: 144px; width: 278px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span>물리 서버(iDRAC · iLO)</span></div>
+<div style="position: absolute; left: 422px; top: 200px; width: 278px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span>스토리지 · SAN 스위치</span></div>
+<div style="position: absolute; left: 422px; top: 256px; width: 278px; height: 44px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: #F6F7F9; border: 1px solid #D5DAE1; border-radius: 10px; font-size: 14px; line-height: 22px; color: #17202B"><span>PDU · 네트워크(CVP)</span></div>
+<div style="position: absolute; left: 20px; top: 14px; font-size: 15px; line-height: 22px; font-weight: 700; color: #17202B">법인(저장소의 DataCenter 묶음) 예: 폴란드 법인</div>
+<div style="position: absolute; left: 44px; top: 66px; font-size: 15px; line-height: 22px; font-weight: 700; color: #1B58B3">데이터센터(랙 실장도의 데이터센터) 예: 브로츠와프 A동</div>
+<div style="position: absolute; left: 68px; top: 114px; font-size: 15px; line-height: 22px; font-weight: 700; color: #17202B">vCenter(+ 그 vCenter 의 Bareos)</div>
+<div style="position: absolute; left: 422px; top: 114px; font-size: 15px; line-height: 22px; font-weight: 700; color: #17202B">물리 장비</div>
+<div style="position: absolute; left: 422px; top: 316px; width: 278px; font-size: 13px; line-height: 20px; font-weight: 400; color: #525E6C">물리 서버가 ESXi 호스트이기도 하면 두 칸에 같은 장비로 이어 보입니다(서비스 태그).</div>
+<div style="position: absolute; left: 788px; top: 66px; font-size: 15px; line-height: 22px; font-weight: 700; color: #B4500B">데이터센터 미지정</div>
+<div style="position: absolute; left: 788px; top: 90px; width: 400px; font-size: 14px; line-height: 21px; font-weight: 400; color: #17202B">법인은 알지만 데이터센터를 정하지 않은 장비. 0 으로 치지 않고 따로 셉니다.</div>
+<div style="position: absolute; left: 788px; top: 200px; font-size: 15px; line-height: 22px; font-weight: 700; color: #17202B">법인 직속 물리 서버</div>
+<div style="position: absolute; left: 788px; top: 224px; width: 400px; font-size: 14px; line-height: 21px; font-weight: 400; color: #17202B">법인은 알지만 어느 vCenter 에도 속하지 않는 서버. 지금은 법인에 vCenter 가 둘 이상이면 「법인 미지정」 으로 빠집니다. 바꾼 뒤에는 그 법인 아래에 놓이고 물리서버 폴더에 넣을 수 있습니다.</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">장비의 데이터센터를 정하는 순서(H2)</h2>
+<p style="margin: 0; font-size: 15px; line-height: 24px; color: #525E6C">판정은 서버의 한 함수에 둡니다. 화면과 내보내기는 그 결과만 씁니다.</p></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 18%">장비</th><th scope="col" style="width: 24%">1순위</th><th scope="col" style="width: 22%">2순위</th><th scope="col" style="width: 18%">3순위</th><th scope="col" style="width: 18%">없으면</th></tr></thead>
+<tbody>
+<tr><th scope="row">물리 서버</th><td>랙 실장도에 꽂힌 자리(서비스 태그로 이음)</td><td>그 서버를 찾은 iDRAC 스캔 대역의 데이터센터</td><td>ESXi 호스트이면 그 vCenter 의 데이터센터</td><td>데이터센터 미지정</td></tr>
+<tr><th scope="row">스토리지 · SAN 스위치 · PDU</th><td>장비에 직접 정한 값(지금 저장되는 값)</td><td></td><td></td><td>데이터센터 미지정</td></tr>
+<tr><th scope="row">vCenter</th><td>vCenter 에 직접 정한 값(지금 저장되는 값)</td><td></td><td></td><td>데이터센터 미지정</td></tr>
+<tr><th scope="row">ESXi 호스트 · VM</th><td>호스트가 물리 서버로 이어지면 그 서버의 판정</td><td>그 vCenter 의 데이터센터</td><td></td><td>데이터센터 미지정</td></tr>
+<tr><th scope="row">네트워크 장비(CVP)</th><td>CVP 등록 단위로 직접 정한 값(새로 더함)</td><td></td><td></td><td>데이터센터 미지정</td></tr>
+</tbody>
+</table>
+<p style="margin: 0; font-size: 14px; line-height: 22px; color: #525E6C">랙을 1순위로 둔 까닭: 랙 원장은 사람이 장비 한 대의 실제 자리를 적은 값입니다. 스캔 대역은 주소 묶음이라 두 건물에 걸칠 수 있고, vCenter 는 클러스터가 두 건물에 걸칠 수 있어 가장 약한 근거입니다.</p>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">결과는 네 갈래로 따로 셉니다</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 16%">갈래</th><th scope="col" style="width: 44%">언제</th><th scope="col" style="width: 40%">화면 표시</th></tr></thead>
+<tbody>
+<tr><th scope="row"><span style="display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid #1E7A46; color: #1E7A46; font-size: 12px; line-height: 20px; font-weight: 700">지정</span></th><td>출처가 하나이거나 출처끼리 값이 같을 때</td><td>데이터센터 이름과 근거(랙 원장 · 스캔 대역 · vCenter · 직접 지정)</td></tr>
+<tr><th scope="row"><span style="display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid #B4500B; color: #B4500B; font-size: 12px; line-height: 20px; font-weight: 700">미지정</span></th><td>읽을 것은 다 읽었는데 어느 출처에도 값이 없을 때</td><td>「데이터센터 미지정」 가지와 대수. 설정으로 가는 링크</td></tr>
+<tr><th scope="row"><span style="display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid #B3261E; color: #B3261E; font-size: 12px; line-height: 20px; font-weight: 700">위치 어긋남</span></th><td>출처끼리 값이 다를 때(H3)</td><td>순위 높은 값 아래에 세고, 어긋난 두 값을 나란히 보이는 목록 제공. 자동으로 고치지 않습니다</td></tr>
+<tr><th scope="row"><span style="display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid #525E6C; color: #525E6C; font-size: 12px; line-height: 20px; font-weight: 700">모름</span></th><td>랙 원장이나 데이터센터 저장소를 읽지 못했을 때</td><td>대수만 따로 세고 값은 보이지 않습니다. 「미지정」 에도 「지정」 에도 넣지 않습니다</td></tr>
+</tbody>
+</table>
+<div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 22px; line-height: 32px; font-weight: 700">물리 서버 귀속(키 이전의 전제)</h2></div>
+<table class="t">
+<thead><tr><th scope="col" style="width: 30%">아는 것</th><th scope="col" style="width: 35%">지금</th><th scope="col" style="width: 35%">바꾼 뒤</th></tr></thead>
+<tbody>
+<tr><th scope="row">vCenter 까지 아는 서버(사람 지정 · ESXi 호스트와 같은 장비 · 등록 값)</th><td>그 vCenter 로 귀속</td><td>법인 = 그 vCenter 의 법인, vCenter = 그대로. 달라지지 않습니다</td></tr>
+<tr><th scope="row">법인만 아는 서버(스캔 대역의 법인 · 올린 엣지의 법인)</th><td>법인의 vCenter 가 정확히 하나일 때만 귀속. 아니면 「법인 미지정」</td><td>법인 직속. 법인에 vCenter 가 몇이든 그 법인 아래에 놓입니다</td></tr>
+<tr><th scope="row">둘 다 모르는 서버</th><td>법인 미지정</td><td>법인 미지정(그대로)</td></tr>
+</tbody>
+</table>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":1854}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
