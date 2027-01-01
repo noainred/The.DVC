@@ -16,7 +16,8 @@ import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolSettled } from '../util/pool.js';
 import { loadSettings, onSettingsChange, directorConn, jobDirectorId, settingsLoadError } from './settings.js';
-import { pendingWork, applyRunRow, applyRestoreRow, listJobs, jobDigests, patchJob, inBatch, notePendingMiss, retiredNames, forgetRetired } from './registry.js';
+import { pendingWork, applyRunRows, applyRestoreRow, listJobs, jobDigests, patchJob, inBatch, notePendingMiss, retiredNames, forgetRetired } from './registry.js';
+import { statusOf, isFinalStatus } from './names.js';
 import { finishRestores } from './restoreFinish.js';   // v2.861 복원 마무리(NIC 끊기) — Director 에 접속하지 않는다
 import { onDirector, relayToEdge, isDemoActive, effectiveSettings, createBackupTarget } from './service.js';
 import { hasPending } from './edgeOps.js';
@@ -36,6 +37,8 @@ let _last = { ...EMPTY_LAST };
 let _byDir = new Map();
 let _timer = null;
 const _rot = new Map();   // v2.822: 시한으로 잘린 틱이 목록 뒤쪽을 굶기지 않게 시작 위치를 돌린다(Director 마다)
+/** Director 마다 마지막 대조 { at(포탈 시계), open: Map(잡 이름 → 그때 끝나지 않은 jobid 들) } — v3.141.0. 메모리만(재시작하면 첫 대조까지 모른다). */
+const _watch = new Map();
 // v2.822.3(C2-3·P2-5): 대조를 앞당겨야 할 Director(자동 설정의 reload 가 꺼 둔 잡을 다시 켰다 · 시한에 잘려 대조를 못 끝냈다).
 const _reconcileDue = new Set();
 const _dueSeq = new Map();   // v2.823 검토(P9): Director 별 대조 요청 번호 — 조회 중에 들어온 요청을 끝에서 지우지 않게
@@ -145,21 +148,32 @@ function applyPoll({ d, base, rot, slice, mine, retired, live, due, seq, reconci
         // 카탈로그에 없거나(재시작·다른 Director) 이름이 다른 행은 이 실행이 아니다 — 연속이면 추적을 멈춘다(P5)
         //   복원은 복원 잡(type R)이어야 한다(W15 — jobid 재사용으로 남의 백업 행을 반영하지 않게)
         if (!row || (w.kind === 'backup' && row.name && w.job && row.name !== w.job) || (w.kind === 'restore' && row.type && row.type !== 'R')) { notePendingMiss(w.id, w.kind, w.jobid); continue; }
-        if (w.kind === 'backup' ? applyRunRow(w.id, row) : applyRestoreRow(w.id, row)) updated += 1;
+        if (w.kind === 'backup' ? applyRunRows(w.id, [row], { epoch: w.epoch }) : applyRestoreRow(w.id, row)) updated += 1;
       }
     }
     if (r.reconciled) {
       const states = new Map(r.states || []);
-      const newest = new Map();
+      const byName = new Map(); const open = new Map(); const ended = new Set();
       for (const row of r.recent || []) {
         if (row.type && row.type !== 'B') continue;   // Copy(C)·Migration(M) 행은 같은 이름을 쓰지만 이 잡의 백업 실행이 아니다(C9)
-        const cur = newest.get(row.name); if (!cur || cur.jobid < row.jobid) newest.set(row.name, row);
+        const a = byName.get(row.name); if (a) a.push(row); else byName.set(row.name, [row]);
+        if (inProgress(row.status)) open.set(row.name, [...(open.get(row.name) || []), row.jobid]);
+        else if (isFinalStatus(row.status)) ended.add(row.jobid);
       }
+      const before = _watch.get(d.id);
+      // 대상이 없어 최근 실행을 묻지 않았으면(recent:false) 본 것이 아니다 · 시각은 조회를 시작한 때(엣지 대행은 회신이 늦게 온다)
+      if (mine.length) _watch.set(d.id, { at: base.at, open, ended }); else _watch.delete(d.id);
       for (const j of mine) {
         const missing = !states.has(j.bareosJob);
         if (states.size > 0 && missing !== !!j.missingInDirector) patchJob(j.id, { missingInDirector: missing });   // 빈 응답으로 전부 '없음' 칠하지 않는다
-        const row = newest.get(j.bareosJob);
-        if (row) applyRunRow(j.id, row);
+        const rows = (byName.get(j.bareosJob) || []).sort((a, b) => a.jobid - b.jobid);
+        // v3.141.0(반증 — 재현): 가장 새 실행만 넣으면, 도는 실행 뒤에 다른 실행이 줄을 섰을 때 먼저 돈 실행의 결과(실패 · 성공 시각)가 원장에 영영 없었다.
+        //   지난 대조 때 있던 대상이면 그 뒤에 끝난 것을 모두 넣는다. 지난 대조가 없거나(재시작) 그 뒤에 등록한 대상이면 원장이 아는 실행보다 새 것만 —
+        //   등록하기 전의 실패까지 넣으면 메일로 쏟아진다.
+        const known = new Set((j.recentRuns || []).map((x) => x.jobid)); const min = known.size ? Math.min(...known) : Infinity;
+        const seenBefore = !!before && (Number(j.createdAt) || 0) <= before.at;
+        const fresh = (x) => isFinalStatus(x.status) && !known.has(x.jobid) && !before?.ended.has(x.jobid) && (seenBefore || x.jobid > min);
+        applyRunRows(j.id, rows.filter((x, i) => i === rows.length - 1 || fresh(x)), { epoch: j.runsEpoch });
       }
     }
   });
@@ -185,6 +199,35 @@ function applyPoll({ d, base, rot, slice, mine, retired, live, due, seq, reconci
     if (trigger === 'timer') console.warn(`[bareos] ‘${d.name}’ ${out.error}`);
   }
   return out;
+}
+
+const inProgress = (code) => ['running', 'queued', 'waiting'].includes(statusOf(code));
+/**
+ * 이 대상의 백업이 지금 도는가(Director 의 대기열 포함) — true · false · **null(모름)**. 공개 API 의 잡 목록이 쓴다.
+ *   포탈이 보낸 실행(pending)은 끝을 볼 때까지 true 다(실행 요청도 그동안 막는다). 그 밖의 실행(Bareos 스케줄)은 대조로만 안다 — 대조가 WATCH_CYCLES 번 거를 만큼
+ *   없었으면(Director 끊김 · 인증 정지 · 재시작 직후 · 설정 못 읽음) '안 돈다' 가 아니라 모름이다. 틱은 가장 느린 Director 를 기다리므로 한 틱에 1분을 더 준다.
+ * @param {object} d  registry.jobDigests() 의 한 건 또는 getJob() 의 사본
+ */
+const WATCH_CYCLES = 1.5;
+export function backupRunning(d, now = Date.now()) { return runningJudge(now)(d); }
+/** 여러 대상을 볼 때 — 설정은 한 번만 읽는다(대상마다 읽으면 3,000건에 30ms). */
+export function runningJudge(now = Date.now()) {
+  let dirs = null; let maxAge = 0;
+  try {
+    if (!settingsLoadError()) {
+      const s = loadSettings();
+      maxAge = WATCH_CYCLES * RECONCILE_EVERY * ((s.defaults.pollIntervalSec || 60) + 60) * 1000;
+      dirs = isDemoActive(s) ? effectiveSettings() : s;
+    }
+  } catch { dirs = null; }
+  return (d) => {
+    if (d.pending?.jobid) return true;
+    const w = dirs && _watch.get(jobDirectorId(d, dirs));
+    if (!w || now - w.at >= maxAge) return null;
+    const done = new Set([...(d.recentRuns || d.finishedRuns || []), d.lastRun].filter((r) => r && isFinalStatus(r.status)).map((r) => r.jobid));
+    if ((w.open.get(d.bareosJob) || []).some((id) => !done.has(id))) return true;
+    return d.lastRun && !isFinalStatus(d.lastRun.status) ? null : false;   // 끝을 못 본 채 Director 목록에서 사라졌거나 모르는 상태
+  };
 }
 
 /**
@@ -304,4 +347,4 @@ export function startBareosPoller() {
 let _budgetForTest = null;
 /** 테스트 전용 — Director 시한 예산(실제 경로의 하한 30초를 기다리지 않게). null 이면 원래 식. */
 export function _setPollBudgetForTest(ms) { _budgetForTest = ms; }
-export function _resetPollerForTest() { _busy = false; _tick = 0; _last = { ...EMPTY_LAST }; _byDir = new Map(); _rot.clear(); _reconcileDue.clear(); _dueSeq.clear(); _reconcileAll = false; }
+export function _resetPollerForTest() { _busy = false; _tick = 0; _last = { ...EMPTY_LAST }; _byDir = new Map(); _watch.clear(); _rot.clear(); _reconcileDue.clear(); _dueSeq.clear(); _reconcileAll = false; }

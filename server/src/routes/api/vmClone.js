@@ -20,13 +20,11 @@ import { listNfsDs, getNfsDs, createNfsDs, deleteNfsDs, nfsDsLoadError } from '.
 import { targetsNow, dispatchVmOp } from '../../vmclone/opDispatch.js';
 import { mountUseView, mountUseDenied, setMountUse, corpMountsLoadError } from '../../vmclone/corpMounts.js';
 import { rpoOf } from '../../vmclone/rpo.js';
+import { mergeJobView, clampRunTimes } from '../../vmclone/jobState.js';
 
 /** v2.795 — 잡 화면용 RPO 판정. 엣지 위임 잡의 이력 시각은 보고 수신 시각으로 자른다(시계가 앞선 엣지가 '최근 성공' 을 미래로 만들지 않게). */
 export function jobRpoView(v, edge, now = Date.now()) {
-  const recvAt = Number(edge?.at) || 0;
-  const clamp = (r) => (r && recvAt ? { ...r, at: Math.min(Number(r.at) || 0, recvAt) } : r);
-  const src = edge ? { ...v, history: (v.history || []).map(clamp), lastRun: clamp(v.lastRun) } : v;
-  return rpoOf(src, now);
+  return rpoOf(edge ? clampRunTimes(v, edge.at) : v, now);
 }
 import { validateRestoreSpec, VERIFY_TIMEOUT_MIN } from '../../vmclone/vsOps.js';
 import {
@@ -76,25 +74,6 @@ export function edgeMountsView(mounts, { full }) {
     id: m.id, label: full ? m.label : `NFS 마운트 ${m.id}`, mounted: !!m.mounted,
     ...(m.freeBytes != null ? { freeBytes: m.freeBytes } : {}), ...(m.totalBytes != null ? { totalBytes: m.totalBytes } : {}),
   }));
-}
-
-/** 잡 + 실행 위치 → 화면용 잡(엣지 위임 잡은 엣지가 보고한 실행 상태를 싣는다 — 중앙 정의에는 실행 상태가 없다). */
-export function mergeJobView(job, target, edge) {
-  const tg = target || { where: 'none', reason: '이 vCenter 의 등록 정보를 찾을 수 없습니다' };
-  if (tg.where === 'local') return { ...job, history: job.history || [], exec: { where: 'local' } };
-  const st = tg.where === 'edge' ? edge?.jobs?.get?.(job.id) : null;
-  const run = edge?.runner?.running;
-  return {
-    ...job,
-    lastRun: st?.lastRun || null, history: st?.history || [], clones: st?.clones || [],
-    ...(st?.running ? { running: { at: 0 } } : {}),
-    ...(st?.verifying ? { verifying: { at: 0 } } : {}),
-    exec: {
-      where: tg.where, agent: tg.agent || '', ...(tg.reason ? { reason: tg.reason } : {}),
-      reportedAt: edge?.at || null, reported: !!st, ...(st?.problem ? { problem: st.problem } : {}),
-      ...(run && run.jobId === job.id ? { runningPhase: run.phase, runningKind: run.kind, runningSince: run.startedAt } : {}),
-    },
-  };
 }
 
 /** vCenter 단위 접근(잡이 없는 쓰기 — NFS 데이터스토어) — 조회 밖 404 → 쓰기 밖 403. 통과하면 null. */

@@ -45,6 +45,7 @@ before(async () => {
   const vm = snap.vms.find((v) => v.vcenterId === vc[0] && !v.template);
   bjob = await createBackupTarget({ vcenterId: vc[0], vmId: vm.id, by: 't', demo: true });
   cjob = saveJob({ vcenterId: vc[0], vmId: vm.id, vmName: vm.name, dest: { type: 'nfs', mountId: 'm1' }, schedule: { mode: 'manual' }, keep: 1, enabled: true });
+  await (await import('../src/bareos/poller.js')).pollOnce({ trigger: 'timer' });   // 대조한 적이 없으면 사전 점검이 '도는지 확인 못 함' 이라고 말한다
   const app = express();
   app.use(queryNormalizer());   // index.js 와 같은 순서 — 정규화가 없으면 ?dryRun[a]=1 결함이 보이지 않는다
   app.use(express.json());

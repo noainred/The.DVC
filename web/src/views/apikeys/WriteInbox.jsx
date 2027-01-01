@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { postJson } from '../../api.js';
+import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { whenText, fpShort, leftText, resultOf, inboxKpis, decisionText } from './writeText.js';
 
 const ITEM = { ok: 'ak-ok', info: '', warn: 'ak-warn', block: 'ak-bad' };
 
-/** 설정 › 연동 키 — ‘승인 대기’ · ‘쓰기 기록’ 탭(시안 ③). view: 'pending' = 카드 + 대기 표 + 최근 기록 · 'log' = 카드 + 기록 전부. */
-export function WriteInbox({ data, view, actions, reload }) {
+/** 연동 키 — ‘승인 대기’ · ‘쓰기 기록’ 탭(시안 ③). view: 'pending' = 카드 + 대기 표 + 최근 기록 · 'log' = 카드 + 기록 전부. */
+function WriteInbox({ data, view, actions, reload }) {
   const [busy, setBusy] = useState([]);   // 처리 중인 요청 id 들 — 하나만 두면 둘째를 누를 때 첫째 단추가 먼저 풀린다
   const [msg, setMsg] = useState(null);
   const now = data.now;
@@ -92,6 +93,16 @@ export function WriteInbox({ data, view, actions, reload }) {
         </STable>
         {LIMIT && data.log.length > LIMIT ? <p className="ak-dim" style={{ margin: 0 }}>{data.log.length}건 중 {LIMIT}건 — 나머지는 ‘쓰기 기록’ 탭에 있습니다.</p> : null}
       </section>
+    </>
+  );
+}
+
+/** 읽는 중 · 못 읽음까지 — 두 화면(설정 › 연동 키 · 운영 작업 › 연동 요청 승인)이 이것을 그린다. key={view}: 탭을 바꾸면 앞 탭의 처리 문구를 지운다. */
+export function WriteInboxView({ inbox, error, view, reload }) {
+  return (
+    <>
+      {error ? <ErrorBox error={error} /> : null}
+      {inbox ? <WriteInbox key={view} data={inbox} view={view} actions={inbox.actions || []} reload={reload} /> : error ? null : <Loading />}
     </>
   );
 }

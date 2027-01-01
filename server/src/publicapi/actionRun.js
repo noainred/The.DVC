@@ -15,8 +15,9 @@ import { issueViewers } from '../issues/visibility.js';
 import { pingNow } from '../ping/monitor.js';
 import { getJob as getBackupJob, registryLoadError } from '../bareos/registry.js';
 import { runBlock, runLocked, startBackupNow } from '../bareos/runNow.js';
+import { backupRunning } from '../bareos/poller.js';
 import { getJob as getCloneJob, jobsLoadError } from '../vmclone/store.js';
-import { cloneRunBlock, startCloneNow } from '../vmclone/runNow.js';
+import { cloneRunBlock, cloneRunning, startCloneNow } from '../vmclone/runNow.js';
 import { jobDirectorId } from '../bareos/settings.js';
 import { runIdActive } from '../vmclone/runner.js';
 import { edgeStateOf, opOutcomeOf } from '../vmclone/dispatch.js';
@@ -138,6 +139,7 @@ function locate(key, action, params, body, about) {
     return { vcenterId: m.vcenterId, id, label: about.label, view: { vcenterId: m.vcenterId || null, id } };
   }
   if (action.key === 'backup-run') { const le = registryLoadError(); if (le) throw new ActionDenied(503, 'unavailable', '백업 대상 원장을 읽지 못한 상태입니다 — 잠시 뒤 다시 시도하세요.'); }
+  if (action.key === 'clone-run' && jobsLoadError()) throw new ActionDenied(503, 'unavailable', 'VM 복제 잡 원장을 읽지 못한 상태입니다 — 잠시 뒤 다시 시도하세요.');   // 404 로 답하면 '잡이 지워짐' 으로 읽힌다
   const j = jobView[action.key](id);
   if (!j) throw unknownTarget();
   Object.assign(about, { vcenterId: j.vcenterId, label: j.vmName });
@@ -167,7 +169,10 @@ export function precheckJob(actionKey, jobId, key) {
   if (j) {
     const no = actionKey === 'backup-run' ? (runBlock(j.raw) || (runLocked(j.raw) ? { key: 'locked', body: { reason: BLOCK_TEXT.locked } } : null)) : cloneRunBlock(j.raw);
     if (no) stop(no.key, BLOCK_TEXT[no.key] || '실행할 수 없음', no.body.reason);
-    else items.push({ state: 'info', text: '같은 잡이 돌고 있지 않음' });
+    else {
+      const run = actionKey === 'backup-run' ? backupRunning(j.raw) : cloneRunning(j.raw);   // 막지는 않는다 — Bareos 스케줄이 돌리는 중이면 Director 가 뒤에 세운다
+      items.push(run === false ? { state: 'info', text: '같은 잡이 돌고 있지 않음' } : { state: 'warn', text: run ? '같은 잡이 지금 돌고 있음(예약 실행) — 뒤이어 실행' : '같은 잡이 도는지 확인 못 함' });
+    }
     if (actionKey === 'clone-run' && j.raw.dest?.type === 'nfs') {
       const tg = targetsNow().targets.get(j.vcenterId);
       const mounts = tg?.where === 'edge' ? edgeStateOf(tg.agent)?.mounts : null;

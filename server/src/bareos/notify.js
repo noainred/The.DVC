@@ -13,8 +13,9 @@
  *  · 보내지 못하면(수신자 없음·SMTP 오류) 커서를 옮기지 않는다(다음 틱 재시도 — 메일 서비스의 속도 제한·인증 정지가 폭주를 막는다).
  *    메일이 꺼져 있거나 이 종류가 꺼져 있으면 옮긴다(나중에 켰을 때 쌓인 실패를 한꺼번에 보내지 않게).
  *  · 데모(mock) 인벤토리·데모 대상(demo:true)은 보내지 않는다.
- * 한계(정직 기록): Bareos 스케줄이 돌린 실행은 폴러의 대조 틱(기본 10틱 — 약 10분)마다 '대상별 최신 1건' 만 원장에 들어온다 —
- *   그 사이에 같은 대상이 두 번 실패하면 최신 1건만 알린다. 포탈이 시작한 실행은 pending 으로 따로 추적하고 끝난 실행 목록(finishedRuns)에
+ * v3.141.0: Bareos 스케줄이 돌린 실행은 폴러의 대조 틱(기본 10틱 — 약 10분)마다 들어온다 — 그 사이에 끝난 실행을 모두 넣는다(원장은 대상마다 최근 10건).
+ *   번호가 큰 실행이 먼저 끝나 커서를 옮긴 뒤에 앞 번호가 실패할 수 있다(도는 실행 뒤에 줄 선 실행을 취소) — 커서보다 작아도 원장이 지난 판정보다
+ *   **나중에** 처음 본 실행이면 알린다(상태 파일 judged = 대상마다 판정한 실행의 checkedAt 최댓값 · 없으면 예전 규칙). 포탈이 시작한 실행은 pending 으로 따로 추적하고 끝난 실행 목록(finishedRuns)에
  *   남아 빠지지 않는다(v2.822.3 C2-2 — 그 전에는 더 큰 jobid 가 lastRun 이면 빠졌다).
  *
  * v2.885 '원인' 칸(2026-11-04 사용자 선택 — 메일만 보고 원인을 알게): 보내기 전에 실패 · 경고로 끝난 **백업** 실행의 첫 오류 줄을
@@ -23,7 +24,7 @@
  *   · 못 읽어도 메일은 보낸다(원인 칸에 '못 읽음 — 사유'). 원인을 지어내지 않는다 — 첫 오류 줄이 없으면 '오류 줄 없음'(0 이 아니라 없음).
  *   · 복원 행은 읽지 않는다(묶음 로그는 백업 잡 이름으로 그 실행인지 확인한다 — 복원 잡은 이름이 달라 거부된다).
  *   · 읽은 원인은 상태 파일 causes 에 남겨(CAUSE_KEEP) 다시 보내기 · 일일 요약(digest.js cachedCause)이 Director 에 다시 묻지 않고 쓴다.
- * 상태 파일: CONFIG_DIR/bareos-mail-state.json → { since, runs: { <대상 id>: jobid(커서) }, seen: { <대상 id>: [커서보다 큰 판정한 jobid] },
+ * 상태 파일: CONFIG_DIR/bareos-mail-state.json → { since, runs: { <대상 id>: jobid(커서) }, seen: { <대상 id>: [커서보다 큰 판정한 jobid] }, judged: { <대상 id>: ms },
  *   restores: { <대상 id>: jobid }, causes: { '<Director id>:<jobid>': { line, at } }, history: [...] } (비밀 없음)
  */
 import fs from 'node:fs';
@@ -111,12 +112,12 @@ function state() {
     if (fs.existsSync(FILE())) {
       const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
-      _state = { since: Number(raw.since) || Date.now(), runs: numMap(raw.runs), seen: seenMap(raw.seen), restores: numMap(raw.restores), epochs: numMap(raw.epochs), causes: causeMap(raw.causes), history: (Array.isArray(raw.history) ? raw.history : []).slice(0, HISTORY_MAX) };
+      _state = { since: Number(raw.since) || Date.now(), runs: numMap(raw.runs), seen: seenMap(raw.seen), judged: numMap(raw.judged), restores: numMap(raw.restores), epochs: numMap(raw.epochs), causes: causeMap(raw.causes), history: (Array.isArray(raw.history) ? raw.history : []).slice(0, HISTORY_MAX) };
       return _state;
     }
   } catch { preserveCorrupt(FILE()); }
   // 처음(또는 손상) — 지금부터 센다. 기준 시각을 바로 남긴다(첫 발송이 실패한 채 재시작해도 since 가 밀리지 않게).
-  _state = { since: Date.now(), runs: {}, seen: {}, restores: {}, epochs: {}, causes: {}, history: [] };
+  _state = { since: Date.now(), runs: {}, seen: {}, judged: {}, restores: {}, epochs: {}, causes: {}, history: [] };
   save();
   return _state;
 }
@@ -127,13 +128,13 @@ function save() {
 
 /**
  * 끝난 실행의 판정(순수): { advance: 커서를 이 jobid 로 옮기는가, alert: 알릴 대상인가 }.
- * 끝나지 않은 실행은 둘 다 아니다. 커서가 있으면 그보다 큰 jobid 만 · 커서가 없으면(처음 보는 대상) 커서는 옮기되 알림은
+ * 끝나지 않은 실행은 둘 다 아니다. 커서가 있으면 그보다 큰 jobid 만(또는 지난 판정 judgedAt 뒤에 원장이 처음 본 실행) · 커서가 없으면(처음 보는 대상) 커서는 옮기되 알림은
  * 포탈 시계로 적은 checkedAt 이 since 이후일 때만(지난 실패를 쏟지 않는다).
  */
-function judge(rec, mark, since) {
+function judge(rec, mark, since, judgedAt = 0) {
   const id = Number(rec?.jobid) || 0;
   if (!id || !isFinalStatus(rec?.status)) return { advance: false, alert: false };
-  if (mark) return id > mark ? { advance: true, alert: true } : { advance: false, alert: false };
+  if (mark) return id > mark || (judgedAt && Number(rec.checkedAt) > judgedAt) ? { advance: true, alert: true } : { advance: false, alert: false };
   return { advance: true, alert: (Number(rec.checkedAt) || Number(rec.at) || 0) > since };
 }
 
@@ -146,7 +147,7 @@ function judge(rec, mark, since) {
  */
 export function collectBareosFailures(jobs, st) {
   const rows = [];
-  const marks = { runs: {}, seen: {}, restores: {}, epochs: {} };
+  const marks = { runs: {}, seen: {}, judged: {}, restores: {}, epochs: {} };
   const since = Number(st?.since) || 0;
   for (const j of jobs || []) {
     if (!j || j.demo) continue;
@@ -157,17 +158,18 @@ export function collectBareosFailures(jobs, st) {
     //   지운 뒤 첫 판정은 '처음 보는 대상' 규칙(포탈 시계 since 이후만 알림 — 지난 실패를 쏟지 않는다)
     const epoch = Number(j.runsEpoch) || 0;
     const reset = epoch > 0 && (Number(st?.epochs?.[j.id]) || 0) !== epoch;
-    if (reset) { marks.epochs[j.id] = epoch; marks.runs[j.id] = 0; marks.seen[j.id] = []; marks.restores[j.id] = 0; }
+    if (reset) { marks.epochs[j.id] = epoch; marks.runs[j.id] = 0; marks.judged[j.id] = 0; marks.seen[j.id] = []; marks.restores[j.id] = 0; }
     const floor = reset ? 0 : Number(st?.runs?.[j.id]) || 0;
     const seen = new Set(!reset && Array.isArray(st?.seen?.[j.id]) ? st.seen[j.id] : []);
     const byId = new Map();
     for (const x of [...(Array.isArray(j.finishedRuns) ? j.finishedRuns : []), j.lastRun]) if (x?.jobid && !byId.has(Number(x.jobid))) byId.set(Number(x.jobid), x);
-    let maxJudged = 0; const judged = [];
+    const judgedAt = Number(st?.judged?.[j.id]) || 0;
+    let maxJudged = 0; let maxAt = judgedAt; const judged = [];
     for (const [jid, r] of [...byId].sort((a, b) => a[0] - b[0])) {
       if (seen.has(jid)) continue;
-      const jr = judge(r, floor, since);
+      const jr = judge(r, floor, since, jid < floor ? judgedAt : 0);   // 커서 자신은 이미 판정한 실행이다
       if (!jr.advance) continue;
-      maxJudged = Math.max(maxJudged, jid); judged.push(jid);
+      maxJudged = Math.max(maxJudged, jid); maxAt = Math.max(maxAt, Number(r.checkedAt) || 0); judged.push(jid);
       if (jr.alert && (r.state === 'error' || r.state === 'warning')) {
         rows.push({ kind: 'backup', state: r.state, status: r.status, jobid: jid, at: Number(r.checkedAt) || 0, ended: r.endedAt || null,
           level: LEVEL[r.level] || '', jobName: j.bareosJob, vmName: j.vmName, vcenterId: j.vcenterId, directorId: j.directorId || '', client: j.client || '', errors: r.errors ?? null, epoch: epoch });
@@ -177,6 +179,7 @@ export function collectBareosFailures(jobs, st) {
       const inflight = Number(j.pending?.jobid) || 0;
       const newFloor = inflight && inflight < maxJudged ? Math.max(floor, inflight - 1) : Math.max(floor, maxJudged);
       if (newFloor !== floor) marks.runs[j.id] = newFloor;
+      if (maxAt !== judgedAt) marks.judged[j.id] = maxAt;
       const keep = [...seen, ...judged].filter((x) => x > newFloor).sort((a, b) => a - b).slice(-SEEN_KEEP);
       if (keep.length || seen.size) marks.seen[j.id] = keep;
     }
@@ -315,7 +318,7 @@ export async function tick(now = Date.now()) {
     if (rows.length && _failListeners.size) for (const fn of _failListeners) { try { fn(rows.map((r) => ({ ...r })), now); } catch { /* 구독자 오류는 메일과 무관 */ } }
     const advance = () => {
       Object.assign(st.runs, marks.runs); Object.assign(st.restores, marks.restores); st.epochs = Object.assign(st.epochs || {}, marks.epochs);
-      st.seen = st.seen || {};
+      st.seen = st.seen || {}; st.judged = Object.assign(st.judged || {}, marks.judged);
       for (const [k, v] of Object.entries(marks.seen || {})) { if (v.length) st.seen[k] = v; else delete st.seen[k]; }
       save();
     };
@@ -323,10 +326,10 @@ export async function tick(now = Date.now()) {
     if (!registryLoadError()) {
       const ids = new Set(jobs.map((j) => j.id));
       let pruned = false;
-      for (const m of [st.runs, st.restores, st.seen || {}, st.epochs || {}]) for (const k of Object.keys(m)) if (!ids.has(k)) { delete m[k]; pruned = true; }
+      for (const m of [st.runs, st.restores, st.seen || {}, st.judged || {}, st.epochs || {}]) for (const k of Object.keys(m)) if (!ids.has(k)) { delete m[k]; pruned = true; }
       if (pruned) save();
     }
-    const moved = Object.keys(marks.runs).length + Object.keys(marks.restores).length + Object.keys(marks.seen || {}).length + Object.keys(marks.epochs || {}).length;
+    const moved = Object.keys(marks.runs).length + Object.keys(marks.restores).length + Object.keys(marks.seen || {}).length + Object.keys(marks.judged).length + Object.keys(marks.epochs || {}).length;
     if (!rows.length) { if (moved) advance(); return; }   // 성공·취소만 새로 끝났다 — 커서만 옮긴다
     const cfg = loadMailCfg();
     if (!cfg?.enabled || cfg?.kinds?.[MAIL_KIND]?.enabled === false) { advance(); _last = { at: now, sent: false, rows: rows.length, reason: '메일 발송 또는 이 종류가 꺼져 있습니다' }; return; }

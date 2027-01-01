@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-18T15:04:58.447Z",
-  "count": 139,
+  "generatedAt": "2026-12-29T06:54:46.218Z",
+  "count": 140,
   "tools": [
     {
       "k": "service-hub",
@@ -1084,6 +1084,14 @@
     },
     {
       "k": "vmprovision",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "api-approvals",
       "adminOnly": true,
       "perm": null,
       "external": null,

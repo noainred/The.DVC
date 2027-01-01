@@ -434,7 +434,7 @@ git 소스로 실행하면 `CONFIG_DIR` 기본값이 `server/config` 라 이 파
   기간별 값 차이 설명(v2.578) · 아키텍처 점검 1~4차(v2.579~2.582). 기록은 [docs/INDEX.md](docs/INDEX.md) §5 의 감사 문서.
 - 이 절 이전에 추가됐지만 위 표에 없는 도구: 전산실 운영 온도(`roomtemp`, v2.381) · SAN 스위치 모니터링(`san-switch`, v2.410) ·
   폴더 사용량 Top-N(`dir-usage`, v2.454) · 메일 진단(`mail-diag`, v2.455) · 고아 VMDK 찾기(`orphanvmdk`, v2.505) ·
-  현재 사용자(`curuser`, v2.520) · 스토리지 증가량(`storage-growth`, v2.531).
+  현재 사용자(`curuser`, v2.520) · 스토리지 증가량(`storage-growth`, v2.531) · 연동 요청 승인(`api-approvals`, v3.141).
 
 ### 최근 추가·변경 (v2.445 ~ v2.478)
 
