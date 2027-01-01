@@ -53,7 +53,7 @@ const mkServer = (o = {}) => ({ root: OLD_ROOT, admin: OLD, _sudo: true, ...o })
 const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${id}-bm`, hostName: `${id}-bm`, ip, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', ...o });
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const db = await pwDb();
@@ -121,18 +121,18 @@ test('P1 S4 — 경유 로그인의 거부는 시도 기록에 남고, 거부된
   const op = await mk('P1 경유 거부', [r0]); await ready(op);
   X._setChannelsForTest(() => ({ ssh: brokenRootChange(r0.key), guest: chan() }));
   await startW(op.id);
-  assert.equal(row(op.id, r0.key).state, 'verify-pending');
+  assert.equal(row(op.id, r0.key).state, 'sent', '변경의 답도 확인도 받지 못했다 — 결과 모름(v3.141)');
   X._setChannelsForTest(fakeCh);
   sv.admin = 'Ext#Admin-Changed-Outside1';   // 누군가 밖에서 로그인 계정을 바꿨다 — 사전 점검의 후보는 이제 틀린 값이다
   sv._logins = []; sv._su = []; sv._validate = [];
   let v = await R.startVerify(op.id); await v.done;
   assert.deepEqual(sv._logins, [`${r0.key}|admin|reject`]);
   assert.deepEqual(rejectsOf(r0.key), ['admin'], '수정 전: 경유의 거부가 어디에도 남지 않았다');
-  assert.equal(row(op.id, r0.key).state, 'verify-pending', '경유 계정이 안 맞는 것은 root 의 거부가 아니다');
+  assert.equal(row(op.id, r0.key).state, 'sent', '경유 계정이 안 맞는 것은 root 의 거부가 아니다');
   sv._logins = []; sv._su = []; sv._validate = [];
   v = await R.startVerify(op.id); await v.done;
   assert.deepEqual([sv._logins, sv._su, sv._validate], [[], [], []], '수정 전: 같은 거부가 검증할 때마다 다시 나갔다 · 경유 없이 root 로 직접 로그인해 보지도 않는다');
-  assert.deepEqual(rejectsOf(r0.key), ['admin']); assert.equal(row(op.id, r0.key).state, 'verify-pending');
+  assert.deepEqual(rejectsOf(r0.key), ['admin']); assert.equal(row(op.id, r0.key).state, 'sent');
   await R.closeOp(op.id);
 });
 
@@ -287,7 +287,7 @@ test('P3 — 저장처가 없는 종류뿐인 작전은 no-store(꺼 둠이 아�
   let saved = [];
   r = await CS.rejudgeShared(CAMP, { _deps: osDeps(['pf1'], { saved, saveOk: false }) });
   assert.equal(saved.length, 1); assert.deepEqual(r.accounts, { updated: 0, stale: 1, failed: 1 }, '저장처별 칸은 예전 그대로(낡은 채로 남은 수에 실패가 든다)');
-  assert.deepEqual([r.updated, r.skipped, r.failed], [0, 0, 1]); assert.equal(r.note, '공통 계정 — 갱신 0 · 건너뜀 0 · 실패 1');
+  assert.deepEqual([r.updated, r.skipped, r.failed], [0, 0, 1]); assert.equal(r.note, '공통 계정 — 갱신 0 · 건너뜀 0 · 실패 1 · 공통 계정을 갱신하지 못한 까닭: 포탈에 저장하지 못함 — 까닭을 고친 뒤 공통 계정 다시 판정을 누르세요');
   assert.equal(CS.sharedSyncNote({ ran: true, errors: [], accounts: { updated: 1, stale: 3, failed: 1 }, scanRanges: { updated: 0, stale: 0, failed: 0 } }), '공통 계정 — 갱신 1 · 건너뜀 2 · 실패 1');
   // 판정이 도는 사이 그 작전의 회차가 돌기 시작했다(닫힌 회차의 검증) — 쓰지 않는다
   saved = [];

@@ -103,12 +103,13 @@ const btn = (rt, pred) => all(rt, (e) => e.type === 'button' && pred(e))[0];
 
 const attr = (rt, k) => all(rt, (e) => e.props?.[k] !== undefined && typeof e.type === 'string')[0]; const button = (rt, re) => btn(rt, (e) => re.test(textOf(e)));
 const status = { labels: { kind: {}, state: { pending: '대기', changed: '변경됨' }, reason: {}, issue: {}, survey: {}, escalation: {} }, attention: [], authEnabled: true, me: 'own' };
-const op = { id: 'o1', campaign: 'C', title: '', status: 'idle', phase: 'planned', wave: -1, running: false, updatedAt: 1, prechecked: 1, plannedValues: 1, candidates: 1, corps: [{ corp: 'vcA', corpName: 'KR-SEL' }], cfg: { method: 'random', pilotCount: 5, scope: {}, splitShared: false }, splits: false, settings: { waves: [100] }, summary: { total: 1, by: { pending: 1 }, active: 0 }, approval: null };
+const op = { id: 'o1', campaign: 'C', title: '', status: 'idle', phase: 'planned', wave: -1, running: false, updatedAt: 1, prechecked: 1, plannedValues: 1, candidates: 1, corps: [{ corp: 'vcA', corpName: 'KR-SEL', summary: { total: 1, by: { pending: 1 } } }], cfg: { method: 'random', pilotCount: 5, scope: {}, splitShared: false }, splits: false, settings: { waves: [100] }, summary: { total: 1, by: { pending: 1 }, active: 0 }, approval: null };
 const sh = (over) => ({ n: 0, accounts: 0, names: [], stopped: 0, heldN: 0, heldText: '', edgeN: 0, edgeSame: 0, hubSame: 0, mode: 'ask', ...over });
 beforeEach(() => { H.api = { downloadFile: async () => {}, postJson: async () => ({ ok: true }) }; });
 const show = async (shared, over = {}) => {
   const o = { ...op, ...over }; H.api.usePolling = () => ({ data: { ok: true, op: o } }); H.api.fetchJson = async (p) => (p.endsWith('/wave-preview') ? { ok: true, wave: 0, lastWave: 2, count: 3, byCorp: { vcA: 3 }, shared } : { ok: true, rows: [] });
-  const outer = mount(PwRun, { status: { ...status, ops: [o] }, sel: 'o1', setSel() {}, notes: {}, setNotes() {} }); await flush(); const el = all(outer, (e) => e.type?.name === 'OpPanel')[0]; const rt = mount(el.type, el.props); await flush(); return rt;
+  const outer = mount(PwRun, { status: { ...status, ops: [o] }, sel: 'o1', setSel() {}, notes: {}, setNotes() {} }); await flush(); const el = all(outer, (e) => e.type?.name === 'OpPanel')[0]; const rt = mount(el.type, el.props); await flush();
+  all(rt, (e) => e.type?.name === 'OtpField')[0]?.props.onChange('123456'); await flush(); return rt;   // 단추는 본인 OTP 여섯 자리를 넣어야 열린다 — 여기서 보는 것은 그 다음의 잠금이다
 };
 const start = (rt) => button(rt, /시험 변경 시작$/); const approve = (rt) => button(rt, /^승인하고 시작$/);
 const BLIND = '법인 엣지의 공통 계정 서버는 미리 셀 수 없습니다 — 나누지 않고 바꾸면 그 엣지에서 같은 공통 계정을 쓰는 서버의 수집이 멈출 수 있습니다';

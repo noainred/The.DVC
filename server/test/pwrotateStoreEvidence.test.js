@@ -125,12 +125,12 @@ test('iDRAC 대표 줄 — 지워진 vCenter 가 적힌 옛 줄이 먼저 있어
 
 test('iDRAC 대표 줄 — 담당 엣지를 정하지 못한 vCenter 의 줄이 있으면 다른 줄로 대신 바꾸지 않는다: 모두 빠지고 까닭을 바르게 말한다', async () => {
   const bad = { conflict: new Map(execMap).set('vcB', { where: 'conflict' }), none: new Map(execMap).set('vcB', { where: 'none' }) }; const scan = { id: 'scan', host: '10.9.3.4', datacenterId: 'pl' }; const ob = { id: 'ob', host: '10.9.3.4', vcenterId: 'vcB', name: '바르샤바 7호' };
-  for (const [name, map] of Object.entries(bad)) for (const rows of [[scan, ob], [ob, scan]]) { put(rows); assert.deepEqual(Object.fromEntries(brief(list(map))), { ob: 'no-channel', scan: 'ob(함께 뺌)' }, name); assert.ok(list(map).every((r) => r.channel === 'none')); }
+  for (const [name, map] of Object.entries(bad)) for (const rows of [[scan, ob], [ob, scan]]) { put(rows); assert.deepEqual(Object.fromEntries(brief(list(map))), { ob: `exec-${name}`, scan: 'ob(함께 뺌)' }, name); assert.ok(list(map).every((r) => r.channel === 'none')); }
   put([scan, ob]); assert.deepEqual(Object.fromEntries(brief(list())), { ob: '대상', scan: 'ob' }, '담당 엣지가 정해져 있으면 그 줄이 대표다');
-  put([scan, ob]); const rows = list(bad.conflict); const op = await O.createOp({ campaign: '담당 엣지 모름', kind: 'idrac', method: 'random', candidates: [SHARED], scope: { includeNoChannel: true } }, { by: 'alice', _targets: { rows } }); const t = K.db.get('SELECT state, reason, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, 'idrac:scan');
+  put([scan, ob]); const rows = list(bad.conflict); const op = await O.createOp({ campaign: '담당 엣지 모름', kind: 'idrac', method: 'random', candidates: [SHARED], scope: {} }, { by: 'alice', _targets: { rows } }); const t = K.db.get('SELECT state, reason, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, 'idrac:scan');
   assert.equal(t.state, 'excluded'); assert.match(t.detail, /같은 장비로 등록된 ‘바르샤바 7호’ 의 실행 위치를 정하지 못해 함께 뺐습니다 — 담당 엣지를 확인하세요/); const { reasonText } = await import('../src/pwrotate/classify.js'); assert.doesNotMatch(`${t.detail} ${reasonText(t.reason)}`, /그 서버 쪽에서 바꿉니다|[`*]/, '바꾸지 않는 서버를 바꾼다고 하지 않는다');
   // 태그가 같은 다른 vCenter 의 줄이 실행 위치를 알면 그 줄이 대표다
-  put([{ ...ob, serviceTag: 'SAMETG1' }, { id: 'k', host: '10.9.3.4', vcenterId: 'vcA', serviceTag: 'SAMETG1' }]); assert.deepEqual(Object.fromEntries(brief(list(bad.none))), { ob: 'no-channel', k: '대상' });
+  put([{ ...ob, serviceTag: 'SAMETG1' }, { id: 'k', host: '10.9.3.4', vcenterId: 'vcA', serviceTag: 'SAMETG1' }]); assert.deepEqual(Object.fromEntries(brief(list(bad.none))), { ob: 'exec-none', k: '대상' });
 });
 
 test('iDRAC 대표 줄 — 이어진 줄은 한 장비다: 가운데 줄로만 이어진 두 줄도 한 번만 바꾼다 · 태그가 다른 줄이 끼면 같은 장비라고 하지 않는다', () => {

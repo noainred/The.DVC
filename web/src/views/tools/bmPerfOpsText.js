@@ -29,7 +29,7 @@ export const FOCUS_STATUS_TEXT = Object.freeze({
   auth: { label: '중단 — 인증 거부', tone: 'bad' }, interrupted: { label: '중단 — 포탈 재시작', tone: 'idle' }, failed: { label: '실패', tone: 'bad' },
 });
 export const FOCUS_MISS_TEXT = Object.freeze({
-  timeout: 'SSH 시한 초과', auth: '인증 거부(즉시 중단)', 'auth-stopped': '인증 정지 중이라 시도하지 않음', 'ssh-error': 'SSH 오류', 'host-key': '호스트키 확인 거부',
+  timeout: 'SSH 시한 초과', auth: '인증 거부(즉시 중단)', 'auth-stopped': '인증 정지 중이라 시도하지 않음', 'ssh-error': 'SSH 오류', 'no-password-login': '비밀번호 로그인을 받지 않음', 'host-key': '호스트키 확인 거부',
   'not-linux': '리눅스 셸이 아님', 'no-path': '경로 없음', 'pool-busy': '동시성 풀이 가득 차 이번 분을 건너뜀', unreachable: '응답 없음', 'no-telemetry': '텔레메트리 없음', error: '오류',
   'cred-config': '키 · 계정 설정 때문에 접속하지 않음(SSH 공용 접속)',
   'gate-held': '같은 계정 탐침 문이 이번엔 보내지 않음(접속 0회 — 먼저 붙은 서버가 거부 · 망 끊김 추정 · 판정 시한)',

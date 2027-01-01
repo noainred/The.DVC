@@ -63,7 +63,7 @@ const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 
 const withTwin = (rows) => { const tw = T.twinIndex(rows); return rows.map((r) => (Object.hasOwn(r, 'twin') ? r : { ...r, twin: tw.get(r.key) || null })); };
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows: withTwin(rows) } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const db = await pwDb();
@@ -73,16 +73,19 @@ const DEF = St.loadSettings();
 const BASE = { twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 10, concurrency: 4, perAccountTries: DEF.perAccountTries, perTargetTries: DEF.perTargetTries };
 
 /* ── 짝 판정(순수) ── */
-test('짝 판정 — 실행 위치 · 종류 · 주소가 같은 VM 하나 + 등록부 하나만 짝이다(이름만 같음 · 셋 이상 · 법인 어긋남 · 다른 실행 위치는 아니다)', () => {
+test('짝 판정 — 종류 · 주소가 같고 법인(모르면 실행 위치)이 같은 VM 하나 + 등록부 하나만 짝이다(이름만 같음 · 셋 이상 · 법인 어긋남은 아니다)', () => {
   const vm = { key: 'vm:1', channel: 'guest', exec: 'local', family: 'linux', ip: '10.0.0.5', corp: 'vc1', name: 'db01' };
   const bm = { key: 'bm:1', channel: 'ssh', exec: 'local', family: 'linux', ip: '10.0.0.5', corp: 'vc1', name: 'db01-phys' };
   const tw = T.twinIndex([vm, bm]);
-  assert.deepEqual(tw.get('vm:1'), { key: 'bm:1', name: 'db01-phys' }); assert.deepEqual(tw.get('bm:1'), { key: 'vm:1', name: 'db01' });
-  assert.equal(T.sameServerKey(vm), T.sameServerKey({ ...bm, ip: ' 10.0.0.5. ' }), '주소는 정규화해 견준다'); assert.notEqual(T.sameServerKey(vm), T.sameServerKey({ ...bm, ip: '010.000.0.5' }), '앞자리 0 은 걷지 않는다(8진수로 읽히는 다른 주소)');
+  assert.deepEqual(tw.get('vm:1'), { key: 'bm:1', name: 'db01-phys', hostName: '' }); assert.deepEqual(tw.get('bm:1'), { key: 'vm:1', name: 'db01', hostName: '' });
+  const meets = (a, b) => { const k = new Set(T.serverLockKeys(a)); return T.serverLockKeys(b).some((x) => k.has(x)); };   // 실행기가 함께 잠그는가(v3.141 — 예전 `sameServerKey` 는 실행 위치를 글자 그대로 봤다)
+  assert.equal(meets({ ...bm, ip: 'DB01.corp.example.' }, { ...bm, ip: 'db01.corp.example' }), true, '주소는 정규화해 견준다'); assert.equal(meets(vm, { ...bm, ip: ' 10.0.0.5. ' }), true, '앞뒤 빈칸 · 끝 점도 같은 주소다');
+  assert.equal(meets(vm, { ...bm, ip: '010.000.0.5' }), false, '0 을 채운 칸은 걷지 않는다 — 접속하는 쪽은 8진수로 읽어 다른 서버로 간다(v3.141 반증 E-2 · 그런 줄은 대상이 되지 않는다)');
   const none = (rows, why) => assert.equal(T.twinIndex(rows).size, 0, why);
   none([vm, { ...bm, ip: '10.0.0.6', name: 'db01' }], '이름만 같은 것은 짝이 아니다');
   none([vm, { ...bm, ip: 'db01' }, { ...vm, key: 'vm:2', ip: '' }], '주소가 이름 꼴 · 빈 주소');
-  none([vm, { ...bm, exec: 'edge:ag1' }], '실행 위치가 다르면 같은 주소여도 다른 서버(사설 대역 겹침)');
+  assert.equal(T.twinIndex([vm, { ...bm, exec: 'edge:ag1' }]).size, 2, '같은 법인이면 실행 위치가 갈려도 짝이다(v3.141 반증 D-1 — 법인 엣지의 VM 줄과 중앙이 SSH 로 붙는 등록부 줄이 한 서버를 두 번 바꿨다)');
+  none([vm, { ...bm, exec: 'edge:ag1', corp: '' }], '법인을 모르고 실행 위치도 다르면 같은 주소여도 다른 서버일 수 있다(사설 대역 겹침)');
   none([vm, { ...bm, family: 'windows', channel: 'winrm' }], '종류가 다르다');
   none([vm, { ...bm, corp: 'vc2' }], '법인이 양쪽에 다 있고 다르다');
   none([vm, bm, { ...bm, key: 'x:9' }], '셋 이상 — 어느 것이 그 서버인지 모른다');
@@ -91,19 +94,19 @@ test('짝 판정 — 실행 위치 · 종류 · 주소가 같은 VM 하나 + 등
   none([vm, { ...bm, channel: 'none' }], '통로 없는 대상');
   assert.equal(T.twinIndex([vm, { ...bm, corp: '' }]).size, 2, '한쪽 법인이 비어 있으면 주소로 잇는다');
   // 셋 이상이어도 같은 서버 열쇠는 같다(실행기가 동시에 돌리지 않는 데 쓴다)
-  assert.equal(T.sameServerKey(bm), T.sameServerKey({ ...bm, key: 'x:9', port: 2222 }));
-  assert.equal(T.sameServerKey({ ...vm, channel: 'idrac' }), ''); assert.equal(T.sameServerKey({ ...vm, family: 'device' }), '');
+  assert.equal(meets(bm, { ...bm, key: 'x:9', port: 2222 }), true);
+  assert.equal(meets({ ...vm, channel: 'idrac', family: 'device' }, vm), false, '같은 주소라도 iDRAC 은 서버가 아니다'); assert.deepEqual(T.serverLockKeys({ ...vm, channel: 'esxi', family: 'device' }), []);
 });
 
-test('대상 목록 — 행마다 twin: { key, name } | null 을 싣는다(중복 등록으로 통로가 없는 행은 짝이 아니다)', () => {
+test('대상 목록 — 행마다 twin: { key, name, hostName } | null 을 싣는다(중복 등록으로 통로가 없는 행은 짝이 아니다)', () => {
   const rows = T.composeTargets({ kind: 'os',
-    vms: [{ id: 'vc1:vm-101', vcenterId: 'vc1', name: 'web01', guestOS: 'Rocky Linux 9', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ipAddress: '10.1.1.10' },
+    vms: [{ id: 'vc1:vm-101', vcenterId: 'vc1', name: 'web01', guestHostName: 'web01.corp', guestOS: 'Rocky Linux 9', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ipAddress: '10.1.1.10' },
       { id: 'vc1:vm-102', vcenterId: 'vc1', name: 'web02', guestOS: 'Rocky Linux 9', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ipAddress: '10.1.1.11' }],
     vcenters: [{ id: 'vc1', name: 'VC1' }], execMap: new Map([['vc1', { where: 'local' }]]),
     bm: [{ id: 'b1', name: 'web01-ssh', host: '10.1.1.10', port: 22, vcenterId: 'vc1' }], extra: [{ id: 'e1', kind: 'bm-linux', name: 'web01-again', host: '10.1.1.10', port: 22, corp: 'vc1' }] });
   const by = new Map(rows.map((r) => [r.key, r]));
-  assert.deepEqual(by.get('vm:vc1:vm-101').twin, { key: 'bm:b1', name: 'web01-ssh' });
-  assert.deepEqual(by.get('bm:b1').twin, { key: 'vm:vc1:vm-101', name: 'web01' });
+  assert.deepEqual(by.get('vm:vc1:vm-101').twin, { key: 'bm:b1', name: 'web01-ssh', hostName: 'web01-ssh' });
+  assert.deepEqual(by.get('bm:b1').twin, { key: 'vm:vc1:vm-101', name: 'web01', hostName: 'web01.corp' }, '표시 이름과 게스트가 답한 이름을 다 싣는다(v3.141 — 이름을 견주는 데 쓴다)');
   assert.equal(by.get('vm:vc1:vm-102').twin, null);
   assert.equal(by.get('x:e1').noChannel, 'duplicate-address'); assert.equal(by.get('x:e1').twin, null);
   for (const r of rows) assert.ok('twin' in r, '필드는 항상 있다(없으면 null)');
@@ -190,9 +193,9 @@ test('소스 — 짝 판정은 targets.js 하나 · 러너의 서버 잠금은 �
   const SRC = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'pwrotate');
   const rd = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
   const runner = rd('runner.js'); const engine = rd('engine.js'); const ledger = rd('ledger.js');
-  assert.match(runner, /import \{ sameServerKey \} from '\.\/targets\.js'/);
+  assert.match(runner, /import \{ serverLockKeys\b[^}]*\} from '\.\/targets\.js'/);
   assert.match(runner, /finally \{ free\?\.\(\); lock\.release\(\); \}/);
-  assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later\); continue; \}/);
+  assert.match(runner, /if \(!lock\.take\.length\) \{ await waitServers\(lock\.later, near\); continue; \}/);
   // 2026-12-22 결정: 짝 값을 서버에 넣지 않는다 — 묶음 비밀은 예전 다섯 칸 그대로 · 엔진 · 원장에 짝 값 코드가 없다
   assert.match(runner, /secret = \{ targets: Object\.fromEntries\(send\.map\(wireOf\)\.map\(\(input\) => \[input\.key, \{ tries: input\.tries, rootTries: input\.rootTries, plan: input\.plan, verify: input\.verify, via: input\.via \}\]\)\) \};/);
   assert.equal(/twin/i.test(engine), false, '엔진에는 짝이라는 낱말이 없다');

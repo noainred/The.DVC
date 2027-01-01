@@ -264,6 +264,30 @@ export function directoryAccountIssue(name) {
 export function directoryAccountsIn(list) {
   return (Array.isArray(list) ? list : []).filter((a) => typeof a === 'string' && directoryAccountIssue(a)).map((a) => a.trim().slice(0, 64));
 }
+/**
+ * 계정 이름 목록의 형식 문제(순수 · v3.141). 예전에는 쓸 수 없는 이름 · 상한을 넘은 이름을 **말없이 걸렀고**, 하나도 남지 않으면 기본 계정으로 바꿔 돌았다 —
+ *   사람은 바뀐 줄 아는 계정이 옛 값으로 남거나, 적지 않은 계정으로 로그인을 시도했다. 문구에는 넣은 글자를 싣지 않는다(칸을 잘못 골라 비밀번호를 넣었을 수 있다 — 몇 번째인지만).
+ * @param {unknown} list @param {{label:string, ok:(name:string)=>boolean, max:number, hint:string}} o @returns {string} 문제 문구(없으면 '')
+ */
+export function accountListIssue(list, { label, ok, max, hint }) {
+  if (list == null) return '';
+  if (!Array.isArray(list)) return `${label}의 형식이 올바르지 않습니다(목록이어야 합니다)`;
+  const names = [];
+  for (const [i, x] of list.entries()) {
+    if (x != null && typeof x !== 'string') return `${label} ${i + 1}번째의 형식이 올바르지 않습니다(글자여야 합니다)`;
+    const v = String(x ?? '').trim();
+    if (!v) continue;   // 빈 칸은 건너뛴다
+    if (!ok(v)) return `${label} ${i + 1}번째 이름은 쓸 수 없는 형식입니다 — ${hint}`;
+    names.push(v);
+  }
+  return names.length > max ? `${label}은 ${max}개까지입니다(${names.length}개를 넣었습니다)` : '';
+}
+/** 계정 이름 규칙의 한마디(두 화면 · 두 라우트가 같은 문구). 규칙 자체는 `linux.ACCOUNT_RE` · `windows.WIN_ACCOUNT_RE`. */
+export const ACCOUNT_HINT = Object.freeze({
+  linux: '영문자나 밑줄로 시작하는 32자까지(영문 · 숫자 · . _ -)',
+  windows: '20자까지(영문 · 숫자 · . _ -). 띄어쓰기나 한글이 든 이름은 아직 바꿀 수 없습니다. 여럿이면 쉼표로 나누세요',
+  extra: '영문 · 숫자 · . _ - 만 쓸 수 있습니다(Linux 32자 · Windows 20자까지)',
+});
 export const DIRECTORY_ACCOUNT_TEXT = '디렉터리(도메인) 계정은 로그인 계정 · 함께 바꿀 계정으로 받지 않습니다(DOMAIN\\user · user@domain 꼴) — 서버마다의 거부가 도메인 쪽 한 계정에 쌓여 잠깁니다. 서버 로컬 계정 이름만 넣으세요.';
 
 /* ── 전체 대상 미리 계산 ───────────────────────────────────────────────── */
@@ -273,7 +297,7 @@ export const DIRECTORY_ACCOUNT_TEXT = '디렉터리(도메인) 계정은 로그�
  * @param {object} p
  * @param {'compose'|'single'|'derive'|'random'} p.method
  * @param {Array<{key:string,name?:string,ip?:string,corp?:string,kind:string,account?:string}>} p.targets
- * @param {{secret?:string, seed?:string, single?:{scope:string, values:Record<string,string>}}} [p.secrets]
+ * @param {{secret?:string, seed?:string, single?:{scope:string, values:Record<string,string>, own?:Set<string>}}} [p.secrets]
  * @returns {{ok:true, values:Map<string,string>}|{ok:false, failures:Array<{key:string,issues:string[]}>, errors?:string[]}}
  */
 export function planPasswords({ method, rule = null, targets = [], secrets = {}, complexity = DEFAULT_COMPLEXITY, candidates = [], opName = '', deviceRules = null }) {
@@ -285,8 +309,8 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
   if (method === 'single') {
     single = secrets.single || {};
     if (!SINGLE_SCOPES.includes(single.scope)) errors.push('단일 비밀번호의 범위를 고르지 않았습니다');
-    const vals = Object.values(single.values || {}).filter((v) => typeof v === 'string' && v);
-    // 범위끼리 같은 값이면 '범위마다 다른 값' 이 아니다 — 거부(§4 단일 비밀번호).
+    // 범위끼리 같은 값이면 '범위마다 다른 값' 이 아니다 — 거부(§4 단일 비밀번호). 이 회차가 이미 값을 쓴 범위(`own` — 부르는 쪽이 그 값과 같은지 지문으로 본다)는 다시 묻지 않는다.
+    const vals = Object.entries(single.values || {}).filter(([k, v]) => typeof v === 'string' && v && !single.own?.has(k)).map(([, v]) => v);
     if (single.scope !== 'all' && new Set(vals).size !== vals.length) errors.push('범위끼리 같은 값을 넣었습니다 — 서로 다른 값이어야 합니다');
   }
   if (method === 'derive' && !(typeof secrets.seed === 'string' && secrets.seed.length >= 16)) errors.push('비밀 씨앗은 16자 이상이어야 합니다');
@@ -305,15 +329,18 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
     values.set(t.key, got.value);
   }
   if (failures.length) return { ok: false, failures };
-  // 규칙 조합은 서버 이름 끝 · 주소 끝이 같은 서버끼리 같은 값이 된다(주소는 옥텟을 3자리로 채운 숫자열의 끝자리 — 끝 옥텟이 같은 서버끼리 끝 3자리가 같다).
-  // 막지는 않고(규칙이 그렇게 정했다) **몇 대가 다른 서버와 같은 값인지** 알려 준다(v3.93 점검 ③-4) — 서버 key 는 '서버\n계정' 의 앞부분.
-  let sameValue = 0;
-  if (method === 'compose') {
-    const by = new Map();
-    for (const [k, v] of values) { const srv = String(k).split('\n')[0]; if (!by.has(v)) by.set(v, new Set()); by.get(v).add(srv); }
-    for (const set of by.values()) if (set.size > 1) sameValue += set.size;
-  }
-  return { ok: true, values, sameValue };
+  return { ok: true, values, sameValue: method === 'compose' ? sameValueServers(values) : 0 };
+}
+/**
+ * 값이 같은 서버의 수(순수). 규칙 조합은 서버 이름 끝 · 주소 끝이 같은 서버끼리 같은 값이 된다(주소는 옥텟을 3자리로 채운 숫자열의 끝자리 — 끝 옥텟이 같은 서버끼리 끝 3자리가 같다).
+ * 막지는 않고(규칙이 그렇게 정했다) **몇 대가 다른 서버와 같은 값인지** 알려 준다(v3.93 점검 ③-4).
+ * @param {Map<string,string>} values '서버\n계정' → 값
+ */
+export function sameValueServers(values) {
+  const by = new Map(); let n = 0;
+  for (const [k, v] of values) { const srv = String(k).split('\n')[0]; if (!by.has(v)) by.set(v, new Set()); by.get(v).add(srv); }
+  for (const set of by.values()) if (set.size > 1) n += set.size;
+  return n;
 }
 
 /** 화면 미리보기용 — 값은 싣지 않고 길이와 문자 종류만. */

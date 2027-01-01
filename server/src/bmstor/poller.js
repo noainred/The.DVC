@@ -17,7 +17,7 @@ import { withResolvedAuth, guardCredOf, sameAuthCred, authCredOf, AUTH_ERROR } f
 import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
 import { noteCredUse } from '../sshaccess/outcome.js';
 import { noteLogin } from '../sshaccess/accountTrust.js';
-import { wasLoggedIn, markLoggedIn, markPasswordSent, wasPwUnproven } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
+import { wasLoggedIn, markLoggedIn, markPasswordSent, wasPwUnproven, resumeHint } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { isAuthFailureText } from '../util/authGuard.js';
 import { collectMany, collectServer, collectDeadlineMs } from './collect.js';
 import { withDeadline } from '../util/deadline.js';   // 4회차 R4S-3: 중앙 수집 장비 시한
@@ -46,7 +46,7 @@ import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 �
  */
 const authGuard = createAuthGuard({ file: 'bmstor-auth-stops.json' });
 const stopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 표지 unread 를 떨구지 않는다)
-/** 결과가 SSH 자격증명 거부인가 — 직접 수집은 플래그, 엣지 회신은 ssh2 정식 문구(플래그가 빠져 온다). */
+/** 결과가 SSH 자격증명 거부인가 — 접속 단계의 표지(authFailed — 엣지 회신도 싣는다 · 8E-3), 표지가 없는 회신(옛 엣지)은 ssh2 정식 문구. */
 const isAuthResult = (r) => !!(r && r.ok === false && (r.authFailed === true || isSshAuthError({ message: r.error || '' })));
 
 /*
@@ -208,6 +208,7 @@ export function sanitizeBmIo(io) {
 /**
  * 엣지 회신 한 건 정제 — **폴링 회신(applyBmstorResults)과 중앙→엣지 PUSH(collectViaEdge) 두 경로가 같은 함수를 쓴다**(v2.915 — 설계 §4.1.
  *   PUSH 경로는 v2.914 까지 정제 없이 latest 에 들어갔다 — 발견한 간극을 여기서 닫는다). io 가 없으면(구버전 엣지) ioError 'edge-legacy'.
+ *   authFailed(접속 단계의 거부 표지 — 8E-3)는 **실패한 결과의 true 만** 받는다. 없으면(구버전 엣지) 예전처럼 글로 가른다(isAuthResult).
  */
 export function sanitizeBmResult(r, { at = Date.now(), agent = '' } = {}) {
   const io = sanitizeBmIo(r?.io);
@@ -217,6 +218,7 @@ export function sanitizeBmResult(r, { at = Date.now(), agent = '' } = {}) {
     mounts: sanitizeBmMounts(r?.mounts),
     missing: sanitizeMissing(r?.missing),
     error: typeof r?.error === 'string' && r.error ? r.error.slice(0, 500) : r?.error ? '(형식 오류)' : null,
+    ...(!r?.ok && r?.authFailed === true ? { authFailed: true } : {}),
     io, ioError: io ? null : (ioErrRaw || (r?.io === undefined ? 'edge-legacy' : (r?.io == null ? null : '(형식 오류)'))),
     at, agent: String(agent || ''),
   };
@@ -267,7 +269,7 @@ async function collectViaEdge(agent, servers) {
     const r = await withOutboundTag(col.id || col.name || agent, () => resilientFetch(`${String(col.url).replace(/\/+$/, '')}/api/collector/bmstor-collect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Collector-Token': col.token || '' },
-      body: JSON.stringify({ servers: servers.map((s) => ({ id: s.id, host: s.host, port: s.port, username: s.username, password: s.password, mounts: s.mounts })) }),
+      body: JSON.stringify({ servers: servers.map((s) => ({ id: s.id, host: s.host, port: s.port, username: s.username, password: s.password, mounts: s.mounts, ...(s.manual ? { manual: true } : {}) })) }),
       // v2.612 EDGE2612-01: 재시도 없음 — 시한 뒤 다시 보내면 엣지가 앞 수집을 끝내기 전에 같은 서버들에 SSH 세션을
       //   한 벌 더 열었다. 이번 주기는 실패로 남기고 다음 주기에 다시 수집한다.
       timeoutMs: pushTimeoutMsFor(servers.length), retries: 0,
@@ -302,6 +304,7 @@ const gatedCollect = (s, { onLoggedIn: gateLoggedIn = null, onUnproven: gateUnpr
   feature: 'bm-storage',
   rejected: bmstorRejected,
   stopped: gateHeld,
+  manual: s.manual === true,
 });
 
 /*
@@ -323,7 +326,8 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     // v2.590: **주기 수집만** 인증 실패 정지 서버를 뺀다(수동 '지금 수집' 은 막지 않는다). 빠진 서버는 결과에
     // 정지 사실을 남긴다 — 조용히 빼면 화면이 마지막 값을 지금 값처럼 보여준다.
     let authStopped = 0;
-    const servers = trigger === 'manual' ? enabled : enabled.filter((s) => {
+    //   manual — 사람이 누른 수집은 답이 없거나 비밀번호를 받지 않던 서버의 ‘쉼’ 도 지나친다(두 문이 읽는다 · 엣지로 보내는 서버에도 싣는다)
+    const servers = trigger === 'manual' ? enabled.map((s) => ({ ...s, manual: true })) : enabled.filter((s) => {
       // 3회차 보안 R3S-1(재현): 공통 계정 비밀번호 서버는 **계정 단위 정지 하나**가 판정한다(accountGate · state.accountStops) — 서버별 정지를 더 보면
       //   사람이 ‘한 대로 다시 확인’ · ‘정지 풀기’ 로 계정을 풀어도 탐침이었던 그 서버만 ‘비밀번호를 고치면 재개’ 로 계속 빠졌다(비밀번호는 맞다).
       if (s.credAccountId && s.credVersion != null && !s.keyFingerprint) return true;
@@ -334,7 +338,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       if (!stop) return true;
       authStopped++;
       const prev = latest.get(s.id);
-      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: authStopText(stop, `인증 실패로 주기 수집 정지(${stop.attempts}회) — 비밀번호를 고치면 자동 재개합니다`), authStopped: stopView(stop), credCode: '', at: prev?.at || stop.at, agent: s.agent || '' });
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: authStopText(stop, `인증 실패로 주기 수집 정지(${stop.attempts}회) — ${resumeHint(stop)}`), authStopped: stopView(stop), credCode: '', at: prev?.at || stop.at, agent: s.agent || '' });
       return false;
     });
     // v2.708: 데모는 데모 서버를 중앙에서 합성한다(엣지 PUSH·잡 큐를 타지 않는다 — 접속처가 없다).
@@ -363,7 +367,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     // 폴링 위임은 잡만 걸고 즉시 반환 — 결과는 엣지 회신(applyBmstorResults)이 채운다.
     let queued = 0;
     for (const [agent, list] of pollByAgent) {
-      enqueueBmstorJob(agent, list.map((s) => ({ id: s.id, host: s.host, port: s.port, username: s.username, password: s.password, mounts: s.mounts })));
+      enqueueBmstorJob(agent, list.map((s) => ({ id: s.id, host: s.host, port: s.port, username: s.username, password: s.password, mounts: s.mounts, ...(s.manual ? { manual: true } : {}) })));
       queued += list.length;
     }
     for (const s of keyDelegated) {

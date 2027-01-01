@@ -103,6 +103,28 @@ describe('bmOnboardText', () => {
     expect(T.unconfirmedText({ applied: { unconfirmed: 2 }, unconfirmedRows: rows })).toMatch(/^확인하지 않아 건너뛴 행 2개\(2행 web-01-old, 3행 web-01\) — .*확인한 뒤 적용하세요\. 그 행에 기존 등록을 내준 행도 함께 건너뜁니다\.$/);
     expect(T.unconfirmedText({ applied: { unconfirmed: 1 }, unconfirmedRows: rows.slice(0, 1) })).toMatch(/확인한 뒤 적용하세요\.$/); expect(T.unconfirmedText({ applied: {} })).toBe('');
   });
+  it('5C-8 — 확인할 행의 글: 엣지로 옮기는 행과 일괄 변경으로 바꾼 서버를 공통 계정으로 묶는 행을 가려 말한다 · 설명은 까닭마다 한 번', () => {
+    const W = (code, text = code) => ({ code, text }); const edge = { line: 2, name: 'a', agent: 'edge-a', warnings: [W('needs-owner', '묶습니다'), W('os-split-edge', '엣지에는 그 값이 없습니다')] }; const shared = { line: 3, name: 'b', agent: '', warnings: [W('os-rotated-shared', '거부됩니다'), W('needs-owner', '묶습니다')] };
+    expect([edge, { ...edge, agent: '' }, shared].map(T.askLineOf)).toEqual(['2행 · a · edge-a 엣지로 옮깁니다', '2행 · a · 엣지로 옮깁니다', '3행 · b · 공통 계정의 비밀번호로 접속하게 바꿉니다']); expect(T.askLineOf({ line: 4, name: 'c', warnings: [W('os-rotated-unknown', '모릅니다'), W('os-rotated-dropped', '지웁니다')] })).toBe('4행 · c · 공통 계정의 비밀번호로 접속하게 바꿉니다(저장된 비밀번호는 지웁니다)');
+    expect(T.askNotesOf([edge, shared, { ...edge, line: 4 }, { ...shared, line: 5 }])).toEqual(['엣지에는 그 값이 없습니다', '거부됩니다']); expect(T.askNotesOf([])).toEqual([]); expect(T.askNotesOf([{ warnings: [W('os-rotated-unknown', '모릅니다')] }])).toEqual(['모릅니다']);
+    const said = (...rows) => T.unconfirmedText({ applied: { unconfirmed: rows.length }, unconfirmedRows: rows }); const e = { line: 2, name: 'a', reason: 'x' }; const s = { line: 3, name: 'b', reason: 'y', toShared: true };
+    expect(said(s)).toBe('확인하지 않아 건너뛴 행 1개(3행 b) — 이 서버만의 비밀번호 대신 공통 계정의 비밀번호로 접속하게 바꾸는 행입니다. 넣으려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.');
+    expect(said(e)).toBe('확인하지 않아 건너뛴 행 1개(2행 a) — 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행입니다. 옮기려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.');
+    expect(said(e, s)).toMatch(/— 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행이나 이 서버만의 비밀번호 대신 공통 계정의 비밀번호로 접속하게 바꾸는 행입니다\. 넣으려면 /); expect(said(s, { line: 4, name: 'c', gave: true })).toMatch(/\) — 이 서버만의 비밀번호 대신 .*함께 건너뜁니다\.$/);
+  });
+  it('6E-2 — 저장된 비밀번호를 지우는 행 · 엣지의 값을 잇지 않는 행: 그 행이 하는 일을 그대로 말한다(엣지로 옮긴다고 하지 않는다) · 하는 일이 둘이면 둘 다 · 건너뛴 까닭은 서버가 적은 글 그대로', () => {
+    const W = (code, text = code) => ({ code, text }); const row = (...codes) => ({ line: 4, name: 'c', agent: '', warnings: [W('address-moved', '주소가 바뀝니다'), ...codes.map((c) => W(c, `글 ${c}`))] });
+    expect(['os-cred-dropped', 'os-cred-dropped-other', 'os-split-moved', 'os-edge-rotated-moved', 'os-edge-rotated-unknown'].map((c) => T.askLineOf(row(c)))).toEqual(['4행 · c · 저장된 비밀번호를 지웁니다', '4행 · c · 저장된 비밀번호를 지웁니다', '4행 · c · 저장된 비밀번호를 지웁니다', '4행 · c · 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다', '4행 · c · 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다']);
+    expect(T.askLineOf({ ...row('os-split-edge'), agent: 'edge-a' })).toBe('4행 · c · edge-a 엣지로 옮깁니다'); expect(T.askLineOf(row('os-cred-dropped', 'os-edge-rotated-moved'))).toBe('4행 · c · 저장된 비밀번호를 지웁니다 · 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다'); expect(T.askLineOf(row('code-from-later'))).toBe('4행 · c · 따로 확인해야 적용합니다');
+    expect(T.askNotesOf([row('os-cred-dropped', 'os-split-moved'), row('os-edge-rotated-moved'), row('os-split-edge')])).toEqual(['글 os-cred-dropped', '글 os-split-moved', '글 os-edge-rotated-moved', '글 os-split-edge']);
+    // 6E 반증 R6 — 그 주소의 기록에 적힌 서버 이름은 그 행의 줄에 보인다(설명은 이름과 상관없이 한 번). 이름이 없거나 목록이 아니면 이름 없이
+    const named = (names) => ({ ...row(), warnings: [{ code: 'os-edge-rotated-moved', text: '글', names }] }); expect(T.askLineOf(named(['old-erp', 'web-vm']))).toBe('4행 · c · 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다(그 주소의 기록에 적힌 서버 이름: old-erp, web-vm)'); for (const x of [undefined, null, [], 'old-erp']) expect(T.askLineOf(named(x))).toBe('4행 · c · 엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다');
+    expect(T.askNotesOf([named(['a']), named(['b'])])).toEqual(['글']); expect(T.askLineOf(row('os-split-other'))).toBe('4행 · c · 따로 확인해야 적용합니다'); expect(T.askNotesOf([row('os-split-other')])).toEqual([]);
+    expect(T.edgeRemoveConfirmText('e1', 'a', true)).toMatch(/이 서버의 주소에서 비밀번호를 비밀번호 일괄 변경으로 바꾼 기록이 있습니다\(그 주소를 전에 쓰던 다른 서버의 것일 수도 있습니다\)\./);
+    const said = (...rows) => T.unconfirmedText({ applied: { unconfirmed: rows.length }, unconfirmedRows: rows }); const EDGE = '이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행'; const DROP = '이 서버에 저장된 비밀번호를 지우는 행';
+    expect(said({ line: 4, name: 'c', what: [DROP] })).toBe(`확인하지 않아 건너뛴 행 1개(4행 c) — ${DROP}입니다. 넣으려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.`); expect(said({ line: 4, name: 'c', what: [EDGE] })).toMatch(/행입니다\. 옮기려면 /);
+    expect(said({ line: 4, name: 'c', what: [DROP, '다른 행'] }, { line: 5, name: 'd', what: [DROP] }, { line: 6, name: 'e' })).toContain(` — ${EDGE}이나 ${DROP}이나 다른 행입니다. 넣으려면 `); expect(said({ line: 4, name: 'c', gave: true })).toContain(' — 따로 확인해야 적용하는 행입니다. ');
+  });
   it('덮은 · 지운 iDRAC 비밀번호 수 — 있을 때만 말한다(0 · 모름 · 옛 엣지는 빈 글) · 적용 결과와 엣지 배포 목록이 같은 글을 쓴다', () => {
     for (const x of [undefined, null, {}, { replaced: 0, dropped: 0 }, { replaced: null, dropped: null }, { replaced: 'x' }]) expect(T.idracLostText(x)).toBe('');
     expect(T.idracLostText({ replaced: 1234, dropped: 0 })).toBe(' · 일괄 변경으로 바꾼 iDRAC 비밀번호를 공통 계정의 값으로 바꿈 1,234');

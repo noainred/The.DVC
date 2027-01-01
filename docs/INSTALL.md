@@ -345,6 +345,9 @@ sudo firewall-cmd --permanent --add-port=4000/tcp && sudo firewall-cmd --reload
 > v2.730 부터 **새 원격 `http://` 수집 서버 등록은 거부**됩니다(스킴 없는 주소는 https 로 해석). 업그레이드 전에 저장된 http 항목은 그대로
 > 동작하되 화면·보안 자가진단이 경고합니다. 꼭 필요한 보호 구간은 설정 › 엣지·원격 › 수집 서버(원격)에서 **사유와 함께 예외**로 두거나 중앙
 > `COLLECTOR_HTTP_ALLOW`(대역) 로 허용합니다.
+> v3.141 부터 **관리자 비밀번호 일괄 변경**은 `CENTRAL_URL` 이 평문 `http://` 인 엣지에 작업을 내려보내지 않습니다(루프백 제외 — 그 작업에는 서버의 기존 비밀번호와
+> 새 비밀번호가 실립니다). 그 엣지의 서버는 ‘대기’ 로 남고 회차 메모에 이유가 나옵니다. 엣지의 `CENTRAL_URL` 을 `https://` 로 바꾸거나, 따로 보호된 회선이면
+> **중앙** `PWROTATE_HTTP_ALLOW`(엣지 이름을 쉼표로 · `*` 는 전부) 로 예외를 둡니다. v3.141 보다 낮은 엣지는 자기 회선을 알리지 않으므로 예전처럼 작업을 받습니다.
 
 > **호스트 접근 제어(v2.485)**: 설치 후에는 설정 › 보안 › **호스트 접근 제어**에서 이 호스트의 SSH/포탈 포트 인바운드를 출발지 허용목록으로 좁히거나 SSH 를 완전 차단할 수 있다(firewalld, 런타임 적용 → 미확정 시 자동 복원). 포탈 서비스 계정에 sudo 가 필요하며 `packaging/offline/install.sh` 가 root 소유 **인자 검사 래퍼**(`/usr/local/libexec/vmware-portal-firewall-cmd` — 포탈이 실제로 쓰는 `firewall-cmd` 인자 형태만 받는다)와 `/etc/sudoers.d/vmware-portal-hostaccess`(래퍼 한 줄 + sshd 줄)를 함께 설치한다(보안 잔여 11-27 M-5 — `firewall-cmd` 인자 무제한 줄은 더 이상 안내하지 않는다). 업그레이드로 올라온 서버는 새 오프라인 패키지의 `install.sh` 를 root 로 다시 실행해야 좁혀진다(자동 업그레이드는 sudoers 를 바꾸지 못한다). 수동 설치(이 문서 방식)는 패키지의 `vmware-portal-firewall-cmd` 를 root:root 0755 로 `/usr/local/libexec/vmware-portal-firewall-cmd` 에 둔 뒤 화면이 안내하는 줄을 root 가 `visudo -f /etc/sudoers.d/vmware-portal-hostaccess` 로 넣는다(래퍼 파일 없이 줄만 넣으면 동작하지 않는다). 상세: [docs/HOST-ACCESS.md](HOST-ACCESS.md).
 
@@ -368,7 +371,7 @@ sudo firewall-cmd --permanent --add-port=4000/tcp && sudo firewall-cmd --reload
 | **/metrics** | 토큰 **미설정 시 404(비활성)**. Prometheus 연동은 `METRICS_EXPORT_TOKEN` + Authorization 헤더(옛 `?token=`은 `METRICS_ALLOW_QUERY_TOKEN=true`). 무인증 공개가 꼭 필요하면 `METRICS_ALLOW_ANON=true`. |
 | **자동 업그레이드 무결성** | 번들 **sha256 필수**(공식 릴리스는 항상 제공) — 자체 업그레이드와 **엣지 푸시 모두** 검증합니다. 서명 없는 사내 미러만 부득이 `UPGRADE_ALLOW_UNVERIFIED=true`. |
 | **NSX 자체서명** | 기본 허용(vCenter TLS 검증을 켜면 그 설정을 승계). 검증을 강제하려면 `NSX_TLS_REJECT_UNAUTHORIZED=true`. |
-| **★ 엣지별 개별 central 토큰** | 공유 `CENTRAL_TOKEN` 하나면 **엣지 1대 침해로 다른 사이트의 iDRAC/게스트 자격증명까지** 인출됩니다. 설정 → 수집 서버 → **🔑 엣지별 개별 central 토큰**에서 사이트별 토큰을 발급해 그 엣지의 `CENTRAL_TOKEN`(=`EDGE_TOKEN`)에 넣으세요. 엣지 코드 변경 불필요·미이관 엣지는 계속 동작(무중단). 전부 이관 후 중앙에 `CENTRAL_REQUIRE_AGENT_TOKEN=true`. |
+| **★ 엣지별 개별 central 토큰** | 공유 `CENTRAL_TOKEN` 하나면 **엣지 1대 침해로 다른 사이트의 iDRAC/게스트 자격증명까지** 인출됩니다. 설정 → 수집 서버 → **🔑 엣지별 개별 central 토큰**에서 사이트별 토큰을 발급해 그 엣지의 `CENTRAL_TOKEN`(=`EDGE_TOKEN`)에 넣으세요. 엣지 코드 변경 불필요·미이관 엣지는 계속 동작(무중단 — 단 **관리자 비밀번호 일괄 변경**(v3.141)은 개별 토큰으로 확인된 엣지에만 비밀번호를 보내므로 공유 토큰을 쓰는 법인은 그 기능의 대상에서 빠집니다). 전부 이관 후 중앙에 `CENTRAL_REQUIRE_AGENT_TOKEN=true`. |
 | **중앙↔엣지 TLS** | 기본 **검증 ON**(`WAN_TLS_INSECURE=false`). 자체서명 HTTPS 엣지가 있는 노드만 `WAN_TLS_INSECURE=true`(대부분 엣지는 http라 무영향). |
 | **AD 그룹 매핑** | 그룹→역할은 **CN/전체 DN 완전일치**가 기본입니다. 예전처럼 부분문자열로 맞춰 쓰던 설정은 로그인 시 서버 로그에 `[ad]` 경고가 남으니 실제 그룹명으로 교정하세요(임시 호환은 `AD_GROUP_MATCH=substring`, 권한 상승 위험으로 비권장). |
 | **역할(RBAC)** | 상태변경 API·브라우저 SSH/RDP는 기본적으로 `admin`·`operator`만(기능 권한 매트릭스로 조정). 인증을 끌 수밖에 없다면(`AUTH_ENABLED=false`) `AUTH_DISABLED_ROLE=viewer`로 익명 권한을 낮추세요. |

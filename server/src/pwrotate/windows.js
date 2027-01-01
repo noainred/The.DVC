@@ -61,7 +61,8 @@ export function parseWinProbe(stdout) {
   for (const m of s.matchAll(/^PWR acct=([A-Za-z0-9._-]{1,20}) (local|missing|unknown)$/gm)) accounts[m[1]] = m[2];
   const user = /^PWR user=([A-Za-z0-9._$-]{1,32})$/m.exec(s)?.[1] || '';
   // 도메인 계정으로 들어온 세션이면 그 계정은 로컬 계정이 아니다(같은 이름의 로컬 계정이 있어도).
-  if (session === 'domain' && user && accounts[user]) accounts[user] = 'directory';
+  //   USERNAME 은 계정 저장소의 표기이고 목록은 사람이 적은 표기다 — Windows 는 이름의 대소문자를 가리지 않는다(v3.141).
+  if (session === 'domain' && user) for (const a of Object.keys(accounts)) if (a.toLowerCase() === user.toLowerCase()) accounts[a] = 'directory';
   return {
     user, session,
     isAdmin: admin == null ? null : admin === '1',
@@ -97,6 +98,23 @@ export function winChangeScript({ account, pwFile, mode = 'change' }) {
     '  if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }',
     '  "PWR end"',
     '}',
+  ].join('\r\n') + '\r\n';
+}
+
+/**
+ * 앞서 끊겨 남긴 값 파일을 지우는 줄(게스트 통로의 점검 뒤에 붙인다 — chGuest.js `LEFT`). 남은 것이 있으면 `PWR left`, 끝까지 돌았으면 `PWR swept`. 점검의 답(`PWR end`)을 이미 낸 뒤라 여기서 무엇이 어긋나도 점검은 그대로다.
+ * @param {string[]} paths 이 포탈이 남긴 것으로 아는 경로 @param {number} minutes 이름으로 찾는 것의 나이(분) — 이보다 새것은 지금 도는 명령의 것일 수 있다
+ */
+export function winSweepScript(paths = [], minutes = 5) {
+  const list = paths.filter((p) => /^C:\\Windows\\Temp\\portal-pwr-[A-Za-z0-9-]{8,64}\.in$/.test(p)).map((p) => `'${p}'`);
+  const all = "Get-ChildItem -Path 'C:\\Windows\\Temp\\portal-pwr-*.in' | Where-Object { -not $_.PSIsContainer }";   // 폴더는 우리 것이 아니다 — 넘기면 Remove-Item 이 확인을 물으려다 멈춘다(-File 은 PowerShell 2.0 에 없다)
+  return [
+    'try {',
+    ...list.map((p) => `  Remove-Item -LiteralPath ${p} -Force; if (Test-Path -LiteralPath ${p}) { "PWR left" }`),
+    `  ${all} | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddMinutes(-${Number(minutes) || 5}) } | Remove-Item -Force`,
+    `  if (${all}) { "PWR left" }`,
+    '  "PWR swept"',
+    '} catch { }',
   ].join('\r\n') + '\r\n';
 }
 
@@ -169,6 +187,19 @@ export function parseWinValidate(stdout) {
   return v === '1' ? 'ok' : v === '0' ? 'no' : 'unknown';
 }
 
+/**
+ * 변경이 거절된 오류 코드(HRESULT = 0x8007 + Win32 · 네트워크 관리 오류) → 사유. 전부 바뀌지 않은 것이다. 근거: Microsoft 'Network Management Error Codes' · 'System Error Codes'.
+ * v3.141: 예전에는 800708C5 · 8007052D · 80070056 셋만 알아 나머지 정책 거절과 계정 잠김이 '변경 명령 오류' 로 나갔다(새 값을 고쳐야 하는지 알 수 없었다). 실기 미확인.
+ */
+const HRESULT_CODE = new Map([
+  // 정책: 2245 짧음 · 복잡도 · 이력 / 2246 최소 사용 기간 / 2244 지금 쓸 수 없는 값 / 1325 길이 · 복잡도 · 이력 / 1324 쓸 수 없는 글자 / 2703 너무 긺 / 2704 복잡도 부족 / 2705 암호 필터
+  ...['800708C5', '800708C6', '800708C4', '8007052D', '8007052C', '80070A8F', '80070A90', '80070A91'].map((k) => [k, 'policy-reject']),
+  ['80070056', 'auth-reject'], ['8007052B', 'auth-reject'],          // 86 · 1323 이전 값이 틀림
+  // 1909 · 2702 계정 잠김 — 관리자가 막아 둔 계정이 아니라 거부가 쌓여 걸린 일시 잠금이다. 'account-locked'(건너뛰고 예정 값을 버린다)가 아니라 'lockout' 이다
+  ['80070775', 'lockout'], ['80070A8E', 'lockout'],
+  ['800708AD', 'account-missing'], ['80070525', 'account-missing'],   // 2221 · 1317 그 계정이 없음
+]);
+
 /** 변경 출력 → 결과(순수). */
 export function parseWinChange(stdout) {
   const s = String(stdout || '').slice(0, 4000).replace(/\r/g, '');
@@ -176,11 +207,8 @@ export function parseWinChange(stdout) {
   if (!/^PWR change=fail$/m.test(s)) return { ok: false, unknown: true };          // 결과 줄이 없다 — 바뀌었는지 모른다
   if (/^PWR input=missing$/m.test(s)) return { ok: false, code: 'input-missing' };  // v3.93 WinRM: 값을 받지 못해 계정에 손대지 않았다
   const hr = (/^PWR hresult=([0-9A-F]{8})$/m.exec(s)?.[1] || '').toUpperCase();
-  // 0x800708C5 정책 위반(길이 · 복잡도 · 이력) · 0x8007052D 암호 제한(최소 사용 기간 포함) · 0x80070056 이전 값 틀림 · 0x80070005 권한 없음
-  if (hr === '800708C5' || hr === '8007052D') return { ok: false, code: 'policy-reject' };
-  if (hr === '80070056') return { ok: false, code: 'auth-reject' };
-  if (hr === '80070005') return { ok: false, code: 'change-error', denied: true };
-  return { ok: false, code: 'change-error' };
+  if (hr === '80070005') return { ok: false, code: 'change-error', denied: true };   // 권한 없음
+  return { ok: false, code: HRESULT_CODE.get(hr) || 'change-error' };
 }
 
 /** PowerShell 스크립트를 부르는 배치 한 줄(게스트 작업은 cmd.exe 로 .bat 을 돌린다). */

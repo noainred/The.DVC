@@ -60,7 +60,7 @@ test('같은 iDRAC 이 두 줄 — 목록에서 ‘그 서버 쪽에서 바꾼�
 test('같은 망의 같은 주소인데 태그가 다른 두 줄 — 두 번 바꾸지 않되 같은 장비라고 하지 않는다: 저장하지 않고, 제외 까닭과 정책 현황이 따로 말한다', async () => {
   put([{ id: 'old', host: '10.9.1.8', serviceTag: 'OLDTAG1', vcenterId: 'vcA' }, { id: 'new', host: '10.9.1.8', serviceTag: 'NEWTAG2', vcenterId: 'vcA' }]); const l = list(); assert.deepEqual(l.map((r) => [r.key, r.noChannel, r.dupOf || '', r.dupClash === true]), [['idrac:old', '', '', false], ['idrac:new', 'duplicate-unsure', 'idrac:old', true]]);
   assert.deepEqual(codes(await sync('old', 'Rnd#8')), [1, 0, ['same-bmc-unsure']]); assert.equal(pw().new, SHARED);
-  const op = await O.createOp({ campaign: '태그 다름', kind: 'idrac', method: 'random', candidates: [SHARED], scope: { includeNoChannel: true } }, { by: 'alice', _targets: { rows: l } }); const d = K.db.get('SELECT detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, 'idrac:new')?.detail || ''; assert.match(d, /서비스 태그나 법인이 서로 다르거나 적혀 있지 않아 같은 장비인지 알 수 없습니다/); assert.doesNotMatch(d, /그 서버 쪽에서 바꿉니다/);
+  const op = await O.createOp({ campaign: '태그 다름', kind: 'idrac', method: 'random', candidates: [SHARED], scope: {} }, { by: 'alice', _targets: { rows: l } }); const d = K.db.get('SELECT detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, 'idrac:new')?.detail || ''; assert.match(d, /서비스 태그나 법인이 서로 다르거나 적혀 있지 않아 같은 장비인지 알 수 없습니다/); assert.doesNotMatch(d, /그 서버 쪽에서 바꿉니다/);
   // 태그를 모르는 줄이 대상이면 태그가 다른 두 줄 가운데 어느 쪽인지 모른다 — 고르지 않는다
   put([{ id: 'bare', host: '10.9.1.8' }, { id: 'x', host: '10.9.1.8', serviceTag: 'OLDTAG1' }, { id: 'y', host: '10.9.1.8', serviceTag: 'NEWTAG2' }]); assert.deepEqual(codes(await sync('bare', 'Rnd#9')), [1, 0, ['same-bmc-unsure']]); assert.deepEqual(pw(), { bare: 'Rnd#9', x: SHARED, y: SHARED });
 });

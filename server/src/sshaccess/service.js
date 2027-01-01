@@ -27,9 +27,9 @@ import * as INS from './installed.js';
 import * as INB from './inbox.js';
 import { keyUsageView, flushKeyUsage, lastUseByFingerprint, keyUsageLoadFailed, accountUseFingerprint } from './usage.js';
 import { noteCredOutcome, noteCredUse, outcomeText, hereOf } from './outcome.js';
-import { pwUnprovenLogin } from './loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
+import { pwUnprovenLogin, noPwLoginText, pwUnsentWhy, NO_PW_LOGIN } from './loginMark.js';   // 비밀번호를 받기 전에 받아 준 로그인 — 비밀번호의 판정이 아니다
 import { loginStart, noteOk, noteLineOk, sendsShared, lineIsShared, wake, stopOf as accountStopNow } from './accountTrust.js';
-import { loginOnce as tryLogin, loginTimeoutMs } from './loginOnce.js';
+import { loginOnce as tryLogin, loginTimeoutMs, failedLogin } from './loginOnce.js';
 import { buildKeyCheck, checkKeyDrift } from './check.js';
 import { READ_COMMAND, parseReadOutput } from './authorizedKeys.js';
 import { osKindOf } from '../bmusage/collectors/osSsh.js';   // v3.24: 수집이 알아낸 OS(메모리) — OS 종류 제안에만(저절로 바꾸지 않는다)
@@ -388,10 +388,10 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
   const { withSsh } = await import('../proxy/sshExec.js');
   const { isAuthFailureText, isPeerRejectText } = await import('../util/authGuard.js');
   // 저장 자격으로 읽었으면 키 · 공통 계정 사용 기록 + 로그인 거부면 계정 단위 정지(반증 F7 — outcome 하나). 1회 비밀번호(저장 안 함)는 기록하지 않는다.
-  const noteStoredUse = async (ok, kind, { passwordSent = false, loggedIn = false } = {}) => {
+  const noteStoredUse = async (ok, kind, { passwordSent = false, loggedIn = false, unsent = false } = {}) => {
     if (!auth.keyFingerprint && !auth.accountId) return null;
     return noteCredOutcome({ ...s, keyFingerprint: auth.keyFingerprint, keyName: auth.keyName, credAccountId: auth.accountId, credAccountName: auth.accountName, ...(auth.secretVersion != null ? { credVersion: auth.secretVersion } : {}) },
-      { ok, rejected: !ok && kind === 'auth-rejected', code: kind, feature: 'conn-test', trigger: 'manual', by, started, passwordSent, loggedIn,
+      { ok, rejected: !ok && kind === 'auth-rejected', code: kind, feature: 'conn-test', trigger: 'manual', by, started, passwordSent, loggedIn, unsent,
         moved: !ok && REFS.leftAccount({ id: s.id, keyFingerprint: auth.keyFingerprint, credAccountId: auth.accountId, credSource: auth.source }) });   // 읽는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
   };
   let rec; let logged = false; let sent = false; let keySent = false; let unproven = false; const started = loginStart();   // keySent — 키를 실제로 냈다(19회차 PN-L8)
@@ -403,12 +403,13 @@ export async function readInstalledKeys({ serverId, oncePassword = '', by = '' }
     else rec = { host: s.host, port: Number(s.port) || 22, username: auth.username, file: '~/.ssh/authorized_keys', keys: p.keys, truncated: p.truncated, error: p.present ? '' : '파일이 없습니다(키가 하나도 없음).', bad: p.bad };
   } catch (e) {
     const msg = String(e?.message || e);
-    const kind = isPeerRejectText(msg) ? 'hostkey' : !logged && isAuthFailureText(msg) ? 'auth-rejected' : 'connect';
-    const reason = kind === 'hostkey' ? '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.'
-      : kind === 'auth-rejected' ? '인증이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).' : `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`;
+    const denied = !logged && isAuthFailureText(msg); const how = { denied, privateKey: auth.privateKey, sent }; const noPw = noPwLoginText(e, how); const why = pwUnsentWhy(e, how);   // v3.141: 비밀번호를 보내지 않은 채 끝났다 — 비밀번호 로그인을 받지 않는 서버면 거부가 아니고, 나머지는 그 값의 거부가 아니다(unsent)
+    const kind = isPeerRejectText(msg) ? 'hostkey' : noPw ? NO_PW_LOGIN : denied ? 'auth-rejected' : 'connect';
+    const reason = noPw || (kind === 'hostkey' ? '호스트키를 신뢰하지 않아 끊었습니다 — 설정 › 보안 › 장비 신뢰에서 지문을 확인 · 승인하세요.'
+      : kind === 'auth-rejected' ? `인증이 거부됐습니다(다시 시도하지 않습니다 — 계정 잠금 방지).${why ? ` ${why}` : ''}` : `${logged ? '로그인은 됐지만 명령을 실행하지 못했습니다' : '접속하지 못했습니다'}(${msg.replace(/\s+/g, ' ').slice(0, 100)})`);
     // 19회차 PN-L1(재현): 묻지 않고 받아 준 로그인 **뒤 명령이 실패한** 길도 '로그인 통함'(loggedIn → outcome noteOk — 그 서버의 거부 기록 · 성공 없이 이어진 답 없음 셈을 지움)이 아니다 —
     //   성공 길(아래)과 같은 꼴(사용 기록 pw-unasked · 계정 판정은 닿지 못함 noteMiss)로 적는다.
-    const n = await noteStoredUse(false, unproven ? 'pw-unasked' : kind, { passwordSent: sent && !logged && kind === 'connect', loggedIn: logged && !unproven });
+    const n = await noteStoredUse(false, unproven ? 'pw-unasked' : kind, { passwordSent: sent && !logged && kind === 'connect', loggedIn: logged && !unproven, unsent: !!why });
     return { ok: false, code: kind, status: 502, reason: `${reason}${outcomeText(n, { names: true, ...hereOf(bmServerRawOf(s.id), auth.accountId) })}`, ...(unproven ? { pwUnproven: true } : {}) };
   }
   // 서버가 비밀번호를 받기 전에 로그인을 받아 줬다(loginMark.js) — 읽은 키 목록은 사실이지만 저장한 비밀번호가 맞다는 근거가 아니다: 사용 기록 · 계정 판정에 '통함' 으로 넣지 않는다(닿지 못함 꼴 — outcome noteMiss)
@@ -645,6 +646,8 @@ export function serversUsing(accountId, servers = listBmServersRaw()) {
   }
   return out;
 }
+/** 새 비밀번호를 먼저 확인할 서버의 차례 — 키를 고정한 서버는 뒤로: 공통 비밀번호를 평소에 쓰지 않아 맞는 새 비밀번호도 통하지 않을 수 있다(K-R4V-1). 물려받은 쪽으로 이 계정을 쓰는 서버의 키는 전용 계정의 것이라 보지 않는다. @param {Array<{s:object, ef:object}>} uses */
+export function pinnedLast(uses) { const pinned = (x) => x.ef.source === 'own' && !!t(x.s.keyRef); return [...uses.filter((x) => !pinned(x)), ...uses.filter(pinned)]; }
 /** 수집이 알아낸 OS(메모리 — 제안용). 모르면 ''. */
 function detectedOsOf(s) { const k = osKindOf(s?.host); return k === 'linux' || k === 'windows' ? k : ''; }
 /** 계정 단위 정지 — 화면용(current = 지금 비밀번호 판의 정지인가 · 아니면 비밀번호를 바꿔 이미 풀린 기록). */
@@ -716,7 +719,7 @@ export async function probeOne(xs, { accById, verifyServerId = '', by = '', why 
   const r = await loginOnce(s, { accountId: acc.id, auth: REFS.authOf(s, ef), via: ef.via || '', port: ef.port || null, maySend }); if (r.withheld) return { ok: false, withheld: true, server, account: acc.name, r, tell: '' };   // 보내지 않았다 — 적을 것이 없다
   const moved = !r.ok && !had && split();   // 로그인하는 사이 일괄 변경이 이 서버만의 비밀번호를 두었다 — 그 거부로 공통 계정을 멈추지 않는다(아직 이 계정을 쓰지 않는 서버도 시험하므로 leftAccount 로 묻지 않는다)
   const n = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true, moved });
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ef.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true, unsent: r.pwState === 'unsent', moved });
   if (r.ok && mark && (r.secretVersion || KS.isKvAccId(acc.id))) {
     KS.markAccountVerified(acc.id, { serverName: server, secretVersion: r.secretVersion || '' });
     if (r.secretVersion && n.latest) ST.clearAccountStop(acc.id, { by, accountName: acc.name, why, version: r.secretVersion });   // 2회차 Q3: 확인한 판의 정지만 · latest: 확인하는 사이 다른 서버가 거부해 걸린 정지는 풀지 않는다
@@ -984,15 +987,14 @@ export async function saveAccountChecked({ input = {}, verifyServerId = '', by =
     const osOk = (s) => !(s.os === 'linux' || s.os === 'windows') || s.os === famAfter;
     //   이 계정의 이름에 자기 비밀번호를 쓰는 서버도 뺀다(새 공통 비밀번호는 그 서버의 비밀번호가 아니다 — 고르면 늘 거부돼 저장하지 못했다). 남는 서버가 없으면 쓰는 서버가 없는 것과 같다.
     const uses = serversUsing(before.id).filter(({ s }) => osOk(s) && !REFS.splitOfAccount(s, before.id)); const servers = uses.map(({ s }) => s);
-    const pinned = (x) => x.ef.source === 'own' && !!t(x.s.keyRef);   // 물려받은 쪽으로 이 계정을 쓰는 서버의 키는 전용 계정의 것이다
     if (servers.length) {
       const target = servers.find((s) => s.id === t(verifyServerId, 64));
-      if (!target) return { ok: false, code: 'need-verify', status: 409, reason: `이 계정을 쓰는 서버 ${servers.length}대 중 한 대를 골라 새 비밀번호로 먼저 로그인해 보세요(저장 전 확인).`, candidates: candidatesOf([...uses.filter((x) => !pinned(x)), ...uses.filter(pinned)], []) };   // 키를 고정한 서버는 뒤로 — 공통 비밀번호를 평소에 쓰지 않아 맞는 새 비밀번호도 거부될 수 있다(K-R4V-1)
+      if (!target) return { ok: false, code: 'need-verify', status: 409, reason: `이 계정을 쓰는 서버 ${servers.length}대 중 한 대를 골라 새 비밀번호로 먼저 로그인해 보세요(저장 전 확인).`, candidates: candidatesOf(pinnedLast(uses), []) };
       if (dryRun) return { ok: true, dry: true };
       const probe = { ...before, ...dry.next, username: t(input.username ?? before.username, 128), os: dry.next.os, logon: dry.next.logon, domain: dry.next.domain, kind: 'os' };
       const tef = uses.find((x) => x.s === target).ef;   // v3.25(3단계): 그 서버가 WinRM 으로 붙으면 새 비밀번호 확인도 WinRM 으로
       const r = await loginOnce(target, { candidate: { username: KS.loginNameOf(probe), password: pw, corps: [before.corp, dry.next.corp] }, via: tef.via || '', port: tef.port || null });
-      if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${target.name || target.host} 에서 새 비밀번호로 확인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, verified: { server: target.name || target.host, ok: false, kind: r.kind } };
+      if (!r.ok) return { ok: false, code: 'verify-failed', status: 409, reason: `${target.name || target.host} 에서 새 비밀번호로 확인하지 못해 저장하지 않았습니다 — ${r.reason || r.kind}`, verified: failedLogin(target.name || target.host, r) };
       verified = { server: target.name || target.host, ok: true, on: target, started: r.started, via: tef.via || '' };
     }
   }
@@ -1053,7 +1055,7 @@ export async function verifyAccount({ accountId, serverId, expectAddr = null, by
   const r = await loginOnce(s, { accountId: acc.id, auth, ignoreAccountStop: true, via: ea.via || '', port: ea.port || null });
   const wasRefused = refusedOf(acc).some((x) => x.sid === s.id);
   const noted = await noteCredOutcome({ ...s, credAccountId: acc.id, credAccountName: acc.name, ...(r.secretVersion != null ? { credVersion: r.secretVersion } : {}), keyFingerprint: r.keyFingerprint || '' },
-    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true,
+    { ok: !!r.ok, rejected: !r.ok && r.kind === 'auth-rejected', code: r.kind, notSent: r.notSent, feature: 'conn-test', trigger: 'manual', by, started: r.started, via: ea.via, passwordSent: r.passwordSent === true, loggedIn: r.loggedIn === true, unsent: r.pwState === 'unsent',
       moved: !r.ok && REFS.leftAccount({ ...s, credAccountId: acc.id, keyFingerprint: r.keyFingerprint || '', anySide: true }) });   // 로그인하는 사이 이 서버의 비밀번호만 바뀌었다(일괄 변경) — 그 거부로 공통 계정을 멈추지 않는다
   // 비밀번호로 로그인했고 **그 비밀번호의** 정지가 서 있을 때만 — 키로 붙었거나(비밀번호를 보내지 않았다) 옛 비밀번호의 정지면 그렇게 말하지 않는다(반증 p1-4 — 믿고 ‘정지 풀기’ 를 누르면 틀린 비밀번호가 다시 나간다)
   const viaKey = !!r.keyFingerprint || r.secretVersion == null; const v0 = viaKey ? KS.accountSecretVersion(acc) : r.secretVersion; const held = r.loggedIn && v0 != null ? accountStopNow(acc.id, String(v0)) : null; const stuck = !!held && !held.unreadable;

@@ -16,6 +16,7 @@ import * as WS from './wsman.js';
 import { deviceTlsConnect, unwrapTlsPeer } from '../security/tlsTrust.js';
 import { sendGate } from '../util/sendGuard.js';
 import { withSsrfLookup } from '../util/ssrfLookup.js';   // DNS 리바인딩 차단(다른 장비 클라이언트와 같은 연결 옵션)
+import { octalHost, OCTAL_HOST_TEXT } from '../util/ipv4.js';
 
 export const WINRM_PORT = 5986;
 /**
@@ -93,6 +94,7 @@ const SOAP12_RE = /http:\/\/www\.w3\.org\/2003\/05\/soap-envelope|WSManFault/;
 export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null, onPasswordSent = null, maySend = null } = {}) {
   if (!host || !username || typeof password !== 'string' || !password) throw new WinrmError('no-secret', 'WinRM 접속에는 계정과 비밀번호가 필요합니다(키 로그인은 SSH 방식에서만 됩니다).');
   if (!HOST_RE.test(String(host)) || String(host).length > 253) throw new WinrmError('bad-host', 'WinRM 접속처 글자가 올바르지 않습니다.');
+  if (octalHost(host)) throw new WinrmError('bad-host', OCTAL_HOST_TEXT);
   // v3.93 표준 입력(선택): 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길 — 문자열 · Buffer 만, 64KB 까지. 주지 않으면 예전과 같은 요청을 보낸다.
   const stdinBuf = stdin == null ? null : Buffer.isBuffer(stdin) ? stdin : typeof stdin === 'string' ? Buffer.from(stdin, 'utf8') : undefined;
   if (stdinBuf === undefined || (stdinBuf && stdinBuf.length > MAX_STDIN)) throw new WinrmError('bad-stdin', 'WinRM 표준 입력은 64KB 까지의 글자여야 합니다.');

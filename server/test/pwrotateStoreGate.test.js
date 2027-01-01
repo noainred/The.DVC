@@ -24,7 +24,7 @@ X._setChannelsForTest(() => ({ ssh: chan(), guest: chan() })); E._resetForTest()
 St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 1, concurrency: 1 });
 const db = await pwDb(); const stateOf = (op, key) => db.get('SELECT state FROM op_targets WHERE op_id = ? AND key = ?', op.id, key).state;
 const add = (n, over = {}) => { const r = BM.saveBmServer({ name: `s${n}`, host: `10.6.0.${n}`, port: 22, username: 'root', password: OLD, mounts: ['/'], enabled: true, ...over }); assert.equal(r.ok, true, JSON.stringify(r)); const key = `bm:${r.server.id}`; box.set(key, OLD);
-  return { key, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `s${n}`, hostName: `s${n}`, ip: `10.6.0.${n}`, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown' }; };
+  return { key, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `s${n}`, hostName: `s${n}`, ip: `10.6.0.${n}`, host: `10.6.0.${n}`, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown' }; };
 async function ready(name, rows, accounts = ['root'], more = {}) {
   const op = await O.createOp({ campaign: name, kind: 'os', method: 'single', singleScope: 'all', candidates: [OLD], accounts: { linuxLogin: accounts, ...more }, pilotCount: 5 }, { by: 'alice', _targets: { rows } });
   const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, { single: { values: { '*': NEW } } }, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan.failures || plan.errors || '')); return op;
@@ -91,7 +91,7 @@ test('R7 · R8 저장할 것이 있는 서버만 센다 — 바꾸는 계정과 
       assert.equal((await C.storeRefusal([pinned], { accountsOf: () => ['ops'] })).n, 1, '이름은 공통 계정의 로그인 이름'); assert.equal(await C.storeRefusal([pinned], { accountsOf: () => ['root'] }), null); });
     await run(op); assert.equal(box.get(other.key), NEW, '저장할 것이 없는 서버는 막지 않는다'); assert.equal(stateOf(op, other.key), 'changed');
   } finally { back(); }
-  assert.deepEqual((await C.syncStored({ key: pinned.key }, 'ops', NEW)).updated, ['bmstor']); assert.equal(pwOf(pinned.key), NEW);
+  assert.deepEqual((await C.syncStored(pinned, 'ops', NEW)).updated, ['bmstor']); assert.equal(pwOf(pinned.key), NEW);
 });
 
 test('R3 변경을 보낸 뒤 결과를 모르던 서버 — 검증이 확정해도 저장하지 못했으면 그렇다고 말하고, 닫을 때도 센다', async () => {

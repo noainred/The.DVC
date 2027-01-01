@@ -17,6 +17,7 @@ import { registerStateFile } from '../util/stateFiles.js';
 import { dayIndex } from '../util/dayKey.js';
 import { linregSlope } from '../util/linreg.js';
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
+import { ATTEMPT_KEEP_DAYS, HIST_KEEP_DAYS, HIST_VALUE_KEEP_DAYS } from '../pwrotate/prune.js'; // 보존 기간 문구 — 숫자를 여기 다시 적지 않는다
 
 const CONFIG_DIR = config.configDir;
 // 옮긴 DB 저장 경로(null = configDir 사용). db-location.json → config.dbDir (v2.379).
@@ -108,6 +109,7 @@ const PURPOSES = {
   'rma-history.db': '원격 명령(RMA) 실행 이력(v2.416)',
   'keyvault.db': '키볼트 — 대상 전용 계정의 비밀 값(암호문) · 변경 이력(값 없음)',
   'pwrotate.db': '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v3.92)',
+  'pwrotate-demo.db': '서버 관리자 비밀번호 일괄 변경의 데모 원장 — 데모 모드에서 돌린 회차 · 가짜 결과(실제 원장 pwrotate.db 와 따로, v3.141)',
   'rma-tests.db': '원격 명령(RMA) 점검 결과(v2.418)',
   'dirusage.db': '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)',
   'pdu.db': 'PDU 전력·온습도 이력(v2.424)',
@@ -254,10 +256,16 @@ const DETAILS = {
     note: '자격증명 저장 방식이 ‘암호화’ 인 포탈에서만 생긴다. 값은 설치본 키로 암호화돼 있어 키 파일 없이는 읽을 수 없다. 읽지 못하면 그 계정으로는 접속하지 않는다.',
   },
   'pwrotate.db': {
-    keeps: '서버 관리자 비밀번호 일괄 변경(v3.92) — 회차 · 대상별 진행 상태 · 원장(현재/이전/예정 값은 칸마다 암호문) · 변경 이력 · 로그인 시도 기록 · 로그인 정보 조사 결과 · AD 컴퓨터 목록.',
+    keeps: '서버 관리자 비밀번호 일괄 변경(v3.92) — 회차 · 대상별 진행 상태 · 원장(현재/이전/예정 값은 칸마다 암호문) · 변경 이력 · 로그인 시도 기록 · 로그인 정보 조사 결과 · 기록 번호(원장의 줄이 어느 접속처의 서버인가) · AD 컴퓨터 목록.',
     writer: '운영 작업 › 서버 관리자 비밀번호 일괄 변경(사람이 시작한 회차 · 검증 · 재검증)',
-    retention: '원장 성격 — 시간 기반 prune 없음. 회차를 닫으면 그 회차의 기존 비밀번호 후보를 지운다.',
+    retention: `원장 · 회차 기록은 시간으로 지우지 않는다. 로그인 시도 기록 ${ATTEMPT_KEEP_DAYS}일 · 변경 이력 ${HIST_KEEP_DAYS}일(값이 실린 이력은 ${HIST_VALUE_KEEP_DAYS.toLocaleString('en-US')}일이 지나고 그 뒤에 검증된 새 값이 있을 때만) — 약 6시간마다 조각으로 정리. 회차를 닫으면 그 회차의 기존 비밀번호 후보를 지운다.`,
     note: '⚠ 지우면 바꾼 비밀번호의 기록이 사라진다(서버에 들어갈 값을 잃는다). 값은 설치본 키로 암호화돼 있어 키 파일 없이는 읽을 수 없다 — 포탈 밖 사본(원장 탭)을 따로 둘 것.',
+  },
+  'pwrotate-demo.db': {
+    keeps: '서버 관리자 비밀번호 일괄 변경의 데모 원장(v3.141) — 데모 모드에서 돌린 회차 · 가짜 결과 · 데모에서 넣은 추가 대상과 AD 연결. 실제 서버의 비밀번호는 없다.',
+    writer: '데모 모드(데이터 소스 mock)에서 운영 작업 › 서버 관리자 비밀번호 일괄 변경을 쓸 때만',
+    retention: 'pwrotate.db 와 같은 규칙(데모 모드인 동안에만 정리). 실제 데이터 소스로 바꿔도 지우지 않는다 — 읽지도 않는다.',
+    note: '지워도 실제 원장(pwrotate.db)에는 영향이 없다. 데모에서 돌려 본 회차의 기록만 사라진다.',
   },
   'ipam.db': {
     keeps: 'IPAM IP 관리대장 — 센터/vCenter별 IP 인벤토리(IP·호스트명·소유·상태·관측 시각). 포탈 스냅샷에서 파생한 원장을 그대로 반영(syncLedger).',

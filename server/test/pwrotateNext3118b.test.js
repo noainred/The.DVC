@@ -12,7 +12,7 @@ import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwnext118b-'));
 process.env.CONFIG_DIR = tmp;
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
@@ -214,7 +214,7 @@ test('종류별 분기는 그대로 — 같은 작전 이름의 iDRAC 회차 둘
     idrac: { registryLoadError: () => null, loadRegistry: () => structuredClone(devs), isHpeEntry: () => false, makeScanReplaceScope: () => () => false },
     keyStore: { keyStoreLoadError: () => null, listAccountsRaw: () => structuredClone(accounts), saveAccount: (b, o) => { saved.push([b, o]); return { ok: true }; } },
   };
-  const mkI = (keys, corp) => mkOp(CAMP, rowsOf(keys, { corp, kind: 'idrac', channel: 'idrac' }), { kind: 'idrac', accounts: { idrac: ['root'] } });
+  const mkI = (keys, corp) => mkOp(CAMP, rowsOf(keys, { corp, kind: 'idrac', channel: 'idrac' }), { kind: 'idrac', accounts: { device: 'root' } });
   const i1 = await mkI(['idrac:d1'], 'vcA'); const i2 = await mkI(['idrac:d2'], 'vcB');
   await verify(i1, 'idrac:d1', NEW);
   let r = await closeAndSync(i1, ideps);
@@ -239,12 +239,13 @@ test('종류별 분기는 그대로 — 같은 작전 이름의 iDRAC 회차 둘
   assert.deepEqual((await C.syncSharedForOp(s1.id, { _deps: od })).accounts, { updated: 1, stale: 0, failed: 0 }, '단일 비밀번호 회차를 닫을 때는 값이 전부 같으면 갱신(다른 회차의 방식이 아니라 값이 기준)');
 });
 
-test('규모 — 대상 수만큼 SQL 을 돌리지 않는다(한 문장) · 작전 전체 2,000대 판정이 이벤트 루프에 양보한다', async () => {
+test('규모 — 대상 수만큼 SQL 을 돌리지 않는다(원장을 조각으로 한 번 훑는다) · 작전 전체 2,000대 판정이 이벤트 루프에 양보한다', async () => {
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'credsync.js'), 'utf8'));
-  // v3.118 점검(한계12): 판정 본체는 `sharedPass`(회차 닫기 · 작전 단위 다시 판정 공용)로 나왔다 — 그 둘(닫기 진입 + 본체)에서 판정 재료는 여전히 한 문장이다
+  // v3.118 점검(한계12): 판정 본체는 `sharedPass`(회차 닫기 · 작전 단위 다시 판정 공용)로 나왔다. v3.141 반증 B-9: 판정 재료는 `eachDone` 하나가 원장을 조각으로 훑는다(한 문장이던 때는 2만 대에서 200ms 넘게 막았다)
   const body = src.slice(src.indexOf('export async function syncSharedForOp'), src.indexOf('const _rejudging'));
-  assert.equal((body.match(/db\.(all|get|run)\(/g) || []).length, 1, '판정 재료는 한 문장으로 읽는다');
-  assert.match(body, /l\.campaign = \?/); assert.match(body, /h\.op_id = \?/);
+  assert.equal((body.match(/db\.(all|get|run)\(/g) || []).length, 0, '본체는 스스로 조회하지 않는다(대상마다 돌 조회가 없다)'); assert.equal((body.match(/await eachDone\(/g) || []).length, 1, '판정 재료는 한 번에 훑는다');
+  const read = src.slice(src.indexOf('async function eachDone'), src.indexOf('async function touchedVcenters'));
+  assert.match(read, /l\.campaign = \?/); assert.match(read, /h\.op_id = \?/); assert.match(read, /LIMIT \?/); assert.match(read, /await pause\(\)/);
   const CAMP = '큰 작전'; const N = 1000;
   const ids = (p) => Array.from({ length: N }, (_, i) => `${p}${i}`);
   const saved = [];

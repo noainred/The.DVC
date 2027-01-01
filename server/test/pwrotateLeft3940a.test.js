@@ -65,7 +65,7 @@ function fleet(n, prefix, { corps = 1, exec = 'local', extra = null } = {}) {
 }
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: ['Old#Pass1'], accounts: { linuxLogin: ['root'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, {}, { by: 'alice' }); assert.equal(p.ok, true); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); Pr._resetPruneForTest(); };
 const stateOf = async (id) => Object.fromEntries((await O.listOpTargets(id)).map((t) => [t.key, t]));
@@ -87,7 +87,7 @@ test('1 같은 작전의 다음 회차 — 일부 계정만 바뀐 서버는 건
   let st = await stateOf(op1.id);
   assert.equal(st['x:pa1'].state, 'changed'); assert.equal(st['x:pa2'].state, 'changed');
   assert.notEqual(st['x:pa0'].state, 'changed', 'pa0 은 일부만 바뀌었다');
-  const led = async () => Object.fromEntries((await Lg.listLedger()).filter((r) => r.key.startsWith('x:pa')).map((r) => [`${r.key}/${r.account}`, r]));
+  const led = async () => Object.fromEntries((await Lg.listLedger()).rows.filter((r) => r.key.startsWith('x:pa')).map((r) => [`${r.key}/${r.account}`, r]));
   let l = await led();
   assert.equal(l['x:pa0/svc'].phase, 'verified'); assert.equal(l['x:pa0/svc'].campaign, '부분 작전');
   // 남은 서버(변경 보냄 · 확인 필요로 남았을 수 있다)는 사람이 '미변경' 으로 정리하고 회차를 닫는다
@@ -273,7 +273,7 @@ test('3 같은 통로 · 같은 실행 위치 · 같은 주소 · 같은 포트�
     { id: 'e5', corp: 'vc1', kind: 'bm-windows', name: 'win-again', host: '10.1.1.9' },                    // b3 과 같은 서버(WinRM)
     { id: 'e6', corp: 'vc1', kind: 'bm-linux', name: 'ssh-on-win-ip', host: '10.1.1.9', port: 22 },        // 같은 주소지만 통로가 다르다(SSH ↔ WinRM)
     { id: 'e8', corp: 'vc1', kind: 'bm-linux', name: 'ssh-on-winrm-port', host: '10.1.1.9', port: 5986 },  // 주소 · 포트까지 같아도 통로가 다르면 제외하지 않는다
-    { id: 'e7', corp: 'vc1', kind: 'bm-linux', name: 'zero-pad', host: '10.001.1.005', port: 22 },         // 앞자리 0 — 이름 풀이가 8진수로 읽어 다른 서버일 수 있다(010 은 8). 합치지 않는다
+    { id: 'e7', corp: 'vc1', kind: 'bm-linux', name: 'zero-pad', host: '10.001.1.005', port: 22 },         // 0 을 채운 표기 — 다른 주소로 읽힐 수 있다
   ];
   const rows = T.composeTargets({ kind: 'os', vms, vcenters: [{ id: 'vc1', name: 'A' }, { id: 'vc2', name: 'B' }], execMap, bm, extra, winrmPort: 5986 });
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
@@ -282,7 +282,8 @@ test('3 같은 통로 · 같은 실행 위치 · 같은 주소 · 같은 포트�
   for (const [k, of] of [['x:e1', 'bm:b1'], ['x:e3', 'bm:b2'], ['x:e5', 'bm:b3']]) {
     assert.equal(by[k].channel, 'none', k); assert.equal(by[k].noChannel, 'duplicate-address', k); assert.equal(by[k].dupOf, of, k);
   }
-  for (const k of ['x:e2', 'x:e4', 'x:e6', 'x:e7', 'x:e8']) { assert.equal(by[k].channel, 'ssh', k); assert.equal(by[k].dupOf, undefined, k); }
+  assert.deepEqual([by['x:e7'].channel, by['x:e7'].noChannel, by['x:e7'].dupOf], ['none', 'bad-address', undefined], 'v3.141 반증 E-2: 0 을 채운 주소는 어느 서버인지 단정하지 않는다 — 중복이라고도 하지 않고 대상에서 뺀다');
+  for (const k of ['x:e2', 'x:e4', 'x:e6', 'x:e8']) { assert.equal(by[k].channel, 'ssh', k); assert.equal(by[k].dupOf, undefined, k); }
   assert.ok(C.REASONS['duplicate-address'], '사유 문구가 있다');
   assert.equal(T.normHost(' [FE80::1] '), 'fe80::1'); assert.equal(T.normHost('Host.'), 'host'); assert.equal(T.normHost(''), '');
   // iDRAC 등록부의 같은 주소
@@ -306,26 +307,28 @@ test('4 차단기 — 집계 입력의 판정이 classify.breakerVerdict 와 같
   let seed = 20261216; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const STATES = ['changed', 'changed', 'changed', 'changed', 'failed', 'check', 'reverted', 'mismatch', 'unreachable', 'excluded', 'skipped', 'sent', 'verify-pending'];
   const REASONS = ['', 'policy-reject', 'verify-reject', 'internal', 'timeout'];
-  const cfgs = [undefined, { consecutive: 3, sameReason: 5, minSample: 10, failPct: 30 }, { consecutive: 5, sameReason: 3, minSample: 4, failPct: 50 }, { consecutive: 2, sameReason: 50, minSample: 20, failPct: 10 }];
+  const cfgs = [undefined, { consecutive: 3, sameReason: 5, minSample: 10, failPct: 30 }, { consecutive: 5, sameReason: 3, minSample: 4, failPct: 50 }, { consecutive: 2, sameReason: 50, minSample: 20, failPct: 10 }, { consecutive: 4, sameReason: 6, minSample: 8, failPct: 40, pendingOk: true }];
   const toAgg = (recent, cfg) => {
     const g = new Map();
     for (const r of recent) { const k = `${r.state}\n${r.reason}`; g.set(k, (g.get(k) || 0) + 1); }
-    const counted = recent.filter((r) => !['unreachable', 'excluded', 'skipped'].includes(r.state));
+    const counted = recent.filter((r) => !['unreachable', 'excluded', 'skipped', 'sent', 'verify-pending'].includes(r.state));   // v3.141: 결과 모름 · 검증 대기도 성공으로 세지 않는다
     return { groups: [...g].map(([k, n]) => ({ state: k.split('\n')[0], reason: k.split('\n')[1], n })), tail: counted.slice(-((cfg?.consecutive || 3) + R.BREAKER_TAIL_EXTRA)).reverse() };
   };
-  let trips = 0; const whys = new Set();
+  let trips = 0; let mixedDark = 0; const whys = new Set();
   for (let i = 0; i < 4000; i++) {
     const cfg = cfgs[i % cfgs.length]; const n = Math.floor(rnd() * 40);
     const bias = rnd();
-    const flood = i % 7 === 0;   // 닿지 못함이 대부분인 실행도 섞는다
-    const recent = Array.from({ length: n }, () => ({ state: flood && rnd() < 0.7 ? 'unreachable' : rnd() < bias * 0.6 ? 'changed' : STATES[Math.floor(rnd() * STATES.length)], reason: REASONS[Math.floor(rnd() * REASONS.length)] }));
+    const flood = i % 7 === 0 ? 'unreachable' : i % 7 === 1 ? 'sent' : i % 7 === 2 ? 'verify-pending' : i % 7 === 3 ? ['unreachable', 'sent', 'verify-pending'][i % 3] : '';   // 확인하지 못한 서버가 대부분인 실행도 섞는다
+    const recent = Array.from({ length: n }, () => ({ state: flood && rnd() < 0.7 ? flood : rnd() < bias * 0.6 ? 'changed' : STATES[Math.floor(rnd() * STATES.length)], reason: REASONS[Math.floor(rnd() * REASONS.length)] }));
     const want = C.breakerVerdict(recent, cfg); const got = R.breakerVerdictAgg(toAgg(recent, cfg), cfg);
     assert.equal(got.trip, want.trip, JSON.stringify({ recent, cfg })); assert.equal(got.why, want.why, JSON.stringify({ recent, cfg }));
+    if (want.why === 'unreachable') { assert.deepEqual(got, want); if (want.waiting || want.unknown) mixedDark += 1; }
     if (want.trip) { trips += 1; whys.add(want.why); assert.equal(got.of, want.of); if (want.why !== 'same-reason') assert.equal(got.n, want.n); else assert.ok(got.n >= (cfg?.sameReason || 5)); }
   }
   // tail 에 세지 않는 상태(닿지 못함 등)가 섞여 들어와도 연속 실패를 끊지 않는다(classify 와 같다)
   const mixed = [{ state: 'changed' }, { state: 'failed' }, { state: 'unreachable' }, { state: 'check' }, { state: 'skipped' }, { state: 'failed' }];
   assert.deepEqual(R.breakerVerdictAgg({ groups: [], tail: [...mixed].reverse() }, { consecutive: 3 }), C.breakerVerdict(mixed, { consecutive: 3, sameReason: 99 }));
+  assert.ok(mixedDark > 50, `결과 모름 · 검증 대기로 선 차단기 ${mixedDark}`);
   assert.ok(trips > 200); assert.deepEqual([...whys].sort(), ['consecutive', 'rate', 'same-reason', 'unreachable'], '네 가지 사유가 모두 대조됐다');
 
   // (나) 실제 표에서: 2,000대가 끝난 단계 — 읽는 행은 상태 · 사유 묶음 수와 끝의 몇 건뿐
@@ -356,7 +359,8 @@ test('4 차단기 — 집계 입력의 판정이 classify.breakerVerdict 와 같
   assert.deepEqual(v, { trip: true, why: 'consecutive', n: 3 });
   db.run("DELETE FROM op_targets WHERE op_id = 'op-brk'"); db.run("DELETE FROM ops WHERE id = 'op-brk'");
   const rn = src('runner.js');
-  assert.match(rn, /const v = breakerVerdictAgg\(breakerInput\(db, op\.id, op\.wave, run\.startedAt \|\| 0, set\.breaker\), set\.breaker\);/, '실행 묶음마다의 차단기는 집계 입력을 쓴다');
+  assert.match(rn, /const v = breakerVerdictAgg\(breakerInput\(db, op\.id, op\.wave, run\.startedAt, set\.breaker\), \{ \.\.\.set\.breaker, pendingOk: run\.pendingOk === true \}\);/, '실행 묶음마다의 차단기는 집계 입력을 쓴다');
+  assert.deepEqual(/const NOT_COUNTED = "\(([^)]+)\)"/.exec(rn)[1].split(',').map((x) => x.replace(/'/g, '')).sort(), [...C.BREAKER_SKIP].sort(), '집계 질의가 빼는 상태 = 판정이 세지 않는 상태');
   assert.equal(/ORDER BY done_at'/.test(rn), false, '끝난 행을 전부 읽는 조회가 남아 있지 않다');
 });
 
@@ -371,7 +375,7 @@ test('4 차단기(실행) — 연속 실패가 쌓이면 회차가 멈추고 남
   assert.equal(v.status, 'paused'); assert.match(v.note, /차단기/);
   const touched = rows.filter((r) => (servers.get(r.key)._changes || 0) > 0).length;
   assert.ok(touched < 12, `차단기가 선 뒤에는 보내지 않는다(보낸 서버 ${touched}대)`);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 /* ── 5. 법인별 단계 요약 ──────────────────────────────────────────────── */
@@ -399,7 +403,7 @@ test('5 법인을 골라 시작해 wave(마지막으로 시작한 단계)가 작
   for (const c of ['sv-vc0', 'sv-vc1', 'sv-vc2']) assert.equal((await R.previewWave(op.id, { corps: [c] })).wave, by[c].next, c);
   assert.equal((await R.previewWave(op.id, {})).wave, v.stages.nextMin);
   assert.equal(JSON.stringify(v.stages).includes('fp'), false);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
   // 더 넣을 서버가 없는 법인은 next 가 null
   const one = O.stageView([{ corp: 'a', wave: 1, state: 'changed', pre_state: 'pending' }, { corp: 'b', wave: -1, state: 'excluded', pre_state: 'pending' }], [100]);
   assert.deepEqual(one.byCorp.get('a'), { started: 1, next: null, assigned: 1, denom: 1, left: 0 }); assert.equal(one.byCorp.has('b'), false);
@@ -429,7 +433,7 @@ test('6 이전 값을 봉인하지 못했거나 다른 키로 봉인했으면 �
     out.m = await L.markCheck('op-s', '${keys[1]}', 'root', { oldValue: 'Old-Value-2!' });
     out.h = (await L.ledgerHistory('${keys[0]}', 'root')).map((r) => r.event).reverse();
     out.hm = (await L.ledgerHistory('${keys[1]}', 'root')).map((r) => r.event).reverse();
-    out.rows = (await L.listLedger()).filter((r) => r.key === '${keys[0]}' || r.key === '${keys[1]}').map((r) => [r.key, r.phase, r.hasCurrent, r.hasPrevious]);
+    out.rows = (await L.listLedger()).rows.filter((r) => r.key === '${keys[0]}' || r.key === '${keys[1]}').map((r) => [r.key, r.phase, r.hasCurrent, r.hasPrevious]);
     out.text = Object.values(L.OLD_ISSUE_TEXT).join(' ');
     console.log(JSON.stringify(out));
   `;
@@ -467,7 +471,7 @@ test('6 러너 — 변경 도중 키 확인 값이 맞지 않게 되면 그 서�
     assert.equal(st['x:kc1'].state, 'pending', '다음 묶음은 보내지 않는다(변경 묶음마다 키 확인)');
     assert.equal(servers.get('x:kc1')._changes || 0, 0);
   } finally { db.run("UPDATE meta SET v = ? WHERE k = 'keyCheck'", good); }
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 /* ── 7. 버린 예정 값 ──────────────────────────────────────────────────── */
@@ -485,7 +489,7 @@ test("7 사람이 '미변경' 으로 정리해 버린 예정 값은 이력에 �
   await Lg.markSent(op.id, 'x:dp0', 'root');
   db.run("UPDATE op_targets SET state = 'sent', reason = 'internal', wave = 0 WHERE op_id = ? AND key = 'x:dp0'", op.id);
   await R.resolveUnchanged(op.id, 'x:dp0');
-  assert.equal((await Lg.listLedger()).find((r) => r.key === 'x:dp0').hasPlan, false, '예정 값은 원장에서 거둬졌다');
+  assert.equal((await Lg.listLedger()).rows.find((r) => r.key === 'x:dp0').hasPlan, false, '예정 값은 원장에서 거둬졌다');
   assert.equal((await Lg.revealValue('x:dp0', 'root', 'plan')).ok, false, '기존 열람(예정 값 칸)으로는 볼 수 없다');
   const list = await Lg.listDropped('x:dp0', 'root');
   assert.equal(list.length, 1); assert.equal(list[0].event, 'manual-unchanged'); assert.equal(list[0].opId, op.id); assert.equal('value' in list[0], false, '목록에는 값이 없다');
@@ -507,5 +511,5 @@ test("7 사람이 '미변경' 으로 정리해 버린 예정 값은 이력에 �
   assert.equal(viewed.length, 2); assert.equal(viewed[0].by, 'alice'); assert.equal(viewed[0].hasValue, false);
   assert.deepEqual([...Lg.DROPPED_EVENTS].sort(), ['closed', 'manual-unchanged', 'reverted', 'unchanged']);
   assert.equal(/export async function reveal(All|Many|Batch)/.test(src('ledger.js')), false, '여러 건을 한 번에 여는 함수는 없다');
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });

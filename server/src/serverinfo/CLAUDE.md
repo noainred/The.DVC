@@ -15,8 +15,8 @@
   v3.30: 일괄 틀(하나씩 · 202 · 일괄 문 · 등록부 id 만)은 **`sshaccess/batch.js` 하나**로 뽑았다 — 서버 정보 · 서버 명령 실행(`server/src/servercmd/CLAUDE.md`)이 같이 쓴다(새 기능도 이것을).
   점검 3회차 R3S-2(재현 — 일괄 4대는 1번인데 이어진 bm-storage 주기 한 번이 7대에 7번): 일괄 문은 **`sshaccess/credGate.js` 하나**(무의존 leaf — readServer 가 다시 내보낸다 · 연결 실패 상한 `PROBE_MISS_MAX` 와 문구도 여기 하나).
   bm-storage 는 **`bmstor/collect.js collectMany` 안**(중앙 주기 · 엣지 위임 잡 · 중앙 PUSH 세 경로 — 엣지 잡은 전부 서버 단독 비밀번호다 · 반증 F8) · bm-usage 는 주기마다(`usesOwnPassword` — 공통 계정 · 키 · 자격 해석이 막은 서버는 문 밖).
-  거부 표지는 폴러마다(`authFailed` · `isSshAuthError`) · 보내지 않음은 `same-cred-rejected` · 연결 실패 3연속이면 `same-cred-unreached`(사유 `gate-held` · 서버별 정지 없음) · 호스트키 불신은 연결 실패로 세지 않는다(`skip`).
-  반증 1인 확정분: **탐침 순서는 닿음 → 기록 없음 → 연결 실패 → 거부 · 보낸 뒤 모름**(맨 앞이던 때 답하지 않는 서버 · 그 서버만 비밀번호가 다른 로컬 계정이 매 주기 · 수동 탐침이 되어 정상 서버를 막았다 — F1 · F2) ·
+  거부 표지는 접속 단계의 `authFailed`(두 폴러 · 엣지 회신 — 표지가 없는 결과만 글 `isSshAuthError`) · 보내지 않음은 `same-cred-rejected` · 연결 실패 3연속이면 `same-cred-unreached`(사유 `gate-held` · 서버별 정지 없음) · 호스트키 불신은 연결 실패로 세지 않는다(`skip`).
+  반증 1인 확정분: **탐침 순서는 닿음 → 기록 없음 → 비밀번호를 보내지 않음 → 연결 실패(이 둘은 본 지 오래된 것부터) → 거부 · 보낸 뒤 모름**(맨 앞이던 때 답하지 않는 서버 · 그 서버만 비밀번호가 다른 로컬 계정이 매 주기 · 수동 탐침이 되어 정상 서버를 막았다 — F1 · F2) ·
   탐침은 **로그인 순간** 대기자를 푼다(`hooks.loggedIn` — F5) · 폴러는 `recheck`(성공 뒤 확실한 거부면 남은 서버 멈춤 — F3) · SSH 소요 통계(`osMs`)는 접속 시작부터(F7 — 문 대기 제외).
   ⚠ 서버 한 대 소요 `ms`(피크 창 예산 실측)는 대기를 **넣는다** — 대기자도 풀 자리를 쥔다(재반증 정정 — 한때 뺐다). 재반증: bm-usage 오류 문구 자르기는 호스트키 표지를 남긴다(`sshExec.clipSshError` — R1) ·
   엣지 워커는 한 번 받은 잡 여럿이 문 하나(`makeBmstorCredGate` — R4). 수동 일괄(서버 정보 · 명령)은 연결 실패 상한 · 재확인 없음(예전 그대로).
@@ -45,5 +45,5 @@
   비밀번호를 보낸 뒤 판정을 받지 못한 실패는 `passwordSent`(탐침 문 · 일괄 문이 남은 서버에 보내지 않는다) · 걸린 시간은 접속을 시작한 때부터(탐침 대기 제외).
 - 3회차: 서버 단독 비밀번호 정지는 로그인만 돼도(df 실패 · Windows) 스토리지 ‘지금 수집’ 이 푼다(`noteAuth` logged — 코어와 같은 기준) · 정지 문구는 `authStopText`(못 읽음 정지를 ‘거부’ 로 지어내지 않는다) ·
   탐침 문이 보내지 않은 bm-usage 결과는 결측 사유를 사실대로(`missReason` — 계정 정지 auth-stopped · 망 끊김 건너뜀 unreachable · 판정 모름 보류 timeout · 키 설정 cred-config 아님).
-- 4회차: 탐침 문이 보내지 않은 결과의 결측 사유는 전용 `gate-held`(HEALTH_REASON_CODES · FOCUS_MISS · 중앙 bmPerfOpsPull MISS · 웹 문구 표 넷을 같이) — ‘iDRAC 미도달’ · ‘SSH 시한 초과’ 로 단정하지 않는다 ·
+- 4회차: 탐침 문이 보내지 않은 결과의 결측 사유는 전용 `gate-held`(HEALTH_REASON_CODES · FOCUS_MISS · 중앙 bmPerfOpsPull MISS · 웹 문구 표 넷을 같이 — 키만 받는 서버의 `no-password-login` 도) — ‘iDRAC 미도달’ · ‘SSH 시한 초과’ 로 단정하지 않는다 ·
   스토리지 중앙 수집은 장비 시한 안에서(`collect.collectDeadlineMs` + signal — 탐침 대기는 시한 밖).

@@ -44,7 +44,7 @@ test('C2: iDRAC 통로는 http 대상에 아무것도 보내지 않는다(후보
   const r = await runTarget(createIdracChannel({ _fetch: fake }), tgt('http://10.9.9.9'), 'change', {});
   assert.equal(seen.length, 0, '요청이 하나도 나가지 않는다');
   assert.equal(r.state, 'unreachable'); assert.deepEqual(r.attempts, [], '시도 기록도 없다(넣지 않았다)');
-  assert.equal(await createIdracChannel({ _fetch: fake }).validate(tgt('http://10.9.9.9'), 'root', 'x', {}), 'error');
+  assert.equal(await createIdracChannel({ _fetch: fake }).validate(tgt('http://10.9.9.9'), 'root', 'x', {}).then((r) => [r.login, r.sent].join()), 'error,false');
   assert.equal(seen.length, 0);
   assert.equal(isPlainHttp({ host: 'HTTP://h' }), true); assert.equal(isPlainHttp({ host: 'h' }), false); assert.equal(isPlainHttp({ host: 'https://h' }), false);
   // 대조군 — https 는 예전 그대로 돈다
@@ -91,8 +91,8 @@ test('C3: 게스트 통로 — 로그인 계정이 아닌 계정의 인증 거�
   assert.equal(adm.state, 'verify-pending', '거부를 값이 틀림으로 단정하지 않는다');
   assert.notEqual(r.state, 'check');
   assert.equal(pw.Administrator, 'new-adm');
-  assert.equal(await ch.validate(t, 'Administrator', 'whatever', {}), 'unknown');
-  assert.equal(await ch.validate(t, 'opsadmin', 'old-ops', {}), 'ok', '맞음은 그대로 단정한다');
+  assert.deepEqual(await ch.validate(t, 'Administrator', 'whatever', {}), { login: 'unknown', sent: true });
+  assert.deepEqual(await ch.validate(t, 'opsadmin', 'old-ops', {}), { login: 'ok', sent: true }, '맞음은 그대로 단정한다');
   // 로그인 계정 자신의 거부(open)는 여전히 거부다 — 기존 값 찾기 · 자기 검증의 판정은 바뀌지 않았다
   assert.equal((await ch.open(t, 'opsadmin', 'wrong', {})).login, 'reject');
 });
@@ -209,10 +209,10 @@ test('C6 · C10 · C4: syncCorp 저장과 loadTargets 대조(실제 DB)', async 
   const laps = () => Object.fromEntries(db.all('SELECT name, laps FROM ad_computers WHERE corp = ?', 'vc1').map((r) => [r.name, r.laps]));
   const link = () => db.get('SELECT complete, last_reason FROM ad_links WHERE corp = ?', 'vc1');
   // ① 속성이 한 대도 안 보인 목록(옛 판 엣지의 false 포함) → 전부 모름
-  let r = await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, unreadable: 0, computers: [{ name: 'srv01', laps: null }, { name: 'srv02', laps: false }] }) });
+  let r = await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, unreadable: 0, computers: [{ name: 'srv01', laps: null }, { name: 'srv02', laps: false }] }) });
   assert.equal(r.complete, true); assert.deepEqual(laps(), { srv01: null, srv02: null });
   // ② 한 대라도 보였으면 나머지는 없음
-  await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, unreadable: 0, computers: [{ name: 'srv01', laps: null }, { name: 'srv02', laps: true }, { name: 'sv-a17', dns: 'very-long-hostname-01.corp.example', laps: null }] }) });
+  await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, unreadable: 0, computers: [{ name: 'srv01', laps: null }, { name: 'srv02', laps: true }, { name: 'sv-a17', dns: 'very-long-hostname-01.corp.example', laps: null }] }) });
   assert.deepEqual(laps(), { srv01: 0, srv02: 1, 'sv-a17': 0 });
   // ③ 대상 목록 — 컴퓨터 이름이 다른 서버를 dNSHostName 으로 찾는다(서버 등록부의 실제 항목 · loadTargets)
   const B = await import('../src/bmstor/registry.js');
@@ -221,7 +221,7 @@ test('C6 · C10 · C4: syncCorp 저장과 loadTargets 대조(실제 DB)', async 
   const adOf = Object.fromEntries(rows.filter((x) => x.key.startsWith('bm:')).map((x) => [x.name, x.ad]));
   assert.deepEqual(adOf, { 'very-long-hostname-01': 'joined', 'absent-host': 'unjoined' });
   // ④ 하위 도메인 참조가 있으면 저장도 '끝까지 읽음' 이 아니다 → 그 법인은 전부 모름
-  r = await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, unreadable: 0, referrals: 2, computers: [{ name: 'srv01', laps: null }] }) });
+  r = await AD.syncCorp('vc1', { _exec: 'local', _fetch: async () => ({ ok: true, complete: true, refsCounted: true, unreadable: 0, referrals: 2, computers: [{ name: 'srv01', laps: null }] }) });
   assert.equal(r.complete, false); assert.equal(link().complete, 0); assert.match(link().last_reason, /하위 도메인 참조가 2개/);
   const again = await T.loadTargets('os');
   assert.deepEqual([...new Set(again.rows.filter((x) => x.key.startsWith('bm:')).map((x) => x.ad))], ['unknown']);

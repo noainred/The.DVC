@@ -1,9 +1,9 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **388개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **389개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
-- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-26)
+- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-29)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 `scripts/config-doc.mjs` 의 `NOTES` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(`atomicWriteFileSync`) · **손상보존** = 읽기 실패 시 원본을 `.corrupt.<ts>` 로 보존 · **0600** = 소유자만 읽기
 
@@ -284,8 +284,9 @@
 | `provision-runs.json` | 설정 | VM provisioning job engine. Holds deployment jobs in memory and runs them |  | ✅ |  | provision/jobs.js |
 | `provision-saved.json` | 설정 | Saved VM-provisioning jobs — every created job's spec is persisted so it can | ✅ | ✅ | ✅ | provision/saved.js |
 | `publicapi-actions.db` | DB | 공개 API 쓰기의 저장소(`<dbDir|configDir>/publicapi-actions.db`, node:sqlite). |  |  | ✅ | publicapi/actionDb.js |
+| `pwrotate-demo.db` | DB | 서버 관리자 비밀번호 일괄 변경의 데모 원장(v3.141 — 데모 모드에서 돌린 회차 · 가짜 결과만). 파일: `<dbDir>/pwrotate-demo.db`. |  |  | ✅ | pwrotate/db.js |
 | `pwrotate-settings.json` | 설정 | 이 기능의 설정(비밀 없음). `pwrotate-settings.json`(설정 폴더 · 원자적 쓰기 · 손상 보존). | ✅ | ✅ | ✅ | pwrotate/settings.js |
-| `pwrotate.db` | DB | 관리자 비밀번호 일괄 변경의 저장소(`<dbDir|configDir>/pwrotate.db`, node:sqlite). |  |  | ✅ | pwrotate/db.js |
+| `pwrotate.db` | DB | 서버 관리자 비밀번호 일괄 변경의 원장 · 회차 · 이력 · 시도 기록(비밀번호는 모두 암호화). 파일: `<dbDir>/pwrotate.db`. |  |  | ✅ | pwrotate/db.js |
 | `rack.db` | DB | 랙 실장도 **원장**(중앙 한 곳 · 2026-11-20 사용자 결정 '원장 위치는 중앙에 한곳'). |  |  | ✅ | rack/db.js |
 | `relay-topology.json` | 설정 | 중계(HAProxy) 토폴로지 정의 | ✅ | ✅ | ✅ | relaytopo/store.js |
 | `relaycheck-settings.json` | 설정 | HAProxy 경로 점검 설정(v2.429, 사용자 요구 '특수기능에 haproxy 설정을 주기적으로 점검해서 알람으로 알려주고 | ✅ | ✅ | ✅ | relaycheck/settings.js |
@@ -417,6 +418,8 @@
 
 ## 주의가 필요한 파일
 
+- **`pwrotate.db`** — ⚠ 지우면 이 기능이 바꾼 서버 비밀번호를 잃는다(다시 만들 수 없다). 암호화 키가 바뀌어도 열리지 않는다 — 포탈 밖 사본은 원장 탭에서 만든다
+- **`pwrotate-demo.db`** — 실제 원장(pwrotate.db)과 파일째 가른다. 데모 모드로 이 도구를 열 때만 생긴다. 지워도 실제 원장에는 영향이 없다(데모에서 돌려 본 기록만 사라진다).
 - **`periodic-demo.db`** — 실제 원장(periodic.db)과 파일째 가른다. 데모 모드가 아닌 데이터 소스로 바꾸면 데모 시드 정리가 모든 줄을 지운다. 처음 쓸 때 생긴다(읽기 · 정리는 만들지 않는다).
 - **`portal.env`** — ⚠ 지우면 인증 비밀·중앙 토큰이 사라져 로그인·수집이 전부 끊긴다. 포탈 백업에 들어가지만 키 · 토큰 값(SECRETS_KEY · AUTH_SECRET · *_TOKEN 등)은 가려서 싣고 복원 때 지금 호스트의 값을 이어 쓴다 — 그 값은 백업과 따로 보관. 자세한 키는 docs/ENV.md
 - **`auth-secret`** — ⚠ 바뀌면 전 사용자 세션 무효(재로그인). 유출 시 임의 계정 토큰 위조 가능 — 0600 유지. 포탈 백업에 들어가지 않는다(확장자 없음) — 없으면 새로 만들고 모두 다시 로그인할 뿐이다

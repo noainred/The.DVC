@@ -4,6 +4,7 @@
  *  · fillRotateMarks   — 표지(pwBy:'rotate')를 모르던 판이 바꾼 iDRAC 에 표지를 채운다. 표지가 없으면 서버 등록 · 스캔이 그 장비의 비밀번호를 공통 값으로 덮는다(registry.js ‘비밀번호의 출처’).
  *  · noteScanOverwrites — 대역 스캔이 **같은 계정의 다른 비밀번호**로 로그인에 성공해 등록부를 덮었다 → 원장의 값은 그 장비에서 더 이상 맞지 않는다. 지우지 않고 거부 표지만 남긴다(ledger_stale).
  *  · idracFacts        — 정책 준수 현황의 iDRAC 재료: 수집기가 원장 값으로 거부돼 멈췄는가 · 다른 값으로 붙고 있는가 · 엣지에만 등록된 대수.
+ * 원장의 번호(기록 번호)는 등록 번호와 다를 수 있다 — 등록 줄이 다른 장비를 가리키게 되면 새 기록을 받는다(records.js). 두 번호는 기록 표(recs)와 대상 행(key · reg)으로 잇는다.
  * 원장은 중앙에만 있다 — 엣지에서 부르면 아무것도 하지 않고, 이 기능을 쓴 적 없는 설치본(DB 파일 없음)에는 DB 를 만들지 않는다.
  */
 import { config } from '../config.js';
@@ -11,7 +12,7 @@ import { fileMissing } from '../util/fileMissing.js';
 import { createYielder } from '../util/timeSlice.js';
 import { pwDb, pwDbFile } from './db.js';
 import { currentValue, markStale } from './ledger.js';
-import { idracAddr } from './storeEntry.js';
+import { idracAddr } from './seats.js';
 import { loadTargets } from './targets.js';
 import * as R from '../idrac/registry.js';
 
@@ -25,8 +26,8 @@ export async function fillRotateMarks() {
   const bare = new Map(R.loadRegistryShared().filter((d) => d.type !== 'ome' && d.password && d.pwBy !== R.PW_BY_ROTATE).map((d) => [`${KEY}${d.id}`, d]));
   if (!bare.size) return 0;
   const pause = createYielder(); const ids = [];
-  for (const l of (await pwDb()).all("SELECT key, account FROM ledger WHERE key >= 'idrac:' AND key < 'idrac;' AND changed_at IS NOT NULL AND cur IS NOT NULL")) {
-    const d = bare.get(l.key); if (!d || lc(d.username) !== lc(l.account)) continue;
+  for (const l of (await pwDb()).all("SELECT l.key AS key, l.account AS account, COALESCE(r.reg, l.key) AS reg FROM ledger l LEFT JOIN recs r ON r.key = l.key WHERE l.key >= 'idrac:' AND l.key < 'idrac;' AND l.changed_at IS NOT NULL AND l.cur IS NOT NULL")) {
+    const d = bare.get(l.reg); if (!d || lc(d.username) !== lc(l.account)) continue;
     const v = await currentValue(l.key, l.account); if (v.ok && v.value === d.password) ids.push(d.id);
     await pause();
   }
@@ -46,15 +47,16 @@ export async function fillRotateMarks() {
  */
 export async function noteScanOverwrites(list, creds, { agent = '', since = 0 } = {}) {
   if (!Array.isArray(list) || !list.length || noLedger()) return 0;
-  const byIp = new Map(); const groups = new Map(); const groupOf = new Map();
+  const byIp = new Map(); const groups = new Map(); const groupOf = new Map(); const byReg = new Map();
   for (const r of (await loadTargets('idrac')).rows) {
+    byReg.set(r.reg, r.key);
     const g = (r.dupClash ? '' : r.dupOf) || r.key; groupOf.set(r.key, g); const l = groups.get(g); if (l) l.push(r.key); else groups.set(g, [r.key]);
     const a = agent && lc(r.exec) === `edge:${lc(agent)}` ? idracAddr(r.ip) : null; if (a && a.port === 443) { const k = byIp.get(a.addr); if (k) k.push(r.key); else byIp.set(a.addr, [r.key]); }
   }
   const sameAs = (keys) => [...new Set(keys.flatMap((k) => groups.get(groupOf.get(k)) || [k]))];
   const db = await pwDb(); let n = 0;
   for (const x of list.slice(0, 2048)) {
-    const keys = sameAs(agent ? byIp.get(lc(x?.ip)) || [] : [`${KEY}${x?.id}`]); if (!keys.length) continue;
+    const reg = `${KEY}${x?.id}`; const keys = sameAs(agent ? byIp.get(lc(x?.ip)) || [] : [byReg.get(reg) || reg]); if (!keys.length) continue;
     const sent = (creds || []).filter((c) => c?.password && lc(c.username) === lc(x.username)).map((c) => c.password); if (!sent.length) continue;
     const from = Number(typeof since === 'function' ? since(x.ip) : since) || 0;   // 0 = 모른다(견주지 않는다)
     for (const key of keys) for (const l of db.all('SELECT account, changed_at FROM ledger WHERE key = ? AND cur IS NOT NULL', key)) {
@@ -75,7 +77,7 @@ export const IDRAC_WHY = Object.freeze({
 
 /**
  * 정책 준수 현황의 iDRAC 재료.
- * @returns {Promise<{ why:(key:string, l:{account:string, changedAt:number|null})=>Promise<''|'auth-stop'|'other-value'>, edgeOnly:{ total:number, corps:Array<{corp:string, corpName:string, n:number}>, waiting:number } }>}
+ * @returns {Promise<{ why:(key:string, l:{account:string, changedAt:number|null}, reg?:string)=>Promise<''|'auth-stop'|'other-value'>, edgeOnly:{ total:number, corps:Array<{corp:string, corpName:string, n:number}>, waiting:number } }>}
  *   why — 원장의 값이 지금 장비에 맞지 않는다는 **증거**가 있을 때만 말한다: 원장 값 = 등록부 값인데 그 값으로 거부돼 멈춤 · 원장과 다른 등록부 값으로 바꾼 뒤에 접속됨. 등록부의 값이 다르다는 것만으로는 말하지 않는다
  *     (저장 계정 갱신을 끈 회차는 등록부에 옛 값이 남는다 — 그때 멈춘 것은 옛 값이다).
  *   edgeOnly — 법인 엣지의 등록부에만 있어 이 포탈의 변경 대상이 아닌 iDRAC. waiting = 아직 목록을 받지 못한 엣지 수(재시작 직후 등 — 그만큼 대수가 적게 보인다).
@@ -84,8 +86,8 @@ export async function idracFacts({ vcenters = [] } = {}) {
   const [{ storedRefused }, { getPollerStatus }, RI, DC, CR] = await Promise.all([import('../idrac/scanAuth.js'), import('../idrac/poller.js'), import('../collector/remoteInventory.js'), import('../datacenter/store.js').catch(() => null), import('../collector/registry.js')]);
   const reg = R.loadRegistryShared().filter((d) => d && d.type !== 'ome'); const byKey = new Map(reg.map((d) => [`${KEY}${d.id}`, d]));
   const run = getPollerStatus().lastRun; const readAt = Number(run?.startedAt) || 0; const good = new Set((run?.results || []).filter((x) => !x.error && !x.authStopped && !x.eventBusy && x.type !== 'ome').map((x) => String(x.id)));
-  const why = async (key, l) => {
-    const d = byKey.get(key); if (!d || !d.password || lc(d.username) !== lc(l.account)) return '';
+  const why = async (key, l, at = key) => {   // key = 원장의 번호 · at = 등록 번호
+    const d = byKey.get(at); if (!d || !d.password || lc(d.username) !== lc(l.account)) return '';
     const refused = storedRefused(d); if (!refused && (!good.has(String(d.id)) || readAt <= l.changedAt || d.pwBy === R.PW_BY_ROTATE)) return '';
     const v = await currentValue(key, l.account); if (!v.ok) return '';
     return refused ? (v.value === d.password ? 'auth-stop' : '') : (v.value === d.password ? '' : 'other-value');

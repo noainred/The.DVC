@@ -19,7 +19,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ossecdbg17p-'));
 process.env.CONFIG_DIR = tmp;
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.123)
 delete process.env.SSRF_ALLOW_LOOPBACK;
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
@@ -95,7 +95,8 @@ async function coolSoft(cr) {
 const candOf = (cr, vc) => (ACCT._ledgerOfForTest(cr)?.good?.get(vc) || []).map((x) => x.vmId);
 
 /* ── 가짜 게스트 API(실제 chGuest 가 부른다) · 가짜 SSH(실제 chSsh 가 부른다) — 부른 것을 모두 센다 ── */
-const PROBE = 'PWR uid=1000\nPWR user=admin\nPWR esc=sudo-nopasswd\nPWR acct=root local\nPWR acct=admin local\nPWR end\n';
+// 병합: 합친 점검은 묻지 않는 sudo 가 입력을 기록하는지도 답한다(`PWR log=no`) — 그 줄이 없으면 '기록하지 않는다고 확인하지 못함' 이라 sudo 로 새 값을 넘기지 않는다(제외)
+const PROBE = 'PWR uid=1000\nPWR user=admin\nPWR root=0\nPWR log=no\nPWR esc=sudo-nopasswd\nPWR acct=root local\nPWR acct=admin local\nPWR end\n';
 function gapi(vms, log) {
   const auth = (moref, cr) => { if (vms[moref]?.[cr.username] !== cr.password) throw Object.assign(new Error('InvalidGuestLogin'), { guestAuth: true }); };
   return {
@@ -122,7 +123,7 @@ test('P-1 게스트 통로 — 장부가 막은 계정 키에는 로그인(Valid
   const r1 = await g.open(gT(), 'svcp', 'Right#P1');
   // 19회차(반증 R18-M1): 굳은 끊김도 식힘 안이면 막고 '한 번을 넣을 수 있는 시각'(until)을 싣는다(예전 null — 기다려도 풀리지 않음). 식힘 뒤 한 번은 ossecDbg19M1
   assert.deepEqual([r1.login, r1.held?.why], ['held', 'acct-cut']); assert.ok(r1.held.until > Date.now() && r1.held.until <= Date.now() + ACCT.CRED_COOLDOWN_MS, JSON.stringify(r1));
-  assert.equal(await g.validate(gT(), 'svcp', 'Right#P1'), 'held');
+  { const v = await g.validate(gT(), 'svcp', 'Right#P1'); assert.deepEqual([v.login, v.sent, v.held?.why], ['held', false, 'acct-cut'], '병합: validate 는 글자가 아니라 {login, sent, …} 다'); }
   assert.deepEqual(log, [], '로그인 · vCenter 접속 0(수정 전: validate|vm-1|svcp|ok — 끊긴 계정으로 그대로 로그온)');
   assert.equal(JSON.stringify(r1).includes('Right#P1'), false, '결과에 값이 없다');
   // 다른 값(다른 키)은 막지 않는다
@@ -133,7 +134,7 @@ test('P-1 게스트 통로 — 장부가 막은 계정 키에는 로그인(Valid
   await stopVc({ username: 'svcv', password: 'V#1' }, 'VC1');
   const r3 = await g.open(gT({ vcenterId: 'VC1' }), 'svcv', 'V#1');
   assert.equal(r3.login, 'held'); assert.equal(r3.held.why, 'vc-stop'); assert.ok(r3.held.until > Date.now());
-  assert.equal(await g.validate(gT({ vcenterId: 'VC1' }), 'svcv', 'V#1'), 'held');
+  { const v = await g.validate(gT({ vcenterId: 'VC1' }), 'svcv', 'V#1'); assert.deepEqual([v.login, v.sent, v.held?.why], ['held', false, 'vc-stop']); }
   assert.equal(log.length, 0);
   const r4 = await g.open(gT({ vcenterId: 'VC2' }), 'svcv', 'V#1');
   assert.equal(r4.login, 'reject', '다른 vCenter 의 VM 에는 보낸다'); assert.equal(log.filter((x) => x.startsWith('validate')).length, 1);
@@ -155,7 +156,7 @@ test('P-1 SSH 통로 — 접속 전에 계정 단위 끊김 · 식힘을 본다(
   const t = { key: 'bm:s1', host: '10.9.9.9', port: 22, vcenterId: 'VC1', family: 'linux' };
   await cutHard({ username: 'root', password: 'Root#Old' });
   { const o = await s.open(t, 'root', 'Root#Old'); assert.deepEqual([o.login, o.held?.why], ['held', 'acct-cut']); assert.ok(o.held.until > Date.now(), '19회차: 식힘 안 — 한 번을 넣을 수 있는 시각'); }
-  assert.equal(await s.validate(t, 'root', 'Root#Old'), 'held');
+  { const v = await s.validate(t, 'root', 'Root#Old'); assert.deepEqual([v.login, v.sent], ['held', false]); }
   assert.deepEqual(log, [], '접속 0(수정 전: ssh|10.9.9.9|root 두 번)');
   await coolSoft({ username: 'oper', password: 'Op#1' });
   assert.equal((await s.open(t, 'oper', 'Op#1')).held?.why, 'acct-cool');
@@ -336,7 +337,7 @@ test('P-1 러너 · 사전 점검 · 변경 — 장부가 막은 서버는 닿�
     assert.equal(Object.values(phases(t.key)).includes('sent'), false, '보냄 표시가 남지 않는다(보내지 않았다)');
     const back = await R.retryTargets(op.id, [t.key]); assert.equal(back.reset, 1, "'닿지 못함' 이라 다시 대기로 돌릴 수 있다");
     assert.equal(row(op.id, t.key).state, 'pending');
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);   // 변경을 시작한 회차는 취소할 수 없다 — 닫기로 끝낸다
   } finally { X._setChannelsForTest(null); }
 });
 
@@ -357,7 +358,7 @@ const mimicCh = (brokenOnce = false) => {
         async trySudo() { return 'not-allowed'; },
         async trySu(a, pw) { if (brokenOnce && broke) return 'error'; auths.push(`${t.key}|su|${a}|${sv[a] === pw ? 'ok' : 'reject'}`); return sv[a] === pw ? 'ok' : 'reject'; },
         async trySuDropped(a, pw) { return sv[a] === pw ? 'ok' : 'reject'; },
-        async change(p) { sv[p.account] = p.newValue; if (brokenOnce && !broke) { broke = true; throw new Error('x'); } return { ok: true }; },
+        async change(p) { sv[p.account] = p.newValue; if (brokenOnce) broke = true; return { ok: true }; },
         rekey() {}, async close() {} } };
     },
     async validate(t, a, pw) { if (H.heldOf(a, pw)) return 'held'; const sv = servers.get(t.key); return sv[a] === pw ? 'ok' : 'unknown'; },
@@ -373,7 +374,7 @@ test('P-1 러너 · 검증 — 장부가 경유를 막은 서버는 검증 대�
   try {
     const p = await R.startPrecheck(op.id); await p.done;
     assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
-    X._setChannelsForTest(() => mimicCh(true));   // root 변경은 닿았지만 결과를 못 받고 · 바로 뒤의 확인도 판정 못 함
+    X._setChannelsForTest(() => mimicCh(true));   // root 는 바뀌었는데 바로 뒤의 확인이 판정하지 못한다. 병합: 변경의 **결과를 못 받고** 확인도 못 한 서버는 이제 '변경 보냄 · 결과 모름'(sent)이라, '검증 대기' 를 만드는 가짜는 결과를 돌려준다
     await startW(op.id);
     let r = row(op.id, b.key);
     assert.equal(r.state, 'verify-pending', JSON.stringify(r));
@@ -435,8 +436,11 @@ test('P-1 모양 — acctHold.js 는 장부(acctGate)만 부른다(I/O · SSH �
   assert.deepEqual([...hold.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]), ['../ossec/acctGate.js']);
   assert.equal(/withSsh|createAcctRun|\.reject\(|\.succeed\(|channelRejected|markAuthStopped/.test(hold), false, '장부를 읽고 후보만 뺀다(forgetVm) — 19회차: 결과는 장부 밖 손잡이(acctOutsideTold)로만');
   const g = stripComments(fs.readFileSync(path.join(SRC, 'chGuest.js'), 'utf8'));
-  const openAt = g.indexOf('const open = async');
-  assert.ok(g.indexOf('holdGate(', openAt) > openAt && g.indexOf('holdGate(', openAt) < g.indexOf('clientFor(t.vcenterId', openAt), '게스트 open: vCenter 접속 · 로그인보다 먼저(19회차 holdGate)');
+  // 병합: 열기 · 확인의 로그온이 한 곳(logon)으로 모였다 — 그 안에서 vCenter 접속(reach) · 로그온(askLogon)보다 먼저 묻고, open 은 접속 전에 그 길로 들어간다
+  const lg = g.indexOf('const logon = async'); const openAt = g.indexOf('const open = async'); const gate = g.indexOf('holdGate(', lg);
+  assert.ok(lg > 0 && openAt > lg && gate > lg && gate < openAt && gate < g.indexOf('reach(', lg) && gate < g.indexOf('askLogon(', lg), '게스트 logon: vCenter 접속 · 로그인보다 먼저(19회차 holdGate)');
+  assert.equal((g.match(/\bapi\.validateGuestCreds\(/g) || []).length, 1, '게스트 로그온을 묻는 곳은 하나');
+  assert.ok(g.indexOf('logon(', openAt) > openAt && !/validateGuestCreds|vcOf\(|clientFor\(/.test(g.slice(openAt, g.indexOf('logon(', openAt))), '게스트 open: 로그온(logon)보다 앞선 접속이 없다');
   const s = stripComments(fs.readFileSync(path.join(SRC, 'chSsh.js'), 'utf8'));
   assert.ok(s.indexOf('holdGate(') > 0 && s.indexOf('holdGate(') < s.indexOf('holdSsh({'), 'SSH open: 접속보다 먼저(19회차 holdGate)');
 });

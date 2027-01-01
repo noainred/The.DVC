@@ -34,7 +34,8 @@ const chan = () => ({
       async change(p) { await ctl.on?.(t); if (ctl.how(t) === 'fail') return { ok: false, reason: 'policy' }; box.set(t.host, p.newValue); await ctl.after?.(t, p); return { ok: true }; }, rekey() {}, async close() {} } }; },
   async validate(t, a, pw) { return ctl.how(t) === 'mute' ? 'unknown' : box.get(t.host) === pw ? 'ok' : 'reject'; } });
 X._setChannelsForTest(() => ({ ssh: chan(), guest: chan(), winrm: chan() })); E._resetForTest();
-St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 50, sameReason: 50, minSample: 50 } });
+R._setExecNowForTest(async () => () => null);   // 실행 위치는 시험이 대상 줄에 정해 둔 그대로(제품은 시작 · 묶음마다 등록부의 담당으로 다시 정한다)
+St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 20, sameReason: 50, minSample: 50 } });
 const db = await pwDb(); const quiet = async (fn) => { const k = [console.warn, console.error, console.log]; console.warn = console.error = console.log = () => {}; try { return await fn(); } finally { [console.warn, console.error, console.log] = k; } };
 let seq = 0; const acct = (over = {}) => { seq += 1; const r = KS.saveAccount({ name: `acc-${seq}`, kind: 'os', corp: 'vcA', os: 'linux', username: 'monitor', password: SHARED, features: ['bm-usage', 'bm-storage'], ...over }, { by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account; };
 const raw = (id) => BM.bmServerRawOf(id); const addrOf = (s) => addrKey(s.host, s.port, s.username);
@@ -43,9 +44,9 @@ const byRef = (n, acc, over) => { const id = add(n, over); assert.equal(BM.setBm
 const vm = (n, ip = `10.8.0.${n}`, vc = 'vcA') => { if (!box.has(ip)) box.set(ip, SHARED); return { id: `${vc}:vm-${n}`, vcenterId: vc, name: `vm${n}`, guestHostName: `vm${n}`, guestOS: 'Rocky Linux 9 (64-bit)', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', ipAddress: ip, host: 'esx1' }; };
 const compose = (vms = []) => T.composeTargets({ kind: 'os', vms, vcenters: [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'PL-WAW' }], execMap: new Map([['vcA', { where: 'local' }], ['vcB', { where: 'local' }]]), bm: BM.listBmServersRaw() });
 const rowsOf = (names, vms = []) => compose(vms).filter((r) => names.includes(r.name));
-async function ready(name, rows, over = {}) {
+async function ready(name, rows, { single = null, ...over } = {}) {   // single = 새 값 만들기의 인자(회차 본문에는 없는 칸이다)
   const op = await O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [SHARED], accounts: { linuxLogin: ['monitor'], winLogin: ['monitor'], root: false }, pilotCount: 5, splitShared: true, ...over }, { by: 'alice', _targets: { rows } });
-  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, over.single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
+  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
 }
 const go = (op, over = {}) => quiet(async () => { const w = await R.startWave(op.id, { by: 'alice', ackAttention: true, ...over }); await w.done; return { ...w, op: await O.opRow(op.id) }; });
 const stateOf = (op, key) => db.get('SELECT state FROM op_targets WHERE op_id = ? AND key = ?', op.id, key)?.state; const shared = async (op) => { const pv = await R.previewWave(op.id); return R.waveShared(pv.op, pv.rows); };

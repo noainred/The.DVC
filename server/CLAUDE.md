@@ -56,6 +56,7 @@
   ⚠ v2.731(점검 1회차 A4-01): 중앙↔엣지 클라이언트가 자체 undici Agent 를 만들면(통신 점검 stepHttp·엣지 업그레이드 push·업그레이드 원격 받기)
   `resilientFetch.wanTlsConnectOptions()` 를 **통째로** 펼친다 — 검증 여부만 가져오면 사설 CA(`WAN_TLS_CA_FILE`) 엣지를 거짓 'tls-fail' 로 기록한다.
   사설 CA 는 미리 만든 SecureContext 로 싣는다(ca 배열은 연결마다 약 23~28ms 동기 파싱). 사본을 만들지 말 것. 회귀 `test/audit2731g2b.test.js`.
+  ⚠ v3.141: 서버의 비밀번호가 실리는 작업(비밀번호 일괄 변경)은 **중앙 주소가 평문 http 인 엣지에 내주지 않는다** — 엣지가 인출 때 알리는 `tls` 로 가르고, 예외는 중앙 env `PWROTATE_HTTP_ALLOW` 뿐(`pwrotate/edgeOps.js` · 회귀 `pwrotateHunt3123e`).
   ⚠ 보안 잔여 11-27 L2: **옛 방식 엣지 목록**(`UPGRADE_EDGES` · upgrade.json `edges` — 엣지 관리자 토큰 · 번들이 실린다)도 같은 판정 — `upgrade/legacyEdgePolicy.js legacyEdgeTransportIssue`
   (evaluateCollectorUrl 을 `existing:null` · source internal 로: 저장값 승계 · 관리자 예외 없음 · https · 루프백 · `COLLECTOR_HTTP_ALLOW` 만 · 해석 못 하는 URL 은 거부).
   동기화(`legacyEdgesOf`) · 적용 직후 push(`manager.pushToEdges`) · 싱크(`pushBundleToEdge` — 조립 URL 을 번들 읽기 전에) 세 곳이 탄다. 회귀 `secResidual1127EdgeRelay`.

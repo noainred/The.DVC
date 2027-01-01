@@ -2,9 +2,13 @@
 import './_isolateConfig.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as K from './_pwSplitKit.js';
 
 const { acct, add, byRef, rowsOf, ready, go, raw, box, poll, stopped, stateOf, SE, T, C, SHARED } = K;
+// 앞 판이 저장한 0 채운 주소 — 새로 저장하는 것은 등록부가 거절하므로(v3.141), 등록부를 처음 읽기 전에 파일로 심는다
+fs.writeFileSync(path.join(K.tmp, 'bm-storage.json'), JSON.stringify({ servers: [{ id: 'octal32', name: 's32', host: '010.8.0.031', port: 22, username: 'monitor', password: 'Octal#Else-1', mounts: ['/'], enabled: true, vcenterId: 'vcA' }] }));
 
 test('주소 정규화 입력표 — 끝점 하나 · IPv6 대괄호 · 스킴 · 포트 · 대소문자만 걷는다. IPv4 앞자리 0 은 합치지 않는다(이름 풀이가 8진수로 읽어 다른 주소로 붙는다) · 목록과 저장이 같은 답을 낸다', () => {
   assert.equal(T.normHost, SE.normHost, '함수는 하나다');
@@ -26,9 +30,9 @@ test('끝점만 다르게 두 번 등록된 서버 — 대상에서는 하나로
   const now = box.get('db21.corp'); assert.notEqual(now, SHARED); assert.deepEqual([raw(a).split?.password, raw(b).split?.password], [now, now]); assert.deepEqual(await poll(a, b, c), ['전용 통과', '전용 통과', '공통 통과']); assert.equal(stopped(acc), false);
 });
 
-test('앞자리 0 이 있는 IPv4 는 다른 서버로 둔다 — 대상에서 빠지지 않고, 다른 항목의 새 비밀번호를 적지도 않는다', async () => {
-  box.set('010.8.0.031', 'Octal#Else-1'); const a = add(31, { username: 'monitor', password: SHARED }); const b = add(32, { host: '010.8.0.031', username: 'monitor', password: 'Octal#Else-1' });
-  const rows = rowsOf(['s31', 's32']); assert.deepEqual(rows.map((r) => r.noChannel), ['', '']); const op = await ready('앞자리 0', rows.filter((r) => r.name === 's31')); await go(op); assert.equal(raw(a).password, box.get('10.8.0.31')); assert.equal(raw(b).password, 'Octal#Else-1');
+test('앞자리 0 이 있는 IPv4 는 다른 서버로 둔다 — 까닭(bad-address)과 함께 대상에서 빼고(프로그램마다 다른 주소로 읽는 표기다), 다른 항목의 새 비밀번호를 적지도 않는다', async () => {
+  box.set('010.8.0.031', 'Octal#Else-1'); const a = add(31, { username: 'monitor', password: SHARED }); const b = 'octal32'; assert.equal(raw(b).host, '010.8.0.031');
+  const rows = rowsOf(['s31', 's32']).sort((x, y) => x.name.localeCompare(y.name)); assert.deepEqual(rows.map((r) => r.noChannel), ['', 'bad-address']); const op = await ready('앞자리 0', rows.filter((r) => r.name === 's31')); await go(op); assert.equal(raw(a).password, box.get('10.8.0.31')); assert.equal(raw(b).password, 'Octal#Else-1');
 });
 
 /* ── iDRAC — 같은 장비가 두 줄(이름을 붙여 등록한 줄 + 예전 스캔이 만든 줄) ── */

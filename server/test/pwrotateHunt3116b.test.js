@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwhunt116b-'));
 process.env.CONFIG_DIR = tmp;
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 실제 모드의 일을 시험한다 — 데모는 등록부에 쓰지도 엣지에 맡기지도 않는다(v3.141)
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
 const O = await import('../src/pwrotate/ops.js');
@@ -215,7 +215,7 @@ test('공통 값 쓰기 직전 다시 읽기 — 판정하는 사이 계정 이�
 test('공통 값 쓰기 직전 다시 읽기 — iDRAC 스캔 대역 계정 · iDRAC 공통 계정', async () => {
   const NEW = 'New#Idrac-Rck1';
   const rows = rowsOf(['idrac:d1'], { corp: 'c1', kind: 'idrac' }).map((r) => ({ ...r, family: 'device', channel: 'redfish' }));
-  const op = await O.createOp({ campaign: '재확인 회차 장비', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], accounts: { idrac: ['root'] }, pilotCount: 5 }, { by: 'alice', _targets: { rows } });
+  const op = await O.createOp({ campaign: '재확인 회차 장비', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], accounts: { device: 'root' }, pilotCount: 5 }, { by: 'alice', _targets: { rows } });
   await Lg.planValues(op.id, '재확인 회차 장비', [{ key: 'idrac:d1', account: 'root', value: NEW, name: 'd1', ip: '', corp: 'c1', kind: 'idrac' }], { by: 'alice' });
   await Lg.markSent(op.id, 'idrac:d1', 'root'); assert.equal((await Lg.commitVerified(op.id, '재확인 회차 장비', 'idrac:d1', 'root', {})).ok, true);
   await R.closeOp(op.id, {});

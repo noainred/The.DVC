@@ -125,7 +125,7 @@ test('§B18-3 물리 서버 SSH — 옛 값이 남은 서버는 식힘 뒤 시�
   const y = await b.ch.open(srv(61), 'root', 'OldPw!', { pass: 'op2|precheck' });
   const z = await b.ch.open(srv(61), 'root', 'OldPw!', { pass: 'op3|precheck' });
   assert.equal(x.login, 'reject');
-  assert.deepEqual(y, { login: 'held', held: { why: 'acct-cut', until: null } });
+  assert.deepEqual(y, { login: 'held', held: { why: 'acct-cut', until: null }, sent: false });
   assert.equal(z.login, 'held'); assert.ok(z.held.until > Date.now() + COOL - MIN, '다른 실행 — 방금 다시 끊겨 식힘 동안');
   assert.deepEqual(b.calls, ['192.0.2.60|root'], '실패 로그온 1 · 다른 서버 접속 0');
   assert.equal(ACCT._ledgerOfForTest(old).cut.hard, true);
@@ -164,7 +164,7 @@ test('§B18-5 변경을 보낸 뒤 그 새 값의 확인(afterSend) — 장부�
   const v0 = await verifyTarget(a.ch, { key: 'bm:s80', host: '192.0.2.80', port: 22, family: 'linux', verify: [{ account: 'root', value: 'NewPw!', direct: true }] }, {});
   assert.deepEqual([v0.state, v0.accounts[0].login, a.calls.length], ['verify-pending', 'held', 0]);
   // 보낸 뒤의 확인(afterSend) — 막지 않는다
-  const v1 = await a.ch.validate(srv(80), 'root', 'NewPw!', { afterSend: true });
+  const v1 = (await a.ch.validate(srv(80), 'root', 'NewPw!', { afterSend: true })).login;   // validate 는 글자가 아니라 {login, sent, …} 다(병합)
   console.log(`§B18-5 보낸 뒤 확인(afterSend) ${v1} · 접속 ${a.calls.length} · 장부 cut ${ACCT._ledgerOfForTest(neu)?.cut?.kind ?? null}(수정 전: 지금 · 7일 뒤 모두 verify-pending / held · 접속 0)`);
   assert.equal(v1, 'ok'); assert.equal(a.calls.length, 1);
   assert.equal(ACCT._ledgerOfForTest(neu).cut, null, '그 값이 통했다 — 끊김을 푼다');
@@ -175,9 +175,9 @@ test('§B18-5 변경을 보낸 뒤 그 새 값의 확인(afterSend) — 장부�
   const L = await cutHard(neu, 31 * MIN);
   const c0 = L.consec; const at0 = L.cut.at;
   const b = mkSsh(() => false);
-  assert.equal(await b.ch.validate(srv(81), 'root', 'NewPw!', { afterSend: true }), 'unknown', '거부는 검증 대기(모름 — H5 그대로)');
+  assert.equal((await b.ch.validate(srv(81), 'root', 'NewPw!', { afterSend: true })).login, 'unknown', '거부는 검증 대기(모름 — H5 그대로)');
   assert.equal(L.consec, c0 + 1); assert.ok(L.cut.at > at0, '다시 끊김');
-  assert.equal(await b.ch.validate(srv(82), 'root', 'NewPw!', { afterSend: true }), 'unknown', '다음 서버의 보낸 뒤 확인도 막지 않는다');
+  assert.equal((await b.ch.validate(srv(82), 'root', 'NewPw!', { afterSend: true })).login, 'unknown', '다음 서버의 보낸 뒤 확인도 막지 않는다');
   assert.equal(b.calls.length, 2);
   assert.equal((await b.ch.open(srv(83), 'root', 'NewPw!', { pass: 'op9|verify' })).login, 'held', '표지 없는 로그인(보낸 값이 아님)은 식힘 동안 막힌다');
   assert.equal(b.calls.length, 2);
@@ -343,8 +343,8 @@ test('2단계 오류 둘(묶음 A 의 sshExec — 꼴은 sshSecondFactorError �
   assert.equal((await mk(first, false).ch.open(srv(120), 'root', 'X#1')).login, 'more-auth');
   assert.equal((await mk(partial, true).ch.open(srv(120), 'root', 'X#1')).login, 'more-auth', '부분 성공은 예전 그대로');
   assert.equal((await mk(later, true).ch.open(srv(120), 'root', 'X#1')).login, 'error', '보낸 뒤 판정 모름 — more-auth 가 아니다(러너가 보낸 more-auth 를 맞은 값으로 읽는다)');
-  assert.equal(await mk(first, false).ch.validate(srv(120), 'root', 'X#1'), 'more-auth');
-  assert.equal(await mk(later, true).ch.validate(srv(120), 'root', 'X#1'), 'error');
+  assert.deepEqual(await mk(first, false).ch.validate(srv(120), 'root', 'X#1'), { login: 'more-auth', sent: false, code: 'more-auth' });
+  assert.deepEqual(await mk(later, true).ch.validate(srv(120), 'root', 'X#1'), { login: 'error', sent: true, code: 'more-auth' });
   // 판정은 표지(pwVerdictUnknown)로 — 글에 기대지 않는다(끊김 낱말이 든 글이어도 '닿지 못함' 이 아니다 · 보낸 뒤다)
   const laterClosed = () => Object.assign(later(), { message: 'SSH 로그인 중 코드를 물은 뒤 연결이 끊겼습니다' });
   assert.equal((await mk(laterClosed, true).ch.open(srv(120), 'root', 'X#1')).login, 'error');
@@ -362,12 +362,14 @@ test('2단계 오류 둘(묶음 A 의 sshExec — 꼴은 sshSecondFactorError �
   }
   // 엔진의 기존 값 찾기 — 둘 다 그 계정의 다음 후보를 넣지 않는다(비밀번호를 더 보내지 않음)
   ACCT._resetAcctMemoryForTest();
-  for (const [mkErr, sends, want] of [[first, false, ['unreachable', 'more-auth']], [later, true, ['unreachable', 'network']]]) {
+  // 병합: later 의 사유는 'network' 가 아니라 'more-auth' 다(사람이 할 일은 망이 아니라 그 서버의 2단계 인증이다) · 보낸 값은 답을 가리지 못한 시도('unclear') 한 줄로 적는다 —
+  //   비밀번호가 서버로 나갔으므로 틀린 값이었으면 PAM 이 실패로 셌다: 적지 않으면 다시 점검할 때마다 시도 상한 없이 같은 값이 나간다. 거부(reject)로는 적지 않는다(값이 틀렸다는 뜻이 아니다)
+  for (const [mkErr, sends, want, rows] of [[first, false, ['unreachable', 'more-auth'], []], [later, true, ['unreachable', 'more-auth'], [{ account: 'root', fp: 'fpa1111111', result: 'unclear' }]]]) {
     const a = mk(mkErr, sends);
     const r = await runTarget(a.ch, { key: 'bm:s130', host: '192.0.2.130', port: 22, family: 'linux', tries: [{ account: 'root', value: 'A#1', fp: 'fpa1111111' }, { account: 'root', value: 'B#2', fp: 'fpb2222222' }] }, 'precheck', {});
     assert.deepEqual([r.state, r.reason], want, JSON.stringify(r));
     assert.equal(a.calls.length, 1, '다음 후보를 보내지 않았다');
-    assert.deepEqual(r.attempts, [], '거부로 적지 않는다(시도 기록 없음)');
+    assert.deepEqual(r.attempts, rows, '거부로 적지 않는다(보내지 않았으면 시도 기록 없음 · 보냈으면 가리지 못한 시도 한 줄)');
   }
 });
 
@@ -389,10 +391,10 @@ test('게스트 통로 — 같은 규칙(식힘 뒤 실행마다 한 번 · 보�
   assert.equal((await g.open(gT('vm-2'), 'svcp', 'Right#P1', { pass: 'opG|precheck' })).login, 'reject');
   assert.deepEqual([L.consec, L.out?.fly ?? null], [c0 + 1, null], '거부를 장부가 셌다 · 날아가는 표지를 거뒀다(기다리던 대상이 묶이지 않는다)');
   const h = await g.open(gT('vm-1'), 'svcp', 'Right#P1', { pass: 'opG|precheck' });
-  assert.deepEqual(h, { login: 'held', held: { why: 'acct-cut', until: null } });
+  assert.deepEqual(h, { login: 'held', held: { why: 'acct-cut', until: null }, sent: false });
   assert.deepEqual(log, ['validate|vm-2|reject']);
   // 보낸 뒤 확인 — 막지 않는다 · 통하면 끊김을 푼다
-  assert.equal(await g.validate(gT('vm-1'), 'svcp', 'Right#P1', { afterSend: true }), 'ok');
+  assert.equal((await g.validate(gT('vm-1'), 'svcp', 'Right#P1', { afterSend: true })).login, 'ok');
   assert.equal(ACCT._ledgerOfForTest(cr).cut, null);
   assert.equal(JSON.stringify(h).includes('Right#P1'), false);
   // 열기(로그인 계정 자신) 한 번이 통함 — 끊김을 푼다
@@ -409,7 +411,7 @@ test('게스트 통로 — 같은 규칙(식힘 뒤 실행마다 한 번 · 보�
   run.close();
   assert.equal((await g.open(gT('vm-1', 'VC1'), 'svcp', 'Right#P1', { pass: 'opH|p' })).held?.why, 'vc-stop');
   assert.equal(log.length, 0);
-  assert.equal(await g.validate(gT('vm-1', 'VC1'), 'svcp', 'Right#P1', { afterSend: true }), 'ok');
+  assert.equal((await g.validate(gT('vm-1', 'VC1'), 'svcp', 'Right#P1', { afterSend: true })).login, 'ok');
   assert.deepEqual(log, ['validate|vm-1|ok']);
 });
 
@@ -421,7 +423,11 @@ test('모양 — 통로는 로그인 함수보다 먼저 holdGate · 결과를 �
   const s = stripComments(fs.readFileSync(path.join(SRC, 'chSsh.js'), 'utf8'));
   assert.ok(s.indexOf('holdGate(') > 0 && s.indexOf('holdGate(') < s.indexOf('holdSsh({'));
   const g = stripComments(fs.readFileSync(path.join(SRC, 'chGuest.js'), 'utf8'));
-  for (const at of [g.indexOf('const open = async'), g.indexOf('async validate(')]) assert.ok(g.indexOf('holdGate(', at) > at && g.indexOf('holdGate(', at) < g.indexOf('clientFor(t.vcenterId', at));
+  // 병합: 열기 · 확인의 로그온이 한 곳(logon)으로 모였다 — 그 안에서 vCenter 접속(reach) · 로그온(askLogon)보다 먼저 묻고, 열기도 확인도 그 길로만 묻는다
+  const lg = g.indexOf('const logon = async'); const op = g.indexOf('const open = async'); const va = g.indexOf('async validate('); const gate = g.indexOf('holdGate(', lg);
+  assert.ok(lg > 0 && op > lg && va > op && gate > lg && gate < g.indexOf('reach(', lg) && gate < g.indexOf('askLogon(', lg) && g.indexOf('askLogon(', lg) < op, `${[lg, gate, op, va]}`);
+  assert.deepEqual([(g.match(/holdGate\(/g) || []).length, (g.match(/\bapi\.validateGuestCreds\(/g) || []).length, (g.match(/\baskLogon\(/g) || []).length, (g.match(/\breach\(/g) || []).length], [1, 1, 1, 1], '로그온 · 접속을 부르는 곳은 logon 하나');
+  for (const at of [op, va]) { const end = at === op ? va : g.length; const body = g.slice(at, end); const first = body.indexOf('logon('); assert.ok(first > 0 && !/validateGuestCreds|vcOf\(|clientFor\(/.test(body.slice(0, first)), '로그온은 logon 으로 · 그 앞에 접속이 없다'); }
   const hold = stripComments(fs.readFileSync(path.join(SRC, 'acctHold.js'), 'utf8'));
   assert.equal((hold.match(/acctOutsideTold\(/g) || []).length, 1, '결과를 알리는 곳은 하나');
   for (const src of [s, g]) assert.equal(/acctOutsideTold|acctOutsideTry/.test(src), false, '통로는 장부를 직접 부르지 않는다(acctHold 하나)');

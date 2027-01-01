@@ -15,6 +15,7 @@ import { StringDecoder } from 'node:string_decoder';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import os from 'node:os';
+import { pwUnsentWhy } from '../sshaccess/loginMark.js';   // 무의존 모듈(포탈 설정을 읽지 않는다)
 
 export const DEFAULT_MAX_OUTPUT = envPositive(process.env.RMA_MAX_OUTPUT, 256 * 1024);
 
@@ -79,28 +80,41 @@ export function syslogSend(host, port, message, severity = 6) {
 /**
  * SSH 원격 실행(v2.419) — creds = { username, password? | privateKey?, passphrase? } 는 호출자(agent.js)가
  * 브로커/1회 입력에서 받아 **메모리로만** 넘긴다. 결과에 creds 를 절대 싣지 않는다.
+ * onLogin(선택) = 로그인이 통한 순간 한 번 부른다(명령을 보내기 전 — 그 뒤에 명령이 실패해도 로그인은 통한 것이다).
+ * beforePassword(선택) = 비밀번호를 보내기 직전에 부른다 — false 를 돌려주면 보내지 않고 끊는다(결과에 `held: true`). 개인키 계정에서는 부르지 않는다.
+ * verdictMs(선택) = 시한(timeoutMs)이 이보다 짧으면, **비밀번호를 보낸 로그인만** 판정이 올 때까지 여기까지 더 기다린다 — sshd 는 거부를 몇 초 늦춰 답한다. 아직 보내지 않았거나(답이 없는 서버)
+ *   이미 통했으면(명령이 도는 중) 시한에서 세션을 끊고, 시한 뒤에 통한 로그인에는 명령을 보내지 않는다. 주지 않으면 예전 그대로다.
  */
-export async function sshExec({ host, port = 22, command, timeoutMs = 60_000 }, creds, { maxOutput = DEFAULT_MAX_OUTPUT } = {}) {
+export async function sshExec({ host, port = 22, command, timeoutMs = 60_000 }, creds, { maxOutput = DEFAULT_MAX_OUTPUT, onLogin = null, beforePassword = null, verdictMs = 0 } = {}) {
   const t0 = Date.now();
   const { withSsh, withDeadline } = await import('../proxy/sshExec.js');
   if (!creds || !creds.username) return { ok: false, exitCode: null, stdout: '', stderr: '계정 정보 없음\n', durationMs: 0, reason: 'SSH 계정 정보가 없습니다.' };
+  const more = verdictMs > timeoutMs; const cut = new AbortController(); let sent = false, held = false, passed = false, over = false;
+  const timer = more ? setTimeout(() => { over = true; if (passed || !sent) cut.abort(); }, timeoutMs) : null;
   try {
-    const r = await withDeadline(timeoutMs, (signal) => withSsh(
-      { host, port: Number(port) || 22, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, passphrase: creds.passphrase || undefined, signal },
-      async (sh) => { const x = await sh.exec(command, Math.max(1000, timeoutMs - 5000)); return { x }; },
+    const r = await withDeadline(more ? verdictMs : timeoutMs, (signal) => withSsh(
+      { host, port: Number(port) || 22, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, passphrase: creds.passphrase || undefined, signal: AbortSignal.any([signal, cut.signal]), onPasswordSent: () => { held = beforePassword?.() === false; if (held) cut.abort(); else sent = true; }, singlePasswordAttempt: true },   // 거부 한 번 = 틀린 로그인 한 번(v3.141 — ssh2 는 password 거부 뒤 keyboard-interactive 로 같은 값을 한 번 더 보낸다)
+      async (sh) => {
+        passed = true; try { onLogin?.(); } catch { /* 알림 실패는 실행을 바꾸지 않는다 */ }
+        if (over) throw new Error('로그인이 시한을 넘겼다');
+        const x = await sh.exec(command, more ? verdictMs : Math.max(1000, timeoutMs - 5000)); return { x };
+      },
     ), 'SSH 실행 타임아웃');
     const out = String(r.x.stdout || '').slice(0, maxOutput), err = String(r.x.stderr || '').slice(0, 64 * 1024);
     const code = r.x.code;
     return { ok: code === 0, exitCode: code, signal: null, stdout: out, stderr: err, durationMs: Date.now() - t0, timedOut: false, truncated: String(r.x.stdout || '').length > maxOutput, ...(code !== 0 ? { reason: `원격 종료 코드 ${code}` } : {}) };
   } catch (e) {
-    const timedOut = /타임아웃|취소/.test(e.message);
-    const msg = /All configured authentication methods failed/i.test(e.message) ? 'SSH 인증 실패(계정/비밀번호/키 확인)' : e.message;
-    return { ok: false, exitCode: null, signal: null, stdout: '', stderr: `${msg}\n`, durationMs: Date.now() - t0, timedOut, truncated: false, reason: msg };
-  }
+    const refused = !passed && /All configured authentication methods failed/i.test(e.message);   // 통한 뒤의 오류 문구에는 명령이 실린다 — 그 글자로 거부를 말하지 않는다
+    // v3.141: 비밀번호를 보내지 않은 채 끝났다 — 비밀번호 로그인을 받지 않는 서버면 거부가 아니다: 예약 점검을 멈추지 않는다(loginMark). 첫 물음에 답하지 않고 끊었으면 서버는 실패로 센다 — 거부로 말해 멈춘다
+    const how = { denied: refused, privateKey: creds.privateKey, sent }; const unanswered = !passed && !sent && e?.sshSecondFactor === true;
+    const msg = pwUnsentWhy(e, how) || (unanswered ? `SSH 인증 실패 — ${e.message}` : refused ? 'SSH 인증 실패(계정/비밀번호/키 확인)' : over ? `SSH 실행 타임아웃(${Math.round(timeoutMs / 1000)}초)` : e.message);
+    const timedOut = /타임아웃|취소/.test(msg);
+    return { ok: false, exitCode: null, signal: null, stdout: '', stderr: `${msg}\n`, durationMs: Date.now() - t0, timedOut, truncated: false, reason: msg, ...(held ? { held } : {}) };
+  } finally { clearTimeout(timer); }
 }
 
-export function runCommand(spec, { maxOutput = DEFAULT_MAX_OUTPUT } = {}) {
-  if (spec.native === 'ssh-exec') return sshExec({ host: spec.args.host, port: spec.args.port, command: spec.args.command, timeoutMs: spec.timeoutMs }, spec.creds, { maxOutput });
+export function runCommand(spec, { maxOutput = DEFAULT_MAX_OUTPUT, onLogin = null } = {}) {
+  if (spec.native === 'ssh-exec') return sshExec({ host: spec.args.host, port: spec.args.port, command: spec.args.command, timeoutMs: spec.timeoutMs }, spec.creds, { maxOutput, onLogin });
   if (spec.native === 'tcp-port') return tcpPortCheck(spec.args.host, spec.args.port, Math.min(spec.timeoutMs, 30_000));
   if (spec.native === 'tcp-send') return tcpSend(spec.args.host, spec.args.port, spec.args.data || '', Math.min(spec.timeoutMs, 30_000));
   if (spec.native === 'udp-send') return udpSend(spec.args.host, spec.args.port, spec.args.data);

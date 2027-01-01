@@ -1,4 +1,4 @@
-// 앞 판(3.123 까지)이 만든 회차 — 대상의 굳은 재료(ref)에 겹침 표지(sameIp)와 등록 SSH 포트(sshPort) 칸이 없다. 칸이 없는 것을 ‘겹치지 않는다’ 로 읽던 판은 준비해 둔 회차를 업그레이드 뒤에 시작하거나 재검증하면
+// 앞 판(3.129 까지)이 만든 회차 — 대상의 굳은 재료(ref)에 겹침 표지(sameIp)와 등록 SSH 포트(sshPort) 칸이 없다. 칸이 없는 것을 ‘겹치지 않는다’ 로 읽던 판은 준비해 둔 회차를 업그레이드 뒤에 시작하거나 재검증하면
 //   복제본의 새 비밀번호로 운영 서버의 저장 값을 덮었다(실제 3.123 코드로 재현). 회차를 처음 만질 때 지금 목록으로 다시 계산해 채우고, 계산할 수 없는 동안은 모름(‘?’)으로 보고 막는다.
 import './_isolateConfig.js';
 import { test } from 'node:test';
@@ -13,7 +13,7 @@ const DC = await import('../src/datacenter/store.js'); const OR = await import('
 fs.writeFileSync(path.join(K.tmp, 'vcenters.json'), JSON.stringify({ vcenters: [{ id: 'vcA', name: 'KR-SEL', host: 'a' }, { id: 'vcC', name: 'KR-PUS', host: 'c' }, { id: 'vcB', name: 'PL-WAW', host: 'b', collectMode: 'site', remoteAgent: 'edge-a' }] }));
 for (const id of ['kr', 'pl']) DC.addDatacenter({ id, name: id }); for (const [vc, dc] of [['vcA', 'kr'], ['vcC', 'kr'], ['vcB', 'pl']]) DC.setVcenterDatacenter(vc, dc); const { config } = await import('../src/config.js'); config.dataSource = 'live';
 /** 지금의 인벤토리 — st = vCenter 마다의 수집 상태(기본은 모두 정상) */
-const inv = (vms, st = {}) => { store.snapshot = { ...store.get(), vcenters: ['vcA', 'vcC', 'vcB'].map((id) => ({ id, name: id, status: 'connected', ...(st[id] || {}) })).filter((v) => v.status), vms }; OR._resetOldRefsForTest(); };
+const inv = (vms, st = {}) => { store.snapshot = { ...store.get(), source: 'live', vcenters: ['vcA', 'vcC', 'vcB'].map((id) => ({ id, name: id, status: 'connected', ...(st[id] || {}) })).filter((v) => v.status), vms }; OR._resetOldRefsForTest(); };
 const rowsOf = async (...names) => (await T.loadTargets('os')).rows.filter((r) => names.includes(r.name));
 /** 앞 판이 만든 회차로 되돌린다 */
 const legacy = (op) => { db.run("UPDATE op_targets SET ref = json_remove(ref, '$.sameIp', '$.sshPort') WHERE op_id = ?", op.id); OR._resetOldRefsForTest(); }; const refOf = (op, key) => JSON.parse(db.get('SELECT ref FROM op_targets WHERE op_id = ? AND key = ?', op.id, key).ref);
@@ -73,14 +73,14 @@ test('엣지로 싣는 표지 — 겹치지 않으면 빈 글자를, 모르면 �
 
 test('회차마다 한 번 — 채운 뒤에는 목록을 다시 만들지 않는다. 채우지 못한 회차도 화면을 볼 때마다 만들지 않고, 실행을 시작하면 바로 다시 본다. 큰 회차도 모두 채운다', async () => {
   const many = Array.from({ length: 1_300 }, (_, i) => ({ ...vm(5_000 + i, `10.77.${Math.floor(i / 250)}.${(i % 250) + 1}`) })); inv(many); const op = await O.createOp({ campaign: '큰 회차', kind: 'os', method: 'random', candidates: [SHARED], accounts: { linuxLogin: ['monitor'], root: false }, pilotCount: 5 }, { by: 'alice' });
-  const lack = () => db.get("SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%' AND ref NOT LIKE '%\"sameIp\":%'", op.id).n; let n = 0; const get = store.get.bind(store); store.get = () => { n += 1; return get(); }; const row = await O.opRow(op.id);
+  const lack = () => db.get("SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%' AND ref NOT LIKE '%\"sameIp\":%'", op.id).n; let n = 0; const { pwDb } = await import('../src/pwrotate/db.js'); const real$ = await pwDb(); const all = real$.all; real$.all = (q, ...a) => { if (/FROM marks\b/.test(q)) n += 1; return all.call(real$, q, ...a); }; const row = await O.opRow(op.id);   // 목록을 만들 때 한 번 읽는 표로 센다(스냅샷은 저장 판정도 읽는다)
   try {
     legacy(op); assert.equal(lack(), 1_300); n = 0; await Promise.all([U.unsavedOf(row), U.unsavedOf(row)]); assert.equal(lack(), 0); assert.equal(n, 1, '동시에 물어도 한 번'); await U.unsavedOf(row); assert.equal(n, 1);
     legacy(op); inv(many, { vcA: { status: 'pending' } }); n = 0; for (let i = 0; i < 5; i += 1) await U.unsavedOf(row); assert.equal(n, 1, '채우지 못한 회차 — 화면은 몇 초마다 다시 읽는다'); assert.equal(lack(), 1_300);
     // 채우지 못한 회차를 다시 보는 사이는 늘어난다(30초 → 60초 …)
     const real = Date.now; const t0 = real(); const after = async (s) => { Date.now = () => t0 + s * 1000; try { await U.unsavedOf(row); } finally { Date.now = real; } return n; }; assert.deepEqual([await after(25), await after(35), await after(70), await after(100), await after(200), await after(230)], [1, 2, 2, 3, 3, 4]);
     const p = await K.quiet(async () => { const x = await R.startPrecheck(op.id, { keys: [k(5_000)] }); await x.done; return x; }); assert.equal(p.started, 1); assert.ok(n > 4, '사람이 시작하면 바로 다시 본다');
-  } finally { store.get = get; }
+  } finally { real$.all = all; }
 });
 
 test('목록을 만들지 못하면(vCenter 등록부를 못 읽음) 모름으로 둔다 — 던지지 않는다', async () => {
@@ -95,7 +95,8 @@ test('재시작 직후에 만든 회차 — 같은 곳에서 도는 다른 vCent
 
 /* ── 기다리면 풀리는 모름 ─────────────────────────────────────────────── */
 const idle = async (op) => { for (let i = 0; i < 400; i += 1) { const o = await O.opRow(op.id); if (o.status !== 'running') return o; await new Promise((r) => { setTimeout(r, 10); }); } throw new Error('끝나지 않음'); };
-const due = async (op) => { const o = await O.opRow(op.id); db.run('UPDATE ops SET cfg = ? WHERE id = ?', JSON.stringify({ ...o.cfg, reverifyAt: Date.now() - 1_000, reverifiedAt: null }), op.id); }; const tick = async (op) => { await K.quiet(() => R.tick()); return (await idle(op)).cfg.reverifiedAt; };
+const due = async (op) => { const o = await O.opRow(op.id); db.run('UPDATE ops SET cfg = ? WHERE id = ?', JSON.stringify({ ...o.cfg, reverifyAt: Date.now() - 1_000, reverifiedAt: null }), op.id); db.run('UPDATE op_targets SET re_at = re_at - 60000 WHERE op_id = ?', op.id); };   // 앞서 본 재검증은 예약한 때보다 앞의 일이다(예약은 그 뒤로 결론나지 않은 서버만 본다)
+ const tick = async (op) => { await K.quiet(() => R.tick()); return (await idle(op)).cfg.reverifiedAt; };
 /** 저장하지 못한 채 업그레이드한 회차 — 장비는 새 비밀번호, 등록 항목은 옛 비밀번호 */
 const upgraded = async (n) => { const id = mon(n); inv([vm(n)]); const op = await ready(`업그레이드 ${n}`, await rowsOf(`vm${n}`)); await go(op); assert.equal(BM.saveBmServer({ ...raw(id), password: SHARED }).ok, true); db.run('UPDATE ledger SET seen = NULL WHERE key = ?', k(n)); legacy(op); await due(op); return { id, op }; };
 

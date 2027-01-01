@@ -4,13 +4,13 @@ import './_isolateConfig.js';
  *
  *  · PN-M1(중간): 세션 안의 `su` 가 비밀번호를 **묻지 않고** 받아 주면(빈 비밀번호 + nullok · pam_wheel trust · root 의 su) 끝 코드만 보던 판은
  *    틀린 root 후보가 '맞은 값'(시도 기록 ok · 원장의 이전 값 · 되돌리기 값)이 되고, 묻지 않는 su 로 확인한 새 값이 '검증됨' 이었다.
- *    이제 `linux.js trySu` 가 su 뒤에 표준 입력을 한 줄 더 읽어 su 가 값을 읽었는지 가른다('pw-unasked' — 로캘 · 문구에 기대지 않고 · su 를 한 번 더 하지 않는다).
+ *    이제 `linux.js trySu` 가 su 뒤에 표준 입력을 한 줄 더 읽어 su 가 값을 읽었는지 가른다('pw-unasked' — 로캘 · 문구에 기대지 않고 · su 를 한 번 더 하지 않는다). 그 답은 `suLogin` 이 로그인 판정으로 바꾼다.
  *  · 결정 ②(PN-L3): 다른 계정의 거부가 실제로 나갔으면 사유는 '후보 불일치'(no-password 와 같은 자리 — 변경 단계 차단기가 센다) · 묻지 않고 받아 준 계정은 대상 메모(unasked).
  *    held 가 섞이면 acct-held(풀리는 시각 메모).
  *  · 결정 ③(PN-L6 = R18-L5): 첫 요소 keyboard-interactive 도 **한 대화에 프롬프트가 둘 이상이거나 둘째 대화부터**는 프롬프트를 판정한다(첫 대화의 프롬프트 하나는 예전처럼).
  *    R18-L4 의 표(15개 중 7개 어긋남)도 같은 판정에서 고친다.
  *  · 시험 공백 P13: 검증 대기의 까닭 셋(via-rejected · acct-held · pw-unasked)의 순위.
- * 실제 ssh2 서버(127.0.0.1)와 실제 chSsh · sshExec · linux.js · 엔진 · 러너로 본다. 가짜 서버의 su 는 실제 su 처럼 '묻는 su 는 값 줄을 읽고 · 묻지 않는 su 는 읽지 않는다'
+ * 실제 ssh2 서버(127.0.0.1)와 실제 chSsh · sshExec · linux.js · 엔진 · 러너로 본다. 서버가 받은 명령은 `_pwSshBox.js` 가 실제 `/bin/sh` 로 돌린다 — 가짜 su 는 실제 su 처럼 '묻는 su 는 값 줄을 읽고 · 묻지 않는 su 는 읽지 않는다'
  *   (이 컨테이너의 실제 su · PAM 으로 확인한 꼴 — 빈 비밀번호 + nullok 계정은 비root 의 su 가 묻지 않고 0 · root 의 su 는 묻지 않음). 맨 아래 시험 하나는 실제 su(root 일 때만)로 본다.
  */
 import { test, after } from 'node:test';
@@ -29,6 +29,7 @@ for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.write
 
 const { Server } = (await import('ssh2')).default;
 const { ed25519Key } = await import('./_sshKeyFixtures.js');
+const { sshBox, linuxBox, closeBoxes } = await import('./_pwSshBox.js');
 const SX = await import('../src/proxy/sshExec.js');
 const C = await import('../src/pwrotate/classify.js');
 const Lx = await import('../src/pwrotate/linux.js');
@@ -47,12 +48,8 @@ const db = await pwDb();
 /* ── 가짜 SSH 서버 — 계정마다 인증 꼴 · su 가 묻는지 · sudo 가능 여부. 서버 넷(같은 계정표)을 띄운다(회차 시험의 대상 넷) ── */
 // mode: 'pw' = password 만 · 'none' = 무엇이든 받아 줌(PermitEmptyPasswords) · 'ki' = keyboard-interactive(ki: [[프롬프트 글…], …] 대화마다 · 답과 무관하게 끝에 받아 줌/거부)
 const users = new Map(); const seen = []; const execs = []; const kiGot = []; const conns = new Set();
-const PROBE = (u) => {
-  const me = users.get(u) || {};
-  const esc = u === 'root' ? 'root' : me.nopasswd ? 'sudo-nopasswd' : 'none';
-  const acc = [...users.keys()].map((a) => `PWR acct=${a} local\nPWR shell=${a} login`).join('\n');
-  return `PWR uid=${u === 'root' ? 0 : 1000}\nPWR user=${u}\nPWR esc=${esc}\n${acc}\nPWR end\n`;
-};
+// 표의 칸(_pwSshBox.js): suLax = 그 계정으로 하는 su 가 묻지 않는다 · nopasswd = 묻지 않는 sudo · sudo = 묻는 sudo · noHash = 해시를 대조할 도구가 없는 서버 · noShadow = 해시를 아예 볼 수 없는 서버
+const box = sshBox(users, { lax: (a) => !!users.get(a)?.suLax, nopasswd: (u) => !!users.get(u)?.nopasswd, onRun: (u, kind) => { execs.push(`${u}|${kind}`); } });
 const onAuth = (x, setWho) => {
   const u = users.get(x.username); setWho(x.username); seen.push(`${x.username}|${x.method}`);
   if (!u) return x.reject(['password']);
@@ -80,78 +77,45 @@ const handler = (c) => {
   c.on('authentication', (x) => onAuth(x, (w) => { who = w; }));
   c.on('ready', () => c.on('session', (acc) => {
     const s = acc();
-    s.on('exec', (ok, _no, info) => {
-      const cmd = String(info.command); const st = ok();
-      const kind = /PWR end/.test(cmd) ? 'probe' : /chpasswd/.test(cmd) ? 'change' : /\bsudo -S -k -p '' true\b/.test(cmd) ? 'sudo' : /\bsu '/.test(cmd) ? 'su' : 'other';
-      execs.push(`${who}|${kind}`);
-      const done = (out, code) => { st.write(out); st.exit(code); st.end(); };
-      if (kind === 'probe') return done(PROBE(who), 0);
-      let input = ''; st.on('data', (d) => { input += d; });
-      st.on('end', () => {
-        if (kind === 'change') {
-          const m = /^([A-Za-z0-9._-]+):(.*)$/m.exec(input.split('\n').filter(Boolean).pop() || '');
-          if (m && users.get(m[1])) users.get(m[1]).pw = m[2];
-          return done('PWR hash=changed\n', 0);
-        }
-        if (kind === 'sudo') return users.get(who)?.sudo ? done('', 0) : done(`${who} is not in the sudoers file.\n`, 1);
-        const su = /\bsu '([A-Za-z0-9._-]+)' -c true/.exec(cmd);
-        if (su) {
-          // 실제 su 처럼: 묻는 su 는 표준 입력의 값 줄을 읽는다(그 뒤 셸의 read 는 끝 — read) · 묻지 않는 su(suLax)는 읽지 않는다(값 줄이 남음 — unread)
-          const t = users.get(su[1]); const lax = !!t?.suLax; const mark = /PWR su=/.test(cmd) ? `PWR su=${lax ? 'unread' : 'read'}\n` : '';
-          if (lax) return done(mark, 0);
-          return t && t.pw === input.split('\n')[0] ? done(mark, 0) : done(`su: Authentication failure\n${mark}`, 1);
-        }
-        done('', 0);
-      });
-    });
+    s.on('exec', box.onExec(() => who));
   }));
 };
 const servers = [];
 for (let i = 0; i < 4; i += 1) { const sv = new Server({ hostKeys: [ed25519Key().pem] }, handler); await new Promise((r) => { sv.listen(0, '127.0.0.1', r); }); servers.push(sv); }
-after(async () => { for (const c of conns) { try { c.end(); } catch { /* */ } } await Promise.all(servers.map((sv) => new Promise((r) => { sv.close(r); }))); });
+after(async () => { for (const c of conns) { try { c.end(); } catch { /* */ } } await Promise.all(servers.map((sv) => new Promise((r) => { sv.close(r); }))); closeBoxes(); });
 const PORTS = servers.map((sv) => sv.address().port); const PORT = PORTS[0];
 const T = (o = {}) => ({ key: 'bm:nopw19', family: 'linux', host: '127.0.0.1', port: PORT, ...o });
 const reset = (table) => { users.clear(); for (const [k, v] of Object.entries(table)) users.set(k, { ...v }); seen.length = 0; execs.length = 0; kiGot.length = 0; };
 
 /* ══════════════════ linux.js — su 가 값을 읽었는지(실제 셸 · su 를 셸 함수로 흉내) ══════════════════ */
 
-/** 실제 sh 로 도는 `sh.exec` — PATHFIX 뒤에도 셸 함수가 먼저다: su · runuser 를 함수로 바꿔 '묻는 su(값 한 줄을 읽음)' · '묻지 않는 su(읽지 않음)' 을 흉내 낸다. */
-const fakeSuSh = ({ lax = false, want = 'Right#1', ttyOnly = false } = {}) => ({
-  cmds: [],
-  async exec(cmd, _t, o = {}) {
-    this.cmds.push(cmd);
-    const fn = [
-      ttyOnly ? 'su() { echo "su: must be run from a terminal" >&2; return 1; }'
-        : lax ? 'su() { return 0; }'
-          : 'su() { IFS= read -r p || p=; if [ "$p" = "$WANT" ]; then return 0; fi; echo "su: Authentication failure" >&2; return 1; }',
-      'runuser() { shift 3; "$@"; }',
-    ].join('\n');
-    const r = spawnSync('sh', ['-c', `${fn}\n${cmd}`], { input: o.stdin || '', env: { ...process.env, WANT: want } });
-    return { code: r.status, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
-  },
-});
+/** su 만 다른 서버 한 대(_pwLinuxBox.js) — '묻는 su(값 한 줄을 읽음)' · '묻지 않는 su(읽지 않음)' · '묻지 않고 거절하는 su'. 명령은 실제 sh 로 돈다. */
+const suBox = ({ lax = false, want = 'Right#1', ttyOnly = false } = {}) => linuxBox({ pw: { root: want }, su: ttyOnly ? 'refuse' : lax ? 'trust' : 'ask', suSay: 'su: must be run from a terminal' });
+/** 그 서버의 su 로 확인한 로그인 판정 — [판정, 값을 인증에 넣었는가]. */
+const suSays = async (f, sh, value) => { const l = Lx.suLogin(await Lx[f](sh, 'root', value)); return [l.login, l.sent]; };
 
-test('linux.js trySu · trySuDropped — su 가 값을 읽었는지로 가른다: 묻지 않고 받아 줌은 pw-unasked(값의 판정 아님) · 묻지 않은 채 실패는 error · 표지가 없으면 끝 코드 0 이어도 error', async () => {
+test('linux.js trySu · trySuDropped — su 가 값을 읽었는지로 가른다: 묻지 않고 받아 줌은 pw-unasked(값의 판정 아님) · 묻지 않은 채 실패는 error(보내지 않음) · 표지가 없으면 끝 코드 0 이어도 error', async () => {
   for (const f of ['trySu', 'trySuDropped']) {
-    assert.equal(await Lx[f](fakeSuSh(), 'root', 'Right#1'), 'ok', `${f}: 묻는 su · 맞는 값`);
-    assert.equal(await Lx[f](fakeSuSh(), 'root', 'Wrong#1'), 'reject', `${f}: 묻는 su · 틀린 값`);
-    assert.equal(await Lx[f](fakeSuSh({ lax: true }), 'root', 'Wrong#1'), 'pw-unasked', `${f}: 수정 전 'ok'(틀린 값이 맞은 값이 됐다)`);
-    assert.equal(await Lx[f](fakeSuSh({ ttyOnly: true }), 'root', 'Right#1'), 'error', `${f}: 묻지 않고 실패(터미널 요구) — 거부가 아니다`);
+    assert.deepEqual(await suSays(f, suBox().sh, 'Right#1'), ['ok', true], `${f}: 묻는 su · 맞는 값`);
+    assert.deepEqual(await suSays(f, suBox().sh, 'Wrong#1'), ['reject', true], `${f}: 묻는 su · 틀린 값`);
+    assert.deepEqual(await suSays(f, suBox({ lax: true }).sh, 'Wrong#1'), ['pw-unasked', false], `${f}: 수정 전 'ok'(틀린 값이 맞은 값이 됐다)`);
+    assert.deepEqual(await suSays(f, suBox({ ttyOnly: true }).sh, 'Right#1'), ['error', false], `${f}: 묻지 않고 실패(터미널 요구) — 거부가 아니다`);
   }
   // 값은 명령줄에 없고(표준 입력) · 출력은 표지 한 줄뿐(값을 되비치지 않는다)
-  const sh = fakeSuSh({ lax: true }); await Lx.trySu(sh, 'root', 'Secret#Never1');
-  assert.equal(sh.cmds.some((c) => c.includes('Secret#Never1')), false);
+  for (const lax of [true, false]) {
+    const s = suBox({ lax }); const said = []; await Lx.trySu({ exec: async (...a) => { const r = await s.sh.exec(...a); said.push(r.stdout, r.stderr); return r; } }, 'root', 'Secret#Never1');
+    assert.equal(s.cmds.length, 1); assert.equal([...s.cmds, ...said].some((x) => x.includes('Secret#Never1')), false);
+  }
   // 표지를 받지 못한 결과(시한 · 끊김 · 옛 꼴) — 끝 코드가 0 이어도 '맞음' 이 아니다
   const bare = { async exec() { return { code: 0, stdout: '', stderr: '' }; } };
-  assert.equal(await Lx.trySu(bare, 'root', 'X#1'), 'error');
+  assert.equal((await suSays('trySu', bare, 'X#1'))[0], 'error');
   // 묻지 않은 채 '인증 실패' 문구로 끝난 su(묻기 전 거절 — pam_access 등)는 그 값을 본 적이 없다 — 거부로 적지 않는다(예전에는 맞는 값이 거부가 될 수 있었다)
-  const denied = { async exec() { return { code: 1, stdout: 'PWR su=unread\n', stderr: 'su: Authentication failure\n' }; } };
-  assert.equal(await Lx.trySu(denied, 'root', 'X#1'), 'error');
+  assert.deepEqual(await suSays('trySu', linuxBox({ su: 'refuse', suSay: 'su: Authentication failure' }).sh, 'X#1'), ['error', false]);
 });
 
 test('실제 su(root 로 돌 때) — root 의 su 는 비밀번호를 묻지 않는다(pam_rootok): 값을 읽지 않은 것으로 가른다(pw-unasked)', { skip: process.getuid?.() !== 0 || spawnSync('sh', ['-c', 'command -v su']).status !== 0 }, async () => {
   const realSh = { async exec(cmd, _t, o = {}) { const r = spawnSync('sh', ['-c', cmd], { input: o.stdin || '' }); return { code: r.status, stdout: r.stdout.toString(), stderr: r.stderr.toString() }; } };
-  assert.equal(await Lx.trySu(realSh, 'root', 'Not#TheRootValue1'), 'pw-unasked', '수정 전: ok');
+  assert.deepEqual(await suSays('trySu', realSh, 'Not#TheRootValue1'), ['pw-unasked', false], '수정 전: ok');
 });
 
 /* ══════════════════ 엔진(실제 chSsh · sshExec · linux.js) — PN-M1 ══════════════════ */
@@ -195,8 +159,10 @@ test('PN-M1 ② 검증 — 경유(admin)는 물어 맞음 · root 의 su 가 묻
   assert.deepEqual([ok.state, ok.accounts.map((a) => `${a.account} ${a.login}`), ok.unsent], ['changed', ['root ok'], []]);
   // root 세션으로 경유하면 권한을 내려 su(trySuDropped) — 같은 판정
   reset({ root: { mode: 'pw', pw: 'RootReal#1' }, svc: { mode: 'pw', pw: '', suLax: true } });
-  const dr = await verifyTarget(ch, T({ verify: [{ account: 'svc', value: 'Svc#Wrong1', direct: false }], via: { account: 'root', value: 'RootReal#1' } }));
-  assert.deepEqual([dr.state, dr.accounts.map((a) => `${a.account} ${a.login}`), dr.unsent], ['verify-pending', ['svc pw-unasked'], ['svc']]);
+  const dr = await verifyTarget(ch, T({ verify: [{ account: 'svc', value: 'Svc#Wrong1', fp: 'fpsvcwrong01', direct: false }], via: { account: 'root', value: 'RootReal#1', fp: 'fprootREAL01' } }));
+  assert.deepEqual([dr.state, dr.accounts.map((a) => `${a.account} ${a.login}`), dr.attempts.map((a) => `${a.account} ${a.result}`)], ['verify-pending', ['svc pw-unasked'], ['root ok']], 'su 가 읽지 않은 값은 시도로 적지 않는다');
+  //   root 권한이 있으면 su 보다 해시 대조가 먼저다(이 계정은 칸이 비어 해시로도 모른다). 대조만 하고 판정이 나지 않은 값은 인증에 쓰이지 않았다 — 보낸 것이 아니다
+  assert.deepEqual([execs, dr.unsent], [['root|probe', 'root|hash', 'root|su'], ['svc']]);
 });
 
 test('PN-M1 ③ 변경 뒤 확인 — 바꾼 계정의 su 가 묻지 않으면 검증됨이 아니다(검증 대기 · 사유 pw-unasked · 메모 su:<계정>)', async () => {
@@ -204,10 +170,16 @@ test('PN-M1 ③ 변경 뒤 확인 — 바꾼 계정의 su 가 묻지 않으면 �
   reset({ admin: { mode: 'pw', pw: 'AdminReal#1', nopasswd: true }, svc: { mode: 'pw', pw: 'SvcOld#1' } });
   const r = await runTarget(ch, T({ tries: [{ account: 'admin', fp: 'fpadminreal1', value: 'AdminReal#1' }], want: { root: false, login: false, extra: ['svc'] }, plan: { svc: 'SvcNew#1' }, opts: {}, probeAccounts: ['svc'] }), 'change');
   assert.deepEqual([r.state, r.accounts.map((a) => `${a.account} ${a.state}`)], ['changed', ['svc changed']], '대조 — 묻는 su 는 예전대로');
-  reset({ admin: { mode: 'pw', pw: 'AdminReal#1', nopasswd: true }, svc: { mode: 'pw', pw: 'SvcOld#1', suLax: true } });
-  const u = await runTarget(ch, T({ tries: [{ account: 'admin', fp: 'fpadminreal1', value: 'AdminReal#1' }], want: { root: false, login: false, extra: ['svc'] }, plan: { svc: 'SvcNew#1' }, opts: {}, probeAccounts: ['svc'] }), 'change');
+  // 병합: su 보다 해시가 먼저다 — 이 장면은 해시를 아예 볼 수 없는 서버여야 su 의 답까지 온다(대조가 되면 그것으로 확인하고, 변경 명령이 칸이 바뀐 것을 보았으면 '변경됨' 이다: 아래 두 대조)
+  const change = (t) => { reset({ admin: { mode: 'pw', pw: 'AdminReal#1', nopasswd: true }, svc: { mode: 'pw', pw: 'SvcOld#1', suLax: true, ...t } }); return runTarget(ch, T({ tries: [{ account: 'admin', fp: 'fpadminreal1', value: 'AdminReal#1' }], want: { root: false, login: false, extra: ['svc'] }, plan: { svc: 'SvcNew#1' }, opts: {}, probeAccounts: ['svc'] }), 'change'); };
+  const u = await change({ noShadow: true });
   assert.deepEqual([u.state, u.reason, u.accounts.map((a) => `${a.account} ${a.state} ${a.reason}`), u.unasked], ['verify-pending', 'pw-unasked', ['svc verify-pending pw-unasked'], ['su:svc']], '수정 전: changed(묻지 않는 su 로 검증됨)');
   assert.equal(u.accounts[0].loginNo, undefined, '확인 번호를 싣지 않는다(검증됨이 아니다)');
+  assert.deepEqual([execs.filter((x) => x === 'admin|change').length, execs.includes('admin|su'), users.get('svc').pw], [1, true, 'SvcNew#1'], '변경은 한 번 나갔고 되돌리지 않는다');
+  const byHash = await change({});
+  assert.deepEqual([byHash.state, byHash.accounts.map((a) => `${a.account} ${a.state} ${a.reason} ${a.noAuth}`), byHash.unasked, execs.includes('admin|su')], ['changed', ['svc changed  true'], undefined, false], '대조 — 해시로 새 값을 확인했다(묻지 않는 su 는 부르지 않는다)');
+  const moved = await change({ noHash: true });
+  assert.deepEqual([moved.state, moved.accounts.map((a) => `${a.account} ${a.state} ${a.reason} ${a.loginNo}`), moved.unasked], ['changed', ['svc changed hash-changed undefined'], ['su:svc']], '대조 — 해시를 대조하지는 못하지만 변경 명령이 칸이 바뀐 것을 보았다: 변경됨 · 확인 번호 없음');
 });
 
 /* ══════════════════ 결정 ② — 사유 순위 · 메모 ══════════════════ */
@@ -277,8 +249,8 @@ test('러너 — 사전 점검(R19 A): root 의 su 가 묻지 않으면 제외 p
     assert.ok(['auth-reject', 'budget'].includes(r.pre_reason), `후보를 넣어 거부된 불일치(거부 뒤 상한이면 budget) — ${r.pre_reason}`);
     assert.match(r.detail || '', /비밀번호를 묻지 않고 받아 줌\(root\) — 그 계정의 값은 확인하지 않았습니다/);
     assert.ok(attRows(c.key).includes('admin reject'), '실제로 나간 거부는 시도 기록에');
-    // 서버를 고쳤다(root 가 비밀번호를 묻고 admin 값은 후보와 같다) — 다시 점검하면 통과 · 앞 메모를 거둔다
-    users.get('root').mode = 'pw'; users.get('root').pw = OLD_ROOT; users.get('admin').pw = OLD;
+    // 서버를 고쳤다(root 가 비밀번호를 묻고, root · admin 의 값이 첫 후보와 같다 — 앞 점검에서 쌓인 거부에 더 보태지 않고 곧바로 통한다) — 다시 점검하면 통과 · 앞 메모를 거둔다
+    users.get('root').mode = 'pw'; users.get('root').pw = OLD; users.get('admin').pw = OLD;
     await R.retryTargets(op2.id, [c.key]).catch(() => null);
     { const p = await R.startPrecheck(op2.id, { all: true }); await p.done; }
     r = row(op2.id, c.key);
@@ -293,7 +265,8 @@ test('결정 ② 러너 — 변경 단계 차단기가 실제로 나간 거부�
   await St.saveSettings({ ...St.loadSettings(), ...BASE_SET, batchSize: 1, concurrency: 1 });
   X._setChannelsForTest(() => ({ ssh: createSshChannel() }));
   try {
-    reset({ admin: { mode: 'pw', pw: OLD }, root: { mode: 'pw', pw: OLD_ROOT } });
+    // 점검은 첫 후보가 root 로 곧바로 통하는 서버로 한다 — 둘째 후보까지 가야 통하는 root 는 시도 상한의 셈(SSH 로 거부된 root 와 su:root 를 한 계정으로 센다)에 걸려 점검에서 멈춘다. 이 시험이 보는 것이 아니다
+    reset({ admin: { mode: 'pw', pw: OLD }, root: { mode: 'pw', pw: OLD } });
     const rows = PORTS.map((port, i) => bmRow(`nopw19b${i}`, { port }));
     const op = await mkOp('nopw19-차단기', rows, ['root', 'admin']);
     { const p = await R.startPrecheck(op.id); await p.done; }
@@ -309,7 +282,7 @@ test('결정 ② 러너 — 변경 단계 차단기가 실제로 나간 거부�
     for (const x of done) { assert.ok(['auth-reject', 'budget'].includes(x.reason), x.reason); assert.match(x.detail || '', /비밀번호를 묻지 않고 받아 줌\(root\)/); }
     assert.ok(st.some((x) => x.state === 'pending'), `차단기가 멈춰 넷째는 보내지 않았다 — ${JSON.stringify(st.map((x) => x.state))}`);
     assert.match(String((await O.getOp?.(op.id))?.note || db.get('SELECT note FROM ops WHERE id = ?', op.id)?.note || ''), /차단기: 연속 \d대 실패/);
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);   // 변경을 시작한 회차는 취소할 수 없다 — 닫기로 끝낸다
   } finally { X._setChannelsForTest(null); await St.saveSettings({ ...St.loadSettings(), ...BASE_SET }); }
 });
 

@@ -45,6 +45,53 @@ export const parseInventoryFile = (text) => {
   }
   return out;
 };
+/*
+ * 항목의 주인(v3.141 반증 D-3 — 재현). `agent` 는 **마지막으로 올렸다고 주장한 이름**이다(공유 토큰은 본문 주장 그대로). 화면 · 위임 판정은 예전 그대로 이것을 보지만,
+ *   비밀번호를 내려보낼 엣지까지 이것으로 정해 공유 토큰으로 이름만 바꿔 올린 엣지가 다른 법인의 비밀번호를 받았다. 그래서 **인증된 주인**을 따로 둔다:
+ *   · verifiedAgent — 개별 토큰으로 인증된 push 와 관리자 지정만 정한다. 공유 토큰 push 는 바꾸지 못한다. 없으면 칸도 없다(이전 판이 저장한 항목 · 공유 토큰만 쓰는 법인).
+ *   · ownerPushAt   — 그 주인 이름으로 온 마지막 push. 자동 인계는 이것으로 주인의 침묵을 잰다(다른 이름의 push 가 가리지 않게).
+ *   · renamed       — 인증된 주인이 아직 없는 항목의 이름을 공유 토큰이 바꿨다: { from: 앞 이름, at: 앞 이름의 마지막 push }. 이름을 먼저 바꿔 놓고 자기 개별 토큰으로 올려
+ *                     인증된 주인이 되는 두 번째 길을 막는다 — 앞 이름이 OWNER_RENAME_MS 넘게 조용할 때까지 새 이름을 확인하지 않는다(자료는 예전대로 받는다).
+ *                     시한이 있는 까닭: 공유 토큰으로 엣지를 교체한 뒤 개별 토큰을 받은 설치가 관리자가 지정할 때까지 막혀 있지 않게.
+ * ⚠ 한계: 아무도 올린 적 없는 항목은 먼저 올린 엣지가 주인이다(TOFU). 관리자 지정(setInventoryOwner)이나 법인 관리 항목이면 해당하지 않는다.
+ */
+/*
+ * 엣지의 침묵은 **이 포탈이 듣고 있던 동안만** 센다. 재현 셋 — 7시간 넘게 꺼졌다 켜진 포탈 · 통신이 끊겼다 이어진 포탈 · 시계가 앞으로 뛴 포탈: 살아 있는 담당이 다시 올리기 전 1분 사이에 이름만 바꿔 놓은 엣지가
+ *   자리를 얻고 진짜 담당은 403 이 됐다. 어느 엣지든 push 가 닿으면 듣고 있는 것이고, 30분 넘게 하나도 닿지 않았거나 시계가 그만큼 뛰었으면(앞 · 뒤) 그때부터 다시 듣는다(엣지는 1분마다 올린다).
+ *   한 시간을 계속 들은 뒤에만 '조용하다' 고 말한다.
+ */
+const LISTEN_MS = 3_600_000; const LISTEN_GAP_MS = 1_800_000;
+let heardFrom = 0; let heardAt = 0;
+/** 인증된 인벤토리 push 가 닿을 때마다 부른다 — 받아들이는지와 상관없이, 소유 판정보다 먼저(routes/central.js). */
+export function noteInventoryHeard(now = Date.now()) {
+  if (Math.abs(now - heardAt) > LISTEN_GAP_MS) heardFrom = now;
+  heardAt = now;
+}
+/** 그 엣지가 ms 넘게 조용한가 — at = 그 엣지의 마지막 push 시각(ms). */
+export const edgeSilentFor = (at, ms, now = Date.now()) => now - at >= ms && now - heardAt <= LISTEN_GAP_MS && now - heardFrom >= LISTEN_MS;
+const nameOf = (v) => (typeof v === 'string' ? v : '');
+const sameName = (a, b) => nameOf(a).toLowerCase() === nameOf(b).toLowerCase();
+/** 이 항목의 주인 이름(판정 하나) — 인증된 주인이 먼저, 없으면 마지막으로 올린 이름, 둘 다 없으면 ''. */
+export const inventoryOwnerOf = (e) => nameOf(e?.verifiedAgent) || nameOf(e?.agent);
+/** 이름이 바뀐 표지 — 앞 이름이 조용한 지 시한이 지났으면 null. 앞선 시각(시계가 뒤로 감)은 지금으로 읽는다(그 차만큼 굳지 않게). */
+function renamedOf(e, now) {
+  const from = nameOf(e?.renamed?.from);
+  const at = Math.min(Number(e?.renamed?.at) || 0, now);
+  return from && !edgeSilentFor(at, OWNER_RENAME_MS, now) ? { from, at } : null;
+}
+/** 개별 토큰으로 인증된 이 엣지가 그 항목에 올려도 되는가 — 주인이거나, 공유 토큰이 이름을 바꾸기 전의 그 엣지다. 주인이 비었으면(TOFU) 부르는 쪽이 먼저 가린다. */
+export const mayPushInventory = (e, agent, now = Date.now()) => sameName(inventoryOwnerOf(e), agent) || (!nameOf(e?.verifiedAgent) && sameName(renamedOf(e, now)?.from, agent));
+/** 그 항목 주인의 마지막 push 시각(ms) — 인증된 주인이 없으면 누가 올렸든 마지막 push(예전 그대로). */
+export const inventoryOwnerPushAt = (e) => (nameOf(e?.verifiedAgent) && Number(e.ownerPushAt)) || Number(e?.pushAt || e?.at) || 0;
+/** 이 push 뒤의 주인 칸들(순수 — 두 저장 갈래가 같이 쓴다). name = 이 push 뒤의 `agent` · confirmed = 등록부나 인계 시한이 이미 정한 주인(이름이 바뀐 표지를 보지 않는다). */
+function ownerAfterPush(prev, name, { verified, confirmed, now }) {
+  const owner = nameOf(prev?.verifiedAgent); const ren = renamedOf(prev, now);
+  if (verified && name) return !confirmed && !owner && ren && !sameName(ren.from, name) ? { renamed: ren } : { verifiedAgent: name, ownerPushAt: now };
+  if (owner) return { verifiedAgent: owner, ownerPushAt: sameName(owner, name) ? now : prev.ownerPushAt };
+  if (ren) return sameName(ren.from, name) ? {} : { renamed: ren };
+  const before = nameOf(prev?.agent);
+  return before && !sameName(before, name) ? { renamed: { from: before, at: Math.min(inventoryOwnerPushAt(prev), now) } } : {};
+}
 let readBlocked = false; let readRetryAt = 0;
 {
   const r = readJsonFile(FILE, { parse: parseInventoryFile, preserve: false });
@@ -77,9 +124,15 @@ function inventoryWritable() {
     for (const [id, f] of Object.entries(r.value)) {
       const m = cache[id];
       if (!m) { cache[id] = f; restored += 1; continue; }
-      if (String(m.agent || '').toLowerCase() !== String(f?.agent || '').toLowerCase()) {
-        reverted.push({ id, from: String(m.agent || ''), to: String(f?.agent || ''), admin: /^admin-/.test(String(m.ownerSetBy || '')) });   // 결정 A6: 되돌린 소유를 센다
+      const admin = /^admin-/.test(String(m.ownerSetBy || ''));
+      if (!sameName(inventoryOwnerOf(m), inventoryOwnerOf(f))) {
+        reverted.push({ id, from: inventoryOwnerOf(m), to: inventoryOwnerOf(f), admin });   // 결정 A6: 되돌린 소유를 센다
         cache[id] = f;
+      } else if (!admin) {
+        // 주인이 같다 — 자료는 메모리(더 새 push)를 두되, 저장본이 아는 인증 기록 · 이름이 바뀐 표지를 잃지 않는다(창 동안의 push 는 빈 항목에서 시작했다 — v3.141 반증 D-3)
+        const ren = nameOf(f?.verifiedAgent) ? null : renamedOf(f, Date.now());
+        if (ren) { delete m.verifiedAgent; delete m.ownerPushAt; m.renamed = ren; }
+        else if (nameOf(f?.verifiedAgent) && !nameOf(m.verifiedAgent)) { m.verifiedAgent = f.verifiedAgent; m.ownerPushAt = inventoryOwnerPushAt(m); delete m.renamed; }
       }
     }
   }
@@ -125,7 +178,7 @@ function noteUnreadWindowMerge(r, reverted, restored) {
   for (const [id, c] of windowClaims) {
     const f = r.kind === 'ok' ? r.value[id] : null;
     if (!f) notInFile += 1;
-    else if (String(f.agent || '').toLowerCase() === c.agent.toLowerCase()) same += 1;
+    else if (sameName(inventoryOwnerOf(f), c.agent)) same += 1;
   }
   const list = reverted.slice(0, 10).map((x) => `${capStr(x.id, 128)}: ${capStr(x.from, 64) || '(없음)'} → ${capStr(x.to, 64) || '(없음)'}${x.admin ? '(창 동안 관리자 지정)' : ''}`).join(', ');
   const head = r.kind === 'ok' ? '다시 읽었습니다(읽기 오류 풀림 — 파일의 인벤토리 · 소유 엣지를 합쳤습니다)' : `다시 읽었지만 ${r.kind === 'missing' ? '파일이 없어' : `파일이 손상돼(손상본은 ${path.basename(String(r.backup || ''))} 로 보존 — 관리자 소유 지정은 그 안에 있습니다)`} 대조하지 못했습니다(읽기 오류 풀림 — 지금 메모리 소유를 그대로 둡니다)`;
@@ -190,6 +243,8 @@ function persistSoon() {
 
 /** 마지막 정상 목록 보존 창 — store.js LASTGOOD_HOLD_MS 와 같은 값·같은 env(순환 import 를 피해 여기서 읽는다). */
 const HOLD_MS = envPositive(process.env.LASTGOOD_HOLD_MS, 21_600_000);   // 6시간 · 55회차 #4: store.js 와 같은 판정(음수 · Infinity 를 통과시키지 않는다 — 한 기준)
+/** 공유 토큰이 이름을 바꾼 항목에서 새 이름을 확인하기까지 앞 이름이 조용해야 하는 시간 — 살아 있는 엣지도 vCenter 를 못 읽으면 빈 조각을 HOLD_MS 까지 보류한다(agent/inventoryPush.js). 그보다 한 시간 길게. */
+const OWNER_RENAME_MS = HOLD_MS + 3_600_000;
 // v2.601(감사 EDGE2601-03): maintenance 추가 — 엣지 agent/inventoryPush.js UNREAD_STATUSES 와 같은 집합(한 기준). 캐시 없는
 //   점검중 vCenter(엣지 재시작 직후)의 빈 조각이 마지막 정상 목록을 지우지 않게 상태만 갱신한다(보존은 HOLD_MS 까지).
 const UNREAD = new Set(['unreachable', 'pending', 'maintenance']);
@@ -203,28 +258,31 @@ const hasRows = (a) => Array.isArray(a) && a.length > 0;
  * 보냈고(구버전 엣지 — v2.600 엣지는 보내지 않는다), 통째로 교체하던 이 함수가 중앙의 정상 호스트·VM 을 즉시 지웠다.
  * 이제 목록은 두고 **vcenter 상태만** 갱신하며, `at`(데이터 시각)은 그대로 둬 store 가 '낡음(stale)' 으로 표시한다 —
  * 모르는 것을 0 대로도, 지금 값으로도 칠하지 않는다. 보존은 LASTGOOD_HOLD 창(기본 6시간)까지이고 넘으면 빈 조각을 받는다.
- * @param {{ verified?:boolean, ip?:string }} [o]  결정 A6: 감사 로그의 주체 — verified 는 개별 토큰으로 **인증된** 이름인가(routes/central.js 가 넘긴다)
+ * @param {{ verified?:boolean, confirmed?:boolean, ip?:string, host?:string }} [o]  결정 A6: 감사 로그의 주체 — verified 는 개별 토큰으로 **인증된** 이름인가(routes/central.js 가 넘긴다) — 주인 칸도 이것으로 정한다(ownerAfterPush) ·
+ *   confirmed 는 등록부(법인 관리 항목의 담당)나 인계 시한이 이미 정한 주인 · host 는 **지금 등록된 vCenter 주소** — 목록이 어느 주소의 것인지로 적는다(항목의 `from`. 등록 주소를 고친 뒤 새 보고가
+ *   오기 전까지 목록은 앞 vCenter 의 것이다 — store.js `collectedFrom`). 목록을 바꾸지 않는 보류 갈래는 앞의 것을 둔다 · 이 칸이 없는 항목은 모름이다
  * @returns {{ held: boolean, claimedWhileUnread?: true }}  claimedWhileUnread = 읽기 오류 창 동안 이 push 가 빈 소유를 잡았다(결정 A6 — 기록만)
  */
-export function setInventory(vcenterId, slice, agent, generatedAt, { verified = false, ip = '' } = {}) {
+export function setInventory(vcenterId, slice, agent, generatedAt, { verified = false, confirmed = false, ip = '', host = '' } = {}) {
   const now = Date.now();
   const prev = cache[vcenterId];
   const st = slice?.vcenter?.status;
   // 결정 A6: 읽기 오류 창 동안 소유가 빈 vCenter 를 이 push 가 잡는다 — 기록만 한다(받는 동작은 그대로 · 목록 보존 갈래도 소유를 채운다).
-  const claimed = readBlocked && !String(prev?.agent || '') && !!agent;
+  const claimed = readBlocked && !inventoryOwnerOf(prev) && !!agent;
   if (prev && UNREAD.has(st) && !hasRows(slice?.hosts) && !hasRows(slice?.vms)
     && (hasRows(prev.data?.hosts) || hasRows(prev.data?.vms)) && now - (Number(prev.at) || 0) <= HOLD_MS) {
     const pv0 = prev.data?.vcenter && typeof prev.data.vcenter === 'object' ? prev.data.vcenter : {};
     const { maintenance: _prevMaint, ...pv } = pv0;   // 점검중 표시는 이번 상태로만 정한다(해제 뒤 남지 않게)
+    const { verifiedAgent: _v, ownerPushAt: _p, renamed: _r, ...kept } = prev; const name = agent || prev.agent || '';
     cache[vcenterId] = {
-      ...prev, agent: agent || prev.agent || '', pushAt: now, heldSince: prev.heldSince || now,
+      ...kept, agent: name, ...ownerAfterPush(prev, name, { verified, confirmed, now }), pushAt: now, heldSince: prev.heldSince || now,
       data: { ...prev.data, vcenter: { ...pv, status: st, ...(st === 'maintenance' ? { maintenance: true } : {}), ...(typeof slice.vcenter.error === 'string' ? { error: slice.vcenter.error.slice(0, 500) } : {}), held: true } },
     };
     if (claimed) noteUnreadWindowClaim(vcenterId, agent, { verified, ip });
     persistSoon();
     return { held: true, ...(claimed ? { claimedWhileUnread: true } : {}) };
   }
-  cache[vcenterId] = { at: now, pushAt: now, agent: agent || '', generatedAt: generatedAt || null, data: slice };
+  cache[vcenterId] = { at: now, pushAt: now, agent: agent || '', ...ownerAfterPush(prev, agent || '', { verified, confirmed, now }), generatedAt: generatedAt || null, ...(host ? { from: capStr(host, 255) } : {}), data: slice };
   if (claimed) noteUnreadWindowClaim(vcenterId, agent, { verified, ip });
   persistSoon();
   return { held: false, ...(claimed ? { claimedWhileUnread: true } : {}) };
@@ -246,13 +304,16 @@ export function siteInventoryForVc(vc, get = getInventory) {
  * v2.599(EDGE2599-03): 관리자 명시 소유 엣지 해제/지정. 인벤토리 소유권은 TOFU(첫 push 한 엣지)이고 만료되지 않아,
  * 담당 엣지를 교체하면 새 엣지의 push 가 영구 403 이었다. 관리자가 해제(`agent=''`)하면 **다음 개별 토큰 push 가 새 소유**가
  * 되고, 지정하면 그 엣지만 쓸 수 있다. 저장된 스냅샷(data)은 지우지 않는다 — 새 엣지가 보낼 때까지 마지막 값을 보인다.
+ * v3.141: 관리자가 정한 주인은 인증된 주인이다(인계 시한은 지정한 때부터 센다) · 해제하면 인증된 주인도 없다. `from` 은 실제 주인(공유 토큰이 바꿔 놓은 이름이 아니라).
  * @returns {{ ok:boolean, reason?:string, from?:string, to?:string }}
  */
 export function setInventoryOwner(vcenterId, agent) {
   const e = cache[vcenterId];
   if (!e) return { ok: false, reason: 'not-found' };
-  const from = e.agent || '';
+  const from = inventoryOwnerOf(e);
   e.agent = String(agent || '');
+  delete e.verifiedAgent; delete e.ownerPushAt; delete e.renamed;
+  if (e.agent) { e.verifiedAgent = e.agent; e.ownerPushAt = Date.now(); }
   e.ownerSetAt = Date.now();
   e.ownerSetBy = e.agent ? 'admin-assign' : 'admin-release';
   // v2.600(T2600-03): 관리자 의도는 즉시 디스크에 — 실패하면 호출자에게 밝힌다(메모리에는 반영됐고 다음 저장이 다시 시도한다).
@@ -260,10 +321,10 @@ export function setInventoryOwner(vcenterId, agent) {
   return { ok: true, from, to: e.agent, persisted: true };
 }
 
-/** 운영 화면용 요약(데이터 본문 제외). */
+/** 운영 화면용 요약(데이터 본문 제외). verifiedAgent = 인증된 주인('' = 확인 못 함). 저장본을 못 읽는 동안 잡힌 주인은 저장본과 대조하기 전이라 확인된 것으로 내보내지 않는다. */
 export function listInventory() {
   return Object.entries(cache).map(([vcenterId, e]) => ({
-    vcenterId, agent: e.agent, at: e.at, generatedAt: e.generatedAt,
+    vcenterId, agent: e.agent, verifiedAgent: readBlocked ? '' : nameOf(e.verifiedAgent), at: e.at, generatedAt: e.generatedAt,
     ...(e.pushAt ? { pushAt: e.pushAt } : {}), ...(e.heldSince ? { heldSince: e.heldSince } : {}),   // v2.600 EDGE2600-04
     hosts: e.data?.hosts?.length || 0, vms: e.data?.vms?.length || 0,
     datastores: e.data?.datastores?.length || 0,

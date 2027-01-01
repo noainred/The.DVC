@@ -123,7 +123,7 @@ test('D7 종류 지정 — 대상 목록에 없는 서버는 404 · 지우기는
   assert.equal(r.code, 404);
   assert.equal(db.get('SELECT COUNT(*) AS n FROM marks').n, 0);
   // 화면이 '사람 지정' 을 알 수 있게 대상 행에 싣는다
-  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'views.js'), 'utf8')), /marked: marked\.get\(r\.key\) \|\| null/);
+  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'views.js'), 'utf8')), /marked: marked\.get\(r\.reg \?\? r\.key\) \|\| null/);
 });
 
 test('D10 · D11 추가 대상 — Windows 는 포트를 적지 않는다 · 요청 안 같은 주소 400 · 등록부에 없는 법인 400 · 없는 id 삭제 404', async () => {
@@ -173,17 +173,18 @@ test('D8 원장 이력 사건 — 서버가 쓰는 사건 이름은 전부 화�
   const T = await import('../../web/src/views/tools/pwrotate/pwText.js');
   const Lg = await import('../src/pwrotate/ledger.js');
   const want = new Set([...Lg.DROPPED_EVENTS]);
-  for (const f of ['ledger.js', 'offsite.js', 'runner.js', 'engine.js']) {
+  for (const f of ['ledger.js', 'offsite.js', 'runner.js', 'engine.js', 'stale.js', 'oldRecs.js']) {
     const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', f), 'utf8'));
     for (const line of src.split('\n')) {
-      if (/INSERT INTO ledger_hist/.test(line)) for (const m of line.matchAll(/, '([a-z][a-z-]{2,23})', (?:null|row\.plan|''|t\(by|String\(by)/g)) want.add(m[1]);
+      if (/INSERT INTO ledger_hist/.test(line)) for (const m of line.matchAll(/, '([a-z][a-z-]{2,23})', (?:null|row\.plan|row\.cur|cur\.plan|curSealed|sealedOld|next|''|t\(by|String\(by)/g)) want.add(m[1]);
       for (const m of line.matchAll(/\bevent(?: =|:) '([a-z][a-z-]{2,23})'/g)) if (/markCheck|dropPlan|event = '[a-z-]+'\) \{|function/.test(line)) want.add(m[1]);
       for (const m of line.matchAll(/dropPlan\([^)]*, '([a-z-]+)'\)/g)) want.add(m[1]);
+      for (const m of line.matchAll(/\btell\('([a-z-]+)'\)/g)) want.add(m[1]);
     }
     for (const m of src.matchAll(/OLD_ISSUE_EVENT = Object\.freeze\(\{([^}]*)\}/g)) for (const v of m[1].matchAll(/: '([a-z-]+)'/g)) want.add(v[1]);
   }
   for (const w of ['cur', 'prev', 'plan', 'dropped']) { want.add(`viewed-${w}`); want.add(`viewed-${w}-failed`); }
-  for (const must of ['planned', 'sent', 'not-sent', 'verified', 'reverify-reject', 'offsite-export', 'reverted', 'closed', 'manual-unchanged', 'unchanged', 'verify-pending', 'check', 'prev-seal-failed']) assert.ok(want.has(must), `스윕이 ${must} 를 찾아야 한다(스윕이 헛돌지 않는다)`);
+  for (const must of ['planned', 'sent', 'not-sent', 'verified', 'reverify-reject', 'offsite-export', 'reverted', 'closed', 'manual-unchanged', 'unchanged', 'verify-pending', 'check', 'prev-seal-failed', 'known', 'cur-replaced', 'not-changed', 'cur-elsewhere', 'cur-doubt', 'cur-other-server']) assert.ok(want.has(must), `스윕이 ${must} 를 찾아야 한다(스윕이 헛돌지 않는다)`);
   const missing = [...want].filter((e) => !Object.prototype.hasOwnProperty.call(T.HIST_EVENT, e));
   assert.deepEqual(missing, [], '화면 표에 없는 사건');
   assert.equal(T.histLabel('some-new-event'), '기타 기록');

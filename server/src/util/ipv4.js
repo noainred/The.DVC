@@ -52,6 +52,25 @@ export function strictIpv4Num(s) {
   return n;
 }
 
+/**
+ * 이름 풀이와 URL 이 읽는 글자(순수 · **판정에만** 쓴다 — 접속은 적은 글자 그대로). 둘은 전각 숫자 · 마침표(‘。’)를 ASCII 로 바꾸고 보이지 않는 글자(너비 없는 공백)를 걷은 **뒤에** 8진수로 읽는다(재현: '10。0。0。012' 가 10.0.0.10 으로 갔다).
+ *   '.x' 를 붙였다 떼는 까닭: 숫자로 끝나는 주소는 이 변환이 벌써 8진수로 풀어 적은 숫자가 남지 않는다. NFKC 로 바꾸면 보이지 않는 글자를 놓친다(유니코드 전 구간을 실제 이름 풀이와 견줬다).
+ */
+export const hostAsRead = (h) => { if (!/[^ -~]/.test(h)) return h; const u = new URL('ws://x'); u.hostname = `${h.slice(0, 255)}.x`; return u.hostname.slice(0, -2); };
+
+/**
+ * 0 을 채운 칸 때문에 **적은 사람의 뜻(10진)과 다른 서버로 접속하는** IPv4 표기인가(순수 · v3.141). 접속할 때의 이름 풀이(glibc inet_aton)와 URL 은 앞자리 0 을 8진수로 읽는다 —
+ *   '10.0.0.012' 는 10.0.0.10 으로 간다(재현: 공통 비밀번호가 다른 서버로 갔다). '08' · '09' 는 8진수가 아니라 IP 로 읽지 못한다. 어느 쪽으로 읽어도 같은 주소('192.168.001.005') · 이름 · IPv6 은 false.
+ */
+export function octalHost(s) {
+  const h = hostAsRead(String(s ?? '').trim());
+  return /^[0-9.]+$/.test(h) && h.split('.').some((p) => p.length > 1 && p[0] === '0' && parseInt(p, 8) !== Number(p));   // '08' 은 8진수로 0 까지만 읽힌다 — 언제나 다르다
+}
+/** 저장된 주소가 octalHost 라 접속하지 않은 까닭 — SSH · Redfish · WinRM 의 입구가 접속하기 전에 던지는 글(인증 실패 · 연결 실패로 읽히는 낱말을 넣지 않는다). */
+export const OCTAL_HOST_TEXT = '주소의 앞자리 0 때문에 다른 서버로 접속할 수 있어 접속하지 않았습니다 — 0 을 채우지 않은 네 칸(예: 10.1.2.3)으로 고쳐 저장하세요';
+/** 새로 저장하는 주소를 거절하는 글(판정은 pwrotate/seats.js ambiguousHost). */
+export const AMBIGUOUS_HOST_TEXT = 'IP 표기가 모호합니다(앞자리 0 을 채운 칸 · 빠진 칸) — 다른 서버로 접속할 수 있어 저장하지 않습니다. 0 을 채우지 않은 네 칸(예: 10.1.2.3)으로 적으세요';
+
 /** CIDR·단일 IPv4 목록 항목(관리자 입력 — 느슨히 읽는다)과 정규형 대상 숫자의 일치. 항목이 IP 가 아니면 null. */
 export function cidrMatch(n, entry) {
   // v3.10.3: n 이 IPv4 수(0~2^32-1 정수)가 아니면 판정하지 않는다. 예전에는 null · NaN 이 비트 연산에서 0(= 0.0.0.0)이 되어

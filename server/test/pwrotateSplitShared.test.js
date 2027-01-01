@@ -39,7 +39,7 @@ const chan = () => ({
       async change(p) { onChange?.(t); const h = how(t); if (h === 'fail') return { ok: false, reason: 'policy' }; box.set(t.host, h === 'liar' ? 'Garbage#Other-1' : p.newValue); return { ok: true }; }, rekey() {}, async close() {} } }; },
   async validate(t, a, pw) { return how(t) === 'mute' ? 'unknown' : box.get(t.host) === pw ? 'ok' : 'reject'; } });
 X._setChannelsForTest(() => ({ ssh: chan(), guest: chan(), winrm: chan() })); E._resetForTest();
-St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 50, sameReason: 50, minSample: 50 } });
+St.saveSettings({ ...St.loadSettings(), twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 20, sameReason: 50, minSample: 50 } });
 const db = await pwDb(); const quiet = async (fn) => { const w = console.warn; const e = console.error; const l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn(); } finally { console.warn = w; console.error = e; console.log = l; } };
 let seq = 0; const acct = (over = {}) => { seq += 1; const r = KS.saveAccount({ name: `acc-${seq}`, kind: 'os', corp: 'vcA', os: 'linux', username: 'monitor', password: SHARED, features: ['bm-usage', 'bm-storage'], ...over }, { by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account; };
 const raw = (id) => BM.listBmServersRaw().find((s) => s.id === id); const addrOf = (s) => addrKey(s.host, s.port, s.username);
@@ -47,9 +47,9 @@ function add(n, over = {}) { const host = `10.8.0.${n}`; const r = BM.saveBmServ
 const byRef = (n, acc, over) => { const id = add(n, over); const r = BM.setBmServerCredRef(id, acc.id, { expectAddr: addrOf(raw(id)) }); assert.equal(r.ok, true, JSON.stringify(r)); return id; };
 const byInherit = (n, over = {}) => { const id = add(n, { os: 'linux', ...over }); const r = BM.setBmServerInherit(id, { on: true, expectAddr: addrOf(raw(id)), by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); return id; };
 const row = (id, over = {}) => { const s = raw(id); return { key: `bm:${id}`, kind: s.os === 'windows' ? 'bm-windows' : 'bm-linux', family: s.os === 'windows' ? 'windows' : 'linux', channel: s.os === 'windows' ? 'winrm' : 'ssh', noChannel: '', name: s.name, hostName: s.name, ip: s.host, port: s.os === 'windows' ? 5986 : 22, vcenterId: 'vcA', corp: 'vcA', corpName: 'KR', exec: 'local', ad: 'unknown', ...over }; };
-async function ready(name, rows, over = {}) {
+async function ready(name, rows, { single = null, ...over } = {}) {   // single = 새 값 만들기의 인자(회차 본문에는 없는 칸이다)
   const op = await O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [SHARED], accounts: { linuxLogin: ['monitor'], winLogin: ['monitor'], root: false }, pilotCount: 5, splitShared: true, ...over }, { by: 'alice', _targets: { rows } });
-  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, over.single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
+  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
 }
 const go = (op, over = {}) => quiet(async () => { const w = await R.startWave(op.id, { by: 'alice', ackAttention: true, ...over }); await w.done; return { ...w, op: await O.opRow(op.id) }; });
 const target = async (op, id) => (await O.listOpTargets(op.id)).find((t) => t.key === `bm:${id}`); const stateOf = (op, id) => db.get('SELECT state FROM op_targets WHERE op_id = ? AND key = ?', op.id, `bm:${id}`).state;
@@ -138,11 +138,11 @@ test('나누기를 쓰지 못하면(디스크 가득) — 그 묶음을 바꾸�
 test('판정 — 다른 계정 · 자기 비밀번호 · 키로 붙는 서버 · 도메인 계정 · 이미 줄이 있는 서버는 나눌 서버가 아니다 · WinRM 은 비밀번호, SSH 는 키로 붙던 Windows 서버는 WinRM 만 이 서버의 값으로 바뀐다', async () => {
   const D = await S.splitDeps(); const acc = acct({ features: undefined }); const a = byRef(71, acc); const mine = add(72, { username: 'monitor', password: SHARED });
   assert.equal(S.splitOf(raw(a), ['root'], D), null); assert.equal(S.splitOf(raw(mine), ['monitor'], D), null); assert.equal(S.splitOf({ ...raw(a), agent: 'edge-a' }, ['monitor'], D), null); assert.equal(S.splitOf(null, ['monitor'], D), null);
-  const x = S.splitOf(raw(a), ['Monitor'], D); assert.deepEqual([x.state, x.account, x.acct, x.login, x.password, x.stopped], ['split', 'Monitor', acc.id, 'monitor', SHARED, false]);
+  assert.equal(S.splitOf(raw(a), ['Monitor'], D), null, 'Linux 에서 Monitor 와 monitor 는 다른 계정이다'); const x = S.splitOf(raw(a), ['monitor'], D); assert.deepEqual([x.state, x.account, x.acct, x.login, x.password, x.stopped], ['split', 'monitor', acc.id, 'monitor', SHARED, false]);
   assert.equal(BM.putBmServerSplits([{ sid: a, acct: x.acct, login: x.login, password: x.password, expectAddr: addrOf(raw(a)) }]).ok, true); assert.equal(S.splitOf(raw(a), ['monitor'], D), null, '이미 줄이 있다');
   const { ed25519Key } = await import('./_sshKeyFixtures.js'); const key = KS.addKey({ name: 'split-key', privateKey: ed25519Key().pem }, { by: 'own' }); assert.equal(key.ok, true, JSON.stringify(key));
   const win = acct({ corp: 'vcC', os: 'windows', logon: 'local', username: 'svcwin', keyRef: key.key.id }); const ad = acct({ corp: 'vcC', os: 'windows', logon: 'ad', domain: 'corp.example', username: 'svcad' });
-  const w = byInherit(73, { os: 'windows', vcenterId: 'vcC' }); assert.equal(ST.setAssign('vcC', 'windows', { account: win.id, auth: '', via: 'winrm', port: 5986 }, { by: 'own' }).ok, true); const y = S.splitOf(raw(w), ['svcwin'], D); assert.equal(y.state, 'split', JSON.stringify(y));
+  const w = byInherit(73, { os: 'windows', vcenterId: 'vcC' }); assert.equal(ST.setAssign('vcC', 'windows', { account: win.id, auth: '', via: 'winrm', port: 5986 }, { by: 'own' }).ok, true); const y = S.splitOf(raw(w), ['svcwin'], D); assert.equal(y.state, 'split', JSON.stringify(y)); const Y = S.splitOf(raw(w), ['SvcWin'], D); assert.deepEqual([Y?.state, Y?.account, Y?.login], ['split', 'SvcWin', 'svcwin'], 'Windows 는 대소문자를 가리지 않는다');
   const set = BM.putBmServerSplits([{ sid: w, acct: win.id, login: 'svcwin', password: 'Win#Only-Here-1', expectAddr: addrOf(raw(w)) }]); assert.equal(set.ok, true); const wa = REFS.resolveOsAuth(raw(w), { feature: 'conn-test', winrm: true, peek: true }); assert.deepEqual([wa.ok, wa.password, wa.accountId ?? '', wa.splitOf], [true, 'Win#Only-Here-1', '', win.id]); assert.equal(REFS.effectiveAccountOf(raw(w)).via, 'winrm');
   const sa = REFS.resolveOsAuth(raw(w), { feature: 'conn-test', peek: true }); assert.deepEqual([sa.ok, sa.authKind, sa.accountId], [true, 'key', win.id], 'SSH 는 예전 그대로 키로 붙는다');
   // 키로 붙는 공통 계정 — 비밀번호가 함께 들어 있어도 접속은 키로 한다. 비밀번호를 바꿔도 접속이 끊기지 않으니 나누지 않는다

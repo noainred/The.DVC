@@ -240,29 +240,37 @@ export function registerOpsRoutes(centralRouter, deps) {
   /**
    * 관리자 비밀번호 일괄 변경 — 법인 엣지 위임(v3.92 · pwrotate/edgeOps.js · 틀은 위 bareos-ops 와 같다). **개별 토큰 전용**:
    *  · GET  /pwrotate-ops    — 자기 몫 묶음 인출(한 번에 하나). 기존 후보 값 · 새 값은 **이 응답 한 번에만** 싣고 중앙 메모리에서 지운다(no-store).
-   *  · POST /pwrotate-start  — 시작 확인(v3.118). 인출 때 `?startAck=1` 을 붙인 엣지는 이 응답의 `go: true` 를 받은 뒤에만 실행한다(묶음마다 한 번 · 거절은 409).
-   *      표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작). 응답에는 값이 없다(남은 실행 시한뿐).
+   *      엣지는 자기 사정을 질의에 싣는다(v3.141): `tls=1|0`(중앙까지의 회선이 보호되는가 — 0 이면 묶음을 내주지 않는다) · `enc=1|0`(비밀 저장 방식 — 0 이면 그 엣지의 저장 계정을 새 값으로 갱신하지 않는다). 그 밖의 값 · 없음은 모름.
+   *      `demo=1` 이면 데모로 도는 엣지다 — 아무 일도 맡기지 않는다(가짜 통로의 '성공' 이 원장에 남지 않게).
+   *  · POST /pwrotate-start  — 시작 확인(v3.118). 인출 때 `?startAck=1` 을 붙인 엣지는 이 응답의 `go: true` 를 받은 뒤에만 실행한다(거절은 409).
+   *      표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작). 응답에는 값이 없다(남은 실행 시한뿐). 승인은 서로 다른 표(`nonce`)에는 한 번만 — 같은 표에는 같은 승인(v3.141 · edgeOps 머리말).
    *  · POST /pwrotate-result — 회신(그 묶음의 대상 엣지만). 내용은 부른 쪽(pwrotate/runner.js)이 sanitize.js 로 정제한다 — 값이 들어올 자리가 없다.
    * 키는 req.centralAuth.agent 만(요청의 agent 값으로 고르지 않는다).
    */
+  // 인출의 거절은 이름과 함께 기억한다(v3.141 — '가져가지 않았습니다' 의 사유). 공유 토큰은 엣지를 가리지 못하므로 이름은 **요청이 주장한 값**이다(질의 → 헤더 — routes/central.js requestedAgent 와 같은 순서 · 64자).
+  //   기억에 실패해도 거절은 그대로 나간다.
+  const notePwClaimRejected = async (req) => {
+    try { (await import('../../pwrotate/edgeOps.js')).noteTokenRejected(strAgent(req.query?.agent) || strAgent(req.get('X-Agent-Name'))); } catch { /* 표시용 기억 */ }
+  };
+  const zeroOne = (v) => (v === '1' ? true : v === '0' ? false : null);
   const pwrotateAgentTokenOnly = (res) => {
     res.locals.ingestReject = { kind: REJECT_KIND.AUTH, reason: '개별 토큰 필요 — 공유 토큰으로는 비밀번호 변경 묶음을 주지 않습니다(토큰 자체는 맞습니다)' };
     return res.status(403).json({ ok: false, reason: '관리자 비밀번호 변경의 법인 실행은 엣지별(개별) 토큰으로만 받습니다 — 공유 CENTRAL_TOKEN 으로는 엣지를 가릴 수 없습니다. 중앙 설정 › 엣지·원격 › 수집 서버(원격)에서 이 엣지의 개별 토큰을 발급해 엣지 CENTRAL_TOKEN 에 넣으세요.', agentTokenRequired: true });
   };
   centralRouter.get('/pwrotate-ops', requireCentral(), async (req, res) => {
-    if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+    if (req.centralAuth?.mode !== 'agent') { await notePwClaimRejected(req); return pwrotateAgentTokenOnly(res); }
     const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1', split: req.query.split === '1' }) });
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1', tls: zeroOne(req.query.tls), enc: zeroOne(req.query.enc), demo: zeroOne(req.query.demo), split: req.query.split === '1' }) });
   });
-  // Body: { id } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다).
+  // Body: { id, nonce? } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다). nonce 의 꼴은 startEdgeJob 이 본다(틀리면 '표 없음').
   centralRouter.post('/pwrotate-start', requireCentral({ notFound: { ok: false } }), async (req, res) => {
     if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
     res.set('Cache-Control', 'no-store');
     const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
     if (!id) return res.status(400).json({ ok: false, go: false, reason: 'id 가 필요합니다(글자).' });
     const { startEdgeJob } = await import('../../pwrotate/edgeOps.js');
-    const r = startEdgeJob(id, req.centralAuth.agent);
+    const r = startEdgeJob(id, req.centralAuth.agent, { nonce: req.body?.nonce });
     if (!r.ok) return res.status(r.status || 409).json({ ok: false, go: false, reason: r.reason, ...codeOf503(r) });
     res.json({ ok: true, go: true, ttlMs: r.ttlMs });
   });

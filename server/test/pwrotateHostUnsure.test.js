@@ -2,8 +2,11 @@
 import './_isolateConfig.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as K from './_pwSplitKit.js';
 
+const KDB = await import('../src/keyvault/db.js'); const SV = await import('../src/security/secretVault.js');
 const { acct, add, byRef, vm, rowsOf, ready, go, again, raw, box, poll, stopped, stateOf, detailOf, unsaved, shared, BM, SHARED, SE, C, L, U } = K;
 const OWN = 'Fwd#Own-Pass-1'; const UNSURE = /같은 서버인지 확인하지 못함/;
 const held = (s) => [s.hold, s.left, s.lines.length]; const noteOf = async (op, key) => U.withNotes(detailOf(op, key), (await U.unsavedOf(await K.O.opRow(op.id))).get(key));
@@ -40,6 +43,21 @@ test('포트를 모르는 같은 주소의 자기 비밀번호 항목 — 바꾸
   await again(op2); assert.equal(raw(s2).password, box.get('10.8.0.62')); assert.equal(raw(d2).password, OWN); assert.deepEqual((await unsaved(op2)).lines, []);
 });
 
+const REASON = (await import('../src/pwrotate/sanitize.js')).CREDSYNC_REASONS; const { isHeldCode } = await import('../src/pwrotate/sanitize.js');
+test('안내대로 새 비밀번호를 직접 넣고 재검증하면 ‘저장 계정 갱신 안 함(… 직접 넣으세요)’ 이 사라진다 — 남은 자리가 있으면 지금 판정이 말하고, 로그인을 확인하지 못한 재검증은 거두지 않는다', async () => {
+  const acc = acct(); const typed = (id, password) => assert.equal(BM.saveBmServer({ ...raw(id), password }, { toSplit: true }).ok, true); const key = (n) => `vm:vcA:vm-${n}`; const CLEAN = /^재검증 통과 [^·]+ · 공통 계정의 비밀번호는 그대로 두고 이 서버만의 비밀번호로 접속$/; const changedOne = async (n) => { const id = byRef(n, acc, { host: `10.8.0.${n}`, port: 2202 }); const op = await ready(`직접 넣기 ${n}`, rowsOf([`vm${n}`], [vm(n)])); await go(op); assert.match(detailOf(op, key(n)), UNSURE, '전제 — 바꾼 순간의 글'); return { op, id }; };
+  // 넣었다 → 재검증이 통하면 남는 말이 없다(배포판은 통과하면 메모를 새로 쓴다)
+  const a = await changedOne(70); typed(a.id, box.get('10.8.0.70')); assert.deepEqual((await unsaved(a.op)).lines, [], '전제 — 지금 판정은 할 말이 없다'); await again(a.op); assert.match(await noteOf(a.op, key(70)), CLEAN);
+  // 넣지 않았다 → 지금 판정이 계속 말한다(한 번만) · 그 뒤에 넣으면 재검증을 기다리지 않고 사라진다: 바꾼 순간의 글이 되살아나지 않는다
+  const b = await changedOne(71); await again(b.op); assert.deepEqual(held(await unsaved(b.op)), [1, 0, 1]); let m = await noteOf(b.op, key(71)); assert.equal(m.match(/같은 서버인지/g).length, 1); assert.match(m, /같은 서버면 새 비밀번호를 직접 넣고/); typed(b.id, box.get('10.8.0.71')); assert.match(await noteOf(b.op, key(71)), CLEAN);
+  // 확인하지 못한 재검증(접속 실패)은 거두지 않는다 · 앞 판이 적은 글(괄호 안의 설명이 다르다)도 통하면 거둔다 · 까닭이 다른 글은 그대로다
+  const c = await changedOne(72); typed(c.id, box.get('10.8.0.72')); K.ctl.how = () => 'down'; try { await again(c.op); } finally { K.ctl.how = () => 'ok'; } m = await noteOf(c.op, key(72)); assert.match(m, /^재검증 확인 안 됨\(monitor\)/); assert.match(m, UNSURE);
+  const other = `저장 계정 갱신 안 함(gpu-guest — ${REASON['shared-cred']})`; const old = `저장 계정 갱신 안 함(bmstor — ${REASON['same-host-unsure'].split('(')[0]}(다른 판의 설명))`; K.db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `${old} · ${other}`, c.op.id, key(72)); await again(c.op); m = await noteOf(c.op, key(72)); assert.match(m, /^재검증 통과 /); assert.doesNotMatch(m, UNSURE); assert.ok(m.endsWith(` · ${other}`), m);
+  // 재검증에서 거부됐다가 ‘검증’ 으로 다시 통한 서버도 같다
+  const d = await changedOne(73); const now = box.get('10.8.0.73'); typed(d.id, now); box.set('10.8.0.73', 'Hand#Set-1'); await again(d.op); assert.equal(stateOf(d.op, key(73)), 'check', '전제'); box.set('10.8.0.73', now); K.db.run('UPDATE attempts SET ts = ts - 7200000 WHERE key = ?', key(73)); await K.quiet(async () => { const v = await K.R.startVerify(d.op.id, { by: 'alice' }); await v.done; }); assert.equal(stateOf(d.op, key(73)), 'changed'); assert.match(await noteOf(d.op, key(73)), CLEAN);
+  for (const [code, text] of Object.entries(REASON)) assert.equal(U.isHeldNote(`저장 계정 갱신 안 함(idrac — ${text})`), isHeldCode(code), code);
+});
+
 test('다시 저장 — 확실한 항목이 옛 값으로 돌아가 재검증이 고칠 때, 같은 옛 값을 가진 확실하지 않은 항목까지 함께 덮지 않는다', async () => {
   const acc = acct(); box.set('10.8.0.63:2202', SHARED); const w = (n, over) => add(n, { os: 'windows', username: 'monitor', password: SHARED, ...over }); const main = w(10, { host: '10.8.0.63' }); const near = w(11, { host: '10.8.0.63', port: 2202 }); void acc;
   const op = await ready('Windows', rowsOf(['s10'])); await go(op); const now = box.get('10.8.0.63'); assert.equal(raw(main).password, now); assert.equal(raw(near).password, now, '전제 — 값이 같아 함께 적혔다'); retype(near, SHARED); retype(main, SHARED);
@@ -58,6 +76,10 @@ test('법인 엣지 — 같은 규칙이다: 포트가 다른 항목은 덮지 �
   const KEY = 'k'.repeat(43); const t = { key, channel: 'guest', family: 'linux', host: '10.8.0.65', vcenterId: 'vcA' }; const verify = (over) => K.quiet(() => C.syncEdgeStored({ mode: 'verify', enabled: true, split: true, markKey: KEY, targets: [t], results: [{ key, state: 'changed', accounts: [{ account: 'monitor', state: 'changed' }] }], secrets: { [key]: { verify: [{ account: 'monitor', value: V }], over: { monitor: over } } } }));
   drop(shr); let x = await verify([L.edgeMark(KEY, SHARED), L.edgeMark(KEY, OWN)]); assert.deepEqual([x.updated, x.unsaved.map((u) => u.code)], [0, ['same-host-unsure']], '바꾸기 전의 값이 남아 있다 — 덮지 않고 알린다'); assert.equal(raw(own).password, OWN); assert.equal(raw(shr).split, undefined);
   x = await verify([L.edgeMark(KEY, OWN), '']); assert.equal(raw(own).password, V, '적지 못했다고 알려 온 계정이고 바꾸기 전의 값이다'); assert.equal(raw(shr).split, undefined); assert.equal(x.updated, 1);
+  assert.equal(BM.removeBmServer(own).ok, true); const blank = add(18, { host: '10.8.0.65', port: 2203, username: 'monitor', password: '' }); x = await verify([L.edgeMark(KEY, OWN), '']); assert.deepEqual([x.updated, raw(blank).password || ''], [0, ''], '비어 있는 줄은 바꾸기 전의 값이라는 증거가 없다 — 같은 서버인지 모르는 줄에 새 값을 채우지 않는다');
+  // 지금 읽지 못하는 줄(키볼트를 못 엶)도 그렇다 — 누구의 값인지 모르는 채로 덮으려 하거나 ‘저장하지 못함’ 이라고 하지 않는다
+  const sealed = add(19, { host: '10.8.0.65', port: 2204, username: 'monitor', password: OWN }); const DB = path.join(K.tmp, 'keyvault.db'); const put = (b) => { KDB._resetVaultDbForTest(); for (const e of ['-wal', '-shm']) fs.rmSync(DB + e, { force: true }); /* 시나리오: 저장소 파일이 바뀐다 */ fs.writeFileSync(DB, b); SV.saveSecretsPolicy({ mode: 'plain' }); BM.listBmServersRaw(); SV.saveSecretsPolicy({ mode: 'encrypted', level: 1 }); BM.listBmServersRaw(); };
+  KDB._resetVaultDbForTest(); const was = fs.readFileSync(DB); await K.quiet(async () => { try { put('garbage'.repeat(3000)); assert.ok(raw(sealed).vaultIssue, '전제 — 못 읽는다'); x = await verify([L.edgeMark(KEY, OWN), '']); } finally { put(was); } }); assert.deepEqual([x.updated, x.failed, x.unsaved, raw(sealed).password], [0, 0, [], OWN]);
 });
 
 test('판정은 함수 하나(storeEntry) — 번호가 가리키는 항목 · 같은 포트 · 22 하나뿐인 주소는 확실하다 · 다른 법인의 항목은 세지 않는다', async () => {
@@ -70,6 +92,6 @@ test('판정은 함수 하나(storeEntry) — 번호가 가리키는 항목 · �
   const f = SE.bmFinder([w('m', { port: 2222 }), w('a', { port: 2222 }), w('b')])(winRow); assert.deepEqual([f.main.id, f.unsure(f.main), ...f.rest.map((x) => `${x.id}:${f.unsure(x)}`)], ['m', '', 'a:', 'b:port']);
   assert.equal(say({ ...winRow, key: 'x:1' }, [w('a')]), 'a:'); assert.equal(say({ ...winRow, key: 'x:1' }, [w('a', { port: 5986 })]), 'a:', '로그인한 바로 그 포트'); assert.equal(say({ ...winRow, key: 'x:1' }, [w('a', { port: 2222 })]), 'a:port');
   assert.equal(say({ key: 'x:1', family: 'linux', channel: 'ssh', port: 2222, host: '10.9.0.1', exec: 'local' }, [sv('a', { port: 2222 }), sv('b')]), 'a:', 'SSH 는 포트까지 맞춘 항목뿐이다');
-  // 확정할 때 적는 지문 — 일부러 새 값을 적지 않는 자리(hold)는 ‘아직 적지 못함’ 으로 세지 않는다
-  const place = { where: 'bmstor', account: 'monitor', state: 'value', value: SHARED, loose: true, port: true }; const seen = (p) => U.seenBefore({}, 'monitor', async () => [p], SHARED); assert.equal(await seen({ ...place, hold: true }), ''); assert.equal(await seen(place), await L.fingerprint(SHARED));
+  // 확정할 때 적는 지문 — 일부러 새 값을 적지 않는 자리(hold)는 ‘아직 적지 못함’ 과 다른 꼴(`?<지문>`)로 적는다: 나중에 같은 서버인 줄 알게 되면 ‘돌아갔다’ 가 아니라 ‘적지 못했다’ 고 말할 근거다. 다른 서버의 값이면 적지 않는다
+  const place = { where: 'bmstor', account: 'monitor', state: 'value', value: SHARED, loose: true, port: true, sid: '7' }; const seen = (p) => U.seenBefore({}, 'monitor', async () => [p], SHARED); assert.equal(await seen({ ...place, hold: true }), `?${await L.fingerprint(C.hadKey('7', SHARED))}`); assert.equal(await seen({ ...place, hold: true, value: 'Other#Server-1' }), ''); assert.equal(await seen(place), await L.fingerprint(SHARED));
 });

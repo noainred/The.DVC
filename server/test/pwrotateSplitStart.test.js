@@ -12,9 +12,11 @@ import { stripComments } from './_stripComments.js';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwsplitstart-'));
 process.env.CONFIG_DIR = tmp; delete process.env.DATA_SOURCE; delete process.env.CENTRAL_URL;
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
+// 승인은 요청한 사람이 지금도 자격(계정 · 관리자 · 설정 소유자 · 본인 OTP)이 있을 때만 듣는다 — 두 사람을 실제 계정으로 둔다
+fs.writeFileSync(path.join(tmp, 'users.json'), JSON.stringify({ users: ['alice', 'bob'].map((username) => ({ username, role: 'admin', totpEnabled: true, totpSecret: 'JBSWY3DPEHPK3PXP' })) })); fs.writeFileSync(path.join(tmp, 'settings-owners.txt'), 'alice\nbob\n');
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
-const { splitOn } = await import('../src/pwrotate/policy.js'); const O = await import('../src/pwrotate/ops.js'); const R = await import('../src/pwrotate/runner.js'); const X = await import('../src/pwrotate/exec.js'); const St = await import('../src/pwrotate/settings.js'); const { pwDb } = await import('../src/pwrotate/db.js');
+const { splitOn } = await import('../src/pwrotate/policy.js'); const { approvalDigest } = await import('../src/pwrotate/approval.js'); const O = await import('../src/pwrotate/ops.js'); const R = await import('../src/pwrotate/runner.js'); const X = await import('../src/pwrotate/exec.js'); const St = await import('../src/pwrotate/settings.js'); const { pwDb } = await import('../src/pwrotate/db.js');
 const BM = await import('../src/bmstor/registry.js'); const KS = await import('../src/bmusage/onboard/keyStore.js'); const { addrKey } = await import('../src/bmusage/onboard/bindRule.js'); const { store } = await import('../src/store.js');
 const RT = await import('../src/routes/admin/pwrotate.js');
 const { sharedNotice, approvalNotice } = await import('../../web/src/views/tools/pwrotate/pwText.js');   // 화면이 실제로 쓰는 함수(순수)
@@ -30,13 +32,14 @@ const chan = () => ({
 X._setChannelsForTest(() => ({ ssh: chan(), guest: chan(), winrm: chan() }));
 const chains = new Map(); { const reg = (m) => (p, ...h) => chains.set(`${m} ${p}`, h); RT.registerPwRotate({ get: reg('get'), post: reg('post'), put: reg('put'), delete: reg('delete') }); }
 async function call(key, { id = '', body = {}, query = {}, user = 'alice' } = {}) {
-  const [m, p] = key.split(' '); const res = { code: 200, body: null, set() { return this; }, status(c) { this.code = c; return this; }, json(b) { this.body = JSON.parse(JSON.stringify(b)); return this; }, send(b) { this.body = b; return this; } };
+  const [m, p] = key.split(' '); if (p.endsWith('/approve')) body = { digest: (await O.opView(id)).approval?.digest || '-', ...body };   // 화면이 하는 대로 — 보고 있는 요청의 표지를 함께 보낸다
+  const res = { code: 200, body: null, set() { return this; }, status(c) { this.code = c; return this; }, json(b) { this.body = JSON.parse(JSON.stringify(b)); return this; }, send(b) { this.body = b; return this; } };
   await chains.get(key).at(-1)({ method: m.toUpperCase(), route: { path: p }, params: { id }, body, query, user: { username: user }, ip: '127.0.0.1' }, res); return res;
 }
 const audits = (id) => fs.readFileSync(path.join(tmp, 'audit.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.target === id);
 const quiet = async (fn) => { const c = [console.warn, console.error, console.log]; console.warn = console.error = console.log = () => {}; try { return await fn(); } finally { [console.warn, console.error, console.log] = c; } };
 
-const base = { ...St.loadSettings(), waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, twoPerson: false }; base.breaker = { ...base.breaker, consecutive: 50, sameReason: 50, minSample: 50 };
+const base = { ...St.loadSettings(), waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, twoPerson: false }; base.breaker = { ...base.breaker, consecutive: 20, sameReason: 50, minSample: 50 };
 const setup = (patch = {}) => St.saveSettings({ ...base, ...patch }); setup();
 const db = await pwDb(); let host = 0; let accSeq = 0;
 const acct = (name) => { accSeq += 1; const r = KS.saveAccount({ name: name || `acc-${accSeq}`, kind: 'os', corp: 'vcA', os: 'linux', username: 'monitor', password: SHARED, features: ['bm-usage', 'bm-storage'] }, { by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account; };
@@ -45,9 +48,9 @@ const raw = (id) => BM.listBmServersRaw().find((s) => s.id === id); const addrOf
 function server(acc = null) { host += 1; const ip = `10.9.${Math.floor(host / 200)}.${(host % 200) + 1}`; const r = BM.saveBmServer({ name: `s${host}`, host: ip, port: 22, username: 'monitor', password: acc ? '' : SHARED, mounts: ['/'], enabled: true, vcenterId: 'vcA' }); assert.equal(r.ok, true, JSON.stringify(r)); box.set(ip, SHARED); if (acc) share(r.server.id, acc); return r.server.id; }
 function share(id, acc) { const r = BM.setBmServerCredRef(id, acc.id, { expectAddr: addrOf(raw(id)) }); assert.equal(r.ok, true, JSON.stringify(r)); }
 const row = (id) => { const s = raw(id); return { key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: s.name, hostName: s.name, ip: s.host, port: 22, vcenterId: 'vcA', corp: 'vcA', corpName: 'KR', exec: 'local', ad: 'unknown' }; };
-async function ready(name, ids, over = {}) {
+async function ready(name, ids, { plan = null, ...over } = {}) {
   const op = await O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [SHARED], accounts: { linuxLogin: ['monitor'], winLogin: ['monitor'], root: false }, pilotCount: 5, ...over }, { by: 'alice', _targets: { rows: ids.map(row) } });
-  await (await R.startPrecheck(op.id)).done; const p = await R.makePlan(op.id, over.plan || {}, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p)); return op.id;
+  await (await R.startPrecheck(op.id)).done; const p = await R.makePlan(op.id, plan || {}, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p)); return op.id;
 }
 const run = (fn) => quiet(async () => { const w = await fn(); await w.done; return w; });
 const stateOf = (op, id) => db.get('SELECT state FROM op_targets WHERE op_id = ? AND key = ?', op, `bm:${id}`).state; const cfg = async (op) => (await O.opRow(op)).cfg; const approval = async (op) => (await O.opRow(op)).approvals;
@@ -72,6 +75,20 @@ test('계약 — 다음 단계 미리보기 라우트가 실제로 싣는 칸을
     await unreadable(async () => { const s2 = (await preview(off)).shared; assert.deepEqual([s2.n, s2.heldN > 0], [0, true]); assert.equal(sharedNotice(s2), null); assert.equal(approvalNotice(s2), null); }); } finally { setup(); }
 });
 
+test('시작 상자가 말하는 공통 계정의 대수는 지금 보낼 서버만이다 · 나누지 않는 회차의 미리보기도, 나누면 받지 못하는 판의 엣지를 미리 말한다(‘나누고 시작’ 을 누른 뒤에야 알지 않게)', async () => {
+  const { REASONS } = await import('../src/pwrotate/classify.js'); const E = await import('../src/pwrotate/edgeOps.js'); const stuckOf = (x) => (x.stuck ? [x.stuck.n, x.stuck.text] : null); const back = () => R._setExecNowForTest();
+  try {
+    const acc = acct(); const [a, b] = [server(acc), server(acc)]; const op = await ready('보낼 서버만', [a, b], { splitShared: true }); let x = await preview(op); assert.deepEqual([x.count, x.shared.n, stuckOf(x)], [2, 2, null]);
+    R._setExecNowForTest(async () => (t) => (t.key === `bm:${b}` ? { reason: 'exec-moved' } : null)); x = await preview(op); assert.deepEqual([x.count, x.shared.n, x.shared.accounts, stuckOf(x)], [2, 1, 1, [1, REASONS['exec-moved']]]);
+    // 나누지 않는 회차에, 공통 계정으로 붙는 이 포탈의 서버 한 대와 판이 낮은 엣지의 서버 한 대
+    const [c, d] = [server(acct()), server()]; const ask = await ready('물음', [c, d], { splitShared: false }); db.run("UPDATE op_targets SET exec = 'edge:e-old' WHERE op_id = ? AND key = ?", ask, `bm:${d}`); R._setExecNowForTest(async () => () => null); const poll = (split) => E.takeEdgeJobs('e-old', { startAck: true, tls: true, enc: true, demo: null, split });
+    poll(true); x = await preview(ask); assert.deepEqual([x.shared.mode, x.shared.n, stuckOf(x)], ['ask', 1, null], '나눌 줄 아는 엣지'); poll(false); x = await preview(ask); assert.deepEqual([x.count, x.none, stuckOf(x)], [2, false, [1, REASONS['edge-old']]]); assert.deepEqual([sharedNotice(x.shared).block, sharedNotice(x.shared).split], [true, true], '단추는 그대로 ‘나누고 시작’ 이다');
+    const w = await run(() => R.startWave(ask, { by: 'alice', splitShared: true })); assert.deepEqual([w.started, w.stuck, stateOf(ask, c), stateOf(ask, d)], [1, 1, 'changed', 'pending']);
+    // 공통 계정을 쓰는 서버가 없으면 나눌 일도 없다 — 판이 낮은 엣지에도 보낸다
+    const [e, f] = [server(), server()]; const none = await ready('나눌 것 없음', [e, f], { splitShared: false }); db.run("UPDATE op_targets SET exec = 'edge:e-old' WHERE op_id = ? AND key = ?", none, `bm:${f}`); assert.equal(stuckOf(await preview(none)), null);
+  } finally { back(); E._resetForTest(); }
+});
+
 test('판정은 하나 — 켜 두어도 저장을 끈 회차 · 단일 · 공통 계정 서버가 없는 종류는 나누지 않는다: 화면 칸(splits) · 만들기 응답 · 감사가 같은 말을 한다', async () => {
   const c = (over = {}, kind = 'os') => ({ kind, cfg: { splitShared: true, method: 'random', settings: { credSync: true }, ...over } });
   for (const [op, want] of [[c(), true], [{ cfg: c().cfg }, true], [c({ settings: {} }), true], [c({ settings: { credSync: false } }), false], [c({ method: 'single' }), false], [c({ splitShared: false }), false], [c({ splitShared: undefined }), false], [c({}, 'idrac'), false], [c({}, 'esxi'), false], [null, false]]) assert.equal(splitOn(op), want, JSON.stringify(op));
@@ -92,7 +109,7 @@ test('거절된 시작은 회차를 바꾸지 않는다 — 나눌 수 없음 ·
   how = (t) => (t.host === raw(own[0]).host ? 'mute' : 'ok'); await run(() => R.startWave(op2, { by: 'alice' })); how = () => 'ok'; box.set(raw(own[0]).host, 'Human#Changed-2'); await run(() => R.startVerify(op2)); assert.equal(stateOf(op2, own[0]), 'check');
   let w = await call('post /pwrotate/ops/:id/wave', { id: op2, body: { splitShared: true } }); assert.deepEqual([w.code, w.body.needAck], [409, true]); assert.equal((await cfg(op2)).splitShared, false, '확인을 물으며 막힌 시작도 마찬가지'); assert.equal(sharedNotice((await preview(op2)).shared).split, true, '두 번째 누름도 나누기를 함께 보낸다');
   // 판정하는 사이에 다른 쓰기가 cfg 를 고쳐도(재검증 예약) 저장된 것 위에 나누기 칸만 얹는다 — 판정을 시작할 때 읽은 사본으로 덮지 않는다
-  const all = db.all; let hit = 0; const c0 = await cfg(op2); db.all = function (sql, ...a) { if (!hit && /wave = \?/.test(sql) && /op_targets/.test(sql)) { hit = 1; db.run('UPDATE ops SET cfg = ? WHERE id = ?', JSON.stringify({ ...c0, reverifyAt: 1234 }), op2); } return all.call(this, sql, ...a); };
+  const all = db.all; let hit = 0; const c0 = await cfg(op2); db.all = function (sql, ...a) { if (!hit && /op_targets/.test(sql)) { hit = 1; db.run('UPDATE ops SET cfg = ? WHERE id = ?', JSON.stringify({ ...c0, reverifyAt: 1234 }), op2); } return all.call(this, sql, ...a); };
   try { w = await run(() => R.startWave(op2, { by: 'alice', splitShared: true, ackAttention: true })); } finally { db.all = all; } assert.equal(hit, 1); assert.deepEqual([w.split, w.turnedOn], [1, true]); assert.equal((await cfg(op2)).splitShared, true); assert.equal((await cfg(op2)).reverifyAt, 1234, '앞 실행이 적은 재검증 예약을 지우지 않는다'); assert.equal(stateOf(op2, last), 'changed');
 });
 
@@ -100,10 +117,10 @@ test('승인 — 나누기를 켠 요청은 요청과 함께 저장되고 승인
   setup({ twoPerson: true }); try {
     const acc = acct('법인-공통'); const ids = [server(acc), server(acc), server()]; const op = await ready('승인 나눔', ids, { splitShared: false });
     const w = await call('post /pwrotate/ops/:id/wave', { id: op, body: { splitShared: true, corps: ['vcA'] } }); assert.deepEqual([w.code, w.body.needApproval, w.body.count], [200, true, 3]); assert.equal((await cfg(op)).splitShared, true); assert.match(audits(op).at(-1).detail, /공통 계정 나누기 켬 · 공통 계정 서버 2대는 바꾸기 직전에 자기 비밀번호로 나눔/);
-    const v = await O.opView(op); assert.equal(v.splits, true); assert.deepEqual([v.approval.count, v.approval.corps, v.approval.requestedBy], [3, ['vcA'], 'alice']); assert.ok(!JSON.stringify(v.approval).includes((await approval(op)).digest), '표지는 응답에 싣지 않는다');
+    const v = await O.opView(op); assert.equal(v.splits, true); assert.deepEqual([v.approval.count, v.approval.corps, v.approval.requestedBy], [3, ['vcA'], 'alice']); assert.equal(v.approval.digest, (await approval(op)).digest, '표지를 함께 싣는다 — 승인은 화면에서 본 그 요청에만 듣는다'); assert.equal((await call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob', body: { digest: undefined } })).code, 400, '표지 없는 승인은 받지 않는다'); assert.equal((await call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob', body: { digest: 'f'.repeat(32) } })).body.code, 'approval-changed');
     const n = approvalNotice((await preview(op, { corps: v.approval.corps.join(',') })).shared); assert.equal(n.block, false); assert.match(n.text, /‘법인-공통’.*서버 2대/);
     // 표지 — 요청 뒤 나누기만 달라져도 그 요청으로는 시작하지 않는다
-    const o = await O.opRow(op); const keys = ids.map((id) => `bm:${id}`); const off = { ...o, cfg: { ...o.cfg, splitShared: false } }; assert.notEqual(O.approvalDigest(o, 0, keys), O.approvalDigest(off, 0, keys)); assert.equal(O.approvalDigest(off, 0, keys), O.approvalDigest({ ...o, cfg: { ...o.cfg, settings: { ...o.cfg.settings, credSync: false } } }, 0, keys), '실제로 나누는가에 묶는다(켜 두었는가가 아니라)');
+    const o = await O.opRow(op); const keys = ids.map((id) => `bm:${id}`); const off = { ...o, cfg: { ...o.cfg, splitShared: false } }; assert.notEqual(approvalDigest(o, 0, keys), approvalDigest(off, 0, keys)); assert.equal(approvalDigest(off, 0, keys), approvalDigest({ ...o, cfg: { ...o.cfg, settings: { ...o.cfg.settings, credSync: false } } }, 0, keys), '실제로 나누는가에 묶는다(켜 두었는가가 아니라)');
     await O.setOp(op, { cfg: { ...o.cfg, splitShared: false } }); let r = await call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob' }); assert.equal(r.code, 409); assert.match(r.body.reason, /요청 뒤 대상이 달라졌습니다/); assert.equal(await approval(op), null);
     await O.setOp(op, { cfg: { ...o.cfg, splitShared: false } }); await call('post /pwrotate/ops/:id/wave', { id: op, body: { splitShared: true } }); r = await quiet(() => call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob' })); assert.equal(r.code, 200, JSON.stringify(r.body)); assert.match(audits(op).at(-1).detail, /공통 계정 서버 2대는 바꾸기 직전에 자기 비밀번호로 나눔/);
     for (let i = 0; i < 400 && R.isRunning(op); i++) await new Promise((z) => setTimeout(z, 10)); for (const id of ids) assert.equal(stateOf(op, id), 'changed');
@@ -120,7 +137,7 @@ test('요청 뒤 공통 계정 서버가 생기면 — 승인은 막히고 요�
     // 못 읽는 동안의 승인 — 까닭을 말하고 요청을 지운다
     await unreadable(async () => { r = await call('post /pwrotate/ops/:id/approve', { id: op, user: 'alice' }); }); assert.deepEqual([r.code, r.body.code], [409, 'PW_SHARED']); assert.match(r.body.reason, /나눌 수 없어 시작하지 않았습니다.*승인 요청은 지웠습니다/); assert.doesNotMatch(r.body.reason, /서버가 생겼습니다/); assert.equal(await approval(op), null);
     // 다른 까닭(앞 단계가 끝나지 않음)으로 막힌 승인은 예전 그대로 요청을 남긴다
-    assert.equal((await call('post /pwrotate/ops/:id/wave', { id: op, body: {} })).body.needApproval, true); const ap = await approval(op); db.run("UPDATE op_targets SET state = 'sent', wave = 0 WHERE op_id = ? AND key = ?", op, `bm:${a}`); await O.setOp(op, { wave: 0, approvals: { ...ap, digest: O.approvalDigest(await O.opRow(op), (await R.previewWave(op)).wave, [`bm:${b}`]) } });
+    assert.equal((await call('post /pwrotate/ops/:id/wave', { id: op, body: {} })).body.needApproval, true); const ap = await approval(op); db.run("UPDATE op_targets SET state = 'running', wave = 0 WHERE op_id = ? AND key = ?", op, `bm:${a}`); await O.setOp(op, { wave: 0, approvals: { ...ap, wave: (await R.previewWave(op)).wave, digest: approvalDigest(await O.opRow(op), (await R.previewWave(op)).wave, [`bm:${b}`]) } });
     r = await call('post /pwrotate/ops/:id/approve', { id: op, user: 'bob' }); assert.equal(r.code, 409); assert.match(r.body.reason, /앞 단계가 아직 끝나지 않았습니다/); assert.equal((await approval(op)).requestedBy, 'alice'); assert.equal((await approval(op)).approvedBy, undefined);
   } finally { setup(); }
 });

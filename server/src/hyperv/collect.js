@@ -20,6 +20,7 @@ import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js'
 import { reqTimeoutMs } from '../util/envTimeout.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { capStr } from '../util/capStr.js';
+import { noPwLoginText, pwUnsentLogin, pwUnsentWhy, markPwUnsent, wasPwUnsent } from '../sshaccess/loginMark.js';
 import { pushAll } from '../util/pushAll.js';
 import { normSnapshot, HV_VMS_MAX } from './shape.js';
 import { hostsOf } from './registry.js';
@@ -101,14 +102,18 @@ export function parseHostOutput(stdout, { address = '' } = {}) {
 }
 
 /** SSH 오류 → 사람 말(비밀·주소 조각을 더하지 않는다 — ssh2·sshExec 문구 그대로 앞 300자). */
-function hostFailure(address, e) {
+function hostFailure(address, e, sent) {
+  // v3.141: 비밀번호 로그인을 받지 않는 호스트면 거부가 아니다(loginMark) · 비밀번호를 보내지 않은 거부는 그 호스트만의 일이다 — 남은 호스트는 읽는다(collectRegistration)
+  const denied = isSshAuthError(e); const how = { denied, sent };
   // sshExec 의 시한 · 출력 상한 문구는 뒤에 명령 전문(base64 수백 자)을 붙인다 — 화면 오류에 싣지 않는다(indexOf 로 자른다)
-  const raw = String(e?.message || e); const cut = raw.indexOf(': powershell.exe');
-  return { address, name: '', ok: false, error: capStr(cut > 0 ? raw.slice(0, cut) : raw, 300), ...(isSshAuthError(e) ? { authFailed: true } : {}), ...(isSshHostKeyError(e) ? { hostKey: true } : {}) };
+  const raw = pwUnsentWhy(e, how) || String(e?.message || e); const cut = raw.indexOf(': powershell.exe');
+  const out = { address, name: '', ok: false, error: capStr(cut > 0 ? raw.slice(0, cut) : raw, 300), ...(denied && !noPwLoginText(e, how) ? { authFailed: true } : {}), ...(isSshHostKeyError(e) ? { hostKey: true } : {}) };
+  return pwUnsentLogin(how) ? markPwUnsent(out) : out;
 }
 
 /** 호스트 한 대 — SSH 접속 → 스크립트 1회 → 파싱. 던지지 않는다. */
 async function collectHost(reg, address, { signal, exec = null } = {}) {
+  let sent = !!exec;   // 비밀번호를 보냈는가(시험이 끼운 exec 는 보낸 것으로 본다)
   try {
     const run = exec || (async () => {
       // 비밀번호가 빈 등록(접속처를 넓혀 저장 비밀번호가 폐기된 뒤 등)은 접속하지 않는다 — 빈 비밀번호 로그인도 그 계정의 실패 횟수를 올린다(AD 잠금).
@@ -117,6 +122,7 @@ async function collectHost(reg, address, { signal, exec = null } = {}) {
         host: address, port: Number(reg.sshPort) || 22, username: reg.username, password: reg.password || '',
         readyTimeout: READY_TIMEOUT_MS, signal,
         singlePasswordAttempt: true,   // 비밀번호는 한 번만(password 가 거부되면 keyboard-interactive 로 같은 값을 또 보내지 않는다 — AD 잠금 횟수가 접속 한 번에 2씩 오른다: ossecDbg14R M2 스윕)
+        onPasswordSent: () => { sent = true; },
       }, async (ssh) => ({ out: await ssh.exec(HYPERV_COMMAND, HYPERV_EXEC_TIMEOUT_MS) }));
       return r.out;
     });
@@ -128,7 +134,7 @@ async function collectHost(reg, address, { signal, exec = null } = {}) {
     }
     return p;
   } catch (e) {
-    return { host: hostFailure(address, e), vms: [], cluster: '', nodes: [] };
+    return { host: hostFailure(address, e, sent), vms: [], cluster: '', nodes: [] };
   }
 }
 
@@ -153,7 +159,7 @@ export async function collectRegistration(reg, { signal = null, exec = null, ski
     if (skipHosts?.has(address)) { hosts.push({ address, name: '', ok: false, authSkipped: true, error: '지난 수집에서 인증에 실패한 호스트라 주기 수집은 다시 로그인하지 않습니다 — 비밀번호를 고치거나 ‘지금 수집’ 으로 한 번 시도하세요' }); continue; }
     const r = await collectHost(reg, address, { signal, exec });
     hosts.push(r.host);
-    if (r.host.authFailed) authFailed = true;
+    if (r.host.authFailed && !wasPwUnsent(r.host)) authFailed = true;
     if (r.host.ok) {
       pushAll(vms, r.vms); vmsOmitted += r.vmsOmitted || 0; // 펼침 push 는 큰 배열에서 스택을 넘긴다(util/pushAll.js)
       if (r.cluster && !cluster) cluster = r.cluster;

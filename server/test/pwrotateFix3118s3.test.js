@@ -51,12 +51,18 @@ test('F1 응답이 왔을 때 선택을 바꾸지 않는다 — 결과 문구만
 
 test('F2 고른 회차 · 결과 문구의 주인은 도구(PwRotateTool) — 탭을 바꿔도 남고, 새 회차를 만든 뒤 여는 길(openOp)은 그대로', () => {
   const tool = web('PwRotateTool.jsx');
-  assert.match(tool, /const \[runSel, setRunSel\] = useState\(''\);/);
+  // v3.141 F-29: 처음 값은 주소에 실린 회차(`#/tools/pwrotate/run/<id>`) — 새로고침해도 보던 회차가 남는다. 동작은 web/…/pwRunText.test.js 가 실제로 돌려 본다
+  assert.match(tool, /const \[runSel, setRunSel\] = useState\(\(\) => hashOp\(window\.location\.hash\)\);/);
   assert.match(tool, /const \[runNotes, setRunNotes\] = useState\(\{\}\);/);
   // 훅은 조기 return 위(탭과 무관하게 살아 있는 자리)
   assert.ok(tool.indexOf('const [runSel, setRunSel]') < tool.indexOf('if (loading && !status)'));
   assert.match(tool, /<PwRun \{\.\.\.common\} openOp=\{openOp\} onOpened=\{\(\) => setOpenOp\(''\)\} sel=\{runSel\} setSel=\{setRunSel\} notes=\{runNotes\} setNotes=\{setRunNotes\} \/>/);
-  assert.match(tool, /onCreated=\{\(id\) => \{ setPreset\(null\); setOpenOp\(id\); go\('run'\); \}\}/);
+  // v3.141: 만든 직후의 결과 한 줄(note)도 여기서 받아 그 회차 상자 위에 남기고, 응답이 늦게 와 이미 다른 탭이면 화면을 바꾸지 않는다(F-2 와 같은 부류)
+  assert.match(tool, /onCreated=\{onCreated\}/);
+  const made = tool.slice(tool.indexOf('const onCreated = (id, note) => {'), tool.indexOf('const common ='));
+  //   2차 E-6: '이미 다른 탭' 만이 아니라 '누른 그 폼이 아님'(다른 폼을 새로 열었다)이면 바꾸지 않는다 — 폼 번호를 견준 뒤에만 범위를 거두고 그 회차를 연다
+  assert.match(made, /if \(form\.current\.no !== mine\) \{[\s\S]*?\n {6}return;\n {4}\}\s*setPreset\(null\); setOpenOp\(id\); go\('run'\);/);
+  assert.equal((made.match(/go\('run'\)/g) || []).length, 1, '회차를 여는 길은 폼을 견준 뒤의 하나뿐');
   const run = web('pwrotate', 'PwRun.jsx');
   const parent = run.slice(run.indexOf('export default function PwRun('), run.indexOf('function TargetMemo('));
   assert.match(parent, /const \[sel, setSel\] = setSelIn \? \[selIn \|\| '', setSelIn\] : own;/);
@@ -73,7 +79,8 @@ test('F3 닫힌 회차 상자에 재검증 단추 — 열린 회차의 단추와
   const run = web('pwrotate', 'PwRun.jsx');
   // 단추는 한 번만 정의한다(문구 · 요청이 두 벌로 갈리지 않는다)
   assert.equal((run.match(/>변경된 서버 재검증</g) || []).length, 1);
-  assert.match(run, /const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled=\{!!act\.busy \|\| running\} onClick=\{\(\) => post\('verify', 'verify', \{ re: true \},/);
+  // v3.141 F-18: 잠그는 까닭은 lock 하나가 정한다(도는 중 · 재검증이 볼 서버 0대 · OTP 6자리 전 — 까닭은 title)
+  assert.match(run, /const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" \{\.\.\.lock\(runLock, !recheckLeft\(op\) && '[^']+'\)\} onClick=\{\(\) => post\('verify', 'verify', \{ re: true \},/);
   assert.equal((run.match(/\{reverifyBtn\}/g) || []).length, 2, '열린 회차의 ⑥ 상자 + 닫힌 회차 상자');
   const at = run.indexOf('<div data-pw-closed=""');
   const box = run.slice(at, run.indexOf('{op.corps.length > 1 ?', at));
@@ -92,16 +99,18 @@ test('F3 서버 — 재검증 라우트는 본인 OTP 이고, 러너는 닫힌 �
   const r = src('routes', 'admin', 'pwrotate.js');
   assert.match(r, /adminRouter\.post\('\/pwrotate\/ops\/:id\/verify', \.\.\.gateOtp,/);
   const runner = src('pwrotate', 'runner.js');
-  const sv = runner.slice(runner.indexOf('async function startVerifyInner('), runner.indexOf('export async function retryTargets('));
+  const sv = runner.slice(runner.indexOf('async function startVerifyInner('), runner.indexOf('export const retryTargets = '));
   assert.ok(sv.length > 200);
   assert.equal(/ensureIdle\(/.test(sv), false, '닫힌 회차를 거절하는 ensureIdle 을 쓰지 않는다');
   assert.match(sv, /const closed = op\.status === 'done' \|\| op\.status === 'cancelled';/);
-  assert.match(sv, /if \(!closed\) await setOp\(op\.id, \{ status: 'running' \}\);/);
+  assert.match(sv, /startTx\(db, \(\) => \{ if \(!closed\) setOpSync\(db, op\.id, \{ status: 'running' \}\);/);   // v3.141: 시작 상태와 담당 맞추기를 한 트랜잭션으로
   // 4차 L2: 닫힌 회차의 상태는 **쓰지 않는다**(예전에는 대기/멈춤으로 썼다가 되돌렸다) — background 가 closed 표지를 받아 회차 행을 건드리지 않는다
   assert.equal(/if \(closed\) await setOp\(/.test(sv), false);
   assert.match(sv, /\{ status: op\.status, note: op\.note \|\| '', closed \}\);/);
-  const bg = runner.slice(runner.indexOf('function background('), runner.indexOf('async function ensureIdle('));
-  assert.match(bg, /if \(!prev\?\.closed\) \{/);
+  //   v3.141: 끝을 쓰는 곳은 하나다(`endState` → `writeEnd`) — 닫힌 회차의 끝은 빈 값이고, 상태 쓰기는 상태가 있을 때만 · 닫히지 않은 회차에만 간다
+  const end = runner.slice(runner.indexOf('function endState('), runner.indexOf('async function ensureIdle('));
+  assert.match(end, /if \(prev\?\.closed\) return \{\};/);
+  assert.match(runner, /if \(end\.status\) db\.run\("UPDATE ops SET status = \?, note = \?, updated_at = \? WHERE id = \? AND status NOT IN \('done','cancelled'\)"/);
 });
 
 /* ══ F5 — 다시 판정 단추 ══ */
@@ -136,8 +145,8 @@ test('F5 다시 판정으로 실제 갱신될 수 있는 종류 — credsync 의
   assert.ok(Object.isFrozen(O.REJUDGE_KINDS));
 });
 
-test('F5 opView — sharedRejudge 를 종류에서 내려 준다(iDRAC · ESXi 는 거짓) · 화면은 그 칸으로만 단추를 열고 종류 이름을 박지 않는다', async () => {
-  const os1 = await mkOp('S3 F5 os', rowsOf(['bm:f5a']));
+test('F5 opView — sharedRejudge 를 종류와 방식에서 내려 준다(iDRAC · ESXi 는 단일 비밀번호여도 거짓) · 화면은 그 칸으로만 단추를 열고 종류 이름을 박지 않는다', async () => {
+  const os1 = await mkOp('S3 F5 os', rowsOf(['bm:f5a']), { method: 'single', singleScope: 'all' });   // v3.141(5H-10): 서버마다 다른 값을 쓴 회차는 다시 판정해도 갱신되지 않는다 — pwrotateWords3141.test.js
   const v = await O.opView(os1.id);
   assert.equal(v.sharedStore, true); assert.equal(v.sharedRejudge, true);
   const db = await D.pwDb();
@@ -209,7 +218,7 @@ test('F6 감사 상세 — 약화 사유가 많아도 바뀐 칸 목록이 먼�
 
 test('F6 라우트 — 저장 · 승인 요청 · 승인 감사가 같은 함수로, 약화 사유는 목록으로 따로 넘긴다(표지 글에 이어 붙이지 않는다)', () => {
   const r = src('routes', 'admin', 'pwrotate.js');
-  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, '', r\.pending\.weak\.map\(\(w\) => w\.text\)\)/);
+  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, joined, r\.pending\.weak\.map\(\(w\) => w\.text\)\)/);   // joined = 앞 요청과 합친 칸 이름(v3.141 YE-4 · 없으면 빈 글자)
   assert.match(r, /const sole = r\.soleOwner \? ' · 단독 소유자 — 승인 없이 적용' : '';/);
   assert.match(r, /settingsAuditDetail\(head, S\.changedKeysText, before, next, sole, r\.soleOwner \? r\.weak\.map\(\(c\) => S\.WEAKEN_TEXT\[c\] \|\| c\) : \[\]\)/);
   assert.match(r, /S\.changedKeysText, before, r\.settings, '', r\.weak\.map\(\(c\) => S\.WEAKEN_TEXT\[c\] \|\| c\)\)/);

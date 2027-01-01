@@ -193,7 +193,7 @@ function TestModal({ cred, rmaAgents, onClose }) {
   const s = res ? resultSummary(res) : null;
   return (
     <Modal title={`연결 테스트 — ${cred.name} (${cred.username})`} onClose={onClose} width={720}>
-      <div className="muted" style={{ fontSize: 12 }}>선택한 법인의 RMA 가 대상 서버에 이 계정으로 SSH 접속해 <code>echo RMA-CRED-OK; id -un; uname -n</code> 을 실행합니다. 비밀은 브로커로 RMA 메모리에만 전달됩니다. 엣지 <code>RMA_ALLOW_SSH=true</code> 가 필요합니다.</div>
+      <div className="muted" style={{ fontSize: 12 }}>선택한 법인의 RMA 가 대상 서버에 이 계정으로 SSH 접속해 <code>echo RMA-CRED-OK; id -un; uname -n</code> 을 실행합니다. 비밀은 브로커로 RMA 메모리에만 전달됩니다. 엣지 <code>RMA_ALLOW_SSH=true</code> 가 필요합니다. 이 계정 · 대상의 예약 SSH 점검이 인증 거부로 멈춰 있으면 그 점검이 멈춘 RMA 인스턴스에서 접속하고, 통과하면 다음 주기부터 다시 점검합니다(멈춘 인스턴스가 더 있으면 같은 시험을 한 번씩 이어서 합니다).</div>
       <div className="flex gap wrap" style={{ marginTop: 8, alignItems: 'flex-end' }}>
         <label>법인(RMA)<br /><Select className="input" value={agent} onChange={(e) => setAgent(e.target.value)}>{candidates.map((a) => <option key={a.agent} value={a.agent}>{a.agent}{a.online ? '' : ' (오프라인)'}{a.allowSsh ? '' : ' (SSH 미허용)'}</option>)}</Select></label>
         <label>대상 호스트<br /><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="10.10.1.5" /></label>

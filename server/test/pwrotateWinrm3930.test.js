@@ -99,8 +99,8 @@ test('WinRM 통로 — 로그인 계정 자신을 바꾼다: 이전 값 · 새 �
   assert.deepEqual(chg.stdin.split('\r\n').filter(Boolean).map(unb64), [OLD, NEW]);
   assert.ok(W.st.auths.every((a) => a === 'ok'), '거부된 인증이 없다(계정 잠금 횟수 0)');
   // 검증(회차 뒤): 새 값은 통과, 이전 값은 '모름'(거부를 값 틀림으로 단정하지 않는다)
-  assert.equal(await ch.validate(target(W), 'Administrator', NEW), 'ok');
-  assert.equal(await ch.validate(target(W), 'Administrator', OLD), 'unknown');
+  assert.equal((await ch.validate(target(W), 'Administrator', NEW)).login, 'ok');
+  assert.equal((await ch.validate(target(W), 'Administrator', OLD)).login, 'unknown');
 });
 
 test('WinRM 통로 — 틀린 후보는 한 번만 보내고 거부로, 승인되지 않은 인증서는 비밀번호를 보내기 전에 멈춘다', async (t) => {
@@ -205,7 +205,7 @@ test('WinRM 통로 — 로그인 계정 값이 바뀐 뒤의 호출은 새 값�
   // 겹쳐 연 로그인(검증용)이 닫혀도 먼저 연 로그인으로 되돌아간다 — 다른 계정의 확인이 그 안에서 돈다(그 계정으로 직접 로그인하지 않는다)
   const s2 = (await ch.open(tg, 'Administrator', OLD)).session;
   await s2.close();
-  assert.equal(await ch.validate(tg, 'opsadmin', OPS_OLD), 'ok');
+  assert.equal((await ch.validate(tg, 'opsadmin', OPS_OLD)).login, 'ok');
   assert.ok(W.st.commands.every((c) => c.user === 'Administrator'), JSON.stringify(W.st.commands.map((c) => c.user)));
   // 자신을 바꾼 뒤: rekey 를 해야 다음 호출이 인증된다(옛 값으로 다시 보내면 거부가 쌓인다)
   assert.deepEqual(await s1.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: true });
@@ -220,16 +220,19 @@ test('WinRM 통로 — 로그인 계정 값이 바뀐 뒤의 호출은 새 값�
   assert.equal(W.st.commands.slice(n).every((c) => c.user === 'opsadmin'), true);
 });
 
-test('WinRM 통로 — 변경 호출이 인증 전 · 인증 거부로 끝났으면 미변경(change-error), 로그인 뒤의 실패는 결과 모름', async () => {
+test('WinRM 통로 — 변경 호출이 인증 전 · 인증 거부로 끝났으면 미변경(거부는 auth-reject), 로그인 뒤의 실패는 결과 모름', async () => {
   let mode = 'ok';
   const ch = createWinrmChannel({ _run: async (o) => {
     if (!o.stdin) return { stdout: 'PWR hello\r\n' };
     if (mode === 'reject') throw Object.assign(new Error('x'), { kind: 'auth-rejected' });
+    if (mode === 'connect') throw Object.assign(new Error('x'), { kind: 'connect' });
     throw Object.assign(new Error('x'), { kind: 'session-lost', afterLogin: true });
   } });
-  const s = (await ch.open({ key: 'k', host: '10.0.0.9', port: 5986 }, 'Administrator', OLD)).session;
-  mode = 'reject';
+  const open = async () => (await ch.open({ key: 'k', host: '10.0.0.9', port: 5986 }, 'Administrator', OLD)).session;
+  let s = await open(); mode = 'connect';
   assert.deepEqual(await s.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: false, code: 'change-error' });
-  mode = 'lost';
+  mode = 'reject';
+  assert.deepEqual(await s.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: false, code: 'auth-reject' });
+  s = await open(); mode = 'lost';   // 거부된 값으로는 같은 로그인에서 더 보내지 않는다(반증 A-17) — 새로 연 로그인으로 본다
   assert.deepEqual(await s.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: false, unknown: true });
 });

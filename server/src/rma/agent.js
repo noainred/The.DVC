@@ -39,12 +39,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resilientFetch } from '../util/resilientFetch.js';
-import { buildCommand, parseList } from './commands.js';
+import { buildCommand, commandAllowed, parseList } from './commands.js';
 import { verifyJob, SKEW_MS, verifyScheduleItem, scheduleSignRequired, scheduleSignInstance } from './signing.js';
 import { runCommand, DEFAULT_MAX_OUTPUT } from './exec.js';
 import { pathAllowed } from './testRunner.js';  // 파일 경로 realpath 검사(점검과 같은 판정)
 import { buildTest } from './tests.js';
-import { runTest } from './testRunner.js';
+import { runTest, openSshLogin, sshLoginStopped } from './testRunner.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
 import { envPositive, ENV_INT_MAX } from '../util/envNumber.js'; // 102회차: 별칭(env 객체) 수치도 공용 해석기로
 import { isMainModule } from '../util/isMainModule.js';   // 진입 판정 하나(설치 폴더가 링크면 main 을 부르지 않고 끝 코드 0 으로 끝나던 결함)
@@ -99,6 +99,11 @@ function audit(file, rec) {
 const auditOk = (rec) => audit(env.RMA_AUDIT_LOG, rec);
 const auditFail = (rec) => audit(env.RMA_FAILURE_LOG, rec);
 
+/** 이 엣지가 원격 SSH 실행(ssh-exec — 계정 연결 테스트)을 받는가. 막아 두었으면 연결 테스트로 멈춘 점검을 풀 수 없다. */
+const SSH_TEST_OK = commandAllowed('ssh-exec', POLICY);
+/** 인증 거부로 멈춘 예약 SSH 점검의 저장 계정 · 대상(비밀 없음) — 중앙이 계정 연결 테스트를 이 인스턴스로 보내는 근거다(정지는 인스턴스마다 이 프로세스의 메모리에만 있다). */
+const stoppedLogins = () => (SSH_TEST_OK ? schedule.tests.map((t) => t.args).filter(sshLoginStopped).map(({ credentialId, host, port }) => ({ credentialId, host, port })) : []);
+
 function info() {
   return {
     hostname: os.hostname(), version: VERSION, os: `${os.type()} ${os.release()}`, pid: process.pid, priority: PRIORITY,
@@ -107,6 +112,7 @@ function info() {
     policy: { enabled: POLICY.enabled, disabled: POLICY.disabled, enabledTests: POLICY.enabledTests, disabledTests: POLICY.disabledTests, serviceUnits: POLICY.serviceUnits, allowReboot: POLICY.allowReboot, fileRoots: POLICY.fileRoots, allowSsh: POLICY.allowSsh, sshTargets: POLICY.sshTargets },
     scheduleVersion: schedule.version, scheduledTests: schedule.tests.length, outbox: outbox.length,
     scheduleSigRejected: schedule.tests.filter((t) => t && t.sigIssue).length,   // 결정(56~75) 64 F7: 서명 없음/불일치로 멈춘 script · ssh 점검 수(중앙 화면)
+    sshStops: stoppedLogins(),
     runtime: { longpollMs: runtime.longpollMs, testConcurrency: runtime.testConcurrency },
   };
 }
@@ -167,7 +173,7 @@ export async function handleJob(job, { password = PASSWORD, allowCustom = ALLOW_
   // 메모리로만 받아 spec 에 붙이고, 결과·감사·이력에는 싣지 않는다.
   if (b.native === 'ssh-exec') {
     if (b.args.credentialId) {
-      const cr = await resolveCreds(b.args.credentialId, b.args.host);
+      const cr = await resolveCreds(b.args.credentialId, b.args.host, { fresh: true });   // S11: 사람이 누른 것은 고쳤는지 확인하는 길 — 캐시(최대 10분)의 옛 값으로 답하지 않는다
       if (!cr.ok) { stats.rejected++; auditFail({ kind: 'job', reqId: job.reqId, cmd: b.preset, reason: cr.reason }); return { ok: false, reason: `계정 인출 실패: ${cr.reason}`, rejected: true }; }
       b.creds = cr.secret;
     } else if (job.secret && job.secret.username) {
@@ -184,33 +190,42 @@ export async function handleJob(job, { password = PASSWORD, allowCustom = ALLOW_
       return { ok: false, rejected: true, reason: `경로가 허용 목록(RMA_FILE_ROOTS: ${(policy.fileRoots || []).join(', ')}) 밖입니다 — 심볼릭 링크 포함해 확인하세요.` };
     }
   }
+  // S11: 수동 SSH 실행은 막지 않고 결과만 예약 점검의 정지에 반영한다(통하면 풀림 · 저장 계정이 거부되면 예약 점검이 같은 값을 또 보내지 않음)
+  const login = b.native === 'ssh-exec' ? await openSshLogin(b.args, b.creds, { manual: true }) : null;
   stats.active++;
   try {
-    const r = await exec(b, { maxOutput: MAX_OUTPUT });
+    const r = await exec(b, { maxOutput: MAX_OUTPUT, onLogin: login?.passed });
+    if (login?.settle(r) === 'rejected') forgetCreds(b.args.credentialId, b.args.host);
     stats.performed++;
     (r.ok ? auditOk : auditFail)({ kind: 'job', reqId: job.reqId, cmd: b.preset, args: b.args, ok: r.ok, exitCode: r.exitCode, durationMs: r.durationMs, reason: r.reason });
     if (r.restartSelf) restartAfterPost = true;
     return { ...r, cmd: b.preset, argv: b.argv || null, instance: INSTANCE };
-  } finally { stats.active--; }
+  } finally { stats.active--; login?.settle(); }
 }
 
 // ── 계정 브로커(v2.419) — 중앙 /rma-credential 에서 받아 메모리에만 잠시 보관(파일 저장 금지) ──
 // 102회차: 예전 `Math.max(0, Number(…) || 10분)` 은 Infinity 면 **받은 비밀을 메모리에 영원히** 두어 중앙에서 바꾼 · 회수한 계정을 계속 썼다(음수는 캐시 꺼짐).
 const CRED_CACHE_MS = envPositive(env.RMA_CRED_CACHE_MS, 10 * 60_000, { max: ENV_INT_MAX });
-const credCache = new Map(); // `${id}|${host}` → { at, secret, name }
-export async function resolveCreds(credentialId, host) {
-  const key = `${credentialId}|${String(host).toLowerCase()}`;
-  const c = credCache.get(key);
+const credCache = new Map(); // `${id}|${host}` → { at, asked, secret, name }
+let credAsked = 0;           // 인출을 물은 차례
+const credKey = (credentialId, host) => `${credentialId}|${String(host).toLowerCase()}`;
+/** S11: 거부된 자격은 캐시에서 버린다 — 거부된 뒤 곧바로 저장 계정을 고쳤으면 다음 주기에 받는다. 그 뒤로 멈춰 있는 동안에는 캐시를 그대로 쓴다(인출마다 중앙 감사 로그에 한 줄이 남고 분당 상한이 있다). */
+const forgetCreds = (credentialId, host) => { credCache.delete(credKey(credentialId, host)); };
+export async function resolveCreds(credentialId, host, { fresh = false } = {}) {
+  const key = credKey(credentialId, host);
+  const c = fresh ? null : credCache.get(key);
   // 반증 11g 참고 7: 한쪽 비교면 시계가 뒤로 간 만큼 중앙에서 바꾼 · 회수한 자격을 계속 썼다(102회차의 '최대 10분' 이 역행 때 무너짐) — 창 안만
   if (c && inRetryWindow(Date.now(), c.at + CRED_CACHE_MS, CRED_CACHE_MS)) return { ok: true, secret: c.secret, name: c.name, cached: true };
+  const asked = (credAsked += 1);
   try {
     const r = await resilientFetch(`${CENTRAL_URL}/api/central/rma-credential`, {
       method: 'POST', headers: headers(), body: JSON.stringify({ agent: AGENT, instance: INSTANCE, credentialId, host }), timeoutMs: 20_000, retries: 1,
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.ok) return { ok: false, reason: body.reason || `HTTP ${r.status}` };
-    credCache.set(key, { at: Date.now(), secret: body.secret, name: body.name });
-    return { ok: true, secret: body.secret, name: body.name };
+    // 나중에 물은 답이 먼저 와 있으면 그것을 쓴다 — 그 사이에 저장 계정을 고쳤으면 늦게 온 이 답이 옛 값이다(이미 거부된 비밀번호를 '바뀐 자격' 으로 보고 한 번 더 보냈다 — 재현)
+    const had = credCache.get(key); const use = had?.asked > asked ? had : { at: Date.now(), asked, secret: body.secret, name: body.name }; credCache.set(key, use);
+    return { ok: true, secret: use.secret, name: use.name };
   } catch (e) { return { ok: false, reason: e.message }; }
 }
 setInterval(() => { const now = Date.now(); for (const [k, v] of credCache) if (!inRetryWindow(now, v.at + CRED_CACHE_MS, CRED_CACHE_MS)) credCache.delete(k); }, 60_000).unref?.();   // 역행해도 비운다
@@ -264,7 +279,7 @@ export function applySchedule(sch, { fresh = true, now = Date.now(), password = 
   //   그 점검이 영원히 멈췄다(보류에 시한 없음 — 재현). SKEW_MS 뒤 첫 폴에서 한 번 다시 받는다(scheduleAssignKeyForPoll). HMAC 은 맞는 항목만 —
   //   서명 없음 · 불일치는 중앙 비밀번호를 고치면 assignKey(:k 지문)가 바뀌어 다시 내려간다.
   const windowOnly = fresh && !!password && tests.some((t) => t.sigIssue && verifyScheduleItem(password, AGENT, t, { now, checkWindow: false, instance: scheduleSignInstance(INSTANCE) }).ok);
-  schedule = { version: Number(sch.version) || 0, assignKey: refetch ? '' : String(sch.assignKey || ''), tests, refetchAt: windowOnly ? now + SKEW_MS : 0 };
+  schedule = { version: Number(sch.version) || 0, assignKey: refetch ? '' : String(sch.assignKey || ''), tests, refetchAt: windowOnly ? now + SKEW_MS : 0 }; leftover = [];
   const ids = new Set(tests.map((t) => t.id));
   for (const id of [...nextRun.keys()]) if (!ids.has(id)) nextRun.delete(id);
   for (const t of tests) if (!nextRun.has(t.id)) nextRun.set(t.id, Date.now() + Math.floor(Math.random() * Math.min(30_000, (Number(t.intervalSec) || 300) * 1000)));
@@ -278,6 +293,22 @@ function pushOutbox(r) {
   if (outbox.length > OUTBOX_MAX) outbox.splice(0, outbox.length - OUTBOX_MAX);
 }
 
+/*
+ * 동시 점검 칸(v3.141) — 같은 계정의 앞선 SSH 로그인을 기다리는 점검은 그동안 칸을 내놓고, 접속하러 갈 때 다시 받는다. 쥐고 기다리면 답이 없는 서버 · 로그인이 느린 서버의 점검들이
+ *   칸을 다 차지해 다른 서버의 점검이 밀린다(재현 — 답이 없는 서버의 점검 여섯: 다른 서버의 점검이 15초 → 25초). 함께 도는 수(칸을 쥔 것)는 늘 상한 안이다.
+ */
+let parked = 0;        // 돌고 있는 점검 가운데 칸을 내놓은 것
+const lane = [];       // 칸을 다시 받으려고 줄 선 것(먼저 온 것부터)
+let leftover = [];     // 이번 틱에 칸이 없어 시작하지 못한 점검 — 내놓은 칸은 다음 틱(5초)을 기다리지 않고 이것이 받는다
+const freeSlots = () => Math.max(0, runtime.testConcurrency - (running.size - parked));
+const nextInLane = () => { while (lane.length && freeSlots()) { parked -= 1; lane.shift()(); } };
+async function park(wait) {
+  parked += 1; nextInLane();
+  while (leftover.length && freeSlots()) runOne(leftover.shift());
+  await wait;
+  await new Promise((go) => { lane.push(go); nextInLane(); });
+}
+
 async function runOne(t) {
   if (running.has(t.id)) return;
   running.add(t.id);
@@ -289,7 +320,8 @@ async function runOne(t) {
     else if (t.sigIssue) { r = { status: 'unknown', reply: String(t.sigIssue), durationMs: 0 }; auditFail({ kind: 'test', id: t.id, test: t.test, reason: 'schedule-signature' }); }
     else {
       const b = buildTest(t.test, t.args || {});
-      r = b.ok ? await runTest(b, { fileRoots: POLICY.fileRoots, allowCustom: ALLOW_CUSTOM, resolveCreds, allowSsh: POLICY.allowSsh, sshTargets: POLICY.sshTargets }) : { status: 'unknown', reply: b.issue, durationMs: 0 };
+      r = b.ok ? await runTest(b, { fileRoots: POLICY.fileRoots, allowCustom: ALLOW_CUSTOM, resolveCreds, allowSsh: POLICY.allowSsh, sshTargets: POLICY.sshTargets, sshTest: SSH_TEST_OK, credCacheMs: CRED_CACHE_MS, park }) : { status: 'unknown', reply: b.issue, durationMs: 0 };
+      if (r.sshRejected) { forgetCreds(b.args.credentialId, b.args.host); log(`SSH 점검 ${t.id} — ${b.args.host}:${b.args.port} 로그인이 거부되어 이 자격의 예약 로그인을 멈춥니다(저장 계정을 고치면 자동으로 다시 점검)`); }
     }
     stats.testsRun++; if (r.status === 'bad' || r.status === 'unknown') stats.testsFailed++;
     pushOutbox({ id: t.id, test: t.test, name: t.name || '', status: r.status, reply: r.reply, value: r.value ?? null, at: Date.now(), durationMs: r.durationMs, instance: INSTANCE });
@@ -298,13 +330,14 @@ async function runOne(t) {
   } finally {
     running.delete(t.id);
     nextRun.set(t.id, Date.now() + Math.max(30, Number(t.intervalSec) || 300) * 1000);
+    nextInLane();
   }
 }
 
 /** 기한이 된 점검을 동시성 상한 안에서 실행(HostMonitor 'Do not start more than N tests' 대응). */
 export async function tickSchedule(now = Date.now()) {
   const due = schedule.tests.filter((t) => t.enabled !== false && (nextRun.get(t.id) || 0) <= now && !running.has(t.id));
-  const slots = Math.max(0, runtime.testConcurrency - running.size);
+  const slots = freeSlots(); leftover = due.slice(slots);
   await Promise.all(due.slice(0, slots).map((t) => runOne(t)));
   return { due: due.length, started: Math.min(due.length, slots) };
 }

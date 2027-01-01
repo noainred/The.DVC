@@ -10,7 +10,7 @@
  *  · 확인할 서버가 없거나(새 비밀번호 · 재시작 직후 — 통한 기록은 메모리에만 있다) 세 대까지 물어도 닿지 않으면 예전 그대로 계정을 멈춘다. 닿지 않은 서버에는 비밀번호가 나가지 않는다.
  *    주소가 바뀐 서버 · 거부한 장비와 주소가 같은 등록 · 정비 창(수집 중단) 안의 서버로는 가지 않고, 통한 뒤에 닿지 않은 적이 있는 서버는 뒤로 민다. 셋째는 차례의 가운데에서 고른다(이웃한 서버들이 함께 꺼졌을 때 · KR1-7).
  *  · 확인하는 동안 그 계정으로 가는 접속은 문(accountGate)에서 기다린다(confirmOf). 거부한 서버로 가는 접속은 그 거부의 판정이 끝날 때까지 기다린다(judgingOf).
- *  · 답을 주지 않은 서버는 30분 쉰다(hungAt — 폴러가 본 것도 사람이 누른 것도). 쉬지 않으면 그 서버가 다음 주기의 첫 접속이 되어, 다른 서버의 성공이 셈을 지우기 전에 셋이 찬다(K-R2-1).
+ *  · 답을 주지 않은 서버는 30분 쉰다(hungAt — 폴러가 본 것도 사람이 누른 것도 · 여럿이 함께 나가는 동안에는 두 번 이어 그럴 때 — noteSent). 쉬지 않으면 그 서버가 다음 주기의 첫 접속이 되어, 다른 서버의 성공이 셈을 지우기 전에 셋이 찬다(K-R2-1).
  *  · 거부한 서버는 그 비밀번호 판 동안 다시 시도하지 않는다. 푸는 것은 사람뿐이다(그 서버로 로그인이 통함 · ‘다시 시도’).
  *  처음 판은 ‘다음에 수집되는 서버가 확인해 주기를’ 기다렸다(확인 대기). 대기가 주기 사이로 길게 열려 있어 늦게 온 결과 · 사람이 다시 누른 것 · 긴 주기와 뒤섞였다(반증 G1-1 · 4 · 5 · 6 · R2-1 · R3-1 …) — **기다리는 상태를 다시 만들지 말 것.**
  * 늦게 온 결과: 로그인을 보내기 직전에 번호(loginStart)를 받고, 거부에도 번호를 매긴다. **거부보다 먼저 시작한 성공은 그 뒤의 형편을 말해 주지 않는다** — 거부 기록을 지우지도, 정지를 풀 근거가 되지도 않는다(noteOk). 번호가 없는 성공도 같다.
@@ -24,6 +24,7 @@ import { accountById, accountSecretVersion, loginNameOf } from '../bmusage/onboa
 import { bmServerRawOf, registryLoadError } from '../bmstor/registry.js';
 import { nextLoopTurn } from '../util/timeSlice.js';
 import { askable, confirmLogin, maintNow } from './loginOnce.js';
+import { SERVER_SENT_HOLD_MS } from './credGate.js';   // 쉬는 시간의 정의는 하나(이 서버만의 비밀번호도 같다)
 
 export const CONFIRM_KEEP_MS = 24 * 3_600_000;
 /** 확인하러 가 보는 서버 수의 끝 — 닿지 않으면(비밀번호가 나가지 않았다) 다음 서버로 간다. 닿기까지는 대마다 HELLO_MS(loginOnce)까지만 기다린다(평소 오래 걸리던 서버는 그만큼 더) — 그동안 그 계정의 접속이 수집 자리를 쥐고 기다린다(K-R2-3). */
@@ -32,7 +33,7 @@ const LOOK_SLICE_MS = 10;   // 확인할 서버를 찾는 한 토막 — 등록�
 /** 그 비밀번호 판으로 **성공을 보지 못한 채** 나간 수의 끝 — 답을 못 받은 로그인 · 거부 · 확인 로그인을 합친다(서버 · 주기 · 기능 무관). 이르면 계정을 멈춘다. */
 export const SENT_STOP_TOTAL = 3;
 const SENT_KEEP_MS = 6 * 3_600_000;
-export const SERVER_SENT_HOLD_MS = 30 * 60_000;
+export { SERVER_SENT_HOLD_MS };
 const VERSIONS_KEPT = 3;   // 비밀번호를 바꾼 직후에는 옛 판으로 나갔던 접속의 결과가 섞여 돌아온다
 // 정지 기록을 쓰지 못했을 때(디스크 오류 · 상한)만 쓰는 메모리 정지 — 1시간. 쓰기가 성공하면 상태 파일이 진실이다(정지 풀기는 그쪽에서).
 //   2회차 반증 H1: 만료된 항목이 남아 있으면 다음 거부 때 다시 걸지 않아 1시간 뒤 N대 모두에 틀린 비밀번호가 갔다 — 만료를 함께 본다(memStopped).
@@ -40,7 +41,7 @@ const VERSIONS_KEPT = 3;   // 비밀번호를 바꾼 직후에는 옛 판으로 
 const MEM_STOP_MS = 3_600_000;
 let clock = () => Date.now();
 let seq = 0;
-/** 계정 → Map(판 → { ok: Map(서버 → { at: 마지막으로 통한 시각, via: 그때의 통로, addr: 그때의 접속처, n: 그 로그인의 번호, miss: 그 뒤에 닿지 않았다, took: 로그인까지 걸린 시간(ms) }), refused: Map(서버 → 거부를 본 번호), late: Map(서버 → 거부된 로그인을 **보낸** 번호 가운데 가장 큰 것 · 모르면 거부를 본 번호 — refused 와 함께 생기고 함께 없어진다), last: 마지막 거부 · 정지의 번호, shut: 지난 일로 버린 거부를 본 번호(동시 수집의 빠른 길만 닫는다), okLast: 가장 늦게 시작해 통한 로그인의 번호, sent: { starts: 답을 못 받은 로그인의 번호들, at, epoch }, hung: Map(서버 → { n, at, epoch } — 답을 주지 않아 쉬는 서버), mem, confirm, judging: Map(서버 → 판정이 끝나면 풀리는 약속), valued: Map(서버 → 일괄 변경이 이 비밀번호로 맞추고 확인한 로그인의 번호) }) — 최근에 본 판이 뒤 */
+/** 계정 → Map(판 → { ok: Map(서버 → { at: 마지막으로 통한 시각, via: 그때의 통로, addr: 그때의 접속처, n: 그 로그인의 번호, miss: 그 뒤에 닿지 않았다, took: 로그인까지 걸린 시간(ms) }), refused: Map(서버 → 거부를 본 번호), late: Map(서버 → 거부된 로그인을 **보낸** 번호 가운데 가장 큰 것 · 모르면 거부를 본 번호 — refused 와 함께 생기고 함께 없어진다), last: 마지막 거부 · 정지의 번호, shut: 지난 일로 버린 거부를 본 번호(동시 수집의 빠른 길만 닫는다), okLast: 가장 늦게 시작해 통한 로그인의 번호, sent: { starts: 답을 못 받은 로그인의 번호들, at, epoch }, hung: Map(서버 → { n, at, seen: 그 답 없음을 본 번호, epoch, rest: 쉬는가 } — 답을 주지 않은 서버 · 통하거나 거부하면 지운다), mem, confirm, judging: Map(서버 → 판정이 끝나면 풀리는 약속), valued: Map(서버 → 일괄 변경이 이 비밀번호로 맞추고 확인한 로그인의 번호) }) — 최근에 본 판이 뒤 */
 const book = new Map();
 
 const SLOW_MS = 7_500;     // 이보다 오래 걸려 통한 서버는 확인할 서버의 뒤로 — 로그인 시한(15초)에 가까운 서버로 물으면 답을 못 받아 전체가 멈춘다. 그런 서버로 물을 때는 닿기까지도 더 기다린다(loginOnce.helloFor). 로그인된 순간을 알리지 않는 곳에서는 수집이 오래 걸린 서버도 든다
@@ -128,6 +129,8 @@ export function noteOk(srv, id, v, started = 0, via = 'ssh') {
   const was = accountRefusedAt(id, v, srv); if (was && !was.unreadable) clearAccountRefused(id, { sids: [sid], version: v, accountName: String(srv?.credAccountName || accountById(id)?.name || ''), why: `${nameOf(srv).slice(0, 80)} 에서 로그인됨` });
   const latest = started > r.last; return { counted: true, latest, open: latest && started > r.shut && !r.confirm };
 }
+/** 이 서버가 이 비밀번호로 마지막에 통한 시각(모르면 0). */
+export const okAt = (id, v, sid) => book.get(id)?.get(v)?.ok.get(sid)?.at || 0;
 /** 이 서버가 이 비밀번호를 받는다고 본 가장 늦은 로그인의 번호(같은 접속처 · 같은 통로의 성공 · 일괄 변경의 확인) — 그보다 먼저 나간 로그인의 거부는 지난 일이다. */
 const passedNo = (r, srv, via) => { const sid = serverIdOf(srv); const ok = r.ok.get(sid); return Math.max(r.valued.get(sid) || 0, ok && ok.addr === addrOf(srv) && ok.via === (via === 'winrm' ? 'winrm' : 'ssh') ? ok.n : 0); };
 /** 이 서버가 거부했다(아직 판정 전). */
@@ -169,20 +172,22 @@ export function noteMiss(srv, id, v, via = 'ssh') { const x = book.get(id)?.get(
 export function dropOk(srv, id, v) { book.get(id)?.get(v)?.ok.delete(serverIdOf(srv)); }
 /**
  * 비밀번호를 보냈는데 답을 받지 못했다(그 서버로는 확인하러 가지 않는다). 옛 비밀번호의 것 · 그보다 늦게 시작한 로그인이 이미 통한 것은 세지 않는다 — 시한이 끝나야 돌아오므로, 돌아온 때로 세면 그 주기의 성공이 모두 앞선 것이 된다.
- * @param {{rest?:boolean}} o  rest — 이 서버를 30분 쉬게 한다(hungAt). 동시 수집의 빠른 길에서는 쉬지 않는다(한 번의 멈춤에 여럿이 함께 답을 못 받는다)
+ * @param {{rest?:boolean, count?:boolean}} o  rest — 이 서버를 30분 쉬게 한다(hungAt). 동시 수집의 빠른 길(false)에서는 한 번으로 쉬지 않는다(한 번의 멈춤에 여럿이 함께 답을 못 받는다) —
+ *   그 서버가 통하지 않은 채 **또** 답이 없으면 쉰다(8E-1 재현: 정상 서버가 먼저 통하면 답 없는 서버에는 주기마다 같은 비밀번호가 갔다). 앞의 답 없음을 알기 전에 나간 것(다른 폴러와 함께)은 한 번으로 본다 ·
+ *   count — 계정 합에 센다(빠른 길은 창마다 한 번 — accountGate)
  * @returns {number} 성공 없이 이어진 수(서버 · 주기 무관)
  */
-export function noteSent(srv, id, v, started = 0, { rest = true } = {}) {
+export function noteSent(srv, id, v, started = 0, { rest = true, count = true } = {}) {
   if (!isCurrent(id, v)) { dropOk(srv, id, v); return 0; }
   const r = rec(id, v); const n = started || loginStart(); if ((r.ok.get(serverIdOf(srv))?.n || 0) > n) return sentCount(id, r);   // 그 뒤에 시작한 로그인이 이 서버에 이미 통했다 — 늦게 돌아온 옛 답이다(쉬게 하지도, 근거를 버리지도 않는다)
-  dropOk(srv, id, v); if (rest) r.hung.set(serverIdOf(srv), { n, at: clock(), epoch: accountResumeEpoch(id) }); if (r.okLast > n) return sentCount(id, r);
+  const sid = serverIdOf(srv); const was = r.hung.get(sid);
+  dropOk(srv, id, v); r.hung.set(sid, { n, at: clock(), seen: loginStart(), epoch: accountResumeEpoch(id), rest: rest || (!!was && (was.rest || n > was.seen)) }); if (!count || r.okLast > n) return sentCount(id, r);
   r.sent = { starts: [...(sentCount(id, r) ? r.sent.starts : []), n], at: clock(), epoch: accountResumeEpoch(id) }; return r.sent.starts.length;
 }
 /** 이 서버가 답을 주지 않아 쉬는 중인가 — 비밀번호 판과 정지 풀기 세대에 묶인다(새 비밀번호를 넣거나 사람이 풀면 다시 붙는다). */
 export function hungAt(id, v, sid) {
-  const r = book.get(id)?.get(v); const m = r?.hung.get(sid); if (!m) return false; const age = clock() - m.at;
-  if (age >= 0 && age < SERVER_SENT_HOLD_MS && m.epoch === accountResumeEpoch(id)) return true;
-  r.hung.delete(sid); return false;
+  const m = book.get(id)?.get(v)?.hung.get(sid); if (!m?.rest) return false; const age = clock() - m.at;
+  return age >= 0 && age < SERVER_SENT_HOLD_MS && m.epoch === accountResumeEpoch(id);   // 쉰 뒤에도 적어 둔다 — 통하지 않은 채 또 답이 없으면 바로 다시 쉰다
 }
 /** 사람이 다시 시도하게 했다 — 그 서버들의 쉼을 푼다(다음 수집이 바로 붙는다). */
 export const wake = (id, v, sids) => { const r = book.get(id)?.get(v); for (const sid of sids) r?.hung.delete(sid); };
@@ -213,7 +218,7 @@ export function stopAccount(id, v, o) {
  * 로그인이 거부됐다 — 이 서버만의 일로 둘 것인가, 계정을 멈출 것인가. **정하고 기록까지 한다.** 확인할 서버가 없으면 첫 await 전에 끝난다(기다리지 않는 호출부에도 정지가 바로 선다).
  * @returns {Promise<{verdict:'here'|'stop'|'old', stopped?:boolean, by?:string}>} here = 이 서버만 멈췄다(by = 같은 비밀번호로 통한 서버 — 이미 멈춰 있던 서버를 사람이 다시 눌러 봤으면 없다) ·
  *   old = 지난 일이다(옛 비밀번호의 거부 · 일괄 변경이 이 비밀번호로 맞추기 전에 나간 로그인 · 더 늦게 나간 로그인이 그 서버에 이미 통했다) — 기록하지 않는다
- * @param {{started?:number, via?:''|'ssh'|'winrm', feature?:string, accountName?:string}} o via — 거부된 통로: 다른 통로로 통한 것은 이 거부를 지난 일로 만들지 않는다(WinRM 은 비밀번호가 맞아도 권한이 없으면 같은 거부를 준다)
+ * @param {{started?:number, via?:''|'ssh'|'winrm', feature?:string, accountName?:string, unsent?:boolean}} o unsent — 비밀번호를 보내지 않은 거부다(loginMark.wasPwUnsent): 그 비밀번호의 판정이 아니므로 다른 서버로 확인하지도 계정을 멈추지도 않고 이 서버만 멈춘다(7E-2) · via — 거부된 통로: 다른 통로로 통한 것은 이 거부를 지난 일로 만들지 않는다(WinRM 은 비밀번호가 맞아도 권한이 없으면 같은 거부를 준다)
  */
 export function judgeRefusal(srv, id, v, o = {}) {
   if (!isCurrent(id, v)) return Promise.resolve({ verdict: 'old' });
@@ -227,10 +232,11 @@ export function judgeRefusal(srv, id, v, o = {}) {
 }
 /** 거부 하나에 확인 하나를 더 보내면 끝을 넘는가 — 그러면 확인하지 않고 멈춘다. */
 const spent = (id, r) => sentCount(id, r) + 2 > SENT_STOP_TOTAL;
-async function judge(srv, id, v, r, { started = 0, feature = '' }) {
+async function judge(srv, id, v, r, { started = 0, feature = '', unsent = false }) {
   const base = { server: nameOf(srv), feature, ...(srv?.credAccountName ? { accountName: String(srv.credAccountName) } : {}) };
   const known = () => { const st = stopOf(id, v); return st ? stopAccount(id, v, base) : accountRefusedAt(id, v, srv)?.at > 0 ? { verdict: 'here' } : null; };   // 상태 파일을 못 읽으면 묻지도 않고 멈춘다(메모리)
   let k = known(); if (k) return k;
+  if (unsent) return setAccountRefused(id, [srv], { version: v, feature, accountName: base.accountName || accountById(id)?.name || '' }).ok ? { verdict: 'here' } : stopAccount(id, v, base);   // 적지 못하면 아래와 같다(그 서버를 주기마다 다시 두드리게 된다)
   // 확인하는 로그인보다 먼저 나갔던 접속의 거부 — 그 확인이 이것에도 답한다. 그 뒤에 나간 것(문을 지나지 않는, 사람이 누른 로그인)은 확인이 끝난 다음 새로 묻는다.
   const mine = async (c) => { const x = await c.promise; return x.verdict === 'here' && !accountRefusedAt(id, v, srv)?.at ? { verdict: 'old' } : x; };   // 확인하는 사이 이 서버로 다시 로그인됐으면 적히지 않았다 — ‘이 서버만 멈췄다’ 고 말하지 않는다
   while (r.confirm) { const c = r.confirm; if (started > 0 && started < c.started) { c.servers.push(srv); return mine(c); } await c.promise; k = known(); if (k) return k; }
@@ -261,7 +267,7 @@ async function runConfirm(id, v, r, c, base) {
         if (!w.ok) return stopAccount(id, v, base);   // 적지 못하면 다음 주기에 같은 비밀번호가 다시 나간다
         return stopOf(id, v) ? { verdict: 'stop', stopped: true } : { verdict: 'here', by: nameOf(s) };   // 확인하는 사이 다른 까닭으로 멈췄다(답을 못 받은 로그인이 쌓임) — 멈추지 않았다고 말하지 않는다
       }
-      if (x.kind !== 'auth-rejected' && !x.passwordSent) { noteMiss(s, id, v, via); missed = true; continue; }
+      if ((x.kind !== 'auth-rejected' || x.pwState === 'unsent') && !x.passwordSent) { noteMiss(s, id, v, via); missed = true; continue; }   // 비밀번호를 보내지 않은 거부도 답이 아니다(그 서버의 수집이 다음에 스스로 본다)
       if (leftAccount({ id: sid, credAccountId: id, anySide: true })) continue;   // 묻는 사이 그 서버의 비밀번호만 바뀌었으면(일괄 변경) 답이 아니다. 그 밖의 바뀜(수집을 끔 · 정지)은 받은 답을 바꾸지 않는다
       // 묻는 사이 처음 거부한 서버가 모두 다시 통했다 — 그 거부는 지난 일이고 남은 것은 물어본 서버의 일이다. 답이 없으면 그 서버만 쉬고, 거부면 **같은 확인 안에서** 그 서버의 거부를 다른 서버로 확인한다(방금 통한 서버가 답해 준다).
       //   확인을 끝내고 새로 판정하게 하던 판은 그 사이에 문에서 기다리던 접속이 같은 비밀번호로 먼저 나갔다(재현). 한 번 더 갈 때마다 거부했던 서버가 새로 통해야 하므로 끝이 있다.

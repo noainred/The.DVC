@@ -33,6 +33,8 @@ async function ready(name, rows, accounts = { linuxLogin: ['root'] }, { from = O
 const quiet = async (fn) => { const w = console.warn; const e = console.error; console.warn = () => {}; console.error = () => {}; try { return await fn(); } finally { console.warn = w; console.error = e; } };
 const go = (op) => quiet(async () => { const w = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await w.done; return O.opRow(op.id); }); const re = (op) => quiet(async () => { const v = await R.startVerify(op.id, { re: true }); await v.done; return O.opRow(op.id); });
 const row = (op, t) => db.get('SELECT state, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key); 
+/** 이 회차의 주기 재검증을 지금으로 당긴다 — 다음 단계가 예약을 새로 잡은 때와 같다: 앞 예약의 셈(reverifyFrom · reverifyTries)과 서버마다의 ‘이 예약에서 봤다’(re_at)를 거둔다. 그대로 두면 같은 예약에서 본 서버는 다시 보지 않아(runner.reverifyOpen) ‘같은 값을 또 보내는가’ 를 가리지 못한다. 주기 재검증은 시도 창이 한참 지난 뒤(기본 하루)이므로 지난 일들의 시각도 한 시간 남짓 당긴다 — 창 안에서는 답을 받지 못한 서버를 아예 건너뛴다. */
+const soon = (op) => { for (const tb of ['attempts', 'attempt_holds', 'ledger_hist', 'ledger_stale', 'reverify_sent']) db.run(`UPDATE ${tb} SET ts = ts - 3700000`); db.run('UPDATE ledger SET verified_at = verified_at - 3700000 WHERE verified_at IS NOT NULL'); db.run('UPDATE op_targets SET re_at = NULL WHERE op_id = ?', op.id); db.run("UPDATE ops SET cfg = json_remove(json_set(cfg, '$.reverifyAt', ?), '$.reverifiedAt', '$.reverifyFrom', '$.reverifyTries') WHERE id = ?", Date.now() - 1000, op.id); };
 /** 화면이 보는 것(가려낸 결과를 잠깐 기억하므로 먼저 잊게 한다). */
 const see = async (op) => { U.forgetView(op.id); return (await O.opView(op.id)).unsaved; }; const left = async (op) => (await see(op)).left; const memo = async (op, t) => { U.forgetView(op.id); return (await O.listOpTargets(op.id)).find((x) => x.key === t.key).detail || ''; };
 /** 등록부 파일(기본 — 베어메탈)만 못 쓰는 상태(ENOSPC 흉내). */
@@ -68,7 +70,7 @@ test('U3 · V1 거부된 비밀번호는 한 번만 나간다 — 저장하지 �
   const ts = [add(11), add(13)]; const t = ts[0]; const op = await ready('V1', ts); const undo = regFull(); try { await go(op); } finally { undo(); } assert.equal(await left(op), 2, '전제'); box.set('10.6.0.11|root', 'Elsewhere#1'); const rej = () => sent.filter((x) => x === '10.6.0.11|root|false').length; const b = rej();
   await re(op); assert.equal(row(op, t).state, 'check', '전제 — 원장 값이 거부됐다'); assert.doesNotMatch(await memo(op, t), /확인 안 됨/, '거부는 분명한 답이다 — ‘확인 안 됨’ 이라고 겹쳐 말하지 않는다'); assert.equal(rej() - b, 1); assert.equal(pwOf(t), OLD, '거부된 값을 포탈에 저장하지 않는다'); assert.equal(await left(op), 0, '다른 서버는 저장됐고, 거부된 뒤에는 포탈의 값이 틀렸는지 알 수 없다'); assert.match(await memo(op, t), /거부될 때 포탈에는 바꾼 값이 저장돼 있지 않았습니다/);
   for (let i = 0; i < 3; i += 1) await re(op); assert.equal(rej() - b, 1, '사람이 되풀이해 눌러도');
-  for (let i = 0; i < 2; i += 1) { const c = (await O.opRow(op.id)).cfg; db.run('UPDATE ops SET cfg = ? WHERE id = ?', JSON.stringify({ ...c, reverifyAt: Date.now() - 1000, reverifiedAt: undefined }), op.id); const n = sent.length; await quiet(() => R.tick()); for (let w = 0; w < 200 && (sent.length === n || (await O.opRow(op.id)).status === 'running'); w += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(sent.length > n, '전제 — 주기 재검증이 다른 서버에는 나갔다'); }
+  for (let i = 0; i < 2; i += 1) { soon(op); const n = sent.length; await quiet(() => R.tick()); for (let w = 0; w < 200 && (sent.length === n || (await O.opRow(op.id)).status === 'running'); w += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(sent.length > n, '전제 — 주기 재검증이 다른 서버에는 나갔다'); }
   assert.equal(rej() - b, 1, '주기 재검증'); save(t, { password: 'Elsewhere#1' }); assert.equal(await left(op), 0, '사람이 고쳤다'); assert.equal(pwOf(ts[1]), NEW);
 });
 
@@ -90,9 +92,9 @@ test('U5 · V3 원장에 확정하는 문장이 ‘바꾸기 전 포탈의 값�
   db.run("UPDATE op_targets SET state = 'sent', detail = '' WHERE op_id = ?", op2.id); db.run("UPDATE ops SET status = 'running' WHERE id = ?", op2.id); R._resetRunnerForTest(); await quiet(() => R.recover()); assert.equal(await left(op2), 1, '메모가 없어도 안다');
   await quiet(async () => (await R.startVerify(op2.id)).done); await re(op2); assert.equal(row(op2, t2).state, 'changed'); assert.equal(pwOf(t2), NEW); assert.equal(await left(op2), 0);
   // 저장한 직후 꺼짐(지문만 남음) — 다음 실행이 비운다 · 이미 같은 값이면 메모에 말할 것이 없다
-  db.run('UPDATE ledger SET seen = ? WHERE key = ?', L.seenMark(op.id, 'fp'), t.key); assert.equal(await left(op), 0); await re(op); assert.equal(kept(op, t), true); assert.doesNotMatch(await memo(op, t), /갱신/);
-  // 원장에 확정하지 못한 계정 — 바꾼 값을 모르므로 저장할 것도 없다
-  const t3 = add(12); const op3 = await ready('U5b', [t3]); hooks.change = (x) => { if (x.host === '10.6.0.12') db.run('UPDATE ledger SET plan = NULL, plan_op = NULL WHERE key = ?', t3.key); return null; }; try { await go(op3); } finally { hooks.change = null; } assert.equal(box.get('10.6.0.12|root'), NEW, '전제'); assert.equal(pwOf(t3), OLD, '전제'); assert.equal(await left(op3), 0);
+  db.run('UPDATE ledger SET seen = ? WHERE key = ?', L.seenMark(op.id, 'fp'), t.key); assert.equal(await left(op), 0); db.run("UPDATE op_targets SET detail = '' WHERE op_id = ?", op.id); await re(op); assert.equal(kept(op, t), true); assert.doesNotMatch(await memo(op, t), /갱신/);   // 앞서 저장했다는 메모는 재검증이 지우지 않는다(지난 일이다) — 새로 붙는지만 본다
+  // 바꾸는 사이 예정 값이 원장에서 사라져도 보낸 값으로 확정하고 포탈에도 저장한다 — 서버에 들어간 값을 잃지 않는다
+  const t3 = add(12); const op3 = await ready('U5b', [t3]); hooks.change = (x) => { if (x.host === '10.6.0.12') db.run('UPDATE ledger SET plan = NULL, plan_op = NULL WHERE key = ?', t3.key); return null; }; try { await go(op3); } finally { hooks.change = null; } assert.equal(box.get('10.6.0.12|root'), NEW, '전제'); assert.equal((await L.currentValue(t3.key, 'root')).value, NEW); assert.equal(pwOf(t3), NEW); assert.equal(await left(op3), 0);
 });
 
 /** 키볼트 저장소를 못 읽는 상태로 만들고 되살리는 함수를 돌려준다. */
@@ -127,7 +129,7 @@ test('V5 VM 게스트 — 모아 쓰기가 끝내 실패하면 ‘저장하지 �
 const I = await import('../src/idrac/registry.js'); const INEW = 'Zx9#Sv2026aQwTr7kB'; const IREG = () => path.join(tmp, fs.readdirSync(tmp).find((f) => /^idrac.*\.json$/.test(f)));
 const idracRow = (i) => { const host = `https://10.9.${i >> 8}.${i & 255}`; box.set(k(host, 'root'), OLD); return { ...target(`idrac:v${i}`, `v${i}`, host), kind: 'idrac', family: 'device', channel: 'idrac', port: 443, account: 'root' }; };
 test('V7 · V8 iDRAC — 저장하지 못한 서버가 생기면 그 묶음에서 멈춘다(끝까지 바꾸지 않는다) · 가려내기는 등록부를 한 번만 읽고 양보한다 · 등록부에 못 쓰면 시작하지 않는다', async () => {
-  const N = 300; I.importServers(Array.from({ length: N }, (_, i) => ({ id: `v${i}`, name: `v${i}`, host: `https://10.9.${i >> 8}.${i & 255}`, username: 'root', password: OLD, vcenterId: 'vc1' })), 'merge'); const rows = Array.from({ length: 25 }, (_, i) => idracRow(i)); const F = IREG(); const accounts = { idrac: ['root'], device: 'root' };
+  const N = 300; I.importServers(Array.from({ length: N }, (_, i) => ({ id: `v${i}`, name: `v${i}`, host: `https://10.9.${i >> 8}.${i & 255}`, username: 'root', password: OLD, vcenterId: 'vc1' })), 'merge'); const rows = Array.from({ length: 25 }, (_, i) => idracRow(i)); const F = IREG(); const accounts = { device: 'root' };
   set({ batchSize: 5 }); const op = await ready('V7', rows, accounts, { kind: 'idrac', to: INEW, pilotCount: 25 }); assert.equal((await O.opRow(op.id)).cfg.settings.batchSize, 5); const undo = regFull(F); let o; try { o = await go(op); } finally { undo(); set(); } const changed = () => rows.filter((r) => box.get(k(r.ip, 'root')) === INEW).length;
   assert.equal(changed(), 5, '첫 묶음에서 멈췄다'); assert.match(o.note, /포탈에 저장할 수 없어 멈췄습니다/); assert.equal((await see(op)).again, 5);
   const rf = fs.readFileSync; let reads = 0; fs.readFileSync = (p, ...a) => { if (p === F) reads += 1; return rf(p, ...a); }; try { await U.unsavedOf(await O.opRow(op.id)); } finally { fs.readFileSync = rf; } assert.ok(reads <= 1, `등록부를 ${reads}번 읽었다`);
@@ -215,6 +217,15 @@ test('U6 엣지 쪽 — 재검증은 중앙이 준 지문에 있는 값만 덮�
   save(b, { password: OLD }); const undo = regFull(); try { r = await quiet(() => run(null)); } finally { undo(); } assert.deepEqual(r.unsaved, [{ key: targets[1].key, account: 'root', code: 'write-failed', at: L.edgeMark(markKey, OLD) }]); assert.doesNotMatch(JSON.stringify(r), /Edge#|Person#|Old#/); assert.equal(/Edge#|Old#/.test(JSON.stringify([...seen.values()])), false, '본 값은 지문으로만');
 });
 
+test('U6 한 주소에 줄이 둘인 서버 — 재검증이 **덮은 줄**의 값만 ‘밀어낸 값’ 으로 알린다(7차 재현 — 덮지 않은 줄의 값까지 알리던 판은 중앙이 그것을 지나온 값으로 적어, 다음 재검증이 사람이 넣은 값이나 주소가 겹친 다른 VM 의 하나뿐인 값을 덮었다). 못 적었을 때 알리는 값도 같다', async () => {
+  const markKey = 'mark-key-2'; const M = (v) => L.edgeMark(markKey, v); const edge2 = (t, over) => C.syncEdgeStored({ mode: 'verify', targets: [t], results: [{ key: t.key, state: 'changed', accounts: [{ account: 'root', state: 'changed' }] }], secrets: { [t.key]: { verify: [{ account: 'root', value: 'Edge#New2' }], over: { root: over } } }, enabled: true, markKey });
+  for (const [n, first, second] of [[23, OLD, 'Person#23'], [24, 'Person#23', OLD]]) {
+    const two = [add(n, { password: first }), add(n, { name: `s${n}b`, password: second })]; const t = { key: `bm:central-${n}`, host: `10.6.0.${n}`, port: 22, channel: 'ssh', family: 'linux' }; const [mine, theirs] = first === OLD ? two : [two[1], two[0]]; const own = { key: t.key, account: 'root', at: M(OLD) };
+    const undo = regFull(); let r; try { r = await quiet(() => edge2(t, [M(OLD)])); } finally { undo(); } assert.deepEqual([r.unsaved, r.was, pwOf(mine), pwOf(theirs)], [[{ ...own, code: 'write-failed' }], [], OLD, 'Person#23'], `등록부에 못 씀 · ${n}`);
+    r = await edge2(t, [M(OLD), '']); assert.deepEqual([pwOf(mine), pwOf(theirs), r.unsaved, r.was], ['Edge#New2', 'Person#23', [{ key: t.key, account: 'root', code: 'differs' }], [own]], String(n)); r = await edge2(t, [M(OLD)]); assert.deepEqual([pwOf(theirs), r.unsaved.map((u) => u.code), r.was], ['Person#23', ['differs'], []], '몇 번을 눌러도 덮지 않고 말한다');
+  }
+});
+
 test('U6 옛 엣지(못 적은 서버를 꼽지 못함) — 회차 메모로 알린다 · 중앙 정제는 글자가 아닌 것 · 모르는 까닭 · 상한 밖을 버린다', async () => {
   const { sanitizeEdgeCredSync } = await import('../src/pwrotate/sanitize.js'); const t = target('x:old-1', 'old-1', '10.7.9.1', 'edge:eo'); box.set('10.7.9.1|root', OLD); const stop = edge('eo', (j) => (j.kind === 'precheck' ? [] : null));
   try { const op = await ready('U6 옛', [t]); const o = await go(op); assert.match(o.note, /‘eo’ 가 바꾼 비밀번호를 자기 등록부에 저장하지 못해/); assert.match(o.note, /‘eo’ 저장 계정 — 갱신 0, 건너뜀 0, 실패 1/); assert.equal(await left(op), 0); } finally { stop(); }
@@ -224,7 +235,7 @@ test('U6 옛 엣지(못 적은 서버를 꼽지 못함) — 회차 메모로 알
 });
 
 test('U9 등록부 파일을 바꿀 수 없으면(EPERM · 읽기 전용) — 화면의 판정과 일괄 변경의 문턱이 같은 답을 한다 · 화면 판정은 잠깐 기억하고, 문턱은 언제나 실제로 써 본다', async () => {
-  const t = add(30); const { fileWriteProblem } = await import('../src/util/atomicWrite.js'); const op0 = fs.openSync; const KV = await import('../src/keyvault/index.js'); assert.equal(KV.buildKeyVaultView().bm.writeIssue, null, '전제'); assert.equal(fileWriteProblem(REG, 10), null);
+  const t = light(add(62)); const { fileWriteProblem } = await import('../src/util/atomicWrite.js'); const op0 = fs.openSync; const KV = await import('../src/keyvault/index.js'); assert.equal(KV.buildKeyVaultView().bm.writeIssue, null, '전제'); assert.equal(fileWriteProblem(REG, 10), null);
   let bad = 'EPERM'; fs.openSync = (p, f, ...r) => { if (p === REG && f === 'r+') throw Object.assign(new Error(bad), { code: bad }); return op0(p, f, ...r); };
   try { for (bad of ['EPERM', 'EROFS']) { const r = await C.storeRefusal([t], { accountsOf: () => ['root'] }); assert.equal(r?.code, 'registry-write-failed', bad); assert.match(r.reason, new RegExp(bad)); assert.equal(BM.bmVaultWriteRefusal().code, 'registry-write-failed'); }
     bad = 'EACCES'; assert.equal(await C.storeRefusal([t], { accountsOf: () => ['root'] }), null, '소유자가 아니어도 옆에 쓰고 이름을 바꿀 수 있다 — 폴더 쓰기로 판정한다'); } finally { fs.openSync = op0; }
@@ -322,7 +333,7 @@ test('M 저장 자리의 판정 — 비운 칸(확인한 뒤) · 이전 값을 �
 });
 
 test('M 저장 직전에 다시 본다 — 저장처 사본이 오래됐어도 그 사이 사람이 넣은 값은 덮지 않고, 저장한 것으로 적지도 않는다(베어메탈 · iDRAC · VM · 엣지 배포 사본)', async () => {
-  const t = add(44); const op = await failed('M20', t); save(t, { password: 'Person#8' }); const o = await O.opRow(op.id); const tr = db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key); assert.deepEqual(await U.saveAgain(o, tr, new Set(['root']), async () => [{ where: 'bmstor', account: 'root', state: 'value', value: OLD }]), []); assert.equal(pwOf(t), 'Person#8'); assert.equal(kept(op, t), false); assert.equal((await see(op)).hand, 1);
+  const t = add(44); const op = await failed('M20', t); save(t, { password: 'Person#8' }); const o = await O.opRow(op.id); const tr = db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', op.id, t.key); assert.deepEqual([...await U.saveAgain(o, [{ t: tr, ok: new Set(['root']) }], async () => [{ where: 'bmstor', account: 'root', state: 'value', value: OLD }])], []); assert.equal(pwOf(t), 'Person#8'); assert.equal(kept(op, t), false); assert.equal((await see(op)).hand, 1);
   const only = (rowOf, at) => C.syncStored(rowOf, 'root', 'New#9', { over: new Set([at]) }).then((s) => [s.updated.length, s.skipped.map((x) => x.code).join()]); assert.deepEqual(await only(light(t), OLD), [0, 'changed-meanwhile']); assert.deepEqual(await only(light(t), 'Person#8'), [1, '']); assert.equal(pwOf(t), 'New#9');
   I.addServer({ id: 'm34', name: 'm34', host: 'https://10.8.9.1', username: 'root', password: 'iP#1' }); const ir = { key: 'idrac:m34', host: 'https://10.8.9.1', family: 'device' }; assert.deepEqual(await only(ir, OLD), [0, 'changed-meanwhile']); assert.deepEqual(await only(ir, 'iP#1'), [1, '']);
   G.saveGpuGuestSettings({ enabled: true, vcenters: { vcL: { username: 'root', password: 'gP#1', vms: {} } } }); AG.setAssignedGpuGuest('e9', { enabled: true, vcenters: { vcC: { username: 'root', password: 'cP#1' } } }); const vm = (vc, id) => ({ key: `vm:${id}`, vcenterId: vc, family: 'linux', channel: 'guest', host: '10.8.0.99' });
@@ -363,7 +374,7 @@ test('M 확인하지 못한 것은 0 이 아니다 — 견주다 실패하면 �
 /* ── 열 번째 반증(X = 일괄 변경 6건 · Y = 저장소 7건 — 키가 바뀐 경우는 keyvaultJudge) ── */
 
 /** 주기 재검증을 한 번 돌린다(재검증할 시각이 된 것으로 하고 끝날 때까지 기다린다). */
-const auto = async (...ops) => { db.run("UPDATE ops SET cfg = json_set(cfg, '$.reverifiedAt', 1)"); for (const o of ops) { db.run("UPDATE ops SET cfg = json_remove(json_set(cfg, '$.reverifyAt', ?), '$.reverifiedAt') WHERE id = ?", Date.now() - 1000, o.id); await quiet(() => R.tick()); for (let w = 0; w < 300 && (R.isRunning(o.id) || !(await O.opRow(o.id)).cfg.reverifiedAt); w += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok((await O.opRow(o.id)).cfg.reverifiedAt, '전제 — 주기 재검증이 돌았다'); } };
+const auto = async (...ops) => { db.run("UPDATE ops SET cfg = json_set(cfg, '$.reverifiedAt', 1)"); for (const o of ops) { soon(o); await quiet(() => R.tick()); const ran = async () => (await O.opRow(o.id)).cfg.reverifyTries > 0; for (let w = 0; w < 300 && (R.isRunning(o.id) || !await ran()); w += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(await ran(), '전제 — 주기 재검증이 돌았다'); } };   // 결론이 없는 서버가 남으면 끝(reverifiedAt)이 아니라 다음 예약이 잡힌다
 const hits = (h, a, ok = false) => sent.filter((x) => x === `${h}|${a}|${ok}`).length; const holds = (t) => db.all('SELECT account FROM reverify_sent WHERE key = ? ORDER BY account', t.key).map((r) => r.account);
 const V = (i) => `Zx9#Gen-${i}-2026abc`;
 /** Windows VM 의 게스트 통로 흉내 — 로그인 계정이 아닌 계정은 게스트 작업으로 확인하고, 틀리면 거부가 아니라 ‘모름’ 이다(chGuest.js 와 같다). */
@@ -421,7 +432,7 @@ test('X2 확인하지 못한 까닭을 섞지 않는다 — 접속하지 못해 
   box.set('10.6.0.58|root', 'Hand#6'); await re(op); m = await memo(op, t); assert.match(m, /재검증 확인 안 됨\(svc\) — 로그인할 계정이나 앞 계정에서 멈춰 보내지 않았습니다/); assert.ok(m.startsWith('재검증에서 원장 값이 거부됨'), '거부된 사실이 맨 앞이다(칸이 300자라 뒤는 잘릴 수 있다)'); assert.doesNotMatch(m, /거부됐거나 그 계정의/); assert.deepEqual(holds(t), ['root'], '보낸 값은 로그인할 계정의 것뿐이다');
   // 비밀번호 방식을 받지 않는 서버 — ‘연결 실패’ 나 ‘앞 계정에서 멈춤’ 이 아니라 그 사실을 말한다(로그인할 계정이 거기서 끝나 시작하지 않은 뒤 계정도)
   const t2 = add(59); box.set('10.6.0.59|svc', OLD); const op2 = await ready('X2 방식', [t2], { linuxLogin: ['root'], root: true, extra: ['svc'] }); await go(op2); assert.equal(row(op2, t2).state, 'changed', '전제'); hooks.open = () => ({ login: 'no-password' }); try { await re(op2); } finally { hooks.open = null; }
-  m = await memo(op2, t2); assert.match(m, /재검증 확인 안 됨\(root, svc\) — 서버가 비밀번호 로그인을 받지 않아 보내지 않았습니다\(sshd 설정을 확인하세요\)/); assert.doesNotMatch(m, /전에 멈췄습니다|멈춰 보내지/); assert.deepEqual(holds(t2), []); assert.equal(row(op2, t2).state, 'changed');
+  m = await memo(op2, t2); const { REASONS } = await import('../src/pwrotate/classify.js'); assert.ok(m.includes(`재검증 확인 안 됨(root, svc) — ${REASONS['no-password-login'].replaceAll(' · ', ', ')}`), m); assert.match(m, /계정 잠금/, '잠긴 계정 · 접속 제한도 같은 답이다 — 점검의 사유와 같은 글로 말한다'); assert.doesNotMatch(m, /전에 멈췄습니다|멈춰 보내지/); assert.deepEqual(holds(t2), []); assert.equal(row(op2, t2).state, 'changed');
 });
 
 test('X2 경유할 계정의 값도 확인할 계정과 같은 규칙이다 — 이 회차가 바꾸지 않은 로그인 계정이라도 보낸 뒤 답이 없었으면 자동으로 다시 넣지 않고, 낡음 표지만 남은 값(시도 기록은 정리됨)도 넣지 않는다 · 원장의 값을 못 연 계정은 그렇게 말한다', async () => {
@@ -433,8 +444,10 @@ test('X2 경유할 계정의 값도 확인할 계정과 같은 규칙이다 — 
 
 test('2단계 인증을 요구하는 서버의 재검증 — ‘거부’ 도 ‘답 없음’ 도 아니라고 말하고, 맞다고 한 값이므로 주기 재검증이 계속 본다(설정을 되돌리면 저절로 통과한다). 보내지 않은 계정의 앞 기록은 그대로다', async () => {
   const t = add(70); box.set('10.6.0.70|svc', OLD); const op = await ready('2단계', [t], { linuxLogin: ['root'], root: true, extra: ['svc'] }); await go(op); assert.equal(row(op, t).state, 'changed', '전제');
-  hooks.su = () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); }; try { await re(op); } finally { hooks.su = null; } assert.deepEqual(holds(t), ['svc'], '전제 — svc 는 보낸 뒤 답이 없었다'); let asked = 0; hooks.open = (h, a, say) => { asked += 1; say(); return { login: 'more-auth' }; };
-  try { await re(op); assert.equal(asked, 1); const m = await memo(op, t); assert.match(m, /재검증 확인 안 됨\(root(, svc)?\) — 서버가 비밀번호 말고 다른 인증도 요구해 들어가지 못했습니다\(2단계 인증\)/); assert.doesNotMatch(m, /답을 받지|거부됐거나|거부됨/); assert.equal(row(op, t).state, 'changed'); assert.deepEqual(holds(t), ['svc'], '맞다고 한 root 는 남지 않고, 이번에 보내지 않은 svc 의 앞 기록은 지우지 않는다'); await auto(op); assert.equal(asked, 2, '주기 재검증도 본다'); } finally { hooks.open = null; }
+  hooks.su = () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); }; try { await re(op); } finally { hooks.su = null; } assert.deepEqual(holds(t), ['svc'], '전제 — svc 는 보낸 뒤 답이 없었다'); let asked = 0; hooks.open = (h, a, say) => { asked += 1; say(); return { login: 'more-auth', accepted: true }; };   // accepted = 서버가 그 값을 받아들였다고 밝혔다(partial success)
+  try { await re(op); assert.equal(asked, 1); const m = await memo(op, t); assert.match(m, /재검증 확인 안 됨\(svc\) — 서버가 비밀번호 말고 다른 인증도 요구해 들어가지 못했습니다\(2단계 인증\)/); assert.doesNotMatch(m, /답을 받지|거부됐거나|거부됨/); assert.equal(row(op, t).state, 'changed'); assert.deepEqual(holds(t), ['svc'], '맞다고 한 root 는 남지 않고, 이번에 보내지 않은 svc 의 앞 기록은 지우지 않는다'); await auto(op); assert.equal(asked, 2, '주기 재검증도 본다');
+    // 받아들였다고 밝히지 않은 서버(PAM 이 비밀번호를 받은 뒤 인증번호를 묻는다) — 맞는지 모르고, 넣을 때마다 서버의 실패가 하나씩 쌓인다: 자동으로는 되풀이하지 않는다
+    hooks.open = (h, a, say) => { asked += 1; say(); return { login: 'more-auth' }; }; await re(op); assert.equal(asked, 3); assert.match(await memo(op, t), /재검증 확인 안 됨\(root, svc\) — 서버가 비밀번호 말고 다른 인증도 요구해/); assert.deepEqual(holds(t), ['root', 'svc']); await auto(op); assert.equal(asked, 3, '맞는지 모르는 값을 자동으로 또 보내지 않는다'); } finally { hooks.open = null; }
   await re(op); assert.match(await memo(op, t), /재검증 통과/); assert.deepEqual(holds(t), []);
 });
 
@@ -478,7 +491,7 @@ test('Y1 · Y2 배포 사본을 못 읽을 때 — 계정 둘을 바꾸는 회�
 test('Y5 · Y7 메모와 안내 — 사본에 쓰지 못했으면 ‘갱신 예약’ 이라고 하지 않는다 · 엣지의 거절은 그 저장처를 가리킨다(코드만 받는다 — 모르는 코드 · 옛 엣지는 일반 안내)', async () => {
   const e = { notes: ['저장 계정 갱신 실패(gpu-guest-edge)'], where: new Set(['gpu-guest-edge']) }; assert.equal(U.withNotes('엣지 배포 사본 갱신 예약(gpu-guest-edge) · 저장 계정 갱신(gpu-guest)', e), '저장 계정 갱신 실패(gpu-guest-edge) · 저장 계정 갱신(gpu-guest)');
   const ask = async (extra) => { const p = E.enqueueEdgeJob('ey', 'change', { targets: [{ key: 'y:1' }] }, { targets: {} }); const j = E.takeEdgeJobs('ey', { startAck: true })[0]; E.completeEdgeJob(j.id, 'ey', { ok: false, notStarted: true, code: 'store-refused', reason: '엣지의 원문', ...extra }); return (await p).reason; };
-  assert.match(await ask({ where: 'gpu-guest', why: 'registry-unreadable' }), /그 엣지의 게스트 계정 설정\(gpu-guest\.json\)을 읽지 못했습니다/); assert.match(await ask({ where: 'idrac', why: 'key-changed' }), /iDRAC 등록부\(idrac\.json\)를 암호화 키가 저장할 때의 키와 달라/); for (const x of [{}, { where: 'constructor', why: 'toString' }, { where: { a: 1 }, why: 7 }, { where: 'idrac', why: '<b>' }, { where: 'new-store', why: 'key-changed' }]) { const m = await ask(x); assert.match(m, /그 엣지의 설정 › 키볼트와 디스크 여유를 확인하세요\.$/); assert.doesNotMatch(m, /원문|<b>/); }
+  assert.match(await ask({ where: 'gpu-guest', why: 'registry-unreadable' }), /그 엣지의 게스트 계정 설정\(gpu-guest\.json\)을 읽지 못했습니다/); assert.match(await ask({ where: 'idrac', why: 'key-changed' }), /iDRAC 등록부\(idrac\.json\)를 암호화 키가 저장할 때의 키와 달라/); for (const x of [{}, { where: 'constructor', why: 'toString' }, { where: { a: 1 }, why: 7 }, { where: 'idrac', why: '<b>' }, { where: 'new-store', why: 'key-changed' }]) { const m = await ask(x); assert.match(m, /그 엣지의 설정 › 보안 › 키볼트와 디스크 여유를 확인하세요\.$/); assert.doesNotMatch(m, /원문|<b>/); }
 });
 
 test('Y1 일부 계정만 바뀐 서버(변경됨이 아님) — 엣지가 ‘다르다’ · ‘못 읽었다’ 고 한 계정도 재검증이 다시 묻는다: 안내대로 엣지를 고치면 표시가 지워진다. 거부되면 포탈에 저장하지 못했다고 말하지 않는다', async () => {
@@ -509,7 +522,7 @@ test('Y2 경유할 로그인 계정이 2단계 인증에 막혔던 서버 — �
   for (const exec of ['local', 'edge:ev']) {
     const ip = exec === 'local' ? '10.6.0.75' : '10.7.8.31'; const t = exec === 'local' ? add(75) : target('x:v-1', 'v-1', ip, exec); for (const a of ['root', 'svc']) box.set(k(ip, a), OLD); const stop = exec === 'local' ? () => {} : edge('ev', () => []);
     try { const op0 = await ready(`Y2 앞 ${exec}`, [t], undefined, { to: V(1) }); await go(op0); await quiet(() => R.closeOp(op0.id)); box.set(k(ip, 'svc'), V(1)); const op = await ready(`Y2 ${exec}`, [t], { linuxLogin: ['root'], root: false, loginSelf: false, extra: ['svc'] }, { from: V(1) }); await go(op); assert.deepEqual([row(op, t).state, box.get(k(ip, 'root'))], ['changed', V(1)], '전제 — root 는 경유 계정이다');
-      let asked = 0; hooks.open = (h, a, say) => { asked += 1; say(); return { login: 'more-auth' }; }; try { await auto(op); } finally { hooks.open = null; } assert.equal(asked, 1); assert.match(await memo(op, t), /2단계 인증/); assert.deepEqual(holds(t), [], exec); assert.equal(db.get("SELECT COUNT(*) AS n FROM attempts WHERE key = ? AND account = 'root' AND result NOT IN ('ok', 'reject')", t.key).n, 0, '시도 기록에는 맞음 · 거부만');
+      let asked = 0; hooks.open = (h, a, say) => { asked += 1; say(); return { login: 'more-auth', accepted: true }; }; try { await auto(op); } finally { hooks.open = null; } assert.equal(asked, 1); assert.match(await memo(op, t), /2단계 인증/); assert.deepEqual(holds(t), [], exec); assert.equal(db.get("SELECT COUNT(*) AS n FROM attempts WHERE key = ? AND account = 'root' AND result NOT IN ('ok', 'reject')", t.key).n, 0, '시도 기록에는 맞음 · 거부만');
       const n = sent.length; await auto(op); assert.ok(sent.length > n, '다시 본다'); assert.match(await memo(op, t), /재검증 통과/, exec); } finally { stop(); }
   }
   // 첫 검증(재검증이 아님)에서 막힌 경유 — 시도 기록에는 맞음 · 거부만 남긴다(막힌 것은 어느 쪽도 아니다)

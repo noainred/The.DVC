@@ -1,10 +1,9 @@
-# SSH 공용 접속(`server/src/sshaccess/`, v3.9.0) 불변조건 — 되돌리지 말 것
+# SSH 공용 접속(`sshaccess/`, v3.9.0) 불변조건 — 되돌리지 말 것
 
-설계 `docs/design/ssh-access/README.md`.
-회귀: `server/test/sshAccess390.test.js` · `sshAccessSplit.test.js` · 웹 `web/src/views/sshAccessText.test.js`.
+설계 `docs/design/ssh-access/` · 회귀 `sshAccess{390,Split}` · `sshNoPwLogin3141` · 웹 `sshAccessText`.
 
 - **새 저장소가 아니다**: 키 · 법인 공통 계정 = 7b `bmusage/onboard/keyStore.js`(ssh-keys.json), 서버 = `bmstor/registry.js`(bm-storage.json). 이 폴더는 그 위의 폴더 · 고르기 · 점검 · 상태만 둔다.
-  같은 판정을 두 벌 두지 말 것 — 키를 이 서버 · 기능에 써도 되는가는 `refs.keyPlacementIssue` 하나(정의는 순수 모듈 `bmusage/onboard/placement.js` · 온보딩 분석 · bm-storage 저장 · 회전도 — 4회차 D1), 폴더를 바꾸면 쓰던 곳이 밖이 되는가는 `refs.placementConflicts` 하나(폴더 변경 · 키 회전).
+  같은 판정을 두 벌 두지 말 것 — 키를 이 서버 · 기능에 써도 되는가는 `refs.keyPlacementIssue` 하나(정의 `bmusage/onboard/placement.js` · 온보딩 분석 · bm-storage 저장 · 회전도 — 4회차 D1), 폴더를 바꾸면 쓰던 곳이 밖이 되는가는 `refs.placementConflicts` 하나(폴더 변경 · 키 회전).
 - **접속 자격 해석 순서**(`refs.resolveOsAuth(server, { feature })`): 키 원문 → **법인 사용 중지**(서버 · 공통 계정 · 키 폴더 법인 + 중지 때 적은 서버 id · 접속처) → **폴더** → **허용 기능** → **첫 사용 원문 ↔ 지문 대조**.
   호출부는 기능 id 를 밝힌다(`bm-usage` · `bm-storage` · `disk-audit` — 빈 값은 목록이 있는 키를 못 쓴다). `conn-test` 만 기능과 무관(사용 중지 · 폴더는 넘지 못한다). 폴더 · 기능이 없는 예전 키는 그대로 쓰인다(키 점검이 경고).
   공통 계정의 기본 키는 서버별 폴더 키 · 다른 법인 폴더 키일 수 없다(`keyStore.saveAccount`).
@@ -35,7 +34,7 @@
 
 ## v3.24 서버 접속 1단계 — 계층 지정 · Windows 공통 계정 · 비밀번호 특별 관리(설계 `docs/design/server-access` §4.4 · §4.6)
 
-회귀: `server/test/serverAccess324.test.js` · 웹 `web/src/views/serverAccessText.test.js`.
+회귀 `serverAccess324` · 웹 `serverAccessText`.
 
 - **효력 계정은 `refs.effectiveAccountOf` 하나**(대수 · 막힘 · 되맞춤은 두 쪽을 보는 `accountSides`): 서버 자기 자격(credRef · keyRef · 비밀번호 — `registry.hasOwnCred`)이 있으면 ‘따로 정함’ ·
   없으면 **승인된**(`registry.inheritActive`) 서버만 법인 › OS 종류 → 법인 순 가장 가까운 지정. OS 미지정 서버는 OS 단계를 건너뛴다 · **법인 단계 계정은 OS 계열이 같은 서버에만**(예전 계정 · 미지정 서버 = Linux).
@@ -48,11 +47,11 @@
 - **공통 계정 비밀번호에도** 법인 사용 중지(`account-corp-stopped`) · 허용 기능(`account-feature` — null = 예전 계정 전부) · 서버 OS ↔ 계정 OS(`account-os` — 서버 OS 를 정한 경우만)를 건다.
 - **거부 → 다른 서버로 확인 → 정지**(결정 2026-12-23 · `accountConfirm.test.js`): 판정은 `accountTrust.js` 하나(규칙은 머리말)이고 문(`accountGate`)과 문 밖(`outcome.noteCredOutcome`)이 같은 함수를 쓴다.
   거부를 보면 **그 자리에서** 24시간 안에 통한 다른 서버 한 대에 로그인해 본다(`loginOnce.confirmLogin`). 통하면 **거부한 서버만**(`accountRefused`) · 또 거부 · 보냈는데 모름 · 확인할 서버 없음 · 기록 실패 = **계정 정지**(`accountStops`).
-  정말 틀리면 2번(앞에 답 모름이 하나 있으면 3 · 중앙 · 엣지 따로) — 늘리지 말 것 · ‘확인 대기’ 를 되살리지 말 것 · 통한 근거는 메모리만. 확인한 서버의 이름은 설정 소유자 화면에만. 문 밖 접속은 `passwordSent` · `loggedIn` 도 넘긴다. 답을 안 준 서버는 30분 쉰다(`hungAt`).
+  정말 틀리면 2번(앞에 답 모름이 하나 있으면 3 · 중앙 · 엣지 따로) — 늘리지 말 것 · ‘확인 대기’ 를 되살리지 말 것 · 통한 근거는 메모리만. 확인한 서버의 이름은 설정 소유자 화면에만. 문 밖 접속은 `passwordSent` · `loggedIn` 도 넘긴다.
 - 거부 판정은 **접속 단계 표지**(`rejected`)만(문구 판정 금지). 문을 지난 결과는 `noteCredUse`(기록만), 문 밖 접속은 `await noteCredOutcome` + 보내기 직전의 `loginStart()` — 먼저 나간 로그인의 성공은 뒤 거부를 뒤집지 못한다(`latest`).
-  연결 실패 · 자격 해석이 막은 결과로는 멈추지 않는다. **한 주기 안에서도**: 공통 비밀번호 접속은 `accountGate.gateAccountLogin` 을 지난다(탐침 하나를 본 뒤 · 대기는 장비 시한 밖).
+  연결 실패 · 자격 해석이 막은 결과 · 비밀번호 방식이 없는 서버(`noPwMethod`)로는 멈추지 않는다 · 비밀번호를 안 보낸 거부는 확인 없이 **그 서버만**(`loginMark.js`). **한 주기 안에서도**: 공통 비밀번호 접속은 `accountGate.gateAccountLogin` 을 지난다(탐침 하나를 본 뒤 · 대기는 장비 시한 밖).
   정지 · 거부 기록은 **그 비밀번호 판**(`keyStore.accountSecretVersion` = pwSetAt — 해시를 남기지 않는다)에만: 비밀번호를 넣으면 풀린다. 넘는 해석은 사람이 누른 확인(`ignoreAccountStop` · `ignoreRefused`)과 접속하지 않는 나누기 판정뿐(소스 스윕).
-  **이 서버만의 비밀번호**(등록부 `splits` · v3.130)로 붙는 서버에는 정지를 걸지 않고, 접속하는 사이 그렇게 바뀐 서버의 거부로도 멈추지 않는다(`refs.leftAccount` → `moved`). 공통 비밀번호로 되돌리기는 지우기 직전에 판 · 효력 계정을 다시 보고 그 뒤 await 가 없다 · `splitOfOther` 는 말하기 전용(확인 후보에서 빼지 말 것).
+  **이 서버만의 비밀번호**(등록부 `splits`)로 붙는 서버에는 정지를 걸지 않고, 접속하는 사이 그렇게 바뀐 서버의 거부로도 멈추지 않는다(`refs.leftAccount` → `moved`). 공통 비밀번호로 되돌리기는 지우기 직전에 판 · 효력 계정을 다시 보고 그 뒤 await 가 없다 · `splitOfOther` 는 말하기 전용(확인 후보에서 빼지 말 것).
 - **새 OS 공통 비밀번호는 암호화 정책에서만**(`saveAccount` — `passwords-need-encryption` 409 · 라우트는 OTP 앞에서 `pwVaultFirst`). iDRAC 공통 계정은 복사 방식이라 이 조건 밖.
 - **한 대 먼저 확인**: 지정 저장 · 승인 · 새 비밀번호 저장은 그 계정을 지금 쓰게 되는 서버가 있으면 **그중 한 대로 한 번 로그인**한 뒤에만 쓴다(`loginOnce` — 저장 주소 · 자동 재시도 없음 · 실패면 쓰지 않음).
   승인은 **계정마다 한 대씩**(F6). 옛 7b 계정 화면은 계층 지정 계정의 새 비밀번호를 받지 않는다(`refs.legacyAccountWriteIssue` — F7). 판정 거절은 OTP 앞(`judgeFirst` = 서비스 dryRun — F9).
@@ -61,11 +60,11 @@
 
 ## v3.25 서버 접속 2 · 3단계 — 옮긴 곳
 
-- 코어 `readServer` · 기능 ‘서버 정보’ 불변조건은 `server/src/serverinfo/CLAUDE.md`, WinRM HTTPS + NTLMv2 는 `server/src/winrm/CLAUDE.md`. **서버에 붙어 명령을 돌리는 새 기능은 `readServer` 하나를 부른다**
+- ‘서버 정보’(코어 `readServer`) 불변조건은 `serverinfo/CLAUDE.md`, WinRM 은 `winrm/CLAUDE.md`. **서버에 붙어 명령을 돌리는 새 기능은 `readServer` 하나를 부른다**
   (자격 해석 → 탐침 → 로그인 한 번(비밀번호 한 번 — `singlePasswordAttempt`) → 명령 하나 → 결과 기록 — 이 폴더의 판정을 우회하지 않는다).
-- v3.30 서버 명령 실행(`server/src/servercmd/CLAUDE.md`): 여러 대 일괄 틀은 `batch.js` 하나 · 허용 기능 판정은 `placement.featureBlocked` 하나(키 · 공통 계정 — `EXPLICIT_FEATURES` 는 직접 켠 것만).
+- 서버 명령 실행(`servercmd/CLAUDE.md`): 여러 대 일괄 틀은 `batch.js` 하나 · 허용 기능 판정은 `placement.featureBlocked` 하나(키 · 공통 계정 — `EXPLICIT_FEATURES` 는 직접 켠 것만).
 
-## 점검 1~4회차(2026-11-20) — 상세 `docs/rules/audits.md` · 회귀 `serverAccessHunt{1,2,3,3b}.test.js`
-- 탐침(`accountGate`): 빠른 길은 최근 성공만(집중 모니터링 성공은 집중끼리만 — `okFocus`) · `loggedIn` = 성공 · ‘모름’ 3연속(통로별)이면 이번엔 안 보냄 ·
-  `passwordSent`(보낸 뒤 판정 모름): **성공 없이 3번이면 계정 정지**(서버 · 주기 무관 · 늦게 시작한 성공이 있으면 0) · 그 서버는 30분 쉼(빠른 길에서도) · 빠른 길의 sent 는 빠른 길을 닫고 창마다 한 번.
+## 점검 1~4회차(2026-11-20) — `docs/rules/audits.md` · `serverAccessHunt{1,2,3,3b}`
+- 탐침(`accountGate`): 빠른 길은 최근 성공만(집중 성공은 집중끼리만 — `okFocus`) · `loggedIn` = 성공 · 닿지 않음 3연속(통로별)이면 2분 쉼(비밀번호를 안 보낸 서버는 세지도 지우지도 않음 · 거듭 그러면 그끼리만) ·
+  `passwordSent`(보낸 뒤 모름): **성공 없이 3번이면 계정 정지**(서버 · 주기 무관 · 늦게 시작한 성공이면 0) · 그 서버는 30분 쉼(`hungAt` · 빠른 길 · 단독 비밀번호는 두 번째부터 · ‘지금 수집’ 은 안 쉼) · 빠른 길의 sent 는 그 길을 닫고 창마다 한 번.
 - 키 로그인은 비밀번호 판 정지를 풀지 않는다 · 계정 없는 서버(addrOnly 포함)는 붙지 않는다 · 지정 지우기도 확인 · 정지 해제는 그 판만 · 서버 단독 비밀번호는 서버별 인증 정지 + 폴러 주기마다 일괄 문(R3S-2 — `serverinfo/CLAUDE.md`).

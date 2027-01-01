@@ -23,27 +23,31 @@ import { fetchPower, fetchInventory, loginSingle } from './redfish.js';
 import { testOme } from './ome.js';
 import { expandIpList } from './iprange.js';
 import { bumpFleetRev } from '../insights/fleetRev.js';
-import { removeInventory } from './invCache.js';
+import { getInventory, removeInventory } from './invCache.js';
 import { removeSensorDetail } from './sensorDetailCache.js';
 import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
-import { tagKey } from '../bmusage/commonTag.js'; // 화이트박스 공통 태그(‘To Be Filled By O.E.M.’)는 같은 장비라는 근거가 아니다
+import { tagKey, unitTag } from '../bmusage/commonTag.js'; // 화이트박스 공통 태그(‘To Be Filled By O.E.M.’)는 같은 장비라는 근거가 아니다
 import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 '/' 제거는 선형으로(정규식 /\/+$/ 는 O(n²))
 import { fileUndoPoint } from '../util/fileUndo.js';
 import { heldMark, secretLog } from '../util/sendGuard.js';
+import { octalHost, AMBIGUOUS_HOST_TEXT } from '../util/ipv4.js';
+import { idracAddr } from '../pwrotate/seats.js';
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
 /** 등록이 지워진 때 — 도는 중인 수집 주기가 떠 둔 목록으로 지운 서버에 다시 로그인하지 않게(지운 계정이다). 최근 1시간만 기억한다. */
 const _removedAt = new Map();
 export function removedSince(id, ts) { return (_removedAt.get(String(id)) ?? 0) >= ts; }
+/** 줄의 접속 주소가 바뀐 때 — 그 전에 읽은 인벤토리는 앞 주소의 장비가 한 말이다(provenTag). 메모리에만 둔다: 다시 켜면 그 뒤 첫 수집까지는 앞 장비의 태그를 믿을 수 있다. */
+const _seatAt = new Map();
 function dropDerivedCaches(ids) {
   const now = Date.now();
   for (const [k, at] of _removedAt) if (now - at > 3_600_000 || at > now) _removedAt.delete(k);
   for (const id of ids) {
-    _removedAt.set(String(id), now);
+    _removedAt.set(String(id), now); _seatAt.delete(String(id));
     try { removeInventory(id); } catch { /* best effort */ }
     try { removeSensorDetail(id); } catch { /* best effort */ }
     try { clearSensorSeries(id); } catch { /* best effort */ }
@@ -167,8 +171,10 @@ function* secretSlots(d) { for (const s of Array.isArray(d?.servers) ? d.servers
 
 /** fresh: 옛 목록을 물려받지 않는 저장(전체 교체) — 못 연 암호문도 남기지 않는다. 남기면 원래 키를 되돌렸을 때 교체로 지운 비밀번호가 되살아난다. */
 function saveRegistry(list, { fresh = false } = {}) {
+  const seats = new Map((_regCache?.servers || []).map((s) => [s.id, s.host])); const moved = list.filter((s) => seats.has(s.id) && seats.get(s.id) !== s.host).map((s) => String(s.id));
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 보존본도 없이 덮지 않는다(던진다)
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(fresh ? { servers: list } : keepLostSeals(FILE, { servers: list }, secretSlots)), null, 2), { mode: 0o600 }); // 암호화 모드면 password 봉인 · 지금 키로 못 연 값의 암호문은 그대로 둔다
+  for (const id of moved) _seatAt.set(id, Date.now());
   loadErr.clear(); // v2.743(EDGE-01): 저장이 성공하면 그때부터는 관리자가 다시 만든 목록이 진실이다(형제 등록부와 같다)
   // 방금 쓴 내용으로 캐시 즉시 동기화(다음 읽기의 재파싱 회피). 실패 시 캐시 무효화가 안전.
   try {
@@ -210,13 +216,23 @@ export function matchKeys(entry) {
  *   같은 장비를 다시 만나면 그 장비만의 값을 공통 값으로 덮었다(수집 정지 · 원장과 등록부의 값이 갈림). 그래서 그 변경이 쓴 항목에 표지(pwBy:'rotate')를 남긴다 — 비밀이 아니고, 화면 응답에도 실린다.
  *  · 표지는 **서버 안의 호출이 옵션으로만** 붙인다(본문의 pwBy 는 읽지 않는다 — 사람 · 엣지가 보낸 값으로 붙거나 떨어지지 않게).
  *  · 비밀번호를 다른 값으로 바꾸거나 접속처(주소 · 계정)가 바뀌면 떨어진다. 비밀번호를 주지 않았거나 같은 값이면 남는다.
- *  · 3.123 이하는 이 칸을 모른다 — 그 판으로 되돌려 등록부를 한 번 저장하면 표지가 사라진다(값은 그대로). 중앙은 원장으로 다시 채운다(pwrotate/idracLink.js).
+ *  · 3.129 이하는 이 칸을 모른다 — 그 판으로 되돌려 등록부를 한 번 저장하면 표지가 사라진다(값은 그대로). 중앙은 원장으로 다시 채운다(pwrotate/idracLink.js).
  */
 export const PW_BY_ROTATE = 'rotate';
-/** 스킴 · 기본 포트 · 대소문자 차이를 걷은 접속처(`주소` 또는 `주소:포트`). 못 읽으면 ''. */
+/**
+ * 그 장비가 **스스로 말한** 서비스 태그(소문자 · 모르면 '') — 등록 줄에 적힌 태그와, 수집기가 그 주소의 장비에서 읽은 태그(invCache — 줄의 주소를 고친 뒤에 읽은 것만)가 같을 때만이다. 일괄 변경의 신원(어느 장비의 비밀번호인가)은 이것으로 가른다(예외 하나 — 줄에 저장된 비밀번호가 그 기록의 지금 값이면 같은 장비다: pwrotate/targets.js learnUnits).
+ *   등록 줄의 태그는 사람과 등록 파일이 적은 글자라, 자산 번호를 적은 줄 · 틀린 태그를 바로잡은 줄을 ‘다른 장비가 들어왔다’ 로 읽던 판은 돌고 있는 회차에서 그 서버를 빼고 바꾼 비밀번호를 저장하지 않았다(재현).
+ *   글자 수가 Dell(7) · HPE(10)의 것일 때만 — 태그가 빈 장비는 보드의 일련번호를 답한다(redfish.js systemServiceTag). 엣지에 맡긴 장비는 중앙이 읽은 것이 없어 모른다.
+ */
+export function provenTag(d) {
+  const t = unitTag(d?.serviceTag); if (t.length !== 7 && t.length !== 10) return '';
+  const inv = getInventory(d.id); return t === unitTag(inv?.system?.serviceTag) && (Number(inv.collectedAt) || 0) > (_seatAt.get(String(d.id)) || 0) ? t : '';
+}
+/** 스킴 · 기본 포트 · 대소문자 차이를 걷은 접속처(`주소` 또는 `주소:포트`). 못 읽으면 ''. 0 을 채운 주소는 적은 글자다 — URL 이 푼 주소는 다른 장비의 것이라, 그 장비가 이 줄로 등록된 것이 되어 스캔 · 일괄 등록에서 빠진다. */
 export function endpointKey(host) {
   const h = String(host || '').trim().slice(0, HOST_MAX_LEN);
   if (!h) return '';
+  const x = idracAddr(h); if (octalHost(x?.addr)) return x.port === (x.plain ? 80 : 443) ? x.addr : `${x.addr}:${x.port}`;
   try { const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`); const a = u.hostname.replace(/^\[|\]$/g, '').toLowerCase(); return a && u.port ? `${a}:${u.port}` : a; }
   catch { return ''; }
 }
@@ -227,13 +243,14 @@ export function endpointKey(host) {
  */
 export function namedHostIps(s) {
   const a = s?.type === 'ome' ? '' : endpointKey(s?.host);
-  return !a || a.includes(':') || isIP(a) ? null : (Array.isArray(s.hostNames) ? s.hostNames : []).map((h) => String(h).trim().toLowerCase()).filter((h) => isIP(h));
+  return !a || a.includes(':') || isIP(a) || octalHost(a) ? null : (Array.isArray(s.hostNames) ? s.hostNames : []).map((h) => String(h).trim().toLowerCase()).filter((h) => isIP(h));
 }
 /** 계정 이름 대조(같은 계정인가) — 등록부 · 원장 · 스캔 계정이 대소문자만 달리 적힌 경우를 같은 계정으로 본다. */
 const sameUser = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 /**
  * 공통 값(공통 계정 · 대역 계정 · 일괄 등록)이 들어왔을 때 저장된 비밀번호를 **그대로 두어야** 하는 항목인가 — 일괄 변경이 바꾼 값이고, 같은 장비 · 같은 계정이다.
  *   저장된 값을 지금 열지 못해 비어 보여도 표지가 있으면 둔다(‘값이 없다’ 가 아니다). 주소나 계정이 바뀐 행은 사람이 그 장비의 접속 정보를 새로 정한 것이라 해당하지 않는다.
+ *   서비스 태그가 달라진 행은 해당한다 — 태그를 바로잡은 것인지 장비를 바꾼 것인지 등록부는 모르고, 잃으면 되찾을 수 없는 쪽을 지킨다(장비를 바꾼 것이면 그 장비의 비밀번호를 키볼트에서 넣는다 — 등록 파일이 그렇게 말한다).
  *   서버 등록의 분석(경고)과 적용이 같은 이 함수를 쓴다.
  * @param {object|null} existing 등록 항목 · @param {{host?:string, username?:string}} want 들어온 행(비우면 바꾸지 않는다는 뜻)
  */
@@ -249,13 +266,14 @@ export const dropsSavedPassword = (existing, { host, username } = {}) => !!exist
 export function sameHostAs(existing, host) {
   const has = String(existing?.host || '').trim().slice(0, HOST_MAX_LEN); const want = String(host || '').trim().slice(0, HOST_MAX_LEN); if (!has || !want) return false;
   const of = (h) => { try { const u = new URL(/^https?:\/\//i.test(h) ? h : `${/^http:/i.test(has) ? 'http' : 'https'}://${h}`); return trimTrailingSlashes(u.href); } catch { return ''; } };
-  const a = of(has); return !!a && a === of(want);
+  const a = of(has); const x = idracAddr(has)?.addr; const y = idracAddr(want)?.addr;
+  return !!a && a === of(want) && (x === y || !(octalHost(x) || octalHost(y)));   // 0 을 채운 주소는 적은 글자가 같을 때만 — URL 은 그것을 다른 장비의 주소로 푼다
 }
 
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
 export const HOST_MAX_LEN = 2048;
 /** Validate + normalize an incoming server payload. Returns [entry, error]. pwBy: 비밀번호의 출처(위 ‘비밀번호의 출처’ — 서버 안의 호출만 준다). */
-function normalize(body, existing = null, { pwBy = '' } = {}) {
+function normalize(body, existing = null, { pwBy = '', had = null } = {}) {
   const e = existing ? { ...existing } : {};
   const id = String(body.id ?? e.id ?? '').trim();
   const name = String(body.name ?? e.name ?? '').trim();
@@ -283,7 +301,9 @@ function normalize(body, existing = null, { pwBy = '' } = {}) {
   // 자격증명(Basic/Digest)을 보내므로 등록 = 접속이다. bulkAddByIps·registerScanned 도 importServers
   // → normalize 를 지나므로 여기 한 곳이 전 경로를 덮는다(우회 경로를 만들지 말 것).
   const ssrf = ssrfBlockReason(host);
-  if (ssrf) return [null, `host 거부: ${ssrf}`];
+  if (ssrf) return [null, octalHost(idracAddr(host)?.addr) ? AMBIGUOUS_HOST_TEXT : `host 거부: ${ssrf}`];   // '10.0.0.08' 은 URL 로 읽지 못한다 — 형식이 아니라 채운 0 이 까닭이다
+  // 0 을 채운 칸 · 빠진 칸의 IP 는 접속할 때 다른 장비로 읽힌다. 같은 글자로 이미 있는 주소는 받는다(다른 칸의 저장 · 전체 교체를 막지 않는다). had: 다른 노드(엣지)에 저장할 행이면 그 노드에 이미 있는 주소
+  if (idracAddr(host)?.bad && (had == null ? !loadRegistryShared().some((s) => s.host === host) : testHostKey(had) !== host)) return [null, AMBIGUOUS_HOST_TEXT];
 
   // hostNames: ESXi host name(s) this iDRAC maps to. Accept array or
   // comma/space/newline-separated string. (OME auto-discovers devices, so
@@ -334,10 +354,10 @@ function normalize(body, existing = null, { pwBy = '' } = {}) {
 
 /**
  * 7b 온보딩 — 저장과 같은 규칙의 입력 검증(순수 · 단일 소스 — normalize 를 그대로 부른다). 통과면 null, 아니면 사유.
- * 정규화한 host 도 돌려준다(분석이 기존 항목과 주소를 대조할 때 저장과 같은 꼴로 본다).
+ * 정규화한 host 도 돌려준다(분석이 기존 항목과 주소를 대조할 때 저장과 같은 꼴로 본다). had: 다른 노드(엣지)에 저장할 행이면 그 노드에 이미 있는 주소('' = 없음).
  */
-export function idracInputIssue(body = {}, existing = null) {
-  const [entry, err] = normalize(body, existing);
+export function idracInputIssue(body = {}, existing = null, had = null) {
+  const [entry, err] = normalize(body, existing, { had });
   return err ? { issue: err, host: '' } : { issue: null, host: entry.host };
 }
 
@@ -354,15 +374,32 @@ export function addServer(body) {
 
 /** pwBy: 이 비밀번호를 누가 정했는가(PW_BY_ROTATE = 일괄 비밀번호 변경) — 서버 안의 호출만 준다. 라우트는 본문만 넘긴다(그러면 사람이 넣은 값이다). */
 export function updateServer(id, body, { pwBy = '' } = {}) {
+  const r = updateServers([{ id, body }], { pwBy });   // 검증 · 저장은 묶음과 한 벌이다
+  return r.ok ? r.results[0] : r;
+}
+
+/**
+ * 여러 항목을 **한 번** 쓰기로 고친다(v3.141 — 서버마다 고치면 등록부 전체를 그 수만큼 다시 봉인 · fsync 했다). `removeServersBatch` 의 고치기 짝.
+ * 받을 수 없는 항목(없는 id · 검증 탈락)은 그 항목만 거절하고 나머지는 쓴다. 고칠 것이 없으면 쓰지 않는다. 같은 id 가 여럿이면 차례로 덮는다(뒤엣것이 앞엣것 위에).
+ * 쓰지 못하면 던진다 — 그때는 하나도 반영되지 않았다(파일 · 메모리 모두 옛 값).
+ * @param {Array<{id:string, body:object}>} items body 는 `updateServer` 와 같다(주지 않은 칸은 그대로) · @param {{pwBy?:string}} [o] `updateServer` 와 같다(묶음 전체에 하나)
+ * @returns {{ok:true, results:Array<{ok:true, server:object, droppedSecrets:string[]}|{ok:false, reason:string}>}|{ok:false, code:string, status:number, reason:string}} results 는 받은 순서
+ */
+export function updateServers(items = [], { pwBy = '' } = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;   // 결정(78 남긴 것 ①): '없는 서버' 보다 먼저
   const list = loadRegistry();
-  const idx = list.findIndex((s) => s.id === id);
-  if (idx === -1) return { ok: false, reason: `없는 서버: ${id}` };
-  const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx], { pwBy });
-  if (err) return { ok: false, reason: err };
-  list[idx] = entry;
-  saveRegistry(list);
-  return { ok: true, server: redact(entry), droppedSecrets };
+  const at = new Map(); list.forEach((s, i) => { if (!at.has(s.id)) at.set(s.id, i); });
+  let changed = false;
+  const results = (Array.isArray(items) ? items : []).map(({ id, body } = {}) => {
+    const idx = at.get(id);
+    if (idx === undefined) return { ok: false, reason: `없는 서버: ${id}` };
+    const [entry, err, droppedSecrets] = normalize({ ...body, id }, list[idx], { pwBy });
+    if (err) return { ok: false, reason: err };
+    list[idx] = entry; changed = true;
+    return { ok: true, server: redact(entry), droppedSecrets };
+  });
+  if (changed) saveRegistry(list);
+  return { ok: true, results };
 }
 
 /** 저장된 값이 일괄 변경의 값과 같다고 확인된 항목에 표지를 채운다(한 번에 쓴다 — 표지를 모르던 판이 바꾼 항목). 값은 건드리지 않는다. 채운 수를 돌려준다. */

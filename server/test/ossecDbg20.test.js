@@ -4,11 +4,12 @@ import './_isolateConfig.js';
  *  M1  보내지 않은 more-auth(첫 대화가 비밀번호와 함께 코드를 물음 — 통로 unsent)는 거부 · held 뒤 — 실제로 나간 거부가 '후보 불일치' 로 보이고 held 가 섞이면 acct-held
  *      (결정 '보내지 않은 것은 뒤로'). 보낸 뒤 부분 성공의 more-auth 는 예전처럼 앞선다.
  *  M2  장부 밖 거부(acctOutsideTold 'reject')가 굳은 끊김을 다시 걸 때 끊김 id 를 잇는다 — 붙어 있던 수동 실행은 끝날 때까지 막힌 채(새 id 면 식힘마다 다시 열렸다).
- *  M3  변경 뒤 확인 · 검증에서 su 가 묻지 않으면 root 권한으로 shadow 해시 대조(결정 '해시 대조로 확인') — 같으면 변경됨(su-unasked-hash) · 다르면 거부 · 모르면 예전처럼 검증 대기.
+ *  M3  변경 뒤 확인 · 검증에서 root 권한으로 shadow 해시 대조(결정 '해시 대조로 확인') — 같으면 변경됨 · 다르면 확인 필요 · 모르면 su 로, su 가 묻지 않으면 검증 대기.
+ *      병합(v3.123 엔진): 대조를 su 보다 **먼저** 한다 — su 를 부르지 않으므로 사유 su-unasked-hash · su-unasked-hash-differ 는 이 엔진이 내지 않는다(옛 엣지의 결과로만 온다 — 정제 · 러너는 그대로 읽는다).
  *  L5  주기 재검증(자동 — periodic)은 굳은 끊김 키로 보내지 않는다(결정 '자동은 보내지 않음') — held 갈래 acct-cut-auto · 사람이 누른 실행은 예전처럼 식힘 뒤 한 번.
  *  L1  장부 메모 글에 가운뎃점(' · ')이 없다 — 메모 조각을 그 글자로 잇고 쪼갠다.
  *  L2  NUL 이 든 값은 su · 변경 명령에 넣지 않는다(NUL 하나짜리 값이 묻지 않는 su 에서 '맞은 값' 이 됐다).
- * 가짜 통로 · 가짜 세션 · 장부 시계 주입만 쓴다(서버에 접속하지 않는다).
+ * 가짜 통로 · 가짜 세션 · 장부 시계 주입만 쓴다(서버에 접속하지 않는다). 통로의 답은 합친 통로의 꼴이다: 보냈는가는 언제나 `sent` 로 말하고(예전 `unsent:true` = `sent:false`) · 값을 받아들인 뒤 더 물으면 `accepted:true` · validate 도 글자가 아니라 객체다.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +26,8 @@ const mkCh = (map) => ({
   open: async (_t, account, value) => {
     const l = map[`${account}:${value}`];
     if (l === 'held') return { login: 'held', held: { why: 'acct-cool', until: Date.now() + 60_000 } };
-    if (l === 'more-auth-unsent') return { login: 'more-auth', unsent: true };
+    if (l === 'more-auth-unsent') return { login: 'more-auth', code: 'more-auth', sent: false };
+    if (l === 'more-auth') return { login: 'more-auth', code: 'more-auth', sent: true, accepted: true };
     return { login: l || 'reject' };
   },
   validate: async () => 'unknown',
@@ -42,18 +44,21 @@ test('M1 — 보내지 않은 more-auth 는 거부 · held 뒤(후보 불일치 
     ['unreachable', 'acct-held', 'unknown', 'acct-cool'], '수정 전: unreachable · more-auth — held 갈래 메모가 실리지 않음');
   assert.deepEqual((await run([['root', 'a']], { 'root:a': 'more-auth-unsent' })).slice(0, 2), ['unreachable', 'more-auth'], '그것만이면 사유 more-auth');
   assert.deepEqual((await run([['admin', 'a'], ['root', 'a']], { 'admin:a': 'pw-unasked', 'root:a': 'more-auth-unsent' })).slice(0, 2), ['unreachable', 'pw-unasked'], '묻지 않고 받아 줌이 앞선다');
-  // 보낸 뒤 부분 성공(통로가 unsent 를 달지 않음) — 그 값은 맞았다: 예전처럼 거부 · held 보다 앞선다
+  // 보낸 뒤 부분 성공(accepted) — 그 값은 맞았다: 예전처럼 거부 · held 보다 앞선다
   assert.deepEqual((await run([['admin', 'a'], ['admin', 'b'], ['root', 'a']], { 'admin:a': 'reject', 'admin:b': 'reject', 'root:a': 'more-auth' })).slice(0, 2), ['unreachable', 'more-auth']);
 });
 
-test('M1 통로 — 첫 대화가 코드를 함께 물어 보내지 않고 끝낸 로그인은 unsent · 부분 성공 뒤는 unsent 없음', async () => {
+test('M1 통로 — 첫 대화가 코드를 함께 물어 보내지 않고 끝낸 로그인은 sent:false · 부분 성공 뒤는 보냄 · 받아들임 · 보낸 뒤 판정을 모르면 error', async () => {
   const { createSshChannel } = await import('../src/pwrotate/chSsh.js');
   const first = () => Object.assign(new Error('x'), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true });
   const partial = () => Object.assign(new Error('x'), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR', sshSecondFactor: true, partialAuth: true });
   const mk = (mkErr, sends) => createSshChannel({ _withSsh: async (creds) => { if (sends) creds.onPasswordSent?.(); throw mkErr(); } });
   const srv = { key: 'bm:m1', host: '192.0.2.71', port: 22, family: 'linux' };
-  assert.deepEqual(await mk(first, false).open(srv, 'root', 'X#1'), { login: 'more-auth', unsent: true });
-  assert.deepEqual(await mk(partial, true).open(srv, 'root', 'X#1'), { login: 'more-auth' });
+  assert.deepEqual(await mk(first, false).open(srv, 'root', 'X#1'), { login: 'more-auth', code: 'more-auth', sent: false });
+  assert.deepEqual(await mk(partial, true).open(srv, 'root', 'X#1'), { login: 'more-auth', code: 'more-auth', sent: true, accepted: true });
+  // 보낸 뒤 다른 것을 물었다 — 값이 맞았는지 모른다(‘more-auth’ 로 두면 러너가 '서버가 맞다고 함' 으로 읽는다)
+  const unsure = () => Object.assign(new Error('x'), { level: 'client-authentication', code: 'SSH_SECOND_FACTOR_UNSURE', sshSecondFactor: true, pwVerdictUnknown: true });
+  assert.deepEqual(await mk(unsure, true).open(srv, 'root', 'X#1'), { login: 'error', code: 'more-auth', sent: true });
 });
 
 /* ── M2 ── */
@@ -108,32 +113,38 @@ function m3Session({ hash = 'ok' } = {}) {
 }
 const M3T = { key: 'k-m3', family: 'linux', host: 'h', tries: [{ account: 'admin', value: 'old', fp: 'fpadminold01' }], rootTries: [], want: { root: true, login: false }, plan: { root: 'NewRoot#1' } };
 
-test('M3 변경 — 바꾼 계정의 su 가 묻지 않으면 root 권한으로 해시 대조 — 같으면 변경됨(su-unasked-hash · 메모 없음) · 다르면 거부 · 모르면 검증 대기 · pw-unasked', async () => {
+test('M3 변경 — 바꾼 계정(su 가 묻지 않음)은 root 권한으로 해시 대조 — 같으면 변경됨(메모 없음 · su 를 부르지 않음) · 다르면 확인 필요 · 모르면 su 로 넘어가 검증 대기 · pw-unasked', async () => {
   let s = m3Session();
   let r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
-  assert.deepEqual([r.state, r.accounts?.[0]?.state, r.accounts?.[0]?.reason], ['changed', 'changed', 'su-unasked-hash'], `수정 전: verify-pending · pw-unasked — ${JSON.stringify(r)}`);
-  assert.equal(r.unasked, undefined, '해시로 확인했으면 묻지 않음 메모를 달지 않는다(사유 글이 말한다)');
-  assert.deepEqual(s.calls, ['change:root', 'trySu:root', 'verifyHash:root:sudo-nopasswd']);
+  // 병합: 대조가 su 보다 먼저라 su 를 부르지 않는다 — '이 서버의 su 는 묻지 않는다' 를 알 일이 없고, 사유는 비어 있다(다른 서버의 해시 대조와 같은 답). noAuth = 새 값을 인증에 넣지 않았다
+  assert.deepEqual([r.state, r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.accounts?.[0]?.noAuth], ['changed', 'changed', '', true], `수정 전: verify-pending · pw-unasked — ${JSON.stringify(r)}`);
+  assert.equal(r.unasked, undefined, '해시로 확인했으면 묻지 않음 메모를 달지 않는다');
+  assert.deepEqual(s.calls, ['change:root', 'verifyHash:root:sudo-nopasswd']);
   assert.match(C.REASONS['su-unasked-hash'], /해시/);
   s = m3Session({ hash: 'reject' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
-  assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason], ['verify-pending', 'su-unasked-hash-differ'], '21회차 R21-L2: 해시 \'다름\' 은 근거로 쓰지 않는다(되돌리기를 부르지 않음) · 22회차 R22-L2: 그 사실은 사유로 남긴다(\'모름\' 과 구별)');
+  // 병합: 해시 '다름' 은 근거다 — chpasswd 가 성공했다는데 칸이 새 값이 아니면 사람이 봐야 한다('모름' 과 같은 상태로 두지 않는다). 21회차 R21-L2 가 지키던 것(되돌리기를 부르지 않음)은 그대로: 이 서버의 root 이전 값을 모른다
+  assert.deepEqual([r.state, r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.accounts?.[0]?.noAuth], ['check', 'check', 'old-unknown', true], JSON.stringify(r));
+  assert.deepEqual(s.calls, ['change:root', 'verifyHash:root:sudo-nopasswd'], '변경 한 번뿐 — 되돌리기를 부르지 않는다 · su 도 부르지 않는다');
   s = m3Session({ hash: 'unknown' });
   r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
   assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.unasked], ['verify-pending', 'pw-unasked', ['su:root']], '판정 못 하면 예전처럼');
+  assert.deepEqual(s.calls, ['change:root', 'verifyHash:root:sudo-nopasswd', 'trySu:root'], '대조가 판정하지 못했을 때만 su');
 });
 
-test('M3 검증 — 사람이 다시 누른 검증도 su 가 묻지 않으면 해시 대조(보낸 값으로 적지 않는다)', async () => {
+test('M3 검증 — 사람이 다시 누른 검증도 해시 대조(인증에 넣은 값으로 적지 않는다)', async () => {
   const s = m3Session();
   const v = await E.verifyTarget({ ...s.ch, open: async () => ({ login: 'ok', session: s.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
   assert.equal(v.state, 'changed', `수정 전: verify-pending — ${JSON.stringify(v)}`);
-  assert.deepEqual(v.unsent, ['root'], 'PAM 에 값이 가지 않았다');
+  // 병합: `unsent` 는 '어디로도 내보내지 않음' 이다 — 대조할 값은 명령의 표준 입력으로 나갔다. PAM 에 가지 않았음은 계정의 `noAuth` 와 빈 시도 기록이 말한다
+  assert.deepEqual([v.accounts?.[0]?.login, v.accounts?.[0]?.noAuth, v.attempts, v.attemptsAll], ['ok', true, [], true], 'PAM 에 값이 가지 않았다');
+  assert.deepEqual(s.calls, ['verifyHash:root:sudo-nopasswd'], 'su 를 부르지 않는다');
   const s3 = m3Session({ hash: 'reject' });
   const v3 = await E.verifyTarget({ ...s3.ch, open: async () => ({ login: 'ok', session: s3.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
-  assert.equal(v3.state, 'verify-pending', '검증 길도 \'다름\' 은 근거가 아니다(21회차 R21-L2)');
+  assert.deepEqual([v3.state, v3.accounts?.[0]?.login, v3.accounts?.[0]?.noAuth, v3.attempts], ['check', 'reject', true, []], '병합: 검증 길도 \'다름\' 은 근거다(확인 필요) — 서버의 실패 횟수는 늘지 않았다(시도 기록 없음)');
   const s2 = m3Session({ hash: 'unknown' });
   const v2 = await E.verifyTarget({ ...s2.ch, open: async () => ({ login: 'ok', session: s2.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
-  assert.equal(v2.state, 'verify-pending');
+  assert.deepEqual([v2.state, v2.accounts?.[0]?.login, v2.attempts, s2.calls], ['verify-pending', 'pw-unasked', [], ['verifyHash:root:sudo-nopasswd', 'trySu:root']]);
 });
 
 /* ── L5 ── */
@@ -173,7 +184,7 @@ test('L1 — 장부 메모 글에는 가운뎃점이 없다(메모 조각을 이
 });
 
 test('L2 — NUL 이 든 값은 su · 변경 명령에 넣지 않는다(PW_BAD_VALUE — 셸을 부르지 않음)', async () => {
-  let execs = 0; const sh = { exec: async () => { execs += 1; return { code: 0, stdout: 'PWR su=read\n', stderr: '' }; } };
+  let execs = 0; const sh = { exec: async () => { execs += 1; return { code: 0, stdout: 'PWR begin\n\nPWR su=0\nPWR fin\n', stderr: 'PWR begin\nPassword: PWR fin\n' }; } };   // 물었고(프롬프트) 통과한 su — 우리 표지 사이의 글
   for (const v of ['\0', 'a\0b', '\0abc']) {
     await assert.rejects(() => LX.trySu(sh, 'root', v), (e) => e.code === 'PW_BAD_VALUE', JSON.stringify(v));
     await assert.rejects(() => LX.trySuDropped(sh, 'root', v), (e) => e.code === 'PW_BAD_VALUE');
@@ -184,17 +195,17 @@ test('L2 — NUL 이 든 값은 su · 변경 명령에 넣지 않는다(PW_BAD_V
 
 /* ── 21회차(반증 R21) ── */
 test('21회차 R21-L5(시험 공백 Y11 · Y12 · Y10) — 해시 대조에 승격 비밀번호가 맞게 들어간다 · su 길이 아닌 pw-unasked 에는 해시를 돌리지 않는다', async () => {
-  // 변경 길 — 승격 sudo(비밀번호 필요): loginPw = 로그인 계정의 지금 값
+  // 변경 길 — 승격 sudo(비밀번호 필요): loginPw = 로그인 계정의 지금 값. 점검은 '묻지 않는 sudo 는 없음 · sudo 는 이 계정의 비밀번호를 묻는다' 로 답한다(합친 점검의 꼴 — 누구의 것을 묻는지 모르면 검증 길은 넣지 않는다)
   const seen = [];
-  const s = m3Session(); s.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'sudo', accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
+  const s = m3Session(); s.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'none', sudoAsk: 'admin', askCost: false, accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
   s.session.trySudo = async (pw) => (pw === 'old' ? 'ok' : 'reject');
   s.session.verifyHash = async (p) => { seen.push([p.account, p.escalation, p.loginPw === 'old', p.value === 'NewRoot#1']); return 'ok'; };
   const r = await E.runTarget(s.ch, M3T, 'change', { onSent: async () => {} });
-  assert.equal(r.accounts?.[0]?.reason, 'su-unasked-hash', JSON.stringify(r));
+  assert.deepEqual([r.accounts?.[0]?.state, r.accounts?.[0]?.reason, r.accounts?.[0]?.noAuth], ['changed', '', true], JSON.stringify(r));
   assert.deepEqual(seen, [['root', 'sudo', true, true]], '승격 비밀번호는 로그인 값 · 대조 값은 새 값');
   // 검증 길 — 경유 값이 승격 비밀번호
   const seen2 = [];
-  const s2 = m3Session(); s2.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'none', accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
+  const s2 = m3Session(); s2.session.probe = async () => ({ uid: 1000, user: 'admin', escalation: 'none', sudoAsk: 'admin', askCost: false, accounts: { root: 'local', admin: 'local' }, uses: {}, shells: { root: 'login', admin: 'login' } });
   s2.session.trySudo = async (pw) => (pw === 'old' ? 'ok' : 'reject');
   s2.session.verifyHash = async (p) => { seen2.push([p.escalation, p.loginPw === 'old', p.value === 'NewRoot#1']); return 'ok'; };
   const v = await E.verifyTarget({ ...s2.ch, open: async () => ({ login: 'ok', session: s2.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
@@ -203,7 +214,7 @@ test('21회차 R21-L5(시험 공백 Y11 · Y12 · Y10) — 해시 대조에 승�
   // 로그인 계정 자신의 새 값이 '묻지 않고 받아 줌'(통로 pw-unasked — su 길이 아님) — 해시를 돌리지 않는다(그 길은 로그인 확인이다)
   const calls = [];
   const s3 = m3Session(); s3.session.verifyHash = async () => { calls.push('verifyHash'); return 'ok'; };
-  const ch3 = { ...s3.ch, open: async (_t, a, v2) => (a === 'admin' && v2 === 'old' ? { login: 'ok', session: s3.session } : a === 'admin' ? { login: 'pw-unasked' } : { login: 'reject' }) };
+  const ch3 = { ...s3.ch, open: async (_t, a, v2) => (a === 'admin' && v2 === 'old' ? { login: 'ok', session: s3.session } : a === 'admin' ? { login: 'pw-unasked', sent: false } : { login: 'reject' }) };
   const r3 = await E.runTarget(ch3, { ...M3T, want: { root: false, login: true }, plan: { admin: 'NewAdmin#1' } }, 'change', { onSent: async () => {} });
   assert.deepEqual(calls, [], `su 길이 아니면 해시 대조를 하지 않는다 — ${JSON.stringify(r3)}`);
   assert.equal(r3.accounts?.[0]?.state, 'verify-pending');
@@ -257,20 +268,22 @@ test('21회차 R21-L5(시험 공백 Y22 ~ Y24) — 실제 통로 셋(SSH open ·
   const o = { pass: 'op-c:verify:1', periodic: true };
   assert.deepEqual((await ssh.open(tS, 'chan21', 'Old#1', o)).held?.why, 'acct-cut-auto', 'SSH open');
   assert.deepEqual((await guest.open(tG, 'chan21', 'Old#1', o)).held?.why, 'acct-cut-auto', '게스트 open');
-  assert.equal(await guest.validate(tG, 'chan21', 'Old#1', o), 'held', '게스트 validate');
+  { const g = await guest.validate(tG, 'chan21', 'Old#1', o); assert.deepEqual([g.login, g.sent, g.held?.why], ['held', false, 'acct-cut-auto'], '게스트 validate'); }
   assert.deepEqual([sshCalls, guestCalls], [0, 0], '보내지 않았다');
 });
 
-test('23회차 R23-L2 · L3(W7) — 검증 길의 해시 \'다름\' 도 표지로 남아 대상 사유가 su-unasked-hash-differ(모름보다 앞) · 엣지 정제가 표지와 사유를 지킨다', async () => {
+test('23회차 R23-L2 · L3(W7) — 검증 길의 해시 \'다름\' 이 \'모름\' 에 묻히지 않는다(병합: 확인 필요) · 옛 엣지가 보낸 표지(hashDiffer)는 대상 사유 su-unasked-hash-differ(모름보다 앞)로 · 엣지 정제가 표지와 사유를 지킨다', async () => {
   const R = await import('../src/pwrotate/runner.js');
   const { sanitizeResults } = await import('../src/pwrotate/sanitize.js');
   const s = m3Session({ hash: 'reject' });
   const v = await E.verifyTarget({ ...s.ch, open: async () => ({ login: 'ok', session: s.session }) }, { key: 'k-m3', family: 'linux', verify: [{ account: 'root', value: 'NewRoot#1', direct: false }], via: { account: 'admin', value: 'old' } }, {});
-  assert.deepEqual([v.state, v.accounts?.[0]?.login, v.accounts?.[0]?.hashDiffer], ['verify-pending', 'pw-unasked', true], `22회차 판: 표지 없음 — 다음 검증이 사유를 pw-unasked 로 덮었다 · ${JSON.stringify(v)}`);
-  assert.equal(R.waitReasonOf({}, v), 'su-unasked-hash-differ');
+  // 병합: 이 엔진은 '다름' 을 거부로 돌려준다(확인 필요 — 다음 검증의 'pw-unasked' 로 덮일 일이 없다). 표지(hashDiffer)는 옛 판 엣지의 결과로만 온다 — 러너 · 정제는 그대로 읽는다
+  assert.deepEqual([v.state, v.accounts?.[0]?.login, v.accounts?.[0]?.noAuth], ['check', 'reject', true], `22회차 판: 표지 없음 — 다음 검증이 사유를 pw-unasked 로 덮었다 · ${JSON.stringify(v)}`);
+  const old = { key: 'k-m3', state: 'verify-pending', accounts: [{ account: 'root', login: 'pw-unasked', state: 'verify-pending', hashDiffer: true }], unsent: ['root'] };   // 옛 판 엣지의 검증 결과
+  assert.equal(R.waitReasonOf({}, old), 'su-unasked-hash-differ');
   assert.equal(R.waitReasonOf({}, { accounts: [{ account: 'root', login: 'pw-unasked' }] }), 'pw-unasked', '모름은 그대로');
   assert.ok(C.REASONS['su-unasked-hash-differ'], '사유 표에 있다(없으면 엣지 정제가 internal 로 바꾼다)');
-  const clean = sanitizeResults('verify', [{ key: 'k-m3', state: 'verify-pending', accounts: [{ account: 'root', login: 'pw-unasked', state: 'verify-pending', hashDiffer: true }], unsent: ['root'] }], ['k-m3']);
+  const clean = sanitizeResults('verify', [old], ['k-m3']);
   const got = clean instanceof Map ? clean.get('k-m3') : clean?.[0];
   assert.equal(got?.accounts?.[0]?.hashDiffer, true, '엣지가 돈 검증도 표지가 실린다');
   const cleanC = sanitizeResults('change', [{ key: 'k-m3', state: 'verify-pending', reason: 'su-unasked-hash-differ', attempts: [], accounts: [{ account: 'root', state: 'verify-pending', reason: 'su-unasked-hash-differ' }] }], ['k-m3']);

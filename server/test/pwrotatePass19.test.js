@@ -19,7 +19,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pwrotatepass19-'));
 process.env.CONFIG_DIR = tmp;
-delete process.env.DATA_SOURCE;
+process.env.DATA_SOURCE = 'live';   // 데모는 엣지에 일을 맡기지 않는다(pwrotate/demoMode.js) — ⑤ 는 실제 모드라야 돈다. 접속은 전부 가짜 통로다
 delete process.env.SSRF_ALLOW_LOOPBACK;
 for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
 
@@ -108,10 +108,10 @@ test('① ② 러너 회차 — 실행마다 표지 하나가 모든 열기 · �
     { const p = await R.startPrecheck(op2.id); await p.done; }
     assert.equal((await R.makePlan(op2.id, {}, { by: 'alice' })).ok, true);
     chg2 = await seg(rec2, () => startW(op2.id));
-    assert.equal(row(op2.id, b2.key).state, 'verify-pending', JSON.stringify(row(op2.id, b2.key)));
+    assert.equal(row(op2.id, b2.key).state, 'sent', JSON.stringify(row(op2.id, b2.key)));   // 결과를 못 받았고 확인(su)도 하지 못했다 — '변경함' 이 아니라 '변경 보냄 · 결과 모름'(병합 v3.123 규칙)
     X._setChannelsForTest(() => recCh(servers, rec2));
     ver = await seg(rec2, async () => { const v = await R.startVerify(op2.id); await v.done; });
-    await R.closeOp(op2.id, { cancel: true });
+    await R.closeOp(op2.id);
   } finally { X._setChannelsForTest(null); }
   // 회차 셋 — 로그인 계정(admin)의 변경 결과를 못 받음 → 첫 검증의 경유가 이 회차가 보낸 예정 값
   resetRun();
@@ -124,10 +124,10 @@ test('① ② 러너 회차 — 실행마다 표지 하나가 모든 열기 · �
     { const p = await R.startPrecheck(op3.id); await p.done; }
     assert.equal((await R.makePlan(op3.id, {}, { by: 'alice' })).ok, true);
     await startW(op3.id);
-    assert.equal(row(op3.id, b3.key).state, 'verify-pending', JSON.stringify(row(op3.id, b3.key)));
+    assert.equal(row(op3.id, b3.key).state, 'sent', JSON.stringify(row(op3.id, b3.key)));
     X._setChannelsForTest(() => recCh(servers, rec3));
     ver3 = await seg(rec3, async () => { const v = await R.startVerify(op3.id); await v.done; });
-    await R.closeOp(op3.id, { cancel: true });
+    await R.closeOp(op3.id);
   } finally { X._setChannelsForTest(null); }
   // 회차 넷 — su 가 없는 세션(다른 계정의 확인이 통로 validate) · root 의 변경 결과를 못 받음 → 첫 검증의 root 확인이 보낸 예정 값
   resetRun();
@@ -140,10 +140,10 @@ test('① ② 러너 회차 — 실행마다 표지 하나가 모든 열기 · �
     { const p = await R.startPrecheck(op4.id); await p.done; }
     assert.equal((await R.makePlan(op4.id, {}, { by: 'alice' })).ok, true);
     await startW(op4.id);
-    assert.equal(row(op4.id, b4.key).state, 'verify-pending', JSON.stringify(row(op4.id, b4.key)));
+    assert.equal(row(op4.id, b4.key).state, 'sent', JSON.stringify(row(op4.id, b4.key)));
     X._setChannelsForTest(() => recCh(servers, rec4, { noSu: true }));
     ver4 = await seg(rec4, async () => { const v = await R.startVerify(op4.id); await v.done; });
-    await R.closeOp(op4.id, { cancel: true });
+    await R.closeOp(op4.id);
   } finally { X._setChannelsForTest(null); }
   const v4 = ver4.filter((x) => x.account === 'root');
   assert.ok(v4.length > 0 && v4.every((x) => x.afterSend), `첫 검증의 보낸 계정(root) 확인은 afterSend — ${JSON.stringify(ver4)}(수정 전: false)`);
@@ -264,7 +264,7 @@ test('⑤ 엣지 회차 — 중앙이 묶음 args 에 표지를 싣고(비밀 �
     { const p = await R.startPrecheck(op.id); await p.done; }
     assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
     await startW(op.id);
-    assert.equal(row(op.id, rows[0].key).state, 'verify-pending', JSON.stringify(row(op.id, rows[0].key)));
+    assert.equal(row(op.id, rows[0].key).state, 'sent', JSON.stringify(row(op.id, rows[0].key)));
     breakNext = false;
     const from = rec.length;
     { const v = await R.startVerify(op.id); await v.done; }
@@ -286,6 +286,6 @@ test('⑤ 엣지 회차 — 중앙이 묶음 args 에 표지를 싣고(비밀 �
     const autoArgs = argsSeen.slice(n0); const autoRec = rec.slice(r0);
     assert.ok(autoArgs.length >= 1 && autoArgs.every((a) => a.periodic), `엣지 묶음 args 의 periodic — ${JSON.stringify(autoArgs)}(수정 전: false)`);
     assert.ok(autoRec.length >= 1 && autoRec.every((x) => x.periodic), `엣지 통로가 본 periodic — ${JSON.stringify(autoRec)}`);
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);
   } finally { stop = true; await pump; }
 });

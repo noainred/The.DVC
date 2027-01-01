@@ -28,8 +28,9 @@ export function osMissOf(os) {
   if (os.execError === 'timeout') return 'timeout';
   if (os.execError === 'channel') return 'ssh-error';
   if (os.execError) return 'error';
+  if (os.noPwLogin === true) return 'no-password-login';   // 서버가 비밀번호 로그인을 받지 않는다(osSsh 의 표지) — 망 · 포트 문제가 아니다(8E-6 — 예전에는 ssh-error ‘포트 · 방화벽 확인’)
   if (isPeerRejectText(e)) return 'host-key';
-  if (isAuthFailureText(e)) return 'auth';
+  if (os.authFailed === true || isAuthFailureText(e)) return 'auth';   // 표지 — 글로는 거부로 읽히지 않는 거부(osSsh · 8E-3)
   if (/시한 초과|timeout|타임아웃/i.test(e)) return 'timeout';
   if (/어느 형식으로도|Linux/i.test(e)) return 'not-linux';
   return 'ssh-error';

@@ -19,8 +19,9 @@
  * ⚠ 마운트 경로는 `bmstor/collect.js sanitizeMounts` 를 **반드시** 통과한 것만 명령에 넣는다
  *   (명령 주입 방어 — 그 함수가 단일 소스다).
  */
-import { markLoggedIn, markPasswordSent, markPwUnproven, pwUnprovenLogin } from '../../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
-import { withSsh, EXEC_MAX_OUTPUT, clipSshError } from '../../proxy/sshExec.js';
+import { markLoggedIn, markPasswordSent, markPwUnproven, pwUnprovenLogin, pwUnsentLogin, pwUnsentWhy, noPwLoginText, markPwUnsent } from '../../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1 · 비밀번호를 받기 전에 받아 준 로그인
+import { withSsh, EXEC_MAX_OUTPUT, clipSshError, isSshAuthError } from '../../proxy/sshExec.js';
+import { octalHost, OCTAL_HOST_TEXT } from '../../util/ipv4.js';
 import { sanitizeMounts, parseDfOutput } from '../../bmstor/collect.js';
 import {
   splitSections, parseProcStat, parseMemInfo, parseDiskstats, parseNetDev, parseNetInfo, parseFcHosts, parseClkTck,
@@ -343,6 +344,7 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
   // 7b: 키 · 공통 계정 참조를 해석하지 못했으면(키 삭제 · 봉인 해제 실패 · 저장소 손상) 접속하지 않는다 — 빈 비밀번호로 시도해
   //   인증 실패 · 계정 잠금을 부르지 않게(onboard/refs.js withResolvedAuth 가 단다).
   if (osHost.authError) return { ok: false, error: String(osHost.authError).slice(0, 300), authErrorCode: String(osHost.authErrorCode || '') };
+  if (octalHost(host)) return { ok: false, error: OCTAL_HOST_TEXT, notConnected: true };   // v3.141(7E-4): 0 을 채운 주소는 접속하지 않는다(bmstor/collect.js 와 같다)
   const { mounts } = sanitizeMounts(osHost.mounts);
   const hostKey = host.toLowerCase();
   const known = _osKind.get(hostKey) || '';
@@ -479,8 +481,12 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
     return mark(r && r.ok === false ? markLoggedIn(r) : r);
   } catch (e) {
     // 재반증 R1: 끝의 호스트키 표지를 남기고 자른다(일괄 문 skip · 결측 사유 host-key 가 표지를 본다)
-    const out = { ok: false, error: clipSshError(e?.message || e, 300) };
+    // v3.141: 비밀번호를 보내지 않은 채 끝난 것은 까닭의 글로 바꾸고, 그 가운데 어느 쪽인지 접속 단계의 표지로 싣는다(글로는 가를 수 없다 — loginMark): noPwLogin 비밀번호 로그인을 받지 않는 서버(거부가 아니다 · 8E-6) ·
+    //   authFailed 서버가 실패로 세는 거부(묻지 않고 거부 · 코드와 함께 물어 답하지 않음 — 8E-3 재현: 글에 거부의 낱말이 없어 주기마다 다시 두드렸다). 비밀번호를 보낸 거부는 예전대로 글이 말한다
+    const how = { denied: !logged && isSshAuthError(e), privateKey: osHost.privateKey, sent: pwSent };
+    const out = { ok: false, error: pwUnsentWhy(e, how) || clipSshError(e?.message || e, 300), ...(noPwLoginText(e, how) ? { noPwLogin: true } : pwUnsentLogin(how) ? { authFailed: true } : {}) };
     if (logged) return mark(markLoggedIn(out));
+    if (pwUnsentLogin(how)) return markPwUnsent(out);
     return pwSent ? markPasswordSent(out) : out;
   }
 }

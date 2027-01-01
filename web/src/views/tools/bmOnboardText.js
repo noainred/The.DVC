@@ -216,13 +216,29 @@ export function bmDeleteConfirmText(s, saved) {
 /* 서버 등록(CSV) — 따로 확인해야 적용하는 행(서버 분석 needConfirm · 까닭은 경고 문구 그대로) */
 const willApply = (r) => r?.action === 'new' || r?.action === 'update';
 export const confirmRowsOf = (rows = []) => rows.filter((r) => willApply(r) && r.needConfirm === true);
+/** 확인을 받는 경고 → 그 행이 하는 일. 서버가 확인을 받는 경고(onboardRun.js HELD)와 같은 묶음이다 — 한 행에 둘일 수 있다. */
+const ASK_DO = [
+  [/^os-split-edge$/, (r) => `${r.agent ? `${r.agent} 엣지로` : '엣지로'} 옮깁니다`],
+  [/^os-rotated-/, (_r, has) => `공통 계정의 비밀번호로 접속하게 바꿉니다${has(/^os-rotated-dropped$/) ? '(저장된 비밀번호는 지웁니다)' : ''}`],
+  [/^os-(cred-dropped|split-moved)/, () => '저장된 비밀번호를 지웁니다'],
+  [/^os-edge-rotated-/, (r) => { const names = (r.warnings || []).flatMap((w) => (Array.isArray(w.names) ? w.names : [])); return `엣지에 저장된 이 서버만의 비밀번호를 잇지 않을 수 있습니다${names.length ? `(그 주소의 기록에 적힌 서버 이름: ${names.join(', ')})` : ''}`; }],
+];
+/** 확인할 행 한 줄 — 까닭마다 하는 일이 다르다(엣지로 옮김 · 공통 계정으로 다시 묶음 · 저장된 비밀번호를 지움 …). */
+export function askLineOf(r = {}) {
+  const has = (re) => (r.warnings || []).some((w) => re.test(w.code));
+  return `${r.line}행 · ${r.name} · ${ASK_DO.filter(([re]) => has(re)).map(([, say]) => say(r, has)).join(' · ') || '따로 확인해야 적용합니다'}`;
+}
+/** 확인할 행의 설명 — 서버의 경고 문구 그대로 · 같은 글은 한 번. */
+export const askNotesOf = (rows = []) => [...new Set(rows.flatMap((r) => (r.warnings || []).filter((w) => ASK_DO.some(([re]) => re.test(w.code))).map((w) => w.text)))];
 /** 지금 확인한 행으로 적용하면 본인 OTP 가 필요한가 — 확인하지 않은 행은 적용하지 않으므로 묻지 않는다(서버 라우트와 같은 기준). */
 export const applyNeedsOtp = (rows = [], confirmed = new Set()) => rows.some((r) => willApply(r) && (r.warnings || []).some((w) => w.code === 'needs-owner') && !(r.needConfirm === true && !confirmed.has(r.line)));
 /** 적용 결과의 ‘확인하지 않아 건너뛴 행’. 없으면 ''. */
 export function unconfirmedText(r = {}) {
   const n = Number(r.applied?.unconfirmed) || 0; if (!n) return '';
   const rows = Array.isArray(r.unconfirmedRows) ? r.unconfirmedRows : []; const head = rows.slice(0, 5).map((x) => `${x.line}행 ${x.name}`).join(', ');
-  return `확인하지 않아 건너뛴 행 ${numOr(n)}개${head ? `(${head}${n > 5 ? ' …' : ''})` : ''} — 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행입니다. 옮기려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.${rows.some((x) => x.gave) ? ' 그 행에 기존 등록을 내준 행도 함께 건너뜁니다.' : ''}`;
+  const TO_EDGE = '이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행'; const TO_SHARED = '이 서버만의 비밀번호 대신 공통 계정의 비밀번호로 접속하게 바꾸는 행';
+  const does = rows.filter((x) => !x.gave).flatMap((x) => (Array.isArray(x.what) && x.what.length ? x.what : [x.toShared ? TO_SHARED : TO_EDGE])); const what = [...new Set([...[TO_EDGE, TO_SHARED].filter((x) => does.includes(x)), ...does])];   // 하는 일은 서버가 적은 그대로
+  return `확인하지 않아 건너뛴 행 ${numOr(n)}개${head ? `(${head}${n > 5 ? ' …' : ''})` : ''} — ${what.join('이나 ') || '따로 확인해야 적용하는 행'}입니다. ${what.length === 1 && what[0] === TO_EDGE ? '옮기' : '넣으'}려면 파일을 다시 분석해 그 행을 확인한 뒤 적용하세요.${rows.some((x) => x.gave) ? ' 그 행에 기존 등록을 내준 행도 함께 건너뜁니다.' : ''}`;
 }
 /** 적용이 덮은 · 지운 iDRAC 비밀번호 수(적용 결과와 엣지가 알린 수가 같은 글). 없거나 모르면 '' — 옛 엣지는 세지 않는다. */
 export function idracLostText(x) {
@@ -232,7 +248,7 @@ export function idracLostText(x) {
 /** 배포 목록에서 빼기 확인 창 — rotated: 그 주소의 비밀번호를 일괄 변경으로 바꾼 기록(true · false · null = 원장을 읽지 못함). */
 export function edgeRemoveConfirmText(agent, name, rotated) {
   const base = `${agent} 배포 목록에서 ${name} 을 뺍니다 — 엣지가 다음 인출에서 자기가 만든 등록을 지웁니다.`;
-  if (rotated === true) return `${base}\n\n이 서버는 비밀번호 일괄 변경으로 비밀번호를 바꾼 기록이 있습니다. 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면(중앙 포함) 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요.`;
+  if (rotated === true) return `${base}\n\n이 서버의 주소에서 비밀번호를 비밀번호 일괄 변경으로 바꾼 기록이 있습니다(그 주소를 전에 쓰던 다른 서버의 것일 수도 있습니다). 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다 — 다시 등록하면(중앙 포함) 수집을 켜기 전에 그 비밀번호를 넣거나 일괄 변경의 재검증을 먼저 하세요.`;
   if (rotated === null) return `${base}\n\n일괄 변경 원장을 읽지 못해, 이 서버의 비밀번호를 일괄 변경으로 바꾼 적이 있는지 모릅니다. 바꾼 서버면 엣지에 저장된 이 서버만의 비밀번호도 함께 지워집니다.`;
   return base;
 }

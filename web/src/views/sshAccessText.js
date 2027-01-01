@@ -84,6 +84,7 @@ export const USE_CODE_TEXT = Object.freeze({
   ...Object.fromEntries(Object.entries(NOT_SENT).map(([k, w]) => [k, `보내지 않음(${w})`])),
   ok: '성공', 'auth-rejected': '로그인 실패', 'auth-stopped': '인증 정지 중', fail: '실패', hostkey: '호스트키 미신뢰', tls: '인증서 미신뢰', connect: '접속 실패', timeout: '시한 넘음',
   'auth-unresolved': '자격 해석 실패', 'no-secret': '인증 수단 없음', gone: '서버 지워짐', 'corp-stopped': '법인 사용 중지 중', 'state-unreadable': '상태 파일 모름',
+  'no-password-login': '비밀번호 로그인을 받지 않음',   // 키만 받는 서버 — 비밀번호를 보내지 않았다
   'pw-unasked': '확인 안 됨(묻지 않고 받아 줌)',   // 19회차 PN-L5: 서버가 비밀번호(키)를 묻지 않고 로그인을 받아 줬다 — 통함도 실패도 아니다
 });
 /**

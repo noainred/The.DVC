@@ -11,7 +11,7 @@ import './_isolateConfig.js';
  *   ④ validate: 새 값을 확인하지 않고 'ok'
  * 이제 통로가 login 'pw-unasked' 로 돌려주고(세션은 쓰지 않고 닫는다), 엔진은 그 계정을 '비밀번호로 들어갈 수 없는 계정'(SHUT) 으로 다룬다 —
  * 시도 기록 · 거부 셈 밖 · 지금 값 · 검증됨에 넣지 않는다 · 대상은 '닿지 못함' 사유 pw-unasked(sshd · PAM 설정) · 검증은 '검증 대기'.
- * 실제 ssh2 서버(127.0.0.1)와 실제 chSsh · sshExec 로 본다. 서버 키는 `_sshKeyFixtures.js`(ssh2 가 만든 ed25519 의 약 0.3% 를 ssh2.Server 가 못 읽음).
+ * 실제 ssh2 서버(127.0.0.1)와 실제 chSsh · sshExec 로 본다. 서버가 받은 명령은 `_pwSshBox.js` 가 실제 `/bin/sh` 로 돌린다(su · sudo · chpasswd 만 가짜). 서버 키는 `_sshKeyFixtures.js`(ssh2 가 만든 ed25519 의 약 0.3% 를 ssh2.Server 가 못 읽음).
  * 가정(시험 서버): 비밀번호를 묻지 않고 SSH 를 받아 주는 계정은 su 도 묻지 않는다(PAM 이 같은 auth 묶음 — ③ 의 재현 조건). 실기로 확인하지 않았다.
  */
 import { test, after } from 'node:test';
@@ -29,6 +29,7 @@ for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.write
 
 const { Server } = (await import('ssh2')).default;
 const { ed25519Key } = await import('./_sshKeyFixtures.js');
+const { sshBox, closeBoxes } = await import('./_pwSshBox.js');
 const C = await import('../src/pwrotate/classify.js');
 const { createSshChannel } = await import('../src/pwrotate/chSsh.js');
 const { runTarget, verifyTarget } = await import('../src/pwrotate/engine.js');
@@ -47,10 +48,8 @@ const db = await pwDb();   // 늦은 최상위 await 를 두지 않는다(tmpCle
 //       'ki-pw' = 비밀번호를 묻는 keyboard-interactive · 'pw' = password 방식만
 const users = new Map();
 const seen = []; const execs = []; let closed = 0; let onChange = null; const conns = new Set();
-const PROBE = (u) => (u === 'root'
-  ? 'PWR uid=0\nPWR user=root\nPWR esc=root\nPWR acct=root local\nPWR acct=admin local\nPWR shell=root login\nPWR shell=admin login\nPWR end\n'
-  : `PWR uid=1000\nPWR user=${u}\nPWR esc=sudo-nopasswd\nPWR acct=root local\nPWR acct=${u} local\nPWR shell=root login\nPWR shell=${u} login\nPWR end\n`);
 const lax = (u) => ['none', 'ki-empty'].includes(users.get(u)?.mode);   // 비밀번호를 묻지 않는 계정(그 PAM 은 su 도 묻지 않는다 — 위 가정)
+const box = sshBox(users, { lax, nopasswd: (u) => u !== 'root', onRun: (u, kind) => { execs.push(`${u}|${kind}`); }, onChange: (u) => onChange?.(u) });   // root 가 아닌 로그인 계정은 묻지 않는 sudo 를 쓴다
 const srv = new Server({ hostKeys: [ed25519Key().pem] }, (c) => {
   let who = ''; conns.add(c);
   c.on('error', () => {});
@@ -70,28 +69,11 @@ const srv = new Server({ hostKeys: [ed25519Key().pem] }, (c) => {
   });
   c.on('ready', () => c.on('session', (acc) => {
     const s = acc();
-    s.on('exec', (ok, _no, info) => {
-      const cmd = String(info.command); const st = ok(); execs.push(`${who}|${/PWR end/.test(cmd) ? 'probe' : /chpasswd/.test(cmd) ? 'change' : /\bsu '/.test(cmd) ? 'su' : 'other'}`);
-      const done = (out, code) => { st.write(out); st.exit(code); st.end(); };
-      if (/PWR end/.test(cmd)) return done(PROBE(who), 0);
-      let input = '';
-      st.on('data', (d) => { input += d; });
-      st.on('end', () => {
-        if (/chpasswd/.test(cmd)) {
-          const m = /^([A-Za-z0-9._-]+):(.*)$/m.exec(input.split('\n').filter(Boolean).pop() || '');
-          if (m && users.get(m[1])) { users.get(m[1]).pw = m[2]; onChange?.(m[1]); }
-          return done('PWR hash=changed\n', 0);
-        }
-        const su = /\bsu '([A-Za-z0-9._-]+)' -c true/.exec(cmd);
-        // 실제 su 와 같게: 묻는 su 는 표준 입력의 값 줄을 읽고(그 뒤 셸의 read 는 끝 — 'PWR su=read'), 묻지 않는 su 는 읽지 않는다(값 줄이 남음 — 'unread' · 19회차 PN-M1 linux.js trySu)
-        if (su) { const pw = input.split('\n')[0]; const mark = /PWR su=/.test(cmd) ? `PWR su=${lax(su[1]) ? 'unread' : 'read'}\n` : ''; return lax(su[1]) || users.get(su[1])?.pw === pw ? done(mark, 0) : done(`su: Authentication failure\n${mark}`, 1); }
-        done('', 0);
-      });
-    });
+    s.on('exec', box.onExec(() => who));
   }));
 });
 await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
-after(async () => { for (const c of conns) { try { c.end(); } catch { /* */ } } await new Promise((r) => { srv.close(r); }); });   // 수정 전 판은 열린 세션을 남긴다 — 끝내고 닫는다
+after(async () => { for (const c of conns) { try { c.end(); } catch { /* */ } } await new Promise((r) => { srv.close(r); }); closeBoxes(); });   // 수정 전 판은 열린 세션을 남긴다 — 끝내고 닫는다
 const PORT = srv.address().port;
 const T = (o = {}) => ({ key: 'bm:nopw1', family: 'linux', host: '127.0.0.1', port: PORT, ...o });
 const reset = (table) => { users.clear(); for (const [k, v] of Object.entries(table)) users.set(k, { ...v }); seen.length = 0; execs.length = 0; closed = 0; onChange = null; };
@@ -109,7 +91,7 @@ test('통로 — 비밀번호를 받기 전에 받아 준 로그인(none · 질�
     assert.deepEqual([r.login, r.session, told], ['pw-unasked', undefined, 0], `${mode}: 수정 전에는 login 'ok' + 세션(틀린 값이 맞은 값이 됐다)`);
     assert.equal(closed, 1, `${mode}: 접속을 닫았다(세션을 쓰지 않는다)`);
     assert.deepEqual(execs, [], `${mode}: 명령 0`);
-    assert.equal(await ch.validate(T(), 'root', 'Wrong#2', o), 'pw-unasked', `${mode}: 수정 전에는 'ok'`);
+    assert.deepEqual(await ch.validate(T(), 'root', 'Wrong#2', o), { login: 'pw-unasked', sent: false }, `${mode}: 수정 전에는 'ok'`);
     assert.equal(told, 0);
     await settle();   // validate 의 접속이 닫힌 것까지 센 뒤 다음 꼴로(닫힘 수가 섞이지 않게)
     assert.equal(closed, 2, `${mode}: validate 의 접속도 닫았다`);
@@ -121,7 +103,7 @@ test('통로 — 비밀번호를 받기 전에 받아 준 로그인(none · 질�
     const r = await ch.open(T(), 'root', 'Real#1', o); await r.session?.close();
     assert.deepEqual([r.login, told], ['ok', 1], mode);
     assert.equal((await ch.open(T(), 'root', 'Wrong#1', o)).login, 'reject', mode);
-    assert.equal(await ch.validate(T(), 'root', 'Real#1'), 'ok', mode);
+    assert.deepEqual(await ch.validate(T(), 'root', 'Real#1'), { login: 'ok', sent: true }, mode);
   }
   assert.ok(C.LOGIN.includes('pw-unasked') && C.REASONS['pw-unasked'], '분류 표에 등재');
   assert.equal(C.verifyState('pw-unasked'), 'verify-pending', '검증됨도 확인 필요도 아니다');
@@ -184,7 +166,7 @@ test('③ 경유 계정 열기 · ④ 직접 확인 — 비밀번호를 묻지 �
   const v3 = await verifyTarget(ch, T({ verify: [{ account: 'root', value: 'Root#New', direct: false }], via: { account: 'admin', value: 'Adm#1' } }));
   assert.deepEqual([v3.state, v3.accounts.map((a) => `${a.account} ${a.login}`)], ['changed', ['root ok']]);
   // 보냈는지 알리지 않는 통로라도 pw-unasked 는 보낸 것으로 적지 않는다(보내기 전에 들어갔다는 뜻이다)
-  const quiet = { errorKinds: {}, tellsSecret: false, async open() { return { login: 'pw-unasked' }; }, async validate() { return 'pw-unasked'; } };
+  const quiet = { errorKinds: {}, tellsSecret: false, async open() { return { login: 'pw-unasked' }; }, async validate() { return { login: 'pw-unasked' }; } };
   const v4 = await verifyTarget(quiet, T({ verify: [{ account: 'root', value: 'X#1', direct: true }], via: null }));
   assert.deepEqual([v4.state, v4.unsent], ['verify-pending', ['root']]);
 });
@@ -259,7 +241,7 @@ test('러너 — 바꾼 뒤 서버가 비밀번호를 묻지 않게 됐다: 검�
     assert.deepEqual([r.state, r.reason, r.reason_prev], ['verify-pending', 'pw-unasked', 'timeout'], '검증 대기의 까닭을 사유 칸에(수정 전: 그 까닭이 어디에도 없었다)');
     assert.equal(db.get('SELECT COUNT(*) AS n FROM attempts WHERE key = ?', t.key).n, n0, '시도 기록 그대로');
     // 이번에는 닿지 못했다(판정 없음) — 그 까닭을 거두고 처음 사유로 되돌린다
-    X._setChannelsForTest(() => { const c = createSshChannel(); return { ssh: { ...c, async open() { return { login: 'unreachable' }; }, async validate() { return 'unreachable'; } } }; });
+    X._setChannelsForTest(() => { const c = createSshChannel(); return { ssh: { ...c, async open() { return { login: 'unreachable', sent: false }; }, async validate() { return { login: 'unreachable', sent: false }; } } }; });
     { const v = await R.startVerify(op.id); await v.done; }
     r = row(op.id, t.key);
     assert.deepEqual([r.state, r.reason, r.reason_prev], ['verify-pending', 'timeout', null]);

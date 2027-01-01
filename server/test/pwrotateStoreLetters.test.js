@@ -22,14 +22,14 @@ const codes = (r) => [r.updated.length, r.failed.length, r.skipped.map((x) => x.
 /** 줄마다 한 낱말 — 대상@실행 위치 · 까닭 · 대표(함께 뺌 · 모름) */
 const brief = (l) => Object.fromEntries(l.map((r) => [r.key.slice(6), r.channel === 'idrac' ? `대상@${r.exec}` : r.dupOf ? `${r.dupOf.slice(6)}${r.dupStuck ? '(함께 뺌)' : ''}${r.dupClash ? '(모름)' : ''}` : r.noChannel]));
 const orders = (l) => (l.length < 2 ? [l] : l.flatMap((x, i) => orders([...l.slice(0, i), ...l.slice(i + 1)]).map((r) => [x, ...r]))); const with_ = (id, tg) => new Map(execMap).set(id, tg);
-const detailFor = async (rows, key) => { const op = await O.createOp({ campaign: `글-${key}-${Math.random()}`, kind: 'idrac', method: 'random', candidates: [SHARED], scope: { includeNoChannel: true } }, { by: 'alice', _targets: { rows } }); return K.db.get('SELECT reason, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, key); };
+const detailFor = async (rows, key) => { const op = await O.createOp({ campaign: `글-${key}-${Math.random()}`, kind: 'idrac', method: 'random', candidates: [SHARED], scope: {} }, { by: 'alice', _targets: { rows } }); return K.db.get('SELECT reason, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, key); };
 
 /* ── 가운데 줄 ────────────────────────────────────────────────────────── */
 test('두 법인이 같은 사설 주소의 iDRAC 을 하나씩 — 법인 묶음만 적힌 예전 스캔 줄이 둘을 이어도 두 장비가 모두 대상이다(등록 차례와 상관없이). 담당 엣지를 정하지 못한 동안에도 본사 장비는 빠지지 않는다', async () => {
   const ip = '10.9.8.2'; const old = { id: 'old', host: ip, datacenterId: 'pl' }; const pl = { id: 'pl', host: ip, vcenterId: 'vcB' }; const hq = { id: 'hq', host: ip, vcenterId: 'vcA' }; const tag = (x, t) => ({ ...x, serviceTag: t });
   for (const [why, rows] of [['태그 없음', [hq, old, pl]], ['태그가 서로 다름', [tag(hq, 'HQTAG01'), tag(old, 'PLTAG01'), tag(pl, 'PLTAG01')]], ['본사 줄에 vCenter 가 없음', [tag({ id: 'hq', host: ip }, 'HQTAG01'), tag(old, 'PLTAG01'), tag(pl, 'PLTAG01')]]]) for (const l of orders(rows)) {
     assert.deepEqual(brief(listOf(l)), { hq: '대상@local', old: 'pl', pl: '대상@edge:edge-a' }, `${why} ${l.map((x) => x.id)}`);
-    for (const where of ['conflict', 'none']) assert.deepEqual(brief(listOf(l, with_('vcB', { where }))), { hq: '대상@local', old: 'pl(함께 뺌)', pl: 'no-channel' }, `${why} ${where} ${l.map((x) => x.id)}`);
+    for (const where of ['conflict', 'none']) assert.deepEqual(brief(listOf(l, with_('vcB', { where }))), { hq: '대상@local', old: 'pl(함께 뺌)', pl: `exec-${where}` }, `${why} ${where} ${l.map((x) => x.id)}`);
   }
   // 예전 줄은 이어 준 장비(폴란드)의 새 값만 받는다 — 본사 장비를 바꿀 때는 적지 않고 말한다
   put([hq, old, pl]); assert.deepEqual(codes(await C.syncStored(at('hq'), 'root', 'Hq#1', {})), [1, 0, ['same-bmc-unsure']]); assert.deepEqual(codes(await C.syncStored(at('pl'), 'root', 'Pl#1', {})), [2, 0, []]); assert.deepEqual(pw(), { hq: 'Hq#1', old: 'Pl#1', pl: 'Pl#1' });
@@ -96,7 +96,7 @@ test('지운 vCenter 가 적힌 태그 없는 옛 iDRAC 줄 — ‘그 서버 �
   const { reasonText } = await import('../src/pwrotate/classify.js'); const t = await detailFor(l, 'idrac:x0'); assert.match(t.detail, /같은 장비인지 알 수 없습니다. 등록을 확인하세요/); assert.doesNotMatch(`${reasonText(t.reason)} ${t.detail}`, /그 서버 쪽에서 바꿉니다|[`*]/); assert.match((await detailFor(l, 'idrac:x1')).detail, /그 서버 쪽에서 바꿉니다/);
   assert.deepEqual(brief((await T.loadTargets('idrac')).rows), brief(l), '제품의 목록도 같은 답이다'); assert.deepEqual(codes(await C.syncStored(at('x2'), 'root', 'Rnd#3', {})), [2, 0, ['same-bmc-unsure']]); assert.deepEqual(pw(), { x0: SHARED, x1: 'Rnd#3', x2: 'Rnd#3' });
   // 담당 엣지를 정하지 못한 묶음에 가릴 수 없는 줄이 끼어 있으면 ‘같은 장비’ 라고 하지 않는다
-  const stuck = listOf([{ id: 'n', host: ip }, { id: 'old', host: ip, datacenterId: 'pl' }, { id: 'pl', name: 'pl', host: ip, vcenterId: 'vcB' }], with_('vcB', { where: 'none' })); assert.deepEqual(brief(stuck), { n: 'pl(함께 뺌)(모름)', old: 'pl(함께 뺌)', pl: 'no-channel' });
+  const stuck = listOf([{ id: 'n', host: ip }, { id: 'old', host: ip, datacenterId: 'pl' }, { id: 'pl', name: 'pl', host: ip, vcenterId: 'vcB' }], with_('vcB', { where: 'none' })); assert.deepEqual(brief(stuck), { n: 'pl(함께 뺌)(모름)', old: 'pl(함께 뺌)', pl: 'exec-none' });
   assert.match((await detailFor(stuck, 'idrac:n')).detail, /^같은 주소로 등록된 ‘pl’ 의 실행 위치를 정하지 못해 함께 뺐습니다 — 담당 엣지를 확인하세요$/); assert.match((await detailFor(stuck, 'idrac:old')).detail, /^같은 장비로 등록된 ‘pl’ 의/);
 });
 
@@ -120,14 +120,31 @@ test('적지 않은 자리의 안내 — 공통 계정의 줄이면 다른 서�
   for (const tb of ['op_targets', 'ledger', 'ledger_hist']) K.db.run(`UPDATE ${tb} SET key = 'idrac:z31' WHERE key = ?`, key); const z = await say('idrac:z31', 'same-bmc-unsure'); assert.match(z, /다른 서버면 그대로 두세요\)$/); assert.doesNotMatch(z, /공통 계정/);
 });
 
+test('같은 서버인지 모르는 항목의 셈을 없애는 길 — VM 과 주소가 겹친 다른 법인의 서버면 등록 파일의 corp 열에 그 법인을(collect_via 는 central) 적으라고 하고, 적으면 그 자리에서 사라진다(7차 재현 — 안내대로 두면 회차를 닫은 뒤에도 남는데 푸는 길을 말하지 않았다 · 8차 재현 — 엣지가 맡은 법인이면 collect_via 를 비운 행이 거부돼 그대로 남았다). 스토리지 화면의 ‘법인’ 으로는 사라지지 않는다 · VM 이 아니거나 엣지의 등록부에 있는 항목이면 말하지 않는다(적힌 대로 하면 엣지 배포 목록에 있는 서버라 거부된다)', async () => {
+  const WAY = /VM 과 주소가 겹친 다른 법인의 서버면, 베어메탈 사용률의 ‘CSV · Excel 로 서버 등록’ 에서 그 항목의 corp 열에 그 법인을, collect_via 열에 central 을 적으면 이 표시가 사라집니다\(스토리지 화면의 ‘법인’ 칸으로는 사라지지 않습니다\)\. 법인 엣지의 서버는/;
+  const RUN = await import('../src/bmusage/onboard/onboardRun.js'); const { TEMPLATE_COLUMNS } = await import('../src/bmusage/onboard/importParse.js'); const D = await RUN.defaultOnboardDeps();
+  const file = async (n, edge) => { const { ctx } = RUN.buildOnboardCtx({ D, corps: VCS.map((v) => ({ id: v.id, name: v.name })), edgeOf: (vc) => (edge && vc === 'vcP' ? { agent: edge, online: true } : null), canView: () => true, canWrite: () => true, fullScope: true, ownerTier: true }); const a = await RUN.analyzeUpload(Buffer.from(`name,corp,os_host,os_port,collect_via\r\ns${n},PL-KRK,10.8.0.${n},22,central\r\n`), { ctx }); assert.deepEqual(a.rows.map((r) => r.action), ['update'], JSON.stringify(a.rows)); const r = await K.quiet(() => RUN.applyOnboard(a.rows, { D, by: 'own' })); assert.equal(r.ok, true, JSON.stringify(r)); };
+  // 45 = 스토리지 화면에서 폴란드라고 적은 줄 · 46 = 법인을 적지 않았고 폴란드의 VM 과 주소가 겹친 줄
+  const a = mon(45, { vcenterId: '', datacenterId: 'pl' }); const b = mon(46, { vcenterId: '' }); const op = await ready('푸는 길', vmsOf(['vm45', 'vm46'], [vm(45), vm(46), vm(146, '10.8.0.46', { vcenterId: 'vcP' })])); await go(op);
+  const told = (n, code, exec = 'edge:edge-a') => K.db.run("UPDATE op_targets SET exec = ?, edge_by = 'edge-a', edge_unsaved = ? WHERE op_id = ? AND key = ?", exec, code && JSON.stringify({ monitor: code }), op.id, `vm:vcA:vm-${n}`);
+  const hold = async () => { const s = await unsaved(op); assert.equal(WAY.test(s.text), s.hold > 0); assert.doesNotMatch(s.text, /[`*]/); return s.hold; }; assert.equal(await hold(), 2); await again(op); assert.equal(await hold(), 2);
+  assert.equal(BM.saveBmServer({ ...raw(b), password: '', datacenterId: 'pl' }).ok, true); await again(op); assert.equal(await hold(), 2, '스토리지 화면의 ‘법인’ 을 적어도 그대로다');
+  await file(45); assert.equal(await hold(), 1); await K.R.closeOp(op.id, {}); assert.equal(await hold(), 1); told(46, 'same-host-unsure', 'local'); U._setDutyForTest(async () => () => ({ exec: 'edge:edge-a' })); assert.equal(await hold(), 1, '담당이 엣지로 돌아갔고 그 등록부에도 모르는 항목이 있다 — 이 포탈의 항목에는 듣는 길이다'); U._setDutyForTest(); told(46, '', 'local'); await file(46, 'edge-p'); assert.equal(await hold(), 0, '그 법인을 엣지가 맡고 있어도 적은 대로 된다'); for (const id of [a, b]) assert.deepEqual([raw(id).vcenterId, raw(id).password], ['vcP', SHARED], '그 서버의 비밀번호는 그대로다');
+  // 말한 자리가 화면과 파일에 실제로 있다
+  assert.match(fs.readFileSync(new URL('../../web/src/views/tools/BmOnboardPanel.jsx', import.meta.url), 'utf8'), /<h4>CSV · Excel 로 서버 등록<\/h4>/); for (const col of ['corp', 'collect_via']) assert.ok(TEMPLATE_COLUMNS.includes(col), col);
+  const say = (...list) => U.unsavedSummary(new Map(list.map(([key, o]) => [key, { kinds: new Set(['hold']), ...o }]))).text; const [box1, idrac, slow] = [['bm:1', { held: true }], ['idrac:1', { held: true }], ['vm:vcA:vm-1', { wait: true }]];
+  assert.doesNotMatch(say(box1, idrac, slow), /corp 열/, 'Windows 물리 서버 · iDRAC 의 줄은 그 칸으로 갈리지 않는다 · 겹치는지 아직 모르는 VM 은 기다리면 풀린다'); assert.match(say(box1, ['vm:vcA:vm-2', { held: true }]), WAY);
+  told(45, 'same-host-unsure'); const far = await unsaved(op); assert.deepEqual([far.hold, /같은 서버인지 알 수 없어 새 비밀번호를 적지 않은 등록 항목이 있는 서버 1대/.test(far.text), /corp 열/.test(far.text)], [1, true, false], '엣지의 항목'); assert.match(say(['vm:vcA:vm-3', { held: 'edge' }], ['vm:vcA:vm-2', { held: true }]), WAY, '중앙의 항목도 함께 있으면 말한다');
+});
+
 test('시작 전에 세는 ‘같은 서버인지 모르는 등록 서버’ 는 바꾼 뒤에 말할 것만 — 법인이 다르게 적혔고 비밀번호도 바꾸기 전의 값과 다르면 다른 서버다. 견줄 값을 모르면 센다', async () => {
   const far = { vcenterId: '', datacenterId: 'pl' }; mon(40, { ...far, password: 'C-Only#Pass-88' }); mon(41, far); mon(42, { ...far, password: 'C-Only#Pass-89', port: 2222 }); const ids = [40, 41, 42]; const op = await ready('안내의 수', vmsOf(ids.map((n) => `vm${n}`), ids.map((n) => vm(n))));
   assert.equal((await shared(op)).unsureN, 1); const light = vmsOf(['vm40'], [vm(40)]).map((r) => ({ key: r.key, vcenterId: r.vcenterId, family: r.family, host: r.ip, channel: r.channel, exec: r.exec, sameIp: '' })); assert.equal((await S.sharedUse(light, () => ['monitor'])).unsureN, 1, '견줄 값을 주지 않으면 센다');
-  // 사전 점검의 값이 없으면 원장의 현재 값으로 견준다. 원장에도 없으면 모르는 것이고, 이 계정이 지나온 값이면 다른 서버라는 근거가 아니다
+  // 사전 점검이 확인한 값이 없으면 모르는 것이다 — 원장의 현재 값은 낡았을 수 있다(sudo 로 바꿀 root 를 사람이 그 사이 바꿨다): 그 값으로 견주던 판은 같은 서버의 줄을 다른 서버라며 막지도 말하지도 않았다. 이 계정이 지나온 값이면 다른 서버라는 근거가 아니다
   const blank = async () => { const pv = await K.R.previewWave(op.id); return (await K.R.waveShared(pv.op, pv.rows.map((r) => ({ ...r, combo: null })))).unsureN; }; assert.equal(await blank(), 3); const rows0 = (await K.R.previewWave(op.id)).rows.map((r) => ({ ...r, combo: null }));
-  await go(op); assert.equal((await unsaved(op)).hold, 1); const op2 = await ready('안내의 수 2', vmsOf(['vm43'], [vm(43)])); for (const n of [40, 41, 42]) K.db.run('UPDATE ledger SET plan_op = ?, plan = cur WHERE key = ?', op2.id, `vm:vcA:vm-${n}`); assert.equal((await K.R.waveShared(await O.opRow(op2.id), rows0)).unsureN, 1);
+  await go(op); assert.equal((await unsaved(op)).hold, 1); const op2 = await ready('안내의 수 2', vmsOf(['vm43'], [vm(43)])); for (const n of [40, 41, 42]) K.db.run('UPDATE ledger SET plan_op = ?, plan = cur WHERE key = ?', op2.id, `vm:vcA:vm-${n}`); assert.equal((await K.R.waveShared(await O.opRow(op2.id), rows0)).unsureN, 3);
   // root 는 su 로 통한 값으로 견준다
-  add(43, { ...far, username: 'root', password: 'R-Only#Pass-90' }); K.db.run("UPDATE ledger SET account = 'root' WHERE key = 'vm:vcA:vm-43'"); const fp = await K.L.fingerprint; const su = async (v) => (await K.R.waveShared(await O.opRow(op2.id), (await K.R.previewWave(op2.id)).rows.map((r) => ({ ...r, combo: JSON.stringify({ a: 'monitor', fp: 'x', rfp: v }) })))).unsureN; assert.deepEqual([await su(await fp(SHARED)), await su(await fp('R-Only#Pass-90'))], [0, 1]);
+  const pv43 = (await K.R.previewWave(op2.id)).rows; add(43, { ...far, username: 'root', password: 'R-Only#Pass-90' }); K.db.run("UPDATE ledger SET account = 'root' WHERE key = 'vm:vcA:vm-43'"); const fp = await K.L.fingerprint; const su = async (v) => (await K.R.waveShared(await O.opRow(op2.id), pv43.map((r) => ({ ...r, combo: JSON.stringify({ a: 'monitor', fp: 'x', rfp: v }) })))).unsureN; assert.deepEqual([await su(await fp(SHARED)), await su(await fp('R-Only#Pass-90'))], [0, 1]);
 });
 
 test('값이 달라 세지 않는 것은 다른 법인의 주소일 때뿐이다 — 그 밖의 모름은 바꾼 뒤에도 말하므로 센다. 기다리면 풀릴 것(waitN)은 겹치는지 아직 모르는 VM 만이다', async () => {

@@ -73,7 +73,7 @@ function fleet(n, prefix, { corps = 1, exec = 'local' } = {}) {
 }
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: ['Old#Pass1'], accounts: { linuxLogin: ['root'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, {}, { by: 'alice' }); assert.equal(p.ok, true); }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const changedBy = async (id) => { const by = {}; for (const t of await O.listOpTargets(id)) if (t.state === 'changed') by[t.corp] = (by[t.corp] || 0) + 1; return by; };
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
@@ -103,7 +103,7 @@ test('①-1 법인을 골라 시작해도 다른 법인이 비율 단계를 건�
   assert.equal(O.corpStage({ assigned: 2, denom: 40, waves: [5, 25, 100] }), 2);
   assert.equal(O.corpStage({ assigned: 10, denom: 40, waves: [5, 25, 100] }), 3);
   assert.equal(O.corpStage({ assigned: 3, denom: 3, waves: [100] }), 1);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 test('①-2 허용 시간 밖에서 시작하면 한 대도 바꾸지 않고, 단계도 올라가지 않는다(창이 열리면 시험부터)', async () => {
@@ -113,11 +113,12 @@ test('①-2 허용 시간 밖에서 시작하면 한 대도 바꾸지 않고, �
   const s1 = new Date(kst.getTime() + 3 * 3_600_000); const s2 = new Date(kst.getTime() + 5 * 3_600_000);
   setSettings({ twoPerson: false, waves: [5, 25, 100], window: { enabled: true, start: hh(s1), end: hh(s2), tz: 'Asia/Seoul', tzByCorp: {} } });
   const op = await mk('시간 창', fleet(40, 'bb')); await ready(op);
-  for (let i = 0; i < 3; i += 1) { await startW(op.id); }
+  // v3.141: 한 대도 나갈 수 없으면 시작 자체를 거절한다(예전에는 '시작했습니다' 뒤 0대였다 · 재현 r18)
+  for (let i = 0; i < 3; i += 1) await assert.rejects(() => startW(op.id), (e) => e.status === 409 && e.code === 'outside-window');
   assert.deepEqual(await changedBy(op.id), {}, '창 밖 — 한 대도 바꾸지 않았다');
   const pv = await R.previewWave(op.id, {});
   assert.equal(pv.wave, 0, '예전에는 세 번 시작하면 전체 단계(40대)가 다음이었다'); assert.equal(pv.rows.length, 5);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
   setSettings({ window: { enabled: false, start: '22:00', end: '06:00', tz: 'Asia/Seoul', tzByCorp: {} } });
 });
 
@@ -152,7 +153,7 @@ test('①-4 한 실행 그룹이 던지면 전체를 멈추고 모든 그룹이 
     assert.equal(edgeBatches, atDone, '회차가 닫힌 뒤에는 어떤 그룹도 더 보내지 않는다');
     assert.ok(edgeBatches < 4, `던진 뒤 엣지 그룹도 멈췄다(엣지 묶음 ${edgeBatches}개 — 전부 돌면 4개)`);
     assert.equal((await O.listOpTargets(op.id)).filter((t) => t.state === 'running').length, 0, '진행 중으로 남은 서버가 없다');
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);
   } finally { stop = true; await pump; E._resetForTest(); }
 });
 
@@ -163,7 +164,7 @@ test('①-5 다시 대기로 돌린 서버는 재시작 복구가 "변경 보냄
   servers.get('x:ee1')._policy = true;
   await startW(op.id);
   assert.equal((await O.listOpTargets(op.id)).find((t) => t.key === 'x:ee1').state, 'failed');
-  await R.retryTargets(op.id, ['x:ee1']);
+  await R.retryTargets(op.id, ['x:ee1']); await R.makePlan(op.id, {}, { by: 'alice' });   // 정책이 거절한 값은 새로 만든다(v3.141)
   const db = await pwDb();
   // 다시 넣은 직후(보내기 전)에 포탈이 죽었다고 하자
   db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key = 'x:ee1'", op.id);
@@ -175,7 +176,7 @@ test('①-5 다시 대기로 돌린 서버는 재시작 복구가 "변경 보냄
   db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key = 'x:ee1'", op.id);
   R._resetRunnerForTest(); await R.recover();
   assert.equal((await O.listOpTargets(op.id)).find((t) => t.key === 'x:ee1').state, 'sent');
-  await R.closeOp(op.id, { cancel: true }).catch(() => {});
+  await R.closeOp(op.id).catch(() => {});
   setSettings({ breaker: St.DEFAULTS.breaker });
 });
 
@@ -183,8 +184,8 @@ test('②-1 잠긴 계정은 바꾸지 않는다 — 변경 명령이 shadow 의
   // 실제 셸로: 잠금(! · * · !!)이면 chpasswd 자리까지 가지 않는다
   const f = path.join(tmp, 'shadow.t');
   fs.writeFileSync(f, 'ok:$6$abc:1\nlk:!$6$abc:1\nst:*:1\nnp::1\nbb:!!:1\n');
-  const runSh = (a) => { const inner = Lx.rootChangeSh(a, f).replace(/chpasswd$/, 'echo WOULD-CHANGE'); try { return execFileSync('sh', ['-c', `sh -c '${inner}'`]).toString().trim(); } catch (e) { return `${e.stdout.toString().trim()} rc=${e.status}`; } };
-  assert.equal(runSh('ok'), 'WOULD-CHANGE'); assert.equal(runSh('np'), 'WOULD-CHANGE'); assert.equal(runSh('zz'), 'WOULD-CHANGE', 'shadow 에서 못 찾으면 예전처럼');
+  const runSh = (a) => { const inner = Lx.rootChangeSh(a, f).replace(/chpasswd$/, 'echo WOULD-CHANGE'); try { return execFileSync('sh', ['-c', `sh -c '${inner}'`]).toString().trim().replace(/\n/g, '|'); } catch (e) { return `${e.stdout.toString().trim()} rc=${e.status}`; } };
+  assert.equal(runSh('ok'), 'PWR go|WOULD-CHANGE|PWR rc=0|PWR hash=same'); assert.equal(runSh('np'), 'PWR go|WOULD-CHANGE|PWR rc=0|PWR hash=unknown'); assert.equal(runSh('zz'), 'PWR go|WOULD-CHANGE|PWR rc=0|PWR hash=unknown', 'shadow 에서 못 찾으면 예전처럼 바꾼다(표지는 모름)');
   for (const a of ['lk', 'st', 'bb']) assert.equal(runSh(a), 'PWR locked rc=3');
   assert.throws(() => Lx.rootChangeSh("a'; id; '"));
   assert.ok(!Lx.rootChangeSh('root').includes("'"), '작은따옴표가 없어야 sh -c · su -c 안에 그대로 들어간다');
@@ -236,9 +237,9 @@ test('③-1 검증은 이 회차가 보낸 계정만, 보낸 값으로만 — �
   await ready(op);
   await startW(op.id);
   let t = (await O.listOpTargets(op.id))[0];
-  assert.equal(t.state, 'verify-pending', 'root 변경은 됐는데 결과를 못 받았고, 직후 확인도 판정하지 못했다');
+  assert.equal(t.state, 'sent', 'root 변경은 됐는데 결과를 못 받았고, 직후 확인도 판정하지 못했다 — 결과 모름');
   assert.notEqual(sv.root, 'Root#Old1'); assert.equal(sv.ubuntu, 'Ubu#Old1', 'ubuntu 는 보내지 않았다');
-  const led = async (a) => (await Lg.listLedger()).find((l) => l.key === 'x:ff0' && l.account === a);
+  const led = async (a) => (await Lg.listLedger()).rows.find((l) => l.key === 'x:ff0' && l.account === a);
   assert.equal((await led('ubuntu')).phase, 'planned');
   sv._logins = []; sv._su = [];
   const db = await pwDb();
@@ -294,18 +295,19 @@ test('④-1 시험 단계로 2인 승인을 건너뛸 수 없다 — 시험 대�
   let w = await R.startWave(op.id, { by: 'alice' });
   assert.equal(w.needApproval, undefined); await w.done;
   assert.equal((await changedBy(op.id))['hh-vc0'], 5, '예전에는 이 한 번으로 12대가 전부 바뀌었다');
-  await R.closeOp(op.id, { cancel: true }).catch(() => {});
+  await R.closeOp(op.id).catch(() => {});
   // 대상이 시험 대수 이하인 회차 — 시험이 곧 전체다
   const small = await mk('작은 회차', fleet(3, 'hs')); await ready(small);
   w = await R.startWave(small.id, { by: 'alice' });
   assert.equal(w.needApproval, true, '남은 서버를 전부 넣는 시작'); assert.deepEqual(await changedBy(small.id), {});
-  // 승인 뒤 시작이 실패하면 승인 표지를 되돌린다(다시 승인할 수 있다)
-  const db = await pwDb();
-  db.run("UPDATE ops SET status = 'running' WHERE id = ?", small.id);
-  await assert.rejects(() => R.approveWave(small.id, { by: 'bob' }), (e) => e.status === 409);
-  db.run("UPDATE ops SET status = 'idle' WHERE id = ?", small.id);
+  // 승인 뒤 시작이 실패하면 승인 표지를 되돌린다(다시 승인할 수 있다) — 시작 쓰기(한 트랜잭션)가 실패한 경우로 본다. 예전에는 상태를 '진행 중' 으로 바꿔 시험했다: 도는 것이 없는 '진행 중' 은 이제 스스로 풀린다(v3.141 — `pwrotateHunt3123i`)
+  const db = await pwDb(); const tx0 = db.tx; let threw = 0;
+  db.tx = () => { threw += 1; throw Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR' }); };
+  const { digest } = w;
+  try { await assert.rejects(() => R.approveWave(small.id, { by: 'bob', digest }), (e) => e.status === 503 && /저장 실패/.test(e.message)); } finally { db.tx = tx0; }
+  assert.equal(threw, 1); assert.deepEqual(await changedBy(small.id), {}, '한 대도 시작하지 않았다'); assert.equal((await O.opView(small.id)).status, 'idle');
   assert.equal((await O.opView(small.id)).approval?.approvedBy || null, null, '승인됨으로 남지 않는다');
-  w = await R.approveWave(small.id, { by: 'bob' }); await w.done;
+  w = await R.approveWave(small.id, { by: 'bob', digest }); await w.done;
   assert.equal((await changedBy(small.id))['hs-vc0'], 3);
   await R.closeOp(small.id);
 });
@@ -338,15 +340,18 @@ test('반증 v3.93 — 앞에 넣은 서버가 끝나지 않았으면 다음 시
   await startW(op.id);
   const db = await pwDb();
   const first = (await O.listOpTargets(op.id)).find((t) => t.state === 'changed');
+  // v3.141: 결과를 모르는 서버(변경 보냄)는 막는 대신 확인을 묻는다(`pwrotateHunt3123d`) — 아직 도는 서버가 있으면 확인해도 넘어가지 않는다
   db.run("UPDATE op_targets SET state = 'sent' WHERE op_id = ? AND key = ?", op.id, first.key);
+  await assert.rejects(R.startWave(op.id, { by: 'alice' }), (e) => e.status === 409 && e.needAck === true && e.unknown === 1);
+  db.run("UPDATE op_targets SET state = 'running' WHERE op_id = ? AND key = ?", op.id, first.key);
   await assert.rejects(R.startWave(op.id, { by: 'alice', ackAttention: true }), /앞 단계가 아직 끝나지 않았습니다/);
   db.run("UPDATE op_targets SET state = 'changed' WHERE op_id = ? AND key = ?", op.id, first.key);
   // 재검증: 다른 회차가 그 서버에 예정 값을 보낸 상태면 건너뛴다(원장의 현재 값이 이미 옛 값일 수 있다)
   db.run("UPDATE ledger SET plan = cur, plan_op = 'other-op', phase = 'sent' WHERE key = ?", first.key);
   servers.get(first.key)._logins = [];
-  await assert.rejects(R.startVerify(op.id, { re: true }), /재검증할 서버가 없습니다/);
+  await assert.rejects(R.startVerify(op.id, { re: true }), (e) => e.status === 400 && e.moving === 1 && /다른 회차가 바꾸는 중입니다/.test(e.message));   // v3.141: '재검증할 서버가 없습니다' 대신 까닭을 말한다
   assert.equal(servers.get(first.key)._logins.length, 0);
-  await R.closeOp(op.id, { cancel: true }).catch(() => {});
+  await R.closeOp(op.id);
 
   // 로그인 계정(root)을 이 회차가 이미 바꾼 서버가 다시 대기로 돌아오면(대상 행만 못 고친 경우) — 사전 점검 조합의 옛 값이 아니라 원장의 현재 값으로 들어간다(거부 0회)
   reset(); setSettings({ twoPerson: false, waves: [100] });
@@ -383,7 +388,7 @@ test('v3.94 — 잠긴 계정을 건너뛴 서버는 메모를 남기고, 보내
   assert.deepEqual([t.state, t.reason], ['changed', 'account-locked'], JSON.stringify(t));
   assert.match(t.detail || '', /잠긴 계정은 바꾸지 않음\(root\)/);
   assert.equal(sv.root, 'Root#Old1'); assert.notEqual(sv.admin, 'Adm#Old1');
-  const led = (await Lg.listLedger()).filter((l) => l.key === 'x:lk0');
+  const led = (await Lg.listLedger()).rows.filter((l) => l.key === 'x:lk0');
   assert.equal(led.find((l) => l.account === 'admin')?.phase, 'verified');
   const root = led.find((l) => l.account === 'root');
   assert.ok(!root || (root.phase !== 'planned' && !root.hasPlan), `root 의 예정 값이 남지 않는다: ${JSON.stringify(root)}`);
@@ -392,7 +397,7 @@ test('v3.94 — 잠긴 계정을 건너뛴 서버는 메모를 남기고, 보내
 
 /* ── v3.94 반증 재확인(B) — 새 배선을 문구가 아니라 실제 경로로 지킨다 ── */
 const busyEdge = async (agent) => { const p = E.enqueueEdgeJob(agent, 'precheck', { targets: [{ key: 'x:dummy' }] }, null); const g = E.takeEdgeJobs(agent); return { p, id: g[0].id }; };
-const ledOf = async (prefix) => (await Lg.listLedger()).filter((l) => l.key.startsWith(`x:${prefix}`));
+const ledOf = async (prefix) => (await Lg.listLedger()).rows.filter((l) => l.key.startsWith(`x:${prefix}`));
 const pumpEdge = (agent) => { let stop = false; const done = (async () => { while (!stop) { for (const job of E.takeEdgeJobs(agent)) E.completeEdgeJob(job.id, agent, await W.runPwRotateJob(job, { _runBatch: (b, o) => X.runBatch(b, { ...o, _channels: fakeCh() }) })); await new Promise((r) => setTimeout(r, 5)); } })(); return async () => { stop = true; await done; }; };
 
 test('v3.94 반증 6 — 멈추면 줄 선 엣지 변경 묶음을 거두고 원장의 보냄 표시를 되돌린다(서버에는 아무것도 가지 않는다)', async () => {
@@ -413,7 +418,7 @@ test('v3.94 반증 6 — 멈추면 줄 선 엣지 변경 묶음을 거두고 원
   assert.equal(E.takeEdgeJobs('e7').length, 0, '엣지가 한가해져도 나갈 묶음이 없다');
   assert.deepEqual([...'01234'].map((i) => servers.get(`x:qa${i}`).root), before, '서버 값은 그대로');
   assert.equal((await O.listOpTargets(op.id)).every((t) => t.state === 'pending'), true);
-  await R.closeOp(op.id, { cancel: true }); E._resetForTest();
+  await R.closeOp(op.id); E._resetForTest();
 });
 
 test('v3.94 반증 6 — 줄 서 있는 동안 허용 시간이 지나면 인출 때 보내지 않는다', async () => {
@@ -436,7 +441,7 @@ test('v3.94 반증 6 — 줄 서 있는 동안 허용 시간이 지나면 인출
   await w.done;
   assert.deepEqual((await ledOf('qb')).map((l) => `${l.phase}${l.hasPlan ? '+plan' : ''}`), Array(5).fill('planned+plan'));
   assert.deepEqual([...'01234'].map((i) => servers.get(`x:qb${i}`).root), before);
-  await R.closeOp(op.id, { cancel: true }); E._resetForTest();
+  await R.closeOp(op.id); E._resetForTest();
   setSettings({ window: { enabled: false, start: '22:00', end: '06:00', tz: 'Asia/Seoul', tzByCorp: {} } });
 });
 

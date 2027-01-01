@@ -29,6 +29,10 @@ describe('점검 반복 1회차 — 새 사유 문구', () => {
     for (const c of IDRAC_NEW) { expect(REASON_TEXT[c]?.label, c).toBeTruthy(); expect(FOCUS_MISS_TEXT[c], c).toBeTruthy(); }
     expect(REASON_TEXT.forbidden.action).toMatch(/비밀번호 문제가 아닙니다/);
   });
+  it('비밀번호 로그인을 받지 않는 서버(8E-6 — 예전에는 ‘SSH 연결 실패 — 포트 · 방화벽’): 접속은 됐으므로 망을 보라고 하지 않고, 할 일 둘(키 · 비밀번호 로그인 허용)을 말한다', () => {
+    const { label, action } = REASON_TEXT['no-password-login']; expect(label).toBe('비밀번호 로그인을 받지 않음'); expect(FOCUS_MISS_TEXT['no-password-login']).toBe(label);
+    expect(action).toMatch(/^키를 등록하거나 서버에서 비밀번호 로그인을 허용하세요/); expect(action).not.toMatch(/포트|방화벽|통신 점검|`/); expect(REASON_TEXT['ssh-error'].action).toMatch(/포트 · 방화벽/);
+  });
   it('문구에 백틱이 없다', () => {
     const all = [...SKIP_NEW.flatMap((c) => [NO_PATH_REASON[c], SKIP_LABEL[c], MISSING_MARK[c], MISS_REASON_TEXT[c], WHY_TEXT[c].s, WHY_TEXT[c].l, WHY_TEXT[c].a, ...missingFootnotes([{ missing: [c] }])]),
       ...IDRAC_NEW.flatMap((c) => [REASON_TEXT[c].label, REASON_TEXT[c].action, FOCUS_MISS_TEXT[c]])];

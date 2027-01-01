@@ -17,7 +17,7 @@ export const [O, R, X, E, St, S, C, W, T, U, L, SE] = await Promise.all(['ops', 
 const { pwDb } = await import('../src/pwrotate/db.js');
 export const BM = await import('../src/bmstor/registry.js'); export const KS = await import('../src/bmusage/onboard/keyStore.js'); export const REFS = await import('../src/bmusage/onboard/refs.js'); export const ST = await import('../src/sshaccess/state.js');
 const G = await import('../src/sshaccess/accountGate.js'); const OC = await import('../src/sshaccess/outcome.js'); const { store } = await import('../src/store.js'); const { addrKey } = await import('../src/bmusage/onboard/bindRule.js');
-const VCS = [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'PL-WAW' }]; store.snapshot = { ...store.get(), vcenters: VCS };
+const VCS = [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'PL-WAW' }]; store.snapshot = { ...store.get(), source: 'live', vcenters: VCS };   // 실제 모드로 바꾸는 시험도 이 표본을 본다(데모 표지가 붙은 스냅샷은 실제 모드에서 쓰지 않는다)
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /* 가짜 중앙 — 엣지 워커가 묶음을 받아 간다 */
@@ -38,9 +38,12 @@ const chan = () => ({
       async change(p) { await ctl.on?.(t); if (ctl.how(t) === 'fail') return { ok: false, reason: 'policy' }; box.set(at(t), p.newValue); await ctl.after?.(t, p); return { ok: true }; }, rekey() {}, async close() {} } }; },
   async validate(t, a, pw) { return ctl.how(t) === 'mute' ? 'unknown' : box.get(at(t)) === pw ? 'ok' : 'reject'; } });
 X._setChannelsForTest(() => ({ ssh: chan(), guest: chan(), winrm: chan() })); E._resetForTest();
+R._setExecNowForTest(async () => () => null);   // 실행 위치는 시험이 대상 줄에 정해 둔 그대로(제품은 시작 · 묶음마다 등록부의 담당으로 다시 정한다 — 그 규칙의 시험은 따로 있다)
 export const settings = (over = {}) => St.saveSettings({ ...St.loadSettings(), ...over });
-settings({ twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 50, sameReason: 50, minSample: 50 } });
-export const db = await pwDb();
+settings({ twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 5, concurrency: 1, breaker: { ...St.loadSettings().breaker, consecutive: 20, sameReason: 50, minSample: 50 } });
+/* 회차 · 원장의 저장소는 데모와 실제가 따로다(pwrotate/demoMode.js) — 시험이 도중에 `config.dataSource` 를 바꿔도 지금 모드의 것을 본다. */
+const { demoNow, inMode } = await import('../src/pwrotate/demoMode.js'); const DBS = new Map(await Promise.all([true, false].map(async (demo) => [demo, await inMode(demo, () => pwDb())])));
+export const db = new Proxy({}, { get: (_t, k) => { const d = DBS.get(demoNow()); const v = d[k]; return typeof v === 'function' ? v.bind(d) : v; }, set: (_t, k, v) => { DBS.get(demoNow())[k] = v; return true; } });
 export const quiet = async (fn) => { const k = [console.warn, console.error, console.log]; console.warn = console.error = console.log = () => {}; try { return await fn(); } finally { [console.warn, console.error, console.log] = k; } };
 let seq = 0; export const acct = (over = {}) => { seq += 1; const r = KS.saveAccount({ name: `acc-${seq}`, kind: 'os', corp: 'vcA', os: 'linux', username: 'monitor', password: SHARED, features: ['bm-usage', 'bm-storage'], ...over }, { by: 'own' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.account; };
 export const raw = (id) => BM.bmServerRawOf(id); export const addrOf = (s) => addrKey(s.host, s.port, s.username);
@@ -51,9 +54,9 @@ export const vm = (n, ip = `10.8.0.${n}`, over = {}) => { if (!box.has(ip)) box.
 /** where = vcA 의 실행 위치(기본 중앙) */
 export const compose = (vms = [], { where = { where: 'local' }, extra = [] } = {}) => T.composeTargets({ kind: 'os', vms, vcenters: VCS, execMap: new Map([['vcA', where], ['vcB', { where: 'local' }]]), bm: BM.listBmServersRaw(), extra });
 export const rowsOf = (names, vms = [], opt = {}) => compose(vms, opt).filter((r) => names.includes(r.name));
-export async function ready(name, rows, over = {}) {
+export async function ready(name, rows, { single = null, ...over } = {}) {   // single = 새 값 만들기의 인자(회차 본문에는 없는 칸이다)
   const op = await O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [SHARED], accounts: { linuxLogin: ['monitor'], winLogin: ['monitor'], root: false }, pilotCount: 5, splitShared: true, ...over }, { by: 'alice', _targets: { rows } });
-  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, over.single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
+  const p = await R.startPrecheck(op.id); await p.done; const plan = await R.makePlan(op.id, single || {}, { by: 'alice' }); assert.equal(plan.ok, true, JSON.stringify(plan)); return op;
 }
 export const go = (op, over = {}) => quiet(async () => { const w = await R.startWave(op.id, { by: 'alice', ackAttention: true, ...over }); await w.done; return { ...w, op: await O.opRow(op.id) }; });
 export const again = (op) => quiet(async () => { const v = await R.startVerify(op.id, { re: true, by: 'alice' }); await v.done; });

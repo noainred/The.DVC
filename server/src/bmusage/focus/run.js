@@ -45,7 +45,7 @@ export const FOCUS_COLS = Object.freeze(FOCUS_METRICS.map((m) => m.col));
 export const FOCUS_STATUS = Object.freeze(['queued', 'running', 'done', 'stopped', 'auth', 'interrupted', 'failed']);
 /** 결측 사유(웹 문구 1:1). */
 // 1회차 점검 D5(b): iDRAC 셋 · 재확인 N4: os-disabled · os-edge(분마다 다시 해석이 막은 등록 — 주기 수집은 그 등록을 대상에서 빼므로 수집 건강 열거에는 없다)
-export const FOCUS_MISS = Object.freeze(['timeout', 'auth', 'auth-stopped', 'ssh-error', 'host-key', 'not-linux', 'no-path', 'pool-busy', 'unreachable', 'no-telemetry', 'error', 'cred-config', 'forbidden', 'ids-unmatched', 'cert-untrusted', 'os-disabled', 'os-edge', 'gate-held']);
+export const FOCUS_MISS = Object.freeze(['timeout', 'auth', 'auth-stopped', 'ssh-error', 'no-password-login', 'host-key', 'not-linux', 'no-path', 'pool-busy', 'unreachable', 'no-telemetry', 'error', 'cred-config', 'forbidden', 'ids-unmatched', 'cert-untrusted', 'os-disabled', 'os-edge', 'gate-held']);
 /** 결과 code → HTTP(라우트 · 엣지 대행 공용 — 스냅샷과 같은 규약: 업무 결과는 code 로). */
 export const FOCUS_CODE_STATUS = Object.freeze({
   ok: 200, queued: 200, 'bad-reason': 400, 'bad-request': 400, 'not-found': 404, forbidden: 403, 'no-path': 409, busy: 409, 'daily-cap': 429,
@@ -397,7 +397,7 @@ async function tick(sess, idx) {
       onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; noteLogin(osHostNow); },
     }), '집중 수집 시한 초과').catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }), { priority: true, waitMs, onBusy: busy }); }, {
       feature: 'bm-usage', freshMs: FOCUS_FRESH_MS,   // 3회차 R3-5: 분마다의 성공이 주기 수집의 빠른 길을 늘 열어 두지 않게(같은 분 세션끼리만)
-      rejected: (r) => !!r && r.ok === false && !r.authErrorCode && !r.busy && isSshAuthError({ message: String(r.error || '') }),
+      rejected: (r) => !!r && r.ok === false && !r.authErrorCode && !r.busy && (r.authFailed === true || isSshAuthError({ message: String(r.error || '') })),
       stopped: (code) => ({ ok: false, error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code }),
     }) : null,
     sess.hasIdrac ? (idrStop ? { ok: false, kind: 'auth-stopped' } : withSlot(() => _D.idracJob(tg.idrac, { full: false, allowList: false, timeoutMs: FOCUS_DEADLINE_MS }).catch((e) => ({ ok: false, error: String(e?.message || e).slice(0, 300) })), { priority: true, waitMs, onBusy: busy })) : null,
@@ -409,7 +409,7 @@ async function tick(sess, idx) {
   // 인증 결과를 주기 수집과 같은 가드에 — 실패는 정지 · 성공은 해제.
   // 인증 결과는 이번 분에 실제로 쓴 자격 기준(세션 시작 때의 옛 자격이 아니라 — 반증 D9). 해석이 막은 분은 로그인하지 않았으므로 적지 않는다.
   //   19회차 PN-L4: 서버가 비밀번호를 받기 전에 받아 준 로그인(osSsh 가 표지 — loginMark.js)은 그 비밀번호가 맞다는 근거가 아니다 — 서버별 인증 정지를 풀지 않는다(주기 폴러 poller.js 와 같은 가드).
-  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok && !wasPwUnproven(os), errorText: missOs === 'auth' ? os.error : '', gated: true }).catch(() => {});
+  if (sess.hasOs && os && !osHostNow?.authError && !os.authStopped) await _D.recordOsAuth({ ...tg, osHost: osHostNow }, { ok: !!os.ok && !wasPwUnproven(os), errorText: missOs === 'auth' ? os.error : '', authFailed: os.authFailed === true, gated: true }).catch(() => {});
   if (sess.hasIdrac && idrac && idrac.kind !== 'auth-stopped' && !idrac.busy) await _D.recordIdracAuth(tg, { ok: !!idrac.ok, kind: idrac.kind || '', errorText: idrac.error || '' }).catch(() => {});
 
   // 값 — 주기 수집과 같은 계산(buildUsage · buildPerfEntry). 누적 카운터 이전 표본은 이 세션 것(첫 분은 주기 수집의 마지막 표본 사본 — 주기 수집 상태는 건드리지 않는다).

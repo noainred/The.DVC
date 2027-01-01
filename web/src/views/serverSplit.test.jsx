@@ -250,6 +250,22 @@ describe('서버 등록(CSV) · CSV 모달 — 이 서버만의 비밀번호', (
     const asked = []; const c0 = globalThis.window.confirm; globalThis.window.confirm = (t) => { asked.push(t); return true; }; try { await click(apply()); } finally { globalThis.window.confirm = c0; }
     expect(asked[0]).toMatch(/따로 확인하지 않은 1 행은 건너뜁니다/); expect(sent[0]).toMatchObject({ sig: 's1', confirm: [2], otp: '123456' }); expect(textOf(rt.out)).toMatch(/확인하지 않아 건너뛴 행 1개\(3행 r3\)/); unmount(rt);
   });
+  it('5C-8 — 일괄 변경으로 바꾼 서버를 공통 계정으로 다시 묶는 행도 같은 상자에서 확인한다: 까닭 · 하는 일을 사실대로 말하고, 확인하지 않으면 건너뛴 까닭을 말한다', async () => {
+    const rows = [row(2, { via: 'central', agent: '', needConfirm: true, warnings: [W('needs-owner'), W('os-rotated-shared', '이 서버의 비밀번호는 비밀번호 일괄 변경으로 바꾼 값입니다')] }), row(3, { needConfirm: true, warnings: [W('os-split-edge', '이 서버는 이 서버만의 비밀번호로 접속합니다')] })]; const sent = [];
+    H.api.fetchJson = async () => ({ ok: true }); H.api.postJson = async (p, b) => { if (p.endsWith('/analyze')) return { ok: true, rows, summary: { new: 0, update: 2, reject: 0, total: 2, needOwner: 1 }, sig: 's1', resultCsv: '' }; sent.push(b); return { ok: true, nothing: true, applied: { os: 0, idrac: 0, edge: 0, removed: 0, tags: 0, blocked: 0, unconfirmed: 2 }, unconfirmedRows: [{ line: 2, name: 'r2', reason: 'x', toShared: true }, { line: 3, name: 'r3', reason: 'y' }] }; };
+    const rt = await inner('ImportSection'); all(rt, (e) => e.type === 'input' && e.props.type === 'file')[0].props.onChange({ target: { files: [{ name: 'o.csv', arrayBuffer: async () => new ArrayBuffer(4) }], value: '' } }); await flush();
+    const ask = textOf(attr(rt, 'data-bmob-ask')[0]); expect(ask).toMatch(/따로 확인할 행 2개.*일괄 변경으로 바꾼 값입니다.*이 서버만의 비밀번호로 접속합니다.*2행 · r2 · 공통 계정의 비밀번호로 접속하게 바꿉니다.*3행 · r3 · edge-a 엣지로 옮깁니다/s); expect(ask).not.toMatch(/r2 · 엣지로|needs-owner/);
+    const c0 = globalThis.window.confirm; globalThis.window.confirm = () => true; try { await click(buttons(rt, /^적용$/)[0]); } finally { globalThis.window.confirm = c0; }
+    expect(sent[0].confirm).toBe(undefined); expect(textOf(rt.out)).toMatch(/건너뛴 행 2개\(2행 r2, 3행 r3\) — 이 서버만의 비밀번호로 접속하는 서버를 엣지로 옮기는 행이나 이 서버만의 비밀번호 대신 공통 계정의 비밀번호로 접속하게 바꾸는 행입니다/); unmount(rt);
+  });
+  it('6E-2 — 저장된 비밀번호를 지우는 행도 같은 상자에서 확인한다(중앙에 있는 행을 엣지로 옮긴다고 하지 않는다) · 적용한 뒤 지운 수를 말한다', async () => {
+    const rows = [row(2, { via: 'central', agent: '', needConfirm: true, warnings: [W('os-cred-dropped', '접속처가 바뀌어 저장된 비밀번호를 지웁니다')] })]; const sent = [];
+    H.api.fetchJson = async () => ({ ok: true }); H.api.postJson = async (p, b) => { if (p.endsWith('/analyze')) return { ok: true, rows, summary: { new: 0, update: 1, reject: 0, total: 1, needOwner: 0 }, sig: 's1', resultCsv: '' }; sent.push(b); return { ok: true, applied: { os: 1, idrac: 0, edge: 0, removed: 0, tags: 0, blocked: 0, osDropped: 1 } }; };
+    const rt = await inner('ImportSection'); all(rt, (e) => e.type === 'input' && e.props.type === 'file')[0].props.onChange({ target: { files: [{ name: 'o.csv', arrayBuffer: async () => new ArrayBuffer(4) }], value: '' } }); await flush();
+    const box = () => attr(rt, 'data-bmob-ask')[0]; expect(textOf(box())).toMatch(/따로 확인할 행 1개.*접속처가 바뀌어 저장된 비밀번호를 지웁니다.*2행 · r2 · 저장된 비밀번호를 지웁니다/s); expect(textOf(box())).not.toMatch(/엣지로/);
+    [...walk(box())].filter((e) => e.type === 'input')[0].props.onChange({ target: { checked: true } }); await flush(); const c0 = globalThis.window.confirm; globalThis.window.confirm = () => true; try { await click(buttons(rt, /^적용$/)[0]); } finally { globalThis.window.confirm = c0; }
+    expect(sent[0]).toMatchObject({ sig: 's1', confirm: [2] }); expect(textOf(rt.out)).toMatch(/적용했습니다 — OS 1 .* · 저장된 OS 비밀번호를 지움 1/); unmount(rt);
+  });
   it('배포 목록에서 빼기 — 일괄 변경으로 비밀번호를 바꾼 기록이 있으면 말하고, 못 읽었으면 모른다고 말한다 · 뺀 답의 안내를 보인다', async () => {
     const r = (name, rotated) => ({ name, corp: 'c', osHost: '10.0.0.1', osCred: 'x', ...(rotated === undefined ? {} : { rotated }) }); H.api.fetchJson = async () => ({ ok: true, agents: [{ agent: 'e1', total: 4, rows: [r('a', true), r('b', null), r('c', false), r('d')] }] }); H.api.delJson = async () => ({ ok: true, rotated: true, note: '재검증을 먼저 하세요' });
     const rt = await inner('EdgeRowsSection'); const asked = []; const c0 = globalThis.window.confirm; globalThis.window.confirm = (t) => { asked.push(t); return true; }; try { for (let i = 0; i < 4; i += 1) await click(buttons(rt, /^빼기$/)[i]); } finally { globalThis.window.confirm = c0; }

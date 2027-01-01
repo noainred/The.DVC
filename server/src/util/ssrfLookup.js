@@ -82,8 +82,15 @@ const isAllForm = (opts) => !!(opts && typeof opts === 'object' && opts.all);
  * 걸러낸 사실은 `dropped` 로 돌려주어 호출부가 감사 로그에 남긴다 — 조용히 줄이지 않는다.
  *
  * `{all:false}`(단일 주소) 형태에서는 걸러낼 대상이 없으므로 차단이 곧 거부다.
+ *
+ * @param {{allowUla?:boolean}} [o] allowUla(기본 끔 — v3.141 반증 A-15) — 사내 IPv6(ULA)를 **다른 주소가 하나도 없을 때만** 남긴다. 듀얼스택(A + ULA)은 켜도 예전처럼 A 로만 붙는다:
+ *   Node 는 주소가 여럿이면 마지막이 아닌 주소를 짧게 끊는다(기본 250ms — 실측 253ms). 왕복 800ms 법인에서 ULA 를 함께 넘기면 지금 되던 A 접속이 끊긴다.
  */
-export function filterAddresses(addrs) {
+export function filterAddresses(addrs, { allowUla = false } = {}) {
+  const first = pickAddresses(addrs);
+  return allowUla && !first.allowed.length ? pickAddresses(addrs, { allowUla: true }) : first;
+}
+function pickAddresses(addrs, opts) {
   const list = Array.isArray(addrs) ? addrs : [{ address: addrs }];
   const allowed = [];
   const dropped = [];
@@ -91,7 +98,7 @@ export function filterAddresses(addrs) {
   for (const a of list) {
     const ip = typeof a === 'string' ? a : a?.address;
     if (!ip) continue;
-    const r = ipBlockReason(ip);
+    const r = ipBlockReason(ip, opts);
     if (r) { dropped.push({ address: ip, reason: r }); if (!reason) reason = r; }
     else allowed.push(a);
   }
@@ -116,6 +123,9 @@ export function ssrfLookupError(hostname, reason) {
   return e;
 }
 
+/** 이름을 주소로 풀지 못한 오류인가 — 없는 이름 · 리졸버의 실패(`getaddrinfo`) · 아래 lookup 의 시한(`dns: true`). 차단(ESSRFBLOCKED)은 풀린 것이다. */
+export const nameNotResolved = (e) => e?.dns === true || /^(?:ENOTFOUND|EAI_[A-Z]{1,20})$/.test(String(e?.code || ''));
+
 /**
  * 검증 lookup 을 만든다. `net.connect`/`tls.connect`/`https.request` 의 `lookup` 옵션과
  * undici `new Agent({ connect: { lookup } })` 에 그대로 넘길 수 있다.
@@ -127,8 +137,11 @@ export function ssrfLookupError(hostname, reason) {
  * @param {Function} [o.lookupImpl=dns.lookup]  테스트 주입용.
  * @param {Function} [o.onBlock]  전면 차단 시 호출(감사 로그용). 던지지 말 것.
  * @param {Function} [o.onDrop]   일부만 걸러냈을 때 호출(리바인딩 시도 흔적). 던지지 말 것.
+ * @param {boolean}  [o.allowUla=false]  사내 IPv6(ULA) 허용 — `filterAddresses` 머리말. 기본은 막는다.
+ *
+ * 시한을 넘긴 오류에는 `dns: true` 를 단다 — code 가 접속 시한과 같은 'ETIMEDOUT' 이라(리졸버의 실패는 `syscall 'getaddrinfo'` 로 가려진다) 호출부가 '이름을 풀지 못함' 을 가릴 수 없었다.
  */
-export function makeSsrfLookup({ timeoutMs = 3000, lookupImpl = dns.lookup, onBlock = null, onDrop = null } = {}) {
+export function makeSsrfLookup({ timeoutMs = 3000, lookupImpl = dns.lookup, onBlock = null, onDrop = null, allowUla = false } = {}) {
   const limit = Math.max(250, Math.min(30_000, Number(timeoutMs) || 3000));
   return function ssrfLookup(hostname, options, callback) {
     // Node 는 `lookup(hostname, callback)` 형태로도 부를 수 있다.
@@ -149,7 +162,7 @@ export function makeSsrfLookup({ timeoutMs = 3000, lookupImpl = dns.lookup, onBl
     // 것뿐이다. (초판 주석의 '연결이 무한 대기' 는 틀렸다 — 그 경우 프로세스가 먼저 끝난다.)
     const timer = setTimeout(() => {
       const e = new Error(`DNS 해석 시간 초과(${limit}ms): ${hostname}`);
-      e.code = 'ETIMEDOUT';
+      e.code = 'ETIMEDOUT'; e.dns = true;
       finish(e);
     }, limit);
 
@@ -158,7 +171,7 @@ export function makeSsrfLookup({ timeoutMs = 3000, lookupImpl = dns.lookup, onBl
         if (err) return finish(err);
         const all = isAllForm(opts);
         const addrs = all ? address : [{ address, family }];
-        const { allowed, dropped, reason } = filterAddresses(addrs);
+        const { allowed, dropped, reason } = filterAddresses(addrs, { allowUla });
         if (!allowed.length) {
           try { if (onBlock) onBlock({ hostname, addrs, reason, dropped }); } catch { /* 로깅 실패가 차단을 막지 않게 */ }
           return finish(ssrfLookupError(hostname, reason || '허용된 주소가 없습니다.'));
@@ -176,14 +189,13 @@ export function makeSsrfLookup({ timeoutMs = 3000, lookupImpl = dns.lookup, onBl
   };
 }
 
-/**
- * 기본 인스턴스 — 대부분의 호출부는 이것을 쓰면 된다.
- * 차단은 드물고 원인 추적이 중요하므로 서버 로그에 1줄 남긴다(비밀 없음 — 호스트명·IP 만).
- */
-export const ssrfLookup = makeSsrfLookup({
+/** 차단은 드물고 원인 추적이 중요하므로 서버 로그에 1줄 남긴다(비밀 없음 — 호스트명·IP 만). 시한 등을 달리하는 인스턴스도 이것을 함께 넘긴다. */
+export const ssrfLookupLog = Object.freeze({
   onBlock: ({ hostname, reason }) => console.warn(`[ssrf] DNS 리바인딩 차단: ${hostname} — ${reason}`),
   onDrop: ({ hostname, dropped, kept }) => console.warn(`[ssrf] ${hostname}: 차단 대역 ${dropped.length}개 제외(허용 ${kept}개로 접속) — ${dropped[0]?.reason || ''}`),
 });
+/** 기본 인스턴스 — 대부분의 호출부는 이것을 쓰면 된다. */
+export const ssrfLookup = makeSsrfLookup(ssrfLookupLog);
 
 /**
  * undici `Agent` 의 `connect` 옵션에 합쳐 쓰는 헬퍼.

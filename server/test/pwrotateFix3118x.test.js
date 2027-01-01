@@ -54,7 +54,7 @@ const mkServer = (o = {}) => ({ root: OLD_ROOT, admin: OLD, _sudo: true, ...o })
 const bmRow = (id, ip, o = {}) => ({ key: `bm:${id}`, kind: 'bm-linux', family: 'linux', channel: 'ssh', noChannel: '', name: `${id}-bm`, hostName: `${id}-bm`, ip, port: 22, vcenterId: 'vc1', corp: 'vc1', corpName: 'vc1', exec: 'local', ad: 'unknown', ...o });
 const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
-async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
+async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob', digest: w.digest }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 const db = await pwDb();
@@ -224,7 +224,7 @@ test('X5 종단 — 줄 서 있거나 가져가기만 한 동안 중앙이 재�
     else { assert.equal(t.state, 'pending', `수정 전: sent(결과 모름) — 한 번도 나가지 않은 서버였다(${step})`); assert.deepEqual(phases(r.key), { admin: 'planned', root: 'planned' }); }
     assert.equal((await O.opRow(op.id)).status, 'paused');
     assert.deepEqual(sv._changeLog || [], []);
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);
   }
 });
 
@@ -247,7 +247,7 @@ test('X5 종단 — 보냄 표시를 남기지 못하면 승인이 나가지 않
     assert.equal(row(op.id, r.key).state, 'pending'); assert.equal(row(op.id, r.key).sent_at, null);
     assert.deepEqual(sv._changeLog || [], []); assert.equal(E._peekForTest().length, 0);
     assert.match((await O.opRow(op.id)).note, /보냄 표시를 기록하지 못해 시작하지 않았습니다/);
-    await R.closeOp(op.id, { cancel: true });
+    await R.closeOp(op.id);
   }
 });
 
@@ -343,7 +343,7 @@ test('X4 종단 — 승인 뒤 시작 안 함을 받은 법인은 거기서 멈�
   const first = rows.find((r) => r.key === job.args.targets[0].key); const second = rows.find((r) => r !== first);
   assert.equal(row(op.id, first.key).state, 'sent'); assert.equal(row(op.id, second.key).state, 'pending');
   assert.deepEqual(phases(second.key), { admin: 'planned', root: 'planned' });
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
   setSettings(BASE);
 });
 
@@ -357,7 +357,7 @@ test('X4 종단 — 승인 전(taken)의 시작 안 함 회신은 예전 그대�
   await w.done;
   assert.equal(row(op.id, r.key).state, 'pending'); assert.deepEqual(phases(r.key), { admin: 'planned', root: 'planned' });
   assert.equal(db.get("SELECT COUNT(*) AS n FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'sent'", r.key, op.id).n, 0);
-  await R.closeOp(op.id, { cancel: true });
+  await R.closeOp(op.id);
 });
 
 /* ══ X6 — 공통 계정의 작전 단위 다시 판정 ═════════════════════════════════ */

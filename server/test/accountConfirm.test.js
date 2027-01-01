@@ -20,7 +20,7 @@ const { generateSecret, generateToken } = await import('../src/auth/totp.js');
 const TOTP = generateSecret();
 fs.writeFileSync(path.join(DIR, 'users.json'), JSON.stringify({ users: [{ username: 'own', role: 'admin', totpEnabled: true, totpSecret: TOTP }, { username: 'adm', role: 'admin' }] }));
 (await import('../src/security/secretVault.js')).saveSecretsPolicy({ mode: 'encrypted', level: 1 });
-const G = await import('../src/sshaccess/accountGate.js'); const T = await import('../src/sshaccess/accountTrust.js'); const ST = await import('../src/sshaccess/state.js'); const SVC = await import('../src/sshaccess/service.js');
+const G = await import('../src/sshaccess/accountGate.js'); const T = await import('../src/sshaccess/accountTrust.js'); const LM = await import('../src/sshaccess/loginMark.js'); const ST = await import('../src/sshaccess/state.js'); const SVC = await import('../src/sshaccess/service.js');
 const { noteCredOutcome } = await import('../src/sshaccess/outcome.js'); const KS = await import('../src/bmusage/onboard/keyStore.js'); const REFS = await import('../src/bmusage/onboard/refs.js'); const BM = await import('../src/bmstor/registry.js');
 const { addrKey } = await import('../src/bmusage/onboard/bindRule.js'); const { store } = await import('../src/store.js');
 store.snapshot = { ...store.get(), vcenters: [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'PL-WAW' }] };
@@ -45,9 +45,9 @@ function stage(n, { host = null, over = {}, real = false, maint = null } = {}) {
   const ver = () => String(KS.accountSecretVersion(KS.accountById(a.account.id)));
   const resolved = (id, feature = 'bm-storage') => REFS.withResolvedAuth([raw(id)], { feature })[0];
   /** 폴러처럼 — 자격을 해석하고 문을 지난다. result = 정해 둔 결과 · ms · until = 걸리는 시간 · srv = 주기 시작 때 해석해 둔 자격. */
-  const go = (id, { result = null, ms = 0, until = null, srv = null, freshMs } = {}) => { const s = srv || resolved(id); if (s.authErrorCode) return Promise.resolve({ ok: false, gated: s.authErrorCode, resolve: true });
+  const go = (id, { result = null, ms = 0, until = null, srv = null, freshMs, manual } = {}) => { const s = srv || resolved(id); if (s.authErrorCode) return Promise.resolve({ ok: false, gated: s.authErrorCode, resolve: true });
     return G.gateAccountLogin(s, async () => { sent.push(id); const fine = pw.get(id) === s.password; if (ms) await wait(ms); if (until) await until; return result || (fine ? { ok: true } : { ok: false, authFailed: true }); },
-      { feature: 'bm-storage', rejected: (r) => r?.authFailed === true, stopped: (code) => ({ ok: false, gated: code }), ...(freshMs ? { freshMs } : {}) }); };
+      { feature: 'bm-storage', rejected: (r) => r?.authFailed === true, stopped: (code) => ({ ok: false, gated: code }), ...(freshMs ? { freshMs } : {}), ...(manual ? { manual } : {}) }); };
   const wrong = () => [...sent, ...asked].filter((id) => !good(id)).length;
   const all = async () => { for (const id of ids) assert.equal((await go(id)).ok, true); sent.length = 0; };
   return { acc: a.account.id, ids, pw, sent, asked, answer, ver, resolved, go, all, wrong, stop: () => ST.accountStopFor(a.account.id, ver()), here: (id) => ST.accountRefusedAt(a.account.id, ver(), raw(id)),
@@ -462,6 +462,31 @@ test('답을 주지 않은 서버는 30분 쉰다 — 사람이 눌러 본 것�
   const q = stage(3); await q.all(); now += 5 * MIN; const c = q.ids[0]; await q.hand(c, silent); assert.equal((await q.hand(c, { rejected: true })).refusedHere, true); assert.equal(SVC.retryRefused({ accountId: q.acc, by: 'own' }).cleared, 1); assert.equal((await q.go(c)).ok, true);
   // 방금 다른 서버로 통한 비밀번호의 동시 수집에서 답이 없던 것은 쉬게 하지 않는다(탐침 · 사람이 누른 것만)
   await q.all(); await q.go(c, { result: { ok: false, passwordSent: true } }); assert.equal(T.hungAt(q.acc, q.ver(), c), false); assert.equal((await q.go(c)).ok, true);
+});
+
+test('방금 다른 서버로 통한 비밀번호의 동시 수집에서 답이 없던 서버(8E-1 — 주기마다 같은 비밀번호가 갔다) — 통하지 않은 채 또 답이 없으면 그 서버만 30분 쉰다 · 함께 나간 것은 한 번 · 계정의 셈은 예전 그대로 · 사람이 누른 수집은 쉬지 않는다', async () => {
+  const none = { result: { ok: false, passwordSent: true } }; const s = stage(3); const [a, b, c] = s.ids; const hung = () => T.hungAt(s.acc, s.ver(), a); const said = (r) => r.gated || (r.ok ? 'ok' : 'none');
+  const cycle = async (o = none) => { now += 10 * MIN; const r = [await s.go(b), await s.go(a, o), await s.go(c)]; assert.deepEqual([said(r[0]), said(r[2]), s.stop()], ['ok', 'ok', null]); return said(r[1]); }; const REST = 'account-login-unknown';
+  const seen = []; for (let i = 0; i < 9; i += 1) seen.push(await cycle()); assert.deepEqual(seen, ['none', 'none', REST, REST, 'none', REST, REST, 'none', REST]);
+  now += 30 * MIN; assert.deepEqual([await cycle({}), await cycle(), await cycle({}), await cycle(), hung()], ['ok', 'none', 'ok', 'none', false], '사이에 통했으면 이어진 것이 아니다'); assert.deepEqual([await cycle(), hung()], ['none', true]);
+  assert.equal(said(await s.go(a, { ...none, manual: true })), 'none', '사람이 누른 수집'); assert.deepEqual([hung(), said(await s.go(a))], [true, REST]); assert.equal(said(await s.go(a, { manual: true })), 'ok'); assert.deepEqual([hung(), said(await s.go(a))], [false, 'ok'], '통했다');
+  // 두 수집이 함께 보낸 것은 한 번이다(한 번의 멈춤) · 앞의 답 없음을 본 뒤에 보낸 것이 두 번째다
+  await s.go(b); const x = gate(); const y = gate(); const pair = [s.go(a, { ...none, until: x.until }), s.go(a, { ...none, until: y.until })]; await tick(); x.open(); await pair[0]; y.open(); await pair[1]; assert.equal(hung(), false); await s.go(b); const w = gate(); const late = s.go(a, { ...none, until: w.until }); await tick(); await s.go(a, none); assert.equal(hung(), true); w.open(); await late; assert.equal(hung(), true, '늦게 돌아온 옛 답이 쉼을 풀지 않는다');
+  // 계정의 셈 — 한 번 열린 동시 수집에서 답이 없던 것은 몇 대든 하나다 · 정지는 사람이 눌러도 그대로다
+  const q = stage(4); for (const want of [false, true]) { now += 10 * MIN; await q.go(q.ids[0]); const z = gate(); const three = q.ids.slice(1).map((id) => q.go(id, { ...none, until: z.until })); await tick(); z.open(); await Promise.all(three); assert.deepEqual([T.sentSoFar(q.acc, q.ver()), q.stop()], [1, null]); assert.deepEqual(q.ids.map((id) => T.hungAt(q.acc, q.ver(), id)), [false, want, want, want], '쉬는 것은 서버마다 센다'); }
+  T.stopAccount(q.acc, q.ver(), { server: 'z' }); assert.equal((await q.go(q.ids[1], { manual: true })).gated, 'account-stopped');
+});
+
+test('닿지 않는 서버가 이어진 수(8E-5) — 세는 것은 닿지 않은 탐침뿐이고, 지우는 것은 비밀번호를 보낸 로그인의 답(통함 · 거부 · 답 없음)뿐이다: 보내지 않은 서버는 세지도 지우지도 않는다 · 함께 나가 있다가 늦게 돌아온 접속도 같다', async () => {
+  const off = { result: { ok: false } }; const un = (o = {}) => () => ({ result: LM.markPwUnsent({ ok: false, ...o }) }); const mute = { result: { ok: false, passwordSent: true } }; const no = () => ({ result: { ok: false, authFailed: true } });
+  // 이어진 셋이면 다음 접속은 쉰다 — 닿지 않은 둘 뒤에 x, 그 뒤에 닿지 않은 하나. x 가 연속을 지웠으면 다음 접속은 나간다(통한 뒤의 ‘빠른 길’ 은 61초 뒤에 닫힌다)
+  const next = async (s) => { now += 61_000; await s.go(s.ids[3], off); const r = await s.go(s.ids[4]); return r.gated || r.ok; }; const REST = 'account-probe-unreached';
+  for (const [name, x, want] of [['비밀번호를 보내지 않음', un(), REST], ['묻지 않고 거부', un({ authFailed: true }), REST], ['답 없음', () => mute, true], ['거부', no, true], ['통함', () => ({}), true]]) {
+    const s = stage(5); await s.all(); now += 10 * MIN; for (const id of s.ids.slice(0, 2)) await s.go(id, off); await s.go(s.ids[2], x()); assert.equal(await next(s), want, `탐침 · ${name}`); assert.equal(s.stop(), null);
+    if (x() === mute) continue;   // 함께 나간 접속의 답 없음은 ‘빠른 길’ 만 닫는다(예전 그대로)
+    const q = stage(5); await q.all(); now += 10 * MIN; await q.go(q.ids[0]); const g = gate(); const late = q.go(q.ids[2], { ...x(), until: g.until }); await tick(); await q.go(q.ids[1], mute);   // 답 없음이 ‘빠른 길’ 을 닫는다 — 다음부터는 탐침이다
+    for (const id of [q.ids[3], q.ids[0]]) await q.go(id, off); g.open(); await late; assert.equal(await next(q), want, `함께 나간 접속 · ${name}`); assert.equal(q.stop(), null);
+  }
 });
 
 test('고르기 — 통하는 데 오래 걸린 서버는 뒤로 · 셋째는 차례의 가운데에서 · 정비 창을 읽는 사이 거부한 서버에는 묻지 않는다', async () => {
